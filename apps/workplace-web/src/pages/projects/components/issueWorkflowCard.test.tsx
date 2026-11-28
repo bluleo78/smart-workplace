@@ -180,6 +180,42 @@ describe('AI 작업 단계 카드', () => {
     expect(screen.getByRole('link', { name: '자세히 ›' })).toHaveAttribute('href', '/projects/WP/workflow?view=runs&workflow=3&run=5')
   })
 
+  // PR #1936 반려 ① — 화면 수준: 되돌아 남은 단계가 된 행에는 옛 방문 담당·걸린 시간이 지난 단계처럼 보이지 않는다.
+  // 계산 회귀는 lib/issueWorkflowSteps.test.ts 가, 화면 결과는 이 파일이 잡는다(파일 머리 선언).
+  test('card_remainingRow_hidesPreviousVisitActorAndTime', async () => {
+    const view = {
+      ...runningView,
+      // dev 를 path 에 더해 지나온(passed) 행 하나를 만들고, design 은 남은 단계에 넣어 방문했다가 되돌아온 행으로 만든다.
+      path: [
+        ...runningView.path,
+        { key: 'dev', name: '개발', outcome: 'ask', actor: user(3, '개발AI-2'), enteredAt: '2026-11-27T00:00:00Z', leftAt: '2026-11-27T00:20:00Z' },
+      ],
+      remainingNodeKeys: ['design', 'verify_pr', 'review', 'end'],
+    }
+    renderScreen(card(), { path: '/projects/WP/issues/1', handlers: handlers(view) })
+    const design = (await screen.findByText('이해·설계')).closest('li')
+    expect(design).not.toBeNull()
+    // 남은 단계 행 — 방문의 담당(개발AI-2)·걸린 시간(2시간 40분)이 지난 단계 정보로 남지 않는다.
+    expect(design).not.toHaveTextContent('개발AI-2')
+    expect(design!.textContent ?? '').not.toMatch(/시간|\d+분/)
+    // 지나온 행은 그대로 — 담당·걸린 시간 메타가 비우기에 새지 않는다.
+    const dev = (await screen.findByText('개발')).closest('li')
+    expect(dev).toHaveTextContent('개발AI-2')
+    expect(dev).toHaveTextContent('20분')
+    // 시작 행(첫 자리)의 시작자 메타도 그대로다.
+    const start = (await screen.findByText('분류')).closest('li')
+    expect(start).toHaveTextContent('시작자')
+  })
+
+  // 리뷰 후속 ③ — 정의 id 를 아직 못 받았을 때(workflowId null) 주소에 `workflow=null` 을 남기지 않는다.
+  // run id 로는 실행 상세가 열리므로 링크는 그대로 두고 정의 쪽만 뺀다.
+  test('card_linkOmitsWorkflowParamWhenWorkflowIdNull', async () => {
+    const view = { ...runningView, workflowId: null }
+    renderScreen(card(), { path: '/projects/WP/issues/1', handlers: handlers(view) })
+    const link = await screen.findByRole('link', { name: '자세히 ›' })
+    expect(link).toHaveAttribute('href', '/projects/WP/workflow?view=runs&run=5')
+  })
+
   // 디자인 시스템 07 §7.2 — 에이전트 주체는 Bot 아이콘 하나, 글자 배지·이모지로 대체하지 않는다.
   // 시작 행의 주체는 늘 시작자라 실행 상세 startedBy 의 kind 가 실려야 한다(이름·시각만 넘기면 Bot 표식이 사라진다, WP-2160 코드 리뷰).
   test('에이전트 주체는 Bot 아이콘 하나 — 시작 행에 글자 배지 없음', async () => {
