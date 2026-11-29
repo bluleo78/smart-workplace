@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 
 import { formatDurationMs } from '@/lib/formatters'
 import { curvedPath, edgeCurve, QUESTION_EDGE_STYLE } from '@/lib/graphCurves'
-import { layoutCompactRunGraph, layoutWorkflowGraph, outgoingEdges } from '@/lib/workflowGraphLayout'
+import { compactEdgeCurves, layoutCompactRunGraph, layoutWorkflowGraph, outgoingEdges } from '@/lib/workflowGraphLayout'
 import type { NodePaint } from '@/lib/workflowRuns'
 import type { WorkflowModel } from '@/lib/workflows'
 
@@ -132,8 +132,8 @@ function FullGraph({ model, readOnly, paint, durations, badges }: Omit<Props, 'c
  */
 function CompactGraph({ model, readOnly, paint, durations, currentNode }: Omit<Props, 'compact' | 'currentNode' | 'badges'> & { currentNode: string | null }) {
   const layout = useMemo(() => layoutCompactRunGraph(model, currentNode), [model, currentNode])
-  // 간선 곡선 — 배치가 같으면 다시 계산하지 않는다(FullGraph 와 같은 규칙)
-  const paths = useMemo(() => layout.edges.map((e) => (e.points.length < 2 ? '' : edgeCurve(e.points, layout.nodes, e.from, e.to))), [layout])
+  // 간선 곡선 — 배치가 같으면 다시 계산하지 않는다. 노드·질문 표식·곁 노드·되돌림 라벨을 피한다(compactEdgeCurves)
+  const paths = useMemo(() => compactEdgeCurves(layout).map((c) => c.d), [layout])
   const byKey = new Map(model.nodes.map((n) => [n.key, n]))
   // 지금 질문 곁 노드와 원래 노드를 잇는 짧은 선(WP-2157) — 곁 노드가 없으면 null.
   const askCurrent = layout.askCurrent

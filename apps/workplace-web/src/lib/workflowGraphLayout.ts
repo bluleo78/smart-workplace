@@ -2,6 +2,7 @@
 // 왜: 그리기는 SVG·HTML 로 직접 하므로 자리 계산이 순수 함수여야 jsdom(vitest)에서 칠하기·배지를 셀 단위로 검사할 수 있다.
 import dagre from '@dagrejs/dagre'
 
+import { curvedPath } from './graphCurves'
 import { groupByEndpoints, joinEdgeLabels } from './parallelEdges'
 import { isQuestionPathNode } from './workflow'
 import { outcomeDisplayName } from './workflowNames'
@@ -110,6 +111,27 @@ function extentOf(boxes: CompactBox[], pts: { x: number; y: number }[]) {
     maxX: Math.max(...boxes.map((b) => b.x + b.width), ...pts.map((p) => p.x)),
     maxY: Math.max(...boxes.map((b) => b.y + b.height), ...pts.map((p) => p.y)),
   }
+}
+
+/**
+ * compact 실행 그래프의 간선 곡선 — 간선마다 하나(경로 d 와 곡선 표본), 점이 2개 미만이면 빈 경로.
+ * 장애물은 양 끝을 뺀 노드뿐 아니라 질문 표식·지금 질문 곁 노드·다른 선의 되돌림 라벨 상자도 넣는다(자기 되돌림 라벨은 선 바로 옆이라 뺀다).
+ * 왜(WP-2184 리뷰 후속): 노드만 피하면 곡선이 옆에 붙은 질문 표식·곁 노드나 다른 선의 되돌림 라벨 글자를 지나간다.
+ * 곡선이 상자에 들어가면 curvedPath 가 dagre 점을 잇는 둥근 꺾은선으로 돌아간다 — 배치(layoutCompactRunGraph)가 표식·라벨을
+ * 그 꺾은선 밖(노드 옆·되돌림 선 바깥 여백)에 두므로 돌아간 선은 상자를 지나지 않는다(테스트 compactEdgeCurves_realLayouts_*).
+ */
+export function compactEdgeCurves(layout: CompactRunGraph): { d: string; samples: { x: number; y: number }[] }[] {
+  const marks: CompactBox[] = [...layout.askMarkers, ...(layout.askCurrent ? [layout.askCurrent] : [])]
+  return layout.edges.map((e) => {
+    if (e.points.length < 2) return { d: '', samples: [] }
+    const obstacles: CompactBox[] = [
+      ...layout.nodes.filter((n) => n.key !== e.from && n.key !== e.to),
+      ...marks,
+      ...layout.backLabels.filter((l) => l.from !== e.from || l.to !== e.to),
+    ]
+    const { d, samples } = curvedPath(e.points, { obstacles })
+    return { d, samples }
+  })
 }
 
 /** compact 실행 그래프 자리를 계산한다(순수 함수). */

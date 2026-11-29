@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import { mkAskModel, mkModel } from '@/test/kits/projects/workflowRunFixtures'
 
-import { layoutCompactRunGraph, layoutWorkflowGraph, outgoingEdges } from './workflowGraphLayout'
+import { curvedPath, pathEntersBox } from './graphCurves'
+import { compactEdgeCurves, type CompactRunGraph, layoutCompactRunGraph, layoutWorkflowGraph, outgoingEdges } from './workflowGraphLayout'
 import type { WorkflowModel, WorkflowModelNode } from './workflows'
 
 describe('outgoingEdges 결과 표시 이름', () => {
@@ -221,5 +222,64 @@ describe('layoutCompactRunGraph', () => {
     const g = layoutCompactRunGraph(m, 'q2')
     expect(g.nodes.map((n) => n.key)).toContain('q2')
     expect(g.nodes.map((n) => n.key)).not.toContain('q1')
+  })
+})
+
+// WP-2184 리뷰 후속 — compact 그래프 곡선은 노드뿐 아니라 질문 표식·곁 노드·다른 선의 되돌림 라벨도 피한다(자기 라벨은 빼고).
+// 곡선이 상자에 들어가면 dagre 점을 잇는 꺾은선으로 돌아간다 — 배치가 표식·라벨을 꺾은선 밖에 두므로 꺾은선은 상자를 지나지 않는다.
+describe('compactEdgeCurves', () => {
+  // a → b 두 점 곡선은 세로 접선이라 (59,78) 근처로 휘지만, 곧은 선은 같은 높이에서 x≈73 을 지난다 — 그 사이에 상자를 둔다
+  const points = [{ x: 50, y: 40 }, { x: 150, y: 200 }]
+  const spot = { x: 42, y: 70, width: 20, height: 16 }
+  const base = (over: Partial<CompactRunGraph>): CompactRunGraph => ({
+    nodes: [{ key: 'a', x: 0, y: 0, width: 100, height: 40 }, { key: 'b', x: 100, y: 200, width: 100, height: 40 }],
+    edges: [{ from: 'a', to: 'b', back: false, points }],
+    backLabels: [], askMarkers: [], askCurrent: null, width: 300, height: 300, ...over,
+  })
+  const curved = curvedPath(points).d
+  const avoided = curvedPath(points, { obstacles: [spot] })
+
+  it('compactEdgeCurves_fixture_curveEntersSpot_lineDoesNot', () => {
+    // 픽스처 자체 확인 — 곡선은 상자에 들어가고, 돌아간 꺾은선은 들어가지 않는다
+    expect(pathEntersBox(curvedPath(points).samples, spot)).toBe(true)
+    expect(avoided.curved).toBe(false)
+    expect(pathEntersBox(avoided.samples, spot)).toBe(false)
+  })
+
+  it('compactEdgeCurves_noBoxes_staysCurve', () => {
+    expect(curved).toContain('C')
+    expect(compactEdgeCurves(base({})).map((c) => c.d)).toEqual([curved])
+  })
+
+  it('compactEdgeCurves_avoidsAskMarker', () => {
+    expect(compactEdgeCurves(base({ askMarkers: [{ owner: 'x', askKey: 'x_ask', text: '질문', ...spot }] })).map((c) => c.d)).toEqual([avoided.d])
+  })
+
+  it('compactEdgeCurves_avoidsAskCurrent', () => {
+    expect(compactEdgeCurves(base({ askCurrent: { owner: 'x', askKey: 'x_ask', outcome: 'ask', ...spot } })).map((c) => c.d)).toEqual([avoided.d])
+  })
+
+  it('compactEdgeCurves_avoidsOtherBackLabel_butNotOwn', () => {
+    expect(compactEdgeCurves(base({ backLabels: [{ from: 'x', to: 'y', text: '반려', ...spot }] })).map((c) => c.d)).toEqual([avoided.d])
+    expect(compactEdgeCurves(base({ backLabels: [{ from: 'a', to: 'b', text: '반려', ...spot }] })).map((c) => c.d)).toEqual([curved])
+  })
+
+  it('compactEdgeCurves_shortEdge_empty', () => {
+    expect(compactEdgeCurves(base({ edges: [{ from: 'a', to: 'b', back: false, points: [points[0]] }] })).map((c) => c.d)).toEqual([''])
+  })
+
+  // 실제 배치에서 — 그려지는 선(곡선 또는 돌아간 꺾은선)이 질문 표식·곁 노드·다른 선의 라벨을 지나지 않는다
+  it('compactEdgeCurves_realLayouts_drawnLineClearOfMarkersAndLabels', () => {
+    for (const cur of [null, 'dev', 'dev_ask', 'review', 'review_ask']) {
+      const g = layoutCompactRunGraph(dfbModel(), cur)
+      const curves = compactEdgeCurves(g)
+      g.edges.forEach((e, i) => {
+        const others: Box[] = [
+          ...g.askMarkers, ...(g.askCurrent ? [g.askCurrent] : []),
+          ...g.backLabels.filter((l) => !(l.from === e.from && l.to === e.to)),
+        ]
+        for (const b of others) expect(pathEntersBox(curves[i].samples, b)).toBe(false)
+      })
+    }
   })
 })

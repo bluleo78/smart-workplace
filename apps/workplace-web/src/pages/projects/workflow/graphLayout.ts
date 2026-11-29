@@ -568,7 +568,8 @@ export function isAtLayoutPosition(
  * ReactFlow 에 미리 알려 두면 손잡이를 DOM 에서 재지 않고도 간선 끝점이 정확히 정해진다(측정 전·jsdom 에서도 선이 그려진다).
  * 이 id·자리는 WorkflowGraphShapes 의 Handle 과 같아야 한다.
  * s-* id 는 느슨한 연결 모드에서 출발 손잡이이자 도착 손잡이(targetHandle)로 함께 쓰인다 — 이름을 바꾸거나 t-* 를 더하지 않는다.
- * 질문 노드(opts.question, WP-2184)는 알약 크기(nodeSize 와 같은 질문 여부)의 네 변 가운데 — 도형이어도 알약으로 그리므로 도형 보정을 하지 않는다.
+ * 질문 노드(opts.question, WP-2184)는 알약 크기(nodeSize 와 같은 질문 여부)의 네 변 가운데 — opts.question 은 알약으로 그리는 노드에만 준다.
+ * 도형(마름모·원) 질문 노드는 알약 대상(pillKeys)에서 빠져 도형 그대로 그리므로 question 없이 불러 도형 보정을 받는다.
  */
 export function flowHandles(node: GraphNode, opts?: { question?: boolean }): NodeHandle[] {
   const size = nodeSize(node, opts)

@@ -1,7 +1,7 @@
 // 워크플로우 편집 그래프의 그림 조각(WP-2089) — 노드 모양(카드·마름모·원·질문 알약), dagre 점을 지나는 곡선 간선, 범례.
 // 왜 따로 두나: 편집기 본체(WorkflowGraphEditor)는 상태·편집을, 이 파일은 그리기만 맡아 둘 다 읽기 쉽게 하려는 것이다.
 import {
-  BaseEdge, type Edge, EdgeLabelRenderer, type EdgeProps, getSmoothStepPath, Handle, type Node, type NodeProps, Position,
+  BaseEdge, type Edge, EdgeLabelRenderer, type EdgeProps, getBezierPath, Handle, type Node, type NodeProps, Position,
   useInternalNode,
 } from '@xyflow/react'
 import { MessageCircle } from 'lucide-react'
@@ -223,7 +223,9 @@ export interface RoutedEdgeData extends Record<string, unknown> {
 
 /**
  * 간선 — 양 끝 노드가 배치 계산 때 자리 그대로면 dagre 점을 지나는 곡선(data.path)을 그리고 라벨을 dagre 가 비워 둔 자리에 둔다.
- * 한쪽이라도 옮겨졌으면(끌기 중·저장 좌표) 그 점들이 노드를 뚫으므로 기본 smoothstep 경로·중간 라벨로 그린다.
+ * 한쪽이라도 옮겨졌으면(끌기 중·저장 좌표) 그 점들이 노드를 뚫으므로 두 손잡이를 잇는 베지어 곡선·중간 라벨로 그린다.
+ * 왜 곡선인가(WP-2184 리뷰 후속): 이 PR 전에 「자동 정렬」로 저장한 워크플로우는 새 배치와 좌표가 달라 늘 이 경로로 그려지는데,
+ * 꺾은선(smoothstep)이면 「선은 부드러운 곡선」이 그 워크플로우에서만 보이지 않는다.
  * 지금 자리는 ReactFlow 의 sourceX/Y(손잡이 좌표)가 아니라 스토어의 노드 position 으로 본다 — 배치 결과와 같은 기준(왼쪽 위)이다.
  */
 export function RoutedEdge(props: EdgeProps<Edge<RoutedEdgeData, 'routed'>>) {
@@ -240,7 +242,7 @@ export function RoutedEdge(props: EdgeProps<Edge<RoutedEdgeData, 'routed'>>) {
     path = data.path
     labelAt = data.labelPos
   } else {
-    const [d, lx, ly] = getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition })
+    const [d, lx, ly] = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition })
     path = d
     labelAt = { x: lx, y: ly }
   }
