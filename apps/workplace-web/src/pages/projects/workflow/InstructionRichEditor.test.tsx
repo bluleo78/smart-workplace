@@ -199,6 +199,25 @@ describe('InstructionRichEditor', () => {
     expect(box.textContent).not.toContain('평문')
   })
 
+  it('실제 선택을 잘라내도(ProseMirror 가 선택을 지워 target 이 떨어져도) 표지가 붙는다', async () => {
+    const { box } = await setup({ value: '# 제목\n\n본문' })
+    // 전체 선택(Ctrl+A)으로 ProseMirror 상태에 실제 선택을 만든 뒤 잘라내, ProseMirror 가 클립보드를 직접 쓰게 한다.
+    box.focus()
+    fireEvent.keyDown(box, { key: 'a', ctrlKey: true })
+    const h = box.querySelector('h1')!
+    const data: Record<string, string> = {}
+    fireEvent.cut(h, {
+      clipboardData: {
+        getData: (t: string) => data[t] ?? '',
+        setData: (t: string, v: string) => { data[t] = v },
+        clearData: () => { for (const k of Object.keys(data)) delete data[k] },
+        types: [],
+      },
+    })
+    expect(h.isConnected).toBe(false)
+    expect(data['text/html'] ?? '').toContain('data-wp-instruction-clip')
+  })
+
   it('편집기를 닫았다 새로 띄운 창(다른 노드 지시)에 붙여도 표지로 구조를 유지한다', async () => {
     const first = await setup()
     const marked = copyFrom(first.box, '<p data-pm-slice="1 1 []">노드A표</p>')

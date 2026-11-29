@@ -136,19 +136,31 @@ export function InstructionRichEditor({
   })
 
   // 복사·잘라내기 출처 표지 — 편집기 안 복사일 때 ProseMirror 가 쓴 클립보드 html 의 첫 요소에 CLIP_MARK 를 더한다.
-  // ProseMirror 의 copy 처리는 편집기 요소에서 끝나므로 document 의 버블 단계(그 뒤)에서 덧붙인다. 상태를 들지 않아 창을 닫았다 열어도 유지된다.
+  // ProseMirror 의 copy 처리는 편집기 요소에서 끝나므로 덧붙임은 document 의 버블 단계(그 뒤)에서 한다.
+  // 다만 cut 은 ProseMirror 가 클립보드를 쓴 직후 선택을 지워 target 이 DOM 에서 떨어지므로, 출처(편집기 안인가)는 그 전인 capture 단계에서 판정해 둔다.
+  // 판정값은 이 effect 안 변수라 창을 닫았다 열어도 클립보드 html 의 표지만 남는다.
   useEffect(() => {
     if (!editor) return
+    let fromEditor = false
+    const detect = (e: ClipboardEvent) => {
+      fromEditor = e.target instanceof Node && editor.view.dom.contains(e.target)
+    }
     const mark = (e: ClipboardEvent) => {
-      if (!(e.target instanceof Node) || !editor.view.dom.contains(e.target)) return
+      const own = fromEditor
+      fromEditor = false
+      if (!own) return
       const cd = e.clipboardData
       const html = cd?.getData('text/html')
       if (!cd || !html || !html.includes('data-pm-slice') || html.includes(CLIP_MARK)) return
       cd.setData('text/html', html.replace(/<([a-zA-Z][^\s>/]*)/, `<$1 ${CLIP_MARK}`))
     }
+    document.addEventListener('copy', detect, true)
+    document.addEventListener('cut', detect, true)
     document.addEventListener('copy', mark)
     document.addEventListener('cut', mark)
     return () => {
+      document.removeEventListener('copy', detect, true)
+      document.removeEventListener('cut', detect, true)
       document.removeEventListener('copy', mark)
       document.removeEventListener('cut', mark)
     }
