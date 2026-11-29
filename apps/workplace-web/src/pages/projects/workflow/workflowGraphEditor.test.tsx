@@ -91,8 +91,10 @@ vi.mock('@xyflow/react', async (importOriginal) => {
         ...flow,
         setViewport: (v: { x: number; y: number; zoom: number }, o?: { duration?: number }) => {
           flowSpy.setViewport.push(v)
-          // 시야를 고정한 테스트에서는 실제로 옮기지 않는다 — 멈춘 시계(performance.now)로 d3 애니메이션이 끝나지 않는다
-          return flowSpy.viewport ? Promise.resolve(true) : flow.setViewport(v, o)
+          // 시야를 고정한 테스트에서는 실제로 옮기지 않는다 — 멈춘 시계(performance.now)로 d3 애니메이션이 끝나지 않는다.
+          // 그래서 끝나지 않는 promise 를 돌려 애니메이션이 아직 도는 중으로 둔다 — 바로 풀면 animateTo 가 목표 시야(revealTarget)를
+          // 곧바로 지워, 「진행 중 목표 시야를 기준으로 본다」를 확인할 수 없다(WP-2189 의 promise 기반 목표 지우기와 WP-2184 테스트를 합친 손 머지).
+          return flowSpy.viewport ? new Promise<boolean>(() => {}) : flow.setViewport(v, o)
         },
         getViewport: () => flowSpy.viewport ?? flow.getViewport(),
       }), [flow])
