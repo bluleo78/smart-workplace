@@ -255,9 +255,11 @@ public class GeniaLoginSessionRepository {
   /**
    * 진행 끝 반영 — 임대 토큰이 일치할 때만(비밀 NULL·임대 해제 포함). 반영했으면 true.
    *
+   * <p>expires_at 은 언제나 진행 만료 시각 그대로다(WP-2174 리뷰 후속) — 성공 토큰 만료(수십 일)로 덮어써 버리면
+   * sweep·clearExpiredSecrets 가 그 시각까지 기다려야 해 회수 못 한 result_token_enc 가 토큰 만료까지 남는다. 토큰 만료는 응답용이라 이
+   * 저장소에 쓰지 않고 서비스가 성공 응답에만 싣는다.
+   *
    * @param resultTokenEnc 개인 비서 성공 accessToken 암호문(관리자 진행은 null — 기존 값도 NULL 로 함께 쓴다)
-   * @param tokenExpiresAt 토큰 만료 시각 — 개인 비서 성공에서만 준다. 이때 진행 만료 시각을 토큰 만료로 바꿔 성공 응답의 expiresAt 이 토큰
-   *     만료 시각이 되게 한다(시작·대기의 expiresAt 은 진행 만료). null 이면 만료 시각은 그대로다(관리자 흐름 무변경)
    */
   public boolean finish(
       String loginId,
@@ -267,10 +269,8 @@ public class GeniaLoginSessionRepository {
       String errorMessage,
       Long resultAccountId,
       String resultEmail,
-      String resultTokenEnc,
-      Instant tokenExpiresAt) {
-    var update =
-        dsl.update(GENIA_LOGIN_SESSION)
+      String resultTokenEnc) {
+    return dsl.update(GENIA_LOGIN_SESSION)
             .set(GENIA_LOGIN_SESSION.STATUS, status)
             .set(GENIA_LOGIN_SESSION.ERROR_MESSAGE, errorMessage)
             .set(GENIA_LOGIN_SESSION.RESULT_ACCOUNT_ID, resultAccountId)
@@ -280,9 +280,7 @@ public class GeniaLoginSessionRepository {
             .setNull(GENIA_LOGIN_SESSION.STATE_ENC)
             .setNull(GENIA_LOGIN_SESSION.POLL_LEASE_TOKEN)
             .setNull(GENIA_LOGIN_SESSION.POLL_LEASE_UNTIL)
-            .set(GENIA_LOGIN_SESSION.UPDATED_AT, ts(now));
-    if (tokenExpiresAt != null) update.set(GENIA_LOGIN_SESSION.EXPIRES_AT, ts(tokenExpiresAt));
-    return update
+            .set(GENIA_LOGIN_SESSION.UPDATED_AT, ts(now))
             .where(GENIA_LOGIN_SESSION.LOGIN_ID.eq(loginId))
             .and(GENIA_LOGIN_SESSION.POLL_LEASE_TOKEN.eq(token))
             .execute()
@@ -291,7 +289,8 @@ public class GeniaLoginSessionRepository {
 
   /**
    * 임대 토큰 없이 대기 중인 진행을 성공으로 끝낸다 — 계정 저장(또는 성공 토큰 기록)한 뒤 임대가 끊겨 토큰 조건 {@link #finish} 가 0건일 때만 쓴다.
-   * 대기 중일 때만(이미 끝났으면 0건) 반영하고 비밀을 지우며 임대를 푼다. 파라미터 의미는 {@link #finish} 와 같다.
+   * 대기 중일 때만(이미 끝났으면 0건) 반영하고 비밀을 지우며 임대를 푼다. 파라미터 의미는 {@link #finish} 와 같다(expires_at 은 진행 만료로
+   * 그대로).
    */
   public boolean finishPendingWithoutLease(
       String loginId,
@@ -299,10 +298,8 @@ public class GeniaLoginSessionRepository {
       Instant now,
       Long resultAccountId,
       String resultEmail,
-      String resultTokenEnc,
-      Instant tokenExpiresAt) {
-    var update =
-        dsl.update(GENIA_LOGIN_SESSION)
+      String resultTokenEnc) {
+    return dsl.update(GENIA_LOGIN_SESSION)
             .set(GENIA_LOGIN_SESSION.STATUS, "SUCCEEDED")
             .setNull(GENIA_LOGIN_SESSION.ERROR_MESSAGE)
             .set(GENIA_LOGIN_SESSION.RESULT_ACCOUNT_ID, resultAccountId)
@@ -312,9 +309,7 @@ public class GeniaLoginSessionRepository {
             .setNull(GENIA_LOGIN_SESSION.STATE_ENC)
             .setNull(GENIA_LOGIN_SESSION.POLL_LEASE_TOKEN)
             .setNull(GENIA_LOGIN_SESSION.POLL_LEASE_UNTIL)
-            .set(GENIA_LOGIN_SESSION.UPDATED_AT, ts(now));
-    if (tokenExpiresAt != null) update.set(GENIA_LOGIN_SESSION.EXPIRES_AT, ts(tokenExpiresAt));
-    return update
+            .set(GENIA_LOGIN_SESSION.UPDATED_AT, ts(now))
             .where(GENIA_LOGIN_SESSION.LOGIN_ID.eq(loginId))
             // 남의 진행은 사용자 조건으로 거른다(find·claimForSave·deleteByLoginId 와 같은 가드).
             .and(GENIA_LOGIN_SESSION.USER_ID.eq(userId))

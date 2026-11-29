@@ -127,13 +127,15 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
     GeniaLoginService a = instanceA();
     String id = a.start(user, new GeniaLoginStartRequest("라벨", null)).id();
 
-    GeniaLoginResponse viaB = instanceB().status(user, id);
+    GeniaLoginResponse viaB =
+        instanceB().status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
     assertThat(viaB.status()).isEqualTo("SUCCEEDED");
     assertThat(viaB.accountId()).isNotNull();
     assertThat(accountCount()).isEqualTo(1);
 
     // 같은 결과를 다른 파드에서도 멱등으로 받는다 — 폴링이 더 일어나지 않는다.
-    GeniaLoginResponse viaA = instance(t0.plusSeconds(10)).status(user, id);
+    GeniaLoginResponse viaA =
+        instance(t0.plusSeconds(10)).status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
     assertThat(viaA.status()).isEqualTo("SUCCEEDED");
     assertThat(viaA.accountId()).isEqualTo(viaB.accountId());
     verify(client, times(1)).poll(anyString(), anyString());
@@ -146,9 +148,10 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
     GeniaLoginService a = instanceA();
     String id = a.start(user, new GeniaLoginStartRequest(null, null)).id();
 
-    instanceB().cancel(user, id);
+    instanceB().cancel(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
 
-    assertThatThrownBy(() -> a.status(user, id)).isInstanceOf(GeniaLoginNotFoundException.class);
+    assertThatThrownBy(() -> a.status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT))
+        .isInstanceOf(GeniaLoginNotFoundException.class);
   }
 
   @Test
@@ -172,14 +175,15 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             () -> {
               TenantContext.set(1L);
               try {
-                return a.status(user, id);
+                return a.status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
               } finally {
                 TenantContext.clear();
               }
             });
     assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
     // 첫 조회가 임대를 쥐고 폴링 중 — 다른 파드의 조회는 폴링하지 않고 지금 상태를 돌려준다.
-    GeniaLoginResponse second = instanceB().status(user, id);
+    GeniaLoginResponse second =
+        instanceB().status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
     assertThat(second.status()).isEqualTo("PENDING");
     release.countDown();
     assertThat(first.get(10, TimeUnit.SECONDS).status()).isEqualTo("PENDING");
@@ -208,7 +212,7 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             () -> {
               TenantContext.set(1L);
               try {
-                return b.status(user, id);
+                return b.status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
               } catch (GeniaLoginNotFoundException e) {
                 return e;
               } finally {
@@ -217,7 +221,7 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             });
     assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
     // 폴링 응답을 기다리는 사이 다른 파드에서 취소가 끝난다.
-    instanceA().cancel(user, id);
+    instanceA().cancel(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
     release.countDown();
     polling.get(10, TimeUnit.SECONDS);
 
@@ -252,20 +256,22 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             () -> {
               TenantContext.set(1L);
               try {
-                return poller.status(user, id);
+                return poller.status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
               } finally {
                 TenantContext.clear();
               }
             });
     assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
     // 폴링 응답을 기다리는 사이 만료 시각이 지난 다른 파드가 조회한다 — 임대가 살아 있어 EXPIRED 로 끝내지 않는다.
-    GeniaLoginResponse during = instance(t0.plusSeconds(25)).status(user, id);
+    GeniaLoginResponse during =
+        instance(t0.plusSeconds(25)).status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
     assertThat(during.status()).isEqualTo("PENDING");
     release.countDown();
     polling.get(10, TimeUnit.SECONDS);
 
     // 결과가 일관된다 — 계정이 저장됐으면 상태도 SUCCEEDED.
-    GeniaLoginResponse last = instance(t0.plusSeconds(26)).status(user, id);
+    GeniaLoginResponse last =
+        instance(t0.plusSeconds(26)).status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
     assertThat(last.status()).isEqualTo("SUCCEEDED");
     assertThat(last.accountId()).isNotNull();
     assertThat(accountCount()).isEqualTo(1);
@@ -293,10 +299,18 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
                     t0.plusSeconds(5).plus(GeniaLoginService.MIN_POLL_LEASE)));
     assertThat(leased).isTrue();
     // 임대 안에서는 다른 파드도 폴링하지 않는다.
-    assertThat(instance(t0.plusSeconds(20)).status(user, id).status()).isEqualTo("PENDING");
+    assertThat(
+            instance(t0.plusSeconds(20))
+                .status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT)
+                .status())
+        .isEqualTo("PENDING");
     verify(client, times(0)).poll(anyString(), anyString());
     // 임대가 지나면 이어받아 폴링한다.
-    assertThat(instance(t0.plusSeconds(36)).status(user, id).status()).isEqualTo("PENDING");
+    assertThat(
+            instance(t0.plusSeconds(36))
+                .status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT)
+                .status())
+        .isEqualTo("PENDING");
     verify(client, times(1)).poll(anyString(), anyString());
   }
 
@@ -312,7 +326,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
         .poll(anyString(), anyString());
     String id = instanceA().start(user, new GeniaLoginStartRequest(null, null)).id();
 
-    GeniaLoginResponse res = instanceB().status(user, id);
+    GeniaLoginResponse res =
+        instanceB().status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
 
     assertThat(res.status()).isEqualTo("FAILED");
     assertThat(res.errorMessage()).isEqualTo(GeniaLoginService.MSG_POLL_ERROR);
@@ -328,7 +343,11 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
     assertThat(row.getVerifierEnc()).isNull();
     assertThat(row.getStateEnc()).isNull();
     // 끝났으니 다른 파드가 다시 폴링하지 않는다.
-    assertThat(instance(t0.plusSeconds(60)).status(user, id).status()).isEqualTo("FAILED");
+    assertThat(
+            instance(t0.plusSeconds(60))
+                .status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT)
+                .status())
+        .isEqualTo("FAILED");
     verify(client, times(1)).poll(anyString(), anyString());
   }
 
@@ -365,7 +384,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             props);
     String id = instanceA().start(user, new GeniaLoginStartRequest(null, null)).id();
 
-    assertThat(svc.status(user, id).status()).isEqualTo("SUCCEEDED");
+    assertThat(svc.status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT).status())
+        .isEqualTo("SUCCEEDED");
 
     verify(spyRepo)
         .claimForSave(
@@ -397,7 +417,6 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any(),
-            org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any());
     GeniaLoginService svc =
         new GeniaLoginService(
@@ -411,7 +430,7 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             props);
     String id = instanceA().start(user, new GeniaLoginStartRequest(null, null)).id();
 
-    GeniaLoginResponse res = svc.status(user, id);
+    GeniaLoginResponse res = svc.status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
 
     assertThat(res.status()).isEqualTo("SUCCEEDED");
     assertThat(res.accountId()).isNotNull();
@@ -456,7 +475,6 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any(),
-            org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any());
     GeniaLoginService saver =
         new GeniaLoginService(
@@ -475,14 +493,15 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             () -> {
               TenantContext.set(1L);
               try {
-                return saver.status(user, id);
+                return saver.status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
               } finally {
                 TenantContext.clear();
               }
             });
     assertThat(saving.await(10, TimeUnit.SECONDS)).isTrue();
     // 폴링 임대(30초)가 한참 지난 t0+100 — 진행 만료(약 10분 뒤) 전이라 다른 파드는 이어받지 않는다.
-    GeniaLoginResponse during = instance(t0.plusSeconds(100)).status(user, id);
+    GeniaLoginResponse during =
+        instance(t0.plusSeconds(100)).status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
     assertThat(during.status()).isEqualTo("PENDING");
     verify(client, times(1)).poll(anyString(), anyString());
     release.countDown();
@@ -498,7 +517,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
     doReturn(success("a@iacloud.kr")).when(client).poll(anyString(), anyString());
     String pending = instanceA().start(user2, new GeniaLoginStartRequest(null, null)).id();
     String done = instanceA().start(user, new GeniaLoginStartRequest(null, null)).id();
-    GeniaLoginResponse finished = instanceB().status(user, done);
+    GeniaLoginResponse finished =
+        instanceB().status(user, done, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
     assertThat(finished.status()).isEqualTo("SUCCEEDED");
 
     Boolean overFinished =
@@ -506,17 +526,20 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             1L,
             () ->
                 repo.finishPendingWithoutLease(
-                    done, user, t0.plusSeconds(9), 999_999L, "x@iacloud.kr", null, null));
+                    done, user, t0.plusSeconds(9), 999_999L, "x@iacloud.kr", null));
     Boolean otherUser =
         callInTenant(
             1L,
             () ->
                 repo.finishPendingWithoutLease(
-                    pending, user, t0.plusSeconds(9), 999_999L, "x@iacloud.kr", null, null));
+                    pending, user, t0.plusSeconds(9), 999_999L, "x@iacloud.kr", null));
 
     assertThat(overFinished).isFalse();
     assertThat(otherUser).isFalse();
-    assertThat(instance(t0.plusSeconds(10)).status(user, done).accountId())
+    assertThat(
+            instance(t0.plusSeconds(10))
+                .status(user, done, GeniaLoginService.SaveTarget.AGENT_ACCOUNT)
+                .accountId())
         .isEqualTo(finished.accountId());
   }
 
@@ -550,17 +573,25 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             () -> {
               TenantContext.set(1L);
               try {
-                return hung.status(user, id);
+                return hung.status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
               } finally {
                 TenantContext.clear();
               }
             });
     assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
     // 임대 안(t0+20)에서는 다른 파드도 폴링하지 않는다.
-    assertThat(instance(t0.plusSeconds(20)).status(user, id).status()).isEqualTo("PENDING");
+    assertThat(
+            instance(t0.plusSeconds(20))
+                .status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT)
+                .status())
+        .isEqualTo("PENDING");
     assertThat(calls.get()).isEqualTo(1);
     // 임대가 끝난 뒤(t0+36) 다른 파드가 이어받아 폴링한다(SlowDown → 간격이 1+5초로 늘어난다).
-    assertThat(instance(t0.plusSeconds(36)).status(user, id).status()).isEqualTo("PENDING");
+    assertThat(
+            instance(t0.plusSeconds(36))
+                .status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT)
+                .status())
+        .isEqualTo("PENDING");
     assertThat(calls.get()).isEqualTo(2);
     // 멈췄던 파드가 돌아와도 토큰이 달라 이어받은 쪽이 늘린 간격을 덮지 않는다.
     release.countDown();
@@ -638,7 +669,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
                 .where(GENIA_LOGIN_SESSION.LOGIN_ID.eq(id))
                 .execute());
 
-    assertThat(instanceB().status(user, id).status()).isEqualTo("EXPIRED");
+    assertThat(instanceB().status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT).status())
+        .isEqualTo("EXPIRED");
     verify(client, times(0)).poll(anyString(), anyString());
   }
 
@@ -655,7 +687,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             repo.tryAcquireLease(
                 id, java.util.UUID.randomUUID(), t0.plusSeconds(15), t0.plusSeconds(45)));
 
-    GeniaLoginResponse res = instance(t0.plusSeconds(25)).status(user, id);
+    GeniaLoginResponse res =
+        instance(t0.plusSeconds(25)).status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
 
     assertThat(res.status()).isEqualTo("PENDING");
     assertThat(res.authorizeUrl()).isNull();
@@ -696,9 +729,12 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
     String second = instanceB().start(user, new GeniaLoginStartRequest(null, null)).id();
 
     assertThat(second).isNotEqualTo(first);
-    assertThatThrownBy(() -> instanceA().status(user, first))
+    assertThatThrownBy(
+            () -> instanceA().status(user, first, GeniaLoginService.SaveTarget.AGENT_ACCOUNT))
         .isInstanceOf(GeniaLoginNotFoundException.class);
-    assertThat(instanceA().status(user, second).status()).isEqualTo("PENDING");
+    assertThat(
+            instanceA().status(user, second, GeniaLoginService.SaveTarget.AGENT_ACCOUNT).status())
+        .isEqualTo("PENDING");
     long rows = callInTenant(1L, () -> baseDsl.fetchCount(GENIA_LOGIN_SESSION));
     assertThat(rows).isEqualTo(1);
   }
@@ -708,10 +744,13 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
     stubStart();
     String id = instanceA().start(user, new GeniaLoginStartRequest(null, null)).id();
 
-    assertThatThrownBy(() -> instanceB().status(user2, id))
+    assertThatThrownBy(
+            () -> instanceB().status(user2, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT))
         .isInstanceOf(GeniaLoginNotFoundException.class);
-    instanceB().cancel(user2, id); // 남의 진행 취소는 조용히 무시된다.
-    assertThat(instanceA().status(user, id).status()).isEqualTo("PENDING");
+    instanceB()
+        .cancel(user2, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT); // 남의 진행 취소는 조용히 무시된다.
+    assertThat(instanceA().status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT).status())
+        .isEqualTo("PENDING");
   }
 
   @Test
@@ -725,7 +764,7 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
     TenantContext.set(t2);
 
     String id = instanceA().start(user, new GeniaLoginStartRequest(null, null)).id();
-    GeniaLoginResponse r = instanceB().status(user, id);
+    GeniaLoginResponse r = instanceB().status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
 
     assertThat(r.status()).isEqualTo("PENDING");
     List<Long> rowTenants =
@@ -739,7 +778,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
     assertThat(rowTenants).containsExactly(t2);
     // 다른 테넌트에서는 보이지 않는다.
     TenantContext.set(1L);
-    assertThatThrownBy(() -> instanceA().status(user, id))
+    assertThatThrownBy(
+            () -> instanceA().status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT))
         .isInstanceOf(GeniaLoginNotFoundException.class);
   }
 
@@ -768,7 +808,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
     assertThat(encryption.decrypt(pending.getStateEnc())).isEqualTo(STATE);
     assertThat(pending.getVerifierEnc()).isNotNull();
 
-    assertThat(instanceB().status(user, id).status()).isEqualTo("SUCCEEDED");
+    assertThat(instanceB().status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT).status())
+        .isEqualTo("SUCCEEDED");
 
     assertThat(encryption.decrypt(pending.getVerifierEnc())).isEqualTo(polledVerifier.get());
     var done =
@@ -813,20 +854,25 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             () -> {
               TenantContext.set(1L);
               try {
-                return stale.status(user, id);
+                return stale.status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
               } finally {
                 TenantContext.clear();
               }
             });
     assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
     // 임대(약 30초)가 끊긴 시각의 다른 파드가 임대를 이어받아 폴링하고(대기) 임대를 푼다.
-    GeniaLoginResponse taken = instance(t0.plusSeconds(100)).status(user, id);
+    GeniaLoginResponse taken =
+        instance(t0.plusSeconds(100)).status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
     assertThat(taken.status()).isEqualTo("PENDING");
     release.countDown();
     polling.get(10, TimeUnit.SECONDS);
 
     assertThat(accountCount()).isZero();
-    assertThat(instance(t0.plusSeconds(100)).status(user, id).status()).isEqualTo("PENDING");
+    assertThat(
+            instance(t0.plusSeconds(100))
+                .status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT)
+                .status())
+        .isEqualTo("PENDING");
   }
 
   /** 폴링 성공을 받은 뒤 저장 직전에(임대 확인 전에) 취소가 커밋되면 계정을 저장하지 않는다. 취소(행 삭제)로 확인한다. */
@@ -851,7 +897,7 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             () -> {
               TenantContext.set(1L);
               try {
-                return b.status(user, id);
+                return b.status(user, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
               } finally {
                 TenantContext.clear();
               }
@@ -884,8 +930,11 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
 
     assertThat(myId).isNotEqualTo(adminId);
     // 간격(1초) 전이라 폴링 없이 대기 상태만 본다.
-    assertThat(instance(t0).status(user, adminId).status()).isEqualTo("PENDING");
-    assertThat(instance(t0).status(user, myId).status()).isEqualTo("PENDING");
+    assertThat(
+            instance(t0).status(user, adminId, GeniaLoginService.SaveTarget.AGENT_ACCOUNT).status())
+        .isEqualTo("PENDING");
+    assertThat(instance(t0).status(user, myId, GeniaLoginService.SaveTarget.MY_ASSISTANT).status())
+        .isEqualTo("PENDING");
     long rows =
         callInTenant(
             1L,
@@ -923,7 +972,7 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
                 GeniaLoginService.SaveTarget.MY_ASSISTANT)
             .id();
 
-    GeniaLoginResponse res = svc.status(user, id);
+    GeniaLoginResponse res = svc.status(user, id, GeniaLoginService.SaveTarget.MY_ASSISTANT);
 
     assertThat(res.status()).isEqualTo("SUCCEEDED");
     assertThat(res.accessToken()).isEqualTo("tok-multi");
@@ -934,10 +983,9 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
     assertThat(res.accountId()).isNull();
     assertThat(accountCount()).isZero();
 
-    // 성공 반영: 토큰은 암호문으로, 만료는 토큰 만료로 남는다(관리자 흐름과 달리 계정 id 는 없다).
+    // 성공 반영: 토큰은 암호문으로 남고(관리자 흐름과 달리 계정 id 는 없다) 행(expires_at)은 진행 만료를 그대로
+    // 지킨다 — 토큰 만료는 응답용이라 행에 쓰지 않는다(WP-2174 리뷰 후속).
     org.mockito.ArgumentCaptor<String> tokenEnc = org.mockito.ArgumentCaptor.forClass(String.class);
-    org.mockito.ArgumentCaptor<Instant> tokenExp =
-        org.mockito.ArgumentCaptor.forClass(Instant.class);
     verify(spyRepo)
         .finish(
             org.mockito.ArgumentMatchers.eq(id),
@@ -947,11 +995,9 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             org.mockito.ArgumentMatchers.isNull(),
             org.mockito.ArgumentMatchers.isNull(),
             org.mockito.ArgumentMatchers.eq("a@iacloud.kr"),
-            tokenEnc.capture(),
-            tokenExp.capture());
+            tokenEnc.capture());
     assertThat(tokenEnc.getValue()).isNotEqualTo("tok-multi"); // 평문이 아니라 암호문으로 쓴다
     assertThat(encryption.decrypt(tokenEnc.getValue())).isEqualTo("tok-multi");
-    assertThat(tokenExp.getValue()).isEqualTo(TOKEN_EXPIRES);
 
     // 응답에 실린 토큰은 회수됐다 — 행의 암호문은 지워지고 이메일·상태만 남는다. 다음 조회부터 토큰은 없다.
     var row =
@@ -965,6 +1011,63 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
     assertThat(row.getResultTokenEnc()).isNull();
     assertThat(row.getResultEmail()).isEqualTo("a@iacloud.kr");
     assertThat(row.getStatus()).isEqualTo("SUCCEEDED");
-    assertThat(svc.status(user, id).accessToken()).isNull();
+    // 진행 만료는 지켰다 — 토큰 만료(수십 일)로 덮으면 sweep 이 그 시각까지 기다려 회수 못 한 암호문이 남는다.
+    assertThat(row.getExpiresAt().toInstant()).isBefore(TOKEN_EXPIRES);
+    assertThat(svc.status(user, id, GeniaLoginService.SaveTarget.MY_ASSISTANT).accessToken())
+        .isNull();
+  }
+
+  /**
+   * 폴링이 성공을 받았어도 저장되지 않은 행(다른 파드가 이어받아 임대를 빼앗긴 경우)에는 토큰 만료를 싣지 않는다 — 응답의 expiresAt 은 그 상태에서도 진행
+   * 만료여야 같은 필드명의 뜻이 유지된다. 실패(FAILED)·만료(EXPIRED)로 끝난 행도 같은 값이다(WP-2174 리뷰 후속).
+   */
+  @Test
+  void personalSuccessWithoutSave_reportsProgressExpiry() throws Exception {
+    stubStart();
+    doReturn(success("a@iacloud.kr")).when(client).poll(anyString(), anyString());
+    GeniaLoginSessionRepository spyRepo =
+        org.mockito.Mockito.spy(new GeniaLoginSessionRepository(baseDsl));
+    // 저장 직전 임대 확인이 0건 — 폴링 응답을 받는 사이 다른 파드가 이어받아 계정을 저장하지 못한 경우를 흉내 낸다.
+    doReturn(false)
+        .when(spyRepo)
+        .claimForSave(
+            anyString(),
+            org.mockito.ArgumentMatchers.anyLong(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any());
+    GeniaLoginService svc =
+        new GeniaLoginService(
+            client,
+            accountService,
+            spyRepo,
+            encryption,
+            txManager,
+            Clock.fixed(t0.plusSeconds(5), ZoneOffset.UTC),
+            GeniaLoginService.MIN_POLL_LEASE,
+            props);
+    String id =
+        instanceA()
+            .start(
+                user,
+                new GeniaLoginStartRequest(null, null),
+                GeniaLoginService.SaveTarget.MY_ASSISTANT)
+            .id();
+
+    GeniaLoginResponse res = svc.status(user, id, GeniaLoginService.SaveTarget.MY_ASSISTANT);
+
+    assertThat(res.status()).isEqualTo("PENDING");
+    assertThat(res.accessToken()).isNull();
+    var row =
+        callInTenant(
+            1L,
+            () ->
+                baseDsl
+                    .selectFrom(GENIA_LOGIN_SESSION)
+                    .where(GENIA_LOGIN_SESSION.LOGIN_ID.eq(id))
+                    .fetchOne());
+    // 진행 만료를 그대로 실었다 — 토큰 만료(TOKEN_EXPIRES, 수십 일 뒤)가 실리면 필드의 뜻이 달라진다.
+    assertThat(res.expiresAt()).isEqualTo(row.getExpiresAt().toInstant());
+    assertThat(res.expiresAt()).isBefore(TOKEN_EXPIRES);
   }
 }

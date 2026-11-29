@@ -145,8 +145,8 @@ public class PersonalAssistantService {
     // WP-2174: Gen:iA 로그인 메타 병합 — 연결됨 화면이 로그인 출처·이메일·만료일을 그대로 읽는다(직접 붙인 연결은 셋 다 null).
     String loginSource = metaOpt.map(OAuthTokenMetaResponse::loginSource).orElse(null);
     String loginEmail = metaOpt.map(OAuthTokenMetaResponse::loginEmail).orElse(null);
-    // 만료 시각은 ISO-8601(UTC) 문자열로 — login_expires_at(TIMESTAMP) 은 쓸 때·읽을 때 같은 서버 기본 시간대로 왕복해
-    // 오프셋 손실이 없고, 출력은 Instant 표기라 다른 Instant 필드(tokenLastUsedAt 등)와 같은 꼴이 된다.
+    // 만료 시각은 ISO-8601(UTC) 문자열로 — login_expires_at(timestamptz) 를 OffsetDateTime 으로 읽어
+    // 출력은 Instant 표기라 다른 Instant 필드(tokenLastUsedAt 등)와 같은 꼴이 된다(WP-2174 리뷰 후속).
     String loginExpiresAt =
         metaOpt
             .flatMap(m -> Optional.ofNullable(m.loginExpiresAt()))

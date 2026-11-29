@@ -41,16 +41,20 @@ public class AdminGeniaLoginController {
         .body(service.start((Long) auth.getPrincipal(), req));
   }
 
-  /** 진행 상태 — 웹이 2초마다 부른다. 이 호출 안에서 간격이 됐을 때만 Gen:iA 를 폴링한다. 없음·남의 것 404. */
+  /**
+   * 진행 상태 — 웹이 2초마다 부른다. 이 호출 안에서 간격이 됐을 때만 Gen:iA 를 폴링한다. 없음·남의 것·개인 비서(MY_ASSISTANT) 진행
+   * 404(WP-2174 리뷰 후속).
+   */
   @GetMapping("/{loginId}")
   public GeniaLoginResponse status(Authentication auth, @PathVariable String loginId) {
-    return service.status((Long) auth.getPrincipal(), loginId);
+    return service.status(
+        (Long) auth.getPrincipal(), loginId, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
   }
 
-  /** 진행 취소(204) — 없어도 204(창 닫기 취소는 멱등). */
+  /** 진행 취소(204) — 없어도 204(창 닫기 취소는 멱등). 다른 대상(개인 비서) 진행은 지우지 않고 404(WP-2174 리뷰 후속). */
   @DeleteMapping("/{loginId}")
   public ResponseEntity<Void> cancel(Authentication auth, @PathVariable String loginId) {
-    service.cancel((Long) auth.getPrincipal(), loginId);
+    service.cancel((Long) auth.getPrincipal(), loginId, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
     return ResponseEntity.noContent().build();
   }
 }

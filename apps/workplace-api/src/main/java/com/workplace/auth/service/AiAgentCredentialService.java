@@ -23,9 +23,8 @@ import com.workplace.user.dto.UserResponse;
 import com.workplace.user.exception.UserNotFoundException;
 import com.workplace.user.repository.UserRepository;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -187,8 +186,10 @@ public class AiAgentCredentialService {
     GeniaLoginMeta loginMeta = AgentProviders.GENIA.equals(providerId) ? geniaLogin : null;
     String loginSource = loginMeta != null ? AgentProviders.GENIA : null;
     String loginEmail = loginMeta != null ? Texts.stripToNull(loginMeta.email()) : null;
-    LocalDateTime loginExpiresAt =
-        loginMeta != null ? toLoginLocalDateTime(parseLoginExpiresAt(loginMeta.expiresAt())) : null;
+    OffsetDateTime loginExpiresAt =
+        loginMeta != null
+            ? toLoginOffsetDateTime(parseLoginExpiresAt(loginMeta.expiresAt()))
+            : null;
     Long id =
         repo.insert(
             agentUserId,
@@ -740,11 +741,11 @@ public class AiAgentCredentialService {
   }
 
   /**
-   * Instant → login_expires_at(TIMESTAMP, 타임존 없음)의 LocalDateTime — 서버 기본 시간대로 변환해 기록한다. 응답 복원도 같은
-   * 시간대로 왕복하므로 오프셋 손실 없이 제자리로 돌아온다.
+   * Instant → login_expires_at(timestamptz)의 OffsetDateTime — UTC 로 적어 넣는다. JVM 시간대를 타지 않으므로 쓴 순간과
+   * 읽은 순간이 항상 같다(WP-2174 리뷰 후속).
    */
-  private static LocalDateTime toLoginLocalDateTime(Instant instant) {
-    return instant == null ? null : LocalDateTime.ofInstant(instant, ZoneId.systemDefault());
+  private static OffsetDateTime toLoginOffsetDateTime(Instant instant) {
+    return instant == null ? null : instant.atOffset(ZoneOffset.UTC);
   }
 
   private String extractAccount(AiAgentCredentialRow row) {

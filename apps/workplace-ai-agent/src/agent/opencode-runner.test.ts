@@ -364,13 +364,19 @@ describe('OpencodeRunner.stream', () => {
       type: 'message.part.updated',
       properties: { part: { id, sessionID, messageID, type: 'text', text: t } },
     });
-    const run = async (pushes: unknown[]) => {
+    const tool = (id: string, messageID: string, name: string, sessionID = 'sess-1') => ({
+      type: 'message.part.updated',
+      properties: {
+        part: { id, sessionID, messageID, type: 'tool', callID: id, tool: name, state: { status: 'running', input: { fileId: 1 }, time: { start: 0 } } },
+      },
+    });
+    const run = async (pushes: unknown[], over: Partial<RunnerInput> = {}) => {
       const es = makeEventStream();
       eventSubscribe.mockResolvedValue({ stream: es.stream });
       for (const p of pushes) es.push(p as never);
       es.push({ type: 'session.idle', properties: { sessionID: 'sess-1' } });
       const events: RunnerEvent[] = [];
-      await new OpencodeRunner().stream(baseInput(), (e) => events.push(e)).done;
+      await new OpencodeRunner().stream(baseInput(over), (e) => events.push(e)).done;
       return events;
     };
 
@@ -411,6 +417,39 @@ describe('OpencodeRunner.stream', () => {
         asst('c1', 'child-1'),
         reasoning('r1', 'c1', '하위 생각', 'child-1'),
       ]);
+      expect(events.at(-1)).toMatchObject({ type: 'result', ok: true, text: '' });
+    });
+
+    // WP-2174 리뷰 후속: 폴백은 마지막 assistant 메시지의 reasoning 만 — 앞 단계의 도구 계획 생각이 답으로 나가면 안 된다.
+    it('앞 단계의 reasoning 은 답이 되지 않는다 — 마지막 assistant 메시지에 reasoning 이 없으면 결과도 빈칸이다', async () => {
+      const events = await run([
+        asst('m1'),
+        reasoning('r1', 'm1', '파일을 먼저 읽어 보겠다(앞 단계의 도구 계획).'),
+        asst('m2'),
+      ]);
+      expect(events.at(-1)).toMatchObject({ type: 'result', ok: true, text: '' });
+    });
+
+    it('마지막 단계의 reasoning 은 쓰인다 — 앞 단계 reasoning 을 덮어쓴다', async () => {
+      const events = await run([
+        asst('m1'),
+        reasoning('r1', 'm1', '앞 단계 생각.'),
+        asst('m2'),
+        reasoning('r2', 'm2', '결론: 답은 42.'),
+      ]);
+      expect(events.at(-1)).toMatchObject({ type: 'result', ok: true, text: '결론: 답은 42.' });
+    });
+
+    // WP-2174 리뷰 후속: 도구를 부른 단계(narration)의 reasoning 은 도구 결과를 보기 전에 쓴 것이라 답이 될 수 없다.
+    it('narration 메시지(도구를 부른 단계)의 reasoning 은 폴백에서 빠진다 — assistant 프로필에서', async () => {
+      const events = await run(
+        [
+          asst('m1'),
+          reasoning('r1', 'm1', '이슈를 조회해 보겠다(서술 단계 생각).'),
+          tool('t1', 'm1', 'mcp__workplace__get_issue'),
+        ],
+        { mcp: { client: {} as unknown as WorkplaceApiClient, profile: 'assistant', onBehalfOfId: 1 } },
+      );
       expect(events.at(-1)).toMatchObject({ type: 'result', ok: true, text: '' });
     });
   });

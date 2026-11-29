@@ -12,7 +12,6 @@ import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.records.AiAgentCredentialRecord;
 
-import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Collection;
@@ -128,9 +127,9 @@ public class AiAgentCredential extends TableImpl<AiAgentCredentialRecord> {
 
     /**
      * The column <code>public.ai_agent_credential.login_expires_at</code>. 로그인
-     * accessToken 만료 시각(비밀 아님) — 지난 뒤엔 다시 로그인을 권한다
+     * accessToken 만료 시각(비밀 아님, timestamptz) — 지난 뒤엔 다시 로그인을 권한다
      */
-    public final TableField<AiAgentCredentialRecord, LocalDateTime> LOGIN_EXPIRES_AT = createField(DSL.name("login_expires_at"), SQLDataType.LOCALDATETIME(6), this, "로그인 accessToken 만료 시각(비밀 아님) — 지난 뒤엔 다시 로그인을 권한다");
+    public final TableField<AiAgentCredentialRecord, OffsetDateTime> LOGIN_EXPIRES_AT = createField(DSL.name("login_expires_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "로그인 accessToken 만료 시각(비밀 아님, timestamptz) — 지난 뒤엔 다시 로그인을 권한다");
 
     private AiAgentCredential(Name alias, Table<AiAgentCredentialRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);

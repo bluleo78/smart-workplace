@@ -239,7 +239,7 @@ public class GeniaLoginService {
       throw new GeniaLoginUnavailableException();
     }
     log.info("Gen:iA 로그인 시작 userId={} relogin={} target={}", userId, accountId != null, target);
-    return toResponse(row, null);
+    return toResponse(row);
   }
 
   /** 지난 진행 쓸기 + 같은 대상의 이전 진행 지우기 + 새 진행 넣기를 한 트랜잭션으로 한다. 유일 제약 충돌이면 false. */
@@ -260,16 +260,20 @@ public class GeniaLoginService {
    * 를 한 번 부른다. 성공이면 계정을 저장하거나(관리자) 세션 행에 성공 토큰을 남긴다(개인 비서 — 응답에 한 번 실려 간다). 임대를 못 얻으면(다른 조회·파드가 폴링
    * 중) 지금 행 상태 그대로 돌려준다.
    *
-   * @throws GeniaLoginNotFoundException 없음·남의 것·다른 워크스페이스의 진행(404)
+   * @throws GeniaLoginNotFoundException 없음·남의 것·다른 워크스페이스의 진행, 그리고 기대 대상({@code target})과 다른 대상의
+   *     진행(404) — 개인 비서 경로가 관리자 진행을 읽지 못하게 한다(WP-2174 리뷰 후속)
    */
-  public GeniaLoginResponse status(long userId, String loginId) {
+  public GeniaLoginResponse status(long userId, String loginId, SaveTarget target) {
     Row row = read(userId, loginId);
-    if (row == null) throw new GeniaLoginNotFoundException();
+    if (row == null || !matchesTarget(row, target)) throw new GeniaLoginNotFoundException();
     Instant now = clock.instant();
-    if (!PENDING.equals(row.status())) return withResult(row);
+    if (!PENDING.equals(row.status())) return withResult(row, null);
     // 이 조회가 행을 바꿨을 때만 다시 읽는다(바꾸지 않았으면 처음 읽은 값이 최신이다).
     boolean wrote = false;
     boolean polled = false;
+    // WP-2174 리뷰 후속: 개인 비서 성공의 토큰 만료는 행(expires_at)에 쓰지 않고 이 조회가 응답에만 싣는다 —
+    // 진행 만료(expires_at)를 지키게 하려면 응답용 값을 이 호출 안에서 들고 가야 한다.
+    Instant resultTokenExpiresAt = null;
     if (!now.isBefore(row.expiresAt())) {
       // 만료가 지났으면 폴링하지 않고 조건부로 EXPIRED 로 끝낸다.
       wrote = Boolean.TRUE.equals(tx.execute(s -> repo.expireIfPending(loginId, now)));
@@ -280,18 +284,26 @@ public class GeniaLoginService {
       polled = Boolean.TRUE.equals(leased);
       if (polled) {
         wrote = true;
-        poll(row, token, now);
+        resultTokenExpiresAt = poll(row, token, now);
       }
     }
     if (!wrote) {
       // 만료가 지났는데 다른 파드의 임대가 살아 있어 EXPIRED 로 끝내지 못했으면, 진행은 대기 중으로 두되 이미 만료된 로그인 링크는 내보내지 않는다.
-      if (!now.isBefore(row.expiresAt())) return withoutAuthorizeUrl(toResponse(row, null));
-      return toResponse(row, null);
+      if (!now.isBefore(row.expiresAt())) return withoutAuthorizeUrl(toResponse(row));
+      return toResponse(row);
     }
     // 반영 결과를 다시 읽는다. 그사이 취소돼 행이 없어졌을 때, 폴링한 조회는 취소로 끝난 상태(FAILED)를 돌려주고(이 조회가 시작될 때는 진행이
     // 있었다) 폴링하지 않은 조회는 404 다.
     Row after = read(userId, loginId);
-    if (after != null) return withResult(after);
+    // 토큰 만료는 토큰과 함께 실릴 때만 싣는다 — 폴링이 성공을 받았어도 임대를 잃어 저장되지 않아(PENDING)·실패로 끝난
+    // (FAILED/EXPIRED) 행에 토큰 만료(수십 일)를 실으면 응답의 expiresAt 이 진행 만료와 다른 뜻이 된다(WP-2174 리뷰 후속).
+    if (after != null) {
+      Instant responseExpiresAt =
+          SUCCEEDED.equals(after.status()) && after.resultTokenEnc() != null
+              ? resultTokenExpiresAt
+              : null;
+      return withResult(after, responseExpiresAt);
+    }
     if (!polled) throw new GeniaLoginNotFoundException();
     return new GeniaLoginResponse(
         loginId, FAILED, null, row.expiresAt(), row.accountId(), null, null, null, baseURL);
@@ -300,9 +312,11 @@ public class GeniaLoginService {
   /**
    * 끝난 진행의 응답 — 개인 비서(MY_ASSISTANT) 성공 토큰은 이 응답에 한 번 실어 준 뒤 바로 회수한다(암호문은 행에서 지우고 이메일·만료는 남는다). 관리자
    * 진행은 암호문이 없어 그대로다. 복호화가 실패해도 조회는 막지 않고 토큰 없이 답한다.
+   *
+   * @param resultTokenExpiresAt 이 조회가 방금 성공으로 끝낸 개인 비서 진행의 토큰 만료 시각(응답용 — 행에는 없다). 아니면 null
    */
-  private GeniaLoginResponse withResult(Row row) {
-    return toResponse(row, consumeResultToken(row));
+  private GeniaLoginResponse withResult(Row row, Instant resultTokenExpiresAt) {
+    return toResponse(row, consumeResultToken(row), resultTokenExpiresAt);
   }
 
   /**
@@ -325,11 +339,17 @@ public class GeniaLoginService {
   }
 
   /**
-   * 진행을 지운다 — 없거나 남의 것이면 조용히 넘어간다(창 닫기 취소는 멱등). 행을 지우면 되므로 별도 취소 표시는 없다. 지금 폴링 중인 조회가 성공을 받아도 반영
-   * 직전의 임대 확인(claimForSave)이 행이 없음을 보고 계정을 저장하지 않는다.
+   * 진행을 지운다 — 없거나 남의 것이면 조용히 넘어간다(창 닫기 취소는 멱등). 행을 지우므로 별도 취소 표시는 없다. 지금 폴링 중인 조회가 성공을 받아도 반영 직전의
+   * 임대 확인(claimForSave)이 행이 없음을 보고 계정을 저장하지 않는다.
+   *
+   * <p>기대 대상({@code target})과 다른 대상의 진행은 지우지 않고 404 로 답한다(WP-2174 리뷰 후속) — 개인 비서(/users/me) 경로가 관리자
+   * 진행을, 그 반대로 지울 수 없게 한다. 같은 대상이라도 남의 진행은 지우지 않는다.
    */
-  public void cancel(long userId, String loginId) {
+  public void cancel(long userId, String loginId, SaveTarget target) {
     if (loginId == null) return;
+    Row row = read(userId, loginId);
+    if (row == null) return; // 없으면 멱등 — 204 그대로.
+    if (!matchesTarget(row, target)) throw new GeniaLoginNotFoundException();
     tx.executeWithoutResult(s -> repo.deleteByLoginId(loginId, userId));
   }
 
@@ -351,6 +371,11 @@ public class GeniaLoginService {
     return root.toString();
   }
 
+  /** 진행의 대상(save_target)이 기대 대상과 같은지 — 한쪽 경로가 다른 대상의 진행을 읽·삭제하지 못하게 한다(WP-2174 리뷰 후속). */
+  private static boolean matchesTarget(Row row, SaveTarget target) {
+    return target.name().equals(row.saveTarget());
+  }
+
   /** 이 사용자의 진행을 읽는다(없음·남의 것·다른 테넌트면 null). */
   private Row read(long userId, String loginId) {
     if (loginId == null) return null;
@@ -360,13 +385,16 @@ public class GeniaLoginService {
   /**
    * 임대를 쥔 채 Gen:iA 를 한 번 폴링하고 결과를 반영한다 — 외부 HTTP 는 트랜잭션 밖에서 부른다. 예상하지 못한 예외(복호화 실패·클라이언트 오류 등)는 조회를
    * 500 으로 끝내지 않고 FAILED 로 끝내 임대를 푼다 — 같은 예외를 임대 시간마다 되풀이하며 사용자를 기다리게 하지 않는다.
+   *
+   * @return 개인 비서(MY_ASSISTANT) 성공으로 끝냈을 때의 토큰 만료 시각(응답용) — 그 외에는 null. 행(expires_at)은 진행 만료로 그대로
+   *     두므로 응답의 expiresAt 은 여기서 들고 간다(WP-2174 리뷰 후속).
    */
-  private void poll(Row row, UUID token, Instant now) {
+  private Instant poll(Row row, UUID token, Instant now) {
     String loginId = row.loginId();
     if (row.verifierEnc() == null || row.stateEnc() == null) {
       // 만료가 지나 다른 파드가 비밀을 지웠다(시계가 조금 어긋난 파드) — 폴링할 수 없으니 만료로 끝낸다.
       end(loginId, token, now, EXPIRED, null, null, null);
-      return;
+      return null;
     }
     PollResult result;
     try {
@@ -378,7 +406,7 @@ public class GeniaLoginService {
       // 않는다 — 저장된 로그인을 FAILED 로 바꾸면 다시 시도가 중복(409)·두 번째 계정으로 이어진다.
       log.warn("Gen:iA 로그인 폴링 오류 userId={} error={}", row.userId(), e.getClass().getSimpleName());
       fail(loginId, token, clock.instant(), MSG_POLL_ERROR);
-      return;
+      return null;
     }
     switch (result) {
       case PollResult.Pending p -> keepWaiting(row, token, now, row.intervalSeconds());
@@ -400,8 +428,20 @@ public class GeniaLoginService {
                 ? MSG_BAD_RESPONSE
                 : "Gen:iA 로그인에 실패했어요 (" + f.code() + ")");
       }
-      case PollResult.Success ok -> save(row, token, ok);
+      case PollResult.Success ok -> {
+        // 개인 비서 성공에서만 토큰 만료를 돌려준다 — 응답에만 쓰고 행(expires_at)에는 넣지 않는다(WP-2174 리뷰 후속).
+        Instant tokenExpiresAt =
+            matchesTarget(row, SaveTarget.MY_ASSISTANT) ? tokenExpiryOf(ok, now) : null;
+        save(row, token, ok);
+        return tokenExpiresAt;
+      }
     }
+    return null;
+  }
+
+  /** Gen:iA 가 만료 시각을 주지 않으면 토큰 수명으로 채운다(실패로 끝내지 않는다). */
+  private Instant tokenExpiryOf(PollResult.Success ok, Instant now) {
+    return ok.expiresAt() != null ? ok.expiresAt() : now.plus(DEFAULT_TOKEN_LIFETIME);
   }
 
   /** 계속 대기 — 다음 폴링 시각·간격을 임대 토큰이 일치할 때만 반영하고 임대를 푼다. */
@@ -429,8 +469,7 @@ public class GeniaLoginService {
     if (end(loginId, token, now, SUCCEEDED, null, accountId, email)) return;
     Boolean recovered =
         tx.execute(
-            s ->
-                repo.finishPendingWithoutLease(loginId, userId, now, accountId, email, null, null));
+            s -> repo.finishPendingWithoutLease(loginId, userId, now, accountId, email, null));
     log.warn(
         "Gen:iA 로그인 성공 반영 0건(임대 잃음·취소) accountId={} 대기 행에 반영={}",
         accountId,
@@ -439,29 +478,25 @@ public class GeniaLoginService {
 
   /**
    * 개인 비서(MY_ASSISTANT) 성공으로 끝낸다 — 계정을 만들지 않고 성공 accessToken 을 암호문으로 세션 행에 남긴다(상태 조회가 응답에 한 번 실어 준
-   * 뒤 회수). 성공 응답의 expiresAt 이 토큰 만료가 되게 진행 만료 시각도 함께 바꾼다. 저장·기록하는 사이 임대가 끊겼으면(0건) 아직 대기 중인 행에 그대로
-   * 반영한다 — 관리자 {@link #succeed} 와 같은 되돌림이다.
+   * 뒤 회수). 진행 만료 시각(expires_at)은 그대로 둔다 — 토큰 만료는 응답용이라 행에 쓰지 않는다(WP-2174 리뷰 후속). 저장·기록하는 사이 임대가
+   * 끊겼으면(0건) 아직 대기 중인 행에 그대로 반영한다 — 관리자 {@link #succeed} 와 같은 되돌림이다.
    */
-  private void succeedMyAssistant(
-      Row row, UUID token, String accessToken, Instant tokenExpiresAt, String email) {
+  private void succeedMyAssistant(Row row, UUID token, String accessToken, String email) {
     String loginId = row.loginId();
     long userId = row.userId();
     Instant now = clock.instant();
     String tokenEnc = encryption.encrypt(accessToken);
-    if (end(loginId, token, now, SUCCEEDED, null, null, email, tokenEnc, tokenExpiresAt)) return;
+    if (end(loginId, token, now, SUCCEEDED, null, null, email, tokenEnc)) return;
     Boolean recovered =
         tx.execute(
-            s ->
-                repo.finishPendingWithoutLease(
-                    loginId, userId, now, null, email, tokenEnc, tokenExpiresAt));
+            s -> repo.finishPendingWithoutLease(loginId, userId, now, null, email, tokenEnc));
     log.warn(
         "Gen:iA 로그인 성공 반영 0건(임대 잃음·취소) 대상=MY_ASSISTANT 대기 행에 반영={}",
         Boolean.TRUE.equals(recovered));
   }
 
   /**
-   * 진행 끝 반영(개인 비서 성공 필드 없음) — 실패·만료·관리자 성공 공통. {@link #end} 의 9인자 중 resultTokenEnc·tokenExpiresAt
-   * 자리에 null 을 넣는다.
+   * 진행 끝 반영(개인 비서 성공 토큰 없음) — 실패·만료·관리자 성공 공통. 8인자 {@link #end} 의 resultTokenEnc 자리에 null 을 넣는다.
    */
   private boolean end(
       String loginId,
@@ -471,15 +506,14 @@ public class GeniaLoginService {
       String errorMessage,
       Long resultAccountId,
       String resultEmail) {
-    return end(loginId, token, now, status, errorMessage, resultAccountId, resultEmail, null, null);
+    return end(loginId, token, now, status, errorMessage, resultAccountId, resultEmail, null);
   }
 
   /**
    * 진행 끝 반영 — 임대 토큰이 일치할 때만(비밀 NULL·임대 해제 포함). 반영했으면 true. fail·succeed·succeedMyAssistant 와
-   * EXPIRED 호출만 쓴다.
+   * EXPIRED 호출만 쓴다. 진행 만료 시각(expires_at)은 바꾸지 않는다 — 토큰 만료는 응답용이라 행에 넣지 않는다(WP-2174 리뷰 후속).
    *
    * @param resultTokenEnc 개인 비서 성공 accessToken 암호문(관리자 진행은 null)
-   * @param tokenExpiresAt 토큰 만료 시각 — 개인 비서 성공에서만 준다(이때 진행 만료 시각도 바꾼다). null 이면 만료 시각은 그대로다
    */
   private boolean end(
       String loginId,
@@ -489,8 +523,7 @@ public class GeniaLoginService {
       String errorMessage,
       Long resultAccountId,
       String resultEmail,
-      String resultTokenEnc,
-      Instant tokenExpiresAt) {
+      String resultTokenEnc) {
     return Boolean.TRUE.equals(
         tx.execute(
             s ->
@@ -502,8 +535,7 @@ public class GeniaLoginService {
                     errorMessage,
                     resultAccountId,
                     resultEmail,
-                    resultTokenEnc,
-                    tokenExpiresAt)));
+                    resultTokenEnc)));
   }
 
   /**
@@ -525,18 +557,17 @@ public class GeniaLoginService {
     Boolean claimed =
         tx.execute(s -> repo.claimForSave(loginId, row.userId(), token, now, saveLeaseUntil));
     if (!Boolean.TRUE.equals(claimed)) return;
-    // 서버가 만료 시각을 주지 않으면 Gen:iA 토큰 수명으로 채운다(실패로 끝내지 않는다).
-    Instant tokenExpiresAt =
-        ok.expiresAt() != null ? ok.expiresAt() : now.plus(DEFAULT_TOKEN_LIFETIME);
     Long accountId = row.accountId();
     try {
-      if (SaveTarget.MY_ASSISTANT.name().equals(row.saveTarget())) {
+      if (matchesTarget(row, SaveTarget.MY_ASSISTANT)) {
         // 개인 비서: 계정을 만들지 않고 성공 토큰만 세션 행에 남긴다(상태 조회가 응답에 한 번 실어 준다). auth.json 응답 본문은 만들지 않는다.
-        succeedMyAssistant(row, token, ok.accessToken(), tokenExpiresAt, ok.email());
+        succeedMyAssistant(row, token, ok.accessToken(), ok.email());
         log.info("Gen:iA 로그인 성공(개인 비서·계정 미저장) userId={}", row.userId());
         return;
       }
-      String loginInfo = toLoginInfo(ok.accessToken(), tokenExpiresAt, ok.email(), ok.role());
+      // 서버가 만료 시각을 주지 않으면 Gen:iA 토큰 수명으로 채운다(실패로 끝내지 않는다) — 관리자 로그인 정보에만 쓴다.
+      String loginInfo =
+          toLoginInfo(ok.accessToken(), tokenExpiryOf(ok, now), ok.email(), ok.role());
       if (accountId != null) {
         // 다시 로그인은 같은 사람의 로그인만 받는다 — 다른 계정으로 덮으면 이 계정을 쓰던 AI 가 다른 사람 권한으로 돈다.
         String expected = row.expectedEmail();
@@ -595,14 +626,21 @@ public class GeniaLoginService {
    *
    * @param accessToken 개인 비서 성공 토큰({@link #consumeResultToken} 이 회수해 준 값) — 없으면 null. 끝난 진행에서 한 번만
    *     실린다
+   * @param resultTokenExpiresAt 이번 조회가 방금 개인 비서 성공으로 끝낸 진행의 토큰 만료 시각 — 응답의 expiresAt 이 토큰 만료가 되게 하는
+   *     값(행에는 없다). 아니면 null 이고 expiresAt 은 진행 만료 그대로다
    */
-  private GeniaLoginResponse toResponse(Row r, String accessToken) {
+  /** 성공 토큰도 토큰 만료도 없는 응답 — 시작 직후·이 조회가 진행을 바꾸지 못했을 때 쓴다. */
+  private GeniaLoginResponse toResponse(Row r) {
+    return toResponse(r, null, null);
+  }
+
+  private GeniaLoginResponse toResponse(Row r, String accessToken, Instant resultTokenExpiresAt) {
     boolean pending = PENDING.equals(r.status());
     return new GeniaLoginResponse(
         r.loginId(),
         r.status(),
         pending ? r.authorizeUrl() : null,
-        r.expiresAt(),
+        resultTokenExpiresAt != null ? resultTokenExpiresAt : r.expiresAt(),
         r.resultAccountId() != null ? r.resultAccountId() : r.accountId(),
         r.resultEmail(),
         r.errorMessage(),

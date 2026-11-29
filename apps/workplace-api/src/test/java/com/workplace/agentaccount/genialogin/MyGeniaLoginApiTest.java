@@ -255,6 +255,36 @@ class MyGeniaLoginApiTest extends IntegrationTestBase {
         .isEqualTo(2);
   }
 
+  /**
+   * 대상이 다른 진행은 404 — /users/me 경로가 관리자(AGENT_ACCOUNT) 진행을, 관리자 경로가 개인 비서(MY_ASSISTANT) 진행을 조회·취소하지
+   * 못한다(WP-2174 리뷰 후속 3). save_target 을 비교하지 않으면 한쪽 경로가 다른 쪽 진행을 읽고(계정 저장 포함) 지운다.
+   */
+  @Test
+  void targetMismatch_is404_andLeavesBothSessions() throws Exception {
+    TestFixtures.grantRole(baseDsl, user, "ADMIN");
+    enqueueStart(3600); // 폴링하지 않게 긴 간격 — 진행 상태만 본다.
+    String adminLoginId = geniaLogins.start(user, new GeniaLoginStartRequest(null, null)).id();
+    enqueueStart(3600);
+    String myLoginId = startId();
+
+    // 개인 비서 경로로 관리자 진행 — 조회·취소 모두 404, 진행은 지워지지 않는다.
+    call(get(BASE + "/" + adminLoginId), webSession(user, false)).andExpect(status().isNotFound());
+    call(delete(BASE + "/" + adminLoginId), webSession(user, false))
+        .andExpect(status().isNotFound());
+    // 관리자 경로로 개인 비서 진행 — 역시 404.
+    call(get(ADMIN_BASE + "/" + myLoginId), webSession(user, true))
+        .andExpect(status().isNotFound());
+    call(delete(ADMIN_BASE + "/" + myLoginId), webSession(user, true))
+        .andExpect(status().isNotFound());
+
+    TenantContext.set(1L);
+    assertThat(baseDsl.fetchCount(GENIA_LOGIN_SESSION, GENIA_LOGIN_SESSION.USER_ID.eq(user)))
+        .isEqualTo(2);
+    // 각자 경로로는 그대로 보인다.
+    call(get(ADMIN_BASE + "/" + adminLoginId), webSession(user, true)).andExpect(status().isOk());
+    getLogin(myLoginId).andExpect(status().isOk());
+  }
+
   /** 본인 세션만 볼 수 있다 — 다른 사용자의 loginId 조회는 404 다. */
   @Test
   void status_otherUsersLoginIs404() throws Exception {
