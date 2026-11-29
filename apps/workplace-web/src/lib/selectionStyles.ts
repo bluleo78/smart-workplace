@@ -45,6 +45,19 @@ export const TOGGLE_ON_CLASS =
   'border-primary/50 bg-primary/10 text-primary hover:border-primary hover:bg-primary/10 hover:text-primary dark:border-primary/50 dark:bg-primary/15 dark:hover:border-primary dark:hover:bg-primary/15'
 
 /**
+ * 반투명 배경 위에 얹혀 뒤가 비치면 안 되는 켜짐 토글(캔버스에 떠 있는 도구 단추 등)용 — TOGGLE_ON_CLASS 뒤에 병합한다.
+ * 다크의 bg-primary/15 는 알파라 뒤의 노드가 비치므로, 불투명한 bg-popover 를 깔고 같은 퍼센트(라이트 10%·다크 15%)의 primary 틴트를
+ * 배경 이미지 한 겹으로 올린다(이미지는 색 위에 그려진다). hover 도 켜짐 틴트를 유지한다. 틴트 퍼센트는 actionTokens.test 가 대비를 잰다.
+ */
+export const TOGGLE_ON_SOLID_CLASS = [
+  'bg-popover dark:bg-popover hover:bg-popover dark:hover:bg-popover',
+  'bg-[image:linear-gradient(color-mix(in_oklab,var(--primary)_10%,transparent),color-mix(in_oklab,var(--primary)_10%,transparent))]',
+  'hover:bg-[image:linear-gradient(color-mix(in_oklab,var(--primary)_10%,transparent),color-mix(in_oklab,var(--primary)_10%,transparent))]',
+  'dark:bg-[image:linear-gradient(color-mix(in_oklab,var(--primary)_15%,transparent),color-mix(in_oklab,var(--primary)_15%,transparent))]',
+  'dark:hover:bg-[image:linear-gradient(color-mix(in_oklab,var(--primary)_15%,transparent),color-mix(in_oklab,var(--primary)_15%,transparent))]',
+].join(' ')
+
+/**
  * 테두리 상자를 못 쓰는 바 버튼(하단 액션 바의 아이콘+라벨 칸 등)의 켜짐 상태 — 아이콘·글자만 primary 로, 굵게.
  * 켜짐이 색 하나에만 의존하지 않도록 굵기를 함께 바꾼다. aria-pressed 와 같이 쓴다.
  */

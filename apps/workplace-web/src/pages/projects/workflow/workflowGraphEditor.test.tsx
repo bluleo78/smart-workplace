@@ -1,19 +1,19 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Editor } from '@tiptap/core'
-import { type Connection, ConnectionMode, type Edge } from '@xyflow/react'
+import { type Connection, ConnectionMode, type Edge, getViewportForBounds } from '@xyflow/react'
 import { useMemo, useState } from 'react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
-import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles'
+import { TOGGLE_ON_CLASS, TOGGLE_ON_SOLID_CLASS } from '@/lib/selectionStyles'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import { applyConnection } from './applyConnection'
 import type { DrawerState, GraphProblems } from './drawerModel'
 import { computeGraphLayout, drawnEdge, SHAPE_SIZE } from './graphLayout'
 import { addAskPath, autoLayout, connectFromFlow, moveManyFromDrag, parseWorkflowGraph, placeNodes, REFUSE_NO_ROLE, REFUSE_SELF, type WorkflowGraph } from './graphYaml'
-import { FIT_VIEW_OPTIONS, WorkflowGraphEditor } from './WorkflowGraphEditor'
+import { FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM, WorkflowGraphEditor } from './WorkflowGraphEditor'
 import { ASK_TIP } from './WorkflowGraphShapes'
 
 const FIXTURE = `schema: genia/workflow@1
@@ -698,15 +698,20 @@ it('askToggle_showsQuestionNodes', async () => {
 it('askToggle_onShowsToggleOnClass_offRemovesIt', () => {
   renderWithProviders(<Harness initial={RECOVERY} />)
   const toggle = screen.getByRole('button', { name: '질문 경로' })
-  // TOGGLE_ON_CLASS 의 각 클래스 토큰이 버튼에 모두 있는지 본다
-  const onTokens = TOGGLE_ON_CLASS.split(' ')
+  // WP-2188: 채움 색(bg-primary/N)은 TOGGLE_ON_SOLID_CLASS 의 불투명 바탕 + 틴트 이미지로 바뀌므로(tailwind-merge 가 색 토큰을 덮는다) 채움 토큰은 뺀다
+  const onTokens = TOGGLE_ON_CLASS.split(' ').filter((t) => !/(^|:)(hover:)?bg-primary/.test(t))
   fireEvent.click(toggle)
   expect(toggle).toHaveAttribute('aria-pressed', 'true')
   for (const token of onTokens) expect(toggle).toHaveClass(token)
+  // 틴트 퍼센트의 대비는 actionTokens.test 가 TOGGLE_ON_SOLID_CLASS 를 직접 재므로 여기서는 클래스가 붙었는지만 본다
+  const solidTokens = TOGGLE_ON_SOLID_CLASS.split(' ')
+  for (const token of solidTokens) expect(toggle).toHaveClass(token)
   // 다시 누르면 꺼짐 — 켜짐 클래스가 남지 않아야 한다
   fireEvent.click(toggle)
   expect(toggle).toHaveAttribute('aria-pressed', 'false')
   for (const token of onTokens) expect(toggle).not.toHaveClass(token)
+  // 불투명 바탕(bg-popover)은 꺼짐에도 있으니 켜짐 틴트 이미지만 사라졌는지 본다
+  for (const token of solidTokens.filter((t) => t.includes('color-mix'))) expect(toggle).not.toHaveClass(token)
 })
 
 it('commonError_badgeAndLegend_noEdges', async () => {
@@ -848,6 +853,15 @@ it('card_handlesHolderNotOverflowHidden_textWrapperIs', () => {
   expect(card.contains(wrapper)).toBe(true)
 })
 
+// WP-2188: 떠 있는 상자(배율 패널·범례·미니맵)는 다크의 반투명 --card 가 아니라 불투명 bg-popover 를 입는다
+it('floatingSurfaces_useOpaquePopover', () => {
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  expect(screen.getByTestId('workflow-graph-zoom')).toHaveClass('bg-popover')
+  expect(screen.getByTestId('workflow-graph-legend')).toHaveClass('bg-popover')
+  expect(screen.getByTestId('workflow-graph-canvas').querySelector('.react-flow__minimap')).toHaveClass('!bg-popover')
+  for (const el of [screen.getByTestId('workflow-graph-zoom'), screen.getByTestId('workflow-graph-legend')]) expect(el.className).not.toMatch(/bg-card|gradient/)
+})
+
 it('legend_doesNotBlockPointer', () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   expect(screen.getByText('진행').closest('div.absolute')!.className).toContain('pointer-events-none')
@@ -959,6 +973,19 @@ it('readOnly_disablesFloatingTools', () => {
   for (const name of ['질문 경로', '축소', '확대', '맞춤']) expect(screen.getByRole('button', { name })).toBeEnabled()
 })
 
+// WP-2188 리뷰 — 다크에서 꺼진 도구 단추도 배경이 불투명해야 한다(Button 기본 disabled:opacity-50 이 배경을 반투명하게 만들어 밝은 노드 글자가 비침).
+// 다크 꺼짐은 muted 글자색으로 보이고, 라이트는 앱 공통 opacity-50 을 그대로 쓴다
+it('readOnly_disabledToolButtons_stayOpaque', () => {
+  renderWithProviders(<Harness initial={FIXTURE} readOnly />)
+  for (const name of ['+ 노드', '자동 정렬']) {
+    const b = screen.getByRole('button', { name })
+    expect(b).toBeDisabled()
+    expect(b).toHaveClass('dark:disabled:opacity-100')
+    expect(b).toHaveClass('dark:disabled:text-muted-foreground')
+    expect(b).not.toHaveClass('disabled:opacity-100')
+  }
+})
+
 it('fitButton_click_doesNotThrow', () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   fireEvent.click(screen.getByRole('button', { name: '맞춤' }))
@@ -973,13 +1000,9 @@ it('graphTools_singleLayer', () => {
   const buttons = within(tools).getAllByRole('button')
   expect(buttons.length).toBeGreaterThan(0)
   for (const b of buttons) {
-    expect(b.classList.contains('bg-card')).toBe(true)
-    expect(b.classList.contains('shadow-sm')).toBe(true)
-    // 다크: outline 의 dark:bg-input/30 을 덮어 카드 배경을 지킨다
-    expect(b.classList.contains('dark:bg-card')).toBe(true)
-    expect(b.classList.contains('dark:hover:bg-accent')).toBe(true)
+    // WP-2188: 불투명 bg-popover — 다크에서도 뒤의 노드가 비치지 않는다(outline 의 dark 배경도 덮는다)
+    for (const c of ['bg-popover', 'dark:bg-popover', 'dark:hover:bg-popover', 'shadow-sm']) expect(b.classList.contains(c)).toBe(true)
   }
-  // 질문 경로를 켜도 켜짐 색이 다크에서 이긴다(TOGGLE_ON_CLASS 가 뒤에 병합)
 })
 
 it('graphTools_singleRow_noWrap', () => {
@@ -995,9 +1018,10 @@ it('graphTools_askToggleOn_winsInDark', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   const ask = screen.getByRole('button', { name: '질문 경로' })
   await userEvent.click(ask)
-  expect(ask.classList.contains('dark:bg-primary/15')).toBe(true)
-  expect(ask.classList.contains('dark:bg-card')).toBe(false)
-  expect(ask.classList.contains('dark:hover:bg-accent')).toBe(false)
+  // 켜짐 채움은 불투명 bg-popover 위 틴트 이미지로 — 카드·accent 틴트(TOOL_BUTTON_CLASS)로 돌아가지 않는다
+  expect(ask.classList.contains('dark:bg-popover')).toBe(true)
+  for (const token of TOGGLE_ON_SOLID_CLASS.split(' ')) expect(ask.classList.contains(token)).toBe(true)
+  expect(ask.classList.contains('hover:bg-[image:linear-gradient(var(--accent),var(--accent))]')).toBe(false)
 })
 
 it('graphFit_reservesTopForTools', () => {
@@ -1005,6 +1029,17 @@ it('graphFit_reservesTopForTools', () => {
   expect(captured.props).toBeNull()
   renderWithProviders(<Harness initial={FIXTURE} />)
   expect((captured.props as { fitViewOptions?: unknown } | null)?.fitViewOptions).toBe(FIT_VIEW_OPTIONS)
+})
+
+it('zoomBounds_minZoomIsPointTwo_fitCanShowLargeGraphs', () => {
+  expect(MIN_ZOOM).toBe(0.2)
+  // 세로로 긴 큰 그래프 — 하한이 0.5 였다면 0.5 에서 멈춰 다 들어오지 않던 경계
+  const big = getViewportForBounds({ x: 0, y: 0, width: 400, height: 3000 }, 1000, 700, MIN_ZOOM, MAX_ZOOM, FIT_VIEW_OPTIONS.padding)
+  expect(big.zoom).toBeLessThan(0.5)
+  expect(big.zoom).toBeGreaterThanOrEqual(0.2)
+  // 작은 그래프는 여전히 크게(상한까지) 맞춘다
+  const small = getViewportForBounds({ x: 0, y: 0, width: 200, height: 100 }, 1000, 700, MIN_ZOOM, MAX_ZOOM, FIT_VIEW_OPTIONS.padding)
+  expect(small.zoom).toBe(MAX_ZOOM)
 })
 
 it('graphTools_touchSize', () => {

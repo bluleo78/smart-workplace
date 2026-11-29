@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { useLatest } from '@/hooks/useLatest'
 import { useObservedHeight } from '@/hooks/useObservedHeight'
 import { isEditableTarget } from '@/lib/escapeOverlay'
-import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles'
+import { TOGGLE_ON_CLASS, TOGGLE_ON_SOLID_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
 import type { WorkflowProblem } from '@/lib/workflows'
 
@@ -51,9 +51,13 @@ const edgeTypes = { routed: RoutedEdge }
 const EDGE_MARKER = { type: MarkerType.ArrowClosed, width: 16, height: 16 }
 const BACK_EDGE_MARKER = { ...EDGE_MARKER, color: 'var(--warning-text)' }
 
-/** 배율 한계 — ReactFlow 기본값(0.5·2) 그대로. 맞춤 계산과 확대·축소 한계 판단이 ReactFlow minZoom·maxZoom 이 함께 쓴다 */
-const MIN_ZOOM = 0.5
-const MAX_ZOOM = 2
+/**
+ * 배율 한계 — 하한 0.2, 상한 2. 맞춤 계산과 확대·축소 한계 판단이 ReactFlow minZoom·maxZoom 과 함께 쓴다.
+ * WP-2188: 하한이 0.5 면 노드가 많은 큰 그래프의 「맞춤」이 50% 에서 멈춰 다 들어오지 않았다 — 0.2 까지 내려 큰 그래프도 한눈에 맞춘다.
+ * 작은 그래프는 getViewportForBounds 가 MAX_ZOOM 까지만 키우므로 그대로 크게 맞춰진다.
+ */
+export const MIN_ZOOM = 0.2
+export const MAX_ZOOM = 2
 /** 캔버스 왼쪽 위 도구 패널이 덮는 높이(px) — FIT_VIEW_OPTIONS.padding.top 과 같다(WP-2178) */
 const TOOLS_TOP_INSET = 64
 /**
@@ -63,9 +67,19 @@ const TOOLS_TOP_INSET = 64
  */
 export const FIT_VIEW_OPTIONS = { padding: { top: `${TOOLS_TOP_INSET}px`, right: '24px', bottom: '72px', left: '24px' } } as const
 
-/** 도구 패널 단추 공통 — 바깥 상자가 없으니 단추마다 카드 배경·그림자를 입고, 좁은 폭(터치)은 40px·@3xl 이상은 32px */
-// outline 변형의 dark:bg-input/30 은 bg-card 로 덮이지 않아 다크에서 반투명해지므로 dark:bg-card·hover 도 함께 지정한다. shrink-0 — 한 줄 스크롤에서 단추가 찌그러지지 않게
-const TOOL_BUTTON_CLASS = 'h-10 shrink-0 bg-card shadow-sm dark:bg-card dark:hover:bg-accent @3xl:h-8'
+/** 도구 패널 단추 공통 — 바깥 상자가 없으니 단추마다 불투명 배경·그림자를 입고, 좁은 폭(터치)은 40px·@3xl 이상은 32px */
+// WP-2188: 다크의 --card·--accent 는 알파(4.5%·7%)라 단추 배경으로 깔면 뒤의 노드가 비친다. 그래서 불투명한 bg-popover 로 고정한다
+// (outline 변형의 dark:bg-input/30 · hover:bg-accent · dark:hover:bg-input/50 도 같은 색으로 덮는다). hover 는 불투명한 토큰이 없어
+// 배경 이미지 한 겹(accent 틴트)만 올린다 — 이미지는 색 위에 그려지므로 단추는 불투명한 채 hover 만 눈에 띈다. shrink-0 — 한 줄 스크롤에서 단추가 찌그러지지 않게.
+// 꺼짐(저장·게시 중 readOnly): Button 기본 disabled:opacity-50 은 불투명 배경까지 반투명으로 만든다. 다크는 노드 글자가 밝아 또렷이 비치므로
+// 다크에서만 opacity-100 으로 되돌리고 꺼짐은 muted 글자색으로 보인다. 라이트는 흰 바탕 위 흰 노드라 비침이 거의 없어 앱 공통 꺼짐(opacity-50)을 그대로 둔다.
+const TOOL_BUTTON_CLASS = 'h-10 shrink-0 dark:disabled:opacity-100 dark:disabled:text-muted-foreground bg-popover dark:bg-popover hover:bg-popover dark:hover:bg-popover hover:bg-[image:linear-gradient(var(--accent),var(--accent))] shadow-sm @3xl:h-8'
+// 질문 경로 켜짐: 토글 켜짐(TOGGLE_ON_CLASS)에 불투명 바탕을 더한 TOGGLE_ON_SOLID_CLASS 를 뒤에 병합해 hover 틴트를 켜짐 틴트로 덮는다
+const ASK_ON_CLASS = cn(TOGGLE_ON_CLASS, TOGGLE_ON_SOLID_CLASS)
+// 캔버스에 떠 있는 상자(패널·범례·미니맵) 공통 모양 — 불투명 bg-popover 로 뒤의 노드·선이 비치지 않게 한다(다크 --card 는 반투명)
+const PANEL_SURFACE_CLASS = 'rounded-md border bg-popover p-1 shadow-sm'
+// 미니맵: xyflow 가 자기 배경색을 먼저 입히므로 ! 로 이기고, 좁은 폭에서는 숨긴다. 모서리·테두리·그림자는 패널과 같다
+const MINIMAP_CLASS = '!hidden !rounded-md !border !bg-popover !shadow-sm @3xl:!block'
 
 /** ReactFlow 가 캔버스 조작에 쓰는 키 — 패널 단추에서 눌러도 이동·삭제로 읽히지 않게 막는다(그 밖의 키는 앱 전역 단축키로 올려 보낸다) */
 const FLOW_KEYS = new Set([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Delete', 'Backspace'])
@@ -86,7 +100,7 @@ function FloatingPanel({ position, testId, className, bare, children }: {
   children: ReactNode
 }) {
   return (
-    <Panel position={position} data-testid={testId} onKeyDown={stopFlowKeys} className={cn('flex items-center gap-1', !bare && 'rounded-md border bg-card p-1 shadow-sm', className)}>
+    <Panel position={position} data-testid={testId} onKeyDown={stopFlowKeys} className={cn('flex items-center gap-1', !bare && PANEL_SURFACE_CLASS, className)}>
       {children}
     </Panel>
   )
@@ -550,7 +564,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
                 ><Undo2 aria-hidden="true" />실행 취소</Button>
               )}
               {/* 켜짐은 디자인 시스템 「토글 켜짐」 클래스로 보인다 — aria-pressed 만으로는 색·테두리 변화가 없어 켠 상태를 알기 어렵다 */}
-              <Button type="button" variant="outline" size="sm" aria-pressed={showAsk} className={cn(TOOL_BUTTON_CLASS, showAsk && TOGGLE_ON_CLASS)} onClick={() => setShowAsk((v) => !v)}><MessageCircleQuestion aria-hidden="true" />질문 경로</Button>
+              <Button type="button" variant="outline" size="sm" aria-pressed={showAsk} className={cn(TOOL_BUTTON_CLASS, showAsk && ASK_ON_CLASS)} onClick={() => setShowAsk((v) => !v)}><MessageCircleQuestion aria-hidden="true" />질문 경로</Button>
             </FloatingPanel>
             <ZoomControls onZoom={markZoomed} onFit={fitFromButton} />
             {/* 미니맵은 넓은 캔버스(@3xl 이상)의 오른쪽 아래 — 범례(왼쪽 아래)와 겹치지 않게 범례 폭을 미니맵만큼 줄여 둔다. 좁으면 숨긴다 */}
@@ -559,7 +573,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
               pannable
               zoomable
               ariaLabel="미니맵"
-              className="!hidden !rounded-md !border !bg-card !shadow-sm @3xl:!block"
+              className={MINIMAP_CLASS}
               nodeColor="var(--muted-foreground)"
               maskColor="color-mix(in oklab, var(--background) 70%, transparent)"
             />

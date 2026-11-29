@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { TOGGLE_ON_CLASS } from './selectionStyles'
+import { TOGGLE_ON_CLASS, TOGGLE_ON_SOLID_CLASS } from './selectionStyles'
 import { BRAND_THEMES, contrast, type Layer,luminance, oklchOf, stackedLuminance, tokenContrast } from './test/cssContrast'
 
 // 채움 버튼·배지 글자 대비(WP-322)를 index.css 원본 값으로 고정한다 — 기본(primary)·사이드바 선택·삭제(destructive) 채움 위 글자 4.5:1(WCAG AA).
@@ -38,11 +38,14 @@ describe.each(Object.entries(BRAND_THEMES))('filled action tokens (%s)', (_theme
 // 선택 상태 표시(WP-368) — 선택 배경(--selected) 위 글자 4.5:1, 왼쪽 primary 막대는 비텍스트 3:1(WCAG 1.4.11),
 // 선택 배경은 hover(accent 반투명)보다 확실히 진해야 하므로 바탕 대비도 잰다. 켜진 토글은 TOGGLE_ON_CLASS 의 채움(평소·hover) 위 primary 글자.
 
-/** TOGGLE_ON_CLASS 의 bg-primary/N 채움 투명도(중복 제거) — 라이트(변형 없음·hover:)와 다크(dark:·dark:hover:)로 나눈다. 상수를 바꾸면 테스트가 따라간다. */
+/**
+ * 켜진 토글 채움 투명도(중복 제거) — TOGGLE_ON_CLASS 의 bg-primary/N 과 TOGGLE_ON_SOLID_CLASS 의 틴트 이미지 color-mix(primary N%) 를 함께 잰다.
+ * 라이트(변형 없음·hover:)와 다크(dark:·dark:hover:)로 나눈다. 상수를 바꾸면 테스트가 따라간다.
+ */
 const toggleFillAlphas = (dark: boolean) => [
   ...new Set(
-    TOGGLE_ON_CLASS.split(' ').flatMap((t) => {
-      const m = /^(dark:)?(?:hover:)?bg-primary\/(\d+)$/.exec(t)
+    [...TOGGLE_ON_CLASS.split(' '), ...TOGGLE_ON_SOLID_CLASS.split(' ')].flatMap((t) => {
+      const m = /^(dark:)?(?:hover:)?(?:bg-primary\/|bg-\[image:linear-gradient\(color-mix\(in_oklab,var\(--primary\)_)(\d+)%?/.exec(t)
       return m && Boolean(m[1]) === dark ? [Number(m[2]) / 100] : []
     }),
   ),
