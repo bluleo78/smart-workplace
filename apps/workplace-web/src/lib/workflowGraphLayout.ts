@@ -4,7 +4,7 @@ import dagre from '@dagrejs/dagre'
 
 import { compareKeyOfModelOp, conditionLabelFor } from './branchConditionText'
 import { curvedPath } from './graphCurves'
-import { groupByEndpoints, joinEdgeLabels } from './parallelEdges'
+import { fullEdgeLabel, groupByEndpoints, mergedEdgeLabels } from './parallelEdges'
 import { isQuestionPathNode } from './workflow'
 import { outcomeDisplayName } from './workflowNames'
 import type { WorkflowModel, WorkflowModelNode } from './workflows'
@@ -16,6 +16,8 @@ export interface GraphEdge {
   from: string
   to: string
   label: string
+  /** 줄이지 않은 합친 라벨 — label 이 「…」로 줄었을 때 마우스 올림(<title>)으로 전체 문구를 보인다(WP-2195 리뷰 후속) */
+  fullLabel: string
   points: { x: number; y: number }[]
 }
 
@@ -83,7 +85,7 @@ export function layoutWorkflowGraph(model: WorkflowModel): WorkflowGraphLayout {
   const edges = groups.map((e) => ({
     from: e.from,
     to: e.to,
-    label: joinEdgeLabels(e.members.map((m) => m.label)),
+    ...mergedEdgeLabels(e.members.map((m) => m.label)),
     points: (g.edge(e.from, e.to)?.points ?? []).map((pt: { x: number; y: number }) => ({ x: pt.x, y: pt.y })),
   }))
   const info = g.graph()
@@ -95,10 +97,14 @@ export function layoutWorkflowGraph(model: WorkflowModel): WorkflowGraphLayout {
 // 라벨은 되돌아가는 간선에만 단다. 모든 상자가 레이아웃 경계 안에 들어오게 마지막에 한 번 밀어 맞춘다.
 
 export const COMPACT_NODE_WIDTH = 144
+/** 질문 표식·곁 노드의 「사람 차례」 꼬리 — 레이아웃의 폭 계산과 화면(WorkflowGraphView)이 같은 글을 쓴다. */
+export const ASK_TURN_SUFFIX = '→ 사람 차례'
 export const COMPACT_NODE_HEIGHT = 48
 const COMPACT_PAD = 16
 const SIDE_GAP = 12
 const MARKER_HEIGHT = 20
+/** 질문 표식 최대 폭 — 곁 노드와 같은 폭. 넘는 결과 문구는 화면에서 말줄임하고 마우스 올림으로 전체를 보인다(WP-2195 리뷰 후속). */
+const MARKER_MAX_WIDTH = COMPACT_NODE_WIDTH
 /** 표식 사이·곁 노드와 표식 사이의 세로 간격. */
 const MARKER_GAP = 4
 const BACK_LABEL_HEIGHT = 16
@@ -114,8 +120,10 @@ export interface CompactBox {
 export interface CompactRunGraph {
   nodes: ({ key: string } & CompactBox)[]
   edges: { from: string; to: string; back: boolean; points: { x: number; y: number }[] }[]
-  backLabels: ({ from: string; to: string; text: string } & CompactBox)[]
-  askMarkers: ({ owner: string; askKey: string; text: string } & CompactBox)[]
+  /** fullText — 줄이지 않은 합친 라벨로 만든 문구(text 와 다르면 마우스 올림으로 보인다, WP-2195 리뷰 후속) */
+  backLabels: ({ from: string; to: string; text: string; fullText: string } & CompactBox)[]
+  /** outcome — 줄이지 않은 결과 문구(화면은 이 부분만 말줄임하고 「→ 사람 차례」는 남긴다, WP-2195 리뷰 후속) */
+  askMarkers: ({ owner: string; askKey: string; text: string; outcome: string } & CompactBox)[]
   askCurrent: ({ owner: string; askKey: string; outcome: string } & CompactBox) | null
   width: number
   height: number
@@ -174,10 +182,13 @@ export function layoutCompactRunGraph(model: WorkflowModel, currentNode: string 
     .filter(isQuestionNode)
     .map((q) => {
       const owner = q.returnTo as string
-      const outcome = joinEdgeLabels(outgoingEdges(byKey.get(owner)!, model).filter((e) => e.to === q.key).map((e) => e.label))
+      // 질문 표식의 결과는 글로 자르지 않는다(WP-2195 리뷰 후속) — 「…」로 줄이면 어느 결과가 질문 경로로 가는지가 숨는다.
+      // 대신 표식 폭은 상한(MARKER_MAX_WIDTH)에 묶고, 화면은 결과 부분만 말줄임하고 「→ 사람 차례」는 늘 보이게 그린다(WorkflowGraphView).
+      // 폭을 묶지 않으면 결과가 여럿일 때 원래 노드 양옆 예약이 넓어져 좁은 폭에서 그래프가 잘린다.
+      const outcome = fullEdgeLabel(outgoingEdges(byKey.get(owner)!, model).filter((e) => e.to === q.key).map((e) => e.label).filter((l) => l !== ''))
       const isCurrent = q.key === currentNode
-      const text = `${outcome} → 사람 차례`
-      return { q, owner, outcome, isCurrent, text, width: isCurrent ? COMPACT_NODE_WIDTH : textBoxWidth(text) }
+      const text = `${outcome} ${ASK_TURN_SUFFIX}`
+      return { q, owner, outcome, isCurrent, text, width: isCurrent ? COMPACT_NODE_WIDTH : Math.min(MARKER_MAX_WIDTH, textBoxWidth(text)) }
     })
   // 원래 노드별 한 번에 모으는 예약 정보 — 폭(가장 넓은 표식/곁 노드)·곁 노드 유무·표식 개수.
   const ownerInfo = new Map<string, { sideWidth: number; hasCurrentSide: boolean; markerCount: number }>()
@@ -226,14 +237,16 @@ export function layoutCompactRunGraph(model: WorkflowModel, currentNode: string 
     // 되돌아가는 간선 = 도착이 출발보다 위(y 가 작음)
     back: g.node(e.to).y < g.node(e.from).y,
     points: ((g.edge(e.from, e.to)?.points ?? []) as { x: number; y: number }[]).map((pt) => ({ x: pt.x, y: pt.y })),
-    label: joinEdgeLabels(e.members.map((m) => m.label)),
+    ...mergedEdgeLabels(e.members.map((m) => m.label)),
   }))
 
   // 되돌아가는 간선 라벨 — 꺾임점 중 가장 왼쪽 점의 왼쪽에 둔다.
   const backLabels = edges
     .filter((e) => e.back && e.points.length > 0)
     .map((e) => {
-      const text = `${e.label} → ${byKey.get(e.to)?.name || e.to} ↺`
+      const target = byKey.get(e.to)?.name || e.to
+      const text = `${e.label} → ${target} ↺`
+      const fullText = `${e.fullLabel} → ${target} ↺`
       const width = textBoxWidth(text)
       const mid = e.points[Math.floor(e.points.length / 2)]
       const y = mid.y - BACK_LABEL_HEIGHT / 2
@@ -242,7 +255,7 @@ export function layoutCompactRunGraph(model: WorkflowModel, currentNode: string 
         ...e.points.map((pt) => pt.x),
         ...nodes.filter((n) => n.y < y + BACK_LABEL_HEIGHT && y < n.y + n.height).map((n) => n.x),
       )
-      return { from: e.from, to: e.to, text, x: limit - BACK_LABEL_GAP - width, y, width, height: BACK_LABEL_HEIGHT }
+      return { from: e.from, to: e.to, text, fullText, x: limit - BACK_LABEL_GAP - width, y, width, height: BACK_LABEL_HEIGHT }
     })
 
   // 질문 단계 표식 — 원래 노드(returnTo) 오른쪽, 세로 가운데. 같은 원래 노드에 여럿이면 아래로 쌓는다.
@@ -262,6 +275,7 @@ export function layoutCompactRunGraph(model: WorkflowModel, currentNode: string 
       owner: a.owner,
       askKey: a.q.key,
       text: a.text,
+      outcome: a.outcome,
       x,
       y: owner.y + markerStartOffset(a.owner) + index * (MARKER_HEIGHT + MARKER_GAP),
       width: a.width,

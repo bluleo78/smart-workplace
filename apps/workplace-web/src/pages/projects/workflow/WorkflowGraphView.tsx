@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 
 import { formatDurationMs } from '@/lib/formatters'
 import { curvedPath, edgeCurve, QUESTION_EDGE_STYLE } from '@/lib/graphCurves'
-import { compactEdgeCurves, layoutCompactRunGraph, layoutWorkflowGraph, outgoingEdges } from '@/lib/workflowGraphLayout'
+import { ASK_TURN_SUFFIX, compactEdgeCurves, layoutCompactRunGraph, layoutWorkflowGraph, outgoingEdges } from '@/lib/workflowGraphLayout'
 import type { NodePaint } from '@/lib/workflowRuns'
 import type { WorkflowModel } from '@/lib/workflows'
 
@@ -75,6 +75,8 @@ function FullGraph({ model, readOnly, paint, durations, badges }: Omit<Props, 'c
                   strokeWidth={1.25}
                   markerEnd="url(#wf-arrow)"
                 />
+                {/* 「…」로 줄인 합친 라벨은 마우스를 올리면 전체 문구를 보인다(WP-2195 리뷰 후속) */}
+                {e.fullLabel !== e.label && <title>{e.fullLabel}</title>}
                 <text x={mid.x + 4} y={mid.y - 3} fontSize={10} fill="currentColor">
                   {e.label}
                 </text>
@@ -184,6 +186,8 @@ function CompactGraph({ model, readOnly, paint, durations, currentNode }: Omit<P
             data-testid="graph-back-label"
             className="absolute truncate text-right text-[11px] leading-4 text-muted-foreground"
             style={{ left: l.x, top: l.y, width: l.width, height: l.height }}
+            // 「…」로 줄인 합친 라벨은 마우스를 올리면 전체 문구를 보인다(WP-2195 리뷰 후속)
+            title={l.fullText !== l.text ? l.fullText : undefined}
           >
             {l.text}
           </div>
@@ -199,10 +203,14 @@ function CompactGraph({ model, readOnly, paint, durations, currentNode }: Omit<P
               data-paint={state}
               className={`absolute flex items-center justify-center gap-1 truncate rounded-full border border-dashed px-2 text-xs text-muted-foreground ${tone}`}
               style={{ left: m.x, top: m.y, width: m.width, height: m.height }}
+              // 결과 문구가 폭을 넘어 말줄임되면 마우스를 올려 전체를 본다(WP-2195 리뷰 후속)
+              title={m.text}
             >
               {state === 'passed' && <Check className="size-3 shrink-0" aria-label="지나온 노드" />}
               {state === 'failed' && <X className="size-3 shrink-0 text-destructive" aria-label="실패한 노드" />}
-              <span className="truncate">{m.text}</span>
+              {/* 결과 부분만 말줄임하고 「→ 사람 차례」는 늘 보인다 — 질문 경로임이 「…」 뒤로 숨지 않게(WP-2195 리뷰 후속) */}
+              <span className="min-w-0 truncate">{m.outcome}</span>
+              <span className="shrink-0">{ASK_TURN_SUFFIX}</span>
             </div>
           )
         })}
@@ -260,10 +268,18 @@ function CompactGraph({ model, readOnly, paint, durations, currentNode }: Omit<P
                   {state === 'passed' && <Check className="ml-auto size-3 shrink-0 text-muted-foreground" aria-label="지나온 노드" />}
                   {state === 'failed' && <X className="ml-auto size-3 shrink-0 text-destructive" aria-label="실패한 노드" />}
                 </div>
-                <div className="truncate text-muted-foreground">
+                <div className="flex min-w-0 text-muted-foreground" title={state === 'current' ? `${ask.outcome} ${ASK_TURN_SUFFIX}` : ask.outcome}>
                   {/* 머문 시간(WP-2157 I2) — 지금 노드와 같은 형식. 값이 없으면 결과 문구로 대체한다(이름 없는 단계의 제목은 키라 「사람 차례」가 겹치지 않는다). */}
                   {/* 지금 질문 대기가 아니면(실패·지나옴) 「사람 차례」를 붙이지 않는다 — 빨간 실패 칠과 어긋나지 않게(WP-2157 리뷰 후속). */}
-                  {durations?.[ask.askKey] != null ? formatDurationMs(durations[ask.askKey]) : state === 'current' ? `${ask.outcome} → 사람 차례` : ask.outcome}
+                  {durations?.[ask.askKey] != null ? (
+                    <span className="truncate">{formatDurationMs(durations[ask.askKey])}</span>
+                  ) : (
+                    <>
+                      {/* 결과 부분만 말줄임하고 「→ 사람 차례」는 늘 보인다(WP-2195 리뷰 후속) */}
+                      <span className="min-w-0 truncate">{ask.outcome}</span>
+                      {state === 'current' && <span className="shrink-0">&nbsp;{ASK_TURN_SUFFIX}</span>}
+                    </>
+                  )}
                 </div>
               </li>
             )

@@ -6,7 +6,7 @@ import { type NodeHandle, Position } from '@xyflow/react'
 
 import type { CurvePoint, CurveTangent } from '../../../lib/graphCurves'
 import { labelWidth } from '../../../lib/labelWidth'
-import { groupByEndpoints, joinEdgeLabels } from '../../../lib/parallelEdges'
+import { groupByEndpoints, mergedEdgeLabels } from '../../../lib/parallelEdges'
 import type { GraphEdge, GraphEdgeKind, GraphNode, WorkflowGraph } from './graphYaml'
 
 // labelWidth 는 src/lib/labelWidth 로 옮겼다(parallelEdges 와의 순환 방지) — 기존 import 경로(./graphLayout)를
@@ -141,6 +141,8 @@ export interface LaidEdge {
   from: string
   to: string
   label: string
+  /** 줄이지 않은 합친 라벨 — label 이 「…」로 줄었어도 접근 이름·마우스 올림에 전체 문구를 쓴다(WP-2195 리뷰 후속) */
+  fullLabel: string
   /** 도착 층이 출발 층보다 위 — 되돌아가는 선 */
   back: boolean
   /** 되돌림 여부와 상관없이 종류(오류·되돌림·질문)만으로 점선인지 — 실제 점선 여부는 drawnEdge 가 되돌림과 합쳐 정한다 */
@@ -375,17 +377,20 @@ function layoutPass(
   }
   const isReturnEdge = (e: { from: string; to: string }) => questionKeys.has(e.from) && (askersOf.get(e.from)?.has(e.to) ?? false)
 
-  // 양 끝 노드가 그려지지 않는 간선은 뺀다. 같은 두 끝을 잇는 선은 라벨을 합쳐(joinEdgeLabels) 하나로 그린다
+  // 양 끝 노드가 그려지지 않는 간선은 뺀다. 같은 두 끝을 잇는 선은 라벨을 합쳐(mergedEdgeLabels) 하나로 그린다
   const groups = groupByEndpoints(view.edges.filter((e) => sizes.has(e.from) && sizes.has(e.to)))
   const labels = new Map<(typeof groups)[number], string>()
+  // 묶음별 줄이지 않은 합친 라벨 — 화면 라벨(labels)은 폭 상한으로 줄지만 접근 이름·마우스 올림은 전체 문구를 쓴다
+  const fullLabels = new Map<(typeof groups)[number], string>()
   // 묻는 노드별 「질문」 쪽 옆 선 라벨 폭(합친 라벨 기준) — 돌아오는 선은 라벨을 그리지 않아 세지 않는다
   const askLabelWidth = new Map<string, number>()
   // (출발, 도착) → 합친 라벨 — 옆 질문 자리를 볼 때 질문마다 groups 를 훑지 않게 미리 모은다
   const labelOfPair = new Map<string, string>()
   const pairKey = (from: string, to: string) => `${from}\u0000${to}`
   for (const group of groups) {
-    const label = joinEdgeLabels(group.members.map((m) => m.label).filter((l) => l !== ''))
+    const { label, fullLabel } = mergedEdgeLabels(group.members.map((m) => m.label))
     labels.set(group, label)
+    fullLabels.set(group, fullLabel)
     labelOfPair.set(pairKey(group.from, group.to), label)
     if (label && asker.get(group.to) === group.from) askLabelWidth.set(group.from, Math.max(askLabelWidth.get(group.from) ?? 0, labelWidth(label)))
   }
@@ -439,6 +444,7 @@ function layoutPass(
       from: group.from,
       to: group.to,
       label,
+      fullLabel: fullLabels.get(group)!,
       back: (rank.get(group.to) ?? 0) < (rank.get(group.from) ?? 0),
       kindDashed: group.members.some((m) => DASHED_KINDS.has(m.kind)),
       question: group.members.some((m) => m.kind === 'ask') || questionKeys.has(group.from) || questionKeys.has(group.to),
@@ -534,6 +540,7 @@ function layoutPass(
       from: group.from,
       to: group.to,
       label,
+      fullLabel: fullLabels.get(group)!,
       back: false,
       kindDashed: group.members.some((m) => DASHED_KINDS.has(m.kind)),
       question: true,

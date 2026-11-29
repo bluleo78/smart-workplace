@@ -161,3 +161,55 @@ it('compactGraph_askCurrentLink_thinMutedDotted', () => {
   expect(link).toHaveAttribute('stroke', 'var(--muted-foreground)')
   expect(link).toHaveAttribute('stroke-width', '1')
 })
+
+// ---- 줄인 합친 라벨의 전체 문구(WP-2195 리뷰 후속) ----
+const LONG_REWORK = ['규모가 큼 반려', '예상 시간 초과로 반려', '영역 결제 포함으로 반려', '기획 필요가 체크되어 반려']
+/** review 에서 dev 로 되돌아가는 결과 넷 — 합치면 폭 상한을 넘어 「…」로 준다. */
+function longReworkModel(): WorkflowModel {
+  return {
+    schema: 'v1', roles: [], shared: [], start: [], layout: [],
+    nodes: [
+      mkNode('start', 'start', { outcomes: [oc('go', 'dev')] }),
+      mkNode('dev', 'human_task', { name: '개발', outcomes: [oc('done', 'review')] }),
+      mkNode('review', 'human_task', {
+        name: '리뷰',
+        outcomes: [oc('merged', 'end'), ...LONG_REWORK.map((name, i) => ({ ...oc(`rework${i}`, 'dev'), name }))],
+      }),
+      mkNode('end', 'end'),
+    ],
+  } as unknown as WorkflowModel
+}
+
+it('fullGraph_truncatedLabel_hoverShowsFullLabel', () => {
+  const { container } = render(<WorkflowGraphView model={longReworkModel()} readOnly />)
+  const shown = [...container.querySelectorAll('svg text')].map((t) => t.textContent).find((t) => t?.endsWith('…'))
+  expect(shown).toBeDefined()
+  // 줄인 라벨과 같은 선(<g>)에 전체 문구 <title> — 마우스를 올리면 보인다
+  const titles = [...container.querySelectorAll('svg g > title')].map((t) => t.textContent)
+  expect(titles).toEqual([LONG_REWORK.join(' · ')])
+})
+
+it('compactGraph_truncatedBackLabel_hoverShowsFullText', () => {
+  render(<WorkflowGraphView model={longReworkModel()} readOnly compact currentNode="dev" />)
+  const label = screen.getByTestId('graph-back-label')
+  expect(label.textContent).toContain('…')
+  expect(label).toHaveAttribute('title', `${LONG_REWORK.join(' · ')} → 개발 ↺`)
+})
+
+it('compactGraph_shortBackLabel_noTitle', () => {
+  render(<WorkflowGraphView model={dfbModel()} readOnly compact currentNode="dev" />)
+  expect(screen.getByTestId('graph-back-label')).not.toHaveAttribute('title')
+})
+
+it('compactGraph_longAskMarker_keepsQuestionSuffixAndFullTitle', () => {
+  // 질문 결과가 여럿이라 표식 글이 폭을 넘어도 「→ 사람 차례」는 따로 남고, 결과 전체는 마우스 올림으로 본다(WP-2195 리뷰 후속)
+  const asks = ['추가 확인이 필요함', '기획 결정이 필요함', '디자인 시안 검토가 필요함']
+  const m = dfbModel()
+  const review = m.nodes.find((n) => n.key === 'review')!
+  review.outcomes = [...review.outcomes.filter((o) => o.key !== 'ask'), ...asks.map((name, i) => ({ ...oc(`ask${i}`, 'review_ask'), name }))]
+  render(<WorkflowGraphView model={m} readOnly compact currentNode="dev" />)
+  const marker = screen.getAllByTestId('graph-ask-marker').find((el) => el.getAttribute('title')?.startsWith('추가 확인'))!
+  expect(marker).toHaveAttribute('title', `${asks.join(' · ')} → 사람 차례`)
+  expect(within(marker).getByText('→ 사람 차례')).toHaveClass('shrink-0')
+  expect(within(marker).getByText(asks.join(' · '))).toHaveClass('truncate')
+})

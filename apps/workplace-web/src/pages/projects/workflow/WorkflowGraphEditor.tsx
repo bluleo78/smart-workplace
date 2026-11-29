@@ -383,11 +383,11 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
       sourceHandle,
       targetHandle,
       // 스크린리더용 한국어 이름(출발 → 도착, WP-2052)
-      ariaLabel: edgeAriaLabel({ id: e.id, from: e.from, to: e.to, label: e.label, kind: askOnly ? 'ask' : 'outcome' }, nodeNames),
+      ariaLabel: edgeAriaLabel({ id: e.id, from: e.from, to: e.to, label: e.fullLabel, kind: askOnly ? 'ask' : 'outcome' }, nodeNames),
       // 되돌림 선은 화살촉도 선과 같은 글자 강도 색으로 — 기본 화살촉(회색)이면 선과 따로 보인다(질문 선은 drawnEdge 가 back=false 로 준다)
       markerEnd: back ? BACK_EDGE_MARKER : EDGE_MARKER,
       data: {
-        label, points, path: edgeCurve(points, boxes, e.from, e.to, edgeTangent(e)), labelPos: e.labelPos, back, dashed, question: e.question,
+        label, fullLabel: e.fullLabel, points, path: edgeCurve(points, boxes, e.from, e.to, edgeTangent(e)), labelPos: e.labelPos, back, dashed, question: e.question,
         fromAt: layout.positions.get(e.from), toAt: layout.positions.get(e.to),
       },
       }

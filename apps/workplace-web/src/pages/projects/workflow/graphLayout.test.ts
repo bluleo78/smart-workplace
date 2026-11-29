@@ -1098,3 +1098,28 @@ describe('코드 리뷰 지적 — 질문 노드 자리·알약 판정 (WP-2184)
     expect(sideSlotCost({ box, lines: [ask, ret], label: null, host: 'h' }, { nodes: [], labels: [], routes: [placedLine] })).toBe(1)
   })
 })
+
+describe('합친 라벨 전체 문구(WP-2195 리뷰 후속)', () => {
+  const mk = (id: string, from: string, to: string, kind: GraphEdge['kind'], label = ''): GraphEdge => ({ id, from, to, kind, label })
+  const node = (key: string, type = 'agent_task'): GraphNode => ({ key, name: key, type }) as GraphNode
+  const LONG = ['규모가 큼 반려', '예상 시간 초과로 반려', '영역 결제 포함으로 반려', '기획 필요가 체크되어 반려']
+
+  it('laidEdge_truncatedLabel_keepsFullLabel', () => {
+    const g: WorkflowGraph = {
+      nodes: [node('start', 'start'), node('dev'), node('review'), node('end', 'end')],
+      edges: [
+        mk('s', 'start', 'dev', 'outcome'), mk('d', 'dev', 'review', 'outcome'), mk('m', 'review', 'end', 'outcome', '머지'),
+        ...LONG.map((l, i) => mk(`r${i}`, 'review', 'dev', 'outcome', l)),
+      ],
+      roles: [],
+      shared: [],
+    }
+    const l = computeGraphLayout(visibleGraph(g, { showAsk: true }))
+    const back = l.edges.find((e) => e.from === 'review' && e.to === 'dev')!
+    // 화면 라벨은 폭 상한으로 줄고, 접근 이름·마우스 올림용 전체 문구는 그대로 남는다
+    expect(back.label.endsWith('…')).toBe(true)
+    expect(back.fullLabel).toBe(LONG.join(' · '))
+    const plain = l.edges.find((e) => e.from === 'review' && e.to === 'end')!
+    expect(plain.fullLabel).toBe(plain.label)
+  })
+})

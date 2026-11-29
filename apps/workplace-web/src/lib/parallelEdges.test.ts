@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { labelWidth } from './labelWidth'
-import { groupByEndpoints, JOIN_EDGE_LABEL_MAX_WIDTH, joinEdgeLabels } from './parallelEdges'
+import { fullEdgeLabel, groupByEndpoints, JOIN_EDGE_LABEL_MAX_WIDTH, joinEdgeLabels } from './parallelEdges'
 
 describe('groupByEndpoints', () => {
   it('같은 출발·도착 간선을 처음 나온 순서로 묶고 반대 방향은 따로 둔다', () => {
@@ -57,5 +57,14 @@ describe('joinEdgeLabels', () => {
   it('앞 라벨이 상한에 안 들면 뒤의 짧은 라벨을 끼워 넣지 않는다', () => {
     // 첫 라벨 + 「…」 는 상한 안(211px)이고 둘째까지 합치면 428px — 셋째는 상한 안이어도 뒤로 미루지 않는다
     expect(joinEdgeLabels(['ㄱ'.repeat(15), 'ㄱ'.repeat(15), '가'])).toBe('ㄱ'.repeat(15) + '…')
+  })
+})
+
+describe('fullEdgeLabel', () => {
+  it('상한을 넘어도 자르지 않고 같은 구분자로 잇는다 — 줄인 라벨의 전체 문구(WP-2195 리뷰 후속)', () => {
+    const labels = ['규모가 큼', '예상 시간 0.05 이상', '영역 결제 포함', '기획 필요가 체크됨']
+    expect(fullEdgeLabel(labels)).toBe('규모가 큼 · 예상 시간 0.05 이상 · 영역 결제 포함 · 기획 필요가 체크됨')
+    expect(joinEdgeLabels(labels)).not.toBe(fullEdgeLabel(labels))
+    expect(fullEdgeLabel(['하나'])).toBe('하나')
   })
 })
