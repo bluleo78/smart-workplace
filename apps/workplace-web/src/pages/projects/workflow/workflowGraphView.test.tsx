@@ -128,3 +128,36 @@ it('graphView_compactPassedEdgesGreen', () => {
   expect(paths.filter((p) => p.getAttribute('class')?.includes('text-success')).length).toBe(2)
   expect(paths.some((p) => !p.getAttribute('class')?.includes('text-success'))).toBe(true)
 })
+
+// WP-2184: 간선은 꺾은선(L)이 아니라 곡선(C)이다.
+function edgeDs(container: HTMLElement) {
+  return [...container.querySelectorAll('svg path[stroke]')].map((p) => p.getAttribute('d') ?? '')
+}
+
+it('fullGraph_edgesAreCurves', () => {
+  const { container } = render(<WorkflowGraphView model={mkModel()} readOnly />)
+  const ds = edgeDs(container)
+  expect(ds.length).toBeGreaterThan(0)
+  for (const d of ds) {
+    expect(d).toContain('C')
+    expect(d).not.toMatch(/L/)
+  }
+})
+
+it('compactGraph_edgesAreCurves', () => {
+  const { container } = render(<WorkflowGraphView model={dfbModel()} readOnly compact currentNode="dev" />)
+  const ds = edgeDs(container)
+  expect(ds.length).toBeGreaterThan(0)
+  for (const d of ds) {
+    expect(d).toContain('C')
+    expect(d).not.toMatch(/L/)
+  }
+})
+
+it('compactGraph_askCurrentLink_thinMutedDotted', () => {
+  const { container } = render(<WorkflowGraphView model={dfbModel()} readOnly compact currentNode="dev_ask" paint={{ dev_ask: 'current' }} />)
+  const link = container.querySelector('svg path[stroke-dasharray="2 3"]')
+  expect(link).not.toBeNull()
+  expect(link).toHaveAttribute('stroke', 'var(--muted-foreground)')
+  expect(link).toHaveAttribute('stroke-width', '1')
+})

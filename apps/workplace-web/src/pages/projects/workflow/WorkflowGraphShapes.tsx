@@ -1,4 +1,4 @@
-// 워크플로우 편집 그래프의 그림 조각(WP-2089) — 노드 모양(카드·마름모·원), dagre 꺾임점을 따르는 간선, 범례.
+// 워크플로우 편집 그래프의 그림 조각(WP-2089) — 노드 모양(카드·마름모·원·질문 알약), dagre 점을 지나는 곡선 간선, 범례.
 // 왜 따로 두나: 편집기 본체(WorkflowGraphEditor)는 상태·편집을, 이 파일은 그리기만 맡아 둘 다 읽기 쉽게 하려는 것이다.
 import {
   BaseEdge, type Edge, EdgeLabelRenderer, type EdgeProps, getSmoothStepPath, Handle, type Node, type NodeProps, Position,
@@ -6,6 +6,7 @@ import {
 } from '@xyflow/react'
 import { MessageCircle } from 'lucide-react'
 
+import { QUESTION_EDGE_STYLE } from '@/lib/graphCurves'
 import { cn, directionParticle } from '@/lib/utils'
 
 import { nodeActorLabel } from './graphA11y'
@@ -27,6 +28,8 @@ export interface FlowNodeData extends Record<string, unknown> {
   commonRecovery: boolean
   /** 이 노드에 걸린 가장 센 검사 결과(WP-2091) — 오른쪽 위 「!」 배지. 없으면 배지를 달지 않는다 */
   problem?: 'ERROR' | 'WARNING'
+  /** 질문 경로 노드(GraphLayoutResult.questionKeys, WP-2184) — 메인 카드보다 작은 점선 알약으로 그린다 */
+  question: boolean
 }
 
 /**
@@ -44,6 +47,25 @@ function ProblemBadge({ level, className }: { level: 'ERROR' | 'WARNING'; classN
         className,
       )}
     >!</span>
+  )
+}
+
+/**
+ * 카드·질문 알약 오른쪽 위 표식 — 💬(질문 가능)과 검사 결과 「!」. 💬 와 겹치지 않게 💬 가 있으면 「!」를 그 왼쪽에 둔다.
+ * 왜 따로 두나: 카드와 알약이 높이(top)만 다르고 같은 마크업을 그려, 한쪽만 고치면 둘이 어긋난다.
+ * top 은 세로 자리 클래스(카드 'top-1.5', 알약 '-top-1').
+ */
+function CornerMarks({ askHost, problem, top }: { askHost: boolean; problem?: 'ERROR' | 'WARNING'; top: string }) {
+  return (
+    <>
+      {askHost && (
+        // 아이콘만 있으면 읽히지 않으므로 감싼 span 에 이름(aria-label)과 툴팁(title)을 둘 다 단다
+        <span role="img" aria-label={ASK_TIP} title={ASK_TIP} className={`absolute ${top} right-1.5 text-info`}>
+          <MessageCircle className="size-3.5" aria-hidden="true" />
+        </span>
+      )}
+      {problem && <ProblemBadge level={problem} className={askHost ? `${top} right-6` : `${top} right-1.5`} />}
+    </>
   )
 }
 
@@ -101,14 +123,34 @@ function NodeCard({ data, selected }: { data: FlowNodeData; selected: boolean })
           </div>
         )}
       </div>
-      {askHost && (
-        // 아이콘만 있으면 읽히지 않으므로 감싼 span 에 이름(aria-label)과 툴팁(title)을 둘 다 단다
-        <span role="img" aria-label={ASK_TIP} title={ASK_TIP} className="absolute top-1.5 right-1.5 text-info">
-          <MessageCircle className="size-3.5" aria-hidden="true" />
-        </span>
+      <CornerMarks askHost={askHost} problem={problem} top="top-1.5" />
+      <Handle id="s-bottom" type="source" position={Position.Bottom} />
+    </div>
+  )
+}
+
+/**
+ * 질문 노드 알약(WP-2184) — 메인 흐름의 보조라 카드보다 작고(높이 40·폭 nodeSize) 점선 테두리·흐린 글자로 그린다.
+ * 선택 링·💬·「!」 표식 규칙은 카드와 같다. 손잡이는 카드와 같은 네 변 가운데라 flowHandles(node, { question: true }) 와 자리가 같다.
+ */
+function NodeQuestionPill({ data, selected }: { data: FlowNodeData; selected: boolean }) {
+  const { node, askHost, problem } = data
+  const size = nodeSize(node, { question: true })
+  // 오른쪽 위 표식 수 — 이름이 그 밑으로 들어가지 않게 그만큼 비운다(카드와 같은 규칙)
+  const marks = (askHost ? 1 : 0) + (problem ? 1 : 0)
+  return (
+    <div
+      data-shape="pill"
+      style={{ width: size.width, height: size.height }}
+      className={cn(
+        'relative flex items-center gap-1.5 rounded-full border border-dashed bg-card px-3 text-xs text-muted-foreground',
+        marks === 1 && 'pr-5', marks === 2 && 'pr-10', selected && 'ring-2 ring-ring',
       )}
-      {/* 💬 와 겹치지 않게 💬 가 있으면 그 왼쪽에 둔다 */}
-      {problem && <ProblemBadge level={problem} className={askHost ? 'top-1.5 right-6' : 'top-1.5 right-1.5'} />}
+    >
+      <SideHandles />
+      <NodeKindIcon type={node.type} className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate">{node.name ?? node.key}</span>
+      <CornerMarks askHost={askHost} problem={problem} top="-top-1" />
       <Handle id="s-bottom" type="source" position={Position.Bottom} />
     </div>
   )
@@ -154,8 +196,9 @@ function NodeShape({ data, selected }: { data: FlowNodeData; selected: boolean }
   )
 }
 
-/** ReactFlow 사용자 정의 노드 — 종류에 따라 카드·마름모·원을 고른다. */
+/** ReactFlow 사용자 정의 노드 — 질문 노드는 알약, 그 밖은 종류에 따라 카드·마름모·원을 고른다(nodeSize 와 같은 순서). */
 export function WorkflowNodeView({ data, selected }: NodeProps<Node<FlowNodeData>>) {
+  if (data.question) return <NodeQuestionPill data={data} selected={selected} />
   if (isShapeNode(data.node)) return <NodeShape data={data} selected={selected} />
   return <NodeCard data={data} selected={selected} />
 }
@@ -164,8 +207,13 @@ export interface RoutedEdgeData extends Record<string, unknown> {
   label: string
   /** 그릴 점(양 끝 포함) — dagre 꺾임점을 routedPoints 로 도형 끝만 다듬은 것 */
   points: { x: number; y: number }[]
+  /** 양 끝이 배치 자리 그대로일 때 그릴 d — points 를 지나는 곡선(curvedPath, 다른 노드를 지나면 둥근 꺾은선, WP-2184) */
+  path: string
+  /** 질문 경로 선(LaidEdge.question, WP-2184) — 가늘고 흐린 점선(QUESTION_EDGE_STYLE) */
+  question: boolean
   /** dagre 라벨 중심(라벨이 없으면 null) */
   labelPos: { x: number; y: number } | null
+  /** 되돌림 색으로 그릴지 — drawnEdge 가 정한다(질문 선은 늘 false) */
   back: boolean
   dashed: boolean
   /** 배치를 계산할 때 양 끝 노드의 자리 — 지금 자리와 같아야 dagre 경로를 쓴다 */
@@ -174,7 +222,7 @@ export interface RoutedEdgeData extends Record<string, unknown> {
 }
 
 /**
- * 간선 — 양 끝 노드가 배치 계산 때 자리 그대로면 dagre 꺾임점을 잇고 라벨을 dagre 가 비워 둔 자리에 둔다.
+ * 간선 — 양 끝 노드가 배치 계산 때 자리 그대로면 dagre 점을 지나는 곡선(data.path)을 그리고 라벨을 dagre 가 비워 둔 자리에 둔다.
  * 한쪽이라도 옮겨졌으면(끌기 중·저장 좌표) 그 점들이 노드를 뚫으므로 기본 smoothstep 경로·중간 라벨로 그린다.
  * 지금 자리는 ReactFlow 의 sourceX/Y(손잡이 좌표)가 아니라 스토어의 노드 position 으로 본다 — 배치 결과와 같은 기준(왼쪽 위)이다.
  */
@@ -188,30 +236,38 @@ export function RoutedEdge(props: EdgeProps<Edge<RoutedEdgeData, 'routed'>>) {
   let path: string
   let labelAt: { x: number; y: number } | null
   if (routed) {
-    // 점은 routedPoints 로 다듬은 dagre 점 그대로다 — 손잡이 좌표로 바꿔 끼우면 되돌림 선이 양 끝 노드를 가로지른다
-    path = `M ${data.points.map((p) => `${p.x},${p.y}`).join(' L ')}`
+    // 곡선은 routedPoints 로 다듬은 dagre 점을 지난다 — 손잡이 좌표로 바꿔 끼우면 되돌림 선이 양 끝 노드를 가로지른다
+    path = data.path
     labelAt = data.labelPos
   } else {
     const [d, lx, ly] = getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition })
     path = d
     labelAt = { x: lx, y: ly }
   }
+  const question = data?.question ?? false
+  // 질문 선을 되돌림으로 보지 않는 판정은 drawnEdge 가 이미 했다
   const back = data?.back ?? false
   const label = data?.label ?? ''
-  const style = {
-    ...(data?.dashed ? { strokeDasharray: '5 4' } : {}),
-    ...(back ? { stroke: 'var(--warning-text)' } : {}),
-  }
+  const style = question
+    ? QUESTION_EDGE_STYLE
+    : {
+        ...(data?.dashed ? { strokeDasharray: '5 4' } : {}),
+        ...(back ? { stroke: 'var(--warning-text)' } : {}),
+      }
   return (
     <>
-      <g data-back={back ? 'true' : 'false'}>
+      <g data-back={back ? 'true' : 'false'} data-question={question ? 'true' : 'false'}>
         <BaseEdge path={path} markerEnd={markerEnd} style={style} />
       </g>
       {label && labelAt && (
         <EdgeLabelRenderer>
           <div
             data-back={back ? 'true' : 'false'}
-            className={`nodrag nopan pointer-events-none absolute rounded-sm bg-background px-1 text-xs ${back ? 'text-warning-text' : 'text-muted-foreground'}`}
+            // 질문 선 라벨은 보조 흐름이라 한 단계 흐리게(opacity-80) 둔다
+            className={cn(
+              'nodrag nopan pointer-events-none absolute rounded-sm bg-background px-1 text-xs',
+              back ? 'text-warning-text' : 'text-muted-foreground', question && 'opacity-80',
+            )}
             style={{ transform: `translate(-50%, -50%) translate(${labelAt.x}px, ${labelAt.y}px)` }}
           >
             {label}
@@ -222,7 +278,7 @@ export function RoutedEdge(props: EdgeProps<Edge<RoutedEdgeData, 'routed'>>) {
   )
 }
 
-/** 캔버스 왼쪽 아래 범례 — 선 모양의 뜻과, 공통 오류 처리 노드가 있으면 그 안내 한 줄. */
+/** 캔버스 왼쪽 아래 범례 — 선 모양의 뜻(진행·되돌림·오류·질문)과, 공통 오류 처리 노드가 있으면 그 안내 한 줄. */
 export function GraphLegend({ commonRecoveryName }: { commonRecoveryName: string | null }) {
   return (
     <div data-testid="workflow-graph-legend" className="pointer-events-none absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-11rem)] @3xl:max-w-[calc(100%-15rem)] flex-col gap-1 rounded-md border bg-popover px-2 py-1.5 text-xs text-muted-foreground">
@@ -241,7 +297,13 @@ export function GraphLegend({ commonRecoveryName }: { commonRecoveryName: string
           <svg width="20" height="6" aria-hidden="true">
             <line x1="0" y1="3" x2="20" y2="3" stroke="currentColor" strokeWidth="1.5" strokeDasharray="5 4" />
           </svg>
-          질문·오류
+          오류
+        </span>
+        <span className="flex items-center gap-1">
+          <svg width="20" height="6" aria-hidden="true">
+            <line x1="0" y1="3" x2="20" y2="3" {...QUESTION_EDGE_STYLE} />
+          </svg>
+          질문
         </span>
       </div>
       {commonRecoveryName && <p>막힌 단계는 실행 조치에서 「{commonRecoveryName}」{directionParticle(commonRecoveryName.trim())} 되돌릴 수 있음</p>}

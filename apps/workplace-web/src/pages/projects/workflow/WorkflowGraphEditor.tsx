@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { useLatest } from '@/hooks/useLatest'
 import { useObservedHeight } from '@/hooks/useObservedHeight'
 import { isEditableTarget } from '@/lib/escapeOverlay'
+import { edgeCurve, type KeyedCurveBox } from '@/lib/graphCurves'
 import { TOGGLE_ON_CLASS, TOGGLE_ON_SOLID_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
 import type { WorkflowProblem } from '@/lib/workflows'
@@ -24,7 +25,7 @@ import {
 } from './drawerModel'
 import { YamlFixButton } from './DrawerShell'
 import { edgeAriaLabel, GRAPH_ARIA_LABEL_CONFIG, GRAPH_ARIA_LABEL_CONFIG_READONLY, GRAPH_EDITOR_ARIA_LABEL, nodeAriaLabel, panelActionFromKeyDown } from './graphA11y'
-import { drawnEdge, flowHandles, isShapeNode, nodeSize, routedPoints } from './graphLayout'
+import { drawnEdge, edgeTangent, flowHandles, isShapeNode, nodeSize, routedPoints } from './graphLayout'
 import {
   addAskPath, addNodeAtFreeSpot, autoLayout, moveManyFromDrag, type NewNodeType, parseWorkflowGraph, placeNodes, type WorkflowGraph,
 } from './graphYaml'
@@ -237,8 +238,10 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   const { positions, layout, view } = placed
   // 화면에 그리는 노드는 보이는 것(view.nodes)뿐이다 — 접혀 숨은 질문 노드는 positions 에도 없다.
   // width·height 를 배치 계산의 nodeSize 와 같게 주어 그려진 상자가 겹침 검사의 상자와 똑같게 한다.
+  // 질문 노드(layout.questionKeys)는 알약 크기 — 크기·손잡이 모두 같은 질문 여부로 잰다(WP-2184)
   const derivedNodes: Node<FlowNodeData>[] = useMemo(() => view.nodes.map((n) => {
-    const size = nodeSize(n)
+    const question = layout.questionKeys.has(n.key)
+    const size = nodeSize(n, { question })
     const roleName = n.role ? roleNames.get(n.role) ?? n.role : undefined
     const problem = problemLevels.get(n.key)
     return {
@@ -247,13 +250,14 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
       position: positions.get(n.key) ?? { x: 0, y: 0 },
       width: size.width,
       height: size.height,
-      handles: flowHandles(n),
+      handles: flowHandles(n, { question }),
       data: {
         node: n,
         roleName,
         askHost: !showAsk && view.askHosts.has(n.key),
         commonRecovery: n.key === view.commonErrorTo,
         problem,
+        question,
       },
       // 스크린리더용 한국어 이름(표시 이름, 담당) — React Flow 기본은 영어 안내라 직접 준다(WP-2052). 검사 결과가 있으면 끝에 붙인다(WP-2091)
       ariaLabel: nodeAriaLabel(n, roleName, problem),
@@ -263,7 +267,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
       draggable: n.virtual || showAsk ? false : undefined,
       connectable: n.virtual ? false : undefined,
     }
-  }), [view, positions, roleNames, selected, showAsk, problemLevels])
+  }), [view, layout, positions, roleNames, selected, showAsk, problemLevels])
   // 드래그 중 노드가 커서를 따라오려면 ReactFlow 가 바뀐 좌표를 들고 있어야 한다(v12 의 제어 노드는 onNodesChange 가 적용해야 움직인다).
   // YAML 에서 만든 노드가 바뀌면 지역 상태를 다시 맞춘다 — 드래그가 끝나면 moveManyFromDrag 가 YAML 을 고쳐 같은 좌표로 수렴한다.
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<FlowNodeData>>(derivedNodes)
@@ -349,11 +353,20 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     // 출발·도착 쌍마다 ask 가 아닌 선이 있는지 — 선마다 view.edges 를 훑지 않도록 미리 모은다
     const pairKey = (from: string, to: string) => `${from}\u0000${to}`
     const nonAskPairs = new Set(view.edges.filter((x) => x.kind !== 'ask').map((x) => pairKey(x.from, x.to)))
+    // 곡선이 피할 노드 상자 — 그리는 자리(positions)와 배치 크기(layout.sizes). 간선마다 양 끝 노드만 뺀다(WP-2184)
+    const boxes: KeyedCurveBox[] = []
+    for (const [key, { x, y }] of positions) {
+      const size = layout.sizes.get(key)
+      if (size) boxes.push({ key, x, y, width: size.width, height: size.height })
+    }
     return layout.edges.map((e) => {
       // 되돌림·점선·손잡이는 그린 자리로 한 번에 정한다(양 끝이 배치 자리를 벗어났으면 두 노드 가운데 y 로 가른다)
       const { back, dashed, sourceHandle, targetHandle } = drawnEdge(e, positions, layout)
       // 합친 묶음이 모두 질문 경로 선이면 접근 이름을 「(질문)」으로 읽는다 — 묶음에는 종류가 없어 원래 간선에서 본다
       const askOnly = !nonAskPairs.has(pairKey(e.from, e.to))
+      const points = routedPoints(e, layout, shapeKeys)
+      // 돌아오는 질문 선은 배치가 라벨 자리를 비웠다(labelPos null) — 끌어 옮긴 대체 경로에서도 라벨을 그리지 않게 글자를 비운다
+      const label = e.question && e.labelPos === null ? '' : e.label
       return {
       id: e.id,
       source: e.from,
@@ -363,10 +376,10 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
       targetHandle,
       // 스크린리더용 한국어 이름(출발 → 도착, WP-2052)
       ariaLabel: edgeAriaLabel({ id: e.id, from: e.from, to: e.to, label: e.label, kind: askOnly ? 'ask' : 'outcome' }, nodeNames),
-      // 되돌림 선은 화살촉도 선과 같은 글자 강도 색으로 — 기본 화살촉(회색)이면 선과 따로 보인다
+      // 되돌림 선은 화살촉도 선과 같은 글자 강도 색으로 — 기본 화살촉(회색)이면 선과 따로 보인다(질문 선은 drawnEdge 가 back=false 로 준다)
       markerEnd: back ? BACK_EDGE_MARKER : EDGE_MARKER,
       data: {
-        label: e.label, points: routedPoints(e, layout, shapeKeys), labelPos: e.labelPos, back, dashed,
+        label, points, path: edgeCurve(points, boxes, e.from, e.to, edgeTangent(e)), labelPos: e.labelPos, back, dashed, question: e.question,
         fromAt: layout.positions.get(e.from), toAt: layout.positions.get(e.to),
       },
       }

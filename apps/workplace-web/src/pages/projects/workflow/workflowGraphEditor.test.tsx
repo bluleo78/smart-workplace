@@ -70,13 +70,32 @@ vi.mock('sonner', async (importOriginal) => {
 const captured = vi.hoisted(() => ({
   props: null as null | { connectionMode?: unknown; onConnect?: (c: Connection) => void; edges?: Edge[] },
 }))
+// 시야 이동(setViewport)을 기록하고, viewport 를 주면 getViewport 가 그 값을 돌려준다 — 노드 보이기 이동의 기준 시야를 보는 테스트용(WP-2184 리뷰).
+// 비어 있으면(null) 실제 값 그대로라 다른 테스트에는 영향이 없다.
+const flowSpy = vi.hoisted(() => ({
+  setViewport: [] as { x: number; y: number; zoom: number }[],
+  viewport: null as null | { x: number; y: number; zoom: number },
+}))
 vi.mock('@xyflow/react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@xyflow/react')>()
+  const { useMemo: useMemoReal } = await import('react')
   return {
     ...actual,
     ReactFlow: (props: React.ComponentProps<typeof actual.ReactFlow>) => {
       captured.props = props as never
       return <actual.ReactFlow {...props} />
+    },
+    useReactFlow: () => {
+      const flow = actual.useReactFlow()
+      return useMemoReal(() => ({
+        ...flow,
+        setViewport: (v: { x: number; y: number; zoom: number }, o?: { duration?: number }) => {
+          flowSpy.setViewport.push(v)
+          // 시야를 고정한 테스트에서는 실제로 옮기지 않는다 — 멈춘 시계(performance.now)로 d3 애니메이션이 끝나지 않는다
+          return flowSpy.viewport ? Promise.resolve(true) : flow.setViewport(v, o)
+        },
+        getViewport: () => flowSpy.viewport ?? flow.getViewport(),
+      }), [flow])
     },
   }
 })
@@ -84,6 +103,8 @@ vi.mock('@xyflow/react', async (importOriginal) => {
 // 테스트 사이에 이전 렌더의 props 가 새어 들어가 단언이 우연히 통과하지 않도록 매번 비운다
 beforeEach(() => {
   captured.props = null
+  flowSpy.setViewport = []
+  flowSpy.viewport = null
 })
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -721,7 +742,8 @@ it('commonError_badgeAndLegend_noEdges', async () => {
   expect(screen.getByText('막힌 단계는 실행 조치에서 「분류」로 되돌릴 수 있음')).toBeInTheDocument()
   // 다른 선은 그려지는데(양성 대조) 공통 목적지로 가는 「오류」 선만 없다
   expect(await screen.findByText('submitted')).toBeInTheDocument()
-  expect(screen.queryByText('오류')).not.toBeInTheDocument()
+  // 범례에도 「오류」가 있으므로 선 라벨 층에서만 본다(WP-2184)
+  expect(within(document.querySelector<HTMLElement>('.react-flow__edgelabel-renderer')!).queryByText('오류')).not.toBeInTheDocument()
 })
 
 it('legend_showsProgressAndBack', () => {
@@ -837,7 +859,70 @@ it('editor_legacyLeftRightLayout_edgesUseSideHandles', () => {
 
 it('legend_showsGrayDashed', () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
-  expect(screen.getByText('질문·오류')).toBeInTheDocument()
+  expect(within(screen.getByTestId('workflow-graph-legend')).getByText('오류').querySelector('line')).toHaveAttribute('stroke-dasharray', '5 4')
+})
+
+// WP-2184 — 질문 경로를 펼친 RECOVERY 를 그리고 dev ↔ dev_ask 선의 DOM 요소를 찾는다
+async function renderAskShown() {
+  const r = renderWithProviders(<Harness initial={RECOVERY} />)
+  fireEvent.click(screen.getByRole('button', { name: '질문 경로' }))
+  await waitFor(() => expect(flowNode('dev_ask')).not.toBeNull())
+  const edgeEl = (from: string, to: string) => {
+    const e = captured.props!.edges!.find((x) => x.source === from && x.target === to)
+    expect(e, `${from} → ${to} 선`).toBeDefined()
+    return document.querySelector<HTMLElement>(`.react-flow__edge[data-id="${e!.id}"]`)!
+  }
+  return { ...r, edgeEl }
+}
+
+it('questionNode_rendersPill', async () => {
+  await renderAskShown()
+  const pill = flowNode('dev_ask')!.querySelector('[data-shape="pill"]')!
+  expect(pill).not.toBeNull()
+  for (const cls of ['rounded-full', 'border-dashed', 'text-muted-foreground']) expect(pill).toHaveClass(cls)
+  // 사람 아이콘(lucide User)과 잘리는 이름
+  expect(pill.querySelector('svg.lucide-user')).not.toBeNull()
+  expect(within(pill as HTMLElement).getByText('개발 질문 답변')).toHaveClass('truncate')
+  // 그려진 크기는 배치 계산의 알약 크기(높이 40)와 같다 — 카드 크기(64)가 아니다
+  expect((pill as HTMLElement).style.height).toBe('40px')
+})
+
+it('questionEdge_thinMutedDotted', async () => {
+  const { edgeEl } = await renderAskShown()
+  const g = edgeEl('dev', 'dev_ask').querySelector('[data-question]')!
+  expect(g).toHaveAttribute('data-question', 'true')
+  const style = g.querySelector('path.react-flow__edge-path')!.getAttribute('style') ?? ''
+  expect(style).toMatch(/stroke-width: 1(px)?;/)
+  expect(style).toContain('stroke: var(--muted-foreground)')
+  expect(style).toContain('stroke-dasharray: 2 3')
+  // 메인 선은 질문 선이 아니다
+  expect(edgeEl('dev', 'review').querySelector('[data-question]')).toHaveAttribute('data-question', 'false')
+})
+
+it('returnEdge_hasNoLabel', async () => {
+  await renderAskShown()
+  const labels = document.querySelector<HTMLElement>('.react-flow__edgelabel-renderer')!
+  expect(within(labels).getByText('질문')).toHaveClass('text-muted-foreground')
+  expect(within(labels).queryByText('돌아가기')).toBeNull()
+  expect(screen.queryByText('답변 · 돌아가기')).toBeNull()
+})
+
+it('routedEdge_curvedPath', async () => {
+  const { edgeEl } = await renderAskShown()
+  const d = edgeEl('dev', 'review').querySelector('path.react-flow__edge-path')!.getAttribute('d') ?? ''
+  expect(d).toContain('C')
+  expect(d).not.toContain(' L ')
+})
+
+it('legend_hasQuestionEntry', () => {
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  const legend = screen.getByTestId('workflow-graph-legend')
+  for (const name of ['진행', '되돌림', '오류', '질문']) expect(within(legend).getByText(name)).toBeInTheDocument()
+  expect(within(legend).queryByText('질문·오류')).toBeNull()
+  // 질문 줄은 가는 흐린 점선(2 3)이다
+  const q = within(legend).getByText('질문').querySelector('line')!
+  expect(q).toHaveAttribute('stroke-dasharray', '2 3')
+  expect(q).toHaveAttribute('stroke-width', '1')
 })
 
 it('card_handlesHolderNotOverflowHidden_textWrapperIs', () => {
@@ -1735,4 +1820,35 @@ it('narrow_overviewToNode_focusMovesIntoNewSheet', async () => {
   const sheet = await screen.findByRole('dialog', { name: '노드 설정' })
   expect(within(sheet).getByRole('heading', { level: 3, name: '리뷰 노드 설정' })).toBeInTheDocument()
   await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true))
+})
+
+// WP-2184 리뷰 — 노드 보이기 이동 애니메이션(250ms) 도중 사용자가 끌기·휠로 시야를 옮기면 그 목표 시야를 버린다.
+// 남겨 두면 다음 보이기 계산이 사용자가 옮긴 시야가 아니라 옛 목표를 기준으로 해, 노드가 화면 밖이어도 옮기지 않거나 사용자 시야를 되돌린다.
+it.each([
+  ['사용자 이동이 없으면 진행 중 목표 시야를 기준으로 본다', false, 1],
+  ['사용자 이동(event 있음) 뒤에는 지금 시야를 기준으로 다시 옮긴다', true, 2],
+])('reveal_userMoveDuringAnimation_dropsTarget (%s)', async (_name, userMove, expectedMoves) => {
+  // 애니메이션 마감이 지나지 않게 시계를 멈추고, 캔버스는 300×300 으로 재며, 지금 시야는 늘 원점(배율 1)이다
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+  try {
+    flowSpy.viewport = { x: 0, y: 0, zoom: 1 }
+    renderWithProviders(<Harness initial={FIXTURE} />)
+    const canvas = screen.getByTestId('workflow-graph-canvas')
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 300, bottom: 300, width: 300, height: 300, x: 0, y: 0, toJSON: () => ({}) })
+    // 원점 시야에서 300×300 밖에 있는 가장 아래 노드
+    const parsed = parseWorkflowGraph(FIXTURE)
+    if ('error' in parsed) throw new Error(parsed.error)
+    const placed = placeNodes(parsed.graph, { showAsk: false })
+    const far = [...placed.positions].sort((a, b) => b[1].y - a[1].y)[0][0]
+    expect(placed.positions.get(far)!.y).toBeGreaterThan(300)
+    clickNode(far)
+    await waitFor(() => expect(flowSpy.setViewport).toHaveLength(1))
+    if (userMove) act(() => { (captured.props as unknown as { onMoveStart: (e: unknown, v: unknown) => void }).onMoveStart(new MouseEvent('wheel'), flowSpy.viewport) })
+    // 같은 노드를 다시 연다 — 목표 시야 기준이면 이미 보이므로 옮기지 않고, 지금 시야(원점) 기준이면 다시 옮긴다
+    clickNode(far)
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(flowSpy.setViewport).toHaveLength(expectedMoves)
+  } finally {
+    now.mockRestore()
+  }
 })

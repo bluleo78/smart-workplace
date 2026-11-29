@@ -2,6 +2,7 @@ import { Check, X } from 'lucide-react'
 import { useMemo } from 'react'
 
 import { formatDurationMs } from '@/lib/formatters'
+import { curvedPath, edgeCurve, QUESTION_EDGE_STYLE } from '@/lib/graphCurves'
 import { layoutCompactRunGraph, layoutWorkflowGraph, outgoingEdges } from '@/lib/workflowGraphLayout'
 import type { NodePaint } from '@/lib/workflowRuns'
 import type { WorkflowModel } from '@/lib/workflows'
@@ -50,6 +51,8 @@ export function WorkflowGraphView({ model, readOnly, paint, durations, badges, c
 function FullGraph({ model, readOnly, paint, durations, badges }: Omit<Props, 'compact' | 'currentNode'>) {
   // dagre 레이아웃은 비싸다 — 상세가 분 단위 now 로 다시 그려도 모델이 같으면 다시 계산하지 않는다.
   const layout = useMemo(() => layoutWorkflowGraph(model), [model])
+  // 간선 곡선도 배치가 같으면 다시 계산하지 않는다 — 양 끝 노드를 뺀 노드 상자를 피한다(점이 2개 미만인 간선은 그리지 않아 빈 값)
+  const paths = useMemo(() => layout.edges.map((e) => (e.points.length < 2 ? '' : edgeCurve(e.points, layout.nodes, e.from, e.to))), [layout])
   const byKey = new Map(model.nodes.map((n) => [n.key, n]))
   return (
     <section aria-label="게시된 워크플로우 그래프" data-read-only={readOnly} className="overflow-auto">
@@ -66,7 +69,7 @@ function FullGraph({ model, readOnly, paint, durations, badges }: Omit<Props, 'c
             return (
               <g key={i}>
                 <path
-                  d={e.points.map((p, j) => `${j === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ')}
+                  d={paths[i]}
                   fill="none"
                   stroke="currentColor"
                   strokeWidth={1.25}
@@ -129,6 +132,8 @@ function FullGraph({ model, readOnly, paint, durations, badges }: Omit<Props, 'c
  */
 function CompactGraph({ model, readOnly, paint, durations, currentNode }: Omit<Props, 'compact' | 'currentNode' | 'badges'> & { currentNode: string | null }) {
   const layout = useMemo(() => layoutCompactRunGraph(model, currentNode), [model, currentNode])
+  // 간선 곡선 — 배치가 같으면 다시 계산하지 않는다(FullGraph 와 같은 규칙)
+  const paths = useMemo(() => layout.edges.map((e) => (e.points.length < 2 ? '' : edgeCurve(e.points, layout.nodes, e.from, e.to))), [layout])
   const byKey = new Map(model.nodes.map((n) => [n.key, n]))
   // 지금 질문 곁 노드와 원래 노드를 잇는 짧은 선(WP-2157) — 곁 노드가 없으면 null.
   const askCurrent = layout.askCurrent
@@ -152,7 +157,7 @@ function CompactGraph({ model, readOnly, paint, durations, currentNode }: Omit<P
             return (
               <path
                 key={i}
-                d={e.points.map((p, j) => `${j === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ')}
+                d={paths[i]}
                 fill="none"
                 className={ok ? 'text-success' : undefined}
                 stroke="currentColor"
@@ -162,7 +167,15 @@ function CompactGraph({ model, readOnly, paint, durations, currentNode }: Omit<P
             )
           })}
           {askCurrent && askOwner && (
-            <line x1={askOwner.x + askOwner.width} y1={askOwner.y + askOwner.height / 2} x2={askCurrent.x} y2={askCurrent.y + askCurrent.height / 2} stroke="currentColor" strokeWidth={1.25} />
+            // 편집 그래프의 질문 선과 같은 스타일 — 가는 점선, 곡선(가로 접선 두 점 — 높이 차가 커도 세로 접선으로 바뀌지 않게 'horizontal').
+            <path
+              d={curvedPath([
+                { x: askOwner.x + askOwner.width, y: askOwner.y + askOwner.height / 2 },
+                { x: askCurrent.x, y: askCurrent.y + askCurrent.height / 2 },
+              ], { tangent: 'horizontal' }).d}
+              fill="none"
+              {...QUESTION_EDGE_STYLE}
+            />
           )}
         </svg>
         {layout.backLabels.map((l) => (

@@ -134,7 +134,8 @@ it('검증 중 그래프로 바꿔도 실패를 확인하고 다시 검증한 �
   expect(await screen.findByText('검증 결과를 불러오지 못했습니다.')).toBeVisible()
   const retry = await screen.findByRole('button', { name: '다시 확인' })
   const publish = screen.getByRole('button', { name: '게시' })
-  expect(screen.queryByText('오류')).not.toBeInTheDocument()
+  // 범례의 「오류」(선 모양 뜻, WP-2184)는 검사 결과가 아니므로 빼고 본다
+  expect(screen.queryAllByText('오류').filter((el) => !el.closest('[data-testid="workflow-graph-legend"]'))).toEqual([])
   expect(publish).toBeDisabled()
   fireEvent.click(retry)
   expect(publish).toBeDisabled()
