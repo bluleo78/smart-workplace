@@ -5,8 +5,13 @@ import dagre from '@dagrejs/dagre'
 import { type NodeHandle, Position } from '@xyflow/react'
 
 import type { CurvePoint, CurveTangent } from '../../../lib/graphCurves'
+import { labelWidth } from '../../../lib/labelWidth'
 import { groupByEndpoints, joinEdgeLabels } from '../../../lib/parallelEdges'
 import type { GraphEdge, GraphEdgeKind, GraphNode, WorkflowGraph } from './graphYaml'
+
+// labelWidth 는 src/lib/labelWidth 로 옮겼다(parallelEdges 와의 순환 방지) — 기존 import 경로(./graphLayout)를
+// 그대로 두기 위해 여기서 다시 내보낸다(graphLayout.test.ts 등 기존 import 가 깨지지 않게).
+export { labelWidth }
 
 /** 카드형 노드(작업 노드)의 크기. */
 export const CARD_WIDTH = 200
@@ -16,14 +21,6 @@ export const SHAPE_SIZE = 40
 export const SHAPE_LABEL_GAP = 8
 /** 간선 라벨 사각형의 높이. */
 const EDGE_LABEL_HEIGHT = 18
-
-/** 글자 폭 추정용 — 한글·CJK 는 13px, 그 밖은 7.5px, 좌우 여백 합 8px, 올림. */
-const CJK = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
-export function labelWidth(text: string): number {
-  let w = 0
-  for (const ch of text) w += CJK.test(ch) ? 13 : 7.5
-  return Math.ceil(w + 8)
-}
 
 /** 질문 노드(알약)의 높이(모바일 터치 대상 40px)와 폭 범위(WP-2184). */
 export const QUESTION_HEIGHT = 40
