@@ -1,10 +1,9 @@
 import { useMemo, useState } from 'react'
-import { toast } from 'sonner'
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { WorkflowProblem } from '@/lib/workflows'
 
-import { type DrawerFocus, type NodeDrawerTab, placeNodeProblems } from './drawerModel'
+import { applyOrRefuse, type DrawerFocus, type NodeDrawerTab, placeNodeProblems } from './drawerModel'
 import { DrawerShell, YamlFixButton } from './DrawerShell'
 import { FieldProblems } from './FieldProblems'
 import { addOutput, type NodePatch, readNodeDetail, REFUSE_ADD_OUTPUT, removeNode, updateNode, type WorkflowGraph } from './graphYaml'
@@ -76,11 +75,7 @@ export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, o
       onSelect: () => {
         const added = addOutput(yaml, nodeKey)
         // 고치지 못했으면(YAML 이 그대로) 알리기만 하고 펼칠 줄·탭은 그대로 둔다 — 아무 일 없이 지나가면 눌린 줄 모른다
-        if (added.yaml === yaml) {
-          toast.info(REFUSE_ADD_OUTPUT)
-          return
-        }
-        onChange(added.yaml)
+        if (!applyOrRefuse(yaml, added.yaml, REFUSE_ADD_OUTPUT, onChange)) return
         // focus 번호는 0 아래로 하나씩 줄인다 — 그래프 편집기가 붙이는 양수 번호와 겹치지 않고, 앞선 ⋯ 펼칠 줄과도 달라 같은 줄도 다시 펼친다
         setLocalFocus({ field: 'outputs', outputKey: added.key, nonce: (localFocus?.nonce ?? 0) - 1 })
         onTabChange('settings')

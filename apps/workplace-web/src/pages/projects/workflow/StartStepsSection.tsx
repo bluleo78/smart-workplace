@@ -149,10 +149,29 @@ export function StartStepsSection({ yaml, graph, readOnly, onChange, problems, f
   const inRange = (i: number | undefined): i is number => i !== undefined && i >= 0 && i < steps.length
   // 옮기기·지우기 직전에 받아 둔 검사 문제 — 이 문제들의 줄 순번(startIndex)은 옛 순서 기준이라 다음 검사 결과가 오기 전까지
   // 다른 줄에 잘못 붙는다. 그래서 순번 붙은 문제는 숨긴다. 검사 결과는 매번 새 객체로 오므로 객체가 바뀌면 다시 보인다
-  // (부모가 넘기는 배열은 YAML 이 바뀔 때도 새로 만들어져 배열 자체로는 「새 결과」를 알 수 없다)
-  const [staleProblems, setStaleProblems] = useState<ReadonlySet<WorkflowProblem> | null>(null)
-  const shown = staleProblems === null ? problems : problems.filter((p) => p.startIndex === undefined || !staleProblems.has(p.problem))
-  const problemIndexes = shown.map((p) => p.startIndex).filter(inRange)
+  // (부모가 넘기는 배열은 YAML 이 바뀔 때도 새로 만들어져 배열 자체로는 「새 결과」를 알 수 없다).
+  // 숨김을 푸는 때는 둘뿐이다(WP-2179 리뷰): 새 검사 결과가 왔을 때(숨긴 객체가 하나도 안 남음), YAML 이 옮기기 전 글과 정확히 같아졌을 때
+  // (되돌리기 — 그 문제들이 다시 맞는다). 옮긴 뒤 검사 전의 다른 편집·부모의 정규화로는 풀지 않는다 — 옛 순번 문제가 엉뚱한 줄에 붙는다.
+  // before 는 숨김이 이어지는 동안 처음 옮기기 전 글을 지킨다(여러 번 옮긴 뒤 한 번에 되돌려도 풀리게)
+  const [staleProblems, setStaleProblems] = useState<{ before: string; problems: ReadonlySet<WorkflowProblem> } | null>(null)
+  // 새 검사 결과가 오면 숨긴 객체가 하나도 맞지 않아 저절로 아무것도 숨기지 않는다 — 그래서 그 경우는 상태를 지우지 않아도 된다.
+  // 되돌리기(YAML === before)만은 지운다 — 남겨 두면 되돌린 뒤 검사 전의 다른 편집에서 같은 문제 객체가 다시 숨는다(렌더 중 상태 보정, 갱신 한 번)
+  if (staleProblems !== null && yaml === staleProblems.before) setStaleProblems(null)
+  const hidden = staleProblems !== null && yaml !== staleProblems.before && problems.some((p) => staleProblems.problems.has(p.problem))
+    ? staleProblems
+    : null
+  /** 옮기기·지우기 직전에 부른다 — 이미 숨기는 중이면 처음 글(before)을 이어 쓴다 */
+  const hideCurrentProblems = () => setStaleProblems({ before: hidden?.before ?? yaml, problems: new Set(problems.map((p) => p.problem)) })
+  // 같은 문제·숨김의 재렌더(펼침 등)에서는 다시 거르지 않는다
+  const shown = useMemo(
+    () => (hidden === null ? problems : problems.filter((p) => p.startIndex === undefined || !hidden.problems.has(p.problem))),
+    [problems, hidden],
+  )
+  const stepCount = steps.length
+  const problemIndexes = useMemo(
+    () => shown.map((p) => p.startIndex).filter((i): i is number => i !== undefined && i >= 0 && i < stepCount),
+    [shown, stepCount],
+  )
 
   // 펼친 줄 순번 — 검사 문제로 연 줄·문제가 걸린 줄은 접혀 있으면 문제가 안 보이므로 처음부터 펼치고,
   // 서랍이 열린 뒤 새로 문제가 생긴 줄과 열린 서랍에서 다시 고른 focus 줄(범위 안일 때)도 펼친다(useAutoOpen)
@@ -211,14 +230,14 @@ export function StartStepsSection({ yaml, graph, readOnly, onChange, problems, f
             const next = moveStartStep(yaml, step.index, dir)
             if (next === yaml) return
             setOpenSet((prev) => swapOpen(prev, step.index, step.index + dir))
-            setStaleProblems(new Set(problems.map((p) => p.problem)))
+            hideCurrentProblems()
             onChange(next)
           }}
           onRemove={() => {
             const next = removeStartStep(yaml, step.index)
             if (next === yaml) return
             setOpenSet((prev) => shiftAfterRemove(prev, step.index))
-            setStaleProblems(new Set(problems.map((p) => p.problem)))
+            hideCurrentProblems()
             onChange(next)
           }}
         />

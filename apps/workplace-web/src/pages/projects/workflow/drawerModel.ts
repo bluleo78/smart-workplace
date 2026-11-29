@@ -2,12 +2,13 @@
  * 노드·워크플로우 개요 서랍의 순수 모델(WP-2091) — 화면 상태 타입과 지시문 미리 보기, 검사 결과를 노드·탭에 잇는 판정.
  * React 를 모르는 함수만 두어 vitest 로 바로 지킨다.
  */
+import { toast } from 'sonner'
 import { type Document, isMap, isSeq, LineCounter, parseDocument } from 'yaml'
 
 import type { WorkflowProblem } from '@/lib/workflows'
 
 import { questionNodeKeys } from './graphLayout'
-import type { GraphNode, NodeDetail, NodePatch, WorkflowGraph } from './graphYaml'
+import { addAskPath, canConnectAskOutcome, connectAskOutcome, type GraphNode, type NodeDetail, type NodePatch, type WorkflowGraph } from './graphYaml'
 import { NODE_FIELDS } from './nodeFields'
 
 export type NodeDrawerTab = 'settings' | 'flow' | 'runs'
@@ -42,6 +43,49 @@ export interface NodeTabProps {
 
 /** 노드의 화면 이름 — 이름이 없으면 키(노드 키는 캔버스에도 그렇게 보인다). 결과·시작 단계 줄의 도착 노드 이름에 쓴다 */
 export const nodeLabel = (node: GraphNode | undefined, key: string) => node?.name ?? key
+
+/**
+ * 편집 결과를 올리거나, 바뀐 것이 없으면(편집 함수가 거절해 YAML 이 그대로) 이유를 토스트로 알린다(WP-2179 리뷰).
+ * 아무 반응 없이 지나가면 눌린 줄 모르므로 서랍의 고치기 단추들(⋯ 출력 추가·출력 「+ 추가」·질문 경로)이 함께 쓴다.
+ * 올렸으면 true — 호출자는 거절 때 펼칠 줄·탭 바꾸기 같은 뒷일을 건너뛴다.
+ */
+export function applyOrRefuse(yaml: string, next: string, refusal: string, onChange: (yaml: string) => void): boolean {
+  if (next === yaml) {
+    toast.info(refusal)
+    return false
+  }
+  onChange(next)
+  return true
+}
+
+/** 질문 경로 경고 아래 고치기 단추 — 이름과 고친 YAML 을 만드는 함수 */
+export interface AskFix {
+  label: string
+  run: (yaml: string) => string
+}
+
+/**
+ * 노드 서랍 흐름 탭의 질문 경로 고치기 단추(WP-2179 리뷰) — 결과 절 머리 아래 문제(줄 키 없는 것)에서 처음 고칠 수 있는 것을 고른다.
+ * - ASK_PATH_MISSING: 그 노드에 질문 노드(human_task)·ask 결과·returnTo 를 새로 만든다(검사 결과 목록 「질문 경로 추가」와 같은 addAskPath).
+ * - RETURN_TO_WITHOUT_ASK: 이 사람 노드가 돌아갈 노드(returnTo)에 이 노드로 오는 ask 가 없다는 뜻이라, 새 질문 노드를 만들지 않고
+ *   돌아갈 노드의 ask 를 이 노드로 잇는다(connectAskOutcome). 바뀌는 곳이 다른 노드라 안전한 경우에만 내고 이름에 그 노드를 적는다 —
+ *   문제가 이 서랍 노드의 것일 때만(숨은 질문 노드 문제가 질문을 낸 노드 서랍으로 옮겨 온 경우는 빼서 서랍 밖 노드를 몰래 고치지 않는다),
+ *   그리고 편집 가드와 같은 술어(canConnectAskOutcome)가 허락할 때만.
+ * 고칠 것이 없으면 null.
+ */
+export function askFixFor(problems: WorkflowProblem[], graph: WorkflowGraph, yaml: string, nodeKey: string): AskFix | null {
+  for (const problem of problems) {
+    const key = problem.nodeKey ?? nodeKey
+    if (problem.code === 'ASK_PATH_MISSING') return { label: '질문 경로 추가', run: (y) => addAskPath(y, key) }
+    if (problem.code === 'RETURN_TO_WITHOUT_ASK' && key === nodeKey) {
+      const back = graph.edges.find((e) => e.kind === 'returnTo' && e.from === nodeKey)?.to
+      if (!back || !canConnectAskOutcome(yaml, back, nodeKey)) continue
+      const target = graph.nodes.find((n) => n.key === back)
+      return { label: `「${nodeLabel(target, back)}」에서 여기로 질문 경로 잇기`, run: (y) => connectAskOutcome(y, back, nodeKey) }
+    }
+  }
+  return null
+}
 
 /**
  * 이 노드의 결과 「다음」·「조치 필요 시」 도착 후보 — 자기 자신·가상(질문 경로 줄임) 노드는 YAML 에 없는 키라 뺀다.

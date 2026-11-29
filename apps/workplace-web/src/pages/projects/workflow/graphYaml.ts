@@ -401,6 +401,84 @@ export function connectOutcome(yaml: string, from: string, outcomeKey: string, t
   })
 }
 
+/** 노드의 ask 결과가 실제 human_task 노드를 가리키는지 — 서버 WorkflowValidator.checkAskPath 와 같은 규칙(줄임 표기는 결과가 아니라 보지 않는다) */
+function hasHumanAsk(nodes: Record<string, Json>, node: Record<string, Json>): boolean {
+  const ask = isPlain(node.outcomes) ? node.outcomes.ask : undefined
+  const to = isPlain(ask) ? ask.to : undefined
+  return typeof to === 'string' && isPlain(nodes[to]) && nodes[to].type === 'human_task'
+}
+
+/** ask 줄임 표기(`ask: { role }`)에 적힌 역할 — 펼칠 때 assignTo 로 옮긴다 */
+function shorthandAskRole(node: Record<string, Json>): string | undefined {
+  return isPlain(node.ask) ? str(node.ask.role) : undefined
+}
+
+/**
+ * 노드의 ask 를 펼친 결과(outcomes.ask)로 쓴다 — addAskPath·connectAskOutcome 의 공통 단계.
+ * write 가 outcomes 맵에 ask 결과를 쓰고, 그 뒤 줄임 표기는 지운다(서버는 줄임과 outcomes.ask 가 같이 있으면 ASK_CONFLICT).
+ * outcomes 칸이 없던 노드면 mapAt 이 새로 만들어 노드 맵에 추가·삭제가 하나씩 생기고, 병합 층은 설명 안 된 키 차이로 보고
+ * 전문 정규화 출력으로 넘긴다(손대지 않은 줄이 통째로 다시 써진다 — WP-2040 리뷰 후속 ③). 그 자리를 힌트로 남겨 갈아 끼우게 한다.
+ * 힌트는 노드 맵 편집을 다 마친 뒤에 — 병합 층은 after 자리(index)로 힌트를 맞춘다. 고칠 수 없는 모양이면 false.
+ */
+function writeAskOutcome(doc: Document, nodeKey: string, hints: RenameHint[], write: (outcomes: YAMLMap) => void): boolean {
+  const nodeMap = mapAt(doc, ['nodes', nodeKey])
+  if (!nodeMap) return false
+  const hadOutcomes = nodeMap.has('outcomes')
+  const hadAskIdx = nodeMap.items.findIndex((p) => pairKey(p) === 'ask')
+  const outcomes = mapAt(doc, ['nodes', nodeKey, 'outcomes'])
+  if (!outcomes) return false
+  write(outcomes)
+  nodeMap.delete('ask')
+  if (hadAskIdx >= 0 && !hadOutcomes) {
+    const idx = nodeMap.items.findIndex((p) => pairKey(p) === 'outcomes')
+    if (idx >= 0) hints.push({ path: ['nodes', nodeKey], index: idx, from: 'ask', to: 'outcomes' })
+  }
+  return true
+}
+
+/**
+ * connectAskOutcome 이 고쳐도 되는 경우인지(파싱한 nodes 기준) — 단추 보이기(canConnectAskOutcome)와 편집 가드가 함께 쓴다:
+ * - from 은 결과를 가질 수 있는 agent_task·human_task(decision·start·end 에 outcomes.ask 를 쓰면 다른 오류가 된다)
+ * - to 는 human_task
+ * - from 에 이미 human_task 로 가는 유효한 ask 결과가 없을 때(있으면 그 질문 노드의 경로를 뺏어 그쪽이 깨진다 — 줄임 표기·깨진 ask 는 고쳐도 된다)
+ */
+function askConnectable(nodes: Record<string, Json>, from: string, to: string): boolean {
+  const node = nodes[from]
+  const target = nodes[to]
+  if (!isPlain(node) || !isPlain(target) || target.type !== 'human_task') return false
+  if (node.type !== 'agent_task' && node.type !== 'human_task') return false
+  return !hasHumanAsk(nodes, node)
+}
+
+/** from 의 ask 를 to 로 잇는 고침(connectAskOutcome)이 안전한지 — 서랍이 단추를 보일지 정할 때 쓴다. 파싱 오류면 false. */
+export function canConnectAskOutcome(yaml: string, from: string, to: string): boolean {
+  const doc = parseDocument(yaml)
+  return doc.errors.length === 0 && askConnectable(js(doc).nodes ?? {}, from, to)
+}
+
+/**
+ * 질문 결과(ask)를 이미 있는 사람 노드로 잇는다(WP-2179 리뷰) — RETURN_TO_WITHOUT_ASK(돌아갈 노드에 이 노드로 오는 ask 가 없음)를 고친다.
+ * 안전한 경우(askConnectable)에만 고치고 나머지는 거절(입력 그대로)한다.
+ * 고칠 때는 addAskPath 와 같은 모양 `{ to, assignTo, requireComment: true }` 로 쓴다 — assignTo 는 ask 줄임의 역할,
+ * 없으면 질문 받는 노드의 역할. 깨진 ask 결과(to 가 없거나 사람 노드가 아님)는 다른 칸을 두고 to·requireComment 만 고친다.
+ */
+export function connectAskOutcome(yaml: string, from: string, to: string): string {
+  return editDoc(yaml, (doc, hints) => {
+    const nodes: Record<string, Json> = js(doc).nodes ?? {}
+    if (!askConnectable(nodes, from, to)) return false
+    const role = shorthandAskRole(nodes[from]) ?? str(nodes[to].role)
+    return writeAskOutcome(doc, from, hints, (outcomes) => {
+      const cur = outcomes.get('ask', true)
+      if (isMap(cur)) {
+        cur.set('to', to)
+        cur.set('requireComment', true)
+      } else {
+        outcomes.set('ask', flowMap(doc, { to, ...(role ? { assignTo: role } : {}), requireComment: true }))
+      }
+    })
+  })
+}
+
 /** 다음 새 결과 키 — 'done', 겹치면 'done_2'… */
 export function nextOutcomeKey(yaml: string, from: string): string {
   const doc = parseDocument(yaml)
@@ -420,23 +498,13 @@ export function addAskPath(yaml: string, nodeKey: string): string {
     const nodes: Record<string, Json> = js(d).nodes ?? {}
     const node = nodes[nodeKey]
     if (!isPlain(node)) return false
-    // 이미 ask 결과가 있고 ask.to 가 human_task 노드를 가리키면 또 더하지 않는다(낡은 배지로 두 번 눌러도 노드가 늘지 않게).
-    // 서버 WorkflowValidator.checkAskPath 와 같은 규칙 — 깨진 ask(to 없음·없는 노드·human_task 아님)는 아래에서 다시 채운다
-    const existingAsk = isPlain(node.outcomes) ? node.outcomes.ask : undefined
-    const askTo = isPlain(existingAsk) ? existingAsk.to : undefined
-    if (typeof askTo === 'string' && isPlain(nodes[askTo]) && nodes[askTo].type === 'human_task') return false
-    const nodeMap = mapAt(d, ['nodes', nodeKey])
-    if (!nodeMap) return false
-    // outcomes 칸이 없으면 아래 mapAt 이 새로 만든다 — ask 줄임 표기가 사라지고 outcomes 가 생겨 노드 맵에
-    // 추가·삭제가 하나씩 생기고, 병합 층은 설명 안 된 키 차이로 보고 전문 정규화 출력으로 넘긴다
-    // (손대지 않은 줄이 통째로 다시 써진다 — WP-2040 리뷰 후속 ③). 그 자리를 힌트로 남겨 갈아 끼우게 한다.
-    const hadOutcomes = nodeMap.has('outcomes')
-    const hadAskIdx = nodeMap.items.findIndex((p) => pairKey(p) === 'ask')
-    const outcomes = mapAt(d, ['nodes', nodeKey, 'outcomes'])
-    if (!outcomes) return false
+    // 이미 human_task 로 가는 ask 결과가 있으면 또 더하지 않는다(낡은 배지로 두 번 눌러도 노드가 늘지 않게).
+    // 깨진 ask(to 없음·없는 노드·human_task 아님)는 아래에서 다시 채운다
+    if (hasHumanAsk(nodes, node)) return false
+    if (!mapAt(d, ['nodes', nodeKey])) return false
     const human = Object.values(nodes).find((n) => isPlain(n) && n.type === 'human_task' && str(n.role))
     // ask 줄임 표기에 역할이 적혀 있으면 사람이 정한 그 역할이 먼저다
-    const role = (isPlain(node.ask) ? str(node.ask.role) : undefined) ?? (human ? str(human.role) : undefined) ?? str(node.role)
+    const role = shorthandAskRole(node) ?? (human ? str(human.role) : undefined) ?? str(node.role)
     let newKey = `${nodeKey}_ask`
     for (let i = 2; newKey in nodes; i++) newKey = `${nodeKey}_ask_${i}`
     d.setIn(
@@ -449,17 +517,15 @@ export function addAskPath(yaml: string, nodeKey: string): string {
         outcomes: { answered: { to: nodeKey, assignTo: 'keep', requireComment: true } },
       }),
     )
-    outcomes.set('ask', flowMap(d, { to: newKey, ...(role ? { assignTo: role } : {}), requireComment: true }))
-    nodeMap.delete('ask')
+    // 깨진 ask 도 통째로 새로 쓴다(to·assignTo·requireComment)
+    const wrote = writeAskOutcome(d, nodeKey, hints, (outcomes) => {
+      outcomes.set('ask', flowMap(d, { to: newKey, ...(role ? { assignTo: role } : {}), requireComment: true }))
+    })
+    if (!wrote) return false
     const layout = d.getIn(['layout'], true)
     const pos = js(d).layout?.[nodeKey]
     if (isMap(layout) && isPlain(pos) && typeof pos.x === 'number' && typeof pos.y === 'number') {
       layout.set(newKey, flowMap(d, { x: pos.x, y: pos.y + 140 }))
-    }
-    // 힌트는 편집을 다 마친 뒤에 — 병합 층은 after 자리(index)로 힌트를 맞춘다
-    if (hadAskIdx >= 0 && !hadOutcomes) {
-      const idx = nodeMap.items.findIndex((p) => pairKey(p) === 'outcomes')
-      if (idx >= 0) hints.push({ path: ['nodes', nodeKey], index: idx, from: 'ask', to: 'outcomes' })
     }
   })
   return out ?? yaml
@@ -826,6 +892,8 @@ export const REFUSE_DECISION_DEFAULT = '이 분기에는 이미 기본 도착지
 export const REFUSE_INTO_START = '시작 노드로 들어가는 선은 만들 수 없습니다'
 export const REFUSE_SELF = '노드를 자기 자신에 이을 수 없습니다'
 export const REFUSE_FROM_END = '종료 노드에서는 선을 이을 수 없습니다'
+/** 질문 경로 단추를 눌러도 YAML 이 그대로일 때(이미 경로가 있거나 고칠 수 없는 모양)의 안내(WP-2179 리뷰) */
+export const REFUSE_ASK_PATH = '질문 경로를 바꾸지 못했습니다 — 이미 있거나 YAML 모양을 고칠 수 없습니다'
 /** ⋯ 「출력 추가」가 YAML 을 고치지 못했을 때(outputs 가 맵이 아닌 모양 등) 알리는 글 */
 export const REFUSE_ADD_OUTPUT = '출력을 더하지 못했습니다 — YAML 에서 이 노드의 outputs 모양을 확인해 주세요'
 

@@ -221,3 +221,31 @@ it('afterMove_indexProblemsHiddenUntilNextValidation', () => {
   rerender(<Harness problems={[{ ...listProblem }, { ...rowProblem }]} />)
   expect(within(section()).getByText('역할 문제')).toBeInTheDocument()
 })
+
+// WP-2179 리뷰 — 옮긴 뒤 검사 결과가 오기 전의 다른 편집으로는 숨김을 풀지 않는다(옛 순번 문제가 엉뚱한 줄에 붙지 않게)
+it('afterMove_otherEditBeforeValidation_keepsHidden', () => {
+  const line = YAML.split('\n').findIndex((l) => l.includes('assigneeRole: planner')) + 1
+  const rowProblem: WorkflowProblem = { severity: 'WARNING', code: 'REF_ROLE_UNKNOWN', message: '역할 문제', line, column: 1, nodeKey: null }
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness problems={[rowProblem]} onYaml={onYaml} />)
+  fireEvent.click(within(section()).getByRole('button', { name: '위로' }))
+  expect(within(section()).queryByText('역할 문제')).toBeNull()
+  // 옮긴 줄의 도착을 바꿔 YAML 이 또 바뀌어도 같은 문제 객체면 숨긴 채
+  fireEvent.change(within(section()).getByLabelText('다음'), { target: { value: 'build' } })
+  expect(doc(onYaml.mock.lastCall![0]).start[0].to).toBe('build')
+  expect(within(section()).queryByText('역할 문제')).toBeNull()
+})
+
+// WP-2179 리뷰 — YAML 이 옮기기 전 글로 정확히 돌아가면(여러 번 옮긴 뒤라도) 같은 문제 객체가 다시 맞으므로 다시 보인다
+it('afterMove_yamlBackToPreMoveText_showsAgain', () => {
+  const line = YAML.split('\n').findIndex((l) => l.includes('assigneeRole: planner')) + 1
+  const rowProblem: WorkflowProblem = { severity: 'WARNING', code: 'REF_ROLE_UNKNOWN', message: '역할 문제', line, column: 1, nodeKey: null }
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness problems={[rowProblem]} onYaml={onYaml} />)
+  // 기획자 줄을 위로 → 다시 아래로(두 번째 옮기기는 숨기는 중이라 처음 글을 이어 쓴다)
+  fireEvent.click(within(section()).getByRole('button', { name: '위로' }))
+  expect(within(section()).queryByText('역할 문제')).toBeNull()
+  fireEvent.click(within(section()).getAllByRole('button', { name: '아래로' })[0])
+  expect(onYaml.mock.lastCall![0]).toBe(YAML)
+  expect(within(section()).getByText('역할 문제')).toBeInTheDocument()
+})
