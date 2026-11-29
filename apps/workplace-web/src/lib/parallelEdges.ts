@@ -47,13 +47,30 @@ export const JOIN_EDGE_LABEL_MAX_WIDTH = 240
 const fitsMaxWidth = (text: string) => labelWidth(text) <= JOIN_EDGE_LABEL_MAX_WIDTH
 
 /**
+ * 묶음의 라벨들을 자르지 않고 구분자로 잇는다 — 화면에 그리는 라벨은 `joinEdgeLabels` 가 줄이지만,
+ * 줄인 라벨(「…」)의 전체 문구는 접근 이름·마우스 올림(SVG `<title>`)으로 남겨야 해서 같은 구분자로 한 곳에서 만든다(WP-2195 리뷰 후속).
+ */
+export function fullEdgeLabel(labels: string[]): string {
+  return labels.join(PARALLEL_EDGE_LABEL_SEPARATOR)
+}
+
+/**
+ * 묶음의 화면 라벨(폭 상한으로 줄인 것)과 전체 문구를 함께 만든다 — 빈 라벨은 빼고 잇는다(남기면 구분자만 남는다).
+ * 세 그래프(편집·읽기·압축)가 같은 규칙으로 두 값을 얻게 한 곳에 둔다(WP-2195 리뷰 후속).
+ */
+export function mergedEdgeLabels(labels: string[]): { label: string; fullLabel: string } {
+  const parts = labels.filter((l) => l !== '')
+  return { label: joinEdgeLabels(parts), fullLabel: fullEdgeLabel(parts) }
+}
+
+/**
  * 묶음의 라벨들을 구분자로 잇되 폭이 `JOIN_EDGE_LABEL_MAX_WIDTH` 를 넘지 않게 한다.
  * 넘으면 완결된 라벨까지만 채우고 그 자리에 「…」를 남겨 표시가 끊겼다는 사실을 보여 준다
  * (라벨 가운데에서 폭으로 반 자르지 않는다). 앞 라벨이 상한에 안 들면 뒤의 짧은 라벨을 끼워 넣지 않고
  * 멈춘다(순서 보존). 첫 라벨 하나도 안 들어가면 글자 단위로 잘라 「…」를 붙이고, 끝에 남은 구분자 조각은 지운다.
  */
 export function joinEdgeLabels(labels: string[]): string {
-  const joined = labels.join(PARALLEL_EDGE_LABEL_SEPARATOR)
+  const joined = fullEdgeLabel(labels)
   if (fitsMaxWidth(joined)) return joined
 
   // 완결된 라벨만 순서대로 채운다 — 후보(지금까지 + 이번 라벨)에 「…」를 더한 폭이 상한 안일 때만 확정하고,

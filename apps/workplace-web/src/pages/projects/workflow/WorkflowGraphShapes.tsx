@@ -209,6 +209,8 @@ export function WorkflowNodeView({ data, selected }: NodeProps<Node<FlowNodeData
 
 export interface RoutedEdgeData extends Record<string, unknown> {
   label: string
+  /** 줄이지 않은 합친 라벨 — label 이 「…」로 줄었으면 선에 마우스를 올릴 때 <title> 로 전체 문구를 보인다(WP-2195 리뷰 후속) */
+  fullLabel?: string
   /** 그릴 점(양 끝 포함) — dagre 꺾임점을 routedPoints 로 도형 끝만 다듬은 것 */
   points: { x: number; y: number }[]
   /** 양 끝이 배치 자리 그대로일 때 그릴 d — points 를 지나는 곡선(curvedPath, 다른 노드를 지나면 둥근 꺾은선, WP-2184) */
@@ -254,6 +256,8 @@ export function RoutedEdge(props: EdgeProps<Edge<RoutedEdgeData, 'routed'>>) {
   // 질문 선을 되돌림으로 보지 않는 판정은 drawnEdge 가 이미 했다
   const back = data?.back ?? false
   const label = data?.label ?? ''
+  // 라벨이 「…」로 줄었을 때만 전체 문구를 마우스 올림으로 보인다 — 라벨 상자는 pointer-events-none 이라 선(<g>)에 단다
+  const fullLabel = label && data?.fullLabel && data.fullLabel !== label ? data.fullLabel : null
   const style = question
     ? QUESTION_EDGE_STYLE
     : {
@@ -263,6 +267,7 @@ export function RoutedEdge(props: EdgeProps<Edge<RoutedEdgeData, 'routed'>>) {
   return (
     <>
       <g data-back={back ? 'true' : 'false'} data-question={question ? 'true' : 'false'}>
+        {fullLabel && <title>{fullLabel}</title>}
         <BaseEdge path={path} markerEnd={markerEnd} style={style} />
       </g>
       {label && labelAt && (

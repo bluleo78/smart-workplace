@@ -2010,3 +2010,28 @@ it('overview_startEntryRoleProblemWithoutNodeKey_opensStartDrawerRow', async () 
   expect(row).toHaveAttribute('aria-expanded', 'true')
   expect(within(section).getByText('역할 developer 이(가) roles 에 없습니다.')).toBeInTheDocument()
 })
+
+it('editor_truncatedMergedLabel_keepsFullTextForA11yAndHover', async () => {
+  // 같은 두 끝(plan_ok → triage)을 잇는 결과가 여럿이라 합친 라벨이 폭 상한을 넘어 「…」로 준다(WP-2195).
+  // 리뷰 후속: 줄인 라벨이어도 선의 접근 이름과 마우스 올림(<title>)에는 전체 문구가 남는다.
+  const long = FIXTURE.replace(
+    '      revise: { to: triage, assignTo: planner, requireComment: true }',
+    [
+      '      revise: { to: triage, assignTo: planner, requireComment: true }',
+      '      rework_scope_is_too_large: { to: triage, assignTo: planner }',
+      '      rework_estimate_exceeds_limit: { to: triage, assignTo: planner }',
+    ].join('\n'),
+  )
+  const full = 'revise · rework_scope_is_too_large · rework_estimate_exceeds_limit'
+  renderWithProviders(<Harness initial={long} />)
+  await waitFor(() => expect(captured.props?.edges?.some((e) => e.source === 'plan_ok' && e.target === 'triage')).toBe(true))
+  const edge = captured.props!.edges!.find((e) => e.source === 'plan_ok' && e.target === 'triage')!
+  const shown = (edge.data as { label: string }).label
+  expect(shown.endsWith('…')).toBe(true)
+  expect(edge.ariaLabel).toContain(`(${full})`)
+  const el = document.querySelector<HTMLElement>(`.react-flow__edge[data-id="${edge.id}"]`)!
+  expect(el.querySelector('g > title')?.textContent).toBe(full)
+  // 줄지 않은 선에는 <title> 을 달지 않는다
+  const plain = captured.props!.edges!.find((e) => e.source === 'triage' && e.target === 'dev')!
+  expect(document.querySelector(`.react-flow__edge[data-id="${plain.id}"] g > title`)).toBeNull()
+})

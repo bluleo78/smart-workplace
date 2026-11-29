@@ -252,7 +252,7 @@ describe('compactEdgeCurves', () => {
   })
 
   it('compactEdgeCurves_avoidsAskMarker', () => {
-    expect(compactEdgeCurves(base({ askMarkers: [{ owner: 'x', askKey: 'x_ask', text: '질문', ...spot }] })).map((c) => c.d)).toEqual([avoided.d])
+    expect(compactEdgeCurves(base({ askMarkers: [{ owner: 'x', askKey: 'x_ask', text: '질문', outcome: '질문', ...spot }] })).map((c) => c.d)).toEqual([avoided.d])
   })
 
   it('compactEdgeCurves_avoidsAskCurrent', () => {
@@ -260,8 +260,8 @@ describe('compactEdgeCurves', () => {
   })
 
   it('compactEdgeCurves_avoidsOtherBackLabel_butNotOwn', () => {
-    expect(compactEdgeCurves(base({ backLabels: [{ from: 'x', to: 'y', text: '반려', ...spot }] })).map((c) => c.d)).toEqual([avoided.d])
-    expect(compactEdgeCurves(base({ backLabels: [{ from: 'a', to: 'b', text: '반려', ...spot }] })).map((c) => c.d)).toEqual([curved])
+    expect(compactEdgeCurves(base({ backLabels: [{ from: 'x', to: 'y', text: '반려', fullText: '반려', ...spot }] })).map((c) => c.d)).toEqual([avoided.d])
+    expect(compactEdgeCurves(base({ backLabels: [{ from: 'a', to: 'b', text: '반려', fullText: '반려', ...spot }] })).map((c) => c.d)).toEqual([curved])
   })
 
   it('compactEdgeCurves_shortEdge_empty', () => {
@@ -281,5 +281,53 @@ describe('compactEdgeCurves', () => {
         for (const b of others) expect(pathEntersBox(curves[i].samples, b)).toBe(false)
       })
     }
+  })
+})
+
+// ---- 줄인 합친 라벨의 전체 문구(WP-2195 리뷰 후속) ----
+const LONG_REWORK = ['규모가 큼 반려', '예상 시간 초과로 반려', '영역 결제 포함으로 반려', '기획 필요가 체크되어 반려']
+const LONG_ASK = ['추가 확인이 필요함', '기획 결정이 필요함', '디자인 시안 검토가 필요함']
+/** review 에서 dev 로 되돌아가는 결과 넷(합치면 폭 상한을 넘는다)과 review_ask 로 가는 질문 결과 셋. */
+function longLabelModel(): WorkflowModel {
+  return {
+    nodes: [
+      mkNode('start', 'start', { outcomes: [oc('go', 'dev')] }),
+      mkNode('dev', 'human_task', { name: '개발', outcomes: [oc('done', 'review')] }),
+      mkNode('review', 'human_task', {
+        name: '리뷰',
+        outcomes: [
+          oc('merged', 'end'),
+          ...LONG_REWORK.map((name, i) => ({ ...oc(`rework${i}`, 'dev'), name })),
+          ...LONG_ASK.map((name, i) => ({ ...oc(`ask${i}`, 'review_ask'), name })),
+        ],
+      }),
+      mkNode('review_ask', 'human_task', { returnTo: 'review', outcomes: [oc('answered', 'review')] }),
+      mkNode('end', 'end'),
+    ],
+  } as unknown as WorkflowModel
+}
+
+describe('합친 라벨 전체 문구', () => {
+  it('fullGraph_truncatedLabel_keepsFullLabel', () => {
+    const e = layoutWorkflowGraph(longLabelModel()).edges.find((x) => x.from === 'review' && x.to === 'dev')!
+    expect(e.label.endsWith('…')).toBe(true)
+    expect(e.fullLabel).toBe(LONG_REWORK.join(' · '))
+  })
+  it('compactGraph_backLabel_keepsFullText', () => {
+    const g = layoutCompactRunGraph(longLabelModel(), null)
+    expect(g.backLabels).toHaveLength(1)
+    expect(g.backLabels[0].text).toContain('…')
+    expect(g.backLabels[0].fullText).toBe(`${LONG_REWORK.join(' · ')} → 개발 ↺`)
+  })
+  it('compactGraph_askMarker_outcomeNotTruncated', () => {
+    // 질문 표식 결과를 「…」로 줄이면 어느 결과가 질문 경로인지 숨는다 — 자르지 않는다
+    const g = layoutCompactRunGraph(longLabelModel(), null)
+    const m = g.askMarkers.find((x) => x.askKey === 'review_ask')!
+    expect(m.text).toBe(`${LONG_ASK.join(' · ')} → 사람 차례`)
+    expect(m.outcome).toBe(LONG_ASK.join(' · '))
+    // 표식 폭은 곁 노드 폭(144)에 묶인다 — 결과가 길어도 원래 노드 양옆 예약이 넓어져 좁은 폭에서 그래프가 잘리지 않게(코드 리뷰)
+    expect(m.width).toBeLessThanOrEqual(144)
+    const cur = layoutCompactRunGraph(longLabelModel(), 'review_ask').askCurrent!
+    expect(cur.outcome).toBe(LONG_ASK.join(' · '))
   })
 })
