@@ -2,7 +2,7 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useMemo, useState } from 'react'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
 import type { WorkflowProblem } from '@/lib/workflows'
@@ -11,6 +11,14 @@ import { renderWithProviders } from '@/test/renderWithProviders'
 import type { DrawerFocus } from './drawerModel'
 import { parseWorkflowGraph, REFUSE_NO_ROLE, REFUSE_NO_TARGET } from './graphYaml'
 import { NodeDrawer } from './NodeDrawer'
+
+// jsdom 은 :focus-visible 판정이 믿을 수 없어, 키보드/마우스 여부를 테스트가 정한다(WP-2194)
+const kb = vi.hoisted(() => ({ value: true }))
+vi.mock('@/hooks/useRestoreFocusOnExit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/useRestoreFocusOnExit')>()),
+  isKeyboardFocused: () => kb.value,
+}))
+beforeEach(() => { kb.value = true })
 
 const YAML = `schema: genia/workflow@1
 name: 흐름
@@ -34,7 +42,9 @@ start:
 const doc = (y: string) => parse(y) as Record<string, any>
 
 /** 부모처럼 yaml 을 들고 onChange 결과를 다시 내려 주는 하네스 — 시작 노드 서랍 */
-function Harness({ onYaml = () => {}, problems = [], readOnly = false, initial = YAML, focus }: {
+function Harness({ onYaml = () => {}, problems = [], readOnly = false, initial = YAML, focus, ignoreChange = false }: {
+  /** 부모가 onChange 를 거절하는 경우 — yaml 을 바꾸지 않는다 */
+  ignoreChange?: boolean
   initial?: string
   /** 검사 결과에서 고른 것처럼 주는 focus */
   focus?: DrawerFocus
@@ -48,7 +58,7 @@ function Harness({ onYaml = () => {}, problems = [], readOnly = false, initial =
   return (
     <NodeDrawer
       yaml={yaml} graph={parsed.graph} nodeKey="start" tab="settings" onTabChange={() => {}} readOnly={readOnly}
-      onChange={(next) => { setYaml(next); onYaml(next) }}
+      onChange={(next) => { if (!ignoreChange) setYaml(next); onYaml(next) }}
       onClose={() => {}} onOpenYaml={() => {}} onOpenInstructions={() => {}} workflowId={1} narrow={false}
       problems={problems} focus={focus}
     />
@@ -110,6 +120,41 @@ it('addCondition_disabledWithReasonWithoutTarget', () => {
   // 이유 감싸개(role=button)는 aria-disabled, 안의 실제 단추는 disabled
   expect(button).toHaveAttribute('aria-disabled', 'true')
   expect(button.querySelector('button')).toBeDisabled()
+})
+
+// WP-2194 — 「+ 조건」이 이유로 꺼져 있을 때 마지막 줄을 지우면 초점이 이유 감싸개에 남는다(body 로 떨어지지 않게)
+it('remove_lastRow_addDisabledWithReason_focusesReasonWrapper', async () => {
+  const y = 'schema: genia/workflow@1\nname: 흐름\nroles: {}\nnodes:\n  start: { type: start, name: 시작 }\n  a: { type: agent_task, name: 가, outcomes: { ok: { to: end } } }\n  end: { type: end, name: 끝 }\nstart:\n  - { when: { assigneeRole: ghost }, to: a }\n'
+  renderWithProviders(<Harness initial={y} />)
+  await userEvent.click(within(section()).getByRole('button', { name: /조건 지우기$/ }))
+  expect(heads()).toHaveLength(0)
+  expect(document.activeElement).toBe(within(section()).getByRole('button', { name: `+ 조건 — ${REFUSE_NO_ROLE}` }))
+})
+
+// WP-2194 — 마우스로 지우면 이유 감싸개로 초점을 주지 않는다(툴팁이 저절로 열리지 않게)
+it('remove_lastRow_addDisabled_byMouse_doesNotFocusReasonWrapper', async () => {
+  kb.value = false
+  const y = 'schema: genia/workflow@1\nname: 흐름\nroles: {}\nnodes:\n  start: { type: start, name: 시작 }\n  a: { type: agent_task, name: 가, outcomes: { ok: { to: end } } }\n  end: { type: end, name: 끝 }\nstart:\n  - { when: { assigneeRole: ghost }, to: a }\n'
+  renderWithProviders(<Harness initial={y} />)
+  await userEvent.click(within(section()).getByRole('button', { name: /조건 지우기$/ }))
+  expect(heads()).toHaveLength(0)
+  const wrapper = within(section()).getByRole('button', { name: `+ 조건 — ${REFUSE_NO_ROLE}` })
+  expect(document.activeElement).not.toBe(wrapper)
+  expect(screen.queryByRole('tooltip')).toBeNull()
+})
+
+// WP-2194 — 부모가 변경을 거절해 YAML 이 그대로면 초점 요청을 적용하지 않는다(옛 코드는 거절 직후 0번 줄 단추로 초점이 건너뛰었다)
+it('move_whenParentIgnoresChange_doesNotMoveFocusToOtherRow', async () => {
+  renderWithProviders(<Harness ignoreChange />)
+  await userEvent.click(head('담당이 AI 기획자이면'))
+  const up = within(section()).getByRole('button', { name: '위로' })
+  // 키보드로 누른 것처럼 단추가 초점을 쥔 채 누른다
+  up.focus()
+  fireEvent.click(up)
+  const active = document.activeElement
+  for (const name of ['아래로', '위로']) {
+    for (const b of within(section()).queryAllByRole('button', { name })) expect(active).not.toBe(b)
+  }
 })
 
 it('moveUp_onSecondRow_swapsOrder_andOpenFollowsRow', async () => {
@@ -248,4 +293,45 @@ it('afterMove_yamlBackToPreMoveText_showsAgain', () => {
   fireEvent.click(within(section()).getAllByRole('button', { name: '아래로' })[0])
   expect(onYaml.mock.lastCall![0]).toBe(YAML)
   expect(within(section()).getByText('역할 문제')).toBeInTheDocument()
+})
+
+/** 초점 단추가 속한 줄(Collapsible 루트)의 머리 글 */
+const focusedRowHead = () => {
+  // 가장 가까운 조상 중 머리(aria-expanded 단추)를 품은 것이 줄 루트다
+  let row = (document.activeElement as HTMLElement).parentElement
+  while (row && !row.querySelector('button[aria-expanded]')) row = row.parentElement
+  return row?.querySelector('button[aria-expanded]')?.textContent
+}
+
+it('moveUp_keepsFocusOnSameButtonOfMovedRow', async () => {
+  renderWithProviders(<Harness />)
+  await userEvent.click(head('담당이 AI 개발자이면'))
+  await userEvent.click(within(section()).getByRole('button', { name: '위로' }))
+  expect(document.activeElement).toBe(within(section()).getByRole('button', { name: '위로' }))
+  expect(focusedRowHead()).toBe('담당이 AI 개발자이면 → 개발')
+  expect(heads()[1].textContent).toBe('담당이 AI 개발자이면 → 개발')
+  // 첫 줄이 되면 「위로」가 꺼지므로 초점은 「아래로」
+  await userEvent.click(within(section()).getByRole('button', { name: '위로' }))
+  expect(heads()[0].textContent).toBe('담당이 AI 개발자이면 → 개발')
+  expect(document.activeElement).toBe(within(section()).getByRole('button', { name: '아래로' }))
+})
+
+it('moveDown_keepsFocusOnDownButton', async () => {
+  renderWithProviders(<Harness />)
+  await userEvent.click(heads()[0])
+  await userEvent.click(within(section()).getByRole('button', { name: '아래로' }))
+  expect(document.activeElement).toBe(within(section()).getByRole('button', { name: '아래로' }))
+  expect(heads()[1].textContent).toBe('담당이 AI 팀장이면 → 분류')
+  expect(focusedRowHead()).toBe('담당이 AI 팀장이면 → 분류')
+})
+
+it('remove_focusesNextRowHead_thenPreviousHead_thenAddButton', async () => {
+  renderWithProviders(<Harness />)
+  await userEvent.click(within(section()).getByRole('button', { name: 'AI 팀장 조건 지우기' }))
+  expect(document.activeElement).toBe(heads()[0])
+  expect(heads()[0].textContent).toBe('담당이 AI 기획자이면 → 기획')
+  await userEvent.click(within(section()).getByRole('button', { name: 'AI 개발자 조건 지우기' }))
+  expect(document.activeElement).toBe(head('담당이 AI 기획자이면'))
+  await userEvent.click(within(section()).getByRole('button', { name: 'AI 기획자 조건 지우기' }))
+  expect(document.activeElement).toBe(within(section()).getByRole('button', { name: '+ 조건' }))
 })

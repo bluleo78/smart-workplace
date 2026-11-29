@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, CircleAlert, Trash2, TriangleAlert } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useRef } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils'
  * 펼침 상태는 부모가 든다(open·onOpenChange) — 새로 더한 줄·검사 문제로 연 줄을 펼친 채 시작하게.
  * 줄에 검사 문제가 있으면(problemLevel) 머리에 문제 아이콘을 단다 — 접혀 있어도 문제가 있는 줄을 알아보게.
  */
-export function CollapsibleRow({ title, plainTitle = false, titleSuffix, summary, problemLevel, open, onOpenChange, onRemove, removeLabel, removeDisabled = false, children }: {
+export function CollapsibleRow({ title, plainTitle = false, titleSuffix, summary, problemLevel, open, onOpenChange, onRemove, removeLabel, removeDisabled = false, focusHead = false, onFocused, children }: {
   /** 머리의 굵은 이름 */
   title: string
   /** 이름을 보통 굵기로 — 시작 단계 줄처럼 뒤의 도착 노드 이름을 굵게 강조할 때 쓴다 */
@@ -31,8 +31,17 @@ export function CollapsibleRow({ title, plainTitle = false, titleSuffix, summary
   removeLabel: string
   /** 읽기 전용 등으로 지울 수 없을 때 휴지통을 끈다 */
   removeDisabled?: boolean
+  /** true 면 그린 직후 머리(펼침 단추)가 초점을 받는다(WP-2194) — 줄을 지운 뒤 초점을 이웃 줄에 남기려고. 받으면 onFocused 로 알린다 */
+  focusHead?: boolean
+  onFocused?: () => void
   children: ReactNode
 }) {
+  const headRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!focusHead) return
+    headRef.current?.focus()
+    onFocused?.()
+  }, [focusHead, onFocused])
   return (
     <Collapsible
       open={open}
@@ -41,7 +50,7 @@ export function CollapsibleRow({ title, plainTitle = false, titleSuffix, summary
     >
       <div className="flex items-center gap-1 pr-1">
         {/* 머리 전체가 펼침 단추 — 손가락으로 누르기 쉽게 40px 높이 */}
-        <CollapsibleTrigger className="flex min-h-10 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <CollapsibleTrigger ref={headRef} className="flex min-h-10 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
           {open
             ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
