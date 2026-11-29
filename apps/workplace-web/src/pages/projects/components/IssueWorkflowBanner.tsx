@@ -29,6 +29,7 @@ import {
 } from '@/lib/workflow'
 import { outcomeDisplayName, outputDisplayName } from '@/lib/workflowNames'
 import { pendingQuestion } from '@/lib/workflowRuns'
+import { workflowSelectClass } from '@/pages/projects/workflow/WorkflowVersions'
 
 interface Props {
   issueId: number
@@ -66,12 +67,18 @@ type RequiredOutput = WorkflowOutcomeView['requiredOutputs'][number]
 /**
  * 필수 출력 하나를 검사하고 보낼 값으로 바꾼다 — 검사(넘기기 단추 활성)와 변환(보내기)이 같은 type 분기를 쓰게 한 곳에 둔다.
  * boolean 은 늘 유효(체크 안 함 = false), number 는 숫자로 읽혀야, url 은 URL 이어야, string 은 비어 있지 않아야 한다.
+ * choice 는 항목 안의 값이어야 한다(WP-2181 — 서버가 항목 밖의 값을 거절한다). 항목을 모르는 옛 응답이면 비어 있지 않으면 된다.
  */
 function readOutput(o: RequiredOutput, raw: string | boolean | undefined): { valid: boolean; value: unknown } {
   if (o.type === 'boolean') return { valid: true, value: raw === true }
   const s = typeof raw === 'string' ? raw.trim() : ''
   if (o.type === 'number') return { valid: s !== '' && !Number.isNaN(Number(s)), value: Number(s) }
   if (o.type === 'url') return { valid: isUrl(s), value: s }
+  if (o.type === 'choice' && o.options && o.options.length > 0) {
+    // 항목은 글자 그대로 비교한다 — select 가 넘기는 값은 항목 원문이라 trim 하지 않는다
+    const picked = typeof raw === 'string' ? raw : ''
+    return { valid: o.options.includes(picked), value: picked }
+  }
   return { valid: s !== '', value: s }
 }
 
@@ -359,6 +366,17 @@ function BannerBody({
                     checked={outputs[o.key] === true}
                     onCheckedChange={(c) => setOutputs((s) => ({ ...s, [o.key]: c === true }))}
                   />
+                ) : o.type === 'choice' && o.options && o.options.length > 0 ? (
+                  // 선택 출력(WP-2181) — 항목 중 하나를 고른다. 고르기 전에는 「고르세요」 자리표시(다시 고를 수 없다)
+                  <select
+                    aria-label={label}
+                    className={workflowSelectClass + ' pointer-coarse:h-10'}
+                    value={typeof outputs[o.key] === 'string' ? (outputs[o.key] as string) : ''}
+                    onChange={(e) => setOutputs((s) => ({ ...s, [o.key]: e.target.value }))}
+                  >
+                    <option value="" disabled>고르세요</option>
+                    {o.options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+                  </select>
                 ) : (
                   <Input
                     aria-label={label}

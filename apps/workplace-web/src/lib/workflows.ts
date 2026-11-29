@@ -57,10 +57,15 @@ export interface WorkflowModel {
   layout: { key: string; x: number; y: number }[]
 }
 
+/**
+ * decision·start 조건(서버 WorkflowModel.Condition). 역할 조건이면 assigneeRole, context 조건이면 contextKey·op·equalsValue.
+ * op 는 비교 종류(WP-2181) — 서버 enum 이름 그대로 오고 역할 조건이면 null. equalsValue 는 비교 값(EMPTY 면 불리언).
+ */
 interface WorkflowCondition {
-  assigneeRole?: string
-  contextKey?: string
-  equalsValue?: string | number | boolean
+  assigneeRole?: string | null
+  contextKey?: string | null
+  op?: 'EQUALS' | 'CONTAINS' | 'GTE' | 'LTE' | 'GT' | 'LT' | 'EMPTY' | null
+  equalsValue?: string | number | boolean | null
   to: string
 }
 
@@ -72,7 +77,8 @@ export interface WorkflowModelNode {
   instructions?: string
   use: string[]
   requires: string[]
-  outputs: { key: string; type: string; required: boolean; name?: string }[]
+  /** options 는 유형 「선택」(choice)의 항목(WP-2181) — 적지 않았으면 null */
+  outputs: { key: string; type: string; required: boolean; name?: string; options?: string[] | null }[]
   outcomes: { key: string; name?: string; to: string; assignTo?: string; requireComment: boolean }[]
   conditions: WorkflowCondition[]
   defaultTo?: string

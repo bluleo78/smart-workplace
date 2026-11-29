@@ -124,6 +124,8 @@ describe('get_issue_workflow', () => {
       name: '완료',
       toNode: 'review',
       requiredOutputs: [{ key: 'prUrl', name: 'PR 주소', type: 'string' }],
+      // 옛 서버처럼 choiceOutputs 가 없으면 빈 목록
+      choiceOutputs: [],
       requireComment: false,
       assignTo: 'reviewer',
       candidates: [{ username: 'lee', name: '이검토' }],
@@ -134,6 +136,28 @@ describe('get_issue_workflow', () => {
     expect(body.path[0].actor).toEqual({ username: 'kim', name: '김개발' });
     expect(body.context).toEqual({ plan: { summary: '요약' } });
     expect(JSON.stringify(body)).not.toMatch(/"id":/);
+  });
+
+  it('passes choice options to the agent: 선택 출력의 options 를 결과에 그대로 싣는다(WP-2181)', async () => {
+    const c = mockClient();
+    c.getIssueWorkflow.mockResolvedValueOnce({
+      ...runningView,
+      outcomes: [
+        { ...runningView.outcomes[0], requiredOutputs: [{ key: 'size', name: '크기', type: 'choice', options: ['큼', '작음'] }] },
+      ],
+    });
+    const body = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7' }));
+    expect(body.outcomes[0].requiredOutputs).toEqual([{ key: 'size', name: '크기', type: 'choice', options: ['큼', '작음'] }]);
+  });
+
+  it('passes optional choice outputs: 필수 아닌 선택 출력의 항목(choiceOutputs)도 결과에 싣는다(WP-2181 리뷰)', async () => {
+    const c = mockClient();
+    c.getIssueWorkflow.mockResolvedValueOnce({
+      ...runningView,
+      outcomes: [{ ...runningView.outcomes[0], choiceOutputs: [{ key: 'tier', name: '등급', options: ['상', '하'] }] }],
+    });
+    const body = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7' }));
+    expect(body.outcomes[0].choiceOutputs).toEqual([{ key: 'tier', name: '등급', options: ['상', '하'] }]);
   });
 
   it('qaUserIds_resolvedToUsernames: context._qa 의 askedBy·answeredBy·<@id> 를 사람 이름으로 풀고, 못 푼 id 는 숫자 없이 둔다', async () => {
@@ -252,6 +276,12 @@ describe('move_issue_workflow', () => {
     // 질문 의견은 챗 글 상한(4000자)을 넘으면 서버가 422 로 거절한다 — 미리 알린다(WP-2093 리뷰 후속).
     // 상한은 @username 을 <@id> 토큰으로 바꾼 뒤 글자로 잰다 — 도구 검사·서버 판정과 같은 기준임을 알린다.
     expect(description).toContain('max 4000 chars after @username→<@id>');
+    // 선택 출력은 항목 중 하나여야 한다 — 서버가 거절하기 전에 알린다(WP-2181).
+    expect(description).toContain('choice outputs must be one of their options');
+    // 질문 칩은 권하는 답을 앞에 둔다 — 사람이 첫 칩을 그대로 누르기 쉽게(WP-2147, 최종 리뷰에서 되살림)
+    expect(description).toContain('options (chips, best first)');
+    // 답 결과(answered)는 답한 사람이 고른다 — AI 가 스스로 옮기지 않게(WP-2181 리뷰: 「it」으로 줄여 뜻이 흐려졌던 것)
+    expect(description).toContain('never move answered yourself');
   });
 
   it('move_askCommentTooLongAfterLinking_rejectedBeforeServer: 멘션 토큰으로 바꾼 뒤 4000자를 넘는 질문 의견은 서버를 부르지 않고 몇 자인지 알려 거절한다', async () => {

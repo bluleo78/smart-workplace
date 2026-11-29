@@ -739,15 +739,108 @@ class WorkflowYamlParserTest {
     assertThat(route.defaultTo()).isEqualTo("end");
     assertThat(route.conditions())
         .containsExactly(
-            new WorkflowModel.Condition(null, "plan.planDoc", "x", "end"),
-            new WorkflowModel.Condition(null, "plan.n", 5L, "end"),
-            new WorkflowModel.Condition(null, "plan.f", 1.5, "end"),
-            new WorkflowModel.Condition(null, "plan.b", true, "end"),
-            new WorkflowModel.Condition(null, "plan.q", "5", "end"),
-            new WorkflowModel.Condition(null, "plan.y", "yes", "end"),
-            new WorkflowModel.Condition("owner", null, null, "end"));
+            new WorkflowModel.Condition(
+                null, "plan.planDoc", WorkflowModel.CompareOp.EQUALS, "x", "end"),
+            new WorkflowModel.Condition(null, "plan.n", WorkflowModel.CompareOp.EQUALS, 5L, "end"),
+            new WorkflowModel.Condition(null, "plan.f", WorkflowModel.CompareOp.EQUALS, 1.5, "end"),
+            new WorkflowModel.Condition(
+                null, "plan.b", WorkflowModel.CompareOp.EQUALS, true, "end"),
+            new WorkflowModel.Condition(null, "plan.q", WorkflowModel.CompareOp.EQUALS, "5", "end"),
+            new WorkflowModel.Condition(
+                null, "plan.y", WorkflowModel.CompareOp.EQUALS, "yes", "end"),
+            new WorkflowModel.Condition("owner", null, null, null, "end"));
     assertThat(r.model().start())
-        .containsExactly(new WorkflowModel.Condition("owner", null, null, "end"));
+        .containsExactly(new WorkflowModel.Condition("owner", null, null, null, "end"));
+  }
+
+  @Test
+  @DisplayName("decision 조건의 비교 키(gte·empty·equals 등)를 비교 종류와 값으로 읽는다(WP-2181)")
+  void parsesCompareOps() {
+    String yaml =
+        HEAD
+            + "nodes:\n"
+            + START_END
+            + "  route:\n"
+            + "    type: decision\n"
+            + "    conditions:\n"
+            + "      - { when: { context: a.n, gte: 8 }, to: end }\n"
+            + "      - { when: { context: a.t, empty: true }, to: end }\n"
+            + "      - { when: { context: a.s, equals: 큼 }, to: end }\n"
+            + "      - { when: { context: a.t, contains: 결제 }, to: end }\n"
+            + "      - { when: { context: a.n, lt: 1.5 }, to: end }\n"
+            + "      - { when: { context: a.t, contains: 2026 }, to: end }\n"
+            + "      - { when: { context: a.n, gte: \"8\" }, to: end }\n"
+            + "    default: end\n"
+            + TAIL;
+
+    ParseResult r = parse(yaml);
+
+    assertThat(r.problems()).isEmpty();
+    assertThat(r.model().nodes().get("route").conditions())
+        .containsExactly(
+            new WorkflowModel.Condition(null, "a.n", WorkflowModel.CompareOp.GTE, 8L, "end"),
+            new WorkflowModel.Condition(null, "a.t", WorkflowModel.CompareOp.EMPTY, true, "end"),
+            new WorkflowModel.Condition(null, "a.s", WorkflowModel.CompareOp.EQUALS, "큼", "end"),
+            new WorkflowModel.Condition(null, "a.t", WorkflowModel.CompareOp.CONTAINS, "결제", "end"),
+            new WorkflowModel.Condition(null, "a.n", WorkflowModel.CompareOp.LT, 1.5, "end"),
+            new WorkflowModel.Condition(
+                null, "a.t", WorkflowModel.CompareOp.CONTAINS, "2026", "end"),
+            new WorkflowModel.Condition(null, "a.n", WorkflowModel.CompareOp.GTE, "8", "end"));
+  }
+
+  @Test
+  @DisplayName("비교 키는 정확히 하나이고 형이 정해져 있다 — 둘 이상·형이 틀리면 스키마 문제(WP-2181)")
+  void compareKeys_exactlyOneWithType() {
+    for (String when :
+        List.of(
+            "{ context: a.n, gte: 8, lte: 9 }",
+            "{ context: a.n, equals: 8, gte: 8 }",
+            "{ context: a.t, empty: yes }",
+            "{ context: a.t, below: 1 }",
+            "{ context: a.t }")) {
+      String yaml =
+          HEAD
+              + "nodes:\n"
+              + START_END
+              + "  route:\n"
+              + "    type: decision\n"
+              + "    conditions:\n"
+              + "      - { when: "
+              + when
+              + ", to: end }\n"
+              + "    default: end\n"
+              + TAIL;
+
+      ParseResult r = parse(yaml);
+
+      assertThat(r.model()).as(when).isNull();
+      assertThat(codes(r)).as(when).contains("SCHEMA_VALUE");
+    }
+  }
+
+  @Test
+  @DisplayName("출력 유형 choice 와 선택 항목 options 를 적힌 순서로 읽고, 없으면 null(WP-2181)")
+  void parsesChoiceOutput() {
+    String yaml =
+        HEAD
+            + "nodes:\n"
+            + START_END
+            + "  plan:\n"
+            + "    type: human_task\n"
+            + "    role: owner\n"
+            + "    outputs:\n"
+            + "      size: { type: choice, options: [큼, 작음] }\n"
+            + "      memo: { type: string }\n"
+            + "    outcomes: { done: { to: end } }\n"
+            + TAIL;
+
+    ParseResult r = parse(yaml);
+
+    assertThat(r.problems()).isEmpty();
+    var outputs = r.model().nodes().get("plan").outputs();
+    assertThat(outputs.get("size").type()).isEqualTo("choice");
+    assertThat(outputs.get("size").options()).isEqualTo(List.of("큼", "작음"));
+    assertThat(outputs.get("memo").options()).isNull();
   }
 
   @Test

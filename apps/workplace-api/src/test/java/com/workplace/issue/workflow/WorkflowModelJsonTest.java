@@ -58,8 +58,8 @@ class WorkflowModelJsonTest {
   @DisplayName("결과·출력 name 은 있을 때만 칸이 생기고 왕복하며, 칸 없는 옛 JSON 은 null 로 읽는다")
   void outcomeAndOutputName_roundTrips() throws IOException {
     var outputs = new java.util.LinkedHashMap<String, WorkflowModel.OutputSpec>();
-    outputs.put("tag", new WorkflowModel.OutputSpec("string", false, "태그"));
-    outputs.put("raw", new WorkflowModel.OutputSpec("string", true, null));
+    outputs.put("tag", new WorkflowModel.OutputSpec("string", false, "태그", null));
+    outputs.put("raw", new WorkflowModel.OutputSpec("string", true, null, null));
     var outcomes = new java.util.LinkedHashMap<String, WorkflowModel.Outcome>();
     outcomes.put("approve", new WorkflowModel.Outcome("approve", "end", null, false, "승인"));
     outcomes.put("drop", new WorkflowModel.Outcome("drop", "end", null, false, null));
@@ -108,11 +108,11 @@ class WorkflowModelJsonTest {
   void conditionEqualsValue_roundTrips() {
     var conds =
         List.of(
-            new WorkflowModel.Condition(null, "a.b", "5", "x"),
-            new WorkflowModel.Condition(null, "a.b", 5L, "x"),
-            new WorkflowModel.Condition(null, "a.b", 1.5, "x"),
-            new WorkflowModel.Condition(null, "a.b", true, "x"),
-            new WorkflowModel.Condition("lead", null, null, "x"));
+            new WorkflowModel.Condition(null, "a.b", WorkflowModel.CompareOp.EQUALS, "5", "x"),
+            new WorkflowModel.Condition(null, "a.b", WorkflowModel.CompareOp.EQUALS, 5L, "x"),
+            new WorkflowModel.Condition(null, "a.b", WorkflowModel.CompareOp.EQUALS, 1.5, "x"),
+            new WorkflowModel.Condition(null, "a.b", WorkflowModel.CompareOp.EQUALS, true, "x"),
+            new WorkflowModel.Condition("lead", null, null, null, "x"));
     WorkflowModel m =
         new WorkflowModel(
             "genia/workflow@1", "n", null, null, new java.util.LinkedHashMap<>(), conds, null);
@@ -122,6 +122,83 @@ class WorkflowModelJsonTest {
     assertThat(back.start()).isEqualTo(conds);
     assertThat(back.roles()).isEmpty();
     assertThat(back.layout()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("비교 종류는 EQUALS 가 아닐 때만 op 칸, 선택 항목은 있을 때만 options 칸으로 쓰고 왕복한다(WP-2181)")
+  void roundTripsOpAndOptions() {
+    var outputs = new java.util.LinkedHashMap<String, WorkflowModel.OutputSpec>();
+    outputs.put("size", new WorkflowModel.OutputSpec("choice", true, "규모", List.of("큼", "작음")));
+    outputs.put("memo", new WorkflowModel.OutputSpec("string", false, null, null));
+    var conds =
+        List.of(
+            new WorkflowModel.Condition(null, "a.size", WorkflowModel.CompareOp.EQUALS, "큼", "x"),
+            new WorkflowModel.Condition(null, "a.n", WorkflowModel.CompareOp.GTE, 8L, "x"),
+            new WorkflowModel.Condition(null, "a.n", WorkflowModel.CompareOp.LT, 1.5, "x"),
+            new WorkflowModel.Condition(null, "a.t", WorkflowModel.CompareOp.CONTAINS, "결제", "x"),
+            new WorkflowModel.Condition(null, "a.t", WorkflowModel.CompareOp.EMPTY, false, "x"),
+            new WorkflowModel.Condition("lead", null, null, null, "x"));
+    var node =
+        new WorkflowModel.Node(
+            "a",
+            "decision",
+            null,
+            null,
+            null,
+            null,
+            null,
+            outputs,
+            null,
+            conds,
+            "x",
+            null,
+            null,
+            null,
+            null);
+    var nodes = new java.util.LinkedHashMap<String, WorkflowModel.Node>();
+    nodes.put("a", node);
+    WorkflowModel m = new WorkflowModel("genia/workflow@1", "n", null, null, nodes, null, null);
+
+    String json = WorkflowModelJson.write(m);
+    JsonNode a = JsonMappers.JACKSON2.readTree(json).get("nodes").get(0);
+
+    assertThat(a.get("conditions").get(0).has("op")).isFalse();
+    assertThat(a.get("conditions").get(1).get("op").asString()).isEqualTo("GTE");
+    assertThat(a.get("conditions").get(4).get("op").asString()).isEqualTo("EMPTY");
+    assertThat(a.get("conditions").get(5).has("op")).isFalse();
+    assertThat(a.get("outputs").get(0).get("options").toString()).isEqualTo("[\"큼\",\"작음\"]");
+    assertThat(a.get("outputs").get(1).has("options")).isFalse();
+    WorkflowModel back = WorkflowModelJson.read(json);
+    assertThat(back).isEqualTo(m);
+    assertThat(back.nodes().get("a").conditions()).isEqualTo(conds);
+  }
+
+  @Test
+  @DisplayName("op 칸이 없는 옛 조건 JSON 은 EQUALS 로, 역할 조건은 op 없이 읽는다(WP-2181)")
+  void readsLegacyConditionWithoutOpAsEquals() {
+    String json =
+        "{\"schema\":\"genia/workflow@1\",\"start\":["
+            + "{\"contextKey\":\"a.s\",\"equalsValue\":\"큼\",\"to\":\"x\"},"
+            + "{\"assigneeRole\":\"lead\",\"to\":\"x\"}]}";
+
+    WorkflowModel m = WorkflowModelJson.read(json);
+
+    assertThat(m.start())
+        .containsExactly(
+            new WorkflowModel.Condition(null, "a.s", WorkflowModel.CompareOp.EQUALS, "큼", "x"),
+            new WorkflowModel.Condition("lead", null, null, null, "x"));
+  }
+
+  @Test
+  @DisplayName("모르는 op 글은 예외 없이 비교 종류 없음(null)으로 읽어 실행에서 늘 맞지 않게 한다(WP-2181)")
+  void readsUnknownOpAsNull() {
+    String json =
+        "{\"schema\":\"genia/workflow@1\",\"start\":["
+            + "{\"contextKey\":\"a.s\",\"op\":\"REGEX\",\"equalsValue\":\"큼\",\"to\":\"x\"}]}";
+
+    WorkflowModel m = WorkflowModelJson.read(json);
+
+    assertThat(m.start()).containsExactly(new WorkflowModel.Condition(null, "a.s", null, "큼", "x"));
   }
 
   /** 같은 해시를 내는 블록(a,b)을 이어 만든 충돌 이름 count 개. */

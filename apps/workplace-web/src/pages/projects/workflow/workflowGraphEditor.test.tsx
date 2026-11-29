@@ -475,7 +475,7 @@ it.each([
   expect(shown()).toEqual(paths)
 })
 
-// WP-2179 — 노드 종류별 틀: 일하는 노드만 탭, start 는 「시작 단계」 절 하나, decision 은 「YAML 에서 고치기」 하나, end 는 머리만. 시작 노드만 ⋯ 가 없다
+// WP-2179 — 노드 종류별 틀: 일하는 노드만 탭, start 는 「시작 단계」 절 하나, decision 은 「조건」 절 하나(WP-2181 — 「YAML 에서 고치기」 없음), end 는 머리만. 시작 노드만 ⋯ 가 없다
 it.each([
   ['pick', 'decision', true],
   ['done', 'end', true],
@@ -486,9 +486,9 @@ it.each([
   clickNode(key)
   const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
   expect(within(drawer).queryByRole('tablist')).toBeNull()
-  expect(within(drawer).queryAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(kind === 'start' ? ['시작 단계'] : [])
+  expect(within(drawer).queryAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(kind === 'start' ? ['시작 단계'] : kind === 'decision' ? ['조건'] : [])
   expect(within(drawer).queryByRole('button', { name: '노드 메뉴' }) !== null).toBe(hasMenu)
-  expect(within(drawer).queryByRole('button', { name: 'YAML 에서 고치기' }) !== null).toBe(kind === 'decision')
+  expect(within(drawer).queryByRole('button', { name: 'YAML 에서 고치기' })).toBeNull()
   expect(within(drawer).getByRole('button', { name: '이름 고치기' })).toBeEnabled()
 })
 
@@ -1626,15 +1626,16 @@ it('nodeDrawer_start_showsStartStepsInsteadOfFixInYaml', async () => {
   expect(within(drawer).queryByRole('button', { name: 'YAML 에서 고치기' })).toBeNull()
 })
 
-// 리뷰 — 서랍에 컨트롤이 없는 칸(decision 조건·default)을 가리키는 검사 결과가 「설정」 탭으로 열려도 YAML 에서 고칠 길이 있다
-it('nodeDrawer_settings_decision_offersFixInYaml', async () => {
-  const onYaml = vi.fn()
+// WP-2181 — 분기 조건·default 를 가리키는 검사 결과는 YAML 대신 분기 서랍 「조건」 절에서 고친다 — 조건 줄 문제는 그 줄을 펼친 채 보인다
+it('nodeDrawer_decision_conditionProblemShownInConditionsSection', async () => {
   const y = FIXTURE.replace('  done: { type: end }\n', '  done: { type: end }\n  pick:\n    type: decision\n    conditions:\n      - { when: { context: dev.ok, equals: true }, to: done }\n    default: done\n')
-  renderWithProviders(<Harness initial={y} onOpenYaml={onYaml} />)
+  const line = y.split('\n').findIndex((l) => l.includes('context: dev.ok')) + 1
+  renderWithProviders(<Harness initial={y} problems={{ ...NO_GRAPH_PROBLEMS, problems: [{ severity: 'ERROR', code: 'REF_CONTEXT_UNKNOWN', message: '없는 값', line, column: 1, nodeKey: 'pick' }] }} />)
   clickNode('pick')
   const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
-  fireEvent.click(within(drawer).getByRole('button', { name: 'YAML 에서 고치기' }))
-  expect(onYaml).toHaveBeenCalledTimes(1)
+  const conditions = within(drawer).getByRole('region', { name: '조건' })
+  expect(within(conditions).getByText('없는 값')).toBeInTheDocument()
+  expect(within(drawer).queryByRole('button', { name: 'YAML 에서 고치기' })).toBeNull()
 })
 
 // 리뷰 후속(WP-2092) — 지시 편집 창이 열린 사이 노드 키가 바뀌거나 YAML 이 깨져 서랍이 사라져도 창과 고치던 글이 남는다.

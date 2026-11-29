@@ -291,12 +291,14 @@ class WorkflowRepositoryTest extends IntegrationTestBase {
     long wid = insertWorkflow(pid, "값", actor);
     var conds =
         List.of(
-            new WorkflowModel.Condition(null, "a.b", Long.MAX_VALUE, "x"),
-            new WorkflowModel.Condition(null, "a.b", 1.5, "x"),
-            new WorkflowModel.Condition(null, "a.b", 1e300, "x"),
-            new WorkflowModel.Condition(null, "a.b", true, "x"),
-            new WorkflowModel.Condition(null, "a.b", "글 \"따옴표\"", "x"),
-            new WorkflowModel.Condition("lead", null, null, "x"));
+            new WorkflowModel.Condition(
+                null, "a.b", WorkflowModel.CompareOp.EQUALS, Long.MAX_VALUE, "x"),
+            new WorkflowModel.Condition(null, "a.b", WorkflowModel.CompareOp.EQUALS, 1.5, "x"),
+            new WorkflowModel.Condition(null, "a.b", WorkflowModel.CompareOp.EQUALS, 1e300, "x"),
+            new WorkflowModel.Condition(null, "a.b", WorkflowModel.CompareOp.EQUALS, true, "x"),
+            new WorkflowModel.Condition(
+                null, "a.b", WorkflowModel.CompareOp.EQUALS, "글 \"따옴표\"", "x"),
+            new WorkflowModel.Condition("lead", null, null, null, "x"));
     WorkflowModel model =
         new WorkflowModel(
             "genia/workflow@1", "n", null, null, new java.util.LinkedHashMap<>(), conds, Map.of());

@@ -13,15 +13,18 @@ export type PanelField = 'role' | 'requires' | 'instructions' | 'outcomes' | 'ou
 export const NODE_FIELDS: Record<string, ReadonlySet<PanelField>> = {
   start: new Set(),
   end: new Set(),
-  // decision 은 conditions·default 를 YAML 에서 쓴다 — 패널은 이름만
+  // decision 의 conditions·default 는 칸 표가 아닌 전용 「조건」 절(DecisionConditionsSection, WP-2181)이 고친다 — 공통 칸은 이름만
   decision: new Set(),
   agent_task: new Set(['role', 'requires', 'instructions', 'outcomes', 'outputs', 'maxVisits', 'onError']),
   // human_task 는 requires 를 허용하지 않는다(사람에게 로컬 저장소 능력은 의미가 없다)
   human_task: new Set(['role', 'instructions', 'outcomes', 'outputs', 'maxVisits', 'onError']),
 }
 
-/** 출력 유형의 화면 이름(WP-2179) — YAML 값(string·number·boolean·url)은 그대로 쓰고 화면에만 한국어로 보인다. */
-export const OUTPUT_TYPE_LABEL: Record<string, string> = { string: '텍스트', number: '숫자', boolean: '체크박스', url: 'URL' }
+/**
+ * 출력 유형의 화면 이름(WP-2179) — YAML 값(string·number·boolean·url·choice)은 그대로 쓰고 화면에만 한국어로 보인다.
+ * choice 「선택」(WP-2181)은 정해진 항목(options) 중 하나를 내는 값 — 커스텀 필드 SELECT 의 말과 같다.
+ */
+export const OUTPUT_TYPE_LABEL: Record<string, string> = { string: '텍스트', number: '숫자', boolean: '체크박스', url: 'URL', choice: '선택' }
 
 /**
  * 탭(설정·흐름·실행)을 갖는 일하는 노드 종류(WP-2179) — 노드 서랍은 이 종류만 탭으로 그리고(그 밖 start·decision·end 는 종류별 내용만),

@@ -34,6 +34,44 @@ public final class WorkflowValidator {
   /** 종류별 허용 필드(스키마 x-nodeTypes 가 단일 원본). */
   private static final Map<String, Set<String>> ALLOWED = loadAllowed();
 
+  /**
+   * 출력 유형 하나의 비교 규칙 — 허용 비교(ops)와 문구에 쓰는 화면 비교 이름들(choices, 「·」로 잇는다). 체크박스·URL 은 같은 비교 키를 값에 따라 두
+   * 이름(체크됨/체크 안 됨, 있으면/없으면)으로 보여 이름 수와 비교 수가 다를 수 있다.
+   */
+  private record OpRule(Set<WorkflowModel.CompareOp> ops, String choices) {}
+
+  /**
+   * 출력 유형별로 화면에서 고를 수 있는 비교(WP-2181 이슈 표) — 허용 비교와 그 화면 이름을 한 표에 둔다. 이 표에 없는 유형(모르는 유형·null)은 비교를
+   * 보지 않는다.
+   */
+  private static final Map<String, OpRule> OP_RULES =
+      Map.of(
+          "string",
+          new OpRule(
+              Set.of(
+                  WorkflowModel.CompareOp.EQUALS,
+                  WorkflowModel.CompareOp.CONTAINS,
+                  WorkflowModel.CompareOp.EMPTY),
+              "같으면·들어 있으면·비어 있으면"),
+          "url",
+          new OpRule(Set.of(WorkflowModel.CompareOp.EMPTY), "있으면·없으면"),
+          "number",
+          new OpRule(
+              Set.of(
+                  WorkflowModel.CompareOp.EQUALS,
+                  WorkflowModel.CompareOp.GTE,
+                  WorkflowModel.CompareOp.LTE,
+                  WorkflowModel.CompareOp.GT,
+                  WorkflowModel.CompareOp.LT),
+              "같으면·이상·이하·초과·미만"),
+          "boolean",
+          new OpRule(Set.of(WorkflowModel.CompareOp.EQUALS), "체크됨·체크 안 됨"),
+          "choice",
+          new OpRule(Set.of(WorkflowModel.CompareOp.EQUALS), "같으면"));
+
+  /** 선택 항목 개수 상한(설계 — 선택 항목은 1~50개). */
+  private static final int MAX_CHOICE_OPTIONS = 50;
+
   /** 노드 종류 분류. */
   private enum Kind {
     START,
@@ -360,6 +398,7 @@ public final class WorkflowValidator {
       }
     }
 
+    checkOutputs(k, n);
     if (n.returnTo() != null) {
       checkReturnTo(i, k, n);
     }
@@ -515,9 +554,9 @@ public final class WorkflowValidator {
   }
 
   /**
-   * decision 조건의 context({@code <노드>.<출력>})가 있는 출력을 가리키는지, equals 가 그 출력과 맞을 수 있는지. 없는 출력은 실행 때 조용히
-   * default 로 빠져 사람 확인을 건너뛸 수 있으므로 ERROR 다. 노드 키에는 점이 없고 출력 이름에는 있을 수 있어 첫 점에서 나눈다. 조건마다 맵 조회 두 번이라
-   * 비용은 조건 수에 비례한다.
+   * decision 조건의 context({@code <노드>.<출력>})가 있는 출력을 가리키는지, 비교 종류·값이 그 출력과 맞을 수 있는지({@link
+   * #checkCompare}). 없는 출력은 실행 때 조용히 default 로 빠져 사람 확인을 건너뛸 수 있으므로 ERROR 다. 노드 키에는 점이 없고 출력 이름에는
+   * 있을 수 있어 첫 점에서 나눈다. 조건마다 맵 조회 두 번이라 비용은 조건 수에 비례한다.
    */
   private void checkContext(String k, String at, WorkflowModel.Condition condition) {
     List<String> where = path("nodes", k, "conditions", at, "when", "context");
@@ -549,18 +588,263 @@ public final class WorkflowValidator {
           () -> "context 에 적은 출력 " + q(output) + " 이(가) 노드 " + q(from) + " 의 outputs 에 없습니다.",
           where,
           k);
-    } else if (!canEqual(spec.type(), condition.equalsValue())) {
+    } else {
+      checkCompare(k, at, nodes.get(idx), output, spec, condition);
+    }
+  }
+
+  /**
+   * 찾은 출력과 조건의 비교 종류·값이 맞는지(WP-2181). 유형에 없는 비교는 오류다 — 실행에서 늘 맞지 않아 조용히 「그 밖이면」으로 빠지기 때문이다. 단 URL 의
+   * 같으면은 화면에 없는 비교일 뿐 옛 YAML 에 있을 수 있어 경고로 둔다. 비교가 맞으면 값을 본다: 수 비교는 수, 비어 있으면은 true/false, 들어 있으면은
+   * 글이어야 하고(오류), 같으면은 옛 형 경고와 선택 항목 밖 값 경고를 낸다. 문구는 영어 키 대신 노드·출력 표시 이름과 화면 비교 이름으로 쓴다.
+   */
+  private void checkCompare(
+      String k,
+      String at,
+      WorkflowModel.Node from,
+      String output,
+      WorkflowModel.OutputSpec spec,
+      WorkflowModel.Condition condition) {
+    // 검사기는 op 없는 context 조건을 옛 꼴(같으면)로 본다 — 실행(WorkflowRouting.compare)은 모르는 op 를 읽은 null 을 「맞지
+    // 않음」으로 본다.
+    WorkflowModel.CompareOp op =
+        condition.op() == null ? WorkflowModel.CompareOp.EQUALS : condition.op();
+    OpRule rule = spec.type() == null ? null : OP_RULES.get(spec.type());
+    if (rule == null) {
+      return;
+    }
+    List<String> where = path("nodes", k, "conditions", at, "when", op.yamlKey());
+    String subject = outputLabel(from, output, spec);
+    Object value = condition.equalsValue();
+    if (!rule.ops().contains(op)) {
+      String opName = opName(op);
+      String head =
+          subject + KoreanParticles.topic(outputName(output, spec)) + " " + typeName(spec.type());
+      if ("url".equals(spec.type()) && op == WorkflowModel.CompareOp.EQUALS) {
+        warning(
+            "CONTEXT_OP_MISMATCH",
+            () ->
+                head
+                    + " 「"
+                    + opName
+                    + "」"
+                    + KoreanParticles.direction(opName)
+                    + " 견주는 것은 화면에서 고를 수 없는 비교입니다. "
+                    + rule.choices()
+                    + " 중에서 고르세요.",
+            where,
+            k);
+      } else {
+        error(
+            "CONTEXT_OP_MISMATCH",
+            () ->
+                head
+                    + " 「"
+                    + opName
+                    + "」"
+                    + KoreanParticles.direction(opName)
+                    + " 견줄 수 없습니다. "
+                    + rule.choices()
+                    + " 중에서 고르세요.",
+            where,
+            k);
+      }
+      return;
+    }
+    String blankHint = blankValueHint(op, spec.type());
+    if (blankHint != null && value instanceof String s && s.isBlank()) {
+      // 새 조건을 막 만들었거나 비교만 바꾼 중간 상태(값 '')가 게시에서 막히지 않게 오류가 아닌 경고로 둔다(Ruling 5·WP-2181 리뷰).
+      // 수로 읽히지 않는 비지 않은 글·들어 있으면의 빈 글은 아래에서 그대로 오류다.
+      String opName = opName(op);
+      warning(
+          "CONTEXT_VALUE_INVALID",
+          () -> "「" + opName + "」에 적은 값이 비어 있어 " + subject + " 조건은 맞을 수 없습니다." + blankHint,
+          where,
+          k);
+      return;
+    }
+    boolean valueOk =
+        switch (op) {
+          case GTE, LTE, GT, LT -> value instanceof Number;
+          case EMPTY -> value instanceof Boolean;
+          // 빈 글(공백뿐 포함)은 실행에서 빈 값이라 늘 맞지 않는다 — 비어 있으면을 쓰라고 알린다
+          case CONTAINS -> value instanceof String s && !s.isBlank();
+          case EQUALS -> true;
+        };
+    if (!valueOk) {
+      String opName = opName(op);
+      String how =
+          op == WorkflowModel.CompareOp.EMPTY
+              ? "true 또는 false 로"
+              : op == WorkflowModel.CompareOp.CONTAINS ? "비어 있지 않은 글로" : "따옴표 없는 수로";
+      error(
+          "CONTEXT_VALUE_INVALID",
+          () ->
+              subject
+                  + KoreanParticles.topic(outputName(output, spec))
+                  + " 「"
+                  + opName
+                  + "」"
+                  + KoreanParticles.direction(opName)
+                  + " 견줄 때 값을 "
+                  + how
+                  + " 적어 주세요.",
+          where,
+          k);
+    } else if (op == WorkflowModel.CompareOp.EQUALS) {
+      checkEquals(k, at, condition, spec, subject);
+    }
+  }
+
+  /**
+   * 빈 글 값(공백뿐 포함)을 경고로 둘 비교면 문구 끝에 붙일 안내, 아니면 null — 빈 값 경고(CONTEXT_VALUE_INVALID)를 한 곳에서 가른다. 실행에서
+   * 빈 값은 늘 맞지 않지만 새 조건의 중간 상태라 경고다: 수 비교는 수를 적게, 텍스트의 같으면은 「비어 있으면」을, 선택의 같으면은 항목을 고르게 한다. 들어 있으면의
+   * 빈 글은 null — 오류로 둔다(값 검사). 그 밖의 유형의 같으면도 null(형 검사로 간다).
+   */
+  private static String blankValueHint(WorkflowModel.CompareOp op, String type) {
+    return switch (op) {
+      case GTE, LTE, GT, LT -> " 견줄 수를 적어 주세요.";
+      case EQUALS ->
+          switch (type) {
+            case "choice" -> " 선택 항목 중 하나를 고르세요.";
+            case "string" -> " 값이 비었는지 보려면 「비어 있으면」을 고르세요.";
+            default -> null;
+          };
+      case CONTAINS, EMPTY -> null;
+    };
+  }
+
+  /**
+   * 같으면 비교의 값(빈 글은 checkCompare 가 먼저 경고했다): 형이 출력과 맞을 수 없으면 옛 경고(CONTEXT_TYPE_MISMATCH), 선택 출력이면 선택
+   * 항목 안의 값인지(CONTEXT_CHOICE_UNKNOWN).
+   */
+  private void checkEquals(
+      String k,
+      String at,
+      WorkflowModel.Condition condition,
+      WorkflowModel.OutputSpec spec,
+      String subject) {
+    if (!canEqual(spec.type(), condition.equalsValue())) {
       warning(
           "CONTEXT_TYPE_MISMATCH",
           () ->
-              "equals 값의 형이 출력 "
-                  + q(ref)
-                  + " 의 형("
-                  + spec.type()
-                  + ")과 달라 이 조건은 맞을 수 없습니다. "
+              "「같으면」에 적은 값이 "
+                  + subject
+                  + " 유형("
+                  + typeLabel(spec.type())
+                  + ")에 맞지 않아 이 조건은 맞을 수 없습니다. "
                   + equalsHint(spec.type()),
           path("nodes", k, "conditions", at, "when", "equals"),
           k);
+    } else if ("choice".equals(spec.type())
+        && condition.equalsValue() instanceof String chosen
+        && (spec.options() == null || !spec.options().contains(chosen))) {
+      String listed = spec.options() == null ? "" : String.join(", ", spec.options());
+      warning(
+          "CONTEXT_CHOICE_UNKNOWN",
+          () ->
+              "「"
+                  + ParseSession.clip(chosen)
+                  + "」"
+                  + KoreanParticles.topic(chosen)
+                  + " "
+                  + subject
+                  + " 선택 항목에 없어 이 조건은 맞을 수 없습니다."
+                  + (listed.isEmpty() ? "" : " 선택 항목(" + ParseSession.clip(listed) + ") 중에서 고르세요."),
+          path("nodes", k, "conditions", at, "when", "equals"),
+          k);
+    }
+  }
+
+  /** 문구에 쓸 「노드 이름」의 「출력 이름」 — 이름이 없으면 키로 대신한다. */
+  private static String outputLabel(
+      WorkflowModel.Node from, String output, WorkflowModel.OutputSpec spec) {
+    return "「" + nodeName(from) + "」의 「" + ParseSession.clip(outputName(output, spec)) + "」";
+  }
+
+  /** 노드 표시 이름(name 이 비었으면 key). */
+  private static String nodeName(WorkflowModel.Node n) {
+    return ParseSession.clip(n.name() != null && !n.name().isBlank() ? n.name() : n.key());
+  }
+
+  /** 출력 표시 이름(name 이 비었으면 key) — 조사 고르기에도 쓴다. */
+  private static String outputName(String output, WorkflowModel.OutputSpec spec) {
+    return WorkflowDisplayNames.output(output, spec.name());
+  }
+
+  /** 출력 유형의 화면 이름과 이음 말(「텍스트라」·「URL이라」) — 화면 유형 이름과 같다. */
+  private static String typeName(String type) {
+    return switch (type) {
+      case "string" -> "텍스트라";
+      case "url" -> "URL이라";
+      case "number" -> "숫자라";
+      case "boolean" -> "체크박스라";
+      case "choice" -> "선택이라";
+      default -> type;
+    };
+  }
+
+  /** 출력 유형의 화면 이름(텍스트·숫자·체크박스·URL·선택) — 모르는 유형은 적힌 그대로. */
+  private static String typeLabel(String type) {
+    return switch (type) {
+      case "string" -> "텍스트";
+      case "url" -> "URL";
+      case "number" -> "숫자";
+      case "boolean" -> "체크박스";
+      case "choice" -> "선택";
+      default -> type;
+    };
+  }
+
+  /** 비교 종류의 화면 이름(이슈 표의 말). */
+  private static String opName(WorkflowModel.CompareOp op) {
+    return switch (op) {
+      case EQUALS -> "같으면";
+      case CONTAINS -> "들어 있으면";
+      case GTE -> "이상";
+      case LTE -> "이하";
+      case GT -> "초과";
+      case LT -> "미만";
+      case EMPTY -> "비어 있으면";
+    };
+  }
+
+  /**
+   * 노드 출력의 선택 항목 검사(WP-2181): 선택(choice)이면 항목이 1~50개이고 빈 글·중복이 없어야 하고, 선택이 아니면 항목을 적을 수 없다. 모두 오류다
+   * — 선택 항목이 없으면 AI 가 낼 수 있는 값이 없고, 선택이 아닌 출력의 항목은 아무 데도 쓰이지 않아 잘못 적은 것이기 때문이다.
+   */
+  private void checkOutputs(String k, WorkflowModel.Node n) {
+    for (Map.Entry<String, WorkflowModel.OutputSpec> e : n.outputs().entrySet()) {
+      String output = e.getKey();
+      WorkflowModel.OutputSpec spec = e.getValue();
+      List<String> options = spec.options();
+      boolean choice = "choice".equals(spec.type());
+      String problem = null;
+      if (!choice) {
+        if (options != null) {
+          problem = "선택이 아니라 선택 항목을 적을 수 없습니다. 유형을 선택으로 바꾸거나 선택 항목을 지워 주세요.";
+        }
+      } else if (options == null || options.isEmpty()) {
+        problem = "선택이라 선택 항목이 하나 이상 있어야 합니다.";
+      } else if (options.size() > MAX_CHOICE_OPTIONS) {
+        problem = "선택 항목을 " + MAX_CHOICE_OPTIONS + "개까지 둘 수 있습니다.";
+      } else if (options.stream().anyMatch(o -> o == null || o.isBlank())) {
+        problem = "선택 항목에 빈 항목이 있습니다. 지우거나 이름을 적어 주세요.";
+      } else if (new HashSet<>(options).size() != options.size()) {
+        problem = "선택 항목에 같은 항목이 두 번 이상 있습니다. 하나만 남겨 주세요.";
+      }
+      if (problem != null) {
+        String text =
+            outputLabel(n, output, spec)
+                + KoreanParticles.topic(outputName(output, spec))
+                + " "
+                + problem;
+        error(
+            "OUTPUT_CHOICE_OPTIONS",
+            () -> text,
+            path("nodes", k, "outputs", output, options == null ? "type" : "options"),
+            k);
+      }
     }
   }
 
@@ -570,7 +854,7 @@ public final class WorkflowValidator {
       return true;
     }
     return switch (outputType) {
-      case "string", "url" -> value instanceof String;
+      case "string", "url", "choice" -> value instanceof String;
       case "number" -> value instanceof Number;
       case "boolean" -> value instanceof Boolean;
       default -> true;

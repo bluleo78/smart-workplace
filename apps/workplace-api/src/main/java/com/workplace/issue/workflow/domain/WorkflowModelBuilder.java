@@ -181,7 +181,10 @@ final class WorkflowModelBuilder {
               outputs.put(
                   k,
                   new WorkflowModel.OutputSpec(
-                      str(o.get("type")), bool(o.get("required")), str(o.get("name"))));
+                      str(o.get("type")),
+                      bool(o.get("required")),
+                      str(o.get("name")),
+                      o.containsKey("options") ? strings(o.get("options")) : null));
             });
 
     List<WorkflowModel.Condition> conditions = new ArrayList<>();
@@ -322,16 +325,32 @@ final class WorkflowModelBuilder {
     return String.join("\n\n", parts);
   }
 
-  /** {when, to} 한 건을 조건으로 옮긴다. */
+  /**
+   * {when, to} 한 건을 조건으로 옮긴다. context 조건은 when 에 적힌 비교 키(equals·contains·gte 등) 하나로 비교 종류와 값을 정한다 —
+   * 스키마가 정확히 하나만 허용하므로 처음 만난 키를 쓰고, 하나도 없으면(모델을 손으로 만든 경우 대비) 옛 표기처럼 EQUALS·값 없음이다.
+   */
   private static WorkflowModel.Condition condition(Node node) {
     Map<String, Node> f = entries(node);
     Map<String, Node> when = entries(f.get("when"));
     String to = str(f.get("to"));
     if (when.containsKey("assigneeRole")) {
-      return new WorkflowModel.Condition(str(when.get("assigneeRole")), null, null, to);
+      return new WorkflowModel.Condition(str(when.get("assigneeRole")), null, null, null, to);
     }
-    Object value = when.get("equals") instanceof ScalarNode sc ? YamlScalars.typedValue(sc) : null;
-    return new WorkflowModel.Condition(null, str(when.get("context")), value, to);
+    WorkflowModel.CompareOp op = WorkflowModel.CompareOp.EQUALS;
+    Object value = null;
+    for (Map.Entry<String, Node> e : when.entrySet()) {
+      WorkflowModel.CompareOp found = WorkflowModel.CompareOp.fromYamlKey(e.getKey());
+      if (found != null) {
+        op = found;
+        // 들어 있으면은 글 칸이라 따옴표 없는 2026·yes 도 적힌 글 그대로 읽는다(스키마의 문자열 칸 규칙과 같게).
+        value =
+            found == WorkflowModel.CompareOp.CONTAINS
+                ? str(e.getValue())
+                : e.getValue() instanceof ScalarNode sc ? YamlScalars.typedValue(sc) : null;
+        break;
+      }
+    }
+    return new WorkflowModel.Condition(null, str(when.get("context")), op, value, to);
   }
 
   /** timeout 을 옮긴다(없으면 null). */

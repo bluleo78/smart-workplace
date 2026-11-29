@@ -2,6 +2,7 @@
 // 왜: 그리기는 SVG·HTML 로 직접 하므로 자리 계산이 순수 함수여야 jsdom(vitest)에서 칠하기·배지를 셀 단위로 검사할 수 있다.
 import dagre from '@dagrejs/dagre'
 
+import { compareKeyOfModelOp, conditionLabelFor } from './branchConditionText'
 import { groupByEndpoints, joinEdgeLabels } from './parallelEdges'
 import { isQuestionPathNode } from './workflow'
 import { outcomeDisplayName } from './workflowNames'
@@ -24,14 +25,34 @@ export interface WorkflowGraphLayout {
   height: number
 }
 
-/** 공개 모델에 이미 들어 있는 전이를 읽는다(outcomes·조건·기본·오류·돌아가기). 종료 노드에는 이어지는 단계가 없다. */
+type ModelCondition = WorkflowModel['start'][number]
+
+/**
+ * 게시 모델의 context 조건 하나를 편집기 간선과 같은 요약 라벨로(WP-2181 리뷰) — 「규모가 큼」「예상 시간 8 이상」.
+ * 출력 이름·유형은 모델에서 contextKey(`<노드>.<출력>`, 첫 점에서 나눈다)가 가리키는 출력으로 읽고, 없으면 키·모르는 유형(같으면 꼴)으로 둔다.
+ * op 가 없으면 옛 꼴(같으면)이다. context 조건이 아니면 undefined(부르는 쪽이 「조건 N」).
+ */
+function conditionLabel(condition: ModelCondition, model: WorkflowModel): string | undefined {
+  if (!condition.contextKey) return undefined
+  return conditionLabelFor(condition.contextKey, compareKeyOfModelOp(condition.op), condition.equalsValue ?? undefined, (nodeKey, outputKey) =>
+    model.nodes.find((n) => n.key === nodeKey)?.outputs?.find((o) => o.key === outputKey))
+}
+
+/**
+ * 공개 모델에 이미 들어 있는 전이를 읽는다(outcomes·조건·그 밖이면·오류·돌아가기). 종료 노드에는 이어지는 단계가 없다.
+ * 조건 간선 라벨은 편집기 그래프(graphYaml)와 같게 — 분기 context 조건은 요약(conditionLabel), 시작 역할 조건은 「담당=역할」, 그 밖은 「조건 N」.
+ */
 export function outgoingEdges(node: WorkflowModelNode, model: WorkflowModel): { label: string; to: string }[] {
   const edges = (node.outcomes ?? []).map((outcome) => ({ label: outcomeDisplayName(outcome.key, outcome.name), to: outcome.to }))
-  const conditions = node.type === 'start' ? model.start : node.conditions
+  const isStart = node.type === 'start'
+  const conditions = isStart ? model.start : node.conditions
   for (const [index, condition] of (conditions ?? []).entries()) {
-    edges.push({ label: `조건 ${index + 1}`, to: condition.to })
+    const label = isStart
+      ? (condition.assigneeRole ? `담당=${condition.assigneeRole}` : undefined)
+      : conditionLabel(condition, model)
+    edges.push({ label: label ?? `조건 ${index + 1}`, to: condition.to })
   }
-  if (node.defaultTo) edges.push({ label: '기본', to: node.defaultTo })
+  if (node.defaultTo) edges.push({ label: '그 밖이면', to: node.defaultTo })
   if (node.onError) edges.push({ label: '오류', to: node.onError.to })
   if (node.returnTo) edges.push({ label: '돌아가기', to: node.returnTo })
   return edges

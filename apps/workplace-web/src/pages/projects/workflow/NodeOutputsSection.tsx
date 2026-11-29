@@ -1,3 +1,4 @@
+import { X } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -17,8 +18,8 @@ import { LabeledSelect } from './LabeledSelect'
 import { OUTPUT_TYPE_LABEL, WORKFLOW_NAME_MAX } from './nodeFields'
 import { useAutoOpen } from './useAutoOpen'
 
-/** 유형 select 의 기본 항목 순서 — 넷 밖의 값이 YAML 에 있으면 그 값을 한 항목으로 더한다(OutputRow) */
-const OUTPUT_TYPES = ['string', 'number', 'boolean', 'url']
+/** 유형 select 의 기본 항목 순서 — 목록 밖의 값이 YAML 에 있으면 그 값을 한 항목으로 더한다(OutputRow). choice 「선택」은 WP-2181 */
+const OUTPUT_TYPES = ['string', 'number', 'boolean', 'url', 'choice']
 
 type Output = NodeDetail['outputs'][number]
 
@@ -46,10 +47,69 @@ function reconcileRowIds(prev: RowIds, keys: string[]): RowIds {
   return { keys, ids, next }
 }
 
-/** 접힌 줄 머리 오른쪽 요약 — 「URL · 필수」, 필수가 아니면 유형만. 넷 밖의 유형은 YAML 값 그대로 보인다. */
+/** 접힌 줄 머리 오른쪽 요약 — 「URL · 필수」「선택 · 필수」, 필수가 아니면 유형만. 목록 밖의 유형은 YAML 값 그대로 보인다. */
 function outputSummary(output: Output): string {
   const type = OUTPUT_TYPE_LABEL[output.type] ?? output.type
   return output.required ? `${type} · 필수` : type
+}
+
+/**
+ * 「선택」 출력의 선택 항목 칩 목록(WP-2181) — 칩마다 ✕ 로 지우고, 아래 입력에 적어 Enter 또는 「추가」로 끝에 더한다.
+ * 앞뒤 공백은 떼고, 빈 값·이미 있는 항목은 더하지 않는다(중복은 서버 검사기 오류라 미리 막는다). 이름 바꾸기는 없다(지우고 다시 더한다).
+ * 한글 조합 중 Enter 는 조합을 끝내는 키라 더하지 않는다.
+ */
+function ChoiceOptionsField({ options, readOnly, onChange }: {
+  options: string[]
+  readOnly: boolean
+  onChange: (options: string[]) => void
+}) {
+  const [draft, setDraft] = useState('')
+  const add = () => {
+    const value = draft.trim()
+    setDraft('')
+    if (!value || options.includes(value)) return
+    onChange([...options, value])
+  }
+  return (
+    <div className="space-y-1">
+      <p className="text-xs font-medium">선택 항목</p>
+      {options.length > 0 && (
+        <ul aria-label="선택 항목" className="flex flex-wrap gap-1">
+          {options.map((option, i) => (
+            // YAML 에 같은 항목이 두 번 적혀 있을 수 있어 자리로 구분한다
+            <li key={i} className="inline-flex items-center gap-0.5 rounded-md border bg-muted pl-2 text-xs">
+              {option}
+              <Button
+                type="button" variant="ghost" size="icon-xs" className="pointer-coarse:size-10"
+                aria-label={`${option} 항목 지우기`}
+                disabled={readOnly}
+                onClick={() => onChange(options.filter((_, j) => j !== i))}
+              >
+                <X />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <Input
+          aria-label="선택 항목 추가"
+          placeholder="항목 이름"
+          maxLength={WORKFLOW_NAME_MAX}
+          className="h-8 min-w-0 flex-1 pointer-coarse:h-10"
+          value={draft}
+          disabled={readOnly}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            add()
+          }}
+        />
+        <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" disabled={readOnly || !draft.trim()} onClick={add}>추가</Button>
+      </div>
+    </div>
+  )
 }
 
 /**
@@ -142,7 +202,8 @@ function OutputRow({ output, others, readOnly, open, onOpenChange, problems, onC
           fallbackLabel={output.type}
           fallbackLast
           disabled={readOnly}
-          onChange={(type) => withKey({ type })}
+          // 선택으로 바꾸면 항목 목록(처음엔 빈 목록)을, 다른 유형으로 바꾸면 항목 칸을 뺀다 — 선택이 아닌 출력에 options 가 남으면 검사기 오류다
+          onChange={(type) => withKey(type === 'choice' ? { type, options: output.options ?? [] } : { type, options: undefined })}
         />
         <label className="flex items-center gap-2 self-end pb-1.5 text-sm pointer-coarse:min-h-10">
           <Checkbox
@@ -154,6 +215,9 @@ function OutputRow({ output, others, readOnly, open, onOpenChange, problems, onC
         </label>
       </div>
       {keyError && <p id={id + '-error'} role="alert" className="text-xs text-destructive">{keyError}</p>}
+      {output.type === 'choice' && (
+        <ChoiceOptionsField options={output.options ?? []} readOnly={readOnly} onChange={(options) => withKey({ options })} />
+      )}
       <FieldProblems problems={problems} />
     </CollapsibleRow>
   )

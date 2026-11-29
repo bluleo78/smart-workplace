@@ -14,6 +14,7 @@ import com.workplace.issue.workflow.domain.WorkflowModel.Condition;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
 import com.workplace.issue.workflow.domain.WorkflowModel.Outcome;
 import com.workplace.issue.workflow.dto.IssueWorkflowView;
+import com.workplace.issue.workflow.dto.IssueWorkflowView.ChoiceOutput;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.NodeRunSummary;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.NodeView;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.OutcomeView;
@@ -157,6 +158,7 @@ class WorkflowRunViews {
               WorkflowDisplayNames.outcome(o.key(), o.name()),
               o.to(),
               requiredOutputs(model, node, o),
+              choiceOutputs(model, node, o),
               o.requireComment(),
               o.assignTo(),
               summaries(opt.candidates(), users),
@@ -209,7 +211,7 @@ class WorkflowRunViews {
     return s.nodeRuns().stream().filter(r -> r != current).toList();
   }
 
-  /** 꼭 내놓아야 할 값 — 질문 결과는 묻지 않으므로 빈 목록(설계 §7). */
+  /** 꼭 내놓아야 할 값 — 질문 결과는 묻지 않으므로 빈 목록(설계 §7). 선택 출력은 선택 항목을 함께 싣는다(WP-2181). */
   private static List<RequiredOutput> requiredOutputs(WorkflowModel model, Node from, Outcome o) {
     if (OutputRules.isQuestion(model, from, o)) {
       return List.of();
@@ -221,7 +223,31 @@ class WorkflowRunViews {
               if (spec.required()) {
                 out.add(
                     new RequiredOutput(
-                        key, WorkflowDisplayNames.output(key, spec.name()), spec.type()));
+                        key,
+                        WorkflowDisplayNames.output(key, spec.name()),
+                        spec.type(),
+                        "choice".equals(spec.type()) ? spec.options() : null));
+              }
+            });
+    return List.copyOf(out);
+  }
+
+  /**
+   * 필수가 아닌 선택 출력과 그 선택 항목 — 내면 항목 밖 값은 거절되므로 항목을 함께 보인다. 질문 결과는 출력을 묻지 않으므로 빈 목록(requiredOutputs 와
+   * 같은 규칙, WP-2181).
+   */
+  private static List<ChoiceOutput> choiceOutputs(WorkflowModel model, Node from, Outcome o) {
+    if (OutputRules.isQuestion(model, from, o)) {
+      return List.of();
+    }
+    List<ChoiceOutput> out = new ArrayList<>();
+    from.outputs()
+        .forEach(
+            (key, spec) -> {
+              if (!spec.required() && "choice".equals(spec.type())) {
+                out.add(
+                    new ChoiceOutput(
+                        key, WorkflowDisplayNames.output(key, spec.name()), spec.options()));
               }
             });
     return List.copyOf(out);

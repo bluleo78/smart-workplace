@@ -20,6 +20,8 @@ import com.workplace.issue.workflow.domain.MoveRules;
 import com.workplace.issue.workflow.domain.RunRoleMembers;
 import com.workplace.issue.workflow.domain.RunState;
 import com.workplace.issue.workflow.domain.WorkflowModel;
+import com.workplace.issue.workflow.domain.WorkflowModel.CompareOp;
+import com.workplace.issue.workflow.domain.WorkflowModel.Condition;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
 import com.workplace.issue.workflow.domain.WorkflowRouting;
 import com.workplace.issue.workflow.domain.WorkflowRouting.Route;
@@ -27,9 +29,11 @@ import com.workplace.issue.workflow.domain.WorkflowRouting.StartMatch;
 import com.workplace.issue.workflow.dto.MoveRequest;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -192,5 +196,123 @@ class WorkflowRoutingTest {
     assertThat(r.passed()).isEmpty();
     assertThat(r.stopNode()).isEqualTo("review");
     assertThat(r.limitExceeded()).isFalse();
+  }
+
+  // ───────────────────────── 비교 종류(WP-2181) ─────────────────────────
+
+  /** context 조건(비교 종류 지정). */
+  private static Condition when(String context, CompareOp op, Object value, String to) {
+    return new Condition(null, context, op, value, to);
+  }
+
+  @Test
+  @DisplayName("수 비교 — 이상·초과·미만은 값으로 견주고, Long 8 과 Double 8.0 은 같다")
+  void compareNumbers() {
+    assertThat(WorkflowRouting.compare(CompareOp.GTE, 8L, 8L)).isTrue();
+    assertThat(WorkflowRouting.compare(CompareOp.GTE, 7L, 8L)).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.GT, 8.0, 8L)).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.GT, 8.5, 8L)).isTrue();
+    assertThat(WorkflowRouting.compare(CompareOp.LT, 9L, 8L)).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.LT, 7.9, 8L)).isTrue();
+    assertThat(WorkflowRouting.compare(CompareOp.LTE, 8L, 8.0)).isTrue();
+    assertThat(WorkflowRouting.compare(CompareOp.EQUALS, 8L, 8.0)).isTrue();
+    assertThat(WorkflowRouting.compare(CompareOp.GTE, new BigDecimal("8.00"), 8L)).isTrue();
+  }
+
+  @Test
+  @DisplayName("들어 있으면 — 글 안에 그 글이 있으면 맞는다")
+  void containsText() {
+    assertThat(WorkflowRouting.compare(CompareOp.CONTAINS, "결제 연동", "결제")).isTrue();
+    assertThat(WorkflowRouting.compare(CompareOp.CONTAINS, "결제", "연동")).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.CONTAINS, 12L, "1")).isFalse();
+  }
+
+  @Test
+  @DisplayName("비어 있으면 — 값 없음·빈 글·공백은 비었고, empty: false 는 값이 있을 때 맞는다")
+  void emptyMatches() {
+    assertThat(WorkflowRouting.compare(CompareOp.EMPTY, null, true)).isTrue();
+    assertThat(WorkflowRouting.compare(CompareOp.EMPTY, "", true)).isTrue();
+    assertThat(WorkflowRouting.compare(CompareOp.EMPTY, "  ", true)).isTrue();
+    assertThat(WorkflowRouting.compare(CompareOp.EMPTY, "x", true)).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.EMPTY, "x", false)).isTrue();
+    assertThat(WorkflowRouting.compare(CompareOp.EMPTY, null, false)).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.EMPTY, 0L, false)).isTrue();
+    // 비어 있음의 값이 참/거짓이 아니면 맞지 않는다(검사기가 알린다)
+    assertThat(WorkflowRouting.compare(CompareOp.EMPTY, null, "true")).isFalse();
+  }
+
+  @Test
+  @DisplayName("값이 없거나 공백뿐이면 비어 있으면 말고는 맞지 않는다")
+  void missingValueOnlyEmptyMatches() {
+    assertThat(WorkflowRouting.compare(CompareOp.EQUALS, null, "x")).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.CONTAINS, null, "x")).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.GTE, null, 1L)).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.EMPTY, null, true)).isTrue();
+    // 공백뿐인 글도 빈 값이라 같으면·들어 있으면으로 맞지 않는다
+    assertThat(WorkflowRouting.compare(CompareOp.EQUALS, "  ", "  ")).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.CONTAINS, "", "")).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.CONTAINS, "  ", " ")).isFalse();
+  }
+
+  @Test
+  @DisplayName("형이 다르면(수 비교에 글, 모르는 비교) 맞지 않고 예외도 내지 않는다")
+  void typeMismatchNeverMatches() {
+    assertThat(WorkflowRouting.compare(CompareOp.GTE, "8", 8L)).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.GTE, 8L, "8")).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.LT, Double.NaN, 8L)).isFalse();
+    assertThat(WorkflowRouting.compare(CompareOp.EQUALS, "8", 8L)).isFalse();
+    assertThat(WorkflowRouting.compare(null, "x", "x")).isFalse();
+  }
+
+  @Test
+  @DisplayName("조건은 위에서 첫 매치가 이기고, 아무것도 안 맞으면 default")
+  void firstMatchWinsThenDefault() {
+    WorkflowModel model =
+        RunModels.model(
+            List.of(role("developer", "dev1@example.com")),
+            List.of(),
+            start("start"),
+            decision(
+                "d",
+                "c",
+                when("plan.score", CompareOp.GTE, 8L, "a"),
+                when("plan.score", CompareOp.GTE, 5L, "b")),
+            task("a", "developer", out("go", "z", null)),
+            task("b", "developer", out("go", "z", null)),
+            task("c", "developer", out("go", "z", null)),
+            end("z"));
+    RunRoleMembers members = RunModels.specMembers(model);
+    Function<Object, String> stopAt =
+        score -> {
+          Map<String, Object> plan = new HashMap<>();
+          plan.put("score", score);
+          return WorkflowRouting.route(model, "d", List.of(), Map.of("plan", plan), members)
+              .stopNode();
+        };
+
+    assertThat(stopAt.apply(9L)).isEqualTo("a");
+    assertThat(stopAt.apply(6.5)).isEqualTo("b");
+    assertThat(stopAt.apply(3L)).isEqualTo("c");
+    assertThat(stopAt.apply("9")).isEqualTo("c");
+    assertThat(stopAt.apply(null)).isEqualTo("c");
+  }
+
+  @Test
+  @DisplayName("비교 종류를 모르는(null) context 조건은 늘 맞지 않는다")
+  void unknownOpNeverMatches() {
+    WorkflowModel model =
+        RunModels.model(
+            List.of(role("developer", "dev1@example.com")),
+            List.of(),
+            start("start"),
+            decision("d", "c", new Condition(null, "plan.size", null, "큼", "a")),
+            task("a", "developer", out("go", "z", null)),
+            task("c", "developer", out("go", "z", null)),
+            end("z"));
+    Map<String, Object> context = Map.of("plan", Map.of("size", "큼"));
+    assertThat(
+            WorkflowRouting.route(model, "d", List.of(), context, RunModels.specMembers(model))
+                .stopNode())
+        .isEqualTo("c");
   }
 }

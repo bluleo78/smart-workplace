@@ -103,12 +103,12 @@ final class RunModels {
 
   /** assigneeRole 조건. */
   static Condition byRole(String role, String to) {
-    return new Condition(role, null, null, to);
+    return new Condition(role, null, null, null, to);
   }
 
   /** context 조건. */
   static Condition byContext(String context, Object equalsValue, String to) {
-    return new Condition(null, context, equalsValue, to);
+    return new Condition(null, context, WorkflowModel.CompareOp.EQUALS, equalsValue, to);
   }
 
   /** start 노드. */

@@ -116,6 +116,8 @@ export function toIssueWorkflowView(v: IssueWorkflowViewRow) {
       name: o.name,
       toNode: o.toNode,
       requiredOutputs: o.requiredOutputs,
+      // 필수 아닌 선택 출력의 항목 — 내지 않아도 되지만 내면 항목 밖 값은 거절되므로 AI 가 고를 수 있게 넘긴다(WP-2181)
+      choiceOutputs: o.choiceOutputs ?? [],
       requireComment: o.requireComment,
       assignTo: o.assignTo,
       candidates: (o.candidateAssignees ?? []).map(toUserRef),
@@ -344,9 +346,9 @@ export function buildWorkflowTools(
       // 결과(outcome) 출처 「from get_issue_workflow」는 남긴다 — 결과 이름을 지어내지 않게. 도구 정의 토큰 상한(tool-naming.test)을 지키려
       // 같은 출처를 다시 말하는 곳은 「from it」으로 줄였다(WP-2093 리뷰 후속).
       description:
-        'Moves the issue from fromNode by an outcome from get_issue_workflow. Give required outputs, comment, next assignees (usernames) when asked, ' +
-        'and expectedRevision, runId from it. WORKFLOW_STALE if changed. ' +
-        "On ask, the comment becomes an issue chat question (max 4000 chars after @username→<@id>) +fileIds, options (chips, best first); a person's reply returns it via answered (read via get_issue_chat; never move answered yourself).",
+        'Moves issue from fromNode by an outcome from get_issue_workflow. Give outputs (choice outputs must be one of their options), comment, assignees (usernames) if asked, ' +
+        'expectedRevision, runId from it. WORKFLOW_STALE if changed. ' +
+        "On ask, comment becomes an issue chat question (max 4000 chars after @username→<@id>) +fileIds, options (chips, best first); reply returns it via answered (read via get_issue_chat; never move answered yourself).",
       inputSchema: moveIssueWorkflowInput,
       async handler(args) {
         const { issueKey, fromNode, outcome, outputs, assignees, comment, expectedRevision, runId, fileIds, options } =

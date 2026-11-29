@@ -1,4 +1,3 @@
-import { ArrowDown, ArrowUp } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -6,13 +5,14 @@ import { DisabledReasonTooltip } from '@/components/ui/disabled-reason-tooltip'
 import type { WorkflowProblem } from '@/lib/workflows'
 
 import { CollapsibleRow } from './CollapsibleRow'
-import { type DrawerFocus, nodeLabel, worstLevel } from './drawerModel'
+import { type DrawerFocus, nodeLabel, shiftAfterRemove, swapOpen, worstLevel } from './drawerModel'
 import { DrawerSection } from './DrawerShell'
 import { FieldProblems } from './FieldProblems'
 import {
   addStartStep, type GraphNode, moveStartStep, readStartSteps, REFUSE_NO_ROLE, REFUSE_NO_TARGET, removeStartStep, type StartStep, updateStartStep, type WorkflowGraph,
 } from './graphYaml'
 import { LabeledSelect } from './LabeledSelect'
+import { MoveButtons } from './MoveButtons'
 import { WORKING_TYPES } from './nodeFields'
 import { useAutoOpen } from './useAutoOpen'
 
@@ -32,26 +32,6 @@ function startTargets(graph: WorkflowGraph): GraphNode[] {
 function nextStartRole(roles: readonly { key: string }[], steps: readonly StartStep[]): string | undefined {
   const used = new Set(steps.map((s) => s.role).filter((r): r is string => r !== undefined))
   return (roles.find((r) => !used.has(r.key)) ?? roles[0])?.key
-}
-
-/** 열린 줄 순번 묶음에서 index 를 지운 뒤 그보다 뒤의 순번을 한 칸씩 당긴다 — 지운 줄 아래 줄의 펼침이 제자리를 따라가게 */
-function shiftAfterRemove(open: ReadonlySet<number>, index: number): Set<number> {
-  const next = new Set<number>()
-  for (const i of open) if (i < index) next.add(i)
-    else if (i > index) next.add(i - 1)
-  return next
-}
-
-/** 두 순번의 펼침 상태를 맞바꾼다 — 위로·아래로로 옮긴 줄의 펼침이 줄을 따라가게 */
-function swapOpen(open: ReadonlySet<number>, a: number, b: number): Set<number> {
-  const next = new Set(open)
-  const aOpen = open.has(a)
-  const bOpen = open.has(b)
-  next.delete(a)
-  next.delete(b)
-  if (aOpen) next.add(b)
-  if (bOpen) next.add(a)
-  return next
 }
 
 /**
@@ -115,12 +95,7 @@ function StartStepRow({ step, count, graph, targets, readOnly, open, onOpenChang
       </div>
       {/* 평가 순서(위에서 아래로 첫 맞는 조건)를 바꾸는 단추 — 첫 줄 위로·끝 줄 아래로는 꺼진다 */}
       <div className="flex gap-2">
-        <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" disabled={readOnly || step.index === 0} onClick={() => onMove(-1)}>
-          <ArrowUp aria-hidden="true" />위로
-        </Button>
-        <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" disabled={readOnly || step.index === count - 1} onClick={() => onMove(1)}>
-          <ArrowDown aria-hidden="true" />아래로
-        </Button>
+        <MoveButtons index={step.index} count={count} readOnly={readOnly} size="sm" onMove={onMove} />
       </div>
       <FieldProblems problems={problems} />
     </CollapsibleRow>

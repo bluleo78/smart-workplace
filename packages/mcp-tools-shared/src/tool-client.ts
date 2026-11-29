@@ -1095,7 +1095,10 @@ export interface IssueWorkflowViewRow {
     /** 표시 이름(WP-2158) — 서버가 풀어 준 값(비지 않음). 이동에는 key 를 쓴다. */
     name: string;
     toNode: string;
-    requiredOutputs: { key: string; name: string; type: string }[];
+    /** options: 선택(choice) 출력의 고를 항목 — 선택 출력이 아니면 null(WP-2181) */
+    requiredOutputs: { key: string; name: string; type: string; options?: string[] | null }[];
+    /** 필수가 아닌 선택(choice) 출력과 그 항목 — 낸다면 이 중 하나여야 한다. 질문 결과는 빈 목록(WP-2181). 옛 서버엔 없을 수 있다. */
+    choiceOutputs?: { key: string; name: string; options: string[] }[];
     requireComment: boolean;
     assignTo: string | null;
     candidateAssignees: WorkflowUserRow[];

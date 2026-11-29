@@ -121,6 +121,10 @@ public final class WorkflowModelJson {
               so.put("type", spec.type());
               so.put("required", spec.required());
               putIfPresent(so, "name", spec.name());
+              if (spec.options() != null) {
+                ArrayNode options = so.putArray("options");
+                spec.options().forEach(options::add);
+              }
             });
     ArrayNode outcomes = o.putArray("outcomes");
     n.outcomes()
@@ -161,7 +165,10 @@ public final class WorkflowModelJson {
       outputs.put(
           text(e, "key"),
           new WorkflowModel.OutputSpec(
-              text(e, "type"), e.path("required").asBoolean(false), text(e, "name")));
+              text(e, "type"),
+              e.path("required").asBoolean(false),
+              text(e, "name"),
+              e.has("options") ? strings(e.get("options")) : null));
     }
     LinkedHashMap<String, WorkflowModel.Outcome> outcomes = new LinkedHashMap<>();
     for (JsonNode oc : o.path("outcomes")) {
@@ -206,11 +213,17 @@ public final class WorkflowModelJson {
         text(o, "returnTo"));
   }
 
-  /** 조건을 쓴다. equalsValue 는 글·수·불리언을 JSON 타입으로 구분해 쓴다. */
+  /**
+   * 조건을 쓴다. equalsValue 는 글·수·불리언을 JSON 타입으로 구분해 쓴다. 비교 종류 op 는 EQUALS 가 아닐 때만 쓴다 — 옛 게시 버전(op 칸
+   * 없음)과 같은 꼴을 지켜 같은 조건이 같은 JSON 이 되게 한다(WP-2181).
+   */
   private static ObjectNode writeCondition(WorkflowModel.Condition c) {
     ObjectNode o = JsonMappers.JACKSON2.createObjectNode();
     putIfPresent(o, "assigneeRole", c.assigneeRole());
     putIfPresent(o, "contextKey", c.contextKey());
+    if (c.op() != null && c.op() != WorkflowModel.CompareOp.EQUALS) {
+      o.put("op", c.op().name());
+    }
     Object v = c.equalsValue();
     if (v instanceof Boolean b) {
       o.put("equalsValue", b.booleanValue());
@@ -225,7 +238,10 @@ public final class WorkflowModelJson {
     return o;
   }
 
-  /** 조건을 읽는다(정수는 Long, 소수는 Double). */
+  /**
+   * 조건을 읽는다(정수는 Long, 소수는 Double). context 조건에 op 칸이 없으면 옛 꼴이라 EQUALS 로 읽고, 역할 조건은 op 없이 둔다. 모르는 op
+   * 는 null.
+   */
   private static WorkflowModel.Condition readCondition(JsonNode o) {
     Object v = null;
     JsonNode e = o.get("equalsValue");
@@ -240,8 +256,25 @@ public final class WorkflowModelJson {
         v = e.asString();
       }
     }
+    String contextKey = text(o, "contextKey");
+    String op = text(o, "op");
+    WorkflowModel.CompareOp compare =
+        op != null ? compareOp(op) : contextKey != null ? WorkflowModel.CompareOp.EQUALS : null;
     return new WorkflowModel.Condition(
-        text(o, "assigneeRole"), text(o, "contextKey"), v, text(o, "to"));
+        text(o, "assigneeRole"), contextKey, compare, v, text(o, "to"));
+  }
+
+  /**
+   * op 칸 글을 비교 종류로 — 모르는 글(뒤 버전이 더한 비교 등)은 예외 대신 null 로 읽어 실행에서 늘 맞지 않게 한다({@link
+   * WorkflowRouting#compare}). 게시본 하나 때문에 실행 조회·이동 전체가 깨지지 않게 하려는 것이다.
+   */
+  private static WorkflowModel.CompareOp compareOp(String op) {
+    for (WorkflowModel.CompareOp c : WorkflowModel.CompareOp.values()) {
+      if (c.name().equals(op)) {
+        return c;
+      }
+    }
+    return null;
   }
 
   /** 있을 때만 글 필드를 쓴다. */

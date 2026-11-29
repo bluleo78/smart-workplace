@@ -277,16 +277,17 @@ it('headerProblems_showYamlFixButton_thatOpensYaml', async () => {
   expect(onOpenYaml).toHaveBeenCalledTimes(1)
 })
 
-it('noHeaderProblems_noYamlFixButton_decisionKeepsSingleButton', () => {
+it('noHeaderProblems_noYamlFixButton_decisionProblemInConditionsSection', () => {
   const { unmount } = renderWithProviders(<Harness nodeKey="build" />)
   expect(screen.queryByRole('button', { name: 'YAML 에서 고치기' })).toBeNull()
   unmount()
   const problems: WorkflowProblem[] = [
-    { severity: 'WARNING', code: 'REF_CONTEXT_UNKNOWN', message: '분기 조건 문제', line: 1, column: 1, nodeKey: 'pick' },
+    { severity: 'WARNING', code: 'DECISION_DEFAULT_MISSING', message: '분기 조건 문제', line: 1, column: 1, nodeKey: 'pick' },
   ]
   renderWithProviders(<Harness nodeKey="pick" problems={problems} />)
-  // 분기 노드는 아래에 이미 단추가 있어 머리 문제에 하나 더 두지 않는다
-  expect(screen.getAllByRole('button', { name: 'YAML 에서 고치기' })).toHaveLength(1)
+  // 분기 노드의 문제는 머리가 아니라 「조건」 절 아래에 보이고, 서랍이 고칠 수 있는 문제(그 밖이면 없음)면 YAML 로 갈 단추는 없다(WP-2181)
+  expect(within(screen.getByRole('region', { name: '조건' })).getByText('분기 조건 문제')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'YAML 에서 고치기' })).toBeNull()
 })
 
 // 리뷰 #8 — 「출력 추가」가 YAML 을 고치지 못하면(outputs 가 목록 등) 알림만 띄우고 YAML·탭은 그대로 둔다

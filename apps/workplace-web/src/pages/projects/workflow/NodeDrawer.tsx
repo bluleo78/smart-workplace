@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { WorkflowProblem } from '@/lib/workflows'
 
+import { DecisionConditionsSection } from './DecisionConditionsSection'
 import { type DrawerFocus, type NodeDrawerTab, placeNodeProblems } from './drawerModel'
 import { DrawerShell, YamlFixButton } from './DrawerShell'
 import { FieldProblems } from './FieldProblems'
@@ -21,7 +22,7 @@ const FIRST_SECTION = '[&>section:first-child]:border-t-0'
 
 /**
  * 고른 노드를 고치는 노드 서랍(WP-2091, WP-2179) — 머리(이름 ✎·⋯ 메뉴)와 노드 종류별 틀.
- * agent_task·human_task 만 탭 「설정」「흐름」「실행」, start 는 「시작 단계」 절, decision 은 「YAML 에서 고치기」 하나, end 는 머리만.
+ * agent_task·human_task 만 탭 「설정」「흐름」「실행」, start 는 「시작 단계」 절, decision 은 「조건」 절(WP-2181), end 는 머리만.
  * 상태를 따로 두지 않고 yaml 에서 매번 읽는다 — YAML 편집기와 한 원본을 공유하기 위해서다. 입력이 바뀔 때마다 updateNode 로 YAML 을 고쳐 onChange 로 올린다.
  * 부모는 key={노드 키} 로 그려 노드를 바꾸면 줄의 지역 상태(입력 중인 값 키·지시 펼침·⋯ 로 정한 펼칠 줄)가 새로 시작되게 한다.
  * 탭은 부모가 든다(tab·onTabChange) — 검사 결과에서 노드의 특정 탭을 열 수 있게.
@@ -108,11 +109,12 @@ export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, o
       }
       onClose={onClose}
     >
-      {/* 머리 문제는 서랍에 고칠 칸이 없는 문제(returnTo 의 REF_NODE_UNKNOWN 등)라 YAML 로 갈 단추를 함께 둔다 — 분기 노드는 아래에 이미 있다 */}
+      {/* 머리 문제는 서랍에 고칠 칸이 없는 문제(returnTo 의 REF_NODE_UNKNOWN 등)라 YAML 로 갈 단추를 함께 둔다 —
+          분기 노드의 문제는 모두 「조건」 절로 가서(placeNodeProblems) 여기에 오지 않는다 — 그 절이 고칠 수 없는 문제일 때 단추를 따로 둔다 */}
       {headerProblems.length > 0 && (
         <div className="space-y-2 px-3 pb-3">
           <FieldProblems problems={headerProblems} />
-          {detail.type !== 'decision' && <YamlFixButton onClick={onOpenYaml} />}
+          <YamlFixButton onClick={onOpenYaml} />
         </div>
       )}
       {WORKING_TYPES.has(detail.type) && (
@@ -141,8 +143,10 @@ export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, o
       {detail.type === 'start' && (
         <StartStepsSection yaml={yaml} graph={graph} readOnly={readOnly} onChange={onChange} problems={placement.placed} focus={focus} />
       )}
-      {/* 서랍에 컨트롤이 없는 분기 칸(decision 조건·default)을 가리키는 검사 결과도 YAML 로 갈 길을 둔다 — 회색 안내 글 없이 단추만 */}
-      {detail.type === 'decision' && <div className="border-t p-3"><YamlFixButton onClick={onOpenYaml} /></div>}
+      {/* 분기 노드는 탭 없이 「조건」 절 하나(WP-2181) — 조건 줄·그 밖이면을 여기서 고치고, 분기 검사 문제도 이 절(줄 범위면 그 줄)에 보인다 */}
+      {detail.type === 'decision' && (
+        <DecisionConditionsSection nodeKey={nodeKey} yaml={yaml} graph={graph} readOnly={readOnly} onChange={onChange} onOpenYaml={onOpenYaml} problems={placement.placed} focus={focus} />
+      )}
     </DrawerShell>
   )
 }

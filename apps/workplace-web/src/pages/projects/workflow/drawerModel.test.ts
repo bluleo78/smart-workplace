@@ -4,7 +4,7 @@ import * as yamlLib from 'yaml'
 import type { WorkflowProblem } from '@/lib/workflows'
 
 import {
-  addedKeys, askTarget, fieldTab, formatStay, instructionPreview, nextOutcomeName, nodeProblemLevels, placeNodeProblems, problemField,
+  addedKeys, askTarget, decisionNeedsYaml, fieldTab, formatStay, instructionPreview, nextOutcomeName, nodeProblemLevels, placeNodeProblems, problemField,
   problemsForNode, problemTargetNode, sameKeys, toggleIn, worstLevel,
 } from './drawerModel'
 import { parseWorkflowGraph, readNodeDetail } from './graphYaml'
@@ -205,7 +205,8 @@ describe('problemField(WP-2179)', () => {
   it('refContextUnknown_instructionsLineOnly', () => {
     const y = ['nodes:', '  a:', '    type: agent_task', '    instructions: |', '      {{ctx.x}}', '  b:', '    type: decision', '    conditions:', '      - when: { context: q.x, equals: 1 }', '        to: a'].join('\n')
     expect(problemField(at('REF_CONTEXT_UNKNOWN', 5), y).field).toBe('instructions')
-    expect(problemField(at('REF_CONTEXT_UNKNOWN', 9), y).field).toBe('header')
+    // 분기 조건 줄의 참조 문제는 그 조건 줄(WP-2181 — 분기 서랍 「조건」 절)
+    expect(problemField(at('REF_CONTEXT_UNKNOWN', 9), y)).toEqual({ field: 'conditions', conditionIndex: 0 })
     expect(problemField(at('REF_CONTEXT_UNKNOWN')).field).toBe('header')
   })
 
@@ -322,13 +323,60 @@ describe('placeNodeProblems(WP-2179)', () => {
     const start = placeNodeProblems([p('START_CONDITIONS_EMPTY', 1)], 'nodes:\n  s: { type: start }\n', readNodeDetail('nodes:\n  s: { type: start }\n', 's')!)
     expect(start.placed.map((x) => x.field)).toEqual(['startSteps'])
   })
-  // decision 조건(when.assigneeRole)의 REF_ROLE_UNKNOWN — decision 에는 담당 칸이 없어 머리로(칸 있는 종류에서는 담당 칸)
-  it('roleProblem_headerOnNodeWithoutRoleField', () => {
+  // decision 조건(when.assigneeRole)의 REF_ROLE_UNKNOWN — 담당 칸이 아니라 그 조건 줄(WP-2181 — 분기 서랍 「조건」 절, 칸 있는 종류에서는 담당 칸)
+  it('roleProblem_onDecisionConditionLine_goesToThatCondition', () => {
     const D = 'nodes:\n  d:\n    type: decision\n    conditions:\n      - { when: { assigneeRole: ghost }, to: qa }\n  qa: { type: end }\n'
     const r = placeNodeProblems([p('REF_ROLE_UNKNOWN', 5)], D, readNodeDetail(D, 'd')!)
-    expect(r.header.map((x) => x.code)).toEqual(['REF_ROLE_UNKNOWN'])
-    expect(r.placed).toEqual([])
+    expect(r.header).toEqual([])
+    expect(r.placed.map(({ field, conditionIndex }) => ({ field, conditionIndex }))).toEqual([{ field: 'conditions', conditionIndex: 0 }])
     expect(place('dev', [p('REF_ROLE_UNKNOWN', 3)]).placed.map((x) => x.field)).toEqual(['role'])
+  })
+
+  // WP-2181 — 분기 노드의 문제는 모두 「조건」 절로: 조건 줄 안이면 그 줄(conditionIndex), 그 밖(default·노드 단위)은 절 아래(순번 없음)
+  it('decisionProblems_allPlacedInConditionsSection', () => {
+    const D = [
+      'nodes:', // 1
+      '  d:', // 2
+      '    type: decision', // 3
+      '    conditions:', // 4
+      '      - { when: { context: a.x, equals: 1 }, to: qa }', // 5
+      '      - when: { context: a.y, gte: 2 }', // 6
+      '        to: ghost', // 7
+      '    default: ghost', // 8
+      '  qa: { type: end }', // 9
+    ].join('\n')
+    const r = placeNodeProblems([p('REF_NODE_UNKNOWN', 7), p('REF_NODE_UNKNOWN', 8), p('DECISION_DEFAULT_MISSING', 2), p('CONDITION_COMPARE_TYPE', 5)], D, readNodeDetail(D, 'd')!)
+    expect(r.header).toEqual([])
+    expect(r.placed.map(({ field, conditionIndex, problem }) => [problem.line, field, conditionIndex])).toEqual([
+      [7, 'conditions', 1],
+      [8, 'conditions', undefined],
+      [2, 'conditions', undefined],
+      [5, 'conditions', 0],
+    ])
+    // 조건 칸은 다른 종류에는 없다 — 분기가 아닌 노드에 붙으면 머리
+    const notDecision = placeNodeProblems([p('REF_CONTEXT_UNKNOWN', 5)], D.replace('type: decision', 'type: agent_task'), readNodeDetail(D.replace('type: decision', 'type: agent_task'), 'd')!)
+    expect(notDecision.header.map((x) => x.code)).toEqual(['REF_CONTEXT_UNKNOWN'])
+  })
+
+  // WP-2181 리뷰 — 분기 서랍이 고칠 수 없는 문제(조건 아닌 줄·목록 밖 순번·default 밖 노드 문제)만 YAML 단추를 부른다
+  it('decisionNeedsYaml_onlyForProblemsDrawerCannotFix', () => {
+    const D = [
+      'nodes:', // 1
+      '  d:', // 2
+      '    type: decision', // 3
+      '    conditions:', // 4
+      '      - { when: { context: a.x, equals: 1 }, to: qa }', // 5
+      '      - { when: { assigneeRole: ghost }, to: qa }', // 6
+      '    default: ghost', // 7
+      '  qa: { type: end }', // 8
+    ].join('\n')
+    const rows = [{ index: 0, kind: 'context' as const }, { index: 1, kind: 'other' as const }]
+    expect(decisionNeedsYaml([{ problem: p('CONDITION_COMPARE_TYPE', 5), conditionIndex: 0 }], D, rows)).toBe(false)
+    expect(decisionNeedsYaml([{ problem: p('REF_NODE_UNKNOWN', 7) }], D, rows)).toBe(false)
+    expect(decisionNeedsYaml([{ problem: p('DECISION_DEFAULT_MISSING', 2) }], D, rows)).toBe(false)
+    expect(decisionNeedsYaml([{ problem: p('REF_ROLE_UNKNOWN', 6), conditionIndex: 1 }], D, rows)).toBe(true)
+    expect(decisionNeedsYaml([{ problem: p('REF_NODE_UNKNOWN', 5), conditionIndex: 5 }], D, rows)).toBe(true)
+    expect(decisionNeedsYaml([{ problem: p('NODE_UNREACHABLE', 3) }], D, rows)).toBe(true)
   })
 })
 
