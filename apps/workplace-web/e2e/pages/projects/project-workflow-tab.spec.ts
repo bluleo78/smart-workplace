@@ -326,6 +326,78 @@ test('workflowGraph_narrow_lowerNodeRevealedAboveSheet', { tag: '@layout' }, asy
   }, { timeout: 5000, message: '아래쪽 노드가 시트 위 띠로 올라와야 한다' }).toBe(true)
 })
 
+// WP-2195 — 좁은 폭(390) 캔버스에서 합친 간선 라벨을 실측하는 두 테스트의 공통 준비.
+// 모킹·뷰포트·노드 그려짐 대기까지 한 곳에서 마치고 캔버스를 돌려 준다 — 두 테스트는 라벨 찾기와 기대 문구만 다르다.
+async function openNarrowWorkflowCanvas(page: Page, yaml: string) {
+  await mockWorkflow(page, yaml)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/projects/WP/workflow')
+  const canvas = page.getByTestId('workflow-graph-canvas')
+  await page.locator('.react-flow__node').first().waitFor()
+  return canvas
+}
+
+/** 대상 상자가 캔버스 상자(네 변 모두, 여백 1px 허용) 안에 들어오는지 잰다. */
+async function expectInsideCanvas(target: Locator, canvas: Locator) {
+  const box = (await target.boundingBox())!
+  const canvasBox = (await canvas.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(canvasBox.x - 1)
+  expect(box.x + box.width).toBeLessThanOrEqual(canvasBox.x + canvasBox.width + 1)
+  expect(box.y).toBeGreaterThanOrEqual(canvasBox.y - 1)
+  expect(box.y + box.height).toBeLessThanOrEqual(canvasBox.y + canvasBox.height + 1)
+}
+
+// WP-2195 — 같은 (출발, 도착) 선을 한 줄로 합치면 라벨이 배로 길어져 좁은 폭(390) 캔버스 밖으로 잘렸다.
+// 글자 폭은 jsdom 이 못 재는 기하라 브라우저에서 재고, 합친 라벨이 길이 상한 안에 들어오는지도 한 판정에 담는다.
+test('workflowGraph_mergedEdgeLabel_fitsNarrowCanvas', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  const branch = [
+    'name: 분기 라벨',
+    'nodes:',
+    '  gate:',
+    '    type: decision',
+    '    name: 규모 판단',
+    '    outcomes:',
+    '      big:  { to: large, name: 규모가 큼 }',
+    '      time: { to: large, name: 예상 시간 0.05 이상 }',
+    '      area: { to: large, name: 영역 결제 포함 }',
+    '      plan: { to: large, name: 기획 필요가 체크됨 }',
+    '    default: large',
+    '  large:',
+    '    type: human_task',
+    '    name: 큰 작업',
+  ].join('\n')
+  const canvas = await openNarrowWorkflowCanvas(page, branch)
+  // 다섯 라벨(결과 넷 + 기본)이 한 선으로 합쳐진다 — 상한을 넘으면 완결된 라벨까지만 채우고 「…」로 끊는다
+  const label = canvas.locator('.react-flow__edgelabel-renderer > div').filter({ hasText: '예상 시간' })
+  await expect(label).toHaveText('규모가 큼 · 예상 시간 0.05 이상…')
+  await expectInsideCanvas(label, canvas)
+})
+
+// WP-2195 — 한글 비중이 높은 분기 라벨은 글자 수로 상한을 잡아도 화면 폭을 넘었다(실측 360px > 356px).
+// 폭(labelWidth) 기준 상한이 한글 라벨에서도 캔버스 안에 들어오는지 본다.
+test('workflowGraph_mergedKoreanEdgeLabel_fitsNarrowCanvas', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  const branch = [
+    'name: 한글 분기 라벨',
+    'nodes:',
+    '  gate:',
+    '    type: decision',
+    '    name: 규모 판단',
+    '    outcomes:',
+    '      big:  { to: large, name: 규모가큼이고 }',
+    '      time: { to: large, name: 예상시간이고 }',
+    '      area: { to: large, name: 영역결제포함 }',
+    '      plan: { to: large, name: 기획필요체크 }',
+    '    default: large',
+    '  large:',
+    '    type: human_task',
+    '    name: 큰 작업',
+  ].join('\n')
+  const canvas = await openNarrowWorkflowCanvas(page, branch)
+  const label = canvas.locator('.react-flow__edgelabel-renderer > div').filter({ hasText: '예상시간이고' })
+  await expect(label).toHaveText('규모가큼이고 · 예상시간이고…')
+  await expectInsideCanvas(label, canvas)
+})
+
 /** 계산된 배경 색이 불투명(알파 1)인지 — 알파 표기(/ n)나 rgba·transparent 가 있으면 뒤가 비친다. 브라우저가 돌려주는 oklab·oklch·rgb 표기를 모두 다룬다. */
 const isOpaque = (color: string) => {
   if (/transparent/.test(color)) return false
