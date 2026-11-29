@@ -1,26 +1,36 @@
-// Gen:iA 브라우저 로그인(WP-1461) — 계정 창에서 auth.json 붙여 넣기 대신 Microsoft 로그인으로 Gen:iA 계정을 넣는다.
-// [로그인] → API 가 Gen:iA 로그인 서버에 진행을 만들고 Microsoft 로그인 주소를 준다 → 관리자가 「Microsoft 로그인 열기」로 새 탭에서 로그인 →
-// 이 칸이 2초마다 상태를 물어(그 조회가 API 의 Gen:iA 폴링을 일으킨다) 성공하면 API 가 계정을 저장해 둔다.
-// 새 탭은 자동으로 열지 않는다 — 시작 응답(비동기) 뒤의 window.open 은 팝업 차단에 걸려서, 관리자가 링크를 직접 누르게 한다.
-// 진행 중에 칸이 사라지면(창 닫기·종류 바꾸기) 진행을 취소한다 — 남겨 두면 다른 탭에서 로그인을 마쳐 원치 않은 계정이 생길 수 있다.
+// Gen:iA 브라우저 로그인(WP-1461·WP-2174) — 계정 창에서 auth.json 붙여 넣기 대신, 그리고 개인 비서 설정 화면에서
+// 토큰 직접 입력 대신 Microsoft 로그인으로 Gen:iA 를 연결한다.
+// [로그인] → API 가 Gen:iA 로그인 서버에 진행을 만들고 Microsoft 로그인 주소를 준다 → 사용자가 「Microsoft 로그인 열기」로 새 탭에서 로그인 →
+// 이 칸이 2초마다 상태를 물어(그 조회가 API 의 Gen:iA 폴링을 일으킨다) 성공하면 화면이 완료를 받는다.
+// 새 탭은 자동으로 열지 않는다 — 시작 응답(비동기) 뒤의 window.open 은 팝업 차단에 걸려서, 사용자가 링크를 직접 누르게 한다.
+// 진행 중에 칸이 사라지면(창 닫기·종류 바꾸기·접기) 진행을 취소한다 — 남겨 두면 다른 탭에서 로그인을 마쳐 원치 않은 결과가 생길 수 있다.
+// 진행 API 는 apiBase 로 고른다 — 기본은 관리자 계정 경로, 개인 비서는 /users/me/assistant/genia-logins 를 준다(WP-2174).
 import { useEffect, useRef, useState } from 'react';
 
-import { cancelGeniaLogin } from '@/api/agentAccounts';
+import { ADMIN_GENIA_LOGIN_BASE } from '@/api/agentAccounts';
 import { Button } from '@/components/ui/button';
-import { useGeniaLogin, useStartGeniaLogin } from '@/hooks/queries/useAgentAccounts';
+import { cancelGeniaLoginAt, useGeniaLoginAt, useStartGeniaLoginAt } from '@/hooks/queries/useAssistant';
 import { extractApiError } from '@/lib/api-error';
 import { formatGeniaLoginRemaining } from '@/lib/geniaLogin';
+import type { GeniaLoginSucceeded } from '@/types/agentAccount';
 
-/** 아무것도 시작하지 않았을 때의 안내 — 이 방법은 지금 브라우저로 로그인한 「내」 계정만 넣을 수 있다. */
+/** 아무것도 시작하지 않았을 때의 안내 — 계정 창 기준(붙여 넣기 칸이 아래에 있다는 뜻). 개인 비서는 idleHint 로 바꾼다. */
 const IDLE_HINT = '지금 로그인한 내 Gen:iA 계정을 Microsoft 로그인으로 넣어요. 다른 사람의 계정은 아래에 로그인 정보를 붙여 넣어요.';
 
 interface Props {
-  /** 다시 로그인할 계정 — 주면 그 계정의 로그인 정보만 바꾼다(수정 창). 없으면 새 계정을 만든다. */
+  /** 다시 로그인할 계정 — 주면 그 계정의 로그인 정보만 바꾼다(수정 창). 없으면 새 계정을 만든다. 개인 비서는 안 쓴다(진행만 새로 시작). */
   accountId?: number;
   /** 새 계정의 라벨 — [로그인] 을 누른 때의 값으로 저장된다. 비우면 서버 기본(「Gen:iA 로그인 계정」). */
   label?: string;
-  /** 성공을 처음 받았을 때 한 번 — 로그인한 계정 이메일(서버가 못 읽었으면 null). */
-  onSucceeded: (email: string | null) => void;
+  /** 진행 API basePath — 기본 관리자, 개인 비서는 `/users/me/assistant/genia-logins`(WP-2174). */
+  apiBase?: string;
+  /** 아무것도 시작하지 않았을 때의 안내 문구 — 화면마다 붙여 넣기 칸 유무가 달라 호출 측이 바꿔 준다. */
+  idleHint?: string;
+  /**
+   * 성공을 처음 받았을 때 한 번 — 로그인한 계정 이메일(서버가 못 읽었으면 null)과 토큰·만료·주소(WP-2174).
+   * 개인 비서는 이 값으로 등록(PUT)을 완성하고, 관리자 계정 창은 이메일만 쓰지 않아도 된다(인자 무시).
+   */
+  onSucceeded: (email: string | null, result: GeniaLoginSucceeded) => void;
   /** 진행 중(시작 중·대기) 여부가 바뀔 때 — 창이 그동안 라벨을 잠근다(라벨은 [로그인] 때 값으로 저장된다). 칸이 사라지면 false 로 알린다. */
   onActiveChange?: (active: boolean) => void;
 }
@@ -35,14 +45,21 @@ type View =
   | { kind: 'error'; message: string };
 
 /** Gen:iA 브라우저 로그인 칸 — 시작·대기(링크+남은 시간)·성공·만료·실패를 보이고, 진행 중에 사라지면 취소한다. */
-export function GeniaBrowserLogin({ accountId, label, onSucceeded, onActiveChange }: Props) {
-  const start = useStartGeniaLogin();
+export function GeniaBrowserLogin({
+  accountId,
+  label,
+  apiBase = ADMIN_GENIA_LOGIN_BASE,
+  idleHint = IDLE_HINT,
+  onSucceeded,
+  onActiveChange,
+}: Props) {
+  const start = useStartGeniaLoginAt(apiBase);
   const [loginId, setLoginId] = useState<string | null>(null);
-  const login = useGeniaLogin(loginId);
+  const login = useGeniaLoginAt(apiBase, loginId);
 
   const view = toView();
 
-  /** 시작 응답·상태 조회 결과 → 화면. 404(진행이 지워짐)는 useGeniaLogin 이 만료(EXPIRED)로 바꿔 준다. */
+  /** 시작 응답·상태 조회 결과 → 화면. 404(진행이 지워짐)는 useGeniaLoginAt 이 만료(EXPIRED)로 바꿔 준다. */
   function toView(): View {
     if (start.isPending) return { kind: 'starting' };
     if (start.isError) return { kind: 'error', message: extractApiError(start.error, 'Gen:iA 로그인을 시작하지 못했어요') };
@@ -63,11 +80,14 @@ export function GeniaBrowserLogin({ accountId, label, onSucceeded, onActiveChang
   }
 
   // 정리 함수가 볼 최신 진행 — 마운트 때 한 번 건 정리 함수는 그 뒤의 상태를 클로저로 보지 못한다.
-  const pendingIdRef = useRef<string | null>(null);
+  // apiBase 도 함께 들는다 — 취소는 자기 진행을 만든 경로로만 해야 한다(관리자·개인 비서 진행이 섞이지 않게).
+  const pendingRef = useRef<{ id: string; apiBase: string } | null>(null);
+  // primitive 만 deps 로 두고 값은 effect 안에서 만든다 — 매 렌더 새로 만드는 객체를 deps 로 넣으면
+  // lint 가 의존성이 매 렌더 바뀐다고 경고하고 effect 가 필요 이상으로 돈다(값은 같으니 동작은 불변).
   const pendingId = view.kind === 'pending' ? loginId : null;
   useEffect(() => {
-    pendingIdRef.current = pendingId;
-  }, [pendingId]);
+    pendingRef.current = pendingId != null ? { id: pendingId, apiBase } : null;
+  }, [pendingId, apiBase]);
 
   // 사라질 때 대기 중인 진행을 취소한다. 실패해도 진행은 10분 뒤 저절로 끝나니 오류는 삼킨다.
   const mountedRef = useRef(false);
@@ -75,9 +95,9 @@ export function GeniaBrowserLogin({ accountId, label, onSucceeded, onActiveChang
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      const id = pendingIdRef.current;
-      pendingIdRef.current = null;
-      if (id) cancelGeniaLogin(id).catch(() => {});
+      const p = pendingRef.current;
+      pendingRef.current = null;
+      if (p) cancelGeniaLoginAt(p.apiBase, p.id).catch(() => {});
     };
   }, []);
 
@@ -89,16 +109,20 @@ export function GeniaBrowserLogin({ accountId, label, onSucceeded, onActiveChang
     return () => onActiveChange(false);
   }, [active, onActiveChange]);
 
-  // 성공은 진행마다 한 번만 알린다 — 다시 그려지거나 같은 결과를 다시 받아도 토스트가 겹치지 않게.
+  // 성공은 진행마다 한 번만 알린다 — 다시 그려지거나 같은 결과를 다시 받아도 토스트·등록이 겹치지 않게.
   const notifiedRef = useRef<string | null>(null);
-  const doneEmail = view.kind === 'done' ? view.email : undefined;
+  const done = view.kind === 'done' ? login.data : null;
   useEffect(() => {
-    if (doneEmail === undefined || loginId == null || notifiedRef.current === loginId) return;
+    if (!done || loginId == null || notifiedRef.current === loginId) return;
     notifiedRef.current = loginId;
-    onSucceeded(doneEmail);
-  }, [doneEmail, loginId, onSucceeded]);
+    onSucceeded(done.accountEmail, {
+      accessToken: done.accessToken,
+      expiresAt: done.expiresAt,
+      baseURL: done.baseURL,
+    });
+  }, [done, loginId, onSucceeded]);
 
-  /** 진행을 (다시) 시작한다 — 서버는 같은 사람의 이전 진행을 지운다. 응답 전에 칸이 사라졌으면 막 만든 진행을 바로 취소한다. */
+  /** 진행을 (다시) 시작한다 — 서버는 같은 사람·같은 대상의 이전 진행을 지운다. 응답 전에 칸이 사라졌으면 막 만든 진행을 바로 취소한다. */
   const begin = async () => {
     setLoginId(null);
     try {
@@ -107,7 +131,7 @@ export function GeniaBrowserLogin({ accountId, label, onSucceeded, onActiveChang
         ...(accountId != null ? { accountId } : {}),
       });
       if (!mountedRef.current) {
-        cancelGeniaLogin(data.id).catch(() => {});
+        cancelGeniaLoginAt(apiBase, data.id).catch(() => {});
         return;
       }
       setLoginId(data.id);
@@ -126,7 +150,7 @@ export function GeniaBrowserLogin({ accountId, label, onSucceeded, onActiveChang
     <div className="space-y-2 rounded-md border p-3" data-testid="genia-login">
       {view.kind === 'idle' && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="min-w-0 flex-1 text-xs text-muted-foreground">{IDLE_HINT}</p>
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground">{idleHint}</p>
           <Button type="button" size="sm" onClick={() => void begin()} data-testid="genia-login-start">
             로그인
           </Button>

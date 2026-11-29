@@ -35,8 +35,13 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Gen:iA 브라우저 로그인 진행 서비스(WP-1461) — 관리자가 [로그인] 을 누르면 PKCE 로 Gen:iA 로그인을 시작하고, 웹의 상태 조회(2초마다) 안에서
- * 간격이 됐을 때만 Gen:iA 를 한 번 폴링해, 성공하면 붙여 넣기와 같은 모양의 auth.json 으로 계정을 등록하거나(새 계정) 로그인 정보만 바꾼다(다시 로그인).
+ * Gen:iA 브라우저 로그인 진행 서비스(WP-1461·WP-2174) — 관리자가 [로그인] 을 누르면 PKCE 로 Gen:iA 로그인을 시작하고, 웹의 상태
+ * 조회(2초마다) 안에서 간격이 됐을 때만 Gen:iA 를 한 번 폴링해, 성공하면 붙여 넣기와 같은 모양의 auth.json 으로 계정을 등록하거나(새 계정) 로그인 정보만
+ * 바꾼다(다시 로그인).
+ *
+ * <p><b>대상(save_target)으로 두 갈래다</b>(WP-2174) — {@link SaveTarget#AGENT_ACCOUNT} 는 기존처럼 성공하면 계정을
+ * 저장하고, {@link SaveTarget#MY_ASSISTANT} 은 개인 비서라 계정을 만들지 않고 성공 accessToken·이메일을 세션 행에 남겨 응답으로 준다(웹이
+ * 등록 PUT 을 마친다). 시작은 같은 대상 안에서만 이전 진행을 지우므로 한 사람의 두 대상 진행이 공존한다.
  *
  * <p><b>진행 상태는 DB(genia_login_session)에 둔다</b>(WP-1976) — 시작·조회·취소가 서로 다른 파드로 가도 이어진다.
  * code_verifier·state 는 {@link EncryptionService} 로 암호화해 저장하고 진행이 끝나면 NULL 로 지운다. 모든 DB 접근은 {@link
@@ -48,12 +53,20 @@ import tools.jackson.databind.node.ObjectNode;
  * 않게). 폴링 결과는 임대 토큰이 일치할 때만 반영하고, 임대를 쥔 파드가 죽어도 폴링 임대({@link #MIN_POLL_LEASE} 이상)가 지나면 다른 파드가
  * 이어받는다.
  *
- * <p>한 사람 한 진행: 같은 (워크스페이스, 사용자)가 새로 시작하면 이전 진행을 지운다(유일 제약). 끝난 진행은 만료 시각 + 10분까지 남겨 같은 결과를 다시
- * 돌려주고(멱등), 시작 때 지난 것을 쓸어 낸다. code_verifier·state·access token 은 응답·로그·toString 어디에도 싣지 않는다.
+ * <p>같은 (사용자, 대상) 한 진행: 같은 대상으로 새로 시작하면 이전 진행을 지운다(유일 제약 — 대상은 제약에 포함). 끝난 진행은 만료 시각 + 10분까지 남겨 같은
+ * 결과를 다시 돌려주고(멱등), 시작 때 지난 것을 쓸어 낸다. code_verifier·state·access token 은 로그·toString 어디에도 싣지 않는다.
  */
 @Slf4j
 @Service
 public class GeniaLoginService {
+
+  /** 로그인 성공의 저장 대상 — 진행 단위로 갈라 같은 사람의 관리자·개인 비서 진행이 유일 제약으로 공존한다(WP-2174). */
+  public enum SaveTarget {
+    /** 기존 흐름: 성공하면 agent_account 에 계정을 등록하거나(새 계정) 로그인 정보만 바꾼다(다시 로그인). */
+    AGENT_ACCOUNT,
+    /** 개인 비서: 계정을 만들지 않고 성공 accessToken·이메일을 세션 행에 남겨 응답으로 준다. */
+    MY_ASSISTANT
+  }
 
   /** 진행 상태 값 — 응답 status 로 그대로 나간다. */
   static final String PENDING = "PENDING";
@@ -101,6 +114,9 @@ public class GeniaLoginService {
   /** 이 서비스가 쓰는 폴링 임대 시간 — 설정된 Gen:iA HTTP 타임아웃에서 구한다. */
   private final Duration pollLease;
 
+  /** Gen:iA API 기준 주소(설정 주소 + "/v1") — 응답에 실어 웹이 하드코딩 없이 모델 프로브·등록에 쓰게 한다(WP-2174). */
+  private final String baseURL;
+
   /** 운영 생성자 — 시스템 UTC 시계, 폴링 임대는 설정된 Gen:iA HTTP 타임아웃에서 구한다. */
   @Autowired
   public GeniaLoginService(
@@ -110,10 +126,21 @@ public class GeniaLoginService {
       EncryptionService encryption,
       PlatformTransactionManager txManager,
       GeniaLoginProperties props) {
-    this(client, accountService, repo, encryption, txManager, Clock.systemUTC(), leaseFor(props));
+    this(
+        client,
+        accountService,
+        repo,
+        encryption,
+        txManager,
+        Clock.systemUTC(),
+        leaseFor(props),
+        props);
   }
 
-  /** 시각·폴링 임대를 바꿔 끼우는 테스트용 생성자. TransactionTemplate 을 직접 만들어 직접 생성한 인스턴스에도 트랜잭션이 걸린다. */
+  /**
+   * 시각·폴링 임대를 바꿔 끼우는 테스트용 생성자. TransactionTemplate 을 직접 만들어 직접 생성한 인스턴스에도 트랜잭션이 걸린다. baseURL 은
+   * props 의 설정 주소에서 계산한다(테스트 설정의 주소가 그대로 반영되는지 확인할 수 있게).
+   */
   GeniaLoginService(
       GeniaLoginClient client,
       AgentAccountService accountService,
@@ -121,7 +148,8 @@ public class GeniaLoginService {
       EncryptionService encryption,
       PlatformTransactionManager txManager,
       Clock clock,
-      Duration pollLease) {
+      Duration pollLease,
+      GeniaLoginProperties props) {
     this.client = client;
     this.accountService = accountService;
     this.repo = repo;
@@ -129,6 +157,7 @@ public class GeniaLoginService {
     this.tx = new TransactionTemplate(txManager);
     this.clock = clock;
     this.pollLease = pollLease;
+    this.baseURL = props.serverUrl() + "/v1";
   }
 
   /** 폴링 임대 — 폴링(연결+응답) 한 번보다 충분히 길게, 설정 타임아웃의 2배와 최소 30초 중 큰 쪽. */
@@ -138,24 +167,36 @@ public class GeniaLoginService {
   }
 
   /**
-   * 로그인을 시작한다 — 다시 로그인이면 대상 계정을 먼저 검사(없음 404, Gen:iA 아님 400)하고, code_verifier 를 만들어 S256 challenge
-   * 로 Gen:iA 로그인을 시작한 뒤 진행을 DB 에 저장한다. 같은 사용자의 이전 진행은 지운다.
+   * 로그인을 시작한다(기존 관리자 흐름) — 대상은 언제나 {@link SaveTarget#AGENT_ACCOUNT} 라 계정 등록·다시 로그인 검사가 그대로다.
    *
    * @throws GeniaLoginUnavailableException Gen:iA 서버에 닿지 못했거나 응답을 쓸 수 없을 때(502)
    */
   public GeniaLoginResponse start(long userId, GeniaLoginStartRequest req) {
+    return start(userId, req, SaveTarget.AGENT_ACCOUNT);
+  }
+
+  /**
+   * 대상을 골라 로그인을 시작한다 — 다시 로그인이면 대상 계정을 먼저 검사(없음 404, Gen:iA 아님 400)하고, code_verifier 를 만들어 S256
+   * challenge 로 Gen:iA 로그인을 시작한 뒤 진행을 DB 에 저장한다. 같은 (사용자, 대상)의 이전 진행만 지우므로 두 대상 진행이 공존한다(WP-2174).
+   *
+   * <p>{@link SaveTarget#MY_ASSISTANT} 은 본인 진행이라 accountId·expectedEmail 검사를 건너뛴다 — 요청 DTO 가
+   * accountId·label 을 막고 있어 대상이 다르면 값을 버린다(무권한 계정 교체 방어).
+   *
+   * @throws GeniaLoginUnavailableException Gen:iA 서버에 닿지 못했거나 응답을 쓸 수 없을 때(502)
+   */
+  public GeniaLoginResponse start(long userId, GeniaLoginStartRequest req, SaveTarget target) {
     long tenantId = TenantContext.require();
     Instant now = clock.instant();
-    Long accountId = req.accountId();
+    Long accountId = target == SaveTarget.AGENT_ACCOUNT ? req.accountId() : null;
     String expectedEmail = null;
     if (accountId != null) {
       // 대상 계정을 Gen:iA 를 부르기 전에 확인한다 — 없는 계정·다른 종류로 바깥 서버를 부르지 않게(트랜잭션 밖).
-      AgentAccountResponse target = accountService.get(accountId);
-      if (!AgentProviders.GENIA.equals(target.provider())) {
+      AgentAccountResponse targetAccount = accountService.get(accountId);
+      if (!AgentProviders.GENIA.equals(targetAccount.provider())) {
         throw new InvalidProviderCredentialException(MSG_NOT_GENIA);
       }
       // 다시 로그인은 같은 사람만 받는다 — 저장 때 비교할 기존 이메일을 여기서 한 번 읽어 둔다.
-      expectedEmail = target.accountEmail();
+      expectedEmail = targetAccount.accountEmail();
     }
     String label = Texts.stripToNull(req.label());
     String verifier = randomToken();
@@ -188,17 +229,20 @@ public class GeniaLoginService {
             PENDING,
             null,
             null,
+            null,
+            // 대상은 유일 제약의 일부 — 시작한 대상 그대로 기록한다.
+            target.name(),
             null);
-    // 동시에 같은 사람이 시작해 유일 제약에 걸리면 한 번 다시(삭제→삽입) 시도한다.
+    // 동시에 같은 대상으로 시작해 유일 제약에 걸리면 한 번 다시(삭제→삽입) 시도한다.
     if (!replaceSession(row, now) && !replaceSession(row, now)) {
       log.warn("Gen:iA 로그인 진행 저장 실패(동시 시작 충돌) userId={}", userId);
       throw new GeniaLoginUnavailableException();
     }
-    log.info("Gen:iA 로그인 시작 userId={} relogin={}", userId, accountId != null);
-    return toResponse(row);
+    log.info("Gen:iA 로그인 시작 userId={} relogin={} target={}", userId, accountId != null, target);
+    return toResponse(row, null);
   }
 
-  /** 지난 진행 쓸기 + 이전 진행 지우기 + 새 진행 넣기를 한 트랜잭션으로 한다. 유일 제약 충돌이면 false. */
+  /** 지난 진행 쓸기 + 같은 대상의 이전 진행 지우기 + 새 진행 넣기를 한 트랜잭션으로 한다. 유일 제약 충돌이면 false. */
   private boolean replaceSession(Row row, Instant now) {
     return Boolean.TRUE.equals(
         tx.execute(
@@ -206,14 +250,15 @@ public class GeniaLoginService {
               repo.sweep(now, RETAIN_AFTER_EXPIRY);
               // 창을 닫아 버려진(만료가 지난) 진행의 암호문은 쓸 일이 없으니 쓸기 전이라도 먼저 지운다.
               repo.clearExpiredSecrets(now);
-              repo.deleteByUser(row.tenantId(), row.userId());
+              repo.deleteByUserAndTarget(row.tenantId(), row.userId(), row.saveTarget());
               return repo.insert(row);
             }));
   }
 
   /**
    * 진행 상태를 돌려준다. 대기 중이면 만료 시각을 먼저 보고(지났으면 Gen:iA 를 부르지 않고 EXPIRED), 폴링 간격이 됐고 폴링 임대를 얻었을 때만 Gen:iA
-   * 를 한 번 부른다. 성공이면 계정을 저장한다. 임대를 못 얻으면(다른 조회·파드가 폴링 중) 지금 행 상태 그대로 돌려준다.
+   * 를 한 번 부른다. 성공이면 계정을 저장하거나(관리자) 세션 행에 성공 토큰을 남긴다(개인 비서 — 응답에 한 번 실려 간다). 임대를 못 얻으면(다른 조회·파드가 폴링
+   * 중) 지금 행 상태 그대로 돌려준다.
    *
    * @throws GeniaLoginNotFoundException 없음·남의 것·다른 워크스페이스의 진행(404)
    */
@@ -221,7 +266,7 @@ public class GeniaLoginService {
     Row row = read(userId, loginId);
     if (row == null) throw new GeniaLoginNotFoundException();
     Instant now = clock.instant();
-    if (!PENDING.equals(row.status())) return toResponse(row);
+    if (!PENDING.equals(row.status())) return withResult(row);
     // 이 조회가 행을 바꿨을 때만 다시 읽는다(바꾸지 않았으면 처음 읽은 값이 최신이다).
     boolean wrote = false;
     boolean polled = false;
@@ -240,16 +285,43 @@ public class GeniaLoginService {
     }
     if (!wrote) {
       // 만료가 지났는데 다른 파드의 임대가 살아 있어 EXPIRED 로 끝내지 못했으면, 진행은 대기 중으로 두되 이미 만료된 로그인 링크는 내보내지 않는다.
-      if (!now.isBefore(row.expiresAt())) return withoutAuthorizeUrl(toResponse(row));
-      return toResponse(row);
+      if (!now.isBefore(row.expiresAt())) return withoutAuthorizeUrl(toResponse(row, null));
+      return toResponse(row, null);
     }
     // 반영 결과를 다시 읽는다. 그사이 취소돼 행이 없어졌을 때, 폴링한 조회는 취소로 끝난 상태(FAILED)를 돌려주고(이 조회가 시작될 때는 진행이
     // 있었다) 폴링하지 않은 조회는 404 다.
     Row after = read(userId, loginId);
-    if (after != null) return toResponse(after);
+    if (after != null) return withResult(after);
     if (!polled) throw new GeniaLoginNotFoundException();
     return new GeniaLoginResponse(
-        loginId, FAILED, null, row.expiresAt(), row.accountId(), null, null);
+        loginId, FAILED, null, row.expiresAt(), row.accountId(), null, null, null, baseURL);
+  }
+
+  /**
+   * 끝난 진행의 응답 — 개인 비서(MY_ASSISTANT) 성공 토큰은 이 응답에 한 번 실어 준 뒤 바로 회수한다(암호문은 행에서 지우고 이메일·만료는 남는다). 관리자
+   * 진행은 암호문이 없어 그대로다. 복호화가 실패해도 조회는 막지 않고 토큰 없이 답한다.
+   */
+  private GeniaLoginResponse withResult(Row row) {
+    return toResponse(row, consumeResultToken(row));
+  }
+
+  /**
+   * 개인 비서 성공 토큰 — 복호화에 성공했을 때만(암호문을 바로 회수하고) 값을 돌려준다. 관리자 진행(암호문 없음)·복호화 실패는 null 이고, 실패해도 조회는 막지
+   * 않는다(원문은 로그·응답 어디에도 싣지 않는다). 회수는 본인 진행을 확인한 뒤(위 read) 한다 — 같은 사용자의 다음 조회부터 토큰은 없다.
+   */
+  private String consumeResultToken(Row row) {
+    if (row.resultTokenEnc() == null) return null;
+    String accessToken;
+    try {
+      accessToken = encryption.decrypt(row.resultTokenEnc());
+    } catch (RuntimeException e) {
+      // 예외 문구에 암호문·내부 정보가 섞일 수 있어 종류만 남긴다.
+      log.warn(
+          "Gen:iA 로그인 성공 토큰 복호화 실패 userId={} error={}", row.userId(), e.getClass().getSimpleName());
+      return null;
+    }
+    tx.executeWithoutResult(s -> repo.clearResultToken(row.loginId()));
+    return accessToken;
   }
 
   /**
@@ -348,22 +420,49 @@ public class GeniaLoginService {
   }
 
   /**
-   * 성공으로 끝낸다 — 저장된 계정 id·이메일과 함께. 계정은 이미 저장됐으므로, 저장하는 사이 임대가 끊겨 다른 파드가 이어받았으면(토큰 불일치로 0건) 아직 대기 중인
-   * 행에 토큰 없이 성공을 반영한다 — 이어받은 쪽이 이미 쓴 device code 로 다시 폴링해 FAILED 를 띄우면 계정은 저장됐는데 화면은 실패인 불일치가 남는다.
-   * 행이 없으면(취소) 저장된 계정만 남는다(스펙이 받아들인 한계).
+   * 성공으로 끝낸다(관리자) — 저장된 계정 id·이메일과 함께. 계정은 이미 저장됐으므로, 저장하는 사이 임대가 끊겨 다른 파드가 이어받았으면(토큰 불일치로 0건) 아직
+   * 대기 중인 행에 토큰 없이 성공을 반영한다 — 이어받은 쪽이 이미 쓴 device code 로 다시 폴링해 FAILED 를 띄우면 계정은 저장됐는데 화면은 실패인 불일치가
+   * 남는다. 행이 없으면(취소) 저장된 계정만 남는다(스펙이 받아들인 한계).
    */
   private void succeed(
       String loginId, long userId, UUID token, Instant now, long accountId, String email) {
     if (end(loginId, token, now, SUCCEEDED, null, accountId, email)) return;
     Boolean recovered =
-        tx.execute(s -> repo.finishPendingWithoutLease(loginId, userId, now, accountId, email));
+        tx.execute(
+            s ->
+                repo.finishPendingWithoutLease(loginId, userId, now, accountId, email, null, null));
     log.warn(
         "Gen:iA 로그인 성공 반영 0건(임대 잃음·취소) accountId={} 대기 행에 반영={}",
         accountId,
         Boolean.TRUE.equals(recovered));
   }
 
-  /** 진행 끝 반영 — 임대 토큰이 일치할 때만(비밀 NULL·임대 해제 포함). 반영했으면 true. fail·succeed 와 EXPIRED 호출만 쓴다. */
+  /**
+   * 개인 비서(MY_ASSISTANT) 성공으로 끝낸다 — 계정을 만들지 않고 성공 accessToken 을 암호문으로 세션 행에 남긴다(상태 조회가 응답에 한 번 실어 준
+   * 뒤 회수). 성공 응답의 expiresAt 이 토큰 만료가 되게 진행 만료 시각도 함께 바꾼다. 저장·기록하는 사이 임대가 끊겼으면(0건) 아직 대기 중인 행에 그대로
+   * 반영한다 — 관리자 {@link #succeed} 와 같은 되돌림이다.
+   */
+  private void succeedMyAssistant(
+      Row row, UUID token, String accessToken, Instant tokenExpiresAt, String email) {
+    String loginId = row.loginId();
+    long userId = row.userId();
+    Instant now = clock.instant();
+    String tokenEnc = encryption.encrypt(accessToken);
+    if (end(loginId, token, now, SUCCEEDED, null, null, email, tokenEnc, tokenExpiresAt)) return;
+    Boolean recovered =
+        tx.execute(
+            s ->
+                repo.finishPendingWithoutLease(
+                    loginId, userId, now, null, email, tokenEnc, tokenExpiresAt));
+    log.warn(
+        "Gen:iA 로그인 성공 반영 0건(임대 잃음·취소) 대상=MY_ASSISTANT 대기 행에 반영={}",
+        Boolean.TRUE.equals(recovered));
+  }
+
+  /**
+   * 진행 끝 반영(개인 비서 성공 필드 없음) — 실패·만료·관리자 성공 공통. {@link #end} 의 9인자 중 resultTokenEnc·tokenExpiresAt
+   * 자리에 null 을 넣는다.
+   */
   private boolean end(
       String loginId,
       UUID token,
@@ -372,11 +471,39 @@ public class GeniaLoginService {
       String errorMessage,
       Long resultAccountId,
       String resultEmail) {
+    return end(loginId, token, now, status, errorMessage, resultAccountId, resultEmail, null, null);
+  }
+
+  /**
+   * 진행 끝 반영 — 임대 토큰이 일치할 때만(비밀 NULL·임대 해제 포함). 반영했으면 true. fail·succeed·succeedMyAssistant 와
+   * EXPIRED 호출만 쓴다.
+   *
+   * @param resultTokenEnc 개인 비서 성공 accessToken 암호문(관리자 진행은 null)
+   * @param tokenExpiresAt 토큰 만료 시각 — 개인 비서 성공에서만 준다(이때 진행 만료 시각도 바꾼다). null 이면 만료 시각은 그대로다
+   */
+  private boolean end(
+      String loginId,
+      UUID token,
+      Instant now,
+      String status,
+      String errorMessage,
+      Long resultAccountId,
+      String resultEmail,
+      String resultTokenEnc,
+      Instant tokenExpiresAt) {
     return Boolean.TRUE.equals(
         tx.execute(
             s ->
                 repo.finish(
-                    loginId, token, now, status, errorMessage, resultAccountId, resultEmail)));
+                    loginId,
+                    token,
+                    now,
+                    status,
+                    errorMessage,
+                    resultAccountId,
+                    resultEmail,
+                    resultTokenEnc,
+                    tokenExpiresAt)));
   }
 
   /**
@@ -401,9 +528,15 @@ public class GeniaLoginService {
     // 서버가 만료 시각을 주지 않으면 Gen:iA 토큰 수명으로 채운다(실패로 끝내지 않는다).
     Instant tokenExpiresAt =
         ok.expiresAt() != null ? ok.expiresAt() : now.plus(DEFAULT_TOKEN_LIFETIME);
-    String loginInfo = toLoginInfo(ok.accessToken(), tokenExpiresAt, ok.email(), ok.role());
     Long accountId = row.accountId();
     try {
+      if (SaveTarget.MY_ASSISTANT.name().equals(row.saveTarget())) {
+        // 개인 비서: 계정을 만들지 않고 성공 토큰만 세션 행에 남긴다(상태 조회가 응답에 한 번 실어 준다). auth.json 응답 본문은 만들지 않는다.
+        succeedMyAssistant(row, token, ok.accessToken(), tokenExpiresAt, ok.email());
+        log.info("Gen:iA 로그인 성공(개인 비서·계정 미저장) userId={}", row.userId());
+        return;
+      }
+      String loginInfo = toLoginInfo(ok.accessToken(), tokenExpiresAt, ok.email(), ok.role());
       if (accountId != null) {
         // 다시 로그인은 같은 사람의 로그인만 받는다 — 다른 계정으로 덮으면 이 계정을 쓰던 AI 가 다른 사람 권한으로 돈다.
         String expected = row.expectedEmail();
@@ -443,14 +576,27 @@ public class GeniaLoginService {
     return (sessionExpiresAt.isAfter(now) ? sessionExpiresAt : now).plus(pollLease);
   }
 
-  /** 로그인 링크만 뺀 응답 — 만료가 지난 대기 진행에 쓴다. */
+  /** 로그인 링크만 뺀 응답 — 만료가 지난 대기 진행에 쓴다(그 밖의 칸은 그대로다). */
   private static GeniaLoginResponse withoutAuthorizeUrl(GeniaLoginResponse r) {
     return new GeniaLoginResponse(
-        r.id(), r.status(), null, r.expiresAt(), r.accountId(), r.accountEmail(), r.errorMessage());
+        r.id(),
+        r.status(),
+        null,
+        r.expiresAt(),
+        r.accountId(),
+        r.accountEmail(),
+        r.errorMessage(),
+        r.accessToken(),
+        r.baseURL());
   }
 
-  /** 응답 매핑 — 대기 중일 때만 authorizeUrl, 결과 계정이 없으면 다시 로그인 대상 accountId. */
-  private static GeniaLoginResponse toResponse(Row r) {
+  /**
+   * 응답 매핑 — 대기 중일 때만 authorizeUrl, 결과 계정이 없으면 다시 로그인 대상 accountId. baseURL 은 설정 주소에서 채운다.
+   *
+   * @param accessToken 개인 비서 성공 토큰({@link #consumeResultToken} 이 회수해 준 값) — 없으면 null. 끝난 진행에서 한 번만
+   *     실린다
+   */
+  private GeniaLoginResponse toResponse(Row r, String accessToken) {
     boolean pending = PENDING.equals(r.status());
     return new GeniaLoginResponse(
         r.loginId(),
@@ -459,7 +605,9 @@ public class GeniaLoginService {
         r.expiresAt(),
         r.resultAccountId() != null ? r.resultAccountId() : r.accountId(),
         r.resultEmail(),
-        r.errorMessage());
+        r.errorMessage(),
+        accessToken,
+        baseURL);
   }
 
   /** SecureRandom 32바이트 base64url(43자) — code_verifier·진행 id 에 쓴다. */

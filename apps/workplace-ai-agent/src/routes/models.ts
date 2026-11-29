@@ -3,6 +3,8 @@
 //  - POST /models/anthropic/list (#873): 저장된 anthropic 토큰으로 Anthropic Models API 실시간 조회.
 // WP-1322: 두 경로 모두 모델별 「생각의 깊이」 지원 단계(efforts: LOW~MAX 중 낮은 순)를 싣는다. 모르면 efforts 를 빼고 보낸다(웹이 provider 별
 // 기본으로 보인다 — Claude 는 LOW~HIGH, OpenAI 호환은 「설정 안 함」만).
+// WP-2174: /models/list 는 upstream 항목의 api 표시도 그대로 옮긴다 — Gen:iA 가 chat completions 를 받지 않는
+// responses 모델(gpt-6-luna 등)을 workplace-api 목록에서 제외할 수 있게(응답 계약에 api? 선택 필드만 추가).
 import { Router, type Request, type Response } from 'express';
 import axios from 'axios';
 import Anthropic from '@anthropic-ai/sdk';
@@ -109,9 +111,16 @@ export interface ModelsRouterDeps {
   lookupOpencodeEfforts: (npm: string | null | undefined, modelIds: string[]) => Promise<EffortsMap>;
 }
 
-// upstream 응답이 OpenAI 표준({ data: [...] })이든 배열 직반환이든 모델 id 배열만 추출.
-// id 가 string 이 아닌 항목은 건너뛴다(방어적 파싱, 나머지 필드는 무시).
-function extractModelIds(payload: unknown): string[] | null {
+// upstream 항목에서 옮길 모델 — id 는 필수, api(WP-2174)는 Gen:iA 등이 항목에 싣는 API 방식 표시(있을 때만).
+interface ModelEntry {
+  id: string;
+  api?: string;
+}
+
+// upstream 응답이 OpenAI 표준({ data: [...] })이든 배열 직반환이든 모델 항목만 추출.
+// id 가 string 이 아닌 항목은 건너뛴다(방어적 파싱). api 는 비지 않은 string 일 때만 옮긴다 — 없으면 필드 자체를
+// 실어 보내지 않아 기존 응답 형태와 같게 한다(WP-2174 — workplace-api 의 responses 모델 제외 필터가 가세할 수 있도록).
+function extractModelEntries(payload: unknown): ModelEntry[] | null {
   const candidates = Array.isArray(payload)
     ? payload
     : payload && typeof payload === 'object' && Array.isArray((payload as { data?: unknown }).data)
@@ -119,11 +128,16 @@ function extractModelIds(payload: unknown): string[] | null {
       : null;
   if (!candidates) return null;
 
-  const ids = candidates
-    .map((item) => (item && typeof item === 'object' ? (item as { id?: unknown }).id : undefined))
-    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+  const entries = candidates
+    .map((item): ModelEntry | null => {
+      if (!item || typeof item !== 'object') return null;
+      const { id, api } = item as { id?: unknown; api?: unknown };
+      if (typeof id !== 'string' || id.length === 0) return null;
+      return typeof api === 'string' && api.length > 0 ? { id, api } : { id };
+    })
+    .filter((entry): entry is ModelEntry => entry !== null);
 
-  return ids.length > 0 ? ids : null;
+  return entries.length > 0 ? entries : null;
 }
 
 /** 내부망 차단에 걸린 실패인가 — IP 리터럴 검사는 그대로, 접속 직전 lookup 가드는 axios 오류의 cause 로 온다. */
@@ -152,17 +166,21 @@ export function createModelsRouter(deps: ModelsRouterDeps = { lookupOpencodeEffo
         timeout: PROBE_TIMEOUT_MS,
         ...MODEL_REQUEST_GUARD,
       });
-      const ids = extractModelIds(upstream.data);
-      if (!ids) {
+      const entries = extractModelEntries(upstream.data);
+      if (!entries) {
         res.status(502).json({ message: 'upstream 응답에서 모델 목록을 인식할 수 없습니다.' });
         return;
       }
       // WP-1322: 지원 단계는 요청했을 때만, best-effort — 알아내지 못한 모델은 efforts 를 뺀다(웹은 「설정 안 함」만). 예외는 삼킨다.
-      const efforts = withEfforts ? await deps.lookupOpencodeEfforts(npm, ids).catch(() => null) : null;
+      const efforts = withEfforts ? await deps.lookupOpencodeEfforts(npm, entries.map((e) => e.id)).catch(() => null) : null;
       res.status(200).json({
-        models: ids.map((id) => {
-          const e = efforts?.get(id);
-          return e ? { id, efforts: toContractLevels(e) } : { id };
+        models: entries.map(({ id, api }) => {
+          const levels = efforts?.get(id);
+          const model: { id: string; efforts?: string[]; api?: string } = { id };
+          if (levels) model.efforts = toContractLevels(levels);
+          // WP-2174: upstream 항목의 api 표시(예: Gen:iA 의 responses)는 그대로 옮긴다 — 없으면 필드를 실지 않는다.
+          if (api) model.api = api;
+          return model;
         }),
       });
     } catch (e) {

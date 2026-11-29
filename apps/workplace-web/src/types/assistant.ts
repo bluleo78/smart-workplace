@@ -26,6 +26,12 @@ export interface AssistantStatus {
   vision?: boolean | null;
   /** WP-2108: 사용 한도 대기가 풀리는 시각(ISO) — 대기 중이 아니면 null. 구 API 응답·픽스처 호환을 위해 선택. */
   limitWaitUntil?: string | null;
+  /** WP-2174: 자격증명을 얻은 로그인 출처 — 'genia', 직접 붙인 연결은 null·없음. 구 API 응답·픽스처 호환을 위해 선택. */
+  loginSource?: string | null;
+  /** WP-2174: 로그인으로 확인한 계정 이메일(비밀 아님) — 연결됨 화면 표시용. */
+  loginEmail?: string | null;
+  /** WP-2174: 로그인 accessToken 만료 시각(ISO) — 「로그인 만료 예정」 표시용. 없으면 문구를 생략한다. */
+  loginExpiresAt?: string | null;
 }
 
 // 공통 비서(admin) 상태. agentUserId 가 null 이면 미지정 상태.

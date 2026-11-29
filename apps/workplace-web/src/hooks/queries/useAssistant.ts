@@ -4,17 +4,29 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
+  cancelGeniaLogin,
+  getGeniaLogin,
+  startGeniaLogin,
+} from '../../api/agentAccounts';
+import {
+  cancelMyGeniaLogin,
   clearWorkspaceAssistant,
   disableMyAssistant,
   getMyAssistant,
+  getMyGeniaLogin,
   getWorkspaceAssistant,
+  MY_GENIA_LOGIN_BASE,
   registerMyAssistantCredential,
   setWorkspaceAssistant,
+  startMyGeniaLogin,
   updateMyAssistantName,
   updateMyAssistantSettings,
   updateWorkspaceAssistantSettings,
 } from '../../api/assistant';
 import { getAgentModels, getMyAssistantModels } from '../../api/models';
+import { isNotFoundError } from '../../lib/api-error';
+import { GENIA_LOGIN_POLL_MS } from '../../lib/geniaLogin';
+import type { GeniaLoginResponse, GeniaLoginStartRequest } from '../../types/agentAccount';
 import type { UpdateAssistantSettings } from '../../types/assistant';
 import type { ProviderCredentialRegisterRequest } from '../../types/providerCredential';
 
@@ -144,5 +156,71 @@ export function useMyAssistantModels(enabled = true) {
     queryKey: providerModelsKeys.me,
     enabled,
     queryFn: () => getMyAssistantModels(),
+  });
+}
+
+/**
+ * Gen:iA 브라우저 로그인 진행 키(WP-2174) — apiBase 를 함께 넣어 관리자(계정 창)·개인 비서(설정 화면)의
+ * 진행 캐시가 섞이지 않게 한다. 같은 진행 id 라도 다른 엔드포인트의 진행이므로 둘로 나눈다.
+ */
+export const geniaLoginKeys = {
+  detail: (apiBase: string, id: string | null) => ['geniaLogin', apiBase, id] as const,
+};
+
+/** basePath 에 맞는 진행 API — 개인 비서 경로는 My, 그 밖(관리자 기본)은 계정 API. GeniaBrowserLogin 이 화면마다 고른다. */
+function geniaLoginApi(apiBase: string) {
+  if (apiBase === MY_GENIA_LOGIN_BASE) {
+    return { start: startMyGeniaLogin, get: getMyGeniaLogin, cancel: cancelMyGeniaLogin };
+  }
+  return { start: startGeniaLogin, get: getGeniaLogin, cancel: cancelGeniaLogin };
+}
+
+/** Gen:iA 로그인 진행 취소 — 로그인 칸이 사라질 때(창 닫기·연결 방식 바꾸기) 부른다. 없어도 204(멱등). */
+export function cancelGeniaLoginAt(apiBase: string, id: string): Promise<void> {
+  return geniaLoginApi(apiBase).cancel(id);
+}
+
+/** Gen:iA 로그인 시작 — 받은 진행을 상태 캐시에 바로 넣어, 첫 상태 조회를 기다리지 않고 대기 화면을 그린다. */
+export function useStartGeniaLoginAt(apiBase: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (req: GeniaLoginStartRequest) => geniaLoginApi(apiBase).start(req),
+    onSuccess: (data) => qc.setQueryData(geniaLoginKeys.detail(apiBase, data.id), data),
+  });
+}
+
+/**
+ * Gen:iA 로그인 진행 상태 — 대기(PENDING) 동안만 2초마다(GENIA_LOGIN_POLL_MS, 관리자 칸과 공유) 다시 묻는다.
+ * 이 조회가 API 의 Gen:iA 폴링을 일으킨다. 404(없음·지워짐)는 만료(EXPIRED)로 바꿔 폴링도 멈춘다.
+ * 창이 닫히면 바로 버린다(gcTime 0 — 다시 열 때 끝난 진행을 보이지 않게). 성공 콜백·무효화는 호출 측 화면이 한다.
+ */
+export function useGeniaLoginAt(apiBase: string, id: string | null) {
+  return useQuery<GeniaLoginResponse>({
+    queryKey: geniaLoginKeys.detail(apiBase, id),
+    enabled: id != null,
+    queryFn: async () => {
+      try {
+        return await geniaLoginApi(apiBase).get(id as string);
+      } catch (e) {
+        if (!isNotFoundError(e)) throw e;
+        return {
+          id: id as string,
+          status: 'EXPIRED' as const,
+          authorizeUrl: null,
+          expiresAt: '',
+          accountId: null,
+          accountEmail: null,
+          errorMessage: null,
+          accessToken: null,
+          baseURL: null,
+        };
+      }
+    },
+    // 그 밖의 조회 실패(잠깐 끊김)는 TanStack Query 가 마지막 성공 값(PENDING)을 남기므로 계속 묻는다 — 화면이 대기 그대로 굳지 않게.
+    refetchInterval: (q) => (q.state.data?.status === 'PENDING' ? GENIA_LOGIN_POLL_MS : false),
+    // 시작 응답으로 채운 캐시를 마운트하자마자 다시 묻지 않게 — 다음 조회는 간격을 따른다.
+    staleTime: GENIA_LOGIN_POLL_MS,
+    retry: false,
+    gcTime: 0,
   });
 }

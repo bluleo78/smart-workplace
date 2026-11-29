@@ -46,6 +46,9 @@ export function createGeniaLogin(over: Partial<GeniaLoginResponse> = {}): GeniaL
     accountId: null,
     accountEmail: null,
     errorMessage: null,
+    // 관리자 진행은 토큰·주소 없음 — 개인 비서(MY_ASSISTANT) 성공에만 값이 실린다(WP-2174).
+    accessToken: null,
+    baseURL: null,
     ...over,
   };
 }

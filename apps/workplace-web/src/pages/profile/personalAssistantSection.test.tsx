@@ -3,11 +3,14 @@
 // 등록 뒤 모델 목록·로딩·빈 목록 폴백, 이름·모델·생각의 깊이 변경 payload, API 실패 토스트, 토큰 라벨 표시는
 // 브라우저 없이 판정되므로 e2e/pages/personal-assistant.spec.ts 에서 옮겼다. 화면 배선(@wiring)·직접 입력 중 포커스(@input)·
 // 문서 스크린샷(@layout)은 E2E 에 남는다. 섹션 하나만 renderScreen 으로 띄운다(App 부팅·앱 셸 없이).
+// Gen:iA 카드·브라우저 로그인 완료 → 등록 payload·연결됨 메타·다시 로그인도 여기서 판정한다(WP-2174) —
+// 새 탭을 여는 것만 e2e/pages/personal-assistant.spec.ts @platform 이 잡는다.
 import { screen, waitFor, within } from '@testing-library/react'
 import type { UserEvent } from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { GENIA_LOGIN_POLL_MS } from '@/lib/geniaLogin'
 import { PersonalAssistantSection } from '@/pages/profile/PersonalAssistantSection'
 import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
@@ -22,6 +25,10 @@ type Status = {
   provider: string | null
   baseUrl: string | null
   vision?: boolean | null
+  // WP-2174: Gen:iA 로그인 메타 — 직접 붙인 연결이면 없다(선택 필드, 구 응답 픽스처와 같은 이유로 고른다).
+  loginSource?: string | null
+  loginEmail?: string | null
+  loginExpiresAt?: string | null
 }
 
 const unconfigured = (): Status => ({
@@ -55,6 +62,33 @@ async function probeOpenAi(user: UserEvent) {
 
 const BEDROCK_URL = 'https://bedrock-mantle.us-east-1.api.aws/openai/v1'
 const API = '/api/v1/users/me/assistant'
+// WP-2174: Gen:iA 브라우저 로그인 — 서버가 계산해 실어 주는 API 주소와 성공 응답의 토큰 만료 시각(등록 메타로 그대로 간다).
+const GENIA_BASE_URL = 'https://genia.example/v1'
+const GENIA_TOKEN_EXPIRES = '2099-12-31T12:00:00+09:00'
+/** 성공(SUCCEEDED) 상태 조회 응답 — accessToken·accountEmail·baseURL 을 웹이 등록으로 옮겨 담는다. */
+const geniaSucceeded = () => ({
+  id: 'login-1',
+  status: 'SUCCEEDED',
+  authorizeUrl: null,
+  expiresAt: GENIA_TOKEN_EXPIRES,
+  accountId: null,
+  accountEmail: 'test@x',
+  errorMessage: null,
+  accessToken: 'at-genia',
+  baseURL: GENIA_BASE_URL,
+})
+/** 시작(201) 응답 — 언제나 대기(PENDING)로 시작해 첫 조회가 성공으로 바뀐다. */
+const geniaStart = () => ({
+  id: 'login-1',
+  status: 'PENDING',
+  authorizeUrl: 'https://login.microsoftonline.com/authorize?state=abc',
+  expiresAt: new Date(Date.now() + 600_000).toISOString(),
+  accountId: null,
+  accountEmail: null,
+  errorMessage: null,
+  accessToken: null,
+  baseURL: GENIA_BASE_URL,
+})
 
 /**
  * 섹션을 띄운다. status 는 요청마다 불러 등록 뒤 재조회(캐시 무효화)처럼 응답을 바꿀 수 있다.
@@ -77,6 +111,8 @@ function open(opts: {
   onCredential?: () => void
   /** 등록(PUT credential) 실패 본문 — 주면 그 ErrorResponse 를 400 으로 돌려준다(WP-1496 워크스페이스 ID 거절). */
   credentialError?: object
+  /** Gen:iA 상태 조회 응답 본문 — 주면 기본 성공 대신 그대로(대기·실패 시나리오) 돌려준다(WP-2174). */
+  geniaPoll?: object
 }) {
   const bodies = { credential: [] as unknown[], settings: [] as unknown[], name: [] as unknown[], probe: [] as unknown[], disable: 0 }
   const r = opts.replies ?? {}
@@ -104,6 +140,10 @@ function open(opts: {
       const models = probeCalls > 1 && opts.probeModelsAfterFirst ? opts.probeModelsAfterFirst : (opts.probeModels ?? [])
       return HttpResponse.json({ models })
     }),
+    // Gen:iA 브라우저 로그인 진행(WP-2174) — 시작은 PENDING, 조회는 opts.geniaPoll(기본 성공), 취소는 204 멱등.
+    http.post(`${API}/genia-logins`, () => HttpResponse.json(geniaStart(), { status: 201 })),
+    http.get(`${API}/genia-logins/:id`, () => HttpResponse.json(opts.geniaPoll ?? geniaSucceeded())),
+    http.delete(`${API}/genia-logins/:id`, () => new HttpResponse(null, { status: 204 })),
     http.put(`${API}/settings`, async ({ request }) => {
       bodies.settings.push(await request.json())
       if (r.settings && r.settings >= 400) return fail(r.settings, '서버 오류가 발생했습니다.')
@@ -709,5 +749,166 @@ describe('개인 비서 — 늦게 온 프로브 응답 (WP-1893)', () => {
     expect(screen.queryByTestId('credential-model-manual')).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByTestId('credential-probe-models')).toHaveTextContent('모델 불러오기')
+  })
+})
+
+// WP-2174: 개인 비서 연결 방식 「Gen:iA」 — 토큰 칸 없는 브라우저 로그인, 완료 → 자동 프로브 → 등록 payload(토큰·메타),
+// 연결됨 화면의 배지·이메일·만료 예정·다시 로그인. 폴링(시작 응답 캐시 → 2초 뒤 첫 조회)은 관리자 Gen:iA
+// 테스트(agentAccountGeniaLogin.test.tsx)와 같은 가짜 시계 패턴으로 본다.
+describe('개인 비서 — Gen:iA 연결 (WP-2174)', () => {
+  beforeEach(() => {
+    // clear* 도 함께 가짜로 — 빠뜨리면 가짜 setInterval 을 진짜 clearInterval 이 지우지 못해 성공 뒤에도 폴링 타이머가 남는다.
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** 상태 조회 한 번만큼 시계를 돌린다 — 시작 응답이 캐시에 실려 첫 폴링은 2초 뒤에야 나간다(GENIA_LOGIN_POLL_MS 공유). */
+  const tickPoll = () => vi.advanceTimersByTimeAsync(GENIA_LOGIN_POLL_MS)
+
+  // 완료 기준 1 — Gen:iA 카드를 고르면 토큰·BaseURL 칸 대신 브라우저 로그인 칸이 보인다.
+  test('geniaCard_showsLoginButtonInsteadOfToken', async () => {
+    const { user } = open({ status: unconfigured })
+    await user.click(await screen.findByTestId('credential-provider-genia'))
+    expect(screen.queryByTestId('assistant-token-input')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('credential-base-url')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('credential-api-key')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('credential-preset')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('genia-login-start')).toHaveTextContent('로그인')
+  })
+
+  // 완료 기준 2 — 폴링 SUCCEEDED 로 이메일이 보이고, 자동 프로브 모델에서 골라 등록하면
+  // payload 에 providerId 'genia' 토큰·주소 와 geniaLogin 메타가 실린다.
+  test('geniaLoginSuccess_showsEmailAndModels_thenRegisters', async () => {
+    let done = false
+    const { user, bodies } = open({
+      status: () =>
+        done
+          ? configured({ provider: 'opencode', model: 'genia/gpt-5', loginSource: 'genia', loginEmail: 'test@x', loginExpiresAt: GENIA_TOKEN_EXPIRES })
+          : unconfigured(),
+      probeModels: [{ id: 'genia/gpt-5', label: 'GPT-5' }],
+      models: [{ id: 'genia/gpt-5', label: 'GPT-5' }],
+      onCredential: () => (done = true),
+    })
+    await user.click(await screen.findByTestId('credential-provider-genia'))
+    await user.click(screen.getByTestId('genia-login-start'))
+    // 시작 응답이 캐시에 실려 대기 화면(새 탭 링크)이 곧바로 보인다
+    await screen.findByTestId('genia-login-open')
+    await tickPoll()
+    // 완료 → 「로그인됨」 + 자동 프로브 → 모델 목록
+    expect(await screen.findByTestId('genia-login-done')).toHaveTextContent('로그인됨 — test@x')
+    const select = await screen.findByTestId('credential-model-select')
+    await pick(user, select, 'GPT-5')
+    await user.click(screen.getByRole('button', { name: '등록' }))
+    expect(await screen.findByText('개인 비서를 등록했습니다.')).toBeInTheDocument()
+    expect(bodies.credential).toEqual([
+      {
+        provider: 'opencode',
+        providerConfig: { providerId: 'genia', options: { baseURL: GENIA_BASE_URL, apiKey: 'at-genia' } },
+        model: 'genia/gpt-5',
+        geniaLogin: { email: 'test@x', expiresAt: GENIA_TOKEN_EXPIRES },
+      },
+    ])
+    expect(await screen.findByTestId('assistant-connection-badge')).toHaveTextContent('Gen:iA')
+  })
+
+  // 완료 기준 5 — 연결됨 화면에 Gen:iA 배지·이메일·「로그인 만료 예정」 날짜·「다시 로그인」 이 보인다.
+  test('connected_showsGeniaBadgeEmailExpiryAndRelogin', async () => {
+    open({
+      status: () =>
+        configured({ provider: 'opencode', model: 'genia/gpt-5', loginSource: 'genia', loginEmail: 'test@x', loginExpiresAt: GENIA_TOKEN_EXPIRES }),
+      models: [{ id: 'genia/gpt-5', label: 'GPT-5' }],
+    })
+    expect(await screen.findByTestId('assistant-connection-badge')).toHaveTextContent('Gen:iA')
+    const row = await screen.findByTestId('assistant-genia-connected')
+    expect(row).toHaveTextContent('test@x')
+    expect(row).toHaveTextContent('로그인 만료 예정 2099-12-31')
+    expect(within(row).getByRole('button', { name: '다시 로그인' })).toBeInTheDocument()
+  })
+
+  // 만료가 이미 지난 로그인은 「만료 예정」이 아니라 지난 날짜로 보여야 한다(미래처럼 읽히지 않게).
+  test('connected_showsExpiredLoginWhenDatePassed', async () => {
+    open({
+      status: () =>
+        configured({
+          provider: 'opencode',
+          model: 'genia/gpt-5',
+          loginSource: 'genia',
+          loginEmail: 'test@x',
+          loginExpiresAt: '2020-01-01T12:00:00+09:00',
+        }),
+      models: [{ id: 'genia/gpt-5', label: 'GPT-5' }],
+    })
+    const row = await screen.findByTestId('assistant-genia-connected')
+    expect(row).toHaveTextContent('로그인 만료 2020-01-01')
+  })
+
+  // 완료 기준 6(웹 쪽) — 다시 로그인 완료 → 같은 모델로 재등록만 한다. model 을 그대로,
+  // thinkingDepth·name 은 등록 payload 에 싣지 않아 서버 값(깊이·이름)이 그대로 유지된다.
+  // 이미지 입력 지정(vision)은 자격증명 payload 에 담아 승계한다 — revoke+insert 로 새 행을 세우는 재등록이라
+  // 실어 보내지 않으면 지정이 사라져 셀렉트가 「자동 감지」로 돌아간다(WP-2174 리뷰 Important).
+  test('relogin_keepsModelAndThinkingDepth', async () => {
+    const { user, bodies } = open({
+      status: () =>
+        configured({
+          provider: 'opencode',
+          model: 'genia/gpt-5',
+          thinkingDepth: 'HIGH',
+          name: '내 비서',
+          vision: false,
+          loginSource: 'genia',
+          loginEmail: 'test@x',
+          loginExpiresAt: GENIA_TOKEN_EXPIRES,
+        }),
+      models: [{ id: 'genia/gpt-5', label: 'GPT-5' }],
+    })
+    await user.click(await screen.findByRole('button', { name: '다시 로그인' }))
+    await user.click(await screen.findByTestId('genia-login-start'))
+    await screen.findByTestId('genia-login-open')
+    await tickPoll()
+    await screen.findByTestId('genia-login-done')
+    expect(await screen.findByText('개인 비서를 등록했습니다.')).toBeInTheDocument()
+    await waitFor(() => expect(bodies.credential).toHaveLength(1))
+    const body = bodies.credential[0] as Record<string, unknown>
+    expect(body).toMatchObject({
+      provider: 'opencode',
+      providerConfig: {
+        providerId: 'genia',
+        options: { baseURL: GENIA_BASE_URL, apiKey: 'at-genia' },
+        // 이미지 입력 지정 승계 — 지금 모델 키의 boolean 맵(자동 감지면 키 자체가 없다).
+        vision: { 'genia/gpt-5': false },
+      },
+      model: 'genia/gpt-5',
+      geniaLogin: { email: 'test@x', expiresAt: GENIA_TOKEN_EXPIRES },
+    })
+    expect(body).not.toHaveProperty('thinkingDepth')
+    expect(body).not.toHaveProperty('name')
+    // 설정 PUT 은 따로 없다 — 재등록이 모델·생각의 깊이를 건드리지 않음을 함께 본다
+    expect(bodies.settings).toEqual([])
+  })
+
+  // 배선 — 실패(FAILED)도 개인 비서 경로에서 사유와 다시 시도로 보인다(관리자 칸과 같은 상태머신).
+  test('geniaLoginFailed_showsServerReasonAndRetry', async () => {
+    const { user } = open({
+      status: unconfigured,
+      geniaPoll: {
+        id: 'login-1',
+        status: 'FAILED',
+        authorizeUrl: null,
+        expiresAt: GENIA_TOKEN_EXPIRES,
+        accountId: null,
+        accountEmail: null,
+        errorMessage: 'Microsoft 로그인에 실패했어요',
+        accessToken: null,
+        baseURL: null,
+      },
+    })
+    await user.click(await screen.findByTestId('credential-provider-genia'))
+    await user.click(screen.getByTestId('genia-login-start'))
+    await screen.findByTestId('genia-login-open')
+    await tickPoll()
+    expect(await screen.findByTestId('genia-login-error')).toHaveTextContent('Microsoft 로그인에 실패했어요')
+    expect(screen.getByTestId('genia-login-retry')).toBeInTheDocument()
   })
 })

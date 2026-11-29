@@ -24,6 +24,7 @@ import com.workplace.agentaccount.service.AgentAccountService;
 import com.workplace.agentruntime.dto.PutAgentRuntimeSettingRequest;
 import com.workplace.agentruntime.service.AgentRuntimeSettingService;
 import com.workplace.auth.dto.ActiveCredentialRef;
+import com.workplace.auth.dto.ModelJson;
 import com.workplace.auth.dto.ModelOption;
 import com.workplace.auth.dto.ProbeModelsRequest;
 import com.workplace.auth.dto.ProviderConfig;
@@ -104,7 +105,7 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
     // 접두 누락 시 프론트가 raw id 를 그대로 assistant_config.model 에 저장해 실행 시점 splitOpencodeModel 실패.
     Long human = createHumanUserForTest("USER");
     when(modelsClient.probeModels(any()))
-        .thenReturn(List.of(new ModelOption("model-a", "model-a")));
+        .thenReturn(List.of(new ModelJson("model-a", "model-a", null, null)));
 
     var config =
         new ProviderConfig(
@@ -192,6 +193,35 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(req)))
         .andExpect(status().isBadGateway());
+  }
+
+  @Test // WP-2174(완료 기준 3): Gen:iA /v1/models 의 responses API 모델은 chat completions 로 못 쓰므로 프로브 목록에서
+  // 제외 — api 없는 항목은 통과(Review Focus 5)
+  void probe_excludesResponsesApiModels() throws Exception {
+    Long human = createHumanUserForTest("USER");
+    when(modelsClient.probeModels(any()))
+        .thenReturn(
+            List.of(
+                new ModelJson("gpt-6-luna", "GPT-6-Luna", null, "responses"),
+                new ModelJson("gpt-4o", null, null, null),
+                new ModelJson("legacy", null, null, null)));
+
+    var config =
+        new ProviderConfig(
+            "openai", null, Map.of("baseURL", "https://api.example.com/v1", "apiKey", "sk-xxxx"));
+    var req = new ProbeModelsRequest(config);
+
+    mvc.perform(
+            post("/api/v1/users/me/assistant/models/probe")
+                .with(authentication(authWith(human)))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(req)))
+        .andExpect(status().isOk())
+        // responses 항목만 빠지고, api 없는 gpt-4o·legacy 는 그대로 남는다.
+        .andExpect(jsonPath("$.models.length()").value(2))
+        .andExpect(jsonPath("$.models[?(@.id=='openai/gpt-6-luna')]").isEmpty())
+        .andExpect(jsonPath("$.models[0].id").value("openai/gpt-4o"))
+        .andExpect(jsonPath("$.models[1].id").value("openai/legacy"));
   }
 
   @Test
@@ -377,7 +407,9 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
         .andExpect(status().isNoContent());
 
     when(modelsClient.probeModels(any(), eq(true)))
-        .thenReturn(List.of(new ModelOption("openai.gpt-oss-120b-1:0", "openai.gpt-oss-120b-1:0")));
+        .thenReturn(
+            List.of(
+                new ModelJson("openai.gpt-oss-120b-1:0", "openai.gpt-oss-120b-1:0", null, null)));
 
     mvc.perform(get("/api/v1/users/me/assistant/models").with(authentication(authWith(human))))
         .andExpect(status().isOk())
@@ -386,6 +418,39 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
         .andExpect(jsonPath("$.models[0].id").value("gpt-4.1"))
         .andExpect(jsonPath("$.models[1].id").value("bedrock/openai.gpt-oss-120b-1:0"));
     verify(modelsClient).probeModels(any(), eq(true));
+  }
+
+  @Test // WP-2174(완료 기준 3): 등록 후 목록 경로(resolveLegacyModels)에도 같은 필터 — Gen:iA(providerId genia)
+  // 프로브에서 responses 모델만 제외
+  void resolveLegacyModels_excludesResponsesApiModels() throws Exception {
+    Long human = createHumanUserForTest("USER");
+    var config =
+        new ProviderConfig(
+            "genia", null, Map.of("baseURL", "https://api.example.com/v1", "apiKey", "sk-xxxx"));
+    var creReq =
+        new RegisterAssistantCredentialRequest(
+            "opencode", null, config, "genia/gpt-4o", null, null);
+    mvc.perform(
+            put("/api/v1/users/me/assistant/credential")
+                .with(authentication(authWith(human)))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(creReq)))
+        .andExpect(status().isNoContent());
+
+    when(modelsClient.probeModels(any(), eq(true)))
+        .thenReturn(
+            List.of(
+                new ModelJson("gpt-6-luna", "GPT-6-Luna", null, "responses"),
+                new ModelJson("gpt-4o", null, null, null),
+                new ModelJson("legacy", null, null, null)));
+
+    mvc.perform(get("/api/v1/users/me/assistant/models").with(authentication(authWith(human))))
+        .andExpect(status().isOk())
+        // responses 항목만 빠지고, api 없는 gpt-4o·legacy 는 접두와 함께 남는다(저장 모델은 목록에 있어 덧붙지 않음).
+        .andExpect(jsonPath("$.models.length()").value(2))
+        .andExpect(jsonPath("$.models[?(@.id=='genia/gpt-6-luna')]").isEmpty())
+        .andExpect(jsonPath("$.models[0].id").value("genia/gpt-4o"))
+        .andExpect(jsonPath("$.models[1].id").value("genia/legacy"));
   }
 
   @Test // WP-1322: 모델별 생각의 깊이 단계(efforts)를 그대로 싣는다 — Claude 실시간 조회
@@ -434,8 +499,10 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
                             "opencode", null, config, "bedrock/gpt-5", "opencode", null))))
         .andExpect(status().isNoContent());
     when(modelsClient.probeModels(any(), eq(true)))
-        .thenReturn(List.of(new ModelOption("gpt-5", "gpt-5", List.of("LOW", "MEDIUM", "HIGH"))));
-    when(modelsClient.probeModels(any())).thenReturn(List.of(new ModelOption("gpt-5", "gpt-5")));
+        .thenReturn(
+            List.of(new ModelJson("gpt-5", "gpt-5", List.of("LOW", "MEDIUM", "HIGH"), null)));
+    when(modelsClient.probeModels(any()))
+        .thenReturn(List.of(new ModelJson("gpt-5", "gpt-5", null, null)));
 
     mvc.perform(get("/api/v1/users/me/assistant/models").with(authentication(authWith(human))))
         .andExpect(status().isOk())
@@ -478,7 +545,9 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
         .andExpect(status().isNoContent());
 
     when(modelsClient.probeModels(any(), eq(true)))
-        .thenReturn(List.of(new ModelOption("openai.gpt-oss-120b-1:0", "openai.gpt-oss-120b-1:0")));
+        .thenReturn(
+            List.of(
+                new ModelJson("openai.gpt-oss-120b-1:0", "openai.gpt-oss-120b-1:0", null, null)));
 
     Long agentId = personalAssistantRepository.findAgentId(human).orElseThrow();
     org.assertj.core.api.Assertions.assertThat(
@@ -639,7 +708,7 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
                     null)));
     ArgumentCaptor<ProviderConfig> probe = ArgumentCaptor.forClass(ProviderConfig.class);
     when(modelsClient.probeModels(probe.capture(), eq(true)))
-        .thenReturn(List.of(new ModelOption("m1", "M1")));
+        .thenReturn(List.of(new ModelJson("m1", "M1", null, null)));
 
     adminModels(admin, agent)
         .andExpect(status().isOk())

@@ -5,7 +5,9 @@ import static com.workplace.jooq.Tables.MEMBERSHIP;
 
 import com.workplace.auth.dto.ActiveCredentialRef;
 import com.workplace.auth.dto.AiAgentCredentialRow;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -33,6 +35,9 @@ public class AiAgentCredentialRepository {
     OffsetDateTime created = r.get(AI_AGENT_CREDENTIAL.CREATED_AT);
     OffsetDateTime lastUsed = r.get(AI_AGENT_CREDENTIAL.LAST_USED_AT);
     OffsetDateTime revoked = r.get(AI_AGENT_CREDENTIAL.REVOKED_AT);
+    // WP-2174: login_expires_at 은 TIMESTAMP(타임존 없음) — 쓸 때 쓴 서버 기본 시간대 기준 그대로 Instant 로 되돌려
+    // 왕복(저장→조회)에 오프셋 손실이 없게 한다.
+    LocalDateTime loginExpires = r.get(AI_AGENT_CREDENTIAL.LOGIN_EXPIRES_AT);
     return new AiAgentCredentialRow(
         r.get(AI_AGENT_CREDENTIAL.ID),
         r.get(AI_AGENT_CREDENTIAL.USER_ID),
@@ -43,19 +48,19 @@ public class AiAgentCredentialRepository {
         created != null ? created.toInstant() : null,
         lastUsed != null ? lastUsed.toInstant() : null,
         revoked != null ? revoked.toInstant() : null,
-        r.get(AI_AGENT_CREDENTIAL.WORKSPACE_ID));
+        r.get(AI_AGENT_CREDENTIAL.WORKSPACE_ID),
+        r.get(AI_AGENT_CREDENTIAL.LOGIN_SOURCE),
+        r.get(AI_AGENT_CREDENTIAL.LOGIN_EMAIL),
+        loginExpires != null ? loginExpires.atZone(ZoneId.systemDefault()).toInstant() : null);
   }
 
-  /** 워크스페이스 ID 없는 신규 행 삽입(WP-1496, workspaceId=null) — 테스트가 옛 연결을 직접 넣을 때 쓴다. */
+  /** 워크스페이스 ID·로그인 메타 없는 신규 행 삽입(WP-1496·WP-2174, 셋 다 null) — 테스트가 옛 연결을 직접 넣을 때 쓴다. */
   public Long insert(
       Long userId, String provider, String encryptedToken, String label, Long createdBy) {
-    return insert(userId, provider, encryptedToken, label, createdBy, null);
+    return insert(userId, provider, encryptedToken, label, createdBy, null, null, null, null);
   }
 
-  /**
-   * 신규 행 삽입. revoked_at NULL, created_at DB default. 반환은 신규 id. workspaceId 는 Anthropic 워크스페이스
-   * ID(WP-1496, 선택 — 없으면 null). 서비스가 검증한 값만 받는다.
-   */
+  /** 워크스페이스 ID 있는 신규 행 삽입(WP-1496) — 로그인 메타는 null. 서비스가 검증한 값만 받는다. */
   public Long insert(
       Long userId,
       String provider,
@@ -63,6 +68,25 @@ public class AiAgentCredentialRepository {
       String label,
       Long createdBy,
       String workspaceId) {
+    return insert(
+        userId, provider, encryptedToken, label, createdBy, workspaceId, null, null, null);
+  }
+
+  /**
+   * 신규 행 삽입. revoked_at NULL, created_at DB default. 반환은 신규 id. workspaceId 는 Anthropic 워크스페이스
+   * ID(WP-1496, 선택 — 없으면 null), loginSource·loginEmail·loginExpiresAt 은 Gen:iA 로그인 메타(WP-2174, 선택 —
+   * 비밀 아닌 메타, 없으면 NULL 로 기록해 revoke+insert 가 옛 메타를 씻도록 한다). 서비스가 검증한 값만 받는다.
+   */
+  public Long insert(
+      Long userId,
+      String provider,
+      String encryptedToken,
+      String label,
+      Long createdBy,
+      String workspaceId,
+      String loginSource,
+      String loginEmail,
+      LocalDateTime loginExpiresAt) {
     return dsl.insertInto(AI_AGENT_CREDENTIAL)
         .set(AI_AGENT_CREDENTIAL.USER_ID, userId)
         .set(AI_AGENT_CREDENTIAL.PROVIDER, provider)
@@ -70,6 +94,9 @@ public class AiAgentCredentialRepository {
         .set(AI_AGENT_CREDENTIAL.LABEL, label)
         .set(AI_AGENT_CREDENTIAL.CREATED_BY, createdBy)
         .set(AI_AGENT_CREDENTIAL.WORKSPACE_ID, workspaceId)
+        .set(AI_AGENT_CREDENTIAL.LOGIN_SOURCE, loginSource)
+        .set(AI_AGENT_CREDENTIAL.LOGIN_EMAIL, loginEmail)
+        .set(AI_AGENT_CREDENTIAL.LOGIN_EXPIRES_AT, loginExpiresAt)
         .returning(AI_AGENT_CREDENTIAL.ID)
         .fetchOne()
         .getId();

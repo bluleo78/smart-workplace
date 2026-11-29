@@ -14,7 +14,7 @@ import org.jooq.impl.UpdatableRecordImpl;
 
 
 /**
- * Gen:iA 로그인(디바이스 코드 흐름) 세션 — 사용자당 한 건, 여러 파드 중 임대를 잡은 곳만 폴링
+ * Gen:iA 로그인(디바이스 코드 흐름) 세션 — 사용자·대상(save_target)당 한 건, 여러 파드 중 임대를 잡은 곳만 폴링
  */
 @SuppressWarnings({ "all", "unchecked", "rawtypes", "this-escape" })
 public class GeniaLoginSessionRecord extends UpdatableRecordImpl<GeniaLoginSessionRecord> {
@@ -351,6 +351,42 @@ public class GeniaLoginSessionRecord extends UpdatableRecordImpl<GeniaLoginSessi
         return (OffsetDateTime) get(20);
     }
 
+    /**
+     * Setter for <code>public.genia_login_session.save_target</code>. 로그인 대상 —
+     * AGENT_ACCOUNT(개인 Gen:iA 계정, 기본) · MY_ASSISTANT(개인 비서) — 같은 사람은 대상마다 진행
+     * 하나씩
+     */
+    public void setSaveTarget(String value) {
+        set(21, value);
+    }
+
+    /**
+     * Getter for <code>public.genia_login_session.save_target</code>. 로그인 대상 —
+     * AGENT_ACCOUNT(개인 Gen:iA 계정, 기본) · MY_ASSISTANT(개인 비서) — 같은 사람은 대상마다 진행
+     * 하나씩
+     */
+    public String getSaveTarget() {
+        return (String) get(21);
+    }
+
+    /**
+     * Setter for <code>public.genia_login_session.result_token_enc</code>.
+     * MY_ASSISTANT 성공 시 받은 accessToken 을 암호화한 값(EncryptionService) —
+     * AGENT_ACCOUNT 는 NULL, 응답에 내준 뒤 정리한다
+     */
+    public void setResultTokenEnc(String value) {
+        set(22, value);
+    }
+
+    /**
+     * Getter for <code>public.genia_login_session.result_token_enc</code>.
+     * MY_ASSISTANT 성공 시 받은 accessToken 을 암호화한 값(EncryptionService) —
+     * AGENT_ACCOUNT 는 NULL, 응답에 내준 뒤 정리한다
+     */
+    public String getResultTokenEnc() {
+        return (String) get(22);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -374,7 +410,7 @@ public class GeniaLoginSessionRecord extends UpdatableRecordImpl<GeniaLoginSessi
     /**
      * Create a detached, initialised GeniaLoginSessionRecord
      */
-    public GeniaLoginSessionRecord(Long id, Long tenantId, String loginId, Long userId, Long accountId, String expectedEmail, String label, String verifierEnc, String stateEnc, String authorizeUrl, OffsetDateTime expiresAt, Integer intervalSeconds, OffsetDateTime nextPollAt, UUID pollLeaseToken, OffsetDateTime pollLeaseUntil, String status, Long resultAccountId, String resultEmail, String errorMessage, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+    public GeniaLoginSessionRecord(Long id, Long tenantId, String loginId, Long userId, Long accountId, String expectedEmail, String label, String verifierEnc, String stateEnc, String authorizeUrl, OffsetDateTime expiresAt, Integer intervalSeconds, OffsetDateTime nextPollAt, UUID pollLeaseToken, OffsetDateTime pollLeaseUntil, String status, Long resultAccountId, String resultEmail, String errorMessage, OffsetDateTime createdAt, OffsetDateTime updatedAt, String saveTarget, String resultTokenEnc) {
         super(GeniaLoginSession.GENIA_LOGIN_SESSION);
 
         setId(id);
@@ -398,6 +434,8 @@ public class GeniaLoginSessionRecord extends UpdatableRecordImpl<GeniaLoginSessi
         setErrorMessage(errorMessage);
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
+        setSaveTarget(saveTarget);
+        setResultTokenEnc(resultTokenEnc);
         resetTouchedOnNotNull();
     }
 }

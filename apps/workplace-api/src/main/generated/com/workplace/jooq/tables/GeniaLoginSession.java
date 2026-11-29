@@ -43,7 +43,7 @@ import org.jooq.impl.TableImpl;
 
 
 /**
- * Gen:iA 로그인(디바이스 코드 흐름) 세션 — 사용자당 한 건, 여러 파드 중 임대를 잡은 곳만 폴링
+ * Gen:iA 로그인(디바이스 코드 흐름) 세션 — 사용자·대상(save_target)당 한 건, 여러 파드 중 임대를 잡은 곳만 폴링
  */
 @SuppressWarnings({ "all", "unchecked", "rawtypes", "this-escape" })
 public class GeniaLoginSession extends TableImpl<GeniaLoginSessionRecord> {
@@ -186,12 +186,26 @@ public class GeniaLoginSession extends TableImpl<GeniaLoginSessionRecord> {
      */
     public final TableField<GeniaLoginSessionRecord, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "마지막 갱신 시각");
 
+    /**
+     * The column <code>public.genia_login_session.save_target</code>. 로그인 대상 —
+     * AGENT_ACCOUNT(개인 Gen:iA 계정, 기본) · MY_ASSISTANT(개인 비서) — 같은 사람은 대상마다 진행
+     * 하나씩
+     */
+    public final TableField<GeniaLoginSessionRecord, String> SAVE_TARGET = createField(DSL.name("save_target"), SQLDataType.CLOB.nullable(false).defaultValue(DSL.field(DSL.raw("'AGENT_ACCOUNT'::text"), SQLDataType.CLOB)), this, "로그인 대상 — AGENT_ACCOUNT(개인 Gen:iA 계정, 기본) · MY_ASSISTANT(개인 비서) — 같은 사람은 대상마다 진행 하나씩");
+
+    /**
+     * The column <code>public.genia_login_session.result_token_enc</code>.
+     * MY_ASSISTANT 성공 시 받은 accessToken 을 암호화한 값(EncryptionService) —
+     * AGENT_ACCOUNT 는 NULL, 응답에 내준 뒤 정리한다
+     */
+    public final TableField<GeniaLoginSessionRecord, String> RESULT_TOKEN_ENC = createField(DSL.name("result_token_enc"), SQLDataType.CLOB, this, "MY_ASSISTANT 성공 시 받은 accessToken 을 암호화한 값(EncryptionService) — AGENT_ACCOUNT 는 NULL, 응답에 내준 뒤 정리한다");
+
     private GeniaLoginSession(Name alias, Table<GeniaLoginSessionRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
 
     private GeniaLoginSession(Name alias, Table<GeniaLoginSessionRecord> aliased, Field<?>[] parameters, Condition where) {
-        super(alias, null, aliased, parameters, DSL.comment("Gen:iA 로그인(디바이스 코드 흐름) 세션 — 사용자당 한 건, 여러 파드 중 임대를 잡은 곳만 폴링"), TableOptions.table(), where);
+        super(alias, null, aliased, parameters, DSL.comment("Gen:iA 로그인(디바이스 코드 흐름) 세션 — 사용자·대상(save_target)당 한 건, 여러 파드 중 임대를 잡은 곳만 폴링"), TableOptions.table(), where);
     }
 
     /**
@@ -270,7 +284,7 @@ public class GeniaLoginSession extends TableImpl<GeniaLoginSessionRecord> {
 
     @Override
     public List<UniqueKey<GeniaLoginSessionRecord>> getUniqueKeys() {
-        return Arrays.asList(Keys.GENIA_LOGIN_SESSION_LOGIN_ID_KEY, Keys.UQ_GENIA_LOGIN_SESSION_TENANT_USER);
+        return Arrays.asList(Keys.GENIA_LOGIN_SESSION_LOGIN_ID_KEY, Keys.GENIA_LOGIN_SESSION_USER_UNIQUE);
     }
 
     @Override

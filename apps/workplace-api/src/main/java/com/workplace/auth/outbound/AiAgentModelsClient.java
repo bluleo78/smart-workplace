@@ -1,6 +1,7 @@
 package com.workplace.auth.outbound;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.workplace.auth.dto.ModelJson;
 import com.workplace.auth.dto.ModelOption;
 import com.workplace.auth.dto.ProviderConfig;
 import com.workplace.auth.exception.AssistantModelsProbeException;
@@ -64,7 +65,7 @@ public class AiAgentModelsClient {
    * provider config(baseURL+apiKey) 로 모델 목록을 프로브 — 등록 전 검증용(생각의 깊이 단계는 묻지 않아 빠르다). 실패 시
    * AssistantModelsProbeException(502).
    */
-  public List<ModelOption> probeModels(ProviderConfig config) {
+  public List<ModelJson> probeModels(ProviderConfig config) {
     return probeModels(config, false);
   }
 
@@ -72,8 +73,11 @@ public class AiAgentModelsClient {
    * 모델 목록 조회. withEfforts(WP-1322) 면 ai-agent 가 모델별 생각의 깊이 단계(opencode variant)도 알아내 싣는다 — opencode
    * 를 잠깐 띄우므로 첫 조회가 수 초 늘 수 있어, 비서 설정 드롭다운(등록 후 모델 목록)만 켠다. npm 은 그 조회에 쓰는 provider 패키지(없으면 OpenAI
    * 호환 기본).
+   *
+   * <p>응답 항목은 옵션으로 바꾸지 않고 원본({@link ModelJson}) 그대로 반환한다 — 항목의 {@code api} 필드(WP-2174)를 읽어
+   * responses API 모델을 걸러낼지 호출부(컨트롤러)가 정하기 위함. 라벨 보충도 호출부에서 한다.
    */
-  public List<ModelOption> probeModels(ProviderConfig config, boolean withEfforts) {
+  public List<ModelJson> probeModels(ProviderConfig config, boolean withEfforts) {
     return postForModels(
         "/models/list", new ModelsListRequest(config.options(), config.npm(), withEfforts));
   }
@@ -81,11 +85,14 @@ public class AiAgentModelsClient {
   /**
    * #873 — 저장된 anthropic 토큰으로 Anthropic Models API 를 실시간 조회(ai-agent POST /models/anthropic/list
    * 위임). 응답은 최신 출시순. 실패 시 AssistantModelsProbeException — 호출부가 정적 목록으로 폴백한다. workspaceId 는 연결에 저장된
-   * Anthropic 워크스페이스 ID(WP-1496, 선택 — 없으면 null).
+   * Anthropic 워크스페이스 ID(WP-1496, 선택 — 없으면 null). anthropic 항목에 api 표시는 없어 여기서 바로 옵션으로 바꾼다.
    */
   public List<ModelOption> listAnthropicModels(String token, String workspaceId) {
     return postForModels(
-        "/models/anthropic/list", new AnthropicModelsListRequest(token, workspaceId, null));
+            "/models/anthropic/list", new AnthropicModelsListRequest(token, workspaceId, null))
+        .stream()
+        .map(ModelJson::toOption)
+        .toList();
   }
 
   /**
@@ -142,15 +149,16 @@ public class AiAgentModelsClient {
   }
 
   /**
-   * 두 모델 조회 경로 공통 — Internal 인증 POST 후 {models} 를 ModelOption 으로 변환. 요청 본문(자격증명)은 로그·예외에 남기지 않는다.
+   * 두 모델 조회 경로 공통 — Internal 인증 POST 후 {models} 를 원본 항목(ModelJson)으로 반환. 변환·필터는 호출부가 한다(WP-2174).
+   * 요청 본문(자격증명)은 로그·예외에 남기지 않는다.
    */
-  private List<ModelOption> postForModels(String uri, Object body) {
+  private List<ModelJson> postForModels(String uri, Object body) {
     try {
       ModelsListResponse res = post(restClient, uri, body).body(ModelsListResponse.class);
       if (res == null || res.models() == null) {
         throw new AssistantModelsProbeException("모델 목록 조회에 실패했습니다.");
       }
-      return res.models().stream().map(ModelItem::toOption).toList();
+      return List.copyOf(res.models());
     } catch (HttpStatusCodeException e) {
       log.warn("ai-agent 모델 조회 실패: uri={} status={}", uri, e.getStatusCode());
       throw new AssistantModelsProbeException("모델 목록 조회에 실패했습니다.", e);
@@ -189,14 +197,9 @@ public class AiAgentModelsClient {
   private record AnthropicModelsListRequest(String token, String workspaceId, Boolean probe) {}
 
   /**
-   * ai-agent 응답 계약 — { models: [{ id, label?, efforts? }] }. label 은 anthropic 경로만 채우므로 없으면 id 로
-   * 대체. efforts(WP-1322) 는 모델이 받는 생각의 깊이 단계 — 모르면 없음(null) 그대로 넘긴다.
+   * ai-agent 응답 계약 — { models: [{ id, label?, efforts?, api? }] }. label 은 anthropic 경로만 채우고(없으면 옵션
+   * 변환 시 id 로 대체), efforts(WP-1322) 는 모델이 받는 생각의 깊이 단계 — 모르면 없음(null) 그대로 넘긴다. api(WP-2174)는 Gen:iA
+   * 등 upstream 이 싣는 API 방식 표시 — 없으면 원본 그대로 없애지 않고 null 로 넘겨 필터가 가르지 않게 한다.
    */
-  private record ModelsListResponse(List<ModelItem> models) {}
-
-  private record ModelItem(String id, String label, List<String> efforts) {
-    ModelOption toOption() {
-      return ModelOption.withLabelFallback(id, label, efforts);
-    }
-  }
+  private record ModelsListResponse(List<ModelJson> models) {}
 }

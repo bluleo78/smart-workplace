@@ -12,6 +12,7 @@ import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.records.AiAgentCredentialRecord;
 
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Collection;
@@ -112,6 +113,24 @@ public class AiAgentCredential extends TableImpl<AiAgentCredentialRecord> {
      * The column <code>public.ai_agent_credential.workspace_id</code>.
      */
     public final TableField<AiAgentCredentialRecord, String> WORKSPACE_ID = createField(DSL.name("workspace_id"), SQLDataType.VARCHAR(128), this, "");
+
+    /**
+     * The column <code>public.ai_agent_credential.login_source</code>. 자격증명을 얻은
+     * 로그인 출처 — genia(브라우저 로그인). 직접 붙인 키는 NULL
+     */
+    public final TableField<AiAgentCredentialRecord, String> LOGIN_SOURCE = createField(DSL.name("login_source"), SQLDataType.VARCHAR(32), this, "자격증명을 얻은 로그인 출처 — genia(브라우저 로그인). 직접 붙인 키는 NULL");
+
+    /**
+     * The column <code>public.ai_agent_credential.login_email</code>. 로그인으로 확인한
+     * 계정 이메일(비밀 아님) — 연결됨 화면·상태 조회에 복호화 없이 쓴다
+     */
+    public final TableField<AiAgentCredentialRecord, String> LOGIN_EMAIL = createField(DSL.name("login_email"), SQLDataType.VARCHAR(320), this, "로그인으로 확인한 계정 이메일(비밀 아님) — 연결됨 화면·상태 조회에 복호화 없이 쓴다");
+
+    /**
+     * The column <code>public.ai_agent_credential.login_expires_at</code>. 로그인
+     * accessToken 만료 시각(비밀 아님) — 지난 뒤엔 다시 로그인을 권한다
+     */
+    public final TableField<AiAgentCredentialRecord, LocalDateTime> LOGIN_EXPIRES_AT = createField(DSL.name("login_expires_at"), SQLDataType.LOCALDATETIME(6), this, "로그인 accessToken 만료 시각(비밀 아님) — 지난 뒤엔 다시 로그인을 권한다");
 
     private AiAgentCredential(Name alias, Table<AiAgentCredentialRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
