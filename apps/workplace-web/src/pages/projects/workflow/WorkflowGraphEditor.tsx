@@ -2,7 +2,7 @@ import '@xyflow/react/dist/style.css'
 
 import {
   Background, type Connection, ConnectionMode, type Edge, getViewportForBounds, MarkerType, MiniMap, type Node, type OnNodesChange, Panel, type PanelPosition, ReactFlow,
-  ReactFlowProvider, useNodesState, useReactFlow, useViewport,
+  ReactFlowProvider, useNodesState, useReactFlow, useViewport, type Viewport,
 } from '@xyflow/react'
 import { MessageCircleQuestion, Minus, Plus, Undo2 } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -33,7 +33,7 @@ import { NodeDrawer } from './NodeDrawer'
 import { NodeInstructionEditor } from './NodeInstructionEditor'
 import { OverviewDrawer } from './OverviewDrawer'
 import { useNarrowWidth } from './useNarrowWidth'
-import { revealOffset, visibleAboveSheet } from './viewportReveal'
+import { nodeScreenRect, revealOffset, visibleAboveSheet } from './viewportReveal'
 import { type FlowNodeData, GraphLegend, RoutedEdge, type RoutedEdgeData, WorkflowNodeView } from './WorkflowGraphShapes'
 
 /** 문서에 시작 노드가 없을 때만 「+ 노드」 메뉴 맨 앞에 더하는 항목. */
@@ -168,7 +168,24 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   const sheetOpenRef = useLatest(sheetOpen)
   // 캔버스 크기 변화에 처음 맞춤을 다시 할지 정하는 값(WP-2178) — 사용자가 끌기·휠·노드 조작으로 시야를 바꿨거나 서랍이 열려 있으면 하지 않는다
   const viewTouched = useRef(false)
+  // 진행 중인 노드 드러내기 이동의 목표 시야(WP-2189) — d3 보간은 이동 중 배율을 잠깐 내려, 끝나기 전에 지금 시야를 읽으면 사용자의 배율이 1~2% 낮아진다
+  const revealTarget = useRef<Viewport | null>(null)
   const drawerOpenRef = useLatest(drawer !== null)
+  // 프로그램이 거는 시야 이동(맞춤·드러내기) — 애니메이션이 끝날 때까지 목표 시야를 revealTarget 에 남긴다(WP-2189).
+  // d3 보간은 이동 중 배율을 잠깐 내리므로, 그사이 다시 불린 드러내기가 지금 시야 대신 이 목표를 기준으로 삼아야 사용자 배율이 줄지 않는다.
+  // 목표는 전환이 끝나거나 끊길 때(setViewport 의 promise — xyflow 는 end·interrupt·cancel 모두에서 끝낸다) 지운다 — 시계 마감에 기대지 않는다.
+  // duration 0 은 바로 끝나므로 목표를 남기지 않는다.
+  const animateTo = useCallback((next: Viewport, duration: number) => {
+    if (duration <= 0) {
+      revealTarget.current = null
+      void flow.setViewport(next, { duration })
+      return
+    }
+    revealTarget.current = next
+    void flow.setViewport(next, { duration }).then(() => {
+      if (revealTarget.current === next) revealTarget.current = null
+    })
+  }, [flow])
   // 처음 맞춤과 같은 시야로 지금 바로 맞춘다(WP-2178) — ReactFlow 의 fitView() 는 노드 갱신이 올 때까지 미뤄져(대기열) 크기 변화·시트 닫기
   // 때 부르면 끝내 돌지 않았다. 노드 경계와 캔버스 크기로 시야를 계산해 setViewport 로 바로 건다(배율 한계는 MIN_ZOOM·MAX_ZOOM).
   // duration — 시트 닫기처럼 한 번 바뀌는 때는 200ms 로 부드럽게, 창 끝을 끌어 계속 바뀌는 크기 변화에는 0(애니메이션이 쌓여 계속 움직이지 않게)
@@ -178,9 +195,11 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     if (!canvas || nodesNow.length === 0) return
     const rect = canvas.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) return
-    void flow.setViewport(getViewportForBounds(flow.getNodesBounds(nodesNow), rect.width, rect.height, MIN_ZOOM, MAX_ZOOM, FIT_VIEW_OPTIONS.padding), { duration })
-  }, [flow])
-  const markZoomed = useCallback(() => { viewTouched.current = true }, [])
+    // 맞춤도 애니메이션 동안은 목표 시야로 남겨 둔다 — 그사이 불린 드러내기가 보간 중 배율을 읽지 않게(WP-2189)
+    animateTo(getViewportForBounds(flow.getNodesBounds(nodesNow), rect.width, rect.height, MIN_ZOOM, MAX_ZOOM, FIT_VIEW_OPTIONS.padding), duration)
+  }, [flow, animateTo])
+  // 사용자가 시야를 바꿨다(확대·축소 단추·끌기·휠·노드 끌기) — 크기 변화에 다시 맞추지 않고, 진행 중이던 프로그램 이동 목표도 버린다
+  const markViewTouched = useCallback(() => { viewTouched.current = true; revealTarget.current = null }, [])
   const fitFromButton = useCallback(() => {
     viewTouched.current = false
     fitNow()
@@ -246,18 +265,21 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
       ? visibleAboveSheet(fullRect, drawerElRef.current?.offsetHeight ?? null, { sheetBottomGap: Math.max(0, window.innerHeight - fullRect.bottom) })
       : fullRect
     const bounds = flow.getNodesBounds([key])
-    // 화면 좌표는 두 점 다 flowToScreenPosition 으로 받아야 한다 — bounds 는 그래프 단위라 배율이 1 이 아니면
-    // 크기에 배율이 빠져 모자란 만큼만 옮기고 노드 오른쪽이 캔버스 밖에 남는다(WP-2039, 배율 2 에서 142px 부족).
-    const topLeft = flow.flowToScreenPosition({ x: bounds.x, y: bounds.y })
-    const bottomRight = flow.flowToScreenPosition({ x: bounds.x + bounds.width, y: bounds.y + bounds.height })
-    const nodeRect = { left: topLeft.x, top: topLeft.y, right: bottomRight.x, bottom: bottomRight.y }
+    // 계산 기준 시야 — 이전 이동이 아직 진행 중이면 그 목표 시야를 쓴다(지금 시야는 보간 중이라 배율이 잠깐 낮다, WP-2189)
+    const current = flow.getViewport()
+    const base = revealTarget.current ?? current
+    // 캔버스 원점은 지금 변환으로 되짚는다 — flowToScreenPosition(0,0) = 원점 + 이동(x·y)
+    const p0 = flow.flowToScreenPosition({ x: 0, y: 0 })
+    const origin = { x: p0.x - current.x, y: p0.y - current.y }
+    // 노드 화면 사각형은 기준 시야로 환산한다(배율 포함 — WP-2039)
+    const nodeRect = nodeScreenRect(bounds, base, origin)
     // 위쪽은 왼쪽 위 도구 패널(TOOLS_TOP_INSET)이 덮는 만큼 비운다. 시트가 떠 있어 보이는 띠가 노드보다 낮으면 세로로는 옮기지 않는다(WP-2178).
     const { dx, dy } = revealOffset(canvasRect, nodeRect, undefined, { topInset: TOOLS_TOP_INSET, holdIfCramped: sheetOpenRef.current })
     if (dx !== 0 || dy !== 0) {
-      const { x, y, zoom } = flow.getViewport()
-      void flow.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 250 })
+      // 배율은 기준 시야 그대로 둔다 — 이동만 더한다
+      animateTo({ x: base.x + dx, y: base.y + dy, zoom: base.zoom }, 250)
     }
-  }, [flow, sheetOpenRef])
+  }, [flow, sheetOpenRef, animateTo])
   // 서랍을 연 직후 크기 변화에서 다시 맞출 노드와 그 마감 시각
   const lateReveal = useRef<{ key: string } | null>(null)
   // 「+ 노드」로 더한 노드가 보이지 않으면 최소한만큼 시야를 옮긴다 — ReactFlow 의 fitView 는 처음 그릴 때 한 번뿐이라 그 뒤로는 화면을 따라가지 않는다.
@@ -489,8 +511,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             minZoom={MIN_ZOOM}
             maxZoom={MAX_ZOOM}
             // 사용자가 일으킨 이동(event 있음)·노드 끌기 뒤로는 크기 변화에 다시 맞추지 않는다(WP-2178) — 프로그램 이동(fitView·시야 옮기기)은 event 가 null
-            onMoveStart={(event) => { if (event) viewTouched.current = true }}
-            onNodeDragStart={() => { viewTouched.current = true }}
+            onMoveStart={(event) => { if (event) markViewTouched() }}
+            onNodeDragStart={markViewTouched}
             nodesDraggable={!readOnly}
             nodesConnectable={!readOnly}
             connectionMode={ConnectionMode.Loose}
@@ -552,7 +574,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
               {/* 켜짐은 디자인 시스템 「토글 켜짐」 클래스로 보인다 — aria-pressed 만으로는 색·테두리 변화가 없어 켠 상태를 알기 어렵다 */}
               <Button type="button" variant="outline" size="sm" aria-pressed={showAsk} className={cn(TOOL_BUTTON_CLASS, showAsk && TOGGLE_ON_CLASS)} onClick={() => setShowAsk((v) => !v)}><MessageCircleQuestion aria-hidden="true" />질문 경로</Button>
             </FloatingPanel>
-            <ZoomControls onZoom={markZoomed} onFit={fitFromButton} />
+            <ZoomControls onZoom={markViewTouched} onFit={fitFromButton} />
             {/* 미니맵은 넓은 캔버스(@3xl 이상)의 오른쪽 아래 — 범례(왼쪽 아래)와 겹치지 않게 범례 폭을 미니맵만큼 줄여 둔다. 좁으면 숨긴다 */}
             <MiniMap
               position="bottom-right"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { revealOffset, visibleAboveSheet } from './viewportReveal'
+import { nodeScreenRect, revealOffset, visibleAboveSheet } from './viewportReveal'
 
 const canvas = { left: 300, top: 100, right: 1140, bottom: 620 } // 840x520
 
@@ -110,5 +110,12 @@ describe('visibleAboveSheet', () => {
     const strip = visibleAboveSheet(full, 400) // bottom 400
     const node = { left: 100, top: 600, right: 250, bottom: 680 }
     expect(revealOffset(strip, node, 8)).toEqual({ dx: 0, dy: 392 - 680 }) // 400 - 8 - 680
+  })
+})
+
+describe('nodeScreenRect', () => {
+  it('배율과 이동, 캔버스 원점을 더해 화면 사각형을 만든다', () => {
+    expect(nodeScreenRect({ x: 100, y: 50, width: 200, height: 80 }, { x: -30, y: 10, zoom: 2 }, { x: 300, y: 100 }))
+      .toEqual({ left: 470, top: 210, right: 870, bottom: 370 })
   })
 })

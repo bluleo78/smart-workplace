@@ -661,8 +661,8 @@ test('workflowGraph_narrow844_zoomKeptAfterSheetClose', { tag: '@input' }, async
   await sheet.getByRole('button', { name: '서랍 닫기' }).click()
   await expect(sheet).toBeHidden()
   await expect(page.getByTestId('workflow-bottom-bar')).toBeVisible()
-  // 다시 맞춤이 돌았다면 처음 맞춤 배율 쪽으로 돌아간다 — 멈춘 배율이 확대한 값 그대로여야 한다(노드 보이기 이동의 반올림 1% 는 허용)
-  expect(Math.abs((await settledZoom()) - zoomed), '시트를 닫은 뒤 사용자가 확대한 배율이 처음 맞춤으로 돌아가면 안 된다').toBeLessThanOrEqual(1)
+  // 다시 맞춤이 돌았다면 처음 맞춤 배율 쪽으로 돌아간다 — 멈춘 배율이 확대한 값 그대로여야 한다(노드 보이기 이동이 배율을 건드리면 안 된다, WP-2189)
+  expect(await settledZoom(), '시트를 닫은 뒤 사용자가 확대한 배율이 그대로여야 한다').toBe(zoomed)
 })
 
 /** 처음 맞춤 뒤 어떤 노드도 캔버스 밖이거나 위·아래 떠 있는 도구·배율 패널 밑에 깔리지 않는다(WP-2178). */

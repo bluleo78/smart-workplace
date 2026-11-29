@@ -1,3 +1,5 @@
+import type { Viewport } from '@xyflow/react'
+
 /** 화면 좌표 사각형(좌상단·우하단) — 캔버스 시야와 노드 위치를 같은 단위로 다룬다 */
 export type Rect = { left: number; top: number; right: number; bottom: number }
 
@@ -85,4 +87,18 @@ export function visibleAboveSheet(
   const covered = sheetHeight !== null && sheetHeight > 0 ? Math.max(0, sheetHeight - sheetBottomGap) : height * FALLBACK_FRACTION
   const bottom = Math.max(canvas.bottom - covered, canvas.top + Math.min(MIN_STRIP, height))
   return { ...canvas, bottom: Math.min(bottom, canvas.bottom) }
+}
+
+/**
+ * 그래프 좌표의 노드 사각형을 화면 좌표로 바꾼다 — 화면 = 캔버스 원점 + 그래프 좌표 × 배율 + 이동(x·y).
+ * revealOffset 이 화면 단위로 계산하므로 기준 시야로 노드 위치를 환산할 때 쓴다.
+ */
+export function nodeScreenRect(
+  bounds: { x: number; y: number; width: number; height: number },
+  viewport: Viewport,
+  origin: { x: number; y: number },
+): Rect {
+  const left = origin.x + bounds.x * viewport.zoom + viewport.x
+  const top = origin.y + bounds.y * viewport.zoom + viewport.y
+  return { left, top, right: left + bounds.width * viewport.zoom, bottom: top + bounds.height * viewport.zoom }
 }
