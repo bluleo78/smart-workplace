@@ -4,6 +4,7 @@
 import dagre from '@dagrejs/dagre'
 import { type NodeHandle, Position } from '@xyflow/react'
 
+import type { CurvePoint, CurveTangent } from '../../../lib/graphCurves'
 import { groupByEndpoints, joinEdgeLabels } from '../../../lib/parallelEdges'
 import type { GraphEdge, GraphEdgeKind, GraphNode, WorkflowGraph } from './graphYaml'
 
@@ -24,8 +25,22 @@ export function labelWidth(text: string): number {
   return Math.ceil(w + 8)
 }
 
-/** 노드 크기 — 분기·시작·종료는 모양 옆에 이름을 붙여 가로로 길고, 나머지는 고정 카드. */
-export function nodeSize(node: GraphNode): { width: number; height: number } {
+/** 질문 노드(알약)의 높이(모바일 터치 대상 40px)와 폭 범위(WP-2184). */
+export const QUESTION_HEIGHT = 40
+export const QUESTION_MIN_WIDTH = 96
+export const QUESTION_MAX_WIDTH = 180
+/** 알약 폭에서 이름 글자 폭 밖의 몫 — 사람 아이콘·좌우 여백. */
+const QUESTION_CHROME_WIDTH = 46
+
+/**
+ * 노드 크기 — 질문 노드(opts.question)는 메인 노드보다 작은 알약, 분기·시작·종료는 모양 옆에 이름을 붙여 가로로 길고, 나머지는 고정 카드.
+ * 왜 질문을 따로 받나: 질문 노드인지는 노드 하나가 아니라 그래프의 선으로 정해지므로(questionNodeKeys) 부르는 곳이 알려 준다.
+ */
+export function nodeSize(node: GraphNode, opts?: { question?: boolean }): { width: number; height: number } {
+  if (opts?.question) {
+    const width = Math.min(QUESTION_MAX_WIDTH, Math.max(QUESTION_MIN_WIDTH, labelWidth(node.name ?? node.key) + QUESTION_CHROME_WIDTH))
+    return { width, height: QUESTION_HEIGHT }
+  }
   if (isShapeNode(node)) {
     return { width: SHAPE_SIZE + SHAPE_LABEL_GAP + labelWidth(node.name ?? node.key), height: SHAPE_SIZE }
   }
@@ -99,12 +114,18 @@ export interface VisibleGraph {
   /** 숨긴 공통 오류 목적지(없으면 null) — 화면이 「모든 오류 → X」 안내를 띄우는 데 쓴다 */
   commonErrorTo: string | null
   askHosts: Set<string>
+  /**
+   * 보이는 노드 중 질문 경로 노드(WP-2184 리뷰) — 걸러진 보기가 아니라 전체 그래프 기준 questionNodeKeys 에서 보이는 것만 고른다.
+   * 왜: 접힌 보기에서 다시 세면 숨은 질문 때문에 실제 흐름 노드가 질문처럼 보여(질문에 답하며 또 묻는 노드) 알약·옆 배치되고 그 자리가 YAML 에 저장된다.
+   */
+  questionKeys: Set<string>
 }
 
 /** 화면에 그릴 노드·간선만 고른다. showAsk=false 면 질문 경로를, 늘 공통 오류 목적지로 가는 onError 선을 뺀다. */
 export function visibleGraph(graph: WorkflowGraph, opts: { showAsk: boolean }): VisibleGraph {
   const commonErrorTo = commonErrorTarget(graph)
-  const hidden = opts.showAsk ? new Set<string>() : questionNodeKeys(graph)
+  const allQuestions = questionNodeKeys(graph)
+  const hidden = opts.showAsk ? new Set<string>() : allQuestions
   const nodes = graph.nodes.filter((n) => !hidden.has(n.key))
   const edges = graph.edges.filter((e) => {
     if (hidden.has(e.from) || hidden.has(e.to)) return false
@@ -114,7 +135,8 @@ export function visibleGraph(graph: WorkflowGraph, opts: { showAsk: boolean }): 
   })
   // 💬 는 접힘에서 ask 선이 실제로 숨은(도착이 질문 노드인) 노드에만 단다 — 선이 그대로 그려지는 노드에 달면 같은 정보가 둘이다
   const askHosts = new Set(graph.edges.filter((e) => e.kind === 'ask' && hidden.has(e.to)).map((e) => e.from))
-  return { nodes, edges, commonErrorTo, askHosts }
+  const questionKeys = new Set(nodes.filter((n) => allQuestions.has(n.key)).map((n) => n.key))
+  return { nodes, edges, commonErrorTo, askHosts, questionKeys }
 }
 
 export interface LaidEdge {
@@ -127,8 +149,10 @@ export interface LaidEdge {
   /** 되돌림 여부와 상관없이 종류(오류·되돌림·질문)만으로 점선인지 — 실제 점선 여부는 drawnEdge 가 되돌림과 합쳐 정한다 */
   kindDashed: boolean
   points: { x: number; y: number }[]
-  /** 라벨 중심 좌표(라벨이 없으면 null) */
+  /** 라벨 중심 좌표(라벨이 없거나, 질문 노드에서 물은 노드로 돌아오는 선이라 그리지 않으면 null) */
   labelPos: { x: number; y: number } | null
+  /** 질문 경로 선(WP-2184) — ask 종류이거나 출발·도착 중 하나가 질문 노드. 가늘고 흐린 점선으로 그린다 */
+  question: boolean
   /** 묻는 노드 ↔ 옆 질문 노드 왕복 선(WP-2123) — 점을 직접 계산했으므로 routedPoints 가 도형 끝점 보정을 하지 않는다 */
   side?: boolean
 }
@@ -140,6 +164,8 @@ export interface GraphLayoutResult {
   edges: LaidEdge[]
   /** 노드의 층 번호(0부터, 위→아래) */
   rank: Map<string, number>
+  /** 이 배치에서 알약으로 그린 질문 노드(WP-2184) — 보기의 질문 경로 노드(VisibleGraph.questionKeys) 중 도형이 아닌 것 */
+  questionKeys: Set<string>
 }
 
 /** 점선으로 그리는 간선 종류 — 오류·되돌림·질문 경로는 정상 흐름과 구분한다. */
@@ -158,11 +184,12 @@ const layoutCache = new Map<string, GraphLayoutResult>()
  * JSON 으로 직렬화해 라벨에 구분 기호가 들어 있어도 다른 구조의 키가 겹치지 않게 한다.
  * 캐시된 결과 객체는 호출자들이 공유하므로 읽기 전용으로만 써야 한다(고치면 다른 화면의 배치가 바뀐다).
  */
-function layoutKey(view: VisibleGraph): string {
+function layoutKey(view: VisibleGraph, pills: ReadonlySet<string>): string {
   const nodes = view.nodes.map((n) => {
-    const s = nodeSize(n)
-    // 가상 여부(질문 노드 판정 — 옆 배치)와 도형 여부(끝점 보정 x)도 배치를 바꾸므로 키에 넣는다(WP-2123 리뷰)
-    return [n.key, s.width, s.height, n.virtual === true, isShapeNode(n)]
+    const s = nodeSize(n, { question: pills.has(n.key) })
+    // 가상 여부(질문 노드 판정 — 옆 배치)·도형 여부(대칭 상자·끝점 보정 x)·질문 경로 여부(선 모양·돌아오는 선 라벨)·알약 여부(크기·옆 배치)도
+    // 배치를 바꾸므로 키에 넣는다(WP-2123 리뷰·WP-2184 리뷰)
+    return [n.key, s.width, s.height, n.virtual === true, isShapeNode(n), view.questionKeys.has(n.key), pills.has(n.key)]
   })
   const edges = view.edges.map((e) => [e.from, e.to, e.label, e.kind])
   return JSON.stringify([nodes, edges])
@@ -170,30 +197,42 @@ function layoutKey(view: VisibleGraph): string {
 
 /** dagre 로 위→아래 배치한다(같은 구조는 캐시를 쓴다). 평행 간선은 (출발, 도착)마다 한 줄·한 라벨로 합쳐 넣는다. */
 export function computeGraphLayout(view: VisibleGraph): GraphLayoutResult {
-  const key = layoutKey(view)
+  // 알약 판정은 키와 배치가 같이 쓰므로 한 번만 센다
+  const pills = pillKeys(view)
+  const key = layoutKey(view, pills)
   const hit = layoutCache.get(key)
   if (hit) return hit
-  const result = layoutUncached(view)
+  const result = layoutUncached(view, pills)
   layoutCache.set(key, result)
   if (layoutCache.size > LAYOUT_CACHE_MAX) layoutCache.delete(layoutCache.keys().next().value as string)
   return result
 }
 
-/** 옆에 붙인 질문 노드 묶음 사이의 세로 간격(WP-2123). */
+/** 옆 질문 노드 사이 세로 간격 — 같은 묻는 노드의 둘째 질문부터 앞 질문 아래로 이만큼 띄운다(WP-2123). */
 const SIDE_STACK_GAP = 24
-/** 묻는 노드와 옆 질문 노드 사이 간격 — 두 선의 라벨이 들어갈 폭에 더하는 여유, 그리고 최소값(WP-2123). */
+/** 묻는 노드와 옆 질문 노드 사이 간격 — 「질문」 선 라벨 폭에 더하는 여유, 그리고 최소값(WP-2123). */
 const SIDE_GAP_PADDING = 24
 const SIDE_GAP_MIN = 48
 /** 왕복하는 두 선이 겹치지 않게 가운데 줄에서 위·아래로 비키는 거리(WP-2123). */
 const SIDE_LINE_OFFSET = 6
-/** 좌표 점. */
-type Pt = { x: number; y: number }
+/** ask 선 라벨을 선 가운데에서 위로 올리는 거리 — 라벨 높이의 절반(9) + 여유 2(WP-2184). */
+const SIDE_LABEL_LIFT = EDGE_LABEL_HEIGHT / 2 + 2
+/** 옆 질문 자리 후보를 아래로 옮기는 간격과 최대 거리(한 층 높이 = ranksep 64 + 카드 높이 64)(WP-2184). */
+const SIDE_SLOT_STEP = 8
+const SIDE_SLOT_RANGE = 64 + CARD_HEIGHT
+/** 기본 간격 자리가 모두 막혔을 때 오른쪽·왼쪽 후보를 바깥으로 더 비키는 간격과 최대 거리(WP-2184). */
+const SIDE_SLOT_OUTWARD_STEP = 16
+const SIDE_SLOT_OUTWARD = 320
+/** 옆 질문 자리의 겹침 판정 때 질문 상자를 사방으로 넓히는 여유 — 다른 노드·라벨·선에 바짝 붙지 않게(WP-2184). */
+const SIDE_CLEARANCE = 8
+/** 왼쪽 위·크기 상자. */
+type Rect = { x: number; y: number; w: number; h: number }
 
 /**
  * 선분이 상자 안쪽(경계에서 0.5px 들어간 곳)을 지나는지 — Liang–Barsky 로 잘라 남는 길이가 있으면 지난다.
- * 왜: 옆 질문 노드를 예약한 노드의 끝 구간 후보 중 다른 노드 카드를 지나지 않는 것을 고르는 데 쓴다(WP-2123 리뷰).
+ * 왜: 옆 질문 노드 자리 후보 중 메인 간선이 지나는 자리를 피하는 데 쓴다(WP-2184).
  */
-function segmentEntersBox(p: Pt, q: Pt, b: { x: number; y: number; w: number; h: number }): boolean {
+function segmentEntersBox(p: CurvePoint, q: CurvePoint, b: { x: number; y: number; w: number; h: number }): boolean {
   const dx = q.x - p.x
   const dy = q.y - p.y
   let t0 = 0
@@ -215,21 +254,61 @@ function segmentEntersBox(p: Pt, q: Pt, b: { x: number; y: number; w: number; h:
   return inside && t1 - t0 > 1e-6
 }
 
-/** 넓힌 묻는 노드 상자에 닿는 다른 선이 실제 노드 가운데로 가로 꺾는 높이 — 상자 위·아래 변에서 바깥으로 이만큼, 단 이웃 점까지 거리의 절반을 넘지 않게(WP-2123). */
-const SNAP_BEND_OFFSET = 12
+/** 옆 질문 자리 후보의 장애물(WP-2184 리뷰) — 노드 상자(키 포함)·라벨 상자·그려질 선(꺾은선 점 목록, 앞서 놓은 질문의 왕복 선 포함). */
+export interface SideSlotObstacles {
+  nodes: (Rect & { key: string })[]
+  labels: Rect[]
+  routes: CurvePoint[][]
+}
+
+/**
+ * 옆 질문 자리 후보의 비용 — 0 이면 빈 자리다(WP-2184 리뷰).
+ * 셈: 넓힌 질문 상자와 겹치는 노드·라벨 수 + 그 상자를 지나는 선분 수 + 왕복 선(ask·돌아오기 둘 다)이 지나는 묻는 노드 밖 노드 수 + 라벨이 겹치는 노드·라벨 수.
+ * 왜 돌아오는 선도 보나: 두 선은 12px 떨어져 따로 그려지므로 ask 줄만 비어 있어도 돌아오는 줄이 노드를 가로지를 수 있다.
+ */
+export function sideSlotCost(
+  slot: { box: Rect; lines: [CurvePoint, CurvePoint][]; label: Rect | null; host: string },
+  obstacles: SideSlotObstacles,
+): number {
+  const { box, lines, label, host } = slot
+  const wide = { x: box.x - SIDE_CLEARANCE, y: box.y - SIDE_CLEARANCE, w: box.w + 2 * SIDE_CLEARANCE, h: box.h + 2 * SIDE_CLEARANCE }
+  let c = 0
+  for (const b of obstacles.nodes) if (rectsOverlap(wide, b)) c++
+  for (const b of obstacles.labels) if (rectsOverlap(wide, b)) c++
+  for (const pts of obstacles.routes) for (let i = 0; i + 1 < pts.length; i++) if (segmentEntersBox(pts[i], pts[i + 1], wide)) c++
+  for (const line of lines) for (const b of obstacles.nodes) if (b.key !== host && segmentEntersBox(line[0], line[1], b)) c++
+  if (label) for (const b of [...obstacles.nodes, ...obstacles.labels]) if (rectsOverlap(label, b)) c++
+  return c
+}
+
+/** 두 상자가 겹치는지(맞닿기만 하면 겹치지 않는다). */
+function rectsOverlap(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+/** 간선 라벨 상자 — 라벨 가운데 좌표 기준. */
+function labelRect(label: string, at: CurvePoint): Rect {
+  const w = labelWidth(label)
+  return { x: at.x - w / 2, y: at.y - EDGE_LABEL_HEIGHT / 2, w, h: EDGE_LABEL_HEIGHT }
+}
 
 /**
  * 옆에 붙일 질문 노드 계획(WP-2123) — 묻는 노드 키 → 그 옆에 놓을 질문 노드 키들(입력 순서).
- * 대상: 질문 경로 노드(questionNodeKeys) 중 들어오는 ask 선의 출발이 정확히 하나이고, 그 출발이 보이며 질문 노드가 아닌 것.
- * 왜: 질문 경로를 한 층 아래로 내리면 메인 흐름의 층이 벌어지므로, 묻는 노드 바로 옆 같은 높이에 두어 층을 늘리지 않는다.
- * 여러 노드가 같이 쓰는 질문 노드는 옆에 붙일 곳이 하나로 정해지지 않아 기존 dagre 배치에 맡긴다.
+ * 대상: 알약 질문 노드(pills) 중 toDagre 에 없고, 들어오는 ask 선의 출발이 정확히 하나이며, 그 출발이 보이고 질문 경로 노드(questionKeys)가 아닌 것.
+ * 왜: 질문 경로는 막혔을 때 쓰는 보조 흐름이라 dagre 층에 넣지 않고 배치가 끝난 뒤 묻는 노드 곁에 얹어 메인 줄을 흔들지 않는다(WP-2184).
+ * 여러 노드가 같이 쓰는 질문 노드는 곁에 붙일 곳이 하나로 정해지지 않아 dagre 배치에 맡긴다.
  */
-function sideQuestionPlan(view: VisibleGraph): Map<string, string[]> {
+function sideQuestionPlan(
+  view: VisibleGraph,
+  pills: ReadonlySet<string>,
+  questionKeys: ReadonlySet<string>,
+  toDagre: ReadonlySet<string>,
+): Map<string, string[]> {
   const plan = new Map<string, string[]>()
   const visible = new Set(view.nodes.map((n) => n.key))
-  const questionKeys = questionNodeKeys({ nodes: view.nodes, edges: view.edges, roles: [], shared: [] })
   for (const n of view.nodes) {
-    if (!questionKeys.has(n.key)) continue
+    // 알약만 옆에 얹는다 — 도형 질문 노드와 앞 배치에서 빈 자리를 못 찾은 질문은 dagre 에 맡긴다(WP-2184 리뷰)
+    if (!pills.has(n.key) || toDagre.has(n.key)) continue
     const askers = new Set(view.edges.filter((e) => e.to === n.key && e.kind === 'ask').map((e) => e.from))
     if (askers.size !== 1) continue
     const asker = [...askers][0]
@@ -241,88 +320,106 @@ function sideQuestionPlan(view: VisibleGraph): Map<string, string[]> {
   return plan
 }
 
-function layoutUncached(view: VisibleGraph): GraphLayoutResult {
+/**
+ * 알약으로 그릴 질문 노드 — 보기의 질문 경로 노드(전체 그래프 기준) 중 도형(분기·시작·종료)이 아닌 것(WP-2184 리뷰).
+ * 왜 도형을 빼나: 도형 노드를 알약 크기로 재면서 배치·끝점 보정은 도형 규칙(shapeKeys)을 따라 상자와 선이 어긋났다 — 도형은 도형으로 그린다.
+ */
+function pillKeys(view: VisibleGraph): Set<string> {
+  return new Set(view.nodes.filter((n) => view.questionKeys.has(n.key) && !isShapeNode(n)).map((n) => n.key))
+}
+
+/**
+ * 배치 — 옆 질문 노드 중 빈 자리(비용 0)를 못 찾은 것이 있으면 그 질문들을 dagre 에 넣고 다시 배치한다(WP-2184 리뷰).
+ * 왜: 가장 싼 자리에 억지로 얹으면 알약이 메인 노드·간선과 겹친다. 여러 노드가 같이 쓰는 질문 노드처럼 dagre 가 층에 넣어 피하게 한다.
+ * 다시 돌 때마다 dagre 에 맡기는 질문이 늘기만 하므로 반드시 끝난다.
+ */
+function layoutUncached(view: VisibleGraph, pills: ReadonlySet<string>): GraphLayoutResult {
+  let toDagre = new Set<string>()
+  for (;;) {
+    const pass = layoutPass(view, pills, toDagre)
+    if ('result' in pass) return pass.result
+    toDagre = new Set([...toDagre, ...pass.blocked])
+  }
+}
+
+/**
+ * 배치 한 번 — toDagre 에 든 질문 노드는 옆에 얹지 않고 dagre 에 넣는다.
+ * 빈 자리를 못 찾은 옆 질문이 있으면 결과 없이 그 키들(blocked)만, 모두 놓았으면 결과(result)만 돌려준다 — 버릴 배치를 조립하지 않는다.
+ * pills 는 알약으로 그릴 질문 노드(pillKeys) — 부르는 쪽이 한 번 세어 넘긴다.
+ */
+function layoutPass(
+  view: VisibleGraph,
+  pills: ReadonlySet<string>,
+  toDagre: ReadonlySet<string>,
+): { result: GraphLayoutResult } | { blocked: string[] } {
   const g = new dagre.graphlib.Graph()
   g.setGraph({ rankdir: 'TB', nodesep: 48, ranksep: 64, edgesep: 16, marginx: 16, marginy: 16 })
   g.setDefaultEdgeLabel(() => ({}))
 
-  // 화면에 그릴 실제 크기(sizes)와 dagre 에 넣는 크기를 나눈다 — 옆 질문 노드를 예약한 노드는 dagre 상자만 넓다
+  // 질문 경로 노드(선 모양·돌아오는 선 라벨 판정)와 알약(크기·옆 배치)은 전체 그래프 기준 판정을 보기에서 받는다
+  const questionKeys = view.questionKeys
   const sizes = new Map<string, { width: number; height: number }>()
-  for (const n of view.nodes) sizes.set(n.key, nodeSize(n))
+  for (const n of view.nodes) sizes.set(n.key, nodeSize(n, { question: pills.has(n.key) }))
   const shapeKeys = new Set(view.nodes.filter(isShapeNode).map((n) => n.key))
 
-  // 옆 질문 노드(WP-2123) — dagre 에는 넣지 않고, 묻는 노드 상자를 [본체 + 간격 + 질문 열] 만큼 넓혀 자리를 예약한다
-  const plan = sideQuestionPlan(view)
-  const sideKeys = new Set([...plan.values()].flat())
+  // 옆 질문 노드(WP-2123·WP-2184) — dagre 에는 넣지 않고 배치가 끝난 뒤 묻는 노드 곁에 얹는다(알약만, 빈 자리를 못 찾은 것은 빼고)
+  const plan = sideQuestionPlan(view, pills, questionKeys, toDagre)
   const asker = new Map<string, string>()
   for (const [host, qs] of plan) for (const q of qs) asker.set(q, host)
   // 옆 질문 노드와 묻는 노드를 잇는 선 — dagre 에 넣지 않고 아래에서 직접 그린다
   const isSideEdge = (e: { from: string; to: string }) => asker.get(e.to) === e.from || asker.get(e.from) === e.to
+  // 질문 노드에서 그 노드에 물은 노드로 돌아오는 선 — 라벨(「답변 · 돌아가기」)을 그리지 않는다(WP-2184). label 문자열은 접근 이름용으로 남긴다
+  const askersOf = new Map<string, Set<string>>()
+  for (const e of view.edges) {
+    if (e.kind !== 'ask') continue
+    const set = askersOf.get(e.to)
+    if (set) set.add(e.from)
+    else askersOf.set(e.to, new Set([e.from]))
+  }
+  const isReturnEdge = (e: { from: string; to: string }) => questionKeys.has(e.from) && (askersOf.get(e.from)?.has(e.to) ?? false)
+
   // 양 끝 노드가 그려지지 않는 간선은 뺀다. 같은 두 끝을 잇는 선은 라벨을 합쳐(joinEdgeLabels) 하나로 그린다
   const groups = groupByEndpoints(view.edges.filter((e) => sizes.has(e.from) && sizes.has(e.to)))
   const labels = new Map<(typeof groups)[number], string>()
-  // 묻는 노드별 옆 선 라벨 중 가장 넓은 폭(합친 라벨 기준)
-  const sideLabelWidth = new Map<string, number>()
+  // 묻는 노드별 「질문」 쪽 옆 선 라벨 폭(합친 라벨 기준) — 돌아오는 선은 라벨을 그리지 않아 세지 않는다
+  const askLabelWidth = new Map<string, number>()
+  // (출발, 도착) → 합친 라벨 — 옆 질문 자리를 볼 때 질문마다 groups 를 훑지 않게 미리 모은다
+  const labelOfPair = new Map<string, string>()
+  const pairKey = (from: string, to: string) => `${from}\u0000${to}`
   for (const group of groups) {
     const label = joinEdgeLabels(group.members.map((m) => m.label).filter((l) => l !== ''))
     labels.set(group, label)
-    if (!isSideEdge(group) || !label) continue
-    const host = asker.get(group.to) === group.from ? group.from : group.to
-    sideLabelWidth.set(host, Math.max(sideLabelWidth.get(host) ?? 0, labelWidth(label)))
-  }
-  // 묻는 노드별 간격(WP-2123) — 두 방향 선의 라벨 중 넓은 것이 들어가고 여유가 남게(선 라벨을 이 사이에 둔다)
-  const sideGap = new Map<string, number>()
-  const stack = new Map<string, { width: number; height: number }>()
-  for (const [host, qs] of plan) {
-    sideGap.set(host, Math.max(SIDE_GAP_MIN, (sideLabelWidth.get(host) ?? 0) + SIDE_GAP_PADDING))
-    const qSizes = qs.map((q) => sizes.get(q)!)
-    stack.set(host, {
-      width: Math.max(...qSizes.map((z) => z.width)),
-      height: qSizes.reduce((sum, z) => sum + z.height, 0) + SIDE_STACK_GAP * (qs.length - 1),
-    })
-  }
-  const dagreSize = new Map<string, { width: number; height: number }>()
-  for (const n of view.nodes) {
-    if (sideKeys.has(n.key)) continue
-    const own = sizes.get(n.key)!
-    const st = stack.get(n.key)
-    // dagre 가 크기 객체에 x·y 를 덧씌우므로(WP-2123) 실제 크기와 같은 객체를 넘기지 않는다
-    const size = st
-      ? { width: own.width + sideGap.get(n.key)! + st.width, height: Math.max(own.height, st.height) }
-      : { width: own.width, height: own.height }
-    dagreSize.set(n.key, size)
-    g.setNode(n.key, size)
+    labelOfPair.set(pairKey(group.from, group.to), label)
+    if (label && asker.get(group.to) === group.from) askLabelWidth.set(group.from, Math.max(askLabelWidth.get(group.from) ?? 0, labelWidth(label)))
   }
 
+  // dagre 상자 — 카드·알약은 실제 크기, 도형은 도형 가운데를 기준으로 좌우 대칭(이름 폭만큼 왼쪽도 비운다)이라
+  // dagre 가 줄을 맞추는 가운데 x 가 곧 도형 가운데 x 다(WP-2184). dagre 가 크기 객체에 x·y 를 덧씌우므로 새 객체를 넘긴다.
+  const dagreKeys: string[] = []
+  for (const n of view.nodes) {
+    if (asker.has(n.key)) continue
+    const own = sizes.get(n.key)!
+    const width = shapeKeys.has(n.key) ? SHAPE_SIZE + 2 * (SHAPE_LABEL_GAP + labelWidth(n.name ?? n.key)) : own.width
+    g.setNode(n.key, { width, height: own.height })
+    dagreKeys.push(n.key)
+  }
   for (const group of groups) {
     if (isSideEdge(group)) continue
     const label = labels.get(group)!
-    // 라벨이 있는 선만 라벨 자리를 예약한다(없는 선에 8px 짜리 자리를 잡으면 층만 벌어진다)
-    g.setEdge(group.from, group.to, label ? { width: labelWidth(label), height: EDGE_LABEL_HEIGHT, labelpos: 'c' } : {})
+    // 라벨이 있는 선만 라벨 자리를 예약한다(없는 선·라벨을 그리지 않는 돌아오는 선에 자리를 잡으면 층만 벌어진다)
+    const shown = label && !isReturnEdge(group)
+    g.setEdge(group.from, group.to, shown ? { width: labelWidth(label), height: EDGE_LABEL_HEIGHT, labelpos: 'c' } : {})
   }
   dagre.layout(g)
 
   const positions = new Map<string, { x: number; y: number }>()
   const centersY: { key: string; y: number }[] = []
-  for (const key of dagreSize.keys()) {
+  for (const key of dagreKeys) {
     const p = g.node(key)
     const size = sizes.get(key)!
-    const wide = dagreSize.get(key)!
-    // 묻는 노드는 넓힌 상자의 왼쪽·세로 가운데에 둔다(오른쪽은 질문 열 자리)
-    positions.set(key, { x: p.x - wide.width / 2, y: p.y - size.height / 2 })
+    // 도형은 dagre 가운데가 도형 가운데다 — 화면 자리(왼쪽 위)는 도형 왼쪽 변
+    positions.set(key, { x: p.x - (shapeKeys.has(key) ? SHAPE_SIZE / 2 : size.width / 2), y: p.y - size.height / 2 })
     centersY.push({ key, y: p.y })
-  }
-  // 옆 질문 노드(WP-2123) — 묻는 노드 오른쪽 간격 뒤에 왼쪽을 맞추고, 쌓은 묶음의 세로 가운데를 묻는 노드 가운데에 맞춘다
-  for (const [host, qs] of plan) {
-    const hostPos = positions.get(host)!
-    const hostSize = sizes.get(host)!
-    const cy = hostPos.y + hostSize.height / 2
-    const left = hostPos.x + hostSize.width + sideGap.get(host)!
-    let top = cy - stack.get(host)!.height / 2
-    for (const q of qs) {
-      positions.set(q, { x: left, y: top })
-      top += sizes.get(q)!.height + SIDE_STACK_GAP
-    }
   }
 
   // 층 번호 — 결과 y 중심이 같은 노드끼리 한 층(부동소수 오차 대비 0.5px 이내를 같은 값으로 본다). 옆 질문 노드는 묻는 노드의 층
@@ -331,193 +428,125 @@ function layoutUncached(view: VisibleGraph): GraphLayoutResult {
   for (const c of centersY) rank.set(c.key, ys.indexOf(Math.round(c.y * 2) / 2))
   for (const [q, host] of asker) rank.set(q, rank.get(host) ?? 0)
 
-  // 옆 질문 노드가 여럿 쌓인 묻는 노드(WP-2123) — 질문 노드마다 왕복 두 선(ask·돌아가기)이 가로-세로-가로로 꺾이는데,
-  // 서로 다른 질문의 선이 겹치거나 교차하지 않게 선마다 묻는 노드 쪽 높이(세로 가운데 둘레에 촘촘히)와 세로 구간 x(간격을 나눈 칸)를 다르게 준다.
-  // 질문 노드 쪽 줄이 묻는 노드 가운데보다 위인 선(위 묶음)은 더 위로 가는 선일수록 묻는 노드 쪽도 더 위, 세로 구간도 더 왼쪽에 두고,
-  // 아래 묶음은 더 아래로 가는 선일수록 더 아래·더 왼쪽에 둬 L 자 선이 서로의 세로 구간을 가로지르지 않는 중첩 구조가 된다.
-  // 값은 묻는 노드에서 질문 노드 쪽으로 가는 점 목록(키: [묻는 노드, 질문 노드, ask 여부] 의 JSON — 노드 키에 구분 기호가 들어 있어도 겹치지 않게)이고, 돌아가기 선은 그리는 곳에서 뒤집는다.
-  // 지금 YAML 은 노드당 ask 선이 하나라(graphYaml 의 ask 결과 키·줄임 표기) 쌓이는 경우가 나오지 않는다 — 설계가 정한 방어용이다.
-  const sideRoutes = new Map<string, { x: number; y: number }[]>()
-  const sideKey = (host: string, q: string, asking: boolean) => JSON.stringify([host, q, asking])
+  // dagre 가 그린 메인 간선(옆 질문 선이 아닌 것)
+  const laidOf = new Map<(typeof groups)[number], LaidEdge>()
+  for (const group of groups) {
+    if (isSideEdge(group)) continue
+    const label = labels.get(group)!
+    const laid = g.edge(group.from, group.to)
+    const points: CurvePoint[] = (laid?.points ?? []).map((pt: CurvePoint) => ({ x: pt.x, y: pt.y }))
+    const hideLabel = !label || isReturnEdge(group)
+    const labelPos = !hideLabel && laid?.x !== undefined && laid?.y !== undefined ? { x: laid.x as number, y: laid.y as number } : null
+    laidOf.set(group, {
+      id: group.members[0].id,
+      from: group.from,
+      to: group.to,
+      label,
+      back: (rank.get(group.to) ?? 0) < (rank.get(group.from) ?? 0),
+      kindDashed: group.members.some((m) => DASHED_KINDS.has(m.kind)),
+      question: group.members.some((m) => m.kind === 'ask') || questionKeys.has(group.from) || questionKeys.has(group.to),
+      points,
+      labelPos,
+    })
+  }
+
+  // 옆 질문 노드 자리(WP-2184) — 후보를 차례로 보며 비용(sideSlotCost)이 0 인 첫 자리에 둔다. 없으면 얹지 않고 blocked 로 알린다(dagre 로 다시 배치).
+  // 후보 순서: 묻는 노드 오른쪽 간격 뒤, 위 변 = 묻는 노드 세로 가운데(반 칸 아래)에서 8px 씩 아래로 한 층 높이까지 → 같은 규칙으로 묻는 노드 왼쪽.
+  // 그래도 모두 막히면(메인 간선이 양옆으로 지나는 큰 그래프) 오른쪽·왼쪽 자리를 16px 씩 바깥으로 넓혀 다시 본다.
+  // 같은 묻는 노드의 둘째 질문부터는 앞 질문 아래에서 시작한다. 놓은 질문 상자·그 ask 라벨·왕복 선 두 줄은 다음 질문의 장애물이 된다.
+  const mainEdges = [...laidOf.values()]
+  // 메인 간선 그릴 점 — 도형 쪽 끝을 도형 가운데 변으로 다듬은 것(그리는 선과 같은 꺾은선으로 판정한다)
+  const mainRoutes = mainEdges.map((e) => routedPoints(e, { positions, sizes }, shapeKeys))
+  const nodeBoxes: (Rect & { key: string })[] = [...positions].map(([key, p]) => ({ key, x: p.x, y: p.y, w: sizes.get(key)!.width, h: sizes.get(key)!.height }))
+  const labelBoxes: Rect[] = mainEdges.filter((e) => e.labelPos).map((e) => labelRect(e.label, e.labelPos!))
+  // 장애물 — 놓은 질문 상자·ask 라벨·왕복 선 두 줄을 차례로 더해 뒤 후보가 피하게 한다(WP-2184 리뷰)
+  const obstacles: SideSlotObstacles = { nodes: nodeBoxes, labels: labelBoxes, routes: mainRoutes }
+  const placedLeft = new Set<string>()
+  const blocked: string[] = []
   for (const [host, qs] of plan) {
-    if (qs.length < 2) continue
     const hp = positions.get(host)!
     const hs = sizes.get(host)!
-    const hostCy = hp.y + hs.height / 2
-    const hostRightX = hp.x + hs.width
-    const gap = sideGap.get(host)!
-    const lines = qs.flatMap((q) => {
-      const qCy = positions.get(q)!.y + sizes.get(q)!.height / 2
-      return [true, false].map((asking) => ({ q, asking, qy: qCy + (asking ? -SIDE_LINE_OFFSET : SIDE_LINE_OFFSET) }))
-    })
-    const upper = lines.filter((l) => l.qy < hostCy).sort((x, y) => x.qy - y.qy)
-    const lower = lines.filter((l) => l.qy >= hostCy).sort((x, y) => y.qy - x.qy)
-    const total = lines.length
-    // 묻는 노드 쪽 높이 간격 — 4px, 묻는 노드 높이 안에 다 들어가게 줄인다
-    const step = Math.min(4, Math.max(0, hs.height - 2) / Math.max(1, total - 1))
-    const place = (l: (typeof lines)[number], slotY: number, slotX: number) => {
-      const vx = hostRightX + (gap * (slotX + 1)) / (total + 1)
-      const hy = hostCy + (slotY - (total - 1) / 2) * step
-      const qLeftX = positions.get(l.q)!.x
-      const pts = [{ x: hostRightX, y: hy }, { x: vx, y: hy }, { x: vx, y: l.qy }, { x: qLeftX, y: l.qy }]
-      // 길이 0 인 선분은 뺀다(질문 노드 줄과 묻는 노드 쪽 높이가 같을 때)
-      sideRoutes.set(sideKey(host, l.q, l.asking), pts.filter((p, i) => i === 0 || p.x !== pts[i - 1].x || p.y !== pts[i - 1].y))
+    const gap = Math.max(SIDE_GAP_MIN, (askLabelWidth.get(host) ?? 0) + SIDE_GAP_PADDING)
+    let startY = hp.y + hs.height / 2
+    for (const q of qs) {
+      const qz = sizes.get(q)!
+      // 이 질문으로 가는 ask 선의 (합친) 라벨 — 그 라벨 상자도 다른 노드·라벨과 겹치지 않게 센다
+      const ownLabel = labelOfPair.get(pairKey(host, q)) ?? ''
+      /** 이 자리에 놓았을 때 왕복 선 두 줄(ask 는 가운데 위 6px, 돌아오기는 아래 6px)과 ask 라벨 상자(그리는 규칙과 같게). */
+      const geometry = (x: number, y: number) => {
+        const left = x < hp.x
+        const hostX = left ? hp.x : hp.x + hs.width
+        const qX = left ? x + qz.width : x
+        const lineAt = (offset: number): [CurvePoint, CurvePoint] => [{ x: hostX, y: hp.y + hs.height / 2 + offset }, { x: qX, y: y + qz.height / 2 + offset }]
+        const [a, b] = lineAt(-SIDE_LINE_OFFSET)
+        const lp = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - SIDE_LABEL_LIFT }
+        return { lines: [[a, b], lineAt(SIDE_LINE_OFFSET)] as [CurvePoint, CurvePoint][], label: ownLabel ? labelRect(ownLabel, lp) : null }
+      }
+      let best: { x: number; y: number; c: number } | null = null
+      // 바깥으로 더 비키는 몫(extra) — 기본 간격 자리에서 모든 후보가 막혔을 때만 오른쪽·왼쪽 자리를 바깥으로 넓혀 다시 본다
+      for (let extra = 0; extra <= SIDE_SLOT_OUTWARD && best?.c !== 0; extra += SIDE_SLOT_OUTWARD_STEP) {
+        for (const x of [hp.x + hs.width + gap + extra, hp.x - gap - qz.width - extra]) {
+          for (let dy = 0; dy <= SIDE_SLOT_RANGE && best?.c !== 0; dy += SIDE_SLOT_STEP) {
+            const y = startY + dy
+            const { lines, label } = geometry(x, y)
+            const c = sideSlotCost({ box: { x, y, w: qz.width, h: qz.height }, lines, label, host }, obstacles)
+            if (!best || c < best.c) best = { x, y, c }
+          }
+          if (best?.c === 0) break
+        }
+      }
+      // 빈 자리가 없으면 얹지 않는다 — 호출한 쪽이 이 질문을 dagre 에 넣고 다시 배치한다(WP-2184 리뷰)
+      if (best!.c > 0) {
+        blocked.push(q)
+        continue
+      }
+      positions.set(q, { x: best!.x, y: best!.y })
+      if (best!.x < hp.x) placedLeft.add(q)
+      const placed = geometry(best!.x, best!.y)
+      nodeBoxes.push({ key: q, x: best!.x, y: best!.y, w: qz.width, h: qz.height })
+      if (placed.label) labelBoxes.push(placed.label)
+      for (const line of placed.lines) mainRoutes.push(line)
+      startY = best!.y + qz.height + SIDE_STACK_GAP
     }
-    upper.forEach((l, i) => place(l, i, i))
-    lower.forEach((l, i) => place(l, total - 1 - i, upper.length + i))
   }
 
-  // 모든 노드의 실제 상자(옆 질문 노드 포함) — 끝 구간을 고를 때 선이 다른 노드를 지나는지 센다
-  const realBoxes = [...positions].map(([key, p]) => ({ key, x: p.x, y: p.y, w: sizes.get(key)!.width, h: sizes.get(key)!.height }))
-
-  /**
-   * 뒤쪽 끝(arr 의 마지막 점)이 묻는 노드(plan)의 넓힌 dagre 상자에 닿은 선을 실제 노드 위·아래 변 가운데로 다시 낸다(WP-2123).
-   * shift = 0: dagre 가 낸 점은 모두 두고, 넓힌 상자 위(아래) 변 바로 바깥(층 사이 빈 공간) 높이에서만 가로로 꺾어 가운데 x 로 들어간다.
-   *   꺾는 점 P 는 dagre 의 마지막 선분(이웃 점 → 상자 경계 끝점) 위라 그 앞까지는 dagre 선 그대로다. 상자 높이 안에서 꺾으면
-   *   가로 구간이 질문 카드·묻는 노드를 가로지르므로(WP-2123 리뷰 ②) 꺾는 높이를 상자 밖으로 묶는다.
-   * shift = -1: 이웃 점 높이에서 가로로 꺾는다(이웃 점이 넓힌 상자 밖일 때만, 아니면 null) — dagre 의 마지막 비스듬한 선분이
-   *   옆 노드의 질문 카드를 지나는 경우 그 선분을 쓰지 않는 후보다.
-   * shift = k(≥1): 끝점 바로 앞에서 끝점과 같은 x(넓힌 상자 가운데)로 이어진 점 k 개를 가운데 x 로 옮긴다 — 이웃 층의 가짜 점이
-   *   넓힌 상자 가운데 위에 있어 그대로 두면 비스듬한 dagre 선이 옆 카드를 지날 때 쓰는 후보다. 여러 층을 건너는 긴 세로 구간을
-   *   통째로 옮기면 옮긴 x 의 다른 카드를 지날 수 있어(WP-2123 리뷰 ①) 어떤 k 를 쓸지는 호출하는 곳이 겹침을 세어 고른다.
-   * 어느 후보든 끝 구간은 실제 노드 가운데 x 의 세로 선이다. 라벨이 옮긴 점 위에 있었으면 함께 옮겨 선에서 떨어지지 않게 한다.
-   */
-  const snapEnd = (arr: Pt[], key: string, shift: number, lp: Pt | null): { pts: Pt[]; labelPos: Pt | null } | null => {
-    const last = arr.length - 1
-    const end = arr[last]
-    const nb = arr[last - 1]
-    const pos = positions.get(key)!
-    const size = sizes.get(key)!
-    const wide = dagreSize.get(key)!
-    const cy = pos.y + size.height / 2
-    // 이웃 점은 넓힌 상자 밖이라 끝점이 옆 변에 붙어 있어도 위·아래를 바르게 가른다
-    const above = nb.y < cy
-    const x = pos.x + (shapeKeys.has(key) ? SHAPE_SIZE / 2 : size.width / 2)
-    const realEnd = { x, y: above ? pos.y : pos.y + size.height }
-    if (shift > 0) {
-      const moved = arr.slice(last - shift, last)
-      const ys = [...moved.map((p) => p.y), end.y]
-      const onMoved = lp !== null && Math.abs(lp.x - end.x) < 0.5 && lp.y >= Math.min(...ys) - 0.5 && lp.y <= Math.max(...ys) + 0.5
-      return {
-        pts: [...arr.slice(0, last - shift), ...moved.map((p) => ({ x, y: p.y })), realEnd],
-        labelPos: onMoved ? { x, y: lp.y } : lp,
-      }
-    }
-    const edgeY = above ? cy - wide.height / 2 : cy + wide.height / 2
-    if (shift < 0) {
-      // 이웃 점이 상자 높이 안이면 그 높이의 가로 구간이 상자(질문 카드·묻는 노드)를 가로지른다 — 후보에서 뺀다
-      if (above ? nb.y >= edgeY : nb.y <= edgeY) return null
-      return { pts: [...arr.slice(0, last), { x, y: nb.y }, realEnd], labelPos: lp }
-    }
-    const bend = Math.min(SNAP_BEND_OFFSET, Math.abs(nb.y - edgeY) / 2)
-    const bendY = above ? edgeY - bend : edgeY + bend
-    // 이웃 점 → 끝점 선분이 꺾는 높이를 지나는 점(이웃 점이 상자 높이 안에 있는 방어적 경우는 선분 양 끝으로 묶는다)
-    const dy = end.y - nb.y
-    const t = dy === 0 ? 1 : Math.max(0, Math.min(1, (bendY - nb.y) / dy))
-    const route = [{ x: nb.x + (end.x - nb.x) * t, y: bendY }, { x, y: bendY }, realEnd]
-    // 같은 자리의 점(이미 가운데 x 로 들어오는 선)은 하나로 줄인다
-    const tail = route.filter((p, i) => i === 0 || Math.abs(p.x - route[i - 1].x) >= 0.5 || Math.abs(p.y - route[i - 1].y) >= 0.5)
-    return { pts: [...arr.slice(0, last), ...tail], labelPos: lp }
-  }
-  /** 뒤쪽 끝에서 끝점과 같은 x 로 이어진 점의 수(첫 점은 빼고) — snapEnd 의 shift 후보 범위. */
-  const sameXRun = (arr: Pt[]) => {
-    let k = 0
-    while (arr.length - 2 - k >= 1 && Math.abs(arr[arr.length - 2 - k].x - arr[arr.length - 1].x) < 0.5) k++
-    return k
-  }
-  /** 선이 양 끝이 아닌 노드(실제 상자)를 지나는 수 + 라벨이 노드와 겹치는 수 — 끝 구간 후보를 고르는 점수(작을수록 좋다). */
-  const routeCost = (pts: Pt[], from: string, to: string, label: string, lp: Pt | null) => {
-    let cost = 0
-    for (const b of realBoxes) {
-      if (b.key !== from && b.key !== to) {
-        for (let i = 0; i + 1 < pts.length; i++) if (segmentEntersBox(pts[i], pts[i + 1], b)) cost++
-      }
-      if (lp) {
-        const w = labelWidth(label)
-        if (lp.x - w / 2 < b.x + b.w && b.x < lp.x + w / 2 && lp.y - EDGE_LABEL_HEIGHT / 2 < b.y + b.h && b.y < lp.y + EDGE_LABEL_HEIGHT / 2) cost++
-      }
-    }
-    return cost
-  }
+  // 빈 자리를 못 찾은 질문이 있으면 이 배치는 버린다 — 왕복 선을 그릴 자리가 없다
+  if (blocked.length > 0) return { blocked }
 
   const edges: LaidEdge[] = groups.map((group) => {
-    const label = labels.get(group) ?? ''
-    const kindDashed = group.members.some((m) => DASHED_KINDS.has(m.kind))
-    if (isSideEdge(group)) {
-      // 묻는 노드 ↔ 옆 질문 노드 왕복 — 한 쌍의 두 선이 겹치지 않게 ask 는 질문 노드 가운데 위 6px, 돌아가기는 아래 6px 줄에 둔다.
-      // 질문이 하나면 가로 직선, 여럿이 쌓이면(sideRoutes) 선마다 묻는 노드 쪽 높이·세로 구간 x 가 모두 달라 서로 겹치지 않는다.
-      const asking = asker.get(group.to) === group.from
-      const q = asking ? group.to : group.from
-      const host = asking ? group.from : group.to
-      const hp = positions.get(host)!
-      const hs = sizes.get(host)!
-      const qp = positions.get(q)!
-      const qCy = qp.y + sizes.get(q)!.height / 2
-      const sign = asking ? -1 : 1
-      const hostRightX = hp.x + hs.width
-      const qy = qCy + sign * SIDE_LINE_OFFSET
-      const midX = (hostRightX + qp.x) / 2
-      const hostToQ = sideRoutes.get(sideKey(host, q, asking)) ?? [{ x: hostRightX, y: qy }, { x: qp.x, y: qy }]
-      return {
-        id: group.members[0].id,
-        from: group.from,
-        to: group.to,
-        label,
-        back: false,
-        kindDashed,
-        points: asking ? hostToQ : [...hostToQ].reverse(),
-        // 라벨은 간격 가운데 — ask 는 선 위, 돌아가기는 선 아래(라벨 높이의 절반 9 + 여유 2)
-        labelPos: label ? { x: midX, y: qy + sign * (EDGE_LABEL_HEIGHT / 2 + 2) } : null,
-        side: true,
-      }
-    }
-    const laid = g.edge(group.from, group.to)
-    const raw: Pt[] = (laid?.points ?? []).map((pt: Pt) => ({ x: pt.x, y: pt.y }))
-    const rawLabel = label && laid?.x !== undefined && laid?.y !== undefined ? { x: laid.x as number, y: laid.y as number } : null
-    // WP-2123: 옆 질문 노드를 예약해 넓어진 dagre 상자에 닿은 끝은 실제 노드 위·아래 변 가운데로 다시 낸다(상자 경계는 노드 밖이라 화살표가 어긋난다).
-    // 끝마다 후보(snapEnd 의 shift: 0 → -1 → 1..같은 x 로 이어진 점 수, 앞일수록 dagre 선을 더 지킨다)를 모두 만들어,
-    // 다른 노드를 지나는 수(routeCost)가 가장 적고 같으면 앞 후보끼리의 조합을 쓴다.
-    let pts = raw
-    let labelPos = rawLabel
-    const fromHost = raw.length >= 2 && plan.has(group.from)
-    const toHost = raw.length >= 2 && plan.has(group.to)
-    if (fromHost || toHost) {
-      // 묻는 노드가 아닌 끝은 [0] 하나(snapEnd 를 부르지 않는다)
-      const shifts = (host: boolean, run: number) => (host ? [0, -1, ...Array.from({ length: run }, (_, i) => i + 1)] : [0])
-      const fromShifts = shifts(fromHost, fromHost ? sameXRun([...raw].reverse()) : 0)
-      const toShifts = shifts(toHost, toHost ? sameXRun(raw) : 0)
-      let best: { pts: Pt[]; labelPos: Pt | null; cost: number; order: number } | null = null
-      fromShifts.forEach((kf, fi) => {
-        toShifts.forEach((kt, ti) => {
-          // 두 끝이 옮기는 점이 겹치지 않게(첫·끝 점을 뺀 가운데 점 수 이내)
-          if (Math.max(kf, 0) + Math.max(kt, 0) > raw.length - 2) return
-          let cand: { pts: Pt[]; labelPos: Pt | null } | null = { pts: raw, labelPos: rawLabel }
-          if (toHost) cand = snapEnd(cand.pts, group.to, kt, cand.labelPos)
-          if (cand && fromHost) {
-            const r = snapEnd([...cand.pts].reverse(), group.from, kf, cand.labelPos)
-            cand = r ? { pts: r.pts.reverse(), labelPos: r.labelPos } : null
-          }
-          if (!cand) return
-          const cost = routeCost(cand.pts, group.from, group.to, label, cand.labelPos)
-          if (!best || cost < best.cost || (cost === best.cost && fi + ti < best.order)) best = { ...cand, cost, order: fi + ti }
-        })
-      })
-      pts = best!.pts
-      labelPos = best!.labelPos
-    }
-    const back = (rank.get(group.to) ?? 0) < (rank.get(group.from) ?? 0)
+    const main = laidOf.get(group)
+    if (main) return main
+    // 묻는 노드 ↔ 옆 질문 노드 왕복 — 한 쌍의 두 선이 겹치지 않게 ask 는 가운데 위 6px, 돌아오기는 아래 6px 줄에서 잇는다.
+    // 질문 노드가 오른쪽이면 묻는 노드 오른쪽 변 ↔ 질문 노드 왼쪽 변, 왼쪽에 놓였으면 묻는 노드 왼쪽 변 ↔ 질문 노드 오른쪽 변(선이 묻는 노드를 가로지르지 않게)
+    const label = labels.get(group)!
+    const asking = asker.get(group.to) === group.from
+    const q = asking ? group.to : group.from
+    const host = asking ? group.from : group.to
+    const hp = positions.get(host)!
+    const hs = sizes.get(host)!
+    const qp = positions.get(q)!
+    const qz = sizes.get(q)!
+    const left = placedLeft.has(q)
+    const hostX = left ? hp.x : hp.x + hs.width
+    const qX = left ? qp.x + qz.width : qp.x
+    const sign = asking ? -1 : 1
+    const hostPt = { x: hostX, y: hp.y + hs.height / 2 + sign * SIDE_LINE_OFFSET }
+    const qPt = { x: qX, y: qp.y + qz.height / 2 + sign * SIDE_LINE_OFFSET }
     return {
       id: group.members[0].id,
       from: group.from,
       to: group.to,
       label,
-      back,
-      kindDashed,
-      points: pts,
-      labelPos,
+      back: false,
+      kindDashed: group.members.some((m) => DASHED_KINDS.has(m.kind)),
+      question: true,
+      points: asking ? [hostPt, qPt] : [qPt, hostPt],
+      // 라벨은 ask 선 가운데 위에만 — 돌아오는 선은 라벨을 그리지 않는다
+      labelPos: asking && label ? { x: (hostPt.x + qPt.x) / 2, y: (hostPt.y + qPt.y) / 2 - SIDE_LABEL_LIFT } : null,
+      side: true,
     }
   })
-  return { positions, sizes, edges, rank }
+  return { result: { positions, sizes, edges, rank, questionKeys: new Set([...pills].filter((k) => positions.has(k))) } }
 }
 
 /**
@@ -539,10 +568,11 @@ export function isAtLayoutPosition(
  * ReactFlow 에 미리 알려 두면 손잡이를 DOM 에서 재지 않고도 간선 끝점이 정확히 정해진다(측정 전·jsdom 에서도 선이 그려진다).
  * 이 id·자리는 WorkflowGraphShapes 의 Handle 과 같아야 한다.
  * s-* id 는 느슨한 연결 모드에서 출발 손잡이이자 도착 손잡이(targetHandle)로 함께 쓰인다 — 이름을 바꾸거나 t-* 를 더하지 않는다.
+ * 질문 노드(opts.question, WP-2184)는 알약 크기(nodeSize 와 같은 질문 여부)의 네 변 가운데 — 도형이어도 알약으로 그리므로 도형 보정을 하지 않는다.
  */
-export function flowHandles(node: GraphNode): NodeHandle[] {
-  const size = nodeSize(node)
-  const shape = isShapeNode(node)
+export function flowHandles(node: GraphNode, opts?: { question?: boolean }): NodeHandle[] {
+  const size = nodeSize(node, opts)
+  const shape = !opts?.question && isShapeNode(node)
   const cx = shape ? SHAPE_SIZE / 2 : size.width / 2
   const right = shape ? SHAPE_SIZE : size.width
   const cy = size.height / 2
@@ -584,6 +614,7 @@ export function pickHandles(from: Box, to: Box): { sourceHandle: string; targetH
 /**
  * 편집기가 지금 그리는 간선의 모양 — 되돌림 여부·점선 여부·이을 손잡이를 한 곳에서 정한다.
  * 양 끝이 배치 자리 그대로면 dagre 의 되돌림(e.back)을 믿고, 하나라도 벗어났으면(저장 좌표) 두 노드 가운데 y 를 비교해 다시 센다.
+ * 질문 선(e.question)은 되돌림 색을 쓰지 않으므로 back 이 늘 false 다 — 그리는 쪽(markerEnd·RoutedEdge)은 back 만 본다.
  * 점선은 되돌림이거나 종류가 점선(오류·되돌림·질문)일 때다. 손잡이는 지금 그리는 자리·크기의 상대 위치로 고른다
  * (배치 자리 그대로면 RoutedEdge 가 dagre 점을 쓰므로 손잡이는 저장 좌표로 어긋난 선의 대체 경로에만 영향을 준다).
  */
@@ -592,7 +623,7 @@ export function drawnEdge(
   positions: Map<string, { x: number; y: number }>,
   layout: Pick<GraphLayoutResult, 'positions' | 'sizes'>,
 ): { back: boolean; dashed: boolean; sourceHandle: string; targetHandle: string } {
-  // layout.sizes 는 dagre 에 넘기지 않은 실제 크기 객체라(dagre 에는 따로 만든 dagreSize 를 넘긴다, WP-2123) x·y 가 붙지 않는다 — 자리는 지금 그리는 positions 에서 꺼낸다
+  // layout.sizes 는 dagre 에 넘기지 않은 실제 크기 객체라(dagre 에는 따로 만든 상자를 넘긴다, WP-2123) x·y 가 붙지 않는다 — 자리는 지금 그리는 positions 에서 꺼낸다
   const box = (key: string): Box => {
     const { x, y } = positions.get(key) ?? { x: 0, y: 0 }
     const { width, height } = layout.sizes.get(key) ?? { width: 0, height: 0 }
@@ -602,8 +633,10 @@ export function drawnEdge(
   const to = box(e.to)
   const atLayout = isAtLayoutPosition(positions.get(e.from), layout.positions.get(e.from))
     && isAtLayoutPosition(positions.get(e.to), layout.positions.get(e.to))
-  const back = atLayout ? e.back : centreOf(to).y < centreOf(from).y
-  return { back, dashed: back || e.kindDashed, ...pickHandles(from, to) }
+  const reversed = atLayout ? e.back : centreOf(to).y < centreOf(from).y
+  // 질문 선은 되돌림이 아니다(질문 노드가 묻는 노드 반 칸 아래라 돌아오는 선이 위로 가도) — 되돌림 색(back)을 여기서 한 번에 끈다.
+  // 점선 여부는 예전처럼 위아래 방향(reversed)으로 센다(질문 선은 QUESTION_EDGE_STYLE 로 그려 dashed 를 쓰지 않는다)
+  return { back: reversed && !e.question, dashed: reversed || e.kindDashed, ...pickHandles(from, to) }
 }
 
 /** 마름모·원 모양 노드인지 — 이름이 오른쪽에 붙어 dagre 상자 가운데가 도형 가운데가 아니다. */
@@ -637,4 +670,13 @@ export function routedPoints(
   snap(edge.from, 0, 1)
   snap(edge.to, pts.length - 1, pts.length - 2)
   return pts
+}
+
+/**
+ * 간선 곡선의 접선 방향 — 옆 질문 왕복 선은 묻는 노드 옆 변 ↔ 질문 노드 옆 변을 잇는 두 점이라 늘 가로 접선으로 그린다.
+ * 왜: 자리가 막혀 질문 노드가 아래로 비키면 세로 변위가 커져 'auto' 규칙이 세로 접선을 골라, 선이 카드 테두리를 타고 내려가
+ * 질문 노드 옆면에 아래로 꽂힌다(WP-2184 최종 리뷰). 나머지 선은 지금 규칙('auto') 그대로다.
+ */
+export function edgeTangent(edge: Pick<LaidEdge, 'side'>): CurveTangent {
+  return edge.side ? 'horizontal' : 'auto'
 }

@@ -637,16 +637,16 @@ test('workflowGraph_narrow844_zoomKeptAfterSheetClose', { tag: '@input' }, async
   const zoomBox = page.getByTestId('workflow-graph-zoom')
   const zoomPercent = async () => Number.parseInt(await zoomBox.locator('span').innerText(), 10)
   // 시야 애니메이션(확대·노드 보이기 이동 — 이동 중 배율이 잠깐 내려갔다 돌아온다)이 끝날 때까지 기다려 멈춘 배율을 돌려준다.
-  // 300ms 간격으로 두 번 같은 값을 읽으면 멈춘 것으로 본다(애니메이션 중 프레임끼리는 같을 수 있다)
+  // 300ms 간격으로 세 번 연달아 같은 값을 읽어야 멈춘 것으로 본다 — 두 번만 보면 전체 스위트 부하로 애니메이션 프레임이 밀린 사이
+  // 같은 중간 배율(2% 차)을 두 번 읽고 멈췄다고 여겨 확대 배율·닫은 뒤 배율이 어긋났다(WP-2184 커밋 훅에서 두 번 흔들림)
   const settledZoom = async () => {
-    let last = Number.NaN
+    const reads: number[] = []
     await expect.poll(async () => {
-      const now = await zoomPercent()
-      const settled = now === last
-      last = now
-      return settled
+      reads.push(await zoomPercent())
+      const tail = reads.slice(-3)
+      return tail.length === 3 && tail.every((z) => z === tail[0])
     }, { intervals: [300] }).toBe(true)
-    return last
+    return reads[reads.length - 1]
   }
   const fitted = await settledZoom()
   await zoomBox.getByRole('button', { name: '확대' }).click()
@@ -719,6 +719,116 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await assertNoNodeUnderTools()
     await page.getByTestId('workflow-graph-zoom').getByRole('button', { name: '맞춤' }).click()
     await assertNoNodeUnderTools()
+  })
+}
+
+/** WP-2184 데모 워크플로우 — start → 개발(질문 → 개발 질문 답변) → 리뷰·머지(changes → 개발, merged → done). */
+const DEMO_YAML = [
+  'schema: genia/workflow@1',
+  'name: 작업 정리',
+  'roles:',
+  '  owner: { name: 확인자 }',
+  'nodes:',
+  '  start: { type: start }',
+  '  dev:',
+  '    type: agent_task',
+  '    name: 개발',
+  '    outcomes:',
+  '      submitted: { to: review }',
+  '      ask: { to: dev_ask }',
+  '  dev_ask:',
+  '    type: human_task',
+  '    name: 개발 질문 답변',
+  '    role: owner',
+  '    returnTo: dev',
+  '    outcomes:',
+  '      answered: { to: dev }',
+  '  review:',
+  '    type: agent_task',
+  '    name: 리뷰·머지',
+  '    outcomes:',
+  '      merged: { to: done }',
+  '      changes: { to: dev }',
+  '  done: { type: end }',
+  'start:',
+  '  - { to: dev }',
+].join('\n')
+
+/** 간선 접근 이름(「출발 → 도착 (…)」)의 이름 → 노드 키. 이름 없는 시작·끝은 키가 그대로 쓰인다. */
+const DEMO_NAME_TO_KEY: Record<string, string> = {
+  start: 'start', 개발: 'dev', '개발 질문 답변': 'dev_ask', '리뷰·머지': 'review', done: 'done',
+}
+
+/** WP-2184 — 메인 줄은 곧고, 질문 알약은 겹치지 않으며, 간선은 양 끝이 아닌 노드를 지나지 않는다(자동 정렬 뒤에도). */
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`workflowGraph_straightMainLine_pillNoOverlap_curvesAvoidNodes_${viewport.width}`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await mockWorkflow(page, DEMO_YAML)
+    await page.setViewportSize(viewport)
+    await page.goto('/projects/WP/workflow')
+    await page.getByRole('button', { name: '질문 경로' }).click()
+    const nodes = page.locator('.react-flow__node')
+    await expect(nodes).toHaveCount(5)
+
+    const assertLayout = async () => {
+      // 맞춤·배치 애니메이션이 가라앉은 뒤(노드 상자가 연속 두 번 같을 때)에만 판정한다
+      let previous = ''
+      await expect.poll(async () => {
+        const sample = JSON.stringify(await Promise.all((await nodes.all()).map((n) => n.boundingBox())))
+        const settled = sample === previous
+        previous = sample
+        return settled
+      }, { timeout: 5000, intervals: [200] }).toBe(true)
+
+      const nodeBox = async (key: string) => (await page.locator(`.react-flow__node[data-id="${key}"]`).boundingBox())!
+      const centerX = (b: { x: number, width: number }) => b.x + b.width / 2
+      // 1) 메인 노드 가운데 x — 시작·끝은 원 요소, 카드는 카드 상자
+      const shapeBox = async (key: string, shape: string) =>
+        (await page.locator(`.react-flow__node[data-id="${key}"] [data-shape="${shape}"]`).boundingBox())!
+      const xs = [
+        centerX(await shapeBox('start', 'circle')),
+        centerX(await shapeBox('dev', 'card')),
+        centerX(await shapeBox('review', 'card')),
+        centerX(await shapeBox('done', 'circle')),
+      ]
+      expect(Math.max(...xs) - Math.min(...xs)).toBeLessThanOrEqual(1)
+
+      // 2) 질문 알약은 다른 모든 노드와 겹치지 않는다
+      const pill = (await page.locator('.react-flow__node [data-shape="pill"]').boundingBox())!
+      for (const key of ['start', 'dev', 'review', 'done']) {
+        const other = await nodeBox(key)
+        const w = Math.min(pill.x + pill.width, other.x + other.width) - Math.max(pill.x, other.x)
+        const h = Math.min(pill.y + pill.height, other.y + other.height) - Math.max(pill.y, other.y)
+        expect(Math.max(0, w) * Math.max(0, h), `알약과 ${key} 의 교차 넓이`).toBe(0)
+      }
+
+      // 3) 간선 표본이 양 끝이 아닌 노드 상자 안쪽(2px 안으로)에 들어가지 않는다
+      const boxes: Record<string, { x: number, y: number, width: number, height: number }> = {}
+      for (const key of Object.keys(DEMO_NAME_TO_KEY).map((n) => DEMO_NAME_TO_KEY[n])) boxes[key] = await nodeBox(key)
+      const edges = await page.locator('.react-flow__edge').evaluateAll((els) => els.map((el) => {
+        const path = el.querySelector('path')!
+        const ctm = (path as SVGPathElement).getScreenCTM()!
+        const total = path.getTotalLength()
+        const points = Array.from({ length: 40 }, (_, i) => {
+          const p = path.getPointAtLength((total * i) / 39)
+          return { x: p.x * ctm.a + p.y * ctm.c + ctm.e, y: p.x * ctm.b + p.y * ctm.d + ctm.f }
+        })
+        return { label: el.getAttribute('aria-label') ?? '', points }
+      }))
+      expect(edges.length).toBeGreaterThan(0)
+      for (const edge of edges) {
+        const [from, to] = edge.label.replace(/ \(.*\)$/, '').split(' → ').map((n) => DEMO_NAME_TO_KEY[n])
+        expect(from && to, `간선 이름을 노드 키로 풀 수 있어야 한다: ${edge.label}`).toBeTruthy()
+        for (const [key, box] of Object.entries(boxes)) {
+          if (key === from || key === to) continue
+          const hit = edge.points.some((p) => p.x > box.x + 2 && p.x < box.x + box.width - 2 && p.y > box.y + 2 && p.y < box.y + box.height - 2)
+          expect(hit, `간선 ${edge.label} 이 ${key} 노드를 지난다`).toBe(false)
+        }
+      }
+    }
+
+    await assertLayout()
+    await page.getByRole('button', { name: '자동 정렬' }).click()
+    await assertLayout()
   })
 }
 

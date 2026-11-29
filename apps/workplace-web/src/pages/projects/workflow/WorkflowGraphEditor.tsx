@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { useLatest } from '@/hooks/useLatest'
 import { useObservedHeight } from '@/hooks/useObservedHeight'
 import { isEditableTarget } from '@/lib/escapeOverlay'
+import { edgeCurve, type KeyedCurveBox } from '@/lib/graphCurves'
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
 import type { WorkflowProblem } from '@/lib/workflows'
@@ -24,7 +25,7 @@ import {
 } from './drawerModel'
 import { YamlFixButton } from './DrawerShell'
 import { edgeAriaLabel, GRAPH_ARIA_LABEL_CONFIG, GRAPH_ARIA_LABEL_CONFIG_READONLY, GRAPH_EDITOR_ARIA_LABEL, nodeAriaLabel, panelActionFromKeyDown } from './graphA11y'
-import { drawnEdge, flowHandles, isShapeNode, nodeSize, routedPoints } from './graphLayout'
+import { drawnEdge, edgeTangent, flowHandles, isShapeNode, nodeSize, routedPoints } from './graphLayout'
 import {
   addAskPath, addNodeAtFreeSpot, autoLayout, moveManyFromDrag, type NewNodeType, parseWorkflowGraph, placeNodes, type WorkflowGraph,
 } from './graphYaml'
@@ -51,6 +52,8 @@ const edgeTypes = { routed: RoutedEdge }
 const EDGE_MARKER = { type: MarkerType.ArrowClosed, width: 16, height: 16 }
 const BACK_EDGE_MARKER = { ...EDGE_MARKER, color: 'var(--warning-text)' }
 
+/** 노드 보이기 시야 이동 애니메이션 길이(ms) */
+const REVEAL_DURATION = 250
 /** 배율 한계 — ReactFlow 기본값(0.5·2) 그대로. 맞춤 계산과 확대·축소 한계 판단이 ReactFlow minZoom·maxZoom 이 함께 쓴다 */
 const MIN_ZOOM = 0.5
 const MAX_ZOOM = 2
@@ -204,8 +207,10 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   const { positions, layout, view } = placed
   // 화면에 그리는 노드는 보이는 것(view.nodes)뿐이다 — 접혀 숨은 질문 노드는 positions 에도 없다.
   // width·height 를 배치 계산의 nodeSize 와 같게 주어 그려진 상자가 겹침 검사의 상자와 똑같게 한다.
+  // 질문 노드(layout.questionKeys)는 알약 크기 — 크기·손잡이 모두 같은 질문 여부로 잰다(WP-2184)
   const derivedNodes: Node<FlowNodeData>[] = useMemo(() => view.nodes.map((n) => {
-    const size = nodeSize(n)
+    const question = layout.questionKeys.has(n.key)
+    const size = nodeSize(n, { question })
     const roleName = n.role ? roleNames.get(n.role) ?? n.role : undefined
     const problem = problemLevels.get(n.key)
     return {
@@ -214,13 +219,14 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
       position: positions.get(n.key) ?? { x: 0, y: 0 },
       width: size.width,
       height: size.height,
-      handles: flowHandles(n),
+      handles: flowHandles(n, { question }),
       data: {
         node: n,
         roleName,
         askHost: !showAsk && view.askHosts.has(n.key),
         commonRecovery: n.key === view.commonErrorTo,
         problem,
+        question,
       },
       // 스크린리더용 한국어 이름(표시 이름, 담당) — React Flow 기본은 영어 안내라 직접 준다(WP-2052). 검사 결과가 있으면 끝에 붙인다(WP-2091)
       ariaLabel: nodeAriaLabel(n, roleName, problem),
@@ -230,12 +236,16 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
       draggable: n.virtual || showAsk ? false : undefined,
       connectable: n.virtual ? false : undefined,
     }
-  }), [view, positions, roleNames, selected, showAsk, problemLevels])
+  }), [view, layout, positions, roleNames, selected, showAsk, problemLevels])
   // 드래그 중 노드가 커서를 따라오려면 ReactFlow 가 바뀐 좌표를 들고 있어야 한다(v12 의 제어 노드는 onNodesChange 가 적용해야 움직인다).
   // YAML 에서 만든 노드가 바뀌면 지역 상태를 다시 맞춘다 — 드래그가 끝나면 moveManyFromDrag 가 YAML 을 고쳐 같은 좌표로 수렴한다.
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<FlowNodeData>>(derivedNodes)
   useEffect(() => { setNodes(derivedNodes) }, [derivedNodes, setNodes])
   // 노드를 캔버스 안에 들이는 시야 이동 — 지금 캔버스 크기 기준으로 그 노드 상자를 재서 벗어난 만큼만 옮긴다(effect 와 크기 변화 뒤 재맞춤이 함께 쓴다)
+  // 진행 중인 노드 보이기 이동의 목표 시야와 끝나는 시각(WP-2184) — 이동 애니메이션 도중에는 getViewport·flowToScreenPosition 이
+  // 보간 중간값이다(d3 가 이동하며 배율을 잠깐 낮췄다 되돌린다). 그 사이 다시 맞추면(시트 높이·캔버스 크기 변화) 낮아진 배율을 목표로 굳혀
+  // 사용자가 확대한 배율이 169% → 167% 로 줄었다. 애니메이션이 끝나기 전에는 이 목표 시야를 기준으로 계산한다.
+  const revealTarget = useRef<{ viewport: { x: number; y: number; zoom: number }; until: number } | null>(null)
   const applyReveal = useCallback((key: string) => {
     const canvas = canvasRef.current
     if (!canvas) return
@@ -246,16 +256,21 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
       ? visibleAboveSheet(fullRect, drawerElRef.current?.offsetHeight ?? null, { sheetBottomGap: Math.max(0, window.innerHeight - fullRect.bottom) })
       : fullRect
     const bounds = flow.getNodesBounds([key])
-    // 화면 좌표는 두 점 다 flowToScreenPosition 으로 받아야 한다 — bounds 는 그래프 단위라 배율이 1 이 아니면
-    // 크기에 배율이 빠져 모자란 만큼만 옮기고 노드 오른쪽이 캔버스 밖에 남는다(WP-2039, 배율 2 에서 142px 부족).
-    const topLeft = flow.flowToScreenPosition({ x: bounds.x, y: bounds.y })
-    const bottomRight = flow.flowToScreenPosition({ x: bounds.x + bounds.width, y: bounds.y + bounds.height })
+    const pending = revealTarget.current
+    const view = pending && performance.now() < pending.until ? pending.viewport : flow.getViewport()
+    // 화면 좌표는 두 점 다 배율을 곱해 구한다 — bounds 는 그래프 단위라 배율이 1 이 아니면 크기에 배율이 빠져 모자란 만큼만 옮기고
+    // 노드 오른쪽이 캔버스 밖에 남는다(WP-2039, 배율 2 에서 142px 부족). ReactFlow 는 캔버스를 꽉 채우므로 캔버스 왼쪽 위가 화면 원점이다
+    // (flowToScreenPosition 과 같은 식이되, 이동 중이면 지금 값이 아니라 목표 시야를 쓴다).
+    const toScreen = (px: number, py: number) => ({ x: fullRect.left + view.x + px * view.zoom, y: fullRect.top + view.y + py * view.zoom })
+    const topLeft = toScreen(bounds.x, bounds.y)
+    const bottomRight = toScreen(bounds.x + bounds.width, bounds.y + bounds.height)
     const nodeRect = { left: topLeft.x, top: topLeft.y, right: bottomRight.x, bottom: bottomRight.y }
     // 위쪽은 왼쪽 위 도구 패널(TOOLS_TOP_INSET)이 덮는 만큼 비운다. 시트가 떠 있어 보이는 띠가 노드보다 낮으면 세로로는 옮기지 않는다(WP-2178).
     const { dx, dy } = revealOffset(canvasRect, nodeRect, undefined, { topInset: TOOLS_TOP_INSET, holdIfCramped: sheetOpenRef.current })
     if (dx !== 0 || dy !== 0) {
-      const { x, y, zoom } = flow.getViewport()
-      void flow.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 250 })
+      const next = { x: view.x + dx, y: view.y + dy, zoom: view.zoom }
+      revealTarget.current = { viewport: next, until: performance.now() + REVEAL_DURATION }
+      void flow.setViewport(next, { duration: REVEAL_DURATION })
     }
   }, [flow, sheetOpenRef])
   // 서랍을 연 직후 크기 변화에서 다시 맞출 노드와 그 마감 시각
@@ -313,11 +328,20 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     // 출발·도착 쌍마다 ask 가 아닌 선이 있는지 — 선마다 view.edges 를 훑지 않도록 미리 모은다
     const pairKey = (from: string, to: string) => `${from}\u0000${to}`
     const nonAskPairs = new Set(view.edges.filter((x) => x.kind !== 'ask').map((x) => pairKey(x.from, x.to)))
+    // 곡선이 피할 노드 상자 — 그리는 자리(positions)와 배치 크기(layout.sizes). 간선마다 양 끝 노드만 뺀다(WP-2184)
+    const boxes: KeyedCurveBox[] = []
+    for (const [key, { x, y }] of positions) {
+      const size = layout.sizes.get(key)
+      if (size) boxes.push({ key, x, y, width: size.width, height: size.height })
+    }
     return layout.edges.map((e) => {
       // 되돌림·점선·손잡이는 그린 자리로 한 번에 정한다(양 끝이 배치 자리를 벗어났으면 두 노드 가운데 y 로 가른다)
       const { back, dashed, sourceHandle, targetHandle } = drawnEdge(e, positions, layout)
       // 합친 묶음이 모두 질문 경로 선이면 접근 이름을 「(질문)」으로 읽는다 — 묶음에는 종류가 없어 원래 간선에서 본다
       const askOnly = !nonAskPairs.has(pairKey(e.from, e.to))
+      const points = routedPoints(e, layout, shapeKeys)
+      // 돌아오는 질문 선은 배치가 라벨 자리를 비웠다(labelPos null) — 끌어 옮긴 대체 경로에서도 라벨을 그리지 않게 글자를 비운다
+      const label = e.question && e.labelPos === null ? '' : e.label
       return {
       id: e.id,
       source: e.from,
@@ -327,10 +351,10 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
       targetHandle,
       // 스크린리더용 한국어 이름(출발 → 도착, WP-2052)
       ariaLabel: edgeAriaLabel({ id: e.id, from: e.from, to: e.to, label: e.label, kind: askOnly ? 'ask' : 'outcome' }, nodeNames),
-      // 되돌림 선은 화살촉도 선과 같은 글자 강도 색으로 — 기본 화살촉(회색)이면 선과 따로 보인다
+      // 되돌림 선은 화살촉도 선과 같은 글자 강도 색으로 — 기본 화살촉(회색)이면 선과 따로 보인다(질문 선은 drawnEdge 가 back=false 로 준다)
       markerEnd: back ? BACK_EDGE_MARKER : EDGE_MARKER,
       data: {
-        label: e.label, points: routedPoints(e, layout, shapeKeys), labelPos: e.labelPos, back, dashed,
+        label, points, path: edgeCurve(points, boxes, e.from, e.to, edgeTangent(e)), labelPos: e.labelPos, back, dashed, question: e.question,
         fromAt: layout.positions.get(e.from), toAt: layout.positions.get(e.to),
       },
       }
@@ -488,8 +512,13 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             fitViewOptions={FIT_VIEW_OPTIONS}
             minZoom={MIN_ZOOM}
             maxZoom={MAX_ZOOM}
-            // 사용자가 일으킨 이동(event 있음)·노드 끌기 뒤로는 크기 변화에 다시 맞추지 않는다(WP-2178) — 프로그램 이동(fitView·시야 옮기기)은 event 가 null
-            onMoveStart={(event) => { if (event) viewTouched.current = true }}
+            // 사용자가 일으킨 이동(event 있음)·노드 끌기 뒤로는 크기 변화에 다시 맞추지 않는다(WP-2178) — 프로그램 이동(fitView·시야 옮기기)은 event 가 null.
+            // 사용자 이동이면 진행 중인 노드 보이기의 목표 시야도 버린다(WP-2184 리뷰) — 남기면 다음 보이기 계산이 옛 목표를 기준으로 해 사용자 시야를 되돌린다
+            onMoveStart={(event) => {
+              if (!event) return
+              viewTouched.current = true
+              revealTarget.current = null
+            }}
             onNodeDragStart={() => { viewTouched.current = true }}
             nodesDraggable={!readOnly}
             nodesConnectable={!readOnly}
