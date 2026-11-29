@@ -22,8 +22,8 @@ import java.util.Set;
  * @param nodeStatus 지금 node_run 의 status
  * @param nodeAssignees 지금 node_run 의 assignee_ids
  * @param issueAssignees 지금 이슈 담당(순서 유지 — start 의 매치 순서가 이 순서다)
- * @param lastAssigneesByNode 노드 키 → 그 노드의 가장 최근 node_run 담당(keep 기준). 지금 노드 자신으로 돌아가는 keep 이 있으면 지금
- *     노드의 담당도 들어 있어야 한다
+ * @param lastAssigneesByNode 노드 키 → 그 노드의 가장 최근 node_run 담당(keep 기준, 생략 규칙의 ② 도착 노드 이전 담당 기준). 지금
+ *     노드 자신으로 돌아가는 keep 이 있으면 지금 노드의 담당도 들어 있어야 한다
  * @param context 실행 context(노드 키 → 출력 맵)
  */
 public record RunState(

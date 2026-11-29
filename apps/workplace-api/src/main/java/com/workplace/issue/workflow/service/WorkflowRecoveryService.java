@@ -149,7 +149,9 @@ public class WorkflowRecoveryService {
    */
   private void retry(Context c, String comment) {
     if (!NodeTypes.isTask(c.node())) {
-      // 연쇄를 멈추게 한 이동의 assignTo 는 남아 있지 않다 — 생략(지금 방문 담당 기준)으로 보고, 못 정하면 도착 노드 역할에서 고른다.
+      // 연쇄를 멈추게 한 이동의 assignTo 는 남아 있지 않다 — 생략 규칙(① 지금 담당이 역할에 있으면 그대로 → ② 도착 노드의 이전 담당 →
+      // ③ 역할 구성원 한 명이면 자동)을 따른다. 복구는 담당을 보내지 않으므로 ③ 이 여럿이면 WORKFLOW_ASSIGNEE_REQUIRED 로 거절된다.
+      // ON_ERROR 의 assignTo 생략도 같은 규칙이다(WP-2183).
       relocate(
           c,
           withRoleFallback(c, new Outcome(RECOVER_OUTCOME, c.node().key(), null, false, null)),

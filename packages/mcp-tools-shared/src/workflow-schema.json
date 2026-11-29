@@ -113,7 +113,7 @@
       "additionalProperties": false,
       "properties": {
         "to": { "type": "string", "description": "도착 노드 키" },
-        "assignTo": { "type": "string", "description": "넘길 때 담당을 바꿀 역할 키(keep 은 그대로)" },
+        "assignTo": { "type": "string", "description": "넘길 때 담당을 정할 역할 키(keep 은 도착 노드의 이전 담당). 생략하면 지금 담당이 다음 노드 역할이면 그대로, 아니면 그 노드의 이전 담당, 없으면 그 역할 구성원(여럿이면 고름)" },
         "requireComment": { "type": "boolean", "description": "의견을 꼭 적어야 하는지(기본 false)" },
         "name": { "type": "string", "minLength": 1, "maxLength": 40, "description": "표시 이름" }
       }
@@ -124,7 +124,7 @@
       "additionalProperties": false,
       "properties": {
         "to": { "type": "string" },
-        "assignTo": { "type": "string" }
+        "assignTo": { "type": "string", "description": "생략하면 결과의 assignTo 생략과 같은 규칙(지금 담당 → 도착 노드 이전 담당 → 역할 구성원)" }
       }
     },
     "Timeout": {

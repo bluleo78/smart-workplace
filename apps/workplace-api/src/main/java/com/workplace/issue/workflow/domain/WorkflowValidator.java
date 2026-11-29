@@ -448,7 +448,10 @@ public final class WorkflowValidator {
     }
   }
 
-  /** assignTo 의 역할 참조와, 도착 task 역할과 구성원이 겹치는지. keep·생략은 실행 검증 몫이다. */
+  /**
+   * assignTo 의 역할 참조와, 도착 task 역할과 구성원이 겹치는지. keep 은 실행 검증 몫이고, 생략은 늘 도착 역할에서 정해지므로(지금 담당 → 이전 담당 →
+   * 역할 구성원, WP-2183) 겹침 검사 대상이 아니다.
+   */
   private void checkAssign(String assignTo, String to, List<String> path, String nodeKey) {
     if (assignTo == null || "keep".equals(assignTo)) {
       return;
