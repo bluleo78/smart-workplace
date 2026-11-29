@@ -1754,4 +1754,61 @@ class WorkflowValidatorTest {
 
     assertThat(with(validate(yaml), "LOOP_WITHOUT_MAX_VISITS")).hasSize(1);
   }
+
+  @Test
+  @DisplayName(
+      "WP-2193: 질문 경로 없음·없는 노드·context 문구는 괄호 밖에 영어 키(human_task·ask·nodes·context·outputs)를 쓰지 않는다")
+  void messagesAvoidEnglishKeys() {
+    List<WorkflowProblem> all = new java.util.ArrayList<>();
+    // 질문 경로 없음(ASK_PATH_MISSING)
+    all.addAll(
+        validate(
+            wf(
+                ROLES_OWNER,
+                START_NODE
+                    + "  work: { type: agent_task, role: owner, outcomes: { done: { to: end } } }\n"
+                    + END_NODE,
+                START_TO_WORK)));
+    // 없는 노드로 이동(REF_NODE_UNKNOWN)
+    all.addAll(
+        validate(
+            wf(
+                ROLES_OWNER,
+                START_NODE
+                    + "  work:\n    type: human_task\n    role: owner\n    outcomes:\n      done: { to: ghost }\n"
+                    + END_NODE,
+                START_TO_WORK)));
+    // decision 조건 context 문구 셋(읽을 수 없음·없는 노드·없는 출력)
+    for (String ref : List.of("plan", "ghost.doc", "plan.nope")) {
+      List<WorkflowProblem> found = validate(contextDoc(ref, "5"));
+      // 입력마다 REF_CONTEXT_UNKNOWN 이 실제로 나와야 세 문구가 모두 검사된다.
+      assertThat(found).extracting(WorkflowProblem::code).contains("REF_CONTEXT_UNKNOWN");
+      all.addAll(found);
+    }
+    // start 조건의 context(START_CONTEXT_UNAVAILABLE)
+    all.addAll(
+        validate(
+            wf(
+                ROLES_OWNER,
+                START_NODE + WORK + END_NODE,
+                START_TO_WORK + "  - { when: { context: work.flag, equals: 2 }, to: work }\n")));
+
+    List<String> codes =
+        List.of(
+            "ASK_PATH_MISSING",
+            "REF_NODE_UNKNOWN",
+            "REF_CONTEXT_UNKNOWN",
+            "START_CONTEXT_UNAVAILABLE");
+    assertThat(all).extracting(WorkflowProblem::code).containsAll(codes);
+    for (WorkflowProblem p : all) {
+      if (!codes.contains(p.code())) {
+        continue;
+      }
+      // 끝의 「(YAML: …)」 안내만 허용 — 다른 괄호 안까지 지우면 영어 키를 놓친다.
+      String outside = p.message().replaceAll("\\(YAML[^)]*\\)\\.?\\s*$", "");
+      assertThat(outside)
+          .as("%s: %s", p.code(), p.message())
+          .doesNotContain("human_task", "'ask'", "nodes", "context", "outputs", "assigneeRole");
+    }
+  }
 }
