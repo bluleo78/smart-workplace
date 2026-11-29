@@ -18,6 +18,7 @@ import {
   setDecisionDefaultTo, updateDecisionCondition, type WorkflowGraph,
 } from './graphYaml'
 import { MoveButtons } from './MoveButtons'
+import { useRowFocus } from './rowFocus'
 import { useAutoOpen } from './useAutoOpen'
 import { workflowSelectClass } from './WorkflowVersions'
 
@@ -150,7 +151,7 @@ function InlineSelect({ label, value, options, fallbackLabel, disabled, onChange
  * 펼치면 문장 그대로 [노드 · 출력 ▾] 조사 [값] [비교 ▾] 「이면」, 「→ [노드 ▾]」, 아래에 위로·아래로·휴지통.
  * 값 칸은 출력 유형을 따른다 — 선택: 항목 select, 숫자: 수 입력 + 비교, 텍스트: 입력(비어 있으면이면 없음) + 비교, 체크박스·URL: 비교만.
  */
-function ConditionRow({ condition, count, graph, candidates, targetOptions, readOnly, open, onOpenChange, problems, onUpdate, onMove, onRemove }: {
+function ConditionRow({ condition, count, graph, candidates, targetOptions, readOnly, open, onOpenChange, problems, onUpdate, onMove, onRemove, focusDir, focusHead, onFocused }: {
   condition: BranchCondition
   /** 전체 줄 수 — 끝 줄 「아래로」를 끈다 */
   count: number
@@ -166,6 +167,10 @@ function ConditionRow({ condition, count, graph, candidates, targetOptions, read
   onUpdate: (patch: { context?: string; op?: CompareKey; value?: ConditionValue; to?: string }) => void
   onMove: (dir: -1 | 1) => void
   onRemove: () => void
+  /** 옮긴 뒤 이 줄의 단추가 받을 초점 방향·삭제 뒤 머리 초점(WP-2194) */
+  focusDir?: -1 | 1
+  focusHead?: boolean
+  onFocused: () => void
 }) {
   const n = condition.index + 1
   const target = graph.nodes.find((node) => node.key === condition.to)
@@ -184,6 +189,8 @@ function ConditionRow({ condition, count, graph, candidates, targetOptions, read
       open={open}
       onOpenChange={onOpenChange}
       removeLabel={`조건 ${n} 삭제`}
+      focusHead={focusHead}
+      onFocused={onFocused}
     >
       {context && info && (
         <ConditionSentenceFields
@@ -206,7 +213,7 @@ function ConditionRow({ condition, count, graph, candidates, targetOptions, read
         <MoveButtons
           index={condition.index} count={count} readOnly={readOnly} size="xs"
           edgeReasons={{ first: '맨 위 조건입니다', last: '맨 아래 조건입니다' }}
-          onMove={onMove}
+          onMove={onMove} focusDir={focusDir} onFocused={onFocused}
         />
         <Button
           type="button" variant="ghost" size="icon-xs"
@@ -348,6 +355,9 @@ export function DecisionConditionsSection({ nodeKey, yaml, graph, readOnly, onCh
     },
   })
 
+  // 옮기기·지우기 뒤 키보드 초점 배선(WP-2194) — 다시 그린 뒤 해당 줄이 받고 지운다(「+ 조건」은 지우기 처리에서 바로 받는다)
+  const { addRef, rowFocus, afterMove, afterRemove } = useRowFocus(yaml)
+
   // 새 조건의 도착 — 그 밖이면과 같은 노드, 없으면(또는 후보 밖이면) 첫 후보
   const newTarget = targets.find((t) => t.key === defaultTo) ?? targets[0]
   const addRefused = candidates.length === 0 ? REFUSE_NO_ANCESTOR_OUTPUT : !newTarget ? REFUSE_NO_TARGET : null
@@ -360,6 +370,7 @@ export function DecisionConditionsSection({ nodeKey, yaml, graph, readOnly, onCh
       action={
         <DisabledReasonTooltip reason={addRefused} label="+ 조건">
           <Button
+            ref={addRef}
             type="button" variant="ghost" size="xs" className="pointer-coarse:h-10"
             disabled={readOnly || addRefused !== null}
             onClick={() => {
@@ -395,13 +406,16 @@ export function DecisionConditionsSection({ nodeKey, yaml, graph, readOnly, onCh
             const next = moveDecisionCondition(yaml, nodeKey, condition.index, dir)
             if (next === yaml) return
             setOpenSet((prev) => swapOpen(prev, condition.index, condition.index + dir))
+            afterMove(condition.index, dir, next)
             setStaleProblems(new Set(problems.map((p) => p.problem)))
             onChange(next)
           }}
+          {...rowFocus(condition.index)}
           onRemove={() => {
             const next = removeDecisionCondition(yaml, nodeKey, condition.index)
             if (next === yaml) return
             setOpenSet((prev) => shiftAfterRemove(prev, condition.index))
+            afterRemove(condition.index, conditions.length, next)
             setStaleProblems(new Set(problems.map((p) => p.problem)))
             onChange(next)
           }}

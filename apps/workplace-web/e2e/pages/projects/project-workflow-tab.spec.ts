@@ -480,6 +480,47 @@ test('workflowGraph_keyboardEnter_opensPanel', { tag: '@input' }, async ({ authe
   await expect(page.getByRole('complementary', { name: '노드 설정' })).toBeVisible()
 })
 
+// WP-2194 — 시작 단계 줄을 키보드로 위로 옮겨도 초점이 옮겨 간 줄의 「위로」 단추에 남는다(실제 브라우저의 초점 처리)
+test('startSteps_keyboardMoveUp_keepsFocus', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page, [
+    'name: 작업 정리',
+    'roles:',
+    '  lead: { name: 팀장 }',
+    '  planner: { name: 기획자 }',
+    '  dev: { name: 개발자 }',
+    'nodes:',
+    '  start: { type: start, name: 시작 }',
+    '  a: { type: agent_task, name: 분류, role: lead, outcomes: { ok: { to: end } } }',
+    '  b: { type: agent_task, name: 기획, role: planner, outcomes: { ok: { to: end } } }',
+    '  c: { type: agent_task, name: 개발, role: dev, outcomes: { ok: { to: end } } }',
+    '  end: { type: end, name: 끝 }',
+    'start:',
+    '  - { when: { assigneeRole: lead }, to: a }',
+    '  - { when: { assigneeRole: planner }, to: b }',
+    '  - { when: { assigneeRole: dev }, to: c }',
+  ].join('\n'))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow')
+  const node = page.locator('.react-flow__node').filter({ hasText: '시작' }).first()
+  await expect(node).toBeVisible()
+  await node.focus()
+  await page.keyboard.press('Enter')
+  const section = page.getByRole('complementary', { name: '노드 설정' }).getByRole('region', { name: '시작 단계' })
+  const heads = section.locator('button[aria-expanded]')
+  await expect(heads).toHaveCount(3)
+  // 마지막 줄을 펼쳐 그 줄의 「위로」에 초점을 두고 Enter
+  await heads.nth(2).click()
+  const up = section.getByRole('button', { name: '위로', exact: true })
+  await up.focus()
+  await page.keyboard.press('Enter')
+  // 옮겨 간 줄(개발)이 둘째 줄이 되고, 초점은 그 줄(머리가 「개발」인 접이식)의 「위로」 에 있다
+  await expect(heads.nth(1)).toContainText('개발')
+  const movedUp = section.locator('[data-state]').filter({ has: page.locator('button[aria-expanded]', { hasText: '개발' }) }).getByRole('button', { name: '위로', exact: true })
+  await expect(movedUp).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(heads.nth(0)).toContainText('개발')
+})
+
 // WP-2052 — 화살표로 옮긴 노드 자리는 YAML 에 저장되어, 다른 노드를 골라 다시 그려져도 되돌아가지 않는다
 test('workflowGraph_keyboardMove_persistsAfterRedraw', { tag: '@input' }, async ({ authenticatedPage: page }) => {
   await mockWorkflow(page, 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task\n  other:\n    type: agent_task\nlayout:\n  review: { x: 0, y: 0 }\n  other: { x: 0, y: 200 }')

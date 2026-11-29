@@ -14,6 +14,7 @@ import {
 import { LabeledSelect } from './LabeledSelect'
 import { MoveButtons } from './MoveButtons'
 import { WORKING_TYPES } from './nodeFields'
+import { useRowFocus } from './rowFocus'
 import { useAutoOpen } from './useAutoOpen'
 
 /**
@@ -39,7 +40,7 @@ function nextStartRole(roles: readonly { key: string }[], steps: readonly StartS
  * 「담당」 역할(역할 조건만)·「다음」 노드·「위로」「아래로」. 목록에 없는 값(roles 에 없는 역할·없는 노드)도 지금 값으로 보이게
  * select 에 한 항목으로 더한다 — 그러지 않으면 다른 값이 보이고, 다른 칸을 고칠 때 엉뚱한 값이 써질 수 있다.
  */
-function StartStepRow({ step, count, graph, targets, readOnly, open, onOpenChange, problems, onUpdate, onMove, onRemove }: {
+function StartStepRow({ step, count, graph, targets, readOnly, open, onOpenChange, problems, onUpdate, onMove, onRemove, focusDir, focusHead, onFocused }: {
   step: StartStep
   /** 전체 줄 수 — 끝 줄 「아래로」를 끈다 */
   count: number
@@ -53,6 +54,10 @@ function StartStepRow({ step, count, graph, targets, readOnly, open, onOpenChang
   onUpdate: (patch: { role?: string; to?: string }) => void
   onMove: (dir: -1 | 1) => void
   onRemove: () => void
+  /** 옮긴 뒤 이 줄의 단추가 받을 초점 방향·삭제 뒤 머리 초점(WP-2194) */
+  focusDir?: -1 | 1
+  focusHead?: boolean
+  onFocused: () => void
 }) {
   const id = useId()
   const role = step.role === undefined ? undefined : graph.roles.find((r) => r.key === step.role)
@@ -70,6 +75,8 @@ function StartStepRow({ step, count, graph, targets, readOnly, open, onOpenChang
       onRemove={onRemove}
       removeLabel={roleName !== undefined ? `${roleName} 조건 지우기` : `${title} 지우기`}
       removeDisabled={readOnly}
+      focusHead={focusHead}
+      onFocused={onFocused}
     >
       <div className="grid grid-cols-2 gap-x-2 gap-y-2">
         {step.kind === 'role' && (
@@ -95,7 +102,7 @@ function StartStepRow({ step, count, graph, targets, readOnly, open, onOpenChang
       </div>
       {/* 평가 순서(위에서 아래로 첫 맞는 조건)를 바꾸는 단추 — 첫 줄 위로·끝 줄 아래로는 꺼진다 */}
       <div className="flex gap-2">
-        <MoveButtons index={step.index} count={count} readOnly={readOnly} size="sm" onMove={onMove} />
+        <MoveButtons index={step.index} count={count} readOnly={readOnly} size="sm" onMove={onMove} focusDir={focusDir} onFocused={onFocused} />
       </div>
       <FieldProblems problems={problems} />
     </CollapsibleRow>
@@ -160,6 +167,9 @@ export function StartStepsSection({ yaml, graph, readOnly, onChange, problems, f
     },
   })
 
+  // 옮기기·지우기 뒤 키보드 초점 배선(WP-2194) — 다시 그린 뒤 해당 줄이 받고 지운다(「+ 조건」은 지우기 처리에서 바로 받는다)
+  const { addRef, rowFocus, afterMove, afterRemove } = useRowFocus(yaml)
+
   const noRole = graph.roles.length === 0
   // 새 조건의 기본 도착 — 첫 일하는 노드, 없으면 첫 후보
   const defaultTarget = targets.find((n) => WORKING_TYPES.has(n.type)) ?? targets[0]
@@ -174,6 +184,7 @@ export function StartStepsSection({ yaml, graph, readOnly, onChange, problems, f
       action={
         <DisabledReasonTooltip reason={addRefused} label="+ 조건">
           <Button
+            ref={addRef}
             type="button" variant="ghost" size="sm" className="pointer-coarse:h-10"
             disabled={readOnly || noRole || !defaultTarget}
             onClick={() => {
@@ -205,13 +216,16 @@ export function StartStepsSection({ yaml, graph, readOnly, onChange, problems, f
             const next = moveStartStep(yaml, step.index, dir)
             if (next === yaml) return
             setOpenSet((prev) => swapOpen(prev, step.index, step.index + dir))
+            afterMove(step.index, dir, next)
             hideCurrentProblems()
             onChange(next)
           }}
+          {...rowFocus(step.index)}
           onRemove={() => {
             const next = removeStartStep(yaml, step.index)
             if (next === yaml) return
             setOpenSet((prev) => shiftAfterRemove(prev, step.index))
+            afterRemove(step.index, steps.length, next)
             hideCurrentProblems()
             onChange(next)
           }}

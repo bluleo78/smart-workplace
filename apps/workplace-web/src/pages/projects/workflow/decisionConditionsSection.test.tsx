@@ -2,7 +2,7 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useMemo, useState } from 'react'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
 import type { WorkflowProblem } from '@/lib/workflows'
@@ -11,6 +11,14 @@ import { renderWithProviders } from '@/test/renderWithProviders'
 import type { DrawerFocus } from './drawerModel'
 import { parseWorkflowGraph, REFUSE_NO_ANCESTOR_OUTPUT } from './graphYaml'
 import { NodeDrawer } from './NodeDrawer'
+
+// jsdom 은 :focus-visible 판정이 믿을 수 없어, 키보드/마우스 여부를 테스트가 정한다(WP-2194)
+const kb = vi.hoisted(() => ({ value: true }))
+vi.mock('@/hooks/useRestoreFocusOnExit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/useRestoreFocusOnExit')>()),
+  isKeyboardFocused: () => kb.value,
+}))
+beforeEach(() => { kb.value = true })
 
 const YAML = `schema: genia/workflow@1
 name: 흐름
@@ -311,4 +319,48 @@ it('numberOutput_quotedNumber_changeCompare_writesNumber', async () => {
   const compare = within(section()).getByRole('combobox', { name: '조건 2 비교 고르기' })
   fireEvent.change(compare, { target: { value: options(compare).indexOf('이상').toString() } })
   expect(conditionsOf(onYaml.mock.lastCall![0])[1].when).toEqual({ context: 'classify.hours', gte: 5 })
+})
+
+// WP-2194 — 옮기기·지우기 뒤 키보드 초점이 사라지지 않는다
+it('moveDown_keepsFocusOnDownOrUpButton', async () => {
+  renderWithProviders(<Harness />)
+  await userEvent.click(heads()[0])
+  await userEvent.click(within(section()).getByRole('button', { name: '아래로' }))
+  // 둘째 줄이 되면 「아래로」가 꺼지므로(맨 아래) 초점은 「위로」
+  expect(heads()[1].textContent).toBe('「분류」의 규모가 「큼」이면 → 기획')
+  expect(document.activeElement).toBe(within(section()).getByRole('button', { name: '위로' }))
+})
+
+// WP-2194 — 「+ 조건」이 이유로 꺼져 있을 때 마지막 줄을 지우면 초점이 이유 감싸개에 남는다
+it('remove_lastRow_addDisabledWithReason_focusesReasonWrapper', async () => {
+  const y = YAML.replace(/ {4}outputs:\n(?: {6}.*\n){3}/, '').replace(/ {6}- \{ when: \{ context: classify.hours.*\n/, '')
+  renderWithProviders(<Harness initial={y} />)
+  await userEvent.click(heads()[0])
+  await userEvent.click(within(section()).getByRole('button', { name: '조건 1 삭제' }))
+  expect(heads()).toHaveLength(0)
+  expect(document.activeElement).toBe(within(section()).getByRole('button', { name: `+ 조건 — ${REFUSE_NO_ANCESTOR_OUTPUT}` }))
+})
+
+// WP-2194 — 마우스로 지우면 이유 감싸개로 초점을 주지 않는다
+it('remove_lastRow_addDisabled_byMouse_doesNotFocusReasonWrapper', async () => {
+  kb.value = false
+  const y = YAML.replace(/ {4}outputs:\n(?: {6}.*\n){3}/, '').replace(/ {6}- \{ when: \{ context: classify.hours.*\n/, '')
+  renderWithProviders(<Harness initial={y} />)
+  await userEvent.click(heads()[0])
+  await userEvent.click(within(section()).getByRole('button', { name: '조건 1 삭제' }))
+  expect(heads()).toHaveLength(0)
+  const wrapper = within(section()).getByRole('button', { name: `+ 조건 — ${REFUSE_NO_ANCESTOR_OUTPUT}` })
+  expect(document.activeElement).not.toBe(wrapper)
+  expect(screen.queryByRole('tooltip')).toBeNull()
+})
+
+it('remove_focusesRowHead_thenAddButton', async () => {
+  renderWithProviders(<Harness />)
+  await userEvent.click(heads()[0])
+  await userEvent.click(within(section()).getByRole('button', { name: '조건 1 삭제' }))
+  expect(heads()).toHaveLength(1)
+  expect(document.activeElement).toBe(heads()[0])
+  await userEvent.click(heads()[0])
+  await userEvent.click(within(section()).getByRole('button', { name: '조건 1 삭제' }))
+  expect(document.activeElement).toBe(within(section()).getByRole('button', { name: '+ 조건' }))
 })
