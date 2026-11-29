@@ -554,4 +554,37 @@ describe('워크플로우 사람 차례 배너', () => {
     setup(run())
     expect(await screen.findByText('· 방금 전')).toBeInTheDocument()
   })
+
+  // WP-2183: 서버가 다음 담당을 자동으로 정한 결과(후보 1명·필수 아님) — 필수 표시 없이 고르지 않고 바로 넘기고, 담당은 서버가 정하므로 assigneeIds 를 보내지 않는다.
+  test('nextAssignee_singleCandidateNotRequired_movesWithoutPick', async () => {
+    const moves: Record<string, unknown>[] = []
+    const p = { ...me, id: 5, name: '개발자', kind: 'HUMAN' }
+    setup(run({ outcomes: [outcome({ candidateAssignees: [p], assigneeRequired: false })] }), moves)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'answered' }))
+    // 「다음 담당」 이 필수 항목 안내에 없다.
+    expect(screen.queryByText(/필수 항목\(.*다음 담당/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '넘기기' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '넘기기' }))
+    await waitFor(() => expect(moves).toHaveLength(1))
+    expect(moves[0].assigneeIds).toBeUndefined()
+  })
+
+  // WP-2183: 근거 없이 후보가 여럿이고 필수 — 고르기 전엔 넘기기가 막히고, 고른 후보 id 만 보낸다. 화면에 규칙 영어 키가 새지 않는다.
+  test('nextAssignee_manyCandidatesRequired_blocksUntilPicked', async () => {
+    const moves: Record<string, unknown>[] = []
+    const d1 = { ...me, id: 5, name: '개발자1', kind: 'HUMAN' }
+    const d2 = { ...me, id: 6, name: '개발자2', kind: 'HUMAN' }
+    setup(run({ outcomes: [outcome({ candidateAssignees: [d1, d2], assigneeRequired: true })] }), moves)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'answered' }))
+    expect(screen.getByRole('button', { name: '넘기기' })).toBeDisabled()
+    expect(screen.queryByText(/assignTo|keep/)).not.toBeInTheDocument()
+    await user.click(within(screen.getByRole('radiogroup', { name: '다음 담당' })).getByRole('radio', { name: '개발자2' }))
+    expect(screen.getByRole('button', { name: '넘기기' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '넘기기' }))
+    await waitFor(() => expect(moves).toHaveLength(1))
+    expect(moves[0].assigneeIds).toEqual([6])
+    expect(screen.queryByText(/assignTo|keep/)).not.toBeInTheDocument()
+  })
 })

@@ -104,7 +104,13 @@ public record WorkflowModel(
     }
   }
 
-  /** 결과 한 개의 이동: 도착 노드, 담당을 바꿀 역할(keep 은 그대로), 의견 필수 여부, 표시 이름(없으면 null — 화면은 key 로 대신한다). */
+  /**
+   * 결과 한 개의 이동: 도착 노드, 다음 담당(assignTo), 의견 필수 여부, 표시 이름(없으면 null — 화면은 key 로 대신한다).
+   *
+   * <p>assignTo 는 역할 키(그 역할 구성원 중에서) · {@code keep}(도착 노드의 이전 담당) · null(생략 — 지금 담당이 다음 역할에 있으면 그대로
+   * → 같은 실행에서 도착 노드의 이전 담당 → 역할 구성원, 한 명이면 자동·여럿이면 고르기, WP-2183). 이번 방문에 사람이 이슈에서 뺀 지금 담당은 자동으로
+   * 되살리지 않는 등 예외 규칙은 {@code AssigneeResolution}.
+   */
   public record Outcome(
       String key, String to, String assignTo, boolean requireComment, String name) {}
 
@@ -165,7 +171,7 @@ public record WorkflowModel(
   /** 기한: 지나면 {@code then}(remind|escalate). */
   public record Timeout(Duration after, String then) {}
 
-  /** onError 이동: 도착 노드와 담당을 바꿀 역할. */
+  /** onError 이동: 도착 노드와 다음 담당(assignTo — 결과의 assignTo 와 같은 뜻, 생략도 같은 규칙, WP-2183). */
   public record Target(String to, String assignTo) {}
 
   /** 편집기 좌표. */

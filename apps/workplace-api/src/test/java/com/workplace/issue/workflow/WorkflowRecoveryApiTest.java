@@ -346,6 +346,21 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName(
+      "ON_ERROR — onError 의 assignTo 를 생략하면 생략 규칙을 따른다: 지금 담당(bot)이 대상 역할 밖이고 구성원이 한 명이면 그 한 명이 맡는다(이전엔 422)")
+  void onError_omittedAssignTo_singleMemberAutoAssigns() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(yaml(bot, "\n    onError: { to: triage }"));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+
+    JsonNode v = ok(recover(issue, "ON_ERROR", null, null, 1), lead);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("triage");
+    List<Record> triage = nodeRuns(issue, "triage");
+    assertThat(triage.get(triage.size() - 1).get(NODE_RUN.ASSIGNEE_IDS)).containsExactly(lead);
+  }
+
+  @Test
   @DisplayName("ON_ERROR — 노드에 onError 가 없으면 422 WORKFLOW_NO_ON_ERROR, 아무것도 바뀌지 않는다")
   void onError_absent_422() {
     long bot = agent("EXTERNAL");
@@ -757,7 +772,8 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
             NODE_RUN.ERROR,
             NODE_RUN.LEFT_AT,
             NODE_RUN.VISIT_NO,
-            NODE_RUN.WAITING_REASON)
+            NODE_RUN.WAITING_REASON,
+            NODE_RUN.ASSIGNEE_IDS)
         .from(NODE_RUN)
         .join(WORKFLOW_RUN)
         .on(WORKFLOW_RUN.ID.eq(NODE_RUN.RUN_ID))
