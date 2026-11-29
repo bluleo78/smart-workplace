@@ -1669,6 +1669,64 @@ it('narrow_firstMeasure_doesNotMoveFocus', async () => {
   expect(document.body).toHaveFocus()
 })
 
+/**
+ * 폭을 테스트 중에 바꿀 수 있는 가짜 ResizeObserver(WP-2178 리뷰) — observe 때 지금 폭을 알리고, 돌려준 resizeTo 로 바꾼 폭을
+ * 지켜보는 모든 대상에 다시 알린다(960 을 넘나드는 창 줄이기를 흉내 낸다).
+ */
+function stubResizableWidth(initialWidth: number, height = 800) {
+  let width = initialWidth
+  const observers = new Set<{ cb: ResizeObserverCallback; targets: Element[]; self: ResizeObserver }>()
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      private entry: { cb: ResizeObserverCallback; targets: Element[]; self: ResizeObserver }
+      constructor(cb: ResizeObserverCallback) {
+        this.entry = { cb, targets: [], self: this as unknown as ResizeObserver }
+        observers.add(this.entry)
+      }
+      observe(target: Element) {
+        this.entry.targets.push(target)
+        this.entry.cb([{ target, contentRect: { width, height } } as unknown as ResizeObserverEntry], this.entry.self)
+      }
+      unobserve() {}
+      disconnect() {
+        observers.delete(this.entry)
+      }
+    },
+  )
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  return (next: number) => {
+    width = next
+    act(() => {
+      observers.forEach((o) => o.targets.forEach((target) => o.cb([{ target, contentRect: { width, height } } as unknown as ResizeObserverEntry], o.self)))
+    })
+  }
+}
+
+// WP-2178 리뷰 — 넘나들기 전부터 포커스가 body 였으면(아무것도 안 누름·캔버스 빈 곳 클릭) 창 폭만 바꿔도 보기 탭이 포커스를 가져가지 않는다.
+it('narrowCrossing_bodyFocus_doesNotMoveFocus', async () => {
+  const resizeTo = stubResizableWidth(1200)
+  renderWorkflow()
+  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  expect(screen.queryByTestId('workflow-header-main')).not.toBeInTheDocument()
+  expect(document.body).toHaveFocus()
+  resizeTo(900)
+  await screen.findByTestId('workflow-header-main')
+  expect(screen.getByRole('tab', { name: 'YAML' })).not.toHaveFocus()
+  expect(document.body).toHaveFocus()
+})
+
+// WP-2178 리뷰 — 바뀌는 머리 줄 안의 단추에 포커스가 있었으면 그 단추가 다른 트리로 바뀌어 떨어진 포커스를 선택된 보기 탭으로 옮긴다.
+it('narrowCrossing_focusInHeader_movesFocusToActiveTab', async () => {
+  const resizeTo = stubResizableWidth(1200)
+  renderWorkflow()
+  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  act(() => { screen.getByRole('button', { name: '워크플로우 만들기' }).focus() })
+  resizeTo(900)
+  await screen.findByTestId('workflow-header-main')
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'YAML' })).toHaveFocus())
+})
+
 // WP-2178 — 좁은 폭(탭 루트 폭 < 960): 머리 두 줄·바닥 저장 줄. 가짜 ResizeObserver 로 폭을 390 으로 알린다.
 it('narrow_headerTwoRows', async () => {
   stubChartResize(390, 800)

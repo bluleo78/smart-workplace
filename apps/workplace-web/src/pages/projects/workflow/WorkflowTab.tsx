@@ -57,7 +57,7 @@ const NO_CHANGES_REASON = '바꾼 내용이 없어 게시할 것이 없습니다
 
 /** 워크플로우 탭 머리 한 줄 — 선택기만 있는 빈 상태와 전체 머리가 같은 모양을 쓰게 한다. 좁으면 줄바꿈. */
 function WorkflowHeader({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">{children}</div>
+  return <div data-workflow-chrome="" className="flex flex-wrap items-center gap-2 border-b px-4 py-2">{children}</div>
 }
 
 /** 켜기·게시가 다른 워크플로우와 시작 조건이 겹쳐 거절됐는지(409, errors.code) — 초안 충돌(같은 409)과 구분한다. */
@@ -623,14 +623,34 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const [root, setRoot] = useState<HTMLDivElement | null>(null)
   const measuredNarrow = useNarrowWidth(root, HEADER_NARROW_WIDTH)
   const narrow = measuredNarrow === true
-  // 960px 를 넘나들면 머리 줄이 다른 트리로 바뀌어 그 안에 있던 포커스가 body 로 떨어진다 — 그때만 선택된 보기 탭으로 옮긴다(WP-2178 리뷰).
+  // 960px 를 넘나들면 머리 줄·바닥 줄이 다른 트리로 바뀌어 그 안에 있던 포커스가 body 로 떨어진다 — 그때만 선택된 보기 탭으로 옮긴다(WP-2178 리뷰).
+  // 「그 안에 있었는지」는 직전 포커스 위치로 판단한다: 바뀌는 줄([data-workflow-chrome])에 포커스가 들어가면 참, 다른 곳에 들어가거나
+  // 포인터로 누르면 거짓(누른 곳이 그 줄의 단추면 뒤이은 focusin 이 다시 참으로 세운다). 아무것도 안 눌렀거나 캔버스 빈 곳을 눌러
+  // 원래 body 에 있던 포커스는 창 폭만 바꿔도 탭이 가져가지 않는다. 줄이 사라질 때는 focusin 이 오지 않아 직전 값(참)이 남는다.
+  const chromeFocused = useRef(false)
+  useEffect(() => {
+    const inChrome = (target: EventTarget | null) => target instanceof Element && target.closest('[data-workflow-chrome]') !== null
+    const onFocusIn = (e: FocusEvent) => {
+      chromeFocused.current = inChrome(e.target)
+    }
+    const onPointerDown = () => {
+      chromeFocused.current = false
+    }
+    document.addEventListener('focusin', onFocusIn, true)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      document.removeEventListener('focusin', onFocusIn, true)
+      document.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [])
   // 첫 측정(모름 null → 값)은 넘나든 것이 아니다 — 처음 열 때 사용자가 아무것도 안 했는데 탭으로 포커스를 가져가지 않게 건너뛴다
   const prevNarrow = useRef(measuredNarrow)
   useEffect(() => {
     const was = prevNarrow.current
     prevNarrow.current = measuredNarrow
     if (was === null || measuredNarrow === null || was === measuredNarrow) return
-    if (focusLostOrDetached()) tabsListRef.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.focus({ preventScroll: true })
+    if (!chromeFocused.current || !focusLostOrDetached()) return
+    tabsListRef.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.focus({ preventScroll: true })
   }, [measuredNarrow])
   const picker = renderPicker(narrow)
 
@@ -695,7 +715,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
       {/* 머리 — 넓으면 한 줄: 선택·「+」·보기 전환(왼쪽), 검사·저장·게시·사용(오른쪽). 좁으면 두 줄:
           첫 줄 [선택기][+][검사][사용 스위치], 둘째 줄 전체 폭 보기 탭. 저장·게시는 바닥 줄로 간다(WP-2178). */}
       {narrow ? (
-        <div className="space-y-2 border-b px-3 py-2">
+        <div data-workflow-chrome="" className="space-y-2 border-b px-3 py-2">
           <div data-testid="workflow-header-main" className="flex items-center gap-2">
             {picker}
             {problemsBadge}
@@ -805,7 +825,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
       </TabsContent>
       {/* 바닥 저장 줄(좁은 폭) — 되돌리기·초안 저장·게시 */}
       {showBottomBar && (
-        <div data-testid="workflow-bottom-bar" className="flex shrink-0 flex-wrap items-center gap-2 border-t bg-background p-2">
+        <div data-testid="workflow-bottom-bar" data-workflow-chrome="" className="flex shrink-0 flex-wrap items-center gap-2 border-t bg-background p-2">
           <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
             {draftActions}
             {publishControl}
