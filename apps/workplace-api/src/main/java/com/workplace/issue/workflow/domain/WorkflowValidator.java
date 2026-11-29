@@ -526,7 +526,7 @@ public final class WorkflowValidator {
     if (dot <= 0 || dot == ref.length() - 1) {
       error(
           "REF_CONTEXT_UNKNOWN",
-          () -> "context " + q(ref) + " 을(를) 읽을 수 없습니다. <노드>.<출력> 꼴로 적어 주세요.",
+          () -> "조건에서 읽을 값 " + q(ref) + " 을(를) 읽을 수 없습니다. <노드>.<출력> 꼴로 적어 주세요(YAML 키: context).",
           where,
           k);
       return;
@@ -535,10 +535,7 @@ public final class WorkflowValidator {
     Integer idx = index.get(from);
     if (idx == null) {
       error(
-          "REF_CONTEXT_UNKNOWN",
-          () -> "context 에 적은 노드 " + q(from) + " 이(가) nodes 에 없습니다.",
-          where,
-          k);
+          "REF_CONTEXT_UNKNOWN", () -> "조건에서 읽을 값에 적은 노드 " + q(from) + " 이(가) 흐름에 없습니다.", where, k);
       return;
     }
     String output = ref.substring(dot + 1);
@@ -546,7 +543,7 @@ public final class WorkflowValidator {
     if (spec == null) {
       error(
           "REF_CONTEXT_UNKNOWN",
-          () -> "context 에 적은 출력 " + q(output) + " 이(가) 노드 " + q(from) + " 의 outputs 에 없습니다.",
+          () -> "조건에서 읽을 값에 적은 출력 " + q(output) + " 이(가) 노드 " + q(from) + " 의 출력 목록에 없습니다.",
           where,
           k);
     } else if (!canEqual(spec.type(), condition.equalsValue())) {
@@ -665,7 +662,8 @@ public final class WorkflowValidator {
     if (idx == null || kinds[idx] != Kind.HUMAN) {
       warning(
           "ASK_PATH_MISSING",
-          () -> "사람에게 물어볼 길이 없습니다. human_task 로 가는 'ask' 결과(또는 ask 줄임)를 더하면 막혔을 때 질문할 수 있습니다.",
+          () ->
+              "사람에게 물어볼 길이 없습니다. 사람 노드로 가는 질문 경로를 더하면 막혔을 때 질문할 수 있습니다(YAML: human_task 로 가는 ask 결과, 또는 ask 줄임).",
           path("nodes", k),
           k);
     }
@@ -680,9 +678,7 @@ public final class WorkflowValidator {
         error(
             "REF_NODE_UNKNOWN",
             () ->
-                e.to() == null
-                    ? "이동할 노드(to)가 비어 있습니다."
-                    : "이동할 노드 " + q(e.to()) + " 이(가) nodes 에 없습니다.",
+                e.to() == null ? "이동할 노드(to)가 비어 있습니다." : "이동할 노드 " + q(e.to()) + " 이(가) 흐름에 없습니다.",
             e.path(),
             e.nodeKey());
       } else if (kinds[e.toIdx()] == Kind.START) {
@@ -705,7 +701,8 @@ public final class WorkflowValidator {
         // 실행을 시작할 때는 문맥이 비어 있다 — 같은 원인이라 참조·형 문제는 더 내지 않는다.
         error(
             "START_CONTEXT_UNAVAILABLE",
-            () -> "start 조건에는 context 를 쓸 수 없습니다. 시작할 때는 아직 나온 값이 없으니 assigneeRole 로 적어 주세요.",
+            () ->
+                "시작 조건에는 앞 노드가 낸 값을 쓸 수 없습니다. 시작할 때는 아직 나온 값이 없으니 담당 역할로 적어 주세요(YAML: context 대신 assigneeRole).",
             path("start", Integer.toString(i), "when", "context"),
             null);
       }

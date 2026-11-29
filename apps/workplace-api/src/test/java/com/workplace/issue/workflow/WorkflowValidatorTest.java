@@ -1717,4 +1717,58 @@ class WorkflowValidatorTest {
 
     assertThat(with(validate(yaml), "LOOP_WITHOUT_MAX_VISITS")).hasSize(1);
   }
+
+  @Test
+  @DisplayName(
+      "WP-2193: 질문 경로 없음·없는 노드·context 문구는 괄호 밖에 영어 키(human_task·ask·nodes·context·outputs)를 쓰지 않는다")
+  void messagesAvoidEnglishKeys() {
+    List<WorkflowProblem> all = new java.util.ArrayList<>();
+    // 질문 경로 없음(ASK_PATH_MISSING)
+    all.addAll(
+        validate(
+            wf(
+                ROLES_OWNER,
+                START_NODE
+                    + "  work: { type: agent_task, role: owner, outcomes: { done: { to: end } } }\n"
+                    + END_NODE,
+                START_TO_WORK)));
+    // 없는 노드로 이동(REF_NODE_UNKNOWN)
+    all.addAll(
+        validate(
+            wf(
+                ROLES_OWNER,
+                START_NODE
+                    + "  work:\n    type: human_task\n    role: owner\n    outcomes:\n      done: { to: ghost }\n"
+                    + END_NODE,
+                START_TO_WORK)));
+    // decision 조건 context 문구 셋(읽을 수 없음·없는 노드·없는 출력)
+    for (String ref : List.of("plan", "ghost.doc", "plan.nope")) {
+      all.addAll(validate(contextDoc(ref, "5")));
+    }
+    // start 조건의 context(START_CONTEXT_UNAVAILABLE)
+    all.addAll(
+        validate(
+            wf(
+                ROLES_OWNER,
+                START_NODE + WORK + END_NODE,
+                START_TO_WORK + "  - { when: { context: work.flag, equals: 2 }, to: work }\n")));
+
+    List<String> codes =
+        List.of(
+            "ASK_PATH_MISSING",
+            "REF_NODE_UNKNOWN",
+            "REF_CONTEXT_UNKNOWN",
+            "START_CONTEXT_UNAVAILABLE");
+    assertThat(all).extracting(WorkflowProblem::code).containsAll(codes);
+    for (WorkflowProblem p : all) {
+      if (!codes.contains(p.code())) {
+        continue;
+      }
+      // 괄호 한 번(YAML 키 안내)은 허용 — 그 밖의 글에는 영어 키가 없어야 한다.
+      String outside = p.message().replaceAll("\\([^)]*\\)", "");
+      assertThat(outside)
+          .as("%s: %s", p.code(), p.message())
+          .doesNotContain("human_task", "'ask'", "nodes", "context", "outputs", "assigneeRole");
+    }
+  }
 }
