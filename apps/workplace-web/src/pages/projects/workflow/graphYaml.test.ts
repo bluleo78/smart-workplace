@@ -9,7 +9,9 @@ import {
   addOutput,
   addStartStep,
   autoLayout,
+  canConnectAskOutcome,
   computeLayout,
+  connectAskOutcome,
   connectFromFlow,
   connectOutcome,
   countContextRefs,
@@ -1390,5 +1392,49 @@ describe('graphYaml 출력 추가(WP-2179)', () => {
   it('addOutput_missingNode_keepsYaml', () => {
     const yaml = 'nodes:\n  dev: { type: agent_task }\n'
     expect(addOutput(yaml, 'nope').yaml).toBe(yaml)
+  })
+})
+
+// WP-2179 리뷰 — 질문 결과를 있는 사람 노드로 잇는다(안전한 경우만). 줄임 표기는 역할을 assignTo 로 옮기고 그 자리에 outcomes 가 생기며 다른 줄은 그대로다
+describe('connectAskOutcome', () => {
+  const src = `nodes:
+  work:
+    type: agent_task
+    ask: { role: owner }
+  # 손대지 않는 주석
+  help: { type: human_task, role: dev, returnTo: work }
+  other: { type: human_task, role: owner, returnTo: work }
+  pick: { type: decision, default: help }
+`
+  it('replacesShorthandWithOutcome_carriesRole_keepsOtherLines', () => {
+    const out = connectAskOutcome(src, 'work', 'help')
+    const d = parse(out)
+    expect(d.nodes.work.outcomes.ask).toEqual({ to: 'help', assignTo: 'owner', requireComment: true })
+    expect(d.nodes.work.ask).toBeUndefined()
+    expect(out).toContain('  # 손대지 않는 주석\n  help: { type: human_task, role: dev, returnTo: work }\n')
+  })
+  it('noAsk_usesTargetRole', () => {
+    const y = src.replace('    ask: { role: owner }\n', '')
+    expect(parse(connectAskOutcome(y, 'work', 'help')).nodes.work.outcomes.ask).toEqual({ to: 'help', assignTo: 'dev', requireComment: true })
+  })
+  it('validAskToAnotherHuman_refuses', () => {
+    const y = connectAskOutcome(src, 'work', 'other')
+    expect(connectAskOutcome(y, 'work', 'help')).toBe(y)
+  })
+  it('brokenAsk_fixesToAndKeepsOtherFields', () => {
+    const y = src.replace('    ask: { role: owner }\n', '    outcomes: { ask: { to: gone, assignTo: lead } }\n')
+    expect(parse(connectAskOutcome(y, 'work', 'help')).nodes.work.outcomes.ask).toEqual({ to: 'help', assignTo: 'lead', requireComment: true })
+  })
+  // 단추 보이기와 편집 가드가 같은 술어를 쓴다 — 술어가 허락할 때만 고치고, 막을 때는 입력 그대로
+  it('canConnectAskOutcome_matchesEditGuard', () => {
+    for (const [from, to] of [['work', 'help'], ['pick', 'help'], ['nope', 'help'], ['work', 'pick']]) {
+      expect(canConnectAskOutcome(src, from, to)).toBe(connectAskOutcome(src, from, to) !== src)
+    }
+    expect(canConnectAskOutcome(src, 'work', 'help')).toBe(true)
+    expect(canConnectAskOutcome('nodes: [', 'work', 'help')).toBe(false)
+  })
+  it('decisionOrMissingNode_refuses', () => {
+    expect(connectAskOutcome(src, 'pick', 'help')).toBe(src)
+    expect(connectAskOutcome(src, 'nope', 'help')).toBe(src)
   })
 })

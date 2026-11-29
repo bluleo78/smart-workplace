@@ -9,10 +9,10 @@ import { objectParticle } from '@/lib/utils'
 import type { WorkflowProblem } from '@/lib/workflows'
 
 import { CollapsibleRow } from './CollapsibleRow'
-import { type DrawerFocus, worstLevel } from './drawerModel'
+import { applyOrRefuse, type DrawerFocus, worstLevel } from './drawerModel'
 import { DrawerSection } from './DrawerShell'
 import { FieldProblems } from './FieldProblems'
-import { addOutput, countContextRefs, type NodeDetail } from './graphYaml'
+import { addOutput, countContextRefs, type NodeDetail, REFUSE_ADD_OUTPUT } from './graphYaml'
 import { LabeledSelect } from './LabeledSelect'
 import { OUTPUT_TYPE_LABEL, WORKFLOW_NAME_MAX } from './nodeFields'
 import { useAutoOpen } from './useAutoOpen'
@@ -216,8 +216,9 @@ export function NodeOutputsSection({ yaml, nodeKey, outputs, readOnly, onChange,
           type="button" variant="ghost" size="sm" className="pointer-coarse:h-10" disabled={readOnly}
           onClick={() => {
             const added = addOutput(yaml, nodeKey)
-            onChange(added.yaml)
-            setWantOpen(added.key)
+            // 고치지 못했으면(YAML 이 그대로) 이유를 알리고 끝낸다 — 서랍 ⋯ 「출력 추가」와 같은 안내(WP-2179 리뷰).
+            // 펼칠 키(wantOpen)도 들지 않는다 — 나타나지 않을 키를 들고 있으면 계속 기다린다
+            if (applyOrRefuse(yaml, added.yaml, REFUSE_ADD_OUTPUT, onChange)) setWantOpen(added.key)
           }}
         >+ 추가</Button>
       }

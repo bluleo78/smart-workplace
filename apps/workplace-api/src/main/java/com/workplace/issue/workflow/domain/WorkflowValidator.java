@@ -607,7 +607,10 @@ public final class WorkflowValidator {
     }
   }
 
-  /** requires: local-repo 는 담당 역할에 내부 AI 가 있으면 경고(문구에는 영어 키 없이 AI 이름을 보인다), 다른 값은 모르는 능력 경고. */
+  /**
+   * requires: local-repo 는 담당 역할에 내부 AI 가 있으면 경고(문구에는 영어 키 없이 AI 이름을 보인다), 다른 값은 모르는 능력 경고. 모르는 능력
+   * 문구는 능력을 화면 이름 「저장소 사용」으로 말하고, YAML 에서 고칠 사람을 위해 적을 값(local-repo)을 한 번 함께 보인다.
+   */
   private void checkRequires(String k, WorkflowModel.Node n) {
     for (int r = 0; r < n.requires().size(); r++) {
       String cap = n.requires().get(r);
@@ -618,7 +621,12 @@ public final class WorkflowValidator {
       if (!CAP_LOCAL_REPO.equals(cap)) {
         warning(
             "CAPABILITY_UNKNOWN",
-            () -> "알 수 없는 능력 " + q(cap) + " 입니다. 지금 아는 능력은 저장소 사용 하나입니다. 오타가 아닌지 확인해 주세요.",
+            () ->
+                "알 수 없는 능력 "
+                    + q(cap)
+                    + " 입니다. 지금 쓸 수 있는 능력은 「저장소 사용」("
+                    + CAP_LOCAL_REPO
+                    + ") 하나입니다. 오타가 아닌지 확인해 주세요.",
             p,
             k);
       } else if (n.roleKey() != null) {

@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useMemo } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -9,11 +9,11 @@ import type { WorkflowProblem } from '@/lib/workflows'
 
 import { CollapsibleRow } from './CollapsibleRow'
 import {
-  askTarget, type DrawerFocus, moveTargets, nextOutcomeName, nodeLabel, type NodeTabProps, type PlacedProblem, worstLevel,
+  applyOrRefuse, askFixFor, askTarget, type DrawerFocus, moveTargets, nextOutcomeName, nodeLabel, type NodeTabProps, type PlacedProblem, worstLevel,
 } from './drawerModel'
 import { DrawerSection } from './DrawerShell'
 import { FieldProblems } from './FieldProblems'
-import { type GraphNode, nextOutcomeKey, type NodeDetail } from './graphYaml'
+import { type GraphNode, nextOutcomeKey, type NodeDetail, REFUSE_ASK_PATH } from './graphYaml'
 import { LabeledSelect } from './LabeledSelect'
 import { NODE_FIELDS, type PanelField, WORKFLOW_NAME_MAX } from './nodeFields'
 import { OnErrorField } from './OnErrorField'
@@ -110,7 +110,7 @@ function OutcomeRow({ outcome, targets, graph, readOnly, open, onOpenChange, pro
  * 결과 줄은 키로 펼침을 든다 — 이 탭은 키를 고치지 않아 키가 안정하다. 새로 더한 줄·검사 문제가 걸린 줄·focus 로 고른 줄은 펼친다.
  * 검사 문제는 placeNodeProblems 가 칸을 정해 준 것만 받는다 — 줄 키가 있으면 그 줄 안, 없으면 결과 절 머리 아래.
  */
-export function NodeFlowTab({ yaml, graph, nodeKey, detail, readOnly, patch, problems, focus }: NodeTabProps & {
+export function NodeFlowTab({ yaml, graph, nodeKey, detail, readOnly, onChange, patch, problems, focus }: NodeTabProps & {
   /** 칸이 정해진 검사 문제(placeNodeProblems 의 placed) */
   problems: PlacedProblem[]
   /** 문제를 골라 열 때 펼칠 결과 줄(outcomeKey) */
@@ -149,6 +149,15 @@ export function NodeFlowTab({ yaml, graph, nodeKey, detail, readOnly, patch, pro
     openKey(key)
   }
 
+  // 줄 키가 없는 절 단위 결과 문제(결과 없음·막다른 길·질문 경로 등) — 절 머리 아래에 보인다
+  const sectionProblems = outcomeProblems.filter((p) => p.outcomeKey === undefined).map((p) => p.problem)
+  // 질문 경로 경고 아래 고치기 단추 — 판단은 askFixFor 한 곳에서. 같은 문제·YAML 의 재렌더(펼침 등)에서는 YAML 을 다시 파싱하지 않는다
+  // (sectionProblems 는 렌더마다 새 배열이라 부모가 준 problems 로 메모한다)
+  const askFix = useMemo(
+    () => askFixFor(problems.filter((p) => p.field === 'outcomes' && p.outcomeKey === undefined).map((p) => p.problem), graph, yaml, nodeKey),
+    [problems, graph, yaml, nodeKey],
+  )
+
   const visits = detail.maxVisits
   return (
     <>
@@ -163,7 +172,10 @@ export function NodeFlowTab({ yaml, graph, nodeKey, detail, readOnly, patch, pro
           }
         >
           {/* 줄 키가 없는 절 단위 문제(결과 없음·막다른 길·질문 경로 등)는 절 머리 바로 아래, 줄보다 먼저 */}
-          <FieldProblems problems={outcomeProblems.filter((p) => p.outcomeKey === undefined).map((p) => p.problem)} />
+          <FieldProblems problems={sectionProblems} />
+          {askFix && (
+            <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal py-1 text-left pointer-coarse:min-h-10" disabled={readOnly} onClick={() => applyOrRefuse(yaml, askFix.run(yaml), REFUSE_ASK_PATH, onChange)}>{askFix.label}</Button>
+          )}
           {detail.outcomes.map((outcome, index) => (
             <OutcomeRow
               key={outcome.key}

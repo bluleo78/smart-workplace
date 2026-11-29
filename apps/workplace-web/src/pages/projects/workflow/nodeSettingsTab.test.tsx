@@ -2,6 +2,7 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useMemo, useState } from 'react'
+import { toast } from 'sonner'
 import { expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
@@ -9,8 +10,9 @@ import type { WorkflowProblem } from '@/lib/workflows'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import type { DrawerFocus, NodeDrawerTab } from './drawerModel'
-import { parseWorkflowGraph } from './graphYaml'
+import { parseWorkflowGraph, REFUSE_ADD_OUTPUT } from './graphYaml'
 import { NodeDrawer } from './NodeDrawer'
+import { NodeOutputsSection } from './NodeOutputsSection'
 
 const YAML = `schema: genia/workflow@1
 name: 흐름
@@ -177,6 +179,27 @@ it('outputsSection_addButton_addsValueNExpanded', async () => {
   // 새 줄만 펼친 채로 열린다
   expect(within(outputs()).getByRole('button', { name: /^값 1/, expanded: true })).toBeInTheDocument()
   expect(within(outputs()).getByLabelText('키')).toHaveValue('value_1')
+})
+
+// WP-2179 리뷰 — 「+ 추가」가 거절되면(YAML 그대로) 이유를 알리고 YAML 은 올리지 않는다
+it('outputsSection_addRefused_toastsReason', () => {
+  // 출력 절만 그려, YAML 에 없는 노드 키를 준다 — addOutput 이 고칠 노드를 못 찾아 YAML 을 그대로 돌려준다(모듈 목 없이 실제 거절)
+  // 실제 sonner toast 객체를 바꿔 치지 않고 info 만 잠시 엿본다(끝나면 되돌린다)
+  const info = vi.spyOn(toast, 'info').mockImplementation(() => 1)
+  const onChange = vi.fn()
+  try {
+    renderWithProviders(
+      <NodeOutputsSection
+        yaml={YAML} nodeKey="gone" outputs={[{ key: 'pr', type: 'url', required: true, name: 'PR' }]}
+        readOnly={false} onChange={onChange} setOutputs={() => {}} problems={[]}
+      />,
+    )
+    fireEvent.click(within(screen.getByRole('region', { name: '출력' })).getByRole('button', { name: '+ 추가' }))
+    expect(info).toHaveBeenCalledWith(REFUSE_ADD_OUTPUT)
+    expect(onChange).not.toHaveBeenCalled()
+  } finally {
+    info.mockRestore()
+  }
 })
 
 it('roleProblem_capabilityMissing_showsUnderRoleWithWarningBorder', () => {

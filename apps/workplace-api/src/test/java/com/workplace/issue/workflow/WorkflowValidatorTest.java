@@ -705,6 +705,9 @@ class WorkflowValidatorTest {
     assertThat(with(ps, "CAPABILITY_UNKNOWN")).hasSize(1);
     expect(
         ps, "CAPABILITY_UNKNOWN", "WARNING", "work", lineOf(yaml, "requires: [local-repo, gpu]"));
+    // 문구는 능력을 「저장소 사용」으로 말하고 적을 값(local-repo)을 알려 준다(WP-2179 리뷰)
+    assertThat(with(ps, "CAPABILITY_UNKNOWN").get(0).message())
+        .contains("'gpu'", "「저장소 사용」", "local-repo");
   }
 
   private static List<String> warningKeys(List<WorkflowProblem> ps) {

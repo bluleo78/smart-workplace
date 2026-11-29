@@ -4,7 +4,7 @@ import * as yamlLib from 'yaml'
 import type { WorkflowProblem } from '@/lib/workflows'
 
 import {
-  addedKeys, askTarget, fieldTab, formatStay, instructionPreview, nextOutcomeName, nodeProblemLevels, placeNodeProblems, problemField,
+  addedKeys, askFixFor, askTarget, fieldTab, formatStay, instructionPreview, nextOutcomeName, nodeProblemLevels, placeNodeProblems, problemField,
   problemsForNode, problemTargetNode, sameKeys, toggleIn, worstLevel,
 } from './drawerModel'
 import { parseWorkflowGraph, readNodeDetail } from './graphYaml'
@@ -384,5 +384,43 @@ describe('nextOutcomeName(WP-2179 리뷰)', () => {
     expect(nextOutcomeName([{ name: '제출' }, {}])).toBe('결과 1')
     expect(nextOutcomeName([{ name: '결과 1' }, { name: '결과 3' }])).toBe('결과 2')
     expect(nextOutcomeName([{ name: '결과 1' }, { name: ' 결과 2 ' }])).toBe('결과 3')
+  })
+})
+
+// WP-2179 리뷰(/simplify) — 질문 경로 고치기 판단은 askFixFor 한 곳. 단추 보이기 조건을 순수 함수로 지킨다
+describe('askFixFor', () => {
+  const Y = `nodes:
+  work: { type: agent_task, name: 작업, role: dev, outcomes: { done: { to: end } } }
+  asked: { type: agent_task, name: 묻는 작업, role: dev, outcomes: { ask: { to: other } } }
+  other: { type: human_task, name: 다른 답변, role: owner, returnTo: asked, outcomes: { answered: { to: asked } } }
+  pick: { type: decision, name: 고르기, default: end }
+  help: { type: human_task, name: 도움, role: owner, returnTo: work }
+  help2: { type: human_task, name: 도움2, role: owner, returnTo: asked }
+  help3: { type: human_task, name: 도움3, role: owner, returnTo: pick }
+  end: { type: end }
+`
+  const parsed = parseWorkflowGraph(Y)
+  if (!('graph' in parsed)) throw new Error('fixture')
+  const graph = parsed.graph
+  const p = (code: string, nodeKey: string): WorkflowProblem => ({ severity: 'ERROR', code, message: 'm', line: 1, column: 1, nodeKey })
+
+  it('askPathMissing_addsAskPath', () => {
+    const fix = askFixFor([p('ASK_PATH_MISSING', 'work')], graph, Y, 'work')
+    expect(fix?.label).toBe('질문 경로 추가')
+    expect(yamlLib.parse(fix!.run(Y)).nodes.work.outcomes.ask.to).toBe('work_ask')
+  })
+  it('returnToWithoutAsk_ownDrawer_namesTarget', () => {
+    const fix = askFixFor([p('RETURN_TO_WITHOUT_ASK', 'help')], graph, Y, 'help')
+    expect(fix?.label).toBe('「작업」에서 여기로 질문 경로 잇기')
+    expect(yamlLib.parse(fix!.run(Y)).nodes.work.outcomes.ask).toEqual({ to: 'help', assignTo: 'owner', requireComment: true })
+  })
+  it('returnToWithoutAsk_unsafe_null', () => {
+    // 옮겨 온 서랍(문제 노드 ≠ 서랍 노드)·돌아갈 노드가 이미 다른 사람 노드로 물음·분기 노드
+    expect(askFixFor([p('RETURN_TO_WITHOUT_ASK', 'help')], graph, Y, 'work')).toBeNull()
+    expect(askFixFor([p('RETURN_TO_WITHOUT_ASK', 'help2')], graph, Y, 'help2')).toBeNull()
+    expect(askFixFor([p('RETURN_TO_WITHOUT_ASK', 'help3')], graph, Y, 'help3')).toBeNull()
+  })
+  it('noAskProblem_null', () => {
+    expect(askFixFor([p('NODE_DEAD_END', 'work')], graph, Y, 'work')).toBeNull()
   })
 })

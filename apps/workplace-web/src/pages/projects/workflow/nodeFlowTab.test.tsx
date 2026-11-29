@@ -2,6 +2,7 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useMemo, useState } from 'react'
+import { toast } from 'sonner'
 import { expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
@@ -9,7 +10,7 @@ import type { WorkflowProblem } from '@/lib/workflows'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import type { DrawerFocus, NodeDrawerTab } from './drawerModel'
-import { parseWorkflowGraph } from './graphYaml'
+import { parseWorkflowGraph, REFUSE_ASK_PATH } from './graphYaml'
 import { NodeDrawer } from './NodeDrawer'
 
 const YAML = `schema: genia/workflow@1
@@ -279,4 +280,93 @@ it('sameFocusPickedAgain_reopensCollapsedRow', async () => {
   expect(rowHead('제출')).toHaveAttribute('aria-expanded', 'false')
   rerender(<Harness nodeKey="build" focus={focus(2)} />)
   expect(rowHead('제출')).toHaveAttribute('aria-expanded', 'true')
+})
+
+// ── WP-2179 리뷰 — 질문 경로 경고 아래 그 자리에서 고치는 단추 ──
+
+/** 질문 경로 문제 하나 — 줄 키 없는 결과 절 문제가 되게 노드 이름 줄을 가리킨다 */
+const askProblem = (code: string, nodeKey: string): WorkflowProblem => ({ severity: code === 'ASK_PATH_MISSING' ? 'WARNING' : 'ERROR', code, message: '질문 경로 문제', line: 1, column: 1, nodeKey })
+/** 개발 노드의 ask 결과를 뺀 YAML — 개발 질문 답변(answer)의 returnTo 가 짝 없는 상태 */
+const NO_BUILD_ASK = YAML.replace('      ask: { to: answer, requireComment: true }\n', '')
+/** finish 앞에 노드를 끼운 YAML */
+const withNode = (base: string, node: string) => base.replace('  finish: { type: end, name: 끝 }\n', `${node}  finish: { type: end, name: 끝 }\n`)
+/** 질문 경로 단추(이름은 경우마다 다르다) */
+const askButton = () => within(outcomes()).queryByRole('button', { name: /질문 경로/ })
+
+it('askPathMissing_addButton_createsAskPath', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness nodeKey="triage" problems={[askProblem('ASK_PATH_MISSING', 'triage')]} onYaml={onYaml} />)
+  await userEvent.click(within(outcomes()).getByRole('button', { name: '질문 경로 추가' }))
+  const next = doc(onYaml.mock.lastCall![0])
+  expect(next.nodes.triage.outcomes.ask.to).toBe('triage_ask')
+  expect(next.nodes.triage_ask).toMatchObject({ type: 'human_task', returnTo: 'triage' })
+})
+
+// 눌러도 바뀐 것이 없으면(이미 질문 경로가 있음) 아무 반응 없이 지나가지 않고 이유를 알린다
+it('askPathMissing_noChange_toastsReason', async () => {
+  const info = vi.spyOn(toast, 'info').mockImplementation(() => 1)
+  try {
+    const onYaml = vi.fn()
+    // 개발 노드는 이미 사람 노드(answer)로 가는 ask 가 있어 addAskPath 가 고치지 않는다(낡은 경고)
+    renderWithProviders(<Harness nodeKey="build" problems={[askProblem('ASK_PATH_MISSING', 'build')]} onYaml={onYaml} />)
+    await userEvent.click(within(outcomes()).getByRole('button', { name: '질문 경로 추가' }))
+    expect(info).toHaveBeenCalledWith(REFUSE_ASK_PATH)
+    expect(onYaml).not.toHaveBeenCalled()
+  } finally {
+    info.mockRestore()
+  }
+})
+
+it('askPathMissing_readOnly_disablesAddButton', () => {
+  renderWithProviders(<Harness nodeKey="triage" problems={[askProblem('ASK_PATH_MISSING', 'triage')]} readOnly />)
+  expect(within(outcomes()).getByRole('button', { name: '질문 경로 추가' })).toBeDisabled()
+})
+
+it('noAskProblem_noAddButton', () => {
+  renderWithProviders(<Harness nodeKey="triage" />)
+  expect(askButton()).toBeNull()
+})
+
+// 사람 노드 자기 서랍 — 단추 이름에 바뀌는 노드(돌아갈 노드) 이름을 적고, 그 노드의 ask 를 addAskPath 모양으로 잇는다
+it('returnToWithoutAsk_ownDrawer_showsTargetNamedButton_connects', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness nodeKey="answer" initial={NO_BUILD_ASK} problems={[askProblem('RETURN_TO_WITHOUT_ASK', 'answer')]} onYaml={onYaml} />)
+  await userEvent.click(within(outcomes()).getByRole('button', { name: '「개발」에서 여기로 질문 경로 잇기' }))
+  const next = doc(onYaml.mock.lastCall![0])
+  expect(next.nodes.build.outcomes.ask).toEqual({ to: 'answer', assignTo: 'owner', requireComment: true })
+  expect(Object.keys(next.nodes)).not.toContain('answer_ask')
+})
+
+// 돌아갈 노드가 이미 다른 사람 노드로 묻고 있으면 뺏지 않는다 — 단추 없음
+it('returnToWithoutAsk_backAlreadyAsksAnotherHuman_hidesButton', () => {
+  const initial = withNode(YAML, '  answer2:\n    type: human_task\n    name: 둘째 답변\n    role: owner\n    returnTo: build\n')
+  renderWithProviders(<Harness nodeKey="answer2" initial={initial} problems={[askProblem('RETURN_TO_WITHOUT_ASK', 'answer2')]} />)
+  expect(askButton()).toBeNull()
+})
+
+// 돌아갈 노드가 분기(결과를 갖지 못하는 종류)면 outcomes.ask 를 쓸 수 없다 — 단추 없음
+it('returnToWithoutAsk_backIsDecision_hidesButton', () => {
+  const initial = withNode(YAML, '  pick:\n    type: decision\n    name: 고르기\n    default: finish\n  help:\n    type: human_task\n    name: 도움\n    role: owner\n    returnTo: pick\n')
+  renderWithProviders(<Harness nodeKey="help" initial={initial} problems={[askProblem('RETURN_TO_WITHOUT_ASK', 'help')]} />)
+  expect(within(drawer()).getByText('질문 경로 문제')).toBeInTheDocument()
+  expect(askButton()).toBeNull()
+})
+
+// 숨은 질문 노드의 문제가 질문을 낸 노드 서랍으로 옮겨 온 경우 — 서랍 밖 노드를 고치지 않게 단추 없음
+it('returnToWithoutAsk_redirectedToAskerDrawer_hidesButton', () => {
+  renderWithProviders(<Harness nodeKey="build" initial={NO_BUILD_ASK} problems={[askProblem('RETURN_TO_WITHOUT_ASK', 'answer')]} />)
+  expect(within(drawer()).getByText('질문 경로 문제')).toBeInTheDocument()
+  expect(askButton()).toBeNull()
+})
+
+// 돌아갈 노드가 ask 줄임 표기를 쓰면 줄임을 지우고 역할을 assignTo 로 옮겨 잇는다(서버는 줄임과 outcomes.ask 를 함께 두면 ASK_CONFLICT)
+it('returnToWithoutAsk_backUsesAskShorthand_convertsWithRole', async () => {
+  const onYaml = vi.fn()
+  const initial = withNode(YAML, '  help:\n    type: human_task\n    name: 리뷰 도움\n    role: dev\n    returnTo: review\n')
+  renderWithProviders(<Harness nodeKey="help" initial={initial} problems={[askProblem('RETURN_TO_WITHOUT_ASK', 'help')]} onYaml={onYaml} />)
+  await userEvent.click(within(outcomes()).getByRole('button', { name: '「PR 리뷰·머지」에서 여기로 질문 경로 잇기' }))
+  const next = doc(onYaml.mock.lastCall![0])
+  expect(next.nodes.review.outcomes.ask).toEqual({ to: 'help', assignTo: 'owner', requireComment: true })
+  expect(next.nodes.review.ask).toBeUndefined()
+  expect(next.nodes.review.outcomes.merged).toEqual({ to: 'finish' })
 })
