@@ -140,7 +140,10 @@ class WorkflowValidatorTest {
     expect(ps, "REF_NODE_UNKNOWN", "ERROR", "route", lineOf(yaml, "to: ghost1"));
     expect(ps, "REF_NODE_UNKNOWN", "ERROR", "route", lineOf(yaml, "default: ghost2"));
     expect(ps, "REF_NODE_UNKNOWN", "ERROR", "work", lineOf(yaml, "to: ghost3"));
-    expect(ps, "REF_NODE_UNKNOWN", "ERROR", "work", lineOf(yaml, "returnTo: ghost4"));
+    assertThat(
+            expect(ps, "REF_NODE_UNKNOWN", "ERROR", "work", lineOf(yaml, "returnTo: ghost4"))
+                .message())
+        .isEqualTo("돌아갈 노드 'ghost4' 이(가) 없습니다.");
     assertThat(with(ps, "RETURN_TO_WITHOUT_ASK")).isEmpty();
     assertThat(ps).extracting(WorkflowProblem::line).isSortedAccordingTo(Comparator.naturalOrder());
   }
@@ -411,12 +414,43 @@ class WorkflowValidatorTest {
 
     assertThat(with(ps, "RETURN_TO_WITHOUT_ASK")).hasSize(1);
     expect(ps, "RETURN_TO_WITHOUT_ASK", "ERROR", "answer", lineOf(bad, "returnTo: work"));
+    assertThat(with(ps, "RETURN_TO_WITHOUT_ASK").get(0).message())
+        .isEqualTo("돌아갈 노드 'work' 에 이 노드로 오는 질문 경로가 없습니다.");
 
     String work =
         "  work:\n    type: agent_task\n    role: owner\n    outcomes:\n"
             + "      done: { to: end }\n      ask: { to: answer }\n";
     String good = wf(ROLES_OWNER, START_NODE + work + answer + END_NODE, START_TO_WORK);
     assertThat(with(validate(good), "RETURN_TO_WITHOUT_ASK")).isEmpty();
+  }
+
+  @Test
+  @DisplayName("돌아갈 노드에 name 이 있으면 문구가 영어 키 없이 그 이름으로 부른다")
+  void returnToWithoutAsk_namedTarget_usesNodeName() {
+    String message = returnToWithoutAskMessage("기획");
+
+    assertThat(message).isEqualTo("돌아갈 노드 「기획」 에 이 노드로 오는 질문 경로가 없습니다.");
+    assertThat(message).doesNotContain("returnTo", "ask");
+  }
+
+  @Test
+  @DisplayName("돌아갈 노드의 name 이 공백뿐이면 키로 부른다")
+  void returnToWithoutAsk_blankName_fallsBackToKey() {
+    assertThat(returnToWithoutAskMessage("\"   \""))
+        .isEqualTo("돌아갈 노드 'work' 에 이 노드로 오는 질문 경로가 없습니다.");
+  }
+
+  /** 돌아갈 노드 work 의 name 만 바꿔(ask 결과 없음) RETURN_TO_WITHOUT_ASK 문구를 돌려준다. */
+  private static String returnToWithoutAskMessage(String workName) {
+    String work =
+        "  work: { type: human_task, name: "
+            + workName
+            + ", role: owner, outcomes: { done: { to: end } } }\n";
+    String answer =
+        "  answer:\n    type: human_task\n    role: owner\n    returnTo: work\n"
+            + "    outcomes: { done: { to: end } }\n";
+    String yaml = wf(ROLES_OWNER, START_NODE + work + answer + END_NODE, START_TO_WORK);
+    return with(validate(yaml), "RETURN_TO_WITHOUT_ASK").get(0).message();
   }
 
   @Test

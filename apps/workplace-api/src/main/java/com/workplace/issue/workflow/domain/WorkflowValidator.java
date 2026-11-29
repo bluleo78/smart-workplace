@@ -586,13 +586,17 @@ public final class WorkflowValidator {
     };
   }
 
-  /** returnTo 의 노드가 있어야 하고, human_task 라면 그 노드에 이 노드로 오는 ask 결과가 있어야 한다. */
+  /**
+   * returnTo 의 노드가 있어야 하고, human_task 라면 그 노드에 이 노드로 오는 ask 결과가 있어야 한다.
+   *
+   * <p>문구에는 영어 키(returnTo·ask) 없이 화면 이름으로 돌아갈 노드를 부른다(WP-2192).
+   */
   private void checkReturnTo(int i, String k, WorkflowModel.Node n) {
     Integer idx = index.get(n.returnTo());
     if (idx == null) {
       error(
           "REF_NODE_UNKNOWN",
-          () -> "returnTo 에 적은 노드 " + q(n.returnTo()) + " 이(가) 없습니다.",
+          () -> "돌아갈 노드 " + q(n.returnTo()) + " 이(가) 없습니다.",
           path("nodes", k, "returnTo"),
           k);
       return;
@@ -601,10 +605,19 @@ public final class WorkflowValidator {
     if (kinds[i] == Kind.HUMAN && (ask == null || !k.equals(ask.to()))) {
       error(
           "RETURN_TO_WITHOUT_ASK",
-          () -> "returnTo 가 가리킨 노드 " + q(n.returnTo()) + " 에 이 노드로 오는 'ask' 결과가 없습니다.",
+          () -> "돌아갈 노드 " + nodeLabel(nodes.get(idx)) + " 에 이 노드로 오는 질문 경로가 없습니다.",
           path("nodes", k, "returnTo"),
           k);
     }
+  }
+
+  /** 노드를 문구에서 부르는 말: name 이 있으면 「이름」(80자까지), 비면 키를 따옴표로 감싼다. */
+  private static String nodeLabel(WorkflowModel.Node node) {
+    String name = node.name();
+    if (name == null || name.isBlank()) {
+      return q(node.key());
+    }
+    return "「" + ParseSession.clip(name.strip()) + "」";
   }
 
   /** requires: local-repo 는 담당 역할에 내부 AI 가 있으면 경고(문구에는 영어 키 없이 AI 이름을 보인다), 다른 값은 모르는 능력 경고. */
