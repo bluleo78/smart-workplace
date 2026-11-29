@@ -892,13 +892,15 @@ it('editor_legacyLeftRightLayout_edgesUseSideHandles', () => {
   const layout = computeGraphLayout(view)
   const laid = layout.edges.find((e) => e.from === 'start' && e.to === 'triage')!
   expect(drawnEdge(laid, positions, layout)).toMatchObject({ sourceHandle: 's-right', targetHandle: 's-left' })
-  // 편집기가 실제로 그린 선 — 저장 좌표가 옛 좌→우 배치라 대체 경로(smoothstep)를 쓰므로 선이 start 의 오른쪽 변에서 시작한다
+  // 편집기가 실제로 그린 선 — 저장 좌표가 옛 배치라 대체 경로(손잡이를 잇는 베지어 곡선)를 쓰므로 선이 start 의 오른쪽 변에서 시작한다
   renderWithProviders(<Harness initial={legacy} />)
   const edge = [...document.querySelectorAll('.react-flow__edge')].find((e) => e.getAttribute('data-id')?.startsWith('start->triage'))
   const d = edge?.querySelector('path')?.getAttribute('d') ?? ''
   // 시작 원의 오른쪽 변(x = SHAPE_SIZE 근처, y = 원 가운데)에서 나가 triage 의 왼쪽 변(x = 240 근처, y = 카드 가운데)으로 들어온다
-  expect(d).toMatch(new RegExp(`^M${SHAPE_SIZE + 0.5} ${SHAPE_SIZE / 2}L`))
-  expect(d).toMatch(/L239\.5 32$/)
+  // WP-2184 리뷰 후속: 옛 저장 좌표에서도 꺾은선(L)이 아니라 곡선(C)이다 — 「선은 부드러운 곡선」이 자동 정렬을 다시 누르지 않아도 보인다
+  expect(d.startsWith(`M${SHAPE_SIZE + 0.5},${SHAPE_SIZE / 2} C`)).toBe(true)
+  expect(d).not.toContain('L')
+  expect(d).toMatch(/ 239\.5,32$/)
 })
 
 it('legend_showsGrayDashed', () => {
