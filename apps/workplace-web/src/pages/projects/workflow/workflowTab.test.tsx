@@ -1,10 +1,11 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { delay, http, HttpResponse } from 'msw'
 import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { DISABLED_REASON_WRAPPER_ATTR } from '@/hooks/useDialogFocusRestore'
 import { clearWorkflowDraftSessions } from '@/lib/workflowDraftSessions'
+import { stubChartResize } from '@/test/kits/chartResize'
 import { mkModel } from '@/test/kits/projects/workflowRunFixtures'
 import { draftTime, nextDraftTime, originalYaml, renderWorkflow, workflowDetail, workflowProblem } from '@/test/kits/projects/workflowTestSupport'
 import { gate } from '@/test/loadErrorRetry'
@@ -313,7 +314,7 @@ it('publishDialog_mentionsRunningRuns', async () => {
   const dialog = screen.getByRole('dialog')
   expect(await within(dialog).findByText('진행 중 실행 4은 시작한 버전으로 계속')).toBeVisible()
   fireEvent.click(within(dialog).getByRole('button', { name: '게시' }))
-  expect(await screen.findByText('게시 버전 3')).toBeVisible()
+  await waitFor(() => expect(publishedBody).toEqual({ expectedDraftUpdatedAt: draftTime }))
   expect(publishedBody).toEqual({ expectedDraftUpdatedAt: draftTime })
   // 꺼진 채 게시해도 꺼진 채 — 스위치는 꺼짐, 글자는 「사용 안 함」(첫 게시가 아니므로 enable 은 보내지 않는다).
   expect(screen.getByRole('switch', { name: '워크플로우 사용' })).not.toBeChecked()
@@ -458,9 +459,9 @@ it('unpostedChangeCount_survivesDraftSave_andResetsAfterPublish', async () => {
   )
   const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
   await waitFor(() => expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true'))
-  expect(screen.queryByText(/^변경 \d+$/)).not.toBeInTheDocument()
+  expect(screen.getByTestId('workflow-change-live')).not.toHaveTextContent(/게시 안 한 변경/)
   fireEvent.change(yaml, { target: { value: changed } })
-  expect(screen.getByText('변경 3')).toBeVisible()
+  expect(screen.getByTestId('workflow-change-live')).toHaveTextContent('게시 안 한 변경 3')
   const save = screen.getByRole('button', { name: '초안 저장' })
   fireEvent.click(save)
   const publish = screen.getByRole('button', { name: '게시' })
@@ -468,11 +469,10 @@ it('unpostedChangeCount_survivesDraftSave_andResetsAfterPublish', async () => {
   // 저장되어 로컬 편집이 없으면 되돌리기·초안 저장은 그리지 않고 배지·게시만 남는다
   expect(save).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '되돌리기' })).not.toBeInTheDocument()
-  expect(screen.getByText('변경 3')).toBeVisible()
+  expect(screen.getByTestId('workflow-change-live')).toHaveTextContent('게시 안 한 변경 3')
   fireEvent.click(publish)
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '게시' }))
-  expect(await screen.findByText('게시 버전 3')).toBeVisible()
-  await waitFor(() => expect(screen.queryByText(/^변경 \d+$/)).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId('workflow-change-live')).not.toHaveTextContent(/게시 안 한 변경/))
   expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true')
 })
 
@@ -482,14 +482,18 @@ it('workflowTab_changeStatus_regionStaysMounted', async () => {
   const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
   await waitFor(() => expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true'))
   // 변경 0 — 알림 영역은 이미 있고 비어 있다. 그 같은 요소가 변경 뒤 내용을 담는다(함께 마운트되면 읽히지 않을 수 있다).
-  const region = screen.getByTestId('workflow-change-status')
+  const region = screen.getByTestId('workflow-change-live')
   expect(region).toHaveAttribute('role', 'status')
   // 보이는 것은 없고 스크린리더용 「변경 없음」만 있다
   expect(region).toHaveTextContent(/^변경 없음$/)
-  expect(within(region).getByText('변경 없음')).toHaveClass('sr-only')
+  expect(region).toHaveClass('sr-only')
+  // 보이는 변경 글자·배지는 없다(WP-2178 v3)
+  expect(screen.queryByText(/게시 안 한 변경/, { ignore: '.sr-only' })).not.toBeInTheDocument()
   fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
-  await waitFor(() => expect(region).toHaveTextContent(/^변경 \d+$/))
-  expect(screen.getByTestId('workflow-change-status')).toBe(region)
+  await waitFor(() => expect(region).toHaveTextContent(/^게시 안 한 변경 \d+$/))
+  expect(screen.getByTestId('workflow-change-live')).toBe(region)
+  expect(screen.getAllByRole('status').filter((el) => el.dataset.testid === 'workflow-change-live')).toHaveLength(1)
+  expect(screen.queryByText(/게시 안 한 변경/, { ignore: '.sr-only' })).not.toBeInTheDocument()
 })
 
 it('publish_disabledWhenNoUnpostedChanges_withReason', async () => {
@@ -504,7 +508,7 @@ it('publish_disabledWhenNoUnpostedChanges_withReason', async () => {
   const inner = publish.querySelector('button') as HTMLElement
   expect(publish).toHaveAttribute('aria-disabled', 'true')
   // 변경 0 — 배지·되돌리기·초안 저장이 없고 보이는 안내 문장도 없다(사유는 툴팁 + sr-only 글자)
-  expect(screen.queryByText(/^변경 \d+$/)).not.toBeInTheDocument()
+  expect(screen.getByTestId('workflow-change-live')).not.toHaveTextContent(/게시 안 한 변경/)
   expect(screen.queryByRole('button', { name: '되돌리기' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '초안 저장' })).not.toBeInTheDocument()
   expect(screen.queryByText(reason, { ignore: '.sr-only' })).not.toBeInTheDocument()
@@ -524,7 +528,7 @@ it('publish_disabledWhenNoUnpostedChanges_withReason', async () => {
   expect(enabled).toHaveClass('bg-primary')
   expect(enabled).not.toHaveAttribute('title')
   expect(screen.queryByRole('button', { name: BLOCKED_PUBLISH })).not.toBeInTheDocument()
-  expect(screen.getByText(/^변경 \d+$/)).toBeVisible()
+  expect(screen.getByTestId('workflow-change-live')).toHaveTextContent(/^게시 안 한 변경 \d+$/)
   expect(screen.getByRole('button', { name: '되돌리기' })).toBeVisible()
   expect(screen.getByRole('button', { name: '초안 저장' })).toBeVisible()
   expect(screen.queryByText(reason)).not.toBeInTheDocument()
@@ -533,7 +537,7 @@ it('publish_disabledWhenNoUnpostedChanges_withReason', async () => {
   fireEvent.change(yaml, { target: { value: original } })
   await waitFor(() => expect(screen.queryByRole('button', { name: '되돌리기' })).not.toBeInTheDocument())
   expect(screen.queryByRole('button', { name: '초안 저장' })).not.toBeInTheDocument()
-  expect(screen.queryByText(/^변경 \d+$/)).not.toBeInTheDocument()
+  expect(screen.getByTestId('workflow-change-live')).not.toHaveTextContent(/게시 안 한 변경/)
   expect(await screen.findByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true')
 
   // 되돌리기로 지워도 같다
@@ -541,7 +545,7 @@ it('publish_disabledWhenNoUnpostedChanges_withReason', async () => {
   fireEvent.click(await screen.findByRole('button', { name: '되돌리기' }))
   await waitFor(() => expect(screen.queryByRole('button', { name: '되돌리기' })).not.toBeInTheDocument())
   expect(screen.queryByRole('button', { name: '초안 저장' })).not.toBeInTheDocument()
-  expect(screen.queryByText(/^변경 \d+$/)).not.toBeInTheDocument()
+  expect(screen.getByTestId('workflow-change-live')).not.toHaveTextContent(/게시 안 한 변경/)
   expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true')
 })
 
@@ -765,15 +769,15 @@ it('workflowTab_changeStatus_threeStatesAreExclusive', async () => {
     await hold.promise
     return new HttpResponse(null, { status: 500 })
   }))
-  const region = await screen.findByTestId('workflow-change-status')
+  const region = await screen.findByTestId('workflow-change-live')
   // 확인 중 — 그 글자만
   expect(await within(region).findByText('변경 확인 중')).toBeVisible()
-  expect(within(region).queryByText(/^변경 \d+$/)).not.toBeInTheDocument()
+  expect(within(region).queryByText(/^게시 안 한 변경 \d+$/)).not.toBeInTheDocument()
   expect(within(region).queryByText('변경 수 불러오기 실패')).not.toBeInTheDocument()
   // 실패 — 그 글자만(배지·확인 중이 함께 남지 않는다)
   hold.release()
   expect(await within(region).findByText('변경 수 불러오기 실패')).toBeVisible()
-  expect(within(region).queryByText(/^변경 \d+$/)).not.toBeInTheDocument()
+  expect(within(region).queryByText(/^게시 안 한 변경 \d+$/)).not.toBeInTheDocument()
   expect(within(region).queryByText('변경 확인 중')).not.toBeInTheDocument()
 })
 
@@ -1098,13 +1102,70 @@ it('readOnlyHeader_hasNoSaveButtons', async () => {
     expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
   }
   expect(screen.queryByRole('button', { name: /검사 결과/ })).not.toBeInTheDocument()
-  expect(screen.getByText('게시 버전 2')).toBeVisible()
 })
 
-it('draftBadge_shownForManagerWithDraft', async () => {
+// WP-2178 — 머리 줄: 상태 알약·변경 수 글자를 없애고 만들기는 「+」 아이콘 단추, 보기 전환은 세그먼트 탭, 선택기는 폭을 묶는다.
+it('header_hasNoStatusPills', async () => {
   const { setSummaries } = renderWorkflow()
+  server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
   setSummaries([{ id: 42, name: '작업 정리', enabled: false, activeVersionNo: 2, draftChanged: true }])
-  expect(await screen.findByText('초안 있음')).toBeVisible()
+  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  fireEvent.change(yaml, { target: { value: 'name: 변경 있음\nnodes:\n  a: {}\n  b: {}' } })
+  await waitFor(() => expect(screen.getByRole('button', { name: '게시' })).toBeEnabled())
+  expect(screen.queryByText(/게시 버전/)).not.toBeInTheDocument()
+  for (const text of ['게시 전', '초안 있음']) {
+    expect(screen.queryByText(text)).not.toBeInTheDocument()
+  }
+  expect(screen.getByTestId('workflow-change-live')).toHaveTextContent(/^게시 안 한 변경 \d+$/)
+})
+
+it('header_createIsIconButton', async () => {
+  renderWorkflow()
+  // 상세가 뜨며 머리가 다시 그려지므로 그 뒤의 단추를 잡는다
+  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  const create = screen.getByRole('button', { name: '워크플로우 만들기' })
+  expect(create).toHaveTextContent('')
+  expect(create.querySelector('svg')).not.toBeNull()
+  await userEvent.click(create)
+  expect(await screen.findByRole('dialog', { name: '워크플로우 만들기' })).toBeVisible()
+})
+
+it('header_runsTabCountOnlyWhenRunning', async () => {
+  renderWorkflow()
+  expect(await screen.findByRole('tab', { name: '실행 4' })).toBeVisible()
+  server.use(http.get('/api/v1/workflows/42/versions', () => HttpResponse.json([
+    { versionNo: 2, createdAt: draftTime, createdBy: null, activeRuns: 0 },
+  ])))
+  cleanup()
+  renderWorkflow()
+  expect(await screen.findByRole('tab', { name: '실행' })).toBeVisible()
+})
+
+it('header_tabsAreSegment', async () => {
+  renderWorkflow()
+  const list = await screen.findByRole('tablist', { name: '워크플로우 보기' })
+  expect(list).toHaveAttribute('data-variant', 'default')
+  expect(list).toHaveClass('bg-muted')
+})
+
+it('header_pickerTruncatesLongName', async () => {
+  const longName = '아주 긴 워크플로우 이름 '.repeat(4).slice(0, 40)
+  const { setSummaries } = renderWorkflow()
+  setSummaries([{ id: 42, name: longName, enabled: false, activeVersionNo: 2, draftChanged: false }])
+  const select = await screen.findByRole('combobox', { name: '워크플로우 선택' })
+  await waitFor(() => expect(select).toHaveAttribute('title', longName))
+  expect(select.className).toContain('max-w-[320px]')
+  expect(select.className).toContain('min-w-[200px]')
+  expect(select.className).toContain('truncate')
+})
+
+// WP-2178 v3 — 선택기에는 게시 버전(vN)을 보이지 않고 접근 이름만 둔다
+it('header_pickerHasNoVersion', async () => {
+  renderWorkflow({ multiple: true })
+  const select = await screen.findByRole('combobox', { name: '워크플로우 선택' })
+  expect(select.tagName).toBe('SELECT')
+  expect(select).not.toHaveAttribute('aria-describedby')
+  expect(screen.queryByText(/^v\d+$/)).not.toBeInTheDocument()
 })
 
 // 검사 배지가 지난 결과·서버 초안 진단으로 낡은 목록을 보이거나 그 목록으로 고치지 않게 한다(WP-2090 반려 고침)
@@ -1417,7 +1478,7 @@ it('enableSwitch_notLockedDuringDraftConflict', async () => {
   expect(screen.getByRole('button', { name: '초안 저장' })).toBeDisabled()
   const toggle = screen.getByRole('switch', { name: '워크플로우 사용' })
   expect(toggle).toBeEnabled()
-  await waitFor(() => expect(screen.getByRole('tab', { name: '실행 0' })).toBeVisible())
+  await waitFor(() => expect(screen.getByRole('tab', { name: '실행' })).toBeVisible())
   await userEvent.click(toggle)
   await waitFor(() => expect(bodies).toEqual([{ enabled: false }]))
 })
@@ -1430,7 +1491,7 @@ it('enableSwitch_noActiveRuns_turnsOffWithoutDialog', async () => {
   ])))
   const toggle = await screen.findByRole('switch', { name: '워크플로우 사용' })
   await waitFor(() => expect(toggle).toBeChecked())
-  await waitFor(() => expect(screen.getByRole('tab', { name: '실행 0' })).toBeVisible())
+  await waitFor(() => expect(screen.getByRole('tab', { name: '실행' })).toBeVisible())
   await userEvent.click(toggle)
   await waitFor(() => expect(bodies).toEqual([{ enabled: false }]))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -1595,4 +1656,171 @@ it('publish_noChanges_staleErrorBadgeWhileChecking_hidesReason', async () => {
   // 검사가 오류 없이 끝나면 변경 없음 사유가 돌아온다
   hold.release()
   expect(await screen.findByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true')
+})
+
+// WP-2178 리뷰 — 처음 열 때 폭을 처음 재며 좁은 배치가 되는 것은 960 을 넘나든 것이 아니다. 사용자가 아무것도 안 했는데 보기 탭으로 포커스를 가져가지 않는다.
+it('narrow_firstMeasure_doesNotMoveFocus', async () => {
+  stubChartResize(390, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  renderWorkflow()
+  await screen.findByTestId('workflow-header-main')
+  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  expect(screen.getByRole('tab', { name: 'YAML' })).not.toHaveFocus()
+  expect(document.body).toHaveFocus()
+})
+
+// WP-2178 — 좁은 폭(탭 루트 폭 < 960): 머리 두 줄·바닥 저장 줄. 가짜 ResizeObserver 로 폭을 390 으로 알린다.
+it('narrow_headerTwoRows', async () => {
+  stubChartResize(390, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  renderWorkflow()
+  const main = await screen.findByTestId('workflow-header-main')
+  const views = screen.getByTestId('workflow-header-views')
+  expect(within(main).getByRole('combobox', { name: '워크플로우 선택' })).toBeInTheDocument()
+  expect(within(main).getByRole('button', { name: '워크플로우 만들기' })).toBeInTheDocument()
+  expect(within(main).getByRole('switch', { name: '워크플로우 사용' })).toBeInTheDocument()
+  expect(within(views).getByRole('tablist', { name: '워크플로우 보기' })).toBeInTheDocument()
+  expect(within(main).queryByRole('tablist')).not.toBeInTheDocument()
+  // 트리거 높이는 40px(h-10)을 직접 준다 — 목록 h-10 만으로는 트리거가 h-[calc(100%-1px)] 로 약 33px 이 된다
+  const triggers = within(views).getAllByRole('tab')
+  expect(triggers).toHaveLength(4)
+  triggers.forEach((tab) => {
+    expect(tab).toHaveClass('h-10', 'flex-1')
+    expect(tab).not.toHaveClass('h-[calc(100%-1px)]')
+  })
+})
+
+// 머리 줄 기준은 960 — 편집이 있는 한 줄 머리가 약 950px 를 필요로 해 768 에서 바꾸면 중간 폭에서 줄바꿈된다.
+it('narrow_headerSwitchesToTwoRowsBelow960', async () => {
+  stubChartResize(900, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  renderWorkflow()
+  expect(await screen.findByTestId('workflow-header-main')).toBeInTheDocument()
+})
+
+it('wide_headerOneLineAt1000', async () => {
+  stubChartResize(1000, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  renderWorkflow()
+  await screen.findByRole('tablist', { name: '워크플로우 보기' })
+  expect(screen.queryByTestId('workflow-header-main')).not.toBeInTheDocument()
+})
+
+it('narrow_bottomBarOnlyWhenPublishable', async () => {
+  stubChartResize(390, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  renderWorkflow()
+  await screen.findByTestId('workflow-header-main')
+  // 게시본이 있고 고친 것이 없다 — 바닥 줄 없음
+  // (게시본 원문을 불러오는 동안은 변경 수를 몰라 바닥 줄이 잠깐 있을 수 있다 — 확인이 끝나면 사라진다)
+  await waitFor(() => expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument())
+  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  // 고치면 바닥 줄에 되돌리기·초안 저장·게시와 변경 상태가 선다(상태 span 은 한 곳에만)
+  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 정리\nnodes:\n  review: {}\n  extra: {}' } })
+  const bar = await screen.findByTestId('workflow-bottom-bar')
+  expect(within(bar).getByRole('button', { name: '되돌리기' })).toBeInTheDocument()
+  expect(within(bar).getByRole('button', { name: '초안 저장' })).toBeInTheDocument()
+  expect(within(bar).getByRole('button', { name: '게시' })).toBeInTheDocument()
+  // 변경 알림은 머리의 sr-only 하나뿐 — 바닥 줄에는 상태 글자가 없다
+  expect(screen.getAllByTestId('workflow-change-live')).toHaveLength(1)
+  expect(within(bar).queryByTestId('workflow-change-live')).not.toBeInTheDocument()
+  expect(within(bar).queryByText(/게시 안 한 변경/)).not.toBeInTheDocument()
+})
+
+// WP-2178 — 좁은 폭의 바닥 줄은 게시본과 같아지면 사라진다. 키보드로 되돌리면 포커스가 body 로 떨어지지 않고 다음 대상(사용 스위치)으로 간다(WP-2133).
+it('narrow_keyboardRevert_barVanishes_focusMovesToSwitch', async () => {
+  stubChartResize(390, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  renderWorkflow()
+  server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
+  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await waitFor(() => expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument())
+  mockFocusVisible(true)
+  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  const revert = await screen.findByRole('button', { name: '되돌리기' })
+  act(() => revert.focus())
+  fireEvent.click(revert)
+  await waitFor(() => expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument())
+  expect(screen.getByRole('switch', { name: '워크플로우 사용' })).toHaveFocus()
+})
+
+// WP-2178 코드 리뷰 후속 — 좁은 폭에서 게시가 끝나면 바닥 줄(과 게시 단추)이 사라지므로 포커스가 body 로 떨어지지 않고 사용 스위치로 간다.
+it('narrow_publishDone_barVanishes_focusMovesToSwitch', async () => {
+  stubChartResize(390, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  renderWorkflow()
+  let latest: typeof workflowDetail = workflowDetail
+  server.use(
+    http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
+    http.put('/api/v1/workflows/42/draft', () => {
+      latest = { ...workflowDetail, draftYaml: 'name: 변경 있음', draftUpdatedAt: nextDraftTime }
+      return HttpResponse.json({ draftUpdatedAt: nextDraftTime, problems: [] })
+    }),
+    http.get('/api/v1/workflows/42', () => HttpResponse.json(latest)),
+    http.post('/api/v1/workflows/42/publish', () => {
+      latest = { ...latest, activeVersion: { no: 3, createdAt: nextDraftTime, createdBy: null } }
+      return HttpResponse.json({ versionNo: 3, runningRunsOnOlderVersions: 0 })
+    }),
+    http.get('/api/v1/workflows/42/versions/3', () => HttpResponse.json({ versionNo: 3, sourceYaml: 'name: 변경 있음', model: { nodes: [] } })),
+  )
+  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await waitFor(() => expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument())
+  mockFocusVisible(true)
+  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  const bar = await screen.findByTestId('workflow-bottom-bar')
+  const publish = await within(bar).findByRole('button', { name: '게시' })
+  await waitFor(() => expect(publish).toBeEnabled())
+  act(() => publish.focus())
+  fireEvent.click(publish)
+  const dialog = await screen.findByRole('dialog')
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: '게시' })).toBeEnabled())
+  fireEvent.click(within(dialog).getByRole('button', { name: '게시' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByRole('switch', { name: '워크플로우 사용' })).toHaveFocus())
+})
+
+// WP-2178 — 좁은 폭에서도 role="status" 라이브 영역이 늘 마운트돼 있고(하나만), 변경 0→N 을 같은 요소가 알린다.
+it('narrow_liveStatus_alwaysMounted_updatesWithChanges', async () => {
+  stubChartResize(390, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  renderWorkflow()
+  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await waitFor(() => expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument())
+  const status = screen.getByTestId('workflow-change-live')
+  expect(status).toHaveAttribute('role', 'status')
+  await waitFor(() => expect(status).toHaveTextContent('변경 없음'))
+  fireEvent.change(yaml, { target: { value: 'name: 정리\nnodes:\n  review: {}\n  extra: {}' } })
+  await screen.findByTestId('workflow-bottom-bar')
+  // 바닥 줄이 생겨도 같은 요소가 남아 갱신된다
+  expect(screen.getByTestId('workflow-change-live')).toBe(status)
+  // 바닥 줄의 보이는 상태는 role=status 가 아니다(같은 말을 두 번 읽지 않게)
+  expect(within(screen.getByTestId('workflow-bottom-bar')).queryByRole('status')).not.toBeInTheDocument()
+  await waitFor(() => expect(status).toHaveTextContent(/^게시 안 한 변경 \d+$/))
+})
+
+it('narrow_unpublishedWorkflow_bottomBarHasPublish', async () => {
+  stubChartResize(390, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  server.use(http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, activeVersion: null })))
+  renderWorkflow()
+  const bar = await screen.findByTestId('workflow-bottom-bar')
+  expect(within(bar).getByRole('button', { name: '게시' })).toBeInTheDocument()
+})
+
+it('narrow_readOnly_noBottomBar', async () => {
+  stubChartResize(390, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  server.use(http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, activeVersion: null })))
+  renderWorkflow({ manager: false })
+  await screen.findByTestId('workflow-header-main')
+  expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument()
+})
+
+it('wide_noBottomBar_singleRowHeader', async () => {
+  renderWorkflow()
+  await screen.findByRole('tab', { name: '그래프' })
+  expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('workflow-header-views')).not.toBeInTheDocument()
+  expect(screen.getAllByTestId('workflow-change-live')).toHaveLength(1)
 })

@@ -142,7 +142,10 @@ it('검증 중 그래프로 바꿔도 실패를 확인하고 다시 검증한 �
   expect(screen.queryByRole('button', { name: '다시 확인' })).not.toBeInTheDocument()
   fireEvent.click(publish)
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '게시' }))
-  expect(await screen.findByText('게시 버전 3')).toBeVisible()
+  // 게시가 끝난 뒤에도 선택기에는 버전 글자가 없다(WP-2178 v3)
+  await waitFor(() => expect(publishedBody).toBeDefined())
+  await waitFor(() => expect(screen.getByRole('button', { name: '+ 노드' })).toBeVisible())
+  expect(screen.queryByText(/^v\d+$/)).not.toBeInTheDocument()
   // 관리자의 그래프는 게시본이 아니라 초안 편집기다(WP-1995) — 게시 뒤에도 편집기가 그대로 보인다.
   expect(screen.getByRole('button', { name: '+ 노드' })).toBeVisible()
   expect(savedBody).toEqual({ yaml: updatedYaml, expectedDraftUpdatedAt: draftTime })

@@ -1,7 +1,7 @@
 // WP-2133: 누르면 사라지는 단추를 키보드로 눌렀을 때만, 동작이 끝나고 가라앉은 뒤 대상으로 포커스를 옮긴다.
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { expect, it, onTestFinished } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 
 import { useRestoreFocusAfterAction } from './useRestoreFocusAfterAction';
 
@@ -160,4 +160,53 @@ it('누르지 않고 다른 경로로 끝나면 옮기지 않는다', () => {
   render(<Harness />);
   fireEvent.click(screen.getByRole('button', { name: '다른 경로' }));
   expect(document.body).toHaveFocus();
+});
+
+/** 가짜 타이머를 켜고 화면 밖 대상 단추(#mark-target)를 붙인다 — 테스트가 끝나면 둘 다 되돌린다. */
+function setupMarkTarget() {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers() });
+  const outside = document.createElement('button');
+  outside.id = 'mark-target';
+  document.body.appendChild(outside);
+  onTestFinished(() => outside.remove());
+  return outside;
+}
+
+/** markPending 을 부른 채 사라지는 화면 — 미룬 판단이 언마운트 뒤에 돌면 안 된다(WP-2178 리뷰). */
+function MarkHarness() {
+  const focus = useRestoreFocusAfterAction({
+    active: false,
+    getTarget: () => document.getElementById('mark-target'),
+  });
+  return <button type="button" onClick={() => focus.markPending()}>표지</button>;
+}
+
+it('markPending 이 미룬 판단은 언마운트하면 걷혀, 떠난 화면 뒤에 포커스를 옮기지 않는다', () => {
+  const outside = setupMarkTarget();
+  const { unmount } = render(<MarkHarness />);
+  fireEvent.click(screen.getByRole('button', { name: '표지' }));
+  unmount();
+  act(() => vi.runAllTimers());
+  expect(outside).not.toHaveFocus();
+});
+
+it('markPending 은 다음 틱에 갈 곳을 잃었을 때만 대상으로 옮긴다', () => {
+  const outside = setupMarkTarget();
+  render(<MarkHarness />);
+  fireEvent.click(screen.getByRole('button', { name: '표지' }));
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  act(() => vi.runAllTimers());
+  expect(outside).toHaveFocus();
+});
+
+it('markPending 뒤 다른 요소가 포커스를 갖고 있으면 빼앗지 않는다', () => {
+  const outside = setupMarkTarget();
+  render(<MarkHarness />);
+  const mark = screen.getByRole('button', { name: '표지' });
+  fireEvent.click(mark);
+  act(() => mark.focus());
+  act(() => vi.runAllTimers());
+  expect(mark).toHaveFocus();
+  expect(outside).not.toHaveFocus();
 });

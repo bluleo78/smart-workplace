@@ -7,7 +7,7 @@ import {
 /** 게시가 새 실행에 미치는 범위를 확인하고 진행한다. */
 export function PublishDialog({
   open, onOpenChange, canPublish, publishing, running, runningLoadError, onRetryRunning, onPublish,
-  firstPublish, enableOnPublish, onEnableOnPublishChange,
+  firstPublish, enableOnPublish, onEnableOnPublishChange, onCloseAutoFocus,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -21,10 +21,12 @@ export function PublishDialog({
   firstPublish: boolean
   enableOnPublish: boolean
   onEnableOnPublishChange: (value: boolean) => void
+  /** 창이 닫히며 포커스를 돌려줄 때(기본 복원 전) 부른다 — 돌려줄 단추가 사라진 호출부가 대신 정하게 한다(WP-2178) */
+  onCloseAutoFocus?: (event: Event) => void
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>워크플로우 게시</DialogTitle>
           <DialogDescription>

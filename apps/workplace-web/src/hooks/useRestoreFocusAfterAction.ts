@@ -1,7 +1,8 @@
 // 누르면 사라지는 단추의 동작 뒤 포커스 복원(WP-2133) — 「되돌리기」처럼 누른 단추가 동작이 끝나며 사라지면 포커스가 body 로 떨어져
 // 키보드·스크린리더 사용자의 다음 Tab 이 화면 처음부터 시작한다. 그 단추를 키보드로 눌렀을 때만, 동작이 끝나고 화면이 가라앉은 뒤 대상으로 옮긴다.
-import { type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { type MouseEvent, type PointerEvent, useCallback, useEffect, useRef } from 'react';
 
+import { useLatest } from './useLatest';
 import { focusLostOrDetached } from './useRestoreFocusOnExit';
 
 /** 사라지는 단추에 펼쳐 넣는 처리 묶음. */
@@ -38,18 +39,23 @@ export function useRestoreFocusAfterAction({ active, settling = false, getTarget
   const pointerPressed = useRef<EventTarget | null>(null);
   // 이번 누름에 문서에 건 일회용 pointerup·pointercancel·contextmenu 감시의 AbortController — 다음 누름·언마운트 때 abort 해 쌓이지 않게 한다
   const pointerWatch = useRef<AbortController | null>(null);
-  // 최신 getTarget — 복원 효과보다 먼저(레이아웃 효과) 갈아 끼워 그 렌더의 값으로 고른다
-  const getTargetRef = useRef(getTarget);
-  useLayoutEffect(() => {
-    getTargetRef.current = getTarget;
-  });
+  // markPending 이 미룬 판단의 타이머 — 언마운트·다시 부를 때 걷는다
+  const markTimer = useRef<number | null>(null);
+  // 최신 값 — 복원 효과·늦은 판단(markPending 의 타이머)이 그 렌더의 값으로 고른다(useLatest 는 이 아래 효과보다 먼저 선언돼 먼저 돈다)
+  const getTargetRef = useLatest(getTarget);
+  const busyRef = useLatest(active || settling);
 
-  useEffect(() => {
-    if (!pending.current || active || settling) return;
+  /** 표지가 서 있고 동작·잠깐의 상태가 끝났으면 포커스가 갈 곳을 잃었을 때 대상으로 옮긴다. */
+  const restore = useCallback(() => {
+    if (!pending.current || busyRef.current) return;
     pending.current = false;
     if (!focusLostOrDetached()) return;
     getTargetRef.current()?.focus({ preventScroll: true });
-  }, [active, settling]);
+  }, [busyRef, getTargetRef]);
+
+  useEffect(() => {
+    restore();
+  }, [active, settling, restore]);
 
   // 언마운트 때 문서에 남은 포인터 감시를 뗀다
   useEffect(() => () => pointerWatch.current?.abort(), []);
@@ -106,5 +112,24 @@ export function useRestoreFocusAfterAction({ active, settling = false, getTarget
     },
   });
 
-  return { triggerProps, clear };
+  /**
+   * 단추 클릭이 아닌 길(예: 확인 창이 닫힌 뒤, WP-2178)로 복원을 요청한다 — 표지를 세우고 다음 틱에 판단한다.
+   * 창의 기본 포커스 복원이 끝난 뒤라야 「갈 곳을 잃었는지」 맞게 보이므로 바로 돌지 않고 타이머로 미룬다(기본 복원이 단추를 찾으면 건드리지 않는다).
+   */
+  const markPending = useCallback(() => {
+    pending.current = true;
+    // 앞서 미룬 판단이 남아 있으면 걷고 하나만 둔다
+    if (markTimer.current !== null) window.clearTimeout(markTimer.current);
+    markTimer.current = window.setTimeout(() => {
+      markTimer.current = null;
+      restore();
+    }, 0);
+  }, [restore]);
+
+  // 언마운트 때 미룬 판단을 걷는다 — 떠난 화면의 대상으로 포커스를 옮기지 않게
+  useEffect(() => () => {
+    if (markTimer.current !== null) window.clearTimeout(markTimer.current);
+  }, []);
+
+  return { triggerProps, clear, markPending };
 }

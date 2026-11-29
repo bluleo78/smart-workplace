@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type Connection, ConnectionMode, type Edge } from '@xyflow/react'
 import { useMemo, useState } from 'react'
-import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles'
@@ -12,7 +12,7 @@ import { applyConnection } from './applyConnection'
 import type { DrawerState, GraphProblems } from './drawerModel'
 import { computeGraphLayout, drawnEdge, SHAPE_SIZE } from './graphLayout'
 import { addAskPath, autoLayout, connectFromFlow, moveManyFromDrag, parseWorkflowGraph, placeNodes, REFUSE_NO_ROLE, REFUSE_SELF, type WorkflowGraph } from './graphYaml'
-import { WorkflowGraphEditor } from './WorkflowGraphEditor'
+import { FIT_VIEW_OPTIONS, WorkflowGraphEditor } from './WorkflowGraphEditor'
 import { ASK_TIP } from './WorkflowGraphShapes'
 
 const FIXTURE = `schema: genia/workflow@1
@@ -90,10 +90,13 @@ const doc = (y: string) => parse(y) as Record<string, any>
 
 // jsdom 에는 ReactFlow 가 노드 크기를 재는 데 쓰는 ResizeObserver·DOMMatrixReadOnly 가 없어 최소 스텁을 둔다.
 beforeAll(() => {
+  // 편집기 루트(@container)를 관측하는 콜백만 붙들어 두었다가 setEditorWidth 가 부른다 — 좁은 폭(WP-2178) 흉내. 그 밖의 관측(ReactFlow)은 아무 일도 안 한다.
   class ResizeObserverStub {
-    observe() {}
+    cb: ResizeObserverCallback
+    constructor(cb: ResizeObserverCallback) { this.cb = cb }
+    observe(el: Element) { if (el.classList.contains('@container')) rootObservers.add({ el, cb: this.cb, ro: this as unknown as ResizeObserver }) }
     unobserve() {}
-    disconnect() {}
+    disconnect() { for (const o of rootObservers) if (o.ro === (this as unknown as ResizeObserver)) rootObservers.delete(o) }
   }
   class DOMMatrixStub {
     m22 = 1
@@ -102,6 +105,15 @@ beforeAll(() => {
   vi.stubGlobal('DOMMatrixReadOnly', DOMMatrixStub)
 })
 
+const rootObservers = new Set<{ el: Element; cb: ResizeObserverCallback; ro: ResizeObserver }>()
+/** 편집기 루트 폭을 width 로 알린다(가짜 ResizeObserver) */
+function setEditorWidth(width: number) {
+  act(() => {
+    for (const o of rootObservers) o.cb([{ target: o.el, contentRect: { width, height: 600 } } as unknown as ResizeObserverEntry], o.ro)
+  })
+}
+afterEach(() => rootObservers.clear())
+
 /** 검사 결과가 없는 기본값 — 렌더마다 새 객체를 만들지 않게 밖에 둔다 */
 const NO_GRAPH_PROBLEMS: GraphProblems = { problems: [], checking: false, failed: false, stale: false, onRetry: () => {} }
 
@@ -109,10 +121,12 @@ const NO_GRAPH_PROBLEMS: GraphProblems = { problems: [], checking: false, failed
  * 부모가 yaml·서랍 상태를 들고 있는 것처럼 onChange·onDrawerChange 결과를 다시 내려 주는 하네스 — 연속 편집이 쌓이는지 본다.
  * initial 이 바뀌면(rerender) 그 YAML 로 갈아 끼운다 — 바깥(YAML 편집기 등)에서 문서가 바뀐 경우를 흉내 낸다.
  */
-function Harness({ initial, readOnly = false, onYaml, onOpenYaml = () => {}, problems = NO_GRAPH_PROBLEMS, withBadge = false }: {
+function Harness({ initial, readOnly = false, onYaml, onOpenYaml = () => {}, problems = NO_GRAPH_PROBLEMS, withBadge = false, withViewSwitch = false }: {
   initial: string; readOnly?: boolean; onYaml?: (y: string) => void; onOpenYaml?: () => void; problems?: GraphProblems
   /** 편집기 밖의 헤더 검사 배지 흉내 — 눌러 개요 서랍을 연다(포커스가 편집기 밖에 남는 경로) */
   withBadge?: boolean
+  /** 다른 보기에 다녀오는 흉내(WP-2178) — 눌러 편집기만 내렸다 올린다(서랍 상태는 부모(이 하네스)에 남는다) */
+  withViewSwitch?: boolean
 }) {
   const [yaml, setYaml] = useState(initial)
   const [prevInitial, setPrevInitial] = useState(initial)
@@ -121,21 +135,25 @@ function Harness({ initial, readOnly = false, onYaml, onOpenYaml = () => {}, pro
     setYaml(initial)
   }
   const [drawer, setDrawer] = useState<DrawerState>(null)
+  const [editorHidden, setEditorHidden] = useState(false)
   const parsed = useMemo(() => parseWorkflowGraph(yaml), [yaml])
   return (
     <div style={{ width: 1000, height: 600 }}>
       {withBadge && <button type="button" onClick={() => setDrawer({ kind: 'overview', tab: 'problems' })}>검사 배지</button>}
-      <WorkflowGraphEditor
-        yaml={yaml}
-        parsed={parsed}
-        readOnly={readOnly}
-        onChange={(next) => { setYaml(next); onYaml?.(next) }}
-        onOpenYaml={onOpenYaml}
-        drawer={drawer}
-        onDrawerChange={setDrawer}
-        problems={problems}
-        workflowId={42}
-      />
+      {withViewSwitch && <button type="button" onClick={() => setEditorHidden((hidden) => !hidden)}>보기 전환</button>}
+      {!editorHidden && (
+        <WorkflowGraphEditor
+          yaml={yaml}
+          parsed={parsed}
+          readOnly={readOnly}
+          onChange={(next) => { setYaml(next); onYaml?.(next) }}
+          onOpenYaml={onOpenYaml}
+          drawer={drawer}
+          onDrawerChange={setDrawer}
+          problems={problems}
+          workflowId={42}
+        />
+      )}
     </div>
   )
 }
@@ -934,13 +952,74 @@ it('fitButton_click_doesNotThrow', () => {
   expect(screen.getByRole('button', { name: '맞춤' })).toBeInTheDocument()
 })
 
+// WP-2178 — 캔버스 도구는 한 겹(바깥 상자 없이 단추마다 카드 배경·그림자), 맞춤은 위 여백을 남기고, 단추는 좁은 폭에서 터치 크기
+it('graphTools_singleLayer', () => {
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  const tools = screen.getByTestId('workflow-graph-tools')
+  for (const c of ['border', 'bg-card', 'p-1', 'shadow-sm']) expect(tools.classList.contains(c)).toBe(false)
+  const buttons = within(tools).getAllByRole('button')
+  expect(buttons.length).toBeGreaterThan(0)
+  for (const b of buttons) {
+    expect(b.classList.contains('bg-card')).toBe(true)
+    expect(b.classList.contains('shadow-sm')).toBe(true)
+    // 다크: outline 의 dark:bg-input/30 을 덮어 카드 배경을 지킨다
+    expect(b.classList.contains('dark:bg-card')).toBe(true)
+    expect(b.classList.contains('dark:hover:bg-accent')).toBe(true)
+  }
+  // 질문 경로를 켜도 켜짐 색이 다크에서 이긴다(TOGGLE_ON_CLASS 가 뒤에 병합)
+})
+
+it('graphTools_singleRow_noWrap', () => {
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  const tools = screen.getByTestId('workflow-graph-tools')
+  expect(tools.classList.contains('flex-nowrap')).toBe(true)
+  expect(tools.classList.contains('overflow-x-auto')).toBe(true)
+  expect(tools.classList.contains('flex-wrap')).toBe(false)
+  for (const b of within(tools).getAllByRole('button')) expect(b.classList.contains('shrink-0')).toBe(true)
+})
+
+it('graphTools_askToggleOn_winsInDark', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  const ask = screen.getByRole('button', { name: '질문 경로' })
+  await userEvent.click(ask)
+  expect(ask.classList.contains('dark:bg-primary/15')).toBe(true)
+  expect(ask.classList.contains('dark:bg-card')).toBe(false)
+  expect(ask.classList.contains('dark:hover:bg-accent')).toBe(false)
+})
+
+it('graphFit_reservesTopForTools', () => {
+  expect(FIT_VIEW_OPTIONS.padding).toEqual({ top: '64px', right: '24px', bottom: '72px', left: '24px' })
+  expect(captured.props).toBeNull()
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  expect((captured.props as { fitViewOptions?: unknown } | null)?.fitViewOptions).toBe(FIT_VIEW_OPTIONS)
+})
+
+it('graphTools_touchSize', () => {
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  const tools = within(screen.getByTestId('workflow-graph-tools')).getAllByRole('button')
+  for (const b of tools) {
+    expect(b.classList.contains('h-10')).toBe(true)
+    expect(b.classList.contains('@3xl:h-8')).toBe(true)
+  }
+  const zoom = screen.getByTestId('workflow-graph-zoom')
+  for (const name of ['축소', '확대']) {
+    const b = within(zoom).getByRole('button', { name })
+    expect(b.classList.contains('size-10')).toBe(true)
+    expect(b.classList.contains('@3xl:size-6')).toBe(true)
+  }
+  const fit = within(zoom).getByRole('button', { name: '맞춤' })
+  expect(fit.classList.contains('h-10')).toBe(true)
+  expect(fit.classList.contains('@3xl:h-6')).toBe(true)
+})
+
 // WP-2091 — 노드 서랍 머리: 종류 아이콘·「<이름> 노드 설정」 제목·키, 탭 셋. 닫기 단추와 Esc 로 닫힌다
 it('nodeDrawer_header_showsNameKeyAndTabs', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   clickNode('dev')
   const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
   expect(within(drawer).getByRole('heading', { level: 3, name: '개발 노드 설정' })).toBeInTheDocument()
-  expect(within(drawer).getByText('dev', { selector: 'code' })).toBeInTheDocument()
+  // WP-2178 — 키는 머리에 보이지 않는다
+  expect(within(drawer).queryByText('dev', { selector: 'code' })).toBeNull()
   expect(within(drawer).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['설정', '결과·경로', '최근 실행'])
   expect(within(drawer).getByRole('tab', { name: '설정' })).toHaveAttribute('aria-selected', 'true')
   fireEvent.click(within(drawer).getByRole('button', { name: '서랍 닫기' }))
@@ -1518,4 +1597,110 @@ it('instructionEditor_restoredThenRenamedWhilePresent_staysEditable', async () =
   expect(screen.queryByRole('status')).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: '적용' }))
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.instructions.trim()).toBe('고친 지시')
+})
+
+// WP-2178 — 노드 종류 아이콘: 에이전트는 lucide Bot(Sparkles 아님). 서랍 머리에는 키 코드가 없다
+it('nodeDrawer_agentIconIsBot_noKey', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  clickNode('dev')
+  const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
+  expect(drawer.querySelector('svg.lucide-bot')).not.toBeNull()
+  expect(within(drawer).queryByText('dev', { selector: 'code' })).toBeNull()
+  expect(within(drawer).getByRole('heading', { level: 3, name: '개발 노드 설정' })).toBeInTheDocument()
+})
+
+it('graphNode_agentIconIsBot', () => {
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  const node = document.querySelector('.react-flow__node[data-id="dev"]')!
+  expect(node.querySelector('svg.lucide-bot')).not.toBeNull()
+  expect(node.querySelector('svg.lucide-sparkles')).toBeNull()
+})
+
+// WP-2178 — 편집기 폭 768 미만이면 서랍이 캔버스 아래 aside 가 아니라 아래 시트(dialog)로 뜬다
+it('narrow_nodeOpensBottomSheet', async () => {
+  const user = userEvent.setup()
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  setEditorWidth(390)
+  clickNode('dev')
+  const sheet = await screen.findByRole('dialog', { name: '노드 설정' })
+  expect(within(sheet).getByRole('heading', { level: 3, name: '개발 노드 설정' })).toBeInTheDocument()
+  expect(screen.queryByRole('complementary', { name: '노드 설정' })).toBeNull()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '노드 설정' })).toBeNull())
+  expect(document.querySelector('.react-flow__node.selected[data-id="dev"]')).toBeNull()
+})
+
+// WP-2178 — 시트 안 입력 칸의 Esc 는 시트를 닫지 않는다(쓰던 글을 지킨다). 한 번 더 누르면 닫힌다
+it('narrow_escapeInField_keepsSheet', async () => {
+  const user = userEvent.setup()
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  setEditorWidth(390)
+  clickNode('dev')
+  const input = await screen.findByLabelText('노드 이름')
+  input.focus()
+  await user.keyboard('{Escape}')
+  expect(screen.getByRole('dialog', { name: '노드 설정' })).toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '노드 설정' })).toBeNull())
+})
+
+// WP-2178 — 서랍이 열려 있는 동안은 폭이 바뀌어도 연 순간의 모양(aside/시트)을 지킨다. 바뀌면 안쪽이 다시 마운트되어 열어 둔 창·입력이 사라진다.
+it('drawerOpenWide_thenNarrow_staysSameAside_reopenBecomesSheet', async () => {
+  const user = userEvent.setup()
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  setEditorWidth(1200)
+  clickNode('dev')
+  const aside = await screen.findByRole('complementary', { name: '노드 설정' })
+  setEditorWidth(390)
+  // 같은 요소 그대로(다시 마운트되지 않음), 시트는 뜨지 않는다
+  expect(screen.getByRole('complementary', { name: '노드 설정' })).toBe(aside)
+  expect(screen.queryByRole('dialog', { name: '노드 설정' })).toBeNull()
+  // 닫고 다시 열면 그때의 좁은 폭으로 시트가 뜬다
+  await user.click(within(aside).getByRole('button', { name: '서랍 닫기' }))
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: '노드 설정' })).toBeNull())
+  clickNode('dev')
+  expect(await screen.findByRole('dialog', { name: '노드 설정' })).toBeInTheDocument()
+})
+
+// WP-2178 — 반대로 시트가 열린 채 폭이 넓어져도 닫을 때까지 시트로 남는다
+it('drawerOpenNarrow_thenWide_staysSheet', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  setEditorWidth(390)
+  clickNode('dev')
+  await screen.findByRole('dialog', { name: '노드 설정' })
+  setEditorWidth(1200)
+  expect(screen.getByRole('dialog', { name: '노드 설정' })).toBeInTheDocument()
+  expect(screen.queryByRole('complementary', { name: '노드 설정' })).toBeNull()
+})
+
+// WP-2178 — 서랍을 연 채 다른 보기에 다녀와 편집기가 다시 마운트되면 폭을 재기 전의 「모름(넓음)」을 붙들면 안 된다 —
+// 잰 뒤의 좁은 폭을 따라 아래 시트가 떠야 한다.
+it('remountWithOpenDrawer_unmeasuredThenNarrow_becomesSheet', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} withViewSwitch />)
+  setEditorWidth(390)
+  clickNode('dev')
+  await screen.findByRole('dialog', { name: '노드 설정' })
+  // 편집기를 내렸다 올린다 — 새 편집기는 아직 폭을 못 쟀다(관측 콜백 전). 모달 시트가 바깥을 접근성 트리에서 가리므로 텍스트로 찾는다
+  fireEvent.click(screen.getByText('보기 전환'))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '노드 설정' })).toBeNull())
+  fireEvent.click(screen.getByText('보기 전환'))
+  setEditorWidth(390)
+  expect(await screen.findByRole('dialog', { name: '노드 설정' })).toBeInTheDocument()
+  expect(screen.queryByRole('complementary', { name: '노드 설정' })).toBeNull()
+})
+
+// WP-2178 코드 리뷰 후속 — 좁은 폭(아래 시트)에서도 개요 → 노드 서랍으로 바뀔 때 시트 안에 있던 포커스가 새 시트 안으로 옮겨진다
+// (예전엔 형제 aside 만 찾아 시트에서는 조용히 실패해 포커스가 body 로 떨어졌다).
+it('narrow_overviewToNode_focusMovesIntoNewSheet', async () => {
+  renderWithProviders(<Harness initial={RECOVERY} problems={graphProblems([OUTCOME_PROBLEM])} />)
+  setEditorWidth(390)
+  fireEvent.click(document.querySelector('.react-flow__pane')!)
+  const overview = await screen.findByRole('dialog', { name: '워크플로우 개요' })
+  const row = within(overview).getByRole('button', { name: /결과 도착 노드가 없습니다/ })
+  act(() => row.focus())
+  expect(overview.contains(document.activeElement)).toBe(true)
+  fireEvent.click(row)
+  const sheet = await screen.findByRole('dialog', { name: '노드 설정' })
+  expect(within(sheet).getByRole('heading', { level: 3, name: '리뷰 노드 설정' })).toBeInTheDocument()
+  await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true))
 })
