@@ -1,9 +1,19 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as yamlLib from 'yaml'
 
 import type { WorkflowProblem } from '@/lib/workflows'
 
-import { askTarget, instructionPreview, instructionStats, nodeProblemLevels, problemTab, problemTargetNode } from './drawerModel'
-import { parseWorkflowGraph } from './graphYaml'
+import {
+  addedKeys, askTarget, fieldTab, formatStay, instructionPreview, nextOutcomeName, nodeProblemLevels, placeNodeProblems, problemField,
+  problemsForNode, problemTargetNode, sameKeys, toggleIn, worstLevel,
+} from './drawerModel'
+import { parseWorkflowGraph, readNodeDetail } from './graphYaml'
+
+// 줄 위치 판정이 YAML 을 몇 번 파싱하는지 세려고 parseDocument 를 그대로 부르는 감시자로 감싼다(리뷰 #1)
+vi.mock('yaml', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('yaml')>()
+  return { ...actual, parseDocument: vi.fn(actual.parseDocument) }
+})
 
 const YAML = `nodes:
   start: { type: start }
@@ -31,17 +41,10 @@ const problem = (severity: 'ERROR' | 'WARNING', nodeKey: string | null, code = '
   nodeKey,
 })
 
+/** 검사 문제가 열릴 탭 — 그래프 편집기(selectProblem)와 같이 problemField 의 칸을 fieldTab 으로 잇는다 */
+const problemTab = (p: Pick<WorkflowProblem, 'code' | 'line'>, yaml?: string) => fieldTab(problemField({ ...p, nodeKey: null }, yaml).field)
+
 describe('drawerModel', () => {
-  it('instructionStats_countsCharsTablesHeadings', () => {
-    const text = '# 목표\n본문\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n## 단계\n```\n# 코드\n```'
-    expect(instructionStats(text)).toMatchObject({ tables: 1, headings: 2 })
-    expect(instructionStats(text).chars).toBe(text.trim().length)
-  })
-
-  it('instructionStats_tildeFenceHidesHeadings', () => {
-    expect(instructionStats('# 제목\n~~~\n# 주석\n~~~\n## 둘')).toMatchObject({ headings: 2 })
-  })
-
   it('instructionPreview_firstThreeNonEmptyLines', () => {
     expect(instructionPreview('a\n\nb\nc\nd')).toBe('a\nb\nc')
   })
@@ -64,13 +67,13 @@ describe('drawerModel', () => {
   it('problemTab_mapsCodesToTabWithTheControl', () => {
     // 결과·되돌림 제한을 고치는 컨트롤은 「결과·경로」 탭에 있다
     const at = (code: string, line = 1) => ({ code, line })
-    for (const c of ['TASK_OUTCOME_MISSING', 'LOOP_WITHOUT_MAX_VISITS']) expect(problemTab(at(c))).toBe('paths')
+    for (const c of ['TASK_OUTCOME_MISSING', 'LOOP_WITHOUT_MAX_VISITS']) expect(problemTab(at(c))).toBe('flow')
     // 사람에게 묻기(질문 경로 추가·묻는 곳)는 「설정」 탭에 있다 — ASK·RETURN 토큰이어도 경로 탭이 아니다
-    for (const c of ['ASK_PATH_MISSING', 'RETURN_TO_WITHOUT_ASK']) expect(problemTab(at(c))).toBe('settings')
+    for (const c of ['ASK_PATH_MISSING', 'RETURN_TO_WITHOUT_ASK']) expect(problemTab(at(c))).toBe('flow')
     for (const c of ['INVALID_NODE', 'NODE_FIELD_NOT_ALLOWED', 'TASK_ROLE_MISSING', 'REF_SHARED_UNKNOWN']) expect(problemTab(at(c))).toBe('settings')
   })
 
-  // 정의 안 된 노드로 가는 to(REF_NODE_UNKNOWN·START_INCOMING) — 결과·조건의 to 는 「결과·경로」, onError 의 to 는 「설정」
+  // 정의 안 된 노드로 가는 to(REF_NODE_UNKNOWN·START_INCOMING) — 결과·조건·막혔을 때(onError)의 to 는 「흐름」 탭
   it('problemTab_edgeTargetCodes_splitByOnErrorLine', () => {
     const yaml = [
       'nodes:', // 1
@@ -85,17 +88,17 @@ describe('drawerModel', () => {
       '    onError: { to: gone }', // 10
     ].join('\n')
     for (const code of ['REF_NODE_UNKNOWN', 'START_INCOMING']) {
-      expect(problemTab({ code, line: 6 }, yaml)).toBe('paths')
-      expect(problemTab({ code, line: 8 }, yaml)).toBe('settings')
-      expect(problemTab({ code, line: 10 }, yaml)).toBe('settings')
+      expect(problemTab({ code, line: 6 }, yaml)).toBe('flow')
+      expect(problemTab({ code, line: 8 }, yaml)).toBe('flow')
+      expect(problemTab({ code, line: 10 }, yaml)).toBe('flow')
       // 줄을 못 읽으면 더 흔한 결과·조건 쪽
-      expect(problemTab({ code, line: 99 }, yaml)).toBe('paths')
-      expect(problemTab({ code, line: 8 })).toBe('paths')
+      expect(problemTab({ code, line: 99 }, yaml)).toBe('flow')
+      expect(problemTab({ code, line: 8 })).toBe('flow')
     }
   })
 
-  // 리뷰 — 「결과·경로」는 outcomes 의 to 만. decision 조건·default, human_task returnTo, start 의 to 는 같은 코드여도 「설정」
-  it('problemTab_edgeTargetCodes_onlyOutcomeLinksGoToPaths', () => {
+  // 리뷰 — 「흐름」은 outcomes 의 to 만. decision 조건·default, human_task returnTo, start 의 to 는 같은 코드여도 「설정」
+  it('problemTab_edgeTargetCodes_onlyOutcomeLinksGoToFlow', () => {
     const yaml = [
       'nodes:', // 1
       '  a:', // 2
@@ -118,7 +121,7 @@ describe('drawerModel', () => {
       '  - to: nowhere', // 19
     ].join('\n')
     for (const code of ['REF_NODE_UNKNOWN', 'START_INCOMING']) {
-      for (const line of [6, 7, 17]) expect(problemTab({ code, line }, yaml)).toBe('paths')
+      for (const line of [6, 7, 17]) expect(problemTab({ code, line }, yaml)).toBe('flow')
       for (const line of [12, 13, 16, 19]) expect(problemTab({ code, line }, yaml)).toBe('settings')
     }
   })
@@ -168,5 +171,218 @@ start:
     expect(m.get('done')).toBe('ERROR')
     expect(m.get('draft')).toBe('WARNING')
     expect(m.size).toBe(2)
+  })
+})
+
+describe('problemField(WP-2179)', () => {
+  const at = (code: string, line = 1) => ({ code, line, nodeKey: 'a' })
+  const YAML_F = [
+    'nodes:', // 1
+    '  a:', // 2
+    '    type: agent_task', // 3
+    '    outputs:', // 4
+    '      pr:', // 5
+    '        type: url', // 6
+    '    outcomes:', // 7
+    '      ok:', // 8
+    '        to: nowhere', // 9
+    '    onError:', // 10
+    '      to: gone', // 11
+    'start:', // 12
+    '  - when: { assigneeRole: dev }', // 13
+    '    to: nowhere', // 14
+    '  - to: nowhere', // 15
+  ].join('\n')
+
+  it('codeTable_mapsCodesToFields', () => {
+    for (const c of ['TASK_ROLE_MISSING', 'REF_ROLE_UNKNOWN', 'CAPABILITY_MISSING', 'CAPABILITY_UNKNOWN', 'ASSIGNEE_OUTSIDE_TARGET_ROLE']) expect(problemField(at(c)).field).toBe('role')
+    expect(problemField(at('REF_SHARED_UNKNOWN')).field).toBe('instructions')
+    for (const c of ['TASK_OUTCOME_MISSING', 'NODE_DEAD_END', 'AUTO_LOOP', 'ASK_PATH_MISSING', 'RETURN_TO_WITHOUT_ASK']) expect(problemField(at(c)).field).toBe('outcomes')
+    expect(problemField(at('LOOP_WITHOUT_MAX_VISITS')).field).toBe('maxVisits')
+    for (const c of ['NODE_UNREACHABLE', 'ROLE_UNUSED', 'NODE_TYPE_UNKNOWN', 'DECISION_DEFAULT_MISSING', 'END_MISSING']) expect(problemField(at(c)).field).toBe('header')
+  })
+
+  it('refContextUnknown_instructionsLineOnly', () => {
+    const y = ['nodes:', '  a:', '    type: agent_task', '    instructions: |', '      {{ctx.x}}', '  b:', '    type: decision', '    conditions:', '      - when: { context: q.x, equals: 1 }', '        to: a'].join('\n')
+    expect(problemField(at('REF_CONTEXT_UNKNOWN', 5), y).field).toBe('instructions')
+    expect(problemField(at('REF_CONTEXT_UNKNOWN', 9), y).field).toBe('header')
+    expect(problemField(at('REF_CONTEXT_UNKNOWN')).field).toBe('header')
+  })
+
+  it('startCodes_goToStartSteps_evenWithoutNodeKey', () => {
+    for (const c of ['START_CONDITIONS_EMPTY', 'START_COUNT', 'START_CONTEXT_UNAVAILABLE']) {
+      expect(problemField({ code: c, line: 1, nodeKey: null }).field).toBe('startSteps')
+    }
+    expect(problemField({ code: 'START_CONTEXT_UNAVAILABLE', line: 15, nodeKey: null }, YAML_F)).toEqual({ field: 'startSteps', startIndex: 1 })
+  })
+
+  it('refNodeUnknown_splitsByLine', () => {
+    expect(problemField(at('REF_NODE_UNKNOWN', 9), YAML_F)).toEqual({ field: 'outcomes', outcomeKey: 'ok' })
+    expect(problemField(at('REF_NODE_UNKNOWN', 11), YAML_F)).toEqual({ field: 'onError' })
+    expect(problemField(at('REF_NODE_UNKNOWN', 14), YAML_F)).toEqual({ field: 'startSteps', startIndex: 0 })
+    expect(problemField(at('REF_NODE_UNKNOWN', 3), YAML_F)).toEqual({ field: 'header' })
+    expect(problemField(at('REF_NODE_UNKNOWN', 99), YAML_F).field).toBe('outcomes')
+  })
+
+  it('outputsLine_goesToThatOutput', () => {
+    expect(problemField(at('CONTEXT_TYPE_MISMATCH', 6), YAML_F)).toEqual({ field: 'outputs', outputKey: 'pr' })
+    expect(problemField(at('CONTEXT_TYPE_MISMATCH', 3), YAML_F).field).toBe('header')
+  })
+
+  it('refRoleUnknown_onStartLine_goesToStartSteps', () => {
+    expect(problemField(at('REF_ROLE_UNKNOWN', 13), YAML_F)).toEqual({ field: 'startSteps', startIndex: 0 })
+    expect(problemField(at('REF_ROLE_UNKNOWN', 3), YAML_F).field).toBe('role')
+  })
+
+  it('problemTab_flowFieldsOnly', () => {
+    expect(problemTab({ code: 'REF_NODE_UNKNOWN', line: 11 }, YAML_F)).toBe('flow')
+    expect(problemTab({ code: 'REF_NODE_UNKNOWN', line: 14 }, YAML_F)).toBe('settings')
+    expect(problemTab({ code: 'START_COUNT', line: 1 })).toBe('settings')
+  })
+
+  it('problemTargetNode_nullKeyStartCode_resolvesStartNode', () => {
+    const graph = graphOf(YAML)
+    expect(problemTargetNode(graph, null, false, 'START_CONDITIONS_EMPTY')).toBe('start')
+    expect(problemTargetNode(graph, null, false, 'END_MISSING')).toBeNull()
+    expect(problemTargetNode(graph, null)).toBeNull()
+  })
+
+  it('formatStay_buckets', () => {
+    expect(formatStay(30_000)).toBe('1분 미만')
+    expect(formatStay(600_000)).toBe('10분')
+    expect(formatStay(3_600_000)).toBe('1시간')
+    expect(formatStay(90_000_000)).toBe('1일')
+  })
+})
+
+describe('problem row helpers(WP-2179)', () => {
+  it('sameKeys_ignoresOrderAndDuplicates_addedKeysAreNewOnly', () => {
+    expect(sameKeys(new Set(['b', 'a', 'b']), new Set(['a', 'b']))).toBe(true)
+    expect(sameKeys(new Set(['a']), new Set(['a', 'c']))).toBe(false)
+    expect(addedKeys(new Set(['a']), new Set(['a', 'c']))).toEqual(['c'])
+    expect(addedKeys(new Set(['a', 'c']), new Set(['a']))).toEqual([])
+  })
+  it('toggleIn_addsOrRemoves_withoutTouchingInput', () => {
+    const base = new Set([1, 2])
+    expect([...toggleIn(base, 3, true)]).toEqual([1, 2, 3])
+    expect([...toggleIn(base, 1, false)]).toEqual([2])
+    expect([...base]).toEqual([1, 2])
+  })
+  it('worstLevel', () => {
+    expect(worstLevel([])).toBeUndefined()
+    expect(worstLevel([{ severity: 'WARNING' }])).toBe('WARNING')
+    expect(worstLevel([{ severity: 'WARNING' }, { severity: 'ERROR' }])).toBe('ERROR')
+  })
+})
+
+describe('placeNodeProblems(WP-2179)', () => {
+  const Y = [
+    'nodes:', //1
+    '  dev:', //2
+    '    type: agent_task', //3
+    '    outcomes:', //4
+    '      ok: { to: qa }', //5
+    '    outputs:', //6
+    '      pr: { type: url }', //7
+    '  human:', //8
+    '    type: human_task', //9
+    '    outputs:', //10
+    '      memo: { type: string }', //11
+    '  qa: { type: end }', //12
+    '',
+  ].join('\n')
+  const p = (code: string, line: number): WorkflowProblem => ({ severity: 'ERROR', code, message: code, line, column: 1, nodeKey: 'dev' })
+  const place = (key: string, problems: WorkflowProblem[]) => placeNodeProblems(problems, Y, readNodeDetail(Y, key)!)
+
+  // 설계 「칸 아래 경고」 표 — 줄 키 있는 결과 문제는 그 줄, 줄 키 없는 절 단위 문제는 결과 절에 남는다
+  it('outcomeProblemOnRow_andKeyless_stayInField', () => {
+    const codes = ['TASK_OUTCOME_MISSING', 'NODE_DEAD_END', 'AUTO_LOOP', 'ASK_PATH_MISSING', 'RETURN_TO_WITHOUT_ASK']
+    const r = place('dev', [p('REF_NODE_UNKNOWN', 5), ...codes.map((c) => p(c, 3))])
+    expect(r.placed.map((x) => [x.field, x.outcomeKey])).toEqual([['outcomes', 'ok'], ...codes.map(() => ['outcomes', undefined])])
+    expect(r.header).toEqual([])
+  })
+  // 없는 결과 키를 가리키는 문제와 결과 칸이 없는 종류(end)의 결과 문제는 머리로 올린다
+  it('outcomeProblem_unknownRowOrNoOutcomesField_goesToHeader', () => {
+    const noRows = placeNodeProblems([p('REF_NODE_UNKNOWN', 5)], Y, { ...readNodeDetail(Y, 'dev')!, outcomes: [] })
+    expect(noRows.header.map((x) => x.code)).toEqual(['REF_NODE_UNKNOWN'])
+    expect(place('qa', [p('NODE_DEAD_END', 12)]).header.map((x) => x.code)).toEqual(['NODE_DEAD_END'])
+  })
+  it('outputsProblem_headerWhenSectionHidden', () => {
+    expect(place('dev', [p('CONTEXT_TYPE_MISMATCH', 7)]).placed.map((x) => x.field)).toEqual(['outputs'])
+    expect(place('human', [p('CONTEXT_TYPE_MISMATCH', 11)]).header.map((x) => x.code)).toEqual(['CONTEXT_TYPE_MISMATCH'])
+  })
+  it('flowFieldProblems_headerOnNodeWithoutThoseFields', () => {
+    const r = place('qa', [p('LOOP_WITHOUT_MAX_VISITS', 12)])
+    expect(r.header).toHaveLength(1)
+    expect(place('dev', [p('LOOP_WITHOUT_MAX_VISITS', 3)]).placed.map((x) => x.field)).toEqual(['maxVisits'])
+  })
+  // 시작 단계 절은 시작 노드에만 있다 — 다른 노드에 붙은 START_* 는 머리로, 시작 노드에서는 절에
+  it('startStepsProblem_onlyPlacedOnStartNode', () => {
+    expect(place('dev', [p('START_COUNT', 3)]).header.map((x) => x.code)).toEqual(['START_COUNT'])
+    const start = placeNodeProblems([p('START_CONDITIONS_EMPTY', 1)], 'nodes:\n  s: { type: start }\n', readNodeDetail('nodes:\n  s: { type: start }\n', 's')!)
+    expect(start.placed.map((x) => x.field)).toEqual(['startSteps'])
+  })
+  // decision 조건(when.assigneeRole)의 REF_ROLE_UNKNOWN — decision 에는 담당 칸이 없어 머리로(칸 있는 종류에서는 담당 칸)
+  it('roleProblem_headerOnNodeWithoutRoleField', () => {
+    const D = 'nodes:\n  d:\n    type: decision\n    conditions:\n      - { when: { assigneeRole: ghost }, to: qa }\n  qa: { type: end }\n'
+    const r = placeNodeProblems([p('REF_ROLE_UNKNOWN', 5)], D, readNodeDetail(D, 'd')!)
+    expect(r.header.map((x) => x.code)).toEqual(['REF_ROLE_UNKNOWN'])
+    expect(r.placed).toEqual([])
+    expect(place('dev', [p('REF_ROLE_UNKNOWN', 3)]).placed.map((x) => x.field)).toEqual(['role'])
+  })
+})
+
+// WP-2179 — nodeKey 없는 start 항목의 역할·도착 문제는 yaml 줄 위치로 시작 노드에 잇는다(yaml 을 안 주면 예전처럼 null)
+describe('problemTargetNode start line(WP-2179)', () => {
+  const Y = 'roles:\n  lead: {}\nnodes:\n  s: { type: start }\n  a: { type: agent_task, role: lead }\nstart:\n  - { when: { assigneeRole: ghost }, to: a }\n'
+  it('nullKeyProblemOnStartLine_goesToStartNode', () => {
+    const graph = graphOf(Y)
+    expect(problemTargetNode(graph, null, false, 'REF_ROLE_UNKNOWN', { yaml: Y, line: 7 })).toBe('s')
+    expect(problemTargetNode(graph, null, false, 'REF_ROLE_UNKNOWN')).toBeNull()
+    expect(problemTargetNode(graph, null, false, 'REF_ROLE_UNKNOWN', { yaml: Y, line: 2 })).toBeNull()
+    expect(nodeProblemLevels(graph, [{ severity: 'ERROR', code: 'REF_ROLE_UNKNOWN', message: '', line: 7, column: 1, nodeKey: null }], false, Y).get('s')).toBe('ERROR')
+  })
+})
+
+// 리뷰 #1 — 문제가 많아도 같은 YAML 은 한 번만 파싱하고, 서랍 문제 거르기는 판정기 하나로 problemTargetNode 와 같은 답을 낸다
+describe('line area parse cache(WP-2179 리뷰)', () => {
+  const Y = 'roles:\n  lead: {}\nnodes:\n  s: { type: start }\n  a: { type: agent_task, role: lead }\nstart:\n  - { when: { assigneeRole: ghost }, to: a }\n  - { when: { assigneeRole: lead }, to: zz }\n'
+  const many: WorkflowProblem[] = Array.from({ length: 30 }, (_, i) => ({
+    severity: 'WARNING', code: i % 2 ? 'REF_ROLE_UNKNOWN' : 'REF_NODE_UNKNOWN', message: '', line: 7 + (i % 2), column: 1, nodeKey: null,
+  }))
+
+  it('manyProblems_parseYamlOnce', () => {
+    const graph = graphOf(Y)
+    const parse = vi.mocked(yamlLib.parseDocument)
+    parse.mockClear()
+    nodeProblemLevels(graph, many, false, Y)
+    problemsForNode(graph, many, 's', false, Y)
+    const detail = readNodeDetail(Y, 's')!
+    const before = parse.mock.calls.filter((c) => c[0] === Y).length
+    placeNodeProblems(many, Y, detail)
+    // readNodeDetail 은 자기 파싱을 하므로 그 몫을 빼고 줄 위치 판정 몫만 센다 — 30 문제 × 세 함수에도 한 번
+    expect(before).toBeLessThanOrEqual(2)
+    expect(parse.mock.calls.filter((c) => c[0] === Y).length).toBe(before)
+  })
+
+  it('problemsForNode_matchesProblemTargetNode', () => {
+    const graph = graphOf(Y)
+    const mixed = [...many, problem('ERROR', 'a'), problem('ERROR', 'ghost')]
+    for (const key of ['s', 'a']) {
+      expect(problemsForNode(graph, mixed, key, false, Y)).toEqual(
+        mixed.filter((p) => problemTargetNode(graph, p.nodeKey, false, p.code, { yaml: Y, line: p.line }) === key),
+      )
+    }
+    expect(problemsForNode(graph, mixed, 's', false, Y)).toHaveLength(30)
+  })
+})
+
+// 리뷰 #9 — 새 결과 이름은 다른 결과가 쓰지 않은 가장 작은 「결과 N」
+describe('nextOutcomeName(WP-2179 리뷰)', () => {
+  it('smallestUnusedN', () => {
+    expect(nextOutcomeName([])).toBe('결과 1')
+    expect(nextOutcomeName([{ name: '제출' }, {}])).toBe('결과 1')
+    expect(nextOutcomeName([{ name: '결과 1' }, { name: '결과 3' }])).toBe('결과 2')
+    expect(nextOutcomeName([{ name: '결과 1' }, { name: ' 결과 2 ' }])).toBe('결과 3')
   })
 })

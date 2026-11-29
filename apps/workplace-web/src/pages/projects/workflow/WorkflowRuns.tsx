@@ -18,6 +18,7 @@ import { useWorkflowVersion, type WorkflowModel } from '@/lib/workflows'
 import { WorkflowGraphView } from './WorkflowGraphView'
 import { WorkflowRunDetail } from './WorkflowRunDetail'
 import { workflowSelectClass } from './WorkflowVersions'
+import { runNodeFilterOptions, runsNodeFromParam, workflowTabSearch } from './workflowView'
 
 /** 목록 글자 탭 — 진행 중(ACTIVE)·완료·전체(WP-2157). 값이 곧 서버 status 라 ALL 만 상태 없음이다. 화면 상태다. */
 type RunTab = 'ACTIVE' | 'COMPLETED' | 'ALL'
@@ -45,8 +46,15 @@ export function WorkflowRuns({ workflowId, projectKey, activeVersionNo, canManag
   const queryClient = useQueryClient()
   const runId = Number(params.get('run')) || null
   const graphView = params.get('runsView') === 'graph'
-  const [filters, setFilters] = useState<RunFilters>({})
-  const [tab, setTab] = useState<RunTab>('ACTIVE')
+  // 상태·담당 거르기는 화면 상태, 노드 거르기만 주소 `?node=`(서랍 「모두 보기」가 노드를 넘기고 공유·뒤로 가기가 되게; WP-2179).
+  // 게시본 모델에 없는 키도 그대로 거른다 — 서버는 어떤 노드 키든 받으므로 모델을 기다리거나 버리지 않는다.
+  const [localFilters, setFilters] = useState<RunFilters>({})
+  // 노드를 거른 채 열면(서랍 「모두 보기」) 「전체」 탭으로 — 「진행 중」이면 그 노드를 떠난 실행이 빠져 「모두」가 아니다
+  const [tab, setTab] = useState<RunTab>(() => (runsNodeFromParam(params) ? 'ALL' : 'ACTIVE'))
+  const published = useWorkflowVersion(workflowId, activeVersionNo)
+  const model = published.data?.model
+  const nodeFilter = runsNodeFromParam(params)
+  const filters: RunFilters = { ...localFilters, node: nodeFilter ?? undefined }
   const filterCount = Object.values(filters).filter((v) => v !== undefined).length
   const hasFilter = filterCount > 0
   // 상태 select 를 고르면 탭의 상태보다 앞선다 — 서버에 보낼 상태는 select 값 ?? 탭 값.
@@ -59,16 +67,14 @@ export function WorkflowRuns({ workflowId, projectKey, activeVersionNo, canManag
   const byStatus = counts.data?.byStatus
   const activeCount = byStatus ? ACTIVE_RUN_STATUSES.reduce((sum, st) => sum + byStatus[st], 0) : null
   const versionCountFailed = runningCount === null && runningFailed
-  const published = useWorkflowVersion(workflowId, activeVersionNo)
   const members = useProjectMembers(projectKey)
   // 상세와 같은 쿼리 키라 요청이 늘지 않는다 — 열림 안내 문구(이슈 키)를 얻으려고 읽는다(WP-2053).
   // 그래프 보기에서는 상세를 그리지 않으니 읽지 않는다(주소에 run 이 남아 있어도 요청이 더 가지 않게).
   const runQuery = useWorkflowRun(graphView ? null : runId)
   const items = useMemo(() => runs.data?.pages.flatMap((p) => p.items) ?? [], [runs.data])
-  const model = published.data?.model
 
-  // 노드 이름 — 게시 모델에서. 목록 줄이 currentNodeName 을 주지만 필터 후보에도 쓴다.
-  const nodeOptions = (model?.nodes ?? []).filter((n) => n.type !== 'start' && n.type !== 'end')
+  // 노드 필터 후보 — 게시 모델의 일하는 노드, 지금 거르는 키가 그 밖이면 키 글자로 한 항목을 더한다(select 가 실제 거름을 보이게)
+  const nodeOptions = runNodeFilterOptions(model?.nodes ?? [], nodeFilter ?? undefined)
 
   /** 탭을 고르면 상태 select 를 비운다(WP-2157) — select 가 탭보다 앞서므로 남겨 두면 탭을 눌러도 목록이 안 바뀌어 보인다. */
   function selectTab(next: RunTab) {
@@ -124,8 +130,8 @@ export function WorkflowRuns({ workflowId, projectKey, activeVersionNo, canManag
                 />
                 <FilterSelect
                   id="run-filter-node" label="노드" allLabel="노드: 전체" value={filters.node ?? ''}
-                  options={nodeOptions.map((n) => ({ value: n.key, label: n.name ?? n.key }))}
-                  onChange={(v) => setFilters((f) => ({ ...f, node: v || undefined }))}
+                  options={nodeOptions}
+                  onChange={(v) => setParams((p) => workflowTabSearch(p, { node: v || null }), { replace: true })}
                 />
                 <FilterSelect
                   id="run-filter-assignee" label="담당" allLabel="담당: 전체" value={filters.assigneeId ?? ''}

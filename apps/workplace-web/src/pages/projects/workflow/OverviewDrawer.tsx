@@ -10,13 +10,14 @@ import { WorkflowProblemsList } from './WorkflowProblemsList'
 
 /**
  * 워크플로우 개요 서랍(WP-2091) — 빈 캔버스나 탭 머리 검사 배지(그래프 보기)를 누르면 연다.
- * 탭 「검사 결과 n」(행을 누르면 그 노드 서랍으로), 읽기 전용 「역할」「시작 조건」「공통 지시」.
+ * 탭 「검사 결과 n」(행을 누르면 그 노드 서랍으로), 읽기 전용 「역할」「공통 지시」.
+ * 시작 조건은 시작 노드 서랍의 「시작 단계」 절에서 고치므로 여기 탭은 없앴다(WP-2179).
  * 읽기 탭은 그래프에서 고치지 않는다 — 탭 끝 「YAML 에서 고치기」로 YAML 보기에 넘긴다(편집 폼을 둘로 두지 않으려는 것).
  * 탭은 부모가 든다(tab·onTabChange) — 배지가 검사 결과 탭을 바로 열 수 있게.
  */
 export function OverviewDrawer({ yaml, graph, tab, onTabChange, problems, readOnly, onSelectProblem, onAddAskPath, onOpenYaml, onClose, narrow, shellRef }: {
   yaml: string
-  /** 부모가 이미 파싱한 그래프 — 역할·시작 조건·노드 이름을 여기서 읽는다 */
+  /** 부모가 이미 파싱한 그래프 — 역할을 여기서 읽는다 */
   graph: WorkflowGraph
   tab: OverviewTab
   onTabChange: (tab: OverviewTab) => void
@@ -33,9 +34,6 @@ export function OverviewDrawer({ yaml, graph, tab, onTabChange, problems, readOn
 }) {
   // 공통 지시 본문은 그래프에 이름만 있어 YAML 에서 따로 읽는다 — 그 탭을 볼 때만, yaml 이 같으면 다시 파싱하지 않는다
   const shared = useMemo(() => (tab === 'shared' ? readShared(yaml) : []), [yaml, tab])
-  const nodeNames = useMemo(() => new Map(graph.nodes.map((n) => [n.key, n.name ?? n.key])), [graph.nodes])
-  // 시작 조건은 시작 노드에서 나가는 start 선(라벨 = 「담당=역할」 등)
-  const triggers = graph.edges.filter((e) => e.kind === 'start')
   const fixInYaml = <YamlFixButton onClick={onOpenYaml} />
 
   return (
@@ -44,7 +42,6 @@ export function OverviewDrawer({ yaml, graph, tab, onTabChange, problems, readOn
         <TabsList className="mx-3 mb-3 w-[calc(100%-1.5rem)]">
           <TabsTrigger value="problems">{`검사 결과 ${problems.problems.length}`}</TabsTrigger>
           <TabsTrigger value="roles">역할</TabsTrigger>
-          <TabsTrigger value="triggers">시작 조건</TabsTrigger>
           <TabsTrigger value="shared">공통 지시</TabsTrigger>
         </TabsList>
         <TabsContent value="problems" className="px-3 pb-3">
@@ -69,17 +66,6 @@ export function OverviewDrawer({ yaml, graph, tab, onTabChange, problems, readOn
               <li key={r.key} className="flex min-w-0 items-baseline gap-2">
                 <span className="min-w-0 truncate">{r.name ?? r.key}</span>
                 <code className="shrink-0 text-xs text-muted-foreground">{r.key}</code>
-              </li>
-            ))}
-          </ReadPane>
-        </TabsContent>
-        <TabsContent value="triggers">
-          <ReadPane empty="시작 조건이 없습니다" fix={fixInYaml}>
-            {triggers.map((e) => (
-              <li key={e.id} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                <span className="text-muted-foreground">{e.label}</span>
-                <span aria-hidden="true" className="text-muted-foreground">→</span>
-                <span className="min-w-0 [overflow-wrap:anywhere]">{nodeNames.get(e.to) ?? e.to}</span>
               </li>
             ))}
           </ReadPane>

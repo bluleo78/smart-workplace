@@ -7,9 +7,12 @@ import com.workplace.global.util.Texts;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.workflow.domain.NodeTypes;
+import com.workplace.issue.workflow.domain.WorkflowDisplayNames;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
+import com.workplace.issue.workflow.domain.WorkflowModel.Outcome;
 import com.workplace.issue.workflow.dto.MyWorkflowTurn;
+import com.workplace.issue.workflow.dto.WorkflowNodeVisit;
 import com.workplace.issue.workflow.dto.WorkflowRunCounts;
 import com.workplace.issue.workflow.dto.WorkflowRunCursor;
 import com.workplace.issue.workflow.dto.WorkflowRunDetail;
@@ -19,6 +22,7 @@ import com.workplace.issue.workflow.dto.WorkflowRunPage;
 import com.workplace.issue.workflow.exception.WorkflowException;
 import com.workplace.issue.workflow.repository.MyTurnRow;
 import com.workplace.issue.workflow.repository.NodeRunRow;
+import com.workplace.issue.workflow.repository.NodeVisitRow;
 import com.workplace.issue.workflow.repository.RunEventRow;
 import com.workplace.issue.workflow.repository.RunListRow;
 import com.workplace.issue.workflow.repository.RunRow;
@@ -245,6 +249,67 @@ public class WorkflowRunQueryService {
     }
     return new WorkflowRunDetail(
         runView, List.copyOf(visits), List.copyOf(eventItems), version.modelJson());
+  }
+
+  /** 노드 방문 조회 쪽 크기 기본값·상한(WP-2179). */
+  public static final int VISITS_DEFAULT_SIZE = 5;
+
+  public static final int VISITS_MAX_SIZE = 20;
+
+  /**
+   * 정의의 한 노드를 결과를 골라 나간 최근 방문(WP-2179, 노드 서랍) — 나간 시각 내림차순. {@link #runs} 처럼 정의 → 읽을 수 있는 프로젝트 → 입력
+   * 검사 순이라 못 읽는 정의는 같은 404 다. 결과 이름은 각 실행이 고정한 버전 모델로 찾고, 그 버전에 결과가 없으면 null.
+   *
+   * @param node 노드 키
+   * @param size 건수(null 이면 {@link #VISITS_DEFAULT_SIZE}, 1~{@link #VISITS_MAX_SIZE})
+   */
+  public List<WorkflowNodeVisit> nodeVisits(
+      long workflowId, String node, Integer size, long callerId) {
+    WorkflowRow workflow =
+        workflowRepository.findById(workflowId).orElseThrow(WorkflowException::notFound);
+    ProjectRow project = readableProject(workflow.projectId(), callerId);
+    int limit = size == null ? VISITS_DEFAULT_SIZE : size;
+    if (limit < 1 || limit > VISITS_MAX_SIZE) {
+      throw WorkflowException.invalidPageSize(VISITS_MAX_SIZE);
+    }
+    if (node == null || node.isBlank()) {
+      return List.of();
+    }
+    List<NodeVisitRow> rows =
+        runRepository.findLeftVisits(workflow.id(), project.id(), node, limit);
+    // 버전 모델은 서로 다른 버전마다 한 번(행이 RLS 로 보였으므로 그 버전도 이 테넌트의 것이다).
+    Map<Long, WorkflowModel> models = new HashMap<>();
+    List<WorkflowNodeVisit> out = new ArrayList<>();
+    for (NodeVisitRow r : rows) {
+      WorkflowModel model = models.computeIfAbsent(r.versionId(), this::model);
+      out.add(
+          new WorkflowNodeVisit(
+              r.runId(),
+              r.issueId(),
+              project.key() + "-" + r.issueNumber(),
+              r.title(),
+              r.outcome(),
+              visitOutcomeName(model.nodes().get(node), r.outcome()),
+              r.enteredAt(),
+              r.leftAt()));
+    }
+    return List.copyOf(out);
+  }
+
+  /**
+   * 방문 결과의 표시 이름 — 그 버전의 노드가 그 결과에 이름(name)을 적었으면 그 이름, 예약 결과(질문·답변·조치)면 그 한국어 이름, 그 밖은 null. 이름 없이
+   * 선언된 결과의 키(영어)를 화면에 내지 않으려고 키로 대체하지 않는다(WP-2179).
+   */
+  private static String visitOutcomeName(Node node, String outcomeKey) {
+    if (outcomeKey == null) {
+      return null;
+    }
+    Outcome declared = node == null ? null : node.outcomes().get(outcomeKey);
+    if (declared != null && declared.name() != null && !declared.name().isBlank()) {
+      return declared.name();
+    }
+    // 예약 결과는 이름이 없으면 공통 표시 이름(질문·답변·조치)을 쓰고, 그 밖은 null(키로 대체하지 않는다).
+    return WorkflowDisplayNames.reservedOutcomeName(outcomeKey);
   }
 
   /**

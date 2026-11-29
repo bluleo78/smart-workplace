@@ -36,6 +36,16 @@ class WorkflowDisplayNamesTest {
   }
 
   @Test
+  @DisplayName("예약 결과 기본 이름: 질문·답변·조치, 예약 결과가 아니거나 key 가 null 이면 null(WP-2179)")
+  void reservedOutcomeName_reservedOnly() {
+    assertThat(WorkflowDisplayNames.reservedOutcomeName("ask")).isEqualTo("질문");
+    assertThat(WorkflowDisplayNames.reservedOutcomeName("answered")).isEqualTo("답변");
+    assertThat(WorkflowDisplayNames.reservedOutcomeName("_recover")).isEqualTo("조치");
+    assertThat(WorkflowDisplayNames.reservedOutcomeName("approve")).isNull();
+    assertThat(WorkflowDisplayNames.reservedOutcomeName(null)).isNull();
+  }
+
+  @Test
   @DisplayName("출력: name 아니면 key")
   void output_nameOrKey() {
     assertThat(WorkflowDisplayNames.output("tag", null)).isEqualTo("tag");

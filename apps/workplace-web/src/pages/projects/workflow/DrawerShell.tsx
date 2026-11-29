@@ -13,7 +13,7 @@ import { isEditableTarget, isPlainEscape } from '@/lib/escapeOverlay'
  */
 export function DrawerShell({ label, heading, onClose, narrow, shellRef, children }: {
   label: '노드 설정' | '워크플로우 개요'
-  /** 머리 줄 왼쪽 — 아이콘·h3 제목 등. 닫기 단추는 껍데기가 단다 */
+  /** 머리 줄 왼쪽 — 아이콘·h3 제목 또는 머리 컴포넌트(NodeDrawerHeader: 이름 ✎·⋯ 메뉴). 닫기 단추는 껍데기가 단다 */
   heading: ReactNode
   onClose: () => void
   /** 좁은 폭이면 아래 시트로 그린다 */
@@ -40,7 +40,8 @@ export function DrawerShell({ label, heading, onClose, narrow, shellRef, childre
   const head = (
     <div className="flex items-center gap-2 p-3">
       {heading}
-      <Button type="button" variant="ghost" size="icon-sm" className="ml-auto shrink-0" aria-label="서랍 닫기" onClick={onClose}><X /></Button>
+      {/* 좁은 폭(아래 시트)은 손가락으로 누르므로 40px 터치 대상 */}
+      <Button type="button" variant="ghost" size={narrow ? 'icon-lg' : 'icon-sm'} className="ml-auto shrink-0" aria-label="서랍 닫기" onClick={onClose}><X /></Button>
     </div>
   )
 
@@ -94,9 +95,12 @@ export function DrawerShell({ label, heading, onClose, narrow, shellRef, childre
   )
 }
 
-/** 「YAML 에서 고치기」 단추 — 서랍·그래프 오류 카드가 같은 이름·모양으로 YAML 보기에 넘긴다(WP-2091). */
+/**
+ * 「YAML 에서 고치기」 단추 — 서랍·그래프 오류 카드가 같은 이름·모양으로 YAML 보기에 넘긴다(WP-2091).
+ * 노드 서랍에서는 컨트롤이 없는 분기(decision)만 쓴다 — 일하는 노드의 설정 탭에서는 뺐다(WP-2179).
+ */
 export function YamlFixButton({ onClick }: { onClick: () => void }) {
-  return <Button type="button" variant="outline" size="sm" onClick={onClick}>YAML 에서 고치기</Button>
+  return <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" onClick={onClick}>YAML 에서 고치기</Button>
 }
 
 /** 서랍 안 절 하나 — 34px 소제목 줄과 본문. 서랍 제목이 h3 라 절 제목은 h4(제목 단계 건너뛰기 없음 — WP-2054). */

@@ -18,11 +18,23 @@ public final class WorkflowDisplayNames {
     if (usable(name)) {
       return name;
     }
+    String reserved = reservedOutcomeName(key);
+    return reserved != null ? reserved : key;
+  }
+
+  /**
+   * 예약 결과(질문·답변·조치)의 기본 이름 — 예약 결과가 아니면 null. 이름 없는 결과를 key 로 대체하지 않아야 하는 곳(노드 방문 목록 등)과 {@link
+   * #outcome} 이 같은 표를 쓰도록 한 곳에 둔다(WP-2179).
+   */
+  public static String reservedOutcomeName(String key) {
+    if (key == null) {
+      return null;
+    }
     return switch (key) {
       case ReservedOutcomes.ASK -> "질문";
       case ReservedOutcomes.ANSWERED -> "답변";
       case ReservedOutcomes.RECOVER -> "조치";
-      default -> key;
+      default -> null;
     };
   }
 

@@ -497,6 +497,49 @@ public class WorkflowRunRepository {
   }
 
   /**
+   * 정의의 한 노드를 결과를 골라 나간 최근 방문(WP-2179) — 나간 시각 내림차순 {@code limit} 건. 열린 방문(left_at 없음)과 결과 없이 닫힌
+   * 방문(취소·되돌림)은 뺀다. 실행 범위(모든 버전·정의의 프로젝트·삭제 이슈 제외)는 목록과 같다.
+   *
+   * @param node 노드 키
+   */
+  public List<NodeVisitRow> findLeftVisits(
+      long workflowId, long projectId, String node, int limit) {
+    return dsl.select(
+            WORKFLOW_RUN.ID,
+            WORKFLOW_RUN.ISSUE_ID,
+            ISSUE.NUMBER,
+            ISSUE.TITLE,
+            WORKFLOW_RUN.WORKFLOW_VERSION_ID,
+            NODE_RUN.OUTCOME,
+            NODE_RUN.ENTERED_AT,
+            NODE_RUN.LEFT_AT)
+        .from(NODE_RUN)
+        .join(WORKFLOW_RUN)
+        .on(WORKFLOW_RUN.ID.eq(NODE_RUN.RUN_ID))
+        .join(WORKFLOW_VERSION)
+        .on(WORKFLOW_VERSION.ID.eq(WORKFLOW_RUN.WORKFLOW_VERSION_ID))
+        .join(ISSUE)
+        .on(ISSUE.ID.eq(WORKFLOW_RUN.ISSUE_ID))
+        .where(workflowRunScope(workflowId, projectId))
+        .and(NODE_RUN.NODE_KEY.eq(node))
+        .and(NODE_RUN.LEFT_AT.isNotNull())
+        .and(NODE_RUN.OUTCOME.isNotNull())
+        .orderBy(NODE_RUN.LEFT_AT.desc(), NODE_RUN.ID.desc())
+        .limit(limit)
+        .fetch(
+            r ->
+                new NodeVisitRow(
+                    r.value1(),
+                    r.value2(),
+                    r.value3(),
+                    r.value4(),
+                    r.value5(),
+                    r.value6(),
+                    r.value7(),
+                    r.value8()));
+  }
+
+  /**
    * 정의의 버전별 활성 실행 수(버전 id → 수). 활성 실행이 없는 버전은 담지 않는다. 버전 응답의 「남은 실행 수」와 게시의 {@code
    * runningRunsOnOlderVersions} 가 쓴다.
    *

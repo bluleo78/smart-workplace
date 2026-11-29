@@ -1,14 +1,17 @@
 /**
- * 노드·워크플로우 개요 서랍의 순수 모델(WP-2091) — 화면 상태 타입과 지시문 통계, 검사 결과를 노드·탭에 잇는 판정.
+ * 노드·워크플로우 개요 서랍의 순수 모델(WP-2091) — 화면 상태 타입과 지시문 미리 보기, 검사 결과를 노드·탭에 잇는 판정.
  * React 를 모르는 함수만 두어 vitest 로 바로 지킨다.
  */
+import { type Document, isMap, isSeq, LineCounter, parseDocument } from 'yaml'
+
 import type { WorkflowProblem } from '@/lib/workflows'
 
 import { questionNodeKeys } from './graphLayout'
 import type { GraphNode, NodeDetail, NodePatch, WorkflowGraph } from './graphYaml'
+import { NODE_FIELDS } from './nodeFields'
 
-export type NodeDrawerTab = 'settings' | 'paths' | 'runs'
-export type OverviewTab = 'problems' | 'roles' | 'triggers' | 'shared'
+export type NodeDrawerTab = 'settings' | 'flow' | 'runs'
+export type OverviewTab = 'problems' | 'roles' | 'shared'
 /**
  * 그래프 편집기에 내려 주는 검사 결과 묶음(WP-2091) — 탭 머리 배지와 같은 값(목록·검사 중·지난 결과·실패·다시 확인)을
  * 개요 서랍의 「검사 결과」 탭과 노드 배지가 함께 쓴다.
@@ -37,44 +40,35 @@ export interface NodeTabProps {
   patch: (p: NodePatch) => void
 }
 
+/** 노드의 화면 이름 — 이름이 없으면 키(노드 키는 캔버스에도 그렇게 보인다). 결과·시작 단계 줄의 도착 노드 이름에 쓴다 */
+export const nodeLabel = (node: GraphNode | undefined, key: string) => node?.name ?? key
+
 /**
- * 이 노드의 「다음 노드」·「막혔을 때」 도착 후보 — 자기 자신·가상(질문 경로 줄임) 노드는 YAML 에 없는 키라 뺀다.
+ * 이 노드의 결과 「다음」·「조치 필요 시」 도착 후보 — 자기 자신·가상(질문 경로 줄임) 노드는 YAML 에 없는 키라 뺀다.
  * 시작 노드도 뺀다 — 실행의 입구일 뿐 일을 받지 않아 보낼 곳이 아니다. 결과·경로 탭과 설정 탭이 같은 후보를 쓴다.
  */
 export function moveTargets(graph: WorkflowGraph, nodeKey: string): GraphNode[] {
   return graph.nodes.filter((n) => !n.virtual && n.key !== nodeKey && n.type !== 'start')
 }
 
-/** 서랍이 닫혀 있으면 null */
-export type DrawerState = { kind: 'node'; key: string; tab: NodeDrawerTab } | { kind: 'overview'; tab: OverviewTab } | null
-
 /**
- * 지시문 통계 — 글자 수(앞뒤 공백 뺀), 표(`|` 로 시작하는 줄 덩어리) 수, 제목(# 1~6개 + 공백) 줄 수.
- * 코드 울타리 안의 줄은 표·제목으로 세지 않는다(예시 코드의 # 주석이 제목으로 잡히지 않게).
+ * 노드 서랍을 열 때 펼칠 칸(WP-2179) — 검사 결과를 골라 열거나 ⋯ 「출력 추가」 뒤에 그 줄을 연다. problemField 의 결과와 같은 모양.
  */
-export function instructionStats(text: string): { chars: number; tables: number; headings: number } {
-  let tables = 0
-  let headings = 0
-  let inFence = false
-  let inTable = false
-  for (const raw of text.split('\n')) {
-    const line = raw.trim()
-    if (line.startsWith('```') || line.startsWith('~~~')) {
-      inFence = !inFence
-      inTable = false
-      continue
-    }
-    if (inFence) continue
-    if (line.startsWith('|')) {
-      if (!inTable) tables += 1
-      inTable = true
-    } else {
-      inTable = false
-      if (/^#{1,6}\s/.test(line)) headings += 1
-    }
-  }
-  return { chars: text.trim().length, tables, headings }
+export interface DrawerFocus {
+  field: ProblemField
+  outputKey?: string
+  outcomeKey?: string
+  startIndex?: number
+  /**
+   * 고를 때마다 커지는 번호 — 같은 문제를 다시 골라도 값이 달라 칸들이 「새로 골랐다」를 알고 접은 줄을 다시 펼친다(WP-2179 리뷰).
+   * problemField 가 돌려주는 값에는 없고, 서랍을 여는 곳이 붙인다 — 검사 결과로 열기(openNode)는 그래프 편집기의 양수 번호,
+   * ⋯ 「출력 추가」는 노드 서랍의 음수 번호라 둘이 겹치지 않는다.
+   */
+  nonce?: number
 }
+
+/** 서랍이 닫혀 있으면 null. 노드 서랍의 focus 는 열 때 한 번 쓰는 값이라 탭을 바꾸면 빠진다 */
+export type DrawerState = { kind: 'node'; key: string; tab: NodeDrawerTab; focus?: DrawerFocus } | { kind: 'overview'; tab: OverviewTab } | null
 
 /** 지시문 미리 보기 — 빈 줄을 빼고 앞 3줄. */
 export function instructionPreview(text: string): string {
@@ -90,21 +84,26 @@ export function instructionPreview(text: string): string {
  * showAsk(질문 경로 펼침)면 화면에 보이는 질문 노드는 그대로 두고 가상 노드만 옮긴다.
  * null·그래프에 없는 키는 null.
  */
-export function problemTargetNode(graph: WorkflowGraph, nodeKey: string | null, showAsk = false): string | null {
-  return targetResolver(graph, showAsk)(nodeKey)
+export function problemTargetNode(graph: WorkflowGraph, nodeKey: string | null, showAsk = false, code?: string, at?: { yaml: string; line: number }): string | null {
+  return targetResolver(graph, showAsk, at?.yaml)(nodeKey, code, at?.line)
 }
 
 /**
  * problemTargetNode 의 본체 — 노드 맵·숨은 질문 노드 집합·「질문 받는 노드 → 질문 낸 노드」 맵을 한 번만 만들어 두고
  * 키마다 O(1) 로 푼다. 문제가 많을 때 단건 함수를 반복 호출하면 그래프를 문제 수만큼 다시 훑으므로(nodeProblemLevels) 나눴다.
  */
-function targetResolver(graph: WorkflowGraph, showAsk: boolean): (nodeKey: string | null) => string | null {
+function targetResolver(graph: WorkflowGraph, showAsk: boolean, yaml?: string): (nodeKey: string | null, code?: string, line?: number) => string | null {
   const nodes = new Map(graph.nodes.map((n) => [n.key, n]))
   const questionKeys = showAsk ? null : questionNodeKeys(graph)
   // 같은 도착을 가리키는 ask 간선이 여럿이면 먼저 나온 것을 쓴다(기존 find 와 같다)
   const askerOf = new Map<string, string>()
   for (const e of graph.edges) if (e.kind === 'ask' && !askerOf.has(e.to)) askerOf.set(e.to, e.from)
-  return (nodeKey) => {
+  // nodeKey 가 없는 START_*(START_COUNT·START_CONDITIONS_EMPTY 등 최상위 start 문제)는 시작 노드의 서랍이 맡는다
+  const startKey = graph.nodes.find((n) => n.type === 'start')?.key ?? null
+  return (nodeKey, code, line) => {
+    if (nodeKey === null && code?.startsWith('START_')) return startKey
+    // 서버는 start 항목의 역할·도착 문제(REF_ROLE_UNKNOWN·REF_NODE_UNKNOWN)도 nodeKey 없이 낸다 — yaml 을 주면 줄이 start 안인지로 시작 노드에 잇는다
+    if (nodeKey === null && yaml !== undefined && line !== undefined && areaOfLine(yaml, line)?.area === 'start') return startKey
     const node = nodeKey === null ? undefined : nodes.get(nodeKey)
     if (nodeKey === null || !node) return null
     // 실제로 숨은 노드만 옮긴다 — 접힘이면 질문 노드 전부, 펼침이면 서랍으로 열 수 없는 가상(줄임) 질문 노드만
@@ -113,68 +112,255 @@ function targetResolver(graph: WorkflowGraph, showAsk: boolean): (nodeKey: strin
   }
 }
 
-/**
- * 「결과·경로」 탭에서 고치는 검사 코드 — 결과(다음 노드)와 되돌림 제한(maxVisits)을 다루는 컨트롤이 그 탭에 있다.
- * 사람에게 묻기(ASK_PATH_MISSING·RETURN_TO_WITHOUT_ASK)는 이름에 ASK·RETURN 이 들어가도 「설정」 탭의 컨트롤이라 여기 넣지 않는다.
- */
-const PATHS_TAB_CODES: ReadonlySet<string> = new Set(['TASK_OUTCOME_MISSING', 'LOOP_WITHOUT_MAX_VISITS'])
+/** 서랍에서 문제 경고가 붙을 칸 — 머리(칸 없는 노드 단위)·담당·지시·출력 줄·결과 줄·조치 필요 시·반복 알림·시작 단계 줄. */
+export type ProblemField = 'header' | 'role' | 'instructions' | 'outputs' | 'outcomes' | 'onError' | 'maxVisits' | 'startSteps'
 
+/** 담당 칸에서 고치는 코드 */
+const ROLE_CODES: ReadonlySet<string> = new Set([
+  'TASK_ROLE_MISSING', 'REF_ROLE_UNKNOWN', 'CAPABILITY_MISSING', 'CAPABILITY_UNKNOWN', 'ASSIGNEE_OUTSIDE_TARGET_ROLE',
+])
+/** 지시·안내 칸에서 고치는 코드(공유 글·context 참조) */
+const INSTRUCTION_CODES: ReadonlySet<string> = new Set(['REF_SHARED_UNKNOWN'])
+/** 결과 섹션 아래에 붙는 코드 — 결과 없음·막다른 길·자동 되돌기·질문 경로 */
+const OUTCOME_SECTION_CODES: ReadonlySet<string> = new Set([
+  'TASK_OUTCOME_MISSING', 'NODE_DEAD_END', 'AUTO_LOOP', 'ASK_PATH_MISSING', 'RETURN_TO_WITHOUT_ASK',
+])
 /**
- * 도착 노드(to) 검사 코드 — WorkflowValidator.checkEdges 가 모든 선(outcomes·conditions·onError)에 같은 코드로 낸다.
- * REF_NODE_UNKNOWN(정의 안 된 노드로 이동) · START_INCOMING(start 로 들어오는 연결). returnTo 도 REF_NODE_UNKNOWN 을 낸다. 문제에 경로가 없어 어느 선인지는 줄(line)의 YAML 로 가른다.
+ * 도착 노드(to) 검사 코드 — WorkflowValidator.checkEdges 가 모든 선(outcomes·conditions·onError·start)에 같은 코드로 낸다.
+ * 문제에 경로가 없어 어느 선인지는 줄(line)의 YAML 위치로 가른다.
  */
 const EDGE_TARGET_CODES: ReadonlySet<string> = new Set(['REF_NODE_UNKNOWN', 'START_INCOMING'])
 
+/** YAML 줄이 놓인 칸 — 모르는 자리는 other. key 는 outcomes·outputs 의 항목 키, index 는 start 목록 순번. */
+type LineArea = { area: 'start'; index?: number } | { area: 'outcomes' | 'outputs'; key?: string } | { area: 'instructions' } | { area: 'onError' | 'other' }
+
+/** 마지막으로 줄 위치를 본 YAML 의 파싱 결과 — 문제마다 같은 YAML 을 다시 파싱하지 않게 한 칸만 기억한다(WP-2179 리뷰) */
+let lastParsed: { yaml: string; doc: Document; lc: LineCounter; lineCount: number } | null = null
+
 /**
- * 문제 줄이 outcomes 블록 안인지 — 그 줄이나 위로 올라가며 들여쓰기가 더 얕은 조상 줄 중에 `outcomes:` 가 있으면 그렇다.
- * 같은 줄에 흐름 표기(`outcomes: { ok: { to: x } }`)로 쓴 경우도 잡는다. 줄 번호가 문서 밖이라 줄을 못 읽으면 undefined(호출자가 기본값을 정한다).
- * 결과 도착만 「결과·경로」 탭의 컨트롤이 고친다 — decision 의 conditions·default, human_task 의 returnTo, onError, 시작 조건의 to 는 같은 코드여도 여기 걸리지 않는다.
+ * 줄 위치 판정용 파싱 — 같은 YAML 이면 앞서 파싱한 문서를 다시 쓴다. 검사 문제 수십 개를 한 렌더에서 칸·노드로 나눌 때
+ * (placeNodeProblems·nodeProblemLevels·서랍 문제 거르기) 문제마다 문서 전체를 파싱하던 것을 YAML 당 한 번으로 줄인다.
+ * 문서 트리는 읽기만 하므로 함께 써도 안전하다.
  */
-function isOutcomeLine(yaml: string, line: number): boolean | undefined {
-  const lines = yaml.split('\n')
-  const at = lines[line - 1]
-  if (at === undefined) return undefined
-  if (/\boutcomes\s*:/.test(at)) return true
-  const indent = (l: string) => l.length - l.trimStart().length
-  let base = indent(at)
-  for (let i = line - 2; i >= 0 && base > 0; i -= 1) {
-    const l = lines[i]
-    if (l.trim() === '' || l.trim().startsWith('#')) continue
-    if (indent(l) < base) {
-      if (/^\s*(-\s+)?outcomes\s*:/.test(l)) return true
-      base = indent(l)
-    }
+function parsedForLines(yaml: string): { doc: Document; lc: LineCounter; lineCount: number } {
+  if (lastParsed?.yaml !== yaml) {
+    const lc = new LineCounter()
+    lastParsed = { yaml, doc: parseDocument(yaml, { lineCounter: lc }), lc, lineCount: yaml.split('\n').length }
   }
-  return false
+  return lastParsed
 }
 
 /**
- * 검사 문제를 실제로 고칠 컨트롤이 있는 서랍 탭으로 잇는다.
- * 결과·경로 탭: 결과 도착이 비었거나(TASK_OUTCOME_MISSING)·되돌림 제한(LOOP_WITHOUT_MAX_VISITS), 그리고 outcomes 의 to 가 가리키는 노드 문제(REF_NODE_UNKNOWN·START_INCOMING, 줄의 YAML 로 판정).
- * 나머지는 모두 「설정」 — onError·decision 조건·default·returnTo·시작 조건의 to 가 같은 코드를 내도 결과 컨트롤로는 못 고친다.
- * 설정 탭에 컨트롤이 없는 것(decision 조건·returnTo)은 설정 탭의 「YAML 에서 고치기」 안내가 맡는다.
- * yaml 을 안 주면(줄을 못 읽으면) 더 흔한 쪽인 결과의 to, 곧 「결과·경로」로 본다.
+ * 줄 번호가 YAML 의 어느 칸(start 항목·노드의 outcomes/outputs/onError)에 드는지 — 문서 트리에서 그 줄을 덮는 가장 깊은 경로로 본다.
+ * 흐름 표기(`outcomes: { ok: { to: x } }`)도 같은 줄이라 잡힌다. 줄 번호가 문서 밖이면 undefined(호출자가 기본값을 정한다).
  */
-export function problemTab(problem: Pick<WorkflowProblem, 'code' | 'line'>, yaml?: string): NodeDrawerTab {
-  if (PATHS_TAB_CODES.has(problem.code)) return 'paths'
-  if (EDGE_TARGET_CODES.has(problem.code)) {
-    // 줄을 못 읽으면(yaml 없음·줄 번호가 문서 밖 → undefined) 더 흔한 결과의 to 로 본다 — 못 읽은 것과 outcomes 밖(false)을 구분한다
-    const outcome = yaml === undefined ? undefined : isOutcomeLine(yaml, problem.line)
-    return outcome === false ? 'settings' : 'paths'
+function areaOfLine(yaml: string, line: number): LineArea | undefined {
+  const { doc, lc, lineCount } = parsedForLines(yaml)
+  if (line < 1 || line > lineCount) return undefined
+  const lineOf = (offset: number) => lc.linePos(offset).line
+  // [시작, 끝] 오프셋이 줄을 덮는지 — 끝은 배타라 한 글자 앞으로 본다
+  const covers = (start: number, end: number) => line >= lineOf(start) && line <= lineOf(Math.max(start, end - 1))
+  const walk = (node: unknown, path: (string | number)[]): (string | number)[] => {
+    if (isMap(node)) {
+      for (const pair of node.items) {
+        const k = pair.key as { range?: [number, number, number]; value?: unknown } | null
+        const v = pair.value as { range?: [number, number, number] } | null
+        if (!k?.range) continue
+        if (covers(k.range[0], v?.range ? v.range[1] : k.range[1])) return walk(v, [...path, String(k.value ?? '')])
+      }
+    } else if (isSeq(node)) {
+      for (let i = 0; i < node.items.length; i += 1) {
+        const r = (node.items[i] as { range?: [number, number, number] } | null)?.range
+        if (r && covers(r[0], r[1])) return walk(node.items[i], [...path, i])
+      }
+    }
+    return path
   }
-  return 'settings'
+  const path = walk(doc.contents, [])
+  if (path[0] === 'start') return { area: 'start', index: typeof path[1] === 'number' ? path[1] : undefined }
+  if (path[0] === 'nodes' && path.length >= 3) {
+    const key = typeof path[3] === 'string' ? path[3] : undefined
+    if (path[2] === 'outcomes') return { area: 'outcomes', key }
+    if (path[2] === 'outputs') return { area: 'outputs', key }
+    if (path[2] === 'onError') return { area: 'onError' }
+    if (path[2] === 'instructions') return { area: 'instructions' }
+  }
+  return { area: 'other' }
+}
+
+/**
+ * 검사 문제가 붙을 서랍 칸을 고른다(설계 「칸 아래 경고」 표) — 코드로 칸을 정하고, 도착 노드 코드(REF_NODE_UNKNOWN·START_INCOMING)와
+ * 출력 줄 문제는 줄의 YAML 위치로 가른다. 표에 없는 코드는 머리(노드 단위 한 줄).
+ * outcomeKey·outputKey·startIndex 는 줄이 그 항목 안일 때만 채운다(펼칠 줄을 고르는 데 쓴다).
+ * yaml 을 안 주거나 줄이 문서 밖이면 도착 노드 코드는 더 흔한 쪽인 결과 줄로 본다.
+ */
+export function problemField(
+  problem: Pick<WorkflowProblem, 'code' | 'line' | 'nodeKey'>,
+  yaml?: string,
+): DrawerFocus {
+  const { code } = problem
+  // 줄 위치는 그것을 읽는 코드에서만 처음 한 번 구한다 — 담당·지시·반복 알림 코드는 문서 트리를 훑지 않는다(WP-2179 리뷰)
+  let area: LineArea | undefined
+  let areaRead = false
+  const lineArea = (): LineArea | undefined => {
+    if (!areaRead) {
+      areaRead = true
+      area = yaml === undefined ? undefined : areaOfLine(yaml, problem.line)
+    }
+    return area
+  }
+  if (EDGE_TARGET_CODES.has(code)) {
+    const where = lineArea()
+    if (where === undefined) return { field: 'outcomes' }
+    if (where.area === 'outcomes') return { field: 'outcomes', outcomeKey: where.key }
+    if (where.area === 'onError') return { field: 'onError' }
+    if (where.area === 'start') return { field: 'startSteps', startIndex: where.index }
+    return { field: 'header' }
+  }
+  if (code.startsWith('START_')) {
+    const where = lineArea()
+    return { field: 'startSteps', startIndex: where?.area === 'start' ? where.index : undefined }
+  }
+  if (code === 'REF_ROLE_UNKNOWN') {
+    const where = lineArea()
+    if (where?.area === 'start') return { field: 'startSteps', startIndex: where.index }
+  }
+  if (ROLE_CODES.has(code)) return { field: 'role' }
+  if (INSTRUCTION_CODES.has(code)) return { field: 'instructions' }
+  // REF_CONTEXT_UNKNOWN 은 지시 안 참조일 때만 지시 칸 — decision 조건(conditions.when.context)은 칸이 없어 머리
+  if (code === 'REF_CONTEXT_UNKNOWN') return { field: lineArea()?.area === 'instructions' ? 'instructions' : 'header' }
+  if (OUTCOME_SECTION_CODES.has(code)) {
+    const where = lineArea()
+    return { field: 'outcomes', outcomeKey: where?.area === 'outcomes' ? where.key : undefined }
+  }
+  if (code === 'LOOP_WITHOUT_MAX_VISITS') return { field: 'maxVisits' }
+  const where = lineArea()
+  if (where?.area === 'outputs') return { field: 'outputs', outputKey: where.key }
+  return { field: 'header' }
+}
+
+/**
+ * 서랍 칸을 실제로 고칠 컨트롤이 있는 탭으로 잇는다 — 흐름 칸(결과·조치 필요 시·반복 알림)이면 「흐름」, 아니면 「설정」.
+ * 검사 결과에서 노드를 열 때 problemField 로 구한 칸에 그대로 쓴다.
+ */
+export function fieldTab(field: ProblemField): NodeDrawerTab {
+  return field === 'outcomes' || field === 'onError' || field === 'maxVisits' ? 'flow' : 'settings'
+}
+
+/** 칸을 정한 문제 하나 — problemField 결과에 문제를 붙인 모양 */
+export type PlacedProblem = DrawerFocus & { problem: WorkflowProblem }
+
+/**
+ * 노드 서랍의 검사 문제를 그릴 자리로 나눈다(WP-2179) — 서랍 머리 줄(header)과 칸별 목록(placed).
+ * 그 칸이 화면에 없으면 문제가 사라지지 않게 머리로 올린다:
+ * - 출력 문제: 출력 절은 agent_task 이고 출력이 하나 이상일 때만 보인다(없으면 ⋯ 「출력 추가」).
+ * - 결과 문제: 줄 키가 YAML 결과와 맞으면 그 줄 안, 줄 키가 없는 절 단위 문제(결과 없음·막다른 길 등)는 결과 절 머리 아래(설계 「칸 아래 경고」 표).
+ *   없는 결과 키를 가리키거나 결과 칸이 없는 종류면 머리.
+ * - 조치 필요 시·반복 알림 문제: 그 종류에 그 칸(NODE_FIELDS)이 없으면 머리.
+ * - 담당·지시 문제: 그 종류에 그 칸이 없으면 머리(예: decision 조건 when.assigneeRole 의 REF_ROLE_UNKNOWN — 칸이 없어 사라지지 않게).
+ * - 시작 단계 문제: 시작 노드에만 그 절이 있어 다른 노드에 붙으면 머리.
+ * NodeDrawer(머리)와 설정·흐름 탭(칸)이 이 한 판정을 함께 써서 문제가 두 번 보이거나 빠지지 않게 한다.
+ */
+export function placeNodeProblems(problems: WorkflowProblem[], yaml: string, detail: NodeDetail): { header: WorkflowProblem[]; placed: PlacedProblem[] } {
+  const fields = NODE_FIELDS[detail.type] ?? new Set<string>()
+  const showOutputs = detail.type === 'agent_task' && fields.has('outputs') && detail.outputs.length > 0
+  const outcomeKeys = new Set(detail.outcomes.map((o) => o.key))
+  const header: WorkflowProblem[] = []
+  const placed: PlacedProblem[] = []
+  for (const problem of problems) {
+    const at = problemField(problem, yaml)
+    const shown = at.field === 'outputs' ? showOutputs
+      : at.field === 'outcomes' ? fields.has('outcomes') && (at.outcomeKey === undefined || outcomeKeys.has(at.outcomeKey))
+        : at.field === 'onError' || at.field === 'maxVisits' ? fields.has(at.field)
+          : at.field === 'startSteps' ? detail.type === 'start'
+            // 담당(role)·지시(instructions) — 그 종류에 그 칸이 있을 때만. header 는 어느 종류의 칸도 아니라 늘 머리로 간다.
+            : (fields as ReadonlySet<string>).has(at.field)
+    if (shown) placed.push({ ...at, problem })
+    else header.push(problem)
+  }
+  return { header, placed }
+}
+
+/** 문제 목록의 가장 센 등급 — 없으면 undefined(펼침 줄 머리 아이콘) */
+export function worstLevel(problems: Pick<WorkflowProblem, 'severity'>[]): 'ERROR' | 'WARNING' | undefined {
+  if (problems.length === 0) return undefined
+  return problems.some((p) => p.severity === 'ERROR') ? 'ERROR' : 'WARNING'
+}
+
+/** 두 키 묶음의 내용이 같은지 — 펼침 줄이 「문제 키가 바뀌었나」를 렌더마다 새로 만든 묶음끼리 비교할 때 쓴다 */
+export function sameKeys<T>(a: ReadonlySet<T>, b: ReadonlySet<T>): boolean {
+  if (a.size !== b.size) return false
+  for (const k of a) if (!b.has(k)) return false
+  return true
+}
+
+/** 이전 묶음에 없던 키 — 새로 문제가 생긴 줄. 이 줄을 펼쳐 접힌 줄에 문제가 숨지 않게 한다. */
+export function addedKeys<T>(prev: ReadonlySet<T>, next: ReadonlySet<T>): T[] {
+  return [...next].filter((k) => !prev.has(k))
+}
+
+/** 펼침 묶음에 key 를 넣거나(open) 뺀 새 묶음 */
+export function toggleIn<T>(set: ReadonlySet<T>, key: T, open: boolean): Set<T> {
+  const next = new Set(set)
+  if (open) next.add(key)
+  else next.delete(key)
+  return next
+}
+
+/**
+ * 새 결과의 기본 이름 「결과 N」 — 다른 결과가 이미 쓰는 「결과 N」을 피한 가장 작은 N(1부터).
+ * 결과 수 + 1 로 정하면 줄을 지운 뒤 더할 때 남은 줄과 이름이 겹친다(WP-2179 리뷰).
+ */
+export function nextOutcomeName(outcomes: { name?: string }[]): string {
+  const used = new Set(outcomes.map((o) => o.name?.trim()))
+  let n = 1
+  while (used.has(`결과 ${n}`)) n += 1
+  return `결과 ${n}`
+}
+
+/** 머문 시간(ms)을 「1분 미만」·「N분」·「N시간」·「N일」로 쓴다 — 분·시간·일은 내림. */
+export function formatStay(ms: number): string {
+  const minutes = Math.floor(ms / 60_000)
+  if (minutes < 1) return '1분 미만'
+  if (minutes < 60) return `${minutes}분`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}시간`
+  return `${Math.floor(hours / 24)}일`
+}
+
+/**
+ * 검사 문제를 그것이 붙을 노드 키별로 모은다(WP-2179) — problemTargetNode 와 같은 판정이지만 판정기(노드 맵·질문 노드 맵)를 한 번만 만들어
+ * 문제마다 그래프를 다시 훑지 않는다. 숨은 질문 노드의 문제는 질문을 낸 노드로 모으고, 노드를 못 찾는 문제는 담지 않는다.
+ * 노드 배지(levelsByNode)와 노드 서랍의 문제 목록이 이 한 번의 판정을 함께 쓴다.
+ */
+export function problemsByNode(graph: WorkflowGraph, problems: WorkflowProblem[], showAsk = false, yaml?: string): Map<string, WorkflowProblem[]> {
+  const byNode = new Map<string, WorkflowProblem[]>()
+  const resolve = targetResolver(graph, showAsk, yaml)
+  for (const p of problems) {
+    const key = resolve(p.nodeKey, p.code, p.line)
+    if (key === null) continue
+    const list = byNode.get(key)
+    if (list) list.push(p)
+    else byNode.set(key, [p])
+  }
+  return byNode
+}
+
+/** 노드 키별 가장 센 검사 등급(ERROR > WARNING) — problemsByNode 결과에서 구한다. */
+export function levelsByNode(byNode: ReadonlyMap<string, WorkflowProblem[]>): Map<string, 'ERROR' | 'WARNING'> {
+  const levels = new Map<string, 'ERROR' | 'WARNING'>()
+  for (const [key, list] of byNode) levels.set(key, worstLevel(list)!)
+  return levels
 }
 
 /** 노드 키별 가장 센 검사 등급(ERROR > WARNING). 노드를 못 찾는 문제는 담지 않는다. */
-export function nodeProblemLevels(graph: WorkflowGraph, problems: WorkflowProblem[], showAsk = false): Map<string, 'ERROR' | 'WARNING'> {
-  const levels = new Map<string, 'ERROR' | 'WARNING'>()
-  const resolve = targetResolver(graph, showAsk)
-  for (const p of problems) {
-    const key = resolve(p.nodeKey)
-    if (key === null) continue
-    if (p.severity === 'ERROR' || levels.get(key) !== 'ERROR') levels.set(key, p.severity)
-  }
-  return levels
+export function nodeProblemLevels(graph: WorkflowGraph, problems: WorkflowProblem[], showAsk = false, yaml?: string): Map<string, 'ERROR' | 'WARNING'> {
+  return levelsByNode(problemsByNode(graph, problems, showAsk, yaml))
+}
+
+/** 노드 서랍에 보일 그 노드의 검사 문제(WP-2179) — problemsByNode 에서 그 노드 몫. */
+export function problemsForNode(graph: WorkflowGraph, problems: WorkflowProblem[], nodeKey: string, showAsk = false, yaml?: string): WorkflowProblem[] {
+  return problemsByNode(graph, problems, showAsk, yaml).get(nodeKey) ?? []
 }
 
 /** key 에서 나가는 ask 간선의 도착 노드 — 없으면 null. */

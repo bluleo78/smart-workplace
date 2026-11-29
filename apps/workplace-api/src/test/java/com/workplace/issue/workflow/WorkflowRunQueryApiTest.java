@@ -1,6 +1,7 @@
 package com.workplace.issue.workflow;
 
 import static com.workplace.jooq.Tables.ISSUE;
+import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
 import static com.workplace.jooq.Tables.WORKFLOW_VERSION;
@@ -353,6 +354,150 @@ class WorkflowRunQueryApiTest extends IntegrationTestBase {
     assertCode(hidden, "WORKFLOW_NOT_FOUND");
     assertThat(hidden.get("message")).isEqualTo(missing.get("message"));
     assertThat(hidden.toString()).doesNotContain("triage");
+  }
+
+  // ───────────────────────── 노드 방문(WP-2179) ─────────────────────────
+
+  private static String visitsPath(long wf, String query) {
+    return API + "/workflows/" + wf + "/node-visits" + query;
+  }
+
+  /** 실행의 노드 방문 행을 직접 고친다(시험 준비) — 나간 시각(분 전). */
+  private void setLeftAt(long runId, String node, int minutesAgo) {
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.LEFT_AT, OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(minutesAgo))
+        .where(NODE_RUN.RUN_ID.eq(runId).and(NODE_RUN.NODE_KEY.eq(node)))
+        .execute();
+  }
+
+  /** 이슈를 시작해 triage 에서 ready 를 골라 develop(dev) 로 보낸 실행 id. */
+  private long runLeftTriage(long wf) {
+    long issue = issue(lead);
+    long run = ok(startReq(issue, wf), lead).get("runId").asLong();
+    ok(moveReq(issue, "triage", "ready", List.of(dev1), 0, "k-" + run), lead);
+    return run;
+  }
+
+  @Test
+  @DisplayName("node-visits 는 결과를 골라 나간 방문만 나간 시각 내림차순으로, 결과 이름은 고정 버전 모델 기준")
+  void nodeVisits_returnsLeftVisitsWithOutcome_newestFirst() {
+    long wf =
+        publish(
+            spec()
+                .replace(
+                    "      ready:     { to: dev,   assignTo: developer }",
+                    "      ready:     { to: dev,   assignTo: developer, name: 승인 }"));
+    long older = runLeftTriage(wf);
+    long newer = runLeftTriage(wf);
+    long open = ok(startReq(issue(lead), wf), lead).get("runId").asLong();
+    long canceled = ok(startReq(issue(lead), wf), lead).get("runId").asLong();
+    // 취소된 방문 — 닫혔지만 결과가 없다.
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.LEFT_AT, OffsetDateTime.now(ZoneOffset.UTC))
+        .set(NODE_RUN.STATUS, "CANCELED")
+        .where(NODE_RUN.RUN_ID.eq(canceled).and(NODE_RUN.NODE_KEY.eq("triage")))
+        .execute();
+    setLeftAt(older, "triage", 30);
+    setLeftAt(newer, "triage", 10);
+    // 새 버전(결과 이름이 다름)을 게시해도 옛 실행은 고정한 v1 모델의 이름을 쓴다.
+    ok(
+        put(API + "/workflows/" + wf + "/draft")
+            .content(json("yaml", spec().replace("ready:     {", "ready:     { name: 바뀜,"))),
+        pm);
+    ok(post(API + "/workflows/" + wf + "/publish"), pm);
+
+    JsonNode res = ok(get(visitsPath(wf, "?node=triage")), dev2);
+
+    assertThat(res.isArray()).isTrue();
+    assertThat(runIds(res)).containsExactly(newer, older);
+    JsonNode first = res.get(0);
+    assertThat(fieldsOf(first))
+        .containsExactlyInAnyOrder(
+            "runId",
+            "issueId",
+            "issueKey",
+            "title",
+            "outcome",
+            "outcomeName",
+            "enteredAt",
+            "leftAt");
+    assertThat(first.get("outcome").asString()).isEqualTo("ready");
+    assertThat(first.get("outcomeName").asString()).isEqualTo("승인");
+    assertThat(first.get("title").asString()).isEqualTo("이슈");
+    assertThat(first.get("issueKey").asString()).startsWith(key + "-");
+    assertThat(first.get("enteredAt").isNull()).isFalse();
+    assertThat(first.get("leftAt").isNull()).isFalse();
+    assertThat(open).isNotEqualTo(canceled);
+
+    // size 로 줄인다.
+    assertThat(runIds(ok(get(visitsPath(wf, "?node=triage&size=1")), dev2))).containsExactly(newer);
+    // 거친 적 없는 노드는 빈 배열.
+    assertThat(ok(get(visitsPath(wf, "?node=review")), dev2).isEmpty()).isTrue();
+  }
+
+  @Test
+  @DisplayName("node-visits 의 size 가 1~20 밖이면 400")
+  void nodeVisits_sizeOutOfRange_400() {
+    long wf = publish(spec());
+    for (String size : List.of("0", "21", "-1")) {
+      assertCode(
+          expect(get(visitsPath(wf, "?node=triage&size=" + size)), dev2, 400),
+          "WORKFLOW_INVALID_PAGE_SIZE");
+    }
+    ok(get(visitsPath(wf, "?node=triage&size=20")), dev2);
+  }
+
+  @Test
+  @DisplayName("못 보는 프로젝트의 node-visits 는 없는 워크플로우와 같은 404")
+  void nodeVisits_unreadableProject_404() {
+    long wf = publish(spec());
+    runLeftTriage(wf);
+    long stranger = human();
+    JsonNode hidden = expect(get(visitsPath(wf, "?node=triage")), stranger, 404);
+    JsonNode missing = expect(get(visitsPath(Long.MAX_VALUE, "?node=triage")), stranger, 404);
+    assertCode(hidden, "WORKFLOW_NOT_FOUND");
+    assertThat(hidden.get("message")).isEqualTo(missing.get("message"));
+    assertThat(hidden.toString()).doesNotContain("triage");
+  }
+
+  @Test
+  @DisplayName("고정한 버전에 없는 결과를 고른 방문은 outcomeName 이 null")
+  void nodeVisits_outcomeRemovedFromVersion_nameNull() {
+    long wf = publish(spec());
+    long run = runLeftTriage(wf);
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.OUTCOME, "ghost")
+        .where(NODE_RUN.RUN_ID.eq(run).and(NODE_RUN.NODE_KEY.eq("triage")))
+        .execute();
+
+    JsonNode res = ok(get(visitsPath(wf, "?node=triage")), dev2);
+
+    assertThat(res).hasSize(1);
+    assertThat(res.get(0).get("outcome").asString()).isEqualTo("ghost");
+    assertThat(res.get(0).get("outcomeName").isNull()).isTrue();
+  }
+
+  @Test
+  @DisplayName("이름 없이 선언된 결과는 outcomeName 이 null(영어 키를 내지 않음), 예약 결과는 한국어 이름")
+  void nodeVisits_unnamedOutcome_nameNull() {
+    // spec() 의 triage.ready 는 name 이 없다.
+    long wf = publish(spec());
+    long unnamed = runLeftTriage(wf);
+    long asked = runLeftTriage(wf);
+    setLeftAt(unnamed, "triage", 10);
+    setLeftAt(asked, "triage", 20);
+    // 예약 결과(ask)를 고른 방문 — 선언이 없어도 「질문」.
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.OUTCOME, "ask")
+        .where(NODE_RUN.RUN_ID.eq(asked).and(NODE_RUN.NODE_KEY.eq("triage")))
+        .execute();
+
+    JsonNode res = ok(get(visitsPath(wf, "?node=triage")), dev2);
+
+    assertThat(runIds(res)).containsExactly(unnamed, asked);
+    assertThat(res.get(0).get("outcome").asString()).isEqualTo("ready");
+    assertThat(res.get(0).get("outcomeName").isNull()).isTrue();
+    assertThat(res.get(1).get("outcomeName").asString()).isEqualTo("질문");
   }
 
   // ───────────────────────── 상세 ─────────────────────────

@@ -1,4 +1,4 @@
-import { Bot, GitBranch, Play, Square, User } from 'lucide-react'
+import { Bot, GitBranch, Square, User, Zap } from 'lucide-react'
 
 /**
  * 노드 종류별 아이콘. 장식이라 스크린리더에서는 숨긴다.
@@ -8,7 +8,7 @@ export function NodeKindIcon({ type, className }: { type: string; className?: st
   const cls = className ?? 'size-4 shrink-0'
   if (type === 'agent_task') return <Bot className={cls} aria-hidden="true" />
   if (type === 'human_task') return <User className={cls} aria-hidden="true" />
-  if (type === 'start') return <Play className={cls} aria-hidden="true" />
+  if (type === 'start') return <Zap className={cls} aria-hidden="true" />
   if (type === 'end') return <Square className={cls} aria-hidden="true" />
   return <GitBranch className={cls} aria-hidden="true" />
 }

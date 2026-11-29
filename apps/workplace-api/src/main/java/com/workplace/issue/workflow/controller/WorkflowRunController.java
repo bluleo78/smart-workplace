@@ -2,6 +2,7 @@ package com.workplace.issue.workflow.controller;
 
 import com.workplace.global.security.RequirePermission;
 import com.workplace.issue.workflow.dto.MyWorkflowTurn;
+import com.workplace.issue.workflow.dto.WorkflowNodeVisit;
 import com.workplace.issue.workflow.dto.WorkflowRunCounts;
 import com.workplace.issue.workflow.dto.WorkflowRunDetail;
 import com.workplace.issue.workflow.dto.WorkflowRunPage;
@@ -41,6 +42,17 @@ public class WorkflowRunController {
       @RequestParam(required = false) Integer size) {
     return ResponseEntity.ok(
         queryService.runs(id, status, node, assigneeId, cursor, size, callerId(auth)));
+  }
+
+  /** 노드를 거쳐 간 최근 방문(WP-2179) — 노드 서랍의 「최근 이 노드를 거친 이슈」. size 1~20(기본 5). */
+  @GetMapping("/workflows/{id}/node-visits")
+  @RequirePermission("project:read")
+  public ResponseEntity<List<WorkflowNodeVisit>> nodeVisits(
+      Authentication auth,
+      @PathVariable long id,
+      @RequestParam(required = false) String node,
+      @RequestParam(required = false) Integer size) {
+    return ResponseEntity.ok(queryService.nodeVisits(id, node, size, callerId(auth)));
   }
 
   /** 실행 한 건 — 실행·노드 방문·이벤트·고정한 버전의 모델. */

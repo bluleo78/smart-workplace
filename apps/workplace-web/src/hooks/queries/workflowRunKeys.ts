@@ -11,6 +11,8 @@ export const workflowRunKeys = {
   detail: (runId: number | null) => [...workflowRunKeys.all, 'detail', runId] as const,
   /** 노드별 진행 중 실행 수 집계. */
   counts: (workflowId: number | undefined) => [...workflowRunKeys.all, 'counts', workflowId] as const,
+  /** 노드 하나의 최근 방문(WP-2179). */
+  nodeVisits: (workflowId: number | undefined, node: string) => [...workflowRunKeys.all, 'node-visits', workflowId, node] as const,
   /** 내 작업 「내 차례」 — 실행 조회와 루트가 달라 `me` 아래에 둔다. */
   myTurns: () => ['me', 'workflow-turns'] as const,
 }

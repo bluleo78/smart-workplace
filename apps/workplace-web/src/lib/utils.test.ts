@@ -58,6 +58,15 @@ describe('objectParticle', () => {
   })
 })
 
+// 노드 서랍 출력 지우기 알림의 이름 뒤 조사(WP-2179) — 숫자·영문으로 끝나는 이름은 둘 다 적는다
+describe('objectParticle 출력 이름(WP-2179)', () => {
+  it.each([
+    ['승인', '을'], ['날짜', '를'], ['결과 링크', '를'], ['PR', '을(를)'], ['값 1', '을(를)'], ['검토', '를'], ['빌드', '를'], ['완료됨', '을'],
+  ])('%s → %s', (name, particle) => {
+    expect(objectParticle(name)).toBe(particle)
+  })
+})
+
 describe('andParticle', () => {
   it('한글 음절로 끝나면 받침에 따라 과/와, 아니면 「와(과)」', () => {
     expect(andParticle('회의실')).toBe('과')
