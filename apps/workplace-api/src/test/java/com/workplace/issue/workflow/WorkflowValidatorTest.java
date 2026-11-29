@@ -1743,7 +1743,10 @@ class WorkflowValidatorTest {
                 START_TO_WORK)));
     // decision 조건 context 문구 셋(읽을 수 없음·없는 노드·없는 출력)
     for (String ref : List.of("plan", "ghost.doc", "plan.nope")) {
-      all.addAll(validate(contextDoc(ref, "5")));
+      List<WorkflowProblem> found = validate(contextDoc(ref, "5"));
+      // 입력마다 REF_CONTEXT_UNKNOWN 이 실제로 나와야 세 문구가 모두 검사된다.
+      assertThat(found).extracting(WorkflowProblem::code).contains("REF_CONTEXT_UNKNOWN");
+      all.addAll(found);
     }
     // start 조건의 context(START_CONTEXT_UNAVAILABLE)
     all.addAll(
@@ -1764,8 +1767,8 @@ class WorkflowValidatorTest {
       if (!codes.contains(p.code())) {
         continue;
       }
-      // 괄호 한 번(YAML 키 안내)은 허용 — 그 밖의 글에는 영어 키가 없어야 한다.
-      String outside = p.message().replaceAll("\\([^)]*\\)", "");
+      // 끝의 「(YAML: …)」 안내만 허용 — 다른 괄호 안까지 지우면 영어 키를 놓친다.
+      String outside = p.message().replaceAll("\\(YAML[^)]*\\)\\.?\\s*$", "");
       assertThat(outside)
           .as("%s: %s", p.code(), p.message())
           .doesNotContain("human_task", "'ask'", "nodes", "context", "outputs", "assigneeRole");
