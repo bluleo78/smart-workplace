@@ -390,7 +390,7 @@ function emitLeaf(src: string, bVal: unknown, aVal: unknown): string {
   // 값 시작 열(`key: ` 뒤 칸)로 들여쓰면 `instructions: |` 본문이 18칸으로 밀린다(WP-2040 리뷰 1).
   const flow = /^[{[]/.test(orig.trimStart())
   let text = flow
-    ? stringify(value, { lineWidth: 0, flow: true })
+    ? unpadInline(stringify(value, flowOpts(value)))
     : indentLines(stringify(value, { lineWidth: 0 }), range ? ownerColumnOf(src, range[0]) + 2 : 0)
   if (text.endsWith('\n')) text = text.slice(0, -1)
   // 원문 자리가 줄 끝으로 끝났으면 새 글자도 줄 끝으로 — 아니면 뒤에 오는 원문이 한 줄에 붙는다.
@@ -427,6 +427,96 @@ function flowCloseOf(src: string, range: Range): number | null {
   return src[close] === '}' ? close : null
 }
 
+/**
+ * 줄 하나를 훑어 따옴표 문자열 안에 있는지(`dq` 큰따옴표·`sq` 작은따옴표·`''` 밖) 상태를 이어 돌려준다(WP-2196).
+ * 따옴표는 값이 시작하는 자리(줄 머리·`: `·`- `·`[`·`{`·`,` 뒤)에서만 열린다 — 평문 중간의 따옴표는 문자열을 열지 않는다.
+ * 여러 줄로 이어 쓴 따옴표 문자열의 이어지는 줄을 건드리지 않으려고 줄마다 상태를 넘긴다.
+ */
+function quoteStateAfter(line: string, state: '' | 'dq' | 'sq'): '' | 'dq' | 'sq' {
+  let st = state
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (st === 'dq') {
+      if (ch === '\\') i++
+      else if (ch === '"') st = ''
+    } else if (st === 'sq') {
+      if (ch === "'") {
+        if (line[i + 1] === "'") i++
+        else st = ''
+      }
+    } else if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      break // 주석 — 뒤는 따옴표를 열지 않는다
+    } else if (ch === '"' || ch === "'") {
+      const before = line.slice(0, i).trimEnd()
+      if (before === '' || /(?:^|\s)-$|[:[{,]$/.test(before)) st = ch === '"' ? 'dq' : 'sq'
+    }
+  }
+  return st
+}
+
+/**
+ * 한 줄 `key: [ x, y ]`(안에 괄호·중괄호 없음 = 스칼라 목록)의 대괄호 안 공백을 뺀다(WP-2196) —
+ * yaml 기본 `[ x ]` 가 사람이 쓴 `[x]` 표기를 바꾸지 않게 한다. 중첩·맵을 품은 줄은 건드리지 않는다.
+ * 블록 스칼라(`|`·`>`) 본문과 여러 줄 따옴표 문자열의 이어지는 줄은 글자 그대로여야 하니 건너뛴다.
+ * 흐름 맵 한 줄(`key: { to: a, use: [ s ] }`) 안의 스칼라 목록도 뺀다 — 따옴표가 든 줄은 건드리지 않는다.
+ * 테스트가 직접 부르려고 내보낸다(dump 대체 경로의 단위 검증).
+ */
+export function unpadScalarSeqs(text: string): string {
+  if (!text.includes('[ ')) return text // 패딩된 흐름 배열이 없으면 줄 단위 검사를 건너뛴다
+  const re = /^(\s*(?:- )?[^\s#:][^:\n]*:\s)\[ ([^[\]{}"'\n]*) \]/
+  const inMap = /^(\s*(?:- )?[^\s#:{][^:\n]*:\s)(\{[^"'\n]*\})\s*$/
+  const block = /(?:^|:\s+|-\s+|[!&]\S*\s+)[|>][-+0-9]*\s*(?:#.*)?$/
+  let blockIndent = -1 // 블록 스칼라 안이면 표시자 줄의 들여쓰기, 아니면 -1
+  let quote: '' | 'dq' | 'sq' = '' // 여러 줄 따옴표 문자열 안이면 그 종류
+  return text
+    .split('\n')
+    .map((line) => {
+      const indent = line.length - line.trimStart().length
+      if (blockIndent >= 0) {
+        if (line.trim() === '' || indent > blockIndent) return line // 블록 본문 — 그대로
+        blockIndent = -1
+      }
+      if (quote !== '') {
+        quote = quoteStateAfter(line, quote) // 따옴표 문자열의 이어지는 줄 — 그대로
+        return line
+      }
+      if (block.test(line)) {
+        // `- key: |` 는 본문이 키 열 기준이라 대시 접두 길이까지 더한다. `- |` 처럼 표시자가 대시 바로 뒤면 대시 열.
+        const prefix = /^\s*(?:-\s+)*/.exec(line)?.[0].length ?? indent
+        blockIndent = /^[|>]/.test(line.slice(prefix)) ? indent : prefix
+        return line
+      }
+      quote = quoteStateAfter(line, '')
+      if (quote !== '') return line // 여러 줄 따옴표 문자열이 시작하는 줄 — 건드리지 않는다
+      const flowMap = inMap.exec(line)
+      if (flowMap) return flowMap[1] + flowMap[2].replace(/(: )\[ ([^[\]{}\n]*) \]/g, '$1[$2]')
+      return line.replace(re, '$1[$2]')
+    })
+    .join('\n')
+}
+
+/**
+ * 흐름 직렬화 옵션(WP-2196) — 값이 스칼라만 든 배열(노드·JS 값 모두)이면 대괄호 안 공백을 빼 `[a, b]` 로 쓴다.
+ * yaml 기본은 `[ a, b ]` 라 손대지 않은 목록 표기가 편집마다 바뀌던 것을 막는다.
+ * 맵·객체를 품은 값은 기본(`{ a: 1 }` 공백 있음)을 그대로 둔다.
+ */
+function flowOpts(value: unknown) {
+  return { lineWidth: 0 as const, flow: true as const, flowCollectionPadding: !isScalarSeq(value) }
+}
+
+/** 흐름 한 줄 안의 스칼라 목록 `: [ a ]` 공백을 뺀다 — 따옴표가 든 글은 건드리지 않는다(WP-2196: 흐름 맵 안 `use: [s]`). */
+function unpadInline(text: string): string {
+  if (/["']/.test(text)) return text
+  return text.replace(/(: )\[ ([^[\]{}\n]*) \]/g, '$1[$2]')
+}
+
+/** 스칼라만 든 배열인가 — yaml 노드(`YAMLSeq`)와 JS 배열을 같은 기준으로 본다(WP-2196). */
+function isScalarSeq(value: unknown): boolean {
+  if (isSeq(value)) return value.items.every((it) => isScalar(it))
+  if (Array.isArray(value)) return value.every((it) => it === null || typeof it !== 'object')
+  return false
+}
+
 /** 흐름 스타일(`{ … }`·`[ … ]`)로 파싱·생성된 컨테이너 노드 — 새 항목을 그 스타일 그대로 끼우는 데 쓴다. */
 function isFlowNode(node: unknown): boolean {
   return (isMap(node) || isSeq(node)) && node.flow === true
@@ -434,7 +524,7 @@ function isFlowNode(node: unknown): boolean {
 
 /** 흐름 스타일 항목 한 줄 — `key: { … }`·`key: [ … ]` 를 한 줄로 쓰고(문자열·중첩 값 포함), 짝을 감싼 바깥 `{ }` 는 쓰지 않으니 벗긴다. */
 function flowEntry(key: string, value: unknown): string {
-  const text = stringify(new Map([[key, jsValue(value)]]), { lineWidth: 0, flow: true }).trim()
+  const text = unpadInline(stringify(new Map([[key, jsValue(value)]]), flowOpts(value))).trim()
   return text.startsWith('{') && text.endsWith('}') ? text.slice(1, -1).trim() : text
 }
 
@@ -446,7 +536,7 @@ function flowEntry(key: string, value: unknown): string {
  * 자식 줄은 2칸 더 받아야(placeAdded 가 부모 칸을 더한다) `key:` 아래로 들어간다 — 흐름 값·빈 컨테이너는 한 줄 접두.
  */
 function containerEntry(key: string, value: unknown): string {
-  const body = stringify(value, { lineWidth: 0 }).replace(/\n$/, '')
+  const body = stringify(value, { lineWidth: 0, flowCollectionPadding: !isScalarSeq(value) }).replace(/\n$/, '')
   if (isFlowNode(value) || body === '{}' || body === '[]') return `${key}: ${body}`
   const inner = body
     .split('\n')
@@ -825,7 +915,8 @@ function emitSeq(src: string, bSeq: YAMLSeq, aSeq: YAMLSeq, path: (string | numb
     const bi = bFor[n]
     if (bi < 0) {
       const pos = anchor ?? rangeOf(bSeq.items[bSeq.items.length - 1])?.[0] ?? 0
-      out = placeAdded(out, columnOf(src, pos), stringify(aVal(n), { lineWidth: 0, flow: true }), true, eolOf(src))
+      const added = aVal(n)
+      out = placeAdded(out, columnOf(src, pos), unpadInline(stringify(added, flowOpts(added))), true, eolOf(src))
       continue
     }
     const region = regions[bi]
