@@ -35,7 +35,8 @@ it('restoreVersion_loadsIntoDraft_notPublished', async () => {
   fireEvent.click(within(dialog).getByRole('button', { name: '초안으로 복원' }))
   await waitFor(() => expect(screen.getByRole('textbox', { name: '워크플로우 YAML' })).toHaveValue(olderYaml))
   expect(restoredBody).toEqual({ expectedDraftUpdatedAt: draftTime })
-  expect(screen.getByText('게시 버전 2')).toBeVisible()
+  // 복원은 게시본을 바꾸지 않는다 — 선택기에는 버전 글자가 없다(WP-2178 v3)
+  expect(screen.queryByText(/^v\d+$/)).not.toBeInTheDocument()
 })
 
 it('시작 규칙만 바뀐 경우에도 시작 노드를 변경으로 표시한다', async () => {

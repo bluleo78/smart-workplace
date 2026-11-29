@@ -1,11 +1,11 @@
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Plus } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useOutletContext, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { useAssistant } from '@/components/ai/AIAssistantContext'
 import { Page } from '@/components/layout/Page'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -13,10 +13,12 @@ import {
 import { DisabledReasonTooltip } from '@/components/ui/disabled-reason-tooltip'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useAuth } from '@/hooks/useAuth'
 import { DISABLED_REASON_WRAPPER_ATTR } from '@/hooks/useDialogFocusRestore'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useRestoreFocusAfterAction } from '@/hooks/useRestoreFocusAfterAction'
+import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
 import { apiErrorResponse, apiErrorStatus, extractApiError, extractApiErrorCode, isConflictError } from '@/lib/api-error'
 import type { WorkflowDraftSession } from '@/lib/workflowDraftSessions'
@@ -34,6 +36,7 @@ import type { ProjectWorkflowContext } from '../tabs/ProjectTabsLayout'
 import type { DrawerState, GraphProblems } from './drawerModel'
 import { addAskPath, parseWorkflowGraph } from './graphYaml'
 import { PublishDialog } from './PublishDialog'
+import { HEADER_NARROW_WIDTH, useNarrowWidth } from './useNarrowWidth'
 import { WorkflowEnableSwitch } from './WorkflowEnableSwitch'
 import { WorkflowGraphEditor } from './WorkflowGraphEditor'
 import { WorkflowGraphView } from './WorkflowGraphView'
@@ -46,8 +49,6 @@ import { countWorkflowYamlChanges } from './workflowYamlDiff'
 import { WorkflowYamlEditor } from './WorkflowYamlEditor'
 
 const VALIDATION_DELAY = 350
-/** 헤더 상태 알약(게시 버전·사용 안 함·초안 있음)의 공통 모양. */
-const STATUS_PILL = 'rounded border px-1.5 text-xs text-muted-foreground'
 /** 탭 패널 공통 모양 — 남는 높이를 채우고 안에서 스크롤한다. 쌓는 간격(space-y-3)은 패널마다 따로 붙인다(그래프는 캔버스 하나라 불필요). */
 const PANE = 'min-h-0 flex-1 overflow-y-auto p-4'
 const NO_PROBLEMS: WorkflowProblem[] = []
@@ -149,25 +150,20 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
     },
   })
 
-  // 워크플로우 고르기 + 만들기 — 상세가 있으면 SelectedWorkflow 머리 줄 안에, 없으면 이 줄만 머리로 그린다.
-  const picker = workflows.data ? (
-    <>
-      {id !== undefined ? (
-        <select
-          ref={pickerRef}
-          aria-label="워크플로우 선택"
-          className={workflowSelectClass}
-          value={id}
-          onChange={(event) => selectWorkflow(Number(event.target.value), true)}
-        >
-          {summaries.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-      ) : <p className="text-sm text-muted-foreground">아직 등록된 워크플로우가 없습니다.</p>}
-      {canManage && (
-        <Button variant="outline" size="sm" disabled={isLoggingOut} onClick={() => { create.reset(); setCreating(true) }}>워크플로우 만들기</Button>
-      )}
-    </>
-  ) : null
+  // 워크플로우 고르기 + 만들기 — 상세가 있으면 SelectedWorkflow 머리 줄 안에, 없으면 이 줄만 머리로 그린다(WorkflowPicker).
+  const renderPicker = (narrow = false): ReactNode => !workflows.data ? null : (
+    <WorkflowPicker
+      summaries={summaries}
+      selectedId={id}
+      selectedName={selected?.name}
+      selectRef={pickerRef}
+      canManage={canManage}
+      isLoggingOut={isLoggingOut}
+      narrow={narrow}
+      onSelect={(workflowId) => selectWorkflow(workflowId, true)}
+      onCreate={() => { create.reset(); setCreating(true) }}
+    />
+  )
 
   return (
     <Page.Body padded={false} data-testid="workflow-page-body">
@@ -181,19 +177,18 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
         {workflows.data && detail.data && (
           <SelectedWorkflow
             key={detail.data.id}
-            picker={picker}
+            renderPicker={renderPicker}
             detail={detail.data}
             draft={drafts.get(detail.data.id)}
             updateDraft={updateDraft}
             reload={() => workflowApi.get(detail.data.id)}
             canManage={canManage}
             isLoggingOut={isLoggingOut}
-            draftChanged={selected?.draftChanged === true}
           />
         )}
         {workflows.data && !detail.data && (
           <>
-            <WorkflowHeader>{picker}</WorkflowHeader>
+            <WorkflowHeader>{renderPicker()}</WorkflowHeader>
             {id !== undefined && detail.isPending && <p className="p-4 text-sm text-muted-foreground">워크플로우를 불러오는 중…</p>}
             {id !== undefined && detail.isError && (
               <p role="alert" className="p-4 text-sm">
@@ -269,13 +264,61 @@ type WorkflowAction =
   | { type: 'publish'; confirmation: PublishConfirmation; enable?: boolean }
   | { type: 'restore'; versionNo: number; expectedDraftUpdatedAt: string }
 
+/** 워크플로우 고르기 + 만들기 단추에 필요한 값 */
+interface WorkflowPickerProps {
+  summaries: { id: number; name: string }[]
+  selectedId: number | undefined
+  selectedName: string | undefined
+  selectRef: (element: HTMLSelectElement | null) => void
+  canManage: boolean
+  isLoggingOut: boolean
+  onSelect: (workflowId: number) => void
+  onCreate: () => void
+}
+
+/**
+ * 워크플로우 선택기 + 「+」(WP-2178). narrow(좁은 폭 두 줄 머리의 첫 줄)이면 선택기가 남는 폭을 모두 쓰고(flex-1 min-w-0, 최대 폭 없음)
+ * 「+」는 터치 크기(size-10)가 된다. 머리에는 게시 버전·변경 수 같은 상태 글자를 보이지 않는다(v3) — 긴 이름은 말줄임하고 title 로 전체를 보인다.
+ */
+function WorkflowPicker({ summaries, selectedId, selectedName, selectRef, canManage, isLoggingOut, onSelect, onCreate, narrow = false }: WorkflowPickerProps & { narrow?: boolean }) {
+  return (
+    <>
+      {selectedId !== undefined ? (
+        <select
+          ref={selectRef}
+          aria-label="워크플로우 선택"
+          title={selectedName}
+          className={`${workflowSelectClass} truncate ${narrow ? 'h-10 min-w-0 flex-1' : 'min-w-[200px] max-w-[320px]'}`}
+          value={selectedId}
+          onChange={(event) => onSelect(Number(event.target.value))}
+        >
+          {summaries.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+      ) : <p className="text-sm text-muted-foreground">아직 등록된 워크플로우가 없습니다.</p>}
+      {canManage && (
+        // 앱 전역 TooltipProvider 가 없어 여기서 직접 감싼다 — 없으면 화면이 오류 경계로 떨어진다(WP-2178 E2E 에서 확인).
+        // IconHint 는 아이콘을 포커스 span/버튼으로 한 겹 더 감싸 진짜 버튼(+)에는 맞지 않아 쓰지 않는다.
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="outline" size="icon-sm" className={narrow ? 'size-10' : undefined} aria-label="워크플로우 만들기" disabled={isLoggingOut} onClick={onCreate}>
+                <Plus aria-hidden />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>워크플로우 만들기</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      )}
+    </>
+  )
+}
+
 /** 입력을 시작할 때 본 초안 시각을 고정해, 백그라운드 조회가 다른 사람의 변경을 덮게 하지 않는다. */
-function SelectedWorkflow({ picker, detail, canManage, isLoggingOut, draftChanged, draft, updateDraft, reload }: {
-  picker: ReactNode
+function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft, updateDraft, reload }: {
+  renderPicker: (narrow?: boolean) => ReactNode
   detail: WorkflowDetail
   canManage: boolean
   isLoggingOut: boolean
-  draftChanged: boolean
   draft: WorkflowDraftSession | undefined
   updateDraft: (workflowId: number, draft: WorkflowDraftSession | null, generation?: number) => void
   reload: () => Promise<WorkflowDetail>
@@ -362,6 +405,8 @@ function SelectedWorkflow({ picker, detail, canManage, isLoggingOut, draftChange
     return saved
   }
 
+  // 게시가 성공해 확인 창을 닫는 중인지 — 창의 onCloseAutoFocus 가 한 번 읽고 비운다(WP-2178 리뷰)
+  const publishSucceededRef = useRef(false)
   const write = useMutation({
     mutationKey: workflowKeys.detail(id),
     mutationFn: async (action: WorkflowAction) => {
@@ -410,6 +455,8 @@ function SelectedWorkflow({ picker, detail, canManage, isLoggingOut, draftChange
         assertWorkflowDraftGeneration(generation)
         const result = await workflowApi.publish(id, publishTime, action.enable)
         assertWorkflowDraftGeneration(generation)
+        // 게시가 성공해 창이 닫힐 때만 포커스 복원을 요청한다(onCloseAutoFocus) — Esc·실패로 닫힌 창은 게시 단추가 남아 창이 그대로 돌려준다
+        publishSucceededRef.current = true
         setPublishConfirmation(null)
         setPublishedHere({ versionNo: result.versionNo, yaml: confirmation.yaml })
         void queryClient.invalidateQueries({ queryKey: workflowKeys.detail(id) })
@@ -486,11 +533,6 @@ function SelectedWorkflow({ picker, detail, canManage, isLoggingOut, draftChange
   const unknownChanges = activeVersionNo !== null && unpostedChanges === null
   const checkingChanges = unknownChanges && !published.isError
   // 변경 수 표시는 하나만 — 개수를 알면 배지(다시 불러오다 실패해도 지난 개수가 유효), 모르면 확인 중/실패
-  const changeStatus: 'badge' | 'checking' | 'failed' | null =
-    unpostedChanges !== null && unpostedChanges > 0 ? 'badge'
-      : checkingChanges ? 'checking'
-        : unknownChanges && published.isError ? 'failed'
-          : null
   // noChanges 를 뺀 오래가는 꺼짐 사유 — 이쪽만 진짜 disabled 로 막는다(noChanges 는 aria-disabled + 툴팁)
   const otherPublishBlocked = !canManage || isLoggingOut || conflict || validation.failed || hasErrors
   // 잠깐의 막힘(쓰기 진행 중·검사 중·변경 확인 중) — disabled 에만 더하고 사유 숨김 판정에는 넣지 않는다.
@@ -523,17 +565,21 @@ function SelectedWorkflow({ picker, detail, canManage, isLoggingOut, draftChange
   const publishRef = useRef<HTMLButtonElement | null>(null)
   const switchRef = useRef<HTMLButtonElement | null>(null)
   const tabsListRef = useRef<HTMLDivElement | null>(null)
+  // 포커스를 둘 곳 — 게시 단추(또는 막힌 사유 감싸개) → 사용 스위치 → 선택된 보기 탭. 되돌리기·게시 뒤 복원이 함께 쓴다.
+  const focusFallbackTarget = (): HTMLElement | null | undefined => {
+    const button = publishRef.current
+    const toggle = switchRef.current
+    // 좁은 폭에서는 게시본과 같아지면 바닥 줄(=게시 단추)이 언마운트된다 — 단추가 없으면 다음 대상(스위치·탭)으로 넘긴다(WP-2178)
+    if (showNoChangesReason && button) return button.closest<HTMLElement>(`[${DISABLED_REASON_WRAPPER_ATTR}]`)
+    if (button && !button.disabled) return button
+    if (toggle && !toggle.disabled) return toggle
+    return tabsListRef.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')
+  }
   const draftActionFocus = useRestoreFocusAfterAction({
     active: edit !== null || write.isPending,
-    settling: busy || validation.pending || checkingChanges,
-    getTarget: () => {
-      const button = publishRef.current
-      const toggle = switchRef.current
-      if (showNoChangesReason) return button?.closest<HTMLElement>(`[${DISABLED_REASON_WRAPPER_ATTR}]`)
-      if (button && !button.disabled) return button
-      if (toggle && !toggle.disabled) return toggle
-      return tabsListRef.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')
-    },
+    // 게시 확인 창이 열려 있는 동안도 기다린다 — 닫힌 뒤(WP-2178)에야 복원한다
+    settling: busy || validation.pending || checkingChanges || publishConfirmation !== null,
+    getTarget: focusFallbackTarget,
   })
   // 사라지는 단추의 쓰기 — 실패하면 편집·배너가 남으므로 복원 표지를 거둔다
   const writeFromDraftAction = (action: WorkflowAction) => write.mutate(action, { onError: draftActionFocus.clear })
@@ -545,6 +591,8 @@ function SelectedWorkflow({ picker, detail, canManage, isLoggingOut, draftChange
         disabled={otherPublishBlocked || transientPublishBlocked || noChanges}
         ref={publishRef}
         onClick={() => {
+          // 지난 게시의 표지가 (창이 onCloseAutoFocus 없이 사라져) 남았어도 이번 창에 이어지지 않게 연 때 비운다
+          publishSucceededRef.current = false
           setEnableOnPublish(true)
           setPublishConfirmation({ yaml, edit, expectedDraftUpdatedAt: expected })
         }}
@@ -571,60 +619,108 @@ function SelectedWorkflow({ picker, detail, canManage, isLoggingOut, draftChange
     />
   )
 
+  // 좁은 폭 — 탭 루트 폭이 HEADER_NARROW_WIDTH(960) 미만이면 머리를 두 줄로, 저장 줄을 바닥으로 옮긴다(WP-2178). 폭을 알기 전에는 넓은 배치.
+  const [root, setRoot] = useState<HTMLDivElement | null>(null)
+  const measuredNarrow = useNarrowWidth(root, HEADER_NARROW_WIDTH)
+  const narrow = measuredNarrow === true
+  // 960px 를 넘나들면 머리 줄이 다른 트리로 바뀌어 그 안에 있던 포커스가 body 로 떨어진다 — 그때만 선택된 보기 탭으로 옮긴다(WP-2178 리뷰).
+  // 첫 측정(모름 null → 값)은 넘나든 것이 아니다 — 처음 열 때 사용자가 아무것도 안 했는데 탭으로 포커스를 가져가지 않게 건너뛴다
+  const prevNarrow = useRef(measuredNarrow)
+  useEffect(() => {
+    const was = prevNarrow.current
+    prevNarrow.current = measuredNarrow
+    if (was === null || measuredNarrow === null || was === measuredNarrow) return
+    if (focusLostOrDetached()) tabsListRef.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.focus({ preventScroll: true })
+  }, [measuredNarrow])
+  const picker = renderPicker(narrow)
+
+  // 보기 전환 — 세그먼트(default variant) 탭. 실행 수는 진행 중일 때만 붙인다(없으면 「실행」, WP-2178).
+  // 좁으면 둘째 줄 전체 폭에 네 트리거가 같은 폭으로 나뉜다. ui/tabs 의 트리거 높이(100%-1px)는 목록 안쪽(패딩 3px 제외)의 백분율이라
+  // 목록을 h-10 으로 두면 트리거가 약 33px 이 된다 — 트리거에 h-10 을 직접 주고 목록은 패딩 6px 을 더한 46px 로 둔다.
+  // ui/tabs 의 목록 기본 높이(group-data-[orientation=horizontal]/tabs:h-9)가 h-8·h-[46px] 보다 우선하므로 같은 변형 접두 클래스로 덮는다(E2E 로 높이 확인).
+  const triggerClass = narrow ? 'h-10 flex-1 py-0.5' : 'py-0.5'
+  const viewTabs = (
+    <TabsList ref={tabsListRef} variant="default" className={narrow ? 'h-[46px] w-full group-data-[orientation=horizontal]/tabs:h-[46px]' : 'h-8 group-data-[orientation=horizontal]/tabs:h-8'} aria-label="워크플로우 보기">
+      <TabsTrigger value="graph" className={triggerClass}>그래프</TabsTrigger>
+      <TabsTrigger value="yaml" className={triggerClass}>YAML</TabsTrigger>
+      <TabsTrigger value="runs" className={triggerClass}>{running ? `실행 ${running}` : '실행'}</TabsTrigger>
+      <TabsTrigger value="versions" className={triggerClass}>게시 이력</TabsTrigger>
+    </TabsList>
+  )
+
+  // 되돌리기·초안 저장은 로컬 편집이 있을 때만 쓸 수 있으므로 그때만 그린다 — 꺼진 단추가 글자처럼 남지 않게(WP-2133)
+  const draftActions = edit && (
+    <>
+      <Button size="sm" variant="ghost" disabled={busy || conflict || isLoggingOut} {...draftActionFocus.triggerProps(() => updateDraft(id, null))}>되돌리기</Button>
+      <Button size="sm" variant="outline" disabled={busy || conflict || isLoggingOut} {...draftActionFocus.triggerProps(() => writeFromDraftAction({ type: 'save' }))}>초안 저장</Button>
+    </>
+  )
+
+  // 검사 배지 — 관리자에게만. 좁으면 첫 줄 사용 스위치 앞에 둔다.
+  const problemsBadge = canManage && (
+    <WorkflowProblemsBadge
+      problems={badgeProblems}
+      checking={validation.pending}
+      stale={badgeStale}
+      announce={view !== 'yaml'}
+      failed={validation.failed}
+      readOnly={busy || isLoggingOut || conflict}
+      onRetry={validation.retry}
+      onAddAskPath={(nodeKey) => editDraft(addAskPath(yaml, nodeKey))}
+      onOpenYaml={openYamlDiagnostics}
+      // 그래프 보기에서는 팝오버 대신 개요 서랍의 검사 결과 탭을 연다(WP-2091) — 문제 행에서 바로 그 노드로 갈 수 있게.
+      // YAML 이 파싱되지 않으면 서랍이 없으니 예전 팝오버(「YAML 오류 확인」)를 그대로 쓴다
+      onOpen={view === 'graph' && graphParsable ? () => setDrawer({ kind: 'overview', tab: 'problems' }) : undefined}
+    />
+  )
+
+  // 변경 상태 — 보이는 글자 없이 스크린리더용 라이브 영역 하나만 둔다(WP-2178 v3, WP-2133 낭독 유지).
+  // 내용과 함께 마운트되는 라이브 영역은 0→N 변경을 놓칠 수 있어 머리에 늘 마운트해 두고(넓음·좁음 같은 요소), 글자만 바꾼다.
+  // 변경 수 표시는 하나만 — 개수를 알면 개수(다시 불러오다 실패해도 지난 개수가 유효), 모르면 확인 중/실패
+  const changeText = unpostedChanges !== null && unpostedChanges > 0 ? `게시 안 한 변경 ${unpostedChanges}`
+    : checkingChanges ? '변경 확인 중'
+      : unknownChanges && published.isError ? '변경 수 불러오기 실패'
+        : noChanges ? '변경 없음'
+          : ''
+  const changeLive = canManage && (
+    <span role="status" data-testid="workflow-change-live" className="sr-only">{changeText}</span>
+  )
+
+  // 바닥 저장 줄 — 좁고 게시할 것이 있을 때만: 편집이 있거나 게시 단추가 변경 없음으로 막히지 않은 상태(게시본 없음·변경 확인 중 포함). 읽기 전용은 없다.
+  const showBottomBar = narrow && canManage && (edit !== null || !noChanges)
+
   // 복원 뒤 다이얼로그가 이전 위치에 포커스를 돌려줘도 선택한 보기를 유지한다.
   return (
-    <Tabs value={view} onValueChange={setView} activationMode="manual" className="min-h-0 flex-1 gap-0">
-      {/* 머리 한 줄 — 선택·상태·보기 전환(왼쪽), 검사·저장·게시(오른쪽). 좁으면 줄바꿈 */}
-      <WorkflowHeader>
-        {picker}
-        <span className={STATUS_PILL}>{activeVersionNo !== null ? `게시 버전 ${activeVersionNo}` : '게시 전'}</span>
-        {canManage && draftChanged && <span className={STATUS_PILL}>초안 있음</span>}
-        <TabsList ref={tabsListRef} aria-label="워크플로우 보기">
-          <TabsTrigger value="graph">그래프</TabsTrigger>
-          <TabsTrigger value="yaml">YAML</TabsTrigger>
-          <TabsTrigger value="runs">{running === null ? '실행' : `실행 ${running}`}</TabsTrigger>
-          <TabsTrigger value="versions">게시 이력</TabsTrigger>
-        </TabsList>
-        {canManage && (
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <WorkflowProblemsBadge
-              problems={badgeProblems}
-              checking={validation.pending}
-              stale={badgeStale}
-              announce={view !== 'yaml'}
-              failed={validation.failed}
-              readOnly={busy || isLoggingOut || conflict}
-              onRetry={validation.retry}
-              onAddAskPath={(nodeKey) => editDraft(addAskPath(yaml, nodeKey))}
-              onOpenYaml={openYamlDiagnostics}
-              // 그래프 보기에서는 팝오버 대신 개요 서랍의 검사 결과 탭을 연다(WP-2091) — 문제 행에서 바로 그 노드로 갈 수 있게.
-              // YAML 이 파싱되지 않으면 서랍이 없으니 예전 팝오버(「YAML 오류 확인」)를 그대로 쓴다
-              onOpen={view === 'graph' && graphParsable ? () => setDrawer({ kind: 'overview', tab: 'problems' }) : undefined}
-            />
-            {/* 변경 수 — 바뀐 게 있을 때만 경고 톤 알약으로 보이고, 확인 중·실패는 짧은 글자로 같은 자리에 둔다(WP-2133).
-                role="status" 감싸개는 늘 마운트해 둔다 — 내용과 함께 마운트되는 라이브 영역은 0→N 변경을 스크린리더가 놓칠 수 있다.
-                접근성 트리에서 빠지지 않게 contents 가 아닌 인라인 요소로 두고, 세 상태(배지·확인 중·실패)는 서로 겹치지 않는다. 변경 0 이면 보이는 것은 없고 스크린리더용 「변경 없음」만 둔다. */}
-            <span role="status" data-testid="workflow-change-status" className="inline-flex items-center gap-2">
-              {changeStatus === 'badge' && <Badge variant="warning">변경 {unpostedChanges}</Badge>}
-              {changeStatus === 'checking' && <span className="text-xs text-muted-foreground">변경 확인 중</span>}
-              {changeStatus === 'failed' && <span className="text-xs text-muted-foreground">변경 수 불러오기 실패</span>}
-              {/* 변경 0 — 보이는 배지는 없지만 라이브 영역이 「0 이 됐다」를 읽어 주게 스크린리더용 글자만 둔다 */}
-              {noChanges && <span className="sr-only">변경 없음</span>}
-            </span>
-            {/* 되돌리기·초안 저장은 로컬 편집이 있을 때만 쓸 수 있으므로 그때만 그린다 — 꺼진 단추가 글자처럼 남지 않게(WP-2133) */}
-            {edit && (
-              <>
-                <Button size="sm" variant="ghost" disabled={busy || conflict || isLoggingOut} {...draftActionFocus.triggerProps(() => updateDraft(id, null))}>되돌리기</Button>
-                <Button size="sm" variant="outline" disabled={busy || conflict || isLoggingOut} {...draftActionFocus.triggerProps(() => writeFromDraftAction({ type: 'save' }))}>초안 저장</Button>
-              </>
-            )}
-            {publishControl}
+    <Tabs ref={setRoot} value={view} onValueChange={setView} activationMode="manual" className="min-h-0 flex-1 gap-0">
+      {/* 머리 — 넓으면 한 줄: 선택·「+」·보기 전환(왼쪽), 검사·저장·게시·사용(오른쪽). 좁으면 두 줄:
+          첫 줄 [선택기][+][검사][사용 스위치], 둘째 줄 전체 폭 보기 탭. 저장·게시는 바닥 줄로 간다(WP-2178). */}
+      {narrow ? (
+        <div className="space-y-2 border-b px-3 py-2">
+          <div data-testid="workflow-header-main" className="flex items-center gap-2">
+            {picker}
+            {problemsBadge}
             {enableSwitch}
+            {changeLive}
           </div>
-        )}
-        {/* 읽기 전용 배지도 관리자 스위치와 같은 자리(머리 오른쪽 끝)에 둔다 */}
-        {!canManage && <div className="ml-auto flex items-center">{enableSwitch}</div>}
-      </WorkflowHeader>
+          <div data-testid="workflow-header-views">{viewTabs}</div>
+        </div>
+      ) : (
+        <WorkflowHeader>
+          {picker}
+          {viewTabs}
+          {canManage && (
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {problemsBadge}
+              {changeLive}
+              {draftActions}
+              {publishControl}
+              {enableSwitch}
+            </div>
+          )}
+          {/* 읽기 전용 배지도 관리자 스위치와 같은 자리(머리 오른쪽 끝)에 둔다 */}
+          {!canManage && <div className="ml-auto flex items-center">{enableSwitch}</div>}
+        </WorkflowHeader>
+      )}
       {(conflict || workError) && (
         <div className="space-y-2 px-4 pt-3">
           {conflict && (
@@ -707,10 +803,27 @@ function SelectedWorkflow({ picker, detail, canManage, isLoggingOut, draftChange
           onRestore={(versionNo, expectedDraftUpdatedAt) => write.mutate({ type: 'restore', versionNo, expectedDraftUpdatedAt })}
         />
       </TabsContent>
+      {/* 바닥 저장 줄(좁은 폭) — 되돌리기·초안 저장·게시 */}
+      {showBottomBar && (
+        <div data-testid="workflow-bottom-bar" className="flex shrink-0 flex-wrap items-center gap-2 border-t bg-background p-2">
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+            {draftActions}
+            {publishControl}
+          </div>
+        </div>
+      )}
       {canManage && (
         <PublishDialog
           open={publishConfirmation !== null}
           onOpenChange={(open) => { if (!open && !busy) setPublishConfirmation(null) }}
+          // 게시 확인 창이 닫힌 뒤 포커스 복원(WP-2178) — 창은 연 게시 단추로 포커스를 돌려주지만, 좁은 폭에서는 게시가 끝나 변경이 없어지면
+          // 바닥 줄(게시 단추)이 사라져 돌려줄 곳이 없다. 되돌리기와 같은 공용 훅이 갈 곳을 잃었을 때만 옮긴다.
+          // 게시가 성공해 닫힌 때만 표지를 세운다 — 편집 중 Esc 로 닫은 뒤 표지가 남으면 나중에 편집이 다른 길로 끝날 때 초점이 끌려간다
+          onCloseAutoFocus={() => {
+            if (!publishSucceededRef.current) return
+            publishSucceededRef.current = false
+            draftActionFocus.markPending()
+          }}
           canPublish={!conflict && !busy}
           publishing={busy}
           running={checkingRunCount ? null : running}

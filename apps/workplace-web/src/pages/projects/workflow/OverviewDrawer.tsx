@@ -14,7 +14,7 @@ import { WorkflowProblemsList } from './WorkflowProblemsList'
  * 읽기 탭은 그래프에서 고치지 않는다 — 탭 끝 「YAML 에서 고치기」로 YAML 보기에 넘긴다(편집 폼을 둘로 두지 않으려는 것).
  * 탭은 부모가 든다(tab·onTabChange) — 배지가 검사 결과 탭을 바로 열 수 있게.
  */
-export function OverviewDrawer({ yaml, graph, tab, onTabChange, problems, readOnly, onSelectProblem, onAddAskPath, onOpenYaml, onClose }: {
+export function OverviewDrawer({ yaml, graph, tab, onTabChange, problems, readOnly, onSelectProblem, onAddAskPath, onOpenYaml, onClose, narrow, shellRef }: {
   yaml: string
   /** 부모가 이미 파싱한 그래프 — 역할·시작 조건·노드 이름을 여기서 읽는다 */
   graph: WorkflowGraph
@@ -26,6 +26,10 @@ export function OverviewDrawer({ yaml, graph, tab, onTabChange, problems, readOn
   onAddAskPath: (nodeKey: string) => void
   onOpenYaml: () => void
   onClose: () => void
+  /** 좁은 폭이면 아래 시트로 그린다(WP-2178) */
+  narrow: boolean
+  /** 서랍 요소를 위로 알린다(DrawerShell shellRef) */
+  shellRef?: (element: HTMLElement | null) => void
 }) {
   // 공통 지시 본문은 그래프에 이름만 있어 YAML 에서 따로 읽는다 — 그 탭을 볼 때만, yaml 이 같으면 다시 파싱하지 않는다
   const shared = useMemo(() => (tab === 'shared' ? readShared(yaml) : []), [yaml, tab])
@@ -35,7 +39,7 @@ export function OverviewDrawer({ yaml, graph, tab, onTabChange, problems, readOn
   const fixInYaml = <YamlFixButton onClick={onOpenYaml} />
 
   return (
-    <DrawerShell label="워크플로우 개요" heading={<h3 className="min-w-0 truncate text-sm font-semibold">워크플로우 개요</h3>} onClose={onClose}>
+    <DrawerShell label="워크플로우 개요" narrow={narrow} shellRef={shellRef} heading={<h3 className="min-w-0 truncate text-sm font-semibold">워크플로우 개요</h3>} onClose={onClose}>
       <Tabs value={tab} onValueChange={(value) => onTabChange(value as OverviewTab)} className="gap-0">
         <TabsList className="mx-3 mb-3 w-[calc(100%-1.5rem)]">
           <TabsTrigger value="problems">{`검사 결과 ${problems.problems.length}`}</TabsTrigger>

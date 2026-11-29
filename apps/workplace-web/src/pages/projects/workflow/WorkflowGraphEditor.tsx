@@ -1,7 +1,7 @@
 import '@xyflow/react/dist/style.css'
 
 import {
-  Background, type Connection, ConnectionMode, type Edge, MarkerType, MiniMap, type Node, type OnNodesChange, Panel, type PanelPosition, ReactFlow,
+  Background, type Connection, ConnectionMode, type Edge, getViewportForBounds, MarkerType, MiniMap, type Node, type OnNodesChange, Panel, type PanelPosition, ReactFlow,
   ReactFlowProvider, useNodesState, useReactFlow, useViewport,
 } from '@xyflow/react'
 import { MessageCircleQuestion, Minus, Plus, Undo2 } from 'lucide-react'
@@ -11,6 +11,8 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/overlay/dropdown-menu'
 import { Button } from '@/components/ui/button'
+import { useLatest } from '@/hooks/useLatest'
+import { useObservedHeight } from '@/hooks/useObservedHeight'
 import { isEditableTarget } from '@/lib/escapeOverlay'
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
@@ -30,7 +32,8 @@ import type { InstructionEditorTarget } from './instructionLock'
 import { NodeDrawer } from './NodeDrawer'
 import { NodeInstructionEditor } from './NodeInstructionEditor'
 import { OverviewDrawer } from './OverviewDrawer'
-import { revealOffset } from './viewportReveal'
+import { useNarrowWidth } from './useNarrowWidth'
+import { revealOffset, visibleAboveSheet } from './viewportReveal'
 import { type FlowNodeData, GraphLegend, RoutedEdge, type RoutedEdgeData, WorkflowNodeView } from './WorkflowGraphShapes'
 
 /** 문서에 시작 노드가 없을 때만 「+ 노드」 메뉴 맨 앞에 더하는 항목. */
@@ -48,6 +51,22 @@ const edgeTypes = { routed: RoutedEdge }
 const EDGE_MARKER = { type: MarkerType.ArrowClosed, width: 16, height: 16 }
 const BACK_EDGE_MARKER = { ...EDGE_MARKER, color: 'var(--warning-text)' }
 
+/** 배율 한계 — ReactFlow 기본값(0.5·2) 그대로. 맞춤 계산과 확대·축소 한계 판단이 ReactFlow minZoom·maxZoom 이 함께 쓴다 */
+const MIN_ZOOM = 0.5
+const MAX_ZOOM = 2
+/** 캔버스 왼쪽 위 도구 패널이 덮는 높이(px) — FIT_VIEW_OPTIONS.padding.top 과 같다(WP-2178) */
+const TOOLS_TOP_INSET = 64
+/**
+ * 처음 맞춤·「맞춤」 단추가 함께 쓰는 여백(WP-2178) — 위는 왼쪽 위 도구 줄(좁은 폭 단추 40px + 패널 위치 12px + 여유 12px)을 덮을 만큼 남겨
+ * 노드가 도구 밑에 가려지지 않게 한다. 아래는 왼쪽 아래 범례(좁은 폭에서 두 줄 ≈48px + 위치 12px)와 좁은 폭 배율 상자(40px + 12px)를
+ * 덮을 만큼 남긴다 — 좁은 폭 실화면에서 「끝」 노드가 범례 밑에 가려졌다(WP-2178).
+ */
+export const FIT_VIEW_OPTIONS = { padding: { top: `${TOOLS_TOP_INSET}px`, right: '24px', bottom: '72px', left: '24px' } } as const
+
+/** 도구 패널 단추 공통 — 바깥 상자가 없으니 단추마다 카드 배경·그림자를 입고, 좁은 폭(터치)은 40px·@3xl 이상은 32px */
+// outline 변형의 dark:bg-input/30 은 bg-card 로 덮이지 않아 다크에서 반투명해지므로 dark:bg-card·hover 도 함께 지정한다. shrink-0 — 한 줄 스크롤에서 단추가 찌그러지지 않게
+const TOOL_BUTTON_CLASS = 'h-10 shrink-0 bg-card shadow-sm dark:bg-card dark:hover:bg-accent @3xl:h-8'
+
 /** ReactFlow 가 캔버스 조작에 쓰는 키 — 패널 단추에서 눌러도 이동·삭제로 읽히지 않게 막는다(그 밖의 키는 앱 전역 단축키로 올려 보낸다) */
 const FLOW_KEYS = new Set([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Delete', 'Backspace'])
 function stopFlowKeys(event: KeyboardEvent<HTMLElement>) {
@@ -58,30 +77,37 @@ function stopFlowKeys(event: KeyboardEvent<HTMLElement>) {
  * 캔버스 위에 떠 있는 도구 패널 — 카드 배경·테두리로 얹혀도 읽히게 하고, ReactFlow 키(Space·화살표·Delete/Backspace)만 올리지 않는다
  * (단추의 Space 가 이동 켜짐으로 읽히지 않게). 위치·testid·추가 class 만 받는다.
  */
-function FloatingPanel({ position, testId, className, children }: {
+function FloatingPanel({ position, testId, className, bare, children }: {
   position: PanelPosition
   testId: string
   className?: string
+  /** true 면 바깥 테두리·배경·그림자·패딩 없이 단추만 띄운다(도구 패널 — 단추가 각자 카드 배경을 입는다, WP-2178) */
+  bare?: boolean
   children: ReactNode
 }) {
   return (
-    <Panel position={position} data-testid={testId} onKeyDown={stopFlowKeys} className={cn('flex items-center gap-1 rounded-md border bg-card p-1 shadow-sm', className)}>
+    <Panel position={position} data-testid={testId} onKeyDown={stopFlowKeys} className={cn('flex items-center gap-1', !bare && 'rounded-md border bg-card p-1 shadow-sm', className)}>
       {children}
     </Panel>
   )
 }
 
-/** 확대·축소·맞춤 단추와 현재 배율. ReactFlow 안(Provider 아래)에서만 쓸 수 있다. 읽기 전용이어도 보기 조작이라 켜 둔다. */
-function ZoomControls() {
-  const { zoomIn, zoomOut, fitView } = useReactFlow()
+/**
+ * 확대·축소·맞춤 단추와 현재 배율. ReactFlow 안(Provider 아래)에서만 쓸 수 있다. 읽기 전용이어도 보기 조작이라 켜 둔다.
+ * onZoom — 확대·축소로 배율이 실제로 바뀔 때(한계 배율이 아닐 때) 알린다: 사용자가 배율을 정했으니 편집기는 자동 다시 맞춤을 끈다(WP-2178 리뷰).
+ *   단추로 바꾼 시야는 onMoveStart 의 event 가 null 이라 거기서 잡히지 않는다.
+ * onFit — 「맞춤」: 편집기가 처음 맞춤으로 바로 돌리고 자동 다시 맞춤을 다시 켠다(ReactFlow fitView() 는 노드 갱신까지 미뤄질 수 있어 쓰지 않는다).
+ */
+function ZoomControls({ onZoom, onFit }: { onZoom: () => void; onFit: () => void }) {
+  const { zoomIn, zoomOut } = useReactFlow()
   const { zoom } = useViewport()
   // 좁은 캔버스(@3xl 미만)에서는 왼쪽 위 도구와 겹치지 않게 오른쪽 아래로 내린다. keydown 은 ReactFlow 로 올리지 않는다(단추의 Space 가 이동 켜짐으로 읽히지 않게)
   return (
     <FloatingPanel position="top-right" testId="workflow-graph-zoom" className="text-xs !top-auto !bottom-0 @3xl:!top-0 @3xl:!bottom-auto">
-      <Button type="button" variant="ghost" size="icon-xs" aria-label="축소" onClick={() => void zoomOut()}><Minus /></Button>
+      <Button type="button" variant="ghost" size="icon-xs" className="size-10 @3xl:size-6" aria-label="축소" onClick={() => { if (zoom > MIN_ZOOM) onZoom(); void zoomOut() }}><Minus /></Button>
       <span className="w-10 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
-      <Button type="button" variant="ghost" size="icon-xs" aria-label="확대" onClick={() => void zoomIn()}><Plus /></Button>
-      <Button type="button" variant="ghost" size="xs" onClick={() => void fitView({ duration: 200 })}>맞춤</Button>
+      <Button type="button" variant="ghost" size="icon-xs" className="size-10 @3xl:size-6" aria-label="확대" onClick={() => { if (zoom < MAX_ZOOM) onZoom(); void zoomIn() }}><Plus /></Button>
+      <Button type="button" variant="ghost" size="xs" className="h-10 @3xl:h-6" onClick={onFit}>맞춤</Button>
     </FloatingPanel>
   )
 }
@@ -115,6 +141,57 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   const flow = useReactFlow()
   // 캔버스 컨테이너 자체의 화면 사각형을 재기 위한 ref — 노드와 캔버스를 같은 기준으로 비교한다.
   const canvasRef = useRef<HTMLDivElement>(null)
+  // 편집기 루트(@container) — 폭이 768 미만이면 서랍을 아래 시트로 그린다(WP-2178). 콜백 ref 로 요소를 상태에 담아 훅이 관측하게 한다
+  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null)
+  const measuredNarrow = useNarrowWidth(rootEl)
+  // 서랍이 열려 있는 동안은 연 순간의 narrow 값을 붙들어 둔다(WP-2178) — 서랍이 열린 채 폭이 바뀌어(예: AI 옆 패널이 열림)
+  // aside ↔ 아래 시트가 갈리면 서랍 안 컴포넌트가 다시 마운트되어 열어 둔 지시 편집 창·입력 중인 글이 사라진다.
+  // 닫았다 다시 열면 그때의 폭으로 다시 정한다. (렌더 중 상태 조정 — 서랍 열림/닫힘 전환 때만 한 번 갱신)
+  const [latchedNarrow, setLatchedNarrow] = useState<boolean | null>(null)
+  // 폭을 잰 뒤에만 붙든다 — 다른 보기에 다녀와 편집기가 다시 마운트되면 서랍은 열린 채인데 폭은 아직 모르므로,
+  // 그때의 「모름 = 넓음」을 붙들면 좁은 화면에서 aside 가 닫을 때까지 남는다. 재기 전에는 실시간 값을 따른다.
+  if (drawer === null && latchedNarrow !== null) setLatchedNarrow(null)
+  else if (drawer !== null && latchedNarrow === null && measuredNarrow !== null) setLatchedNarrow(measuredNarrow)
+  // 폭을 모르는 동안(첫 관측 전)은 넓은 배치가 기본
+  const drawerNarrow = latchedNarrow ?? (measuredNarrow === true)
+  // 아래 시트가 떠 있는지 — 시트는 캔버스 크기를 바꾸지 않고 그 위를 덮으므로 노드를 시트 위 띠 안으로 들여야 한다(WP-2178)
+  const sheetOpen = drawer !== null && drawerNarrow
+  // 서랍 요소(넓으면 aside, 좁으면 시트 내용) — DrawerShell 이 shellRef 로 알려 준다(WP-2178). 이벤트·효과는 ref 로 바로 읽고,
+  // 시트 높이 관측은 요소를 상태로도 들어 요소가 생기고 사라질 때 관측을 걸고 푼다.
+  const drawerElRef = useRef<HTMLElement | null>(null)
+  const [drawerEl, setDrawerEl] = useState<HTMLElement | null>(null)
+  const setDrawerShell = useCallback((element: HTMLElement | null) => {
+    drawerElRef.current = element
+    setDrawerEl(element)
+  }, [])
+  // applyReveal 이 시트 여부를 ref 로 읽는다 — 시트가 열고 닫혀도 applyReveal 주소가 그대로라 이를 쓰는 effect 가 다시 구독하지 않는다
+  const sheetOpenRef = useLatest(sheetOpen)
+  // 캔버스 크기 변화에 처음 맞춤을 다시 할지 정하는 값(WP-2178) — 사용자가 끌기·휠·노드 조작으로 시야를 바꿨거나 서랍이 열려 있으면 하지 않는다
+  const viewTouched = useRef(false)
+  const drawerOpenRef = useLatest(drawer !== null)
+  // 처음 맞춤과 같은 시야로 지금 바로 맞춘다(WP-2178) — ReactFlow 의 fitView() 는 노드 갱신이 올 때까지 미뤄져(대기열) 크기 변화·시트 닫기
+  // 때 부르면 끝내 돌지 않았다. 노드 경계와 캔버스 크기로 시야를 계산해 setViewport 로 바로 건다(배율 한계는 MIN_ZOOM·MAX_ZOOM).
+  // duration — 시트 닫기처럼 한 번 바뀌는 때는 200ms 로 부드럽게, 창 끝을 끌어 계속 바뀌는 크기 변화에는 0(애니메이션이 쌓여 계속 움직이지 않게)
+  const fitNow = useCallback((duration = 200) => {
+    const canvas = canvasRef.current
+    const nodesNow = flow.getNodes()
+    if (!canvas || nodesNow.length === 0) return
+    const rect = canvas.getBoundingClientRect()
+    if (rect.width === 0 || rect.height === 0) return
+    void flow.setViewport(getViewportForBounds(flow.getNodesBounds(nodesNow), rect.width, rect.height, MIN_ZOOM, MAX_ZOOM, FIT_VIEW_OPTIONS.padding), { duration })
+  }, [flow])
+  const markZoomed = useCallback(() => { viewTouched.current = true }, [])
+  const fitFromButton = useCallback(() => {
+    viewTouched.current = false
+    fitNow()
+  }, [fitNow])
+  // 좁은 폭 아래 시트를 닫을 때 사용자가 시야를 만지지 않았으면 처음 맞춤으로 돌린다(WP-2178) — 시트 위로 노드를 보이게 하려고 올린 시야가
+  // 닫은 뒤에도 남아 노드가 왼쪽 위 도구 밑에 깔렸고, 시트를 연 동안 고쳐 바닥 저장 줄이 붙으면 캔버스도 줄어 있다(390×844 실화면).
+  const sheetWasOpen = useRef(false)
+  useEffect(() => {
+    if (sheetWasOpen.current && !sheetOpen && !viewTouched.current) fitNow()
+    sheetWasOpen.current = sheetOpen
+  }, [sheetOpen, fitNow])
   const roleNames = useMemo(() => new Map(graph.roles.map((r) => [r.key, r.name ?? r.key])), [graph.roles])
   // 노드별 가장 센 검사 등급 — 숨은 질문 노드의 문제는 그 질문을 낸 노드에 단다(WP-2091)
   // 질문 경로(ask) 펼침 여부 — 보기만 바꾸는 지역 상태라 읽기 전용이어도 켤 수 있다(기본은 접힘).
@@ -162,19 +239,25 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   const applyReveal = useCallback((key: string) => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const canvasRect = canvas.getBoundingClientRect()
+    const fullRect = canvas.getBoundingClientRect()
+    // 좁은 폭의 아래 시트가 떠 있으면 캔버스 아래쪽이 시트에 덮인다 — 시트 높이(레이아웃 높이: 슬라이드 인 애니메이션의 transform 에 흔들리지 않게 offsetHeight)를
+    // 재어 보이는 띠로 줄인다. 아직 안 그려졌으면(0) 보수적 비율을 쓴다. 시트 아래 모서리는 뷰포트 아래라 캔버스가 뷰포트보다 위에서 끝나면 그 차는 덮이지 않는다.
+    const canvasRect = sheetOpenRef.current
+      ? visibleAboveSheet(fullRect, drawerElRef.current?.offsetHeight ?? null, { sheetBottomGap: Math.max(0, window.innerHeight - fullRect.bottom) })
+      : fullRect
     const bounds = flow.getNodesBounds([key])
     // 화면 좌표는 두 점 다 flowToScreenPosition 으로 받아야 한다 — bounds 는 그래프 단위라 배율이 1 이 아니면
     // 크기에 배율이 빠져 모자란 만큼만 옮기고 노드 오른쪽이 캔버스 밖에 남는다(WP-2039, 배율 2 에서 142px 부족).
     const topLeft = flow.flowToScreenPosition({ x: bounds.x, y: bounds.y })
     const bottomRight = flow.flowToScreenPosition({ x: bounds.x + bounds.width, y: bounds.y + bounds.height })
     const nodeRect = { left: topLeft.x, top: topLeft.y, right: bottomRight.x, bottom: bottomRight.y }
-    const { dx, dy } = revealOffset(canvasRect, nodeRect)
+    // 위쪽은 왼쪽 위 도구 패널(TOOLS_TOP_INSET)이 덮는 만큼 비운다. 시트가 떠 있어 보이는 띠가 노드보다 낮으면 세로로는 옮기지 않는다(WP-2178).
+    const { dx, dy } = revealOffset(canvasRect, nodeRect, undefined, { topInset: TOOLS_TOP_INSET, holdIfCramped: sheetOpenRef.current })
     if (dx !== 0 || dy !== 0) {
       const { x, y, zoom } = flow.getViewport()
       void flow.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 250 })
     }
-  }, [flow])
+  }, [flow, sheetOpenRef])
   // 서랍을 연 직후 크기 변화에서 다시 맞출 노드와 그 마감 시각
   const lateReveal = useRef<{ key: string } | null>(null)
   // 「+ 노드」로 더한 노드가 보이지 않으면 최소한만큼 시야를 옮긴다 — ReactFlow 의 fitView 는 처음 그릴 때 한 번뿐이라 그 뒤로는 화면을 따라가지 않는다.
@@ -197,7 +280,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 영구 대기를 막는 소진(pendingReveal 비움)은 effect 안에서만 가능하다.
     setPendingReveal(null)
   }, [pendingReveal, derivedNodes, nodes, flow, applyReveal])
-  // 서랍이 열리며 캔버스 크기가 한 번 더 바뀌는 때(좁은 폭에서 서랍이 아래로 쌓이며 캔버스가 줄거나, 서랍 본문이 늦게 차 높이가 자라는 때, AI 옆 패널 폭 반영)를 따라간다.
+  // 서랍이 열리며 캔버스 크기가 한 번 더 바뀌는 때(넓은 폭에서 서랍 aside 가 생겨 캔버스가 줄거나, AI 옆 패널 폭 반영. 좁은 폭의 아래 시트는 캔버스 크기를 바꾸지 않고 그 위를 덮으므로 시트 높이가 자라는 때는 아래 effect 가 따로 본다)를 따라간다.
   // 위 effect 는 서랍을 그린 커밋 직후 한 번만 도는데 ResizeObserver·flex 재배치는 그 뒤에 와서, 그때 맞춘 시야가 줄어든 캔버스 밖(아래쪽에 반쯤 걸림)이 된다.
   // 그래서 서랍을 연 직후 짧은 동안 캔버스 크기가 바뀔 때마다 그 노드를 다시 최소한만큼 맞춘다(openNode 가 건 마감 타이머가 지나면 멈춘다 — 사용자가 일부러 화면을 옮긴 것을 되돌리지 않게).
   useEffect(() => {
@@ -205,12 +288,23 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     if (!canvas || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => {
       const late = lateReveal.current
-      if (!late) return
-      if (flow.getInternalNode(late.key)) applyReveal(late.key)
+      if (late) {
+        if (flow.getInternalNode(late.key)) applyReveal(late.key)
+        return
+      }
+      // 처음 맞춤(fitView)은 첫 그리기에 한 번뿐인데, 그 뒤 좁은 폭 판정(두 줄 머리)·바닥 줄이 붙으며 캔버스가 줄면 맨 아래 노드가
+      // 범례·배율 상자 밑으로 밀린다(WP-2178 실화면). 사용자가 아직 화면을 만지지 않았고 서랍도 닫혀 있으면 줄어든 캔버스에 다시 맞춘다.
+      if (!viewTouched.current && !drawerOpenRef.current) fitNow(0)
     })
     observer.observe(canvas)
     return () => observer.disconnect()
-  }, [flow, applyReveal])
+  }, [flow, applyReveal, drawerOpenRef, fitNow])
+  // 좁은 폭의 아래 시트는 캔버스 위에 뜰 뿐 캔버스를 줄이지 않아 위 관찰자가 못 본다 — 시트 본문이 늦게 차 높이가 자라는 때도
+  // 같은 마감 안에서 노드를 다시 시트 위 띠로 맞춘다(WP-2178). 시트 요소는 서랍을 그린 커밋 뒤에 문서에 있다.
+  useObservedHeight(sheetOpen ? drawerEl : null, (height) => {
+    const late = lateReveal.current
+    if (height !== null && late && flow.getInternalNode(late.key)) applyReveal(late.key)
+  })
   // 간선은 배치 결과(평행 간선을 합치고 숨길 선을 뺀 것)를 그대로 쓴다. 배치 때 양 끝 자리를 실어 옮겼는지 판정하게 한다.
   // 선 이름용 「노드 키 → 표시 이름」 맵(WP-2052)
   const nodeNames = useMemo(() => new Map(graph.nodes.map((n) => [n.key, n.name ?? n.key])), [graph.nodes])
@@ -251,10 +345,6 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // 서랍을 바꾼 뒤 포커스를 둘 곳 — 서랍이 바뀌면(effect 로 옮긴다) 옛 서랍 안에 있던 포커스가 body 로 떨어지기 때문이다.
   // 'drawer' = 새 서랍 영역(개요↔노드로 바뀔 때), { node } = 서랍을 닫은 뒤 그 노드(없거나 지워졌으면 캔버스).
   const pendingFocus = useRef<'drawer' | { node: string | null } | null>(null)
-  // 서랍은 캔버스의 flex 형제라 부모(캔버스 둘레)에서 찾는다.
-  function drawerAside(): HTMLElement | null {
-    return canvasRef.current?.parentElement?.querySelector<HTMLElement>(':scope > aside') ?? null
-  }
   /**
    * 서랍을 바꾸는 단 하나의 길(WP-2091) — 포커스 되돌릴 곳을 정해 두고 부모에 알린다. 노드 클릭·「+ 노드」·검사 결과 행·빈 곳 클릭·닫기가 모두 거친다.
    * 닫을 때: 열린 서랍이 없으면 할 일이 없다 — 복귀 자리를 남기면 다시 그려지지 않아 소모되지 않고,
@@ -265,7 +355,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     if (next === null) {
       if (drawer === null) return
       pendingFocus.current = { node: nodeDrawer?.key ?? null }
-    } else if (drawer !== null && drawer.kind !== next.kind && drawerAside()?.contains(document.activeElement)) {
+    } else if (drawer !== null && drawer.kind !== next.kind && drawerElRef.current?.contains(document.activeElement)) {
       pendingFocus.current = 'drawer'
     }
     onDrawerChange(next)
@@ -281,7 +371,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     prevDrawerKind.current = kind
     // 닫힘·같은 종류 유지(탭 바꿈·노드 바꿈)면 건드리지 않는다. 노드 서랍 → 개요(빈 캔버스 클릭)는 포커스가 body 로 빠지므로 여기서 잡는다
     if (kind === null || kind === was) return
-    const aside = drawerAside()
+    const aside = drawerElRef.current
     const active = document.activeElement
     if (!aside || (active && (aside.contains(active) || canvasRef.current?.contains(active)))) return
     aside.focus()
@@ -292,7 +382,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     if (target === 'drawer') {
       if (drawer === null) return
       pendingFocus.current = null
-      drawerAside()?.focus()
+      drawerElRef.current?.focus()
       return
     }
     if (drawer !== null) return
@@ -379,14 +469,12 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
 
   return (
     // @container — 아래 행·패널의 @3xl 판정 기준은 여기(뷰포트가 아니라 편집기 폭)다. YAML 모드와 같은 규약.
-    <div className="@container flex h-full min-h-0 min-w-0 flex-col rounded-md border">
-      {/* 좁으면 세로로 쌓아 캔버스 폭을 지키고, @3xl 이상에서만 YAML 모드와 같은 옆으로 배치 */}
+    <div ref={setRootEl} className="@container flex h-full min-h-0 min-w-0 flex-col rounded-md border">
+      {/* 서랍은 넓을 때(@3xl 이상)만 캔버스 옆 aside, 좁으면 아래 시트라 이 줄에는 캔버스만 남는다(WP-2178) */}
       <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
         {/* ReactFlow 가 쓰는 `.react-flow` 는 `height: 100%` 이라 부모 높이가 확정(definite)이 아니면 0 으로 풀려 캔버스가 통째로 사라진다.
-            세로 쌓기(main 축 = 높이)에서 `flex-1`(flex-basis 0%) 은 부모 높이가 불확정일 때 내용 기준이 되어 그렇게 되므로,
-            좁을 때는 `flex-auto`(basis auto → h-[24rem])로 높이를 확정해 두고 부모가 더 크면 늘어난다.
-            가로 배치(@3xl)에서는 높이가 교차 축이라 `h-full`(부모를 채움)로 확정하고 폭만 flex-1. min-h 는 눌리지 않게 하는 안전판. */}
-        <div ref={canvasRef} className="relative h-[24rem] min-h-[24rem] min-w-0 flex-auto @3xl:h-full @3xl:flex-1" data-testid="workflow-graph-canvas">
+            그래서 높이는 `h-full`(부모를 채움)로 확정하고 min-h 로 눌리지 않게 한다 — 서랍이 아래에 쌓이지 않으므로(좁으면 시트) 남은 높이를 모두 쓴다. */}
+        <div ref={canvasRef} className="relative h-full min-h-[24rem] min-w-0 flex-1" data-testid="workflow-graph-canvas">
           <ReactFlow
             nodes={nodes}
             onNodesChange={handleNodesChange}
@@ -397,6 +485,12 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             fitView
+            fitViewOptions={FIT_VIEW_OPTIONS}
+            minZoom={MIN_ZOOM}
+            maxZoom={MAX_ZOOM}
+            // 사용자가 일으킨 이동(event 있음)·노드 끌기 뒤로는 크기 변화에 다시 맞추지 않는다(WP-2178) — 프로그램 이동(fitView·시야 옮기기)은 event 가 null
+            onMoveStart={(event) => { if (event) viewTouched.current = true }}
+            onNodeDragStart={() => { viewTouched.current = true }}
             nodesDraggable={!readOnly}
             nodesConnectable={!readOnly}
             connectionMode={ConnectionMode.Loose}
@@ -409,9 +503,9 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
           >
             <Background />
             {/* 저장·게시 중(readOnly)에도 도구는 자리를 지키고 꺼진 채 보인다 — 사라졌다 나타나며 화면이 흔들리지 않게 */}
-            <FloatingPanel position="top-left" testId="workflow-graph-tools" className="max-w-[calc(100%-1.5rem)] flex-wrap">
+            <FloatingPanel position="top-left" testId="workflow-graph-tools" bare className="max-w-[calc(100%-1.5rem)] flex-nowrap overflow-x-auto">
               <DropdownMenu>
-                <DropdownMenuTrigger asChild disabled={readOnly}><Button type="button" variant="outline" size="sm" disabled={readOnly}>+ 노드</Button></DropdownMenuTrigger>
+                <DropdownMenuTrigger asChild disabled={readOnly}><Button type="button" variant="outline" size="sm" className={TOOL_BUTTON_CLASS} disabled={readOnly}>+ 노드</Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
                   {menu.map((item) => (
                     <DropdownMenuItem
@@ -433,6 +527,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
                 type="button"
                 variant="outline"
                 size="sm"
+                className={TOOL_BUTTON_CLASS}
                 disabled={readOnly}
                 onClick={() => {
                   const after = autoLayout(yaml)
@@ -444,8 +539,9 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
               {canUndoLayout && (
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
+                  className={TOOL_BUTTON_CLASS}
                   disabled={readOnly}
                   onClick={() => {
                     onChange(undoLayout.before)
@@ -454,9 +550,9 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
                 ><Undo2 aria-hidden="true" />실행 취소</Button>
               )}
               {/* 켜짐은 디자인 시스템 「토글 켜짐」 클래스로 보인다 — aria-pressed 만으로는 색·테두리 변화가 없어 켠 상태를 알기 어렵다 */}
-              <Button type="button" variant="outline" size="sm" aria-pressed={showAsk} className={cn(showAsk && TOGGLE_ON_CLASS)} onClick={() => setShowAsk((v) => !v)}><MessageCircleQuestion aria-hidden="true" />질문 경로</Button>
+              <Button type="button" variant="outline" size="sm" aria-pressed={showAsk} className={cn(TOOL_BUTTON_CLASS, showAsk && TOGGLE_ON_CLASS)} onClick={() => setShowAsk((v) => !v)}><MessageCircleQuestion aria-hidden="true" />질문 경로</Button>
             </FloatingPanel>
-            <ZoomControls />
+            <ZoomControls onZoom={markZoomed} onFit={fitFromButton} />
             {/* 미니맵은 넓은 캔버스(@3xl 이상)의 오른쪽 아래 — 범례(왼쪽 아래)와 겹치지 않게 범례 폭을 미니맵만큼 줄여 둔다. 좁으면 숨긴다 */}
             <MiniMap
               position="bottom-right"
@@ -470,7 +566,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
           </ReactFlow>
           <GraphLegend commonRecoveryName={commonRecoveryName} />
         </div>
-        {/* 서랍은 화면 고정이 아니라 캔버스의 flex 형제 — 캔버스를 밀어 줄이고, 좁으면 아래로 쌓인다(WP-2091) */}
+        {/* 서랍은 화면 고정이 아니라 캔버스의 flex 형제 — 캔버스를 밀어 줄이고, 좁으면 아래 시트로 뜬다(WP-2091·WP-2178) */}
         {panelKey && nodeDrawer && (
           <NodeDrawer
             key={panelKey}
@@ -485,6 +581,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             onOpenYaml={onOpenYaml}
             onOpenInstructions={onOpenInstructions}
             workflowId={workflowId}
+            narrow={drawerNarrow}
+            shellRef={setDrawerShell}
           />
         )}
         {drawer?.kind === 'overview' && (
@@ -499,6 +597,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             onAddAskPath={(nodeKey) => onChange(addAskPath(yaml, nodeKey))}
             onOpenYaml={onOpenYaml}
             onClose={closeDrawer}
+            narrow={drawerNarrow}
+            shellRef={setDrawerShell}
           />
         )}
       </div>

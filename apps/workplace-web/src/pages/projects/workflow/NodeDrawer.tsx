@@ -17,7 +17,7 @@ import { NodeSettingsTab } from './NodeSettingsTab'
  * 부모는 key={노드 키} 로 그려 노드를 바꾸면 줄의 지역 상태(입력 중인 값 키·지시 펼침 등)가 새로 시작되게 한다.
  * 탭은 부모가 든다(tab·onTabChange) — 검사 결과에서 노드의 특정 탭을 열 수 있게.
  */
-export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, onChange, onClose, onOpenYaml, onOpenInstructions, workflowId }: {
+export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, onChange, onClose, onOpenYaml, onOpenInstructions, workflowId, narrow, shellRef }: {
   yaml: string
   /** 부모가 이미 파싱한 그래프 — 서랍이 YAML 을 다시 파싱하지 않게 역할·공용 지시·노드 목록을 여기서 읽는다 */
   graph: WorkflowGraph
@@ -33,6 +33,10 @@ export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, o
   onOpenInstructions: (target: InstructionEditorTarget) => void
   /** 「최근 실행」 탭이 실행을 조회하는 정의 id — 탭을 열었을 때만 묻는다 */
   workflowId: number
+  /** 좁은 폭이면 아래 시트로 그린다(WP-2178) */
+  narrow: boolean
+  /** 서랍 요소를 위로 알린다(DrawerShell shellRef) */
+  shellRef?: (element: HTMLElement | null) => void
 }) {
   // yaml·노드가 같은 재렌더(선택·호버 등)에서는 다시 파싱하지 않는다
   const detail = useMemo(() => readNodeDetail(yaml, nodeKey), [yaml, nodeKey])
@@ -43,11 +47,12 @@ export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, o
   return (
     <DrawerShell
       label="노드 설정"
+      narrow={narrow}
+      shellRef={shellRef}
       heading={
         <>
           <NodeKindIcon type={detail.type} />
           <h3 className="min-w-0 truncate text-sm font-semibold">{`${detail.name || detail.key} 노드 설정`}</h3>
-          <code className="shrink-0 text-xs text-muted-foreground">{detail.key}</code>
         </>
       }
       onClose={onClose}
