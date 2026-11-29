@@ -87,9 +87,8 @@ test('마일스톤 레인의 그리드/차트 경계 구분선이 아래 차트 
   expect(Math.abs(dividerLeft - chartLeft)).toBeLessThan(2);
 });
 
-// 첫 화면은 오늘 근처로 스크롤되므로 isoFromToday 로 만든 지난 마일스톤이 차트 왼쪽 밖에 놓인다.
-
 // WP-861: 차트 시작보다 이른 마일스톤의 칩·점선이 왼쪽 이슈 표 위에 겹쳐 그려졌다.
+// 첫 화면은 오늘 근처로 스크롤되므로 isoFromToday 로 만든 지난 마일스톤이 차트 왼쪽 밖에 놓인다.
 test('차트 왼쪽 밖의 마일스톤은 칩·점선을 그리드 위에 그리지 않고, 보이는 칩은 차트 영역 안에서 시작한다', { tag: '@layout' }, async ({
   authenticatedPage: page,
 }) => {

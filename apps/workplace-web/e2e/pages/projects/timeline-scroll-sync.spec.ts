@@ -96,13 +96,14 @@ test('가로·세로 스크롤을 섞어도 차트 세로 위치가 목록과 �
 
   let last = await expectSynced(page, '시작');
   // 세로 끝에 닿으면 더 커질 수 없어 증가 단언이 거짓 실패하므로, 실제 최대값을 읽어 다음 회차(세로 휠 120+120=240px)가 끝을 넘지 않는 동안만 반복한다.
-  const { outerMaxTop: max, chartMaxLeft: maxLeft } = await readScroll(page);
   let rounds = 0;
   let movedRounds = 0;
-  while (last + 240 <= max) {
+  // 가로 위치·최대값은 회차 맨 앞(직전 회차 끝)에서 한 번만 읽는다 — (a) 와 (b) 사이에 읽기를 끼우지 않고(가로 휠 직전 상태를 바꾸지 않게),
+  // 최대값은 회차마다 새로 읽어 가상 스크롤·차트 폭이 바뀌어도 낡은 값으로 판정하지 않는다
+  let s = await readScroll(page);
+  while (last + 240 <= s.outerMaxTop) {
     const i = ++rounds;
-    // 가로 위치는 회차 맨 앞에서 읽는다 — (a) 와 (b) 사이에 읽기를 끼우지 않는다(가로 휠 직전 상태를 바꾸지 않게)
-    const { chartLeft: leftBefore } = await readScroll(page);
+    const leftBefore = s.chartLeft;
     // (a) 세로 휠만
     await page.mouse.wheel(0, 120);
     const afterA = await expectSynced(page, `${i}회차 세로 휠 뒤`, movedPast(last));
@@ -111,14 +112,19 @@ test('가로·세로 스크롤을 섞어도 차트 세로 위치가 목록과 �
     await page.mouse.wheel(200, 0);
     await page.mouse.wheel(0, 120);
     last = await expectSynced(page, `${i}회차 가로+세로 휠 뒤`, movedPast(afterA));
-    // 가로 휠이 실제로 차트를 움직였는지 센다 — 이미 오른쪽 끝이었던 회차만 움직이지 않아도 된다
-    if (leftBefore < maxLeft) {
-      await expect.poll(async () => (await readScroll(page)).chartLeft, { message: `${i}회차 가로 휠로 차트 가로 이동` }).not.toBe(leftBefore);
-      movedRounds++;
-    }
+    // 가로 휠이 차트를 움직였거나 오른쪽 끝(1px 이내 — scrollLeft 는 소수일 수 있다)에 있을 때까지 기다리고, 움직였을 때만 센다
+    let moved = false;
+    await expect
+      .poll(async () => {
+        s = await readScroll(page);
+        moved = s.chartLeft !== leftBefore;
+        return moved || s.chartMaxLeft - s.chartLeft <= 1;
+      }, { message: `${i}회차 가로 휠로 차트 가로 이동` })
+      .toBe(true);
+    if (moved) movedRounds++;
   }
-  // 2.7.1 결함은 4회차에서 드러났으므로 최소 3회는 돌아야 의미가 있다 — 모자라면 테스트 데이터가 부족한 것이다.
-  expect(rounds, `반복 ${rounds}회 — 세로 스크롤 최대 ${max}px 가 짧아 테스트 데이터(이슈 수)가 부족하다`).toBeGreaterThanOrEqual(3);
+  // 2.7.1 결함은 4회차에서 드러났으므로 최소 4회는 돌아야 의미가 있다 — 모자라면 테스트 데이터가 부족한 것이다.
+  expect(rounds, `반복 ${rounds}회 — 세로 스크롤 최대 ${s.outerMaxTop}px 가 짧아 테스트 데이터(이슈 수)가 부족하다`).toBeGreaterThanOrEqual(4);
   // 가로 휠이 한 번도 차트를 움직이지 못했다면 결함 순서를 재현하지 못한 것이다
   expect(movedRounds, '가로 휠로 차트가 움직인 회차 수').toBeGreaterThanOrEqual(1);
   // (c) 끝까지 내린 뒤 가로 휠 — 바닥(최대값 ±2px)에 닿고 차트도 같은 자리인지를 한 poll 에서 본다
