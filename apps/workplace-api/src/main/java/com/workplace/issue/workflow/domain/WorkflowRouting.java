@@ -1,5 +1,6 @@
 package com.workplace.issue.workflow.domain;
 
+import com.workplace.issue.workflow.domain.WorkflowModel.CompareOp;
 import com.workplace.issue.workflow.domain.WorkflowModel.Condition;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
 import java.math.BigDecimal;
@@ -134,7 +135,7 @@ public final class WorkflowRouting {
     return node.defaultTo();
   }
 
-  /** 조건 하나가 맞는지 — assigneeRole 은 기준 사람 중 한 명이라도 그 역할이면, context 는 값이 같으면. */
+  /** 조건 하나가 맞는지 — assigneeRole 은 기준 사람 중 한 명이라도 그 역할이면, context 는 비교 종류대로 값을 견줘 맞으면. */
   static boolean matches(
       Condition c, Collection<Long> basis, Map<String, Object> context, RunRoleMembers members) {
     if (c.assigneeRole() != null) {
@@ -151,8 +152,62 @@ public final class WorkflowRouting {
     if (c.contextKey() == null) {
       return false;
     }
-    Object actual = contextValue(context, c.contextKey());
-    return actual != null && valueEquals(actual, c.equalsValue());
+    return compare(c.op(), contextValue(context, c.contextKey()), c.equalsValue());
+  }
+
+  /**
+   * context 조건의 비교(WP-2181). 값이 비었으면(null·공백뿐인 글) 「비어 있으면」만 맞을 수 있고, 형이 맞지 않는 비교(수 비교에 글, 들어 있으면에
+   * 수)나 모르는 비교 종류(null)는 예외 없이 「맞지 않음」이다.
+   *
+   * <p>왜: 검사기가 형이 어긋난 조건을 경고·오류로 알리지만 이미 게시된 버전(또는 앞선 버전이 읽지 못하는 비교)이 실행을 멈추게 하면 안 된다 — 맞지 않으면 다음
+   * 조건·default 로 간다.
+   *
+   * @param op 비교 종류(null 이면 늘 맞지 않음)
+   * @param actual 실행 context 의 값(없으면 null)
+   * @param expected 조건에 적은 값 — 「비어 있으면」은 참(비었을 때)·거짓(값이 있을 때)
+   */
+  public static boolean compare(CompareOp op, Object actual, Object expected) {
+    if (op == null) {
+      return false;
+    }
+    if (op == CompareOp.EMPTY) {
+      return expected instanceof Boolean wantEmpty && isEmpty(actual) == wantEmpty;
+    }
+    // 빈 값(출력을 안 냈거나 공백뿐인 글)은 「비어 있으면」만 맞는다 — 공백끼리 같으면·들어 있으면으로 맞지 않게 한다.
+    if (isEmpty(actual)) {
+      return false;
+    }
+    return switch (op) {
+      case EQUALS -> valueEquals(actual, expected);
+      case CONTAINS -> actual instanceof String a && expected instanceof String e && a.contains(e);
+      case GTE, LTE, GT, LT -> compareNumbers(op, actual, expected);
+      default -> false;
+    };
+  }
+
+  /** 비었는지 — 값 없음·빈 글·공백뿐인 글. 수·참거짓은 값이 있는 것이다. */
+  private static boolean isEmpty(Object value) {
+    return value == null || (value instanceof String s && s.isBlank());
+  }
+
+  /** 수 비교(이상·이하·초과·미만) — 둘 다 수일 때만 값으로 견준다(JSONB 를 거치며 8 이 8.0 이 될 수 있다). */
+  private static boolean compareNumbers(CompareOp op, Object actual, Object expected) {
+    if (!(actual instanceof Number a) || !(expected instanceof Number e)) {
+      return false;
+    }
+    BigDecimal x = decimal(a);
+    BigDecimal y = decimal(e);
+    if (x == null || y == null) {
+      return false;
+    }
+    int cmp = x.compareTo(y);
+    return switch (op) {
+      case GTE -> cmp >= 0;
+      case LTE -> cmp <= 0;
+      case GT -> cmp > 0;
+      case LT -> cmp < 0;
+      default -> false;
+    };
   }
 
   /** {@code <노드>.<출력>} 의 값(첫 점에서 자른다). 없으면 null. */

@@ -8,6 +8,7 @@
  */
 import { Document, isMap, isScalar, isSeq, type Pair, parseDocument, Scalar, YAMLMap, type YAMLSeq } from 'yaml'
 
+import { COMPARE_VALUE_KIND, type CompareKey, conditionLabelFor } from '@/lib/branchConditionText'
 import { outcomeDisplayName } from '@/lib/workflowNames'
 
 import { computeGraphLayout, findFreeSpot, type GraphLayoutResult, type VisibleGraph, visibleGraph } from './graphLayout'
@@ -27,6 +28,16 @@ export interface GraphNode {
   virtualParent?: string
   /** decision 의 default 칸에 사람이 적은(null 이 아닌) 값이 있다 — 형식이 어긋나 선으로 그리지 못한 값(`{ to: ~ }`·`3`·`''`)도 든다 */
   hasDefault?: boolean
+  /** 노드가 내놓는 값(WP-2181) — 분기 조건 후보·간선 라벨이 이름·유형을 쓴다. 값이 하나도 없으면 칸이 없다. */
+  outputs?: GraphOutput[]
+}
+
+/** 그래프에 싣는 내놓을 값 하나 — name 은 표시 이름, options 는 「선택」 유형의 항목. */
+export interface GraphOutput {
+  key: string
+  type: string
+  name?: string
+  options?: string[]
 }
 
 export type GraphEdgeKind = 'outcome' | 'start' | 'condition' | 'default' | 'onError' | 'returnTo' | 'ask'
@@ -48,7 +59,8 @@ export interface NodeDetail {
   instructions?: string
   use: string[]
   /** name 은 사람에게 보이는 표시 이름(WP-2158) — 없으면 key 를 보인다 */
-  outputs: { key: string; type: string; required: boolean; name?: string }[]
+  /** options 는 출력 유형 「선택」(choice)의 항목(WP-2181) — 칸이 있을 때만 있다 */
+  outputs: { key: string; type: string; required: boolean; name?: string; options?: string[] }[]
   outcomes: { key: string; to: string; assignTo?: string; requireComment: boolean; name?: string }[]
   maxVisits?: number
   /** 오류가 났을 때 가는 곳(WP-2091) — 서랍이 도착 노드를 고르고 assignTo 는 읽기만 한다 */
@@ -219,9 +231,14 @@ function readGraph(doc: Document): WorkflowGraph {
     if (typeof to === 'string' && to) edges.push({ id: uniqueId(used, edgeId(from, to, kind, idLabel)), from, to, kind, label })
   }
 
+  // 노드별 출력은 한 번만 읽는다 — 노드 칸과 분기 간선 라벨(뒤에 선언된 노드를 가리킬 수도 있다)이 함께 쓴다
+  const outputsByNode = new Map<string, GraphOutput[]>()
+  for (const [key, raw] of Object.entries(rawNodes)) outputsByNode.set(key, graphOutputs(doc, key, isPlain(raw) ? raw : {}))
+
   for (const [key, raw] of Object.entries(rawNodes)) {
     const n: Json = isPlain(raw) ? raw : {}
     const pos = layout[key]
+    const outputs = outputsByNode.get(key) ?? []
     nodes.push({
       key,
       type: str(n.type) ?? '',
@@ -232,6 +249,7 @@ function readGraph(doc: Document): WorkflowGraph {
         : {}),
       // 별칭은 js() 가 풀어 둔다 — 별칭이 null 이면 `default: ~` 처럼 빈 것이다
       ...(n.default != null ? { hasDefault: true } : {}),
+      ...(outputs.length > 0 ? { outputs } : {}),
     })
     // 선택 이동 — 결과 키가 ask 면 질문 경로 선
     if (isPlain(n.outcomes)) {
@@ -240,10 +258,14 @@ function readGraph(doc: Document): WorkflowGraph {
       }
     }
     // decision 의 자동 이동
+    // 라벨은 조건 요약(WP-2181), 간선 id 는 키 기반 옛 라벨(「조건 N」「기본」)을 그대로 써 라벨이 바뀌어도 흔들리지 않게 한다
     if (Array.isArray(n.conditions)) {
-      n.conditions.forEach((c: Json, i: number) => add(key, isPlain(c) ? c.to : undefined, 'condition', `조건 ${i + 1}`))
+      n.conditions.forEach((c: Json, i: number) => {
+        const idLabel = `조건 ${i + 1}`
+        add(key, isPlain(c) ? c.to : undefined, 'condition', conditionEdgeLabel(outputsByNode, c) ?? idLabel, idLabel)
+      })
     }
-    add(key, typeof n.default === 'string' ? n.default : isPlain(n.default) ? n.default.to : undefined, 'default', '기본')
+    add(key, typeof n.default === 'string' ? n.default : isPlain(n.default) ? n.default.to : undefined, 'default', '그 밖이면', '기본')
     if (isPlain(n.onError)) add(key, n.onError.to, 'onError', '오류')
     add(key, n.returnTo, 'returnTo', '돌아가기')
     // ask 줄임 표기 — 펼친 형태가 될 가상 노드와 두 선을 그려 준다
@@ -279,6 +301,59 @@ function readGraph(doc: Document): WorkflowGraph {
   return { nodes, edges, roles, shared }
 }
 
+/** 노드의 outputs 를 문서 쌍 순서대로 그래프용으로 읽는다(정수 꼴 키가 앞으로 당겨지지 않게 — readNodeDetail 과 같은 까닭). */
+function graphOutputs(doc: Document, key: string, n: Json): GraphOutput[] {
+  const m = doc.getIn(['nodes', key, 'outputs'], true)
+  if (!isMap(m) || !isPlain(n.outputs)) return []
+  return (m.items as Pair[]).map((p) => {
+    const k = pairKey(p)
+    const o = n.outputs[k]
+    const name = isPlain(o) ? str(o.name) : undefined
+    const options = isPlain(o) && isMap(p.value) ? choiceOptions(p.value.get('options', true)) : undefined
+    // 공백뿐인 이름은 이름이 없는 것(hasName) — 조건 첫 칸 후보·간선 라벨에 빈 이름이 나오지 않게 키로 보이게 한다
+    return { key: k, type: isPlain(o) ? (str(o.type) ?? 'string') : 'string', ...(hasName(name) ? { name } : {}), ...(options ? { options } : {}) }
+  })
+}
+
+/**
+ * 선택 항목 목록(YAML 노드에서) — 목록이 아니면 없음(칸 없음과 같다).
+ * 스칼라 항목은 원문 글로 읽는다 — `[1, 2, 3]` 같은 수 꼴 항목도 서버처럼 글 「1」「2」「3」으로 보이게 하고
+ * (값으로 읽으면 수라 걸러져 사라졌다), `2.50` 이 「2.5」로 바뀌지 않게 한다. null·맵·목록 항목은 뺀다.
+ */
+function choiceOptions(node: unknown): string[] | undefined {
+  if (!isSeq(node)) return undefined
+  const out: string[] = []
+  for (const item of node.items) {
+    if (!isScalar(item) || item.value === null || item.value === undefined) continue
+    out.push(typeof item.value === 'string' ? item.value : (item.source ?? String(item.value)))
+  }
+  return out
+}
+
+/**
+ * 선택 항목 목록에 빈 항목(null·~·값 없는 「- 」)이 있는가 — choiceOptions 가 이 항목을 빼고 읽으므로, 그대로 두면
+ * 서버의 「빈 항목」 오류를 서랍에서 고칠 길이 없다. 있으면 항목이 같아 보여도 options 를 다시 써(빈 항목을 빼고) 고친다(WP-2181 리뷰).
+ */
+function hasNullOption(node: unknown): boolean {
+  return isSeq(node) && node.items.some((item) => isScalar(item) ? item.value === null || item.value === undefined : item === null)
+}
+
+/** 두 선택 항목 목록이 같은가 — 바뀌지 않은 편집에서 options 원문을 다시 쓰지 않으려고 본다. */
+function sameOptions(a: string[] | undefined, b: string[] | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b
+  return a.length === b.length && a.every((x, i) => x === b[i])
+}
+
+/**
+ * 분기 조건 간선의 라벨 — context 조건이면 conditionLabelFor(출력 이름은 문서의 name, 없으면 키), 아니면 undefined(부르는 쪽이 「조건 N」).
+ * 출력은 readGraph 가 한 번 읽어 둔 노드별 출력에서 찾고, 없는 노드·출력이면 유형을 모르는 것으로(같으면 꼴) 둔다.
+ */
+function conditionEdgeLabel(outputsByNode: ReadonlyMap<string, GraphOutput[]>, c: Json): string | undefined {
+  const cond = conditionOf(c)
+  if (!cond || cond.kind !== 'context' || !cond.op) return undefined
+  return conditionLabelFor(cond.context, cond.op, cond.value, (nodeKey, outputKey) => outputsByNode.get(nodeKey)?.find((o) => o.key === outputKey))
+}
+
 function isPlain(v: unknown): v is Record<string, Json> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
@@ -297,6 +372,10 @@ export function readNodeDetail(yaml: string, key: string): NodeDetail | null {
     const values: Record<string, Json> = isPlain(n[field]) ? n[field] : {}
     return isMap(m) ? (m.items as Pair[]).map((p) => [pairKey(p), values[pairKey(p)]]) : []
   }
+  // 출력 쌍을 키로 한 번 모은다 — 출력마다 문서를 다시 훑지 않고 options YAML 노드를 찾는다(정수 꼴 키 `1:` 도 쌍 키로 찾는다)
+  const outputPairs = new Map<string, Pair>()
+  const outputsMap = doc.getIn(['nodes', key, 'outputs'], true)
+  if (isMap(outputsMap)) for (const p of outputsMap.items as Pair[]) if (!outputPairs.has(pairKey(p))) outputPairs.set(pairKey(p), p)
   return {
     key,
     type: str(n.type) ?? '',
@@ -307,11 +386,14 @@ export function readNodeDetail(yaml: string, key: string): NodeDetail | null {
     use: strs(n.use),
     outputs: ordered('outputs').map(([k, o]) => {
       const name = isPlain(o) ? str(o.name) : undefined
+      const pairValue = outputPairs.get(k)?.value
+      const options = isPlain(o) ? choiceOptions(isMap(pairValue) ? pairValue.get('options', true) : undefined) : undefined
       return {
         key: k,
         type: isPlain(o) ? (str(o.type) ?? 'string') : 'string',
         required: isPlain(o) ? o.required === true : false,
         ...(name ? { name } : {}),
+        ...(options ? { options } : {}),
       }
     }),
     outcomes: ordered('outcomes').map(([k, o]) => {
@@ -662,12 +744,19 @@ function applyOutputs(doc: Document, key: string, outputs: NodeDetail['outputs']
     // required 는 true 일 때만 쓰고 false 면 칸을 지운다(required: false 를 새로 만들지 않는다)
     // 표시 이름은 입력한 그대로 쓴다(타이핑 중 공백이 지워지지 않게) — 공백뿐이면 이름이 없는 것(칸을 쓰지 않는다)
     const nm = hasName(o.name) ? o.name : undefined
-    const spec = { type: o.type, ...(o.required ? { required: true } : {}), ...(nm ? { name: nm } : {}) }
+    // 선택 항목(options)은 패치에 있을 때만 흐름 목록 한 줄로 쓰고, 없으면 칸을 지운다(선택이 아닌 유형으로 바뀐 경우)
+    const spec = { type: o.type, ...(o.required ? { required: true } : {}), ...(nm ? { name: nm } : {}), ...(o.options ? { options: o.options } : {}) }
     if (!pair) return doc.createPair(o.key, flowMap(doc, spec))
     if (isMap(pair.value)) {
       pair.value.set('type', o.type)
       setCell(pair.value, 'required', true, o.required)
       setCell(pair.value, 'name', nm, nm !== undefined)
+      // 항목이 그대로면 options 칸을 건드리지 않는다 — 수 꼴 항목([1, 2, 3])·따옴표·주석 원문을 지킨다.
+      // 단 빈 항목(null)이 있으면 읽은 목록엔 없어 같아 보여도 다시 써서 뺀다(서버 「빈 항목」 오류를 서랍 편집으로 고치게)
+      const optionsNode = pair.value.get('options', true)
+      if (hasNullOption(optionsNode) || !sameOptions(choiceOptions(optionsNode), o.options)) {
+        setCell(pair.value, 'options', o.options ? flowSeq(doc, o.options) : undefined, o.options !== undefined)
+      }
     } else pair.value = flowMap(doc, spec)
     return pair
   })
@@ -888,6 +977,8 @@ export interface ConnectResult {
 export const REFUSE_NO_ROLE = '담당 역할이 없어 조건을 더할 수 없습니다 — YAML 에서 역할을 먼저 더해 주세요'
 /** 시작 단계 「+ 조건」을 막는 이유 — 시작 노드 말고 이어 갈 노드가 하나도 없을 때(WP-2179). */
 export const REFUSE_NO_TARGET = '이어 갈 노드가 없어 조건을 더할 수 없습니다'
+/** 분기 「+ 조건」이 막힌 이유(WP-2181) — 조건 첫 칸에 고를 앞 노드 출력이 하나도 없을 때 */
+export const REFUSE_NO_ANCESTOR_OUTPUT = '앞 노드에 출력이 없습니다'
 export const REFUSE_DECISION_DEFAULT = '이 분기에는 이미 기본 도착지가 있습니다 — 바꾸거나 다른 조건을 더하려면 YAML 에서 고쳐 주세요'
 export const REFUSE_INTO_START = '시작 노드로 들어가는 선은 만들 수 없습니다'
 export const REFUSE_SELF = '노드를 자기 자신에 이을 수 없습니다'
@@ -928,7 +1019,7 @@ export function connectFromFlow(yaml: string, graph: WorkflowGraph, c: { source:
     const current = graph.edges.find((e) => e.from === from.key && e.kind === 'default')
     if (current?.to === to.key) return { yaml }
     if (from.hasDefault) return { yaml, refused: REFUSE_DECISION_DEFAULT }
-    return { yaml: setDecisionDefault(yaml, from.key, to.key) }
+    return { yaml: setDecisionDefaultTo(yaml, from.key, to.key) }
   }
   return { yaml: connectOutcome(yaml, from.key, nextOutcomeKey(yaml, from.key), to.key) }
 }
@@ -1006,19 +1097,23 @@ export function updateStartStep(yaml: string, index: number, patch: { role?: str
   })
 }
 
-/** start 의 index 번째 항목을 지운다. 마지막 항목이어도 빈 목록(`start:` 아래 `[]`)으로 칸을 남긴다 — start 는 스키마상 필수 키라 지우면 SCHEMA_REQUIRED 가 되고, 비어 있으면 START_CONDITIONS_EMPTY 로 안내된다. */
-export function removeStartStep(yaml: string, index: number): string {
+/**
+ * 시퀀스(seqOf 가 문서에서 찾은 목록)의 index 번째 항목을 지운다 — 목록이 없거나 범위 밖이면 그대로(false).
+ * 지운 뒤 할 일(빈 목록이면 칸째 지우기 등)은 afterRemove 로 부르는 쪽이 정한다. 시작 단계·분기 조건이 함께 쓴다.
+ */
+function removeSeqItem(yaml: string, seqOf: (doc: Document) => YAMLSeq | null, index: number, afterRemove?: (doc: Document, seq: YAMLSeq) => void): string {
   return editDoc(yaml, (doc) => {
-    const seq = startSeq(doc)
+    const seq = seqOf(doc)
     if (!seq || index < 0 || index >= seq.items.length) return false
     seq.items.splice(index, 1)
+    afterRemove?.(doc, seq)
   })
 }
 
-/** start 의 index 번째 항목을 dir(-1 위·1 아래) 칸 옮긴다 — 범위 밖이면 그대로. 평가 순서가 바뀐다. */
-export function moveStartStep(yaml: string, index: number, dir: -1 | 1): string {
+/** 시퀀스의 index 번째 항목을 dir(-1 위·1 아래) 칸 옮긴다 — 범위 밖이면 그대로. 시작 단계·분기 조건이 함께 쓴다. */
+function moveSeqItem(yaml: string, seqOf: (doc: Document) => YAMLSeq | null, index: number, dir: -1 | 1): string {
   return editDoc(yaml, (doc) => {
-    const seq = startSeq(doc)
+    const seq = seqOf(doc)
     const target = index + dir
     if (!seq || index < 0 || index >= seq.items.length || target < 0 || target >= seq.items.length) return false
     const [item] = seq.items.splice(index, 1)
@@ -1026,8 +1121,21 @@ export function moveStartStep(yaml: string, index: number, dir: -1 | 1): string 
   })
 }
 
-/** decision 노드에 default 도착지를 정한다(덮어쓴다 — 이미 정한 값이 있는지는 connectFromFlow 가 먼저 본다). */
-function setDecisionDefault(yaml: string, key: string, to: string): string {
+/** start 의 index 번째 항목을 지운다. 마지막 항목이어도 빈 목록(`start:` 아래 `[]`)으로 칸을 남긴다 — start 는 스키마상 필수 키라 지우면 SCHEMA_REQUIRED 가 되고, 비어 있으면 START_CONDITIONS_EMPTY 로 안내된다. */
+export function removeStartStep(yaml: string, index: number): string {
+  return removeSeqItem(yaml, startSeq, index)
+}
+
+/** start 의 index 번째 항목을 dir(-1 위·1 아래) 칸 옮긴다 — 범위 밖이면 그대로. 평가 순서가 바뀐다. */
+export function moveStartStep(yaml: string, index: number, dir: -1 | 1): string {
+  return moveSeqItem(yaml, startSeq, index, dir)
+}
+
+/**
+ * decision 노드에 default(「그 밖이면」) 도착지를 정한다(덮어쓴다 — 선 끌기에서 이미 정한 값이 있는지는 connectFromFlow 가 먼저 본다).
+ * 분기 서랍의 「그 밖이면 → [노드]」도 이걸로 고친다(WP-2181).
+ */
+export function setDecisionDefaultTo(yaml: string, key: string, to: string): string {
   return editDoc(yaml, (doc) => {
     if (!doc.hasIn(['nodes', key])) return false
     const node = mapAt(doc, ['nodes', key])
@@ -1035,6 +1143,163 @@ function setDecisionDefault(yaml: string, key: string, to: string): string {
     if (!node) return false
     node.set('default', to)
   })
+}
+
+/** 분기 조건의 비교 키(WP-2181) — 정의는 문장·라벨과 함께 @/lib/branchConditionText 에 있다. */
+export type { CompareKey }
+
+/** 비교 키 전부 — 읽을 때 이 순서로 처음 찾은 키를 그 조건의 비교로 본다. */
+const COMPARE_KEYS: readonly CompareKey[] = ['equals', 'contains', 'gte', 'lte', 'gt', 'lt', 'empty']
+
+/**
+ * 분기 조건 한 줄의 내용(순번 제외) — kind 로 가른다.
+ * context: `when.context` 가 있는 항목(context 는 `<노드키>.<출력키>`, op 는 찾은 비교 키 — 없으면 비교를 아직 안 적은 것),
+ * other: 그 밖(예: assigneeRole — 지우지도 바꾸지도 않는다). to 는 도착 노드 키(없으면 빈 문자열).
+ */
+export type BranchConditionBody =
+  | { kind: 'context'; context: string; op?: CompareKey; value?: string | number | boolean; to: string }
+  | { kind: 'other'; to: string }
+
+/** 분기 조건 한 줄 — decision 노드 `conditions` 의 index 번째 항목. */
+export type BranchCondition = BranchConditionBody & { index: number }
+
+/** context 조건 줄만 — 서랍의 문장 칸이 받는다. */
+export type ContextBranchCondition = Extract<BranchConditionBody, { kind: 'context' }> & { index: number }
+
+/** 평범한 객체로 읽은 조건 항목 하나를 BranchConditionBody 로 — 간선 라벨과 서랍이 같은 판정을 쓴다. */
+function conditionOf(c: Json): BranchConditionBody | null {
+  if (!isPlain(c)) return null
+  const to = str(c.to) ?? ''
+  const when = isPlain(c.when) ? c.when : undefined
+  const context = when ? str(when.context) : undefined
+  if (context === undefined) return { to, kind: 'other' }
+  const op = COMPARE_KEYS.find((k) => k in when!)
+  const v: unknown = op ? when![op] : undefined
+  const value = typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? v : undefined
+  return { context, ...(op ? { op } : {}), ...(value !== undefined ? { value } : {}), to, kind: 'context' }
+}
+
+/** decision 노드의 conditions 가 목록이면 그 시퀀스, 아니면 null. */
+function conditionSeq(doc: Document, nodeKey: string): YAMLSeq | null {
+  const cur = doc.getIn(['nodes', nodeKey, 'conditions'], true)
+  return isSeq(cur) ? cur : null
+}
+
+/**
+ * 분기 노드의 조건 목록을 읽는다 — 파싱 오류·없는 노드·목록 아님 → [].
+ * 서버(WorkflowRouting)는 적힌 순서대로 보고 처음 맞는 조건의 to 로 가며, 아무것도 맞지 않으면 default(그 밖이면)로 간다.
+ */
+export function readDecisionConditions(yaml: string, nodeKey: string): BranchCondition[] {
+  const doc = parseDocument(yaml)
+  if (doc.errors.length > 0) return []
+  const seq = conditionSeq(doc, nodeKey)
+  if (!seq) return []
+  return seq.items.map((item, index) => ({ index, ...(conditionOf(isMap(item) ? item.toJSON() : null) ?? { to: '', kind: 'other' as const }) }))
+}
+
+/** 비교 키에 쓸 값 — 불리언 비교(empty)는 늘 불리언(주지 않으면 true = 비어 있으면/없으면), 그 밖은 값이 없으면 빈 글. */
+function compareValue(op: CompareKey, value: string | number | boolean | null | undefined): string | number | boolean {
+  if (COMPARE_VALUE_KIND[op] === 'boolean') return typeof value === 'boolean' ? value : true
+  return value ?? ''
+}
+
+/**
+ * 비교를 바꿀 때 옛 값을 새 비교로 옮겨도 되는지 — 수 비교(이상·이하·초과·미만)는 수만, 들어 있으면은 글만, 비어 있으면은 불리언만.
+ * 맞지 않는 값을 옮기면(예: 같으면 「큼」 → 이상 「큼」) 뜻 없는 조건이 남아 검사기 오류가 되므로 기본값으로 비운다. 같으면은 무엇이든 받는다.
+ */
+function fitsCompare(op: CompareKey, value: string | number | boolean): boolean {
+  const kind = COMPARE_VALUE_KIND[op]
+  return kind === 'any' || typeof value === kind
+}
+
+/**
+ * 분기 조건을 목록 끝(= 화면의 「그 밖이면」 바로 위)에 더한다 — 한 줄 흐름 맵 `{ when: { context, <op>: value }, to }`.
+ * conditions 칸이 없거나 비었으면 블록 목록으로 새로 만들고, default 가 있으면 그 앞에 둔다(읽는 순서 = 평가 순서).
+ * 없는 노드·목록이 아닌 conditions 는 그대로 둔다.
+ */
+export function addDecisionCondition(
+  yaml: string,
+  nodeKey: string,
+  c: { context: string; op: CompareKey; value?: string | number | boolean; to: string },
+): string {
+  return editDoc(yaml, (doc) => {
+    const node = doc.getIn(['nodes', nodeKey], true)
+    if (!isMap(node)) return false
+    const entry = doc.createNode({ when: { context: c.context, [c.op]: compareValue(c.op, c.value) }, to: c.to }) as YAMLMap
+    entry.flow = true
+    const cur = node.get('conditions', true)
+    if (isSeq(cur) && cur.items.length > 0) {
+      cur.add(entry)
+      return
+    }
+    // 목록이 아닌 값은 사람이 쓴 것이라 덮지 않는다(없음·null·빈 목록만 새로 만든다)
+    if (cur != null && !isSeq(cur) && !(isScalar(cur) && cur.value == null)) return false
+    const seq = doc.createNode([]) as YAMLSeq
+    seq.flow = false
+    seq.add(entry)
+    const pairs = node.items as Pair[]
+    const at = pairs.findIndex((p) => pairKey(p) === 'conditions')
+    if (at >= 0) pairs[at].value = seq
+    else {
+      const def = pairs.findIndex((p) => pairKey(p) === 'default')
+      const pair = doc.createPair('conditions', seq)
+      if (def >= 0) pairs.splice(def, 0, pair)
+      else pairs.push(pair)
+    }
+  })
+}
+
+/**
+ * 분기 조건의 index 번째 항목을 고친다 — 항목 안의 나머지 키·주석은 그대로.
+ * - op 를 바꾸면 이전 비교 키를 지우고 새 키로 쓴다(값을 주지 않으면 있던 값이 새 비교 형에 맞을 때만 옮긴다 — fitsCompare). empty 는 늘 불리언.
+ * - value 가 null 이면 비교 키의 값을 빈 글로 비운다(empty 면 true).
+ * - context·op·value 는 context 조건(kind context)에만 쓴다 — other 항목은 to 만 바꾼다(조건을 새로 만들어 뜻을 바꾸지 않는다).
+ */
+export function updateDecisionCondition(
+  yaml: string,
+  nodeKey: string,
+  index: number,
+  patch: { context?: string; op?: CompareKey; value?: string | number | boolean | null; to?: string },
+): string {
+  return editDoc(yaml, (doc) => {
+    const item = conditionSeq(doc, nodeKey)?.items[index]
+    if (!isMap(item)) return false
+    if (patch.to !== undefined) item.set('to', patch.to)
+    const when = item.get('when', true)
+    const touchesWhen = patch.context !== undefined || patch.op !== undefined || patch.value !== undefined
+    if (!touchesWhen) return
+    if (!isMap(when) || typeof when.get('context') !== 'string') return patch.to !== undefined ? undefined : false
+    if (patch.context !== undefined) when.set('context', patch.context)
+    const oldOp = COMPARE_KEYS.find((k) => when.has(k))
+    const op = patch.op ?? oldOp
+    if (!op || (patch.op === undefined && patch.value === undefined)) return
+    const oldValue = oldOp ? when.get(oldOp) : undefined
+    const kept = (typeof oldValue === 'string' || typeof oldValue === 'number' || typeof oldValue === 'boolean') && fitsCompare(op, oldValue) ? oldValue : undefined
+    const value = compareValue(op, patch.value === undefined ? kept : patch.value)
+    if (oldOp === op) {
+      when.set(op, value)
+      return
+    }
+    // 비교가 바뀌면 이전 키 자리에 새 키를 둔다(줄 안 순서 유지) — 이전 키가 없으면 끝에 붙인다
+    for (const k of COMPARE_KEYS) if (k !== oldOp) when.delete(k)
+    const pairs = when.items as Pair[]
+    const at = oldOp ? pairs.findIndex((p) => pairKey(p) === oldOp) : -1
+    const pair = doc.createPair(op, value)
+    if (at >= 0) pairs[at] = pair
+    else pairs.push(pair)
+  })
+}
+
+/** 분기 조건의 index 번째 항목을 지운다. 마지막 항목이면 conditions 칸째 지운다(빈 목록은 조건이 없는 것과 같다 — 분기는 default 로만 간다). */
+export function removeDecisionCondition(yaml: string, nodeKey: string, index: number): string {
+  return removeSeqItem(yaml, (doc) => conditionSeq(doc, nodeKey), index, (doc, seq) => {
+    if (seq.items.length === 0) doc.deleteIn(['nodes', nodeKey, 'conditions'])
+  })
+}
+
+/** 분기 조건의 index 번째 항목을 dir(-1 위·1 아래) 칸 옮긴다 — 범위 밖이면 그대로. 평가 순서가 바뀐다. */
+export function moveDecisionCondition(yaml: string, nodeKey: string, index: number, dir: -1 | 1): string {
+  return moveSeqItem(yaml, (doc) => conditionSeq(doc, nodeKey), index, dir)
 }
 
 /** 드래그가 끝난 여러 노드의 자리를 한 번에 정수 좌표로 layout 에 쓴다. */

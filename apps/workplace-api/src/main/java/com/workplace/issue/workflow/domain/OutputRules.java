@@ -1,6 +1,7 @@
 package com.workplace.issue.workflow.domain;
 
 import com.workplace.global.json.JsonMappers;
+import com.workplace.global.util.KoreanParticles;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
 import com.workplace.issue.workflow.domain.WorkflowModel.Outcome;
 import com.workplace.issue.workflow.domain.WorkflowModel.OutputSpec;
@@ -63,7 +64,7 @@ public final class OutputRules {
         } else {
           invalid.add("");
         }
-      } else if (!isValid(spec.type(), e.getValue())) {
+      } else if (!isValid(spec, e.getValue())) {
         invalid.add(key);
       }
     }
@@ -90,7 +91,8 @@ public final class OutputRules {
       invalid.remove("");
       violations.add(
           MoveViolation.outputInvalid(
-              String.join(",", invalid), "내놓은 값의 형식이 맞지 않거나 이 단계에 없는 값입니다."));
+              String.join(",", invalid),
+              "내놓은 값의 형식이 맞지 않거나 이 단계에 없는 값입니다." + choiceHints(from, invalid)));
     } else if (!sent.isEmpty() && tooLarge(sent)) {
       // 키마다 형식이 맞을 때만 크기를 잰다(형식이 틀린 값은 직렬화할 수 없을 수 있다).
       violations.add(MoveViolation.outputInvalid("", "내놓은 값이 너무 큽니다. 모두 합쳐 64 KiB 까지입니다."));
@@ -107,12 +109,44 @@ public final class OutputRules {
     }
   }
 
-  /** 선언한 형식에 맞는지 — string=글, url=host 있는 http(s), number=유한 수, boolean=참/거짓. 글은 저장할 수 있어야 한다. */
-  static boolean isValid(String type, Object value) {
+  /**
+   * 틀린 출력 중 선택 출력이 있으면 고를 수 있는 항목을 알리는 문구(WP-2181) — AI·사람이 다시 낼 값을 바로 알게 한다. 없으면 빈 글.
+   *
+   * @param invalid 형식이 틀린 출력 키(선언 밖 키는 from 에 없어 건너뛴다)
+   */
+  private static String choiceHints(Node from, Set<String> invalid) {
+    StringBuilder hints = new StringBuilder();
+    for (String key : invalid) {
+      OutputSpec spec = from.outputs().get(key);
+      if (spec == null || !"choice".equals(spec.type()) || spec.options() == null) {
+        continue;
+      }
+      String name = WorkflowDisplayNames.output(key, spec.name());
+      List<String> quoted = spec.options().stream().map(o -> "「" + o + "」").toList();
+      hints
+          .append(" 「")
+          .append(name)
+          .append("」")
+          .append(KoreanParticles.topic(name))
+          .append(" ")
+          .append(String.join("·", quoted))
+          .append(" 중 하나여야 합니다.");
+    }
+    return hints.toString();
+  }
+
+  /**
+   * 선언한 형식에 맞는지 — string=글, url=host 있는 http(s), number=유한 수, boolean=참/거짓, choice=선택 항목 중 하나인 글.
+   * 글은 저장할 수 있어야 한다.
+   */
+  static boolean isValid(OutputSpec spec, Object value) {
+    String type = spec.type();
     if (type == null) {
       return false;
     }
     return switch (type) {
+      case "choice" ->
+          value instanceof String s && spec.options() != null && spec.options().contains(s);
       case "string" -> value instanceof String s && StorableText.Validator.isStorable(s);
       case "url" ->
           value instanceof String s && StorableText.Validator.isStorable(s) && isHttpUrl(s);

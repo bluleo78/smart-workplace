@@ -18,6 +18,29 @@ describe('outgoingEdges 결과 표시 이름', () => {
     } as unknown as WorkflowModelNode
     expect(outgoingEdges(node, mkModel()).map((e) => e.label)).toEqual(['승인', '질문', 'go'])
   })
+
+  // WP-2181 리뷰 — 게시 모델·실행 보기 그래프도 편집기처럼 분기 조건을 요약하고 default 는 「그 밖이면」
+  it('outgoingEdges_decisionConditions_summarizedLikeEditor', () => {
+    const model = mkModel()
+    model.nodes.push({
+      key: 'cls', type: 'agent_task', use: [], requires: [], conditions: [], outcomes: [],
+      outputs: [
+        { key: 'size', type: 'choice', required: true, name: '규모', options: ['큼', '작음'] },
+        { key: 'hours', type: 'number', required: false, name: '예상 시간' },
+      ],
+    } as unknown as WorkflowModelNode)
+    const decision = {
+      key: 'd', type: 'decision', use: [], requires: [], outputs: [], outcomes: [], defaultTo: 'b',
+      conditions: [
+        { contextKey: 'cls.size', op: 'EQUALS', equalsValue: '큼', to: 'a' },
+        { contextKey: 'cls.hours', op: 'GTE', equalsValue: 8, to: 'a' },
+        // 옛 꼴(op 없음) — 같으면, 모델에 없는 출력이면 출력 키로
+        { contextKey: 'cls.area', equalsValue: '결제', to: 'b' },
+        { assigneeRole: 'lead', to: 'b' },
+      ],
+    } as unknown as WorkflowModelNode
+    expect(outgoingEdges(decision, model).map((e) => e.label)).toEqual(['규모가 큼', '예상 시간 8 이상', 'area이(가) 결제', '조건 4', '그 밖이면'])
+  })
 })
 
 describe('layoutWorkflowGraph', () => {
@@ -45,7 +68,7 @@ describe('layoutWorkflowGraph', () => {
     const ask = m.nodes.find((n) => n.key === 'work_ask')!
     ask.defaultTo = 'work'
     const back = layoutWorkflowGraph(m).edges.filter((e) => e.from === 'work_ask' && e.to === 'work')
-    expect(back.map((e) => e.label)).toEqual(['답변 · 기본 · 돌아가기'])
+    expect(back.map((e) => e.label)).toEqual(['답변 · 그 밖이면 · 돌아가기'])
   })
   it('layout_keepsOppositeDirectionEdgesSeparate', () => {
     const g = layoutWorkflowGraph(mkModel())

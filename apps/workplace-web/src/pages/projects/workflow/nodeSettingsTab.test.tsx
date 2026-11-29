@@ -149,7 +149,7 @@ it('outputRow_expand_changeTypeToNumber_writesYaml', async () => {
   renderWithProviders(<Harness nodeKey="build" onYaml={onYaml} />)
   await expandOutput('PR')
   const type = within(outputs()).getByLabelText('유형')
-  expect(within(type).getAllByRole('option').map((o) => o.textContent)).toEqual(['텍스트', '숫자', '체크박스', 'URL'])
+  expect(within(type).getAllByRole('option').map((o) => o.textContent)).toEqual(['텍스트', '숫자', '체크박스', 'URL', '선택'])
   expect(within(outputs()).getByLabelText('키')).toHaveValue('prUrl')
   fireEvent.change(type, { target: { value: 'number' } })
   expect(doc(onYaml.mock.lastCall![0]).nodes.build.outputs.prUrl).toEqual({ type: 'number', required: true, name: 'PR' })
@@ -329,4 +329,33 @@ it('parentFocusAfterMenuAddOutput_stillReopens', async () => {
   await userEvent.click(within(outputs()).getByRole('button', { name: /^값 1/, expanded: true }))
   rerender(<Harness nodeKey="plain" focus={{ field: 'outputs', outputKey: 'value_1', nonce: 1_000_000 }} />)
   expect(within(outputs()).getByRole('button', { name: /^값 1/, expanded: true })).toBeInTheDocument()
+})
+
+// WP-2181 — 출력 유형 「선택」: 유형을 고르면 선택 항목 칩 입력이 보이고, 추가(Enter·「추가」)·✕ 삭제가 options 에 쓰인다. 중복은 무시
+it('outputRow_choiceType_chipsAddRemove_writesOptions', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness nodeKey="build" onYaml={onYaml} />)
+  await expandOutput('PR')
+  expect(within(outputs()).queryByRole('textbox', { name: '선택 항목 추가' })).toBeNull()
+  fireEvent.change(within(outputs()).getByLabelText('유형'), { target: { value: 'choice' } })
+  expect(doc(onYaml.mock.lastCall![0]).nodes.build.outputs.prUrl).toEqual({ type: 'choice', required: true, name: 'PR', options: [] })
+  const input = within(outputs()).getByRole('textbox', { name: '선택 항목 추가' })
+  await userEvent.type(input, '큼{Enter}')
+  expect(input).toHaveValue('')
+  await userEvent.type(input, ' 작음 ')
+  await userEvent.click(within(outputs()).getByRole('button', { name: '추가' }))
+  expect(doc(onYaml.mock.lastCall![0]).nodes.build.outputs.prUrl.options).toEqual(['큼', '작음'])
+  // 같은 항목은 다시 더하지 않는다
+  const calls = onYaml.mock.calls.length
+  await userEvent.type(input, '큼{Enter}')
+  expect(onYaml.mock.calls.length).toBe(calls)
+  expect(within(outputs()).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['큼', '작음'])
+  // 요약은 「선택 · 필수」
+  expect(within(outputs()).getByRole('button', { name: /^PR/, expanded: true })).toHaveTextContent(/^PR선택 · 필수$/)
+  await userEvent.click(within(outputs()).getByRole('button', { name: '큼 항목 지우기' }))
+  expect(doc(onYaml.mock.lastCall![0]).nodes.build.outputs.prUrl.options).toEqual(['작음'])
+  // 다른 유형으로 바꾸면 선택 항목 칸이 빠진다
+  fireEvent.change(within(outputs()).getByLabelText('유형'), { target: { value: 'string' } })
+  expect(doc(onYaml.mock.lastCall![0]).nodes.build.outputs.prUrl).toEqual({ type: 'string', required: true, name: 'PR' })
+  expect(within(outputs()).queryByRole('textbox', { name: '선택 항목 추가' })).toBeNull()
 })

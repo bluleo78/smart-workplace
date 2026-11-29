@@ -233,9 +233,9 @@ class MoveRulesTest {
   @DisplayName("number 출력은 유한한 수만 — NaN·무한·글은 거절")
   void numberOutput_rejectsNaNAndString() {
     Map<String, OutputSpec> specs = new LinkedHashMap<>();
-    specs.put("prUrl", new OutputSpec("url", true, null));
-    specs.put("score", new OutputSpec("number", false, null));
-    specs.put("ok", new OutputSpec("boolean", false, null));
+    specs.put("prUrl", new OutputSpec("url", true, null, null));
+    specs.put("score", new OutputSpec("number", false, null, null));
+    specs.put("ok", new OutputSpec("boolean", false, null, null));
     WorkflowModel model = RunModels.withOutputs(SPEC, "dev", specs);
     MoveActor actor = new MoveActor(DEV1, false);
     for (Object bad : List.of(Double.NaN, Double.POSITIVE_INFINITY, "1", true)) {
@@ -256,8 +256,8 @@ class MoveRulesTest {
   @DisplayName("출력 JSON 이 64 KiB 를 넘거나 NUL·짝 없는 서로게이트가 있으면 OUTPUT_INVALID")
   void outputs_over64KiB_orNul_invalid() {
     Map<String, OutputSpec> specs = new LinkedHashMap<>();
-    specs.put("prUrl", new OutputSpec("url", true, null));
-    specs.put("note", new OutputSpec("string", false, null));
+    specs.put("prUrl", new OutputSpec("url", true, null, null));
+    specs.put("note", new OutputSpec("string", false, null, null));
     WorkflowModel model = RunModels.withOutputs(SPEC, "dev", specs);
     MoveActor actor = new MoveActor(DEV1, false);
     String big = "a".repeat(70_000);
@@ -365,7 +365,8 @@ class MoveRulesTest {
             RunModels.task("next", "developer", RunModels.out("done", "end", null)),
             RunModels.end("end"));
     WorkflowModel model =
-        RunModels.withOutputs(base, "work", Map.of("prUrl", new OutputSpec("url", true, null)));
+        RunModels.withOutputs(
+            base, "work", Map.of("prUrl", new OutputSpec("url", true, null, null)));
     RunState s = RunModels.state(model, "work", 0, list(DEV1), ids(DEV1), Map.of(), Map.of());
     MoveRequest r = new MoveRequest("work", "go", outputs("extra", "x"), null, null, 0, "k");
     Node from = model.nodes().get("work");
@@ -423,7 +424,8 @@ class MoveRulesTest {
             RunModels.task("b", "developer", RunModels.out("done", "end", null)),
             RunModels.end("end"));
     WorkflowModel model =
-        RunModels.withOutputs(base, "work", Map.of("score", new OutputSpec("number", false, null)));
+        RunModels.withOutputs(
+            base, "work", Map.of("score", new OutputSpec("number", false, null, null)));
     RunRoleMembers members = RunModels.specMembers(model);
     Map<String, Object> previous = Map.of("work", Map.of("score", 2L));
     RunState s = RunModels.state(model, "work", 0, list(DEV1), ids(DEV1), Map.of(), previous);
@@ -453,5 +455,45 @@ class MoveRulesTest {
     MoveRequest r = req("dev_ask", "answered", null, null, "여기에 두세요");
     assertThat(check(s, r, new MoveActor(OWNER, false))).isEmpty();
     assertThat(MoveRules.plan(r, s, MEMBERS).resolution().assignees()).containsExactly(DEV2);
+  }
+
+  @Test
+  @DisplayName("선택 출력에 선택 항목 밖 값을 내면 OUTPUT_INVALID 이고 문구에 선택 항목을 보인다(WP-2181)")
+  void choiceOutsideOptionsRejected() {
+    Map<String, OutputSpec> specs = new LinkedHashMap<>();
+    specs.put("prUrl", new OutputSpec("url", true, null, null));
+    specs.put("size", new OutputSpec("choice", false, "규모", List.of("큼", "작음")));
+    WorkflowModel model = RunModels.withOutputs(SPEC, "dev", specs);
+    MoveActor actor = new MoveActor(DEV1, false);
+
+    List<MoveViolation> v =
+        check(devState(model), submit(outputs("prUrl", PR, "size", "중간")), actor);
+
+    assertThat(firstCode(v)).isEqualTo("WORKFLOW_OUTPUT_INVALID");
+    assertThat(v.get(0).errors()).containsEntry("keys", "size");
+    assertThat(v.get(0).message()).contains("「규모」").contains("「큼」").contains("「작음」");
+    // 글이 아니어도 거절한다
+    assertThat(firstCode(check(devState(model), submit(outputs("prUrl", PR, "size", 1L)), actor)))
+        .isEqualTo("WORKFLOW_OUTPUT_INVALID");
+    // 선택 항목 안의 값은 받는다
+    assertThat(check(devState(model), submit(outputs("prUrl", PR, "size", "큼")), actor)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("선택이 아닌 출력만 틀리면 문구에 선택 항목 안내를 붙이지 않는다")
+  void nonChoiceInvalid_noOptionsHint() {
+    Map<String, OutputSpec> specs = new LinkedHashMap<>();
+    specs.put("prUrl", new OutputSpec("url", true, null, null));
+    specs.put("size", new OutputSpec("choice", false, "규모", List.of("큼", "작음")));
+    WorkflowModel model = RunModels.withOutputs(SPEC, "dev", specs);
+
+    List<MoveViolation> v =
+        check(
+            devState(model),
+            submit(outputs("prUrl", "javascript:alert(1)", "size", "큼")),
+            new MoveActor(DEV1, false));
+
+    assertThat(firstCode(v)).isEqualTo("WORKFLOW_OUTPUT_INVALID");
+    assertThat(v.get(0).message()).doesNotContain("큼");
   }
 }

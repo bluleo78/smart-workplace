@@ -1,6 +1,7 @@
 package com.workplace.issue.workflow.domain;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -107,11 +108,59 @@ public record WorkflowModel(
   public record Outcome(
       String key, String to, String assignTo, boolean requireComment, String name) {}
 
-  /** decision·start 조건. assigneeRole 또는 (contextKey, equalsValue) 중 하나만 채워진다. */
-  public record Condition(String assigneeRole, String contextKey, Object equalsValue, String to) {}
+  /**
+   * decision·start 조건. assigneeRole 또는 (contextKey, op, equalsValue) 중 하나만 채워진다 — context 조건이면 op 가
+   * 있고 역할 조건이면 op 는 null 이다. 값 자리 이름 equalsValue 는 이미 저장된 JSON 키와 맞추려고 그대로 둔다(비교 종류가 EMPTY 면
+   * Boolean).
+   */
+  public record Condition(
+      String assigneeRole, String contextKey, CompareOp op, Object equalsValue, String to) {}
 
-  /** 노드가 내놓을 값의 명세. {@code name} 은 표시 이름(없으면 null). */
-  public record OutputSpec(String type, boolean required, String name) {}
+  /**
+   * context 조건의 비교 종류(WP-2181). YAML when 에 적는 비교 키 하나가 한 종류다 — 옛 조건은 equals 뿐이라 EQUALS 가 기본이다. 화면
+   * 말: 같으면·들어 있으면·이상·이하·초과·미만·비어 있으면(URL 은 있으면·없으면).
+   */
+  public enum CompareOp {
+    EQUALS("equals"),
+    CONTAINS("contains"),
+    GTE("gte"),
+    LTE("lte"),
+    GT("gt"),
+    LT("lt"),
+    EMPTY("empty");
+
+    private final String yamlKey;
+
+    CompareOp(String yamlKey) {
+      this.yamlKey = yamlKey;
+    }
+
+    /** YAML when 에 적는 비교 키(equals·contains·gte·lte·gt·lt·empty). */
+    public String yamlKey() {
+      return yamlKey;
+    }
+
+    /** 비교 키 글을 비교 종류로 — 모르는 키·null 이면 null. */
+    public static CompareOp fromYamlKey(String key) {
+      for (CompareOp op : values()) {
+        if (op.yamlKey.equals(key)) {
+          return op;
+        }
+      }
+      return null;
+    }
+  }
+
+  /**
+   * 노드가 내놓을 값의 명세. {@code name} 은 표시 이름(없으면 null). {@code options} 는 유형 「선택(choice)」의 선택 항목(적힌 순서)
+   * — 적지 않았으면 null 이다(선택이 아닌데 적혔으면 검사기가 오류로 알린다).
+   */
+  public record OutputSpec(String type, boolean required, String name, List<String> options) {
+    /** 선택 항목은 바깥에서 바꾸지 못하게 복사한다(null 항목도 그대로 담아 검사기가 알린다). */
+    public OutputSpec {
+      options = options == null ? null : Collections.unmodifiableList(new ArrayList<>(options));
+    }
+  }
 
   /** 기한: 지나면 {@code then}(remind|escalate). */
   public record Timeout(Duration after, String then) {}

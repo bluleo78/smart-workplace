@@ -67,6 +67,7 @@ public record IssueWorkflowView(
    *
    * @param name 결과의 표시 이름(name 없으면 key, ask 줄임은 질문·답변)
    * @param requiredOutputs 꼭 내놓아야 할 값(질문 결과는 빈 목록)
+   * @param choiceOutputs 필수가 아닌 선택 출력과 그 선택 항목 — 낸다면 이 중 하나여야 한다(질문 결과는 빈 목록, WP-2181)
    * @param candidateAssignees 다음 담당 후보
    * @param assigneeRequired assigneeIds 가 필요한지 — decision 을 지나 목적을 미리 모르면 null
    */
@@ -75,13 +76,24 @@ public record IssueWorkflowView(
       String name,
       String toNode,
       List<RequiredOutput> requiredOutputs,
+      List<ChoiceOutput> choiceOutputs,
       boolean requireComment,
       String assignTo,
       List<UserSummary> candidateAssignees,
       Boolean assigneeRequired) {}
 
-  /** 꼭 내놓아야 할 값의 키·표시 이름(name 없으면 key)·형식. */
-  public record RequiredOutput(String key, String name, String type) {}
+  /**
+   * 꼭 내놓아야 할 값의 키·표시 이름(name 없으면 key)·형식.
+   *
+   * @param options 선택 출력의 선택 항목(적힌 순서) — 선택이 아니면 null. AI 가 이 중 하나를 내야 이동이 받아들여진다(WP-2181)
+   */
+  public record RequiredOutput(String key, String name, String type, List<String> options) {}
+
+  /**
+   * 필수가 아닌 선택 출력의 키·표시 이름(name 없으면 key)·선택 항목(적힌 순서). 내지 않아도 되지만 내면 항목 밖 값은 거절되므로 AI·사람이 항목을 볼 수 있게
+   * 싣는다(WP-2181). 필수 선택 출력은 {@link RequiredOutput} 에 있다.
+   */
+  public record ChoiceOutput(String key, String name, List<String> options) {}
 
   /**
    * 지나온 노드 하나.

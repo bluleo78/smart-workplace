@@ -427,6 +427,86 @@ class WorkflowRunApiTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("선택 출력에 선택 항목 안의 값을 내면 그 값과 같으면 조건의 노드로 간다(WP-2181)")
+  void choiceInOptionsRoutes() {
+    long wf = publish(choiceYaml());
+    long issue = issue(lead);
+    ok(startReq(issue, wf, false), lead);
+
+    JsonNode v =
+        ok(
+            moveReq(issue, "triage", "go", Map.of("size", "큼", "note", "메모"), null, null, 0, "k1"),
+            lead);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("plan");
+    assertThat(v.get("context").get("triage").get("size").asString()).isEqualTo("큼");
+  }
+
+  @Test
+  @DisplayName("선택 출력에 선택 항목 밖 값을 내면 422 OUTPUT_INVALID 이고 문구에 선택 항목이 보인다(WP-2181)")
+  void choiceOutsideOptionsRejected() {
+    long wf = publish(choiceYaml());
+    long issue = issue(lead);
+    ok(startReq(issue, wf, false), lead);
+
+    JsonNode body =
+        expect(
+            moveReq(issue, "triage", "go", Map.of("size", "중간", "note", "메모"), null, null, 0, "k1"),
+            lead,
+            422);
+
+    assertCode(body, "WORKFLOW_OUTPUT_INVALID");
+    assertThat(body.get("message").asString()).contains("「큼」").contains("「작음」");
+    assertThat(eventTypes(issue)).containsExactly("RUN_STARTED");
+  }
+
+  @Test
+  @DisplayName("requiredOutputs 의 선택 출력에는 선택 항목(options)이 실리고, 선택이 아니면 null 이다(WP-2181)")
+  void requiredOutputsShowOptions() {
+    long wf = publish(choiceYaml());
+    long issue = issue(lead);
+    ok(startReq(issue, wf, false), lead);
+
+    JsonNode v = ok(get(viewPath(issue)), lead);
+
+    JsonNode required = v.get("outcomes").get(0).get("requiredOutputs");
+    assertThat(keys(required)).containsExactly("size", "note");
+    List<String> options = new ArrayList<>();
+    required.get(0).get("options").forEach(o -> options.add(o.asString()));
+    assertThat(options).containsExactly("큼", "작음");
+    assertThat(required.get(0).get("type").asString()).isEqualTo("choice");
+    JsonNode noteOptions = required.get(1).get("options");
+    assertThat(noteOptions == null || noteOptions.isNull()).isTrue();
+  }
+
+  @Test
+  @DisplayName("필수가 아닌 선택 출력은 choiceOutputs 에 선택 항목과 함께 실리고 requiredOutputs 에는 없다(WP-2181 리뷰)")
+  void optionalChoiceOutputsShowOptions() {
+    String yaml =
+        choiceYaml()
+            .replace(
+                "note: { type: string, required: true, name: 메모 }",
+                "note: { type: string, required: true, name: 메모 }\n"
+                    + "      tier: { type: choice, name: 등급, options: [상, 하] }\n"
+                    + "      memo: { type: string, name: 비고 }");
+    long wf = publish(yaml);
+    long issue = issue(lead);
+    ok(startReq(issue, wf, false), lead);
+
+    JsonNode v = ok(get(viewPath(issue)), lead);
+
+    JsonNode outcome = v.get("outcomes").get(0);
+    assertThat(keys(outcome.get("requiredOutputs"))).containsExactly("size", "note");
+    JsonNode choices = outcome.get("choiceOutputs");
+    // 필수 아닌 선택 출력만 — 필수인 size·선택 아닌 memo 는 없다
+    assertThat(keys(choices)).containsExactly("tier");
+    assertThat(choices.get(0).get("name").asString()).isEqualTo("등급");
+    List<String> options = new ArrayList<>();
+    choices.get(0).get("options").forEach(o -> options.add(o.asString()));
+    assertThat(options).containsExactly("상", "하");
+  }
+
+  @Test
   @DisplayName("질문 → 답: WAITING 이었다가 같은 개발자에게 돌아가 RUNNING, context._qa 에 질문·답, 확인자는 담당에서 빠진다")
   void ask_thenAnswered_returnsToDevWithSameAgent_andContextHasQA() {
     long wf = publish(spec());
@@ -1254,6 +1334,48 @@ class WorkflowRunApiTest extends IntegrationTestBase {
         type: decision
         conditions:
           - { when: { context: triage.size, equals: big }, to: plan }
+        default: dev
+      plan:
+        type: agent_task
+        role: planner
+        instructions: 기획
+        outcomes: { done: { to: end } }
+      dev:
+        type: agent_task
+        role: developer
+        instructions: 개발
+        outcomes: { done: { to: end } }
+      end: { type: end }
+    start:
+      - { when: { assigneeRole: lead }, to: triage }
+    """
+        .formatted(username(lead), username(planner), username(dev1));
+  }
+
+  /** triage(선택 출력 size: 큼·작음) → decision(route: size 가 큼이면 plan, 아니면 dev) — WP-2181. */
+  private String choiceYaml() {
+    return """
+    schema: genia/workflow@1
+    name: 선택 갈림
+    roles:
+      lead: { members: ["%s"] }
+      planner: { members: ["%s"] }
+      developer: { members: ["%s"] }
+    nodes:
+      start: { type: start }
+      triage:
+        type: agent_task
+        role: lead
+        instructions: 분류
+        outputs:
+          size: { type: choice, required: true, name: 규모, options: [큼, 작음] }
+          note: { type: string, required: true, name: 메모 }
+        outcomes:
+          go: { to: route, assignTo: developer }
+      route:
+        type: decision
+        conditions:
+          - { when: { context: triage.size, equals: 큼 }, to: plan }
         default: dev
       plan:
         type: agent_task

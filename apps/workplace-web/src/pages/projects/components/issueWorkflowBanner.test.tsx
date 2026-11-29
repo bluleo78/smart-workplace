@@ -120,6 +120,23 @@ describe('워크플로우 사람 차례 배너', () => {
     expect(moves[0].outputs).toEqual({ size: 3, ok: true })
   })
 
+  // WP-2181 Ruling 4 — 선택 출력은 항목 select 로 고르고, 항목 안의 값일 때만 넘길 수 있다
+  test('choiceOutput_selectOfOptions_sentAsPicked', async () => {
+    const moves: Record<string, unknown>[] = []
+    setup(run({ outcomes: [outcome({ requiredOutputs: [{ key: 'size', type: 'choice', name: '규모', options: ['큼', '작음'] }] })] }), moves)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'answered' }))
+    const select = screen.getByRole('combobox', { name: '규모' })
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['고르세요', '큼', '작음'])
+    expect(select).toHaveValue('')
+    expect(screen.getByRole('button', { name: '넘기기' })).toBeDisabled()
+    await user.selectOptions(select, '작음')
+    expect(screen.getByRole('button', { name: '넘기기' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '넘기기' }))
+    await waitFor(() => expect(moves).toHaveLength(1))
+    expect(moves[0].outputs).toEqual({ size: '작음' })
+  })
+
   test('changeOutcome_clearsAssigneeAndOutputs', async () => {
     const moves: Record<string, unknown>[] = []
     const cand = { id: 5, username: 'c', name: '후보', kind: 'HUMAN' }

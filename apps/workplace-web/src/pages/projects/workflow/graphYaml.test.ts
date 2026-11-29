@@ -4,6 +4,7 @@ import { parse } from 'yaml'
 import { nodeSize } from './graphLayout'
 import {
   addAskPath,
+  addDecisionCondition,
   addNode,
   addNodeAtFreeSpot,
   addOutput,
@@ -15,6 +16,7 @@ import {
   connectFromFlow,
   connectOutcome,
   countContextRefs,
+  moveDecisionCondition,
   moveManyFromDrag,
   moveNode,
   moveStartStep,
@@ -22,6 +24,7 @@ import {
   parseMaxVisits,
   parseWorkflowGraph,
   placeNodes,
+  readDecisionConditions,
   readNodeDetail,
   readShared,
   readStartSteps,
@@ -30,8 +33,11 @@ import {
   REFUSE_INTO_START,
   REFUSE_NO_ROLE,
   REFUSE_SELF,
+  removeDecisionCondition,
   removeNode,
   removeStartStep,
+  setDecisionDefaultTo,
+  updateDecisionCondition,
   updateNode,
   updateStartStep,
   type WorkflowGraph,
@@ -1436,5 +1442,209 @@ describe('connectAskOutcome', () => {
   it('decisionOrMissingNode_refuses', () => {
     expect(connectAskOutcome(src, 'pick', 'help')).toBe(src)
     expect(connectAskOutcome(src, 'nope', 'help')).toBe(src)
+  })
+})
+
+describe('graphYaml 분기 조건 편집(WP-2181)', () => {
+  /** 분류(출력 둘) → 분기(조건 둘·기본) — 주석과 모르는 키를 섞어 원문 보존을 겨눈다. */
+  const Y = [
+    'nodes:',
+    '  classify:',
+    '    type: agent_task',
+    '    name: 분류',
+    '    outputs:',
+    '      size: { type: choice, name: 규모, options: [큼, 작음] }',
+    '      hours: { type: number, name: 예상 시간 }',
+    '    outcomes:',
+    '      done: { to: pick }',
+    '  pick:',
+    '    type: decision',
+    '    name: 분기',
+    '    conditions:   # 분기 조건',
+    '      # 큰 일',
+    '      - { when: { context: classify.size, equals: 큼 }, to: plan }',
+    '      - { when: { context: classify.hours, gte: 8 }, to: plan, note: keep }',
+    '    default: end',
+    '  plan: { type: agent_task, name: 기획 }',
+    '  end: { type: end }',
+    '',
+  ].join('\n')
+  const graph = (y: string) => {
+    const r = parseWorkflowGraph(y)
+    if ('error' in r) throw new Error(r.error)
+    return r.graph
+  }
+  const changedLines = (a: string, b: string) => {
+    const x = a.split('\n')
+    const y = b.split('\n')
+    return y.filter((l, i) => l !== x[i])
+  }
+
+  it('readDecisionConditions_옛equals와비교키를읽는다', () => {
+    expect(readDecisionConditions(Y, 'pick')).toEqual([
+      { index: 0, context: 'classify.size', op: 'equals', value: '큼', to: 'plan', kind: 'context' },
+      { index: 1, context: 'classify.hours', op: 'gte', value: 8, to: 'plan', kind: 'context' },
+    ])
+  })
+
+  it('readDecisionConditions_context가아닌항목은other', () => {
+    const y = 'nodes:\n  d:\n    type: decision\n    conditions:\n      - { when: { assigneeRole: x }, to: b }\n      - { to: b }\n  b: { type: end }\n'
+    expect(readDecisionConditions(y, 'd')).toEqual([
+      { index: 0, to: 'b', kind: 'other' },
+      { index: 1, to: 'b', kind: 'other' },
+    ])
+    expect(readDecisionConditions(y, 'nope')).toEqual([])
+    expect(readDecisionConditions('nodes: [', 'd')).toEqual([])
+  })
+
+  it('addDecisionCondition_목록끝에더하고default는그대로', () => {
+    const out = addDecisionCondition(Y, 'pick', { context: 'classify.size', op: 'equals', value: '작음', to: 'end' })
+    expect(doc(out).nodes.pick.conditions[2]).toEqual({ when: { context: 'classify.size', equals: '작음' }, to: 'end' })
+    expect(doc(out).nodes.pick.default).toBe('end')
+    expect(out).toContain('      - { when: { context: classify.size, equals: 작음 }, to: end }')
+    // 그 앞 줄은 원문 그대로
+    expect(out.startsWith(Y.split('    default: end')[0])).toBe(true)
+  })
+
+  it('addDecisionCondition_조건칸이없으면default위에만든다', () => {
+    const y = 'nodes:\n  d:\n    type: decision\n    default: b\n  b: { type: end }\n'
+    const out = addDecisionCondition(y, 'd', { context: 'a.n', op: 'gte', value: 3, to: 'b' })
+    expect(Object.keys(doc(out).nodes.d)).toEqual(['type', 'conditions', 'default'])
+    expect(doc(out).nodes.d.conditions).toEqual([{ when: { context: 'a.n', gte: 3 }, to: 'b' }])
+  })
+
+  it('addDecisionCondition_비어있음비교는불리언값', () => {
+    const out = addDecisionCondition(Y, 'pick', { context: 'classify.size', op: 'empty', to: 'end' })
+    expect(doc(out).nodes.pick.conditions[2].when).toEqual({ context: 'classify.size', empty: true })
+    expect(addDecisionCondition(Y, 'nope', { context: 'a.b', op: 'equals', value: 'x', to: 'end' })).toBe(Y)
+  })
+
+  it('updateDecisionCondition_비교를바꾸면이전키를지우고새키로', () => {
+    const out = updateDecisionCondition(Y, 'pick', 0, { op: 'gte', value: 8 })
+    expect(doc(out).nodes.pick.conditions[0]).toEqual({ when: { context: 'classify.size', gte: 8 }, to: 'plan' })
+    // 값을 주지 않으면 있던 값을 새 키로 옮긴다
+    const kept = updateDecisionCondition(Y, 'pick', 1, { op: 'lt' })
+    expect(doc(kept).nodes.pick.conditions[1].when).toEqual({ context: 'classify.hours', lt: 8 })
+    // empty 는 늘 불리언, null 값은 빈 글로 비운다
+    expect(doc(updateDecisionCondition(Y, 'pick', 1, { op: 'empty', value: false })).nodes.pick.conditions[1].when).toEqual({ context: 'classify.hours', empty: false })
+    expect(doc(updateDecisionCondition(Y, 'pick', 1, { op: 'empty' })).nodes.pick.conditions[1].when).toEqual({ context: 'classify.hours', empty: true })
+    expect(doc(updateDecisionCondition(Y, 'pick', 0, { value: null })).nodes.pick.conditions[0].when).toEqual({ context: 'classify.size', equals: '' })
+  })
+
+  it('updateDecisionCondition_context·to·값만바꾸고다른키와주석은그대로', () => {
+    const out = updateDecisionCondition(Y, 'pick', 1, { context: 'classify.size', to: 'end', value: 4 })
+    expect(changedLines(Y, out)).toEqual(['      - { when: { context: classify.size, gte: 4 }, to: end, note: keep }'])
+    // 범위 밖·other 항목의 비교 패치는 그대로
+    expect(updateDecisionCondition(Y, 'pick', 5, { to: 'end' })).toBe(Y)
+    const other = 'nodes:\n  d:\n    type: decision\n    conditions:\n      - { when: { assigneeRole: x }, to: b }\n  b: { type: end }\n'
+    expect(updateDecisionCondition(other, 'd', 0, { op: 'gte', value: 1, context: 'a.b' })).toBe(other)
+    expect(doc(updateDecisionCondition(other, 'd', 0, { to: 'c' })).nodes.d.conditions[0]).toEqual({ when: { assigneeRole: 'x' }, to: 'c' })
+  })
+
+  it('moveDecisionCondition_위아래·범위밖은그대로', () => {
+    const down = moveDecisionCondition(Y, 'pick', 0, 1)
+    expect(readDecisionConditions(down, 'pick').map((c) => (c.kind === 'context' ? c.context : undefined))).toEqual(['classify.hours', 'classify.size'])
+    const up = moveDecisionCondition(down, 'pick', 1, -1)
+    expect(readDecisionConditions(up, 'pick').map((c) => (c.kind === 'context' ? c.context : undefined))).toEqual(['classify.size', 'classify.hours'])
+    expect(moveDecisionCondition(Y, 'pick', 0, -1)).toBe(Y)
+    expect(moveDecisionCondition(Y, 'pick', 1, 1)).toBe(Y)
+  })
+
+  it('removeDecisionCondition_마지막이면conditions칸째지운다', () => {
+    const one = removeDecisionCondition(Y, 'pick', 0)
+    expect(readDecisionConditions(one, 'pick').map((c) => (c.kind === 'context' ? c.context : undefined))).toEqual(['classify.hours'])
+    expect(one).toContain('    conditions:   # 분기 조건')
+    const none = removeDecisionCondition(one, 'pick', 0)
+    expect(doc(none).nodes.pick).not.toHaveProperty('conditions')
+    expect(doc(none).nodes.pick.default).toBe('end')
+    expect(removeDecisionCondition(Y, 'pick', 9)).toBe(Y)
+  })
+
+  it('setDecisionDefaultTo_기본도착을바꾼다', () => {
+    const out = setDecisionDefaultTo(Y, 'pick', 'plan')
+    expect(changedLines(Y, out)).toEqual(['    default: plan'])
+  })
+
+  it('출력이름바꾸기가gte조건context도고친다', () => {
+    const d = readNodeDetail(Y, 'classify')!
+    const out = updateNode(Y, 'classify', { outputs: d.outputs.map((o) => (o.key === 'hours' ? { ...o, key: 'eta' } : o)) })
+    expect(readDecisionConditions(out, 'pick')[1]).toMatchObject({ context: 'classify.eta', op: 'gte', value: 8 })
+  })
+
+  it('선택출력options읽기쓰기왕복', () => {
+    const d = readNodeDetail(Y, 'classify')!
+    expect(d.outputs[0]).toEqual({ key: 'size', type: 'choice', required: false, name: '규모', options: ['큼', '작음'] })
+    expect(d.outputs[1]).not.toHaveProperty('options')
+    expect(updateNode(Y, 'classify', { outputs: d.outputs })).toBe(Y)
+    const more = updateNode(Y, 'classify', { outputs: d.outputs.map((o) => (o.key === 'size' ? { ...o, options: ['큼', '작음', '중간'] } : o)) })
+    expect(doc(more).nodes.classify.outputs.size).toEqual({ type: 'choice', name: '규모', options: ['큼', '작음', '중간'] })
+    const plain = updateNode(Y, 'classify', { outputs: d.outputs.map((o) => (o.key === 'size' ? { key: 'size', type: 'string', required: false, name: '규모' } : o)) })
+    expect(doc(plain).nodes.classify.outputs.size).toEqual({ type: 'string', name: '규모' })
+  })
+
+  // 최종 리뷰 — 수 꼴 선택 항목은 원문 글로 읽고, 항목이 그대로인 편집은 options 원문을 다시 쓰지 않는다
+  it('선택출력_수꼴항목은원문글로읽고_바뀌지않으면원문보존', () => {
+    const num = Y.replace('options: [큼, 작음]', 'options: [1, 2.50, "3"]')
+    const d = readNodeDetail(num, 'classify')!
+    expect(d.outputs[0].options).toEqual(['1', '2.50', '3'])
+    expect(graph(num).nodes.find((n) => n.key === 'classify')?.outputs?.[0].options).toEqual(['1', '2.50', '3'])
+    // 「필수」만 바꾼다 — options 원문 그대로
+    const req = updateNode(num, 'classify', { outputs: d.outputs.map((o) => (o.key === 'size' ? { ...o, required: true } : o)) })
+    expect(req).toContain('options: [1, 2.50, "3"]')
+    expect(doc(req).nodes.classify.outputs.size.required).toBe(true)
+  })
+
+  // 리뷰 — 빈 항목(null·~)은 읽을 때 빠지므로, 항목이 같아 보여도 편집하면 options 를 다시 써 빈 항목을 뺀다(서버 「빈 항목」 오류를 서랍에서 고친다)
+  it('선택출력_빈항목이있으면편집때빼고다시쓴다', () => {
+    const withNull = Y.replace('options: [큼, 작음]', 'options: [큼, null, 작음, ~]')
+    const d = readNodeDetail(withNull, 'classify')!
+    expect(d.outputs[0].options).toEqual(['큼', '작음'])
+    const req = updateNode(withNull, 'classify', { outputs: d.outputs.map((o) => (o.key === 'size' ? { ...o, required: true } : o)) })
+    expect(doc(req).nodes.classify.outputs.size.options).toEqual(['큼', '작음'])
+    expect(req).not.toContain('null')
+  })
+
+  it('간선라벨_조건은요약·기본은그밖이면', () => {
+    const g = graph(Y)
+    const fromPick = g.edges.filter((e) => e.from === 'pick')
+    expect(fromPick.map((e) => [e.kind, e.label])).toEqual([
+      ['condition', '규모가 큼'],
+      ['condition', '예상 시간 8 이상'],
+      ['default', '그 밖이면'],
+    ])
+    // 이름이 없으면 키, 모르는 출력이면 키로
+    const bare = Y.replace(', name: 규모', '').replace('classify.hours, gte', 'other.x, gte')
+    expect(graph(bare).edges.filter((e) => e.kind === 'condition').map((e) => e.label)).toEqual(['size이(가) 큼', 'x 8 이상'])
+    // context 조건이 아니면 옛 라벨
+    const role = 'nodes:\n  d:\n    type: decision\n    conditions:\n      - { when: { assigneeRole: x }, to: b }\n  b: { type: end }\n'
+    expect(graph(role).edges[0].label).toBe('조건 1')
+  })
+
+  it('그래프노드에출력을싣는다', () => {
+    expect(graph(Y).nodes.find((n) => n.key === 'classify')?.outputs).toEqual([
+      { key: 'size', type: 'choice', name: '규모', options: ['큼', '작음'] },
+      { key: 'hours', type: 'number', name: '예상 시간' },
+    ])
+    expect(graph(Y).nodes.find((n) => n.key === 'end')).not.toHaveProperty('outputs')
+  })
+
+  // Task 4 리뷰 — 비교만 바꿀 때 새 비교 형에 맞지 않는 옛 값은 옮기지 않는다(수 비교는 수만, empty 는 불리언, contains 는 글만)
+  it('updateDecisionCondition_새비교형에맞지않는옛값은옮기지않는다', () => {
+    // 글 「큼」 → 이상: 수가 아니라 빈 글
+    expect(doc(updateDecisionCondition(Y, 'pick', 0, { op: 'gte' })).nodes.pick.conditions[0].when).toEqual({ context: 'classify.size', gte: '' })
+    // 글 → 들어 있으면: 글이라 옮긴다
+    expect(doc(updateDecisionCondition(Y, 'pick', 0, { op: 'contains' })).nodes.pick.conditions[0].when).toEqual({ context: 'classify.size', contains: '큼' })
+    // 수 8 → 들어 있으면: 글이 아니라 빈 글
+    expect(doc(updateDecisionCondition(Y, 'pick', 1, { op: 'contains' })).nodes.pick.conditions[1].when).toEqual({ context: 'classify.hours', contains: '' })
+    // 불리언 → 이상: 수가 아니라 빈 글, empty(false) → equals 는 무엇이든 옮긴다
+    const bool = updateDecisionCondition(Y, 'pick', 1, { op: 'empty', value: false })
+    expect(doc(updateDecisionCondition(bool, 'pick', 1, { op: 'gte' })).nodes.pick.conditions[1].when).toEqual({ context: 'classify.hours', gte: '' })
+    expect(doc(updateDecisionCondition(bool, 'pick', 1, { op: 'equals' })).nodes.pick.conditions[1].when).toEqual({ context: 'classify.hours', equals: false })
+  })
+
+  // Task 4 리뷰 — 공백뿐인 출력 이름은 이름이 없는 것(조건 첫 칸 후보에 빈 이름이 나오지 않게)
+  it('그래프출력_공백뿐인이름은싣지않는다', () => {
+    const y = Y.replace('name: 예상 시간', "name: '  '")
+    expect(graph(y).nodes.find((n) => n.key === 'classify')?.outputs?.[1]).toEqual({ key: 'hours', type: 'number' })
   })
 })

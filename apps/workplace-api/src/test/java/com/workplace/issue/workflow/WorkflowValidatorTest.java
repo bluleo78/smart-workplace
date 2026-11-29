@@ -984,7 +984,7 @@ class WorkflowValidatorTest {
             Map.of("owner", new WorkflowModel.Role("owner", null, List.of("owner@example.com"))),
             Map.of(),
             nodes,
-            List.of(new WorkflowModel.Condition("owner", null, null, "n0")),
+            List.of(new WorkflowModel.Condition("owner", null, null, null, "n0")),
             Map.of());
 
     List<WorkflowProblem> ps = WorkflowValidator.validate(m, everyone(m));
@@ -1206,7 +1206,7 @@ class WorkflowValidatorTest {
             + "  plan:\n    type: human_task\n    role: owner\n    outputs:\n"
             + "      doc: { type: url }\n      memo: { type: string }\n"
             + "      count: { type: number }\n      ok: { type: boolean }\n"
-            + "      report.final.url: { type: url }\n"
+            + "      report.final.url: { type: string }\n"
             + "    outcomes: { done: { to: route } }\n"
             + "  route:\n    type: decision\n    conditions:\n"
             + "      - when:\n          context: "
@@ -1221,7 +1221,7 @@ class WorkflowValidatorTest {
   @Test
   @DisplayName("있는 노드의 있는 출력을 가리키는 context 는 문제가 없다(출력 이름의 점 포함)")
   void contextRef_known() {
-    assertThat(validate(contextDoc("plan.doc", "x"))).isEmpty();
+    assertThat(validate(contextDoc("plan.memo", "x"))).isEmpty();
     assertThat(validate(contextDoc("plan.report.final.url", "x"))).isEmpty();
   }
 
@@ -1292,17 +1292,15 @@ class WorkflowValidatorTest {
   }
 
   @Test
-  @DisplayName("equals 의 형이 출력 형과 맞으면 경고하지 않는다(url 모양은 보지 않는다)")
+  @DisplayName("equals 의 형이 출력 형과 맞으면 경고하지 않는다")
   void contextType_matches() {
     for (List<String> c :
         List.of(
-            List.of("doc", "\"https://example.com\""),
-            List.of("doc", "주소가 아닌 글"),
             List.of("memo", "\"5\""),
             List.of("memo", "\"true\""),
             List.of("memo", "yes"),
             List.of("memo", "1e400"), // 넘치는 수는 글로 읽힌다
-            List.of("memo", "\"\""),
+            // 빈 글 「""」은 형은 맞지만 빈 값 경고(CONTEXT_VALUE_INVALID)를 낸다 — equalsBlankValueWarns 가 본다
             List.of("count", "5"),
             List.of("count", "-0"),
             List.of("count", "1.5"),
@@ -1318,8 +1316,6 @@ class WorkflowValidatorTest {
   void contextType_mismatch() {
     for (List<String> c :
         List.of(
-            List.of("doc", "5"),
-            List.of("doc", "true"),
             List.of("report.final.url", "1.5"),
             List.of("memo", "5"),
             List.of("memo", "1.5"),
@@ -1362,7 +1358,7 @@ class WorkflowValidatorTest {
               null,
               List.of(),
               List.of(),
-              Map.of("v", new WorkflowModel.OutputSpec(type, false, null)),
+              Map.of("v", new WorkflowModel.OutputSpec(type, false, null, null)),
               new LinkedHashMap<>(),
               List.of(),
               null,
@@ -1382,7 +1378,9 @@ class WorkflowValidatorTest {
               List.of(),
               Map.of(),
               new LinkedHashMap<>(),
-              List.of(new WorkflowModel.Condition(null, "plan.v", true, "plan")),
+              List.of(
+                  new WorkflowModel.Condition(
+                      null, "plan.v", WorkflowModel.CompareOp.EQUALS, true, "plan")),
               "plan",
               null,
               null,
@@ -1397,6 +1395,359 @@ class WorkflowValidatorTest {
       assertThat(with(ps, "CONTEXT_TYPE_MISMATCH")).as("%s", type).isEmpty();
       assertThat(with(ps, "REF_CONTEXT_UNKNOWN")).as("%s", type).isEmpty();
     }
+  }
+
+  // ───────────────────────── 비교 종류·출력 「선택」(WP-2181) ─────────────────────────
+
+  /** 이름이 「분류」인 plan 의 출력 out 하나와, 그것을 compare(「비교 키: 값」)로 보는 분기 조건 하나뿐인 정의. */
+  private static String opDoc(String output, String compare) {
+    return wf(
+        ROLES_OWNER,
+        START_NODE
+            + "  plan:\n    type: human_task\n    name: 분류\n    role: owner\n    outputs:\n"
+            + "      out: "
+            + output
+            + "\n    outcomes: { done: { to: route } }\n"
+            + "  route:\n    type: decision\n    conditions:\n"
+            + "      - when:\n          context: plan.out\n          "
+            + compare
+            + "\n        to: end\n    default: end\n"
+            + END_NODE,
+        "start:\n  - { when: { assigneeRole: owner }, to: plan }\n");
+  }
+
+  /** 파싱한 모델에서 route 노드의 조건만 바꾼 모델(스키마가 막는 값을 검증기에 직접 넣어 보려고). */
+  private static WorkflowModel withRouteCondition(WorkflowModel m, WorkflowModel.Condition c) {
+    LinkedHashMap<String, WorkflowModel.Node> nodes = new LinkedHashMap<>(m.nodes());
+    WorkflowModel.Node r = nodes.get("route");
+    nodes.put(
+        "route",
+        new WorkflowModel.Node(
+            r.key(),
+            r.type(),
+            r.name(),
+            r.roleKey(),
+            r.instructions(),
+            r.use(),
+            r.requires(),
+            r.outputs(),
+            r.outcomes(),
+            List.of(c),
+            r.defaultTo(),
+            r.maxVisits(),
+            r.timeout(),
+            r.onError(),
+            r.returnTo()));
+    return new WorkflowModel(
+        m.schema(), m.name(), m.roles(), m.shared(), nodes, m.start(), m.layout());
+  }
+
+  @Test
+  @DisplayName("글 출력에 이상 비교는 그 비교 키 자리에 CONTEXT_OP_MISMATCH 오류 — 문구는 노드·출력 이름과 화면 말로")
+  void opNotAllowedForType() {
+    String yaml = opDoc("{ type: string, name: 영역 }", "gte: 3");
+
+    List<WorkflowProblem> ps = validate(yaml);
+
+    assertThat(ps).extracting(WorkflowProblem::code).containsExactly("CONTEXT_OP_MISMATCH");
+    WorkflowProblem p = expect(ps, "CONTEXT_OP_MISMATCH", "ERROR", "route", lineOf(yaml, "gte: 3"));
+    assertThat(p.column()).isEqualTo("          ".length() + 1);
+    assertThat(p.message())
+        .contains("「분류」의 「영역」")
+        .contains("텍스트")
+        .contains("「이상」")
+        .contains("같으면·들어 있으면·비어 있으면")
+        .doesNotContain("gte")
+        .doesNotContain("string");
+  }
+
+  @Test
+  @DisplayName("출력 유형별로 고를 수 있는 비교만 문제가 없고, 그 밖은 CONTEXT_OP_MISMATCH 오류(url 의 같으면만 경고)")
+  void opAllowedTable() {
+    Map<String, String> outputs = new LinkedHashMap<>();
+    outputs.put("string", "{ type: string }");
+    outputs.put("url", "{ type: url }");
+    outputs.put("number", "{ type: number }");
+    outputs.put("boolean", "{ type: boolean }");
+    outputs.put("choice", "{ type: choice, options: [큼, 작음] }");
+    Map<String, String> compares = new LinkedHashMap<>();
+    compares.put("equals", "equals: 큼");
+    compares.put("contains", "contains: 큼");
+    compares.put("gte", "gte: 3");
+    compares.put("lte", "lte: 3");
+    compares.put("gt", "gt: 3");
+    compares.put("lt", "lt: 3");
+    compares.put("empty", "empty: true");
+    Map<String, List<String>> allowed =
+        Map.of(
+            "string", List.of("equals", "contains", "empty"),
+            "url", List.of("empty"),
+            "number", List.of("equals", "gte", "lte", "gt", "lt"),
+            "boolean", List.of("equals"),
+            "choice", List.of("equals"));
+    Map<String, String> equalsValue =
+        Map.of(
+            "string",
+            "equals: 큼",
+            "url",
+            "equals: x",
+            "number",
+            "equals: 3",
+            "boolean",
+            "equals: true",
+            "choice",
+            "equals: 큼");
+
+    for (var out : outputs.entrySet()) {
+      for (var cmp : compares.entrySet()) {
+        String compare =
+            cmp.getKey().equals("equals") ? equalsValue.get(out.getKey()) : cmp.getValue();
+        String yaml = opDoc(out.getValue(), compare);
+        String label = out.getKey() + " · " + compare;
+
+        List<WorkflowProblem> ps = validate(yaml);
+
+        if (allowed.get(out.getKey()).contains(cmp.getKey())) {
+          assertThat(ps).as(label).isEmpty();
+        } else {
+          assertThat(ps)
+              .as(label)
+              .extracting(WorkflowProblem::code)
+              .containsExactly("CONTEXT_OP_MISMATCH");
+          String severity =
+              out.getKey().equals("url") && cmp.getKey().equals("equals") ? "WARNING" : "ERROR";
+          WorkflowProblem p =
+              expect(ps, "CONTEXT_OP_MISMATCH", severity, "route", lineOf(yaml, compare));
+          assertThat(p.message()).as(label).doesNotContain(cmp.getKey() + ":");
+        }
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("옛 url 의 equals 조건은 형과 상관없이 CONTEXT_OP_MISMATCH 경고 하나(게시는 된다)")
+  void urlEquals_isOnlyAWarning() {
+    for (String value : List.of("\"https://example.com\"", "주소가 아닌 글", "5", "true")) {
+      String yaml = contextDoc("plan.doc", value);
+
+      List<WorkflowProblem> ps = validate(yaml);
+
+      assertThat(ps)
+          .as(value)
+          .extracting(WorkflowProblem::code)
+          .containsExactly("CONTEXT_OP_MISMATCH");
+      WorkflowProblem p =
+          expect(ps, "CONTEXT_OP_MISMATCH", "WARNING", "route", lineOf(yaml, "equals: "));
+      assertThat(p.message()).contains("URL").contains("있으면·없으면").doesNotContain("equals");
+    }
+  }
+
+  @Test
+  @DisplayName("수 비교(이상·이하·초과·미만)의 값이 수가 아니면 CONTEXT_VALUE_INVALID 오류")
+  void numericCompareNeedsNumber() {
+    assertThat(validate(opDoc("{ type: number, name: 예상 시간 }", "gte: 8"))).isEmpty();
+
+    for (String key : List.of("gte", "lte", "gt", "lt")) {
+      for (String value : List.of("\"8\"", "여덟")) {
+        String compare = key + ": " + value;
+        String yaml = opDoc("{ type: number, name: 예상 시간 }", compare);
+
+        List<WorkflowProblem> ps = validate(yaml);
+
+        assertThat(ps)
+            .as(compare)
+            .extracting(WorkflowProblem::code)
+            .containsExactly("CONTEXT_VALUE_INVALID");
+        WorkflowProblem p =
+            expect(ps, "CONTEXT_VALUE_INVALID", "ERROR", "route", lineOf(yaml, compare));
+        assertThat(p.column()).isEqualTo("          ".length() + 1);
+        assertThat(p.message())
+            .as(compare)
+            .contains("「분류」의 「예상 시간」")
+            .contains("따옴표 없는 수")
+            .doesNotContain(key + ":");
+      }
+    }
+  }
+
+  @Test
+  @DisplayName(
+      "수 비교의 값이 빈 글·공백뿐이면 CONTEXT_VALUE_INVALID 경고(게시는 된다) — 같으면→이상으로 바꾼 중간 상태(WP-2181 리뷰)")
+  void numericCompareBlankValueWarns() {
+    for (String key : List.of("gte", "lte", "gt", "lt")) {
+      for (String value : List.of("''", "\"  \"")) {
+        String compare = key + ": " + value;
+        String yaml = opDoc("{ type: number, name: 예상 시간 }", compare);
+
+        List<WorkflowProblem> ps = validate(yaml);
+
+        assertThat(ps)
+            .as(compare)
+            .extracting(WorkflowProblem::code)
+            .containsExactly("CONTEXT_VALUE_INVALID");
+        WorkflowProblem p =
+            expect(ps, "CONTEXT_VALUE_INVALID", "WARNING", "route", lineOf(yaml, compare));
+        assertThat(p.message())
+            .as(compare)
+            .contains("「분류」의 「예상 시간」")
+            .contains("비어 있어")
+            .doesNotContain(key + ":");
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("비어 있으면의 값이 true·false 가 아니거나 들어 있으면의 값이 글이 아니면 CONTEXT_VALUE_INVALID 오류")
+  void emptyAndContainsNeedTheirValueType() {
+    ParseResult r = WorkflowYamlParser.parse(opDoc("{ type: string, name: 메모 }", "empty: true"));
+    for (WorkflowModel.Condition c :
+        List.of(
+            new WorkflowModel.Condition(
+                null, "plan.out", WorkflowModel.CompareOp.EMPTY, "yes", "end"),
+            new WorkflowModel.Condition(
+                null, "plan.out", WorkflowModel.CompareOp.EMPTY, null, "end"),
+            new WorkflowModel.Condition(
+                null, "plan.out", WorkflowModel.CompareOp.CONTAINS, 5L, "end"))) {
+      WorkflowModel m = withRouteCondition(r.model(), c);
+
+      List<WorkflowProblem> ps = WorkflowValidator.validate(m, everyone(m), r.source());
+
+      assertThat(ps)
+          .as("%s", c)
+          .extracting(WorkflowProblem::code)
+          .containsExactly("CONTEXT_VALUE_INVALID");
+    }
+  }
+
+  @Test
+  @DisplayName("들어 있으면의 값이 빈 글·공백뿐이면 CONTEXT_VALUE_INVALID 오류 — 노드·출력 이름과 화면 말로 알린다")
+  void containsBlankValueInvalid() {
+    for (String compare : List.of("contains: \"\"", "contains: \"  \"")) {
+      String yaml = opDoc("{ type: string, name: 메모 }", compare);
+
+      List<WorkflowProblem> ps = validate(yaml);
+
+      assertThat(ps)
+          .as(compare)
+          .extracting(WorkflowProblem::code)
+          .containsExactly("CONTEXT_VALUE_INVALID");
+      assertThat(ps.get(0).message())
+          .contains("「분류」의 「메모」")
+          .contains("「들어 있으면」")
+          .contains("비어 있지 않은 글")
+          .doesNotContain("contains");
+    }
+    assertThat(validate(opDoc("{ type: string, name: 메모 }", "contains: 결제"))).isEmpty();
+  }
+
+  @Test
+  @DisplayName("텍스트·선택 출력의 같으면 값이 빈 글·공백뿐이면 CONTEXT_VALUE_INVALID 경고(Ruling 5) — 비어 있으면을 안내한다")
+  void equalsBlankValueWarns() {
+    for (String compare : List.of("equals: \"\"", "equals: \"  \"")) {
+      String text = opDoc("{ type: string, name: 메모 }", compare);
+      List<WorkflowProblem> ps = validate(text);
+      assertThat(ps)
+          .as(compare)
+          .extracting(WorkflowProblem::code)
+          .containsExactly("CONTEXT_VALUE_INVALID");
+      WorkflowProblem p =
+          expect(ps, "CONTEXT_VALUE_INVALID", "WARNING", "route", lineOf(text, compare));
+      assertThat(p.message()).contains("「분류」의 「메모」").contains("「비어 있으면」").doesNotContain("equals");
+
+      String choice = opDoc("{ type: choice, name: 규모, options: [큼, 작음] }", compare);
+      List<WorkflowProblem> cs = validate(choice);
+      // 빈 값은 항목 밖 경고 대신 빈 값 경고 하나만 낸다
+      assertThat(cs)
+          .as(compare)
+          .extracting(WorkflowProblem::code)
+          .containsExactly("CONTEXT_VALUE_INVALID");
+      assertThat(
+              expect(cs, "CONTEXT_VALUE_INVALID", "WARNING", "route", lineOf(choice, compare))
+                  .message())
+          .contains("「분류」의 「규모」")
+          .contains("선택 항목");
+    }
+  }
+
+  @Test
+  @DisplayName("선택 출력의 같으면 값이 선택 항목에 없으면 CONTEXT_CHOICE_UNKNOWN 경고")
+  void choiceValueNotInOptions() {
+    String output = "{ type: choice, name: 규모, options: [큼, 작음] }";
+    assertThat(validate(opDoc(output, "equals: 작음"))).isEmpty();
+    String yaml = opDoc(output, "equals: 중간");
+
+    List<WorkflowProblem> ps = validate(yaml);
+
+    assertThat(ps).extracting(WorkflowProblem::code).containsExactly("CONTEXT_CHOICE_UNKNOWN");
+    WorkflowProblem p =
+        expect(ps, "CONTEXT_CHOICE_UNKNOWN", "WARNING", "route", lineOf(yaml, "equals: 중간"));
+    assertThat(p.message()).contains("「중간」").contains("「분류」의 「규모」").contains("큼, 작음");
+  }
+
+  @Test
+  @DisplayName("선택 출력의 같으면 값이 글이 아니면 옛 형 경고(CONTEXT_TYPE_MISMATCH)")
+  void choiceValueNotText() {
+    String yaml = opDoc("{ type: choice, options: [큼] }", "equals: 5");
+
+    List<WorkflowProblem> ps = validate(yaml);
+
+    assertThat(ps).extracting(WorkflowProblem::code).containsExactly("CONTEXT_TYPE_MISMATCH");
+    // 화면 문구에는 영어 키(choice·equals) 대신 화면 말을 쓴다
+    assertThat(ps.get(0).message())
+        .contains("「같으면」")
+        .contains("선택")
+        .doesNotContain("choice")
+        .doesNotContain("equals");
+  }
+
+  @Test
+  @DisplayName(
+      "선택 항목이 없거나 비었거나 겹치거나 빈 글이거나 50개를 넘는 선택 출력, 선택이 아닌데 선택 항목 — OUTPUT_CHOICE_OPTIONS 오류")
+  void choiceWithoutOptions() {
+    String many =
+        "["
+            + String.join(
+                ", ",
+                java.util.stream.IntStream.rangeClosed(1, 51).mapToObj(i -> "항목" + i).toList())
+            + "]";
+    for (String output :
+        List.of(
+            "{ type: choice, name: 규모 }",
+            "{ type: choice, name: 규모, options: [] }",
+            "{ type: choice, name: 규모, options: [큼, 큼] }",
+            "{ type: choice, name: 규모, options: [큼, \" \"] }",
+            "{ type: choice, name: 규모, options: " + many + " }",
+            "{ type: string, name: 규모, options: [큼] }")) {
+      String yaml = opDoc(output, "empty: true");
+
+      List<WorkflowProblem> ps = validate(yaml);
+
+      List<WorkflowProblem> hits = with(ps, "OUTPUT_CHOICE_OPTIONS");
+      assertThat(hits).as(output).hasSize(1);
+      WorkflowProblem p =
+          expect(ps, "OUTPUT_CHOICE_OPTIONS", "ERROR", "plan", lineOf(yaml, "out: "));
+      assertThat(p.message())
+          .as(output)
+          .contains("「분류」의 「규모」")
+          .doesNotContain("options")
+          .doesNotContain("choice");
+    }
+  }
+
+  @Test
+  @DisplayName("옛 equals 조건이 든 게시 예시(ai-dev-flow)는 오류가 없다")
+  void legacyEqualsStillValid() throws IOException {
+    String yaml =
+        Files.readString(
+            RepoFiles.findUp("docs/workflows/ai-dev-flow.yaml"), StandardCharsets.UTF_8);
+    assertThat(yaml).contains("equals: true");
+
+    List<WorkflowProblem> ps = validate(yaml);
+
+    assertThat(ps).noneMatch(p -> p.severity().equals("ERROR"));
+    assertThat(ps)
+        .extracting(WorkflowProblem::code)
+        .doesNotContain("CONTEXT_OP_MISMATCH", "CONTEXT_VALUE_INVALID", "CONTEXT_TYPE_MISMATCH");
   }
 
   @Test
