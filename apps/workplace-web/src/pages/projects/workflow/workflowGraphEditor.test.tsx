@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { Editor } from '@tiptap/core'
 import { type Connection, ConnectionMode, type Edge } from '@xyflow/react'
 import { useMemo, useState } from 'react'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
@@ -163,9 +164,8 @@ it('nodeDrawer_editsInstructionsRoleOutputs', async () => {
   renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
   fireEvent.click(screen.getByText('개발'))
   await expandInstructions()
-  await userEvent.click(screen.getByRole('button', { name: '마크다운 원문' }))
-  fireEvent.change(await screen.findByLabelText('지시 원문'), { target: { value: '테스트 지시' } })
-  await userEvent.click(screen.getByRole('button', { name: '적용' }))
+  await typeInstruction('테스트 지시')
+  await userEvent.click(screen.getByRole('button', { name: '저장' }))
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.instructions.trim()).toBe('테스트 지시')
 
   fireEvent.change(screen.getByLabelText('담당 역할 선택'), { target: { value: 'lead' } })
@@ -336,6 +336,19 @@ async function openPathsTab() {
 /** 지시 요약의 「지시 편집 ⤢」로 넓은 편집 창을 연다(WP-2091·2092). */
 async function expandInstructions() {
   await userEvent.click(await screen.findByRole('button', { name: '지시 편집 ⤢' }))
+}
+
+/** 지시 편집 창의 서식 편집칸(role=textbox, WP-2177). */
+async function instructionBox(): Promise<HTMLElement & { editor: Editor }> {
+  return (await screen.findByRole('textbox', { name: '지시' })) as HTMLElement & { editor: Editor }
+}
+
+/** 편집칸 글을 마크다운으로 통째로 바꾼다 — jsdom 은 contenteditable 입력을 흉내 내지 못해 편집기 명령으로 넣는다(사용자 입력과 같은 onUpdate). */
+async function typeInstruction(md: string) {
+  const box = await instructionBox()
+  act(() => {
+    box.editor.commands.setContent(md, true)
+  })
 }
 
 /** 노드의 role 줄 바로 아래에 내놓을 값 줄을 넣는다. */
@@ -1042,12 +1055,12 @@ it('nodeDrawer_instructionSummary_statsAndOpenDialog', async () => {
   expect(screen.queryByRole('dialog')).toBeNull()
   fireEvent.click(within(section).getByRole('button', { name: '지시 편집 ⤢' }))
   const dialog = await screen.findByRole('dialog')
-  expect(within(dialog).getByText(/지시 편집/)).toBeInTheDocument()
-  // 블록을 고친 뒤 취소하면 초안 YAML 은 그대로다(onYaml 새 호출 없음)
+  expect(within(dialog).getByRole('heading', { name: '개발 지시' })).toBeInTheDocument()
+  // 고친 뒤 취소하면 버릴지 묻고, 버리면 초안 YAML 은 그대로다(onYaml 새 호출 없음)
   const before = onYaml.mock.calls.length
-  await userEvent.click(within(dialog).getAllByTestId('instruction-block')[1])
-  await userEvent.type(within(dialog).getByLabelText('블록 원문'), ' 고침')
+  await typeInstruction('# 목표\n\n개발한다 고침')
   fireEvent.click(within(dialog).getByRole('button', { name: '취소' }))
+  await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }))
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(onYaml.mock.calls.length).toBe(before)
   expect(within(section).getByText(`${text.length}자 · 표 1 · 제목 2`)).toBeInTheDocument()
@@ -1401,34 +1414,32 @@ it('instructionEditor_nodeGone_keepsDialogReadOnlyWithNotice', async () => {
   const { rerender } = renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
   clickNode('dev')
   await expandInstructions()
-  const dialog = await screen.findByRole('dialog')
-  await userEvent.click(screen.getByRole('button', { name: '마크다운 원문' }))
-  fireEvent.change(within(dialog).getByLabelText('지시 원문'), { target: { value: '고친 지시' } })
+  await screen.findByRole('dialog')
+  await typeInstruction('고친 지시')
   // 노드 키가 바뀐다(AI 패널이 dev → develop 으로 고친 경우)
   rerender(<Harness initial={FIXTURE.replace('  dev:\n', '  develop:\n')} onYaml={onYaml} />)
   expect(screen.getByRole('dialog')).toBeInTheDocument()
-  expect(screen.getByRole('status')).toHaveTextContent('이 노드가 사라져 적용할 수 없어요')
-  expect(screen.getByLabelText('지시 원문')).toHaveValue('고친 지시')
-  expect(screen.queryByRole('button', { name: '적용' })).toBeNull()
+  expect(screen.getByRole('status')).toHaveTextContent('이 노드가 사라져 저장할 수 없어요')
+  expect((await instructionBox()).textContent).toBe('고친 지시')
+  expect(screen.queryByRole('button', { name: '저장' })).toBeNull()
   // YAML 이 깨져 그래프 편집기가 오류 안내로 바뀌어도 창이 남는다
   rerender(<Harness initial={FIXTURE + '\n  : : bad'} onYaml={onYaml} />)
   expect(screen.getByRole('dialog')).toBeInTheDocument()
-  expect(screen.getByLabelText('지시 원문')).toHaveValue('고친 지시')
-  // 노드가 돌아오면 다시 적용할 수 있다
+  expect((await instructionBox()).textContent).toBe('고친 지시')
+  // 노드가 돌아오면 다시 저장할 수 있다
   rerender(<Harness initial={FIXTURE} onYaml={onYaml} />)
   expect(screen.queryByRole('status')).toBeNull()
-  await userEvent.click(screen.getByRole('button', { name: '적용' }))
+  await userEvent.click(screen.getByRole('button', { name: '저장' }))
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.instructions.trim()).toBe('고친 지시')
 })
 
-/** 「개발(dev)」 노드의 지시 편집 창을 열고 원문 모드에서 글을 고친다 — 아래 리뷰 후속 테스트 공용 */
+/** 「개발(dev)」 노드의 지시 편집 창을 열고 서식 편집칸의 글을 고친다 — 아래 리뷰 후속 테스트 공용 */
 async function openDevInstructionsAndEdit(initial: string, onYaml: (y: string) => void) {
   const utils = renderWithProviders(<Harness initial={initial} onYaml={onYaml} />)
   clickNode('dev')
   await expandInstructions()
-  const dialog = await screen.findByRole('dialog')
-  await userEvent.click(screen.getByRole('button', { name: '마크다운 원문' }))
-  fireEvent.change(within(dialog).getByLabelText('지시 원문'), { target: { value: '고친 지시' } })
+  await screen.findByRole('dialog')
+  await typeInstruction('고친 지시')
   return utils
 }
 
@@ -1437,17 +1448,17 @@ it('instructionEditor_typeWithoutInstructions_readOnlyWithNotice', async () => {
   const onYaml = vi.fn()
   const { rerender } = await openDevInstructionsAndEdit(FIXTURE, onYaml)
   rerender(<Harness initial={FIXTURE.replace('    type: agent_task\n    name: 개발', '    type: decision\n    name: 개발')} onYaml={onYaml} />)
-  expect(screen.getByRole('status')).toHaveTextContent('이 노드 유형은 지시를 받지 않아 적용할 수 없어요')
-  expect(screen.queryByRole('button', { name: '적용' })).toBeNull()
-  expect(screen.getByLabelText('지시 원문')).toHaveValue('고친 지시')
+  expect(screen.getByRole('status')).toHaveTextContent('이 노드 유형은 지시를 받지 않아 저장할 수 없어요')
+  expect(screen.queryByRole('button', { name: '저장' })).toBeNull()
+  expect((await instructionBox()).textContent).toBe('고친 지시')
 })
 
-// 리뷰 후속(WP-2092) — YAML 문법 오류는 노드가 사라진 것과 다른 안내(고치면 다시 적용할 수 있다)
+// 리뷰 후속(WP-2092) — YAML 문법 오류는 노드가 사라진 것과 다른 안내(고치면 다시 저장할 수 있다)
 it('instructionEditor_syntaxError_showsSyntaxNotice', async () => {
   const onYaml = vi.fn()
   const { rerender } = await openDevInstructionsAndEdit(FIXTURE, onYaml)
   rerender(<Harness initial={FIXTURE + '\n  : : bad'} onYaml={onYaml} />)
-  expect(screen.getByRole('status')).toHaveTextContent('YAML 문법 오류로 잠시 적용할 수 없어요 — 고치면 다시 적용할 수 있어요')
+  expect(screen.getByRole('status')).toHaveTextContent('YAML 문법 오류로 잠시 저장할 수 없어요 — 고치면 다시 저장할 수 있어요')
 })
 
 // 리뷰 후속(WP-2092) — 사라졌던 키에 유형이나 이름이 다른 노드가 생기면 그 노드에 몰래 붙지 않는다
@@ -1456,8 +1467,8 @@ it('instructionEditor_differentNodeWithSameKey_staysReadOnly', async () => {
   const { rerender } = await openDevInstructionsAndEdit(FIXTURE, onYaml)
   rerender(<Harness initial={FIXTURE.replace('  dev:\n', '  develop:\n')} onYaml={onYaml} />)
   rerender(<Harness initial={FIXTURE.replace('    name: 개발\n', '    name: 다른 일\n')} onYaml={onYaml} />)
-  expect(screen.getByRole('status')).toHaveTextContent('같은 키의 다른 노드가 생겨 적용할 수 없어요')
-  expect(screen.queryByRole('button', { name: '적용' })).toBeNull()
+  expect(screen.getByRole('status')).toHaveTextContent('같은 키의 다른 노드가 생겨 저장할 수 없어요')
+  expect(screen.queryByRole('button', { name: '저장' })).toBeNull()
 })
 
 // 리뷰 후속 3(WP-2092) — 노드가 있는 동안 AI 가 이름을 바꾼 뒤 YAML 이 잠깐 깨졌다 돌아오면, 돌아온 노드는 마지막으로 본 그 노드라 다시 고칠 수 있다
@@ -1472,23 +1483,10 @@ it('instructionEditor_renamedWhilePresent_thenSyntaxError_restoresEditable', asy
   expect(screen.getByRole('status')).toHaveTextContent('YAML 문법 오류')
   rerender(<Harness initial={renamed} onYaml={onYaml} />)
   expect(screen.queryByRole('status')).toBeNull()
-  await userEvent.click(screen.getByRole('button', { name: '적용' }))
+  await userEvent.click(screen.getByRole('button', { name: '저장' }))
   const applied = doc(onYaml.mock.lastCall![0]).nodes.dev
   expect(applied.instructions.trim()).toBe('고친 지시')
   expect(applied.name).toBe('개발 단계')
-})
-
-// 리뷰 후속 3(WP-2092) — 잠긴 동안 왼쪽 「함께 받는 공통 지시」는 마지막으로 본 노드의 것을 그대로 보인다(사라진 노드라 목록이 비지 않게)
-it('instructionEditor_locked_keepsLastLiveSharedList', async () => {
-  const onYaml = vi.fn()
-  const withShared = FIXTURE
-    .replace('    role: developer\n', '    role: developer\n    use: [rules]\n')
-    .replace('\nnodes:\n', '\nshared:\n  rules: 규칙 글\n\nnodes:\n')
-  const { rerender } = await openDevInstructionsAndEdit(withShared, onYaml)
-  expect(within(screen.getByRole('dialog')).getByRole('button', { name: /rules/ })).toBeEnabled()
-  rerender(<Harness initial={withShared.replace('  dev:\n', '  develop:\n')} onYaml={onYaml} />)
-  expect(screen.getByRole('status')).toHaveTextContent('이 노드가 사라져')
-  expect(within(screen.getByRole('dialog')).getByRole('button', { name: /rules/ })).toBeEnabled()
 })
 
 // 리뷰 후속 4(WP-2092) — 창이 열린 채 다른 노드의 지시 편집을 열면 창은 새 노드로 새로 시작한다
@@ -1496,15 +1494,14 @@ it('instructionEditor_locked_keepsLastLiveSharedList', async () => {
 it('instructionEditor_switchingTarget_restartsWithNewNode', async () => {
   const onYaml = vi.fn()
   await openDevInstructionsAndEdit(FIXTURE, onYaml)
-  expect(screen.getByText('✦ 개발 — 지시 편집')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '개발 지시' })).toBeInTheDocument()
   // 모달 창 아래(aria-hidden)의 서랍을 직접 눌러 기획 확정 노드의 지시 편집을 연다 — AI 패널과 함께 non-modal 일 때 생길 수 있는 경로
   clickNode('plan_ok')
   fireEvent.click(await screen.findByRole('button', { name: '지시 편집 ⤢', hidden: true }))
-  expect(await screen.findByText('✦ 기획 확정 — 지시 편집')).toBeInTheDocument()
-  // 새로 시작한 창 — 앞 노드에서 고친 원문은 없고, 지시가 없는 새 노드의 빈 안내가 보인다
-  expect(screen.queryByLabelText('지시 원문')).toBeNull()
+  expect(await screen.findByRole('heading', { name: '기획 확정 지시' })).toBeInTheDocument()
+  // 새로 시작한 창 — 앞 노드에서 고친 글은 없고, 지시가 없는 새 노드라 편집칸이 비어 있다
   expect(screen.queryByText('고친 지시')).toBeNull()
-  expect(screen.getByRole('button', { name: '여기를 눌러 지시를 쓰세요' })).toBeInTheDocument()
+  expect((await instructionBox()).textContent).toBe('')
 })
 
 // 리뷰 후속 4(WP-2092) — 사라졌다 같은 노드로 돌아와 풀린 뒤에는, 있는 동안의 이름 바꾸기로 다시 잠기지 않는다
@@ -1516,6 +1513,6 @@ it('instructionEditor_restoredThenRenamedWhilePresent_staysEditable', async () =
   expect(screen.queryByRole('status')).toBeNull()
   rerender(<Harness initial={FIXTURE.replace('    name: 개발\n', '    name: 개발 단계\n')} onYaml={onYaml} />)
   expect(screen.queryByRole('status')).toBeNull()
-  await userEvent.click(screen.getByRole('button', { name: '적용' }))
+  await userEvent.click(screen.getByRole('button', { name: '저장' }))
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.instructions.trim()).toBe('고친 지시')
 })

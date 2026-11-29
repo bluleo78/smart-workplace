@@ -1,5 +1,6 @@
 import { Editor } from '@tiptap/core'
 import { EditorView } from '@tiptap/pm/view'
+import { Markdown } from 'tiptap-markdown'
 import { describe, expect, it, vi } from 'vitest'
 
 import { wikiSchemaExtensions } from './extensions'
@@ -57,6 +58,25 @@ describe('markdownToDoc 은 화면을 건드리지 않는다', () => {
       }
     } finally {
       ref.destroy()
+    }
+  })
+})
+
+// 텍스트 직렬화기의 꺾쇠 이스케이프는 html 옵션을 따른다(WP-2177) — 노트(html:true)는 그대로, html:false 편집기는 글자 그대로.
+describe('text 꺾쇠 이스케이프와 html 옵션', () => {
+  it('노트 스키마(html:true)는 글자 꺾쇠를 &lt; 로 이스케이프한다(기존 저장 모양 유지)', () => {
+    expect(docToMarkdown(markdownToDoc('<노드 이름> 을 쓴다'))).toBe('&lt;노드 이름&gt; 을 쓴다')
+  })
+
+  it('html:false 로 바꾼 편집기는 꺾쇠를 글자 그대로 쓴다', () => {
+    const ed = new Editor({
+      extensions: wikiSchemaExtensions().map((e) => (e.name === 'markdown' ? Markdown.configure({ html: false }) : e)),
+      content: 'Reply with <answer> tags, <노드 이름>, x < y',
+    })
+    try {
+      expect((ed.storage as { markdown: { getMarkdown(): string } }).markdown.getMarkdown()).toBe('Reply with <answer> tags, <노드 이름>, x < y')
+    } finally {
+      ed.destroy()
     }
   })
 })

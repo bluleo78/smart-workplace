@@ -1,10 +1,10 @@
-// instructionLock(WP-2092) — 지시 편집 창이 적용할 수 없는 까닭(lockReason)과 잠김 추적 전이(trackTarget).
+// instructionLock(WP-2092) — 지시 편집 창이 저장할 수 없는 까닭(lockReason)과 잠김 추적 전이(trackTarget).
 import { describe, expect, it } from 'vitest'
 
 import type { NodeDetail } from './graphYaml'
 import { type InstructionEditorTarget, lockReason, trackTarget } from './instructionLock'
 
-const target: InstructionEditorTarget = { nodeKey: 'dev', nodeName: '개발', nodeType: 'agent_task', text: '', useKey: '' }
+const target: InstructionEditorTarget = { nodeKey: 'dev', nodeName: '개발', nodeType: 'agent_task', text: '' }
 const detail = (over: Partial<NodeDetail> = {}) => ({ key: 'dev', type: 'agent_task', name: '개발', instructions: '', use: [], ...over }) as NodeDetail
 
 describe('lockReason', () => {
@@ -34,7 +34,7 @@ describe('trackTarget', () => {
   it('풀린_동안엔_지금_노드를_따라간다', () => {
     const r = trackTarget(fresh, { detail: detail({ name: '개발 단계', instructions: '새 글', use: ['rules'] }), syntaxError: false })
     expect(r.lock).toBeNull()
-    expect(r.last).toEqual({ ...target, nodeName: '개발 단계', text: '새 글', useKey: 'rules' })
+    expect(r.last).toEqual({ ...target, nodeName: '개발 단계', text: '새 글' })
   })
   it('바뀐_것이_없으면_last_를_그대로_돌려준다', () => {
     expect(trackTarget(fresh, { detail: detail(), syntaxError: false }).last).toBe(target)

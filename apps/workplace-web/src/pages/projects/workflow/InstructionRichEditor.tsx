@@ -1,0 +1,252 @@
+// 노드 지시 서식 편집칸(WP-2177) — 노트 편집기와 같은 스키마(wikiSchemaExtensions)로 마크다운 지시를 결과 모습으로 고친다.
+// 마크다운 읽기·쓰기만 지시용(instructionSchemaExtensions — 꺾쇠 태그·주석을 글자로, 문단 안 줄바꿈을 줄로 둔다)으로 바꿔 끼운다.
+// 테두리 상자 머리에 아이콘 도구 줄(굵게·기울임·제목·글머리·번호·표·코드·링크)을 붙이고, 오른쪽에 「마크다운 원문」 보기를 둔다.
+// 실시간 동기화가 없는 단독 편집기라 노트 편집기(WikiEditor)의 collab·멘션·슬래시는 쓰지 않는다.
+import '@/components/wiki/wiki-editor.css'
+
+import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
+import { FileCode } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+
+import {
+  BOLD_ACTION,
+  BULLET_LIST_ACTION,
+  CODE_BLOCK_ACTION,
+  type EditorFormatAction,
+  FORMAT_BUTTON_CLASS,
+  formatActionTitle,
+  HEADING3_ACTION,
+  ITALIC_ACTION,
+  ORDERED_LIST_ACTION,
+  TABLE_ACTION,
+} from '@/components/editor/editorFormatActions'
+import { EditorLinkButton } from '@/components/editor/EditorLinkButton'
+import { BodyHistory } from '@/components/mentions/bodyHistory'
+import { Button } from '@/components/ui/button'
+import { WikiMarkdownSourceDialog } from '@/components/wiki/WikiMarkdownSourceDialog'
+import { ImeCommitFlush } from '@/lib/imeCommitFlush'
+import { isImeComposing } from '@/lib/imeKey'
+import { keepFocusProps } from '@/lib/keepFocus'
+import { ghostToggleClass } from '@/lib/selectionStyles'
+import { cn } from '@/lib/utils'
+
+import { instructionSchemaExtensions } from './instructionMarkdown'
+
+/** 도구 단추 순서 — 글자 꾸밈 | 블록(제목·목록·표·코드). 링크는 그 뒤 따로(주소 입력 팝오버). 묶음 사이에 구분선. */
+const GROUPS: EditorFormatAction[][] = [
+  [BOLD_ACTION, ITALIC_ACTION],
+  [HEADING3_ACTION, BULLET_LIST_ACTION, ORDERED_LIST_ACTION, TABLE_ACTION, CODE_BLOCK_ACTION],
+]
+
+/** 도구 줄 묶음 사이 세로 구분선(채팅 서식 줄과 같은 모양). */
+function Divider() {
+  return <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden />
+}
+
+export interface InstructionRichEditorProps {
+  /** 마운트 때 한 번 읽는 처음 글(마크다운). 바뀌어도 다시 쓰지 않는다 — 새 글로 바꾸려면 부모가 key 로 다시 마운트한다. */
+  value: string
+  /** 글이 바뀔 때마다 지금 글을 마크다운으로 알린다. */
+  onChange: (md: string) => void
+  /** 읽기 전용 — 편집칸을 잠그고 서식 단추를 끈다(원문 보기는 남는다). */
+  readOnly: boolean
+  /** Cmd/Ctrl+Enter — 한글 조합 중에는 부르지 않는다. */
+  onSubmitShortcut?: () => void
+  /** Esc — 한글 조합 중에는 부르지 않는다. 없으면 키를 그대로 흘려보낸다. */
+  onEscape?: () => void
+  /** 편집칸 접근 이름. */
+  ariaLabel: string
+  /** 원문 보기의 내려받기 파일 이름에 쓰인다. */
+  sourceTitle: string
+  /** 바깥 상자에 덧붙일 클래스 — 창 안에서 남은 높이를 채울 때(flex-1) 쓴다. */
+  className?: string
+}
+
+/** 이 편집기가 복사·잘라낼 때 클립보드 html 에 남기는 출처 표지 — 붙여넣을 때 구조 유지 여부를 가른다. */
+const CLIP_MARK = 'data-wp-instruction-clip="1"'
+
+/**
+ * 노드 지시 서식 편집칸 — 비제어 편집기. `## `·`- `·`1. ` 입력과 마크다운 표 붙여넣기는 공용 스키마의 입력 규칙·붙여넣기 변환으로 바로 서식이 된다.
+ * 단축키 콜백은 마운트 때 굳는 에디터 옵션 대신 ref 로 최신 값을 읽는다.
+ */
+export function InstructionRichEditor({
+  value,
+  onChange,
+  readOnly,
+  onSubmitShortcut,
+  onEscape,
+  ariaLabel,
+  sourceTitle,
+  className,
+}: InstructionRichEditorProps) {
+  const latest = useRef({ onChange, onSubmitShortcut, onEscape })
+  useEffect(() => {
+    latest.current = { onChange, onSubmitShortcut, onEscape }
+  })
+  const [sourceOpen, setSourceOpen] = useState(false)
+  const [sourceMarkdown, setSourceMarkdown] = useState('')
+
+  const editor = useEditor({
+    extensions: [
+      // 노트와 같은 문서 스키마(표·링크 포함)에 지시용 마크다운 설정 — AI 가 원문으로 읽는 꺾쇠 태그·주석·줄바꿈을 지우지 않는다.
+      // 변경 판정(instructionMarkdown)도 같은 목록으로 왕복해야 저장 글과 판정이 어긋나지 않는다.
+      ...instructionSchemaExtensions(),
+      // 공용 스키마는 실행 취소를 끈다(노트는 Yjs 가 맡는다) — 단독 편집기라 Ctrl/Cmd+Z 기록을 따로 단다.
+      BodyHistory,
+      // macOS Chrome 에서 한글 조합을 끝내는 Enter 가 마지막 글자를 지우지 않게(WP-333).
+      ImeCommitFlush,
+    ],
+    // 마크다운 문자열 — tiptap-markdown 이 content 를 마크다운으로 읽는다.
+    content: value,
+    editable: !readOnly,
+    editorProps: {
+      // 서식 붙여넣기(웹·워드의 span style·div align 등)는 지시에 HTML 로 저장되므로 글자만 붙인다 — 마크다운 글(## 제목·표)은 transformPastedText 가 서식으로 바꾼다.
+      handlePaste: (view, e) => {
+        const cd = e.clipboardData
+        const plain = cd?.getData('text/plain')
+        if (!cd || !plain || !cd.types.includes('text/html')) return false
+        // 이 편집기가 복사할 때 클립보드 html 에 남긴 표지(CLIP_MARK)가 있는 것만 ProseMirror 기본 처리로 — 표·목록·제목·링크 구조를 그대로 붙인다.
+        // 표지가 html 에 실려 있어 다른 노드 지시 창(새 편집기 인스턴스)에 붙여도 구조가 유지된다.
+        // 노트 편집기 등 바깥 복사는 data-pm-slice 가 있어도 표지가 없어 글자로 붙는다(노트의 정렬·색 글자가 span style·div align HTML 로 저장되지 않게).
+        const html = cd.getData('text/html')
+        if (html.includes(CLIP_MARK) && html.includes('data-pm-slice')) return false
+        e.preventDefault()
+        view.pasteText(plain)
+        return true
+      },
+      attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': ariaLabel },
+      handleKeyDown: (_view, e) => {
+        // 한글 조합 중의 Enter·Esc 는 조합 확정용이다 — 저장·닫기로 받지 않는다.
+        if (isImeComposing(e)) return false
+        const { onSubmitShortcut: submit, onEscape: escape } = latest.current
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && submit) {
+          e.preventDefault()
+          submit()
+          return true
+        }
+        if (e.key === 'Escape' && escape) {
+          e.preventDefault()
+          escape()
+          return true
+        }
+        return false
+      },
+    },
+    onUpdate: ({ editor: ed }) => latest.current.onChange(ed.storage.markdown.getMarkdown()),
+  })
+
+  // 복사·잘라내기 출처 표지 — 편집기 안 복사일 때 ProseMirror 가 쓴 클립보드 html 의 첫 요소에 CLIP_MARK 를 더한다.
+  // ProseMirror 의 copy 처리는 편집기 요소에서 끝나므로 document 의 버블 단계(그 뒤)에서 덧붙인다. 상태를 들지 않아 창을 닫았다 열어도 유지된다.
+  useEffect(() => {
+    if (!editor) return
+    const mark = (e: ClipboardEvent) => {
+      if (!(e.target instanceof Node) || !editor.view.dom.contains(e.target)) return
+      const cd = e.clipboardData
+      const html = cd?.getData('text/html')
+      if (!cd || !html || !html.includes('data-pm-slice') || html.includes(CLIP_MARK)) return
+      cd.setData('text/html', html.replace(/<([a-zA-Z][^\s>/]*)/, `<$1 ${CLIP_MARK}`))
+    }
+    document.addEventListener('copy', mark)
+    document.addEventListener('cut', mark)
+    return () => {
+      document.removeEventListener('copy', mark)
+      document.removeEventListener('cut', mark)
+    }
+  }, [editor])
+
+  // 읽기 전용이 열린 뒤 바뀌어도(노드가 사라짐 등) 편집칸에 바로 반영한다 — useEditor 옵션은 마운트 때 굳는다.
+  // emitUpdate=false — 글은 그대로라 update 이벤트(onChange)를 내지 않는다. 내면 부모 초안이 편집기 직렬화 글로 덮인다.
+  useEffect(() => {
+    if (editor && editor.isEditable === readOnly) editor.setEditable(!readOnly, false)
+  }, [editor, readOnly])
+
+  // 선택·문서가 바뀔 때 단추 눌림 상태만 다시 읽는다.
+  const active = useEditorState({
+    editor,
+    selector: ({ editor: e }) =>
+      e
+        ? (Object.fromEntries([...GROUPS.flat().map((a) => [a.key, a.isActive(e)]), ['link', e.isActive('link')]]) as Record<string, boolean>)
+        : {},
+  })
+
+  // 원문 보기 — 여는 순간의 마크다운만 담는다(노트 원문 보기와 같은 방식, WikiEditor onViewSource).
+  const openSource = () => {
+    if (!editor) return
+    setSourceMarkdown(editor.storage.markdown.getMarkdown())
+    setSourceOpen(true)
+  }
+
+  return (
+    <div
+      data-testid="instruction-rich-editor"
+      // 도구 줄과 편집칸을 한 테두리 상자로 묶는다 — 편집칸에 초점이 오면 상자 전체에 초점 링(입력칸과 같은 토큰).
+      className={cn(
+        'flex min-h-0 flex-col rounded-md border border-input bg-background focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50',
+        className,
+      )}
+    >
+      <div
+        role="toolbar"
+        aria-label="서식"
+        className="flex flex-wrap items-center gap-0.5 border-b px-1 py-1"
+      >
+        {GROUPS.map((group, gi) => (
+          <div key={gi} className="flex shrink-0 items-center gap-0.5">
+            {gi > 0 && <Divider />}
+            {group.map((a) => (
+              <Button
+                key={a.key}
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={a.label}
+                title={formatActionTitle(a)}
+                aria-pressed={!!active?.[a.key]}
+                disabled={readOnly || !editor}
+                data-testid={`instruction-format-${a.key}`}
+                onClick={() => editor && a.run(editor)}
+                // 누를 때 편집칸 선택을 잃지 않게 한다.
+                {...keepFocusProps}
+                className={cn(FORMAT_BUTTON_CLASS, ghostToggleClass(!!active?.[a.key]))}
+              >
+                <a.icon aria-hidden />
+              </Button>
+            ))}
+          </div>
+        ))}
+        <Divider />
+        {editor && (
+          <EditorLinkButton editor={editor} active={!!active?.link} testId="instruction-format-link" disabled={readOnly} />
+        )}
+        {/* 원문 보기 — 노트의 「마크다운 소스」와 같은 대화상자(복사·.md 내려받기). 읽기만 하므로 읽기 전용에서도 쓴다. */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label="마크다운 원문"
+          data-testid="instruction-source"
+          className="ml-auto shrink-0 text-muted-foreground hover:text-foreground"
+          onClick={openSource}
+        >
+          <FileCode aria-hidden />
+          마크다운 원문
+        </Button>
+      </div>
+      {/* 읽기 전용이면서 지시가 비었으면 빈 상자 대신 빈 상태를 보인다. */}
+      {readOnly && value.trim() === '' && (
+        <p className="px-3 py-2 text-sm text-muted-foreground" data-testid="instruction-empty">
+          지시 없음
+        </p>
+      )}
+      {/* wiki-editor — 노트 본문 CSS(빈 글 안내·링크·표) 스코프. 제목·목록·코드·표 모양은 전역 .ProseMirror 규칙이 노트와 같게 그린다. */}
+      <EditorContent
+        editor={editor}
+        className={cn(
+          'wiki-editor min-h-0 flex-1 overflow-y-auto px-3 py-2 text-sm [&_.ProseMirror]:min-h-[240px] [&_.ProseMirror]:outline-none',
+          readOnly && value.trim() === '' && 'hidden',
+        )}
+      />
+      <WikiMarkdownSourceDialog open={sourceOpen} onOpenChange={setSourceOpen} title={sourceTitle} markdown={sourceMarkdown} />
+    </div>
+  )
+}

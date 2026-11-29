@@ -375,16 +375,16 @@ test('workflowGraph_instructionEditor_wideBesideAiPanel', { tag: '@layout' }, as
   await page.goto('/projects/WP/workflow')
   await page.locator('.react-flow__node').filter({ hasText: 'review' }).click()
   await page.getByRole('button', { name: '지시 편집 ⤢' }).click()
-  const dialog = page.getByRole('dialog', { name: /지시 편집/ })
+  const dialog = page.getByRole('dialog', { name: 'review 지시' })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('table')).toBeVisible()
   // 서랍(약 380px)보다 훨씬 넓다
   expect((await dialog.boundingBox())!.width).toBeGreaterThan(380 + 200)
 
-  // 제목 블록을 고친다 — 아래에서 AI 패널을 열어도(대화상자가 non-modal 로 다시 마운트) 고친 글이 남아야 한다
-  await dialog.getByRole('button', { name: '블록 편집' }).first().click()
-  await dialog.getByLabel('블록 원문').press('End')
-  await dialog.getByLabel('블록 원문').pressSequentially('!')
+  // 서식 편집칸에서 제목을 고친다 — 아래에서 AI 패널을 열어도(대화상자가 non-modal 로 다시 마운트) 고친 글이 남아야 한다
+  await dialog.getByRole('heading', { name: '절차' }).click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('!')
 
   // 창이 열린 채 AI 옆 패널을 열면 창은 패널 왼쪽에 머문다
   await page.getByTestId('chat-launcher').click()
@@ -400,9 +400,9 @@ test('workflowGraph_instructionEditor_wideBesideAiPanel', { tag: '@layout' }, as
   await input.fill('표 열을 하나 더해줘')
   await expect(input).toHaveValue('표 열을 하나 더해줘')
 
-  // AI 패널을 연 뒤에도 고친 제목이 그대로 — 적용하면 서랍 요약에 반영된다
+  // AI 패널을 연 뒤에도 고친 제목이 그대로 — 저장하면 서랍 요약에 반영된다
   await expect(dialog.getByRole('heading', { name: '절차!' })).toBeVisible()
-  await dialog.getByRole('button', { name: '적용' }).click()
+  await dialog.getByRole('button', { name: '저장' }).click()
   await expect(dialog).toBeHidden()
   await expect(page.getByRole('region', { name: '지시' }).getByText(/## 절차!/)).toBeVisible()
 })
