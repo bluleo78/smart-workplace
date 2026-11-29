@@ -5,7 +5,7 @@ import {
   ReactFlowProvider, useNodesState, useReactFlow, useViewport,
 } from '@xyflow/react'
 import { MessageCircleQuestion, Minus, Plus, Undo2 } from 'lucide-react'
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, type SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
@@ -181,6 +181,15 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     void flow.setViewport(getViewportForBounds(flow.getNodesBounds(nodesNow), rect.width, rect.height, MIN_ZOOM, MAX_ZOOM, FIT_VIEW_OPTIONS.padding), { duration })
   }, [flow])
   const markZoomed = useCallback(() => { viewTouched.current = true }, [])
+  // 미니맵으로 옮기거나 확대하는 것도 사용자가 시야를 만진 것으로 센다(WP-2191) — xyflow 미니맵은 panZoom.setViewportConstrained·scaleTo 를
+  // 직접 불러 ReactFlow 의 onMoveStart 에 event 가 null 로 오므로 그 경로로는 잡히지 않고, MiniMap 은 임의 props(onPointerDown 등)를 svg 에
+  // 넘기지도 않는다. 그래서 캔버스 div 에서 받는다 — d3-zoom 은 mousedown·wheel 의 전파를 막지만 pointerdown 은 막지 않고
+  // mousedown 보다 먼저 나므로 끌기는 pointerdown 으로 잡고, 휠은 캡처 단계여야 d3-zoom 이 막기 전에 반드시 본다.
+  const markMinimapTouched = useCallback((event: SyntheticEvent) => {
+    // 이미 만진 시야면 휠마다 조상 탐색을 하지 않는다
+    if (viewTouched.current) return
+    if (event.target instanceof Element && event.target.closest('.react-flow__minimap')) viewTouched.current = true
+  }, [])
   const fitFromButton = useCallback(() => {
     viewTouched.current = false
     fitNow()
@@ -474,7 +483,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
       <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
         {/* ReactFlow 가 쓰는 `.react-flow` 는 `height: 100%` 이라 부모 높이가 확정(definite)이 아니면 0 으로 풀려 캔버스가 통째로 사라진다.
             그래서 높이는 `h-full`(부모를 채움)로 확정하고 min-h 로 눌리지 않게 한다 — 서랍이 아래에 쌓이지 않으므로(좁으면 시트) 남은 높이를 모두 쓴다. */}
-        <div ref={canvasRef} className="relative h-full min-h-[24rem] min-w-0 flex-1" data-testid="workflow-graph-canvas">
+        <div ref={canvasRef} className="relative h-full min-h-[24rem] min-w-0 flex-1" data-testid="workflow-graph-canvas" onPointerDownCapture={markMinimapTouched} onWheelCapture={markMinimapTouched}>
           <ReactFlow
             nodes={nodes}
             onNodesChange={handleNodesChange}

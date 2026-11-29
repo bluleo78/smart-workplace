@@ -599,8 +599,7 @@ test('workflowTab_header_noWrapAt768Clean', { tag: '@layout' }, async ({ authent
  * 왼쪽 위 도구 패널 밑에 남지 않는다(WP-2178 실화면 후속).
  */
 test('workflowGraph_narrow844_closeSheetLeavesNoNodeUnderTools', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  const chain = 'name: 작업 정리\nnodes:\n  first:\n    type: agent_task\n    outcomes:\n      ok: { to: second }\n  second:\n    type: agent_task\n    outcomes:\n      ok: { to: last }\n  last:\n    type: agent_task'
-  await mockWorkflow(page, chain)
+  await mockWorkflow(page, THREE_NODE_CHAIN)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/projects/WP/workflow')
   const nodes = page.locator('.react-flow__node')
@@ -626,32 +625,37 @@ test('workflowGraph_narrow844_closeSheetLeavesNoNodeUnderTools', { tag: '@layout
   }, { timeout: 5000, message: '시트를 닫은 뒤 노드가 도구 패널 밑에 깔리면 안 된다' }).toBe(true)
 })
 
+/** 세 노드가 이어진 사슬(first → second → last) — 배율·시야 유지 시험이 함께 쓴다 */
+const THREE_NODE_CHAIN = 'name: 작업 정리\nnodes:\n  first:\n    type: agent_task\n    outcomes:\n      ok: { to: second }\n  second:\n    type: agent_task\n    outcomes:\n      ok: { to: last }\n  last:\n    type: agent_task'
+
+/**
+ * 시야 애니메이션(확대·노드 보이기 이동 — 이동 중 배율이 잠깐 내려갔다 돌아온다)이 끝날 때까지 기다려 멈춘 배율(%)을 돌려준다.
+ * 300ms 간격으로 두 번 같은 값을 읽으면 멈춘 것으로 본다(애니메이션 중 프레임끼리는 같을 수 있다).
+ */
+async function settledZoomOf(page: Page): Promise<number> {
+  const zoomBox = page.getByTestId('workflow-graph-zoom')
+  let last = Number.NaN
+  await expect.poll(async () => {
+    const now = Number.parseInt(await zoomBox.locator('span').innerText(), 10)
+    const settled = now === last
+    last = now
+    return settled
+  }, { intervals: [300] }).toBe(true)
+  return last
+}
+
 /** 확대 단추로 배율을 바꾼 뒤 시트를 열고 고쳐 닫아도(바닥 줄이 붙어 캔버스가 줄어도) 자동 다시 맞춤이 그 배율을 버리지 않는다(WP-2178 리뷰). */
 test('workflowGraph_narrow844_zoomKeptAfterSheetClose', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  const chain = 'name: 작업 정리\nnodes:\n  first:\n    type: agent_task\n    outcomes:\n      ok: { to: second }\n  second:\n    type: agent_task\n    outcomes:\n      ok: { to: last }\n  last:\n    type: agent_task'
-  await mockWorkflow(page, chain)
+  await mockWorkflow(page, THREE_NODE_CHAIN)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/projects/WP/workflow')
   const nodes = page.locator('.react-flow__node')
   await nodes.first().waitFor()
   const zoomBox = page.getByTestId('workflow-graph-zoom')
-  const zoomPercent = async () => Number.parseInt(await zoomBox.locator('span').innerText(), 10)
-  // 시야 애니메이션(확대·노드 보이기 이동 — 이동 중 배율이 잠깐 내려갔다 돌아온다)이 끝날 때까지 기다려 멈춘 배율을 돌려준다.
-  // 300ms 간격으로 두 번 같은 값을 읽으면 멈춘 것으로 본다(애니메이션 중 프레임끼리는 같을 수 있다)
-  const settledZoom = async () => {
-    let last = Number.NaN
-    await expect.poll(async () => {
-      const now = await zoomPercent()
-      const settled = now === last
-      last = now
-      return settled
-    }, { intervals: [300] }).toBe(true)
-    return last
-  }
-  const fitted = await settledZoom()
+  const fitted = await settledZoomOf(page)
   await zoomBox.getByRole('button', { name: '확대' }).click()
   await zoomBox.getByRole('button', { name: '확대' }).click()
-  const zoomed = await settledZoom()
+  const zoomed = await settledZoomOf(page)
   expect(zoomed).toBeGreaterThan(fitted + 10)
   await nodes.filter({ hasText: 'second' }).click({ position: { x: 8, y: 8 } })
   const sheet = page.getByRole('dialog', { name: '노드 설정' })
@@ -662,7 +666,58 @@ test('workflowGraph_narrow844_zoomKeptAfterSheetClose', { tag: '@input' }, async
   await expect(sheet).toBeHidden()
   await expect(page.getByTestId('workflow-bottom-bar')).toBeVisible()
   // 다시 맞춤이 돌았다면 처음 맞춤 배율 쪽으로 돌아간다 — 멈춘 배율이 확대한 값 그대로여야 한다(노드 보이기 이동의 반올림 1% 는 허용)
-  expect(Math.abs((await settledZoom()) - zoomed), '시트를 닫은 뒤 사용자가 확대한 배율이 처음 맞춤으로 돌아가면 안 된다').toBeLessThanOrEqual(1)
+  expect(Math.abs((await settledZoomOf(page)) - zoomed), '시트를 닫은 뒤 사용자가 확대한 배율이 처음 맞춤으로 돌아가면 안 된다').toBeLessThanOrEqual(1)
+})
+
+/** 미니맵 입력 시험의 공통 준비 — 화면을 띄우고 처음 맞춤 배율과 미니맵 가운데 좌표를 돌려준다. */
+async function openMinimapCase(page: Page) {
+  await mockWorkflow(page, THREE_NODE_CHAIN)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow')
+  await page.locator('.react-flow__node').first().waitFor()
+  const initial = await settledZoomOf(page)
+  const box = await page.locator('.react-flow__minimap svg').boundingBox()
+  if (!box) throw new Error('미니맵이 보이지 않는다')
+  const viewport = page.locator('.react-flow__viewport')
+  const transform = () => viewport.evaluate((el) => (el as HTMLElement).style.transform)
+  return { initial, cx: box.x + box.width / 2, cy: box.y + box.height / 2, transform }
+}
+
+/** 캔버스 크기를 바꾼 뒤에도 배율(±1%)과 시야 위치가 그대로인지 본다 — 처음 맞춤으로 돌아가면 실패 */
+async function expectViewKeptAfterResize(page: Page, transform: () => Promise<string>, zoomed: number, what: string) {
+  const before = await transform()
+  await page.setViewportSize({ width: 1280, height: 820 })
+  expect(Math.abs((await settledZoomOf(page)) - zoomed), `${what} 배율이 처음 맞춤으로 돌아가면 안 된다`).toBeLessThanOrEqual(1)
+  await expect.poll(transform, { message: `${what} 시야가 그대로여야 한다` }).toBe(before)
+}
+
+/** 미니맵 끌기만으로 옮긴 시야도 사용자가 만진 시야다 — 캔버스 크기가 바뀌어도 처음 맞춤으로 돌아가지 않는다(WP-2191). */
+test('workflowGraph_minimapDrag_viewKeptAfterResize', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const { initial, cx, cy, transform } = await openMinimapCase(page)
+  // 대조 — 만지기 전에는 크기가 바뀌면 자동으로 다시 맞춘다(자동 다시 맞춤이 살아 있음을 고정)
+  await page.setViewportSize({ width: 1280, height: 820 })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const fitted = await settledZoomOf(page)
+  expect(Math.abs(fitted - initial), '만지기 전에는 크기를 바꿔도 처음 맞춤 배율 근처여야 한다').toBeLessThanOrEqual(15)
+  const fittedTransform = await transform()
+  // 미니맵 가운데에서 끈다 — xyflow 미니맵은 onMoveStart 에 event 없이 시야를 바꾼다
+  await page.mouse.move(cx, cy)
+  await page.mouse.down()
+  await page.mouse.move(cx - 20, cy - 15, { steps: 4 })
+  await page.mouse.move(cx - 40, cy - 30, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(transform, { message: '미니맵 끌기가 시야를 옮겨야 한다' }).not.toBe(fittedTransform)
+  await expectViewKeptAfterResize(page, transform, await settledZoomOf(page), '미니맵으로 끈 뒤')
+})
+
+/** 미니맵 휠 확대만으로 바뀐 시야도 사용자가 만진 시야다 — 캔버스 크기가 바뀌어도 처음 맞춤으로 돌아가지 않는다(WP-2191). */
+test('workflowGraph_minimapWheel_viewKeptAfterResize', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const { initial, cx, cy, transform } = await openMinimapCase(page)
+  await page.mouse.move(cx, cy)
+  await page.mouse.wheel(0, -300)
+  const zoomed = await settledZoomOf(page)
+  expect(zoomed, '미니맵 휠이 배율을 키워야 한다').toBeGreaterThan(initial + 10)
+  await expectViewKeptAfterResize(page, transform, zoomed, '미니맵 휠로 확대한 뒤')
 })
 
 /** 처음 맞춤 뒤 어떤 노드도 캔버스 밖이거나 위·아래 떠 있는 도구·배율 패널 밑에 깔리지 않는다(WP-2178). */
