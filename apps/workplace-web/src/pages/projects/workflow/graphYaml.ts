@@ -11,7 +11,7 @@ import { Document, isMap, isScalar, isSeq, type Pair, parseDocument, Scalar, YAM
 import { outcomeDisplayName } from '@/lib/workflowNames'
 
 import { computeGraphLayout, findFreeSpot, type GraphLayoutResult, type VisibleGraph, visibleGraph } from './graphLayout'
-import { mergeEditedSource, pairKeyOf as pairKey, type RenameHint } from './sourcePreserve'
+import { mergeEditedSource, pairKeyOf as pairKey, type RenameHint, unpadScalarSeqs } from './sourcePreserve'
 
 export type GraphNodeType = 'start' | 'agent_task' | 'human_task' | 'decision' | 'end' | string
 
@@ -85,13 +85,16 @@ function js(doc: Document): Json {
   return (doc.toJS() ?? {}) as Json
 }
 
+// 흐름 목록 공백 제거(WP-2196)는 sourcePreserve 가 구현하고, 기존 import 경로(테스트)를 위해 다시 내보낸다.
+export { unpadScalarSeqs }
+
 /**
  * 고친 문서를 문자열로 쓴다 — 모든 편집 함수가 이 하나를 거친다.
  * lineWidth: 0 이라야 80자를 넘는 긴 문자열(이름·지시)이 여러 줄로 접히지 않아, 그래프 편집 뒤 YAML diff 에
  * 손대지 않은 줄의 접힘 변화가 섞이지 않는다.
  */
 function dump(doc: Document): string {
-  return doc.toString({ lineWidth: 0 })
+  return unpadScalarSeqs(doc.toString({ lineWidth: 0 }))
 }
 
 /**

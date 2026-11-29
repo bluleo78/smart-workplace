@@ -32,6 +32,7 @@ import {
   REFUSE_SELF,
   removeNode,
   removeStartStep,
+  unpadScalarSeqs,
   updateNode,
   updateStartStep,
   type WorkflowGraph,
@@ -884,10 +885,10 @@ describe('graphYaml 최종 리뷰(앞 라운드) finding', () => {
     const y = SPEC.replace('    role: lead\n', '    role: lead\n    requires: [one, two]\n')
     const del = updateNode(y, 'triage', { requires: ['one'] }) // 항목 하나 제거
     expect(del).toContain(CANARY)
-    expect(lineDiff(y, del)).toEqual([['    requires: [one, two]', '    requires: [ one ]']])
+    expect(lineDiff(y, del)).toEqual([['    requires: [one, two]', '    requires: [one]']])
     const set = updateNode(y, 'triage', { requires: ['one', 'three'] }) // 다른 목록으로 교체
     expect(set).toContain(CANARY)
-    expect(lineDiff(y, set)).toEqual([['    requires: [one, two]', '    requires: [ one, three ]']])
+    expect(lineDiff(y, set)).toEqual([['    requires: [one, two]', '    requires: [one, three]']])
     expect(parse(del).nodes.triage.requires).toEqual(['one'])
     expect(parse(set).nodes.triage.requires).toEqual(['one', 'three'])
   })
@@ -899,7 +900,7 @@ describe('graphYaml 최종 리뷰(앞 라운드) finding', () => {
     expect(out).toContain(CANARY)
     expect(parse(out).nodes.triage.outcomes.fresh).toEqual({ to: 'done' })
     const r = updateNode(SPEC, 'triage', { requires: ['one'] })
-    expect(r).toContain('    requires: [ one ]')
+    expect(r).toContain('    requires: [one]')
     expect(r).toContain(CANARY)
     expect(parse(r).nodes.triage.requires).toEqual(['one'])
   })
@@ -1122,7 +1123,7 @@ layout: { b: { x: 3, y: 4 } }      # 그래프 편집기 좌표(선택)
     expect(parse(out).nodes.triage.requires).toEqual(['one'])
     // 삽입한 줄 하나만 늘고 나머지는 원문 그대로다(줄 수 비교는 개행이 달라 길이 비교로만)
     expect(out.split('\r\n')).toHaveLength(y.split('\r\n').length + 1)
-    expect(out).toContain('    requires: [ one ]\r\n')
+    expect(out).toContain('    requires: [one]\r\n')
   })
 
   // 재반려 finding 6 — 빈 `nodes: {}` 템플릿에 노드를 넣으면 한 줄에 못 끼우는 블록 값 때문에
@@ -1436,5 +1437,87 @@ describe('connectAskOutcome', () => {
   it('decisionOrMissingNode_refuses', () => {
     expect(connectAskOutcome(src, 'pick', 'help')).toBe(src)
     expect(connectAskOutcome(src, 'nope', 'help')).toBe(src)
+  })
+})
+
+// WP-2196 — 서랍 편집이 손대지 않은 흐름 목록 표기를 `[ a, b ]` 로 바꾸지 않는다
+describe('graphYaml_흐름배열표기보존', () => {
+  it('이름만 고치면 name 줄만 바뀐다', () => {
+    const y = SPEC.replace('    role: lead\n', '    role: lead\n    requires: [one, two]\n')
+    const out = updateNode(y, 'triage', { name: '분류B' })
+    expect(lineDiff(y, out)).toHaveLength(1)
+    expect(out).toContain('    requires: [one, two]')
+    expect(out).toContain(CANARY)
+  })
+
+  it('새 requires 값은 공백 없는 [q, z] 이고 기존 흐름 맵 표기는 유지된다', () => {
+    const out = updateNode(SPEC, 'dev', { requires: ['q', 'z'] })
+    expect(out).toContain('    requires: [q, z]')
+    expect(out).not.toContain('[ q')
+    expect(out).toContain('submitted: { to: review, assignTo: lead }')
+    expect(out).toContain(CANARY)
+    expect(parse(out).nodes.dev.requires).toEqual(['q', 'z'])
+  })
+})
+
+describe('graphYaml_흐름배열표기보존 — 기존 표기·dump 대체 경로(WP-2196)', () => {
+  it('손대지 않은 use·options·흐름 맵 줄은 requires 편집에도 그대로다', () => {
+    const y = SPEC.replace('    role: lead\n', '    role: lead\n    use: [s]\n    options: [큼, 작음]\n')
+    const out = updateNode(y, 'triage', { requires: ['q', 'z'] })
+    expect(out).toContain('    use: [s]')
+    expect(out).toContain('    options: [큼, 작음]')
+    expect(out).toContain('    requires: [q, z]')
+    expect(out).toContain('  done: { type: end }')
+    expect(out).toContain(CANARY)
+  })
+
+  it('unpadScalarSeqs — 스칼라 목록만 공백을 뺀다(객체 배열·괄호 든 글자는 그대로)', () => {
+    expect(unpadScalarSeqs('a: [ x, y ]')).toBe('a: [x, y]')
+    expect(unpadScalarSeqs('  - k: [ 큼 ]')).toBe('  - k: [큼]')
+    expect(unpadScalarSeqs('a: [ { a: 1 } ]')).toBe('a: [ { a: 1 } ]')
+    expect(unpadScalarSeqs('a: [ "x]y", z ]')).toBe('a: [ "x]y", z ]')
+    expect(unpadScalarSeqs('a: [ [ 1 ], 2 ]')).toBe('a: [ [ 1 ], 2 ]')
+  })
+
+  it('unpadScalarSeqs — 블록 스칼라 본문은 글자 그대로 둔다', () => {
+    const y = ['n:', '  instructions: |', '    예시 note: [ a, b ]', '', '    note: [ c ]', '  tags: [ d ]', '  folded: >-  # 주석', '    k: [ e ]', ''].join('\n')
+    const out = unpadScalarSeqs(y)
+    expect(out).toContain('    예시 note: [ a, b ]')
+    expect(out).toContain('    note: [ c ]')
+    expect(out).toContain('    k: [ e ]')
+    expect(out).toContain('  tags: [d]') // 블록이 끝난 뒤 줄은 처리한다
+  })
+})
+
+describe('unpadScalarSeqs 후속 보강(WP-2196)', () => {
+  it('따옴표가 든 줄은 건드리지 않는다', () => {
+    expect(unpadScalarSeqs('a: [ "x ]y", z ]')).toBe('a: [ "x ]y", z ]')
+    expect(unpadScalarSeqs('k: [ a, " ]" ]')).toBe('k: [ a, " ]" ]')
+  })
+
+  it('- key: | 블록은 키 열을 기준으로 끝난다', () => {
+    const out = unpadScalarSeqs('  - instructions: |\n      body: [ x ]\n    tags: [ a ]')
+    expect(out).toBe('  - instructions: |\n      body: [ x ]\n    tags: [a]')
+  })
+
+  it('표시자가 아닌 끝 | 는 블록을 시작하지 않는다', () => {
+    expect(unpadScalarSeqs('name: a |\n  x: [ b ]')).toBe('name: a |\n  x: [b]')
+    expect(unpadScalarSeqs('outcomes:  # 갈래 |\n  x: [ b ]')).toBe('outcomes:  # 갈래 |\n  x: [b]')
+  })
+})
+
+describe('unpadScalarSeqs 반려 수정(WP-2196)', () => {
+  it('여러 줄 큰따옴표 문자열의 이어지는 줄은 그대로다', () => {
+    const y = 'n:\n  instructions: "첫 줄\n    예: [ a, b ] 를 그대로"\n  tags: [ d ]'
+    expect(unpadScalarSeqs(y)).toBe('n:\n  instructions: "첫 줄\n    예: [ a, b ] 를 그대로"\n  tags: [d]')
+  })
+
+  it('작은따옴표 여러 줄도 그대로다', () => {
+    const y = "n:\n  note: 'a\n    k: [ x ]'\n  tags: [ d ]"
+    expect(unpadScalarSeqs(y)).toBe("n:\n  note: 'a\n    k: [ x ]'\n  tags: [d]")
+  })
+
+  it('흐름 맵 안 스칼라 목록도 공백을 뺀다', () => {
+    expect(unpadScalarSeqs('  o: { to: review, use: [ s ] }')).toBe('  o: { to: review, use: [s] }')
   })
 })
