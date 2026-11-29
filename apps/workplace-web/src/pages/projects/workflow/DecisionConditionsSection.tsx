@@ -58,10 +58,15 @@ function firstCompare(type: string, options: string[] | undefined): { op: Compar
 /**
  * 비교를 바꿀 때 넘길 값 — 비교가 값을 정해 두면(체크박스·URL·비어 있으면) 그 값, 아니면 지금 값을 잇는다.
  * 비어 있으면(불리언)에서 다른 비교로 오면 빈 글로 시작한다 — 같은 유형 안의 값 비교끼리는 적은 값을 잃지 않게 한다.
+ * 텍스트 출력이면 값을 늘 글로 잇는다 — YAML 에 `contains: 2026` 처럼 따옴표 없이 적힌 값은 수로 읽혀,
+ * 그대로 같으면으로 옮기면 수 2026 이 되어 글 출력과 맞지 않았다(리뷰 후속, PR #1956).
  */
-function valueForCompare(fixed: boolean | undefined, current: ContextBranchCondition): ConditionValue {
+function valueForCompare(fixed: boolean | undefined, current: ContextBranchCondition, outputType: string): ConditionValue {
   if (fixed !== undefined) return fixed
   if (current.op === 'empty' || current.value === undefined || typeof current.value === 'boolean') return ''
+  if (outputType === 'string') return String(current.value)
+  // 숫자 출력이면 따옴표로 적힌 수(`equals: "5"`)를 수로 옮긴다 — 글 그대로 이상·미만으로 옮기면 수 비교가 맞지 않는다
+  if (outputType === 'number' && typeof current.value === 'string') return numberInput(current.value)
   return current.value
 }
 
@@ -290,7 +295,7 @@ function ConditionSentenceFields({ n, condition, op, info, candidates, readOnly,
           disabled={readOnly}
           onChange={(v) => {
             const picked = compares[Number(v)]
-            if (picked) onUpdate({ op: picked.key, value: valueForCompare(picked.value, condition) })
+            if (picked) onUpdate({ op: picked.key, value: valueForCompare(picked.value, condition, info.type) })
           }}
         />
       )}
@@ -360,9 +365,13 @@ export function DecisionConditionsSection({ nodeKey, yaml, graph, readOnly, onCh
             onClick={() => {
               const first = candidates[0]
               if (!first || !newTarget) return
+              // 거절돼 YAML 이 그대로면(conditions 가 사람이 쓴 목록 아닌 값 등) 아무것도 하지 않는다 — 펼침 표시를 먼저 남기면
+              // 뒤에 그 순번에 생긴 줄이 저절로 펼쳐진다(리뷰 후속, PR #1956)
+              const next = addDecisionCondition(yaml, nodeKey, { context: first.context, ...firstCompare(first.type, first.options), to: newTarget.key })
+              if (next === yaml) return
               // 새 줄은 펼친 채 시작한다 — 끝에 붙으므로 지금 줄 수가 새 줄의 순번
               setOpen(conditions.length, true)
-              onChange(addDecisionCondition(yaml, nodeKey, { context: first.context, ...firstCompare(first.type, first.options), to: newTarget.key }))
+              onChange(next)
             }}
           >+ 조건</Button>
         </DisabledReasonTooltip>

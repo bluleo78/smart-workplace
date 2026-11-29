@@ -268,3 +268,47 @@ it('readOnly_disablesControls', async () => {
   expect(within(section()).getByRole('button', { name: '아래로' })).toBeDisabled()
   expect(within(section()).getByRole('button', { name: '조건 1 삭제' })).toBeDisabled()
 })
+
+it('textOutput_changeCompare_keepsNumericLookingValueAsText', async () => {
+  // 리뷰 후속(PR #1956) — 텍스트 출력의 「2026」 을 들어 있으면 → 같으면으로 바꿔도 글 그대로(수 2026 이 되면 텍스트 출력과 맞지 않는다)
+  const y = YAML.replace('- { when: { context: classify.size, equals: 큼 }, to: plan }', '- { when: { context: classify.area, contains: 2026 }, to: plan }')
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness initial={y} onYaml={onYaml} />)
+  await userEvent.click(heads()[0])
+  const compare = within(section()).getByRole('combobox', { name: '조건 1 비교 고르기' })
+  fireEvent.change(compare, { target: { value: options(compare).indexOf('와(과) 같으면').toString() } })
+  expect(conditionsOf(onYaml.mock.lastCall![0])[0].when).toEqual({ context: 'classify.area', equals: '2026' })
+})
+
+it('textOutput_typedNumericText_thenChangeCompare_staysText', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness onYaml={onYaml} />)
+  await userEvent.click(heads()[0])
+  fireEvent.change(within(section()).getByRole('combobox', { name: '조건 1 출력 고르기' }), { target: { value: 'classify.area' } })
+  fireEvent.change(within(section()).getByRole('textbox', { name: '조건 1 값' }), { target: { value: '2026' } })
+  const compare = within(section()).getByRole('combobox', { name: '조건 1 비교 고르기' })
+  fireEvent.change(compare, { target: { value: options(compare).indexOf('이(가) 들어 있으면').toString() } })
+  expect(conditionsOf(onYaml.mock.lastCall![0])[0].when).toEqual({ context: 'classify.area', contains: '2026' })
+  fireEvent.change(compare, { target: { value: options(compare).indexOf('와(과) 같으면').toString() } })
+  expect(conditionsOf(onYaml.mock.lastCall![0])[0].when).toEqual({ context: 'classify.area', equals: '2026' })
+})
+
+it('addCondition_refused_doesNotLeaveNewRowOpen', async () => {
+  // 리뷰 후속(PR #1956) — 「+ 조건」 이 거절돼 YAML 이 그대로면(conditions 가 사람이 쓴 목록 아닌 값) 새 줄 펼침을 남기지 않는다.
+  const y = YAML.replace(/ {4}conditions:\n(?: {6}- .*\n){2}/, '    conditions: 사람이 쓴 값\n')
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness initial={y} onYaml={onYaml} />)
+  fireEvent.click(within(section()).getByRole('button', { name: '+ 조건' }))
+  expect(onYaml).not.toHaveBeenCalled()
+})
+
+it('numberOutput_quotedNumber_changeCompare_writesNumber', async () => {
+  // 숫자 출력에 따옴표로 적힌 「5」 를 이상으로 바꾸면 수 5 로 옮긴다
+  const y = YAML.replace('- { when: { context: classify.hours, gte: 8 }, to: plan }', '- { when: { context: classify.hours, equals: "5" }, to: plan }')
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness initial={y} onYaml={onYaml} />)
+  await userEvent.click(heads()[1])
+  const compare = within(section()).getByRole('combobox', { name: '조건 2 비교 고르기' })
+  fireEvent.change(compare, { target: { value: options(compare).indexOf('이상').toString() } })
+  expect(conditionsOf(onYaml.mock.lastCall![0])[1].when).toEqual({ context: 'classify.hours', gte: 5 })
+})
