@@ -88,7 +88,9 @@ class RequireWebSessionTest extends IntegrationTestBase {
             new String[] {"POST", "/api/v1/admin/agents/" + targetId + "/repo-credentials"},
             new String[] {
               "DELETE", "/api/v1/admin/agents/" + targetId + "/repo-credentials/" + MISSING_ID
-            });
+            },
+            // 개인 비서 Gen:iA 브라우저 로그인 시작(WP-2174) — 외부 로그인 진행을 만드는 동작이라 웹 세션에서만
+            new String[] {"POST", "/api/v1/users/me/assistant/genia-logins"});
     for (String[] c : calls) {
       ResponseEntity<String> res = send(pat, HttpMethod.valueOf(c[0]), c[1], "{}");
       assertThat(res.getStatusCode()).as(c[0] + " " + c[1]).isEqualTo(HttpStatus.FORBIDDEN);

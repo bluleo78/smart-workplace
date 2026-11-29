@@ -349,6 +349,72 @@ describe('OpencodeRunner.stream', () => {
     expect(events[0]).toEqual({ type: 'text_delta', text: '!!!', parentToolUseId: null });
   });
 
+  // WP-2174: reasoning-only 응답 빈 답 방어 — 모델이 답을 text 파트가 아니라 reasoning 에만 남긴 실행에서
+  // session.idle 결과가 빈칸이 되지 않아야 한다(개인 비서 Gen:iA 로그인 모델의 실측 결함).
+  describe('reasoning-only 응답 빈 답 방어(WP-2174)', () => {
+    const asst = (id: string, sessionID = 'sess-1') => ({
+      type: 'message.updated',
+      properties: { info: { id, sessionID, role: 'assistant', tokens: { input: 0, output: 0 } } },
+    });
+    const reasoning = (id: string, messageID: string, text: string, sessionID = 'sess-1') => ({
+      type: 'message.part.updated',
+      properties: { part: { id, sessionID, messageID, type: 'reasoning', text } },
+    });
+    const text = (id: string, messageID: string, t: string, sessionID = 'sess-1') => ({
+      type: 'message.part.updated',
+      properties: { part: { id, sessionID, messageID, type: 'text', text: t } },
+    });
+    const run = async (pushes: unknown[]) => {
+      const es = makeEventStream();
+      eventSubscribe.mockResolvedValue({ stream: es.stream });
+      for (const p of pushes) es.push(p as never);
+      es.push({ type: 'session.idle', properties: { sessionID: 'sess-1' } });
+      const events: RunnerEvent[] = [];
+      await new OpencodeRunner().stream(baseInput(), (e) => events.push(e)).done;
+      return events;
+    };
+
+    it('text 파트 없이 reasoning 만 온 뒤 idle → 결과가 빈칸이 아니라 reasoning 텍스트다', async () => {
+      const events = await run([
+        asst('m1'),
+        reasoning('r1', 'm1', '사용자 질문을 분석한다. 매출은 12억으로 보인다.'),
+      ]);
+      expect(events.at(-1)).toEqual({
+        type: 'result',
+        ok: true,
+        text: '사용자 질문을 분석한다. 매출은 12억으로 보인다.',
+        usage: { inputTokens: 0, outputTokens: 0 },
+      });
+    });
+
+    it('같은 reasoning part 가 갱신되면 마지막(누적) 텍스트를 답으로 쓴다', async () => {
+      const events = await run([
+        asst('m1'),
+        reasoning('r1', 'm1', '일단 생각'),
+        reasoning('r1', 'm1', '일단 생각. 결론: 답은 42.'),
+      ]);
+      expect(events.at(-1)).toMatchObject({ type: 'result', ok: true, text: '일단 생각. 결론: 답은 42.' });
+    });
+
+    it('text 와 reasoning 이 다 있으면 기존 text 가 그대로 답이다(reasoning 을 덮지 않는다)', async () => {
+      const events = await run([
+        asst('m1'),
+        reasoning('r1', 'm1', '생각 thoughts'),
+        text('p1', 'm1', '매출은 12억입니다.'),
+      ]);
+      expect(events.at(-1)).toMatchObject({ type: 'result', ok: true, text: '매출은 12억입니다.' });
+    });
+
+    it('자식(서브에이전트) 세션의 reasoning 은 primary 답이 되지 않는다 — result 텍스트는 primary 글만', async () => {
+      const events = await run([
+        { type: 'session.created', properties: { info: { id: 'child-1', parentID: 'sess-1' } } },
+        asst('c1', 'child-1'),
+        reasoning('r1', 'c1', '하위 생각', 'child-1'),
+      ]);
+      expect(events.at(-1)).toMatchObject({ type: 'result', ok: true, text: '' });
+    });
+  });
+
   // WP-262: 실제 opencode 순서 — pending 은 인자 스트리밍 중이라 input {}, running 에서 채워진다(라이브 실측).
   it('tool part 전이(pending{}→running→completed) → running 의 실제 인자로 tool_use/tool_done + onTool 미러', async () => {
     const es = makeEventStream();

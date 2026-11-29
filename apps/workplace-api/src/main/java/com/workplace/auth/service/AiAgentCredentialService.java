@@ -3,6 +3,7 @@ package com.workplace.auth.service;
 import com.workplace.audit.service.AuditLogService;
 import com.workplace.auth.dto.ActiveCredentialRef;
 import com.workplace.auth.dto.AiAgentCredentialRow;
+import com.workplace.auth.dto.GeniaLoginMeta;
 import com.workplace.auth.dto.OAuthTokenMetaResponse;
 import com.workplace.auth.dto.ProviderCredentialRedeemResponse;
 import com.workplace.auth.exception.InvalidProviderCredentialException;
@@ -21,6 +22,11 @@ import com.workplace.user.dto.UserKind;
 import com.workplace.user.dto.UserResponse;
 import com.workplace.user.exception.UserNotFoundException;
 import com.workplace.user.repository.UserRepository;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -76,6 +82,19 @@ public class AiAgentCredentialService {
     return register(callerId, agentUserId, provider, plaintextSecret, label, model, null);
   }
 
+  /** 로그인 메타 없는 등록(WP-2174, geniaLogin=null) — 기존 anthropic·opencode 호출부가 그대로 쓴다. */
+  public OAuthTokenMetaResponse register(
+      Long callerId,
+      Long agentUserId,
+      String provider,
+      String plaintextSecret,
+      String label,
+      String model,
+      String workspaceId) {
+    return register(
+        callerId, agentUserId, provider, plaintextSecret, label, model, workspaceId, null);
+  }
+
   /**
    * AGENT 에 새 자격증명 등록 — 기존 active 가 있으면 자동 revoke.
    *
@@ -86,6 +105,10 @@ public class AiAgentCredentialService {
    * <p>workspaceId(WP-1496)는 Anthropic 워크스페이스 ID — anthropic 토큰에 선택(앞뒤 공백 제거, 비면 null, 공백 문자
    * 없음·128자 이내). anthropic 토큰은 저장 전에 ai-agent 모델 조회로 키와 워크스페이스가 맞는지 확인한다 — 워크스페이스 ID 필요·거절이면 400 이고
    * 기존 연결은 그대로 남는다. 다른 provider 는 workspaceId 를 버린다(null 저장).
+   *
+   * <p>geniaLogin(WP-2174)은 Gen:iA 로그인 메타(선택) — 있으면 login_source·login_email·login_expires_at 3칸에
+   * 기록하고, 없으면(NULL) 셋 다 NULL 로 넣는다. 기존 active 는 revoke 후 insert 로 새 행을 세우므로 메타 없는 등록이 옛 메타를 자연스럽게
+   * 씻는다(연결됨 화면에 옛 이메일·만료일이 남지 않음).
    */
   public OAuthTokenMetaResponse register(
       Long callerId,
@@ -94,7 +117,8 @@ public class AiAgentCredentialService {
       String plaintextSecret,
       String label,
       String model,
-      String workspaceId) {
+      String workspaceId,
+      GeniaLoginMeta geniaLogin) {
     UserResponse agent = assertAgent(agentUserId);
     // WP-1163: 개인 비서의 연결은 주인만 등록·재발급한다 — 관리자 경로(AdminProviderCredentialController)도 이 메서드를 쓰므로
     // 등록 지점 한 곳에서 막는다. 남이 바꾸면 주인의 대화가 주인 모르게 그 사람의 연결로 나간다(403). 회수는 정리 수단으로 남긴다.
@@ -156,7 +180,26 @@ public class AiAgentCredentialService {
     repo.revokeActive(agentUserId); // 기존 active 가 있으면 회수 (없으면 noop)
 
     String encrypted = encryptionService.encrypt(plaintextSecret);
-    Long id = repo.insert(agentUserId, provider, encrypted, label, callerId, storedWorkspaceId);
+    // WP-2174: Gen:iA 로그인 메타 — 비밀 아닌 이메일·만료일만 기록한다. 로그인 정보가 없으면(다른 provider 재등록) 셋 다 NULL 로
+    // 넣어, revoke+insert 가 새 행을 세우는 김에 옛 메타가 남지 않게 한다(완료 기준 4).
+    // providerId 가 genia 인 등록에만 남긴다 — 다른 provider 에 붙으면 「Gen:iA 로그인」 배지가 그 연결을 오도하므로
+    // 버린다(workspaceId 가 다른 provider 에서 null 로 저장되는 것과 같은 규칙).
+    GeniaLoginMeta loginMeta = AgentProviders.GENIA.equals(providerId) ? geniaLogin : null;
+    String loginSource = loginMeta != null ? AgentProviders.GENIA : null;
+    String loginEmail = loginMeta != null ? Texts.stripToNull(loginMeta.email()) : null;
+    LocalDateTime loginExpiresAt =
+        loginMeta != null ? toLoginLocalDateTime(parseLoginExpiresAt(loginMeta.expiresAt())) : null;
+    Long id =
+        repo.insert(
+            agentUserId,
+            provider,
+            encrypted,
+            label,
+            callerId,
+            storedWorkspaceId,
+            loginSource,
+            loginEmail,
+            loginExpiresAt);
 
     // opencode→anthropic 전환처럼 provider 가 바뀌면 이전 provider 형식의 model 문자열
     // (예: "amazon-bedrock-openai/google.gemma-...")이 새 provider 에는 무의미해진다. anthropic 은
@@ -670,7 +713,38 @@ public class AiAgentCredentialService {
     String baseUrl = "opencode".equals(row.provider()) ? extractBaseUrl(row) : null;
     String account = AgentProviders.isLogin(row.provider()) ? extractAccount(row) : null;
     return new OAuthTokenMetaResponse(
-        row.id(), row.provider(), baseUrl, account, row.label(), row.createdAt(), row.lastUsedAt());
+        row.id(),
+        row.provider(),
+        baseUrl,
+        account,
+        row.label(),
+        row.createdAt(),
+        row.lastUsedAt(),
+        row.loginSource(),
+        row.loginEmail(),
+        row.loginExpiresAt());
+  }
+
+  /**
+   * 로그인 만료 원문(ISO-8601) → Instant(WP-2174). 오프셋(Z 포함)이 없으면 400 — 없는 시간대를 임의로 해석해 만료 시각을 어긋나게 저장하지
+   * 않는다. 비어 있으면 null(만료 없음).
+   */
+  private static Instant parseLoginExpiresAt(String raw) {
+    if (raw == null || raw.isBlank()) return null;
+    try {
+      return OffsetDateTime.parse(raw.trim()).toInstant();
+    } catch (DateTimeParseException e) {
+      throw new InvalidProviderCredentialException(
+          "geniaLogin.expiresAt 은 오프셋이 있는 ISO-8601 시각이어야 합니다");
+    }
+  }
+
+  /**
+   * Instant → login_expires_at(TIMESTAMP, 타임존 없음)의 LocalDateTime — 서버 기본 시간대로 변환해 기록한다. 응답 복원도 같은
+   * 시간대로 왕복하므로 오프셋 손실 없이 제자리로 돌아온다.
+   */
+  private static LocalDateTime toLoginLocalDateTime(Instant instant) {
+    return instant == null ? null : LocalDateTime.ofInstant(instant, ZoneId.systemDefault());
   }
 
   private String extractAccount(AiAgentCredentialRow row) {

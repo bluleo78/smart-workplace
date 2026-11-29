@@ -251,6 +251,10 @@ export class OpencodeRunner implements AgentRunner {
         // 매칭이 영영 실패 — 실측 버그(도구 카드가 계속 "실행중"에 머묾).
         const toolSeq = new Map<string, number>();
         let fullText = '';
+        // WP-2174: reasoning-only 응답 빈 답 방어 — 모델이 답을 text 파트가 아니라 reasoning 에만 남긴 실행에서
+        // session.idle 결과가 빈칸이 되지 않게, 마지막으로 온 reasoning part 의 텍스트를 따로 모아 둔다.
+        // text 가 있으면 이 버퍼는 보지 않는다(우선순위: 기존 text > reasoning 폴백).
+        let reasoningFallback = '';
         // WP-1828: 메시지 id → 그 메시지의 사용량. 같은 메시지의 message.updated 는 스트리밍 중 여러 번 오므로 id 로 덮어쓰고,
         // result 를 낼 때 모든 메시지 합을 usage 로 낸다(claude-sdk 의 실행 전체 누적값과 같은 의미).
         const usageByMessage = new Map<string, RunnerUsage>();
@@ -264,7 +268,10 @@ export class OpencodeRunner implements AgentRunner {
         };
         // result 이벤트는 한 곳에서 낸다 — usage 는 지금까지 모인 모든 메시지의 합이다.
         const emitResult = (ok: boolean, text: string | null): void => {
-          onEvent({ type: 'result', ok, text, usage: sumRunnerUsage(usageByMessage.values()) });
+          // WP-2174: 성공했는데 답이 비면(빈 답) 마지막 reasoning 텍스트를 답으로 쓴다 — 기존 text 가 있으면 그대로.
+          // 실패(ok=false)의 부분 텍스트는 reasoning 으로 덮지 않는다 — 실패 결과가 성공처럼 읽히면 안 된다.
+          const body = ok ? text || reasoningFallback : text;
+          onEvent({ type: 'result', ok, text: body, usage: sumRunnerUsage(usageByMessage.values()) });
         };
         let seq = 0;
 
@@ -332,6 +339,18 @@ export class OpencodeRunner implements AgentRunner {
                 if (!isChildSession) fullText += delta;
                 onEvent({ type: 'text_delta', text: delta, parentToolUseId });
               }
+              continue;
+            }
+
+            // WP-2174: reasoning 텍스트는 화면으로 스트리밍하지 않고 결과 폴백에만 모은다 — 모델이 답을
+            // reasoning 에만 남긴 실행(빈 text)의 빈 답 방어. 가드는 text 와 같은 규칙: assistant 메시지가
+            // 아니면(user echo·압축 요약) 무시하고, 자식(서브에이전트) 세션 글은 result 텍스트에 넣지 않는다.
+            if (part.type === 'reasoning') {
+              if (!assistantMessageIds.has(part.messageID)) continue;
+              if (isChildSession) continue;
+              // part.text 는 갱신마다 그 part 의 누적 전체라 델타 합성 없이 그대로 덮어써도 된다
+              // (마지막으로 온 reasoning part 의 최종 텍스트가 답이 된다).
+              if (part.text) reasoningFallback = part.text;
               continue;
             }
 

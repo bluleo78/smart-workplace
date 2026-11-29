@@ -60,6 +60,25 @@ class GeniaLoginClientTest {
     assertThat(body.size()).isEqualTo(2);
   }
 
+  /**
+   * 운영과 같은 빌더({@link GeniaLoginHttpConfig#clientBuilder()})로 만든 클라이언트도 본문이 JSON 객체로 나간다 — byte[]
+   * 본문이 Jackson 에 다시 직렬화돼 Base64 문자열이 되면 Gen:iA 서버가 400 으로 거절해 로그인이 시작되지 않는다(WP-2174).
+   */
+  @Test
+  void start_withGeniaLoginConfigBuilder_sendsJsonObjectBody() throws Exception {
+    server.enqueue(LOGIN, 200, "{\"authorize_url\":\"https://x/a\",\"state\":\"st\"}");
+    GeniaLoginClient outbound =
+        new GeniaLoginClient(
+            GeniaLoginHttpConfig.clientBuilder().build(), server.url(), "genia-works");
+    outbound.start("abc");
+    var req = server.requests.get(0);
+    JsonNode body = MAPPER.readTree(req.body());
+    assertThat(body.isObject()).isTrue();
+    assertThat(body.get("code_challenge").asString()).isEqualTo("abc");
+    assertThat(body.get("client").asString()).isEqualTo("genia-works");
+    assertThat(body.size()).isEqualTo(2);
+  }
+
   @Test
   void start_parsesAuthorizeUrlStateIntervalExpiry() throws Exception {
     server.enqueue(

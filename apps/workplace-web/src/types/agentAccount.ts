@@ -94,16 +94,30 @@ export interface GeniaLoginStartRequest {
 }
 
 /**
- * Gen:iA 브라우저 로그인 진행 응답 — 비밀값(code_verifier·state·토큰)은 실리지 않는다.
+ * Gen:iA 브라우저 로그인 진행 응답 — 비밀값(code_verifier·state)은 실리지 않는다.
  * authorizeUrl 은 대기(PENDING) 중에만 값이 있고, accountId·accountEmail 은 성공 때, errorMessage 는 실패 때 채워진다.
  */
 export interface GeniaLoginResponse {
   id: string;
   status: GeniaLoginStatus;
   authorizeUrl: string | null;
-  /** 진행이 끝나는 시각(ISO Instant). */
+  /** 진행이 끝나는 시각(PENDING)·토큰 만료 시각(SUCCEEDED, 개인 비서) — 같은 필드명에 상태별 의미(WP-2174). */
   expiresAt: string;
   accountId: number | null;
   accountEmail: string | null;
   errorMessage: string | null;
+  /** 개인 비서(MY_ASSISTANT) 성공 때 Gen:iA access token — 첫 응답에만 실려 가고 그 뒤 서버가 회수한다. 관리자 진행은 null. */
+  accessToken: string | null;
+  /** Gen:iA API 기준 주소(서버가 계산) — 웹이 모델 프로브·등록에 그대로 쓴다(WP-2174). */
+  baseURL: string | null;
+}
+
+/**
+ * Gen:iA 로그인 성공 결과(WP-2174) — `onSucceeded` 콜백이 화면에 넘기는 값.
+ * 개인 비서는 여기서 받은 토큰·만료·주소로 등록(PUT)을 완성하고, 관리자 진행은 쓰지 않는다.
+ */
+export interface GeniaLoginSucceeded {
+  accessToken: string | null;
+  expiresAt: string;
+  baseURL: string | null;
 }

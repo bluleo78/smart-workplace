@@ -1,6 +1,7 @@
 package com.workplace.auth.service;
 
 import com.workplace.auth.dto.AssistantStatusResponse;
+import com.workplace.auth.dto.GeniaLoginMeta;
 import com.workplace.auth.dto.OAuthTokenMetaResponse;
 import com.workplace.auth.dto.UpdateAssistantSettingsRequest;
 import com.workplace.auth.outbound.PersonalAssistantDisabled;
@@ -12,6 +13,7 @@ import com.workplace.global.util.PersonNames;
 import com.workplace.role.repository.RoleRepository;
 import com.workplace.tenant.repository.MembershipRepository;
 import com.workplace.user.repository.UserRepository;
+import java.time.Instant;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -42,6 +44,9 @@ public class PersonalAssistantService {
    * 자격증명 등록/교체 — 개인 AGENT 가 없으면 자동 생성한 뒤 active 자격증명을 등록(기존 active 는 자동 revoke).
    * provider='opencode' 이면 model 이 필수(credentialService.register 가 검증 + assistant_config.model 함께
    * upsert). workspaceId(WP-1496)는 Anthropic 워크스페이스 ID(선택) — 검증·등록 확인은 credentialService 가 한다.
+   *
+   * <p>geniaLogin(WP-2174)은 Gen:iA 로그인 메타(선택) — 웹이 로그인 성공 응답에서 받은 이메일·만료일을 등록 PUT 에 실어 오면 자격증명 행에
+   * 기록하고, 없으면(다른 provider 재등록) NULL 로 씻는다.
    */
   public void registerCredential(
       long callerId,
@@ -49,10 +54,22 @@ public class PersonalAssistantService {
       String plaintextSecret,
       String label,
       String model,
-      String workspaceId) {
+      String workspaceId,
+      GeniaLoginMeta geniaLogin) {
     long agentId = ensurePersonalAgent(callerId);
     credentialService.register(
-        callerId, agentId, provider, plaintextSecret, label, model, workspaceId);
+        callerId, agentId, provider, plaintextSecret, label, model, workspaceId, geniaLogin);
+  }
+
+  /** 로그인 메타 없는 등록(WP-2174, geniaLogin=null) — 기존 호출부·테스트가 그대로 쓴다. */
+  public void registerCredential(
+      long callerId,
+      String provider,
+      String plaintextSecret,
+      String label,
+      String model,
+      String workspaceId) {
+    registerCredential(callerId, provider, plaintextSecret, label, model, workspaceId, null);
   }
 
   /** 워크스페이스 ID 를 지정하지 않는 등록(WP-1496, workspaceId=null) — 테스트 등 워크스페이스 ID 를 받지 않는 호출이 쓴다. */
@@ -110,7 +127,8 @@ public class PersonalAssistantService {
     var agentOpt = personalRepo.findAgentId(callerId);
     if (agentOpt.isEmpty()) {
       return new AssistantStatusResponse(
-          false, null, null, null, null, null, null, null, null, null, null, null);
+          false, null, null, null, null, null, null, null, null, null, null, null, null, null,
+          null);
     }
     long agentId = agentOpt.get();
 
@@ -124,6 +142,16 @@ public class PersonalAssistantService {
     var lastUsedAt = metaOpt.map(OAuthTokenMetaResponse::lastUsedAt).orElse(null);
     String provider = metaOpt.map(OAuthTokenMetaResponse::provider).orElse(null);
     String baseUrl = metaOpt.map(OAuthTokenMetaResponse::baseUrl).orElse(null);
+    // WP-2174: Gen:iA 로그인 메타 병합 — 연결됨 화면이 로그인 출처·이메일·만료일을 그대로 읽는다(직접 붙인 연결은 셋 다 null).
+    String loginSource = metaOpt.map(OAuthTokenMetaResponse::loginSource).orElse(null);
+    String loginEmail = metaOpt.map(OAuthTokenMetaResponse::loginEmail).orElse(null);
+    // 만료 시각은 ISO-8601(UTC) 문자열로 — login_expires_at(TIMESTAMP) 은 쓸 때·읽을 때 같은 서버 기본 시간대로 왕복해
+    // 오프셋 손실이 없고, 출력은 Instant 표기라 다른 Instant 필드(tokenLastUsedAt 등)와 같은 꼴이 된다.
+    String loginExpiresAt =
+        metaOpt
+            .flatMap(m -> Optional.ofNullable(m.loginExpiresAt()))
+            .map(Instant::toString)
+            .orElse(null);
 
     // 비서 표시 이름 — 프로필 화면 프리필/표시용.
     String name = userRepository.findById(agentId).map(u -> u.name()).orElse(null);
@@ -145,7 +173,10 @@ public class PersonalAssistantService {
         c.suggestionModel(),
         suggestionModelAuto,
         credentialService.findModelVision(agentId, model),
-        limitWaitUntil);
+        limitWaitUntil,
+        loginSource,
+        loginEmail,
+        loginExpiresAt);
   }
 
   /**

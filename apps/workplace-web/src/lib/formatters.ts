@@ -118,6 +118,17 @@ export function formatDateOnly(dateStr: string | null | undefined): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
+/**
+ * UTC 날짜 문자열이 지금보다 지났는지(만료 판정) — 렌더 중 `Date.now()` 직접 호출은
+ * `react-hooks/purity`(React Compiler) 오류라 날짜 비교는 이 보조 함수로만 한다(WP-2174).
+ * null/undefined·파싱 실패는 지나지 않은 것으로 본다 — 호출부가 「예정」 문구를 그대로 두게.
+ */
+export function isUtcDatePast(dateStr: string | null | undefined): boolean {
+  if (!dateStr) return false;
+  const t = parseUtcDate(dateStr).getTime();
+  return !Number.isNaN(t) && t < Date.now();
+}
+
 /** 목록의 빈 값 기호(U+2014) — 마감·날짜 등 값이 없는 칸은 이 하나로 통일한다(WP-919). */
 export const EMPTY_GLYPH = '—';
 

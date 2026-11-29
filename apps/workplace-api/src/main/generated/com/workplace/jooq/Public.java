@@ -608,7 +608,8 @@ public class Public extends SchemaImpl {
     public final FileSecurityCheck FILE_SECURITY_CHECK = FileSecurityCheck.FILE_SECURITY_CHECK;
 
     /**
-     * Gen:iA 로그인(디바이스 코드 흐름) 세션 — 사용자당 한 건, 여러 파드 중 임대를 잡은 곳만 폴링
+     * Gen:iA 로그인(디바이스 코드 흐름) 세션 — 사용자·대상(save_target)당 한 건, 여러 파드 중 임대를 잡은 곳만
+     * 폴링
      */
     public final GeniaLoginSession GENIA_LOGIN_SESSION = GeniaLoginSession.GENIA_LOGIN_SESSION;
 

@@ -68,6 +68,23 @@ describe('POST /models/list', () => {
     expect(res.body).toEqual({ models: [{ id: 'model-a' }, { id: 'model-b' }] });
   });
 
+  // WP-2174: Gen:iA /v1/models 항목의 api 표시는 응답에 그대로 — workplace-api 가 responses 모델을 걸러낼 수 있다.
+  it('upstream 항목의 api 필드를 그대로 싣고, 없는 항목은 필드를 실지 않는다', async () => {
+    nock('https://api.test')
+      .get('/models')
+      .reply(200, {
+        data: [{ id: 'gpt-6-luna', api: 'responses' }, { id: 'gpt-4o' }],
+      });
+    const res = await request(app())
+      .post('/models/list')
+      .set(AUTH)
+      .send({ options: { baseURL: 'https://api.test', apiKey: 'sk-x' } });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ models: [{ id: 'gpt-6-luna', api: 'responses' }, { id: 'gpt-4o' }] });
+    // api 없는 항목은 필드 자체가 없다(기존 응답 형태 그대로 — null 도 아님).
+    expect(res.body.models[1]).not.toHaveProperty('api');
+  });
+
   it('네트워크 오류 → 502', async () => {
     nock('https://api.test').get('/models').replyWithError('연결 거부');
     const res = await request(app())

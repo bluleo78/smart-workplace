@@ -6,6 +6,7 @@ package com.workplace.jooq.tables.records;
 
 import com.workplace.jooq.tables.AiAgentCredential;
 
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 
 import org.jooq.Record1;
@@ -160,6 +161,54 @@ public class AiAgentCredentialRecord extends UpdatableRecordImpl<AiAgentCredenti
         return (String) get(9);
     }
 
+    /**
+     * Setter for <code>public.ai_agent_credential.login_source</code>. 자격증명을 얻은
+     * 로그인 출처 — genia(브라우저 로그인). 직접 붙인 키는 NULL
+     */
+    public void setLoginSource(String value) {
+        set(10, value);
+    }
+
+    /**
+     * Getter for <code>public.ai_agent_credential.login_source</code>. 자격증명을 얻은
+     * 로그인 출처 — genia(브라우저 로그인). 직접 붙인 키는 NULL
+     */
+    public String getLoginSource() {
+        return (String) get(10);
+    }
+
+    /**
+     * Setter for <code>public.ai_agent_credential.login_email</code>. 로그인으로 확인한
+     * 계정 이메일(비밀 아님) — 연결됨 화면·상태 조회에 복호화 없이 쓴다
+     */
+    public void setLoginEmail(String value) {
+        set(11, value);
+    }
+
+    /**
+     * Getter for <code>public.ai_agent_credential.login_email</code>. 로그인으로 확인한
+     * 계정 이메일(비밀 아님) — 연결됨 화면·상태 조회에 복호화 없이 쓴다
+     */
+    public String getLoginEmail() {
+        return (String) get(11);
+    }
+
+    /**
+     * Setter for <code>public.ai_agent_credential.login_expires_at</code>. 로그인
+     * accessToken 만료 시각(비밀 아님) — 지난 뒤엔 다시 로그인을 권한다
+     */
+    public void setLoginExpiresAt(LocalDateTime value) {
+        set(12, value);
+    }
+
+    /**
+     * Getter for <code>public.ai_agent_credential.login_expires_at</code>. 로그인
+     * accessToken 만료 시각(비밀 아님) — 지난 뒤엔 다시 로그인을 권한다
+     */
+    public LocalDateTime getLoginExpiresAt() {
+        return (LocalDateTime) get(12);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -183,7 +232,7 @@ public class AiAgentCredentialRecord extends UpdatableRecordImpl<AiAgentCredenti
     /**
      * Create a detached, initialised AiAgentCredentialRecord
      */
-    public AiAgentCredentialRecord(Long id, Long userId, String encryptedToken, String label, Long createdBy, OffsetDateTime createdAt, OffsetDateTime lastUsedAt, OffsetDateTime revokedAt, String provider, String workspaceId) {
+    public AiAgentCredentialRecord(Long id, Long userId, String encryptedToken, String label, Long createdBy, OffsetDateTime createdAt, OffsetDateTime lastUsedAt, OffsetDateTime revokedAt, String provider, String workspaceId, String loginSource, String loginEmail, LocalDateTime loginExpiresAt) {
         super(AiAgentCredential.AI_AGENT_CREDENTIAL);
 
         setId(id);
@@ -196,6 +245,9 @@ public class AiAgentCredentialRecord extends UpdatableRecordImpl<AiAgentCredenti
         setRevokedAt(revokedAt);
         setProvider(provider);
         setWorkspaceId(workspaceId);
+        setLoginSource(loginSource);
+        setLoginEmail(loginEmail);
+        setLoginExpiresAt(loginExpiresAt);
         resetTouchedOnNotNull();
     }
 }

@@ -43,6 +43,11 @@ export interface ProviderCredentialRegisterRequest {
   label?: string;
   /** anthropic — Anthropic 워크스페이스 ID(선택, WP-1496). 다듬어서 비었으면 싣지 않는다. */
   workspaceId?: string;
+  /**
+   * WP-2174: Gen:iA 브라우저 로그인 메타(선택) — 있으면 서버가 자격증명에 기록(login_source·login_email·login_expires_at)하고
+   * 상태에 노출한다. 없으면(다른 연결 방식) 메타는 비워진다. email 은 서버가 못 읽었을 수 있어 null 허용.
+   */
+  geniaLogin?: { email: string | null; expiresAt: string };
 }
 
 // 모델 선택 옵션 — id(저장/전송용), label(표시명).

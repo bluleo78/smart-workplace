@@ -11,6 +11,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import com.workplace.auth.dto.ModelJson;
 import com.workplace.auth.dto.ModelOption;
 import com.workplace.auth.dto.ProviderConfig;
 import com.workplace.auth.exception.AssistantModelsProbeException;
@@ -60,9 +61,9 @@ class AiAgentModelsClientTest {
             withSuccess(
                 "{\"models\":[{\"id\":\"openai.gpt-oss-120b-1:0\"}]}", MediaType.APPLICATION_JSON));
 
-    List<ModelOption> result = client.probeModels(config());
-    assertThat(result)
-        .containsExactly(new ModelOption("openai.gpt-oss-120b-1:0", "openai.gpt-oss-120b-1:0"));
+    // 프로브는 원본(ModelJson) 반환 — 라벨 보충·api 필터는 호출부(컨트롤러)가 한다(WP-2174).
+    List<ModelJson> result = client.probeModels(config());
+    assertThat(result).containsExactly(new ModelJson("openai.gpt-oss-120b-1:0", null, null, null));
     server.verify();
   }
 
@@ -130,18 +131,19 @@ class AiAgentModelsClientTest {
                     + "{\"id\":\"qwen3\",\"efforts\":[]},{\"id\":\"x\"}]}",
                 MediaType.APPLICATION_JSON));
 
-    List<ModelOption> result =
+    List<ModelJson> result =
         client.probeModels(
             new ProviderConfig(
                 "bedrock",
                 "@ai-sdk/openai-compatible",
                 Map.of("baseURL", "https://provider.test/v1", "apiKey", "sk-abc")),
             true);
+    // 원본 반환 — 라벨은 없고(보충은 호출부), efforts 는 그대로, api 는 ai-agent 가 안 옮기면 null.
     assertThat(result)
         .containsExactly(
-            new ModelOption("gpt-5", "gpt-5", List.of("LOW", "MEDIUM", "HIGH")),
-            new ModelOption("qwen3", "qwen3", List.of()),
-            new ModelOption("x", "x", null));
+            new ModelJson("gpt-5", null, List.of("LOW", "MEDIUM", "HIGH"), null),
+            new ModelJson("qwen3", null, List.of(), null),
+            new ModelJson("x", null, null, null));
     server.verify();
   }
 

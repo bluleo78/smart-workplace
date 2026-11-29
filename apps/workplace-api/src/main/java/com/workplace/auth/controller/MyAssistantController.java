@@ -49,8 +49,9 @@ public class MyAssistantController {
         ProviderCredentialSecrets.resolveSecret(
             objectMapper, provider, req.token(), req.providerConfig(), null);
     // WP-1496: Anthropic 워크스페이스 ID(선택) — 검증·등록 확인은 서비스가 한다.
+    // WP-2174: geniaLogin(선택) — 웹이 Gen:iA 로그인 성공 응답에서 받은 이메일·만료일을 함께 보내면 자격증명 메타로 기록한다.
     service.registerCredential(
-        callerId, provider, secret, req.label(), req.model(), req.workspaceId());
+        callerId, provider, secret, req.label(), req.model(), req.workspaceId(), req.geniaLogin());
     return ResponseEntity.noContent().build();
   }
 

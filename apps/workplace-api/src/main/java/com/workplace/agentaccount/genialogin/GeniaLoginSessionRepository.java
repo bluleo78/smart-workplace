@@ -13,11 +13,12 @@ import org.jooq.DSLContext;
 import org.springframework.stereotype.Repository;
 
 /**
- * Gen:iA 로그인 진행 저장소(WP-1976) — genia_login_session.
+ * Gen:iA 로그인 진행 저장소(WP-1976·WP-2174) — genia_login_session.
  *
  * <p>진행 상태를 DB 에 두어 시작·조회·취소가 서로 다른 파드로 가도 이어지게 한다. 폴링 임대(poll_lease_*)로 여러 파드 중 한 곳만 Gen:iA 를
  * 폴링하며, 폴링 결과는 임대 토큰이 일치할 때만 반영한다. 시각 비교는 모두 호출자가 준 값으로 하고 SQL 의 now() 를 쓰지 않는다(서비스 시계와 일치). RLS 를
- * 쓰므로 호출자의 트랜잭션(GUC) 안에서 불러야 한다. code_verifier·state 는 암호화된 채로만 다루고, 끝나면 NULL 로 지운다.
+ * 쓰므로 호출자의 트랜잭션(GUC) 안에서 불러야 한다. code_verifier·state·개인 비서 성공 토큰은 암호화된 채로만 다루고, 끝나면(성공 토큰은 응답에 실을
+ * 때) NULL 로 지운다. 진행은 (사용자, save_target) 당 하나라 같은 사람의 관리자·개인 비서 진행이 공존한다.
  */
 @Repository
 @RequiredArgsConstructor
@@ -26,10 +27,13 @@ public class GeniaLoginSessionRepository {
   private final DSLContext dsl;
 
   /**
-   * 진행 한 건의 스냅샷. verifierEnc·stateEnc 는 암호문이며 toString 에서 뺀다.
+   * 진행 한 건의 스냅샷. verifierEnc·stateEnc·resultTokenEnc 는 암호문이며 toString 에서 뺀다.
    *
    * @param verifierEnc 암호화한 code_verifier(끝나면 null)
    * @param stateEnc 암호화한 state(끝나면 null)
+   * @param saveTarget 로그인 대상 — AGENT_ACCOUNT(관리자 계정)·MY_ASSISTANT(개인 비서)· 같은 사람도 대상마다 진행이 따로
+   *     산다(WP-2174)
+   * @param resultTokenEnc 개인 비서 성공 accessToken 을 암호화한 값 — 응답에 실면 회수한다. 관리자 진행은 null
    */
   public record Row(
       String loginId,
@@ -47,7 +51,9 @@ public class GeniaLoginSessionRepository {
       String status,
       Long resultAccountId,
       String resultEmail,
-      String errorMessage) {
+      String errorMessage,
+      String saveTarget,
+      String resultTokenEnc) {
 
     /** 비밀(암호문 포함)과 진행 id 를 뺀 메타만. */
     @Override
@@ -56,6 +62,8 @@ public class GeniaLoginSessionRepository {
           + userId
           + ", accountId="
           + accountId
+          + ", saveTarget="
+          + saveTarget
           + ", status="
           + status
           + ", expiresAt="
@@ -68,11 +76,15 @@ public class GeniaLoginSessionRepository {
     return OffsetDateTime.ofInstant(t, ZoneOffset.UTC);
   }
 
-  /** 같은 (테넌트, 사용자)의 이전 진행을 지운다 — 호출자가 삽입과 한 트랜잭션으로 묶는다. */
-  public void deleteByUser(long tenantId, long userId) {
+  /**
+   * 같은 (테넌트, 사용자, 대상)의 이전 진행을 지운다 — 호출자가 삽입과 한 트랜잭션으로 묶는다. 대상까지 조건에 넣어 개인 비서(MY_ASSISTANT) 시작이
+   * 관리자(AGENT_ACCOUNT) 진행을 지우지 않게 한다(WP-2174).
+   */
+  public void deleteByUserAndTarget(long tenantId, long userId, String saveTarget) {
     dsl.deleteFrom(GENIA_LOGIN_SESSION)
         .where(GENIA_LOGIN_SESSION.TENANT_ID.eq(tenantId))
         .and(GENIA_LOGIN_SESSION.USER_ID.eq(userId))
+        .and(GENIA_LOGIN_SESSION.SAVE_TARGET.eq(saveTarget))
         .execute();
   }
 
@@ -95,6 +107,9 @@ public class GeniaLoginSessionRepository {
             .set(GENIA_LOGIN_SESSION.INTERVAL_SECONDS, r.intervalSeconds())
             .set(GENIA_LOGIN_SESSION.NEXT_POLL_AT, ts(r.nextPollAt()))
             .set(GENIA_LOGIN_SESSION.STATUS, r.status())
+            // 대상(save_target)은 유일 제약의 일부라 반드시 명시한다 — 기본값(AGENT_ACCOUNT)에 맡기면 개인 비서 진행이 갈린다.
+            .set(GENIA_LOGIN_SESSION.SAVE_TARGET, r.saveTarget())
+            .set(GENIA_LOGIN_SESSION.RESULT_TOKEN_ENC, r.resultTokenEnc())
             .onConflictDoNothing()
             .execute()
         == 1;
@@ -123,7 +138,9 @@ public class GeniaLoginSessionRepository {
                     r.getStatus(),
                     r.getResultAccountId(),
                     r.getResultEmail(),
-                    r.getErrorMessage()));
+                    r.getErrorMessage(),
+                    r.getSaveTarget(),
+                    r.getResultTokenEnc()));
   }
 
   /** 만료 시각 + retain 이 지난 현재 테넌트(RLS)의 진행을 쓸어 낸다. */
@@ -138,12 +155,14 @@ public class GeniaLoginSessionRepository {
 
   /**
    * 만료 시각이 여유({@link #CLEAR_SECRETS_GRACE})만큼 지났고 폴링 임대가 없거나 끝난 현재 테넌트(RLS) 진행의
-   * 암호문(verifier·state)을 지운다 — 창을 닫아 버려진 진행의 비밀이 쓸기 전까지 남지 않게.
+   * 비밀(verifier·state·개인 비서 성공 토큰)을 지운다 — 창을 닫아 버려진 진행의 비밀과, 노출하지 못한 채 남은 성공 토큰이 쓸기 전까지 남지 않게
+   * 한다(WP-2174).
    */
   public int clearExpiredSecrets(Instant now) {
     return dsl.update(GENIA_LOGIN_SESSION)
         .setNull(GENIA_LOGIN_SESSION.VERIFIER_ENC)
         .setNull(GENIA_LOGIN_SESSION.STATE_ENC)
+        .setNull(GENIA_LOGIN_SESSION.RESULT_TOKEN_ENC)
         .where(GENIA_LOGIN_SESSION.EXPIRES_AT.lt(ts(now.minus(CLEAR_SECRETS_GRACE))))
         .and(
             GENIA_LOGIN_SESSION
@@ -154,7 +173,9 @@ public class GeniaLoginSessionRepository {
             GENIA_LOGIN_SESSION
                 .VERIFIER_ENC
                 .isNotNull()
-                .or(GENIA_LOGIN_SESSION.STATE_ENC.isNotNull()))
+                .or(GENIA_LOGIN_SESSION.STATE_ENC.isNotNull())
+                // 개인 비서 성공 행은 verifier·state 가 이미 지워져 있어도 성공 토큰만 남아 있으므로 조건에 넣는다.
+                .or(GENIA_LOGIN_SESSION.RESULT_TOKEN_ENC.isNotNull()))
         .execute();
   }
 
@@ -231,7 +252,13 @@ public class GeniaLoginSessionRepository {
         == 1;
   }
 
-  /** 진행 끝 — 임대 토큰이 일치할 때만 상태·결과를 반영하고 비밀을 지우며 임대를 푼다. */
+  /**
+   * 진행 끝 반영 — 임대 토큰이 일치할 때만(비밀 NULL·임대 해제 포함). 반영했으면 true.
+   *
+   * @param resultTokenEnc 개인 비서 성공 accessToken 암호문(관리자 진행은 null — 기존 값도 NULL 로 함께 쓴다)
+   * @param tokenExpiresAt 토큰 만료 시각 — 개인 비서 성공에서만 준다. 이때 진행 만료 시각을 토큰 만료로 바꿔 성공 응답의 expiresAt 이 토큰
+   *     만료 시각이 되게 한다(시작·대기의 expiresAt 은 진행 만료). null 이면 만료 시각은 그대로다(관리자 흐름 무변경)
+   */
   public boolean finish(
       String loginId,
       UUID token,
@@ -239,17 +266,23 @@ public class GeniaLoginSessionRepository {
       String status,
       String errorMessage,
       Long resultAccountId,
-      String resultEmail) {
-    return dsl.update(GENIA_LOGIN_SESSION)
+      String resultEmail,
+      String resultTokenEnc,
+      Instant tokenExpiresAt) {
+    var update =
+        dsl.update(GENIA_LOGIN_SESSION)
             .set(GENIA_LOGIN_SESSION.STATUS, status)
             .set(GENIA_LOGIN_SESSION.ERROR_MESSAGE, errorMessage)
             .set(GENIA_LOGIN_SESSION.RESULT_ACCOUNT_ID, resultAccountId)
             .set(GENIA_LOGIN_SESSION.RESULT_EMAIL, resultEmail)
+            .set(GENIA_LOGIN_SESSION.RESULT_TOKEN_ENC, resultTokenEnc)
             .setNull(GENIA_LOGIN_SESSION.VERIFIER_ENC)
             .setNull(GENIA_LOGIN_SESSION.STATE_ENC)
             .setNull(GENIA_LOGIN_SESSION.POLL_LEASE_TOKEN)
             .setNull(GENIA_LOGIN_SESSION.POLL_LEASE_UNTIL)
-            .set(GENIA_LOGIN_SESSION.UPDATED_AT, ts(now))
+            .set(GENIA_LOGIN_SESSION.UPDATED_AT, ts(now));
+    if (tokenExpiresAt != null) update.set(GENIA_LOGIN_SESSION.EXPIRES_AT, ts(tokenExpiresAt));
+    return update
             .where(GENIA_LOGIN_SESSION.LOGIN_ID.eq(loginId))
             .and(GENIA_LOGIN_SESSION.POLL_LEASE_TOKEN.eq(token))
             .execute()
@@ -257,21 +290,31 @@ public class GeniaLoginSessionRepository {
   }
 
   /**
-   * 임대 토큰 없이 대기 중인 진행을 성공으로 끝낸다 — 계정을 저장한 뒤 임대가 끊겨 토큰 조건 {@link #finish} 가 0건일 때만 쓴다. 대기 중일 때만(이미
-   * 끝났으면 0건) 반영하고 비밀을 지우며 임대를 푼다.
+   * 임대 토큰 없이 대기 중인 진행을 성공으로 끝낸다 — 계정 저장(또는 성공 토큰 기록)한 뒤 임대가 끊겨 토큰 조건 {@link #finish} 가 0건일 때만 쓴다.
+   * 대기 중일 때만(이미 끝났으면 0건) 반영하고 비밀을 지우며 임대를 푼다. 파라미터 의미는 {@link #finish} 와 같다.
    */
   public boolean finishPendingWithoutLease(
-      String loginId, long userId, Instant now, long resultAccountId, String resultEmail) {
-    return dsl.update(GENIA_LOGIN_SESSION)
+      String loginId,
+      long userId,
+      Instant now,
+      Long resultAccountId,
+      String resultEmail,
+      String resultTokenEnc,
+      Instant tokenExpiresAt) {
+    var update =
+        dsl.update(GENIA_LOGIN_SESSION)
             .set(GENIA_LOGIN_SESSION.STATUS, "SUCCEEDED")
             .setNull(GENIA_LOGIN_SESSION.ERROR_MESSAGE)
             .set(GENIA_LOGIN_SESSION.RESULT_ACCOUNT_ID, resultAccountId)
             .set(GENIA_LOGIN_SESSION.RESULT_EMAIL, resultEmail)
+            .set(GENIA_LOGIN_SESSION.RESULT_TOKEN_ENC, resultTokenEnc)
             .setNull(GENIA_LOGIN_SESSION.VERIFIER_ENC)
             .setNull(GENIA_LOGIN_SESSION.STATE_ENC)
             .setNull(GENIA_LOGIN_SESSION.POLL_LEASE_TOKEN)
             .setNull(GENIA_LOGIN_SESSION.POLL_LEASE_UNTIL)
-            .set(GENIA_LOGIN_SESSION.UPDATED_AT, ts(now))
+            .set(GENIA_LOGIN_SESSION.UPDATED_AT, ts(now));
+    if (tokenExpiresAt != null) update.set(GENIA_LOGIN_SESSION.EXPIRES_AT, ts(tokenExpiresAt));
+    return update
             .where(GENIA_LOGIN_SESSION.LOGIN_ID.eq(loginId))
             // 남의 진행은 사용자 조건으로 거른다(find·claimForSave·deleteByLoginId 와 같은 가드).
             .and(GENIA_LOGIN_SESSION.USER_ID.eq(userId))
@@ -280,7 +323,17 @@ public class GeniaLoginSessionRepository {
         == 1;
   }
 
-  /** 진행 id 로 진행 행을 지운다(취소 — 남의 진행은 사용자 조건으로 거른다). 사용자 단위 삭제 {@link #deleteByUser} 와 구분한다. */
+  /** 개인 비서 성공 토큰 회수 — 응답에 한 번 실었으면 암호문을 지운다(호출자는 이미 본인 진행임을 확인했다). */
+  public void clearResultToken(String loginId) {
+    dsl.update(GENIA_LOGIN_SESSION)
+        .setNull(GENIA_LOGIN_SESSION.RESULT_TOKEN_ENC)
+        .where(GENIA_LOGIN_SESSION.LOGIN_ID.eq(loginId))
+        .execute();
+  }
+
+  /**
+   * 진행 id 로 진행 행을 지운다(취소 — 남의 진행은 사용자 조건으로 거른다). 대상 단위 삭제 {@link #deleteByUserAndTarget} 와 구분한다.
+   */
   public void deleteByLoginId(String loginId, long userId) {
     dsl.deleteFrom(GENIA_LOGIN_SESSION)
         .where(GENIA_LOGIN_SESSION.LOGIN_ID.eq(loginId))

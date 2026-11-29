@@ -45,19 +45,22 @@ export async function bindAgentAccount(userId: number, accountId: number): Promi
   return data;
 }
 
+/** Gen:iA 브라우저 로그인 진행 basePath — 관리자 계정용. GeniaBrowserLogin 의 기본 apiBase 와 같은 값이다(WP-2174). */
+export const ADMIN_GENIA_LOGIN_BASE = '/admin/agent-accounts/genia-logins';
+
 // Gen:iA 브라우저 로그인 시작(WP-1461) — Microsoft 로그인 주소와 진행 id 를 받는다. Gen:iA 로그인 서버에 닿지 못하면 502.
 export async function startGeniaLogin(body: GeniaLoginStartRequest): Promise<GeniaLoginResponse> {
-  const { data } = await client.post<GeniaLoginResponse>('/admin/agent-accounts/genia-logins', body);
+  const { data } = await client.post<GeniaLoginResponse>(ADMIN_GENIA_LOGIN_BASE, body);
   return data;
 }
 
 // Gen:iA 브라우저 로그인 진행 상태 — 이 조회가 API 의 Gen:iA 폴링을 일으킨다. 없거나 지워졌으면 404.
 export async function getGeniaLogin(id: string): Promise<GeniaLoginResponse> {
-  const { data } = await client.get<GeniaLoginResponse>(`/admin/agent-accounts/genia-logins/${encodeURIComponent(id)}`);
+  const { data } = await client.get<GeniaLoginResponse>(`${ADMIN_GENIA_LOGIN_BASE}/${encodeURIComponent(id)}`);
   return data;
 }
 
 // Gen:iA 브라우저 로그인 취소 — 창을 닫을 때. 없어도 204(멱등).
 export async function cancelGeniaLogin(id: string): Promise<void> {
-  await client.delete<void>(`/admin/agent-accounts/genia-logins/${encodeURIComponent(id)}`);
+  await client.delete<void>(`${ADMIN_GENIA_LOGIN_BASE}/${encodeURIComponent(id)}`);
 }

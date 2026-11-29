@@ -2,6 +2,7 @@ package com.workplace.auth.controller;
 
 import com.workplace.auth.dto.AgentModelsResponse;
 import com.workplace.auth.dto.AiAgentCredentialRow;
+import com.workplace.auth.dto.ModelJson;
 import com.workplace.auth.dto.ModelOption;
 import com.workplace.auth.dto.ProbeModelsRequest;
 import com.workplace.auth.dto.ProbeModelsResponse;
@@ -109,11 +110,7 @@ public class AssistantModelsController {
     requireOption(config, "apiKey");
     urlGuard.validate(baseUrl);
     String prefix = config.providerId() + "/";
-    List<ModelOption> prefixed =
-        modelsClient.probeModels(config).stream()
-            .map(m -> new ModelOption(prefix + m.id(), prefix + m.label(), m.efforts()))
-            .toList();
-    return new ProbeModelsResponse(prefixed);
+    return new ProbeModelsResponse(probedOptions(prefix, modelsClient.probeModels(config)));
   }
 
   /** 모델 목록 원천 선택(WP-1458) — 묶인 계정(폐기 아님)이 있으면 계정이, 없고 그 AI 에 옛 AI별 연결만 있으면 옛 연결이 답한다. */
@@ -151,10 +148,7 @@ public class AssistantModelsController {
 
     String prefix = config.providerId() + "/";
     // WP-1322: 비서 설정 드롭다운 경로만 생각의 깊이 단계를 묻는다(등록 전 프로브는 빠르게 — withEfforts 없음).
-    List<ModelOption> prefixed =
-        modelsClient.probeModels(config, true).stream()
-            .map(m -> new ModelOption(prefix + m.id(), prefix + m.label(), m.efforts()))
-            .toList();
+    List<ModelOption> prefixed = probedOptions(prefix, modelsClient.probeModels(config, true));
     return new AgentModelsResponse("opencode", withSavedModel(prefixed, redeemed.model()));
   }
 
@@ -185,11 +179,8 @@ public class AssistantModelsController {
       String baseUrl = requireOption(config, "baseURL");
       urlGuard.validate(baseUrl);
       String prefix = config.providerId() + "/";
-      List<ModelOption> prefixed =
-          modelsClient.probeModels(config, true).stream()
-              .map(m -> new ModelOption(prefix + m.id(), prefix + m.label(), m.efforts()))
-              .toList();
-      return new AgentModelsResponse(provider, prefixed);
+      return new AgentModelsResponse(
+          provider, probedOptions(prefix, modelsClient.probeModels(config, true)));
     }
     // WP-1496: 계정에 워크스페이스 ID 가 있으면 함께 넘긴다.
     return new AgentModelsResponse(
@@ -232,6 +223,27 @@ public class AssistantModelsController {
       return models;
     }
     return Stream.concat(Stream.of(new ModelOption(saved, saved)), models.stream()).toList();
+  }
+
+  /**
+   * OpenAI 호환 프로브 응답 → providerId/ 접두 옵션(WP-2174). Gen:iA /v1/models 등 upstream 이 항목에 싣는 api 가
+   * responses 면 chat completions 로 못 쓰는 모델이라 제외하고, 필드가 없는 항목은 그대로 통과한다 — 샘플 없는 필터가 목록을 통째로 걸러내지
+   * 않도록(Review Focus 5). 등록 전 프로브·등록 후 목록(resolveLegacyModels·묶인 계정) 세 곳이 이 공통 함수를 거쳐 같은 규칙이 걸린다.
+   */
+  private static List<ModelOption> probedOptions(String prefix, List<ModelJson> models) {
+    return models.stream()
+        .filter(m -> !isResponsesApi(m))
+        .map(ModelJson::toOption)
+        .map(m -> new ModelOption(prefix + m.id(), prefix + m.label(), m.efforts()))
+        .toList();
+  }
+
+  /**
+   * 프로브 응답 항목이 responses API 모델인가 — Gen:iA 가 chat completions 를 받지 않는 모델이라 개인 비서 모델 목록에서
+   * 제외한다(WP-2174). api 필드가 없으면(null) false 로 그대로 통과한다.
+   */
+  private static boolean isResponsesApi(ModelJson m) {
+    return "responses".equals(m.api());
   }
 
   private ProviderConfig parsePayload(String payload) {

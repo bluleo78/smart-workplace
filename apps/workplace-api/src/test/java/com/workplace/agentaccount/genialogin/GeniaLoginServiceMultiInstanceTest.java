@@ -51,6 +51,7 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
   @Autowired GeniaLoginSessionRepository repo;
   @Autowired EncryptionService encryption;
   @Autowired PlatformTransactionManager txManager;
+  @Autowired GeniaLoginProperties props;
 
   private final List<Long> tenants = new ArrayList<>();
   private long user;
@@ -91,7 +92,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
         encryption,
         txManager,
         Clock.fixed(at, ZoneOffset.UTC),
-        GeniaLoginService.MIN_POLL_LEASE);
+        GeniaLoginService.MIN_POLL_LEASE,
+        props);
   }
 
   private GeniaLoginService instanceA() {
@@ -359,7 +361,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             encryption,
             txManager,
             clock,
-            GeniaLoginService.MIN_POLL_LEASE);
+            GeniaLoginService.MIN_POLL_LEASE,
+            props);
     String id = instanceA().start(user, new GeniaLoginStartRequest(null, null)).id();
 
     assertThat(svc.status(user, id).status()).isEqualTo("SUCCEEDED");
@@ -393,6 +396,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             org.mockito.ArgumentMatchers.eq("SUCCEEDED"),
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any());
     GeniaLoginService svc =
         new GeniaLoginService(
@@ -402,7 +407,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             encryption,
             txManager,
             Clock.fixed(t0.plusSeconds(5), ZoneOffset.UTC),
-            GeniaLoginService.MIN_POLL_LEASE);
+            GeniaLoginService.MIN_POLL_LEASE,
+            props);
     String id = instanceA().start(user, new GeniaLoginStartRequest(null, null)).id();
 
     GeniaLoginResponse res = svc.status(user, id);
@@ -449,6 +455,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             org.mockito.ArgumentMatchers.eq("SUCCEEDED"),
             org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any());
     GeniaLoginService saver =
         new GeniaLoginService(
@@ -458,7 +466,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             encryption,
             txManager,
             Clock.fixed(t0.plusSeconds(5), ZoneOffset.UTC),
-            GeniaLoginService.MIN_POLL_LEASE);
+            GeniaLoginService.MIN_POLL_LEASE,
+            props);
     String id = instanceA().start(user, new GeniaLoginStartRequest(null, null)).id();
 
     CompletableFuture<GeniaLoginResponse> saving1 =
@@ -497,13 +506,13 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
             1L,
             () ->
                 repo.finishPendingWithoutLease(
-                    done, user, t0.plusSeconds(9), 999_999L, "x@iacloud.kr"));
+                    done, user, t0.plusSeconds(9), 999_999L, "x@iacloud.kr", null, null));
     Boolean otherUser =
         callInTenant(
             1L,
             () ->
                 repo.finishPendingWithoutLease(
-                    pending, user, t0.plusSeconds(9), 999_999L, "x@iacloud.kr"));
+                    pending, user, t0.plusSeconds(9), 999_999L, "x@iacloud.kr", null, null));
 
     assertThat(overFinished).isFalse();
     assertThat(otherUser).isFalse();
@@ -855,5 +864,107 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
 
     assertThat(accountCount()).isZero();
     assertThat(res.status()).isEqualTo("FAILED");
+  }
+
+  /**
+   * 같은 사람의 관리자(AGENT_ACCOUNT) 진행 중에 개인 비서(MY_ASSISTANT) 진행을 시작해도 시작한 대상의 진행만 지워진다 — 유일 제약이 (사용자,
+   * 대상) 당 하나라 한쪽 진행이 다른 쪽 시작에 지워지지 않아야 한다(WP-2174).
+   */
+  @Test
+  void startPersonal_keepsAdminSessionOfSameUser() throws Exception {
+    stubStart();
+    String adminId = instanceA().start(user, new GeniaLoginStartRequest(null, null)).id();
+    String myId =
+        instanceA()
+            .start(
+                user,
+                new GeniaLoginStartRequest(null, null),
+                GeniaLoginService.SaveTarget.MY_ASSISTANT)
+            .id();
+
+    assertThat(myId).isNotEqualTo(adminId);
+    // 간격(1초) 전이라 폴링 없이 대기 상태만 본다.
+    assertThat(instance(t0).status(user, adminId).status()).isEqualTo("PENDING");
+    assertThat(instance(t0).status(user, myId).status()).isEqualTo("PENDING");
+    long rows =
+        callInTenant(
+            1L,
+            () -> baseDsl.fetchCount(GENIA_LOGIN_SESSION, GENIA_LOGIN_SESSION.USER_ID.eq(user)));
+    assertThat(rows).isEqualTo(2);
+  }
+
+  /**
+   * 개인 비서 성공은 계정을 만들지 않고 성공 accessToken 을 암호문으로 세션 행에 남긴다 — 응답에 한 번 실려 간 뒤(다음 조회부터 없다) 행에서는 회수되고,
+   * 성공 응답의 expiresAt 은 토큰 만료 시각이다(WP-2174). 토큰 값은 모두 가짜다.
+   */
+  @Test
+  void personalSuccess_storesTokenOnSessionNotAgentAccount() throws Exception {
+    stubStart();
+    doReturn(success("a@iacloud.kr")).when(client).poll(anyString(), anyString());
+    GeniaLoginSessionRepository spyRepo =
+        org.mockito.Mockito.spy(new GeniaLoginSessionRepository(baseDsl));
+    GeniaLoginService svc =
+        new GeniaLoginService(
+            client,
+            accountService,
+            spyRepo,
+            encryption,
+            txManager,
+            Clock.fixed(t0.plusSeconds(5), ZoneOffset.UTC),
+            GeniaLoginService.MIN_POLL_LEASE,
+            props);
+    // 시작은 t0 인스턴스(다음 폴링 t0+1)로 하고 조회는 t0+5 인스턴스로 해 폴링이 일어나게 한다(스파이 저장소로 성공 반영을 검증하려면 조회가 svc 여야
+    // 한다).
+    String id =
+        instanceA()
+            .start(
+                user,
+                new GeniaLoginStartRequest(null, null),
+                GeniaLoginService.SaveTarget.MY_ASSISTANT)
+            .id();
+
+    GeniaLoginResponse res = svc.status(user, id);
+
+    assertThat(res.status()).isEqualTo("SUCCEEDED");
+    assertThat(res.accessToken()).isEqualTo("tok-multi");
+    // toString 은 토큰 원문을 담지 않는다 — record 자동 toString 은 accessToken 을 평문으로 노출해 로그·예외에 새기 때문이다(WP-2174
+    // 리뷰 Important).
+    assertThat(res.toString()).doesNotContain("tok-multi");
+    assertThat(res.expiresAt()).isEqualTo(TOKEN_EXPIRES);
+    assertThat(res.accountId()).isNull();
+    assertThat(accountCount()).isZero();
+
+    // 성공 반영: 토큰은 암호문으로, 만료는 토큰 만료로 남는다(관리자 흐름과 달리 계정 id 는 없다).
+    org.mockito.ArgumentCaptor<String> tokenEnc = org.mockito.ArgumentCaptor.forClass(String.class);
+    org.mockito.ArgumentCaptor<Instant> tokenExp =
+        org.mockito.ArgumentCaptor.forClass(Instant.class);
+    verify(spyRepo)
+        .finish(
+            org.mockito.ArgumentMatchers.eq(id),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.eq("SUCCEEDED"),
+            org.mockito.ArgumentMatchers.isNull(),
+            org.mockito.ArgumentMatchers.isNull(),
+            org.mockito.ArgumentMatchers.eq("a@iacloud.kr"),
+            tokenEnc.capture(),
+            tokenExp.capture());
+    assertThat(tokenEnc.getValue()).isNotEqualTo("tok-multi"); // 평문이 아니라 암호문으로 쓴다
+    assertThat(encryption.decrypt(tokenEnc.getValue())).isEqualTo("tok-multi");
+    assertThat(tokenExp.getValue()).isEqualTo(TOKEN_EXPIRES);
+
+    // 응답에 실린 토큰은 회수됐다 — 행의 암호문은 지워지고 이메일·상태만 남는다. 다음 조회부터 토큰은 없다.
+    var row =
+        callInTenant(
+            1L,
+            () ->
+                baseDsl
+                    .selectFrom(GENIA_LOGIN_SESSION)
+                    .where(GENIA_LOGIN_SESSION.LOGIN_ID.eq(id))
+                    .fetchOne());
+    assertThat(row.getResultTokenEnc()).isNull();
+    assertThat(row.getResultEmail()).isEqualTo("a@iacloud.kr");
+    assertThat(row.getStatus()).isEqualTo("SUCCEEDED");
+    assertThat(svc.status(user, id).accessToken()).isNull();
   }
 }
