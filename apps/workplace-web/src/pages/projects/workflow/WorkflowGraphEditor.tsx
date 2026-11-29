@@ -24,6 +24,7 @@ import {
   type DrawerFocus, type DrawerState, fieldTab, type GraphProblems, levelsByNode, type NodeDrawerTab, problemField, problemsByNode, problemTargetNode,
 } from './drawerModel'
 import { YamlFixButton } from './DrawerShell'
+import { stopFlowKeys } from './flowKeys'
 import { edgeAriaLabel, GRAPH_ARIA_LABEL_CONFIG, GRAPH_ARIA_LABEL_CONFIG_READONLY, GRAPH_EDITOR_ARIA_LABEL, nodeAriaLabel, panelActionFromKeyDown } from './graphA11y'
 import { drawnEdge, edgeTangent, flowHandles, isShapeNode, nodeSize, routedPoints } from './graphLayout'
 import {
@@ -71,25 +72,19 @@ const TOOLS_TOP_INSET = 64
  */
 export const FIT_VIEW_OPTIONS = { padding: { top: `${TOOLS_TOP_INSET}px`, right: '24px', bottom: '72px', left: '24px' } } as const
 
-/** 도구 패널 단추 공통 — 바깥 상자가 없으니 단추마다 불투명 배경·그림자를 입고, 좁은 폭(터치)은 40px·@3xl 이상은 32px */
+/** 도구 패널 단추 공통 — 바깥 상자가 없으니 단추마다 불투명 배경·그림자를 입고, 좁은 편집기(터치)는 40px·편집기 폭 @3xl/editor 이상은 32px */
 // WP-2188: 다크의 --card·--accent 는 알파(4.5%·7%)라 단추 배경으로 깔면 뒤의 노드가 비친다. 그래서 불투명한 bg-popover 로 고정한다
 // (outline 변형의 dark:bg-input/30 · hover:bg-accent · dark:hover:bg-input/50 도 같은 색으로 덮는다). hover 는 불투명한 토큰이 없어
 // 배경 이미지 한 겹(accent 틴트)만 올린다 — 이미지는 색 위에 그려지므로 단추는 불투명한 채 hover 만 눈에 띈다. shrink-0 — 한 줄 스크롤에서 단추가 찌그러지지 않게.
 // 꺼짐(저장·게시 중 readOnly): Button 기본 disabled:opacity-50 은 불투명 배경까지 반투명으로 만든다. 다크는 노드 글자가 밝아 또렷이 비치므로
 // 다크에서만 opacity-100 으로 되돌리고 꺼짐은 muted 글자색으로 보인다. 라이트는 흰 바탕 위 흰 노드라 비침이 거의 없어 앱 공통 꺼짐(opacity-50)을 그대로 둔다.
-const TOOL_BUTTON_CLASS = 'h-10 shrink-0 dark:disabled:opacity-100 dark:disabled:text-muted-foreground bg-popover dark:bg-popover hover:bg-popover dark:hover:bg-popover hover:bg-[image:linear-gradient(var(--accent),var(--accent))] shadow-sm @3xl:h-8'
+const TOOL_BUTTON_CLASS = 'h-10 shrink-0 dark:disabled:opacity-100 dark:disabled:text-muted-foreground bg-popover dark:bg-popover hover:bg-popover dark:hover:bg-popover hover:bg-[image:linear-gradient(var(--accent),var(--accent))] shadow-sm @3xl/editor:h-8'
 // 질문 경로 켜짐: 토글 켜짐(TOGGLE_ON_CLASS)에 불투명 바탕을 더한 TOGGLE_ON_SOLID_CLASS 를 뒤에 병합해 hover 틴트를 켜짐 틴트로 덮는다
 const ASK_ON_CLASS = cn(TOGGLE_ON_CLASS, TOGGLE_ON_SOLID_CLASS)
 // 캔버스에 떠 있는 상자(패널·범례·미니맵) 공통 모양 — 불투명 bg-popover 로 뒤의 노드·선이 비치지 않게 한다(다크 --card 는 반투명)
 const PANEL_SURFACE_CLASS = 'rounded-md border bg-popover p-1 shadow-sm'
 // 미니맵: xyflow 가 자기 배경색을 먼저 입히므로 ! 로 이기고, 좁은 폭에서는 숨긴다. 모서리·테두리·그림자는 패널과 같다
-const MINIMAP_CLASS = '!hidden !rounded-md !border !bg-popover !shadow-sm @3xl:!block'
-
-/** ReactFlow 가 캔버스 조작에 쓰는 키 — 패널 단추에서 눌러도 이동·삭제로 읽히지 않게 막는다(그 밖의 키는 앱 전역 단축키로 올려 보낸다) */
-const FLOW_KEYS = new Set([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Delete', 'Backspace'])
-function stopFlowKeys(event: KeyboardEvent<HTMLElement>) {
-  if (FLOW_KEYS.has(event.key)) event.stopPropagation()
-}
+const MINIMAP_CLASS = '!hidden !rounded-md !border !bg-popover !shadow-sm @3xl/editor:!block'
 
 /**
  * 캔버스 위에 떠 있는 도구 패널 — 카드 배경·테두리로 얹혀도 읽히게 하고, ReactFlow 키(Space·화살표·Delete/Backspace)만 올리지 않는다
@@ -119,13 +114,13 @@ function FloatingPanel({ position, testId, className, bare, children }: {
 function ZoomControls({ onZoom, onFit }: { onZoom: () => void; onFit: () => void }) {
   const { zoomIn, zoomOut } = useReactFlow()
   const { zoom } = useViewport()
-  // 좁은 캔버스(@3xl 미만)에서는 왼쪽 위 도구와 겹치지 않게 오른쪽 아래로 내린다. keydown 은 ReactFlow 로 올리지 않는다(단추의 Space 가 이동 켜짐으로 읽히지 않게)
+  // 좁은 편집기(@3xl/editor 미만 — 캔버스 폭이 아니라 편집기 폭, 서랍을 열어도 그대로)에서는 왼쪽 위 도구와 겹치지 않게 오른쪽 아래로 내린다. keydown 은 ReactFlow 로 올리지 않는다(단추의 Space 가 이동 켜짐으로 읽히지 않게)
   return (
-    <FloatingPanel position="top-right" testId="workflow-graph-zoom" className="text-xs !top-auto !bottom-0 @3xl:!top-0 @3xl:!bottom-auto">
-      <Button type="button" variant="ghost" size="icon-xs" className="size-10 @3xl:size-6" aria-label="축소" onClick={() => { if (zoom > MIN_ZOOM) onZoom(); void zoomOut() }}><Minus /></Button>
+    <FloatingPanel position="top-right" testId="workflow-graph-zoom" className="text-xs !top-auto !bottom-0 @3xl/editor:!top-0 @3xl/editor:!bottom-auto">
+      <Button type="button" variant="ghost" size="icon-xs" className="size-10 @3xl/editor:size-6" aria-label="축소" onClick={() => { if (zoom > MIN_ZOOM) onZoom(); void zoomOut() }}><Minus /></Button>
       <span className="w-10 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
-      <Button type="button" variant="ghost" size="icon-xs" className="size-10 @3xl:size-6" aria-label="확대" onClick={() => { if (zoom < MAX_ZOOM) onZoom(); void zoomIn() }}><Plus /></Button>
-      <Button type="button" variant="ghost" size="xs" className="h-10 @3xl:h-6" onClick={onFit}>맞춤</Button>
+      <Button type="button" variant="ghost" size="icon-xs" className="size-10 @3xl/editor:size-6" aria-label="확대" onClick={() => { if (zoom < MAX_ZOOM) onZoom(); void zoomIn() }}><Plus /></Button>
+      <Button type="button" variant="ghost" size="xs" className="h-10 @3xl/editor:h-6" onClick={onFit}>맞춤</Button>
     </FloatingPanel>
   )
 }
@@ -159,7 +154,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   const flow = useReactFlow()
   // 캔버스 컨테이너 자체의 화면 사각형을 재기 위한 ref — 노드와 캔버스를 같은 기준으로 비교한다.
   const canvasRef = useRef<HTMLDivElement>(null)
-  // 편집기 루트(@container) — 폭이 768 미만이면 서랍을 아래 시트로 그린다(WP-2178). 콜백 ref 로 요소를 상태에 담아 훅이 관측하게 한다
+  // 편집기 루트(@container/editor) — 폭이 768 미만이면 서랍을 아래 시트로 그린다(WP-2178). 콜백 ref 로 요소를 상태에 담아 훅이 관측하게 한다
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null)
   const measuredNarrow = useNarrowWidth(rootEl)
   // 서랍이 열려 있는 동안은 연 순간의 narrow 값을 붙들어 둔다(WP-2178) — 서랍이 열린 채 폭이 바뀌어(예: AI 옆 패널이 열림)
@@ -535,13 +530,15 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   }
 
   return (
-    // @container — 아래 행·패널의 @3xl 판정 기준은 여기(뷰포트가 아니라 편집기 폭)다. YAML 모드와 같은 규약.
-    <div ref={setRootEl} className="@container flex h-full min-h-0 min-w-0 flex-col rounded-md border">
-      {/* 서랍은 넓을 때(@3xl 이상)만 캔버스 옆 aside, 좁으면 아래 시트라 이 줄에는 캔버스만 남는다(WP-2178) */}
-      <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
+    // @container/editor — 아래 행·패널의 @3xl/editor 판정 기준은 여기(뷰포트가 아니라 편집기 폭)다. YAML 모드와 같은 규약.
+    // 이름을 붙여 둔다(WP-2190 리뷰): 안쪽 캔버스 div 도 범례용 컨테이너(@container/canvas)라, 이름 없는 @3xl: 은 가장 가까운 캔버스 폭을 재
+    // 넓은 화면에서 서랍을 열면(캔버스 약 720px) 확대 도구가 아래로 내려가고 미니맵이 숨었다 — 편집기 폭으로 가르는 것은 모두 @3xl/editor: 로 쓴다.
+    <div ref={setRootEl} className="@container/editor flex h-full min-h-0 min-w-0 flex-col rounded-md border">
+      {/* 서랍은 편집기가 넓을 때(@3xl/editor 이상)만 캔버스 옆 aside, 좁으면 아래 시트라 이 줄에는 캔버스만 남는다(WP-2178) */}
+      <div className="flex min-h-0 flex-1 flex-col @3xl/editor:flex-row">
         {/* ReactFlow 가 쓰는 `.react-flow` 는 `height: 100%` 이라 부모 높이가 확정(definite)이 아니면 0 으로 풀려 캔버스가 통째로 사라진다.
             그래서 높이는 `h-full`(부모를 채움)로 확정하고 min-h 로 눌리지 않게 한다 — 서랍이 아래에 쌓이지 않으므로(좁으면 시트) 남은 높이를 모두 쓴다. */}
-        <div ref={canvasRef} className="relative h-full min-h-[24rem] min-w-0 flex-1" data-testid="workflow-graph-canvas">
+        <div ref={canvasRef} className="@container/canvas relative h-full min-h-[24rem] min-w-0 flex-1" data-testid="workflow-graph-canvas">
           <ReactFlow
             nodes={nodes}
             onNodesChange={handleNodesChange}
@@ -620,7 +617,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
               <Button type="button" variant="outline" size="sm" aria-pressed={showAsk} className={cn(TOOL_BUTTON_CLASS, showAsk && ASK_ON_CLASS)} onClick={() => setShowAsk((v) => !v)}><MessageCircleQuestion aria-hidden="true" />질문 경로</Button>
             </FloatingPanel>
             <ZoomControls onZoom={markViewTouched} onFit={fitFromButton} />
-            {/* 미니맵은 넓은 캔버스(@3xl 이상)의 오른쪽 아래 — 범례(왼쪽 아래)와 겹치지 않게 범례 폭을 미니맵만큼 줄여 둔다. 좁으면 숨긴다 */}
+            {/* 미니맵은 편집기가 넓을 때(@3xl/editor 이상) 캔버스 오른쪽 아래 — 범례(왼쪽 아래)와 겹치지 않게 범례 폭을 미니맵만큼 줄여 둔다. 좁으면 숨긴다 */}
             <MiniMap
               position="bottom-right"
               pannable

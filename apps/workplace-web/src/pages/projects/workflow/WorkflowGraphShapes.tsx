@@ -4,11 +4,15 @@ import {
   BaseEdge, type Edge, EdgeLabelRenderer, type EdgeProps, getBezierPath, Handle, type Node, type NodeProps, Position,
   useInternalNode,
 } from '@xyflow/react'
-import { MessageCircle } from 'lucide-react'
+import { Info, MessageCircle } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover'
+import { Button } from '@/components/ui/button'
 import { QUESTION_EDGE_STYLE } from '@/lib/graphCurves'
 import { cn, directionParticle } from '@/lib/utils'
 
+import { stopFlowKeys } from './flowKeys'
 import { nodeActorLabel } from './graphA11y'
 import { CARD_HEIGHT, CARD_WIDTH, isAtLayoutPosition, isShapeNode, nodeSize, SHAPE_LABEL_GAP, SHAPE_SIZE } from './graphLayout'
 import type { GraphNode } from './graphYaml'
@@ -280,10 +284,10 @@ export function RoutedEdge(props: EdgeProps<Edge<RoutedEdgeData, 'routed'>>) {
   )
 }
 
-/** 캔버스 왼쪽 아래 범례 — 선 모양의 뜻(진행·되돌림·오류·질문)과, 공통 오류 처리 노드가 있으면 그 안내 한 줄. */
-export function GraphLegend({ commonRecoveryName }: { commonRecoveryName: string | null }) {
+/** 범례의 표면(불투명 bg-popover 상자) + 항목 줄 + 공통 복구 안내 한 줄 — 넓은 폭 카드와 좁은 폭 팝오버가 같은 모양을 쓰고 className 만 다르다. */
+function LegendBody({ commonRecoveryName, className, testId }: { commonRecoveryName: string | null; className?: string; testId?: string }) {
   return (
-    <div data-testid="workflow-graph-legend" className="pointer-events-none absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-11rem)] @3xl:max-w-[calc(100%-15rem)] flex-col gap-1 rounded-md border bg-popover px-2 py-1.5 text-xs text-muted-foreground">
+    <div data-testid={testId} className={cn('flex flex-col gap-1 rounded-md border bg-popover px-2 py-1.5 text-xs text-muted-foreground', className)}>
       <div className="flex flex-wrap items-center gap-3">
         <span className="flex items-center gap-1">
           <svg width="20" height="6" aria-hidden="true"><line x1="0" y1="3" x2="20" y2="3" stroke="currentColor" strokeWidth="1.5" /></svg>
@@ -309,6 +313,50 @@ export function GraphLegend({ commonRecoveryName }: { commonRecoveryName: string
         </span>
       </div>
       {commonRecoveryName && <p>막힌 단계는 실행 조치에서 「{commonRecoveryName}」{directionParticle(commonRecoveryName.trim())} 되돌릴 수 있음</p>}
+    </div>
+  )
+}
+
+/**
+ * 캔버스 왼쪽 아래 범례 — 선 모양의 뜻과, 공통 오류 처리 노드가 있으면 그 안내 한 줄.
+ * 캔버스 div 가 컨테이너(@container/canvas)라 캔버스 폭에 따라 모양이 갈린다(WP-2190): @xl 이상은 카드로 펼치고,
+ * 그보다 좁으면 카드가 오른쪽 아래 확대 도구의 「−」 를 덮으므로 40px 「범례」 단추 + 팝오버로 접는다(서랍이 옆에 열려 캔버스가 좁아져도 마찬가지).
+ */
+export function GraphLegend({ commonRecoveryName }: { commonRecoveryName: string | null }) {
+  // 팝오버는 제어형 — 연 채 캔버스가 넓어져 단추가 숨으면(크기 0) 닫는다(WP-2190 리뷰). hideWhenDetached 는 숨기기만 해
+  // 다시 좁아지면 저절로 다시 떠, 사용자가 닫은 적 없는 팝오버가 갑자기 나타났다.
+  const [open, setOpen] = useState(false)
+  const toggleRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = toggleRef.current
+    if (!open || !el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      // @xl/canvas:hidden(display:none)이 되면 관찰 상자 크기가 0 으로 알려진다 — 레이아웃을 다시 읽지 않고 그 값으로 가른다
+      if (entry && entry.contentRect.width === 0) setOpen(false)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [open])
+  return (
+    // 바깥 감싸개 하나가 위치를 잡고 클릭을 통과시킨다 — 단추만 포인터를 받아 캔버스 조작을 가리지 않는다
+    <div className="pointer-events-none absolute bottom-3 left-3 z-10">
+      <LegendBody commonRecoveryName={commonRecoveryName} testId="workflow-graph-legend" className="hidden @xl/canvas:flex @xl/canvas:max-w-[calc(100cqw-15rem)]" />
+      <div ref={toggleRef} className="@xl/canvas:hidden" onKeyDown={stopFlowKeys}>
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <Button type="button" variant="outline" size="icon" aria-label="범례" data-testid="workflow-graph-legend-toggle" className="pointer-events-auto size-10 bg-popover">
+              <Info aria-hidden="true" />
+            </Button>
+          </PopoverTrigger>
+          {/* 연 채 넓어져 단추가 숨으면(기준점이 사라지면) 팝오버도 함께 숨긴다 */}
+          <PopoverContent side="top" align="start" aria-label="범례" data-testid="workflow-graph-legend-popover" hideWhenDetached
+            // 겉틀은 투명·무여백 — 표면은 LegendBody 가 그린다(카드와 같은 모양). 키 입력은 캔버스 단축키로 새지 않게
+            onKeyDown={stopFlowKeys} className="w-auto border-0 bg-transparent p-0 shadow-none"
+          >
+            <LegendBody commonRecoveryName={commonRecoveryName} className="max-w-[calc(100vw-1.5rem)]" />
+          </PopoverContent>
+        </Popover>
+      </div>
     </div>
   )
 }
