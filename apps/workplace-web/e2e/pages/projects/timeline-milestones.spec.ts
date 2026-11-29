@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
 import { trackRequests } from '../../fixtures/requests';
-import { gotoTimeline, TIMELINE_SPEC_TIMEOUT } from '../../fixtures/timeline';
+import { gotoTimeline, isoFromToday, TIMELINE_SPEC_TIMEOUT } from '../../fixtures/timeline';
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory';
 import { createMember, createProject } from '../../factories/project.factory';
 import type { CycleResponse } from '../../../src/types/cycle';
@@ -87,12 +87,7 @@ test('마일스톤 레인의 그리드/차트 경계 구분선이 아래 차트 
   expect(Math.abs(dividerLeft - chartLeft)).toBeLessThan(2);
 });
 
-// 오늘 기준 days 일 뒤(음수면 앞) 날짜 — 첫 화면은 오늘 근처로 스크롤되므로 지난 마일스톤이 차트 왼쪽 밖에 놓인다.
-function isoFromToday(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
+// 첫 화면은 오늘 근처로 스크롤되므로 isoFromToday 로 만든 지난 마일스톤이 차트 왼쪽 밖에 놓인다.
 
 // WP-861: 차트 시작보다 이른 마일스톤의 칩·점선이 왼쪽 이슈 표 위에 겹쳐 그려졌다.
 test('차트 왼쪽 밖의 마일스톤은 칩·점선을 그리드 위에 그리지 않고, 보이는 칩은 차트 영역 안에서 시작한다', { tag: '@layout' }, async ({

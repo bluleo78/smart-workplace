@@ -60,3 +60,10 @@ export async function gotoTimeline(page: Page, url: string) {
   await page.goto(url);
   await waitScrollAfter(page, 0, TIMELINE_FIRST_LOAD_TIMEOUT);
 }
+
+/** 오늘 기준 days 일 뒤(음수면 앞) 로컬 날짜 YYYY-MM-DD — 타임라인 spec 들이 오늘 근처 일정을 만들 때 쓴다. */
+export function isoFromToday(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
