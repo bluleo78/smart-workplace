@@ -6,11 +6,9 @@ import { type Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
 import {
   Baseline,
-  Bold,
   Check,
   ChevronDown,
   Highlighter,
-  Italic,
   Link,
   MessageSquareDashed,
   SquareDashed,
@@ -21,6 +19,7 @@ import type { ComponentProps, ComponentType, ReactNode } from 'react'
 
 import { AiLabel } from '@/components/ai/AiLabel'
 import { EditorFloatingToolbar, EditorToolbarDivider } from '@/components/editor/EditorFloatingToolbar'
+import { BOLD_ACTION, ITALIC_ACTION } from '@/components/editor/editorFormatActions'
 import {
   DropdownMenu,
   DropdownMenuItem,
@@ -57,9 +56,10 @@ const { mod: MOD, shift: SHIFT } = shortcutKeys()
 
 // 글자 모양 묶음(WP-1305) — 굵게·기울임·밑줄·취소선. 굵게·기울임·취소선은 마크다운 마크, 밑줄은 서식 span(wikiTextFormat.ts).
 // 단축키 표시는 title 로 — StarterKit 기본(⌘B·⌘I·⌘⇧S)과 WikiTextFormatKeys(⌘U). 밑줄 눌림은 툴바가 한 번 계산한 선택 서식(fmt)을 쓴다.
+// 굵게·기울임은 공용 정의(editorFormatActions) — 노드 지시 편집칸(WP-2177)과 아이콘·단축키 표기가 같게.
 const MARK_ACTIONS = [
-  { key: 'bold', label: '굵게', shortcut: `${MOD}B`, icon: Bold, isActive: (e: Editor) => e.isActive('bold'), run: (e: Editor) => e.chain().focus().toggleBold().run() },
-  { key: 'italic', label: '기울임', shortcut: `${MOD}I`, icon: Italic, isActive: (e: Editor) => e.isActive('italic'), run: (e: Editor) => e.chain().focus().toggleItalic().run() },
+  BOLD_ACTION,
+  ITALIC_ACTION,
   { key: 'underline', label: '밑줄', shortcut: `${MOD}U`, icon: Underline, isActive: (_e: Editor, fmt: SelectionFormat) => fmt.underline, run: (e: Editor) => e.chain().focus().command(toggleUnderline).run() },
   { key: 'strike', label: '취소선', shortcut: `${MOD}${SHIFT}S`, icon: Strikethrough, isActive: (e: Editor) => e.isActive('strike'), run: (e: Editor) => e.chain().focus().toggleStrike().run() },
 ] as const

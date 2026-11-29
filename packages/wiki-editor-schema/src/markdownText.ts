@@ -104,8 +104,12 @@ export const WikiMarkdownText = Text.extend({
   addStorage() {
     return {
       markdown: {
-        serialize(state: TableAwareState, node: PMNode) {
-          const text = escapeHTML(node.text ?? '')
+        serialize(this: { editor?: Editor } | undefined, state: TableAwareState, node: PMNode) {
+          // html:false 로 읽는 편집기(노드 지시 편집칸, WP-2177)는 꺾쇠를 글자로 읽는다 — 거기서 &lt;·&gt; 로 바꾸면
+          // 'Reply with <answer>' 같은 원문 글자가 저장할 때마다 엔티티로 바뀐다. 노트(html:true)는 그대로 이스케이프한다.
+          const options = (this?.editor?.storage as { markdown?: { options?: { html?: boolean } } } | undefined)?.markdown?.options
+          const raw = node.text ?? ''
+          const text = options?.html === false ? raw : escapeHTML(raw)
           // 꺾쇠 자동 링크(<url>) 안에선 마크다운 이스케이프를 하지 않는다 — 꺾쇠 안의 백슬래시는 주소 글자가 되어
           // 저장할 때마다 주소가 바뀐다(prosemirror-markdown 기본 text 직렬화기의 !state.inAutolink 와 같은 처리).
           if (state.inAutolink) {
