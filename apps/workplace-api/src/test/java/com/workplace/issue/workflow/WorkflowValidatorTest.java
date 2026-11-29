@@ -639,6 +639,46 @@ class WorkflowValidatorTest {
                 List.of(new ProjectMembers.Member("bot@example.com", "AGENT", "INTERNAL"))));
     assertThat(with(internal, "CAPABILITY_MISSING")).hasSize(1);
     expect(internal, "CAPABILITY_MISSING", "WARNING", "coder", lineOf(yaml, "- local-repo"));
+    assertThat(with(internal, "CAPABILITY_MISSING").get(0).message())
+        .isEqualTo("bot@example.com은(는) 저장소를 쓸 수 없습니다")
+        .doesNotContain("local-repo");
+
+    List<WorkflowProblem> named =
+        validate(
+            yaml,
+            ProjectMembers.of(
+                List.of(
+                    new ProjectMembers.Member(
+                        "bot@example.com", "AGENT", "INTERNAL", "AI 기획자03"))));
+    assertThat(with(named, "CAPABILITY_MISSING").get(0).message())
+        .isEqualTo("AI 기획자03은(는) 저장소를 쓸 수 없습니다");
+
+    String two = yaml.replace("members: [bot@example.com]", "members: [a@x.com, b@x.com]");
+    List<WorkflowProblem> both =
+        validate(
+            two,
+            ProjectMembers.of(
+                List.of(
+                    new ProjectMembers.Member("a@x.com", "AGENT", "INTERNAL", "A"),
+                    new ProjectMembers.Member("b@x.com", "AGENT", "INTERNAL", "B"))));
+    assertThat(with(both, "CAPABILITY_MISSING")).hasSize(1);
+    assertThat(with(both, "CAPABILITY_MISSING").get(0).message())
+        .isEqualTo("A, B은(는) 저장소를 쓸 수 없습니다");
+
+    // 한글 이름은 마지막 글자 받침으로 은/는 을 고른다(WP-2179)
+    List<WorkflowProblem> noFinal =
+        validate(
+            yaml,
+            ProjectMembers.of(
+                List.of(new ProjectMembers.Member("bot@example.com", "AGENT", "INTERNAL", "코디"))));
+    assertThat(with(noFinal, "CAPABILITY_MISSING").get(0).message()).isEqualTo("코디는 저장소를 쓸 수 없습니다");
+    List<WorkflowProblem> withFinal =
+        validate(
+            yaml,
+            ProjectMembers.of(
+                List.of(new ProjectMembers.Member("bot@example.com", "AGENT", "INTERNAL", "기획봇"))));
+    assertThat(with(withFinal, "CAPABILITY_MISSING").get(0).message())
+        .isEqualTo("기획봇은 저장소를 쓸 수 없습니다");
 
     List<WorkflowProblem> external =
         validate(

@@ -1,5 +1,6 @@
 package com.workplace.issue.workflow.domain;
 
+import com.workplace.global.util.KoreanParticles;
 import com.workplace.issue.workflow.dto.WorkflowProblem;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -106,7 +107,7 @@ public final class WorkflowValidator {
 
   private final Map<String, RoleMembers> roleMembers = new HashMap<>();
   private final Map<String, Boolean> overlapMemo = new HashMap<>();
-  private final Map<String, Boolean> internalAiMemo = new HashMap<>();
+  private final Map<String, List<String>> internalAiMemo = new HashMap<>();
   private final Set<String> seenRoleRefs = new HashSet<>();
 
   private final List<WorkflowProblem> out = new ArrayList<>();
@@ -606,7 +607,7 @@ public final class WorkflowValidator {
     }
   }
 
-  /** requires: local-repo 는 담당 역할에 내부 AI 가 있으면 경고, 다른 값은 모르는 능력 경고. */
+  /** requires: local-repo 는 담당 역할에 내부 AI 가 있으면 경고(문구에는 영어 키 없이 AI 이름을 보인다), 다른 값은 모르는 능력 경고. */
   private void checkRequires(String k, WorkflowModel.Node n) {
     for (int r = 0; r < n.requires().size(); r++) {
       String cap = n.requires().get(r);
@@ -617,40 +618,43 @@ public final class WorkflowValidator {
       if (!CAP_LOCAL_REPO.equals(cap)) {
         warning(
             "CAPABILITY_UNKNOWN",
-            () -> "알 수 없는 능력 " + q(cap) + " 입니다. 지금 아는 능력은 local-repo 하나입니다. 오타가 아닌지 확인해 주세요.",
+            () -> "알 수 없는 능력 " + q(cap) + " 입니다. 지금 아는 능력은 저장소 사용 하나입니다. 오타가 아닌지 확인해 주세요.",
             p,
             k);
-      } else if (n.roleKey() != null && hasInternalAi(n.roleKey())) {
-        warning(
-            "CAPABILITY_MISSING",
-            () ->
-                "local-repo 가 필요한데 담당 역할 "
-                    + q(n.roleKey())
-                    + " 에 내부 AI 가 있습니다. 내부 AI 는 로컬 저장소를 쓸 수 없습니다.",
-            p,
-            k);
+      } else if (n.roleKey() != null) {
+        List<String> names = internalAiNames(n.roleKey());
+        if (!names.isEmpty()) {
+          // 조사는 마지막 이름의 받침으로 고른다(「AI 개발자는」·「기획봇은」, 한글로 안 끝나면 「은(는)」)
+          String joined = String.join(", ", names);
+          warning(
+              "CAPABILITY_MISSING",
+              () -> joined + KoreanParticles.topic(joined) + " 저장소를 쓸 수 없습니다",
+              p,
+              k);
+        }
       }
     }
   }
 
-  /** 역할 구성원 중 내부(INTERNAL) 런타임의 AI 가 있는지(역할마다 한 번만 계산). */
-  private boolean hasInternalAi(String role) {
+  /** 역할 구성원 중 내부(INTERNAL) 런타임 AI 의 표시 이름 목록(역할마다 한 번만 계산, 없으면 빈 목록). */
+  private List<String> internalAiNames(String role) {
     return internalAiMemo.computeIfAbsent(
         role,
         r -> {
           WorkflowModel.Role def = model.roles().get(r);
+          List<String> names = new ArrayList<>();
           if (def == null) {
-            return false;
+            return names;
           }
           for (String u : def.memberUsernames()) {
             ProjectMembers.Member m = members.find(u).orElse(null);
             if (m != null
                 && "AGENT".equalsIgnoreCase(m.kind())
                 && "INTERNAL".equalsIgnoreCase(m.agentRuntime())) {
-              return true;
+              names.add(m.displayName());
             }
           }
-          return false;
+          return names;
         });
   }
 

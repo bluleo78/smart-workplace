@@ -23,8 +23,20 @@ public final class ProjectMembers {
    * @param username 저장된 정확한 로그인 이름
    * @param kind 사용자 행의 종류(HUMAN 또는 AGENT)
    * @param agentRuntime 실행 방식(INTERNAL 또는 EXTERNAL). 사람도 INTERNAL 이므로 AI 인지는 kind 로 본다
+   * @param name 화면에 보이는 이름(없을 수 있다)
    */
-  public record Member(String username, String kind, String agentRuntime) {}
+  public record Member(String username, String kind, String agentRuntime, String name) {
+
+    /** 표시 이름 없이 만든다(이름이 필요한 곳은 username 으로 갈음한다). */
+    public Member(String username, String kind, String agentRuntime) {
+      this(username, kind, agentRuntime, null);
+    }
+
+    /** 사용자에게 보일 이름 — 표시 이름이 비어 있으면 username. */
+    public String displayName() {
+      return name == null || name.isBlank() ? username : name;
+    }
+  }
 
   /** 정확한 username → 구성원. */
   private final Map<String, Member> exact;

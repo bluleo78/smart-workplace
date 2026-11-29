@@ -20,7 +20,7 @@ import type { WorkflowProblem } from '@/lib/workflows'
 
 import { applyConnection } from './applyConnection'
 import {
-  type DrawerState, type GraphProblems, type NodeDrawerTab, nodeProblemLevels, problemTab, problemTargetNode,
+  type DrawerFocus, type DrawerState, fieldTab, type GraphProblems, levelsByNode, type NodeDrawerTab, problemField, problemsByNode, problemTargetNode,
 } from './drawerModel'
 import { YamlFixButton } from './DrawerShell'
 import { edgeAriaLabel, GRAPH_ARIA_LABEL_CONFIG, GRAPH_ARIA_LABEL_CONFIG_READONLY, GRAPH_EDITOR_ARIA_LABEL, nodeAriaLabel, panelActionFromKeyDown } from './graphA11y'
@@ -35,6 +35,9 @@ import { OverviewDrawer } from './OverviewDrawer'
 import { useNarrowWidth } from './useNarrowWidth'
 import { revealOffset, visibleAboveSheet } from './viewportReveal'
 import { type FlowNodeData, GraphLegend, RoutedEdge, type RoutedEdgeData, WorkflowNodeView } from './WorkflowGraphShapes'
+
+/** 문제 없는 서랍에 넘기는 빈 목록 — 렌더마다 새 배열을 만들어 서랍의 문제 배치 memo 가 다시 돌지 않게 한 값을 쓴다 */
+const NO_PROBLEMS: WorkflowProblem[] = []
 
 /** 문서에 시작 노드가 없을 때만 「+ 노드」 메뉴 맨 앞에 더하는 항목. */
 const START_MENU_ITEM: { type: NewNodeType; label: string } = { type: 'start', label: '시작' }
@@ -197,7 +200,9 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // 질문 경로(ask) 펼침 여부 — 보기만 바꾸는 지역 상태라 읽기 전용이어도 켤 수 있다(기본은 접힘).
   const [showAsk, setShowAsk] = useState(false)
   // 펼치면 질문 노드가 화면에 있으니 그 노드 자신에게 단다(접힌 동안만 호스트로 옮긴다)
-  const problemLevels = useMemo(() => nodeProblemLevels(graph, problems.problems, showAsk), [graph, problems.problems, showAsk])
+  // 문제를 노드 키별로 한 번만 모아 배지 등급과 열린 서랍의 문제 목록(panelProblems)이 함께 쓴다
+  const byNode = useMemo(() => problemsByNode(graph, problems.problems, showAsk, yaml), [graph, problems.problems, showAsk, yaml])
+  const problemLevels = useMemo(() => levelsByNode(byNode), [byNode])
   // 「자동 정렬」 직전·직후 YAML — 지금 YAML 이 직후와 같은 동안만 「실행 취소」를 보인다(다른 편집이 끼면 덮지 않게).
   const [undoLayout, setUndoLayout] = useState<{ before: string; after: string } | null>(null)
   const placed = useMemo(() => placeNodes(graph, { showAsk }), [graph, showAsk])
@@ -398,8 +403,16 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
    * 노드 서랍을 연다(WP-2091) — 노드 클릭·Enter/Space·「+ 노드」·검사 결과 행이 함께 쓴다. 서랍이 같은 커밋에 그려져 캔버스가 줄어드므로
    * 줄어든 캔버스 기준으로 그 노드가 보이게 시야를 옮긴다(「+ 노드」의 pendingReveal effect 를 그대로 쓴다).
    */
-  function openNode(key: string, tab: NodeDrawerTab = 'settings') {
-    changeDrawer({ kind: 'node', key, tab })
+  // 서랍 focus 번호 — 고를 때마다 커진다. 서랍 상태는 부모가 들어 이 캔버스가 다시 마운트돼도 남으므로 지금 focus 의 번호보다 늘 크게 낸다
+  // (같은 번호가 다시 나오면 열린 서랍의 칸이 「새로 골랐다」를 모른다). 이벤트 처리기에서만 부른다
+  const focusNonce = useRef(0)
+  const nextFocusNonce = () => {
+    focusNonce.current = Math.max(focusNonce.current, nodeDrawer?.focus?.nonce ?? 0) + 1
+    return focusNonce.current
+  }
+  function openNode(key: string, tab: NodeDrawerTab = 'settings', focus?: DrawerFocus) {
+    // focus 에 새 번호를 붙인다 — 같은 문제를 다시 골라도 열린 서랍의 칸이 접은 줄을 다시 펼치게(WP-2179 리뷰)
+    changeDrawer(focus ? { kind: 'node', key, tab, focus: { ...focus, nonce: nextFocusNonce() } } : { kind: 'node', key, tab })
     setPendingReveal(key)
     lateReveal.current = { key }
     // 마감 — 지나면 사용자가 일부러 옮긴 화면을 되돌리지 않도록 멈춘다
@@ -408,8 +421,11 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // 검사 결과 행 — 가리키는 노드(숨어 있는 질문 노드면 질문을 낸 노드)를 문제에 맞는 탭으로 연다. 질문 경로는 펼치지 않는다(호스트를 고른다).
   // 노드를 못 찾으면(문서 수준 문제·지워진 키) YAML 보기에서 고치게 넘긴다.
   function selectProblem(problem: WorkflowProblem) {
-    const key = problemTargetNode(graph, problem.nodeKey, showAsk)
-    if (key !== null && realKeys.has(key) && positions.has(key)) openNode(key, problemTab(problem, yaml))
+    // 그 문제가 붙은 칸(출력·결과 줄 등)을 펼쳐 열도록 focus 를 함께 넘긴다(WP-2179)
+    const focus = problemField(problem, yaml)
+    // nodeKey 없는 start 항목 문제(START_*·start 줄의 역할·도착 문제)는 시작 노드로 — yaml 의 줄 위치로 가른다
+    const key = problemTargetNode(graph, problem.nodeKey, showAsk, problem.code, { yaml, line: problem.line })
+    if (key !== null && realKeys.has(key) && positions.has(key)) openNode(key, fieldTab(focus.field), focus)
     else onOpenYaml()
   }
   // 편집 패널은 마우스 클릭(onNodeClick)과 키보드 Enter·Space 로만 연다. onSelectionChange 로 열지 않는 까닭: React Flow 는
@@ -456,6 +472,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // 그런 서랍 상태는 부모에게서도 비운다(WP-2091) — 남겨 두면 같은 키의 노드가 다시 생길 때 저절로 열린다.
   // 부모 상태라 렌더 중에 바꿀 수 없어 effect 에서 비운다(그 사이 한 번은 위 panelKey 가 서랍을 숨긴다).
   const staleNodeDrawer = nodeDrawer !== null && panelKey === null
+  // 열린 노드 서랍에 보일 이 노드의 검사 문제(WP-2179) — 숨은 질문 노드의 문제는 질문을 낸 노드로 모은다(배지와 같은 판정)
+  const panelProblems = useMemo(() => (panelKey === null ? NO_PROBLEMS : byNode.get(panelKey) ?? NO_PROBLEMS), [panelKey, byNode])
   useEffect(() => {
     if (staleNodeDrawer) onDrawerChange(null)
   }, [staleNodeDrawer, onDrawerChange])
@@ -497,7 +515,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             deleteKeyCode={null}
             proOptions={{ hideAttribution: true }}
             onNodeClick={(_, node) => { if (realKeys.has(node.id)) openNode(node.id) }}
-            // 빈 곳을 누르면 워크플로우 개요 서랍(검사 결과 탭)으로 바뀐다(WP-2091) — 노드 밖의 정보(검사·역할·시작 조건)를 보는 자리
+            // 빈 곳을 누르면 워크플로우 개요 서랍(검사 결과 탭)으로 바뀐다(WP-2091) — 노드 밖의 정보(검사·역할·공통 지시)를 보는 자리
             onPaneClick={() => changeDrawer({ kind: 'overview', tab: 'problems' })}
             onConnect={onConnect}
           >
@@ -583,6 +601,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             workflowId={workflowId}
             narrow={drawerNarrow}
             shellRef={setDrawerShell}
+            problems={panelProblems}
+            focus={nodeDrawer.focus}
           />
         )}
         {drawer?.kind === 'overview' && (

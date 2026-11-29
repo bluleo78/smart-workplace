@@ -174,7 +174,7 @@ it('addNode_fromMenu_callsOnChangeWithNewNode', async () => {
   await userEvent.click(await screen.findByRole('menuitem', { name: '사람 차례' }))
   expect(doc(onYaml.mock.lastCall![0]).nodes.human_1.type).toBe('human_task')
   // 새 노드가 선택되어 패널이 열린다.
-  expect(await screen.findByLabelText('노드 이름')).toHaveValue('새 사람 차례')
+  expect(await screen.findByRole('heading', { level: 3, name: '새 사람 차례' })).toBeInTheDocument()
 })
 
 it('nodeDrawer_editsInstructionsRoleOutputs', async () => {
@@ -189,14 +189,14 @@ it('nodeDrawer_editsInstructionsRoleOutputs', async () => {
   fireEvent.change(screen.getByLabelText('담당 역할 선택'), { target: { value: 'lead' } })
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.role).toBe('lead')
 
-  await openPathsTab()
-  const outputs = screen.getByRole('region', { name: '내놓을 값' })
-  fireEvent.click(within(outputs).getByRole('button', { name: '+ 추가' }))
-  fireEvent.change(within(outputs).getByLabelText('값 키'), { target: { value: 'prUrl' } })
-  fireEvent.change(within(outputs).getByLabelText('값 종류'), { target: { value: 'url' } })
+  // 출력이 없는 AI 노드는 ⋯ 「출력 추가」로 첫 출력을 만든다 — 새 줄은 펼친 채 열린다(WP-2179)
+  await chooseNodeMenu('출력 추가')
+  const outputs = await screen.findByRole('region', { name: '출력' })
+  fireEvent.change(within(outputs).getByLabelText('키'), { target: { value: 'prUrl' } })
+  fireEvent.change(within(outputs).getByLabelText('유형'), { target: { value: 'url' } })
   fireEvent.click(within(outputs).getByLabelText('필수'))
   const last = doc(onYaml.mock.lastCall![0]).nodes.dev
-  expect(last.outputs.prUrl).toEqual({ type: 'url', required: true })
+  expect(last.outputs.prUrl).toEqual({ type: 'url', required: true, name: '값 1' })
   expect(last.role).toBe('lead')
 })
 
@@ -205,11 +205,11 @@ it('nodeDrawer_outputKey_invalidInput_showsAlert', async () => {
   const onYaml = vi.fn()
   renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
   fireEvent.click(screen.getByText('개발'))
-  await openPathsTab()
-  const outputs = await screen.findByRole('region', { name: '내놓을 값' })
+  await chooseNodeMenu('출력 추가')
+  const outputs = await screen.findByRole('region', { name: '출력' })
+  // 절 머리 「+ 추가」로 더한 줄도 펼친 채 열린다
   fireEvent.click(within(outputs).getByRole('button', { name: '+ 추가' }))
-  fireEvent.click(within(outputs).getByRole('button', { name: '+ 추가' }))
-  const [first, second] = within(outputs).getAllByLabelText('값 키')
+  const [first, second] = within(outputs).getAllByLabelText('키')
   const before = onYaml.mock.calls.length
   fireEvent.change(second, { target: { value: 'value_1' } })
   expect(within(outputs).getByRole('alert')).toHaveTextContent('같은 키가 있어 저장하지 않았습니다')
@@ -229,24 +229,25 @@ it('nodeDrawer_outputKey_readOnly_noAlert', async () => {
   const y = FIXTURE.replace('      개발한다\n', '      개발한다\n    outputs:\n      "": { type: string }\n')
   renderWithProviders(<Harness initial={y} readOnly />)
   fireEvent.click(screen.getByText('개발'))
-  await openPathsTab()
-  const outputs = await screen.findByRole('region', { name: '내놓을 값' })
-  expect(within(outputs).getByLabelText('값 키')).toHaveValue('')
+  const outputs = await screen.findByRole('region', { name: '출력' })
+  // 읽기 전용이어도 줄은 펼쳐 볼 수 있다
+  await userEvent.click(within(outputs).getByRole('button', { name: /^이름 없음/, expanded: false }))
+  expect(within(outputs).getByLabelText('키')).toHaveValue('')
   expect(within(outputs).queryByRole('alert')).not.toBeInTheDocument()
 })
 
 // 지운 값을 보던 분기 조건이 함께 지워지면 몇 개인지 알린다
 it('nodeDrawer_removeOutput_withContextRefs_notifies', async () => {
-  const y = FIXTURE.replace('      개발한다\n', '      개발한다\n    outputs:\n      ok: { type: boolean }\n')
+  const y = FIXTURE.replace('      개발한다\n', '      개발한다\n    outputs:\n      ok: { type: boolean, name: 승인 }\n')
     .replace('  done: { type: end }\n', '  done: { type: end }\n  pick:\n    type: decision\n    conditions:\n      - { when: { context: dev.ok, equals: true }, to: done }\n    default: done\n')
   const onYaml = vi.fn()
   renderWithProviders(<Harness initial={y} onYaml={onYaml} />)
   fireEvent.click(screen.getByText('개발'))
-  await openPathsTab()
-  const outputs = await screen.findByRole('region', { name: '내놓을 값' })
-  fireEvent.click(within(outputs).getByRole('button', { name: '값 지우기' }))
+  const outputs = await screen.findByRole('region', { name: '출력' })
+  fireEvent.click(within(outputs).getByRole('button', { name: '승인 출력 지우기' }))
   expect(doc(onYaml.mock.lastCall![0]).nodes.pick).toEqual({ type: 'decision', default: 'done' })
-  expect(toastInfo).toHaveBeenCalledWith('「ok」를 보던 분기 조건 1개도 함께 지웠습니다')
+  // 화면에 영어 키 대신 출력 이름으로 알린다(WP-2179)
+  expect(toastInfo).toHaveBeenCalledWith('「승인」을 보던 분기 조건 1개도 함께 지웠습니다')
 })
 
 it('nodeDrawer_outcomesAndMaxVisits', async () => {
@@ -254,28 +255,37 @@ it('nodeDrawer_outcomesAndMaxVisits', async () => {
   renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
   fireEvent.click(screen.getByText('개발'))
   await openPathsTab()
-  const outcomes = await screen.findByRole('region', { name: '결과 → 다음 노드' })
+  const outcomes = await screen.findByRole('region', { name: '결과' })
   fireEvent.click(within(outcomes).getByRole('button', { name: '+ 추가' }))
-  expect(doc(onYaml.mock.lastCall![0]).nodes.dev.outcomes.done.to).toBeTruthy()
-  fireEvent.change(screen.getByLabelText('되돌림 횟수'), { target: { value: '3' } })
+  expect(doc(onYaml.mock.lastCall![0]).nodes.dev.outcomes.done).toEqual({ to: 'triage', name: '결과 1' }) // 다른 결과가 쓰지 않은 가장 작은 N(리뷰 #9)
+  fireEvent.change(screen.getByLabelText('반복 알림 횟수'), { target: { value: '3' } })
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.maxVisits).toBe(3)
-  fireEvent.change(screen.getByLabelText('되돌림 횟수'), { target: { value: '' } })
+  fireEvent.change(screen.getByLabelText('반복 알림 횟수'), { target: { value: '' } })
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.maxVisits).toBeUndefined()
 })
 
-it('nodeDrawer_outcomeAndOutputDisplayName_writesYamlName', async () => {
+it('nodeDrawer_outcomeDisplayName_writesYamlName', async () => {
   const onYaml = vi.fn()
   renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
   fireEvent.click(screen.getByText('개발'))
   await openPathsTab()
-  const outcomes = await screen.findByRole('region', { name: '결과 → 다음 노드' })
+  const outcomes = await screen.findByRole('region', { name: '결과' })
   fireEvent.click(within(outcomes).getByRole('button', { name: '+ 추가' }))
-  fireEvent.change(within(outcomes).getByLabelText('done 표시 이름'), { target: { value: '완료' } })
+  // 새 결과 줄만 펼친 채라 「이름」 칸은 하나다
+  fireEvent.change(within(outcomes).getByLabelText('이름'), { target: { value: '완료' } })
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.outcomes.done.name).toBe('완료')
-  const outputs = screen.getByRole('region', { name: '내놓을 값' })
-  fireEvent.click(within(outputs).getByRole('button', { name: '+ 추가' }))
-  fireEvent.change(within(outputs).getByLabelText('value_1 표시 이름'), { target: { value: '결과 링크' } })
+})
+
+// WP-2179 — 출력 이름은 펼친 줄의 「이름」 칸에서 고친다. 접힌 머리 이름도 따라 바뀐다
+it('nodeDrawer_outputName_writesYamlName', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
+  fireEvent.click(screen.getByText('개발'))
+  await chooseNodeMenu('출력 추가')
+  const outputs = await screen.findByRole('region', { name: '출력' })
+  fireEvent.change(within(outputs).getByLabelText('이름'), { target: { value: '결과 링크' } })
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.outputs.value_1.name).toBe('결과 링크')
+  expect(within(outputs).getByRole('button', { name: '결과 링크 출력 지우기' })).toBeInTheDocument()
 })
 
 // 입력 칸은 YAML 을 다시 읽어 채우므로, 쓸 때 공백을 걷으면 「빠른 」 의 끝 공백이 사라져 띄어쓰기를 칠 수 없다
@@ -284,9 +294,9 @@ it('nodeDrawer_outcomeDisplayName_keepsTypedSpace', async () => {
   renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
   fireEvent.click(screen.getByText('개발'))
   await openPathsTab()
-  const outcomes = await screen.findByRole('region', { name: '결과 → 다음 노드' })
+  const outcomes = await screen.findByRole('region', { name: '결과' })
   fireEvent.click(within(outcomes).getByRole('button', { name: '+ 추가' }))
-  const input = within(outcomes).getByLabelText('done 표시 이름') as HTMLInputElement
+  const input = within(outcomes).getByLabelText('이름') as HTMLInputElement
   fireEvent.change(input, { target: { value: '빠른 ' } })
   expect(input.value).toBe('빠른 ')
   fireEvent.change(input, { target: { value: '빠른 확인' } })
@@ -297,8 +307,7 @@ it('nodeDrawer_deleteNode', async () => {
   const onYaml = vi.fn()
   renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
   fireEvent.click(screen.getByText('개발'))
-  await openPathsTab()
-  fireEvent.click(await screen.findByRole('button', { name: '노드 지우기' }))
+  await chooseNodeMenu('노드 삭제')
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev).toBeUndefined()
 })
 
@@ -306,8 +315,7 @@ it('nodeDrawer_deleteNode', async () => {
 it('nodeDrawer_deleteNode_returnsFocusToCanvas', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   fireEvent.click(screen.getByText('개발'))
-  await openPathsTab()
-  fireEvent.click(await screen.findByRole('button', { name: '노드 지우기' }))
+  await chooseNodeMenu('노드 삭제')
   await waitFor(() => expect(flowNode('dev')).toBeNull())
   await waitFor(() => expect(screen.getByRole('application', { name: '워크플로우 그래프 편집' })).toHaveFocus())
 })
@@ -320,15 +328,15 @@ it('graphEditor_invalidYaml_showsHint', () => {
   expect(onOpenYaml).toHaveBeenCalled()
 })
 
-// 최종 리뷰 6 — 저장 중(readOnly)에는 도구 줄과 노드 지우기가 사라지지 않고 꺼진 채 보인다
+// 최종 리뷰 6 — 저장 중(readOnly)에는 도구 줄과 노드 메뉴(⋯)·이름 고치기(✎)가 사라지지 않고 꺼진 채 보인다(WP-2179)
 it('graphEditor_readOnly_disablesToolbarAndDelete', async () => {
   renderWithProviders(<Harness initial={FIXTURE} readOnly />)
   expect(screen.getByRole('button', { name: '+ 노드' })).toBeDisabled()
   expect(screen.getByRole('button', { name: '자동 정렬' })).toBeDisabled()
   expect(screen.getByText('분류')).toBeInTheDocument()
   clickNode('dev')
-  await openPathsTab()
-  expect(await screen.findByRole('button', { name: '노드 지우기' })).toBeDisabled()
+  expect(await screen.findByRole('button', { name: '노드 메뉴' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '이름 고치기' })).toBeDisabled()
 })
 
 it('autoLayout_button_writesLayout', async () => {
@@ -346,14 +354,36 @@ function clickNode(key: string) {
   fireEvent.click(el)
 }
 
-/** 노드 서랍의 「결과·경로」 탭을 연다(WP-2091) — Radix 탭은 mousedown 으로 바뀌어 fireEvent.click 이 아닌 userEvent 로 누른다. */
+/** 노드 서랍의 「흐름」 탭을 연다(WP-2091) — Radix 탭은 mousedown 으로 바뀌어 fireEvent.click 이 아닌 userEvent 로 누른다. */
 async function openPathsTab() {
-  await userEvent.click(await screen.findByRole('tab', { name: '결과·경로' }))
+  await userEvent.click(await screen.findByRole('tab', { name: '흐름' }))
 }
 
-/** 지시 요약의 「지시 편집 ⤢」로 넓은 편집 창을 연다(WP-2091·2092). */
+/** 서랍 머리 ⋯ 「노드 메뉴」를 열어 항목을 고른다(WP-2179) — Radix 메뉴는 pointerdown 으로 열려 userEvent 로 누른다. */
+async function chooseNodeMenu(label: string) {
+  await userEvent.click(await screen.findByRole('button', { name: '노드 메뉴' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: label }))
+}
+
+/** 서랍 머리 ✎ 로 이름을 고쳐 Enter 로 저장한다(WP-2179). */
+async function renameNode(name: string) {
+  await userEvent.click(await screen.findByRole('button', { name: '이름 고치기' }))
+  const input = await screen.findByLabelText('노드 이름')
+  fireEvent.change(input, { target: { value: name } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+}
+
+/** 지시 절의 「편집」(접근 이름 「지시 편집」)으로 넓은 편집 창을 연다(WP-2091·2092·2179). */
 async function expandInstructions() {
-  await userEvent.click(await screen.findByRole('button', { name: '지시 편집 ⤢' }))
+  await userEvent.click(await screen.findByRole('button', { name: '지시 편집' }))
+}
+
+/** 접힌 출력 줄의 머리를 눌러 펼친다(WP-2179) — Radix 펼침은 click 으로 바뀐다. */
+async function expandOutput(title: string | RegExp) {
+  const outputs = await screen.findByRole('region', { name: '출력' })
+  // 휴지통(「… 출력 지우기」)이 아닌 펼침 머리(aria-expanded)만 고른다
+  await userEvent.click(within(outputs).getAllByRole('button', { name: title, expanded: false })[0])
+  return outputs
 }
 
 /** 지시 편집 창의 서식 편집칸(role=textbox, WP-2177). */
@@ -370,25 +400,26 @@ async function typeInstruction(md: string) {
 }
 
 /** 노드의 role 줄 바로 아래에 내놓을 값 줄을 넣는다. */
-function withOutputs(y: string, node: 'dev' | 'plan_ok', lines: string[]) {
-  const anchor = node === 'dev' ? '    role: developer\n' : '    role: owner\n'
+function withOutputs(y: string, node: 'dev' | 'plan_ok' | 'triage', lines: string[]) {
+  const anchor = { dev: '    role: developer\n', plan_ok: '    role: owner\n', triage: '    role: lead\n' }[node]
   return y.replace(anchor, `${anchor}    outputs:\n${lines.map((l) => `      ${l}\n`).join('')}`)
 }
 
 // 최종 리뷰 1 — 노드를 바꿔 골라도 앞 노드의 값 키가 줄에 남지 않는다
 it('nodeDrawer_switchingNodes_showsOwnOutputKeys', async () => {
   const onYaml = vi.fn()
-  const y = withOutputs(withOutputs(FIXTURE, 'plan_ok', ['planDoc: { type: url }']), 'dev', ['prUrl: { type: url, required: true }'])
+  const y = withOutputs(withOutputs(FIXTURE, 'triage', ['planDoc: { type: url }']), 'dev', ['prUrl: { type: url, required: true }'])
   renderWithProviders(<Harness initial={y} onYaml={onYaml} />)
-  clickNode('plan_ok')
-  await openPathsTab()
-  expect(await screen.findByLabelText('값 키')).toHaveValue('planDoc')
-  // 노드를 바꾸면 서랍이 「설정」 탭으로 돌아간다
+  clickNode('triage')
+  await expandOutput(/이름 없음/)
+  expect(await screen.findByLabelText('키')).toHaveValue('planDoc')
   clickNode('dev')
-  await waitFor(() => expect(screen.getByLabelText('노드 이름')).toHaveValue('개발'))
-  await openPathsTab()
-  expect(screen.getByLabelText('값 키')).toHaveValue('prUrl')
-  fireEvent.change(screen.getByLabelText('값 종류'), { target: { value: 'string' } })
+  expect(await screen.findByRole('heading', { level: 3, name: '개발' })).toBeInTheDocument()
+  // 노드를 바꾸면 서랍이 새로 시작해 줄도 접혀 있다
+  expect(screen.queryByLabelText('키')).toBeNull()
+  await expandOutput(/이름 없음/)
+  expect(screen.getByLabelText('키')).toHaveValue('prUrl')
+  fireEvent.change(screen.getByLabelText('유형'), { target: { value: 'string' } })
   const dev = doc(onYaml.mock.lastCall![0]).nodes.dev
   expect(dev.outputs).toEqual({ prUrl: { type: 'string', required: true } })
 })
@@ -399,45 +430,57 @@ it('nodeDrawer_removingFirstOutput_keepsRemainingKey', async () => {
   const y = withOutputs(FIXTURE, 'dev', ['a1: { type: string }', 'b2: { type: number }'])
   renderWithProviders(<Harness initial={y} onYaml={onYaml} />)
   clickNode('dev')
-  await openPathsTab()
-  const outputs = await screen.findByRole('region', { name: '내놓을 값' })
-  fireEvent.click(within(outputs).getAllByRole('button', { name: '값 지우기' })[0])
-  expect(within(outputs).getByLabelText('값 키')).toHaveValue('b2')
-  fireEvent.change(within(outputs).getByLabelText('값 종류'), { target: { value: 'url' } })
+  const outputs = await screen.findByRole('region', { name: '출력' })
+  fireEvent.click(within(outputs).getAllByRole('button', { name: '이름 없음 출력 지우기' })[0])
+  await expandOutput(/이름 없음/)
+  expect(within(outputs).getByLabelText('키')).toHaveValue('b2')
+  fireEvent.change(within(outputs).getByLabelText('유형'), { target: { value: 'url' } })
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.outputs).toEqual({ b2: { type: 'url' } })
 })
 
-// 최종 리뷰 2 — 종류마다 서버가 허용하는 칸만 보인다(x-nodeTypes). WP-2091 — 칸은 「설정」·「결과·경로」 두 탭에 나뉜다
-const PATH_SECTIONS = ['결과 → 다음 노드', '내놓을 값', '되돌림 제한']
+// 최종 리뷰 2 — 종류마다 서버가 허용하는 칸만 보인다(x-nodeTypes). WP-2091 — 칸은 「설정」·「흐름」 두 탭에 나뉜다.
+// WP-2179 — 설정은 담당·지시(AI)/안내(사람)·출력(AI, 출력이 있을 때만). 흐름은 결과·조치 필요 시·반복 알림
+const PATH_SECTIONS = ['결과', '조치 필요 시', '반복 알림']
 it.each([
-  ['dev', ['담당 역할', '필요 환경', '사람에게 묻기', '막혔을 때', '공통 지시', '지시'], PATH_SECTIONS, true],
-  ['plan_ok', ['담당 역할', '막혔을 때', '공통 지시', '지시'], PATH_SECTIONS, true],
-  ['pick', ['YAML 에서 고치는 칸'], [], true],
-  ['done', [], [], true],
-  ['start', ['YAML 에서 고치는 칸'], [], false],
-])('nodeDrawer_%s_showsAllowedSectionsOnly', async (key, settings, paths, deletable) => {
-  const y = FIXTURE.replace('  done: { type: end }', '  done: { type: end }\n  pick: { type: decision, name: 고르기 }')
-  renderWithProviders(<Harness initial={y} />)
+  ['dev', ['담당', '지시'], PATH_SECTIONS],
+  ['plan_ok', ['담당', '안내'], PATH_SECTIONS],
+])('nodeDrawer_%s_showsAllowedSectionsOnly', async (key, settings, paths) => {
+  renderWithProviders(<Harness initial={FIXTURE} />)
   clickNode(key)
   const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
-  expect(within(drawer).getByLabelText('노드 이름')).toBeInTheDocument()
   const shown = () => within(drawer).queryAllByRole('region').map((r) => r.getAttribute('aria-label'))
   expect(shown()).toEqual(settings)
   await openPathsTab()
   expect(shown()).toEqual(paths)
-  expect(within(drawer).queryByRole('button', { name: '노드 지우기' }) !== null).toBe(deletable)
 })
 
-// 최종 리뷰 13 — 되돌림 횟수는 1 이상 정수만 쓴다
-it('nodeDrawer_maxVisits_acceptsPositiveIntegersOnly', async () => {
+// WP-2179 — 노드 종류별 틀: 일하는 노드만 탭, start 는 「시작 단계」 절 하나, decision 은 「YAML 에서 고치기」 하나, end 는 머리만. 시작 노드만 ⋯ 가 없다
+it.each([
+  ['pick', 'decision', true],
+  ['done', 'end', true],
+  ['start', 'start', false],
+])('nodeDrawer_%s_kindFrameWithoutTabs', async (key, kind, hasMenu) => {
+  const y = FIXTURE.replace('  done: { type: end }', '  done: { type: end }\n  pick: { type: decision, name: 고르기 }')
+  renderWithProviders(<Harness initial={y} />)
+  clickNode(key)
+  const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
+  expect(within(drawer).queryByRole('tablist')).toBeNull()
+  expect(within(drawer).queryAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(kind === 'start' ? ['시작 단계'] : [])
+  expect(within(drawer).queryByRole('button', { name: '노드 메뉴' }) !== null).toBe(hasMenu)
+  expect(within(drawer).queryByRole('button', { name: 'YAML 에서 고치기' }) !== null).toBe(kind === 'decision')
+  expect(within(drawer).getByRole('button', { name: '이름 고치기' })).toBeEnabled()
+})
+
+// 최종 리뷰 13 — 반복 알림은 1 이상 정수만 고를 수 있다(WP-2179 — 입력 칸 대신 「제한 없음」·1~10 목록)
+it('nodeDrawer_maxVisits_offersPositiveIntegersOnly', async () => {
   const onYaml = vi.fn()
   renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
   clickNode('dev')
   await openPathsTab()
-  const input = await screen.findByLabelText('되돌림 횟수')
-  for (const bad of ['0', '-1', '1.5']) fireEvent.change(input, { target: { value: bad } })
-  expect(onYaml).not.toHaveBeenCalled()
-  fireEvent.change(input, { target: { value: '2' } })
+  const select = await screen.findByLabelText('반복 알림 횟수')
+  const values = within(select).getAllByRole('option').map((o) => o.getAttribute('value'))
+  expect(values).toEqual(['', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10'])
+  fireEvent.change(select, { target: { value: '2' } })
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.maxVisits).toBe(2)
 })
 
@@ -447,7 +490,7 @@ it('nodeDrawer_addOutcome_targetsFirstOtherNonStartNode', async () => {
   renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
   clickNode('triage')
   await openPathsTab()
-  const outcomes = await screen.findByRole('region', { name: '결과 → 다음 노드' })
+  const outcomes = await screen.findByRole('region', { name: '결과' })
   fireEvent.click(within(outcomes).getByRole('button', { name: '+ 추가' }))
   expect(doc(onYaml.mock.lastCall![0]).nodes.triage.outcomes.done.to).toBe('dev')
 })
@@ -516,21 +559,20 @@ it('applyConnection_unknownNode_doesNothing', () => {
   expect(toastInfo).not.toHaveBeenCalled()
 })
 
-// 코드 리뷰 2 — 입력 도중의 잘못된 값(badInput)은 되돌림 제한을 지우지 않는다
-it('nodeDrawer_maxVisits_badInputKeepsValue_emptyDeletes', async () => {
+// 코드 리뷰 2 — 반복 알림의 지금 값은 목록 밖이어도(사람이 YAML 에 쓴 값) 「제한 없음」으로 잘못 보이지 않고, 다른 칸을 고쳐도 남는다.
+// 「제한 없음」을 고를 때만 지운다(WP-2179 — 입력 칸 대신 목록)
+it('nodeDrawer_maxVisits_outOfRangeValueKept_noneDeletes', async () => {
   const onYaml = vi.fn()
-  const y = FIXTURE.replace('    role: developer\n', '    role: developer\n    maxVisits: 3\n')
+  const y = FIXTURE.replace('    role: developer\n', '    role: developer\n    maxVisits: 0\n')
   renderWithProviders(<Harness initial={y} onYaml={onYaml} />)
   clickNode('dev')
   await openPathsTab()
-  const input = (await screen.findByLabelText('되돌림 횟수')) as HTMLInputElement
-  Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } })
-  fireEvent.change(input, { target: { value: '5' } })
-  onYaml.mockClear()
-  fireEvent.change(input, { target: { value: '' } })
-  expect(onYaml).not.toHaveBeenCalled()
-  Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: false } })
-  fireEvent.change(input, { target: { value: '' } })
+  const select = (await screen.findByLabelText('반복 알림 횟수')) as HTMLSelectElement
+  expect(select).toHaveValue('0')
+  fireEvent.click(within(screen.getByRole('radiogroup', { name: '조치 필요 시' })).getByRole('radio', { name: '직접 지정' }))
+  fireEvent.change(screen.getByLabelText('조치 필요 시 도착 노드'), { target: { value: 'triage' } })
+  expect(doc(onYaml.mock.lastCall![0]).nodes.dev.maxVisits).toBe(0)
+  fireEvent.change(select, { target: { value: '' } })
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.maxVisits).toBeUndefined()
 })
 
@@ -547,19 +589,19 @@ it('graphEditor_keyboardEnterOrSpace_opensNodePanel', async () => {
   const node = screen.getByLabelText('개발, AI · developer')
   node.focus()
   fireEvent.keyDown(node, { key: 'Enter' })
-  expect(await screen.findByLabelText('노드 이름')).toHaveValue('개발')
+  expect(await screen.findByRole('heading', { level: 3, name: '개발' })).toBeInTheDocument()
   // 다른 노드로 Space
   const plan = screen.getByLabelText('기획 확정, 사람 · 확인자')
   fireEvent.keyDown(plan, { key: ' ' })
-  await waitFor(() => expect(screen.getByLabelText('노드 이름')).toHaveValue('기획 확정'))
+  expect(await screen.findByRole('heading', { level: 3, name: '기획 확정' })).toBeInTheDocument()
 })
 // WP-2091 — 빈 곳을 누르면 노드 서랍이 닫히는 대신 워크플로우 개요 서랍으로 바뀐다
 it('graphEditor_keyboardOpenedPanel_paneClickSwitchesToOverview_andOpensWhenReadOnly', async () => {
   renderWithProviders(<Harness initial={FIXTURE} readOnly />)
   fireEvent.keyDown(screen.getByLabelText('분류, AI · 팀장'), { key: 'Enter' })
-  expect(await screen.findByLabelText('노드 이름')).toHaveValue('분류')
+  expect(await screen.findByRole('heading', { level: 3, name: '분류' })).toBeInTheDocument()
   fireEvent.click(document.querySelector('.react-flow__pane')!)
-  await waitFor(() => expect(screen.queryByLabelText('노드 이름')).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('button', { name: '이름 고치기' })).toBeNull())
   expect(screen.getByRole('complementary', { name: '워크플로우 개요' })).toBeInTheDocument()
 })
 
@@ -577,7 +619,7 @@ it('graphEditor_spaceOnVirtualNode_preventsScrollWithoutOpeningPanel', async () 
   const virtualNode = await screen.findByLabelText(/질문 경로\(편집 불가\)$/)
   const notPrevented = fireEvent.keyDown(virtualNode, { key: ' ' })
   expect(notPrevented).toBe(false)
-  expect(screen.queryByLabelText('노드 이름')).toBeNull()
+  expect(screen.queryByRole('button', { name: '이름 고치기' })).toBeNull()
 })
 // 떠 있는 도구 패널은 ReactFlow 가 쓰는 키(Space·화살표·Delete/Backspace)만 막고, 나머지 키는 앱 전역 단축키에 닿게 둔다
 it('graphEditor_floatingPanelKeys_onlyReactFlowKeysStopped', () => {
@@ -595,22 +637,22 @@ it('graphEditor_escapeOnNode_closesPanel', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   const node = screen.getByLabelText('개발, AI · developer')
   fireEvent.keyDown(node, { key: 'Enter' })
-  expect(await screen.findByLabelText('노드 이름')).toHaveValue('개발')
+  expect(await screen.findByRole('heading', { level: 3, name: '개발' })).toBeInTheDocument()
   fireEvent.keyDown(node, { key: 'Escape' })
-  await waitFor(() => expect(screen.queryByLabelText('노드 이름')).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('button', { name: '이름 고치기' })).toBeNull())
 })
 // 「+ 노드」 메뉴가 열려 있을 때 Esc 는 메뉴만 닫는다 — 위로 올라가 열려 있던 노드 편집 패널까지 닫으면 안 된다
 it('graphEditor_escapeInAddNodeMenu_closesMenuKeepsPanel', async () => {
   const user = userEvent.setup()
   renderWithProviders(<Harness initial={FIXTURE} />)
   fireEvent.keyDown(screen.getByLabelText('개발, AI · developer'), { key: 'Enter' })
-  expect(await screen.findByLabelText('노드 이름')).toHaveValue('개발')
+  expect(await screen.findByRole('heading', { level: 3, name: '개발' })).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '+ 노드' }))
   expect(await screen.findByRole('menu')).toBeInTheDocument()
   // Radix 메뉴가 Esc 를 소비하고, 패널 닫기 Esc 는 포커스가 노드 안일 때만 동작한다(메뉴는 포털) — 회귀 방지
   await user.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
-  expect(screen.getByLabelText('노드 이름')).toHaveValue('개발')
+  expect(screen.getByRole('heading', { level: 3, name: '개발' })).toBeInTheDocument()
 })
 
 // WP-2089 — 질문 경로(ask 줄임)와 공통 오류 처리(onError 3개가 모두 triage)를 가진 작은 흐름
@@ -751,7 +793,7 @@ it('undoAutoLayout_hiddenAfterOtherEdit', async () => {
   fireEvent.click(screen.getByRole('button', { name: '자동 정렬' }))
   expect(await screen.findByRole('button', { name: '실행 취소' })).toBeInTheDocument()
   clickNode('dev')
-  fireEvent.change(await screen.findByLabelText('노드 이름'), { target: { value: '개발2' } })
+  await renameNode('개발2')
   await waitFor(() => expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument())
 })
 
@@ -778,9 +820,9 @@ it('showAsk_collapse_closesPanelOfHiddenQuestionNode', async () => {
   fireEvent.click(screen.getByRole('button', { name: '질문 경로' }))
   await waitFor(() => expect(flowNode('dev_ask')).not.toBeNull())
   fireEvent.click(within(flowNode('dev_ask')!).getByText('개발 질문 답변'))
-  expect(await screen.findByLabelText('노드 이름')).toHaveValue('개발 질문 답변')
+  expect(await screen.findByRole('heading', { level: 3, name: '개발 질문 답변' })).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '질문 경로' }))
-  await waitFor(() => expect(screen.queryByLabelText('노드 이름')).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('button', { name: '이름 고치기' })).toBeNull())
 })
 
 it('addNode_whileShowAsk_usesCollapsedPositions', async () => {
@@ -1025,36 +1067,37 @@ it('graphTools_touchSize', () => {
   expect(fit.classList.contains('@3xl:h-6')).toBe(true)
 })
 
-// WP-2091 — 노드 서랍 머리: 종류 아이콘·「<이름> 노드 설정」 제목·키, 탭 셋. 닫기 단추와 Esc 로 닫힌다
+// WP-2091·WP-2179 — 노드 서랍 머리: 종류 아이콘·이름 제목, 탭 셋(설정·흐름·실행). 닫기 단추와 Esc 로 닫힌다
 it('nodeDrawer_header_showsNameKeyAndTabs', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   clickNode('dev')
   const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
-  expect(within(drawer).getByRole('heading', { level: 3, name: '개발 노드 설정' })).toBeInTheDocument()
+  expect(within(drawer).getByRole('heading', { level: 3, name: '개발' })).toBeInTheDocument()
   // WP-2178 — 키는 머리에 보이지 않는다
   expect(within(drawer).queryByText('dev', { selector: 'code' })).toBeNull()
-  expect(within(drawer).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['설정', '결과·경로', '최근 실행'])
+  expect(within(drawer).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['설정', '흐름', '실행'])
   expect(within(drawer).getByRole('tab', { name: '설정' })).toHaveAttribute('aria-selected', 'true')
   fireEvent.click(within(drawer).getByRole('button', { name: '서랍 닫기' }))
   await waitFor(() => expect(screen.queryByRole('complementary', { name: '노드 설정' })).toBeNull())
   // 이름 없는 노드는 키로 제목을 단다. 서랍 안에서 Esc 를 누르면 닫힌다
   clickNode('done')
-  expect(await screen.findByRole('heading', { level: 3, name: 'done 노드 설정' })).toBeInTheDocument()
-  fireEvent.keyDown(screen.getByRole('heading', { level: 3, name: 'done 노드 설정' }), { key: 'Escape' })
+  expect(await screen.findByRole('heading', { level: 3, name: 'done' })).toBeInTheDocument()
+  fireEvent.keyDown(screen.getByRole('heading', { level: 3, name: 'done' }), { key: 'Escape' })
   await waitFor(() => expect(screen.queryByRole('complementary', { name: '노드 설정' })).toBeNull())
 })
 
-// WP-2091 — 막혔을 때: 라디오로 onError.to 만 바꾸고 assignTo 는 남긴다. 「이동 없음」은 onError 를 지운다
+// WP-2091 — 조치 필요 시(옛 막혔을 때): 라디오로 onError.to 만 바꾸고 assignTo 는 남긴다. 「없음」은 onError 를 지운다
 it('nodeDrawer_onError_radioWritesToOnly', async () => {
   const onYaml = vi.fn()
   const y = RECOVERY.replace('    onError: { to: triage }\n', '    onError: { to: triage, assignTo: lead }\n')
   renderWithProviders(<Harness initial={y} onYaml={onYaml} />)
   clickNode('dev')
-  const group = await screen.findByRole('radiogroup', { name: '막혔을 때' })
-  expect(within(group).getByRole('radio', { name: '공통 규칙 「분류」으로' })).toBeChecked()
-  expect(screen.queryByLabelText('막혔을 때 도착 노드')).toBeNull()
-  fireEvent.click(within(group).getByRole('radio', { name: '이 노드만 바꾸기' }))
-  const select = screen.getByLabelText('막혔을 때 도착 노드')
+  await openPathsTab()
+  const group = await screen.findByRole('radiogroup', { name: '조치 필요 시' })
+  expect(within(group).getByRole('radio', { name: '공통 규칙(분류)' })).toBeChecked()
+  expect(screen.queryByLabelText('조치 필요 시 도착 노드')).toBeNull()
+  fireEvent.click(within(group).getByRole('radio', { name: '직접 지정' }))
+  const select = screen.getByLabelText('조치 필요 시 도착 노드')
   // 자기 자신·가상(질문 경로 줄임) 노드는 도착 노드로 고를 수 없다
   const options = within(select).getAllByRole('option').map((o) => o.getAttribute('value'))
   expect(options).not.toContain('dev')
@@ -1063,11 +1106,11 @@ it('nodeDrawer_onError_radioWritesToOnly', async () => {
   expect(options).not.toContain('start')
   fireEvent.change(select, { target: { value: 'qa' } })
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.onError).toEqual({ to: 'qa', assignTo: 'lead' })
-  expect(within(group).getByRole('radio', { name: '이 노드만 바꾸기' })).toBeChecked()
-  fireEvent.click(within(group).getByRole('radio', { name: '이동 없음' }))
+  expect(within(group).getByRole('radio', { name: '직접 지정' })).toBeChecked()
+  fireEvent.click(within(group).getByRole('radio', { name: '없음' }))
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.onError).toBeUndefined()
   expect(onYaml.mock.lastCall![0]).not.toContain('assignTo: lead')
-  fireEvent.click(within(group).getByRole('radio', { name: '공통 규칙 「분류」으로' }))
+  fireEvent.click(within(group).getByRole('radio', { name: '공통 규칙(분류)' }))
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev.onError).toEqual({ to: 'triage' })
 })
 
@@ -1075,64 +1118,60 @@ it('nodeDrawer_onError_radioWritesToOnly', async () => {
 it('nodeDrawer_onError_commonTargetHidesSelfRadio', async () => {
   renderWithProviders(<Harness initial={RECOVERY} />)
   clickNode('triage')
-  const group = await screen.findByRole('radiogroup', { name: '막혔을 때' })
+  await openPathsTab()
+  const group = await screen.findByRole('radiogroup', { name: '조치 필요 시' })
   expect(within(group).queryByRole('radio', { name: /공통 규칙/ })).toBeNull()
-  expect(within(group).getByRole('radio', { name: '이 노드만 바꾸기' })).toBeInTheDocument()
+  expect(within(group).getByRole('radio', { name: '직접 지정' })).toBeInTheDocument()
 })
 
-// WP-2091 리뷰 — onError.to 가 공통 목적지이자 자기 자신이면 숨은 「공통 규칙」 대신 「이 노드만 바꾸기」가 골라진다
+// WP-2091 리뷰 — onError.to 가 공통 목적지이자 자기 자신이면 숨은 「공통 규칙」 대신 「직접 지정」가 골라진다
 it('nodeDrawer_onError_selfCommonTarget_selectsCustom', async () => {
   const y = RECOVERY.replace('      ready: { to: dev }\n', '      ready: { to: dev }\n    onError: { to: triage }\n')
   renderWithProviders(<Harness initial={y} />)
   clickNode('triage')
-  const group = await screen.findByRole('radiogroup', { name: '막혔을 때' })
-  expect(within(group).getByRole('radio', { name: '이 노드만 바꾸기' })).toBeChecked()
+  await openPathsTab()
+  const group = await screen.findByRole('radiogroup', { name: '조치 필요 시' })
+  expect(within(group).getByRole('radio', { name: '직접 지정' })).toBeChecked()
 })
 
-// WP-2091 리뷰 — 「이 노드만 바꾸기」를 눌러 둔 채 YAML 쪽에서 onError 가 바뀌면 선택이 저장된 값을 따른다
+// WP-2091 리뷰 — 「직접 지정」를 눌러 둔 채 YAML 쪽에서 onError 가 바뀌면 선택이 저장된 값을 따른다
 it('nodeDrawer_onError_externalChange_resetsPendingCustom', async () => {
   const { rerender } = renderWithProviders(<Harness initial={RECOVERY} />)
   clickNode('dev')
-  const group = await screen.findByRole('radiogroup', { name: '막혔을 때' })
-  fireEvent.click(within(group).getByRole('radio', { name: '이 노드만 바꾸기' }))
-  expect(within(group).getByRole('radio', { name: '이 노드만 바꾸기' })).toBeChecked()
+  await openPathsTab()
+  const group = await screen.findByRole('radiogroup', { name: '조치 필요 시' })
+  fireEvent.click(within(group).getByRole('radio', { name: '직접 지정' }))
+  expect(within(group).getByRole('radio', { name: '직접 지정' })).toBeChecked()
   rerender(<Harness initial={RECOVERY.replace('    onError: { to: triage }\n', '')} />)
-  await waitFor(() => expect(within(screen.getByRole('radiogroup', { name: '막혔을 때' })).getByRole('radio', { name: '이동 없음' })).toBeChecked())
+  await waitFor(() => expect(within(screen.getByRole('radiogroup', { name: '조치 필요 시' })).getByRole('radio', { name: '없음' })).toBeChecked())
 })
 
-// WP-2091 — 질문 경로가 없는 AI 노드는 「질문 경로 추가」로 만든다
-it('nodeDrawer_ask_addPathWhenMissing', async () => {
+// WP-2179 — 「사람에게 묻기」 절은 설정 탭에서 뺐다(질문 경로는 캔버스 「질문 경로」·검사 결과 빠른 조치로 만든다). YAML 의 ask 는 그대로 남는다
+it('nodeDrawer_settings_noAskSection_keepsAskYaml', async () => {
   const onYaml = vi.fn()
-  renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
+  renderWithProviders(<Harness initial={RECOVERY} onYaml={onYaml} />)
   clickNode('dev')
-  const ask = await screen.findByRole('region', { name: '사람에게 묻기' })
-  fireEvent.click(within(ask).getByRole('button', { name: '질문 경로 추가' }))
-  expect(doc(onYaml.mock.lastCall![0]).nodes.dev.outcomes.ask.to).toBe('dev_ask')
-  expect(await within(ask).findByText('묻는 곳: 개발 질문 답변')).toBeInTheDocument()
-  expect(within(ask).queryByRole('button', { name: '질문 경로 추가' })).toBeNull()
+  const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
+  expect(within(drawer).queryByRole('region', { name: '사람에게 묻기' })).toBeNull()
+  expect(within(drawer).queryByRole('button', { name: '질문 경로 추가' })).toBeNull()
+  fireEvent.change(within(drawer).getByLabelText('담당 역할 선택'), { target: { value: 'owner' } })
+  expect(doc(onYaml.mock.lastCall![0]).nodes.dev.ask).toEqual({ role: 'owner' })
 })
 
-// WP-2091 — 질문 경로(ask 줄임 표기)가 있으면 묻는 곳을 보인다
-it('nodeDrawer_ask_showsTarget', async () => {
-  renderWithProviders(<Harness initial={RECOVERY} />)
-  clickNode('dev')
-  const ask = await screen.findByRole('region', { name: '사람에게 묻기' })
-  expect(within(ask).getByText('묻는 곳: 개발 질문 답변')).toBeInTheDocument()
-  expect(within(ask).queryByRole('button', { name: '질문 경로 추가' })).toBeNull()
-})
-
-// WP-2091·2092 — 지시는 요약(앞 3줄 + 통계)으로 보이고 「지시 편집 ⤢」로 넓은 편집 창이 열린다
-it('nodeDrawer_instructionSummary_statsAndOpenDialog', async () => {
+// WP-2091·2092·2179 — 지시는 앞 3줄 미리 보기로 보이고(통계 줄 없음) 「편집」으로 넓은 편집 창이 열린다
+it('nodeDrawer_instructionSummary_previewAndOpenDialog', async () => {
   const text = '# 목표\n개발한다\n## 표\n| a | b |\n| - | - |'
   const y = FIXTURE.replace('      개발한다\n', text.split('\n').map((l) => '      ' + l + '\n').join(''))
   const onYaml = vi.fn()
   renderWithProviders(<Harness initial={y} onYaml={onYaml} />)
   clickNode('dev')
   const section = await screen.findByRole('region', { name: '지시' })
-  expect(within(section).getByText(`${text.length}자 · 표 1 · 제목 2`)).toBeInTheDocument()
+  expect(within(section).queryByText(`${text.length}자 · 표 1 · 제목 2`)).toBeNull()
   expect(within(section).getByText(/# 목표\s+개발한다\s+## 표/)).toBeInTheDocument()
   expect(screen.queryByRole('dialog')).toBeNull()
-  fireEvent.click(within(section).getByRole('button', { name: '지시 편집 ⤢' }))
+  const edit = within(section).getByRole('button', { name: '지시 편집' })
+  expect(edit).toHaveTextContent(/^편집$/)
+  fireEvent.click(edit)
   const dialog = await screen.findByRole('dialog')
   expect(within(dialog).getByRole('heading', { name: '개발 지시' })).toBeInTheDocument()
   // 고친 뒤 취소하면 버릴지 묻고, 버리면 초안 YAML 은 그대로다(onYaml 새 호출 없음)
@@ -1142,7 +1181,7 @@ it('nodeDrawer_instructionSummary_statsAndOpenDialog', async () => {
   await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }))
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(onYaml.mock.calls.length).toBe(before)
-  expect(within(section).getByText(`${text.length}자 · 표 1 · 제목 2`)).toBeInTheDocument()
+  expect(within(section).getByText(/# 목표\s+개발한다\s+## 표/)).toBeInTheDocument()
 })
 
 // WP-2091 — 읽기 전용이면 서랍의 편집 컨트롤이 모두 꺼진다
@@ -1150,11 +1189,15 @@ it('nodeDrawer_readOnly_disablesControls', async () => {
   renderWithProviders(<Harness initial={RECOVERY} readOnly />)
   clickNode('review')
   const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
-  expect(within(drawer).getByLabelText('노드 이름')).toBeDisabled()
+  expect(within(drawer).getByRole('button', { name: '이름 고치기' })).toBeDisabled()
+  expect(within(drawer).getByLabelText('담당 역할 선택')).toBeDisabled()
+  expect(within(drawer).getByRole('checkbox', { name: '저장소 사용' })).toBeDisabled()
+  // 읽기 전용이면 「편집」 대신 「보기」 — 창은 열 수 있다
+  expect(within(drawer).getByRole('button', { name: '지시 보기' })).toBeEnabled()
+  await openPathsTab()
   const radios = within(drawer).getAllByRole('radio')
   expect(radios.length).toBe(3)
   for (const radio of radios) expect(radio).toBeDisabled()
-  expect(within(drawer).getByRole('button', { name: '질문 경로 추가' })).toBeDisabled()
 })
 
 /** 빈 캔버스를 눌러 워크플로우 개요 서랍을 연다(WP-2091). */
@@ -1174,13 +1217,14 @@ it('graphEditor_paneClick_opensOverview', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   const drawer = await openOverview()
   expect(within(drawer).getByRole('heading', { level: 3, name: '워크플로우 개요' })).toBeInTheDocument()
-  expect(within(drawer).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['검사 결과 0', '역할', '시작 조건', '공통 지시'])
+  expect(within(drawer).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['검사 결과 0', '역할', '공통 지시'])
   expect(within(drawer).getByRole('tab', { name: '검사 결과 0' })).toHaveAttribute('aria-selected', 'true')
   expect(within(drawer).getByText('문제가 없습니다.')).toBeInTheDocument()
 })
 
-// WP-2091 — 개요의 읽기 탭: 역할(이름·키), 시작 조건(라벨 → 도착 노드), 공통 지시(이름·앞 3줄). 탭 끝마다 「YAML 에서 고치기」
-it('overview_tabs_rolesTriggersShared', async () => {
+// WP-2091 — 개요의 읽기 탭: 역할(이름·키), 공통 지시(이름·앞 3줄). 탭 끝마다 「YAML 에서 고치기」.
+// WP-2179 — 「시작 조건」 탭은 시작 노드의 「시작 단계」 절로 옮겨 없앴다
+it('overview_tabs_rolesShared_noStartConditionsTab', async () => {
   const onOpenYaml = vi.fn()
   const y = FIXTURE + 'shared:\n  style: |\n    첫 줄\n    둘째 줄\n    셋째 줄\n    넷째 줄\n'
   renderWithProviders(<Harness initial={y} onOpenYaml={onOpenYaml} />)
@@ -1192,12 +1236,7 @@ it('overview_tabs_rolesTriggersShared', async () => {
   await userEvent.click(within(roles).getByRole('button', { name: 'YAML 에서 고치기' }))
   expect(onOpenYaml).toHaveBeenCalledTimes(1)
 
-  await userEvent.click(within(drawer).getByRole('tab', { name: '시작 조건' }))
-  const triggers = within(drawer).getByRole('tabpanel')
-  expect(within(triggers).getByText('담당=lead')).toBeInTheDocument()
-  expect(within(triggers).getByText('분류')).toBeInTheDocument()
-  expect(within(triggers).getByText('담당=developer')).toBeInTheDocument()
-  expect(within(triggers).getByRole('button', { name: 'YAML 에서 고치기' })).toBeInTheDocument()
+  expect(within(drawer).queryByRole('tab', { name: '시작 조건' })).toBeNull()
 
   await userEvent.click(within(drawer).getByRole('tab', { name: '공통 지시' }))
   const shared = within(drawer).getByRole('tabpanel')
@@ -1214,8 +1253,6 @@ it('overview_tabs_emptyStates', async () => {
   const drawer = await openOverview()
   await userEvent.click(within(drawer).getByRole('tab', { name: '역할' }))
   expect(within(drawer).getByText('역할이 없습니다')).toBeInTheDocument()
-  await userEvent.click(within(drawer).getByRole('tab', { name: '시작 조건' }))
-  expect(within(drawer).getByText('시작 조건이 없습니다')).toBeInTheDocument()
   await userEvent.click(within(drawer).getByRole('tab', { name: '공통 지시' }))
   expect(within(drawer).getByText('공통 지시가 없습니다')).toBeInTheDocument()
 })
@@ -1227,8 +1264,8 @@ it('overview_problemRow_selectsNodeAndTab', async () => {
   expect(within(drawer).getByRole('tab', { name: '검사 결과 1' })).toHaveAttribute('aria-selected', 'true')
   fireEvent.click(within(drawer).getByRole('button', { name: /결과 도착 노드가 없습니다/ }))
   const nodeDrawer = await screen.findByRole('complementary', { name: '노드 설정' })
-  expect(within(nodeDrawer).getByRole('heading', { level: 3, name: '리뷰 노드 설정' })).toBeInTheDocument()
-  expect(within(nodeDrawer).getByRole('tab', { name: '결과·경로' })).toHaveAttribute('aria-selected', 'true')
+  expect(within(nodeDrawer).getByRole('heading', { level: 3, name: '리뷰' })).toBeInTheDocument()
+  expect(within(nodeDrawer).getByRole('tab', { name: '흐름' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).toBeNull()
   // 고른 노드는 캔버스에서도 선택 표시된다
   expect(flowNode('review')).toHaveClass('selected')
@@ -1243,7 +1280,7 @@ it('overview_problemRowOnQuestionNode_opensAskerWithoutShowingAsk', async () => 
   const drawer = await openOverview()
   fireEvent.click(within(drawer).getByRole('button', { name: /역할 없음/ }))
   const nodeDrawer = await screen.findByRole('complementary', { name: '노드 설정' })
-  expect(within(nodeDrawer).getByRole('heading', { level: 3, name: '개발 노드 설정' })).toBeInTheDocument()
+  expect(within(nodeDrawer).getByRole('heading', { level: 3, name: '개발' })).toBeInTheDocument()
   expect(within(nodeDrawer).getByRole('tab', { name: '설정' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('button', { name: '질문 경로' })).toHaveAttribute('aria-pressed', 'false')
 })
@@ -1261,7 +1298,7 @@ it('overview_problemOnQuestionNode_showAsk_targetsQuestionNodeItself', async () 
   expect(flowNode('answer')!.getAttribute('aria-label')).toContain('오류 있음')
   fireEvent.click(within(drawer).getByRole('button', { name: /역할 없음/ }))
   const nodeDrawer = await screen.findByRole('complementary', { name: '노드 설정' })
-  expect(within(nodeDrawer).getByRole('heading', { level: 3, name: '답변 노드 설정' })).toBeInTheDocument()
+  expect(within(nodeDrawer).getByRole('heading', { level: 3, name: '답변' })).toBeInTheDocument()
 })
 
 // WP-2091 리뷰 — 검증 실패 안내는 헤더 배지가 알리므로 개요 서랍의 목록은 role=status 를 또 두지 않는다
@@ -1318,6 +1355,7 @@ it('graphNode_problemBadge_inAccessibleName', () => {
 it('drawer_escapeInField_blursOnly_thenSecondEscCloses', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   clickNode('dev')
+  await userEvent.click(await screen.findByRole('button', { name: '이름 고치기' }))
   const input = await screen.findByLabelText('노드 이름')
   input.focus()
   fireEvent.keyDown(input, { key: 'Escape' })
@@ -1333,6 +1371,7 @@ it('drawer_escapeInField_blursOnly_thenSecondEscCloses', async () => {
 it('drawer_escapeWhileComposing_keepsOpen', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   clickNode('dev')
+  await userEvent.click(await screen.findByRole('button', { name: '이름 고치기' }))
   fireEvent.keyDown(await screen.findByLabelText('노드 이름'), { key: 'Escape', isComposing: true })
   expect(screen.getByRole('complementary', { name: '노드 설정' })).toBeInTheDocument()
 })
@@ -1404,6 +1443,7 @@ it('drawer_escape_preventsDefaultOnlyWhenClosingDrawer', async () => {
   await waitFor(() => expect(screen.queryByRole('complementary', { name: '노드 설정' })).toBeNull())
   // 서랍 안 입력 칸의 Esc(DrawerShell) — 칸의 포커스만 풀고 서랍은 그대로, 앱 전역 Esc 는 막는다. 칸 밖의 Esc 가 서랍을 닫는다
   clickNode('dev')
+  await userEvent.click(await screen.findByRole('button', { name: '이름 고치기' }))
   expect(fireEvent.keyDown(await screen.findByLabelText('노드 이름'), { key: 'Escape' })).toBe(false)
   expect(screen.getByRole('complementary', { name: '노드 설정' })).toBeInTheDocument()
   expect(fireEvent.keyDown(screen.getByRole('button', { name: '서랍 닫기' }), { key: 'Escape' })).toBe(false)
@@ -1447,32 +1487,23 @@ it('overview_problemsReadOnlyFromParent_disablesQuickFix', async () => {
   expect(within(screen.getByRole('complementary', { name: '워크플로우 개요' })).getByRole('button', { name: '질문 경로 추가' })).toBeDisabled()
 })
 
-// 리뷰 — human_task 의 「YAML 에서 고치는 칸」은 returnTo 가 있는 노드에만 보인다
-it('nodeDrawer_settings_humanTask_yamlNoteOnlyWithReturnTo', async () => {
+// WP-2179 — 설정 탭에는 「YAML 에서 고치는 칸」이 없다(returnTo 가 있는 사람 노드도)
+it('nodeDrawer_settings_humanTask_noYamlSection', async () => {
   const y = FIXTURE.replace('  done: { type: end }\n', '  done: { type: end }\n  answer:\n    type: human_task\n    name: 답변\n    role: owner\n    returnTo: dev\n')
   renderWithProviders(<Harness initial={y} />)
   clickNode('answer')
   const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
-  expect(within(drawer).getByRole('region', { name: 'YAML 에서 고치는 칸' })).toBeInTheDocument()
-})
-
-// returnTo 가 없는 human_task 에는 안내가 없다
-it('nodeDrawer_settings_humanTask_noYamlNoteWithoutReturnTo', async () => {
-  const y = FIXTURE.replace('  done: { type: end }\n', '  done: { type: end }\n  answer:\n    type: human_task\n    name: 답변\n    role: owner\n')
-  renderWithProviders(<Harness initial={y} />)
-  clickNode('answer')
-  const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
   expect(within(drawer).queryByRole('region', { name: 'YAML 에서 고치는 칸' })).toBeNull()
+  expect(within(drawer).queryByRole('button', { name: 'YAML 에서 고치기' })).toBeNull()
 })
 
-// 리뷰 — 시작 노드에 걸린 검사 결과(START_INCOMING 등)가 「설정」 탭으로 열려도 YAML 로 갈 길이 있다
-it('nodeDrawer_settings_start_offersFixInYaml', async () => {
-  const onYaml = vi.fn()
-  renderWithProviders(<Harness initial={FIXTURE} onOpenYaml={onYaml} />)
+// 리뷰 — 시작 노드에 걸린 검사 결과(START_INCOMING 등)는 「시작 단계」 절에서 고친다(WP-2179) — 「YAML 에서 고치기」는 없다
+it('nodeDrawer_start_showsStartStepsInsteadOfFixInYaml', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} />)
   clickNode('start')
   const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
-  fireEvent.click(within(drawer).getByRole('button', { name: 'YAML 에서 고치기' }))
-  expect(onYaml).toHaveBeenCalledTimes(1)
+  expect(within(drawer).getByRole('region', { name: '시작 단계' })).toBeInTheDocument()
+  expect(within(drawer).queryByRole('button', { name: 'YAML 에서 고치기' })).toBeNull()
 })
 
 // 리뷰 — 서랍에 컨트롤이 없는 칸(decision 조건·default)을 가리키는 검사 결과가 「설정」 탭으로 열려도 YAML 에서 고칠 길이 있다
@@ -1576,7 +1607,7 @@ it('instructionEditor_switchingTarget_restartsWithNewNode', async () => {
   expect(screen.getByRole('heading', { name: '개발 지시' })).toBeInTheDocument()
   // 모달 창 아래(aria-hidden)의 서랍을 직접 눌러 기획 확정 노드의 지시 편집을 연다 — AI 패널과 함께 non-modal 일 때 생길 수 있는 경로
   clickNode('plan_ok')
-  fireEvent.click(await screen.findByRole('button', { name: '지시 편집 ⤢', hidden: true }))
+  fireEvent.click(await screen.findByRole('button', { name: '안내 편집', hidden: true }))
   expect(await screen.findByRole('heading', { name: '기획 확정 지시' })).toBeInTheDocument()
   // 새로 시작한 창 — 앞 노드에서 고친 글은 없고, 지시가 없는 새 노드라 편집칸이 비어 있다
   expect(screen.queryByText('고친 지시')).toBeNull()
@@ -1603,7 +1634,7 @@ it('nodeDrawer_agentIconIsBot_noKey', async () => {
   const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
   expect(drawer.querySelector('svg.lucide-bot')).not.toBeNull()
   expect(within(drawer).queryByText('dev', { selector: 'code' })).toBeNull()
-  expect(within(drawer).getByRole('heading', { level: 3, name: '개발 노드 설정' })).toBeInTheDocument()
+  expect(within(drawer).getByRole('heading', { level: 3, name: '개발' })).toBeInTheDocument()
 })
 
 it('graphNode_agentIconIsBot', () => {
@@ -1620,8 +1651,10 @@ it('narrow_nodeOpensBottomSheet', async () => {
   setEditorWidth(390)
   clickNode('dev')
   const sheet = await screen.findByRole('dialog', { name: '노드 설정' })
-  expect(within(sheet).getByRole('heading', { level: 3, name: '개발 노드 설정' })).toBeInTheDocument()
+  expect(within(sheet).getByRole('heading', { level: 3, name: '개발' })).toBeInTheDocument()
   expect(screen.queryByRole('complementary', { name: '노드 설정' })).toBeNull()
+  // 손가락으로 누르는 탭 단추가 40px 이 되게 탭 줄 기본 높이(h-9)를 같은 선택자로 48px 로 덮는다 — 실제 높이는 E2E @layout 이 잰다
+  expect(within(sheet).getByRole('tablist')).toHaveClass('group-data-[orientation=horizontal]/tabs:h-12')
   await user.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '노드 설정' })).toBeNull())
   expect(document.querySelector('.react-flow__node.selected[data-id="dev"]')).toBeNull()
@@ -1633,6 +1666,7 @@ it('narrow_escapeInField_keepsSheet', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   setEditorWidth(390)
   clickNode('dev')
+  await user.click(await screen.findByRole('button', { name: '이름 고치기' }))
   const input = await screen.findByLabelText('노드 이름')
   input.focus()
   await user.keyboard('{Escape}')
@@ -1698,6 +1732,51 @@ it('narrow_overviewToNode_focusMovesIntoNewSheet', async () => {
   expect(overview.contains(document.activeElement)).toBe(true)
   fireEvent.click(row)
   const sheet = await screen.findByRole('dialog', { name: '노드 설정' })
-  expect(within(sheet).getByRole('heading', { level: 3, name: '리뷰 노드 설정' })).toBeInTheDocument()
+  expect(within(sheet).getByRole('heading', { level: 3, name: '리뷰' })).toBeInTheDocument()
   await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true))
+})
+
+// WP-2179 — nodeKey 가 없는 START_* 문제(START_CONDITIONS_EMPTY)를 고르면 시작 노드 서랍이 열리고 「시작 단계」 절 아래에 문구가 보인다
+it('overview_startConditionsEmptyProblem_opensStartDrawerUnderStartSteps', async () => {
+  const onOpenYaml = vi.fn()
+  const y = FIXTURE.replace(/start:\n {2}- \{ when: \{ assigneeRole: lead \}, to: triage \}\n {2}- \{ when: \{ assigneeRole: developer \}, to: dev \}\n/, 'start: []\n')
+  const problem = { severity: 'ERROR' as const, code: 'START_CONDITIONS_EMPTY', message: '시작 조건이 비어 있습니다', line: 1, column: 1, nodeKey: null }
+  renderWithProviders(<Harness initial={y} onOpenYaml={onOpenYaml} problems={graphProblems([problem])} />)
+  const drawer = await openOverview()
+  fireEvent.click(within(drawer).getByRole('button', { name: /시작 조건이 비어 있습니다/ }))
+  const nodeDrawer = await screen.findByRole('complementary', { name: '노드 설정' })
+  // 고른 노드는 시작 노드(캔버스 선택 표시)
+  expect(flowNode('start')).toHaveClass('selected')
+  const section = within(nodeDrawer).getByRole('region', { name: '시작 단계' })
+  expect(within(section).getByText('시작 조건이 비어 있습니다')).toBeInTheDocument()
+  expect(onOpenYaml).not.toHaveBeenCalled()
+})
+
+// WP-2179 — 시작 노드 서랍에서 시작 단계를 고치면 YAML start 가 바뀐다(편집기 경로)
+it('startDrawer_addCondition_appendsStartEntry', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
+  clickNode('start')
+  const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
+  fireEvent.click(within(drawer).getByRole('button', { name: '+ 조건' }))
+  expect(doc(onYaml.mock.lastCall![0]).start).toEqual([
+    { when: { assigneeRole: 'lead' }, to: 'triage' },
+    { when: { assigneeRole: 'developer' }, to: 'dev' },
+    // 새 줄은 아직 시작 단계에 안 쓴 첫 역할(planner)로 — 이미 있는 lead 줄과 중복되지 않게
+    { when: { assigneeRole: 'planner' }, to: 'triage' },
+  ])
+})
+
+// WP-2179 — 서버가 nodeKey 없이 내는 start 항목의 역할 문제(REF_ROLE_UNKNOWN)도 시작 노드 서랍의 그 줄을 펼쳐 연다
+it('overview_startEntryRoleProblemWithoutNodeKey_opensStartDrawerRow', async () => {
+  const line = FIXTURE.split('\n').findIndex((l) => l.includes('assigneeRole: developer')) + 1
+  const problem = { severity: 'ERROR' as const, code: 'REF_ROLE_UNKNOWN', message: '역할 developer 이(가) roles 에 없습니다.', line, column: 1, nodeKey: null }
+  renderWithProviders(<Harness initial={FIXTURE} problems={graphProblems([problem])} />)
+  const drawer = await openOverview()
+  fireEvent.click(within(drawer).getByRole('button', { name: /roles 에 없습니다/ }))
+  const nodeDrawer = await screen.findByRole('complementary', { name: '노드 설정' })
+  const section = within(nodeDrawer).getByRole('region', { name: '시작 단계' })
+  const row = within(section).getAllByRole('button').find((b) => b.textContent?.startsWith('담당이 developer이면'))!
+  expect(row).toHaveAttribute('aria-expanded', 'true')
+  expect(within(section).getByText('역할 developer 이(가) roles 에 없습니다.')).toBeInTheDocument()
 })

@@ -6,6 +6,8 @@ import {
   addAskPath,
   addNode,
   addNodeAtFreeSpot,
+  addOutput,
+  addStartStep,
   autoLayout,
   computeLayout,
   connectFromFlow,
@@ -13,19 +15,23 @@ import {
   countContextRefs,
   moveManyFromDrag,
   moveNode,
+  moveStartStep,
   nextOutcomeKey,
   parseMaxVisits,
   parseWorkflowGraph,
   placeNodes,
   readNodeDetail,
   readShared,
+  readStartSteps,
   REFUSE_DECISION_DEFAULT,
   REFUSE_FROM_END,
   REFUSE_INTO_START,
   REFUSE_NO_ROLE,
   REFUSE_SELF,
   removeNode,
+  removeStartStep,
   updateNode,
+  updateStartStep,
   type WorkflowGraph,
 } from './graphYaml'
 import { SPEC } from './specFixture'
@@ -745,7 +751,7 @@ describe('graphYaml 코드 리뷰 지적', () => {
     })
     // 상수를 불러 쓰는 테스트가 문구 변경을 못 잡으므로 글자 그대로 고정한다
     it('refuseMessages_areExact', () => {
-      expect(REFUSE_NO_ROLE).toBe('역할이 없어 시작 조건을 만들 수 없습니다 — YAML 의 roles 에 역할을 먼저 더해 주세요')
+      expect(REFUSE_NO_ROLE).toBe('담당 역할이 없어 조건을 더할 수 없습니다 — YAML 에서 역할을 먼저 더해 주세요')
       expect(REFUSE_DECISION_DEFAULT).toBe('이 분기에는 이미 기본 도착지가 있습니다 — 바꾸거나 다른 조건을 더하려면 YAML 에서 고쳐 주세요')
       expect(REFUSE_INTO_START).toBe('시작 노드로 들어가는 선은 만들 수 없습니다')
       expect(REFUSE_SELF).toBe('노드를 자기 자신에 이을 수 없습니다')
@@ -1281,5 +1287,108 @@ layout:
     expect(blankOut).toContain('    role: owner\n\n    outcomes:\n      ask: { to: a_ask')
     expect(blankOut).not.toContain('\n\n  b: { type: end }')
     expect(doc(blankOut).nodes.a.outcomes.ask).toEqual({ to: 'a_ask', assignTo: 'owner', requireComment: true })
+  })
+})
+
+describe('graphYaml 시작 단계 편집(WP-2179)', () => {
+  const FLOW = [
+    'nodes:',
+    '  start: { type: start }',
+    '  plan: { type: agent_task }',
+    '  develop: { type: agent_task }',
+    'start:',
+    '  - { when: { assigneeRole: dev }, to: develop } # 개발자',
+    '  - { when: { assigneeRole: pm }, to: plan }',
+    '  - { when: { assigneeRole: qa }, to: plan }',
+    '',
+  ].join('\n')
+  const WITH_CONTEXT = FLOW.replace('  - { when: { assigneeRole: qa }, to: plan }', '  - { when: { context: x, equals: y }, to: plan, note: keep }')
+
+  it('readStartSteps_readsRoleAndTo', () => {
+    expect(readStartSteps(FLOW)).toEqual([
+      { index: 0, role: 'dev', to: 'develop', kind: 'role' },
+      { index: 1, role: 'pm', to: 'plan', kind: 'role' },
+      { index: 2, role: 'qa', to: 'plan', kind: 'role' },
+    ])
+    expect(readStartSteps('nodes: {}')).toEqual([])
+  })
+
+  it('readStartSteps_contextEntryIsOther', () => {
+    expect(readStartSteps(WITH_CONTEXT)[2]).toEqual({ index: 2, to: 'plan', kind: 'other' })
+  })
+
+  it('updateStartStep_changesToKeepingOthersAndComment', () => {
+    const next = updateStartStep(FLOW, 1, { to: 'develop' })
+    expect(readStartSteps(next).map((s) => s.to)).toEqual(['develop', 'develop', 'plan'])
+    expect(next).toContain('# 개발자')
+  })
+
+  it('updateStartStep_roleOnOtherIsIgnored_andKeepsExtraKeys', () => {
+    expect(updateStartStep(WITH_CONTEXT, 2, { role: 'dev' })).toBe(WITH_CONTEXT)
+    const next = updateStartStep(WITH_CONTEXT, 2, { to: 'develop' })
+    expect(next).toContain('note: keep')
+    expect(next).toContain('context: x')
+    expect(readStartSteps(next)[2]).toMatchObject({ kind: 'other', to: 'develop' })
+  })
+
+  it('updateStartStep_changesRole', () => {
+    expect(readStartSteps(updateStartStep(FLOW, 0, { role: 'qa' }))[0]).toMatchObject({ role: 'qa', to: 'develop' })
+  })
+
+  it('moveStartStep_edgesStayAndSwapWorks', () => {
+    expect(moveStartStep(FLOW, 0, -1)).toBe(FLOW)
+    expect(moveStartStep(FLOW, 2, 1)).toBe(FLOW)
+    expect(readStartSteps(moveStartStep(FLOW, 0, 1)).map((s) => s.role)).toEqual(['pm', 'dev', 'qa'])
+  })
+
+  it('removeStartStep_removesOneAndLastKeepsEmptyList', () => {
+    expect(readStartSteps(removeStartStep(FLOW, 1)).map((s) => s.role)).toEqual(['dev', 'qa'])
+    let y = FLOW
+    for (let i = 0; i < 3; i += 1) y = removeStartStep(y, 0)
+    expect(parse(y).start).toEqual([]) // 키는 남고 빈 목록
+    expect(readStartSteps(y)).toEqual([])
+  })
+
+  it('contextEntry_survivesAddUpdateMove', () => {
+    let y = addStartStep(WITH_CONTEXT, 'qa', 'plan')
+    y = updateStartStep(y, 0, { to: 'plan' })
+    y = moveStartStep(y, 2, -1)
+    const steps = readStartSteps(y)
+    expect(steps).toHaveLength(4)
+    expect(steps.filter((s) => s.kind === 'other')).toHaveLength(1)
+    expect(y).toContain('note: keep')
+  })
+})
+
+describe('graphYaml 출력 추가(WP-2179)', () => {
+  it('addOutput_emptyNode_addsValue1NamedValue1', () => {
+    const yaml = 'nodes:\n  dev: { type: agent_task } # 개발\n'
+    const { yaml: next, key } = addOutput(yaml, 'dev')
+    expect(key).toBe('value_1')
+    expect(parse(next).nodes.dev.outputs).toEqual({ value_1: { type: 'string', name: '값 1' } })
+    // 다른 칸·주석은 그대로
+    expect(next).toContain('# 개발')
+  })
+
+  it('addOutput_takenKey_usesFirstFreeNumberForKeyAndName', () => {
+    const yaml = 'nodes:\n  dev:\n    type: agent_task\n    outputs:\n      value_1: { type: url, required: true }\n'
+    const { yaml: next, key } = addOutput(yaml, 'dev')
+    expect(key).toBe('value_2')
+    expect(parse(next).nodes.dev.outputs).toEqual({
+      value_1: { type: 'url', required: true },
+      value_2: { type: 'string', name: '값 2' },
+    })
+  })
+
+  it('addOutput_keyGapAndOtherKeys_nameAndKeyShareFirstFreeNumber', () => {
+    const yaml = 'nodes:\n  dev:\n    type: agent_task\n    outputs:\n      prUrl: { type: url }\n      value_1: { type: string }\n'
+    const { yaml: next, key } = addOutput(yaml, 'dev')
+    expect(key).toBe('value_2')
+    expect(parse(next).nodes.dev.outputs.value_2).toEqual({ type: 'string', name: '값 2' })
+  })
+
+  it('addOutput_missingNode_keepsYaml', () => {
+    const yaml = 'nodes:\n  dev: { type: agent_task }\n'
+    expect(addOutput(yaml, 'nope').yaml).toBe(yaml)
   })
 })

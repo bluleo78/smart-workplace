@@ -485,6 +485,20 @@ export function updateNode(yaml: string, key: string, patch: NodePatch): string 
   return editDoc(yaml, (doc, hints) => applyPatch(doc, key, patch, hints))
 }
 
+/**
+ * 노드에 새 출력 하나를 끝에 더한다(WP-2179) — 이름 「값 N」·키 value_N — 같은 N(value_N 키가 겹치지 않는 가장 작은 수), 유형 string, 필수 아님.
+ * 서랍 ⋯ 「출력 추가」와 출력 섹션 「+ 추가」가 같이 쓴다. 노드가 없거나 고칠 수 없는 모양이면 yaml 을 그대로 돌려준다(key 는 그래도 정해 준다).
+ */
+export function addOutput(yaml: string, nodeKey: string): { yaml: string; key: string } {
+  const outputs = readNodeDetail(yaml, nodeKey)?.outputs ?? []
+  const taken = new Set(outputs.map((o) => o.key))
+  let n = 1
+  while (taken.has('value_' + n)) n++
+  const key = 'value_' + n
+  const next = updateNode(yaml, nodeKey, { outputs: [...outputs, { key, type: 'string', required: false, name: `값 ${n}` }] })
+  return { yaml: next, key }
+}
+
 /** updateNode 의 본체 — 문서를 제자리에서 고치고, 고칠 수 없는 모양이면 false. hints 는 이름 바뀜을 병합 층에 넘긴다. */
 function applyPatch(doc: Document, key: string, patch: NodePatch, hints: RenameHint[]): boolean {
   if (!doc.hasIn(['nodes', key])) return false
@@ -805,11 +819,15 @@ export interface ConnectResult {
 }
 
 /** 거절 이유 문구 — 편집기가 토스트로 보여 준다. */
-export const REFUSE_NO_ROLE = '역할이 없어 시작 조건을 만들 수 없습니다 — YAML 의 roles 에 역할을 먼저 더해 주세요'
+export const REFUSE_NO_ROLE = '담당 역할이 없어 조건을 더할 수 없습니다 — YAML 에서 역할을 먼저 더해 주세요'
+/** 시작 단계 「+ 조건」을 막는 이유 — 시작 노드 말고 이어 갈 노드가 하나도 없을 때(WP-2179). */
+export const REFUSE_NO_TARGET = '이어 갈 노드가 없어 조건을 더할 수 없습니다'
 export const REFUSE_DECISION_DEFAULT = '이 분기에는 이미 기본 도착지가 있습니다 — 바꾸거나 다른 조건을 더하려면 YAML 에서 고쳐 주세요'
 export const REFUSE_INTO_START = '시작 노드로 들어가는 선은 만들 수 없습니다'
 export const REFUSE_SELF = '노드를 자기 자신에 이을 수 없습니다'
 export const REFUSE_FROM_END = '종료 노드에서는 선을 이을 수 없습니다'
+/** ⋯ 「출력 추가」가 YAML 을 고치지 못했을 때(outputs 가 맵이 아닌 모양 등) 알리는 글 */
+export const REFUSE_ADD_OUTPUT = '출력을 더하지 못했습니다 — YAML 에서 이 노드의 outputs 모양을 확인해 주세요'
 
 /**
  * 선 끌기 결과를 YAML 로 옮긴다. 받을 수 없는 선이면 yaml 은 그대로 두고, 사용자가 알 만한 이유가 있으면 refused 에 담는다
@@ -833,7 +851,7 @@ export function connectFromFlow(yaml: string, graph: WorkflowGraph, c: { source:
   if (from.type === 'start') {
     // 도착 노드의 역할이 roles 에 선언된 것일 때만 쓴다 — 없는 역할을 적으면 서버가 시작 조건을 거절한다(REF_ROLE_UNKNOWN)
     const role = to.role && graph.roles.some((r) => r.key === to.role) ? to.role : graph.roles[0]?.key
-    return role ? { yaml: appendStartEntry(yaml, role, to.key) } : { yaml, refused: REFUSE_NO_ROLE }
+    return role ? { yaml: addStartStep(yaml, role, to.key) } : { yaml, refused: REFUSE_NO_ROLE }
   }
   if (from.type === 'decision') {
     // 이미 정한 기본 도착지가 있으면 거절한다 — 단 같은 도착지로 다시 끈 선은 바랄 것이 이미 있는 상태라 조용히 둔다.
@@ -848,7 +866,7 @@ export function connectFromFlow(yaml: string, graph: WorkflowGraph, c: { source:
 }
 
 /** 최상위 start 목록 끝에 { when: { assigneeRole }, to } 를 더한다. 목록이 없거나 비어 있으면 블록 목록으로 새로 만든다. */
-function appendStartEntry(yaml: string, role: string, to: string): string {
+export function addStartStep(yaml: string, role: string, to: string): string {
   return editDoc(yaml, (doc) => {
     if (!isMap(doc.contents)) return false
     const entry = doc.createNode({ when: { assigneeRole: role }, to }) as YAMLMap
@@ -864,6 +882,79 @@ function appendStartEntry(yaml: string, role: string, to: string): string {
     seq.flow = false
     seq.add(entry)
     doc.set('start', seq)
+  })
+}
+
+/** 시작 단계 한 줄 — YAML 최상위 `start` 의 index 번째 항목. */
+export interface StartStep {
+  index: number
+  /** kind 가 role 일 때만 있다 — `when.assigneeRole` */
+  role?: string
+  /** 도착 노드 키(없으면 빈 문자열) */
+  to: string
+  /** role: `when.assigneeRole` 이 있는 항목, other: 그 밖(예: context 조건 — 서버가 오류로 보지만 지우지도 바꾸지도 않는다) */
+  kind: 'role' | 'other'
+}
+
+/** 최상위 start 가 목록이면 그 시퀀스, 아니면 null. */
+function startSeq(doc: Document): YAMLSeq | null {
+  if (!isMap(doc.contents)) return null
+  const cur = doc.contents.get('start', true)
+  return isSeq(cur) ? cur : null
+}
+
+/**
+ * 최상위 `start` 목록을 읽어 시작 단계 줄로 돌려준다 — 파싱 오류·목록 아님 → [].
+ * 평가 순서(서버 WorkflowRouting.start): 적힌 순서(위에서 아래)로 보며, assigneeRole 이 있는 조건 중
+ * 그 역할에 속한 이슈 담당이 한 명이라도 있는 첫 항목의 `to` 로 시작한다. assigneeRole 이 없는 항목(context 등)은
+ * 건너뛰고, 맞는 항목이 없으면 시작하지 않는다. 그래서 위로·아래로 순서 바꾸기가 뜻을 가진다.
+ */
+export function readStartSteps(yaml: string): StartStep[] {
+  const doc = parseDocument(yaml)
+  if (doc.errors.length > 0) return []
+  const seq = startSeq(doc)
+  if (!seq) return []
+  return seq.items.map((item, index) => {
+    const v = isMap(item) ? (item.toJSON() as Json) : null
+    const role = isPlain(v?.when) ? str(v.when.assigneeRole) : undefined
+    const to = str(v?.to) ?? ''
+    return role !== undefined ? { index, role, to, kind: 'role' as const } : { index, to, kind: 'other' as const }
+  })
+}
+
+/**
+ * start 의 index 번째 항목을 고친다 — 항목 안의 나머지 키(주석·모르는 키·context 조건)는 그대로 둔다.
+ * patch.role 은 `when.assigneeRole` 이 이미 있는 항목에만 쓴다(kind other 에 주면 무시 — 조건을 새로 만들어 뜻을 바꾸지 않는다).
+ */
+export function updateStartStep(yaml: string, index: number, patch: { role?: string; to?: string }): string {
+  return editDoc(yaml, (doc) => {
+    const item = startSeq(doc)?.items[index]
+    if (!isMap(item)) return false
+    if (patch.to !== undefined) item.set('to', patch.to)
+    if (patch.role !== undefined) {
+      const when = item.get('when', true)
+      if (isMap(when) && typeof when.get('assigneeRole') === 'string') when.set('assigneeRole', patch.role)
+    }
+  })
+}
+
+/** start 의 index 번째 항목을 지운다. 마지막 항목이어도 빈 목록(`start:` 아래 `[]`)으로 칸을 남긴다 — start 는 스키마상 필수 키라 지우면 SCHEMA_REQUIRED 가 되고, 비어 있으면 START_CONDITIONS_EMPTY 로 안내된다. */
+export function removeStartStep(yaml: string, index: number): string {
+  return editDoc(yaml, (doc) => {
+    const seq = startSeq(doc)
+    if (!seq || index < 0 || index >= seq.items.length) return false
+    seq.items.splice(index, 1)
+  })
+}
+
+/** start 의 index 번째 항목을 dir(-1 위·1 아래) 칸 옮긴다 — 범위 밖이면 그대로. 평가 순서가 바뀐다. */
+export function moveStartStep(yaml: string, index: number, dir: -1 | 1): string {
+  return editDoc(yaml, (doc) => {
+    const seq = startSeq(doc)
+    const target = index + dir
+    if (!seq || index < 0 || index >= seq.items.length || target < 0 || target >= seq.items.length) return false
+    const [item] = seq.items.splice(index, 1)
+    seq.items.splice(target, 0, item)
   })
 }
 

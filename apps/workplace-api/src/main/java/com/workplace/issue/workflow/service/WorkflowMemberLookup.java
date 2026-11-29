@@ -29,7 +29,7 @@ class WorkflowMemberLookup {
   ProjectMembers membersOf(long projectId) {
     return ProjectMembers.of(
         activeInfos(projectId).stream()
-            .map(u -> new ProjectMembers.Member(u.username(), u.kind(), u.agentRuntime()))
+            .map(u -> new ProjectMembers.Member(u.username(), u.kind(), u.agentRuntime(), u.name()))
             .toList());
   }
 

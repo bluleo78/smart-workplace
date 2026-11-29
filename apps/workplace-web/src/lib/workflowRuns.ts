@@ -26,6 +26,20 @@ export interface WorkflowRunPage {
   nextCursor: string | null
 }
 
+/** 노드 방문 한 건 — 이 노드를 떠난 실행의 최근 방문(WP-2179). GET /workflows/{id}/node-visits 한 줄. */
+export interface WorkflowNodeVisit {
+  runId: number
+  issueId: number
+  issueKey: string
+  title: string
+  /** 떠날 때 고른 결과 키 */
+  outcome: string
+  /** 결과 표시 이름 — 정의에 이름이 없으면 null */
+  outcomeName: string | null
+  enteredAt: string
+  leftAt: string
+}
+
 /** 노드 방문 하나. */
 export interface WorkflowNodeRun {
   id: number

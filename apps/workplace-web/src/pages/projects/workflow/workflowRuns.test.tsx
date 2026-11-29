@@ -317,3 +317,44 @@ it('runs_graphView_versionFails_showsErrorWithRetry', async () => {
   expect(screen.getByRole('button', { name: '다시 불러오기' })).toBeVisible()
   expect(screen.queryByText('게시 버전을 불러오는 중…')).not.toBeInTheDocument()
 })
+
+// WP-2179: 노드 거르기는 주소 `?node=` 와 맞물린다 — 서랍 「모두 보기」가 노드를 넘기고, 바꾸면 주소가 따라온다.
+it('runs_nodeFilter_fromUrl_andWritesBack', async () => {
+  const { user, urls, location } = setup(undefined, { search: '&node=b' })
+  await waitFor(() => expect(urls.at(-1)!.searchParams.get('node')).toBe('b'))
+  await user.click(screen.getByRole('button', { name: '필터 1' }))
+  expect(screen.getByLabelText('노드')).toHaveValue('b')
+  await user.selectOptions(screen.getByLabelText('노드'), '작성')
+  await waitFor(() => expect(location()).toContain('node=a'))
+  expect(urls.at(-1)!.searchParams.get('node')).toBe('a')
+  await user.selectOptions(screen.getByLabelText('노드'), '노드: 전체')
+  await waitFor(() => expect(location()).not.toContain('node='))
+})
+
+// 리뷰 #3 — 게시본에 없는 키도 버리지 않고 그 키로 거른다. select 도 그 키를 항목으로 보여 실제 거름과 맞는다
+it('runs_nodeFilter_unknownKeyStillFilters_andShownInSelect', async () => {
+  const { user, urls } = setup(undefined, { search: '&node=nope' })
+  await screen.findByText('제목 1')
+  expect(urls.every((u) => u.searchParams.get('node') === 'nope')).toBe(true)
+  await user.click(screen.getByRole('button', { name: '필터 1' }))
+  expect(screen.getByLabelText('노드')).toHaveValue('nope')
+  expect(within(screen.getByLabelText('노드')).getByRole('option', { name: 'nope' })).toBeInTheDocument()
+})
+
+// 리뷰 #3 — 노드를 거른 채 열면(서랍 「모두 보기」) 「전체」 탭으로 연다 — 상태 없이 묻는다
+it('runs_nodeFilter_opensAllTab', async () => {
+  const { urls } = setup(undefined, { search: '&node=b' })
+  await screen.findByText('제목 1')
+  expect(screen.getByRole('button', { name: '전체' })).toHaveAttribute('aria-pressed', 'true')
+  expect(urls.at(-1)!.searchParams.has('status')).toBe(false)
+  expect(urls.at(-1)!.searchParams.get('node')).toBe('b')
+})
+
+// 리뷰 #3 — 시작·끝 키도 select 후보 밖이라 키 글자 항목으로 보인다(거름과 select 가 어긋나지 않게)
+it('runs_nodeFilter_endKey_shownInSelect', async () => {
+  const { user, urls } = setup(undefined, { search: '&node=end' })
+  await screen.findByText('제목 1')
+  expect(urls.at(-1)!.searchParams.get('node')).toBe('end')
+  await user.click(screen.getByRole('button', { name: '필터 1' }))
+  expect(screen.getByLabelText('노드')).toHaveValue('end')
+})

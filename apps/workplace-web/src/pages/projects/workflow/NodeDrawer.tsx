@@ -1,23 +1,32 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
+import { toast } from 'sonner'
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import type { WorkflowProblem } from '@/lib/workflows'
 
-import type { NodeDrawerTab } from './drawerModel'
-import { DrawerShell } from './DrawerShell'
-import { type NodePatch, readNodeDetail, updateNode, type WorkflowGraph } from './graphYaml'
+import { type DrawerFocus, type NodeDrawerTab, placeNodeProblems } from './drawerModel'
+import { DrawerShell, YamlFixButton } from './DrawerShell'
+import { FieldProblems } from './FieldProblems'
+import { addOutput, type NodePatch, readNodeDetail, REFUSE_ADD_OUTPUT, removeNode, updateNode, type WorkflowGraph } from './graphYaml'
 import type { InstructionEditorTarget } from './instructionLock'
-import { NodeKindIcon } from './NodePanel'
-import { NodePathsTab } from './NodePathsTab'
-import { NodeRecentRuns } from './NodeRecentRuns'
+import { NodeDrawerHeader, type NodeMenuItem } from './NodeDrawerHeader'
+import { WORKING_TYPES } from './nodeFields'
+import { NodeFlowTab } from './NodeFlowTab'
+import { NodeRunsTab } from './NodeRunsTab'
 import { NodeSettingsTab } from './NodeSettingsTab'
+import { StartStepsSection } from './StartStepsSection'
+
+/** 탭 줄 아래 밑줄과 첫 절의 윗줄이 겹쳐 두 줄로 보이지 않게 첫 절의 윗줄을 뺀다 */
+const FIRST_SECTION = '[&>section:first-child]:border-t-0'
 
 /**
- * 고른 노드를 고치는 노드 서랍(WP-2091) — 옛 노드 편집 패널을 대신한다. 탭 「설정」「결과·경로」「최근 실행」.
+ * 고른 노드를 고치는 노드 서랍(WP-2091, WP-2179) — 머리(이름 ✎·⋯ 메뉴)와 노드 종류별 틀.
+ * agent_task·human_task 만 탭 「설정」「흐름」「실행」, start 는 「시작 단계」 절, decision 은 「YAML 에서 고치기」 하나, end 는 머리만.
  * 상태를 따로 두지 않고 yaml 에서 매번 읽는다 — YAML 편집기와 한 원본을 공유하기 위해서다. 입력이 바뀔 때마다 updateNode 로 YAML 을 고쳐 onChange 로 올린다.
- * 부모는 key={노드 키} 로 그려 노드를 바꾸면 줄의 지역 상태(입력 중인 값 키·지시 펼침 등)가 새로 시작되게 한다.
+ * 부모는 key={노드 키} 로 그려 노드를 바꾸면 줄의 지역 상태(입력 중인 값 키·지시 펼침·⋯ 로 정한 펼칠 줄)가 새로 시작되게 한다.
  * 탭은 부모가 든다(tab·onTabChange) — 검사 결과에서 노드의 특정 탭을 열 수 있게.
  */
-export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, onChange, onClose, onOpenYaml, onOpenInstructions, workflowId, narrow, shellRef }: {
+export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, onChange, onClose, onOpenYaml, onOpenInstructions, workflowId, narrow, shellRef, problems, focus }: {
   yaml: string
   /** 부모가 이미 파싱한 그래프 — 서랍이 YAML 을 다시 파싱하지 않게 역할·공용 지시·노드 목록을 여기서 읽는다 */
   graph: WorkflowGraph
@@ -27,22 +36,60 @@ export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, o
   readOnly: boolean
   onChange: (yaml: string) => void
   onClose: () => void
-  /** YAML 보기로 넘어간다 — 설정 탭의 「YAML 에서 고치기」 안내가 쓴다 */
+  /** YAML 보기로 넘어간다 — 「YAML 에서 고치기」 단추가 쓴다 */
   onOpenYaml: () => void
   /** 설정 탭 「지시 편집 ⤢」 — 창은 서랍 밖(그래프 편집기)에서 띄워 서랍이 사라져도 고치던 글이 남게 한다 */
   onOpenInstructions: (target: InstructionEditorTarget) => void
-  /** 「최근 실행」 탭이 실행을 조회하는 정의 id — 탭을 열었을 때만 묻는다 */
+  /** 「실행」 탭이 실행을 조회하는 정의 id — 탭을 열었을 때만 묻는다 */
   workflowId: number
   /** 좁은 폭이면 아래 시트로 그린다(WP-2178) */
   narrow: boolean
   /** 서랍 요소를 위로 알린다(DrawerShell shellRef) */
   shellRef?: (element: HTMLElement | null) => void
+  /** 이 노드에 붙은 검사 문제 — 부모가 problemTargetNode 로 골라 준다. 칸마다 그 칸 아래에 보인다 */
+  problems: WorkflowProblem[]
+  /** 문제를 골라 열 때 펼칠 줄 — 설정·흐름 탭이 쓴다 */
+  focus?: DrawerFocus
 }) {
   // yaml·노드가 같은 재렌더(선택·호버 등)에서는 다시 파싱하지 않는다
   const detail = useMemo(() => readNodeDetail(yaml, nodeKey), [yaml, nodeKey])
-  if (!detail) return null
+  // ⋯ 「출력 추가」가 정한 펼칠 줄 — 부모가 준 focus 보다 나중 일이라 앞선다
+  const [localFocus, setLocalFocus] = useState<DrawerFocus | undefined>(undefined)
+  // 부모가 새로 고른 focus(검사 결과에서 다시 열기)가 오면 ⋯ 로 정한 펼칠 줄을 버린다 — 남겨 두면 부모 focus 를 계속 가린다
+  const [seenParentNonce, setSeenParentNonce] = useState(focus?.nonce)
+  if (seenParentNonce !== focus?.nonce) {
+    setSeenParentNonce(focus?.nonce)
+    if (focus?.nonce !== undefined) setLocalFocus(undefined)
+  }
+  // 머리 아래 첫 줄에 보일 문제(노드 단위·칸이 화면에 없는 문제)와 칸별 문제 — 한 판정으로 나눠 빠지거나 겹치지 않게
+  const placement = useMemo(() => (detail ? placeNodeProblems(problems, yaml, detail) : null), [problems, yaml, detail])
+  if (!detail || !placement) return null
+  const headerProblems = placement.header
   const patch = (p: NodePatch) => onChange(updateNode(yaml, nodeKey, p))
+  const activeFocus = localFocus ?? focus
   const tabProps = { yaml, graph, nodeKey, detail, readOnly, onChange, patch }
+
+  const menu: NodeMenuItem[] = []
+  if (detail.type === 'agent_task' && detail.outputs.length === 0) {
+    menu.push({
+      label: '출력 추가',
+      onSelect: () => {
+        const added = addOutput(yaml, nodeKey)
+        // 고치지 못했으면(YAML 이 그대로) 알리기만 하고 펼칠 줄·탭은 그대로 둔다 — 아무 일 없이 지나가면 눌린 줄 모른다
+        if (added.yaml === yaml) {
+          toast.info(REFUSE_ADD_OUTPUT)
+          return
+        }
+        onChange(added.yaml)
+        // focus 번호는 0 아래로 하나씩 줄인다 — 그래프 편집기가 붙이는 양수 번호와 겹치지 않고, 앞선 ⋯ 펼칠 줄과도 달라 같은 줄도 다시 펼친다
+        setLocalFocus({ field: 'outputs', outputKey: added.key, nonce: (localFocus?.nonce ?? 0) - 1 })
+        onTabChange('settings')
+      },
+    })
+  }
+  if (detail.type !== 'start') {
+    menu.push({ label: '노드 삭제', destructive: true, onSelect: () => { onChange(removeNode(yaml, nodeKey)); onClose() } })
+  }
 
   return (
     <DrawerShell
@@ -50,23 +97,52 @@ export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, o
       narrow={narrow}
       shellRef={shellRef}
       heading={
-        <>
-          <NodeKindIcon type={detail.type} />
-          <h3 className="min-w-0 truncate text-sm font-semibold">{`${detail.name || detail.key} 노드 설정`}</h3>
-        </>
+        <NodeDrawerHeader
+          type={detail.type}
+          name={detail.name || detail.key}
+          readOnly={readOnly}
+          onRename={(name) => patch({ name })}
+          menu={menu}
+          narrow={narrow}
+        />
       }
       onClose={onClose}
     >
-      <Tabs value={tab} onValueChange={(value) => onTabChange(value as NodeDrawerTab)} className="gap-0">
-        <TabsList className="mx-3 mb-3 w-[calc(100%-1.5rem)]">
-          <TabsTrigger value="settings">설정</TabsTrigger>
-          <TabsTrigger value="paths">결과·경로</TabsTrigger>
-          <TabsTrigger value="runs">최근 실행</TabsTrigger>
-        </TabsList>
-        <TabsContent value="settings"><NodeSettingsTab {...tabProps} onOpenYaml={onOpenYaml} onOpenInstructions={onOpenInstructions} /></TabsContent>
-        <TabsContent value="paths"><NodePathsTab {...tabProps} onClose={onClose} /></TabsContent>
-        <TabsContent value="runs"><NodeRecentRuns workflowId={workflowId} nodeKey={nodeKey} enabled={tab === 'runs'} /></TabsContent>
-      </Tabs>
+      {/* 머리 문제는 서랍에 고칠 칸이 없는 문제(returnTo 의 REF_NODE_UNKNOWN 등)라 YAML 로 갈 단추를 함께 둔다 — 분기 노드는 아래에 이미 있다 */}
+      {headerProblems.length > 0 && (
+        <div className="space-y-2 px-3 pb-3">
+          <FieldProblems problems={headerProblems} />
+          {detail.type !== 'decision' && <YamlFixButton onClick={onOpenYaml} />}
+        </div>
+      )}
+      {WORKING_TYPES.has(detail.type) && (
+        <Tabs
+          value={tab}
+          onValueChange={(value) => {
+            // ⋯ 「출력 추가」로 정한 펼칠 줄은 한 번만 쓴다 — 다른 탭에 다녀와 「설정」으로 돌아와도 그 줄이 다시 펼쳐지지 않게
+            setLocalFocus(undefined)
+            onTabChange(value as NodeDrawerTab)
+          }}
+          className="gap-0"
+        >
+          {/* 좁은 폭(아래 시트)은 손가락으로 누르므로 탭 단추를 40px 로 — 목록 기본 높이(h-9)가 orientation 선택자로 걸려 있어 같은 선택자로 덮는다.
+              48px = 단추 40 + 위아래 여백 3·3 + 밑줄 1 + 단추 높이 calc(100%-1px) 의 1 */}
+          <TabsList className={(narrow ? 'group-data-[orientation=horizontal]/tabs:h-12' : '') + ' w-full border-b px-3'}>
+            <TabsTrigger value="settings">설정</TabsTrigger>
+            <TabsTrigger value="flow">흐름</TabsTrigger>
+            <TabsTrigger value="runs">실행</TabsTrigger>
+          </TabsList>
+          <TabsContent value="settings" className={FIRST_SECTION}><NodeSettingsTab {...tabProps} problems={placement.placed} focus={activeFocus} onOpenInstructions={onOpenInstructions} /></TabsContent>
+          <TabsContent value="flow" className={FIRST_SECTION}><NodeFlowTab {...tabProps} problems={placement.placed} focus={activeFocus} /></TabsContent>
+          <TabsContent value="runs"><NodeRunsTab workflowId={workflowId} nodeKey={nodeKey} enabled={tab === 'runs'} /></TabsContent>
+        </Tabs>
+      )}
+      {/* 시작 노드는 탭 없이 「시작 단계」 절 하나 — START_* 검사 문제도 이 절 아래(줄 범위면 그 줄)에 보인다 */}
+      {detail.type === 'start' && (
+        <StartStepsSection yaml={yaml} graph={graph} readOnly={readOnly} onChange={onChange} problems={placement.placed} focus={focus} />
+      )}
+      {/* 서랍에 컨트롤이 없는 분기 칸(decision 조건·default)을 가리키는 검사 결과도 YAML 로 갈 길을 둔다 — 회색 안내 글 없이 단추만 */}
+      {detail.type === 'decision' && <div className="border-t p-3"><YamlFixButton onClick={onOpenYaml} /></div>}
     </DrawerShell>
   )
 }

@@ -136,6 +136,8 @@ test('workflowGraph_drawerBesideCanvasOnWide_bottomSheetOnNarrow', { tag: '@layo
   const sheetBox = (await sheet.boundingBox())!
   expect(sheetBox.height).toBeLessThanOrEqual(Math.round(844 * 0.85) + 1)
   await expect(sheet.getByRole('button', { name: '서랍 닫기' })).toBeInViewport()
+  // 일하는 노드의 시트는 탭 「설정」「흐름」「실행」을 머리 아래에 보인다(WP-2179)
+  await expect(sheet.getByRole('tab')).toHaveText(['설정', '흐름', '실행'])
   // 시트가 떠도 캔버스 상자는 줄지 않는다(≥ 380)
   expect((await canvas.boundingBox())!.height).toBeGreaterThanOrEqual(380)
 
@@ -149,6 +151,150 @@ test('workflowGraph_drawerBesideCanvasOnWide_bottomSheetOnNarrow', { tag: '@layo
   // 서랍 닫기로 닫으면 시트가 사라진다
   await sheet.getByRole('button', { name: '서랍 닫기' }).click()
   await expect(sheet).toBeHidden()
+})
+
+// WP-2179 — 좁은 폭(390×844) 노드 시트: 머리 ✎·⋯·✕ 가 뷰포트 안에서 서로 겹치지 않고, 탭 셋이 한 줄, 시트 높이 ≤ 85dvh, 터치 대상 ≥ 40px
+test('nodeSheet_narrow_tabsAndHeaderFitWithoutOverlap', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  // 긴 이름도 머리 단추를 밀어내지 않아야 한다
+  await mockWorkflow(page, 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task\n    name: 아주 긴 이름을 가진 검토 노드 이름이 머리 줄을 넘칠 만큼 길다')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/projects/WP/workflow')
+  await page.locator('.react-flow__node').filter({ hasText: '아주 긴 이름' }).click()
+  const sheet = page.getByRole('dialog', { name: '노드 설정' })
+  await expect(sheet).toBeVisible()
+  // 시트가 바닥에 붙어 다 올라온 뒤에 잰다
+  await expect.poll(async () => {
+    const box = await sheet.boundingBox()
+    return Math.abs((box?.y ?? 0) + (box?.height ?? 0) - 844)
+  }).toBeLessThanOrEqual(2)
+  expect((await sheet.boundingBox())!.height).toBeLessThanOrEqual(Math.round(844 * 0.85) + 1)
+
+  const buttons: Box[] = []
+  for (const name of ['이름 고치기', '노드 메뉴', '서랍 닫기']) {
+    const button = sheet.getByRole('button', { name })
+    await expect(button).toBeInViewport({ ratio: 1 })
+    const box = (await button.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(390)
+    expect(box.height, `${name} 높이`).toBeGreaterThanOrEqual(40)
+    expect(box.width, `${name} 폭`).toBeGreaterThanOrEqual(40)
+    buttons.push(box)
+  }
+  for (let i = 0; i < buttons.length; i += 1) {
+    for (let j = i + 1; j < buttons.length; j += 1) expect(boxesOverlap(buttons[i], buttons[j])).toBe(false)
+  }
+  // 이름(제목)도 단추와 겹치지 않는다(말줄임)
+  const title = (await sheet.getByRole('heading', { level: 3 }).boundingBox())!
+  for (const box of buttons.slice(1)) expect(boxesOverlap(title, box)).toBe(false)
+
+  // 탭 셋이 한 줄(같은 y)·시트 폭 안·각 40px 이상
+  const tabs = sheet.getByRole('tab')
+  await expect(tabs).toHaveText(['설정', '흐름', '실행'])
+  const tabBoxes: Box[] = []
+  for (const tab of await tabs.all()) tabBoxes.push((await tab.boundingBox())!)
+  expect(Math.max(...tabBoxes.map((b) => b.y)) - Math.min(...tabBoxes.map((b) => b.y))).toBeLessThanOrEqual(1)
+  for (const box of tabBoxes) {
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(390)
+    expect(Math.round(box.height)).toBeGreaterThanOrEqual(40)
+  }
+  // 탭 줄은 머리 단추 아래 — 겹치지 않는다
+  const headerBottom = Math.max(...buttons.map((b) => b.y + b.height))
+  expect(Math.min(...tabBoxes.map((b) => b.y))).toBeGreaterThanOrEqual(headerBottom - 1)
+})
+
+/**
+ * 시트 안 컨트롤의 터치 대상 크기를 잰다 — 단추·select·입력·링크는 높이 40 이상(글 없는 아이콘 단추는 폭도 40 이상),
+ * 체크박스·라디오는 상자 자체가 작으므로 누르는 줄(감싼 label 또는 부모 줄)의 높이를 잰다. 보이지 않는 요소(숨은 bubble input 등)는 뺀다.
+ */
+async function smallTouchTargets(scope: ReturnType<Page['getByRole']>) {
+  return scope.locator('button, select, input, a[href]').evaluateAll((elements) => {
+    const small: string[] = []
+    for (const el of elements) {
+      const own = el.getBoundingClientRect()
+      if (own.width === 0 || own.height === 0 || el.getAttribute('aria-hidden') === 'true') continue
+      const role = el.getAttribute('role')
+      const type = el instanceof HTMLInputElement ? el.type : ''
+      const toggle = role === 'checkbox' || role === 'radio' || type === 'checkbox' || type === 'radio'
+      // 체크박스·라디오는 감싼 label, 없으면 부모 줄을 누르는 자리로 본다
+      const target = toggle ? (el.closest('label') ?? el.parentElement!) : el
+      const box = target.getBoundingClientRect()
+      const name = el.getAttribute('aria-label') ?? el.textContent?.trim() ?? el.tagName
+      if (Math.round(box.height) < 40) small.push(`${name} 높이 ${box.height}`)
+      const iconOnly = !toggle && el.tagName === 'BUTTON' && (el.textContent?.trim() ?? '') === ''
+      if (iconOnly && Math.round(box.width) < 40) small.push(`${name} 폭 ${box.width}`)
+    }
+    return small
+  })
+}
+
+/** 접힌 줄(aria-expanded=false 머리, 메뉴 단추는 빼고)을 모두 펼친다 — 펼친 안의 select·입력·위로/아래로까지 재려고 */
+async function expandAllRows(scope: ReturnType<Page['getByRole']>) {
+  const collapsed = scope.locator('button[aria-expanded="false"]:not([aria-haspopup])')
+  while (await collapsed.count() > 0) await collapsed.first().click()
+}
+
+// WP-2179 라이브 검증 후속 — 터치 화면(거친 포인터)에서 노드 시트 안 모든 컨트롤(휴지통·「+ 추가」·「+ 조건」·「편집」·select·체크/라디오 줄·위로/아래로)이
+// 40px 이상이다. 터치 흉내(hasTouch·isMobile) 없이 재면 pointer: fine 이라 데스크톱 밀도로 보이므로 반드시 터치 컨텍스트에서 잰다.
+test.describe('노드 시트 터치 대상(거친 포인터)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+
+  test('nodeSheet_coarsePointer_controlsAtLeast40', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await mockWorkflow(page, [
+      'name: 작업 정리',
+      'roles:',
+      '  dev: { name: AI 개발자 }',
+      '  lead: { name: AI 팀장 }',
+      'nodes:',
+      '  start: { type: start, name: 시작 }',
+      '  build:',
+      '    type: agent_task',
+      '    name: 개발',
+      '    role: dev',
+      '    requires: [repo]',
+      '    instructions: 코드를 고친다',
+      '    outputs: { prUrl: { type: url, required: true } }',
+      '    outcomes:',
+      '      ok: { to: finish }',
+      '      fail: { to: finish }',
+      '    maxVisits: 3',
+      '  finish: { type: end, name: 끝 }',
+      'start:',
+      '  - { when: { assigneeRole: dev }, to: build }',
+      '  - { when: { assigneeRole: lead }, to: build }',
+    ].join('\n'))
+    await page.goto('/projects/WP/workflow')
+    // 거친 포인터가 실제로 켜졌는지 먼저 확인한다(아니면 아래 판정이 데스크톱 밀도를 잰다)
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
+
+    const sheet = page.getByRole('dialog', { name: '노드 설정' })
+    // 노드는 키보드로 연다 — 맞춤 배율에 따라 노드 일부가 캔버스 밖이어도 열 수 있게
+    const openNode = async (text: string) => {
+      const node = page.locator('.react-flow__node').filter({ hasText: text })
+      await node.first().focus()
+      await page.keyboard.press('Enter')
+      await expect(sheet).toBeVisible()
+    }
+
+    // 설정 탭 — 담당 select·저장소 사용 줄·지시 「편집」·출력 휴지통과 펼친 안(이름·키·유형·필수)
+    await openNode('개발')
+    await expect(sheet.getByRole('tab', { name: '설정' })).toHaveAttribute('aria-selected', 'true')
+    await expandAllRows(sheet)
+    expect(await smallTouchTargets(sheet), '설정 탭').toEqual([])
+
+    // 흐름 탭 — 「+ 추가」·결과 휴지통과 펼친 안(이름·다음·의견 필수)·조치 필요 시 라디오 줄·반복 알림 select
+    await sheet.getByRole('tab', { name: '흐름' }).click()
+    await expandAllRows(sheet)
+    expect(await smallTouchTargets(sheet), '흐름 탭').toEqual([])
+
+    // 시작 노드 — 「+ 조건」·줄 휴지통과 펼친 안(담당·다음·위로·아래로)
+    await sheet.getByRole('button', { name: '서랍 닫기' }).click()
+    await expect(sheet).toBeHidden()
+    await openNode('시작')
+    await expect(sheet.getByRole('region', { name: '시작 단계' })).toBeVisible()
+    await expandAllRows(sheet)
+    expect(await smallTouchTargets(sheet), '시작 노드').toEqual([])
+  })
 })
 
 /** 「+ 노드」로 더한 노드가 캔버스 안에 들어온다(WP-2039) — jsdom 이 못 재는 기하라 브라우저에서 본다. */
@@ -425,7 +571,7 @@ test('workflowGraph_instructionEditor_wideBesideAiPanel', { tag: '@layout' }, as
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/projects/WP/workflow')
   await page.locator('.react-flow__node').filter({ hasText: 'review' }).click()
-  await page.getByRole('button', { name: '지시 편집 ⤢' }).click()
+  await page.getByRole('button', { name: '지시 편집' }).click()
   const dialog = page.getByRole('dialog', { name: 'review 지시' })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('table')).toBeVisible()
@@ -610,7 +756,10 @@ test('workflowGraph_narrow844_closeSheetLeavesNoNodeUnderTools', { tag: '@layout
   const sheet = page.getByRole('dialog', { name: '노드 설정' })
   await expect(sheet).toBeVisible()
   // 실화면 재현: 시트에서 이름을 고친 뒤 닫으면 바닥 저장 줄이 붙어 캔버스가 한 번 더 줄어든다
-  await sheet.getByRole('textbox').first().fill('last 수정')
+  // 이름은 머리 ✎ 를 눌러 고친다(WP-2179) — Enter 로 저장
+  await sheet.getByRole('button', { name: '이름 고치기' }).click()
+  await sheet.getByRole('textbox', { name: '노드 이름' }).fill('last 수정')
+  await sheet.getByRole('textbox', { name: '노드 이름' }).press('Enter')
   await sheet.getByRole('button', { name: '서랍 닫기' }).click()
   await expect(sheet).toBeHidden()
   await expect(page.getByTestId('workflow-bottom-bar')).toBeVisible()
@@ -657,7 +806,9 @@ test('workflowGraph_narrow844_zoomKeptAfterSheetClose', { tag: '@input' }, async
   const sheet = page.getByRole('dialog', { name: '노드 설정' })
   await expect(sheet).toBeVisible()
   // 시트를 연 채 고치면 닫은 뒤 바닥 저장 줄이 붙어 캔버스가 한 번 더 줄어든다(크기 변화 다시 맞춤 경로)
-  await sheet.getByRole('textbox').first().fill('second 수정')
+  await sheet.getByRole('button', { name: '이름 고치기' }).click()
+  await sheet.getByRole('textbox', { name: '노드 이름' }).fill('second 수정')
+  await sheet.getByRole('textbox', { name: '노드 이름' }).press('Enter')
   await sheet.getByRole('button', { name: '서랍 닫기' }).click()
   await expect(sheet).toBeHidden()
   await expect(page.getByTestId('workflow-bottom-bar')).toBeVisible()
@@ -770,7 +921,9 @@ test('workflowTab_narrow_headerTwoRows_touchTargets', { tag: '@layout' }, async 
   await page.locator('.react-flow__node').filter({ hasText: 'review' }).click()
   const sheet = page.getByRole('dialog', { name: '노드 설정' })
   await expect(sheet).toBeVisible()
+  await sheet.getByRole('button', { name: '이름 고치기' }).click()
   await sheet.getByRole('textbox', { name: '노드 이름' }).fill('검토')
+  await sheet.getByRole('textbox', { name: '노드 이름' }).press('Enter')
   await sheet.getByRole('button', { name: '서랍 닫기' }).click()
   await expect(sheet).toBeHidden()
   await expect(bottomBar).toBeVisible()

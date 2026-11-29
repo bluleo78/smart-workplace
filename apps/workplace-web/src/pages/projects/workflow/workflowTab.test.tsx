@@ -933,7 +933,7 @@ it('tab_graphNodeDrawer_noHeadingLevelSkip', async () => {
   await userEvent.click(await screen.findByRole('menuitem', { name: 'AI 작업' }))
   const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
   expect(headingSkips()).toEqual([])
-  expect(within(drawer).getByRole('heading', { level: 3, name: '새 AI 작업 노드 설정' })).toBeInTheDocument()
+  expect(within(drawer).getByRole('heading', { level: 3, name: '새 AI 작업' })).toBeInTheDocument()
   expect(within(drawer).getAllByRole('heading', { level: 4 }).length).toBeGreaterThan(0)
 })
 
