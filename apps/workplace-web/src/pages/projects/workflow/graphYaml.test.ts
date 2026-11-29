@@ -23,7 +23,6 @@ import {
   parseWorkflowGraph,
   placeNodes,
   readNodeDetail,
-  readShared,
   readStartSteps,
   REFUSE_DECISION_DEFAULT,
   REFUSE_FROM_END,
@@ -753,7 +752,7 @@ describe('graphYaml 코드 리뷰 지적', () => {
     })
     // 상수를 불러 쓰는 테스트가 문구 변경을 못 잡으므로 글자 그대로 고정한다
     it('refuseMessages_areExact', () => {
-      expect(REFUSE_NO_ROLE).toBe('담당 역할이 없어 조건을 더할 수 없습니다 — YAML 에서 역할을 먼저 더해 주세요')
+      expect(REFUSE_NO_ROLE).toBe('담당 역할이 없어 조건을 더할 수 없습니다 — 워크플로우 서랍의 역할에서 역할을 먼저 더해 주세요')
       expect(REFUSE_DECISION_DEFAULT).toBe('이 분기에는 이미 기본 도착지가 있습니다 — 바꾸거나 다른 조건을 더하려면 YAML 에서 고쳐 주세요')
       expect(REFUSE_INTO_START).toBe('시작 노드로 들어가는 선은 만들 수 없습니다')
       expect(REFUSE_SELF).toBe('노드를 자기 자신에 이을 수 없습니다')
@@ -1190,16 +1189,6 @@ layout: { b: { x: 3, y: 4 } }      # 그래프 편집기 좌표(선택)
 
   it('updateNode_onErrorNull_withoutOnError_returnsInput', () => {
     expect(updateNode(ON_ERROR, 'b', { onError: null })).toBe(ON_ERROR)
-  })
-
-  it('readShared_readsNameAndText', () => {
-    const y = 'shared:\n  rules: |\n    규칙 하나\n  tone: 친절\n'
-    expect(readShared(y)).toEqual([
-      { name: 'rules', text: '규칙 하나\n' },
-      { name: 'tone', text: '친절' },
-    ])
-    expect(readShared('shared: [')).toEqual([])
-    expect(readShared('shared: 3')).toEqual([])
   })
 
   // 리뷰 후속 ① — 표시자 뒤에 단 줄 끝 주석(`instructions: |   # 설명`)이 값만 바꾸면 함께 사라졌다

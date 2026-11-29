@@ -66,7 +66,29 @@ public class WorkflowRepository {
   public Optional<WorkflowRow> lockById(long id) {
     return dsl.selectFrom(WORKFLOW)
         .where(WORKFLOW.ID.eq(id))
+        .and(WORKFLOW.DELETED_AT.isNull())
         .forUpdate()
+        .fetchOptional()
+        .map(this::toRow);
+  }
+
+  /**
+   * 지우지 않은 정의를 공유 잠금(FOR SHARE)으로 읽는다(WP-2180) — 실행 시작이 숨김 삭제와 겹치지 않게 한다. 부르는 쪽 트랜잭션 안에서 불러야 잠금이
+   * 유지된다.
+   *
+   * <ul>
+   *   <li>삭제가 먼저 {@link #lockById}(FOR UPDATE)로 잠갔으면 시작은 그 뒤에 기다린다. 삭제가 커밋되면 Postgres 가 새 행으로
+   *       {@code deleted_at IS NULL} 을 다시 따지므로 행이 빠지고 시작은 「없음」으로 끝난다.
+   *   <li>시작이 먼저 잠갔으면 삭제가 기다리고, 시작이 커밋한 뒤 진행 중 실행 수를 세므로 그 실행을 보고 409 로 거절한다.
+   *   <li>공유 잠금끼리는 막지 않으므로 여러 이슈의 동시 시작은 서로 기다리지 않는다.
+   *   <li>시작은 이슈 → 정의 순으로 잠그고 삭제는 이슈를 잠그지 않으므로 교착이 생기지 않는다.
+   * </ul>
+   */
+  public Optional<WorkflowRow> lockByIdForShare(long id) {
+    return dsl.selectFrom(WORKFLOW)
+        .where(WORKFLOW.ID.eq(id))
+        .and(WORKFLOW.DELETED_AT.isNull())
+        .forShare()
         .fetchOptional()
         .map(this::toRow);
   }
@@ -88,6 +110,7 @@ public class WorkflowRepository {
         .leftJoin(WORKFLOW_VERSION)
         .on(WORKFLOW_VERSION.ID.eq(WORKFLOW.ACTIVE_VERSION_ID))
         .where(WORKFLOW.PROJECT_ID.eq(projectId))
+        .and(WORKFLOW.DELETED_AT.isNull())
         .orderBy(lower(WORKFLOW.NAME), WORKFLOW.ID)
         .fetch(
             r ->
@@ -99,7 +122,12 @@ public class WorkflowRepository {
    * lower()} 양쪽에 맡겨 유일 색인과 같은 규칙을 쓴다.
    */
   public boolean existsByName(long projectId, String name, Long exceptId) {
-    Condition c = WORKFLOW.PROJECT_ID.eq(projectId).and(lower(WORKFLOW.NAME).eq(lower(name)));
+    Condition c =
+        WORKFLOW
+            .PROJECT_ID
+            .eq(projectId)
+            .and(WORKFLOW.DELETED_AT.isNull())
+            .and(lower(WORKFLOW.NAME).eq(lower(name)));
     if (exceptId != null) {
       c = c.and(WORKFLOW.ID.ne(exceptId));
     }
@@ -127,6 +155,19 @@ public class WorkflowRepository {
   /** 켜짐 여부를 바꾼다. */
   public void updateEnabled(long id, boolean enabled) {
     dsl.update(WORKFLOW).set(WORKFLOW.ENABLED, enabled).where(WORKFLOW.ID.eq(id)).execute();
+  }
+
+  /**
+   * 숨김 삭제 — {@code deleted_at} 을 찍고 끈다(WP-2180). 실행이 버전을 ON DELETE 없이 참조해 물리 삭제할 수 없고, 지난 기록은 남겨야
+   * 한다. 꺼 두므로 켜진 정의를 찾는 어떤 경로에도 다시 잡히지 않는다. 이미 지운 것은 건드리지 않는다.
+   */
+  public void markDeleted(long id, Instant at) {
+    dsl.update(WORKFLOW)
+        .set(WORKFLOW.DELETED_AT, utc(at))
+        .set(WORKFLOW.ENABLED, false)
+        .where(WORKFLOW.ID.eq(id))
+        .and(WORKFLOW.DELETED_AT.isNull())
+        .execute();
   }
 
   /**
@@ -227,6 +268,7 @@ public class WorkflowRepository {
         WORKFLOW
             .PROJECT_ID
             .eq(projectId)
+            .and(WORKFLOW.DELETED_AT.isNull())
             .and(WORKFLOW.ENABLED.isTrue())
             .and(WORKFLOW.ACTIVE_VERSION_ID.isNotNull()));
   }
@@ -250,6 +292,7 @@ public class WorkflowRepository {
     return dsl.select(WORKFLOW.ID, WORKFLOW.NAME, WORKFLOW.ACTIVE_VERSION_ID)
         .from(WORKFLOW)
         .where(WORKFLOW.PROJECT_ID.eq(projectId))
+        .and(WORKFLOW.DELETED_AT.isNull())
         .and(WORKFLOW.ENABLED.isTrue())
         .and(WORKFLOW.ACTIVE_VERSION_ID.isNotNull())
         .orderBy(WORKFLOW.ID)
@@ -277,6 +320,7 @@ public class WorkflowRepository {
         .from(WORKFLOW)
         .where(WORKFLOW.PROJECT_ID.eq(projectId))
         .and(WORKFLOW.ID.ne(exceptId))
+        .and(WORKFLOW.DELETED_AT.isNull())
         .and(WORKFLOW.ENABLED.isTrue())
         .and(WORKFLOW.ACTIVE_VERSION_ID.isNotNull())
         .orderBy(WORKFLOW.ID)
@@ -313,7 +357,8 @@ public class WorkflowRepository {
         r.getDraftYaml(),
         r.getDraftUpdatedBy(),
         r.getDraftUpdatedAt().toInstant(),
-        r.getCreatedAt().toInstant());
+        r.getCreatedAt().toInstant(),
+        r.getDeletedAt() == null ? null : r.getDeletedAt().toInstant());
   }
 
   /** 버전 레코드를 행으로 옮긴다(model 은 JSONB 의 글 그대로). */

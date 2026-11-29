@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { DisabledReasonTooltip } from '@/components/ui/disabled-reason-tooltip'
 import { cn } from '@/lib/utils'
 
 /**
@@ -12,7 +13,7 @@ import { cn } from '@/lib/utils'
  * 펼침 상태는 부모가 든다(open·onOpenChange) — 새로 더한 줄·검사 문제로 연 줄을 펼친 채 시작하게.
  * 줄에 검사 문제가 있으면(problemLevel) 머리에 문제 아이콘을 단다 — 접혀 있어도 문제가 있는 줄을 알아보게.
  */
-export function CollapsibleRow({ title, plainTitle = false, titleSuffix, summary, problemLevel, open, onOpenChange, onRemove, removeLabel, removeDisabled = false, children }: {
+export function CollapsibleRow({ title, plainTitle = false, titleSuffix, summary, problemLevel, open, onOpenChange, onRemove, removeLabel, removeDisabled = false, removeDisabledHint, children }: {
   /** 머리의 굵은 이름 */
   title: string
   /** 이름을 보통 굵기로 — 시작 단계 줄처럼 뒤의 도착 노드 이름을 굵게 강조할 때 쓴다 */
@@ -31,8 +32,24 @@ export function CollapsibleRow({ title, plainTitle = false, titleSuffix, summary
   removeLabel: string
   /** 읽기 전용 등으로 지울 수 없을 때 휴지통을 끈다 */
   removeDisabled?: boolean
+  /** 휴지통이 꺼졌을 때 이유를 툴팁으로 — 꺼진 단추는 포인터를 받지 못해 span 으로 감싸 띄운다. 없으면 툴팁 없음 */
+  removeDisabledHint?: string
   children: ReactNode
 }) {
+  const trash = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      // 터치 화면(거친 포인터)에서는 40px 터치 대상
+      className="shrink-0 text-destructive hover:text-destructive pointer-coarse:size-10"
+      aria-label={removeLabel}
+      disabled={removeDisabled}
+      onClick={onRemove}
+    >
+      <Trash2 className="size-3.5" />
+    </Button>
+  )
   return (
     <Collapsible
       open={open}
@@ -60,18 +77,9 @@ export function CollapsibleRow({ title, plainTitle = false, titleSuffix, summary
           {summary && <span className="shrink-0 text-xs text-muted-foreground">{summary}</span>}
         </CollapsibleTrigger>
         {onRemove && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            // 터치 화면(거친 포인터)에서는 40px 터치 대상
-            className="shrink-0 text-destructive hover:text-destructive pointer-coarse:size-10"
-            aria-label={removeLabel}
-            disabled={removeDisabled}
-            onClick={onRemove}
-          >
-            <Trash2 className="size-3.5" />
-          </Button>
+          <DisabledReasonTooltip reason={removeDisabled ? removeDisabledHint ?? null : null} className="shrink-0">
+            {trash}
+          </DisabledReasonTooltip>
         )}
       </div>
       <CollapsibleContent className="space-y-2 border-t px-2 py-2">{children}</CollapsibleContent>

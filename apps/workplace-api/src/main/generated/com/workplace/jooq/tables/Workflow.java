@@ -122,6 +122,12 @@ public class Workflow extends TableImpl<WorkflowRecord> {
      */
     public final TableField<WorkflowRecord, OffsetDateTime> CREATED_AT = createField(DSL.name("created_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "정의를 만든 시각");
 
+    /**
+     * The column <code>public.workflow.deleted_at</code>. 숨김 삭제한 시각(지우지 않았으면
+     * NULL)
+     */
+    public final TableField<WorkflowRecord, OffsetDateTime> DELETED_AT = createField(DSL.name("deleted_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "숨김 삭제한 시각(지우지 않았으면 NULL)");
+
     private Workflow(Name alias, Table<WorkflowRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

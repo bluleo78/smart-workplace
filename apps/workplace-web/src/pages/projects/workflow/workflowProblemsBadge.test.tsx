@@ -174,36 +174,19 @@ it('badge_onOpen_callsInsteadOfPopover', () => {
 })
 
 // WP-2091 최종 리뷰 — 개요 서랍이 쓰는 목록의 실패·빈 상태
-it('problemsList_failed_showsRetry', () => {
-  const onRetry = vi.fn()
-  renderWithProviders(<WorkflowProblemsList problems={[]} checking={false} failed stale={false} readOnly={false} onRetry={onRetry} onAddAskPath={vi.fn()} onOpenYaml={vi.fn()} />)
-  expect(screen.getByRole('status')).toHaveTextContent('검증 결과를 불러오지 못했습니다.')
-  fireEvent.click(screen.getByRole('button', { name: '다시 확인' }))
-  expect(onRetry).toHaveBeenCalledTimes(1)
-})
-
 it('problemsList_empty_showsNoProblemsOrChecking', () => {
-  const props = { problems: [], failed: false, stale: false, readOnly: false, onRetry: vi.fn(), onAddAskPath: vi.fn(), onOpenYaml: vi.fn() }
+  const props = { problems: [], stale: false, readOnly: false, onAddAskPath: vi.fn(), onOpenYaml: vi.fn() }
   const { rerender } = renderWithProviders(<WorkflowProblemsList {...props} checking={false} />)
   expect(screen.getByText('문제가 없습니다.')).toBeInTheDocument()
   rerender(<WorkflowProblemsList {...props} checking />)
   expect(screen.getByText('검증 중…')).toBeInTheDocument()
 })
 
-it('problemsList_onSelect_rowsAreButtons', () => {
-  // WP-2091: onSelect 가 있으면 각 행이 단추(접근 이름 = 행 글자)
-  const onSelect = vi.fn()
-  const p = err('틀렸습니다.', 'dev')
-  renderWithProviders(<WorkflowProblemsList problems={[p]} checking={false} failed={false} stale={false} readOnly={false} onRetry={vi.fn()} onAddAskPath={vi.fn()} onOpenYaml={vi.fn()} onSelect={onSelect} />)
-  fireEvent.click(screen.getByRole('button', { name: /틀렸습니다\./ }))
-  expect(onSelect).toHaveBeenCalledWith(p)
-})
-
 // 리뷰 — 알 수 없는 심각도는 던지지 않고 경고로 그린다(헤더 주석의 「나머지는 경고」)
 it('problemsList_unknownSeverity_rendersAsWarning', () => {
   const odd = { ...warn('이상한 등급'), severity: 'INFO' } as unknown as WorkflowProblem
   renderWithProviders(
-    <WorkflowProblemsList problems={[odd]} checking={false} failed={false} stale={false} readOnly={false} onRetry={vi.fn()} onAddAskPath={vi.fn()} onOpenYaml={vi.fn()} />,
+    <WorkflowProblemsList problems={[odd]} checking={false} stale={false} readOnly={false} onAddAskPath={vi.fn()} onOpenYaml={vi.fn()} />,
   )
   expect(screen.getByText('경고')).toBeInTheDocument()
   expect(screen.getByText('이상한 등급')).toBeInTheDocument()

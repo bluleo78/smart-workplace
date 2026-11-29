@@ -21,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -137,6 +138,14 @@ public class WorkflowController {
   public ResponseEntity<WorkflowDetail> update(
       Authentication auth, @PathVariable long id, @Valid @RequestBody UpdateWorkflowRequest req) {
     return ResponseEntity.ok(workflowService.update(id, req, callerId(auth)));
+  }
+
+  /** 숨김 삭제 — 진행 중인 실행이 있으면 409. */
+  @DeleteMapping("/workflows/{id}")
+  @RequirePermission("project:manage")
+  public ResponseEntity<Void> delete(Authentication auth, @PathVariable long id) {
+    workflowService.delete(id, callerId(auth));
+    return ResponseEntity.noContent().build();
   }
 
   /** 인증 주체(사용자 id). */

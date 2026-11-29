@@ -162,6 +162,8 @@ export const workflowApi = {
   /** 사용 켜기·끄기(과 이름 바꾸기) — 켤 때 다른 워크플로우와 시작 조건이 겹치면 409 WORKFLOW_START_CONDITION_OVERLAP. */
   update: (id: number, body: { enabled?: boolean; name?: string }) =>
     client.patch<WorkflowDetail>(`/workflows/${id}`, body).then((r) => r.data),
+  /** 워크플로우 삭제(숨김) — 진행 중 실행이 있으면 409 WORKFLOW_HAS_ACTIVE_RUNS(본문 code 로 구분). */
+  delete: (id: number) => client.delete(`/workflows/${id}`).then(() => undefined),
   restoreDraft: (id: number, no: number, expectedDraftUpdatedAt: string) =>
     client.post<WorkflowDetail>(`/workflows/${id}/versions/${no}/restore-draft`, { expectedDraftUpdatedAt }).then((r) => r.data),
 }

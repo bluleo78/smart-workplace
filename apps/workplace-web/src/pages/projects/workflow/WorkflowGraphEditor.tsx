@@ -127,12 +127,12 @@ function ZoomControls({ onZoom, onFit }: { onZoom: () => void; onFit: () => void
 
 /**
  * 그래프 편집 화면의 본체 — ReactFlow 캔버스 위에 떠 있는 도구(+ 노드·자동 정렬·실행 취소·질문 경로, 배율·맞춤)·미니맵·범례와,
- * 캔버스 옆 서랍(노드 설정 또는 워크플로우 개요, WP-2091). 검사 결과는 노드 「!」 배지와 개요 서랍의 「검사 결과」 탭으로 보인다.
+ * 캔버스 옆 서랍(노드 설정 또는 워크플로우 서랍, WP-2091·WP-2180). 검사 결과는 노드 「!」 배지와 워크플로우 서랍의 「문제」 절로 보인다.
  * 노드·선은 매번 graph(YAML 을 읽은 것)에서 만들고, 끌기·연결·추가는 graphYaml 함수로 YAML 을 고쳐 onChange 로 올린다.
  * 서랍 상태(drawer)는 부모가 든다 — 탭 머리 검사 배지도 같은 서랍을 열어야 하기 때문이다.
  * 지역 상태는 드래그 중 좌표·질문 경로 펼침·자동 정렬 실행 취소 기억뿐이다 — 원본을 둘로 들지 않으려는 것이다.
  */
-function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, problems, onOpenYaml, onOpenInstructions, workflowId }: {
+function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, problems, onOpenYaml, onOpenInstructions, workflowId, workflowName, projectKey, onRenameWorkflow, onDeleteWorkflow }: {
   yaml: string
   readOnly: boolean
   onChange: (yaml: string) => void
@@ -145,6 +145,11 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   onOpenInstructions: (target: InstructionEditorTarget) => void
   /** 노드 서랍 「최근 실행」 조회용 정의 id */
   workflowId: number
+  /** 워크플로우 서랍 머리·역할 절이 쓰는 값 — 이름·프로젝트 키·이름 바꾸기·삭제(확인 창은 부모가 연다) */
+  workflowName: string
+  projectKey: string
+  onRenameWorkflow: (name: string) => Promise<void>
+  onDeleteWorkflow: () => void
 }) {
   // 노드 서랍이 열려 있으면 그 노드가 캔버스에서도 선택 표시된다(선택의 원본은 서랍 상태 하나)
   const nodeDrawer = drawer?.kind === 'node' ? drawer : null
@@ -569,8 +574,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             deleteKeyCode={null}
             proOptions={{ hideAttribution: true }}
             onNodeClick={(_, node) => { if (realKeys.has(node.id)) openNode(node.id) }}
-            // 빈 곳을 누르면 워크플로우 개요 서랍(검사 결과 탭)으로 바뀐다(WP-2091) — 노드 밖의 정보(검사·역할·공통 지시)를 보는 자리
-            onPaneClick={() => changeDrawer({ kind: 'overview', tab: 'problems' })}
+            // 빈 곳을 누르면 워크플로우 서랍으로 바뀐다(WP-2091·WP-2180) — 노드 밖의 정보(「문제」·「역할」 절)를 보는 자리
+            onPaneClick={() => changeDrawer({ kind: 'overview' })}
             onConnect={onConnect}
           >
             <Background />
@@ -663,13 +668,15 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
           <OverviewDrawer
             yaml={yaml}
             graph={graph}
-            tab={drawer.tab}
-            onTabChange={(tab) => onDrawerChange({ kind: 'overview', tab })}
             problems={problems}
             readOnly={readOnly}
+            workflowName={workflowName}
+            projectKey={projectKey}
+            onChange={onChange}
+            onRename={onRenameWorkflow}
+            onDelete={onDeleteWorkflow}
             onSelectProblem={selectProblem}
             onAddAskPath={(nodeKey) => onChange(addAskPath(yaml, nodeKey))}
-            onOpenYaml={onOpenYaml}
             onClose={closeDrawer}
             narrow={drawerNarrow}
             shellRef={setDrawerShell}
@@ -684,21 +691,27 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
  * 워크플로우 초안을 그래프로 보고 고치는 편집기. 그래프의 모든 편집은 graphYaml 함수로 YAML 문자열을 고쳐
  * onChange 로 올릴 뿐이다 — 원본은 언제나 YAML 이다.
  */
-export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYaml, drawer, onDrawerChange, problems, workflowId }: {
+export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYaml, drawer, onDrawerChange, problems, workflowId, workflowName, projectKey, onRenameWorkflow, onDeleteWorkflow }: {
   yaml: string
   /** yaml 을 부모가 이미 읽은 결과 — 부모(탭 머리 배지 판정)와 같은 파싱을 한 번만 하려고 받는다 */
   parsed: ReturnType<typeof parseWorkflowGraph>
   readOnly: boolean
   onChange: (yaml: string) => void
-  /** YAML 보기로 넘어간다 — 문법 오류 안내·개요 서랍의 「YAML 에서 고치기」·노드 없는 검사 결과 행이 쓴다 */
+  /** YAML 보기로 넘어간다 — 문법 오류 안내·노드 서랍·「문제」 절에서 노드로 갈 수 없는 문제 줄이 쓴다 */
   onOpenYaml: () => void
-  /** 열린 서랍(노드 설정·워크플로우 개요, WP-2091) — 탭 머리 검사 배지도 열 수 있게 부모가 든다 */
+  /** 열린 서랍(노드 설정·워크플로우 서랍, WP-2091·WP-2180) — 탭 머리 검사 배지도 열 수 있게 부모가 든다 */
   drawer: DrawerState
   onDrawerChange: (drawer: DrawerState) => void
-  /** 탭 머리 배지와 같은 검사 결과 — 개요 서랍 「검사 결과」 탭과 노드 「!」 배지 */
+  /** 탭 머리 배지와 같은 검사 결과 — 워크플로우 서랍의 「문제」 절과 노드 「!」 배지 */
   problems: GraphProblems
   /** 이 워크플로우 정의 id — 노드 서랍 「최근 실행」이 실행을 조회하는 데 쓴다 */
   workflowId: number
+  workflowName: string
+  projectKey: string
+  /** 서랍 머리의 이름 바꾸기 — 서버 오류는 reject(Error.message 를 머리가 보인다) */
+  onRenameWorkflow: (name: string) => Promise<void>
+  /** 서랍 머리 메뉴의 「워크플로우 삭제」 — 확인 창은 부모가 연다 */
+  onDeleteWorkflow: () => void
 }) {
   // 지시 편집 창(WP-2092)을 연 노드 — 서랍 안이 아니라 여기서 든다. 창이 열린 사이 노드 키가 바뀌거나 YAML 이 깨지면
   // 서랍(과 문법 오류면 캔버스 전체)이 사라지는데, 창과 고치던 글은 남아야 하기 때문이다(문법 오류 안내 쪽에도 같이 그린다)
@@ -736,6 +749,10 @@ export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYa
             onOpenYaml={onOpenYaml}
             onOpenInstructions={openInstructions}
             workflowId={workflowId}
+            workflowName={workflowName}
+            projectKey={projectKey}
+            onRenameWorkflow={onRenameWorkflow}
+            onDeleteWorkflow={onDeleteWorkflow}
           />
         </ReactFlowProvider>
       ) : (

@@ -16,6 +16,7 @@ import com.workplace.issue.workflow.dto.CreateWorkflowRequest;
 import com.workplace.issue.workflow.dto.MoveRequest;
 import com.workplace.issue.workflow.dto.UpdateWorkflowRequest;
 import com.workplace.issue.workflow.exception.WorkflowException;
+import com.workplace.issue.workflow.repository.WorkflowRepository;
 import com.workplace.issue.workflow.service.WorkflowDefinitionService;
 import com.workplace.issue.workflow.service.WorkflowRunService;
 import com.workplace.project.repository.ProjectIssueSequenceRepository;
@@ -32,7 +33,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
@@ -205,6 +208,112 @@ class WorkflowRunConcurrencyTest extends IntegrationTestBase {
         .isEqualTo(1);
   }
 
+  @Test
+  @DisplayName(
+      "삭제가 정의를 잠근 동안 시작하면 그 잠금을 기다렸다가 삭제 커밋 뒤 WORKFLOW_NOT_FOUND 로 끝나고 실행은 생기지 않는다(WP-2180)")
+  void startDuringDelete_waitsThenNotFound() throws Exception {
+    List<String> results =
+        race(
+            holder -> {
+              // 삭제 경로와 같은 순서 — FOR UPDATE 로 잠그고 숨김 삭제를 찍은 채 커밋 전까지 쥔다.
+              WorkflowRepository repo = new WorkflowRepository(holder);
+              repo.lockById(workflowId).orElseThrow();
+              repo.markDeleted(workflowId, java.time.Instant.now());
+            },
+            List.of(() -> code(() -> start(a))));
+
+    assertThat(results).containsExactly("WORKFLOW_NOT_FOUND");
+    assertThat(
+            callInTenant(
+                1L, () -> baseDsl.fetchCount(WORKFLOW_RUN, WORKFLOW_RUN.ISSUE_ID.eq(s.issueId()))))
+        .isZero();
+  }
+
+  @Test
+  @DisplayName(
+      "시작이 정의를 공유 잠금으로 쥔 동안 삭제하면 시작 커밋을 기다렸다가 그 실행을 보고 409 WORKFLOW_HAS_ACTIVE_RUNS(WP-2180)")
+  void deleteDuringStart_waitsThenConflict() throws Exception {
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    AtomicLong startPid = new AtomicLong();
+    try {
+      // 시작은 자기 트랜잭션에서 끝까지 진행한 뒤 커밋 직전에 멈춘다(정의 공유 잠금을 쥔 채).
+      Future<String> startCall =
+          pool.submit(
+              () ->
+                  code(
+                      () ->
+                          callInTenant(
+                              1L,
+                              () -> {
+                                runService.start(s.issueId(), workflowId, false, a);
+                                startPid.set(
+                                    ((Number) baseDsl.fetchValue("SELECT pg_backend_pid()"))
+                                        .longValue());
+                                started.countDown();
+                                await(release);
+                                return null;
+                              })));
+      assertThat(started.await(LIMIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+      Future<String> deleteCall =
+          pool.submit(() -> code(() -> callInTenant(1L, () -> deleteWorkflow(workflowId, a))));
+      awaitBlockedBy(startPid.get(), deleteCall);
+      release.countDown();
+
+      assertThat(startCall.get(LIMIT_SECONDS, TimeUnit.SECONDS)).isEqualTo("OK");
+      assertThat(deleteCall.get(LIMIT_SECONDS, TimeUnit.SECONDS))
+          .isEqualTo("WORKFLOW_HAS_ACTIVE_RUNS");
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+      assertThat(pool.awaitTermination(LIMIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+    }
+  }
+
+  /** 삭제를 부르고 null 을 돌려준다(callInTenant 의 Supplier 용). */
+  private Object deleteWorkflow(long id, long actor) {
+    definitionService.delete(id, actor);
+    return null;
+  }
+
+  /** 상한까지 기다린다 — 멈춤 방지용일 뿐 시간 단언이 아니다. */
+  private static void await(CountDownLatch latch) {
+    try {
+      if (!latch.await(LIMIT_SECONDS, TimeUnit.SECONDS)) {
+        throw new IllegalStateException("놓아 주는 신호가 오지 않았다");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** 풀 밖 접속으로, {@code pid} 의 트랜잭션에 막힌 연결이 생길 때까지 본다. 그 전에 {@code waiting} 이 끝나면 잠금을 안 기다린 것이다. */
+  private static void awaitBlockedBy(long pid, Future<?> waiting) throws Exception {
+    var db = PostgresTestContainer.INSTANCE;
+    try (Connection c =
+        DriverManager.getConnection(db.getJdbcUrl(), db.getUsername(), db.getPassword())) {
+      DSLContext probe = DSL.using(c, SQLDialect.POSTGRES);
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(LIMIT_SECONDS);
+      while (((Number)
+                  probe.fetchValue(
+                      "SELECT count(*) FROM pg_locks WHERE NOT granted"
+                          + " AND ?::int = ANY(pg_blocking_pids(pid))",
+                      (int) pid))
+              .intValue()
+          < 1) {
+        if (waiting.isDone()) {
+          throw new AssertionError("잠금을 기다리지 않고 끝났다", failureOf(waiting));
+        }
+        if (System.nanoTime() > deadline) {
+          throw new AssertionError("삭제가 잠금에 걸리지 않았다");
+        }
+        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+      }
+    }
+  }
+
   // ───────────────────────── 도우미 ─────────────────────────
 
   private Object start(long actor) {
@@ -275,6 +384,19 @@ class WorkflowRunConcurrencyTest extends IntegrationTestBase {
    * 풀 밖 트랜잭션이 이슈 행을 FOR NO KEY UPDATE 로 잠근 동안 {@code calls} 를 동시에 출발시키고, 모두 막힌 것을 확인한 뒤 커밋해 놓는다.
    */
   private <T> List<T> race(List<Supplier<T>> calls) throws Exception {
+    return race(
+        holder ->
+            holder
+                .select(ISSUE.ID)
+                .from(ISSUE)
+                .where(ISSUE.ID.eq(s.issueId()))
+                .forNoKeyUpdate()
+                .fetch(),
+        calls);
+  }
+
+  /** {@link #race(List)} 와 같되 풀 밖 트랜잭션이 {@code hold} 로 잠근다(커밋 전까지 쥔다). */
+  private <T> List<T> race(Consumer<DSLContext> hold, List<Supplier<T>> calls) throws Exception {
     var db = PostgresTestContainer.INSTANCE;
     ExecutorService pool = Executors.newFixedThreadPool(calls.size());
     try {
@@ -284,12 +406,7 @@ class WorkflowRunConcurrencyTest extends IntegrationTestBase {
         c.setAutoCommit(false);
         DSLContext holder = DSL.using(c, SQLDialect.POSTGRES);
         holder.execute("SELECT set_config('app.tenant_id', '1', true)");
-        holder
-            .select(ISSUE.ID)
-            .from(ISSUE)
-            .where(ISSUE.ID.eq(s.issueId()))
-            .forNoKeyUpdate()
-            .fetch();
+        hold.accept(holder);
         CountDownLatch go = new CountDownLatch(1);
         for (Supplier<T> call : calls) {
           futures.add(

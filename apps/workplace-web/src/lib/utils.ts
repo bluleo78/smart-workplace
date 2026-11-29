@@ -111,3 +111,8 @@ export function usernameHandle(username: string): string {
   if (username.includes('@')) return username
   return `@${username}`
 }
+
+/** 두 사용자 아이디가 같은지 — 서버(ProjectMembers)가 역할 구성원 username 을 대소문자 구분 없이 맞추므로 화면도 같은 규칙으로 비교한다. */
+export function sameUsername(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase()
+}

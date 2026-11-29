@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { delay, http, HttpResponse } from 'msw'
+import { toast } from 'sonner'
 import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { DISABLED_REASON_WRAPPER_ATTR } from '@/hooks/useDialogFocusRestore'
@@ -1053,26 +1054,156 @@ it('problemsBadge_showsCounts_andOpensYamlDiagnostics', async () => {
   renderWorkflow({ search: '?workflow=42' })
   server.use(http.get('/api/v1/workflows/42', () => HttpResponse.json({
     ...workflowDetail,
-    draftProblems: [workflowProblem, { ...workflowProblem, severity: 'WARNING', code: 'W', message: '주의' }],
+    draftProblems: [{ ...workflowProblem, nodeKey: null }, { ...workflowProblem, severity: 'WARNING', code: 'W', message: '주의' }],
   })))
   await userEvent.click(await screen.findByRole('button', { name: '검사 결과 오류 1 · 경고 1' }))
-  await userEvent.click(screen.getByRole('button', { name: 'YAML 오류 확인' }))
+  // 그래프 보기라 서랍의 문제 줄이 열린다 — 노드가 없는 줄은 YAML 보기로 넘긴다
+  await userEvent.click(await screen.findByRole('button', { name: /노드를 확인하세요\./ }))
   const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
   await waitFor(() => expect(yaml).toHaveFocus())
 })
 
-// WP-2091 — 그래프 보기의 검사 배지는 팝오버 대신 워크플로우 개요 서랍의 검사 결과 탭을 연다
+// WP-2091·2180 — 그래프 보기의 검사 배지는 팝오버 대신 워크플로우 서랍(문제 절)을 연다
 it('tab_graphBadge_opensOverviewProblems', async () => {
   renderWorkflow({ search: '?view=graph' })
   server.use(http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, draftProblems: [workflowProblem] })))
   await userEvent.click(await screen.findByRole('button', { name: '검사 결과 오류 1' }))
   const drawer = await screen.findByRole('complementary', { name: '워크플로우 개요' })
-  expect(within(drawer).getByRole('tab', { name: '검사 결과 1' })).toHaveAttribute('aria-selected', 'true')
+  expect(within(drawer).getByRole('heading', { name: '문제' })).toBeInTheDocument()
+  expect(within(drawer).queryByRole('tab')).not.toBeInTheDocument()
   expect(within(drawer).getByRole('button', { name: /노드를 확인하세요\./ })).toBeInTheDocument()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   // 행을 누르면 그 노드의 서랍으로 바뀐다
   fireEvent.click(within(drawer).getByRole('button', { name: /노드를 확인하세요\./ }))
   expect(await screen.findByRole('complementary', { name: '노드 설정' })).toBeInTheDocument()
+})
+
+/** 그래프 보기에서 빈 캔버스를 눌러 워크플로우 서랍을 연다 */
+async function openWorkflowDrawer() {
+  const pane = await waitFor(() => {
+    const el = document.querySelector('.react-flow__pane')
+    if (!el) throw new Error('캔버스 대기')
+    return el as HTMLElement
+  })
+  fireEvent.click(pane)
+  return screen.findByRole('complementary', { name: '워크플로우 개요' })
+}
+
+/** 서랍 ⋯ → 「워크플로우 삭제」 → 확인 창 */
+async function openDeleteConfirm(drawer: HTMLElement) {
+  await userEvent.click(within(drawer).getByRole('button', { name: '워크플로우 메뉴' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: '워크플로우 삭제' }))
+  return screen.findByRole('alertdialog')
+}
+
+// WP-2180 — 서랍 머리에서 이름을 바꾸면 PATCH { name } 만 나가고 초안·변경 수는 그대로, 선택기 이름이 갱신된다
+it('drawerRename_patchesNameOnly_keepsDraftAndSelector', async () => {
+  const { setSummaries } = renderWorkflow({ search: '?view=graph' })
+  let patched: unknown = null
+  let draftPuts = 0
+  let currentName = '작업 정리'
+  // 게시본(originalYaml)과 다른 초안 — 게시 안 한 변경 수가 0 이 아니어야 이름 바꾸기가 그 수를 건드리지 않는지 볼 수 있다
+  const changedDraft = `${originalYaml}\n  check: {}`
+  server.use(
+    http.patch('/api/v1/workflows/42', async ({ request }) => {
+      patched = await request.json()
+      currentName = (patched as { name: string }).name
+      setSummaries([{ id: 42, name: currentName, enabled: false, activeVersionNo: 2, draftChanged: false }])
+      return HttpResponse.json({ ...workflowDetail, name: currentName, draftYaml: changedDraft })
+    }),
+    http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, name: currentName, draftYaml: changedDraft })),
+    http.put('/api/v1/workflows/42/draft', () => { draftPuts += 1; return HttpResponse.json({ draftUpdatedAt: nextDraftTime, problems: [] }) }),
+  )
+  const drawer = await openWorkflowDrawer()
+  expect(within(drawer).getByRole('heading', { level: 3, name: '작업 정리' })).toBeInTheDocument()
+  const publishBefore = screen.queryByRole('button', { name: BLOCKED_PUBLISH }) !== null
+  const changeLive = screen.getByTestId('workflow-change-live')
+  await waitFor(() => expect(changeLive).toHaveTextContent(/게시 안 한 변경 [1-9]/))
+  const changesBefore = changeLive.textContent
+  await userEvent.click(within(drawer).getByRole('button', { name: '이름 바꾸기' }))
+  const input = within(drawer).getByRole('textbox', { name: '워크플로우 이름' })
+  await userEvent.clear(input)
+  await userEvent.type(input, '새 이름')
+  await userEvent.click(within(drawer).getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(patched).toEqual({ name: '새 이름' }))
+  expect(await within(drawer).findByRole('heading', { level: 3, name: '새 이름' })).toBeInTheDocument()
+  expect(await screen.findByRole('option', { name: '새 이름' })).toBeInTheDocument()
+  expect(draftPuts).toBe(0)
+  expect(screen.queryByRole('button', { name: BLOCKED_PUBLISH }) !== null).toBe(publishBefore)
+  // 이름은 초안이 아니므로 게시 안 한 변경 수는 그대로다
+  expect(screen.getByTestId('workflow-change-live').textContent).toBe(changesBefore)
+})
+
+// WP-2180 — 겹치는 이름 등 서버 거절은 서버 문구를 입력 아래에 보이고 편집 상태를 유지한다
+it('drawerRename_serverRejects_showsMessageAndKeepsEditing', async () => {
+  renderWorkflow({ search: '?view=graph' })
+  server.use(http.patch('/api/v1/workflows/42', () => HttpResponse.json({ message: '이미 있는 이름입니다' }, { status: 409 })))
+  const drawer = await openWorkflowDrawer()
+  await userEvent.click(within(drawer).getByRole('button', { name: '이름 바꾸기' }))
+  const input = within(drawer).getByRole('textbox', { name: '워크플로우 이름' })
+  await userEvent.clear(input)
+  await userEvent.type(input, '겹침')
+  await userEvent.click(within(drawer).getByRole('button', { name: '저장' }))
+  expect(await within(drawer).findByRole('alert')).toHaveTextContent('이미 있는 이름입니다')
+  expect(within(drawer).getByRole('textbox', { name: '워크플로우 이름' })).toBeInTheDocument()
+})
+
+// WP-2180 — 삭제: 확인 창에 이름 → 「삭제」 → DELETE, 목록의 다른 워크플로우로 넘어가고 서랍이 닫힌다
+it('drawerDelete_confirm_deletesAndSelectsOther', async () => {
+  const { setSummaries } = renderWorkflow({ multiple: true, search: '?workflow=42&view=graph' })
+  let deleted = 0
+  server.use(http.delete('/api/v1/workflows/42', () => {
+    deleted += 1
+    setSummaries([{ id: 43, name: '다른 워크플로우', enabled: false, activeVersionNo: null, draftChanged: false }])
+    return new HttpResponse(null, { status: 204 })
+  }))
+  const drawer = await openWorkflowDrawer()
+  const dialog = await openDeleteConfirm(drawer)
+  expect(within(dialog).getByText(/작업 정리/)).toBeInTheDocument()
+  await userEvent.click(within(dialog).getByRole('button', { name: '삭제' }))
+  await waitFor(() => expect(deleted).toBe(1))
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveValue('43'))
+  expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).not.toBeInTheDocument()
+})
+
+// WP-2180 — 하나뿐인 워크플로우를 지우면 기존 빈 화면
+it('drawerDelete_lastWorkflow_showsEmptyState', async () => {
+  const { setSummaries } = renderWorkflow({ search: '?workflow=42&view=graph' })
+  server.use(http.delete('/api/v1/workflows/42', () => {
+    setSummaries([])
+    return new HttpResponse(null, { status: 204 })
+  }))
+  const drawer = await openWorkflowDrawer()
+  const dialog = await openDeleteConfirm(drawer)
+  await userEvent.click(within(dialog).getByRole('button', { name: '삭제' }))
+  expect(await screen.findByText('아직 등록된 워크플로우가 없습니다.')).toBeInTheDocument()
+})
+
+// WP-2180 — 진행 중 실행이 있으면 409 — 토스트로 알리고 「실행 보기」로 실행 보기로 넘어간다. 워크플로우는 그대로
+it('drawerDelete_activeRuns409_toastsWithRunsAction', async () => {
+  // 실행 보기가 차트를 그려 크기 관측을 가짜로 둔다
+  stubChartResize(900, 800)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const { search } = renderWorkflow({ search: '?workflow=42&view=graph' })
+  server.use(
+    http.get('/api/v1/workflows/42/runs', () => HttpResponse.json({ items: [], nextCursor: null })),
+    http.delete('/api/v1/workflows/42', () => HttpResponse.json(
+    { message: '진행 중인 실행이 있어 삭제할 수 없습니다', errors: { code: 'WORKFLOW_HAS_ACTIVE_RUNS' } }, { status: 409 },
+    )),
+  )
+  const toastError = vi.spyOn(toast, 'error').mockImplementation(() => 1)
+  onTestFinished(() => { toastError.mockRestore() })
+  const drawer = await openWorkflowDrawer()
+  const dialog = await openDeleteConfirm(drawer)
+  await userEvent.click(within(dialog).getByRole('button', { name: '삭제' }))
+  await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1))
+  const [message, options] = toastError.mock.calls[0]
+  expect(message).toBe('진행 중인 실행이 있어 삭제할 수 없습니다')
+  const action = (options as { action: { label: string; onClick: () => void } }).action
+  expect(action.label).toBe('실행 보기')
+  expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveValue('42')
+  act(() => action.onClick())
+  await waitFor(() => expect(search()).toContain('view=runs'))
 })
 
 // WP-2091 리뷰 — 초안 YAML 이 파싱되지 않으면 그래프 보기에는 서랍이 없으니 배지는 예전 팝오버(「YAML 오류 확인」)를 연다

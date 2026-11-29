@@ -16,6 +16,9 @@ import { addAskPath, autoLayout, connectFromFlow, moveManyFromDrag, parseWorkflo
 import { FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM, WorkflowGraphEditor } from './WorkflowGraphEditor'
 import { ASK_TIP } from './WorkflowGraphShapes'
 
+// 서랍의 「역할」 절이 프로젝트 구성원을 읽는다 — 네트워크 없이 고정 목록
+vi.mock('@/hooks/queries/useProjectMembers', () => ({ useProjectMembers: () => ({ data: [] }) }))
+
 const FIXTURE = `schema: genia/workflow@1
 name: AI 개발 흐름
 roles:
@@ -145,12 +148,14 @@ const NO_GRAPH_PROBLEMS: GraphProblems = { problems: [], checking: false, failed
  * 부모가 yaml·서랍 상태를 들고 있는 것처럼 onChange·onDrawerChange 결과를 다시 내려 주는 하네스 — 연속 편집이 쌓이는지 본다.
  * initial 이 바뀌면(rerender) 그 YAML 로 갈아 끼운다 — 바깥(YAML 편집기 등)에서 문서가 바뀐 경우를 흉내 낸다.
  */
-function Harness({ initial, readOnly = false, onYaml, onOpenYaml = () => {}, problems = NO_GRAPH_PROBLEMS, withBadge = false, withViewSwitch = false }: {
+function Harness({ initial, readOnly = false, onYaml, onOpenYaml = () => {}, problems = NO_GRAPH_PROBLEMS, withBadge = false, withViewSwitch = false, onRename = async () => {}, onDelete = () => {} }: {
   initial: string; readOnly?: boolean; onYaml?: (y: string) => void; onOpenYaml?: () => void; problems?: GraphProblems
   /** 편집기 밖의 헤더 검사 배지 흉내 — 눌러 개요 서랍을 연다(포커스가 편집기 밖에 남는 경로) */
   withBadge?: boolean
   /** 다른 보기에 다녀오는 흉내(WP-2178) — 눌러 편집기만 내렸다 올린다(서랍 상태는 부모(이 하네스)에 남는다) */
   withViewSwitch?: boolean
+  onRename?: (name: string) => Promise<void>
+  onDelete?: () => void
 }) {
   const [yaml, setYaml] = useState(initial)
   const [prevInitial, setPrevInitial] = useState(initial)
@@ -163,7 +168,7 @@ function Harness({ initial, readOnly = false, onYaml, onOpenYaml = () => {}, pro
   const parsed = useMemo(() => parseWorkflowGraph(yaml), [yaml])
   return (
     <div style={{ width: 1000, height: 600 }}>
-      {withBadge && <button type="button" onClick={() => setDrawer({ kind: 'overview', tab: 'problems' })}>검사 배지</button>}
+      {withBadge && <button type="button" onClick={() => setDrawer({ kind: 'overview' })}>검사 배지</button>}
       {withViewSwitch && <button type="button" onClick={() => setEditorHidden((hidden) => !hidden)}>보기 전환</button>}
       {!editorHidden && (
         <WorkflowGraphEditor
@@ -176,6 +181,10 @@ function Harness({ initial, readOnly = false, onYaml, onOpenYaml = () => {}, pro
           onDrawerChange={setDrawer}
           problems={problems}
           workflowId={42}
+          workflowName="기획 흐름"
+          projectKey="WP"
+          onRenameWorkflow={onRename}
+          onDeleteWorkflow={onDelete}
         />
       )}
     </div>
@@ -1411,56 +1420,70 @@ function graphProblems(problems: GraphProblems['problems']): GraphProblems {
 }
 const OUTCOME_PROBLEM = { severity: 'ERROR' as const, code: 'TASK_OUTCOME_MISSING', message: '결과 도착 노드가 없습니다', line: 1, column: 1, nodeKey: 'review' }
 
-// WP-2091 — 빈 캔버스를 누르면 워크플로우 개요 서랍이 검사 결과 탭으로 열린다
+// WP-2180 — 빈 캔버스를 누르면 워크플로우 서랍이 열린다: 머리에 이름, 탭 없음, 「역할」 절(문제가 없으면 「문제」 절 없음)
 it('graphEditor_paneClick_opensOverview', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   const drawer = await openOverview()
-  expect(within(drawer).getByRole('heading', { level: 3, name: '워크플로우 개요' })).toBeInTheDocument()
-  expect(within(drawer).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['검사 결과 0', '역할', '공통 지시'])
-  expect(within(drawer).getByRole('tab', { name: '검사 결과 0' })).toHaveAttribute('aria-selected', 'true')
-  expect(within(drawer).getByText('문제가 없습니다.')).toBeInTheDocument()
+  expect(within(drawer).getByRole('heading', { level: 3, name: '기획 흐름' })).toBeInTheDocument()
+  expect(within(drawer).queryByRole('tab')).toBeNull()
+  expect(within(drawer).queryByText('공통 지시')).toBeNull()
+  expect(within(drawer).queryByRole('button', { name: 'YAML 에서 고치기' })).toBeNull()
+  expect(within(drawer).getByRole('heading', { name: '역할' })).toBeInTheDocument()
+  expect(within(drawer).queryByRole('heading', { name: '문제' })).toBeNull()
 })
 
-// WP-2091 — 개요의 읽기 탭: 역할(이름·키), 공통 지시(이름·앞 3줄). 탭 끝마다 「YAML 에서 고치기」.
-// WP-2179 — 「시작 조건」 탭은 시작 노드의 「시작 단계」 절로 옮겨 없앴다
-it('overview_tabs_rolesShared_noStartConditionsTab', async () => {
-  const onOpenYaml = vi.fn()
-  const y = FIXTURE + 'shared:\n  style: |\n    첫 줄\n    둘째 줄\n    셋째 줄\n    넷째 줄\n'
-  renderWithProviders(<Harness initial={y} onOpenYaml={onOpenYaml} />)
+// WP-2180 — 문제가 있으면 「문제」 절이 줄로 보인다
+it('overview_withProblems_showsProblemsSection', async () => {
+  renderWithProviders(<Harness initial={RECOVERY} problems={graphProblems([OUTCOME_PROBLEM])} />)
   const drawer = await openOverview()
-  await userEvent.click(within(drawer).getByRole('tab', { name: '역할' }))
-  const roles = within(drawer).getByRole('tabpanel')
-  expect(within(roles).getByText('팀장')).toBeInTheDocument()
-  expect(within(roles).getByText('lead', { selector: 'code' })).toBeInTheDocument()
-  await userEvent.click(within(roles).getByRole('button', { name: 'YAML 에서 고치기' }))
-  expect(onOpenYaml).toHaveBeenCalledTimes(1)
-
-  expect(within(drawer).queryByRole('tab', { name: '시작 조건' })).toBeNull()
-
-  await userEvent.click(within(drawer).getByRole('tab', { name: '공통 지시' }))
-  const shared = within(drawer).getByRole('tabpanel')
-  expect(within(shared).getByRole('heading', { level: 4, name: 'style' })).toBeInTheDocument()
-  // 본문은 앞 3줄만 — 넷째 줄은 미리 보기에 없다
-  expect(within(shared).getByText(/첫 줄\s+둘째 줄\s+셋째 줄/)).toBeInTheDocument()
-  expect(within(shared).queryByText(/넷째 줄/)).toBeNull()
-  expect(within(shared).getByRole('button', { name: 'YAML 에서 고치기' })).toBeInTheDocument()
+  expect(within(drawer).getByRole('heading', { name: '문제' })).toBeInTheDocument()
+  expect(within(drawer).getByRole('button', { name: /결과 도착 노드가 없습니다/ })).toBeInTheDocument()
 })
 
-// WP-2091 — 읽을 것이 없으면 빈 안내를 보인다
-it('overview_tabs_emptyStates', async () => {
-  renderWithProviders(<Harness initial={'name: 빈 흐름\nnodes:\n  work: { type: agent_task, name: 작업 }\n'} />)
+// WP-2180 — 역할을 고치면 YAML 이 바뀐다(초안 변경으로 올라간다)
+it('overview_rolesSection_addRole_changesYaml', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
   const drawer = await openOverview()
-  await userEvent.click(within(drawer).getByRole('tab', { name: '역할' }))
-  expect(within(drawer).getByText('역할이 없습니다')).toBeInTheDocument()
-  await userEvent.click(within(drawer).getByRole('tab', { name: '공통 지시' }))
-  expect(within(drawer).getByText('공통 지시가 없습니다')).toBeInTheDocument()
+  await userEvent.click(within(drawer).getByRole('button', { name: '+ 역할' }))
+  expect(onYaml).toHaveBeenCalledTimes(1)
+  expect(doc(onYaml.mock.lastCall![0]).roles).toHaveProperty('role_1')
+})
+
+// WP-2180 — 머리의 이름 바꾸기는 부모 핸들러로 넘기고, 입력 칸의 Esc 는 편집만 취소하며 서랍을 닫지 않는다
+it('overview_header_rename_callsHandler_andEscKeepsDrawer', async () => {
+  const onRename = vi.fn(async () => {})
+  renderWithProviders(<Harness initial={FIXTURE} onRename={onRename} />)
+  const drawer = await openOverview()
+  await userEvent.click(within(drawer).getByRole('button', { name: '이름 바꾸기' }))
+  const input = within(drawer).getByRole('textbox', { name: '워크플로우 이름' })
+  await userEvent.clear(input)
+  await userEvent.type(input, '새 이름{Escape}')
+  expect(onRename).not.toHaveBeenCalled()
+  expect(within(drawer).queryByRole('textbox', { name: '워크플로우 이름' })).toBeNull()
+  expect(screen.getByRole('complementary', { name: '워크플로우 개요' })).toBeInTheDocument()
+  await userEvent.click(within(drawer).getByRole('button', { name: '이름 바꾸기' }))
+  const again = within(drawer).getByRole('textbox', { name: '워크플로우 이름' })
+  await userEvent.clear(again)
+  await userEvent.type(again, '새 이름')
+  await userEvent.click(within(drawer).getByRole('button', { name: '저장' }))
+  expect(onRename).toHaveBeenCalledWith('새 이름')
+})
+
+// WP-2180 — 머리 메뉴의 「워크플로우 삭제」는 부모의 삭제 핸들러를 부른다
+it('overview_header_deleteMenu_callsHandler', async () => {
+  const onDelete = vi.fn()
+  renderWithProviders(<Harness initial={FIXTURE} onDelete={onDelete} />)
+  const drawer = await openOverview()
+  await userEvent.click(within(drawer).getByRole('button', { name: '워크플로우 메뉴' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: '워크플로우 삭제' }))
+  expect(onDelete).toHaveBeenCalledTimes(1)
 })
 
 // WP-2091 — 노드를 가리키는 검사 결과 행을 누르면 그 노드의 서랍이 문제에 맞는 탭으로 열린다
 it('overview_problemRow_selectsNodeAndTab', async () => {
   renderWithProviders(<Harness initial={RECOVERY} problems={graphProblems([OUTCOME_PROBLEM])} />)
   const drawer = await openOverview()
-  expect(within(drawer).getByRole('tab', { name: '검사 결과 1' })).toHaveAttribute('aria-selected', 'true')
   fireEvent.click(within(drawer).getByRole('button', { name: /결과 도착 노드가 없습니다/ }))
   const nodeDrawer = await screen.findByRole('complementary', { name: '노드 설정' })
   expect(within(nodeDrawer).getByRole('heading', { level: 3, name: '리뷰' })).toBeInTheDocument()

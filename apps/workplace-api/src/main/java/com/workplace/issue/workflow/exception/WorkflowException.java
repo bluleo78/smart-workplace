@@ -56,6 +56,12 @@ public class WorkflowException extends RuntimeException {
         HttpStatus.CONFLICT, "WORKFLOW_ALREADY_ACTIVE", "이 이슈에는 이미 진행 중인 워크플로우가 있습니다.", List.of());
   }
 
+  /** 진행 중인 실행이 있어 삭제할 수 없다(WP-2180). */
+  public static WorkflowException hasActiveRuns() {
+    return new WorkflowException(
+        HttpStatus.CONFLICT, "WORKFLOW_HAS_ACTIVE_RUNS", "진행 중인 실행이 있어 삭제할 수 없습니다", List.of());
+  }
+
   /**
    * 워크플로우 이슈의 지금 노드 담당 AI 가 답변 필요·검토 대기·완료·취소·반려를 작업 보고로 직접 바꾸려 했다(WP-1986, 원장 R9). 워크플로우에서
    * 질문·검토·노드 끝내기는 노드 이동(질문 결과·다음 노드)으로만 한다 — 보고로 바꾸면 실행은 그대로인데 agent_work 만 멈추거나 끝나 아무도 이어 받지 못한다.

@@ -85,7 +85,12 @@ public class WorkflowDefinitionService {
   /** 한 건 — 초안의 문제는 구성원이 바뀔 수 있어 읽을 때마다 계산한다. */
   @Transactional(readOnly = true)
   public WorkflowDetail get(long workflowId, long callerId) {
-    return detail(readable(workflowId, callerId).workflow());
+    WorkflowRow workflow = readable(workflowId, callerId).workflow();
+    // 지운 정의는 단건 조회에서 없는 것과 같다(버전·실행 이력 조회만 읽힌다).
+    if (workflow.deletedAt() != null) {
+      throw WorkflowException.notFound();
+    }
+    return detail(workflow);
   }
 
   /** 저장하지 않고 검증만 한다. 크기 초과·저장할 수 없는 글자도 예외가 아니라 문제로 돌려준다. */
@@ -235,6 +240,21 @@ public class WorkflowDefinitionService {
       workflowRepository.updateEnabled(locked.id(), req.enabled());
     }
     return detail(reload(locked.id()));
+  }
+
+  /**
+   * 워크플로우 숨김 삭제(WP-2180) — 정의 행을 FOR UPDATE 로 잠근 뒤 진행 중 실행이 있으면 409, 없으면 deleted_at 을 찍고 끈다. 실행 시작은
+   * 같은 행을 FOR SHARE 로 잠그므로({@code WorkflowRepository.lockByIdForShare}) 둘은 직렬화된다: 삭제가 먼저면 시작은 커밋 뒤
+   * 지운 행을 못 찾아 404, 시작이 먼저면 삭제는 그 실행을 세어 409 다. 그래서 삭제된 정의로 새 실행이 생기지 않는다.
+   */
+  public void delete(long workflowId, long actorId) {
+    WorkflowRow locked = lockForWrite(workflowId, actorId);
+    boolean active =
+        runRepository.countActiveByVersion(locked.id()).values().stream().anyMatch(n -> n > 0);
+    if (active) {
+      throw WorkflowException.hasActiveRuns();
+    }
+    workflowRepository.markDeleted(locked.id(), Instant.now());
   }
 
   /**
