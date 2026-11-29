@@ -5,6 +5,7 @@ import { parse } from 'yaml'
 import type { WorkflowDetail, WorkflowSummary, WorkflowVersionDetail, WorkflowVersionSummary } from '../../../src/lib/workflows'
 import { createProject } from '../../factories/project.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { expectTheme, withTheme } from '../../fixtures/contrast'
 
 /** 실제 라우터가 읽는 등록된 초안과 검증 응답을 스텁한다. */
 async function mockWorkflow(page: Page, yaml = 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task') {
@@ -177,6 +178,32 @@ test('workflowGraph_narrow_lowerNodeRevealedAboveSheet', { tag: '@layout' }, asy
     if (!sheetBox || !node) return false
     return node.y + node.height <= sheetBox.y && node.y >= canvas.y
   }, { timeout: 5000, message: '아래쪽 노드가 시트 위 띠로 올라와야 한다' }).toBe(true)
+})
+
+/** 계산된 배경 색이 불투명(알파 1)인지 — 알파 표기(/ n)나 rgba·transparent 가 있으면 뒤가 비친다. 브라우저가 돌려주는 oklab·oklch·rgb 표기를 모두 다룬다. */
+const isOpaque = (color: string) => {
+  if (/transparent/.test(color)) return false
+  const alpha = /\/\s*([\d.]+)(%?)\s*\)/.exec(color) ?? /rgba\([^)]*,\s*([\d.]+)\s*\)/.exec(color)
+  if (!alpha) return true
+  return Number(alpha[1]) / (alpha[2] === '%' ? 100 : 1) === 1
+}
+
+// WP-2188 — 다크의 --card 는 흰색 4.5% 알파라 떠 있는 상자에 그대로 쓰면 뒤의 노드가 비친다. 패널·범례·미니맵·도구 단추가 불투명 배경이어야 한다.
+// bg-card 로 되돌리면 계산된 배경이 알파 색이 되어 이 검사가 실패한다. 꺼진 단추(저장·게시 중 readOnly)는 E2E 에서 그 순간을 잡기 어려워
+// vitest readOnly_disabledToolButtons_stayOpaque 가 클래스로 본다. 다크가 실제로 켜졌는지(html.dark) 먼저 확인해 라이트에서 통과하는 일을 막는다.
+test('workflowGraph_floatingPanels_areOpaqueInDark', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await withTheme(page, 'dark')
+  await mockWorkflow(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow')
+  await expectTheme(page, 'dark')
+  await page.locator('.react-flow__node').first().waitFor()
+  const zoom = page.getByTestId('workflow-graph-zoom')
+  await expect(zoom).toBeVisible()
+  const surfaces = [zoom, page.getByTestId('workflow-graph-legend'), page.locator('.react-flow__minimap'), page.getByTestId('workflow-graph-tools').getByRole('button').first()]
+  // 상자마다 evaluate 왕복 한 번 — 계산된 배경 색을 모아 한 번에 판정한다
+  const colors = await Promise.all(surfaces.map((loc) => loc.evaluate((el) => getComputedStyle(el).backgroundColor)))
+  colors.forEach((color) => expect(isOpaque(color), `배경 ${color}`).toBe(true))
 })
 
 test('workflowGraph_addNode_keepsNewNodeInsideCanvas', { tag: ['@layout'] }, async ({ authenticatedPage: page }) => {
