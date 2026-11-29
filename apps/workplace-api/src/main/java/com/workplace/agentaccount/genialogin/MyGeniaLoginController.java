@@ -46,19 +46,19 @@ public class MyGeniaLoginController {
 
   /**
    * 진행 상태 — 웹이 2초마다 부른다. 이 호출 안에서 간격이 됐을 때만 Gen:iA 를 폴링하고, 성공이면 accessToken 을 응답에 한 번 실어 준다(다음
-   * 조회부터는 회수됨). 없음·남의 것 404.
+   * 조회부터는 회수됨). 없음·남의 것·관리자(AGENT_ACCOUNT) 진행 404 — 개인 비서 경로가 관리자 진행을 읽지 못한다(WP-2174 리뷰 후속).
    */
   @GetMapping("/{loginId}")
   public GeniaLoginResponse status(
       @AuthenticationPrincipal Long userId, @PathVariable String loginId) {
-    return service.status(userId, loginId);
+    return service.status(userId, loginId, SaveTarget.MY_ASSISTANT);
   }
 
-  /** 진행 취소(204) — 없어도 204(창 닫기 취소는 멱등). */
+  /** 진행 취소(204) — 없어도 204(창 닫기 취소는 멱등). 다른 대상(관리자) 진행은 지우지 않고 404(WP-2174 리뷰 후속). */
   @DeleteMapping("/{loginId}")
   public ResponseEntity<Void> cancel(
       @AuthenticationPrincipal Long userId, @PathVariable String loginId) {
-    service.cancel(userId, loginId);
+    service.cancel(userId, loginId, SaveTarget.MY_ASSISTANT);
     return ResponseEntity.noContent().build();
   }
 }

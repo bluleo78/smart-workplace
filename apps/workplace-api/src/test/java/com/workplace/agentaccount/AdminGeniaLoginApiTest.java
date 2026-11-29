@@ -265,7 +265,7 @@ class AdminGeniaLoginApiTest extends IntegrationTestBase {
     // 폴링 응답이 오기 전에 취소가 들어온 순서를 결정적으로 만든다 — 같은 스레드라 진행 잠금은 재진입으로 잡힌다.
     doAnswer(
             inv -> {
-              geniaLogins.cancel(admin, id);
+              geniaLogins.cancel(admin, id, GeniaLoginService.SaveTarget.AGENT_ACCOUNT);
               return success("tok-canceled", "canceled@iacloud.kr");
             })
         .when(geniaClient)

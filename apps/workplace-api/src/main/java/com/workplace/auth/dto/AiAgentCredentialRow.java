@@ -8,7 +8,7 @@ import java.time.Instant;
  * 아닌 평문이며 지정하지 않았거나 다른 provider 면 null.
  *
  * <p>loginSource·loginEmail·loginExpiresAt(WP-2174)는 Gen:iA 로그인 메타(비밀 아님) — 직접 붙인 연결은 셋 다 null.
- * loginExpiresAt 은 TIMESTAMP(타임존 없음) 컬럼이라 서버 기본 시간대 기준으로 읽어 Instant 로 되돌린다(쓰기와 왕복 일치).
+ * loginExpiresAt 은 timestamptz 컬럼이라 OffsetDateTime 으로 읽어 그대로 Instant 로 되돌린다(시간대 설정에 밀리지 않는다).
  */
 public record AiAgentCredentialRow(
     Long id,

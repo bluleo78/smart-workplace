@@ -5,9 +5,7 @@ import static com.workplace.jooq.Tables.MEMBERSHIP;
 
 import com.workplace.auth.dto.ActiveCredentialRef;
 import com.workplace.auth.dto.AiAgentCredentialRow;
-import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -35,9 +33,9 @@ public class AiAgentCredentialRepository {
     OffsetDateTime created = r.get(AI_AGENT_CREDENTIAL.CREATED_AT);
     OffsetDateTime lastUsed = r.get(AI_AGENT_CREDENTIAL.LAST_USED_AT);
     OffsetDateTime revoked = r.get(AI_AGENT_CREDENTIAL.REVOKED_AT);
-    // WP-2174: login_expires_at 은 TIMESTAMP(타임존 없음) — 쓸 때 쓴 서버 기본 시간대 기준 그대로 Instant 로 되돌려
-    // 왕복(저장→조회)에 오프셋 손실이 없게 한다.
-    LocalDateTime loginExpires = r.get(AI_AGENT_CREDENTIAL.LOGIN_EXPIRES_AT);
+    // WP-2174 리뷰 후속: login_expires_at 은 timestamptz — pgjdbc 가 세션 시간대(= JVM 기본 시간대)로 읽어
+    // 주므로 toInstant() 만으로 쓴 값과 같은 순간이 된다(JVM 시간대에 따라 밀리던 문제 제거).
+    OffsetDateTime loginExpires = r.get(AI_AGENT_CREDENTIAL.LOGIN_EXPIRES_AT);
     return new AiAgentCredentialRow(
         r.get(AI_AGENT_CREDENTIAL.ID),
         r.get(AI_AGENT_CREDENTIAL.USER_ID),
@@ -51,7 +49,7 @@ public class AiAgentCredentialRepository {
         r.get(AI_AGENT_CREDENTIAL.WORKSPACE_ID),
         r.get(AI_AGENT_CREDENTIAL.LOGIN_SOURCE),
         r.get(AI_AGENT_CREDENTIAL.LOGIN_EMAIL),
-        loginExpires != null ? loginExpires.atZone(ZoneId.systemDefault()).toInstant() : null);
+        loginExpires != null ? loginExpires.toInstant() : null);
   }
 
   /** 워크스페이스 ID·로그인 메타 없는 신규 행 삽입(WP-1496·WP-2174, 셋 다 null) — 테스트가 옛 연결을 직접 넣을 때 쓴다. */
@@ -86,7 +84,7 @@ public class AiAgentCredentialRepository {
       String workspaceId,
       String loginSource,
       String loginEmail,
-      LocalDateTime loginExpiresAt) {
+      OffsetDateTime loginExpiresAt) {
     return dsl.insertInto(AI_AGENT_CREDENTIAL)
         .set(AI_AGENT_CREDENTIAL.USER_ID, userId)
         .set(AI_AGENT_CREDENTIAL.PROVIDER, provider)

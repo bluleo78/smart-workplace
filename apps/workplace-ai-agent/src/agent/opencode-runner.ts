@@ -251,10 +251,26 @@ export class OpencodeRunner implements AgentRunner {
         // 매칭이 영영 실패 — 실측 버그(도구 카드가 계속 "실행중"에 머묾).
         const toolSeq = new Map<string, number>();
         let fullText = '';
-        // WP-2174: reasoning-only 응답 빈 답 방어 — 모델이 답을 text 파트가 아니라 reasoning 에만 남긴 실행에서
-        // session.idle 결과가 빈칸이 되지 않게, 마지막으로 온 reasoning part 의 텍스트를 따로 모아 둔다.
+        // WP-2174(리뷰 후속): reasoning-only 응답 빈 답 방어 — 모델이 답을 text 파트가 아니라 reasoning 에만 남긴 실행에서
+        // session.idle 결과가 빈칸이 되지 않게, 메시지마다 마지막 reasoning 을 따로 모아 둔다.
         // text 가 있으면 이 버퍼는 보지 않는다(우선순위: 기존 text > reasoning 폴백).
-        let reasoningFallback = '';
+        // 실행 전체의 마지막 reasoning 을 그대로 쓰면(앞 단계 비우기 없음) 마지막 단계가 빈 답일 때
+        // 앞 단계의 도구 계획 생각이 답으로 나가므로, 폴백은 마지막 assistant 메시지의 것만 쓴다.
+        const reasoningByMessage = new Map<string, string>();
+        // primary 세션의 마지막 assistant 메시지 — 폴백은 그 메시지의 reasoning 만 본다.
+        let lastAssistantMessageId: string | null = null;
+        // WP-263: 메인 AI 채팅 라우터의 '진행 서술' 걸러내기. opencode 는 단계(step)마다 assistant 메시지를 새로 만들고,
+        // 모델(qwen 등)이 도구를 부른 같은 단계에서 "PDF 파일을 먼저 확인하겠습니다." 같은 text 를 덧붙여 말풍선에 남았다(라이브 실측 —
+        // 사고는 reasoning part 로 따로 와 이미 버려진다). 그 단계의 text 는 도구 결과를 보기 전에 쓴 것이라 답이 될 수 없으므로,
+        // 결과를 기다리는 도구가 나온 메시지의 이후 text 는 내보내지 않는다. show_*(화면 표시)·propose_*(확인 카드)는 결과 없이도
+        // 답을 쓸 수 있어 제외한다. 범위는 assistant 프로필의 primary 세션만(다른 실행·서브에이전트 text 는 각자 쓰임이 달라 건드리지 않는다).
+        // 프롬프트 규칙은 실측에서 오히려 이미지 읽기를 건너뛰게 만들어(5회 중 4회) 쓰지 않는다.
+        // WP-1408: 반복 회차·테스트 실행(recurring·recurring-test)에는 켜지 않는다 — 도구를 부른 같은 단계에서 도구 뒤에 쓴 최종 답까지 버려 결과 글을
+        // 잃을 수 있다. 그쪽 중간 말은 run-recurring 이 도구 경계로 나눈 조각(runner-events answerChunks)으로 덜어 낸다.
+        // WP-2174(리뷰 후속): 같은 집합을 reasoning 폴백도 함께 본다 — 서술 단계의 생각은 답이 될 수 없다.
+        // emitResult 가 이 집합을 읽으므로 선언을 그 앞에 둔다(이벤트 루프가 돌기 전에 초기화됨).
+        const filterNarration = i.mcp?.profile === 'assistant';
+        const narrationMessageIds = new Set<string>();
         // WP-1828: 메시지 id → 그 메시지의 사용량. 같은 메시지의 message.updated 는 스트리밍 중 여러 번 오므로 id 로 덮어쓰고,
         // result 를 낼 때 모든 메시지 합을 usage 로 낸다(claude-sdk 의 실행 전체 누적값과 같은 의미).
         const usageByMessage = new Map<string, RunnerUsage>();
@@ -268,9 +284,15 @@ export class OpencodeRunner implements AgentRunner {
         };
         // result 이벤트는 한 곳에서 낸다 — usage 는 지금까지 모인 모든 메시지의 합이다.
         const emitResult = (ok: boolean, text: string | null): void => {
-          // WP-2174: 성공했는데 답이 비면(빈 답) 마지막 reasoning 텍스트를 답으로 쓴다 — 기존 text 가 있으면 그대로.
+          // WP-2174(리뷰 후속): 성공했는데 답이 비면(빈 답) 마지막 assistant 메시지의 reasoning 텍스트를 답으로 쓴다 —
+          // 기존 text 가 있으면 그대로. 앞 단계(도구 계획)의 reasoning 은 답이 아니고, 진행 서술(narration) 메시지의
+          // reasoning 도 도구 결과를 보기 전에 쓴 것이라 답이 될 수 없으니 둘 다 뺀다.
           // 실패(ok=false)의 부분 텍스트는 reasoning 으로 덮지 않는다 — 실패 결과가 성공처럼 읽히면 안 된다.
-          const body = ok ? text || reasoningFallback : text;
+          const fallback =
+            lastAssistantMessageId != null && !narrationMessageIds.has(lastAssistantMessageId)
+              ? (reasoningByMessage.get(lastAssistantMessageId) ?? '')
+              : '';
+          const body = ok ? text || fallback : text;
           onEvent({ type: 'result', ok, text: body, usage: sumRunnerUsage(usageByMessage.values()) });
         };
         let seq = 0;
@@ -288,16 +310,6 @@ export class OpencodeRunner implements AgentRunner {
         // 뒤따름). role 구분 없이 모든 text part 를 델타로 처리하면 사용자 입력 자체가 응답으로
         // 에코된다(실측 버그) — assistant 메시지 id 만 추적해 그 messageID 의 text part 만 델타로 다룬다.
         const assistantMessageIds = new Set<string>();
-        // WP-263: 메인 AI 채팅 라우터의 '진행 서술' 걸러내기. opencode 는 단계(step)마다 assistant 메시지를 새로 만들고,
-        // 모델(qwen 등)이 도구를 부른 같은 단계에서 "PDF 파일을 먼저 확인하겠습니다." 같은 text 를 덧붙여 말풍선에 남았다(라이브 실측 —
-        // 사고는 reasoning part 로 따로 와 이미 버려진다). 그 단계의 text 는 도구 결과를 보기 전에 쓴 것이라 답이 될 수 없으므로,
-        // 결과를 기다리는 도구가 나온 메시지의 이후 text 는 내보내지 않는다. show_*(화면 표시)·propose_*(확인 카드)는 결과 없이도
-        // 답을 쓸 수 있어 제외한다. 범위는 assistant 프로필의 primary 세션만(다른 실행·서브에이전트 text 는 각자 쓰임이 달라 건드리지 않는다).
-        // 프롬프트 규칙은 실측에서 오히려 이미지 읽기를 건너뛰게 만들어(5회 중 4회) 쓰지 않는다.
-        // WP-1408: 반복 회차·테스트 실행(recurring·recurring-test)에는 켜지 않는다 — 도구를 부른 같은 단계에서 도구 뒤에 쓴 최종 답까지 버려 결과 글을
-        // 잃을 수 있다. 그쪽 중간 말은 run-recurring 이 도구 경계로 나눈 조각(runner-events answerChunks)으로 덜어 낸다.
-        const filterNarration = i.mcp?.profile === 'assistant';
-        const narrationMessageIds = new Set<string>();
         // WP-250: 컨텍스트가 차 opencode 가 세션을 압축(compaction)하는 중인지. 모델 한도를 넘은 요청이 provider 에서
         // 거절되면(ContextOverflowError) opencode 는 session.error 를 먼저 낸 뒤 대화를 요약하고 이어 간다(1.17.18 라이브 실측) —
         // 그 오류로 실행을 끝내지 않고 session.compacted 를 기다린다. 압축마저 실패하면 compacted 없이 idle 이 와 오류로 끝낸다.
@@ -348,9 +360,9 @@ export class OpencodeRunner implements AgentRunner {
             if (part.type === 'reasoning') {
               if (!assistantMessageIds.has(part.messageID)) continue;
               if (isChildSession) continue;
-              // part.text 는 갱신마다 그 part 의 누적 전체라 델타 합성 없이 그대로 덮어써도 된다
-              // (마지막으로 온 reasoning part 의 최종 텍스트가 답이 된다).
-              if (part.text) reasoningFallback = part.text;
+              // part.text 는 갱신마다 그 part 의 누적 전체라 델타 합성 없이 그대로 덮어써도 된다.
+              // 메시지마다 마지막 누적 텍스트를 남긴다 — 폴백은 마지막 assistant 메시지의 것만 쓴다(위 참고).
+              if (part.text) reasoningByMessage.set(part.messageID, part.text);
               continue;
             }
 
@@ -417,6 +429,9 @@ export class OpencodeRunner implements AgentRunner {
               // text 는 내보내지 않는다. opencode 는 요약을 쓰기 전에 이 표시가 달린 message.updated 를 먼저 낸다(실측).
               if (info.summary === true || info.mode === 'compaction') continue;
               assistantMessageIds.add(info.id);
+              // WP-2174(리뷰 후속): 폴백 기준이 되는 마지막 assistant 메시지 — primary 세션만 쓴다
+              // (자식 세션의 reasoning 은 result 텍스트에 넣지 않으므로 기준이 될 수 없다).
+              if (info.sessionID === session.id) lastAssistantMessageId = info.id;
               // WP-1407: 완료 시각이 처음 채워질 때 모델 호출 한 단계를 기록한다(회차 실행 기록). 중단된 마지막 단계는 completed 가 없을 수 있어
               // 내지 않는다 — 기록기가 「시작됐는데 안 끝난 단계」를 마지막 단계(모델 응답 대기)로 본다.
               const completed = info.time?.completed;

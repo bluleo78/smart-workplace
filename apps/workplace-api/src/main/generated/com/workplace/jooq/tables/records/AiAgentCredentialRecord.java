@@ -6,7 +6,6 @@ package com.workplace.jooq.tables.records;
 
 import com.workplace.jooq.tables.AiAgentCredential;
 
-import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 
 import org.jooq.Record1;
@@ -195,18 +194,18 @@ public class AiAgentCredentialRecord extends UpdatableRecordImpl<AiAgentCredenti
 
     /**
      * Setter for <code>public.ai_agent_credential.login_expires_at</code>. 로그인
-     * accessToken 만료 시각(비밀 아님) — 지난 뒤엔 다시 로그인을 권한다
+     * accessToken 만료 시각(비밀 아님, timestamptz) — 지난 뒤엔 다시 로그인을 권한다
      */
-    public void setLoginExpiresAt(LocalDateTime value) {
+    public void setLoginExpiresAt(OffsetDateTime value) {
         set(12, value);
     }
 
     /**
      * Getter for <code>public.ai_agent_credential.login_expires_at</code>. 로그인
-     * accessToken 만료 시각(비밀 아님) — 지난 뒤엔 다시 로그인을 권한다
+     * accessToken 만료 시각(비밀 아님, timestamptz) — 지난 뒤엔 다시 로그인을 권한다
      */
-    public LocalDateTime getLoginExpiresAt() {
-        return (LocalDateTime) get(12);
+    public OffsetDateTime getLoginExpiresAt() {
+        return (OffsetDateTime) get(12);
     }
 
     // -------------------------------------------------------------------------
@@ -232,7 +231,7 @@ public class AiAgentCredentialRecord extends UpdatableRecordImpl<AiAgentCredenti
     /**
      * Create a detached, initialised AiAgentCredentialRecord
      */
-    public AiAgentCredentialRecord(Long id, Long userId, String encryptedToken, String label, Long createdBy, OffsetDateTime createdAt, OffsetDateTime lastUsedAt, OffsetDateTime revokedAt, String provider, String workspaceId, String loginSource, String loginEmail, LocalDateTime loginExpiresAt) {
+    public AiAgentCredentialRecord(Long id, Long userId, String encryptedToken, String label, Long createdBy, OffsetDateTime createdAt, OffsetDateTime lastUsedAt, OffsetDateTime revokedAt, String provider, String workspaceId, String loginSource, String loginEmail, OffsetDateTime loginExpiresAt) {
         super(AiAgentCredential.AI_AGENT_CREDENTIAL);
 
         setId(id);
