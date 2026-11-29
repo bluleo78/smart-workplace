@@ -95,7 +95,7 @@ beforeAll(() => {
   class ResizeObserverStub {
     cb: ResizeObserverCallback
     constructor(cb: ResizeObserverCallback) { this.cb = cb }
-    observe(el: Element) { if (el.classList.contains('@container')) rootObservers.add({ el, cb: this.cb, ro: this as unknown as ResizeObserver }) }
+    observe(el: Element) { if (el.classList.contains('@container/editor')) rootObservers.add({ el, cb: this.cb, ro: this as unknown as ResizeObserver }) }
     unobserve() {}
     disconnect() { for (const o of rootObservers) if (o.ro === (this as unknown as ResizeObserver)) rootObservers.delete(o) }
   }
@@ -776,6 +776,35 @@ it('legend_toggle_spaceKey_doesNotBubble', () => {
   expect(outer).not.toHaveBeenCalled()
 })
 
+// WP-2190 리뷰: 연 채 캔버스가 넓어져 단추가 숨으면(그려진 상자 없음) 팝오버를 닫는다 — 숨기기만 하면 다시 좁아질 때 저절로 다시 뜬다
+it('legend_popoverClosesWhenToggleHidden', async () => {
+  const user = userEvent.setup()
+  // 범례 단추 감싸개를 관찰하는 ResizeObserver 콜백만 모은다(Radix 가 만드는 관찰자는 건드리지 않는다)
+  const watched: Array<{ target: Element; cb: ResizeObserverCallback; self: ResizeObserver }> = []
+  const Original = globalThis.ResizeObserver
+  globalThis.ResizeObserver = class {
+    private cb: ResizeObserverCallback
+    constructor(cb: ResizeObserverCallback) { this.cb = cb }
+    observe(target: Element) { watched.push({ target, cb: this.cb, self: this as unknown as ResizeObserver }) }
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+  try {
+    renderWithProviders(<Harness initial={FIXTURE} />)
+    const toggle = screen.getByTestId('workflow-graph-legend-toggle')
+    await user.click(toggle)
+    await screen.findByTestId('workflow-graph-legend-popover')
+    // 단추 바로 위 감싸개(@xl/canvas:hidden)를 보는 관찰자 — 편집기 루트 관찰자(폭 판정)는 빼야 한다
+    const mine = watched.filter((w) => w.target === toggle.parentElement)
+    expect(mine.length).toBeGreaterThan(0)
+    // 넓어져 감싸개가 display:none 이 되면 관찰 상자 폭이 0 으로 온다
+    act(() => { for (const w of mine) w.cb([{ target: w.target, contentRect: { width: 0, height: 0 } } as unknown as ResizeObserverEntry], w.self) })
+    await waitFor(() => expect(screen.queryByTestId('workflow-graph-legend-popover')).not.toBeInTheDocument())
+  } finally {
+    globalThis.ResizeObserver = Original
+  }
+})
+
 it('backEdge_markedWithWarning', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   // FIXTURE 의 revise(기획 확정 → 분류)는 위로 되돌아가는 선이다
@@ -1093,17 +1122,17 @@ it('graphTools_touchSize', () => {
   const tools = within(screen.getByTestId('workflow-graph-tools')).getAllByRole('button')
   for (const b of tools) {
     expect(b.classList.contains('h-10')).toBe(true)
-    expect(b.classList.contains('@3xl:h-8')).toBe(true)
+    expect(b.classList.contains('@3xl/editor:h-8')).toBe(true)
   }
   const zoom = screen.getByTestId('workflow-graph-zoom')
   for (const name of ['축소', '확대']) {
     const b = within(zoom).getByRole('button', { name })
     expect(b.classList.contains('size-10')).toBe(true)
-    expect(b.classList.contains('@3xl:size-6')).toBe(true)
+    expect(b.classList.contains('@3xl/editor:size-6')).toBe(true)
   }
   const fit = within(zoom).getByRole('button', { name: '맞춤' })
   expect(fit.classList.contains('h-10')).toBe(true)
-  expect(fit.classList.contains('@3xl:h-6')).toBe(true)
+  expect(fit.classList.contains('@3xl/editor:h-6')).toBe(true)
 })
 
 // WP-2091 — 노드 서랍 머리: 종류 아이콘·「<이름> 노드 설정」 제목·키, 탭 셋. 닫기 단추와 Esc 로 닫힌다

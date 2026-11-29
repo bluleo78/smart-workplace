@@ -780,7 +780,7 @@ test('workflowGraph_narrow_legendToggleClearOfZoom_390', { tag: '@layout' }, asy
 })
 
 /**
- * 768 폭(캔버스 약 734px)은 편집기 컨테이너가 @xl(576px) 이상이라 범례 카드가 펼쳐진다 — 단추는 숨고,
+ * 768 폭(캔버스 약 734px)은 캔버스 컨테이너(@container/canvas)가 @xl(576px) 이상이라 범례 카드가 펼쳐진다 — 단추는 숨고,
  * 카드는 배율 도구(오른쪽 아래)와 겹치지 않으며 「−」 가 눌린다(WP-2190).
  */
 test('workflowGraph_mid_legendCardClearOfZoom_768', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -807,6 +807,90 @@ test('workflowGraph_wide_legendCardNoToggle_1440', { tag: '@layout' }, async ({ 
   const canvasBox = (await page.getByTestId('workflow-graph-canvas').boundingBox())!
   expect(cardBox.x - canvasBox.x).toBeLessThanOrEqual(16)
   expect(canvasBox.y + canvasBox.height - (cardBox.y + cardBox.height)).toBeLessThanOrEqual(16)
+})
+
+/**
+ * 넓은 폭(1440)에서 노드 서랍을 열어 캔버스가 768 미만으로 줄어도, 확대 도구·미니맵은 편집기 폭(@3xl/editor)으로 가른다 —
+ * 확대 도구는 오른쪽 위에 그대로, 미니맵도 보인다(WP-2190 리뷰: 캔버스 컨테이너가 이름 없는 @3xl 을 가로채면 아래로 내려가고 미니맵이 숨었다).
+ */
+test('workflowGraph_wideDrawerOpen_zoomStaysTopRight_minimapShown_1440', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow')
+  await page.locator('.react-flow__node').filter({ hasText: 'review' }).click()
+  await expect(page.getByRole('complementary', { name: '노드 설정' })).toBeVisible()
+  const canvas = page.getByTestId('workflow-graph-canvas')
+  // 편집기는 @3xl/editor(768px) 이상(서랍이 옆 aside 로 열림)인데 캔버스는 768 미만으로 줄어든 경우를 본다
+  expect((await canvas.locator('xpath=ancestor::div[contains(@class, "@container/editor")][1]').boundingBox())!.width).toBeGreaterThanOrEqual(768)
+  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeLessThan(768)
+  const canvasBox = (await canvas.boundingBox())!
+  const zoomBox = (await page.getByTestId('workflow-graph-zoom').boundingBox())!
+  expect(zoomBox.y - canvasBox.y).toBeLessThanOrEqual(16)
+  await expect(page.locator('.react-flow__minimap')).toBeVisible()
+  // 단추 크기도 편집기 폭 기준(넓으면 32px 도구 단추)
+  expect(zoomBox.height).toBeLessThanOrEqual(40)
+})
+
+/** 공통 복구 안내가 붙는 흐름 — 세 노드의 onError 가 모두 triage 로 가고, triage 는 시작 규칙으로도 닿는다(카드에 안내 한 줄이 더해져 넓어진다). */
+const RECOVERY_YAML = `schema: genia/workflow@1
+name: 복구 흐름
+roles:
+  lead: { name: 팀장 }
+nodes:
+  start: { type: start }
+  triage:
+    type: agent_task
+    name: 분류
+    outcomes:
+      ready: { to: dev }
+  dev:
+    type: agent_task
+    name: 개발
+    onError: { to: triage }
+    outcomes:
+      submitted: { to: review }
+  review:
+    type: agent_task
+    name: 리뷰
+    onError: { to: triage }
+    outcomes:
+      merged: { to: qa }
+  qa:
+    type: agent_task
+    name: 검증
+    onError: { to: triage }
+    outcomes:
+      ok: { to: done }
+  done: { type: end, name: 끝 }
+start:
+  - { when: { assigneeRole: lead }, to: triage }
+`
+
+/**
+ * 카드가 펼쳐지는 가장 좁은 캔버스(약 576~600px)에 공통 복구 안내까지 붙어도 카드가 오른쪽 아래 확대 도구 「−」 와 겹치지 않는다(WP-2190 리뷰).
+ * 앱 여백 폭은 화면 규칙에 따라 바뀌므로 숫자를 박지 않고, 한 번 재어 캔버스가 그 폭이 되는 뷰포트를 정한다.
+ */
+test('workflowGraph_legendCardWithRecovery_clearOfZoom_canvas580', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page, RECOVERY_YAML)
+  await page.setViewportSize({ width: 560, height: 900 })
+  await page.goto('/projects/WP/workflow')
+  const canvas = page.getByTestId('workflow-graph-canvas')
+  await expect(canvas).toBeVisible()
+  // 뷰포트와 캔버스 폭의 차(앱 여백)는 이 폭대에서 일정하다 — 한 번 재어 캔버스가 약 588px 이 되는 뷰포트로 옮긴다
+  const offset = 560 - (await canvas.boundingBox())!.width
+  await page.setViewportSize({ width: Math.round(588 + offset), height: 900 })
+  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThanOrEqual(576)
+  expect((await canvas.boundingBox())!.width).toBeLessThanOrEqual(600)
+  const card = page.getByTestId('workflow-graph-legend')
+  await expect(card).toBeVisible()
+  await expect(card).toContainText('되돌릴 수 있음')
+  const zoom = page.getByTestId('workflow-graph-zoom')
+  // 이 폭에서 확대 도구는 오른쪽 아래(편집기 @3xl/editor 미만)여야 겹침 판정이 뜻이 있다 — 위로 올라가 있으면 겹침이 거저 없다
+  const canvasBox = (await canvas.boundingBox())!
+  const zoomBox = (await zoom.boundingBox())!
+  expect(canvasBox.y + canvasBox.height - (zoomBox.y + zoomBox.height)).toBeLessThanOrEqual(16)
+  expect(boxesOverlap((await card.boundingBox())!, zoomBox)).toBe(false)
+  await expectZoomOutShrinks(zoom)
 })
 
 /** 좁은 폭(390×844) — 두 줄 머리·터치 크기·바닥 저장 줄(WP-2178). */

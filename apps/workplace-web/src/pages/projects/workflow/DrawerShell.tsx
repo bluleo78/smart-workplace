@@ -71,7 +71,7 @@ export function DrawerShell({ label, heading, onClose, narrow, shellRef, childre
   }
 
   return (
-    // @3xl 이상 넓은 폭에서만 그려진다 — 캔버스 오른쪽 380px(왼쪽 경계선). 판단 기준은 부모 @container(뷰포트 아님).
+    // @3xl 이상 넓은 폭에서만 그려진다 — 캔버스 오른쪽 380px(왼쪽 경계선). 판단 기준은 편집기 루트 @container/editor(뷰포트 아님).
     <aside
       ref={setContainer}
       aria-label={label}

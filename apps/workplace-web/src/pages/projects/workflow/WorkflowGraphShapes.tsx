@@ -5,6 +5,7 @@ import {
   useInternalNode,
 } from '@xyflow/react'
 import { Info, MessageCircle } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover'
 import { Button } from '@/components/ui/button'
@@ -258,12 +259,26 @@ function LegendBody({ commonRecoveryName, className, testId }: { commonRecoveryN
  * 그보다 좁으면 카드가 오른쪽 아래 확대 도구의 「−」 를 덮으므로 40px 「범례」 단추 + 팝오버로 접는다(서랍이 옆에 열려 캔버스가 좁아져도 마찬가지).
  */
 export function GraphLegend({ commonRecoveryName }: { commonRecoveryName: string | null }) {
+  // 팝오버는 제어형 — 연 채 캔버스가 넓어져 단추가 숨으면(크기 0) 닫는다(WP-2190 리뷰). hideWhenDetached 는 숨기기만 해
+  // 다시 좁아지면 저절로 다시 떠, 사용자가 닫은 적 없는 팝오버가 갑자기 나타났다.
+  const [open, setOpen] = useState(false)
+  const toggleRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = toggleRef.current
+    if (!open || !el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      // @xl/canvas:hidden(display:none)이 되면 관찰 상자 크기가 0 으로 알려진다 — 레이아웃을 다시 읽지 않고 그 값으로 가른다
+      if (entry && entry.contentRect.width === 0) setOpen(false)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [open])
   return (
     // 바깥 감싸개 하나가 위치를 잡고 클릭을 통과시킨다 — 단추만 포인터를 받아 캔버스 조작을 가리지 않는다
     <div className="pointer-events-none absolute bottom-3 left-3 z-10">
       <LegendBody commonRecoveryName={commonRecoveryName} testId="workflow-graph-legend" className="hidden @xl/canvas:flex @xl/canvas:max-w-[calc(100cqw-15rem)]" />
-      <div className="@xl/canvas:hidden" onKeyDown={stopFlowKeys}>
-        <Popover>
+      <div ref={toggleRef} className="@xl/canvas:hidden" onKeyDown={stopFlowKeys}>
+        <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <Button type="button" variant="outline" size="icon" aria-label="범례" data-testid="workflow-graph-legend-toggle" className="pointer-events-auto size-10 bg-popover">
               <Info aria-hidden="true" />
