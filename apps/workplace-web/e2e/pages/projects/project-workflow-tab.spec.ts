@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 import { parse } from 'yaml'
 
@@ -548,6 +548,16 @@ type Box = { x: number; y: number; width: number; height: number }
 const centerY = (box: Box) => box.y + box.height / 2
 const boxesOverlap = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
+/** 배율 패널의 현재 배율(%) */
+const zoomPercent = async (zoom: Locator) => Number.parseInt((await zoom.innerText()).match(/(\d+)%/)?.[1] ?? '0', 10)
+/** 「축소」 가 눌려 배율이 줄어드는지 — 처음 배율이 최소면 줄 수 없으니 먼저 「확대」 한 번으로 여유를 만든 뒤 본다 */
+async function expectZoomOutShrinks(zoom: Locator) {
+  await zoom.getByRole('button', { name: '확대' }).click()
+  const before = await zoomPercent(zoom)
+  await zoom.getByRole('button', { name: '축소' }).click()
+  await expect.poll(() => zoomPercent(zoom)).toBeLessThan(before)
+}
+
 /** 1440px 에서 변경이 없을 때 머리가 한 줄에 들어가는지 — 줄바꿈으로 게시 단추가 탭 아래로 밀리면 실패한다(WP-2133·WP-2178). */
 test('workflowTab_noChanges_headerFitsOneLineAt1440', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await mockUnchangedPublished(page, 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task')
@@ -688,8 +698,8 @@ test('workflowGraph_narrow844_zoomKeptAfterSheetClose', { tag: '@input' }, async
   await sheet.getByRole('button', { name: '서랍 닫기' }).click()
   await expect(sheet).toBeHidden()
   await expect(page.getByTestId('workflow-bottom-bar')).toBeVisible()
-  // 다시 맞춤이 돌았다면 처음 맞춤 배율 쪽으로 돌아간다 — 멈춘 배율이 확대한 값 그대로여야 한다(노드 보이기 이동의 반올림 1% 는 허용)
-  expect(Math.abs((await settledZoom()) - zoomed), '시트를 닫은 뒤 사용자가 확대한 배율이 처음 맞춤으로 돌아가면 안 된다').toBeLessThanOrEqual(1)
+  // 다시 맞춤이 돌았다면 처음 맞춤 배율 쪽으로 돌아간다 — 멈춘 배율이 확대한 값 그대로여야 한다(노드 보이기 이동의 반올림 오차 2% 까지는 허용 — 392px 캔버스에서 1~2% 흔들린다)
+  expect(Math.abs((await settledZoom()) - zoomed), '시트를 닫은 뒤 사용자가 확대한 배율이 처음 맞춤으로 돌아가면 안 된다').toBeLessThanOrEqual(2)
 })
 
 /** 처음 맞춤 뒤 어떤 노드도 캔버스 밖이거나 위·아래 떠 있는 도구·배율 패널 밑에 깔리지 않는다(WP-2178). */
@@ -733,8 +743,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         const canvasBox = (await canvas.boundingBox())!
         const tools = (await page.getByTestId('workflow-graph-tools').boundingBox())!
         const zoom = (await page.getByTestId('workflow-graph-zoom').boundingBox())!
-        // 범례(왼쪽 아래)도 노드를 가리면 안 된다 — 좁은 폭에서 「끝」 노드가 범례 밑에 숨었었다
-        const legend = (await page.getByTestId('workflow-graph-legend').boundingBox())!
+        // 범례(왼쪽 아래)도 노드를 가리면 안 된다 — 좁은 폭에서 「끝」 노드가 범례 밑에 숨었었다. 390 은 카드가 숨고 「범례」 단추가 그 자리다(WP-2190)
+        const legend = (await page.getByTestId(viewport.width === 390 ? 'workflow-graph-legend-toggle' : 'workflow-graph-legend').boundingBox())!
         for (const box of boxes as NonNullable<(typeof boxes)[number]>[]) {
           const inside = box.x >= canvasBox.x - 1 && box.y >= canvasBox.y - 1
             && box.x + box.width <= canvasBox.x + canvasBox.width + 1 && box.y + box.height <= canvasBox.y + canvasBox.height + 1
@@ -748,6 +758,56 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await assertNoNodeUnderTools()
   })
 }
+
+/** 390 폭에서 범례는 단추로 접혀 오른쪽 아래 확대 도구의 「−」 를 덮지 않는다(WP-2190). */
+test('workflowGraph_narrow_legendToggleClearOfZoom_390', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/projects/WP/workflow')
+  const toggle = page.getByTestId('workflow-graph-legend-toggle')
+  await expect(toggle).toBeVisible()
+  await expect(page.getByTestId('workflow-graph-legend')).toBeHidden()
+  const zoom = page.getByTestId('workflow-graph-zoom')
+  const toggleBox = (await toggle.boundingBox())!
+  expect(boxesOverlap(toggleBox, (await zoom.boundingBox())!)).toBe(false)
+  // 「−」 가 실제로 눌린다 — 예전엔 범례 카드가 「−」 를 덮어 보이지 않았다(회귀는 위 boxesOverlap 이 잡고, 여기선 클릭이 배율을 바꾸는지 본다)
+  await expectZoomOutShrinks(zoom)
+  await toggle.click()
+  const popover = page.getByTestId('workflow-graph-legend-popover')
+  await expect(popover).toBeVisible()
+  const popoverBox = (await popover.boundingBox())!
+  expect(popoverBox.y + popoverBox.height).toBeLessThanOrEqual(toggleBox.y + 1)
+})
+
+/**
+ * 768 폭(캔버스 약 734px)은 편집기 컨테이너가 @xl(576px) 이상이라 범례 카드가 펼쳐진다 — 단추는 숨고,
+ * 카드는 배율 도구(오른쪽 아래)와 겹치지 않으며 「−」 가 눌린다(WP-2190).
+ */
+test('workflowGraph_mid_legendCardClearOfZoom_768', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page)
+  await page.setViewportSize({ width: 768, height: 1024 })
+  await page.goto('/projects/WP/workflow')
+  const card = page.getByTestId('workflow-graph-legend')
+  await expect(card).toBeVisible()
+  await expect(page.getByTestId('workflow-graph-legend-toggle')).toBeHidden()
+  const zoom = page.getByTestId('workflow-graph-zoom')
+  expect(boxesOverlap((await card.boundingBox())!, (await zoom.boundingBox())!)).toBe(false)
+  await expectZoomOutShrinks(zoom)
+})
+
+/** 넓은 폭(1440)은 범례 카드가 왼쪽 아래에 그대로 있고 단추는 숨는다(WP-2190). */
+test('workflowGraph_wide_legendCardNoToggle_1440', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow')
+  const card = page.getByTestId('workflow-graph-legend')
+  await expect(card).toBeVisible()
+  await expect(page.getByTestId('workflow-graph-legend-toggle')).toBeHidden()
+  const cardBox = (await card.boundingBox())!
+  const canvasBox = (await page.getByTestId('workflow-graph-canvas').boundingBox())!
+  expect(cardBox.x - canvasBox.x).toBeLessThanOrEqual(16)
+  expect(canvasBox.y + canvasBox.height - (cardBox.y + cardBox.height)).toBeLessThanOrEqual(16)
+})
 
 /** 좁은 폭(390×844) — 두 줄 머리·터치 크기·바닥 저장 줄(WP-2178). */
 test('workflowTab_narrow_headerTwoRows_touchTargets', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

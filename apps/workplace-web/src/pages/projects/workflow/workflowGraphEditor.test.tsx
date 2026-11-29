@@ -732,6 +732,50 @@ it('legend_showsProgressAndBack', () => {
   expect(screen.queryByText(/막힌 단계는 실행 조치에서/)).not.toBeInTheDocument()
 })
 
+// WP-2190: 좁은 폭에서는 범례가 카드 대신 「범례」 단추 + 팝오버로 접힌다
+it('legend_narrow_toggle_opensAndCloses', async () => {
+  const user = userEvent.setup()
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  const toggle = screen.getByRole('button', { name: '범례' })
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  const popover = await screen.findByTestId('workflow-graph-legend-popover')
+  expect(within(popover).getByText('진행')).toBeInTheDocument()
+  expect(within(popover).getByText('되돌림')).toBeInTheDocument()
+  await user.click(toggle)
+  await waitFor(() => expect(screen.queryByTestId('workflow-graph-legend-popover')).not.toBeInTheDocument())
+})
+
+it('legend_narrow_showsRecoveryHint', async () => {
+  const user = userEvent.setup()
+  renderWithProviders(<Harness initial={RECOVERY} />)
+  await user.click(screen.getByRole('button', { name: '범례' }))
+  const popover = await screen.findByTestId('workflow-graph-legend-popover')
+  expect(within(popover).getByText('막힌 단계는 실행 조치에서 「분류」로 되돌릴 수 있음')).toBeInTheDocument()
+})
+
+it('legend_narrow_escape_closesAndRestoresFocus', async () => {
+  const user = userEvent.setup()
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  const toggle = screen.getByRole('button', { name: '범례' })
+  await user.click(toggle)
+  await screen.findByTestId('workflow-graph-legend-popover')
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByTestId('workflow-graph-legend-popover')).not.toBeInTheDocument())
+  expect(toggle).toHaveFocus()
+})
+
+// WP-2190 리뷰: 범례 단추에서 Space 가 감싸개 밖(React Flow)으로 새지 않는다
+it('legend_toggle_spaceKey_doesNotBubble', () => {
+  const outer = vi.fn()
+  // React 합성 이벤트는 루트에서 처리되므로 바깥 감싸개도 React onKeyDown 으로 걸어 전파를 본다
+  renderWithProviders(<div onKeyDown={outer}><Harness initial={FIXTURE} /></div>)
+  const toggle = screen.getByTestId('workflow-graph-legend-toggle')
+  fireEvent.keyDown(toggle, { key: ' ' })
+  expect(outer).not.toHaveBeenCalled()
+})
+
 it('backEdge_markedWithWarning', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   // FIXTURE 의 revise(기획 확정 → 분류)는 위로 되돌아가는 선이다
@@ -858,13 +902,15 @@ it('floatingSurfaces_useOpaquePopover', () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   expect(screen.getByTestId('workflow-graph-zoom')).toHaveClass('bg-popover')
   expect(screen.getByTestId('workflow-graph-legend')).toHaveClass('bg-popover')
+  // 좁은 폭의 「범례」 단추도 불투명 바탕 + 터치 40px(WP-2190)
+  expect(screen.getByTestId('workflow-graph-legend-toggle')).toHaveClass('bg-popover', 'size-10')
   expect(screen.getByTestId('workflow-graph-canvas').querySelector('.react-flow__minimap')).toHaveClass('!bg-popover')
   for (const el of [screen.getByTestId('workflow-graph-zoom'), screen.getByTestId('workflow-graph-legend')]) expect(el.className).not.toMatch(/bg-card|gradient/)
 })
 
 it('legend_doesNotBlockPointer', () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
-  expect(screen.getByText('진행').closest('div.absolute')!.className).toContain('pointer-events-none')
+  expect(screen.getByTestId('workflow-graph-legend').closest('div.absolute')!.className).toContain('pointer-events-none')
 })
 
 it('backEdge_savedLeftRightLayout_forwardEdgeIsNotBack', async () => {

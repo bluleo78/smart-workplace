@@ -23,6 +23,7 @@ import {
   type DrawerState, type GraphProblems, type NodeDrawerTab, nodeProblemLevels, problemTab, problemTargetNode,
 } from './drawerModel'
 import { YamlFixButton } from './DrawerShell'
+import { stopFlowKeys } from './flowKeys'
 import { edgeAriaLabel, GRAPH_ARIA_LABEL_CONFIG, GRAPH_ARIA_LABEL_CONFIG_READONLY, GRAPH_EDITOR_ARIA_LABEL, nodeAriaLabel, panelActionFromKeyDown } from './graphA11y'
 import { drawnEdge, flowHandles, isShapeNode, nodeSize, routedPoints } from './graphLayout'
 import {
@@ -80,12 +81,6 @@ const ASK_ON_CLASS = cn(TOGGLE_ON_CLASS, TOGGLE_ON_SOLID_CLASS)
 const PANEL_SURFACE_CLASS = 'rounded-md border bg-popover p-1 shadow-sm'
 // 미니맵: xyflow 가 자기 배경색을 먼저 입히므로 ! 로 이기고, 좁은 폭에서는 숨긴다. 모서리·테두리·그림자는 패널과 같다
 const MINIMAP_CLASS = '!hidden !rounded-md !border !bg-popover !shadow-sm @3xl:!block'
-
-/** ReactFlow 가 캔버스 조작에 쓰는 키 — 패널 단추에서 눌러도 이동·삭제로 읽히지 않게 막는다(그 밖의 키는 앱 전역 단축키로 올려 보낸다) */
-const FLOW_KEYS = new Set([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Delete', 'Backspace'])
-function stopFlowKeys(event: KeyboardEvent<HTMLElement>) {
-  if (FLOW_KEYS.has(event.key)) event.stopPropagation()
-}
 
 /**
  * 캔버스 위에 떠 있는 도구 패널 — 카드 배경·테두리로 얹혀도 읽히게 하고, ReactFlow 키(Space·화살표·Delete/Backspace)만 올리지 않는다
@@ -488,7 +483,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
       <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
         {/* ReactFlow 가 쓰는 `.react-flow` 는 `height: 100%` 이라 부모 높이가 확정(definite)이 아니면 0 으로 풀려 캔버스가 통째로 사라진다.
             그래서 높이는 `h-full`(부모를 채움)로 확정하고 min-h 로 눌리지 않게 한다 — 서랍이 아래에 쌓이지 않으므로(좁으면 시트) 남은 높이를 모두 쓴다. */}
-        <div ref={canvasRef} className="relative h-full min-h-[24rem] min-w-0 flex-1" data-testid="workflow-graph-canvas">
+        <div ref={canvasRef} className="@container/canvas relative h-full min-h-[24rem] min-w-0 flex-1" data-testid="workflow-graph-canvas">
           <ReactFlow
             nodes={nodes}
             onNodesChange={handleNodesChange}
