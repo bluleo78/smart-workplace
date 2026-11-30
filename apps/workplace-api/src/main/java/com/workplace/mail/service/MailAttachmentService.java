@@ -22,7 +22,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -76,19 +75,21 @@ public class MailAttachmentService {
   /**
    * 첨부 파일 바이너리 다운로드. 소유 검증 포함. 캐시 hit 시 blob 에서 즉시 반환, miss 시 provider fetch 후 캐시에 등록한다.
    *
-   * <p>RLS GUC 주입 위해 @Transactional 필요 — 없으면 소유 검증 SELECT 가 빈 결과 → 거짓 404(local/prod fail-closed).
-   * <b>readOnly 아닌 이유</b>: touch/insertIfAbsent/setContentHashIfNull/Graph 토큰갱신 등 쓰기 가 발생하므로
-   * readOnly=true 이면 실패한다.
+   * <p>트랜잭션을 걸지 않는다(WP-2210, WP-432) — provider·파일 I/O 동안 DB 연결과 행 잠금을 잡지 않기 위해서다. RLS GUC 주입이 필요한
+   * 소유 검증은 여기서 짧은 트랜잭션으로 읽고(없으면 거짓 404), 이후 캐시 조회·접속 정보·캐시 등록은 {@link #downloadForPreview(long,
+   * AttachmentDownloadContext, LongConsumer)} 가 각자 짧은 트랜잭션으로 한다.
    *
    * <p>provider 로 IMAP/Graph 경로를 분기한다.
    */
-  @Transactional
   public AttachmentDownload download(long userId, long attachmentId) {
-    // §3 소유 검증 — userId 미소유/없음이면 empty → 404
+    // §3 소유 검증 — userId 미소유/없음이면 empty → 404. RLS 때문에 짧은 트랜잭션 안에서 읽는다.
     AttachmentDownloadContext ctx =
-        attachmentRepo
-            .findContextForDownload(userId, attachmentId)
-            .orElseThrow(() -> new EmailAttachmentNotFoundException(attachmentId));
+        new TransactionTemplate(txManager)
+            .execute(
+                s ->
+                    attachmentRepo
+                        .findContextForDownload(userId, attachmentId)
+                        .orElseThrow(() -> new EmailAttachmentNotFoundException(attachmentId)));
     return download(userId, ctx);
   }
 
@@ -97,35 +98,14 @@ public class MailAttachmentService {
    * EmailAttachmentRepository#findContextForDownload} 로 소유·메타를 읽었으면 다시 조회하지 않게 한다. 캐시·provider 경로는
    * {@link #download(long, long)} 과 같다.
    *
+   * <p>트랜잭션 없이 {@link #downloadForPreview(long, AttachmentDownloadContext, LongConsumer)} 에 위임하고 해시
+   * 없는 결과로 돌려준다(WP-2210) — 죽은 행 삭제·캐시 등록은 거기서 각자 짧은 트랜잭션으로 커밋된다.
+   *
    * @param ctx 이 userId 로 조회한 컨텍스트(다른 사용자의 컨텍스트를 넘기면 소유 검증을 우회한다 — 호출자 책임)
    */
-  @Transactional
   public AttachmentDownload download(long userId, AttachmentDownloadContext ctx) {
-    String filename = ctx.filename() != null ? ctx.filename() : "attachment";
-    String contentType = ctx.contentType() != null ? ctx.contentType() : "application/octet-stream";
-
-    // 1) 캐시 hit: content_hash 가 있고 blob 행이 존재하면 provider fetch 없이 서빙.
-    if (ctx.contentHash() != null) {
-      var hit = blobRepo.findByHash(ctx.contentHash());
-      if (hit.isPresent()) {
-        // 슬라이딩 TTL 갱신
-        blobRepo.touch(ctx.contentHash());
-        byte[] cached = blobStore.load(hit.get().fileRef());
-        return new AttachmentDownload(cached, filename, contentType);
-      }
-    }
-
-    // 2) miss: 요청자(caller) 좌표로 provider 에서 fetch.
-    byte[] content = fetchWith(providerLogin(userId, ctx), userId, ctx);
-
-    // 3) 25MB knob: 대용량은 캐시하지 않고 그대로 서빙(blob 미영속).
-    //    legacy unmanifested row(contentAttachmentId==0)도 캐시하지 않는다.
-    if (cacheable(ctx, content)) {
-      String hash = sha256Hex(content);
-      registerCache(ctx, hash, storeBlob(hash, content), content.length);
-    }
-
-    return new AttachmentDownload(content, filename, contentType);
+    AttachmentDownload r = downloadForPreview(userId, ctx, size -> {});
+    return new AttachmentDownload(r.content(), r.filename(), r.contentType());
   }
 
   /**
@@ -162,28 +142,62 @@ public class MailAttachmentService {
             s -> {
               if (ctx.contentHash() != null) {
                 var hit = blobRepo.findByHash(ctx.contentHash());
+                // touch=false 면 그 사이 GC 가 행을 지운 것(WP-2210) — 적중으로 치지 않고 miss 로 넘긴다
                 if (hit.isPresent()) {
-                  blobRepo.touch(ctx.contentHash());
-                  return new Lookup(hit.get().fileRef(), hit.get().sizeBytes(), null);
+                  if (blobRepo.touch(ctx.contentHash())) {
+                    return new Lookup(hit.get().fileRef(), hit.get().sizeBytes(), null);
+                  }
+                  logCacheBlobGone(ctx);
                 }
               }
               return new Lookup(null, 0, providerLogin(userId, ctx));
             });
+    ImapLogin login = lookup.login();
     if (lookup.cachedFileRef() != null) {
       beforeCachedLoad.accept(lookup.cachedSize());
-      return new AttachmentDownload(
-          blobStore.load(lookup.cachedFileRef()), filename, contentType, ctx.contentHash());
+      // 파일이 GC 로 이미 지워졌으면(WP-2210) 경고 뒤 원본에서 다시 받는다 — 접속 정보는 짧은 트랜잭션으로 읽는다
+      var cached = blobStore.loadIfPresent(lookup.cachedFileRef());
+      if (cached.isPresent()) {
+        return new AttachmentDownload(cached.get(), filename, contentType, ctx.contentHash());
+      }
+      logCacheBlobGone(ctx);
+      String deadFileRef = lookup.cachedFileRef();
+      // 파일만 사라진 행은 먼저 자기 트랜잭션으로 커밋해 지운다(WP-2210) — 아래 접속 정보 읽기(404 가능)가
+      // 롤백돼도 삭제가 되돌려지지 않게 하고, 다시 받기가 새 행을 등록해 캐시가 되살아난다
+      tx.executeWithoutResult(s -> blobRepo.deleteIfFileRef(ctx.contentHash(), deadFileRef));
+      login = tx.execute(s -> providerLogin(userId, ctx));
     }
 
-    byte[] content = fetchWith(lookup.login(), userId, ctx);
+    byte[] content = fetchWith(login, userId, ctx);
 
     if (cacheable(ctx, content)) {
       String hash = sha256Hex(content);
+      if (ctx.contentHash() != null && !ctx.contentHash().equals(hash)) {
+        // 캐시 해시와 다시 받은 원본이 다르면 원본이 바뀐 것 — 남겨 둔다(WP-2210)
+        log.warn(
+            "메일 첨부 원본이 캐시 해시와 다름(WP-2210): attachmentId={} cached={} fetched={}",
+            ctx.attachmentId(),
+            shortHash(ctx.contentHash()),
+            shortHash(hash));
+      }
       String fileRef = storeBlob(hash, content);
       tx.executeWithoutResult(s -> registerCache(ctx, hash, fileRef, content.length));
       return new AttachmentDownload(content, filename, contentType, hash);
     }
     return new AttachmentDownload(content, filename, contentType);
+  }
+
+  /** 캐시 blob 이 사라져 원본에서 다시 받는 경우를 남긴다(WP-2210) — 해시는 앞 8자만. */
+  private void logCacheBlobGone(AttachmentDownloadContext ctx) {
+    log.warn(
+        "메일 첨부 캐시 blob 이 사라져 원본에서 다시 받음(WP-2210): attachmentId={} hash={}",
+        ctx.attachmentId(),
+        shortHash(ctx.contentHash()));
+  }
+
+  /** 로그용 해시 앞 8자(WP-2210) — 8자 이하면 그대로. */
+  private static String shortHash(String hash) {
+    return hash.length() > 8 ? hash.substring(0, 8) : hash;
   }
 
   /** 캐시 대상인지 — 상한 이하이고 manifest 가 있는 첨부만(레거시 contentAttachmentId==0 은 기록할 곳이 없다). */

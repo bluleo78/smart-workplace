@@ -23,8 +23,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 행·임시 파일 없음).
  *
  * <p><b>트랜잭션(R5)</b>: 클래스·메서드에 {@code @Transactional} 을 두지 않는다 — 워커 호출 동안 DB 연결을 잡지 않기 위해서다. 소유
- * 확인·메타 조회는 짧은 읽기 전용 {@link TransactionTemplate}(RLS GUC 적용), 바이트 확보는 {@code download} 자신의 트랜잭션,
- * 렌더는 트랜잭션 밖이다.
+ * 확인·메타 조회는 짧은 읽기 전용 {@link TransactionTemplate}(RLS GUC 적용), 바이트 확보({@code download})도 트랜잭션을 잡지
+ * 않는다 — 캐시 조회·접속 정보·캐시 등록만 각자 짧은 트랜잭션이고 provider 받기는 트랜잭션 밖이다(WP-2210). 렌더도 트랜잭션 밖이다.
  */
 @Service
 public class MailAttachmentViewService {
