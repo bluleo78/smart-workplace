@@ -139,16 +139,19 @@ public class MailAttachmentBlobRepository {
     List<Long> ids =
         dsl.select(MAIL_ATTACHMENT_BLOB.ID)
             .from(MAIL_ATTACHMENT_BLOB)
-            .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.in(candidateHashes))
+            .where(
+                MAIL_ATTACHMENT_BLOB.CONTENT_HASH.eq(
+                    DSL.any(candidateHashes.toArray(String[]::new))))
             .and(purgeable())
             .forUpdate()
             .skipLocked()
             .fetch(MAIL_ATTACHMENT_BLOB.ID);
     if (ids.isEmpty()) return List.of();
-    // 2) 잠근 행만, 새 스냅숏으로 같은 조건을 다시 보며 지운다. 후보 해시 목록은 다시 바인딩하지 않는다 — 잠근 id 가 이미 후보 행이고
-    //    해시는 바뀌지 않으며, 문장당 바인드 파라미터 수가 후보 수를 넘지 않게 한다(PostgreSQL 한도 32767).
+    // 2) 잠근 행만, 새 스냅숏으로 같은 조건을 다시 보며 지운다. 두 문장 모두 목록을 배열 바인드 하나로 보내 후보 수와 상관없이 바인드 한도에 닿지
+    //    않는다(WP-2218). 잠근 id 가 이미 후보 행이고 content_hash 는 바뀌지 않아 해시 조건을 다시 걸지 않는다 — 잠근 집합만 지워야
+    //    SKIP LOCKED 로 건너뛴 행을 건드리지 않는다.
     return dsl.deleteFrom(MAIL_ATTACHMENT_BLOB)
-        .where(MAIL_ATTACHMENT_BLOB.ID.in(ids))
+        .where(MAIL_ATTACHMENT_BLOB.ID.eq(DSL.any(ids.toArray(Long[]::new))))
         .and(purgeable())
         .returning(MAIL_ATTACHMENT_BLOB.FILE_REF)
         .fetch(MAIL_ATTACHMENT_BLOB.FILE_REF);

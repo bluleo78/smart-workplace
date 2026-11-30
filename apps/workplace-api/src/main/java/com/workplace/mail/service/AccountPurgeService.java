@@ -76,7 +76,10 @@ public class AccountPurgeService {
                           ? List.of()
                           : dsl.selectDistinct(CONTENT_ATTACHMENT.CONTENT_HASH)
                               .from(CONTENT_ATTACHMENT)
-                              .where(CONTENT_ATTACHMENT.CONTENT_ID.in(contentIds))
+                              // 본문 id 는 배열 바인드 하나로 — 메시지가 수만 건인 계정도 바인드 한도에 닿지 않는다(WP-2218).
+                              .where(
+                                  CONTENT_ATTACHMENT.CONTENT_ID.eq(
+                                      DSL.any(contentIds.toArray(Long[]::new))))
                               .and(CONTENT_ATTACHMENT.CONTENT_HASH.isNotNull())
                               .fetch(CONTENT_ATTACHMENT.CONTENT_HASH);
                   // WP-577: 임시저장에 묶인 업로드는 영구라 CASCADE(정션만 삭제) 뒤 고아가 된다 — 먼저 만료를 걸어 스윕이 지우게 한다.

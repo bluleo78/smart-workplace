@@ -657,6 +657,96 @@ class AccountPurgeServiceTest extends IntegrationTestBase {
         .execute();
   }
 
+  /**
+   * 메시지·본문·첨부 해시가 드라이버 바인드 한도(65535)를 넘는 계정도 purge 가 끝나야 한다(WP-2218). 본문 id·후보 해시·잠근 blob id 목록이 모두
+   * 한도를 넘도록 메시지마다 본문·첨부·오래된 고아 blob 을 하나씩 두고, 같은 해시마다 첨부 미리보기 행도 시드한다. purge 는 이 목록들을 모두 배열 바인드 하나로
+   * 보내므로(WP-2218) 건수와 상관없이 끝나야 한다 — 누가 IN 목록으로 되돌려 한도를 넘기면 이 테스트가 잡는다.
+   */
+  @Test
+  void purge_는_첨부_해시가_바인드_한도를_넘는_계정도_끝낸다() {
+    var tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+    int n = 66_000;
+    String tag = "bulk-" + UUID.randomUUID();
+    long[] ids =
+        tx.execute(
+            status -> {
+              long owner = TestFixtures.createHuman(dsl);
+              long acc = insertAccount(owner, OffsetDateTime.now());
+              long folder = insertFolder(acc);
+              // 대량 시드는 집합 SQL 한 문장씩 — 자바 반복으로 넣으면 수십 초가 걸린다.
+              dsl.execute(
+                  "with c as (insert into email_content (tenant_id, message_id, thread_id, body_text)"
+                      + " select ?, ? || '-' || g, ? || '-' || g, 'b' from generate_series(1, ?) g"
+                      + " returning id, message_id)"
+                      + " insert into email_message (account_id, folder_id, imap_uid, message_id,"
+                      + " thread_id, content_id, seen)"
+                      + " select ?, ?, row_number() over (), c.message_id, c.message_id, c.id, false"
+                      + " from c",
+                  TENANT_ID,
+                  tag,
+                  tag,
+                  n,
+                  acc,
+                  folder);
+              dsl.execute(
+                  "insert into content_attachment (content_id, ordinal, filename, content_hash)"
+                      + " select m.content_id, 0, 'a.bin', m.message_id from email_message m"
+                      + " where m.account_id = ?",
+                  acc);
+              // 최근 접근 유예(1시간) 밖이라 purge 가 지울 대상 — 잠금·삭제 문장의 id 목록도 한도를 넘게 한다.
+              dsl.execute(
+                  "insert into mail_attachment_blob (content_hash, file_ref, size_bytes,"
+                      + " last_accessed_at) select m.message_id, 'blob/' || m.message_id, 10,"
+                      + " now() - interval '2 hours' from email_message m where m.account_id = ?",
+                  acc);
+              // 같은 해시마다 미리보기 행 — 참조 0 이 되는 미리보기 정리의 후보 해시도 한도를 넘게 한다(tenant_id 는 기본값).
+              dsl.execute(
+                  "insert into mail_attachment_preview (content_hash, status)"
+                      + " select m.message_id, 'PENDING' from email_message m"
+                      + " where m.account_id = ?",
+                  acc);
+              return new long[] {owner, acc};
+            });
+    try {
+      purgeService.purgeAccount(ids[0], ids[1]);
+      tx.executeWithoutResult(
+          s -> {
+            assertThat(dsl.fetchCount(EMAIL_ACCOUNT, EMAIL_ACCOUNT.ID.eq(ids[1]))).isZero();
+            assertThat(
+                    dsl.fetchCount(
+                        MAIL_ATTACHMENT_PREVIEW,
+                        MAIL_ATTACHMENT_PREVIEW.CONTENT_HASH.startsWith(tag)))
+                .as("참조 0 미리보기 정리")
+                .isZero();
+            assertThat(dsl.fetchCount(EMAIL_CONTENT, EMAIL_CONTENT.MESSAGE_ID.startsWith(tag)))
+                .as("고아 본문 정리")
+                .isZero();
+            assertThat(
+                    dsl.fetchCount(
+                        MAIL_ATTACHMENT_BLOB, MAIL_ATTACHMENT_BLOB.CONTENT_HASH.startsWith(tag)))
+                .as("고아 blob 정리")
+                .isZero();
+          });
+    } finally {
+      // 실패해 롤백됐으면 시드가 남는다 — 공유 테스트 DB 를 비운다.
+      cleanupInTenant(
+          TENANT_ID,
+          () -> {
+            dsl.deleteFrom(EMAIL_ACCOUNT).where(EMAIL_ACCOUNT.ID.eq(ids[1])).execute();
+            dsl.deleteFrom(com.workplace.jooq.Tables.USER)
+                .where(com.workplace.jooq.Tables.USER.ID.eq(ids[0]))
+                .execute();
+            dsl.deleteFrom(EMAIL_CONTENT).where(EMAIL_CONTENT.MESSAGE_ID.startsWith(tag)).execute();
+            dsl.deleteFrom(MAIL_ATTACHMENT_BLOB)
+                .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.startsWith(tag))
+                .execute();
+            dsl.deleteFrom(MAIL_ATTACHMENT_PREVIEW)
+                .where(MAIL_ATTACHMENT_PREVIEW.CONTENT_HASH.startsWith(tag))
+                .execute();
+          });
+    }
+  }
+
   // --- fixtures ---
   private long insertAccount(long userId, OffsetDateTime disabledAt) {
     return dsl.insertInto(EMAIL_ACCOUNT)
