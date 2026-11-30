@@ -14,11 +14,11 @@ import { InboxProvider, useInboxPanel } from '@/components/layout/InboxContext'
 import { formatRelativeTime } from '@/lib/formatters'
 import { groupNotifications } from '@/lib/notifGrouping'
 import { renderScreen } from '@/test/renderScreen'
-import type { CalendarEvent } from '@/types/calendar'
+import type { Calendar, CalendarEvent } from '@/types/calendar'
 import type { DashboardLayout, DashboardWidgetConfig, MailSummary, MessagingSummary } from '@/types/dashboard'
 import type { NotificationResponse } from '@/types/notification'
 
-import { calendarEvent } from '../../../e2e/factories/calendar.factory'
+import { calendar, calendarEvent } from '../../../e2e/factories/calendar.factory'
 import { createIssue, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
 import { createMeDaySummary } from '../../../e2e/factories/meOverview.factory'
 
@@ -55,6 +55,8 @@ const emptyMessaging: MessagingSummary = { unreadConversationCount: 0, needsRepl
 
 type Data = {
   events?: CalendarEvent[]
+  /** 캘린더 목록 — 기본은 id 1 하나(팩토리 일정의 calendarId 가 목록에 들어 있게). */
+  calendars?: Calendar[]
   notifications?: NotificationResponse[]
   mail?: MailSummary | (() => MailSummary)
   messaging?: MessagingSummary
@@ -80,6 +82,8 @@ function home(initial: DashboardLayout, data: Data = {}) {
     http.get(`${API}/me/issues`, () => HttpResponse.json(issues)),
     http.get(`${API}/me/watched-issues`, () => HttpResponse.json(issues)),
     http.get(`${API}/me/overview/today`, () => HttpResponse.json(createMeDaySummary())),
+    // 홈 오늘 일정이 캘린더 표시 설정으로 거르려 목록을 함께 조회한다(WP-2199)
+    http.get(`${API}/calendars`, () => HttpResponse.json(data.calendars ?? [calendar({ id: 1 })])),
     http.get(`${API}/calendar/events`, () => HttpResponse.json(data.events ?? [calendarEvent({ id: 1, title: '스탠드업 미팅' })])),
     http.get(`${API}/notifications`, () => HttpResponse.json(data.notifications ?? [notif({ id: 1 })])),
     http.get(`${API}/notifications/unread-count`, () => HttpResponse.json({ count: 1 })),

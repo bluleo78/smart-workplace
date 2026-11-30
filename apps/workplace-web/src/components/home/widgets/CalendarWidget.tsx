@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 
 import { EmptyState } from '@/components/layout/EmptyState';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useCalendarEvents } from '@/hooks/queries/useCalendarEvents';
+import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents';
 import { resolveCalendarRange } from '@/lib/calendarRange';
 import { formatLocalClockTime24 } from '@/lib/formatters';
 import { showsLoadError } from '@/lib/queryFailure'
@@ -26,7 +26,8 @@ export default function CalendarWidget({
 }) {
   const { from, to } = resolveCalendarRange(params);
 
-  const query = useCalendarEvents(from, to, { enabled: !previewData });
+  // 캘린더 화면에서 끈 캘린더의 일정은 뺀다(WP-2199) — 같은 홈의 오늘 일정 본문·요약과 건수가 어긋나지 않게.
+  const query = useVisibleCalendarEvents(from, to, { enabled: !previewData });
   const { data: queryData, isLoading, refetch } = query;
   const data = previewData ?? queryData;
 

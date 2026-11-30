@@ -11,7 +11,7 @@ import { expect, test } from 'vitest'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import { renderScreen } from '@/test/renderScreen'
 
-import { calendarEvent } from '../../../../e2e/factories/calendar.factory'
+import { calendar, calendarEvent } from '../../../../e2e/factories/calendar.factory'
 import { createIssue, createIssueDetail } from '../../../../e2e/factories/issue.factory'
 import { createMember, createProject } from '../../../../e2e/factories/project.factory'
 import { wikiPageDetail, wikiPageSummary, wikiSpace } from '../../../../e2e/factories/wiki.factory'
@@ -37,6 +37,8 @@ const pageOf = <T,>(items: T[]) => ({ content: items, page: 0, size: 20, totalEl
 test('calendar 위젯 — date-only params 를 ISO 범위로 바꿔 조회하고 일정 목록을 그린다', async () => {
   const urls: URL[] = []
   renderChatWidget('calendar', { from: '2026-06-22', to: '2026-06-22' }, [
+    // 캘린더 위젯이 표시 설정을 따르려고 내 캘린더 목록을 함께 조회한다(WP-2199) — 일정의 calendarId(1)가 목록에 들어 있게.
+    http.get('/api/v1/calendars', () => HttpResponse.json([calendar({ id: 1 })])),
     http.get('/api/v1/calendar/events', ({ request }) => {
       urls.push(new URL(request.url))
       return HttpResponse.json([
@@ -55,7 +57,10 @@ test('calendar 위젯 — date-only params 를 ISO 범위로 바꿔 조회하고
 })
 
 test('calendar 위젯 — 일정이 없으면 빈 상태를 보인다', async () => {
-  renderChatWidget('calendar', {}, [http.get('/api/v1/calendar/events', () => HttpResponse.json([]))])
+  renderChatWidget('calendar', {}, [
+    http.get('/api/v1/calendars', () => HttpResponse.json([calendar({ id: 1 })])),
+    http.get('/api/v1/calendar/events', () => HttpResponse.json([])),
+  ])
   const empty = await screen.findByTestId('calendar-empty', {}, { timeout: PAGE_LOAD_TIMEOUT })
   expect(empty).toHaveTextContent('일정이 없어요')
   // 빈 상태 규격(WP-1939): 아이콘 40px muted, 제목은 semibold 가 아니라 medium.

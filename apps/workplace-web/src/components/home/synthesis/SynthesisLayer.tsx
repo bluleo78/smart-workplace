@@ -15,12 +15,12 @@ import { useInboxPanel } from '@/components/layout/InboxContext'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useCalendarEvents } from '@/hooks/queries/useCalendarEvents'
 import { useMailSummary } from '@/hooks/queries/useMailSummary'
 import { useMessagingSummary } from '@/hooks/queries/useMessagingSummary'
 import { useMyIssueDues } from '@/hooks/queries/useMyIssueDues'
 import { flattenNotificationPages, useNotifications } from '@/hooks/queries/useNotifications'
 import { usePriorityItems } from '@/hooks/queries/usePriorityItems'
+import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
 import { todayRange } from '@/lib/calendarRange'
 import { HIT_AREA_COARSE, HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
 import { showsLoadError } from '@/lib/queryFailure'
@@ -138,7 +138,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   // 안 읽은 메일 — 카운트 + 최근(중요 메일 추출).
   const mail = useMailSummary({ enabled: !previewData })
   // 오늘 일정.
-  const events = useCalendarEvents(from, to, { enabled: !previewData })
+  const events = useVisibleCalendarEvents(from, to, { enabled: !previewData })
   // 메시징 요약 — 회신대기 + AI 발굴 대화 카운트·recent 목록(홈 위젯과 동일 키 → TanStack Query dedupe).
   const messaging = useMessagingSummary({ enabled: !previewData })
 
