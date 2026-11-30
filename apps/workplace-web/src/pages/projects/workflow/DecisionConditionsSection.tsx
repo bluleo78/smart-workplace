@@ -355,7 +355,7 @@ export function DecisionConditionsSection({ nodeKey, yaml, graph, readOnly, onCh
     },
   })
 
-  // 옮기기·지우기 뒤 키보드 초점 배선(WP-2194) — 다시 그린 뒤 해당 줄이 받고 지운다(「+ 조건」은 지우기 처리에서 바로 받는다)
+  // 옮기기·지우기 뒤 키보드 초점 배선(WP-2194) — 초점을 언제 이행·버리는지는 useRowFocus(rowFocus.ts) 설명을 따른다
   const { addRef, rowFocus, afterMove, afterRemove } = useRowFocus(yaml)
 
   // 새 조건의 도착 — 그 밖이면과 같은 노드, 없으면(또는 후보 밖이면) 첫 후보
