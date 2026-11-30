@@ -2,6 +2,7 @@ package com.workplace.issue.service;
 
 import com.workplace.issue.exception.IssueNotFoundException;
 import com.workplace.issue.outbound.IssueChangeNotifier;
+import com.workplace.issue.outbound.IssueLabelsAddedEvent;
 import com.workplace.issue.repository.IssueLabelRepository;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.label.dto.LabelSummary;
@@ -15,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,6 +33,7 @@ public class IssueLabelService {
   private final IssueHistoryRecorder historyRecorder;
   private final IssueChangeNotifier changeNotifier;
   private final LabelService labelService;
+  private final ApplicationEventPublisher publisher;
 
   /** 이슈 라벨 집합 교체(id 만) — {@link #replace(Long, String, int, List, List)} 참고. */
   public List<LabelSummary> replace(
@@ -95,6 +98,15 @@ public class IssueLabelService {
       issueRepository.touchUpdatedAt(issue.id());
       // 실시간 무효화 — diff 가 있을 때만(no-op 은 미발행)
       changeNotifier.updatedWithoutTouch(project, number, issue.id(), callerId);
+      // 새로 붙은 라벨이 있으면 알린다(WP-2182) — 워크플로우 라벨 추가 트리거가 커밋 뒤 받는다. 떼기만 한 교체는 내지 않는다.
+      if (!addedSummaries.isEmpty()) {
+        publisher.publishEvent(
+            new IssueLabelsAddedEvent(
+                issue.id(),
+                project.id(),
+                addedSummaries.stream().map(LabelSummary::name).toList(),
+                callerId));
+      }
     }
 
     return issueLabelRepository.findLabelsByIssue(issue.id());

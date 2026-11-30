@@ -7,12 +7,14 @@ import com.workplace.issue.outbound.IssueAssigneesReplacedEvent;
 import com.workplace.issue.repository.IssueAssigneeRepository;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.workflow.domain.ActiveMember;
+import com.workplace.issue.workflow.domain.AssignedStartRule;
 import com.workplace.issue.workflow.domain.AssigneeResolution;
 import com.workplace.issue.workflow.domain.AssigneeResolution.Resolution;
 import com.workplace.issue.workflow.domain.RunRoleMembers;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Condition;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
+import com.workplace.issue.workflow.domain.WorkflowModel.TriggerKind;
 import com.workplace.issue.workflow.domain.WorkflowRouting;
 import com.workplace.issue.workflow.domain.WorkflowRouting.Route;
 import com.workplace.issue.workflow.domain.WorkflowRouting.StartMatch;
@@ -53,6 +55,7 @@ public class WorkflowAutoStartService {
   private final WorkflowMemberLookup memberLookup;
   private final WorkflowModelLoader modelLoader;
   private final WorkflowRunService runService;
+  private final WorkflowVocabularyLookup vocabularyLookup;
 
   /**
    * 자동 시작이 고른 정의.
@@ -76,13 +79,16 @@ public class WorkflowAutoStartService {
     List<Long> assigneesAfter = assigneeRepository.findUserIdsByIssue(e.issueId());
     Optional<AutoStart> pick = pick(e.projectId(), e.issueId(), assigneesAfter, e.added());
     if (pick.isPresent()) {
-      runService.start(e.issueId(), pick.get().workflowId(), false, e.actorId(), e.added());
+      // 트리거 시작 — 사람이 고른 시작이 아니라 수동 시작 트리거 검사를 건너뛴다(담당 지정 트리거는 pick 이 이미 봤다).
+      runService.startByTrigger(e.issueId(), pick.get().workflowId(), e.actorId(), e.added());
     }
   }
 
   /**
-   * 이 담당 지정으로 시작될 정의 — 정의를 id 순으로 보고, 실제 시작과 같은 함수·같은 구성원 표로 매치한 사람 중 새로 더한 사람({@code added})이 있는 첫
-   * 정의. 이슈가 닫혔거나 활성 실행이 있거나 added 가 비면 없다. 시작 조건과 무관한 사람만 더한 지정(이미 맞는 담당이 따로 있어도)은 시작하지 않는다.
+   * 이 담당 지정으로 시작될 정의 — 정의를 id 순으로 보고, 담당 지정 트리거가 있고(WP-2182, 담당 역할 거르기가 있으면 새로 더한 사람 중 그 역할 구성원이
+   * 있어야) 실제 시작과 같은 함수·같은 구성원 표·같은 이슈 유형 이름으로 매치한 사람 중 새로 더한 사람({@code added})이 있는 첫 정의. 이슈가 닫혔거나 활성
+   * 실행이 있거나 added 가 비면 없다. 시작 조건과 무관한 사람만 더한 지정(이미 맞는 담당이 따로 있어도)은 시작하지 않는다 — 유형 줄이 먼저 맞으면 매치한 사람이
+   * 없어 담당 지정으로는 시작하지 않는다.
    *
    * @param assigneesAfter 지정 뒤의 이슈 담당
    * @param added 이번에 새로 더한 사람
@@ -106,11 +112,15 @@ public class WorkflowAutoStartService {
       return Optional.empty();
     }
     List<ActiveMember> active = memberLookup.activeMembersOf(projectId);
+    List<String> typeNames = vocabularyLookup.issueTypeNames(issue);
     for (EnabledPublishedDef def : defs) {
       WorkflowModel model = modelLoader.get(def.activeVersionId());
       RunRoleMembers members = RunRoleMembers.of(model, active);
-      Optional<StartMatch> match = WorkflowRouting.start(model, assigneesAfter, members);
-      if (match.isEmpty() || match.get().matched().stream().noneMatch(added::contains)) {
+      // 담당 지정 깨우기 억제(WorkflowAgentWorkBridge.couldStartFor)와 같은 한 판정을 쓴다 — 둘이 어긋나면 AI 가 깨워지지도 시작되지도
+      // 않는다.
+      Optional<StartMatch> match =
+          AssignedStartRule.match(model, members, assigneesAfter, added, typeNames);
+      if (match.isEmpty()) {
         continue;
       }
       Route route =
@@ -164,12 +174,18 @@ public class WorkflowAutoStartService {
     return new AssignPreviewView(start, blocked, active, startRoles(project.id()));
   }
 
-  /** 켜져 있고 게시된 정의들의 start 조건 assigneeRole(중복 제거, 순서 유지) — 「이 담당으로는 시작하지 않아요」 안내용. */
+  /**
+   * 켜져 있고 게시된 정의 중 담당 지정 트리거가 있는 것들의 start 조건 assigneeRole(중복 제거, 순서 유지) — 「이 담당으로는 시작하지 않아요」 안내용.
+   * 담당 지정으로 시작하지 않는 정의(WP-2182)의 역할은 안내에 넣지 않는다.
+   */
   @Transactional(readOnly = true)
   public List<String> startRoles(long projectId) {
     Set<String> roles = new LinkedHashSet<>();
     for (EnabledPublishedDef def : workflowRepository.findEnabledPublishedDefs(projectId)) {
       WorkflowModel model = modelLoader.get(def.activeVersionId());
+      if (!model.hasTrigger(TriggerKind.ASSIGNED)) {
+        continue;
+      }
       for (Condition c : model.start()) {
         if (c.assigneeRole() != null) {
           roles.add(c.assigneeRole());

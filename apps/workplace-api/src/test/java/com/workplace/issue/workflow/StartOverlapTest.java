@@ -1,0 +1,182 @@
+package com.workplace.issue.workflow;
+
+import static com.workplace.issue.workflow.RunModels.byRole;
+import static com.workplace.issue.workflow.RunModels.end;
+import static com.workplace.issue.workflow.RunModels.out;
+import static com.workplace.issue.workflow.RunModels.role;
+import static com.workplace.issue.workflow.RunModels.start;
+import static com.workplace.issue.workflow.RunModels.task;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.workplace.issue.workflow.domain.ActiveMember;
+import com.workplace.issue.workflow.domain.StartOverlap;
+import com.workplace.issue.workflow.domain.StartOverlap.Overlap;
+import com.workplace.issue.workflow.domain.WorkflowModel;
+import com.workplace.issue.workflow.domain.WorkflowModel.Condition;
+import com.workplace.issue.workflow.domain.WorkflowModel.Trigger;
+import com.workplace.issue.workflow.domain.WorkflowModel.TriggerKind;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/** 두 정의의 시작 겹침 판정(트리거 종류·거르기·시작 단계)을 DB·Spring 없이 확인한다(WP-2182). */
+class StartOverlapTest {
+
+  private static final List<ActiveMember> ACTIVE =
+      List.of(new ActiveMember(1L, "kim"), new ActiveMember(2L, "lee"));
+
+  private static Trigger assigned(String role) {
+    return new Trigger(TriggerKind.ASSIGNED, role, null, null, null);
+  }
+
+  private static Trigger created(String type, String label) {
+    return new Trigger(TriggerKind.ISSUE_CREATED, null, type, label, null);
+  }
+
+  private static Condition type(String name) {
+    return new Condition(null, null, null, null, "a", name);
+  }
+
+  /** kim 이 dev, lee 가 qa 인 모델 — 시작 단계·트리거를 고른다(triggers=null 이면 키 없음). */
+  private static WorkflowModel model(List<Condition> startLines, List<Trigger> triggers) {
+    WorkflowModel base =
+        RunModels.model(
+            List.of(role("dev", "kim"), role("qa", "lee")),
+            startLines,
+            start("start"),
+            task("a", "dev", out("go", "z", null)),
+            end("z"));
+    return new WorkflowModel(
+        base.schema(),
+        base.name(),
+        base.roles(),
+        base.shared(),
+        base.nodes(),
+        base.start(),
+        null,
+        triggers);
+  }
+
+  private static Optional<Overlap> find(WorkflowModel mine, WorkflowModel other) {
+    return StartOverlap.find(mine, List.of(new StartOverlap.Other("다른", other)), ACTIVE);
+  }
+
+  @Test
+  @DisplayName("담당 지정 — 같은 사람이 시작 역할에 있으면 겹친다")
+  void assigned_samePerson_overlaps() {
+    WorkflowModel a = model(List.of(byRole("dev", "a")), null);
+    WorkflowModel b = model(List.of(byRole("dev", "a")), List.of(assigned(null)));
+    Optional<Overlap> o = find(a, b);
+    assertThat(o).isPresent();
+    assertThat(o.get().otherName()).isEqualTo("다른");
+    assertThat(o.get().personName()).isEqualTo("kim");
+    assertThat(o.get().triggerText()).isEqualTo("담당 지정");
+  }
+
+  @Test
+  @DisplayName("담당 지정 — 시작 역할이 달라 사람이 안 겹치면 겹치지 않는다")
+  void assigned_differentPeople_noOverlap() {
+    WorkflowModel a = model(List.of(byRole("dev", "a")), null);
+    WorkflowModel b = model(List.of(byRole("qa", "a")), null);
+    assertThat(find(a, b)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("담당 지정 — 담당 역할 거르기가 서로 겹치지 않으면 겹치지 않는다")
+  void assigned_roleFilterDisjoint_noOverlap() {
+    List<Condition> both = List.of(byRole("dev", "a"), byRole("qa", "a"));
+    WorkflowModel a = model(both, List.of(assigned("dev")));
+    WorkflowModel b = model(both, List.of(assigned("qa")));
+    assertThat(find(a, b)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("담당 지정 — 거르기가 겹치면 문구에 담당 역할을 적는다")
+  void assigned_roleFilterSame_overlapsWithRoleText() {
+    List<Condition> both = List.of(byRole("dev", "a"), byRole("qa", "a"));
+    WorkflowModel a = model(both, List.of(assigned("dev")));
+    WorkflowModel b = model(both, List.of(assigned(null)));
+    Optional<Overlap> o = find(a, b);
+    assertThat(o).isPresent();
+    assertThat(o.get().personName()).isEqualTo("kim");
+    assertThat(o.get().triggerText()).isEqualTo("담당 지정 · dev");
+  }
+
+  @Test
+  @DisplayName("이슈 생성 — 한쪽이 유형을 생략(전체)하면 버그와 겹친다")
+  void issueCreated_allVsBug_overlaps() {
+    WorkflowModel a = model(List.of(type("버그")), List.of(created(null, null)));
+    WorkflowModel b = model(List.of(type("버그")), List.of(created("버그", null)));
+    Optional<Overlap> o = find(a, b);
+    assertThat(o).isPresent();
+    assertThat(o.get().triggerText()).isEqualTo("이슈 생성 · 버그");
+  }
+
+  @Test
+  @DisplayName("이슈 생성 — 유형 거르기가 다르면 겹치지 않는다")
+  void issueCreated_bugVsTask_noOverlap() {
+    WorkflowModel a = model(List.of(byRole("dev", "a")), List.of(created("버그", null)));
+    WorkflowModel b = model(List.of(byRole("dev", "a")), List.of(created("작업", null)));
+    assertThat(find(a, b)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("이슈 생성 — 유형·라벨이 모두 같으면 문구에 둘 다 적는다(대소문자·공백 무시)")
+  void issueCreated_typeAndLabel_text() {
+    WorkflowModel a = model(List.of(byRole("dev", "a")), List.of(created("버그", "AI")));
+    WorkflowModel b = model(List.of(byRole("dev", "a")), List.of(created(" 버그 ", "ai")));
+    assertThat(find(a, b).get().triggerText()).isEqualTo("이슈 생성 · 버그 · AI");
+  }
+
+  @Test
+  @DisplayName("라벨 추가 — 같은 라벨이면 겹친다")
+  void labelAdded_sameLabel_overlaps() {
+    Trigger t = new Trigger(TriggerKind.LABEL_ADDED, null, null, "AI", null);
+    WorkflowModel a = model(List.of(byRole("dev", "a")), List.of(t));
+    WorkflowModel b = model(List.of(byRole("dev", "a")), List.of(t));
+    Optional<Overlap> o = find(a, b);
+    assertThat(o).isPresent();
+    assertThat(o.get().triggerText()).isEqualTo("라벨 추가 · AI");
+  }
+
+  @Test
+  @DisplayName("상태 변경 — 상태가 다르면 겹치지 않고 같으면 겹친다")
+  void statusChanged_differentStatus_noOverlap() {
+    Trigger todo = new Trigger(TriggerKind.STATUS_CHANGED, null, null, null, "할 일");
+    Trigger doing = new Trigger(TriggerKind.STATUS_CHANGED, null, null, null, "진행 중");
+    WorkflowModel a = model(List.of(byRole("dev", "a")), List.of(todo));
+    assertThat(find(a, model(List.of(byRole("dev", "a")), List.of(doing)))).isEmpty();
+    Optional<Overlap> o =
+        find(
+            model(List.of(byRole("dev", "a")), List.of(doing)),
+            model(List.of(byRole("dev", "a")), List.of(doing)));
+    assertThat(o.get().triggerText()).isEqualTo("상태 변경 · 진행 중");
+  }
+
+  @Test
+  @DisplayName("수동 시작만 있는 정의는 겹치지 않는다")
+  void manualOnly_neverOverlaps() {
+    Trigger manual = new Trigger(TriggerKind.MANUAL, null, null, null, null);
+    WorkflowModel a = model(List.of(byRole("dev", "a")), List.of(manual));
+    WorkflowModel b = model(List.of(byRole("dev", "a")), List.of(manual));
+    assertThat(find(a, b)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("같은 트리거라도 두 정의의 시작 단계가 모두 유형 줄이고 유형이 다르면 겹치지 않는다")
+  void startSteps_disjointTypes_noOverlap() {
+    WorkflowModel a = model(List.of(type("버그")), List.of(created(null, null)));
+    WorkflowModel b = model(List.of(type("작업")), List.of(created(null, null)));
+    assertThat(find(a, b)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("트리거가 없으면(빈 목록) 겹치지 않는다")
+  void noTriggers_neverOverlaps() {
+    WorkflowModel a = model(List.of(byRole("dev", "a")), List.of());
+    WorkflowModel b = model(List.of(byRole("dev", "a")), null);
+    assertThat(find(a, b)).isEmpty();
+    assertThat(find(b, a)).isEmpty();
+  }
+}

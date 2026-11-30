@@ -141,7 +141,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
       queryClient.setQueryData(workflowKeys.detail(item.id), item)
       queryClient.setQueryData<typeof summaries>(workflowKeys.list(projectId), (previous) => [
         ...(previous ?? []).filter((summary) => summary.id !== item.id),
-        { id: item.id, name: item.name, enabled: item.enabled, activeVersionNo: null, draftChanged: true },
+        { id: item.id, name: item.name, enabled: item.enabled, activeVersionNo: null, draftChanged: true, manualStart: false, assignedStart: false },
       ])
       selectWorkflow(item.id)
       setCreating(false)
@@ -766,6 +766,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
             onDrawerChange={setDrawer}
             problems={graphProblems}
             workflowId={id}
+            projectKey={project.key}
           />
         ) : (
           <PublishedWorkflow mode="graph" published={published} hasVersion={activeVersionNo !== null} editor={editorRef} />

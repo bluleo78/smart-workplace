@@ -1072,4 +1072,76 @@ class WorkflowYamlParserTest {
         + "    outcomes: { done: { to: end } }\n"
         + "start:\n  - { when: { assigneeRole: owner }, to: end }\n";
   }
+
+  /** triggers 를 머리말·nodes 사이에 끼운 정의. */
+  private static String withTriggers(String triggers) {
+    return HEAD + triggers + "nodes:\n" + START_END + TAIL;
+  }
+
+  @Test
+  @DisplayName("triggers 다섯 종류와 거르기 값을 읽는다")
+  void triggers_parsed() {
+    ParseResult r =
+        parse(
+            withTriggers(
+                """
+                triggers:
+                  - { on: manual }
+                  - { on: assigned, role: owner }
+                  - { on: issueCreated, type: 버그, label: AI }
+                  - { on: labelAdded, label: AI }
+                  - { on: statusChanged, status: 진행 중 }
+                """));
+
+    assertThat(r.problems()).isEmpty();
+    assertThat(r.model().triggers())
+        .containsExactly(
+            new WorkflowModel.Trigger(WorkflowModel.TriggerKind.MANUAL, null, null, null, null),
+            new WorkflowModel.Trigger(
+                WorkflowModel.TriggerKind.ASSIGNED, "owner", null, null, null),
+            new WorkflowModel.Trigger(
+                WorkflowModel.TriggerKind.ISSUE_CREATED, null, "버그", "AI", null),
+            new WorkflowModel.Trigger(
+                WorkflowModel.TriggerKind.LABEL_ADDED, null, null, "AI", null),
+            new WorkflowModel.Trigger(
+                WorkflowModel.TriggerKind.STATUS_CHANGED, null, null, null, "진행 중"));
+  }
+
+  @Test
+  @DisplayName("triggers 키가 없으면 null 이고 실효 트리거는 수동 시작 + 담당 지정이다")
+  void triggers_absent_isNull_effectiveDefaults() {
+    ParseResult r = parse(withTriggers(""));
+
+    assertThat(r.problems()).isEmpty();
+    WorkflowModel m = r.model();
+    assertThat(m.triggers()).isNull();
+    assertThat(m.effectiveTriggers())
+        .extracting(WorkflowModel.Trigger::kind)
+        .containsExactly(WorkflowModel.TriggerKind.MANUAL, WorkflowModel.TriggerKind.ASSIGNED);
+    assertThat(m.hasTrigger(WorkflowModel.TriggerKind.MANUAL)).isTrue();
+    assertThat(m.hasTrigger(WorkflowModel.TriggerKind.LABEL_ADDED)).isFalse();
+  }
+
+  @Test
+  @DisplayName("triggers: [] 는 빈 목록(트리거 없음)이다")
+  void triggers_empty_list() {
+    ParseResult r = parse(withTriggers("triggers: []\n"));
+
+    assertThat(r.problems()).isEmpty();
+    assertThat(r.model().triggers()).isEmpty();
+    assertThat(r.model().hasTrigger(WorkflowModel.TriggerKind.MANUAL)).isFalse();
+  }
+
+  @Test
+  @DisplayName("start 조건 when: {issueType} 를 유형 조건으로 읽는다")
+  void startIssueType_parsed() {
+    String yaml =
+        HEAD + "nodes:\n" + START_END + "start:\n  - { when: { issueType: 버그 }, to: end }\n";
+
+    ParseResult r = parse(yaml);
+
+    assertThat(r.problems()).isEmpty();
+    assertThat(r.model().start())
+        .containsExactly(new WorkflowModel.Condition(null, null, null, null, "end", "버그"));
+  }
 }

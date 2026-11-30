@@ -175,7 +175,7 @@ function Harness({ initial, readOnly = false, onYaml, onOpenYaml = () => {}, pro
           drawer={drawer}
           onDrawerChange={setDrawer}
           problems={problems}
-          workflowId={42}
+          workflowId={42} projectKey=""
         />
       )}
     </div>
@@ -488,7 +488,7 @@ it.each([
   clickNode(key)
   const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
   expect(within(drawer).queryByRole('tablist')).toBeNull()
-  expect(within(drawer).queryAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(kind === 'start' ? ['시작 단계'] : kind === 'decision' ? ['조건'] : [])
+  expect(within(drawer).queryAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(kind === 'start' ? ['트리거', '시작 단계'] : kind === 'decision' ? ['조건'] : [])
   expect(within(drawer).queryByRole('button', { name: '노드 메뉴' }) !== null).toBe(hasMenu)
   expect(within(drawer).queryByRole('button', { name: 'YAML 에서 고치기' })).toBeNull()
   expect(within(drawer).getByRole('button', { name: '이름 고치기' })).toBeEnabled()

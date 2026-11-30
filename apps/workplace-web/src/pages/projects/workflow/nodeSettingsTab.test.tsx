@@ -87,7 +87,7 @@ function Harness({ nodeKey, onYaml = () => {}, problems = [], initial = YAML, fo
       onClose={() => {}}
       onOpenYaml={() => {}}
       onOpenInstructions={() => {}}
-      workflowId={1}
+      workflowId={1} projectKey=""
       narrow={false}
       problems={problems}
       focus={focus}
@@ -240,7 +240,7 @@ function NodeDrawerWithFocus({ nonce }: { nonce?: number } = {}) {
   return (
     <NodeDrawer
       yaml={YAML} graph={parsed.graph} nodeKey="build" tab="settings" onTabChange={() => {}} readOnly={false}
-      onChange={() => {}} onClose={() => {}} onOpenYaml={() => {}} onOpenInstructions={() => {}} workflowId={1} narrow={false}
+      onChange={() => {}} onClose={() => {}} onOpenYaml={() => {}} onOpenInstructions={() => {}} workflowId={1} projectKey="" narrow={false}
       problems={[]} focus={{ field: 'outputs', outputKey: 'when', nonce }}
     />
   )

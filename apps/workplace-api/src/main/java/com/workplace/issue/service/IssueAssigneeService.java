@@ -178,8 +178,8 @@ public class IssueAssigneeService {
 
     for (Long uid : toAdd) repo.add(issue.id(), uid, callerId);
     for (Long uid : toRemove) repo.remove(issue.id(), uid);
-    // 워크플로우가 맡는 이슈의 담당 지정은 깨우지 않는다(WP-1986 설계 §5-3·§9-4) — 활성 실행이 있는 이슈이거나, 켜고 게시한 정의 중 하나가 교체
-    // 뒤의 담당으로 시작될 수 있는(시작 조건이 맞는) 이슈면 AI 를 깨우는 것은 노드 진입(시작·이동)이고, 사람이 담당을 넣는 것은 「시작하라」가 아니다.
+    // 워크플로우가 맡는 이슈의 담당 지정은 깨우지 않는다(WP-1986 설계 §5-3·§9-4) — 활성 실행이 있는 이슈이거나, 이 지정으로 켜고 게시한 정의가
+    // 자동 시작될(자동 시작 고르기와 같은 판정, WP-2182) 이슈면 AI 를 깨우는 것은 노드 진입(시작·이동)이고, 사람이 담당을 넣는 것은 「시작하라」가 아니다.
     // 그래서 깨우기 표시를 끄고 「시작 전」 작업도 열지 않는다. 담당 변경 이벤트(ASSIGNED 알림)와 해제의 작업 취소는 그대로다. 어떤 정의도 시작할 수
     // 없는 이슈는 워크플로우가 깨울 일이 없어 지금처럼 깨운다(코드 리뷰 I4 — 프로젝트 전체 억제를 좁힘). 깨울 교체(REST·claim·MCP)에서 새로 넣는
     // 사람이 있을 때만 판정해, 깨우지 않는 교체(반복 AI 작업 저장)와 켜지 않은 프로젝트의 동작은 그대로 둔다.
@@ -188,7 +188,8 @@ public class IssueAssigneeService {
         && wakeAgent
         && !toAdd.isEmpty()
         && (workflowBridge.isWorkflowIssue(issue.id())
-            || workflowBridge.couldStartFor(project.id(), repo.findUserIdsByIssue(issue.id())))) {
+            || workflowBridge.couldStartFor(
+                project.id(), issue, repo.findUserIdsByIssue(issue.id()), toAdd))) {
       wakeAgent = false;
       openSubmitted = false;
     }

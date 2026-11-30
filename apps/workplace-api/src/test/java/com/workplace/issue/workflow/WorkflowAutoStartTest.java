@@ -400,6 +400,136 @@ class WorkflowAutoStartTest extends IntegrationTestBase {
         409);
   }
 
+  // ───────────────────────── 트리거(WP-2182) ─────────────────────────
+
+  @Test
+  @DisplayName("담당 지정 트리거가 없는 정의는 시작 역할 구성원을 지정해도 시작하지 않는다")
+  void assign_withoutAssignedTrigger_noRun() {
+    replaceSeedWith(devYaml() + "triggers:\n  - { on: manual }\n");
+    long issue = issue();
+
+    expect(assignReq(issue, List.of(dev)), pm, 200);
+
+    assertThat(assignees(issue)).containsExactly(dev);
+    assertThat(runCount(issue)).isZero();
+  }
+
+  @Test
+  @DisplayName("담당 역할 거르기가 있으면 새로 더한 담당이 그 역할 구성원이 아닐 때 시작하지 않는다")
+  void assign_roleFilterMismatch_noRun() {
+    String yaml =
+        """
+        schema: genia/workflow@1
+        name: 거르기
+        roles:
+          developer: { members: ["%s", "%s"] }
+          reviewer: { members: ["%s"] }
+        nodes:
+          start: { type: start }
+          dev: { type: human_task, role: developer, outcomes: { done: { to: end } } }
+          end: { type: end }
+        start:
+          - { when: { assigneeRole: developer }, to: dev }
+        triggers:
+          - { on: assigned, role: reviewer }
+        """
+            .formatted(username(dev), username(dev2), username(other));
+    replaceSeedWith(yaml);
+    long issue = issue();
+
+    expect(assignReq(issue, List.of(dev)), pm, 200);
+
+    assertThat(runCount(issue)).isZero();
+  }
+
+  @Test
+  @DisplayName("담당 역할 거르기는 매치한 새 담당에게 건다 — 거르기 역할 사람과 시작 단계 역할 사람을 한 번에 더하면 시작하지 않는다")
+  void assign_roleFilterOnOtherAdded_noRun() {
+    // other 는 reviewer(거르기 역할)지만 시작 단계(developer)에 맞지 않고, dev 는 시작 단계에 맞지만 reviewer 가 아니다 — 두 조건을
+    // 맞춘 사람이
+    // 없으므로 시작하지 않는다(StartOverlap.assignedIds 의 교집합 판정과 같은 기준, WP-2182 최종 리뷰 M1).
+    String yaml =
+        """
+        schema: genia/workflow@1
+        name: 거르기
+        roles:
+          developer: { members: ["%s", "%s"] }
+          reviewer: { members: ["%s"] }
+        nodes:
+          start: { type: start }
+          dev: { type: human_task, role: developer, outcomes: { done: { to: end } } }
+          end: { type: end }
+        start:
+          - { when: { assigneeRole: developer }, to: dev }
+        triggers:
+          - { on: assigned, role: reviewer }
+        """
+            .formatted(username(dev), username(dev2), username(other));
+    replaceSeedWith(yaml);
+    long issue = issue();
+
+    expect(assignReq(issue, List.of(dev, other)), pm, 200);
+
+    assertThat(assignees(issue)).containsExactlyInAnyOrder(dev, other);
+    assertThat(runCount(issue)).isZero();
+  }
+
+  @Test
+  @DisplayName("담당 역할 거르기에 맞는 사람을 더하면 시작한다")
+  void assign_roleFilterMatch_starts() {
+    replaceSeedWith(devYaml() + "triggers:\n  - { on: assigned, role: developer }\n");
+    long issue = issue();
+
+    expect(assignReq(issue, List.of(dev)), pm, 200);
+
+    assertThat(runCount(issue)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("triggers 키가 없는 옛 정의는 지금처럼 담당 지정으로 시작한다")
+  void assign_legacy_sameAsBefore() {
+    long issue = issue();
+
+    expect(assignReq(issue, List.of(dev)), pm, 200);
+
+    assertThat(runCount(issue)).isEqualTo(1);
+    JsonNode v = expect(get(API + "/issues/" + issue + "/workflow"), pm, 200);
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("dev");
+  }
+
+  /** 시드 정의와 같은 흐름(developer → dev)의 YAML — 뒤에 triggers 를 붙여 쓴다. */
+  private String devYaml() {
+    return """
+        schema: genia/workflow@1
+        name: 자동 시작
+        roles:
+          developer: { members: ["%s", "%s"] }
+        nodes:
+          start: { type: start }
+          dev: { type: human_task, role: developer, outcomes: { done: { to: end } } }
+          end: { type: end }
+        start:
+          - { when: { assigneeRole: developer }, to: dev }
+        """
+        .formatted(username(dev), username(dev2));
+  }
+
+  /** 시드 정의를 끄고 이 YAML 의 정의를 게시해 켠다 — 겹침 거절 없이 이 정의만 켜진 프로젝트로. */
+  private long replaceSeedWith(String yaml) {
+    expect(patch(API + "/workflows/" + workflowId).content(json("enabled", false)), pm, 200);
+    long wf =
+        expect(
+                post(API + "/projects/" + projectId + "/workflows")
+                    .content(json("name", "트리거 " + UUID.randomUUID(), "yaml", yaml)),
+                pm,
+                201)
+            .get("id")
+            .asLong();
+    expect(post(API + "/workflows/" + wf + "/publish"), pm, 200);
+    expect(patch(API + "/workflows/" + wf).content(json("enabled", true)), pm, 200);
+    return wf;
+  }
+
   // ───────────────────────── 도우미 ─────────────────────────
 
   private MockHttpServletRequestBuilder previewReq(long issue, List<Long> userIds) {

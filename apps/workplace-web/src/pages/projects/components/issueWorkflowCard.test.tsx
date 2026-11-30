@@ -34,7 +34,7 @@ const runningView = {
   context: {},
 }
 const noRun = { ...runningView, runId: null, status: null, workflowId: null, versionNo: null, currentNode: null, path: [], remainingNodeKeys: [] }
-const enabledList = [{ id: 3, name: 'AI 개발 흐름', enabled: true, activeVersionNo: 2, draftChanged: false }]
+const enabledList = [{ id: 3, name: 'AI 개발 흐름', enabled: true, activeVersionNo: 2, draftChanged: false, manualStart: true, assignedStart: true }]
 /** 정의 노드 — 본 흐름·질문 경로에 쓰는 값만 키로 주고, 나머지 필드는 템플릿과 같이 빈 값으로 깐다. */
 const defNode = (n: { key: string; name?: string; type?: string; returnTo?: string; outcomes?: { key: string; to: string }[] }) => ({
   use: [], requires: [], outputs: [], conditions: [],
@@ -346,6 +346,20 @@ describe('AI 작업 단계 카드', () => {
       ],
     })
     expect(await screen.findByText('담당을 지정하면 워크플로우가 시작돼요')).toBeInTheDocument()
+  })
+
+  test('workflowCard_noAssignedTrigger_noStartPromise', async () => {
+    // 켜진 정의가 담당 지정 트리거를 갖지 않으면(수동 시작만) 담당을 지정해도 시작하지 않으므로 안내를 하지 않는다(WP-2182)
+    renderScreen(card({ assigneeIds: [] }), {
+      handlers: [
+        ...queryHandlers(noRun, [{ ...enabledList[0], assignedStart: false }]),
+        http.post(`${API}/issues/7/workflow/assign-preview`, () => HttpResponse.json({ start: null, blocked: null, active: false, startRoles: [] })),
+      ],
+    })
+    await screen.findByText('아직 워크플로우가 없어요.')
+    await new Promise((r) => setTimeout(r, 100))
+    expect(screen.queryByTestId('workflow-start-condition')).not.toBeInTheDocument()
+    expect(screen.queryByText(/담당을 지정하면 워크플로우가 시작돼요/)).not.toBeInTheDocument()
   })
 
   test('workflowCard_wouldStartNow_noConditionLine', async () => {

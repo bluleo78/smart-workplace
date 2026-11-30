@@ -74,6 +74,69 @@ class WorkflowRoutingTest {
     assertThat(devOnly.get().matched()).containsExactly(DEV2, DEV1);
   }
 
+  /** 유형 줄 하나·역할 줄 하나를 가진 모델 — 유형 줄이 위인지 아래인지 고른다. */
+  private static WorkflowModel typeStartModel(boolean typeFirst) {
+    Condition type = new Condition(null, null, null, null, "b", "버그");
+    Condition role = byRole("developer", "a");
+    return RunModels.model(
+        List.of(role("developer", "dev1@example.com")),
+        typeFirst ? List.of(type, role) : List.of(role, type),
+        start("start"),
+        task("a", "developer", out("go", "z", null)),
+        task("b", "developer", out("go", "z", null)),
+        end("z"));
+  }
+
+  @Test
+  @DisplayName("유형 줄은 이슈 유형 이름이 같으면 맞는다 — matched 는 빈 목록")
+  void start_issueType_matches() {
+    WorkflowModel m = typeStartModel(true);
+    Optional<StartMatch> r = WorkflowRouting.start(m, ids(), SPEC_MEMBERS_OF(m), List.of("버그"));
+    assertThat(r).isPresent();
+    assertThat(r.get().to()).isEqualTo("b");
+    assertThat(r.get().matched()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("유형 이름 비교는 대소문자·앞뒤 공백을 무시한다")
+  void start_issueType_caseInsensitive() {
+    WorkflowModel m =
+        RunModels.model(
+            List.of(role("developer", "dev1@example.com")),
+            List.of(new Condition(null, null, null, null, "a", "Bug")),
+            start("start"),
+            task("a", "developer", out("go", "z", null)),
+            end("z"));
+    assertThat(WorkflowRouting.start(m, ids(), SPEC_MEMBERS_OF(m), List.of("  bUG "))).isPresent();
+    assertThat(WorkflowRouting.start(m, ids(), SPEC_MEMBERS_OF(m), List.of("Task"))).isEmpty();
+    assertThat(WorkflowRouting.start(m, ids(), SPEC_MEMBERS_OF(m), null)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("위에서 아래로 첫 매치 — 유형 줄이 위면 담당이 있어도 유형으로 시작")
+  void start_order_firstMatchWins() {
+    WorkflowModel top = typeStartModel(true);
+    RunRoleMembers members = SPEC_MEMBERS_OF(top);
+    assertThat(WorkflowRouting.start(top, ids(DEV1), members, List.of("버그")).get().to())
+        .isEqualTo("b");
+    WorkflowModel bottom = typeStartModel(false);
+    assertThat(WorkflowRouting.start(bottom, ids(DEV1), members, List.of("버그")).get().to())
+        .isEqualTo("a");
+  }
+
+  @Test
+  @DisplayName("유형도 담당도 맞지 않으면 빈 값")
+  void start_noMatch_emptyForType() {
+    WorkflowModel m = typeStartModel(true);
+    assertThat(WorkflowRouting.start(m, ids(LEAD), SPEC_MEMBERS_OF(m), List.of("작업"))).isEmpty();
+  }
+
+  /** 모델의 역할 구성원 표 — dev1 만 활성. */
+  private static RunRoleMembers SPEC_MEMBERS_OF(WorkflowModel m) {
+    return RunRoleMembers.of(
+        m, List.of(new com.workplace.issue.workflow.domain.ActiveMember(DEV1, "dev1@example.com")));
+  }
+
   @Test
   @DisplayName("어느 start 조건에도 맞는 담당이 없으면 빈 값")
   void start_noMatch_empty() {

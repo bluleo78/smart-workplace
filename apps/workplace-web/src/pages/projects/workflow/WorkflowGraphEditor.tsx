@@ -132,7 +132,7 @@ function ZoomControls({ onZoom, onFit }: { onZoom: () => void; onFit: () => void
  * 서랍 상태(drawer)는 부모가 든다 — 탭 머리 검사 배지도 같은 서랍을 열어야 하기 때문이다.
  * 지역 상태는 드래그 중 좌표·질문 경로 펼침·자동 정렬 실행 취소 기억뿐이다 — 원본을 둘로 들지 않으려는 것이다.
  */
-function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, problems, onOpenYaml, onOpenInstructions, workflowId }: {
+function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, problems, onOpenYaml, onOpenInstructions, workflowId, projectKey }: {
   yaml: string
   readOnly: boolean
   onChange: (yaml: string) => void
@@ -145,6 +145,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   onOpenInstructions: (target: InstructionEditorTarget) => void
   /** 노드 서랍 「최근 실행」 조회용 정의 id */
   workflowId: number
+  /** 시작 노드 서랍이 유형·라벨·상태 이름을 읽는 프로젝트 키(WP-2182) */
+  projectKey: string
 }) {
   // 노드 서랍이 열려 있으면 그 노드가 캔버스에서도 선택 표시된다(선택의 원본은 서랍 상태 하나)
   const nodeDrawer = drawer?.kind === 'node' ? drawer : null
@@ -653,6 +655,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             onOpenYaml={onOpenYaml}
             onOpenInstructions={onOpenInstructions}
             workflowId={workflowId}
+            projectKey={projectKey}
             narrow={drawerNarrow}
             shellRef={setDrawerShell}
             problems={panelProblems}
@@ -684,7 +687,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
  * 워크플로우 초안을 그래프로 보고 고치는 편집기. 그래프의 모든 편집은 graphYaml 함수로 YAML 문자열을 고쳐
  * onChange 로 올릴 뿐이다 — 원본은 언제나 YAML 이다.
  */
-export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYaml, drawer, onDrawerChange, problems, workflowId }: {
+export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYaml, drawer, onDrawerChange, problems, workflowId, projectKey }: {
   yaml: string
   /** yaml 을 부모가 이미 읽은 결과 — 부모(탭 머리 배지 판정)와 같은 파싱을 한 번만 하려고 받는다 */
   parsed: ReturnType<typeof parseWorkflowGraph>
@@ -699,6 +702,8 @@ export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYa
   problems: GraphProblems
   /** 이 워크플로우 정의 id — 노드 서랍 「최근 실행」이 실행을 조회하는 데 쓴다 */
   workflowId: number
+  /** 프로젝트 키 — 시작 노드 서랍의 트리거·시작 조건 값 목록(WP-2182) */
+  projectKey: string
 }) {
   // 지시 편집 창(WP-2092)을 연 노드 — 서랍 안이 아니라 여기서 든다. 창이 열린 사이 노드 키가 바뀌거나 YAML 이 깨지면
   // 서랍(과 문법 오류면 캔버스 전체)이 사라지는데, 창과 고치던 글은 남아야 하기 때문이다(문법 오류 안내 쪽에도 같이 그린다)
@@ -736,6 +741,7 @@ export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYa
             onOpenYaml={onOpenYaml}
             onOpenInstructions={openInstructions}
             workflowId={workflowId}
+            projectKey={projectKey}
           />
         </ReactFlowProvider>
       ) : (

@@ -472,3 +472,15 @@ describe('askFixFor', () => {
     expect(askFixFor([p('NODE_DEAD_END', 'work')], graph, Y, 'work')).toBeNull()
   })
 })
+
+describe('트리거 문제 칸(WP-2182)', () => {
+  const Y = ['schema: genia/workflow@1', 'triggers:', '  - { on: manual }', '  - { on: labelAdded }', 'start: []'].join('\n')
+  it('triggerCodes_goToTriggersField_withRowFromLine', () => {
+    expect(problemField({ code: 'START_TRIGGERS_EMPTY', line: 1, nodeKey: null }, Y)).toEqual({ field: 'triggers', triggerIndex: undefined })
+    expect(problemField({ code: 'START_TRIGGER_VALUE_REQUIRED', line: 4, nodeKey: null }, Y)).toEqual({ field: 'triggers', triggerIndex: 1 })
+    expect(problemField({ code: 'START_TRIGGER_DUPLICATE', line: 3, nodeKey: null }, Y)).toEqual({ field: 'triggers', triggerIndex: 0 })
+  })
+  it('otherStartCodes_stayOnStartSteps', () => {
+    expect(problemField({ code: 'START_ISSUE_TYPE_UNKNOWN', line: 5, nodeKey: null }, Y).field).toBe('startSteps')
+  })
+})

@@ -214,6 +214,18 @@ public class WorkflowException extends RuntimeException {
   }
 
   /**
+   * 수동 시작 트리거가 없는 정의를 직접(화면·MCP·REST) 시작하려 했다(WP-2182). 이 정의는 트리거(담당 지정·이슈 생성 등)로만 시작한다 — 422 로 거절해
+   * 사람이 다른 정의를 고르게 한다.
+   */
+  public static WorkflowException noManualTrigger() {
+    return new WorkflowException(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        "WORKFLOW_NO_MANUAL_TRIGGER",
+        "이 워크플로우에는 수동 시작 트리거가 없습니다.",
+        List.of());
+  }
+
+  /**
    * 게시한 버전이 없는 워크플로우로 실행을 시작하려 했다(켜진 채 게시 버전이 지워진 경우 등). code·상태는 {@link #notPublished()} 와 같고 문구만
    * 시작에 맞춘다 — 켜기 문구(「켤 수 없습니다」)는 시작하는 사람에게 맞지 않는다.
    */
@@ -227,17 +239,23 @@ public class WorkflowException extends RuntimeException {
   }
 
   /**
-   * 켜려는(게시하고 켜려는) 워크플로우의 시작 조건이 이미 켜진 다른 워크플로우와 같은 사람을 가리킨다(WP-2119). 화면이 어느 것을 끌지 고르도록 상대 이름과 겹친
-   * 사람을 문구에 싣는다 — 같은 프로젝트의 OWNER 만 닿는 경로라 이름이 새지 않는다.
+   * 켜려는(게시하고 켜려는) 워크플로우가 이미 켜진 다른 워크플로우와 같은 이벤트에 함께 시작될 수 있다(WP-2119, 트리거로 넓힘 WP-2182). 화면이 어느 것을
+   * 끌지 고르도록 상대 이름과, 괄호 안에 담당 지정 겹침이면 겹친 사람(옛 문구 그대로), 그 밖의 트리거면 겹친 트리거 문구(예: 「이슈 생성 · 버그」)를 싣는다 —
+   * 같은 프로젝트의 OWNER 만 닿는 경로라 이름이 새지 않는다.
+   *
+   * @param personName 담당 지정 겹침의 사람(그 밖은 빈 글)
+   * @param triggerText 겹친 트리거의 화면 문구
    */
-  public static WorkflowException startConditionOverlap(String otherName, String personName) {
+  public static WorkflowException startConditionOverlap(
+      String otherName, String personName, String triggerText) {
+    String what = personName == null || personName.isEmpty() ? triggerText : personName;
     return new WorkflowException(
         HttpStatus.CONFLICT,
         "WORKFLOW_START_CONDITION_OVERLAP",
         "시작 조건이 켜져 있는 워크플로우 '"
             + otherName
             + "' 와 겹칩니다("
-            + personName
+            + what
             + "). 그 워크플로우를 먼저 끄거나 시작 조건을 바꿔 주세요.",
         List.of());
   }

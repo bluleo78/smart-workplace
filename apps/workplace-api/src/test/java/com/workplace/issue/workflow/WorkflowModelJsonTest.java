@@ -298,4 +298,71 @@ class WorkflowModelJsonTest {
     assertThat(w.get("outputs").get(0).get("key").asString()).isEqualTo("o1");
     assertThat(w.get("outputs").get(0).get("required").asBoolean()).isTrue();
   }
+
+  @Test
+  @DisplayName("트리거(빈 목록 포함)와 유형 시작 조건은 JSON 으로 왕복한다")
+  void triggers_roundTrip() {
+    var triggers =
+        List.of(
+            new WorkflowModel.Trigger(WorkflowModel.TriggerKind.MANUAL, null, null, null, null),
+            new WorkflowModel.Trigger(WorkflowModel.TriggerKind.ASSIGNED, "lead", null, null, null),
+            new WorkflowModel.Trigger(
+                WorkflowModel.TriggerKind.ISSUE_CREATED, null, "버그", "AI", null),
+            new WorkflowModel.Trigger(
+                WorkflowModel.TriggerKind.STATUS_CHANGED, null, null, null, "진행 중"));
+    var start = List.of(new WorkflowModel.Condition(null, null, null, null, "x", "버그"));
+    WorkflowModel m =
+        new WorkflowModel(
+            "genia/workflow@1",
+            "n",
+            null,
+            null,
+            new java.util.LinkedHashMap<>(),
+            start,
+            null,
+            triggers);
+
+    assertThat(WorkflowModelJson.read(WorkflowModelJson.write(m))).isEqualTo(m);
+
+    WorkflowModel empty =
+        new WorkflowModel("genia/workflow@1", "n", null, null, null, null, null, List.of());
+    WorkflowModel back = WorkflowModelJson.read(WorkflowModelJson.write(empty));
+    assertThat(back.triggers()).isNotNull().isEmpty();
+  }
+
+  @Test
+  @DisplayName("모르는 종류의 트리거(더 새 버전이 쓴 종류)는 쓸 때 건너뛴다 — NPE 없이 아는 줄만 남는다")
+  void unknownTriggerKind_skippedOnWrite() {
+    String json =
+        "{\"schema\":\"genia/workflow@1\",\"name\":\"n\",\"roles\":[],\"shared\":[],"
+            + "\"nodes\":[],\"start\":[],\"layout\":[],"
+            + "\"triggers\":[{\"kind\":\"FUTURE_KIND\",\"label\":\"x\"},{\"kind\":\"MANUAL\"}]}";
+    WorkflowModel m = WorkflowModelJson.read(json);
+    assertThat(m.triggers())
+        .extracting(WorkflowModel.Trigger::kind)
+        .containsExactly(null, WorkflowModel.TriggerKind.MANUAL);
+
+    WorkflowModel back = WorkflowModelJson.read(WorkflowModelJson.write(m));
+
+    assertThat(back.triggers())
+        .extracting(WorkflowModel.Trigger::kind)
+        .containsExactly(WorkflowModel.TriggerKind.MANUAL);
+  }
+
+  @Test
+  @DisplayName("트리거 키가 없는 옛 JSON 은 triggers=null 로 읽혀 수동 시작·담당 지정이 그대로다")
+  void legacyJsonWithoutTriggers_readsNull() {
+    String legacy =
+        "{\"schema\":\"genia/workflow@1\",\"name\":\"n\",\"roles\":[],\"shared\":[],"
+            + "\"nodes\":[],\"start\":[],\"layout\":[]}";
+
+    WorkflowModel m = WorkflowModelJson.read(legacy);
+
+    assertThat(m.triggers()).isNull();
+    assertThat(m.effectiveTriggers())
+        .extracting(WorkflowModel.Trigger::kind)
+        .containsExactly(WorkflowModel.TriggerKind.MANUAL, WorkflowModel.TriggerKind.ASSIGNED);
+    // 키 없음은 쓸 때도 키를 만들지 않는다(옛 게시본과 같은 꼴).
+    assertThat(WorkflowModelJson.write(m)).doesNotContain("triggers");
+  }
 }

@@ -263,6 +263,9 @@ test.describe('노드 시트 터치 대상(거친 포인터)', () => {
       'start:',
       '  - { when: { assigneeRole: dev }, to: build }',
       '  - { when: { assigneeRole: lead }, to: build }',
+      'triggers:',
+      '  - { on: manual }',
+      '  - { on: assigned, role: dev }',
     ].join('\n'))
     await page.goto('/projects/WP/workflow')
     // 거친 포인터가 실제로 켜졌는지 먼저 확인한다(아니면 아래 판정이 데스크톱 밀도를 잰다)
@@ -295,6 +298,17 @@ test.describe('노드 시트 터치 대상(거친 포인터)', () => {
     await expect(sheet.getByRole('region', { name: '시작 단계' })).toBeVisible()
     await expandAllRows(sheet)
     expect(await smallTouchTargets(sheet), '시작 노드').toEqual([])
+
+    // 트리거 절(WP-2182) — 「+ 트리거」·줄 머리·휴지통과 새 줄의 펼친 안(종류·담당 역할)도 40px 이상
+    const triggers = sheet.getByRole('region', { name: '트리거' })
+    await expect(triggers).toBeVisible()
+    const addTrigger = triggers.getByRole('button', { name: '+ 트리거' })
+    expect((await addTrigger.boundingBox())!.height, '+ 트리거 높이').toBeGreaterThanOrEqual(40)
+    const head = triggers.getByRole('button', { name: /수동 시작/ }).first()
+    expect((await head.boundingBox())!.height, '트리거 줄 머리 높이').toBeGreaterThanOrEqual(40)
+    await addTrigger.click()
+    await expandAllRows(triggers)
+    expect(await smallTouchTargets(triggers), '트리거 절').toEqual([])
   })
 })
 
@@ -742,7 +756,7 @@ test('workflowGraph_panCanvas_doesNotOpenOverview', { tag: '@input' }, async ({ 
 async function mockUnchangedPublished(page: Page, yaml: string) {
   await mockWorkflow(page, yaml)
   await page.route('**/api/v1/projects/7/workflows', (route) => route.fulfill({
-    json: [{ id: 42, name: '작업 정리', enabled: true, activeVersionNo: 2, draftChanged: false }] satisfies WorkflowSummary[],
+    json: [{ id: 42, name: '작업 정리', enabled: true, activeVersionNo: 2, draftChanged: false, manualStart: true, assignedStart: true }] satisfies WorkflowSummary[],
   }))
   await page.route('**/api/v1/workflows/42', (route) => route.fulfill({
     json: {

@@ -77,7 +77,7 @@ function Harness({ nodeKey, onYaml = () => {}, onClose = () => {}, onOpenYaml = 
       onClose={onClose}
       onOpenYaml={onOpenYaml}
       onOpenInstructions={() => {}}
-      workflowId={1}
+      workflowId={1} projectKey=""
       narrow={narrow}
       problems={problems}
     />

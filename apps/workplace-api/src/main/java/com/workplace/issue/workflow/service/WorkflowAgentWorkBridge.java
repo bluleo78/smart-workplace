@@ -3,6 +3,7 @@ package com.workplace.issue.workflow.service;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.dto.AgentWorkState;
 import com.workplace.issue.dto.IssueRow;
+import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeEntered;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeWakeEvent;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowRunEnded;
@@ -14,6 +15,7 @@ import com.workplace.issue.repository.IssueAssigneeRepository;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.service.AgentWorkService;
 import com.workplace.issue.workflow.domain.ActiveMember;
+import com.workplace.issue.workflow.domain.AssignedStartRule;
 import com.workplace.issue.workflow.domain.MoveActor;
 import com.workplace.issue.workflow.domain.MoveViolation;
 import com.workplace.issue.workflow.domain.NodeTypes;
@@ -21,7 +23,6 @@ import com.workplace.issue.workflow.domain.RunRoleMembers;
 import com.workplace.issue.workflow.domain.RunState;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
-import com.workplace.issue.workflow.domain.WorkflowRouting;
 import com.workplace.issue.workflow.exception.WorkflowException;
 import com.workplace.issue.workflow.repository.NodeRunRow;
 import com.workplace.issue.workflow.repository.RunRow;
@@ -84,6 +85,8 @@ public class WorkflowAgentWorkBridge {
   private final IssueAssigneeRepository assigneeRepository;
   private final WorkflowModelLoader modelLoader;
   private final WorkflowMemberLookup memberLookup;
+  // 담당 지정 판정에 쓸 이슈 유형 이름(자동 시작 고르기와 같은 값, WP-2182).
+  private final WorkflowVocabularyLookup vocabularyLookup;
   private final ApplicationEventPublisher publisher;
   private final ObjectMapper objectMapper;
 
@@ -441,25 +444,39 @@ public class WorkflowAgentWorkBridge {
   }
 
   /**
-   * 이 이슈에 워크플로우가 시작될 수 있는지(코드 리뷰 I4) — 프로젝트의 켜져 있고 게시된 정의 중 하나라도 시작 조건(start 의 assigneeRole)이 이슈의
-   * 지금 담당과 맞는다. 담당 지정의 깨우기 억제(설계 §5-3·§9-4)를 프로젝트 전체가 아니라 워크플로우가 맡을 수 있는 이슈로 좁힌다 — 어떤 정의도 시작할 수 없는
-   * 이슈(시작 역할의 사람이 담당에 없음)는 워크플로우가 깨울 일이 없으므로 지금처럼 담당 지정이 깨운다.
+   * 이 담당 지정에서 AI 깨우기를 미룰지(코드 리뷰 I4, WP-2182) — 프로젝트의 켜져 있고 게시된 정의 중 하나라도 (a) 이 지정으로 자동 시작되거나(자동 시작
+   * 고르기 {@code WorkflowAutoStartService.pick} 과 같은 판정) (b) 수동 시작 트리거가 있고 지금 담당·이슈 유형으로 시작 단계가 맞으면
+   * 참이다. 담당 지정의 깨우기 억제(설계 §5-3·§9-4)를 워크플로우가 맡을 이슈로 좁힌다 — 시작될 수 있으면 AI 를 깨우는 것은 노드 진입(시작·이동)이고, 그
+   * 밖(담당 지정 트리거·수동 시작이 없거나, 담당 역할 거르기에 맞지 않고 수동 시작도 없거나, 닫힌 이슈)은 지금처럼 담당 지정이 깨운다.
    *
-   * <p>정의에는 이슈 유형 같은 다른 적용 범위가 없다(정의 표·모델에 칸이 없다) — 시작 조건만 본다. 판정은 실제 시작과 같은 함수({@link
-   * WorkflowRouting#start})·같은 구성원 표를 쓴다. 모델은 RLS 로 보인 정의 행의 활성 버전 id 로만 캐시에서 꺼낸다(캐시 규칙).
+   * <p>판정은 {@link AssignedStartRule#defersWake}(= 고르기의 {@link AssignedStartRule#match} || 수동 시작 가능)
+   * 한 함수·같은 구성원 표·같은 이슈 유형 이름을 쓴다 — 고르기와 어긋나 AI 가 깨워지지도 실행이 생기지도 않는 일이 없게. 활성 실행 여부는 부르는 쪽이 {@link
+   * #isWorkflowIssue} 로 따로 본다. 모델은 RLS 로 보인 정의 행의 활성 버전 id 로만 캐시에서 꺼낸다(캐시 규칙).
    *
-   * @param assigneeIds 판정할 이슈 담당(담당 교체 뒤의 값)
+   * @param issue 담당을 바꾼 이슈
+   * @param assigneesAfter 판정할 이슈 담당(담당 교체 뒤의 값)
+   * @param added 이번 교체로 새로 더한 사람
    */
   @Transactional(readOnly = true)
-  public boolean couldStartFor(long projectId, Collection<Long> assigneeIds) {
+  public boolean couldStartFor(
+      long projectId, IssueRow issue, Collection<Long> assigneesAfter, Set<Long> added) {
+    if (assigneesAfter == null
+        || assigneesAfter.isEmpty()
+        || added == null
+        || added.isEmpty()
+        || IssueStatuses.isClosed(issue.status())) {
+      return false;
+    }
     List<Long> versionIds = workflowRepository.findEnabledPublishedVersionIds(projectId);
-    if (versionIds.isEmpty() || assigneeIds == null || assigneeIds.isEmpty()) {
+    if (versionIds.isEmpty()) {
       return false;
     }
     List<ActiveMember> active = memberLookup.activeMembersOf(projectId);
+    List<String> typeNames = vocabularyLookup.issueTypeNames(issue);
     for (Long versionId : versionIds) {
       WorkflowModel model = modelOf(versionId);
-      if (WorkflowRouting.start(model, assigneeIds, RunRoleMembers.of(model, active)).isPresent()) {
+      RunRoleMembers members = RunRoleMembers.of(model, active);
+      if (AssignedStartRule.defersWake(model, members, assigneesAfter, added, typeNames)) {
         return true;
       }
     }
@@ -469,6 +486,21 @@ public class WorkflowAgentWorkBridge {
   /** 버전의 모델 — RLS 로 보인 실행·정의 행의 버전 id 로만 부른다(캐시 규칙). */
   private WorkflowModel modelOf(long versionId) {
     return modelLoader.get(versionId);
+  }
+
+  /**
+   * 담당 id 중 AI 에게 「시작 전」 작업을 연다(외부 AI 만 행이 생긴다 — {@code submitForAssignees} 규칙) — 트리거 서비스의 미룬 AI
+   * 깨우기(WP-2182)가 생성 경로가 건너뛴 것을 돌려줄 때 쓴다. AI 고르기를 이 다리의 {@link #agentsOf} 한 곳에 둔다.
+   *
+   * @return 고른 AI(없으면 빈 목록 — 아무것도 열지 않았다)
+   */
+  List<AssigneeInfo> submitForAgents(
+      long issueId, String issueStatus, Collection<Long> assigneeIds) {
+    List<AssigneeInfo> agents = agentsOf(assigneeIds);
+    if (!agents.isEmpty()) {
+      agentWorkService.submitForAssignees(issueId, issueStatus, agents);
+    }
+    return agents;
   }
 
   /** id 들 중 AI(AGENT) 구성원 — 사용자 정보를 한 번에 읽어 종류·실행 방식을 함께 본다. 입력 순서를 지킨다. */

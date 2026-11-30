@@ -1049,10 +1049,12 @@ export interface StartStep {
   index: number
   /** kind 가 role 일 때만 있다 — `when.assigneeRole` */
   role?: string
+  /** kind 가 type 일 때만 있다 — `when.issueType`(프로젝트 이슈 유형 이름) */
+  issueType?: string
   /** 도착 노드 키(없으면 빈 문자열) */
   to: string
   /** role: `when.assigneeRole` 이 있는 항목, other: 그 밖(예: context 조건 — 서버가 오류로 보지만 지우지도 바꾸지도 않는다) */
-  kind: 'role' | 'other'
+  kind: 'role' | 'type' | 'other'
 }
 
 /** 최상위 start 가 목록이면 그 시퀀스, 아니면 null. */
@@ -1076,24 +1078,37 @@ export function readStartSteps(yaml: string): StartStep[] {
   return seq.items.map((item, index) => {
     const v = isMap(item) ? (item.toJSON() as Json) : null
     const role = isPlain(v?.when) ? str(v.when.assigneeRole) : undefined
+    const issueType = isPlain(v?.when) ? str(v.when.issueType) : undefined
     const to = str(v?.to) ?? ''
-    return role !== undefined ? { index, role, to, kind: 'role' as const } : { index, to, kind: 'other' as const }
+    if (role !== undefined) return { index, role, to, kind: 'role' as const }
+    if (issueType !== undefined) return { index, issueType, to, kind: 'type' as const }
+    return { index, to, kind: 'other' as const }
   })
+}
+
+/** start 항목의 when 이 role/type 조건일 때만 key 에 value 를 쓰고 other 키는 지운다(전환). 다른 조건이면 건드리지 않는다. */
+function setStartWhen(item: YAMLMap, key: string, other: string, value: string) {
+  const when = item.get('when', true)
+  if (!isMap(when)) return
+  if (typeof when.get(key) !== 'string' && typeof when.get(other) !== 'string') return
+  when.delete(other)
+  when.set(key, value)
 }
 
 /**
  * start 의 index 번째 항목을 고친다 — 항목 안의 나머지 키(주석·모르는 키·context 조건)는 그대로 둔다.
- * patch.role 은 `when.assigneeRole` 이 이미 있는 항목에만 쓴다(kind other 에 주면 무시 — 조건을 새로 만들어 뜻을 바꾸지 않는다).
+ * patch.role·patch.issueType 은 조건 종류를 고른다 — 역할이면 when 을 `{ assigneeRole }`, 유형이면 `{ issueType }` 로 바꾼다(WP-2182).
+ * 이미 role/type 인 항목에만 쓴다(kind other 에 주면 무시 — context 조건 같은 사람이 쓴 조건을 덮어 뜻을 바꾸지 않는다).
  */
-export function updateStartStep(yaml: string, index: number, patch: { role?: string; to?: string }): string {
+export function updateStartStep(yaml: string, index: number, patch: { role?: string; issueType?: string; to?: string }): string {
   return editDoc(yaml, (doc) => {
     const item = startSeq(doc)?.items[index]
     if (!isMap(item)) return false
     if (patch.to !== undefined) item.set('to', patch.to)
     if (patch.role !== undefined) {
-      const when = item.get('when', true)
-      if (isMap(when) && typeof when.get('assigneeRole') === 'string') when.set('assigneeRole', patch.role)
+      setStartWhen(item, 'assigneeRole', 'issueType', patch.role)
     }
+    if (patch.issueType !== undefined) setStartWhen(item, 'issueType', 'assigneeRole', patch.issueType)
   })
 }
 
@@ -1129,6 +1144,187 @@ export function removeStartStep(yaml: string, index: number): string {
 /** start 의 index 번째 항목을 dir(-1 위·1 아래) 칸 옮긴다 — 범위 밖이면 그대로. 평가 순서가 바뀐다. */
 export function moveStartStep(yaml: string, index: number, dir: -1 | 1): string {
   return moveSeqItem(yaml, startSeq, index, dir)
+}
+
+// ───── 트리거(WP-2182) ─────
+
+/** 워크플로우를 시작하는 사건 종류 — 서버 triggers[].on 값과 같다. */
+export type TriggerKind = 'manual' | 'assigned' | 'issueCreated' | 'labelAdded' | 'statusChanged'
+
+/** 트리거 한 줄 — YAML 최상위 `triggers` 의 index 번째 항목(implicit 이면 기본 둘의 자리 번호). */
+export interface WorkflowTrigger {
+  index: number
+  kind: TriggerKind
+  role?: string
+  type?: string
+  label?: string
+  status?: string
+}
+
+const TRIGGER_KINDS: readonly TriggerKind[] = ['manual', 'assigned', 'issueCreated', 'labelAdded', 'statusChanged']
+/** 종류별로 쓸 수 있는 거르기 키 — 종류를 바꿀 때 여기에 없는 키는 지운다. */
+const TRIGGER_FILTER_KEYS: Record<TriggerKind, readonly string[]> = {
+  manual: [],
+  assigned: ['role'],
+  issueCreated: ['type', 'label'],
+  labelAdded: ['label'],
+  statusChanged: ['status'],
+}
+const ALL_FILTER_KEYS = ['role', 'type', 'label', 'status'] as const
+/** triggers 키가 없을 때 서버가 쓰는 기본 — 수동 시작 + 담당 지정. */
+const DEFAULT_TRIGGERS: readonly TriggerKind[] = ['manual', 'assigned']
+
+function isTriggerKind(v: unknown): v is TriggerKind {
+  return typeof v === 'string' && (TRIGGER_KINDS as readonly string[]).includes(v)
+}
+
+/** 최상위 triggers 가 목록이면 그 시퀀스, 아니면 null. */
+function triggerSeq(doc: Document): YAMLSeq | null {
+  if (!isMap(doc.contents)) return null
+  const cur = doc.contents.get('triggers', true)
+  return isSeq(cur) ? cur : null
+}
+
+/** 한 줄(flow) 맵 항목을 만든다 — 기존 start 항목과 같은 스타일. */
+function triggerEntry(doc: Document, value: Record<string, string>): YAMLMap {
+  const entry = doc.createNode(value) as YAMLMap
+  entry.flow = true
+  return entry
+}
+
+/**
+ * 거르기 값 스칼라를 글로 읽는다 — 서버(WorkflowModelBuilder.str)처럼 YAML 이 숫자·불리언으로 읽는 값(`label: 2026`)도 적힌 글 그대로
+ * ("2026") 받는다. null·맵·목록이면 undefined.
+ */
+function scalarText(node: unknown): string | undefined {
+  if (!isScalar(node) || node.value === null || node.value === undefined) return undefined
+  if (typeof node.value === 'string') return node.value
+  // 적힌 원문(source)이 있으면 그것 — 1.50 이 1.5 로 바뀌지 않게. 없으면(코드로 만든 값) 값의 글.
+  return typeof node.source === 'string' ? node.source : String(node.value)
+}
+
+/** 트리거 항목(맵)에서 값을 읽는다 — 글이 아니거나 빈 값이면 undefined(숫자·불리언 스칼라는 적힌 글로). */
+function triggerFrom(item: unknown, index: number): WorkflowTrigger | null {
+  if (!isMap(item)) return null
+  const on = scalarText(item.get('on', true))
+  if (!isTriggerKind(on)) return null
+  const t: WorkflowTrigger = { index, kind: on }
+  for (const k of ALL_FILTER_KEYS) {
+    const s = scalarText(item.get(k, true))
+    if (s !== undefined && s !== '') t[k] = s
+  }
+  return t
+}
+
+/**
+ * 최상위 `triggers` 를 읽는다. 키가 없으면 서버 기본대로 [manual, assigned] 이고 implicit true(YAML 에는 아직 안 적힘).
+ * `triggers: []` 는 트리거 없음. 알 수 없는 `on` 항목은 건너뛰되 index 는 YAML 위치를 유지한다.
+ */
+export function readTriggers(yaml: string): { triggers: WorkflowTrigger[]; implicit: boolean } {
+  const doc = parseDocument(yaml)
+  const defaults = { triggers: DEFAULT_TRIGGERS.map((kind, index) => ({ index, kind })), implicit: true }
+  if (doc.errors.length > 0 || !isMap(doc.contents)) return defaults
+  // 키가 없거나 목록이 아니면(null 포함) 서버(WorkflowModelBuilder.triggers)와 같이 기본으로 읽는다
+  const seq = triggerSeq(doc)
+  if (!seq) return defaults
+  const triggers: WorkflowTrigger[] = []
+  seq.items.forEach((item, index) => {
+    const t = triggerFrom(item, index)
+    if (t) triggers.push(t)
+  })
+  return { triggers, implicit: false }
+}
+
+/**
+ * 트리거 목록을 편집할 수 있게 돌려준다 — 목록이 없거나(키 없음·null·목록 아닌 값) 서버가 기본으로 읽는 상태면
+ * 기본 둘을 먼저 적어 넣는다(조용히 사라지지 않게). 새 키는 start 바로 앞에 둔다(시작 조건 위에 트리거가 오는 것이 읽기 자연스럽다).
+ */
+function ensureTriggerSeq(doc: Document): YAMLSeq | null {
+  if (!isMap(doc.contents)) return null
+  const cur = doc.contents.get('triggers', true)
+  if (isSeq(cur)) return cur
+  const seq = doc.createNode([]) as YAMLSeq
+  seq.flow = false
+  for (const kind of DEFAULT_TRIGGERS) seq.add(triggerEntry(doc, { on: kind }))
+  if (doc.contents.has('triggers')) {
+    doc.set('triggers', seq)
+  } else {
+    const at = doc.contents.items.findIndex((p) => isScalar(p.key) && p.key.value === 'start')
+    const pair = doc.createPair('triggers', seq)
+    if (at >= 0) doc.contents.items.splice(at, 0, pair)
+    else doc.contents.items.push(pair)
+  }
+  return seq
+}
+
+/** 트리거를 끝에 더한다 — implicit 이면 기본 둘 뒤에 붙는다. */
+export function addTrigger(yaml: string, kind: TriggerKind): string {
+  return editDoc(yaml, (doc) => {
+    const seq = ensureTriggerSeq(doc)
+    if (!seq) return false
+    seq.add(triggerEntry(doc, { on: kind }))
+  })
+}
+
+/**
+ * index 번째 트리거를 고친다 — 항목 안의 주석·모르는 키는 그대로.
+ * kind 를 바꾸면 새 종류에 없는 거르기 키를 지운다. 거르기 값은 null 이면 키 삭제(= 「전체」).
+ * implicit 이면 기본 둘을 먼저 적은 뒤 고친다.
+ */
+export function updateTrigger(
+  yaml: string,
+  index: number,
+  patch: { kind?: TriggerKind; role?: string | null; type?: string | null; label?: string | null; status?: string | null },
+): string {
+  return editDoc(yaml, (doc) => {
+    const seq = ensureTriggerSeq(doc)
+    const item = seq?.items[index]
+    if (!isMap(item)) return false
+    if (patch.kind !== undefined) {
+      item.set('on', patch.kind)
+      for (const k of ALL_FILTER_KEYS) if (!TRIGGER_FILTER_KEYS[patch.kind].includes(k)) item.delete(k)
+    }
+    for (const k of ALL_FILTER_KEYS) {
+      const v = patch[k]
+      if (v === undefined) continue
+      if (v === null || v === '') item.delete(k)
+      else item.set(k, v)
+    }
+  })
+}
+
+/** index 번째 트리거를 지운다 — 마지막이어도 `triggers: []`(트리거 없음)로 남긴다. implicit 이면 기본 둘을 적은 뒤 지운다. */
+export function removeTrigger(yaml: string, index: number): string {
+  return editDoc(yaml, (doc) => {
+    const seq = ensureTriggerSeq(doc)
+    if (!seq || index < 0 || index >= seq.items.length) return false
+    seq.items.splice(index, 1)
+    // 비면 흐름 목록 `[]` 로 둔다(시작 단계 removeStartStep 과 같이 `triggers:` 아래 `[]` 로 써질 수 있다 — 뜻은 같다)
+    if (seq.items.length === 0) seq.flow = true
+  })
+}
+
+/** 아직 목록에 없는 첫 종류(manual→assigned→issueCreated→labelAdded→statusChanged), 모두 있으면 issueCreated. */
+export function nextTriggerKind(triggers: readonly WorkflowTrigger[]): TriggerKind {
+  return TRIGGER_KINDS.find((k) => !triggers.some((t) => t.kind === k)) ?? 'issueCreated'
+}
+
+const TRIGGER_KIND_LABEL: Record<TriggerKind, string> = {
+  manual: '수동 시작',
+  assigned: '담당 지정',
+  issueCreated: '이슈 생성',
+  labelAdded: '라벨 추가',
+  statusChanged: '상태 변경',
+}
+
+/** 접힌 줄 문구 「종류 · 값」 — 거르기 값이 없으면 종류만. roleName 으로 역할 키를 이름으로 바꿔 보인다. */
+export function triggerSummary(t: WorkflowTrigger, roleName?: (key: string) => string): string {
+  const parts: string[] = [TRIGGER_KIND_LABEL[t.kind]]
+  if (t.kind === 'assigned' && t.role) parts.push(roleName?.(t.role) ?? t.role)
+  if (t.kind === 'issueCreated') parts.push(...[t.type, t.label].filter((x): x is string => !!x))
+  if (t.kind === 'labelAdded' && t.label) parts.push(t.label)
+  if (t.kind === 'statusChanged' && t.status) parts.push(t.status)
+  return parts.join(' · ')
 }
 
 /**

@@ -210,10 +210,10 @@ class WorkflowRepositoryTest extends IntegrationTestBase {
 
     assertThat(callInTenant(1L, () -> repo.findByProject(pid)))
         .containsExactly(
-            new WorkflowSummaryRow(none, "a", false, null, true),
-            new WorkflowSummaryRow(same, "b", false, 2, false),
-            new WorkflowSummaryRow(changed, "c", true, 1, true),
-            new WorkflowSummaryRow(unset, "d", false, null, true));
+            new WorkflowSummaryRow(none, "a", false, null, true, null),
+            new WorkflowSummaryRow(same, "b", false, 2, false, sameActive.id()),
+            new WorkflowSummaryRow(changed, "c", true, 1, true, changedActive.id()),
+            new WorkflowSummaryRow(unset, "d", false, null, true, null));
   }
 
   /** 모든 배열(roles·shared·nodes·outcomes·outputs·layout)에서 쓰는, 일부러 알파벳 순이 아닌 정의. */
@@ -417,7 +417,7 @@ class WorkflowRepositoryTest extends IntegrationTestBase {
     assertThat(callInTenant(tid2, () -> repo.findById(w2))).isPresent();
     // 자기 테넌트에서는 두 목록 요약 모두 보인다(아래 빈 목록이 거짓 통과가 아니다).
     assertThat(callInTenant(tid2, () -> repo.findByProject(p2)))
-        .containsExactly(new WorkflowSummaryRow(w2, "남의 것", false, null, true));
+        .containsExactly(new WorkflowSummaryRow(w2, "남의 것", false, null, true, null));
     assertThat(callInTenant(tid2, () -> repo.findVersions(w2))).containsExactly(summaryOf(v2));
     assertThat(callInTenant(1L, () -> repo.findById(w2))).isEmpty();
     assertThat(callInTenant(1L, () -> repo.lockById(w2))).isEmpty();

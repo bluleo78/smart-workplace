@@ -88,7 +88,14 @@ final class RunModels {
             n.onError(),
             n.returnTo()));
     return new WorkflowModel(
-        model.schema(), model.name(), model.roles(), model.shared(), nodes, model.start(), null);
+        model.schema(),
+        model.name(),
+        model.roles(),
+        model.shared(),
+        nodes,
+        model.start(),
+        null,
+        model.triggers());
   }
 
   /** 역할. */

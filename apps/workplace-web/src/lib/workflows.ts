@@ -9,6 +9,10 @@ export interface WorkflowSummary {
   enabled: boolean
   activeVersionNo: number | null
   draftChanged: boolean
+  /** 활성 게시본에 수동 시작 트리거가 있는지(WP-2182) — 이슈의 「워크플로우 시작」·담당 지정 시작 고르기는 true 인 정의만 보인다 */
+  manualStart: boolean
+  /** 활성 게시본에 담당 지정 트리거가 있는지(WP-2182) — 「담당을 지정하면 워크플로우가 시작돼요」 안내는 true 인 정의가 있을 때만 한다 */
+  assignedStart: boolean
 }
 
 /** 편집기가 서버 진단을 가리킬 수 있도록 행·열은 1부터 센다. */

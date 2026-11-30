@@ -114,7 +114,39 @@ final class WorkflowModelBuilder {
             });
 
     return new WorkflowModel(
-        str(top.get("schema")), str(top.get("name")), roles, shared, nodes, start, layout);
+        str(top.get("schema")),
+        str(top.get("name")),
+        roles,
+        shared,
+        nodes,
+        start,
+        layout,
+        triggers(top.get("triggers")));
+  }
+
+  /**
+   * triggers 목록을 옮긴다. 키가 없으면 null(기본 — 수동 시작 + 담당 지정), 빈 목록이면 빈 목록(트리거 없음). 모르는 {@code on} 은 스키마가
+   * 먼저 거절하므로 만나면 건너뛴다.
+   */
+  private static List<WorkflowModel.Trigger> triggers(Node node) {
+    if (!(node instanceof SequenceNode seq)) {
+      return null;
+    }
+    List<WorkflowModel.Trigger> out = new ArrayList<>();
+    for (Node item : seq.getValue()) {
+      Map<String, Node> f = entries(item);
+      WorkflowModel.TriggerKind kind = WorkflowModel.TriggerKind.fromYamlKey(str(f.get("on")));
+      if (kind != null) {
+        out.add(
+            new WorkflowModel.Trigger(
+                kind,
+                str(f.get("role")),
+                str(f.get("type")),
+                str(f.get("label")),
+                str(f.get("status"))));
+      }
+    }
+    return out;
   }
 
   /** 노드 하나를 만들어 nodes 에 넣고, agent_task 의 ask 줄임이면 바로 뒤에 질문 노드를 펼친다. */
@@ -335,6 +367,10 @@ final class WorkflowModelBuilder {
     String to = str(f.get("to"));
     if (when.containsKey("assigneeRole")) {
       return new WorkflowModel.Condition(str(when.get("assigneeRole")), null, null, null, to);
+    }
+    if (when.containsKey("issueType")) {
+      // 시작 단계 전용 유형 조건(WP-2182): 비교 키 없이 유형 이름만 가진다.
+      return new WorkflowModel.Condition(null, null, null, null, to, str(when.get("issueType")));
     }
     WorkflowModel.CompareOp op = WorkflowModel.CompareOp.EQUALS;
     Object value = null;
