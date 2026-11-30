@@ -1173,8 +1173,11 @@ export interface WorkflowToolClient {
    * expectedDraftUpdatedAt 을 주면 그사이 초안이 바뀐 경우 409 WORKFLOW_DRAFT_CONFLICT.
    */
   saveWorkflowDraft(workflowId: number, yaml: string, expectedDraftUpdatedAt?: string): Promise<{ draftUpdatedAt: string; problems: WorkflowProblemRow[] }>;
-  /** POST /workflows/validate { projectId, yaml } — 저장하지 않는 검증. */
-  validateWorkflow(projectKey: string, yaml: string): Promise<{ problems: WorkflowProblemRow[] }>;
+  /**
+   * POST /workflows/validate { projectId, yaml, workflowId? } — 저장하지 않는 검증. workflowId 를 주면 그 워크플로우의 게시본이 가리킨
+   * 라벨 ID 로 시작 라벨 참조를 검사한다(웹 저장·게시와 같은 판정).
+   */
+  validateWorkflow(projectKey: string, yaml: string, workflowId?: number): Promise<{ problems: WorkflowProblemRow[] }>;
   /** POST /workflows/{id}/publish — expectedDraftUpdatedAt 을 주면 그사이 초안이 바뀐 경우 409 WORKFLOW_DRAFT_CONFLICT. */
   publishWorkflow(workflowId: number, expectedDraftUpdatedAt?: string): Promise<{ versionNo: number; runningRunsOnOlderVersions: number }>;
 }

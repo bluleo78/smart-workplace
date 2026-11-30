@@ -150,6 +150,10 @@ public final class AssigneeResolution {
 
   /**
    * 시작의 담당(설계 §6 의 6) — 매치된 사람 ∩ Y, 비면 지금 이슈 담당 ∩ Y, 비면 Y 가 한 명일 때 그 사람, 그래도 없으면 ASSIGNEE_REQUIRED.
+   *
+   * <p>예외(WP-2186): 시작 줄이 담당 역할 줄이 아니면(유형·라벨 줄 — 매치한 사람이 없다) 담당을 정하지 못해도 위반이 아니라 빈 담당으로 시작한다. 왜:
+   * 라벨·유형으로 들어온 대기열 이슈는 담당 없이 오는 것이 보통이라, 거절하면 대기열이 실행 화면에 보이지 않는다. 역할 구성원이 이슈 담당이 되는 순간 노드 담당으로
+   * 채운다. 담당 역할 줄은 매치한 사람이 늘 있어 이 예외에 걸리지 않는다.
    */
   public static Resolution forStart(
       WorkflowModel model,
@@ -176,6 +180,10 @@ public final class AssigneeResolution {
     }
     if (roleIds.size() == 1) {
       return Resolution.ok(roleIds);
+    }
+    if (match.matched().isEmpty()) {
+      // 유형·라벨 줄 — 담당을 정할 수 없으면 빈 담당으로 먼저 시작한다(구성원이 0명이어도 같다).
+      return Resolution.ok(List.of());
     }
     return Resolution.fail(
         MoveViolation.assigneeRequired(

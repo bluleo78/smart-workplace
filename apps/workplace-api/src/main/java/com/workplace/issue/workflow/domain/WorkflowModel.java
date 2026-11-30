@@ -3,6 +3,7 @@ package com.workplace.issue.workflow.domain;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -76,6 +77,43 @@ public record WorkflowModel(
   /** 적용되는 트리거 중 이 종류가 하나라도 있는지. */
   public boolean hasTrigger(TriggerKind kind) {
     return effectiveTriggers().stream().anyMatch(t -> t.kind() == kind);
+  }
+
+  /** 시작 라벨 조건이 있는지 — 이런 정의를 평가할 때만 이슈 라벨을 읽는다. */
+  public boolean hasLabelStart() {
+    return start.stream().anyMatch(c -> c.issueLabel() != null);
+  }
+
+  /**
+   * 시작 라벨을 프로젝트 라벨 ID 에 연결한다. 같은 이름으로 남은 줄은, 게시본이 가리킨 ID 가 그 이름으로 아직 있을 때만 그 ID 를 유지한다 — 같은 이름의 라벨이
+   * 하나 더 생겨도 기존 연결이 흔들리지 않게 하려는 것이다. 옛 ID 가 지워졌거나 이름이 바뀌었으면 현재 어휘에서 이름으로 다시 찾는다.
+   *
+   * <p>왜: 옛 ID 를 무조건 쓰면 라벨을 지우거나 이름을 바꾼 뒤 같은 이름으로 새로 만들어도 초안이 영영 없는 ID 를 가리켜 저장·검사·게시가 막힌다(WP-2186
+   * 리뷰).
+   */
+  public WorkflowModel withStartLabelIds(ProjectVocabulary vocabulary, WorkflowModel published) {
+    Map<String, Long> previous = new HashMap<>();
+    if (published != null) {
+      for (Condition c : published.start()) {
+        if (c.issueLabel() != null) {
+          previous.put(ProjectVocabulary.norm(c.issueLabel()), c.issueLabelId());
+        }
+      }
+    }
+    List<Condition> resolved =
+        start.stream()
+            .map(
+                c -> {
+                  String label = c.issueLabel();
+                  if (label == null) {
+                    return c;
+                  }
+                  Long prevId = previous.get(ProjectVocabulary.norm(label));
+                  return c.withIssueLabelId(
+                      vocabulary.hasLabel(label, prevId) ? prevId : vocabulary.labelId(label));
+                })
+            .toList();
+    return new WorkflowModel(schema, name, roles, shared, nodes, resolved, layout, triggers);
   }
 
   /**
@@ -152,9 +190,8 @@ public record WorkflowModel(
       String key, String to, String assignTo, boolean requireComment, String name) {}
 
   /**
-   * decision·start 조건. assigneeRole 또는 (contextKey, op, equalsValue) 중 하나만 채워진다 — context 조건이면 op 가
-   * 있고 역할 조건이면 op 는 null 이다. 값 자리 이름 equalsValue 는 이미 저장된 JSON 키와 맞추려고 그대로 둔다(비교 종류가 EMPTY 면
-   * Boolean).
+   * decision·start 조건. 역할, 시작 전용 유형·라벨, 분기 출력값 비교 중 한 가지를 담는다. 비교 조건의 equalsValue 는 이미 저장된 JSON 키와
+   * 맞추려고 그대로 둔다(비교 종류가 EMPTY 면 Boolean). issueLabelId 는 게시할 때만 채워 시작 라벨의 정체성을 보존한다.
    */
   public record Condition(
       String assigneeRole,
@@ -162,12 +199,34 @@ public record WorkflowModel(
       CompareOp op,
       Object equalsValue,
       String to,
-      String issueType) {
+      String issueType,
+      String issueLabel,
+      Long issueLabelId) {
 
-    /** 유형 조건 없이 만드는 꼴(issueType=null) — 역할·context 조건용. */
+    /** 라벨 조건 없이 만드는 꼴 — 기존 유형 조건과 호환한다. */
+    public Condition(
+        String assigneeRole,
+        String contextKey,
+        CompareOp op,
+        Object equalsValue,
+        String to,
+        String issueType) {
+      this(assigneeRole, contextKey, op, equalsValue, to, issueType, null, null);
+    }
+
+    /** 유형·라벨 조건 없이 만드는 꼴 — 역할·context 조건용. */
     public Condition(
         String assigneeRole, String contextKey, CompareOp op, Object equalsValue, String to) {
       this(assigneeRole, contextKey, op, equalsValue, to, null);
+    }
+
+    /**
+     * 라벨 ID 만 바꾼 사본 — 게시·검사 때 프로젝트 어휘로 시작 라벨을 연결한다({@link WorkflowModel#withStartLabelIds}). 왜:
+     * 호출부가 다른 필드를 다시 나열하면 필드가 늘 때 빠뜨리기 쉽다.
+     */
+    public Condition withIssueLabelId(Long id) {
+      return new Condition(
+          assigneeRole, contextKey, op, equalsValue, to, issueType, issueLabel, id);
     }
   }
 

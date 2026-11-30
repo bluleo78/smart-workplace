@@ -502,6 +502,15 @@ describe('move_issue_workflow', () => {
 });
 
 describe('도구 메타', () => {
+  it.each(['get_workflow', 'validate_workflow', 'update_workflow'])(
+    '%s 도움말에서 시작 조건의 issueLabel 이 프로젝트에 있는 라벨 이름이라고 안내한다',
+    (name) => {
+      const description = tool(mockClient(), name).description;
+
+      expect(description).toMatch(/start[^.]*issueLabel[^.]*existing project label/i);
+    },
+  );
+
   it('실행 3종은 issue 앱·정의 3종은 project 앱이고, get·validate 는 read, start·move·update 는 비파괴 write 다', () => {
     const tools = buildWorkflowTools(mockClient());
     const meta = Object.fromEntries(tools.map((t) => [t.name, [t.app, t.kind, t.hints ?? null]]));
@@ -643,6 +652,39 @@ describe('validate_workflow', () => {
     c.validateWorkflow.mockResolvedValueOnce({ problems: [problem('ERROR', 7, 'BAD', 'dev')] });
     const bad = out(await tool(c, 'validate_workflow').handler({ projectKey: 'WP', yaml: 'a: 1' }));
     expect(bad).toEqual({ ok: false, problems: ['7:3 [ERROR BAD] BAD 문제 (노드 dev)'] });
+  });
+
+  // WP-2186 리뷰: 기존 워크플로우면 workflowId 를 실어 게시본의 라벨 참조로 판정하게 한다(웹 저장·게시와 같은 결과).
+  it('입력 name 으로 기존 워크플로우를 찾으면 workflowId 를 함께 보낸다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValueOnce([wf(5, '개발', true, 2), wf(6, '버그', true, 1)]);
+    c.validateWorkflow.mockResolvedValueOnce({ problems: [] });
+    await tool(c, 'validate_workflow').handler({ projectKey: 'WP', name: '버그', yaml: 'name: 개발\n' });
+    expect(c.listWorkflows).toHaveBeenCalledWith('WP');
+    expect(c.validateWorkflow).toHaveBeenCalledWith('WP', 'name: 개발\n', 6);
+  });
+
+  it('입력 name 이 없으면 YAML 의 name 으로 찾는다(따옴표·주석·대소문자 무시)', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValueOnce([wf(5, 'Dev Flow', true, 2)]);
+    c.validateWorkflow.mockResolvedValueOnce({ problems: [] });
+    const yaml = 'schema: genia/workflow@1\nname: "dev flow" # 주석\nstart: []\n';
+    await tool(c, 'validate_workflow').handler({ projectKey: 'WP', yaml });
+    expect(c.validateWorkflow).toHaveBeenCalledWith('WP', yaml, 5);
+  });
+
+  it('이름이 없거나 못 찾거나 모호하면 프로젝트만 보낸다', async () => {
+    const c = mockClient();
+    c.validateWorkflow.mockResolvedValue({ problems: [] });
+    c.listWorkflows.mockResolvedValue([wf(1, 'dev', true, 1), wf(2, 'Dev', true, 1)]);
+    await tool(c, 'validate_workflow').handler({ projectKey: 'WP', name: '새 흐름', yaml: 'a: 1' });
+    expect(c.validateWorkflow).toHaveBeenLastCalledWith('WP', 'a: 1');
+    await tool(c, 'validate_workflow').handler({ projectKey: 'WP', name: 'DEV', yaml: 'a: 1' });
+    expect(c.validateWorkflow).toHaveBeenLastCalledWith('WP', 'a: 1');
+    c.listWorkflows.mockClear();
+    await tool(c, 'validate_workflow').handler({ projectKey: 'WP', yaml: 'a: 1' });
+    expect(c.listWorkflows).not.toHaveBeenCalled();
+    expect(c.validateWorkflow).toHaveBeenLastCalledWith('WP', 'a: 1');
   });
 });
 

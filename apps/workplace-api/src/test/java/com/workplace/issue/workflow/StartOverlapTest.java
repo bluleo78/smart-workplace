@@ -38,6 +38,10 @@ class StartOverlapTest {
     return new Condition(null, null, null, null, "a", name);
   }
 
+  private static Condition label(String name) {
+    return new Condition(null, null, null, null, "a", null, name, null);
+  }
+
   /** kim 이 dev, lee 가 qa 인 모델 — 시작 단계·트리거를 고른다(triggers=null 이면 키 없음). */
   private static WorkflowModel model(List<Condition> startLines, List<Trigger> triggers) {
     WorkflowModel base =
@@ -163,6 +167,16 @@ class StartOverlapTest {
   }
 
   @Test
+  @DisplayName("이슈 생성 — 다른 라벨을 트리거와 시작 조건에 각각 써도 두 라벨이 함께 붙으면 겹친다")
+  void issueCreated_differentLabelFiltersAndStartLabels_overlap() {
+    WorkflowModel a = model(List.of(label("Queue")), List.of(created(null, "Queue")));
+    WorkflowModel b = model(List.of(label("Review")), List.of(created(null, "Review")));
+
+    assertThat(find(a, b)).isPresent();
+    assertThat(find(b, a)).isPresent();
+  }
+
+  @Test
   @DisplayName("라벨 추가 — 같은 라벨이면 겹친다")
   void labelAdded_sameLabel_overlaps() {
     Trigger t = new Trigger(TriggerKind.LABEL_ADDED, null, null, "AI", null);
@@ -202,6 +216,38 @@ class StartOverlapTest {
     WorkflowModel a = model(List.of(type("버그")), List.of(created(null, null)));
     WorkflowModel b = model(List.of(type("작업")), List.of(created(null, null)));
     assertThat(find(a, b)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("같은 이슈에 서로 다른 시작 라벨이 붙을 수 있어 이슈 생성으로 겹친다")
+  void startSteps_differentLabels_overlap() {
+    List<Trigger> triggers = List.of(created(null, null));
+    WorkflowModel a = model(List.of(label("AI Queue")), triggers);
+    WorkflowModel b = model(List.of(label("AI Review")), triggers);
+
+    assertThat(find(a, b)).isPresent();
+  }
+
+  @Test
+  @DisplayName("이슈에 라벨이 붙고 담당이 역할에 속하면 시작 조건이 함께 맞는다")
+  void startSteps_labelAndRole_overlap() {
+    List<Trigger> triggers = List.of(created(null, null));
+    WorkflowModel a = model(List.of(label("AI Queue")), triggers);
+    WorkflowModel b = model(List.of(byRole("dev", "a")), triggers);
+
+    assertThat(find(a, b)).isPresent();
+    assertThat(find(b, a)).isPresent();
+  }
+
+  @Test
+  @DisplayName("이슈 라벨과 유형은 같은 이슈의 시작 조건으로 함께 맞는다")
+  void startSteps_labelAndType_overlap() {
+    List<Trigger> triggers = List.of(created(null, null));
+    WorkflowModel a = model(List.of(label("AI Queue")), triggers);
+    WorkflowModel b = model(List.of(type("버그")), triggers);
+
+    assertThat(find(a, b)).isPresent();
+    assertThat(find(b, a)).isPresent();
   }
 
   @Test

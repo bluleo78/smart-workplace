@@ -390,7 +390,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const published = useWorkflowVersion(id, needsPublishedVersion ? activeVersionNo : null)
   const edit = canManage ? draft?.edit ?? null : null
   const conflict = canManage && draft?.conflict === true
-  const validation = useDraftValidation(projectId, edit)
+  const validation = useDraftValidation(projectId, id, edit)
   const problems = edit ? validation.problems : detail.draftProblems
   // 배지는 검사 중에 이 세션의 마지막 성공 결과를 보인다(없으면 서버 초안 진단 — 첫 검사 전에 오류가 사라졌다 돌아오지 않게, 지난 결과로 표시).
   // 이때 목록은 지난 결과라 배지의 고치기 단추는 끈다(stale). 편집 중이 아니면 서버 초안 진단 그대로.
@@ -978,7 +978,7 @@ type ValidationState = {
 const NO_VALIDATION: ValidationState = { result: null, last: null }
 
 /** 최근 입력만 지연 검증한다. 이전 요청은 취소하고 지난 진단은 입력 위에 남겨 두지 않는다. */
-function useDraftValidation(projectId: number, edit: DraftEdit | null) {
+function useDraftValidation(projectId: number, workflowId: number, edit: DraftEdit | null) {
   // 검증 결과(result)와 이 세션에서 마지막으로 성공한 결과(last — 실패·다시 확인으로 result 가 바뀌어도 지우지 않는다, 검사 중 배지용)를 한 상태로 둔다
   const [state, setState] = useState<ValidationState>(NO_VALIDATION)
   const [attempt, setAttempt] = useState(0)
@@ -989,7 +989,7 @@ function useDraftValidation(projectId: number, edit: DraftEdit | null) {
     if (!edit) return
     const controller = new AbortController()
     const timer = setTimeout(() => {
-      void workflowApi.validate(projectId, edit.yaml, controller.signal).then(
+      void workflowApi.validate(projectId, workflowId, edit.yaml, controller.signal).then(
         ({ problems }) => { if (!controller.signal.aborted) { setState({ result: { edit, problems, failed: false }, last: problems }) } },
         () => { if (!controller.signal.aborted) setState((prev) => ({ ...prev, result: { edit, problems: NO_PROBLEMS, failed: true } })) },
       )
@@ -999,7 +999,7 @@ function useDraftValidation(projectId: number, edit: DraftEdit | null) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [projectId, edit, attempt])
+  }, [projectId, workflowId, edit, attempt])
 
   const current = edit && result?.edit === edit ? result : null
   return {

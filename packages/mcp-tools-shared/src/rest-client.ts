@@ -374,8 +374,10 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
       const body = { yaml, ...(expectedDraftUpdatedAt !== undefined && { expectedDraftUpdatedAt }) };
       return (await http.put(`/workflows/${workflowId}/draft`, body)).data;
     },
-    async validateWorkflow(projectKey, yaml) {
-      return (await http.post('/workflows/validate', { projectId: await projectId(projectKey), yaml })).data;
+    async validateWorkflow(projectKey, yaml, workflowId) {
+      // workflowId 는 준 때만 싣는다 — 없으면 서버가 새 워크플로우로 보고 현재 라벨 이름으로만 판정한다.
+      const body = { projectId: await projectId(projectKey), yaml, ...(workflowId !== undefined && { workflowId }) };
+      return (await http.post('/workflows/validate', body)).data;
     },
     async publishWorkflow(workflowId, expectedDraftUpdatedAt) {
       // 초안 시각이 있을 때만 본문으로 보낸다(서버 ExpectedDraftRequest — 없으면 충돌 검사 생략).

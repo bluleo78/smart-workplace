@@ -138,6 +138,21 @@ describe('실행 상세', () => {
     expect(screen.queryByRole('button', { name: '넘기기' })).not.toBeInTheDocument()
   })
 
+  // WP-2186: 질문 대기 배너도 지금 노드 담당이 비어 있으면 「담당 없음」으로 보인다(줄을 숨기지 않는다).
+  it('askWaiting_emptyAssignees_showsNoAssignee', async () => {
+    const d = {
+      ...detail('WAITING', { nodeKey: 'work_ask', nodeName: '질문 답변' }, {
+        currentNode: 'work_ask',
+        context: { _qa: [{ answerNode: 'work_ask', question: '어느 쪽?', answer: null }] },
+      }),
+      model: mkAskModel(),
+    }
+    d.nodeRuns = d.nodeRuns.map((v) => (v.nodeKey === 'work_ask' ? { ...v, assignees: [] } : v))
+    setup(d, { meId: 4 })
+    const banner = await screen.findByTestId('run-waiting-banner')
+    expect(within(banner).getByText('담당 없음')).toBeVisible()
+  })
+
   // WP-2093 리뷰 후속: 질문 노드에 다른 결과도 있으면 질문 대기 상자 대신 일반 사람 차례 — 담당인 나에게 배너가 보인다(배너가 answered 를 뺀다).
   it('askNodeWithOtherOutcomes_assignee_showsBanner', async () => {
     const model = mkAskModel()
@@ -184,8 +199,18 @@ describe('실행 상세', () => {
     const d = detail('WAITING')
     d.nodeRuns[1] = visit(2, 'b', '검토', { status: 'FAILED', assignees: [park] })
     setup(d, { meId: 1 })
-    expect(await screen.findByText('담당:')).toBeVisible()
+    // 담당이 비어 있으면 「담당:」만 덜렁 보이지 않고 「담당 없음」으로 보인다(WP-2186).
+    expect(await screen.findByText('담당 없음')).toBeVisible()
     expect(screen.queryByText('담당: 박')).toBeNull()
+  })
+
+  // 라벨·유형으로 시작해 역할 구성원이 이슈 담당이 되기 전 — 지금 노드 방문 담당이 빈 배열이다.
+  it('waitingBanner_emptyCurrentAssignees_showsNoAssignee', async () => {
+    const d = detail('WAITING')
+    d.nodeRuns[1] = visit(2, 'b', '검토', { status: 'ACTIVE', assignees: [], leftAt: null })
+    setup(d, { meId: 1 })
+    expect(await screen.findByText('담당 없음')).toBeVisible()
+    expect(screen.queryByText('담당:')).toBeNull()
   })
 
   it('suspendedBanner_recoverActions_managerOnlyMoveTo', async () => {

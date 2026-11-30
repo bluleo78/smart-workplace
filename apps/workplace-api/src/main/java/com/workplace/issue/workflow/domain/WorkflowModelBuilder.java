@@ -372,6 +372,11 @@ final class WorkflowModelBuilder {
       // 시작 단계 전용 유형 조건(WP-2182): 비교 키 없이 유형 이름만 가진다.
       return new WorkflowModel.Condition(null, null, null, null, to, str(when.get("issueType")));
     }
+    if (when.containsKey("issueLabel")) {
+      // 시작 단계 전용 라벨 조건(WP-2186): 라벨 ID 는 프로젝트 어휘를 확인할 때 연결하므로 여기서는 비워 둔다.
+      return new WorkflowModel.Condition(
+          null, null, null, null, to, null, str(when.get("issueLabel")), null);
+    }
     WorkflowModel.CompareOp op = WorkflowModel.CompareOp.EQUALS;
     Object value = null;
     for (Map.Entry<String, Node> e : when.entrySet()) {

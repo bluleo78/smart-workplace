@@ -253,6 +253,10 @@ public final class WorkflowModelJson {
     putIfPresent(o, "assigneeRole", c.assigneeRole());
     putIfPresent(o, "contextKey", c.contextKey());
     putIfPresent(o, "issueType", c.issueType());
+    putIfPresent(o, "issueLabel", c.issueLabel());
+    if (c.issueLabelId() != null) {
+      o.put("issueLabelId", c.issueLabelId().longValue());
+    }
     if (c.op() != null && c.op() != WorkflowModel.CompareOp.EQUALS) {
       o.put("op", c.op().name());
     }
@@ -293,7 +297,14 @@ public final class WorkflowModelJson {
     WorkflowModel.CompareOp compare =
         op != null ? compareOp(op) : contextKey != null ? WorkflowModel.CompareOp.EQUALS : null;
     return new WorkflowModel.Condition(
-        text(o, "assigneeRole"), contextKey, compare, v, text(o, "to"), text(o, "issueType"));
+        text(o, "assigneeRole"),
+        contextKey,
+        compare,
+        v,
+        text(o, "to"),
+        text(o, "issueType"),
+        text(o, "issueLabel"),
+        o.hasNonNull("issueLabelId") ? Long.valueOf(o.get("issueLabelId").asLong()) : null);
   }
 
   /**

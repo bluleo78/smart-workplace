@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.workplace.issue.workflow.domain.ParseResult;
 import com.workplace.issue.workflow.domain.ProjectMembers;
+import com.workplace.issue.workflow.domain.ProjectVocabulary;
 import com.workplace.issue.workflow.domain.SourceMap;
 import com.workplace.issue.workflow.domain.WorkflowModel;
+import com.workplace.issue.workflow.domain.WorkflowModelJson;
 import com.workplace.issue.workflow.domain.WorkflowValidator;
 import com.workplace.issue.workflow.domain.WorkflowYamlParser;
 import com.workplace.issue.workflow.dto.WorkflowProblem;
@@ -19,6 +21,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -2260,6 +2263,53 @@ class WorkflowValidatorTest {
     assertThat(b).extracting(WorkflowProblem::code).containsExactly("START_TRIGGER_VALUE_REQUIRED");
     assertThat(a.get(0).severity()).isEqualTo("ERROR");
     assertThat(a.get(0).message()).isEqualTo("라벨 추가 트리거에는 라벨을, 상태 변경 트리거에는 상태를 골라 주세요.");
+  }
+
+  @Test
+  @DisplayName("시작 라벨이 프로젝트에 없으면 라벨 키 위치에 오류를 낸다")
+  void startLabel_unknown_errorsAtLabelKey() {
+    String yaml =
+        wf(
+            ROLES_OWNER,
+            START_NODE + WORK + END_NODE,
+            "start:\n  - when:\n      issueType: '  AI Queue  '\n    to: work\n");
+    WorkflowModel model = readLabelStart(yaml);
+    SourceMap source = WorkflowYamlParser.parse(yaml.replace("issueType", "issueLabel")).source();
+    ProjectVocabulary vocab = new ProjectVocabulary(Set.of("TASK"), Map.of(), Set.of());
+
+    List<WorkflowProblem> problems =
+        WorkflowValidator.validate(model, everyone(model), source, vocab);
+
+    assertThat(problems)
+        .extracting(WorkflowProblem::code)
+        .containsExactly("START_ISSUE_LABEL_UNKNOWN");
+    WorkflowProblem problem =
+        expect(problems, "START_ISSUE_LABEL_UNKNOWN", "ERROR", null, lineOf(yaml, "AI Queue"));
+    assertThat(problem.column()).isEqualTo(7);
+    assertThat(problem.message()).contains("라벨", "AI Queue");
+  }
+
+  @Test
+  @DisplayName("프로젝트 시작 라벨 이름은 대소문자와 앞뒤 공백을 무시해 찾는다")
+  void startLabel_known_ignoresCaseAndWhitespace() {
+    String yaml =
+        wf(
+            ROLES_OWNER,
+            START_NODE + WORK + END_NODE,
+            "start:\n  - { when: { issueType: '  aI QUEUE  ' }, to: work }\n");
+    WorkflowModel model = readLabelStart(yaml);
+    ProjectVocabulary vocab =
+        new ProjectVocabulary(Set.of(), Map.of("ai queue", List.of(1L)), Set.of());
+
+    assertThat(WorkflowValidator.validate(model, everyone(model), SourceMap.empty(), vocab))
+        .isEmpty();
+  }
+
+  /** YAML 스키마에 의존하지 않고 저장 형식에서 같은 시작 모델을 만든다. */
+  private static WorkflowModel readLabelStart(String yaml) {
+    WorkflowModel base = WorkflowYamlParser.parse(yaml).model();
+    assertThat(base).isNotNull();
+    return WorkflowModelJson.read(WorkflowModelJson.write(base).replace("issueType", "issueLabel"));
   }
 
   @Test

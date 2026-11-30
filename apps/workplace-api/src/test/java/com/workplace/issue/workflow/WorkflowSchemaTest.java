@@ -134,6 +134,47 @@ class WorkflowSchemaTest {
   }
 
   @Test
+  @DisplayName("최상위 start 의 issueLabel 조건은 파서가 허용한다")
+  void issueLabel_startConditionAccepted() {
+    var result =
+        WorkflowYamlParser.parse(
+            TRIGGER_DOC.formatted("").replace("issueType: 버그", "issueLabel: AI 개발팀"));
+
+    assertThat(result.problems()).isEmpty();
+    assertThat(result.model().start().getFirst().issueLabel()).isEqualTo("AI 개발팀");
+  }
+
+  @Test
+  @DisplayName("decision 의 issueLabel 조건은 스키마 단계에서 거절한다")
+  void issueLabel_decisionConditionRejected() {
+    var result =
+        WorkflowYamlParser.parse(
+            """
+            schema: genia/workflow@1
+            roles: {}
+            nodes:
+              start: { type: start }
+              route:
+                type: decision
+                conditions:
+                  - { when: { issueLabel: AI 개발팀 }, to: end }
+                default: end
+              end: { type: end }
+            start:
+              - { when: { issueType: 버그 }, to: route }
+            """);
+
+    assertThat(result.model()).isNull();
+    assertThat(result.problems())
+        .singleElement()
+        .satisfies(
+            problem -> {
+              assertThat(problem.code()).isEqualTo("SCHEMA_VALUE");
+              assertThat(problem.message()).startsWith("nodes.route.conditions.0.when:");
+            });
+  }
+
+  @Test
   @DisplayName("labelAdded 에 label 이 없으면 검사기가 START_TRIGGER_VALUE_REQUIRED 로 거절한다")
   void labelAdded_withoutLabel_rejected() {
     var r = WorkflowYamlParser.parse(TRIGGER_DOC.formatted("triggers:\n  - { on: labelAdded }"));

@@ -10,14 +10,15 @@ import { type DrawerFocus, nodeLabel, shiftAfterRemove, swapOpen, worstLevel } f
 import { DrawerSection } from './DrawerShell'
 import { FieldProblems } from './FieldProblems'
 import {
-  addStartStep, type GraphNode, moveStartStep, readStartSteps, REFUSE_NO_ROLE, REFUSE_NO_TARGET, removeStartStep, type StartStep, updateStartStep, type WorkflowGraph,
+  addStartStep, type GraphNode, moveStartStep, readStartSteps, REFUSE_LABELS_LOADING, REFUSE_NO_ROLE_OR_LABEL, REFUSE_NO_TARGET, removeStartStep, type StartStep, type StartStepPatch, updateStartStep, type WorkflowGraph,
 } from './graphYaml'
 import { LabeledSelect } from './LabeledSelect'
 import { MoveButtons } from './MoveButtons'
 import { WORKING_TYPES } from './nodeFields'
 import { useRowFocus } from './rowFocus'
-import { canonicalName, issueTypeOptions, type NameOption } from './triggerOptions'
+import { canonicalName, issueTypeOptions, type NameOption, normName } from './triggerOptions'
 import { useAutoOpen } from './useAutoOpen'
+import { useProjectLabelOptions } from './useProjectLabelOptions'
 import { useStaleProblems } from './useStaleProblems'
 
 /**
@@ -28,22 +29,47 @@ function startTargets(graph: WorkflowGraph): GraphNode[] {
   return graph.nodes.filter((n) => !n.virtual && n.type !== 'start' && n.type !== 'end')
 }
 
-/**
- * 「+ 조건」이 새 줄에 넣을 역할 — 이미 시작 단계 줄이 쓰는 역할을 빼고 선언 순서상 첫 역할을 고른다.
- * 위에서 첫 맞는 줄이 이기므로 이미 있는 역할로 새 줄을 만들면 고치기 전까지 효과 없는 중복 줄이 된다(WP-2179 라이브 검증).
- * 모든 역할이 이미 쓰였으면 첫 역할로 돌아간다(역할이 없으면 undefined — 단추는 꺼져 있다).
- */
-function nextStartRole(roles: readonly { key: string }[], steps: readonly StartStep[]): string | undefined {
-  const used = new Set(steps.map((s) => s.role).filter((r): r is string => r !== undefined))
-  return (roles.find((r) => !used.has(r.key)) ?? roles[0])?.key
+/** 아직 쓰지 않은 첫 항목, 모두 쓰였으면 첫 항목(없으면 undefined) — 새 줄의 역할·라벨 고르기가 함께 쓴다. */
+function firstUnused<T>(items: readonly T[], isUsed: (item: T) => boolean): T | undefined {
+  return items.find((item) => !isUsed(item)) ?? items[0]
 }
 
 /**
- * 시작 단계 한 줄(WP-2179) — 접힌 머리 「담당이 <역할>이면 → <노드 굵게>」(역할 없는 조건은 「조건 N → <노드>」), 펼치면
- * 「담당」 역할(역할 조건만)·「다음」 노드·「위로」「아래로」. 목록에 없는 값(roles 에 없는 역할·없는 노드)도 지금 값으로 보이게
- * select 에 한 항목으로 더한다 — 그러지 않으면 다른 값이 보이고, 다른 칸을 고칠 때 엉뚱한 값이 써질 수 있다.
+ * 「+ 조건」이 새 줄에 넣을 역할 — 이미 시작 단계 줄이 쓰는 역할을 빼고 선언 순서상 첫 역할을 고른다.
+ * 위에서 첫 맞는 줄이 이기므로 이미 있는 역할로 새 줄을 만들면 고치기 전까지 효과 없는 중복 줄이 된다(WP-2179 라이브 검증).
+ * 모든 역할이 이미 쓰였으면 첫 역할로 돌아간다. 역할이 없으면 라벨을 고를 수 있도록 undefined 를 돌려준다.
  */
-function StartStepRow({ step, count, graph, targets, types, readOnly, open, onOpenChange, problems, onUpdate, onMove, onRemove, focusDir, focusHead, onFocused }: {
+function nextStartRole(roles: readonly { key: string }[], steps: readonly StartStep[]): string | undefined {
+  const used = new Set(steps.map((s) => s.role).filter((r): r is string => r !== undefined))
+  return firstUnused(roles, (r) => used.has(r.key))?.key
+}
+
+/** 역할이 없을 때 쓸 라벨 — 대소문자와 공백을 무시해 아직 없는 것을 고르고, 모두 쓰였으면 첫 라벨을 고른다. */
+function nextStartLabel(labels: readonly NameOption[], steps: readonly StartStep[]): string | undefined {
+  const used = new Set(steps.flatMap((s) => s.issueLabel === undefined ? [] : [normName(s.issueLabel)]))
+  return firstUnused(labels, (label) => used.has(normName(label.value)))?.value
+}
+
+/** 조건 종류별 줄 제목·지우기 단추 이름 — 이름은 목록 이름으로 맞춘 현재 값(역할은 표시 이름). */
+const KIND_TEXT: Record<Exclude<StartStep['kind'], 'other'>, { title: (name: string) => string; remove: (name: string) => string }> = {
+  role: { title: (n) => `담당이 ${n}이면`, remove: (n) => `${n} 조건 지우기` },
+  type: { title: (n) => `유형이 ${n}이면`, remove: (n) => `${n} 유형 조건 지우기` },
+  label: { title: (n) => `라벨이 ${n}이면`, remove: (n) => `${n} 라벨 조건 지우기` },
+}
+
+/** 조건 종류 → 그 값을 고치는 패치 칸(종류를 바꿀 때 새 종류의 첫 값을 넣는 곳). */
+const KIND_FIELD = { role: 'role', type: 'issueType', label: 'issueLabel' } as const satisfies Record<keyof typeof KIND_TEXT, keyof StartStepPatch>
+
+/** 고르기 칸이 준 글이 고칠 수 있는 조건 종류인지(그 밖의 글은 무시한다). */
+function isEditableKind(kind: string): kind is keyof typeof KIND_FIELD {
+  return Object.hasOwn(KIND_FIELD, kind)
+}
+
+/**
+ * 시작 단계 한 줄 — 담당·유형·라벨과 도착 노드를 보여 주고, 펼치면 조건과 도착 노드를 고른다.
+ * 목록 밖의 이름도 현재 값으로 보여 줘서 다른 칸을 고칠 때 기존 참조가 바뀌지 않게 한다.
+ */
+function StartStepRow({ step, count, graph, targets, types, labels, readOnly, open, onOpenChange, problems, onUpdate, onMove, onRemove, focusDir, focusHead, onFocused }: {
   step: StartStep
   /** 전체 줄 수 — 끝 줄 「아래로」를 끈다 */
   count: number
@@ -51,12 +77,14 @@ function StartStepRow({ step, count, graph, targets, types, readOnly, open, onOp
   targets: GraphNode[]
   /** 프로젝트 이슈 유형 고르기 항목(유형 조건 값) */
   types: NameOption[]
+  /** 프로젝트 라벨 고르기 항목(라벨 조건 값) */
+  labels: NameOption[]
   readOnly: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   /** 이 줄 범위의 검사 문제 — 펼친 안에 보인다 */
   problems: WorkflowProblem[]
-  onUpdate: (patch: { role?: string; issueType?: string; to?: string }) => void
+  onUpdate: (patch: StartStepPatch) => void
   onMove: (dir: -1 | 1) => void
   onRemove: () => void
   /** 옮긴 뒤 이 줄의 단추가 받을 초점 방향·삭제 뒤 머리 초점(WP-2194) */
@@ -68,9 +96,16 @@ function StartStepRow({ step, count, graph, targets, types, readOnly, open, onOp
   const role = step.role === undefined ? undefined : graph.roles.find((r) => r.key === step.role)
   const roleName = step.role === undefined ? undefined : (role?.name ?? step.role)
   const target = graph.nodes.find((n) => n.key === step.to)
-  // 유형 조건은 프로젝트 유형 화면 이름으로 보인다(코드·다른 대소문자로 적혀 있어도) — 목록에 없으면 적힌 그대로
-  const typeName = step.issueType === undefined ? undefined : canonicalName(types, step.issueType)
-  const title = roleName !== undefined ? `담당이 ${roleName}이면` : typeName !== undefined ? `유형이 ${typeName}이면` : `조건 ${step.index + 1}`
+  // 대소문자·공백이 다른 프로젝트 라벨은 목록 이름으로 보여 주고, YAML 값은 사용자가 고치기 전까지 유지한다.
+  const typeName = canonicalName(types, step.issueType)
+  const labelName = canonicalName(labels, step.issueLabel)
+  // 종류별 이름(종류는 role → type → label 우선으로 정해져, 그 종류의 이름은 늘 있다). 모르는 조건은 순번으로 부른다.
+  const kindName = { role: roleName, type: typeName, label: labelName }
+  const known = step.kind === 'other' ? undefined : step.kind
+  const name = known === undefined ? undefined : kindName[known]
+  const fallbackTitle = `조건 ${step.index + 1}`
+  const title = known !== undefined && name !== undefined ? KIND_TEXT[known].title(name) : fallbackTitle
+  const removeLabel = known !== undefined && name !== undefined ? KIND_TEXT[known].remove(name) : `${fallbackTitle} 지우기`
   return (
     <CollapsibleRow
       title={title}
@@ -80,7 +115,7 @@ function StartStepRow({ step, count, graph, targets, types, readOnly, open, onOp
       open={open}
       onOpenChange={onOpenChange}
       onRemove={onRemove}
-      removeLabel={roleName !== undefined ? `${roleName} 조건 지우기` : typeName !== undefined ? `${typeName} 유형 조건 지우기` : `${title} 지우기`}
+      removeLabel={removeLabel}
       removeDisabled={readOnly}
       focusHead={focusHead}
       onFocused={onFocused}
@@ -91,18 +126,19 @@ function StartStepRow({ step, count, graph, targets, types, readOnly, open, onOp
             id={id + '-kind'}
             label="조건"
             value={step.kind}
-            // 바꿀 값이 없는 쪽(유형 목록을 읽는 중이거나 비었음·역할 없음)은 고를 수 없게 끈다 — 골라도 조용히 되돌아가지 않게
+            // 바꿀 값이 없는 조건은 선택을 막는다. 현재 조건은 목록이 비어도 그대로 보인다.
             options={[
               { value: 'role', label: '담당', disabled: step.kind !== 'role' && graph.roles.length === 0 },
               { value: 'type', label: '유형', disabled: step.kind !== 'type' && types.length === 0 },
+              { value: 'label', label: '라벨', disabled: step.kind !== 'label' && labels.length === 0 },
             ]}
             fallbackLabel={step.kind}
             disabled={readOnly}
             onChange={(kind) => {
-              if (kind === step.kind) return
-              // 담당 ↔ 유형 — 새 조건의 첫 값으로 바꾼다(값이 없는 쪽이면 조건을 바꾸지 않는다)
-              if (kind === 'type') { if (types[0]) onUpdate({ issueType: types[0].value }) }
-              else if (graph.roles[0]) onUpdate({ role: graph.roles[0].key })
+              if (kind === step.kind || !isEditableKind(kind)) return
+              // 종류를 바꾸면 새 종류의 첫 값을 써서 빈 조건이 생기지 않게 한다(첫 값이 없으면 그대로 둔다).
+              const first = { role: graph.roles[0]?.key, type: types[0]?.value, label: labels[0]?.value }[kind]
+              if (first !== undefined) onUpdate({ [KIND_FIELD[kind]]: first })
             }}
           />
         )}
@@ -111,10 +147,21 @@ function StartStepRow({ step, count, graph, targets, types, readOnly, open, onOp
             id={id + '-type'}
             label="유형"
             value={typeName}
-            options={types.map((t) => ({ value: t.value, label: t.label }))}
+            options={types}
             fallbackLabel={typeName}
             disabled={readOnly}
             onChange={(issueType) => onUpdate({ issueType })}
+          />
+        )}
+        {step.kind === 'label' && (
+          <LabeledSelect
+            id={id + '-label'}
+            label="라벨"
+            value={labelName}
+            options={labels}
+            fallbackLabel={labelName}
+            disabled={readOnly}
+            onChange={(issueLabel) => onUpdate({ issueLabel })}
           />
         )}
         {step.kind === 'role' && (
@@ -149,7 +196,7 @@ function StartStepRow({ step, count, graph, targets, types, readOnly, open, onOp
 
 /**
  * 시작 노드 서랍의 「시작 단계」 절(WP-2179) — YAML 최상위 `start` 를 줄로 보이고 고친다.
- * 서버는 위에서 아래로 보며 처음 맞는 담당 역할의 줄로 시작하므로 줄 순서가 뜻을 가진다(위로·아래로).
+ * 서버는 위에서 아래로 보며 처음 맞는 담당 역할·유형·라벨의 줄로 시작하므로 줄 순서가 뜻을 가진다(위로·아래로).
  * 마지막 고정 줄 「그 밖이면 → 시작하지 않음」은 맞는 줄이 없을 때의 동작을 보여 줄 뿐 고칠 수 없다.
  * 줄은 순번(index)으로 그리고 펼침도 순번으로 든다 — 옮기기·지우기 때 펼침 순번을 함께 옮겨 펼친 줄이 내용을 따라가게 한다.
  * 검사 문제: 줄 순번(startIndex)이 맞으면 그 줄 안(새로 생기면 펼친다), 아니면(START_CONDITIONS_EMPTY 등) 절 머리 아래.
@@ -157,7 +204,7 @@ function StartStepRow({ step, count, graph, targets, types, readOnly, open, onOp
 export function StartStepsSection({ yaml, graph, projectKey, readOnly, onChange, problems, focus }: {
   yaml: string
   graph: WorkflowGraph
-  /** 유형 조건 값 목록을 읽을 프로젝트(WP-2182) — 없으면 목록이 비어 현재 값만 보인다 */
+  /** 유형·라벨 조건의 후보를 읽을 프로젝트. 목록을 읽기 전에도 현재 값은 보인다. */
   projectKey: string
   readOnly: boolean
   onChange: (yaml: string) => void
@@ -170,6 +217,7 @@ export function StartStepsSection({ yaml, graph, projectKey, readOnly, onChange,
   const targets = startTargets(graph)
   const issueTypes = useIssueTypes(projectKey).data
   const types = useMemo(() => issueTypeOptions(issueTypes), [issueTypes])
+  const { labels, isLoading: labelsLoading } = useProjectLabelOptions(projectKey)
   const inRange = (i: number | undefined): i is number => i !== undefined && i >= 0 && i < steps.length
   // 옮기기·지우기 직후 옛 순번 문제를 숨긴다(트리거 절과 공용)
   const { shown, hideCurrentProblems } = useStaleProblems(yaml, problems, (p) => p.startIndex !== undefined)
@@ -194,11 +242,15 @@ export function StartStepsSection({ yaml, graph, projectKey, readOnly, onChange,
   // 옮기기·지우기 뒤 키보드 초점 배선(WP-2194) — 초점을 언제 이행·버리는지는 useRowFocus(rowFocus.ts) 설명을 따른다
   const { addRef, rowFocus, afterMove, afterRemove } = useRowFocus(yaml)
 
-  const noRole = graph.roles.length === 0
+  // 담당 역할이 없어도 프로젝트 라벨이 있으면 라벨 조건으로 새 줄을 만들 수 있다.
+  const label = graph.roles.length === 0 ? nextStartLabel(labels, steps) : undefined
+  const defaultCondition = nextStartRole(graph.roles, steps) ?? (label === undefined ? undefined : { issueLabel: label })
   // 새 조건의 기본 도착 — 첫 일하는 노드, 없으면 첫 후보
   const defaultTarget = targets.find((n) => WORKING_TYPES.has(n.type)) ?? targets[0]
-  // 「+ 조건」이 막힌 이유 — 역할이 없을 때, 이어 갈 노드가 없을 때 늘 알린다
-  const addRefused = noRole ? REFUSE_NO_ROLE : !defaultTarget ? REFUSE_NO_TARGET : null
+  // 「+ 조건」이 막혔다면 쓸 조건 값이나 이어 갈 노드가 필요한 이유를 알린다. 역할이 없을 때 라벨 목록을 아직 읽는 중이면
+  // 라벨이 없다고 단정하지 않고 읽는 중이라고 알린다(WP-2186 리뷰).
+  const noCondition = labelsLoading ? REFUSE_LABELS_LOADING : REFUSE_NO_ROLE_OR_LABEL
+  const addRefused = defaultCondition === undefined ? noCondition : !defaultTarget ? REFUSE_NO_TARGET : null
   // 줄 범위 밖(START_CONDITIONS_EMPTY·START_COUNT 등 목록 전체 문제)은 절 머리 아래에
   const loose = shown.filter((p) => !inRange(p.startIndex)).map((p) => p.problem)
 
@@ -210,13 +262,12 @@ export function StartStepsSection({ yaml, graph, projectKey, readOnly, onChange,
           <Button
             ref={addRef}
             type="button" variant="ghost" size="sm" className="pointer-coarse:h-10"
-            disabled={readOnly || noRole || !defaultTarget}
+            disabled={readOnly || addRefused !== null}
             onClick={() => {
-              const role = nextStartRole(graph.roles, steps)
-              if (role === undefined || !defaultTarget) return
+              if (defaultCondition === undefined || !defaultTarget) return
               // 새 줄은 펼친 채 시작한다 — 끝에 붙으므로 지금 줄 수가 새 줄의 순번
               setOpen(steps.length, true)
-              onChange(addStartStep(yaml, role, defaultTarget.key))
+              onChange(addStartStep(yaml, defaultCondition, defaultTarget.key))
             }}
           >+ 조건</Button>
         </DisabledReasonTooltip>
@@ -231,6 +282,7 @@ export function StartStepsSection({ yaml, graph, projectKey, readOnly, onChange,
           graph={graph}
           targets={targets}
           types={types}
+          labels={labels}
           readOnly={readOnly}
           open={openSet.has(step.index)}
           onOpenChange={(open) => setOpen(step.index, open)}

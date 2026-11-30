@@ -104,6 +104,24 @@ class WorkflowModelJsonTest {
   }
 
   @Test
+  @DisplayName("시작 단계의 프로젝트 라벨 이름과 ID 는 저장 JSON 에서 왕복한다")
+  void issueLabelStart_roundTrips() {
+    WorkflowModel model =
+        WorkflowModelJson.read(
+            """
+            {"schema":"genia/workflow@1","start":[{"issueLabel":"AI 개발팀","issueLabelId":123,"to":"work"}]}
+            """);
+
+    String json = WorkflowModelJson.write(model);
+    JsonNode condition = JsonMappers.JACKSON2.readTree(json).path("start").path(0);
+
+    assertThat(condition.path("issueLabel").asString()).isEqualTo("AI 개발팀");
+    assertThat(condition.path("issueLabelId").asLong()).isEqualTo(123L);
+    assertThat(condition.path("to").asString()).isEqualTo("work");
+    assertThat(WorkflowModelJson.read(json)).isEqualTo(model);
+  }
+
+  @Test
   @DisplayName("조건의 equals 값은 글·수·불리언을 구분해 왕복한다")
   void conditionEqualsValue_roundTrips() {
     var conds =

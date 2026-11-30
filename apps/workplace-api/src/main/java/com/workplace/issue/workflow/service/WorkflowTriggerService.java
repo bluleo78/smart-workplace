@@ -8,7 +8,6 @@ import com.workplace.issue.outbound.IssueDomainEvents.IssueCreatedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssueStatusChangedEvent;
 import com.workplace.issue.outbound.IssueLabelsAddedEvent;
 import com.workplace.issue.repository.IssueAssigneeRepository;
-import com.workplace.issue.repository.IssueLabelRepository;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.workflow.domain.ActiveMember;
 import com.workplace.issue.workflow.domain.ProjectVocabulary;
@@ -21,12 +20,12 @@ import com.workplace.issue.workflow.exception.WorkflowException;
 import com.workplace.issue.workflow.repository.WorkflowRepository;
 import com.workplace.issue.workflow.repository.WorkflowRepository.EnabledPublishedDef;
 import com.workplace.issue.workflow.repository.WorkflowRunRepository;
-import com.workplace.label.dto.LabelSummary;
 import com.workplace.project.repository.ProjectRepository;
 import com.workplace.user.dto.AssigneeInfo;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -68,7 +67,6 @@ public class WorkflowTriggerService {
   private final WorkflowRunRepository runRepository;
   private final IssueRepository issueRepository;
   private final IssueAssigneeRepository assigneeRepository;
-  private final IssueLabelRepository issueLabelRepository;
   private final ProjectRepository projectRepository;
   private final WorkflowMemberLookup memberLookup;
   private final WorkflowModelLoader modelLoader;
@@ -90,7 +88,6 @@ public class WorkflowTriggerService {
       WorkflowRunRepository runRepository,
       IssueRepository issueRepository,
       IssueAssigneeRepository assigneeRepository,
-      IssueLabelRepository issueLabelRepository,
       ProjectRepository projectRepository,
       WorkflowMemberLookup memberLookup,
       WorkflowModelLoader modelLoader,
@@ -105,7 +102,6 @@ public class WorkflowTriggerService {
     this.runRepository = runRepository;
     this.issueRepository = issueRepository;
     this.assigneeRepository = assigneeRepository;
-    this.issueLabelRepository = issueLabelRepository;
     this.projectRepository = projectRepository;
     this.memberLookup = memberLookup;
     this.modelLoader = modelLoader;
@@ -380,7 +376,8 @@ public class WorkflowTriggerService {
               c.model(),
               facts.assignees(),
               RunRoleMembers.of(c.model(), facts.activeMembers()),
-              facts.typeNames())
+              facts.typeNames(),
+              c.model().hasLabelStart() ? facts.issueLabels() : Map.of())
           .isEmpty()) {
         continue;
       }
@@ -397,14 +394,14 @@ public class WorkflowTriggerService {
         .toList();
   }
 
-  /** 고르기 한 번 동안의 이슈 사실 — 남은 후보가 물을 때 처음 한 번만 읽는다(담당·구성원·유형 이름·라벨). 라벨은 이슈 생성 트리거의 라벨 거르기만 쓴다. */
+  /** 고르기 한 번 동안의 이슈 사실 — 남은 후보가 물을 때 처음 한 번만 읽는다(담당·구성원·유형 이름·라벨). */
   private final class IssueFacts {
     private final IssueRow issue;
     private List<Long> assignees;
     private List<ActiveMember> activeMembers;
     private List<String> typeNames;
+    private Map<Long, String> issueLabels;
     private Set<String> typeKeys;
-    private Set<String> labelKeys;
 
     IssueFacts(IssueRow issue) {
       this.issue = issue;
@@ -434,6 +431,14 @@ public class WorkflowTriggerService {
       return typeNames;
     }
 
+    /** 지금 붙은 라벨 ID 와 이름 — 시작 조건과 이슈 생성 트리거 거르기가 같은 표를 쓴다. */
+    Map<Long, String> issueLabels() {
+      if (issueLabels == null) {
+        issueLabels = vocabularyLookup.issueLabels(issue);
+      }
+      return issueLabels;
+    }
+
     /**
      * 이슈 생성 트리거의 거르기(유형·라벨, 둘 다 선택)가 이슈의 것과 맞는가 — 다른 종류의 트리거는 이 거르기를 쓰지 않아 늘 참이다(검사기가 쓰지 않는 키라고
      * 경고한다). 비교는 {@link ProjectVocabulary#norm} 열쇠로.
@@ -451,14 +456,9 @@ public class WorkflowTriggerService {
         }
       }
       if (t.label() != null) {
-        if (labelKeys == null) {
-          labelKeys =
-              ProjectVocabulary.normalized(
-                  issueLabelRepository.findLabelsByIssue(issue.id()).stream()
-                      .map(LabelSummary::name)
-                      .toList());
-        }
-        return labelKeys.contains(ProjectVocabulary.norm(t.label()));
+        // 이슈 라벨은 몇 개뿐이라 열쇠 집합을 따로 캐시하지 않고 그때그때 만든다(라벨 표 자체는 issueLabels() 가 한 번만 읽는다).
+        return ProjectVocabulary.normalized(issueLabels().values())
+            .contains(ProjectVocabulary.norm(t.label()));
       }
       return true;
     }

@@ -2,7 +2,6 @@ import { useId, useMemo } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { useIssueTypes } from '@/hooks/queries/useIssueTypes'
-import { useLabels } from '@/hooks/queries/useLabels'
 import { useProjectStatusList } from '@/hooks/queries/useProjectStatuses'
 import type { WorkflowProblem } from '@/lib/workflows'
 
@@ -16,6 +15,7 @@ import {
 import { LabeledSelect } from './LabeledSelect'
 import { canonicalName, issueTypeOptions, type NameOption, plainOptions } from './triggerOptions'
 import { useAutoOpen } from './useAutoOpen'
+import { useProjectLabelOptions } from './useProjectLabelOptions'
 import { useStaleProblems } from './useStaleProblems'
 
 /** 종류 고르기 항목 — 문구는 접힌 줄 요약(triggerSummary)과 같다 */
@@ -122,10 +122,9 @@ export function StartTriggersSection({ yaml, graph, projectKey, readOnly, onChan
 }) {
   const { triggers } = useMemo(() => readTriggers(yaml), [yaml])
   const issueTypes = useIssueTypes(projectKey).data
-  const labelList = useLabels(projectKey).data
   const statusList = useProjectStatusList(projectKey)
   const types = useMemo(() => issueTypeOptions(issueTypes), [issueTypes])
-  const labels = useMemo(() => plainOptions(labelList?.map((l) => l.name)), [labelList])
+  const { labels } = useProjectLabelOptions(projectKey)
   const statuses = useMemo(() => plainOptions(statusList.map((s) => s.name)), [statusList])
 
   // 지우기 직후 옛 순번 문제를 숨긴다(시작 단계 절과 공용). 줄 위치도 옛 YAML 기준이라 지운 뒤에는 순번을 못 구할 수 있어,

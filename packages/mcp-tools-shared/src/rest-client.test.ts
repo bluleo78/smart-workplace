@@ -1034,6 +1034,13 @@ describe('createSharedToolClient 워크플로우 경로(WP-1988)', () => {
     expect(http.post).toHaveBeenCalledWith('/workflows/validate', { projectId: 3, yaml: 'y' });
   });
 
+  it('validateWorkflow_withWorkflowId_sendsIt — 기존 워크플로우면 workflowId 도 싣는다', async () => {
+    const { http, client } = mockHttp();
+    http.get.mockResolvedValueOnce({ data: { id: 3 } });
+    await client.validateWorkflow('WP', 'y', 9);
+    expect(http.post).toHaveBeenCalledWith('/workflows/validate', { projectId: 3, yaml: 'y', workflowId: 9 });
+  });
+
   it('publishWorkflow_withExpectedDraftUpdatedAt_postsBody: 초안 시각을 주면 본문으로 보낸다', async () => {
     const { http, client } = mockHttp();
     await client.publishWorkflow(9, '2026-11-23T01:02:03Z');

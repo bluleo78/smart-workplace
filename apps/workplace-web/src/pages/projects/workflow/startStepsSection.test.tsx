@@ -1,15 +1,18 @@
 // 시작 노드 서랍 「시작 단계」 절(WP-2179) — 줄 머리, 「+ 조건」, 위로·아래로, 역할·다음 바꾸기, 지우기, 고정 줄, 칸 문제.
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { delay, http, HttpResponse } from 'msw'
 import { useMemo, useState } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
 import type { WorkflowProblem } from '@/lib/workflows'
+import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
+import { createLabel } from '../../../../e2e/factories/label.factory'
 import type { DrawerFocus } from './drawerModel'
-import { parseWorkflowGraph, REFUSE_NO_ROLE, REFUSE_NO_TARGET } from './graphYaml'
+import { parseWorkflowGraph, REFUSE_LABELS_LOADING, REFUSE_NO_ROLE_OR_LABEL, REFUSE_NO_TARGET } from './graphYaml'
 import { NodeDrawer } from './NodeDrawer'
 
 // jsdom 은 :focus-visible 판정이 믿을 수 없어, 키보드/마우스 여부를 테스트가 정한다(WP-2194)
@@ -24,9 +27,13 @@ const typesState = vi.hoisted(() => ({ list: [{ id: 1, name: 'BUG' }, { id: 2, n
 vi.mock('@/hooks/queries/useIssueTypes', () => ({
   useIssueTypes: () => ({ data: typesState.list }),
 }))
-// 같은 서랍의 「트리거」 절이 읽는 라벨·상태 목록은 이 파일의 관심 밖 — 네트워크 없이 비운다
-vi.mock('@/hooks/queries/useLabels', () => ({ useLabels: () => ({ data: [] }) }))
 vi.mock('@/hooks/queries/useProjectStatuses', () => ({ useProjectStatusList: () => [] }))
+// 라벨 목록은 프로젝트 API에서 읽는다. 라벨을 선택하는 테스트에서만 실제 후보를 내려 준다.
+beforeEach(() => serveProjectLabels())
+
+function serveProjectLabels(...names: string[]) {
+  server.use(http.get('/api/v1/projects/WP/labels', () => HttpResponse.json(names.map((name) => createLabel({ name })))))
+}
 
 const YAML = `schema: genia/workflow@1
 name: 흐름
@@ -113,10 +120,24 @@ it('addCondition_allRolesUsed_fallsBackToFirstRole_expanded', async () => {
   expect(heads()[3]).toHaveAttribute('aria-expanded', 'true')
 })
 
-it('addCondition_disabledWithReasonWithoutRoles', () => {
+// 역할도 라벨도 없으면 둘 중 하나를 먼저 더하라고 알린다(WP-2186 리뷰 — 라벨 조건도 새 줄을 만들 수 있다)
+it('addCondition_disabledWithReasonWithoutRoles', async () => {
   renderWithProviders(<Harness initial={YAML.replace(/roles:\n(?: {2}.*\n){3}/, 'roles: {}\n')} />)
-  const button = within(section()).getByRole('button', { name: `+ 조건 — ${REFUSE_NO_ROLE}` })
+  const button = await within(section()).findByRole('button', { name: `+ 조건 — ${REFUSE_NO_ROLE_OR_LABEL}` })
+  expect(REFUSE_NO_ROLE_OR_LABEL).toBe('담당 역할이나 프로젝트 라벨이 없어 조건을 더할 수 없습니다 — 역할 또는 라벨을 먼저 더해 주세요')
   // 이유 감싸개(role=button)는 aria-disabled, 안의 실제 단추는 disabled
+  expect(button).toHaveAttribute('aria-disabled', 'true')
+  expect(button.querySelector('button')).toBeDisabled()
+})
+
+// 역할이 없고 라벨 목록을 아직 읽는 중이면, 라벨이 없다고 하지 않고 읽는 중이라고 알린다
+it('addCondition_disabledWhileLabelsLoading_showsLoadingReason', async () => {
+  server.use(http.get('/api/v1/projects/WP/labels', async () => {
+    await delay('infinite')
+    return HttpResponse.json([])
+  }))
+  renderWithProviders(<Harness initial={YAML.replace(/roles:\n(?: {2}.*\n){3}/, 'roles: {}\n')} />)
+  const button = await within(section()).findByRole('button', { name: `+ 조건 — ${REFUSE_LABELS_LOADING}` })
   expect(button).toHaveAttribute('aria-disabled', 'true')
   expect(button.querySelector('button')).toBeDisabled()
 })
@@ -136,7 +157,7 @@ it('remove_lastRow_addDisabledWithReason_focusesReasonWrapper', async () => {
   renderWithProviders(<Harness initial={y} />)
   await userEvent.click(within(section()).getByRole('button', { name: /조건 지우기$/ }))
   expect(heads()).toHaveLength(0)
-  expect(document.activeElement).toBe(within(section()).getByRole('button', { name: `+ 조건 — ${REFUSE_NO_ROLE}` }))
+  expect(document.activeElement).toBe(await within(section()).findByRole('button', { name: `+ 조건 — ${REFUSE_NO_ROLE_OR_LABEL}` }))
 })
 
 // WP-2194 — 마우스로 지우면 이유 감싸개로 초점을 주지 않는다(툴팁이 저절로 열리지 않게)
@@ -146,7 +167,7 @@ it('remove_lastRow_addDisabled_byMouse_doesNotFocusReasonWrapper', async () => {
   renderWithProviders(<Harness initial={y} />)
   await userEvent.click(within(section()).getByRole('button', { name: /조건 지우기$/ }))
   expect(heads()).toHaveLength(0)
-  const wrapper = within(section()).getByRole('button', { name: `+ 조건 — ${REFUSE_NO_ROLE}` })
+  const wrapper = await within(section()).findByRole('button', { name: `+ 조건 — ${REFUSE_NO_ROLE_OR_LABEL}` })
   expect(document.activeElement).not.toBe(wrapper)
   expect(screen.queryByRole('tooltip')).toBeNull()
 })
@@ -395,4 +416,63 @@ start:
 it('typeCondition_codeInYaml_readAsScreenName', () => {
   renderWithProviders(<Harness initial={YAML.replace('{ assigneeRole: lead }', '{ issueType: BUG }')} />)
   expect(heads()[0]).toHaveTextContent('유형이 버그이면 → 분류')
+})
+
+it('프로젝트 라벨을 고르면 시작 단계 머리와 YAML에 같은 이름이 반영된다', async () => {
+  serveProjectLabels('AI 개발팀', '긴급')
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness onYaml={onYaml} />)
+  await userEvent.click(head('담당이 AI 팀장이면'))
+  const kind = within(section()).getByLabelText('조건')
+  await waitFor(() => expect(within(kind).getByRole('option', { name: '라벨' })).toBeEnabled())
+  await userEvent.selectOptions(kind, '라벨')
+  const labels = within(section()).getByLabelText('라벨')
+  expect(labels).toHaveValue('AI 개발팀')
+  await userEvent.selectOptions(labels, '긴급')
+  expect(heads()[0]).toHaveTextContent('라벨이 긴급이면 → 분류')
+  expect(doc(onYaml.mock.lastCall![0]).start[0]).toEqual({ when: { issueLabel: '긴급' }, to: 'triage' })
+})
+
+it('목록에 없는 라벨을 그대로 보여 주고 도착 노드를 바꿔도 라벨을 보존한다', async () => {
+  serveProjectLabels('AI 개발팀')
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness onYaml={onYaml} initial={YAML.replace('{ assigneeRole: lead }', '{ issueLabel: "  Old Label  " }')} />)
+  expect(heads()[0]).toHaveTextContent('라벨이 Old Label 이면 → 분류')
+  await userEvent.click(heads()[0])
+  const labels = within(section()).getByLabelText('라벨')
+  expect(await within(labels).findByRole('option', { name: 'AI 개발팀' })).toBeEnabled()
+  expect(labels).toHaveValue('  Old Label  ')
+  await userEvent.selectOptions(within(section()).getByLabelText('다음'), 'plan')
+  expect(doc(onYaml.mock.lastCall![0]).start[0]).toEqual({ when: { issueLabel: '  Old Label  ' }, to: 'plan' })
+})
+
+it('대소문자와 앞뒤 공백이 다른 라벨 참조는 프로젝트 라벨 이름으로 보여 준다', async () => {
+  serveProjectLabels('Platform')
+  renderWithProviders(<Harness initial={YAML.replace('{ assigneeRole: lead }', '{ issueLabel: "  pLaTfOrM  " }')} />)
+  expect(await within(section()).findByRole('button', { name: '라벨이 Platform이면 → 분류' })).toBeInTheDocument()
+})
+
+it('역할이 없으면 아직 쓰지 않은 라벨을 먼저 추가하고 모두 쓴 뒤 처음 라벨을 쓴다', async () => {
+  serveProjectLabels('Platform', '긴급')
+  const onYaml = vi.fn()
+  const yaml = `schema: genia/workflow@1
+name: 흐름
+nodes:
+  start: { type: start, name: 시작 }
+  work: { type: human_task, name: 일, outcomes: { ok: { to: finish } } }
+  finish: { type: end, name: 끝 }
+start:
+  - { when: { issueLabel: "  pLaTfOrM  " }, to: work }
+`
+  renderWithProviders(<Harness initial={yaml} onYaml={onYaml} />)
+  const add = within(section()).getByRole('button', { name: '+ 조건' })
+  await waitFor(() => expect(add).toBeEnabled())
+  await userEvent.click(add)
+  expect(heads()[1]).toHaveTextContent('라벨이 긴급이면 → 일')
+  await userEvent.click(add)
+  expect(doc(onYaml.mock.lastCall![0]).start).toEqual([
+    { when: { issueLabel: '  pLaTfOrM  ' }, to: 'work' },
+    { when: { issueLabel: '긴급' }, to: 'work' },
+    { when: { issueLabel: 'Platform' }, to: 'work' },
+  ])
 })

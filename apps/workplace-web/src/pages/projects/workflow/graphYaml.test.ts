@@ -1322,6 +1322,62 @@ describe('graphYaml 시작 단계 편집(WP-2179)', () => {
     expect(readStartSteps(WITH_CONTEXT)[2]).toEqual({ index: 2, to: 'plan', kind: 'other' })
   })
 
+  it('라벨 조건을 목록의 순서대로 읽으며 YAML에 적힌 값을 보존한다', () => {
+    const yaml = FLOW.replace('{ assigneeRole: pm }', '{ issueLabel: "  Old Label  " }')
+    expect(readStartSteps(yaml)).toEqual([
+      { index: 0, role: 'dev', to: 'develop', kind: 'role' },
+      { index: 1, issueLabel: '  Old Label  ', to: 'plan', kind: 'label' },
+      { index: 2, role: 'qa', to: 'plan', kind: 'role' },
+    ])
+  })
+
+  it.each(['2026', 'true', '1.50'])('따옴표 없는 라벨 %s의 원문을 읽는다', (name) => {
+    const yaml = FLOW.replace('{ assigneeRole: pm }', `{ issueLabel: ${name} }`)
+
+    expect(readStartSteps(yaml)[1]).toEqual({ index: 1, issueLabel: name, to: 'plan', kind: 'label' })
+  })
+
+  it.each(['2026', 'true', '1.50'])('따옴표 없는 라벨 %s를 다른 라벨로 바꾼다', (name) => {
+    const yaml = FLOW.replace('{ assigneeRole: pm }', `{ issueLabel: ${name}, note: keep }`)
+
+    const updated = updateStartStep(yaml, 1, { issueLabel: '새 라벨' })
+
+    expect(parse(updated).start[1]).toEqual({ when: { issueLabel: '새 라벨', note: 'keep' }, to: 'plan' })
+  })
+
+  it('도착 노드를 바꿀 때 따옴표 없이 적은 숫자 라벨의 원문을 유지한다', () => {
+    const yaml = FLOW.replace('{ assigneeRole: pm }', '{ issueLabel: +0012 }')
+
+    const updated = updateStartStep(yaml, 1, { to: 'develop' })
+
+    expect(readStartSteps(updated)[1]).toEqual({ index: 1, issueLabel: '+0012', to: 'develop', kind: 'label' })
+  })
+
+  it('새 라벨 조건을 기존 시작 단계 끝에 추가한다', () => {
+    const next = addStartStep(FLOW, { issueLabel: 'AI 개발팀' }, 'plan')
+    expect(parse(next).start).toEqual([
+      { when: { assigneeRole: 'dev' }, to: 'develop' },
+      { when: { assigneeRole: 'pm' }, to: 'plan' },
+      { when: { assigneeRole: 'qa' }, to: 'plan' },
+      { when: { issueLabel: 'AI 개발팀' }, to: 'plan' },
+    ])
+  })
+
+  it('조건 종류를 바꿀 때 이전 조건 키를 지우고 모르는 키는 보존한다', () => {
+    const yaml = FLOW.replace('{ assigneeRole: pm }', '{ assigneeRole: pm, note: keep }')
+    const labeled = updateStartStep(yaml, 1, { issueLabel: 'AI 개발팀' })
+    expect(parse(labeled).start[1]).toEqual({ when: { issueLabel: 'AI 개발팀', note: 'keep' }, to: 'plan' })
+    const typed = updateStartStep(labeled, 1, { issueType: '버그' })
+    expect(parse(typed).start[1]).toEqual({ when: { issueType: '버그', note: 'keep' }, to: 'plan' })
+  })
+
+  it('알 수 없는 라벨 조건의 도착 노드를 바꿔도 라벨 값이 유지된다', () => {
+    const yaml = FLOW.replace('{ assigneeRole: pm }', '{ issueLabel: "  Old Label  " }')
+    const next = updateStartStep(yaml, 1, { to: 'develop' })
+    expect(readStartSteps(next)[1]).toEqual({ index: 1, issueLabel: '  Old Label  ', to: 'develop', kind: 'label' })
+    expect(parse(next).start[1]).toEqual({ when: { issueLabel: '  Old Label  ' }, to: 'develop' })
+  })
+
   it('updateStartStep_changesToKeepingOthersAndComment', () => {
     const next = updateStartStep(FLOW, 1, { to: 'develop' })
     expect(readStartSteps(next).map((s) => s.to)).toEqual(['develop', 'develop', 'plan'])
@@ -1330,6 +1386,7 @@ describe('graphYaml 시작 단계 편집(WP-2179)', () => {
 
   it('updateStartStep_roleOnOtherIsIgnored_andKeepsExtraKeys', () => {
     expect(updateStartStep(WITH_CONTEXT, 2, { role: 'dev' })).toBe(WITH_CONTEXT)
+    expect(updateStartStep(WITH_CONTEXT, 2, { issueLabel: 'AI 개발팀' })).toBe(WITH_CONTEXT)
     const next = updateStartStep(WITH_CONTEXT, 2, { to: 'develop' })
     expect(next).toContain('note: keep')
     expect(next).toContain('context: x')
