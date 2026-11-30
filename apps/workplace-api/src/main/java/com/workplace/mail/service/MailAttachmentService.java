@@ -200,7 +200,7 @@ public class MailAttachmentService {
   }
 
   /** 로그용 해시 앞 8자(WP-2210) — 8자 이하면 그대로. */
-  private static String shortHash(String hash) {
+  static String shortHash(String hash) {
     return hash.length() > 8 ? hash.substring(0, 8) : hash;
   }
 

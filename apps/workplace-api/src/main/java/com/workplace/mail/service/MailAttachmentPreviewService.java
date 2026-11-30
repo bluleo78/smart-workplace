@@ -15,6 +15,7 @@ import com.workplace.mail.repository.EmailAttachmentRepository.AttachmentDownloa
 import com.workplace.mail.repository.MailAttachmentPreviewRepository;
 import com.workplace.mail.repository.MailPreviewKey;
 import com.workplace.mail.service.MailAttachmentResolver.Resolved;
+import com.workplace.mail.service.MailAttachmentService.AttachmentDownload;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.FileSystems;
@@ -327,10 +328,25 @@ public class MailAttachmentPreviewService {
      * SourceFile#close} 로 지운다 — 쓰다가 실패해도 여기서 지우고 다시 던진다(평문을 남기지 않게).
      *
      * <p>바이트를 먼저 받고 임시 파일을 만든다 — provider 실패 때 지울 파일이 생기지 않게.
+     *
+     * <p>다시 받은 바이트의 sha256 이 기록된 {@code key.contentHash()} 와 다르면 변환하지 않는다(WP-2219) — 그 바이트로 변환하면 같은
+     * 해시를 공유하는 다른 첨부에 다른 내용의 미리보기가 보인다. 크기 검사·임시 파일 생성보다 먼저 판정한다 — 크기 초과(TOO_LARGE)는 공유 행에 굳히는 영구
+     * 실패라, 바뀐 바이트의 크기로 원래 바이트를 가진 다른 메일의 상태까지 덮지 않게 해시가 맞을 때만 크기를 본다.
      */
     @Override
     public SourceFile openSource() {
-      byte[] content = attachmentService.downloadForPreview(userId, ctx).content();
+      AttachmentDownload d = attachmentService.downloadForPreview(userId, ctx);
+      byte[] content = d.content();
+      String actualHash =
+          d.contentHash() != null ? d.contentHash() : MailAttachmentService.sha256Hex(content);
+      if (!key.contentHash().equals(actualHash)) {
+        // 25MB 넘는 원본은 다운로드 쪽 경고 로그(WP-2210)가 없어 여기서 남긴다 — 원인 추적용.
+        log.warn(
+            "미리보기 원본이 기록된 해시와 다름 — 변환하지 않음(WP-2219): {} fetched={}",
+            logKey(),
+            MailAttachmentService.shortHash(actualHash));
+        throw new SourceChangedException();
+      }
       if (content.length > props.maxBytes()) {
         // 실제 바이트가 상한을 넘음 — 같은 바이트는 다시 받아도 같으므로 영구 실패로 굳힌다. 평문 임시 파일도 만들지 않는다.
         throw new SourceTooLargeException(content.length);
@@ -366,7 +382,8 @@ public class MailAttachmentPreviewService {
       if (e instanceof SourceTooLargeException) {
         return new PreviewOutcome.Failed("TOO_LARGE", false);
       }
-      if (e instanceof EmailAttachmentNotFoundException) {
+      if (e instanceof EmailAttachmentNotFoundException || e instanceof SourceChangedException) {
+        // 원본이 사라졌거나(삭제·이동) 기록된 해시와 다른 바이트가 왔다(WP-2219) — 공유 행은 원래 바이트를 가진 다른 메일 때문에 굳히지 않는다.
         markSourceMissing(userId, ctx.attachmentId());
         return null;
       }
@@ -377,6 +394,15 @@ public class MailAttachmentPreviewService {
     private static final class SourceTooLargeException extends RuntimeException {
       SourceTooLargeException(long size) {
         super("미리보기 원본 크기 상한 초과: " + size + " bytes");
+      }
+    }
+
+    /**
+     * 다시 받은 원본의 해시가 기록된 해시와 다름(WP-2219) — {@link #sourceFailure} 가 요청자 한정 SOURCE_MISSING 으로 옮긴다.
+     */
+    private static final class SourceChangedException extends RuntimeException {
+      SourceChangedException() {
+        super("미리보기 원본 해시 불일치");
       }
     }
 
