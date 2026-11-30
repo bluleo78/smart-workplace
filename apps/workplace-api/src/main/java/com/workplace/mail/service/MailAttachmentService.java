@@ -199,7 +199,7 @@ public class MailAttachmentService {
   /** 캐시 blob 행·content_hash 를 기록한다(트랜잭션 안). */
   private void registerCache(
       AttachmentDownloadContext ctx, String hash, String fileRef, long sizeBytes) {
-    // ON CONFLICT DO NOTHING — 동시 경쟁 흡수. 패배 시 fileRef 는 orphan → GC 스윕 처리.
+    // ON CONFLICT DO UPDATE(마지막 접근 갱신, WP-2209) — 동시 경쟁 흡수. 패배 시 fileRef 는 orphan → GC 스윕 처리.
     blobRepo.insertIfAbsent(hash, fileRef, sizeBytes);
     // 불변 content_hash 1회 기록(이미 non-null 이면 NO-OP).
     contentAttachmentRepo.setContentHashIfNull(ctx.contentAttachmentId(), hash);

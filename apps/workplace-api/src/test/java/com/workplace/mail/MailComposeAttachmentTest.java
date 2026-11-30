@@ -847,6 +847,60 @@ class MailComposeAttachmentTest extends ExternalClientMockedTestBase {
     assertThat(b.contentType()).isEqualTo("text/plain");
   }
 
+  private static String sha256(byte[] data) {
+    try {
+      return java.util.HexFormat.of()
+          .formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(data));
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /**
+   * blob 행을 해시 오름차순으로 잠가도 email_attachment 는 입력(MIME) 순서·원래 ordinal 로 남고, 같은 바이트는 blob 행 하나를 공유한다
+   * (WP-2211). 해시가 큰 첨부를 먼저, 작은 첨부를 그다음, 큰 해시 중복을 마지막에 보낸다.
+   */
+  @Test
+  void send_reverseHashOrderAndDuplicate_keepsOrdinalAndSingleBlob() {
+    long user = TestFixtures.createHuman(dsl);
+    long accountId = smtpAccount(user);
+    byte[] a = ("WP2211-a-" + java.util.UUID.randomUUID()).getBytes(StandardCharsets.UTF_8);
+    byte[] b = ("WP2211-b-" + java.util.UUID.randomUUID()).getBytes(StandardCharsets.UTF_8);
+    String ha = sha256(a);
+    String hb = sha256(b);
+    byte[] hi = ha.compareTo(hb) > 0 ? a : b;
+    byte[] lo = hi == a ? b : a;
+    String hHi = sha256(hi);
+    String hLo = sha256(lo);
+
+    var first = upload(user, "큰해시.txt", "text/plain", hi);
+    var second = upload(user, "작은해시.txt", "text/plain", lo);
+    var third = upload(user, "큰해시-복사.txt", "text/plain", hi);
+    SendResult res =
+        composeService.send(
+            user, accountId, request(List.of(first.id(), second.id(), third.id()), null));
+
+    var rows =
+        dsl.select(CONTENT_ATTACHMENT.FILENAME, CONTENT_ATTACHMENT.CONTENT_HASH)
+            .from(EMAIL_ATTACHMENT)
+            .join(CONTENT_ATTACHMENT)
+            .on(CONTENT_ATTACHMENT.ID.eq(EMAIL_ATTACHMENT.CONTENT_ATTACHMENT_ID))
+            .where(EMAIL_ATTACHMENT.MESSAGE_ID.eq(res.localMessageId()))
+            .orderBy(EMAIL_ATTACHMENT.ORDINAL)
+            .fetch();
+    assertThat(rows).hasSize(3);
+    assertThat(rows.get(0).value1()).isEqualTo("큰해시.txt");
+    assertThat(rows.get(0).value2()).isEqualTo(hHi);
+    assertThat(rows.get(1).value1()).isEqualTo("작은해시.txt");
+    assertThat(rows.get(1).value2()).isEqualTo(hLo);
+    assertThat(rows.get(2).value1()).isEqualTo("큰해시-복사.txt");
+    assertThat(rows.get(2).value2()).isEqualTo(hHi);
+    assertThat(dsl.fetchCount(MAIL_ATTACHMENT_BLOB, MAIL_ATTACHMENT_BLOB.CONTENT_HASH.eq(hHi)))
+        .isEqualTo(1);
+    assertThat(dsl.fetchCount(MAIL_ATTACHMENT_BLOB, MAIL_ATTACHMENT_BLOB.CONTENT_HASH.eq(hLo)))
+        .isEqualTo(1);
+  }
+
   /** 오래 열지 않아도(TTL 지남) 보낸 메일 첨부 blob 은 GC 가 지우지 않는다 — 다시 받을 원본 서버 좌표가 없는 유일한 사본이다. */
   @Test
   void sentAttachmentBlob_survivesTtlSweep() {

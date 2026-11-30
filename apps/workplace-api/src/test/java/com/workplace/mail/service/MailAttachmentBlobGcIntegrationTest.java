@@ -15,10 +15,13 @@ import com.workplace.mail.repository.MailAttachmentBlobRepository;
 import com.workplace.mail.repository.MailAttachmentPreviewRepository;
 import com.workplace.mail.repository.MailPreviewKey;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.PostgresTestContainer;
 import com.workplace.support.TestFixtures;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.sql.Connection;
+import java.sql.DriverManager;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -27,8 +30,11 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -50,8 +56,12 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
 
   private static final long T = 1L;
 
-  /** 경합 테스트에서 다른 스레드가 행 잠금을 쥐는 시간(ms) — 스윕 시작이 늦어도 삭제 문장이 잠금을 기다리게 넉넉히 둔다. */
-  private static final long LOCK_HOLD_MS = 3000L;
+  /**
+   * 경합 테스트에서 다른 스레드가 행 잠금을 쥘 수 있는 최대 시간(ms). 스윕이 끝나면 바로 놓으므로 정상 경로는 이만큼 기다리지 않는다 — GC 가 잠긴 행을
+   * 기다리면(회귀) 이 시간이 지나야 잠금이 풀려 「스윕이 끝나기 전에 잠금 시간이 다 됨」으로 잡힌다(WP-2211). 걸린 시간을 재지 않아 느린 CI 에서도 흔들리지
+   * 않는다.
+   */
+  private static final long LOCK_HOLD_MS = 10_000L;
 
   @Autowired private MailAttachmentBlobGcSweeper sweeper;
   @Autowired private MailAttachmentBlobRepository blobRepo;
@@ -389,7 +399,8 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
   }
 
   /**
-   * 대상을 고른 뒤 다른 트랜잭션이 blob 을 접근(touch)하면, 삭제 문장이 그 잠금을 기다렸다가 바뀐 행으로 조건을 다시 봐서 지우지 않아야 한다(WP-2209).
+   * 다른 트랜잭션이 blob 을 접근(touch)해 행 잠금을 쥐고 있으면, GC 는 그 행을 기다리지 않고 건너뛰어 지우지 않아야 한다(WP-2209 → WP-2211 부터
+   * 건너뜀).
    *
    * <p>예전 구현은 SELECT 가 잠금 없이 대상을 고르고 id DELETE 가 잠금을 기다린 뒤 그대로 지워, 방금 쓰인 blob 의 행·파일을 잃었다.
    */
@@ -416,9 +427,9 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
       TenantContext.clear();
     }
 
-    // 다른 스레드가 touch 로 행 잠금을 쥔 채 기다렸다가 커밋하는 동안 스윕한다 — 삭제 문장이 그 커밋을 기다렸다가 바뀐 행으로 조건을 다시 본다.
-    long elapsedMs = sweepWhileLocked(() -> blobRepo.touch(hash));
-    assertThat(elapsedMs).as("삭제 문장이 touch 잠금을 실제로 기다렸어야 경합을 시험한 것").isGreaterThanOrEqualTo(1000L);
+    // 다른 스레드가 touch 로 행 잠금을 쥔 채 기다렸다가 커밋하는 동안 스윕한다 — GC 는 잠긴 행을 기다리지 않고 건너뛴다(WP-2211).
+    boolean skipped = sweepWhileLocked(() -> blobRepo.touch(hash));
+    assertThat(skipped).as("GC 는 잠긴 행을 기다리지 않고 건너뛴다(WP-2211)").isTrue();
 
     TenantContext.set(T);
     try {
@@ -431,10 +442,10 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
 
   /**
    * 참조가 0 인 blob 을 다른 트랜잭션이 touch 하고 같은 트랜잭션에서 그 해시를 새로 참조하면(보낸 메일 기록 {@code
-   * MailSentAttachmentRecorder.record} 의 순서), 삭제 문장이 그 잠금을 기다렸다가 지우지 않아야 한다(WP-2209 리뷰 지적).
+   * MailSentAttachmentRecorder.record} 의 순서), GC 는 그 잠긴 행을 건너뛰어 지우지 않아야 한다(WP-2209 리뷰 지적 → WP-2211
+   * 부터 건너뜀).
    *
-   * <p>바깥 조건의 NOT EXISTS 는 삭제 문장의 스냅숏으로 판정돼 방금 커밋된 참조가 보이지 않는다. 그래서 참조 0 쪽도 최근 접근이 없을 때만 대상으로 삼아,
-   * touch 로 바뀐 행이 다시 판정에서 빠지게 한다.
+   * <p>잠금이 풀린 뒤 회차에서는 touch 로 바뀐 마지막 접근이 참조 0 유예에 걸리고 새 참조도 보여 판정에서 빠진다.
    */
   @Test
   @DisplayName("참조 0 blob 을 고른 뒤 touch·새 참조가 생기면 행과 파일이 남는다")
@@ -443,7 +454,7 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
     final String hash = "race-ref0-gc-hash-" + System.nanoTime();
     String ref = seedAgedUnreferencedBlob(hash);
 
-    long elapsedMs =
+    boolean skipped =
         sweepWhileLocked(
             () -> {
               // 보낸 메일 기록처럼 touch 뒤 같은 트랜잭션에서 그 해시를 참조하는 첨부를 만든다.
@@ -451,16 +462,16 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
               seedReferencingContent(hash);
             });
 
-    assertRaceSurvived(hash, ref, elapsedMs);
+    assertRaceSurvived(hash, ref, skipped);
   }
 
   /**
    * 참조가 0 인 blob 과 같은 바이트를 새 첨부가 저장해 {@code insertIfAbsent} 로 같은 해시를 다시 등록하고 그 해시를 참조하면(첫 다운로드
-   * {@code MailAttachmentService.registerCache}·보낸 메일 기록의 새 파일 갈래), 삭제 문장이 그 행 잠금을 기다렸다가 지우지 않아야
-   * 한다(WP-2209 리뷰 반려 — 이슈 본문의 바로 그 경합).
+   * {@code MailAttachmentService.registerCache}·보낸 메일 기록의 새 파일 갈래), GC 는 그 잠긴 행을 건너뛰어 지우지 않아야
+   * 한다(WP-2209 리뷰 반려 — 이슈 본문의 바로 그 경합, WP-2211 부터 건너뜀).
    *
-   * <p>등록이 「충돌 시 아무것도 안 함」이면 행을 건드리지 않아 다시 판정이 일어나지 않는다. 그래서 등록 충돌 때도 마지막 접근 시각을 갱신해(행 잠금) touch 와
-   * 같은 유예 경로에 태운다.
+   * <p>등록이 「충돌 시 아무것도 안 함」이면 행을 잠그지 않아 GC 가 건너뛰지 않는다. 그래서 등록 충돌 때도 마지막 접근 시각을 갱신해(행 잠금) touch 와 같은
+   * 경로에 태운다.
    */
   @Test
   @DisplayName("참조 0 blob 을 고른 뒤 같은 해시가 다시 등록·참조되면 행과 파일이 남는다")
@@ -469,7 +480,7 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
     final String hash = "race-reinsert-gc-hash-" + System.nanoTime();
     String ref = seedAgedUnreferencedBlob(hash);
 
-    long elapsedMs =
+    boolean skipped =
         sweepWhileLocked(
             () -> {
               // 새 첨부가 같은 바이트를 저장한 뒤 등록하고(충돌 — 기존 행) 그 해시를 참조한다.
@@ -477,7 +488,130 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
               seedReferencingContent(hash);
             });
 
-    assertRaceSurvived(hash, ref, elapsedMs);
+    assertRaceSurvived(hash, ref, skipped);
+  }
+
+  /**
+   * 여러 blob 을 차례로 잠그는 트랜잭션(보낸 메일 기록 {@code MailSentAttachmentRecorder.record} — A 를 touch 한 뒤 B 를
+   * touch·등록)과 GC 묶음 삭제가 동시에 돌아도 교착(40P01)이 나지 않아야 한다(WP-2211).
+   *
+   * <p>예전 한 문장 DELETE 는 먼저 읽힌 B 를 잠근 뒤 A 에서 기록 트랜잭션을 기다리고, 기록 트랜잭션은 B 에서 DELETE 를 기다려 교착 고리가 생겼다. 그
+   * 문장은 (tenant_id, content_hash) 고유 인덱스를 따라 해시 순서로 행을 읽으므로, B 의 해시가 A 보다 앞서게 짓고 먼저 시드해(힙·id 순서로도
+   * 앞) 어느 계획이든 B 가 먼저 잠기게 한다. 기록 쪽은 GC 가 끝났거나 잠금 대기에 들어간 것을 {@code pg_stat_activity} 로 확인한 뒤에야 B 를
+   * 건드린다 — 고정 대기 없이 두 순서를 정확히 맞춘다.
+   */
+  @Test
+  @DisplayName("여러 blob 을 잠그는 트랜잭션과 GC 묶음 삭제가 교착하지 않는다")
+  void 여러_blob_을_잠그는_트랜잭션과_GC_묶음_삭제가_교착하지_않는다() throws Exception {
+    TenantContext.clear();
+    long seq = System.nanoTime();
+    // B 의 해시를 A 보다 앞서게 짓는다("1" < "2") — 수정 전 DELETE 가 해시 인덱스 순서로 읽어 B 를 먼저 잠그게.
+    final String hashB = "deadlock-gc-hash-" + seq + "-1";
+    final String hashA = "deadlock-gc-hash-" + seq + "-2";
+    // B 를 먼저 넣어 힙(그리고 id·마지막 접근) 순서에서도 앞에 둔다 — 계획이 바뀌어도 B 가 먼저 읽히게.
+    seedAgedUnreferencedBlob(hashB);
+    String refA = seedAgedUnreferencedBlob(hashA);
+
+    AtomicReference<Throwable> recorderError = new AtomicReference<>();
+    AtomicReference<Throwable> gcError = new AtomicReference<>();
+    AtomicReference<String> restoredRefB = new AtomicReference<>();
+    CountDownLatch touchedA = new CountDownLatch(1);
+    CountDownLatch proceed = new CountDownLatch(1);
+
+    // 기록 트랜잭션: A 를 잠근 채 메인 신호를 기다렸다가 B 를 touch(없으면 다시 저장·등록) 하고 커밋 — record() 의 갈래와 같다.
+    Thread recorder =
+        new Thread(
+            () -> {
+              TenantContext.set(T); // 스레드 로컬이라 이 스레드에서 따로 세운다
+              try {
+                new TransactionTemplate(txManager)
+                    .executeWithoutResult(
+                        status -> {
+                          blobRepo.touch(hashA);
+                          touchedA.countDown();
+                          try {
+                            if (!proceed.await(15, TimeUnit.SECONDS)) {
+                              throw new IllegalStateException("메인 신호를 받지 못함");
+                            }
+                          } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException(e);
+                          }
+                          if (!blobRepo.touch(hashB)) {
+                            String ref = blobStore.store(T, hashB, "racy".getBytes());
+                            restoredRefB.set(ref);
+                            blobRepo.insertIfAbsent(hashB, ref, 4L);
+                          }
+                        });
+              } catch (Throwable t) {
+                recorderError.set(t);
+              } finally {
+                touchedA.countDown();
+                TenantContext.clear();
+              }
+            });
+    Thread gc =
+        new Thread(
+            () -> {
+              try {
+                sweep();
+              } catch (Throwable t) {
+                gcError.set(t);
+              }
+            });
+
+    recorder.start();
+    // 테스트 풀은 최대 2개라 기록·GC 두 스레드가 다 쓴다 — 대기 관측은 풀 밖의 소유자 롤 커넥션으로 한다(RowLockWaits 와 같은 이유).
+    var db = PostgresTestContainer.INSTANCE;
+    try (Connection observer =
+        DriverManager.getConnection(db.getJdbcUrl(), db.getUsername(), db.getPassword())) {
+      assertThat(touchedA.await(10, TimeUnit.SECONDS)).as("기록 트랜잭션이 A 를 잠가야 함").isTrue();
+      gc.start();
+      // GC 가 끝나거나 blob 잠금 대기에 들 때까지 50ms 간격으로 본다(최대 10초).
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (gc.isAlive() && !blobLockWaitExists(observer) && System.nanoTime() < deadline) {
+        Thread.sleep(50);
+      }
+    } finally {
+      proceed.countDown();
+      recorder.join(30_000);
+      gc.join(30_000); // 시작 전 스레드의 join 은 바로 돌아온다
+    }
+    assertThat(recorder.isAlive()).as("기록 스레드가 끝나야 함").isFalse();
+    assertThat(gc.isAlive()).as("GC 스레드가 끝나야 함").isFalse();
+    if (restoredRefB.get() != null) {
+      seededFileRefs.add(restoredRefB.get()); // 다시 저장한 B 파일도 정리
+    }
+
+    assertThat(recorderError.get()).as("기록 트랜잭션은 교착(40P01) 없이 끝나야 함").isNull();
+    assertThat(gcError.get()).as("GC 는 교착(40P01) 없이 끝나야 함").isNull();
+    TenantContext.set(T);
+    try {
+      assertThat(blobRepo.findByHash(hashA)).as("기록 트랜잭션이 잠근 A 행은 남아야 함").isPresent();
+      // 지워졌다면 기록 트랜잭션이 다시 등록했으므로 어느 쪽이든 행이 있어야 한다.
+      assertThat(blobRepo.findByHash(hashB)).as("B 행은 남았거나 다시 등록돼야 함").isPresent();
+    } finally {
+      TenantContext.clear();
+    }
+    assertThat(Files.exists(blobStore.resolve(refA))).as("A 파일은 남아야 함").isTrue();
+  }
+
+  /**
+   * 이 DB 에서 다른 세션이 blob 표 문장으로(소유자 롤 관측 커넥션이라 모든 세션의 대기가 보인다) 행 잠금을 기다리는지 본다 — 다른 스케줄 작업의 무관한 대기에
+   * 속지 않게 blob 표를 건드리는 활성 문장만 센다.
+   */
+  private static boolean blobLockWaitExists(Connection observer) {
+    return DSL.using(observer, SQLDialect.POSTGRES)
+        .fetchExists(
+            DSL.selectOne()
+                .from(DSL.table(DSL.name("pg_catalog", "pg_stat_activity")))
+                .where(DSL.field(DSL.name("wait_event_type")).eq("Lock"))
+                .and(DSL.field(DSL.name("state")).eq("active"))
+                .and(DSL.field(DSL.name("datname")).eq(DSL.field("current_database()")))
+                .and(DSL.field(DSL.name("pid")).ne(DSL.field("pg_backend_pid()")))
+                .and(
+                    DSL.field(DSL.name("query"), String.class)
+                        .likeIgnoreCase("%mail_attachment_blob%")));
   }
 
   /**
@@ -503,9 +637,9 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
     return ref;
   }
 
-  /** 경합 테스트 공통 단언 — 삭제 문장이 잠금을 실제로 기다렸고(경합을 시험함), 그 뒤에도 행·파일이 남았다. */
-  private void assertRaceSurvived(String hash, String ref, long elapsedMs) {
-    assertThat(elapsedMs).as("삭제 문장이 잠금을 실제로 기다렸어야 경합을 시험한 것").isGreaterThanOrEqualTo(1000L);
+  /** 경합 테스트 공통 단언 — GC 가 잠긴 행을 기다리지 않고 건너뛰었고(WP-2211), 그 뒤에도 행·파일이 남았다. */
+  private void assertRaceSurvived(String hash, String ref, boolean skipped) {
+    assertThat(skipped).as("GC 는 잠긴 행을 기다리지 않고 건너뛴다(WP-2211)").isTrue();
     TenantContext.set(T);
     try {
       assertThat(blobRepo.findByHash(hash)).as("새로 참조된 blob 행은 남아야 함").isPresent();
@@ -516,12 +650,17 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
   }
 
   /**
-   * 다른 스레드에서 한 트랜잭션으로 {@code writesInTx}(blob 행을 잠그는 쓰기 — touch·등록 등)를 한 뒤 {@link #LOCK_HOLD_MS} 동안
-   * 잠금을 쥐었다가 커밋한다. 그 잠금 구간 안에서 스윕을 돌려 스윕에 걸린 시간(ms)을 돌려준다 — 시간이 잠금 구간에 가까우면 삭제 문장이 실제로 잠금을 기다린 것이다.
+   * 다른 스레드에서 한 트랜잭션으로 {@code writesInTx}(blob 행을 잠그는 쓰기 — touch·등록 등)를 한 뒤, 스윕이 끝날 때까지(최대 {@link
+   * #LOCK_HOLD_MS}) 잠금을 쥐었다가 커밋한다. 그 잠금 구간 안에서 스윕을 돌린다.
+   *
+   * @return 스윕이 잠금을 쥔 채로 끝났는지 — true 면 GC 가 잠긴 행을 기다리지 않고 건너뛴 것이다. GC 가 기다리면 스윕이 끝나지 않아 잠금 시간이 다 된
+   *     뒤에야 커밋되므로 false 다(WP-2211). 시간을 재지 않아 느린 실행에도 흔들리지 않는다.
    */
-  private long sweepWhileLocked(Runnable writesInTx) throws InterruptedException {
+  private boolean sweepWhileLocked(Runnable writesInTx) throws InterruptedException {
     AtomicReference<Throwable> toucherError = new AtomicReference<>();
     CountDownLatch locked = new CountDownLatch(1);
+    CountDownLatch swept = new CountDownLatch(1);
+    AtomicBoolean releasedBySweep = new AtomicBoolean();
     Thread toucher =
         new Thread(
             () -> {
@@ -533,7 +672,8 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
                           writesInTx.run();
                           locked.countDown();
                           try {
-                            Thread.sleep(LOCK_HOLD_MS);
+                            // 스윕이 끝났다는 신호를 받아야 놓는다 — 시간 안에 못 받으면 GC 가 이 잠금을 기다린 것이다.
+                            releasedBySweep.set(swept.await(LOCK_HOLD_MS, TimeUnit.MILLISECONDS));
                           } catch (InterruptedException e) {
                             Thread.currentThread().interrupt();
                           }
@@ -546,17 +686,15 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
               }
             });
     toucher.start();
-    long elapsedMs;
     try {
       assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
-      long start = System.nanoTime();
       sweep();
-      elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
     } finally {
+      swept.countDown();
       toucher.join();
     }
     assertThat(toucherError.get()).as("touch 스레드는 예외 없이 끝나야 함").isNull();
-    return elapsedMs;
+    return releasedBySweep.get();
   }
 
   /**
