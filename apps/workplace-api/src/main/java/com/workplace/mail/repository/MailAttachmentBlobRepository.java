@@ -54,8 +54,12 @@ public class MailAttachmentBlobRepository {
   }
 
   /**
-   * blob 등록. ON CONFLICT (tenant_id, content_hash) DO NOTHING — 동시 재fetch 가 같은 hash 를 동시에 쓰는 경쟁을
-   * 흡수(본문 dedup 과 동일 패턴). 패배한 호출자는 이후 findByHash 로 승자 file_ref 를 쓴다.
+   * blob 등록. 같은 (tenant_id, content_hash) 가 이미 있으면 file_ref 는 그대로 두고 마지막 접근 시각만 갱신한다 — 동시 재fetch 가
+   * 같은 hash 를 동시에 쓰는 경쟁을 흡수(본문 dedup 과 동일 패턴)하고, 패배한 호출자는 이후 findByHash 로 승자 file_ref 를 쓴다.
+   *
+   * <p>충돌 때 갱신하는 이유(WP-2209): 호출자는 곧 이 해시를 새로 참조한다. 아무것도 안 하면 행을 잠그지 않아, 이 blob 을 참조 0 으로 고른 GC 삭제
+   * 문장이 다시 판정하지 않고(NOT EXISTS 는 문장 스냅숏이라 새 참조가 안 보인다) 지운다. 갱신하면 {@link #touch} 처럼 행을 잠가 삭제 문장이 커밋을
+   * 기다렸다가 바뀐 행으로 다시 판정하고, 최근 접근 유예에 걸려 남는다.
    */
   public void insertIfAbsent(String contentHash, String fileRef, long sizeBytes) {
     dsl.insertInto(MAIL_ATTACHMENT_BLOB)
@@ -63,7 +67,8 @@ public class MailAttachmentBlobRepository {
         .set(MAIL_ATTACHMENT_BLOB.FILE_REF, fileRef)
         .set(MAIL_ATTACHMENT_BLOB.SIZE_BYTES, sizeBytes)
         .onConflict(MAIL_ATTACHMENT_BLOB.TENANT_ID, MAIL_ATTACHMENT_BLOB.CONTENT_HASH)
-        .doNothing()
+        .doUpdate()
+        .set(MAIL_ATTACHMENT_BLOB.LAST_ACCESSED_AT, DSL.currentOffsetDateTime())
         .execute();
   }
 

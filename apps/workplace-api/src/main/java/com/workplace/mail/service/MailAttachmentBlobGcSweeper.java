@@ -18,7 +18,9 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
+import org.jooq.Condition;
 import org.jooq.DSLContext;
+import org.jooq.Field;
 import org.jooq.impl.DSL;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -35,11 +37,12 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li><b>TTL 만료</b>: {@code now - last_accessed_at > ttl-days} — 장기 미사용 blob 퇴거. 단 로컬 보낸
  *       메일(imap_uid· provider_message_id 모두 NULL)의 첨부가 참조하는 blob 은 제외한다(WP-574) — 원본 서버에서 다시 받을 좌표가
  *       없어 blob 이 유일한 사본이다. 그 메일이 지워지면 아래 refcount-0 으로 지운다.
- *   <li><b>refcount-0</b>: 해당 hash 를 참조하는 content_attachment 가 없는 경우 — content GC 후 남은 고아 blob.
+ *   <li><b>refcount-0</b>: 해당 hash 를 참조하는 content_attachment 가 없고 마지막 접근에서 1시간이 지난 경우 — content GC
+ *       후 남은 고아 blob(최근 접근 유예는 WP-2209 — 접근과 함께 새로 참조되는 경합 방지).
  * </ol>
  *
- * <p>삭제 순서: DB 행 삭제(트랜잭션) → 디스크 파일 삭제(커밋 후 best-effort). 파일 삭제 실패는 경고 로그만(고아 파일은 orphan-file 백스톱이
- * 재정리).
+ * <p>삭제 순서: 한 문장 DELETE ... RETURNING 으로 조건을 다시 확인하며 DB 행 삭제(트랜잭션) → 지운 행의 디스크 파일 삭제(커밋 후
+ * best-effort). 파일 삭제 실패는 경고 로그만(고아 파일은 orphan-file 백스톱이 재정리).
  *
  * <p>추가로 {@code baseDir/tenant-{id}/mail} 디렉터리를 walk 하여 DB 행 없이 남은 고아 파일을 정리하는 백스톱 스윕을 수행한다(mtime
  * 1시간 이상 경과한 파일만 — in-flight store 와의 레이스 방지). baseDir 는 통합 스토리지 루트라 반드시 mail 세그먼트로 한정해야 한다 — 다른 모듈
@@ -55,8 +58,12 @@ public class MailAttachmentBlobGcSweeper {
   /** 1시간 이상 경과한 고아 파일만 백스톱 삭제(in-flight store 레이스 방지). */
   private static final long ORPHAN_FILE_MIN_AGE_SECONDS = 3600L;
 
-  /** TTL 만료·refcount-0 blob 을 담는 내부 레코드. */
-  record BlobRow(long id, String fileRef) {}
+  /**
+   * 참조 0 blob 도 마지막 접근에서 이만큼 지나야 지운다(WP-2209). 보낸 메일 기록은 기존 blob 을 touch 한 뒤 같은 트랜잭션에서 그 해시를 새로
+   * 참조하는데, 삭제 문장이 그 잠금을 기다렸다 다시 판정할 때 NOT EXISTS 는 문장 스냅숏으로 봐서 새 참조가 보이지 않는다. 방금 접근된 행은 이 유예에 걸려
+   * 판정에서 빠지므로 쓰이게 된 blob 을 지우지 않는다. 트랜잭션 하나보다 넉넉히 길게 둔다.
+   */
+  private static final long UNREFERENCED_GRACE_SECONDS = 3600L;
 
   private final TenantScopedRunner tenantRunner;
   private final DSLContext dsl;
@@ -109,9 +116,9 @@ public class MailAttachmentBlobGcSweeper {
    * <p>순서:
    *
    * <ol>
-   *   <li>삭제 대상(doomed) 수집 — TTL 초과 OR refcount-0 (트랜잭션, 묶음 크기만큼).
-   *   <li>DB 행 id 로 삭제 (트랜잭션).
-   *   <li>디스크 파일 삭제 (커밋 후 best-effort). 1~3 을 모은 수가 묶음 크기 미만이 될 때까지 되풀이한다(WP-2205).
+   *   <li>TTL 초과 OR refcount-0 인 행을 한 문장으로 골라 지우고 지운 file_ref 를 돌려받는다 (트랜잭션, 묶음 크기만큼 — 조건을 지우는 문장에서
+   *       다시 확인).
+   *   <li>디스크 파일 삭제 (커밋 후 best-effort, 지운 행의 파일만). 1~2 를 지운 수가 0 이 될 때까지 되풀이한다(WP-2205·2209).
    *   <li>orphan-file 백스톱 스윕.
    *   <li>참조가 0 인 미리보기(WP-432) 행 삭제와 파일 삭제(같은 트랜잭션 — 행 잠금을 쥔 채).
    * </ol>
@@ -121,15 +128,26 @@ public class MailAttachmentBlobGcSweeper {
   }
 
   /**
-   * {@link #sweepTenant()} 의 묶음 크기 지정판(테스트용). 1·2·3 단계를 묶음 크기만큼씩, 모은 수가 묶음 크기 미만이 될 때까지 되풀이한다 — 대상이
-   * 밀려도 한 문장이 스케줄러 문장 제한(30초)에 걸리지 않게(WP-2205). 묶음마다 짧은 트랜잭션·커밋 뒤 파일 삭제 규칙은 그대로다.
+   * {@link #sweepTenant()} 의 묶음 크기 지정판(테스트용). 1·2 단계를 묶음 크기만큼씩, 지운 수가 0 이 될 때까지 되풀이한다 — 대상이 밀려도 한
+   * 문장이 스케줄러 문장 제한(30초)에 걸리지 않게(WP-2205). 묶음마다 짧은 트랜잭션·커밋 뒤 파일 삭제 규칙은 그대로다.
+   *
+   * <p>삭제 문장이 조건을 다시 봐서 고른 행 일부를 건너뛰면 묶음이 덜 차므로, 묶음 크기 미만에서 멈추는 {@link TenantScopedRunner#drain} 대신
+   * {@link TenantScopedRunner#drainUntilEmpty} 를 쓴다 — 멈추면 남은 대상이 다음 회차(1시간 뒤)로 밀린다(WP-2209).
    */
   void sweepTenant(int batchSize) {
     Long tenantId = TenantContext.get();
-    OffsetDateTime cutoff = OffsetDateTime.now().minusDays(ttlDays);
+    // 기준 시각은 DB 시계로 잡는다(묶음 트랜잭션의 now()) — touch·등록이 마지막 접근을 DB 시계로 쓰므로, 앱 서버 시계가 앞서면 유예가 줄어
+    // 방금 접근된 행이 다시 대상이 된다(WP-2209 리뷰).
+    Field<OffsetDateTime> ttlCutoff =
+        DSL.field("now() - (? * interval '1 day')", OffsetDateTime.class, ttlDays);
+    Field<OffsetDateTime> unreferencedCutoff =
+        DSL.field(
+            "now() - (? * interval '1 second')", OffsetDateTime.class, UNREFERENCED_GRACE_SECONDS);
 
-    // 묶음 크기 검증·반복은 러너 도우미가 한다(1 미만이면 거부).
-    int total = TenantScopedRunner.drain(batchSize, size -> evictBatch(cutoff, size));
+    // 묶음 크기 검증(1 미만 거부)·반복은 러너 도우미가 한다.
+    int total =
+        TenantScopedRunner.drainUntilEmpty(
+            batchSize, size -> evictBatch(ttlCutoff, unreferencedCutoff, size));
 
     if (total > 0) {
       log.info("테넌트 {} 첨부 blob {} 건 evict(TTL/refcount-0)", tenantId, total);
@@ -143,53 +161,74 @@ public class MailAttachmentBlobGcSweeper {
   }
 
   /**
-   * 한 묶음(최대 {@code limit} 건)의 TTL 만료·refcount-0 blob 을 퇴거한다 — 1) 대상 수집(트랜잭션) 2) DB 행 삭제(트랜잭션) 3) 커밋
-   * 뒤 디스크 파일 삭제(best-effort).
+   * 한 묶음(최대 {@code limit} 건)의 TTL 만료·refcount-0 blob 을 퇴거한다 — 한 트랜잭션·한 문장으로 행을 지우고, 커밋 뒤 <b>지운
+   * 행의</b> 디스크 파일만 지운다(best-effort).
    *
-   * @return 이 묶음에서 모은 대상 수 — {@code limit} 미만이면 남은 대상이 없다
+   * <p>대상을 먼저 골라 두고 나중에 id 로 지우면, 그 사이 캐시 적중({@code touch})이나 새 content_attachment 참조로 쓰이게 된 blob
+   * 까지 지운다. 그래서 고르기와 지우기를 한 문장({@code DELETE ... WHERE id IN (SELECT ... LIMIT n) AND <대상 조건>
+   * RETURNING file_ref})으로 합친다. 바깥 WHERE 에 같은 조건을 또 두는 이유: READ COMMITTED 에서 다른 트랜잭션의 행 잠금을 기다린 행은
+   * 그 트랜잭션이 커밋한 뒤 바뀐 행으로 바깥 조건을 다시 판정한다. 다만 다시 판정할 때도 NOT EXISTS 하위 질의는 문장 스냅숏으로 보므로, 같은 트랜잭션이 행과
+   * 함께 커밋한 새 참조는 보이지 않는다 — 그래서 참조 0 쪽에도 최근 접근 유예({@code last_accessed_at < unreferencedCutoff})를
+   * 두어, 방금 접근된 행은 두 갈래 모두에서 빠지게 한다. 새 참조를 만드는 경로는 모두 그 전에 blob 행을 갱신한다 — 캐시 적중·보낸 메일 재사용은 {@code
+   * touch}, 같은 바이트의 새 저장은 {@code insertIfAbsent}(충돌 시 마지막 접근 갱신). 그래서 이 경합은 닫힌다. blob 행을 건드리지 않고
+   * 참조만 만드는 경로를 새로 더하면 이 보장이 깨지므로, 그런 경로는 먼저 touch·등록을 거쳐야 한다.
+   *
+   * @return 이 묶음에서 지운 행 수 — 0 이면 남은 대상이 없다
    */
-  private int evictBatch(OffsetDateTime cutoff, int limit) {
-    // 1) 삭제 대상 blob(id, file_ref) 수집 — TTL 초과(로컬 보낸 메일 사본 제외, WP-574) OR refcount-0.
-    //    로컬 보낸 메일 판별은 사용량 집계(drive 쿼터)와 같은 MailBlobConditions.localSent() 를 쓴다.
-    //    묶음 크기로 잘라 한 문장이 문장 제한 안에 끝나게 한다(WP-2205).
-    List<BlobRow> doomed =
+  private int evictBatch(
+      Field<OffsetDateTime> ttlCutoff, Field<OffsetDateTime> unreferencedCutoff, int limit) {
+    // 묶음 크기로 잘라 한 문장이 문장 제한 안에 끝나게 한다(WP-2205).
+    List<String> deletedRefs =
         txTemplate.execute(
             status ->
-                dsl.select(MAIL_ATTACHMENT_BLOB.ID, MAIL_ATTACHMENT_BLOB.FILE_REF)
-                    .from(MAIL_ATTACHMENT_BLOB)
+                dsl.deleteFrom(MAIL_ATTACHMENT_BLOB)
                     .where(
-                        MAIL_ATTACHMENT_BLOB
-                            .LAST_ACCESSED_AT
-                            .lt(cutoff)
-                            .and(MailBlobConditions.localSent().not())
-                            .or(
-                                DSL.notExists(
-                                    dsl.selectOne()
-                                        .from(CONTENT_ATTACHMENT)
-                                        .where(
-                                            CONTENT_ATTACHMENT.CONTENT_HASH.eq(
-                                                MAIL_ATTACHMENT_BLOB.CONTENT_HASH)))))
-                    .limit(limit)
-                    .fetch(r -> new BlobRow(r.value1(), r.value2())));
+                        MAIL_ATTACHMENT_BLOB.ID.in(
+                            dsl.select(MAIL_ATTACHMENT_BLOB.ID)
+                                .from(MAIL_ATTACHMENT_BLOB)
+                                .where(doomed(ttlCutoff, unreferencedCutoff))
+                                .limit(limit)))
+                    .and(doomed(ttlCutoff, unreferencedCutoff))
+                    .returning(MAIL_ATTACHMENT_BLOB.FILE_REF)
+                    .fetch(MAIL_ATTACHMENT_BLOB.FILE_REF));
 
-    if (doomed == null || doomed.isEmpty()) {
+    if (deletedRefs == null || deletedRefs.isEmpty()) {
       return 0;
     }
 
-    // 2) DB 행 삭제(tx).
-    List<Long> ids = doomed.stream().map(BlobRow::id).toList();
-    txTemplate.executeWithoutResult(
-        s -> dsl.deleteFrom(MAIL_ATTACHMENT_BLOB).where(MAIL_ATTACHMENT_BLOB.ID.in(ids)).execute());
-
-    // 3) 디스크 파일 삭제(커밋 후 best-effort).
-    for (BlobRow b : doomed) {
+    // 커밋 뒤 지운 행의 디스크 파일만 삭제(best-effort).
+    for (String fileRef : deletedRefs) {
       try {
-        blobStore.delete(b.fileRef());
+        blobStore.delete(fileRef);
       } catch (Exception e) {
-        log.warn("첨부 blob 파일 삭제 실패(best-effort) — fileRef={}", b.fileRef(), e);
+        log.warn("첨부 blob 파일 삭제 실패(best-effort) — fileRef={}", fileRef, e);
       }
     }
-    return doomed.size();
+    return deletedRefs.size();
+  }
+
+  /**
+   * 퇴거 대상 조건 — TTL 초과(로컬 보낸 메일 사본 제외, WP-574) OR (refcount-0 AND 최근 접근 유예 지남, WP-2209). 로컬 보낸 메일
+   * 판별은 사용량 집계(drive 쿼터)와 같은 {@link MailBlobConditions#localSent()} 를 쓴다. 안쪽 선택과 바깥 삭제 조건이 같은 판정을
+   * 쓰도록 한 곳에 둔다.
+   */
+  private Condition doomed(
+      Field<OffsetDateTime> ttlCutoff, Field<OffsetDateTime> unreferencedCutoff) {
+    return MAIL_ATTACHMENT_BLOB
+        .LAST_ACCESSED_AT
+        .lt(ttlCutoff)
+        .and(MailBlobConditions.localSent().not())
+        .or(
+            MAIL_ATTACHMENT_BLOB
+                .LAST_ACCESSED_AT
+                .lt(unreferencedCutoff)
+                .and(
+                    DSL.notExists(
+                        dsl.selectOne()
+                            .from(CONTENT_ATTACHMENT)
+                            .where(
+                                CONTENT_ATTACHMENT.CONTENT_HASH.eq(
+                                    MAIL_ATTACHMENT_BLOB.CONTENT_HASH)))));
   }
 
   /**

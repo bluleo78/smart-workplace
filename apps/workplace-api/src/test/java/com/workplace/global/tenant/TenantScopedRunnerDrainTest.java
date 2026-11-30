@@ -133,6 +133,23 @@ class TenantScopedRunnerDrainTest extends IntegrationTestBase {
     assertThat(countRuns()).isEqualTo(4);
   }
 
+  /** 「0 까지」판은 묶음이 덜 차도 멈추지 않고 0 이 나올 때까지 돈다(WP-2209 — 다시 확인해 건너뛴 행이 있는 묶음). */
+  @Test
+  void drainUntilEmpty_partialBatch_keepsGoingUntilZero() {
+    int[] results = {2, 3, 1, 0};
+    AtomicInteger calls = new AtomicInteger();
+    int total = TenantScopedRunner.drainUntilEmpty(3, size -> results[calls.getAndIncrement()]);
+    assertThat(total).isEqualTo(6);
+    assertThat(calls.get()).isEqualTo(4);
+  }
+
+  /** 「0 까지」판도 묶음 크기 1 미만은 작업을 부르지 않고 거부한다. */
+  @Test
+  void drainUntilEmpty_rejectsBatchSizeBelowOne() {
+    assertThatThrownBy(() -> TenantScopedRunner.drainUntilEmpty(0, b -> 1))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
   /** 묶음 크기 1 미만은 끝나지 않는 반복을 막으려고 바로 거부한다(WP-2205). */
   @Test
   void drain_rejectsBatchSizeBelowOne() {
