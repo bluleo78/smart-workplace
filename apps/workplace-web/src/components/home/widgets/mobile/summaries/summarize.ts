@@ -4,7 +4,7 @@
 import type { ReactNode } from 'react'
 
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
-import { resolveCalendarRange } from '@/lib/calendarRange'
+import { isTodayParams, onTodayEvents, resolveCalendarRange } from '@/lib/calendarRange'
 
 import type { MobileSummaryData } from '../types'
 import { pickNextEvent } from './summaryLogic'
@@ -37,6 +37,8 @@ export function useNextCalendarEvent(params?: Record<string, unknown> | null) {
   const { from, to } = resolveCalendarRange(params)
   // WP-2199: 끈 캘린더의 일정은 다음 일정에 뽑지 않는다.
   const query = useVisibleCalendarEvents(from, to)
-  const events = query.data ?? []
+  // params 에 기간이 없으면 오늘 하루 — 어제 종일 일정(M365 UTC 자정 저장)을 날짜로 다시 거른다(WP-2198). 다른 범위는 그대로.
+  const raw = query.data ?? []
+  const events = isTodayParams(params) ? onTodayEvents(raw) : raw
   return { query, events, next: pickNextEvent(events, new Date()) }
 }

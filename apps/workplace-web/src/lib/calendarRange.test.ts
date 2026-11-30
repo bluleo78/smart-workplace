@@ -2,7 +2,9 @@
 // vitest 는 TZ=Asia/Seoul 고정(vitest.config.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { resolveCalendarRange, todayRange } from './calendarRange'
+import type { CalendarEvent } from '@/types/calendar'
+
+import { onTodayEvents, resolveCalendarRange, todayRange } from './calendarRange'
 
 describe('resolveCalendarRange', () => {
   beforeEach(() => {
@@ -39,5 +41,57 @@ describe('resolveCalendarRange', () => {
       from: '2026-06-21T15:00:00.000Z',
       to: '2026-06-22T15:00:00.000Z',
     })
+  })
+})
+
+// 홈 「오늘」 표면 필터 — M365 종일(UTC 자정 저장)이 어제 일정으로 새지 않는지 고정한다(WP-2198).
+describe('onTodayEvents', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-30T03:00:00Z')) // KST 11/30 12:00
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const ev = (id: number, allDay: boolean, startsAt: string, endsAt: string) =>
+    ({ id, title: 't' + id, allDay, startsAt, endsAt }) as CalendarEvent
+  const ids = (list: CalendarEvent[]) => list.map((e) => e.id)
+
+  it('M365 종일 어제는 빼고 오늘은 남긴다', () => {
+    const list = [
+      ev(1, true, '2026-11-29T00:00:00Z', '2026-11-30T00:00:00Z'),
+      ev(2, true, '2026-11-30T00:00:00Z', '2026-12-01T00:00:00Z'),
+    ]
+    expect(ids(onTodayEvents(list))).toEqual([2])
+  })
+
+  it('로컬 종일 어제는 빼고 오늘은 남긴다', () => {
+    const list = [
+      ev(1, true, '2026-11-28T15:00:00Z', '2026-11-29T15:00:00Z'),
+      ev(2, true, '2026-11-29T15:00:00Z', '2026-11-30T15:00:00Z'),
+    ]
+    expect(ids(onTodayEvents(list))).toEqual([2])
+  })
+
+  it('시작 시각이 없는 시각 일정(미정)은 서버가 준 그대로 남긴다', () => {
+    const list = [ev(1, false, null as unknown as string, null as unknown as string), ev(2, false, 'invalid', 'invalid')]
+    expect(ids(onTodayEvents(list))).toEqual([1, 2])
+  })
+
+  it('종료가 null·잘못된 시각 일정과 시작이 null 인 종일 일정도 서버가 준 그대로 남긴다', () => {
+    const list = [
+      ev(1, false, '2026-11-30T05:00:00Z', null as unknown as string),
+      ev(2, false, '2026-11-30T05:00:00Z', 'invalid'),
+      ev(3, true, null as unknown as string, '2026-12-01T00:00:00Z'),
+      ev(4, true, 'invalid', 'invalid'),
+    ]
+    expect(ids(onTodayEvents(list))).toEqual([1, 2, 3, 4])
+  })
+
+  it('시각 일정은 겹침으로 판정한다(끝이 오늘 00:00 인 어제 일정은 뺀다)', () => {
+    const list = [
+      ev(1, false, '2026-11-30T05:00:00Z', '2026-11-30T06:00:00Z'),
+      ev(2, false, '2026-11-29T14:00:00Z', '2026-11-29T15:00:00Z'),
+    ]
+    expect(ids(onTodayEvents(list))).toEqual([1])
   })
 })

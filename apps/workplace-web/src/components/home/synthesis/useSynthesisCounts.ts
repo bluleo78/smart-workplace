@@ -5,7 +5,7 @@ import { useMessagingSummary } from '@/hooks/queries/useMessagingSummary'
 import { useMyIssueDues } from '@/hooks/queries/useMyIssueDues'
 import { flattenNotificationPages, useNotifications } from '@/hooks/queries/useNotifications'
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
-import { todayRange } from '@/lib/calendarRange'
+import { onTodayEvents, todayRange } from '@/lib/calendarRange'
 
 import { computeSynthesisCounts } from './computeSynthesisCounts'
 import { dueQueryFrom, localDateKey } from './synthesisDates'
@@ -35,7 +35,8 @@ export function useSynthesisCounts(): { loading: boolean; cells: SynthesisCountC
     dues: dues.data ?? [],
     notifications: flattenNotificationPages(notifs.data?.pages),
     mail: mail.data,
-    events: events.data ?? [],
+    // 어제 종일 일정이 건수에 들어가지 않도록 오늘 날짜로 다시 거른다(WP-2198).
+    events: onTodayEvents(events.data ?? []),
     messaging: messaging.data,
     todayKey,
   })

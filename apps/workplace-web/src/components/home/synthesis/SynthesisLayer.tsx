@@ -21,7 +21,7 @@ import { useMyIssueDues } from '@/hooks/queries/useMyIssueDues'
 import { flattenNotificationPages, useNotifications } from '@/hooks/queries/useNotifications'
 import { usePriorityItems } from '@/hooks/queries/usePriorityItems'
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
-import { todayRange } from '@/lib/calendarRange'
+import { onTodayEvents, todayRange } from '@/lib/calendarRange'
 import { HIT_AREA_COARSE, HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
 import { showsLoadError } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
@@ -161,7 +161,8 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
     dues: dueItems,
     notifications: notifItems,
     mail: mailData,
-    events: previewData?.events ?? events.data ?? [],
+    // 어제 종일 일정이 건수에 들어가지 않도록 오늘 날짜로 다시 거른다(WP-2198).
+    events: previewData?.events ?? onTodayEvents(events.data ?? []),
     messaging: messagingData,
     todayKey,
   })

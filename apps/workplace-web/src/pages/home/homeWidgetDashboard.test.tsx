@@ -123,12 +123,18 @@ function renderHome(initial: DashboardLayout, data: Data = {}) {
 
 // ── 오늘 일정 ─────────────────────────────────────────────────────────────
 
+/** 오늘 로컬 h 시(분 m)의 ISO — 홈 「오늘」 표면이 오늘 일정만 남기므로(WP-2198) 고정 날짜 대신 오늘로 만든다. */
+function todayIso(h: number, m = 0): string {
+  const n = new Date()
+  return new Date(n.getFullYear(), n.getMonth(), n.getDate(), h, m).toISOString()
+}
+
 test('오늘 일정 — 종일·시각·미정 혼재 시 미정은 맨 뒤로, 헤더에 「오늘 3건 · 미정 1」, 미정 시간 칸은 「미정」', async () => {
   // 입력 순서를 일부러 섞는다(미정 → 종일 → 시각). 정렬 규칙 자체는 bodyRules 단위 테스트(WP-412).
   const mixed = [
     calendarEvent({ id: 1, title: '미정 일정', startsAt: null as unknown as string, endsAt: null as unknown as string }),
-    calendarEvent({ id: 2, title: '종일 일정', startsAt: '2026-06-18T00:00:00Z', endsAt: '2026-06-18T23:59:00Z', allDay: true }),
-    calendarEvent({ id: 3, title: '오후 회의', startsAt: '2026-06-18T05:00:00Z', endsAt: '2026-06-18T06:00:00Z' }),
+    calendarEvent({ id: 2, title: '종일 일정', startsAt: todayIso(0), endsAt: todayIso(23, 59), allDay: true }),
+    calendarEvent({ id: 3, title: '오후 회의', startsAt: todayIso(14), endsAt: todayIso(15) }),
   ]
   renderHome(layout(['calendar_today']), { events: mixed })
   const widget = await screen.findByTestId('dash-calendar')

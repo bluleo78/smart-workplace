@@ -1,3 +1,7 @@
+import { type CalendarEvent } from '@/types/calendar'
+
+import { eventsOnDay } from './calendar'
+
 // 캘린더 위젯 조회 범위 계산 — 카탈로그 CalendarWidget 과 모바일 요약 한 줄이 같은 쿼리 키(from/to)를 쓰도록 한곳에 둔다(WP-142).
 //
 // from/to 범위를 ISO datetime 으로 정규화한다(#460).
@@ -37,4 +41,26 @@ export function resolveCalendarRange(params?: Record<string, unknown> | null): {
  */
 export function todayRange(): { from: string; to: string } {
   return resolveCalendarRange()
+}
+
+/**
+ * 조회 결과에서 「오늘」 일정만 남긴다 — 서버의 오늘 범위 조회는 종일 일정의 저장 표현이 두 갈래
+ * (M365 동기화분은 UTC 자정, 로컬 생성분은 로컬 자정)라 어제 종일 일정을 함께 돌려줄 수 있다.
+ * 그래서 홈 「오늘」 표면은 캘린더 화면과 같은 eventsOnDay(종일은 날짜 비교, 시각 일정은 겹침)로 다시 거른다(WP-2198).
+ */
+export function onTodayEvents(events: CalendarEvent[], now: Date = new Date()): CalendarEvent[] {
+  const onDay = new Set(eventsOnDay(events, now))
+  // 시작·종료 시각 중 하나라도 읽을 수 없으면(null·잘못된 문자열) 날짜 판정이 불가능해 eventsOnDay 가 버린다.
+  // 홈 위젯은 이를 「미정」 으로 보여 주는 기존 규칙(bodyRules.eventTime)이 있어 서버가 돌려준 그대로 남긴다.
+  const readable = (v: string | null | undefined) => !!v && !Number.isNaN(new Date(v).getTime())
+  const undeterminable = (e: CalendarEvent) => !readable(e.startsAt) || !readable(e.endsAt)
+  return events.filter((e) => onDay.has(e) || undeterminable(e))
+}
+
+/**
+ * params 가 resolveCalendarRange 에서 「오늘 하루」로 풀리는가 — from/to 가 없고 range 가 없거나 'today'.
+ * 호출부가 이 규칙을 따로 베끼지 않게 resolveCalendarRange 옆에 둔다(WP-2198).
+ */
+export function isTodayParams(params?: Record<string, unknown> | null): boolean {
+  return params?.from == null && params?.to == null && (params?.range == null || params.range === 'today')
 }
