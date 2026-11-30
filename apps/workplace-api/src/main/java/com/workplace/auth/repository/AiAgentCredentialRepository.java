@@ -156,6 +156,18 @@ public class AiAgentCredentialRepository {
   }
 
   /**
+   * 만료 시각이 기록됐고 아직 회수되지 않은 자격증명 전체(id 순) — WP-2175 로그인 만료 알림 스케줄러 대상. Gen:iA 로그인 연결만 만료 시각을 갖는 데다 행
+   * 수가 적어 커서 없이 한 번에 읽는다(설계 §5.3). 만료 시각은 mapRow 기준(서버 기본 시간대)의 Instant 로 읽어 발송 이력 키와 어긋나지 않게 한다.
+   */
+  public List<AiAgentCredentialRow> findLoginExpiryDue() {
+    return dsl.selectFrom(AI_AGENT_CREDENTIAL)
+        .where(AI_AGENT_CREDENTIAL.LOGIN_EXPIRES_AT.isNotNull())
+        .and(AI_AGENT_CREDENTIAL.REVOKED_AT.isNull())
+        .orderBy(AI_AGENT_CREDENTIAL.ID)
+        .fetch(this::mapRow);
+  }
+
+  /**
    * 가장 최근에 등록된 행(회수된 행 포함, 없으면 empty) — WP-1322: 등록 시 지금 연결(revokedAt 이 null 이면 active)과 「연결을 끊은 뒤
    * 다른 provider 로 다시 연결」을 한 번의 조회로 함께 판단한다. active 행은 언제나 가장 최근 행이다(등록이 기존 active 를 회수한 뒤 새 행을
    * 넣는다).

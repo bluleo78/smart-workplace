@@ -12,6 +12,8 @@ import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
 import com.workplace.tenant.repository.MembershipRepository;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Set;
 import org.jooq.DSLContext;
@@ -165,6 +167,58 @@ class PersonalAssistantServiceTest extends IntegrationTestBase {
   void 미설정이면_configured_false() {
     long human = TestFixtures.createHuman(dsl);
     assertThat(service.getStatus(human).configured()).isFalse();
+  }
+
+  /**
+   * Gen:iA 로그인 메타(출처·만료 시각)를 가진 활성 자격을 가진 개인 비서를 만든다(WP-2175 만료 판정 시험용) — 웹이 로그인 성공 후 등록 PUT 에 싣는
+   * 자격증명 행을 그대로 흉내낸다. loginExpiresAt 은 null 일 수 있다(login_expires_at 없는 자격 — 계약 테스트용).
+   */
+  private long seedGeniaCredential(long human, Instant loginExpiresAt) {
+    long agent = TestFixtures.createPersonalAssistant(dsl, human);
+    personalRepo.setAgentId(human, agent);
+    return credentialRepo.insert(
+        agent,
+        "anthropic",
+        "iv:ct",
+        "Gen:iA",
+        human,
+        null,
+        "genia",
+        "user@genia.example",
+        loginExpiresAt == null ? null : OffsetDateTime.ofInstant(loginExpiresAt, ZoneOffset.UTC));
+  }
+
+  @Test
+  void 만료_시각이_지났으면_expired가_참이다() {
+    // WP-2175: 홈 비서 실패를 「로그인 만료」로 바꾸는 판정값 — login_expires_at(평문 칸)이 now 보다 같거나 지나면 expired.
+    // 판정 근거 자격 id 도 함께 나와야 한다(WP-2175 리뷰) — 실패한 턴이 그 자격으로 돈 것이 맞는지 가리는 데 쓴다.
+    long human = TestFixtures.createHuman(dsl);
+    long credentialId = seedGeniaCredential(human, Instant.now().minus(1, ChronoUnit.HOURS));
+
+    var expiry = service.geniaLoginExpiry(human, Instant.now()).orElseThrow();
+
+    assertThat(expiry.expired()).isTrue();
+    assertThat(expiry.expiresAt()).isBefore(Instant.now());
+    assertThat(expiry.credentialId()).isEqualTo(credentialId);
+  }
+
+  @Test
+  void 로그인_출처가_genia가_아니면_empty다() {
+    // WP-2175: 만료가 아닌 인증 실패(OpenAI 호환 키 오류 등)를 「로그인 만료」로 부르지 않게 — genia 가 아니면 판정값 자체를 만들지 않는다.
+    long human = TestFixtures.createHuman(dsl);
+    service.registerCredential(human, "anthropic", TOKEN, "t", null);
+
+    assertThat(service.geniaLoginExpiry(human, Instant.now())).isEmpty();
+  }
+
+  @Test
+  void 만료_시각이_없으면_empty다() {
+    // WP-2175 brief Interfaces 계약 — login_source='genia' 여도 login_expires_at 이 없으면 판정값을 만들지 않는다(만료를
+    // 지어내지 않는다).
+    long human = TestFixtures.createHuman(dsl);
+    seedGeniaCredential(human, null);
+
+    assertThat(service.geniaLoginExpiry(human, Instant.now())).isEmpty();
   }
 
   @Test

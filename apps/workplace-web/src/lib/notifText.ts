@@ -31,6 +31,10 @@ export const ACTION_LABEL: Record<NotificationResponse['type'], string> = {
   AI_WORK_FAILED: '님이 작업에 실패했습니다',
   // WP-1170 내 개인 비서 연결 해제 — 행위자(관리자)가 없으면(일회성 정리) InboxList 가 PERSONAL_ASSISTANT_REVOKED_NO_ACTOR 를 쓴다.
   PERSONAL_ASSISTANT_REVOKED: '님이 내 개인 비서의 AI 연결을 해제했어요 — 다시 연결해 주세요',
+  // WP-2175 개인 비서 로그인 만료 예정(7일 전)·만료 — 행위자 없는 계정 알림. 완성 문장은 서버가 message 로 싣고
+  // InboxList 가 행위자 접두 없이 그린다. 이 값은 종류 라벨(없는 message 의 폴백·제목 라벨로도 쓰인다).
+  PERSONAL_ASSISTANT_LOGIN_EXPIRING: '개인 비서 로그인 만료 예정',
+  PERSONAL_ASSISTANT_LOGIN_EXPIRED: '개인 비서 로그인 만료',
   // WP-2108 비서·작업 AI 계정 사용 한도 대기 — 완성 문장은 message 가 싣는다(InboxList 가 행위자 접두 없이 그린다). 이 값은 종류 라벨.
   AI_ASSISTANT_LIMIT_WAIT: 'AI 사용 한도',
   // WP-1686 새 앱 연결 — 행위자가 없어 이름 뒤에 붙지 않는다. InboxList 가 「새 앱 연결 — {앱 이름}」으로 그린다.

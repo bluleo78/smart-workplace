@@ -35,7 +35,7 @@ public enum PushCategory {
           WORKFLOW_TURN_ESCALATE ->
           ISSUE;
       // 노트 공유 알림(WP-579)·개인 비서 연결 회수(WP-1170)·새 앱 연결(WP-1686)·메일 발송 실패(WP-1786)는 「나를 향한」 알림이라
-      // MENTION 으로 묶는다.
+      // MENTION 으로 묶는다. 개인 비서 Gen:iA 로그인 만료 7일 전·만료(WP-2175)도 같은 성격의 계정 알림이다.
       case ISSUE_CHAT_MENTION,
           ISSUE_COMMENT_MENTION,
           WIKI_SHARED,
@@ -44,7 +44,9 @@ public enum PushCategory {
           PERSONAL_ASSISTANT_REVOKED,
           OAUTH_APP_CONNECTED,
           MAIL_SEND_FAILED,
-          AI_ASSISTANT_LIMIT_WAIT ->
+          AI_ASSISTANT_LIMIT_WAIT,
+          PERSONAL_ASSISTANT_LOGIN_EXPIRING,
+          PERSONAL_ASSISTANT_LOGIN_EXPIRED ->
           MENTION;
       case REMINDER,
           CALENDAR_INVITED,

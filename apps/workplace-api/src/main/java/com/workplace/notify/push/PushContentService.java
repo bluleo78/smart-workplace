@@ -276,6 +276,10 @@ public class PushContentService {
       case MAIL_SEND_FAILED -> "메일을 보내지 못했어요";
       // AI 사용 한도 대기(WP-2108)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
       case AI_ASSISTANT_LIMIT_WAIT -> "AI 가 사용 한도에 걸렸어요";
+      // 개인 비서 Gen:iA 로그인 만료 7일 전·만료(WP-2175) — forInbox 에 전용 분기가 없어(이슈·일정 없음) 푸시로는 나가지 않고
+      // 인박스·SSE fan-out 만 쓴다 — switch 를 빠짐없이 두려고 채운다.
+      case PERSONAL_ASSISTANT_LOGIN_EXPIRING -> "곧 개인 비서 Gen:iA 로그인이 만료됩니다";
+      case PERSONAL_ASSISTANT_LOGIN_EXPIRED -> "이제 개인 비서를 쓰려면 다시 로그인해 주세요";
       // 워크플로우 되돌림 한도(WP-1985) — 행위자는 그 노드로 다시 넘긴 사람. 노드 종류(AI·사람 작업·decision)를 알림에 싣지 않아 모든 노드에 맞는
       // 한 문구. 웹 notifText 의 ACTION_LABEL 과 같은 문구.
       case WORKFLOW_VISIT_LIMIT -> "님이 넘긴 워크플로우 단계가 되돌림 한도에 이르렀습니다";

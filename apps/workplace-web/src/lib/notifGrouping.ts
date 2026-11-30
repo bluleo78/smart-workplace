@@ -2,7 +2,9 @@
 // 전부 순수 함수(클라이언트 파생) — 백엔드 변경 없음. (내 작업 위젯 myTasks.ts 선례)
 import {
   AI_LIMIT_WAIT_LABEL,
+  assistantLoginExpiryLabel,
   isAiLimitWaitType,
+  isAssistantLoginExpiryType,
   isCalendarType,
   isMailSendFailedType,
   isMentionLike,
@@ -45,6 +47,7 @@ export interface GroupedNotifs {
 // 알림 단건 섹션 분류. ASSIGNED(나에게 직접 배정)·이슈 챗 AI 질문·이슈 챗 멘션(WP-452) = 행동 필요.
 // AI 작업 검토 요청·실패(WP-913)도 내가 검토하거나 다시 맡겨야 하는 알림이라 행동 필요.
 // 개인 비서 연결 해제(WP-1170)는 내가 다시 연결해야 비서가 동작하므로 행동 필요.
+// 개인 비서 로그인 만료 예정·만료(WP-2175)는 다시 로그인해야 비서를 쓸 수 있으므로 행동 필요.
 // 새 앱 연결(WP-1686)은 내가 한 일이 아니면 바로 끊어야 하므로 행동 필요.
 // 워크플로우 되돌림 한도(WP-1985)는 같은 노드를 계속 오가는 AI 작업을 사람이 확인해야 하므로 행동 필요.
 // 메일 보내기 실패(WP-1786)는 내 메일이 나가지 않았으니 고쳐 다시 보내거나 보낸편지함을 확인해야 하므로 행동 필요.
@@ -61,6 +64,7 @@ export function notifSection(n: NotificationResponse): NotifSection {
     n.type === "WORKFLOW_TURN_REMIND" || // WP-1987 오래 기다리는 내 차례 — 행동 필요
     n.type === "WORKFLOW_TURN_ESCALATE" || // WP-1987 관리자 확인 필요
     isPersonalAssistantRevokedType(n) ||
+    isAssistantLoginExpiryType(n) || // WP-2175 다시 로그인해야 비서를 쓸 수 있음
     isAiLimitWaitType(n) || // WP-2108 한도에 걸린 내 비서·관리 대상 — 풀리거나 모델을 바꿀 사람이 확인해야 함
     isOAuthAppConnectedType(n) || // WP-1686
     isMailSendFailedType(n) || // WP-1786
@@ -74,6 +78,8 @@ export function notifSection(n: NotificationResponse): NotifSection {
 function groupKey(n: NotificationResponse): string {
   // 개인 비서 연결 해제(WP-1170)는 대상이 내 비서 하나뿐이라 한 줄로 묶는다(이슈 키가 없어 이슈 분기로 새지 않게 먼저 본다).
   if (isPersonalAssistantRevokedType(n)) return "assistant";
+  // 개인 비서 로그인 만료(WP-2175)는 예정(7일 전)과 만료가 다시 로그인해야 하는 시점이 달라 각각 다른 줄 — 한 행에 섞이지 않는다.
+  if (isAssistantLoginExpiryType(n)) return `assistant-login:${n.type}`;
   // AI 사용 한도(WP-2108)는 범위(개인·공통·계정)와 비서마다 한 줄 — 같은 비서가 다시 걸리면 그 줄에 쌓인다.
   if (isAiLimitWaitType(n)) return `ai-limit:${n.statusName ?? ""}:${n.actorId ?? ""}`;
   // 새 앱 연결(WP-1686)도 이슈 키가 없어 한 줄로 묶는다 — 앱이 여러 번 연결돼도 「앱 연결 N건」 한 행.
@@ -96,6 +102,7 @@ function groupKey(n: NotificationResponse): string {
 // 표시 제목 — 캘린더 알림은 일정 제목, 이슈는 'KEY-번호 · 제목'.
 function repTitle(n: NotificationResponse): string {
   if (isPersonalAssistantRevokedType(n)) return PERSONAL_ASSISTANT_LABEL; // WP-1170
+  if (isAssistantLoginExpiryType(n)) return assistantLoginExpiryLabel(n); // WP-2175 — 예정·만료로 나뉜다
   if (isAiLimitWaitType(n)) return AI_LIMIT_WAIT_LABEL; // WP-2108
   if (isOAuthAppConnectedType(n)) return OAUTH_APP_LABEL; // WP-1686
   if (isMailSendFailedType(n)) return mailSendFailedLabel(n); // WP-1786
@@ -131,6 +138,8 @@ const TYPE_ORDER: NotificationResponse["type"][] = [
   "AI_ASSISTANT_LIMIT_WAIT", // WP-2108
   "OAUTH_APP_CONNECTED", // WP-1686
   "MAIL_SEND_FAILED", // WP-1786
+  "PERSONAL_ASSISTANT_LOGIN_EXPIRING", // WP-2175
+  "PERSONAL_ASSISTANT_LOGIN_EXPIRED", // WP-2175
 ];
 function deltaSummary(group: NotificationResponse[]): string {
   const counts = new Map<NotificationResponse["type"], number>();
@@ -192,7 +201,15 @@ function deltaSummary(group: NotificationResponse[]): string {
             ? `보냈는지 확인 필요 ${mailUnknown}건`
             : "보냈는지 확인 필요",
         );
-    }
+    } else if (t === "PERSONAL_ASSISTANT_LOGIN_EXPIRING")
+      // WP-2175 — 같은 종류가 쌓이면 「 n건」(예정과 만료는 groupKey 가 이미 다른 줄이라 섞이지 않는다).
+      parts.push(
+        c > 1 ? `개인 비서 로그인 만료 예정 ${c}건` : "개인 비서 로그인 만료 예정",
+      );
+    else if (t === "PERSONAL_ASSISTANT_LOGIN_EXPIRED")
+      parts.push(
+        c > 1 ? `개인 비서 로그인 만료 ${c}건` : "개인 비서 로그인 만료",
+      ); // WP-2175
   }
   return parts.join(" · ");
 }

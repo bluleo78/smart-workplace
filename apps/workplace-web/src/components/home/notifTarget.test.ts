@@ -6,6 +6,7 @@ import type { NotificationResponse } from '@/types/notification'
 import {
   aiLimitWaitPath,
   isAiLimitWaitType,
+  isAssistantLoginExpiryType,
   isMailSendFailedType,
   isMentionLike,
   isOAuthAppConnectedType,
@@ -230,5 +231,35 @@ describe('AI 사용 한도 알림', () => {
     expect(notifLabel(limit())).toBe('AI 사용 한도')
     expect(isAiLimitWaitType(limit())).toBe(true)
     expect(isAiLimitWaitType(notif({ type: 'PERSONAL_ASSISTANT_REVOKED' }))).toBe(false)
+  })
+})
+
+// WP-2175 — 개인 비서 로그인 만료 예정(7일 전)·만료: 행위자·이슈·일정·노트 id 없이 오고 본문은 message. 다시 로그인할 내 비서 설정으로 연다.
+describe('개인 비서 로그인 만료 알림', () => {
+  const login = (over: Partial<NotificationResponse> = {}) =>
+    notif({
+      type: 'PERSONAL_ASSISTANT_LOGIN_EXPIRING',
+      actorId: null,
+      actorName: null,
+      actorKind: null,
+      projectKey: '',
+      issueNumber: 0,
+      issueTitle: '',
+      message: '개인 비서 Gen:iA 로그인이 2026-12-07 만료됩니다 — 지금 다시 로그인하면 끊기지 않습니다',
+      ...over,
+    })
+
+  it('개인_비서_로그인_만료_알림은_내_비서_설정으로_간다', () => {
+    expect(notifTarget(login())).toBe('/settings/assistant')
+    expect(notifTarget(login({ type: 'PERSONAL_ASSISTANT_LOGIN_EXPIRED' }))).toBe('/settings/assistant')
+    // 이슈 키가 남아 있어도 이슈 상세로 새지 않는다(계정 알림이라 이슈 분기보다 먼저 본다).
+    expect(notifTarget(login({ projectKey: 'WP', issueNumber: 3 }))).toBe('/settings/assistant')
+    // 제목 라벨은 예정·만료로 나뉜다.
+    expect(notifLabel(login())).toBe('개인 비서 로그인 만료 예정')
+    expect(notifLabel(login({ type: 'PERSONAL_ASSISTANT_LOGIN_EXPIRED' }))).toBe('개인 비서 로그인 만료')
+    // 종류 판정은 두 값만 true.
+    expect(isAssistantLoginExpiryType(login())).toBe(true)
+    expect(isAssistantLoginExpiryType(login({ type: 'PERSONAL_ASSISTANT_LOGIN_EXPIRED' }))).toBe(true)
+    expect(isAssistantLoginExpiryType(notif({ type: 'PERSONAL_ASSISTANT_REVOKED' }))).toBe(false)
   })
 })

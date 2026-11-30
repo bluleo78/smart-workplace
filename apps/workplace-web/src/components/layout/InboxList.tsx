@@ -14,6 +14,7 @@ import { useNavigate } from "react-router-dom";
 
 import {
   isAiLimitWaitType,
+  isAssistantLoginExpiryType,
   isCalendarType,
   isMailSendFailedType,
   isOAuthAppConnectedType,
@@ -479,6 +480,12 @@ export function InboxList({
                         // AI 사용 한도(WP-2108) — 서버가 만든 완성 문장(message)을 행위자 이름 접두 없이 그대로. 대상이 비서·AI 계정이라 이슈 줄도 없다.
                         <span className="font-medium">
                           {n.message ?? AI_LIMIT_WAIT_FALLBACK}
+                        </span>
+                      ) : isAssistantLoginExpiryType(n) ? (
+                        // 개인 비서 로그인 만료 예정·만료(WP-2175) — 행위자 없음·이슈 줄 없이 서버가 만든 완성 문장(message)만.
+                        // 누르면 다시 로그인할 내 비서 설정으로 간다(notifTarget). message 가 없으면 종류 라벨로 폴백한다.
+                        <span className="font-medium">
+                          {n.message ?? notificationAction(n)}
                         </span>
                       ) : isOAuthAppConnectedType(n) ? (
                         // 새 앱 연결(WP-1686) — 행위자·이슈 줄 없이 앱 이름(message)과 끊기 안내만. 내가 한 일이 아니면 바로 끊게 한다.

@@ -5,6 +5,7 @@ import com.workplace.auth.dto.GeniaLoginMeta;
 import com.workplace.auth.dto.OAuthTokenMetaResponse;
 import com.workplace.auth.dto.UpdateAssistantSettingsRequest;
 import com.workplace.auth.outbound.PersonalAssistantDisabled;
+import com.workplace.auth.repository.AiAgentCredentialRepository;
 import com.workplace.auth.repository.AssistantConfigRepository;
 import com.workplace.auth.repository.AssistantConfigRepository.ConfigRow;
 import com.workplace.auth.repository.PersonalAssistantRepository;
@@ -32,6 +33,7 @@ public class PersonalAssistantService {
   private final PersonalAssistantRepository personalRepo;
   private final AssistantConfigRepository configRepo;
   private final AiAgentCredentialService credentialService;
+  private final AiAgentCredentialRepository credentialRepo;
   private final UserRepository userRepository;
   private final MembershipRepository membershipRepository;
   private final RoleRepository roleRepository;
@@ -177,6 +179,42 @@ public class PersonalAssistantService {
         loginSource,
         loginEmail,
         loginExpiresAt);
+  }
+
+  /**
+   * WP-2175: 개인 비서의 Gen:iA 로그인 만료 판정값 — 홈 비서 호출 실패를 「로그인 만료」로 안내하는지 고르는 데 쓴다.
+   *
+   * <p>{@code login_source='genia'} 자격이 있고 {@code login_expires_at} 이 있을 때만 만들어진다(그 밖에는 빈 값). 만료
+   * 시각은 암호문이 아닌 평문 칸만 읽는다.
+   *
+   * @param credentialId 판정 근거가 된 자격({@code ai_agent_credential.id}) — 실패한 턴이 이 자격으로 돈 것이 맞는지 가리는 데
+   *     쓴다
+   * @param expiresAt 로그인 accessToken 만료 시각(평문 {@code login_expires_at})
+   * @param expired 그 시각이 {@code now} 와 같거나 지났는지
+   */
+  public record GeniaLoginExpiry(long credentialId, Instant expiresAt, boolean expired) {}
+
+  /**
+   * caller 의 개인 비서가 쓰는 Gen:iA 로그인 만료 상태(WP-2175) — 홈 비서 실패를 일반 실패 대신 「로그인 만료」로 안내하는 판정에 쓴다.
+   *
+   * <p>{@link #getStatus} 가 읽는 그 자격 행의 평문 칸({@code login_source}·{@code login_expires_at})만 읽는다 —
+   * 암호문 ({@code encrypted_token})은 복호화하지 않는다(설계 제약 §3). 출처가 genia 가 아니거나 만료 시각이 없으면 empty — 만료가 아닌
+   * 인증 실패(OpenAI 호환 키 오류 등)를 「로그인 만료」로 부르지 않기 위해서다.
+   *
+   * <p>자격 id 를 함께 돌려주는 것은 실패한 턴이 <b>바로 이 자격</b>으로 돈 것인지 가리는 데 쓴다(WP-2175 리뷰) — caller 가 공용 비서나 다른
+   * 비서로 호출하다 실패하면 그 실패는 로그인 만료가 아니다.
+   */
+  @Transactional(readOnly = true)
+  public Optional<GeniaLoginExpiry> geniaLoginExpiry(long userId, Instant now) {
+    return personalRepo
+        .findAgentId(userId)
+        .flatMap(credentialRepo::findActive)
+        .filter(row -> AgentProviders.GENIA.equals(row.loginSource()))
+        .filter(row -> row.loginExpiresAt() != null)
+        .map(
+            row ->
+                new GeniaLoginExpiry(
+                    row.id(), row.loginExpiresAt(), !row.loginExpiresAt().isAfter(now)));
   }
 
   /**

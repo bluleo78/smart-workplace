@@ -385,4 +385,32 @@ class PushContentServiceTest extends IntegrationTestBase {
     assertThat(content.forInbox(agentWorkEvent(NotificationType.AI_QUESTION, "BLOCKED")).body())
         .isEqualTo("박민수님이 작업이 차단됐다고 알렸습니다");
   }
+
+  /**
+   * 계정 알림(이슈·일정 없음)은 푸시로 나가지 않는다(WP-2175) — 인박스·SSE fan-out 만 쓴다. forInbox 의 「이슈 id 없으면 null」 분기를
+   * 고정해, 나중에 publishPush 를 부르는 쪽에서 오해로 푸시를 기대하지 않게 한다.
+   */
+  @Test
+  void forInbox_계정알림은_이슈와_일정이_없어_푸시로_나가지_않는다() {
+    assertThat(
+            content.forInbox(
+                new InboxPushRequestedEvent(
+                    1L,
+                    NotificationType.PERSONAL_ASSISTANT_LOGIN_EXPIRING,
+                    List.of(1L),
+                    null,
+                    null,
+                    null)))
+        .isNull();
+    assertThat(
+            content.forInbox(
+                new InboxPushRequestedEvent(
+                    1L,
+                    NotificationType.PERSONAL_ASSISTANT_LOGIN_EXPIRED,
+                    List.of(1L),
+                    null,
+                    null,
+                    null)))
+        .isNull();
+  }
 }

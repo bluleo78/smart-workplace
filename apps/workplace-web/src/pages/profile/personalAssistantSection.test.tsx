@@ -814,6 +814,7 @@ describe('개인 비서 — Gen:iA 연결 (WP-2174)', () => {
   })
 
   // 완료 기준 5 — 연결됨 화면에 Gen:iA 배지·이메일·「로그인 만료 예정」 날짜·「다시 로그인」 이 보인다.
+  // WP-2175: 만료까지 7일이 넘으면 배지가 없다(지금과 같은 화면) — 예정 문구와 단추 모양도 그대로다.
   test('connected_showsGeniaBadgeEmailExpiryAndRelogin', async () => {
     open({
       status: () =>
@@ -824,10 +825,13 @@ describe('개인 비서 — Gen:iA 연결 (WP-2174)', () => {
     const row = await screen.findByTestId('assistant-genia-connected')
     expect(row).toHaveTextContent('test@x')
     expect(row).toHaveTextContent('로그인 만료 예정 2099-12-31')
+    // 배지 없음(7일 넘음) — 예정 문구는 기존 그대로, 「다시 로그인」 은 평소 모양(outline)이다.
+    expect(within(row).queryByTestId('assistant-login-expiry-badge')).not.toBeInTheDocument()
+    expect(within(row).getByTestId('assistant-genia-relogin')).toHaveAttribute('data-variant', 'outline')
     expect(within(row).getByRole('button', { name: '다시 로그인' })).toBeInTheDocument()
   })
 
-  // 만료가 이미 지난 로그인은 「만료 예정」이 아니라 지난 날짜로 보여야 한다(미래처럼 읽히지 않게).
+  // WP-2175: 만료가 이미 지난 로그인은 「만료 예정」이 아니라 파괴적 배지 「로그인 만료」로 보인다(미래처럼 읽히지 않게).
   test('connected_showsExpiredLoginWhenDatePassed', async () => {
     open({
       status: () =>
@@ -841,7 +845,52 @@ describe('개인 비서 — Gen:iA 연결 (WP-2174)', () => {
       models: [{ id: 'genia/gpt-5', label: 'GPT-5' }],
     })
     const row = await screen.findByTestId('assistant-genia-connected')
-    expect(row).toHaveTextContent('로그인 만료 2020-01-01')
+    const badge = within(row).getByTestId('assistant-login-expiry-badge')
+    expect(badge).toHaveAttribute('data-variant', 'destructive')
+    expect(badge).toHaveTextContent('로그인 만료')
+    expect(row).not.toHaveTextContent('로그인 만료 예정')
+  })
+
+  // WP-2175: 만료 7일 안(정각 포함 — 서버 알림과 같은 기준)이면 경고 배지와 남은 일수를 보인다.
+  test('7일_안이면_warning_배지와_일수를_보인다', async () => {
+    vi.setSystemTime(new Date('2026-06-15T12:00:00+09:00'))
+    open({
+      status: () =>
+        configured({
+          provider: 'opencode',
+          model: 'genia/gpt-5',
+          loginSource: 'genia',
+          loginEmail: 'test@x',
+          loginExpiresAt: '2026-06-21T12:00:00+09:00',
+        }),
+      models: [{ id: 'genia/gpt-5', label: 'GPT-5' }],
+    })
+    const row = await screen.findByTestId('assistant-genia-connected')
+    const badge = within(row).getByTestId('assistant-login-expiry-badge')
+    expect(badge).toHaveAttribute('data-variant', 'warning')
+    expect(badge).toHaveTextContent('만료 6일 전')
+    expect(row).not.toHaveTextContent('로그인 만료 예정')
+  })
+
+  // WP-2175: 7일 안·만료일 때만 「다시 로그인」 단추를 primary 로 강조한다(시안 12280) — 그 밖은 평소 outline.
+  test.each([
+    ['7일 안', '2026-06-21T12:00:00+09:00'],
+    ['만료', '2020-01-01T12:00:00+09:00'],
+  ] as const)('%s 일 때 다시 로그인 단추가 강조된다', async (_, loginExpiresAt) => {
+    vi.setSystemTime(new Date('2026-06-15T12:00:00+09:00'))
+    open({
+      status: () =>
+        configured({
+          provider: 'opencode',
+          model: 'genia/gpt-5',
+          loginSource: 'genia',
+          loginEmail: 'test@x',
+          loginExpiresAt,
+        }),
+      models: [{ id: 'genia/gpt-5', label: 'GPT-5' }],
+    })
+    const row = await screen.findByTestId('assistant-genia-connected')
+    expect(within(row).getByTestId('assistant-genia-relogin')).toHaveAttribute('data-variant', 'default')
   })
 
   // 완료 기준 6(웹 쪽) — 다시 로그인 완료 → 같은 모델로 재등록만 한다. model 을 그대로,

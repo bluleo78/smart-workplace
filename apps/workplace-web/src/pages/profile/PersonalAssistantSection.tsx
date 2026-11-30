@@ -19,6 +19,7 @@ import {
 } from '@/components/overlay/select';
 import { useAnthropicWorkspaceId } from '@/lib/anthropicWorkspaceId';
 import { limitWaitBadgeText } from '@/lib/assistantLimit';
+import { loginExpiryBadge } from '@/lib/assistantLoginExpiry';
 import { PROBE_MODELS_EMPTY } from '@/lib/probeModelsError';
 import { AnthropicWorkspaceIdField } from '@/pages/admin/components/credential-fields/AnthropicWorkspaceIdField';
 import { CLAUDE_TOKEN_MIN } from '@/pages/admin/components/credential-fields/ClaudeTokenField';
@@ -51,7 +52,7 @@ import { useModelVisionChoice } from '../../hooks/useModelVisionChoice';
 import { providerIdOf, withProviderPrefix } from '../../lib/ai/suggestionModel';
 import { visionConfigFor } from '../../lib/ai/visionConfig';
 import { handleApiError } from '../../lib/api-error';
-import { formatDateOnly, isUtcDatePast } from '../../lib/formatters';
+import { formatDateOnly } from '../../lib/formatters';
 import { OPENCODE_PRESETS, type OpencodePresetKey, presetLabelFor } from '../../lib/opencode-presets';
 import { cn } from '../../lib/utils';
 import type { GeniaLoginSucceeded } from '../../types/agentAccount';
@@ -130,10 +131,15 @@ export function PersonalAssistantSection() {
   // 사용 한도 대기 배지 글자(WP-2108) — 대기 중이 아니거나 지났으면 null.
   const limitWaitText = limitWaitBadgeText(status?.limitWaitUntil);
 
-  // Gen:iA 로그인 만료 — 이미 지난 시각이면 「만료 예정」이 아니라 지난 날짜로 본다(파싱 실패면 예정 유지).
-  // 렌더 중 `Date.now()` 직접 호출은 react-hooks/purity 오류라 비교는 formatters.isUtcDatePast 로 한다(WP-2174).
+  // Gen:iA 로그인 만료 배지(WP-2175) — 만료 시각을 기준 시각과 비교해 세 갈래(7일 안/만료/그 밖)로 가른다.
+  // 기준 시각은 마운트 때 한 번만 구한다 — 렌더 중 `Date.now()` 직접 호출은 react-hooks/purity 오류이고(WP-2174),
+  // 한 번만 두어야 테스트가 시계를 고정할 수 있다. 7일 경계는 서버 알림(noticeDue)과 같은 기준이다.
+  const [nowMs] = useState(() => Date.now());
   const loginExpiresAt = status?.loginExpiresAt;
-  const loginExpired = isUtcDatePast(loginExpiresAt);
+  const loginExpiry = loginExpiryBadge(loginExpiresAt, nowMs);
+  // 「다시 로그인」 강조 — 만료 7일 안(경고 배지)·만료(파괴적 배지)에서만 primary 로 바꾼다(시안 12280),
+  // 그 밖(7일 넘음·값 없음)은 평소 outline 그대로다.
+  const reloginEmphasized = loginExpiry.kind !== 'none';
 
   // 등록 폼 — 연결 방식.
   const [connectionType, setConnectionType] = useState<CredentialProvider>('anthropic');
@@ -549,17 +555,26 @@ export function PersonalAssistantSection() {
                     {status.loginEmail ? (
                       <p className="break-all text-xs text-muted-foreground">{status.loginEmail}</p>
                     ) : null}
-                    {/* 만료 시각은 선택 필드 — 없으면 문구 자체를 생략한다(날짜만 한 줄로 붙여 표시). */}
+                    {/* 만료 표시(WP-2175) — 7일 안이면 경고 배지(만료 n일 전), 만료면 파괴적 배지(로그인 만료),
+                        그 밖(7일 넘음·파싱 실패)은 기존 예정 문구를 그대로 — 배지가 없어도 만료 날짜는 보인다. */}
                     {status.loginExpiresAt ? (
-                      <p className="text-xs text-muted-foreground">
-                        {loginExpired ? '로그인 만료' : '로그인 만료 예정'}{' '}
-                        {formatDateOnly(status.loginExpiresAt)}
-                      </p>
+                      loginExpiry.kind === 'none' ? (
+                        <p className="text-xs text-muted-foreground">
+                          로그인 만료 예정 {formatDateOnly(status.loginExpiresAt)}
+                        </p>
+                      ) : (
+                        <Badge
+                          variant={loginExpiry.kind === 'expired' ? 'destructive' : 'warning'}
+                          data-testid="assistant-login-expiry-badge"
+                        >
+                          {loginExpiry.label}
+                        </Badge>
+                      )
                     ) : null}
                   </div>
                   <Button
                     type="button"
-                    variant="outline"
+                    variant={reloginEmphasized ? 'default' : 'outline'}
                     size="sm"
                     aria-expanded={reloginOpen}
                     onClick={() => setReloginOpen((v) => !v)}

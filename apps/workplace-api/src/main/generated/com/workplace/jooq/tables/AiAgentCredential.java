@@ -8,6 +8,7 @@ import com.workplace.jooq.Indexes;
 import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
 import com.workplace.jooq.tables.AssistantLimitWait.AssistantLimitWaitPath;
+import com.workplace.jooq.tables.AssistantLoginNotice.AssistantLoginNoticePath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.records.AiAgentCredentialRecord;
@@ -255,6 +256,19 @@ public class AiAgentCredential extends TableImpl<AiAgentCredentialRecord> {
             _assistantLimitWait = new AssistantLimitWaitPath(this, null, Keys.ASSISTANT_LIMIT_WAIT__ASSISTANT_LIMIT_WAIT_CREDENTIAL_ID_FKEY.getInverseKey());
 
         return _assistantLimitWait;
+    }
+
+    private transient AssistantLoginNoticePath _assistantLoginNotice;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.assistant_login_notice</code> table
+     */
+    public AssistantLoginNoticePath assistantLoginNotice() {
+        if (_assistantLoginNotice == null)
+            _assistantLoginNotice = new AssistantLoginNoticePath(this, null, Keys.ASSISTANT_LOGIN_NOTICE__ASSISTANT_LOGIN_NOTICE_CREDENTIAL_ID_FKEY.getInverseKey());
+
+        return _assistantLoginNotice;
     }
 
     /**

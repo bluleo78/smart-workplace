@@ -577,6 +577,40 @@ public class NotificationService {
   }
 
   /**
+   * 개인 비서 Gen:iA 로그인 만료 7일 전 알림(WP-2175) — 만료 시각 7일 전 자격증명 주인에게 1회. 같은 만료(자격증명+만료 시각)에는 발송 이력 테이블이
+   * 막아 다시 보내지 않으므로(스케줄러가 이력 확인 후 이 메서드를 부른다), 이 메서드 자체는 매번 1건을 만든다. 내 비서 로그인을 알리는 계정 알림이라 알림 설정과
+   * 무관하게 늘 보낸다(설정 줄이 없다). 행위자는 없고 message 에 만료일({@code yyyy-MM-dd})이 들어간 완성 문장을 싣는다. insert 후 SSE
+   * fan-out·푸시.
+   *
+   * @param ownerId 알림을 받는 자격증명 주인
+   * @param expiresOn 로그인 만료일(yyyy-MM-dd) — 문구의 날짜 자리
+   */
+  @Transactional
+  public void createPersonalAssistantLoginExpiringAndFanOut(long ownerId, String expiresOn) {
+    // 만료일이 null 이면 사용자 문구에 "null" 이 박힌다 — 호출부(스케줄러)가 날짜를 빠뜨렸을 때 여기서 먼저 막는다.
+    Objects.requireNonNull(expiresOn, "expiresOn(로그인 만료일 yyyy-MM-dd) 필수");
+    NotificationType type = NotificationType.PERSONAL_ASSISTANT_LOGIN_EXPIRING;
+    repo.insertAccountNotice(
+        ownerId, type, null, "개인 비서 Gen:iA 로그인이 " + expiresOn + " 만료됩니다 — 지금 다시 로그인하면 끊기지 않습니다");
+    registry.fanOut(List.of(ownerId), "notify.created", Map.of("type", type.name()));
+    publishPush(type, PushCategory.of(type), List.of(ownerId), null, null, null);
+  }
+
+  /**
+   * 개인 비서 Gen:iA 로그인 만료 알림(WP-2175) — 만료 시점에 자격증명 주인에게 1회. 같은 만료(자격증명+만료 시각)에는 발송 이력 테이블이 막아 다시 보내지
+   * 않으므로(스케줄러가 이력 확인 후 이 메서드를 부른다), 이 메서드 자체는 매번 1건을 만든다. 내 비서 로그인을 알리는 계정 알림이라 알림 설정과 무관하게 늘
+   * 보낸다(설정 줄이 없다). 만료일은 문구에 없다(별도 인자 없음). insert 후 SSE fan-out·푸시.
+   */
+  @Transactional
+  public void createPersonalAssistantLoginExpiredAndFanOut(long ownerId) {
+    NotificationType type = NotificationType.PERSONAL_ASSISTANT_LOGIN_EXPIRED;
+    repo.insertAccountNotice(
+        ownerId, type, null, "개인 비서 Gen:iA 로그인이 만료됐어요 — 다시 로그인해야 비서를 쓸 수 있습니다");
+    registry.fanOut(List.of(ownerId), "notify.created", Map.of("type", type.name()));
+    publishPush(type, PushCategory.of(type), List.of(ownerId), null, null, null);
+  }
+
+  /**
    * AI 사용 한도 대기 알림(WP-2108) — AI 가 사용 한도에 걸려 쉬기 시작했을 때 수신자마다 1건. 내 AI 가 멈춘 것을 알리는 계정 알림이라 알림 설정과
    * 무관하게 늘 보낸다(설정 줄이 없다). scope 는 status_name 칸에, 서버가 만든 본문은 message 에 싣는다. insert 후 SSE
    * fan-out·푸시(본문·scope 를 이벤트의 eventTitle·statusName 칸으로 넘긴다).

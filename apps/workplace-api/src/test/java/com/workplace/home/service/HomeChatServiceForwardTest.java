@@ -158,7 +158,8 @@ class HomeChatServiceForwardTest extends ExternalClientMockedTestBase {
         sharedReader,
         mock(com.workplace.help.service.HelpGapRecorder.class),
         com.workplace.airun.AiCallTimeouts.defaults(),
-        mock(com.workplace.auth.service.AssistantLimitGuard.class));
+        mock(com.workplace.auth.service.AssistantLimitGuard.class),
+        mock(com.workplace.auth.service.PersonalAssistantService.class));
   }
 
   private void stubAssistant() {
