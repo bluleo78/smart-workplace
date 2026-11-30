@@ -72,13 +72,14 @@ test('workflowTab_desktopShowsProblemsBesideEditor_mobileStacksProblems', { tag:
   await page.goto('/projects/WP/workflow?view=yaml')
   const editor = page.getByRole('textbox', { name: '워크플로우 YAML' })
   const gutter = page.getByTestId('workflow-yaml-gutter')
-  const problems = page.getByRole('region', { name: '검증 결과' })
+  const problems = page.getByRole('region', { name: '문제' })
   await expect(gutter.getByText('3')).toBeVisible()
   const editorBox = await editor.boundingBox()
   const problemBox = await problems.boundingBox()
   expect(problemBox!.x).toBeGreaterThanOrEqual(editorBox!.x + editorBox!.width)
 
-  await editor.fill(Array.from({ length: 30 }, (_, index) => 'step' + index + ': {}').join('\n'))
+  // WP-2202: 편집기가 남는 높이를 채우므로 스크롤이 생기도록 화면보다 긴 60줄을 넣는다
+  await editor.fill(Array.from({ length: 60 }, (_, index) => 'step' + index + ': {}').join('\n'))
   await editor.evaluate((node: HTMLTextAreaElement) => { node.scrollTop = 96 })
   await expect.poll(() => gutter.evaluate((node) => node.scrollTop)).toBe(96)
 
@@ -88,6 +89,143 @@ test('workflowTab_desktopShowsProblemsBesideEditor_mobileStacksProblems', { tag:
     const currentProblems = await problems.boundingBox()
     return !!currentEditor && !!currentProblems && currentProblems.y >= currentEditor.y + currentEditor.height
   }).toBe(true)
+})
+
+/** 200줄 YAML — 기본 높이를 넘겨 편집기가 안에서 스크롤돼야 하는 길이 */
+const LONG_YAML = Array.from({ length: 200 }, (_, index) => 'step' + index + ': {}').join('\n')
+
+/** 편집기 틀(테두리) 바닥이 기대 위치에서 ±6px 안에 자리 잡을 때까지 기다린다 */
+async function expectBottomNear(target: Locator, bottom: number) {
+  await expect.poll(async () => {
+    const box = await target.boundingBox()
+    return box ? Math.abs(box.y + box.height - bottom) <= 6 : false
+  }).toBe(true)
+}
+
+/** textarea 가 편집기 틀을 빈틈없이 채운다 — h-full 이 풀려 기본 2줄로 줄면 틀만 크고 아래가 빈다 */
+async function expectTextareaFillsFrame(page: Page) {
+  const [textarea, frame] = await Promise.all([
+    page.getByRole('textbox', { name: '워크플로우 YAML' }).boundingBox(),
+    page.getByTestId('workflow-yaml-editor').boundingBox(),
+  ])
+  expect(textarea!.height).toBeGreaterThanOrEqual(frame!.height - 4)
+}
+
+/** 페이지가 가로로 넘치지 않는다 */
+async function expectNoPageHorizontalScroll(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+}
+
+/** 그래프 캔버스 바닥(편집기 바닥선 기준) — 같은 창 크기의 그래프 보기에서 잰다 */
+async function graphCanvasBottom(page: Page) {
+  await page.getByRole('tab', { name: '그래프' }).click()
+  const canvas = page.getByTestId('workflow-graph-canvas')
+  await expect.poll(async () => (await canvas.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(400)
+  const box = (await canvas.boundingBox())!
+  await page.getByRole('tab', { name: 'YAML' }).click()
+  return box.y + box.height
+}
+
+/** WP-2202 — YAML 편집기는 그래프 캔버스처럼 머리 아래 남는 높이를 채우고, 페이지·본문은 세로로 넘치지 않는다. */
+test('workflowYaml_editorFillsRemainingHeight_matchesGraphBottom', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page, LONG_YAML)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow?view=graph')
+  await expectBottomNear(page.getByTestId('workflow-graph-canvas'), 900 - 16)
+  const frame = page.getByTestId('workflow-yaml-editor')
+  const graphBottom = await graphCanvasBottom(page)
+  await expectBottomNear(frame, 900 - 16)
+  await expectBottomNear(frame, graphBottom)
+  expect((await frame.boundingBox())!.height).toBeGreaterThanOrEqual(600)
+  await expectTextareaFillsFrame(page)
+  await expectNoPageHorizontalScroll(page)
+  const overflow = await page.evaluate(() => {
+    const root = document.scrollingElement!
+    const body = document.querySelector('[data-testid="workflow-page-body"]')!
+    return { page: root.scrollHeight - window.innerHeight, body: body.scrollHeight - body.clientHeight }
+  })
+  expect(overflow.page).toBeLessThanOrEqual(0)
+  expect(overflow.body).toBeLessThanOrEqual(0)
+
+  // 긴 YAML 은 textarea 안에서 스크롤하고 줄 번호가 따라온다
+  await page.getByRole('textbox', { name: '워크플로우 YAML' }).evaluate((node: HTMLTextAreaElement) => { node.scrollTop = 480 })
+  await expect.poll(() => page.getByTestId('workflow-yaml-gutter').evaluate((node) => node.scrollTop)).toBe(480)
+
+  // 1024 폭은 머리가 두 줄이고 아래에 저장 줄이 있어 창 바닥과 다르다 — 같은 크기의 그래프 캔버스 바닥과 맞는지 본다
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await expectBottomNear(frame, await graphCanvasBottom(page))
+  await expectTextareaFillsFrame(page)
+  await expectNoPageHorizontalScroll(page)
+})
+
+/** 넓은 폭에서 긴 문제 목록은 편집기 위쪽에 붙은 패널 안에서 스크롤한다(페이지가 길어지지 않는다). */
+test('workflowYaml_longProblems_scrollInsidePanelBesideEditor', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page, LONG_YAML)
+  await page.route('**/api/v1/workflows/validate', (route) => route.fulfill({
+    json: {
+      problems: Array.from({ length: 30 }, (_, index) => ({
+        severity: 'WARNING', code: 'W' + index, message: '경고 ' + (index + 1) + ' 를 확인하세요.', line: index + 1, column: 1, nodeKey: null,
+      })),
+    },
+  }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow?view=yaml')
+  const frame = page.getByTestId('workflow-yaml-editor')
+  await expectBottomNear(frame, 900 - 16)
+  // 서버 검증은 편집 뒤에 돈다 — 한 줄을 덧붙여 검증을 일으킨다
+  await page.getByRole('textbox', { name: '워크플로우 YAML' }).fill(LONG_YAML + '\nextra: {}')
+  const problems = page.getByRole('region', { name: '문제' })
+  await expect(problems.getByText('경고 30 를 확인하세요.')).toBeAttached()
+  const [problemBox, frameBox] = await Promise.all([problems.boundingBox(), frame.boundingBox()])
+  expect(Math.abs(problemBox!.y - frameBox!.y)).toBeLessThanOrEqual(2)
+  expect(await problems.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true)
+  expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0)
+})
+
+/** 좁은 폭(문제 패널이 아래로 내려감)은 최소 높이 max(24rem, 60svh) 를 지키고, 탭 패널 아래 여백(p-4)이 스크롤 범위에 남는다. */
+test('workflowYaml_narrowKeepsMinHeight', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page, LONG_YAML)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/projects/WP/workflow?view=yaml')
+  const frame = page.getByTestId('workflow-yaml-editor')
+  await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(Math.max(384, 844 * 0.6) - 2)
+  const [frameBox, problemBox] = await Promise.all([frame.boundingBox(), page.getByRole('region', { name: '문제' }).boundingBox()])
+  expect(problemBox!.y).toBeGreaterThanOrEqual(frameBox!.y + frameBox!.height)
+  await expectTextareaFillsFrame(page)
+  await expectNoPageHorizontalScroll(page)
+  // 내용 끝(문제 패널 바닥) 아래에 탭 패널의 아래 여백 16px 이 스크롤 범위로 남는다
+  const bottomGap = await page.getByRole('region', { name: '문제' }).evaluate((node) => {
+    const pane = node.closest('[role="tabpanel"]')!
+    const contentEnd = node.getBoundingClientRect().bottom - pane.getBoundingClientRect().top + pane.scrollTop
+    return pane.scrollHeight - contentEnd
+  })
+  expect(bottomGap).toBeGreaterThanOrEqual(15)
+
+  // 768×1024 — 컨테이너가 @3xl 보다 좁아 쌓이므로 같은 최소 높이가 적용되고 가로로 넘치지 않는다
+  await page.setViewportSize({ width: 768, height: 1024 })
+  await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(Math.max(384, 1024 * 0.6) - 2)
+  await expectTextareaFillsFrame(page)
+  await expectNoPageHorizontalScroll(page)
+})
+
+/** 관리 권한 없는 사람의 읽기 전용 YAML 도 넓은 폭은 남는 높이를 채우고, 좁은 폭은 최소 높이를 지킨다. */
+test('workflowYaml_readOnly_fillsHeightAndKeepsMinHeight', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page, LONG_YAML)
+  await mockUnchangedPublished(page, LONG_YAML)
+  await page.route('**/api/v1/projects/WP', (route) => route.fulfill({
+    json: createProject({ id: 7, key: 'WP', viewerRole: 'MEMBER' }),
+  }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow?view=yaml')
+  const frame = page.getByTestId('workflow-yaml-editor')
+  await expect(page.getByRole('textbox', { name: '워크플로우 YAML' })).toHaveValue(LONG_YAML)
+  await expect(page.getByRole('region', { name: '문제' })).toHaveCount(0)
+  await expectBottomNear(frame, 900 - 16)
+  await expectTextareaFillsFrame(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(Math.max(384, 844 * 0.6) - 2)
+  await expectTextareaFillsFrame(page)
+  await expectNoPageHorizontalScroll(page)
 })
 
 test('workflowGraph_drawerBesideCanvasOnWide_bottomSheetOnNarrow', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

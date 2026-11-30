@@ -33,7 +33,7 @@ export function WorkflowProblemsBadge({ problems, checking, failed, stale = fals
   failed: boolean
   /** 목록이 지난 검사 결과일 때 — 고치기 동작(질문 경로 추가·YAML 오류 확인)을 끈다 */
   stale?: boolean
-  /** 스크린리더 알림(role=status)을 이 배지가 맡는지 — YAML 보기는 검증 결과 패널이 알리므로 끈다 */
+  /** 스크린리더 알림(role=status)을 이 배지가 맡는지 — YAML 보기는 문제 패널이 알리므로 끈다 */
   announce?: boolean
   /** 초안을 고칠 수 없는 때 — 「질문 경로 추가」를 끈다 */
   readOnly?: boolean
@@ -60,7 +60,7 @@ export function WorkflowProblemsBadge({ problems, checking, failed, stale = fals
   // 알림을 맡지 않는 보기(announce=false)는 기억할 필요가 없어 렌더 중 갱신도 하지 않는다
   if (announce && settled && announced !== label) setAnnounced(label)
   const liveRegion = announce ? <span role="status" className="sr-only">{settled ? label : announced}</span> : null
-  // 알림을 맡지 않는 보기(YAML)는 검증 결과 패널이 같은 실패 문구를 보이므로 실패 안내를 중복해 그리지 않는다
+  // 알림을 맡지 않는 보기(YAML)는 문제 패널이 같은 실패 문구를 보이므로 실패 안내를 중복해 그리지 않는다
   if (failed) return <>{liveRegion}{announce && <span className="text-sm text-muted-foreground"><WorkflowValidationFailure onRetry={onRetry} announce /></span>}</>
   if (problems.length === 0) return <>{liveRegion}{checking ? checkingText : null}</>
   const badgeClass = cn(errors > 0 ? 'border-destructive/40 bg-destructive-subtle text-destructive-text' : 'border-warning/40 bg-warning-subtle text-warning-text')

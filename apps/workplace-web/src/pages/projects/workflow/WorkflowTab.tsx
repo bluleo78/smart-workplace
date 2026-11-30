@@ -52,6 +52,7 @@ import { WorkflowYamlEditor } from './WorkflowYamlEditor'
 const VALIDATION_DELAY = 350
 /** 탭 패널 공통 모양 — 남는 높이를 채우고 안에서 스크롤한다. 쌓는 간격(space-y-3)은 패널마다 따로 붙인다(그래프는 캔버스 하나라 불필요). */
 const PANE = 'min-h-0 flex-1 overflow-y-auto p-4'
+
 const NO_PROBLEMS: WorkflowProblem[] = []
 // 게시 안 한 변경이 0 이라 게시를 끈 이유 — 단추 옆에 보이는 글자(WP-2043).
 const NO_CHANGES_REASON = '바꾼 내용이 없어 게시할 것이 없습니다.'
@@ -473,7 +474,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
           publishTime = saved.draftUpdatedAt
           if (saved.problems.some((problem) => problem.severity === 'ERROR')) {
             // 초안은 저장됐으므로 게시가 멈춘 이유를 편집기의 진단과 함께 보여 준다.
-            setWorkError('초안을 저장했습니다. 검증 결과의 오류를 고친 뒤 다시 게시해 주세요.')
+            setWorkError('초안을 저장했습니다. 문제 목록의 오류를 고친 뒤 다시 게시해 주세요.')
             setPublishConfirmation(null)
             setView('yaml')
             return
@@ -823,7 +824,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
           {workError && <p role="alert" className="text-sm text-destructive">{workError}</p>}
         </div>
       )}
-      {/* 탭 패널 제목 — 페이지 h1 다음 h3(검증 결과 등)로 건너뛰지 않게 패널마다 스크린리더용 h2 를 둔다(WP-2054, WCAG 1.3.1) */}
+      {/* 탭 패널 제목 — 페이지 h1 다음 h3(문제 패널 등)로 건너뛰지 않게 패널마다 스크린리더용 h2 를 둔다(WP-2054, WCAG 1.3.1) */}
       <TabsContent value="graph" className={PANE}>
         <h2 className="sr-only">그래프</h2>
         {canManage ? (
@@ -846,33 +847,38 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
           <PublishedWorkflow mode="graph" published={published} hasVersion={activeVersionNo !== null} editor={editorRef} />
         )}
       </TabsContent>
-      <TabsContent value="yaml" className={`${PANE} space-y-3`}>
+      {/* WP-2202: 그래프처럼 남는 높이를 채우도록 PANE 을 flex 열로 둔다(space-y-3 대신 gap-3).
+          PANE 자체를 폭 컨테이너로 두어 안쪽 grid 가 폭에 따라 남는 높이로 줄어들지(넓은 폭) 내용만큼 크는지(좁은 폭) 고를 수 있게 한다. */}
+      <TabsContent value="yaml" className={`${PANE} @container flex flex-col gap-3`}>
         <h2 className="sr-only">YAML</h2>
         {canManage ? (
-          <div className="@container">
-            <div className="grid min-w-0 items-start gap-3 @3xl:grid-cols-[minmax(0,1fr)_minmax(14rem,30%)]">
-              <WorkflowYamlEditor
-                yaml={yaml}
-                textareaRef={editorRef}
-                problems={problems}
-                onChange={editDraft}
-                readOnly={busy || isLoggingOut}
-              />
-              <WorkflowProblemsPanel
-                problems={problems}
-                checking={validation.pending}
-                failed={validation.failed}
-                onSelect={(problem) => { if (editor.current) focusWorkflowProblem(editor.current, problem) }}
-                onRetry={validation.retry}
-                onAskFix={() => askWithPrompt([
-                  '다음 워크플로우 YAML의 검증 문제를 검토하고 고친 YAML을 제안해 주세요.',
-                  '워크플로우 YAML:',
-                  yaml,
-                  '서버 검증 결과:',
-                  JSON.stringify(problems, null, 2),
-                ].join('\n'))}
-              />
-            </div>
+          // 넓은 폭: 한 행이 남는 높이를 채워 편집기는 늘어나고(stretch), 문제 패널은 위에 붙어 길면 자기 안에서 스크롤한다.
+          // 좁은 폭: 위아래로 쌓이고 편집기는 기본 최소 높이를 지켜 PANE 이 스크롤한다 — 이때 min-h-0 이면 grid 가 남는 높이로 눌려
+          // 내용이 넘치고 PANE 아래 여백(p-4)이 스크롤 범위에서 빠지므로, 줄어드는 것(min-h-0)은 넓은 폭에서만 허용한다.
+          <div className="grid min-w-0 flex-1 gap-3 @3xl:min-h-0 @3xl:grid-cols-[minmax(0,1fr)_minmax(14rem,30%)] @3xl:grid-rows-[minmax(0,1fr)]">
+            <WorkflowYamlEditor
+              // 넓은 폭은 남는 높이를 쓰되, 낮은 창·알림 줄로 남는 높이가 적어도 12rem 밑으로는 줄지 않게(그때는 PANE 이 스크롤)
+              className="@3xl:min-h-48"
+              yaml={yaml}
+              textareaRef={editorRef}
+              problems={problems}
+              onChange={editDraft}
+              readOnly={busy || isLoggingOut}
+            />
+            <WorkflowProblemsPanel
+              problems={problems}
+              checking={validation.pending}
+              failed={validation.failed}
+              onSelect={(problem) => { if (editor.current) focusWorkflowProblem(editor.current, problem) }}
+              onRetry={validation.retry}
+              onAskFix={() => askWithPrompt([
+                '다음 워크플로우 YAML의 검증 문제를 검토하고 고친 YAML을 제안해 주세요.',
+                '워크플로우 YAML:',
+                yaml,
+                '서버 검증 결과:',
+                JSON.stringify(problems, null, 2),
+              ].join('\n'))}
+            />
           </div>
         ) : (
           <PublishedWorkflow mode="yaml" published={published} hasVersion={activeVersionNo !== null} editor={editorRef} />
