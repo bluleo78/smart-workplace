@@ -117,16 +117,32 @@ public class WikiBodyHistoryRepository {
                     Boolean.TRUE.equals(r.get(3, Boolean.class))));
   }
 
-  /** 현재 테넌트의 만료 행 삭제 — 단 페이지의 현재 version 행은 남긴다. 삭제 수. */
-  public int deleteExpired(Duration ttl) {
-    // read_at 과 같은 DB 시계로 자른다(WP-1033).
+  /**
+   * 현재 테넌트의 만료 행을 최대 {@code batch} 개 삭제 — 단 페이지의 현재 version 행은 남긴다(WP-2205 — 묶음 반복은 호출자가 한다). 삭제 수.
+   */
+  public int deleteExpired(Duration ttl, int batch) {
+    // 기본키가 (page_id, version) 복합이라 행 값 IN 으로 묶는다. read_at 과 같은 DB 시계로 자른다(WP-1033).
+    // SQL 모양: DELETE … WHERE (page_id, version) IN (SELECT … WHERE <만료> LIMIT :batch) AND <만료>.
+    // 바깥 DELETE 에도 만료 조건(read_at·현재 버전 아님)을 다시 건다 — 서브쿼리가 고른 뒤 그사이 다시 읽혀 read_at 이 갱신된 행은
+    // READ COMMITTED 행 재확인에서 남는다(코드 리뷰 WP-2205).
+    Condition expired =
+        WIKI_PAGE_BODY_HISTORY
+            .READ_AT
+            .lt(dbNowMinus(ttl))
+            .andNotExists(
+                dsl.selectOne()
+                    .from(WIKI_PAGE)
+                    .where(WIKI_PAGE.ID.eq(WIKI_PAGE_BODY_HISTORY.PAGE_ID))
+                    .and(WIKI_PAGE.VERSION.eq(WIKI_PAGE_BODY_HISTORY.VERSION)));
     return dsl.deleteFrom(WIKI_PAGE_BODY_HISTORY)
-        .where(WIKI_PAGE_BODY_HISTORY.READ_AT.lt(dbNowMinus(ttl)))
-        .andNotExists(
-            dsl.selectOne()
-                .from(WIKI_PAGE)
-                .where(WIKI_PAGE.ID.eq(WIKI_PAGE_BODY_HISTORY.PAGE_ID))
-                .and(WIKI_PAGE.VERSION.eq(WIKI_PAGE_BODY_HISTORY.VERSION)))
+        .where(
+            DSL.row(WIKI_PAGE_BODY_HISTORY.PAGE_ID, WIKI_PAGE_BODY_HISTORY.VERSION)
+                .in(
+                    DSL.select(WIKI_PAGE_BODY_HISTORY.PAGE_ID, WIKI_PAGE_BODY_HISTORY.VERSION)
+                        .from(WIKI_PAGE_BODY_HISTORY)
+                        .where(expired)
+                        .limit(batch)))
+        .and(expired)
         .execute();
   }
 }

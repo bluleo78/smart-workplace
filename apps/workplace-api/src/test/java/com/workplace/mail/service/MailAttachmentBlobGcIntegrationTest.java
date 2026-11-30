@@ -174,6 +174,40 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
     seededFileRefs.remove(ref);
   }
 
+  /** 묶음 크기보다 많은 refcount-0 blob 도 한 회차에 행·파일이 모두 지워진다(WP-2205 — 묶음 크기 2 로 3건). */
+  @Test
+  void 묶음보다_많은_대상도_한_회차에_모두_지운다() {
+    TenantContext.clear();
+    List<String> hashes = new ArrayList<>();
+    List<String> refs = new ArrayList<>();
+    for (int i = 0; i < 3; i++) {
+      String h = "batch-gc-" + UUID.randomUUID();
+      String ref = blobStore.store(T, h, "x".getBytes());
+      hashes.add(h);
+      refs.add(ref);
+      seededFileRefs.add(ref);
+      seededHashes.add(h);
+    }
+    TenantContext.set(T);
+    try {
+      new TransactionTemplate(txManager)
+          .executeWithoutResult(
+              status -> {
+                for (int i = 0; i < 3; i++) {
+                  blobRepo.insertIfAbsent(hashes.get(i), refs.get(i), 1L);
+                }
+              });
+      sweeper.sweepTenant(2);
+    } finally {
+      TenantContext.clear();
+    }
+
+    for (int i = 0; i < 3; i++) {
+      assertThat(blobRepo.findByHash(hashes.get(i))).as("묶음을 넘는 blob 행도 삭제").isEmpty();
+      assertThat(Files.exists(blobStore.resolve(refs.get(i)))).as("묶음을 넘는 blob 파일도 삭제").isFalse();
+    }
+  }
+
   /**
    * 참조 있고(content_attachment.content_hash = H) 최근 접근된 blob → sweepTenant 후 반드시 보존.
    *

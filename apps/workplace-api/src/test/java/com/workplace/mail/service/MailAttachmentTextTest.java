@@ -365,7 +365,7 @@ class MailAttachmentTextTest extends IntegrationTestBase {
         .where(EMAIL_ATTACHMENT.CONTENT_ATTACHMENT_ID.eq(caId))
         .execute();
     dsl.deleteFrom(EMAIL_MESSAGE).where(EMAIL_MESSAGE.CONTENT_ID.eq(contentId)).execute();
-    assertThat(contentRepo.deleteAllOrphans()).isGreaterThanOrEqualTo(1);
+    assertThat(contentRepo.deleteAllOrphans(1000)).isGreaterThanOrEqualTo(1);
     assertThat(expiredNow(copy)).isTrue();
   }
 

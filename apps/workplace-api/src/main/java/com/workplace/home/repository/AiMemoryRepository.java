@@ -389,23 +389,45 @@ public class AiMemoryRepository {
 
   /**
    * 정리 배치(WP-380) — 기한이 cutoff 보다 앞선 행을 지운다(테넌트 안 모든 사용자). 테넌트는 RLS(GUC)가 거르므로 TenantScopedRunner
-   * 트랜잭션 안에서만 부른다. 부분 인덱스 ai_memory_expires_idx 를 탄다.
+   * 트랜잭션 안에서만 부른다. 부분 인덱스 ai_memory_expires_idx 를 탄다. 최대 {@code batch} 개만 지운다(WP-2205 — 묶음 반복은 호출자가
+   * 한다).
+   *
+   * <p>SQL 모양: {@code DELETE FROM ai_memory WHERE id IN (SELECT id … WHERE expires_on < :cutoff
+   * LIMIT :batch) AND expires_on < :cutoff}. 바깥 DELETE 에도 같은 조건을 다시 건다 — READ COMMITTED 에서 서브쿼리가 고른
+   * 뒤 다른 트랜잭션이 기한을 늦춘 행은 DELETE 의 행 재확인에서 조건이 거짓이 되어 남는다(코드 리뷰 WP-2205).
    */
-  public int deleteExpiredBefore(LocalDate cutoff) {
-    return dsl.deleteFrom(AI_MEMORY).where(AI_MEMORY.EXPIRES_ON.lt(cutoff)).execute();
+  public int deleteExpiredBefore(LocalDate cutoff, int batch) {
+    Condition expired = AI_MEMORY.EXPIRES_ON.lt(cutoff);
+    return dsl.deleteFrom(AI_MEMORY)
+        .where(
+            AI_MEMORY.ID.in(DSL.select(AI_MEMORY.ID).from(AI_MEMORY).where(expired).limit(batch)))
+        .and(expired)
+        .execute();
   }
 
   /**
    * 감쇠 삭제(WP-385 스펙 7) — AI 저장 + 고정 아님 + 사용 시각이 cutoff 보다 앞선 행을 지우고 지운 행을 사용자 id 와 함께 돌려준다(DECAYED
-   * 기록용). 테넌트 안 모든 사용자 — TenantScopedRunner 트랜잭션 안에서만 부른다. 부분 인덱스 ai_memory_last_used_idx 를 탄다.
+   * 기록용). 테넌트 안 모든 사용자 — TenantScopedRunner 트랜잭션 안에서만 부른다. 부분 인덱스 ai_memory_last_used_idx 를 탄다. 최대
+   * {@code batch} 개만 지운다(WP-2205).
+   *
+   * <p>SQL 모양: {@code DELETE FROM ai_memory WHERE id IN (SELECT id … WHERE <감쇠 조건> LIMIT :batch)
+   * AND <감쇠 조건> RETURNING …}. 바깥 DELETE 에도 감쇠 조건을 다시 건다 — 서브쿼리가 고른 뒤 그사이 고정되거나 사용돼(last_used_at 갱신)
+   * 조건이 거짓이 된 행은 READ COMMITTED 행 재확인에서 남는다(코드 리뷰 WP-2205). RETURNING 은 실제로 지운 행만 돌려주므로 DECAYED 기록도
+   * 지운 행에만 남는다.
    */
-  public List<Owned> deleteDecayed(OffsetDateTime cutoff) {
+  public List<Owned> deleteDecayed(OffsetDateTime cutoff, int batch) {
     List<Field<?>> fields = new ArrayList<>(ROW_FIELDS);
     fields.add(AI_MEMORY.USER_ID);
+    Condition decayed =
+        AI_MEMORY
+            .SOURCE
+            .eq("AI")
+            .and(AI_MEMORY.PINNED.isFalse())
+            .and(AI_MEMORY.LAST_USED_AT.lt(cutoff));
     return dsl.deleteFrom(AI_MEMORY)
-        .where(AI_MEMORY.SOURCE.eq("AI"))
-        .and(AI_MEMORY.PINNED.isFalse())
-        .and(AI_MEMORY.LAST_USED_AT.lt(cutoff))
+        .where(
+            AI_MEMORY.ID.in(DSL.select(AI_MEMORY.ID).from(AI_MEMORY).where(decayed).limit(batch)))
+        .and(decayed)
         .returning(fields)
         .fetch(r -> new Owned(r.get(AI_MEMORY.USER_ID), toRow(r)));
   }

@@ -192,9 +192,19 @@ public class AiMemoryChangeRepository {
         .fetchSet(AI_MEMORY_CHANGE.MEMORY_ID);
   }
 
-  /** 보관 기간이 지난 기록을 지운다(테넌트 안 모든 사용자 — TenantScopedRunner 트랜잭션에서만). */
-  public int deleteOlderThan(OffsetDateTime cutoff) {
-    return dsl.deleteFrom(AI_MEMORY_CHANGE).where(AI_MEMORY_CHANGE.CREATED_AT.lt(cutoff)).execute();
+  /**
+   * 보관 기간이 지난 기록을 최대 {@code batch} 개 지운다(테넌트 안 모든 사용자 — TenantScopedRunner 트랜잭션에서만, WP-2205 — 묶음
+   * 반복은 호출자가 한다).
+   */
+  public int deleteOlderThan(OffsetDateTime cutoff, int batch) {
+    return dsl.deleteFrom(AI_MEMORY_CHANGE)
+        .where(
+            AI_MEMORY_CHANGE.ID.in(
+                DSL.select(AI_MEMORY_CHANGE.ID)
+                    .from(AI_MEMORY_CHANGE)
+                    .where(AI_MEMORY_CHANGE.CREATED_AT.lt(cutoff))
+                    .limit(batch)))
+        .execute();
   }
 
   /**

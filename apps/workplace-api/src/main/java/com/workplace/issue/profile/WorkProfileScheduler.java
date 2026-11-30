@@ -1,7 +1,6 @@
 package com.workplace.issue.profile;
 
 import com.workplace.global.outbound.AiAgentProperties;
-import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.TenantScopedRunner;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -78,10 +77,12 @@ public class WorkProfileScheduler {
     Map<WorkProfileService.RunResult, Integer> counts =
         new EnumMap<>(WorkProfileService.RunResult.class);
     for (Target t : targets) {
-      TenantContext.set(t.tenantId());
       WorkProfileService.RunResult result;
       try {
-        result = service.refreshScheduled(t.key().userId(), t.key().period());
+        // 테넌트와 문장 제한을 함께 세워 실행(WP-2205)
+        result =
+            tenantRunner.callInSchedulerScope(
+                t.tenantId(), () -> service.refreshScheduled(t.key().userId(), t.key().period()));
       } catch (RuntimeException e) {
         log.warn(
             "업무 프로파일 갱신 실패 tenant={} userId={} period={}: {}",
@@ -90,8 +91,6 @@ public class WorkProfileScheduler {
             t.key().period(),
             e.toString());
         result = WorkProfileService.RunResult.FAILED;
-      } finally {
-        TenantContext.clear();
       }
       counts.merge(result, 1, Integer::sum);
     }

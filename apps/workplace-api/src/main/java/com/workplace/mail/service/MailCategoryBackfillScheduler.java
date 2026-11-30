@@ -4,7 +4,6 @@ import com.workplace.airun.AiCallTimeouts;
 import com.workplace.airun.RoundDeadline;
 import com.workplace.global.config.SchedulerLockConfig;
 import com.workplace.global.outbound.AgentOutageGuard;
-import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.TenantScopedRunner;
 import com.workplace.mail.outbound.MailAiConfig;
 import com.workplace.mail.repository.EmailAccountRepository;
@@ -234,16 +233,19 @@ public class MailCategoryBackfillScheduler {
         return;
       }
       remaining--;
-      TenantContext.set(t.tenantId());
+      int callBudget = Math.min(budget, fitting);
       try {
-        budget -=
-            categoryBackfill.classifyAccountNow(
-                t.userId(), t.accountId(), guard, Math.min(budget, fitting));
+        // 테넌트와 문장 제한을 함께 세워 실행(WP-2205) — 실패하면 예외로 빠져 예산을 깎지 않는다.
+        int used =
+            tenantRunner.callInSchedulerScope(
+                t.tenantId(),
+                () ->
+                    categoryBackfill.classifyAccountNow(
+                        t.userId(), t.accountId(), guard, callBudget));
+        budget -= used;
       } catch (RuntimeException e) {
         // 서비스는 계정별 실패를 스스로 삼키고 실제 호출 수를 돌려주므로 여기까지 오지 않는 게 정상이다 — 방어용으로만 남기고 예산은 깎지 않는다.
         log.warn("분류 일괄 실패 tenant={} account={}", t.tenantId(), t.accountId(), e);
-      } finally {
-        TenantContext.clear();
       }
     }
   }

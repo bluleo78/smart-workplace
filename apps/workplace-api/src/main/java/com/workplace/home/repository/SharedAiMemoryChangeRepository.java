@@ -127,10 +127,18 @@ public class SharedAiMemoryChangeRepository {
         .execute();
   }
 
-  /** 보관 기간이 지난 기록을 지운다(테넌트 안 모든 공간 — TenantScopedRunner 트랜잭션에서만) — 지운 수. */
-  public int deleteOlderThan(OffsetDateTime cutoff) {
+  /**
+   * 보관 기간이 지난 기록을 최대 {@code batch} 개 지운다(테넌트 안 모든 공간 — TenantScopedRunner 트랜잭션에서만, WP-2205 — 묶음 반복은
+   * 호출자가 한다) — 지운 수.
+   */
+  public int deleteOlderThan(OffsetDateTime cutoff, int batch) {
     return dsl.deleteFrom(SHARED_AI_MEMORY_CHANGE)
-        .where(SHARED_AI_MEMORY_CHANGE.CREATED_AT.lt(cutoff))
+        .where(
+            SHARED_AI_MEMORY_CHANGE.ID.in(
+                DSL.select(SHARED_AI_MEMORY_CHANGE.ID)
+                    .from(SHARED_AI_MEMORY_CHANGE)
+                    .where(SHARED_AI_MEMORY_CHANGE.CREATED_AT.lt(cutoff))
+                    .limit(batch)))
         .execute();
   }
 

@@ -5,7 +5,6 @@ import com.workplace.airun.RoundDeadline;
 import com.workplace.auth.service.AssistantResolver;
 import com.workplace.global.config.SchedulerLockConfig;
 import com.workplace.global.outbound.AgentOutageGuard;
-import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.TenantScopedRunner;
 import com.workplace.mail.dto.AiAccountRef;
 import com.workplace.mail.outbound.MailAiConfig;
@@ -148,13 +147,12 @@ public class MailSummaryScheduler {
       if (guard.tripped() || !mayCall.getAsBoolean()) {
         return; // 다른 계정도 같은 agent 를 부르므로 이번 회차는 여기서 멈춘다(로그는 runOnce 가 한 번)
       }
-      TenantContext.set(t.tenantId());
       try {
-        pass.accept(t.userId(), t.accountId()); // (userId, accountId)
+        // 테넌트와 문장 제한을 함께 세워 실행(WP-2205) — 예외는 복원 뒤 전파되어 아래에서 잡는다.
+        tenantRunner.runInSchedulerScope(
+            t.tenantId(), () -> pass.accept(t.userId(), t.accountId())); // (userId, accountId)
       } catch (RuntimeException e) {
         log.warn("선제 요약({}) 실패 tenant={} account={}", label, t.tenantId(), t.accountId(), e);
-      } finally {
-        TenantContext.clear();
       }
     }
   }

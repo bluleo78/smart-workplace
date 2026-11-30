@@ -17,6 +17,7 @@ import com.workplace.drive.repository.DriveQuotaRepository;
 import com.workplace.file.storage.FileStore;
 import com.workplace.global.ai.AiMemoryReader;
 import com.workplace.global.ai.SharedAiMemoryReader;
+import com.workplace.global.tenant.SchedulerStatementTimeout;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.home.repository.HomeMessageRepository;
 import com.workplace.home.repository.SharedAiMemoryRepository;
@@ -61,6 +62,7 @@ import java.util.function.Supplier;
 import org.assertj.core.api.SoftAssertions;
 import org.jooq.DSLContext;
 import org.jooq.impl.DSL;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -212,6 +214,17 @@ public abstract class IntegrationTestBase {
   protected void useTenant(long tenantId) {
     TenantContext.set(tenantId);
     baseDsl.execute("SELECT set_config('app.tenant_id', '" + tenantId + "', true)");
+  }
+
+  /**
+   * 매 테스트 끝에 스레드 범위 값(TenantContext·스케줄러 문장 제한)을 비운다(WP-2205). {@code @AfterTransaction} 은 트랜잭션
+   * 테스트에만 돌아, 비-트랜잭션 테스트가 남긴 TenantContext 가 같은 스레드의 다음 테스트로 새면 「끝나면 이전 값으로 복원」하는 러너가 그 값을 되살려 놓는다.
+   * 하위 클래스의 {@code @AfterEach} 정리가 먼저 돈 뒤에 실행된다.
+   */
+  @AfterEach
+  void clearThreadScopesAfterEach() {
+    TenantContext.clear();
+    SchedulerStatementTimeout.clear();
   }
 
   /** 테스트 트랜잭션 종료 후 TenantContext(ThreadLocal) 정리 — 스레드 재사용 시 누수 방지. */

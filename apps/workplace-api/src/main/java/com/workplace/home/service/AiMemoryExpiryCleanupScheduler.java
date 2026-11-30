@@ -12,7 +12,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
@@ -61,28 +60,26 @@ public class AiMemoryExpiryCleanupScheduler {
   /** 모든 활성 테넌트에서 기한 + 30일이 지난 행을 지우고 합계를 돌려준다(테스트·수동 실행 진입점). */
   public int purgeAllTenants() {
     LocalDate cutoff = clock.today().minusDays(KEEP_DAYS);
-    AtomicInteger total = new AtomicInteger();
-    tenantRunner.forEachActiveTenant(tenantId -> total.addAndGet(repo.deleteExpiredBefore(cutoff)));
-    if (total.get() > 0) log.info("만료 AI 메모리 정리 — {}건 (기한 {} 이전)", total.get(), cutoff);
-    return total.get();
+    int total = tenantRunner.drainInBatches(b -> repo.deleteExpiredBefore(cutoff, b));
+    if (total > 0) log.info("만료 AI 메모리 정리 — {}건 (기한 {} 이전)", total, cutoff);
+    return total;
   }
 
   /** 모든 활성 테넌트에서 90일 넘게 안 쓴 AI 메모리를 지우고 DECAYED 기록을 남긴다 — 지운 합계(테스트·수동 실행 진입점). */
   public int decayAllTenants() {
     OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
     OffsetDateTime cutoff = now.minusDays(DECAY_DAYS);
-    AtomicInteger total = new AtomicInteger();
-    tenantRunner.forEachActiveTenant(tenantId -> total.addAndGet(decay(cutoff, now)));
-    if (total.get() > 0) log.info("감쇠 AI 메모리 정리 — {}건 (사용 {} 이전)", total.get(), cutoff);
-    return total.get();
+    int total = tenantRunner.drainInBatches(b -> decay(cutoff, now, b));
+    if (total > 0) log.info("감쇠 AI 메모리 정리 — {}건 (사용 {} 이전)", total, cutoff);
+    return total;
   }
 
   /**
-   * 한 테넌트(러너 트랜잭션 안) — 지운 행마다 DECAYED 기록(다건 INSERT 한 번), 같은 사용자는 run_id 하나. 지운 행과 기록이 한 트랜잭션이라 함께
-   * 남거나 함께 사라진다.
+   * 한 테넌트의 한 묶음(러너 트랜잭션 안) — 최대 batch 행을 지우고 지운 행마다 DECAYED 기록(다건 INSERT 한 번). 같은 사용자의 run_id 는 묶음
+   * 안에서 하나다(묶음이 나뉘면 사용자당 run 이 여럿일 수 있다 — WP-2205). 지운 행과 기록이 한 트랜잭션이라 함께 남거나 함께 사라진다.
    */
-  private int decay(OffsetDateTime cutoff, OffsetDateTime at) {
-    List<Owned> gone = repo.deleteDecayed(cutoff);
+  private int decay(OffsetDateTime cutoff, OffsetDateTime at, int batch) {
+    List<Owned> gone = repo.deleteDecayed(cutoff, batch);
     Map<Long, UUID> runs = new HashMap<>();
     for (Owned o : gone) runs.computeIfAbsent(o.userId(), u -> UUID.randomUUID());
     changeLog.recordDecayed(gone, runs, at);
@@ -92,21 +89,17 @@ public class AiMemoryExpiryCleanupScheduler {
   /** 모든 활성 테넌트에서 30일 지난 정리 기록을 지운다 — 지운 합계(테스트·수동 실행 진입점). */
   public int purgeOldChangesAllTenants() {
     OffsetDateTime cutoff = OffsetDateTime.now(ZoneOffset.UTC).minusDays(CHANGE_KEEP_DAYS);
-    AtomicInteger total = new AtomicInteger();
-    tenantRunner.forEachActiveTenant(
-        tenantId -> total.addAndGet(changeRepo.deleteOlderThan(cutoff)));
-    if (total.get() > 0) log.info("AI 메모리 정리 기록 보관 정리 — {}건 ({} 이전)", total.get(), cutoff);
-    return total.get();
+    int total = tenantRunner.drainInBatches(b -> changeRepo.deleteOlderThan(cutoff, b));
+    if (total > 0) log.info("AI 메모리 정리 기록 보관 정리 — {}건 ({} 이전)", total, cutoff);
+    return total;
   }
 
   /** WP-386: 공용 메모리 공간 기록 90일 보관 — 지난 것을 활성 테넌트마다 지운다(테스트·수동 실행 진입점). */
   public int purgeSharedChangesAllTenants() {
     OffsetDateTime cutoff =
         OffsetDateTime.now(ZoneOffset.UTC).minusDays(SharedAiMemoryChangeService.KEEP_DAYS);
-    AtomicInteger total = new AtomicInteger();
-    tenantRunner.forEachActiveTenant(
-        tenantId -> total.addAndGet(sharedChanges.deleteOlderThan(cutoff)));
-    if (total.get() > 0) log.info("공용 메모리 기록 90일 정리 — {}건 ({} 이전)", total.get(), cutoff);
-    return total.get();
+    int total = tenantRunner.drainInBatches(b -> sharedChanges.deleteOlderThan(cutoff, b));
+    if (total > 0) log.info("공용 메모리 기록 90일 정리 — {}건 ({} 이전)", total, cutoff);
+    return total;
   }
 }

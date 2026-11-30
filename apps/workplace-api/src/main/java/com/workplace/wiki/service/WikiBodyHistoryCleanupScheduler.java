@@ -30,12 +30,11 @@ public class WikiBodyHistoryCleanupScheduler {
 
   /** 활성 테넌트마다 만료 기준본 삭제(테스트 진입점). 한 테넌트 실패는 러너가 격리한다. */
   public void sweepAllTenants() {
-    tenantRunner.forEachActiveTenant(
-        tenantId -> {
-          int deleted = bodies.deleteExpired(WikiBodyHistoryRepository.TTL);
-          if (deleted > 0) {
-            log.debug("테넌트 {} 만료 기준본 {} 건 삭제", tenantId, deleted);
-          }
-        });
+    // 테넌트마다 묶음 단위로 새 트랜잭션에서 지운다(WP-2205).
+    int deleted =
+        tenantRunner.drainInBatches(b -> bodies.deleteExpired(WikiBodyHistoryRepository.TTL, b));
+    if (deleted > 0) {
+      log.debug("만료 기준본 {} 건 삭제", deleted);
+    }
   }
 }

@@ -3,7 +3,6 @@ package com.workplace.wiki.report;
 import com.workplace.airun.AiCallTimeouts;
 import com.workplace.airun.RoundDeadline;
 import com.workplace.global.outbound.AiAgentProperties;
-import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.TenantScopedRunner;
 import com.workplace.issue.outbound.IssueAiConfig;
 import com.workplace.wiki.report.PersonalReportGenerator.Outcome;
@@ -120,15 +119,15 @@ public class PersonalReportScheduler {
         break;
       }
       processed++;
-      TenantContext.set(t.tenantId());
       Outcome outcome;
       try {
-        outcome = generator.runDaily(t.userId(), OffsetDateTime.now(runClock));
+        // 테넌트와 문장 제한을 함께 세워 실행(WP-2205)
+        outcome =
+            tenantRunner.callInSchedulerScope(
+                t.tenantId(), () -> generator.runDaily(t.userId(), OffsetDateTime.now(runClock)));
       } catch (RuntimeException e) {
         log.warn("개인 일일 보고 실패 tenant={} userId={}: {}", t.tenantId(), t.userId(), e.toString());
         outcome = Outcome.FAILED;
-      } finally {
-        TenantContext.clear();
       }
       counts.merge(outcome, 1, Integer::sum);
     }

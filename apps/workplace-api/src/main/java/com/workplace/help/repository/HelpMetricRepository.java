@@ -100,10 +100,18 @@ public class HelpMetricRepository {
         .fetch(r -> new HelpMetricRow(r.value1(), r.value2(), r.value3(), r.value4(), r.value5()));
   }
 
-  /** 보존 기간(days 일)을 넘긴 행을 지운다 — 기준일 당일 행은 남긴다. 지운 행 수를 돌려준다. */
-  public int deleteOlderThan(int days) {
+  /**
+   * 보존 기간(days 일)을 넘긴 행을 최대 {@code batch} 개 지운다(WP-2205 — 묶음 반복은 호출자가 한다) — 기준일 당일 행은 남긴다. 지운 행 수를
+   * 돌려준다.
+   */
+  public int deleteOlderThan(int days, int batch) {
     return dsl.deleteFrom(HELP_METRIC_DAILY)
-        .where(HELP_METRIC_DAILY.DAY.lt(KST_TODAY.minus(days)))
+        .where(
+            HELP_METRIC_DAILY.ID.in(
+                DSL.select(HELP_METRIC_DAILY.ID)
+                    .from(HELP_METRIC_DAILY)
+                    .where(HELP_METRIC_DAILY.DAY.lt(KST_TODAY.minus(days)))
+                    .limit(batch)))
         .execute();
   }
 }

@@ -1,7 +1,6 @@
 package com.workplace.fileai.security;
 
 import com.workplace.auth.service.AssistantResolver;
-import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.TenantScopedRunner;
 import java.util.ArrayList;
 import java.util.List;
@@ -66,7 +65,7 @@ public class FileSecurityCheckScheduler {
           }
         });
 
-    // ② 파일별 점검을 실행기에 제출 — 제출 시점의 TenantContext 를 TenantContextTaskDecorator 가 워커로 옮긴다.
+    // ② 파일별 점검을 실행기에 제출 — 테넌트는 작업 안에서(작업 스레드에서) 세운다.
     int submitted = 0;
     for (TenantFile t : targets) {
       if (queueFull()) {
@@ -76,13 +75,9 @@ public class FileSecurityCheckScheduler {
             targets.size() - submitted);
         return;
       }
-      TenantContext.set(t.tenantId());
-      try {
-        executor.execute(() -> checkQuietly(t));
-        submitted++;
-      } finally {
-        TenantContext.clear();
-      }
+      // 작업 스레드에서 테넌트와 문장 제한을 함께 세운다(WP-2205) — 제출 스레드의 컨텍스트에 기대지 않는다.
+      executor.execute(() -> tenantRunner.runInSchedulerScope(t.tenantId(), () -> checkQuietly(t)));
+      submitted++;
     }
   }
 

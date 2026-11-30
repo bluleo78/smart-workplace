@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 
 import com.workplace.support.IntegrationTestBase;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -125,6 +126,90 @@ class TenantScopedRunnerStatementTimeoutTest extends IntegrationTestBase {
     List<String> seen = new ArrayList<>();
     runner.forEachActiveTenantWithoutTx(tid -> seen.add(inner.execute(status -> showTimeout())));
     assertThat(seen).isNotEmpty().allMatch("1s"::equals);
+  }
+
+  /** 범위 도우미 안에서 연 트랜잭션에 문장 제한과 테넌트 GUC 가 걸린다(WP-2205). */
+  @Test
+  void runInSchedulerScope_setsTimeoutInsideTx() {
+    long tid = ensureSecondTenant();
+    TransactionTemplate inner = new TransactionTemplate(txManager);
+    List<String> seen = new ArrayList<>();
+    runner.runInSchedulerScope(
+        tid,
+        () ->
+            inner.executeWithoutResult(
+                status -> {
+                  seen.add(showTimeout());
+                  seen.add(
+                      dsl.fetchOne("SELECT current_setting('app.tenant_id')").get(0, String.class));
+                }));
+    assertThat(seen).containsExactly("1s", String.valueOf(tid));
+  }
+
+  /** 범위 전 값이 없었으면 끝난 뒤 둘 다 비워진다(WP-2205). */
+  @Test
+  void runInSchedulerScope_restoresPreviousContext() {
+    long tid = ensureSecondTenant();
+    assertThat(TenantContext.get()).isNull();
+    runner.runInSchedulerScope(tid, () -> {});
+    assertThat(TenantContext.get()).isNull();
+    assertThat(SchedulerStatementTimeout.get()).isNull();
+  }
+
+  /** 반복 콜백 안에서 부른 중첩 범위가 끝나면 바깥(테넌트 A·1s)으로 복원된다(WP-2205). */
+  @Test
+  void nestedScope_restoresOuter() {
+    long other = ensureSecondTenant();
+    List<Boolean> ok = new ArrayList<>();
+    runner.forEachActiveTenantWithoutTx(
+        a -> {
+          runner.runInSchedulerScope(other, () -> {});
+          ok.add(
+              a.equals(TenantContext.get())
+                  && Duration.ofSeconds(1).equals(SchedulerStatementTimeout.get()));
+        });
+    assertThat(ok).isNotEmpty().allMatch(Boolean::booleanValue);
+  }
+
+  /** 범위 안의 runForTenant 는 제한 없이 돌고, 끝나면 바깥 범위(테넌트·1s)로 복원된다(WP-2205). */
+  @Test
+  void runForTenant_insideScope_hasNoTimeout_andRestores() {
+    ensureSecondTenant();
+    List<String> timeouts = new ArrayList<>();
+    List<Boolean> restored = new ArrayList<>();
+    runner.forEachActiveTenantWithoutTx(
+        a -> {
+          runner.runForTenant(a, tid -> timeouts.add(showTimeout()));
+          restored.add(
+              a.equals(TenantContext.get())
+                  && Duration.ofSeconds(1).equals(SchedulerStatementTimeout.get()));
+        });
+    assertThat(timeouts).isNotEmpty().allMatch("0"::equals);
+    assertThat(restored).isNotEmpty().allMatch(Boolean::booleanValue);
+  }
+
+  /** 범위 안의 runOutsideStatementLimit 는 제한 없이 돌고(테넌트는 그대로), 끝나면 바깥 제한(1s)으로 복원된다(WP-2205). */
+  @Test
+  void runOutsideStatementLimit_insideScope_hasNoTimeout_andRestores() {
+    ensureSecondTenant();
+    TransactionTemplate inner = new TransactionTemplate(txManager);
+    List<String> timeouts = new ArrayList<>();
+    List<Boolean> tenantKept = new ArrayList<>();
+    List<Boolean> restored = new ArrayList<>();
+    runner.forEachActiveTenantWithoutTx(
+        a -> {
+          runner.runOutsideStatementLimit(
+              () -> {
+                timeouts.add(inner.execute(status -> showTimeout()));
+                tenantKept.add(a.equals(TenantContext.get()));
+              });
+          restored.add(
+              a.equals(TenantContext.get())
+                  && Duration.ofSeconds(1).equals(SchedulerStatementTimeout.get()));
+        });
+    assertThat(timeouts).isNotEmpty().allMatch("0"::equals);
+    assertThat(tenantKept).isNotEmpty().allMatch(Boolean::booleanValue);
+    assertThat(restored).isNotEmpty().allMatch(Boolean::booleanValue);
   }
 
   /** 러너가 끝난 뒤 같은 스레드에서 여는 평범한 트랜잭션에는 제한이 없어야 한다 — 스레드 범위가 비워졌는지 확인. */
