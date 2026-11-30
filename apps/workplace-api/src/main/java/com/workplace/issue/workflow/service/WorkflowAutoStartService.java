@@ -39,7 +39,8 @@ import org.springframework.transaction.annotation.Transactional;
  * IssueAssigneesReplacedEvent} 를 같은 트랜잭션의 동기 리스너로 받아, 켜져 있고 게시된 정의 중 시작 조건이 맞는 첫 정의를 시작한다.
  *
  * <p>왜 이 서비스가 따로 있나: 실행 서비스(→ 실행 기록기)가 담당 지정 서비스를 쓰므로 담당 지정 서비스가 실행 서비스를 직접 부르면 생성자 순환이다. 그래서 담당 지정
- * 서비스는 이벤트만 내고 이 서비스가 받는다. 시작이 실패하면(배정 규칙 위반 등) 예외를 삼키지 않아 담당 교체·이슈 생성까지 되돌아간다 — 사용자에게는 한 동작이다.
+ * 서비스는 이벤트만 내고 이 서비스가 받는다. 시작이 실패하면(배정 규칙 위반 등) 예외를 삼키지 않아 담당 교체·이슈 생성까지 되돌아간다 — 사용자에게는 한 동작이다. 다만
+ * 고른 정의가 시작 직전에 삭제됐으면 실패가 아니라 「자동 시작 없음」으로 본다.
  */
 @Service
 @Transactional
@@ -76,7 +77,9 @@ public class WorkflowAutoStartService {
     List<Long> assigneesAfter = assigneeRepository.findUserIdsByIssue(e.issueId());
     Optional<AutoStart> pick = pick(e.projectId(), e.issueId(), assigneesAfter, e.added());
     if (pick.isPresent()) {
-      runService.start(e.issueId(), pick.get().workflowId(), false, e.actorId(), e.added());
+      // pick 은 잠그지 않으므로 그사이 정의가 삭제·꺼짐·재게시될 수 있다(WP-2180 리뷰 후속) — 그때는 시작하지 않고 담당 지정만 남긴다.
+      runService.startIfStillStartable(
+          e.issueId(), pick.get().workflowId(), e.actorId(), e.added());
     }
   }
 

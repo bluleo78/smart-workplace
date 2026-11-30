@@ -540,6 +540,38 @@ public class WorkflowRunRepository {
   }
 
   /**
+   * 이 정의의 어느 버전으로든 활성(RUNNING·WAITING·SUSPENDED) 실행이 하나라도 있는지 — 정의 삭제 판정 전용(WP-2180 리뷰 후속). {@link
+   * #countActiveByVersion} 과 달리 휴지통(삭제된) 이슈의 실행도 센다: 휴지통 이슈는 되살릴 수 있어 그 실행이 다시 돌 수 있으므로, 남은 채 정의를
+   * 지우면 안 된다.
+   */
+  public boolean existsActiveRunForWorkflow(long workflowId) {
+    return dsl.fetchExists(
+        dsl.selectOne()
+            .from(WORKFLOW_RUN)
+            .join(WORKFLOW_VERSION)
+            .on(WORKFLOW_VERSION.ID.eq(WORKFLOW_RUN.WORKFLOW_VERSION_ID))
+            .where(WORKFLOW_VERSION.WORKFLOW_ID.eq(workflowId))
+            .and(WORKFLOW_RUN.STATUS.in(ACTIVE_STATUSES)));
+  }
+
+  /**
+   * 이 정의의 활성 실행 중 휴지통에 없는(살아 있는) 이슈의 실행이 있는지 — 삭제가 409 일 때 어떤 안내를 낼지 가르는 데만 쓴다(WP-2180 리뷰 후속). 휴지통
+   * 이슈의 실행뿐이면 실행 목록에 보이지 않으므로 「실행 보기」 대신 이슈를 복원·영구 삭제하라고 알려야 한다.
+   */
+  public boolean existsActiveRunOnLiveIssueForWorkflow(long workflowId) {
+    return dsl.fetchExists(
+        dsl.selectOne()
+            .from(WORKFLOW_RUN)
+            .join(WORKFLOW_VERSION)
+            .on(WORKFLOW_VERSION.ID.eq(WORKFLOW_RUN.WORKFLOW_VERSION_ID))
+            .join(ISSUE)
+            .on(ISSUE.ID.eq(WORKFLOW_RUN.ISSUE_ID))
+            .where(WORKFLOW_VERSION.WORKFLOW_ID.eq(workflowId))
+            .and(WORKFLOW_RUN.STATUS.in(ACTIVE_STATUSES))
+            .and(ISSUE.DELETED_AT.isNull()));
+  }
+
+  /**
    * 정의의 버전별 활성 실행 수(버전 id → 수). 활성 실행이 없는 버전은 담지 않는다. 버전 응답의 「남은 실행 수」와 게시의 {@code
    * runningRunsOnOlderVersions} 가 쓴다.
    *

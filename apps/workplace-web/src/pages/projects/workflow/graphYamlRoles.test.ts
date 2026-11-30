@@ -56,6 +56,10 @@ nodes:
 `
     expect(roleUsage(y, 'r')).toEqual({ nodes: [], other: 3 })
   })
+  it('ask.role 은 other 에 세고 ask 로 따로 센다', () => {
+    const y = 'roles:\n  r: { members: [] }\nnodes:\n  h:\n    type: agent_task\n    role: x\n    ask: { role: r }\n'
+    expect(roleUsage(y, 'r')).toEqual({ nodes: [], other: 1, ask: 1 })
+  })
   it('assignTo 만 쓰는 경우 other 1', () => {
     const y = 'roles:\n  r: { members: [] }\nnodes:\n  h:\n    type: human_task\n    outcomes:\n      ok: { to: e, assignTo: r }\n'
     expect(roleUsage(y, 'r')).toEqual({ nodes: [], other: 1 })

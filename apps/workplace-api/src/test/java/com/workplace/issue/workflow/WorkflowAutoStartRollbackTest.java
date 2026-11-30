@@ -7,6 +7,8 @@ import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
@@ -17,6 +19,8 @@ import com.workplace.issue.service.IssueTypeService;
 import com.workplace.issue.service.OpenScenario;
 import com.workplace.issue.workflow.dto.CreateWorkflowRequest;
 import com.workplace.issue.workflow.dto.UpdateWorkflowRequest;
+import com.workplace.issue.workflow.repository.WorkflowRepository;
+import com.workplace.issue.workflow.repository.WorkflowRepository.EnabledPublishedDef;
 import com.workplace.issue.workflow.service.WorkflowDefinitionService;
 import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.repository.ProjectIssueSequenceRepository;
@@ -32,6 +36,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
 
@@ -49,6 +54,8 @@ class WorkflowAutoStartRollbackTest extends IntegrationTestBase {
   @Autowired IssueRepository issueRepository;
   @Autowired ProjectIssueSequenceRepository sequenceRepository;
   @Autowired ProjectService projectService;
+  // pick 과 start 사이 삭제를 흉내 내려고 「켜진 정의」 조회만 삭제 전 값으로 바꿔 끼운다(나머지는 실제 동작).
+  @MockitoSpyBean WorkflowRepository workflowRepository;
 
   private OpenScenario.Result s;
   private long workflowId;
@@ -148,6 +155,87 @@ class WorkflowAutoStartRollbackTest extends IntegrationTestBase {
         callInTenant(
             1L, () -> baseDsl.fetchCount(WORKFLOW_RUN, WORKFLOW_RUN.ISSUE_ID.eq(s.issueId())));
     assertThat(assignees).isZero();
+    assertThat(runs).isZero();
+  }
+
+  @Test
+  @DisplayName("자동 시작이 고른 정의가 시작 직전에 삭제됐으면 시작하지 않고 담당 지정은 커밋된다")
+  void putAssignees_pickedDefinitionDeleted_keepsAssignees() throws Exception {
+    // pick 이 읽었을 「켜진 정의」 목록을 삭제 전에 잡아 두고, 정의를 커밋으로 삭제한 뒤 그 낡은 목록을 돌려주게 한다 — pick 뒤·start 전 삭제와 같다.
+    List<EnabledPublishedDef> stale =
+        callInTenant(1L, () -> workflowRepository.findEnabledPublishedDefs(s.project().id()));
+    assertThat(stale).extracting(EnabledPublishedDef::id).contains(workflowId);
+    callInTenant(
+        1L,
+        () -> {
+          definitionService.delete(workflowId, s.ownerId());
+          return null;
+        });
+    doReturn(stale).when(workflowRepository).findEnabledPublishedDefs(anyLong());
+
+    Map<String, Object> body = new LinkedHashMap<>();
+    // owner 는 lead 라 낡은 목록의 정의를 고른다(삭제되지 않았다면 배정 위반 422 로 담당까지 되돌아갔을 지정).
+    body.put("userIds", List.of(s.ownerId()));
+    var req =
+        put("/api/v1/projects/" + s.projectKey() + "/issues/" + s.issueNumber() + "/assignees")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(om.writeValueAsString(body))
+            .header(
+                "Authorization",
+                "Bearer " + jwt.generateAccessToken(s.ownerId(), "u-" + s.ownerId(), 1L));
+
+    var response = mvc.perform(req).andReturn().getResponse();
+    TenantContext.clear();
+
+    String text = response.getContentAsString(StandardCharsets.UTF_8);
+    assertThat(response.getStatus()).as("%s", text).isEqualTo(200);
+    int assignees =
+        callInTenant(
+            1L, () -> baseDsl.fetchCount(ISSUE_ASSIGNEE, ISSUE_ASSIGNEE.ISSUE_ID.eq(s.issueId())));
+    int runs =
+        callInTenant(
+            1L, () -> baseDsl.fetchCount(WORKFLOW_RUN, WORKFLOW_RUN.ISSUE_ID.eq(s.issueId())));
+    assertThat(assignees).isEqualTo(1);
+    assertThat(runs).isZero();
+  }
+
+  @Test
+  @DisplayName("자동 시작이 고른 정의가 시작 직전에 꺼졌으면 시작하지 않고 담당 지정은 커밋된다")
+  void putAssignees_pickedDefinitionDisabled_keepsAssignees() throws Exception {
+    // pick 뒤·start 전에 정의가 꺼진 경합(리뷰 후속) — 삭제와 같이 낡은 「켜진 정의」 목록을 돌려주게 한 뒤 정의를 커밋으로 끈다.
+    List<EnabledPublishedDef> stale =
+        callInTenant(1L, () -> workflowRepository.findEnabledPublishedDefs(s.project().id()));
+    assertThat(stale).extracting(EnabledPublishedDef::id).contains(workflowId);
+    callInTenant(
+        1L,
+        () -> {
+          definitionService.update(workflowId, new UpdateWorkflowRequest(false, null), s.ownerId());
+          return null;
+        });
+    doReturn(stale).when(workflowRepository).findEnabledPublishedDefs(anyLong());
+
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("userIds", List.of(s.ownerId()));
+    var req =
+        put("/api/v1/projects/" + s.projectKey() + "/issues/" + s.issueNumber() + "/assignees")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(om.writeValueAsString(body))
+            .header(
+                "Authorization",
+                "Bearer " + jwt.generateAccessToken(s.ownerId(), "u-" + s.ownerId(), 1L));
+
+    var response = mvc.perform(req).andReturn().getResponse();
+    TenantContext.clear();
+
+    String text = response.getContentAsString(StandardCharsets.UTF_8);
+    assertThat(response.getStatus()).as("%s", text).isEqualTo(200);
+    int assignees =
+        callInTenant(
+            1L, () -> baseDsl.fetchCount(ISSUE_ASSIGNEE, ISSUE_ASSIGNEE.ISSUE_ID.eq(s.issueId())));
+    int runs =
+        callInTenant(
+            1L, () -> baseDsl.fetchCount(WORKFLOW_RUN, WORKFLOW_RUN.ISSUE_ID.eq(s.issueId())));
+    assertThat(assignees).isEqualTo(1);
     assertThat(runs).isZero();
   }
 

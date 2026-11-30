@@ -1374,6 +1374,21 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName(
+      "휴지통 이슈에만 남은 활성 실행도 삭제를 막고, 실행 목록에 안 보이므로 409 WORKFLOW_HAS_TRASHED_ACTIVE_RUNS 로 알린다")
+  void delete_activeRunOnTrashedIssue_409() {
+    long id = createPublished(projectId);
+    List<Long> issues = seedRuns(versionId(id, 1), "SUSPENDED");
+    // 이슈만 휴지통으로 — 실행은 활성 그대로라 이슈를 되살리면 다시 돈다.
+    softDeleteIssue(issues.get(0));
+
+    JsonNode b = expect(delete(path(id)), ownerId, 409);
+
+    assertCode(b, "WORKFLOW_HAS_TRASHED_ACTIVE_RUNS");
+    assertThat(ok(get(path(id)), ownerId).get("id").asLong()).isEqualTo(id);
+  }
+
+  @Test
   @DisplayName("끝난 실행만 있으면 삭제되고, 지난 실행·버전 기록은 계속 읽힌다")
   void delete_finishedRun_historyStillReadable() {
     long id = createPublished(projectId);

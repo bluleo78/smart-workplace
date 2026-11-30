@@ -62,6 +62,15 @@ public class WorkflowException extends RuntimeException {
         HttpStatus.CONFLICT, "WORKFLOW_HAS_ACTIVE_RUNS", "진행 중인 실행이 있어 삭제할 수 없습니다", List.of());
   }
 
+  /** 진행 중인 실행이 휴지통 이슈에만 남아 삭제할 수 없다(WP-2180 리뷰 후속) — 실행 목록에 안 보이므로 이슈를 복원하거나 영구 삭제하라고 안내한다. */
+  public static WorkflowException hasActiveRunsOnTrashedIssues() {
+    return new WorkflowException(
+        HttpStatus.CONFLICT,
+        "WORKFLOW_HAS_TRASHED_ACTIVE_RUNS",
+        "휴지통에 있는 이슈의 실행이 진행 중이라 삭제할 수 없습니다. 이슈를 복원해 실행을 끝내거나 휴지통에서 영구 삭제해 주세요.",
+        List.of());
+  }
+
   /**
    * 워크플로우 이슈의 지금 노드 담당 AI 가 답변 필요·검토 대기·완료·취소·반려를 작업 보고로 직접 바꾸려 했다(WP-1986, 원장 R9). 워크플로우에서
    * 질문·검토·노드 끝내기는 노드 이동(질문 결과·다음 노드)으로만 한다 — 보고로 바꾸면 실행은 그대로인데 agent_work 만 멈추거나 끝나 아무도 이어 받지 못한다.

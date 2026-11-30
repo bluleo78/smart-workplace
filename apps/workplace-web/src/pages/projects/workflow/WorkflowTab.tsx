@@ -566,10 +566,16 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
       setDrawer(null)
       await onDeleted(id)
     },
-    onError: (error) => {
+    onError: async (error) => {
       setDeleteOpen(false)
       if (extractApiErrorCode(error) === 'WORKFLOW_HAS_ACTIVE_RUNS') {
         toast.error('진행 중인 실행이 있어 삭제할 수 없습니다', { action: { label: '실행 보기', onClick: () => setView('runs') } })
+      } else if (apiErrorStatus(error) === 404 && extractApiErrorCode(error) === 'WORKFLOW_NOT_FOUND') {
+        // 이미 지워졌거나 없는 워크플로우(WP-2180 리뷰 후속) — 이번 삭제는 실패로 알리되, 없는 워크플로우에 머물지 않게
+        // 서랍을 닫고 삭제 뒤와 같이 목록·선택을 정리한다. 다른 404(경로·프록시 등)는 정의가 남아 있을 수 있어 초안을 지우지 않는다.
+        toast.error(extractApiError(error, '이미 삭제된 워크플로우입니다.'))
+        setDrawer(null)
+        await onDeleted(id)
       } else {
         toast.error(extractApiError(error, '워크플로우를 삭제하지 못했습니다.'))
       }

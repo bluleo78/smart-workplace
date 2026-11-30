@@ -1341,10 +1341,15 @@ export interface RoleEntry {
   members: string[]
 }
 
-/** 역할 하나를 쓰는 곳 — nodes 는 `role` 로 쓰는 노드의 표시 이름(없으면 key), other 는 시작 단계·분기 조건·assignTo 등 그 밖의 참조 수. */
+/**
+ * 역할 하나를 쓰는 곳 — nodes 는 `role` 로 쓰는 노드의 표시 이름(없으면 key), other 는 시작 단계·분기 조건·assignTo·ask.role 등
+ * 그 밖의 참조 수. ask 는 other 중 질문 역할(`ask.role`)로 쓴 수다 — 삭제 막힘 안내가 실제 쓰임을 말하게 가른다(WP-2180 리뷰 후속).
+ * 질문 역할로 쓰지 않으면 칸이 없다.
+ */
 export interface RoleUsage {
   nodes: string[]
   other: number
+  ask?: number
 }
 
 /** 새로 만드는 역할의 기본 이름. */
@@ -1394,7 +1399,13 @@ export function roleUsages(yaml: string): Map<string, RoleUsage> {
   for (const [nk, n] of Object.entries(root.nodes as Record<string, Json>)) {
     if (!isPlain(n)) continue
     of(str(n.role))?.nodes.push(hasName(str(n.name)) ? (str(n.name) as string) : nk)
-    if (isPlain(n.ask)) countOther(str(n.ask.role))
+    if (isPlain(n.ask)) {
+      const askRole = str(n.ask.role)
+      countOther(askRole)
+      // other 에 더한 것 중 질문 역할 몫을 따로 센다
+      const usage = typeof askRole === 'string' ? usages.get(askRole) : undefined
+      if (usage) usage.ask = (usage.ask ?? 0) + 1
+    }
     if (Array.isArray(n.conditions)) {
       for (const c of n.conditions) if (isPlain(c) && isPlain(c.when)) countOther(str(c.when.assigneeRole))
     }

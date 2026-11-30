@@ -1206,6 +1206,29 @@ it('drawerDelete_activeRuns409_toastsWithRunsAction', async () => {
   await waitFor(() => expect(search()).toContain('view=runs'))
 })
 
+// WP-2180 리뷰 후속 — 이미 지워진 워크플로우(404)는 오류 토스트로 알리고(성공 토스트 없음), 없는 워크플로우에 머물지 않게 목록·선택을 정리한다
+it('drawerDelete_notFound404_toastsErrorAndLeavesDeleted', async () => {
+  const { setSummaries } = renderWorkflow({ multiple: true, search: '?workflow=42&view=graph' })
+  server.use(http.delete('/api/v1/workflows/42', () => {
+    // 다른 곳에서 이미 지워져 목록에서도 빠진 상태
+    setSummaries([{ id: 43, name: '다른 워크플로우', enabled: false, activeVersionNo: null, draftChanged: false }])
+    return HttpResponse.json(
+      { message: '워크플로우를 찾을 수 없거나 볼 수 없습니다.', errors: { code: 'WORKFLOW_NOT_FOUND' } }, { status: 404 },
+    )
+  }))
+  const toastError = vi.spyOn(toast, 'error').mockImplementation(() => 1)
+  const toastSuccess = vi.spyOn(toast, 'success').mockImplementation(() => 1)
+  onTestFinished(() => { toastError.mockRestore(); toastSuccess.mockRestore() })
+  const drawer = await openWorkflowDrawer()
+  const dialog = await openDeleteConfirm(drawer)
+  await userEvent.click(within(dialog).getByRole('button', { name: '삭제' }))
+  await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1))
+  expect(toastError.mock.calls[0][0]).toBe('워크플로우를 찾을 수 없거나 볼 수 없습니다.')
+  expect(toastSuccess).not.toHaveBeenCalled()
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveValue('43'))
+  expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).not.toBeInTheDocument()
+})
+
 // WP-2091 리뷰 — 초안 YAML 이 파싱되지 않으면 그래프 보기에는 서랍이 없으니 배지는 예전 팝오버(「YAML 오류 확인」)를 연다
 it('tab_graphBadge_unparsableYaml_keepsPopover', async () => {
   renderWorkflow({ search: '?view=graph' })
