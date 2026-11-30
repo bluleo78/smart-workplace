@@ -67,6 +67,9 @@ public class MailAttachmentBlobGcSweeper {
    */
   private static final long UNREFERENCED_GRACE_SECONDS = 3600L;
 
+  /** 미리보기·고아 파일 정리가 묶음으로 읽는 blob 행(id·file_ref) — WP-2205 의 fetchKnownRefs 가 쓴다. */
+  record BlobRow(long id, String fileRef) {}
+
   private final TenantScopedRunner tenantRunner;
   private final DSLContext dsl;
   private final TransactionTemplate txTemplate;
