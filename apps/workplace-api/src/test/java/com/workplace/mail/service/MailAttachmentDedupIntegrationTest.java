@@ -711,6 +711,79 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
     assertThat(recordedContentHash()).as("content_hash 는 불변").isEqualTo(recorded);
   }
 
+  /**
+   * 첫 기록에 진 쪽(WP-2222) — 컨텍스트를 읽은 뒤 다른 요청이 다른 해시를 먼저 기록하면, 받은 해시의 blob 행·파일은 아무 첨부도 참조하지 못하는 고아다.
+   * 등록을 되돌리고 파일도 지워야 한다.
+   */
+  @Test
+  void 첫_기록에_진_쪽은_받은_해시의_blob_행과_파일을_남기지_않는다() throws Exception {
+    AttachmentDownloadContext ctx = previewCtx();
+    assertThat(ctx.contentHash()).isNull();
+    String fetched = MailAttachmentService.sha256Hex(SMALL_PAYLOAD);
+    otherRequestRecordedFirst();
+    long filesBefore = blobFileCount(fetched);
+
+    AttachmentDownload d = attachmentService.downloadForPreview(userA, ctx);
+
+    assertThat(d.content()).isEqualTo(SMALL_PAYLOAD);
+    assertThat(d.contentHash()).isEqualTo(fetched);
+    assertThat(blobRowCount(fetched)).as("진 쪽 해시의 고아 blob 행을 남기지 않는다").isZero();
+    assertThat(blobFileCount(fetched)).as("진 쪽 파일을 지운다").isEqualTo(filesBefore);
+    assertThat(recordedContentHash()).isEqualTo(LOST_RACE_WINNER);
+  }
+
+  /** 첫 기록에 져도 같은 해시를 다른 첨부가 이미 쓰는 기존 blob 행은 남긴다(WP-2222) — 지우는 건 내가 만든 행·파일뿐. */
+  @Test
+  void 첫_기록에_져도_같은_해시를_다른_첨부가_쓰는_기존_blob_은_남긴다() throws Exception {
+    AttachmentDownloadContext ctx = previewCtx();
+    String fetched = MailAttachmentService.sha256Hex(SMALL_PAYLOAD);
+    String existingRef = "tenant-" + T + "/mail/" + fetched.substring(0, 2) + "/existing.enc";
+    otherRequestRecordedFirst();
+    cleanupInTenant(
+        T,
+        () ->
+            baseDsl
+                .insertInto(MAIL_ATTACHMENT_BLOB)
+                .set(MAIL_ATTACHMENT_BLOB.CONTENT_HASH, fetched)
+                .set(MAIL_ATTACHMENT_BLOB.FILE_REF, existingRef)
+                .set(MAIL_ATTACHMENT_BLOB.SIZE_BYTES, (long) SMALL_PAYLOAD.length)
+                .execute());
+    long filesBefore = blobFileCount(fetched);
+
+    attachmentService.downloadForPreview(userA, ctx);
+
+    var ref = new AtomicReference<String>();
+    cleanupInTenant(
+        T,
+        () ->
+            ref.set(
+                baseDsl
+                    .select(MAIL_ATTACHMENT_BLOB.FILE_REF)
+                    .from(MAIL_ATTACHMENT_BLOB)
+                    .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.eq(fetched))
+                    .fetchOne(MAIL_ATTACHMENT_BLOB.FILE_REF)));
+    assertThat(blobRowCount(fetched)).isEqualTo(1);
+    assertThat(ref.get()).isEqualTo(existingRef);
+    assertThat(blobFileCount(fetched)).as("내 파일은 지워진다").isEqualTo(filesBefore);
+    // 기존 행은 tearDown 이 테넌트 전체 blob 행을 지울 때 함께 지워진다
+  }
+
+  /** 동시 첫 열람에서 이 요청보다 먼저 기록된 다른 해시(WP-2222). */
+  private static final String LOST_RACE_WINNER =
+      MailAttachmentService.sha256Hex("먼저 기록된 다른 바이트".getBytes());
+
+  /** 컨텍스트를 읽은 뒤 다른 요청이 다른 해시를 먼저 기록한 상황을 만든다(WP-2222 — 동시 첫 열람에서 짐). */
+  private void otherRequestRecordedFirst() {
+    cleanupInTenant(
+        T,
+        () ->
+            baseDsl
+                .update(CONTENT_ATTACHMENT)
+                .set(CONTENT_ATTACHMENT.CONTENT_HASH, LOST_RACE_WINNER)
+                .where(CONTENT_ATTACHMENT.ID.eq(sharedCaId))
+                .execute());
+  }
+
   /** 테넌트에서 이 해시의 mail_attachment_blob 행 수. */
   private long blobRowCount(String contentHash) {
     var holder = new AtomicReference<Long>();
