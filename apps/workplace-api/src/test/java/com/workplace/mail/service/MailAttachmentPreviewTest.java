@@ -290,6 +290,40 @@ class MailAttachmentPreviewTest extends MailAttachmentPreviewTestSupport {
   }
 
   @Test
+  void 다시_받은_원본이_기록된_해시와_다르면_변환하지_않고_나만_영구_실패이고_원래_바이트의_다른_메일은_변환된다() throws Exception {
+    // (WP-2219) 기록된 해시는 original 의 것인데 A 의 provider 는 바뀐 바이트를 준다 — 그 바이트로 변환하면
+    // 같은 해시를 공유하는 다른 첨부에 다른 내용의 미리보기가 보인다. B 의 provider 는 원래 바이트를 그대로 준다.
+    byte[] original = uniquePayload("원래");
+    byte[] changed = uniquePayload("바뀜");
+    String hash = MailAttachmentService.sha256Hex(original);
+    long attA = attachmentOfA("a.hwp", HWP, 100L, changed);
+    long attB = attachmentOfB("a.hwp", HWP, 100L, original);
+    presetContentHash(attA, hash);
+    presetContentHash(attB, hash);
+
+    preview(attA, true, userA).andExpect(status().isAccepted());
+    awaitStatusCode(attA, userA, 422);
+    preview(attA, null, userA)
+        .andExpect(jsonPath("$.code").value("SOURCE_MISSING"))
+        .andExpect(jsonPath("$.transient").value(false));
+    // 공유 행에는 실패를 쓰지 않는다 — 선점만 반납(PENDING, 시도 횟수 미소모). 422 직후엔 아직 CONVERTING 일 수 있어 기다린다.
+    awaitStatus(hash, "PENDING");
+    assertThat(row(hash).attempts()).isZero();
+    verify(converter, never()).convertPdf(any(), anyString());
+
+    // 원래 바이트를 가진 B 메일은 정상 변환·표시된다.
+    preview(attB, true, userB).andExpect(status().isAccepted());
+    awaitStatus(hash, "READY");
+    preview(attB, null, userB)
+        .andExpect(status().isOk())
+        .andExpect(content().bytes(pdfBytes(original)));
+    // A 에게는 [다시 시도]여도 요청자 한정 영구 실패가 이어진다.
+    preview(attA, true, userA)
+        .andExpect(status().isUnprocessableEntity())
+        .andExpect(jsonPath("$.code").value("SOURCE_MISSING"));
+  }
+
+  @Test
   void 변환본이_손상되면_그_응답은_실패하고_다음_열람이_다시_변환한다() throws Exception {
     byte[] payload = uniquePayload("손상");
     long att = attachmentOfA("a.hwp", HWP, 100L, payload);
