@@ -62,14 +62,20 @@ public class MailAttachmentPreviewRepository
   /**
    * 후보 해시 중 어떤 {@code content_attachment} 도 더는 참조하지 않는 미리보기 행을 지운다(계정 purge 의 refcount-0 정리).
    *
+   * <p>후보 해시는 배열 바인드 하나({@code = ANY(?)})로 넘긴다 — 후보가 많아도 드라이버 바인드 한도(65535)·jOOQ 인라인에 기대지
+   * 않는다(WP-2218).
+   *
    * @return 지운 행의 blob_path(null 제외) — 호출자가 파일을 지운다
    */
   public List<String> deleteUnreferenced(Collection<String> candidateHashes) {
-    if (candidateHashes.isEmpty()) {
+    if (candidateHashes == null || candidateHashes.isEmpty()) {
       return List.of();
     }
     return deleteWhere(
-        MAIL_ATTACHMENT_PREVIEW.CONTENT_HASH.in(candidateHashes).and(unreferenced()));
+        MAIL_ATTACHMENT_PREVIEW
+            .CONTENT_HASH
+            .eq(DSL.any(candidateHashes.toArray(String[]::new)))
+            .and(unreferenced()));
   }
 
   /**

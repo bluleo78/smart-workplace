@@ -194,7 +194,9 @@ public class EmailContentRepository {
   public void deleteOrphans(Collection<Long> contentIds) {
     if (contentIds == null || contentIds.isEmpty()) return;
     // 참조 0 인 content 만 삭제: notExists 서브쿼리로 살아있는 envelope 존재 여부를 체크한다.
-    Condition target = EMAIL_CONTENT.ID.in(contentIds).and(isOrphan());
+    // 후보 id 는 배열 바인드 하나로 — 계정 purge 처럼 수만 건이어도 바인드 한도·jOOQ 값 인라인에 기대지 않는다(WP-2218).
+    Condition target =
+        EMAIL_CONTENT.ID.eq(DSL.any(contentIds.toArray(Long[]::new))).and(isOrphan());
     expireExtractCopiesOf(target);
     dsl.deleteFrom(EMAIL_CONTENT).where(target).execute();
   }

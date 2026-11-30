@@ -141,13 +141,15 @@ public class MailAttachmentBlobRepository {
 
   /**
    * 1단계 — purge 가 지울 수 있는 후보 blob 행을 잠그고 id 를 돌려준다. 남이 쥔 행은 기다리지 않고 건너뛴다(교착 불가). 두 문장 사이에 새 참조가
-   * 커밋되는 경합을 테스트로 고정하려고 분리했다(호출자 트랜잭션 안에서만 쓴다).
+   * 커밋되는 경합을 테스트로 고정하려고 분리했다(호출자 트랜잭션 안에서만 쓴다). 후보 해시는 배열 바인드 하나로 보내 후보 수와 상관없이 바인드 한도에 닿지
+   * 않는다(WP-2218).
    */
   public List<Long> lockPurgeableBlobIds(Collection<String> candidateHashes) {
     if (candidateHashes == null || candidateHashes.isEmpty()) return List.of();
     return dsl.select(MAIL_ATTACHMENT_BLOB.ID)
         .from(MAIL_ATTACHMENT_BLOB)
-        .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.in(candidateHashes))
+        .where(
+            MAIL_ATTACHMENT_BLOB.CONTENT_HASH.eq(DSL.any(candidateHashes.toArray(String[]::new))))
         .and(purgeable())
         .forUpdate()
         .skipLocked()
@@ -157,10 +159,11 @@ public class MailAttachmentBlobRepository {
   /** 2단계 — 잠근 행만, 새 스냅숏으로 같은 조건을 다시 보며 지운다. 잠근 뒤 커밋된 새 참조·접근 갱신이 있으면 그 행은 지우지 않는다. */
   public List<String> deleteLockedBlobsIfStillPurgeable(List<Long> ids) {
     if (ids.isEmpty()) return List.of();
-    // 2) 잠근 행만, 새 스냅숏으로 같은 조건을 다시 보며 지운다. 후보 해시 목록은 다시 바인딩하지 않는다 — 잠근 id 가 이미 후보 행이고
-    //    해시는 바뀌지 않으며, 문장당 바인드 파라미터 수가 후보 수를 넘지 않게 한다(PostgreSQL 한도 32767).
+    // 2) 잠근 행만, 새 스냅숏으로 같은 조건을 다시 보며 지운다. 두 문장 모두 목록을 배열 바인드 하나로 보내 후보 수와 상관없이 바인드 한도에 닿지
+    //    않는다(WP-2218). 잠근 id 가 이미 후보 행이고 content_hash 는 바뀌지 않아 해시 조건을 다시 걸지 않는다 — 잠근 집합만 지워야
+    //    SKIP LOCKED 로 건너뛴 행을 건드리지 않는다.
     return dsl.deleteFrom(MAIL_ATTACHMENT_BLOB)
-        .where(MAIL_ATTACHMENT_BLOB.ID.in(ids))
+        .where(MAIL_ATTACHMENT_BLOB.ID.eq(DSL.any(ids.toArray(Long[]::new))))
         .and(purgeable())
         .returning(MAIL_ATTACHMENT_BLOB.FILE_REF)
         .fetch(MAIL_ATTACHMENT_BLOB.FILE_REF);
