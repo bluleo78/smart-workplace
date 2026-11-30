@@ -25,7 +25,8 @@ function CatalogWidgetBody({
   // 위젯 제목(WidgetFrame)의 헤딩 레벨은 놓인 카드가 정한다 — 카드 제목(h2) 아래면 3(WP-1888).
   return (
     <WidgetHeadingLevelProvider level={headingLevel}>
-      {createElement(ChatComponent, { params: params ?? undefined })}
+      {/* 캘린더 위젯만 홈 카드에서 캘린더 표시 설정을 따른다(WP-2199) — AI 채팅 패널의 같은 위젯은 AI 가 말한 일정이 그대로 보여야 한다. */}
+      {createElement(ChatComponent, { params: params ?? undefined, ...(type === 'calendar' ? { followCalendarLayers: true } : {}) })}
     </WidgetHeadingLevelProvider>
   )
 }

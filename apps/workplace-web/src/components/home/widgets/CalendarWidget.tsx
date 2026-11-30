@@ -16,18 +16,21 @@ import { WidgetFrame } from './WidgetFrame';
  * #460: 캘린더 위젯 — show_calendar 위젯 지시를 받아 지정 범위의 일정 목록을 표시한다.
  * params: { from?, to? }. 미지정 시 오늘 00:00~24:00 를 기본 범위로 사용.
  * 항목 클릭 시 /calendar 딥링크.
+ * followCalendarLayers: 홈 대시보드 카드만 true — 캘린더 화면에서 끈 캘린더의 일정을 뺀다(WP-2199). AI 채팅 패널은 AI 가 말한 일정이 그대로 보여야 해서 false(기본).
  */
 export default function CalendarWidget({
   params,
   previewData,
+  followCalendarLayers = false,
 }: {
   params?: Record<string, unknown>
   previewData?: CalendarEvent[]
+  followCalendarLayers?: boolean
 }) {
   const { from, to } = resolveCalendarRange(params);
 
-  // 캘린더 화면에서 끈 캘린더의 일정은 뺀다(WP-2199) — 같은 홈의 오늘 일정 본문·요약과 건수가 어긋나지 않게.
-  const query = useVisibleCalendarEvents(from, to, { enabled: !previewData });
+  // 홈 대시보드에서는 캘린더 화면에서 끈 캘린더의 일정을 뺀다(WP-2199) — 같은 홈의 오늘 일정 본문·요약과 건수가 어긋나지 않게.
+  const query = useVisibleCalendarEvents(from, to, { enabled: !previewData, applyLayers: followCalendarLayers });
   const { data: queryData, isLoading, refetch } = query;
   const data = previewData ?? queryData;
 

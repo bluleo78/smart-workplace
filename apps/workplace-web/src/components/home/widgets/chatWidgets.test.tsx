@@ -6,8 +6,9 @@
 import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { Suspense } from 'react'
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
+import { saveLayers } from '@/lib/calendar'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -37,8 +38,6 @@ const pageOf = <T,>(items: T[]) => ({ content: items, page: 0, size: 20, totalEl
 test('calendar 위젯 — date-only params 를 ISO 범위로 바꿔 조회하고 일정 목록을 그린다', async () => {
   const urls: URL[] = []
   renderChatWidget('calendar', { from: '2026-06-22', to: '2026-06-22' }, [
-    // 캘린더 위젯이 표시 설정을 따르려고 내 캘린더 목록을 함께 조회한다(WP-2199) — 일정의 calendarId(1)가 목록에 들어 있게.
-    http.get('/api/v1/calendars', () => HttpResponse.json([calendar({ id: 1 })])),
     http.get('/api/v1/calendar/events', ({ request }) => {
       urls.push(new URL(request.url))
       return HttpResponse.json([
@@ -57,16 +56,51 @@ test('calendar 위젯 — date-only params 를 ISO 범위로 바꿔 조회하고
 })
 
 test('calendar 위젯 — 일정이 없으면 빈 상태를 보인다', async () => {
-  renderChatWidget('calendar', {}, [
-    http.get('/api/v1/calendars', () => HttpResponse.json([calendar({ id: 1 })])),
-    http.get('/api/v1/calendar/events', () => HttpResponse.json([])),
-  ])
+  renderChatWidget('calendar', {}, [http.get('/api/v1/calendar/events', () => HttpResponse.json([]))])
   const empty = await screen.findByTestId('calendar-empty', {}, { timeout: PAGE_LOAD_TIMEOUT })
   expect(empty).toHaveTextContent('일정이 없어요')
   // 빈 상태 규격(WP-1939): 아이콘 40px muted, 제목은 semibold 가 아니라 medium.
   expect(empty.querySelector('svg')).toHaveClass('h-10', 'w-10', 'text-muted-foreground')
   expect(screen.getByText('일정이 없어요')).toHaveClass('text-sm', 'font-medium')
   expect(screen.getByText('일정이 없어요')).not.toHaveClass('font-semibold')
+})
+
+// 캘린더 표시 설정(WP-2199) — 같은 위젯이 홈 카드(followCalendarLayers)에서는 끈 캘린더의 일정을 빼고, AI 채팅에서는 AI 가 말한 일정을 그대로 보인다.
+describe('calendar 위젯 — 캘린더 표시 설정', () => {
+  const OWNER = { userId: 1, tenantId: 1 }
+  const handlers = [
+    http.get('/api/v1/calendars', () => HttpResponse.json([calendar({ id: 1 }), calendar({ id: 2, isDefault: false })])),
+    http.get('/api/v1/calendar/events', () =>
+      HttpResponse.json([
+        calendarEvent({ id: 1, calendarId: 1, title: '켜 둔 캘린더 일정' }),
+        calendarEvent({ id: 2, calendarId: 2, title: '끈 캘린더 일정' }),
+      ]),
+    ),
+  ]
+  function renderCalendarWidget(followCalendarLayers: boolean) {
+    saveLayers(OWNER, { hiddenCalendarIds: [2], issueDues: true, invited: true })
+    const Widget = getChatWidget('calendar')!
+    return renderScreen(
+      <Suspense fallback={null}>
+        <Widget params={{}} followCalendarLayers={followCalendarLayers} />
+      </Suspense>,
+      { handlers },
+    )
+  }
+
+  test('홈 카드(followCalendarLayers)는 끈 캘린더의 일정을 뺀다', async () => {
+    renderCalendarWidget(true)
+    const items = await screen.findByTestId('calendar-items', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(items).toHaveTextContent('켜 둔 캘린더 일정')
+    expect(items).not.toHaveTextContent('끈 캘린더 일정')
+  })
+
+  test('AI 채팅(기본)은 끈 캘린더의 일정도 그대로 보인다', async () => {
+    renderCalendarWidget(false)
+    const items = await screen.findByTestId('calendar-items', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(items).toHaveTextContent('켜 둔 캘린더 일정')
+    expect(items).toHaveTextContent('끈 캘린더 일정')
+  })
 })
 
 test('event 위젯 — 단일 일정의 제목·장소·설명을 그린다', async () => {
