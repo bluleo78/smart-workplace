@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeMap;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -112,11 +113,18 @@ public class MailSentAttachmentRecorder {
    * UPDATE). 준비 뒤 그 사이 GC 가 blob 을 지웠으면 여기서 파일을 다시 쓴다(드문 경합). 첨부가 하나라도 있으면 has_attachment 를 켠다.
    */
   public void record(long messageId, long contentId, List<PreparedAttachment> prepared) {
-    for (int i = 0; i < prepared.size(); i++) {
-      PreparedAttachment p = prepared.get(i);
+    // 1단계: blob 행을 content_hash 오름차순으로 등록/갱신한다(WP-2211). 여러 blob 행을 늘 같은 순서로 잠가야
+    // 같은 행들을 반대 순서로 잠그는 다른 기록 트랜잭션이나 GC 와 교착하지 않는다. MIME 순서로 돌면 순서가 요청마다 달라진다.
+    // 같은 해시는 한 번만 처리하되, prepare 가 파일을 쓴 항목(fileRef 있음)을 우선한다 — 파일 없는 복사본으로 touch 하면
+    // 아직 행이 없어 파일을 한 번 더 쓰게 된다.
+    TreeMap<String, PreparedAttachment> byHash = new TreeMap<>();
+    for (PreparedAttachment p : prepared) {
+      byHash.merge(p.contentHash(), p, (old, cur) -> old.fileRef() != null ? old : cur);
+    }
+    for (PreparedAttachment p : byHash.values()) {
       if (p.fileRef() != null) {
-        // 그 사이 같은 해시를 다른 요청이 등록했으면 충돌 때 마지막 접근을 갱신하고 행을 잠근다 — 이 blob 을 고른 GC 삭제 문장이
-        // 다시 판정해 남긴다(WP-2209). 이 요청이 쓴 파일은 고아가 되어 GC 백스톱이 지운다.
+        // 그 사이 같은 해시를 다른 요청이 등록했으면 충돌 때 마지막 접근을 갱신하고 행을 잠근다(WP-2209) — GC 삭제는 잠긴 행을
+        // 건너뛴다(WP-2211). 이 요청이 쓴 파일은 고아가 되어 GC 백스톱이 지운다.
         blobRepo.insertIfAbsent(p.contentHash(), p.fileRef(), p.content().length);
       } else if (!blobRepo.touch(p.contentHash())) {
         blobRepo.insertIfAbsent(
@@ -124,6 +132,10 @@ public class MailSentAttachmentRecorder {
             blobStore.store(TenantContext.get(), p.contentHash(), p.content()),
             p.content().length);
       }
+    }
+    // 2단계: 첨부 행은 원래(MIME DFS) 순서·원래 위치 i 로 넣는다 — 화면 표시 순서(ordinal)가 바뀌지 않게.
+    for (int i = 0; i < prepared.size(); i++) {
+      PreparedAttachment p = prepared.get(i);
       attachmentRepo.insert(
           messageId,
           contentId,

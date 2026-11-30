@@ -65,9 +65,9 @@ public class MailAttachmentBlobRepository {
    * blob 등록. 같은 (tenant_id, content_hash) 가 이미 있으면 file_ref 는 그대로 두고 마지막 접근 시각만 갱신한다 — 동시 재fetch 가
    * 같은 hash 를 동시에 쓰는 경쟁을 흡수(본문 dedup 과 동일 패턴)하고, 패배한 호출자는 이후 findByHash 로 승자 file_ref 를 쓴다.
    *
-   * <p>충돌 때 갱신하는 이유(WP-2209): 호출자는 곧 이 해시를 새로 참조한다. 아무것도 안 하면 행을 잠그지 않아, 이 blob 을 참조 0 으로 고른 GC 삭제
-   * 문장이 다시 판정하지 않고(NOT EXISTS 는 문장 스냅숏이라 새 참조가 안 보인다) 지운다. 갱신하면 {@link #touch} 처럼 행을 잠가 삭제 문장이 커밋을
-   * 기다렸다가 바뀐 행으로 다시 판정하고, 최근 접근 유예에 걸려 남는다.
+   * <p>충돌 때 갱신하는 이유(WP-2209, WP-2211): GC 삭제는 잠긴 행을 기다리지 않고 SKIP LOCKED 로 건너뛴다. 갱신하면 {@link #touch}
+   * 처럼 행을 잠그고 마지막 접근 시각을 올려, 이 커밋 뒤 다음 GC 선정에서도 최근 접근 유예에 걸려 행이 남는다. 반대로 GC 가 먼저 행을 잠갔으면 이쪽이 그 커밋까지
+   * 기다렸다가 행이 사라진 뒤 새로 넣는다(충돌 없음).
    */
   public void insertIfAbsent(String contentHash, String fileRef, long sizeBytes) {
     dsl.insertInto(MAIL_ATTACHMENT_BLOB)

@@ -43,8 +43,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       후 남은 고아 blob(최근 접근 유예는 WP-2209 — 접근과 함께 새로 참조되는 경합 방지).
  * </ol>
  *
- * <p>삭제 순서: 한 문장 DELETE ... RETURNING 으로 조건을 다시 확인하며 DB 행 삭제(트랜잭션) → 지운 행의 디스크 파일 삭제(커밋 후
- * best-effort). 파일 삭제 실패는 경고 로그만(고아 파일은 orphan-file 백스톱이 재정리).
+ * <p>삭제 순서: 한 트랜잭션에서 대상 행을 {@code SELECT ... FOR UPDATE SKIP LOCKED} 로 잠그고(남이 쥔 행은 건너뜀, WP-2211)
+ * {@code DELETE ... RETURNING} 으로 조건을 다시 확인하며 DB 행 삭제 → 지운 행의 디스크 파일 삭제(커밋 후 best-effort). 파일 삭제
+ * 실패는 경고 로그만(고아 파일은 orphan-file 백스톱이 재정리).
  *
  * <p>추가로 {@code baseDir/tenant-{id}/mail} 디렉터리를 walk 하여 DB 행 없이 남은 고아 파일을 정리하는 백스톱 스윕을 수행한다(mtime
  * 1시간 이상 경과한 파일만 — in-flight store 와의 레이스 방지). baseDir 는 통합 스토리지 루트라 반드시 mail 세그먼트로 한정해야 한다 — 다른 모듈
@@ -61,9 +62,10 @@ public class MailAttachmentBlobGcSweeper {
   private static final long ORPHAN_FILE_MIN_AGE_SECONDS = 3600L;
 
   /**
-   * 참조 0 blob 도 마지막 접근에서 이만큼 지나야 지운다(WP-2209). 보낸 메일 기록은 기존 blob 을 touch 한 뒤 같은 트랜잭션에서 그 해시를 새로
-   * 참조하는데, 삭제 문장이 그 잠금을 기다렸다 다시 판정할 때 NOT EXISTS 는 문장 스냅숏으로 봐서 새 참조가 보이지 않는다. 방금 접근된 행은 이 유예에 걸려
-   * 판정에서 빠지므로 쓰이게 된 blob 을 지우지 않는다. 트랜잭션 하나보다 넉넉히 길게 둔다.
+   * 참조 0 blob 도 마지막 접근에서 이만큼 지나야 지운다(WP-2209). 보낸 메일 기록·첫 다운로드는 blob 을 touch·등록한 뒤 같은 트랜잭션에서 그 해시를
+   * 새로 참조한다. GC 가 잠그기 전에 그 트랜잭션이 커밋했다면 바뀐 마지막 접근이 이 유예에 걸려 판정에서 빠진다 — 선택 전 커밋된 접근이 참조 커밋과 어긋나게 보이는
+   * 틈(예: 잠금 시점 재확인은 행을 새로 보되 NOT EXISTS 는 앞선 스냅숏으로 보는 경우)을 막는다. 잠긴 행은 GC 가 건너뛴다(WP-2211). 트랜잭션 하나보다
+   * 넉넉히 길게 둔다.
    */
   private static final long UNREFERENCED_GRACE_SECONDS = 3600L;
 
@@ -121,8 +123,8 @@ public class MailAttachmentBlobGcSweeper {
    * <p>순서:
    *
    * <ol>
-   *   <li>TTL 초과 OR refcount-0 인 행을 한 문장으로 골라 지우고 지운 file_ref 를 돌려받는다 (트랜잭션, 묶음 크기만큼 — 조건을 지우는 문장에서
-   *       다시 확인).
+   *   <li>TTL 초과 OR refcount-0 인 행을 묶음 크기만큼 잠그고(남이 잠근 행은 건너뜀, WP-2211) 지운 뒤 지운 file_ref 를 돌려받는다 (한
+   *       트랜잭션 — 조건을 지우는 문장에서 다시 확인).
    *   <li>디스크 파일 삭제 (커밋 후 best-effort, 지운 행의 파일만). 1~2 를 지운 수가 0 이 될 때까지 되풀이한다(WP-2205·2209).
    *   <li>orphan-file 백스톱 스윕.
    *   <li>참조가 0 인 미리보기(WP-432) 행 삭제와 파일 삭제(묶음마다 같은 트랜잭션 — 행 잠금을 쥔 채).
@@ -136,8 +138,9 @@ public class MailAttachmentBlobGcSweeper {
    * {@link #sweepTenant()} 의 묶음 크기 지정판(테스트용). 1·2 단계를 묶음 크기만큼씩, 지운 수가 0 이 될 때까지 되풀이한다 — 대상이 밀려도 한
    * 문장이 스케줄러 문장 제한(30초)에 걸리지 않게(WP-2205). 묶음마다 짧은 트랜잭션·커밋 뒤 파일 삭제 규칙은 그대로다.
    *
-   * <p>삭제 문장이 조건을 다시 봐서 고른 행 일부를 건너뛰면 묶음이 덜 차므로, 묶음 크기 미만에서 멈추는 {@link TenantScopedRunner#drain} 대신
-   * {@link TenantScopedRunner#drainUntilEmpty} 를 쓴다 — 멈추면 남은 대상이 다음 회차(1시간 뒤)로 밀린다(WP-2209).
+   * <p>삭제 문장이 조건을 다시 봐서 고른 행 일부를 건너뛰거나 남이 잠근 행을 고르지 않으면(WP-2211) 묶음이 덜 차므로, 묶음 크기 미만에서 멈추는 {@link
+   * TenantScopedRunner#drain} 대신 {@link TenantScopedRunner#drainUntilEmpty} 를 쓴다 — 멈추면 남은 대상이 다음
+   * 회차(1시간 뒤)로 밀린다(WP-2209).
    */
   void sweepTenant(int batchSize) {
     Long tenantId = TenantContext.get();
@@ -166,36 +169,57 @@ public class MailAttachmentBlobGcSweeper {
   }
 
   /**
-   * 한 묶음(최대 {@code limit} 건)의 TTL 만료·refcount-0 blob 을 퇴거한다 — 한 트랜잭션·한 문장으로 행을 지우고, 커밋 뒤 <b>지운
+   * 한 묶음(최대 {@code limit} 건)의 TTL 만료·refcount-0 blob 을 퇴거한다 — 한 트랜잭션에서 대상 행을 잠근 뒤 지우고, 커밋 뒤 <b>지운
    * 행의</b> 디스크 파일만 지운다(best-effort).
    *
-   * <p>대상을 먼저 골라 두고 나중에 id 로 지우면, 그 사이 캐시 적중({@code touch})이나 새 content_attachment 참조로 쓰이게 된 blob
-   * 까지 지운다. 그래서 고르기와 지우기를 한 문장({@code DELETE ... WHERE id IN (SELECT ... LIMIT n) AND <대상 조건>
-   * RETURNING file_ref})으로 합친다. 바깥 WHERE 에 같은 조건을 또 두는 이유: READ COMMITTED 에서 다른 트랜잭션의 행 잠금을 기다린 행은
-   * 그 트랜잭션이 커밋한 뒤 바뀐 행으로 바깥 조건을 다시 판정한다. 다만 다시 판정할 때도 NOT EXISTS 하위 질의는 문장 스냅숏으로 보므로, 같은 트랜잭션이 행과
-   * 함께 커밋한 새 참조는 보이지 않는다 — 그래서 참조 0 쪽에도 최근 접근 유예({@code last_accessed_at < unreferencedCutoff})를
-   * 두어, 방금 접근된 행은 두 갈래 모두에서 빠지게 한다. 새 참조를 만드는 경로는 모두 그 전에 blob 행을 갱신한다 — 캐시 적중·보낸 메일 재사용은 {@code
-   * touch}, 같은 바이트의 새 저장은 {@code insertIfAbsent}(충돌 시 마지막 접근 갱신). 그래서 이 경합은 닫힌다. blob 행을 건드리지 않고
-   * 참조만 만드는 경로를 새로 더하면 이 보장이 깨지므로, 그런 경로는 먼저 touch·등록을 거쳐야 한다.
+   * <p>두 문장으로 나눈다({@code FileCleanupService} 와 같은 꼴, WP-2211):
    *
-   * @return 이 묶음에서 지운 행 수 — 0 이면 남은 대상이 없다
+   * <ol>
+   *   <li>{@code SELECT id ... WHERE <대상 조건> LIMIT n FOR UPDATE SKIP LOCKED} — 대상을 잠근다. 다른 트랜잭션이 쥔
+   *       행은 기다리지 않고 건너뛰어 다음 회차로 미룬다.
+   *   <li>{@code DELETE ... WHERE id IN (ids) AND <대상 조건> RETURNING file_ref} — 잠근 행만 지운다.
+   * </ol>
+   *
+   * <p>왜 기다리지 않는가: 보낸 메일 기록({@code MailSentAttachmentRecorder.record})은 한 트랜잭션에서 첨부 blob 여럿을 차례로
+   * 잠근다(touch·등록). 예전 한 문장 DELETE 는 대상 행을 읽는 순서대로 잠그며 남의 잠금을 기다려, 기록과 반대 순서로 잡으면 교착(40P01)이 나 발송
+   * 기록이 실패했다. GC 는 남이 쥔 행을 건너뛰어 아무것도 기다리지 않으므로 교착 고리에 들 수 없다.
+   *
+   * <p>바깥 DELETE 에 같은 조건을 또 두는 이유: 잠근 뒤 시작하는 새 문장이라 새 스냅숏을 쓴다. 그래서 바깥 재확인의 NOT EXISTS 도 그 전에 커밋된
+   * 참조를 본다 — 잠금 문장의 재확인은 행을 새로 보지만 NOT EXISTS 는 앞선 스냅숏으로 볼 수 있어 그것만으로는 모자란다.
+   *
+   * <p>GC 가 먼저 잠근 행을 touch·등록하려는 쪽은 GC 커밋을 기다렸다가 0 행을 보고({@code touch} 가 false) 파일을 다시 저장·등록한다 — 쓰는
+   * 쪽은 행을 하나씩만 기다리고 GC 는 아무것도 기다리지 않으므로 교착이 없다. 최근 접근 유예({@code last_accessed_at <
+   * unreferencedCutoff})는 그대로 둔다 — 선택과 삭제 사이가 아니라, 선택 전에 커밋된 접근(곧 그 해시를 참조할 쪽)을 보호한다. 새 참조를 만드는 경로는
+   * 모두 그 전에 blob 행을 갱신한다(캐시 적중·보낸 메일 재사용은 {@code touch}, 같은 바이트의 새 저장은 {@code insertIfAbsent} — 충돌
+   * 시 마지막 접근 갱신). blob 행을 건드리지 않고 참조만 만드는 경로를 새로 더하면 이 보장이 깨지므로, 그런 경로는 먼저 touch·등록을 거쳐야 한다.
+   *
+   * @return 이 묶음에서 지운 행 수 — 0 이면 남은 대상이 없다(잠겨 건너뛴 행만 남았어도 0 — 다음 회차에 다시 본다)
    */
   private int evictBatch(
       Field<OffsetDateTime> ttlCutoff, Field<OffsetDateTime> unreferencedCutoff, int limit) {
-    // 묶음 크기로 잘라 한 문장이 문장 제한 안에 끝나게 한다(WP-2205).
+    // 묶음 크기로 잘라 문장마다 문장 제한 안에 끝나게 한다(WP-2205).
     List<String> deletedRefs =
         txTemplate.execute(
-            status ->
-                dsl.deleteFrom(MAIL_ATTACHMENT_BLOB)
-                    .where(
-                        MAIL_ATTACHMENT_BLOB.ID.in(
-                            dsl.select(MAIL_ATTACHMENT_BLOB.ID)
-                                .from(MAIL_ATTACHMENT_BLOB)
-                                .where(doomed(ttlCutoff, unreferencedCutoff))
-                                .limit(limit)))
-                    .and(doomed(ttlCutoff, unreferencedCutoff))
-                    .returning(MAIL_ATTACHMENT_BLOB.FILE_REF)
-                    .fetch(MAIL_ATTACHMENT_BLOB.FILE_REF));
+            status -> {
+              // 1) 대상 잠금 — 남이 쥔 행은 건너뛰어 기다리지 않는다(교착 방지, WP-2211).
+              List<Long> ids =
+                  dsl.select(MAIL_ATTACHMENT_BLOB.ID)
+                      .from(MAIL_ATTACHMENT_BLOB)
+                      .where(doomed(ttlCutoff, unreferencedCutoff))
+                      .limit(limit)
+                      .forUpdate()
+                      .skipLocked()
+                      .fetch(MAIL_ATTACHMENT_BLOB.ID);
+              if (ids.isEmpty()) {
+                return List.of();
+              }
+              // 2) 잠근 행만, 새 스냅숏으로 조건을 다시 보며 지운다 — 그 사이 커밋된 새 참조도 보인다.
+              return dsl.deleteFrom(MAIL_ATTACHMENT_BLOB)
+                  .where(MAIL_ATTACHMENT_BLOB.ID.in(ids))
+                  .and(doomed(ttlCutoff, unreferencedCutoff))
+                  .returning(MAIL_ATTACHMENT_BLOB.FILE_REF)
+                  .fetch(MAIL_ATTACHMENT_BLOB.FILE_REF);
+            });
 
     if (deletedRefs == null || deletedRefs.isEmpty()) {
       return 0;

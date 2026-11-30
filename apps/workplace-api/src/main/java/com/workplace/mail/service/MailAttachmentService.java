@@ -213,8 +213,8 @@ public class MailAttachmentService {
   /** 캐시 blob 행·content_hash 를 기록한다(트랜잭션 안). */
   private void registerCache(
       AttachmentDownloadContext ctx, String hash, String fileRef, long sizeBytes) {
-    // 동시 경쟁 흡수 — 이미 있으면 충돌 때 마지막 접근을 갱신하고 행을 잠가, 이 blob 을 고른 GC 삭제 문장이 다시 판정해
-    // 남긴다(WP-2209). 패배 시 fileRef 는 orphan → GC 스윕 처리.
+    // 동시 경쟁 흡수 — 이미 있으면 충돌 때 마지막 접근을 갱신하고 행을 잠근다(WP-2209). GC 삭제는 잠긴 행을 건너뛰고(WP-2211)
+    // 커밋 뒤에는 갱신된 접근이 최근 접근 유예에 걸려 남는다. 패배 시 fileRef 는 orphan → GC 스윕 처리.
     blobRepo.insertIfAbsent(hash, fileRef, sizeBytes);
     // 불변 content_hash 1회 기록(이미 non-null 이면 NO-OP).
     contentAttachmentRepo.setContentHashIfNull(ctx.contentAttachmentId(), hash);
