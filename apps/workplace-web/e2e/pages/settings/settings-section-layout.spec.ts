@@ -6,6 +6,7 @@ import { expect, test } from '../../fixtures/auth.fixture'
 import { boxOf, expectSettingsBodyCapped, expectSideBySide, expectStacked, expectStartAligned, settingsSection } from '../../fixtures/layout'
 import { mockProjectSettings } from '../../fixtures/project-settings-mocks'
 import { installPushManagerStub, mockPushApis } from '../../fixtures/push-mock'
+import { measureBox } from '../../fixtures/wait'
 
 // 기본 화면 폭 1920 — 다른 폭이 필요한 테스트만 setViewportSize 로 바꾼다.
 test.use({ viewport: { width: 1920, height: 1080 } })
@@ -25,12 +26,13 @@ test.describe('설정 레이아웃 — 공통 틀', () => {
 
   test('폼형(프로필) 본문은 1024px 이하·왼쪽 정렬이다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await page.goto('/settings/profile')
-    const body = page.getByTestId('page-body-content')
-    const b = await boxOf(body)
-    expect(b.width).toBeLessThanOrEqual(1024)
-    // 왼쪽 정렬: 본문 박스가 헤더 바의 왼쪽 끝에서 시작(mx-auto 가운데 정렬 아님).
-    const header = await boxOf(page.getByTestId('page-header'))
-    expect(Math.abs(b.x - header.x)).toBeLessThanOrEqual(1)
+    // 교차 요소 비교라 박스를 즉시 재고 조건이 맞을 때까지 함께 다시 잰다(전체 스위트 측정 경합 흡수, WP-2197).
+    await expect(async () => {
+      const [b, header] = await Promise.all([measureBox(page.getByTestId('page-body-content')), measureBox(page.getByTestId('page-header'))])
+      expect(b.width).toBeLessThanOrEqual(1024)
+      // 왼쪽 정렬: 본문 박스가 헤더 바의 왼쪽 끝에서 시작(mx-auto 가운데 정렬 아님).
+      expect(Math.abs(b.x - header.x)).toBeLessThanOrEqual(1)
+    }).toPass()
   })
 })
 
@@ -61,12 +63,17 @@ test.describe('설정 레이아웃 — AI 비서', () => {
     await expectSideBySide(suggest)
     await expectSideBySide(settingsSection(page, '메모리'))
     // 토글은 입력 열 오른쪽 끝에 붙는다.
-    const content = await boxOf(suggest.locator('[data-slot="settings-section-content"]'))
-    const toggle = await boxOf(page.getByTestId('ai-suggestions-toggle'))
-    expect(Math.abs(content.x + content.width - (toggle.x + toggle.width))).toBeLessThanOrEqual(2)
-    // 300자 메모리가 입력 열 안에서 줄바꿈된다.
-    const area = await boxOf(page.getByTestId('ai-memory-list-area'))
-    expect(area.x + area.width).toBeLessThanOrEqual(content.x + content.width + 1)
+    // 교차 요소 비교라 박스를 즉시 재고 조건이 맞을 때까지 함께 다시 잰다(전체 스위트 측정 경합 흡수, WP-2197).
+    await expect(async () => {
+      const [content, toggle, area] = await Promise.all([
+        measureBox(suggest.locator('[data-slot="settings-section-content"]')),
+        measureBox(page.getByTestId('ai-suggestions-toggle')),
+        measureBox(page.getByTestId('ai-memory-list-area')),
+      ])
+      expect(Math.abs(content.x + content.width - (toggle.x + toggle.width))).toBeLessThanOrEqual(2)
+      // 300자 메모리가 입력 열 안에서 줄바꿈된다.
+      expect(area.x + area.width).toBeLessThanOrEqual(content.x + content.width + 1)
+    }).toPass()
   })
 })
 
@@ -83,11 +90,13 @@ test.describe('설정 레이아웃 — 알림', () => {
     await expectSideBySide(kinds)
     // WP-913: 앱별 카드 매트릭스는 입력 열 안에 있고, 열 안에서 가로로 넘치지 않는다.
     const contentEl = kinds.locator('[data-slot="settings-section-content"]')
-    const content = await boxOf(contentEl)
-    const matrix = await boxOf(kinds.getByTestId('notif-settings-matrix'))
-    expect(matrix.x).toBeGreaterThanOrEqual(content.x - 1)
-    expect(matrix.x + matrix.width).toBeLessThanOrEqual(content.x + content.width + 1)
-    expect(await contentEl.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await expect(async () => {
+      const [content, matrix] = await Promise.all([measureBox(contentEl), measureBox(kinds.getByTestId('notif-settings-matrix'))])
+      expect(matrix.x).toBeGreaterThanOrEqual(content.x - 1)
+      expect(matrix.x + matrix.width).toBeLessThanOrEqual(content.x + content.width + 1)
+      // 넘침 판정도 같은 순간의 렌더에 달려 있어 함께 재시도한다(늦게 그려지는 매트릭스).
+      expect(await contentEl.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    }).toPass()
   })
 })
 
@@ -105,9 +114,13 @@ test.describe('설정 레이아웃 — SSO', () => {
     const toggleSec = settingsSection(page, 'SSO 로그인')
     await expectSideBySide(toggleSec)
     const linkSec = settingsSection(page, '관리자 동의 링크')
-    const content = await boxOf(linkSec.locator('[data-slot="settings-section-content"]'))
-    const input = await boxOf(page.getByRole('textbox', { name: '관리자 동의 링크' }))
-    expect(input.x + input.width).toBeLessThanOrEqual(content.x + content.width + 1)
+    await expect(async () => {
+      const [content, input] = await Promise.all([
+        measureBox(linkSec.locator('[data-slot="settings-section-content"]')),
+        measureBox(page.getByRole('textbox', { name: '관리자 동의 링크' })),
+      ])
+      expect(input.x + input.width).toBeLessThanOrEqual(content.x + content.width + 1)
+    }).toPass()
   })
 })
 
@@ -119,10 +132,12 @@ test.describe('설정 레이아웃 — 단독 토글 행 간격', () => {
     // 단독 토글 행에 행 아래 여백이 남으면 space-y-4 와 더해져 28px 로 벌어진다(WP-397 D4).
     // 행 박스는 패딩을 포함하므로, 행 안 내용(라벨 열·스위치 열)의 아래 끝에서 안내 문단까지를 잰다.
     const cols = settingsSection(page, 'SSO 로그인').locator('[data-slot="settings-toggle-row"] > div')
-    const [label, control] = await Promise.all([boxOf(cols.nth(0)), boxOf(cols.nth(1))])
-    const contentBottom = Math.max(label.y + label.height, control.y + control.height)
-    const hint = await boxOf(page.getByText('SSO 를 사용하려면 운영자 설정이 필요합니다.'))
-    expect(Math.round(hint.y - contentBottom)).toBe(16)
+    await expect(async () => {
+      const [label, control] = await Promise.all([measureBox(cols.nth(0)), measureBox(cols.nth(1))])
+      const contentBottom = Math.max(label.y + label.height, control.y + control.height)
+      const hint = await measureBox(page.getByText('SSO 를 사용하려면 운영자 설정이 필요합니다.'))
+      expect(Math.round(hint.y - contentBottom)).toBe(16)
+    }).toPass()
   })
 })
 
@@ -156,8 +171,11 @@ test.describe('설정 레이아웃 — 프로젝트 설정', () => {
     await mockProjectSettings(page)
     await page.goto('/projects/WP/settings')
     await expectSettingsBodyCapped(page)
-    const header = await boxOf(page.getByTestId('page-header'))
-    expect(Math.abs((await boxOf(page.getByTestId('page-body-content'))).x - header.x)).toBeLessThanOrEqual(1)
+    // 교차 요소 비교라 박스를 즉시 재고 조건이 맞을 때까지 함께 다시 잰다(전체 스위트 측정 경합 흡수, WP-2197).
+    await expect(async () => {
+      const [header, bodyContent] = await Promise.all([measureBox(page.getByTestId('page-header')), measureBox(page.getByTestId('page-body-content'))])
+      expect(Math.abs(bodyContent.x - header.x)).toBeLessThanOrEqual(1)
+    }).toPass()
     for (const t of ['기본 정보', '멤버', '라벨', '위험 구역']) await expectSideBySide(settingsSection(page, t))
   })
 
@@ -166,14 +184,21 @@ test.describe('설정 레이아웃 — 프로젝트 설정', () => {
     await page.goto('/projects/WP/settings')
     // 색상 견본 줄이 입력(h-9)보다 낮으면 items-end 정렬에서 '색상' 라벨이 ~10px 아래로 밀렸다(WP-397 디자인 리뷰).
     const form = page.getByTestId('label-create-form')
-    const [name, color] = await Promise.all([boxOf(form.getByText('이름', { exact: true })), boxOf(form.getByText('색상', { exact: true }))])
-    expect(Math.abs(name.y - color.y)).toBeLessThanOrEqual(1)
+    // 세 줄 모두 교차 요소 y 비교라 박스를 즉시 재고 조건이 맞을 때까지 다시 잰다(WP-2197).
+    await expect(async () => {
+      const [name, color] = await Promise.all([measureBox(form.getByText('이름', { exact: true })), measureBox(form.getByText('색상', { exact: true }))])
+      expect(Math.abs(name.y - color.y)).toBeLessThanOrEqual(1)
+    }).toPass()
     const typeForm = page.getByTestId('issue-type-create-form')
     // 아이콘 열은 입력 열 폭(712px)에서 다음 줄로 감긴다 — 같은 줄의 이름·색상만 비교.
-    const [tName, tColor] = await Promise.all([boxOf(typeForm.getByText('이름', { exact: true })), boxOf(typeForm.getByText('색상', { exact: true }))])
-    expect(Math.abs(tName.y - tColor.y)).toBeLessThanOrEqual(1)
+    await expect(async () => {
+      const [tName, tColor] = await Promise.all([measureBox(typeForm.getByText('이름', { exact: true })), measureBox(typeForm.getByText('색상', { exact: true }))])
+      expect(Math.abs(tName.y - tColor.y)).toBeLessThanOrEqual(1)
+    }).toPass()
     const fieldForm = page.getByTestId('custom-field-create-form')
-    const [fName, fType] = await Promise.all([boxOf(fieldForm.getByText('이름', { exact: true })), boxOf(fieldForm.getByText('타입', { exact: true }))])
-    expect(Math.abs(fName.y - fType.y)).toBeLessThanOrEqual(1)
+    await expect(async () => {
+      const [fName, fType] = await Promise.all([measureBox(fieldForm.getByText('이름', { exact: true })), measureBox(fieldForm.getByText('타입', { exact: true }))])
+      expect(Math.abs(fName.y - fType.y)).toBeLessThanOrEqual(1)
+    }).toPass()
   })
 })

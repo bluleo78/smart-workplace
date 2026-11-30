@@ -2,7 +2,7 @@
 // 무엇을: 헤더 내용과 본문의 시작 x 일치, 헤더 하단선 y(=56px, 사이드바 헤더와 한 선), 보조 칸이 헤더 아래인지.
 import { expect, type Locator, type Page } from '@playwright/test'
 
-import { stableBox } from './wait'
+import { measureBox, stableBox } from './wait'
 
 /** 데스크톱 헤더 높이 — 사이드바 헤더(sidebarTitleClass h-14)·레일 마크 헤더와 같은 선. */
 export const HEADER_BOTTOM = 56
@@ -55,26 +55,36 @@ export function settingsSection(page: Page, title: string): Locator {
   })
 }
 
-/** 섹션의 제목 열·입력 열 박스를 함께 잰다. */
-function sectionColumns(section: Locator) {
-  return Promise.all([
-    boxOf(section.locator('[data-slot="settings-section-heading"]')),
-    boxOf(section.locator('[data-slot="settings-section-content"]')),
-  ])
+/**
+ * 섹션의 제목 열·입력 열 박스를 즉시 잰다 — expect(...).toPass() 안에서만 쓴다.
+ * 두 박스를 한꺼번에 요청해도 같은 순간에 재는 것은 아니라서, 위쪽 내용(멤버·라벨 목록 등)이 늦게 그려지면
+ * 두 열이 어긋난 값(y 10px)을 볼 수 있다(WP-2197 — 전체 스위트처럼 부하가 큰 때만 드러난다).
+ * 그 어긋남은 바깥 toPass 재시도가 조건이 맞을 때까지 다시 재서 흡수한다.
+ */
+async function measureColumns(section: Locator) {
+  const heading = section.locator('[data-slot="settings-section-heading"]')
+  const content = section.locator('[data-slot="settings-section-content"]')
+  return Promise.all([measureBox(heading), measureBox(content)])
 }
 
-/** 2단: 입력 열이 제목 열 오른쪽에 있고 같은 줄에서 시작한다. */
+/** 2단: 입력 열이 제목 열 오른쪽에 있고 같은 줄에서 시작한다. 조건이 맞을 때까지 다시 잰다. */
 export async function expectSideBySide(section: Locator) {
-  const [h, c] = await sectionColumns(section)
-  expect(c.x, '입력 열이 제목 열 오른쪽').toBeGreaterThanOrEqual(h.x + h.width)
-  expect(Math.abs(c.y - h.y), '같은 줄에서 시작').toBeLessThanOrEqual(2)
+  await expect(section).toBeVisible()
+  await expect(async () => {
+    const [h, c] = await measureColumns(section)
+    expect(c.x, '입력 열이 제목 열 오른쪽').toBeGreaterThanOrEqual(h.x + h.width)
+    expect(Math.abs(c.y - h.y), '같은 줄에서 시작').toBeLessThanOrEqual(2)
+  }).toPass()
 }
 
-/** 세로 스택: 입력 열이 제목 열 아래에서 시작하고 시작 x 가 같다. */
+/** 세로 스택: 입력 열이 제목 열 아래에서 시작하고 시작 x 가 같다. 조건이 맞을 때까지 다시 잰다. */
 export async function expectStacked(section: Locator) {
-  const [h, c] = await sectionColumns(section)
-  expect(c.y, '입력 열이 제목 아래').toBeGreaterThanOrEqual(h.y + h.height - 1)
-  expect(Math.abs(c.x - h.x), '시작 x 같음').toBeLessThanOrEqual(1)
+  await expect(section).toBeVisible()
+  await expect(async () => {
+    const [h, c] = await measureColumns(section)
+    expect(c.y, '입력 열이 제목 아래').toBeGreaterThanOrEqual(h.y + h.height - 1)
+    expect(Math.abs(c.x - h.x), '시작 x 같음').toBeLessThanOrEqual(1)
+  }).toPass()
 }
 
 /** 헤더·본문 공용 좌우 여백(pageGutterClass px-4). */
