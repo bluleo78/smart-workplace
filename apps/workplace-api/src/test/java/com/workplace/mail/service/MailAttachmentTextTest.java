@@ -1,5 +1,7 @@
 package com.workplace.mail.service;
 
+import static com.workplace.jooq.Tables.AI_AGENT_CREDENTIAL;
+import static com.workplace.jooq.Tables.AUDIT_LOG;
 import static com.workplace.jooq.Tables.CONTENT_ATTACHMENT;
 import static com.workplace.jooq.Tables.EMAIL_ACCOUNT;
 import static com.workplace.jooq.Tables.EMAIL_ATTACHMENT;
@@ -8,6 +10,7 @@ import static com.workplace.jooq.Tables.EMAIL_FOLDER;
 import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.FILE_EXTRACTION;
+import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -80,6 +83,7 @@ class MailAttachmentTextTest extends IntegrationTestBase {
   @Autowired EmailContentRepository contentRepo;
   @Autowired WorkspaceAssistantRepository workspaceAssistantRepo;
   @Autowired AiAgentCredentialService credentialService;
+  @Autowired MailExtractCopyStore copyStore;
 
   private static final long T = 1L;
 
@@ -95,6 +99,9 @@ class MailAttachmentTextTest extends IntegrationTestBase {
 
   /** NOT_SUPPORTED 테스트가 커밋한 사본 file id — tearDown 이 지운다(클래스 트랜잭션 테스트는 롤백되므로 비어 있다). */
   private final List<Long> committedFileIds = new ArrayList<>();
+
+  /** 시드·비서 지정이 만든 사용자 id — NOT_SUPPORTED(커밋) 테스트의 tearDown 이 지운다(클래스 트랜잭션 테스트는 롤백). */
+  private final List<Long> committedUserIds = new ArrayList<>();
 
   /** NOT_SUPPORTED(커밋) 테스트에서 true — tearDown 이 시드를 직접 지운다. */
   private boolean committedMode;
@@ -117,13 +124,17 @@ class MailAttachmentTextTest extends IntegrationTestBase {
     new TransactionTemplate(txManager).executeWithoutResult(s -> body.run());
   }
 
+  /** {@link #inTx(Runnable)} 의 값 돌려주는 판 — 커밋 테스트에서 조회 결과를 트랜잭션 안에서 읽어 돌려준다. */
   private <V> V inTx(Supplier<V> body) {
     return new TransactionTemplate(txManager).execute(s -> body.get());
   }
 
+  /** 두 사용자가 같은 메일(content_attachment 1행 공유)을 받은 상태를 만든다 — setUp 이 inTx 로 부른다. */
   private void seed() {
     userA = TestFixtures.createHuman(dsl);
     userB = TestFixtures.createHuman(dsl);
+    committedUserIds.add(userA);
+    committedUserIds.add(userB);
     long nano = System.nanoTime();
     accA = account(userA, "a-" + nano);
     accB = account(userB, "b-" + nano);
@@ -145,13 +156,19 @@ class MailAttachmentTextTest extends IntegrationTestBase {
     attB = attachment(message(accB, fldB, msgId, 200L), caId);
   }
 
+  /**
+   * NOT_SUPPORTED(커밋) 테스트가 남긴 시드·사본을 지운다(클래스 트랜잭션 테스트는 롤백되므로 하는 일이 없다). 정리는 RLS GUC 가 주입된 {@link
+   * #cleanupInTenant} 로 한다 — 트랜잭션 밖 삭제는 RLS 가 행을 가려 지워지지 않을 수 있다(WP-2213 리뷰 후속).
+   */
   @AfterEach
   void tearDown() {
     if (assistantSeeded) {
-      inTx(workspaceAssistantRepo::deleteAssistant);
+      cleanupInTenant(T, workspaceAssistantRepo::deleteAssistant);
     }
     if (committedMode) {
-      inTx(
+      List<String> binaries = new ArrayList<>();
+      cleanupInTenant(
+          T,
           () -> {
             Long linked = extractFileId();
             if (linked != null) committedFileIds.add(linked);
@@ -162,11 +179,31 @@ class MailAttachmentTextTest extends IntegrationTestBase {
             dsl.deleteFrom(CONTENT_ATTACHMENT).where(CONTENT_ATTACHMENT.ID.eq(caId)).execute();
             dsl.deleteFrom(EMAIL_CONTENT).where(EMAIL_CONTENT.ID.eq(contentId)).execute();
             if (!committedFileIds.isEmpty()) {
+              // 바이너리 경로는 file 행이 있을 때만 알 수 있어 지우기 전에 모아 두고, 삭제가 커밋된 뒤 지운다(롤백·재시도 때 행만 남지 않게).
+              binaries.clear();
+              for (long fileId : committedFileIds) {
+                copyStore.copyStoragePath(fileId).ifPresent(binaries::add);
+              }
               dsl.deleteFrom(FILE_EXTRACTION)
                   .where(FILE_EXTRACTION.FILE_ID.in(committedFileIds))
                   .execute();
               dsl.deleteFrom(FILE).where(FILE.ID.in(committedFileIds)).execute();
             }
+          });
+      // 사본 평문 바이너리(tenant-*/mail-extract/) — 행 삭제가 커밋된 뒤 지운다.
+      binaries.forEach(copyStore::deleteBinary);
+      // 시드·비서 사용자는 따로 지운다 — 알지 못한 FK 로 실패해도 위 메일·사본 정리는 이미 커밋돼 있다.
+      cleanupInTenant(
+          T,
+          () -> {
+            for (long id : committedUserIds) {
+              dsl.deleteFrom(AI_AGENT_CREDENTIAL)
+                  .where(
+                      AI_AGENT_CREDENTIAL.USER_ID.eq(id).or(AI_AGENT_CREDENTIAL.CREATED_BY.eq(id)))
+                  .execute();
+              dsl.deleteFrom(AUDIT_LOG).where(AUDIT_LOG.USER_ID.eq(id)).execute();
+            }
+            dsl.deleteFrom(USER).where(USER.ID.in(committedUserIds)).execute();
           });
     }
     TenantContext.clear();
@@ -333,6 +370,36 @@ class MailAttachmentTextTest extends IntegrationTestBase {
     assertThat(mailExtractCount()).isEqualTo(copiesBefore + 1);
   }
 
+  /** 받는 사이 원본 content 가 purge 로 지워지면(content_attachment 행 없음) 사본을 만들지 않고 404 다(WP-2213 리뷰 후속). */
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void readText_받는_사이_원본_content_가_지워지면_사본_없이_404() {
+    committedMode = true;
+    long copiesBefore = mailExtractCount();
+    willAnswer(
+            inv -> {
+              // 받는 사이 계정 purge 가 첨부 행과 공유 manifest 를 지운 상황(email_attachment → content_attachment
+              // RESTRICT 순서).
+              inTx(
+                  () -> {
+                    dsl.deleteFrom(EMAIL_ATTACHMENT)
+                        .where(EMAIL_ATTACHMENT.ID.in(attA, attB))
+                        .execute();
+                    dsl.deleteFrom(CONTENT_ATTACHMENT)
+                        .where(CONTENT_ATTACHMENT.ID.eq(caId))
+                        .execute();
+                  });
+              return new AttachmentDownload(
+                  "%PDF-1.4 test".getBytes(), "spec.pdf", "application/pdf");
+            })
+        .given(attachmentService)
+        .download(anyLong(), anyLong());
+
+    assertThatThrownBy(() -> textService.readText(userA, attA, 0, 100))
+        .isInstanceOf(EmailAttachmentNotFoundException.class);
+    assertThat(mailExtractCount()).isEqualTo(copiesBefore);
+  }
+
   @Test
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
   void requestSecurityCheck_원본을_트랜잭션_밖에서_받는다() {
@@ -340,9 +407,11 @@ class MailAttachmentTextTest extends IntegrationTestBase {
     // AI(공용 비서)가 있는 워크스페이스 — 없으면 원본을 받기 전에 NO_AI 로 끝난다.
     assistantSeeded = true;
     inTx(
-        () ->
-            workspaceAssistantRepo.upsert(
-                TestFixtures.createAgentWithToken(dsl, credentialService, userA), userA));
+        () -> {
+          long agentId = TestFixtures.createAgentWithToken(dsl, credentialService, userA);
+          committedUserIds.add(agentId);
+          workspaceAssistantRepo.upsert(agentId, userA);
+        });
     AtomicBoolean txActive = new AtomicBoolean(true);
     willAnswer(
             inv -> {

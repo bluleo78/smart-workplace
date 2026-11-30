@@ -10,6 +10,7 @@ import com.workplace.fileai.security.FileSecurityCheckService;
 import com.workplace.fileai.security.dto.SecurityCheckView;
 import com.workplace.fileai.service.ExtractedTextService;
 import com.workplace.global.util.AfterCommit;
+import com.workplace.mail.exception.EmailAttachmentNotFoundException;
 import com.workplace.mail.repository.ContentAttachmentRepository;
 import com.workplace.mail.repository.ContentAttachmentRepository.ExtractTarget;
 import com.workplace.mail.service.MailAttachmentResolver.Resolved;
@@ -51,6 +52,10 @@ public class MailAttachmentTextService {
   /** 짧은 읽기·쓰기 트랜잭션 구간(WP-2213) — 원본 받기를 사이에 두고 ①·③ 을 따로 커밋한다. */
   private final TransactionTemplate tx;
 
+  /**
+   * 협력 빈과 트랜잭션 관리자를 받는다. {@code @Transactional} 대신 구간마다 쓸 {@link TransactionTemplate} 을 여기서
+   * 만든다(WP-2213 — 원본 받기를 트랜잭션 밖에 두려고 메서드 전체를 한 트랜잭션으로 묶지 않는다).
+   */
   public MailAttachmentTextService(
       MailAttachmentResolver resolver,
       ContentAttachmentRepository contentAttachmentRepo,
@@ -223,16 +228,18 @@ public class MailAttachmentTextService {
    * 추출 행을 읽는다), 평문 바이너리는 쓸 곳이 없으니 커밋 뒤 바로 지운다(추출 확정 이벤트가 없어 Releaser 가 지우지 않는다).
    *
    * @return 사본 file id — 받은 원본이 상한을 넘어 사본을 만들지 않았으면 null
+   * @throws EmailAttachmentNotFoundException 받는 사이 원본 content(content_attachment 행)가 지워졌을 때
    */
   private Long ensureCopyWith(long userId, Resolved r, byte[] content) {
     long caId = r.ctx().contentAttachmentId();
     // 같은 첨부의 동시 첫 요청을 직렬화하고, 잠금 뒤 링크를 다시 본다(받는 사이 다른 요청이 방금 만들었을 수 있다).
     contentAttachmentRepo.lockForExtract(caId);
+    // 행이 없으면(받는 사이 purge·content GC) 사본 없이 404 — 키 공유 잠금으로 읽어 저장·링크가 끝날 때까지 삭제를 막는다(WP-2213 리뷰 후속).
     Long linked =
         contentAttachmentRepo
-            .findExtractTarget(caId)
-            .map(ExtractTarget::extractFileId)
-            .orElse(null);
+            .findExtractTargetForKeyShare(caId)
+            .orElseThrow(() -> new EmailAttachmentNotFoundException(r.ctx().attachmentId()))
+            .extractFileId();
     if (linked != null && copyStore.isLive(linked)) {
       return linked;
     }

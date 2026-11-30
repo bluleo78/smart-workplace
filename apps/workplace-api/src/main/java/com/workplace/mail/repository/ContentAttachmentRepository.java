@@ -9,6 +9,8 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
+import org.jooq.Record2;
+import org.jooq.SelectConditionStep;
 import org.springframework.stereotype.Repository;
 
 /** content_attachment(per-content 공유 첨부 manifest) 리포지토리. */
@@ -162,14 +164,33 @@ public class ContentAttachmentRepository {
 
   /** manifest 의 추출 사본 링크·크기 조회(WP-358). 행이 없으면 empty. */
   public Optional<ExtractTarget> findExtractTarget(long contentAttachmentId) {
+    return selectExtractTarget(contentAttachmentId).fetchOptional(this::toExtractTarget);
+  }
+
+  /**
+   * {@link #findExtractTarget} 과 같되 행을 키 공유 잠금(FOR KEY SHARE)으로 읽는다 — 호출 트랜잭션이 끝날 때까지 그 행의
+   * 삭제(purge·content GC)가 기다린다. 사본을 저장·링크하기 직전에 manifest 가 살아 있음을 붙잡아 두려고 쓴다(WP-2213 리뷰 후속). 행이 없으면
+   * empty.
+   */
+  public Optional<ExtractTarget> findExtractTargetForKeyShare(long contentAttachmentId) {
+    return selectExtractTarget(contentAttachmentId)
+        .forKeyShare()
+        .fetchOptional(this::toExtractTarget);
+  }
+
+  /**
+   * 추출 대상 조회 쿼리 — {@link #findExtractTarget}·{@link #findExtractTargetForKeyShare} 가 함께 쓴다(잠금 여부만
+   * 다르다).
+   */
+  private SelectConditionStep<Record2<Long, Long>> selectExtractTarget(long contentAttachmentId) {
     return dsl.select(CONTENT_ATTACHMENT.EXTRACT_FILE_ID, CONTENT_ATTACHMENT.SIZE_BYTES)
         .from(CONTENT_ATTACHMENT)
-        .where(CONTENT_ATTACHMENT.ID.eq(contentAttachmentId))
-        .fetchOptional(
-            r ->
-                new ExtractTarget(
-                    r.get(CONTENT_ATTACHMENT.EXTRACT_FILE_ID),
-                    r.get(CONTENT_ATTACHMENT.SIZE_BYTES)));
+        .where(CONTENT_ATTACHMENT.ID.eq(contentAttachmentId));
+  }
+
+  /** 조회 행을 {@link ExtractTarget} 으로 바꾼다. */
+  private ExtractTarget toExtractTarget(Record2<Long, Long> r) {
+    return new ExtractTarget(r.value1(), r.value2());
   }
 
   /**
