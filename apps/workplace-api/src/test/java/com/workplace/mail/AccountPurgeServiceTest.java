@@ -275,9 +275,8 @@ class AccountPurgeServiceTest extends IntegrationTestBase {
   }
 
   /**
-   * 경합: 트랜잭션 B 가 blob 을 touch 하고 같은 해시 content_attachment 를 넣은 채 미커밋이면, purge 의 DELETE 는 blob 행
-   * 잠금에서 기다린다. B 커밋 뒤 갱신된 행을 다시 평가할 때 참조 서브쿼리는 옛 스냅샷이라 못 보므로, 최근 접근 유예만이 blob 을 지키는 유일한
-   * 조건이다(WP-2212).
+   * 경합: 트랜잭션 B 가 blob 을 touch 하고 같은 해시 content_attachment 를 넣은 채 미커밋이면, purge 의 blob 정리는 그 행을 기다리지
+   * 않고 건너뛴다(SKIP LOCKED, WP-2216). 건너뛴 blob 과 B 의 참조는 B 커밋 뒤에도 그대로 살아 있어야 한다(WP-2212).
    */
   @Test
   void purge_의_blob_삭제가_touch_한_트랜잭션과_경합해도_blob_을_남긴다() throws Exception {
@@ -340,27 +339,11 @@ class AccountPurgeServiceTest extends IntegrationTestBase {
                 }
               });
 
-      // purge 가 실제 행 잠금 대기에 들어갈 때까지 pg_stat_activity 를 폴링한다.
-      long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
-      boolean waiting = false;
-      while (!waiting && System.nanoTime() < deadline) {
-        waiting =
-            dsl.fetchExists(
-                dsl.selectOne()
-                    .from("pg_stat_activity")
-                    .where(
-                        "datname = current_database() and wait_event_type = 'Lock'"
-                            + " and query ilike 'delete from%mail_attachment_blob%'"));
-        if (!waiting) {
-          Thread.sleep(50);
-        }
-      }
-      assertThat(waiting).as("purge 가 blob 행 잠금에서 대기").isTrue();
-      assertThat(purgeFuture.isDone()).isFalse();
+      // purge 는 B 가 쥔 blob 행을 기다리지 않고 건너뛰므로 B 가 미커밋인 채로 끝난다(WP-2216).
+      purgeFuture.get(30, java.util.concurrent.TimeUnit.SECONDS);
 
       bMayCommit.countDown();
       bFuture.get(30, java.util.concurrent.TimeUnit.SECONDS);
-      purgeFuture.get(30, java.util.concurrent.TimeUnit.SECONDS);
 
       tx.executeWithoutResult(
           s -> {
@@ -382,6 +365,176 @@ class AccountPurgeServiceTest extends IntegrationTestBase {
       cleanupInTenant(
           TENANT_ID,
           () -> dsl.deleteFrom(EMAIL_CONTENT).where(EMAIL_CONTENT.ID.eq(ids[3])).execute());
+    }
+  }
+
+  /**
+   * 다른 트랜잭션이 행만 잠근(유예에는 걸리지 않는) 고아 blob 은 purge 가 기다리지 않고 건너뛴다(WP-2216). 건너뛴 blob 은 정기 GC 가 지운다.
+   */
+  @Test
+  void purge_의_blob_정리는_다른_트랜잭션이_쥔_blob_행을_기다리지_않고_건너뛴다() throws Exception {
+    var tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+    String hash = "skip-" + UUID.randomUUID();
+    long[] ids =
+        tx.execute(
+            status -> {
+              long owner = TestFixtures.createHuman(dsl);
+              long acc = insertAccount(owner, OffsetDateTime.now());
+              long content = insertContent("skip");
+              insertMessage(acc, insertFolder(acc), content);
+              insertAttachment(content, 0, hash);
+              // 2시간 전 접근 — 유예에는 걸리지 않고 행잠금으로만 막힌다.
+              insertBlob(
+                  hash, "blob/skip-" + System.nanoTime(), OffsetDateTime.now().minusHours(2));
+              return new long[] {owner, acc, content};
+            });
+    var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+    var locked = new java.util.concurrent.CountDownLatch(1);
+    var mayCommit = new java.util.concurrent.CountDownLatch(1);
+    try {
+      var bFuture =
+          executor.submit(
+              () -> {
+                TenantContext.set(TENANT_ID);
+                try {
+                  tx.executeWithoutResult(
+                      s -> {
+                        // 행만 잠근다(last_accessed_at 은 건드리지 않는다).
+                        dsl.select(MAIL_ATTACHMENT_BLOB.ID)
+                            .from(MAIL_ATTACHMENT_BLOB)
+                            .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.eq(hash))
+                            .forUpdate()
+                            .fetch();
+                        locked.countDown();
+                        awaitOrThrow(mayCommit);
+                      });
+                } finally {
+                  TenantContext.clear();
+                }
+              });
+      assertThat(locked.await(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+      var purgeFuture =
+          executor.submit(
+              () -> {
+                TenantContext.set(TENANT_ID);
+                try {
+                  purgeService.purgeAccount(ids[0], ids[1]);
+                } finally {
+                  TenantContext.clear();
+                }
+              });
+      // B 가 커밋하지 않았는데도 purge 가 끝나야 한다 — 잠금을 기다리면 여기서 시간 초과.
+      purgeFuture.get(30, java.util.concurrent.TimeUnit.SECONDS);
+
+      mayCommit.countDown();
+      bFuture.get(30, java.util.concurrent.TimeUnit.SECONDS);
+      tx.executeWithoutResult(s -> assertThat(blobExists(hash)).as("건너뛴 blob 행 보존").isTrue());
+    } finally {
+      mayCommit.countDown();
+      executor.shutdownNow();
+      executor.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS);
+      cleanupAfterGrace(ids[0], ids[2], hash);
+    }
+  }
+
+  /**
+   * 교착 회귀(WP-2216): 보낸 메일 기록처럼 blob 여럿을 차례로 잠그는 트랜잭션이 purge 와 반대 순서로 잠가도 purge 가 기다리지 않으므로
+   * 교착(40P01)이 나지 않는다. 잠금 순서는 비결정적이라 "둘 다 예외 없이 끝남"을 핵심으로 단언한다.
+   */
+  @Test
+  void purge_와_보낸_메일_기록이_blob_을_반대_순서로_잠가도_교착_없이_끝난다() throws Exception {
+    var tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+    String suffix = UUID.randomUUID().toString();
+    String hashA = "dl-a-" + suffix;
+    String hashB = "dl-b-" + suffix;
+    long[] ids =
+        tx.execute(
+            status -> {
+              long owner = TestFixtures.createHuman(dsl);
+              long acc = insertAccount(owner, OffsetDateTime.now());
+              long content = insertContent("dl");
+              insertMessage(acc, insertFolder(acc), content);
+              insertAttachment(content, 0, hashA);
+              insertAttachment(content, 1, hashB);
+              insertBlob(
+                  hashA, "blob/dl-a-" + System.nanoTime(), OffsetDateTime.now().minusHours(2));
+              insertBlob(
+                  hashB, "blob/dl-b-" + System.nanoTime(), OffsetDateTime.now().minusHours(2));
+              return new long[] {owner, acc, content};
+            });
+    var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+    var bLocked = new java.util.concurrent.CountDownLatch(1);
+    var purgeSettled = new java.util.concurrent.CountDownLatch(1);
+    try {
+      // 스레드 1: B 를 먼저 잠그고, purge 가 진행될 시간을 준 뒤 A 를 잠근다(purge 와 반대 순서일 수 있다).
+      var t1 =
+          executor.submit(
+              () -> {
+                TenantContext.set(TENANT_ID);
+                try {
+                  tx.executeWithoutResult(
+                      s -> {
+                        lockBlob(hashB);
+                        bLocked.countDown();
+                        awaitOrThrow(purgeSettled);
+                        lockBlob(hashA);
+                      });
+                } finally {
+                  TenantContext.clear();
+                }
+              });
+      assertThat(bLocked.await(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+      var purgeFuture =
+          executor.submit(
+              () -> {
+                TenantContext.set(TENANT_ID);
+                try {
+                  purgeService.purgeAccount(ids[0], ids[1]);
+                } finally {
+                  TenantContext.clear();
+                }
+              });
+      // 잠금을 기다리는 구현이면 purge 는 B 에서 막혀 있다 — 3초만 기다리고 스레드 1 이 A 를 잠그게 해 반대 순서 고리를 만든다.
+      try {
+        purgeFuture.get(3, java.util.concurrent.TimeUnit.SECONDS);
+      } catch (java.util.concurrent.TimeoutException expected) {
+        // 아직 대기 중 — 아래에서 스레드 1 을 풀어 준다.
+      }
+      purgeSettled.countDown();
+
+      // 교착이 나면 둘 중 하나가 40P01 로 예외를 던진다.
+      t1.get(30, java.util.concurrent.TimeUnit.SECONDS);
+      purgeFuture.get(30, java.util.concurrent.TimeUnit.SECONDS);
+
+      tx.executeWithoutResult(
+          s -> assertThat(blobExists(hashB)).as("스레드 1 이 쥐고 있던 B 는 건너뛰어 남는다").isTrue());
+    } finally {
+      purgeSettled.countDown();
+      executor.shutdownNow();
+      executor.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS);
+      cleanupAfterGrace(ids[0], ids[2], hashA, hashB);
+    }
+  }
+
+  /** 해시로 blob 행을 {@code FOR UPDATE} 로 잠근다(행이 없으면 아무것도 잠그지 않는다). */
+  private void lockBlob(String hash) {
+    dsl.select(MAIL_ATTACHMENT_BLOB.ID)
+        .from(MAIL_ATTACHMENT_BLOB)
+        .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.eq(hash))
+        .forUpdate()
+        .fetch();
+  }
+
+  private static void awaitOrThrow(java.util.concurrent.CountDownLatch latch) {
+    try {
+      if (!latch.await(60, java.util.concurrent.TimeUnit.SECONDS)) {
+        throw new IllegalStateException("래치 타임아웃");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
     }
   }
 
