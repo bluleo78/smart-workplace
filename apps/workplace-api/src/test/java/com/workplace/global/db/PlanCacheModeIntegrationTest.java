@@ -67,11 +67,13 @@ class PlanCacheModeIntegrationTest extends IntegrationTestBase {
           }
         }
       }
-      try (Statement st = c.createStatement();
-          ResultSet rs =
-              st.executeQuery(
-                  "select generic_plans, custom_plans from pg_prepared_statements"
-                      + " where statement like '%email_message%' and statement not like '%pg_prepared%'")) {
+      // 이 준비문만 정확히 찾는다 — 풀에서 다시 쓴 커넥션에는 앞서 다른 코드가 만든 email_message 준비문(파라미터 없는 문장은
+      // force_custom_plan 이어도 늘 generic 으로 센다)이 남아 있을 수 있어, like 로 찾으면 그 행을 읽고 깨진다(풀테스트 4c210473c).
+      try (PreparedStatement find =
+          c.prepareStatement(
+              "select generic_plans, custom_plans from pg_prepared_statements where statement = ?")) {
+        find.setString(1, sql.replace("?", "$1"));
+        ResultSet rs = find.executeQuery();
         assertThat(rs.next()).as("서버 준비문이 만들어져야 한다").isTrue();
         assertThat(rs.getLong("generic_plans")).isZero();
         assertThat(rs.getLong("custom_plans")).isGreaterThanOrEqualTo(3);
