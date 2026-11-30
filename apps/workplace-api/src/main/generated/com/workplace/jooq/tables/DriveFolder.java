@@ -185,7 +185,7 @@ public class DriveFolder extends TableImpl<DriveFolderRecord> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.IDX_DRIVE_FOLDER_TENANT, Indexes.IDX_DRIVE_FOLDER_TRASH);
+        return Arrays.asList(Indexes.IDX_DRIVE_FOLDER_PARENT, Indexes.IDX_DRIVE_FOLDER_TENANT, Indexes.IDX_DRIVE_FOLDER_TRASH);
     }
 
     @Override
