@@ -42,6 +42,7 @@ class AccountPurgeServiceTest extends IntegrationTestBase {
 
   @Autowired DSLContext dsl;
   @Autowired AccountPurgeService purgeService;
+  @Autowired com.workplace.mail.repository.MailAttachmentBlobRepository blobRepo;
   @Autowired org.springframework.transaction.PlatformTransactionManager txManager;
   @Autowired MailAttachmentPreviewRepository previewRepo;
   @Autowired MailAttachmentBlobStore blobStore;
@@ -496,12 +497,11 @@ class AccountPurgeServiceTest extends IntegrationTestBase {
                   TenantContext.clear();
                 }
               });
-      // 잠금을 기다리는 구현이면 purge 는 B 에서 막혀 있다 — 3초만 기다리고 스레드 1 이 A 를 잠그게 해 반대 순서 고리를 만든다.
-      try {
-        purgeFuture.get(3, java.util.concurrent.TimeUnit.SECONDS);
-      } catch (java.util.concurrent.TimeoutException expected) {
-        // 아직 대기 중 — 아래에서 스레드 1 을 풀어 준다.
-      }
+      // 스레드 1 이 B 를 쥔 채(아직 A 를 요청하지 않음) purge 가 끝나야 한다 — 반대 순서가 강제된다. 잠금을 기다리는 구현이면 여기서
+      // 시간 초과로 실패한다.
+      purgeFuture.get(30, java.util.concurrent.TimeUnit.SECONDS);
+      tx.executeWithoutResult(
+          s -> assertThat(blobExists(hashA)).as("스레드 1 이 쥐지 않은 A 는 purge 가 지운다").isFalse());
       purgeSettled.countDown();
 
       // 교착이 나면 둘 중 하나가 40P01 로 예외를 던진다.
@@ -515,6 +515,58 @@ class AccountPurgeServiceTest extends IntegrationTestBase {
       executor.shutdownNow();
       executor.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS);
       cleanupAfterGrace(ids[0], ids[2], hashA, hashB);
+    }
+  }
+
+  /**
+   * 바깥 DELETE 의 재확인(WP-2216 리뷰 후속): SELECT FOR UPDATE 로 잠근 뒤 DELETE 전에 다른 트랜잭션이 같은 해시 참조를 커밋하면, 새
+   * 문장의 새 스냅숏이 그것을 보고 blob 을 지우지 않아야 한다.
+   */
+  @Test
+  void 잠근_뒤_새_참조가_커밋되면_바깥_DELETE_재확인이_blob_을_지키지_않고_남긴다() throws Exception {
+    var tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+    String hash = "recheck-" + UUID.randomUUID();
+    long[] ids =
+        tx.execute(
+            status -> {
+              long owner = TestFixtures.createHuman(dsl);
+              long contentB = insertContent("recheck-b");
+              insertBlob(
+                  hash, "blob/recheck-" + System.nanoTime(), OffsetDateTime.now().minusHours(2));
+              return new long[] {owner, contentB};
+            });
+    var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+    try {
+      List<String> deleted =
+          tx.execute(
+              status -> {
+                // 1단계: 고아로 보여 잠근다(참조 없음, 유예 지남).
+                List<Long> locked = blobRepo.lockPurgeableBlobIds(List.of(hash));
+                assertThat(locked).hasSize(1);
+                // 두 문장 사이에 다른 트랜잭션이 새 참조를 커밋한다(blob 행 잠금과 무관하므로 기다리지 않는다).
+                try {
+                  executor
+                      .submit(
+                          () -> {
+                            TenantContext.set(TENANT_ID);
+                            try {
+                              tx.executeWithoutResult(s -> insertAttachment(ids[1], 0, hash));
+                            } finally {
+                              TenantContext.clear();
+                            }
+                          })
+                      .get(30, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Exception e) {
+                  throw new IllegalStateException(e);
+                }
+                // 2단계: 새 스냅숏이 새 참조를 보므로 지우지 않아야 한다.
+                return blobRepo.deleteLockedBlobsIfStillPurgeable(locked);
+              });
+      assertThat(deleted).as("새 참조가 생겼으니 삭제 없음").isEmpty();
+      tx.executeWithoutResult(s -> assertThat(blobExists(hash)).as("blob 보존").isTrue());
+    } finally {
+      executor.shutdownNow();
+      cleanupAfterGrace(ids[0], ids[1], hash);
     }
   }
 
