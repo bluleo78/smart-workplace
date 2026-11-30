@@ -52,7 +52,7 @@ import { useModelVisionChoice } from '../../hooks/useModelVisionChoice';
 import { providerIdOf, withProviderPrefix } from '../../lib/ai/suggestionModel';
 import { visionConfigFor } from '../../lib/ai/visionConfig';
 import { handleApiError } from '../../lib/api-error';
-import { formatDateOnly } from '../../lib/formatters';
+import { formatDateOnly, formatDateOnlyKst } from '../../lib/formatters';
 import { OPENCODE_PRESETS, type OpencodePresetKey, presetLabelFor } from '../../lib/opencode-presets';
 import { cn } from '../../lib/utils';
 import type { GeniaLoginSucceeded } from '../../types/agentAccount';
@@ -556,19 +556,28 @@ export function PersonalAssistantSection() {
                       <p className="break-all text-xs text-muted-foreground">{status.loginEmail}</p>
                     ) : null}
                     {/* 만료 표시(WP-2175) — 7일 안이면 경고 배지(만료 n일 전), 만료면 파괴적 배지(로그인 만료),
-                        그 밖(7일 넘음·파싱 실패)은 기존 예정 문구를 그대로 — 배지가 없어도 만료 날짜는 보인다. */}
+                        그 밖(7일 넘음·파싱 실패)은 기존 예정 문구를 그대로 — 배지가 없어도 만료 날짜는 보인다.
+                        리뷰 후속 ④: 배지 자리에는 배지 옆에 만료 날짜를 함께 둔다(배지만으로는 언제 만료됐는지 알 수 없다). */}
                     {status.loginExpiresAt ? (
                       loginExpiry.kind === 'none' ? (
                         <p className="text-xs text-muted-foreground">
                           로그인 만료 예정 {formatDateOnly(status.loginExpiresAt)}
                         </p>
                       ) : (
-                        <Badge
-                          variant={loginExpiry.kind === 'expired' ? 'destructive' : 'warning'}
-                          data-testid="assistant-login-expiry-badge"
-                        >
-                          {loginExpiry.label}
-                        </Badge>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge
+                            variant={loginExpiry.kind === 'expired' ? 'destructive' : 'warning'}
+                            data-testid="assistant-login-expiry-badge"
+                          >
+                            {loginExpiry.label}
+                          </Badge>
+                          <span
+                            className="text-xs text-muted-foreground"
+                            data-testid="assistant-login-expiry-date"
+                          >
+                            만료 {formatDateOnlyKst(status.loginExpiresAt)}
+                          </span>
+                        </div>
                       )
                     ) : null}
                   </div>

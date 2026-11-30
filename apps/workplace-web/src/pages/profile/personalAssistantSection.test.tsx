@@ -849,6 +849,8 @@ describe('개인 비서 — Gen:iA 연결 (WP-2174)', () => {
     expect(badge).toHaveAttribute('data-variant', 'destructive')
     expect(badge).toHaveTextContent('로그인 만료')
     expect(row).not.toHaveTextContent('로그인 만료 예정')
+    // 리뷰 후속 ④ — 배지가 뜬 자리에도 만료 날짜가 배지 옆에 나온다(배지만으로는 언제 만료됐는지 알 수 없다).
+    expect(within(row).getByTestId('assistant-login-expiry-date')).toHaveTextContent('만료 2020-01-01')
   })
 
   // WP-2175: 만료 7일 안(정각 포함 — 서버 알림과 같은 기준)이면 경고 배지와 남은 일수를 보인다.
@@ -870,6 +872,8 @@ describe('개인 비서 — Gen:iA 연결 (WP-2174)', () => {
     expect(badge).toHaveAttribute('data-variant', 'warning')
     expect(badge).toHaveTextContent('만료 6일 전')
     expect(row).not.toHaveTextContent('로그인 만료 예정')
+    // 리뷰 후속 ④ — 배지 옆에 만료 날짜가 함께 나온다.
+    expect(within(row).getByTestId('assistant-login-expiry-date')).toHaveTextContent('만료 2026-06-21')
   })
 
   // WP-2175: 7일 안·만료일 때만 「다시 로그인」 단추를 primary 로 강조한다(시안 12280) — 그 밖은 평소 outline.

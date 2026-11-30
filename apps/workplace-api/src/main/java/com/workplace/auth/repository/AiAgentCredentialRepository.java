@@ -5,6 +5,7 @@ import static com.workplace.jooq.Tables.MEMBERSHIP;
 
 import com.workplace.auth.dto.ActiveCredentialRef;
 import com.workplace.auth.dto.AiAgentCredentialRow;
+import com.workplace.auth.service.AgentProviders;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashMap;
@@ -156,13 +157,17 @@ public class AiAgentCredentialRepository {
   }
 
   /**
-   * 만료 시각이 기록됐고 아직 회수되지 않은 자격증명 전체(id 순) — WP-2175 로그인 만료 알림 스케줄러 대상. Gen:iA 로그인 연결만 만료 시각을 갖는 데다 행
-   * 수가 적어 커서 없이 한 번에 읽는다(설계 §5.3). 만료 시각은 mapRow 기준(서버 기본 시간대)의 Instant 로 읽어 발송 이력 키와 어긋나지 않게 한다.
+   * 만료 시각이 기록됐고 아직 회수되지 않은 Gen:iA 로그인 자격증명 전체(id 순) — WP-2175 로그인 만료 알림 스케줄러 대상. {@code
+   * login_source = 'genia'} 만 본다(리뷰 후속 ②) — 채팅 만료 판정({@link
+   * com.workplace.auth.service.PersonalAssistantService} 이 같은 조건으로 자격을 고른다)과 기준을 맞춰, 직접 붙인 키 같은
+   * Gen:iA 로그인이 아닌 자격이 만료 알림에 섞이지 않는다. 행 수가 적어 커서 없이 한 번에 읽는다(설계 §5.3). 만료 시각은 mapRow 기준(서버 기본
+   * 시간대)의 Instant 로 읽어 발송 이력 키와 어긋나지 않게 한다.
    */
   public List<AiAgentCredentialRow> findLoginExpiryDue() {
     return dsl.selectFrom(AI_AGENT_CREDENTIAL)
         .where(AI_AGENT_CREDENTIAL.LOGIN_EXPIRES_AT.isNotNull())
         .and(AI_AGENT_CREDENTIAL.REVOKED_AT.isNull())
+        .and(AI_AGENT_CREDENTIAL.LOGIN_SOURCE.eq(AgentProviders.GENIA))
         .orderBy(AI_AGENT_CREDENTIAL.ID)
         .fetch(this::mapRow);
   }
