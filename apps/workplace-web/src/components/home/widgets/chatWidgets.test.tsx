@@ -55,6 +55,20 @@ test('calendar 위젯 — date-only params 를 ISO 범위로 바꿔 조회하고
   expect(sp.get('from')).not.toBe(sp.get('to'))
 })
 
+test('calendar 위젯 — 조회 범위 밖 어제 종일 일정은 보이지 않는다 (WP-2200)', async () => {
+  renderChatWidget('calendar', { from: '2026-11-30' }, [
+    http.get('/api/v1/calendar/events', () =>
+      HttpResponse.json([
+        calendarEvent({ id: 1, title: '어제 종일', allDay: true, startsAt: '2026-11-29T00:00:00Z', endsAt: '2026-11-30T00:00:00Z' }),
+        calendarEvent({ id: 2, title: '오늘 종일', allDay: true, startsAt: '2026-11-30T00:00:00Z', endsAt: '2026-12-01T00:00:00Z' }),
+      ]),
+    ),
+  ])
+  const items = await screen.findByTestId('calendar-items', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  expect(items).toHaveTextContent('오늘 종일')
+  expect(items).not.toHaveTextContent('어제 종일')
+})
+
 test('calendar 위젯 — 일정이 없으면 빈 상태를 보인다', async () => {
   renderChatWidget('calendar', {}, [http.get('/api/v1/calendar/events', () => HttpResponse.json([]))])
   const empty = await screen.findByTestId('calendar-empty', {}, { timeout: PAGE_LOAD_TIMEOUT })
@@ -82,7 +96,7 @@ describe('calendar 위젯 — 캘린더 표시 설정', () => {
     const Widget = getChatWidget('calendar')!
     return renderScreen(
       <Suspense fallback={null}>
-        <Widget params={{}} followCalendarLayers={followCalendarLayers} />
+        <Widget params={{ from: '2026-06-10' }} followCalendarLayers={followCalendarLayers} />
       </Suspense>,
       { handlers },
     )
