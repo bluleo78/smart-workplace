@@ -212,6 +212,124 @@ class MailContentGcExtractCopyRaceTest extends IntegrationTestBase {
   }
 
   /**
+   * 파일 정리(FileCleanupService)가 쥔 사본 file 행을 GC 가 기다리지 않는지(교착 방지) 확인한다.
+   *
+   * <p>F 는 FileCleanup 흉내 — 사본 X(만료 전)를 FOR UPDATE 로 쥐고 있다. GC 가 X 를 FOR UPDATE SKIP LOCKED 로 고르면
+   * 건너뛰어 곧 끝나고, 아니면(예전 UPDATE) X 를 기다려 시간 초과로 실패한다. GC 는 FOR NO KEY UPDATE SKIP LOCKED 로 고르는데 F 의
+   * FOR UPDATE 와는 충돌하므로 건너뛴다.
+   */
+  @Test
+  void gc_는_파일_정리가_쥔_사본_file_행을_기다리지_않는다() throws Exception {
+    long fileId =
+        callInTenant(
+            T,
+            () -> {
+              long id =
+                  copyStore.store("%PDF-1.4 t".getBytes(), "spec.pdf", "application/pdf", userId);
+              fileIds.add(id);
+              copyStore.copyStoragePath(id).ifPresent(binaries::add);
+              caRepo.linkExtractFile(caId, id);
+              return id;
+            });
+    CountDownLatch held = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    Future<?> f =
+        pool.submit(
+            () ->
+                callInTenant(
+                    T,
+                    () -> {
+                      dsl.select(FILE.ID).from(FILE).where(FILE.ID.eq(fileId)).forUpdate().fetch();
+                      held.countDown();
+                      await(release);
+                      return null;
+                    }));
+    assertThat(held.await(10, TimeUnit.SECONDS)).isTrue();
+
+    Future<?> g =
+        pool.submit(
+            () ->
+                callInTenant(
+                    T,
+                    () -> {
+                      contentRepo.deleteOrphans(List.of(contentId));
+                      return null;
+                    }));
+    try {
+      g.get(10, TimeUnit.SECONDS); // F 가 아직 잠금을 쥔 채여도 끝나야 한다
+    } finally {
+      release.countDown();
+    }
+    f.get(10, TimeUnit.SECONDS);
+
+    boolean contentGone =
+        callInTenant(
+            T,
+            () ->
+                !dsl.fetchExists(
+                    dsl.selectOne().from(EMAIL_CONTENT).where(EMAIL_CONTENT.ID.eq(contentId))));
+    assertThat(contentGone).isTrue();
+  }
+
+  /**
+   * 사본 file 행을 FOR KEY SHARE 로 쥔 트랜잭션(보안 점검 행 삽입 등 FK 확인)이 있어도 GC 가 그 사본을 건너뛰지 않고 만료하는지 확인한다. 만료
+   * 대상을 FOR UPDATE SKIP LOCKED 로 고르면 키 공유와 충돌해 살아 있는 사본을 건너뛰고 TTL 까지 남긴다 — FOR NO KEY UPDATE 여야 한다.
+   */
+  @Test
+  void gc_는_키_공유로_잡힌_사본도_만료한다() throws Exception {
+    long fileId =
+        callInTenant(
+            T,
+            () -> {
+              long id =
+                  copyStore.store("%PDF-1.4 t".getBytes(), "spec.pdf", "application/pdf", userId);
+              fileIds.add(id);
+              copyStore.copyStoragePath(id).ifPresent(binaries::add);
+              caRepo.linkExtractFile(caId, id);
+              return id;
+            });
+    CountDownLatch held = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    Future<?> k =
+        pool.submit(
+            () ->
+                callInTenant(
+                    T,
+                    () -> {
+                      dsl.select(FILE.ID)
+                          .from(FILE)
+                          .where(FILE.ID.eq(fileId))
+                          .forKeyShare()
+                          .fetch();
+                      held.countDown();
+                      await(release);
+                      return null;
+                    }));
+    assertThat(held.await(10, TimeUnit.SECONDS)).isTrue();
+    try {
+      callInTenant(
+          T,
+          () -> {
+            contentRepo.deleteOrphans(List.of(contentId));
+            return null;
+          });
+    } finally {
+      release.countDown();
+    }
+    k.get(10, TimeUnit.SECONDS);
+
+    OffsetDateTime expires =
+        callInTenant(
+            T,
+            () ->
+                dsl.select(FILE.EXPIRES_AT)
+                    .from(FILE)
+                    .where(FILE.ID.eq(fileId))
+                    .fetchOne(FILE.EXPIRES_AT));
+    assertThat(expires).isBeforeOrEqualTo(OffsetDateTime.now());
+  }
+
+  /**
    * GC 가 먼저 잠근 순서의 회귀 방지 — 커밋 전 삭제(CASCADE)도 행을 잠가 고치기 전에도 통과한다. ③ 이 GC 커밋 뒤 행을 못 찾아 사본을 만들지
    * 않는(404) 전제를 지킨다.
    */
