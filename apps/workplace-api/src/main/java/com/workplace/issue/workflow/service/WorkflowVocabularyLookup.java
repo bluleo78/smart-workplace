@@ -1,11 +1,11 @@
 package com.workplace.issue.workflow.service;
 
+import com.workplace.issue.domain.IssueTypeNames;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueTypeRow;
 import com.workplace.issue.dto.ProjectStatusRow;
 import com.workplace.issue.repository.IssueTypeRepository;
 import com.workplace.issue.repository.ProjectStatusRepository;
-import com.workplace.issue.service.IssueTypeService;
 import com.workplace.issue.workflow.domain.ProjectVocabulary;
 import com.workplace.label.dto.LabelRow;
 import com.workplace.label.repository.LabelRepository;
@@ -33,7 +33,7 @@ public class WorkflowVocabularyLookup {
     List<String> types =
         issueTypeRepository.findByProject(projectId).stream()
             .map(IssueTypeRow::name)
-            .flatMap(n -> IssueTypeService.namesOf(n).stream())
+            .flatMap(n -> IssueTypeNames.namesOf(n).stream())
             .toList();
     List<String> labels =
         labelRepository.findByProject(projectId).stream().map(LabelRow::name).toList();
@@ -53,7 +53,7 @@ public class WorkflowVocabularyLookup {
     return issueTypeRepository
         .findById(issue.typeId())
         .filter(t -> t.projectId().equals(issue.projectId()))
-        .map(t -> IssueTypeService.namesOf(t.name()))
+        .map(t -> IssueTypeNames.namesOf(t.name()))
         .orElse(List.of());
   }
 }

@@ -130,8 +130,8 @@ public class WorkflowTriggerService {
   /**
    * 방금 만든 이슈가 커밋 뒤 이슈 생성 트리거로 시작될지 — 쓰기 없는 판정(WP-2182 최종 리뷰 I1). 이슈 생성 경로의 깨우기 억제가 쓴다: 담당을 붙여 만든
    * 이슈가 담당 지정이 아니라 이슈 생성 트리거로 시작되면, 생성 때 「시작 전」 작업·깨우기를 열지 않아야 AI 가 노드 진입 하나로만 깨워진다. 시작은 여전히 커밋 뒤
-   * {@link #onCreated} 가 한다 — 판정은 같은 고르기({@link #pick})이고, 시작이 실패하거나 일을 넘기지 못하면 {@link
-   * #wakeDeferred} 가 미룬 깨우기를 돌려준다.
+   * {@link #onCreated} 가 한다 — 판정은 같은 고르기({@link #pick})이고, 실행을 만들지 못하면 생성 사건의 {@code wakeDeferred}
+   * 를 보고 {@link #wakeDeferred} 가 미룬 깨우기를 돌려준다.
    *
    * <p>같은 트랜잭션 안에서 불린다 — 유형·라벨·담당은 이미 저장돼 있어 커밋 뒤 워커가 읽을 값과 같다. 그래서 생성 경로가 쥔 행을 그대로 받고 다시 읽지 않는다.
    *
@@ -176,8 +176,9 @@ public class WorkflowTriggerService {
    * 그 트랜잭션만 되돌린다. 큐가 넘치거나 종료 중이라 실행기가 받지 않으면 경고만 남긴다(요청 응답에 영향 없음 — 예외를 커밋 콜백 밖으로 내지 않는다).
    *
    * <p>이슈 생성({@code created} 가 있음)은 생성 경로가 「이 트리거가 시작할 것」으로 보고 AI 깨우기를 미뤘을 수 있다({@link
-   * #startsOnCreate}). 그래서 시작을 시도했다가 실패했거나 일을 넘기지 못했으면 미룬 깨우기를 돌려준다({@link #wakeDeferred}) — 실행도 없고
-   * AI 도 깨워지지 않는 일이 없게.
+   * #startsOnCreate}, 사건의 {@code wakeDeferred}). 미뤘다면 실행을 만들지 못한 모든 경우(시작 실패, 일을 넘기지 못함, 그사이 정의를 꺼
+   * 고를 것이 없음, 시작한 사람이 없음)에 미룬 깨우기를 돌려준다({@link #wakeDeferred}) — 실행도 없고 AI 도 깨워지지 않는 일이 없게(WP-2182
+   * 리뷰 후속: 예전에는 시작 실패만 보고 돌려줘 앞의 두 경우에 AI 가 깨지 않은 채 남았다).
    *
    * @param projectId 사건이 프로젝트를 알면 그 id(모르면 null — 이슈 행에서 읽는다)
    * @param matches 이 사건이 트리거 하나와 맞는지(사건 값과 트리거 값 비교)
@@ -192,18 +193,18 @@ public class WorkflowTriggerService {
       IssueCreatedEvent created) {
     Runnable task =
         () -> {
-          boolean failed;
+          boolean started;
           try {
-            failed =
+            started =
                 Boolean.TRUE.equals(
                     tx.execute(status -> fire(issueId, projectId, actorId, kind, matches, status)));
           } catch (RuntimeException ex) {
             // 읽기 실패 등 시작 밖의 예외 — 워커 스레드에서 조용히 사라지지 않게 남긴다.
             log.warn(
                 "워크플로우 트리거 처리 실패 — 이슈 id {} 트리거 {}: {}", issueId, kind.yamlKey(), ex.toString());
-            failed = true;
+            started = false;
           }
-          if (failed && created != null) {
+          if (!started && deferredOnCreate(created)) {
             wakeDeferred(created);
           }
         };
@@ -214,7 +215,7 @@ public class WorkflowTriggerService {
           "[workflow] 트리거 큐 초과·종료 중 — 이슈 id {} 트리거 {} 버림(워크플로우가 자동 시작되지 않는다)",
           issueId,
           kind.yamlKey());
-      if (created != null) {
+      if (deferredOnCreate(created)) {
         // 커밋 콜백 안이라 여기서 DB 를 쓰지 않는다(WP-751) — 미룬 깨우기는 따로 둔 작은 실행기에서 돌린다.
         try {
           fallbackExecutor.execute(() -> wakeDeferred(created));
@@ -226,21 +227,39 @@ public class WorkflowTriggerService {
   }
 
   /**
-   * 이슈 생성 트리거 시작이 실패했거나 일을 넘기지 못했을 때, 생성 경로가 미룬 AI 깨우기를 돌려준다(코드 리뷰 A). 새 트랜잭션에서 — 이슈가 열려 있고 활성 실행이
-   * 없으며 생성 때와 같은 고르기({@link #pick})가 여전히 이 이슈를 고를 때(= 생성 경로가 깨우기를 미뤘을 때)만 — 생성 담당 중 지금도 담당인 AI 에게
-   * 생성 경로가 건너뛴 것을 한다: 외부 AI 의 「시작 전」 작업(다리의 {@link WorkflowAgentWorkBridge#submitForAgents}), 내부 AI
-   * 의 발사(깨우는 {@link IssueAssignedEvent}). 그 이벤트의 added 는 비운다 — 배정 알림은 생성 때 이미 갔으므로(깨우기 꺼짐은 AI 발사만
-   * 막는다) 두 번 보내지 않는다.
+   * 생성 뒤 이 이슈에 실행이 있었는가(WP-2182 코드 리뷰 수정) — 지금 활성인 실행, 또는 생성 시각 이후 시작한 실행(끝났거나 취소된 것 포함). 활성만 보면 라벨
+   * 추가·상태 변경이 시작한 실행이 이 깨우기 전에 끝났을 때 그 노드 진입이 깨운 AI 를 한 번 더 깨운다.
+   */
+  private boolean runSinceCreate(long issueId, IssueCreatedEvent created) {
+    if (runRepository.findActiveByIssue(issueId).isPresent()) {
+      return true;
+    }
+    return created.occurredAt() != null
+        && runRepository.existsRunStartedSince(issueId, created.occurredAt());
+  }
+
+  /** 생성 경로가 이 생성 사건의 AI 깨우기를 미뤘는가 — 사건이 실어 온 판정(WP-2182 리뷰 후속). 생성 사건이 아니면 거짓. */
+  private static boolean deferredOnCreate(IssueCreatedEvent created) {
+    return created != null && created.wakeDeferred();
+  }
+
+  /**
+   * 이슈 생성 트리거가 실행을 만들지 못했을 때, 생성 경로가 미룬 AI 깨우기를 돌려준다(코드 리뷰 A). 미뤘는지는 부르는 쪽이 사건의 {@code
+   * wakeDeferred} 로 이미 가렸다 — 여기서 고르기({@link #pick})를 다시 보지 않는다(WP-2182 리뷰 후속: 그사이 정의를 끄거나 바꾸면 다시 본
+   * 고르기가 비어 돌려주지 않았다). 새 트랜잭션에서 — 이슈가 열려 있고, 생성 뒤 이 이슈에 실행이 한 번도 없었을 때만(다른 사건이 실행을 만들었으면 그 노드 진입이
+   * 이미 깨웠다 — 그 실행이 그사이 끝났거나 취소됐어도 다시 깨우지 않는다, WP-2182 코드 리뷰 수정) — 생성 담당 중 지금도 담당인 AI 에게 생성 경로가 건너뛴
+   * 것을 한다: 외부 AI 의 「시작 전」 작업(다리의 {@link WorkflowAgentWorkBridge#submitForAgents}), 내부 AI 의 발사(깨우는
+   * {@link IssueAssignedEvent}). 그 이벤트의 added 는 비운다 — 배정 알림은 생성 때 이미 갔으므로(깨우기 꺼짐은 AI 발사만 막는다) 두 번
+   * 보내지 않는다.
    */
   private void wakeDeferred(IssueCreatedEvent created) {
     try {
       tx.executeWithoutResult(
           status -> {
-            IssueRow issue =
-                pick(created.issueId(), null, TriggerKind.ISSUE_CREATED, ANY)
-                    .map(Picked::issue)
-                    .orElse(null);
-            if (issue == null) {
+            IssueRow issue = issueRepository.findById(created.issueId()).orElse(null);
+            if (issue == null
+                || IssueStatuses.isClosed(issue.status())
+                || runSinceCreate(issue.id(), created)) {
               return;
             }
             Set<Long> createdIds = new HashSet<>();
@@ -281,7 +300,8 @@ public class WorkflowTriggerService {
    *
    * @param actorId 사건을 일으킨 사람(없으면 이슈 보고자로 대신한다) — 실행 기록에 남길 뿐 권한 확인에 쓰지 않는다(트리거 시작은 시스템 시작)
    * @param status 이 워커 트랜잭션 — 시작이 실패하면 rollback-only 로 표시한다
-   * @return 시작을 시도했다가 실패했으면 true(이미 실행 중이라 진 경합은 false)
+   * @return 이 이슈에 실행이 생겼으면 true(이번 시작, 또는 이미 실행 중이라 진 경합) — 고를 정의가 없거나 시작한 사람이 없거나 시작이 실패하면
+   *     false(WP-2182 리뷰 후속: 미룬 깨우기는 「실행을 만들지 못함」 전부를 본다)
    */
   private boolean fire(
       long issueId,
@@ -302,7 +322,7 @@ public class WorkflowTriggerService {
     return start(picked.issue(), picked.def(), actor, kind, status);
   }
 
-  /** 고른 정의와, 고르며 읽은 이슈 행(시작·미룬 깨우기가 다시 읽지 않게). */
+  /** 고른 정의와, 고르며 읽은 이슈 행(시작이 다시 읽지 않게). */
   private record Picked(IssueRow issue, EnabledPublishedDef def) {}
 
   /** 이 종류의 트리거를 가진 정의 하나와 그 모델(캐시에서 꺼냄). */
@@ -325,8 +345,8 @@ public class WorkflowTriggerService {
 
   /**
    * 이 사건으로 시작할 정의 — 쓰기 없는 고르기. 이슈가 닫혔거나 활성 실행이 있으면 없다. 켜진 게시 정의를 id 순으로 보고, 이 종류의 트리거·거르기가 맞고 시작
-   * 단계({@link WorkflowRouting#start})가 맞는 첫 정의. 시작({@link #fire})·미룬 깨우기({@link #wakeDeferred})와 생성
-   * 경로의 깨우기 억제({@link #startsOnCreate})가 같은 판정을 쓴다.
+   * 단계({@link WorkflowRouting#start})가 맞는 첫 정의. 시작({@link #fire})과 생성 경로의 깨우기 억제({@link
+   * #startsOnCreate})가 같은 판정을 쓴다(미룬 깨우기는 사건의 판정을 쓰고 다시 고르지 않는다 — WP-2182 리뷰 후속).
    *
    * <p>싼 것부터 본다: 이 종류의 트리거를 가진 정의가 없으면 이슈의 담당·구성원·유형·라벨을 읽지 않고, 남은 후보가 있을 때만 필요한 것을 한 번씩 읽는다({@link
    * IssueFacts}).
@@ -447,7 +467,7 @@ public class WorkflowTriggerService {
   /**
    * 트리거 시작(수동 시작 트리거·구성원 확인을 건너뛰는 시작 본체). 실패는 이 트랜잭션만 되돌리고 로그로 남긴다.
    *
-   * @return 시작이 실패했으면 true(이미 실행 중이라 진 경합은 false — 실행이 있다)
+   * @return 실행이 있으면 true(시작함, 또는 이미 실행 중이라 진 경합), 시작이 실패했으면 false
    */
   private boolean start(
       IssueRow issue,
@@ -457,7 +477,7 @@ public class WorkflowTriggerService {
       TransactionStatus status) {
     try {
       runService.startByTrigger(issue.id(), def.id(), actorId, Set.of());
-      return false;
+      return true;
     } catch (RuntimeException ex) {
       // 시작 본체가 트랜잭션을 rollback-only 로 표시했다 — 여기서도 로컬 rollback-only 로 표시해 커밋 대신 조용히 되돌린다
       // (표시하지 않으면 커밋 때 UnexpectedRollbackException 이 난다).
@@ -465,7 +485,7 @@ public class WorkflowTriggerService {
       if (ex instanceof WorkflowException we && "WORKFLOW_ALREADY_ACTIVE".equals(we.code())) {
         // 같은 이슈의 다른 사건이 먼저 시작했다 — 실행은 하나뿐이고 정상 경합이다.
         log.debug("워크플로우 트리거 건너뜀 — 이슈 {} 는 이미 실행 중(트리거 {})", issueKey(issue), kind.yamlKey());
-        return false;
+        return true;
       }
       log.warn(
           "워크플로우 트리거 시작 실패 — 이슈 {} 정의 '{}'({}) 트리거 {}: {}",
@@ -474,7 +494,7 @@ public class WorkflowTriggerService {
           def.id(),
           kind.yamlKey(),
           ex.getMessage());
-      return true;
+      return false;
     }
   }
 

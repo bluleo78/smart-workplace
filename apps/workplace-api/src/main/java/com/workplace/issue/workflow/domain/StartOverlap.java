@@ -1,11 +1,13 @@
 package com.workplace.issue.workflow.domain;
 
+import com.workplace.issue.domain.IssueTypeNames;
 import com.workplace.issue.workflow.domain.WorkflowModel.Condition;
 import com.workplace.issue.workflow.domain.WorkflowModel.Trigger;
 import com.workplace.issue.workflow.domain.WorkflowModel.TriggerKind;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 
@@ -117,12 +119,15 @@ public final class StartOverlap {
       RunRoleMembers mineMembers,
       Other other,
       RunRoleMembers otherMembers) {
-    if (!compatible(a.type(), b.type())
+    if (!typeCompatible(a.type(), b.type())
         || !compatible(a.label(), b.label())
         || !compatible(a.status(), b.status())) {
       return Optional.empty();
     }
-    if (!startsCanCoMatch(mine, mineMembers, other.model(), otherMembers)) {
+    // WP-2182 리뷰 후속 — 트리거의 유형 거르기는 이슈 유형을 그 유형으로 고정한다. 두 거르기는 위에서 겹친다고 봤으니 비지 않은 쪽 하나가 그
+    // 사건의 유형이다. 이 유형을 시작 단계 대조에 넘겨, 다른 유형 줄만 가진 쪽과는 함께 시작할 수 없다고 보게 한다(과잉 409 막기).
+    String fixedType = a.type() != null ? a.type() : b.type();
+    if (!startsCanCoMatch(mine, mineMembers, other.model(), otherMembers, fixedType)) {
       return Optional.empty();
     }
     return Optional.of(new Overlap(other.name(), "", text(a, b)));
@@ -133,20 +138,74 @@ public final class StartOverlap {
     return x == null || y == null || WorkflowRouting.sameName(x, y);
   }
 
-  /** 시작 단계 두 줄이 함께 맞을 수 있는지 — 역할 줄끼리는 구성원이 겹쳐야, 유형 줄끼리는 유형이 같아야 하고 그 밖은 맞을 수 있다. */
+  /**
+   * 유형 거르기 칸이 겹치는지 — 한쪽이 비었거나(전체) 같은 유형을 부른다. 시스템 유형은 저장 코드(BUG)와 화면 이름(버그)이 같은 유형이므로 별칭까지
+   * 본다(WP-2182 리뷰 후속).
+   */
+  private static boolean typeCompatible(String x, String y) {
+    return x == null || y == null || sameType(x, y);
+  }
+
+  /**
+   * 두 유형 이름이 같은 유형을 부르는지(WP-2182 리뷰 후속) — 실제 시작 판정은 이슈 유형의 이름들({@link IssueTypeNames#namesOf}: 저장
+   * 코드와 화면 이름)과 대소문자·앞뒤 공백 무시로 견주므로, 겹침도 같은 별칭 규칙으로 본다. 그러지 않으면 한쪽이 BUG, 다른 쪽이 버그라 적은 두 정의가 같은 이슈에
+   * 함께 맞는데도 겹침 409 를 비켜 간다.
+   */
+  private static boolean sameType(String x, String y) {
+    if (x == null || y == null) {
+      return false;
+    }
+    for (String a : typeAliases(x)) {
+      for (String b : typeAliases(y)) {
+        if (WorkflowRouting.sameName(a, b)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * 유형 이름 하나가 부를 수 있는 이름들 — 적은 그대로와, 시스템 유형 코드면(대소문자 무시 — 시작 판정이 bug 도 BUG 로 받는다) 그 화면 이름까지. 화면
+   * 이름(버그)은 상대 쪽 코드의 별칭과 맞닿아 같은 유형으로 잡힌다.
+   */
+  private static Set<String> typeAliases(String name) {
+    String stripped = name.strip();
+    Set<String> names = new LinkedHashSet<>(IssueTypeNames.namesOf(stripped));
+    names.addAll(IssueTypeNames.namesOf(stripped.toUpperCase(Locale.ROOT)));
+    return names;
+  }
+
+  /**
+   * 시작 단계 두 줄이 함께 맞을 수 있는지 — 역할 줄끼리는 구성원이 겹쳐야, 유형 줄끼리는 유형이 같아야 하고 그 밖은 맞을 수 있다.
+   *
+   * @param fixedType 트리거 유형 거르기로 고정된 이슈 유형(없으면 null) — 이와 다른 유형 줄은 그 사건에 맞을 수 없다(WP-2182 리뷰 후속)
+   */
   private static boolean startsCanCoMatch(
       WorkflowModel mine,
       RunRoleMembers mineMembers,
       WorkflowModel other,
-      RunRoleMembers otherMembers) {
+      RunRoleMembers otherMembers,
+      String fixedType) {
     for (Condition x : mine.start()) {
+      if (!fitsFixedType(x, fixedType)) {
+        continue;
+      }
       for (Condition y : other.start()) {
+        if (!fitsFixedType(y, fixedType)) {
+          continue;
+        }
         if (linesCanCoMatch(x, mineMembers, y, otherMembers)) {
           return true;
         }
       }
     }
     return false;
+  }
+
+  /** 유형이 고정된 사건에서 이 시작 줄이 맞을 수 있는지 — 유형 줄은 고정 유형과 같아야 하고, 그 밖의 줄과 고정이 없을 때는 막지 않는다. */
+  private static boolean fitsFixedType(Condition c, String fixedType) {
+    return fixedType == null || c.issueType() == null || sameType(c.issueType(), fixedType);
   }
 
   /** 시작 줄 둘이 함께 맞을 수 있는지. 역할·유형 줄이 아닌 줄(맞을 수 없는 줄)은 제외한다. */
@@ -160,7 +219,8 @@ public final class StartOverlap {
       return false;
     }
     if (xType && yType) {
-      return WorkflowRouting.sameName(x.issueType(), y.issueType());
+      // WP-2182 리뷰 후속 — 저장 코드(BUG)와 화면 이름(버그)을 같은 유형으로 본다.
+      return sameType(x.issueType(), y.issueType());
     }
     if (xRole && yRole) {
       Set<Long> ids = new LinkedHashSet<>(xm.ids(x.assigneeRole()));

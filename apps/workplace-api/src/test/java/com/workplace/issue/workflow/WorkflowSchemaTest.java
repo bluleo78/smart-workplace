@@ -3,6 +3,7 @@ package com.workplace.issue.workflow;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.workplace.issue.workflow.domain.WorkflowModel.TriggerKind;
 import com.workplace.issue.workflow.domain.WorkflowSchema;
 import com.workplace.issue.workflow.domain.WorkflowYamlParser;
 import java.io.IOException;
@@ -68,6 +69,22 @@ class WorkflowSchemaTest {
     assertThat(patterns).containsKey("^[a-z][a-z0-9_]*$");
     assertThatThrownBy(() -> patterns.put("x", null))
         .isInstanceOf(UnsupportedOperationException.class);
+  }
+
+  @Test
+  @DisplayName("저장 모델 계약 (4) 은 시작 조건의 issueType 과 최상위 triggers 의 꼴·종류를 적는다(WP-2182 리뷰 후속)")
+  void storedModelContract_mentionsIssueTypeAndTriggers() {
+    String description = WorkflowSchema.root().get("description").asString();
+    // (4) 절만 떼어 본다 — 다른 절(2-1)이 같은 낱말을 써도 저장 모델 계약에서 빠지면 잡히게.
+    String section4 = description.substring(description.indexOf("(4)"), description.indexOf("(5)"));
+
+    assertThat(section4)
+        .contains("issueType")
+        .contains("triggers")
+        .contains("{kind, role?, type?, label?, status?}");
+    for (TriggerKind kind : TriggerKind.values()) {
+      assertThat(section4).contains(kind.name());
+    }
   }
 
   /** 스키마를 재귀로 돌며 키워드 위치의 이름만 모은다(properties·$defs 의 이름은 키워드가 아니다). */

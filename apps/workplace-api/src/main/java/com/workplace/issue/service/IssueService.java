@@ -802,7 +802,10 @@ public class IssueService {
             row.priority(),
             actor,
             assigneeSummaries,
-            occurredAt));
+            occurredAt,
+            // WP-2182 리뷰 후속 — 이슈 생성 트리거를 보고 깨우기를 미뤘는지 사건에 실어, 커밋 뒤 실행을 만들지 못하면 트리거 처리가 고르기를 다시
+            // 보지 않고 돌려주게 한다. 담당 지정(동기)이 시작한 이슈는 이미 실행이 있어 돌려줄 것이 없다.
+            deferWake && !autoStarts));
     changeNotifier.created(project, number, row.id(), callerId);
     if (!assigneeSummaries.isEmpty()) {
       // WP-2120 담당이 있는 생성도 담당 지정이다 — 시작 조건이 맞으면 같은 트랜잭션에서 워크플로우를 시작하도록 동기 이벤트를 낸다(시작이 실패하면 이슈

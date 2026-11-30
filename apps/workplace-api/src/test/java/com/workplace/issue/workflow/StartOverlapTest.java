@@ -114,6 +114,39 @@ class StartOverlapTest {
   }
 
   @Test
+  @DisplayName("이슈 생성 — 시작 단계 유형 줄을 저장 코드(BUG)와 화면 이름(버그)으로 섞어 적어도 겹친다(WP-2182 리뷰 후속)")
+  void issueCreated_typeLineCodeVsLabel_overlaps() {
+    WorkflowModel a = model(List.of(type("BUG")), List.of(created(null, null)));
+    WorkflowModel b = model(List.of(type("버그")), List.of(created(null, null)));
+    assertThat(find(a, b)).isPresent();
+  }
+
+  @Test
+  @DisplayName("이슈 생성 — 트리거 유형 거르기를 저장 코드(bug)와 화면 이름(버그)으로 섞어 적어도 겹친다(WP-2182 리뷰 후속)")
+  void issueCreated_triggerTypeCodeVsLabel_overlaps() {
+    WorkflowModel a = model(List.of(byRole("dev", "a")), List.of(created("bug", null)));
+    WorkflowModel b = model(List.of(byRole("dev", "a")), List.of(created("버그", null)));
+    assertThat(find(a, b)).isPresent();
+  }
+
+  @Test
+  @DisplayName("이슈 생성 · 버그 트리거 vs 작업 유형 줄만 있는 정의 — 함께 시작할 수 없어 겹치지 않는다(WP-2182 리뷰 후속)")
+  void issueCreated_bugTriggerVsOtherTypeLine_noOverlap() {
+    WorkflowModel a = model(List.of(byRole("dev", "a")), List.of(created("버그", null)));
+    WorkflowModel b = model(List.of(type("작업")), List.of(created(null, null)));
+    assertThat(find(a, b)).isEmpty();
+    assertThat(find(b, a)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("이슈 생성 · 버그 트리거 vs 같은 유형(BUG) 줄 — 유형이 고정돼도 맞으면 겹친다(WP-2182 리뷰 후속)")
+  void issueCreated_bugTriggerVsSameTypeLine_overlaps() {
+    WorkflowModel a = model(List.of(byRole("dev", "a")), List.of(created("버그", null)));
+    WorkflowModel b = model(List.of(type("BUG")), List.of(created(null, null)));
+    assertThat(find(a, b)).isPresent();
+  }
+
+  @Test
   @DisplayName("이슈 생성 — 유형 거르기가 다르면 겹치지 않는다")
   void issueCreated_bugVsTask_noOverlap() {
     WorkflowModel a = model(List.of(byRole("dev", "a")), List.of(created("버그", null)));

@@ -11,7 +11,13 @@ import java.util.List;
 public final class IssueDomainEvents {
   private IssueDomainEvents() {}
 
-  /** 이슈 생성 직후. assignees 가 비어있을 수도 있음. */
+  /**
+   * 이슈 생성 직후. assignees 가 비어있을 수도 있음.
+   *
+   * @param wakeDeferred 생성 경로가 「커밋 뒤 이슈 생성 트리거가 워크플로우를 시작할 것」으로 보고 담당 AI 깨우기를 미뤘는가(WP-2182 리뷰 후속).
+   *     트리거 처리가 실행을 만들지 못하면 이 값만 보고 미룬 깨우기를 돌려준다 — 고르기를 다시 해 판정하면 그사이 정의를 끈 경우 등에서 AI 가 깨지 않은 채
+   *     남는다.
+   */
   public record IssueCreatedEvent(
       long issueId,
       String projectKey,
@@ -21,7 +27,8 @@ public final class IssueDomainEvents {
       String priority,
       UserSummary actor,
       List<UserSummary> assignees,
-      Instant occurredAt) {}
+      Instant occurredAt,
+      boolean wakeDeferred) {}
 
   /** 보고자 변경(WP-944). from 은 이전 보고자(사용자 행이 없으면 null), to 는 새 보고자. */
   public record IssueReporterChangedEvent(
