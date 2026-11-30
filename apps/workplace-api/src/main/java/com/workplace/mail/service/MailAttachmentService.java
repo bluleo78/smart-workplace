@@ -54,8 +54,8 @@ public class MailAttachmentService {
   /**
    * 다운로드 결과 캐리어.
    *
-   * @param contentHash 바이트의 sha256(캐시에 있거나 이번에 캐시했으면 그 키, 모르면 null) — WP-574 보낸 메일 첨부 기록이 다시 해시하지
-   *     않게
+   * @param contentHash 바이트의 sha256(모르면 null) — WP-574 보낸 메일 첨부 기록이 다시 해시하지 않게. 보통은 캐시 blob 의 키지만,
+   *     다시 받은 원본이 기록된 해시와 달라 캐시하지 않은 경우(WP-2214)에는 그 해시의 blob 이 없을 수 있다 — 쓰는 쪽은 blob 이 없으면 새로 쓴다
    */
   public record AttachmentDownload(
       byte[] content, String filename, String contentType, String contentHash) {
@@ -115,7 +115,8 @@ public class MailAttachmentService {
    * <ol>
    *   <li>짧은 트랜잭션: 캐시 조회(+TTL 갱신) 또는 IMAP 접속 정보 읽기(RLS — 트랜잭션 밖이면 빈 결과로 거짓 404).
    *   <li>트랜잭션 없음: 캐시 blob 복호화 또는 provider 받기.
-   *   <li>짧은 트랜잭션: 캐시 등록(blob 행·content_hash) — blob 파일은 그 전에 트랜잭션 밖에서 쓴다.
+   *   <li>짧은 트랜잭션: 캐시 등록(blob 행·content_hash) — blob 파일은 그 전에 트랜잭션 밖에서 쓴다. 받은 원본의 해시가 기록된
+   *       content_hash 와 다르면 등록하지 않는다(WP-2214).
    * </ol>
    *
    * @param ctx 이 userId 로 소유를 확인한 컨텍스트(호출자 책임)
@@ -173,15 +174,18 @@ public class MailAttachmentService {
     if (cacheable(ctx, content)) {
       String hash = sha256Hex(content);
       if (ctx.contentHash() != null && !ctx.contentHash().equals(hash)) {
-        // 캐시 해시와 다시 받은 원본이 다르면 원본이 바뀐 것 — 남겨 둔다(WP-2210)
+        // 캐시 해시와 다시 받은 원본이 다르면 원본이 바뀐 것 — 남겨 둔다(WP-2210).
+        // content_hash 는 불변이라 새 해시로 blob 을 만들어도 아무 첨부도 참조하지 못하고 받을 때마다 고아 행·파일만
+        // 쌓인다(WP-2214) — 캐시하지 않고 받은 바이트와 그 해시만 돌려준다.
         log.warn(
-            "메일 첨부 원본이 캐시 해시와 다름(WP-2210): attachmentId={} cached={} fetched={}",
+            "메일 첨부 원본이 캐시 해시와 다름(WP-2210) — 캐시하지 않음(WP-2214): attachmentId={} cached={} fetched={}",
             ctx.attachmentId(),
             shortHash(ctx.contentHash()),
             shortHash(hash));
+      } else {
+        String fileRef = storeBlob(hash, content);
+        tx.executeWithoutResult(s -> registerCache(ctx, hash, fileRef, content.length));
       }
-      String fileRef = storeBlob(hash, content);
-      tx.executeWithoutResult(s -> registerCache(ctx, hash, fileRef, content.length));
       return new AttachmentDownload(content, filename, contentType, hash);
     }
     return new AttachmentDownload(content, filename, contentType);

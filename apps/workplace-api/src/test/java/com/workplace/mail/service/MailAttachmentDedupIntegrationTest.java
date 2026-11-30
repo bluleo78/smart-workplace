@@ -35,6 +35,8 @@ import jakarta.mail.Folder;
 import jakarta.mail.Message;
 import jakarta.mail.Store;
 import jakarta.mail.UIDFolder;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -496,7 +498,7 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
   @Test
   void download_cachedFileMissing_refetchesFromProvider() throws Exception {
     attachmentService.download(userA, attA);
-    java.nio.file.Files.delete(blobStore.resolve(cachedBlob().value1()));
+    Files.delete(blobStore.resolve(cachedBlob().value1()));
 
     AttachmentDownload again = attachmentService.download(userA, attA);
 
@@ -506,7 +508,7 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
     // 남은 행이 새 파일로 바뀌어 세 번째는 캐시에서 서빙 — 원본을 더 부르지 않는다
     attachmentService.download(userA, attA);
     verify(parser, times(2)).extractAttachmentBytes(any(), anyInt());
-    assertThat(java.nio.file.Files.exists(blobStore.resolve(cachedBlob().value1()))).isTrue();
+    assertThat(Files.exists(blobStore.resolve(cachedBlob().value1()))).isTrue();
   }
 
   /** findByHash 뒤 touch 전에 GC 가 행을 지우면(touch=false) 재fetch 하고 다시 캐시에 등록한다. */
@@ -532,7 +534,7 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
   @Test
   void download_cachedFileCorrupted_propagates() throws Exception {
     attachmentService.download(userA, attA);
-    java.nio.file.Files.write(
+    Files.write(
         blobStore.resolve(cachedBlob().value1()),
         "not-a-valid-ciphertext-bytes-xxxxxxxxxxxxxxxx".getBytes());
 
@@ -554,7 +556,7 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
   void downloadForPreview_cachedFileMissing_refetchesFromProvider() throws Exception {
     attachmentService.download(userA, attA);
     var blob = cachedBlob();
-    java.nio.file.Files.delete(blobStore.resolve(blob.value1()));
+    Files.delete(blobStore.resolve(blob.value1()));
 
     AttachmentDownload again = attachmentService.downloadForPreview(userA, previewCtx());
 
@@ -588,7 +590,7 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
   @Test
   void downloadForPreview_refetchFails_deadRowStillDeleted() throws Exception {
     attachmentService.download(userA, attA);
-    java.nio.file.Files.delete(blobStore.resolve(cachedBlob().value1()));
+    Files.delete(blobStore.resolve(cachedBlob().value1()));
     var ctx = previewCtx();
     given(parser.extractAttachmentBytes(any(), anyInt())).willThrow(new RuntimeException("boom"));
 
@@ -602,7 +604,7 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
   @Test
   void download_refetchFails_deadRowStillDeleted() throws Exception {
     attachmentService.download(userA, attA);
-    java.nio.file.Files.delete(blobStore.resolve(cachedBlob().value1()));
+    Files.delete(blobStore.resolve(cachedBlob().value1()));
     given(parser.extractAttachmentBytes(any(), anyInt())).willThrow(new RuntimeException("boom"));
 
     assertThatThrownBy(() -> attachmentService.download(userA, attA))
@@ -636,7 +638,7 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
   @Test
   void downloadForPreview_providerLoginFails_deadRowStillDeleted() throws Exception {
     attachmentService.download(userA, attA);
-    java.nio.file.Files.delete(blobStore.resolve(cachedBlob().value1()));
+    Files.delete(blobStore.resolve(cachedBlob().value1()));
     var real = previewCtx();
     // 존재하지 않는 계정 좌표 — providerLogin 이 EmailAttachmentNotFoundException 을 던진다
     var ctx =
@@ -658,6 +660,77 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
         .isInstanceOf(EmailAttachmentNotFoundException.class);
 
     assertThat(cachedBlob()).as("접속 정보 읽기가 404 여도 죽은 행 삭제는 커밋돼 있다").isNull();
+  }
+
+  /**
+   * 다시 받은 원본의 해시가 기록된(불변) content_hash 와 다르면 캐시하지 않는다(WP-2214) — content_hash 는 바뀌지 않으므로 새 해시의 blob
+   * 은 아무도 참조하지 못해 받을 때마다 고아 행·파일이 쌓인다. 두 번 받아도 행·파일 수가 그대로여야 한다.
+   */
+  @Test
+  void 원본_해시가_기록과_다르면_캐시하지_않고_반복_다운로드도_고아를_남기지_않는다() throws Exception {
+    String recorded = MailAttachmentService.sha256Hex("다른 바이트".getBytes());
+    String fetched = MailAttachmentService.sha256Hex(SMALL_PAYLOAD);
+    // 기록된 해시를 provider 바이트와 다른 값으로 두고 그 해시의 blob 행은 없게 한다(캐시 miss)
+    cleanupInTenant(
+        T,
+        () ->
+            baseDsl
+                .update(CONTENT_ATTACHMENT)
+                .set(CONTENT_ATTACHMENT.CONTENT_HASH, recorded)
+                .where(CONTENT_ATTACHMENT.ID.eq(sharedCaId))
+                .execute());
+    long filesBefore = blobFileCount();
+
+    AttachmentDownload first = attachmentService.downloadForPreview(userA, previewCtx());
+    AttachmentDownload second = attachmentService.download(userA, attA);
+
+    assertThat(first.content()).isEqualTo(SMALL_PAYLOAD);
+    assertThat(first.contentHash()).isEqualTo(fetched);
+    assertThat(second.content()).isEqualTo(SMALL_PAYLOAD);
+    verify(parser, times(2)).extractAttachmentBytes(any(), anyInt());
+    // 테넌트 전체 행 수가 아니라 받은 해시의 행만 본다 — 다른 테스트·스윕이 같은 테넌트에 쓰는 행에 흔들리지 않게
+    assertThat(blobRowCount(fetched)).as("받은 해시로 고아 blob 행을 만들지 않는다").isZero();
+    assertThat(blobFileCount()).as("고아 blob 파일을 만들지 않는다").isEqualTo(filesBefore);
+    assertThat(recordedContentHash()).as("content_hash 는 불변").isEqualTo(recorded);
+  }
+
+  /** 테넌트에서 이 해시의 mail_attachment_blob 행 수. */
+  private long blobRowCount(String contentHash) {
+    var holder = new AtomicReference<Long>();
+    cleanupInTenant(
+        T,
+        () ->
+            holder.set(
+                (long)
+                    baseDsl.fetchCount(
+                        MAIL_ATTACHMENT_BLOB, MAIL_ATTACHMENT_BLOB.CONTENT_HASH.eq(contentHash))));
+    return holder.get();
+  }
+
+  /** blob 저장소 테넌트 폴더의 파일 수(폴더가 없으면 0). */
+  private long blobFileCount() throws Exception {
+    Path dir = blobStore.baseDir().resolve("tenant-" + T + "/mail");
+    if (!Files.exists(dir)) {
+      return 0;
+    }
+    try (var files = Files.walk(dir)) {
+      return files.filter(Files::isRegularFile).count();
+    }
+  }
+
+  /** 공유 content_attachment 에 기록된 content_hash. */
+  private String recordedContentHash() {
+    var holder = new AtomicReference<String>();
+    cleanupInTenant(
+        T,
+        () ->
+            holder.set(
+                baseDsl
+                    .select(CONTENT_ATTACHMENT.CONTENT_HASH)
+                    .from(CONTENT_ATTACHMENT)
+                    .where(CONTENT_ATTACHMENT.ID.eq(sharedCaId))
+                    .fetchOne(CONTENT_ATTACHMENT.CONTENT_HASH)));
+    return holder.get();
   }
 
   // ─────────────────────────────────────────────────────────────────────────
