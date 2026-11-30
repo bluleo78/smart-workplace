@@ -14,6 +14,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -24,6 +25,8 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.mail.MailTestPorts;
 import com.workplace.mail.exception.EmailAttachmentNotFoundException;
 import com.workplace.mail.repository.ContentAttachmentRepository;
+import com.workplace.mail.repository.EmailAttachmentRepository;
+import com.workplace.mail.repository.EmailAttachmentRepository.AttachmentDownloadContext;
 import com.workplace.mail.repository.MailAttachmentBlobRepository;
 import com.workplace.mail.service.MailAttachmentService.AttachmentDownload;
 import com.workplace.support.IntegrationTestBase;
@@ -33,7 +36,10 @@ import jakarta.mail.Message;
 import jakarta.mail.Store;
 import jakarta.mail.UIDFolder;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.jooq.DSLContext;
+import org.jooq.Record2;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +47,7 @@ import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -61,8 +68,11 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
 
   // ─── autowired 실 빈 ──────────────────────────────────────────────────────
   @Autowired MailAttachmentService attachmentService;
-  @Autowired MailAttachmentBlobRepository blobRepo;
+  // WP-2210: touch 직전에 GC 가 blob 행을 지운 경합을 재현하려고 spy 로 둔다(테스트마다 자동 리셋).
+  @MockitoSpyBean MailAttachmentBlobRepository blobRepo;
+  @Autowired MailAttachmentBlobStore blobStore;
   @Autowired ContentAttachmentRepository contentAttachmentRepo;
+  @Autowired EmailAttachmentRepository emailAttachmentRepo;
   @Autowired EncryptionService encryption;
   @Autowired DSLContext dsl;
 
@@ -465,8 +475,207 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
+  // WP-2210: 캐시 blob 이 사라진 경합 — 원본에서 다시 받는다
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /** 캐시된 blob 의 (file_ref, content_hash) 를 읽는다. */
+  private Record2<String, String> cachedBlob() {
+    var holder = new AtomicReference<Record2<String, String>>();
+    cleanupInTenant(
+        T,
+        () ->
+            holder.set(
+                baseDsl
+                    .select(MAIL_ATTACHMENT_BLOB.FILE_REF, MAIL_ATTACHMENT_BLOB.CONTENT_HASH)
+                    .from(MAIL_ATTACHMENT_BLOB)
+                    .fetchOne()));
+    return holder.get();
+  }
+
+  /** blob 행은 있는데 파일이 GC 로 지워졌으면(행 조회 후 파일 삭제 경합) 원본에서 다시 받아 성공한다. */
+  @Test
+  void download_cachedFileMissing_refetchesFromProvider() throws Exception {
+    attachmentService.download(userA, attA);
+    java.nio.file.Files.delete(blobStore.resolve(cachedBlob().value1()));
+
+    AttachmentDownload again = attachmentService.download(userA, attA);
+
+    assertThat(again.content()).isEqualTo(SMALL_PAYLOAD);
+    verify(parser, times(2)).extractAttachmentBytes(any(), anyInt());
+
+    // 남은 행이 새 파일로 바뀌어 세 번째는 캐시에서 서빙 — 원본을 더 부르지 않는다
+    attachmentService.download(userA, attA);
+    verify(parser, times(2)).extractAttachmentBytes(any(), anyInt());
+    assertThat(java.nio.file.Files.exists(blobStore.resolve(cachedBlob().value1()))).isTrue();
+  }
+
+  /** findByHash 뒤 touch 전에 GC 가 행을 지우면(touch=false) 재fetch 하고 다시 캐시에 등록한다. */
+  @Test
+  void download_rowDeletedBeforeTouch_refetchesAndRecaches() throws Exception {
+    attachmentService.download(userA, attA);
+    String hash = cachedBlob().value2();
+    // touch 가 불리면 먼저 그 해시의 행을 지운 뒤(같은 트랜잭션) 실제 메서드를 부른다 → false
+    deleteRowOnTouch(hash);
+
+    AttachmentDownload second = attachmentService.download(userA, attA);
+    assertThat(second.content()).isEqualTo(SMALL_PAYLOAD);
+    verify(parser, times(2)).extractAttachmentBytes(any(), anyInt());
+
+    // 세 번째는 새로 등록된 blob 에서 서빙 — provider 를 더 부르지 않는다
+    Mockito.reset(blobRepo);
+    attachmentService.download(userA, attA);
+    verify(parser, times(2)).extractAttachmentBytes(any(), anyInt());
+    assertThat(cachedBlob()).isNotNull();
+  }
+
+  /** 파일이 있으나 손상(복호화 실패)이면 재fetch 하지 않고 예외가 그대로 올라간다. */
+  @Test
+  void download_cachedFileCorrupted_propagates() throws Exception {
+    attachmentService.download(userA, attA);
+    java.nio.file.Files.write(
+        blobStore.resolve(cachedBlob().value1()),
+        "not-a-valid-ciphertext-bytes-xxxxxxxxxxxxxxxx".getBytes());
+
+    assertThatThrownBy(() -> attachmentService.download(userA, attA))
+        .isInstanceOf(RuntimeException.class);
+    verify(parser, times(1)).extractAttachmentBytes(any(), anyInt());
+  }
+
+  /** 미리보기 받기에 넘길 컨텍스트를 테넌트 트랜잭션 안에서 읽는다(호출 자체는 트랜잭션 밖). */
+  private AttachmentDownloadContext previewCtx() {
+    var holder = new AtomicReference<AttachmentDownloadContext>();
+    cleanupInTenant(
+        T, () -> holder.set(emailAttachmentRepo.findContextForDownload(userA, attA).orElseThrow()));
+    return holder.get();
+  }
+
+  /** 미리보기 경로: 행은 있는데 파일이 사라졌으면 원본에서 다시 받아 성공한다(WP-2210). */
+  @Test
+  void downloadForPreview_cachedFileMissing_refetchesFromProvider() throws Exception {
+    attachmentService.download(userA, attA);
+    var blob = cachedBlob();
+    java.nio.file.Files.delete(blobStore.resolve(blob.value1()));
+
+    AttachmentDownload again = attachmentService.downloadForPreview(userA, previewCtx());
+
+    assertThat(again.content()).isEqualTo(SMALL_PAYLOAD);
+    assertThat(again.contentHash()).isEqualTo(blob.value2());
+    verify(parser, times(2)).extractAttachmentBytes(any(), anyInt());
+
+    // 남은 행이 새 파일로 바뀌어 다음 미리보기 받기는 캐시에서 읽는다
+    attachmentService.downloadForPreview(userA, previewCtx());
+    verify(parser, times(2)).extractAttachmentBytes(any(), anyInt());
+  }
+
+  /** 미리보기 경로: touch 가 false 면 재fetch 하고, 캐시에서 읽지 않으므로 beforeCachedLoad 는 불리지 않는다(WP-2210). */
+  @Test
+  void downloadForPreview_rowDeletedBeforeTouch_refetches() throws Exception {
+    attachmentService.download(userA, attA);
+    String hash = cachedBlob().value2();
+    deleteRowOnTouch(hash);
+    var called = new AtomicBoolean(false);
+
+    AttachmentDownload second =
+        attachmentService.downloadForPreview(userA, previewCtx(), size -> called.set(true));
+
+    assertThat(second.content()).isEqualTo(SMALL_PAYLOAD);
+    assertThat(called).as("캐시에서 읽지 않았으니 크기 확인 콜백은 불리지 않는다").isFalse();
+    verify(parser, times(2)).extractAttachmentBytes(any(), anyInt());
+    assertThat(cachedBlob()).as("재fetch 뒤 blob 행이 다시 등록된다").isNotNull();
+  }
+
+  /** 미리보기 경로: 파일이 없고 원본 재받기가 실패해도 죽은 행 삭제는 이미 커밋돼 있어야 한다(WP-2210). */
+  @Test
+  void downloadForPreview_refetchFails_deadRowStillDeleted() throws Exception {
+    attachmentService.download(userA, attA);
+    java.nio.file.Files.delete(blobStore.resolve(cachedBlob().value1()));
+    var ctx = previewCtx();
+    given(parser.extractAttachmentBytes(any(), anyInt())).willThrow(new RuntimeException("boom"));
+
+    assertThatThrownBy(() -> attachmentService.downloadForPreview(userA, ctx))
+        .isInstanceOf(RuntimeException.class);
+
+    assertThat(cachedBlob()).as("재받기 실패여도 죽은 행은 지워져 있다").isNull();
+  }
+
+  /** 다운로드 경로: 파일이 없고 원본 재받기가 실패해도 죽은 행 삭제는 이미 커밋돼 있어야 한다(WP-2210). */
+  @Test
+  void download_refetchFails_deadRowStillDeleted() throws Exception {
+    attachmentService.download(userA, attA);
+    java.nio.file.Files.delete(blobStore.resolve(cachedBlob().value1()));
+    given(parser.extractAttachmentBytes(any(), anyInt())).willThrow(new RuntimeException("boom"));
+
+    assertThatThrownBy(() -> attachmentService.download(userA, attA))
+        .isInstanceOf(RuntimeException.class);
+
+    assertThat(cachedBlob()).as("재받기 실패여도 죽은 행은 지워져 있다").isNull();
+  }
+
+  /** 다운로드 경로: provider 에서 원본을 받는 동안 트랜잭션을 잡지 않는다(WP-2210, WP-432). */
+  @Test
+  void download_fetchesProviderOutsideTransaction() throws Exception {
+    AtomicBoolean txActive = new AtomicBoolean(true);
+    given(parser.extractAttachmentBytes(any(), anyInt()))
+        .willAnswer(
+            inv -> {
+              txActive.set(
+                  org.springframework.transaction.support.TransactionSynchronizationManager
+                      .isActualTransactionActive());
+              return SMALL_PAYLOAD;
+            });
+
+    attachmentService.download(userA, attA);
+
+    assertThat(txActive.get()).as("원본 받는 동안 트랜잭션 없음").isFalse();
+  }
+
+  /**
+   * 미리보기 경로: 죽은 행 삭제는 접속 정보 읽기(providerLogin)와 다른 트랜잭션으로 커밋돼야 한다(WP-2210). 접속 정보 읽기가 404 로 롤백돼도 삭제가
+   * 남는지 본다 — 같은 트랜잭션이면 삭제도 함께 롤백돼 blob 행이 남는다.
+   */
+  @Test
+  void downloadForPreview_providerLoginFails_deadRowStillDeleted() throws Exception {
+    attachmentService.download(userA, attA);
+    java.nio.file.Files.delete(blobStore.resolve(cachedBlob().value1()));
+    var real = previewCtx();
+    // 존재하지 않는 계정 좌표 — providerLogin 이 EmailAttachmentNotFoundException 을 던진다
+    var ctx =
+        new AttachmentDownloadContext(
+            real.attachmentId(),
+            real.contentAttachmentId(),
+            real.contentHash(),
+            real.filename(),
+            real.contentType(),
+            real.ordinal(),
+            -1L,
+            real.imapUid(),
+            real.folderName(),
+            real.provider(),
+            real.providerMessageId(),
+            real.providerAttachmentId());
+
+    assertThatThrownBy(() -> attachmentService.downloadForPreview(userA, ctx))
+        .isInstanceOf(EmailAttachmentNotFoundException.class);
+
+    assertThat(cachedBlob()).as("접속 정보 읽기가 404 여도 죽은 행 삭제는 커밋돼 있다").isNull();
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
   // 헬퍼
   // ─────────────────────────────────────────────────────────────────────────
+
+  /** touch 가 불리면 먼저 그 해시의 blob 행을 지운 뒤 실제 메서드를 부르게 한다 — GC 가 먼저 커밋한 경합(WP-2210) 재현. */
+  private void deleteRowOnTouch(String hash) {
+    doAnswer(
+            inv -> {
+              dsl.deleteFrom(MAIL_ATTACHMENT_BLOB)
+                  .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.eq(hash))
+                  .execute();
+              return inv.callRealMethod();
+            })
+        .when(blobRepo)
+        .touch(anyString());
+  }
 
   /** 리플렉션으로 private final 필드를 꺼낸다. TTL evict 시뮬레이션에서 blobStore.delete 를 호출하기 위해 사용한다. */
   @SuppressWarnings("unchecked")

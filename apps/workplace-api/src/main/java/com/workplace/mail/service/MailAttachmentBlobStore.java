@@ -64,8 +64,22 @@ public class MailAttachmentBlobStore {
 
   /** 암호화 blob 을 읽어 복호화한 평문을 반환한다. */
   public byte[] load(String fileRef) {
+    return loadIfPresent(fileRef)
+        .orElseThrow(
+            () ->
+                new UncheckedIOException(
+                    "첨부 blob 로드 실패: " + fileRef, new NoSuchFileException(fileRef)));
+  }
+
+  /**
+   * 암호화 blob 을 읽어 복호화한 평문을 반환하되, 파일이 없으면(GC 가 행 조회 뒤 지운 경합 등) empty 를 돌려준다(WP-2210). 호출자는 empty 를
+   * 원본(provider) 재fetch 로 잇는다. 파일이 없는 것 외의 I/O 오류·복호화 실패는 {@link #load} 처럼 그대로 던진다 — 손상을 숨기지 않는다.
+   */
+  public Optional<byte[]> loadIfPresent(String fileRef) {
     try {
-      return encryption.decryptBytes(Files.readAllBytes(resolve(fileRef)));
+      return Optional.of(encryption.decryptBytes(Files.readAllBytes(resolve(fileRef))));
+    } catch (NoSuchFileException e) {
+      return Optional.empty();
     } catch (IOException e) {
       throw new UncheckedIOException("첨부 blob 로드 실패: " + fileRef, e);
     }

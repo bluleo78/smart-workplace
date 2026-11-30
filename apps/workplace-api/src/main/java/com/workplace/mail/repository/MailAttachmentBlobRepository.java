@@ -80,6 +80,17 @@ public class MailAttachmentBlobRepository {
         .execute();
   }
 
+  /**
+   * 파일이 사라진 blob 행을 지운다(WP-2210) — 행이 남으면 touch 가 TTL 을 계속 늘려 GC 도 지우지 않고, 열 때마다 원본을 다시 받는다. 그 사이
+   * 다른 요청이 다른 file_ref 로 다시 등록했으면 건드리지 않도록 file_ref 까지 맞을 때만 지운다.
+   */
+  public void deleteIfFileRef(String contentHash, String fileRef) {
+    dsl.deleteFrom(MAIL_ATTACHMENT_BLOB)
+        .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.eq(contentHash))
+        .and(MAIL_ATTACHMENT_BLOB.FILE_REF.eq(fileRef))
+        .execute();
+  }
+
   /** 테넌트 물리 사용량(distinct blob size 합) + blob 수. dedup 절감률은 메터링 서비스가 논리합과 비교. */
   public AttachmentCacheUsage usage() {
     var rec =

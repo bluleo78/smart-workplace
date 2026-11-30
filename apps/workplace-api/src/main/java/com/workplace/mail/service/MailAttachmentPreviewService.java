@@ -228,8 +228,8 @@ public class MailAttachmentPreviewService {
 
   /**
    * 메일 첨부 한 건의 미리보기 대상(WP-432) — 키는 {@code (tenant_id, content_hash)}, 원본은 {@link
-   * MailAttachmentService#download(long, AttachmentDownloadContext)}(25MB 이하는 첨부 캐시 복호화, 넘으면
-   * provider), 결과는 {@link MailAttachmentBlobStore} 의 암호화 미리보기({@link MailPreviewKey#previewRef()}).
+   * MailAttachmentService#downloadForPreview}(25MB 이하는 첨부 캐시 복호화, 넘으면 provider), 결과는 {@link
+   * MailAttachmentBlobStore} 의 암호화 미리보기({@link MailPreviewKey#previewRef()}).
    *
    * <p>원본은 {@link MailAttachmentService#downloadForPreview} 로 받는다 — provider 를 부르는 동안 DB 연결을 잡지
    * 않는다.
