@@ -15,6 +15,20 @@ import { RoleMemberPicker } from './RoleMemberPicker'
 /** 쓰는 곳이 없는 역할의 사용처 */
 const NO_USAGE: RoleUsage = { nodes: [], other: 0 }
 
+/**
+ * 꺼진 휴지통 안내 — 실제 쓰임을 말한다. 노드가 쓰면 노드, 그 밖의 쓰임이 모두 질문 역할(ask.role)이면 질문 역할,
+ * 질문 역할과 다른 쓰임(시작 조건·분기 조건·담당 바꾸기)이 섞이면 둘 다, 질문 역할이 없으면 시작 조건·담당 바꾸기 문구.
+ * 섞인 경우 질문 역할을 빼고 말하면 다른 쓰임을 지워도 왜 막히는지 모른다(리뷰 후속). 안 쓰이면 안내 없음.
+ */
+function removeHint(usage: RoleUsage): string | undefined {
+  if (usage.nodes.length > 0) return '쓰는 노드가 있어 삭제할 수 없습니다'
+  if (usage.other === 0) return undefined
+  const ask = usage.ask ?? 0
+  if (ask === usage.other) return '질문 역할로 쓰고 있어 삭제할 수 없습니다'
+  if (ask > 0) return '질문 역할·시작 조건·담당 바꾸기에서 쓰고 있어 삭제할 수 없습니다'
+  return '시작 조건·담당 바꾸기에서 쓰고 있어 삭제할 수 없습니다'
+}
+
 /** 편집 함수가 거절해 YAML 이 그대로일 때 알리는 말 */
 const REFUSE_ROLE = '역할을 바꾸지 못했습니다.'
 
@@ -64,7 +78,7 @@ function RoleRow({ role, usage, yaml, readOnly, projectKey, open, onOpenChange, 
       onRemove={() => applyOrRefuse(yaml, removeRole(yaml, role.key), REFUSE_ROLE, onChange)}
       removeLabel={`${role.name} 역할 삭제`}
       removeDisabled={readOnly || inUse}
-      removeDisabledHint={!inUse ? undefined : usage.nodes.length > 0 ? '쓰는 노드가 있어 삭제할 수 없습니다' : '시작 조건·담당 바꾸기에서 쓰고 있어 삭제할 수 없습니다'}
+      removeDisabledHint={removeHint(usage)}
     >
       <div className="space-y-1">
         <label htmlFor={`${id}-name`} className="text-xs text-muted-foreground">이름</label>

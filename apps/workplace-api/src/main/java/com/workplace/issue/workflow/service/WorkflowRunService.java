@@ -138,6 +138,32 @@ public class WorkflowRunService {
    */
   IssueWorkflowView start(
       long issueId, long workflowId, boolean dryRun, long actorId, Set<Long> alreadyNotified) {
+    return doStart(issueId, workflowId, dryRun, actorId, alreadyNotified, false);
+  }
+
+  /**
+   * 담당 지정 자동 시작용(WP-2180 리뷰 후속) — {@link #start(long, long, boolean, long, Set)} 와 같되, 고른 정의가 그사이
+   * 삭제·꺼짐·게시 해제됐거나 새로 게시된 버전의 시작 조건에 더는 맞지 않으면 예외 대신 빈 값을 돌려준다. 자동 시작은 pick(잠금 없음)과 start 사이에 정의가
+   * 바뀔 수 있는데, 그때 던지면 같은 트랜잭션의 담당 지정·이슈 생성까지 되돌아간다 — 「자동 시작 없음」으로 넘긴다. 다른 거절(배정 위반 등)은 그대로 던진다.
+   *
+   * @return 시작한 실행의 view, 위 이유로 시작하지 않았으면 빈 값
+   */
+  Optional<IssueWorkflowView> startIfStillStartable(
+      long issueId, long workflowId, long actorId, Set<Long> alreadyNotified) {
+    return Optional.ofNullable(doStart(issueId, workflowId, false, actorId, alreadyNotified, true));
+  }
+
+  /**
+   * 시작 본문. {@code skipMissing} 이 참이면 정의를 못 찾거나(삭제됨) 꺼졌거나 시작 조건에 맞지 않을 때 예외 대신 null 을 돌려준다 — 예외를 던지고
+   * 바깥에서 잡으면 트랜잭션이 rollback-only 로 표시돼 담당 지정까지 되돌아가므로, 던지기 전에 가른다.
+   */
+  private IssueWorkflowView doStart(
+      long issueId,
+      long workflowId,
+      boolean dryRun,
+      long actorId,
+      Set<Long> alreadyNotified,
+      boolean skipMissing) {
     IssueRow seen = issueRepository.findById(issueId).orElseThrow(IssueNotFoundException::new);
     ProjectRow project = writableProject(seen, actorId);
     IssueRow issue =
@@ -155,8 +181,16 @@ public class WorkflowRunService {
         dryRun
             ? workflowRepository.findById(workflowId).filter(w -> w.deletedAt() == null)
             : workflowRepository.lockByIdForShare(workflowId);
-    WorkflowRow workflow =
-        found.filter(w -> w.projectId() == project.id()).orElseThrow(WorkflowException::notFound);
+    Optional<WorkflowRow> inProject = found.filter(w -> w.projectId() == project.id());
+    if (inProject.isEmpty() && skipMissing) {
+      return null;
+    }
+    WorkflowRow workflow = inProject.orElseThrow(WorkflowException::notFound);
+    // 자동 시작은 pick(잠금 없음)과 이 잠금 사이에 정의가 꺼지거나 새로 게시될 수 있다(WP-2180 리뷰 후속) — 그때도 예외 대신 건너뛰어
+    // 담당 지정이 남게 한다. 던지기 전에 판정해야 트랜잭션이 rollback-only 로 찍히지 않는다.
+    if (skipMissing && (!workflow.enabled() || workflow.activeVersionId() == null)) {
+      return null;
+    }
     if (!workflow.enabled()) {
       throw WorkflowException.disabled();
     }
@@ -174,9 +208,12 @@ public class WorkflowRunService {
     RunRoleMembers members = RunRoleMembers.of(model, memberLookup.activeMembersOf(project.id()));
     List<Long> issueAssignees = issueAssignees(issue.id());
 
-    StartMatch match =
-        WorkflowRouting.start(model, issueAssignees, members)
-            .orElseThrow(WorkflowException::noStartMatch);
+    Optional<StartMatch> startMatch = WorkflowRouting.start(model, issueAssignees, members);
+    // 새로 게시된 버전의 시작 조건에 더는 맞지 않으면 자동 시작은 건너뛴다(위와 같은 경합, 리뷰 후속).
+    if (startMatch.isEmpty() && skipMissing) {
+      return null;
+    }
+    StartMatch match = startMatch.orElseThrow(WorkflowException::noStartMatch);
     Route route = WorkflowRouting.route(model, match.to(), match.matched(), Map.of(), members);
     Resolution resolution =
         AssigneeResolution.forStart(model, match, route, issueAssignees, members);

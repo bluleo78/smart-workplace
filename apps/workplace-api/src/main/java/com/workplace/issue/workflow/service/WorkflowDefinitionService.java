@@ -249,10 +249,12 @@ public class WorkflowDefinitionService {
    */
   public void delete(long workflowId, long actorId) {
     WorkflowRow locked = lockForWrite(workflowId, actorId);
-    boolean active =
-        runRepository.countActiveByVersion(locked.id()).values().stream().anyMatch(n -> n > 0);
-    if (active) {
-      throw WorkflowException.hasActiveRuns();
+    // 휴지통 이슈의 활성 실행도 센다(WP-2180 리뷰 후속) — 이슈를 되살리면 그 실행이 다시 돌므로 정의를 지우면 안 된다.
+    if (runRepository.existsActiveRunForWorkflow(locked.id())) {
+      // 휴지통 이슈의 실행뿐이면 실행 목록에 보이지 않으므로 다른 코드·안내로 알린다(화면의 「실행 보기」로는 풀 수 없다).
+      throw runRepository.existsActiveRunOnLiveIssueForWorkflow(locked.id())
+          ? WorkflowException.hasActiveRuns()
+          : WorkflowException.hasActiveRunsOnTrashedIssues();
     }
     workflowRepository.markDeleted(locked.id(), Instant.now());
   }

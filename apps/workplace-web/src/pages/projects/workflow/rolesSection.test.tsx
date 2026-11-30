@@ -22,11 +22,15 @@ roles:
   solo: { name: 혼자, members: [lee] }
   idle: { name: 안 씀 }
   starter: { name: 시작역할 }
+  asker: { name: 질문자 }
+  mixed: { name: 겸용 }
 nodes:
   start: { type: start, name: 시작 }
-  build: { type: agent_task, name: 개발, role: dev }
+  build: { type: agent_task, name: 개발, role: dev, ask: { role: asker } }
+  check: { type: agent_task, name: 점검, ask: { role: mixed } }
 start:
   - { when: { assigneeRole: starter }, to: build }
+  - { when: { assigneeRole: mixed }, to: check }
 `
 
 function setup(readOnly = false) {
@@ -136,6 +140,18 @@ it('꺼진 휴지통 안내 — 노드가 쓰면 「쓰는 노드」 문구', as
   setup()
   await userEvent.hover(screen.getByRole('button', { name: '개발자 역할 삭제' }).parentElement!)
   expect(await screen.findByRole('tooltip')).toHaveTextContent('쓰는 노드가 있어 삭제할 수 없습니다')
+})
+
+it('꺼진 휴지통 안내 — 질문 역할(ask.role)로만 쓰면 질문 역할 문구', async () => {
+  setup()
+  await userEvent.hover(screen.getByRole('button', { name: '질문자 역할 삭제' }).parentElement!)
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('질문 역할로 쓰고 있어 삭제할 수 없습니다')
+})
+
+it('꺼진 휴지통 안내 — 질문 역할과 시작 조건에 함께 쓰면 질문 역할까지 말한다', async () => {
+  setup()
+  await userEvent.hover(screen.getByRole('button', { name: '겸용 역할 삭제' }).parentElement!)
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('질문 역할·시작 조건·담당 바꾸기에서 쓰고 있어 삭제할 수 없습니다')
 })
 
 it('꺼진 휴지통 안내 — 시작 단계에서만 쓰면 시작 조건 문구', async () => {
