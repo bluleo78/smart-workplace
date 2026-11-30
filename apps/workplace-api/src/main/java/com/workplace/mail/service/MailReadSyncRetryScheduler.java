@@ -41,11 +41,20 @@ public class MailReadSyncRetryScheduler {
 
   /** 전 활성 테넌트의 반영 대기 계정을 처리한다. 한 계정·테넌트의 실패가 나머지를 막지 않는다. */
   public void retryAllTenants() {
-    // 테넌트 조회 실패는 러너가 경고 후 다음 테넌트로 넘긴다(WP-2205)
+    // 테넌트 조회 실패는 여기서 클래스 이름만 경고로 남기고 다음 테넌트로 넘긴다 — 러너가 스택 전체를 WARN 으로 남기지 않게(WP-2205 리뷰 후속)
     tenantRunner.forEachActiveTenantWithoutTx(
         tenantId -> {
           // 자체 @Transactional(readOnly=true) 가 TenantContext → GUC 주입
-          List<DueSeenPushAccount> accounts = messageRepo.findAccountsWithDueSeenPush();
+          List<DueSeenPushAccount> accounts;
+          try {
+            accounts = messageRepo.findAccountsWithDueSeenPush();
+          } catch (Exception e) {
+            log.warn(
+                "읽음 역동기화 재시도 테넌트 조회 실패 — 건너뜀: tenantId={} cause={}",
+                tenantId,
+                e.getClass().getSimpleName());
+            return;
+          }
           for (DueSeenPushAccount a : accounts) {
             try {
               // 디스패처는 내부 짧은 트랜잭션마다 TenantContext 로 GUC 를 재주입하므로 컨텍스트를 살려 둔 채 호출한다

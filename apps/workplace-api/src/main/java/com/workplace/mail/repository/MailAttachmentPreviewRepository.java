@@ -73,17 +73,41 @@ public class MailAttachmentPreviewRepository
   }
 
   /**
-   * 후보 제한 없이 참조가 0 인 미리보기 행을 모두 지운다(시간별 GC 용). 유효 리스를 가진 CONVERTING 행은 진행 중인 변환이라 남긴다.
+   * 한 묶음의 미리보기 정리 결과 — 고른 수(다음 묶음 여부 판단용)와 실제로 지운 행의 blob_path(null 제외).
    *
-   * @return 지운 행의 blob_path(null 제외)
+   * @param picked 지울 대상으로 고른 행 수 — 바깥 DELETE 재확인에서 남은 행이 있어도 고른 수로 drain 이 판단한다
+   * @param paths 실제로 지운 행의 blob_path
    */
-  public List<String> deleteAllUnreferenced() {
+  public record UnreferencedBatch(int picked, List<String> paths) {}
+
+  /**
+   * 참조가 0 인 미리보기 행을 최대 {@code batch} 건 지운다(시간별 GC 용, WP-2205 리뷰 후속 — 한 문장 DELETE 가 밀린 양 때문에 스케줄러 문장
+   * 제한(30초)에 걸려 매 회차 취소되지 않게 묶음으로 나눈다). 유효 리스를 가진 CONVERTING 행은 진행 중인 변환이라 남긴다.
+   *
+   * <p>(1) 조건에 맞는 content_hash 를 LIMIT 으로 고르고 (2) 고른 해시 AND 같은 조건 재확인으로 DELETE … RETURNING
+   * blob_path 한다. 고른 뒤 다시 참조되거나 리스가 잡힌 행은 재확인에서 남는다. 호출자의 묶음 트랜잭션 안에서 돈다.
+   *
+   * @param batch 한 번에 지울 최대 건수(1 이상)
+   * @return 고른 수와 지운 경로 — 고른 수가 {@code batch} 미만이면 남은 대상이 없다
+   */
+  public UnreferencedBatch deleteUnreferencedBatch(int batch) {
     Condition activeLease =
         MAIL_ATTACHMENT_PREVIEW
             .STATUS
             .eq("CONVERTING")
             .and(MAIL_ATTACHMENT_PREVIEW.LEASED_UNTIL.gt(DSL.currentOffsetDateTime()));
-    return deleteWhere(unreferenced().andNot(activeLease));
+    Condition target = unreferenced().andNot(activeLease);
+    List<String> hashes =
+        dsl.select(MAIL_ATTACHMENT_PREVIEW.CONTENT_HASH)
+            .from(MAIL_ATTACHMENT_PREVIEW)
+            .where(target)
+            .limit(batch)
+            .fetch(MAIL_ATTACHMENT_PREVIEW.CONTENT_HASH);
+    if (hashes.isEmpty()) {
+      return new UnreferencedBatch(0, List.of());
+    }
+    return new UnreferencedBatch(
+        hashes.size(), deleteWhere(MAIL_ATTACHMENT_PREVIEW.CONTENT_HASH.in(hashes).and(target)));
   }
 
   /** 같은 테넌트·같은 해시를 참조하는 content_attachment 가 하나도 없다(RLS 를 우회하는 소유자 연결에서도 맞도록 테넌트까지 맞춘다). */
