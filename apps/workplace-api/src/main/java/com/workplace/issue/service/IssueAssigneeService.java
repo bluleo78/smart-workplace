@@ -121,13 +121,14 @@ public class IssueAssigneeService {
    * <p>잠금 순서(이슈 → 구성원 → 실행): 넣는 사람의 구성원 행을 여기서 잠그므로, 실행 서비스는 이 메서드를 실행 행 revision 갱신·node_run 쓰기보다
    * 먼저 부른다.
    *
+   * @param callerId 바꾼 사람 — 시스템 시작(워크플로우 일정 트리거, WP-2185)이면 null(담당 지정자·이력 행위자·이벤트 행위자가 비어 「시스템」)
    * @throws IllegalArgumentException add 와 remove 에 같은 사람이 있을 때(호출자의 계산 오류)
    * @throws com.workplace.issue.exception.InvalidAssigneeForProjectException 새로 넣는 사람이 프로젝트 구성원이 아닐
    *     때
    * @throws com.workplace.issue.exception.InactiveAssigneeException 새로 넣는 사람이 이 워크스페이스에서 활성이 아닐 때
    */
   public void applyWorkflowChange(
-      long callerId, ProjectRow project, IssueRow lockedIssue, Set<Long> add, Set<Long> remove) {
+      Long callerId, ProjectRow project, IssueRow lockedIssue, Set<Long> add, Set<Long> remove) {
     Set<Long> overlap = new HashSet<>(add);
     overlap.retainAll(remove);
     if (!overlap.isEmpty()) {
@@ -225,7 +226,11 @@ public class IssueAssigneeService {
     // 6) 변경이 있을 때만 도메인 이벤트 발행 (AFTER_COMMIT 에서 ai-agent 발사 후보) — 깨우지 않는 교체는 wakeAgent=false 로 실어
     //    ai-agent 발사만 막는다. 이벤트 자체를 빼면 챗 스레드 멤버 반영·배정 알림까지 빠진다.
     if (!toAdd.isEmpty() || !toRemove.isEmpty()) {
-      var actor = userRepository.findById(callerId).map(UserResponse::toSummary).orElse(null);
+      // 시스템 시작(callerId=null, WP-2185)은 행위자가 없다 — 사용자를 찾지 않고 비운다.
+      var actor =
+          callerId == null
+              ? null
+              : userRepository.findById(callerId).map(UserResponse::toSummary).orElse(null);
       var currentAssignees = repo.findByIssue(issue.id());
       String issueKey = project.key() + "-" + issue.number();
       publisher.publishEvent(

@@ -74,9 +74,10 @@ public class IssueHistory extends TableImpl<IssueHistoryRecord> {
     public final TableField<IssueHistoryRecord, Long> ISSUE_ID = createField(DSL.name("issue_id"), SQLDataType.BIGINT.nullable(false), this, "");
 
     /**
-     * The column <code>public.issue_history.actor_id</code>.
+     * The column <code>public.issue_history.actor_id</code>. 변경한 사용자. NULL 이면
+     * 시스템(워크플로우 일정 시작 등)
      */
-    public final TableField<IssueHistoryRecord, Long> ACTOR_ID = createField(DSL.name("actor_id"), SQLDataType.BIGINT.nullable(false), this, "");
+    public final TableField<IssueHistoryRecord, Long> ACTOR_ID = createField(DSL.name("actor_id"), SQLDataType.BIGINT, this, "변경한 사용자. NULL 이면 시스템(워크플로우 일정 시작 등)");
 
     /**
      * The column <code>public.issue_history.event_type</code>.

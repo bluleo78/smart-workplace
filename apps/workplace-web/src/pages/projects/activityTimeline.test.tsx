@@ -5,6 +5,7 @@
 // 부모 상태는 속성 레일의 부모 칸(IssueParentSlot). 값은 상세 화면이 넘기는 것과 같은 상세 응답(createIssueDetail)의 필드다.
 import { screen, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import type { ComponentProps } from 'react'
 import { describe, expect, test } from 'vitest'
 
 import type { WorkflowNodeView, WorkflowPathStep } from '@/lib/workflow'
@@ -32,13 +33,17 @@ function openDetail(detail: IssueDetailResponse) {
 /** 실행 없음 응답 모양(서버 IssueWorkflowView). */
 const NO_RUN = { runId: null, status: null, revision: 0, workflowId: null, versionNo: null, currentNode: null, outcomes: [], path: [], remainingNodeKeys: [], context: {} }
 
-async function openHistory(history: IssueHistoryEntry[], workflowRun?: { path: WorkflowPathStep[]; currentNode: WorkflowNodeView | null }) {
+async function openHistory(
+  history: IssueHistoryEntry[],
+  workflowRun?: { path: WorkflowPathStep[]; currentNode: WorkflowNodeView | null },
+  extra: Pick<ComponentProps<typeof IssueBodyTabs>, 'scheduleSource' | 'createdAt'> = {},
+) {
   const detail = createIssueDetail({ history })
   // 타임라인이 이슈 id 로 실행을 구독한다 — 실행을 주면 그 path·지금 단계를, 안 주면 실행 없음 응답을 쓴다.
   const run = workflowRun ? { ...NO_RUN, runId: 1, status: 'RUNNING', ...workflowRun } : NO_RUN
   const runHandlers = [http.get(`/api/v1/issues/${detail.summary.id}/workflow`, () => HttpResponse.json(run))]
   const view = renderScreen(
-    <IssueBodyTabs projectKey={KEY} issueNumber={1} issueId={detail.summary.id} comments={detail.comments} history={detail.history} canReact />,
+    <IssueBodyTabs projectKey={KEY} issueNumber={1} issueId={detail.summary.id} comments={detail.comments} history={detail.history} canReact {...extra} />,
     { path: `/projects/${KEY}/issues/1`, handlers: [http.get(`/api/v1/projects/${KEY}/members`, () => HttpResponse.json([OWNER])), ...runHandlers] },
   )
   await view.user.click(screen.getByRole('tab', { name: /이력/ }))
@@ -176,6 +181,27 @@ describe('활동 타임라인 — 워크플로우 이동 기록', () => {
     // 오래된 순으로 돌리면 뒤집힌다.
     await user.click(screen.getByTestId('activity-order-oldest'))
     expect(within(timeline).getAllByRole('listitem')[0]).toHaveTextContent('워크플로우를 시작했습니다')
+  })
+
+  // WP-2185 — 일정이 만든 이슈는 이력 탭에도 어느 워크플로우 일정이 만들었는지 한 줄 남는다(생성 시각, 시작 줄보다 먼저).
+  test('일정이 만든 이슈는 만든 기록이 시작 줄 앞에 보이고 영어 키가 없다', async () => {
+    const started = { ...currentNode, key: 'explore', name: '탐색', enteredAt: '2026-06-07T00:16:00Z' }
+    const { timeline } = await openHistory([], { path: [], currentNode: started }, {
+      scheduleSource: { workflowId: 3, workflowName: '결함 탐색' },
+      createdAt: '2026-06-07T00:16:00Z',
+    })
+    await within(timeline).findByText(/워크플로우를 시작했습니다/)
+    const items = within(timeline).getAllByRole('listitem')
+    expect(items[0]).toHaveTextContent('시스템이 워크플로우 「결함 탐색」 일정으로 이 이슈를 만들었습니다')
+    expect(items[0]).toHaveTextContent('2026-06-07 09:16')
+    expect(items[1]).toHaveTextContent('워크플로우를 시작했습니다 — 탐색')
+    expect(timeline.textContent).not.toMatch(/schedule|workflowName/i)
+  })
+
+  test('사람이 만든 이슈(일정 출처 없음)에는 만든 기록 줄이 없다', async () => {
+    const { timeline } = await openHistory([mid], undefined, { scheduleSource: null, createdAt: '2026-06-07T00:00:00Z' })
+    expect(within(timeline).getAllByRole('listitem')).toHaveLength(1)
+    expect(timeline.textContent).not.toContain('일정으로')
   })
 
   test('workflowRun 이 없으면 예전 이력 그대로', async () => {

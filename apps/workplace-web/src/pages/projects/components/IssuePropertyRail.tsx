@@ -21,6 +21,8 @@ import type {
   IssueLinkSummary,
   IssuePriority,
   IssueRelationView,
+  IssueReporter,
+  IssueScheduleSource,
   IssueStatus,
   ParentRef,
   UpdateIssueRequest,
@@ -60,7 +62,8 @@ interface IssuePropertyRailProps {
   startDate: string | null;   // summary.startDate — 타임라인 간트 뷰 시작일 (#620)
   milestoneId: number | null; // summary.milestoneId
   assignees: UserSummary[];   // summary.assignees
-  reporter: UserSummary | null | undefined; // 상세 응답 reporter (WP-272)
+  reporter: IssueReporter | null | undefined; // 상세 응답 reporter (WP-272) — 시스템 요약일 수 있다(WP-2185)
+  scheduleSource?: IssueScheduleSource | null; // 워크플로우 일정이 만든 이슈의 출처(WP-2185)
   reporterEdit?: ReporterEdit; // 보고자를 바꿀 수 있을 때만(WP-944)
   createdAt: string;          // summary.createdAt — 보고자 옆 생성일
   closedAt?: string | null;   // summary.closedAt — 종료 상태의 완료·취소 시각(WP-873, 구버전 응답엔 없음)
@@ -108,6 +111,7 @@ export function IssuePropertyRail({
   milestoneId,
   assignees,
   reporter,
+  scheduleSource,
   reporterEdit,
   createdAt,
   closedAt,
@@ -242,7 +246,7 @@ export function IssuePropertyRail({
           <IssueVersionsField projectKey={projectKey} issueNumber={issueNumber} kind="fix" current={fixVersions} disabled={!canEditWorkflow} />
           <IssueVersionsField projectKey={projectKey} issueNumber={issueNumber} kind="affects" current={affectsVersions} disabled={!canEditWorkflow} />
           {/* 보고자(WP-272) — 바꿀 수 있으면 고르기 트리거(WP-944). 구버전 서버 응답(reporter 없음)이면 필드가 스스로 숨는다. */}
-          <IssueReporterField reporter={reporter} createdAt={createdAt} layout="rail" edit={reporterEdit} />
+          <IssueReporterField reporter={reporter} scheduleSource={scheduleSource} createdAt={createdAt} layout="rail" edit={reporterEdit} />
           {/* AI 분류 제안 — 섹션 가장 아래(목업 배치). 구분선 후 full-width. */}
           {aiButton && (
             <>

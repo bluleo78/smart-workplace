@@ -390,6 +390,29 @@ describe('POST /events', () => {
       });
     });
 
+    // WP-2185: 일정이 시작한 워크플로우 노드 깨우기 — actor 가 시스템 주체면 202 로 받고 기록 주체는 AUTO(주체 id 없음).
+    it('시스템 주체 actor 의 노드 깨우기는 202 이고 기록 주체는 AUTO', async () => {
+      const { records, sink } = collect();
+      vi.mocked(runAgent).mockImplementation(async () => fakeRunner());
+      const res = await request(buildApp(sink))
+        .post('/events')
+        .set('Authorization', AUTH)
+        .set('X-AI-Run', encodeAiRunHeader({ tenantId: 9 }))
+        .send({
+          type: 'issue.assigned',
+          payload: {
+            ...validCreatedPayload,
+            actor: { id: null, username: null, name: '시스템', kind: 'SYSTEM' },
+            added: [],
+            removed: [],
+            workflow: { runId: 3, nodeKey: 'dev' },
+          },
+        });
+      expect(res.status).toBe(202);
+      await vi.waitFor(() => expect(records.map((r) => r.status)).toEqual(['RUNNING', 'SUCCEEDED']));
+      expect(records[1]).toMatchObject({ kind: 'ISSUE_AGENT_RUN', actorType: 'AUTO', actorId: null, targetId: '42' });
+    });
+
     it('occurredAt 을 읽을 수 없으면 sourceAt 은 null 이고 처리는 그대로 202', async () => {
       const { records, sink } = collect();
       vi.mocked(runAgent).mockImplementation(async () => fakeRunner());

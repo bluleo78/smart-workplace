@@ -384,6 +384,26 @@ export function workflowStepsToTimelineRows(
   return rows
 }
 
+/**
+ * 워크플로우 일정이 만든 이슈의 「만든 기록」 한 줄(WP-2185) — 이슈 생성은 이력(issue_history)에 남지 않으므로, 상세 응답의 일정 출처(scheduleSource)와
+ * 이슈 생성 시각으로 이력 탭에 한 줄을 더한다. 새 이력 종류·마이그레이션 없이 워크플로우 이동 줄과 같은 모양(TimelineRow)을 쓴다.
+ * 출처가 없거나(사람이 만든 이슈) 시각을 모르면 줄을 내지 않는다.
+ */
+export function scheduleCreatedTimelineRow(
+  source: { workflowName: string } | null | undefined,
+  createdAt: string | null | undefined,
+): TimelineRow | null {
+  if (!source || !createdAt) return null
+  return {
+    kind: 'workflow',
+    id: 'workflow-schedule-created',
+    actorName: '',
+    actorKind: 'HUMAN',
+    createdAt,
+    text: `시스템이 워크플로우 「${source.workflowName}」 일정으로 이 이슈를 만들었습니다`,
+  }
+}
+
 /** 오류 문구 — 그사이 단계가 바뀐 경우(WORKFLOW_STALE)는 서버 문구 대신 쉬운 안내. */
 export function workflowErrorMessage(e: unknown, fallback: string): string {
   if (extractApiErrorCode(e) === 'WORKFLOW_STALE') return '그사이 단계가 바뀌었어요. 새로 불러왔어요.'

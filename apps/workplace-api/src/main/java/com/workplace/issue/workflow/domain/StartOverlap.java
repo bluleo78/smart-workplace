@@ -52,7 +52,8 @@ public final class StartOverlap {
     for (Other other : others) {
       RunRoleMembers otherMembers = RunRoleMembers.of(other.model(), active);
       for (Trigger a : mine.effectiveTriggers()) {
-        if (a.kind() == TriggerKind.MANUAL) {
+        // 수동·일정 시작은 대상 정의가 정해져 있어 같은 기존 이슈를 두고 경합하지 않는다.
+        if (a.kind() == TriggerKind.MANUAL || a.kind() == TriggerKind.SCHEDULE) {
           continue;
         }
         for (Trigger b : other.model().effectiveTriggers()) {
@@ -197,6 +198,7 @@ public final class StartOverlap {
       case ISSUE_CREATED -> "이슈 생성";
       case LABEL_ADDED -> "라벨 추가";
       case STATUS_CHANGED -> "상태 변경";
+      case SCHEDULE -> "일정";
     };
   }
 }

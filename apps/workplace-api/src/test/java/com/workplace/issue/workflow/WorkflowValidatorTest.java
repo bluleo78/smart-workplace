@@ -2169,6 +2169,80 @@ class WorkflowValidatorTest {
   }
 
   @Test
+  @DisplayName("주간 일정 요일은 한 개 이상이고 중복되면 오류다")
+  void schedule_weeklyRequiresDistinctDays() {
+    String weekly =
+        """
+        triggers:
+          - on: schedule
+            schedule:
+              frequency: weekly
+              time: '08:05'
+              %s
+              issueTemplate: { title: 점검, type: 태스크 }
+        """;
+    for (String days : List.of("", "daysOfWeek: []")) {
+      assertThat(with(validate(withTriggers(weekly.formatted(days))), "SCHEDULE_WEEKDAYS_REQUIRED"))
+          .singleElement()
+          .satisfies(problem -> assertThat(problem.severity()).isEqualTo("ERROR"));
+    }
+    assertThat(
+            with(
+                validate(withTriggers(weekly.formatted("daysOfWeek: [MONDAY, MONDAY]"))),
+                "SCHEDULE_WEEKDAYS_DUPLICATE"))
+        .hasSize(1);
+    assertThat(validate(withTriggers(weekly.formatted("daysOfWeek: [MONDAY, FRIDAY]")))).isEmpty();
+  }
+
+  @Test
+  @DisplayName("매일 일정에 요일을 적거나 일정 종류인데 설정을 생략하면 오류다")
+  void schedule_rejectsUnexpectedDaysAndMissingSchedule() {
+    assertThat(
+            with(
+                validate(
+                    withTriggers(
+                        """
+        triggers:
+          - on: schedule
+            schedule:
+              frequency: daily
+              time: '08:05'
+              daysOfWeek: [MONDAY]
+              issueTemplate: { title: 점검, type: 태스크 }
+        """)),
+                "SCHEDULE_WEEKDAYS_UNEXPECTED"))
+        .hasSize(1);
+    assertThat(
+            with(validate(withTriggers("triggers:\n  - { on: schedule }\n")), "SCHEDULE_REQUIRED"))
+        .hasSize(1);
+  }
+
+  @Test
+  @DisplayName("한 정의에서 같은 분에 시작할 수 있는 일정은 하나다")
+  void schedule_rejectsOverlappingOccurrences() {
+    String weekly =
+        """
+        triggers:
+          - on: schedule
+            schedule:
+              frequency: weekly
+              time: '08:05'
+              daysOfWeek: [MONDAY]
+              issueTemplate: { title: 월요일 점검, type: 태스크 }
+          - on: schedule
+            schedule:
+              frequency: weekly
+              time: '08:05'
+              daysOfWeek: [%s]
+              issueTemplate: { title: 별도 점검, type: 태스크 }
+        """;
+    assertThat(validate(withTriggers(weekly.formatted("TUESDAY")))).isEmpty();
+    assertThat(with(validate(withTriggers(weekly.formatted("MONDAY"))), "SCHEDULE_OVERLAP"))
+        .singleElement()
+        .satisfies(problem -> assertThat(problem.severity()).isEqualTo("ERROR"));
+  }
+
+  @Test
   @DisplayName("triggers 키가 없는 기본과 유형 시작 조건은 문제가 없다")
   void triggers_defaultAndIssueTypeStart_noProblems() {
     assertThat(validate(withTriggers(""))).isEmpty();

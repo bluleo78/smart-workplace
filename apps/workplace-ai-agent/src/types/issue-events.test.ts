@@ -27,6 +27,16 @@ describe('issueAssignedPayload.workflow', () => {
     expect(parse({}).success).toBe(true);
     expect(parse({ workflow: null }).success).toBe(true);
   });
+  // WP-2185: 일정이 시작한 실행의 노드 깨우기는 시스템 주체(id·username null, kind SYSTEM)를 actor 로 싣는다.
+  it('시스템 주체 actor 를 받는다(일정 시작 실행)', () => {
+    const r = parse({ actor: { id: null, username: null, name: '시스템', kind: 'SYSTEM' }, workflow: { runId: 7, nodeKey: 'dev' } });
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.payload.actor).toEqual({ id: null, username: null, name: '시스템', kind: 'SYSTEM' });
+  });
+  it('사람·AI 인데 id 가 비었거나 actor 가 null 이면 여전히 거절한다', () => {
+    expect(parse({ actor: { id: null, username: null, kind: 'HUMAN' } }).success).toBe(false);
+    expect(parse({ actor: null }).success).toBe(false);
+  });
   it('nodeKey 빈 문자열·runId 0 은 거절한다', () => {
     expect(parse({ workflow: { runId: 7, nodeKey: '' } }).success).toBe(false);
     expect(parse({ workflow: { runId: 0, nodeKey: 'dev' } }).success).toBe(false);

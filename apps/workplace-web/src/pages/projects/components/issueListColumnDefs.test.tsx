@@ -159,6 +159,16 @@ describe('셀 렌더러', () => {
     expect(cellText('components', issue({ components: undefined }))).toBe('—')
   })
 
+  // WP-2185: 워크플로우 일정이 만든 이슈는 보고자 id 가 null — 상세처럼 「시스템」으로 보이고 「—」(알 수 없음)로 보이지 않는다.
+  it('보고자 칸 — 시스템이 만든 이슈(reporterId null)는 「시스템」, 사람 보고자는 이름', () => {
+    expect(cellText('reporter', issue({ reporterId: null, reporter: null }))).toBe('시스템')
+    const [def] = buildColumnDefs(['reporter'], FIELDS)
+    expect(def.cellTitle?.(issue({ reporterId: null, reporter: null }))).toBe('시스템')
+    expect(
+      cellText('reporter', issue({ reporterId: 3, reporter: { id: 3, username: 'kim', name: '김', kind: 'HUMAN' } })),
+    ).toMatch(/김$/) // 아바타 머리글자 + 이름
+  })
+
   it('구버전 응답(보고자·사이클 필드 없음)이면 「—」', () => {
     expect(cellText('reporter', issue({ reporter: undefined }))).toBe('—')
     expect(cellText('cycle', issue({ cycles: undefined }))).toBe('—')

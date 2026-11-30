@@ -581,7 +581,9 @@ public class ProjectOverviewService {
     Set<Integer> issues = new LinkedHashSet<>();
     for (HistoryRow r : rows) {
       String rKind = activityKind(r.eventType());
-      if (first != null && first.actor().id() == r.actor().id() && kind.equals(rKind)) {
+      if (first != null
+          && Objects.equals(first.actor().id(), r.actor().id())
+          && kind.equals(rKind)) {
         issues.add(r.number());
         continue;
       }

@@ -10,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { ActivityOrder } from '@/lib/activityOrder';
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles';
 
-import type { IssueCommentResponse, IssueHistoryEntry } from '../../../types/issue';
+import type { IssueCommentResponse, IssueHistoryEntry, IssueScheduleSource } from '../../../types/issue';
 import { useActivityOrder } from '../hooks/useActivityOrder';
 import { IssueActivityTimeline } from './IssueActivityTimeline';
 import { IssueCommentList } from './IssueCommentList';
@@ -34,6 +34,8 @@ export function IssueBodyTabs({
   linkedCommentId = null,
   onLinkedCommentHandled,
   onBodyPosted,
+  scheduleSource,
+  createdAt,
 }: {
   projectKey: string;
   issueNumber: number;
@@ -54,6 +56,10 @@ export function IssueBodyTabs({
   onLinkedCommentHandled?: () => void;
   /** 새 코멘트 본문 — 워크플로우 배너의 「답으로 보내기」용(WP-1989). */
   onBodyPosted?: (body: string) => void;
+  /** 워크플로우 일정이 만든 이슈의 출처(WP-2185) — 이력 탭에 만든 기록 한 줄을 더한다. */
+  scheduleSource?: IssueScheduleSource | null;
+  /** 이슈 생성 시각 — 위 만든 기록 줄의 시각. */
+  createdAt?: string;
 }) {
   const [order, setOrder] = useActivityOrder();
   // 이력 탭을 보던 중에 같은 이슈의 코멘트 링크를 열면 코멘트 탭으로 돌린다 — 숨은 탭에는 목록이 없어 스크롤할 곳이 없다.
@@ -107,7 +113,14 @@ export function IssueBodyTabs({
           />
         </TabsContent>
         <TabsContent value="activity" className="pt-4">
-          <IssueActivityTimeline entries={history} projectKey={projectKey} order={order} issueId={issueId} />
+          <IssueActivityTimeline
+            entries={history}
+            projectKey={projectKey}
+            order={order}
+            issueId={issueId}
+            scheduleSource={scheduleSource}
+            createdAt={createdAt}
+          />
         </TabsContent>
       </Tabs>
     </section>

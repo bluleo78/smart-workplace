@@ -186,12 +186,12 @@ public record ProjectOverviewResponse(
   /**
    * 사람(사람·AI) 요약. 아바타는 웹이 앱 전체 아바타 표에서 id 로 찾는다.
    *
-   * @param id 사용자 id
-   * @param name 이름
-   * @param kind HUMAN / AGENT
-   * @param active 이 워크스페이스에서 활성인가(WP-417) — 정지된 사람을 웹이 「비활성」으로 구분한다
+   * @param id 사용자 id — 최근 활동의 시스템 주체(WP-2185, 워크플로우 일정 등 행위자 없는 이력)는 null
+   * @param name 이름(시스템 주체는 「시스템」)
+   * @param kind HUMAN / AGENT / SYSTEM(시스템 주체, 최근 활동에만)
+   * @param active 이 워크스페이스에서 활성인가(WP-417) — 정지된 사람을 웹이 「비활성」으로 구분한다. 시스템 주체는 참
    */
-  public record Person(long id, String name, String kind, boolean active) {}
+  public record Person(Long id, String name, String kind, boolean active) {}
 
   /**
    * 작업량 위젯.

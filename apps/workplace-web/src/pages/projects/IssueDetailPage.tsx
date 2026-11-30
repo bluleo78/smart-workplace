@@ -476,6 +476,7 @@ export default function IssueDetailPage() {
               milestoneId={summary.milestoneId}
               assignees={summary.assignees}
               reporter={data.reporter}
+              scheduleSource={data.scheduleSource}
               reporterEdit={reporterEdit}
               createdAt={summary.createdAt}
               closedAt={summary.closedAt}
@@ -702,6 +703,8 @@ export default function IssueDetailPage() {
                 issueId={summary.id}
                 comments={comments}
                 history={history}
+                scheduleSource={data.scheduleSource}
+                createdAt={summary.createdAt}
                 canReact={canComment}
                 hideComposer={isMobile}
                 commentLocked={!canComment}
@@ -775,7 +778,7 @@ export default function IssueDetailPage() {
               </div>
             )}
             {/* 보고자(WP-272) — 시트는 상태·담당 그룹을 숨기므로 유형 바로 아래 같은 라벨↔값 행으로 둔다. */}
-            <IssueReporterField reporter={data.reporter} createdAt={summary.createdAt} layout="sheet" edit={reporterEdit} />
+            <IssueReporterField reporter={data.reporter} scheduleSource={data.scheduleSource} createdAt={summary.createdAt} layout="sheet" edit={reporterEdit} />
             {renderRail('sheet')}
           </div>
         </MobileSheetShell>

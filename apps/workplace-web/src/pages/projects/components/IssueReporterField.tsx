@@ -2,6 +2,7 @@
 // 데스크톱 속성 레일(상태·담당 그룹 담당자 아래, 세로 배치)과 모바일 ＋ 속성 시트(유형 아래, 가로 배치)가 공유한다.
 // 바꿀 수 있는 사람(프로젝트 OWNER·ADMIN·지금 보고자, WP-944)에게는 담당자 필드처럼 값이 편집 트리거가 되고, 고르면 바로 바꾼다.
 // 그 밖에는 읽기 전용 텍스트다.
+import { Workflow } from 'lucide-react';
 import { useState } from 'react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover';
@@ -26,7 +27,7 @@ import { useChangeIssueReporter } from '../../../hooks/queries/useChangeIssueRep
 import { useReporterCandidates } from '../../../hooks/queries/useReporterCandidates';
 import { formatDateMonthDay, formatDateTimeMinute } from '../../../lib/formatters';
 import type { ReporterOption } from '../../../lib/reporterCandidates';
-import type { UserSummary } from '../../../types/user';
+import { type IssueReporter, type IssueScheduleSource, isSystemReporter } from '../../../types/issue';
 
 const LABEL_CLASS = 'text-xs font-medium text-muted-foreground';
 
@@ -40,8 +41,14 @@ export interface ReporterEdit {
   isOpenProject: boolean;
 }
 
+/** 시스템 보고자의 화면 이름 — 일정 출처가 있으면 「시스템 · <워크플로우 이름>」(WP-2185). */
+function systemReporterText(name: string, source: IssueScheduleSource | null | undefined): string {
+  return source?.workflowName ? `${name} · ${source.workflowName}` : name;
+}
+
 export function IssueReporterField({
   reporter,
+  scheduleSource,
   createdAt,
   layout,
   edit,
@@ -50,7 +57,9 @@ export function IssueReporterField({
    * 상세 응답 reporter — null 이면 사용자 행을 찾지 못한 것(「알 수 없음」).
    * undefined 는 필드가 없는 구버전 서버 응답(롤링 배포 중)이라 「알 수 없음」으로 오해하지 않게 필드째 숨긴다.
    */
-  reporter: UserSummary | null | undefined;
+  reporter: IssueReporter | null | undefined;
+  /** 워크플로우 일정이 만든 이슈의 출처(WP-2185) — 시스템 보고자 옆에 워크플로우 이름을 붙인다. */
+  scheduleSource?: IssueScheduleSource | null;
   /** summary.createdAt — 이슈 생성 시각(UTC ISO). */
   createdAt: string;
   /** rail = 레이블 위·값 아래(담당자 필드와 같은 px-3 들여쓰기), sheet = 레이블 왼쪽·값 오른쪽 한 줄. */
@@ -63,7 +72,13 @@ export function IssueReporterField({
   const value = (
     // max-w-full — 레일(블록 부모)에서 긴 이름이 폭을 넘지 않고 말줄임되게 한다(WP-805). min-w-0 은 시트의 flex 행용.
     <span className="inline-flex max-w-full min-w-0 items-center gap-1 text-sm" data-testid="issue-reporter">
-      {reporter ? (
+      {isSystemReporter(reporter) ? (
+        // 시스템(워크플로우 일정)이 만든 이슈 — 사람이 아니므로 아바타·사람 카드 없이 「시스템 · 워크플로우 이름」만 보인다(WP-2185).
+        <span className="inline-flex min-w-0 items-center gap-1" data-testid="issue-reporter-system">
+          <Workflow className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="truncate">{systemReporterText(reporter.name, scheduleSource)}</span>
+        </span>
+      ) : reporter ? (
         <>
           {/* AGENT 는 담당자 칩과 같은 아바타 표식(ring + Bot 마커)으로 사람과 구분한다.
               아바타·이름을 누르면 사람 카드(WP-1767) — 고르기(편집) 단추와 따로 둔다(단추 안에 단추를 둘 수 없다). */}
@@ -92,7 +107,14 @@ export function IssueReporterField({
       )}
     </span>
   );
-  const field = edit ? <ReporterPicker reporter={reporter} edit={edit} layout={layout}>{value}</ReporterPicker> : value;
+  const shownName = isSystemReporter(reporter) ? systemReporterText(reporter.name, scheduleSource) : reporter?.name;
+  const field = edit ? (
+    <ReporterPicker reporter={reporter} shownName={shownName} edit={edit} layout={layout}>
+      {value}
+    </ReporterPicker>
+  ) : (
+    value
+  );
   if (layout === 'sheet') {
     return (
       <div className="flex items-center justify-between gap-2" data-testid="issue-more-props-reporter">
@@ -117,11 +139,14 @@ export function IssueReporterField({
  */
 function ReporterPicker({
   reporter,
+  shownName,
   edit,
   layout,
   children,
 }: {
-  reporter: UserSummary | null;
+  reporter: IssueReporter | null;
+  /** 고르기 단추 이름에 넣을 지금 보고자 표시 — 시스템이면 「시스템 · 워크플로우 이름」(WP-2185) */
+  shownName: string | undefined;
   edit: ReporterEdit;
   layout: 'rail' | 'sheet';
   children: React.ReactNode;
@@ -137,14 +162,14 @@ function ReporterPicker({
     edit.projectKey,
     edit.isOpenProject,
     search,
-    reporter?.id,
+    reporter?.id ?? undefined,
     open,
   );
 
   function pick(m: ReporterOption) {
     setOpen(false);
     // 본인이 넘기면 확인 — 넘긴 뒤에는 보고자 권한(내용 수정·삭제·보고자 바꾸기)이 새 보고자에게 간다.
-    if (reporter && reporter.id === edit.currentUserId) {
+    if (reporter && reporter.id !== null && reporter.id === edit.currentUserId) {
       setHandOver(m);
       return;
     }
@@ -170,7 +195,7 @@ function ReporterPicker({
           <PopoverTrigger asChild>
             <button
               type="button"
-              aria-label={labelWithValue('보고자 편집', reporter?.name ?? '알 수 없음')}
+              aria-label={labelWithValue('보고자 편집', shownName ?? '알 수 없음')}
               data-testid="reporter-picker-trigger"
               disabled={change.isPending}
               className={cn('absolute inset-0', INLINE_FIELD_CLASS)}

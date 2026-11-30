@@ -394,7 +394,7 @@ export function buildWorkflowTools(
       kind: 'read',
       description:
         'Project workflows (rows flag start triggers); with name: draft YAML, problems, published YAML if different. ' +
-        'YAML `name` optional, ignored; triggers: no key = defaults, [] = never starts.',
+        'YAML `name` optional, ignored; triggers: no key = defaults, [] = never starts; `on: schedule` = KST daily/weekly creates an issue then starts.',
       inputSchema: getWorkflowInput,
       async handler(args) {
         const { projectKey, name } = getWorkflowInput.parse(args);
@@ -433,7 +433,7 @@ export function buildWorkflowTools(
       name: 'validate_workflow',
       app: 'project',
       kind: 'read',
-      description: 'Checks workflow YAML (incl. triggers) unsaved; ok=false on any ERROR.',
+      description: 'Checks workflow YAML (incl. triggers, schedule) unsaved; ok=false on any ERROR.',
       inputSchema: validateWorkflowInput,
       async handler(args) {
         const { projectKey, yaml } = validateWorkflowInput.parse(args);

@@ -27,6 +27,8 @@ vi.mock('@/hooks/queries/useIssueTypes', () => ({
 // 같은 서랍의 「트리거」 절이 읽는 라벨·상태 목록은 이 파일의 관심 밖 — 네트워크 없이 비운다
 vi.mock('@/hooks/queries/useLabels', () => ({ useLabels: () => ({ data: [] }) }))
 vi.mock('@/hooks/queries/useProjectStatuses', () => ({ useProjectStatusList: () => [] }))
+// 「트리거」 절의 일정 담당자 후보(WP-2185)도 이 파일의 관심 밖 — 비운다
+vi.mock('@/hooks/queries/useProjectMembers', () => ({ useProjectMembers: () => ({ data: [] }) }))
 
 const YAML = `schema: genia/workflow@1
 name: 흐름

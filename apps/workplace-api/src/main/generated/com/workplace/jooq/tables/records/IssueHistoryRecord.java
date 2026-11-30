@@ -49,14 +49,16 @@ public class IssueHistoryRecord extends UpdatableRecordImpl<IssueHistoryRecord> 
     }
 
     /**
-     * Setter for <code>public.issue_history.actor_id</code>.
+     * Setter for <code>public.issue_history.actor_id</code>. 변경한 사용자. NULL 이면
+     * 시스템(워크플로우 일정 시작 등)
      */
     public void setActorId(Long value) {
         set(2, value);
     }
 
     /**
-     * Getter for <code>public.issue_history.actor_id</code>.
+     * Getter for <code>public.issue_history.actor_id</code>. 변경한 사용자. NULL 이면
+     * 시스템(워크플로우 일정 시작 등)
      */
     public Long getActorId() {
         return (Long) get(2);

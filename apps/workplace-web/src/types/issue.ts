@@ -154,7 +154,8 @@ export interface IssueResponse {
   milestoneId: number | null;
   // 마일스톤 이름 — 없으면 null (WP-307, AI 도구용).
   milestoneName?: string | null;
-  reporterId: number;
+  // 보고자 id — 워크플로우 일정이 만든 시스템 이슈(WP-2185)는 사람 보고자가 없어 null.
+  reporterId: number | null;
   // 보고자 요약 — 목록 응답이 싣는다(WP-270 보고자 열). 모르는 사용자면 서버가 생략하고, 롤링 배포 중 구버전 응답에도 없어 optional.
   reporter?: UserSummary | null;
   // 이슈가 속한 사이클 요약 — 목록 응답이 싣는다(WP-270 사이클 열). 구버전 응답엔 없어 optional.
@@ -265,10 +266,11 @@ export type IssueHistoryEventType =
 
 export interface IssueHistoryEntry {
   id: number;
-  actorId: number;
+  // 행위자 id — 시스템(워크플로우 일정, WP-2185)이 한 일이면 null.
+  actorId: number | null;
   actorName: string;
-  // HUMAN | AGENT. 타임라인에서 AGENT 행은 시각 구분.
-  actorKind: 'HUMAN' | 'AGENT';
+  // HUMAN | AGENT | SYSTEM. 타임라인에서 AGENT 행은 시각 구분. SYSTEM 은 사람 행이 없는 시스템 행위(WP-2185).
+  actorKind: 'HUMAN' | 'AGENT' | 'SYSTEM';
   eventType: IssueHistoryEventType;
   fromValue: string | null;
   toValue: string | null;
@@ -289,6 +291,34 @@ export interface IssueAiContext {
   blockers: IssueBlockerBadge[];
 }
 
+/**
+ * 시스템 주체 요약(WP-2185) — 서버 UserSummary.system(). 워크플로우 일정이 만든 이슈처럼 사람 보고자가 없을 때
+ * 상세 응답 reporter 에 실린다. 사람으로 가장하지 않으려고 id·username 이 없고 이름은 「시스템」이다.
+ */
+export interface SystemActorSummary {
+  id: null;
+  username: null;
+  name: string;
+  kind: 'SYSTEM';
+}
+
+/** 상세 응답의 보고자 — 사람·AI 요약 또는 시스템 요약(WP-2185). */
+export type IssueReporter = UserSummary | SystemActorSummary;
+
+/** 워크플로우 일정이 만든 이슈의 출처(WP-2185) — 정의가 지워져도 만들 때의 이름 사본은 남는다(workflowId 는 null). */
+export interface IssueScheduleSource {
+  workflowId: number | null;
+  workflowName: string;
+}
+
+/** 시스템 주체의 화면 이름 — 서버 UserSummary.SYSTEM_NAME 과 같다(WP-2185). 목록 응답처럼 요약 없이 reporterId 만 비어 올 때 쓴다. */
+export const SYSTEM_ACTOR_NAME = '시스템';
+
+/** 시스템 보고자인지 — 사람 카드·아바타를 그리지 않고 「시스템」으로 보인다(WP-2185). */
+export function isSystemReporter(r: IssueReporter | null | undefined): r is SystemActorSummary {
+  return r?.kind === 'SYSTEM';
+}
+
 export interface IssueDetailResponse {
   summary: IssueResponse;
   body: string | null;
@@ -306,7 +336,10 @@ export interface IssueDetailResponse {
   // 코멘트 작성 가능(WP-1495) — 멤버, 또는 OPEN 프로젝트가 비멤버 댓글을 허용한 경우. 구버전 서버는 undefined(작성 가능으로 둔다).
   viewerCanComment?: boolean;
   // 보고자(만든 사람) 요약 (WP-272) — 사용자 행이 없으면 null. 구버전 서버(롤링 배포 중)는 undefined 일 수 있다.
-  reporter?: UserSummary | null;
+  // 워크플로우 일정이 만든 이슈는 시스템 요약(kind SYSTEM, WP-2185).
+  reporter?: IssueReporter | null;
+  // 워크플로우 일정이 만든 이슈의 출처(WP-2185) — 일정이 만들지 않았거나 구버전 서버면 없음·null.
+  scheduleSource?: IssueScheduleSource | null;
   // 보고자를 바꿀 수 있는지(WP-944) — 프로젝트 OWNER·ADMIN 또는 지금 보고자. 구버전 서버는 undefined(읽기 전용으로 둔다).
   viewerCanChangeReporter?: boolean;
   // 유형 변경 응답 전용(WP-2097) — 이번 변경으로 상위가 바뀌었을 때 옛 상위 키(안 바뀌었으면 null·없음).

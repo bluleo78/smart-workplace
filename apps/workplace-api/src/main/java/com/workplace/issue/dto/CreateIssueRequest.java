@@ -30,7 +30,7 @@ import java.util.List;
  * <p>WP-1038: parentKey 는 부모 이슈 키 — 일반 이슈가 다른 프로젝트 에픽을 부모로 둘 때 쓴다(하위 태스크·개인 프로젝트는 불가).
  */
 public record CreateIssueRequest(
-    @NotBlank(message = "이슈 제목을 입력해 주세요") @Size(max = 200) String title,
+    @NotBlank(message = "이슈 제목을 입력해 주세요") @Size(max = IssueTextLimits.TITLE_MAX) String title,
     @Size(max = IssueTextLimits.BODY_MAX) String body,
     @Pattern(regexp = IssuePriorities.REGEX) String priority,
     LocalDate dueDate,

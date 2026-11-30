@@ -176,6 +176,7 @@ import com.workplace.jooq.tables.Workflow.WorkflowPath;
 import com.workplace.jooq.tables.WorkflowMoveIdempotency.WorkflowMoveIdempotencyPath;
 import com.workplace.jooq.tables.WorkflowRun.WorkflowRunPath;
 import com.workplace.jooq.tables.WorkflowRunEvent.WorkflowRunEventPath;
+import com.workplace.jooq.tables.WorkflowScheduleOccurrence.WorkflowScheduleOccurrencePath;
 import com.workplace.jooq.tables.WorkflowVersion.WorkflowVersionPath;
 import com.workplace.jooq.tables.WorkspaceAssistant.WorkspaceAssistantPath;
 import com.workplace.jooq.tables.records.TenantRecord;
@@ -2543,6 +2544,19 @@ public class Tenant extends TableImpl<TenantRecord> {
             _workflowRun = new WorkflowRunPath(this, null, Keys.WORKFLOW_RUN__WORKFLOW_RUN_TENANT_ID_FKEY.getInverseKey());
 
         return _workflowRun;
+    }
+
+    private transient WorkflowScheduleOccurrencePath _workflowScheduleOccurrence;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.workflow_schedule_occurrence</code> table
+     */
+    public WorkflowScheduleOccurrencePath workflowScheduleOccurrence() {
+        if (_workflowScheduleOccurrence == null)
+            _workflowScheduleOccurrence = new WorkflowScheduleOccurrencePath(this, null, Keys.WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_TENANT_ID_FKEY.getInverseKey());
+
+        return _workflowScheduleOccurrence;
     }
 
     private transient WorkflowPath _workflow;

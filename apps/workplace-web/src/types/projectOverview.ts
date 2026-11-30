@@ -109,9 +109,17 @@ export interface ProjectOverviewWorkload {
   others: { people: number; issues: number }
 }
 
+/**
+ * 최근 활동의 주체 — 사람·AI 이거나, 행위자 없는 이력(워크플로우 일정 등)의 시스템 주체(WP-2185: id null, kind SYSTEM, 이름 「시스템」).
+ * 아바타를 그리지 않는 곳이라 담당자 타입(ProjectOverviewUser)과 나눠 id 를 비울 수 있게 한다.
+ */
+export type ProjectActivityActor =
+  | ProjectOverviewUser
+  | { id: null; name: string; kind: 'SYSTEM'; active: boolean }
+
 /** 최근 활동 한 묶음 — 같은 사람·같은 종류가 이어진 이력. 서버는 1건일 때만 issue 를 싣는다(여러 건이면 null). 묶음은 서버가 6개까지 준다. */
 export interface ProjectActivityGroup {
-  actor: ProjectOverviewUser
+  actor: ProjectActivityActor
   eventType: string
   count: number
   latestAt: string

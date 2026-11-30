@@ -12,5 +12,8 @@ public final class IssueTextLimits {
   /** 이슈 본문·코멘트 본문 최대 길이(글자 수). */
   public static final int BODY_MAX = 50_000;
 
+  /** 이슈 제목 최대 길이(글자 수) — 생성·수정 요청 검증과 시스템 생성(워크플로우 일정, WP-2185) 제목 상한이 같은 값을 쓴다. */
+  public static final int TITLE_MAX = 200;
+
   private IssueTextLimits() {}
 }

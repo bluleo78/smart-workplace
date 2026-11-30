@@ -272,8 +272,8 @@ export function problemField(
     if (where.area === 'start') return { field: 'startSteps', startIndex: where.index }
     return conditionAt(where) ?? { field: 'header' }
   }
-  // 트리거 문제(START_TRIGGER*·START_TRIGGERS_EMPTY, WP-2182)는 「트리거」 절로 — 줄이 triggers[i] 안이면 그 줄
-  if (code.startsWith('START_TRIGGER')) {
+  // 트리거 문제(START_TRIGGER*·START_TRIGGERS_EMPTY, WP-2182)와 일정 트리거 문제(SCHEDULE_*, WP-2185)는 「트리거」 절로 — 줄이 triggers[i] 안이면 그 줄
+  if (code.startsWith('START_TRIGGER') || code.startsWith('SCHEDULE_')) {
     const where = lineArea()
     return { field: 'triggers', triggerIndex: where?.area === 'triggers' ? where.index : undefined }
   }

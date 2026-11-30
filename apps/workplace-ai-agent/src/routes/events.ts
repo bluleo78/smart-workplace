@@ -22,8 +22,12 @@ const envelopeSchema = z.object({
   payload: z.unknown(),
 });
 
-/** 행위자(actor) 종류 → 기록의 주체 종류. AGENT 만 AGENT, 그 밖은 USER. */
-function actorCtx(actor: { id: number; kind: string }): Pick<AiRunContext, 'actorType' | 'actorId'> {
+/**
+ * 행위자(actor) 종류 → 기록의 주체 종류. AGENT 만 AGENT, 시스템 주체(WP-2185 — 워크플로우 일정이 시작한 실행 등)는 사람이 아닌
+ * 자동 실행이므로 AUTO(주체 id 없음), 그 밖은 USER. 시스템 주체는 스키마상 id 가 늘 null 이라 id 없음 하나로 가른다.
+ */
+function actorCtx(actor: { id: number | null; kind: string }): Pick<AiRunContext, 'actorType' | 'actorId'> {
+  if (actor.id == null) return { actorType: 'AUTO' };
   return { actorType: actor.kind === 'AGENT' ? 'AGENT' : 'USER', actorId: actor.id };
 }
 

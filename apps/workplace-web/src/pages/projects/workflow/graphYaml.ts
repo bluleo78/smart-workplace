@@ -1142,8 +1142,34 @@ export function moveStartStep(yaml: string, index: number, dir: -1 | 1): string 
 
 // ───── 트리거(WP-2182) ─────
 
-/** 워크플로우를 시작하는 사건 종류 — 서버 triggers[].on 값과 같다. */
-export type TriggerKind = 'manual' | 'assigned' | 'issueCreated' | 'labelAdded' | 'statusChanged'
+/** 워크플로우를 시작하는 사건 종류 — 서버 triggers[].on 값과 같다. schedule 은 정한 KST 시각에 이슈를 만들어 시작한다(WP-2185). */
+export type TriggerKind = 'manual' | 'assigned' | 'issueCreated' | 'labelAdded' | 'statusChanged' | 'schedule'
+
+/** 일정 주기 — 서버 schedule.frequency 값(매일·매주). */
+export type ScheduleFrequency = 'daily' | 'weekly'
+
+/** ISO 요일 — 서버 schedule.daysOfWeek 값. 순서는 화면·YAML 에 적는 차례(월→일)다. */
+export const WEEKDAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'] as const
+export type Weekday = (typeof WEEKDAYS)[number]
+
+/** 요일 한 글자 이름 — 요일 단추와 접힌 줄 요약(「매주 월·금」)이 같이 쓴다. */
+export const WEEKDAY_LABEL: Record<Weekday, string> = {
+  MONDAY: '월', TUESDAY: '화', WEDNESDAY: '수', THURSDAY: '목', FRIDAY: '금', SATURDAY: '토', SUNDAY: '일',
+}
+
+/**
+ * 일정 트리거의 설정(WP-2185) — YAML `schedule` 맵을 그대로 옮긴 값. 키 이름은 서버 계약(Task 1)과 같다.
+ * 적힌 값을 그대로 담아(모르는 주기·요일 글자도) 화면이 지금 값을 보이고, 검사는 서버가 한다.
+ */
+export interface TriggerSchedule {
+  frequency?: string
+  /** KST 시각 HH:mm */
+  time?: string
+  /** 매주 일정의 요일(매일이면 빈 목록) */
+  daysOfWeek: string[]
+  /** 만들 이슈의 양식 — 제목 틀(#번호·(날짜) 치환)·유형 이름은 필수, 상위 이슈 키·담당자 username 은 선택 */
+  issueTemplate: { title?: string; type?: string; parentIssueKey?: string; assigneeUsername?: string }
+}
 
 /** 트리거 한 줄 — YAML 최상위 `triggers` 의 index 번째 항목(implicit 이면 기본 둘의 자리 번호). */
 export interface WorkflowTrigger {
@@ -1153,9 +1179,13 @@ export interface WorkflowTrigger {
   type?: string
   label?: string
   status?: string
+  /** 일정 트리거의 설정(on: schedule 일 때만, WP-2185) */
+  schedule?: TriggerSchedule
 }
 
-const TRIGGER_KINDS: readonly TriggerKind[] = ['manual', 'assigned', 'issueCreated', 'labelAdded', 'statusChanged']
+const TRIGGER_KINDS: readonly TriggerKind[] = ['manual', 'assigned', 'issueCreated', 'labelAdded', 'statusChanged', 'schedule']
+/** + 트리거 가 차례로 고르는 종류 — 일정은 이슈 양식을 채워야 해 자동으로 고르지 않고 종류 칸에서 고른다. */
+const AUTO_TRIGGER_KINDS: readonly TriggerKind[] = ['manual', 'assigned', 'issueCreated', 'labelAdded', 'statusChanged']
 /** 종류별로 쓸 수 있는 거르기 키 — 종류를 바꿀 때 여기에 없는 키는 지운다. */
 const TRIGGER_FILTER_KEYS: Record<TriggerKind, readonly string[]> = {
   manual: [],
@@ -1163,6 +1193,7 @@ const TRIGGER_FILTER_KEYS: Record<TriggerKind, readonly string[]> = {
   issueCreated: ['type', 'label'],
   labelAdded: ['label'],
   statusChanged: ['status'],
+  schedule: [],
 }
 const ALL_FILTER_KEYS = ['role', 'type', 'label', 'status'] as const
 /** triggers 키가 없을 때 서버가 쓰는 기본 — 수동 시작 + 담당 지정. */
@@ -1207,7 +1238,28 @@ function triggerFrom(item: unknown, index: number): WorkflowTrigger | null {
     const s = scalarText(item.get(k, true))
     if (s !== undefined && s !== '') t[k] = s
   }
+  if (on === 'schedule') t.schedule = scheduleFrom(item.get('schedule', true))
   return t
+}
+
+/** 일정 설정 맵을 읽는다 — 맵이 아니면(없음 포함) 빈 설정. 글이 아닌 값은 건너뛴다(서버 검사가 알린다). */
+function scheduleFrom(node: unknown): TriggerSchedule {
+  const s: TriggerSchedule = { daysOfWeek: [], issueTemplate: {} }
+  if (!isMap(node)) return s
+  const frequency = scalarText(node.get('frequency', true))
+  if (frequency !== undefined) s.frequency = frequency
+  const time = scalarText(node.get('time', true))
+  if (time !== undefined) s.time = time
+  const days = node.get('daysOfWeek', true)
+  if (isSeq(days)) s.daysOfWeek = days.items.map(scalarText).filter((d): d is string => d !== undefined)
+  const tpl = node.get('issueTemplate', true)
+  if (isMap(tpl)) {
+    for (const k of ['title', 'type', 'parentIssueKey', 'assigneeUsername'] as const) {
+      const v = scalarText(tpl.get(k, true))
+      if (v !== undefined) s.issueTemplate[k] = v
+    }
+  }
+  return s
 }
 
 /**
@@ -1277,6 +1329,19 @@ export function updateTrigger(
     if (patch.kind !== undefined) {
       item.set('on', patch.kind)
       for (const k of ALL_FILTER_KEYS) if (!TRIGGER_FILTER_KEYS[patch.kind].includes(k)) item.delete(k)
+      // 일정으로 바꾸면 기본 일정을 적고(설정 없는 일정은 서버 검사 오류), 다른 종류로 바꾸면 일정 설정을 지운다(SCHEDULE_UNEXPECTED)
+      if (patch.kind === 'schedule') {
+        if (!isMap(item.get('schedule', true))) {
+          // 중첩 맵이 한 줄(`{ on: schedule, schedule: { … } }`)에 몰리지 않게 항목을 새 블록 맵으로 갈아 끼운다 —
+          // 원문 병합은 원래 흐름 항목의 자리를 흐름으로 다시 쓰므로 플래그만 바꿔서는 블록이 되지 않는다
+          const block = blockMapNode(doc)
+          for (const pair of item.items) block.items.push(pair)
+          block.set('schedule', defaultSchedule(doc))
+          seq!.items[index] = block
+        }
+      } else {
+        item.delete('schedule')
+      }
     }
     for (const k of ALL_FILTER_KEYS) {
       const v = patch[k]
@@ -1298,9 +1363,132 @@ export function removeTrigger(yaml: string, index: number): string {
   })
 }
 
-/** 아직 목록에 없는 첫 종류(manual→assigned→issueCreated→labelAdded→statusChanged), 모두 있으면 issueCreated. */
+/** 아직 목록에 없는 첫 종류(manual→assigned→issueCreated→labelAdded→statusChanged), 모두 있으면 issueCreated. 일정은 고르지 않는다. */
 export function nextTriggerKind(triggers: readonly WorkflowTrigger[]): TriggerKind {
-  return TRIGGER_KINDS.find((k) => !triggers.some((t) => t.kind === k)) ?? 'issueCreated'
+  return AUTO_TRIGGER_KINDS.find((k) => !triggers.some((t) => t.kind === k)) ?? 'issueCreated'
+}
+
+/** 일정으로 바꿀 때 적는 기본 일정 — 매일 09:00, 날짜가 붙는 제목 틀. 유형은 프로젝트마다 달라 부르는 쪽이 채운다. */
+const DEFAULT_SCHEDULE_TIME = '09:00'
+const DEFAULT_SCHEDULE_TITLE = '정기 작업 (날짜)'
+
+/**
+ * 시각 스칼라 — 늘 작은따옴표로 적는다. 따옴표 없는 `10:30` 은 YAML 1.1 파서가 60진수 숫자(630)로 읽을 수 있어
+ * 서버·다른 도구가 다르게 읽지 않게 글로 못박는다(계약 예도 `time: '08:05'`).
+ */
+function timeScalar(time: string): Scalar {
+  const s = new Scalar(time)
+  s.type = Scalar.QUOTE_SINGLE
+  return s
+}
+
+function blockMapNode(doc: Document): YAMLMap {
+  const m = doc.createNode({}) as YAMLMap
+  m.flow = false
+  return m
+}
+
+function defaultSchedule(doc: Document): YAMLMap {
+  const m = blockMapNode(doc)
+  m.set('frequency', 'daily')
+  m.set('time', timeScalar(DEFAULT_SCHEDULE_TIME))
+  const tpl = blockMapNode(doc)
+  tpl.set('title', DEFAULT_SCHEDULE_TITLE)
+  m.set('issueTemplate', tpl)
+  return m
+}
+
+/** 일정 칸 고치기(WP-2185) — 선택 칸(상위 이슈·담당자)은 null·'' 이면 키를 지운다. */
+export interface SchedulePatch {
+  frequency?: ScheduleFrequency
+  time?: string
+  daysOfWeek?: readonly string[]
+  title?: string
+  type?: string
+  parentIssueKey?: string | null
+  assigneeUsername?: string | null
+}
+
+/** 요일을 월→일 차례로 맞추고 겹친 값을 뺀다(모르는 글자는 뒤에 그대로 둔다). */
+function orderedDays(days: readonly string[]): string[] {
+  const uniq = [...new Set(days)]
+  const rank = (d: string) => {
+    const i = (WEEKDAYS as readonly string[]).indexOf(d)
+    return i < 0 ? WEEKDAYS.length : i
+  }
+  return uniq.sort((a, b) => rank(a) - rank(b))
+}
+
+/**
+ * index 번째 일정 트리거의 설정을 고친다(WP-2185) — 키는 서버 계약 그대로(schedule.frequency·time·daysOfWeek·issueTemplate.*).
+ * 일정이 아닌 줄·없는 줄이면 그대로 돌려준다. 매주로 바꿨는데 요일이 없으면 월요일을 채우고, 매일로 바꾸면 요일 목록을 지운다
+ * (서버 검사: 매주는 요일 하나 이상, 매일은 요일 없음). 항목의 주석·모르는 키는 그대로 둔다.
+ */
+export function updateTriggerSchedule(yaml: string, index: number, patch: SchedulePatch): string {
+  return editDoc(yaml, (doc) => {
+    const item = triggerSeq(doc)?.items[index]
+    if (!isMap(item) || scalarText(item.get('on', true)) !== 'schedule') return false
+    const found: unknown = item.get('schedule', true)
+    let s: YAMLMap
+    if (isMap(found)) {
+      s = found
+    } else {
+      item.flow = false
+      s = blockMapNode(doc)
+      item.set('schedule', s)
+    }
+    const setDays = (days: readonly string[]) => {
+      const seq = doc.createNode(orderedDays(days)) as YAMLSeq
+      seq.flow = true
+      if (s.has('daysOfWeek')) {
+        s.set('daysOfWeek', seq)
+        return
+      }
+      // 새로 적을 때는 계약 예처럼 시각 바로 뒤에 둔다(주기·시각·요일·양식 차례로 읽히게)
+      const at = s.items.findIndex((p) => isScalar(p.key) && p.key.value === 'time')
+      const pair = doc.createPair('daysOfWeek', seq)
+      if (at >= 0) s.items.splice(at + 1, 0, pair)
+      else s.items.push(pair)
+    }
+    if (patch.frequency !== undefined) {
+      s.set('frequency', patch.frequency)
+      if (patch.frequency === 'daily') s.delete('daysOfWeek')
+      else if (patch.daysOfWeek === undefined) {
+        const cur: unknown = s.get('daysOfWeek', true)
+        if (!isSeq(cur) || cur.items.length === 0) setDays(['MONDAY'])
+      }
+    }
+    if (patch.daysOfWeek !== undefined) setDays(patch.daysOfWeek)
+    if (patch.time !== undefined) s.set('time', timeScalar(patch.time))
+    const tplKeys = ['title', 'type', 'parentIssueKey', 'assigneeUsername'] as const
+    if (tplKeys.some((k) => patch[k] !== undefined)) {
+      const foundTpl: unknown = s.get('issueTemplate', true)
+      let t: YAMLMap
+      if (isMap(foundTpl)) {
+        t = foundTpl
+      } else {
+        t = blockMapNode(doc)
+        s.set('issueTemplate', t)
+      }
+      // 제목·유형은 필수 키라 빈 값도 그대로 적는다(지우면 스키마 오류가 칸 밖에 뜬다 — 비운 칸은 서버 검사가 그 줄에 알린다)
+      if (patch.title !== undefined) t.set('title', patch.title)
+      if (patch.type !== undefined) t.set('type', patch.type)
+      for (const k of ['parentIssueKey', 'assigneeUsername'] as const) {
+        const v = patch[k]
+        if (v === undefined) continue
+        if (v === null || v.trim() === '') t.delete(k)
+        else t.set(k, v.trim())
+      }
+    }
+  })
+}
+
+/** 일정 요약 「매일 01:00」·「매주 월·금 08:05」 — 모르는 주기는 시각만, 시각이 없으면 주기만. */
+function scheduleSummary(s: TriggerSchedule): string {
+  const when = s.frequency === 'daily' ? '매일'
+    : s.frequency === 'weekly' ? ['매주', s.daysOfWeek.map((d) => WEEKDAY_LABEL[d as Weekday] ?? d).join('·')].filter(Boolean).join(' ')
+    : ''
+  return [when, s.time ?? ''].filter(Boolean).join(' ')
 }
 
 const TRIGGER_KIND_LABEL: Record<TriggerKind, string> = {
@@ -1309,6 +1497,7 @@ const TRIGGER_KIND_LABEL: Record<TriggerKind, string> = {
   issueCreated: '이슈 생성',
   labelAdded: '라벨 추가',
   statusChanged: '상태 변경',
+  schedule: '일정',
 }
 
 /** 접힌 줄 문구 「종류 · 값」 — 거르기 값이 없으면 종류만. roleName 으로 역할 키를 이름으로 바꿔 보인다. */
@@ -1318,6 +1507,10 @@ export function triggerSummary(t: WorkflowTrigger, roleName?: (key: string) => s
   if (t.kind === 'issueCreated') parts.push(...[t.type, t.label].filter((x): x is string => !!x))
   if (t.kind === 'labelAdded' && t.label) parts.push(t.label)
   if (t.kind === 'statusChanged' && t.status) parts.push(t.status)
+  if (t.kind === 'schedule' && t.schedule) {
+    const when = scheduleSummary(t.schedule)
+    if (when) parts.push(when)
+  }
   return parts.join(' · ')
 }
 

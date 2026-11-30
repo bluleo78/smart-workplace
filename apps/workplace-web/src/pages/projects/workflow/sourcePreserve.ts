@@ -50,6 +50,16 @@ function jsValue(node: unknown): unknown {
 }
 
 /**
+ * 다시 쓸 잎 값 — 편집이 따옴표 스타일을 정해 둔 글 스칼라(예: 일정 시각 `'10:30'`, WP-2185)는 노드째 직렬화해 따옴표를 지킨다.
+ * 평범한 JS 값으로 바꾸면 따옴표가 빠져 YAML 1.1 파서(서버 SnakeYAML)가 `10:30` 을 60진수 숫자로 읽는다.
+ * 그 밖의 값은 예전처럼 평범한 JS 값으로 쓴다.
+ */
+function leafValue(node: unknown): unknown {
+  if (isScalar(node) && typeof node.value === 'string' && (node.type === 'QUOTE_SINGLE' || node.type === 'QUOTE_DOUBLE')) return node
+  return jsValue(node)
+}
+
+/**
  * 깊이 비교 공통 본체 — {@link sameValue}·{@link sameContent} 가 ordered 만 바꿔 쓴다.
  * ordered 는 맵의 키 **순서**까지 같은 값으로 보는지다(배열 순서는 어느 쪽이든 비교한다).
  * 안 갈라 쓰면 두 함수가 한 글자씩 어긋나는 사고가 나기 쉽다(WP-2040 팀장 재반려 Minor 6).
@@ -384,7 +394,7 @@ function placeAdded(out: string, column: number, text: string, dash: boolean, eo
 function emitLeaf(src: string, bVal: unknown, aVal: unknown): string {
   const range = rangeOf(bVal)
   const orig = range ? src.slice(range[0], range[1]) : ''
-  const value = jsValue(aVal)
+  const value = leafValue(aVal)
   // 흐름 스타일 자리(원문이 `{`·`[` 로 시작하는 한 줄 묶음)는 한 줄로 다시 쓴다.
   // 블록 자리(중간에 `{` 가 섞인 글자·여러 줄 포함)는 키 줄 아래 한 단계로 다시 쓴다 —
   // 값 시작 열(`key: ` 뒤 칸)로 들여쓰면 `instructions: |` 본문이 18칸으로 밀린다(WP-2040 리뷰 1).
@@ -524,7 +534,7 @@ function isFlowNode(node: unknown): boolean {
 
 /** 흐름 스타일 항목 한 줄 — `key: { … }`·`key: [ … ]` 를 한 줄로 쓰고(문자열·중첩 값 포함), 짝을 감싼 바깥 `{ }` 는 쓰지 않으니 벗긴다. */
 function flowEntry(key: string, value: unknown): string {
-  const text = unpadInline(stringify(new Map([[key, jsValue(value)]]), flowOpts(value))).trim()
+  const text = unpadInline(stringify(new Map([[key, leafValue(value)]]), flowOpts(value))).trim()
   return text.startsWith('{') && text.endsWith('}') ? text.slice(1, -1).trim() : text
 }
 
@@ -551,7 +561,7 @@ function containerEntry(key: string, value: unknown): string {
  */
 function blockEntry(key: string, value: unknown): string {
   if (isMap(value) || isSeq(value)) return containerEntry(key, value)
-  return stringify(new Map([[key, jsValue(value)]]), { lineWidth: 0 })
+  return stringify(new Map([[key, leafValue(value)]]), { lineWidth: 0 })
 }
 
 /**
@@ -930,9 +940,17 @@ function emitSeq(src: string, bSeq: YAMLSeq, aSeq: YAMLSeq, path: (string | numb
       out += headPart + src.slice(region.start, region.end)
       continue
     }
-    const mid = emitValue(src, bv, aSeq.items[n], [...path, n], hints)
+    const an = aSeq.items[n]
+    // 편집이 흐름 항목(`- { on: manual }`)을 새 블록 맵으로 갈아 끼웠다(일정 트리거, WP-2185) — 원래 흐름 자리에 다시 쓰면
+    // 중첩 맵까지 한 줄에 몰리므로, 그 항목만 노드 표기(블록·따옴표 유지)로 새로 세운다. 위 주석 줄(머리)은 남긴다.
+    if (isMap(an) && an.flow !== true && !rangeOf(an) && isFlowNode(bv)) {
+      const body = stringify(an, { lineWidth: 0, flowCollectionPadding: false }).replace(/\n$/, '')
+      out = placeAdded(out + headPart + src.slice(region.start, lineStartOf(src, bRange[0])), columnOf(src, bRange[0]), body, true, eolOf(src))
+      continue
+    }
+    const mid = emitValue(src, bv, an, [...path, n], hints)
     if (mid === null) return null
-    out += headPart + src.slice(region.start, valueStart(src, bv, aSeq.items[n], bRange)) + mid + src.slice(bRange[1], region.end)
+    out += headPart + src.slice(region.start, valueStart(src, bv, an, bRange)) + mid + src.slice(bRange[1], region.end)
   }
   return out
 }

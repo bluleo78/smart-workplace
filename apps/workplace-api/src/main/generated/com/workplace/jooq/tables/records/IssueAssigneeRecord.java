@@ -49,14 +49,16 @@ public class IssueAssigneeRecord extends UpdatableRecordImpl<IssueAssigneeRecord
     }
 
     /**
-     * Setter for <code>public.issue_assignee.assigned_by</code>.
+     * Setter for <code>public.issue_assignee.assigned_by</code>. 담당을 지정한 사용자.
+     * NULL 이면 시스템(워크플로우 일정 시작 등)
      */
     public void setAssignedBy(Long value) {
         set(2, value);
     }
 
     /**
-     * Getter for <code>public.issue_assignee.assigned_by</code>.
+     * Getter for <code>public.issue_assignee.assigned_by</code>. 담당을 지정한 사용자.
+     * NULL 이면 시스템(워크플로우 일정 시작 등)
      */
     public Long getAssignedBy() {
         return (Long) get(2);

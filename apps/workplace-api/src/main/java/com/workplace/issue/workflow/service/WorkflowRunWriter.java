@@ -125,9 +125,11 @@ class WorkflowRunWriter {
    *
    * <p>add 는 지금 담당이 아닌 사람, remove 는 지금 담당인 사람만 넘긴다(부르는 쪽이 지금 담당 C 로 계산) — 그래서 이 판정이 {@code
    * applyWorkflowChange} 의 실제 diff 와 같고, 둘은 겹치지 않는다.
+   *
+   * @param actorId 바꾼 사람 — 시스템 시작(일정 트리거, WP-2185)이면 null 이라 담당 지정자·이력 행위자가 비어 「시스템」으로 남는다
    */
   void applyAssignees(
-      long actorId, ProjectRow project, IssueRow issue, Set<Long> add, Set<Long> remove) {
+      Long actorId, ProjectRow project, IssueRow issue, Set<Long> add, Set<Long> remove) {
     if (add.isEmpty() && remove.isEmpty()) {
       changeNotifier.updatedWithoutTouch(project, issue.number(), issue.id(), actorId);
       return;
@@ -162,7 +164,7 @@ class WorkflowRunWriter {
       List<Long> stopWorkflowAssigned,
       List<Long> failedAssignees,
       List<Long> failedWorkflowAssigned,
-      long actorId,
+      Long actorId,
       Instant now,
       Set<Long> notifiedIds,
       boolean retry) {
@@ -180,7 +182,7 @@ class WorkflowRunWriter {
         List<Long> stopWorkflowAssigned,
         List<Long> failedAssignees,
         List<Long> failedWorkflowAssigned,
-        long actorId,
+        Long actorId,
         Instant now,
         Set<Long> notifiedIds) {
       this(
@@ -214,7 +216,7 @@ class WorkflowRunWriter {
         List<Long> stopWorkflowAssigned,
         List<Long> failedAssignees,
         List<Long> failedWorkflowAssigned,
-        long actorId,
+        Long actorId,
         Instant now) {
       this(
           runId,

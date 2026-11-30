@@ -73,9 +73,10 @@ public class IssueAssignee extends TableImpl<IssueAssigneeRecord> {
     public final TableField<IssueAssigneeRecord, Long> USER_ID = createField(DSL.name("user_id"), SQLDataType.BIGINT.nullable(false), this, "");
 
     /**
-     * The column <code>public.issue_assignee.assigned_by</code>.
+     * The column <code>public.issue_assignee.assigned_by</code>. 담당을 지정한 사용자.
+     * NULL 이면 시스템(워크플로우 일정 시작 등)
      */
-    public final TableField<IssueAssigneeRecord, Long> ASSIGNED_BY = createField(DSL.name("assigned_by"), SQLDataType.BIGINT.nullable(false), this, "");
+    public final TableField<IssueAssigneeRecord, Long> ASSIGNED_BY = createField(DSL.name("assigned_by"), SQLDataType.BIGINT, this, "담당을 지정한 사용자. NULL 이면 시스템(워크플로우 일정 시작 등)");
 
     /**
      * The column <code>public.issue_assignee.created_at</code>.

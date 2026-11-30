@@ -10,6 +10,7 @@ import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.PROJECT_VERSION;
 import static com.workplace.jooq.Tables.USER;
 
+import com.workplace.global.dto.UserSummary;
 import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.issue.dto.IssueDueWindow;
 import com.workplace.issue.dto.IssueStatuses;
@@ -59,6 +60,13 @@ public class ProjectOverviewRepository {
       List.of(USER.ID, USER.NAME, USER.KIND, ACTIVE);
 
   private final DSLContext dsl;
+
+  /**
+   * 행위자 없는 이력의 주체 — 사용자 행이 없는 시스템(WP-2185). 이름·종류는 이슈 이력·홈 최근 활동과 같은 {@link
+   * UserSummary#actorName}·{@link UserSummary#actorKind} 규칙으로 채우고, 비활성으로 그리지 않게 active 는 참.
+   */
+  private static final Person SYSTEM_PERSON =
+      new Person(null, UserSummary.actorName(null, null), UserSummary.actorKind(null, null), true);
 
   /** {@link #PERSON_FIELDS} 로 읽은 행 → 사람. */
   private static Person person(Record r) {
@@ -448,16 +456,22 @@ public class ProjectOverviewRepository {
 
   /**
    * 프로젝트 이슈의 최근 이력 — 시각 내림차순(같으면 id 큰 순) limit 건. 삭제된 이슈 이력은 뺀다. 최근 활동은 작업 범위와 상관없이 모든 유형(에픽·하위 작업
-   * 포함)을 본다 — 「무슨 일이 있었나」라서. 행위자 없는 행은 사람 정보를 그릴 수 없어 뺀다.
+   * 포함)을 본다 — 「무슨 일이 있었나」라서. 행위자 없는 행(워크플로우 일정 등 시스템이 한 일, WP-2185)도 「시스템」 주체로 싣는다 — 이슈 이력
+   * 목록(IssueHistoryRepository)과 같은 규칙.
    */
   public List<HistoryRow> recentHistory(long projectId, int limit) {
     return dsl.select(
             personAnd(
-                ISSUE_HISTORY.EVENT_TYPE, ISSUE_HISTORY.CREATED_AT, ISSUE.NUMBER, ISSUE.TITLE))
+                ISSUE_HISTORY.ACTOR_ID,
+                ISSUE_HISTORY.EVENT_TYPE,
+                ISSUE_HISTORY.CREATED_AT,
+                ISSUE.NUMBER,
+                ISSUE.TITLE))
         .from(ISSUE_HISTORY)
         .join(ISSUE)
         .on(ISSUE.ID.eq(ISSUE_HISTORY.ISSUE_ID))
-        .join(USER)
+        // 행위자가 없는(시스템이 한) 이력도 보이도록 바깥 조인한다.
+        .leftJoin(USER)
         .on(USER.ID.eq(ISSUE_HISTORY.ACTOR_ID))
         .leftJoin(MEMBERSHIP)
         .on(joinMembership())
@@ -467,7 +481,7 @@ public class ProjectOverviewRepository {
         .fetch(
             r ->
                 new HistoryRow(
-                    person(r),
+                    r.get(ISSUE_HISTORY.ACTOR_ID) == null ? SYSTEM_PERSON : person(r),
                     r.get(ISSUE_HISTORY.EVENT_TYPE),
                     r.get(ISSUE_HISTORY.CREATED_AT),
                     r.get(ISSUE.NUMBER),

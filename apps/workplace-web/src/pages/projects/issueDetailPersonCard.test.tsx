@@ -14,7 +14,7 @@ import { renderScreen } from '@/test/renderScreen'
 import type { UserSummary } from '@/types/user'
 
 import { createChatMessage, createChatThread } from '../../../e2e/factories/chat.factory'
-import { createComment, createIssue, createIssueDetail } from '../../../e2e/factories/issue.factory'
+import { createComment, createHistoryEntry, createIssue, createIssueDetail } from '../../../e2e/factories/issue.factory'
 import { systemTypes } from '../../../e2e/factories/issueType.factory'
 import { createAgentMember, createMember } from '../../../e2e/factories/project.factory'
 
@@ -220,5 +220,38 @@ describe('이슈 상세 밖 — 맡길 곳이 없으면 「일 맡기기」를 �
     expect(within(card).getByText(HUMAN.username)).toBeInTheDocument()
     await view.user.click(await within(card).findByRole('button', { name: '일정 잡기' }))
     await waitFor(() => expect(view.location()).toBe(`/calendar?new=true&attendee=${HUMAN.username}`))
+  })
+})
+
+describe('이슈 상세 — 워크플로우 일정이 만든 이슈의 보고자 (WP-2185)', () => {
+  /** 보고자가 없는(reporterId null) 시스템 이슈 — 상세 응답은 SYSTEM 요약과 일정 출처를 싣는다. 시스템이 남긴 이력(행위자 null)도 있다. */
+  async function openScheduled({ canChangeReporter = false, source = { workflowId: 3, workflowName: '주간 점검 흐름' } as { workflowId: number | null; workflowName: string } | null } = {}) {
+    const detail = createIssueDetail({
+      summary: createIssue({ id: 1, number: 1, projectKey: KEY, title: '주간 점검 #1 (2026-11-30)', reporterId: null, reporter: null }),
+      reporter: { id: null, username: null, name: '시스템', kind: 'SYSTEM' },
+      scheduleSource: source,
+      viewerCanChangeReporter: canChangeReporter,
+      history: [createHistoryEntry({ id: 71, actorId: null, actorName: '시스템', actorKind: 'SYSTEM' })],
+    })
+    return openIssueDetailScreen({
+      key: KEY,
+      detail,
+      members: [createMember({ userId: 1, username: 'testuser', name: '테스트 사용자', role: 'OWNER' })],
+      handlers: cardHandlers,
+    })
+  }
+
+  test('보고자 칸에 「시스템 · 워크플로우 이름」이 보이고 사람 카드 단추는 없다', async () => {
+    await openScheduled()
+    const reporter = screen.getByTestId('issue-reporter')
+    expect(within(reporter).getByTestId('issue-reporter-system')).toHaveTextContent('시스템 · 주간 점검 흐름')
+    expect(within(reporter).queryByRole('button')).toBeNull()
+    expect(reporter).not.toHaveTextContent('알 수 없음')
+  })
+
+  test('출처가 없으면 「시스템」만 보이고, 보고자를 바꿀 수 있으면 고르기 단추 이름도 시스템이다', async () => {
+    await openScheduled({ canChangeReporter: true, source: null })
+    expect(within(screen.getByTestId('issue-reporter')).getByTestId('issue-reporter-system')).toHaveTextContent(/^시스템$/)
+    expect(screen.getByTestId('reporter-picker-trigger')).toHaveAccessibleName(/시스템/)
   })
 })

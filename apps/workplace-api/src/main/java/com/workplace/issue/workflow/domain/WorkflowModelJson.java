@@ -1,7 +1,9 @@
 package com.workplace.issue.workflow.domain;
 
 import com.workplace.global.json.JsonMappers;
+import java.time.DayOfWeek;
 import java.time.Duration;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -69,6 +71,9 @@ public final class WorkflowModelJson {
         putIfPresent(o, "type", t.type());
         putIfPresent(o, "label", t.label());
         putIfPresent(o, "status", t.status());
+        if (t.schedule() != null) {
+          writeSchedule(o.putObject("schedule"), t.schedule());
+        }
       }
     }
 
@@ -118,17 +123,66 @@ public final class WorkflowModelJson {
     if (root.has("triggers") && root.get("triggers").isArray()) {
       triggers = new ArrayList<>();
       for (JsonNode t : root.get("triggers")) {
+        WorkflowModel.TriggerKind kind = triggerKind(text(t, "kind"));
+        // 새 버전이 추가한 종류의 설정은 해석하지 않아 같은 게시본의 기존 트리거를 읽을 수 있다.
         triggers.add(
             new WorkflowModel.Trigger(
-                triggerKind(text(t, "kind")),
+                kind,
                 text(t, "role"),
                 text(t, "type"),
                 text(t, "label"),
-                text(t, "status")));
+                text(t, "status"),
+                kind == WorkflowModel.TriggerKind.SCHEDULE
+                    ? readSchedule(t.get("schedule"))
+                    : null));
       }
     }
     return new WorkflowModel(
         text(root, "schema"), text(root, "name"), roles, shared, nodes, start, layout, triggers);
+  }
+
+  /** 예약 설정을 YAML 과 같은 필드·값으로 남겨 게시본을 원래 의미로 실행한다. */
+  private static void writeSchedule(ObjectNode out, WorkflowModel.Schedule schedule) {
+    if (schedule.frequency() != null) {
+      out.put("frequency", schedule.frequency().key());
+    }
+    if (schedule.time() != null) {
+      out.put("time", schedule.time().toString());
+    }
+    if (!schedule.daysOfWeek().isEmpty()) {
+      ArrayNode days = out.putArray("daysOfWeek");
+      schedule.daysOfWeek().forEach(day -> days.add(day.name()));
+    }
+    if (schedule.issueTemplate() != null) {
+      WorkflowModel.ScheduledIssueTemplate template = schedule.issueTemplate();
+      ObjectNode issue = out.putObject("issueTemplate");
+      putIfPresent(issue, "title", template.title());
+      putIfPresent(issue, "type", template.type());
+      putIfPresent(issue, "parentIssueKey", template.parentIssueKey());
+      putIfPresent(issue, "assigneeUsername", template.assigneeUsername());
+    }
+  }
+
+  /** 기존 트리거의 게시본에는 schedule 키가 없으므로 null 로 읽는다. */
+  private static WorkflowModel.Schedule readSchedule(JsonNode node) {
+    if (node == null || !node.isObject()) {
+      return null;
+    }
+    JsonNode issue = node.path("issueTemplate");
+    WorkflowModel.ScheduledIssueTemplate template =
+        issue.isObject()
+            ? new WorkflowModel.ScheduledIssueTemplate(
+                text(issue, "title"),
+                text(issue, "type"),
+                text(issue, "parentIssueKey"),
+                text(issue, "assigneeUsername"))
+            : null;
+    String time = text(node, "time");
+    return new WorkflowModel.Schedule(
+        WorkflowModel.ScheduleFrequency.fromKey(text(node, "frequency")),
+        time == null ? null : LocalTime.parse(time),
+        strings(node.path("daysOfWeek")).stream().map(DayOfWeek::valueOf).toList(),
+        template);
   }
 
   /** 노드 하나를 JSON 객체로 쓴다(결과는 배열). */

@@ -1134,6 +1134,49 @@ class WorkflowYamlParserTest {
   }
 
   @Test
+  @DisplayName("예약 YAML 을 게시 모델로 왕복해도 기존 트리거와 시작 조건을 보존한다")
+  void schedule_preservesTriggersAndStart() {
+    ParseResult result =
+        parse(
+            withTriggers(
+                """
+                triggers:
+                  - { on: manual }
+                  - { on: assigned, role: dev }
+                  - { on: issueCreated, type: 버그, label: AI }
+                  - { on: labelAdded, label: AI }
+                  - { on: statusChanged, status: 진행 중 }
+                  - on: schedule
+                    schedule:
+                      frequency: weekly
+                      time: 01:05
+                      daysOfWeek: [MONDAY, FRIDAY]
+                      issueTemplate: { title: '주간 점검 #번호 (날짜)', type: 태스크, parentIssueKey: WP-10, assigneeUsername: owner }
+                  - on: schedule
+                    schedule:
+                      frequency: daily
+                      time: '23:59'
+                      issueTemplate: { title: 일일 점검, type: 태스크 }
+                """));
+    assertThat(result.problems()).isEmpty();
+    WorkflowModel model = result.model();
+    assertThat(model.start()).isEqualTo(parse(withTriggers("")).model().start());
+    assertThat(model.effectiveTriggers())
+        .extracting(t -> t.kind().yamlKey())
+        .containsExactly(
+            "manual",
+            "assigned",
+            "issueCreated",
+            "labelAdded",
+            "statusChanged",
+            "schedule",
+            "schedule");
+    String stored = WorkflowModelJson.write(model);
+    assertThat(stored).contains("\"time\":\"01:05\"", "\"time\":\"23:59\"");
+    assertThat(WorkflowModelJson.read(stored)).isEqualTo(model);
+  }
+
+  @Test
   @DisplayName("triggers 키가 없으면 null 이고 실효 트리거는 수동 시작 + 담당 지정이다")
   void triggers_absent_isNull_effectiveDefaults() {
     ParseResult r = parse(withTriggers(""));

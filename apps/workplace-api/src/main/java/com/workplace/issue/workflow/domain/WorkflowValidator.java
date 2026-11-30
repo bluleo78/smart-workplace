@@ -1,7 +1,11 @@
 package com.workplace.issue.workflow.domain;
 
 import com.workplace.global.util.KoreanParticles;
+import com.workplace.issue.domain.IssueKeys;
+import com.workplace.issue.dto.IssueTextLimits;
 import com.workplace.issue.workflow.dto.WorkflowProblem;
+import java.time.DayOfWeek;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -122,6 +126,10 @@ public final class WorkflowValidator {
 
   private final WorkflowModel model;
   private final ProjectMembers members;
+
+  /** 구성원 목록을 받았는지(WP-2185) — 받지 않은(null) 검증은 만들 이슈 담당자의 구성원 여부를 보지 않는다. */
+  private final boolean membersKnown;
+
   private final SourceMap src;
 
   /** 프로젝트 유형·라벨·상태 이름(WP-2182) — EMPTY 면 이름 검사를 하지 않는다. */
@@ -161,6 +169,7 @@ public final class WorkflowValidator {
       WorkflowModel model, ProjectMembers members, SourceMap src, ProjectVocabulary vocab) {
     this.model = model;
     this.members = members == null ? ProjectMembers.of(List.of()) : members;
+    this.membersKnown = members != null;
     this.src = src == null ? SourceMap.empty() : src;
     this.vocab = vocab == null ? ProjectVocabulary.EMPTY : vocab;
     this.keys = new ArrayList<>(model.nodes().keySet());
@@ -1068,11 +1077,24 @@ public final class WorkflowValidator {
       return;
     }
     Set<String> seen = new HashSet<>();
+    Set<ScheduleSlot> scheduleSlots = new HashSet<>();
     for (int i = 0; i < triggers.size(); i++) {
       WorkflowModel.Trigger t = triggers.get(i);
       String at = Integer.toString(i);
       if (t.kind() == null) {
         continue;
+      }
+      if (t.kind() == WorkflowModel.TriggerKind.SCHEDULE) {
+        checkIgnoredFilters(t, at);
+        checkSchedule(t.schedule(), at, scheduleSlots);
+        continue;
+      }
+      if (t.schedule() != null) {
+        error(
+            "SCHEDULE_UNEXPECTED",
+            () -> "일정 설정은 일정 트리거에만 쓸 수 있습니다.",
+            path("triggers", at, "schedule"),
+            null);
       }
       if (!seen.add(triggerSignature(t))) {
         warning(
@@ -1117,6 +1139,143 @@ public final class WorkflowValidator {
     }
   }
 
+  /** 같은 정의에서 한 번만 처리할 수 있는 KST 요일·분 조합. */
+  private record ScheduleSlot(DayOfWeek day, LocalTime time) {}
+
+  /** 주기별 요일 규칙과 이슈 양식을 확인하고, 다른 일정과 같은 분에 실행되는지 검사한다. */
+  private void checkSchedule(
+      WorkflowModel.Schedule schedule, String at, Set<ScheduleSlot> registered) {
+    if (schedule == null) {
+      error(
+          "SCHEDULE_REQUIRED",
+          () -> "일정 트리거의 설정을 입력해 주세요.",
+          path("triggers", at, "schedule"),
+          null);
+      return;
+    }
+    checkScheduledIssueTemplate(schedule.issueTemplate(), at);
+    if (schedule.frequency() == null) {
+      error(
+          "SCHEDULE_FREQUENCY_REQUIRED",
+          () -> "일정 반복을 매일 또는 매주로 정해 주세요.",
+          path("triggers", at, "schedule", "frequency"),
+          null);
+      return;
+    }
+    LocalTime time = schedule.time();
+    if (time == null || time.getSecond() != 0 || time.getNano() != 0) {
+      error(
+          "SCHEDULE_TIME_INVALID",
+          () -> "일정 시각을 01:00 처럼 24시간 꼴로 입력해 주세요.",
+          path("triggers", at, "schedule", "time"),
+          null);
+      return;
+    }
+
+    List<DayOfWeek> days = schedule.daysOfWeek();
+    boolean weekly = schedule.frequency() == WorkflowModel.ScheduleFrequency.WEEKLY;
+    List<String> daysPath = path("triggers", at, "schedule", "daysOfWeek");
+    if (weekly && days.isEmpty()) {
+      error("SCHEDULE_WEEKDAYS_REQUIRED", () -> "매주 일정은 요일을 하나 이상 골라 주세요.", daysPath, null);
+      return;
+    }
+    if (!weekly && !days.isEmpty()) {
+      error("SCHEDULE_WEEKDAYS_UNEXPECTED", () -> "매일 일정에는 요일을 고를 수 없습니다.", daysPath, null);
+      return;
+    }
+    if (new HashSet<>(days).size() != days.size()) {
+      error("SCHEDULE_WEEKDAYS_DUPLICATE", () -> "같은 요일을 두 번 고를 수 없습니다.", daysPath, null);
+      return;
+    }
+
+    // 매일 일정은 같은 시각의 모든 요일을 선점하므로 해당 시각의 매주 일정과도 겹친다.
+    List<ScheduleSlot> slots =
+        (weekly ? days : List.of(DayOfWeek.values()))
+            .stream().map(day -> new ScheduleSlot(day, time)).toList();
+    if (slots.stream().anyMatch(registered::contains)) {
+      error(
+          "SCHEDULE_OVERLAP",
+          () -> "같은 요일과 시각에 시작하는 일정이 이미 있습니다.",
+          path("triggers", at, "schedule", "time"),
+          null);
+    }
+    registered.addAll(slots);
+  }
+
+  /**
+   * 만들 이슈 제목의 펼친 길이 상한 — 시스템 생성 제목 상한과 같은 이슈 제목 상한({@link IssueTextLimits#TITLE_MAX})이다. 값만 담은 상수
+   * 클래스라 검증기가 DB·서비스를 보지 않는 도메인인 것은 그대로다.
+   */
+  public static final int SCHEDULE_TITLE_MAX = IssueTextLimits.TITLE_MAX;
+
+  /** 필수 문자열이 공백만 있는지, 펼친 제목 길이, 선택한 부모가 이슈 키 꼴인지 확인한다. */
+  private void checkScheduledIssueTemplate(
+      WorkflowModel.ScheduledIssueTemplate template, String at) {
+    if (template == null) {
+      error(
+          "SCHEDULE_ISSUE_TEMPLATE_REQUIRED",
+          () -> "만들 이슈의 제목과 유형을 입력해 주세요.",
+          path("triggers", at, "schedule", "issueTemplate"),
+          null);
+      return;
+    }
+    if (isBlank(template.title())) {
+      error(
+          "SCHEDULE_ISSUE_TITLE_REQUIRED",
+          () -> "만들 이슈의 제목을 입력해 주세요.",
+          path("triggers", at, "schedule", "issueTemplate", "title"),
+          null);
+    } else if (WorkflowModel.ScheduledIssueTemplate.maxExpandedLength(template.title())
+        > SCHEDULE_TITLE_MAX) {
+      // 「(날짜)」·「#번호」를 펼친 제목이 시스템 생성 상한을 넘으면 회차마다 이슈를 만들지 못한다(WP-2185) — 게시 전에 막는다.
+      error(
+          "SCHEDULE_ISSUE_TITLE_TOO_LONG",
+          () -> "만들 이슈의 제목은 (날짜)·#번호를 펼친 뒤 " + SCHEDULE_TITLE_MAX + "자를 넘을 수 없습니다. 제목을 줄여 주세요.",
+          path("triggers", at, "schedule", "issueTemplate", "title"),
+          null);
+    }
+    if (isBlank(template.type())) {
+      error(
+          "SCHEDULE_ISSUE_TYPE_REQUIRED",
+          () -> "만들 이슈의 유형을 골라 주세요.",
+          path("triggers", at, "schedule", "issueTemplate", "type"),
+          null);
+    } else if (vocab.known() && !vocab.hasType(template.type())) {
+      // 만들 이슈는 이 프로젝트 유형으로만 만들 수 있다(WP-2185) — 없는 유형이면 회차마다 건너뛰게 되므로 게시 전에 막는다.
+      error(
+          "SCHEDULE_ISSUE_TYPE_UNKNOWN",
+          () -> "만들 이슈의 유형 " + q(template.type()) + " 이(가) 이 프로젝트에 없습니다.",
+          path("triggers", at, "schedule", "issueTemplate", "type"),
+          null);
+    }
+    if (template.parentIssueKey() != null
+        && IssueKeys.parse(template.parentIssueKey().strip())
+            .filter(key -> key.number() > 0)
+            .isEmpty()) {
+      error(
+          "SCHEDULE_ISSUE_PARENT_KEY_INVALID",
+          () -> "부모 이슈 키를 WP-10과 같은 형식으로 입력해 주세요.",
+          path("triggers", at, "schedule", "issueTemplate", "parentIssueKey"),
+          null);
+    }
+    if (template.assigneeUsername() != null && template.assigneeUsername().isBlank()) {
+      error(
+          "SCHEDULE_ISSUE_ASSIGNEE_INVALID",
+          () -> "만들 이슈의 담당 사용자 이름을 입력해 주세요.",
+          path("triggers", at, "schedule", "issueTemplate", "assigneeUsername"),
+          null);
+    } else if (template.assigneeUsername() != null
+        && membersKnown
+        && members.find(template.assigneeUsername().strip()).isEmpty()) {
+      // 담당자는 이 프로젝트의 활성 구성원이어야 한다(WP-2185).
+      error(
+          "SCHEDULE_ISSUE_ASSIGNEE_NOT_MEMBER",
+          () -> "만들 이슈의 담당 " + q(template.assigneeUsername()) + " 은(는) 이 프로젝트의 활성 구성원이 아닙니다.",
+          path("triggers", at, "schedule", "issueTemplate", "assigneeUsername"),
+          null);
+    }
+  }
+
   /** 트리거 종류별로 쓰는 거르기 키 — 그 밖의 키는 적혀 있어도 시작 판정이 보지 않는다. */
   private static final Map<WorkflowModel.TriggerKind, Set<String>> TRIGGER_FILTER_KEYS =
       Map.of(
@@ -1124,7 +1283,8 @@ public final class WorkflowValidator {
           WorkflowModel.TriggerKind.ASSIGNED, Set.of("role"),
           WorkflowModel.TriggerKind.ISSUE_CREATED, Set.of("type", "label"),
           WorkflowModel.TriggerKind.LABEL_ADDED, Set.of("label"),
-          WorkflowModel.TriggerKind.STATUS_CHANGED, Set.of("status"));
+          WorkflowModel.TriggerKind.STATUS_CHANGED, Set.of("status"),
+          WorkflowModel.TriggerKind.SCHEDULE, Set.of());
 
   /**
    * 이 종류가 쓰지 않는 거르기 키가 적혀 있으면 경고(START_TRIGGER_FILTER_IGNORED) — 예: 라벨 추가 트리거의 role. 시작 판정이 보지 않는

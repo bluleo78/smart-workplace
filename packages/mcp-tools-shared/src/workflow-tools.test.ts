@@ -1,6 +1,7 @@
 // src/workflow-tools.test.ts — 워크플로우 도구 6종(실행 get/start/move_issue_workflow·정의 get/validate/update_workflow, WP-1988) 테스트.
 // 목은 서버 record 필드를 그대로 따른다 — IssueWorkflowView·UserSummary(id·username·name·kind), WorkflowSummary, MemberRow(userId).
 // 필드가 빠진 목은 「숫자 id 를 뺀다」 단언이 아무것도 검증하지 못하기 때문이다.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { resultText } from './mcp-content.js';
 import { describeApiError } from './parse.js';
@@ -784,5 +785,26 @@ describe('update_workflow', () => {
     await expect(tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'Dev', yaml: 'y' })).rejects.toThrow(/dev, DEV/);
     expect(c.createWorkflow).not.toHaveBeenCalled();
     expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+  });
+});
+
+describe('공유 워크플로우 스키마', () => {
+  it('예약 시각을 줄바꿈 없이 정확히 다섯 글자로 제한한다', () => {
+    const schema = JSON.parse(readFileSync(new URL('./workflow-schema.json', import.meta.url), 'utf8'));
+    expect(schema.$defs.Schedule.properties.time).toMatchObject({ minLength: 5, maxLength: 5 });
+  });
+
+  it('기존 트리거와 일정 및 만들 이슈 양식을 도구 소비자에게 노출한다', () => {
+    const schema = JSON.parse(readFileSync(new URL('./workflow-schema.json', import.meta.url), 'utf8'));
+    expect(schema.$defs.Trigger.properties.on.enum).toEqual([
+      'manual', 'assigned', 'issueCreated', 'labelAdded', 'statusChanged', 'schedule',
+    ]);
+    expect(schema.$defs.Trigger.properties.schedule.$ref).toBe('#/$defs/Schedule');
+    expect(schema.$defs.Schedule.properties.frequency.enum).toEqual(['daily', 'weekly']);
+    expect(schema.$defs.Schedule.properties.issueTemplate.$ref).toBe('#/$defs/ScheduledIssueTemplate');
+    expect(schema.$defs.ScheduledIssueTemplate.required).toEqual(['title', 'type']);
+    expect(Object.keys(schema.$defs.ScheduledIssueTemplate.properties)).toEqual([
+      'title', 'type', 'parentIssueKey', 'assigneeUsername',
+    ]);
   });
 });

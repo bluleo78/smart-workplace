@@ -137,6 +137,7 @@ class IssueControllerTest extends WebMvcSliceTestBase {
         false,
         List.of(),
         List.of(),
+        null,
         null);
   }
 
@@ -475,6 +476,7 @@ class IssueControllerTest extends WebMvcSliceTestBase {
             false,
             List.of(),
             List.of(),
+            null,
             null);
     when(issueService.get(1L, "WP", 1)).thenReturn(detail);
 
