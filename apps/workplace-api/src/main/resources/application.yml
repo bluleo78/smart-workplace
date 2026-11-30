@@ -38,6 +38,20 @@ spring:
     enabled: true
     baseline-on-migrate: true
     baseline-version: 1
+    # WP-2203: 마이그레이션 커넥션(Flyway 전용, 앱 커넥션과 별개)의 락 대기를 10초로 제한한다. 배포 마이그레이션(ALTER TABLE)이
+    # 스케줄러의 긴 트랜잭션(읽기 락) 뒤에서 락을 기다리면, 그 뒤 일반 조회까지 ALTER 뒤로 줄을 서 API 가 10분가량 멈췄다.
+    # 10초 뒤 새 Pod 만 기동 실패하고 옛 Pod 는 계속 서비스한다. Flyway 12 의 PG 마이그레이션 잠금은 pg_try_advisory_lock 재시도라
+    # 여러 Pod 동시 기동과는 무관하다(advisory lock 은 lock_timeout 을 기다리지 않음).
+    # 지금 마이그레이션은 트랜잭션 안의 일반 CREATE INDEX 만 쓴다. 앞으로 CREATE INDEX CONCURRENTLY(비트랜잭션) 마이그레이션은 스스로
+    # `SET lock_timeout = 0` 을 해야 한다 — 도중에 시간 초과로 끊기면 INVALID 인덱스와 실패한 Flyway 이력 행이 남아 손으로 고쳐야 한다.
+    init-sqls: "SET lock_timeout = '10s'"
+  # WP-2203: 모든 API DB 커넥션이 공용(generic) 쿼리 계획을 쓰지 않게 한다. 스케줄러가 테넌트를 돌며(테넌트는 GUC app.tenant_id + RLS 로만
+  # 구분) 같은 SQL 문자열을 실행하면 pgjdbc 가 5회 뒤 서버 준비문으로 바꾸고, PG(plan_cache_mode=auto)가 빈 테넌트로 만든 공용 계획을 굳혀
+  # 큰 테넌트에서 20분 넘게 걸렸다. 프로필별 URL·테스트의 URL 덮어쓰기와 무관하게 걸리도록 URL 이 아닌 base 의 hikari 속성에 둔다.
+  datasource:
+    hikari:
+      data-source-properties:
+        options: "-c plan_cache_mode=force_custom_plan"
   jooq:
     sql-dialect: postgres
   # @Scheduled 작업 공용 스레드 수(기본 1). 1이면 메일 선제 분석처럼 LLM 을 순차 호출하는 긴 작업이 메일 동기화·리마인더·정리 잡을
@@ -58,6 +72,9 @@ spring:
 
 # 파일 저장·첨부 통합 설정 (workplace.storage.* 단일 네임스페이스 — 모든 도메인 공유).
 workplace:
+  scheduler:
+    # 스케줄러 테넌트 트랜잭션(TenantScopedRunner.forEachActiveTenant)의 문장 하나당 제한(WP-2203) — 장시간 쿼리가 읽기 잠금을 쥐어 배포 마이그레이션을 막는 것을 막는다.
+    tenant-statement-timeout: 30s
   # 외부에서 닿는 웹 기준 주소(WP-369) — 드라이브 전송 링크 URL({이 값}/api/v1/public/drive/transfer/{token})을 만든다.
   # 웹 nginx·vite 가 /api 를 api 로 넘기므로 웹 주소 = 공개 API 주소. 기본값 localhost 는 local·test 전용이며
   # prod 프로필은 application-prod.yml 이 기본값을 비우고 PublicBaseUrlCheck 가 비었거나 localhost 면 기동을 막는다.
