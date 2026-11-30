@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
-import { todayRange } from '@/lib/calendarRange'
+import { onTodayEvents, todayRange } from '@/lib/calendarRange'
 import { showsLoadError } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import type { CalendarEvent } from '@/types/calendar'
@@ -34,8 +34,6 @@ export default function CalendarTodayBody({
   // WP-2199: 캘린더 화면의 표시 설정(끈 캘린더·초대받은 일정)을 따른 일정만 센다.
   const query = useVisibleCalendarEvents(from, to, { enabled: !previewData })
   const { data: queryData, isLoading, refetch } = query
-  const data = previewData ?? queryData
-
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
   if (!previewData && showsLoadError(query))
     return <WidgetError onRetry={() => refetch()} retrying={query.isFetching} testId="dash-calendar-error" />
@@ -47,7 +45,9 @@ export default function CalendarTodayBody({
       </div>
     )
 
-  const events = data ?? []
+  // 서버 조회가 어제 종일 일정(M365 UTC 자정 저장)을 돌려줄 수 있어 오늘 날짜로 다시 거른다(WP-2198).
+  // 미리보기(위젯 추가 모달의 고정 일정)는 거르지 않는다 — 서버 결과만 거른다(SynthesisLayer 와 같은 규칙).
+  const events = previewData ?? onTodayEvents(queryData ?? [])
   if (events.length === 0)
     return (
       // #653: MyTasksBody 와 동일한 4단 구성(아이콘+제목+설명+CTA)으로 통일.

@@ -113,14 +113,20 @@ test('작성자·미리보기가 없는 대화 행은 미리보기 id 를 잇지
   expect(link.getAttribute('aria-describedby')).not.toMatch(/preview/)
 })
 
+/** 오늘 로컬 h 시 — CalendarTodayBody 가 오늘 일정만 남기므로 고정 날짜 대신 오늘을 쓴다(WP-2198). */
+function todayAt(h: number): string {
+  const n = new Date()
+  return new Date(n.getFullYear(), n.getMonth(), n.getDate(), h, 0).toISOString()
+}
+
 function event(over: Partial<CalendarEvent> = {}): CalendarEvent {
   return {
     id: 1,
     title: '주간 회의',
     allDay: false,
     // 로컬 시각 10:00 — eventTime 이 「10:00」을 낸다(시간대와 무관).
-    startsAt: new Date(2026, 10, 21, 10, 0).toISOString(),
-    endsAt: new Date(2026, 10, 21, 11, 0).toISOString(),
+    startsAt: todayAt(10),
+    endsAt: todayAt(11),
     ...over,
   } as CalendarEvent
 }
@@ -131,7 +137,7 @@ test('일정 행은 설명에 시각 라벨을 담는다', () => {
       previewData={[
         event(),
         event({ id: 2, title: '워크숍', allDay: true }),
-        // 시작 시각을 해석할 수 없으면 「미정」(bodyRules.eventTime).
+        // 시작 시각을 해석할 수 없으면 「미정」(bodyRules.eventTime) — onTodayEvents 가 이런 시각 일정은 남긴다.
         event({ id: 3, title: '미정 일정', startsAt: 'invalid' }),
       ]}
     />,
@@ -150,8 +156,8 @@ test('같은 id 의 반복 일정 회차는 행마다 자기 시각을 설명한
         event({
           id: 1,
           occurrenceDate: '2026-11-22T00:00:00Z',
-          startsAt: new Date(2026, 10, 21, 14, 0).toISOString(),
-          endsAt: new Date(2026, 10, 21, 15, 0).toISOString(),
+          startsAt: todayAt(14),
+          endsAt: todayAt(15),
         }),
       ]}
     />,
@@ -162,6 +168,8 @@ test('같은 id 의 반복 일정 회차는 행마다 자기 시각을 설명한
   expect(links[0]).toHaveAccessibleDescription('10:00')
   expect(links[1]).toHaveAccessibleDescription('14:00')
 })
+
+// 어제 종일 일정 거름(WP-2198)은 서버 조회 결과에만 적용되므로 CalendarTodayBody.test.tsx 에서 msw 로 판정한다.
 
 test('첨부가 있는 메일 행은 설명 끝에 「첨부 있음」을 담는다', () => {
   renderScreen(<UnreadMailBody previewData={[mail({ hasAttachment: true })]} />, { path: '/' })

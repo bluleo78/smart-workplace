@@ -50,6 +50,12 @@ function issues() {
   ])
 }
 
+/** 오늘 로컬 h 시(분 m)의 ISO — 홈 「오늘」 표면이 오늘 일정만 남기므로(WP-2198) 고정 날짜 대신 오늘로 만든다. */
+function todayIso(h: number, m = 0): string {
+  const n = new Date()
+  return new Date(n.getFullYear(), n.getMonth(), n.getDate(), h, m).toISOString()
+}
+
 // 오늘 일정 1건.
 function events(): CalendarEvent[] {
   return [
@@ -57,8 +63,8 @@ function events(): CalendarEvent[] {
       id: 1,
       title: '스탠드업 미팅',
       description: null,
-      startsAt: '2026-06-16T01:00:00Z',
-      endsAt: '2026-06-16T01:30:00Z',
+      startsAt: todayIso(10),
+      endsAt: todayIso(10, 30),
       allDay: false,
       location: null,
       color: null,
