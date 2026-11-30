@@ -173,8 +173,8 @@ public class ContentAttachmentRepository {
   }
 
   /**
-   * 같은 첨부의 추출 사본 생성을 직렬화한다(트랜잭션 종료 시 자동 해제, WP-358). 동시에 첫 /text 요청이 두 번 와도 provider fetch·사본 저장·추출
-   * 요청이 한 번만 일어나게 "잠금 → 링크 재확인 → 생성" 순서로 쓴다.
+   * 같은 첨부의 추출 사본 생성을 직렬화한다(트랜잭션 종료 시 자동 해제, WP-358). 동시에 첫 /text 요청이 두 번 와도 사본 저장·추출 요청이 한 번만 일어나게
+   * "잠금 → 링크 재확인 → 생성" 순서로 쓴다. provider 원본 받기는 잠금 밖(트랜잭션 밖)이라 동시 첫 요청은 둘 다 받을 수 있다(WP-2213).
    */
   public void lockForExtract(long contentAttachmentId) {
     dsl.execute(
