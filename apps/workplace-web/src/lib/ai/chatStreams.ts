@@ -11,6 +11,7 @@ import {
   markInterrupted,
   markMemoryUndone as markMemoryUndoneIn,
   toCards,
+  userFacingFailReason,
 } from '@/lib/ai/chatTurns';
 import { onAiStreamEvent } from '@/lib/aiEventBus';
 import { revokeTurnPreviews, withoutTurnAttachments } from '@/lib/homeChatAttachments';
@@ -377,7 +378,13 @@ export function createChatStreams(opts: { storage?: () => KeyValueStore | null }
       if (live) {
         if (kind === 'done') turns = applyDoneWidgets(turns, data.widgets as WidgetSpec[] | null | undefined);
         // 서버 시간 초과 취소는 사용자가 멈춘 것과 구분해 "시간 초과로 중단됨"(라이브만 — 저장은 STOPPED).
-        else turns = markInterrupted(turns, kind === 'error' ? 'failed' : data.reason === 'timeout' ? 'timeout' : 'stopped');
+        // WP-2175 리뷰: 오류 종결의 서버 사유는 사용자용 문구일 때만 쓴다 — 프로바이더 원문·내부 예외 메시지는 말풍선에 남기지 않는다(빈 답은 FAILED_EMPTY).
+        else
+          turns = markInterrupted(
+            turns,
+            kind === 'error' ? 'failed' : data.reason === 'timeout' ? 'timeout' : 'stopped',
+            kind === 'error' ? userFacingFailReason(str(data.message) ?? undefined) : undefined,
+          );
         // WP-55: 저장된 메시지 id — 결과 줄 되돌리기를 종결 직후 켠다(추천 꺼짐·위임 답과 무관). 오류·취소도 부분 답변을 저장하면 id 가 온다.
         turns = applyDoneMessageId(turns, data.messageId);
       }

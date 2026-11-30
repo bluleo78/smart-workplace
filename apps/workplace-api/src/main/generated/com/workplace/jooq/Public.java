@@ -31,6 +31,7 @@ import com.workplace.jooq.tables.AiMemoryForgotten;
 import com.workplace.jooq.tables.AiRun;
 import com.workplace.jooq.tables.AssistantConfig;
 import com.workplace.jooq.tables.AssistantLimitWait;
+import com.workplace.jooq.tables.AssistantLoginNotice;
 import com.workplace.jooq.tables.AuditLog;
 import com.workplace.jooq.tables.Calendar;
 import com.workplace.jooq.tables.CalendarDeletedMeeting;
@@ -366,6 +367,11 @@ public class Public extends SchemaImpl {
      * 비서 자격의 사용 한도 대기 — until_at 까지 비서 호출을 건너뛰고, 대기가 시작될 때 한 번만 알린다
      */
     public final AssistantLimitWait ASSISTANT_LIMIT_WAIT = AssistantLimitWait.ASSISTANT_LIMIT_WAIT;
+
+    /**
+     * 개인 비서 Gen:iA 로그인 만료 알림 발송 이력 — 같은 테넌트·자격증명·만료 시각·종류는 한 번만 보낸다(WP-2175)
+     */
+    public final AssistantLoginNotice ASSISTANT_LOGIN_NOTICE = AssistantLoginNotice.ASSISTANT_LOGIN_NOTICE;
 
     /**
      * 사용자 행위 감사 로그
@@ -1295,6 +1301,7 @@ public class Public extends SchemaImpl {
             AiRun.AI_RUN,
             AssistantConfig.ASSISTANT_CONFIG,
             AssistantLimitWait.ASSISTANT_LIMIT_WAIT,
+            AssistantLoginNotice.ASSISTANT_LOGIN_NOTICE,
             AuditLog.AUDIT_LOG,
             Calendar.CALENDAR,
             CalendarDeletedMeeting.CALENDAR_DELETED_MEETING,

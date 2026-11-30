@@ -8,6 +8,7 @@ import com.workplace.auth.service.AssistantLimitGuard;
 import com.workplace.auth.service.AssistantLimitWaitService;
 import com.workplace.auth.service.AssistantResolver;
 import com.workplace.auth.service.AssistantSpec;
+import com.workplace.auth.service.PersonalAssistantService;
 import com.workplace.global.ai.SharedAiMemoryReader;
 import com.workplace.global.ai.SharedMemories;
 import com.workplace.global.exception.StreamingGenerationRejectedException;
@@ -89,6 +90,12 @@ public class HomeChatService {
   /** WP-232: 동기 요약 중 진행 라벨(home.chat.progress). */
   static final String COMPACTING_LABEL = "이전 대화를 정리하는 중";
 
+  /**
+   * WP-2175: 개인 비서 Gen:iA 로그인이 만료돼 홈 비서 호출에 실패했을 때 안내하는 문구 — 설정 화면의 「다시 로그인」으로 이어지게 한다. 테스트가 이 값을
+   * 고정해 갈림을 검증한다.
+   */
+  static final String LOGIN_EXPIRED_MESSAGE = "Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.";
+
   private final HomeSessionService sessionService;
   private final HomeProposalService proposalService;
   private final HomeContextSummaryService contextService;
@@ -140,6 +147,9 @@ public class HomeChatService {
   /** WP-2108: 채팅 중 사용 한도 실패면 그 비서 자격을 대기로 건다. */
   private final AssistantLimitGuard limitGuard;
 
+  /** WP-2175: 홈 비서 실패가 개인 비서 Gen:iA 로그인 만료 때문인지 판정 — 자격 행의 평문 로그인 메타만 읽는다(복호화 없음). */
+  private final PersonalAssistantService personalAssistantService;
+
   public HomeChatService(
       HomeSessionService sessionService,
       HomeProposalService proposalService,
@@ -159,7 +169,8 @@ public class HomeChatService {
       SharedAiMemoryReader sharedReader,
       HelpGapRecorder helpGapRecorder,
       AiCallTimeouts timeouts,
-      AssistantLimitGuard limitGuard) {
+      AssistantLimitGuard limitGuard,
+      PersonalAssistantService personalAssistantService) {
     this.timeouts = timeouts;
     this.generationTimeout = AiAgentChatClient.requestTimeout(timeouts);
     this.sessionService = sessionService;
@@ -180,6 +191,7 @@ public class HomeChatService {
     this.sharedReader = sharedReader;
     this.helpGapRecorder = helpGapRecorder;
     this.limitGuard = limitGuard;
+    this.personalAssistantService = personalAssistantService;
   }
 
   /** 화면 컨텍스트의 도움말 절 id — 어느 단계든 null 이면 null. */
@@ -492,8 +504,8 @@ public class HomeChatService {
                     }
                   }),
           // error(진짜 오류만 — 취소는 아래 마감·catch 로 별도 처리): 누적분 FAILED 저장 → 반납 → home.chat.error.
-          // 사용 한도 실패면 그 자격을 대기로 걸고 한도 문구로 끝낸다(WP-2108).
-          err -> onChatError(turn, spec, tenantId, err),
+          // 사용 한도 실패면 그 자격을 대기로 걸고 한도 문구로 끝낸다(WP-2108). 만료된 개인 비서 Gen:iA 로그인이면 로그인 만료 문구(WP-2175).
+          err -> onChatError(turn, spec, tenantId, callerId, err),
           // progress: 위임 라벨 누적 + 발행.
           label -> {
             turn.blocks.onStep(turn.steps.size());
@@ -536,13 +548,48 @@ public class HomeChatService {
   }
 
   /**
-   * 채팅 오류 종결(WP-2108). 사용 한도 실패면 그 비서 자격을 대기로 걸고 {@code turn.fail} 을 한도 문구(「사용 한도에 걸렸어요(○시 이후 …)」)로
-   * 끝낸다 — 일반 실패 문구로는 사용자가 언제 다시 해야 하는지 모른다. 펌프 스레드에 테넌트가 없으면 요청 스레드에서 잡아 둔 tenantId 로 잠깐 씌워 표시한다. 그
-   * 밖의 오류는 문구 그대로.
+   * 채팅 오류 종결(WP-2108·WP-2175). 갈림 순서는 한도 → 개인 비서 Gen:iA 로그인 만료 → 기존 일반 문구다.
+   *
+   * <p>사용 한도 실패면 그 비서 자격을 대기로 걸고 한도 문구(「사용 한도에 걸렸어요(○시 이후 …)」)로 끝낸다 — 언제 다시 해야 하는지가 가장 급해 만료 안내로
+   * 바뀌면 안 된다. 한도가 아니면 <b>이 턴이 바로 그 만료 자격으로 돈 것</b>({@code spec.credentialId} 와 판정 근거 자격의 일치)이고
+   * caller 의 개인 비서 Gen:iA 로그인 만료일 때만(출처 genia·만료 시각이 지난 상태) 「로그인 만료」 문구로 안내한다 — 공용 비서 등 다른 비서로 호출해
+   * 실패한 턴은 로그인 만료가 아니므로 기존 일반 문구를 유지한다. 만료가 아닌 인증 실패(OpenAI 호환 키 오류 등)도 잘못된 지시가 되어 같은 문구를 쓴다. 만료 판정
+   * 자체가 실패해도 삼켜 기존 일반 문구로 떨어진다 — 실패 경로가 사용자에게 내부 메시지를 넘기지 않기 위해서다(한도 {@code markLimit} 와 같은 방어). 펌프
+   * 스레드에 테넌트가 없으면 요청 스레드에서 잡아 둔 tenantId 로 잠깐 씌워 표시한다. 그 밖의 오류는 문구 그대로.
    */
   private void onChatError(
-      HomeChatTurn turn, AssistantSpec spec, Long tenantId, AiAgentChatClient.ChatError err) {
+      HomeChatTurn turn,
+      AssistantSpec spec,
+      Long tenantId,
+      long callerId,
+      AiAgentChatClient.ChatError err) {
     if (!err.isLimit()) {
+      // 한도가 아닐 때만 — 개인 비서 Gen:iA 로그인 만료(login_source='genia' 자격의 login_expires_at, 평문 칸)가
+      // 확인될 때만 「로그인 만료」 문구로 갈린다. 만료가 아니면 여기서 걸러져 기존 일반 문구로 넘어간다(WP-2175).
+      // WP-2175 리뷰: 실패한 턴이 만료된 그 자격으로 돈 것일 때만 — 턴이 쓴 자격(spec.credentialId)과 판정 근거
+      // 자격이 같아야 한다. 공용 비서 등 다른 비서로 호출해 실패한 턴까지 로그인 만료로 안내하지 않는다.
+      // 자격이 없는 호출(공용 비서 폴백 등)은 애초에 만료와 무관하니 판정 쿼리 2개를 아낀다.
+      Long turnCredentialId = spec.credentialId();
+      if (turnCredentialId == null) {
+        turn.fail(err.message());
+        return;
+      }
+      // 판정 실패는 삼킨다(WP-2175 리뷰) — 이 판정은 실패 처리 경로에서 불리하므로 어떤 예외도 사용자에게 내부 메시지를
+      // 넘기지 않는다: empty(판정 불가)로 두고 기존 일반 문구로 떨어진다(한도 markLimit 와 같은 방어).
+      Optional<PersonalAssistantService.GeniaLoginExpiry> loginExpiry;
+      try {
+        loginExpiry = personalAssistantService.geniaLoginExpiry(callerId, Instant.now());
+      } catch (RuntimeException e) {
+        log.warn("개인 비서 Gen:iA 로그인 만료 판정 실패(무시 — 기존 일반 문구로 진행): caller={}", callerId, e);
+        loginExpiry = Optional.empty();
+      }
+      if (loginExpiry
+          .filter(PersonalAssistantService.GeniaLoginExpiry::expired)
+          .filter(e -> e.credentialId() == turnCredentialId)
+          .isPresent()) {
+        turn.fail(LOGIN_EXPIRED_MESSAGE);
+        return;
+      }
       turn.fail(err.message());
       return;
     }

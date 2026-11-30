@@ -230,12 +230,57 @@ const EMPTY_BY_KIND: Record<NonNullable<MessageTurn['interrupted']>, string> = {
   timeout: TIMEOUT_EMPTY,
 };
 
-/** WP-190: 정지·오류·시간 초과 종결 — 본문이 있으면 "중단됨" 류 표시, 첫 토큰 전이면 빈 말풍선 대신 안내 문구(문구가 이미 상태를 말하므로 라벨 없음). */
-export function markInterrupted(turns: ChatTurn[], kind: NonNullable<MessageTurn['interrupted']>): ChatTurn[] {
+/**
+ * WP-2175 리뷰: `home.chat.error` 에 실린 `message` 가 앱이 만든 사용자용 실패 사유인지 가리는 화이트리스트 — 모든 오류의 원문을 그대로 화면에 쓰지 않는다.
+ * 서버는 예외 메시지(`e.getMessage()`)도 같은 칸에 실어 보낼 수 있어, 원문이 말풍선에 그대로 노출되면 내부 사정이 사용자에게 새어 나간다.
+ * 여기 들지 않는 문구는 `FAILED_EMPTY` 로 떨어진다.
+ */
+const USER_FACING_FAIL_REASONS = [
+  // 개인 비서 Gen:iA 로그인 만료(WP-2175) — HomeChatService.LOGIN_EXPIRED_MESSAGE 와 같은 값.
+  'Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.',
+  // 일반 실패 — AiAgentChatClient.GENERIC_ERROR 와 같은 값.
+  'AI 구성 요청에 실패했어요. 잠시 후 다시 시도해주세요.',
+  // 턴이 끝나지 않고 끝났을 때 — HomeChatService 의 안내 문구.
+  'AI 응답이 완료되지 않았어요. 잠시 후 다시 시도해주세요.',
+  // 예외 메시지가 없을 때의 기본 문구 — HomeChatService 의 fallback.
+  '채팅 처리 중 오류가 발생했습니다',
+  // 홈 컴포저 미설정(503) — AiAgentChatClient 가 주는 유일한 안내성 문구다. 재시도가 아니라 관리자 문의가 안내라서
+  // 화이트리스트에서 빠지면 「다시 시도해 주세요」 로 바뀌어 잘못된 지시가 된다.
+  'AI 홈 컴포저가 아직 설정되지 않았어요. 관리자에게 문의해주세요.',
+];
+
+/** 서버가 만든 사용 한도 문구 앞부분 — 남은 시간이 붙어 매번 다르므로 시작 문자열로 가린다(AssistantLimitWaitService.waitingMessage). */
+const LIMIT_FAIL_REASON_PREFIX = '사용 한도에 걸렸어요(';
+
+/**
+ * WP-2175 리뷰: 사용자용 실패 사유일 때만 문구를 그대로 돌려준다 — 프로바이더 원문·내부 예외 메시지는 undefined 로 봐서 화면에 쓰지 않는다.
+ * `undefined` 면 `markInterrupted` 가 `FAILED_EMPTY` 를 쓴다.
+ */
+export function userFacingFailReason(message?: string | null): string | undefined {
+  const m = message?.trim();
+  if (!m) return undefined;
+  if (USER_FACING_FAIL_REASONS.includes(m)) return m;
+  if (m.startsWith(LIMIT_FAIL_REASON_PREFIX)) return m;
+  return undefined;
+}
+
+/**
+ * WP-190: 정지·오류·시간 초과 종결 — 본문이 있으면 "중단됨" 류 표시, 첫 토큰 전이면 빈 말풍선 대신 안내 문구(문구가 이미 상태를 말하므로 라벨 없음).
+ *
+ * <p>WP-2175: `message` 를 받으면 빈 말풍선을 그 문구로 채운다 — 서버가 home.chat.error 에 싣는 실패 사유(개인 비서 Gen:iA 로그인 만료,
+ * 한도, 공통 오류 문구)를 화면에 보여 주기 위해서다. 비어 있지 않은 본문에는 그대로 두어 지금처럼 "오류로 중단됨" 를 남긴다.
+ * 호출부는 {@link userFacingFailReason} 로 거른 문구만 넘긴다(WP-2175 리뷰 — 모든 오류의 원문을 그대로 쓰지 않는다).
+ */
+export function markInterrupted(turns: ChatTurn[], kind: NonNullable<MessageTurn['interrupted']>, message?: string): ChatTurn[] {
   return updateLastAssistant(turns, (last) => {
     const empty = last.content === '' && !last.widgets?.length && !last.contentBlocks?.length;
     // WP-55: 안내 문구로 바꿀 때도 메모리 결과 줄은 남긴다(변경은 이미 반영됐다 — 되돌릴 수 있어야 한다).
-    if (empty) return { role: 'assistant', content: EMPTY_BY_KIND[kind], ...(last.memoryBlocks ? { memoryBlocks: last.memoryBlocks } : {}) };
+    if (empty)
+      return {
+        role: 'assistant',
+        content: message && message.trim() !== '' ? message : EMPTY_BY_KIND[kind],
+        ...(last.memoryBlocks ? { memoryBlocks: last.memoryBlocks } : {}),
+      };
     return { ...last, interrupted: kind };
   });
 }

@@ -48,10 +48,14 @@ class NotificationSettingItemTest {
       // 개인 비서 연결 회수(WP-1170)는 설정 없이 늘 보내는 계정 알림이라 줄이 없다 — 아래 테스트가 따로 본다.
       // 새 앱 연결(WP-1686)도 같은 계정 알림이라 줄이 없다.
       // 메일 발송 실패(WP-1786)도 같은 계정 알림이라 줄이 없다(MailSendFailedNotificationTest 가 따로 본다).
+      // 개인 비서 Gen:iA 로그인 만료 7일 전·만료(WP-2175)도 같은 계정 알림이라 줄이 없다(AssistantLoginExpiryNotificationTest
+      // 가 따로 본다).
       if (t == NotificationType.PERSONAL_ASSISTANT_REVOKED
           || t == NotificationType.OAUTH_APP_CONNECTED
           || t == NotificationType.MAIL_SEND_FAILED
-          || t == NotificationType.AI_ASSISTANT_LIMIT_WAIT) continue;
+          || t == NotificationType.AI_ASSISTANT_LIMIT_WAIT
+          || t == NotificationType.PERSONAL_ASSISTANT_LOGIN_EXPIRING
+          || t == NotificationType.PERSONAL_ASSISTANT_LOGIN_EXPIRED) continue;
       assertThat(NotificationSettingItem.of(t)).isNotNull();
     }
   }

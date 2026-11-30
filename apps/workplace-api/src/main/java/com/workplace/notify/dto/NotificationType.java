@@ -47,7 +47,13 @@ public enum NotificationType {
   // 프로젝트 관리자(활성 사람 OWNER)에게 알린다. 설정 줄은 REMIND 는 ISSUE_ASSIGNED, ESCALATE 는
   // ISSUE_AI_FAILED(WORKFLOW_VISIT_LIMIT 와 같은 「단계가 막혀 관리자가 안다」), 푸시 분류는 ISSUE. 노드·실행 상태는 바꾸지 않는다
   WORKFLOW_TURN_REMIND,
-  WORKFLOW_TURN_ESCALATE;
+  WORKFLOW_TURN_ESCALATE,
+  // 개인 비서 Gen:iA 로그인 만료 7일 전(WP-2175) — 자격증명 주인 1명, 만료 시각 7일 전 1회. 내 비서 로그인을 알리는 계정 알림이라
+  // 알림 설정과 무관하게 늘 보낸다(설정 줄 없음). message 에 만료일(yyyy-MM-dd)이 들어간 문장을 싣는다. 행위자는 없다(null)
+  PERSONAL_ASSISTANT_LOGIN_EXPIRING,
+  // 개인 비서 Gen:iA 로그인 만료(WP-2175) — 자격증명 주인 1명, 만료 시점 1회. 같은 만료에는 발송 이력이 막아 다시 보내지 않는다.
+  // 계정 알림이라 알림 설정과 무관하게 늘 보낸다(설정 줄 없음). 행위자는 없다(null)
+  PERSONAL_ASSISTANT_LOGIN_EXPIRED;
 
   /** 워크플로우 차례 타이머 알림(WP-1987)인지 — 행위자 없는 시스템 알림이라 푸시 문구·생성 가드가 따로 다룬다. */
   public boolean isWorkflowTurn() {

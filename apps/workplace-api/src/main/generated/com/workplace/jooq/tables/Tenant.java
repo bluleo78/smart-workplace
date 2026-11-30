@@ -30,6 +30,7 @@ import com.workplace.jooq.tables.AiMemoryForgotten.AiMemoryForgottenPath;
 import com.workplace.jooq.tables.AiRun.AiRunPath;
 import com.workplace.jooq.tables.AssistantConfig.AssistantConfigPath;
 import com.workplace.jooq.tables.AssistantLimitWait.AssistantLimitWaitPath;
+import com.workplace.jooq.tables.AssistantLoginNotice.AssistantLoginNoticePath;
 import com.workplace.jooq.tables.AuditLog.AuditLogPath;
 import com.workplace.jooq.tables.Calendar.CalendarPath;
 import com.workplace.jooq.tables.CalendarDeletedMeeting.CalendarDeletedMeetingPath;
@@ -507,6 +508,19 @@ public class Tenant extends TableImpl<TenantRecord> {
             _assistantLimitWait = new AssistantLimitWaitPath(this, null, Keys.ASSISTANT_LIMIT_WAIT__ASSISTANT_LIMIT_WAIT_TENANT_ID_FKEY.getInverseKey());
 
         return _assistantLimitWait;
+    }
+
+    private transient AssistantLoginNoticePath _assistantLoginNotice;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.assistant_login_notice</code> table
+     */
+    public AssistantLoginNoticePath assistantLoginNotice() {
+        if (_assistantLoginNotice == null)
+            _assistantLoginNotice = new AssistantLoginNoticePath(this, null, Keys.ASSISTANT_LOGIN_NOTICE__ASSISTANT_LOGIN_NOTICE_TENANT_ID_FKEY.getInverseKey());
+
+        return _assistantLoginNotice;
     }
 
     private transient CalendarDeletedMeetingPath _calendarDeletedMeeting;

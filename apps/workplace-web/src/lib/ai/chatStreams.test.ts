@@ -11,6 +11,7 @@ import {
   sessionStatus,
   triggerActivityOf,
 } from './chatStreams';
+import { FAILED_EMPTY } from './chatTurns';
 
 /** 메모리 Storage — 실패 주입 가능. */
 function memStorage(fail = false) {
@@ -138,6 +139,41 @@ describe('이벤트 라우팅·키 교체', () => {
     ev(s, 'delta', { correlationId: 'corr-a', sessionId: 's-a', text: '부분' });
     ev(s, 'error', { correlationId: 'corr-a', sessionId: 's-a', message: '실패' });
     expect(turnsOf(s, 's-a')?.[1]).toMatchObject({ interrupted: 'failed' });
+  });
+
+  // WP-2175: 텍스트 전에 오류로 끝나면 서버가 싣는 실패 사유를 그 말풍선 문구로 쓴다 — 개인 비서 Gen:iA 로그인 만료 안내가 화면에 보인다.
+  it('첫 토큰 전 오류는 서버의 실패 사유를 말풍선에 남긴다', () => {
+    const { s } = setup();
+    ask(s, 'A', 'corr-a', 's-a');
+    ev(s, 'error', {
+      correlationId: 'corr-a',
+      sessionId: 's-a',
+      message: 'Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.',
+    });
+    expect(turnsOf(s, 's-a')?.[1]).toEqual({
+      role: 'assistant',
+      content: 'Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.',
+    });
+  });
+
+  // WP-2175 리뷰: 사용자용이 아닌 원문(프로바이더·내부 예외 메시지)은 말풍선에 남기지 않고 빈 답 안내로 떨어뜨린다.
+  it('첫 토큰 전 오류의 사유가 사용자용 문구가 아니면 빈 답 안내로 떨어진다', () => {
+    const { s } = setup();
+    ask(s, 'A', 'corr-a', 's-a');
+    ev(s, 'error', { correlationId: 'corr-a', sessionId: 's-a', message: '500 Server Error: connection reset' });
+    expect(turnsOf(s, 's-a')?.[1]).toEqual({ role: 'assistant', content: FAILED_EMPTY });
+  });
+
+  // 사용자용 문구여도 매번 붙는 숫자·남은 시간이 있는 것은 그대로 통과해야 한다 — 한도 문구는 시작 문자열로 가린다.
+  it('한도 실패 사유는 남은 시간이 붙어도 말풍선에 그대로 남는다', () => {
+    const { s } = setup();
+    ask(s, 'A', 'corr-a', 's-a');
+    ev(s, 'error', {
+      correlationId: 'corr-a',
+      sessionId: 's-a',
+      message: '사용 한도에 걸렸어요(오후 3:20 이후 다시 시도해 주세요)',
+    });
+    expect(turnsOf(s, 's-a')?.[1]).toEqual({ role: 'assistant', content: '사용 한도에 걸렸어요(오후 3:20 이후 다시 시도해 주세요)' });
   });
 });
 

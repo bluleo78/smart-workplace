@@ -94,6 +94,8 @@ const ALL_TYPES = Object.keys({
   AI_REVIEW_REQUESTED: true,
   AI_WORK_FAILED: true,
   PERSONAL_ASSISTANT_REVOKED: true,
+  PERSONAL_ASSISTANT_LOGIN_EXPIRING: true, // WP-2175
+  PERSONAL_ASSISTANT_LOGIN_EXPIRED: true, // WP-2175
   AI_ASSISTANT_LIMIT_WAIT: true,
   OAUTH_APP_CONNECTED: true,
   MAIL_SEND_FAILED: true,
@@ -116,6 +118,8 @@ describe('멘션 판정과 받은편지함 구역 (WP-1141)', () => {
         'ISSUE_COMMENT_MENTION',
         'MAIL_SEND_FAILED',
         'OAUTH_APP_CONNECTED',
+        'PERSONAL_ASSISTANT_LOGIN_EXPIRED', // WP-2175
+        'PERSONAL_ASSISTANT_LOGIN_EXPIRING', // WP-2175
         'PERSONAL_ASSISTANT_REVOKED',
         'REPORTER_ASSIGNED',
         'WIKI_SHARE_ACCESS_REQUESTED',
@@ -332,6 +336,60 @@ describe('groupNotifications', () => {
     expect(personal.repType).toBe('AI_ASSISTANT_LIMIT_WAIT')
     const account = mine.find((g) => g.target === '/settings/agents/accounts')!
     expect(account.deltaSummary).toBe('AI 사용 한도')
+  })
+
+  it('개인_비서_로그인_만료_예정은_mine_구역에_쌓인다', () => {
+    // WP-2175 — 서버가 보내는 계정 알림 그대로: 행위자 없음, 이슈 키 없음, 본문은 message.
+    const expiring = (over: Partial<NotificationResponse>) =>
+      notif({
+        type: 'PERSONAL_ASSISTANT_LOGIN_EXPIRING',
+        actorId: null,
+        actorName: null,
+        actorKind: null,
+        projectKey: '',
+        issueNumber: 0,
+        issueTitle: '',
+        message: '개인 비서 Gen:iA 로그인이 2026-12-07 만료됩니다 — 지금 다시 로그인하면 끊기지 않습니다',
+        ...over,
+      })
+    const { mine, updates } = groupNotifications([expiring({ id: 1 })])
+    expect(updates).toHaveLength(0)
+    expect(mine).toHaveLength(1)
+    expect(mine[0].deltaSummary).toBe('개인 비서 로그인 만료 예정')
+    expect(mine[0].title).toBe('개인 비서 로그인 만료 예정')
+    expect(mine[0].target).toBe('/settings/assistant')
+    // 같은 알림이 다시 쌓이면 「 n건」.
+    const two = groupNotifications([
+      expiring({ id: 1, createdAt: '2026-06-16T01:00:00Z' }),
+      expiring({ id: 2, createdAt: '2026-06-16T02:00:00Z' }),
+    ])
+    expect(two.mine[0].deltaSummary).toBe('개인 비서 로그인 만료 예정 2건')
+  })
+
+  it('만료와_예정은_서로_다른_줄이다', () => {
+    // WP-2175 — 예정(EXPIRING)과 만료(EXPIRED)는 다시 로그인해야 하는 시점이 달라 섞이지 않는다.
+    const login = (over: Partial<NotificationResponse>) =>
+      notif({
+        actorId: null,
+        actorName: null,
+        actorKind: null,
+        projectKey: '',
+        issueNumber: 0,
+        issueTitle: '',
+        message: '개인 비서 Gen:iA 로그인 알림',
+        ...over,
+      })
+    const { mine, updates } = groupNotifications([
+      login({ id: 1, type: 'PERSONAL_ASSISTANT_LOGIN_EXPIRING', createdAt: '2026-06-16T01:00:00Z' }),
+      login({ id: 2, type: 'PERSONAL_ASSISTANT_LOGIN_EXPIRED', createdAt: '2026-06-16T02:00:00Z' }),
+    ])
+    expect(updates).toHaveLength(0)
+    expect(mine).toHaveLength(2)
+    expect(mine.map((g) => g.key).sort()).toEqual([
+      'assistant-login:PERSONAL_ASSISTANT_LOGIN_EXPIRED',
+      'assistant-login:PERSONAL_ASSISTANT_LOGIN_EXPIRING',
+    ])
+    expect(mine.find((g) => g.key.endsWith('EXPIRED'))!.deltaSummary).toBe('개인 비서 로그인 만료')
   })
 
   it('새 앱 연결은 내 차례 한 줄로 묶고 토큰 설정으로 간다 (WP-1686)', () => {

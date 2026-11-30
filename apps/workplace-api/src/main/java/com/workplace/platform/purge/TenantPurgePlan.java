@@ -80,6 +80,9 @@ public final class TenantPurgePlan {
           AGENT_WORK,
           AGENT_SERVER_RUN, // 서버 AI 의 도는 이슈 실행(WP-1986) — issue·user 를 참조(CASCADE)
           ASSISTANT_LIMIT_WAIT, // 비서 자격의 사용 한도 대기(WP-2108) — 자격·user 를 참조(CASCADE)
+          // 개인 비서 로그인 만료 알림 발송 이력(WP-2175) — 자격을 참조하는 쪽은 CASCADE(V354)라 자격을 지우면 함께 지워지지만,
+          // tenant 는 여전히 NO ACTION 라 purge_tenant() 가 테넌트 행을 지우기 전에 비워야 한다(목록 누락은 가드가 카탈로그로 잡는다).
+          ASSISTANT_LOGIN_NOTICE,
           // 반복 AI 작업(WP-989)은 issue 를 참조(CASCADE)하지만 목록 가드가 tenant_id 테이블을 빠짐없이 요구하므로 이슈 앞에 둔다.
           ISSUE_RECURRENCE,
           ISSUE,

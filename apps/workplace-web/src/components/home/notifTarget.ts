@@ -52,6 +52,24 @@ export const PERSONAL_ASSISTANT_LABEL = '개인 비서'
 export const PERSONAL_ASSISTANT_SETTINGS_PATH = '/settings/assistant'
 
 /**
+ * 개인 비서 로그인 만료 알림 판별(WP-2175) — 만료 7일 전(PERSONAL_ASSISTANT_LOGIN_EXPIRING)·만료(PERSONAL_ASSISTANT_LOGIN_EXPIRED).
+ * 행위자·이슈·일정·노트 id 없이 오고 본문은 message(서버가 만든 완성 문장). 다시 로그인해야 비서를 쓸 수 있으므로 내 비서 설정으로 연다.
+ */
+export function isAssistantLoginExpiryType(n: NotificationResponse): boolean {
+  return (
+    n.type === 'PERSONAL_ASSISTANT_LOGIN_EXPIRING' ||
+    n.type === 'PERSONAL_ASSISTANT_LOGIN_EXPIRED'
+  )
+}
+
+/** 개인 비서 로그인 만료 알림의 행 제목·딥링크 라벨(WP-2175) — 예정과 만료는 다시 로그인해야 하는 시점이 달라 나뉜다. */
+export function assistantLoginExpiryLabel(n: NotificationResponse): string {
+  return n.type === 'PERSONAL_ASSISTANT_LOGIN_EXPIRED'
+    ? '개인 비서 로그인 만료'
+    : '개인 비서 로그인 만료 예정'
+}
+
+/**
  * 비서·작업 AI 계정 사용 한도 알림 판별(WP-2108) — 이슈·일정·노트 id 없이 온다. 서버가 범위를 statusName 에, 비서 AGENT 를 actorId 에 싣는다.
  */
 export function isAiLimitWaitType(n: NotificationResponse): boolean {
@@ -115,6 +133,7 @@ export function mailSendFailedLabel(n: NotificationResponse): string {
  * 공유 화면으로 보낸다. 접근 요청은 공유한 사람(스페이스 편집자)이 받으므로 공유 창을 연 채로(`?share=1`).
  *
  * 개인 비서 연결 해제 알림(WP-1170)은 다시 연결하는 곳인 내 비서 설정(`/settings/assistant`)으로 간다.
+ * 개인 비서 로그인 만료 알림(WP-2175)도 다시 로그인하는 곳인 같은 내 비서 설정으로 간다.
  * AI 사용 한도 알림(WP-2108)은 범위에 따라 내 비서 설정·공통 비서 상세·AI 계정 화면으로 간다(aiLimitWaitPath).
  * 새 앱 연결 알림(WP-1686)은 연결을 끊을 수 있는 설정 › API 토큰의 「연결된 앱」 절(`/settings/tokens#connected-apps`, WP-1687)로 간다.
  * 메일 보내기 실패 알림(WP-1786)은 그 임시보관을 메인 창 쓰기 창으로 여는 `/mail?draftId=N`(MailDraftDeepLink 가 받는다)으로,
@@ -122,6 +141,8 @@ export function mailSendFailedLabel(n: NotificationResponse): string {
  */
 export function notifTarget(n: NotificationResponse): string {
   if (isPersonalAssistantRevokedType(n)) return PERSONAL_ASSISTANT_SETTINGS_PATH
+  // WP-2175: 이슈 키가 남아 있어도 이슈 상세로 새지 않게 이슈 분기보다 먼저 본다(계정 알림이라 이슈 식별자가 없다).
+  if (isAssistantLoginExpiryType(n)) return PERSONAL_ASSISTANT_SETTINGS_PATH
   // WP-2108: 이슈 키가 남아 있어도 이슈 상세로 새지 않게 이슈 분기보다 먼저 본다.
   if (isAiLimitWaitType(n)) return aiLimitWaitPath(n)
   // WP-1686: 이슈 키가 남아 있어도 이슈 상세로 새지 않게 이슈 분기보다 먼저 본다.
@@ -142,9 +163,10 @@ export function notifTarget(n: NotificationResponse): string {
   return '/me/tasks/assigned'
 }
 
-/** 행에 표시할 제목 — 캘린더 알림은 일정 제목, 노트 공유 알림은 노트 제목, 개인 비서 연결 해제는 「개인 비서」(WP-1170), 새 앱 연결은 「앱 연결」(WP-1686), 메일 보내기 실패는 메일 제목(WP-1786), 그 외는 이슈 제목. */
+/** 행에 표시할 제목 — 캘린더 알림은 일정 제목, 노트 공유 알림은 노트 제목, 개인 비서 연결 해제는 「개인 비서」(WP-1170), 개인 비서 로그인 만료는 예정·만료 라벨(WP-2175), 새 앱 연결은 「앱 연결」(WP-1686), 메일 보내기 실패는 메일 제목(WP-1786), 그 외는 이슈 제목. */
 export function notifLabel(n: NotificationResponse): string {
   if (isPersonalAssistantRevokedType(n)) return PERSONAL_ASSISTANT_LABEL
+  if (isAssistantLoginExpiryType(n)) return assistantLoginExpiryLabel(n) // WP-2175
   if (isAiLimitWaitType(n)) return AI_LIMIT_WAIT_LABEL // WP-2108
   if (isOAuthAppConnectedType(n)) return OAUTH_APP_LABEL // WP-1686
   if (isMailSendFailedType(n)) return mailSendFailedLabel(n) // WP-1786

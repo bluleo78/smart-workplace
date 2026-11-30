@@ -16,6 +16,7 @@ import {
   messageToTurn,
   STOPPED_EMPTY,
   toMemoryBlock,
+  userFacingFailReason,
 } from './chatTurns';
 
 const base = (): ChatTurn[] => [{ role: 'user', content: '질문' }, { role: 'assistant', content: '' }];
@@ -93,6 +94,49 @@ describe('markInterrupted', () => {
   it('빈 말풍선이면 안내 문구로 바꾼다(라벨 없음)', () => {
     expect(markInterrupted(base(), 'stopped')[1]).toEqual({ role: 'assistant', content: STOPPED_EMPTY });
     expect(markInterrupted(base(), 'failed')[1]).toEqual({ role: 'assistant', content: FAILED_EMPTY });
+  });
+  // WP-2175: 서버가 오류 종결에 싣는 실패 사유가 있으면 그 문구로 — 개인 비서 Gen:iA 로그인 만료 안내가 화면에 보이게 한다.
+  it('빈 말풍선이면 서버가 준 실패 사유를 문구로 쓴다', () => {
+    const message = 'Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.';
+    expect(markInterrupted(base(), 'failed', message)[1]).toEqual({ role: 'assistant', content: message });
+    // 비어 있지 않은 본문에는 간섭하지 않는다 — 지금처럼 "오류로 중단됨" 를 남긴다.
+    expect(markInterrupted(appendDelta(base(), '부분'), 'failed', message)[1]).toMatchObject({ content: '부분', interrupted: 'failed' });
+    // 빈 문자열·공백만 온 사유는 안내 문구로 되돌린다.
+    expect(markInterrupted(base(), 'failed', '   ')[1]).toEqual({ role: 'assistant', content: FAILED_EMPTY });
+  });
+});
+
+// WP-2175 리뷰: 모든 오류의 원문을 화면에 쓰지 않는다 — 앱이 만든 사용자용 실패 사유일 때만 문구를 그대로 쓴다.
+describe('userFacingFailReason', () => {
+  it('앱이 만든 실패 사유는 그대로 돌려준다', () => {
+    expect(userFacingFailReason('Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.')).toBe(
+      'Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.',
+    );
+    expect(userFacingFailReason('AI 구성 요청에 실패했어요. 잠시 후 다시 시도해주세요.')).toBe(
+      'AI 구성 요청에 실패했어요. 잠시 후 다시 시도해주세요.',
+    );
+    expect(userFacingFailReason('AI 응답이 완료되지 않았어요. 잠시 후 다시 시도해주세요.')).toBe(
+      'AI 응답이 완료되지 않았어요. 잠시 후 다시 시도해주세요.',
+    );
+    expect(userFacingFailReason('채팅 처리 중 오류가 발생했습니다')).toBe('채팅 처리 중 오류가 발생했습니다');
+    // 홈 컴포저 미설정(503) — 관리자 문의가 안내라 재시도 문구로 바뀌면 안 된다.
+    expect(userFacingFailReason('AI 홈 컴포저가 아직 설정되지 않았어요. 관리자에게 문의해주세요.')).toBe(
+      'AI 홈 컴포저가 아직 설정되지 않았어요. 관리자에게 문의해주세요.',
+    );
+  });
+  it('한도 문구는 남은 시간이 붙어 매번 다르므로 시작 문자열로 받는다', () => {
+    const message = '사용 한도에 걸렸어요(오후 3:20 이후 다시 시도해 주세요)';
+    expect(userFacingFailReason(message)).toBe(message);
+    expect(userFacingFailReason('사용 한도에 걸렸어요')).toBeUndefined();
+  });
+  it('프로바이더 원문·내부 예외 메시지는 undefined — 화면에 쓰지 않는다', () => {
+    expect(userFacingFailReason('실패')).toBeUndefined();
+    expect(userFacingFailReason('500 Server Error: connection reset')).toBeUndefined();
+    expect(userFacingFailReason('자격 조회 실패(시험이 유도한 예외)')).toBeUndefined();
+    expect(userFacingFailReason(undefined)).toBeUndefined();
+    expect(userFacingFailReason(null)).toBeUndefined();
+    expect(userFacingFailReason('   ')).toBeUndefined();
+    expect(userFacingFailReason('')).toBeUndefined();
   });
 });
 

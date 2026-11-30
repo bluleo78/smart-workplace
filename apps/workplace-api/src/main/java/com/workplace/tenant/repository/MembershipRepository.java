@@ -53,6 +53,21 @@ public class MembershipRepository {
         .fetch(r -> new MembershipResponse(r.value1(), r.value2(), r.value3()));
   }
 
+  /**
+   * 사용자의 ACTIVE 멤버십 테넌트 id 목록(id 순) — WP-2175 로그인 만료 알림의 발송 대상(설계 §5.3). {@link #findActiveByUser}
+   * 와 달리 membership.status 만 보고 테넌트 상태는 무관하다 — V241(개인 비서 연결 회수 알림)이 그렇게 소속을 잡은 선례를 따른다.
+   * tenant/membership 은 글로벌 테이블이라 RLS 비대상(메서드 상단 주석).
+   */
+  @Transactional(readOnly = true)
+  public List<Long> findActiveTenantIdsByUser(long userId) {
+    return dsl.select(MEMBERSHIP.TENANT_ID)
+        .from(MEMBERSHIP)
+        .where(MEMBERSHIP.USER_ID.eq(userId))
+        .and(MEMBERSHIP.STATUS.eq(STATUS_ACTIVE))
+        .orderBy(MEMBERSHIP.TENANT_ID)
+        .fetch(MEMBERSHIP.TENANT_ID);
+  }
+
   /** 테넌트의 ACTIVE 멤버 userId 전원 — TENANT scope SSE 수신자(공개 채널·공유 연락처 변경) 조회용 (WP-36). */
   @Transactional(readOnly = true)
   public List<Long> findActiveUserIdsByTenant(long tenantId) {
