@@ -67,6 +67,33 @@ class WorkflowYamlParserTest {
     throw new AssertionError("표시를 찾지 못했다: " + marker);
   }
 
+  /** name 줄을 뺀 가장 작은 유효 정의(최상위 name 은 선택이다). */
+  private static final String NO_NAME =
+      "schema: genia/workflow@1\nroles:\n  owner: { members: [owner@example.com] }\n"
+          + "nodes:\n  end: { type: end }\n"
+          + "start:\n  - { when: { assigneeRole: owner }, to: end }\n";
+
+  @Test
+  @DisplayName("최상위 name 이 없어도 오류 없이 읽고 name 은 null 이다")
+  void nameOptional_yamlWithoutNamePassesValidation() {
+    ParseResult r = parse(NO_NAME);
+
+    assertThat(r.problems()).isEmpty();
+    assertThat(r.model().name()).isNull();
+    // 모델 JSON 직렬화에서도 name 이 null 이어도 안전하다
+    assertThat(WorkflowModelJson.read(WorkflowModelJson.write(r.model())).name()).isNull();
+  }
+
+  @Test
+  @DisplayName("최상위 name 이 있어도 계속 받아들인다")
+  void nameStillAccepted() {
+    ParseResult r =
+        parse(NO_NAME.replace("schema: genia/workflow@1\n", "schema: genia/workflow@1\nname: t\n"));
+
+    assertThat(r.problems()).isEmpty();
+    assertThat(r.model().name()).isEqualTo("t");
+  }
+
   @Test
   @DisplayName("상위 설계 예시를 그대로 읽는다: 오류 없음, 노드 9개, start 3개, 적힌 순서")
   void parsesSpecExample() throws IOException {
@@ -322,8 +349,8 @@ class WorkflowYamlParserTest {
 
     assertThat(r.model()).isNull();
     assertThat(codes(r)).contains("SCHEMA_REQUIRED", "SCHEMA_VALUE");
-    // schema 값, name 누락, keep, Bad-Key, type 누락, to 누락, maxVisits, then, when 형태
-    assertThat(r.problems()).hasSize(9);
+    // schema 값, keep, Bad-Key, type 누락, to 누락, maxVisits, then, when 형태
+    assertThat(r.problems()).hasSize(8);
   }
 
   /** 비정상 문서 한 건: 기대 코드와 정확한 줄·열. */
@@ -1021,9 +1048,8 @@ class WorkflowYamlParserTest {
   @DisplayName("같은 자리의 서로 다른 필수 필드 누락은 모두 알린다")
   void requiredFields_samePositionAllReported() {
     assertThat(codes(parse("schema: genia/workflow@1\n")))
-        .containsExactly(
-            "SCHEMA_REQUIRED", "SCHEMA_REQUIRED", "SCHEMA_REQUIRED", "SCHEMA_REQUIRED");
-    assertThat(codes(parse("{}\n"))).hasSize(5).containsOnly("SCHEMA_REQUIRED");
+        .containsExactly("SCHEMA_REQUIRED", "SCHEMA_REQUIRED", "SCHEMA_REQUIRED");
+    assertThat(codes(parse("{}\n"))).hasSize(4).containsOnly("SCHEMA_REQUIRED");
 
     ParseResult start = parse(HEAD + "nodes:\n" + START_END + "start: [ {} ]\n");
     assertThat(start.problems().stream().map(WorkflowProblem::message).toList())

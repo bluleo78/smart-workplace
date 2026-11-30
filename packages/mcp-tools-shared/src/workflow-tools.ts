@@ -314,7 +314,7 @@ export function buildWorkflowTools(
       kind: 'read',
       description:
         "Issue's workflow run: current node with instructions and assignees, outcomes you can pick (key to move by, display name; required outputs, comment, next assignee candidates), " +
-        'path so far, remaining nodes, and revision to pass to move_issue_workflow.',
+        'path so far, remaining nodes, and revision for move_issue_workflow.',
       inputSchema: issueWorkflowInput,
       async handler(args) {
         const { issueKey } = issueWorkflowInput.parse(args);
@@ -328,7 +328,7 @@ export function buildWorkflowTools(
       // 같은 이슈에 다시 부르면 ALREADY_ACTIVE 로 거절된다 — 멱등이 아니다. 실행을 새로 만들 뿐 지우지 않아 destructive 도 아니다.
       hints: { destructive: false, idempotent: false },
       description:
-        "Starts a project workflow on an issue. workflowName picks one by name; omit it when the project has exactly one enabled, published workflow.",
+        "Starts a project workflow on an issue. workflowName picks by name; omit if only one is published+enabled.",
       inputSchema: startIssueWorkflowInput,
       async handler(args) {
         const { issueKey, workflowName } = startIssueWorkflowInput.parse(args);
@@ -387,7 +387,8 @@ export function buildWorkflowTools(
       name: 'get_workflow',
       app: 'project',
       kind: 'read',
-      description: 'Project workflows; with name: draft YAML, its problems, and published YAML if different.',
+      description:
+        'Project workflows; with name: draft YAML, problems, published YAML if different. YAML `name` is optional, ignored.',
       inputSchema: getWorkflowInput,
       async handler(args) {
         const { projectKey, name } = getWorkflowInput.parse(args);
@@ -422,7 +423,7 @@ export function buildWorkflowTools(
       name: 'validate_workflow',
       app: 'project',
       kind: 'read',
-      description: 'Checks workflow YAML without saving; ok is false on any ERROR.',
+      description: 'Checks workflow YAML unsaved; ok=false on any ERROR.',
       inputSchema: validateWorkflowInput,
       async handler(args) {
         const { projectKey, yaml } = validateWorkflowInput.parse(args);
@@ -438,8 +439,9 @@ export function buildWorkflowTools(
       // 초안을 덮어쓰지만 게시본·지난 버전은 남아 되돌릴 수 있어 destructive 는 아니다.
       hints: { destructive: false, idempotent: false },
       description:
-        'Saves workflow YAML as draft by name; creates the workflow if the name is new (not when expectedDraftUpdatedAt is given). publish: true publishes unless errors; ' +
-        "publishing needs project manage permission. expectedDraftUpdatedAt (get_workflow's draftUpdatedAt) avoids overwriting others' edits.",
+        'Saves workflow YAML as draft by name; creates it if the name is new (not with expectedDraftUpdatedAt). publish: true publishes unless errors; ' +
+        "publishing needs manage permission. expectedDraftUpdatedAt (get_workflow's draftUpdatedAt) avoids overwriting edits. " +
+        "YAML `name` is optional, ignored; the workflow name is its identity.",
       inputSchema: updateWorkflowInput,
       async handler(args) {
         const { projectKey, name, yaml, publish, expectedDraftUpdatedAt } = updateWorkflowInput.parse(args);

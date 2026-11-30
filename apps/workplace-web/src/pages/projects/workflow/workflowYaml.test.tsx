@@ -56,12 +56,14 @@ it('publish_disabledWhenErrors_enabledWithWarnings', async () => {
 })
 
 it.each(['검증 응답', '저장된 초안'])('그래프에서 %s의 오류를 확인하고 YAML 진단으로 돌아갈 수 있다', async (source) => {
+  // 노드를 가리키지 않는 오류 — 서랍의 문제 줄이 노드 서랍 대신 YAML 보기로 넘긴다(WP-2180)
+  const yamlProblem = { ...workflowProblem, nodeKey: null }
   renderWorkflow()
   server.use(
     http.get('/api/v1/workflows/42', () => HttpResponse.json({
-      ...workflowDetail, draftProblems: source === '저장된 초안' ? [workflowProblem] : [],
+      ...workflowDetail, draftProblems: source === '저장된 초안' ? [yamlProblem] : [],
     })),
-    http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [workflowProblem] })),
+    http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [yamlProblem] })),
   )
   const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
   if (source === '검증 응답') {
@@ -70,10 +72,10 @@ it.each(['검증 응답', '저장된 초안'])('그래프에서 %s의 오류를 
   }
   await userEvent.click(screen.getByRole('tab', { name: '그래프' }))
 
-  // 머리의 검사 배지가 오류를 알리고, 누르면 나오는 목록에서 YAML 진단으로 돌아간다.
+  // 머리의 검사 배지가 오류를 알리고, 누르면 서랍의 문제 줄에서 YAML 진단으로 돌아간다.
   await userEvent.click(await screen.findByRole('button', { name: '검사 결과 오류 1' }))
   expect(screen.getByRole('button', { name: '게시' })).toBeDisabled()
-  screen.getByRole('button', { name: 'YAML 오류 확인' }).focus()
+  screen.getByRole('button', { name: /노드를 확인하세요/ }).focus()
   await userEvent.keyboard('{Enter}')
   expect(await screen.findByRole('textbox', { name: '워크플로우 YAML' })).toHaveFocus()
   expect(screen.getByRole('button', { name: /3행 3열.*노드를 확인하세요/ })).toBeVisible()

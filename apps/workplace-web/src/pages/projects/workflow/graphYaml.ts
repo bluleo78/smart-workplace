@@ -695,15 +695,6 @@ function applyOnError(doc: Document, key: string, to: string | null): boolean {
   return true
 }
 
-/** top-level shared 맵의 (이름, 본문) 목록(WP-2091) — 파싱 오류·맵 아님 → []. 본문이 문자열이 아니면 빈 글. */
-export function readShared(yaml: string): { name: string; text: string }[] {
-  const doc = parseDocument(yaml)
-  if (doc.errors.length > 0) return []
-  const shared = js(doc).shared
-  if (!isPlain(shared)) return []
-  return Object.entries(shared).map(([name, v]) => ({ name, text: typeof v === 'string' ? v : '' }))
-}
-
 function flowSeq(doc: Document, items: string[]) {
   const s = doc.createNode(items) as { flow?: boolean }
   s.flow = true
@@ -977,7 +968,7 @@ export interface ConnectResult {
 }
 
 /** 거절 이유 문구 — 편집기가 토스트로 보여 준다. */
-export const REFUSE_NO_ROLE = '담당 역할이 없어 조건을 더할 수 없습니다 — YAML 에서 역할을 먼저 더해 주세요'
+export const REFUSE_NO_ROLE = '담당 역할이 없어 조건을 더할 수 없습니다 — 워크플로우 서랍의 역할에서 역할을 먼저 더해 주세요'
 /** 시작 단계 「+ 조건」을 막는 이유 — 시작 노드 말고 이어 갈 노드가 하나도 없을 때(WP-2179). */
 export const REFUSE_NO_TARGET = '이어 갈 노드가 없어 조건을 더할 수 없습니다'
 /** 분기 「+ 조건」이 막힌 이유(WP-2181) — 조건 첫 칸에 고를 앞 노드 출력이 하나도 없을 때 */
@@ -1339,4 +1330,124 @@ export function parseMaxVisits(input: string): number | null | undefined {
   if (!/^\d+$/.test(input.trim())) return undefined
   const n = Number(input.trim())
   return n >= 1 ? n : undefined
+}
+
+// ── 역할(roles) 편집 (WP-2180) ──
+
+/** 서랍의 역할 편집용 한 줄 — 이름이 없으면 key 를 이름으로 쓰고, 구성원은 문자열만 걸러 읽는다. */
+export interface RoleEntry {
+  key: string
+  name: string
+  members: string[]
+}
+
+/** 역할 하나를 쓰는 곳 — nodes 는 `role` 로 쓰는 노드의 표시 이름(없으면 key), other 는 시작 단계·분기 조건·assignTo 등 그 밖의 참조 수. */
+export interface RoleUsage {
+  nodes: string[]
+  other: number
+}
+
+/** 새로 만드는 역할의 기본 이름. */
+const NEW_ROLE_NAME = '새 역할'
+
+/** roles 맵을 문서 순서대로 읽는다 — 파싱 오류·roles 없음·맵이 아님이면 빈 목록. */
+export function readRoles(yaml: string): RoleEntry[] {
+  const doc = parseDocument(yaml)
+  if (doc.errors.length > 0) return []
+  const roles = js(doc).roles
+  if (!isPlain(roles)) return []
+  return Object.entries(roles).map(([key, r]) => {
+    const name = isPlain(r) ? str(r.name) : undefined
+    const members = isPlain(r) && Array.isArray(r.members) ? r.members.filter((m): m is string => typeof m === 'string') : []
+    return { key, name: hasName(name) ? name : key, members }
+  })
+}
+
+/**
+ * 모든 역할 key 의 사용처를 한 번에 센다 — 지우기 전에 막을지 판단하는 근거다. YAML 을 한 번만 파싱한다.
+ * 노드 `role`(+ask 줄임의 role)은 노드 이름으로, 시작 단계·분기 조건의 `when.assigneeRole`,
+ * outcome·onError 의 `assignTo`(문자열)는 other 개수로 센다. 쓰이지 않는 역할은 맵에 없다. 파싱 오류면 빈 맵.
+ */
+export function roleUsages(yaml: string): Map<string, RoleUsage> {
+  const usages = new Map<string, RoleUsage>()
+  const doc = parseDocument(yaml)
+  if (doc.errors.length > 0) return usages
+  // key 가 문자열일 때만 그 역할의 집계를 만들어 돌려준다
+  const of = (key: unknown): RoleUsage | null => {
+    if (typeof key !== 'string') return null
+    let usage = usages.get(key)
+    if (!usage) {
+      usage = { nodes: [], other: 0 }
+      usages.set(key, usage)
+    }
+    return usage
+  }
+  const countOther = (key: unknown) => {
+    const usage = of(key)
+    if (usage) usage.other++
+  }
+  const root = js(doc)
+  if (Array.isArray(root.start)) {
+    for (const c of root.start) if (isPlain(c) && isPlain(c.when)) countOther(str(c.when.assigneeRole))
+  }
+  if (!isPlain(root.nodes)) return usages
+  for (const [nk, n] of Object.entries(root.nodes as Record<string, Json>)) {
+    if (!isPlain(n)) continue
+    of(str(n.role))?.nodes.push(hasName(str(n.name)) ? (str(n.name) as string) : nk)
+    if (isPlain(n.ask)) countOther(str(n.ask.role))
+    if (Array.isArray(n.conditions)) {
+      for (const c of n.conditions) if (isPlain(c) && isPlain(c.when)) countOther(str(c.when.assigneeRole))
+    }
+    if (isPlain(n.outcomes)) {
+      for (const o of Object.values(n.outcomes as Record<string, Json>)) if (isPlain(o)) countOther(str(o.assignTo))
+    }
+    if (isPlain(n.onError)) countOther(str(n.onError.assignTo))
+  }
+  return usages
+}
+
+/** 역할 key 하나의 사용처 — roleUsages 에서 꺼낸다. 쓰는 곳이 없으면 빈 사용. */
+export function roleUsage(yaml: string, key: string): RoleUsage {
+  return roleUsages(yaml).get(key) ?? { nodes: [], other: 0 }
+}
+
+/** 새 역할을 끝에 더한다 — key 는 `role_N`(비어 있는 첫 번호), 값은 `{ name: 새 역할, members: [] }`. roles 가 없으면 만든다. */
+export function addRole(yaml: string): { yaml: string; key: string } {
+  let key = ''
+  const out = applyEdit(yaml, (doc) => {
+    const roles = mapAt(doc, ['roles'])
+    if (!roles) return false
+    let n = 1
+    while (roles.has(`role_${n}`)) n++
+    key = `role_${n}`
+    const entry = doc.createNode({ name: NEW_ROLE_NAME, members: [] }) as YAMLMap
+    entry.flow = true
+    roles.set(key, entry)
+  })
+  return out === null ? { yaml, key: '' } : { yaml: out, key }
+}
+
+/**
+ * 역할의 이름·구성원을 고친다 — patch 에 준 칸만 바꾸고 나머지·주석·서식은 그대로 둔다.
+ * 역할이 없거나 맵이 아니면 입력 그대로. 구성원은 흐름 목록 `[a, b]` 로 쓴다.
+ */
+export function updateRole(yaml: string, key: string, patch: { name?: string; members?: string[] }): string {
+  return editDoc(yaml, (doc) => {
+    const role = doc.getIn(['roles', key], true)
+    if (!isMap(role)) return false
+    if (patch.name !== undefined) role.set('name', patch.name)
+    if (patch.members !== undefined) {
+      const seq = doc.createNode(patch.members) as YAMLSeq
+      seq.flow = true
+      role.set('members', seq)
+    }
+  })
+}
+
+/** 역할을 roles 에서 지운다(쓰는 곳 검사는 호출자 몫 — roleUsage). `roles` 는 스키마 필수 칸이라 마지막 역할을 지워도 칸은 남긴다. */
+export function removeRole(yaml: string, key: string): string {
+  return editDoc(yaml, (doc) => {
+    if (!isMap(doc.getIn(['roles'], true)) || !doc.hasIn(['roles', key])) return false
+    doc.deleteIn(['roles', key])
+  })
 }

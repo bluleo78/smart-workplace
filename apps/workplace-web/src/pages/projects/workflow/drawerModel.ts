@@ -1,5 +1,5 @@
 /**
- * 노드·워크플로우 개요 서랍의 순수 모델(WP-2091) — 화면 상태 타입과 지시문 미리 보기, 검사 결과를 노드·탭에 잇는 판정.
+ * 노드·워크플로우 서랍의 순수 모델(WP-2091) — 화면 상태 타입과 지시문 미리 보기, 검사 결과를 노드·탭에 잇는 판정.
  * React 를 모르는 함수만 두어 vitest 로 바로 지킨다.
  */
 import { toast } from 'sonner'
@@ -12,10 +12,9 @@ import { addAskPath, canConnectAskOutcome, connectAskOutcome, type GraphNode, ty
 import { NODE_FIELDS } from './nodeFields'
 
 export type NodeDrawerTab = 'settings' | 'flow' | 'runs'
-export type OverviewTab = 'problems' | 'roles' | 'shared'
 /**
  * 그래프 편집기에 내려 주는 검사 결과 묶음(WP-2091) — 탭 머리 배지와 같은 값(목록·검사 중·지난 결과·실패·다시 확인)을
- * 개요 서랍의 「검사 결과」 탭과 노드 배지가 함께 쓴다.
+ * 워크플로우 서랍의 「문제」 절과 노드 배지가 함께 쓴다(WP-2180).
  */
 export interface GraphProblems {
   problems: WorkflowProblem[]
@@ -114,7 +113,7 @@ export interface DrawerFocus {
 }
 
 /** 서랍이 닫혀 있으면 null. 노드 서랍의 focus 는 열 때 한 번 쓰는 값이라 탭을 바꾸면 빠진다 */
-export type DrawerState = { kind: 'node'; key: string; tab: NodeDrawerTab; focus?: DrawerFocus } | { kind: 'overview'; tab: OverviewTab } | null
+export type DrawerState = { kind: 'node'; key: string; tab: NodeDrawerTab; focus?: DrawerFocus } | { kind: 'overview' } | null
 
 /** 지시문 미리 보기 — 빈 줄을 빼고 앞 3줄. */
 export function instructionPreview(text: string): string {

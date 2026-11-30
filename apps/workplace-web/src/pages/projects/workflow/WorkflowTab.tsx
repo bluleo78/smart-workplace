@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { useAssistant } from '@/components/ai/AIAssistantContext'
 import { Page } from '@/components/layout/Page'
 import { Button } from '@/components/ui/button'
+import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
@@ -126,11 +127,35 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
     updateWorkflowDraftSession(draftStorageKey, workflowId, draft, generation)
   }
 
+  // 워크플로우를 지운 뒤 정리(WP-2180) — 초안 세션을 버리고, 목록에서 빼고, 남은 다른 정의를 고른다(없으면 ?workflow 를 지워 빈 화면).
+  // 목록을 먼저 고쳐 선택이 다른 정의로 옮겨간 다음에 지운 정의의 상세 캐시를 버린다 — 지운 id 를 다시 조회하지 않게.
+  async function handleDeleted(deletedId: number) {
+    updateDraft(deletedId, null)
+    await queryClient.cancelQueries({ queryKey: workflowKeys.list(projectId) })
+    const remaining = summaries.filter((item) => item.id !== deletedId)
+    queryClient.setQueryData<typeof summaries>(workflowKeys.list(projectId), remaining)
+    const next = remaining[0]
+    if (next) {
+      selectWorkflow(next.id)
+    } else {
+      setWorkspaceParams((prev) => {
+        const params = new URLSearchParams(prev)
+        params.delete('workflow')
+        params.delete('run')
+        params.delete('runsView')
+        params.delete('view')
+        return params
+      }, { replace: true })
+    }
+    queryClient.removeQueries({ queryKey: workflowKeys.detail(deletedId) })
+    void queryClient.invalidateQueries({ queryKey: workflowKeys.list(projectId) })
+  }
+
   const create = useMutation({
     mutationFn: async (name: string) => {
       if (isLoggingOut) throw new Error('로그아웃 중에는 워크플로우를 변경할 수 없습니다.')
       const generation = getWorkflowDraftGeneration()
-      const item = await workflowApi.create(projectId, name, `schema: genia/workflow@1\nname: ${JSON.stringify(name)}\nroles: {}\nnodes: {}\nstart: []\n`)
+      const item = await workflowApi.create(projectId, name, `schema: genia/workflow@1\nroles: {}\nnodes: {}\nstart: []\n`)
       assertWorkflowDraftGeneration(generation)
       return { item, generation }
     },
@@ -181,6 +206,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
             detail={detail.data}
             draft={drafts.get(detail.data.id)}
             updateDraft={updateDraft}
+            onDeleted={handleDeleted}
             reload={() => workflowApi.get(detail.data.id)}
             canManage={canManage}
             isLoggingOut={isLoggingOut}
@@ -314,13 +340,15 @@ function WorkflowPicker({ summaries, selectedId, selectedName, selectRef, canMan
 }
 
 /** 입력을 시작할 때 본 초안 시각을 고정해, 백그라운드 조회가 다른 사람의 변경을 덮게 하지 않는다. */
-function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft, updateDraft, reload }: {
+function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft, updateDraft, onDeleted, reload }: {
   renderPicker: (narrow?: boolean) => ReactNode
   detail: WorkflowDetail
   canManage: boolean
   isLoggingOut: boolean
   draft: WorkflowDraftSession | undefined
   updateDraft: (workflowId: number, draft: WorkflowDraftSession | null, generation?: number) => void
+  /** 삭제가 성공한 뒤 부모가 선택·캐시·초안을 정리한다 */
+  onDeleted: (workflowId: number) => Promise<void>
   reload: () => Promise<WorkflowDetail>
 }) {
   const { id, projectId, activeVersion } = detail
@@ -511,6 +539,43 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     },
   })
 
+  // 이름 바꾸기(WP-2180) — 서랍 머리가 부른다. YAML·초안 세션·게시 안 한 변경 수는 건드리지 않고 이름만 PATCH 한다.
+  // 서버 거절(겹치는 이름 등)은 서버 문구를 담은 Error 로 reject — 머리가 입력 아래에 보이고 편집 상태를 유지한다.
+  // 쓰기 키(mutationKey)를 쓰지 않는다 — 쓰는 동안 편집기 전체가 잠겨 머리의 입력 칸까지 꺼지지 않게.
+  const renameWorkflow = async (name: string) => {
+    if (isLoggingOut) throw new Error('로그아웃 중에는 워크플로우를 변경할 수 없습니다.')
+    try {
+      const updated = await workflowApi.update(id, { name })
+      queryClient.setQueryData<WorkflowDetail>(workflowKeys.detail(id), (current) => current && { ...current, name: updated.name })
+      void queryClient.invalidateQueries({ queryKey: workflowKeys.detail(id) })
+      void queryClient.invalidateQueries({ queryKey: workflowKeys.list(projectId) })
+    } catch (error) {
+      throw new Error(extractApiError(error, '이름을 바꾸지 못했습니다.'))
+    }
+  }
+
+  // 삭제(WP-2180) — 메뉴의 「워크플로우 삭제」가 확인 창을 연다. 진행 중 실행이 있으면 서버가 409 라 토스트로 알리고 「실행 보기」로 안내한다.
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const deleteWorkflow = useMutation({
+    mutationFn: async () => {
+      if (isLoggingOut) throw new Error('로그아웃 중에는 워크플로우를 변경할 수 없습니다.')
+      await workflowApi.delete(id)
+    },
+    onSuccess: async () => {
+      setDeleteOpen(false)
+      setDrawer(null)
+      await onDeleted(id)
+    },
+    onError: (error) => {
+      setDeleteOpen(false)
+      if (extractApiErrorCode(error) === 'WORKFLOW_HAS_ACTIVE_RUNS') {
+        toast.error('진행 중인 실행이 있어 삭제할 수 없습니다', { action: { label: '실행 보기', onClick: () => setView('runs') } })
+      } else {
+        toast.error(extractApiError(error, '워크플로우를 삭제하지 못했습니다.'))
+      }
+    },
+  })
+
   // 전환 중에도 같은 정의로 돌아오면 쓰기 응답이 올 때까지 입력을 막는다.
   const busy = useIsMutating({ mutationKey: workflowKeys.detail(id), exact: true }) > 0
   // 그래프 편집기(개요 서랍·노드 배지)에 내리는 검사 결과 — 배지와 같은 값이라 두 곳이 어긋나지 않는다(WP-2091)
@@ -688,9 +753,9 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
       onRetry={validation.retry}
       onAddAskPath={(nodeKey) => editDraft(addAskPath(yaml, nodeKey))}
       onOpenYaml={openYamlDiagnostics}
-      // 그래프 보기에서는 팝오버 대신 개요 서랍의 검사 결과 탭을 연다(WP-2091) — 문제 행에서 바로 그 노드로 갈 수 있게.
+      // 그래프 보기에서는 팝오버 대신 워크플로우 서랍(「문제」 절)을 연다(WP-2091·WP-2180) — 문제 행에서 바로 그 노드로 갈 수 있게.
       // YAML 이 파싱되지 않으면 서랍이 없으니 예전 팝오버(「YAML 오류 확인」)를 그대로 쓴다
-      onOpen={view === 'graph' && graphParsable ? () => setDrawer({ kind: 'overview', tab: 'problems' }) : undefined}
+      onOpen={view === 'graph' && graphParsable ? () => setDrawer({ kind: 'overview' }) : undefined}
     />
   )
 
@@ -766,6 +831,10 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
             onDrawerChange={setDrawer}
             problems={graphProblems}
             workflowId={id}
+            workflowName={detail.name}
+            projectKey={project.key}
+            onRenameWorkflow={renameWorkflow}
+            onDeleteWorkflow={() => setDeleteOpen(true)}
           />
         ) : (
           <PublishedWorkflow mode="graph" published={published} hasVersion={activeVersionNo !== null} editor={editorRef} />
@@ -855,6 +924,16 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
           firstPublish={activeVersionNo === null}
           enableOnPublish={enableOnPublish}
           onEnableOnPublishChange={setEnableOnPublish}
+        />
+      )}
+      {canManage && (
+        <DeleteConfirmDialog
+          entityName="워크플로우"
+          itemName={detail.name}
+          open={deleteOpen}
+          onOpenChange={(open) => { if (!deleteWorkflow.isPending) setDeleteOpen(open) }}
+          pending={deleteWorkflow.isPending}
+          onConfirm={() => deleteWorkflow.mutate()}
         />
       )}
     </Tabs>

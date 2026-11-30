@@ -14,6 +14,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -1337,6 +1338,96 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     assertThat(workflowCount(p2)).isEqualTo(1);
     assertThat(repo.findById(w2).orElseThrow().draftYaml()).isEqualTo("a");
     useTenant(1L);
+  }
+
+  // ───────────────────────── 숨김 삭제(WP-2180) ─────────────────────────
+
+  @Test
+  @DisplayName("삭제는 204 — 목록에서 빠지고 같은 이름으로 다시 만들 수 있다")
+  void delete_hidesFromListAndFreesName() {
+    long id = create("지울 흐름", valid());
+
+    assertThat(send(delete(path(id)), ownerId).status()).isEqualTo(204);
+
+    for (JsonNode row : ok(get(listPath(projectId)), ownerId)) {
+      assertThat(row.get("id").asLong()).isNotEqualTo(id);
+    }
+    assertThat(send(createReq(projectId, "지울 흐름", valid()), ownerId).status()).isEqualTo(201);
+  }
+
+  @Test
+  @DisplayName("진행 중인 실행이 있으면 409 WORKFLOW_HAS_ACTIVE_RUNS 이고 목록에 남는다")
+  void delete_activeRun_409() {
+    long id = createPublished(projectId);
+    seedRuns(versionId(id, 1), "RUNNING");
+
+    JsonNode b = expect(delete(path(id)), ownerId, 409);
+
+    assertCode(b, "WORKFLOW_HAS_ACTIVE_RUNS");
+    assertThat(b.get("message").asString()).isEqualTo("진행 중인 실행이 있어 삭제할 수 없습니다");
+    boolean listed = false;
+    for (JsonNode row : ok(get(listPath(projectId)), ownerId)) {
+      listed |= row.get("id").asLong() == id;
+    }
+    assertThat(listed).isTrue();
+    assertThat(ok(get(path(id)), ownerId).get("id").asLong()).isEqualTo(id);
+  }
+
+  @Test
+  @DisplayName("끝난 실행만 있으면 삭제되고, 지난 실행·버전 기록은 계속 읽힌다")
+  void delete_finishedRun_historyStillReadable() {
+    long id = createPublished(projectId);
+    long versionId = versionId(id, 1);
+    seedRuns(versionId, "COMPLETED", "CANCELED");
+
+    assertThat(send(delete(path(id)), ownerId).status()).isEqualTo(204);
+
+    assertThat(send(get(path(id) + "/runs"), ownerId).status()).isEqualTo(200);
+    assertThat(send(get(path(id) + "/versions/1"), ownerId).status()).isEqualTo(200);
+    assertThat(send(get(path(id) + "/versions"), ownerId).status()).isEqualTo(200);
+    // 다른 시험이 남긴 실행을 집지 않도록 이 정의의 버전으로 거른다.
+    long runId =
+        dsl.select(WORKFLOW_RUN.ID)
+            .from(WORKFLOW_RUN)
+            .where(WORKFLOW_RUN.WORKFLOW_VERSION_ID.eq(versionId))
+            .fetchAny()
+            .value1();
+    assertThat(send(get(API + "/workflow-runs/" + runId), ownerId).status()).isEqualTo(200);
+  }
+
+  @Test
+  @DisplayName("켜 둔 것을 삭제하면 꺼지고, 켜진 정의 판정에서 빠지며, 쓰기·단건 읽기는 404")
+  void delete_disablesAndBlocksWrites() {
+    long id = createPublished(projectId);
+    ok(patchReq(id, "enabled", true), ownerId);
+    assertThat(repo.existsEnabledPublished(projectId)).isTrue();
+
+    assertThat(send(delete(path(id)), ownerId).status()).isEqualTo(204);
+
+    assertThat(
+            dsl.select(WORKFLOW.ENABLED)
+                .from(WORKFLOW)
+                .where(WORKFLOW.ID.eq(id))
+                .fetchSingle()
+                .value1())
+        .isFalse();
+    assertThat(repo.existsEnabledPublished(projectId)).isFalse();
+    assertThat(repo.findEnabledPublishedDefs(projectId)).isEmpty();
+    assertThat(send(get(path(id)), ownerId).status()).isEqualTo(404);
+    assertThat(send(patchReq(id, "enabled", true), ownerId).status()).isEqualTo(404);
+    assertThat(send(putDraft(id, valid() + "# 쓰기\n", null), ownerId).status()).isEqualTo(404);
+    assertThat(send(publishReq(id, null), ownerId).status()).isEqualTo(404);
+    assertThat(send(delete(path(id)), ownerId).status()).isEqualTo(404);
+  }
+
+  @Test
+  @DisplayName("삭제도 OWNER·project:manage 가 필요하다 — 일반 멤버·AGENT 역할 OWNER 는 403")
+  void delete_forbiddenForNonManager() {
+    long id = createPublished(projectId);
+
+    assertThat(send(delete(path(id)), memberId).status()).isEqualTo(403);
+    assertThat(send(delete(path(id)), agentOwner()).status()).isEqualTo(403);
+    assertThat(ok(get(path(id)), ownerId).get("id").asLong()).isEqualTo(id);
   }
 
   // ───────────────────────── 시험 도우미 ─────────────────────────

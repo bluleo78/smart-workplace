@@ -91,10 +91,8 @@ export function WorkflowProblemsBadge({ problems, checking, failed, stale = fals
         <WorkflowProblemsList
           problems={problems}
           checking={checking}
-          failed={false}
           stale={stale}
           readOnly={readOnly}
-          onRetry={onRetry}
           onAddAskPath={(nodeKey) => { acted.current = true; setOpen(false); onAddAskPath(nodeKey) }}
           onOpenYaml={() => { acted.current = true; setOpen(false); onOpenYaml() }}
         />

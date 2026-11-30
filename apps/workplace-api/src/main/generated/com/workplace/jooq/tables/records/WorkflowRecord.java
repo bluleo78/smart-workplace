@@ -176,6 +176,22 @@ public class WorkflowRecord extends UpdatableRecordImpl<WorkflowRecord> {
         return (OffsetDateTime) get(9);
     }
 
+    /**
+     * Setter for <code>public.workflow.deleted_at</code>. 숨김 삭제한 시각(지우지 않았으면
+     * NULL)
+     */
+    public void setDeletedAt(OffsetDateTime value) {
+        set(10, value);
+    }
+
+    /**
+     * Getter for <code>public.workflow.deleted_at</code>. 숨김 삭제한 시각(지우지 않았으면
+     * NULL)
+     */
+    public OffsetDateTime getDeletedAt() {
+        return (OffsetDateTime) get(10);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -199,7 +215,7 @@ public class WorkflowRecord extends UpdatableRecordImpl<WorkflowRecord> {
     /**
      * Create a detached, initialised WorkflowRecord
      */
-    public WorkflowRecord(Long id, Long tenantId, Long projectId, String name, Boolean enabled, Long activeVersionId, String draftYaml, Long draftUpdatedBy, OffsetDateTime draftUpdatedAt, OffsetDateTime createdAt) {
+    public WorkflowRecord(Long id, Long tenantId, Long projectId, String name, Boolean enabled, Long activeVersionId, String draftYaml, Long draftUpdatedBy, OffsetDateTime draftUpdatedAt, OffsetDateTime createdAt, OffsetDateTime deletedAt) {
         super(Workflow.WORKFLOW);
 
         setId(id);
@@ -212,6 +228,7 @@ public class WorkflowRecord extends UpdatableRecordImpl<WorkflowRecord> {
         setDraftUpdatedBy(draftUpdatedBy);
         setDraftUpdatedAt(draftUpdatedAt);
         setCreatedAt(createdAt);
+        setDeletedAt(deletedAt);
         resetTouchedOnNotNull();
     }
 }

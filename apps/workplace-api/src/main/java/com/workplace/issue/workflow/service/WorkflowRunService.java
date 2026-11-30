@@ -149,11 +149,14 @@ public class WorkflowRunService {
     if (IssueStatuses.isClosed(issue.status())) {
       throw WorkflowException.issueClosed();
     }
+    // 실제 시작은 이슈 잠금 뒤 정의를 공유 잠금으로 읽어 숨김 삭제와 겹치지 않게 한다(WP-2180, 잠금 순서 이슈 → 정의).
+    // dryRun 은 잠그지 않으므로 지운 정의만 걸러 낸다.
+    Optional<WorkflowRow> found =
+        dryRun
+            ? workflowRepository.findById(workflowId).filter(w -> w.deletedAt() == null)
+            : workflowRepository.lockByIdForShare(workflowId);
     WorkflowRow workflow =
-        workflowRepository
-            .findById(workflowId)
-            .filter(w -> w.projectId() == project.id())
-            .orElseThrow(WorkflowException::notFound);
+        found.filter(w -> w.projectId() == project.id()).orElseThrow(WorkflowException::notFound);
     if (!workflow.enabled()) {
       throw WorkflowException.disabled();
     }
