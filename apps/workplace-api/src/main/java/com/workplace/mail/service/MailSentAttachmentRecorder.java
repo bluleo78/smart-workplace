@@ -115,7 +115,8 @@ public class MailSentAttachmentRecorder {
     for (int i = 0; i < prepared.size(); i++) {
       PreparedAttachment p = prepared.get(i);
       if (p.fileRef() != null) {
-        // ON CONFLICT DO NOTHING — 그 사이 같은 해시를 다른 요청이 등록했으면 이 파일은 고아가 되어 GC 백스톱이 지운다.
+        // 그 사이 같은 해시를 다른 요청이 등록했으면 충돌 때 마지막 접근을 갱신하고 행을 잠근다 — 이 blob 을 고른 GC 삭제 문장이
+        // 다시 판정해 남긴다(WP-2209). 이 요청이 쓴 파일은 고아가 되어 GC 백스톱이 지운다.
         blobRepo.insertIfAbsent(p.contentHash(), p.fileRef(), p.content().length);
       } else if (!blobRepo.touch(p.contentHash())) {
         blobRepo.insertIfAbsent(
