@@ -15,7 +15,7 @@ class TenantScopedRunnerConfigTest {
 
   private static TenantScopedRunner runnerWith(Duration timeout) {
     return new TenantScopedRunner(
-        mock(TenantRepository.class), mock(PlatformTransactionManager.class), timeout, 1000);
+        mock(TenantRepository.class), mock(PlatformTransactionManager.class), timeout, 1000, 1000);
   }
 
   @Test
@@ -40,9 +40,25 @@ class TenantScopedRunnerConfigTest {
                     mock(TenantRepository.class),
                     mock(PlatformTransactionManager.class),
                     Duration.ofSeconds(30),
-                    0))
+                    0,
+                    1000))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("workplace.scheduler.retention-batch-size");
+  }
+
+  /** 회차당 상한이 1 미만이면 회차가 끝나지 않아 기동 시 거부한다(WP-2208). */
+  @Test
+  void maxBatchesBelowOne_isRejected() {
+    assertThatThrownBy(
+            () ->
+                new TenantScopedRunner(
+                    mock(TenantRepository.class),
+                    mock(PlatformTransactionManager.class),
+                    Duration.ofSeconds(30),
+                    1000,
+                    0))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("workplace.scheduler.retention-max-batches");
   }
 
   /** 0 은 제한 없음 — 범위 안에서도 SchedulerStatementTimeout 을 세우지 않는다. */

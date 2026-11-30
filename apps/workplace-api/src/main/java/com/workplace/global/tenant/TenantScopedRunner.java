@@ -3,6 +3,8 @@ package com.workplace.global.tenant;
 import com.workplace.tenant.repository.TenantRepository;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.IntUnaryOperator;
@@ -34,6 +36,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>제한을 받지 않아야 하는 대량 작업(영구 삭제 등)은 {@link #runForTenant}·{@link #runOutsideStatementLimit} 로
  * 감싼다(WP-2205).
+ *
+ * <p>보존 정리의 회차 상한(WP-2208): {@link #drainInBatches} 는 한 회차(한 호출) 전체가 묶음 수 예산을 공유하고, 그 예산을 남은 테넌트에
+ * 나눠 (테넌트마다 최소 1묶음) 앞 테넌트가 뒤 테넌트를 굶기지 않게 한 뒤, 빈 테넌트가 쓰지 못한 남은 예산을 더 남아 있던 테넌트에게 한 번 더 나누고, 그래도 남은
+ * 테넌트가 있으면 다음 회차로 넘긴다 — 밀린 양이 커도 한 실행이 무한정 길어지지 않는다. 예산은 <b>호출 하나당</b> 새로 주어지므로, 한 스케줄러 실행에서 {@link
+ * #drainInBatches} 를 여러 번 부르는 잡은 부를 때마다 각각의 예산을 받는다(공유하지 않는다).
  */
 @Slf4j
 @Component
@@ -43,22 +50,31 @@ public class TenantScopedRunner {
   private final TransactionTemplate txTemplate;
   private final Duration statementTimeout;
   private final int retentionBatchSize;
+  private final int retentionMaxBatches;
 
   /**
    * {@code TenantAwareTransactionManager}(@Primary) 를 쓰는 TransactionTemplate 으로 테넌트별 트랜잭션을 연다.
    *
    * @param statementTimeout 스케줄러 테넌트 반복 안에서 시작되는 트랜잭션의 문장 하나당 제한 시간(기본 30초) — 이 정책은 러너가 정한다.
    * @param retentionBatchSize {@link #drainInBatches} 의 한 묶음 크기(기본 1000) — 1 미만이면 기동 시 거부한다.
+   * @param retentionMaxBatches 한 회차(drainInBatches 한 호출)에 지을 수 있는 묶음 수 상한(기본 1000) — 1 미만이면 기동 시
+   *     거부한다.
    */
   public TenantScopedRunner(
       TenantRepository tenantRepository,
       PlatformTransactionManager txManager,
       @Value("${workplace.scheduler.tenant-statement-timeout:30s}") Duration statementTimeout,
-      @Value("${workplace.scheduler.retention-batch-size:1000}") int retentionBatchSize) {
+      @Value("${workplace.scheduler.retention-batch-size:1000}") int retentionBatchSize,
+      @Value("${workplace.scheduler.retention-max-batches:1000}") int retentionMaxBatches) {
     // 묶음 크기 0 이하는 limit 0 으로 아무것도 못 지우고 무한 반복 위험이 있어 기동 시 거부한다(WP-2205).
     if (retentionBatchSize < 1) {
       throw new IllegalArgumentException(
           "workplace.scheduler.retention-batch-size 는 1 이상이어야 합니다: " + retentionBatchSize);
+    }
+    // 회차당 상한이 1 미만이면 상한 없는 회차가 되어 그대로 둘 수 없다(WP-2208).
+    if (retentionMaxBatches < 1) {
+      throw new IllegalArgumentException(
+          "workplace.scheduler.retention-max-batches 는 1 이상이어야 합니다: " + retentionMaxBatches);
     }
     // 음수·1ms 미만(0 제외)은 PG statement_timeout 으로 옮길 수 없어 기동 시 바로 거부한다(WP-2205). 0 = 제한 없음.
     if (statementTimeout.isNegative()
@@ -70,6 +86,7 @@ public class TenantScopedRunner {
     this.tenantRepository = tenantRepository;
     this.statementTimeout = statementTimeout;
     this.retentionBatchSize = retentionBatchSize;
+    this.retentionMaxBatches = retentionMaxBatches;
     this.txTemplate = new TransactionTemplate(txManager);
     // 호출자 트랜잭션 유무와 무관하게 테넌트별로 독립된 트랜잭션을 강제한다(테넌트당 GUC 주입 보장).
     this.txTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -80,6 +97,11 @@ public class TenantScopedRunner {
    */
   public int retentionBatchSize() {
     return retentionBatchSize;
+  }
+
+  /** 보존 정리 한 회차의 묶음 수 상한({@code workplace.scheduler.retention-max-batches}). */
+  public int retentionMaxBatches() {
+    return retentionMaxBatches;
   }
 
   /** 스케줄러 문장 제한(테스트·로그용). 0 이면 제한 없음. */
@@ -180,33 +202,156 @@ public class TenantScopedRunner {
   }
 
   /**
-   * 보존 정리용 묶음 지우기(WP-2205) — 활성 테넌트마다(문장 제한 범위·실패 격리는 {@link #forEachActiveTenantWithoutTx} 와 같다)
+   * 보존 정리 묶음 지우기(WP-2205) — 활성 테넌트마다(문장 제한 범위·실패 격리는 {@link #forEachActiveTenantWithoutTx} 와 같다)
    * 묶음마다 새 트랜잭션에서 {@code batchOp} 를 돌린다. 한 문장이 지울 양이 {@code retention-batch-size} 로 묶여 문장 제한(30초)
-   * 안에 끝나고, 묶음마다 커밋해 앞 묶음은 뒤 묶음이 실패해도 남는다. 지운 수가 묶음 크기 미만이면 그 테넌트를 끝낸다.
+   * 안에 끝나고, 묶음마다 커밋해 앞 묶음은 뒤 묶음이 실패해도 남는다. 지운 수가 묶음 크기 미만이면 그 테넌트를 끝낸다. 한 회차에 지을 수 있는 묶음 수는 {@code
+   * retention-max-batches} 로 상한하고(WP-2208), 그 예산을 두 번 나눈다 — 먼저 남은 테넌트에 나눠 각 테넌트가 최소 한 묶음은 받도록 하고(앞
+   * 테넌트 하나가 예산을 다 쓰면 뒤 테넌트들이 회차마다 한 묶음도 못 지우기 때문, WP-2208 리뷰 1), 이어 빈 테넌트가 쓰지 못하고 남은 예산을 몫을 다 써도 더
+   * 남아 있던 테넌트에게 다시 나눈다(한 번만 나누면 밀린 테넌트 하나 + 빈 테넌트 여럿에서 예산 대부분이 쓰이지 않아 처리량이 1/N 이 된다, WP-2208 리뷰 2).
+   * 남은 양은 다음 회차가 이어 지운다.
    *
    * @param batchOp 묶음 크기를 받아 지운 수를 돌려주는 삭제 — 트랜잭션 안에서 불린다.
    * @return 전체 지운 수(실패한 테넌트의 앞선 묶음 포함)
    */
   public int drainInBatches(IntUnaryOperator batchOp) {
-    return drainInBatches(batchOp, retentionBatchSize);
+    return drainInBatches(batchOp, retentionBatchSize, retentionMaxBatches);
   }
 
   /** {@link #drainInBatches(IntUnaryOperator)} 의 묶음 크기 지정판(테스트용). */
   int drainInBatches(IntUnaryOperator batchOp, int batchSize) {
+    return drainInBatches(batchOp, batchSize, retentionMaxBatches);
+  }
+
+  /** {@link #drainInBatches(IntUnaryOperator, int)} 의 회차당 묶음 수 상한까지 지정한 판(WP-2208) — 테스트용. */
+  int drainInBatches(IntUnaryOperator batchOp, int batchSize, int maxBatches) {
     // 테넌트 반복 안에서 던지면 실패 격리에 삼켜지므로 반복 전에 먼저 거부한다.
     requireBatchSize(batchSize);
+    requireMaxBatches(maxBatches);
+    List<Long> tenantIds = tenantRepository.findActiveTenantIds();
     AtomicInteger total = new AtomicInteger();
-    forEachActiveTenantWithoutTx(
-        tenantId ->
+    AtomicInteger used = new AtomicInteger(); // 한 회차(이 호출) 전체가 공유하는 묶음 예산
+    // 예산이 바뀌어 한 묶음도 받지 못한 테넌트 — 로그에서 먼저 드러내기 위해 모은다(WP-2208 리뷰 2).
+    List<Long> skipped = new ArrayList<>();
+    // 몫을 다 쓰고 마지막 묶음까지 가득 찬 테넌트 — 그 테넌트엔 더 남아 있다는 뜻이다(WP-2208 리뷰 3)
+    List<Long> capped = new ArrayList<>();
+
+    // 1차 패스 — 남은 테넌트에 남은 예산을 나눠 준다. 앞 테넌트 하나가 예산을 다 쓰면 뒤 테넌트들이 회차마다
+    // 한 묶음도 못 지우기 때문이다(WP-2208 리뷰 1).
+    int remaining = tenantIds.size();
+    for (Long tenantId : tenantIds) {
+      int left = maxBatches - used.get();
+      if (left <= 0) {
+        skipped.add(tenantId);
+        remaining--;
+        continue;
+      }
+      // 몫은 늘 1 이상이라 앞 테넌트가 몫을 다 못 쓰면 남은 몫이 뒤 테넌트로 넘어간다 — 이미 쓴 앞쪽으론 돌아오지 않아
+      // 상한이 테넌트 수보다 작으면 뒤쪽 테넌트가 매 회차 스킵되니, 그때는 상한을 테넌트 수 이상으로 올린다.
+      int share = Math.max(1, left / remaining);
+      if (drainShare(tenantId, share, batchSize, batchOp, used, total)) {
+        capped.add(tenantId);
+      }
+      remaining--;
+    }
+    // 2차 패스 — 빈 테넌트가 몫을 다 못 써 남은 예산을 밀린 테넌트가 이어 받는다(WP-2208 리뷰 2).
+    capped = redistributeLeftover(capped, batchSize, maxBatches, batchOp, used, total);
+    // 회차 예산을 다 썼거나, 2차 패스를 돌렸는데 몫에 모자란 밀린 테넌트가 남았다면 다음 회차로 넘길 양이 있는 것이다 —
+    // 예산만 보면 남은 양이 없는 것처럼 보여도(덜 떨어져도) 로그를 남겨야 한다(WP-2208 리뷰 3).
+    if (used.get() >= maxBatches || !capped.isEmpty()) {
+      logRoundCap(maxBatches, total.get(), skipped, !skipped.isEmpty() || !capped.isEmpty());
+    }
+    return total.get();
+  }
+
+  /**
+   * 한 테넌트에 배정된 몫을 돌리고, 그 몫을 다 쓰고도 마지막 묶음이 가득 찼는지(더 남아 있는지) 돌려준다(WP-2208) — 1·2차 패스가 같은 기준으로 쓴다.
+   *
+   * <p>실패한 묶음도 회차 예산을 쓴다 — 문장 제한으로 터진 묶음이 예산을 아끼지 않아야 상한이 실제 회차 길이를 말하기 때문이다(WP-2208).
+   *
+   * @return 몫을 다 쓰고 마지막 묶음이 가득 차 더 남아 있다면 true
+   */
+  private boolean drainShare(
+      long tenantId,
+      int share,
+      int batchSize,
+      IntUnaryOperator batchOp,
+      AtomicInteger used,
+      AtomicInteger total) {
+    int[] batches = {0};
+    int[] lastDeleted = {-1};
+    runIsolated(
+        tenantId,
+        () ->
             drain(
                 batchSize,
+                share,
                 size -> {
+                  batches[0]++;
+                  used.incrementAndGet();
                   Integer n = txTemplate.execute(status -> batchOp.applyAsInt(size));
                   int deleted = n == null ? 0 : n;
+                  lastDeleted[0] = deleted;
                   total.addAndGet(deleted); // 뒤 묶음이 실패해도 앞 묶음 수는 남긴다
                   return deleted;
                 }));
-    return total.get();
+    // drain 은 몫을 다 쓰거나 마지막 묶음이 덜 찰 때만 멈춘다 — 전자이면서 마지막 묶음이 가득 차면 더 남아 있다.
+    return batches[0] >= share && lastDeleted[0] >= batchSize;
+  }
+
+  /**
+   * 2차 패스(WP-2208 리뷰 2) — 1차 패스에서 몫을 다 쓰고도 더 남아 있던 테넌트에게, 빈 테넌트가 쓰지 못하고 남은 회차 예산을 다시 나눠 준다. 1차 패스만
+   * 하면 밀린 테넌트 하나에 몫(테넌트 수 분의 1)만 주고 나머지 예산은 빈 테넌트의 몫이 공중으로 날아가, 밀린 양이 커도 회차마다 그만큼만 지워진다.
+   *
+   * <p>남은 예산을 남은 밀린 테넌트 수로 나누면 정수 나눗셈이라 0 이 될 수 있다 — 그때도 테넌트마다 최소 1묶음은 시도하되, 회차 상한을 넘지 않게 예산이 떨어진
+   * 뒤에는 새 묶음을 세우지 않는다. 배정받고도 쓰지 못한 테넌트는 그대로 「더 남아 있다」로 남는다.
+   *
+   * @return 2차 패스가 끝난 뒤에도 더 남아 있는 테넌트 — 비어 있으면 남은 양이 없다는 뜻
+   */
+  private List<Long> redistributeLeftover(
+      List<Long> capped,
+      int batchSize,
+      int maxBatches,
+      IntUnaryOperator batchOp,
+      AtomicInteger used,
+      AtomicInteger total) {
+    if (capped.isEmpty() || used.get() >= maxBatches) {
+      return capped;
+    }
+    int left = maxBatches - used.get();
+    int share = Math.max(1, left / capped.size());
+    List<Long> stillCapped = new ArrayList<>();
+    for (Long tenantId : capped) {
+      if (used.get() >= maxBatches) {
+        // 회차 예산이 떨어졌다 — 배정을 받지 못한 테넌트는 그대로 남아 있다.
+        stillCapped.add(tenantId);
+        continue;
+      }
+      if (drainShare(tenantId, share, batchSize, batchOp, used, total)) {
+        stillCapped.add(tenantId);
+      }
+    }
+    return stillCapped;
+  }
+
+  /**
+   * 회차 상한 도달 기록(WP-2208 리뷰 2·3) — 남은 양이 있을 때만 「다음 회차로」 문구를 붙이고, 한 묶음도 못 받은 테넌트가 있으면 운영에서 바로 알아보게
+   * warn 으로 남긴다.
+   *
+   * @param moreRemaining 다음 회차에 넘길 양이 남았는지(건너뛴 테넌트가 있거나 몫에 막힌 테넌트가 있을 때)
+   */
+  private void logRoundCap(int maxBatches, int deleted, List<Long> skipped, boolean moreRemaining) {
+    String suffix = moreRemaining ? ", 남은 양은 다음 회차로" : "";
+    if (skipped.isEmpty()) {
+      log.info("보존 정리 회차당 묶음 상한({}) 도달 — 지운 수 {}건{}", maxBatches, deleted, suffix);
+      return;
+    }
+    log.warn(
+        "보존 정리 회차당 묶음 상한({}) 도달 — 한 묶음도 못 받은 테넌트 {}개{} — 지운 수 {}건{}",
+        maxBatches,
+        skipped.size(),
+        skipped,
+        deleted,
+        suffix);
   }
 
   /**
@@ -216,19 +361,39 @@ public class TenantScopedRunner {
    * @param batchOp 묶음 크기를 받아 처리한 수를 돌려주는 작업
    */
   public static int drain(int batchSize, IntUnaryOperator batchOp) {
+    // 바깥 호출자는 무제한이어야 기존 동작이 그대로다 — 상한이 필요하면 3인자 판을 쓴다(WP-2208).
+    return drain(batchSize, Integer.MAX_VALUE, batchOp);
+  }
+
+  /**
+   * 묶음 수 상한이 있는 판(WP-2208) — 한 회차에 {@code maxBatches} 번까지만 묶음을 지어 다음 회차로 넘긴다.
+   *
+   * @param maxBatches 한 회차에 지을 수 있는 묶음 수(1 이상)
+   */
+  public static int drain(int batchSize, int maxBatches, IntUnaryOperator batchOp) {
     requireBatchSize(batchSize);
+    requireMaxBatches(maxBatches);
     int total = 0;
+    int batches = 0;
     int n;
     do {
       n = batchOp.applyAsInt(batchSize);
       total += n;
-    } while (n >= batchSize);
+      batches++;
+    } while (n >= batchSize && batches < maxBatches);
     return total;
   }
 
   private static void requireBatchSize(int batchSize) {
     if (batchSize < 1) {
       throw new IllegalArgumentException("batchSize 는 1 이상이어야 합니다: " + batchSize);
+    }
+  }
+
+  /** 회차당 묶음 수 상한 검사(WP-2208) — 0 이하면 상한 없는 회차가 되어 무한 루프·과다 삭제 위험을 그대로 두므로 바로 거부한다. */
+  private static void requireMaxBatches(int maxBatches) {
+    if (maxBatches < 1) {
+      throw new IllegalArgumentException("maxBatches 는 1 이상이어야 합니다: " + maxBatches);
     }
   }
 
@@ -239,30 +404,42 @@ public class TenantScopedRunner {
    */
   private void forEachActive(Consumer<Long> action, boolean inTx) {
     for (Long tenantId : tenantRepository.findActiveTenantIds()) {
-      try {
-        // 바깥 범위(중첩 호출)는 withScope 가 테넌트마다 복원한다(WP-2205).
-        withScope(
+      runIsolated(
+          tenantId,
+          () -> {
+            if (inTx) {
+              txTemplate.executeWithoutResult(status -> action.accept(tenantId));
+            } else {
+              action.accept(tenantId);
+            }
+          });
+    }
+  }
+
+  /**
+   * 테넌트 하나를 스케줄러 범위·실패 격리 안에서 돌린다(WP-2208) — {@link #forEachActive} 와 {@link #drainInBatches} 가 함께
+   * 쓴다. 한 테넌트의 실패는 경고 로그 후 다음 테넌트로 넘긴다.
+   */
+  private void runIsolated(long tenantId, Runnable action) {
+    try {
+      // 바깥 범위(중첩 호출)는 withScope 가 테넌트마다 복원한다(WP-2205).
+      withScope(
+          tenantId,
+          statementTimeout.isZero() ? null : statementTimeout,
+          () -> {
+            action.run();
+            return null;
+          });
+    } catch (Exception e) {
+      if (isStatementTimeout(e)) {
+        // 문장 제한(statement_timeout)에 걸려 PG 가 취소한 경우 — 일반 실패와 구분해 운영에서 바로 알아보게 한다.
+        log.warn(
+            "테넌트 {} 작업의 문장이 스케줄러 문장 제한({}ms)을 넘겼거나 수동 취소(pg_cancel_backend)로 취소됨 — 건너뛰고 계속",
             tenantId,
-            statementTimeout.isZero() ? null : statementTimeout,
-            () -> {
-              if (inTx) {
-                txTemplate.executeWithoutResult(status -> action.accept(tenantId));
-              } else {
-                action.accept(tenantId);
-              }
-              return null;
-            });
-      } catch (Exception e) {
-        if (isStatementTimeout(e)) {
-          // 문장 제한(statement_timeout)에 걸려 PG 가 취소한 경우 — 일반 실패와 구분해 운영에서 바로 알아보게 한다.
-          log.warn(
-              "테넌트 {} 작업의 문장이 스케줄러 문장 제한({}ms)을 넘겼거나 수동 취소(pg_cancel_backend)로 취소됨 — 건너뛰고 계속",
-              tenantId,
-              statementTimeout.toMillis(),
-              e);
-        } else {
-          log.warn("테넌트 {} 작업 실패 — 건너뛰고 계속", tenantId, e);
-        }
+            statementTimeout.toMillis(),
+            e);
+      } else {
+        log.warn("테넌트 {} 작업 실패 — 건너뛰고 계속", tenantId, e);
       }
     }
   }
