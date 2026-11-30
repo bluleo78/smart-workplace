@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.CONTENT_ATTACHMENT;
 import static com.workplace.jooq.Tables.MAIL_ATTACHMENT_BLOB;
 
 import com.workplace.mail.dto.AttachmentCacheUsage;
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -19,6 +20,13 @@ import org.springframework.stereotype.Repository;
 public class MailAttachmentBlobRepository {
 
   private final DSLContext dsl;
+
+  /**
+   * 계정 purge 의 blob 정리가 건드리지 않는 "최근 접근" 유예(초). 방금 touch(캐시 hit·발송 재사용)된 blob 은 곧 새
+   * content_attachment 가 붙을 수 있어, 참조 없음 판정과 삭제 사이 경합으로 파일만 지워지는 것을 막는다. 유예로 남은 고아 blob 은 정기 GC 가
+   * 정리한다(WP-2212).
+   */
+  static final long PURGE_RECENT_ACCESS_GRACE_SECONDS = 3600L;
 
   /** blob 참조(id + 디스크 file_ref + 평문 크기 — WP-574 발송이 받기 전에 합계 상한을 본다). */
   public record BlobRef(long id, String fileRef, long sizeBytes) {}
@@ -93,6 +101,10 @@ public class MailAttachmentBlobRepository {
    * <p>blob 은 content_hash 로 메시지·계정 간 dedup 공유되므로, 계정 purge 로 일부 content_attachment 가 사라진 뒤 "아무
    * content_attachment 도 안 쓰는" 해시만 안전하게 정리한다. 디스크 파일 삭제는 호출측이 커밋 이후 수행한다.
    *
+   * <p>최근 {@value #PURGE_RECENT_ACCESS_GRACE_SECONDS}초 안에 접근(last_accessed_at)된 blob 은 고아여도 지우지
+   * 않는다. 동시에 touch 하고 같은 해시 content_attachment 를 넣는 트랜잭션이 있으면 DELETE 는 행 잠금을 기다렸다 갱신된 행을 다시 평가하는데,
+   * 이때 참조 존재 서브쿼리는 옛 스냅샷이라 못 보지만 갱신된 last_accessed_at 은 보이므로 이 조건이 경합을 막는다. 시계는 DB(now())를 쓴다.
+   *
    * @param candidateHashes purge 대상 계정이 참조하던 content_hash 후보 집합
    * @return 삭제된 blob 의 file_ref 목록(디스크 삭제 대상)
    */
@@ -100,6 +112,12 @@ public class MailAttachmentBlobRepository {
     if (candidateHashes == null || candidateHashes.isEmpty()) return List.of();
     return dsl.deleteFrom(MAIL_ATTACHMENT_BLOB)
         .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.in(candidateHashes))
+        .and(
+            MAIL_ATTACHMENT_BLOB.LAST_ACCESSED_AT.lt(
+                DSL.field(
+                    "now() - (? * interval '1 second')",
+                    OffsetDateTime.class,
+                    PURGE_RECENT_ACCESS_GRACE_SECONDS)))
         .andNotExists(
             dsl.selectOne()
                 .from(CONTENT_ATTACHMENT)

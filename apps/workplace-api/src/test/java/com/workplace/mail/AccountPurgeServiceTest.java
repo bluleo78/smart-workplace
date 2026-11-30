@@ -35,6 +35,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /** 계정 purge 가 cascade + 공유 콘텐츠/blob GC + 교차계정 보존을 올바르게 수행하는지 검증. */
+// 경합 테스트가 B 트랜잭션·purge·폴링 세 커넥션을 동시에 쥐므로 테스트 풀(기본 2)을 넓힌다.
+@org.springframework.test.context.TestPropertySource(
+    properties = "spring.datasource.hikari.maximum-pool-size=4")
 class AccountPurgeServiceTest extends IntegrationTestBase {
 
   @Autowired DSLContext dsl;
@@ -82,7 +85,9 @@ class AccountPurgeServiceTest extends IntegrationTestBase {
               // shared 콘텐츠는 sharedHash 첨부 참조 → 보존(타 계정 메시지가 여전히 shared 콘텐츠 참조).
               insertAttachment(soloContent, 0, soloHash);
               insertAttachment(sharedContent, 0, sharedHash);
-              insertBlob(soloHash, "blob/solo-" + System.nanoTime());
+              // 최근 접근 유예(WP-2212)에 걸리지 않게 2시간 전 접근으로 둔다.
+              insertBlob(
+                  soloHash, "blob/solo-" + System.nanoTime(), OffsetDateTime.now().minusHours(2));
               insertBlob(sharedHash, "blob/shared-" + System.nanoTime());
 
               long extCal = insertCalendar(owner, delAcc); // cascade 삭제 대상
@@ -235,6 +240,170 @@ class AccountPurgeServiceTest extends IntegrationTestBase {
           });
       Files.deleteIfExists(file);
     }
+  }
+
+  /** 방금 접근한 고아 blob 은 purge 의 blob 정리에서 유예로 남는다(WP-2212). */
+  @Test
+  void purge_는_최근_접근한_고아_blob_을_남긴다() {
+    var tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+    String recentHash = "recent-" + UUID.randomUUID();
+    String oldHash = "old-" + UUID.randomUUID();
+    long[] ids =
+        tx.execute(
+            status -> {
+              long owner = TestFixtures.createHuman(dsl);
+              long acc = insertAccount(owner, OffsetDateTime.now());
+              long content = insertContent("grace");
+              insertMessage(acc, insertFolder(acc), content);
+              insertAttachment(content, 0, recentHash);
+              insertAttachment(content, 1, oldHash);
+              insertBlob(recentHash, "blob/recent-" + System.nanoTime(), OffsetDateTime.now());
+              insertBlob(
+                  oldHash, "blob/old-" + System.nanoTime(), OffsetDateTime.now().minusHours(2));
+              return new long[] {owner, acc, content};
+            });
+    try {
+      purgeService.purgeAccount(ids[0], ids[1]);
+      tx.executeWithoutResult(
+          s -> {
+            assertThat(blobExists(recentHash)).as("최근 접근 — 유예로 blob 행 보존").isTrue();
+            assertThat(blobExists(oldHash)).as("오래 전 접근 고아 — 삭제").isFalse();
+          });
+    } finally {
+      cleanupAfterGrace(ids[0], ids[2], recentHash, oldHash);
+    }
+  }
+
+  /**
+   * 경합: 트랜잭션 B 가 blob 을 touch 하고 같은 해시 content_attachment 를 넣은 채 미커밋이면, purge 의 DELETE 는 blob 행
+   * 잠금에서 기다린다. B 커밋 뒤 갱신된 행을 다시 평가할 때 참조 서브쿼리는 옛 스냅샷이라 못 보므로, 최근 접근 유예만이 blob 을 지키는 유일한
+   * 조건이다(WP-2212).
+   */
+  @Test
+  void purge_의_blob_삭제가_touch_한_트랜잭션과_경합해도_blob_을_남긴다() throws Exception {
+    var tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+    String hash = "race-" + UUID.randomUUID();
+    long[] ids =
+        tx.execute(
+            status -> {
+              long owner = TestFixtures.createHuman(dsl);
+              long acc = insertAccount(owner, OffsetDateTime.now());
+              long content = insertContent("race-a"); // purge 대상 계정의 본문(곧 GC 됨)
+              insertMessage(acc, insertFolder(acc), content);
+              insertAttachment(content, 0, hash);
+              insertBlob(
+                  hash, "blob/race-" + System.nanoTime(), OffsetDateTime.now().minusHours(2));
+              long contentB = insertContent("race-b"); // B 가 새로 참조를 붙일 다른 본문
+              return new long[] {owner, acc, content, contentB};
+            });
+    var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+    var bUncommitted = new java.util.concurrent.CountDownLatch(1);
+    var bMayCommit = new java.util.concurrent.CountDownLatch(1);
+    try {
+      // B: touch + 참조 insert 후 미커밋으로 대기
+      var bFuture =
+          executor.submit(
+              () -> {
+                TenantContext.set(TENANT_ID);
+                try {
+                  tx.executeWithoutResult(
+                      s -> {
+                        dsl.update(MAIL_ATTACHMENT_BLOB)
+                            .set(MAIL_ATTACHMENT_BLOB.LAST_ACCESSED_AT, OffsetDateTime.now())
+                            .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.eq(hash))
+                            .execute();
+                        insertAttachment(ids[3], 0, hash);
+                        bUncommitted.countDown();
+                        try {
+                          if (!bMayCommit.await(60, java.util.concurrent.TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("B 커밋 신호 타임아웃");
+                          }
+                        } catch (InterruptedException e) {
+                          Thread.currentThread().interrupt();
+                          throw new IllegalStateException(e);
+                        }
+                      });
+                } finally {
+                  TenantContext.clear();
+                }
+              });
+      assertThat(bUncommitted.await(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+      var purgeFuture =
+          executor.submit(
+              () -> {
+                TenantContext.set(TENANT_ID);
+                try {
+                  purgeService.purgeAccount(ids[0], ids[1]);
+                } finally {
+                  TenantContext.clear();
+                }
+              });
+
+      // purge 가 실제 행 잠금 대기에 들어갈 때까지 pg_stat_activity 를 폴링한다.
+      long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+      boolean waiting = false;
+      while (!waiting && System.nanoTime() < deadline) {
+        waiting =
+            dsl.fetchExists(
+                dsl.selectOne()
+                    .from("pg_stat_activity")
+                    .where(
+                        "datname = current_database() and wait_event_type = 'Lock'"
+                            + " and query ilike 'delete from%mail_attachment_blob%'"));
+        if (!waiting) {
+          Thread.sleep(50);
+        }
+      }
+      assertThat(waiting).as("purge 가 blob 행 잠금에서 대기").isTrue();
+      assertThat(purgeFuture.isDone()).isFalse();
+
+      bMayCommit.countDown();
+      bFuture.get(30, java.util.concurrent.TimeUnit.SECONDS);
+      purgeFuture.get(30, java.util.concurrent.TimeUnit.SECONDS);
+
+      tx.executeWithoutResult(
+          s -> {
+            assertThat(blobExists(hash)).as("경합에서도 blob 행 보존").isTrue();
+            assertThat(
+                    dsl.fetchCount(
+                        CONTENT_ATTACHMENT,
+                        CONTENT_ATTACHMENT.CONTENT_ID.eq(ids[3]),
+                        CONTENT_ATTACHMENT.CONTENT_HASH.eq(hash)))
+                .as("B 의 참조가 살아 있는 blob 을 가리킨다")
+                .isEqualTo(1);
+          });
+    } finally {
+      bMayCommit.countDown();
+      executor.shutdownNow();
+      // 아직 도는 purge 스레드와 아래 정리 SQL 이 겹치지 않게 스레드 종료를 기다린다.
+      executor.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS);
+      cleanupAfterGrace(ids[0], ids[2], hash);
+      cleanupInTenant(
+          TENANT_ID,
+          () -> dsl.deleteFrom(EMAIL_CONTENT).where(EMAIL_CONTENT.ID.eq(ids[3])).execute());
+    }
+  }
+
+  private boolean blobExists(String hash) {
+    return dsl.fetchExists(
+        dsl.selectOne()
+            .from(MAIL_ATTACHMENT_BLOB)
+            .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.eq(hash)));
+  }
+
+  private void cleanupAfterGrace(long owner, long contentId, String... hashes) {
+    cleanupInTenant(
+        TENANT_ID,
+        () -> {
+          dsl.deleteFrom(com.workplace.jooq.Tables.USER)
+              .where(com.workplace.jooq.Tables.USER.ID.eq(owner))
+              .execute();
+          dsl.deleteFrom(EMAIL_CONTENT).where(EMAIL_CONTENT.ID.eq(contentId)).execute();
+          dsl.deleteFrom(MAIL_ATTACHMENT_BLOB)
+              .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.in(hashes))
+              .execute();
+        });
   }
 
   @Test
@@ -391,6 +560,15 @@ class AccountPurgeServiceTest extends IntegrationTestBase {
         .set(CONTENT_ATTACHMENT.ORDINAL, ordinal)
         .set(CONTENT_ATTACHMENT.FILENAME, "att.bin")
         .set(CONTENT_ATTACHMENT.CONTENT_HASH, contentHash)
+        .execute();
+  }
+
+  private void insertBlob(String contentHash, String fileRef, OffsetDateTime lastAccessedAt) {
+    dsl.insertInto(MAIL_ATTACHMENT_BLOB)
+        .set(MAIL_ATTACHMENT_BLOB.LAST_ACCESSED_AT, lastAccessedAt)
+        .set(MAIL_ATTACHMENT_BLOB.CONTENT_HASH, contentHash)
+        .set(MAIL_ATTACHMENT_BLOB.FILE_REF, fileRef)
+        .set(MAIL_ATTACHMENT_BLOB.SIZE_BYTES, 10L)
         .execute();
   }
 
