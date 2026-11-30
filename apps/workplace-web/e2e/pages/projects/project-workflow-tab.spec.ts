@@ -116,6 +116,15 @@ async function expectNoPageHorizontalScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 }
 
+/** 내용 끝(target 바닥) 아래에 탭 패널 스크롤 범위로 남는 여백 — 패널 아래 여백(p-4)이 남는지 본다 */
+async function paneBottomGap(target: Locator) {
+  return target.evaluate((node) => {
+    const pane = node.closest('[role="tabpanel"]')!
+    const contentEnd = node.getBoundingClientRect().bottom - pane.getBoundingClientRect().top + pane.scrollTop
+    return pane.scrollHeight - contentEnd
+  })
+}
+
 /** 그래프 캔버스 바닥(편집기 바닥선 기준) — 같은 창 크기의 그래프 보기에서 잰다 */
 async function graphCanvasBottom(page: Page) {
   await page.getByRole('tab', { name: '그래프' }).click()
@@ -194,16 +203,36 @@ test('workflowYaml_narrowKeepsMinHeight', { tag: '@layout' }, async ({ authentic
   await expectTextareaFillsFrame(page)
   await expectNoPageHorizontalScroll(page)
   // 내용 끝(문제 패널 바닥) 아래에 탭 패널의 아래 여백 16px 이 스크롤 범위로 남는다
-  const bottomGap = await page.getByRole('region', { name: '문제' }).evaluate((node) => {
-    const pane = node.closest('[role="tabpanel"]')!
-    const contentEnd = node.getBoundingClientRect().bottom - pane.getBoundingClientRect().top + pane.scrollTop
-    return pane.scrollHeight - contentEnd
-  })
-  expect(bottomGap).toBeGreaterThanOrEqual(15)
+  expect(await paneBottomGap(page.getByRole('region', { name: '문제' }))).toBeGreaterThanOrEqual(15)
 
   // 768×1024 — 컨테이너가 @3xl 보다 좁아 쌓이므로 같은 최소 높이가 적용되고 가로로 넘치지 않는다
   await page.setViewportSize({ width: 768, height: 1024 })
   await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(Math.max(384, 1024 * 0.6) - 2)
+  await expectTextareaFillsFrame(page)
+  await expectNoPageHorizontalScroll(page)
+
+  // 768×1600 — 탭 패널이 내용보다 높아도 내용 묶음(grid)이 남는 높이로 늘지 않아 문제 패널 아래에 빈 띠가 없다(리뷰 후속 ①)
+  await page.setViewportSize({ width: 768, height: 1600 })
+  const problems = page.getByRole('region', { name: '문제' })
+  await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(1600 * 0.6 - 2)
+  const band = await problems.evaluate((node) => {
+    const grid = node.parentElement!.getBoundingClientRect()
+    const pane = node.closest('[role="tabpanel"]')!.getBoundingClientRect()
+    return { band: grid.bottom - node.getBoundingClientRect().bottom, paneRoom: pane.bottom - grid.bottom }
+  })
+  expect(band.paneRoom).toBeGreaterThan(40)
+  expect(band.band).toBeLessThanOrEqual(1)
+})
+
+/** 넓지만 아주 낮은 창 — 편집기는 12rem 밑으로 줄지 않고, 그때 탭 패널이 스크롤해도 아래 여백(p-4)이 남는다(리뷰 후속 ②). */
+test('workflowYaml_shortWideWindow_keepsMinHeightAndBottomPadding', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page, LONG_YAML)
+  await page.setViewportSize({ width: 1440, height: 400 })
+  await page.goto('/projects/WP/workflow?view=yaml')
+  const frame = page.getByTestId('workflow-yaml-editor')
+  await expect(page.getByRole('textbox', { name: '워크플로우 YAML' })).toHaveValue(LONG_YAML)
+  await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(192 - 2)
+  expect(await paneBottomGap(frame)).toBeGreaterThanOrEqual(15)
   await expectTextareaFillsFrame(page)
   await expectNoPageHorizontalScroll(page)
 })
@@ -222,6 +251,11 @@ test('workflowYaml_readOnly_fillsHeightAndKeepsMinHeight', { tag: '@layout' }, a
   await expect(page.getByRole('region', { name: '문제' })).toHaveCount(0)
   await expectBottomNear(frame, 900 - 16)
   await expectTextareaFillsFrame(page)
+  // 넓고 낮은 창은 관리 화면 편집기와 같은 최소 12rem — 좁은 폭 최소(24rem) 로 커져 아래로 넘치지 않는다(리뷰 후속 ③)
+  await page.setViewportSize({ width: 1440, height: 400 })
+  await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeLessThan(384 - 2)
+  expect((await frame.boundingBox())!.height).toBeGreaterThanOrEqual(192 - 2)
+  expect(await paneBottomGap(frame)).toBeGreaterThanOrEqual(15)
   await page.setViewportSize({ width: 390, height: 844 })
   await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(Math.max(384, 844 * 0.6) - 2)
   await expectTextareaFillsFrame(page)
