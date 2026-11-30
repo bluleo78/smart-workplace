@@ -56,6 +56,7 @@ public class AccountPurgeService {
     // 트랜잭션 밖 bare dsl.* 호출은 GUC 미주입 → FORCE RLS fail-closed → 빈 결과 → 고아 본문/blob
     // 이 조용히 누수된다(#492/#517/#525/#444 동일 함정). 따라서 후보 수집(SELECT)도 트랜잭션 안에서.
     //
+    // 최근 접근 유예(1시간) 안의 고아 blob 은 이 purge 에서 남는다 — 정기 blob GC 가 나중에 정리한다(WP-2212).
     // 순서: (1) 삭제 전 content_id·blob 해시 후보 수집 → (2) 계정 하드삭제(cascade: 메시지·첨부·캘린더·일정)
     //       → (3) 고아 본문 GC(→content_attachment cascade) → (4) 고아 blob DB 행 삭제(+fileRef 수집)
     //       → (5) 참조가 0 이 된 미리보기 행 삭제 + 같은 트랜잭션에서 그 파일 삭제(WP-432). 다른 계정이 같은 해시를 아직 참조하면 남는다.
