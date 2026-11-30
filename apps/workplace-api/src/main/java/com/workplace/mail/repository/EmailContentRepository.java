@@ -13,7 +13,6 @@ import com.workplace.mail.dto.ParsedMessage;
 import com.workplace.mail.util.MailContentHash;
 import com.workplace.mail.util.MessageIds;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -234,8 +233,12 @@ public class EmailContentRepository {
    *
    * <p>사본 만료: content 를 지우면 content_attachment 가 CASCADE 로 사라지고 extract_file_id 링크도 함께 사라져, 그대로 두면
    * 평문 사본 file 행과 추출 텍스트가 원본 메일과 무관하게 TTL 까지 남는다. 그래서 링크가 사라지기 전(같은 트랜잭션, DELETE 직전)에 만료시켜
-   * FileCleanupService 가 다음 주기에 회수하게 한다. 이미 만료된 사본은 건드리지 않는다 — FileCleanupService 가 그 file 행을 잠근 채
-   * 디스크를 지우고 DELETE(FK SET NULL 로 content_attachment 갱신)하므로, 여기서 그 행을 기다리면 첨부 행을 쥔 이 GC 와 교착한다.
+   * FileCleanupService 가 다음 주기에 회수하게 한다. FileCleanupService 는 만료된 file 행을 FOR UPDATE 로 쥔 채 디스크를 지우고
+   * DELETE(FK SET NULL 로 content_attachment 갱신)하므로, 여기서 그 행을 기다리면 첨부 행을 쥔 이 GC 와 교착한다. 그래서 만료할 사본은
+   * 이미 만료된 행을 빼고 FOR NO KEY UPDATE SKIP LOCKED 로 골라(FileCleanup 이 쥔 행은 건너뛴다 — 어차피 지워지는 중이다) 그 id 만
+   * 갱신한다. FOR UPDATE 가 아니라 FOR NO KEY UPDATE 인 것은, 사본을 FK 로 가리키는 행을 넣는 트랜잭션(보안 점검·추출 결과 등)의 FOR KEY
+   * SHARE 와 부딪혀 살아 있는 사본을 건너뛰지 않게 하려는 것이다(FileCleanup 의 FOR UPDATE 와는 충돌하므로 건너뛰기는 그대로다). 시각은 DB 시각을
+   * 쓴다 — 파드마다 다른 앱 시계 대신 한 기준으로 만료 여부를 본다.
    *
    * <p>잠금 순서는 email_content → content_attachment 다(WP-2220).
    *
@@ -277,21 +280,31 @@ public class EmailContentRepository {
         .forUpdate()
         .of(CONTENT_ATTACHMENT)
         .fetch();
-    // 3) 아직 만료되지 않은 사본만 지금 만료(이미 만료된 행은 FileCleanupService 몫 — 위 Javadoc)
-    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-    dsl.update(FILE)
-        .set(FILE.EXPIRES_AT, now)
-        .where(FILE.CATEGORY.eq(InternalFileCategories.MAIL_EXTRACT))
-        .and(FILE.EXPIRES_AT.isNull().or(FILE.EXPIRES_AT.gt(now)))
-        .and(
-            FILE.ID.in(
-                dsl.select(CONTENT_ATTACHMENT.EXTRACT_FILE_ID)
-                    .from(CONTENT_ATTACHMENT)
-                    .join(EMAIL_CONTENT)
-                    .on(EMAIL_CONTENT.ID.eq(CONTENT_ATTACHMENT.CONTENT_ID))
-                    .where(target)
-                    .and(CONTENT_ATTACHMENT.EXTRACT_FILE_ID.isNotNull())))
-        .execute();
+    // 3a) 만료할 사본 file 행을 고른다 — 이미 만료된 행 제외, FileCleanup 이 FOR UPDATE 로 쥔 행만 건너뛴다(키 공유와는 충돌 없음)
+    List<Long> copyIds =
+        dsl.select(FILE.ID)
+            .from(FILE)
+            .where(FILE.CATEGORY.eq(InternalFileCategories.MAIL_EXTRACT))
+            .and(FILE.EXPIRES_AT.isNull().or(FILE.EXPIRES_AT.gt(DSL.currentOffsetDateTime())))
+            .and(
+                FILE.ID.in(
+                    dsl.select(CONTENT_ATTACHMENT.EXTRACT_FILE_ID)
+                        .from(CONTENT_ATTACHMENT)
+                        .join(EMAIL_CONTENT)
+                        .on(EMAIL_CONTENT.ID.eq(CONTENT_ATTACHMENT.CONTENT_ID))
+                        .where(target)
+                        .and(CONTENT_ATTACHMENT.EXTRACT_FILE_ID.isNotNull())))
+            .orderBy(FILE.ID)
+            .forNoKeyUpdate()
+            .skipLocked()
+            .fetch(FILE.ID);
+    // 3b) 고른 행만 DB 시각으로 만료(목록이 비면 건너뜀)
+    if (!copyIds.isEmpty()) {
+      dsl.update(FILE)
+          .set(FILE.EXPIRES_AT, DSL.currentOffsetDateTime())
+          .where(FILE.ID.in(copyIds))
+          .execute();
+    }
     // 4) 지운다(content_attachment 는 CASCADE)
     return dsl.deleteFrom(EMAIL_CONTENT).where(target).execute();
   }
