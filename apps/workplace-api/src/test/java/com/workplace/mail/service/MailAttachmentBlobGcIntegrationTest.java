@@ -1,9 +1,12 @@
 package com.workplace.mail.service;
 
 import static com.workplace.jooq.Tables.CONTENT_ATTACHMENT;
+import static com.workplace.jooq.Tables.EMAIL_ACCOUNT;
 import static com.workplace.jooq.Tables.EMAIL_CONTENT;
+import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 import static com.workplace.jooq.Tables.MAIL_ATTACHMENT_BLOB;
 import static com.workplace.jooq.Tables.MAIL_ATTACHMENT_PREVIEW;
+import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.global.tenant.TenantContext;
@@ -12,6 +15,7 @@ import com.workplace.mail.repository.MailAttachmentBlobRepository;
 import com.workplace.mail.repository.MailAttachmentPreviewRepository;
 import com.workplace.mail.repository.MailPreviewKey;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.TestFixtures;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -21,6 +25,9 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -42,6 +49,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
 
   private static final long T = 1L;
+
+  /** 경합 테스트에서 다른 스레드가 행 잠금을 쥐는 시간(ms) — 스윕 시작이 늦어도 삭제 문장이 잠금을 기다리게 넉넉히 둔다. */
+  private static final long LOCK_HOLD_MS = 3000L;
 
   @Autowired private MailAttachmentBlobGcSweeper sweeper;
   @Autowired private MailAttachmentBlobRepository blobRepo;
@@ -75,6 +85,16 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
    */
   private final List<Long> seededEmailContentIds = new ArrayList<>();
 
+  /**
+   * @AfterEach 에서 정리할 email_account id 목록(폴더·메일 행은 cascade).
+   */
+  private final List<Long> seededAccountIds = new ArrayList<>();
+
+  /**
+   * @AfterEach 에서 정리할 user id 목록(seedMailbox 가 만든 계정 주인 — 계정을 지운 뒤 지운다).
+   */
+  private final List<Long> seededUserIds = new ArrayList<>();
+
   @AfterEach
   void cleanup() {
     // ambient GUC 마스킹 방지
@@ -84,7 +104,8 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
     // FK 역순: content_attachment → email_content 순으로 정리
     if (!seededHashes.isEmpty()
         || !seededContentAttachmentIds.isEmpty()
-        || !seededEmailContentIds.isEmpty()) {
+        || !seededEmailContentIds.isEmpty()
+        || !seededAccountIds.isEmpty()) {
       cleanupInTenant(
           T,
           () -> {
@@ -97,6 +118,13 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
               dsl.deleteFrom(CONTENT_ATTACHMENT)
                   .where(CONTENT_ATTACHMENT.ID.in(seededContentAttachmentIds))
                   .execute();
+            }
+            if (!seededAccountIds.isEmpty()) {
+              // email_message 가 email_content 를 참조하므로 먼저 지운다(계정 삭제가 폴더·메일 행을 cascade).
+              dsl.deleteFrom(EMAIL_ACCOUNT).where(EMAIL_ACCOUNT.ID.in(seededAccountIds)).execute();
+            }
+            if (!seededUserIds.isEmpty()) {
+              dsl.deleteFrom(USER).where(USER.ID.in(seededUserIds)).execute();
             }
             if (!seededEmailContentIds.isEmpty()) {
               dsl.deleteFrom(EMAIL_CONTENT)
@@ -129,6 +157,8 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
     seededFileRefs.clear();
     seededContentAttachmentIds.clear();
     seededEmailContentIds.clear();
+    seededAccountIds.clear();
+    seededUserIds.clear();
   }
 
   /** refcount-0 blob — content_attachment 미참조 → sweepTenant 후 DB 행 + 디스크 파일 모두 삭제됨. */
@@ -145,7 +175,12 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
     // GUC 주입 트랜잭션 안에서 DB 행 삽입
     TenantContext.set(T);
     new TransactionTemplate(txManager)
-        .executeWithoutResult(status -> blobRepo.insertIfAbsent("orphan-gc-hash", ref, 1L));
+        .executeWithoutResult(
+            status -> {
+              blobRepo.insertIfAbsent("orphan-gc-hash", ref, 1L);
+              // 참조 0 퇴거는 최근 접근이 없을 때만이라(WP-2209) 유예 시간보다 오래전으로 당긴다.
+              ageBlob("orphan-gc-hash", Duration.ofHours(2));
+            });
     seededHashes.add("orphan-gc-hash");
 
     // blob 행 + 파일 존재 사전 확인
@@ -195,6 +230,7 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
               status -> {
                 for (int i = 0; i < 3; i++) {
                   blobRepo.insertIfAbsent(hashes.get(i), refs.get(i), 1L);
+                  ageBlob(hashes.get(i), Duration.ofHours(2)); // 참조 0 유예 시간보다 오래전
                 }
               });
       sweeper.sweepTenant(2);
@@ -350,6 +386,285 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
 
     seededHashes.remove("ttl-expired-gc-hash");
     seededFileRefs.remove(ref);
+  }
+
+  /**
+   * 대상을 고른 뒤 다른 트랜잭션이 blob 을 접근(touch)하면, 삭제 문장이 그 잠금을 기다렸다가 바뀐 행으로 조건을 다시 봐서 지우지 않아야 한다(WP-2209).
+   *
+   * <p>예전 구현은 SELECT 가 잠금 없이 대상을 고르고 id DELETE 가 잠금을 기다린 뒤 그대로 지워, 방금 쓰인 blob 의 행·파일을 잃었다.
+   */
+  @Test
+  @DisplayName("고른 뒤 접근된 blob 은 행과 파일이 남는다")
+  void 고른_뒤_접근된_blob_은_행과_파일이_남는다() throws Exception {
+    TenantContext.clear();
+    final String hash = "race-touched-gc-hash-" + System.nanoTime();
+    String ref = blobStore.store(T, hash, "racy".getBytes());
+    seededFileRefs.add(ref);
+
+    seededHashes.add(hash); // 시드가 중간에 실패해도 커밋된 행이 정리되게 먼저 올린다
+    TenantContext.set(T);
+    try {
+      new TransactionTemplate(txManager)
+          .executeWithoutResult(
+              status -> {
+                // refcount-0 로 지워지지 않게 이 해시를 참조하는 content_attachment 를 둔다 — TTL 만으로 대상이 된다.
+                seedReferencingContent(hash);
+                blobRepo.insertIfAbsent(hash, ref, 4L);
+                ageBlob(hash, Duration.ofDays(8));
+              });
+    } finally {
+      TenantContext.clear();
+    }
+
+    // 다른 스레드가 touch 로 행 잠금을 쥔 채 기다렸다가 커밋하는 동안 스윕한다 — 삭제 문장이 그 커밋을 기다렸다가 바뀐 행으로 조건을 다시 본다.
+    long elapsedMs = sweepWhileLocked(() -> blobRepo.touch(hash));
+    assertThat(elapsedMs).as("삭제 문장이 touch 잠금을 실제로 기다렸어야 경합을 시험한 것").isGreaterThanOrEqualTo(1000L);
+
+    TenantContext.set(T);
+    try {
+      assertThat(blobRepo.findByHash(hash)).as("고른 뒤 접근된 blob 행은 남아야 함").isPresent();
+    } finally {
+      TenantContext.clear();
+    }
+    assertThat(Files.exists(blobStore.resolve(ref))).as("고른 뒤 접근된 blob 파일은 남아야 함").isTrue();
+  }
+
+  /**
+   * 참조가 0 인 blob 을 다른 트랜잭션이 touch 하고 같은 트랜잭션에서 그 해시를 새로 참조하면(보낸 메일 기록 {@code
+   * MailSentAttachmentRecorder.record} 의 순서), 삭제 문장이 그 잠금을 기다렸다가 지우지 않아야 한다(WP-2209 리뷰 지적).
+   *
+   * <p>바깥 조건의 NOT EXISTS 는 삭제 문장의 스냅숏으로 판정돼 방금 커밋된 참조가 보이지 않는다. 그래서 참조 0 쪽도 최근 접근이 없을 때만 대상으로 삼아,
+   * touch 로 바뀐 행이 다시 판정에서 빠지게 한다.
+   */
+  @Test
+  @DisplayName("참조 0 blob 을 고른 뒤 touch·새 참조가 생기면 행과 파일이 남는다")
+  void 참조0_blob_을_고른_뒤_touch_와_새_참조가_생기면_남는다() throws Exception {
+    TenantContext.clear();
+    final String hash = "race-ref0-gc-hash-" + System.nanoTime();
+    String ref = seedAgedUnreferencedBlob(hash);
+
+    long elapsedMs =
+        sweepWhileLocked(
+            () -> {
+              // 보낸 메일 기록처럼 touch 뒤 같은 트랜잭션에서 그 해시를 참조하는 첨부를 만든다.
+              blobRepo.touch(hash);
+              seedReferencingContent(hash);
+            });
+
+    assertRaceSurvived(hash, ref, elapsedMs);
+  }
+
+  /**
+   * 참조가 0 인 blob 과 같은 바이트를 새 첨부가 저장해 {@code insertIfAbsent} 로 같은 해시를 다시 등록하고 그 해시를 참조하면(첫 다운로드
+   * {@code MailAttachmentService.registerCache}·보낸 메일 기록의 새 파일 갈래), 삭제 문장이 그 행 잠금을 기다렸다가 지우지 않아야
+   * 한다(WP-2209 리뷰 반려 — 이슈 본문의 바로 그 경합).
+   *
+   * <p>등록이 「충돌 시 아무것도 안 함」이면 행을 건드리지 않아 다시 판정이 일어나지 않는다. 그래서 등록 충돌 때도 마지막 접근 시각을 갱신해(행 잠금) touch 와
+   * 같은 유예 경로에 태운다.
+   */
+  @Test
+  @DisplayName("참조 0 blob 을 고른 뒤 같은 해시가 다시 등록·참조되면 행과 파일이 남는다")
+  void 참조0_blob_을_고른_뒤_같은_해시가_다시_등록되고_참조되면_남는다() throws Exception {
+    TenantContext.clear();
+    final String hash = "race-reinsert-gc-hash-" + System.nanoTime();
+    String ref = seedAgedUnreferencedBlob(hash);
+
+    long elapsedMs =
+        sweepWhileLocked(
+            () -> {
+              // 새 첨부가 같은 바이트를 저장한 뒤 등록하고(충돌 — 기존 행) 그 해시를 참조한다.
+              blobRepo.insertIfAbsent(hash, ref, 4L);
+              seedReferencingContent(hash);
+            });
+
+    assertRaceSurvived(hash, ref, elapsedMs);
+  }
+
+  /**
+   * 참조 없는 blob 을 저장·등록하고 마지막 접근을 참조 0 유예(1시간)보다 오래전(2시간 전)으로 당긴다 — 참조 0 으로 퇴거 대상이 된다.
+   *
+   * @return 저장한 파일 ref
+   */
+  private String seedAgedUnreferencedBlob(String hash) {
+    String ref = blobStore.store(T, hash, "racy".getBytes());
+    seededFileRefs.add(ref);
+    seededHashes.add(hash);
+    TenantContext.set(T);
+    try {
+      new TransactionTemplate(txManager)
+          .executeWithoutResult(
+              status -> {
+                blobRepo.insertIfAbsent(hash, ref, 4L);
+                ageBlob(hash, Duration.ofHours(2));
+              });
+    } finally {
+      TenantContext.clear();
+    }
+    return ref;
+  }
+
+  /** 경합 테스트 공통 단언 — 삭제 문장이 잠금을 실제로 기다렸고(경합을 시험함), 그 뒤에도 행·파일이 남았다. */
+  private void assertRaceSurvived(String hash, String ref, long elapsedMs) {
+    assertThat(elapsedMs).as("삭제 문장이 잠금을 실제로 기다렸어야 경합을 시험한 것").isGreaterThanOrEqualTo(1000L);
+    TenantContext.set(T);
+    try {
+      assertThat(blobRepo.findByHash(hash)).as("새로 참조된 blob 행은 남아야 함").isPresent();
+    } finally {
+      TenantContext.clear();
+    }
+    assertThat(Files.exists(blobStore.resolve(ref))).as("새로 참조된 blob 파일은 남아야 함").isTrue();
+  }
+
+  /**
+   * 다른 스레드에서 한 트랜잭션으로 {@code writesInTx}(blob 행을 잠그는 쓰기 — touch·등록 등)를 한 뒤 {@link #LOCK_HOLD_MS} 동안
+   * 잠금을 쥐었다가 커밋한다. 그 잠금 구간 안에서 스윕을 돌려 스윕에 걸린 시간(ms)을 돌려준다 — 시간이 잠금 구간에 가까우면 삭제 문장이 실제로 잠금을 기다린 것이다.
+   */
+  private long sweepWhileLocked(Runnable writesInTx) throws InterruptedException {
+    AtomicReference<Throwable> toucherError = new AtomicReference<>();
+    CountDownLatch locked = new CountDownLatch(1);
+    Thread toucher =
+        new Thread(
+            () -> {
+              TenantContext.set(T); // 스레드 로컬이라 이 스레드에서 따로 세운다
+              try {
+                new TransactionTemplate(txManager)
+                    .executeWithoutResult(
+                        status -> {
+                          writesInTx.run();
+                          locked.countDown();
+                          try {
+                            Thread.sleep(LOCK_HOLD_MS);
+                          } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                          }
+                        });
+              } catch (Throwable t) {
+                toucherError.set(t); // 스레드 안 실패가 "행 없음" 으로만 보이지 않게 담아 둔다
+              } finally {
+                locked.countDown();
+                TenantContext.clear();
+              }
+            });
+    toucher.start();
+    long elapsedMs;
+    try {
+      assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+      long start = System.nanoTime();
+      sweep();
+      elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+    } finally {
+      toucher.join();
+    }
+    assertThat(toucherError.get()).as("touch 스레드는 예외 없이 끝나야 함").isNull();
+    return elapsedMs;
+  }
+
+  /**
+   * {@code hash} 를 참조하는 메일 본문(email_content)과 첨부(content_attachment) 한 쌍을 만들고 정리 목록에 올린다(트랜잭션 안에서
+   * 부른다).
+   *
+   * @return 만든 email_content id
+   */
+  private long seedReferencingContent(String hash) {
+    long contentId =
+        dsl.insertInto(EMAIL_CONTENT)
+            .set(EMAIL_CONTENT.TENANT_ID, T)
+            .set(EMAIL_CONTENT.MESSAGE_ID, "msg-" + hash + "@test.local")
+            .set(EMAIL_CONTENT.THREAD_ID, "thread-" + hash)
+            .returning(EMAIL_CONTENT.ID)
+            .fetchOne()
+            .getId();
+    seededEmailContentIds.add(contentId);
+    long caId = contentAttachmentRepo.findOrCreate(contentId, 0, "a.txt", "text/plain", 4L, null);
+    contentAttachmentRepo.setContentHashIfNull(caId, hash);
+    seededContentAttachmentIds.add(caId);
+    return contentId;
+  }
+
+  /** blob 의 마지막 접근 시각을 {@code ago} 만큼 앞으로 당긴다(트랜잭션 안에서 부른다). */
+  private void ageBlob(String hash, Duration ago) {
+    dsl.update(MAIL_ATTACHMENT_BLOB)
+        .set(MAIL_ATTACHMENT_BLOB.LAST_ACCESSED_AT, OffsetDateTime.now().minus(ago))
+        .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.eq(hash))
+        .execute();
+  }
+
+  /**
+   * 로컬 보낸 메일(imap_uid·provider_message_id 모두 NULL)의 첨부 blob 은 TTL 이 지나도 남는다(WP-574) — 원본 서버에 다시 받을
+   * 좌표가 없는 유일 사본이라서. localSent() 가 삭제 문장의 안쪽 선택·바깥 조건 양쪽에서 같은 표를 상관 참조하므로, 잘못 풀리면 유일 사본을 영영 잃는다.
+   */
+  @Test
+  @DisplayName("로컬 보낸 메일 첨부 blob 은 TTL 초과여도 행과 파일이 남는다")
+  void 로컬_보낸_메일_첨부_blob_은_TTL_초과여도_남는다() {
+    String hash = "local-sent-gc-hash-" + System.nanoTime();
+    String ref = seedExpiredBlobWithMessage(hash, null);
+
+    sweep();
+
+    TenantContext.set(T);
+    try {
+      assertThat(blobRepo.findByHash(hash)).as("로컬 보낸 메일 blob 행은 남아야 함 (teeth)").isPresent();
+    } finally {
+      TenantContext.clear();
+    }
+    assertThat(Files.exists(blobStore.resolve(ref))).as("로컬 보낸 메일 blob 파일은 남아야 함").isTrue();
+  }
+
+  /** 대조군: 같은 구성에서 imap_uid 가 있으면(서버에서 다시 받을 수 있음) TTL 초과 blob 은 퇴거된다 — 위 테스트가 이빨이 있음을 보인다. */
+  @Test
+  @DisplayName("수신 메일(imap_uid 있음) 첨부 blob 은 TTL 초과면 퇴거된다")
+  void 수신_메일_첨부_blob_은_TTL_초과면_퇴거된다() {
+    String hash = "received-gc-hash-" + System.nanoTime();
+    String ref = seedExpiredBlobWithMessage(hash, 777L);
+
+    sweep();
+
+    TenantContext.set(T);
+    try {
+      assertThat(blobRepo.findByHash(hash)).as("수신 메일 TTL 초과 blob 행은 삭제").isEmpty();
+    } finally {
+      TenantContext.clear();
+    }
+    assertThat(Files.exists(blobStore.resolve(ref))).as("수신 메일 TTL 초과 blob 파일은 삭제").isFalse();
+  }
+
+  /**
+   * 메일 한 통(imapUid 가 null 이면 로컬 보낸 메일) + 그 첨부(content_attachment, 해시 참조) + 8일 전 접근한 blob 을 만들고
+   * file_ref 를 돌려준다.
+   */
+  private String seedExpiredBlobWithMessage(String hash, Long imapUid) {
+    TenantContext.clear();
+    String ref = blobStore.store(T, hash, "sent".getBytes());
+    seededFileRefs.add(ref);
+    seededHashes.add(hash);
+
+    TenantContext.set(T);
+    try {
+      new TransactionTemplate(txManager)
+          .executeWithoutResult(
+              status -> {
+                long[] box = TestFixtures.seedMailbox(dsl, hash + "@corp.test");
+                seededUserIds.add(box[0]);
+                seededAccountIds.add(box[1]);
+                long contentId = seedReferencingContent(hash);
+                dsl.insertInto(EMAIL_MESSAGE)
+                    .set(EMAIL_MESSAGE.TENANT_ID, T)
+                    .set(EMAIL_MESSAGE.ACCOUNT_ID, box[1])
+                    .set(EMAIL_MESSAGE.FOLDER_ID, box[2])
+                    .set(EMAIL_MESSAGE.IMAP_UID, imapUid)
+                    .set(EMAIL_MESSAGE.THREAD_ID, "t-" + hash)
+                    .set(EMAIL_MESSAGE.FROM_ADDRESS, "me@corp.test")
+                    .set(EMAIL_MESSAGE.TO_ADDRESSES, "you@corp.test")
+                    .set(EMAIL_MESSAGE.SENT_AT, OffsetDateTime.now())
+                    .set(EMAIL_MESSAGE.CONTENT_ID, contentId)
+                    .execute();
+                blobRepo.insertIfAbsent(hash, ref, 4L);
+                ageBlob(hash, Duration.ofDays(8));
+              });
+    } finally {
+      TenantContext.clear();
+    }
+    return ref;
   }
 
   // ── 미리보기 PDF(WP-432) ──

@@ -237,6 +237,23 @@ public class TenantScopedRunner {
     return total;
   }
 
+  /**
+   * {@link #drain} 의 「지운 수 0 까지」판(WP-2209) — 묶음 크기 미만에서 멈추지 않고 {@code batchOp} 가 0 을 돌려줄 때까지 되풀이한다.
+   * 삭제 문장이 조건을 다시 확인해 고른 행 일부를 건너뛸 수 있는 작업용이다 — 그런 작업은 묶음이 덜 차도 대상이 남아 있을 수 있어, {@link #drain} 처럼
+   * 멈추면 남은 대상이 다음 회차로 밀린다. 매번 1 건 이상 처리해야 다음 묶음으로 가므로 끝나며, 마지막에 빈 묶음 한 번이 더 돈다.
+   *
+   * @param batchOp 묶음 크기를 받아 처리한 수를 돌려주는 작업
+   */
+  public static int drainUntilEmpty(int batchSize, IntUnaryOperator batchOp) {
+    requireBatchSize(batchSize);
+    int total = 0;
+    int n;
+    while ((n = batchOp.applyAsInt(batchSize)) > 0) {
+      total += n;
+    }
+    return total;
+  }
+
   private static void requireBatchSize(int batchSize) {
     if (batchSize < 1) {
       throw new IllegalArgumentException("batchSize 는 1 이상이어야 합니다: " + batchSize);
