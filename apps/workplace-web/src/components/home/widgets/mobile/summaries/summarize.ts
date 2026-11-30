@@ -3,7 +3,7 @@
 // (훅 규칙), 이 헬퍼는 그 결과만 받는다.
 import type { ReactNode } from 'react'
 
-import { useCalendarEvents } from '@/hooks/queries/useCalendarEvents'
+import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
 import { resolveCalendarRange } from '@/lib/calendarRange'
 
 import type { MobileSummaryData } from '../types'
@@ -35,7 +35,8 @@ export function summarize(
  */
 export function useNextCalendarEvent(params?: Record<string, unknown> | null) {
   const { from, to } = resolveCalendarRange(params)
-  const query = useCalendarEvents(from, to)
+  // WP-2199: 끈 캘린더의 일정은 다음 일정에 뽑지 않는다.
+  const query = useVisibleCalendarEvents(from, to)
   const events = query.data ?? []
   return { query, events, next: pickNextEvent(events, new Date()) }
 }

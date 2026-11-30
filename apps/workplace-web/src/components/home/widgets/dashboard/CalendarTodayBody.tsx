@@ -3,7 +3,7 @@ import { useId } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Skeleton } from '@/components/ui/skeleton'
-import { useCalendarEvents } from '@/hooks/queries/useCalendarEvents'
+import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
 import { todayRange } from '@/lib/calendarRange'
 import { showsLoadError } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
@@ -31,7 +31,8 @@ export default function CalendarTodayBody({
   // WP-1899: 행 설명 id 접두 — 훅 규칙상 early return 전에 둔다.
   const base = useId()
   const { from, to } = todayRange()
-  const query = useCalendarEvents(from, to, { enabled: !previewData })
+  // WP-2199: 캘린더 화면의 표시 설정(끈 캘린더·초대받은 일정)을 따른 일정만 센다.
+  const query = useVisibleCalendarEvents(from, to, { enabled: !previewData })
   const { data: queryData, isLoading, refetch } = query
   const data = previewData ?? queryData
 

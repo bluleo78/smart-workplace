@@ -1,10 +1,10 @@
 // 요약 위젯 KPI 5종 건수(WP-142) — 모바일 접힘 한 줄용. SynthesisLayer 와 같은 훅·같은 인자(=같은 쿼리 키)를 써서
 // TanStack Query 가 요청을 합친다(이중 페치 없음). 집계 규칙은 SynthesisLayer 와 같은 computeSynthesisCounts 하나를 쓴다(WP-161).
-import { useCalendarEvents } from '@/hooks/queries/useCalendarEvents'
 import { useMailSummary } from '@/hooks/queries/useMailSummary'
 import { useMessagingSummary } from '@/hooks/queries/useMessagingSummary'
 import { useMyIssueDues } from '@/hooks/queries/useMyIssueDues'
 import { flattenNotificationPages, useNotifications } from '@/hooks/queries/useNotifications'
+import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
 import { todayRange } from '@/lib/calendarRange'
 
 import { computeSynthesisCounts } from './computeSynthesisCounts'
@@ -27,7 +27,7 @@ export function useSynthesisCounts(): { loading: boolean; cells: SynthesisCountC
   const dues = useMyIssueDues(dueQueryFrom(today), to)
   const notifs = useNotifications(true)
   const mail = useMailSummary()
-  const events = useCalendarEvents(from, to)
+  const events = useVisibleCalendarEvents(from, to)
   const messaging = useMessagingSummary()
 
   const loading = [dues, notifs, mail, events, messaging].some((q) => q.isLoading)
