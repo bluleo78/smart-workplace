@@ -78,6 +78,31 @@ class MailAttachmentPreviewLargeTest extends MailAttachmentPreviewTestSupport {
     verify(converter, never()).convertPdf(any(), anyString());
   }
 
+  @Test
+  void 바뀐_원본이_상한을_넘어도_공유_행을_TOO_LARGE_로_굳히지_않고_나만_SOURCE_MISSING() throws Exception {
+    // 기록된 해시는 원래 바이트(작음)의 것인데 provider 가 상한(4096)을 넘는 바뀐 바이트를 준다(WP-2219).
+    // 캐시 상한(1KB)도 넘어 받기 결과에 해시가 없다 — 미리보기 쪽이 직접 계산해 비교하는 경로다.
+    // 해시를 크기보다 먼저 봐야 바뀐 바이트의 크기로 원래 바이트의 공유 행이 TOO_LARGE 로 굳지 않는다.
+    byte[] original = uniquePayload("원래-작음");
+    byte[] changed = Arrays.copyOf(uniquePayload("바뀜-큼"), 5000);
+    String hash = MailAttachmentService.sha256Hex(original);
+    long att = attachmentOfA("큰문서.hwp", HWP, 100L, changed);
+    presetContentHash(att, hash);
+
+    preview(att, true, userA).andExpect(status().isAccepted());
+    awaitStatusCode(att, userA, 422);
+    preview(att, null, userA)
+        .andExpect(jsonPath("$.code").value("SOURCE_MISSING"))
+        .andExpect(jsonPath("$.transient").value(false));
+
+    // 공유 행은 실패를 쓰지 않고 선점만 반납한다(PENDING, 시도 횟수 미소모) — TOO_LARGE 로 굳지 않는다.
+    awaitStatus(hash, "PENDING");
+    Row r = row(hash);
+    assertThat(r.failureCode()).isNull();
+    assertThat(r.attempts()).isZero();
+    verify(converter, never()).convertPdf(any(), anyString());
+  }
+
   /** 캐시 상한(1KB)을 넘는 고유 바이트. */
   private static byte[] largePayload() {
     byte[] head = uniquePayload("large");

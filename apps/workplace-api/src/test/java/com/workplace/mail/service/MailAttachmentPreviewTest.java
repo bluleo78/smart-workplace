@@ -352,19 +352,6 @@ class MailAttachmentPreviewTest extends MailAttachmentPreviewTestSupport {
   }
 
   /** 비동기 작업 뒤 폴링 응답 코드가 목표에 이를 때까지 기다린다(상한 5초·50ms 간격). */
-  private void awaitStatusCode(long att, long asUser, int expected) throws Exception {
-    long deadline = System.currentTimeMillis() + 5_000;
-    int last = -1;
-    while (System.currentTimeMillis() < deadline) {
-      last = preview(att, null, asUser).andReturn().getResponse().getStatus();
-      if (last == expected) {
-        return;
-      }
-      sleep(50);
-    }
-    throw new AssertionError("응답 " + expected + " 를 기다리다 시간 초과 — 마지막: " + last);
-  }
-
   @Test
   void 같은_해시가_READY_면_추정_크기가_넘어도_200() throws Exception {
     // B 의 사본(manifest 크기 정상)이 먼저 변환됐다.
