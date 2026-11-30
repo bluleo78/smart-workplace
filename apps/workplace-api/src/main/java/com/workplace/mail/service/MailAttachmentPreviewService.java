@@ -140,11 +140,16 @@ public class MailAttachmentPreviewService {
       if (overEstimate) {
         return new PreviewOutcome.Failed(TOO_LARGE, false);
       }
-      Optional<AttachmentDownloadContext> filled = fillContentHash(userId, ctx);
-      if (filled.isEmpty()) {
-        return new PreviewOutcome.Failed("UNAVAILABLE", true);
+      // 결과 종류로 구분한다 — 불일치는 요청자 한정 영구 실패(WP-2221), provider 일시 장애는 재시도 가능 실패.
+      switch (fillContentHash(userId, ctx)) {
+        case Mismatch m -> {
+          return new PreviewOutcome.Failed(SOURCE_MISSING, false);
+        }
+        case Unavailable u -> {
+          return new PreviewOutcome.Failed("UNAVAILABLE", true);
+        }
+        case Filled f -> ctx = f.ctx();
       }
-      ctx = filled.get();
     }
 
     // ⑤ 엔진 — 해시가 채워진 컨텍스트를 넘겨 변환 작업이 25MB 이하 첨부를 캐시에서 받게 한다.
@@ -166,7 +171,7 @@ public class MailAttachmentPreviewService {
     return true;
   }
 
-  /** 변환 작업(실행기 스레드)이 이 요청자의 원본이 사라졌거나 기록된 해시와 다르게 바뀐 것(WP-2219)을 봤을 때 표시한다. */
+  /** 변환 작업(실행기 스레드)이나 해시 채우기(요청 스레드)가 이 요청자의 원본이 사라졌거나 기록된 해시와 다른 것(WP-2219·WP-2221)을 봤을 때 표시한다. */
   private void markSourceMissing(long userId, long attachmentId) {
     long now = System.currentTimeMillis();
     if (sourceMissing.size() >= SOURCE_MISSING_SWEEP_THRESHOLD) {
@@ -189,11 +194,15 @@ public class MailAttachmentPreviewService {
    * 원본을 받아 sha256 을 계산하고 {@code content_attachment.content_hash} 에 기록한다(이미 있으면 그대로). 바이트는 버린다 — 변환은
    * 선점한 작업이 다시 받는다(25MB 이하는 방금 채운 첨부 캐시에서).
    *
-   * @return 해시를 채운 컨텍스트, provider 일시 장애면 empty(행이 없어 기록하지 않는다)
+   * <p>기록은 NULL 일 때만 되므로(동시 첫 열람 중 먼저 끝낸 쪽이 이긴다) 기록 뒤 DB 의 해시를 다시 읽어 그 값을 쓴다. 계산한 해시와 다르면 이 요청자가 받은
+   * 바이트는 기록된 해시의 바이트가 아니다(그사이 provider 원본이 바뀜) — 그 바이트로 만든 키로 미리보기를 저장하면 아무 첨부도 참조하지 않는 고아가 되고 기록된
+   * 해시를 쓰는 다른 첨부와도 어긋나므로, WP-2219 의 불일치와 같이 요청자 한정 원본 없음으로 처리한다(공유 상태는 건드리지 않는다).
+   *
+   * @return 해시를 채운 {@link Filled}, 기록된 해시와 불일치면 {@link Mismatch}(요청자 한정 원본 없음 표시를 남긴다), provider 일시
+   *     장애면 {@link Unavailable}
    * @throws EmailAttachmentNotFoundException 원본이 provider 에 없을 때(그대로 404)
    */
-  private Optional<AttachmentDownloadContext> fillContentHash(
-      long userId, AttachmentDownloadContext ctx) {
+  private FillResult fillContentHash(long userId, AttachmentDownloadContext ctx) {
     byte[] content;
     try {
       content = attachmentService.downloadForPreview(userId, ctx).content();
@@ -202,14 +211,41 @@ public class MailAttachmentPreviewService {
     } catch (RuntimeException e) {
       log.warn(
           "미리보기 해시 채우기 실패 — 일시 실패로 응답: attachmentId={} error={}", ctx.attachmentId(), e.toString());
-      return Optional.empty();
+      return new Unavailable();
     }
     String hash = MailAttachmentService.sha256Hex(content);
     // 25MB 이하는 download 가 이미 기록했다(NO-OP). 넘는 첨부는 캐시하지 않아 여기서만 기록된다.
-    writeTx.executeWithoutResult(
-        s -> contentAttachmentRepo.setContentHashIfNull(ctx.contentAttachmentId(), hash));
-    return Optional.of(withHash(ctx, hash));
+    String recorded =
+        writeTx.execute(
+            s -> {
+              contentAttachmentRepo.setContentHashIfNull(ctx.contentAttachmentId(), hash);
+              return contentAttachmentRepo.findContentHash(ctx.contentAttachmentId());
+            });
+    if (recorded == null) {
+      // 행이 사라졌거나 해시가 비어 있다 — 기록된 해시와 다른 바이트라고 확정할 수 없는 상태이므로
+      // 요청자 한정 영구 실패로 굳히지 않고 재시도 가능한 일시 실패로 응답한다.
+      log.warn("미리보기 해시 채우기 뒤 기록된 해시를 읽지 못함 — 일시 실패로 응답: attachmentId={}", ctx.attachmentId());
+      return new Unavailable();
+    }
+    if (!hash.equals(recorded)) {
+      log.warn("미리보기 해시 채우기 불일치 — 기록된 해시와 다른 바이트라 변환하지 않음: attachmentId={}", ctx.attachmentId());
+      markSourceMissing(userId, ctx.attachmentId());
+      return new Mismatch();
+    }
+    return new Filled(withHash(ctx, hash));
   }
+
+  /** 해시 채우기 결과 종류 — 채움 / 기록된 해시와 불일치(요청자 한정 영구 실패) / provider 일시 장애. */
+  private sealed interface FillResult permits Filled, Mismatch, Unavailable {}
+
+  /** 해시를 채운 컨텍스트. */
+  private record Filled(AttachmentDownloadContext ctx) implements FillResult {}
+
+  /** 받은 바이트가 기록된 해시와 다름. */
+  private record Mismatch() implements FillResult {}
+
+  /** provider 일시 장애. */
+  private record Unavailable() implements FillResult {}
 
   /** 해시만 채운 컨텍스트 사본. */
   private static AttachmentDownloadContext withHash(AttachmentDownloadContext c, String hash) {

@@ -320,6 +320,26 @@ abstract class MailAttachmentPreviewTestSupport extends ExternalClientMockedTest
                 .execute());
   }
 
+  /**
+   * 첨부가 가리키던 content_attachment 행을 지운다(연결을 먼저 끊는다) — 해시 채우기 도중 행이 사라진 상태를 만든다. 이후 해시를 기록·재조회해도 행이
+   * 없어 null 이다.
+   */
+  void dropContentAttachmentRow(long attachmentId) {
+    inTenantTx(
+        () -> {
+          Long caId =
+              dsl.select(EMAIL_ATTACHMENT.CONTENT_ATTACHMENT_ID)
+                  .from(EMAIL_ATTACHMENT)
+                  .where(EMAIL_ATTACHMENT.ID.eq(attachmentId))
+                  .fetchOne(EMAIL_ATTACHMENT.CONTENT_ATTACHMENT_ID);
+          dsl.update(EMAIL_ATTACHMENT)
+              .setNull(EMAIL_ATTACHMENT.CONTENT_ATTACHMENT_ID)
+              .where(EMAIL_ATTACHMENT.ID.eq(attachmentId))
+              .execute();
+          return dsl.deleteFrom(CONTENT_ATTACHMENT).where(CONTENT_ATTACHMENT.ID.eq(caId)).execute();
+        });
+  }
+
   private long account(long userId, String encPw) {
     String tag = "pv-" + UUID.randomUUID().toString().substring(0, 8);
     return dsl.insertInto(EMAIL_ACCOUNT)
