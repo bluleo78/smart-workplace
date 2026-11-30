@@ -39,6 +39,7 @@ class MailContentGcIntegrationTest extends IntegrationTestBase {
   @Autowired private EmailContentRepository contentRepo;
   @Autowired private EmailMessageRepository messageRepo;
   @Autowired private MailContentGcSweeper gcSweeper;
+  @Autowired private com.workplace.mail.service.MailFolderMessagePurger purger;
   @Autowired private DSLContext dsl;
 
   /** 테스트별 생성 id 추적 — AfterEach 에서 역순 정리. */
@@ -59,7 +60,7 @@ class MailContentGcIntegrationTest extends IntegrationTestBase {
     cleanupInTenant(
         TENANT_ID,
         () -> {
-          // 테스트가 생성한 폴더에 속한 메시지 정리 (deleteByFolder 가 이미 삭제한 경우 no-op)
+          // 테스트가 생성한 폴더에 속한 메시지 정리 (deleteByFolderBatch 가 이미 삭제한 경우 no-op)
           for (Long fid : folderIds) {
             dsl.deleteFrom(EMAIL_MESSAGE).where(EMAIL_MESSAGE.FOLDER_ID.eq(fid)).execute();
           }
@@ -185,6 +186,33 @@ class MailContentGcIntegrationTest extends IntegrationTestBase {
     return new long[] {accId, fldId};
   }
 
+  /** 이미 만든 계정·폴더에 메일 한 통을 더 넣는다(같은 content 공유). seq 로 message_id 를 구분한다. */
+  private void insertEnvelopeInFolder(long accId, long fldId, long contentId, int seq) {
+    String suffix = System.nanoTime() + "-" + seq;
+    dsl.insertInto(
+            EMAIL_MESSAGE,
+            EMAIL_MESSAGE.ACCOUNT_ID,
+            EMAIL_MESSAGE.FOLDER_ID,
+            EMAIL_MESSAGE.THREAD_ID,
+            EMAIL_MESSAGE.MESSAGE_ID,
+            EMAIL_MESSAGE.FROM_ADDRESS,
+            EMAIL_MESSAGE.SEEN,
+            EMAIL_MESSAGE.HAS_ATTACHMENT,
+            EMAIL_MESSAGE.CONTENT_ID,
+            EMAIL_MESSAGE.TENANT_ID)
+        .values(
+            accId,
+            fldId,
+            "<thread-gc-more-" + suffix + ">",
+            "<gc-more-" + suffix + "@test.local>",
+            "from@test.local",
+            false,
+            false,
+            contentId,
+            TENANT_ID)
+        .execute();
+  }
+
   /** GUC 주입된 트랜잭션 안에서 content 존재 여부를 조회한다. */
   private boolean contentExists(long contentId) {
     // TransactionTemplate + TenantContext 로 GUC 를 주입해 RLS 적용 행을 올바르게 조회한다.
@@ -198,19 +226,21 @@ class MailContentGcIntegrationTest extends IntegrationTestBase {
   }
 
   // ================================================================
-  // 핵심 시나리오: refcount GC (deleteByFolder 경로)
+  // 핵심 시나리오: refcount GC (deleteByFolderBatch 경로)
   // ================================================================
 
   /**
    * 두 envelope 가 동일 content 를 공유할 때 refcount GC 가 올바르게 동작한다.
    *
    * <ul>
-   *   <li>envA 삭제(deleteByFolder) → envB 가 여전히 참조 → content 유지
-   *   <li>envB 삭제(deleteByFolder) → 참조 0 → content 삭제
+   *   <li>envA 삭제(deleteByFolderBatch) → envB 가 여전히 참조 → content 유지
+   *   <li>envB 삭제(deleteByFolderBatch) → 참조 0 → content 삭제
    * </ul>
    */
   @Test
-  void refcountGc_contentKeptUntilLastEnvelopeGone_deleteByFolder() {
+  void refcountGc_contentKeptUntilLastEnvelopeGone_deleteByFolderBatch() {
+    long[] accA = new long[1];
+    long[] accB = new long[1];
     long[] fldA = new long[1];
     long[] fldB = new long[1];
     long[] contentIdHolder = new long[1];
@@ -226,6 +256,8 @@ class MailContentGcIntegrationTest extends IntegrationTestBase {
               contentIds.add(contentId);
               long[] seedA = insertEnvelope(TENANT_ID, contentId);
               long[] seedB = insertEnvelope(TENANT_ID, contentId);
+              accA[0] = seedA[0];
+              accB[0] = seedB[0];
               fldA[0] = seedA[1];
               fldB[0] = seedB[1];
             });
@@ -233,11 +265,13 @@ class MailContentGcIntegrationTest extends IntegrationTestBase {
     long contentId = contentIdHolder[0];
 
     // envA 폴더 삭제 — envB 가 아직 참조 중이므로 content 는 유지되어야 한다
-    cleanupInTenant(TENANT_ID, () -> messageRepo.deleteByFolder(fldA[0]));
+    cleanupInTenant(
+        TENANT_ID, () -> messageRepo.deleteByFolderBatch(accA[0], fldA[0], Integer.MAX_VALUE));
     assertThat(contentExists(contentId)).as("envA 삭제 후 envB 가 참조 중이므로 content 는 유지되어야 한다").isTrue();
 
     // envB 폴더 삭제 — 마지막 참조 제거 → content 삭제
-    cleanupInTenant(TENANT_ID, () -> messageRepo.deleteByFolder(fldB[0]));
+    cleanupInTenant(
+        TENANT_ID, () -> messageRepo.deleteByFolderBatch(accB[0], fldB[0], Integer.MAX_VALUE));
     assertThat(contentExists(contentId)).as("마지막 envelope 삭제 후 content 는 삭제되어야 한다").isFalse();
   }
 
@@ -255,6 +289,7 @@ class MailContentGcIntegrationTest extends IntegrationTestBase {
   void refcountGc_contentKeptUntilLastEnvelopeGone_deleteByProviderId() {
     long[] accAHolder = new long[1];
     long[] fldAHolder = new long[1];
+    long[] accBHolder = new long[1];
     long[] fldBHolder = new long[1];
     long[] contentIdHolder = new long[1];
     String providerMsgId = "PROVIDER-GC-" + System.nanoTime();
@@ -336,6 +371,7 @@ class MailContentGcIntegrationTest extends IntegrationTestBase {
 
               // envB: 일반 폴더 envelope
               long[] seedB = insertEnvelope(TENANT_ID, contentId);
+              accBHolder[0] = seedB[0];
               fldBHolder[0] = seedB[1];
             });
 
@@ -350,7 +386,9 @@ class MailContentGcIntegrationTest extends IntegrationTestBase {
         .isTrue();
 
     // envB 폴더 삭제 → 마지막 참조 → content 삭제
-    cleanupInTenant(TENANT_ID, () -> messageRepo.deleteByFolder(fldBHolder[0]));
+    cleanupInTenant(
+        TENANT_ID,
+        () -> messageRepo.deleteByFolderBatch(accBHolder[0], fldBHolder[0], Integer.MAX_VALUE));
     assertThat(contentExists(contentId)).as("마지막 envelope 삭제 후 content 삭제").isFalse();
   }
 
@@ -417,5 +455,42 @@ class MailContentGcIntegrationTest extends IntegrationTestBase {
     for (long id : seeded) {
       assertThat(contentExists(id)).as("묶음을 되풀이하면 고아가 모두 지워진다").isFalse();
     }
+  }
+
+  /**
+   * WP-2206: 이미 열린 트랜잭션 안에서 묶음 삭제(purgeInBatches — 바깥 트랜잭션에 합류)가 묶음 크기(2)보다 많은 메일(5통)을 여러 묶음에 걸쳐
+   * 지우고, 고아 본문을 정리한다.
+   */
+  @Test
+  void purgeInBatches_insideOuterTx_multipleBatches_deletesAllAndOrphanContent() {
+    long[] seed = new long[2]; // [account, folder]
+    long[] contentIdHolder = new long[1];
+    new TransactionTemplate(txManager)
+        .executeWithoutResult(
+            status -> {
+              long contentId =
+                  contentRepo.findOrCreate(
+                      TENANT_ID, msg("<gc-purge-current@corp>"), ContentSource.GRAPH);
+              contentIdHolder[0] = contentId;
+              contentIds.add(contentId);
+              long[] s = insertEnvelope(TENANT_ID, contentId);
+              seed[0] = s[0];
+              seed[1] = s[1];
+              // 같은 계정·폴더에 같은 content 를 쓰는 메일을 4통 더 넣는다(모두 5통)
+              for (int i = 0; i < 4; i++) {
+                insertEnvelopeInFolder(seed[0], seed[1], contentId, i);
+              }
+            });
+
+    int[] deleted = new int[1];
+    cleanupInTenant(
+        TENANT_ID,
+        () ->
+            deleted[0] =
+                new TransactionTemplate(txManager)
+                    .execute(s -> purger.purgeInBatches(seed[0], seed[1], 2)));
+
+    assertThat(deleted[0]).as("묶음(2) 3번(2+2+1)에 걸쳐 모두 지운다").isEqualTo(5);
+    assertThat(contentExists(contentIdHolder[0])).as("마지막 envelope 삭제 후 content 삭제").isFalse();
   }
 }

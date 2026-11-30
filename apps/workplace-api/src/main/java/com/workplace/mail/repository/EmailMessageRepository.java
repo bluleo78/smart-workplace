@@ -39,6 +39,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -179,20 +180,36 @@ public class EmailMessageRepository {
         .as("category_failed");
   }
 
-  /** UIDVALIDITY 변경 시 폴더의 기존 메시지를 모두 삭제(서버가 UID 를 재사용하므로 stale 충돌 방지). */
-  public void deleteByFolder(long folderId) {
-    // envelope 삭제 전 영향받을 content_id 를 수집 — FK ON DELETE RESTRICT 이므로 envelope 먼저 삭제한 뒤 GC
-    List<Long> affectedContentIds =
-        dsl.selectDistinct(EMAIL_MESSAGE.CONTENT_ID)
-            .from(EMAIL_MESSAGE)
-            .where(EMAIL_MESSAGE.FOLDER_ID.eq(folderId))
-            .and(EMAIL_MESSAGE.CONTENT_ID.isNotNull())
-            .fetchInto(Long.class);
-
-    dsl.deleteFrom(EMAIL_MESSAGE).where(EMAIL_MESSAGE.FOLDER_ID.eq(folderId)).execute();
-
-    // 마지막 envelope 가 사라진 content 만 삭제(다른 envelope 가 참조 중이면 유지)
-    contentRepo.deleteOrphans(affectedContentIds);
+  /**
+   * 폴더의 메일을 최대 {@code batch} 통 지운다(WP-2206). 한 문장이 폴더 전체를 지우면 스케줄러 문장 제한(30초)에 걸리므로, 묶음으로 나눠 지우고
+   * 호출자가 지운 수가 0 이 될 때까지 되풀이한다({@code MailFolderMessagePurger}) — 그 사이 다른 폴더로 옮겨진 메일은 지우지 않아 지운 수가
+   * {@code batch} 보다 작아도 폴더에 메일이 남아 있을 수 있다.
+   *
+   * <p>지운 행의 content_id 를 {@code RETURNING} 으로 받아, 마지막 참조가 사라진 content 만 정리한다(다른 메일이 참조 중이면 유지).
+   * 트랜잭션은 열지 않는다 — 호출자가 묶음마다 연다.
+   *
+   * @return 지운 메일 수
+   */
+  public int deleteByFolderBatch(long accountId, long folderId, int batch) {
+    // 바깥 WHERE 에도 계정·폴더 조건을 다시 둔다 — READ COMMITTED 에서 하위 질의가 고른 뒤 사용자가 그 메일을 다른 폴더(휴지통 등)로
+    // 옮기고 커밋하면, Postgres 는 잠금을 기다린 뒤 바깥 조건만 다시 확인한다. id 만 보면 옮겨진 메일까지 지워 버린다.
+    List<Long> rows =
+        dsl.deleteFrom(EMAIL_MESSAGE)
+            .where(
+                EMAIL_MESSAGE.ID.in(
+                    dsl.select(EMAIL_MESSAGE.ID)
+                        .from(EMAIL_MESSAGE)
+                        .where(EMAIL_MESSAGE.ACCOUNT_ID.eq(accountId))
+                        .and(EMAIL_MESSAGE.FOLDER_ID.eq(folderId))
+                        .limit(batch)))
+            .and(EMAIL_MESSAGE.ACCOUNT_ID.eq(accountId))
+            .and(EMAIL_MESSAGE.FOLDER_ID.eq(folderId))
+            .returning(EMAIL_MESSAGE.CONTENT_ID)
+            .fetch(EMAIL_MESSAGE.CONTENT_ID);
+    // content_id 가 null 인 메일은 정리 대상에서 뺀다. FK RESTRICT 라 envelope 삭제 뒤에 고아 content 를 지운다.
+    List<Long> contentIds = rows.stream().filter(Objects::nonNull).distinct().toList();
+    contentRepo.deleteOrphans(contentIds);
+    return rows.size();
   }
 
   /**

@@ -4,8 +4,11 @@ import static com.workplace.jooq.Tables.EMAIL_FOLDER;
 import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -31,6 +34,7 @@ import com.workplace.mail.repository.EmailFolderRepository;
 import com.workplace.mail.repository.EmailMessageRepository;
 import com.workplace.mail.service.ImapMailFetcher;
 import com.workplace.mail.service.ImapReadSyncer;
+import com.workplace.mail.service.MailFolderMessagePurger;
 import com.workplace.mail.service.MailMessageService;
 import com.workplace.mail.service.MailReadSyncer;
 import com.workplace.mail.service.MailSummaryBackfillService;
@@ -495,6 +499,59 @@ class MailFolderSyncImapTest extends MailSyncTestSupport {
     } finally {
       ReflectionTestUtils.setField(target, "trashMaxMessages", ImapMailFetcher.TRASH_MAX_MESSAGES);
     }
+  }
+
+  /**
+   * WP-2206: UIDVALIDITY 가 바뀌어 폴더 메일을 지우다 실패하면 예외가 그대로 올라오고, 저장된 동기화 상태(UIDVALIDITY·커서)는 바뀌지 않는다.
+   * 그래야 다음 동기화가 다시 UIDVALIDITY 변경을 보고 남은 메일을 마저 지운다.
+   */
+  @Test
+  void uidValidityChange_purgeFails_syncStateNotUpdated() throws Exception {
+    long[] s = setup();
+    appendDaysAgo("최근 메일", 1, false);
+    folderService.syncFolder(s[0], s[1], s[2], false);
+    Long realValidity =
+        dsl.select(EMAIL_FOLDER.UID_VALIDITY)
+            .from(EMAIL_FOLDER)
+            .where(EMAIL_FOLDER.ID.eq(s[2]))
+            .fetchOne(EMAIL_FOLDER.UID_VALIDITY);
+    Long lastSeen =
+        dsl.select(EMAIL_FOLDER.LAST_SEEN_UID)
+            .from(EMAIL_FOLDER)
+            .where(EMAIL_FOLDER.ID.eq(s[2]))
+            .fetchOne(EMAIL_FOLDER.LAST_SEEN_UID);
+    // 저장된 UIDVALIDITY 를 서버 값과 다르게 바꿔 「UIDVALIDITY 변경」 경로를 탄다
+    long staleValidity = realValidity + 1;
+    dsl.update(EMAIL_FOLDER)
+        .set(EMAIL_FOLDER.UID_VALIDITY, staleValidity)
+        .where(EMAIL_FOLDER.ID.eq(s[2]))
+        .execute();
+
+    ImapMailFetcher target = AopTestUtils.getTargetObject(imapMailFetcher);
+    Object original = ReflectionTestUtils.getField(target, "purger");
+    MailFolderMessagePurger failing = mock(MailFolderMessagePurger.class);
+    RuntimeException boom = new RuntimeException("purge-boom");
+    when(failing.purgeInBatches(anyLong(), anyLong())).thenThrow(boom);
+    ReflectionTestUtils.setField(target, "purger", failing);
+    try {
+      assertThatThrownBy(() -> folderService.syncFolder(s[0], s[1], s[2], false)).isSameAs(boom);
+    } finally {
+      ReflectionTestUtils.setField(target, "purger", original);
+    }
+
+    assertThat(
+            dsl.select(EMAIL_FOLDER.UID_VALIDITY)
+                .from(EMAIL_FOLDER)
+                .where(EMAIL_FOLDER.ID.eq(s[2]))
+                .fetchOne(EMAIL_FOLDER.UID_VALIDITY))
+        .as("updateSyncState 가 돌지 않아 저장된 UIDVALIDITY 가 그대로")
+        .isEqualTo(staleValidity);
+    assertThat(
+            dsl.select(EMAIL_FOLDER.LAST_SEEN_UID)
+                .from(EMAIL_FOLDER)
+                .where(EMAIL_FOLDER.ID.eq(s[2]))
+                .fetchOne(EMAIL_FOLDER.LAST_SEEN_UID))
+        .isEqualTo(lastSeen);
   }
 
   /** 휴지통으로 「삭제」하는 요청(WP-1681). */
