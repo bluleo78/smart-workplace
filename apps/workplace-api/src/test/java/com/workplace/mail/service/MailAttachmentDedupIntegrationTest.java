@@ -68,6 +68,7 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
 
   // ─── autowired 실 빈 ──────────────────────────────────────────────────────
   @Autowired MailAttachmentService attachmentService;
+  @Autowired MailAttachmentTextService textService;
   // WP-2210: touch 직전에 GC 가 blob 행을 지운 경합을 재현하려고 spy 로 둔다(테스트마다 자동 리셋).
   @MockitoSpyBean MailAttachmentBlobRepository blobRepo;
   @Autowired MailAttachmentBlobStore blobStore;
@@ -609,6 +610,22 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
         .isInstanceOf(RuntimeException.class);
 
     assertThat(cachedBlob()).as("재받기 실패여도 죽은 행은 지워져 있다").isNull();
+  }
+
+  /**
+   * 텍스트 보기 경로(WP-2213): 원본 받기를 트랜잭션 밖으로 빼서, 파일이 없고 원본 재받기가 실패해도 죽은 행 삭제가 커밋돼 있어야 한다. 대상
+   * 첨부(file.txt, text/plain)는 추출 가능 형식이라 readText 가 사본이 없으면 원본을 받는다.
+   */
+  @Test
+  void readText_refetchFails_deadRowStillDeleted() throws Exception {
+    attachmentService.download(userA, attA);
+    java.nio.file.Files.delete(blobStore.resolve(cachedBlob().value1()));
+    given(parser.extractAttachmentBytes(any(), anyInt())).willThrow(new RuntimeException("boom"));
+
+    assertThatThrownBy(() -> textService.readText(userA, attA, 0, 10))
+        .isInstanceOf(RuntimeException.class);
+
+    assertThat(cachedBlob()).as("텍스트 보기의 재받기가 실패해도 죽은 행은 지워져 있다").isNull();
   }
 
   /** 다운로드 경로: provider 에서 원본을 받는 동안 트랜잭션을 잡지 않는다(WP-2210, WP-432). */

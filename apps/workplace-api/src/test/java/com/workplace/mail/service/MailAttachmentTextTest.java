@@ -11,7 +11,9 @@ import static com.workplace.jooq.Tables.FILE_EXTRACTION;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willReturn;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -19,6 +21,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.workplace.auth.repository.WorkspaceAssistantRepository;
+import com.workplace.auth.service.AiAgentCredentialService;
 import com.workplace.chat.exception.InvalidChatAttachmentException;
 import com.workplace.chat.service.ChatMessageAttachmentService;
 import com.workplace.file.exception.FileNotFoundException;
@@ -37,14 +41,20 @@ import com.workplace.messaging.service.MessageAttachmentService;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 메일 첨부 추출 텍스트(WP-358) — 첫 요청에 바이트를 가져와 평문 사본 file + 추출 요청(PENDING), 이후 요청은 fetch 없이 공용 구간 읽기. 바이트
@@ -68,6 +78,8 @@ class MailAttachmentTextTest extends IntegrationTestBase {
   @Autowired HomeAttachmentService homeAttachmentService;
   @Autowired AccountPurgeService accountPurgeService;
   @Autowired EmailContentRepository contentRepo;
+  @Autowired WorkspaceAssistantRepository workspaceAssistantRepo;
+  @Autowired AiAgentCredentialService credentialService;
 
   private static final long T = 1L;
 
@@ -81,9 +93,35 @@ class MailAttachmentTextTest extends IntegrationTestBase {
   private long accA;
   private long accB;
 
+  /** NOT_SUPPORTED 테스트가 커밋한 사본 file id — tearDown 이 지운다(클래스 트랜잭션 테스트는 롤백되므로 비어 있다). */
+  private final List<Long> committedFileIds = new ArrayList<>();
+
+  /** NOT_SUPPORTED(커밋) 테스트에서 true — tearDown 이 시드를 직접 지운다. */
+  private boolean committedMode;
+
+  /** 공용 비서를 커밋해 둔 테스트에서 true — tearDown 이 지정을 되돌린다(WP-2213 보안 점검 요청 테스트). */
+  private boolean assistantSeeded;
+
   @BeforeEach
   void setUp() {
     TenantContext.set(T); // FilePathBuilder 가 테넌트 컨텍스트로 사본 경로를 만든다
+    // 시드는 트랜잭션 템플릿으로 — 클래스 트랜잭션 안에서는 합류(롤백), NOT_SUPPORTED 테스트(WP-2213)에서는 이 시드만 커밋된다.
+    inTx(this::seed);
+    willReturn(new AttachmentDownload("%PDF-1.4 test".getBytes(), "spec.pdf", "application/pdf"))
+        .given(attachmentService)
+        .download(anyLong(), anyLong());
+  }
+
+  /** 짧은 트랜잭션에서 실행 — 클래스 트랜잭션이 있으면 합류, 없으면(NOT_SUPPORTED 테스트) 커밋한다. */
+  private void inTx(Runnable body) {
+    new TransactionTemplate(txManager).executeWithoutResult(s -> body.run());
+  }
+
+  private <V> V inTx(Supplier<V> body) {
+    return new TransactionTemplate(txManager).execute(s -> body.get());
+  }
+
+  private void seed() {
     userA = TestFixtures.createHuman(dsl);
     userB = TestFixtures.createHuman(dsl);
     long nano = System.nanoTime();
@@ -105,13 +143,32 @@ class MailAttachmentTextTest extends IntegrationTestBase {
         contentAttachmentRepo.findOrCreate(contentId, 0, "spec.pdf", "application/pdf", 100L, null);
     attA = attachment(message(accA, fldA, msgId, 100L), caId);
     attB = attachment(message(accB, fldB, msgId, 200L), caId);
-    willReturn(new AttachmentDownload("%PDF-1.4 test".getBytes(), "spec.pdf", "application/pdf"))
-        .given(attachmentService)
-        .download(anyLong(), anyLong());
   }
 
   @AfterEach
   void tearDown() {
+    if (assistantSeeded) {
+      inTx(workspaceAssistantRepo::deleteAssistant);
+    }
+    if (committedMode) {
+      inTx(
+          () -> {
+            Long linked = extractFileId();
+            if (linked != null) committedFileIds.add(linked);
+            dsl.deleteFrom(EMAIL_ATTACHMENT).where(EMAIL_ATTACHMENT.ID.in(attA, attB)).execute();
+            dsl.deleteFrom(EMAIL_MESSAGE).where(EMAIL_MESSAGE.CONTENT_ID.eq(contentId)).execute();
+            dsl.deleteFrom(EMAIL_FOLDER).where(EMAIL_FOLDER.ACCOUNT_ID.in(accA, accB)).execute();
+            dsl.deleteFrom(EMAIL_ACCOUNT).where(EMAIL_ACCOUNT.ID.in(accA, accB)).execute();
+            dsl.deleteFrom(CONTENT_ATTACHMENT).where(CONTENT_ATTACHMENT.ID.eq(caId)).execute();
+            dsl.deleteFrom(EMAIL_CONTENT).where(EMAIL_CONTENT.ID.eq(contentId)).execute();
+            if (!committedFileIds.isEmpty()) {
+              dsl.deleteFrom(FILE_EXTRACTION)
+                  .where(FILE_EXTRACTION.FILE_ID.in(committedFileIds))
+                  .execute();
+              dsl.deleteFrom(FILE).where(FILE.ID.in(committedFileIds)).execute();
+            }
+          });
+    }
     TenantContext.clear();
   }
 
@@ -169,10 +226,12 @@ class MailAttachmentTextTest extends IntegrationTestBase {
   }
 
   private Long extractFileId() {
-    return dsl.select(CONTENT_ATTACHMENT.EXTRACT_FILE_ID)
-        .from(CONTENT_ATTACHMENT)
-        .where(CONTENT_ATTACHMENT.ID.eq(caId))
-        .fetchOne(CONTENT_ATTACHMENT.EXTRACT_FILE_ID);
+    return inTx(
+        () ->
+            dsl.select(CONTENT_ATTACHMENT.EXTRACT_FILE_ID)
+                .from(CONTENT_ATTACHMENT)
+                .where(CONTENT_ATTACHMENT.ID.eq(caId))
+                .fetchOne(CONTENT_ATTACHMENT.EXTRACT_FILE_ID));
   }
 
   private void markDone(long fileId, String text) {
@@ -203,6 +262,111 @@ class MailAttachmentTextTest extends IntegrationTestBase {
     assertThat(file.get(FILE.STORAGE_PATH)).startsWith("tenant-1/mail-extract/");
     assertThat(categoryOf(fileId)).isEqualTo("MAIL_EXTRACT");
     verify(attachmentService, times(1)).download(userA, attA);
+  }
+
+  // ── WP-2213: 원본 받기를 트랜잭션 밖에서. 클래스 트랜잭션을 끄고(NOT_SUPPORTED) 시드만 커밋해 확인한다. ──
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void readText_첫요청은_원본을_트랜잭션_밖에서_받는다() {
+    committedMode = true;
+    AtomicBoolean txActive = new AtomicBoolean(true);
+    willAnswer(
+            inv -> {
+              txActive.set(TransactionSynchronizationManager.isActualTransactionActive());
+              return new AttachmentDownload(
+                  "%PDF-1.4 test".getBytes(), "spec.pdf", "application/pdf");
+            })
+        .given(attachmentService)
+        .download(anyLong(), anyLong());
+
+    var s = textService.readText(userA, attA, 0, 100);
+
+    assertThat(txActive.get()).isFalse();
+    assertThat(s.status()).isEqualTo("PENDING");
+    assertThat(extractFileId()).isNotNull();
+  }
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void readText_원본_받기_실패면_예외이고_사본이_없다() {
+    committedMode = true;
+    willThrow(new RuntimeException("boom")).given(attachmentService).download(anyLong(), anyLong());
+
+    assertThatThrownBy(() -> textService.readText(userA, attA, 0, 100))
+        .isInstanceOf(RuntimeException.class);
+    assertThat(extractFileId()).isNull();
+  }
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void readText_받는_사이_다른_요청이_만든_사본을_쓴다() {
+    committedMode = true;
+    long copiesBefore = mailExtractCount();
+    textService.readText(userB, attB, 0, 100);
+    Long first = extractFileId();
+    committedFileIds.add(first);
+    inTx(
+        () ->
+            dsl.update(CONTENT_ATTACHMENT)
+                .setNull(CONTENT_ATTACHMENT.EXTRACT_FILE_ID)
+                .where(CONTENT_ATTACHMENT.ID.eq(caId))
+                .execute());
+    willAnswer(
+            inv -> {
+              // 받는 사이 다른 요청이 사본을 만들어 링크한 상황.
+              inTx(
+                  () ->
+                      dsl.update(CONTENT_ATTACHMENT)
+                          .set(CONTENT_ATTACHMENT.EXTRACT_FILE_ID, first)
+                          .where(CONTENT_ATTACHMENT.ID.eq(caId))
+                          .execute());
+              return new AttachmentDownload(
+                  "%PDF-1.4 test".getBytes(), "spec.pdf", "application/pdf");
+            })
+        .given(attachmentService)
+        .download(anyLong(), anyLong());
+
+    textService.readText(userA, attA, 0, 100);
+
+    assertThat(extractFileId()).isEqualTo(first);
+    assertThat(mailExtractCount()).isEqualTo(copiesBefore + 1);
+  }
+
+  @Test
+  @Transactional(propagation = Propagation.NOT_SUPPORTED)
+  void requestSecurityCheck_원본을_트랜잭션_밖에서_받는다() {
+    committedMode = true;
+    // AI(공용 비서)가 있는 워크스페이스 — 없으면 원본을 받기 전에 NO_AI 로 끝난다.
+    assistantSeeded = true;
+    inTx(
+        () ->
+            workspaceAssistantRepo.upsert(
+                TestFixtures.createAgentWithToken(dsl, credentialService, userA), userA));
+    AtomicBoolean txActive = new AtomicBoolean(true);
+    willAnswer(
+            inv -> {
+              txActive.set(TransactionSynchronizationManager.isActualTransactionActive());
+              return new AttachmentDownload(
+                  "%PDF-1.4 test".getBytes(), "spec.pdf", "application/pdf");
+            })
+        .given(attachmentService)
+        .download(anyLong(), anyLong());
+
+    var view = textService.requestSecurityCheck(userA, attA);
+
+    assertThat(txActive.get()).isFalse();
+    assertThat(view.status()).isEqualTo("SKIPPED");
+    assertThat(extractFileId()).isNotNull();
+  }
+
+  private long mailExtractCount() {
+    return inTx(
+        () ->
+            dsl.selectCount()
+                .from(FILE)
+                .where(FILE.CATEGORY.eq("MAIL_EXTRACT"))
+                .fetchOne(0, long.class));
   }
 
   @Test
