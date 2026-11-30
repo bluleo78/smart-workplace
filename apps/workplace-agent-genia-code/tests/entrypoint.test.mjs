@@ -377,6 +377,19 @@ test('paneBlockedReason_writesCurrentReasonOverStaleLoginCopy', (t) => {
   assert.doesNotMatch(r.stdout, /로그인 정보가 연결되지 않았습니다/);
 });
 
+test('paneBlockedReason_keepsReasonFileAndReturns1WhenLaunchBlockerRecovered', (t) => {
+  // genia 도 로그인도 이미 준비됐다(WP-2007) — 1 로 tick 의 낡은 blocked 보고를 건너뛰게 하되, 사유 파일은 남겨 다음 회차의 ok 보고가 지운다.
+  const f = fixture(t);
+  const state = f.d('work', 'agents', 'kodi', 'state');
+  mkdirSync(state, { recursive: true });
+  writeFileSync(join(state, 'pane-blocked'), '지난 사유\n');
+
+  const r = callLib(f.env, `${BOOT} && genia_ready() { return 0; } && login_file_ready() { return 0; } && { pane_blocked_reason && echo "RC=0" || echo "RC=$?"; }`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /RC=1/);
+  assert.equal(readFileSync(join(state, 'pane-blocked'), 'utf8'), '지난 사유\n');
+});
+
 // ---------------------------------------------------------------- 플러그인(use_plugin)
 
 /** 마켓플레이스가 가리킬 원격 저장소 — 태그 genia-works--v0.0.1(genia/ 없음)과 v0.0.2(genia/ 있음), 브랜치 main(= v0.0.2). 스크립트는 진짜 gw-lib.sh 를 쓴다. */

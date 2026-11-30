@@ -238,9 +238,10 @@ can_launch() { login_file_ready "$CODEX_HOME/auth.json"; }
 pane_blocked_reason() {
   if ! login_file_ready "$CODEX_HOME/auth.json"; then
     pane_blocked "경고: ChatGPT 로그인 정보가 연결되지 않았습니다 — 관리 화면에서 연결하세요(연결 전에는 칸을 띄우지 않습니다)"
-  else
-    rm -f "$AI_DIR/state/pane-blocked"
+    return 0
   fi
+  # 풀렸다(WP-2007) — 사유 파일은 남기고 1 을 돌려, 다음 회차의 pane_report_ok_once 가 ok 를 보고한 뒤 지우게 한다.
+  return 1
 }
 
 # 감독 회차마다 칸 살피기 전(lib.sh tick 의 훅) — 로그인이 있으면 때가 된 모델 목록 보고(report_models). 첫 회차에는 칸이 아직 없어 로그인
