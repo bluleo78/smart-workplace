@@ -44,6 +44,9 @@ public class TenantScopedRunner {
   private final Duration statementTimeout;
   private final int retentionBatchSize;
 
+  /** 보존 정리 묶음 크기 상한 — 고른 키를 IN 바인드로 보내는 묶음 삭제가 드라이버 바인드 한도(65535) 안에 들게 한다(WP-2205 리뷰 후속). */
+  static final int MAX_RETENTION_BATCH_SIZE = 10_000;
+
   /**
    * {@code TenantAwareTransactionManager}(@Primary) 를 쓰는 TransactionTemplate 으로 테넌트별 트랜잭션을 연다.
    *
@@ -56,9 +59,14 @@ public class TenantScopedRunner {
       @Value("${workplace.scheduler.tenant-statement-timeout:30s}") Duration statementTimeout,
       @Value("${workplace.scheduler.retention-batch-size:1000}") int retentionBatchSize) {
     // 묶음 크기 0 이하는 limit 0 으로 아무것도 못 지우고 무한 반복 위험이 있어 기동 시 거부한다(WP-2205).
-    if (retentionBatchSize < 1) {
+    // 상한은 묶음 삭제가 고른 키를 IN 목록 바인드로 보내기 때문이다 — 복합 키면 묶음 크기의 두 배가 되어, 너무 크면
+    // PostgreSQL 드라이버 바인드 수 한도(65535)를 넘겨 모든 묶음이 실패한다(WP-2205 리뷰 후속).
+    if (retentionBatchSize < 1 || retentionBatchSize > MAX_RETENTION_BATCH_SIZE) {
       throw new IllegalArgumentException(
-          "workplace.scheduler.retention-batch-size 는 1 이상이어야 합니다: " + retentionBatchSize);
+          "workplace.scheduler.retention-batch-size 는 1 이상 "
+              + MAX_RETENTION_BATCH_SIZE
+              + " 이하여야 합니다: "
+              + retentionBatchSize);
     }
     // 음수·1ms 미만(0 제외)은 PG statement_timeout 으로 옮길 수 없어 기동 시 바로 거부한다(WP-2205). 0 = 제한 없음.
     if (statementTimeout.isNegative()
@@ -182,10 +190,13 @@ public class TenantScopedRunner {
   /**
    * 보존 정리용 묶음 지우기(WP-2205) — 활성 테넌트마다(문장 제한 범위·실패 격리는 {@link #forEachActiveTenantWithoutTx} 와 같다)
    * 묶음마다 새 트랜잭션에서 {@code batchOp} 를 돌린다. 한 문장이 지울 양이 {@code retention-batch-size} 로 묶여 문장 제한(30초)
-   * 안에 끝나고, 묶음마다 커밋해 앞 묶음은 뒤 묶음이 실패해도 남는다. 지운 수가 묶음 크기 미만이면 그 테넌트를 끝낸다.
+   * 안에 끝나고, 묶음마다 커밋해 앞 묶음은 뒤 묶음이 실패해도 남는다. 돌려받은 수가 묶음 크기 미만이면 그 테넌트를 끝낸다.
    *
-   * @param batchOp 묶음 크기를 받아 지운 수를 돌려주는 삭제 — 트랜잭션 안에서 불린다.
-   * @return 전체 지운 수(실패한 테넌트의 앞선 묶음 포함)
+   * <p>{@code batchOp} 는 그 묶음에서 <b>지울 대상으로 고른 수</b>를 돌려준다 — 고른 뒤 바깥 DELETE 재확인으로 남은 행이 있어도 고른 수가 묶음
+   * 크기면 다음 묶음으로 간다(지운 수로 판단하면 한 행만 바뀌어도 그 테넌트를 일찍 끝낸다 — WP-2205 리뷰 후속).
+   *
+   * @param batchOp 묶음 크기를 받아 고른(처리한) 수를 돌려주는 삭제 — 트랜잭션 안에서 불린다.
+   * @return 고른 수의 합계(실패한 테넌트의 앞선 묶음 포함) — 동시 변경으로 재확인에서 남은 행이 있으면 실제 지운 수보다 클 수 있다
    */
   public int drainInBatches(IntUnaryOperator batchOp) {
     return drainInBatches(batchOp, retentionBatchSize);

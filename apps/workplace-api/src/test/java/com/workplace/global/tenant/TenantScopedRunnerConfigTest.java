@@ -45,6 +45,28 @@ class TenantScopedRunnerConfigTest {
         .hasMessageContaining("workplace.scheduler.retention-batch-size");
   }
 
+  /** 상한(10000)을 넘는 묶음 크기는 IN 바인드 한도를 넘길 수 있어 기동 시 거부한다(WP-2205 리뷰 후속). 상한 값은 받는다. */
+  @Test
+  void batchSizeAboveMax_isRejected() {
+    assertThatThrownBy(
+            () ->
+                new TenantScopedRunner(
+                    mock(TenantRepository.class),
+                    mock(PlatformTransactionManager.class),
+                    Duration.ofSeconds(30),
+                    TenantScopedRunner.MAX_RETENTION_BATCH_SIZE + 1))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("workplace.scheduler.retention-batch-size");
+    assertThat(
+            new TenantScopedRunner(
+                    mock(TenantRepository.class),
+                    mock(PlatformTransactionManager.class),
+                    Duration.ofSeconds(30),
+                    TenantScopedRunner.MAX_RETENTION_BATCH_SIZE)
+                .retentionBatchSize())
+        .isEqualTo(TenantScopedRunner.MAX_RETENTION_BATCH_SIZE);
+  }
+
   /** 0 은 제한 없음 — 범위 안에서도 SchedulerStatementTimeout 을 세우지 않는다. */
   @Test
   void zeroTimeout_meansNoLimit() {

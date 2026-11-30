@@ -118,11 +118,14 @@ public class WikiBodyHistoryRepository {
   }
 
   /**
-   * 현재 테넌트의 만료 행을 최대 {@code batch} 개 삭제 — 단 페이지의 현재 version 행은 남긴다(WP-2205 — 묶음 반복은 호출자가 한다). 삭제 수.
+   * 현재 테넌트의 만료 행을 최대 {@code batch} 개 삭제 — 단 페이지의 현재 version 행은 남긴다(WP-2205 — 묶음 반복은 호출자가 한다).
+   *
+   * @return 고른 수 — 재확인으로 남은 행 때문에 drain 이 일찍 멈추지 않게 고른 수를 돌려준다(WP-2205 리뷰 후속). 호출자의 묶음
+   *     트랜잭션(drainInBatches 가 묶음마다 REQUIRES_NEW 로 연다) 안에서 돈다.
    */
   public int deleteExpired(Duration ttl, int batch) {
     // 기본키가 (page_id, version) 복합이라 행 값 IN 으로 묶는다. read_at 과 같은 DB 시계로 자른다(WP-1033).
-    // SQL 모양: DELETE … WHERE (page_id, version) IN (SELECT … WHERE <만료> LIMIT :batch) AND <만료>.
+    // 순서: (page_id, version) 을 LIMIT 으로 먼저 고르고 → row IN (고른 것) AND <만료> 로 지운다.
     // 바깥 DELETE 에도 만료 조건(read_at·현재 버전 아님)을 다시 건다 — 서브쿼리가 고른 뒤 그사이 다시 읽혀 read_at 이 갱신된 행은
     // READ COMMITTED 행 재확인에서 남는다(코드 리뷰 WP-2205).
     Condition expired =
@@ -134,15 +137,17 @@ public class WikiBodyHistoryRepository {
                     .from(WIKI_PAGE)
                     .where(WIKI_PAGE.ID.eq(WIKI_PAGE_BODY_HISTORY.PAGE_ID))
                     .and(WIKI_PAGE.VERSION.eq(WIKI_PAGE_BODY_HISTORY.VERSION)));
-    return dsl.deleteFrom(WIKI_PAGE_BODY_HISTORY)
-        .where(
-            DSL.row(WIKI_PAGE_BODY_HISTORY.PAGE_ID, WIKI_PAGE_BODY_HISTORY.VERSION)
-                .in(
-                    DSL.select(WIKI_PAGE_BODY_HISTORY.PAGE_ID, WIKI_PAGE_BODY_HISTORY.VERSION)
-                        .from(WIKI_PAGE_BODY_HISTORY)
-                        .where(expired)
-                        .limit(batch)))
+    var picked =
+        dsl.select(WIKI_PAGE_BODY_HISTORY.PAGE_ID, WIKI_PAGE_BODY_HISTORY.VERSION)
+            .from(WIKI_PAGE_BODY_HISTORY)
+            .where(expired)
+            .limit(batch)
+            .fetch();
+    if (picked.isEmpty()) return 0;
+    dsl.deleteFrom(WIKI_PAGE_BODY_HISTORY)
+        .where(DSL.row(WIKI_PAGE_BODY_HISTORY.PAGE_ID, WIKI_PAGE_BODY_HISTORY.VERSION).in(picked))
         .and(expired)
         .execute();
+    return picked.size();
   }
 }

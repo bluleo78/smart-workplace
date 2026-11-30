@@ -79,11 +79,13 @@ public class AiMemoryExpiryCleanupScheduler {
    * 안에서 하나다(묶음이 나뉘면 사용자당 run 이 여럿일 수 있다 — WP-2205). 지운 행과 기록이 한 트랜잭션이라 함께 남거나 함께 사라진다.
    */
   private int decay(OffsetDateTime cutoff, OffsetDateTime at, int batch) {
-    List<Owned> gone = repo.deleteDecayed(cutoff, batch);
+    var result = repo.deleteDecayed(cutoff, batch);
+    List<Owned> gone = result.deleted();
     Map<Long, UUID> runs = new HashMap<>();
     for (Owned o : gone) runs.computeIfAbsent(o.userId(), u -> UUID.randomUUID());
     changeLog.recordDecayed(gone, runs, at);
-    return gone.size();
+    // drain 계속 여부는 고른 수로 판단한다 — 재확인으로 남은 행이 있어도 일찍 멈추지 않게(WP-2205 리뷰 후속)
+    return result.picked();
   }
 
   /** 모든 활성 테넌트에서 30일 지난 정리 기록을 지운다 — 지운 합계(테스트·수동 실행 진입점). */

@@ -184,14 +184,14 @@ class MailAttachmentPreviewRepositoryTest extends IntegrationTestBase {
   }
 
   @Test
-  void deleteAllUnreferenced_는_유효_리스의_CONVERTING_을_남긴다() {
+  void deleteUnreferencedBatch_는_유효_리스의_CONVERTING_을_남긴다() {
     // 참조 없는 READY 행 하나와 참조 없는 진행 중(유효 리스) 행 하나.
     OffsetDateTime token = claim(tidA, keyA, "v1", true).orElseThrow();
     assertThat(inTx(tidA, () -> repo.markReady(keyA, token, 1))).isTrue();
     MailPreviewKey converting = new MailPreviewKey(tidA, newHash());
     assertThat(claim(tidA, converting, "v1", true)).isPresent();
 
-    List<String> deleted = inTx(tidA, () -> repo.deleteAllUnreferenced());
+    List<String> deleted = inTx(tidA, () -> repo.deleteUnreferencedBatch(1000).paths());
 
     assertThat(deleted).contains(keyA.previewRef());
     assertThat(find(tidA, keyA)).isEmpty();
@@ -199,24 +199,24 @@ class MailAttachmentPreviewRepositoryTest extends IntegrationTestBase {
   }
 
   @Test
-  void deleteAllUnreferenced_는_참조가_남은_행을_지우지_않는다() {
+  void deleteUnreferencedBatch_는_참조가_남은_행을_지우지_않는다() {
     insertAttachment(tidA, hash);
     OffsetDateTime token = claim(tidA, keyA, "v1", true).orElseThrow();
     assertThat(inTx(tidA, () -> repo.markReady(keyA, token, 1))).isTrue();
 
-    List<String> deleted = inTx(tidA, () -> repo.deleteAllUnreferenced());
+    List<String> deleted = inTx(tidA, () -> repo.deleteUnreferencedBatch(1000).paths());
 
     assertThat(deleted).doesNotContain(keyA.previewRef());
     assertThat(find(tidA, keyA)).isPresent();
   }
 
   @Test
-  void deleteAllUnreferenced_는_리스가_끝난_CONVERTING_을_지운다() {
+  void deleteUnreferencedBatch_는_리스가_끝난_CONVERTING_을_지운다() {
     // 변환 중 API 가 죽어 리스가 끝난 CONVERTING — 진행 중이 아니므로 참조가 없으면 지운다.
     assertThat(claim(tidA, keyA, "v1", true)).isPresent();
     expireLease(tidA);
 
-    inTx(tidA, () -> repo.deleteAllUnreferenced());
+    inTx(tidA, () -> repo.deleteUnreferencedBatch(1000));
 
     // blob_path 가 NULL 이라 반환 목록에는 없다 — 행 존재로 판정한다.
     assertThat(find(tidA, keyA)).isEmpty();

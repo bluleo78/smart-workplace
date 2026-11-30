@@ -405,6 +405,86 @@ class MailAttachmentBlobGcIntegrationTest extends IntegrationTestBase {
     assertThat(file).as("참조가 남은 미리보기 파일 보존").exists();
   }
 
+  /** 묶음 크기보다 많은 참조 없는 미리보기가 한 회차에 모두 지워지고, 참조 있는 행·유효 리스 CONVERTING 행은 남는다(WP-2205 리뷰 후속). */
+  @Test
+  void 묶음보다_많은_참조_없는_미리보기도_한_회차에_모두_지운다() {
+    TenantContext.clear();
+    List<String> gone = new ArrayList<>();
+    for (int i = 0; i < 5; i++) {
+      String h = newPreviewHash();
+      seedReadyPreview(h, false);
+      gone.add(h);
+    }
+    String kept = newPreviewHash();
+    seedReadyPreview(kept, true);
+    String converting = newPreviewHash();
+    TenantContext.set(T);
+    try {
+      new TransactionTemplate(txManager)
+          .executeWithoutResult(
+              status ->
+                  assertThat(
+                          previewRepo.claim(
+                              new MailPreviewKey(T, converting),
+                              T,
+                              "v1",
+                              Duration.ofMinutes(3),
+                              3,
+                              Duration.ofMinutes(10),
+                              true))
+                      .isPresent());
+      sweeper.sweepTenant(2);
+    } finally {
+      TenantContext.clear();
+    }
+
+    for (String h : gone) {
+      assertThat(previewRow(h)).as("참조 없는 미리보기 행 삭제").isFalse();
+      assertThat(blobStore.resolve(new MailPreviewKey(T, h).previewRef())).doesNotExist();
+    }
+    assertThat(previewRow(kept)).as("참조 있는 행 보존").isTrue();
+    assertThat(previewRow(converting)).as("유효 리스 CONVERTING 보존").isTrue();
+  }
+
+  /** blob 행 수가 묶음 크기보다 많아도 DB 에 있는 파일은 남고 고아 파일만 지운다(키셋 페이징, WP-2205 리뷰 후속). */
+  @Test
+  void blob_행이_묶음보다_많아도_DB_파일은_남고_고아_파일만_지운다() throws Exception {
+    TenantContext.clear();
+    List<String> refs = new ArrayList<>();
+    for (int i = 0; i < 5; i++) {
+      String h = "page-gc-" + UUID.randomUUID();
+      String ref = blobStore.store(T, h, "x".getBytes());
+      Files.setLastModifiedTime(
+          blobStore.resolve(ref), FileTime.from(Instant.now().minusSeconds(7200)));
+      refs.add(ref);
+      seededFileRefs.add(ref);
+      seededHashes.add(h);
+    }
+    String orphanRef = blobStore.store(T, "page-gc-orphan-" + UUID.randomUUID(), "o".getBytes());
+    seededFileRefs.add(orphanRef);
+    Path orphan = blobStore.resolve(orphanRef);
+    Files.setLastModifiedTime(orphan, FileTime.from(Instant.now().minusSeconds(7200)));
+    TenantContext.set(T);
+    try {
+      new TransactionTemplate(txManager)
+          .executeWithoutResult(
+              status -> {
+                for (int i = 0; i < 5; i++) {
+                  blobRepo.insertIfAbsent(
+                      seededHashes.get(seededHashes.size() - 5 + i), refs.get(i), 1L);
+                }
+              });
+      sweeper.sweepOrphanFiles(T, 2);
+    } finally {
+      TenantContext.clear();
+    }
+
+    for (String ref : refs) {
+      assertThat(blobStore.resolve(ref)).as("DB 에 있는 파일 보존").exists();
+    }
+    assertThat(orphan).as("고아 파일 삭제").doesNotExist();
+  }
+
   /** 테스트마다 다른 64자 hex 해시 — 정리 목록에 올린다. */
   private String newPreviewHash() {
     String h = (UUID.randomUUID().toString() + UUID.randomUUID()).replace("-", "");

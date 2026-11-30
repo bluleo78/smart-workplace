@@ -13,8 +13,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
@@ -113,7 +115,7 @@ public class MailAttachmentBlobGcSweeper {
    *   <li>DB 행 id 로 삭제 (트랜잭션).
    *   <li>디스크 파일 삭제 (커밋 후 best-effort). 1~3 을 모은 수가 묶음 크기 미만이 될 때까지 되풀이한다(WP-2205).
    *   <li>orphan-file 백스톱 스윕.
-   *   <li>참조가 0 인 미리보기(WP-432) 행 삭제와 파일 삭제(같은 트랜잭션 — 행 잠금을 쥔 채).
+   *   <li>참조가 0 인 미리보기(WP-432) 행 삭제와 파일 삭제(묶음마다 같은 트랜잭션 — 행 잠금을 쥔 채).
    * </ol>
    */
   public void sweepTenant() {
@@ -136,10 +138,10 @@ public class MailAttachmentBlobGcSweeper {
     }
 
     // 4) orphan-file 백스톱: 디스크 파일 중 DB 행 없는 것 정리.
-    sweepOrphanFiles(tenantId);
+    sweepOrphanFiles(tenantId, batchSize);
 
     // 5) 미리보기 refcount-0 정리.
-    sweepUnreferencedPreviews(tenantId);
+    sweepUnreferencedPreviews(tenantId, batchSize);
   }
 
   /**
@@ -199,16 +201,24 @@ public class MailAttachmentBlobGcSweeper {
    * 파일을 지우면 같은 키의 선점 업서트는 커밋까지 기다린다. 행을 먼저 지우므로 진행 중이던 변환 작업은 READY 기록(CAS)에 실패해 스스로 결과를 지운다. 유효
    * 리스의 CONVERTING 행은 저장소가 남긴다. 파일 삭제 실패는 건별로 삼킨다 — 행 삭제까지 롤백되지 않게.
    */
-  private void sweepUnreferencedPreviews(Long tenantId) {
-    Integer count =
-        txTemplate.execute(
-            status -> {
-              List<String> paths = previewRepo.deleteAllUnreferenced();
-              paths.forEach(blobStore::deleteQuietly);
-              return paths.size();
-            });
-    if (count != null && count > 0) {
-      log.info("테넌트 {} 참조 없는 미리보기 {} 건 정리", tenantId, count);
+  private void sweepUnreferencedPreviews(Long tenantId, int batchSize) {
+    AtomicInteger deleted = new AtomicInteger();
+    // 묶음마다 새 트랜잭션 — 한 문장이 스케줄러 문장 제한(30초)에 걸리지 않게(WP-2205 리뷰 후속). 반복 판단은 고른 수로 한다.
+    TenantScopedRunner.drain(
+        batchSize,
+        size -> {
+          Integer picked =
+              txTemplate.execute(
+                  status -> {
+                    var batch = previewRepo.deleteUnreferencedBatch(size);
+                    batch.paths().forEach(blobStore::deleteQuietly);
+                    deleted.addAndGet(batch.paths().size());
+                    return batch.picked();
+                  });
+          return picked == null ? 0 : picked;
+        });
+    if (deleted.get() > 0) {
+      log.info("테넌트 {} 참조 없는 미리보기 {} 건 정리", tenantId, deleted.get());
     }
   }
 
@@ -223,6 +233,14 @@ public class MailAttachmentBlobGcSweeper {
    * 이상 경과한 파일만 대상으로 한다.
    */
   void sweepOrphanFiles(Long tenantId) {
+    sweepOrphanFiles(tenantId, tenantRunner.retentionBatchSize());
+  }
+
+  /**
+   * {@link #sweepOrphanFiles(Long)} 의 묶음 크기 지정판 — DB file_ref 수집을 PK(id) 키셋 페이징으로 나눈다(WP-2205 리뷰
+   * 후속). file_ref 에는 인덱스가 없어 테넌트 전체를 한 문장으로 읽으면 blob 이 많을 때 스케줄러 문장 제한(30초)에 걸린다.
+   */
+  void sweepOrphanFiles(Long tenantId, int batchSize) {
     if (tenantId == null) return;
     // baseDir 는 통합 스토리지 루트다. "tenant-{id}" 까지만 잡으면 Drive·메시징·위키 첨부까지 walk 대상이 되고,
     // 그것들은 mail_attachment_blob 에 없으므로 전부 고아로 판정돼 삭제된다(운영 파일 전량 소실 회귀).
@@ -230,15 +248,8 @@ public class MailAttachmentBlobGcSweeper {
     Path tenantDir = blobStore.baseDir().resolve("tenant-" + tenantId).resolve("mail");
     if (!Files.exists(tenantDir)) return;
 
-    // 현재 테넌트의 DB file_ref 전체 수집 (트랜잭션 — GUC 필요).
-    Set<String> knownRefs =
-        txTemplate.execute(
-            status ->
-                dsl.select(MAIL_ATTACHMENT_BLOB.FILE_REF)
-                    .from(MAIL_ATTACHMENT_BLOB)
-                    .fetchSet(MAIL_ATTACHMENT_BLOB.FILE_REF));
-
-    if (knownRefs == null) knownRefs = Set.of();
+    // 현재 테넌트의 DB file_ref 전체 수집 — id 키셋 페이징, 묶음마다 짧은 트랜잭션(GUC 필요).
+    Set<String> knownRefs = fetchKnownRefs(batchSize);
 
     Instant cutoffMtime = Instant.now().minusSeconds(ORPHAN_FILE_MIN_AGE_SECONDS);
     int orphanCount = 0;
@@ -274,6 +285,31 @@ public class MailAttachmentBlobGcSweeper {
 
     if (orphanCount > 0) {
       log.info("테넌트 {} orphan 첨부 blob 파일 {} 건 삭제", tenantId, orphanCount);
+    }
+  }
+
+  /**
+   * 현재 테넌트의 blob file_ref 를 PK(id) 키셋 페이징으로 모두 모은다(WP-2205 리뷰 후속) — 묶음마다 짧은 트랜잭션이라 한 문장이 스케줄러 문장
+   * 제한(30초)에 걸리지 않는다. file_ref 에는 인덱스가 없어 IN 조회 대신 PK 순서로 훑는다.
+   */
+  private Set<String> fetchKnownRefs(int batchSize) {
+    Set<String> refs = new HashSet<>();
+    long lastId = 0L;
+    while (true) {
+      final long after = lastId;
+      List<BlobRow> page =
+          txTemplate.execute(
+              status ->
+                  dsl.select(MAIL_ATTACHMENT_BLOB.ID, MAIL_ATTACHMENT_BLOB.FILE_REF)
+                      .from(MAIL_ATTACHMENT_BLOB)
+                      .where(MAIL_ATTACHMENT_BLOB.ID.gt(after))
+                      .orderBy(MAIL_ATTACHMENT_BLOB.ID)
+                      .limit(batchSize)
+                      .fetch(r -> new BlobRow(r.value1(), r.value2())));
+      if (page == null || page.isEmpty()) return refs;
+      for (BlobRow b : page) refs.add(b.fileRef());
+      if (page.size() < batchSize) return refs;
+      lastId = page.get(page.size() - 1).id();
     }
   }
 }

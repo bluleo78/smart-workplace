@@ -392,30 +392,40 @@ public class AiMemoryRepository {
    * 트랜잭션 안에서만 부른다. 부분 인덱스 ai_memory_expires_idx 를 탄다. 최대 {@code batch} 개만 지운다(WP-2205 — 묶음 반복은 호출자가
    * 한다).
    *
-   * <p>SQL 모양: {@code DELETE FROM ai_memory WHERE id IN (SELECT id … WHERE expires_on < :cutoff
-   * LIMIT :batch) AND expires_on < :cutoff}. 바깥 DELETE 에도 같은 조건을 다시 건다 — READ COMMITTED 에서 서브쿼리가 고른
-   * 뒤 다른 트랜잭션이 기한을 늦춘 행은 DELETE 의 행 재확인에서 조건이 거짓이 되어 남는다(코드 리뷰 WP-2205).
+   * <p>id 를 LIMIT 으로 먼저 고르고(비면 0) {@code id IN (고른 것) AND 만료 조건} 으로 지운다. 고른 뒤 다른 트랜잭션이 기한을 늦춘 행은
+   * 재확인에서 남는다(코드 리뷰 WP-2205). 두 문장은 호출자의 묶음 트랜잭션(drainInBatches 가 묶음마다 REQUIRES_NEW 로 연다) 안에서 돈다.
+   *
+   * @return 고른 수 — 재확인으로 남은 행 때문에 drain 이 일찍 멈추지 않게 고른 수를 돌려준다(WP-2205 리뷰 후속). {@code batch} 미만이면
+   *     남은 대상이 없다
    */
   public int deleteExpiredBefore(LocalDate cutoff, int batch) {
     Condition expired = AI_MEMORY.EXPIRES_ON.lt(cutoff);
-    return dsl.deleteFrom(AI_MEMORY)
-        .where(
-            AI_MEMORY.ID.in(DSL.select(AI_MEMORY.ID).from(AI_MEMORY).where(expired).limit(batch)))
-        .and(expired)
-        .execute();
+    List<Long> ids =
+        dsl.select(AI_MEMORY.ID).from(AI_MEMORY).where(expired).limit(batch).fetch(AI_MEMORY.ID);
+    if (ids.isEmpty()) return 0;
+    dsl.deleteFrom(AI_MEMORY).where(AI_MEMORY.ID.in(ids)).and(expired).execute();
+    return ids.size();
   }
+
+  /**
+   * 감쇠 삭제 한 묶음의 결과.
+   *
+   * @param picked 고른 수 — drain 의 계속 여부 판단용
+   * @param deleted 실제로 지운 행(DECAYED 기록용)
+   */
+  public record DecayedBatch(int picked, List<Owned> deleted) {}
 
   /**
    * 감쇠 삭제(WP-385 스펙 7) — AI 저장 + 고정 아님 + 사용 시각이 cutoff 보다 앞선 행을 지우고 지운 행을 사용자 id 와 함께 돌려준다(DECAYED
    * 기록용). 테넌트 안 모든 사용자 — TenantScopedRunner 트랜잭션 안에서만 부른다. 부분 인덱스 ai_memory_last_used_idx 를 탄다. 최대
    * {@code batch} 개만 지운다(WP-2205).
    *
-   * <p>SQL 모양: {@code DELETE FROM ai_memory WHERE id IN (SELECT id … WHERE <감쇠 조건> LIMIT :batch)
-   * AND <감쇠 조건> RETURNING …}. 바깥 DELETE 에도 감쇠 조건을 다시 건다 — 서브쿼리가 고른 뒤 그사이 고정되거나 사용돼(last_used_at 갱신)
-   * 조건이 거짓이 된 행은 READ COMMITTED 행 재확인에서 남는다(코드 리뷰 WP-2205). RETURNING 은 실제로 지운 행만 돌려주므로 DECAYED 기록도
-   * 지운 행에만 남는다.
+   * <p>id 를 LIMIT 으로 먼저 고르고 {@code id IN (고른 것) AND <감쇠 조건> RETURNING …} 으로 지운다. 재확인으로 그사이 고정되거나
+   * 사용된 행은 남는다(코드 리뷰 WP-2205). RETURNING 은 실제로 지운 행만 돌려주므로 DECAYED 기록도 지운 행에만 남는다. 반환은 고른 수와 지운 행을
+   * 함께 담는다 — 재확인으로 남은 행 때문에 drain 이 일찍 멈추지 않게 호출자는 고른 수로 계속 여부를 판단한다(WP-2205 리뷰 후속). 호출자의 묶음 트랜잭션
+   * 안에서 돈다.
    */
-  public List<Owned> deleteDecayed(OffsetDateTime cutoff, int batch) {
+  public DecayedBatch deleteDecayed(OffsetDateTime cutoff, int batch) {
     List<Field<?>> fields = new ArrayList<>(ROW_FIELDS);
     fields.add(AI_MEMORY.USER_ID);
     Condition decayed =
@@ -424,12 +434,16 @@ public class AiMemoryRepository {
             .eq("AI")
             .and(AI_MEMORY.PINNED.isFalse())
             .and(AI_MEMORY.LAST_USED_AT.lt(cutoff));
-    return dsl.deleteFrom(AI_MEMORY)
-        .where(
-            AI_MEMORY.ID.in(DSL.select(AI_MEMORY.ID).from(AI_MEMORY).where(decayed).limit(batch)))
-        .and(decayed)
-        .returning(fields)
-        .fetch(r -> new Owned(r.get(AI_MEMORY.USER_ID), toRow(r)));
+    List<Long> ids =
+        dsl.select(AI_MEMORY.ID).from(AI_MEMORY).where(decayed).limit(batch).fetch(AI_MEMORY.ID);
+    if (ids.isEmpty()) return new DecayedBatch(0, List.of());
+    List<Owned> gone =
+        dsl.deleteFrom(AI_MEMORY)
+            .where(AI_MEMORY.ID.in(ids))
+            .and(decayed)
+            .returning(fields)
+            .fetch(r -> new Owned(r.get(AI_MEMORY.USER_ID), toRow(r)));
+    return new DecayedBatch(ids.size(), gone);
   }
 
   /** {@link #ROW_FIELDS} 를 고른 레코드 → Row — 순위 쿼리·테스트 픽스처도 같은 변환을 쓴다. */
