@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
+import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
@@ -112,28 +113,62 @@ public class MailAttachmentBlobRepository {
    * <p>blob 은 content_hash 로 메시지·계정 간 dedup 공유되므로, 계정 purge 로 일부 content_attachment 가 사라진 뒤 "아무
    * content_attachment 도 안 쓰는" 해시만 안전하게 정리한다. 디스크 파일 삭제는 호출측이 커밋 이후 수행한다.
    *
-   * <p>최근 {@value #PURGE_RECENT_ACCESS_GRACE_SECONDS}초 안에 접근(last_accessed_at)된 blob 은 고아여도 지우지
-   * 않는다. 동시에 touch 하고 같은 해시 content_attachment 를 넣는 트랜잭션이 있으면 DELETE 는 행 잠금을 기다렸다 갱신된 행을 다시 평가하는데,
-   * 이때 참조 존재 서브쿼리는 옛 스냅샷이라 못 보지만 갱신된 last_accessed_at 은 보이므로 이 조건이 경합을 막는다. 시계는 DB(now())를 쓴다.
+   * <p>두 문장으로 나눈다(WP-2216, {@code MailAttachmentBlobGcSweeper.evictBatch} 와 같은 꼴). 호출자 트랜잭션 안에서
+   * 실행되므로 두 문장은 같은 트랜잭션이다.
+   *
+   * <ol>
+   *   <li>{@code SELECT id ... WHERE <조건> FOR UPDATE SKIP LOCKED} — 지울 행을 잠근다. 다른 트랜잭션이 쥔 행은 기다리지
+   *       않고 건너뛴다.
+   *   <li>{@code DELETE ... WHERE id IN (ids) AND <조건> RETURNING file_ref} — 잠근 행만 지운다.
+   * </ol>
+   *
+   * <p>왜 기다리지 않는가: 한 문장 DELETE 는 대상 행을 읽는 순서대로 잠그며 남의 잠금을 기다린다. 보낸 메일 기록처럼 blob 여럿을 차례로 잠그는 트랜잭션과
+   * 반대 순서로 잡으면 서로 기다려 교착(40P01)이 난다. SKIP LOCKED 는 아무것도 기다리지 않으므로 교착 고리에 들 수 없다. 건너뛴 고아 blob 은 정기
+   * GC 가 지운다.
+   *
+   * <p>바깥 DELETE 에 같은 조건을 또 두는 이유: 잠근 뒤 시작하는 새 문장이라 새 스냅숏을 쓰므로, 그 사이 커밋된 새 참조(NOT EXISTS)와 접근 갱신을
+   * 다시 확인한다. 최근 {@value #PURGE_RECENT_ACCESS_GRACE_SECONDS}초 안에 접근(last_accessed_at)된 blob 은 고아여도
+   * 지우지 않는다 (WP-2212) — 시계는 DB(now())를 쓴다.
    *
    * @param candidateHashes purge 대상 계정이 참조하던 content_hash 후보 집합
    * @return 삭제된 blob 의 file_ref 목록(디스크 삭제 대상)
    */
   public List<String> deleteOrphanBlobsByHash(Collection<String> candidateHashes) {
     if (candidateHashes == null || candidateHashes.isEmpty()) return List.of();
+    // 1) 대상 잠금 — 남이 쥔 행은 건너뛴다(기다리지 않아 교착 불가).
+    List<Long> ids =
+        dsl.select(MAIL_ATTACHMENT_BLOB.ID)
+            .from(MAIL_ATTACHMENT_BLOB)
+            .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.in(candidateHashes))
+            .and(purgeable())
+            .forUpdate()
+            .skipLocked()
+            .fetch(MAIL_ATTACHMENT_BLOB.ID);
+    if (ids.isEmpty()) return List.of();
+    // 2) 잠근 행만, 새 스냅숏으로 같은 조건을 다시 보며 지운다. 후보 해시 목록은 다시 바인딩하지 않는다 — 잠근 id 가 이미 후보 행이고
+    //    해시는 바뀌지 않으며, 문장당 바인드 파라미터 수가 후보 수를 넘지 않게 한다(PostgreSQL 한도 32767).
     return dsl.deleteFrom(MAIL_ATTACHMENT_BLOB)
-        .where(MAIL_ATTACHMENT_BLOB.CONTENT_HASH.in(candidateHashes))
-        .and(
-            MAIL_ATTACHMENT_BLOB.LAST_ACCESSED_AT.lt(
-                DSL.field(
-                    "now() - (? * interval '1 second')",
-                    OffsetDateTime.class,
-                    PURGE_RECENT_ACCESS_GRACE_SECONDS)))
+        .where(MAIL_ATTACHMENT_BLOB.ID.in(ids))
+        .and(purgeable())
+        .returning(MAIL_ATTACHMENT_BLOB.FILE_REF)
+        .fetch(MAIL_ATTACHMENT_BLOB.FILE_REF);
+  }
+
+  /**
+   * purge 가 지울 수 있는 blob 조건 — 최근 접근 유예가 지났고, 참조하는 content_attachment 가 없다. 선택·삭제가 같은 판정을 쓴다(후보 해시
+   * 한정은 선택 문장이 따로 건다).
+   */
+  private Condition purgeable() {
+    return MAIL_ATTACHMENT_BLOB
+        .LAST_ACCESSED_AT
+        .lt(
+            DSL.field(
+                "now() - (? * interval '1 second')",
+                OffsetDateTime.class,
+                PURGE_RECENT_ACCESS_GRACE_SECONDS))
         .andNotExists(
             dsl.selectOne()
                 .from(CONTENT_ATTACHMENT)
-                .where(CONTENT_ATTACHMENT.CONTENT_HASH.eq(MAIL_ATTACHMENT_BLOB.CONTENT_HASH)))
-        .returning(MAIL_ATTACHMENT_BLOB.FILE_REF)
-        .fetch(MAIL_ATTACHMENT_BLOB.FILE_REF);
+                .where(CONTENT_ATTACHMENT.CONTENT_HASH.eq(MAIL_ATTACHMENT_BLOB.CONTENT_HASH)));
   }
 }
