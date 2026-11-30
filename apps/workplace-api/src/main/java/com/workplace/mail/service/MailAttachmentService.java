@@ -184,7 +184,15 @@ public class MailAttachmentService {
             shortHash(hash));
       } else {
         String fileRef = storeBlob(hash, content);
-        tx.executeWithoutResult(s -> registerCache(ctx, hash, fileRef, content.length));
+        Boolean kept = tx.execute(s -> registerCache(ctx, hash, fileRef, content.length));
+        if (!Boolean.TRUE.equals(kept)) {
+          // 첫 기록에 졌거나 그사이 첨부 행이 지워졌다(WP-2222) — 되돌린 등록의 파일은 트랜잭션 밖에서 지운다(디스크 I/O)
+          blobStore.deleteQuietly(fileRef);
+          log.warn(
+              "메일 첨부 해시 기록이 받은 해시와 다르거나 첨부가 사라져 캐시 등록을 되돌림(WP-2222): attachmentId={} fetched={}",
+              ctx.attachmentId(),
+              shortHash(hash));
+        }
       }
       return new AttachmentDownload(content, filename, contentType, hash);
     }
@@ -214,14 +222,26 @@ public class MailAttachmentService {
     return blobStore.store(TenantContext.get(), hash, content);
   }
 
-  /** 캐시 blob 행·content_hash 를 기록한다(트랜잭션 안). */
-  private void registerCache(
+  /**
+   * 캐시 blob 행·content_hash 를 기록한다(트랜잭션 안). 등록이 남았으면 true, 되돌렸으면 false(WP-2222).
+   *
+   * <p>동시 첫 열람에서 다른 요청이 다른 해시를 먼저 기록하면 content_hash 는 불변이라 내 해시의 blob 은 아무 첨부도 참조하지 못하는 고아다 — 행을 내
+   * file_ref 일 때만 지우고(같은 해시를 다른 첨부가 이미 등록했다면 그 행은 남긴다) false 를 돌려 호출자가 파일을 지우게 한다.
+   */
+  private boolean registerCache(
       AttachmentDownloadContext ctx, String hash, String fileRef, long sizeBytes) {
     // 동시 경쟁 흡수 — 이미 있으면 충돌 때 마지막 접근을 갱신하고 행을 잠근다(WP-2209). GC 삭제는 잠긴 행을 건너뛰고(WP-2211)
-    // 커밋 뒤에는 갱신된 접근이 최근 접근 유예에 걸려 남는다. 패배 시 fileRef 는 orphan → GC 스윕 처리.
+    // 커밋 뒤에는 갱신된 접근이 최근 접근 유예에 걸려 남는다. 같은 해시를 먼저 등록한 행이 있으면 이 요청의 fileRef 파일은
+    // 행 없이 남는다(orphan) — 고아 파일 백스톱 스윕이 정리한다.
     blobRepo.insertIfAbsent(hash, fileRef, sizeBytes);
-    // 불변 content_hash 1회 기록(이미 non-null 이면 NO-OP).
-    contentAttachmentRepo.setContentHashIfNull(ctx.contentAttachmentId(), hash);
+    // 불변 content_hash 1회 기록(이미 non-null 이면 NO-OP) 후 실제 기록된 값을 확인한다.
+    String recorded =
+        contentAttachmentRepo.recordContentHashIfNull(ctx.contentAttachmentId(), hash);
+    if (hash.equals(recorded)) {
+      return true;
+    }
+    blobRepo.deleteIfFileRef(hash, fileRef);
+    return false;
   }
 
   /**

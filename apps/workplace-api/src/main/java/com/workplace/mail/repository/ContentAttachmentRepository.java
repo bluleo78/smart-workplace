@@ -133,13 +133,24 @@ public class ContentAttachmentRepository {
         .fetchOne(CONTENT_ATTACHMENT.CONTENT_HASH);
   }
 
-  /** content_hash 가 NULL 일 때만 기록(첫 다운로드 시 1회 — 불변 식별자). */
-  public void setContentHashIfNull(long contentAttachmentId, String hash) {
-    dsl.update(CONTENT_ATTACHMENT)
+  /** content_hash 가 NULL 일 때만 기록(첫 다운로드 시 1회 — 불변 식별자). 기록한 행 수(0 또는 1)를 돌려준다. */
+  public int setContentHashIfNull(long contentAttachmentId, String hash) {
+    return dsl.update(CONTENT_ATTACHMENT)
         .set(CONTENT_ATTACHMENT.CONTENT_HASH, hash)
         .where(CONTENT_ATTACHMENT.ID.eq(contentAttachmentId))
         .and(CONTENT_ATTACHMENT.CONTENT_HASH.isNull())
         .execute();
+  }
+
+  /**
+   * content_hash 가 NULL 일 때만 기록한 뒤, 기록된 값을 같은 트랜잭션에서 읽어 돌려준다(WP-2222). 동시 첫 열람에서 진 쪽은 반환값이 자기 해시와
+   * 달라 자기가 만든 캐시 blob 등록을 되돌릴 수 있다. 기록에 성공하면 다시 읽지 않는다 — 다시 읽기는 이미 기록돼 있던(드문) 경우에만 한다.
+   */
+  public String recordContentHashIfNull(long contentAttachmentId, String hash) {
+    if (setContentHashIfNull(contentAttachmentId, hash) == 1) {
+      return hash;
+    }
+    return findContentHash(contentAttachmentId);
   }
 
   /**
