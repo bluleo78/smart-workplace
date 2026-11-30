@@ -992,7 +992,7 @@ it('tab_panelsStartWithH2_noHeadingLevelSkip', async () => {
     expect(headingSkips()).toEqual([])
   }
   await userEvent.click(screen.getByRole('tab', { name: 'YAML' }))
-  expect(await screen.findByRole('heading', { level: 3, name: '검증 결과' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { level: 3, name: '문제' })).toBeInTheDocument()
   expect(headingSkips()).toEqual([])
 })
 

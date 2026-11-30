@@ -28,8 +28,9 @@ export function WorkflowProblemsPanel({
   onAskFix: () => void
 }) {
   return (
-    <section aria-label="검증 결과" className="min-w-0 rounded-md border p-3">
-      <h3 className="text-sm font-medium">검증 결과</h3>
+    // WP-2202: 편집기 옆(넓은 폭)에서는 위에 붙고 편집기 높이를 넘으면 자기 안에서 스크롤한다 — @3xl 은 YAML 탭 패널의 폭 컨테이너 기준
+    <section aria-label="문제" className="min-w-0 self-start overflow-y-auto rounded-md border p-3 @3xl:max-h-full">
+      <h3 className="text-sm font-medium">문제</h3>
       <div role="status" className="mt-1 text-sm text-muted-foreground">
         {checking && '검증 중…'}
         {failed && <WorkflowValidationFailure onRetry={onRetry} />}

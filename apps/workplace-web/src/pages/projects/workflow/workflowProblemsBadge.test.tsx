@@ -144,7 +144,7 @@ it('stale_liveRegionIsEmptyAndLabelMarksOldResult', () => {
 })
 
 it('failedWithoutAnnounce_hidesFailureMessage', () => {
-  // YAML 보기는 검증 결과 패널이 실패 문구를 맡으므로 배지는 또 보이지 않는다
+  // YAML 보기는 문제 패널이 실패 문구를 맡으므로 배지는 또 보이지 않는다
   setup({ failed: true, announce: false })
   expect(screen.queryByText(/검증 결과를 불러오지 못했습니다/)).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '다시 확인' })).not.toBeInTheDocument()
