@@ -410,6 +410,29 @@ export function periodEmptyCopy(scope: CycleScope | null): { title: string; desc
   return { title: '이 사이클에 속한 이슈가 없어요', description: '다른 사이클이나 「전체」를 골라 보세요' };
 }
 
+/**
+ * 에픽 진행률(%) — 하위 이슈 중 완료 비율. 하위가 없으면 0. 에픽 막대 안쪽 채움 폭(--epic-progress)에 쓴다(WP-2201).
+ */
+export function epicProgressPercent(group: { total: number; done: number }): number {
+  if (group.total <= 0) return 0;
+  return Math.round((group.done / group.total) * 100);
+}
+
+/**
+ * 에픽 지연 여부(WP-2201) — 에픽이 DONE·CANCELED 가 아니고, 하위가 전부 완료된 상태도 아니며, 막대 마감일이 오늘보다 이전이면 지연.
+ * 날짜는 yyyy-MM-dd 문자열로 비교해 시간대·시각 영향이 없고, 마감이 오늘이면 아직 지연이 아니다.
+ */
+export function isEpicDelayed(
+  group: { status?: string | null; range: { due?: string | null } | null; total: number; done: number },
+  today: Date,
+): boolean {
+  if (group.status === 'DONE' || group.status === 'CANCELED') return false;
+  if (group.total > 0 && group.done >= group.total) return false;
+  const due = group.range?.due;
+  if (!due) return false;
+  return due < format(today, 'yyyy-MM-dd');
+}
+
 /** 에픽 자체 기간 — 마감일이 있을 때만(시작일이 없거나 마감일보다 늦으면 마감일 하루), 없으면 null(WP-248). 간트·아젠다 공용. */
 function epicOwnRange(epic: Pick<IssueResponse, 'startDate' | 'dueDate'>): DateSpan | null {
   if (!epic.dueDate) return null;

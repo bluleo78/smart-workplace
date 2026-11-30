@@ -10,9 +10,16 @@
 }
 
 /* 차트 배경의 세로 그리드선(주/일 컬럼 구분) 제거 — SVAR 가 클래스 없는 인라인 style 의
-   반복 PNG 배경(data URI)으로 그린다. 스타일 요구사항: 컬럼 구분선 없이 깔끔하게. */
+   반복 PNG 배경(data URI, 칸 폭 × 행 높이 40px)으로 그린다. 스타일 요구사항: 컬럼 구분선 없이 깔끔하게.
+   대신 40px 행을 번갈아 옅게 칠하는 줄무늬를 같은 요소에 건다(WP-2201) — 이 요소는 차트 본문(.wx-area)의 첫 행부터 전체 높이를
+   덮고 본문과 함께 스크롤되어, 행이 많아 세로로 스크롤해도 줄무늬가 막대 행과 어긋나지 않는다. 첫 행은 비우고 둘째 행부터 칠한다.
+   층 순서: 줄무늬(이 배경) < 오늘선 < 막대. */
 .timeline-gantt-root .wx-area > div[style*='background: url'] {
-  background: none !important;
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent 0 var(--timeline-row-h, 40px),
+    color-mix(in oklab, var(--muted-foreground) 6%, transparent) var(--timeline-row-h, 40px) calc(var(--timeline-row-h, 40px) * 2)
+  ) !important;
 }
 
 /* 타임라인 간트 타이포/밀도 오버라이드 (#646) — 디자인 시스템 02-typography 스케일 매핑.
@@ -38,10 +45,76 @@
   font-size: 12px;
   font-weight: 500;
 }
+
+/* 진행률 채움 비율(WP-2201) — 에픽 색을 이만큼 섞은 색으로 완료 비율만큼 칠한다. 한 곳에서만 정하고 막대·범례가 함께 쓴다.
+   어두운 색(갈색·남색·보라)의 채움 위 글자도 7:1 을 지켜야 한다 — timelineBarContrast.test 가 이 값을 읽어 확인한다. */
+.timeline-gantt-root,
+.timeline-legend {
+  --epic-fill: 42%;
+  /* 안 채운 바탕의 에픽 색 비율 — 막대 바탕(요약·이슈)이 함께 쓴다. 대비 테스트가 이 값도 읽는다. */
+  --epic-base: 15%;
+}
+
+/* 막대 모양(WP-2201) — 옅은 바탕(색 15% + background) + 진행률 채움 + 왼쪽 3px 색 띠 + 진한 글씨(foreground).
+   원색 바탕 + 색별 글자는 색마다 대비가 4~6 에 그쳤다. 범례 견본(.timeline-legend-bar)도 같은 규칙을 쓴다. */
+.timeline-gantt-root .wx-bar.wx-summary,
+.timeline-legend-bar {
+  /* --epic 은 전역 토큰(에픽 보라)을 그대로 쓴다 — 색 토큰이 없는 에픽의 기본이고, 아래 data-epic-color 규칙이 덮는다.
+     여기서 다시 정의하면 전역 값을 가려 오늘선(primary 파랑)과 같은 색이 된다. */
+  --wx-gantt-summary-color: color-mix(in oklab, var(--epic) var(--epic-base), var(--background));
+  --wx-gantt-summary-font-color: var(--foreground);
+  background-color: var(--wx-gantt-summary-color);
+  color: var(--foreground);
+  /* 채움 층 — 0 ~ --epic-progress 구간만 진하게, 나머지는 투명(바탕색이 비친다). 변수가 없으면(취소·막대 없음) 0%. */
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--epic) var(--epic-fill), var(--background)) var(--epic-progress, 0%),
+    transparent var(--epic-progress, 0%)
+  );
+}
+/* 왼쪽 색 띠 — ::before 로 그려 SVAR 의 hover·선택 box-shadow/border 가 덮어도 남는다(::after 는 얇은 막대 몫). */
+.timeline-gantt-root .wx-bar.wx-summary::before,
+.timeline-gantt-root .wx-bar.wx-task:not(.wx-split)::before,
+.timeline-legend-bar::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  border-radius: 3px 0 0 3px;
+  background: var(--epic);
+  pointer-events: none;
+}
+/* 펼친 이슈 막대(WP-2201) — 상태 색(TimelineGantt 가 --wx-gantt-task-color 로 주입: 할 일 muted-foreground·진행 primary·완료 success)을
+   같은 방식(옅은 바탕 + 띠 + 진한 글씨)으로 쓴다. SVAR 의 진행률 오버레이(완료=100%)는 원색으로 덮어 글자 대비를 깨므로 숨긴다. */
+.timeline-gantt-root .wx-bar.wx-task:not(.wx-split) {
+  --epic: var(--wx-gantt-task-color);
+  --wx-gantt-task-font-color: var(--foreground);
+  background-color: color-mix(in oklab, var(--wx-gantt-task-color) var(--epic-base), var(--background));
+  color: var(--foreground);
+}
+.timeline-gantt-root .wx-bar.wx-task .wx-progress-wrapper,
+/* 요약(에픽) 막대의 SVAR 진행률 오버레이도 숨긴다 — 진행률은 위 채움 층(--epic-progress)이 그린다. 겹쳐 그리면 하위 일부 완료 에픽에서 이중 채움이 된다. */
+.timeline-gantt-root .wx-bar.wx-summary .wx-progress-wrapper {
+  display: none;
+}
+
+/* 좁은 막대의 바깥 라벨(WP-2201) — 제목이 막대 안에 다 안 들어가면 TimelineGantt 효과가 data-label-outside 를 달고,
+   라벨을 막대 오른쪽 바깥에 진한 글씨로 둔다(말줄임 없이). 라벨은 클릭·끌기를 받지 않아 막대 동작이 그대로다. */
+.timeline-gantt-root .wx-bar[data-label-outside='true'] .wx-content {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(100% + 6px);
+  width: auto;
+  overflow: visible;
+  color: var(--foreground);
+  pointer-events: none;
+}
 /* 에픽 롤업 막대 (#649) — 신규 --epic 토큰. 드래그 방지는 pointer-events 차단으로
    (SVAR readonly 는 전역이라 per-task 제어 불가 — 그리드 행 클릭 이동은 onSelectTask 가 처리). */
 .timeline-gantt-root .wx-bar.wx-summary {
-  --wx-gantt-summary-color: var(--epic);
   pointer-events: none;
 }
 /* 에픽 요약 막대 높이 축소 — 아래 얇은 막대(WP-249)가 다음 행 막대에 붙지 않고 자기 행(40px) 안에 들어가도록.
@@ -80,10 +153,9 @@
   display: none;
 }
 
-/* 에픽 색(WP-1017) — 에픽마다 정한 색 토큰(data-epic-color)으로 요약 막대·얇은 막대(기간 안쪽)를 칠한다. --epic 만 바꾸면 위 두 규칙이 따라간다.
-   색은 라벨 색점(LABEL_COLORS.dot)과 같은 단계라 목록·패널의 ● 와 같은 색으로 보인다. 완료·취소 에픽(data-epic-status)은 :not 으로 빼 아래 상태 규칙이 그대로 칠한다.
-   막대 위 글자: 500 단계 밝은 색은 흰 글자 대비가 모자라(노랑 ~1.9:1) 어두운 글자를 쓴다 — 라이트는 foreground, 다크는 background(둘 다 어두운 톤).
-   어두운 갈색(amber-700)만 밝은 글자. */
+/* 에픽 색(WP-1017) — 에픽마다 정한 색 토큰(data-epic-color)으로 --epic 만 정한다. 막대 바탕·채움·왼쪽 띠·얇은 막대(기간 안쪽)가 이 값을 따른다.
+   색은 라벨 색점(LABEL_COLORS.dot)과 같은 단계라 목록·패널의 ● 와 같은 색으로 보인다. 완료·취소 에픽(data-epic-status)은 :not 으로 빼 아래 상태 규칙이 칠한다.
+   글자는 모든 색에서 foreground 하나다(WP-2201) — 바탕이 옅어 색별 글자색 예외(갈색·다크)가 필요 없다. 대비는 timelineBarContrast.test 가 지킨다. */
 .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='GRAY']:not([data-epic-status]) {
   --epic: var(--color-slate-500);
 }
@@ -120,57 +192,16 @@
 .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='BROWN']:not([data-epic-status]) {
   --epic: var(--color-amber-700);
 }
-.timeline-gantt-root .wx-bar.wx-summary[data-epic-color='GRAY']:not([data-epic-status]),
-.timeline-gantt-root .wx-bar.wx-summary[data-epic-color='RED']:not([data-epic-status]),
-.timeline-gantt-root .wx-bar.wx-summary[data-epic-color='ORANGE']:not([data-epic-status]),
-.timeline-gantt-root .wx-bar.wx-summary[data-epic-color='YELLOW']:not([data-epic-status]),
-.timeline-gantt-root .wx-bar.wx-summary[data-epic-color='GREEN']:not([data-epic-status]),
-.timeline-gantt-root .wx-bar.wx-summary[data-epic-color='TEAL']:not([data-epic-status]),
-.timeline-gantt-root .wx-bar.wx-summary[data-epic-color='CYAN']:not([data-epic-status]),
-.timeline-gantt-root .wx-bar.wx-summary[data-epic-color='BLUE']:not([data-epic-status]),
-.timeline-gantt-root .wx-bar.wx-summary[data-epic-color='INDIGO']:not([data-epic-status]),
-.timeline-gantt-root .wx-bar.wx-summary[data-epic-color='PURPLE']:not([data-epic-status]),
-.timeline-gantt-root .wx-bar.wx-summary[data-epic-color='PINK']:not([data-epic-status]) {
-  --wx-gantt-summary-font-color: var(--foreground);
-  color: var(--foreground);
-}
-.dark .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='GRAY']:not([data-epic-status]),
-.dark .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='RED']:not([data-epic-status]),
-.dark .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='ORANGE']:not([data-epic-status]),
-.dark .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='YELLOW']:not([data-epic-status]),
-.dark .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='GREEN']:not([data-epic-status]),
-.dark .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='TEAL']:not([data-epic-status]),
-.dark .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='CYAN']:not([data-epic-status]),
-.dark .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='BLUE']:not([data-epic-status]),
-.dark .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='INDIGO']:not([data-epic-status]),
-.dark .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='PURPLE']:not([data-epic-status]),
-.dark .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='PINK']:not([data-epic-status]) {
-  --wx-gantt-summary-font-color: var(--background);
-  color: var(--background);
-}
-.timeline-gantt-root .wx-bar.wx-summary[data-epic-color='BROWN']:not([data-epic-status]) {
-  --wx-gantt-summary-font-color: var(--background);
-  color: var(--background);
-}
-.dark .timeline-gantt-root .wx-bar.wx-summary[data-epic-color='BROWN']:not([data-epic-status]) {
-  --wx-gantt-summary-font-color: var(--foreground);
-  color: var(--foreground);
-}
 
-/* 완료 에픽(WP-247) — 요약 막대를 완료 색으로. 얇은 막대의 기간 안쪽 구간도 같은 계열로 맞춘다. */
+/* 완료 에픽(WP-247) — success 색으로 바탕·띠를 칠한다. 채움 100% 는 TimelineGantt 효과가 --epic-progress 로 주입한다(WP-2201). */
 .timeline-gantt-root .wx-bar.wx-summary[data-epic-status='DONE'] {
-  --wx-gantt-summary-color: var(--success);
   --epic: var(--success);
 }
-/* 다크 모드(.dark 클래스 — index.css 의 custom-variant)는 success 가 밝아져 흰 글자 대비가 ~2.9:1 —
-   막대 위 글자를 배경색(어두운 색)으로 바꿔 4.5:1 이상을 맞춘다. SVAR 요약 막대 글자는 --wx-gantt-summary-font-color 로 칠한다. */
-.dark .timeline-gantt-root .wx-bar.wx-summary[data-epic-status='DONE'] {
-  --wx-gantt-summary-font-color: var(--background);
-  color: var(--background);
-}
 
-/* 취소 에픽(WP-247, 「취소」 상태 필터일 때만 나온다) — muted 빗금 + 흐린 글자. 진행 중·완료와 모양(빗금)으로도 구분한다. */
+/* 취소 에픽(WP-247, 「취소」 상태 필터일 때만 나온다) — muted 바탕 + 빗금 + 흐린 글자, 채움·지연 테두리 없음(WP-2201).
+   빗금이 채움 그라데이션 자리(background-image)를 대신해 진행 중·완료와 모양으로도 구분된다. */
 .timeline-gantt-root .wx-bar.wx-summary[data-epic-status='CANCELED'] {
+  --epic: var(--muted-foreground);
   --wx-gantt-summary-color: var(--muted);
   background-image: repeating-linear-gradient(
     135deg,
@@ -180,6 +211,22 @@
   /* 빗금 위 글자 — muted-foreground 는 빗금과 겹쳐 대비가 모자라 전경색을 70% 로 흐려 쓴다(라이트·다크 모두 4.5:1 이상). */
   --wx-gantt-summary-font-color: color-mix(in oklab, var(--foreground) 70%, var(--muted));
   color: color-mix(in oklab, var(--foreground) 70%, var(--muted));
+}
+
+/* 지연 에픽(WP-2201) — 마감(에픽 기간 끝)이 지났는데 미완료 하위가 남은 진행 중 에픽. 2px destructive 테두리를 outline 으로 둘러
+   막대 크기·위치가 바뀌지 않게 한다(border 면 폭이 늘어 날짜 좌표가 어긋난다). 완료·취소 에픽은 :not 으로 뺀다. */
+.timeline-gantt-root .wx-bar.wx-summary[data-epic-delayed='true']:not([data-epic-status]),
+.timeline-legend-delayed {
+  outline: 2px solid var(--destructive);
+  outline-offset: 0;
+}
+
+/* 범례의 얇은 막대 견본 — 실제 얇은 막대(::after)와 같은 색(에픽 색 80%)·destructive 구간. 에픽 색은 전역 --epic(기본 견본). */
+.timeline-legend-rollup {
+  background: color-mix(in oklab, var(--epic) 80%, transparent);
+}
+.timeline-legend-overdue {
+  background: linear-gradient(90deg, color-mix(in oklab, var(--epic) 80%, transparent) 69%, var(--destructive) 69%);
 }
 
 /* 막대 없이 그리드 행만 보이는 두 부류 — 정적 CSS 로만 숨긴다(MutationObserver 계열 DOM 조작은

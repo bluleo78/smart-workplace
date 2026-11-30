@@ -15,12 +15,14 @@ import {
   dayCellLabel,
   defaultScheduleRange,
   effectiveCycleScope,
+  epicProgressPercent,
   filterRenderableDependencies,
   formatPeriodSpan,
   ganttAxisBounds,
   groupLaneChipsByDate,
   groupTimelineIssues,
   initialScrollDate,
+  isEpicDelayed,
   isWeekend,
   laneGroupLabelParts,
   milestonesToMarkers,
@@ -1524,4 +1526,30 @@ describe('사이클 소속 거름 (WP-1330)', () => {
     expect(epic.undatedChildren.map((i) => i.number)).toEqual([46, 47]);
     expect(groups.find((g) => g.epicNumber === null)?.bars.map((b) => b.issueNumber)).toEqual([2, 3]);
   });
+});
+
+describe('epicProgressPercent', () => {
+  it('하위가 없으면 0', () => expect(epicProgressPercent({ total: 0, done: 0 })).toBe(0));
+  it('완료 0 이면 0', () => expect(epicProgressPercent({ total: 3, done: 0 })).toBe(0));
+  it('3/10 은 30', () => expect(epicProgressPercent({ total: 10, done: 3 })).toBe(30));
+  it('전부 완료면 100', () => expect(epicProgressPercent({ total: 10, done: 10 })).toBe(100));
+  it('1/3 은 반올림해 33', () => expect(epicProgressPercent({ total: 3, done: 1 })).toBe(33));
+});
+
+describe('isEpicDelayed', () => {
+  const today = new Date(2026, 10, 30); // 2026-11-30
+  const g = (over: Partial<Parameters<typeof isEpicDelayed>[0]> = {}) => ({
+    status: 'IN_PROGRESS',
+    range: { start: '2026-11-01', due: '2026-11-29' },
+    total: 4,
+    done: 1,
+    ...over,
+  });
+  it('마감이 어제이고 미완료면 지연', () => expect(isEpicDelayed(g(), today)).toBe(true));
+  it('마감이 오늘이면 지연 아님', () => expect(isEpicDelayed(g({ range: { due: '2026-11-30' } }), today)).toBe(false));
+  it('마감이 미래면 지연 아님', () => expect(isEpicDelayed(g({ range: { due: '2026-12-05' } }), today)).toBe(false));
+  it('에픽이 DONE 이면 지연 아님', () => expect(isEpicDelayed(g({ status: 'DONE' }), today)).toBe(false));
+  it('에픽이 CANCELED 면 지연 아님', () => expect(isEpicDelayed(g({ status: 'CANCELED' }), today)).toBe(false));
+  it('하위가 전부 완료면 지연 아님', () => expect(isEpicDelayed(g({ total: 4, done: 4 }), today)).toBe(false));
+  it('range 가 null 이면 지연 아님', () => expect(isEpicDelayed(g({ range: null }), today)).toBe(false));
 });

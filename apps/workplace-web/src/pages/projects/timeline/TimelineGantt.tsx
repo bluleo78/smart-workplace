@@ -15,7 +15,7 @@ import {
 import { addDays, format, parseISO } from 'date-fns'
 import { Diamond, Triangle } from 'lucide-react'
 import { useTheme } from 'next-themes'
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import {
   DropdownMenu,
@@ -33,8 +33,10 @@ import { layoutCycleLabelLanes } from './cycleLabelLanes'
 import {
   clusterLaneGroups,
   dayCellLabel,
+  epicProgressPercent,
   ganttAxisBounds,
   groupLaneChipsByDate,
+  isEpicDelayed,
   isWeekend,
   type LaneChipCluster,
   laneGroupLabelParts,
@@ -46,6 +48,7 @@ import {
   weekMonthStart,
   weeksInWeekMonth,
 } from './timelineData'
+import { TimelineLegend } from './TimelineLegend'
 import type {
   TimelineCycleBand,
   TimelineDependencyEdge,
@@ -126,6 +129,8 @@ const CYCLE_BAND_GAP_PX = 2
 const CYCLE_LABEL_MAX_LANES = 2
 // 간트 행 높이(px) — SVAR cellHeight 와 timeline-gantt.css 의 40px 행(#646)과 같은 값.
 const ROW_HEIGHT_PX = 40
+// 막대 안 라벨 여유(px, WP-2201) — 왼쪽 색 띠(3px)와 양옆 숨 쉴 틈. 라벨 글자 폭이 막대 폭에서 이만큼 뺀 것보다 크면 바깥에 둔다.
+const LABEL_INSET_PX = 8
 
 const GROUP_ID_PREFIX = 'group-'
 const groupTaskId = (key: string) => `${GROUP_ID_PREFIX}${key}`
@@ -390,6 +395,24 @@ export function TimelineGantt({
     () => new Map(groups.flatMap((g) => (g.status === 'DONE' || g.status === 'CANCELED' ? [[groupTaskId(g.key), g.status] as const] : []))),
     [groups],
   )
+
+  // 요약 막대 id → 에픽 진행률(%) (WP-2201). 진행 중 에픽은 하위 완료 비율, DONE 은 100, CANCELED·막대 없음(range null)은 넣지 않아 변수가 없다.
+  const epicProgressByTaskId = useMemo(
+    () =>
+      new Map(
+        groups.flatMap((g) => {
+          if (!g.range || g.status === 'CANCELED') return []
+          return [[groupTaskId(g.key), g.status === 'DONE' ? 100 : epicProgressPercent(g)] as const]
+        }),
+      ),
+    [groups],
+  )
+
+  // 지연 에픽 요약 막대 id 집합(WP-2201) — 오늘은 렌더 시점 기준. CSS 가 data-epic-delayed 로 칠한다.
+  const epicDelayedTaskIds = useMemo(() => {
+    const today = new Date()
+    return new Set(groups.filter((g) => isEpicDelayed(g, today)).map((g) => groupTaskId(g.key)))
+  }, [groups])
 
   // 요약 막대 id → 에픽 색 토큰(WP-1017). 색은 CSS 가 data-epic-color 로 칠하고, 완료·취소(data-epic-status) 막대는 CSS 가 빼 상태 색이 그대로다.
   const epicColorByTaskId = useMemo(
@@ -713,7 +736,10 @@ export function TimelineGantt({
       const scrollLeft = scroller.scrollLeft
       if (axisMsPerPixel > 0) viewCenterRef.current = axisStart + (scrollLeft + scroller.clientWidth / 2) * axisMsPerPixel
       if (todayLineRef.current) {
-        todayLineRef.current.style.transform = `translateX(${todayLeft - scrollLeft}px)`
+        const todayX = todayLeft - scrollLeft
+        todayLineRef.current.style.transform = `translateX(${todayX}px)`
+        // 차트 왼쪽(그리드 표 쪽)으로 스크롤돼 나가면 숨긴다 — 마일스톤 점선과 같은 규칙(선은 -ml-px 라 왼쪽 끝이 todayX-1 이므로 그 기준으로 비교). 안 숨기면 그리드 표 위에 파란 선이 남는다(WP-2201).
+        todayLineRef.current.style.visibility = todayX - 1 >= chartLeft ? '' : 'hidden'
       }
       for (const [id, { left, width }] of bandLefts) {
         const el = cycleBandLabelRefs.current.get(id)
@@ -795,7 +821,21 @@ export function TimelineGantt({
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
+    // 바깥 라벨 글자 폭 측정용 Range — 효과 범위에서 한 번만 만들어 콜백마다 재사용한다.
+    const range = document.createRange()
     const applyColors = () => {
+      // 좁은 막대의 바깥 라벨(WP-2201) — 글자 폭이 막대 안쪽 폭을 넘으면 data-label-outside 를 단다.
+      // 읽기(측정)를 먼저 모두 끝내고 쓰기는 맨 끝에서 몰아 한다 — 번갈아 하면 막대 수만큼 동기 리플로우가 난다.
+      // 값이 같으면 건드리지 않아 옵저버 루프를 막는다(#649).
+      const labelUpdates: { el: HTMLElement; outside: 'true' | null }[] = []
+      for (const el of container.querySelectorAll<HTMLElement>('.wx-bar:not(.wx-milestone)')) {
+        const label = el.querySelector<HTMLElement>('.wx-content')
+        // 숨긴 막대(display:none — 미정·막대 없음·에픽 없음)는 폭이 0 이라 재지 않는다.
+        if (!label || el.clientWidth === 0) continue
+        range.selectNodeContents(label)
+        const outside = range.getBoundingClientRect().width > el.clientWidth - LABEL_INSET_PX ? 'true' : null
+        labelUpdates.push({ el, outside })
+      }
       for (const bar of bars) {
         const color = STATUS_BAR_COLOR[bar.status]
         // data-task-id 는 이슈 번호와 정확히 일치해야 한다 — 이전의 접미사 매칭($=)은 번호 5 가
@@ -824,6 +864,19 @@ export function TimelineGantt({
           if (status) el.dataset.epicStatus = status
           else delete el.dataset.epicStatus
         }
+        // 에픽 진행률 변수(WP-2201) — 값이 같으면 건드리지 않고, 없어지면 지운다(옵저버 루프 방지).
+        const progress = epicProgressByTaskId.get(id)
+        const progressValue = progress === undefined ? '' : `${progress}%`
+        if (el.style.getPropertyValue('--epic-progress') !== progressValue) {
+          if (progressValue) el.style.setProperty('--epic-progress', progressValue)
+          else el.style.removeProperty('--epic-progress')
+        }
+        // 지연 표시(WP-2201) — 지연일 때만 data-epic-delayed="true", 아니면 속성 제거. 같은 값이면 건드리지 않는다.
+        const delayed = epicDelayedTaskIds.has(id) ? 'true' : null
+        if ((el.dataset.epicDelayed ?? null) !== delayed) {
+          if (delayed) el.dataset.epicDelayed = delayed
+          else delete el.dataset.epicDelayed
+        }
         // 에픽 색(WP-1017) — 상태와 같은 방식(속성 + CSS), 같은 값이면 건드리지 않는다.
         const color = epicColorByTaskId.get(id) ?? null
         if ((el.dataset.epicColor ?? null) !== color) {
@@ -831,9 +884,26 @@ export function TimelineGantt({
           else delete el.dataset.epicColor
         }
       }
+      // 쓰기 단계 — 값이 다를 때만 기록해 옵저버 루프를 막는다(#649).
+      for (const { el, outside } of labelUpdates) {
+        if ((el.dataset.labelOutside ?? null) !== outside) {
+          if (outside) el.dataset.labelOutside = outside
+          else delete el.dataset.labelOutside
+        }
+      }
     }
     applyColors()
-    const observer = new MutationObserver(applyColors)
+    // 막대와 무관한 변경(오늘선·마일스톤 점선 style, 스크롤에 따른 표 행·휴일 칸 재그림)은 건너뛴다 — 안 건너뛰면 스크롤마다
+    // 모든 막대의 폭·라벨 폭을 강제 레이아웃으로 잰다. 막대 자체(또는 안쪽)가 바뀌거나 막대가 추가·제거될 때만 다시 적용한다.
+    const isBarNode = (n: Node) => n instanceof Element && (n.matches('.wx-bar') || n.querySelector('.wx-bar') !== null)
+    const observer = new MutationObserver((records) => {
+      const relevant = records.some(
+        (r) =>
+          (r.target instanceof Element && r.target.closest('.wx-bar') !== null) ||
+          [...r.addedNodes, ...r.removedNodes].some(isBarNode),
+      )
+      if (relevant) applyColors()
+    })
     observer.observe(container, {
       childList: true,
       subtree: true,
@@ -841,7 +911,7 @@ export function TimelineGantt({
       attributeFilter: ['style', 'class'],
     })
     return () => observer.disconnect()
-  }, [bars, tasks, rollupValuesByTaskId, epicStatusByTaskId, epicColorByTaskId])
+  }, [bars, tasks, rollupValuesByTaskId, epicStatusByTaskId, epicColorByTaskId, epicProgressByTaskId, epicDelayedTaskIds])
 
   // 의존성 모순 링크 강조(#669) — SVAR 는 링크별 커스텀 className/color 주입 API 가 없어(바 색상과
   // 동일한 제약, 위 STATUS_BAR_COLOR 이펙트 참조) `data-link-id` 를 가진 <g> 안의 `.wx-line-draw`
@@ -922,6 +992,8 @@ export function TimelineGantt({
 
   return (
     <div className="flex h-full w-full flex-col">
+      {/* 범례(WP-2201) — 막대 표시(진행률·하위 일정 범위·기간 초과·지연·오늘·마일스톤)를 간트 위 오른쪽 한 줄로 알린다. */}
+      <TimelineLegend />
       {/* 마일스톤 레인(#648) — 이슈 행과 분리된 상단 고정 스트립. 시간축과 같은 좌표계를 쓰며
           위 effect 가 `.wx-chart` 스크롤에 맞춰 칩/점선 transform 을 동기화한다(오늘선과 동일 패턴). */}
       <div
@@ -1040,12 +1112,21 @@ export function TimelineGantt({
         </div>
       )}
       {/* timeline-gantt-root 는 timeline-gantt.css 오버라이드의 스코프 앵커(#646) */}
-      <div ref={containerRef} className="timeline-gantt-root relative min-h-0 flex-1 overflow-hidden">
-        {/* 오늘 세로선 — `.wx-chart` 스크롤에 맞춰 위 effect 가 transform 을 직접 갱신한다. */}
+      <div
+        ref={containerRef}
+        className="timeline-gantt-root relative min-h-0 flex-1 overflow-hidden"
+        // 행 높이를 CSS(줄무늬 주기)와 공유한다 — 한 곳(ROW_HEIGHT_PX)에서만 정한다.
+        style={{ '--timeline-row-h': `${ROW_HEIGHT_PX}px` } as CSSProperties}
+      >
+        {/* 오늘 세로선 — `.wx-chart` 스크롤에 맞춰 위 effect 가 transform 을 직접 갱신한다.
+            파랑(primary) 2px — 빨강은 지연·기간 초과만 뜻하게 한다(WP-2201). 가운데가 오늘 x 에 오게 -1px 당긴다.
+            층 순서 줄무늬 < 오늘선 < 막대 — 간트 본문(SVAR 의 sticky 래퍼)이 따로 쌓임 맥락을 만들어 막대 z-index 로는 이 선 위로
+            올라오지 못한다. 그래서 이 선을 z-0 으로 두어 뒤에 오는 간트 본문(같은 층, 문서 순서상 나중)이 위에 그려지게 하고,
+            간트 본문 안 줄무늬는 배경색만 옅게 칠해 선이 비쳐 보인다. */}
         <div
           ref={todayLineRef}
           data-testid="timeline-today-line"
-          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-px bg-destructive"
+          className="pointer-events-none absolute inset-y-0 left-0 z-0 -ml-px w-0.5 bg-primary"
         />
         {/* 마일스톤 마감일 세로 점선(#648) — 칩이 충돌로 밀려도 실제 마감 위치는 이 점선이 정확히 보장한다. */}
         {milestones.map((m) => (
