@@ -98,10 +98,14 @@ public class ImapMailFetcher implements MailFetcher {
   /** IMAP 계정의 암호화된 비밀번호 조회를 위한 계정 저장소. */
   private final com.workplace.mail.repository.EmailAccountRepository accountRepo;
 
+  /** UIDVALIDITY 변경 시 폴더 메일을 묶음으로 나눠 지우는 도우미(WP-2206). */
+  private final MailFolderMessagePurger purger;
+
   public ImapMailFetcher(
       com.workplace.mail.repository.EmailAccountRepository accountRepo,
       EmailFolderRepository folderRepo,
       EmailMessageRepository messageRepo,
+      MailFolderMessagePurger purger,
       MailAccountCredentials credentials,
       ImapConnector imapConnector,
       MailMessageParser parser,
@@ -109,6 +113,7 @@ public class ImapMailFetcher implements MailFetcher {
     this.accountRepo = accountRepo;
     this.folderRepo = folderRepo;
     this.messageRepo = messageRepo;
+    this.purger = purger;
     this.credentials = credentials;
     this.imapConnector = imapConnector;
     this.parser = parser;
@@ -504,7 +509,10 @@ public class ImapMailFetcher implements MailFetcher {
 
     // === 2단계: DB 쓰기 (메시지별 짧은 트랜잭션) — IMAP 세션은 이미 닫혔다. 계정당 동기화 직렬화로 폐기-재적재 사이 경합 없음. ===
     if (uidValidityChanged) {
-      txTemplate.executeWithoutResult(status -> messageRepo.deleteByFolder(folder.id()));
+      // WP-2206: 한 트랜잭션으로 통째 지우면 큰 폴더가 스케줄러 문장 제한(30초)을 넘겨 영영 못 지운다 → 묶음마다 새 트랜잭션으로 나눠 지운다.
+      // 예외를 잡지 않는다: 묶음이 실패하면 아래 updateSyncState 가 돌지 않아 저장된 UIDVALIDITY 가 그대로 남고,
+      // 다음 동기화가 다시 UIDVALIDITY 변경을 보고 남은 메일을 마저 지운다(먼저 지운 묶음은 유지).
+      purger.purgeInBatches(accountId, folder.id());
     }
     // 개별 저장 실패가 동기화 전체를 막지 않도록 메시지별 짧은 트랜잭션으로 격리한다(실패해도 진행 — 커서는 이미 전진).
     InsertCounts counts = insertAll(accountId, folder.id(), parsedList);

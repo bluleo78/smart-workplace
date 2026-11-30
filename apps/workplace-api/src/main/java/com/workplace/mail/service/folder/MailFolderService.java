@@ -20,6 +20,7 @@ import com.workplace.mail.repository.EmailFolderRepository.ServerFolderRow;
 import com.workplace.mail.repository.EmailMessageRepository;
 import com.workplace.mail.service.ImapMailFetcher;
 import com.workplace.mail.service.MailFetcher;
+import com.workplace.mail.service.MailFolderMessagePurger;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -59,6 +60,9 @@ public class MailFolderService {
   private final EmailFolderRepository folderRepo;
   private final EmailMessageRepository messageRepo;
 
+  /** 사라진 폴더의 메일을 묶음으로 나눠 지우는 도우미(WP-2206). */
+  private final MailFolderMessagePurger purger;
+
   /** 공급자 → 목록기. Spring 이 MailFolderLister 빈 목록을 주입한다. */
   private final Map<MailProvider, MailFolderLister> listers;
 
@@ -75,6 +79,7 @@ public class MailFolderService {
       EmailAccountRepository accountRepo,
       EmailFolderRepository folderRepo,
       EmailMessageRepository messageRepo,
+      MailFolderMessagePurger purger,
       List<MailFolderLister> listers,
       List<MailFetcher> fetchers,
       MailFolderSyncGuard syncGuard,
@@ -83,6 +88,7 @@ public class MailFolderService {
     this.accountRepo = accountRepo;
     this.folderRepo = folderRepo;
     this.messageRepo = messageRepo;
+    this.purger = purger;
     this.listers = listers.stream().collect(toMap(MailFolderLister::provider, l -> l));
     this.fetchers = fetchers.stream().collect(toMap(MailFetcher::provider, f -> f));
     this.syncGuard = syncGuard;
@@ -323,7 +329,8 @@ public class MailFolderService {
     List<Long> vanished = new ArrayList<>();
     for (ServerFolderRow row : before) {
       if (!valid.containsKey(row.name())) {
-        messageRepo.deleteByFolder(row.id());
+        // WP-2206: apply 트랜잭션에 합류해 묶음으로 나눠 지운다(문장마다 30초 제한 안, 전체는 apply 와 함께 커밋·롤백).
+        purger.purgeInBatches(accountId, row.id());
         vanished.add(row.id());
       }
     }

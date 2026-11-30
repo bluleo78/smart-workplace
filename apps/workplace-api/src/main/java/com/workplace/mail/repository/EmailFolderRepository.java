@@ -285,7 +285,7 @@ public class EmailFolderRepository {
 
   /**
    * 서버 폴더 행들을 지운다(WP-960 — 서버에서 사라진 폴더). role 있는 행만 지워 INBOX·SENT 는 절대 대상이 아니다. 메일은 호출자가 먼저 {@link
-   * EmailMessageRepository#deleteByFolder} 로 지운다(본문 GC 포함).
+   * com.workplace.mail.service.MailFolderMessagePurger} 로 지운다(본문 GC 포함).
    */
   public int deleteServerFolders(long accountId, Collection<Long> folderIds) {
     if (folderIds.isEmpty()) {

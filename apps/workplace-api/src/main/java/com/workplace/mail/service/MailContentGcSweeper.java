@@ -11,9 +11,8 @@ import org.springframework.stereotype.Component;
 /**
  * 미참조 email_content 고아 행 정기 스윕(백스톱 GC).
  *
- * <p>envelope 삭제 시 refcount GC({@link
- * com.workplace.mail.repository.EmailMessageRepository#deleteByFolder} 등)가 주 경로이지만, 예외나 다른 삭제 경로에서
- * 누락된 고아 content 를 주기적으로 정리한다.
+ * <p>envelope 삭제 시 refcount GC({@link com.workplace.mail.service.MailFolderMessagePurger} 등)가 주
+ * 경로이지만, 예외나 다른 삭제 경로에서 누락된 고아 content 를 주기적으로 정리한다.
  *
  * <p>순수 DB 작업이므로 IMAP/LLM 와 달리 트랜잭션 안에서 실행해도 안전하다. 테넌트별로 GUC 가 주입된 트랜잭션 안에서 삭제를 실행한다 —
  * email_content 는 테넌트 RLS 가 적용된 테이블이므로 GUC 없이 실행하면 고아 행을 가려 실효 없이 리턴된다.
