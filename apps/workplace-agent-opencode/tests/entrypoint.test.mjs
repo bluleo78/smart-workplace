@@ -886,3 +886,46 @@ test('차단이 풀리면 표식과 무관하게 ok 를 다시 보고하고 차�
   assert.match(calls[1], /^blocked .*연결 정보가 연결되지 않았습니다/);
   assert.equal(calls[2], 'ok');
 });
+
+test('설정을 썼어도 can_launch 가 여전히 거짓이면 풀린 것이 아니라 사유를 계속 보고한다', (t) => {
+  const f = fixture(t);
+  const fake = fakeBoot(f);
+  const calls = () => readFileSync(f.d('out', 'gw-boot-calls'), 'utf8').trim().split('\n');
+  assert.equal(tickRun(f, fake).status, 0);
+  assert.equal(tickRun(f, fake, 'can_launch() { return 1; } && write_opencode_config() { pane_blocked "설정 쓰기 실패"; return 1; } && tick').status, 0);
+  // 설정 쓰기는 성공했지만 can_launch 가 거짓인 채 — 아무것도 보고하지 않는 정지 상태가 되지 않게 이번 사유를 다시 보고한다.
+  assert.equal(tickRun(f, fake, 'can_launch() { return 1; } && write_opencode_config() { :; } && tick').status, 0);
+  assert.deepEqual(calls(), ['ok', 'blocked 설정 쓰기 실패', 'blocked 설정 쓰기 실패']);
+});
+
+test('차단 분기 안에서 설정이 복구돼도 다음 회차에 ok 를 한 번만 보고한다', (t) => {
+  // 정상(ok·표식) → 설정 실패(blocked) → 같은 회차의 차단 분기에서 설정이 복구(can_launch 는 아직 거짓)되는 경우 —
+  // 복구 회차는 낡은 blocked 를 보내지 않고 차단 사유 파일을 남겨, 다음 띄울 수 있는 회차가 표식과 무관하게 ok 를 한 번 보고하게 한다.
+  const f = fixture(t);
+  const fake = fakeBoot(f);
+  const state = f.d('work', 'agents', 'kodi', 'state');
+  const calls = () => readFileSync(f.d('out', 'gw-boot-calls'), 'utf8').trim().split('\n');
+  const stub = (launch, write) => `can_launch() { return ${launch}; } && write_opencode_config() { ${write}; } && tick`;
+
+  assert.equal(tickRun(f, fake).status, 0);
+  assert.deepEqual(calls(), ['ok']);
+
+  assert.equal(tickRun(f, fake, stub(1, 'pane_blocked "설정 쓰기 실패"; return 1')).status, 0);
+  assert.deepEqual(calls(), ['ok', 'blocked 설정 쓰기 실패']);
+
+  // 복구 회차 — 회차 첫머리 can_launch 는 거짓이었다가(차단 분기 진입) 설정이 되살아나 그 뒤엔 참이다.
+  // 낡은 blocked 를 보내지 않고 사유 파일은 남는다.
+  const recovering = 'n=0 && can_launch() { n=$((n+1)); [ "$n" -gt 1 ]; } && write_opencode_config() { :; } && tick';
+  assert.equal(tickRun(f, fake, recovering).status, 0);
+  assert.deepEqual(calls(), ['ok', 'blocked 설정 쓰기 실패']);
+  assert.equal(existsSync(join(state, 'pane-blocked')), true);
+
+  // 다음 띄울 수 있는 회차 — ok 한 번, 사유 파일 삭제.
+  assert.equal(tickRun(f, fake, stub(0, ':')).status, 0);
+  assert.deepEqual(calls(), ['ok', 'blocked 설정 쓰기 실패', 'ok']);
+  assert.equal(existsSync(join(state, 'pane-blocked')), false);
+
+  // 그 뒤 정상 회차는 ok 를 또 보내지 않는다.
+  assert.equal(tickRun(f, fake, stub(0, ':')).status, 0);
+  assert.deepEqual(calls(), ['ok', 'blocked 설정 쓰기 실패', 'ok']);
+});

@@ -329,6 +329,19 @@ test('paneBlockedReason_writesLoginReasonWhenAuthFileUnusable', (t) => {
   assert.match(r.stdout, /ChatGPT 로그인 정보가 연결되지 않았습니다/);
 });
 
+test('paneBlockedReason_keepsReasonFileAndReturns1WhenAuthFileRecovered', (t) => {
+  // 판정 중에 로그인 파일이 되살아났다(WP-2007) — 1 로 tick 의 낡은 blocked 보고를 건너뛰게 하되, 사유 파일은 남겨 다음 회차의 ok 보고가 지운다.
+  const f = fixture(t);
+  const state = f.d('work', 'agents', 'kodi', 'state');
+  mkdirSync(state, { recursive: true });
+  writeFileSync(join(state, 'pane-blocked'), '지난 사유\n');
+
+  const r = callLib(f.env, `${BOOT} && login_file_ready() { return 0; } && { pane_blocked_reason && echo "RC=0" || echo "RC=$?"; }`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /RC=1/);
+  assert.equal(readFileSync(join(state, 'pane-blocked'), 'utf8'), '지난 사유\n');
+});
+
 // ---------------------------------------------------------------- 모델 목록 보고(report_models)
 
 test('reportModels_sendsListedModelsSortedByPriorityAsThisAgent', (t) => {

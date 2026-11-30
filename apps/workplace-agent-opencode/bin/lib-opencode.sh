@@ -207,11 +207,15 @@ write_opencode_agents_md() {
 can_launch() { [ -s "$OPENCODE_CONFIG_FILE" ]; }
 
 # 막힌 이번 회차의 까닭을 다시 판정한다(lib.sh tick 의 훅, WP-1913 리뷰 반려 ②) — 부팅 때 한 번 적힌 사유가 회차마다 사실인지 다시 본다.
-# 설정을 다시 만들면 실패 경로가 이번 까닭을 pane_blocked 로 덮어쓰고(부팅과 같은 판정), 성공하면 지난 사유를 지운다.
-# 거꾸로 되었을 때(설정은 되는데 can_launch 이 막힌)에도 지난 사유를 남기지 않는다 — 다음 회차에 can_launch 이 다시 참이다.
+# 설정을 다시 만들면 실패 경로가 이번 까닭을 pane_blocked 로 덮어쓰고(부팅과 같은 판정, 반환 0 — tick 이 그 까닭을 보고한다),
+# 성공하면 1 을 돌려 tick 이 낡은 blocked 를 보내지 않게 하되 사유 파일은 남긴다 — 다음 회차에 can_launch 가 참이면 pane_report_ok_once 가
+# ok 를 보고한 뒤 그 파일을 지운다. 설정이 됐으니 can_launch([ -s opencode.json ])는 곧 참이다.
 pane_blocked_reason() {
   # 실패하면 write_opencode_config 가 이번 까닭을 pane_blocked 로 남긴다(부팅과 같은 판정) — 그대로 둔다.
   write_opencode_config || return 0
-  # 이번엔 설정이 됐다 — 지난 사유를 남기지 않는다(다음 회차에 can_launch 이 다시 참이다).
-  rm -f "$AI_DIR/state/pane-blocked"
+  # 설정을 썼어도 can_launch 가 아직 거짓이면 풀린 것이 아니다 — 0 을 돌려 tick 이 사유를 계속 보고하게 한다(아무것도 보고하지 않는 정지 상태를 막는다).
+  can_launch || return 0
+  # 이번엔 설정이 됐다 — 풀렸다는 뜻으로 1 을 돌려 tick 이 낡은 blocked 를 보내지 않게 한다. 사유 파일은 남긴다(WP-2007) — 다음 회차에
+  # can_launch 가 참이면 pane_report_ok_once 가 그 파일을 보고 ok 를 보고한 뒤 지운다(여기서 지우면 부팅 표식 때문에 ok 가 안 나간다).
+  return 1
 }

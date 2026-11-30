@@ -841,7 +841,9 @@ pane_blocked() {
 # can_launch 를 막힌 회차의 차단 사유를 이번 회차의 까닭으로 다시 판정한다(WP-1913 리뷰 반려 ②) — tick 이 막힌 자리에서만 부른다.
 # 지난 사유 파일이 그대로 보내지면, can_launch 를 막는 까닭이 바뀐 뒤(로그인을 고치는 사이 genia 를 받지 못하는 등) 화면에 틀린 사유가 남고,
 # 사유를 새로 만들지 못하는 이미지는 오류가 아예 안 뜬다. 기본은 할 일 없음이고(claude-code 는 can_launch 가 늘 참이라 이 자리에 오지 않는다)
-# 이미지가 덮어써 이번 회차의 실패 경로가 다시 쓰게 한다. 늘 0.
+# 이미지가 덮어써 이번 회차의 실패 경로가 다시 쓰게 한다.
+# 반환값(WP-2007): 0 = 차단 사유가 이번에도 남아 있다(보고할 것), 1 = 다시 판정해 보니 풀렸다(차단 사유 파일은 남겨 둔다 — 다음 띄울 수 있는 회차의
+# pane_report_ok_once 가 그 파일을 보고 ok 를 보고한 뒤에야 지운다. 여기서 지우면 부팅의 표식 때문에 ok 가 다시 안 나가 서버가 차단에 갇힌다).
 pane_blocked_reason() { return 0; }
 
 # gw-boot ok 보고 — (a) 차단 없이 띄우는 부팅의 첫 회차에 한 번(표식 $AI_DIR/state/pane-boot-ok-sent), 그리고 (b) 차단 사유 파일이 아직 남아 있는
@@ -890,8 +892,11 @@ tick() {
     supervise_once
     pane_report_ok_once # 첫 정상 회차·차단 해제 회차에 gw-boot ok — 서버의 차단 표시를 지운다(실패하면 다음 회차 재시도)
   else
-    pane_blocked_reason # 이번 회차의 까닭으로 다시 판정하고(WP-1913 리뷰 반려 ②) 그 상태 파일을 서버에 보고한다
-    pane_report_blocked # 상태 파일이 있을 때만 매 회차 gw-boot blocked
+    # 이번 회차의 까닭으로 다시 판정하고(WP-1913 리뷰 반려 ②) 아직 막혔을 때(0)만 그 상태 파일을 서버에 보고한다 —
+    # 판정 중에 풀렸으면(1) 낡은 blocked 를 보내지 않는다(WP-2007). 상태 파일이 있을 때만 매 회차 gw-boot blocked.
+    if pane_blocked_reason; then
+      pane_report_blocked
+    fi
   fi
   sweep_tmp_due
   printf '%s\n' "$SUPERVISE_TICKS" > "$AI_DIR/state/supervise-ticks" 2>/dev/null
