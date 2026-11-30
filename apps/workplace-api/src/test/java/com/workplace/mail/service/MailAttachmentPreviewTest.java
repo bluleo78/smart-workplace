@@ -3,8 +3,10 @@ package com.workplace.mail.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -321,6 +323,62 @@ class MailAttachmentPreviewTest extends MailAttachmentPreviewTestSupport {
     preview(attA, true, userA)
         .andExpect(status().isUnprocessableEntity())
         .andExpect(jsonPath("$.code").value("SOURCE_MISSING"));
+  }
+
+  @Test
+  void 해시_채우기가_NOOP_이고_기록된_해시가_계산한_해시와_다르면_계산한_해시_키로_저장하지_않는다() throws Exception {
+    // (WP-2221) 첫 열람 두 건이 동시에 해시를 채운다 — 요청 2 가 원본을 받는 사이 요청 1 이 H1 을 먼저 기록했다.
+    // 요청 2 는 바뀐 바이트(H2)를 받았지만 기록은 NO-OP 이므로, H2 키로 미리보기를 만들면 고아 행이 된다.
+    byte[] original = uniquePayload("먼저");
+    byte[] changed = uniquePayload("나중");
+    String h1 = MailAttachmentService.sha256Hex(original);
+    String h2 = MailAttachmentService.sha256Hex(changed);
+    long att = attachmentOfA("a.hwp", HWP, 100L, changed);
+    assertThat(contentHashOf(att)).isNull();
+    // 원본을 받는 순간 동시 요청이 H1 을 기록한 상황을 만든다.
+    // 기존 스텁의 답을 부르지 않게 doAnswer 로 덮어쓴다.
+    doAnswer(
+            inv -> {
+              presetContentHash(att, h1);
+              return changed;
+            })
+        .when(parser)
+        .extractAttachmentBytes(any(), anyInt());
+
+    preview(att, true, userA)
+        .andExpect(status().isUnprocessableEntity())
+        .andExpect(jsonPath("$.code").value("SOURCE_MISSING"))
+        .andExpect(jsonPath("$.transient").value(false));
+
+    // 기록된 해시는 먼저 쓴 H1 그대로이고, 계산한 H2 키의 미리보기 행은 만들어지지 않으며 변환도 하지 않는다.
+    assertThat(contentHashOf(att)).isEqualTo(h1);
+    assertThat(previewRowCount(h2)).isZero();
+    verify(converter, never()).convertPdf(any(), anyString());
+  }
+
+  @Test
+  void 해시_채우기_뒤_행이_사라져_기록된_해시를_못_읽으면_일시_실패로_응답하고_원본없음_표시를_남기지_않는다() throws Exception {
+    // (WP-2221) 원본을 받는 사이 content_attachment 행이 사라졌다 — 기록된 해시를 읽을 수 없다.
+    // 이는 기록된 해시와의 불일치가 아니라 확정할 수 없는 상태이므로 영구 실패(SOURCE_MISSING)로 굳히지 않는다.
+    byte[] payload = uniquePayload("사라짐");
+    String h = MailAttachmentService.sha256Hex(payload);
+    long att = attachmentOfA("a.hwp", HWP, 100L, payload);
+    assertThat(contentHashOf(att)).isNull();
+    doAnswer(
+            inv -> {
+              dropContentAttachmentRow(att);
+              return payload;
+            })
+        .when(parser)
+        .extractAttachmentBytes(any(), anyInt());
+
+    preview(att, true, userA)
+        .andExpect(status().isUnprocessableEntity())
+        .andExpect(jsonPath("$.code").value("UNAVAILABLE"))
+        .andExpect(jsonPath("$.transient").value(true));
+
+    assertThat(previewRowCount(h)).isZero();
+    verify(converter, never()).convertPdf(any(), anyString());
   }
 
   @Test

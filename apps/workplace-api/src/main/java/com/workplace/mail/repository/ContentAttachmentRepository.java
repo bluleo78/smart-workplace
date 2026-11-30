@@ -122,6 +122,17 @@ public class ContentAttachmentRepository {
     return true;
   }
 
+  /**
+   * 기록된 content_hash 를 읽는다(없으면 null). {@link #setContentHashIfNull} 이 NO-OP 일 때 실제로 기록된 값(먼저 채운 동시
+   * 요청의 것)을 알아내 자기가 계산한 해시와 맞춰 보는 데 쓴다(WP-2221).
+   */
+  public String findContentHash(long contentAttachmentId) {
+    return dsl.select(CONTENT_ATTACHMENT.CONTENT_HASH)
+        .from(CONTENT_ATTACHMENT)
+        .where(CONTENT_ATTACHMENT.ID.eq(contentAttachmentId))
+        .fetchOne(CONTENT_ATTACHMENT.CONTENT_HASH);
+  }
+
   /** content_hash 가 NULL 일 때만 기록(첫 다운로드 시 1회 — 불변 식별자). */
   public void setContentHashIfNull(long contentAttachmentId, String hash) {
     dsl.update(CONTENT_ATTACHMENT)
