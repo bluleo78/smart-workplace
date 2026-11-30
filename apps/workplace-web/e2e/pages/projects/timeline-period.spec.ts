@@ -217,17 +217,26 @@ test.describe('타임라인 완료·취소 에픽 표시 (WP-247)', { tag: '@lay
     ]);
     await expect(summary(page, 40)).toHaveAttribute('data-epic-status', 'DONE');
     await expect(gridRow(page, '끝난 에픽')).toContainText('완료');
-    // 완료 색상 검증 — 프로브 요소에서 --success 계산값을 읽어 요약 막대 배경과 비교
-    const probeColor = await page.evaluate(() => {
-      const probe = document.createElement('div');
-      probe.style.color = 'var(--success)';
-      document.documentElement.appendChild(probe);
-      const computed = getComputedStyle(probe).color;
-      probe.remove();
+    // 완료 색상 검증(WP-2201 옅은 바탕) — 바탕은 success 15% + background, 왼쪽 띠는 success, 진행률 채움은 100%.
+    // 프로브 요소에 같은 식을 넣어 계산값을 읽고 요약 막대와 비교한다.
+    const probe = await page.evaluate(() => {
+      const el = document.createElement('div');
+      el.style.color = 'var(--success)';
+      el.style.backgroundColor = 'color-mix(in oklab, var(--success) 15%, var(--background))';
+      document.querySelector('.timeline-gantt-root')!.appendChild(el);
+      const cs = getComputedStyle(el);
+      const computed = { success: cs.color, base: cs.backgroundColor };
+      el.remove();
       return computed;
     });
-    const bg = await summary(page, 40).evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(bg).toBe(probeColor);
+    const bar = await summary(page, 40).evaluate((el) => ({
+      bg: getComputedStyle(el).backgroundColor,
+      band: getComputedStyle(el, '::before').backgroundColor,
+      fill: getComputedStyle(el).backgroundImage,
+    }));
+    expect(bar.bg).toBe(probe.base);
+    expect(bar.band).toBe(probe.success);
+    expect(bar.fill).toMatch(/linear-gradient\(90deg, .+ 100%, rgba\(0, 0, 0, 0\) 100%\)/);
   });
 
   test('취소 에픽 — 기본은 숨고 하위 진행 중 이슈는 「에픽 없음」에 원래 에픽 이름과 함께, 「취소」 필터면 빗금 막대', async ({ authenticatedPage: page }) => {
