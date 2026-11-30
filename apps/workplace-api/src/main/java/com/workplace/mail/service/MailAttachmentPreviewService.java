@@ -64,12 +64,12 @@ public class MailAttachmentPreviewService {
   private record Requester(long userId, long attachmentId) {}
 
   /**
-   * 변환 작업이 이 요청자의 원본이 provider 에서 사라진 것을 발견했을 때 남기는 표시(값 = 만료 시각 ms).
+   * 변환 작업이 이 요청자의 원본이 provider 에서 사라졌거나 기록된 해시와 다른 바이트로 바뀐 것(WP-2219)을 발견했을 때 남기는 표시(값 = 만료 시각 ms).
    *
-   * <p>공유 {@code (tenant, hash)} 행에 SOURCE_MISSING 을 쓰지 않는 이유: 같은 바이트를 가진 다른 사용자의 메일은 남아 있을 수 있다.
-   * 요청 스레드에서 매번 provider 에 존재를 묻는 대안은 폴링마다 provider 를 부르게 되므로(폴링은 provider 에 닿지 않는다는 규칙) 택하지 않았다.
-   * 변환은 이 인스턴스의 실행기에서 돌아 같은 인스턴스가 표시를 남긴다 — 다른 인스턴스로 간 폴링은 행(PENDING)을 다시 선점해 같은 판정을 한 번 더 한다(시도
-   * 횟수는 소모하지 않음).
+   * <p>공유 {@code (tenant, hash)} 행에 SOURCE_MISSING 을 쓰지 않는 이유: 기록된 해시의 바이트를 가진 다른 사용자의 메일은 남아 있을 수
+   * 있다. 요청 스레드에서 매번 provider 에 존재를 묻는 대안은 폴링마다 provider 를 부르게 되므로(폴링은 provider 에 닿지 않는다는 규칙) 택하지
+   * 않았다. 변환은 이 인스턴스의 실행기에서 돌아 같은 인스턴스가 표시를 남긴다 — 다른 인스턴스로 간 폴링은 행(PENDING)을 다시 선점해 같은 판정을 한 번 더
+   * 한다(시도 횟수는 소모하지 않음).
    */
   private final Map<Requester, Long> sourceMissing = new ConcurrentHashMap<>();
 
@@ -126,7 +126,8 @@ public class MailAttachmentPreviewService {
       return new PreviewOutcome.NotApplicable();
     }
 
-    // ②' 변환 작업이 이 요청자의 원본이 provider 에서 사라진 것을 봤다 — 요청자 한정 영구 실패(공유 행은 그대로).
+    // ②' 변환 작업이 이 요청자의 원본이 provider 에서 사라졌거나 기록된 해시와 다르게 바뀐 것(WP-2219)을 봤다 — 요청자 한정 영구
+    // 실패(공유 행은 그대로).
     if (isSourceMissing(userId, attachmentId)) {
       return new PreviewOutcome.Failed(SOURCE_MISSING, false);
     }
@@ -165,7 +166,7 @@ public class MailAttachmentPreviewService {
     return true;
   }
 
-  /** 변환 작업(실행기 스레드)이 이 요청자의 원본이 사라진 것을 봤을 때 표시한다. */
+  /** 변환 작업(실행기 스레드)이 이 요청자의 원본이 사라졌거나 기록된 해시와 다르게 바뀐 것(WP-2219)을 봤을 때 표시한다. */
   private void markSourceMissing(long userId, long attachmentId) {
     long now = System.currentTimeMillis();
     if (sourceMissing.size() >= SOURCE_MISSING_SWEEP_THRESHOLD) {
@@ -340,11 +341,14 @@ public class MailAttachmentPreviewService {
       String actualHash =
           d.contentHash() != null ? d.contentHash() : MailAttachmentService.sha256Hex(content);
       if (!key.contentHash().equals(actualHash)) {
-        // 25MB 넘는 원본은 다운로드 쪽 경고 로그(WP-2210)가 없어 여기서 남긴다 — 원인 추적용.
-        log.warn(
-            "미리보기 원본이 기록된 해시와 다름 — 변환하지 않음(WP-2219): {} fetched={}",
-            logKey(),
-            MailAttachmentService.shortHash(actualHash));
+        // 25MB 이하(캐시 대상)는 받기 쪽이 이미 「원본이 캐시 해시와 다름」 경고를 남겼다(WP-2214) — 해시를 받지 못한
+        // 25MB 넘는 원본만 여기서 남긴다(원인 추적용, 같은 불일치를 두 번 찍지 않게).
+        if (d.contentHash() == null) {
+          log.warn(
+              "미리보기 원본이 기록된 해시와 다름 — 변환하지 않음(WP-2219): {} fetched={}",
+              logKey(),
+              MailAttachmentService.shortHash(actualHash));
+        }
         throw new SourceChangedException();
       }
       if (content.length > props.maxBytes()) {
@@ -371,11 +375,12 @@ public class MailAttachmentPreviewService {
     }
 
     /**
-     * 원본 열기 실패 분류 — 실제 크기 초과면 TOO_LARGE(영구, 같은 바이트면 누구든 같다), 나머지는 일시 장애(UNAVAILABLE).
+     * 원본 열기 실패 분류 — 실제 크기 초과면 TOO_LARGE(영구, 같은 바이트면 누구든 같다), 원본 없음·해시 불일치는 요청자 한정
+     * SOURCE_MISSING(아래), 나머지는 일시 장애(UNAVAILABLE).
      *
-     * <p>provider 에서 이 요청자의 메일이 사라졌으면(삭제·이동) 공유 {@code (tenant, hash)} 행에 기록하지 않는다(null → 엔진이 선점
-     * 반납) — 같은 바이트를 가진 다른 사용자의 메일은 남아 있을 수 있어서다. 대신 요청자 한정 표시를 남겨 그 요청자의 다음 폴링이 SOURCE_MISSING 영구
-     * 실패를 보게 한다.
+     * <p>provider 에서 이 요청자의 메일이 사라졌거나(삭제·이동) 다시 받은 바이트의 해시가 기록된 해시와 다르면(원본이 바뀜 — WP-2219) 공유 {@code
+     * (tenant, hash)} 행에 기록하지 않는다(null → 엔진이 선점 반납) — 기록된 해시의 바이트를 가진 다른 사용자의 메일은 남아 있을 수 있어서다. 대신
+     * 요청자 한정 표시를 남겨 그 요청자의 다음 폴링이 SOURCE_MISSING 영구 실패를 보게 한다.
      */
     @Override
     public PreviewOutcome.Failed sourceFailure(RuntimeException e) {

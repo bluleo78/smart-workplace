@@ -394,6 +394,20 @@ abstract class MailAttachmentPreviewTestSupport extends ExternalClientMockedTest
     return blobStore.resolve(new MailPreviewKey(tid, hash).previewRef());
   }
 
+  /** 요청자의 폴링 응답 코드가 기대값이 될 때까지 기다린다 — 요청자 한정 표시(공유 행에 쓰지 않음)는 행 상태로 기다릴 수 없어 응답으로 본다. */
+  void awaitStatusCode(long att, long asUser, int expected) throws Exception {
+    long deadline = System.currentTimeMillis() + 5_000;
+    int last = -1;
+    while (System.currentTimeMillis() < deadline) {
+      last = preview(att, null, asUser).andReturn().getResponse().getStatus();
+      if (last == expected) {
+        return;
+      }
+      sleep(50);
+    }
+    throw new AssertionError("응답 " + expected + " 를 기다리다 시간 초과 — 마지막: " + last);
+  }
+
   /** 비동기 변환이 목표 상태에 이를 때까지 기다린다. */
   void awaitStatus(String hash, String status) {
     PreviewAwait.awaitStatus(
