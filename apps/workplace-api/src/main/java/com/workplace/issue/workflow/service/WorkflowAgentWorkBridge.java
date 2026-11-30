@@ -35,6 +35,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -450,8 +451,8 @@ public class WorkflowAgentWorkBridge {
    * 밖(담당 지정 트리거·수동 시작이 없거나, 담당 역할 거르기에 맞지 않고 수동 시작도 없거나, 닫힌 이슈)은 지금처럼 담당 지정이 깨운다.
    *
    * <p>판정은 {@link AssignedStartRule#defersWake}(= 고르기의 {@link AssignedStartRule#match} || 수동 시작 가능)
-   * 한 함수·같은 구성원 표·같은 이슈 유형 이름을 쓴다 — 고르기와 어긋나 AI 가 깨워지지도 실행이 생기지도 않는 일이 없게. 활성 실행 여부는 부르는 쪽이 {@link
-   * #isWorkflowIssue} 로 따로 본다. 모델은 RLS 로 보인 정의 행의 활성 버전 id 로만 캐시에서 꺼낸다(캐시 규칙).
+   * 한 함수·같은 구성원 표·같은 이슈 유형·라벨 이름을 쓴다 — 고르기와 어긋나 AI 가 깨워지지도 실행이 생기지도 않는 일이 없게. 활성 실행 여부는 부르는 쪽이
+   * {@link #isWorkflowIssue} 로 따로 본다. 모델은 RLS 로 보인 정의 행의 활성 버전 id 로만 캐시에서 꺼낸다(캐시 규칙).
    *
    * @param issue 담당을 바꾼 이슈
    * @param assigneesAfter 판정할 이슈 담당(담당 교체 뒤의 값)
@@ -473,10 +474,15 @@ public class WorkflowAgentWorkBridge {
     }
     List<ActiveMember> active = memberLookup.activeMembersOf(projectId);
     List<String> typeNames = vocabularyLookup.issueTypeNames(issue);
+    Map<Long, String> issueLabels = null;
     for (Long versionId : versionIds) {
       WorkflowModel model = modelOf(versionId);
+      if (issueLabels == null && model.hasLabelStart()) {
+        issueLabels = vocabularyLookup.issueLabels(issue);
+      }
       RunRoleMembers members = RunRoleMembers.of(model, active);
-      if (AssignedStartRule.defersWake(model, members, assigneesAfter, added, typeNames)) {
+      if (AssignedStartRule.defersWake(
+          model, members, assigneesAfter, added, typeNames, issueLabels)) {
         return true;
       }
     }

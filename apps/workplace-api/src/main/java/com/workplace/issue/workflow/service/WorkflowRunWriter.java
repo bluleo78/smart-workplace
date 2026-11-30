@@ -86,6 +86,9 @@ class WorkflowRunWriter {
   /** node_run 상태(활성 방문). */
   static final String NODE_COMPLETED = "COMPLETED";
 
+  /** 빈 담당 노드 방문을 역할 구성원 담당으로 채웠다(WP-2186) — payload node·assignees, actor 는 담당을 넣은 사람. */
+  static final String NODE_ASSIGNEES_FILLED = "NODE_ASSIGNEES_FILLED";
+
   private final WorkflowRunRepository runRepository;
   private final IssueAssigneeService assigneeService;
   private final IssueCommentService commentService;
@@ -304,16 +307,34 @@ class WorkflowRunWriter {
     if (!retry) {
       checkVisitLimit(e, node, viaReturn, forward, e.actorId());
     }
+    nodeEntered(
+        e.runId(), e.issueId(), stop, node.type(), e.stopAssignees(), e.actorId(), e.notifiedIds());
+  }
+
+  /**
+   * 머무는 노드의 진입 도메인 이벤트를 낸다 — 노드 진입({@link #enter})과 빈 담당 노드 채우기({@code
+   * WorkflowRunService#fillEmptyNode}, WP-2186)가 같은 이벤트 모양으로 깨우게 한 곳에 둔다(필드가 늘어도 두 곳이 어긋나지 않게).
+   *
+   * @param notifiedIds 이번 담당 변경으로 이미 ASSIGNED 알림을 받은 사람 — 깨우기 알림이 겹치지 않게 한다
+   */
+  void nodeEntered(
+      long runId,
+      long issueId,
+      String nodeKey,
+      String nodeType,
+      List<Long> assigneeIds,
+      Long actorId,
+      Set<Long> notifiedIds) {
     publisher.publishEvent(
         new WorkflowNodeEntered(
-            tenantId,
-            e.runId(),
-            e.issueId(),
-            stop,
-            node.type(),
-            e.stopAssignees(),
-            e.actorId(),
-            e.notifiedIds()));
+            TenantContext.get(),
+            runId,
+            issueId,
+            nodeKey,
+            nodeType,
+            assigneeIds,
+            actorId,
+            notifiedIds));
   }
 
   /** 머물지 않는 자동 노드(start·decision) 방문 — COMPLETED 로 들어가고 바로 나온다. */

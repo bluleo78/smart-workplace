@@ -13,8 +13,8 @@ import java.util.Set;
  * 시작 겹침 판정(WP-2119, 트리거로 넓힘 WP-2182) — 같은 프로젝트에서 켜진 두 워크플로우가 같은 이벤트에 함께 시작될 수 있으면 어느 쪽이 시작될지 정해지지
  * 않는다. 켜기·게시하고 켜기 전에 이 순수 함수(DB 없음)로 거른다.
  *
- * <p>겹침 = 두 정의가 같은 자동 트리거 종류(담당 지정·이슈 생성·라벨 추가·상태 변경)를 갖고, 그 거르기가 겹치며(칸이 같거나 한쪽이 비었다), 시작 단계 두 줄이
- * 함께 맞을 수 있을 때다. 수동 시작은 사람이 고르므로 겹치지 않는다. 담당 지정은 시작 단계 역할 줄(+담당 역할 거르기)의 구성원이 같은 사람인지로 본다.
+ * <p>겹침 = 두 정의가 같은 자동 트리거 종류(담당 지정·이슈 생성·라벨 추가·상태 변경)를 갖고, 한 이벤트가 두 트리거 거르기와 시작 단계에 모두 맞을 수 있을 때다.
+ * 수동 시작은 사람이 고르므로 겹치지 않는다. 담당 지정은 시작 단계 역할 줄(+담당 역할 거르기)의 구성원이 같은 사람인지로 본다.
  *
  * <p>역할 구성원은 실제 시작과 같은 표({@link RunRoleMembers})로 해석해, 나간 사람·다른 대소문자 username 이 겹침으로 잡히지 않는다.
  */
@@ -99,7 +99,7 @@ public final class StartOverlap {
   private static Set<Long> assignedIds(WorkflowModel model, RunRoleMembers members, String filter) {
     Set<Long> ids = new LinkedHashSet<>();
     for (Condition c : model.start()) {
-      if (c.issueType() == null && c.assigneeRole() != null) {
+      if (c.issueType() == null && c.issueLabel() == null && c.assigneeRole() != null) {
         ids.addAll(members.ids(c.assigneeRole()));
       }
     }
@@ -117,8 +117,11 @@ public final class StartOverlap {
       RunRoleMembers mineMembers,
       Other other,
       RunRoleMembers otherMembers) {
+    // 이슈 생성과 라벨 추가는 한 사건에 라벨이 여럿일 수 있어 서로 다른 라벨 거르기에도 동시에 맞을 수 있다.
+    boolean multipleLabels =
+        a.kind() == TriggerKind.ISSUE_CREATED || a.kind() == TriggerKind.LABEL_ADDED;
     if (!compatible(a.type(), b.type())
-        || !compatible(a.label(), b.label())
+        || (!multipleLabels && !compatible(a.label(), b.label()))
         || !compatible(a.status(), b.status())) {
       return Optional.empty();
     }
@@ -149,14 +152,16 @@ public final class StartOverlap {
     return false;
   }
 
-  /** 시작 줄 둘이 함께 맞을 수 있는지. 역할·유형 줄이 아닌 줄(맞을 수 없는 줄)은 제외한다. */
+  /** 시작 줄 둘이 함께 맞을 수 있는지. 이슈에 여러 라벨을 붙일 수 있고 역할·유형은 라벨과 독립적이므로 라벨 줄은 다른 라벨·역할·유형 줄과 동시에 맞을 수 있다. */
   private static boolean linesCanCoMatch(
       Condition x, RunRoleMembers xm, Condition y, RunRoleMembers ym) {
     boolean xType = x.issueType() != null;
     boolean yType = y.issueType() != null;
-    boolean xRole = !xType && x.assigneeRole() != null;
-    boolean yRole = !yType && y.assigneeRole() != null;
-    if (!(xType || xRole) || !(yType || yRole)) {
+    boolean xLabel = x.issueLabel() != null;
+    boolean yLabel = y.issueLabel() != null;
+    boolean xRole = !xType && !xLabel && x.assigneeRole() != null;
+    boolean yRole = !yType && !yLabel && y.assigneeRole() != null;
+    if (!(xType || xLabel || xRole) || !(yType || yLabel || yRole)) {
       return false;
     }
     if (xType && yType) {

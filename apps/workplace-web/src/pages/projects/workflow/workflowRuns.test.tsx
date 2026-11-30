@@ -94,6 +94,13 @@ it('runsList_rowMetaAndWaitingTone', async () => {
   expect(meta).toHaveClass('text-warning-text')
 })
 
+// 담당이 비어 있는 실행(라벨·유형 시작 뒤 대기)은 메타에 「담당 없음」이 보인다(WP-2186).
+it('runsList_emptyAssigneesShowsNoAssignee', async () => {
+  setup(() => ({ items: [item(1, { currentNodeName: '개발 질문 답변', assignees: [] })], nextCursor: null }))
+  const row = (await screen.findByText('제목 1')).closest('li')!
+  expect(within(row).getByText(/^WP-1 · 개발 질문 답변 · 담당 없음 · /)).toBeVisible()
+})
+
 it('runsList_selectedRowHasLeftBar', async () => {
   setup(() => ({ items: [item(1), item(2)], nextCursor: null }), { search: '&run=1' })
   const sel = (await screen.findByRole('button', { name: /제목 1/ }))

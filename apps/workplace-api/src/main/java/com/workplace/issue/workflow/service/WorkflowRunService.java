@@ -111,6 +111,8 @@ public class WorkflowRunService {
   private final IssueBodyImageService bodyImageService;
   private final ObjectMapper objectMapper;
 
+  // 빈 노드 채우기(WP-2186)가 노드 진입과 같은 깨우기 이벤트를 다시 낸다.
+
   // ───────────────────────── 조회 ─────────────────────────
 
   /** 이슈의 실행 view — 활성, 없으면 가장 최근 실행, 하나도 없으면 빈 view(설계 §11). 못 보는 이슈는 404. */
@@ -284,7 +286,11 @@ public class WorkflowRunService {
 
     Optional<StartMatch> startMatch =
         WorkflowRouting.start(
-            model, issueAssignees, members, vocabularyLookup.issueTypeNames(issue));
+            model,
+            issueAssignees,
+            members,
+            vocabularyLookup.issueTypeNames(issue),
+            vocabularyLookup.issueLabelsFor(model, issue));
     // 새로 게시된 버전의 시작 조건에 더는 맞지 않으면 자동 시작은 건너뛴다(위와 같은 경합, 리뷰 후속).
     if (startMatch.isEmpty() && skipMissing) {
       return null;
@@ -358,6 +364,82 @@ public class WorkflowRunService {
             version.versionNo(),
             model,
             members));
+  }
+
+  // ───────────────────────── 빈 노드 채우기 ─────────────────────────
+
+  /**
+   * 빈 담당 노드 채우기(WP-2186) — 유형·라벨 줄 시작이 담당을 정하지 못해 빈 채로 머무는 노드 방문에, 이번 담당 교체로 새로 이슈 담당이 된 그 노드 역할
+   * 구성원을 노드 담당으로 넣고 노드 진입처럼 깨운다. 담당 교체 리스너({@link WorkflowAutoStartService#on})가 이슈 행을 잠근 같은 트랜잭션에서
+   * 부른다 — 잠금 순서(이슈 → 구성원 → 실행)는 그대로다.
+   *
+   * <p>채우지 않는 경우(지금 동작 그대로): 활성 실행이 없거나 멈춤(SUSPENDED — 사람 조치가 먼저), 지금 방문이 ACTIVE·빈 담당이 아니거나(노드 담당은
+   * 이동이 정한다), 노드가 agent_task·human_task 가 아니거나, 새로 더한 사람 중 그 역할 구성원이 없을 때.
+   *
+   * @param added 이번 교체로 새로 이슈 담당이 된 사람
+   * @param actorId 담당을 넣은 사람 — 실행 이벤트·진입 이벤트의 행위자
+   * @return 채웠으면 true
+   */
+  public boolean fillEmptyNode(long issueId, Set<Long> added, long actorId) {
+    if (added == null || added.isEmpty()) {
+      return false;
+    }
+    // 싼 판정부터 — 담당 교체마다 지나는 길이고 대부분의 이슈에는 활성 실행이 없다.
+    RunRow run = runRepository.findActiveByIssue(issueId).orElse(null);
+    if (run == null
+        || !(RunState.RUNNING.equals(run.status()) || RunState.WAITING.equals(run.status()))) {
+      return false;
+    }
+    // 닫힌 이슈에는 활성 실행이 남아 있을 수 있다(MoveRules 도 issueClosed 를 본다) — 담당을 넣어도 빈 노드를 채우거나
+    // AI 를 깨우지 않는다. 자동 시작(WorkflowAutoStartService.pick)이 닫힌 이슈를 건너뛰는 것과 같은 기준.
+    IssueRow issue = issueRepository.findById(issueId).orElse(null);
+    if (issue == null || IssueStatuses.isClosed(issue.status())) {
+      return false;
+    }
+    List<NodeRunRow> visits = runRepository.findNodeRuns(run.id());
+    if (visits.isEmpty()) {
+      return false;
+    }
+    NodeRunRow visit = visits.getLast();
+    if (!RunState.NODE_ACTIVE.equals(visit.status())
+        || !visit.nodeKey().equals(run.currentNode())
+        || !visit.assigneeIds().isEmpty()) {
+      return false;
+    }
+    WorkflowModel model = model(run.versionId());
+    Node node = model.nodes().get(visit.nodeKey());
+    if (node == null || !NodeTypes.isTask(node)) {
+      return false;
+    }
+    RunRoleMembers members =
+        RunRoleMembers.of(model, memberLookup.activeMembersOf(issue.projectId()));
+    // 이슈 담당 순서와 무관하게 역할 구성원 표 순서로 고른다 — 시작·이동의 담당 순서와 같은 기준.
+    List<Long> ids = members.ids(node.roleKey()).stream().filter(added::contains).toList();
+    if (ids.isEmpty()) {
+      return false;
+    }
+    // 방문을 먼저 채운다(빈 ACTIVE 방문만 갱신하는 조건부 UPDATE) — 채우지 못하면 아무것도 바꾸지 않고 끝낸다.
+    if (!runRepository.fillNodeRunAssignees(visit.id(), ids)) {
+      return false;
+    }
+    Instant now = now();
+    // 그다음 revision 을 올린다(같은 노드·status·context) — 담당이 바뀐 view 로만 이동하게, 낡은 expectedRevision 은 409 로
+    // 막는다. 이슈 행을 잠근 채라 0 행은 오지 않지만, 오면 채운 방문이 낡은 revision 과 함께 남지 않게 예외로 되돌린다.
+    if (!runRepository.compareAndAdvance(
+        run.id(), run.revision(), run.status(), run.currentNode(), run.contextJson(), null)) {
+      throw staleNow(run);
+    }
+    writer.event(
+        run.id(),
+        WorkflowRunWriter.NODE_ASSIGNEES_FILLED,
+        WorkflowRunWriter.map("node", visit.nodeKey(), "assignees", ids),
+        actorId,
+        now);
+    // 깨우기는 노드 진입과 같은 길(WorkflowAgentWorkBridge.onNodeEntered)을 쓴다 — 담당 교체는 활성 실행이 있어 깨우기·「시작 전」 작업을
+    // 이미 껐다. 새로 넣은 사람은 이번 교체로 ASSIGNED 알림을 받았으므로 이미 알림 받은 사람으로 넘겨 알림이 겹치지 않게 한다.
+    writer.nodeEntered(
+        run.id(), issueId, visit.nodeKey(), node.type(), ids, actorId, Set.copyOf(ids));
+    return true;
   }
 
   // ───────────────────────── 이동 ─────────────────────────

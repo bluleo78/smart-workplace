@@ -27,6 +27,7 @@ import {
 } from '@/lib/workflowRuns'
 import { IssueWorkflowBanner } from '@/pages/projects/components/IssueWorkflowBanner'
 
+import { assigneeLine } from './assigneeLabel'
 import { RecoverDialog } from './RecoverDialog'
 import { WorkflowGraphView } from './WorkflowGraphView'
 
@@ -204,7 +205,7 @@ function RunBanner({ detail, visit, projectKey, canRecover, meId, onLeave, onPic
         <div className="space-y-1 rounded-md border border-warning/40 bg-warning-subtle p-3 text-sm" data-testid="run-waiting-banner">
           <div className="font-medium text-warning-text">{`${node.name ?? node.key} — 질문 대기`}</div>
           {first && <p>{`「${first}」`}</p>}
-          {assignees.length > 0 && <p className="text-xs">{`담당: ${assignees.map((a) => a.name).join(', ')}`}</p>}
+          <p className="text-xs">{assigneeLine(assignees)}</p>
           <Button asChild variant="outline" size="sm"><Link to={issueChatPath(projectKey, run.issueNumber)}>챗에서 답하기</Link></Button>
         </div>
       )
@@ -216,7 +217,7 @@ function RunBanner({ detail, visit, projectKey, canRecover, meId, onLeave, onPic
       <div className="space-y-1 rounded-md border border-warning/40 bg-warning-subtle p-3 text-sm" data-testid="run-waiting-banner">
         <div className="font-medium text-warning-text">{`${node.name ?? node.key} — 사람 차례`}</div>
         {q && <p>{`「${q}」`}</p>}
-        <p className="text-xs">{`담당: ${assignees.map((a) => a.name).join(', ')}`}</p>
+        <p className="text-xs">{assigneeLine(assignees)}</p>
       </div>
     )
   }

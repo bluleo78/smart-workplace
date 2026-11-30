@@ -1,5 +1,6 @@
 package com.workplace.issue.workflow;
 
+import static com.workplace.jooq.Tables.LABEL;
 import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_GROUP;
@@ -49,6 +50,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -1005,6 +1008,112 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
 
     assertCode(body, "WORKFLOW_START_CONDITION_OVERLAP");
     assertThat(body.get("message").asString()).contains("가 흐름").contains("(이슈 생성 · 버그)");
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @DisplayName("한 번에 새 라벨 두 개가 붙을 수 있어 서로 다른 라벨 추가 트리거도 함께 켤 수 없다")
+  void labelAdded_differentLabelFiltersAndStartLabels_overlap(boolean reverse) {
+    label("Queue");
+    label("Review");
+    String queue = labelStart("Queue") + "triggers: [{ on: labelAdded, label: Queue }]\n";
+    String review = labelStart("Review") + "triggers: [{ on: labelAdded, label: Review }]\n";
+    long enabled = create("켜진 흐름", reverse ? review : queue);
+    ok(post(path(enabled) + "/publish").content(body("enable", true)), ownerId);
+    long blocked = create("겹치는 흐름", reverse ? queue : review);
+
+    JsonNode firstPublish =
+        expect(post(path(blocked) + "/publish").content(body("enable", true)), ownerId, 409);
+    assertCode(firstPublish, "WORKFLOW_START_CONDITION_OVERLAP");
+    assertThat(versionCount(blocked)).isZero();
+
+    publish(blocked);
+    JsonNode enable = expect(patchReq(blocked, "enabled", true), ownerId, 409);
+    assertCode(enable, "WORKFLOW_START_CONDITION_OVERLAP");
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @DisplayName("게시한 라벨이 사라지면 거절하고, 같은 이름으로 새로 만든 라벨에는 초안 저장·검사·게시로 다시 연결한다")
+  void startLabel_stalePublishedReference_relinksToRecreatedLabel(boolean rename) {
+    long original = label("Queue");
+    String yaml = labelStart("Queue");
+    long id = create("라벨 흐름", yaml);
+    publish(id);
+
+    if (rename) {
+      dsl.update(LABEL).set(LABEL.NAME, "Moved").where(LABEL.ID.eq(original)).execute();
+    } else {
+      dsl.deleteFrom(LABEL).where(LABEL.ID.eq(original)).execute();
+    }
+    assertThat(codes(ok(get(path(id)), ownerId).path("draftProblems")))
+        .contains("START_ISSUE_LABEL_UNKNOWN");
+    JsonNode whenMissing = expect(patchReq(id, "enabled", true), ownerId, 422);
+    assertThat(codes(whenMissing.path("problems"))).contains("START_ISSUE_LABEL_UNKNOWN");
+
+    // 옛 ID 가 그 이름으로 더는 없으므로 같은 이름의 새 라벨로 다시 연결된다(WP-2186 리뷰) — 영영 막히지 않아야 한다.
+    long recreated = label("Queue");
+    String unchangedRef = labelStart("\"  qUeUe  \"");
+    assertThat(ok(putDraft(id, unchangedRef, null), ownerId).path("problems")).isEmpty();
+    assertThat(ok(get(path(id)), ownerId).path("draftProblems")).isEmpty();
+    JsonNode validation =
+        ok(
+            post(API + "/workflows/validate")
+                .content(body("projectId", projectId, "workflowId", id, "yaml", unchangedRef)),
+            ownerId);
+    assertThat(validation.path("problems")).isEmpty();
+    // 켜기는 아직 옛 ID 를 가리키는 게시본을 보므로, 다시 게시하기 전까지는 거절한다.
+    JsonNode beforeRepublish = expect(patchReq(id, "enabled", true), ownerId, 422);
+    assertThat(codes(beforeRepublish.path("problems"))).contains("START_ISSUE_LABEL_UNKNOWN");
+
+    assertThat(publish(id)).isEqualTo(2);
+    assertThat(publishedLabelId(id, 2)).isEqualTo(recreated);
+    assertThat(ok(patchReq(id, "enabled", true), ownerId).path("enabled").asBoolean()).isTrue();
+  }
+
+  /** 게시본 모델에 저장된 첫 시작 조건의 라벨 ID — API 를 거치지 않고 읽는다. */
+  private long publishedLabelId(long id, int versionNo) {
+    String model =
+        dsl.select(WORKFLOW_VERSION.MODEL)
+            .from(WORKFLOW_VERSION)
+            .where(WORKFLOW_VERSION.WORKFLOW_ID.eq(id))
+            .and(WORKFLOW_VERSION.VERSION_NO.eq(versionNo))
+            .fetchSingle()
+            .value1()
+            .data();
+    return om.readTree(model).path("start").get(0).path("issueLabelId").asLong();
+  }
+
+  @Test
+  @DisplayName("공백을 무시하면 같은 이름인 라벨이 둘일 때 기존 연결은 유지하고 새 연결은 거절한다")
+  void startLabel_ambiguousNormalizedName_keepsExistingIdentity() {
+    label("Queue");
+    String yaml = labelStart("Queue");
+    long published = create("기존 연결", yaml);
+    publish(published);
+    label("\u2003Queue");
+
+    assertThat(ok(get(path(published)), ownerId).path("draftProblems")).isEmpty();
+    assertThat(ok(patchReq(published, "enabled", true), ownerId).path("enabled").asBoolean())
+        .isTrue();
+    JsonNode problems = ok(validateReq(projectId, yaml), ownerId).path("problems");
+    assertThat(codes(problems)).contains("START_ISSUE_LABEL_UNKNOWN");
+  }
+
+  /** 라벨 조건만으로 시작하는 정의. 이름에는 YAML 에 넣을 스칼라 원문을 넘긴다. */
+  private String labelStart(String yamlLabel) {
+    return valid().replace("assigneeRole: owner", "issueLabel: " + yamlLabel);
+  }
+
+  /** 프로젝트에 현재 등록된 라벨 하나를 준비한다. */
+  private long label(String name) {
+    return dsl.insertInto(LABEL)
+        .set(LABEL.PROJECT_ID, projectId)
+        .set(LABEL.NAME, name)
+        .set(LABEL.COLOR_TOKEN, "blue")
+        .returningResult(LABEL.ID)
+        .fetchSingle()
+        .value1();
   }
 
   @Test

@@ -15,6 +15,7 @@ import { ACTIVE_RUN_STATUSES, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_ORDER
 import { runDetailOpenedText, type RunFilters, type WorkflowRunItem } from '@/lib/workflowRuns'
 import { useWorkflowVersion, type WorkflowModel } from '@/lib/workflows'
 
+import { assigneeLabel } from './assigneeLabel'
 import { WorkflowGraphView } from './WorkflowGraphView'
 import { WorkflowRunDetail } from './WorkflowRunDetail'
 import { workflowSelectClass } from './WorkflowVersions'
@@ -200,7 +201,7 @@ export function WorkflowRuns({ workflowId, projectKey, activeVersionNo, canManag
 
 /** 목록 한 줄(WP-2157) — 상태 점+제목, 아래 회색 메타(이슈 키·지금 노드·담당·머문 시간). 사람 차례는 메타가 주황. 줄 전체가 단추다. */
 function RunRow({ item, selected, onSelect }: { item: WorkflowRunItem; selected: boolean; onSelect: () => void }) {
-  const meta = [item.issueKey, item.currentNodeName ?? item.currentNode, item.assignees.map((a) => a.name).join(', '), formatRelativeTime(item.enteredAt)]
+  const meta = [item.issueKey, item.currentNodeName ?? item.currentNode, assigneeLabel(item.assignees), formatRelativeTime(item.enteredAt)]
     .filter(Boolean).join(' · ')
   return (
     <li>

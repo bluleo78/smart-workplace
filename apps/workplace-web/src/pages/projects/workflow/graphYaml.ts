@@ -969,6 +969,13 @@ export interface ConnectResult {
 
 /** 거절 이유 문구 — 편집기가 토스트로 보여 준다. */
 export const REFUSE_NO_ROLE = '담당 역할이 없어 조건을 더할 수 없습니다 — 워크플로우 서랍의 역할에서 역할을 먼저 더해 주세요'
+/**
+ * 시작 단계 「+ 조건」을 막는 이유 — 역할도 프로젝트 라벨도 없을 때. 시작 단계는 라벨 조건으로도 새 줄을 만들 수 있어 역할만 말하면 틀린다(WP-2186).
+ * 캔버스에서 시작 노드를 잇는 것은 역할 조건만 만들므로 그쪽은 REFUSE_NO_ROLE 을 그대로 쓴다.
+ */
+export const REFUSE_NO_ROLE_OR_LABEL = '담당 역할이나 프로젝트 라벨이 없어 조건을 더할 수 없습니다 — 역할 또는 라벨을 먼저 더해 주세요'
+/** 시작 단계 「+ 조건」을 막는 이유 — 역할이 없고 프로젝트 라벨 목록을 아직 읽는 중일 때(라벨이 없다고 단정하지 않게). */
+export const REFUSE_LABELS_LOADING = '프로젝트 라벨을 읽는 중입니다 — 잠시 뒤 다시 시도해 주세요'
 /** 시작 단계 「+ 조건」을 막는 이유 — 시작 노드 말고 이어 갈 노드가 하나도 없을 때(WP-2179). */
 export const REFUSE_NO_TARGET = '이어 갈 노드가 없어 조건을 더할 수 없습니다'
 /** 분기 「+ 조건」이 막힌 이유(WP-2181) — 조건 첫 칸에 고를 앞 노드 출력이 하나도 없을 때 */
@@ -1018,11 +1025,12 @@ export function connectFromFlow(yaml: string, graph: WorkflowGraph, c: { source:
   return { yaml: connectOutcome(yaml, from.key, nextOutcomeKey(yaml, from.key), to.key) }
 }
 
-/** 최상위 start 목록 끝에 { when: { assigneeRole }, to } 를 더한다. 목록이 없거나 비어 있으면 블록 목록으로 새로 만든다. */
-export function addStartStep(yaml: string, role: string, to: string): string {
+/** 최상위 start 목록 끝에 조건과 도착 노드를 더한다. 드래그로 선을 잇는 쪽은 기존처럼 역할 키를 넘긴다. */
+export function addStartStep(yaml: string, condition: string | { assigneeRole: string } | { issueType: string } | { issueLabel: string }, to: string): string {
   return editDoc(yaml, (doc) => {
     if (!isMap(doc.contents)) return false
-    const entry = doc.createNode({ when: { assigneeRole: role }, to }) as YAMLMap
+    const when = typeof condition === 'string' ? { assigneeRole: condition } : condition
+    const entry = doc.createNode({ when, to }) as YAMLMap
     entry.flow = true
     const cur = doc.contents.get('start', true)
     if (isSeq(cur) && cur.items.length > 0) {
@@ -1045,10 +1053,12 @@ export interface StartStep {
   role?: string
   /** kind 가 type 일 때만 있다 — `when.issueType`(프로젝트 이슈 유형 이름) */
   issueType?: string
+  /** kind 가 label 일 때만 있다 — `when.issueLabel`(YAML에 적힌 프로젝트 라벨 이름) */
+  issueLabel?: string
   /** 도착 노드 키(없으면 빈 문자열) */
   to: string
-  /** role: `when.assigneeRole` 이 있는 항목, other: 그 밖(예: context 조건 — 서버가 오류로 보지만 지우지도 바꾸지도 않는다) */
-  kind: 'role' | 'type' | 'other'
+  /** other는 서랍에서 지원하지 않는 조건(예: context)으로, YAML의 조건 값은 보존한다. */
+  kind: 'role' | 'type' | 'label' | 'other'
 }
 
 /** 최상위 start 가 목록이면 그 시퀀스, 아니면 null. */
@@ -1060,9 +1070,8 @@ function startSeq(doc: Document): YAMLSeq | null {
 
 /**
  * 최상위 `start` 목록을 읽어 시작 단계 줄로 돌려준다 — 파싱 오류·목록 아님 → [].
- * 평가 순서(서버 WorkflowRouting.start): 적힌 순서(위에서 아래)로 보며, assigneeRole 이 있는 조건 중
- * 그 역할에 속한 이슈 담당이 한 명이라도 있는 첫 항목의 `to` 로 시작한다. assigneeRole 이 없는 항목(context 등)은
- * 건너뛰고, 맞는 항목이 없으면 시작하지 않는다. 그래서 위로·아래로 순서 바꾸기가 뜻을 가진다.
+ * 서버는 적힌 순서대로 담당 역할·이슈 유형·라벨을 확인해 처음 맞는 항목의 `to`로 시작한다.
+ * 편집기는 아직 목록에서 찾을 수 없는 이름도 고칠 수 있도록 YAML에 적힌 값을 그대로 읽는다.
  */
 export function readStartSteps(yaml: string): StartStep[] {
   const doc = parseDocument(yaml)
@@ -1070,39 +1079,55 @@ export function readStartSteps(yaml: string): StartStep[] {
   const seq = startSeq(doc)
   if (!seq) return []
   return seq.items.map((item, index) => {
-    const v = isMap(item) ? (item.toJSON() as Json) : null
-    const role = isPlain(v?.when) ? str(v.when.assigneeRole) : undefined
-    const issueType = isPlain(v?.when) ? str(v.when.issueType) : undefined
-    const to = str(v?.to) ?? ''
+    if (!isMap(item)) return { index, to: '', kind: 'other' as const }
+    const value = item.get('when', true)
+    const when = isMap(value) ? value : undefined
+    const role = str(when?.get('assigneeRole'))
+    const issueType = str(when?.get('issueType'))
+    const issueLabel = scalarText(when?.get('issueLabel', true))
+    const to = str(item.get('to')) ?? ''
     if (role !== undefined) return { index, role, to, kind: 'role' as const }
     if (issueType !== undefined) return { index, issueType, to, kind: 'type' as const }
+    if (issueLabel !== undefined) return { index, issueLabel, to, kind: 'label' as const }
     return { index, to, kind: 'other' as const }
   })
 }
 
-/** start 항목의 when 이 role/type 조건일 때만 key 에 value 를 쓰고 other 키는 지운다(전환). 다른 조건이면 건드리지 않는다. */
-function setStartWhen(item: YAMLMap, key: string, other: string, value: string) {
+const START_WHEN_KEYS = ['assigneeRole', 'issueType', 'issueLabel'] as const
+
+/** 편집기가 아는 조건을 전환할 때 이전 조건 키만 지운다. 사람이 적은 그 밖의 키와 조건은 보존한다. */
+function setStartWhen(item: YAMLMap, key: typeof START_WHEN_KEYS[number], value: string) {
   const when = item.get('when', true)
   if (!isMap(when)) return
-  if (typeof when.get(key) !== 'string' && typeof when.get(other) !== 'string') return
-  when.delete(other)
+  if (str(when.get('assigneeRole')) === undefined
+      && str(when.get('issueType')) === undefined
+      && scalarText(when.get('issueLabel', true)) === undefined) return
+  for (const candidate of START_WHEN_KEYS) {
+    if (candidate !== key) when.delete(candidate)
+  }
   when.set(key, value)
 }
 
+/** 시작 단계의 조건 값이나 도착 노드를 고른 결과. 명시한 필드만 편집한다. */
+export interface StartStepPatch {
+  role?: string
+  issueType?: string
+  issueLabel?: string
+  to?: string
+}
+
 /**
- * start 의 index 번째 항목을 고친다 — 항목 안의 나머지 키(주석·모르는 키·context 조건)는 그대로 둔다.
- * patch.role·patch.issueType 은 조건 종류를 고른다 — 역할이면 when 을 `{ assigneeRole }`, 유형이면 `{ issueType }` 로 바꾼다(WP-2182).
- * 이미 role/type 인 항목에만 쓴다(kind other 에 주면 무시 — context 조건 같은 사람이 쓴 조건을 덮어 뜻을 바꾸지 않는다).
+ * start의 index 번째 항목에서 담당 역할·유형·라벨 조건이나 도착 노드를 고친다.
+ * 서랍이 모르는 조건에는 도착 노드만 고칠 수 있다. `when`의 다른 키와 항목의 주석은 YAML에 남긴다.
  */
-export function updateStartStep(yaml: string, index: number, patch: { role?: string; issueType?: string; to?: string }): string {
+export function updateStartStep(yaml: string, index: number, patch: StartStepPatch): string {
   return editDoc(yaml, (doc) => {
     const item = startSeq(doc)?.items[index]
     if (!isMap(item)) return false
     if (patch.to !== undefined) item.set('to', patch.to)
-    if (patch.role !== undefined) {
-      setStartWhen(item, 'assigneeRole', 'issueType', patch.role)
-    }
-    if (patch.issueType !== undefined) setStartWhen(item, 'issueType', 'assigneeRole', patch.issueType)
+    if (patch.role !== undefined) setStartWhen(item, 'assigneeRole', patch.role)
+    if (patch.issueType !== undefined) setStartWhen(item, 'issueType', patch.issueType)
+    if (patch.issueLabel !== undefined) setStartWhen(item, 'issueLabel', patch.issueLabel)
   })
 }
 
@@ -1187,7 +1212,7 @@ function triggerEntry(doc: Document, value: Record<string, string>): YAMLMap {
 }
 
 /**
- * 거르기 값 스칼라를 글로 읽는다 — 서버(WorkflowModelBuilder.str)처럼 YAML 이 숫자·불리언으로 읽는 값(`label: 2026`)도 적힌 글 그대로
+ * 트리거 거르기·시작 라벨 스칼라를 글로 읽는다 — 서버(WorkflowModelBuilder.str)처럼 YAML 이 숫자·불리언으로 읽는 값(`label: 2026`)도 적힌 글 그대로
  * ("2026") 받는다. null·맵·목록이면 undefined.
  */
 function scalarText(node: unknown): string | undefined {

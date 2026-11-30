@@ -162,8 +162,8 @@ export const workflowApi = {
   get: (id: number) => client.get<WorkflowDetail>(`/workflows/${id}`).then((r) => r.data),
   create: (projectId: number, name: string, yaml: string) =>
     client.post<WorkflowDetail>(`/projects/${projectId}/workflows`, { name, yaml }).then((r) => r.data),
-  validate: (projectId: number, yaml: string, signal: AbortSignal) =>
-    client.post<WorkflowValidationResult>('/workflows/validate', { projectId, yaml }, { signal }).then((r) => r.data),
+  validate: (projectId: number, workflowId: number, yaml: string, signal: AbortSignal) =>
+    client.post<WorkflowValidationResult>('/workflows/validate', { projectId, workflowId, yaml }, { signal }).then((r) => r.data),
   saveDraft: (id: number, yaml: string, expectedDraftUpdatedAt: string) =>
     client.put<SaveDraftResult>(`/workflows/${id}/draft`, { yaml, expectedDraftUpdatedAt }).then((r) => r.data),
   /** 게시 — enable 은 첫 게시에서만 보낸다(undefined 면 JSON 에서 빠져 서버가 켜기를 건드리지 않는다). */

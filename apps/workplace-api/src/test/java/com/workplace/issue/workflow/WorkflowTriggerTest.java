@@ -3,9 +3,11 @@ package com.workplace.issue.workflow;
 import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.AUDIT_LOG;
 import static com.workplace.jooq.Tables.ISSUE;
+import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_LABEL;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static com.workplace.jooq.Tables.LABEL;
+import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.WORKFLOW;
@@ -308,13 +310,14 @@ class WorkflowTriggerTest extends IntegrationTestBase {
                   s.ownerId(), s.projectKey(), new AddMemberRequest(id, "MEMBER"));
               return id;
             });
-    // 시작 단계(유형 TASK)는 맞아 생성 경로가 깨우기를 미루지만, worker 가 둘이고 AI 는 worker 가 아니라 work 노드 담당을 정할 수 없어 시작이
-    // 실패한다.
+    // 시작 단계(담당 역할 bot)는 맞아 생성 경로가 깨우기를 미루지만, worker 가 둘이고 AI 는 worker 가 아니라 work 노드 담당을 정할 수 없어 시작이
+    // 실패한다. (유형·라벨 줄은 빈 담당으로 시작하므로 담당 역할 줄로 실패를 만든다 — WP-2186)
     String yaml =
         """
         schema: genia/workflow@1
         name: 실패 깨우기
         roles:
+          bot: { members: ["%s", "%s"] }
           worker: { members: ["%s", "%s"] }
         triggers:
           - { on: issueCreated }
@@ -323,9 +326,13 @@ class WorkflowTriggerTest extends IntegrationTestBase {
           work: { type: human_task, role: worker, outcomes: { done: { to: end } } }
           end: { type: end }
         start:
-          - { when: { issueType: TASK }, to: work }
+          - { when: { assigneeRole: bot }, to: work }
         """
-            .formatted(username(s.ownerId()), username(s.memberId()));
+            .formatted(
+                username(agentId),
+                username(s.ownerId()),
+                username(s.ownerId()),
+                username(s.memberId()));
     enable(yaml);
     events.clear();
 
@@ -396,12 +403,14 @@ class WorkflowTriggerTest extends IntegrationTestBase {
   @Test
   @DisplayName("시작이 배정 규칙으로 실패해도 이슈 생성·라벨은 커밋된 채 남는다")
   void startFailure_doesNotRollbackIssueChange(CapturedOutput output) {
-    // worker 가 둘이라 담당 없는 이슈로는 work 노드 담당을 정할 수 없어(ASSIGNEE_REQUIRED) 시작이 실패한다.
+    // 담당 역할 줄의 매치한 사람(owner)이 work 노드 역할(worker 둘) 밖이라 담당을 정할 수 없어(ASSIGNEE_REQUIRED) 시작이 실패한다.
+    // (유형·라벨 줄은 이제 빈 담당으로 시작하므로 담당 역할 줄로 실패를 만든다 — WP-2186)
     String yaml =
         """
         schema: genia/workflow@1
         name: 실패
         roles:
+          boss: { members: ["%s", "%s"] }
           worker: { members: ["%s", "%s"] }
         triggers:
           - { on: issueCreated }
@@ -411,12 +420,22 @@ class WorkflowTriggerTest extends IntegrationTestBase {
           work: { type: human_task, role: worker, outcomes: { done: { to: end } } }
           end: { type: end }
         start:
-          - { when: { issueType: TASK }, to: work }
+          - { when: { assigneeRole: boss }, to: work }
         """
-            .formatted(username(s.ownerId()), username(s.memberId()));
+            .formatted(
+                username(s.ownerId()),
+                username(s.memberId()),
+                username(s.memberId()),
+                username(s.reporterId()));
+    // worker 에 든 reporter 는 프로젝트 구성원이어야 게시할 수 있다.
+    callInTenant(
+        1L,
+        () ->
+            projectService.addMember(
+                s.ownerId(), s.projectKey(), new AddMemberRequest(s.reporterId(), "MEMBER")));
     enable(yaml);
 
-    long issue = createIssue(null, List.of(), List.of());
+    long issue = createIssue(null, List.of(), List.of(s.ownerId()));
     putLabels(issue, List.of(aiLabel), s.ownerId());
 
     assertThat(issueExists(issue)).isTrue();
@@ -427,6 +446,51 @@ class WorkflowTriggerTest extends IntegrationTestBase {
         .contains("워크플로우 트리거 시작 실패")
         .contains("트리거 issueCreated")
         .contains("트리거 labelAdded");
+  }
+
+  @Test
+  @DisplayName("라벨 추가 · 라벨 줄 — 역할 구성원이 둘이고 담당이 없어도 빈 담당으로 시작한다")
+  void labelAdded_manyMembersNoAssignee_startsWithEmptyNode() {
+    String yaml =
+        """
+        schema: genia/workflow@1
+        name: 빈 담당
+        roles:
+          worker: { members: ["%s", "%s"] }
+        triggers:
+          - { on: labelAdded, label: AI }
+        nodes:
+          start: { type: start }
+          work: { type: human_task, role: worker, outcomes: { done: { to: end } } }
+          end: { type: end }
+        start:
+          - { when: { issueLabel: AI }, to: work }
+        """
+            .formatted(username(s.ownerId()), username(s.memberId()));
+    enable(yaml);
+    long issue = createIssue(null, List.of(), List.of());
+
+    putLabels(issue, List.of(aiLabel), s.ownerId());
+
+    assertThat(runCount(issue)).isEqualTo(1);
+    Long[] nodeAssignees =
+        callInTenant(
+            1L,
+            () ->
+                baseDsl
+                    .select(NODE_RUN.ASSIGNEE_IDS)
+                    .from(NODE_RUN)
+                    .join(WORKFLOW_RUN)
+                    .on(WORKFLOW_RUN.ID.eq(NODE_RUN.RUN_ID))
+                    .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+                    .and(NODE_RUN.NODE_KEY.eq("work"))
+                    .fetchSingle()
+                    .value1());
+    assertThat(nodeAssignees).isEmpty();
+    assertThat(
+            callInTenant(
+                1L, () -> baseDsl.fetchCount(ISSUE_ASSIGNEE, ISSUE_ASSIGNEE.ISSUE_ID.eq(issue))))
+        .isZero();
   }
 
   @Test

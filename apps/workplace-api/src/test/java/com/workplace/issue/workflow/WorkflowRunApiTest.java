@@ -5,6 +5,7 @@ import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_COMMENT;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
+import static com.workplace.jooq.Tables.LABEL;
 import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.NOTIFICATION;
 import static com.workplace.jooq.Tables.USER;
@@ -51,6 +52,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.event.ApplicationEvents;
@@ -340,6 +343,114 @@ class WorkflowRunApiTest extends IntegrationTestBase {
         .isEqualTo("fix");
     assertThat(ok(startReq(task, wf, false), owner).get("currentNode").get("key").asString())
         .isEqualTo("work");
+  }
+
+  @Test
+  @DisplayName("유형 줄로 시작하고 역할 구성원이 둘인데 담당이 없으면 빈 담당 노드로 시작한다")
+  void manualStart_issueTypeRow_manyMembersNoAssignee_startsWithEmptyNode() {
+    String yaml =
+        """
+        schema: genia/workflow@1
+        name: 빈 담당
+        roles:
+          developer: { members: ["%s", "%s"] }
+        nodes:
+          start: { type: start }
+          dev: { type: human_task, role: developer, outcomes: { done: { to: end } } }
+          end: { type: end }
+        start:
+          - { when: { issueType: TASK }, to: dev }
+        """
+            .formatted(username(dev1), username(dev2));
+    long wf = publish(yaml);
+    long issue = issue();
+    setType(issue, "TASK");
+
+    JsonNode view = ok(startReq(issue, wf, false), pm);
+
+    assertThat(view.path("currentNode").path("key").asString()).isEqualTo("dev");
+    assertThat(view.path("currentNode").path("assignees").size()).isZero();
+    assertThat(issueAssignees(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("이슈에 지금 붙은 라벨로 시작하고 처음 맞은 노드의 역할에 담당을 배정한다")
+  void manualStart_issueLabelStartStep_usesCurrentLabelsInOrder() {
+    long queue = label("Dev Queue");
+    long review = label("AI Review");
+    long wf = publish(labelWorkflow());
+    long issue = issue();
+    attachLabels(issue, review, queue);
+
+    JsonNode view = ok(startReq(issue, wf, false), pm);
+
+    assertThat(view.path("currentNode").path("key").asString()).isEqualTo("queue");
+    assertThat(ids(view.path("currentNode").path("assignees"))).containsExactly(dev1);
+    assertThat(issueAssignees(issue)).containsExactly(dev1);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @DisplayName("라벨 이름을 바꾸거나 지운 뒤 다른 라벨이 그 이름을 써도 원래 줄에는 맞지 않는다")
+  void manualStart_staleLabelReference_doesNotRouteByReusedName(boolean rename) {
+    long queue = label("Dev Queue");
+    long review = label("AI Review");
+    long wf = publish(labelWorkflow());
+    long issue = issue();
+    attachLabels(issue, queue, review);
+
+    if (rename) {
+      dsl.update(LABEL).set(LABEL.NAME, "Moved").where(LABEL.ID.eq(queue)).execute();
+      assertThat(ok(startReq(issue, wf, true), pm).path("currentNode").path("key").asString())
+          .isEqualTo("review");
+    } else {
+      dsl.deleteFrom(LABEL).where(LABEL.ID.eq(queue)).execute();
+    }
+    long replacement = label("Dev Queue");
+    attachLabels(issue, replacement, review);
+
+    JsonNode view = ok(startReq(issue, wf, false), pm);
+
+    assertThat(view.path("currentNode").path("key").asString()).isEqualTo("review");
+    assertThat(issueAssignees(issue)).containsExactly(lead);
+  }
+
+  /** 지금 붙은 라벨을 실제 이슈 API 로 교체한다. */
+  private void attachLabels(long issue, Long... labels) {
+    ok(
+        put(API + "/projects/" + key + "/issues/" + number(issue) + "/labels")
+            .content(json("labelIds", List.of(labels))),
+        pm);
+  }
+
+  /** 게시할 라벨 시작 조건 두 줄 — 이슈 라벨의 정렬 순서와 YAML 의 우선순위가 다르다. */
+  private String labelWorkflow() {
+    return """
+        schema: genia/workflow@1
+        name: 라벨 갈래
+        roles:
+          developer: { members: ["%s"] }
+          reviewer: { members: ["%s"] }
+        nodes:
+          start: { type: start }
+          queue: { type: human_task, role: developer, outcomes: { done: { to: end } } }
+          review: { type: human_task, role: reviewer, outcomes: { done: { to: end } } }
+          end: { type: end }
+        start:
+          - { when: { issueLabel: "  dEv QUEUE  " }, to: queue }
+          - { when: { issueLabel: AI Review }, to: review }
+        """
+        .formatted(username(dev1), username(lead));
+  }
+
+  private long label(String name) {
+    return dsl.insertInto(LABEL)
+        .set(LABEL.PROJECT_ID, projectId)
+        .set(LABEL.NAME, name)
+        .set(LABEL.COLOR_TOKEN, "blue")
+        .returningResult(LABEL.ID)
+        .fetchSingle()
+        .value1();
   }
 
   /** 이슈 유형을 프로젝트의 그 이름(저장 이름 — 시스템 유형은 코드) 유형으로 바꾼다. */
@@ -1496,6 +1607,12 @@ class WorkflowRunApiTest extends IntegrationTestBase {
   }
 
   private long publishIn(long pid, String yaml) {
+    long id = publishDraft(pid, yaml);
+    ok(patchReq(id, true), pm);
+    return id;
+  }
+
+  private long publishDraft(long pid, String yaml) {
     JsonNode created =
         expect(
             post(API + "/projects/" + pid + "/workflows")
@@ -1505,7 +1622,6 @@ class WorkflowRunApiTest extends IntegrationTestBase {
     long id = created.get("id").asLong();
     JsonNode published = expect(post(API + "/workflows/" + id + "/publish"), pm, 200);
     assertThat(published.get("versionNo").asInt()).as("%s", published).isEqualTo(1);
-    ok(patchReq(id, true), pm);
     return id;
   }
 

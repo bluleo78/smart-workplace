@@ -43,6 +43,9 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>왜 이 서비스가 따로 있나: 실행 서비스(→ 실행 기록기)가 담당 지정 서비스를 쓰므로 담당 지정 서비스가 실행 서비스를 직접 부르면 생성자 순환이다. 그래서 담당 지정
  * 서비스는 이벤트만 내고 이 서비스가 받는다. 시작이 실패하면(배정 규칙 위반 등) 예외를 삼키지 않아 담당 교체·이슈 생성까지 되돌아간다 — 사용자에게는 한 동작이다. 다만
  * 고른 정의가 시작 직전에 삭제됐으면 실패가 아니라 「자동 시작 없음」으로 본다.
+ *
+ * <p>빈 노드 채우기(WP-2186): 활성 실행이 있어 자동 시작하지 않을 때는, 빈 담당으로 머무는 지금 노드에 새로 더한 그 역할 구성원을 노드 담당으로 채우고
+ * 깨운다({@link WorkflowRunService#fillEmptyNode}).
  */
 @Service
 @Transactional
@@ -84,14 +87,18 @@ public class WorkflowAutoStartService {
       // pick 은 잠그지 않으므로 그사이 정의가 삭제·꺼짐·재게시될 수 있다(WP-2180 리뷰 후속) — 그때는 시작하지 않고 담당 지정만 남긴다.
       runService.startIfStillStartable(
           e.issueId(), pick.get().workflowId(), e.actorId(), e.added());
+    } else {
+      // 시작할 정의가 없거나 활성 실행이 이미 있다 — 활성 실행의 빈 담당 노드면 새로 더한 역할 구성원으로 채운다(WP-2186). pick 은 활성 실행이
+      // 있으면 늘 빈 값이라 시작과 채우기는 겹치지 않는다.
+      runService.fillEmptyNode(e.issueId(), e.added(), e.actorId());
     }
   }
 
   /**
    * 이 담당 지정으로 시작될 정의 — 정의를 id 순으로 보고, 담당 지정 트리거가 있고(WP-2182, 담당 역할 거르기가 있으면 새로 더한 사람 중 그 역할 구성원이
-   * 있어야) 실제 시작과 같은 함수·같은 구성원 표·같은 이슈 유형 이름으로 매치한 사람 중 새로 더한 사람({@code added})이 있는 첫 정의. 이슈가 닫혔거나 활성
-   * 실행이 있거나 added 가 비면 없다. 시작 조건과 무관한 사람만 더한 지정(이미 맞는 담당이 따로 있어도)은 시작하지 않는다 — 유형 줄이 먼저 맞으면 매치한 사람이
-   * 없어 담당 지정으로는 시작하지 않는다.
+   * 있어야) 실제 시작과 같은 함수·같은 구성원 표·같은 이슈 유형·라벨 이름으로 매치한 사람 중 새로 더한 사람({@code added})이 있는 첫 정의. 이슈가 닫혔거나
+   * 활성 실행이 있거나 added 가 비면 없다. 시작 조건과 무관한 사람만 더한 지정(이미 맞는 담당이 따로 있어도)은 시작하지 않는다 — 유형·라벨 줄이 먼저 맞으면
+   * 매치한 사람이 없어 담당 지정으로는 시작하지 않는다.
    *
    * @param assigneesAfter 지정 뒤의 이슈 담당
    * @param added 이번에 새로 더한 사람
@@ -116,13 +123,17 @@ public class WorkflowAutoStartService {
     }
     List<ActiveMember> active = memberLookup.activeMembersOf(projectId);
     List<String> typeNames = vocabularyLookup.issueTypeNames(issue);
+    Map<Long, String> issueLabels = null;
     for (EnabledPublishedDef def : defs) {
       WorkflowModel model = modelLoader.get(def.activeVersionId());
+      if (issueLabels == null && model.hasLabelStart()) {
+        issueLabels = vocabularyLookup.issueLabels(issue);
+      }
       RunRoleMembers members = RunRoleMembers.of(model, active);
       // 담당 지정 깨우기 억제(WorkflowAgentWorkBridge.couldStartFor)와 같은 한 판정을 쓴다 — 둘이 어긋나면 AI 가 깨워지지도 시작되지도
       // 않는다.
       Optional<StartMatch> match =
-          AssignedStartRule.match(model, members, assigneesAfter, added, typeNames);
+          AssignedStartRule.match(model, members, assigneesAfter, added, typeNames, issueLabels);
       if (match.isEmpty()) {
         continue;
       }

@@ -4,6 +4,7 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.workflow.domain.ParseResult;
 import com.workplace.issue.workflow.domain.ProjectMembers;
 import com.workplace.issue.workflow.domain.ProjectVocabulary;
+import com.workplace.issue.workflow.domain.SourceMap;
 import com.workplace.issue.workflow.domain.StartOverlap;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.TriggerKind;
@@ -114,7 +115,16 @@ public class WorkflowDefinitionService {
   @Transactional(readOnly = true)
   public WorkflowValidationResult validate(ValidateWorkflowRequest req, long callerId) {
     ProjectRow project = readableProject(req.projectId(), callerId);
-    return new WorkflowValidationResult(check(project.id(), req.yaml()).problems());
+    Long activeVersionId = null;
+    if (req.workflowId() != null) {
+      WorkflowRow workflow = readable(req.workflowId(), callerId).workflow();
+      if (workflow.deletedAt() != null || !Objects.equals(workflow.projectId(), project.id())) {
+        throw WorkflowException.notFound();
+      }
+      activeVersionId = workflow.activeVersionId();
+    }
+    return new WorkflowValidationResult(
+        check(project.id(), req.yaml(), activeVersionId).problems());
   }
 
   /** 게시 버전 목록 — 게시자는 사용자 조회 한 번, 버전별 활성 실행 수는 집계 한 번으로 붙인다(WP-1985). */
@@ -171,7 +181,8 @@ public class WorkflowDefinitionService {
     assertNotChanged(locked, req.expectedDraftUpdatedAt());
     Instant savedAt = nextDraftTime(locked.draftUpdatedAt());
     workflowRepository.updateDraft(locked.id(), req.yaml(), actorId, savedAt);
-    return new SaveDraftResult(savedAt, check(locked.projectId(), req.yaml()).problems());
+    return new SaveDraftResult(
+        savedAt, check(locked.projectId(), req.yaml(), locked.activeVersionId()).problems());
   }
 
   /**
@@ -189,7 +200,7 @@ public class WorkflowDefinitionService {
       long workflowId, Instant expectedDraftUpdatedAt, boolean enable, long actorId) {
     WorkflowRow locked = lockForWrite(workflowId, actorId);
     assertNotChanged(locked, expectedDraftUpdatedAt);
-    Checked checked = check(locked.projectId(), locked.draftYaml());
+    Checked checked = check(locked.projectId(), locked.draftYaml(), locked.activeVersionId());
     if (checked.hasError()) {
       throw WorkflowException.invalid(checked.problems());
     }
@@ -241,9 +252,11 @@ public class WorkflowDefinitionService {
     if (Boolean.TRUE.equals(req.enabled()) && locked.activeVersionId() == null) {
       throw WorkflowException.notPublished();
     }
-    // 꺼져 있던 것을 켤 때만 시작 조건 겹침을 본다 — 이미 켜진 것의 재저장·끄기는 막지 않는다.
+    // 꺼져 있던 것을 켤 때만 게시본의 라벨 참조와 시작 겹침을 본다 — 이미 켜진 것의 재저장·끄기는 막지 않는다.
     if (Boolean.TRUE.equals(req.enabled()) && !locked.enabled()) {
-      assertNoStartOverlap(locked, modelLoader.get(locked.activeVersionId()));
+      WorkflowModel published = modelLoader.get(locked.activeVersionId());
+      assertPublishedLabelIds(locked, published);
+      assertNoStartOverlap(locked, published);
     }
     if (req.name() != null && !req.name().equals(locked.name())) {
       assertNameFree(locked.projectId(), req.name(), locked.id());
@@ -335,6 +348,26 @@ public class WorkflowDefinitionService {
 
   // ───────────────────────── 규칙 ─────────────────────────
 
+  /** 켜려는 게시본의 라벨이 현재 프로젝트에서도 같은 이름과 ID 인지 원문 위치와 함께 검사한다. */
+  private void assertPublishedLabelIds(WorkflowRow locked, WorkflowModel published) {
+    if (!published.hasLabelStart()) {
+      return;
+    }
+    ProjectVocabulary vocabulary = vocabularyLookup.of(locked.projectId());
+    // 위치 없이 먼저 본다 — 대부분은 문제가 없어 버전 행 읽기·YAML 재파싱(오류 위치용)을 하지 않는다.
+    if (WorkflowValidator.validatePublishedLabelIds(published, SourceMap.empty(), vocabulary)
+        .isEmpty()) {
+      return;
+    }
+    WorkflowVersionRow version =
+        workflowRepository
+            .findVersionById(locked.activeVersionId())
+            .orElseThrow(WorkflowException::notFound);
+    throw WorkflowException.invalid(
+        WorkflowValidator.validatePublishedLabelIds(
+            published, WorkflowYamlParser.parse(version.sourceYaml()).source(), vocabulary));
+  }
+
   /** 검증 결과(모델과 검증에 쓴 구성원 표는 파서 ERROR 가 있으면 null). */
   private record Checked(
       WorkflowModel model, ProjectMembers members, List<WorkflowProblem> problems) {
@@ -347,37 +380,35 @@ public class WorkflowDefinitionService {
 
   /**
    * 저장·게시·GET·validate 가 함께 쓰는 검증: 파싱 → (모델이 있으면) 새로 읽은 구성원·프로젝트 어휘(유형·라벨·상태 이름, WP-2182)로 검증 → 두
-   * 목록을 합친다.
+   * 목록을 합친다. 이미 게시한 라벨 참조는 기존 ID 로 검증하며, 새 라벨 참조는 검증에 쓴 프로젝트 라벨 ID 를 게시본에 남긴다.
    */
-  private Checked check(long projectId, String yaml) {
+  private Checked check(long projectId, String yaml, Long activeVersionId) {
     ParseResult parsed = WorkflowYamlParser.parse(yaml);
     List<WorkflowProblem> problems = new ArrayList<>(parsed.problems());
+    WorkflowModel model = parsed.model();
     ProjectMembers members = null;
-    if (parsed.model() != null) {
+    if (model != null) {
       members = memberLookup.membersOf(projectId);
+      ProjectVocabulary vocabulary =
+          namesProjectVocabulary(model) ? vocabularyLookup.of(projectId) : ProjectVocabulary.EMPTY;
+      if (model.hasLabelStart()) {
+        WorkflowModel published = activeVersionId == null ? null : modelLoader.get(activeVersionId);
+        model = model.withStartLabelIds(vocabulary, published);
+      }
       problems.addAll(
-          WorkflowValidator.validate(
-              parsed.model(),
-              members,
-              parsed.source(),
-              namesProjectVocabulary(parsed.model())
-                  ? vocabularyLookup.of(projectId)
-                  : ProjectVocabulary.EMPTY));
+          WorkflowValidator.validateResolvedLabels(model, members, parsed.source(), vocabulary));
     }
-    return new Checked(parsed.model(), members, List.copyOf(problems));
+    return new Checked(model, members, List.copyOf(problems));
   }
 
-  /**
-   * 검사기가 프로젝트 어휘를 볼 일이 있는지 — 트리거의 유형·라벨·상태 거르기나 시작 단계 유형 조건이 하나라도 있을 때만. 없으면 어휘를 읽지 않고 EMPTY(이름 검사
-   * 안 함)를 넘긴다 — 볼 이름이 없어 결과는 같다(저장·GET 마다 유형·라벨·상태를 읽지 않게).
-   */
+  /** 트리거 거르기나 시작 단계 유형·라벨 조건이 있을 때만 프로젝트 어휘를 읽는다. 그 밖에는 대조할 이름이 없어 저장·조회 때의 이름 조회를 생략한다. */
   private static boolean namesProjectVocabulary(WorkflowModel model) {
     boolean typedStart = model.start().stream().anyMatch(c -> c.issueType() != null);
     boolean filteredTrigger =
         model.triggers() != null
             && model.triggers().stream()
                 .anyMatch(t -> t.type() != null || t.label() != null || t.status() != null);
-    return typedStart || filteredTrigger;
+    return typedStart || model.hasLabelStart() || filteredTrigger;
   }
 
   /** 저장할 글의 크기 상한(파서와 같은 규칙). */
@@ -454,7 +485,7 @@ public class WorkflowDefinitionService {
         active,
         w.draftYaml(),
         w.draftUpdatedAt(),
-        check(w.projectId(), w.draftYaml()).problems());
+        check(w.projectId(), w.draftYaml(), w.activeVersionId()).problems());
   }
 
   /** 게시자 id → 요약. 조회 한 번이며 사용자 행이 없으면 표에 없다(응답은 null). */

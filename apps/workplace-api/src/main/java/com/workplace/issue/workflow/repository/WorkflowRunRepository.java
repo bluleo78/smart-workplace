@@ -133,6 +133,22 @@ public class WorkflowRunRepository {
         == 1;
   }
 
+  /**
+   * 빈 담당 방문 채우기(WP-2186) — 담당이 빈 배열이고 ACTIVE 인 방문만 담당을 넣는다(조건부 갱신). 이미 담당이 있거나 닫힌 방문은 건드리지 않아 「노드
+   * 담당은 이동이 정한다」 규칙을 지킨다. workflow_assigned_ids 는 그대로(빈 채) 둔다 — 담당은 사람이 이슈 담당으로 넣은 것이다.
+   *
+   * @return 갱신했으면 true
+   */
+  public boolean fillNodeRunAssignees(long nodeRunId, List<Long> assigneeIds) {
+    return dsl.update(NODE_RUN)
+            .set(NODE_RUN.ASSIGNEE_IDS, assigneeIds.toArray(Long[]::new))
+            .where(NODE_RUN.ID.eq(nodeRunId))
+            .and(NODE_RUN.STATUS.eq(RunState.NODE_ACTIVE))
+            .and(DSL.cardinality(NODE_RUN.ASSIGNEE_IDS).eq(0))
+            .execute()
+        == 1;
+  }
+
   /** 노드 방문을 연다(들어간 시각 = {@code enteredAt}). 같은 (실행, 노드, 방문 번호) 나 열린 방문이 둘이면 DB 제약이 막는다. */
   public NodeRunRow insertNodeRun(
       long runId,

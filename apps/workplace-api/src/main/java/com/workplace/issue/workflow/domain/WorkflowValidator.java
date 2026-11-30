@@ -127,6 +127,8 @@ public final class WorkflowValidator {
   /** 프로젝트 유형·라벨·상태 이름(WP-2182) — EMPTY 면 이름 검사를 하지 않는다. */
   private final ProjectVocabulary vocab;
 
+  private final boolean requireStartLabelIds;
+
   private final List<String> keys;
   private final List<WorkflowModel.Node> nodes;
   private final Map<String, Integer> index = new HashMap<>();
@@ -158,11 +160,16 @@ public final class WorkflowValidator {
 
   /** 검증 한 번의 상태를 만든다. 구성원·위치표가 없으면 빈 값으로 둬 규칙마다 null 을 보지 않게 한다. */
   private WorkflowValidator(
-      WorkflowModel model, ProjectMembers members, SourceMap src, ProjectVocabulary vocab) {
+      WorkflowModel model,
+      ProjectMembers members,
+      SourceMap src,
+      ProjectVocabulary vocab,
+      boolean requireStartLabelIds) {
     this.model = model;
     this.members = members == null ? ProjectMembers.of(List.of()) : members;
     this.src = src == null ? SourceMap.empty() : src;
     this.vocab = vocab == null ? ProjectVocabulary.EMPTY : vocab;
+    this.requireStartLabelIds = requireStartLabelIds;
     this.keys = new ArrayList<>(model.nodes().keySet());
     this.nodes = new ArrayList<>(model.nodes().values());
     this.kinds = new Kind[keys.size()];
@@ -182,12 +189,31 @@ public final class WorkflowValidator {
   }
 
   /**
-   * 프로젝트 어휘까지 받아 검증한다(WP-2182) — 트리거 거르기·시작 단계 유형 조건의 이름이 프로젝트에 없으면 경고한다. 어휘가 {@link
+   * 프로젝트 어휘까지 받아 검증한다. 프로젝트에 없는 시작 라벨은 오류로, 없는 유형과 트리거 거르기 값은 경고로 알린다. 어휘가 {@link
    * ProjectVocabulary#EMPTY} 면 3인자 꼴과 같다.
    */
   public static List<WorkflowProblem> validate(
       WorkflowModel m, ProjectMembers members, SourceMap source, ProjectVocabulary vocab) {
-    return new WorkflowValidator(m, members, source, vocab).run();
+    return new WorkflowValidator(m, members, source, vocab, false).run();
+  }
+
+  /** 프로젝트 어휘로 연결한 시작 라벨은 현재 이름과 ID 가 모두 맞아야 한다. */
+  public static List<WorkflowProblem> validateResolvedLabels(
+      WorkflowModel m, ProjectMembers members, SourceMap source, ProjectVocabulary vocab) {
+    return new WorkflowValidator(m, members, source, vocab, true).run();
+  }
+
+  /** 게시본을 다시 켤 때는 지금도 같은 라벨을 가리키는지만 확인한다. */
+  public static List<WorkflowProblem> validatePublishedLabelIds(
+      WorkflowModel m, SourceMap source, ProjectVocabulary vocab) {
+    WorkflowValidator validator = new WorkflowValidator(m, null, source, vocab, true);
+    for (int i = 0; i < m.start().size(); i++) {
+      WorkflowModel.Condition condition = m.start().get(i);
+      if (condition.issueLabel() != null) {
+        validator.checkStartLabel(condition, i);
+      }
+    }
+    return List.copyOf(validator.out);
   }
 
   // ───────────────────────── 진행 ─────────────────────────
@@ -414,6 +440,12 @@ public final class WorkflowValidator {
             "CONDITION_ISSUE_TYPE_START_ONLY",
             () -> "유형 조건은 시작 단계에서만 쓸 수 있습니다.",
             path("nodes", k, "conditions", at, "when", "issueType"),
+            k);
+      } else if (condition.issueLabel() != null) {
+        error(
+            "CONDITION_ISSUE_LABEL_START_ONLY",
+            () -> "라벨 조건은 시작 단계에서만 쓸 수 있습니다.",
+            path("nodes", k, "conditions", at, "when", "issueLabel"),
             k);
       } else if (kind == Kind.DECISION) {
         checkContext(k, at, condition);
@@ -1021,16 +1053,17 @@ public final class WorkflowValidator {
     }
     List<WorkflowModel.Condition> start = model.start();
     for (int i = 0; i < start.size(); i++) {
-      String role = start.get(i).assigneeRole();
+      WorkflowModel.Condition condition = start.get(i);
+      String role = condition.assigneeRole();
       if (role != null) {
         List<String> p = path("start", Integer.toString(i), "when", "assigneeRole");
         refRole(role, p, null);
-        noteEmptyMove(role, start.get(i).to(), null);
-        checkOverlap(role, start.get(i).to(), p, null);
-      } else if (start.get(i).issueType() != null) {
+        noteEmptyMove(role, condition.to(), null);
+        checkOverlap(role, condition.to(), p, null);
+      } else if (condition.issueType() != null) {
         // 유형 조건(WP-2182)은 시작 때 알 수 있는 값이라 문맥 오류 대상이 아니다. 어휘를 알면 유형 이름이 프로젝트에 있는지만 경고로 본다
         // — 오타면 그 줄은 영영 맞지 않지만, 유형을 나중에 만들 수도 있어 게시는 막지 않는다.
-        String type = start.get(i).issueType();
+        String type = condition.issueType();
         if (vocab.known() && !vocab.hasType(type)) {
           warning(
               "START_ISSUE_TYPE_UNKNOWN",
@@ -1038,7 +1071,8 @@ public final class WorkflowValidator {
               path("start", Integer.toString(i), "when", "issueType"),
               null);
         }
-        continue;
+      } else if (condition.issueLabel() != null) {
+        checkStartLabel(condition, i);
       } else {
         // 실행을 시작할 때는 문맥이 비어 있다 — 같은 원인이라 참조·형 문제는 더 내지 않는다.
         error(
@@ -1049,6 +1083,35 @@ public final class WorkflowValidator {
             null);
       }
     }
+  }
+
+  /** 이름이 없거나 이전에 연결한 라벨 ID 와 다르면 YAML 의 라벨 위치에 오류를 단다. */
+  private void checkStartLabel(WorkflowModel.Condition condition, int index) {
+    String label = condition.issueLabel();
+    boolean named = vocab.hasLabel(label);
+    boolean valid =
+        requireStartLabelIds
+            ? vocab.hasLabel(label, condition.issueLabelId())
+            : !vocab.known() || named;
+    if (valid) {
+      return;
+    }
+    error(
+        "START_ISSUE_LABEL_UNKNOWN",
+        () -> startLabelProblem(label, named, condition.issueLabelId()),
+        path("start", Integer.toString(index), "when", "issueLabel"),
+        null);
+  }
+
+  /** 없는 이름, 새로 연결할 수 없는 이름, 기존 라벨이 사라진 경우를 구별해 안내한다. */
+  private String startLabelProblem(String label, boolean named, Long id) {
+    if (!named) {
+      return unknownName(label, "라벨");
+    }
+    if (id == null && vocab.labelId(label) == null) {
+      return "프로젝트에 " + q(label.strip()) + " 이름과 일치하는 라벨이 여럿입니다. 라벨 이름을 구분해 주세요.";
+    }
+    return "프로젝트에서 처음 지정한 " + q(label.strip()) + " 라벨을 찾을 수 없습니다. 시작 조건의 라벨을 바꿔 주세요.";
   }
 
   // ───────────────────────── 트리거 ─────────────────────────

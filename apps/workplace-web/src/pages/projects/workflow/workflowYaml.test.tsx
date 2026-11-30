@@ -21,7 +21,7 @@ it('yamlEdit_debouncedValidate_showsProblemsWithLines', async () => {
   fireEvent.change(yaml, { target: { value: 'name: 바꿈\nnodes:\n  review:' } })
   expect(requests).toEqual([])
   expect(await screen.findByRole('button', { name: /3행 3열.*노드를 확인하세요/ })).toBeVisible()
-  expect(requests).toEqual([{ projectId: 7, yaml: 'name: 바꿈\nnodes:\n  review:' }])
+  expect(requests).toEqual([{ projectId: 7, workflowId: 42, yaml: 'name: 바꿈\nnodes:\n  review:' }])
   expect(screen.getByTestId('workflow-yaml-line-3')).toHaveClass('decoration-wavy')
 })
 

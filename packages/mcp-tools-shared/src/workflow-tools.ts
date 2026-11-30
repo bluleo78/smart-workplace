@@ -48,7 +48,12 @@ export const getWorkflowInput = z.object({
   // 생략하면 목록, 주면 그 워크플로우 한 건(초안 YAML·문제·게시본).
   name: nullAsOmitted(z.string().trim().min(1)),
 });
-export const validateWorkflowInput = z.object({ projectKey: z.string().min(1), yaml: z.string() });
+export const validateWorkflowInput = z.object({
+  projectKey: z.string().min(1),
+  // 워크플로우 이름(선택) — 기존 것이면 게시본의 라벨 참조로 검사한다. 없으면 YAML 의 name 을 쓴다.
+  name: nullAsOmitted(z.string().trim().min(1)),
+  yaml: z.string(),
+});
 export const updateWorkflowInput = z.object({
   projectKey: z.string().min(1),
   name: z.string().trim().min(1),
@@ -241,6 +246,19 @@ function findWorkflowByName(rows: WorkflowSummaryRow[], name: string): WorkflowS
 }
 
 /**
+ * YAML 맨 위 `name:` 값(따옴표·줄 끝 주석을 뗀 것) — 없거나 비면 undefined. validate_workflow 가 기존 워크플로우를 찾는 데만 쓴다.
+ * YAML 라이브러리를 들이지 않으려고 맨 위 한 줄만 본다(들여쓴 노드의 name 은 줄 머리에 공백이 있어 걸리지 않는다).
+ */
+export function yamlTopLevelName(yaml: string): string | undefined {
+  const m = /^name:[ \t]*(.*)$/m.exec(yaml);
+  if (!m) return undefined;
+  const raw = m[1].trim();
+  const quoted = /^(["'])(.*?)\1/.exec(raw);
+  const value = quoted ? quoted[2] : raw.replace(/\s+#.*$/, '');
+  return value.trim() || undefined;
+}
+
+/**
  * YAML 문제 → 한 줄씩 `줄:열 [SEVERITY CODE] 메시지`(노드가 있으면 ` (노드 key)`). 모델이 고칠 자리를 줄 번호로 바로 찾게 한다.
  */
 export function formatProblems(problems: WorkflowProblemRow[]): string[] {
@@ -307,6 +325,9 @@ async function saveOrCreate(
   return { id: created.id, created: true, problems: created.draftProblems ?? [], draftUpdatedAt: created.draftUpdatedAt };
 }
 
+/** 정의를 읽고 쓰는 도구가 같은 라벨 시작 조건 문법을 안내한다. */
+const START_LABEL_HELP = 'Start `issueLabel` matches an existing project label.';
+
 /** 워크플로우 도구 — 이슈 실행 3종(issue 앱)과 정의 3종(project 앱). */
 export function buildWorkflowTools(
   client: WorkflowToolClient & AssigneeResolverClient & Pick<MemberToolClient, 'getMember' | 'searchMembers'>,
@@ -317,8 +338,8 @@ export function buildWorkflowTools(
       app: 'issue',
       kind: 'read',
       description:
-        "Issue's workflow run: current node with instructions and assignees, outcomes you can pick (key to move by, display name; required outputs, comment, next assignee candidates), " +
-        'path so far, remaining nodes, and revision for move_issue_workflow.',
+        "Issue's workflow run: current node with instructions and assignees (empty until role member assigned), outcomes (key to move by, name; required outputs, comment, next assignee candidates), " +
+        'path, remaining nodes, revision for move_issue_workflow.',
       inputSchema: issueWorkflowInput,
       async handler(args) {
         const { issueKey } = issueWorkflowInput.parse(args);
@@ -394,7 +415,7 @@ export function buildWorkflowTools(
       kind: 'read',
       description:
         'Project workflows (rows flag start triggers); with name: draft YAML, problems, published YAML if different. ' +
-        'YAML `name` optional, ignored; triggers: no key = defaults, [] = never starts.',
+        'YAML `name` optional, ignored; triggers: no key = defaults, [] = never starts. ' + START_LABEL_HELP,
       inputSchema: getWorkflowInput,
       async handler(args) {
         const { projectKey, name } = getWorkflowInput.parse(args);
@@ -433,11 +454,18 @@ export function buildWorkflowTools(
       name: 'validate_workflow',
       app: 'project',
       kind: 'read',
-      description: 'Checks workflow YAML (incl. triggers) unsaved; ok=false on any ERROR.',
+      description: 'Checks workflow YAML (incl. triggers) unsaved; ok=false on any ERROR. ' + START_LABEL_HELP,
       inputSchema: validateWorkflowInput,
       async handler(args) {
-        const { projectKey, yaml } = validateWorkflowInput.parse(args);
-        const { problems } = await client.validateWorkflow(projectKey, yaml);
+        const { projectKey, name, yaml } = validateWorkflowInput.parse(args);
+        // 기존 워크플로우면 id 를 함께 보내 게시본이 가리킨 라벨 ID 로 판정하게 한다 — 웹 저장·게시와 같은 결과(WP-2186).
+        // update_workflow 와 같은 이름 찾기를 쓰고, 이름이 없거나 못 찾거나 모호하면 지금처럼 프로젝트만 보낸다(새 워크플로우 검사).
+        const target = name ?? yamlTopLevelName(yaml);
+        const found = target ? findWorkflowByName(await client.listWorkflows(projectKey), target) : null;
+        const { problems } =
+          found && found !== 'ambiguous'
+            ? await client.validateWorkflow(projectKey, yaml, found.id)
+            : await client.validateWorkflow(projectKey, yaml);
         return JSON.stringify({ ok: !hasError(problems), problems: formatProblems(problems) });
       },
     },
@@ -451,7 +479,7 @@ export function buildWorkflowTools(
       description:
         'Saves workflow YAML as draft by name; creates it if the name is new (not with expectedDraftUpdatedAt). publish: true publishes unless errors; ' +
         "publishing needs manage permission. expectedDraftUpdatedAt (get_workflow's draftUpdatedAt) avoids overwriting edits. " +
-        "YAML `name` is optional, ignored; the workflow name is its identity.",
+        "YAML `name` is optional, ignored; the workflow name is its identity. " + START_LABEL_HELP,
       inputSchema: updateWorkflowInput,
       async handler(args) {
         const { projectKey, name, yaml, publish, expectedDraftUpdatedAt } = updateWorkflowInput.parse(args);

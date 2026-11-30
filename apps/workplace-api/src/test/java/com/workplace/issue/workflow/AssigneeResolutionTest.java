@@ -609,6 +609,42 @@ class AssigneeResolutionTest {
         .containsEntry("candidates", "b,c");
   }
 
+  @Test
+  @DisplayName("시작: 유형·라벨 줄로 맞고 담당을 정할 수 없으면 빈 담당으로 시작한다")
+  void start_typeOrLabelRow_noCandidate_startsEmpty() {
+    WorkflowModel many = typeStartModel(List.of("b", "c"));
+    Resolution r = startByType(many, ids());
+    assertThat(r.violation()).isNull();
+    assertThat(r.assignees()).isEmpty();
+
+    WorkflowModel none = typeStartModel(List.of());
+    Resolution empty = startByType(none, ids());
+    assertThat(empty.violation()).isNull();
+    assertThat(empty.assignees()).isEmpty();
+
+    // ② 이슈 담당 ∩ Y 는 그대로 쓴다.
+    assertThat(startByType(many, ids(B)).assignees()).containsExactly(B);
+  }
+
+  /** start(issueType X) → t(y). */
+  private static WorkflowModel typeStartModel(List<String> y) {
+    return RunModels.model(
+        List.of(role("y", y.toArray(String[]::new))),
+        List.of(new WorkflowModel.Condition(null, null, null, null, "t", "X")),
+        start("start"),
+        task("t", "y", out("done", "end", null)),
+        end("end"));
+  }
+
+  /** 이슈 유형 X 로 시작 담당을 정한다. */
+  private static Resolution startByType(WorkflowModel model, Collection<Long> issueAssignees) {
+    RunRoleMembers m = members(model);
+    StartMatch match =
+        WorkflowRouting.start(model, issueAssignees, m, List.of("X"), Map.of()).orElseThrow();
+    Route route = WorkflowRouting.route(model, match.to(), match.matched(), Map.of(), m);
+    return AssigneeResolution.forStart(model, match, route, issueAssignees, m);
+  }
+
   /** start(assigneeRole x) → t(y). */
   private static WorkflowModel startModel(List<String> x, List<String> y) {
     return RunModels.model(

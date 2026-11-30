@@ -91,7 +91,8 @@ class WorkflowRoutingTest {
   @DisplayName("유형 줄은 이슈 유형 이름이 같으면 맞는다 — matched 는 빈 목록")
   void start_issueType_matches() {
     WorkflowModel m = typeStartModel(true);
-    Optional<StartMatch> r = WorkflowRouting.start(m, ids(), SPEC_MEMBERS_OF(m), List.of("버그"));
+    Optional<StartMatch> r =
+        WorkflowRouting.start(m, ids(), SPEC_MEMBERS_OF(m), List.of("버그"), Map.of());
     assertThat(r).isPresent();
     assertThat(r.get().to()).isEqualTo("b");
     assertThat(r.get().matched()).isEmpty();
@@ -107,9 +108,11 @@ class WorkflowRoutingTest {
             start("start"),
             task("a", "developer", out("go", "z", null)),
             end("z"));
-    assertThat(WorkflowRouting.start(m, ids(), SPEC_MEMBERS_OF(m), List.of("  bUG "))).isPresent();
-    assertThat(WorkflowRouting.start(m, ids(), SPEC_MEMBERS_OF(m), List.of("Task"))).isEmpty();
-    assertThat(WorkflowRouting.start(m, ids(), SPEC_MEMBERS_OF(m), null)).isEmpty();
+    assertThat(WorkflowRouting.start(m, ids(), SPEC_MEMBERS_OF(m), List.of("  bUG "), Map.of()))
+        .isPresent();
+    assertThat(WorkflowRouting.start(m, ids(), SPEC_MEMBERS_OF(m), List.of("Task"), Map.of()))
+        .isEmpty();
+    assertThat(WorkflowRouting.start(m, ids(), SPEC_MEMBERS_OF(m), null, Map.of())).isEmpty();
   }
 
   @Test
@@ -117,10 +120,11 @@ class WorkflowRoutingTest {
   void start_order_firstMatchWins() {
     WorkflowModel top = typeStartModel(true);
     RunRoleMembers members = SPEC_MEMBERS_OF(top);
-    assertThat(WorkflowRouting.start(top, ids(DEV1), members, List.of("버그")).get().to())
+    assertThat(WorkflowRouting.start(top, ids(DEV1), members, List.of("버그"), Map.of()).get().to())
         .isEqualTo("b");
     WorkflowModel bottom = typeStartModel(false);
-    assertThat(WorkflowRouting.start(bottom, ids(DEV1), members, List.of("버그")).get().to())
+    assertThat(
+            WorkflowRouting.start(bottom, ids(DEV1), members, List.of("버그"), Map.of()).get().to())
         .isEqualTo("a");
   }
 
@@ -128,7 +132,69 @@ class WorkflowRoutingTest {
   @DisplayName("유형도 담당도 맞지 않으면 빈 값")
   void start_noMatch_emptyForType() {
     WorkflowModel m = typeStartModel(true);
-    assertThat(WorkflowRouting.start(m, ids(LEAD), SPEC_MEMBERS_OF(m), List.of("작업"))).isEmpty();
+    assertThat(WorkflowRouting.start(m, ids(LEAD), SPEC_MEMBERS_OF(m), List.of("작업"), Map.of()))
+        .isEmpty();
+  }
+
+  @Test
+  @DisplayName("여러 라벨이 맞으면 라벨 이름의 대소문자·공백을 무시해 첫 시작 조건을 고른다")
+  void start_label_firstMatchWins() {
+    WorkflowModel model = labelStartModel();
+
+    assertThat(
+            WorkflowRouting.start(
+                model,
+                ids(DEV1),
+                SPEC_MEMBERS_OF(model),
+                List.of("BUG"),
+                Map.of(1L, " dev queue ", 2L, "AI Review")))
+        .contains(new StartMatch(0, "queue", List.of()));
+  }
+
+  @Test
+  @DisplayName("첫 라벨이 맞지 않으면 다음 라벨을 본다")
+  void start_label_fallsThroughToNextLabel() {
+    WorkflowModel model = labelStartModel();
+
+    assertThat(
+            WorkflowRouting.start(
+                model, ids(DEV1), SPEC_MEMBERS_OF(model), List.of("BUG"), Map.of(2L, "AI Review")))
+        .contains(new StartMatch(1, "review", List.of()));
+  }
+
+  @Test
+  @DisplayName("라벨이 맞지 않으면 기존 유형·담당 역할 조건을 순서대로 본다")
+  void start_label_fallsThroughToExistingConditions() {
+    WorkflowModel model = labelStartModel();
+    RunRoleMembers members = SPEC_MEMBERS_OF(model);
+
+    assertThat(WorkflowRouting.start(model, ids(DEV1), members, List.of("BUG"), Map.of()))
+        .contains(new StartMatch(2, "type", List.of()));
+    assertThat(
+            WorkflowRouting.start(model, ids(DEV1), members, List.of("TASK"), Map.of(3L, "Other")))
+        .contains(new StartMatch(3, "role", List.of(DEV1)));
+  }
+
+  @Test
+  @DisplayName("라벨·유형·담당 역할 어디에도 맞지 않으면 시작할 노드가 없다")
+  void start_label_noneMatch() {
+    WorkflowModel model = labelStartModel();
+
+    assertThat(
+            WorkflowRouting.start(
+                model, ids(), SPEC_MEMBERS_OF(model), List.of("TASK"), Map.of(3L, "Other")))
+        .isEmpty();
+  }
+
+  /** 라벨 두 줄 뒤에 기존 유형과 역할이 이어지는 시작 목록. */
+  private static WorkflowModel labelStartModel() {
+    return RunModels.model(
+        List.of(role("developer", "dev1@example.com")),
+        List.of(
+            new Condition(null, null, null, null, "queue", null, " Dev Queue ", 1L),
+            new Condition(null, null, null, null, "review", null, "AI Review", 2L),
+            new Condition(null, null, null, null, "type", "BUG"),
+            byRole("developer", "role")));
   }
 
   /** 모델의 역할 구성원 표 — dev1 만 활성. */
