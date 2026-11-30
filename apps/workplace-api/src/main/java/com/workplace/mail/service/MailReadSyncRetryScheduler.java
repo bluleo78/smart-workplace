@@ -1,9 +1,8 @@
 package com.workplace.mail.service;
 
-import com.workplace.global.tenant.TenantContext;
+import com.workplace.global.tenant.TenantScopedRunner;
 import com.workplace.mail.repository.EmailMessageRepository;
 import com.workplace.mail.repository.EmailMessageRepository.DueSeenPushAccount;
-import com.workplace.tenant.repository.TenantRepository;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,15 +20,15 @@ import org.springframework.stereotype.Component;
  * <p>ShedLock 은 배치 자체를 한 인스턴스에서만 돌게 할 뿐이다 — 다른 인스턴스의 이벤트 리스너는 여전히 같은 계정을 반영하려 할 수 있다. 계정 단위 순서 보장은
  * 디스패처의 DB 리스가 맡는다.
  *
- * <p>테넌트 순회는 {@link MailAutoSyncScheduler} 패턴을 따른다: RLS 없는 tenant 테이블로 테넌트를 열거하고, 테넌트마다 {@link
- * TenantContext} 를 세팅해 각 짧은 트랜잭션이 올바른 GUC 로 돈다. 원격 호출이 들어 있으므로 감싸는 트랜잭션을 두지 않는다(WP-215).
+ * <p>테넌트 순회는 {@link TenantScopedRunner#forEachActiveTenantWithoutTx} 가 맡는다(WP-2205): 활성 테넌트마다 테넌트
+ * 컨텍스트와 스케줄러 문장 제한 범위를 세워 각 짧은 트랜잭션이 올바른 GUC·문장 제한으로 돈다. 원격 호출이 들어 있으므로 감싸는 트랜잭션을 두지 않는다(WP-215).
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class MailReadSyncRetryScheduler {
 
-  private final TenantRepository tenantRepository;
+  private final TenantScopedRunner tenantRunner;
   private final EmailMessageRepository messageRepo;
   private final MailReadSyncDispatcher dispatcher;
 
@@ -42,32 +41,23 @@ public class MailReadSyncRetryScheduler {
 
   /** 전 활성 테넌트의 반영 대기 계정을 처리한다. 한 계정·테넌트의 실패가 나머지를 막지 않는다. */
   public void retryAllTenants() {
-    for (Long tenantId : tenantRepository.findActiveTenantIds()) {
-      try {
-        TenantContext.set(tenantId);
-        // 자체 @Transactional(readOnly=true) 가 TenantContext → GUC 주입
-        List<DueSeenPushAccount> accounts = messageRepo.findAccountsWithDueSeenPush();
-        for (DueSeenPushAccount a : accounts) {
-          try {
-            // 디스패처는 내부 짧은 트랜잭션마다 TenantContext 로 GUC 를 재주입하므로 컨텍스트를 살려 둔 채 호출한다
-            dispatcher.dispatchAccount(a.userId(), a.accountId());
-          } catch (Exception e) {
-            log.warn(
-                "읽음 역동기화 재시도 실패 — 건너뜀: tenantId={} accountId={} cause={}",
-                tenantId,
-                a.accountId(),
-                e.getClass().getSimpleName());
+    // 테넌트 조회 실패는 러너가 경고 후 다음 테넌트로 넘긴다(WP-2205)
+    tenantRunner.forEachActiveTenantWithoutTx(
+        tenantId -> {
+          // 자체 @Transactional(readOnly=true) 가 TenantContext → GUC 주입
+          List<DueSeenPushAccount> accounts = messageRepo.findAccountsWithDueSeenPush();
+          for (DueSeenPushAccount a : accounts) {
+            try {
+              // 디스패처는 내부 짧은 트랜잭션마다 TenantContext 로 GUC 를 재주입하므로 컨텍스트를 살려 둔 채 호출한다
+              dispatcher.dispatchAccount(a.userId(), a.accountId());
+            } catch (Exception e) {
+              log.warn(
+                  "읽음 역동기화 재시도 실패 — 건너뜀: tenantId={} accountId={} cause={}",
+                  tenantId,
+                  a.accountId(),
+                  e.getClass().getSimpleName());
+            }
           }
-        }
-      } catch (Exception e) {
-        log.warn(
-            "읽음 역동기화 재시도 테넌트 조회 실패 — 건너뜀: tenantId={} cause={}",
-            tenantId,
-            e.getClass().getSimpleName());
-      } finally {
-        // 스케줄러 스레드 재사용 시 컨텍스트 오염 방지
-        TenantContext.clear();
-      }
-    }
+        });
   }
 }

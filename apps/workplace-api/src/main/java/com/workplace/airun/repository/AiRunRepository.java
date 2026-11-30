@@ -227,10 +227,18 @@ public class AiRunRepository {
         .execute();
   }
 
-  /** started_at 이 {@code days} 일보다 오래된 행을 지운다(보존 기간 정리). 지운 건수를 돌려준다. */
-  public int deleteOlderThan(int days) {
+  /**
+   * started_at 이 {@code days} 일보다 오래된 행을 최대 {@code batch} 개 지운다(보존 기간 정리, WP-2205 — 묶음 반복은 호출자가
+   * 한다). 지운 건수를 돌려준다.
+   */
+  public int deleteOlderThan(int days, int batch) {
     return dsl.deleteFrom(AI_RUN)
-        .where(AI_RUN.STARTED_AT.lt(OffsetDateTime.now().minusDays(days)))
+        .where(
+            AI_RUN.ID.in(
+                DSL.select(AI_RUN.ID)
+                    .from(AI_RUN)
+                    .where(AI_RUN.STARTED_AT.lt(OffsetDateTime.now().minusDays(days)))
+                    .limit(batch)))
         .execute();
   }
 }

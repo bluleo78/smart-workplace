@@ -10,7 +10,6 @@ import com.workplace.auth.service.AssistantResolver;
 import com.workplace.auth.service.AssistantSpec;
 import com.workplace.global.config.SchedulerLockConfig;
 import com.workplace.global.outbound.AgentOutageGuard;
-import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.TenantScopedRunner;
 import com.workplace.global.util.AppWebLinks;
 import com.workplace.home.dto.PriorityItemRow;
@@ -187,24 +186,28 @@ public class PriorityClassificationScheduler {
             "ai-agent 불가 {}회 연속 — 이번 회차 남은 사용자는 분류 없이 끝난 항목만 정리",
             AgentOutageGuard.MAX_CONSECUTIVE_UNAVAILABLE);
       }
-      TenantContext.set(t.tenantId());
       try {
-        // 수집·정리 실패는 ai-agent 와 무관하다 — 연속 불가 횟수를 건드리지 않고 다음 사용자로(WP-1177 리뷰).
-        Candidates collected;
-        try {
-          collected = collectAndPrune(t.userId());
-        } catch (RuntimeException e) {
-          log.warn(
-              "우선순위 후보 수집·정리 실패 tenant={} user={} — 이전 결과 유지, 다음 사용자로 계속",
-              t.tenantId(),
-              t.userId(),
-              e);
-          continue;
-        }
-        if (collected == null || !classify) continue;
-        if (classifyAndStore(t.userId(), collected)) {
-          guard.recordResponse(); // 비서가 없어 agent 를 부르지 않은 사용자는 판단 근거가 아니다
-        }
+        // 테넌트와 문장 제한을 함께 세워 실행(WP-2205) — 람다 안 return 은 이전 continue 와 같다.
+        tenantRunner.runInSchedulerScope(
+            t.tenantId(),
+            () -> {
+              // 수집·정리 실패는 ai-agent 와 무관하다 — 연속 불가 횟수를 건드리지 않고 다음 사용자로(WP-1177 리뷰).
+              Candidates collected;
+              try {
+                collected = collectAndPrune(t.userId());
+              } catch (RuntimeException e) {
+                log.warn(
+                    "우선순위 후보 수집·정리 실패 tenant={} user={} — 이전 결과 유지, 다음 사용자로 계속",
+                    t.tenantId(),
+                    t.userId(),
+                    e);
+                return;
+              }
+              if (collected == null || !classify) return;
+              if (classifyAndStore(t.userId(), collected)) {
+                guard.recordResponse(); // 비서가 없어 agent 를 부르지 않은 사용자는 판단 근거가 아니다
+              }
+            });
       } catch (RuntimeException e) {
         if (e instanceof PriorityAiException ai && ai.isTransient()) {
           // 읽기 타임아웃도 여기 들어오므로 첫 실패에서 멈추지는 않는다(연속 횟수로 판단). 스택은 남기지 않는다.
@@ -219,8 +222,6 @@ public class PriorityClassificationScheduler {
           log.warn(
               "우선순위 분류 실패 tenant={} user={} — 이전 결과 유지, 다음 사용자로 계속", t.tenantId(), t.userId(), e);
         }
-      } finally {
-        TenantContext.clear();
       }
     }
   }

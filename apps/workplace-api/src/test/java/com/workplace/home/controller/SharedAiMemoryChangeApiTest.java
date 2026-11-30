@@ -456,7 +456,7 @@ class SharedAiMemoryChangeApiTest extends IntegrationTestBase {
             SharedMemorySnapshot.of(r),
             now.minusDays(89));
     // 테넌트 전체 삭제라 개수는 단언하지 않고 이 테스트가 넣은 행만 본다.
-    changes.deleteOlderThan(now.minusDays(90));
+    changes.deleteOlderThan(now.minusDays(90), 1000);
     assertThat(changes.find(old)).isEmpty();
     assertThat(changes.find(recent)).isPresent();
   }

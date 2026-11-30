@@ -122,7 +122,7 @@ public class HelpMetricRepositoryTest extends IntegrationTestBase {
   void deleteOlderThanKeepsBoundaryDay() {
     seed(OPEN, "/a", "", "", 1, 181);
     seed(OPEN, "/b", "", "", 1, 180);
-    assertThat(repo.deleteOlderThan(180)).isEqualTo(1);
+    assertThat(repo.deleteOlderThan(180, 1000)).isEqualTo(1);
     assertThat(repo.top(OPEN, 90, 100)).isEmpty(); // /b 는 남았지만 90일 창 밖
     assertThat(baseDsl.fetchCount(HELP_METRIC_DAILY)).isEqualTo(1);
   }

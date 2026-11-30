@@ -15,8 +15,10 @@ import com.workplace.mail.util.MessageIds;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -31,6 +33,7 @@ import org.springframework.stereotype.Repository;
  * <p>테넌트 내 (message_id, 공유 지문) 단위로 find-or-create 를 제공하고(WP-130), 후속 본문 적재(lazy)는 {@code claimBody}
  * 로 첫 적재자만 기록한다. 모든 메서드는 호출자가 테넌트 GUC 가 주입된 트랜잭션 내에서 실행해야 한다 — RLS WITH CHECK 위반 방지.
  */
+@Slf4j
 @Repository
 @RequiredArgsConstructor
 public class EmailContentRepository {
@@ -197,14 +200,29 @@ public class EmailContentRepository {
   }
 
   /**
-   * 현재 테넌트에서 어떤 email_message 도 참조하지 않는 content 를 모두 삭제한다(MailContentGcSweeper 주기 GC). 삭제 전에 딸린 추출
-   * 사본을 만료시킨다({@link #expireExtractCopiesOf}).
+   * 현재 테넌트에서 어떤 email_message 도 참조하지 않는 content 를 최대 {@code batch} 건 삭제한다(MailContentGcSweeper 주기
+   * GC). 삭제 전에 그 묶음에 딸린 추출 사본만 만료시킨다({@link #expireExtractCopiesOf}).
    *
-   * @return 삭제된 content 행 수
+   * <p>한 문장이 고아 전체를 훑어 지우면 고아가 밀렸을 때 스케줄러 문장 제한(30초)에 걸려 매 회차 실패하므로, 대상 id 를 묶음 크기로 먼저 모아 그 id 만
+   * 지운다(WP-2205). 모은 뒤 다시 참조된 content 는 삭제 조건에 고아 판정을 한 번 더 걸어 남긴다.
+   *
+   * @param batch 한 번에 지울 최대 건수(1 이상)
+   * @return 고른 수 — 다음 묶음 여부 판단용. 고른 뒤 다시 참조돼 남은 행이 있어도 고른 수가 {@code batch} 면 반복을 이어 가야 고아가 남았는데 일찍
+   *     멈추지 않는다. {@code batch} 미만이면 남은 고아가 없다고 보고 반복을 멈춘다. 실제 지운 수는 debug 로그로 남긴다
    */
-  public int deleteAllOrphans() {
-    expireExtractCopiesOf(isOrphan());
-    return dsl.deleteFrom(EMAIL_CONTENT).where(isOrphan()).execute();
+  public int deleteAllOrphans(int batch) {
+    List<Long> ids =
+        dsl.select(EMAIL_CONTENT.ID)
+            .from(EMAIL_CONTENT)
+            .where(isOrphan())
+            .limit(batch)
+            .fetch(EMAIL_CONTENT.ID);
+    if (ids.isEmpty()) return 0;
+    Condition target = EMAIL_CONTENT.ID.in(ids).and(isOrphan());
+    expireExtractCopiesOf(target);
+    int deleted = dsl.deleteFrom(EMAIL_CONTENT).where(target).execute();
+    log.debug("고아 email_content 묶음 처리 — 고른 {} 건 중 {} 건 삭제", ids.size(), deleted);
+    return ids.size();
   }
 
   /** 살아있는 envelope(email_message)가 참조하지 않는 content. */

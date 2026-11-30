@@ -18,11 +18,15 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  *
  * <p>주: 후속 Stage(RLS 테이블 도입)에서 @Primary 트랜잭션 매니저로 배선된다.
  *
- * <p>스케줄러 문장 제한(WP-2203): 현재 스레드에 {@link SchedulerStatementTimeout} 범위가 서 있으면 같은 커넥션에 {@code
- * statement_timeout} 도 트랜잭션-로컬로 건다. 범위는 {@link TenantScopedRunner#forEachActiveTenant}·{@link
- * TenantScopedRunner#forEachActiveTenantWithoutTx} 콜백 동안만 서므로, 그 콜백이 같은 스레드에서 여는 모든
- * 트랜잭션(REQUIRES_NEW 포함, 풀의 어느 커넥션이든)이 문장 하나당 상한을 받는다. {@link TenantScopedRunner#runForTenant}(영구
- * 삭제·AiRunRecorder 등)와 다른 스레드·비동기 실행기의 작업, 요청 스레드에는 걸리지 않는다. 트랜잭션-로컬이라 커밋·롤백 때 풀 커넥션에서 사라진다.
+ * <p>스케줄러 문장 제한(WP-2203·WP-2205): 현재 스레드에 {@link SchedulerStatementTimeout} 범위가 서 있으면 같은 커넥션에
+ * {@code statement_timeout} 도 트랜잭션-로컬로 건다. 범위를 세우는 입구는 {@link
+ * TenantScopedRunner#forEachActiveTenant}·{@link
+ * TenantScopedRunner#forEachActiveTenantWithoutTx}·{@link
+ * TenantScopedRunner#runInSchedulerScope}(테넌트마다 실행기에 넘긴 작업이 스스로 세우는 경우 포함)·{@link
+ * TenantScopedRunner#drainInBatches} 이고, 그 동안 같은 스레드에서 여는 모든 트랜잭션(REQUIRES_NEW 포함, 풀의 어느 커넥션이든)이 문장
+ * 하나당 상한을 받는다. {@link TenantScopedRunner#runForTenant}(영구 삭제·AiRunRecorder 등)와 {@link
+ * TenantScopedRunner#runOutsideStatementLimit} 은 범위 안에서 불려도 실행 동안 제한을 비워 제한 밖으로 돈다. 범위를 세우지 않은 다른
+ * 스레드·비동기 실행기의 작업과 요청 스레드에도 걸리지 않는다. 트랜잭션-로컬이라 커밋·롤백 때 풀 커넥션에서 사라진다.
  */
 public class TenantAwareTransactionManager extends DataSourceTransactionManager {
 

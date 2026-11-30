@@ -10,6 +10,7 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
 import org.jooq.JSONB;
+import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -36,10 +37,18 @@ public class AiCapacitySampleRepository {
         .execute();
   }
 
-  /** sampled_at 이 {@code days} 일보다 오래된 행을 지운다(보관 기간 정리). 지운 건수를 돌려준다. */
-  public int deleteOlderThan(int days) {
+  /**
+   * sampled_at 이 {@code days} 일보다 오래된 행을 최대 {@code batch} 개 지운다(보관 기간 정리, WP-2205 — 묶음 반복은 호출자가
+   * 한다). 지운 건수를 돌려준다.
+   */
+  public int deleteOlderThan(int days, int batch) {
     return dsl.deleteFrom(AI_CAPACITY_SAMPLE)
-        .where(AI_CAPACITY_SAMPLE.SAMPLED_AT.lt(OffsetDateTime.now().minusDays(days)))
+        .where(
+            AI_CAPACITY_SAMPLE.ID.in(
+                DSL.select(AI_CAPACITY_SAMPLE.ID)
+                    .from(AI_CAPACITY_SAMPLE)
+                    .where(AI_CAPACITY_SAMPLE.SAMPLED_AT.lt(OffsetDateTime.now().minusDays(days)))
+                    .limit(batch)))
         .execute();
   }
 

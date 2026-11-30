@@ -4,7 +4,6 @@ import com.workplace.airun.AiCallTimeouts;
 import com.workplace.airun.RoundDeadline;
 import com.workplace.auth.service.AssistantResolver;
 import com.workplace.global.outbound.AiAgentProperties;
-import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.TenantScopedRunner;
 import com.workplace.issue.outbound.IssueAiConfig;
 import com.workplace.wiki.report.ProjectReportGenerator.Outcome;
@@ -127,16 +126,16 @@ public class ProjectReportScheduler {
         break;
       }
       processed++;
-      TenantContext.set(t.tenantId());
       Outcome outcome;
       try {
-        outcome = generator.run(t.projectId(), OffsetDateTime.now(runClock));
+        // 테넌트와 문장 제한을 함께 세워 실행(WP-2205)
+        outcome =
+            tenantRunner.callInSchedulerScope(
+                t.tenantId(), () -> generator.run(t.projectId(), OffsetDateTime.now(runClock)));
       } catch (RuntimeException e) {
         log.warn(
             "프로젝트 리포트 실패 tenant={} projectId={}: {}", t.tenantId(), t.projectId(), e.toString());
         outcome = Outcome.FAILED;
-      } finally {
-        TenantContext.clear();
       }
       counts.merge(outcome, 1, Integer::sum);
     }

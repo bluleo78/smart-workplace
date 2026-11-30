@@ -9,6 +9,7 @@ import com.workplace.tenant.repository.TenantRepository;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
@@ -191,29 +192,30 @@ public class MailSendQueueScheduler {
     if (claimed.isEmpty()) {
       return true;
     }
-    // runForTenant 가 끝나며 컨텍스트를 비웠으므로 발송 동안 다시 세운다 — send 가 여는 트랜잭션마다 이 테넌트 GUC 가 주입된다.
-    TenantContext.set(tenantId);
-    List<Long> rest = List.of();
-    try {
-      for (int i = 0; i < claimed.size(); i++) {
-        // 예산이 지났으면 남은 행은 보내기 시작하지 않는다(아래에서 대기로 되돌린다).
-        if (pastDeadline(deadline)) {
-          rest = claimed.subList(i, claimed.size());
-          break;
-        }
-        Long id = claimed.get(i);
-        try {
-          sender.sendOne(id);
-        } catch (RuntimeException e) {
-          // sendOne 은 실패를 스스로 기록하지만, 그마저 새면 나머지 행까지 막지 않는다(이 행은 10분 뒤 멈춤 정리가 맡는다).
-          log.warn("[mail-queue] 대기 메일 발송 처리 실패 tenant={} draftId={}", tenantId, id, e);
-        }
-      }
-    } finally {
-      TenantContext.clear();
-    }
-    if (!rest.isEmpty()) {
-      releaseRest(tenantId, rest);
+    // runForTenant 가 끝나며 이전 값을 복원했으므로(여기선 비어 있음) 발송 동안 테넌트를 다시 세운다 — send 가 여는 트랜잭션마다 이
+    // 테넌트 GUC 가 주입된다. 발송 뒤 상태 기록이 끊기면 안 되므로 문장 제한 밖(WP-2205) — 30초 제한을 받으면 SMTP 로 이미 나간 뒤
+    // 상태 UPDATE 가 락 대기로 취소돼 SENDING 에 남는다. 그래서 테넌트만 세우는 TenantContext.runAs 로 연다(이전 값 복원).
+    AtomicReference<List<Long>> rest = new AtomicReference<>(List.of());
+    TenantContext.runAs(
+        tenantId,
+        () -> {
+          for (int i = 0; i < claimed.size(); i++) {
+            // 예산이 지났으면 남은 행은 보내기 시작하지 않는다(아래에서 대기로 되돌린다).
+            if (pastDeadline(deadline)) {
+              rest.set(claimed.subList(i, claimed.size()));
+              break;
+            }
+            Long id = claimed.get(i);
+            try {
+              sender.sendOne(id);
+            } catch (RuntimeException e) {
+              // sendOne 은 실패를 스스로 기록하지만, 그마저 새면 나머지 행까지 막지 않는다(이 행은 10분 뒤 멈춤 정리가 맡는다).
+              log.warn("[mail-queue] 대기 메일 발송 처리 실패 tenant={} draftId={}", tenantId, id, e);
+            }
+          }
+        });
+    if (!rest.get().isEmpty()) {
+      releaseRest(tenantId, rest.get());
     }
     return true;
   }

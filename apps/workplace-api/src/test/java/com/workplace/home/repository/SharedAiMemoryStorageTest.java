@@ -269,8 +269,8 @@ class SharedAiMemoryStorageTest extends IntegrationTestBase {
     assertThat(done.undoneBy()).isEqualTo(uid);
     assertThat(done.undoneAt()).isNotNull();
     // 2026-10-15 의 기록은 아주 먼 옛날 기준으로는 지워지지 않고, 이 기록만 지나는 시각 기준으로는 지워진다.
-    assertThat(changes.deleteOlderThan(t0.minusYears(100))).isZero();
-    assertThat(changes.deleteOlderThan(t0.plusSeconds(1))).isGreaterThanOrEqualTo(1);
+    assertThat(changes.deleteOlderThan(t0.minusYears(100), 1000)).isZero();
+    assertThat(changes.deleteOlderThan(t0.plusSeconds(1), 1000)).isGreaterThanOrEqualTo(1);
     assertThat(changes.find(id)).isEmpty();
   }
 

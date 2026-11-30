@@ -2,7 +2,6 @@ package com.workplace.help.service;
 
 import com.workplace.global.tenant.TenantScopedRunner;
 import com.workplace.help.repository.HelpMetricRepository;
-import java.util.concurrent.atomic.AtomicInteger;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
@@ -30,10 +29,10 @@ public class HelpMetricRetentionScheduler {
   @Scheduled(initialDelay = 300_000, fixedDelay = 86_400_000)
   @SchedulerLock(name = "HelpMetricRetentionScheduler.purge")
   public void purge() {
-    AtomicInteger deleted = new AtomicInteger();
-    tenantRunner.forEachActiveTenant(t -> deleted.addAndGet(repo.deleteOlderThan(RETENTION_DAYS)));
-    if (deleted.get() > 0) {
-      log.debug("도움말 측정 {}일 초과 {} 건 삭제", RETENTION_DAYS, deleted.get());
+    // 테넌트마다 묶음 단위로 새 트랜잭션에서 지워 한 문장이 문장 제한을 넘지 않게 한다(WP-2205).
+    int deleted = tenantRunner.drainInBatches(b -> repo.deleteOlderThan(RETENTION_DAYS, b));
+    if (deleted > 0) {
+      log.debug("도움말 측정 {}일 초과 {} 건 삭제", RETENTION_DAYS, deleted);
     }
   }
 }

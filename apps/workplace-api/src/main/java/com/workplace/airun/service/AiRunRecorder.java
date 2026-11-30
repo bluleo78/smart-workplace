@@ -46,8 +46,7 @@ public class AiRunRecorder {
 
   /**
    * API 안에서 한 건을 기록한다. TenantContext 가 있으면 그 테넌트, 없으면 {@code r.tenantId()} 로 저장한다. 예외는 잡아 WARN 로그만
-   * 남긴다. runForTenant 가 끝나며 TenantContext 를 지우므로, 호출자의 컨텍스트를 저장해 두었다가 반드시 되돌린다(기록이 본 작업의 테넌트 맥락을 깨지
-   * 않게).
+   * 남긴다. runForTenant 가 끝나며 TenantContext 의 이전 값을 복원하므로 기록이 본 작업의 테넌트 맥락을 깨지 않는다.
    */
   public void upsert(AiRunRecord r) {
     Long previous = TenantContext.get();
@@ -65,13 +64,6 @@ public class AiRunRecorder {
       tenantRunner.runForTenant(tenantId, t -> repository.upsert(r));
     } catch (Exception e) {
       log.warn("AI 처리 기록 저장 실패(무시): runId={}", r.runId(), e);
-    } finally {
-      // 호출자 맥락 복원 — 없었다면 비운 채로 둔다.
-      if (previous != null) {
-        TenantContext.set(previous);
-      } else {
-        TenantContext.clear();
-      }
     }
   }
 

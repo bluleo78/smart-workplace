@@ -983,7 +983,7 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
     try {
       TransactionTemplate tx = new TransactionTemplate(txManager);
       Optional<WikiBodyHistoryRepository.BaseRow> seen = tx.execute(s -> bodies.find(pageId, 1));
-      Integer deleted = tx.execute(s -> bodies.deleteExpired(Duration.ZERO));
+      Integer deleted = tx.execute(s -> bodies.deleteExpired(Duration.ZERO, 1000));
       assertThat(seen).isEmpty();
       assertThat(deleted).isZero();
     } finally {

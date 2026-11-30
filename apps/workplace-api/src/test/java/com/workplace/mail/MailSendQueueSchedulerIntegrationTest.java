@@ -47,6 +47,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 보낼 대기열 스케줄러(WP-1786) 통합 — 시각이 된 대기 행만 보내고(성공하면 임시보관 삭제·SENT 행), 실패하면 FAILED·알림, 10분 넘게 SENDING 에
@@ -68,6 +70,7 @@ class MailSendQueueSchedulerIntegrationTest extends ExternalClientMockedTestBase
   @Autowired NotificationService notificationService;
   @Autowired EncryptionService encryption;
   @Autowired GraphApiClient graphApiClient;
+  @Autowired PlatformTransactionManager txManager;
 
   /** 테넌트별로 만든 사용자 — 정리할 때 그 테넌트 GUC 로 지운다. */
   private final Map<Long, List<Long>> usersByTenant = new HashMap<>();
@@ -176,6 +179,31 @@ class MailSendQueueSchedulerIntegrationTest extends ExternalClientMockedTestBase
     assertThat(draftExists(1L, draftId)).isFalse();
     assertThat(sentSubjects(1L, acc)).containsExactly("보낼 메일");
     assertThat(notices(1L, me)).isEmpty();
+  }
+
+  /**
+   * WP-2205 코드 리뷰 — 발송 구간은 스케줄러 문장 제한 밖이다. 전송 중에 여는 트랜잭션의 {@code SHOW statement_timeout} 이 "0" 이어야
+   * 한다(제한 안이면 "30s"). 발송 뒤 상태 기록이 락 대기로 취소되면 메일은 나갔는데 SENDING 으로 남기 때문이다.
+   */
+  @Test
+  void 발송_구간의_트랜잭션은_문장_제한을_받지_않는다() {
+    long me = user(1L);
+    long acc = account(1L, me);
+    queuedDue(1L, me, acc, "제한 밖 발송");
+    List<String> seen = new ArrayList<>();
+    TransactionTemplate tx = new TransactionTemplate(txManager);
+    doAnswer(
+            inv -> {
+              seen.add(
+                  tx.execute(s -> dsl.fetchOne("SHOW statement_timeout").get(0, String.class)));
+              return null;
+            })
+        .when(graphApiClient)
+        .sendMail(any(), any());
+
+    scheduler.poll();
+
+    assertThat(seen).containsExactly("0");
   }
 
   @Test
@@ -410,8 +438,9 @@ class MailSendQueueSchedulerIntegrationTest extends ExternalClientMockedTestBase
     assertThat(sentSubjects(t2, acc2)).containsExactly("테넌트2 메일");
     assertThat(draftExists(1L, d1)).isFalse();
     assertThat(draftExists(t2, d2)).isFalse();
-    // 스케줄러 스레드에 테넌트 문맥을 남기지 않는다
-    assertThat(TenantContext.get()).isNull();
+    // 스케줄러는 부르기 전 테넌트 문맥으로 되돌려 놓는다(WP-2205) — 이 클래스의 @BeforeEach 가 1 을 세웠으니 1 로 돌아와야 하고,
+    // 문맥이 없는 실제 스케줄러 스레드에서는 아무것도 남기지 않는다.
+    assertThat(TenantContext.get()).isEqualTo(1L);
   }
 
   /** 두 작업을 같은 순간에 출발시켜(래치) 결과를 모은다. */

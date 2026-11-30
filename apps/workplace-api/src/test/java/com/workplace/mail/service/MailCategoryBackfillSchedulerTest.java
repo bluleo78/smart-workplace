@@ -63,6 +63,13 @@ class MailCategoryBackfillSchedulerTest {
             })
         .when(tenantRunner)
         .forEachActiveTenant(any());
+    // 범위 도우미는 목이라 아무것도 하지 않으므로 받은 작업을 그대로 실행한다(WP-2205).
+    doAnswer(
+            inv -> {
+              return ((java.util.function.Supplier<?>) inv.getArgument(1)).get();
+            })
+        .when(tenantRunner)
+        .callInSchedulerScope(anyLong(), any());
     when(accountRepo.findActiveForSync()).thenReturn(List.of(new ActiveAccount(11L, 101L)));
   }
 

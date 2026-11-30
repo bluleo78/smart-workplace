@@ -6,7 +6,6 @@ import com.workplace.airun.RoundDeadline;
 import com.workplace.auth.service.AssistantLimitGuard;
 import com.workplace.global.ai.TextEmbedder;
 import com.workplace.global.outbound.AgentOutageGuard;
-import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.TenantScopedRunner;
 import com.workplace.home.exception.MemoryCleanupAiException;
 import com.workplace.home.outbound.AiAgentMemoryCleanupClient;
@@ -189,9 +188,12 @@ public class AiMemoryCleanupScheduler {
             "메모리 정리 회차가 {}분을 넘김 — 남은 {}개 세션은 다음 회차에", RUN_BUDGET.toMinutes(), targets.size() - i);
         break;
       }
-      TenantContext.set(t.tenantId());
+      boolean calledBefore = agentCalled; // 람다 캡처용 사본
       try {
-        Outcome o = process(t, new SpaceBudget(lockDeadline, agentCalled));
+        // 테넌트와 문장 제한을 함께 세워 실행(WP-2205)
+        Outcome o =
+            tenantRunner.callInSchedulerScope(
+                t.tenantId(), () -> process(t, new SpaceBudget(lockDeadline, calledBefore)));
         if (o.calledAgent()) {
           guard.recordResponse();
           agentCalled = true;
@@ -216,8 +218,6 @@ public class AiMemoryCleanupScheduler {
               AgentOutageGuard.describe(e));
       } catch (RuntimeException e) {
         countFailure(t, e);
-      } finally {
-        TenantContext.clear();
       }
     }
     return marked;

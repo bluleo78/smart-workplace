@@ -28,7 +28,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Task10: refcount GC + orphan 스윕 통합 테스트.
  *
  * <p>핵심 시나리오: 두 envelope(envA, envB)가 동일 content 를 공유할 때 envA 삭제 → content 유지, envB(마지막) 삭제 →
- * content 삭제. 백스톱 sweeper 테스트: 고아 content 가 sweepTenant() 호출 후 삭제됨.
+ * content 삭제. 백스톱 sweeper 테스트: 고아 content 가 sweepAllTenants() 호출 후 삭제됨.
  *
  * <p>각 테스트는 GC 대상 데이터를 커밋(non-rollback)한 뒤 AfterEach 에서 전량 정리해 DB 를 깨끗하게 유지한다.
  */
@@ -359,7 +359,7 @@ class MailContentGcIntegrationTest extends IntegrationTestBase {
   // ================================================================
 
   /**
-   * 고아 email_content(envelope 참조 없음)는 sweepTenant() 호출 후 삭제된다.
+   * 고아 email_content(envelope 참조 없음)는 sweepAllTenants() 호출 후 삭제된다.
    *
    * <p>스윕 전 TenantContext.clear() 로 ambient GUC 를 초기화해 per-tenant 루프 GUC 주입이 올바르게 동작하는지 확인한다.
    */
@@ -381,10 +381,41 @@ class MailContentGcIntegrationTest extends IntegrationTestBase {
     long contentId = contentIdHolder[0];
     assertThat(contentExists(contentId)).as("스윕 전 고아 content 존재").isTrue();
 
-    // 스윕 실행 — sweepTenant 는 TenantContext 가 설정된 상태에서 직접 호출
-    // (sweepAllTenants 루프는 TenantContext 를 내부에서 set/clear 하므로 여기서는 직접 sweepTenant 호출)
-    new TransactionTemplate(txManager).executeWithoutResult(status -> gcSweeper.sweepTenant());
+    // 스윕 실행 — 러너가 테넌트마다 묶음 트랜잭션을 연다(WP-2205). 끝나면 이전 TenantContext 로 복원된다.
+    gcSweeper.sweepAllTenants();
 
     assertThat(contentExists(contentId)).as("스윕 후 고아 content 삭제").isFalse();
+  }
+
+  /** 묶음 지우기(WP-2205): 묶음 크기보다 많은 고아도 묶음 크기 미만이 나올 때까지 되풀이하면 한 회차에 다 지워진다 — 한 번에는 묶음 크기만큼만 지운다. */
+  @Test
+  void deleteAllOrphans_batched_deletesAllAcrossBatches() {
+    List<Long> seeded = new ArrayList<>();
+    new TransactionTemplate(txManager)
+        .executeWithoutResult(
+            status -> {
+              for (int i = 0; i < 5; i++) {
+                long cId =
+                    contentRepo.findOrCreate(
+                        TENANT_ID, msg("<gc-batch-" + i + "@corp>"), ContentSource.GRAPH);
+                seeded.add(cId);
+                contentIds.add(cId);
+              }
+            });
+
+    List<Integer> counts = new ArrayList<>();
+    int n;
+    do {
+      Integer deleted =
+          new TransactionTemplate(txManager).execute(status -> contentRepo.deleteAllOrphans(2));
+      n = deleted == null ? 0 : deleted;
+      counts.add(n);
+    } while (n >= 2);
+
+    assertThat(counts.get(0)).as("한 묶음은 묶음 크기만큼만 지운다").isEqualTo(2);
+    assertThat(counts.size()).as("여러 묶음에 걸쳐 지운다").isGreaterThanOrEqualTo(3);
+    for (long id : seeded) {
+      assertThat(contentExists(id)).as("묶음을 되풀이하면 고아가 모두 지워진다").isFalse();
+    }
   }
 }

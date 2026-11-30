@@ -4,9 +4,9 @@ import static com.workplace.jooq.Tables.CONTENT_ATTACHMENT;
 import static com.workplace.jooq.Tables.MAIL_ATTACHMENT_BLOB;
 
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.global.tenant.TenantScopedRunner;
 import com.workplace.mail.api.MailBlobConditions;
 import com.workplace.mail.repository.MailAttachmentPreviewRepository;
-import com.workplace.tenant.repository.TenantRepository;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -58,7 +58,7 @@ public class MailAttachmentBlobGcSweeper {
   /** TTL 만료·refcount-0 blob 을 담는 내부 레코드. */
   record BlobRow(long id, String fileRef) {}
 
-  private final TenantRepository tenantRepository;
+  private final TenantScopedRunner tenantRunner;
   private final DSLContext dsl;
   private final TransactionTemplate txTemplate;
   private final MailAttachmentBlobStore blobStore;
@@ -66,13 +66,13 @@ public class MailAttachmentBlobGcSweeper {
   private final long ttlDays;
 
   public MailAttachmentBlobGcSweeper(
-      TenantRepository tenantRepository,
+      TenantScopedRunner tenantRunner,
       DSLContext dsl,
       PlatformTransactionManager txManager,
       MailAttachmentBlobStore blobStore,
       MailAttachmentPreviewRepository previewRepo,
       @Value("${workplace.storage.mail.ttl-days:7}") long ttlDays) {
-    this.tenantRepository = tenantRepository;
+    this.tenantRunner = tenantRunner;
     this.dsl = dsl;
     // @Primary TenantAwareTransactionManager 사용 — 트랜잭션 진입 시 GUC 주입
     this.txTemplate = new TransactionTemplate(txManager);
@@ -91,23 +91,14 @@ public class MailAttachmentBlobGcSweeper {
   /**
    * 모든 활성 테넌트를 순회하며 TTL 만료·refcount-0 blob 을 퇴거한다.
    *
-   * <p>테스트에서 직접 호출하는 진입점. 각 테넌트마다 {@link TenantContext}를 세팅해 트랜잭션 시작 시 {@code
-   * TenantAwareTransactionManager}가 GUC 를 주입하도록 한다.
+   * <p>테스트에서 직접 호출하는 진입점. 각 테넌트마다 {@link TenantScopedRunner} 가 {@link TenantContext} 와 문장 제한 범위를 세워
+   * 트랜잭션 시작 시 {@code TenantAwareTransactionManager} 가 GUC 를 주입하도록 한다.
    */
   public void sweepAllTenants() {
-    List<Long> tenantIds = tenantRepository.findActiveTenantIds();
-    log.debug("첨부 blob GC 스윕 시작 — 활성 테넌트 {}개", tenantIds.size());
+    log.debug("첨부 blob GC 스윕 시작");
 
-    for (Long tenantId : tenantIds) {
-      try {
-        TenantContext.set(tenantId);
-        sweepTenant();
-      } catch (Exception e) {
-        log.warn("테넌트 {} 첨부 blob GC 스윕 실패 — 건너뜀", tenantId, e);
-      } finally {
-        TenantContext.clear();
-      }
-    }
+    // 테넌트 컨텍스트·문장 제한 범위·실패 격리는 러너가 맡는다(WP-2205). 테넌트마다 트랜잭션은 sweepTenant 가 연다.
+    tenantRunner.forEachActiveTenantWithoutTx(tenantId -> sweepTenant());
 
     log.debug("첨부 blob GC 스윕 완료");
   }
@@ -118,19 +109,49 @@ public class MailAttachmentBlobGcSweeper {
    * <p>순서:
    *
    * <ol>
-   *   <li>삭제 대상(doomed) 수집 — TTL 초과 OR refcount-0 (트랜잭션).
+   *   <li>삭제 대상(doomed) 수집 — TTL 초과 OR refcount-0 (트랜잭션, 묶음 크기만큼).
    *   <li>DB 행 id 로 삭제 (트랜잭션).
-   *   <li>디스크 파일 삭제 (커밋 후 best-effort).
+   *   <li>디스크 파일 삭제 (커밋 후 best-effort). 1~3 을 모은 수가 묶음 크기 미만이 될 때까지 되풀이한다(WP-2205).
    *   <li>orphan-file 백스톱 스윕.
    *   <li>참조가 0 인 미리보기(WP-432) 행 삭제와 파일 삭제(같은 트랜잭션 — 행 잠금을 쥔 채).
    * </ol>
    */
   public void sweepTenant() {
+    sweepTenant(tenantRunner.retentionBatchSize());
+  }
+
+  /**
+   * {@link #sweepTenant()} 의 묶음 크기 지정판(테스트용). 1·2·3 단계를 묶음 크기만큼씩, 모은 수가 묶음 크기 미만이 될 때까지 되풀이한다 — 대상이
+   * 밀려도 한 문장이 스케줄러 문장 제한(30초)에 걸리지 않게(WP-2205). 묶음마다 짧은 트랜잭션·커밋 뒤 파일 삭제 규칙은 그대로다.
+   */
+  void sweepTenant(int batchSize) {
     Long tenantId = TenantContext.get();
     OffsetDateTime cutoff = OffsetDateTime.now().minusDays(ttlDays);
 
+    // 묶음 크기 검증·반복은 러너 도우미가 한다(1 미만이면 거부).
+    int total = TenantScopedRunner.drain(batchSize, size -> evictBatch(cutoff, size));
+
+    if (total > 0) {
+      log.info("테넌트 {} 첨부 blob {} 건 evict(TTL/refcount-0)", tenantId, total);
+    }
+
+    // 4) orphan-file 백스톱: 디스크 파일 중 DB 행 없는 것 정리.
+    sweepOrphanFiles(tenantId);
+
+    // 5) 미리보기 refcount-0 정리.
+    sweepUnreferencedPreviews(tenantId);
+  }
+
+  /**
+   * 한 묶음(최대 {@code limit} 건)의 TTL 만료·refcount-0 blob 을 퇴거한다 — 1) 대상 수집(트랜잭션) 2) DB 행 삭제(트랜잭션) 3) 커밋
+   * 뒤 디스크 파일 삭제(best-effort).
+   *
+   * @return 이 묶음에서 모은 대상 수 — {@code limit} 미만이면 남은 대상이 없다
+   */
+  private int evictBatch(OffsetDateTime cutoff, int limit) {
     // 1) 삭제 대상 blob(id, file_ref) 수집 — TTL 초과(로컬 보낸 메일 사본 제외, WP-574) OR refcount-0.
     //    로컬 보낸 메일 판별은 사용량 집계(drive 쿼터)와 같은 MailBlobConditions.localSent() 를 쓴다.
+    //    묶음 크기로 잘라 한 문장이 문장 제한 안에 끝나게 한다(WP-2205).
     List<BlobRow> doomed =
         txTemplate.execute(
             status ->
@@ -148,12 +169,11 @@ public class MailAttachmentBlobGcSweeper {
                                         .where(
                                             CONTENT_ATTACHMENT.CONTENT_HASH.eq(
                                                 MAIL_ATTACHMENT_BLOB.CONTENT_HASH)))))
+                    .limit(limit)
                     .fetch(r -> new BlobRow(r.value1(), r.value2())));
 
     if (doomed == null || doomed.isEmpty()) {
-      sweepOrphanFiles(tenantId);
-      sweepUnreferencedPreviews(tenantId);
-      return;
+      return 0;
     }
 
     // 2) DB 행 삭제(tx).
@@ -169,13 +189,7 @@ public class MailAttachmentBlobGcSweeper {
         log.warn("첨부 blob 파일 삭제 실패(best-effort) — fileRef={}", b.fileRef(), e);
       }
     }
-    log.info("테넌트 {} 첨부 blob {} 건 evict(TTL/refcount-0)", tenantId, doomed.size());
-
-    // 4) orphan-file 백스톱: 디스크 파일 중 DB 행 없는 것 정리.
-    sweepOrphanFiles(tenantId);
-
-    // 5) 미리보기 refcount-0 정리.
-    sweepUnreferencedPreviews(tenantId);
+    return doomed.size();
   }
 
   /**
