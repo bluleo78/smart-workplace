@@ -19,14 +19,16 @@ import { useUpdateIssueAssignees } from '../../../hooks/queries/useUpdateIssueAs
 import { assigneeCandidates } from '../../../lib/assigneeCandidates';
 import { toSummary } from '../../../lib/issueRowMenu';
 import { displayNameWithStatus, isInactiveUser } from '../../../lib/userStatus';
-import { assignHint, isWorkflowEnabledProject, useAssignPreview } from '../../../lib/workflow';
+import { assignHint, hasAssignedStartWorkflow, useAssignPreview } from '../../../lib/workflow';
 import { useProjectWorkflows } from '../../../lib/workflows';
 import type { UserSummary } from '../../../types/user';
 
 /**
  * 담당 미리보기 안내 줄(WP-2120) — 지금 고른 집합이 워크플로우를 시작하면 「▶」, 새로 더한 AI 가 시작 조건에 안 맞으면 「⚠」.
- * 팝오버 내용 안에만 있어 열렸을 때만 묻는다. 워크플로우를 켠 프로젝트이고 새로 더한 사람이 있을 때만 묻고,
+ * 팝오버 내용 안에만 있어 열렸을 때만 묻는다. 담당 지정 트리거가 있는 켜진 워크플로우가 있고 새로 더한 사람이 있을 때만 묻고,
  * 미리보기가 실패하면 줄만 없다(저장은 그대로 된다).
+ * WP-2182 리뷰 후속 — 기준은 IssueWorkflowCard 와 같은 hasAssignedStartWorkflow 다. 켜진 정의가 라벨 추가 등 다른 트리거만 가지면
+ * 서버는 담당 지정으로 시작하지 않고 AI 를 그대로 깨우므로, 「AI 는 이 할당으로 일하지 않아요」 경고는 틀린 말이 된다.
  */
 function AssignStartHint({
   issueId,
@@ -43,7 +45,7 @@ function AssignStartHint({
   addedAgents: { username: string; name: string }[];
 }) {
   const wfList = useProjectWorkflows(projectId);
-  const enabled = isWorkflowEnabledProject(wfList.data) && hasAdded && selected.length > 0;
+  const enabled = hasAssignedStartWorkflow(wfList.data) && hasAdded && selected.length > 0;
   const preview = useAssignPreview(issueId, selected, enabled);
   const hint = enabled ? assignHint(preview.data, addedAgents) : null;
   if (!hint) return null;
@@ -78,7 +80,7 @@ export function AssigneePickerPopover({
    * 이름(카드 단추)만 그 위에서 포인터를 받는다 — 단추 안에 단추를 둘 수 없어서다. 끄면 지금처럼 필드 전체가 한 단추.
    */
   personCard?: boolean;
-  /** 이슈·프로젝트 숫자 id(WP-1989) — 둘 다 있고 워크플로우가 켜진 프로젝트면 담당 미리보기 안내 줄(WP-2120)을 보인다. */
+  /** 이슈·프로젝트 숫자 id(WP-1989) — 둘 다 있고 담당 지정으로 시작될 수 있는 워크플로우가 켜져 있으면 담당 미리보기 안내 줄(WP-2120)을 보인다. */
   issueId?: number;
   projectId?: number;
   /** 닫힌(완료·취소) 이슈면 안내 줄을 보이지 않는다 — 서버도 닫힌 이슈에서는 시작하지 않는다. */

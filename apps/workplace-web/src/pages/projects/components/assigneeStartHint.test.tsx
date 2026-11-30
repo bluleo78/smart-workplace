@@ -9,7 +9,7 @@ import { renderScreen } from '@/test/renderScreen'
 import { AssigneePickerPopover } from './AssigneePickerPopover'
 
 const API = '/api/v1'
-const list = [{ id: 5, name: '데모 개발', enabled: true, activeVersionNo: 7, draftChanged: false }]
+const list = [{ id: 5, name: '데모 개발', enabled: true, activeVersionNo: 7, draftChanged: false, assignedStart: true }]
 const members = [
   { userId: 1, username: 'me', name: '나', kind: 'HUMAN', isActive: true, role: 'MEMBER' },
   { userId: 3, username: 'developer14@iacloud.kr', name: '개발AI', kind: 'AGENT', isActive: true, role: 'MEMBER' },
@@ -120,6 +120,20 @@ describe('담당 팝오버 시작 안내', () => {
 
   test('assigneePopover_disabledProject_doesNotAskPreview', async () => {
     const { user, previews } = setup({ wfList: [] })
+    await user.click(await screen.findByTestId('assignee-picker-trigger'))
+    await user.click(await screen.findByRole('checkbox', { name: '개발AI' }))
+    await new Promise((r) => setTimeout(r, 100))
+    expect(previews).toEqual([])
+    expect(screen.queryByTestId('assign-start-hint')).not.toBeInTheDocument()
+  })
+
+  // WP-2182 리뷰 후속 — 켜진 정의가 있어도 담당 지정 트리거가 없으면(라벨 추가만 등) 서버는 담당 지정으로 시작하지 않고 AI 를 깨운다.
+  // 그래서 「AI 는 이 할당으로 일하지 않아요」 경고를 띄우지 않고 미리보기도 묻지 않는다.
+  test('assigneePopover_noAssignedStartWorkflow_doesNotAskPreview', async () => {
+    const { user, previews } = setup({
+      wfList: [{ ...list[0], assignedStart: false }],
+      preview: { start: null, blocked: null, active: false, startRoles: ['developer'] },
+    })
     await user.click(await screen.findByTestId('assignee-picker-trigger'))
     await user.click(await screen.findByRole('checkbox', { name: '개발AI' }))
     await new Promise((r) => setTimeout(r, 100))

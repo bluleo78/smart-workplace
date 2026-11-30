@@ -4,6 +4,7 @@ import static com.workplace.global.realtime.ResourceChangedEvent.OP_CREATED;
 import static com.workplace.global.realtime.ResourceChangedEvent.OP_DELETED;
 import static com.workplace.global.realtime.ResourceChangedEvent.OP_UPDATED;
 
+import com.workplace.issue.domain.IssueTypeNames;
 import com.workplace.issue.dto.CreateIssueTypeRequest;
 import com.workplace.issue.dto.IssueTypeIcon;
 import com.workplace.issue.dto.IssueTypeResponse;
@@ -38,33 +39,9 @@ public class IssueTypeService {
   private final ProjectAccessGuard accessGuard;
   private final ProjectChangeNotifier changeNotifier;
 
-  /**
-   * 시스템 유형 코드 → 화면 이름(웹 {@code lib/issueTypeLabels.ts} 와 같은 표). 유형 고르기·필터는 시스템 유형을 이 이름으로 그리므로, 새
-   * 유형 이름이 코드나 이 이름과 겹치면 같은 「버그」가 두 번 보였다(WP-614).
-   */
-  static final Map<String, String> SYSTEM_TYPE_LABELS =
-      Map.of(
-          "TASK", "태스크",
-          "BUG", "버그",
-          "STORY", "스토리",
-          "CHORE", "기타",
-          "SUBTASK", "하위 태스크",
-          "EPIC", "에픽");
-
-  /**
-   * 유형 하나가 불리는 이름들 — 저장 이름, 시스템 유형이면 화면 이름(「버그」)까지(WP-2182). 워크플로우 YAML 은 사람이 화면에서 본 이름으로 적으므로 시작
-   * 단계 유형 조건·트리거 어휘 검사가 저장 코드(BUG)와 화면 이름 둘 다로 비교하게 한다.
-   *
-   * @param storedName 유형 테이블의 이름(시스템 유형은 코드)
-   */
-  public static List<String> namesOf(String storedName) {
-    String label = SYSTEM_TYPE_LABELS.get(storedName);
-    return label == null ? List.of(storedName) : List.of(storedName, label);
-  }
-
-  /** 화면 이름 → 시스템 유형 코드(SYSTEM_TYPE_LABELS 의 역표). */
+  /** 화면 이름 → 시스템 유형 코드({@link IssueTypeNames#SYSTEM_TYPE_LABELS} 의 역표). */
   private static final Map<String, String> SYSTEM_TYPE_CODES_BY_LABEL =
-      SYSTEM_TYPE_LABELS.entrySet().stream()
+      IssueTypeNames.SYSTEM_TYPE_LABELS.entrySet().stream()
           .collect(Collectors.toUnmodifiableMap(Map.Entry::getValue, Map.Entry::getKey));
 
   /**
@@ -176,7 +153,7 @@ public class IssueTypeService {
   private void assertNameDistinct(Long projectId, String name, Long excludeId) {
     String key = nameKey(name);
     boolean clash =
-        SYSTEM_TYPE_LABELS.entrySet().stream()
+        IssueTypeNames.SYSTEM_TYPE_LABELS.entrySet().stream()
                 .anyMatch(e -> key.equals(nameKey(e.getKey())) || key.equals(nameKey(e.getValue())))
             || repo.findByProject(projectId).stream()
                 .anyMatch(t -> !t.id().equals(excludeId) && key.equals(nameKey(t.name())));

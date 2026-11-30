@@ -3,6 +3,7 @@ package com.workplace.issue.workflow;
 import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.AUDIT_LOG;
 import static com.workplace.jooq.Tables.ISSUE;
+import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_LABEL;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static com.workplace.jooq.Tables.LABEL;
@@ -37,12 +38,15 @@ import com.workplace.support.AsyncPools;
 import com.workplace.support.IntegrationTestBase;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -54,6 +58,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
@@ -236,6 +241,10 @@ class WorkflowTriggerTest extends IntegrationTestBase {
     assertThat(entered).hasSize(1);
     assertThat(entered.getFirst().nodeKey()).isEqualTo("work");
     assertThat(entered.getFirst().alreadyNotifiedIds()).containsExactly(s.memberId());
+    // WP-2182 코드 리뷰 수정 — 담당 지정이 같은 트랜잭션에서 시작했으니(실행이 이미 있음) 생성 사건은 미룬 깨우기를 싣지 않는다.
+    assertThat(events.stream(IssueCreatedEvent.class).filter(e -> e.issueId() == issue))
+        .singleElement()
+        .satisfies(e -> assertThat(e.wakeDeferred()).isFalse());
   }
 
   @Test
@@ -339,6 +348,111 @@ class WorkflowTriggerTest extends IntegrationTestBase {
                 .filter(e -> e.issueId() == issue && !e.added().isEmpty()))
         .singleElement()
         .satisfies(e -> assertThat(e.wakeAgent()).isFalse());
+    assertThat(agentWorkStates(issue, agentId)).containsExactly("SUBMITTED");
+    assertThat(output.getAll()).contains("미룬 AI 깨우기 1 명");
+  }
+
+  @Test
+  @DisplayName(
+      "생성 때 깨우기를 미뤘는데 커밋 뒤 그 정의가 꺼져 실행을 만들지 못하면, 고르기를 다시 보지 않고 미룬 깨우기를 돌려준다(WP-2182 리뷰 후속)")
+  void wakeDeferred_definitionDisabledBeforeWorker_stillWakes(CapturedOutput output) {
+    agentId = externalAgentOnSeedIssue("trigger-defer-ai");
+    long def = enable(def("- { on: issueCreated }", typeStart()));
+    // 생성 경로는 이 정의를 보고 깨우기를 미뤘다 — 그 뒤(워커가 돌기 전) 정의를 껐다.
+    callInTenant(
+        1L,
+        () -> definitionService.update(def, new UpdateWorkflowRequest(false, null), s.ownerId()));
+
+    publishCreated(true);
+
+    assertThat(runCount(s.issueId())).isZero();
+    assertThat(agentWorkStates(s.issueId(), agentId)).containsExactly("SUBMITTED");
+    assertThat(output.getAll()).contains("미룬 AI 깨우기 1 명");
+  }
+
+  @Test
+  @DisplayName("깨우기를 미루지 않은 생성 사건은 실행이 없어도 깨우기를 다시 보내지 않는다(WP-2182 리뷰 후속 — 대조)")
+  void notDeferred_noRun_doesNotWakeAgain() {
+    agentId = externalAgentOnSeedIssue("trigger-nodefer-ai");
+
+    publishCreated(false);
+
+    assertThat(runCount(s.issueId())).isZero();
+    assertThat(agentWorkStates(s.issueId(), agentId)).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "생성 뒤 라벨 추가가 시작한 실행이 미룬 깨우기 전에 끝났으면 다시 깨우지 않는다 — 활성 실행만 보면 두 번 깨운다(WP-2182 코드 리뷰 수정)")
+  void wakeDeferred_runStartedAndEndedSinceCreate_doesNotWakeAgain(CapturedOutput output) {
+    Instant createdAt = Instant.now().minusSeconds(5);
+    long issue = createIssue(null, List.of(), List.of());
+    agentId = externalAgentMember("trigger-ended-ai");
+    assignDirectly(issue, agentId);
+    // 생성 뒤 다른 사건(라벨 추가)이 실행을 만들었다 — 그 노드 진입이 이미 깨웠다고 본다.
+    enable(def("- { on: labelAdded, label: AI }", typeStart()));
+    putLabels(issue, List.of(aiLabel), s.ownerId());
+    assertThat(runCount(issue)).isEqualTo(1);
+    // 그 실행이 미룬 깨우기가 돌기 전에 끝났다(취소) — 이제 활성 실행은 없다.
+    callInTenant(
+        1L,
+        () ->
+            baseDsl
+                .update(WORKFLOW_RUN)
+                .set(WORKFLOW_RUN.STATUS, "CANCELED")
+                .set(WORKFLOW_RUN.ENDED_AT, OffsetDateTime.now())
+                .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+                .execute());
+
+    // 늦게 도착한 생성 사건(깨우기를 미뤘음) — 이슈 생성 트리거 정의가 없어 실행을 만들지 못한다.
+    publishCreated(issue, true, createdAt);
+
+    assertThat(agentWorkStates(issue, agentId)).isEmpty();
+    assertThat(output.getAll()).doesNotContain("미룬 AI 깨우기");
+  }
+
+  @Test
+  @DisplayName("실제 생성 경로 — 이슈 생성 트리거를 보고 미룬 깨우기를 사건에 싣고, 워커 전에 정의를 끄면 깨우기가 돌아온다(WP-2182 코드 리뷰 수정)")
+  void createPath_deferredByIssueCreatedTrigger_definitionDisabledBeforeWorker_wakes(
+      CapturedOutput output) throws InterruptedException {
+    agentId = externalAgentMember("trigger-path-ai");
+    String yaml =
+        """
+        schema: genia/workflow@1
+        name: 생성 경로
+        roles:
+          bot: { members: ["%s"] }
+        triggers:
+          - { on: issueCreated }
+        nodes:
+          start: { type: start }
+          work: { type: agent_task, role: bot, instructions: 작업, outcomes: { done: { to: end } } }
+          end: { type: end }
+        start:
+          - { when: { issueType: TASK }, to: work }
+        """
+            .formatted(username(agentId));
+    long def = enable(yaml);
+    events.clear();
+
+    long issue;
+    Runnable resume = pauseTriggerExecutor();
+    try {
+      issue = createIssueWithoutAwait(List.of(agentId));
+      // 커밋은 끝났고 트리거 일은 큐에서 기다린다 — 그 사이 정의를 끈다.
+      callInTenant(
+          1L,
+          () -> definitionService.update(def, new UpdateWorkflowRequest(false, null), s.ownerId()));
+    } finally {
+      resume.run();
+    }
+    AsyncPools.awaitIdle(triggerExecutor);
+
+    // 생성 경로(IssueService.finishCreate)는 이슈 생성 트리거를 보고 깨우기를 미뤘고 그 판정을 사건에 실었다.
+    assertThat(events.stream(IssueCreatedEvent.class).filter(e -> e.issueId() == issue))
+        .singleElement()
+        .satisfies(e -> assertThat(e.wakeDeferred()).isTrue());
+    assertThat(runCount(issue)).isZero();
     assertThat(agentWorkStates(issue, agentId)).containsExactly("SUBMITTED");
     assertThat(output.getAll()).contains("미룬 AI 깨우기 1 명");
   }
@@ -576,7 +690,8 @@ class WorkflowTriggerTest extends IntegrationTestBase {
                   "MID",
                   reporter,
                   List.of(),
-                  Instant.now()));
+                  Instant.now(),
+                  false));
           return null;
         });
     AsyncPools.awaitIdle(triggerExecutor);
@@ -596,6 +711,67 @@ class WorkflowTriggerTest extends IntegrationTestBase {
   }
 
   // ───────────────────────── 도우미 ─────────────────────────
+
+  /** 외부 실행 AI 구성원을 만들어 시드 이슈의 담당으로 넣는다(생성 경로를 거치지 않아 「시작 전」 작업·깨우기는 없다). */
+  private Long externalAgentOnSeedIssue(String name) {
+    Long id = externalAgentMember(name);
+    assignDirectly(s.issueId(), id);
+    return id;
+  }
+
+  /** 외부 실행(EXTERNAL) AI 사용자를 만들어 프로젝트 구성원으로 넣는다. */
+  private Long externalAgentMember(String name) {
+    return callInTenant(
+        1L,
+        () -> {
+          Long id = createAgentUserWithMembership(name);
+          baseDsl.update(USER).set(USER.AGENT_RUNTIME, "EXTERNAL").where(USER.ID.eq(id)).execute();
+          projectService.addMember(s.ownerId(), s.projectKey(), new AddMemberRequest(id, "MEMBER"));
+          return id;
+        });
+  }
+
+  /** 담당 행만 직접 넣는다 — 담당 변경 사건·「시작 전」 작업·깨우기 없이. */
+  private void assignDirectly(long issue, long userId) {
+    callInTenant(
+        1L,
+        () ->
+            baseDsl
+                .insertInto(ISSUE_ASSIGNEE)
+                .set(ISSUE_ASSIGNEE.ISSUE_ID, issue)
+                .set(ISSUE_ASSIGNEE.USER_ID, userId)
+                .set(ISSUE_ASSIGNEE.ASSIGNED_BY, s.ownerId())
+                .execute());
+  }
+
+  /** 시드 이슈의 생성 사건을 낸다 — 담당은 agentId, 깨우기를 미뤘는지는 인자로. 커밋 뒤 트리거 워커가 끝날 때까지 기다린다. */
+  private void publishCreated(boolean wakeDeferred) {
+    publishCreated(s.issueId(), wakeDeferred, Instant.now());
+  }
+
+  /** {@link #publishCreated(boolean)} 를 주어진 이슈·생성 시각으로. */
+  private void publishCreated(long issue, boolean wakeDeferred, Instant occurredAt) {
+    UserSummary owner = new UserSummary(s.ownerId(), username(s.ownerId()), "o", "HUMAN");
+    UserSummary agent = new UserSummary(agentId, username(agentId), "a", "AGENT");
+    callInTenant(
+        1L,
+        () -> {
+          publisher.publishEvent(
+              new IssueCreatedEvent(
+                  issue,
+                  s.projectKey(),
+                  s.projectKey() + "-" + number(issue),
+                  "트리거 이슈",
+                  "TODO",
+                  "MID",
+                  owner,
+                  List.of(agent),
+                  occurredAt,
+                  wakeDeferred));
+          return null;
+        });
+    AsyncPools.awaitIdle(triggerExecutor);
+  }
 
   /** 유형이 버그이거나 TASK 면 work 로 가는 시작 단계. */
   private static String typeStart() {
@@ -674,6 +850,41 @@ class WorkflowTriggerTest extends IntegrationTestBase {
     return created.get("id").asLong();
   }
 
+  /** owner 가 REST 로 TASK 이슈를 만들되 트리거 실행기를 기다리지 않는다(실행기를 멈춰 둔 시험용). */
+  private long createIssueWithoutAwait(List<Long> assigneeIds) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("title", "트리거 이슈");
+    body.put("labelIds", List.of());
+    body.put("assigneeIds", assigneeIds);
+    JsonNode created =
+        send(post(API + "/projects/" + s.projectKey() + "/issues"), body, s.ownerId(), false);
+    return created.get("id").asLong();
+  }
+
+  /**
+   * 트리거 실행기의 일꾼을 모두 붙잡아 둔다 — 돌려받은 것을 부르면 놓아준다. 그동안 넘어온 트리거 일은 큐에서 기다리므로 「커밋 뒤, 워커 전」에 할 일(정의 끄기)을
+   * 끼워 넣을 수 있다. 지금 살아 있는 일꾼 수(코어 이상)만큼 막는 일을 넣고 모두 시작할 때까지 기다린다.
+   */
+  private Runnable pauseTriggerExecutor() throws InterruptedException {
+    ThreadPoolTaskExecutor pool = (ThreadPoolTaskExecutor) triggerExecutor;
+    int workers = Math.max(pool.getCorePoolSize(), pool.getPoolSize());
+    CountDownLatch started = new CountDownLatch(workers);
+    CountDownLatch release = new CountDownLatch(1);
+    for (int i = 0; i < workers; i++) {
+      pool.execute(
+          () -> {
+            started.countDown();
+            try {
+              release.await(30, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          });
+    }
+    assertThat(started.await(10, TimeUnit.SECONDS)).as("트리거 일꾼을 모두 붙잡지 못함").isTrue();
+    return release::countDown;
+  }
+
   private void putLabels(long issue, List<Long> labelIds, long caller) {
     send(
         put(API + "/projects/" + s.projectKey() + "/issues/" + number(issue) + "/labels"),
@@ -690,6 +901,15 @@ class WorkflowTriggerTest extends IntegrationTestBase {
 
   /** 요청을 보내고 2xx 인지 확인한다 — 리스너는 커밋 직후 이 요청 스레드에서 이미 돌았다. */
   private JsonNode send(MockHttpServletRequestBuilder req, Object body, long caller) {
+    return send(req, body, caller, true);
+  }
+
+  /**
+   * {@link #send(MockHttpServletRequestBuilder, Object, long)} — awaitWorker 가 거짓이면 트리거 실행기를 기다리지
+   * 않는다(실행기를 멈춰 둔 시험이 워커 전에 할 일을 끼워 넣을 때).
+   */
+  private JsonNode send(
+      MockHttpServletRequestBuilder req, Object body, long caller, boolean awaitWorker) {
     try {
       req.contentType(MediaType.APPLICATION_JSON)
           .content(om.writeValueAsString(body))
@@ -698,7 +918,9 @@ class WorkflowTriggerTest extends IntegrationTestBase {
       String text = response.getContentAsString(StandardCharsets.UTF_8);
       assertThat(response.getStatus()).as("%s", text).isBetween(200, 204);
       // 커밋 콜백이 넘긴 트리거 일이 끝날 때까지 — 그 뒤에 DB 를 본다.
-      AsyncPools.awaitIdle(triggerExecutor);
+      if (awaitWorker) {
+        AsyncPools.awaitIdle(triggerExecutor);
+      }
       return text.isBlank() ? null : om.readTree(text);
     } catch (Exception e) {
       throw new IllegalStateException("요청 실패", e);

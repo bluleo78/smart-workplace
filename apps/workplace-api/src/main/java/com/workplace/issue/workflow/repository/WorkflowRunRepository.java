@@ -88,6 +88,20 @@ public class WorkflowRunRepository {
   }
 
   /**
+   * 그 시각 뒤에 이 이슈에서 시작한 실행이 하나라도 있는가 — 활성이든 끝났든(WP-2182 코드 리뷰 수정). 이슈 생성 트리거의 미룬 AI 깨우기가 「생성 뒤 다른
+   * 사건(라벨 추가·상태 변경)이 실행을 만들었다가 그 실행이 이미 끝났거나 취소된」 경우에도 다시 깨우지 않게 쓴다.
+   *
+   * @param since 이 시각 이후(같은 시각 포함)에 시작한 실행만 본다
+   */
+  public boolean existsRunStartedSince(long issueId, Instant since) {
+    return dsl.fetchExists(
+        dsl.selectOne()
+            .from(WORKFLOW_RUN)
+            .where(WORKFLOW_RUN.ISSUE_ID.eq(issueId))
+            .and(WORKFLOW_RUN.STARTED_AT.ge(since.atOffset(ZoneOffset.UTC))));
+  }
+
+  /**
    * 이슈의 지금 실행 — 활성 실행, 없으면 가장 최근 실행(끝난 것)을 한 번의 질의로 읽는다. 활성 실행은 부분 유일 색인 {@code
    * uq_workflow_run_active_issue}(V333) 로 이슈마다 최대 하나라, 활성 우선 → id 내림차순의 첫 줄이 곧 「활성, 없으면 가장 최근」이다.
    */
