@@ -12,6 +12,7 @@ import { server } from '@/test/msw/server'
 import { testAuthValue } from '@/test/renderWithProviders'
 
 import { calendar, calendarEvent } from '../../../e2e/factories/calendar.factory'
+import { calendarKeys } from './calendarKeys'
 import { useVisibleCalendarEvents } from './useVisibleCalendarEvents'
 
 const OWNER = { userId: 1, tenantId: 1 }
@@ -85,5 +86,47 @@ test('다른 사용자의 저장값은 무시한다', async () => {
   mockApi()
   const { result } = renderHook(() => useVisibleCalendarEvents('2026-06-10', '2026-06-11'), { wrapper: makeWrapper(1) })
   await waitFor(() => expect(result.current.isLoading).toBe(false))
+  expect(ids(result.current.data)).toEqual([1, 2, 99])
+})
+
+test('applyLayers=false 면 표시 설정을 보지 않고 일정을 그대로 돌려주며 캘린더 목록도 부르지 않는다', async () => {
+  saveLayers(OWNER, { hiddenCalendarIds: [2], issueDues: true, invited: false })
+  let calendarsCalled = false
+  server.use(
+    http.get('/api/v1/calendar/events', () => HttpResponse.json(EVENTS)),
+    http.get('/api/v1/calendars', () => {
+      calendarsCalled = true
+      return HttpResponse.json(CALENDARS)
+    }),
+  )
+  const { result } = renderHook(() => useVisibleCalendarEvents('2026-06-10', '2026-06-11', { applyLayers: false }), { wrapper: makeWrapper() })
+  await waitFor(() => expect(result.current.isLoading).toBe(false))
+  expect(ids(result.current.data)).toEqual([1, 2, 99])
+  expect(calendarsCalled).toBe(false)
+})
+
+test('캘린더 목록이 실패한 뒤 다시 읽는 동안에도 받아 둔 일정을 스켈레톤으로 바꾸지 않는다', async () => {
+  saveLayers(OWNER, { hiddenCalendarIds: [2], issueDues: true, invited: true })
+  mockApi({ calendars: 'error' })
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const auth = { ...testAuthValue, user: { ...testAuthValue.user!, id: 1 } }
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>
+      <AuthContext.Provider value={auth}>{children}</AuthContext.Provider>
+    </QueryClientProvider>
+  )
+  const { result } = renderHook(() => useVisibleCalendarEvents('2026-06-10', '2026-06-11'), { wrapper })
+  await waitFor(() => expect(result.current.isLoading).toBe(false))
+  // 같은 목록 조회를 다시 시킨다 — 이번에는 느리게 실패해 pending 으로 되돌아간 구간을 길게 만든다.
+  server.use(
+    http.get('/api/v1/calendars', async () => {
+      await delay(300)
+      return new HttpResponse(null, { status: 500 })
+    }),
+  )
+  void queryClient.refetchQueries({ queryKey: calendarKeys.calendars })
+  await waitFor(() => expect(queryClient.isFetching({ queryKey: calendarKeys.calendars })).toBeGreaterThan(0))
+  expect(result.current.isLoading).toBe(false)
+  expect(result.current.isPending).toBe(false)
   expect(ids(result.current.data)).toEqual([1, 2, 99])
 })

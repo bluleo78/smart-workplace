@@ -14,7 +14,7 @@ import type { WidgetType } from '@/types/home';
 // 각 위젯의 구체 타입과 반공변성 충돌로 대입 불가 — 이 레지스트리 슬롯 전용 예외).
 type WidgetComponent = LazyExoticComponent<
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ComponentType<{ params?: Record<string, unknown>; previewData?: any }>
+  ComponentType<{ params?: Record<string, unknown>; previewData?: any; followCalendarLayers?: boolean }>
 >;
 
 const chatWidgetRegistry: Record<WidgetType, WidgetComponent> = {
