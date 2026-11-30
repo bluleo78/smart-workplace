@@ -696,7 +696,7 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
                 .set(CONTENT_ATTACHMENT.CONTENT_HASH, recorded)
                 .where(CONTENT_ATTACHMENT.ID.eq(sharedCaId))
                 .execute());
-    long filesBefore = blobFileCount();
+    long filesBefore = blobFileCount(fetched);
 
     AttachmentDownload first = attachmentService.downloadForPreview(userA, previewCtx());
     AttachmentDownload second = attachmentService.download(userA, attA);
@@ -707,7 +707,7 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
     verify(parser, times(2)).extractAttachmentBytes(any(), anyInt());
     // 테넌트 전체 행 수가 아니라 받은 해시의 행만 본다 — 다른 테스트·스윕이 같은 테넌트에 쓰는 행에 흔들리지 않게
     assertThat(blobRowCount(fetched)).as("받은 해시로 고아 blob 행을 만들지 않는다").isZero();
-    assertThat(blobFileCount()).as("고아 blob 파일을 만들지 않는다").isEqualTo(filesBefore);
+    assertThat(blobFileCount(fetched)).as("고아 blob 파일을 만들지 않는다").isEqualTo(filesBefore);
     assertThat(recordedContentHash()).as("content_hash 는 불변").isEqualTo(recorded);
   }
 
@@ -724,9 +724,13 @@ class MailAttachmentDedupIntegrationTest extends IntegrationTestBase {
     return holder.get();
   }
 
-  /** blob 저장소 테넌트 폴더의 파일 수(폴더가 없으면 0). */
-  private long blobFileCount() throws Exception {
-    Path dir = blobStore.baseDir().resolve("tenant-" + T + "/mail");
+  /**
+   * 이 해시의 blob 파일이 놓이는 폴더({@code tenant-T/mail/<해시 앞2>})의 파일 수(폴더가 없으면 0).
+   *
+   * <p>테넌트 전체가 아니라 해시 경로로 좁힌다 — 같은 테넌트에 쓰는 다른 테스트·스윕의 파일 수에 흔들리지 않게(WP-2214 리뷰 후속).
+   */
+  private long blobFileCount(String contentHash) throws Exception {
+    Path dir = blobStore.baseDir().resolve("tenant-" + T + "/mail/" + contentHash.substring(0, 2));
     if (!Files.exists(dir)) {
       return 0;
     }
