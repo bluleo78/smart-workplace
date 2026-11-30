@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { EmptyState } from '@/components/layout/EmptyState';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents';
-import { resolveCalendarRange } from '@/lib/calendarRange';
+import { eventsInRange, resolveCalendarRange } from '@/lib/calendarRange';
 import { formatLocalClockTime24 } from '@/lib/formatters';
 import { showsLoadError } from '@/lib/queryFailure'
 import type { CalendarEvent } from '@/types/calendar';
@@ -17,6 +17,7 @@ import { WidgetFrame } from './WidgetFrame';
  * params: { from?, to? }. 미지정 시 오늘 00:00~24:00 를 기본 범위로 사용.
  * 항목 클릭 시 /calendar 딥링크.
  * followCalendarLayers: 홈 대시보드 카드만 true — 캘린더 화면에서 끈 캘린더의 일정을 뺀다(WP-2199). AI 채팅 패널은 AI 가 말한 일정이 그대로 보여야 해서 false(기본).
+ * 조회 결과는 모드와 관계없이 조회 범위와 날짜로 겹치는 일정만 남긴다(WP-2200).
  */
 export default function CalendarWidget({
   params,
@@ -32,7 +33,6 @@ export default function CalendarWidget({
   // 홈 대시보드에서는 캘린더 화면에서 끈 캘린더의 일정을 뺀다(WP-2199) — 같은 홈의 오늘 일정 본문·요약과 건수가 어긋나지 않게.
   const query = useVisibleCalendarEvents(from, to, { enabled: !previewData, applyLayers: followCalendarLayers });
   const { data: queryData, isLoading, refetch } = query;
-  const data = previewData ?? queryData;
 
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
   if (!previewData && showsLoadError(query)) {
@@ -51,7 +51,8 @@ export default function CalendarWidget({
     );
   }
 
-  const items = data ?? [];
+  // 서버가 조회 범위 밖 종일 일정(어제 등)을 함께 돌려줄 수 있어 날짜로 다시 거른다(WP-2200). previewData 는 이미 고른 데이터라 거르지 않는다.
+  const items = previewData ?? eventsInRange(queryData ?? [], from, to);
   return (
     <WidgetFrame title="일정">
       {items.length > 0 ? (

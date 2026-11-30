@@ -1,6 +1,6 @@
 import { type CalendarEvent } from '@/types/calendar'
 
-import { eventsOnDay } from './calendar'
+import { dayKey, eventDayKeyRange } from './calendar'
 
 // 캘린더 위젯 조회 범위 계산 — 카탈로그 CalendarWidget 과 모바일 요약 한 줄이 같은 쿼리 키(from/to)를 쓰도록 한곳에 둔다(WP-142).
 //
@@ -43,24 +43,41 @@ export function todayRange(): { from: string; to: string } {
   return resolveCalendarRange()
 }
 
-/**
- * 조회 결과에서 「오늘」 일정만 남긴다 — 서버의 오늘 범위 조회는 종일 일정의 저장 표현이 두 갈래
- * (M365 동기화분은 UTC 자정, 로컬 생성분은 로컬 자정)라 어제 종일 일정을 함께 돌려줄 수 있다.
- * 그래서 홈 「오늘」 표면은 캘린더 화면과 같은 eventsOnDay(종일은 날짜 비교, 시각 일정은 겹침)로 다시 거른다(WP-2198).
- */
-export function onTodayEvents(events: CalendarEvent[], now: Date = new Date()): CalendarEvent[] {
-  const onDay = new Set(eventsOnDay(events, now))
-  // 시작·종료 시각 중 하나라도 읽을 수 없으면(null·잘못된 문자열) 날짜 판정이 불가능해 eventsOnDay 가 버린다.
-  // 홈 위젯은 이를 「미정」 으로 보여 주는 기존 규칙(bodyRules.eventTime)이 있어 서버가 돌려준 그대로 남긴다.
-  const readable = (v: string | null | undefined) => !!v && !Number.isNaN(new Date(v).getTime())
-  const undeterminable = (e: CalendarEvent) => !readable(e.startsAt) || !readable(e.endsAt)
-  return events.filter((e) => onDay.has(e) || undeterminable(e))
+// 시작한 날 하루 구간 [키, 키] — eventDayKeyRange 가 null 인 일정의 대체 구간(WP-2200).
+function startDayRange(e: CalendarEvent): [number, number] {
+  const key = dayKey(new Date(e.startsAt))
+  return [key, key]
 }
 
 /**
- * params 가 resolveCalendarRange 에서 「오늘 하루」로 풀리는가 — from/to 가 없고 range 가 없거나 'today'.
- * 호출부가 이 규칙을 따로 베끼지 않게 resolveCalendarRange 옆에 둔다(WP-2198).
+ * 조회 범위 [from, to)(resolveCalendarRange 결과, to 배타적)와 날짜로 겹치는 일정만 남긴다(입력 순서 유지).
+ * 서버는 종일 일정의 저장 표현이 두 갈래(M365 동기화분은 UTC 자정, 로컬 생성분은 로컬 자정)라
+ * 조회 범위 밖 종일 일정(어제·범위 다음 날)을 함께 돌려줄 수 있다. 캘린더 화면과 같은 칸 판정(eventDayKeyRange —
+ * 종일은 날짜 비교, 시각 일정은 겹침)으로 범위의 첫 날~마지막 날 키와 겹치는지 다시 거른다(WP-2198, WP-2200).
  */
-export function isTodayParams(params?: Record<string, unknown> | null): boolean {
-  return params?.from == null && params?.to == null && (params?.range == null || params.range === 'today')
+export function eventsInRange(events: CalendarEvent[], from: string, to: string): CalendarEvent[] {
+  const fromKey = dayKey(new Date(from))
+  // to 는 배타적이므로 1ms 전이 속한 날이 범위의 마지막 날이다.
+  const toKey = dayKey(new Date(Date.parse(to) - 1))
+  // 시작·종료 시각 중 하나라도 읽을 수 없으면(null·잘못된 문자열) 날짜 판정이 불가능하다.
+  // 홈 위젯은 이를 「미정」 으로 보여 주는 기존 규칙(bodyRules.eventTime)이 있어 서버가 돌려준 그대로 남긴다.
+  const readable = (v: string | null | undefined) => !!v && !Number.isNaN(new Date(v).getTime())
+  return events.filter((e) => {
+    if (!readable(e.startsAt) || !readable(e.endsAt)) return true
+    // 길이 0 인 자정 일정·끝이 시작보다 앞선 시각 일정은 eventDayKeyRange 가 null 이다 — 서버가 범위 안이라 돌려준
+    // 일정이 사라지지 않게 시작한 날 하루로 본다(WP-2200 코드 리뷰).
+    const [first, last] = eventDayKeyRange(e) ?? startDayRange(e)
+    return first <= toKey && last >= fromKey
+  })
+}
+
+/**
+ * 조회 결과에서 「오늘」 일정만 남긴다 — now 의 로컬 하루(00:00~다음 날 00:00) 범위로 eventsInRange 에 위임한다(WP-2198).
+ */
+export function onTodayEvents(events: CalendarEvent[], now: Date = new Date()): CalendarEvent[] {
+  const start = new Date(now)
+  start.setHours(0, 0, 0, 0)
+  const end = new Date(start)
+  end.setDate(end.getDate() + 1)
+  return eventsInRange(events, start.toISOString(), end.toISOString())
 }
