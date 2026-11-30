@@ -997,41 +997,24 @@ test.describe('막대 가독성 (WP-2201)', { tag: '@layout' }, () => {
     expect(topIsBar).toEqual({ inside: true, isBar: true });
   });
 
-  test('오늘선은 막대 밖 빈 칸(막대 없는 행 높이)에서도 줄무늬 위에 보인다', async ({ authenticatedPage: page }, testInfo) => {
+  test('오늘선은 막대 없는 빈 칸에서도 라이트·다크 모두 화면에 그려진다(불투명 층에 가려지지 않는다)', async ({ authenticatedPage: page }, testInfo) => {
     await openReadabilityTimeline(page);
     await expect(summary(page, 70)).toBeVisible();
     for (const theme of ['light', 'dark'] as const) {
-    await page.evaluate((t) => document.documentElement.classList.toggle('dark', t === 'dark'), theme);
-    // 지연 에픽(~7/3)은 오늘(7/8) 가운데 높이에 막대가 없다 — 이 빈 칸에서 맨 위 요소가 오늘선이어야 한다.
-    // 선은 pointer-events:none 이라 elementFromPoint 가 건너뛰므로 잴 때만 켠다.
-    const top = await page.evaluate(() => {
-      const line = document.querySelector<HTMLElement>('[data-testid="timeline-today-line"]')!;
-      const bar = document.querySelector<HTMLElement>('.timeline-gantt-root .wx-bar.wx-summary[data-task-id$="group-epic-70"]')!;
-      line.style.pointerEvents = 'auto';
-      const l = line.getBoundingClientRect();
-      const b = bar.getBoundingClientRect();
-      const x = l.left + l.width / 2;
-      // 같은 점의 요소를 위에서부터 — 선보다 위(앞)에 있는 요소 중 배경을 칠하는 것이 있으면 선을 가린다.
-      const stack = document.elementsFromPoint(x, b.top + b.height / 2);
-      line.style.pointerEvents = '';
-      const above = stack.slice(0, stack.indexOf(line));
-      const painting = above
-        .filter((el) => {
-          const cs = getComputedStyle(el);
-          // 불투명 배경만 선을 가린다 — 줄무늬 층의 옅은 반투명 칠(알파 < 1)은 선이 비쳐 보이는 것이 설계다.
-          const m = cs.backgroundColor.match(/^rgba?\(([^)]+)\)$/);
-          if (!m) return false;
-          const parts = m[1].split(/[,/ ]+/).filter(Boolean);
-          return parts.length < 4 || Number(parts[3]) >= 1;
-        })
-        .map((el) => `${el.tagName}.${String(el.getAttribute('class'))}`);
-      return { barLeftOfLine: b.right < x, hasLine: stack.includes(line), painting };
-    });
-    expect(top.barLeftOfLine).toBe(true);
-    expect(top.hasLine).toBe(true);
-    // 선 앞에 배경을 칠한 요소가 없어야 한다 — 막대가 없는 이 칸에서 선이 보인다.
-    expect(top.painting, theme).toEqual([]);
-    await page.locator('.timeline-gantt-root').screenshot({ path: testInfo.outputPath(`today-line-${theme}.png`) });
+      await page.evaluate((t) => document.documentElement.classList.toggle('dark', t === 'dark'), theme);
+      // 지연 에픽(~7/3)은 오늘(7/8) 가운데 높이에 막대가 없다 — 이 빈 칸의 오늘선 자리를 오려 선이 있을 때와 숨겼을 때 화면을 비교한다.
+      // 색·배경 형식(oklch·그라데이션)·pointer-events 에 매이지 않고 선이 실제로 그려졌는지만 픽셀로 본다.
+      const { clip, barRight } = await page.evaluate(() => {
+        const l = document.querySelector<HTMLElement>('[data-testid="timeline-today-line"]')!.getBoundingClientRect();
+        const b = document.querySelector<HTMLElement>('.timeline-gantt-root .wx-bar.wx-summary[data-task-id$="group-epic-70"]')!.getBoundingClientRect();
+        return { clip: { x: l.left, y: b.top, width: l.width, height: b.height }, barRight: b.right };
+      });
+      expect(barRight).toBeLessThan(clip.x); // 이 높이에서 오늘선 자리는 막대 밖이다
+      const withLine = await page.screenshot({ clip });
+      // 스타일 주입으로 숨긴다 — 컴포넌트가 쓰는 인라인 visibility 를 건드리지 않는다.
+      const withoutLine = await page.screenshot({ clip, style: '[data-testid="timeline-today-line"] { visibility: hidden !important; }' });
+      expect(withLine.equals(withoutLine), `${theme}: 오늘선이 그려지지 않았다(가려짐)`).toBe(false);
+      await page.locator('.timeline-gantt-root').screenshot({ path: testInfo.outputPath(`today-line-${theme}.png`) });
     }
   });
 
