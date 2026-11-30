@@ -54,16 +54,20 @@ public class MembershipRepository {
   }
 
   /**
-   * 사용자의 ACTIVE 멤버십 테넌트 id 목록(id 순) — WP-2175 로그인 만료 알림의 발송 대상(설계 §5.3). {@link #findActiveByUser}
-   * 와 달리 membership.status 만 보고 테넌트 상태는 무관하다 — V241(개인 비서 연결 회수 알림)이 그렇게 소속을 잡은 선례를 따른다.
+   * 사용자의 ACTIVE 멤버십이자 ACTIVE 테넌트 id 목록(id 순) — WP-2175 로그인 만료 알림의 발송 대상(설계 §5.3). {@link
+   * #findActiveByUser} 와 같은 두 조건을 쓴다(리뷰 후속 ③) — 정지·삭제 중(PURGING 포함) 테넌트는 발송 대상에서 뺀다. 정지 워크스페이스는 알림을
+   * 받을 이유도 없고, purge 전 정리와 발송 사이의 짧은 틈에 그 테넌트로 발송 이력·알림 행이 새로 생기면 테넌트 삭제(purge)를 방해할 수 있다.
    * tenant/membership 은 글로벌 테이블이라 RLS 비대상(메서드 상단 주석).
    */
   @Transactional(readOnly = true)
   public List<Long> findActiveTenantIdsByUser(long userId) {
     return dsl.select(MEMBERSHIP.TENANT_ID)
         .from(MEMBERSHIP)
+        .join(TENANT)
+        .on(TENANT.ID.eq(MEMBERSHIP.TENANT_ID))
         .where(MEMBERSHIP.USER_ID.eq(userId))
         .and(MEMBERSHIP.STATUS.eq(STATUS_ACTIVE))
+        .and(TENANT.STATUS.eq("ACTIVE"))
         .orderBy(MEMBERSHIP.TENANT_ID)
         .fetch(MEMBERSHIP.TENANT_ID);
   }

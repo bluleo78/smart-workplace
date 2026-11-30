@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.AI_AGENT_CREDENTIAL;
 import static com.workplace.jooq.Tables.ASSISTANT_LOGIN_NOTICE;
 import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.NOTIFICATION;
+import static com.workplace.jooq.Tables.TENANT;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -20,6 +21,8 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
@@ -340,5 +343,60 @@ class AssistantLoginExpiryNoticeServiceIT extends IntegrationTestBase {
     assertThat(notices(1L, notYet[1])).isEqualTo(0);
     assertThat(notifications(1L, due[0], EXPIRING)).isEqualTo(1);
     assertThat(notifications(1L, notYet[0], EXPIRING)).isEqualTo(0);
+  }
+
+  @Test
+  void Genia_로그인_자격만_발송_대상이다() {
+    Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    Instant expires = now.plus(6, ChronoUnit.DAYS);
+    // login_source 가 없는 자격은 만료 알림 대상이 아니다(리뷰 후속 ②) — 채팅 만료 판정과 같은
+    // 기준(login_source = 'genia')이어야 알림과 판정이 갈리지 않는다. 앱이 만들 수 없는 행이라도
+    // 직접 삽입·앞으로의 경로에서 지켜지는 방어 조건이다.
+    long owner = TestFixtures.createHuman(baseDsl);
+    long agent = TestFixtures.createPersonalAssistant(baseDsl, owner);
+    long directKey =
+        credentialRepo.insert(
+            agent, "anthropic", "iv:ct", "assistant", owner, null, null, null, at(expires));
+    users.add(owner);
+    users.add(agent);
+    credentials.add(directKey);
+    activeMemberInDefaultTenant(owner);
+    // 같은 주인의 Gen:iA 로그인 자격은 그대로 간다(대조 — 조건이 전체를 멈추지 않게).
+    long[] genia = seed(at(expires));
+    activeMemberInDefaultTenant(genia[0]);
+
+    service.sendDue(now);
+
+    assertThat(notifications(1L, owner, EXPIRING)).isZero();
+    assertThat(notices(1L, directKey)).isZero();
+    assertThat(notifications(1L, genia[0], EXPIRING)).isEqualTo(1);
+    assertThat(notices(1L, genia[1])).isEqualTo(1);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"SUSPENDED", "DELETED", "PURGING"})
+  void ACTIVE가_아닌_테넌트에는_보내지_않는다(String tenantStatus) {
+    Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    Instant expires = now.plus(6, ChronoUnit.DAYS);
+    long[] p = seed(at(expires));
+    activeMemberInDefaultTenant(p[0]);
+    long stopped = ensureFixtureTenant("assistant-login-expiry-notice-stopped");
+    tenants.add(stopped);
+    TestFixtures.ensureActiveMember(baseDsl, p[0], stopped);
+    // 멤버십은 ACTIVE 여도 테넌트가 정지·삭제 중이면 보낼 수 없다 — 정지 워크스페이스는 알림을 받을
+    // 이유가 없고, purge 전 정리와 발송 사이에 이 테넌트로 이력·알림 행이 새로 생기면 테넌트 삭제를
+    // 방해할 수 있다(리뷰 후속 ③). 체크는 TENANT.STATUS = 'ACTIVE' 한 조건이라 네 상태가 같다.
+    baseDsl.update(TENANT).set(TENANT.STATUS, tenantStatus).where(TENANT.ID.eq(stopped)).execute();
+    try {
+      service.sendDue(now);
+
+      assertThat(notifications(stopped, p[0], EXPIRING)).isZero();
+      assertThat(notices(stopped, p[1])).isZero();
+      // 활성 테넌트는 그대로 — 정지 테넌트 한 곳이 발송 전체를 멈추지 않는다.
+      assertThat(notifications(1L, p[0], EXPIRING)).isEqualTo(1);
+      assertThat(notices(1L, p[1])).isEqualTo(1);
+    } finally {
+      baseDsl.update(TENANT).set(TENANT.STATUS, "ACTIVE").where(TENANT.ID.eq(stopped)).execute();
+    }
   }
 }

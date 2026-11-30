@@ -100,7 +100,12 @@ public class AssistantLoginExpiryNoticeService {
     List<Long> tenantIds = membershipRepo.findActiveTenantIdsByUser(ownerId);
     if (tenantIds.isEmpty()) return;
     for (long tenantId : tenantIds) {
-      TenantContext.runAs(tenantId, () -> sendInTenant(tenantId, ownerId, credential, kind));
+      // 테넌트마다 감싼다 — 한 테넌트의 실패(RLS·FK·트랜잭션 오류)가 같은 사람의 남은 테넌트 발송을 멈추지 않는다(리뷰 후속 ①).
+      try {
+        TenantContext.runAs(tenantId, () -> sendInTenant(tenantId, ownerId, credential, kind));
+      } catch (Exception e) {
+        log.warn("개인 비서 로그인 만료 알림 발송 실패 — 자격증명 {}, 테넌트 {} 건너뜀", credential.id(), tenantId, e);
+      }
     }
   }
 

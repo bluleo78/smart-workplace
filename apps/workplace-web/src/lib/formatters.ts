@@ -301,6 +301,17 @@ export function kstDateKey(d: Date): string {
 }
 
 /**
+ * 날짜만 표시하되 KST(서버 알림 문구와 같은 기준)로 고정 — `formatDateOnly` 는 브라우저 로컬 타임존이라
+ * 비-KST 화면에서 서버가 KST 로 적어 준 만료 날짜와 하루가 어긋난다(WP-2175 리뷰 후속 ④).
+ */
+export function formatDateOnlyKst(dateStr: string | null | undefined): string {
+  if (!dateStr) return '-';
+  const d = parseUtcDate(dateStr);
+  if (Number.isNaN(d.getTime())) return '-';
+  return kstDateKey(d);
+}
+
+/**
  * 날짜 키(YYYY-MM-DD) → 그 날짜의 로컬 자정 Date — 달력 선택값·날짜 더하기용 날짜 전용 값(시간대 변환 없음).
  * kstDateKey 와 달리 시각을 KST 로 옮기지 않는다 — 키가 이미 날짜 자체다.
  */
