@@ -195,15 +195,12 @@ public class EmailContentRepository {
     if (contentIds == null || contentIds.isEmpty()) return;
     // 참조 0 인 content 만 삭제: notExists 서브쿼리로 살아있는 envelope 존재 여부를 체크한다.
     // 후보 id 는 배열 바인드 하나로 — 계정 purge 처럼 수만 건이어도 바인드 한도·jOOQ 값 인라인에 기대지 않는다(WP-2218).
-    Condition target =
-        EMAIL_CONTENT.ID.eq(DSL.any(contentIds.toArray(Long[]::new))).and(isOrphan());
-    expireExtractCopiesOf(target);
-    dsl.deleteFrom(EMAIL_CONTENT).where(target).execute();
+    lockExpireAndDelete(EMAIL_CONTENT.ID.eq(DSL.any(contentIds.toArray(Long[]::new))));
   }
 
   /**
    * 현재 테넌트에서 어떤 email_message 도 참조하지 않는 content 를 최대 {@code batch} 건 삭제한다(MailContentGcSweeper 주기
-   * GC). 삭제 전에 그 묶음에 딸린 추출 사본만 만료시킨다({@link #expireExtractCopiesOf}).
+   * GC). 삭제 전에 그 묶음에 딸린 추출 사본만 만료시킨다({@link #lockExpireAndDelete}).
    *
    * <p>한 문장이 고아 전체를 훑어 지우면 고아가 밀렸을 때 스케줄러 문장 제한(30초)에 걸려 매 회차 실패하므로, 대상 id 를 묶음 크기로 먼저 모아 그 id 만
    * 지운다(WP-2205). 모은 뒤 다시 참조된 content 는 삭제 조건에 고아 판정을 한 번 더 걸어 남긴다.
@@ -220,9 +217,7 @@ public class EmailContentRepository {
             .limit(batch)
             .fetch(EMAIL_CONTENT.ID);
     if (ids.isEmpty()) return 0;
-    Condition target = EMAIL_CONTENT.ID.in(ids).and(isOrphan());
-    expireExtractCopiesOf(target);
-    int deleted = dsl.deleteFrom(EMAIL_CONTENT).where(target).execute();
+    int deleted = lockExpireAndDelete(EMAIL_CONTENT.ID.in(ids));
     log.debug("고아 email_content 묶음 처리 — 고른 {} 건 중 {} 건 삭제", ids.size(), deleted);
     return ids.size();
   }
@@ -234,25 +229,71 @@ public class EmailContentRepository {
   }
 
   /**
-   * 지워질 content 의 첨부 추출 사본(WP-358)을 지금 만료시켜 FileCleanupService 가 다음 주기에 회수하게 한다.
+   * 후보 content 중 고아만 잠그고, 딸린 추출 사본(WP-358)을 만료시킨 뒤 지운다 — {@link #deleteOrphans}·{@link
+   * #deleteAllOrphans} 가 함께 쓴다.
    *
-   * <p>content 를 지우면 content_attachment 가 CASCADE 로 사라지고 extract_file_id 링크도 함께 사라져, 그대로 두면 평문 사본
-   * file 행과 추출 텍스트가 원본 메일과 무관하게 TTL 까지 남는다. 링크가 사라지기 전(같은 트랜잭션, DELETE 직전)에 대상을 모아 만료시킨다. 그 사이
-   * content 가 다시 참조돼 살아남아도 사본만 일찍 사라질 뿐이고 다음 /text 요청이 다시 만든다(무해).
+   * <p>사본 만료: content 를 지우면 content_attachment 가 CASCADE 로 사라지고 extract_file_id 링크도 함께 사라져, 그대로 두면
+   * 평문 사본 file 행과 추출 텍스트가 원본 메일과 무관하게 TTL 까지 남는다. 그래서 링크가 사라지기 전(같은 트랜잭션, DELETE 직전)에 만료시켜
+   * FileCleanupService 가 다음 주기에 회수하게 한다. 이미 만료된 사본은 건드리지 않는다 — FileCleanupService 가 그 file 행을 잠근 채
+   * 디스크를 지우고 DELETE(FK SET NULL 로 content_attachment 갱신)하므로, 여기서 그 행을 기다리면 첨부 행을 쥔 이 GC 와 교착한다.
+   *
+   * <p>잠금 순서는 email_content → content_attachment 다(WP-2220).
+   *
+   * <ol>
+   *   <li>email_content(id 순 FOR UPDATE) — 예전 DELETE email_content 가 C 를 먼저 잠근 순서와 같다. 메일 동기화는
+   *       dedup 으로 C 를 재사용해 email_message 를 넣어 C 에 키 공유를 쥔 뒤 첨부 삽입에서 content_attachment 행을 갱신하는데,
+   *       GC 가 첨부 행을 먼저 잡으면 서로 기다려 교착한다. C 를 먼저 잠그면 GC 는 아무 첨부 행도 쥐지 않은 채 기다린다. 뒤 단계는 여기서 잠근 id 만
+   *       다뤄, 그 사이 새로 고아가 된 content 를 첨부 행부터 잠그는 일이 없다.
+   *   <li>content_attachment(id 순 FOR UPDATE) — ③(MailAttachmentTextService.ensureCopyWith) 은 같은 행을
+   *       FOR KEY SHARE 로 잡고 사본을 저장·링크한다. 잠금이 없으면 만료 직후 ③ 이 새 사본을 링크해 그 사본이 만료되지 않은 채 링크만 CASCADE 로
+   *       사라진다. FOR NO KEY UPDATE 는 FOR KEY SHARE 와 충돌하지 않아 직렬화가 안 되므로 반드시 FOR UPDATE 다.
+   * </ol>
+   *
+   * <p>잠근 뒤 다시 참조된 content(잠그기 전 커밋된 envelope)는 뒤 문장마다 고아 판정을 다시 걸어 남긴다 — 잠금 동안에는 새 envelope 가 그
+   * content 를 참조할 수 없다(FK 키 공유가 기다린다).
+   *
+   * @param candidates 후보 content 조건(고아 판정은 여기서 더한다)
+   * @return 지운 content 수
    */
-  private void expireExtractCopiesOf(Condition contents) {
+  private int lockExpireAndDelete(Condition candidates) {
+    // 1) 지울 email_content 를 먼저 잠근다 — 예전 DELETE 와 같은 순서(동기화와 교착 방지)
+    List<Long> locked =
+        dsl.select(EMAIL_CONTENT.ID)
+            .from(EMAIL_CONTENT)
+            .where(candidates)
+            .and(isOrphan())
+            .orderBy(EMAIL_CONTENT.ID)
+            .forUpdate()
+            .fetch(EMAIL_CONTENT.ID);
+    if (locked.isEmpty()) return 0;
+    Condition target = EMAIL_CONTENT.ID.eq(DSL.any(locked.toArray(Long[]::new))).and(isOrphan());
+    // 2) 그 다음 첨부 manifest 행을 잠가 ③ 의 사본 링크와 직렬화한다
+    dsl.select(CONTENT_ATTACHMENT.ID)
+        .from(CONTENT_ATTACHMENT)
+        .join(EMAIL_CONTENT)
+        .on(EMAIL_CONTENT.ID.eq(CONTENT_ATTACHMENT.CONTENT_ID))
+        .where(target)
+        .orderBy(CONTENT_ATTACHMENT.ID)
+        .forUpdate()
+        .of(CONTENT_ATTACHMENT)
+        .fetch();
+    // 3) 아직 만료되지 않은 사본만 지금 만료(이미 만료된 행은 FileCleanupService 몫 — 위 Javadoc)
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
     dsl.update(FILE)
-        .set(FILE.EXPIRES_AT, OffsetDateTime.now(ZoneOffset.UTC))
+        .set(FILE.EXPIRES_AT, now)
         .where(FILE.CATEGORY.eq(InternalFileCategories.MAIL_EXTRACT))
+        .and(FILE.EXPIRES_AT.isNull().or(FILE.EXPIRES_AT.gt(now)))
         .and(
             FILE.ID.in(
                 dsl.select(CONTENT_ATTACHMENT.EXTRACT_FILE_ID)
                     .from(CONTENT_ATTACHMENT)
                     .join(EMAIL_CONTENT)
                     .on(EMAIL_CONTENT.ID.eq(CONTENT_ATTACHMENT.CONTENT_ID))
-                    .where(contents)
+                    .where(target)
                     .and(CONTENT_ATTACHMENT.EXTRACT_FILE_ID.isNotNull())))
         .execute();
+    // 4) 지운다(content_attachment 는 CASCADE)
+    return dsl.deleteFrom(EMAIL_CONTENT).where(target).execute();
   }
 
   // ============================================================
