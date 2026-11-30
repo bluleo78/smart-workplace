@@ -52,7 +52,6 @@ import { WorkflowYamlEditor } from './WorkflowYamlEditor'
 const VALIDATION_DELAY = 350
 /** 탭 패널 공통 모양 — 남는 높이를 채우고 안에서 스크롤한다. 쌓는 간격(space-y-3)은 패널마다 따로 붙인다(그래프는 캔버스 하나라 불필요). */
 const PANE = 'min-h-0 flex-1 overflow-y-auto p-4'
-
 const NO_PROBLEMS: WorkflowProblem[] = []
 // 게시 안 한 변경이 0 이라 게시를 끈 이유 — 단추 옆에 보이는 글자(WP-2043).
 const NO_CHANGES_REASON = '바꾼 내용이 없어 게시할 것이 없습니다.'
@@ -853,9 +852,9 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
         <h2 className="sr-only">YAML</h2>
         {canManage ? (
           // 넓은 폭: 한 행이 남는 높이를 채워 편집기는 늘어나고(stretch), 문제 패널은 위에 붙어 길면 자기 안에서 스크롤한다.
-          // 좁은 폭: 위아래로 쌓이고 편집기는 기본 최소 높이를 지켜 PANE 이 스크롤한다 — 이때 min-h-0 이면 grid 가 남는 높이로 눌려
-          // 내용이 넘치고 PANE 아래 여백(p-4)이 스크롤 범위에서 빠지므로, 줄어드는 것(min-h-0)은 넓은 폭에서만 허용한다.
-          <div className="grid min-w-0 flex-1 gap-3 @3xl:min-h-0 @3xl:grid-cols-[minmax(0,1fr)_minmax(14rem,30%)] @3xl:grid-rows-[minmax(0,1fr)]">
+          // 좁은 폭: 위아래로 쌓여 내용만큼만 크고(flex-1 없음 — 남는 높이로 늘면 문제 패널 아래에 빈 띠가 생긴다) 편집기는 기본 최소 높이를 지켜 PANE 이 스크롤한다.
+          // 넓은 폭: 남는 높이로 늘고 줄되 12rem(편집기 최소) 밑으로는 줄지 않는다 — 더 줄면 grid 가 넘쳐 PANE 아래 여백(p-4)이 스크롤 범위에서 빠진다.
+          <div className="grid min-w-0 gap-3 @3xl:min-h-48 @3xl:flex-1 @3xl:grid-cols-[minmax(0,1fr)_minmax(14rem,30%)] @3xl:grid-rows-[minmax(0,1fr)]">
             <WorkflowYamlEditor
               // 넓은 폭은 남는 높이를 쓰되, 낮은 창·알림 줄로 남는 높이가 적어도 12rem 밑으로는 줄지 않게(그때는 PANE 이 스크롤)
               className="@3xl:min-h-48"
@@ -967,7 +966,8 @@ function PublishedWorkflow({ published, hasVersion, mode, editor }: {
     </p>
   )
   if (mode === 'graph') return <div className="h-full overflow-auto rounded-md border"><WorkflowGraphView model={published.data.model} readOnly={true} /></div>
-  return <WorkflowYamlEditor yaml={published.data.sourceYaml} textareaRef={editor} problems={NO_PROBLEMS} readOnly onChange={() => {}} />
+  // 넓은 폭은 관리 화면 편집기와 같이 12rem 까지 줄 수 있게 한다(좁은 폭은 편집기 기본 최소 높이) — 두 보기의 최소 높이를 맞춘다.
+  return <WorkflowYamlEditor className="@3xl:min-h-48" yaml={published.data.sourceYaml} textareaRef={editor} problems={NO_PROBLEMS} readOnly onChange={() => {}} />
 }
 
 /** 검증 결과 상태 — result 는 현재 편집의 결과, last 는 직전 성공 검증의 문제 */
