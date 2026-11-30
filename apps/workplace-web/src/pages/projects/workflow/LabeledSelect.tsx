@@ -11,7 +11,8 @@ export function LabeledSelect({ id, label, value, options, fallbackLabel, fallba
   id: string
   label: string
   value: string | undefined
-  options: { value: string; label: string }[]
+  /** disabled 항목은 고를 수 없게 보인다(값이 없어 고르면 아무 일도 없는 항목 등) */
+  options: { value: string; label: string; disabled?: boolean }[]
   /** 지금 값이 목록에 없을 때 그 값 항목의 글자 */
   fallbackLabel: string | undefined
   fallbackLast?: boolean
@@ -30,7 +31,7 @@ export function LabeledSelect({ id, label, value, options, fallbackLabel, fallba
         onChange={(event) => onChange(event.target.value)}
       >
         {!fallbackLast && fallback}
-        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        {options.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
         {fallbackLast && fallback}
       </select>
     </div>

@@ -22,6 +22,7 @@ import java.util.Set;
  * @param nodes 노드 키 → 노드(적힌 순서, ask 펼침은 원 노드 바로 뒤)
  * @param start 최상위 start 조건 목록
  * @param layout 노드 키 → 편집기 좌표
+ * @param triggers 시작 트리거 목록 — null 이면 키 없음(기본: 수동 시작 + 담당 지정), 빈 목록이면 트리거 없음(WP-2182)
  */
 public record WorkflowModel(
     String schema,
@@ -30,15 +31,51 @@ public record WorkflowModel(
     Map<String, String> shared,
     LinkedHashMap<String, Node> nodes,
     List<Condition> start,
-    Map<String, Point> layout) {
+    Map<String, Point> layout,
+    List<Trigger> triggers) {
 
-  /** 빈 값 규칙을 지키도록 null 목록·맵을 비어 있는 값으로 바꾸고 순서를 보존해 복사한다. */
+  /**
+   * 트리거 없이 만드는 옛 꼴(triggers=null, 키 없음). 트리거를 모르는 호출부·테스트용이며, 모델을 옮겨 만드는 main 코드는 정식 생성자로 triggers
+   * 를 그대로 넘겨야 한다.
+   */
+  public WorkflowModel(
+      String schema,
+      String name,
+      Map<String, Role> roles,
+      Map<String, String> shared,
+      LinkedHashMap<String, Node> nodes,
+      List<Condition> start,
+      Map<String, Point> layout) {
+    this(schema, name, roles, shared, nodes, start, layout, null);
+  }
+
+  /** 빈 값 규칙을 지키도록 null 목록·맵을 비어 있는 값으로 바꾸고 순서를 보존해 복사한다. triggers 는 null(키 없음)을 그대로 둔다. */
   public WorkflowModel {
     roles = orderedCopy(roles);
     shared = orderedCopy(shared);
     nodes = nodes == null ? new LinkedHashMap<>() : new LinkedHashMap<>(nodes);
     start = start == null ? List.of() : List.copyOf(start);
     layout = orderedCopy(layout);
+    triggers = triggers == null ? null : List.copyOf(triggers);
+  }
+
+  /**
+   * 실제로 적용되는 트리거 목록. 키가 없으면(null) 기본인 수동 시작 + 담당 지정(역할 거르기 없음)이고, 빈 목록이면 트리거 없음이다.
+   *
+   * <p>왜: 트리거 도입 전에 게시된 정의는 키가 없는데 지금과 똑같이 수동·담당 지정으로 시작해야 한다.
+   */
+  public List<Trigger> effectiveTriggers() {
+    if (triggers != null) {
+      return triggers;
+    }
+    return List.of(
+        new Trigger(TriggerKind.MANUAL, null, null, null, null),
+        new Trigger(TriggerKind.ASSIGNED, null, null, null, null));
+  }
+
+  /** 적용되는 트리거 중 이 종류가 하나라도 있는지. */
+  public boolean hasTrigger(TriggerKind kind) {
+    return effectiveTriggers().stream().anyMatch(t -> t.kind() == kind);
   }
 
   /**
@@ -63,7 +100,7 @@ public record WorkflowModel(
           }
           stored.put(key, new Role(role.key(), role.name(), List.copyOf(usernames)));
         });
-    return new WorkflowModel(schema, name, stored, shared, nodes, start, layout);
+    return new WorkflowModel(schema, name, stored, shared, nodes, start, layout, triggers);
   }
 
   /**
@@ -120,7 +157,55 @@ public record WorkflowModel(
    * Boolean).
    */
   public record Condition(
-      String assigneeRole, String contextKey, CompareOp op, Object equalsValue, String to) {}
+      String assigneeRole,
+      String contextKey,
+      CompareOp op,
+      Object equalsValue,
+      String to,
+      String issueType) {
+
+    /** 유형 조건 없이 만드는 꼴(issueType=null) — 역할·context 조건용. */
+    public Condition(
+        String assigneeRole, String contextKey, CompareOp op, Object equalsValue, String to) {
+      this(assigneeRole, contextKey, op, equalsValue, to, null);
+    }
+  }
+
+  /**
+   * 시작 트리거 한 건(WP-2182). 종류별로 쓰는 거르기 값만 채워진다 — assigned 는 role(선택), issueCreated 는 type·label(선택),
+   * labelAdded 는 label(필수), statusChanged 는 status(필수). 유형·라벨·상태는 프로젝트의 이름이다.
+   */
+  public record Trigger(TriggerKind kind, String role, String type, String label, String status) {}
+
+  /** 트리거 종류. YAML triggers 항목의 {@code on} 값 하나가 한 종류다. */
+  public enum TriggerKind {
+    MANUAL("manual"),
+    ASSIGNED("assigned"),
+    ISSUE_CREATED("issueCreated"),
+    LABEL_ADDED("labelAdded"),
+    STATUS_CHANGED("statusChanged");
+
+    private final String yamlKey;
+
+    TriggerKind(String yamlKey) {
+      this.yamlKey = yamlKey;
+    }
+
+    /** YAML on 에 적는 키(manual·assigned·issueCreated·labelAdded·statusChanged). */
+    public String yamlKey() {
+      return yamlKey;
+    }
+
+    /** on 글을 종류로 — 모르는 글·null 이면 null. */
+    public static TriggerKind fromYamlKey(String key) {
+      for (TriggerKind k : values()) {
+        if (k.yamlKey.equals(key)) {
+          return k;
+        }
+      }
+      return null;
+    }
+  }
 
   /**
    * context 조건의 비교 종류(WP-2181). YAML when 에 적는 비교 키 하나가 한 종류다 — 옛 조건은 equals 뿐이라 EQUALS 가 기본이다. 화면

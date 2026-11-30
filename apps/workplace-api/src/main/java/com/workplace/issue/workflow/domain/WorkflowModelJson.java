@@ -55,6 +55,23 @@ public final class WorkflowModelJson {
     ArrayNode start = root.putArray("start");
     m.start().forEach(c -> start.add(writeCondition(c)));
 
+    // 키 없음(null)은 JSON 에도 키를 쓰지 않아 옛 게시본과 같은 꼴을 지킨다. 빈 목록은 빈 배열.
+    if (m.triggers() != null) {
+      ArrayNode triggers = root.putArray("triggers");
+      for (WorkflowModel.Trigger t : m.triggers()) {
+        // 종류를 모르는 줄(더 새 버전이 쓴 종류 등)은 어떤 사건에도 맞지 않으므로 적지 않는다 — 그대로 두면 kind().name() 에서 NPE.
+        if (t.kind() == null) {
+          continue;
+        }
+        ObjectNode o = triggers.addObject();
+        o.put("kind", t.kind().name());
+        putIfPresent(o, "role", t.role());
+        putIfPresent(o, "type", t.type());
+        putIfPresent(o, "label", t.label());
+        putIfPresent(o, "status", t.status());
+      }
+    }
+
     ArrayNode layout = root.putArray("layout");
     m.layout()
         .forEach(
@@ -96,8 +113,22 @@ public final class WorkflowModelJson {
       layout.put(
           text(e, "key"), new WorkflowModel.Point(e.path("x").asDouble(), e.path("y").asDouble()));
     }
+    // 트리거 키가 없는 옛 게시본은 null(기본 — 수동 시작 + 담당 지정)로 읽는다.
+    List<WorkflowModel.Trigger> triggers = null;
+    if (root.has("triggers") && root.get("triggers").isArray()) {
+      triggers = new ArrayList<>();
+      for (JsonNode t : root.get("triggers")) {
+        triggers.add(
+            new WorkflowModel.Trigger(
+                triggerKind(text(t, "kind")),
+                text(t, "role"),
+                text(t, "type"),
+                text(t, "label"),
+                text(t, "status")));
+      }
+    }
     return new WorkflowModel(
-        text(root, "schema"), text(root, "name"), roles, shared, nodes, start, layout);
+        text(root, "schema"), text(root, "name"), roles, shared, nodes, start, layout, triggers);
   }
 
   /** 노드 하나를 JSON 객체로 쓴다(결과는 배열). */
@@ -221,6 +252,7 @@ public final class WorkflowModelJson {
     ObjectNode o = JsonMappers.JACKSON2.createObjectNode();
     putIfPresent(o, "assigneeRole", c.assigneeRole());
     putIfPresent(o, "contextKey", c.contextKey());
+    putIfPresent(o, "issueType", c.issueType());
     if (c.op() != null && c.op() != WorkflowModel.CompareOp.EQUALS) {
       o.put("op", c.op().name());
     }
@@ -261,7 +293,7 @@ public final class WorkflowModelJson {
     WorkflowModel.CompareOp compare =
         op != null ? compareOp(op) : contextKey != null ? WorkflowModel.CompareOp.EQUALS : null;
     return new WorkflowModel.Condition(
-        text(o, "assigneeRole"), contextKey, compare, v, text(o, "to"));
+        text(o, "assigneeRole"), contextKey, compare, v, text(o, "to"), text(o, "issueType"));
   }
 
   /**
@@ -272,6 +304,16 @@ public final class WorkflowModelJson {
     for (WorkflowModel.CompareOp c : WorkflowModel.CompareOp.values()) {
       if (c.name().equals(op)) {
         return c;
+      }
+    }
+    return null;
+  }
+
+  /** 트리거 종류 글을 종류로 — 모르는 글(뒤 버전이 더한 종류)은 null 이라 시작 평가에서 어디에도 맞지 않는다. */
+  private static WorkflowModel.TriggerKind triggerKind(String name) {
+    for (WorkflowModel.TriggerKind k : WorkflowModel.TriggerKind.values()) {
+      if (k.name().equals(name)) {
+        return k;
       }
     }
     return null;

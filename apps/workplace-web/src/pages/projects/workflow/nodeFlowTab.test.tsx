@@ -77,7 +77,7 @@ function Harness({ nodeKey, onYaml = () => {}, problems = [], readOnly = false, 
     <NodeDrawer
       yaml={yaml} graph={parsed.graph} nodeKey={nodeKey} tab={tab} onTabChange={setTab} readOnly={readOnly}
       onChange={(next) => { setYaml(next); onYaml(next) }}
-      onClose={() => {}} onOpenYaml={() => {}} onOpenInstructions={() => {}} workflowId={1} narrow={false}
+      onClose={() => {}} onOpenYaml={() => {}} onOpenInstructions={() => {}} workflowId={1} projectKey="" narrow={false}
       problems={problems} focus={focus}
     />
   )

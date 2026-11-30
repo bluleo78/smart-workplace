@@ -13,6 +13,7 @@ import { issueChatPath } from '@/lib/agentWork'
 import { buildWorkflowStepRows, type WorkflowStepRow, type WorkflowStepState } from '@/lib/issueWorkflowSteps'
 import { cn } from '@/lib/utils'
 import {
+  hasAssignedStartWorkflow,
   isAskWaiting,
   isRunEnded,
   type IssueWorkflowView,
@@ -202,7 +203,8 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
     [view.data, version.data?.model, start, now],
   )
   // 시작 조건 안내를 물을 때 — 실행이 없거나 끝났고 워크플로우를 켠 프로젝트이며 닫힌 이슈가 아닐 때(훅이라 일찍 반환하기 전에 계산).
-  const askStartNote = run != null && isRunEnded(run) && isWorkflowEnabledProject(list.data) && !closed
+  // 담당 지정이 시작한다는 약속(「담당을 지정하면 … 시작돼요」·「이 담당으로는 시작하지 않아요」)은 담당 지정 트리거가 있는 정의가 있을 때만 한다(WP-2182)
+  const askStartNote = run != null && isRunEnded(run) && hasAssignedStartWorkflow(list.data) && !closed
   // 카드는 IssueWorkflowGroup 안에서만 그려진다 — 그룹이 이미 「실행 있음 || 켜진 프로젝트」일 때만 보이므로 여기서 다시 거르지 않는다.
   if (!run) return null
   const enabled = isWorkflowEnabledProject(list.data)

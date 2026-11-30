@@ -51,6 +51,17 @@ public class IssueTypeService {
           "SUBTASK", "하위 태스크",
           "EPIC", "에픽");
 
+  /**
+   * 유형 하나가 불리는 이름들 — 저장 이름, 시스템 유형이면 화면 이름(「버그」)까지(WP-2182). 워크플로우 YAML 은 사람이 화면에서 본 이름으로 적으므로 시작
+   * 단계 유형 조건·트리거 어휘 검사가 저장 코드(BUG)와 화면 이름 둘 다로 비교하게 한다.
+   *
+   * @param storedName 유형 테이블의 이름(시스템 유형은 코드)
+   */
+  public static List<String> namesOf(String storedName) {
+    String label = SYSTEM_TYPE_LABELS.get(storedName);
+    return label == null ? List.of(storedName) : List.of(storedName, label);
+  }
+
   /** 화면 이름 → 시스템 유형 코드(SYSTEM_TYPE_LABELS 의 역표). */
   private static final Map<String, String> SYSTEM_TYPE_CODES_BY_LABEL =
       SYSTEM_TYPE_LABELS.entrySet().stream()

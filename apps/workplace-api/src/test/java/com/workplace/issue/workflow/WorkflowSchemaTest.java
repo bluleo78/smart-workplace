@@ -87,4 +87,49 @@ class WorkflowSchemaTest {
       }
     }
   }
+
+  private static final String TRIGGER_DOC =
+      """
+      schema: genia/workflow@1
+      name: t
+      roles:
+        owner: { members: [owner@example.com] }
+      %s
+      nodes:
+        start: { type: start }
+        end: { type: end }
+      start:
+        - { when: { issueType: 버그 }, to: end }
+      """;
+
+  @Test
+  @DisplayName("트리거 YAML 은 스키마를 통과하고 on: weekly 는 거절한다")
+  void triggers_schema() {
+    var ok =
+        WorkflowYamlParser.parse(
+            TRIGGER_DOC.formatted(
+                "triggers:\n  - { on: manual }\n  - { on: labelAdded, label: AI }"));
+    assertThat(ok.problems()).isEmpty();
+
+    var bad = WorkflowYamlParser.parse(TRIGGER_DOC.formatted("triggers:\n  - { on: weekly }"));
+    assertThat(bad.problems()).isNotEmpty();
+    assertThat(bad.problems()).allMatch(p -> p.severity().equals("ERROR"));
+  }
+
+  @Test
+  @DisplayName("labelAdded 에 label 이 없으면 검사기가 START_TRIGGER_VALUE_REQUIRED 로 거절한다")
+  void labelAdded_withoutLabel_rejected() {
+    var r = WorkflowYamlParser.parse(TRIGGER_DOC.formatted("triggers:\n  - { on: labelAdded }"));
+    // 파서가 모델을 만들었어야 검사기가 거절했다는 증거가 된다(파서 대체 경로가 아니다).
+    assertThat(r.model()).as("파서 문제: %s", r.problems()).isNotNull();
+    var ps =
+        com.workplace.issue.workflow.domain.WorkflowValidator.validate(
+            r.model(),
+            com.workplace.issue.workflow.domain.ProjectMembers.of(
+                java.util.List.of(
+                    new com.workplace.issue.workflow.domain.ProjectMembers.Member(
+                        "owner@example.com", "USER", null))),
+            r.source());
+    assertThat(ps).extracting(p -> p.code()).contains("START_TRIGGER_VALUE_REQUIRED");
+  }
 }

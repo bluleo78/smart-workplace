@@ -15,6 +15,7 @@ import { NodeFlowTab } from './NodeFlowTab'
 import { NodeRunsTab } from './NodeRunsTab'
 import { NodeSettingsTab } from './NodeSettingsTab'
 import { StartStepsSection } from './StartStepsSection'
+import { StartTriggersSection } from './StartTriggersSection'
 
 /** 탭 줄 아래 밑줄과 첫 절의 윗줄이 겹쳐 두 줄로 보이지 않게 첫 절의 윗줄을 뺀다 */
 const FIRST_SECTION = '[&>section:first-child]:border-t-0'
@@ -26,7 +27,7 @@ const FIRST_SECTION = '[&>section:first-child]:border-t-0'
  * 부모는 key={노드 키} 로 그려 노드를 바꾸면 줄의 지역 상태(입력 중인 값 키·지시 펼침·⋯ 로 정한 펼칠 줄)가 새로 시작되게 한다.
  * 탭은 부모가 든다(tab·onTabChange) — 검사 결과에서 노드의 특정 탭을 열 수 있게.
  */
-export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, onChange, onClose, onOpenYaml, onOpenInstructions, workflowId, narrow, shellRef, problems, focus }: {
+export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, onChange, onClose, onOpenYaml, onOpenInstructions, workflowId, narrow, shellRef, problems, focus, projectKey }: {
   yaml: string
   /** 부모가 이미 파싱한 그래프 — 서랍이 YAML 을 다시 파싱하지 않게 역할·공용 지시·노드 목록을 여기서 읽는다 */
   graph: WorkflowGraph
@@ -50,6 +51,8 @@ export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, o
   problems: WorkflowProblem[]
   /** 문제를 골라 열 때 펼칠 줄 — 설정·흐름 탭이 쓴다 */
   focus?: DrawerFocus
+  /** 프로젝트 키 — 시작 노드 서랍이 유형·라벨·상태 이름 목록을 읽는다(WP-2182). 없으면 목록이 비어 현재 값만 보인다 */
+  projectKey: string
 }) {
   // yaml·노드가 같은 재렌더(선택·호버 등)에서는 다시 파싱하지 않는다
   const detail = useMemo(() => readNodeDetail(yaml, nodeKey), [yaml, nodeKey])
@@ -134,9 +137,18 @@ export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, o
           <TabsContent value="runs"><NodeRunsTab workflowId={workflowId} nodeKey={nodeKey} enabled={tab === 'runs'} /></TabsContent>
         </Tabs>
       )}
-      {/* 시작 노드는 탭 없이 「시작 단계」 절 하나 — START_* 검사 문제도 이 절 아래(줄 범위면 그 줄)에 보인다 */}
+      {/* 시작 노드는 탭 없이 「트리거」·「시작 단계」 두 절 — START_* 검사 문제도 이 절들 아래(줄 범위면 그 줄)에 보인다(WP-2182) */}
       {detail.type === 'start' && (
-        <StartStepsSection yaml={yaml} graph={graph} readOnly={readOnly} onChange={onChange} problems={placement.placed} focus={focus} />
+        <>
+          <StartTriggersSection
+            yaml={yaml} graph={graph} projectKey={projectKey} readOnly={readOnly} onChange={onChange}
+            problems={placement.placed.filter((p) => p.field === 'triggers')} focus={focus}
+          />
+          <StartStepsSection
+            yaml={yaml} graph={graph} projectKey={projectKey} readOnly={readOnly} onChange={onChange}
+            problems={placement.placed.filter((p) => p.field !== 'triggers')} focus={focus}
+          />
+        </>
       )}
       {/* 분기 노드는 탭 없이 「조건」 절 하나(WP-2181) — 조건 줄·그 밖이면을 여기서 고치고, 분기 검사 문제도 이 절(줄 범위면 그 줄)에 보인다 */}
       {detail.type === 'decision' && (

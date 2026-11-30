@@ -166,7 +166,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
       queryClient.setQueryData(workflowKeys.detail(item.id), item)
       queryClient.setQueryData<typeof summaries>(workflowKeys.list(projectId), (previous) => [
         ...(previous ?? []).filter((summary) => summary.id !== item.id),
-        { id: item.id, name: item.name, enabled: item.enabled, activeVersionNo: null, draftChanged: true },
+        { id: item.id, name: item.name, enabled: item.enabled, activeVersionNo: null, draftChanged: true, manualStart: false, assignedStart: false },
       ])
       selectWorkflow(item.id)
       setCreating(false)

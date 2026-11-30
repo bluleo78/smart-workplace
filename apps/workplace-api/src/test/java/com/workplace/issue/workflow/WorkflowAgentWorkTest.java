@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.AGENT_SERVER_RUN;
 import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
+import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.NOTIFICATION;
 import static com.workplace.jooq.Tables.USER;
@@ -881,6 +882,78 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
 
     dispatchNotices();
     assertThat(assignedNotifications(issue, bot)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName(
+      "수동 시작이 없는 정의에서 담당 역할 거르기에 맞지 않아 자동 시작이 거절하는 AI 지정은 지금처럼 SUBMITTED 를 열고 깨우며 실행은 없다(WP-2182)")
+  void assign_roleFilterMismatch_agentWokenNoRun() {
+    long bot = agent("EXTERNAL");
+    publish(
+        botStartYaml(
+            bot,
+            "  - { when: { issueType: 버그 }, to: check }\n",
+            "triggers:\n  - { on: assigned, role: lead }\n"));
+    long issue = issue();
+    events.clear();
+
+    ok(assign(issue, null, bot), pm);
+
+    assertThat(dsl.fetchCount(WORKFLOW_RUN, WORKFLOW_RUN.ISSUE_ID.eq(issue))).isZero();
+    assertThat(activeStates(issue, bot)).containsExactly("SUBMITTED");
+    assertThat(events.stream(IssueAssignedEvent.class).filter(IssueAssignedEvent::wakeAgent))
+        .hasSize(1);
+  }
+
+  @Test
+  @DisplayName("수동 시작이 없는 정의에서 유형 줄이 역할 줄보다 위에서 이겨 자동 시작이 거절하는 AI 지정도 깨우고 실행은 없다(WP-2182)")
+  void assign_typeLineWinsAboveRoleLine_agentWokenNoRun() {
+    long bot = agent("EXTERNAL");
+    // 수동 시작이 없는 정의 — 수동 시작이 있으면 「곧 시작될 수 있음」으로 깨우기를 미룬다(WP-1986).
+    publish(
+        botStartYaml(
+            bot,
+            "  - { when: { issueType: 버그 }, to: check }\n",
+            "triggers:\n  - { on: assigned }\n"));
+    long issue = issue();
+    long bugType =
+        dsl.select(ISSUE_TYPE_DEF.ID)
+            .from(ISSUE_TYPE_DEF)
+            .where(ISSUE_TYPE_DEF.PROJECT_ID.eq(projectId))
+            .and(ISSUE_TYPE_DEF.NAME.eq("BUG"))
+            .fetchSingle()
+            .value1();
+    dsl.update(ISSUE).set(ISSUE.TYPE_ID, bugType).where(ISSUE.ID.eq(issue)).execute();
+    events.clear();
+
+    ok(assign(issue, null, bot), pm);
+
+    assertThat(dsl.fetchCount(WORKFLOW_RUN, WORKFLOW_RUN.ISSUE_ID.eq(issue))).isZero();
+    assertThat(activeStates(issue, bot)).containsExactly("SUBMITTED");
+    assertThat(events.stream(IssueAssignedEvent.class).filter(IssueAssignedEvent::wakeAgent))
+        .hasSize(1);
+  }
+
+  /**
+   * bot 이 시작 역할(시작 줄 → work)인 정의. {@code topLines} 는 그 역할 줄 위에 둘 시작 줄, {@code tail} 은 끝에 붙일
+   * YAML(triggers 등).
+   */
+  private String botStartYaml(long bot, String topLines, String tail) {
+    return """
+        schema: genia/workflow@1
+        name: AI 시작
+        roles:
+          lead: { members: ["%s"] }
+          bot: { members: ["%s"] }
+        nodes:
+          start: { type: start }
+          work: { type: agent_task, role: bot, instructions: 작업, outcomes: { done: { to: end } } }
+          check: { type: human_task, role: lead, outcomes: { ok: { to: end } } }
+          end: { type: end }
+        start:
+        %s  - { when: { assigneeRole: bot }, to: work }
+        %s"""
+        .formatted(username(lead), username(bot), topLines, tail);
   }
 
   /** 커밋 뒤 리스너가 돌지 않는 시험 트랜잭션이라, 담당 변경·깨우기 이벤트를 소비자에게 직접 넘긴다. */

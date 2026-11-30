@@ -105,7 +105,12 @@ public class WorkflowRepository {
                 .isNull()
                 .or(WORKFLOW.DRAFT_YAML.isDistinctFrom(WORKFLOW_VERSION.SOURCE_YAML)));
     return dsl.select(
-            WORKFLOW.ID, WORKFLOW.NAME, WORKFLOW.ENABLED, WORKFLOW_VERSION.VERSION_NO, draftChanged)
+            WORKFLOW.ID,
+            WORKFLOW.NAME,
+            WORKFLOW.ENABLED,
+            WORKFLOW_VERSION.VERSION_NO,
+            draftChanged,
+            WORKFLOW.ACTIVE_VERSION_ID)
         .from(WORKFLOW)
         .leftJoin(WORKFLOW_VERSION)
         .on(WORKFLOW_VERSION.ID.eq(WORKFLOW.ACTIVE_VERSION_ID))
@@ -114,7 +119,8 @@ public class WorkflowRepository {
         .orderBy(lower(WORKFLOW.NAME), WORKFLOW.ID)
         .fetch(
             r ->
-                new WorkflowSummaryRow(r.value1(), r.value2(), r.value3(), r.value4(), r.value5()));
+                new WorkflowSummaryRow(
+                    r.value1(), r.value2(), r.value3(), r.value4(), r.value5(), r.value6()));
   }
 
   /**

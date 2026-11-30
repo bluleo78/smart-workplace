@@ -266,7 +266,7 @@ function rethrowPublishError(e: unknown): never {
 
 /**
  * 시작할 워크플로우 고르기. 이름이 있으면 정확히 같은 것 → 없으면 대소문자 무시로 딱 하나 → 없으면 있는 이름과 함께 거절.
- * 이름이 없으면 켜졌고 게시 버전이 있는 것이 하나일 때만 그것을 쓴다 — 여럿을 아무거나 고르면 엉뚱한 절차가 돈다.
+ * 이름이 없으면 켜졌고 게시 버전이 있고 수동 시작 트리거가 있는 것이 하나일 때만 그것을 쓴다 — 여럿을 아무거나 고르면 엉뚱한 절차가 돈다.
  * 켜짐·게시 여부는 이름으로 고를 때 보지 않는다 — 서버가 DISABLED·NOT_PUBLISHED 로 사유를 알려 준다.
  */
 export function pickWorkflow(rows: WorkflowSummaryRow[], name: string | null | undefined): WorkflowSummaryRow {
@@ -277,9 +277,13 @@ export function pickWorkflow(rows: WorkflowSummaryRow[], name: string | null | u
     if (found) return found;
     throw new Error(`워크플로우를 찾을 수 없습니다: ${name} (있는 것: ${namesOf(rows)})`);
   }
-  const ready = rows.filter((w) => w.enabled && w.activeVersionNo != null);
+  // 수동 시작 트리거가 없는 정의는 사람이 고르는 시작으로 시작할 수 없다(서버 422, WP-2182) — 세지 않는다. 옛 서버(칸 없음)는 지금처럼 센다.
+  const published = rows.filter((w) => w.enabled && w.activeVersionNo != null);
+  const ready = published.filter((w) => w.manualStart !== false);
   if (ready.length === 1) return ready[0];
   if (ready.length > 1) throw new Error(`워크플로우가 여럿입니다 — workflowName 을 주세요 (있는 것: ${ready.map((w) => w.name).join(', ')})`);
+  // 켜진 게시본은 있는데 모두 수동 시작이 없으면 「없음」이 아니라 그 이유를 말한다 — 트리거로만 시작하는 정의라 직접 시작할 수 없다.
+  if (published.length > 0) throw new Error('수동 시작 트리거가 있는 켜진 워크플로우가 없습니다.');
   throw new Error('켜진(게시된) 워크플로우가 없습니다.');
 }
 
@@ -328,7 +332,8 @@ export function buildWorkflowTools(
       // 같은 이슈에 다시 부르면 ALREADY_ACTIVE 로 거절된다 — 멱등이 아니다. 실행을 새로 만들 뿐 지우지 않아 destructive 도 아니다.
       hints: { destructive: false, idempotent: false },
       description:
-        "Starts a project workflow on an issue. workflowName picks by name; omit if only one is published+enabled.",
+        "Starts a project workflow on an issue. workflowName picks by name; omit if only one is published+enabled. " +
+        '422 WORKFLOW_NO_MANUAL_TRIGGER if no hand-start trigger.',
       inputSchema: startIssueWorkflowInput,
       async handler(args) {
         const { issueKey, workflowName } = startIssueWorkflowInput.parse(args);
@@ -388,14 +393,19 @@ export function buildWorkflowTools(
       app: 'project',
       kind: 'read',
       description:
-        'Project workflows; with name: draft YAML, problems, published YAML if different. YAML `name` is optional, ignored.',
+        'Project workflows (rows flag start triggers); with name: draft YAML, problems, published YAML if different. ' +
+        'YAML `name` optional, ignored; triggers: no key = defaults, [] = never starts.',
       inputSchema: getWorkflowInput,
       async handler(args) {
         const { projectKey, name } = getWorkflowInput.parse(args);
         const rows = await client.listWorkflows(projectKey);
         if (!name) {
           return JSON.stringify({
-            workflows: rows.map((w) => ({ name: w.name, enabled: w.enabled, activeVersionNo: w.activeVersionNo, draftChanged: w.draftChanged })),
+            // manualStart·assignedStart — 게시본에 수동 시작·담당 지정 트리거가 있는지(옛 서버는 칸이 없어 생략된다)
+            workflows: rows.map((w) => ({
+              name: w.name, enabled: w.enabled, activeVersionNo: w.activeVersionNo, draftChanged: w.draftChanged,
+              manualStart: w.manualStart, assignedStart: w.assignedStart,
+            })),
           });
         }
         const summary = pickWorkflow(rows, name);
@@ -423,7 +433,7 @@ export function buildWorkflowTools(
       name: 'validate_workflow',
       app: 'project',
       kind: 'read',
-      description: 'Checks workflow YAML unsaved; ok=false on any ERROR.',
+      description: 'Checks workflow YAML (incl. triggers) unsaved; ok=false on any ERROR.',
       inputSchema: validateWorkflowInput,
       async handler(args) {
         const { projectKey, yaml } = validateWorkflowInput.parse(args);

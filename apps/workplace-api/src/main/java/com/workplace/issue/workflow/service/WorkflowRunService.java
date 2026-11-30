@@ -23,6 +23,7 @@ import com.workplace.issue.workflow.domain.RunState;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
 import com.workplace.issue.workflow.domain.WorkflowModel.Outcome;
+import com.workplace.issue.workflow.domain.WorkflowModel.TriggerKind;
 import com.workplace.issue.workflow.domain.WorkflowRouting;
 import com.workplace.issue.workflow.domain.WorkflowRouting.Route;
 import com.workplace.issue.workflow.domain.WorkflowRouting.StartMatch;
@@ -100,6 +101,8 @@ public class WorkflowRunService {
   private final WorkflowRunRepository runRepository;
   private final WorkflowMemberLookup memberLookup;
   private final WorkflowModelLoader modelLoader;
+  // 시작 단계 유형 조건에 견줄 이슈 유형 이름(시스템 유형은 저장·화면 이름 둘 다, WP-2182).
+  private final WorkflowVocabularyLookup vocabularyLookup;
   private final WorkflowRunWriter writer;
   private final WorkflowRunViews views;
   private final WorkflowAgentWorkBridge agentWorkBridge;
@@ -124,7 +127,11 @@ public class WorkflowRunService {
 
   // ───────────────────────── 시작 ─────────────────────────
 
-  /** 게시된 활성 버전으로 실행을 시작한다(설계 §6). dryRun 이면 같은 검사·판정으로 view 만 돌려주고 행·이벤트·담당은 바꾸지 않는다(잠그지도 않는다). */
+  /**
+   * 게시된 활성 버전으로 실행을 시작한다(설계 §6). 사람이 고른 시작(화면·MCP·REST)이라 활성 게시본에 수동 시작 트리거가 없으면 422
+   * WORKFLOW_NO_MANUAL_TRIGGER 다(WP-2182). dryRun 이면 같은 검사·판정으로 view 만 돌려주고 행·이벤트·담당은 바꾸지 않는다(잠그지도
+   * 않는다).
+   */
   public IssueWorkflowView start(long issueId, long workflowId, boolean dryRun, long actorId) {
     return start(issueId, workflowId, dryRun, actorId, Set.of());
   }
@@ -134,44 +141,85 @@ public class WorkflowRunService {
    * 진입의 「이미 알림 받은 사람」에 더한다(「지정하고 바로 시작」 — 원장 R3 진입당 ASSIGNED 하나). 담당 계산·워크플로우가 넣은 사람(added)에는 섞지
    * 않는다.
    *
+   * <p>검사 순서: 쓰기 권한 → 닫힌 이슈 → 정의 없음 → 꺼짐 → 게시 없음 → 수동 시작 트리거 없음 422 → 이미 활성 → 시작 규칙.
+   *
    * @param alreadyNotified 앞선 담당 교체로 이미 ASSIGNED 를 받은 사람
    */
   IssueWorkflowView start(
       long issueId, long workflowId, boolean dryRun, long actorId, Set<Long> alreadyNotified) {
-    return doStart(issueId, workflowId, dryRun, actorId, alreadyNotified, false);
+    IssueRow seen = issueRepository.findById(issueId).orElseThrow(IssueNotFoundException::new);
+    // 사람이 고른 시작은 쓰기 권한(구성원)을 본다.
+    ProjectRow project = writableProject(seen, actorId);
+    IssueRow issue = lockUnlessDryRun(seen, dryRun);
+    Published published = published(issue, project, workflowId, dryRun, false);
+    authorizeDirectStart(published.model());
+    return start(project, issue, published, dryRun, actorId, alreadyNotified, false);
   }
 
   /**
-   * 담당 지정 자동 시작용(WP-2180 리뷰 후속) — {@link #start(long, long, boolean, long, Set)} 와 같되, 고른 정의가 그사이
-   * 삭제·꺼짐·게시 해제됐거나 새로 게시된 버전의 시작 조건에 더는 맞지 않으면 예외 대신 빈 값을 돌려준다. 자동 시작은 pick(잠금 없음)과 start 사이에 정의가
-   * 바뀔 수 있는데, 그때 던지면 같은 트랜잭션의 담당 지정·이슈 생성까지 되돌아간다 — 「자동 시작 없음」으로 넘긴다. 다른 거절(배정 위반 등)은 그대로 던진다.
+   * 트리거로 시작한다(WP-2182) — 이슈 생성·라벨 추가·상태 변경 트리거가 부른다(담당 지정 자동 시작은 {@link #startIfStillStartable}).
+   * 사람이 고른 시작이 아니므로 「수동 시작 트리거가 있어야 한다」 검사({@link #authorizeDirectStart})와 actorId 의 구성원(쓰기 권한) 확인을
+   * 하지 않고(시스템 시작 — actorId 는 기록만 한다), 그 밖의 검사·판정·쓰기는 직접 시작과 같다. 어느 트리거로 시작할지(트리거가 있는지·거르기)는 부르는 쪽이
+   * 이미 골랐다.
+   *
+   * <p>사건 자체(담당 지정·생성·라벨·상태 변경)가 이미 그 사람의 권한을 확인했고, 커밋 뒤 트리거는 사건 주체와 시작 권한이 어긋나도(예: 이슈 쓰기만 되는 사람)
+   * 막히면 안 된다.
+   *
+   * @param alreadyNotified 같은 트랜잭션에서 앞선 담당 교체로 이미 ASSIGNED 를 받은 사람(없으면 빈 집합)
+   */
+  public IssueWorkflowView startByTrigger(
+      long issueId, long workflowId, long actorId, Set<Long> alreadyNotified) {
+    return startByTrigger(issueId, workflowId, actorId, alreadyNotified, false);
+  }
+
+  /**
+   * 담당 지정 자동 시작용(WP-2180 리뷰 후속) — {@link #startByTrigger(long, long, long, Set)} 와 같은 트리거
+   * 시작이되(WP-2182), 고른 정의가 그사이 삭제·꺼짐·게시 해제됐거나 새로 게시된 버전의 시작 조건에 더는 맞지 않으면 예외 대신 빈 값을 돌려준다. 자동 시작은
+   * pick(잠금 없음)과 start 사이에 정의가 바뀔 수 있는데, 그때 던지면 같은 트랜잭션의 담당 지정·이슈 생성까지 되돌아간다 — 「자동 시작 없음」으로 넘긴다. 다른
+   * 거절(배정 위반 등)은 그대로 던진다.
    *
    * @return 시작한 실행의 view, 위 이유로 시작하지 않았으면 빈 값
    */
   Optional<IssueWorkflowView> startIfStillStartable(
       long issueId, long workflowId, long actorId, Set<Long> alreadyNotified) {
-    return Optional.ofNullable(doStart(issueId, workflowId, false, actorId, alreadyNotified, true));
+    return Optional.ofNullable(startByTrigger(issueId, workflowId, actorId, alreadyNotified, true));
   }
 
   /**
-   * 시작 본문. {@code skipMissing} 이 참이면 정의를 못 찾거나(삭제됨) 꺼졌거나 시작 조건에 맞지 않을 때 예외 대신 null 을 돌려준다 — 예외를 던지고
-   * 바깥에서 잡으면 트랜잭션이 rollback-only 로 표시돼 담당 지정까지 되돌아가므로, 던지기 전에 가른다.
+   * 트리거 시작 본문. {@code skipMissing} 이 참이면 정의를 못 찾거나(삭제됨) 꺼졌거나 게시가 없거나 시작 조건에 맞지 않을 때 예외 대신 null 을
+   * 돌려준다 — 예외를 던지고 바깥에서 잡으면 트랜잭션이 rollback-only 로 표시돼 담당 지정까지 되돌아가므로, 던지기 전에 가른다.
    */
-  private IssueWorkflowView doStart(
-      long issueId,
-      long workflowId,
-      boolean dryRun,
-      long actorId,
-      Set<Long> alreadyNotified,
-      boolean skipMissing) {
+  private IssueWorkflowView startByTrigger(
+      long issueId, long workflowId, long actorId, Set<Long> alreadyNotified, boolean skipMissing) {
     IssueRow seen = issueRepository.findById(issueId).orElseThrow(IssueNotFoundException::new);
-    ProjectRow project = writableProject(seen, actorId);
-    IssueRow issue =
-        dryRun
-            ? seen
-            : issueRepository
-                .findActiveByIdForNoKeyUpdate(seen.id())
-                .orElseThrow(IssueNotFoundException::new);
+    ProjectRow project =
+        projectRepository.findById(seen.projectId()).orElseThrow(IssueNotFoundException::new);
+    IssueRow issue = lockUnlessDryRun(seen, false);
+    Published published = published(issue, project, workflowId, false, skipMissing);
+    if (published == null) {
+      return null;
+    }
+    return start(project, issue, published, false, actorId, alreadyNotified, skipMissing);
+  }
+
+  /** dryRun 이 아니면 이슈 행을 잠가 다시 읽는다(dryRun 은 잠그지 않고 읽은 행 그대로). */
+  private IssueRow lockUnlessDryRun(IssueRow seen, boolean dryRun) {
+    return dryRun
+        ? seen
+        : issueRepository
+            .findActiveByIdForNoKeyUpdate(seen.id())
+            .orElseThrow(IssueNotFoundException::new);
+  }
+
+  /** 시작할 정의의 활성 게시 버전과 그 모델. */
+  private record Published(long versionId, WorkflowModel model) {}
+
+  /**
+   * 시작 앞 공통 검사 — 닫힌 이슈 → 정의 없음 → 꺼짐 → 게시 없음 순으로 보고 활성 버전의 모델을 돌려준다. {@code skipMissing} 이면 정의
+   * 없음·꺼짐·게시 없음에 예외 대신 null 을 돌려준다(담당 지정 자동 시작, WP-2180 리뷰 후속).
+   */
+  private Published published(
+      IssueRow issue, ProjectRow project, long workflowId, boolean dryRun, boolean skipMissing) {
     if (IssueStatuses.isClosed(issue.status())) {
       throw WorkflowException.issueClosed();
     }
@@ -197,18 +245,46 @@ public class WorkflowRunService {
     if (workflow.activeVersionId() == null) {
       throw WorkflowException.notPublishedForStart();
     }
+    long versionId = workflow.activeVersionId();
+    // 워크플로우 행이 RLS 로 보였으므로 그 활성 버전도 이 테넌트의 것이다 — 그 뒤에만 캐시를 쓴다.
+    return new Published(versionId, model(versionId));
+  }
+
+  /**
+   * 사람이 고른 시작만의 검사 — 활성 게시본에 수동 시작 트리거가 없으면 422 WORKFLOW_NO_MANUAL_TRIGGER(WP-2182). 트리거 키가 없는 옛
+   * 게시본은 수동 시작을 가진 것으로 읽혀({@link WorkflowModel#effectiveTriggers}) 지금처럼 시작된다. 트리거 시작은 부르지 않는다.
+   */
+  private static void authorizeDirectStart(WorkflowModel model) {
+    if (!model.hasTrigger(TriggerKind.MANUAL)) {
+      throw WorkflowException.noManualTrigger();
+    }
+  }
+
+  /**
+   * 시작 본체 — 앞 검사를 지난 뒤: 이미 활성 → 시작 규칙 → 쓰기(dryRun 이면 view 만). {@code skipMissing} 이면 시작 조건에 맞지 않을 때
+   * 예외 대신 null 을 돌려준다.
+   */
+  private IssueWorkflowView start(
+      ProjectRow project,
+      IssueRow issue,
+      Published published,
+      boolean dryRun,
+      long actorId,
+      Set<Long> alreadyNotified,
+      boolean skipMissing) {
+    long versionId = published.versionId();
+    WorkflowModel model = published.model();
     if (runRepository.findActiveByIssue(issue.id()).isPresent()) {
       throw WorkflowException.alreadyActive();
     }
-    long versionId = workflow.activeVersionId();
     WorkflowVersionRef version =
         workflowRepository.findVersionRefById(versionId).orElseThrow(WorkflowException::notFound);
-    // 워크플로우 행이 RLS 로 보였으므로 그 활성 버전도 이 테넌트의 것이다 — 그 뒤에만 캐시를 쓴다.
-    WorkflowModel model = model(versionId);
     RunRoleMembers members = RunRoleMembers.of(model, memberLookup.activeMembersOf(project.id()));
     List<Long> issueAssignees = issueAssignees(issue.id());
 
-    Optional<StartMatch> startMatch = WorkflowRouting.start(model, issueAssignees, members);
+    Optional<StartMatch> startMatch =
+        WorkflowRouting.start(
+            model, issueAssignees, members, vocabularyLookup.issueTypeNames(issue));
     // 새로 게시된 버전의 시작 조건에 더는 맞지 않으면 자동 시작은 건너뛴다(위와 같은 경합, 리뷰 후속).
     if (startMatch.isEmpty() && skipMissing) {
       return null;

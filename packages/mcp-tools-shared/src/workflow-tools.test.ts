@@ -223,6 +223,25 @@ describe('start_issue_workflow', () => {
     expect(body.currentNode.key).toBe('dev');
   });
 
+  it('start_withoutName_skipsNoManualTrigger: 이름 없이 고를 때 수동 시작 트리거가 없는 정의는 세지 않는다(WP-2182)', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValueOnce([
+      { ...wf(1, '개발', true, 1), manualStart: true },
+      { ...wf(2, '라벨 자동', true, 1), manualStart: false },
+    ]);
+    await tool(c, 'start_issue_workflow').handler({ issueKey: 'WP-7' });
+    expect(c.startIssueWorkflow).toHaveBeenCalledWith('WP-7', 1);
+  });
+
+  it('start_withoutName_noneManual_saysNoManualTrigger: 켜진 게시본이 있어도 모두 수동 시작이 없으면 그 이유로 거절한다(WP-2182)', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValueOnce([{ ...wf(2, '라벨 자동', true, 1), manualStart: false }]);
+    await expect(tool(c, 'start_issue_workflow').handler({ issueKey: 'WP-7' })).rejects.toThrow(
+      '수동 시작 트리거가 있는 켜진 워크플로우가 없습니다.',
+    );
+    expect(c.startIssueWorkflow).not.toHaveBeenCalled();
+  });
+
   it('이름 없이 켜진 게시본이 없으면 거절한다', async () => {
     const c = mockClient();
     c.listWorkflows.mockResolvedValueOnce([wf(2, '초안만', true, null), wf(3, '꺼짐', false, 1)]);
@@ -532,6 +551,14 @@ describe('formatProblems', () => {
 });
 
 describe('get_workflow', () => {
+  it('getWorkflow_list_triggerStarts: 목록 항목에 manualStart·assignedStart 를 싣는다(WP-2182, 옛 서버는 칸 생략)', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([{ ...wf(5, '개발', true, 2), manualStart: true, assignedStart: false }, wf(6, '버그', true, 1)]);
+    const list = out(await tool(c, 'get_workflow').handler({ projectKey: 'WP' }));
+    expect(list.workflows[0]).toMatchObject({ name: '개발', manualStart: true, assignedStart: false });
+    expect(list.workflows[1]).not.toHaveProperty('manualStart');
+  });
+
   it('getWorkflow_list_and_detail: 이름 없으면 목록, 이름 있으면 상세(게시한 사람은 username·name 만)', async () => {
     const c = mockClient();
     c.listWorkflows.mockResolvedValue([{ ...wf(5, '개발', true, 2), draftChanged: true }, wf(6, '버그', false, null)]);

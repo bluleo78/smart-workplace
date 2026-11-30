@@ -141,6 +141,9 @@ public class IssueService {
   /** WP-2120 생성 때 자동 시작될 담당인지 판정(시작과 같은 pick). */
   private final com.workplace.issue.workflow.service.WorkflowAutoStartService autoStartService;
 
+  /** WP-2182 생성 때 커밋 뒤 이슈 생성 트리거로 시작될 이슈인지 판정(트리거 시작과 같은 고르기) — 깨우기 억제용. */
+  private final com.workplace.issue.workflow.service.WorkflowTriggerService triggerService;
+
   /** WP-356: 생성 시 라벨·사이클 소속 검증과 연결. */
   private final LabelRepository labelRepository;
 
@@ -761,7 +764,12 @@ public class IssueService {
             && autoStartService
                 .pick(project.id(), row.id(), assigneeIds, Set.copyOf(assigneeIds))
                 .isPresent();
-    if (!autoStarts) {
+    // WP-2182 담당 지정이 아니라 이슈 생성 트리거가(커밋 뒤) 시작할 이슈도 같은 이유로 깨우기를 미룬다 — 미루지 않으면 AI 가 생성 때 한 번, 노드
+    // 진입 때 또 한 번 깨워진다. 판정은 트리거 시작과 같은 고르기이고, 유형·라벨·담당은 이미 이 트랜잭션에 저장돼 있다. 시작은 여전히 커밋 뒤라
+    // 응답·배정 이벤트의 담당을 다시 읽는 것(autoStarts)과는 따로 둔다.
+    boolean deferWake =
+        autoStarts || (!assigneeIds.isEmpty() && triggerService.startsOnCreate(row));
+    if (!deferWake) {
       agentWorkService.submitForAssignees(row.id(), row.status(), assignees);
     }
 
@@ -826,7 +834,7 @@ public class IssueService {
               assigneeSummaries,
               List.of(),
               occurredAt,
-              !autoStarts));
+              !deferWake));
     }
 
     // 6) 응답에 유형·담당자·부모·라벨을 채운다(#877) — 부분 응답(from)이면 저장은 됐어도 호출자(MCP create_issue 등)가 미반영으로 오판한다.

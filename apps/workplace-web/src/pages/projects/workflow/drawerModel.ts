@@ -102,6 +102,8 @@ export interface DrawerFocus {
   outputKey?: string
   outcomeKey?: string
   startIndex?: number
+  /** 시작 노드 「트리거」 절의 줄 순번(WP-2182) — 문제가 그 트리거 항목(triggers[i]) 안일 때만 */
+  triggerIndex?: number
   /** 분기 노드 「조건」 절의 줄 순번(WP-2181) — 문제가 그 조건 항목(nodes.<k>.conditions[i]) 안일 때만 */
   conditionIndex?: number
   /**
@@ -148,7 +150,7 @@ function targetResolver(graph: WorkflowGraph, showAsk: boolean, yaml?: string): 
   return (nodeKey, code, line) => {
     if (nodeKey === null && code?.startsWith('START_')) return startKey
     // 서버는 start 항목의 역할·도착 문제(REF_ROLE_UNKNOWN·REF_NODE_UNKNOWN)도 nodeKey 없이 낸다 — yaml 을 주면 줄이 start 안인지로 시작 노드에 잇는다
-    if (nodeKey === null && yaml !== undefined && line !== undefined && areaOfLine(yaml, line)?.area === 'start') return startKey
+    if (nodeKey === null && yaml !== undefined && line !== undefined && ['start', 'triggers'].includes(areaOfLine(yaml, line)?.area ?? '')) return startKey
     const node = nodeKey === null ? undefined : nodes.get(nodeKey)
     if (nodeKey === null || !node) return null
     // 실제로 숨은 노드만 옮긴다 — 접힘이면 질문 노드 전부, 펼침이면 서랍으로 열 수 없는 가상(줄임) 질문 노드만
@@ -158,7 +160,7 @@ function targetResolver(graph: WorkflowGraph, showAsk: boolean, yaml?: string): 
 }
 
 /** 서랍에서 문제 경고가 붙을 칸 — 머리(칸 없는 노드 단위)·담당·지시·출력 줄·결과 줄·조치 필요 시·반복 알림·시작 단계 줄·분기 조건 줄. */
-export type ProblemField = 'header' | 'role' | 'instructions' | 'outputs' | 'outcomes' | 'onError' | 'maxVisits' | 'startSteps' | 'conditions'
+export type ProblemField = 'header' | 'role' | 'instructions' | 'outputs' | 'outcomes' | 'onError' | 'maxVisits' | 'startSteps' | 'triggers' | 'conditions'
 
 /** 담당 칸에서 고치는 코드 */
 const ROLE_CODES: ReadonlySet<string> = new Set([
@@ -177,7 +179,7 @@ const OUTCOME_SECTION_CODES: ReadonlySet<string> = new Set([
 const EDGE_TARGET_CODES: ReadonlySet<string> = new Set(['REF_NODE_UNKNOWN', 'START_INCOMING'])
 
 /** YAML 줄이 놓인 칸 — 모르는 자리는 other. key 는 outcomes·outputs 의 항목 키, index 는 start·분기 conditions 목록 순번. */
-type LineArea = { area: 'start' | 'conditions'; index?: number } | { area: 'outcomes' | 'outputs'; key?: string } | { area: 'instructions' } | { area: 'onError' | 'default' | 'other' }
+type LineArea = { area: 'start' | 'conditions' | 'triggers'; index?: number } | { area: 'outcomes' | 'outputs'; key?: string } | { area: 'instructions' } | { area: 'onError' | 'default' | 'other' }
 
 /** 마지막으로 줄 위치를 본 YAML 의 파싱 결과 — 문제마다 같은 YAML 을 다시 파싱하지 않게 한 칸만 기억한다(WP-2179 리뷰) */
 let lastParsed: { yaml: string; doc: Document; lc: LineCounter; lineCount: number } | null = null
@@ -223,6 +225,7 @@ function areaOfLine(yaml: string, line: number): LineArea | undefined {
   }
   const path = walk(doc.contents, [])
   if (path[0] === 'start') return { area: 'start', index: typeof path[1] === 'number' ? path[1] : undefined }
+  if (path[0] === 'triggers') return { area: 'triggers', index: typeof path[1] === 'number' ? path[1] : undefined }
   if (path[0] === 'nodes' && path.length >= 3) {
     const key = typeof path[3] === 'string' ? path[3] : undefined
     if (path[2] === 'outcomes') return { area: 'outcomes', key }
@@ -268,6 +271,11 @@ export function problemField(
     if (where.area === 'onError') return { field: 'onError' }
     if (where.area === 'start') return { field: 'startSteps', startIndex: where.index }
     return conditionAt(where) ?? { field: 'header' }
+  }
+  // 트리거 문제(START_TRIGGER*·START_TRIGGERS_EMPTY, WP-2182)는 「트리거」 절로 — 줄이 triggers[i] 안이면 그 줄
+  if (code.startsWith('START_TRIGGER')) {
+    const where = lineArea()
+    return { field: 'triggers', triggerIndex: where?.area === 'triggers' ? where.index : undefined }
   }
   if (code.startsWith('START_')) {
     const where = lineArea()
@@ -334,7 +342,7 @@ export function placeNodeProblems(problems: WorkflowProblem[], yaml: string, det
     const shown = at.field === 'outputs' ? showOutputs
       : at.field === 'outcomes' ? fields.has('outcomes') && (at.outcomeKey === undefined || outcomeKeys.has(at.outcomeKey))
         : at.field === 'onError' || at.field === 'maxVisits' ? fields.has(at.field)
-          : at.field === 'startSteps' ? detail.type === 'start'
+          : at.field === 'startSteps' || at.field === 'triggers' ? detail.type === 'start'
             : at.field === 'conditions' ? isDecision
             // 담당(role)·지시(instructions) — 그 종류에 그 칸이 있을 때만. header 는 어느 종류의 칸도 아니라 늘 머리로 간다.
             : (fields as ReadonlySet<string>).has(at.field)

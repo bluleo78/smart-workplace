@@ -145,7 +145,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   onOpenInstructions: (target: InstructionEditorTarget) => void
   /** 노드 서랍 「최근 실행」 조회용 정의 id */
   workflowId: number
-  /** 워크플로우 서랍 머리·역할 절이 쓰는 값 — 이름·프로젝트 키·이름 바꾸기·삭제(확인 창은 부모가 연다) */
+  /** 워크플로우 서랍 머리·역할 절이 쓰는 값 — 이름·프로젝트 키·이름 바꾸기·삭제(확인 창은 부모가 연다). 프로젝트 키는 시작 노드 서랍이 유형·라벨·상태 이름을 읽는 데도 쓴다(WP-2182) */
   workflowName: string
   projectKey: string
   onRenameWorkflow: (name: string) => Promise<void>
@@ -658,6 +658,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             onOpenYaml={onOpenYaml}
             onOpenInstructions={onOpenInstructions}
             workflowId={workflowId}
+            projectKey={projectKey}
             narrow={drawerNarrow}
             shellRef={setDrawerShell}
             problems={panelProblems}
@@ -707,6 +708,7 @@ export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYa
   /** 이 워크플로우 정의 id — 노드 서랍 「최근 실행」이 실행을 조회하는 데 쓴다 */
   workflowId: number
   workflowName: string
+  /** 프로젝트 키 — 워크플로우 서랍 역할 절과 시작 노드 서랍의 트리거·시작 조건 값 목록(WP-2182) */
   projectKey: string
   /** 서랍 머리의 이름 바꾸기 — 서버 오류는 reject(Error.message 를 머리가 보인다) */
   onRenameWorkflow: (name: string) => Promise<void>

@@ -34,6 +34,7 @@ maxTurns: 20
   - 검증: `validate_workflow(projectKey, yaml)` — 저장 없이 검사. 저장 전에 늘 먼저 부릅니다.
   - 저장: `update_workflow(projectKey, name, yaml, publish?, expectedDraftUpdatedAt?)` — 기본은 초안 저장, 없는 이름이면 새로 만듭니다.
     - `expectedDraftUpdatedAt`: 고칠 때는 직전 `get_workflow` 의 `draftUpdatedAt`, 새로 만들 때는 넘기지 않습니다(넘기면 거절). `WORKFLOW_DRAFT_CONFLICT` 는 그사이 다른 사람이 고쳤다는 뜻입니다.
+    - 트리거: YAML 최상위 `triggers` 목록(`on`: manual·assigned·issueCreated·labelAdded·statusChanged)이 워크플로우를 시작하는 사건입니다. 키가 없으면 수동 시작+담당 지정, `[]` 이면 시작되지 않습니다(경고). 시작 단계는 `when: { issueType: 유형 이름 }` 으로 유형을 볼 수 있습니다. `get_workflow` 목록의 `manualStart` 가 false 면 수동 시작이 거절됩니다. 자동 트리거는 게시 버전 기준이고, 같은 자동 트리거가 겹치면 켜기·게시가 409 로 거절됩니다.
     - `publish: true` 는 사용자가 게시를 분명히 요청할 때만(프로젝트 관리 권한). 오류가 있으면 예외 없이 `published: false` 와 `reason`·`problems` 로 돌아오고 초안만 저장되니, `published` 를 꼭 확인해 알립니다.
 - 생성/삭제/멤버추가 **제안**: `propose_create_project(projectKey, name, ...)` / `propose_delete_project(projectKey, ...)` / `propose_add_project_member(projectKey, username, role, ...)` — 직접 실행하지 않고 확인 카드용 제안만.
 - 멤버 역할변경/제거 **제안**: `propose_update_project_member_role(projectKey, username, role, summary)`(role=OWNER|MEMBER) / `propose_remove_project_member(projectKey, username, summary)` — username 은 `get_project` 의 members 에서 가져옵니다. 프로젝트 OWNER 만 가능하고 마지막 OWNER 는 강등·제거할 수 없으며, 제거하면 그 사람이 담당한 이 프로젝트 이슈의 담당자 지정도 함께 해제됩니다.

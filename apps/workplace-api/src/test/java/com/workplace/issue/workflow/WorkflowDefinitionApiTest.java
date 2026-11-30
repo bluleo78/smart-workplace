@@ -162,7 +162,14 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     assertThat(list.get(0).get("id").asLong()).isEqualTo(other);
     JsonNode row = list.get(1);
     assertThat(fields(row))
-        .containsExactlyInAnyOrder("id", "name", "enabled", "activeVersionNo", "draftChanged");
+        .containsExactlyInAnyOrder(
+            "id",
+            "name",
+            "enabled",
+            "activeVersionNo",
+            "draftChanged",
+            "manualStart",
+            "assignedStart");
     assertThat(row.get("name").asString()).isEqualTo("b 흐름");
     assertThat(row.get("enabled").asBoolean()).isFalse();
     assertThat(row.get("activeVersionNo").isNull()).isTrue();
@@ -980,6 +987,78 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     assertThat(ok(patchReq(flow, "name", "FLOW"), ownerId).get("name").asString())
         .isEqualTo("FLOW");
     expect(createReq(newProject(newKey(), "TEAM"), "flow", valid()), ownerId, 201);
+  }
+
+  // ───────────────────────── 트리거(WP-2182) ─────────────────────────
+
+  @Test
+  @DisplayName("같은 이슈 생성 트리거(유형 버그)를 가진 두 정의는 함께 켤 수 없고 문구에 겹친 트리거가 보인다")
+  void enable_overlappingIssueCreatedTriggers_409() {
+    String yaml = valid() + "triggers:\n  - { on: issueCreated, type: 버그 }\n";
+    long a = create("가 흐름", yaml);
+    publish(a);
+    ok(patchReq(a, "enabled", true), ownerId);
+    long b = create("나 흐름", yaml);
+    publish(b);
+
+    JsonNode body = expect(patchReq(b, "enabled", true), ownerId, 409);
+
+    assertCode(body, "WORKFLOW_START_CONDITION_OVERLAP");
+    assertThat(body.get("message").asString()).contains("가 흐름").contains("(이슈 생성 · 버그)");
+  }
+
+  @Test
+  @DisplayName("검증은 프로젝트에 없는 라벨·유형·상태 이름을 경고하고, 있는 이름(시스템 유형의 화면 이름 포함)은 지나간다")
+  void validate_unknownLabel_warning() {
+    String yaml =
+        valid()
+            + "triggers:\n"
+            + "  - { on: labelAdded, label: 없는라벨 }\n"
+            + "  - { on: issueCreated, type: 버그 }\n"
+            + "  - { on: statusChanged, status: 할 일 }\n";
+
+    JsonNode problems = ok(validateReq(projectId, yaml), ownerId).get("problems");
+
+    JsonNode p = problem(problems, "START_TRIGGER_VALUE_UNKNOWN");
+    assertThat(p.get("severity").asString()).isEqualTo("WARNING");
+    assertThat(p.get("message").asString()).isEqualTo("프로젝트에 '없는라벨' 라벨이 없습니다.");
+    assertThat(codes(problems)).containsOnlyOnce("START_TRIGGER_VALUE_UNKNOWN");
+
+    String typed =
+        valid().replace("start:\n", "start:\n  - { when: { issueType: 없는유형 }, to: work }\n");
+    JsonNode typeProblem =
+        problem(
+            ok(validateReq(projectId, typed), ownerId).get("problems"), "START_ISSUE_TYPE_UNKNOWN");
+    assertThat(typeProblem.get("severity").asString()).isEqualTo("WARNING");
+    assertThat(typeProblem.get("message").asString()).isEqualTo("프로젝트에 '없는유형' 유형이 없습니다.");
+  }
+
+  @Test
+  @DisplayName("목록의 manualStart 는 활성 게시본에 수동 시작 트리거가 있는지다(키 없음 = 있음, 게시 전 = 없음)")
+  void list_manualStartFlag() {
+    long legacy = create("가 기본", valid());
+    publish(legacy);
+    long autoOnly = create("나 담당만", valid() + "triggers:\n  - { on: assigned }\n");
+    publish(autoOnly);
+    long manualOnly = create("라 수동만", valid() + "triggers:\n  - { on: manual }\n");
+    publish(manualOnly);
+    long draft = create("다 초안", valid());
+
+    Map<Long, Boolean> manual = new LinkedHashMap<>();
+    Map<Long, Boolean> assigned = new LinkedHashMap<>();
+    for (JsonNode row : ok(get(listPath(projectId)), memberId)) {
+      manual.put(row.get("id").asLong(), row.get("manualStart").asBoolean());
+      assigned.put(row.get("id").asLong(), row.get("assignedStart").asBoolean());
+    }
+
+    assertThat(manual).containsEntry(legacy, true).containsEntry(autoOnly, false);
+    assertThat(manual).containsEntry(manualOnly, true).containsEntry(draft, false);
+    // assignedStart — 키 없음 = 있음, 담당만 = 있음, 수동만 = 없음, 게시 전 = 없음
+    assertThat(assigned)
+        .containsEntry(legacy, true)
+        .containsEntry(autoOnly, true)
+        .containsEntry(manualOnly, false)
+        .containsEntry(draft, false);
   }
 
   // ───────────────────────── 입력 ─────────────────────────

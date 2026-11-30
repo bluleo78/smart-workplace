@@ -395,6 +395,15 @@ export function startableWorkflows(list: WorkflowSummary[] | undefined): Workflo
   return (list ?? []).filter((w) => w.enabled && w.activeVersionNo != null)
 }
 
+/**
+ * 담당 지정으로 시작될 수 있는 워크플로우가 있는가(WP-2182) — 켜져 있고 게시본이 있으며 활성 게시본에 담당 지정 트리거가 있는 정의가 하나라도 있으면.
+ * 「담당을 지정하면 워크플로우가 시작돼요」처럼 담당 지정이 시작한다는 약속은 이 판정이 참일 때만 한다
+ * (수동 시작·이슈 생성 트리거만 있는 정의는 담당을 지정해도 시작하지 않는다).
+ */
+export function hasAssignedStartWorkflow(list: WorkflowSummary[] | undefined): boolean {
+  return startableWorkflows(list).some((w) => w.assignedStart)
+}
+
 /** 워크플로우를 켠 프로젝트인가 — 시작할 수 있는 워크플로우가 하나라도 있으면. */
 export function isWorkflowEnabledProject(list: WorkflowSummary[] | undefined): boolean {
   return startableWorkflows(list).length > 0

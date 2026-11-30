@@ -1,7 +1,8 @@
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { DisabledReasonTooltip } from '@/components/ui/disabled-reason-tooltip'
+import { useIssueTypes } from '@/hooks/queries/useIssueTypes'
 import type { WorkflowProblem } from '@/lib/workflows'
 
 import { CollapsibleRow } from './CollapsibleRow'
@@ -15,7 +16,9 @@ import { LabeledSelect } from './LabeledSelect'
 import { MoveButtons } from './MoveButtons'
 import { WORKING_TYPES } from './nodeFields'
 import { useRowFocus } from './rowFocus'
+import { canonicalName, issueTypeOptions, type NameOption } from './triggerOptions'
 import { useAutoOpen } from './useAutoOpen'
+import { useStaleProblems } from './useStaleProblems'
 
 /**
  * 시작 단계 「다음」 후보 — 서버가 start 도착으로 허락하는 노드(시작·끝 제외)만. 가상(질문 경로 줄임) 노드는 YAML 에 없는 키라 뺀다.
@@ -40,18 +43,20 @@ function nextStartRole(roles: readonly { key: string }[], steps: readonly StartS
  * 「담당」 역할(역할 조건만)·「다음」 노드·「위로」「아래로」. 목록에 없는 값(roles 에 없는 역할·없는 노드)도 지금 값으로 보이게
  * select 에 한 항목으로 더한다 — 그러지 않으면 다른 값이 보이고, 다른 칸을 고칠 때 엉뚱한 값이 써질 수 있다.
  */
-function StartStepRow({ step, count, graph, targets, readOnly, open, onOpenChange, problems, onUpdate, onMove, onRemove, focusDir, focusHead, onFocused }: {
+function StartStepRow({ step, count, graph, targets, types, readOnly, open, onOpenChange, problems, onUpdate, onMove, onRemove, focusDir, focusHead, onFocused }: {
   step: StartStep
   /** 전체 줄 수 — 끝 줄 「아래로」를 끈다 */
   count: number
   graph: WorkflowGraph
   targets: GraphNode[]
+  /** 프로젝트 이슈 유형 고르기 항목(유형 조건 값) */
+  types: NameOption[]
   readOnly: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   /** 이 줄 범위의 검사 문제 — 펼친 안에 보인다 */
   problems: WorkflowProblem[]
-  onUpdate: (patch: { role?: string; to?: string }) => void
+  onUpdate: (patch: { role?: string; issueType?: string; to?: string }) => void
   onMove: (dir: -1 | 1) => void
   onRemove: () => void
   /** 옮긴 뒤 이 줄의 단추가 받을 초점 방향·삭제 뒤 머리 초점(WP-2194) */
@@ -63,7 +68,9 @@ function StartStepRow({ step, count, graph, targets, readOnly, open, onOpenChang
   const role = step.role === undefined ? undefined : graph.roles.find((r) => r.key === step.role)
   const roleName = step.role === undefined ? undefined : (role?.name ?? step.role)
   const target = graph.nodes.find((n) => n.key === step.to)
-  const title = roleName !== undefined ? `담당이 ${roleName}이면` : `조건 ${step.index + 1}`
+  // 유형 조건은 프로젝트 유형 화면 이름으로 보인다(코드·다른 대소문자로 적혀 있어도) — 목록에 없으면 적힌 그대로
+  const typeName = step.issueType === undefined ? undefined : canonicalName(types, step.issueType)
+  const title = roleName !== undefined ? `담당이 ${roleName}이면` : typeName !== undefined ? `유형이 ${typeName}이면` : `조건 ${step.index + 1}`
   return (
     <CollapsibleRow
       title={title}
@@ -73,12 +80,43 @@ function StartStepRow({ step, count, graph, targets, readOnly, open, onOpenChang
       open={open}
       onOpenChange={onOpenChange}
       onRemove={onRemove}
-      removeLabel={roleName !== undefined ? `${roleName} 조건 지우기` : `${title} 지우기`}
+      removeLabel={roleName !== undefined ? `${roleName} 조건 지우기` : typeName !== undefined ? `${typeName} 유형 조건 지우기` : `${title} 지우기`}
       removeDisabled={readOnly}
       focusHead={focusHead}
       onFocused={onFocused}
     >
       <div className="grid grid-cols-2 gap-x-2 gap-y-2">
+        {step.kind !== 'other' && (
+          <LabeledSelect
+            id={id + '-kind'}
+            label="조건"
+            value={step.kind}
+            // 바꿀 값이 없는 쪽(유형 목록을 읽는 중이거나 비었음·역할 없음)은 고를 수 없게 끈다 — 골라도 조용히 되돌아가지 않게
+            options={[
+              { value: 'role', label: '담당', disabled: step.kind !== 'role' && graph.roles.length === 0 },
+              { value: 'type', label: '유형', disabled: step.kind !== 'type' && types.length === 0 },
+            ]}
+            fallbackLabel={step.kind}
+            disabled={readOnly}
+            onChange={(kind) => {
+              if (kind === step.kind) return
+              // 담당 ↔ 유형 — 새 조건의 첫 값으로 바꾼다(값이 없는 쪽이면 조건을 바꾸지 않는다)
+              if (kind === 'type') { if (types[0]) onUpdate({ issueType: types[0].value }) }
+              else if (graph.roles[0]) onUpdate({ role: graph.roles[0].key })
+            }}
+          />
+        )}
+        {step.kind === 'type' && (
+          <LabeledSelect
+            id={id + '-type'}
+            label="유형"
+            value={typeName}
+            options={types.map((t) => ({ value: t.value, label: t.label }))}
+            fallbackLabel={typeName}
+            disabled={readOnly}
+            onChange={(issueType) => onUpdate({ issueType })}
+          />
+        )}
         {step.kind === 'role' && (
           <LabeledSelect
             id={id + '-role'}
@@ -116,9 +154,11 @@ function StartStepRow({ step, count, graph, targets, readOnly, open, onOpenChang
  * 줄은 순번(index)으로 그리고 펼침도 순번으로 든다 — 옮기기·지우기 때 펼침 순번을 함께 옮겨 펼친 줄이 내용을 따라가게 한다.
  * 검사 문제: 줄 순번(startIndex)이 맞으면 그 줄 안(새로 생기면 펼친다), 아니면(START_CONDITIONS_EMPTY 등) 절 머리 아래.
  */
-export function StartStepsSection({ yaml, graph, readOnly, onChange, problems, focus }: {
+export function StartStepsSection({ yaml, graph, projectKey, readOnly, onChange, problems, focus }: {
   yaml: string
   graph: WorkflowGraph
+  /** 유형 조건 값 목록을 읽을 프로젝트(WP-2182) — 없으면 목록이 비어 현재 값만 보인다 */
+  projectKey: string
   readOnly: boolean
   onChange: (yaml: string) => void
   /** 시작 단계 칸(field 'startSteps')의 검사 문제 */
@@ -128,27 +168,11 @@ export function StartStepsSection({ yaml, graph, readOnly, onChange, problems, f
   // 같은 YAML 의 재렌더(펼침·호버 등)에서는 다시 파싱하지 않는다
   const steps = useMemo(() => readStartSteps(yaml), [yaml])
   const targets = startTargets(graph)
+  const issueTypes = useIssueTypes(projectKey).data
+  const types = useMemo(() => issueTypeOptions(issueTypes), [issueTypes])
   const inRange = (i: number | undefined): i is number => i !== undefined && i >= 0 && i < steps.length
-  // 옮기기·지우기 직전에 받아 둔 검사 문제 — 이 문제들의 줄 순번(startIndex)은 옛 순서 기준이라 다음 검사 결과가 오기 전까지
-  // 다른 줄에 잘못 붙는다. 그래서 순번 붙은 문제는 숨긴다. 검사 결과는 매번 새 객체로 오므로 객체가 바뀌면 다시 보인다
-  // (부모가 넘기는 배열은 YAML 이 바뀔 때도 새로 만들어져 배열 자체로는 「새 결과」를 알 수 없다).
-  // 숨김을 푸는 때는 둘뿐이다(WP-2179 리뷰): 새 검사 결과가 왔을 때(숨긴 객체가 하나도 안 남음), YAML 이 옮기기 전 글과 정확히 같아졌을 때
-  // (되돌리기 — 그 문제들이 다시 맞는다). 옮긴 뒤 검사 전의 다른 편집·부모의 정규화로는 풀지 않는다 — 옛 순번 문제가 엉뚱한 줄에 붙는다.
-  // before 는 숨김이 이어지는 동안 처음 옮기기 전 글을 지킨다(여러 번 옮긴 뒤 한 번에 되돌려도 풀리게)
-  const [staleProblems, setStaleProblems] = useState<{ before: string; problems: ReadonlySet<WorkflowProblem> } | null>(null)
-  // 새 검사 결과가 오면 숨긴 객체가 하나도 맞지 않아 저절로 아무것도 숨기지 않는다 — 그래서 그 경우는 상태를 지우지 않아도 된다.
-  // 되돌리기(YAML === before)만은 지운다 — 남겨 두면 되돌린 뒤 검사 전의 다른 편집에서 같은 문제 객체가 다시 숨는다(렌더 중 상태 보정, 갱신 한 번)
-  if (staleProblems !== null && yaml === staleProblems.before) setStaleProblems(null)
-  const hidden = staleProblems !== null && yaml !== staleProblems.before && problems.some((p) => staleProblems.problems.has(p.problem))
-    ? staleProblems
-    : null
-  /** 옮기기·지우기 직전에 부른다 — 이미 숨기는 중이면 처음 글(before)을 이어 쓴다 */
-  const hideCurrentProblems = () => setStaleProblems({ before: hidden?.before ?? yaml, problems: new Set(problems.map((p) => p.problem)) })
-  // 같은 문제·숨김의 재렌더(펼침 등)에서는 다시 거르지 않는다
-  const shown = useMemo(
-    () => (hidden === null ? problems : problems.filter((p) => p.startIndex === undefined || !hidden.problems.has(p.problem))),
-    [problems, hidden],
-  )
+  // 옮기기·지우기 직후 옛 순번 문제를 숨긴다(트리거 절과 공용)
+  const { shown, hideCurrentProblems } = useStaleProblems(yaml, problems, (p) => p.startIndex !== undefined)
   const stepCount = steps.length
   const problemIndexes = useMemo(
     () => shown.map((p) => p.startIndex).filter((i): i is number => i !== undefined && i >= 0 && i < stepCount),
@@ -206,6 +230,7 @@ export function StartStepsSection({ yaml, graph, readOnly, onChange, problems, f
           count={steps.length}
           graph={graph}
           targets={targets}
+          types={types}
           readOnly={readOnly}
           open={openSet.has(step.index)}
           onOpenChange={(open) => setOpen(step.index, open)}

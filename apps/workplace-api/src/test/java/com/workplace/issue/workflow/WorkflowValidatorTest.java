@@ -1439,7 +1439,7 @@ class WorkflowValidatorTest {
             r.onError(),
             r.returnTo()));
     return new WorkflowModel(
-        m.schema(), m.name(), m.roles(), m.shared(), nodes, m.start(), m.layout());
+        m.schema(), m.name(), m.roles(), m.shared(), nodes, m.start(), m.layout(), m.triggers());
   }
 
   @Test
@@ -2161,5 +2161,126 @@ class WorkflowValidatorTest {
           .as("%s: %s", p.code(), p.message())
           .doesNotContain("human_task", "'ask'", "nodes", "context", "outputs", "assigneeRole");
     }
+  }
+
+  /** 트리거 목록을 넣은 최소 정의(start 는 work 로). */
+  private static String withTriggers(String triggers) {
+    return wf(ROLES_OWNER + triggers, START_NODE + WORK + END_NODE, START_TO_WORK);
+  }
+
+  @Test
+  @DisplayName("triggers 키가 없는 기본과 유형 시작 조건은 문제가 없다")
+  void triggers_defaultAndIssueTypeStart_noProblems() {
+    assertThat(validate(withTriggers(""))).isEmpty();
+    String typed =
+        wf(
+            ROLES_OWNER,
+            START_NODE + WORK + END_NODE,
+            "start:\n  - { when: { issueType: 버그 }, to: work }\n");
+    assertThat(validate(typed)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("triggers: [] 는 START_TRIGGERS_EMPTY 경고")
+  void triggersEmpty_warns() {
+    String yaml = withTriggers("triggers: []\n");
+
+    List<WorkflowProblem> ps = validate(yaml);
+
+    assertThat(ps).extracting(WorkflowProblem::code).containsExactly("START_TRIGGERS_EMPTY");
+    assertThat(ps.get(0).severity()).isEqualTo("WARNING");
+    assertThat(ps.get(0).message()).isEqualTo("트리거가 없습니다 — 이 워크플로우는 시작되지 않습니다.");
+  }
+
+  @Test
+  @DisplayName("같은 트리거(대소문자·공백 무시)가 두 번이면 START_TRIGGER_DUPLICATE 경고")
+  void triggerDuplicate_warns() {
+    String yaml =
+        withTriggers(
+            "triggers:\n  - { on: labelAdded, label: AI }\n  - { on: labelAdded, label: ' ai ' }\n");
+
+    List<WorkflowProblem> ps = validate(yaml);
+
+    assertThat(ps).extracting(WorkflowProblem::code).containsExactly("START_TRIGGER_DUPLICATE");
+    assertThat(ps.get(0).severity()).isEqualTo("WARNING");
+    assertThat(ps.get(0).message()).isEqualTo("같은 트리거가 두 번 있습니다.");
+  }
+
+  @Test
+  @DisplayName("종류가 쓰지 않는 거르기 키는 START_TRIGGER_FILTER_IGNORED 경고 — 담당 지정 밖의 role 은 역할 사용으로 세지 않는다")
+  void triggerFilterIgnored_warns() {
+    // spare 는 라벨 추가 트리거의 role 에만 적혀 있다 — 쓰지 않는 값이라 ROLE_UNUSED 가 그대로 나오고 ROLE_UNKNOWN 검사도 하지 않는다.
+    String yaml =
+        wf(
+            ROLES_OWNER
+                + "  spare: { members: [spare@example.com] }\n"
+                + "triggers:\n"
+                + "  - { on: labelAdded, label: AI, role: spare }\n"
+                + "  - { on: manual, type: 버그 }\n"
+                + "  - { on: statusChanged, status: 진행 중, label: AI, role: ghost }\n"
+                + "  - { on: issueCreated, type: 버그, label: AI }\n"
+                + "  - { on: assigned, role: owner }\n",
+            START_NODE + WORK + END_NODE,
+            START_TO_WORK);
+
+    List<WorkflowProblem> ps = validate(yaml);
+
+    assertThat(with(ps, "START_TRIGGER_FILTER_IGNORED"))
+        .extracting(WorkflowProblem::message)
+        .containsExactlyInAnyOrder(
+            "이 트리거 종류에는 'role' 거르기를 쓰지 않습니다.",
+            "이 트리거 종류에는 'type' 거르기를 쓰지 않습니다.",
+            "이 트리거 종류에는 'role' 거르기를 쓰지 않습니다.",
+            "이 트리거 종류에는 'label' 거르기를 쓰지 않습니다.");
+    assertThat(with(ps, "START_TRIGGER_FILTER_IGNORED"))
+        .allSatisfy(p -> assertThat(p.severity()).isEqualTo("WARNING"));
+    assertThat(with(ps, "START_TRIGGER_ROLE_UNKNOWN")).isEmpty();
+    assertThat(with(ps, "ROLE_UNUSED")).hasSize(1);
+    expect(ps, "ROLE_UNUSED", "WARNING", null, lineOf(yaml, "spare:"));
+  }
+
+  @Test
+  @DisplayName("트리거의 담당 역할이 roles 에 없으면 START_TRIGGER_ROLE_UNKNOWN 오류")
+  void triggerRoleUnknown_errors() {
+    List<WorkflowProblem> ps =
+        validate(withTriggers("triggers:\n  - { on: assigned, role: ghost }\n"));
+
+    assertThat(ps).extracting(WorkflowProblem::code).containsExactly("START_TRIGGER_ROLE_UNKNOWN");
+    assertThat(ps.get(0).severity()).isEqualTo("ERROR");
+    assertThat(ps.get(0).message()).isEqualTo("트리거의 담당 역할 'ghost' 가 roles 에 없습니다.");
+  }
+
+  @Test
+  @DisplayName("라벨 추가에 라벨이, 상태 변경에 상태가 없으면 START_TRIGGER_VALUE_REQUIRED 오류")
+  void triggerValueRequired_errors() {
+    List<WorkflowProblem> a = validate(withTriggers("triggers:\n  - { on: labelAdded }\n"));
+    List<WorkflowProblem> b = validate(withTriggers("triggers:\n  - { on: statusChanged }\n"));
+
+    assertThat(a).extracting(WorkflowProblem::code).containsExactly("START_TRIGGER_VALUE_REQUIRED");
+    assertThat(b).extracting(WorkflowProblem::code).containsExactly("START_TRIGGER_VALUE_REQUIRED");
+    assertThat(a.get(0).severity()).isEqualTo("ERROR");
+    assertThat(a.get(0).message()).isEqualTo("라벨 추가 트리거에는 라벨을, 상태 변경 트리거에는 상태를 골라 주세요.");
+  }
+
+  @Test
+  @DisplayName("분기 노드 조건에 issueType 을 쓰면 CONDITION_ISSUE_TYPE_START_ONLY 오류")
+  void issueTypeInDecision_errors() {
+    String yaml =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  route:\n    type: decision\n    conditions:\n"
+                + "      - { when: { issueType: 버그 }, to: work }\n    default: work\n"
+                + WORK
+                + END_NODE,
+            "start:\n  - { when: { assigneeRole: owner }, to: route }\n");
+
+    List<WorkflowProblem> ps = validate(yaml);
+
+    assertThat(ps)
+        .extracting(WorkflowProblem::code)
+        .containsExactly("CONDITION_ISSUE_TYPE_START_ONLY");
+    assertThat(ps.get(0).severity()).isEqualTo("ERROR");
+    assertThat(ps.get(0).message()).isEqualTo("유형 조건은 시작 단계에서만 쓸 수 있습니다.");
   }
 }

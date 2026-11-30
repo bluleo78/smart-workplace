@@ -9,6 +9,7 @@ import {
   addNodeAtFreeSpot,
   addOutput,
   addStartStep,
+  addTrigger,
   autoLayout,
   canConnectAskOutcome,
   computeLayout,
@@ -21,12 +22,14 @@ import {
   moveNode,
   moveStartStep,
   nextOutcomeKey,
+  nextTriggerKind,
   parseMaxVisits,
   parseWorkflowGraph,
   placeNodes,
   readDecisionConditions,
   readNodeDetail,
   readStartSteps,
+  readTriggers,
   REFUSE_DECISION_DEFAULT,
   REFUSE_FROM_END,
   REFUSE_INTO_START,
@@ -35,11 +38,15 @@ import {
   removeDecisionCondition,
   removeNode,
   removeStartStep,
+  removeTrigger,
   setDecisionDefaultTo,
+  type TriggerKind,
+  triggerSummary,
   unpadScalarSeqs,
   updateDecisionCondition,
   updateNode,
   updateStartStep,
+  updateTrigger,
   type WorkflowGraph,
 } from './graphYaml'
 import { SPEC } from './specFixture'
@@ -1718,5 +1725,102 @@ describe('unpadScalarSeqs 반려 수정(WP-2196)', () => {
 
   it('흐름 맵 안 스칼라 목록도 공백을 뺀다', () => {
     expect(unpadScalarSeqs('  o: { to: review, use: [ s ] }')).toBe('  o: { to: review, use: [s] }')
+  })
+})
+
+describe('graphYaml 트리거 편집(WP-2182)', () => {
+  const base = 'name: x\nstart:\n  - when: { assigneeRole: a }\n    to: n\n'
+  it('키가 없으면 기본 둘(implicit)로 읽는다', () => {
+    expect(readTriggers(base)).toEqual({ triggers: [{ index: 0, kind: 'manual' }, { index: 1, kind: 'assigned' }], implicit: true })
+  })
+  it('다섯 종류와 거르기 값을 flow·block 모두 읽고 빈 목록은 트리거 없음', () => {
+    const y = 'triggers:\n  - { on: manual }\n  - on: assigned\n    role: a\n  - { on: issueCreated, type: 버그, label: AI }\n  - { on: labelAdded, label: AI }\n  - { on: statusChanged, status: 진행 중 }\n' + base
+    const r = readTriggers(y)
+    expect(r.implicit).toBe(false)
+    expect(r.triggers.map((t) => t.kind)).toEqual(['manual', 'assigned', 'issueCreated', 'labelAdded', 'statusChanged'])
+    expect(r.triggers[1].role).toBe('a')
+    expect(r.triggers[2]).toMatchObject({ type: '버그', label: 'AI' })
+    expect(r.triggers[4].status).toBe('진행 중')
+    expect(readTriggers('triggers: []\n' + base)).toEqual({ triggers: [], implicit: false })
+  })
+  // 최종 리뷰 M4 — 서버(WorkflowModelBuilder.str)처럼 숫자·불리언 스칼라도 적힌 글 그대로 읽는다
+  it('숫자·불리언 거르기 값은 적힌 글로 읽는다', () => {
+    const y = 'triggers:\n  - { on: labelAdded, label: 2026 }\n  - { on: statusChanged, status: true }\n  - { on: issueCreated, label: 1.50 }\n  - { on: labelAdded, label: null }\n' + base
+    const r = readTriggers(y)
+    expect(r.triggers[0]).toEqual({ index: 0, kind: 'labelAdded', label: '2026' })
+    expect(r.triggers[1]).toEqual({ index: 1, kind: 'statusChanged', status: 'true' })
+    expect(r.triggers[2]).toEqual({ index: 2, kind: 'issueCreated', label: '1.50' })
+    expect(r.triggers[3]).toEqual({ index: 3, kind: 'labelAdded' })
+  })
+  it('implicit 에서 더하면 기본 둘 + 새 줄 3줄이 적힌다', () => {
+    const out = addTrigger(base, 'issueCreated')
+    expect(readTriggers(out)).toEqual({
+      triggers: [{ index: 0, kind: 'manual' }, { index: 1, kind: 'assigned' }, { index: 2, kind: 'issueCreated' }],
+      implicit: false,
+    })
+    expect(out).toContain('- { on: issueCreated }')
+    expect(parse(out).start).toHaveLength(1)
+  })
+  it('triggers 가 null 이거나 목록이 아니면 서버처럼 기본(implicit)으로 읽고 첫 편집이 기본 둘을 적는다', () => {
+    const y = 'triggers:\nstart:\n  - when: { assigneeRole: a }\n    to: n\n'
+    expect(readTriggers(y)).toEqual({ triggers: [{ index: 0, kind: 'manual' }, { index: 1, kind: 'assigned' }], implicit: true })
+    expect(readTriggers('triggers: abc\n' + base).implicit).toBe(true)
+    const out = addTrigger(y, 'labelAdded')
+    expect(readTriggers(out)).toEqual({
+      triggers: [{ index: 0, kind: 'manual' }, { index: 1, kind: 'assigned' }, { index: 2, kind: 'labelAdded' }],
+      implicit: false,
+    })
+  })
+  it('implicit 을 처음 고치면 기본 둘이 적힌 뒤 고쳐진다', () => {
+    const out = updateTrigger(base, 1, { role: 'a' })
+    expect(readTriggers(out).triggers).toEqual([{ index: 0, kind: 'manual' }, { index: 1, kind: 'assigned', role: 'a' }])
+  })
+  it('종류를 바꾸면 그 종류에 없는 거르기 키가 지워지고 null 은 키 삭제', () => {
+    const y = 'triggers:\n  - { on: issueCreated, type: 버그, label: AI }\n' + base
+    const a = updateTrigger(y, 0, { kind: 'labelAdded' })
+    expect(readTriggers(a).triggers[0]).toEqual({ index: 0, kind: 'labelAdded', label: 'AI' })
+    const b = updateTrigger(y, 0, { type: null })
+    expect(readTriggers(b).triggers[0]).toEqual({ index: 0, kind: 'issueCreated', label: 'AI' })
+    const c = updateTrigger(y, 0, { kind: 'manual' })
+    expect(readTriggers(c).triggers[0]).toEqual({ index: 0, kind: 'manual' })
+  })
+  it('지우기 — 마지막도 지우면 triggers: [], implicit 에서 지우면 남은 하나가 적힌다', () => {
+    const one = 'triggers:\n  - { on: manual }\n' + base
+    expect(parse(removeTrigger(one, 0)).triggers).toEqual([])
+    expect(readTriggers(removeTrigger(one, 0))).toEqual({ triggers: [], implicit: false })
+    const out = removeTrigger(base, 0)
+    expect(readTriggers(out)).toEqual({ triggers: [{ index: 0, kind: 'assigned' }], implicit: false })
+  })
+  it('주석·모르는 키를 보존한다', () => {
+    const y = '# 머리\ntriggers:\n  # 수동\n  - on: manual\n    memo: 남김\n  - { on: assigned }\n' + base
+    const out = updateTrigger(y, 0, { kind: 'manual' })
+    expect(out).toContain('# 머리')
+    expect(out).toContain('# 수동')
+    expect(out).toContain('memo: 남김')
+    expect(addTrigger(y, 'labelAdded')).toContain('# 수동')
+  })
+  it('triggerSummary 문구 표', () => {
+    expect(triggerSummary({ index: 0, kind: 'manual' })).toBe('수동 시작')
+    expect(triggerSummary({ index: 0, kind: 'assigned' })).toBe('담당 지정')
+    expect(triggerSummary({ index: 0, kind: 'assigned', role: 'a' }, () => '개발자')).toBe('담당 지정 · 개발자')
+    expect(triggerSummary({ index: 0, kind: 'assigned', role: 'a' })).toBe('담당 지정 · a')
+    expect(triggerSummary({ index: 0, kind: 'issueCreated' })).toBe('이슈 생성')
+    expect(triggerSummary({ index: 0, kind: 'issueCreated', type: '버그' })).toBe('이슈 생성 · 버그')
+    expect(triggerSummary({ index: 0, kind: 'issueCreated', type: '버그', label: 'AI' })).toBe('이슈 생성 · 버그 · AI')
+    expect(triggerSummary({ index: 0, kind: 'labelAdded', label: 'AI' })).toBe('라벨 추가 · AI')
+    expect(triggerSummary({ index: 0, kind: 'statusChanged', status: '진행 중' })).toBe('상태 변경 · 진행 중')
+  })
+  it('nextTriggerKind — 없는 첫 종류, 모두 있으면 issueCreated', () => {
+    expect(nextTriggerKind([{ index: 0, kind: 'manual' }])).toBe('assigned')
+    expect(nextTriggerKind([])).toBe('manual')
+    expect(nextTriggerKind(['manual', 'assigned', 'issueCreated', 'labelAdded', 'statusChanged'].map((kind, index) => ({ index, kind: kind as TriggerKind })))).toBe('issueCreated')
+  })
+  it('시작 단계 유형 줄을 읽고 역할과 서로 전환한다', () => {
+    const y = 'start:\n  - when: { issueType: 버그 }\n    to: n\n  - when: { assigneeRole: a }\n    to: m\n'
+    expect(readStartSteps(y)).toEqual([{ index: 0, issueType: '버그', to: 'n', kind: 'type' }, { index: 1, role: 'a', to: 'm', kind: 'role' }])
+    const t = parse(updateStartStep(y, 1, { issueType: '작업' })).start[1]
+    expect(t).toEqual({ when: { issueType: '작업' }, to: 'm' })
+    const r = parse(updateStartStep(y, 0, { role: 'a' })).start[0]
+    expect(r).toEqual({ when: { assigneeRole: 'a' }, to: 'n' })
   })
 })

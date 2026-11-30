@@ -19,6 +19,14 @@ vi.mock('@/hooks/useRestoreFocusOnExit', async (importOriginal) => ({
   isKeyboardFocused: () => kb.value,
 }))
 beforeEach(() => { kb.value = true })
+// 유형 조건 값 목록 — 시스템 유형은 코드(BUG)로 온다(빈 목록 시험을 위해 바꿀 수 있게 둔다)
+const typesState = vi.hoisted(() => ({ list: [{ id: 1, name: 'BUG' }, { id: 2, name: 'TASK' }] as { id: number; name: string }[] }))
+vi.mock('@/hooks/queries/useIssueTypes', () => ({
+  useIssueTypes: () => ({ data: typesState.list }),
+}))
+// 같은 서랍의 「트리거」 절이 읽는 라벨·상태 목록은 이 파일의 관심 밖 — 네트워크 없이 비운다
+vi.mock('@/hooks/queries/useLabels', () => ({ useLabels: () => ({ data: [] }) }))
+vi.mock('@/hooks/queries/useProjectStatuses', () => ({ useProjectStatusList: () => [] }))
 
 const YAML = `schema: genia/workflow@1
 name: 흐름
@@ -60,7 +68,7 @@ function Harness({ onYaml = () => {}, problems = [], readOnly = false, initial =
       yaml={yaml} graph={parsed.graph} nodeKey="start" tab="settings" onTabChange={() => {}} readOnly={readOnly}
       onChange={(next) => { if (!ignoreChange) setYaml(next); onYaml(next) }}
       onClose={() => {}} onOpenYaml={() => {}} onOpenInstructions={() => {}} workflowId={1} narrow={false}
-      problems={problems} focus={focus}
+      problems={problems} focus={focus} projectKey="WP"
     />
   )
 }
@@ -334,4 +342,57 @@ it('remove_focusesNextRowHead_thenPreviousHead_thenAddButton', async () => {
   expect(document.activeElement).toBe(head('담당이 AI 기획자이면'))
   await userEvent.click(within(section()).getByRole('button', { name: 'AI 기획자 조건 지우기' }))
   expect(document.activeElement).toBe(within(section()).getByRole('button', { name: '+ 조건' }))
+})
+
+it('conditionToType_headReadsTypeName_andYamlUsesScreenName', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness onYaml={onYaml} />)
+  await userEvent.click(head('담당이 AI 팀장이면'))
+  await userEvent.selectOptions(within(section()).getByLabelText('조건'), '유형')
+  // 첫 유형(버그)으로 바뀌고 담당 키는 지워진다
+  expect(doc(onYaml.mock.lastCall![0]).start[0]).toEqual({ when: { issueType: '버그' }, to: 'triage' })
+  expect(heads()[0]).toHaveTextContent('유형이 버그이면 → 분류')
+  await userEvent.selectOptions(within(section()).getByLabelText('유형'), '태스크')
+  expect(heads()[0]).toHaveTextContent('유형이 태스크이면 → 분류')
+  await userEvent.selectOptions(within(section()).getByLabelText('조건'), '담당')
+  expect(doc(onYaml.mock.lastCall![0]).start[0]).toEqual({ when: { assigneeRole: 'lead' }, to: 'triage' })
+})
+
+it('conditionToType_withoutProjectTypes_typeOptionDisabled', async () => {
+  // 유형 목록이 비어 있으면(아직 못 읽음·없음) 「유형」을 고를 수 없게 끈다 — 골라도 조용히 「담당」으로 되돌아가지 않게
+  const onYaml = vi.fn()
+  typesState.list = []
+  try {
+    renderWithProviders(<Harness onYaml={onYaml} />)
+    await userEvent.click(head('담당이 AI 팀장이면'))
+    const kind = within(section()).getByLabelText('조건')
+    expect(within(kind).getByRole('option', { name: '유형' })).toBeDisabled()
+    expect(within(kind).getByRole('option', { name: '담당' })).toBeEnabled()
+    expect(onYaml).not.toHaveBeenCalled()
+  } finally {
+    typesState.list = [{ id: 1, name: 'BUG' }, { id: 2, name: 'TASK' }]
+  }
+})
+
+it('typeCondition_withoutRoles_roleOptionDisabled', async () => {
+  // 역할이 하나도 없으면 「담당」으로 바꿀 값이 없다 — 고를 수 없게 끈다(유형은 지금 값이라 켜져 있다)
+  const noRoles = `schema: genia/workflow@1
+name: 흐름
+nodes:
+  start: { type: start, name: 시작 }
+  work: { type: human_task, name: 일, outcomes: { ok: { to: finish } } }
+  finish: { type: end, name: 끝 }
+start:
+  - { when: { issueType: BUG }, to: work }
+`
+  renderWithProviders(<Harness initial={noRoles} />)
+  await userEvent.click(head('유형이 버그이면'))
+  const kind = within(section()).getByLabelText('조건')
+  expect(within(kind).getByRole('option', { name: '담당' })).toBeDisabled()
+  expect(within(kind).getByRole('option', { name: '유형' })).toBeEnabled()
+})
+
+it('typeCondition_codeInYaml_readAsScreenName', () => {
+  renderWithProviders(<Harness initial={YAML.replace('{ assigneeRole: lead }', '{ issueType: BUG }')} />)
+  expect(heads()[0]).toHaveTextContent('유형이 버그이면 → 분류')
 })

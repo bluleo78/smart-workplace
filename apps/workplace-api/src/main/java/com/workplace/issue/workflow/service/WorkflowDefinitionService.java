@@ -3,8 +3,10 @@ package com.workplace.issue.workflow.service;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.workflow.domain.ParseResult;
 import com.workplace.issue.workflow.domain.ProjectMembers;
+import com.workplace.issue.workflow.domain.ProjectVocabulary;
 import com.workplace.issue.workflow.domain.StartOverlap;
 import com.workplace.issue.workflow.domain.WorkflowModel;
+import com.workplace.issue.workflow.domain.WorkflowModel.TriggerKind;
 import com.workplace.issue.workflow.domain.WorkflowModelJson;
 import com.workplace.issue.workflow.domain.WorkflowValidator;
 import com.workplace.issue.workflow.domain.WorkflowYamlParser;
@@ -69,16 +71,31 @@ public class WorkflowDefinitionService {
   private final ProjectAccessGuard accessGuard;
   private final UserRepository userRepository;
   private final WorkflowModelLoader modelLoader;
+  private final WorkflowVocabularyLookup vocabularyLookup;
 
-  /** 프로젝트의 워크플로우 목록(요약). */
+  /**
+   * 프로젝트의 워크플로우 목록(요약). manualStart 는 활성 게시본 모델(캐시)에 수동 시작 트리거가 있는지다 — 실제 시작이 활성 버전으로 하므로 초안이 아니라
+   * 게시본을 본다(WP-2182). assignedStart 도 같은 규칙으로 담당 지정 트리거를 본다. 모델은 RLS 로 보인 정의 행의 활성 버전 id 로만 꺼낸다(캐시
+   * 규칙).
+   */
   @Transactional(readOnly = true)
   public List<WorkflowSummary> list(long projectId, long callerId) {
     ProjectRow project = readableProject(projectId, callerId);
     return workflowRepository.findByProject(project.id()).stream()
         .map(
-            r ->
-                new WorkflowSummary(
-                    r.id(), r.name(), r.enabled(), r.activeVersionNo(), r.draftChanged()))
+            r -> {
+              // 게시 전이면 모델이 없어 둘 다 false
+              WorkflowModel active =
+                  r.activeVersionId() == null ? null : modelLoader.get(r.activeVersionId());
+              return new WorkflowSummary(
+                  r.id(),
+                  r.name(),
+                  r.enabled(),
+                  r.activeVersionNo(),
+                  r.draftChanged(),
+                  active != null && active.hasTrigger(TriggerKind.MANUAL),
+                  active != null && active.hasTrigger(TriggerKind.ASSIGNED));
+            })
         .toList();
   }
 
@@ -275,7 +292,8 @@ public class WorkflowDefinitionService {
     StartOverlap.find(mine, others, memberLookup.activeMembersOf(locked.projectId()))
         .ifPresent(
             o -> {
-              throw WorkflowException.startConditionOverlap(o.otherName(), o.personName());
+              throw WorkflowException.startConditionOverlap(
+                  o.otherName(), o.personName(), o.triggerText());
             });
   }
 
@@ -327,16 +345,39 @@ public class WorkflowDefinitionService {
     }
   }
 
-  /** 저장·게시·GET·validate 가 함께 쓰는 검증: 파싱 → (모델이 있으면) 새로 읽은 구성원으로 검증 → 두 목록을 합친다. */
+  /**
+   * 저장·게시·GET·validate 가 함께 쓰는 검증: 파싱 → (모델이 있으면) 새로 읽은 구성원·프로젝트 어휘(유형·라벨·상태 이름, WP-2182)로 검증 → 두
+   * 목록을 합친다.
+   */
   private Checked check(long projectId, String yaml) {
     ParseResult parsed = WorkflowYamlParser.parse(yaml);
     List<WorkflowProblem> problems = new ArrayList<>(parsed.problems());
     ProjectMembers members = null;
     if (parsed.model() != null) {
       members = memberLookup.membersOf(projectId);
-      problems.addAll(WorkflowValidator.validate(parsed.model(), members, parsed.source()));
+      problems.addAll(
+          WorkflowValidator.validate(
+              parsed.model(),
+              members,
+              parsed.source(),
+              namesProjectVocabulary(parsed.model())
+                  ? vocabularyLookup.of(projectId)
+                  : ProjectVocabulary.EMPTY));
     }
     return new Checked(parsed.model(), members, List.copyOf(problems));
+  }
+
+  /**
+   * 검사기가 프로젝트 어휘를 볼 일이 있는지 — 트리거의 유형·라벨·상태 거르기나 시작 단계 유형 조건이 하나라도 있을 때만. 없으면 어휘를 읽지 않고 EMPTY(이름 검사
+   * 안 함)를 넘긴다 — 볼 이름이 없어 결과는 같다(저장·GET 마다 유형·라벨·상태를 읽지 않게).
+   */
+  private static boolean namesProjectVocabulary(WorkflowModel model) {
+    boolean typedStart = model.start().stream().anyMatch(c -> c.issueType() != null);
+    boolean filteredTrigger =
+        model.triggers() != null
+            && model.triggers().stream()
+                .anyMatch(t -> t.type() != null || t.label() != null || t.status() != null);
+    return typedStart || filteredTrigger;
   }
 
   /** 저장할 글의 크기 상한(파서와 같은 규칙). */

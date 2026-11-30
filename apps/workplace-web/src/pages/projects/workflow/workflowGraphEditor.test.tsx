@@ -18,6 +18,10 @@ import { ASK_TIP } from './WorkflowGraphShapes'
 
 // 서랍의 「역할」 절이 프로젝트 구성원을 읽는다 — 네트워크 없이 고정 목록
 vi.mock('@/hooks/queries/useProjectMembers', () => ({ useProjectMembers: () => ({ data: [] }) }))
+// 시작 노드 서랍의 「트리거」·「시작 단계」 절이 읽는 유형·라벨·상태 목록(WP-2182) — 이 파일의 관심 밖이라 네트워크 없이 비운다
+vi.mock('@/hooks/queries/useIssueTypes', () => ({ useIssueTypes: () => ({ data: [] }) }))
+vi.mock('@/hooks/queries/useLabels', () => ({ useLabels: () => ({ data: [] }) }))
+vi.mock('@/hooks/queries/useProjectStatuses', () => ({ useProjectStatusList: () => [] }))
 
 const FIXTURE = `schema: genia/workflow@1
 name: AI 개발 흐름
@@ -497,7 +501,7 @@ it.each([
   clickNode(key)
   const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
   expect(within(drawer).queryByRole('tablist')).toBeNull()
-  expect(within(drawer).queryAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(kind === 'start' ? ['시작 단계'] : kind === 'decision' ? ['조건'] : [])
+  expect(within(drawer).queryAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(kind === 'start' ? ['트리거', '시작 단계'] : kind === 'decision' ? ['조건'] : [])
   expect(within(drawer).queryByRole('button', { name: '노드 메뉴' }) !== null).toBe(hasMenu)
   expect(within(drawer).queryByRole('button', { name: 'YAML 에서 고치기' })).toBeNull()
   expect(within(drawer).getByRole('button', { name: '이름 고치기' })).toBeEnabled()

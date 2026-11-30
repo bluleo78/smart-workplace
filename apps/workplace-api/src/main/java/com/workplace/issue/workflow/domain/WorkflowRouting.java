@@ -61,19 +61,42 @@ public final class WorkflowRouting {
   }
 
   /**
-   * start 조건을 위에서부터 보고 첫 매치를 돌려준다. 그 조건의 역할에 든 지금 이슈 담당만 매치된 사람이다.
+   * 옛 3인자 꼴 — 이슈 유형을 모르는 호출(유형 줄은 맞지 않는다). {@link #start(WorkflowModel, Collection, RunRoleMembers,
+   * Collection)} 에 빈 유형 이름 목록으로 넘긴다.
+   */
+  public static Optional<StartMatch> start(
+      WorkflowModel model, Collection<Long> issueAssignees, RunRoleMembers members) {
+    return start(model, issueAssignees, members, List.of());
+  }
+
+  /**
+   * start 조건(시작 단계)을 위에서부터 보고 첫 매치를 돌려준다. 역할 줄은 그 역할에 든 지금 이슈 담당만 매치된 사람이고, 유형 줄은 이슈 유형 이름 중 하나와
+   * 같으면(대소문자·앞뒤 공백 무시) 맞으며 이때 matched 는 빈 목록이다. 유형 이름을 여럿 받는 것은 시스템 유형의 저장 이름(BUG)과 화면 이름(버그)이 달라,
+   * YAML 에 어느 쪽을 적어도 맞게 둘 다 넘기려는 것이다(WP-2182).
    *
    * <p>start 조건에는 context 를 쓸 수 없다(검증기 START_CONTEXT_UNAVAILABLE). 혹시 있어도 시작 때 context 는 비었으므로 맞지
    * 않는다.
    *
    * @param issueAssignees 지금 이슈 담당(순서 유지)
    * @param members 역할 해석표(역할 밖·비활성은 자연히 빠진다)
+   * @param issueTypeNames 이슈 유형의 이름들(null·빈 목록이면 유형 줄은 맞지 않는다)
    */
   public static Optional<StartMatch> start(
-      WorkflowModel model, Collection<Long> issueAssignees, RunRoleMembers members) {
+      WorkflowModel model,
+      Collection<Long> issueAssignees,
+      RunRoleMembers members,
+      Collection<String> issueTypeNames) {
     List<Condition> conditions = model.start();
     for (int i = 0; i < conditions.size(); i++) {
       Condition c = conditions.get(i);
+      if (c.issueType() != null) {
+        // 유형 줄 — 담당과 무관하게 이름만 본다.
+        if (issueTypeNames != null
+            && issueTypeNames.stream().anyMatch(n -> sameName(c.issueType(), n))) {
+          return Optional.of(new StartMatch(i, c.to(), List.of()));
+        }
+        continue;
+      }
       if (c.assigneeRole() == null) {
         continue;
       }
@@ -91,6 +114,11 @@ public final class WorkflowRouting {
       }
     }
     return Optional.empty();
+  }
+
+  /** 이름 비교 — 둘 다 있고 대소문자·앞뒤 공백을 무시해 같으면 참. */
+  static boolean sameName(String a, String b) {
+    return a != null && b != null && a.strip().equalsIgnoreCase(b.strip());
   }
 
   /**

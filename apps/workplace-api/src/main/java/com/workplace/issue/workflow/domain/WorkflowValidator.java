@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -123,6 +124,9 @@ public final class WorkflowValidator {
   private final ProjectMembers members;
   private final SourceMap src;
 
+  /** 프로젝트 유형·라벨·상태 이름(WP-2182) — EMPTY 면 이름 검사를 하지 않는다. */
+  private final ProjectVocabulary vocab;
+
   private final List<String> keys;
   private final List<WorkflowModel.Node> nodes;
   private final Map<String, Integer> index = new HashMap<>();
@@ -153,10 +157,12 @@ public final class WorkflowValidator {
   private int warningCount;
 
   /** 검증 한 번의 상태를 만든다. 구성원·위치표가 없으면 빈 값으로 둬 규칙마다 null 을 보지 않게 한다. */
-  private WorkflowValidator(WorkflowModel model, ProjectMembers members, SourceMap src) {
+  private WorkflowValidator(
+      WorkflowModel model, ProjectMembers members, SourceMap src, ProjectVocabulary vocab) {
     this.model = model;
     this.members = members == null ? ProjectMembers.of(List.of()) : members;
     this.src = src == null ? SourceMap.empty() : src;
+    this.vocab = vocab == null ? ProjectVocabulary.EMPTY : vocab;
     this.keys = new ArrayList<>(model.nodes().keySet());
     this.nodes = new ArrayList<>(model.nodes().values());
     this.kinds = new Kind[keys.size()];
@@ -172,7 +178,16 @@ public final class WorkflowValidator {
   /** 위치표로 줄·열을 채워 검증한다. 결과는 줄·열·code 순(같으면 발견 순서). */
   public static List<WorkflowProblem> validate(
       WorkflowModel m, ProjectMembers members, SourceMap source) {
-    return new WorkflowValidator(m, members, source).run();
+    return validate(m, members, source, ProjectVocabulary.EMPTY);
+  }
+
+  /**
+   * 프로젝트 어휘까지 받아 검증한다(WP-2182) — 트리거 거르기·시작 단계 유형 조건의 이름이 프로젝트에 없으면 경고한다. 어휘가 {@link
+   * ProjectVocabulary#EMPTY} 면 3인자 꼴과 같다.
+   */
+  public static List<WorkflowProblem> validate(
+      WorkflowModel m, ProjectMembers members, SourceMap source, ProjectVocabulary vocab) {
+    return new WorkflowValidator(m, members, source, vocab).run();
   }
 
   // ───────────────────────── 진행 ─────────────────────────
@@ -191,6 +206,7 @@ public final class WorkflowValidator {
       checkNode(i);
     }
     checkEdges();
+    checkTriggers();
     checkRoles();
     checkStructure();
     out.sort(
@@ -392,6 +408,12 @@ public final class WorkflowValidator {
         refRole(
             condition.assigneeRole(),
             path("nodes", k, "conditions", at, "when", "assigneeRole"),
+            k);
+      } else if (condition.issueType() != null) {
+        error(
+            "CONDITION_ISSUE_TYPE_START_ONLY",
+            () -> "유형 조건은 시작 단계에서만 쓸 수 있습니다.",
+            path("nodes", k, "conditions", at, "when", "issueType"),
             k);
       } else if (kind == Kind.DECISION) {
         checkContext(k, at, condition);
@@ -1005,6 +1027,18 @@ public final class WorkflowValidator {
         refRole(role, p, null);
         noteEmptyMove(role, start.get(i).to(), null);
         checkOverlap(role, start.get(i).to(), p, null);
+      } else if (start.get(i).issueType() != null) {
+        // 유형 조건(WP-2182)은 시작 때 알 수 있는 값이라 문맥 오류 대상이 아니다. 어휘를 알면 유형 이름이 프로젝트에 있는지만 경고로 본다
+        // — 오타면 그 줄은 영영 맞지 않지만, 유형을 나중에 만들 수도 있어 게시는 막지 않는다.
+        String type = start.get(i).issueType();
+        if (vocab.known() && !vocab.hasType(type)) {
+          warning(
+              "START_ISSUE_TYPE_UNKNOWN",
+              () -> unknownName(type, "유형"),
+              path("start", Integer.toString(i), "when", "issueType"),
+              null);
+        }
+        continue;
       } else {
         // 실행을 시작할 때는 문맥이 비어 있다 — 같은 원인이라 참조·형 문제는 더 내지 않는다.
         error(
@@ -1015,6 +1049,149 @@ public final class WorkflowValidator {
             null);
       }
     }
+  }
+
+  // ───────────────────────── 트리거 ─────────────────────────
+
+  /**
+   * triggers 목록 검사(WP-2182): 비었으면 경고, 같은 트리거 중복 경고, 담당 역할이 roles 에 없으면 오류, 라벨 추가·상태 변경에 값이 없으면 오류.
+   * 키가 없는 기본(null)은 검사할 것이 없다. 비교는 대소문자·앞뒤 공백을 무시한다.
+   */
+  private void checkTriggers() {
+    List<WorkflowModel.Trigger> triggers = model.triggers();
+    if (triggers == null) {
+      return;
+    }
+    if (triggers.isEmpty()) {
+      warning(
+          "START_TRIGGERS_EMPTY", () -> "트리거가 없습니다 — 이 워크플로우는 시작되지 않습니다.", path("triggers"), null);
+      return;
+    }
+    Set<String> seen = new HashSet<>();
+    for (int i = 0; i < triggers.size(); i++) {
+      WorkflowModel.Trigger t = triggers.get(i);
+      String at = Integer.toString(i);
+      if (t.kind() == null) {
+        continue;
+      }
+      if (!seen.add(triggerSignature(t))) {
+        warning(
+            "START_TRIGGER_DUPLICATE", () -> "같은 트리거가 두 번 있습니다.", path("triggers", at, "on"), null);
+      }
+      checkIgnoredFilters(t, at);
+      // 담당 역할 거르기는 담당 지정에서만 쓴다 — 다른 종류에 적힌 role 은 쓰지 않으므로 역할 사용으로 세지 않고 검사도 하지 않는다.
+      if (t.role() != null && t.kind() == WorkflowModel.TriggerKind.ASSIGNED) {
+        usedRoles.add(t.role());
+        if (!model.roles().containsKey(t.role())) {
+          error(
+              "START_TRIGGER_ROLE_UNKNOWN",
+              () -> "트리거의 담당 역할 " + q(t.role()) + " 가 roles 에 없습니다.",
+              path("triggers", at, "role"),
+              null);
+        }
+      }
+      boolean missing =
+          (t.kind() == WorkflowModel.TriggerKind.LABEL_ADDED && isBlank(t.label()))
+              || (t.kind() == WorkflowModel.TriggerKind.STATUS_CHANGED && isBlank(t.status()));
+      if (missing) {
+        error(
+            "START_TRIGGER_VALUE_REQUIRED",
+            () -> "라벨 추가 트리거에는 라벨을, 상태 변경 트리거에는 상태를 골라 주세요.",
+            path("triggers", at, "on"),
+            null);
+      }
+      if (vocab.known()) {
+        Set<String> keys = TRIGGER_FILTER_KEYS.get(t.kind());
+        if (keys.contains("type")) {
+          checkTriggerValue(t.type(), vocab.hasType(t.type()), "유형", path("triggers", at, "type"));
+        }
+        if (keys.contains("label")) {
+          checkTriggerValue(
+              t.label(), vocab.hasLabel(t.label()), "라벨", path("triggers", at, "label"));
+        }
+        if (keys.contains("status")) {
+          checkTriggerValue(
+              t.status(), vocab.hasStatus(t.status()), "상태", path("triggers", at, "status"));
+        }
+      }
+    }
+  }
+
+  /** 트리거 종류별로 쓰는 거르기 키 — 그 밖의 키는 적혀 있어도 시작 판정이 보지 않는다. */
+  private static final Map<WorkflowModel.TriggerKind, Set<String>> TRIGGER_FILTER_KEYS =
+      Map.of(
+          WorkflowModel.TriggerKind.MANUAL, Set.of(),
+          WorkflowModel.TriggerKind.ASSIGNED, Set.of("role"),
+          WorkflowModel.TriggerKind.ISSUE_CREATED, Set.of("type", "label"),
+          WorkflowModel.TriggerKind.LABEL_ADDED, Set.of("label"),
+          WorkflowModel.TriggerKind.STATUS_CHANGED, Set.of("status"));
+
+  /**
+   * 이 종류가 쓰지 않는 거르기 키가 적혀 있으면 경고(START_TRIGGER_FILTER_IGNORED) — 예: 라벨 추가 트리거의 role. 시작 판정이 보지 않는
+   * 값이라 적은 사람이 거른다고 오해하지 않게 알린다. 게시는 막지 않는다.
+   */
+  private void checkIgnoredFilters(WorkflowModel.Trigger t, String at) {
+    Set<String> keys = TRIGGER_FILTER_KEYS.get(t.kind());
+    Map<String, String> written = new LinkedHashMap<>();
+    written.put("role", t.role());
+    written.put("type", t.type());
+    written.put("label", t.label());
+    written.put("status", t.status());
+    written.forEach(
+        (key, value) -> {
+          if (value != null && !keys.contains(key)) {
+            warning(
+                "START_TRIGGER_FILTER_IGNORED",
+                () -> "이 트리거 종류에는 '" + key + "' 거르기를 쓰지 않습니다.",
+                path("triggers", at, key),
+                null);
+          }
+        });
+  }
+
+  /**
+   * 트리거 거르기 값 하나가 프로젝트에 없으면 경고(START_TRIGGER_VALUE_UNKNOWN). 비었으면(전체·필수 누락은 따로 말한다) 보지 않는다. 이름을 나중에
+   * 만들 수도 있어 오류가 아니라 경고다.
+   *
+   * @param kindWord 문구의 이름 종류(유형·라벨·상태)
+   */
+  private void checkTriggerValue(String value, boolean known, String kindWord, List<String> p) {
+    if (isBlank(value) || known) {
+      return;
+    }
+    warning("START_TRIGGER_VALUE_UNKNOWN", () -> unknownName(value, kindWord), p, null);
+  }
+
+  /** 「프로젝트에 '<이름>' 유형이·라벨이·상태가 없습니다.」 — 종류 말은 셋뿐이라 받침에 맞는 조사를 고정으로 붙이고, 이름은 80자까지 되비춘다. */
+  private static String unknownName(String name, String kindWord) {
+    return "프로젝트에 "
+        + q(name.strip())
+        + " "
+        + kindWord
+        + ("상태".equals(kindWord) ? "가" : "이")
+        + " 없습니다.";
+  }
+
+  /** 중복 판정용 열쇠 — 종류와 거르기 값을 대소문자·앞뒤 공백 없이 이은 글. */
+  private static String triggerSignature(WorkflowModel.Trigger t) {
+    return t.kind()
+        + "|"
+        + norm(t.role())
+        + "|"
+        + norm(t.type())
+        + "|"
+        + norm(t.label())
+        + "|"
+        + norm(t.status());
+  }
+
+  /** 앞뒤 공백을 없애고 소문자로(null 은 빈 글). */
+  private static String norm(String s) {
+    return s == null ? "" : s.strip().toLowerCase(java.util.Locale.ROOT);
+  }
+
+  private static boolean isBlank(String s) {
+    return s == null || s.isBlank();
   }
 
   // ───────────────────────── 역할 ─────────────────────────

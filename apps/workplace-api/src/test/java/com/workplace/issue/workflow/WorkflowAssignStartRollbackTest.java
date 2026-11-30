@@ -147,6 +147,70 @@ class WorkflowAssignStartRollbackTest extends IntegrationTestBase {
     assertThat(runs).isZero();
   }
 
+  @Test
+  @DisplayName(
+      "수동 시작 트리거가 없는 정의로 지정하고 바로 시작하면 422 WORKFLOW_NO_MANUAL_TRIGGER 이고 담당 교체도 커밋되지 않는다(WP-2182)")
+  void assignWithStartWorkflowId_noManualTrigger_rollsBackAssignees() throws Exception {
+    // 시드 정의(기본 트리거 — 담당 지정 포함)는 꺼서 담당 교체가 자동 시작하지 않게 하고, 수동 시작이 없는 정의만 켠다.
+    String yaml =
+        """
+        schema: genia/workflow@1
+        name: 수동 없음
+        roles:
+          worker: { members: ["%s"] }
+        nodes:
+          start: { type: start }
+          work: { type: human_task, role: worker, outcomes: { done: { to: end } } }
+          end: { type: end }
+        start:
+          - { when: { assigneeRole: worker }, to: work }
+        triggers:
+          - { on: issueCreated }
+        """
+            .formatted(username(s.memberId()));
+    long noManual =
+        callInTenant(
+            1L,
+            () -> {
+              definitionService.update(
+                  workflowId, new UpdateWorkflowRequest(false, null), s.ownerId());
+              long id =
+                  definitionService
+                      .create(
+                          s.project().id(), new CreateWorkflowRequest("수동 없음", yaml), s.ownerId())
+                      .id();
+              definitionService.publish(id, null, false, s.ownerId());
+              definitionService.update(id, new UpdateWorkflowRequest(true, null), s.ownerId());
+              return id;
+            });
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("userIds", List.of(s.memberId()));
+    body.put("startWorkflowId", noManual);
+    var req =
+        put("/api/v1/projects/" + s.projectKey() + "/issues/" + s.issueNumber() + "/assignees")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(om.writeValueAsString(body))
+            .header(
+                "Authorization",
+                "Bearer " + jwt.generateAccessToken(s.ownerId(), "u-" + s.ownerId(), 1L));
+
+    var response = mvc.perform(req).andReturn().getResponse();
+    TenantContext.clear();
+
+    String text = response.getContentAsString(StandardCharsets.UTF_8);
+    assertThat(response.getStatus()).as("%s", text).isEqualTo(422);
+    assertThat(om.readTree(text).get("errors").get("code").asString())
+        .isEqualTo("WORKFLOW_NO_MANUAL_TRIGGER");
+    int assignees =
+        callInTenant(
+            1L, () -> baseDsl.fetchCount(ISSUE_ASSIGNEE, ISSUE_ASSIGNEE.ISSUE_ID.eq(s.issueId())));
+    int runs =
+        callInTenant(
+            1L, () -> baseDsl.fetchCount(WORKFLOW_RUN, WORKFLOW_RUN.ISSUE_ID.eq(s.issueId())));
+    assertThat(assignees).isZero();
+    assertThat(runs).isZero();
+  }
+
   private String username(long id) {
     return callInTenant(
         1L,

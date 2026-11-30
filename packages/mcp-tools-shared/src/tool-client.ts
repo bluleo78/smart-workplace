@@ -1117,6 +1117,10 @@ export interface WorkflowSummaryRow {
   activeVersionNo: number | null;
   /** 초안이 게시본과 달라졌는지. */
   draftChanged: boolean;
+  /** 활성 게시본에 수동 시작 트리거가 있는지(WP-2182). 옛 서버는 칸이 없다. */
+  manualStart?: boolean;
+  /** 활성 게시본에 담당 지정 트리거가 있는지(WP-2182). 옛 서버는 칸이 없다. */
+  assignedStart?: boolean;
 }
 
 /** GET /workflows/{id} — 활성 버전 요약과 초안 YAML·초안 문제. */

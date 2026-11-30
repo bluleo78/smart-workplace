@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.CHAT_MESSAGE;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_COMMENT;
+import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.NOTIFICATION;
 import static com.workplace.jooq.Tables.USER;
@@ -280,6 +281,77 @@ class WorkflowRunApiTest extends IntegrationTestBase {
     assertThat(eventTypes(issue)).containsExactly("RUN_STARTED", "AUTO_MOVED", "RUN_COMPLETED");
     assertThat(payloads(issue, "RUN_COMPLETED").getFirst().get("node").asString()).isEqualTo("end");
     assertThat(issueAssignees(issue)).containsExactly(owner);
+  }
+
+  // ───────────────────────── 트리거(WP-2182) ─────────────────────────
+
+  @Test
+  @DisplayName("수동 시작 트리거가 없는 정의를 직접 시작하면 422 WORKFLOW_NO_MANUAL_TRIGGER 이고 실행은 없다")
+  void manualStart_withoutManualTrigger_422() {
+    long wf = publish(simpleYaml(username(owner)) + "triggers:\n  - { on: assigned }\n");
+    long issue = issue(owner);
+
+    JsonNode body = expect(startReq(issue, wf, false), owner, 422);
+
+    assertCode(body, "WORKFLOW_NO_MANUAL_TRIGGER");
+    assertThat(body.get("message").asString()).isEqualTo("이 워크플로우에는 수동 시작 트리거가 없습니다.");
+    assertThat(rowCount(issue)).isZero();
+    // dryRun 도 같은 검사를 지난다 — 미리보기가 시작될 것처럼 보이지 않게.
+    assertCode(expect(startReq(issue, wf, true), owner, 422), "WORKFLOW_NO_MANUAL_TRIGGER");
+  }
+
+  @Test
+  @DisplayName("triggers 키가 없는 옛 정의는 지금처럼 수동 시작된다(기본 = 수동 시작 + 담당 지정)")
+  void manualStart_legacyNoTriggersKey_ok() {
+    long wf = publish(simpleYaml(username(owner)));
+
+    JsonNode v = ok(startReq(issue(owner), wf, false), owner);
+
+    assertThat(v.get("runId").isNull()).isFalse();
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("work");
+  }
+
+  @Test
+  @DisplayName("시작 단계의 유형 줄은 이슈 유형 이름(시스템 유형은 화면 이름, 대소문자 무시)이 같으면 그 노드로 시작한다")
+  void manualStart_issueTypeStartStep_routesByType() {
+    String yaml =
+        """
+        schema: genia/workflow@1
+        name: 유형 갈래
+        roles:
+          owner: { members: ["%s"] }
+        nodes:
+          start: { type: start }
+          fix: { type: human_task, role: owner, outcomes: { done: { to: end } } }
+          work: { type: human_task, role: owner, outcomes: { done: { to: end } } }
+          end: { type: end }
+        start:
+          - { when: { issueType: 버그 }, to: fix }
+          - { when: { assigneeRole: owner }, to: work }
+        """
+            .formatted(username(owner));
+    long wf = publish(yaml);
+    long bug = issue(owner);
+    setType(bug, "BUG");
+    long task = issue(owner);
+    setType(task, "TASK");
+
+    assertThat(ok(startReq(bug, wf, false), owner).get("currentNode").get("key").asString())
+        .isEqualTo("fix");
+    assertThat(ok(startReq(task, wf, false), owner).get("currentNode").get("key").asString())
+        .isEqualTo("work");
+  }
+
+  /** 이슈 유형을 프로젝트의 그 이름(저장 이름 — 시스템 유형은 코드) 유형으로 바꾼다. */
+  private void setType(long issue, String storedName) {
+    long typeId =
+        dsl.select(ISSUE_TYPE_DEF.ID)
+            .from(ISSUE_TYPE_DEF)
+            .where(ISSUE_TYPE_DEF.PROJECT_ID.eq(projectId))
+            .and(ISSUE_TYPE_DEF.NAME.eq(storedName))
+            .fetchSingle()
+            .value1();
+    dsl.update(ISSUE).set(ISSUE.TYPE_ID, typeId).where(ISSUE.ID.eq(issue)).execute();
   }
 
   // ───────────────────────── 이동 ─────────────────────────
