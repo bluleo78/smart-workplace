@@ -732,14 +732,18 @@ export function TimelineGantt({
       applyTransform()
     }
 
+    // 오버레이(오늘선·마일스톤 점선·버전 점·칩)의 「차트 안에 보이는가」 — 왼쪽 끝 x(뷰포트 기준)가 차트 왼쪽 가장자리 이상일 때만 보인다.
+    // 모든 오버레이가 이 한 규칙을 쓴다(왼쪽 그리드 표 위에 걸치지 않게).
+    const isInChart = (leftEdgeX: number) => leftEdgeX >= chartLeft
     const applyTransform = () => {
       const scrollLeft = scroller.scrollLeft
       if (axisMsPerPixel > 0) viewCenterRef.current = axisStart + (scrollLeft + scroller.clientWidth / 2) * axisMsPerPixel
       if (todayLineRef.current) {
-        const todayX = todayLeft - scrollLeft
-        todayLineRef.current.style.transform = `translateX(${todayX}px)`
-        // 차트 왼쪽(그리드 표 쪽)으로 스크롤돼 나가면 숨긴다 — 마일스톤 점선과 같은 규칙(선은 -ml-px 라 왼쪽 끝이 todayX-1 이므로 그 기준으로 비교). 안 숨기면 그리드 표 위에 파란 선이 남는다(WP-2201).
-        todayLineRef.current.style.visibility = todayX - 1 >= chartLeft ? '' : 'hidden'
+        // 선은 2px 폭이라 가운데가 오늘 x 에 오게 왼쪽 끝을 1px 당긴다(-ml-px 대신 transform — 다른 오버레이와 같은 「왼쪽 끝 x」 기준).
+        const todayEdgeX = todayLeft - scrollLeft - 1
+        todayLineRef.current.style.transform = `translateX(${todayEdgeX}px)`
+        // 차트 왼쪽(그리드 표 쪽)으로 스크롤돼 나가면 숨긴다 — 마일스톤 점선과 같은 isInChart 규칙. 안 숨기면 그리드 표 위에 파란 선이 남는다(WP-2201).
+        todayLineRef.current.style.visibility = isInChart(todayEdgeX) ? '' : 'hidden'
       }
       for (const [id, { left, width }] of bandLefts) {
         const el = cycleBandLabelRefs.current.get(id)
@@ -768,13 +772,13 @@ export function TimelineGantt({
         let prevRight = -Infinity
         for (const { date, lines, x, width, tail } of layout) {
           const lineX = x - scrollLeft
-          const visible = lineX >= chartLeft
+          const visible = isInChart(lineX)
           // 점선·점은 묶여도 항목마다 제 날짜에 둔다.
           for (const line of lines) {
             const marker = markerRefs.get(line.id)
             if (!marker) continue
             const markerX = line.x - scrollLeft
-            marker.style.visibility = markerX >= chartLeft ? '' : 'hidden'
+            marker.style.visibility = isInChart(markerX) ? '' : 'hidden'
             marker.style.transform = `translateX(${markerX}px)`
           }
           const chip = chipRefs.get(date)
@@ -1119,14 +1123,14 @@ export function TimelineGantt({
         style={{ '--timeline-row-h': `${ROW_HEIGHT_PX}px` } as CSSProperties}
       >
         {/* 오늘 세로선 — `.wx-chart` 스크롤에 맞춰 위 effect 가 transform 을 직접 갱신한다.
-            파랑(primary) 2px — 빨강은 지연·기간 초과만 뜻하게 한다(WP-2201). 가운데가 오늘 x 에 오게 -1px 당긴다.
+            파랑(primary) 2px — 빨강은 지연·기간 초과만 뜻하게 한다(WP-2201). 가운데가 오늘 x 에 오게 effect 가 왼쪽 끝을 1px 당겨 둔다.
             층 순서 줄무늬 < 오늘선 < 막대 — 간트 본문(SVAR 의 sticky 래퍼)이 따로 쌓임 맥락을 만들어 막대 z-index 로는 이 선 위로
             올라오지 못한다. 그래서 이 선을 z-0 으로 두어 뒤에 오는 간트 본문(같은 층, 문서 순서상 나중)이 위에 그려지게 하고,
             간트 본문 안 줄무늬는 배경색만 옅게 칠해 선이 비쳐 보인다. */}
         <div
           ref={todayLineRef}
           data-testid="timeline-today-line"
-          className="pointer-events-none absolute inset-y-0 left-0 z-0 -ml-px w-0.5 bg-primary"
+          className="pointer-events-none absolute inset-y-0 left-0 z-0 w-0.5 bg-primary"
         />
         {/* 마일스톤 마감일 세로 점선(#648) — 칩이 충돌로 밀려도 실제 마감 위치는 이 점선이 정확히 보장한다. */}
         {milestones.map((m) => (
