@@ -261,14 +261,15 @@ class TenantScopedRunnerDrainTest extends IntegrationTestBase {
     List<Long> active = tenantRepository.findActiveTenantIds();
     assertThat(active).hasSizeGreaterThanOrEqualTo(2);
     int maxBatches = active.size() * 4;
-    // 가장 작은 id(테넌트 1)만 밀려 있고(끝까지 남는다) 나머지는 첫 묶음에서 바닥난다.
+    // 맨 앞 테넌트만 밀려 있고(끝까지 남는다) 나머지는 첫 묶음에서 바닥난다 — id 는 findActiveTenantIds 가 오름차순이라 첫 원소가 첫 테넌트다.
+    Long backloggedTenant = active.get(0);
     Map<Long, Integer> batchesPerTenant = new HashMap<>();
     int[] backlog = {1_000_000};
     runner.drainInBatches(
         b -> {
           Long t = TenantContext.get();
           batchesPerTenant.merge(t, 1, Integer::sum);
-          if (!Long.valueOf(1L).equals(t)) return 0;
+          if (!backloggedTenant.equals(t)) return 0;
           int n = Math.min(b, backlog[0]);
           backlog[0] -= n;
           return n;
@@ -278,7 +279,43 @@ class TenantScopedRunnerDrainTest extends IntegrationTestBase {
     int batches = batchesPerTenant.values().stream().mapToInt(Integer::intValue).sum();
     // 1 차 패스만 하면 (밀린 테넌트 첫 몫 4) + (빈 테넌트 각 1) 만 쓰고 남은 예산은 그냥 버려진다.
     assertThat(batches).isEqualTo(maxBatches);
-    assertThat(batchesPerTenant.get(1L)).isGreaterThan(maxBatches / active.size());
+    assertThat(batchesPerTenant.get(backloggedTenant)).isGreaterThan(maxBatches / active.size());
+  }
+
+  /**
+   * 몫의 마지막 묶음에서 실패한 테넌트는 2차 패스가 다시 시도하지 않는다(WP-2208 리뷰 후속 ③) — 실패한 묶음의 지운 수를 앞 묶음 값으로 두면 「더 남아 있다」로
+   * 잘못 읽혀, 이미 실패한 테넌트가 회차 예산을 한 번 더 쓰며 반복된다.
+   */
+  @Test
+  void drain_secondPass_skipsTenantWhoseBatchFailed() {
+    ensureFixtureTenant("drain-failed-batch-tenant");
+    List<Long> active = tenantRepository.findActiveTenantIds();
+    assertThat(active).hasSizeGreaterThanOrEqualTo(2);
+    int maxBatches = active.size() * 4;
+    // 맨 앞 테넌트는 1차 패스에서 (상한 / 테넌트 수) 만큼 받아, 그 마지막 묶음에서 실패시킨다.
+    int share = Math.max(1, maxBatches / active.size());
+    Long failingTenant = active.get(0);
+    Map<Long, Integer> attempts = new HashMap<>();
+    int[] backlog = {1_000_000};
+    runner.drainInBatches(
+        b -> {
+          Long t = TenantContext.get();
+          int attempt = attempts.merge(t, 1, Integer::sum);
+          if (!failingTenant.equals(t)) return 0; // 나머지 테넌트는 첫 묶음에서 바닥난다
+          if (attempt >= share) {
+            throw new IllegalStateException("마지막 묶음 실패");
+          }
+          int take = Math.min(b, backlog[0]);
+          backlog[0] -= take;
+          return take;
+        },
+        10,
+        maxBatches);
+    // 실패한 테넌트는 더 남아 있지 않으므로 2차 패스가 같은 테넌트를 다시 부르지 않는다.
+    assertThat(attempts.get(failingTenant)).isEqualTo(share);
+    // 재시도가 일어나면 회차 예산을 한 번 더 쓰므로 전체 시도 수도 늘어난다 — 두 눈으로 같이 잡는다.
+    int totalAttempts = attempts.values().stream().mapToInt(Integer::intValue).sum();
+    assertThat(totalAttempts).isEqualTo(share + active.size() - 1);
   }
 
   /**

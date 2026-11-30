@@ -279,7 +279,10 @@ public class TenantScopedRunner {
    *
    * <p>실패한 묶음도 회차 예산을 쓴다 — 문장 제한으로 터진 묶음이 예산을 아끼지 않아야 상한이 실제 회차 길이를 말하기 때문이다(WP-2208).
    *
-   * @return 몫을 다 쓰고 마지막 묶음이 가득 차 더 남아 있다면 true
+   * <p>실패 표시(WP-2208 리뷰 후속 ③): 묶음을 부르기 전에 {@code lastDeleted} 를 -1 로 되돌려 두고 성공했을 때만 수를 채운다. 그렇게 하지
+   * 않으면 중간 묶음까지 성공한 뒤 마지막 묶음에서 예외가 나도 앞 묶음의 수가 남아 「더 남아 있다」로 잘못 읽혀, 2차 패스가 이미 실패한 테넌트를 또 시도한다.
+   *
+   * @return 몫을 다 쓰고 마지막 묶음이 가득 차 더 남아 있다면 true(실패한 테넌트는 늘 false)
    */
   private boolean drainShare(
       long tenantId,
@@ -299,6 +302,8 @@ public class TenantScopedRunner {
                 size -> {
                   batches[0]++;
                   used.incrementAndGet();
+                  // 실패하면 앞 묶음의 수가 남아 「더 남아 있다」로 잘못 읽힌다 — 성공했을 때만 채우게 실행 전에 비워 둔다.
+                  lastDeleted[0] = -1;
                   Integer n = txTemplate.execute(status -> batchOp.applyAsInt(size));
                   int deleted = n == null ? 0 : n;
                   lastDeleted[0] = deleted;
@@ -316,6 +321,9 @@ public class TenantScopedRunner {
    * <p>남은 예산을 남은 밀린 테넌트 수로 나누면 정수 나눗셈이라 0 이 될 수 있다 — 그때도 테넌트마다 최소 1묶음은 시도하되, 회차 상한을 넘지 않게 예산이 떨어진
    * 뒤에는 새 묶음을 세우지 않는다. 배정받고도 쓰지 못한 테넌트는 그대로 「더 남아 있다」로 남는다.
    *
+   * <p>몫은 루프 안에서 매번 다시 계산한다(WP-2208 리뷰 후속 ④) — 한 번만 계산하면 앞 테넌트가 몫을 다 못 쓰고 남긴 예산이 뒤 테넌트로 넘어가지 않아 상한에
+   * 가까워질수록 남는 예산이 그대로 버려진다.
+   *
    * @return 2차 패스가 끝난 뒤에도 더 남아 있는 테넌트 — 비어 있으면 남은 양이 없다는 뜻
    */
   private List<Long> redistributeLeftover(
@@ -328,15 +336,17 @@ public class TenantScopedRunner {
     if (capped.isEmpty() || used.get() >= maxBatches) {
       return capped;
     }
-    int left = maxBatches - used.get();
-    int share = Math.max(1, left / capped.size());
     List<Long> stillCapped = new ArrayList<>();
-    for (Long tenantId : capped) {
+    for (int i = 0; i < capped.size(); i++) {
+      Long tenantId = capped.get(i);
       if (used.get() >= maxBatches) {
         // 회차 예산이 떨어졌다 — 배정을 받지 못한 테넌트는 그대로 남아 있다.
         stillCapped.add(tenantId);
         continue;
       }
+      // 남은 예산을 남은 테넌트(capped 의 남은 수)로 다시 나눈다 — 앞 테넌트가 덜 쓴 만큼이 뒤 테넌트에게 간다.
+      int left = maxBatches - used.get();
+      int share = Math.max(1, left / (capped.size() - i));
       if (drainShare(tenantId, share, batchSize, batchOp, used, total)) {
         stillCapped.add(tenantId);
       }
