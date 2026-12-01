@@ -18,19 +18,24 @@ import type { ExternalContactDetail, MemberDetail } from '../../types/contact'
 import { PersonActionButtons } from '../users/personCard/PersonActionButtons'
 import { ExternalContactFormDialog } from './ExternalContactFormDialog'
 
-// 라벨-값 한 줄. 값이 없으면 '-'.
-function Row({ label, value }: { label: string; value: string | null | undefined }) {
+// 라벨-값 한 줄. 값이 없으면 '-'. multiline 이면 값의 줄바꿈을 보존한다(WP-2223: 여러 줄 메모가 한 줄로 뭉침).
+function Row({ label, value, multiline }: { label: string; value: string | null | undefined; multiline?: boolean }) {
   return (
     <div className="flex gap-3 py-1.5 text-sm">
       <span className="w-20 shrink-0 text-muted-foreground">{label}</span>
-      <span className="min-w-0 break-words">{value || '-'}</span>
+      <span className={cn('min-w-0 break-words', multiline && 'whitespace-pre-wrap')}>{value || '-'}</span>
     </div>
   )
 }
 
-/** 메모를 상한 길이까지만 보여 준다(넘으면 말줄임). */
+/**
+ * 메모를 앞뒤 공백·빈 줄을 걷어 낸 뒤 상한 길이까지만 보여 준다(넘으면 말줄임, 공백뿐이면 null).
+ * 자른 끝의 줄바꿈도 걷어 내 '…' 가 혼자 새 줄에 놓이지 않게 한다(WP-2223).
+ */
 function truncateNotes(notes: string | null | undefined) {
-  return notes && notes.length > CONTACT_NOTES_MAX ? `${notes.slice(0, CONTACT_NOTES_MAX)}…` : notes
+  const trimmed = notes?.trim()
+  if (!trimmed) return null
+  return trimmed.length > CONTACT_NOTES_MAX ? `${trimmed.slice(0, CONTACT_NOTES_MAX).trimEnd()}…` : trimmed
 }
 
 /**
@@ -201,7 +206,7 @@ export function ContactDetailPanel({
       <Row label="소속" value={e.organization} />
       <Row label="직책" value={e.title} />
       {/* 상한 전에 저장된 아주 긴 메모는 앞부분만 — 전문을 그리면 탭이 멈췄다(WP-546). */}
-      <Row label="메모" value={truncateNotes(e.notes)} />
+      <Row label="메모" value={truncateNotes(e.notes)} multiline />
 
       <ExternalContactFormDialog open={editOpen} onOpenChange={setEditOpen} contact={e} />
     </div>
