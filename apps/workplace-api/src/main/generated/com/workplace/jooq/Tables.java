@@ -178,6 +178,7 @@ import com.workplace.jooq.tables.UserExternalIdentity;
 import com.workplace.jooq.tables.UserGroup;
 import com.workplace.jooq.tables.UserGroupMember;
 import com.workplace.jooq.tables.UserPriorityItem;
+import com.workplace.jooq.tables.UserPriorityState;
 import com.workplace.jooq.tables.UserRole;
 import com.workplace.jooq.tables.WikiHtmlDraft;
 import com.workplace.jooq.tables.WikiHtmlEditLock;
@@ -1089,6 +1090,11 @@ public class Tables {
      * The table <code>public.user_priority_item</code>.
      */
     public static final UserPriorityItem USER_PRIORITY_ITEM = UserPriorityItem.USER_PRIORITY_ITEM;
+
+    /**
+     * 홈 우선순위 분류의 사용자별 마지막 성공 입력 지문 — 입력이 같으면 AI 재호출을 건너뛴다(WP-2234)
+     */
+    public static final UserPriorityState USER_PRIORITY_STATE = UserPriorityState.USER_PRIORITY_STATE;
 
     /**
      * The table <code>public.user_role</code>.

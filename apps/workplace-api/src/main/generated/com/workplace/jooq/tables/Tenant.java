@@ -150,6 +150,7 @@ import com.workplace.jooq.tables.UserDashboard.UserDashboardPath;
 import com.workplace.jooq.tables.UserGroup.UserGroupPath;
 import com.workplace.jooq.tables.UserGroupMember.UserGroupMemberPath;
 import com.workplace.jooq.tables.UserPriorityItem.UserPriorityItemPath;
+import com.workplace.jooq.tables.UserPriorityState.UserPriorityStatePath;
 import com.workplace.jooq.tables.UserRole.UserRolePath;
 import com.workplace.jooq.tables.WikiHtmlDraft.WikiHtmlDraftPath;
 import com.workplace.jooq.tables.WikiHtmlEditLock.WikiHtmlEditLockPath;
@@ -1897,6 +1898,19 @@ public class Tenant extends TableImpl<TenantRecord> {
         return _userPriorityItem;
     }
 
+    private transient UserPriorityStatePath _userPriorityState;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.user_priority_state</code> table
+     */
+    public UserPriorityStatePath userPriorityState() {
+        if (_userPriorityState == null)
+            _userPriorityState = new UserPriorityStatePath(this, null, Keys.USER_PRIORITY_STATE__FK_USER_PRIORITY_STATE_TENANT.getInverseKey());
+
+        return _userPriorityState;
+    }
+
     private transient UserRolePath _userRole;
 
     /**
@@ -2669,6 +2683,14 @@ public class Tenant extends TableImpl<TenantRecord> {
      */
     public UserPath personalReportSettingUserIdFkey() {
         return personalReportSetting().user();
+    }
+
+    /**
+     * Get the implicit many-to-many join path to the <code>public.user</code>
+     * table, via the <code>user_priority_state_user_id_fkey</code> key
+     */
+    public UserPath userPriorityStateUserIdFkey() {
+        return userPriorityState().user();
     }
 
     @Override
