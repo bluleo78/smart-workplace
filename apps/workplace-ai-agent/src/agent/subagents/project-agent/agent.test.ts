@@ -95,6 +95,16 @@ describe('project-agent 정의', () => {
     }
   });
 
+  // WP-2232: 조각을 yaml 로 보내 초안이 통째로 바뀌는 사고를 막도록 — yaml 은 전체 교체, 부분 수정은 outline → path → edits 순서.
+  it('WP-2232: yaml 은 전체 교체이고 부분 수정은 outline → path → edits 순서로 한다고 안내한다', () => {
+    const p = loaded['project-agent'].prompt;
+    expect(p).toContain('`yaml` 은 전체 교체 — 일부만 넣으면 나머지가 지워집니다');
+    expect(p).toContain('`get_workflow(outline)` → `get_workflow(path)` → `update_workflow(edits, expectedDraftUpdatedAt)`');
+    for (const k of ['failedEdit', 'confirmShrink: true', '`changed`']) expect(p).toContain(k);
+    // 최종 리뷰 지적: edits 로 고칠 때 validate_workflow(전체 yaml 필요)를 늘 부르라는 안내가 남으면 전체를 다시 쓰게 된다.
+    expect(p).toContain('`edits` 로 고칠 때는 부르지 않습니다');
+  });
+
   // WP-2033 리뷰 후속: 안전 규칙의 직접 실행 예외에 update_workflow — 워크플로우 만들기는 제안 전용이 아니다.
   it('WP-2033: 안전 규칙이 update_workflow 를 직접 실행 예외로 들고 워크플로우 만들기는 제안 전용이 아니라고 안내한다', () => {
     const p = loaded['project-agent'].prompt;

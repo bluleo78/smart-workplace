@@ -1528,6 +1528,27 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
             },
           ],
         },
+        "outline": {
+          "anyOf": [
+            {
+              "type": "boolean",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "path": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
         "projectKey": {
           "minLength": 1,
           "type": "string",
@@ -4168,6 +4189,66 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
                 ],
                 "type": "object",
               },
+              "type": "array",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "confirmShrink": {
+          "anyOf": [
+            {
+              "type": "boolean",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "edits": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "after": {
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  "newString": {
+                    "type": "string",
+                  },
+                  "oldString": {
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  "op": {
+                    "enum": [
+                      "set",
+                      "remove",
+                      "replace",
+                    ],
+                    "type": "string",
+                  },
+                  "path": {
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  "replaceAll": {
+                    "type": "boolean",
+                  },
+                  "yaml": {
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "op",
+                ],
+                "type": "object",
+              },
+              "maxItems": 20,
+              "minItems": 1,
               "type": "array",
             },
             {

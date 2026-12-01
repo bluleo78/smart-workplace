@@ -1,0 +1,29 @@
+# 머리 주석
+schema: 1
+roles:
+  lead:      { name: 리드, members: [a@x.kr, b@x.kr] }
+  dev:       { name: 개발, members: [c@x.kr] }
+shared:
+  rules: |
+    규칙 하나
+    규칙 둘
+
+nodes:
+  start: { type: start, name: 시작 }
+  # develop 설명 주석
+  develop:
+    type: agent
+    name: 개발
+    use: [rules, extra]
+    instructions: |
+      첫 줄 지시
+      둘째 줄 지시
+
+  review:
+    type: agent
+    name: 리뷰
+    outcomes:
+      accept: { to: done }
+  done: { type: end, name: 끝 }
+start:
+  - { when: { assigneeRole: dev }, to: develop }

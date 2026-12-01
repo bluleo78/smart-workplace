@@ -54,8 +54,13 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, PLUGIN_TOOL_PREFIX, SHARED_TOOL_NAME_MAX_LE
  *   담당 지정 세 방식(지정 없음·역할·assign: direct) 안내, get_workflow 에 assignments 한 구절이 늘어 측정 19,967 이다. 설명을 줄여 본 뒤의 값이고,
  *   같은 시기 다른 브랜치(WP-2228)가 이 줄을 19,850 으로 올릴 수 있어 합쳐도 충돌 없이 필요한 만큼(측정 올림 50 단위)만 올렸다.
  *   다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
+ * 20,000(그대로): 2026-12-01 WP-2232 워크플로우 부분 읽기·수정 — get_workflow 의 outline·path, update_workflow 의 edits·confirmShrink 인자와
+ *   설명(yaml 은 전체 교체·op 별 한 줄)이 늘었다. 기준(green)이 이미 19,770 으로 상한을 넘어 있었고, 설명을 줄여 본 뒤 측정 19,970 을
+ *   50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — dh.yang 확인: 20,000 그대로).
+ * 20,000 → 20,250: 2026-12-01 WP-2232 손 머지 — WP-2228(fileId)·WP-2230(assignments·renames)·WP-2232(outline·path·edits)가 같은 update_workflow·get_workflow
+ *   설명·스키마를 함께 늘려 합친 측정이 20,228 이다. 각 PR 이 따로 20,000 안에 맞춘 것이 합쳐 넘은 것이라 측정 올림 50 단위로 올렸다(검토자 결정 — dh.yang 에게 알림).
  */
-const DEFINITION_TOKEN_CAP = 20_000;
+const DEFINITION_TOKEN_CAP = 20_250;
 /**
  * 앱당 도구 수 상한. 사용자 결정(2026-10-13). 15 → 16: WP-800(2026-10-22 사용자 승인). 16 → 18: WP-887 관계 도구 2종(2026-10-24 사용자 승인).
  * 18 → 19: WP-719 add_issue_chat(2026-10-27 사용자 승인).

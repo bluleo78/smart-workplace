@@ -78,7 +78,8 @@ function mockClient() {
     startIssueWorkflow: vi.fn().mockResolvedValue(runningView),
     moveIssueWorkflow: vi.fn().mockResolvedValue(runningView),
     listWorkflows: vi.fn().mockResolvedValue([]),
-    getWorkflow: vi.fn(),
+    // update_workflow(yaml) 가 노드 급감 검사로 지금 초안을 읽는다(WP-2232) — 기본 초안은 nodes 가 없어 검사를 건너뛴다.
+    getWorkflow: vi.fn().mockResolvedValue(detail()),
     getWorkflowVersionYaml: vi.fn(),
     createWorkflow: vi.fn(),
     saveWorkflowDraft: vi.fn(),
@@ -708,7 +709,12 @@ describe('update_workflow', () => {
     });
     const text = resultText((await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', yaml: 'y' })) as never);
     expect(text).toContain('12:3 [ERROR UNKNOWN_NODE]');
-    expect(JSON.parse(text)).toEqual({ saved: true, created: false, problems: ['12:3 [ERROR UNKNOWN_NODE] 없는 노드입니다 (노드 dev)'] });
+    expect(JSON.parse(text)).toEqual({
+      saved: true,
+      created: false,
+      draftUpdatedAt: 't',
+      problems: ['12:3 [ERROR UNKNOWN_NODE] 없는 노드입니다 (노드 dev)'],
+    });
   });
 
   it('update_existing_savesDraft: 있는 이름이면(대소문자 무시) 초안을 저장하고 만들지 않는다', async () => {
@@ -719,7 +725,8 @@ describe('update_workflow', () => {
     expect(c.saveWorkflowDraft).toHaveBeenCalledWith(5, 'y', undefined);
     expect(c.createWorkflow).not.toHaveBeenCalled();
     expect(c.publishWorkflow).not.toHaveBeenCalled();
-    expect(body).toEqual({ saved: true, created: false, problems: [] });
+    // yaml 저장 응답에도 다음 edits 에 되보낼 draftUpdatedAt 을 싣는다(WP-2232).
+    expect(body).toEqual({ saved: true, created: false, draftUpdatedAt: 't', problems: [] });
   });
 
   it('update_expectedDraftUpdatedAt_forwarded: 주면 초안 저장에 넘기고, 그사이 바뀌어 409 WORKFLOW_DRAFT_CONFLICT 면 그대로 던진다', async () => {
@@ -749,6 +756,7 @@ describe('update_workflow', () => {
     expect(body).toEqual({
       saved: true,
       created: true,
+      draftUpdatedAt: '2026-11-22T00:00:00Z',
       published: true,
       versionNo: 1,
       runningRunsOnOlderVersions: 0,
@@ -783,6 +791,7 @@ describe('update_workflow', () => {
     expect(body).toEqual({
       saved: true,
       created: false,
+      draftUpdatedAt: 't',
       published: false,
       reason: '오류가 있어 게시하지 않았습니다.',
       problems: ['3:3 [ERROR BAD] BAD 문제'],
@@ -836,6 +845,298 @@ describe('update_workflow', () => {
     await expect(tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'Dev', yaml: 'y' })).rejects.toThrow(/dev, DEV/);
     expect(c.createWorkflow).not.toHaveBeenCalled();
     expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+  });
+});
+
+describe('get_workflow 부분 읽기(WP-2232)', () => {
+  /** Task 1 모듈 테스트와 같은 합성 픽스처 — 주석·빈 줄·블록 스칼라·흐름 맵이 섞여 있다. */
+  const sample = readFileSync(new URL('./__fixtures__/edits-sample.yaml', import.meta.url), 'utf8');
+
+  it('get_workflow outline: 구역·노드별 「path a–b」 줄과 draftUpdatedAt 만 싣고 초안 YAML 은 싣지 않는다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    c.getWorkflow.mockResolvedValueOnce(detail({ draftYaml: sample, draftUpdatedAt: 'T1' }));
+    const body = out(await tool(c, 'get_workflow').handler({ projectKey: 'WP', name: '개발', outline: true }));
+    expect(Object.keys(body).sort()).toEqual(['draftUpdatedAt', 'name', 'outline']);
+    expect(body).toMatchObject({ name: '개발', draftUpdatedAt: 'T1' });
+    expect(body.outline).toContain('nodes.develop 14–20');
+    expect(body.outline).toContain('nodes.done 27–27');
+    for (const line of body.outline) expect(line).toMatch(/^\S+ \d+–\d+$/);
+    expect(body).not.toHaveProperty('draftYaml');
+    // 부분 읽기는 게시본을 싣지 않으므로 게시본 YAML 을 부르지 않는다.
+    expect(c.getWorkflowVersionYaml).not.toHaveBeenCalled();
+  });
+
+  it('get_workflow path: 블록 원문·시작 줄·draftUpdatedAt 을 싣고, 없는 path 는 형제 key 와 함께 거절한다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    c.getWorkflow.mockResolvedValue(detail({ draftYaml: sample, draftUpdatedAt: 'T1' }));
+    const body = out(await tool(c, 'get_workflow').handler({ projectKey: 'WP', name: '개발', path: 'nodes.develop.instructions' }));
+    expect(body).toEqual({
+      name: '개발',
+      draftUpdatedAt: 'T1',
+      path: 'nodes.develop.instructions',
+      startLine: 18,
+      text: '    instructions: |\n      첫 줄 지시\n      둘째 줄 지시',
+    });
+    expect(body).not.toHaveProperty('draftYaml');
+
+    const rejected = tool(c, 'get_workflow').handler({ projectKey: 'WP', name: '개발', path: 'nodes.nope' });
+    await expect(rejected).rejects.toThrow(/start, develop, review, done/);
+  });
+
+  it('get_workflow outline+path 함께는 거절', async () => {
+    const c = mockClient();
+    await expect(
+      tool(c, 'get_workflow').handler({ projectKey: 'WP', name: '개발', outline: true, path: 'nodes.develop' }),
+    ).rejects.toThrow('outline 과 path 는 함께 줄 수 없습니다');
+    expect(c.listWorkflows).not.toHaveBeenCalled();
+  });
+
+  it('name 없이 outline 은 거절', async () => {
+    const c = mockClient();
+    await expect(tool(c, 'get_workflow').handler({ projectKey: 'WP', outline: true })).rejects.toThrow('name');
+    await expect(tool(c, 'get_workflow').handler({ projectKey: 'WP', path: 'nodes' })).rejects.toThrow('name');
+    expect(c.listWorkflows).not.toHaveBeenCalled();
+  });
+
+  it('outline:false 는 「주지 않음」이라 path 와 함께 줘도 path 로 읽는다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    c.getWorkflow.mockResolvedValueOnce(detail({ draftYaml: sample }));
+    const body = out(await tool(c, 'get_workflow').handler({ projectKey: 'WP', name: '개발', outline: false, path: 'schema' }));
+    expect(body).toMatchObject({ path: 'schema', startLine: 2, text: 'schema: 1' });
+  });
+});
+
+describe('update_workflow edits(WP-2232)', () => {
+  const draft = 'nodes:\n  a: { type: start }\n  b:\n    name: 옛\n';
+  const T0 = '2026-12-01T00:00:00Z';
+  const T1 = '2026-12-01T00:01:00Z';
+  const edit = { op: 'replace', oldString: '옛', newString: '새' };
+
+  /** 이름 flow(id 7)의 초안이 draft·시각 at 인 클라이언트. */
+  function editsClient(at = T0) {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(7, 'flow', true, 1)]);
+    c.getWorkflow.mockResolvedValue(detail({ id: 7, name: 'flow', draftYaml: draft, draftUpdatedAt: at }));
+    c.saveWorkflowDraft.mockResolvedValue({ draftUpdatedAt: T1, problems: [] });
+    return c;
+  }
+
+  it('edits 로 한 줄 바꿔 저장', async () => {
+    const c = editsClient();
+    const body = out(
+      await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', edits: [edit], expectedDraftUpdatedAt: T0 }),
+    );
+    expect(c.saveWorkflowDraft).toHaveBeenCalledWith(7, 'nodes:\n  a: { type: start }\n  b:\n    name: 새\n', T0);
+    expect(body).toMatchObject({ saved: true, created: false, draftUpdatedAt: T1, problems: [] });
+    expect(body.changed).toHaveLength(1);
+    expect(body.changed[0]).toMatchObject({ edit: 0, lines: '4–4' });
+    expect(c.createWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('edit 항목의 null 칸은 생략으로 받는다(AI 클라이언트가 빈 칸을 null 로 채운다)', async () => {
+    const c = editsClient();
+    const nullish = { op: 'replace', oldString: '옛', newString: '새', path: null, yaml: null, after: null, replaceAll: null };
+    await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', edits: [nullish], expectedDraftUpdatedAt: T0 });
+    expect(c.saveWorkflowDraft).toHaveBeenCalledWith(7, 'nodes:\n  a: { type: start }\n  b:\n    name: 새\n', T0);
+  });
+
+  it('edits 시각이 다르면 저장 안 함 — 같은 순간의 다른 표기는 통과한다', async () => {
+    const c = editsClient('2026-12-01T00:05:00Z');
+    await expect(
+      tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', edits: [edit], expectedDraftUpdatedAt: T0 }),
+    ).rejects.toThrow(/get_workflow 로 다시 읽으세요 — 아무것도 저장하지 않았습니다/);
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+
+    const same = editsClient('2026-12-01T00:00:00.000Z');
+    await tool(same, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', edits: [edit], expectedDraftUpdatedAt: T0 });
+    // 서버 409 검사에는 호출자가 본 시각을 그대로 넘긴다 — 방금 읽은 서버 시각을 넘기면 그 사이 저장을 서버가 못 잡는다(PR 리뷰 후속).
+    expect(same.saveWorkflowDraft).toHaveBeenCalledWith(7, expect.any(String), T0);
+  });
+
+  // 밀리초까지만 같고 마이크로초가 다르면 다른 순간이다 — Date.parse 는 밀리초까지만 읽어 같다고 보던 구멍(PR 리뷰 후속).
+  it('edits 시각이 마이크로초만 달라도 저장 안 함', async () => {
+    const c = editsClient('2026-12-01T00:00:00.123456Z');
+    await expect(
+      tool(c, 'update_workflow').handler({
+        projectKey: 'WP',
+        name: 'flow',
+        edits: [edit],
+        expectedDraftUpdatedAt: '2026-12-01T00:00:00.123Z',
+      }),
+    ).rejects.toThrow(/get_workflow 로 다시 읽으세요/);
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+
+    const padded = editsClient('2026-12-01T00:00:00.123000Z');
+    await tool(padded, 'update_workflow').handler({
+      projectKey: 'WP',
+      name: 'flow',
+      edits: [edit],
+      expectedDraftUpdatedAt: '2026-12-01T00:00:00.123Z',
+    });
+    expect(padded.saveWorkflowDraft).toHaveBeenCalledWith(7, expect.any(String), '2026-12-01T00:00:00.123Z');
+  });
+
+  it('edits 실패면 저장 안 함', async () => {
+    const c = editsClient();
+    await expect(
+      tool(c, 'update_workflow').handler({
+        projectKey: 'WP',
+        name: 'flow',
+        edits: [edit, { op: 'replace', oldString: '없는 글', newString: 'x' }],
+        expectedDraftUpdatedAt: T0,
+      }),
+    ).rejects.toThrow(/failedEdit 1: .* — 아무것도 저장하지 않았습니다/);
+    await expect(
+      tool(c, 'update_workflow').handler({
+        projectKey: 'WP',
+        name: 'flow',
+        edits: [{ op: 'replace', oldString: '없는 글', newString: 'x' }],
+        expectedDraftUpdatedAt: T0,
+      }),
+    ).rejects.toThrow(/failedEdit 0/);
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+  });
+
+  it('edits 인데 워크플로우 없으면 거절', async () => {
+    const c = editsClient();
+    c.listWorkflows.mockResolvedValue([]);
+    await expect(
+      tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', edits: [edit], expectedDraftUpdatedAt: T0 }),
+    ).rejects.toThrow('이름 flow 의 워크플로우가 없습니다');
+    expect(c.createWorkflow).not.toHaveBeenCalled();
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['yaml 과 edits 를 함께', { yaml: 'y', edits: [edit], expectedDraftUpdatedAt: T0 }, '함께 줄 수 없습니다'],
+    ['yaml·edits 둘 다 없음', {}, '하나가 필요합니다'],
+    ['edits 인데 expectedDraftUpdatedAt 없음', { edits: [edit] }, 'expectedDraftUpdatedAt'],
+    ['edits 21개', { edits: Array.from({ length: 21 }, () => edit), expectedDraftUpdatedAt: T0 }, 'too_big'],
+    ['op 별 필수 칸 없음', { edits: [{ op: 'set', path: 'nodes.b' }], expectedDraftUpdatedAt: T0 }, 'yaml'],
+  ])('입력 거절 — %s 이면 서버를 부르지 않는다', async (_label, extra, message) => {
+    const c = editsClient();
+    await expect(tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', ...extra })).rejects.toThrow(message);
+    expect(c.listWorkflows).not.toHaveBeenCalled();
+    expect(c.getWorkflow).not.toHaveBeenCalled();
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+  });
+
+  it('edits + publish 는 저장한 새 시각으로 게시한다', async () => {
+    const c = editsClient();
+    c.publishWorkflow.mockResolvedValueOnce({ versionNo: 2, runningRunsOnOlderVersions: 0 });
+    const body = out(
+      await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', edits: [edit], expectedDraftUpdatedAt: T0, publish: true }),
+    );
+    expect(c.publishWorkflow).toHaveBeenCalledWith(7, T1);
+    expect(body).toMatchObject({ published: true, versionNo: 2, draftUpdatedAt: T1 });
+    expect(body.changed).toHaveLength(1);
+  });
+});
+
+describe('update_workflow yaml 노드 급감 검사(WP-2232)', () => {
+  const four = 'nodes:\n  a: { type: start }\n  b: { type: agent }\n  c: { type: agent }\n  d: { type: end }\n';
+  const three = 'nodes:\n  a: { type: start }\n  b: { type: agent }\n  d: { type: end }\n';
+  const one = 'nodes:\n  b: { type: agent }\n';
+
+  function shrinkClient(draftYaml = four) {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(7, 'flow', true, 1)]);
+    c.getWorkflow.mockResolvedValue(detail({ id: 7, name: 'flow', draftYaml }));
+    c.saveWorkflowDraft.mockResolvedValue({ draftUpdatedAt: 't', problems: [] });
+    return c;
+  }
+
+  it('yaml 로 노드가 크게 줄면 거절', async () => {
+    const c = shrinkClient();
+    const err = tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', yaml: one });
+    await expect(err).rejects.toThrow('4개 → 1개');
+    await expect(tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', yaml: one })).rejects.toThrow(/edits.*confirmShrink/);
+    expect(c.getWorkflow).toHaveBeenCalledWith(7);
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+  });
+
+  it('nodes 없이 노드 조각만 보낸 yaml 도 0개로 보고 거절한다', async () => {
+    const c = shrinkClient();
+    await expect(
+      tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', yaml: 'b:\n  type: agent\n' }),
+    ).rejects.toThrow('4개 → 0개');
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+  });
+
+  // /code-review 후속: 문법 오류가 남은 전체 yaml 은 노드를 셀 수 없을 뿐 줄어든 것이 아니다 — 저장하고 문제 줄로 알린다.
+  it('파싱되지 않는 새 yaml 은 줄어듦 검사를 하지 않고 저장한다', async () => {
+    const c = shrinkClient();
+    const broken = 'nodes:\n  a: { type: start\n  b: { type: agent }\n';
+    await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', yaml: broken });
+    expect(c.saveWorkflowDraft).toHaveBeenCalledWith(7, broken, undefined);
+  });
+
+  it('confirmShrink:true 면 저장', async () => {
+    const c = shrinkClient();
+    await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', yaml: one, confirmShrink: true });
+    expect(c.saveWorkflowDraft).toHaveBeenCalledWith(7, one, undefined);
+  });
+
+  it('노드 4개 → 3개는 그대로 저장', async () => {
+    const c = shrinkClient();
+    await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', yaml: three });
+    expect(c.saveWorkflowDraft).toHaveBeenCalledWith(7, three, undefined);
+  });
+
+  it('초안이 파싱 안 되면 줄어듦 검사 없이 저장', async () => {
+    const c = shrinkClient('nodes:\n  a: { type: start\n  b: [\n');
+    await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', yaml: one });
+    expect(c.saveWorkflowDraft).toHaveBeenCalledWith(7, one, undefined);
+  });
+
+  // edits 도 nodes 를 통째로 set 하면 한 번에 노드가 지워진다 — yaml 과 같은 급감 검사를 건다(PR 리뷰 후속).
+  function shrinkEditsClient() {
+    const c = shrinkClient();
+    c.getWorkflow.mockResolvedValue(detail({ id: 7, name: 'flow', draftYaml: four, draftUpdatedAt: 'T' }));
+    return c;
+  }
+  const setNodes = { op: 'set', path: 'nodes', yaml: 'b: { type: agent }' };
+
+  it('edits 로 노드가 크게 줄면 거절', async () => {
+    const c = shrinkEditsClient();
+    await expect(
+      tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', edits: [setNodes], expectedDraftUpdatedAt: 'T' }),
+    ).rejects.toThrow('edits 로 노드 4개 → 1개 — 의도했다면 confirmShrink: true. 저장하지 않았습니다');
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+  });
+
+  it('edits 도 confirmShrink:true 면 저장', async () => {
+    const c = shrinkEditsClient();
+    await tool(c, 'update_workflow').handler({
+      projectKey: 'WP',
+      name: 'flow',
+      edits: [setNodes],
+      expectedDraftUpdatedAt: 'T',
+      confirmShrink: true,
+    });
+    expect(c.saveWorkflowDraft).toHaveBeenCalledWith(7, 'nodes:\n  b: { type: agent }\n', 'T');
+  });
+
+  it('edits 로 노드 4개 중 하나 지우기는 그대로 저장', async () => {
+    const c = shrinkEditsClient();
+    await tool(c, 'update_workflow').handler({
+      projectKey: 'WP',
+      name: 'flow',
+      edits: [{ op: 'remove', path: 'nodes.c' }],
+      expectedDraftUpdatedAt: 'T',
+    });
+    expect(c.saveWorkflowDraft).toHaveBeenCalledWith(7, three, 'T');
+  });
+
+  it('새로 만들 때는 줄어듦 검사 없음', async () => {
+    const c = shrinkClient();
+    c.createWorkflow.mockResolvedValueOnce(detail({ id: 8, name: 'new', activeVersion: null }));
+    await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'new', yaml: one });
+    expect(c.createWorkflow).toHaveBeenCalledWith('WP', 'new', one);
+    expect(c.getWorkflow).not.toHaveBeenCalled();
   });
 });
 
@@ -1048,7 +1349,7 @@ describe('담당 지정(WP-2230)', () => {
     const body = out(await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', yaml: 'y' }));
     expect(c.updateWorkflowAssignments).not.toHaveBeenCalled();
     expect(c.saveWorkflowDraft).toHaveBeenCalledWith(5, 'y', undefined);
-    expect(body).toEqual({ saved: true, created: false, problems: [] });
+    expect(body).toEqual({ saved: true, created: false, draftUpdatedAt: 't', problems: [] });
   });
 
   it('도구 설명: members 를 말하지 않고 assign: direct 와 세 가지 지정 방식을 안내한다', () => {
