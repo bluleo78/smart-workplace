@@ -549,6 +549,8 @@ test.describe('이슈 목록 사이클 그룹 (#878)', () => {
       await assigneeTrigger.focus();
       await page.keyboard.press('Enter');
       await expect(menu).toBeVisible();
+      // WP-2224: Radix 가 열린 메뉴로 초점을 옮기기 전에 키를 누르면 ArrowDown 이 헛돈다 — 초점이 닿을 때까지 조건 대기한다.
+      await expect(page.getByTestId('bulk-assignee-option-unassign'), '키보드로 연 메뉴는 첫 항목에 초점').toBeFocused();
       const leftBefore = await barLeft(0);
       const itemOut = await bar.evaluate((el) => {
         const r = el.getBoundingClientRect();
@@ -560,7 +562,7 @@ test.describe('이슈 목록 사이클 그룹 (#878)', () => {
       expect(itemOut, '메뉴 항목이 바 안쪽 가장자리를 넘는다(전제)').toBe(true);
       for (const [key, id] of [['ArrowDown', 'bulk-assignee-option-10'], ['ArrowUp', 'bulk-assignee-option-unassign']]) {
         await page.keyboard.press(key);
-        expect(await page.evaluate(() => document.activeElement?.getAttribute('data-testid')), '초점이 메뉴 항목에 있다').toBe(id);
+        await expect(page.getByTestId(id), '초점이 메뉴 항목에 있다').toBeFocused();
         expect(await barLeft(), '메뉴 항목 초점에 바가 스크롤됐다').toBe(leftBefore);
       }
       await page.keyboard.press('Escape');
