@@ -688,18 +688,44 @@ function describeChange(index: number, applied: Applied): WorkflowEditChange {
   return { edit: index, lines: `${a}–${b}`, context: context.join('\n') };
 }
 
+/** 문법 오류(parse errors)만 본다 — toJS 까지 보는 assertParses 와 달리 갈 곳 없는 별칭은 따지지 않는다. */
+function assertSyntax(text: string): void {
+  const first = firstParseError(parseDocument(text));
+  if (first !== null) throw new Error(`고친 결과(edits 전체 적용 뒤)를 YAML 로 해석할 수 없습니다 — ${first}`);
+}
+
+/** 텍스트에 문법 오류가 있으면 그 첫 줄, 없으면 null. */
+function syntaxError(text: string): string | null {
+  return firstParseError(parseDocument(text));
+}
+
+/**
+ * 끝까지 깨진 채 남은 구간을 시작한 edit 번호 — 뒤에서부터 깨진 결과가 이어지는 동안 거슬러 올라간다.
+ * 처음 깨진 결과가 아니라 이것을 대는 까닭: 두 단계 anchor 바꾸기처럼 잠시 깨졌다 고쳐진 edit 을 탓하지 않게(리뷰 후속 ①).
+ */
+function brokeAndStayedBroken(results: string[], broken: (text: string) => boolean): number {
+  let i = results.length - 1;
+  while (i > 0 && broken(results[i - 1])) i--;
+  return i;
+}
+
 /**
  * edits 를 차례로 적용한다 — 뒤 edit 은 앞 edit 의 결과 위에서 위치를 다시 찾는다.
  * 하나라도 실패하면 `failedEdit <i>: <이유> — 아무것도 저장하지 않았습니다` 를 던진다(원자성 — 호출자는 저장하지 않는다).
- * 결과가 YAML 로 읽히는지는 묶음 끝에 한 번 본다 — 원문이 멀쩡했거나 path 를 쓴 edit 이 하나라도 있을 때만(이미 깨진 초안을 path 없는 replace 로
- * 고치는 길은 열어 둔다). 실패하면 마지막 edit 번호로 `failedEdit <끝 i>: 고친 결과(edits 전체 적용 뒤)를 …` 를 던진다(내가 정함).
+ * 결과가 YAML 로 읽히는지는 묶음 끝에 한 번 본다(중간 결과는 깨져도 된다 — anchor 이름 바꾸기처럼 두 단계가 필요한 경우).
+ *   - 원문이 멀쩡했거나 path 를 쓴 edit 이 있으면 문법·별칭까지 본다.
+ *   - 원문이 문법은 맞고 별칭만 갈 곳이 없으면 문법만 본다 — 원래 깨진 별칭으로 막지 않되, 새 문법 오류는 막는다(리뷰 후속 ③).
+ *   - 원문에 문법 오류가 있으면 보지 않는다 — 깨진 초안을 path 없는 replace 로 고치는 길을 열어 둔다.
+ * 끝 검사가 실패하면 같은 검사로 중간 결과를 다시 보고, 깨뜨린 뒤 끝까지 고쳐지지 않은 edit 번호를 댄다(리뷰 후속 ① — 실패 갈래에서만 다시 본다).
  * changed 의 줄 번호는 그 edit 을 적용한 직후 텍스트 기준이다(내가 정함).
  */
 export function applyWorkflowEdits(
   source: string,
   edits: WorkflowEdit[],
 ): { yaml: string; changed: WorkflowEditChange[] } {
+  const sourceSyntaxOk = syntaxError(source) === null;
   let current = source;
+  const results: string[] = [];
   const changed: WorkflowEditChange[] = [];
   edits.forEach((edit, i) => {
     let applied: Applied;
@@ -708,16 +734,40 @@ export function applyWorkflowEdits(
       else if (edit.op === 'remove') applied = applyRemove(current, edit);
       else applied = applyReplace(current, edit);
     } catch (e) {
+      // 원문은 멀쩡했는데 앞 edit 이 문법을 깨서 이 edit 이 path 로 위치를 못 찾았으면, 원문 탓이 아니라 그 앞 edit 탓으로 알린다(리뷰 후속 ②).
+      const usesPath = edit.op !== 'replace' || edit.path !== undefined;
+      const broken = usesPath && sourceSyntaxOk ? syntaxError(current) : null;
+      if (broken !== null) {
+        const j = brokeAndStayedBroken(results, (text) => syntaxError(text) !== null);
+        throw new Error(
+          `failedEdit ${j}: 이 edit 뒤 YAML 문법이 깨져(${broken}) edit ${i} 이 path 로 위치를 찾을 수 없습니다 — ${NOT_SAVED}`,
+        );
+      }
       throw new Error(`failedEdit ${i}: ${(e as Error).message} — ${NOT_SAVED}`);
     }
     changed.push(describeChange(i, applied));
     current = applied.yaml;
+    results.push(current);
   });
-  if (edits.some((e) => e.path !== undefined) || parsesCleanly(source)) {
+  const check =
+    edits.some((e) => e.path !== undefined) || parsesCleanly(source)
+      ? assertParses
+      : sourceSyntaxOk
+        ? assertSyntax
+        : null;
+  if (check !== null) {
     try {
-      assertParses(current);
+      check(current);
     } catch (e) {
-      throw new Error(`failedEdit ${edits.length - 1}: ${(e as Error).message} — ${NOT_SAVED}`);
+      const first = brokeAndStayedBroken(results, (text) => {
+        try {
+          check(text);
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      throw new Error(`failedEdit ${first}: ${(e as Error).message} — ${NOT_SAVED}`);
     }
   }
   return { yaml: current, changed };
