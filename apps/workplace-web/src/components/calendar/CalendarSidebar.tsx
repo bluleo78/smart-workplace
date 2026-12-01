@@ -153,82 +153,97 @@ export function CalendarSidebar({
                   {c.name}
                 </span>
               </label>
-              {/* 새 일정 기본 캘린더 표시(WP-2169) — label 밖이라 눌러도 표시 토글과 겹치지 않는다 */}
-              {isDefaultTarget && (
-                <Badge
-                  variant="secondary"
-                  className="h-4 shrink-0 px-1 text-[10px]"
-                  data-testid="calendar-default-badge"
-                >
-                  기본
-                </Badge>
-              )}
-              {/* 외부 동기화 캘린더: 읽기전용 배지 표시, 케밥 메뉴 숨김 (이슈 #501) */}
-              {c.isReadOnly ? (
-                <Badge
-                  variant="secondary"
-                  className="h-4 shrink-0 px-1 text-[10px]"
-                  data-testid="calendar-readonly-badge"
-                >
-                  읽기 전용
-                </Badge>
-              ) : (
-                /* 케밥(⋯) 메뉴 — hover 시만 노출(터치 기기는 상시, WP-237). (기본이 아니면)기본으로 지정 + 편집 + (로컬 한정)모든 일정 삭제 */
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      // focus-visible 노출 추가(키보드 포커스 시 opacity-0로 완전 비가시 상태였음) +
-                      // 24x24 최소 터치 타겟(WCAG 2.5.8) 충족을 위해 h-6 w-6로 상향(#709).
-                      // 터치 기기(pointer: coarse)는 hover 가 없으므로 상시 노출 + 44px 터치 영역(WP-237).
-                      className="h-6 w-6 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100"
-                      data-testid={`calendar-menu-${c.id}`}
-                      aria-label={`${c.name} 메뉴`}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <MoreHorizontal className="h-3.5 w-3.5" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  {/* 이름 쪽으로 펼친다(align=start) — 좁은 사이드바에서 메뉴가 화면 밖으로 밀리지 않게(WP-2169) */}
-                  <DropdownMenuContent align="start" onCloseAutoFocus={rowMenu.onCloseAutoFocus}>
-                    {/* 새 일정 기본 캘린더로 지정(WP-2169) — 쓰기 가능 캘린더만(읽기 전용은 메뉴 자체가 없다), 이미 기본이면 숨긴다 */}
-                    {!isDefaultTarget && (
+              {/* 오른쪽 한 칸(WP-2226) — 데스크톱은 칩(기본·읽기 전용)과 케밥을 grid 한 칸에 겹쳐 칩 오른쪽 끝을 맞추고,
+                  hover·포커스·메뉴 열림 때 케밥이 칩 자리에 나온다. 칩은 케밥 뒤(DOM 순서)여야 peer 변형이 먹는다.
+                  터치는 케밥이 늘 보이므로 flex 로 칩을 케밥 왼쪽에 나란히 둔다. */}
+              <div
+                data-testid={`calendar-row-slot-${c.id}`}
+                className="grid shrink-0 items-center justify-items-end pointer-coarse:flex pointer-coarse:gap-2 [&>*]:[grid-area:1/1]"
+              >
+                {/* 외부 동기화 캘린더는 케밥 메뉴 없음, 읽기 전용 배지는 아래 (이슈 #501) */}
+                {!c.isReadOnly && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        // focus-visible 노출 추가(키보드 포커스 시 opacity-0로 완전 비가시 상태였음) +
+                        // 24x24 최소 터치 타겟(WCAG 2.5.8) 충족을 위해 h-6 w-6로 상향(#709).
+                        // 터치 기기(pointer: coarse)는 hover 가 없으므로 상시 노출 + 44px 터치 영역(WP-237).
+                        className="peer h-6 w-6 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100"
+                        data-testid={`calendar-menu-${c.id}`}
+                        // 데스크톱에서 케밥에 포커스·메뉴가 열리면 「기본」 칩이 visibility:hidden 으로 접근성 트리에서도 빠지므로,
+                        // 기본 캘린더라는 사실을 케밥 이름에 실어 스크린리더 사용자가 잃지 않게 한다(WP-2226 리뷰).
+                        aria-label={`${c.name} 메뉴${isDefaultTarget ? ' (기본)' : ''}`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <MoreHorizontal className="h-3.5 w-3.5" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    {/* 이름 쪽으로 펼친다(align=start) — 좁은 사이드바에서 메뉴가 화면 밖으로 밀리지 않게(WP-2169) */}
+                    <DropdownMenuContent align="start" onCloseAutoFocus={rowMenu.onCloseAutoFocus}>
+                      {/* 새 일정 기본 캘린더로 지정(WP-2169) — 쓰기 가능 캘린더만(읽기 전용은 메뉴 자체가 없다), 이미 기본이면 숨긴다 */}
+                      {!isDefaultTarget && (
+                        <DropdownMenuItem
+                          data-testid={`calendar-set-default-${c.id}`}
+                          onClick={() => {
+                            rowMenu.closeAfterMenu()
+                            setDefault.mutate(c.id)
+                          }}
+                        >
+                          <CalendarCheck className="mr-2 h-3.5 w-3.5" /> 기본으로 지정
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem
-                        data-testid={`calendar-set-default-${c.id}`}
+                        data-testid={`calendar-edit-${c.id}`}
                         onClick={() => {
                           rowMenu.closeAfterMenu()
-                          setDefault.mutate(c.id)
+                          onEditCalendar(c)
                         }}
                       >
-                        <CalendarCheck className="mr-2 h-3.5 w-3.5" /> 기본으로 지정
+                        <Pencil className="mr-2 h-3.5 w-3.5" /> 편집
                       </DropdownMenuItem>
-                    )}
-                    <DropdownMenuItem
-                      data-testid={`calendar-edit-${c.id}`}
-                      onClick={() => {
-                        rowMenu.closeAfterMenu()
-                        onEditCalendar(c)
-                      }}
+                      {/* 로컬 캘린더(accountEmail 없음)만 일정 일괄 삭제 허용 */}
+                      {!c.accountEmail && (
+                        <DropdownMenuItem
+                          data-testid={`calendar-reset-${c.id}`}
+                          className="text-destructive focus:text-destructive"
+                          onClick={() => {
+                            rowMenu.closeAfterMenu()
+                            onResetCalendar(c)
+                          }}
+                        >
+                          <Trash2 className="mr-2 h-3.5 w-3.5" /> 모든 일정 삭제
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+                {/* 새 일정 기본 캘린더 표시(WP-2169) — label 밖이라 눌러도 표시 토글과 겹치지 않는다.
+                    마우스·트랙패드(pointer: fine)에서만 케밥이 나올 때 invisible(자리 유지)로 가린다 — 터치는 케밥과 나란히 늘 보인다(WP-2226). */}
+                {isDefaultTarget && (
+                  <Badge
+                    variant="secondary"
+                    className="h-4 shrink-0 px-1 text-[10px] pointer-fine:group-hover:invisible pointer-fine:peer-focus-visible:invisible pointer-fine:peer-data-[state=open]:invisible pointer-coarse:order-first"
+                    data-testid="calendar-default-badge"
+                  >
+                    기본
+                  </Badge>
+                )}
+                {c.isReadOnly && (
+                  <>
+                    <Badge
+                      variant="secondary"
+                      className="h-4 shrink-0 px-1 text-[10px]"
+                      data-testid="calendar-readonly-badge"
                     >
-                      <Pencil className="mr-2 h-3.5 w-3.5" /> 편집
-                    </DropdownMenuItem>
-                    {/* 로컬 캘린더(accountEmail 없음)만 일정 일괄 삭제 허용 */}
-                    {!c.accountEmail && (
-                      <DropdownMenuItem
-                        data-testid={`calendar-reset-${c.id}`}
-                        className="text-destructive focus:text-destructive"
-                        onClick={() => {
-                          rowMenu.closeAfterMenu()
-                          onResetCalendar(c)
-                        }}
-                      >
-                        <Trash2 className="mr-2 h-3.5 w-3.5" /> 모든 일정 삭제
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
+                      읽기 전용
+                    </Badge>
+                    {/* 터치 전용 빈 칸(WP-2226) — 케밥이 없는 행도 44px 를 비워 칩 오른쪽 끝을 케밥 있는 행과 맞춘다. 데스크톱은 숨김. */}
+                    <span aria-hidden="true" className="hidden size-11 pointer-coarse:block" />
+                  </>
+                )}
+              </div>
             </div>
           )
         }

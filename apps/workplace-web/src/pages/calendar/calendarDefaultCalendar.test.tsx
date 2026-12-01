@@ -68,6 +68,13 @@ describe('사이드바 — 기본 캘린더 지정', () => {
     expect(screen.getAllByTestId('calendar-default-badge')).toHaveLength(1)
   })
 
+  test('기본 캘린더 줄의 ⋯ 메뉴 이름에 「(기본)」이 붙는다 — 칩이 가려져도 스크린리더가 기본임을 안다(WP-2226)', async () => {
+    await renderCalendar({ calendars: CALENDARS, defaultCalendarId: 3 })
+    await waitFor(() => expect(badgeIn(3)).not.toBeNull())
+    expect(screen.getByTestId('calendar-menu-3')).toHaveAccessibleName('업무 메뉴 (기본)')
+    expect(screen.getByTestId('calendar-menu-1')).toHaveAccessibleName('Works 캘린더 메뉴')
+  })
+
   test('긴 캘린더 이름은 말줄임되고 전체 이름을 title 로 보여 준다', async () => {
     const long = calendar({ id: 4, name: '아주 긴 이름의 프로젝트 공유 캘린더 이름입니다', isDefault: false, position: 2 })
     await renderCalendar({ calendars: [WORKS, long] })
