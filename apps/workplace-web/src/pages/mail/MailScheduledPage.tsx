@@ -2,6 +2,7 @@
 // 행을 누르면 예약을 풀고 쓰기 창이 열리며, 검색·동기화·읽음 처리가 없어 메일함의 훅을 돌리지 않는다.
 import { Page } from '@/components/layout/Page'
 
+import { MailComposePaneSlot } from '../../components/mail/MailComposePaneSlot'
 import { useMailAccounts } from '../../hooks/queries/useMailAccounts'
 import { useMailDraftCount } from '../../hooks/queries/useMailDrafts'
 import { MailScheduledDetailEmpty, MailScheduledList } from './MailScheduledList'
@@ -31,8 +32,11 @@ export function MailScheduledPage({ accountId }: { accountId: number }) {
         <div className="flex min-w-0 flex-1 flex-col border-r lg:max-w-md" data-testid="mail-list">
           <MailScheduledList accountId={accountId} />
         </div>
+        {/* 안내를 읽기 자리 슬롯으로 감싸 작성창을 「읽기 창으로」 옮길 수 있게 한다(WP-2229). */}
         <div className="hidden min-w-0 flex-1 lg:block" data-testid="mail-detail-pane">
-          <MailScheduledDetailEmpty />
+          <MailComposePaneSlot>
+            <MailScheduledDetailEmpty />
+          </MailComposePaneSlot>
         </div>
       </Page.Body>
     </Page>

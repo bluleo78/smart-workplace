@@ -4,6 +4,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
+import { composeInPane } from '@/test/kits/mail/compose-pane'
 import { record, renderMail } from '@/test/kits/mail/testkit-b4'
 import type { MailScheduledSummary } from '@/types/mailDraft'
 
@@ -129,4 +130,27 @@ test('행을 두 번 연달아 눌러도 cancel-send 는 한 번, 쓰기 창이 
   await waitFor(() => expect(screen.getByTestId('mail-compose-subject')).toHaveValue('두 번 눌러도 열림'))
   expect(cancel.calls).toHaveLength(1)
   expect(screen.queryByText('이미 보냄')).not.toBeInTheDocument()
+})
+
+test('예약됨 화면에서 연 작성창의 「읽기 창으로」가 켜지고, 누르면 안내를 감추고 읽기 자리로 옮기며, 닫으면 안내가 다시 보인다', async () => {
+  // 오른쪽 안내가 읽기 자리 슬롯이라(WP-2229) ⤢ 가 켜지고, 옮긴 동안은 안내를 감췄다가 작성창을 닫으면 되살린다.
+  const opened = draftDetail({ id: 21, subject: '예약했던 메일', to: ['rcpt@test.local'] })
+  const cancel = record('post', `${API}/mail/drafts/21/cancel-send`, () => HttpResponse.json(opened))
+  // 닫을 때 임시저장 자동 저장(PUT)이 나가므로 받아 준다.
+  const save = http.put(`${API}/mail/drafts/21`, () => HttpResponse.json(opened))
+  const { user } = renderMail('/mail/1?folder=scheduled', { handlers: [cancel.handler, save, countHandler(1), listHandler([ROWS[0]])] })
+  await user.click(await screen.findByTestId('mail-scheduled-row'))
+  await waitFor(() => expect(screen.getByTestId('mail-compose-subject')).toHaveValue('예약했던 메일'))
+  expect(screen.getByTestId('mail-compose-pane-slot')).toBeInTheDocument()
+  expect(composeInPane()).toBe(false)
+  const toPane = screen.getByRole('button', { name: '읽기 창으로' })
+  expect(toPane).toBeEnabled()
+
+  await user.click(toPane)
+  await waitFor(() => expect(composeInPane()).toBe(true))
+  expect(screen.getByTestId('mail-compose-subject')).toHaveValue('예약했던 메일')
+  expect(screen.getByTestId('mail-scheduled-detail-empty')).not.toBeVisible()
+
+  await user.click(screen.getByTestId('mail-compose-close'))
+  await waitFor(() => expect(screen.getByTestId('mail-scheduled-detail-empty')).toBeVisible())
 })
