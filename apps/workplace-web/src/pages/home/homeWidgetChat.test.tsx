@@ -107,6 +107,34 @@ test('연락처 상세 위젯 — externalId 의 외부 연락처 상세(이메�
   for (const text of ['박외부', 'park@corp.com', '010-1234-5678', 'Corp', '이사']) expect(detail).toHaveTextContent(text)
 })
 
+// 메모의 줄바꿈이 한 줄로 뭉개지지 않아야 한다(WP-2223) — 접힘(line-clamp-3)은 유지.
+test('외부 연락처 위젯이 메모 줄바꿈을 보존한다', async () => {
+  renderScreen(<ContactWidget params={{ externalId: 100 }} />, {
+    handlers: [
+      http.get(`${API}/contacts/external/100`, () =>
+        HttpResponse.json(externalDetail({ id: 100, name: '박외부', notes: '줄1\n줄2' })),
+      ),
+    ],
+  })
+  await screen.findByTestId('contact-detail')
+  const memo = screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === '줄1\n줄2')
+  expect(memo.className).toContain('whitespace-pre-wrap')
+  expect(memo.className).toContain('line-clamp-3')
+})
+
+// 앞쪽 빈 줄이 line-clamp-3 의 줄을 차지하지 않도록 걷어 낸다(WP-2223).
+test('외부 연락처 위젯이 메모 앞의 빈 줄을 걷어 낸다', async () => {
+  renderScreen(<ContactWidget params={{ externalId: 100 }} />, {
+    handlers: [
+      http.get(`${API}/contacts/external/100`, () =>
+        HttpResponse.json(externalDetail({ id: 100, name: '박외부', notes: '\n\n줄1' })),
+      ),
+    ],
+  })
+  await screen.findByTestId('contact-detail')
+  expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === '줄1')).toBeInTheDocument()
+})
+
 test('연락처 상세 위젯 — 개명 전 contactId 지시(#840)도 같은 상세를 그린다', async () => {
   renderScreen(<ContactWidget params={{ contactId: 101 }} />, {
     handlers: [http.get(`${API}/contacts/external/101`, () => HttpResponse.json(externalDetail({ id: 101, name: '구외부' })))],

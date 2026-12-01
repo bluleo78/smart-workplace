@@ -63,6 +63,8 @@ function ContactDetailContent({ externalId }: { externalId: number }) {
 
   const detail = contact.data as ExternalContactDetail | undefined
   if (!detail) return null
+  // 공백뿐인 메모는 그리지 않는다
+  const notes = detail.notes?.trim()
 
   return (
     <WidgetFrame title="연락처 상세">
@@ -86,9 +88,9 @@ function ContactDetailContent({ externalId }: { externalId: number }) {
         {detail.phone && (
           <p className="text-xs text-muted-foreground">{detail.phone}</p>
         )}
-        {/* 메모 */}
-        {detail.notes && (
-          <p className="line-clamp-3 text-xs text-muted-foreground">{detail.notes}</p>
+        {/* 메모 — 줄바꿈은 whitespace-pre-wrap 으로 보존, 앞뒤 빈 줄은 걷어 line-clamp-3 의 줄을 아낀다(WP-2223) */}
+        {notes && (
+          <p className="line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">{notes}</p>
         )}
       </div>
     </WidgetFrame>

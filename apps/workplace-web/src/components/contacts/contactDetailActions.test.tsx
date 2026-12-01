@@ -9,6 +9,7 @@ import { type AuthContextValue } from '@/hooks/auth-context-value'
 import { renderScreen } from '@/test/renderScreen'
 import { testAuthValue } from '@/test/renderWithProviders'
 
+import { externalDetail } from '../../../e2e/factories/contacts.factory'
 import type { ContactSelection } from '../../hooks/queries/useContactDetail'
 import { ContactDetailPanel } from './ContactDetailPanel'
 
@@ -126,4 +127,43 @@ test('미선택 빈 칸 아이콘은 규격 muted 40px — 흐린 /50 색을 쓰
   expect(icon).toHaveClass('h-10', 'w-10', 'text-muted-foreground')
   expect(icon.getAttribute('class')).not.toContain('/50')
   expect(icon).toHaveAttribute('aria-hidden', 'true')
+})
+
+// 외부 연락처 메모 행의 줄바꿈 보존(WP-2223) — 여러 줄 메모가 한 줄로 뭉치지 않아야 한다.
+function setupExternal(notes: string | null) {
+  return renderScreen(<ContactDetailPanel selected={{ type: 'EXTERNAL', id: 9 }} />, {
+    handlers: [http.get('/api/v1/contacts/external/9', () => HttpResponse.json(externalDetail({ id: 9, notes })))],
+  })
+}
+
+async function valueOf(label: string) {
+  return (await screen.findByText(label)).nextElementSibling as HTMLElement
+}
+
+test('메모 줄바꿈을 보존한다', async () => {
+  setupExternal('- 항목1\n- 항목2')
+  const value = await valueOf('메모')
+  expect(value.textContent).toBe('- 항목1\n- 항목2')
+  expect(value.className).toContain('whitespace-pre-wrap')
+  expect(value.className).toContain('break-words')
+})
+
+test('메모 외 행은 줄바꿈 보존을 켜지 않는다', async () => {
+  setupExternal('메모')
+  expect((await valueOf('이메일')).className).not.toContain('whitespace-pre-wrap')
+})
+
+test('메모가 없으면 - 를 보인다', async () => {
+  setupExternal(null)
+  expect((await valueOf('메모')).textContent).toBe('-')
+})
+
+test('공백뿐인 메모는 - 를 보인다', async () => {
+  setupExternal('\n\n\n')
+  expect((await valueOf('메모')).textContent).toBe('-')
+})
+
+test('메모 앞의 빈 줄은 그리지 않는다', async () => {
+  setupExternal('\n\n줄1\n줄2')
+  expect((await valueOf('메모')).textContent).toBe('줄1\n줄2')
 })
