@@ -159,6 +159,43 @@ class TenantScopedRunnerDrainTest extends IntegrationTestBase {
         .isInstanceOf(IllegalArgumentException.class);
   }
 
+  /** 「0 까지」판도 회차당 묶음 수 상한이 있으면 상한만큼만 부른다 — 남은 대상이 계속 있어도(WP-2217). */
+  @Test
+  void drainUntilEmpty_stopsAtRoundCap() {
+    int[] remaining = {7};
+    AtomicInteger calls = new AtomicInteger();
+    int total =
+        TenantScopedRunner.drainUntilEmpty(
+            3,
+            2,
+            b -> {
+              calls.incrementAndGet();
+              int n = Math.min(b, remaining[0]);
+              remaining[0] -= n;
+              return n;
+            });
+    assertThat(total).isEqualTo(6);
+    assertThat(calls.get()).isEqualTo(2);
+    assertThat(remaining[0]).isEqualTo(1);
+  }
+
+  /** 「0 까지」판의 상한 1 미만은 무한 루프·상한 없는 회차가 되므로 작업을 부르지 않고 거부한다(WP-2217). */
+  @Test
+  void drainUntilEmpty_rejectsRoundCapBelowOne() {
+    assertThatThrownBy(() -> TenantScopedRunner.drainUntilEmpty(10, 0, b -> 1))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  /** 상한 안에서 0 이 나오면(대상이 바닥나면) 상한에 도달하지 않아도 그때 멈춘다(WP-2217). */
+  @Test
+  void drainUntilEmpty_partialBatch_stillStopsWhenEmpty() {
+    int[] results = {2, 1, 0};
+    AtomicInteger calls = new AtomicInteger();
+    int total = TenantScopedRunner.drainUntilEmpty(3, 10, size -> results[calls.getAndIncrement()]);
+    assertThat(total).isEqualTo(3);
+    assertThat(calls.get()).isEqualTo(3);
+  }
+
   /** 묶음 크기 1 미만은 끝나지 않는 반복을 막으려고 바로 거부한다(WP-2205). */
   @Test
   void drain_rejectsBatchSizeBelowOne() {
