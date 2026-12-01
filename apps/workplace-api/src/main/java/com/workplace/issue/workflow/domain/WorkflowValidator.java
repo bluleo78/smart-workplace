@@ -1170,9 +1170,9 @@ public final class WorkflowValidator {
   }
 
   /**
-   * 이름이 바뀐 시작 라벨의 경고 문구. 시작 단계는 ID 로 맞춰 계속 된다. 라벨 추가·이슈 생성 트리거도 게시 때 라벨 ID 를 이었으면(WP-2225) 계속 맞으므로
-   * 세지 않고, ID 가 없는 옛 게시본 트리거만 이름으로 맞추므로 지금은 시작되지 않는다고 알린다(WP-2186 리뷰 후속). 심각도는 어느 쪽이든 경고다 — 켜기를 막지
-   * 않는다.
+   * 이름이 바뀐 시작 라벨의 경고 문구. 시작 단계는 ID 로 맞춰 계속 된다. 라벨 추가·이슈 생성 트리거가 게시 때 이 시작 라벨의 ID 에 이어졌으면(WP-2225)
+   * 함께 맞으므로 세지 않고, 그 밖의 트리거(ID 가 없는 옛 게시본, 같은 이름의 다른 라벨 ID 에 이어진 것)는 시작 라벨과 함께 맞지 않아 지금은 시작되지 않는다고
+   * 알린다(WP-2186 리뷰 후속). 심각도는 어느 쪽이든 경고다 — 켜기를 막지 않는다.
    */
   private String renamedLabelMessage(String label, Long labelId, String current) {
     String head = "시작 단계 라벨 " + q(label.strip()) + " 의 이름이 " + q(current) + " 로 바뀌었습니다 — ";
@@ -1190,8 +1190,10 @@ public final class WorkflowValidator {
           Map.entry(WorkflowModel.TriggerKind.ISSUE_CREATED, "이슈 생성"));
 
   /**
-   * 이 라벨 이름을 거르는({@link WorkflowModel.Trigger#filtersLabel}) 라벨 추가·이슈 생성 트리거 종류의 화면 문구를 「·」로 이은
-   * 것(예: 「라벨 추가·이슈 생성」), 없으면 빈 글. triggers 키가 없으면 기본(수동 시작·담당 지정)이라 라벨 거르기가 없다.
+   * 이 라벨 이름을 거르는({@link WorkflowModel.Trigger#filtersLabel}) 라벨 추가·이슈 생성 트리거 중 시작 라벨 ID({@code
+   * startLabelId})에 이어지지 않은 것의 종류를 화면 문구로 「·」 이어 돌려준다(예: 「라벨 추가·이슈 생성」), 없으면 빈 글. 시작 라벨 ID 에 이어진
+   * 트리거는 시작 줄과 같은 라벨로 맞아 이름이 바뀌어도 시작되므로 뺀다. ID 가 없는 옛 게시본 트리거(이름으로 맞춤)와 같은 이름의 다른 라벨 ID 에 이어진 트리거는
+   * 시작 줄의 라벨과 함께 맞지 않아 흐름을 시작시키지 못하므로 센다(WP-2225 리뷰). triggers 키가 없으면 기본(수동 시작·담당 지정)이라 라벨 거르기가 없다.
    */
   private String triggersFilteringLabel(String label, Long startLabelId) {
     List<WorkflowModel.Trigger> triggers = model.triggers() == null ? List.of() : model.triggers();
@@ -1201,7 +1203,6 @@ public final class WorkflowValidator {
                 triggers.stream()
                     .anyMatch(
                         t ->
-                            // 이 시작 라벨의 ID 에 이미 이어진 트리거는 ID 로 맞으므로 이름 바뀜 때문에 멈추지 않으므로 문구에서 뺀다.
                             t.kind() == e.getKey()
                                 && t.filtersLabel(label)
                                 && !Objects.equals(t.labelId(), startLabelId)))
@@ -1305,7 +1306,7 @@ public final class WorkflowValidator {
 
   /**
    * 트리거 라벨 검사(WP-2225). 게시 때 이은 라벨 ID 의 라벨이 아직 있으면 이름이 바뀌었어도 트리거는 계속 맞으므로, 이름이 다를 때 경고
-   * TRIGGER_LABEL_RENAMED 만 낸다(이름 없음 경고는 내지 않는다). ID 가 없거나 지워졌으면 이름으로 확인한다.
+   * START_TRIGGER_LABEL_RENAMED 만 낸다(이름 없음 경고는 내지 않는다). ID 가 없거나 지워졌으면 이름으로 확인한다.
    */
   private void checkTriggerLabel(WorkflowModel.Trigger t, String at) {
     if (!t.usesLabelFilter()) {
@@ -1322,7 +1323,7 @@ public final class WorkflowValidator {
         if (!t.filtersLabel(current)) {
           String yamlName = t.label();
           warning(
-              "TRIGGER_LABEL_RENAMED",
+              "START_TRIGGER_LABEL_RENAMED",
               () ->
                   "트리거 라벨 "
                       + q(yamlName.strip())
@@ -1345,7 +1346,7 @@ public final class WorkflowValidator {
     }
     String name = t.label().strip();
     warning(
-        "TRIGGER_LABEL_AMBIGUOUS",
+        "START_TRIGGER_LABEL_AMBIGUOUS",
         () ->
             "프로젝트에 "
                 + q(name)

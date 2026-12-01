@@ -480,6 +480,11 @@ describe('트리거 문제 칸(WP-2182)', () => {
     expect(problemField({ code: 'START_TRIGGER_VALUE_REQUIRED', line: 4, nodeKey: null }, Y)).toEqual({ field: 'triggers', triggerIndex: 1 })
     expect(problemField({ code: 'START_TRIGGER_DUPLICATE', line: 3, nodeKey: null }, Y)).toEqual({ field: 'triggers', triggerIndex: 0 })
   })
+  // 트리거 라벨 경고(이름 바뀜·여러 라벨과 맞음, WP-2225 리뷰 후속)도 머리 줄이 아니라 그 트리거 줄 아래에 뜬다.
+  it('triggerLabelWarnings_goToTriggerRow', () => {
+    expect(problemField({ code: 'START_TRIGGER_LABEL_RENAMED', line: 4, nodeKey: null }, Y)).toEqual({ field: 'triggers', triggerIndex: 1 })
+    expect(problemField({ code: 'START_TRIGGER_LABEL_AMBIGUOUS', line: 4, nodeKey: null }, Y)).toEqual({ field: 'triggers', triggerIndex: 1 })
+  })
   it('otherStartCodes_stayOnStartSteps', () => {
     expect(problemField({ code: 'START_ISSUE_TYPE_UNKNOWN', line: 5, nodeKey: null }, Y).field).toBe('startSteps')
   })
