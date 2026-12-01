@@ -1111,17 +1111,57 @@ test('기본값_PANE_이어도_저장_실패_다시_열기는_우측_하단에_�
   expect(screen.getByTestId('mail-compose-dock')).toHaveClass('fixed')
 })
 
-test('임시보관함_화면에서_기본값_읽기_창이면_우측_하단에_연다', async () => {
-  // 임시보관함은 읽는 자리(슬롯)가 없는 화면이라 기본값 PANE 이어도 작성창은 우측 하단 도크로 열린다(WP-1744 반려 반영).
+test('임시보관함_화면에서_기본값_읽기_창이면_읽기_자리에_연다', async () => {
+  // 임시보관함도 오른쪽 안내 자리가 읽기 자리 슬롯이라(WP-2229) 기본값 PANE 이면 메일함처럼 읽기 자리에 열리고 안내는 감춰진다.
   const server = draftServer([draftDetail({ id: 7, subject: '읽기 창으로 열 메일', version: 1 })])
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('PANE')])
   await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'PANE' }))
 
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   await waitFor(() => expect(subject()).toHaveValue('읽기 창으로 열 메일'))
-  expect(screen.queryByTestId('mail-compose-pane-slot')).not.toBeInTheDocument()
+  expect(screen.getByTestId('mail-compose-pane-slot')).toBeInTheDocument()
+  expect(composeInPane()).toBe(true)
+  expect(screen.getByTestId('mail-drafts-detail-empty')).not.toBeVisible()
+})
+
+test('임시보관함_화면에서_연_작성창의_읽기_창으로_단추가_켜지고_누르면_읽기_자리로_옮긴다', async () => {
+  // 기본값 우측 하단(DOCK)이면 도크로 열리고, ⤢ 「읽기 창으로」 가 켜져 있어 누르면 읽기 자리로 옮겨진다(WP-2229).
+  const server = draftServer([draftDetail({ id: 7, subject: '옮길 메일', version: 1 })])
+  const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('DOCK')])
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'DOCK' }))
+
+  await view.user.click(await screen.findByTestId('mail-draft-row-7'))
+  await waitFor(() => expect(subject()).toHaveValue('옮길 메일'))
   expect(composeInPane()).toBe(false)
-  expect(screen.getByTestId('mail-compose-dock')).toHaveClass('fixed')
+  const toPane = screen.getByRole('button', { name: '읽기 창으로' })
+  expect(toPane).toBeEnabled()
+
+  await view.user.click(toPane)
+  await waitFor(() => expect(composeInPane()).toBe(true))
+  expect(subject()).toHaveValue('옮길 메일')
+  expect(screen.getByTestId('mail-drafts-detail-empty')).not.toBeVisible()
+
+  await view.user.click(screen.getByTestId('mail-compose-close'))
+  await waitFor(() => expect(screen.getByTestId('mail-drafts-detail-empty')).toBeVisible())
+})
+
+test('임시보관함_읽기_자리에서_쓰다_받은편지함으로_가면_받은편지함_읽기_자리로_옮겨지고_본문이_남는다', async () => {
+  // 임시보관함 읽기 자리(WP-2229)에서 쓰던 작성이, 사이드바로 받은편지함에 가도 읽기 자리 슬롯을 따라가 그대로 남는다.
+  const server = draftServer([draftDetail({ id: 7, subject: '폴더 옮겨도 남을 메일', version: 1 })])
+  const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('DOCK')])
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'DOCK' }))
+
+  await view.user.click(await screen.findByTestId('mail-draft-row-7'))
+  await waitFor(() => expect(subject()).toHaveValue('폴더 옮겨도 남을 메일'))
+  await view.user.click(screen.getByRole('button', { name: '읽기 창으로' }))
+  await waitFor(() => expect(composeInPane()).toBe(true))
+
+  // 앱에서처럼 사이드바의 받은편지함 링크를 눌러 이동한다.
+  await view.user.click(await screen.findByTestId('mail-folder-inbox'))
+  await waitFor(() => expect(screen.queryByTestId('mail-drafts-detail-empty')).not.toBeInTheDocument())
+  expect(subject()).toHaveValue('폴더 옮겨도 남을 메일')
+  expect(screen.getByTestId('mail-compose-pane-slot')).toBeInTheDocument()
+  expect(composeInPane()).toBe(true)
 })
 
 test('기본값_WINDOW_이면_임시보관함_행을_누르면_빈_창을_먼저_열고_받은_뒤_그_임시저장_주소로_옮긴다', async () => {

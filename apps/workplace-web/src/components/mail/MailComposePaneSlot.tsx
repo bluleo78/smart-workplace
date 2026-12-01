@@ -1,12 +1,12 @@
 // 메일 읽기 자리 슬롯(WP-1743) — 작성창을 「읽기 창으로」 옮길 자리와, 그동안 메일 상세를 감추는 래퍼를 한데 둔다.
-// 메일 화면(MailInboxPage)은 상세를 이 컴포넌트로 감싸기만 하고 작성 배치·작성 상태를 읽지 않는다 —
+// 읽기 자리가 있는 메일 화면은 그 자리(메일 상세·빈 안내)를 이 컴포넌트로 감싸기만 하고 작성 배치·작성 상태를 읽지 않는다 —
 // 크기 전환마다 큰 메일 화면이 다시 그려지지 않게, 그 값을 구독하는 곳을 이 작은 컴포넌트로 좁힌다.
 
 import type { ReactNode } from 'react';
 
 import { useMailCompose, useMailComposeLayout } from './MailComposeContext';
 
-/** 읽기 자리 슬롯 + 상세 감춤 래퍼. children 은 메일 상세(MessageDetailPanel). */
+/** 읽기 자리 슬롯 + 감춤 래퍼. children 은 그 자리의 내용(메일 상세 또는 빈 안내). */
 export function MailComposePaneSlot({ children }: { children: ReactNode }) {
   const { draft } = useMailCompose();
   const { size, registerSlot } = useMailComposeLayout();
