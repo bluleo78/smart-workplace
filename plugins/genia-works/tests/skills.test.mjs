@@ -1784,8 +1784,9 @@ test('SKILL.md 3번: 선행 대기 차단은 깨어날 때 선행 풀림을 다�
   assert.ok(lineWith(workLoopSkill, '**하위를 차례로 맡는 이슈**').includes('「선행 대기 차단」 (c) 로 풀린 것'));
   // 「시작 전 후보」는 「동시 진행 상한」에서 한 번 정의하고, HOLD·언제 세나·상한 이상이면 세 줄은 그것을 가리킨다.
   includesAll(lineWith(workLoopSkill, '- **시작 전 후보**'), ['`마지막 완료 단계` 가 없는', '③-1·③-2 후보', '새 작업(⑤⑥)처럼', '「선행 대기 차단」', '「워크플로우 이슈」'], '시작 전 후보 정의');
-  for (const k of ['- **언제 세나**', '- **상한 이상이면**', '- `HOLD`: 새 작업을 받지 않는다']) {
-    assert.ok(lineWith(workLoopSkill, k).includes('시작 전 후보(「동시 진행 상한」)는 새 작업처럼'), k);
+  assert.ok(lineWith(workLoopSkill, '- `HOLD`: 새 작업을 받지 않는다').includes('시작 전 후보(「동시 진행 상한」)는 새 작업처럼'), 'HOLD');
+  for (const k of ['- **언제 세나**', '- **상한 이상이면**']) {
+    assert.ok(lineWith(workLoopSkill, k).includes('시작 전 후보는 「동시 진행 상한」 정의대로 — ③-1 은 새 작업처럼'), k);
   }
 });
 
@@ -1875,10 +1876,11 @@ test('워크플로우 이슈 절은 SUSPENDED·BLOCKED 보고·③-2 상태표·
   assert.ok(sec.includes('`BLOCKED 선행 대기` 보고는 워크플로우 노드에 쓰지 않는다'));
   assert.ok(sec.includes('내 행(agent_work) 상태는 3번 상태표'));
   assert.ok(sec.includes('내 행 상태표를 통과한 이슈에만'));
-  // HOLD·언제 세나·상한 이상이면 세 줄이 「시작 전 후보」(③-1·③-2 후보 — 「동시 진행 상한」 정의)를 새 작업으로 본다고 가리킨다.
-  for (const head of ['- `HOLD`: 새 작업을 받지 않는다', '- **언제 세나**', '- **상한 이상이면**']) {
+  // HOLD 줄은 「시작 전 후보」(③-1·③-2)를 새 작업으로 보고, 언제 세나·상한 이상이면 두 줄은 「동시 진행 상한」 정의(③-2 는 상한 밖)를 가리킨다(WP-2240).
+  assert.ok(text.split('\n').find((l) => l.startsWith('- `HOLD`: 새 작업을 받지 않는다'))?.includes('시작 전 후보(「동시 진행 상한」)는 새 작업처럼'), 'HOLD 줄이 시작 전 후보를 가리키지 않는다');
+  for (const head of ['- **언제 세나**', '- **상한 이상이면**']) {
     const line = text.split('\n').find((l) => l.startsWith(head));
-    assert.ok(line?.includes('시작 전 후보(「동시 진행 상한」)는 새 작업처럼'), `「${head}」 줄이 시작 전 후보를 가리키지 않는다`);
+    assert.ok(line?.includes('시작 전 후보는 「동시 진행 상한」 정의대로'), `「${head}」 줄이 시작 전 후보 정의를 가리키지 않는다`);
   }
   assert.ok(text.split('\n').some((l) => l.startsWith('- **시작 전 후보**') && l.includes('③-1·③-2 후보')), '「시작 전 후보」 정의가 없다');
 });
@@ -2050,4 +2052,14 @@ test('deploy SKILL.md 는 결과 ready·nothing·blocked·deployed·failed 와 �
 
 test('work-loop 의 「운영 배포 하지 않는다」는 deploy 스킬 예외를 적는다 (WP-2143)', () => {
   assert.match(skillBody, /운영 배포\(예외: 배포 담당 AI 가 「운영 배포」 워크플로우의 승인 다음 노드에서 deploy 스킬로 하는 반영/);
+});
+
+// WP-2240 — 워크플로우가 넘긴 내 노드(③-2)는 HOLD 만 받고 동시 진행 상한은 받지 않는다. 상한은 스스로 가져오는 새 작업(③-1·⑤⑥·대기열)에만 쓴다.
+test('워크플로우의 내 노드(③-2)는 동시 진행 상한을 받지 않고 HOLD 만 받는다 (WP-2240)', () => {
+  const pick = lineWith(wfSec, '- **후보 고르기**');
+  includesAll(pick, ['첫 노드는 `HOLD` 를 받지만 동시 진행 상한은 받지 않는다', '누가 맡을지는 워크플로우가 정한다', 'WP-2240'], '후보 고르기');
+  assert.ok(!pick.includes('새 작업처럼 ③-1 과 같게 동시 진행 상한과 `HOLD` 를 받는다'), '옛 문구가 남았다');
+  assert.ok(pick.includes('시작 전 후보처럼 `HOLD` 를 받고'), 'PAUSED 재선택도 HOLD 만');
+  const def = lineWith(skillBody, '- **시작 전 후보**');
+  includesAll(def, ['③-1 은 새 작업(⑤⑥)처럼 세고 상한·`HOLD` 를 받는다', '③-2(워크플로우의 내 노드)는 `HOLD` 만 받고 상한은 받지 않는다'], '시작 전 후보 정의');
 });
