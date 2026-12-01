@@ -140,13 +140,13 @@ public class WorkflowTriggerService {
   /** 라벨 추가 트리거 — 이번에 새로 붙은 라벨 중 트리거 라벨과 같은 이름이 있으면 맞는다. */
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
   public void onLabelsAdded(IssueLabelsAddedEvent e) {
-    Set<String> added = ProjectVocabulary.normalized(e.labelNames());
+    List<String> added = e.labelNames() == null ? List.of() : e.labelNames();
     submit(
         e.issueId(),
         e.projectId(),
         e.actorId(),
         TriggerKind.LABEL_ADDED,
-        t -> t.label() != null && added.contains(ProjectVocabulary.norm(t.label())),
+        t -> added.stream().anyMatch(t::filtersLabel),
         null);
   }
 
@@ -456,9 +456,8 @@ public class WorkflowTriggerService {
         }
       }
       if (t.label() != null) {
-        // 이슈 라벨은 몇 개뿐이라 열쇠 집합을 따로 캐시하지 않고 그때그때 만든다(라벨 표 자체는 issueLabels() 가 한 번만 읽는다).
-        return ProjectVocabulary.normalized(issueLabels().values())
-            .contains(ProjectVocabulary.norm(t.label()));
+        // 이슈 라벨은 몇 개뿐이라 그때그때 견준다(라벨 표 자체는 issueLabels() 가 한 번만 읽는다).
+        return issueLabels().values().stream().anyMatch(t::filtersLabel);
       }
       return true;
     }

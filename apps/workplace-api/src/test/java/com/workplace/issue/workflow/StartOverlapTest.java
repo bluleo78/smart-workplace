@@ -188,6 +188,42 @@ class StartOverlapTest {
   }
 
   @Test
+  @DisplayName("라벨 추가 — 시작 구성원이 겹쳐도 라벨이 다르면 겹치지 않는다(라벨로 흐름을 나누는 기본 사용, WP-2186 리뷰 후속)")
+  void labelAdded_differentLabels_sameStartMembers_noOverlap() {
+    Trigger bug = new Trigger(TriggerKind.LABEL_ADDED, null, null, "bug", null);
+    Trigger feature = new Trigger(TriggerKind.LABEL_ADDED, null, null, "feature", null);
+    WorkflowModel a = model(List.of(byRole("dev", "a")), List.of(bug));
+    WorkflowModel b = model(List.of(byRole("dev", "a")), List.of(feature));
+
+    assertThat(find(a, b)).isEmpty();
+    assertThat(find(b, a)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("라벨 추가 — 대소문자·앞뒤 공백만 다른 같은 라벨이면 시작 구성원이 겹쳐 겹친다")
+  void labelAdded_sameLabelDifferentCase_overlaps() {
+    WorkflowModel a =
+        model(
+            List.of(byRole("dev", "a")),
+            List.of(new Trigger(TriggerKind.LABEL_ADDED, null, null, "Bug", null)));
+    WorkflowModel b =
+        model(
+            List.of(byRole("dev", "a")),
+            List.of(new Trigger(TriggerKind.LABEL_ADDED, null, null, " bug ", null)));
+
+    assertThat(find(a, b)).isPresent();
+  }
+
+  @Test
+  @DisplayName("이슈 생성 — 서로 다른 라벨 거르기라도 시작 구성원이 겹치면 지금처럼 겹친다(생성 때 라벨이 여럿 붙을 수 있다)")
+  void issueCreated_differentLabelFilters_sameStartMembers_overlap() {
+    WorkflowModel a = model(List.of(byRole("dev", "a")), List.of(created(null, "bug")));
+    WorkflowModel b = model(List.of(byRole("dev", "a")), List.of(created(null, "feature")));
+
+    assertThat(find(a, b)).isPresent();
+  }
+
+  @Test
   @DisplayName("상태 변경 — 상태가 다르면 겹치지 않고 같으면 겹친다")
   void statusChanged_differentStatus_noOverlap() {
     Trigger todo = new Trigger(TriggerKind.STATUS_CHANGED, null, null, null, "할 일");

@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -137,6 +138,9 @@ public final class WorkflowValidator {
 
   private final boolean requireStartLabelIds;
 
+  /** 켜기 때 게시본의 라벨 ID 만 검사하는지 — 지워진 라벨 문구에 다시 게시 안내를 더할지 정한다(WP-2186 리뷰 후속). */
+  private final boolean checkingPublished;
+
   private final List<String> keys;
   private final List<WorkflowModel.Node> nodes;
   private final Map<String, Integer> index = new HashMap<>();
@@ -172,13 +176,15 @@ public final class WorkflowValidator {
       ProjectMembers members,
       SourceMap src,
       ProjectVocabulary vocab,
-      boolean requireStartLabelIds) {
+      boolean requireStartLabelIds,
+      boolean checkingPublished) {
     this.model = model;
     this.members = members == null ? ProjectMembers.of(List.of()) : members;
     this.membersKnown = members != null;
     this.src = src == null ? SourceMap.empty() : src;
     this.vocab = vocab == null ? ProjectVocabulary.EMPTY : vocab;
     this.requireStartLabelIds = requireStartLabelIds;
+    this.checkingPublished = checkingPublished;
     this.keys = new ArrayList<>(model.nodes().keySet());
     this.nodes = new ArrayList<>(model.nodes().values());
     this.kinds = new Kind[keys.size()];
@@ -203,19 +209,25 @@ public final class WorkflowValidator {
    */
   public static List<WorkflowProblem> validate(
       WorkflowModel m, ProjectMembers members, SourceMap source, ProjectVocabulary vocab) {
-    return new WorkflowValidator(m, members, source, vocab, false).run();
+    return new WorkflowValidator(m, members, source, vocab, false, false).run();
   }
 
-  /** 프로젝트 어휘로 연결한 시작 라벨은 현재 이름과 ID 가 모두 맞아야 한다. */
+  /**
+   * 프로젝트 어휘로 연결한 시작 라벨을 검사한다 — 라벨 줄에는 연결한 ID 가 있어야 하고(없으면 오류), 그 ID 의 라벨이 남아 있는데 이름만 YAML 과 다르면
+   * 경고(START_ISSUE_LABEL_RENAMED)다(WP-2186 리뷰 후속).
+   */
   public static List<WorkflowProblem> validateResolvedLabels(
       WorkflowModel m, ProjectMembers members, SourceMap source, ProjectVocabulary vocab) {
-    return new WorkflowValidator(m, members, source, vocab, true).run();
+    return new WorkflowValidator(m, members, source, vocab, true, false).run();
   }
 
-  /** 게시본을 다시 켤 때는 지금도 같은 라벨을 가리키는지만 확인한다. */
+  /**
+   * 게시본을 다시 켤 때는 지금도 같은 라벨을 가리키는지만 확인한다. 이 경로에서는 지워진 라벨의 오류 문구에, 같은 이름의 라벨이 있으면 다시 게시해 이으라는 안내를
+   * 더한다(WP-2186 리뷰 후속 — 켜기는 게시본을 그대로 보므로 초안이 이미 이어졌어도 다시 게시해야 한다).
+   */
   public static List<WorkflowProblem> validatePublishedLabelIds(
       WorkflowModel m, SourceMap source, ProjectVocabulary vocab) {
-    WorkflowValidator validator = new WorkflowValidator(m, null, source, vocab, true);
+    WorkflowValidator validator = new WorkflowValidator(m, null, source, vocab, true, true);
     for (int i = 0; i < m.start().size(); i++) {
       WorkflowModel.Condition condition = m.start().get(i);
       if (condition.issueLabel() != null) {
@@ -1094,9 +1106,24 @@ public final class WorkflowValidator {
     }
   }
 
-  /** 이름이 없거나 이전에 연결한 라벨 ID 와 다르면 YAML 의 라벨 위치에 오류를 단다. */
+  /**
+   * 이름이 없거나 이전에 연결한 라벨 ID 와 다르면 YAML 의 라벨 위치에 오류를 단다. 단, 연결한 ID 의 라벨이 아직 있고 이름만 바뀌었으면(WP-2186 리뷰
+   * 후속) 경고 START_ISSUE_LABEL_RENAMED 만 낸다 — 시작은 ID 로 맞추므로 계속 되고, 게시·켜기를 막을 까닭이 없다. ID 의 라벨이 지워졌으면
+   * 그대로 오류다.
+   */
   private void checkStartLabel(WorkflowModel.Condition condition, int index) {
     String label = condition.issueLabel();
+    if (requireStartLabelIds && !vocab.hasLabel(label, condition.issueLabelId())) {
+      String current = vocab.labelName(condition.issueLabelId());
+      if (current != null) {
+        warning(
+            "START_ISSUE_LABEL_RENAMED",
+            () -> renamedLabelMessage(label, current),
+            path("start", Integer.toString(index), "when", "issueLabel"),
+            null);
+        return;
+      }
+    }
     boolean named = vocab.hasLabel(label);
     boolean valid =
         requireStartLabelIds
@@ -1112,6 +1139,39 @@ public final class WorkflowValidator {
         null);
   }
 
+  /**
+   * 이름이 바뀐 시작 라벨의 경고 문구. 시작 단계는 ID 로 맞춰 계속 되지만, 라벨 추가·이슈 생성 트리거의 라벨 거르기는 이름으로 맞추므로(트리거를 ID 로 잇는 것은
+   * 범위 밖) 그 정의에 옛 이름을 거르는 트리거가 있으면 지금은 시작되지 않는다고 정직하게 알린다(WP-2186 리뷰 후속). 심각도는 어느 쪽이든 경고다 — 켜기를 막지
+   * 않는다.
+   */
+  private String renamedLabelMessage(String label, String current) {
+    String head = "시작 단계 라벨 " + q(label.strip()) + " 의 이름이 " + q(current) + " 로 바뀌었습니다 — ";
+    String kinds = triggersFilteringLabel(label);
+    if (kinds.isEmpty()) {
+      return head + "시작은 계속 되지만 YAML 을 지금 이름으로 고쳐 다시 게시해 주세요.";
+    }
+    return head + kinds + " 트리거는 이름으로 맞추므로 지금은 시작되지 않습니다 — YAML 의 라벨 이름을 지금 이름으로 고쳐 다시 게시해 주세요.";
+  }
+
+  /** 라벨로 거르는 트리거 종류와 그 화면 문구 — 문구에 보일 순서(라벨 추가 먼저)대로 둔다. */
+  private static final List<Map.Entry<WorkflowModel.TriggerKind, String>> LABEL_FILTER_TRIGGERS =
+      List.of(
+          Map.entry(WorkflowModel.TriggerKind.LABEL_ADDED, "라벨 추가"),
+          Map.entry(WorkflowModel.TriggerKind.ISSUE_CREATED, "이슈 생성"));
+
+  /**
+   * 이 라벨 이름을 거르는({@link WorkflowModel.Trigger#filtersLabel}) 라벨 추가·이슈 생성 트리거 종류의 화면 문구를 「·」로 이은
+   * 것(예: 「라벨 추가·이슈 생성」), 없으면 빈 글. triggers 키가 없으면 기본(수동 시작·담당 지정)이라 라벨 거르기가 없다.
+   */
+  private String triggersFilteringLabel(String label) {
+    List<WorkflowModel.Trigger> triggers = model.triggers() == null ? List.of() : model.triggers();
+    return LABEL_FILTER_TRIGGERS.stream()
+        .filter(
+            e -> triggers.stream().anyMatch(t -> t.kind() == e.getKey() && t.filtersLabel(label)))
+        .map(Map.Entry::getValue)
+        .collect(Collectors.joining("·"));
+  }
+
   /** 없는 이름, 새로 연결할 수 없는 이름, 기존 라벨이 사라진 경우를 구별해 안내한다. */
   private String startLabelProblem(String label, boolean named, Long id) {
     if (!named) {
@@ -1120,7 +1180,12 @@ public final class WorkflowValidator {
     if (id == null && vocab.labelId(label) == null) {
       return "프로젝트에 " + q(label.strip()) + " 이름과 일치하는 라벨이 여럿입니다. 라벨 이름을 구분해 주세요.";
     }
-    return "프로젝트에서 처음 지정한 " + q(label.strip()) + " 라벨을 찾을 수 없습니다. 시작 조건의 라벨을 바꿔 주세요.";
+    String missing = "프로젝트에서 처음 지정한 " + q(label.strip()) + " 라벨을 찾을 수 없습니다. ";
+    if (checkingPublished && vocab.labelId(label) != null) {
+      // 켜기(게시본 검사) — 같은 이름의 라벨이 하나 있으면 다시 게시할 때 그 라벨로 이어진다(WP-2186 리뷰 후속).
+      return missing + "같은 이름의 라벨이 있으니 다시 게시하면 그 라벨로 이어집니다.";
+    }
+    return missing + "시작 조건의 라벨을 바꿔 주세요.";
   }
 
   // ───────────────────────── 트리거 ─────────────────────────

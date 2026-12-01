@@ -1012,40 +1012,77 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  @DisplayName("한 번에 새 라벨 두 개가 붙을 수 있어 서로 다른 라벨 추가 트리거도 함께 켤 수 없다")
-  void labelAdded_differentLabelFiltersAndStartLabels_overlap(boolean reverse) {
+  @DisplayName("라벨 추가 흐름은 라벨로 나눌 수 있다 — 서로 다른 라벨 추가 트리거는 함께 켜고, 같은 라벨이면 겹침 409")
+  void labelAdded_differentLabelFilters_canEnableTogether(boolean reverse) {
     label("Queue");
     label("Review");
     String queue = labelStart("Queue") + "triggers: [{ on: labelAdded, label: Queue }]\n";
     String review = labelStart("Review") + "triggers: [{ on: labelAdded, label: Review }]\n";
     long enabled = create("켜진 흐름", reverse ? review : queue);
     ok(post(path(enabled) + "/publish").content(body("enable", true)), ownerId);
-    long blocked = create("겹치는 흐름", reverse ? queue : review);
+    long other = create("다른 라벨 흐름", reverse ? queue : review);
 
-    JsonNode firstPublish =
-        expect(post(path(blocked) + "/publish").content(body("enable", true)), ownerId, 409);
-    assertCode(firstPublish, "WORKFLOW_START_CONDITION_OVERLAP");
-    assertThat(versionCount(blocked)).isZero();
+    // WP-2186 리뷰 후속 — 두 라벨을 한꺼번에 붙인 드문 사건은 먼저 만든 정의 하나만 시작하므로 켜기를 막지 않는다.
+    ok(post(path(other) + "/publish").content(body("enable", true)), ownerId);
+    assertThat(ok(get(path(other)), ownerId).path("enabled").asBoolean()).isTrue();
 
-    publish(blocked);
-    JsonNode enable = expect(patchReq(blocked, "enabled", true), ownerId, 409);
-    assertCode(enable, "WORKFLOW_START_CONDITION_OVERLAP");
+    long same = create("같은 라벨 흐름", reverse ? review : queue);
+    JsonNode blocked =
+        expect(post(path(same) + "/publish").content(body("enable", true)), ownerId, 409);
+    assertCode(blocked, "WORKFLOW_START_CONDITION_OVERLAP");
+    assertThat(versionCount(same)).isZero();
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
+  @Test
+  @DisplayName("게시한 라벨의 이름만 바뀌면 경고만 내고 켜기·다시 게시는 옛 ID 로 계속 된다(WP-2186 리뷰 후속)")
+  void startLabel_renamedPublishedLabel_warnsAndKeepsId() {
+    long original = label("Queue");
+    long id = create("라벨 흐름", labelStart("Queue"));
+    publish(id);
+
+    dsl.update(LABEL).set(LABEL.NAME, "Moved").where(LABEL.ID.eq(original)).execute();
+
+    JsonNode problems = ok(get(path(id)), ownerId).path("draftProblems");
+    assertThat(codes(problems)).containsExactly("START_ISSUE_LABEL_RENAMED");
+    assertThat(problems.get(0).path("severity").asString()).isEqualTo("WARNING");
+    assertThat(problems.get(0).path("message").asString())
+        .isEqualTo(
+            "시작 단계 라벨 'Queue' 의 이름이 'Moved' 로 바뀌었습니다 — 시작은 계속 되지만 YAML 을 지금 이름으로 고쳐 다시 게시해 주세요.");
+    assertThat(ok(patchReq(id, "enabled", true), ownerId).path("enabled").asBoolean()).isTrue();
+
+    // YAML 을 고치지 않고 다시 게시해도 옛 ID 를 지킨다. 지금 이름으로 고치면 같은 ID 로 경고가 사라진다.
+    assertThat(publish(id)).isEqualTo(2);
+    assertThat(publishedLabelId(id, 2)).isEqualTo(original);
+    assertThat(ok(putDraft(id, labelStart("Moved"), null), ownerId).path("problems")).isEmpty();
+    assertThat(publish(id)).isEqualTo(3);
+    assertThat(publishedLabelId(id, 3)).isEqualTo(original);
+  }
+
+  @Test
+  @DisplayName("게시한 라벨이 이름만 바뀐 채 남아 있으면 다른 라벨이 옛 이름을 가져가도 옛 ID 를 유지한다(WP-2186 리뷰 후속)")
+  void startLabel_renamedPublishedLabel_keepsIdEvenIfOldNameReused() {
+    long original = label("Queue");
+    long id = create("라벨 흐름", labelStart("Queue"));
+    publish(id);
+
+    dsl.update(LABEL).set(LABEL.NAME, "Moved").where(LABEL.ID.eq(original)).execute();
+    label("Queue");
+
+    assertThat(codes(ok(get(path(id)), ownerId).path("draftProblems")))
+        .containsExactly("START_ISSUE_LABEL_RENAMED");
+    assertThat(publish(id)).isEqualTo(2);
+    assertThat(publishedLabelId(id, 2)).isEqualTo(original);
+  }
+
+  @Test
   @DisplayName("게시한 라벨이 사라지면 거절하고, 같은 이름으로 새로 만든 라벨에는 초안 저장·검사·게시로 다시 연결한다")
-  void startLabel_stalePublishedReference_relinksToRecreatedLabel(boolean rename) {
+  void startLabel_stalePublishedReference_relinksToRecreatedLabel() {
     long original = label("Queue");
     String yaml = labelStart("Queue");
     long id = create("라벨 흐름", yaml);
     publish(id);
 
-    if (rename) {
-      dsl.update(LABEL).set(LABEL.NAME, "Moved").where(LABEL.ID.eq(original)).execute();
-    } else {
-      dsl.deleteFrom(LABEL).where(LABEL.ID.eq(original)).execute();
-    }
+    dsl.deleteFrom(LABEL).where(LABEL.ID.eq(original)).execute();
     assertThat(codes(ok(get(path(id)), ownerId).path("draftProblems")))
         .contains("START_ISSUE_LABEL_UNKNOWN");
     JsonNode whenMissing = expect(patchReq(id, "enabled", true), ownerId, 422);
@@ -1065,6 +1102,9 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     // 켜기는 아직 옛 ID 를 가리키는 게시본을 보므로, 다시 게시하기 전까지는 거절한다.
     JsonNode beforeRepublish = expect(patchReq(id, "enabled", true), ownerId, 422);
     assertThat(codes(beforeRepublish.path("problems"))).contains("START_ISSUE_LABEL_UNKNOWN");
+    // 켜기 거절 문구는 같은 이름의 라벨이 있으니 다시 게시하면 이어진다고 알린다(WP-2186 리뷰 후속).
+    assertThat(beforeRepublish.path("problems").get(0).path("message").asString())
+        .contains("다시 게시하면 그 라벨로 이어집니다");
 
     assertThat(publish(id)).isEqualTo(2);
     assertThat(publishedLabelId(id, 2)).isEqualTo(recreated);

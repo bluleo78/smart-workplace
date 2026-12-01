@@ -181,8 +181,8 @@ public final class AssigneeResolution {
     if (roleIds.size() == 1) {
       return Resolution.ok(roleIds);
     }
-    if (match.matched().isEmpty()) {
-      // 유형·라벨 줄 — 담당을 정할 수 없으면 빈 담당으로 먼저 시작한다(구성원이 0명이어도 같다).
+    if (match.byTypeOrLabel()) {
+      // 유형·라벨 줄(줄 종류는 시작 판정이 채운다) — 담당을 정할 수 없으면 빈 담당으로 먼저 시작한다(구성원이 0명이어도 같다).
       return Resolution.ok(List.of());
     }
     return Resolution.fail(

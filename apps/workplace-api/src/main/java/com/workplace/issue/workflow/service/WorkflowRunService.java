@@ -111,8 +111,6 @@ public class WorkflowRunService {
   private final IssueBodyImageService bodyImageService;
   private final ObjectMapper objectMapper;
 
-  // 빈 노드 채우기(WP-2186)가 노드 진입과 같은 깨우기 이벤트를 다시 낸다.
-
   // ───────────────────────── 조회 ─────────────────────────
 
   /** 이슈의 실행 view — 활성, 없으면 가장 최근 실행, 하나도 없으면 빈 view(설계 §11). 못 보는 이슈는 404. */

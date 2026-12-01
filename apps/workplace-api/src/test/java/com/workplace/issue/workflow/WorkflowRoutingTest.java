@@ -148,7 +148,7 @@ class WorkflowRoutingTest {
                 SPEC_MEMBERS_OF(model),
                 List.of("BUG"),
                 Map.of(1L, " dev queue ", 2L, "AI Review")))
-        .contains(new StartMatch(0, "queue", List.of()));
+        .contains(new StartMatch(0, "queue", List.of(), true));
   }
 
   @Test
@@ -159,7 +159,7 @@ class WorkflowRoutingTest {
     assertThat(
             WorkflowRouting.start(
                 model, ids(DEV1), SPEC_MEMBERS_OF(model), List.of("BUG"), Map.of(2L, "AI Review")))
-        .contains(new StartMatch(1, "review", List.of()));
+        .contains(new StartMatch(1, "review", List.of(), true));
   }
 
   @Test
@@ -169,10 +169,10 @@ class WorkflowRoutingTest {
     RunRoleMembers members = SPEC_MEMBERS_OF(model);
 
     assertThat(WorkflowRouting.start(model, ids(DEV1), members, List.of("BUG"), Map.of()))
-        .contains(new StartMatch(2, "type", List.of()));
+        .contains(new StartMatch(2, "type", List.of(), true));
     assertThat(
             WorkflowRouting.start(model, ids(DEV1), members, List.of("TASK"), Map.of(3L, "Other")))
-        .contains(new StartMatch(3, "role", List.of(DEV1)));
+        .contains(new StartMatch(3, "role", List.of(DEV1), false));
   }
 
   @Test
@@ -183,6 +183,42 @@ class WorkflowRoutingTest {
     assertThat(
             WorkflowRouting.start(
                 model, ids(), SPEC_MEMBERS_OF(model), List.of("TASK"), Map.of(3L, "Other")))
+        .isEmpty();
+  }
+
+  @Test
+  @DisplayName("게시한 라벨 ID 가 이슈에 붙어 있으면 이름이 바뀌었어도 맞는다(WP-2186 리뷰 후속)")
+  void start_label_renamedButSameId_matches() {
+    WorkflowModel model = labelStartModel();
+
+    assertThat(
+            WorkflowRouting.start(
+                model, ids(), SPEC_MEMBERS_OF(model), List.of("TASK"), Map.of(1L, "개발 대기열")))
+        .contains(new StartMatch(0, "queue", List.of(), true));
+  }
+
+  @Test
+  @DisplayName("이름이 같아도 게시한 ID 와 다른 라벨이면 맞지 않는다")
+  void start_label_sameNameDifferentId_noMatch() {
+    WorkflowModel model = labelStartModel();
+
+    assertThat(
+            WorkflowRouting.start(
+                model, ids(), SPEC_MEMBERS_OF(model), List.of("TASK"), Map.of(9L, "Dev Queue")))
+        .isEmpty();
+  }
+
+  @Test
+  @DisplayName("ID 가 없는 라벨 줄(검증 전 모델)은 이름이 같아도 맞지 않는다")
+  void start_label_withoutId_noMatch() {
+    WorkflowModel model =
+        RunModels.model(
+            List.of(role("developer", "dev1@example.com")),
+            List.of(new Condition(null, null, null, null, "queue", null, "Dev Queue", null)));
+
+    assertThat(
+            WorkflowRouting.start(
+                model, ids(), SPEC_MEMBERS_OF(model), List.of(), Map.of(1L, "Dev Queue")))
         .isEmpty();
   }
 
