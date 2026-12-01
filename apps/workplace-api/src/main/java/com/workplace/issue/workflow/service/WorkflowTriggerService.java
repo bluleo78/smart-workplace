@@ -137,16 +137,19 @@ public class WorkflowTriggerService {
     return pick(issue, null, TriggerKind.ISSUE_CREATED, ANY).isPresent();
   }
 
-  /** 라벨 추가 트리거 — 이번에 새로 붙은 라벨 중 트리거 라벨과 같은 이름이 있으면 맞는다. */
+  /**
+   * 라벨 추가 트리거 — 이번에 새로 붙은 라벨 중 하나라도 트리거 라벨과 맞으면 맞는다. 게시 때 라벨 ID 를 이은 트리거는 ID 로, 못 이은 옛 게시본은 이름으로
+   * 견준다({@code Trigger.matchesLabel}, WP-2225).
+   */
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
   public void onLabelsAdded(IssueLabelsAddedEvent e) {
-    List<String> added = e.labelNames() == null ? List.of() : e.labelNames();
+    Map<Long, String> labels = e.labels() == null ? Map.of() : e.labels();
     submit(
         e.issueId(),
         e.projectId(),
         e.actorId(),
         TriggerKind.LABEL_ADDED,
-        t -> added.stream().anyMatch(t::filtersLabel),
+        t -> labels.entrySet().stream().anyMatch(en -> t.matchesLabel(en.getKey(), en.getValue())),
         null);
   }
 
@@ -457,7 +460,9 @@ public class WorkflowTriggerService {
       }
       if (t.label() != null) {
         // 이슈 라벨은 몇 개뿐이라 그때그때 견준다(라벨 표 자체는 issueLabels() 가 한 번만 읽는다).
-        return issueLabels().values().stream().anyMatch(t::filtersLabel);
+        // 트리거가 게시 때 라벨 ID 를 이었으면 ID 로, 아니면 이름으로 견준다(WP-2225).
+        return issueLabels().entrySet().stream()
+            .anyMatch(en -> t.matchesLabel(en.getKey(), en.getValue()));
       }
       return true;
     }

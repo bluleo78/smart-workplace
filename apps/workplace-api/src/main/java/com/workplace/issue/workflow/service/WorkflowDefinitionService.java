@@ -362,10 +362,12 @@ public class WorkflowDefinitionService {
 
   /**
    * 켜려는 게시본의 라벨 ID 가 현재 프로젝트에 아직 있는지 원문 위치와 함께 검사한다. 이름만 바뀐 라벨은 경고(START_ISSUE_LABEL_RENAMED)라 켜기를
-   * 막지 않는다 — 시작은 ID 로 맞춘다(WP-2186 리뷰 후속).
+   * 막지 않는다 — 시작은 ID 로 맞춘다(WP-2186 리뷰 후속). 시작 줄의 라벨뿐 아니라 라벨 ID 를 이은 트리거 라벨(라벨 추가·이슈 생성)도 같이 검사해, 없는
+   * 라벨이면 START_TRIGGER_LABEL_UNKNOWN 으로 막는다(WP-2225).
    */
   private void assertPublishedLabelIds(WorkflowRow locked, WorkflowModel published) {
-    if (!published.hasLabelStart()) {
+    // 시작 라벨뿐 아니라 라벨 ID 를 이은 트리거 라벨도 본다(WP-2225).
+    if (!published.hasLabelFilter()) {
       return;
     }
     ProjectVocabulary vocabulary = vocabularyLookup.of(locked.projectId());
@@ -416,7 +418,7 @@ public class WorkflowDefinitionService {
       members = memberLookup.membersOf(projectId);
       ProjectVocabulary vocabulary =
           namesProjectVocabulary(model) ? vocabularyLookup.of(projectId) : ProjectVocabulary.EMPTY;
-      if (model.hasLabelStart()) {
+      if (model.hasLabelFilter()) {
         WorkflowModel published = activeVersionId == null ? null : modelLoader.get(activeVersionId);
         model = model.withStartLabelIds(vocabulary, published);
       }

@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -234,7 +235,36 @@ public final class WorkflowValidator {
         validator.checkStartLabel(condition, i);
       }
     }
+    validator.checkPublishedTriggerLabels();
     return List.copyOf(validator.out);
+  }
+
+  /**
+   * 게시본 트리거가 이은 라벨 ID 의 라벨이 지워졌으면 켜기를 막는 오류(START_TRIGGER_LABEL_UNKNOWN)를 낸다(WP-2225). 라벨 ID 가 없는 옛
+   * 게시본 트리거는 이름으로 맞추므로 이 검사를 하지 않는다.
+   */
+  private void checkPublishedTriggerLabels() {
+    List<WorkflowModel.Trigger> triggers = model.triggers();
+    if (triggers == null) {
+      return;
+    }
+    for (int i = 0; i < triggers.size(); i++) {
+      WorkflowModel.Trigger t = triggers.get(i);
+      if (t.usesLabelFilter() && t.labelId() != null && !vocab.hasLabelId(t.labelId())) {
+        String label = t.label();
+        // 같은 이름의 라벨이 하나 있으면 다시 게시할 때 그 라벨로 이어진다.
+        boolean sameName = vocab.labelId(label) != null;
+        error(
+            "START_TRIGGER_LABEL_UNKNOWN",
+            () ->
+                "프로젝트에서 처음 지정한 "
+                    + q(label.strip())
+                    + " 트리거 라벨을 찾을 수 없습니다. "
+                    + (sameName ? "같은 이름의 라벨이 있으니 다시 게시해 이어 주세요." : "라벨을 고르고 다시 게시해 주세요."),
+            path("triggers", Integer.toString(i), "label"),
+            null);
+      }
+    }
   }
 
   // ───────────────────────── 진행 ─────────────────────────
@@ -1118,7 +1148,7 @@ public final class WorkflowValidator {
       if (current != null) {
         warning(
             "START_ISSUE_LABEL_RENAMED",
-            () -> renamedLabelMessage(label, current),
+            () -> renamedLabelMessage(label, condition.issueLabelId(), current),
             path("start", Integer.toString(index), "when", "issueLabel"),
             null);
         return;
@@ -1140,13 +1170,13 @@ public final class WorkflowValidator {
   }
 
   /**
-   * 이름이 바뀐 시작 라벨의 경고 문구. 시작 단계는 ID 로 맞춰 계속 되지만, 라벨 추가·이슈 생성 트리거의 라벨 거르기는 이름으로 맞추므로(트리거를 ID 로 잇는 것은
-   * 범위 밖) 그 정의에 옛 이름을 거르는 트리거가 있으면 지금은 시작되지 않는다고 정직하게 알린다(WP-2186 리뷰 후속). 심각도는 어느 쪽이든 경고다 — 켜기를 막지
+   * 이름이 바뀐 시작 라벨의 경고 문구. 시작 단계는 ID 로 맞춰 계속 된다. 라벨 추가·이슈 생성 트리거도 게시 때 라벨 ID 를 이었으면(WP-2225) 계속 맞으므로
+   * 세지 않고, ID 가 없는 옛 게시본 트리거만 이름으로 맞추므로 지금은 시작되지 않는다고 알린다(WP-2186 리뷰 후속). 심각도는 어느 쪽이든 경고다 — 켜기를 막지
    * 않는다.
    */
-  private String renamedLabelMessage(String label, String current) {
+  private String renamedLabelMessage(String label, Long labelId, String current) {
     String head = "시작 단계 라벨 " + q(label.strip()) + " 의 이름이 " + q(current) + " 로 바뀌었습니다 — ";
-    String kinds = triggersFilteringLabel(label);
+    String kinds = triggersFilteringLabel(label, labelId);
     if (kinds.isEmpty()) {
       return head + "시작은 계속 되지만 YAML 을 지금 이름으로 고쳐 다시 게시해 주세요.";
     }
@@ -1163,11 +1193,18 @@ public final class WorkflowValidator {
    * 이 라벨 이름을 거르는({@link WorkflowModel.Trigger#filtersLabel}) 라벨 추가·이슈 생성 트리거 종류의 화면 문구를 「·」로 이은
    * 것(예: 「라벨 추가·이슈 생성」), 없으면 빈 글. triggers 키가 없으면 기본(수동 시작·담당 지정)이라 라벨 거르기가 없다.
    */
-  private String triggersFilteringLabel(String label) {
+  private String triggersFilteringLabel(String label, Long startLabelId) {
     List<WorkflowModel.Trigger> triggers = model.triggers() == null ? List.of() : model.triggers();
     return LABEL_FILTER_TRIGGERS.stream()
         .filter(
-            e -> triggers.stream().anyMatch(t -> t.kind() == e.getKey() && t.filtersLabel(label)))
+            e ->
+                triggers.stream()
+                    .anyMatch(
+                        t ->
+                            // 이 시작 라벨의 ID 에 이미 이어진 트리거는 ID 로 맞으므로 이름 바뀜 때문에 멈추지 않으므로 문구에서 뺀다.
+                            t.kind() == e.getKey()
+                                && t.filtersLabel(label)
+                                && !Objects.equals(t.labelId(), startLabelId)))
         .map(Map.Entry::getValue)
         .collect(Collectors.joining("·"));
   }
@@ -1256,8 +1293,7 @@ public final class WorkflowValidator {
           checkTriggerValue(t.type(), vocab.hasType(t.type()), "유형", path("triggers", at, "type"));
         }
         if (keys.contains("label")) {
-          checkTriggerValue(
-              t.label(), vocab.hasLabel(t.label()), "라벨", path("triggers", at, "label"));
+          checkTriggerLabel(t, at);
         }
         if (keys.contains("status")) {
           checkTriggerValue(
@@ -1265,6 +1301,57 @@ public final class WorkflowValidator {
         }
       }
     }
+  }
+
+  /**
+   * 트리거 라벨 검사(WP-2225). 게시 때 이은 라벨 ID 의 라벨이 아직 있으면 이름이 바뀌었어도 트리거는 계속 맞으므로, 이름이 다를 때 경고
+   * TRIGGER_LABEL_RENAMED 만 낸다(이름 없음 경고는 내지 않는다). ID 가 없거나 지워졌으면 이름으로 확인한다.
+   */
+  private void checkTriggerLabel(WorkflowModel.Trigger t, String at) {
+    if (!t.usesLabelFilter()) {
+      return;
+    }
+    List<String> where = path("triggers", at, "label");
+    if (requireStartLabelIds && t.labelId() == null) {
+      warnAmbiguousTriggerLabel(t, where);
+    }
+    if (requireStartLabelIds && t.labelId() != null) {
+      String current = vocab.labelName(t.labelId());
+      if (current != null) {
+        // 이어진 라벨이 아직 있다 — 이름만 달라졌으면 경고하고, 이름 확인은 건너뛴다.
+        if (!t.filtersLabel(current)) {
+          String yamlName = t.label();
+          warning(
+              "TRIGGER_LABEL_RENAMED",
+              () ->
+                  "트리거 라벨 "
+                      + q(yamlName.strip())
+                      + " 의 이름이 "
+                      + q(current)
+                      + " 로 바뀌었습니다 — 트리거는 계속 맞지만 YAML 을 지금 이름으로 고쳐 다시 게시해 주세요.",
+              where,
+              null);
+        }
+        return;
+      }
+    }
+    checkTriggerValue(t.label(), vocab.hasLabel(t.label()), "라벨", where);
+  }
+
+  /** 라벨 ID 를 못 이은 트리거의 이름이 여러 라벨과 맞으면 경고한다(WP-2225). 하나로 이을 수 없어 이름으로 맞추므로 기존 정의 게시는 막지 않는다. */
+  private void warnAmbiguousTriggerLabel(WorkflowModel.Trigger t, List<String> where) {
+    if (!vocab.hasLabel(t.label()) || vocab.labelId(t.label()) != null) {
+      return;
+    }
+    String name = t.label().strip();
+    warning(
+        "TRIGGER_LABEL_AMBIGUOUS",
+        () ->
+            "프로젝트에 "
+                + q(name)
+                + " 이름과 일치하는 라벨이 여럿이라 트리거를 라벨 하나로 이을 수 없습니다 — 이름으로 맞추므로 그 라벨들 중 어느 것을 붙여도 시작되고, 이름이 바뀌면 맞지 않습니다. 라벨 이름을 구분해 주세요.",
+        where,
+        null);
   }
 
   /** 같은 정의에서 한 번만 처리할 수 있는 KST 요일·분 조합. */

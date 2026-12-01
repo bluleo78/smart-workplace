@@ -488,6 +488,98 @@ class WorkflowTriggerTest extends IntegrationTestBase {
     assertThat(runCount(issue)).isZero();
   }
 
+  // ───────────────────────── 라벨 ID 로 맞추기(WP-2225) ─────────────────────────
+
+  /** 라벨 Queue 로 시작하는 줄 — 트리거·시작 줄 모두 라벨 이름으로 쓴 정의가 게시 때 ID 로 이어진다. */
+  private static String queueStart() {
+    return "- { when: { issueLabel: Queue }, to: work }";
+  }
+
+  /** 라벨 이름을 바꾼다. */
+  private void renameLabel(long id, String name) {
+    callInTenant(
+        1L,
+        () -> {
+          baseDsl.update(LABEL).set(LABEL.NAME, name).where(LABEL.ID.eq(id)).execute();
+          return null;
+        });
+  }
+
+  @Test
+  @DisplayName("라벨 추가 · 게시한 라벨의 이름이 바뀌어도 그 라벨을 붙이면 시작된다")
+  void labelAdded_renamedPublishedLabel_starts() {
+    long queue = label("Queue");
+    enable(def("- { on: labelAdded, label: Queue }", queueStart()));
+    renameLabel(queue, "Moved");
+    long issue = createIssue(null, List.of(), List.of());
+
+    putLabels(issue, List.of(queue), s.ownerId());
+
+    assertThat(runCount(issue)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("라벨 추가 · 원래 라벨 이름을 바꾸고 같은 이름으로 새로 만든 라벨은 시작하지 않는다")
+  void labelAdded_recreatedSameName_noRun() {
+    long queue = label("Queue");
+    // 시작 줄이 라벨을 보면 그 줄만으로 거절돼 트리거 판정을 가릴 수 있어, 라벨을 안 보는 시작 줄로 트리거 자체를 검증한다(WP-2225).
+    enable(def("- { on: labelAdded, label: Queue }", typeStart()));
+    renameLabel(queue, "Moved");
+    long recreated = label("Queue");
+    long issue = createIssue(null, List.of(), List.of());
+
+    putLabels(issue, List.of(recreated), s.ownerId());
+
+    assertThat(runCount(issue)).isZero();
+  }
+
+  @Test
+  @DisplayName("라벨 추가 · 라벨 ID 없는 옛 게시본은 이름으로 맞춘다")
+  void labelAdded_legacyPublishedWithoutLabelId_matchesByName() {
+    long queue = label("Queue");
+    enable(def("- { on: labelAdded, label: Queue }", queueStart()));
+    // 옛 게시본 흉내 — 게시본 모델 JSON 의 트리거에서 labelId 키를 지운다.
+    callInTenant(
+        1L,
+        () -> {
+          baseDsl.execute(
+              "update workflow_version set model = jsonb_set(model, '{triggers}',"
+                  + " (select jsonb_agg(e - 'labelId') from jsonb_array_elements(model->'triggers') e))"
+                  + " where workflow_id in (select id from workflow where project_id = ?)",
+              s.project().id());
+          return null;
+        });
+    long issue = createIssue(null, List.of(), List.of());
+
+    putLabels(issue, List.of(queue), s.ownerId());
+
+    assertThat(runCount(issue)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("라벨 추가 · 라벨 둘을 한 번에 붙이고 하나만 트리거 라벨이면 시작된다")
+  void labelAdded_multipleLabels_oneMatches_starts() {
+    long queue = label("Queue");
+    enable(def("- { on: labelAdded, label: Queue }", queueStart()));
+    long issue = createIssue(null, List.of(), List.of());
+
+    putLabels(issue, List.of(otherLabel, queue), s.ownerId());
+
+    assertThat(runCount(issue)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("이슈 생성 · 라벨 거르기 — 게시한 라벨의 이름이 바뀌어도 그 라벨을 달아 만들면 시작된다")
+  void issueCreated_labelFilter_renamedLabel_starts() {
+    long queue = label("Queue");
+    enable(def("- { on: issueCreated, label: Queue }", queueStart()));
+    renameLabel(queue, "Moved");
+
+    long issue = createIssue(null, List.of(queue), List.of());
+
+    assertThat(runCount(issue)).isEqualTo(1);
+  }
+
   @Test
   @DisplayName("실행 중에 라벨을 떼었다 다시 붙여도 새 실행이 생기지 않는다")
   void activeRun_skipsTrigger() {
@@ -699,7 +791,8 @@ class WorkflowTriggerTest extends IntegrationTestBase {
         1L,
         () -> {
           publisher.publishEvent(
-              new IssueLabelsAddedEvent(issue, s.project().id(), List.of("AI"), s.ownerId()));
+              new IssueLabelsAddedEvent(
+                  issue, s.project().id(), Map.of(aiLabel, "AI"), s.ownerId()));
           publisher.publishEvent(
               new IssueStatusChangedEvent(
                   issue,

@@ -81,7 +81,7 @@ class WorkflowSchemaTest {
     assertThat(section4)
         .contains("issueType")
         .contains("triggers")
-        .contains("{kind, role?, type?, label?, status?}");
+        .contains("{kind, role?, type?, label?, labelId?, status?, schedule?}");
     for (TriggerKind kind : TriggerKind.values()) {
       assertThat(section4).contains(kind.name());
     }

@@ -71,6 +71,10 @@ public final class WorkflowModelJson {
         putIfPresent(o, "type", t.type());
         putIfPresent(o, "label", t.label());
         putIfPresent(o, "status", t.status());
+        // 게시 때 이은 라벨 ID — 없으면 키를 쓰지 않는다(WP-2225).
+        if (t.labelId() != null) {
+          o.put("labelId", t.labelId().longValue());
+        }
         if (t.schedule() != null) {
           writeSchedule(o.putObject("schedule"), t.schedule());
         }
@@ -132,9 +136,8 @@ public final class WorkflowModelJson {
                 text(t, "type"),
                 text(t, "label"),
                 text(t, "status"),
-                kind == WorkflowModel.TriggerKind.SCHEDULE
-                    ? readSchedule(t.get("schedule"))
-                    : null));
+                kind == WorkflowModel.TriggerKind.SCHEDULE ? readSchedule(t.get("schedule")) : null,
+                t.hasNonNull("labelId") ? Long.valueOf(t.get("labelId").asLong()) : null));
       }
     }
     return new WorkflowModel(

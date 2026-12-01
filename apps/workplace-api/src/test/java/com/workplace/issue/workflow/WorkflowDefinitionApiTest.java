@@ -1140,6 +1140,40 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     assertThat(codes(problems)).contains("START_ISSUE_LABEL_UNKNOWN");
   }
 
+  @Test
+  @DisplayName("트리거 라벨 이름이 바뀌면 TRIGGER_LABEL_RENAMED 경고만 나오고 켜기는 막지 않는다(WP-2225)")
+  void labelTrigger_renamedLabel_warnsAndStillEnables() {
+    long original = label("Queue");
+    long id = create("트리거 라벨", valid() + "triggers:\n  - { on: labelAdded, label: Queue }\n");
+    publish(id);
+    assertThat(ok(patchReq(id, "enabled", true), ownerId).path("enabled").asBoolean()).isTrue();
+
+    dsl.update(LABEL).set(LABEL.NAME, "Moved").where(LABEL.ID.eq(original)).execute();
+
+    JsonNode problems = ok(get(path(id)), ownerId).path("draftProblems");
+    assertThat(codes(problems)).contains("TRIGGER_LABEL_RENAMED");
+    assertThat(problems.get(0).path("severity").asString()).isEqualTo("WARNING");
+    assertThat(ok(patchReq(id, "enabled", false), ownerId).path("enabled").asBoolean()).isFalse();
+    assertThat(ok(patchReq(id, "enabled", true), ownerId).path("enabled").asBoolean()).isTrue();
+  }
+
+  @Test
+  @DisplayName("게시한 트리거 라벨이 지워지면 켜기를 거절하고, 같은 이름으로 새로 만든 뒤 다시 게시하면 켠다(WP-2225)")
+  void labelTrigger_deletedLabel_enableRejected() {
+    long original = label("Queue");
+    long id = create("트리거 라벨", valid() + "triggers:\n  - { on: labelAdded, label: Queue }\n");
+    publish(id);
+
+    dsl.deleteFrom(LABEL).where(LABEL.ID.eq(original)).execute();
+    label("Queue");
+
+    JsonNode rejected = expect(patchReq(id, "enabled", true), ownerId, 422);
+    assertThat(codes(rejected.path("problems"))).contains("START_TRIGGER_LABEL_UNKNOWN");
+
+    assertThat(publish(id)).isEqualTo(2);
+    assertThat(ok(patchReq(id, "enabled", true), ownerId).path("enabled").asBoolean()).isTrue();
+  }
+
   /** 라벨 조건만으로 시작하는 정의. 이름에는 YAML 에 넣을 스칼라 원문을 넘긴다. */
   private String labelStart(String yamlLabel) {
     return valid().replace("assigneeRole: owner", "issueLabel: " + yamlLabel);

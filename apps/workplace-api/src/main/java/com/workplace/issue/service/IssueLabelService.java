@@ -12,8 +12,10 @@ import com.workplace.label.service.LabelService;
 import com.workplace.project.service.ProjectAccessGuard;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -100,12 +102,11 @@ public class IssueLabelService {
       changeNotifier.updatedWithoutTouch(project, number, issue.id(), callerId);
       // 새로 붙은 라벨이 있으면 알린다(WP-2182) — 워크플로우 라벨 추가 트리거가 커밋 뒤 받는다. 떼기만 한 교체는 내지 않는다.
       if (!addedSummaries.isEmpty()) {
+        // (ID → 이름) 한 쌍으로 붙은 순서대로 담는다(WP-2225).
+        Map<Long, String> addedLabels = new LinkedHashMap<>();
+        addedSummaries.forEach(s -> addedLabels.put(s.id(), s.name()));
         publisher.publishEvent(
-            new IssueLabelsAddedEvent(
-                issue.id(),
-                project.id(),
-                addedSummaries.stream().map(LabelSummary::name).toList(),
-                callerId));
+            new IssueLabelsAddedEvent(issue.id(), project.id(), addedLabels, callerId));
       }
     }
 
