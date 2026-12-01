@@ -18,6 +18,7 @@ import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.PostgresTestContainer;
 import com.workplace.support.TestFixtures;
+import com.workplace.support.WorkflowYamlAssignmentSeedConfig;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.time.Instant;
@@ -242,13 +243,17 @@ class WorkflowPublishRaceTest extends IntegrationTestBase {
     assertThat(row(id).name()).isEqualTo("바꾸기 전");
   }
 
-  /** 커밋된 초안 하나. */
+  /** 커밋된 초안 하나 — 저장소로 바로 만들므로 members 를 담당 지정표로 직접 옮긴다(시험용 다리, WP-2230: 게시 검증이 지정을 본다). */
   private long seedWorkflow(String name) {
     return callInTenant(
         1L,
-        () ->
-            repo.insert(
-                projectId, name, yaml, ownerId, Instant.now().truncatedTo(ChronoUnit.MILLIS)));
+        () -> {
+          long id =
+              repo.insert(
+                  projectId, name, yaml, ownerId, Instant.now().truncatedTo(ChronoUnit.MILLIS));
+          WorkflowYamlAssignmentSeedConfig.seed(baseDsl, id, yaml);
+          return id;
+        });
   }
 
   /** 커밋된 지금의 행. */

@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_GROUP;
 import static com.workplace.jooq.Tables.USER_GROUP_MEMBER;
 import static com.workplace.jooq.Tables.WORKFLOW;
+import static com.workplace.jooq.Tables.WORKFLOW_ASSIGNMENT;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
 import static com.workplace.jooq.Tables.WORKFLOW_VERSION;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
@@ -41,7 +42,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -129,20 +129,33 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
             "activeVersion",
             "draftYaml",
             "draftUpdatedAt",
-            "draftProblems");
+            "draftProblems",
+            "assignments");
     assertThat(d.get("projectId").asLong()).isEqualTo(projectId);
     assertThat(d.get("name").asString()).isEqualTo("요청한 이름");
     assertThat(d.get("enabled").asBoolean()).isFalse();
     assertThat(d.get("activeVersion").isNull()).isTrue();
     assertThat(d.get("draftYaml").asString()).isEqualTo(yaml);
     assertThat(d.get("draftProblems").isArray()).isTrue();
-    assertThat(d.get("draftProblems")).isEmpty();
+    // 만든 직후에는 담당 지정이 아직 없다(지정은 만든 정의에 따로 정한다, WP-2230) — 초안이라 막지 않는 지정 없음 경고 하나뿐이다.
+    assertThat(codes(d.get("draftProblems"))).containsExactly("ASSIGNMENT_MISSING");
+    assertThat(problem(d.get("draftProblems"), "ASSIGNMENT_MISSING").get("severity").asString())
+        .isEqualTo("WARNING");
     Instant at = Instant.parse(d.get("draftUpdatedAt").asString());
     assertThat(at).isAfterOrEqualTo(before);
     assertThat(at.getNano() % 1_000_000).as("밀리초 단위").isZero();
 
     long id = d.get("id").asLong();
-    assertThat(ok(get(path(id)), ownerId)).isEqualTo(d);
+    // 만든 뒤 지정을 정하면(시험용 다리가 members 를 옮김) 조회의 문제 목록에서 지정 없음이 사라진다. 그 밖의 칸은 만들기 응답과 같다.
+    JsonNode got = ok(get(path(id)), ownerId);
+    assertThat(codes(got.get("draftProblems"))).isEmpty();
+    ObjectNode gotRest = ((ObjectNode) got).deepCopy();
+    gotRest.remove("draftProblems");
+    gotRest.remove("assignments");
+    ObjectNode madeRest = ((ObjectNode) d).deepCopy();
+    madeRest.remove("draftProblems");
+    madeRest.remove("assignments");
+    assertThat(gotRest).isEqualTo(madeRest);
     assertThat(
             dsl.select(WORKFLOW.DRAFT_UPDATED_BY)
                 .from(WORKFLOW)
@@ -485,7 +498,7 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
   void validate_returnsProblemsWithoutSaving() {
     JsonNode clean = ok(validateReq(projectId, valid()), memberId);
     assertThat(fields(clean)).containsExactly("problems");
-    assertThat(clean.get("problems")).isEmpty();
+    assertThat(codes(clean.get("problems"))).isEmpty();
 
     assertBrokenLink(ok(validateReq(projectId, broken()), memberId).get("problems"));
     assertThat(workflowCount(projectId)).isZero();
@@ -529,8 +542,11 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
   }
 
   @Test
-  @DisplayName("구성원이 빠지면 초안에 오류가 뜨지만 게시된 버전은 그대로다")
+  @DisplayName("지정된 구성원이 빠지면 초안에 ASSIGNMENT_NO_ACTIVE 경고가 뜨지만 게시된 버전은 그대로다(WP-2230)")
   void memberLeaves_draftErrors_versionUnchanged() {
+    // 옛 시험은 YAML members 의 ROLE_MEMBER_NOT_IN_PROJECT(ERROR)를 봤다. 이제 사람은 지정표에 있어, 지정된 사람이 모두 나가면 그
+    // 역할은
+    // 막힌다는 경고(WARNING)다 — 게시를 막지 않는다.
     String yaml = humanTask(username(memberId));
     long id = create("흐름", yaml);
     publish(id);
@@ -540,36 +556,41 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     projectService.removeMember(ownerId, key, memberId);
     TenantContext.set(1L);
 
-    String code = "ROLE_MEMBER_NOT_IN_PROJECT";
+    String code = "ASSIGNMENT_NO_ACTIVE";
     JsonNode d = ok(get(path(id)), ownerId);
-    assertThat(codes(d.get("draftProblems"))).contains(code);
+    assertThat(codes(d.get("draftProblems"))).containsExactly(code);
+    assertThat(problem(d.get("draftProblems"), code).get("severity").asString())
+        .isEqualTo("WARNING");
     assertThat(d.get("activeVersion")).isEqualTo(active);
-    assertThat(codes(ok(validateReq(projectId, yaml), ownerId).get("problems"))).contains(code);
-    assertThat(codes(ok(putDraft(id, yaml, null), ownerId).get("problems"))).contains(code);
-    assertThat(codes(expect(publishReq(id, null), ownerId, 422).get("problems"))).contains(code);
+    assertThat(codes(ok(validateReq(projectId, yaml, id), ownerId).get("problems")))
+        .containsExactly(code);
+    assertThat(codes(ok(validateReq(projectId, yaml), ownerId).get("problems")))
+        .as("워크플로우 id 없는 자유 YAML 은 지정 검사를 하지 않는다")
+        .isEmpty();
+    assertThat(codes(ok(putDraft(id, yaml, null), ownerId).get("problems"))).containsExactly(code);
     assertThat(versionCount(id)).isEqualTo(1);
     assertThat(ok(get(path(id) + "/versions/1"), ownerId)).isEqualTo(version);
   }
 
   @Test
-  @DisplayName("워크스페이스에서 정지된 구성원은 활성 구성원이 아니다")
+  @DisplayName("워크스페이스에서 정지된 구성원은 활성 구성원이 아니다(지정은 있으나 활성 없음)")
   void suspendedMember_isNotProjectMember() {
-    String yaml = humanTask(username(memberId));
-    assertThat(ok(validateReq(projectId, yaml), ownerId).get("problems")).isEmpty();
+    long id = create("흐름", humanTask(username(memberId)));
+    assertThat(codes(ok(get(path(id)), ownerId).get("draftProblems"))).isEmpty();
 
     TestFixtures.suspendMember(dsl, memberId, 1L);
 
-    assertThat(codes(ok(validateReq(projectId, yaml), ownerId).get("problems")))
-        .contains("ROLE_MEMBER_NOT_IN_PROJECT");
+    assertThat(codes(ok(get(path(id)), ownerId).get("draftProblems")))
+        .containsExactly("ASSIGNMENT_NO_ACTIVE");
   }
 
   @Test
-  @DisplayName("조직도 부서로 들어온 사람도 구성원이다")
+  @DisplayName("조직도 부서로 들어온 사람도 구성원이다(지정된 사람이 부서로 들어오면 활성 후보)")
   void departmentMember_isProjectMember() {
     long person = human("USER");
-    String yaml = humanTask(username(person));
-    assertThat(codes(ok(validateReq(projectId, yaml), ownerId).get("problems")))
-        .contains("ROLE_MEMBER_NOT_IN_PROJECT");
+    long id = create("흐름", humanTask(username(person)));
+    assertThat(codes(ok(get(path(id)), ownerId).get("draftProblems")))
+        .containsExactly("ASSIGNMENT_NO_ACTIVE");
     long group =
         dsl.insertInto(USER_GROUP)
             .set(USER_GROUP.NAME, "부서-" + UUID.randomUUID().toString().substring(0, 8))
@@ -585,96 +606,94 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
 
     memberGroupService.add(ownerId, key, group, "MEMBER");
 
-    assertThat(ok(validateReq(projectId, yaml), ownerId).get("problems")).isEmpty();
+    assertThat(codes(ok(get(path(id)), ownerId).get("draftProblems"))).isEmpty();
   }
 
+  // 「게시 모델에 정확한 username 이 남는다」·「대소문자만 다른 두 구성원(모호하면 422)」 두 시험은 지웠다 — 사람은 YAML members 가 아니라
+  // 담당 지정표(사용자 id)에 있어 게시 모델이 username 을 담지 않고, 이름 해석(모호·겹침)도 없어졌다(WP-2230).
+
   @Test
-  @DisplayName("게시 모델에는 저장된 정확한 username 이 중복 없이 남고, 원문·초안은 적은 그대로다")
-  void publish_storesExactUsernames() {
-    String ownerName = renamed(ownerId, "Mixed-", "@Example.com");
-    String memberName = username(memberId);
+  @DisplayName(
+      "지정 없는 역할로 지정 없음 노드에 넘기는 정의는 게시가 422 ASSIGNMENT_MISSING 이다(빈 역할이 전체로 열리지 않게, WP-2230)")
+  void publish_emptyAssignRoleTowardAnyone_422() {
     String yaml =
         """
         schema: genia/workflow@1
-        name: 구성원
+        name: 빈 역할
         roles:
-          owner: { members: ["%s", "%s", "%s", "%s"] }
-          checker: { members: ["%s"] }
+          owner: { members: ["%s"] }
+          nobody: { name: 아무도 }
         nodes:
           start: { type: start }
-          work: { type: human_task, role: owner, outcomes: { done: { to: check, assignTo: checker } } }
-          check: { type: human_task, role: checker, outcomes: { done: { to: end } } }
+          work: { type: human_task, role: owner, outcomes: { done: { to: anyone, assignTo: nobody } } }
+          anyone: { type: human_task, outcomes: { done: { to: end } } }
           end: { type: end }
         start:
           - { when: { assigneeRole: owner }, to: work }
         """
-            .formatted(
-                ownerName.toUpperCase(Locale.ROOT),
-                memberName.toUpperCase(Locale.ROOT),
-                ownerName,
-                ownerName.toLowerCase(Locale.ROOT),
-                memberName.toUpperCase(Locale.ROOT));
+            .formatted(username(ownerId));
+    long id = create("빈 역할", yaml);
+
+    JsonNode rejected = expect(publishReq(id, null), ownerId, 422);
+
+    assertThat(codes(rejected.get("problems"))).containsExactly("ASSIGNMENT_MISSING");
+    assertThat(problem(rejected.get("problems"), "ASSIGNMENT_MISSING").get("message").asString())
+        .contains("nobody");
+    assertThat(versionCount(id)).isZero();
+  }
+
+  @Test
+  @DisplayName(
+      "members 를 쓴 YAML 은 MEMBERS_DEPRECATED 경고만 내고 읽지 않는다 — 지정이 없으면 게시 때 ASSIGNMENT_MISSING(ERROR)(WP-2230)")
+  void membersDeprecated_warnsButIsIgnored() {
+    String yaml = humanTask(username(memberId));
+    JsonNode free = ok(validateReq(projectId, yaml), ownerId);
+    JsonNode deprecated = problem(free.get("problems"), "MEMBERS_DEPRECATED");
+    assertThat(deprecated.get("severity").asString()).isEqualTo("WARNING");
+    assertThat(deprecated.get("message").asString())
+        .isEqualTo("members 는 더 쓰지 않습니다 — 담당 지정으로 옮겨졌습니다");
+
     long id = create("흐름", yaml);
-    JsonNode draft = ok(get(path(id)), ownerId);
-    assertThat(codes(draft.get("draftProblems")))
-        .containsExactly("ROLE_MEMBER_DUPLICATE", "ROLE_MEMBER_DUPLICATE");
-    clearInvocations(userRepository);
-
-    publish(id);
-
-    // 바꿀 때 구성원을 다시 읽으면 검증한 표와 달라질 수 있다.
-    verify(userRepository, times(1)).findAssigneeInfosByUsernames(any(), eq(1L));
-    JsonNode version = ok(get(path(id) + "/versions/1"), ownerId);
-    assertThat(version.get("sourceYaml").asString()).isEqualTo(yaml);
-    assertThat(storedMembers(version, "owner")).containsExactly(ownerName, memberName);
-    assertThat(storedMembers(version, "checker")).containsExactly(memberName);
-    JsonNode after = ok(get(path(id)), ownerId);
-    assertThat(after.get("draftYaml").asString()).isEqualTo(yaml);
-    assertThat(after.get("draftUpdatedAt")).isEqualTo(draft.get("draftUpdatedAt"));
-    assertSummary(id, 1, false);
+    // members 는 지정이 아니다 — 시험용 다리가 옮겨 둔 지정을 지우면 지정 없음이 게시를 막는다.
+    dsl.deleteFrom(WORKFLOW_ASSIGNMENT).where(WORKFLOW_ASSIGNMENT.WORKFLOW_ID.eq(id)).execute();
+    assertThat(
+            problem(ok(get(path(id)), ownerId).get("draftProblems"), "ASSIGNMENT_MISSING")
+                .get("severity")
+                .asString())
+        .as("초안은 막지 않는다")
+        .isEqualTo("WARNING");
+    assertThat(
+            problem(
+                    ok(validateReq(projectId, yaml, id), ownerId).get("problems"),
+                    "ASSIGNMENT_MISSING")
+                .get("severity")
+                .asString())
+        .as("id 가 있는 검증은 게시 기준")
+        .isEqualTo("ERROR");
+    JsonNode rejected = expect(publishReq(id, null), ownerId, 422);
+    assertThat(codes(rejected.get("problems"))).containsExactly("ASSIGNMENT_MISSING");
+    assertThat(versionCount(id)).isZero();
   }
 
   @Test
-  @DisplayName("대소문자만 다른 두 구성원은 합쳐지지 않는다 — 모호하면 422, 정확히 적으면 그 사람으로 게시")
-  void publish_caseOnlyTwins() {
-    String upper = renamed(ownerId, "Twin-", "");
-    String lower = upper.toLowerCase(Locale.ROOT);
-    dsl.update(USER).set(USER.USERNAME, lower).where(USER.ID.eq(memberId)).execute();
-
-    long unclear = create("모호", humanTask(upper.toUpperCase(Locale.ROOT)));
-    JsonNode rejected = expect(publishReq(unclear, null), ownerId, 422);
-    assertThat(codes(rejected.get("problems"))).containsExactly("ROLE_MEMBER_AMBIGUOUS");
-    assertThat(problem(rejected.get("problems"), "ROLE_MEMBER_AMBIGUOUS").get("message").asString())
-        .doesNotContain(upper)
-        .doesNotContain(lower);
-    assertThat(versionCount(unclear)).isZero();
-
-    for (String exact : List.of(upper, lower)) {
-      long id = create("정확 " + UUID.randomUUID(), humanTask(exact));
-      publish(id);
-      assertThat(storedMembers(ok(get(path(id) + "/versions/1"), ownerId), "owner"))
-          .containsExactly(exact);
-    }
-  }
-
-  @Test
-  @DisplayName("사람의 agent_runtime 이 INTERNAL 이어도 내부 AI 로 보지 않는다")
+  @DisplayName("사람의 agent_runtime 이 INTERNAL 이어도 내부 AI 로 보지 않는다(지정된 담당 후보로 판정)")
   void humanWithInternalRuntime_hasNoLocalRepoWarning() {
     assertThat(TestFixtures.runtimeOf(dsl, memberId)).isEqualTo("INTERNAL");
     long agent = agentOwner();
     assertThat(TestFixtures.runtimeOf(dsl, agent)).isEqualTo("INTERNAL");
 
-    JsonNode human =
-        ok(validateReq(projectId, task(username(memberId), "local-repo", "end")), ownerId);
-    JsonNode ai = ok(validateReq(projectId, task(username(agent), "local-repo", "end")), ownerId);
+    long human = create("사람", task(username(memberId), "local-repo", "end"));
+    long ai = create("AI", task(username(agent), "local-repo", "end"));
 
-    assertThat(codes(human.get("problems"))).doesNotContain("CAPABILITY_MISSING");
-    assertThat(codes(ai.get("problems"))).as("내부 AI 는 경고").contains("CAPABILITY_MISSING");
+    assertThat(codes(ok(get(path(human)), ownerId).get("draftProblems")))
+        .doesNotContain("CAPABILITY_MISSING");
+    assertThat(codes(ok(get(path(ai)), ownerId).get("draftProblems")))
+        .as("내부 AI 는 경고")
+        .contains("CAPABILITY_MISSING");
 
     dsl.update(USER).set(USER.AGENT_RUNTIME, "EXTERNAL").where(USER.ID.eq(agent)).execute();
-    JsonNode external =
-        ok(validateReq(projectId, task(username(agent), "local-repo", "end")), ownerId);
-    assertThat(codes(external.get("problems"))).doesNotContain("CAPABILITY_MISSING");
+    assertThat(codes(ok(get(path(ai)), ownerId).get("draftProblems")))
+        .doesNotContain("CAPABILITY_MISSING");
   }
 
   // ───────────────────────── 되돌리기·켜기·이름 ─────────────────────────
@@ -793,7 +812,7 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
 
     assertCode(read, "WORKFLOW_VERSION_NOT_FOUND");
     assertCode(restore, "WORKFLOW_VERSION_NOT_FOUND");
-    assertThat(read.get("problems")).isEmpty();
+    assertThat(codes(read.get("problems"))).isEmpty();
     assertThat(ok(get(path(a)), ownerId).get("draftYaml").asString()).isEqualTo(mine);
     assertThat(ok(get(path(a) + "/versions/1"), ownerId).get("sourceYaml").asString())
         .isEqualTo(mine);
@@ -807,7 +826,7 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     JsonNode b = expect(patchReq(id, "enabled", true, "name", "새 이름"), ownerId, 409);
 
     assertCode(b, "WORKFLOW_NOT_PUBLISHED");
-    assertThat(b.get("problems")).isEmpty();
+    assertThat(codes(b.get("problems"))).isEmpty();
     JsonNode d = ok(get(path(id)), ownerId);
     assertThat(d.get("enabled").asBoolean()).isFalse();
     assertThat(d.get("name").asString()).isEqualTo("원래 이름");
@@ -981,7 +1000,7 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
 
     JsonNode made = expect(createReq(projectId, " fLOW ", valid()), ownerId, 400);
     assertCode(made, "WORKFLOW_NAME_TAKEN");
-    assertThat(made.get("problems")).isEmpty();
+    assertThat(codes(made.get("problems"))).isEmpty();
     assertCode(expect(patchReq(other, "name", "FLOW"), ownerId, 400), "WORKFLOW_NAME_TAKEN");
     assertThat(workflowCount(projectId)).isEqualTo(2);
     assertThat(ok(get(path(other)), ownerId).get("name").asString()).isEqualTo("Other");
@@ -1044,8 +1063,9 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
 
     JsonNode problems = ok(get(path(id)), ownerId).path("draftProblems");
     assertThat(codes(problems)).containsExactly("START_ISSUE_LABEL_RENAMED");
-    assertThat(problems.get(0).path("severity").asString()).isEqualTo("WARNING");
-    assertThat(problems.get(0).path("message").asString())
+    JsonNode renamedProblem = problem(problems, "START_ISSUE_LABEL_RENAMED");
+    assertThat(renamedProblem.path("severity").asString()).isEqualTo("WARNING");
+    assertThat(renamedProblem.path("message").asString())
         .isEqualTo(
             "시작 단계 라벨 'Queue' 의 이름이 'Moved' 로 바뀌었습니다 — 시작은 계속 되지만 YAML 을 지금 이름으로 고쳐 다시 게시해 주세요.");
     assertThat(ok(patchReq(id, "enabled", true), ownerId).path("enabled").asBoolean()).isTrue();
@@ -1053,7 +1073,8 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     // YAML 을 고치지 않고 다시 게시해도 옛 ID 를 지킨다. 지금 이름으로 고치면 같은 ID 로 경고가 사라진다.
     assertThat(publish(id)).isEqualTo(2);
     assertThat(publishedLabelId(id, 2)).isEqualTo(original);
-    assertThat(ok(putDraft(id, labelStart("Moved"), null), ownerId).path("problems")).isEmpty();
+    assertThat(codes(ok(putDraft(id, labelStart("Moved"), null), ownerId).path("problems")))
+        .isEmpty();
     assertThat(publish(id)).isEqualTo(3);
     assertThat(publishedLabelId(id, 3)).isEqualTo(original);
   }
@@ -1091,14 +1112,14 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     // 옛 ID 가 그 이름으로 더는 없으므로 같은 이름의 새 라벨로 다시 연결된다(WP-2186 리뷰) — 영영 막히지 않아야 한다.
     long recreated = label("Queue");
     String unchangedRef = labelStart("\"  qUeUe  \"");
-    assertThat(ok(putDraft(id, unchangedRef, null), ownerId).path("problems")).isEmpty();
-    assertThat(ok(get(path(id)), ownerId).path("draftProblems")).isEmpty();
+    assertThat(codes(ok(putDraft(id, unchangedRef, null), ownerId).path("problems"))).isEmpty();
+    assertThat(codes(ok(get(path(id)), ownerId).path("draftProblems"))).isEmpty();
     JsonNode validation =
         ok(
             post(API + "/workflows/validate")
                 .content(body("projectId", projectId, "workflowId", id, "yaml", unchangedRef)),
             ownerId);
-    assertThat(validation.path("problems")).isEmpty();
+    assertThat(codes(validation.path("problems"))).isEmpty();
     // 켜기는 아직 옛 ID 를 가리키는 게시본을 보므로, 다시 게시하기 전까지는 거절한다.
     JsonNode beforeRepublish = expect(patchReq(id, "enabled", true), ownerId, 422);
     assertThat(codes(beforeRepublish.path("problems"))).contains("START_ISSUE_LABEL_UNKNOWN");
@@ -1133,7 +1154,7 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     publish(published);
     label("\u2003Queue");
 
-    assertThat(ok(get(path(published)), ownerId).path("draftProblems")).isEmpty();
+    assertThat(codes(ok(get(path(published)), ownerId).path("draftProblems"))).isEmpty();
     assertThat(ok(patchReq(published, "enabled", true), ownerId).path("enabled").asBoolean())
         .isTrue();
     JsonNode problems = ok(validateReq(projectId, yaml), ownerId).path("problems");
@@ -1256,7 +1277,7 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
 
     JsonNode made = expect(createReq(projectId, "큰 것", tooLarge), ownerId, 400);
     assertCode(made, "WORKFLOW_YAML_TOO_LARGE");
-    assertThat(made.get("problems")).isEmpty();
+    assertThat(codes(made.get("problems"))).isEmpty();
     assertCode(expect(putDraft(id, tooLarge, null), ownerId, 400), "WORKFLOW_YAML_TOO_LARGE");
     assertThat(workflowCount(projectId)).isEqualTo(1);
     assertThat(ok(get(path(id)), ownerId).get("draftYaml").asString()).isEqualTo(original);
@@ -1792,25 +1813,6 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     return dsl.select(USER.USERNAME).from(USER).where(USER.ID.eq(userId)).fetchSingle().value1();
   }
 
-  /** 대소문자가 섞인 새 username 으로 바꾸고 돌려준다(칸은 50자). */
-  private String renamed(long userId, String prefix, String suffix) {
-    String name = prefix + UUID.randomUUID().toString().substring(0, 8) + suffix;
-    dsl.update(USER).set(USER.USERNAME, name).where(USER.ID.eq(userId)).execute();
-    return name;
-  }
-
-  /** 게시 버전 응답의 저장 모델에서 그 역할의 구성원 목록. */
-  private static List<String> storedMembers(JsonNode version, String role) {
-    for (JsonNode r : version.get("model").get("roles")) {
-      if (r.get("key").asString().equals(role)) {
-        List<String> out = new ArrayList<>();
-        r.get("memberUsernames").forEach(m -> out.add(m.asString()));
-        return out;
-      }
-    }
-    throw new AssertionError("역할이 없다: " + role);
-  }
-
   /** OWNER 만으로 된, 문제 없는 정의. */
   private String valid() {
     return humanTask(username(ownerId));
@@ -2030,10 +2032,14 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     throw new AssertionError(code + " 문제가 없다: " + problems);
   }
 
-  /** 문제 목록의 코드들. */
+  /**
+   * 문제 목록의 코드들 — MEMBERS_DEPRECATED 는 뺀다. 왜: 시험 문서는 옛 members 를 적어 담당 지정표로 옮겨 쓰므로(시험용 다리, WP-2230)
+   * 그 줄마다 그 경고가 난다. 그 경고 자체는 {@code membersDeprecated_warnsButIsIgnored} 가 본다.
+   */
   private static List<String> codes(JsonNode problems) {
     List<String> out = new ArrayList<>();
     problems.forEach(p -> out.add(p.get("code").asString()));
+    out.removeIf("MEMBERS_DEPRECATED"::equals);
     return out;
   }
 
@@ -2094,6 +2100,12 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
   /** 저장 없는 검증 요청. */
   private MockHttpServletRequestBuilder validateReq(long pid, String yaml) {
     return post(API + "/workflows/validate").content(body("projectId", pid, "yaml", yaml));
+  }
+
+  /** 편집 중인 정의 id 를 실은 검증 요청 — 그 정의의 담당 지정표로 게시 기준 검사를 한다(WP-2230). */
+  private MockHttpServletRequestBuilder validateReq(long pid, String yaml, long workflowId) {
+    return post(API + "/workflows/validate")
+        .content(body("projectId", pid, "yaml", yaml, "workflowId", workflowId));
   }
 
   /** 보낼 칸만 실은 PATCH 요청. */

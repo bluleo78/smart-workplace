@@ -101,7 +101,7 @@ factory-board 에서 걸린 것들:
 
 1. 앱 프로젝트 › 워크플로우 › **워크플로우 만들기**(이름 「운영 배포」)를 연다.
 2. YAML 보기에 [`docs/workflows/deploy-flow.yaml`](../workflows/deploy-flow.yaml) 을 붙여 넣는다.
-3. `roles` 의 `members` 를 바꾼다. 「배포 담당」은 2번의 AI, 「승인자」는 승인할 사람이다.
+3. 게시한 뒤 워크플로우의 담당 지정(또는 MCP `update_workflow` 의 `assignments`)에서 역할 `deployer`(배포 담당)에 2번의 AI 를, 승인 노드 `approve`(`assign: direct`)와 역할 `owner` 에 승인할 사람을 정한다. YAML 의 `members` 는 더 쓰지 않는다.
 4. 게시한다. 검사 문제가 0 이어야 한다.
 5. **켜기 스위치를 켠다.** 게시만으로는 꺼져 있다. 시작 조건이 「배포 담당 역할에게 담당 지정」이라, 꺼진 채 배포 이슈를 맡기면 실행이 생기지 않는다.
 

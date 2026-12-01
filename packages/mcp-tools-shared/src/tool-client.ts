@@ -1133,6 +1133,50 @@ export interface WorkflowDetailRow {
   draftYaml: string;
   draftUpdatedAt: string;
   draftProblems: WorkflowProblemRow[];
+  /** 역할·노드별 담당 지정과 경고(WP-2230). 옛 서버는 칸이 없다. */
+  assignments?: WorkflowAssignmentsRow;
+}
+
+/** 담당 지정에 나오는 사람 — 서버 WorkflowAssignmentsView.UserRef. 숫자 id 는 도구 응답에 싣지 않는다(no-user-ids). */
+export interface WorkflowAssignedUserRow {
+  id: number;
+  username: string;
+  name: string;
+  /** 지금 프로젝트의 활성 구성원인가. */
+  active: boolean;
+}
+
+/** 담당 지정 한 키(역할 또는 `assign: direct` 노드) — 서버 WorkflowAssignmentsView.Entry. */
+export interface WorkflowAssignmentEntryRow {
+  key: string;
+  name?: string | null;
+  users: WorkflowAssignedUserRow[];
+  /** 지정은 남았는데 초안 YAML 에는 없는 키. */
+  unused: boolean;
+}
+
+/** GET·PUT /workflows/{id}/assignments 응답 — 서버 WorkflowAssignmentsView. warnings.kind 는 NO_ASSIGNEE·UNUSED·RENAMED_KEY. */
+export interface WorkflowAssignmentsRow {
+  roles: WorkflowAssignmentEntryRow[];
+  nodes: WorkflowAssignmentEntryRow[];
+  warnings: { kind: string; key: string; message: string }[];
+}
+
+/** 담당 지정 키 종류 — 역할 키(ROLE) 또는 `assign: direct` 노드 키(NODE). */
+export type AssignmentKind = 'ROLE' | 'NODE';
+
+/** 초안 저장 때 함께 보내는 키 옮기기 — YAML 에서 키 이름을 바꿀 때 옛 키의 지정을 새 키로 넘긴다. */
+export interface AssignmentRenameBody {
+  kind: AssignmentKind;
+  from: string;
+  to: string;
+}
+
+/** PUT /workflows/{id}/assignments 본문 — 한 키의 지정을 통째로 바꾼다(빈 목록이면 지운다). */
+export interface UpdateAssignmentsBody {
+  kind: AssignmentKind;
+  key: string;
+  userIds: number[];
 }
 
 /** POST /issues/{id}/workflow/move 본문 — 서버 MoveRequest 와 1:1. */
@@ -1171,8 +1215,16 @@ export interface WorkflowToolClient {
   /**
    * PUT /workflows/{id}/draft { yaml, expectedDraftUpdatedAt? } — 문제가 있어도 초안으로 저장된다.
    * expectedDraftUpdatedAt 을 주면 그사이 초안이 바뀐 경우 409 WORKFLOW_DRAFT_CONFLICT.
+   * renames 를 주면 같은 저장에서 담당 지정 키를 옮긴다(WP-2230).
    */
-  saveWorkflowDraft(workflowId: number, yaml: string, expectedDraftUpdatedAt?: string): Promise<{ draftUpdatedAt: string; problems: WorkflowProblemRow[] }>;
+  saveWorkflowDraft(
+    workflowId: number,
+    yaml: string,
+    expectedDraftUpdatedAt?: string,
+    renames?: AssignmentRenameBody[],
+  ): Promise<{ draftUpdatedAt: string; problems: WorkflowProblemRow[] }>;
+  /** PUT /workflows/{id}/assignments — 한 키의 담당 지정을 통째로 바꾼다(멱등, 게시 불필요). 새 요약을 돌려준다. */
+  updateWorkflowAssignments(workflowId: number, body: UpdateAssignmentsBody): Promise<WorkflowAssignmentsRow>;
   /**
    * POST /workflows/validate { projectId, yaml, workflowId? } — 저장하지 않는 검증. workflowId 를 주면 그 워크플로우의 게시본이 가리킨
    * 라벨 ID 로 시작 라벨 참조를 검사한다(웹 저장·게시와 같은 판정).

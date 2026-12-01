@@ -9,6 +9,7 @@ import static com.workplace.issue.workflow.RunModels.out;
 import static com.workplace.issue.workflow.RunModels.role;
 import static com.workplace.issue.workflow.RunModels.start;
 import static com.workplace.issue.workflow.RunModels.task;
+import static com.workplace.issue.workflow.RunModels.taskDirect;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.issue.workflow.domain.ActiveMember;
@@ -17,6 +18,7 @@ import com.workplace.issue.workflow.domain.AssigneeResolution.Options;
 import com.workplace.issue.workflow.domain.AssigneeResolution.Resolution;
 import com.workplace.issue.workflow.domain.MoveActor;
 import com.workplace.issue.workflow.domain.MoveRules;
+import com.workplace.issue.workflow.domain.MoveViolation;
 import com.workplace.issue.workflow.domain.RunRoleMembers;
 import com.workplace.issue.workflow.domain.RunState;
 import com.workplace.issue.workflow.domain.WorkflowModel;
@@ -44,7 +46,7 @@ class AssigneeResolutionTest {
 
   /** a·b·c 가 모두 지금 활성인 표. */
   private static RunRoleMembers members(WorkflowModel model) {
-    return RunRoleMembers.of(
+    return RunModels.members(
         model,
         List.of(
             new ActiveMember(A, "a"),
@@ -241,6 +243,36 @@ class AssigneeResolutionTest {
     Options o = options(model, s, "omit");
     assertThat(o.candidates()).containsExactly(C, D);
     assertThat(o.required()).isTrue();
+  }
+
+  @Test
+  @DisplayName("역할 없는 도착 노드의 위반은 role 칸에 null·빈 글 대신 「assign: direct」·「지정 없음」을 싣는다(WP-2230)")
+  void roleLessTarget_violationRoleIsReadable() {
+    WorkflowModel direct =
+        RunModels.model(
+            List.of(role("x", "a")),
+            List.of(byRole("x", "from")),
+            start("start"),
+            task("from", "x", out("omit", "t", null)),
+            taskDirect("t", out("done", "end", null)),
+            end("end"));
+    MoveViolation none =
+        move(direct, state(direct, list(), ids(), Map.of()), "omit", null).violation();
+    assertThat(none.code()).isEqualTo("WORKFLOW_ASSIGNEE_REQUIRED");
+    assertThat(none.errors().get("role")).isEqualTo("assign: direct");
+
+    WorkflowModel anyone =
+        RunModels.model(
+            List.of(role("x", "a")),
+            List.of(byRole("x", "from")),
+            start("start"),
+            task("from", "x", out("omit", "t", null)),
+            task("t", null, out("done", "end", null)),
+            end("end"));
+    MoveViolation many =
+        move(anyone, state(anyone, list(), ids(), Map.of()), "omit", null).violation();
+    assertThat(many.code()).isEqualTo("WORKFLOW_ASSIGNEE_REQUIRED");
+    assertThat(many.errors().get("role")).isEqualTo("지정 없음");
   }
 
   @Test
@@ -696,12 +728,12 @@ class AssigneeResolutionTest {
             start("start"),
             task("t", "y", out("done", "end", null)),
             end("end"));
-    RunRoleMembers m = RunRoleMembers.of(model, List.of(new ActiveMember(7L, "kim")));
+    RunRoleMembers m = RunModels.members(model, List.of(new ActiveMember(7L, "kim")));
     assertThat(m.members("y")).isEmpty();
     assertThat(m.ids("y")).isEmpty();
     assertThat(WorkflowRouting.start(model, ids(7L), m)).isEmpty();
 
-    RunRoleMembers exact = RunRoleMembers.of(model, List.of(new ActiveMember(8L, "Kim")));
+    RunRoleMembers exact = RunModels.members(model, List.of(new ActiveMember(8L, "Kim")));
     assertThat(exact.ids("y")).containsExactly(8L);
   }
 

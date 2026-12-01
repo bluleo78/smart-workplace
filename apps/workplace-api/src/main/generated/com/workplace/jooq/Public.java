@@ -202,6 +202,7 @@ import com.workplace.jooq.tables.WikiSpaceMemberGroup;
 import com.workplace.jooq.tables.WorkProfile;
 import com.workplace.jooq.tables.WorkerJob;
 import com.workplace.jooq.tables.Workflow;
+import com.workplace.jooq.tables.WorkflowAssignment;
 import com.workplace.jooq.tables.WorkflowMoveIdempotency;
 import com.workplace.jooq.tables.WorkflowRun;
 import com.workplace.jooq.tables.WorkflowRunEvent;
@@ -1227,6 +1228,11 @@ public class Public extends SchemaImpl {
     public final Workflow WORKFLOW = Workflow.WORKFLOW;
 
     /**
+     * 워크플로우 담당 지정 — 역할 키(ROLE)·노드 키(NODE)별로 맡는 사용자
+     */
+    public final WorkflowAssignment WORKFLOW_ASSIGNMENT = WorkflowAssignment.WORKFLOW_ASSIGNMENT;
+
+    /**
      * 이동 멱등 기록 — 같은 실행·같은 key 의 재시도에 첫 응답을 그대로 돌려주려고 저장
      */
     public final WorkflowMoveIdempotency WORKFLOW_MOVE_IDEMPOTENCY = WorkflowMoveIdempotency.WORKFLOW_MOVE_IDEMPOTENCY;
@@ -1478,6 +1484,7 @@ public class Public extends SchemaImpl {
             WorkProfile.WORK_PROFILE,
             WorkerJob.WORKER_JOB,
             Workflow.WORKFLOW,
+            WorkflowAssignment.WORKFLOW_ASSIGNMENT,
             WorkflowMoveIdempotency.WORKFLOW_MOVE_IDEMPOTENCY,
             WorkflowRun.WORKFLOW_RUN,
             WorkflowRunEvent.WORKFLOW_RUN_EVENT,

@@ -111,12 +111,12 @@ public final class AssigneeResolution {
       }
       return Resolution.ok(List.of());
     }
-    String y = target.roleKey();
+    String y = roleLabel(target);
     if (assignsRole(outcome)) {
-      List<Long> pool = rolePool(outcome.assignTo(), y, !route.passed().isEmpty(), members);
+      List<Long> pool = rolePool(outcome.assignTo(), target, !route.passed().isEmpty(), members);
       return pickFromPool(pool, req, y, members);
     }
-    List<Long> basis = basis(outcome, route.stopNode(), y, state, members);
+    List<Long> basis = basis(outcome, route.stopNode(), target, state, members);
     if (!basis.isEmpty()) {
       // 기준이 있으면 그대로 — 다른 사람(일부만 고른 것 포함)을 보내면 거절한다.
       if (req.isEmpty() || new LinkedHashSet<>(req).equals(new LinkedHashSet<>(basis))) {
@@ -126,7 +126,7 @@ public final class AssigneeResolution {
     }
     if (!KEEP.equals(outcome.assignTo())) {
       // 생략 + 기준 없음 ③ — 도착 역할 구성원에서 정한다(한 명이면 자동, 여럿이면 고르기, 0명이면 남은 구성원 없음).
-      List<Long> roleIds = members.ids(y);
+      List<Long> roleIds = members.nodeIds(target);
       if (req.isEmpty() && onlyMemberRemovedFromIssue(roleIds, state)) {
         // 그 한 명이 방금 사람이 이슈에서 뺀 지금 담당이면 자동으로 되살리지 않고 고르게 한다(코드 리뷰 — 뺀 사람을 조용히 다시 넣지 않는다).
         return Resolution.fail(
@@ -136,7 +136,7 @@ public final class AssigneeResolution {
       return pickFromPool(roleIds, req, y, members);
     }
     // keep 인데 기준이 없으면 Y 안에서 골라야 한다(한 명이어도 — 「그 사람에게」라는 뜻이라 자동 배정하지 않는다).
-    List<Long> roleIds = members.ids(y);
+    List<Long> roleIds = members.nodeIds(target);
     if (req.isEmpty()) {
       return Resolution.fail(
           MoveViolation.assigneeRequired(
@@ -168,8 +168,8 @@ public final class AssigneeResolution {
     if (target == null || "end".equals(target.type())) {
       return Resolution.ok(List.of());
     }
-    String y = target.roleKey();
-    List<Long> roleIds = members.ids(y);
+    String y = roleLabel(target);
+    List<Long> roleIds = members.nodeIds(target);
     List<Long> fromMatch = keepIn(match.matched(), roleIds);
     if (!fromMatch.isEmpty()) {
       return Resolution.ok(fromMatch);
@@ -211,17 +211,16 @@ public final class AssigneeResolution {
     if ("decision".equals(direct.type())) {
       return new Options(assignsRole(outcome) ? members.ids(outcome.assignTo()) : List.of(), null);
     }
-    String y = direct.roleKey();
     if (assignsRole(outcome)) {
-      List<Long> pool = rolePool(outcome.assignTo(), y, false, members);
+      List<Long> pool = rolePool(outcome.assignTo(), direct, false, members);
       // 한 명이면 그 사람으로 정해진다. 여럿이거나 아무도 없으면 요청이 담당을 보내야 한다.
       return new Options(pool, pool.size() != 1);
     }
-    List<Long> basis = basis(outcome, direct.key(), y, state, members);
+    List<Long> basis = basis(outcome, direct.key(), direct, state, members);
     if (!basis.isEmpty()) {
       return new Options(basis, false);
     }
-    List<Long> roleIds = members.ids(y);
+    List<Long> roleIds = members.nodeIds(direct);
     if (KEEP.equals(outcome.assignTo())) {
       return new Options(roleIds, true);
     }
@@ -241,12 +240,12 @@ public final class AssigneeResolution {
     return removedFromIssueThisVisit(roleIds.get(0), state);
   }
 
-  /** 역할 X 의 후보 — X ∩ Y(Y 순서), decision 을 지났고 비면 Y. */
+  /** 역할 X 의 후보 — X ∩ 도착 노드 후보(노드 후보 순서), decision 을 지났고 비면 도착 노드 후보. */
   private static List<Long> rolePool(
-      String x, String y, boolean throughDecision, RunRoleMembers members) {
-    List<Long> pool = keepIn(members.ids(y), members.ids(x));
+      String x, Node target, boolean throughDecision, RunRoleMembers members) {
+    List<Long> pool = keepIn(members.nodeIds(target), members.ids(x));
     if (pool.isEmpty() && throughDecision) {
-      return members.ids(y);
+      return members.nodeIds(target);
     }
     return pool;
   }
@@ -260,8 +259,8 @@ public final class AssigneeResolution {
    * 때문이다.
    */
   private static List<Long> basis(
-      Outcome outcome, String stopNode, String y, RunState state, RunRoleMembers members) {
-    List<Long> roleIds = members.ids(y);
+      Outcome outcome, String stopNode, Node target, RunState state, RunRoleMembers members) {
+    List<Long> roleIds = members.nodeIds(target);
     if (KEEP.equals(outcome.assignTo())) {
       return keepIn(state.lastAssigneesByNode().get(stopNode), roleIds);
     }
@@ -298,6 +297,17 @@ public final class AssigneeResolution {
     }
     return Resolution.fail(
         MoveViolation.assigneeRequired(y, usernames(pool, members), "다음 단계 담당을 후보 중에서 골라 주세요."));
+  }
+
+  /**
+   * 위반의 role 칸에 보일 도착 노드 담당 이름 — 역할 키, 직접 지정 노드는 「assign: direct」, 역할도 지정도 없으면 「지정 없음」(WP-2230). 빈
+   * 글이나 null 이 아니라 읽을 수 있는 말을 보인다.
+   */
+  public static String roleLabel(Node target) {
+    if (target.roleKey() != null) {
+      return target.roleKey();
+    }
+    return target.assignDirect() ? "assign: direct" : "지정 없음";
   }
 
   /** source 순서를 지키며 allowed 에 든 것만(중복·null 제외). */

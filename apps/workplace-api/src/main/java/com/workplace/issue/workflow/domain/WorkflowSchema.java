@@ -26,6 +26,7 @@ public final class WorkflowSchema {
           "$defs",
           "$ref",
           "title",
+          "deprecated",
           "description",
           "type",
           "properties",

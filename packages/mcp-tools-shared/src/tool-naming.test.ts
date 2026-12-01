@@ -48,8 +48,12 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, PLUGIN_TOOL_PREFIX, SHARED_TOOL_NAME_MAX_LE
  *   설명 한 구절이 늘었다(main 19,546 위에서 측정 19,615). 설명을 줄여 본 뒤의 값이고 여유를 두어 50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(사람 세션 — dh.yang 확인).
  * 19,650 → 19,750: 2026-11-30 WP-2182 워크플로우 트리거 — get_workflow·validate_workflow·start_issue_workflow 설명에 트리거 한 구절씩(측정 19,707, 약 +90).
  *   설명을 한두 구절로 줄여 본 뒤의 값이고 50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
+ * 19,750 → 20,000: 2026-12-01 WP-2230 담당 지정 분리 — 스키마 문구(Task 3)로 19,770 이 되어 이미 넘었고, update_workflow 에 assignments·renames 인자와
+ *   담당 지정 세 방식(지정 없음·역할·assign: direct) 안내, get_workflow 에 assignments 한 구절이 늘어 측정 19,967 이다. 설명을 줄여 본 뒤의 값이고,
+ *   같은 시기 다른 브랜치(WP-2228)가 이 줄을 19,850 으로 올릴 수 있어 합쳐도 충돌 없이 필요한 만큼(측정 올림 50 단위)만 올렸다.
+ *   다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
  */
-const DEFINITION_TOKEN_CAP = 19_750;
+const DEFINITION_TOKEN_CAP = 20_000;
 /**
  * 앱당 도구 수 상한. 사용자 결정(2026-10-13). 15 → 16: WP-800(2026-10-22 사용자 승인). 16 → 18: WP-887 관계 도구 2종(2026-10-24 사용자 승인).
  * 18 → 19: WP-719 add_issue_chat(2026-10-27 사용자 승인).

@@ -23,6 +23,7 @@ import com.workplace.project.repository.ProjectIssueSequenceRepository;
 import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.PostgresTestContainer;
+import com.workplace.support.WorkflowYamlAssignmentSeedConfig;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.ArrayList;
@@ -143,6 +144,8 @@ class WorkflowRunConcurrencyTest extends IntegrationTestBase {
                   .execute();
               return id;
             });
+    // 정의의 members 를 담당 지정표로 옮긴다(시험용 다리, WP-2230).
+    WorkflowYamlAssignmentSeedConfig.seed(baseDsl, workflowId, yaml);
   }
 
   /** 이 시험이 만든 행만 치운다 — 실행은 이슈와 함께 지워지고(CASCADE), 그 뒤 프로젝트·사용자. */

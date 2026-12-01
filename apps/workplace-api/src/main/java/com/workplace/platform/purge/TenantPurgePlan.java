@@ -120,6 +120,7 @@ public final class TenantPurgePlan {
           NODE_RUN,
           WORKFLOW_RUN,
           WORKFLOW_VERSION,
+          WORKFLOW_ASSIGNMENT, // 담당 지정(WP-2230) — workflow·user 를 참조(CASCADE)
           WORKFLOW,
           ISSUE_RELATION_TYPE, // 관계·외부 링크가 모두 지워진 뒤(type_id RESTRICT)
           ISSUE_TYPE_DEF,

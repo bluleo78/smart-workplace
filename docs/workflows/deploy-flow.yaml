@@ -1,8 +1,9 @@
 # 운영 배포 워크플로우 정의 (WP-2144, 에픽 WP-2134)
 #
 # 개발 워크플로우는 머지까지만 한다. 운영 반영은 사람이 승인한 뒤에만 — 프로젝트마다 이 정의를 가져다 「운영 배포」 워크플로우로 게시한다.
-# 쓰는 법: 프로젝트 › 워크플로우 › 「워크플로우 만들기」(이름 「운영 배포」) → YAML 보기에 이 파일을 붙여 넣고 roles 의 members 만
-#          그 프로젝트의 배포 담당 AI·승인자로 바꿔 게시한다. 앱마다 다른 값은 앱 저장소의 .genia/deploy.yaml 에 둔다(노드 지시에 적지 않는다).
+# 쓰는 법: 프로젝트 › 워크플로우 › 「워크플로우 만들기」(이름 「운영 배포」) → YAML 보기에 이 파일을 붙여 넣고 게시한 뒤,
+#          역할(deployer·owner)의 담당은 워크플로우 화면의 담당 지정(또는 MCP update_workflow 의 assignments)으로 정한다 — YAML 에는 적지 않는다(members 는 더 쓰지 않는다).
+#          배포 승인 노드는 `assign: direct` 라 그 노드의 승인자도 담당 지정에서 노드 키(approve)로 정한다. 앱마다 다른 값은 앱 저장소의 .genia/deploy.yaml 에 둔다(노드 지시에 적지 않는다).
 # 흐름: 시작(배포 담당 AI 에게 배포 이슈 지정) → 배포 준비(AI) → 배포 승인(사람) → 운영 반영(AI) → 끝
 # 노드 지시는 genia-works 플러그인의 deploy 스킬(plugins/genia-works/skills/deploy)을 부른다 — 결과 이름(ready·nothing·blocked·approve·
 #   deployed·failed)과 준비 산출물(tag·commit·previousTag)은 그 스킬과 맞춘 계약이다. 바꾸면 스킬도 함께 바꾼다.
@@ -11,9 +12,9 @@ schema: genia/workflow@1
 name: 운영 배포
 
 roles:
-  # members 는 예시다 — 게시 전에 그 프로젝트의 구성원으로 바꾼다.
-  deployer: { name: 배포 담당, members: [deploy@iacloud.kr] }
-  owner:    { name: 승인자,   members: [dh.yang@iacloud.kr] }
+  # 담당(누가 이 역할인가)은 YAML 이 아니라 워크플로우별 담당 지정에서 정한다.
+  deployer: { name: 배포 담당 }
+  owner:    { name: 승인자 }
 
 nodes:
   start: { type: start, name: 시작 }
@@ -45,7 +46,7 @@ nodes:
   approve:
     type: human_task
     name: 배포 승인
-    role: owner
+    assign: direct
     instructions: |
       배포 준비 의견에서 나갈 내용(태그, 포함 이슈·커밋, 매니페스트·배포 스크립트 변경)을 보고 정한다.
       - `approve`: 운영 반영으로 넘어간다. 반영은 준비에서 정한 태그 그대로다(그 뒤 머지된 커밋은 섞이지 않는다).

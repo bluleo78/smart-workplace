@@ -48,19 +48,19 @@
     "start": ["type", "name"],
     "end": ["type", "name"],
     "decision": ["type", "name", "conditions", "default"],
-    "agent_task": ["type", "name", "role", "instructions", "use", "requires", "outputs", "outcomes", "maxVisits", "timeout", "onError", "ask"],
-    "human_task": ["type", "name", "role", "instructions", "use", "outputs", "outcomes", "maxVisits", "timeout", "onError", "returnTo"]
+    "agent_task": ["type", "name", "role", "assign", "instructions", "use", "requires", "outputs", "outcomes", "maxVisits", "timeout", "onError", "ask"],
+    "human_task": ["type", "name", "role", "assign", "instructions", "use", "outputs", "outcomes", "maxVisits", "timeout", "onError", "returnTo"]
   },
   "$defs": {
     "Role": {
       "type": "object",
-      "required": ["members"],
       "additionalProperties": false,
       "properties": {
         "name": { "type": "string", "description": "역할 표시 이름" },
         "members": {
           "type": "array",
-          "description": "구성원 username 목록(빈 목록 허용). 프로젝트의 활성 실효 구성원이어야 한다. 대소문자만 다른 구성원이 있으면 정확히 적는다.",
+          "deprecated": true,
+          "description": "더 쓰지 않음(무시) — 담당 지정으로 이동",
           "items": { "type": "string" }
         }
       }
@@ -74,6 +74,7 @@
         "type": { "type": "string", "description": "start | end | decision | agent_task | human_task (wait·fork·join 은 아직 지원하지 않음)" },
         "name": { "type": "string" },
         "role": { "type": "string", "description": "담당 역할 키" },
+        "assign": { "type": "string", "enum": ["direct"], "description": "direct: 한 명을 직접 지정(role 과 같이 쓰지 않음)" },
         "instructions": { "type": "string", "description": "AI 에게 주는 지시(use 의 공용 지시가 앞에 붙는다)" },
         "use": { "type": "array", "items": { "type": "string" }, "description": "붙일 shared 이름(적힌 순서)" },
         "requires": { "type": "array", "items": { "type": "string" }, "description": "담당에게 필요한 능력(예 local-repo)" },

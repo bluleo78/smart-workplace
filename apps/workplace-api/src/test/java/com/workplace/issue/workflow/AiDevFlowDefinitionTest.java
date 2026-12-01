@@ -170,19 +170,12 @@ class AiDevFlowDefinitionTest {
     model = parsed.model();
   }
 
-  /** 정의의 역할 구성원 전부를 프로젝트 구성원으로 만든 표 — owner 역할 구성원은 사람(USER), 나머지는 외부 실행 AI. */
-  private static ProjectMembers members(WorkflowModel m) {
-    // 사람 판정을 username 하드코딩 대신 owner(확인자) 역할 구성원 집합으로 한다
-    Set<String> humans = new HashSet<>(m.roles().get("owner").memberUsernames());
-    return ProjectMembers.of(
-        m.roles().values().stream()
-            .flatMap(r -> r.memberUsernames().stream())
-            .map(
-                u ->
-                    humans.contains(u)
-                        ? new ProjectMembers.Member(u, "USER", null)
-                        : new ProjectMembers.Member(u, "AGENT", "EXTERNAL"))
-            .toList());
+  /**
+   * 검증에 넘길 프로젝트 구성원 — 비어 있다. 역할의 담당은 YAML 이 아니라 워크플로우별 담당 지정에서 정하므로(WP-2230) 정의 파일에는 구성원이 없고, 담당 지정
+   * 검사(assignment)는 넘기지 않아(null) 문법·그래프 검사만 한다. 담당 지정 쪽 검증은 담당 지정 테스트가 맡는다.
+   */
+  private static ProjectMembers members() {
+    return ProjectMembers.of(List.of());
   }
 
   private static List<WorkflowModel.Node> agentTasks() {
@@ -213,12 +206,11 @@ class AiDevFlowDefinitionTest {
   }
 
   @Test
-  @DisplayName("정의 파일이 파서·검증기 문제 없이 통과한다(ERROR·WARNING 모두 0)")
+  @DisplayName("정의 파일이 파서·검증기 문제 없이 통과한다(ERROR·WARNING 모두 0 — members 도 적지 않는다)")
   void noProblemsAtAll() {
     assertThat(parsed.problems()).isEmpty();
 
-    List<WorkflowProblem> problems =
-        WorkflowValidator.validate(model, members(model), parsed.source());
+    List<WorkflowProblem> problems = WorkflowValidator.validate(model, members(), parsed.source());
 
     assertThat(problems).isEmpty();
   }

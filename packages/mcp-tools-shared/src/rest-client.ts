@@ -369,10 +369,17 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async createWorkflow(projectKey, name, yaml) {
       return (await http.post(`/projects/${await projectId(projectKey)}/workflows`, { name, yaml })).data;
     },
-    async saveWorkflowDraft(workflowId, yaml, expectedDraftUpdatedAt) {
-      // 초안 시각은 준 때만 싣는다 — 없으면 서버가 충돌 검사를 건너뛴다(웹 첫 저장과 같다).
-      const body = { yaml, ...(expectedDraftUpdatedAt !== undefined && { expectedDraftUpdatedAt }) };
+    async saveWorkflowDraft(workflowId, yaml, expectedDraftUpdatedAt, renames) {
+      // 초안 시각·키 옮기기는 준 때만 싣는다 — 시각이 없으면 서버가 충돌 검사를 건너뛴다(웹 첫 저장과 같다).
+      const body = {
+        yaml,
+        ...(expectedDraftUpdatedAt !== undefined && { expectedDraftUpdatedAt }),
+        ...(renames?.length && { renames }),
+      };
       return (await http.put(`/workflows/${workflowId}/draft`, body)).data;
+    },
+    async updateWorkflowAssignments(workflowId, body) {
+      return (await http.put(`/workflows/${workflowId}/assignments`, body)).data;
     },
     async validateWorkflow(projectKey, yaml, workflowId) {
       // workflowId 는 준 때만 싣는다 — 없으면 서버가 새 워크플로우로 보고 현재 라벨 이름으로만 판정한다.

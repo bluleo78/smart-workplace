@@ -128,6 +128,7 @@ import com.workplace.jooq.tables.WikiSpaceMember.WikiSpaceMemberPath;
 import com.workplace.jooq.tables.WikiSpaceMemberGroup.WikiSpaceMemberGroupPath;
 import com.workplace.jooq.tables.WorkProfile.WorkProfilePath;
 import com.workplace.jooq.tables.Workflow.WorkflowPath;
+import com.workplace.jooq.tables.WorkflowAssignment.WorkflowAssignmentPath;
 import com.workplace.jooq.tables.WorkflowMoveIdempotency.WorkflowMoveIdempotencyPath;
 import com.workplace.jooq.tables.WorkflowRun.WorkflowRunPath;
 import com.workplace.jooq.tables.WorkflowRunEvent.WorkflowRunEventPath;
@@ -2121,6 +2122,19 @@ public class User extends TableImpl<UserRecord> {
             _workProfile = new WorkProfilePath(this, null, Keys.WORK_PROFILE__WORK_PROFILE_USER_ID_FKEY.getInverseKey());
 
         return _workProfile;
+    }
+
+    private transient WorkflowAssignmentPath _workflowAssignment;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.workflow_assignment</code> table
+     */
+    public WorkflowAssignmentPath workflowAssignment() {
+        if (_workflowAssignment == null)
+            _workflowAssignment = new WorkflowAssignmentPath(this, null, Keys.WORKFLOW_ASSIGNMENT__WORKFLOW_ASSIGNMENT_USER_ID_FKEY.getInverseKey());
+
+        return _workflowAssignment;
     }
 
     private transient WorkflowPath _workflow;

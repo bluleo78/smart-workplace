@@ -202,6 +202,7 @@ import com.workplace.jooq.tables.WikiSpaceMemberGroup;
 import com.workplace.jooq.tables.WorkProfile;
 import com.workplace.jooq.tables.WorkerJob;
 import com.workplace.jooq.tables.Workflow;
+import com.workplace.jooq.tables.WorkflowAssignment;
 import com.workplace.jooq.tables.WorkflowMoveIdempotency;
 import com.workplace.jooq.tables.WorkflowRun;
 import com.workplace.jooq.tables.WorkflowRunEvent;
@@ -1209,6 +1210,11 @@ public class Tables {
      * 워크플로우 정의 — 프로젝트의 이름 붙은 YAML 정의(초안 하나 + 게시 버전들)
      */
     public static final Workflow WORKFLOW = Workflow.WORKFLOW;
+
+    /**
+     * 워크플로우 담당 지정 — 역할 키(ROLE)·노드 키(NODE)별로 맡는 사용자
+     */
+    public static final WorkflowAssignment WORKFLOW_ASSIGNMENT = WorkflowAssignment.WORKFLOW_ASSIGNMENT;
 
     /**
      * 이동 멱등 기록 — 같은 실행·같은 key 의 재시도에 첫 응답을 그대로 돌려주려고 저장

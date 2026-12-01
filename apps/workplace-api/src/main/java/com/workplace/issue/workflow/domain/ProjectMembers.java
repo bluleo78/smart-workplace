@@ -11,9 +11,10 @@ import java.util.Set;
 /**
  * 프로젝트의 활성 실효 구성원(직접 + 조직도 부서) 조회표: username → (종류, 에이전트 런타임).
  *
- * <p>왜: 검증기는 DB 를 모른다. 호출하는 쪽(서비스)이 DB 구성원을 이 표로 옮겨 넘기고, 검증기는 역할 구성원이 프로젝트에 있는지·담당 역할에 내부 AI 가 있는지를
- * 이 표로만 묻는다. username UNIQUE 는 대소문자를 구분해 "Kim"·"kim" 이 함께 있을 수 있다. 그래서 {@code IssueFilterResolver}
- * 와 같게(WP-624·666) 정확히 같은 username 이 먼저이고, 없으면 대소문자 무시로 하나일 때만 그 사람으로 읽는다 — 둘 이상이면 고르지 않는다.
+ * <p>왜: 검증기는 DB 를 모른다. 호출하는 쪽(서비스)이 DB 구성원을 이 표로 옮겨 넘기고, 검증기는 만들 이슈 담당이 프로젝트에 있는지·담당 후보에 내부 AI 가
+ * 있는지를 이 표로만 묻는다. username UNIQUE 는 대소문자를 구분해 "Kim"·"kim" 이 함께 있을 수 있다. 그래서 {@code
+ * IssueFilterResolver} 와 같게(WP-624·666) 정확히 같은 username 이 먼저이고, 없으면 대소문자 무시로 하나일 때만 그 사람으로 읽는다 — 둘
+ * 이상이면 고르지 않는다.
  */
 public final class ProjectMembers {
 
@@ -44,14 +45,9 @@ public final class ProjectMembers {
   /** 소문자 username → 구성원(대소문자 무시로 하나뿐인 것만). */
   private final Map<String, Member> uniqueLower;
 
-  /** 대소문자만 다른 구성원이 둘 이상인 소문자 username. */
-  private final Set<String> sharedLower;
-
-  private ProjectMembers(
-      Map<String, Member> exact, Map<String, Member> uniqueLower, Set<String> sharedLower) {
+  private ProjectMembers(Map<String, Member> exact, Map<String, Member> uniqueLower) {
     this.exact = exact;
     this.uniqueLower = uniqueLower;
-    this.sharedLower = sharedLower;
   }
 
   /**
@@ -76,7 +72,7 @@ public final class ProjectMembers {
       }
     }
     sharedLower.forEach(uniqueLower::remove);
-    return new ProjectMembers(exact, uniqueLower, sharedLower);
+    return new ProjectMembers(exact, uniqueLower);
   }
 
   /** username 이 가리키는 구성원 — 정확히 같은 것이 먼저, 없으면 대소문자 무시로 하나일 때만. */
@@ -86,13 +82,6 @@ public final class ProjectMembers {
     }
     Member same = exact.get(username);
     return same != null ? Optional.of(same) : Optional.ofNullable(uniqueLower.get(lower(username)));
-  }
-
-  /** 정확히 같은 구성원은 없고 대소문자만 다른 구성원이 둘 이상이라 누구인지 정할 수 없는지. */
-  boolean isAmbiguous(String username) {
-    return username != null
-        && !exact.containsKey(username)
-        && sharedLower.contains(lower(username));
   }
 
   /** 대소문자를 무시한 비교에 쓰는 글(언어 설정과 무관한 소문자). */

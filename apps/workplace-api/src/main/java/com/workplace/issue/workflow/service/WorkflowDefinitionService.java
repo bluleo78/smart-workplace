@@ -9,24 +9,29 @@ import com.workplace.issue.dto.IssueTypeRow;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.repository.IssueTypeRepository;
 import com.workplace.issue.service.IssueService;
+import com.workplace.issue.workflow.domain.ActiveMember;
 import com.workplace.issue.workflow.domain.ParseResult;
 import com.workplace.issue.workflow.domain.ProjectMembers;
 import com.workplace.issue.workflow.domain.ProjectVocabulary;
 import com.workplace.issue.workflow.domain.SourceMap;
 import com.workplace.issue.workflow.domain.StartOverlap;
+import com.workplace.issue.workflow.domain.WorkflowAssignments;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.TriggerKind;
 import com.workplace.issue.workflow.domain.WorkflowModelJson;
 import com.workplace.issue.workflow.domain.WorkflowValidator;
 import com.workplace.issue.workflow.domain.WorkflowYamlParser;
+import com.workplace.issue.workflow.dto.AssignmentRename;
 import com.workplace.issue.workflow.dto.CreateWorkflowRequest;
 import com.workplace.issue.workflow.dto.PublishResult;
 import com.workplace.issue.workflow.dto.SaveDraftResult;
 import com.workplace.issue.workflow.dto.SaveWorkflowDraftRequest;
+import com.workplace.issue.workflow.dto.UpdateAssignmentsRequest;
 import com.workplace.issue.workflow.dto.UpdateWorkflowRequest;
 import com.workplace.issue.workflow.dto.ValidateWorkflowRequest;
 import com.workplace.issue.workflow.dto.WorkflowActiveVersion;
 import com.workplace.issue.workflow.dto.WorkflowActor;
+import com.workplace.issue.workflow.dto.WorkflowAssignmentsView;
 import com.workplace.issue.workflow.dto.WorkflowDetail;
 import com.workplace.issue.workflow.dto.WorkflowProblem;
 import com.workplace.issue.workflow.dto.WorkflowSummary;
@@ -34,6 +39,7 @@ import com.workplace.issue.workflow.dto.WorkflowValidationResult;
 import com.workplace.issue.workflow.dto.WorkflowVersionDetail;
 import com.workplace.issue.workflow.dto.WorkflowVersionSummary;
 import com.workplace.issue.workflow.exception.WorkflowException;
+import com.workplace.issue.workflow.repository.WorkflowAssignmentRepository;
 import com.workplace.issue.workflow.repository.WorkflowRepository;
 import com.workplace.issue.workflow.repository.WorkflowRow;
 import com.workplace.issue.workflow.repository.WorkflowRunRepository;
@@ -49,6 +55,9 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -76,6 +85,8 @@ public class WorkflowDefinitionService {
   private final WorkflowRepository workflowRepository;
   private final WorkflowRunRepository runRepository;
   private final WorkflowMemberLookup memberLookup;
+  private final WorkflowAssignmentLookup assignmentLookup;
+  private final WorkflowAssignmentRepository assignmentRepository;
   private final ProjectRepository projectRepository;
   private final ProjectAccessGuard accessGuard;
   private final UserRepository userRepository;
@@ -135,8 +146,10 @@ public class WorkflowDefinitionService {
       }
       activeVersionId = workflow.activeVersionId();
     }
+    // 편집 중인 정의(id 있음)면 그 지정표로 게시 판정과 같은 기준(지정 없음 = ERROR)으로 본다. id 없는 자유 YAML 은 지정 검사를
+    // 건너뛴다(WP-2230).
     return new WorkflowValidationResult(
-        check(project.id(), req.yaml(), activeVersionId).problems());
+        check(project.id(), req.yaml(), activeVersionId, req.workflowId(), true).problems());
   }
 
   /** 게시 버전 목록 — 게시자는 사용자 조회 한 번, 버전별 활성 실행 수는 집계 한 번으로 붙인다(WP-1985). */
@@ -191,15 +204,268 @@ public class WorkflowDefinitionService {
     WorkflowRow locked = lockForWrite(workflowId, actorId);
     assertSize(req.yaml());
     assertNotChanged(locked, req.expectedDraftUpdatedAt());
+    // 키 옮기기는 초안을 쓰기 전에 같은 트랜잭션에서 한다 — 새 키에 지정이 있으면 예외로 초안 저장 전체가 취소된다(WP-2230).
+    applyRenames(locked, req.renames());
     Instant savedAt = nextDraftTime(locked.draftUpdatedAt());
     workflowRepository.updateDraft(locked.id(), req.yaml(), actorId, savedAt);
     return new SaveDraftResult(
-        savedAt, check(locked.projectId(), req.yaml(), locked.activeVersionId()).problems());
+        savedAt,
+        check(locked.projectId(), req.yaml(), locked.activeVersionId(), locked.id(), false)
+            .problems());
+  }
+
+  /** 요청의 키 옮기기를 차례로 적용한다. 같은 키로의 옮기기는 건너뛰고, 새 키에 지정이 있으면 409 로 거절한다. */
+  private void applyRenames(WorkflowRow locked, List<AssignmentRename> renames) {
+    List<AssignmentRename> effective =
+        renames == null
+            ? List.of()
+            : renames.stream().filter(r -> !r.from().equals(r.to())).toList();
+    if (effective.isEmpty()) {
+      return;
+    }
+    long workflowId = locked.id();
+    // 활성 게시본이 옛 키를 아직 쓰면 옛 키 지정은 그대로 남기고 새 키로 복사한다 — 게시 전에는 실행이 게시본의 옛 키를 읽으므로 옮기면 그 노드가 담당 없음으로
+    // 막힌다(WP-2230 리뷰). 게시본이 안 쓰는 키(활성 버전 없음 포함)만 옮긴다.
+    WorkflowModel active =
+        locked.activeVersionId() == null ? null : modelLoader.get(locked.activeVersionId());
+    Map<AssignmentRename, Boolean> keepOld = new LinkedHashMap<>();
+    for (AssignmentRename r : effective) {
+      keepOld.put(r, active != null && yamlKeyNames(active, r.kind()).containsKey(r.from()));
+    }
+    // 바꾼 뒤의 지정표를 미리 만들어 본다 — 켜져 게시된 정의는 담당이 달라져도 시작 조건이 겹치지 않아야 한다(WP-2230).
+    if (locked.enabled() && active != null) {
+      WorkflowAssignments after = assignmentLookup.assignmentsOf(workflowId);
+      try {
+        for (AssignmentRename r : effective) {
+          after = after.renamed(r.kind(), r.from(), r.to(), keepOld.get(r));
+        }
+      } catch (IllegalStateException e) {
+        throw WorkflowException.assignmentRenameConflict();
+      }
+      assertNoStartOverlap(locked, active, after);
+    }
+    for (AssignmentRename r : effective) {
+      try {
+        assignmentRepository.renameKey(workflowId, r.kind(), r.from(), r.to(), keepOld.get(r));
+      } catch (IllegalStateException e) {
+        throw WorkflowException.assignmentRenameConflict();
+      }
+    }
+  }
+
+  /** 담당 지정 요약 — 읽기 권한이면 된다(WP-2230). 지운 정의는 없는 것과 같다. */
+  @Transactional(readOnly = true)
+  public WorkflowAssignmentsView assignments(long workflowId, long callerId) {
+    WorkflowRow workflow = readable(workflowId, callerId).workflow();
+    if (workflow.deletedAt() != null) {
+      throw WorkflowException.notFound();
+    }
+    return assignmentsView(workflow);
   }
 
   /**
-   * 게시 — 잠근 초안을 검증해 ERROR 가 없으면 새 버전으로 쌓고 활성으로 바꾼다. 경고와 같은 내용의 재게시는 허용하고, 초안과 그 시각은 그대로 둔다. 버전의
-   * 모델에만 저장된 정확한 username 을 남기고 원문은 적은 그대로 둔다.
+   * 한 키의 담당을 통째로 바꾼다(멱등) — 편집 권한(초안 저장과 같음). 사용자는 프로젝트의 활성 실효 구성원이어야 하고, 키는 초안 YAML 에 있거나 이미 지정이 남은
+   * 키여야 한다(안 쓰는 키도 지우거나 고칠 수 있게). 게시 없이 바로 효력이 있다 — 실행은 다음 이동 때 이 표를 읽는다.
+   */
+  public WorkflowAssignmentsView updateAssignments(
+      long workflowId, UpdateAssignmentsRequest req, long actorId) {
+    WorkflowRow locked = lockForWrite(workflowId, actorId);
+    if (locked.deletedAt() != null) {
+      throw WorkflowException.notFound();
+    }
+    WorkflowModel model = WorkflowYamlParser.parse(locked.draftYaml()).model();
+    List<WorkflowAssignmentRepository.Row> rows = assignmentRepository.listAll(locked.id());
+    boolean known =
+        yamlKeyNames(model, req.kind()).containsKey(req.key())
+            || rows.stream()
+                .anyMatch(r -> r.kind().equals(req.kind()) && r.key().equals(req.key()));
+    if (!known) {
+      throw WorkflowException.assignmentInvalid("초안에 없는 키이고 남은 지정도 없어 지정할 수 없습니다.");
+    }
+    if (!activeIdsOf(locked.projectId()).containsAll(req.userIds())) {
+      throw WorkflowException.assignmentInvalid("프로젝트의 활성 구성원이 아닌 사용자는 지정할 수 없습니다.");
+    }
+    // 켜져 게시된 정의의 지정을 바꾸면 다른 켜진 정의와 시작 조건이 겹칠 수 있다 — 바꾼 뒤의 표로 미리 보고 겹치면 쓰기 전에 거절한다.
+    if (locked.enabled() && locked.activeVersionId() != null) {
+      assertNoStartOverlap(
+          locked,
+          modelLoader.get(locked.activeVersionId()),
+          assignmentLookup.assignmentsOf(locked.id()).with(req.kind(), req.key(), req.userIds()));
+    }
+    assignmentRepository.replace(locked.id(), req.kind(), req.key(), req.userIds());
+    return assignmentsView(locked, model, assignmentRepository.listAll(locked.id()));
+  }
+
+  /** 모델의 역할마다 지정표의 username 을 memberUsernames 로 채운 새 모델(옛 파드 호환용). 지정이 없는 역할은 빈 목록이다. */
+  private WorkflowModel withRoleMembers(WorkflowModel model, WorkflowAssignments assignments) {
+    Set<Long> ids = new LinkedHashSet<>();
+    model.roles().keySet().forEach(k -> ids.addAll(assignments.roles().getOrDefault(k, Set.of())));
+    if (ids.isEmpty()) {
+      return model;
+    }
+    Map<Long, String> usernames = new HashMap<>();
+    userRepository
+        .findAssigneeInfos(ids, TenantContext.get())
+        .forEach(u -> usernames.put(u.id(), u.username()));
+    Map<String, WorkflowModel.Role> roles = new LinkedHashMap<>();
+    model
+        .roles()
+        .forEach(
+            (k, r) ->
+                roles.put(
+                    k,
+                    new WorkflowModel.Role(
+                        r.key(),
+                        r.name(),
+                        assignments.roles().getOrDefault(k, Set.of()).stream()
+                            .map(usernames::get)
+                            .filter(Objects::nonNull)
+                            .toList())));
+    return new WorkflowModel(
+        model.schema(),
+        model.name(),
+        roles,
+        model.shared(),
+        model.nodes(),
+        model.start(),
+        model.layout(),
+        model.triggers());
+  }
+
+  /** 프로젝트의 지금 활성 실효 구성원 id. */
+  private Set<Long> activeIdsOf(long projectId) {
+    return memberLookup.activeMembersOf(projectId).stream()
+        .map(ActiveMember::id)
+        .collect(Collectors.toSet());
+  }
+
+  /** 초안 모델에서 그 종류의 키 → 표시 이름(ROLE=역할, NODE=assign: direct 노드). 모델이 없으면(파싱 못 함) 빈 표. */
+  private static Map<String, String> yamlKeyNames(WorkflowModel model, String kind) {
+    Map<String, String> out = new LinkedHashMap<>();
+    if (model == null) {
+      return out;
+    }
+    if ("ROLE".equals(kind)) {
+      model.roles().forEach((k, r) -> out.put(k, r.name()));
+    } else {
+      model
+          .nodes()
+          .forEach(
+              (k, n) -> {
+                if (n.assignDirect()) {
+                  out.put(k, n.name());
+                }
+              });
+    }
+    return out;
+  }
+
+  /**
+   * 담당 지정 요약을 만든다 — 초안 YAML 의 키(없는 지정은 빈 목록) 뒤에 지정만 남은 키(unused)를 붙이고 경고를 계산한다. 초안을 못 읽으면(파싱 오류) 어느
+   * 키가 안 쓰이는지 알 수 없어 unused·경고를 내지 않는다.
+   */
+  private WorkflowAssignmentsView assignmentsView(WorkflowRow w) {
+    return assignmentsView(
+        w, WorkflowYamlParser.parse(w.draftYaml()).model(), assignmentRepository.listAll(w.id()));
+  }
+
+  /** 이미 읽은 초안 모델·지정 행으로 요약을 만든다(부른 쪽이 같은 값을 다시 읽지 않게). */
+  private WorkflowAssignmentsView assignmentsView(
+      WorkflowRow w, WorkflowModel model, List<WorkflowAssignmentRepository.Row> allRows) {
+    boolean parsed = model != null;
+    Map<String, Map<String, Set<Long>>> rows = new LinkedHashMap<>();
+    rows.put("ROLE", new LinkedHashMap<>());
+    rows.put("NODE", new LinkedHashMap<>());
+    Set<Long> allUsers = new LinkedHashSet<>();
+    for (var r : allRows) {
+      rows.get(r.kind()).computeIfAbsent(r.key(), k -> new LinkedHashSet<>()).add(r.userId());
+      allUsers.add(r.userId());
+    }
+    Set<Long> activeIds = activeIdsOf(w.projectId());
+    Map<Long, AssigneeInfo> infos =
+        userRepository.findAssigneeInfos(allUsers, TenantContext.get()).stream()
+            .collect(Collectors.toMap(AssigneeInfo::id, u -> u));
+    Map<String, String> roleNames = yamlKeyNames(model, "ROLE");
+    Map<String, String> nodeNames = yamlKeyNames(model, "NODE");
+    List<WorkflowAssignmentsView.Warning> warnings = new ArrayList<>();
+    List<WorkflowAssignmentsView.Entry> roles =
+        entries("ROLE", roleNames, rows.get("ROLE"), parsed, activeIds, infos, warnings);
+    List<WorkflowAssignmentsView.Entry> nodes =
+        entries("NODE", nodeNames, rows.get("NODE"), parsed, activeIds, infos, warnings);
+    return new WorkflowAssignmentsView(roles, nodes, List.copyOf(warnings));
+  }
+
+  /** 한 종류의 항목과 경고 — YAML 키 먼저(지정 없음 경고), 지정만 남은 키는 뒤에(UNUSED, 새 키가 비었으면 RENAMED_KEY 도). */
+  private static List<WorkflowAssignmentsView.Entry> entries(
+      String kind,
+      Map<String, String> yamlKeys,
+      Map<String, Set<Long>> rows,
+      boolean parsed,
+      Set<Long> activeIds,
+      Map<Long, AssigneeInfo> infos,
+      List<WorkflowAssignmentsView.Warning> warnings) {
+    String label = "ROLE".equals(kind) ? "역할" : "노드";
+    List<WorkflowAssignmentsView.Entry> out = new ArrayList<>();
+    List<String> emptyYamlKeys = new ArrayList<>();
+    for (var e : yamlKeys.entrySet()) {
+      List<WorkflowAssignmentsView.UserRef> users =
+          users(rows.getOrDefault(e.getKey(), Set.of()), activeIds, infos);
+      out.add(new WorkflowAssignmentsView.Entry(e.getKey(), e.getValue(), users, false));
+      if (users.stream().noneMatch(WorkflowAssignmentsView.UserRef::active)) {
+        warnings.add(
+            new WorkflowAssignmentsView.Warning(
+                "NO_ASSIGNEE", e.getKey(), label + " '" + e.getKey() + "' 에 활성 담당이 없습니다."));
+      }
+      if (!rows.containsKey(e.getKey())) {
+        emptyYamlKeys.add(e.getKey());
+      }
+    }
+    for (var e : rows.entrySet()) {
+      if (yamlKeys.containsKey(e.getKey())) {
+        continue;
+      }
+      out.add(
+          new WorkflowAssignmentsView.Entry(
+              e.getKey(), null, users(e.getValue(), activeIds, infos), parsed));
+      if (!parsed) {
+        continue;
+      }
+      warnings.add(
+          new WorkflowAssignmentsView.Warning(
+              "UNUSED", e.getKey(), label + " '" + e.getKey() + "' 는 초안에 없지만 담당 지정이 남아 있습니다."));
+      if (!emptyYamlKeys.isEmpty()) {
+        warnings.add(
+            new WorkflowAssignmentsView.Warning(
+                "RENAMED_KEY",
+                e.getKey(),
+                "옛 키 '"
+                    + e.getKey()
+                    + "' 에 지정이 남았고 새 키("
+                    + String.join(", ", emptyYamlKeys)
+                    + ")는 비었습니다. 키 이름을 바꾼 것이면 초안 저장 때 renames 로 지정을 옮기세요."));
+      }
+    }
+    return out;
+  }
+
+  /** 사용자 id → 응답용 사용자(없는 사용자는 건너뛴다). */
+  private static List<WorkflowAssignmentsView.UserRef> users(
+      Set<Long> ids, Set<Long> activeIds, Map<Long, AssigneeInfo> infos) {
+    List<WorkflowAssignmentsView.UserRef> out = new ArrayList<>();
+    for (Long id : ids) {
+      AssigneeInfo u = infos.get(id);
+      if (u != null) {
+        out.add(
+            new WorkflowAssignmentsView.UserRef(
+                u.id(), u.username(), u.name(), activeIds.contains(id)));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * 게시 — 잠근 초안을 검증해 ERROR 가 없으면 새 버전으로 쌓고 활성으로 바꾼다. 경고와 같은 내용의 재게시는 허용하고, 초안과 그 시각은 그대로 둔다. 원문은 적은
+   * 그대로 두고, 모델은 사람을 담지 않는다(사람은 담당 지정표에 있다, WP-2230).
    *
    * <p>켜져 있거나 첫 게시의 enable 이면, 쓰기 전에 새 모델의 시작 조건이 켜진 다른 정의와 겹치는지 보고 겹치면 거절한다(버전을 쌓지 않는다). 통과하면 첫
    * 게시의 enable 은 같은 요청에서 켠다(WP-2119). enable 은 첫 게시(활성 버전 없음)에만 따른다 — 화면이 「첫 게시」로 본 사이 다른 관리자가 끈 채
@@ -212,16 +478,20 @@ public class WorkflowDefinitionService {
       long workflowId, Instant expectedDraftUpdatedAt, boolean enable, long actorId) {
     WorkflowRow locked = lockForWrite(workflowId, actorId);
     assertNotChanged(locked, expectedDraftUpdatedAt);
-    Checked checked = check(locked.projectId(), locked.draftYaml(), locked.activeVersionId());
+    Checked checked =
+        check(locked.projectId(), locked.draftYaml(), locked.activeVersionId(), locked.id(), true);
     if (checked.hasError()) {
       throw WorkflowException.invalid(checked.problems());
     }
-    // 구성원을 다시 읽으면 검증한 사람과 남는 사람이 달라질 수 있어, 검증에 쓴 표로 바꾼다.
-    WorkflowModel published = checked.model().withStoredUsernames(checked.members());
+    // 사람은 YAML 이 아니라 담당 지정 표(workflow_assignment)에 있다. 다만 롤링 배포(expand) 동안 옛 파드는 게시본 모델의
+    // memberUsernames 를 읽으므로,
+    // 게시 시점의 지정표 username 을 거기에도 계속 적는다 — 새 코드는 이 칸을 읽지 않는다(WP-2230).
+    WorkflowModel published =
+        withRoleMembers(checked.model(), assignmentLookup.assignmentsOf(locked.id()));
     boolean enableNow = enable && locked.activeVersionId() == null && !locked.enabled();
     boolean willBeEnabled = enableNow || locked.enabled();
     if (willBeEnabled) {
-      assertNoStartOverlap(locked, published);
+      assertNoStartOverlap(locked, published, assignmentLookup.assignmentsOf(locked.id()));
     }
     // 번호 매김(max+1)은 위 행 잠금이 직렬화한다. 이곳의 유일 위반은 이름 중복이 아니므로 바꿔 읽지 않는다.
     WorkflowVersionRow version =
@@ -306,15 +576,34 @@ public class WorkflowDefinitionService {
    * 구성원 표는 한 번만 읽어 모든 모델에 같이 쓴다. 쓰기 전에 부른다.
    */
   private void assertNoStartOverlap(WorkflowRow locked, WorkflowModel mine) {
+    assertNoStartOverlap(locked, mine, assignmentLookup.assignmentsOf(locked.id()));
+  }
+
+  /**
+   * 위와 같되 이 정의의 지정표를 받는다 — 지정을 바꾸기 전에 「바꾼 뒤의 표」로 겹침을 미리 본다(WP-2230). DB 를 쓰기 전에 부르므로 거절해도 지정 행은
+   * 그대로다.
+   */
+  private void assertNoStartOverlap(
+      WorkflowRow locked, WorkflowModel mine, WorkflowAssignments mineAssignments) {
     workflowRepository.acquireProjectEnableLock(locked.projectId());
+    var enabled = workflowRepository.findOtherEnabledPublished(locked.projectId(), locked.id());
+    // 다른 정의들의 지정표를 한 번에 읽는다(정의마다 읽지 않는다).
+    Map<Long, WorkflowAssignments> othersAssignments =
+        assignmentLookup.assignmentsOf(enabled.stream().map(o -> o.id()).toList());
     List<StartOverlap.Other> others =
-        workflowRepository.findOtherEnabledPublished(locked.projectId(), locked.id()).stream()
-            .map(o -> new StartOverlap.Other(o.name(), modelLoader.get(o.activeVersionId())))
+        enabled.stream()
+            .map(
+                o ->
+                    new StartOverlap.Other(
+                        o.name(),
+                        modelLoader.get(o.activeVersionId()),
+                        othersAssignments.get(o.id())))
             .toList();
     if (others.isEmpty()) {
       return;
     }
-    StartOverlap.find(mine, others, memberLookup.activeMembersOf(locked.projectId()))
+    StartOverlap.find(
+            mine, mineAssignments, others, memberLookup.activeMembersOf(locked.projectId()))
         .ifPresent(
             o -> {
               throw WorkflowException.startConditionOverlap(
@@ -409,13 +698,21 @@ public class WorkflowDefinitionService {
    * 저장·게시·GET·validate 가 함께 쓰는 검증: 파싱 → (모델이 있으면) 새로 읽은 구성원·프로젝트 어휘(유형·라벨·상태 이름, WP-2182)로 검증 → 두
    * 목록을 합친다. 이미 게시한 라벨 참조는 기존 ID 로 검증하며, 새 라벨 참조는 검증에 쓴 프로젝트 라벨 ID 를 게시본에 남긴다.
    */
-  private Checked check(long projectId, String yaml, Long activeVersionId) {
+  private Checked check(
+      long projectId, String yaml, Long activeVersionId, Long workflowId, boolean publishing) {
     ParseResult parsed = WorkflowYamlParser.parse(yaml);
     List<WorkflowProblem> problems = new ArrayList<>(parsed.problems());
     WorkflowModel model = parsed.model();
     ProjectMembers members = null;
     if (model != null) {
-      members = memberLookup.membersOf(projectId);
+      WorkflowMemberLookup.Snapshot snapshot = memberLookup.snapshotOf(projectId);
+      members = snapshot.members();
+      // 담당 지정표(WP-2230) — 정의 id 가 있을 때만 지정 검사를 한다. 초안 저장·조회는 지정 없음을 WARNING 으로(초안을 막지 않는다).
+      WorkflowValidator.AssignmentCheck assignment =
+          workflowId == null
+              ? null
+              : new WorkflowValidator.AssignmentCheck(
+                  assignmentLookup.assignmentsOf(workflowId), snapshot.active(), publishing);
       ProjectVocabulary vocabulary =
           namesProjectVocabulary(model) ? vocabularyLookup.of(projectId) : ProjectVocabulary.EMPTY;
       if (model.hasLabelFilter()) {
@@ -423,7 +720,8 @@ public class WorkflowDefinitionService {
         model = model.withStartLabelIds(vocabulary, published);
       }
       problems.addAll(
-          WorkflowValidator.validateResolvedLabels(model, members, parsed.source(), vocabulary));
+          WorkflowValidator.validateResolvedLabels(
+              model, members, parsed.source(), vocabulary, assignment));
       problems.addAll(checkScheduleParents(projectId, parsed));
     }
     return new Checked(model, members, List.copyOf(problems));
@@ -650,7 +948,8 @@ public class WorkflowDefinitionService {
         active,
         w.draftYaml(),
         w.draftUpdatedAt(),
-        check(w.projectId(), w.draftYaml(), w.activeVersionId()).problems());
+        check(w.projectId(), w.draftYaml(), w.activeVersionId(), w.id(), false).problems(),
+        assignmentsView(w));
   }
 
   /** 게시자 id → 요약. 조회 한 번이며 사용자 행이 없으면 표에 없다(응답은 null). */

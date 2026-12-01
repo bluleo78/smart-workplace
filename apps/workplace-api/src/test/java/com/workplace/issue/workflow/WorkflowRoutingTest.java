@@ -235,7 +235,7 @@ class WorkflowRoutingTest {
 
   /** 모델의 역할 구성원 표 — dev1 만 활성. */
   private static RunRoleMembers SPEC_MEMBERS_OF(WorkflowModel m) {
-    return RunRoleMembers.of(
+    return RunModels.members(
         m, List.of(new com.workplace.issue.workflow.domain.ActiveMember(DEV1, "dev1@example.com")));
   }
 

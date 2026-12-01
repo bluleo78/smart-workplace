@@ -26,6 +26,7 @@ import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.repository.ProjectIssueSequenceRepository;
 import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.WorkflowYamlAssignmentSeedConfig;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -109,6 +110,8 @@ class WorkflowAutoStartRollbackTest extends IntegrationTestBase {
               definitionService.update(id, new UpdateWorkflowRequest(true, null), s.ownerId());
               return id;
             });
+    // 정의의 members 를 담당 지정표로 옮긴다(시험용 다리, WP-2230).
+    WorkflowYamlAssignmentSeedConfig.seed(baseDsl, workflowId, yaml);
   }
 
   /** 이 시험이 만든 행만 치운다. */

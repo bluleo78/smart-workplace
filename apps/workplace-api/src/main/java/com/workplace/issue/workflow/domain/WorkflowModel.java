@@ -7,10 +7,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 파싱을 마친 워크플로우 정의 모델(YAML 의 줄임·use 가 이미 펼쳐진 꼴).
@@ -165,33 +163,8 @@ public record WorkflowModel(
   }
 
   /**
-   * 게시본으로 남길 모델 — 역할 구성원만 저장된 username 으로 바꾸고 같은 사람은 처음 자리만 남긴다.
-   *
-   * <p>왜: 버전은 바뀌지 않고 실행 엔진은 username 을 정확히 견주므로, 관대하게 맞춘 글을 그대로 남기면 실행 때 아무도 아니거나 다른 사람이 된다.
-   *
-   * @param members 이 모델을 검증한 것과 같은 구성원 표
-   * @throws IllegalStateException 해석되지 않은 구성원이 있을 때(검증 ERROR 가 있는 모델은 게시본이 될 수 없다)
-   */
-  public WorkflowModel withStoredUsernames(ProjectMembers members) {
-    Map<String, Role> stored = new LinkedHashMap<>();
-    roles.forEach(
-        (key, role) -> {
-          Set<String> usernames = new LinkedHashSet<>();
-          for (String typed : role.memberUsernames()) {
-            usernames.add(
-                members
-                    .find(typed)
-                    .orElseThrow(() -> new IllegalStateException("해석되지 않은 구성원이 있는 모델은 게시할 수 없다"))
-                    .username());
-          }
-          stored.put(key, new Role(role.key(), role.name(), List.copyOf(usernames)));
-        });
-    return new WorkflowModel(schema, name, stored, shared, nodes, start, layout, triggers);
-  }
-
-  /**
-   * 역할. {@code memberUsernames} 는 파서가 만든 모델에서는 적힌 글 그대로이고, 게시해 저장한 모델에서는 저장된 정확한 username 이며 중복이
-   * 없다({@link WorkflowModel#withStoredUsernames}).
+   * 역할. {@code memberUsernames} 는 호환을 위해 남긴 칸이며 파서는 항상 빈 목록을 넣는다 — 사람은 담당 지정
+   * 표(workflow_assignment)에 있다(WP-2230). 옛 게시본 JSON 에서 읽은 값만 남아 있을 수 있다.
    */
   public record Role(String key, String name, List<String> memberUsernames) {
     /** 구성원 목록이 없으면 빈 목록으로 두고 바뀌지 않게 복사한다. */
@@ -216,7 +189,47 @@ public record WorkflowModel(
       Integer maxVisits,
       Timeout timeout,
       Target onError,
-      String returnTo) {
+      String returnTo,
+      boolean assignDirect) {
+    /**
+     * 옛 15칸 생성자 — assignDirect 는 false(노드 지정 없음)다. 왜: 파서·빌더·시험이 새 칸을 모르고도 같은 모양으로 노드를 만들게 해
+     * JSON·게시본과 하위 호환을 지킨다(WP-2230, YAML assign 키 읽기는 파서 몫).
+     */
+    public Node(
+        String key,
+        String type,
+        String name,
+        String roleKey,
+        String instructions,
+        List<String> use,
+        List<String> requires,
+        Map<String, OutputSpec> outputs,
+        LinkedHashMap<String, Outcome> outcomes,
+        List<Condition> conditions,
+        String defaultTo,
+        Integer maxVisits,
+        Timeout timeout,
+        Target onError,
+        String returnTo) {
+      this(
+          key,
+          type,
+          name,
+          roleKey,
+          instructions,
+          use,
+          requires,
+          outputs,
+          outcomes,
+          conditions,
+          defaultTo,
+          maxVisits,
+          timeout,
+          onError,
+          returnTo,
+          false);
+    }
+
     /** 없는 목록·맵은 빈 값으로 두고 적힌 순서를 지켜 복사한다(소비자가 null 을 보지 않게). */
     public Node {
       use = use == null ? List.of() : List.copyOf(use);

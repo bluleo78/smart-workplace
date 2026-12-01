@@ -29,8 +29,9 @@ public final class StartOverlap {
    *
    * @param name 정의 이름(거절 문구에 쓴다)
    * @param model 그 정의의 활성 게시 모델
+   * @param assignments 그 정의(자기 workflow id)의 담당 지정표 — 다른 정의의 역할 구성원은 그 정의의 지정표로 푼다(WP-2230)
    */
-  public record Other(String name, WorkflowModel model) {}
+  public record Other(String name, WorkflowModel model, WorkflowAssignments assignments) {}
 
   /**
    * 겹친 상대와 겹친 트리거·사람.
@@ -46,13 +47,17 @@ public final class StartOverlap {
    *
    * @param mine 켜려는(게시하려는) 모델
    * @param others 같은 프로젝트에서 켜져 있고 게시된 다른 정의들(자기 자신은 뺀 것)
+   * @param mineAssignments 켜려는 정의의 담당 지정표
    * @param active 프로젝트의 지금 활성 구성원 — 모든 모델이 같은 표를 쓴다
    */
   public static Optional<Overlap> find(
-      WorkflowModel mine, List<Other> others, Collection<ActiveMember> active) {
-    RunRoleMembers mineMembers = RunRoleMembers.of(mine, active);
+      WorkflowModel mine,
+      WorkflowAssignments mineAssignments,
+      List<Other> others,
+      Collection<ActiveMember> active) {
+    RunRoleMembers mineMembers = RunRoleMembers.of(mine, active, mineAssignments);
     for (Other other : others) {
-      RunRoleMembers otherMembers = RunRoleMembers.of(other.model(), active);
+      RunRoleMembers otherMembers = RunRoleMembers.of(other.model(), active, other.assignments());
       for (Trigger a : mine.effectiveTriggers()) {
         // 수동·일정 시작은 대상 정의가 정해져 있어 같은 기존 이슈를 두고 경합하지 않는다.
         if (a.kind() == TriggerKind.MANUAL || a.kind() == TriggerKind.SCHEDULE) {

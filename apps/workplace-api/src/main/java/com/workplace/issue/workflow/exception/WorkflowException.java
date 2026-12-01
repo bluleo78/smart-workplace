@@ -205,6 +205,21 @@ public class WorkflowException extends RuntimeException {
         HttpStatus.NOT_FOUND, "WORKFLOW_NOT_FOUND", "워크플로우를 찾을 수 없거나 볼 수 없습니다.", List.of());
   }
 
+  /** 담당 지정 요청이 잘못됐다(WP-2230) — 구성원이 아닌 사용자, 정의에도 지정에도 없는 키. 받은 값은 되비추지 않는다. */
+  public static WorkflowException assignmentInvalid(String message) {
+    return new WorkflowException(
+        HttpStatus.BAD_REQUEST, "WORKFLOW_ASSIGNMENT_INVALID", message, List.of());
+  }
+
+  /** 키 옮기기의 새 키에 이미 지정이 있다(WP-2230) — 섞지 않고 거절하며 초안 저장도 취소된다. */
+  public static WorkflowException assignmentRenameConflict() {
+    return new WorkflowException(
+        HttpStatus.CONFLICT,
+        "WORKFLOW_ASSIGNMENT_RENAME_CONFLICT",
+        "새 키에 이미 담당 지정이 있어 옮길 수 없습니다. 새 키의 지정을 먼저 비워 주세요.",
+        List.of());
+  }
+
   /** 이 워크플로우에 그 번호의 게시 버전이 없다. */
   public static WorkflowException versionNotFound() {
     return new WorkflowException(

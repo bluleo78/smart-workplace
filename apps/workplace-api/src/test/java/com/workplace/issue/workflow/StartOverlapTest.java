@@ -11,12 +11,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.workplace.issue.workflow.domain.ActiveMember;
 import com.workplace.issue.workflow.domain.StartOverlap;
 import com.workplace.issue.workflow.domain.StartOverlap.Overlap;
+import com.workplace.issue.workflow.domain.WorkflowAssignments;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Condition;
 import com.workplace.issue.workflow.domain.WorkflowModel.Trigger;
 import com.workplace.issue.workflow.domain.WorkflowModel.TriggerKind;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -63,7 +66,12 @@ class StartOverlapTest {
   }
 
   private static Optional<Overlap> find(WorkflowModel mine, WorkflowModel other) {
-    return StartOverlap.find(mine, List.of(new StartOverlap.Other("다른", other)), ACTIVE);
+    // 각 모델의 memberUsernames 로 만든 자기 지정표를 쓴다(다른 워크플로우도 자기 표로 푼다, WP-2230).
+    return StartOverlap.find(
+        mine,
+        RunModels.assignmentsFrom(mine, ACTIVE),
+        List.of(new StartOverlap.Other("다른", other, RunModels.assignmentsFrom(other, ACTIVE))),
+        ACTIVE);
   }
 
   @Test
@@ -76,6 +84,29 @@ class StartOverlapTest {
     assertThat(o.get().otherName()).isEqualTo("다른");
     assertThat(o.get().personName()).isEqualTo("kim");
     assertThat(o.get().triggerText()).isEqualTo("담당 지정");
+  }
+
+  @Test
+  @DisplayName("다른 정의는 자기 지정표로 푼다 — 내 표로 풀면 겹칠 사람이 다른 정의의 표로는 안 겹친다(WP-2230)")
+  void otherDefinition_resolvedWithItsOwnAssignments() {
+    WorkflowModel a = model(List.of(byRole("dev", "a")), null);
+    WorkflowModel b = model(List.of(byRole("dev", "a")), List.of(assigned(null)));
+    WorkflowAssignments mine = RunModels.assignmentsFrom(a, ACTIVE); // dev = kim
+    // 다른 정의의 dev 는 lee 한 명이라 kim 과 겹치지 않는다. 내 표를 둘 다에 쓰면 kim 으로 잘못 겹친다.
+    WorkflowAssignments others =
+        new WorkflowAssignments(Map.of("dev", Set.of(2L), "qa", Set.of(2L)), Map.of());
+
+    Optional<Overlap> o =
+        StartOverlap.find(a, mine, List.of(new StartOverlap.Other("다른", b, others)), ACTIVE);
+    assertThat(o).isEmpty();
+
+    // 다른 정의의 dev 가 kim 이면 그 표로 겹친다.
+    WorkflowAssignments sameKim =
+        new WorkflowAssignments(Map.of("dev", Set.of(1L), "qa", Set.of(2L)), Map.of());
+    Optional<Overlap> hit =
+        StartOverlap.find(a, mine, List.of(new StartOverlap.Other("다른", b, sameKim)), ACTIVE);
+    assertThat(hit).isPresent();
+    assertThat(hit.get().personName()).isEqualTo("kim");
   }
 
   @Test

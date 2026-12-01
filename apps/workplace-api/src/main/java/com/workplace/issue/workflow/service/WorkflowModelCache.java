@@ -94,7 +94,8 @@ public class WorkflowModelCache {
                         n.maxVisits(),
                         n.timeout(),
                         n.onError(),
-                        n.returnTo())));
+                        n.returnTo(),
+                        n.assignDirect())));
     return new WorkflowModel(
         m.schema(), m.name(), m.roles(), m.shared(), nodes, m.start(), m.layout(), m.triggers());
   }

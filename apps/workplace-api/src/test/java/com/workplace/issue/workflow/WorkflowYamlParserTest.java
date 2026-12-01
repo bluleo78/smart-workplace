@@ -113,8 +113,63 @@ class WorkflowYamlParserTest {
     assertThat(m.nodes().get("review").maxVisits()).isEqualTo(3);
     assertThat(m.nodes().get("dev").onError().to()).isEqualTo("triage");
     assertThat(m.layout().get("triage").x()).isEqualTo(200.0);
-    assertThat(m.roles().get("developer").memberUsernames())
-        .containsExactly("dev1@example.com", "dev2@example.com");
+    // WP-2230: YAML members 는 받아들이되 모델에 담지 않는다(사람은 담당 지정 표로 옮겨졌다).
+    assertThat(m.roles().get("developer").memberUsernames()).isEmpty();
+  }
+
+  /** assign 줄을 가진 agent_task 하나짜리 정의(WP-2230). */
+  private static String assignDoc(String assignLine) {
+    return HEAD
+        + "nodes:\n"
+        + START_END
+        + "  work:\n    type: agent_task\n"
+        + assignLine
+        + "    outcomes: { done: { to: end } }\n"
+        + TAIL;
+  }
+
+  @Test
+  @DisplayName("assign: direct 는 노드의 assignDirect 로 읽고, 없으면 false 다")
+  void assignDirect_parsed() {
+    ParseResult yes = parse(assignDoc("    assign: direct\n"));
+    ParseResult no = parse(assignDoc(""));
+
+    assertThat(yes.problems()).isEmpty();
+    assertThat(yes.model().nodes().get("work").assignDirect()).isTrue();
+    assertThat(no.problems()).isEmpty();
+    assertThat(no.model().nodes().get("work").assignDirect()).isFalse();
+  }
+
+  @Test
+  @DisplayName("assign 은 direct 만 허용한다 — 다른 값은 위치와 함께 ERROR")
+  void assignOtherValue_rejected() {
+    ParseResult r = parse(assignDoc("    assign: everyone\n"));
+
+    assertThat(r.problems()).isNotEmpty();
+    WorkflowProblem p = r.problems().get(0);
+    assertThat(p.severity()).isEqualTo("ERROR");
+    assertThat(p.line()).isEqualTo(lineOf(assignDoc("    assign: everyone\n"), "assign: everyone"));
+  }
+
+  @Test
+  @DisplayName("roles.<키>.members 는 오류 없이 받아들이지만 모델에는 담지 않는다")
+  void rolesMembers_acceptedButIgnored() {
+    ParseResult r = parse(assignDoc(""));
+
+    assertThat(r.problems()).isEmpty();
+    assertThat(r.model().roles().get("owner").memberUsernames()).isEmpty();
+    assertThat(r.model().roles().get("developer").memberUsernames()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("roles.<키> 에 members 가 없어도 오류가 아니다(필수 해제)")
+  void rolesMembers_notRequired() {
+    ParseResult r =
+        parse(
+            assignDoc("")
+                .replace("owner: { members: [owner@example.com] }", "owner: { name: 주인 }"));
+
+    assertThat(r.problems()).isEmpty();
   }
 
   @Test

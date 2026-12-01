@@ -28,6 +28,7 @@ import com.workplace.issue.workflow.repository.NodeRunRow;
 import com.workplace.issue.workflow.repository.RunRow;
 import com.workplace.issue.workflow.repository.WorkflowRepository;
 import com.workplace.issue.workflow.repository.WorkflowRunRepository;
+import com.workplace.issue.workflow.repository.WorkflowVersionRef;
 import com.workplace.user.dto.AssigneeInfo;
 import com.workplace.user.repository.UserRepository;
 import java.time.Instant;
@@ -86,6 +87,7 @@ public class WorkflowAgentWorkBridge {
   private final IssueAssigneeRepository assigneeRepository;
   private final WorkflowModelLoader modelLoader;
   private final WorkflowMemberLookup memberLookup;
+  private final WorkflowAssignmentLookup assignmentLookup;
   // 담당 지정 판정에 쓸 이슈 유형 이름(자동 시작 고르기와 같은 값, WP-2182).
   private final WorkflowVocabularyLookup vocabularyLookup;
   private final ApplicationEventPublisher publisher;
@@ -480,7 +482,12 @@ public class WorkflowAgentWorkBridge {
       if (issueLabels == null && model.hasLabelStart()) {
         issueLabels = vocabularyLookup.issueLabels(issue);
       }
-      RunRoleMembers members = RunRoleMembers.of(model, active);
+      // 지정표는 정의(workflow) 단위라 버전의 정의 id 로 읽는다.
+      WorkflowVersionRef version = workflowRepository.findVersionRefById(versionId).orElse(null);
+      if (version == null) {
+        continue;
+      }
+      RunRoleMembers members = assignmentLookup.membersOf(model, active, version.workflowId());
       if (AssignedStartRule.defersWake(
           model, members, assigneesAfter, added, typeNames, issueLabels)) {
         return true;
