@@ -1,9 +1,10 @@
 import { screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { renderWithProviders } from '@/test/renderWithProviders';
 
 import { createIssue } from '../../../../e2e/factories/issue.factory';
+import type { IssueListColumnDef } from './issueListColumnDefs';
 import { IssueRow } from './IssueListRow';
 
 describe('데스크톱 목록 제목', () => {
@@ -84,5 +85,43 @@ describe('데스크톱 목록 제목', () => {
     expect(title.closest('tr')).toHaveClass('bg-primary/10');
     if (status === 'CANCELED') expect(title).toHaveClass('line-through');
     else expect(title).not.toHaveClass('line-through');
+  });
+});
+
+// 선택만 바뀐 행은 셀 묶음을 다시 그리지 않는다 — 300건 전체선택 INP(WP-2072).
+describe('선택 변경 리렌더(WP-2072)', () => {
+  const setup = () => {
+    const cell = vi.fn(() => 'x');
+    const def = { key: 'priority', header: '우선순위', side: 'right', widthRem: 5, cell } as unknown as IssueListColumnDef;
+    const columns = { defs: [def], left: [], right: [def] };
+    const issue = createIssue({ status: 'DONE' });
+    const onToggleSelect = () => {};
+    const row = (selected: boolean, cols = columns) => (
+      <table>
+        <tbody>
+          <IssueRow issue={issue} projectKey="WP" selected={selected} onToggleSelect={onToggleSelect} columns={cols} />
+        </tbody>
+      </table>
+    );
+    return { cell, def, columns, issue, row };
+  };
+
+  it('선택만 바뀌면 열 셀 렌더러를 다시 부르지 않는다', () => {
+    const { cell, issue, row } = setup();
+    const { rerender } = renderWithProviders(row(false));
+    expect(cell).toHaveBeenCalledTimes(1);
+    rerender(row(true));
+    expect(cell).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId(`select-issue-${issue.number}`)).toBeChecked();
+    const title = screen.getByRole('link', { name: issue.title });
+    expect(title.closest('tr')).toHaveClass('bg-primary/10');
+    expect(title).toHaveClass('text-foreground');
+  });
+
+  it('열 정의가 바뀌면 셀을 다시 그린다', () => {
+    const { cell, def, row } = setup();
+    const { rerender } = renderWithProviders(row(false));
+    rerender(row(false, { defs: [def], left: [], right: [def] }));
+    expect(cell).toHaveBeenCalledTimes(2);
   });
 });

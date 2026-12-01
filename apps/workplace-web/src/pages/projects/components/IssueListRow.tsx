@@ -2,7 +2,7 @@
 // 행 전체 클릭으로 상세 이동(#234), 체크박스로 다중 선택(#606).
 
 import { useDraggable } from '@dnd-kit/core';
-import { memo, type MouseEvent, useCallback } from 'react';
+import { createContext, memo, type MouseEvent, useCallback, useContext } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -27,6 +27,9 @@ import { RowMenuButton } from './RowMenuButton';
 // 모바일 목록 컬럼 수 — 모바일 행은 한 칸 블록(IssueRowMobileCell)이라 선택 열과 무관하게 고정이다.
 // 데스크톱 열 수는 보이는 선택 열에서 계산한다(issueListColumnCount, WP-270).
 export const ISSUE_LIST_COLUMN_COUNT_MOBILE = 6;
+
+// 행 단위 선택 여부 — 제목 링크만 구독한다. 셀 묶음(IssueRowCells)이 selected 를 props 로 받으면 전체선택 때 모든 행의 셀이 다시 그려진다(WP-2072).
+const RowSelectedContext = createContext(false);
 
 // 리스트 행 — 평탄/그룹 렌더가 공유 (DRY). 행 전체 클릭 → 상세(#234).
 // #606: 체크박스 컬럼 추가 — 클릭 시 stopPropagation 으로 행 네비게이션과 분리.
@@ -144,7 +147,7 @@ export const IssueRow = memo(function IssueRow({
         />
       ) : (
         <>
-        <td className="py-2" onClick={(e) => e.stopPropagation()}>
+          <td className="py-2" onClick={(e) => e.stopPropagation()}>
             <input
               type="checkbox"
               checked={selected}
@@ -155,97 +158,141 @@ export const IssueRow = memo(function IssueRow({
               data-testid={`select-issue-${it.number}`}
               className="h-4 w-4"
             />
-        </td>
-        <td className="py-2">
-          <IssueStatusIcon status={it.status} name={it.statusName} color={it.statusColor} />
-        </td>
-        {/* ID 왼쪽 선택 열(우선순위) — 열 정의(issueListColumnDefs)가 정한다. */}
-        {columns.left.map((c) => renderCell(c, it, projectKey))}
-        {/* 칸 폭(7rem)은 table-fixed 가 지킨다 — 긴 키(10자)·큰 번호면 키 글자를 말줄임해 제목 칸을 덮지 않는다(WP-1143). */}
-        <td className="font-mono text-muted-foreground text-xs">
-          <span className="flex min-w-0 items-center gap-1.5">
-            {it.type && <IssueTypeBadge type={it.type} size="sm" iconOnly />}
-            <span className="min-w-0 truncate" data-testid={`issue-row-${it.number}-key`}>{projectKey}-{it.number}</span>
-          </span>
-        </td>
-        {/* pr-2 — 말줄임된 제목이 다음 칸(담당자 아바타 등)에 붙지 않게 간격을 둔다.
-            칸 폭은 표(table-fixed)가 남은 폭으로 정한다 — 폭을 주지 않은 제목 칸이 나머지를 가져간다(WP-1143, 이전엔 자동 레이아웃용 w-full max-w-0). */}
-        <td className="pr-2" data-testid={`issue-row-${it.number}-title-cell`}>
-          {/* @container — 레이블 노출을 뷰포트가 아니라 제목 칸 폭으로 정한다(에픽 패널을 열고 닫으면 같은 창에서도 칸 폭이 바뀐다, WP-505). */}
-          <div className="@container">
-            <div className="flex min-w-0 items-center gap-1.5 font-medium">
-              {/* 제목 = 실제 링크(키보드 포커스·스크린리더 접근점). 행 onClick 은 마우스 편의용.
-                  stopPropagation 으로 링크 클릭이 행 onClick 까지 버블해 history 가 이중 push 되는 것을 막는다. */}
-              <Link
-                to={to}
-                onClick={(e) => e.stopPropagation()}
-                // min-w-[8rem] — 칩·레이블이 제목을 밀어내지 않게(WP-194). 칩을 숨기는 14rem 미만 칸에선 하한을 풀어 하위 배지가 칸 밖으로 넘치지 않게 한다(WP-943).
-                className={cn(
-                  'min-w-[8rem] truncate rounded hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @max-[14rem]:min-w-0',
-                  issueClosedTitleClass(it.status),
-                  // 메뉴 배경(accent)·다중 선택 배경(primary/10) 위에서는 종료 제목도 전경색으로 읽히게 한다.
-                  (menuOpen || selected) && 'text-foreground',
-                  // 제목 링크에 밑줄이 생겨도 취소 삭선이 덮이지 않도록 두 장식을 함께 적용한다.
-                  CLOSED_TITLE_HOVER_DECORATION,
-                )}
-              >
-                {it.title}
-              </Link>
-              {/* 오른쪽 메타 묶음 — 레이블(최대 2 + N)·소속 칩을 제목과 한 줄에 둔다(WP-505, 아래 줄에 두면 행이 2줄).
-                  레이블은 제목 칸 ≥40rem 일 때만 보이고, 그때 묶음은 줄지 않고 제목만 말줄임한다(함께 줄면 「A…」).
-                  40rem = 6rem 레이블 둘 + N · 12rem 소속 칩 · 8rem 제목 하한 · 하위 배지가 넘치지 않는 폭. */}
-              {(shownParent || it.labels.length > 0) && (
-                <div
-                  className={cn(
-                    'flex min-w-0 shrink items-center gap-1.5 @min-[40rem]:shrink-0',
-                    // 소속 칩이 없으면 레이블이 보일 때만 오른쪽으로 민다 — 숨겨진 레이블의 빈 묶음이 하위 진행률 배지를 끝으로 밀지 않게.
-                    shownParent ? 'ml-auto' : '@min-[40rem]:ml-auto',
-                    // 좁은 제목 칸의 소속 칩(WP-943) — 줄어든 칩은 몇 글자 조각으로만 보여 정보 없이 제목 폭만 먹었다.
-                    // 20rem 미만: 칩은 유형 아이콘만(부모 제목은 툴팁·sr-only), 묶음은 줄지 않는다(줄면 칩이 따라 줄어 아이콘마저 잘린다).
-                    // 14rem 미만: 묶음째 숨긴다(레이블은 이미 숨음) — 제목 하한 8rem + 아이콘 + 하위 배지(└ 12/34)가 칸을 넘친다.
-                    //   같은 14rem 을 제목 하한 해제(위 Link)·스크린리더용 소속 글자(아래 span)도 쓴다 — 함께 바꾼다.
-                    shownParent && '@max-[20rem]:shrink-0 @max-[14rem]:hidden',
-                  )}
-                >
-                  <IssueLabelMeta labels={it.labels} testId={`issue-row-${it.number}-labels`} />
-                  {shownParent && (
-                    <ParentChip
-                      projectKey={projectKey}
-                      parent={shownParent}
-                      issueNumber={it.number}
-                      titleClassName="@max-[20rem]:sr-only"
-                    />
-                  )}
-                </div>
-              )}
-              {/* 칩을 숨긴 폭에서도 스크린리더에는 소속을 알린다. */}
-              {shownParent && (
-                <span className="sr-only @min-[14rem]:hidden">
-                  소속 {projectKey}-{shownParent.number} {shownParent.title}
-                </span>
-              )}
-              {/* 하위를 가진 이슈엔 진행률(└ done/total)을 표시한다. 목록에서 SUBTASK 를 숨긴 부모는
-                  이 배지로 하위 존재를 알리고, 에픽은 자식이 행으로 노출되므로 롤업 진행률로 읽힌다.
-                  childCount 는 유형과 무관하게 활성 자식 전체를 세므로(보드 카드와 동일 기준) 둘 다 표시된다. */}
-              <ChildProgress
-                done={it.childDoneCount}
-                total={it.childCount}
-                testId={`issue-row-${it.number}-child-progress`}
-              />
-            </div>
-          </div>
-        </td>
-        {/* 제목 뒤 선택 열(담당자·마감·완료일 등) — 열 정의(issueListColumnDefs)가 정한다. 칸 폭은 헤더가 정한다. */}
-        {columns.right.map((c) => renderCell(c, it, projectKey))}
-        {/* ⋯ 메뉴(WP-273 시안 A) — 호버·포커스 때만 보인다. 행 클릭(이동)·드래그로 새지 않게 버튼이 이벤트를 막는다. */}
-        <td className="w-8 pr-1">
-          {onOpenMenu && <RowMenuButton issue={it} onOpenMenu={onOpenMenu} open={menuOpen} testId={`issue-row-${it.number}-menu`} />}
-        </td>
+          </td>
+          <RowSelectedContext value={selected}>
+            <IssueRowCells
+              issue={it}
+              to={to}
+              projectKey={projectKey}
+              columns={columns}
+              menuOpen={menuOpen}
+              onOpenMenu={onOpenMenu}
+              shownParent={shownParent}
+            />
+          </RowSelectedContext>
         </>
       )}
     </tr>
   );
 });
+
+// 선택이 바뀌어도 셀 묶음이 다시 그려지지 않게 selected 를 받지 않는다 — 300건 전체선택 INP(WP-2072).
+// 체크박스 td 다음 칸들(상태·열·ID·제목·⋯)을 그린다.
+const IssueRowCells = memo(function IssueRowCells({
+  issue: it,
+  to,
+  projectKey,
+  columns,
+  menuOpen,
+  onOpenMenu,
+  shownParent,
+}: {
+  issue: IssueResponse;
+  to: string;
+  projectKey: string;
+  columns: ColumnDefs;
+  menuOpen: boolean;
+  onOpenMenu?: OpenRowMenu;
+  shownParent: IssueResponse['parent'] | null;
+}) {
+  return (
+    <>
+      <td className="py-2">
+        <IssueStatusIcon status={it.status} name={it.statusName} color={it.statusColor} />
+      </td>
+      {/* ID 왼쪽 선택 열(우선순위) — 열 정의(issueListColumnDefs)가 정한다. */}
+      {columns.left.map((c) => renderCell(c, it, projectKey))}
+      {/* 칸 폭(7rem)은 table-fixed 가 지킨다 — 긴 키(10자)·큰 번호면 키 글자를 말줄임해 제목 칸을 덮지 않는다(WP-1143). */}
+      <td className="font-mono text-muted-foreground text-xs">
+        <span className="flex min-w-0 items-center gap-1.5">
+          {it.type && <IssueTypeBadge type={it.type} size="sm" iconOnly />}
+          <span className="min-w-0 truncate" data-testid={`issue-row-${it.number}-key`}>{projectKey}-{it.number}</span>
+        </span>
+      </td>
+      {/* pr-2 — 말줄임된 제목이 다음 칸(담당자 아바타 등)에 붙지 않게 간격을 둔다.
+          칸 폭은 표(table-fixed)가 남은 폭으로 정한다 — 폭을 주지 않은 제목 칸이 나머지를 가져간다(WP-1143, 이전엔 자동 레이아웃용 w-full max-w-0). */}
+      <td className="pr-2" data-testid={`issue-row-${it.number}-title-cell`}>
+        {/* @container — 레이블 노출을 뷰포트가 아니라 제목 칸 폭으로 정한다(에픽 패널을 열고 닫으면 같은 창에서도 칸 폭이 바뀐다, WP-505). */}
+        <div className="@container">
+          <div className="flex min-w-0 items-center gap-1.5 font-medium">
+            <IssueRowTitleLink issue={it} to={to} menuOpen={menuOpen} />
+            {/* 오른쪽 메타 묶음 — 레이블(최대 2 + N)·소속 칩을 제목과 한 줄에 둔다(WP-505, 아래 줄에 두면 행이 2줄).
+                레이블은 제목 칸 ≥40rem 일 때만 보이고, 그때 묶음은 줄지 않고 제목만 말줄임한다(함께 줄면 「A…」).
+                40rem = 6rem 레이블 둘 + N · 12rem 소속 칩 · 8rem 제목 하한 · 하위 배지가 넘치지 않는 폭. */}
+            {(shownParent || it.labels.length > 0) && (
+              <div
+                className={cn(
+                  'flex min-w-0 shrink items-center gap-1.5 @min-[40rem]:shrink-0',
+                  // 소속 칩이 없으면 레이블이 보일 때만 오른쪽으로 민다 — 숨겨진 레이블의 빈 묶음이 하위 진행률 배지를 끝으로 밀지 않게.
+                  shownParent ? 'ml-auto' : '@min-[40rem]:ml-auto',
+                  // 좁은 제목 칸의 소속 칩(WP-943) — 줄어든 칩은 몇 글자 조각으로만 보여 정보 없이 제목 폭만 먹었다.
+                  // 20rem 미만: 칩은 유형 아이콘만(부모 제목은 툴팁·sr-only), 묶음은 줄지 않는다(줄면 칩이 따라 줄어 아이콘마저 잘린다).
+                  // 14rem 미만: 묶음째 숨긴다(레이블은 이미 숨음) — 제목 하한 8rem + 아이콘 + 하위 배지(└ 12/34)가 칸을 넘친다.
+                  //   같은 14rem 을 제목 하한 해제(IssueRowTitleLink 의 Link)·스크린리더용 소속 글자(아래 span)도 쓴다 — 함께 바꾼다.
+                  shownParent && '@max-[20rem]:shrink-0 @max-[14rem]:hidden',
+                )}
+              >
+                <IssueLabelMeta labels={it.labels} testId={`issue-row-${it.number}-labels`} />
+                {shownParent && (
+                  <ParentChip
+                    projectKey={projectKey}
+                    parent={shownParent}
+                    issueNumber={it.number}
+                    titleClassName="@max-[20rem]:sr-only"
+                  />
+                )}
+              </div>
+            )}
+            {/* 칩을 숨긴 폭에서도 스크린리더에는 소속을 알린다. */}
+            {shownParent && (
+              <span className="sr-only @min-[14rem]:hidden">
+                소속 {projectKey}-{shownParent.number} {shownParent.title}
+              </span>
+            )}
+            {/* 하위를 가진 이슈엔 진행률(└ done/total)을 표시한다. 목록에서 SUBTASK 를 숨긴 부모는
+                이 배지로 하위 존재를 알리고, 에픽은 자식이 행으로 노출되므로 롤업 진행률로 읽힌다.
+                childCount 는 유형과 무관하게 활성 자식 전체를 세므로(보드 카드와 동일 기준) 둘 다 표시된다. */}
+            <ChildProgress
+              done={it.childDoneCount}
+              total={it.childCount}
+              testId={`issue-row-${it.number}-child-progress`}
+            />
+          </div>
+        </div>
+      </td>
+      {/* 제목 뒤 선택 열(담당자·마감·완료일 등) — 열 정의(issueListColumnDefs)가 정한다. 칸 폭은 헤더가 정한다. */}
+      {columns.right.map((c) => renderCell(c, it, projectKey))}
+      {/* ⋯ 메뉴(WP-273 시안 A) — 호버·포커스 때만 보인다. 행 클릭(이동)·드래그로 새지 않게 버튼이 이벤트를 막는다. */}
+      <td className="w-8 pr-1">
+        {onOpenMenu && <RowMenuButton issue={it} onOpenMenu={onOpenMenu} open={menuOpen} testId={`issue-row-${it.number}-menu`} />}
+      </td>
+    </>
+  );
+});
+
+// 선택 강조가 필요한 제목만 context 로 구독한다(WP-2072).
+function IssueRowTitleLink({ issue: it, to, menuOpen }: { issue: IssueResponse; to: string; menuOpen: boolean }) {
+  const selected = useContext(RowSelectedContext);
+  // 제목 = 실제 링크(키보드 포커스·스크린리더 접근점). 행 onClick 은 마우스 편의용.
+  // stopPropagation 으로 링크 클릭이 행 onClick 까지 버블해 history 가 이중 push 되는 것을 막는다.
+  return (
+    <Link
+      to={to}
+      onClick={(e) => e.stopPropagation()}
+      // min-w-[8rem] — 칩·레이블이 제목을 밀어내지 않게(WP-194). 칩을 숨기는 14rem 미만 칸에선 하한을 풀어 하위 배지가 칸 밖으로 넘치지 않게 한다(WP-943).
+      className={cn(
+        'min-w-[8rem] truncate rounded hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @max-[14rem]:min-w-0',
+        issueClosedTitleClass(it.status),
+        // 메뉴 배경(accent)·다중 선택 배경(primary/10) 위에서는 종료 제목도 전경색으로 읽히게 한다.
+        (menuOpen || selected) && 'text-foreground',
+        // 제목 링크에 밑줄이 생겨도 취소 삭선이 덮이지 않도록 두 장식을 함께 적용한다.
+        CLOSED_TITLE_HOVER_DECORATION,
+      )}
+    >
+      {it.title}
+    </Link>
+  );
+}
 
 /** 선택 열 셀 하나 — 클래스·툴팁·testid 는 열 정의에서, 내용은 정의의 셀 렌더러에서 온다. */
 function renderCell(def: IssueListColumnDef, issue: IssueResponse, projectKey: string) {

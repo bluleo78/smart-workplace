@@ -1,0 +1,140 @@
+// 이슈 정렬 메뉴 — modal 이 아니어야 열기 INP 가 낮다(WP-2072).
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+
+import { renderWithProviders } from '@/test/renderWithProviders';
+
+import { IssueSortMenu } from './IssueSortMenu';
+
+describe('IssueSortMenu', () => {
+  it('열려 있는 동안 body 를 잠그지 않는다(modal 아님 — WP-2072)', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<IssueSortMenu sort={null} onChange={vi.fn()} />);
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    expect(await screen.findByTestId('issue-sort-menu')).toBeInTheDocument();
+    expect(document.body.style.pointerEvents).not.toBe('none');
+  });
+
+  it('기준을 고르면 onChange 를 부르고 메뉴는 열린 채 남는다', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    renderWithProviders(<IssueSortMenu sort={null} onChange={onChange} />);
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    await user.click(await screen.findByTestId('issue-sort-key-dueDate'));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('issue-sort-menu')).toBeInTheDocument();
+  });
+
+  it('바깥을 눌러 닫으면 그 클릭은 아래 요소에 가지 않는다(modal 일 때와 같다)', async () => {
+    const user = userEvent.setup();
+    const onBehind = vi.fn();
+    renderWithProviders(
+      <>
+        <IssueSortMenu sort={null} onChange={vi.fn()} />
+        <button type="button" onClick={onBehind}>
+          뒤 단추
+        </button>
+      </>,
+    );
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    await screen.findByTestId('issue-sort-menu');
+    await user.click(screen.getByRole('button', { name: '뒤 단추', hidden: true }));
+    expect(onBehind).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('issue-sort-menu')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '뒤 단추' }));
+    expect(onBehind).toHaveBeenCalledTimes(1);
+  });
+
+  // 터치에서는 Radix 가 바깥 누름 처리를 document 버블 click 으로 미뤄, 그때는 아래 행의 onClick 이 이미 돌았다(리뷰 지적, WP-2072).
+  it('터치로 바깥을 탭해 닫아도 그 탭은 아래 요소에 가지 않는다', async () => {
+    const user = userEvent.setup();
+    const onBehind = vi.fn();
+    renderWithProviders(
+      <>
+        <IssueSortMenu sort={null} onChange={vi.fn()} />
+        <button type="button" onClick={onBehind}>
+          뒤 단추
+        </button>
+      </>,
+    );
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    await screen.findByTestId('issue-sort-menu');
+    await user.pointer({ keys: '[TouchA]', target: screen.getByRole('button', { name: '뒤 단추', hidden: true }) });
+    expect(onBehind).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('issue-sort-menu')).not.toBeInTheDocument();
+    await user.pointer({ keys: '[TouchA]', target: screen.getByRole('button', { name: '뒤 단추' }) });
+    expect(onBehind).toHaveBeenCalledTimes(1);
+  });
+
+  it('바깥 누름은 아래 요소의 pointerdown(행 끌기·길게 누르기)에도 가지 않는다', async () => {
+    const user = userEvent.setup();
+    const onBehindDown = vi.fn();
+    renderWithProviders(
+      <>
+        <IssueSortMenu sort={null} onChange={vi.fn()} />
+        <button type="button" onPointerDown={onBehindDown}>
+          뒤 단추
+        </button>
+      </>,
+    );
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    await screen.findByTestId('issue-sort-menu');
+    await user.pointer({ keys: '[MouseLeft]', target: screen.getByRole('button', { name: '뒤 단추', hidden: true }) });
+    expect(onBehindDown).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('issue-sort-menu')).not.toBeInTheDocument();
+  });
+
+  it('열린 메뉴 안을 탭하면 항목이 골라지고 메뉴는 그대로다(터치)', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    renderWithProviders(<IssueSortMenu sort={null} onChange={onChange} />);
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    await user.pointer({ keys: '[TouchA]', target: await screen.findByTestId('issue-sort-key-dueDate') });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('issue-sort-menu')).toBeInTheDocument();
+  });
+
+  it('Esc 로 닫으면 포커스는 정렬 칩으로 돌아간다(키보드 사용자 — 바깥의 포커스 받는 곳을 누를 때만 막는다)', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<IssueSortMenu sort={null} onChange={vi.fn()} />);
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    await screen.findByTestId('issue-sort-menu');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getByTestId('issue-sort-chip')).toHaveFocus());
+  });
+
+  // modal 일 때는 body pointer-events 가 막던 것 — 바깥 우클릭이 행의 우클릭 메뉴를 함께 열면 안 된다(리뷰 지적 2회차).
+  it('메뉴를 연 채 바깥을 우클릭하면 메뉴만 닫히고 아래 요소의 contextmenu 는 불리지 않는다', async () => {
+    const user = userEvent.setup();
+    const onBehindMenu = vi.fn();
+    renderWithProviders(
+      <>
+        <IssueSortMenu sort={null} onChange={vi.fn()} />
+        <div onContextMenu={onBehindMenu}>뒤 행</div>
+      </>,
+    );
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    await screen.findByTestId('issue-sort-menu');
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByText('뒤 행') });
+    expect(onBehindMenu).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('issue-sort-menu')).not.toBeInTheDocument();
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByText('뒤 행') });
+    expect(onBehindMenu).toHaveBeenCalledTimes(1);
+  });
+
+  // 포커스 받지 못하는 빈 곳을 눌러 닫으면 칩으로 돌아간다 — 막으면 body 로 떨어져 키보드 자리를 잃는다(자체 리뷰).
+  it('빈 곳을 눌러 닫으면 포커스는 정렬 칩으로 돌아간다', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <IssueSortMenu sort={null} onChange={vi.fn()} />
+        <div>빈 곳</div>
+      </>,
+    );
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    await screen.findByTestId('issue-sort-menu');
+    await user.click(screen.getByText('빈 곳'));
+    await waitFor(() => expect(screen.getByTestId('issue-sort-chip')).toHaveFocus());
+  });
+});
