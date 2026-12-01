@@ -36,6 +36,10 @@ storage:
 
 api:
   corsAllowedOrigins: "https://genia-works.iacloud.kr,https://genia-works-admin.192.168.100.72.nip.io"
+  # 2026-12-01: 홈 우선순위 분류가 출력이 긴 사용자(1,100~1,450토큰)에서 mimo 가 느려지면 120초를 넘겨 실패(3일 145건) —
+  # 근본 대응(WP-2233 출력 줄이기, WP-2234 같은 입력 반복 호출 줄이기) 전까지 응급으로 180초.
+  aiTimeouts:
+    HOME_PRIORITY_CLASSIFY: 180s
 
 config:
   # 두 Entra 앱(메일 m365ClientId, SSO ssoM365ClientId)의 redirect URI 에 동일하게 등록돼 있어야 한다.
