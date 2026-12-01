@@ -104,3 +104,39 @@ describe('parsePriorityClassifyJson — 이어 붙은 출력 (WP-2105)', () => {
     expect(parsePriorityClassifyJson(o).results[0].reason).toBe('가\n나');
   });
 });
+
+describe('reason 길이 (WP-2233)', () => {
+  // 모델 출력 한 줄의 reason 만 바꿔 파싱한 결과를 돌려준다.
+  const parsedReason = (reason: string) =>
+    parsePriorityClassifyJson(
+      JSON.stringify({
+        results: [{ sourceType: 'ISSUE_DUE', sourceId: '1', importanceScore: 1, urgencyScore: 1, reason }],
+      }),
+    ).results[0].reason
+
+  it('(a) 파싱 시 긴 reason 은 30자 + 말줄임표로 자른다', () => {
+    expect(parsedReason('가'.repeat(200))).toBe('가'.repeat(30) + '…')
+  })
+
+  it('(b) 공백을 다듬고 30자 이하·빈 값은 그대로 둔다', () => {
+    expect(parsedReason('  ' + 'a'.repeat(30) + '\n')).toBe('a'.repeat(30))
+    expect(parsedReason('')).toBe('')
+    expect(parsedReason('내일 마감')).toBe('내일 마감')
+  })
+
+  it('(c) 서로게이트 쌍(이모지)을 쪼개지 않는다', () => {
+    // 이모지 하나가 UTF-16 2칸이라 30칸 상한에서는 15개가 남는다(반쪽 글자 없이).
+    expect(parsedReason('😀'.repeat(31))).toBe('😀'.repeat(15) + '…')
+  })
+
+  it('(d) 프롬프트가 20자 이내 짧은 구절을 요구하고 예전 「한 줄 근거」 문구는 없다', async () => {
+    vi.mocked(messagingAi.runText).mockResolvedValue('{"results":[]}')
+    await runHomePriorityClassify(
+      { ...baseInput, items: [{ sourceType: 'ISSUE_DUE', sourceId: '1', title: 'A', context: '' }] },
+      mockDeps,
+    )
+    const systemPrompt = vi.mocked(messagingAi.runText).mock.calls.at(-1)![0]
+    expect(systemPrompt).toContain('20자 이내')
+    expect(systemPrompt).not.toContain('한 줄 근거')
+  })
+})
