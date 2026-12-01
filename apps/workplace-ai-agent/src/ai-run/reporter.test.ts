@@ -78,26 +78,106 @@ describe('AiRunReporter', () => {
     r.stop();
   });
 
-  it('send 가 reject 해도 throw 하지 않고 그 묶음은 버린다', async () => {
+  it('send 가 한 번 실패하면 retryDelayMs 뒤 같은 묶음을 한 번 더 보낸다 (WP-2235)', async () => {
+    const log = vi.fn();
+    const send = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({});
+    const r = new AiRunReporter({ send, log });
+    r.enqueue(rec(1));
+    r.enqueue(rec(2));
+    const p = r.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(500);
+    await p;
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][0].map((x: AiRunRecord) => x.runId)).toEqual(['r-1', 'r-2']);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('send 가 두 번 다 reject 해도 throw 하지 않고 그 묶음은 버리며 run_id 를 남긴다', async () => {
     const log = vi.fn();
     const send = vi.fn().mockRejectedValue(new Error('boom'));
     const r = new AiRunReporter({ send, log });
     r.enqueue(rec(1));
-    await expect(r.flush()).resolves.toBeUndefined();
+    r.enqueue(rec(2));
+    const p = r.flush();
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(p).resolves.toBeUndefined();
+    expect(send).toHaveBeenCalledTimes(2);
     expect(r.size).toBe(0);
     expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toContain('run_id: r-1, r-2');
   });
 
-  it('send 가 동기 throw 해도 flush 는 throw 하지 않는다', async () => {
+  /** axios 오류 흉내 — isAxiosError 플래그와 response.status 만 갖춘다. */
+  function httpError(status: number | undefined, message: string): Error {
+    return Object.assign(new Error(message), { isAxiosError: true, response: status === undefined ? undefined : { status } });
+  }
+
+  it.each([400, 401, 403, 404])('HTTP %i 는 다시 보내도 똑같이 실패하므로 재시도 없이 바로 버리고 run_id 를 남긴다 (WP-2235)', async (status) => {
     const log = vi.fn();
-    const r = new AiRunReporter({
-      send: () => {
-        throw new Error('sync');
-      },
-      log,
-    });
+    const send = vi.fn().mockRejectedValue(httpError(status, 'client-err'));
+    const r = new AiRunReporter({ send, log });
     r.enqueue(rec(1));
-    await expect(r.flush()).resolves.toBeUndefined();
+    const p = r.flush();
+    await vi.advanceTimersByTimeAsync(500);
+    await p;
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(r.size).toBe(0);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toContain('run_id: r-1');
+  });
+
+  it.each([500, 502, 503, 429, undefined])('HTTP 상태 %s 는 일시 오류로 보고 한 번 재시도한다 (WP-2235)', async (status) => {
+    const log = vi.fn();
+    const send = vi.fn().mockRejectedValueOnce(httpError(status, 'transient')).mockResolvedValueOnce({});
+    const r = new AiRunReporter({ send, log });
+    r.enqueue(rec(1));
+    const p = r.flush();
+    await vi.advanceTimersByTimeAsync(500);
+    await p;
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('두 번 다 실패하면 경고에 첫 오류와 재시도 오류를 모두 적는다 (WP-2235)', async () => {
+    const log = vi.fn();
+    const send = vi.fn().mockRejectedValueOnce(httpError(503, 'first-fail')).mockRejectedValueOnce(httpError(500, 'second-fail'));
+    const r = new AiRunReporter({ send, log });
+    r.enqueue(rec(1));
+    const p = r.flush();
+    await vi.advanceTimersByTimeAsync(500);
+    await p;
+    const m = log.mock.calls[0][0] as string;
+    expect(m).toContain('첫 시도: first-fail');
+    expect(m).toContain('재시도: second-fail');
+  });
+
+  it('버린 묶음의 run_id 는 50개까지만 적고 나머지 수를 붙인다', async () => {
+    const log = vi.fn();
+    const send = vi.fn().mockRejectedValue(new Error('boom'));
+    const r = new AiRunReporter({ send, log, batchSize: 100_000 });
+    for (let i = 0; i < 60; i++) r.enqueue(rec(i));
+    const p = r.flush();
+    await vi.advanceTimersByTimeAsync(500);
+    await p;
+    const m = log.mock.calls[0][0] as string;
+    expect(m).toContain('r-49');
+    expect(m).not.toContain('r-50');
+    expect(m).toContain('외 10건');
+  });
+
+  it('send 가 동기 throw 해도 flush 는 throw 하지 않고 재시도 2회 뒤 버린다', async () => {
+    const log = vi.fn();
+    const send = vi.fn(() => {
+      throw new Error('sync');
+    });
+    const r = new AiRunReporter({ send, log });
+    r.enqueue(rec(1));
+    const p = r.flush();
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(p).resolves.toBeUndefined();
+    expect(send).toHaveBeenCalledTimes(2);
     expect(log).toHaveBeenCalledTimes(1);
   });
 
@@ -148,7 +228,9 @@ describe('AiRunReporter', () => {
       },
     });
     r.enqueue(rec(1));
-    await expect(r.flush()).resolves.toBeUndefined();
+    const p = r.flush();
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(p).resolves.toBeUndefined();
   });
 
   it('진행 중 flush 가 있으면 batchSize 에 닿아도 새 flush 를 또 걸지 않는다', async () => {

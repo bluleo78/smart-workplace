@@ -34,6 +34,11 @@ export interface ShutdownDeps {
   drainTimeoutMs: number;
   /** 대기가 끝난 뒤 실행할 정리(opencode 서버·자식 프로세스 종료). */
   cleanup: () => void | Promise<void>;
+  /**
+   * WP-2235: 대기 상한에 걸렸을 때 cleanup 전에 한 번 부른다 — 버려질 실행의 열린 처리 기록을 shutdown 으로 닫아
+   * cleanup 의 flush 가 함께 내보내게 한다. throw·reject 해도 종료는 막지 않는다.
+   */
+  onDrainTimeout?: () => void | Promise<void>;
   exit: (code: number) => void;
   log?: (msg: string) => void;
 }
@@ -58,6 +63,14 @@ export async function gracefulShutdown(deps: ShutdownDeps): Promise<void> {
     log(`[ai-agent] 종료 대기 상한 도달 — 남은 백그라운드 실행 ${inflightCount()}건을 버리고 종료`);
   } else {
     log('[ai-agent] 진행 중 작업 완료 — 종료');
+  }
+  if (hitLimit && deps.onDrainTimeout) {
+    // WP-2235: 훅 실패가 cleanup·exit 를 막으면 파드가 SIGKILL 까지 매달리므로 로그만 남기고 진행한다.
+    try {
+      await deps.onDrainTimeout();
+    } catch (err) {
+      log(`[ai-agent] onDrainTimeout 실패 — 무시하고 종료 진행: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
   // WP-1828: cleanup 이 async(기록 flush 등)일 수 있어 끝날 때까지 기다린 뒤 exit 한다.
   await deps.cleanup();

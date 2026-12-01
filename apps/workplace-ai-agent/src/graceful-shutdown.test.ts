@@ -108,6 +108,56 @@ describe('gracefulShutdown', () => {
     job.resolve();
   });
 
+  // WP-2235: 상한에 걸리면 열린 처리 기록을 cleanup(flush) 전에 닫을 수 있게 훅을 부른다.
+  it('대기 상한에 걸리면 cleanup 전에 onDrainTimeout 을 부른다', async () => {
+    const { server } = await startServer();
+    const job = deferred();
+    trackInflight(job.promise);
+    const order: string[] = [];
+    await gracefulShutdown({
+      server,
+      drainTimeoutMs: 50,
+      onDrainTimeout: () => {
+        order.push('onDrainTimeout');
+      },
+      cleanup: () => {
+        order.push('cleanup');
+      },
+      exit: (code) => {
+        order.push(`exit:${code}`);
+      },
+      log: () => {},
+    });
+    expect(order).toEqual(['onDrainTimeout', 'cleanup', 'exit:1']);
+    job.resolve();
+  });
+
+  it('상한에 걸리지 않으면 onDrainTimeout 을 부르지 않는다', async () => {
+    const { server } = await startServer();
+    const onDrainTimeout = vi.fn();
+    const exit = vi.fn();
+    await gracefulShutdown({ server, drainTimeoutMs: 5_000, onDrainTimeout, cleanup: () => {}, exit, log: () => {} });
+    expect(onDrainTimeout).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it.each([
+    ['throw', () => { throw new Error('boom'); }],
+    ['reject', () => Promise.reject(new Error('boom'))],
+  ])('onDrainTimeout 이 %s 해도 cleanup·exit 는 진행된다', async (_name, hook) => {
+    const { server } = await startServer();
+    const job = deferred();
+    trackInflight(job.promise);
+    const cleanup = vi.fn();
+    const exit = vi.fn();
+    const logs: string[] = [];
+    await gracefulShutdown({ server, drainTimeoutMs: 50, onDrainTimeout: hook, cleanup, exit, log: (m) => logs.push(m) });
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(logs.some((m) => m.includes('onDrainTimeout'))).toBe(true);
+    job.resolve();
+  });
+
   it('trackInflight 는 받은 promise 를 그대로 돌려주고, 실패해도 대기 목록에서 빠진다', async () => {
     const failing = Promise.reject(new Error('boom'));
     const tracked = trackInflight(failing);

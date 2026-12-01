@@ -20,6 +20,7 @@ export const AI_RUN_REASON_LABELS: Record<string, string> = {
   stream_error: '스트림 오류',
   handler_error: '처리 오류',
   failed: '실패',
+  shutdown: '배포로 중단', // WP-2235 — AI 서버 배포(종료 대기 상한)로 끊긴 처리
 }
 
 /** AI 서버가 돌려준 HTTP 상태 사유(http_502 등) — 숫자를 뽑아 「AI 서버 오류(502)」 로 쓴다. */

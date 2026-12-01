@@ -1,6 +1,10 @@
 // AI 처리 기록 묶음 전송기 (WP-1828).
 // 범위가 만든 레코드를 메모리 버퍼에 모아 100건 또는 2초마다 API 로 묶어 보낸다. 기록은 부가 기능이라
 // 전송 실패·버퍼 초과가 응답 경로를 절대 막거나 깨뜨리지 않게, 모든 오류를 안에서 삼키고 로그만 남긴다.
+// 전송이 실패하면 잠시(retryDelayMs) 뒤 같은 묶음을 한 번만 더 보내고, 또 실패하면 버리되 run_id 를 로그에 남긴다(WP-2235).
+// API upsert 가 (tenant_id, run_id) 로 합치므로 같은 묶음을 다시 보내도 중복되지 않아 재시도가 안전하다.
+import axios from 'axios';
+
 import { errorMessage } from './scope.js';
 import type { AiRunRecord, AiRunSink } from './types.js';
 
@@ -15,8 +19,26 @@ export interface AiRunReporterOptions {
   maxPerRequest?: number;
   /** 주기 비우기 간격(ms). 기본 2000. */
   intervalMs?: number;
+  /** 전송 실패(5xx·429·네트워크 오류만 — 4xx 는 재시도 없이 바로 버린다) 뒤 한 번 더 보내기 전 대기(ms). 기본 500. 연결 거부·5xx 처럼 빨리 실패하면 종료 때 flush 상한(5초) 안에 재시도까지 들지만, API 가 응답하지 않아 요청 타임아웃(10초)까지 매달리면 재시도 전에 상한이 끝난다. */
+  retryDelayMs?: number;
   /** 경고 로그 — 기본 console.warn. */
   log?: (m: string) => void;
+}
+
+/** 버린 묶음 경고에 적는 run_id 최대 개수 — 로그 한 줄이 너무 길어지지 않게. */
+const MAX_LOGGED_RUN_IDS = 50;
+
+/** 오류의 HTTP 상태 — axios 응답 오류가 아니거나(네트워크 오류·타임아웃 등) 응답이 없으면 undefined. */
+function httpStatusOf(e: unknown): number | undefined {
+  return axios.isAxiosError(e) ? e.response?.status : undefined;
+}
+
+/**
+ * 다시 보낼 가치가 있는 오류(HTTP 상태, 응답 없으면 undefined)인가 (WP-2235). 4xx(400 검증·401/403 인증 등)는 같은 묶음을 다시 보내도 똑같이 실패하므로 제외하고,
+ * 응답이 없는 오류(네트워크·타임아웃)와 5xx·429 처럼 잠시 뒤 나을 수 있는 오류만 재시도한다.
+ */
+function isRetryable(status: number | undefined): boolean {
+  return status === undefined || status >= 500 || status === 429;
 }
 
 export class AiRunReporter implements AiRunSink {
@@ -32,6 +54,7 @@ export class AiRunReporter implements AiRunSink {
   private readonly batchSize: number;
   private readonly maxPerRequest: number;
   private readonly intervalMs: number;
+  private readonly retryDelayMs: number;
   private readonly log: (m: string) => void;
 
   constructor(opts: AiRunReporterOptions) {
@@ -40,6 +63,7 @@ export class AiRunReporter implements AiRunSink {
     this.batchSize = opts.batchSize ?? 100;
     this.maxPerRequest = opts.maxPerRequest ?? 500;
     this.intervalMs = opts.intervalMs ?? 2000;
+    this.retryDelayMs = opts.retryDelayMs ?? 500;
     this.log = opts.log ?? ((m) => console.warn(m));
   }
 
@@ -97,12 +121,49 @@ export class AiRunReporter implements AiRunSink {
     while (this.buffer.length > 0) {
       const batch = this.buffer.splice(0, this.maxPerRequest);
       try {
-        await this.send(batch);
+        await this.sendWithRetry(batch);
       } catch (e) {
-        // 재시도 없이 그 묶음을 버린다 — 실패 묶음당 한 번만 알린다.
-        this.warn(`[ai-run] 기록 ${batch.length}건 전송 실패, 버림: ${errorMessage(e)}`);
+        // sendWithRetry 가 버림 사유를 메시지에 담아 던진다 — 묶음을 버리고 run_id 를 남긴다.
+        this.warnDropped(batch, errorMessage(e));
       }
     }
+  }
+
+  /**
+   * 한 묶음을 보낸다 — 성공하면 끝, 4xx 는 재시도 없이, 일시 오류(배포 중 API 재기동 등)는 retryDelayMs 뒤 한 번 더 보낸다.
+   * upsert 가 합치므로 중복 전송이 안전하다. 끝내 실패하면 경고에 쓸 사유(두 오류 포함)를 메시지로 담아 던진다.
+   */
+  private async sendWithRetry(batch: AiRunRecord[]): Promise<void> {
+    try {
+      await this.send(batch);
+      return;
+    } catch (first) {
+      const status = httpStatusOf(first);
+      if (!isRetryable(status)) {
+        throw new Error(`재시도 없이(HTTP ${status}): ${errorMessage(first)}`);
+      }
+      await this.sleep(this.retryDelayMs);
+      try {
+        await this.send(batch);
+      } catch (retry) {
+        // 첫 오류가 사라지지 않게 두 오류를 함께 남긴다.
+        throw new Error(`재시도 1회 뒤: 첫 시도: ${errorMessage(first)}, 재시도: ${errorMessage(retry)}`);
+      }
+    }
+  }
+
+  /** 버린 묶음 경고 — 나중에 추적할 수 있게 run_id 를 최대 50개까지 남긴다. */
+  private warnDropped(batch: AiRunRecord[], why: string): void {
+    const ids = batch.slice(0, MAX_LOGGED_RUN_IDS).map((x) => x.runId).join(', ');
+    const rest = batch.length - MAX_LOGGED_RUN_IDS;
+    this.warn(`[ai-run] 기록 ${batch.length}건 전송 실패(${why}), 버림 — run_id: ${ids}${rest > 0 ? ` 외 ${rest}건` : ''}`);
+  }
+
+  /** 재시도 대기 — 타이머를 unref 해 종료를 막지 않는다. */
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      setTimeout(resolve, ms).unref();
+    });
   }
 
   /** 주기 비우기를 시작한다. unref 해 이 타이머가 프로세스 종료를 막지 않게 한다. */
