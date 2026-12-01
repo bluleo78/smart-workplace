@@ -11,6 +11,14 @@ import { describeApiError, parseIssueKey } from './parse.js';
 import { type AssigneeResolverClient, resolveAssigneeIds } from './resolve.js';
 import { questionOptionsInput, stagedFileIdsInput } from './schemas.js';
 import { nullAsOmitted } from './tool-definitions.js';
+import {
+  applyWorkflowEdits,
+  countWorkflowNodes,
+  outlineWorkflow,
+  readWorkflowPath,
+  type WorkflowEditChange,
+  workflowEditInput,
+} from './workflow-yaml-edits.js';
 import type {
   IssueWorkflowViewRow,
   MemberToolClient,
@@ -43,11 +51,29 @@ export const moveIssueWorkflowInput = z.object({
   fileIds: nullAsOmitted(stagedFileIdsInput),
   options: nullAsOmitted(questionOptionsInput),
 });
+/**
+ * outline·path 는 한 워크플로우의 부분 읽기라 name 이 있어야 하고, 둘을 함께 주면 어느 응답인지 모호해 거절한다(WP-2232).
+ * outline 은 true 일 때만 「준 것」으로 본다 — outline:false 와 path 를 함께 보내는 것은 path 읽기로 받는다.
+ * 최상위는 z.object 여야 하므로(서버 레이어가 shape 를 쓴다) superRefine 으로 건다. 핸들러가 parse 로 검사한다.
+ */
+const outlineOrPath = (v: { name?: string | null; outline?: boolean | null; path?: string | null }, ctx: z.RefinementCtx): void => {
+  const outline = v.outline === true;
+  const path = v.path != null;
+  if (outline && path) {
+    ctx.addIssue({ code: 'custom', message: 'outline 과 path 는 함께 줄 수 없습니다 — 둘 중 하나만 주세요.' });
+  } else if ((outline || path) && v.name == null) {
+    ctx.addIssue({ code: 'custom', message: 'outline·path 는 name(워크플로우 이름)과 함께 주세요.' });
+  }
+};
 export const getWorkflowInput = z.object({
   projectKey: z.string().min(1),
   // 생략하면 목록, 주면 그 워크플로우 한 건(초안 YAML·문제·게시본).
   name: nullAsOmitted(z.string().trim().min(1)),
-});
+  // true 면 초안 YAML 대신 구역·노드별 줄 범위만(WP-2232 — 큰 초안 전체를 읽지 않게).
+  outline: nullAsOmitted(z.boolean()),
+  // `구역[.key[.칸]]` 블록 원문만 읽는다(WP-2232).
+  path: nullAsOmitted(z.string().min(1)),
+}).superRefine(outlineOrPath);
 export const validateWorkflowInput = z.object({
   projectKey: z.string().min(1),
   // 워크플로우 이름(선택) — 이미 있는 워크플로우를 검사하면 꼭 넘긴다(도구 설명이 알린다). 그래야 게시본이 연결한 라벨 ID 로 검사한다.
@@ -55,14 +81,48 @@ export const validateWorkflowInput = z.object({
   name: nullAsOmitted(z.string().trim().min(1)),
   yaml: z.string(),
 });
+/** 객체의 null 칸을 뺀다 — AI 클라이언트는 쓰지 않는 칸을 null 로 채워 보내기도 해서, edit 항목의 null 을 「생략」으로 받는다(nullAsOmitted 관례). */
+function dropNullFields(v: unknown): unknown {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+  return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null));
+}
+
+/**
+ * edits 항목 — Task 1 의 workflowEditInput 앞에서 null 칸을 걷어낸다. preprocess 는 입력 JSON Schema 에 안쪽 객체를 그대로 보여 주므로
+ * 칸마다 nullish 를 다는 것(중첩 칸은 null 갈래가 지워지지 않아 정의 토큰이 는다)보다 싸다.
+ */
+const workflowEditItem = z.preprocess(dropNullFields, workflowEditInput);
+
+/**
+ * yaml·edits 둘 중 정확히 하나만 받고, edits 는 본 초안 시각(expectedDraftUpdatedAt)이 반드시 있어야 한다(WP-2232) —
+ * edits 는 읽은 초안 위에서 위치를 찾으므로 그사이 바뀐 초안에 끼우면 엉뚱한 자리를 고친다.
+ * 모양은 main 의 WP-2228 yamlOrFileId 와 같게 둔다(머지 때 fileId 를 이 검사에 더한다).
+ */
+const yamlOrEdits = (
+  v: { yaml?: string | null; edits?: unknown[] | null; expectedDraftUpdatedAt?: string | null },
+  ctx: z.RefinementCtx,
+): void => {
+  if (v.yaml != null && v.edits != null) {
+    ctx.addIssue({ code: 'custom', message: 'yaml 과 edits 는 함께 줄 수 없습니다 — 둘 중 하나만 주세요.' });
+  } else if (v.yaml == null && v.edits == null) {
+    ctx.addIssue({ code: 'custom', message: 'yaml(전체 교체) 또는 edits(부분 수정) 중 하나가 필요합니다.' });
+  } else if (v.edits != null && v.expectedDraftUpdatedAt == null) {
+    ctx.addIssue({ code: 'custom', message: 'edits 에는 expectedDraftUpdatedAt(get_workflow 의 draftUpdatedAt)이 필요합니다.' });
+  }
+};
 export const updateWorkflowInput = z.object({
   projectKey: z.string().min(1),
   name: z.string().trim().min(1),
-  yaml: z.string(),
+  // 전체 교체 — 일부만 보내면 나머지가 지워진다.
+  yaml: nullAsOmitted(z.string()),
+  // 부분 수정(WP-2232) — 차례로 적용하고 하나라도 실패하면 아무것도 저장하지 않는다.
+  edits: nullAsOmitted(z.array(workflowEditItem).min(1).max(20)),
+  // yaml 저장으로 노드가 절반 이하로 줄어도 저장한다(WP-2232 — 조각만 보내 노드가 사라지는 사고를 막는 검사를 끈다).
+  confirmShrink: nullAsOmitted(z.boolean()),
   publish: nullAsOmitted(z.boolean()),
   // get_workflow 가 준 draftUpdatedAt — 주면 그사이 남이 초안을 바꿨을 때 서버가 409 WORKFLOW_DRAFT_CONFLICT 로 덮어쓰기를 막는다.
   expectedDraftUpdatedAt: nullAsOmitted(z.string().min(1)),
-});
+}).superRefine(yamlOrEdits);
 
 /** 질문 결과 이름 — 서버가 이 결과의 의견을 이슈 챗 질문으로 올린다(WP-2093). */
 const ASK_OUTCOME = 'ask';
@@ -313,6 +373,36 @@ async function saveOrCreate(
   return { id: created.id, created: true, problems: created.draftProblems ?? [], draftUpdatedAt: created.draftUpdatedAt };
 }
 
+/**
+ * 두 초안 시각이 같은 순간인지 — 표기가 달라도(`.000Z` 유무) Date.parse 가 같으면 같다고 본다(WP-2232).
+ * 둘 중 하나라도 시각으로 읽히지 않으면 문자열이 같을 때만 같다(NaN 끼리는 같지 않으므로).
+ */
+function sameInstant(a: string, b: string): boolean {
+  if (a === b) return true;
+  const x = Date.parse(a);
+  const y = Date.parse(b);
+  return Number.isFinite(x) && x === y;
+}
+
+/**
+ * yaml 저장이 기존 초안의 노드를 절반 이하로 줄이면 거절한다(WP-2232) — 노드 하나만 고치려고 조각을 yaml 로 보내면 나머지가 지워진다.
+ * 기존 초안이 파싱되고 nodes 가 맵이며 노드가 2개 이상일 때만 비교한다. 새 yaml 이 파싱되지 않으면 검사하지 않는다. 파싱되는데 nodes 맵이 없으면(조각) 0개로 본다 —
+ * `develop:\n  type: …` 처럼 nodes 없이 노드 하나만 보낸 경우가 바로 막으려는 사고라서다(내가 정함).
+ */
+function assertNoShrink(oldYaml: string, newYaml: string): void {
+  const before = countWorkflowNodes(oldYaml);
+  if (before == null || before < 2) return;
+  const counted = countWorkflowNodes(newYaml);
+  // 문법 오류가 남은 yaml 은 노드를 셀 수 없을 뿐 줄어든 것이 아니다 — 검사하지 않고 저장해 서버 문제 줄로 알린다(/code-review 후속).
+  if (counted === undefined) return;
+  const after = counted ?? 0;
+  if (after * 2 <= before) {
+    throw new Error(
+      `노드 ${before}개 → ${after}개 — 일부만 고치려면 edits, 정말 줄이려면 confirmShrink: true. 저장하지 않았습니다`,
+    );
+  }
+}
+
 /** 정의를 읽고 쓰는 도구가 같은 라벨 시작 조건 문법을 안내한다. */
 const START_LABEL_HELP = 'Start issueLabel = existing project label.';
 
@@ -403,10 +493,11 @@ export function buildWorkflowTools(
       kind: 'read',
       description:
         'Project workflows (rows flag start triggers); with name: draft YAML, problems, published YAML if different. ' +
-        'YAML `name` optional, ignored; triggers: no key = defaults, [] = never starts; `on: schedule` = KST daily/weekly creates an issue then starts. ' + START_LABEL_HELP,
+        'YAML `name` optional, ignored; triggers: no key = defaults, [] = never starts; `on: schedule` = KST daily/weekly creates an issue then starts. ' +
+        "outline: true = line ranges per section/node; path 'nodes.x[.field]' = that block only (with name). " + START_LABEL_HELP,
       inputSchema: getWorkflowInput,
       async handler(args) {
-        const { projectKey, name } = getWorkflowInput.parse(args);
+        const { projectKey, name, outline, path } = getWorkflowInput.parse(args);
         const rows = await client.listWorkflows(projectKey);
         if (!name) {
           return JSON.stringify({
@@ -419,6 +510,15 @@ export function buildWorkflowTools(
         }
         const summary = pickWorkflow(rows, name);
         const d = await client.getWorkflow(summary.id);
+        // 부분 읽기(WP-2232) — 초안 전체·게시본 대신 줄 범위(outline) 또는 블록 원문(path)과, edits 에 되보낼 draftUpdatedAt 만 싣는다.
+        // 파싱 실패·없는 path 오류(형제 key 목록 포함)는 모듈이 던진 그대로 둔다.
+        if (outline === true) {
+          const lines = outlineWorkflow(d.draftYaml).map((e) => `${e.path} ${e.startLine}–${e.endLine}`);
+          return JSON.stringify({ name: d.name, draftUpdatedAt: d.draftUpdatedAt, outline: lines });
+        }
+        if (path != null) {
+          return JSON.stringify({ name: d.name, draftUpdatedAt: d.draftUpdatedAt, ...readWorkflowPath(d.draftYaml, path) });
+        }
         const active = d.activeVersion;
         // 게시본은 상세의 activeVersion.no 로 읽어 상세 draftYaml 과 다를 때만 싣는다 — 목록 값(activeVersionNo·draftChanged)은
         // 그사이 게시·초안 저장으로 낡을 수 있어 쓰지 않는다. 번호가 상세에 있어 두 호출은 차례로 한다.
@@ -465,21 +565,48 @@ export function buildWorkflowTools(
       // 초안을 덮어쓰지만 게시본·지난 버전은 남아 되돌릴 수 있어 destructive 는 아니다.
       hints: { destructive: false, idempotent: false },
       description:
-        'Saves workflow YAML as draft by name; creates it if the name is new (not with expectedDraftUpdatedAt). publish: true publishes unless errors; ' +
-        "publishing needs manage permission. expectedDraftUpdatedAt (get_workflow's draftUpdatedAt) avoids overwriting edits. " +
-        "YAML `name` is optional, ignored; the workflow name is its identity. " + START_LABEL_HELP,
+        'Saves workflow draft by name. yaml = whole replace (partial yaml deletes the rest); to change part use edits (atomic):\n' +
+        '- set path yaml: replace key, or add (after: sibling)\n' +
+        '- remove path\n' +
+        '- replace oldString newString: 1 match unless replaceAll; path narrows\n' +
+        "edits need expectedDraftUpdatedAt (from get_workflow; also guards yaml). yaml halving nodes needs confirmShrink: true. " +
+        'New name creates it (yaml only). publish: true publishes unless errors; needs manage permission. ' +
+        'YAML `name` optional, ignored. ' + START_LABEL_HELP,
       inputSchema: updateWorkflowInput,
       async handler(args) {
-        const { projectKey, name, yaml, publish, expectedDraftUpdatedAt } = updateWorkflowInput.parse(args);
+        const { projectKey, name, yaml, edits, confirmShrink, publish, expectedDraftUpdatedAt } = updateWorkflowInput.parse(args);
         const rows = await client.listWorkflows(projectKey);
         const found = findWorkflowByName(rows, name);
         if (found === 'ambiguous') throw ambiguousNameError(rows, name);
         // 본 초안 시각을 줬다는 것은 있는 초안을 고친다는 뜻이다 — 이름을 못 찾았는데 새로 만들면 오타 난 이름으로 워크플로우가 하나 더 생긴다.
+        // edits 는 스키마가 expectedDraftUpdatedAt 을 요구하므로 여기서 「이미 있는 이름」도 함께 보장된다.
         if (found === null && expectedDraftUpdatedAt != null) {
           throw new Error(`이름 ${name} 의 워크플로우가 없습니다 — get_workflow 로 이름을 확인하세요 (있는 것: ${namesOf(rows)})`);
         }
-        const { id, created, problems, draftUpdatedAt } = await saveOrCreate(client, found, projectKey, name, yaml, expectedDraftUpdatedAt ?? undefined);
-        const base = { saved: true, created };
+        let saved: { id: number; created: boolean; problems: WorkflowProblemRow[]; draftUpdatedAt: string };
+        let changed: WorkflowEditChange[] | undefined;
+        if (edits != null && found) {
+          // 부분 수정(WP-2232) — 지금 초안을 읽어, 본 시각과 같을 때만 그 위에 edits 를 끼운다(다르면 엉뚱한 자리를 고치므로 서버까지 가지 않는다).
+          const d = await client.getWorkflow(found.id);
+          if (!sameInstant(d.draftUpdatedAt, expectedDraftUpdatedAt!)) {
+            throw new Error(
+              `그사이 초안이 바뀌었습니다(지금 ${d.draftUpdatedAt}) — get_workflow 로 다시 읽으세요 — 아무것도 저장하지 않았습니다`,
+            );
+          }
+          // 하나라도 실패하면 `failedEdit <i>: … — 아무것도 저장하지 않았습니다` 를 그대로 던진다(원자성).
+          const applied = applyWorkflowEdits(d.draftYaml, edits);
+          changed = applied.changed;
+          // 서버 409 검사에는 방금 확인한 서버 표기 그대로를 넘긴다 — 같은 순간이어도 문자열 비교를 하는 서버면 표기 차이로 거절될 수 있어서(내가 정함).
+          saved = await saveOrCreate(client, found, projectKey, name, applied.yaml, d.draftUpdatedAt);
+        } else {
+          const text = yaml!;
+          // 기존 워크플로우를 yaml 로 덮을 때만 노드 급감을 검사한다 — 새로 만들 때·confirmShrink:true 면 하지 않는다.
+          if (found && confirmShrink !== true) assertNoShrink((await client.getWorkflow(found.id)).draftYaml, text);
+          saved = await saveOrCreate(client, found, projectKey, name, text, expectedDraftUpdatedAt ?? undefined);
+        }
+        const { id, created, problems, draftUpdatedAt } = saved;
+        // draftUpdatedAt 은 다음 edits 의 expectedDraftUpdatedAt 으로 되보낼 값, changed 는 edits 일 때만(바뀐 줄과 앞뒤 문맥).
+        const base = { saved: true, created, draftUpdatedAt, ...(changed && { changed }) };
         const lines = formatProblems(problems);
         if (!publish) return JSON.stringify({ ...base, problems: lines });
         // 오류가 있으면 서버가 어차피 422 로 거절한다 — 부르지 않고 이유와 문제 줄만 돌려준다.

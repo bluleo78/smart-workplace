@@ -48,8 +48,11 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, PLUGIN_TOOL_PREFIX, SHARED_TOOL_NAME_MAX_LE
  *   설명 한 구절이 늘었다(main 19,546 위에서 측정 19,615). 설명을 줄여 본 뒤의 값이고 여유를 두어 50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(사람 세션 — dh.yang 확인).
  * 19,650 → 19,750: 2026-11-30 WP-2182 워크플로우 트리거 — get_workflow·validate_workflow·start_issue_workflow 설명에 트리거 한 구절씩(측정 19,707, 약 +90).
  *   설명을 한두 구절로 줄여 본 뒤의 값이고 50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
+ * 19,750 → 20,000: 2026-12-01 WP-2232 워크플로우 부분 읽기·수정 — get_workflow 의 outline·path, update_workflow 의 edits·confirmShrink 인자와
+ *   설명(yaml 은 전체 교체·op 별 한 줄)이 늘었다. 기준(green)이 이미 19,770 으로 상한을 넘어 있었고, 설명을 줄여 본 뒤 측정 19,970 을
+ *   50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
  */
-const DEFINITION_TOKEN_CAP = 19_750;
+const DEFINITION_TOKEN_CAP = 20_000;
 /**
  * 앱당 도구 수 상한. 사용자 결정(2026-10-13). 15 → 16: WP-800(2026-10-22 사용자 승인). 16 → 18: WP-887 관계 도구 2종(2026-10-24 사용자 승인).
  * 18 → 19: WP-719 add_issue_chat(2026-10-27 사용자 승인).
