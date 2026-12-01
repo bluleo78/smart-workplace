@@ -220,11 +220,14 @@ export function CalendarSidebar({
                   </DropdownMenu>
                 )}
                 {/* 새 일정 기본 캘린더 표시(WP-2169) — label 밖이라 눌러도 표시 토글과 겹치지 않는다.
-                    마우스·트랙패드(pointer: fine)에서만 케밥이 나올 때 invisible(자리 유지)로 가린다 — 터치는 케밥과 나란히 늘 보인다(WP-2226). */}
+                    마우스·트랙패드(pointer: fine)에서만 케밥이 나올 때 invisible(자리 유지)로 가린다 — 터치는 케밥과 나란히 늘 보인다(WP-2226).
+                    케밥과 같은 길이로 흐려져 엇갈려 바뀌고(칸이 비지 않게), 흐려지는 동안에도 클릭은 케밥이 받는다(pointer-events-none).
+                    「기본」은 케밥 이름이 전하므로 칩은 스크린리더에서 뺀다(aria-hidden). */}
                 {isDefaultTarget && (
                   <Badge
                     variant="secondary"
-                    className="h-4 shrink-0 px-1 text-[10px] pointer-fine:group-hover:invisible pointer-fine:peer-focus-visible:invisible pointer-fine:peer-data-[state=open]:invisible pointer-coarse:order-first"
+                    aria-hidden="true"
+                    className="h-4 shrink-0 px-1 text-[10px] pointer-events-none transition-[opacity,visibility] pointer-fine:group-hover:invisible pointer-fine:group-hover:opacity-0 pointer-fine:peer-focus-visible:invisible pointer-fine:peer-focus-visible:opacity-0 pointer-fine:peer-data-[state=open]:invisible pointer-fine:peer-data-[state=open]:opacity-0 pointer-coarse:order-first"
                     data-testid="calendar-default-badge"
                   >
                     기본

@@ -64,6 +64,39 @@ test.describe('캘린더 칩·케밥 한 칸 — 데스크톱', { tag: '@layout'
     expect((await row.boundingBox())!.height).toBe(before.height)
   })
 
+  test('hover 를 드나들 때 칩과 케밥이 같은 길이로 엇갈려 흐려지고, 흐려지는 중에도 클릭은 케밥에 간다', { tag: '@input' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await stub(page)
+    await page.goto('/calendar')
+    const row = page.getByTestId('calendar-list-item-10')
+    const badge = row.getByTestId('calendar-default-badge')
+    const menu = page.getByTestId('calendar-menu-10')
+    await expect(badge).toBeVisible()
+    // 칩의 숨김도 케밥처럼 opacity 전환을 타고, 길이가 케밥과 같아야 한 쪽이 흐려지는 동안 다른 쪽이 나타난다
+    const style = (l: typeof badge) =>
+      l.evaluate((el) => ({ props: getComputedStyle(el).transitionProperty, dur: getComputedStyle(el).transitionDuration }))
+    const [b, m] = await Promise.all([style(badge), style(menu)])
+    expect(b.props).toBe('opacity, visibility')
+    expect(b.dur).toBe(m.dur)
+    // 들어가면 칩은 흐려져 사라지고, 나가면 다시 나타나며 케밥은 흐려진다
+    await row.hover()
+    // 들어간 직후(칩이 아직 흐려지는 중) 칩·케밥이 겹친 자리를 누르면 케밥이 받는다 — 칩이 클릭을 가로채지 않는다
+    const hit = await menu.evaluate((el) => {
+      const b = el.getBoundingClientRect()
+      const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
+      return !!top && el.contains(top)
+    })
+    expect(hit).toBe(true)
+    await expect(menu).toHaveCSS('opacity', '1')
+    await expect(badge).toHaveCSS('opacity', '0')
+    await expect(badge).toHaveCSS('visibility', 'hidden')
+    await page.mouse.move(1000, 600)
+    await expect(badge).toHaveCSS('visibility', 'visible')
+    await expect(badge).toHaveCSS('opacity', '1')
+    await expect(menu).toHaveCSS('opacity', '0')
+  })
+
   for (const [id, name] of [
     [2, '개인'],
     [12, '아주 긴 이름의 팀 공유 캘린더 프로젝트 일정'],

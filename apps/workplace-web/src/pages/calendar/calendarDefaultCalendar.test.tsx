@@ -75,6 +75,15 @@ describe('사이드바 — 기본 캘린더 지정', () => {
     expect(screen.getByTestId('calendar-menu-1')).toHaveAccessibleName('Works 캘린더 메뉴')
   })
 
+  test('「기본」 칩은 스크린리더에서 빠져 케밥 이름의 「(기본)」과 두 번 읽히지 않는다(WP-2226 리뷰 후속)', async () => {
+    await renderCalendar({ calendars: CALENDARS, defaultCalendarId: 3 })
+    await waitFor(() => expect(badgeIn(3)).not.toBeNull())
+    expect(badgeIn(3)).toHaveAttribute('aria-hidden', 'true')
+    // 줄 안에서 스크린리더가 읽는 「기본」 글자는 없다 — aria-hidden 밖으로 드러난 「기본」 텍스트가 없어야 한다(케밥 이름의 접미만 남는다)
+    const row = within(screen.getByTestId('calendar-list-item-3'))
+    expect(row.queryAllByText('기본').filter((el) => !el.closest('[aria-hidden="true"]'))).toHaveLength(0)
+  })
+
   test('긴 캘린더 이름은 말줄임되고 전체 이름을 title 로 보여 준다', async () => {
     const long = calendar({ id: 4, name: '아주 긴 이름의 프로젝트 공유 캘린더 이름입니다', isDefault: false, position: 2 })
     await renderCalendar({ calendars: [WORKS, long] })
