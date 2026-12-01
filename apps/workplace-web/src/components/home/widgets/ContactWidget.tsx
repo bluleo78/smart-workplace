@@ -3,6 +3,7 @@ import { Contact } from 'lucide-react'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useContactDetail } from '@/hooks/queries/useContactDetail'
+import { formatContactNotes } from '@/lib/contactNotes'
 import { showsLoadError } from '@/lib/queryFailure'
 import type { ExternalContactDetail } from '@/types/contact'
 
@@ -63,8 +64,8 @@ function ContactDetailContent({ externalId }: { externalId: number }) {
 
   const detail = contact.data as ExternalContactDetail | undefined
   if (!detail) return null
-  // 공백뿐인 메모는 그리지 않는다
-  const notes = detail.notes?.trim()
+  // 상세와 같은 규칙으로 다듬되, 세 줄만 보이는 위젯이라 연속 빈 줄은 하나로 줄인다. 공백뿐이면 그리지 않는다(WP-2223)
+  const notes = formatContactNotes(detail.notes, { collapseBlankLines: true })
 
   return (
     <WidgetFrame title="연락처 상세">
@@ -88,7 +89,7 @@ function ContactDetailContent({ externalId }: { externalId: number }) {
         {detail.phone && (
           <p className="text-xs text-muted-foreground">{detail.phone}</p>
         )}
-        {/* 메모 — 줄바꿈은 whitespace-pre-wrap 으로 보존, 앞뒤 빈 줄은 걷어 line-clamp-3 의 줄을 아낀다(WP-2223) */}
+        {/* 메모 — 줄바꿈은 whitespace-pre-wrap 으로 보존, 길이는 line-clamp-3 로 제한(WP-2223) */}
         {notes && (
           <p className="line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">{notes}</p>
         )}

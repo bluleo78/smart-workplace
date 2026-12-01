@@ -122,17 +122,17 @@ test('외부 연락처 위젯이 메모 줄바꿈을 보존한다', async () => 
   expect(memo.className).toContain('line-clamp-3')
 })
 
-// 앞쪽 빈 줄이 line-clamp-3 의 줄을 차지하지 않도록 걷어 낸다(WP-2223).
-test('외부 연락처 위젯이 메모 앞의 빈 줄을 걷어 낸다', async () => {
+// 빈 줄이 line-clamp-3 의 줄을 차지하지 않도록 앞쪽 빈 줄은 걷고 연속 빈 줄은 하나로 줄이며, 첫 줄 들여쓰기는 남긴다(WP-2223).
+test('외부 연락처 위젯이 메모의 앞 빈 줄을 걷고 연속 빈 줄을 하나로 줄이며 들여쓰기는 남긴다', async () => {
   renderScreen(<ContactWidget params={{ externalId: 100 }} />, {
     handlers: [
       http.get(`${API}/contacts/external/100`, () =>
-        HttpResponse.json(externalDetail({ id: 100, name: '박외부', notes: '\n\n줄1' })),
+        HttpResponse.json(externalDetail({ id: 100, name: '박외부', notes: '\n\n  줄1\n\n\n\n줄2' })),
       ),
     ],
   })
   await screen.findByTestId('contact-detail')
-  expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === '줄1')).toBeInTheDocument()
+  expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === '  줄1\n\n줄2')).toBeInTheDocument()
 })
 
 test('연락처 상세 위젯 — 개명 전 contactId 지시(#840)도 같은 상세를 그린다', async () => {
