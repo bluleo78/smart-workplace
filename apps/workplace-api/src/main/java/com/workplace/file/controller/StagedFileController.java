@@ -4,6 +4,7 @@ import com.workplace.file.dto.CopyStagedFileRequest;
 import com.workplace.file.dto.CreateStagedLinkRequest;
 import com.workplace.file.dto.CreateStagedTextRequest;
 import com.workplace.file.dto.StagedFileResponse;
+import com.workplace.file.dto.StagedTextResponse;
 import com.workplace.file.dto.StagedUploadLinkResponse;
 import com.workplace.file.service.StagedFileCopyService;
 import com.workplace.file.service.StagedUploadService;
@@ -12,6 +13,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -42,6 +45,13 @@ public class StagedFileController {
   public ResponseEntity<StagedUploadLinkResponse> createUploadLink(
       @AuthenticationPrincipal Long callerId, @Valid @RequestBody CreateStagedLinkRequest req) {
     return ResponseEntity.status(HttpStatus.CREATED).body(service.issueLink(callerId, req.name()));
+  }
+
+  /** 내가 올린 스테이징 텍스트 파일의 내용 읽기(WP-2228) → 200. 파일은 그대로 두므로 같은 fileId 를 여러 번 읽을 수 있다. */
+  @GetMapping("/{fileId}/text")
+  public StagedTextResponse readText(
+      @AuthenticationPrincipal Long callerId, @PathVariable long fileId) {
+    return service.readText(callerId, fileId);
   }
 
   /** 읽을 수 있는 첨부를 스테이징 파일로 복사(WP-1705) → 201 + fileId. 읽기 권한은 source 의 도메인 리졸버가 본다. */

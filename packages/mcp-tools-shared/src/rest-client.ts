@@ -379,6 +379,9 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
       const body = { projectId: await projectId(projectKey), yaml, ...(workflowId !== undefined && { workflowId }) };
       return (await http.post('/workflows/validate', body)).data;
     },
+    async readStagedTextFile(fileId) {
+      return (await http.get(`/staged-files/${fileId}/text`)).data;
+    },
     async publishWorkflow(workflowId, expectedDraftUpdatedAt) {
       // 초안 시각이 있을 때만 본문으로 보낸다(서버 ExpectedDraftRequest — 없으면 충돌 검사 생략).
       const body = expectedDraftUpdatedAt === undefined ? undefined : { expectedDraftUpdatedAt };

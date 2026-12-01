@@ -671,6 +671,14 @@ describe('createSharedToolClient 경로 매핑', () => {
     expect(http.post).toHaveBeenLastCalledWith('/staged-files/upload-link', { name: '보고서.pdf' });
   });
 
+  // WP-2228: 스테이징 텍스트 읽기 — fileId 로 내용을 받아 워크플로우 검사·저장에 쓴다(파일은 소비되지 않는다).
+  it('WP-2228 스테이징 텍스트 읽기 경로', async () => {
+    const { http, client } = mockHttp();
+    http.get.mockResolvedValueOnce({ data: { name: 'a.yaml', content: 'a: 1' } });
+    expect(await client.readStagedTextFile(12)).toEqual({ name: 'a.yaml', content: 'a: 1' });
+    expect(http.get).toHaveBeenLastCalledWith('/staged-files/12/text');
+  });
+
   // WP-1705: 첨부 복사 — 요청 객체를 그대로 본문으로 보낸다(이슈 챗은 서버가 issueKey 로 스레드를 찾으므로 스레드 조회 GET 이 없다).
   it('WP-1705 스테이징 복사 경로', async () => {
     const { http, client } = mockHttp();

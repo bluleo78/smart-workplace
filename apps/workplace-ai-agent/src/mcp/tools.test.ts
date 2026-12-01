@@ -249,6 +249,7 @@ function sharedMock(): MockedShared {
     saveWorkflowDraft: vi.fn(),
     validateWorkflow: vi.fn(),
     publishWorkflow: vi.fn(),
+    readStagedTextFile: vi.fn(),
   };
 }
 

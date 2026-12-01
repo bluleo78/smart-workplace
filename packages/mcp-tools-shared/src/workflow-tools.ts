@@ -5,6 +5,7 @@
 // 서버 오류(409 STALE·422 OUTPUT_MISSING 등)는 잡지 않고 그대로 던진다 — 공유 레이어가 describeApiError 로 「errors.code + 문장 + 칸」 한 줄을 만든다.
 // 서버 errors 칸(MoveViolation: currentNode·revision·keys·role·candidates)에는 숫자 사용자 id 가 없다(candidates 는 username 쉼표 목록) — 가공할 칸이 없다.
 import { z } from 'zod';
+import type { FileToolOptions } from './file-tools.js';
 import type { SharedTool } from './mcp-tool.js';
 import { linkMentions, resolveMentionTokens } from './messaging-tools.js';
 import { describeApiError, parseIssueKey } from './parse.js';
@@ -48,21 +49,41 @@ export const getWorkflowInput = z.object({
   // 생략하면 목록, 주면 그 워크플로우 한 건(초안 YAML·문제·게시본).
   name: nullAsOmitted(z.string().trim().min(1)),
 });
+/**
+ * yaml·fileId 둘 중 하나만 받는 규칙(WP-2228) — 큰 YAML(137KB)은 한 번의 도구 인자로 정확히 쓰기 어려워 upload_file 로 올린 fileId 로 넘긴다.
+ * 최상위는 z.object 여야 하므로(서버 레이어가 shape 를 쓴다) superRefine 으로 건다. 핸들러도 parse 로 다시 검사한다.
+ */
+const yamlOrFileId = (v: { yaml?: string | null; fileId?: number | null }, ctx: z.RefinementCtx): void => {
+  if (v.yaml != null && v.fileId != null) {
+    ctx.addIssue({ code: 'custom', message: 'yaml 과 fileId 는 함께 줄 수 없습니다 — 둘 중 하나만 주세요.' });
+  } else if (v.yaml == null && v.fileId == null) {
+    ctx.addIssue({ code: 'custom', message: 'yaml(내용) 또는 fileId(upload_file 로 올린 파일) 중 하나가 필요합니다.' });
+  }
+};
 export const validateWorkflowInput = z.object({
   projectKey: z.string().min(1),
   // 워크플로우 이름(선택) — 이미 있는 워크플로우를 검사하면 꼭 넘긴다(도구 설명이 알린다). 그래야 게시본이 연결한 라벨 ID 로 검사한다.
   // 없으면 새 워크플로우로 검사해 게시한 라벨 ID 를 쓰지 않는다(YAML 의 name 은 보지 않는다 — WP-2186 리뷰 후속).
   name: nullAsOmitted(z.string().trim().min(1)),
-  yaml: z.string(),
-});
+  yaml: nullAsOmitted(z.string()),
+  fileId: nullAsOmitted(z.number().int().positive()),
+}).superRefine(yamlOrFileId);
 export const updateWorkflowInput = z.object({
   projectKey: z.string().min(1),
   name: z.string().trim().min(1),
-  yaml: z.string(),
+  yaml: nullAsOmitted(z.string()),
+  fileId: nullAsOmitted(z.number().int().positive()),
   publish: nullAsOmitted(z.boolean()),
   // get_workflow 가 준 draftUpdatedAt — 주면 그사이 남이 초안을 바꿨을 때 서버가 409 WORKFLOW_DRAFT_CONFLICT 로 덮어쓰기를 막는다.
   expectedDraftUpdatedAt: nullAsOmitted(z.string().min(1)),
-});
+}).superRefine(yamlOrFileId);
+
+/** yaml 을 그대로 쓰거나, fileId 면 서버에서 올려 둔 파일 내용을 읽어 온다(WP-2228) — 이후 검사·저장은 두 갈래가 같다. */
+async function resolveYaml(client: Pick<WorkflowToolClient, 'readStagedTextFile'>, v: { yaml?: string | null; fileId?: number | null }): Promise<string> {
+  if (v.yaml != null) return v.yaml;
+  // yamlOrFileId(superRefine)가 둘 중 정확히 하나를 보장하므로 yaml 이 없으면 fileId 가 있다.
+  return (await client.readStagedTextFile(v.fileId!)).content;
+}
 
 /** 질문 결과 이름 — 서버가 이 결과의 의견을 이슈 챗 질문으로 올린다(WP-2093). */
 const ASK_OUTCOME = 'ask';
@@ -319,7 +340,10 @@ const START_LABEL_HELP = 'Start issueLabel = existing project label.';
 /** 워크플로우 도구 — 이슈 실행 3종(issue 앱)과 정의 3종(project 앱). */
 export function buildWorkflowTools(
   client: WorkflowToolClient & AssigneeResolverClient & Pick<MemberToolClient, 'getMember' | 'searchMembers'>,
+  { allowUploadLink = true }: FileToolOptions = {},
 ): SharedTool[] {
+  // WP-2228: 큰 YAML 은 upload_file 로 올린 fileId 로 넘긴다. 링크를 쓸 수 없는 판(AI Chat)은 content 로 만든 fileId 라고 안내한다.
+  const fileIdHelp = allowUploadLink ? ' Large YAML: fileId of a staged link upload.' : ' Large YAML: fileId of a staged text file.';
   return [
     {
       name: 'get_issue_workflow',
@@ -442,14 +466,17 @@ export function buildWorkflowTools(
       name: 'validate_workflow',
       app: 'project',
       kind: 'read',
-      description: 'Checks workflow YAML (incl. triggers, schedule) unsaved; ok=false on ERROR. Pass name if saved, else checked as new. ' + START_LABEL_HELP,
+      description: 'Checks workflow YAML (incl. triggers, schedule) unsaved; ok=false on ERROR. Pass name if saved, else checked as new. ' + START_LABEL_HELP + fileIdHelp,
       inputSchema: validateWorkflowInput,
       async handler(args) {
-        const { projectKey, name, yaml } = validateWorkflowInput.parse(args);
+        const input = validateWorkflowInput.parse(args);
+        const { projectKey, name } = input;
         // 기존 워크플로우면 id 를 함께 보내 게시본이 가리킨 라벨 ID 로 판정하게 한다 — 웹 저장·게시와 같은 결과(WP-2186).
         // 명시한 name 인자로만 찾는다(도구 설명과 같다) — YAML 의 name 으로는 찾지 않는다(WP-2186 리뷰 후속).
         // update_workflow 와 같은 이름 찾기를 쓰고, 이름이 없거나 못 찾거나 모호하면 프로젝트만 보낸다(새 워크플로우 검사 — 게시한 라벨 ID 를 쓰지 않는다).
         const found = name ? findWorkflowByName(await client.listWorkflows(projectKey), name) : null;
+        // update_workflow 와 같은 순서 — 이름 검사 뒤에 파일을 읽는다(WP-2228 리뷰): 이름 조회가 실패하면 큰 파일을 읽어 오지 않는다.
+        const yaml = await resolveYaml(client, input);
         const { problems } =
           found && found !== 'ambiguous'
             ? await client.validateWorkflow(projectKey, yaml, found.id)
@@ -467,10 +494,11 @@ export function buildWorkflowTools(
       description:
         'Saves workflow YAML as draft by name; creates it if the name is new (not with expectedDraftUpdatedAt). publish: true publishes unless errors; ' +
         "publishing needs manage permission. expectedDraftUpdatedAt (get_workflow's draftUpdatedAt) avoids overwriting edits. " +
-        "YAML `name` is optional, ignored; the workflow name is its identity. " + START_LABEL_HELP,
+        "YAML `name` is optional, ignored; the workflow name is its identity. " + START_LABEL_HELP + fileIdHelp,
       inputSchema: updateWorkflowInput,
       async handler(args) {
-        const { projectKey, name, yaml, publish, expectedDraftUpdatedAt } = updateWorkflowInput.parse(args);
+        const input = updateWorkflowInput.parse(args);
+        const { projectKey, name, publish, expectedDraftUpdatedAt } = input;
         const rows = await client.listWorkflows(projectKey);
         const found = findWorkflowByName(rows, name);
         if (found === 'ambiguous') throw ambiguousNameError(rows, name);
@@ -478,6 +506,8 @@ export function buildWorkflowTools(
         if (found === null && expectedDraftUpdatedAt != null) {
           throw new Error(`이름 ${name} 의 워크플로우가 없습니다 — get_workflow 로 이름을 확인하세요 (있는 것: ${namesOf(rows)})`);
         }
+        // fileId 갈래는 이름 검사를 모두 통과한 뒤에 읽는다 — 틀린 이름에 큰 파일을 읽어 오지 않게.
+        const yaml = await resolveYaml(client, input);
         const { id, created, problems, draftUpdatedAt } = await saveOrCreate(client, found, projectKey, name, yaml, expectedDraftUpdatedAt ?? undefined);
         const base = { saved: true, created };
         const lines = formatProblems(problems);

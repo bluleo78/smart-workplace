@@ -6,10 +6,12 @@ import com.workplace.audit.service.AuditLogService;
 import com.workplace.file.api.StagedFileClaimer;
 import com.workplace.file.api.StorageQuotaGuard;
 import com.workplace.file.dto.StagedFileResponse;
+import com.workplace.file.dto.StagedTextResponse;
 import com.workplace.file.dto.StagedUploadLinkResponse;
 import com.workplace.file.exception.FileBlobMissingException;
 import com.workplace.file.exception.FileNotFoundException;
 import com.workplace.file.exception.FileSizeLimitExceededException;
+import com.workplace.file.exception.StagedFileUnusableException;
 import com.workplace.file.exception.StagedUploadLinkForbiddenException;
 import com.workplace.file.exception.StagedUploadLinkGoneException;
 import com.workplace.file.exception.StagedUploadLinkNotFoundException;
@@ -32,6 +34,9 @@ import com.workplace.user.repository.UserRepository;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,12 +44,15 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Map;
+import java.util.Objects;
 import lombok.extern.slf4j.Slf4j;
 import org.jooq.DSLContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
@@ -114,6 +122,9 @@ public class StagedUploadService {
   /** PUT 본문 임시 파일 디렉터리. 생성자에서 한 번 만들어 두고 요청마다 만들지 않는다. */
   private final Path tempDir;
 
+  /** readText 의 행 조회 전용 읽기 트랜잭션 — RLS 용 테넌트 GUC 주입이 목적이고, 저장소 읽기는 이 밖에서 한다. */
+  private final TransactionTemplate readTx;
+
   public StagedUploadService(
       StagedUploadLinkRepository links,
       DSLContext dsl,
@@ -124,6 +135,7 @@ public class StagedUploadService {
       AuditLogService auditLogService,
       UserRepository userRepository,
       StorageQuotaGuard quotaGuard,
+      PlatformTransactionManager txManager,
       @Value("${workplace.public-base-url}") String publicBaseUrl,
       @Value("${workplace.storage.attachment.max-file-size-bytes:26214400}") long linkMaxBytes,
       @Value("${workplace.storage.attachment.temp-expiry-hours:24}") int tempExpiryHours,
@@ -139,6 +151,8 @@ public class StagedUploadService {
     this.auditLogService = auditLogService;
     this.userRepository = userRepository;
     this.quotaGuard = quotaGuard;
+    this.readTx = new TransactionTemplate(txManager);
+    this.readTx.setReadOnly(true);
     this.publicBaseUrl = CapabilityTokens.normalizeBaseUrl(publicBaseUrl);
     this.linkMaxBytes = linkMaxBytes;
     this.tempExpiryHours = tempExpiryHours;
@@ -169,6 +183,86 @@ public class StagedUploadService {
     fileStore.deleteOnRollback(relativePath);
     return insertStagedFile(
         callerId, safeName, MimeNormalizer.inertTextMimeOf(safeName), bytes.length, relativePath);
+  }
+
+  /**
+   * 스테이징 텍스트 파일 읽기(WP-2228) — 호출자가 올려 둔 임시 텍스트(UTF-8)의 내용을 돌려준다. 135KB 넘는 워크플로우 YAML 처럼 한 번의 도구 인자로
+   * 쓰기 어려운 텍스트를 `upload_file` 로 올린 뒤 fileId 로 넘기게 하려는 것이다. 읽기만 하므로 파일은 소비하지 않는다 — 같은 fileId 로 검사와
+   * 저장을 이어 할 수 있고, 24시간 안에 아무도 클레임하지 않으면 일반 만료 스윕이 지운다.
+   *
+   * <p>쓸 수 있는 파일은 클레임 규칙({@link com.workplace.file.api.StagedFileClaimer})과 같다 — 내가 올렸고 ATTACHMENT
+   * 이며 아직 살아 있는 임시 파일. 없는 파일·남의 파일·만료·영구가 된 파일은 같은 {@link StagedFileUnusableException}(400)으로 거절해
+   * 남의 fileId 존재를 떠볼 수 없게 한다.
+   *
+   * <p>트랜잭션은 행 조회에만 건다(WP-2228 리뷰) — file 이 RLS 라 테넌트 GUC(트랜잭션-로컬)가 있어야 행이 보인다. 최대 10MB 를 읽는 저장소
+   * 읽기·디코딩은 트랜잭션 밖이라 그동안 DB 커넥션을 잡지 않는다.
+   *
+   * @throws StagedFileUnusableException 쓸 수 없는 파일(400)
+   * @throws FileSizeLimitExceededException 텍스트 상한(10MB) 초과(400)
+   * @throws IllegalArgumentException UTF-8 텍스트가 아님(400)
+   * @throws FileBlobMissingException 저장소에 파일 본문이 없거나(경합으로 읽기 중 사라진 경우 포함) 읽을 수 없음
+   */
+  public StagedTextResponse readText(long callerId, long fileId) {
+    var row =
+        readTx.execute(
+            status ->
+                dsl.select(
+                        FILE.ORIGINAL_NAME,
+                        FILE.SIZE_BYTES,
+                        FILE.STORAGE_PATH,
+                        FILE.UPLOADED_BY,
+                        FILE.CATEGORY,
+                        FILE.EXPIRES_AT)
+                    .from(FILE)
+                    .where(FILE.ID.eq(fileId))
+                    .fetchOne());
+    OffsetDateTime expiresAt = row == null ? null : row.get(FILE.EXPIRES_AT);
+    // 업로더가 지워져 NULL 일 수 있다(Long 비교로 NPE 를 피한다). 만료가 없으면(영구 파일) 임시 첨부가 아니다.
+    boolean usable =
+        row != null
+            && Objects.equals(row.get(FILE.UPLOADED_BY), callerId)
+            && StagedFileClaimer.CATEGORY_ATTACHMENT.equals(row.get(FILE.CATEGORY))
+            && expiresAt != null
+            && expiresAt.isAfter(OffsetDateTime.now());
+    if (!usable) {
+      throw new StagedFileUnusableException(fileId);
+    }
+    String name = row.get(FILE.ORIGINAL_NAME);
+    if (row.get(FILE.SIZE_BYTES) > TEXT_MAX_BYTES) {
+      throw new FileSizeLimitExceededException("TEXT", TEXT_MAX_BYTES, name);
+    }
+    String path = row.get(FILE.STORAGE_PATH);
+    if (!fileStore.exists(path)) {
+      throw new FileBlobMissingException(fileId);
+    }
+    byte[] bytes;
+    try {
+      bytes = fileStore.readAllBytes(path);
+    } catch (UncheckedIOException e) {
+      // exists() 확인과 읽기 사이에 blob 이 사라지는 경합 등 — 500 이 아니라 유실로 응답한다.
+      log.warn("스테이징 텍스트 읽기 실패 fileId={} path={}", fileId, path, e);
+      throw new FileBlobMissingException(fileId);
+    }
+    return new StagedTextResponse(name, decodeUtf8(bytes, name));
+  }
+
+  /**
+   * UTF-8 로 엄격히 읽는다 — 깨진 바이트를 `?` 로 바꿔 저장하면 YAML 이 조용히 달라지므로 오류로 거절한다. 앞의 BOM(U+FEFF)은 YAML 파서가 못
+   * 읽어 뗀다.
+   */
+  private static String decodeUtf8(byte[] bytes, String name) {
+    try {
+      String text =
+          StandardCharsets.UTF_8
+              .newDecoder()
+              .onMalformedInput(CodingErrorAction.REPORT)
+              .onUnmappableCharacter(CodingErrorAction.REPORT)
+              .decode(ByteBuffer.wrap(bytes))
+              .toString();
+      return text.startsWith("\uFEFF") ? text.substring(1) : text;
+    } catch (CharacterCodingException e) {
+      throw new IllegalArgumentException("UTF-8 텍스트 파일이 아닙니다: " + name);
+    }
   }
 
   /**

@@ -10,6 +10,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -30,12 +35,15 @@ import com.workplace.global.util.CapabilityTokens;
 import com.workplace.jooq.tables.records.FileRecord;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.jooq.DSLContext;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
@@ -44,7 +52,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
@@ -63,7 +74,8 @@ class StagedUploadIntegrationTest extends IntegrationTestBase {
   @Autowired FileCleanupService fileCleanupService;
   @Autowired StagedFileClaimer claimer;
   @Autowired StagedUploadService stagedUploadService;
-  @Autowired FileStore fileStore;
+  // 실제 FileStore 에 위임하되, readText 경합 테스트에서 readAllBytes 만 실패하게 바꾼다.
+  @MockitoSpyBean FileStore fileStore;
   @Autowired DriveQuotaService quotaService;
 
   private static final String BASE = "http://localhost:6173";
@@ -195,6 +207,133 @@ class StagedUploadIntegrationTest extends IntegrationTestBase {
     assertThat(row.getStoragePath()).contains("/staged/");
     assertThat(row.getExpiresAt())
         .isCloseTo(OffsetDateTime.now().plusHours(24), within(10, ChronoUnit.MINUTES));
+  }
+
+  // ── 텍스트 읽기(WP-2228) ───────────────────────────────────────────
+
+  private ResultActions readText(Long caller, long fileId) throws Exception {
+    var req = get("/api/v1/staged-files/" + fileId + "/text");
+    if (caller != null) {
+      req = req.header("Authorization", bearer(caller));
+    }
+    return mockMvc.perform(req);
+  }
+
+  /** 큰 YAML(137KB 급)도 올린 그대로 읽히고, 읽어도 파일은 소비되지 않아 같은 fileId 로 다시 읽을 수 있다. */
+  @Test
+  void readText_올린_내용을_그대로_돌려주고_소비하지_않는다() throws Exception {
+    String yaml = "key: 값\n".repeat(20000);
+    long fileId = createText(owner, "flow.yaml", yaml);
+
+    for (int i = 0; i < 2; i++) {
+      String body =
+          readText(owner, fileId)
+              .andExpect(status().isOk())
+              .andExpect(jsonPath("$.name").value("flow.yaml"))
+              .andReturn()
+              .getResponse()
+              .getContentAsString();
+      assertThat(objectMapper.readTree(body).get("content").asString()).isEqualTo(yaml);
+    }
+    assertThat(fileRow(fileId).getExpiresAt()).isNotNull();
+  }
+
+  /** 행은 있는데 디스크 blob 이 사라지면 500 이 아니라 기존 FileBlobMissing 매핑(404)으로 응답한다. */
+  @Test
+  void 텍스트_읽기_blob_이_사라지면_500_이_아니라_FileBlobMissing_응답() throws Exception {
+    long fileId = createText(owner, "gone.yaml", "a: 1\n");
+    fileStore.deleteIfExists(fileRow(fileId).getStoragePath());
+
+    readText(owner, fileId).andExpect(status().isNotFound());
+  }
+
+  /** exists() 확인 뒤 읽기 사이에 blob 이 사라지는 경합(IO 실패)도 같은 FileBlobMissing 응답이다. */
+  @Test
+  void 텍스트_읽기_exists_뒤_읽기_IO_실패도_FileBlobMissing_응답() throws Exception {
+    long fileId = createText(owner, "race.yaml", "a: 1\n");
+    String path = fileRow(fileId).getStoragePath();
+    doThrow(new UncheckedIOException(new IOException("gone"))).when(fileStore).readAllBytes(path);
+    try {
+      readText(owner, fileId).andExpect(status().isNotFound());
+    } finally {
+      reset(fileStore);
+    }
+  }
+
+  /** 저장소 읽기는 트랜잭션 밖(커넥션을 잡지 않음)에서 한다 — 행 조회만 트랜잭션 안(RLS 테넌트 GUC). */
+  @Test
+  void 텍스트_읽기_저장소_읽기는_트랜잭션_밖에서_한다() throws Exception {
+    long fileId = createText(owner, "tx.yaml", "a: 1\n");
+    AtomicBoolean txActive = new AtomicBoolean(true); // 호출되지 않으면 true 로 남아 단언이 실패한다
+    doAnswer(
+            inv -> {
+              txActive.set(TransactionSynchronizationManager.isActualTransactionActive());
+              return inv.callRealMethod();
+            })
+        .when(fileStore)
+        .exists(anyString());
+    try {
+      readText(owner, fileId).andExpect(status().isOk());
+    } finally {
+      reset(fileStore);
+    }
+    assertThat(txActive).isFalse();
+  }
+
+  /** 앞의 BOM 은 YAML 파서가 못 읽으므로 떼고 돌려준다. */
+  @Test
+  void readText_앞의_BOM_은_뗀다() throws Exception {
+    long fileId = createText(owner, "bom.yaml", "\uFEFFa: 1\n");
+    readText(owner, fileId)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.content").value("a: 1\n"));
+  }
+
+  /** 남의 파일·없는 파일은 같은 400 문구 — 남의 fileId 존재를 떠볼 수 없다. */
+  @Test
+  void readText_남의_파일과_없는_파일은_같은_400() throws Exception {
+    long fileId = createText(owner, "a.yaml", "a: 1\n");
+    readText(other, fileId)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value(containsString("첨부 파일을 사용할 수 없어요")));
+    readText(owner, fileId + 100000)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value(containsString("첨부 파일을 사용할 수 없어요")));
+  }
+
+  /** 만료된 임시 파일과 영구가 된(만료 없는) 파일은 쓸 수 없다. */
+  @Test
+  void readText_만료됐거나_영구가_된_파일은_400() throws Exception {
+    long expired = createText(owner, "old.yaml", "a: 1\n");
+    long permanent = createText(owner, "perm.yaml", "a: 1\n");
+    cleanupInTenant(
+        1L,
+        () -> {
+          dsl.update(FILE)
+              .set(FILE.EXPIRES_AT, OffsetDateTime.now().minusMinutes(1))
+              .where(FILE.ID.eq(expired))
+              .execute();
+          dsl.update(FILE).setNull(FILE.EXPIRES_AT).where(FILE.ID.eq(permanent)).execute();
+        });
+    readText(owner, expired).andExpect(status().isBadRequest());
+    readText(owner, permanent).andExpect(status().isBadRequest());
+  }
+
+  /** UTF-8 이 아니면 깨진 글자로 저장되지 않게 한국어 400 으로 거절한다. */
+  @Test
+  void readText_UTF8_이_아니면_400() throws Exception {
+    long fileId = createText(owner, "bad.yaml", "a: 1\n");
+    String path = fileRow(fileId).getStoragePath();
+    fileStore.storeBytes(path, new byte[] {'a', ':', ' ', (byte) 0xC3, (byte) 0x28, '\n'});
+    readText(owner, fileId)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value(containsString("UTF-8 텍스트 파일이 아닙니다")));
+  }
+
+  @Test
+  void readText_비인증은_401() throws Exception {
+    long fileId = createText(owner, "a.yaml", "a: 1\n");
+    readText(null, fileId).andExpect(status().isUnauthorized());
   }
 
   /** html 이름도 text/plain 으로 저장한다 — 인라인 서빙돼 문서로 렌더링되지 않게. */
