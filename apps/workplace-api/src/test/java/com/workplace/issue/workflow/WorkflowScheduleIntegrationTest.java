@@ -10,6 +10,7 @@ import static com.workplace.jooq.Tables.WORKFLOW;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
 import static com.workplace.jooq.Tables.WORKFLOW_SCHEDULE_OCCURRENCE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -26,6 +27,8 @@ import com.workplace.issue.workflow.dto.UpdateWorkflowRequest;
 import com.workplace.issue.workflow.dto.ValidateWorkflowRequest;
 import com.workplace.issue.workflow.dto.WorkflowProblem;
 import com.workplace.issue.workflow.service.WorkflowDefinitionService;
+import com.workplace.issue.workflow.service.WorkflowModelCache;
+import com.workplace.issue.workflow.service.WorkflowModelLoader;
 import com.workplace.project.repository.ProjectIssueSequenceRepository;
 import com.workplace.project.repository.ProjectRepository;
 import com.workplace.support.IntegrationTestBase;
@@ -79,6 +82,8 @@ class WorkflowScheduleIntegrationTest extends IntegrationTestBase {
   @Autowired JwtTokenProvider jwt;
   // 공통 spy(IntegrationTestBase) — 회차 처리 중 일시 오류를 한 번 주입한다.
   @Autowired ProjectRepository projectRepository;
+  // 공통 spy(IntegrationTestBase) — 한 정의의 모델 읽기 실패를 주입한다.
+  @Autowired WorkflowModelLoader modelLoader;
 
   private OpenScenario.Result s;
   private String worker;
@@ -281,6 +286,39 @@ class WorkflowScheduleIntegrationTest extends IntegrationTestBase {
 
     assertThat(titles())
         .containsExactlyInAnyOrder("점검 #1 (2032-01-06)", "회고 #1", "점검 #2 (2032-01-13)", "회고 #2");
+  }
+
+  @Test
+  @DisplayName("한 정의의 모델을 읽다 SQL 오류로 실패해도 그 정의만 건너뛰고 같은 테넌트의 다른 정의 일정은 이슈를 만든다")
+  void brokenDefinitionDoesNotBlockOtherSchedules() {
+    long broken = workflow(yaml("00:05", "태스크", "태스크", "깨진 #번호", ""), true, true);
+    workflow(yaml("00:05", "태스크", "태스크", "회고 #번호", ""), true, true);
+    long brokenVersion =
+        callInTenant(
+            1,
+            () ->
+                baseDsl
+                    .select(WORKFLOW.ACTIVE_VERSION_ID)
+                    .from(WORKFLOW)
+                    .where(WORKFLOW.ID.eq(broken))
+                    .fetchSingle()
+                    .value1());
+    // 깨진 버전 행처럼 모델 읽기가 SQL 오류로 던지게 한다(공통 spy — 테스트마다 초기화된다). 실제 SQL 을 실패시켜 그 트랜잭션을 중단 상태로
+    // 만든다 — 후보 판정이 한 트랜잭션이면 뒤 정의의 버전 읽기까지 「current transaction is aborted」로 막힌다.
+    doAnswer(
+            inv -> {
+              baseDsl.execute("SELECT * FROM no_such_table_wp2185");
+              return null;
+            })
+        .when(modelLoader)
+        .get(brokenVersion);
+    // 게시·켜기가 담아 둔 모델 캐시를 비워 다른 정의도 버전 행을 SQL 로 다시 읽게 한다 — 그래야 중단된 트랜잭션을 같이 쓰면 막히는지가 드러난다.
+    context.getBean(WorkflowModelCache.class).clear();
+
+    assertThat(dueAt(DUE)).hasSize(1);
+    poll(DUE);
+
+    assertThat(titles()).containsExactly("회고 #1");
   }
 
   @Test
@@ -488,10 +526,11 @@ class WorkflowScheduleIntegrationTest extends IntegrationTestBase {
   }
 
   @Test
-  @DisplayName("첫 노드 역할에 구성원이 여럿인데 양식에 담당이 없으면 회차는 되돌아가지 않고 시작 담당 까닭과 함께 SKIPPED 로 남는다")
-  void unresolvableStartAssigneeIsSkippedWithReason() {
-    // 역할 구성원이 둘이고 양식 담당이 없으면 시작 담당 규칙(AssigneeResolution.forStart)이 ASSIGNEE_REQUIRED 를 낸다 — 예전에는
-    // 실행 시작이 던져 선점까지 되돌아가 SKIPPED 없이 회차가 사라졌다(코드 리뷰 후속).
+  @DisplayName("첫 노드 역할에 구성원이 여럿인데 양식에 담당이 없어도 유형 시작 줄이면 회차는 빈 담당으로 이슈를 만들어 시작한다")
+  void typeLineStartsWithEmptyAssigneeWhenRoleHasSeveralMembers() {
+    // 역할 구성원이 둘이고 양식 담당이 없으면 예전에는 시작 담당 규칙이 ASSIGNEE_REQUIRED 를 내 회차를 SKIPPED 로 남겼다. WP-2186 부터
+    // 유형·라벨
+    // 시작 줄(매치한 사람이 없다)은 담당을 정하지 못해도 빈 담당으로 먼저 시작한다 — 일정 회차도 실행 시작과 같은 규칙을 따라 이슈를 만든다.
     String owner =
         callInTenant(
             1,
@@ -513,9 +552,8 @@ class WorkflowScheduleIntegrationTest extends IntegrationTestBase {
     poll(DUE);
     poll(DUE.plusSeconds(15));
 
-    assertThat(titles()).isEmpty();
-    assertThat(occurrences())
-        .containsExactly("SKIPPED|시작 담당을 정할 수 없음: 이 역할 중 한 명을 이슈 담당으로 넣고 시작해 주세요.");
+    assertThat(titles()).containsExactly("점검 #1");
+    assertThat(occurrences()).containsExactly("CREATED|null");
   }
 
   @Test

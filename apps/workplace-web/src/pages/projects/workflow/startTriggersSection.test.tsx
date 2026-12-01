@@ -11,9 +11,11 @@ import { renderWithProviders } from '@/test/renderWithProviders'
 import { parseWorkflowGraph } from './graphYaml'
 import { NodeDrawer } from './NodeDrawer'
 
-// 프로젝트 이름 목록 — 네트워크 없이 훅을 끊는다(시스템 유형은 코드 BUG 로 온다)
+// 프로젝트 이름 목록 — 네트워크 없이 훅을 끊는다(시스템 유형은 코드 BUG 로 온다).
+// 유형 목록은 「아직 로딩 전」을 재현할 수 있게 바꿀 수 있는 값으로 둔다(WP-2185 리뷰 후속)
+const issueTypesMock = vi.hoisted(() => ({ data: [{ id: 1, name: 'BUG' }, { id: 2, name: 'TASK' }] as { id: number; name: string }[] | undefined }))
 vi.mock('@/hooks/queries/useIssueTypes', () => ({
-  useIssueTypes: () => ({ data: [{ id: 1, name: 'BUG' }, { id: 2, name: 'TASK' }] }),
+  useIssueTypes: () => ({ data: issueTypesMock.data }),
 }))
 vi.mock('@/hooks/queries/useLabels', () => ({
   useLabels: () => ({ data: [{ id: 1, name: 'AI' }, { id: 2, name: '긴급' }] }),
@@ -200,6 +202,29 @@ it('schedule_pickKind_writesDefaultBlock_keepsOtherTriggers_andTimeUpdatesSummar
   expect(doc(onYaml.mock.lastCall![0]).triggers[0].schedule.time).toBe('01:00')
   expect(onYaml.mock.lastCall![0]).toContain("time: '01:00'")
   expect(heads().map((b) => b.textContent)).toEqual(['일정 · 매일 01:00', '라벨 추가 · AI'])
+})
+
+it('schedule_kindDisabledUntilTypesLoad_thenWritesFirstType', async () => {
+  const loaded = issueTypesMock.data
+  issueTypesMock.data = undefined
+  try {
+    const onYaml = vi.fn()
+    const initial = BASE + 'triggers:\n  - { on: manual }\n'
+    const view = renderWithProviders(<Harness onYaml={onYaml} initial={initial} />)
+    await userEvent.click(head('수동 시작'))
+    // 유형 목록이 오기 전에는 만들 이슈의 필수 유형을 채울 수 없어 「일정」을 고를 수 없다
+    const kind = () => within(section()).getByLabelText('트리거')
+    expect(within(kind()).getByRole('option', { name: '일정' })).toBeDisabled()
+    expect(within(kind()).getByRole('option', { name: '라벨 추가' })).toBeEnabled()
+    // 목록이 오면 고를 수 있고, 고르면 첫 유형(화면 이름)이 함께 써진다
+    issueTypesMock.data = loaded
+    view.rerender(<Harness onYaml={onYaml} initial={initial} />)
+    expect(within(kind()).getByRole('option', { name: '일정' })).toBeEnabled()
+    await userEvent.selectOptions(kind(), '일정')
+    expect(doc(onYaml.mock.lastCall![0]).triggers[0].schedule.issueTemplate.type).toBe('버그')
+  } finally {
+    issueTypesMock.data = loaded
+  }
 })
 
 it('schedule_weekly_daysToggle_writesIsoDays_andSummary', async () => {

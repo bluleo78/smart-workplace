@@ -29,6 +29,7 @@ import com.workplace.issue.repository.AgentWorkRepository;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.service.IssueClock;
 import com.workplace.issue.workflow.repository.WorkflowRunRepository;
+import com.workplace.issue.workflow.service.WorkflowModelLoader;
 import com.workplace.label.repository.LabelRepository;
 import com.workplace.mail.outbound.MailChangeNotifier;
 import com.workplace.mail.repository.EmailAccountRepository;
@@ -144,7 +145,9 @@ import org.springframework.transaction.support.TransactionTemplate;
       WikiShareClock.class,
       WikiHtmlLockClock.class,
       // WP-2093: 챗 답 이동 끝에서 실패 주입(세이브포인트가 이동을 되돌리고 사람 글은 남기는지).
-      WorkflowRunRepository.class
+      WorkflowRunRepository.class,
+      // WP-2185: 일정 후보 판정에서 한 정의의 모델 읽기 실패 주입(다른 정의 일정은 계속 도는지).
+      WorkflowModelLoader.class
     })
 public abstract class IntegrationTestBase {
 

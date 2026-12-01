@@ -159,7 +159,6 @@ class IssueEventDispatcherTest {
         .containsEntry("workflow", java.util.Map.of("runId", 7L, "nodeKey", "dev"));
   }
 
-  /** WP-1994: 노드의 내부 AI 가 둘이어도 하나(이벤트 순서의 첫 AI)만 깨운다 — 같은 노드 일의 중복 실행·비용 방지. */
   /**
    * WP-2185: 일정이 시작한 실행의 노드 깨우기는 행위자가 시스템이다 — actor 를 null 이 아니라 시스템 요약(id·username null, kind
    * SYSTEM, 이름 「시스템」)으로 실어 ai-agent 가 거절하지 않고 내부 AI 를 깨우게 한다.
@@ -195,6 +194,7 @@ class IssueEventDispatcherTest {
     assertThat(captor.getValue().payload()).containsEntry("actingAgentId", 301L);
   }
 
+  /** WP-1994: 노드의 내부 AI 가 둘이어도 하나(이벤트 순서의 첫 AI)만 깨운다 — 같은 노드 일의 중복 실행·비용 방지. */
   @Test
   void 워크플로우_깨우기는_내부_AI_가_둘이면_첫_하나만_발사한다() {
     dispatcher = build(true);

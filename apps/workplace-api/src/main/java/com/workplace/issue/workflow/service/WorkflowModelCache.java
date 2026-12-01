@@ -57,6 +57,13 @@ public class WorkflowModelCache {
     return copy(cached);
   }
 
+  /** 담은 것을 모두 버린다 — 다음 읽기가 버전 행을 다시 읽는다(시험이 모델 다시 읽기를 강제할 때 쓴다). */
+  public void clear() {
+    synchronized (cache) {
+      cache.clear();
+    }
+  }
+
   /** 담은 수(시험용). */
   int size() {
     synchronized (cache) {
