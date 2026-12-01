@@ -187,10 +187,13 @@ class WorkflowAssignmentRepositoryTest extends IntegrationTestBase {
 
   /** 마이그레이션 파일에서 데이터 이전 블록(표식 사이)만 꺼내 다시 돌린다 — 이미 적용된 DB 에서도 멱등이라 안전하다. */
   private void runDataMigration() throws Exception {
+    runDataMigration("V358__workflow_assignment.sql");
+  }
+
+  private void runDataMigration(String file) throws Exception {
     String sql =
         Files.readString(
-            Path.of("src/main/resources/db/migration/V358__workflow_assignment.sql"),
-            StandardCharsets.UTF_8);
+            Path.of("src/main/resources/db/migration/" + file), StandardCharsets.UTF_8);
     int b = sql.indexOf("-- DATA-MIGRATION-BEGIN");
     int e = sql.indexOf("-- DATA-MIGRATION-END");
     assertThat(b).isGreaterThanOrEqualTo(0);
@@ -268,6 +271,72 @@ class WorkflowAssignmentRepositoryTest extends IntegrationTestBase {
     runDataMigration();
 
     assertThat(callInTenant(1L, () -> repo.roleUserIds(w))).isEqualTo(Map.of("dev", Set.of(kim)));
+  }
+
+  @Test
+  @DisplayName("마이그레이션 V359: V358 이 못 옮긴 정지 구성원도 앞선 출처 기준으로 보충하고 멱등이다")
+  void migration_v359_addsSuspendedMembers() throws Exception {
+    long actor = newUser();
+    long active = newUser();
+    long suspended = newUser();
+    baseDsl.execute(
+        "update membership set status = 'SUSPENDED' where user_id = ? and tenant_id = 1",
+        suspended);
+    long w = newWorkflow(actor, "schema: genia/workflow@1\nnodes:\n  end: { type: end }\n");
+    callInTenant(
+        1L,
+        () -> {
+          workflows.lockById(w);
+          workflows.insertVersion(
+              w,
+              "schema: x\n",
+              rolesModel("dev", usernameOf(active), usernameOf(suspended)),
+              actor);
+          return null;
+        });
+
+    runDataMigration(); // V358 — 정지 구성원은 건너뛴다.
+    assertThat(callInTenant(1L, () -> repo.roleUserIds(w)))
+        .isEqualTo(Map.of("dev", Set.of(active)));
+
+    runDataMigration("V359__workflow_assignment_suspended_members.sql");
+    runDataMigration("V359__workflow_assignment_suspended_members.sql"); // 멱등
+
+    assertThat(callInTenant(1L, () -> repo.roleUserIds(w)))
+        .isEqualTo(Map.of("dev", Set.of(active, suspended)));
+  }
+
+  @Test
+  @DisplayName("마이그레이션 V359: 게시본 전원 정지 + 초안 활성이면 V358 이 고른 초안 출처만 보충한다(출처가 섞이지 않는다)")
+  void migration_v359_doesNotMixSources() throws Exception {
+    long actor = newUser();
+    long pubSuspended = newUser();
+    long draftActive = newUser();
+    long draftSuspended = newUser();
+    baseDsl.execute(
+        "update membership set status = 'SUSPENDED' where user_id in (?, ?) and tenant_id = 1",
+        pubSuspended,
+        draftSuspended);
+    String yaml =
+        "schema: genia/workflow@1\nroles:\n  dev: { members: [\""
+            + usernameOf(draftActive)
+            + "\", \""
+            + usernameOf(draftSuspended)
+            + "\"] }\nnodes:\n  end: { type: end }\n";
+    long w = newWorkflow(actor, yaml);
+    callInTenant(
+        1L,
+        () -> {
+          workflows.lockById(w);
+          workflows.insertVersion(
+              w, "schema: x\n", rolesModel("dev", usernameOf(pubSuspended)), actor);
+          return null;
+        });
+    runDataMigration(); // V358 — 게시본 출처에 활성이 없어 초안의 활성 구성원만 옮긴다.
+    runDataMigration("V359__workflow_assignment_suspended_members.sql");
+
+    assertThat(callInTenant(1L, () -> repo.roleUserIds(w)))
+        .isEqualTo(Map.of("dev", Set.of(draftActive, draftSuspended)));
   }
 
   @Test

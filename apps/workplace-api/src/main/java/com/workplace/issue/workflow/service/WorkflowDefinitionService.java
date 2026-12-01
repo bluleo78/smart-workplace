@@ -339,6 +339,11 @@ public class WorkflowDefinitionService {
         .collect(Collectors.toSet());
   }
 
+  /** 모델에서 assign: direct 인 노드 키(NODE 지정이 의미 있는 노드). */
+  private static Set<String> assignDirectNodeKeys(WorkflowModel model) {
+    return yamlKeyNames(model, "NODE").keySet();
+  }
+
   /** 초안 모델에서 그 종류의 키 → 표시 이름(ROLE=역할, NODE=assign: direct 노드). 모델이 없으면(파싱 못 함) 빈 표. */
   private static Map<String, String> yamlKeyNames(WorkflowModel model, String kind) {
     Map<String, String> out = new LinkedHashMap<>();
@@ -508,6 +513,13 @@ public class WorkflowDefinitionService {
             .filter(e -> e.getKey() != version.id())
             .mapToInt(Map.Entry::getValue)
             .sum();
+    // 초안 저장의 keepOld 가 게시 전까지 남겨 둔 옛 키 지정을 정리한다(WP-2230 리뷰 후속). 옛 버전으로 도는 실행이 있으면 그 버전이 옛 키를 읽을 수
+    // 있어
+    // 지우지 않고, 그런 실행이 없는 다음 게시 때 지운다.
+    if (older == 0) {
+      assignmentRepository.deleteUnusedKeys(
+          locked.id(), published.roles().keySet(), assignDirectNodeKeys(published));
+    }
     return new PublishResult(version.versionNo(), older);
   }
 

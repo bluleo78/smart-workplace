@@ -565,7 +565,21 @@ export function buildWorkflowTools(
         let { problems } = saved;
         // 담당 지정은 게시와 무관하게 키마다 PUT 한다(멱등). 마지막 응답이 모든 변경이 반영된 새 요약이다.
         let assignmentsView: WorkflowAssignmentsRow | undefined;
-        for (const r of resolved) assignmentsView = await client.updateWorkflowAssignments(id, r);
+        // 중간에 실패하면 이미 저장된 것(초안·앞선 지정)을 알린다 — 그냥 던지면 호출자가 아무것도 저장되지 않은 줄 알고 되풀이한다(PUT 은 멱등이라 다시 불러도 안전).
+        const doneKeys: string[] = [];
+        for (const r of resolved) {
+          try {
+            assignmentsView = await client.updateWorkflowAssignments(id, r);
+            doneKeys.push(`${r.kind}/${r.key}`);
+          } catch (e) {
+            // axios 오류는 message 가 상태 코드뿐이라 서버가 준 이유를 싣는다.
+            const resp = (e as { response?: { status: number; data: unknown } }).response;
+            const reason = resp ? describeApiError(resp.status, resp.data) : e instanceof Error ? e.message : String(e);
+            throw new Error(
+              `담당 지정 ${r.kind}/${r.key} 저장 실패: ${reason} — 이미 저장됨: 초안${doneKeys.length ? `, 지정 ${doneKeys.join(', ')}` : ''}. 같은 호출을 다시 보내도 됩니다(지정은 덮어쓰기).`,
+            );
+          }
+        }
         // 위 problems 는 지정 PUT 전에 검사한 것이라 방금 지정한 키의 ASSIGNMENT_MISSING 이 남아 보인다 — 지정을 바꿨으면 지금 표로 다시 검사한다.
         if (resolved.length > 0) problems = (await client.validateWorkflow(projectKey, yaml, id)).problems;
         const base = { saved: true, created, ...(assignmentsView && { assignments: toAssignmentsView(assignmentsView) }) };
