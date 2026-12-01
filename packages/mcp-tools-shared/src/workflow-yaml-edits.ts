@@ -10,6 +10,7 @@ import {
   LineCounter,
   parseDocument,
   stringify,
+  visit,
   type Document,
   type Pair,
   type YAMLMap,
@@ -153,24 +154,41 @@ function valueEndOf(pair: AnyPair): number {
   return vr ? Math.max(vr[1], kr[1]) : kr[1];
 }
 
+/** 값 안 스칼라들의 원문 범위 [시작, 끝) — 여러 줄 스칼라(블록·따옴표) 본문의 `#` 줄을 주석으로 오인하지 않으려고 쓴다. */
+function scalarRanges(node: unknown): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  if (!isNode(node)) return out;
+  visit(node, {
+    Scalar(_, s) {
+      if (s.range) out.push([s.range[0], s.range[1]]);
+    },
+  });
+  return out;
+}
+
 /**
  * 블록 맵 안 pair 의 접합 구간 — key 줄 머리부터 값 끝이 있는 줄의 끝(개행 포함)까지.
- * 블록 스칼라·블록 컬렉션은 range[1] 이 끝에 붙은 빈 줄을 삼켜 다음 줄 머리를 가리키므로 range[1]-1 이 있는 줄을 끝 줄로 잡고,
- * 뒤에 붙은 빈 줄과 key 보다 얕은(같거나 작은) 들여쓰기의 주석 줄(다음 key 의 머리 주석)은 범위에서 뺀다.
- * key 보다 깊은 `#` 줄은 블록 스칼라 본문(마크다운 제목 등)일 수 있어 남긴다.
+ * 블록 스칼라·블록 컬렉션의 range[1] 은 끝에 붙은 빈 줄·주석 줄은 물론 다음 key 줄의 들여쓰기 공백까지 삼킬 수 있다 —
+ * 그래서 range[1] 에서 공백·개행을 걷어낸 마지막 글자가 있는 줄을 끝 줄로 잡는다(안 그러면 다음 key 줄까지 지운다, PR 리뷰 후속).
+ * 뒤에 붙은 빈 줄과 주석 줄은 다음 key 의 머리 주석이므로 범위에서 뺀다 — key 보다 얕은 주석은 물론, 깊게 들여쓴 주석도
+ * 다음 key 바로 위(사이에 빈 줄·주석 줄만)에 있으면 다음 key 것이다. 다만 스칼라 범위 안의 `#` 줄은 블록 스칼라 본문(마크다운 제목 등)이라 남긴다.
  */
 function pairSpan(src: string, pair: AnyPair): Span {
   const keyStart = keyRange(pair)[0];
   const start = lineStartOf(src, keyStart);
   const keyCol = keyStart - start;
-  let end = lineEndOf(src, Math.max(valueEndOf(pair) - 1, keyStart));
+  let last = valueEndOf(pair);
+  while (last > keyStart && /\s/.test(src[last - 1])) last--;
+  let end = lineEndOf(src, Math.max(last - 1, keyStart));
+  const scalars = scalarRanges(pair.value);
   while (end > start) {
     const ls = lineStartOf(src, end - 1);
     if (ls <= start) break;
     const line = src.slice(ls, end).replace(/\r?\n$/, '');
     const blank = line.trim() === '';
-    const shallowComment = line.trimStart().startsWith('#') && indentOf(line) <= keyCol;
-    if (!blank && !shallowComment) break;
+    const inScalar = scalars.some(([a, b]) => ls >= a && ls < b);
+    const comment = line.trimStart().startsWith('#') && (indentOf(line) <= keyCol || !inScalar);
+    if (!blank && !comment) break;
     end = ls;
   }
   return { start, end };
@@ -583,6 +601,9 @@ function applyReplace(src: string, edit: WorkflowEdit): Applied {
   }
   pieces.push(src.slice(at));
   const yaml = pieces.join('');
+  // path 가 있으면 원문을 이미 파싱했으므로 결과도 YAML 로 읽혀야 한다 — anchor 를 지우는 등 깨진 YAML 이 저장되지 않게(PR 리뷰 후속).
+  // path 없는 replace 는 문법 오류 초안을 고치는 길이라 검사하지 않는다.
+  if (edit.path !== undefined) assertParses(yaml);
   const delta = newString.length - oldString.length;
   const start = hits[0];
   const end = hits[hits.length - 1] + delta * (hits.length - 1) + newString.length;

@@ -35,7 +35,7 @@ maxTurns: 20
   - 저장: `update_workflow(projectKey, name, yaml | edits, publish?, expectedDraftUpdatedAt?, confirmShrink?)` — 기본은 초안 저장, 없는 이름이면(`yaml` 일 때만) 새로 만듭니다.
     - **`yaml` 은 전체 교체 — 일부만 넣으면 나머지가 지워집니다.** 일부만 고칠 때는 이 순서로 합니다: `get_workflow(outline)` → `get_workflow(path)` → `update_workflow(edits, expectedDraftUpdatedAt)`.
     - `edits`(최대 20개, 차례로 적용): `set`(path·yaml — 있으면 교체, 없으면 추가하고 `after` 로 자리), `remove`(path), `replace`(oldString·newString — 기본은 정확히 1곳, `replaceAll`·`path` 로 범위). 하나라도 실패하면(`failedEdit`) 아무것도 저장되지 않으니 그 이유를 알립니다. 응답의 `changed` 로 바뀐 줄을 확인하고, 새 `draftUpdatedAt` 을 다음 저장에 씁니다.
-    - `yaml` 로 노드가 절반 이하로 줄면 거절됩니다 — 사용자가 정말 줄이길 원할 때만 `confirmShrink: true`.
+    - `yaml`·`edits` 로 노드가 절반 이하로 줄면 거절됩니다 — 사용자가 정말 줄이길 원할 때만 `confirmShrink: true`.
     - `expectedDraftUpdatedAt`: 고칠 때는 직전 `get_workflow` 의 `draftUpdatedAt`, 새로 만들 때는 넘기지 않습니다(넘기면 거절). `WORKFLOW_DRAFT_CONFLICT` 는 그사이 다른 사람이 고쳤다는 뜻입니다.
     - 트리거: YAML 최상위 `triggers` 목록(`on`: manual·assigned·issueCreated·labelAdded·statusChanged)이 워크플로우를 시작하는 사건입니다. 키가 없으면 수동 시작+담당 지정, `[]` 이면 시작되지 않습니다(경고). 시작 단계는 `when: { issueType: 유형 이름 }` 으로 유형을 볼 수 있습니다. `get_workflow` 목록의 `manualStart` 가 false 면 수동 시작이 거절됩니다. 자동 트리거는 게시 버전 기준이고, 같은 자동 트리거가 겹치면 켜기·게시가 409 로 거절됩니다.
     - `publish: true` 는 사용자가 게시를 분명히 요청할 때만(프로젝트 관리 권한). 오류가 있으면 예외 없이 `published: false` 와 `reason`·`problems` 로 돌아오고 초안만 저장되니, `published` 를 꼭 확인해 알립니다.

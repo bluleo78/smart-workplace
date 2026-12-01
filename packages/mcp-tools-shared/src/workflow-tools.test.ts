@@ -950,8 +950,31 @@ describe('update_workflow edits(WP-2232)', () => {
 
     const same = editsClient('2026-12-01T00:00:00.000Z');
     await tool(same, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', edits: [edit], expectedDraftUpdatedAt: T0 });
-    // 서버 409 검사에는 서버가 준 표기를 그대로 넘긴다.
-    expect(same.saveWorkflowDraft).toHaveBeenCalledWith(7, expect.any(String), '2026-12-01T00:00:00.000Z');
+    // 서버 409 검사에는 호출자가 본 시각을 그대로 넘긴다 — 방금 읽은 서버 시각을 넘기면 그 사이 저장을 서버가 못 잡는다(PR 리뷰 후속).
+    expect(same.saveWorkflowDraft).toHaveBeenCalledWith(7, expect.any(String), T0);
+  });
+
+  // 밀리초까지만 같고 마이크로초가 다르면 다른 순간이다 — Date.parse 는 밀리초까지만 읽어 같다고 보던 구멍(PR 리뷰 후속).
+  it('edits 시각이 마이크로초만 달라도 저장 안 함', async () => {
+    const c = editsClient('2026-12-01T00:00:00.123456Z');
+    await expect(
+      tool(c, 'update_workflow').handler({
+        projectKey: 'WP',
+        name: 'flow',
+        edits: [edit],
+        expectedDraftUpdatedAt: '2026-12-01T00:00:00.123Z',
+      }),
+    ).rejects.toThrow(/get_workflow 로 다시 읽으세요/);
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+
+    const padded = editsClient('2026-12-01T00:00:00.123000Z');
+    await tool(padded, 'update_workflow').handler({
+      projectKey: 'WP',
+      name: 'flow',
+      edits: [edit],
+      expectedDraftUpdatedAt: '2026-12-01T00:00:00.123Z',
+    });
+    expect(padded.saveWorkflowDraft).toHaveBeenCalledWith(7, expect.any(String), '2026-12-01T00:00:00.123Z');
   });
 
   it('edits 실패면 저장 안 함', async () => {
@@ -1065,6 +1088,45 @@ describe('update_workflow yaml 노드 급감 검사(WP-2232)', () => {
     const c = shrinkClient('nodes:\n  a: { type: start\n  b: [\n');
     await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', yaml: one });
     expect(c.saveWorkflowDraft).toHaveBeenCalledWith(7, one, undefined);
+  });
+
+  // edits 도 nodes 를 통째로 set 하면 한 번에 노드가 지워진다 — yaml 과 같은 급감 검사를 건다(PR 리뷰 후속).
+  function shrinkEditsClient() {
+    const c = shrinkClient();
+    c.getWorkflow.mockResolvedValue(detail({ id: 7, name: 'flow', draftYaml: four, draftUpdatedAt: 'T' }));
+    return c;
+  }
+  const setNodes = { op: 'set', path: 'nodes', yaml: 'b: { type: agent }' };
+
+  it('edits 로 노드가 크게 줄면 거절', async () => {
+    const c = shrinkEditsClient();
+    await expect(
+      tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', edits: [setNodes], expectedDraftUpdatedAt: 'T' }),
+    ).rejects.toThrow(/edits 로 노드 4개 → 1개 — nodes 통째 set 대신 노드별 set\/remove, .*confirmShrink: true\. 저장하지 않았습니다/);
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+  });
+
+  it('edits 도 confirmShrink:true 면 저장', async () => {
+    const c = shrinkEditsClient();
+    await tool(c, 'update_workflow').handler({
+      projectKey: 'WP',
+      name: 'flow',
+      edits: [setNodes],
+      expectedDraftUpdatedAt: 'T',
+      confirmShrink: true,
+    });
+    expect(c.saveWorkflowDraft).toHaveBeenCalledWith(7, 'nodes:\n  b: { type: agent }\n', 'T');
+  });
+
+  it('edits 로 노드 4개 중 하나 지우기는 그대로 저장', async () => {
+    const c = shrinkEditsClient();
+    await tool(c, 'update_workflow').handler({
+      projectKey: 'WP',
+      name: 'flow',
+      edits: [{ op: 'remove', path: 'nodes.c' }],
+      expectedDraftUpdatedAt: 'T',
+    });
+    expect(c.saveWorkflowDraft).toHaveBeenCalledWith(7, three, 'T');
   });
 
   it('새로 만들 때는 줄어듦 검사 없음', async () => {

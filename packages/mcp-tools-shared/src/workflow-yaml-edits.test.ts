@@ -420,3 +420,51 @@ describe('/code-review 후속', () => {
     expect(() => applyWorkflowEdits(anchored, [{ op: 'remove', path: 'shared.r' }])).toThrow(/failedEdit 0/);
   });
 });
+
+describe('PR 리뷰 후속', () => {
+  // path 있는 replace 는 원문을 파싱했으니 결과도 YAML 로 읽혀야 한다 — anchor 를 지워 *x 가 갈 곳을 잃은 채 저장되던 구멍.
+  it('path 있는 replace 가 깨진 YAML 을 만들면 거절', () => {
+    const anchored = 'name: f\nshared:\n  r: &x hi\n  s: *x\n';
+    expect(() =>
+      applyWorkflowEdits(anchored, [{ op: 'replace', path: 'shared.r', oldString: '&x ', newString: '' }]),
+    ).toThrow(/failedEdit 0/);
+  });
+
+  it('path 없는 replace 는 여전히 문법 오류 원문을 고칠 수 있다', () => {
+    const broken = 'name: f\nnodes: [1\n';
+    expect(applyWorkflowEdits(broken, [{ op: 'replace', oldString: '[1', newString: '[2' }]).yaml).toBe(
+      'name: f\nnodes: [2\n',
+    );
+  });
+
+  // 앞 노드의 맨 끝 칸보다 깊이 들여쓴 주석이 다음 노드 key 바로 위에 있으면, 파서는 그 주석과 다음 key 줄 들여쓰기까지 앞 노드 값 범위에 넣는다.
+  // 그 주석(과 다음 key 줄)은 다음 노드 것이므로 앞 노드를 지우거나 고쳐도 그대로 남아야 한다.
+  const deepComment =
+    'nodes:\n  develop:\n    type: ai\n    on:\n      done: review\n      # review 노드 설명\n  review:\n    type: human\n  done:\n    type: end\n';
+  const deepCommentBlank =
+    'nodes:\n  develop:\n    type: ai\n    on:\n      done: review\n      # review 노드 설명\n\n  review:\n    type: human\n';
+
+  it('remove 앞 노드 — 다음 노드 위 깊은 주석과 key 줄은 남는다', () => {
+    const tail = deepComment.slice(deepComment.indexOf('      # review'));
+    expect(applyWorkflowEdits(deepComment, [{ op: 'remove', path: 'nodes.develop' }]).yaml).toBe(`nodes:\n${tail}`);
+    const tailBlank = deepCommentBlank.slice(deepCommentBlank.indexOf('      # review'));
+    expect(applyWorkflowEdits(deepCommentBlank, [{ op: 'remove', path: 'nodes.develop' }]).yaml).toBe(
+      `nodes:\n${tailBlank}`,
+    );
+  });
+
+  it('set 앞 노드 — 다음 노드 위 깊은 주석은 바이트 그대로', () => {
+    const out = applyWorkflowEdits(deepComment, [{ op: 'set', path: 'nodes.develop', yaml: 'type: agent' }]).yaml;
+    const tail = deepComment.slice(deepComment.indexOf('      # review'));
+    expect(out).toBe(`nodes:\n  develop:\n    type: agent\n${tail}`);
+  });
+
+  it('블록 스칼라 끝의 # 줄은 본문이라 남긴다', () => {
+    const md = 'nodes:\n  develop:\n    prompt: |\n      본문\n      ## 끝 제목\n  review:\n    type: human\n';
+    const out = applyWorkflowEdits(md, [{ op: 'set', path: 'nodes.review', yaml: 'type: agent' }]).yaml;
+    expect(out).toBe(md.replace('type: human', 'type: agent'));
+    expect(readWorkflowPath(md, 'nodes.develop').text).toBe('  develop:\n    prompt: |\n      본문\n      ## 끝 제목');
+    // 값 자체가 블록 스칼라인 pair 도 본문 끝 # 줄을 남긴다.
+    expect(readWorkflowPath(md, 'nodes.develop.prompt').text.endsWith('      ## 끝 제목')).toBe(true);
+  });
+});

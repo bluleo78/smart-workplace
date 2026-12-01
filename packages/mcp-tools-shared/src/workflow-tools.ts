@@ -373,23 +373,34 @@ async function saveOrCreate(
   return { id: created.id, created: true, problems: created.draftProblems ?? [], draftUpdatedAt: created.draftUpdatedAt };
 }
 
+/** ISO 시각을 「초까지 + 시간대」와 「소수 초(끝 0 뺌)」로 나눈다 — 소수 자릿수를 Date.parse 의 밀리초 한계 없이 비교하려고. */
+const ISO_FRACTION = /^(.*T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})$/;
+
 /**
- * 두 초안 시각이 같은 순간인지 — 표기가 달라도(`.000Z` 유무) Date.parse 가 같으면 같다고 본다(WP-2232).
- * 둘 중 하나라도 시각으로 읽히지 않으면 문자열이 같을 때만 같다(NaN 끼리는 같지 않으므로).
+ * 두 초안 시각이 같은 순간인지 — 소수 초의 끝 0 표기(`.000Z`·`Z`, `.123Z`·`.123000Z`)만 다르면 같다고 본다(WP-2232).
+ * 소수 초는 글자로 비교해 마이크로초 차이도 다르다고 본다 — Date.parse 는 밀리초까지만 읽어 `.123456Z` 와 `.123Z` 를 같다고 하기 때문(PR 리뷰 후속).
+ * 모양을 못 읽으면 문자열이 같을 때만 같다 — 모르는 표기를 같다고 보아 남의 저장을 덮는 쪽보다 다시 읽게 하는 쪽이 안전하다.
  */
 function sameInstant(a: string, b: string): boolean {
   if (a === b) return true;
-  const x = Date.parse(a);
-  const y = Date.parse(b);
-  return Number.isFinite(x) && x === y;
+  const x = ISO_FRACTION.exec(a);
+  const y = ISO_FRACTION.exec(b);
+  if (!x || !y) return false;
+  const fracX = (x[2] ?? '').replace(/0+$/, '');
+  const fracY = (y[2] ?? '').replace(/0+$/, '');
+  const secX = Date.parse(x[1] + x[3]);
+  return Number.isFinite(secX) && secX === Date.parse(y[1] + y[3]) && fracX === fracY;
 }
 
 /**
- * yaml 저장이 기존 초안의 노드를 절반 이하로 줄이면 거절한다(WP-2232) — 노드 하나만 고치려고 조각을 yaml 로 보내면 나머지가 지워진다.
+ * 저장이 기존 초안의 노드를 절반 이하로 줄이면 거절한다(WP-2232) — 노드 하나만 고치려고 조각을 yaml 로 보내면 나머지가 지워진다.
+ * edits 도 `nodes` 를 통째로 set 하면 같은 사고가 나므로 같은 검사를 건다(PR 리뷰 후속) — via 는 문구 앞에 붙일 원인(「edits 로 」).
  * 기존 초안이 파싱되고 nodes 가 맵이며 노드가 2개 이상일 때만 비교한다. 새 yaml 이 파싱되지 않으면 검사하지 않는다. 파싱되는데 nodes 맵이 없으면(조각) 0개로 본다 —
  * `develop:\n  type: …` 처럼 nodes 없이 노드 하나만 보낸 경우가 바로 막으려는 사고라서다(내가 정함).
  */
-function assertNoShrink(oldYaml: string, newYaml: string): void {
+function assertNoShrink(oldYaml: string, newYaml: string, via = ''): void {
+  // edits 로 부른 쪽에 「edits 를 쓰라」고 하면 같은 일을 되풀이한다 — nodes 를 통째로 set 하지 말고 노드별로 고치라고 안내한다.
+  const hint = via ? 'nodes 통째 set 대신 노드별 set/remove' : '일부만 고치려면 edits';
   const before = countWorkflowNodes(oldYaml);
   if (before == null || before < 2) return;
   const counted = countWorkflowNodes(newYaml);
@@ -398,7 +409,7 @@ function assertNoShrink(oldYaml: string, newYaml: string): void {
   const after = counted ?? 0;
   if (after * 2 <= before) {
     throw new Error(
-      `노드 ${before}개 → ${after}개 — 일부만 고치려면 edits, 정말 줄이려면 confirmShrink: true. 저장하지 않았습니다`,
+      `${via}노드 ${before}개 → ${after}개 — ${hint}, 정말 줄이려면 confirmShrink: true. 저장하지 않았습니다`,
     );
   }
 }
@@ -569,7 +580,7 @@ export function buildWorkflowTools(
         '- set path yaml: replace key, or add (after: sibling)\n' +
         '- remove path\n' +
         '- replace oldString newString: 1 match unless replaceAll; path narrows\n' +
-        "edits need expectedDraftUpdatedAt (from get_workflow; also guards yaml). yaml halving nodes needs confirmShrink: true. " +
+        "edits need expectedDraftUpdatedAt (from get_workflow; also guards yaml). Halving nodes needs confirmShrink: true. " +
         'New name creates it (yaml only). publish: true publishes unless errors; needs manage permission. ' +
         'YAML `name` optional, ignored. ' + START_LABEL_HELP,
       inputSchema: updateWorkflowInput,
@@ -596,8 +607,11 @@ export function buildWorkflowTools(
           // 하나라도 실패하면 `failedEdit <i>: … — 아무것도 저장하지 않았습니다` 를 그대로 던진다(원자성).
           const applied = applyWorkflowEdits(d.draftYaml, edits);
           changed = applied.changed;
-          // 서버 409 검사에는 방금 확인한 서버 표기 그대로를 넘긴다 — 같은 순간이어도 문자열 비교를 하는 서버면 표기 차이로 거절될 수 있어서(내가 정함).
-          saved = await saveOrCreate(client, found, projectKey, name, applied.yaml, d.draftUpdatedAt);
+          // nodes 를 통째로 set 하는 edits 도 노드를 한 번에 지울 수 있다 — yaml 과 같은 급감 검사(PR 리뷰 후속).
+          if (confirmShrink !== true) assertNoShrink(d.draftYaml, applied.yaml, 'edits 로 ');
+          // 서버 409 검사에는 호출자가 본 시각을 그대로 넘긴다 — 방금 읽은 서버 시각을 넘기면 읽은 뒤~저장 사이의 남의 저장을 서버가 못 잡는다(PR 리뷰 후속).
+          // 서버는 Instant 로 받아 밀리초로 비교하므로 `.000Z` 같은 표기 차이로 거절되지 않는다.
+          saved = await saveOrCreate(client, found, projectKey, name, applied.yaml, expectedDraftUpdatedAt!);
         } else {
           const text = yaml!;
           // 기존 워크플로우를 yaml 로 덮을 때만 노드 급감을 검사한다 — 새로 만들 때·confirmShrink:true 면 하지 않는다.
