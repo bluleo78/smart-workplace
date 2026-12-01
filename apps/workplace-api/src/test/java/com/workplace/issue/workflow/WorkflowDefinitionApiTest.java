@@ -1141,7 +1141,7 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
   }
 
   @Test
-  @DisplayName("트리거 라벨 이름이 바뀌면 TRIGGER_LABEL_RENAMED 경고만 나오고 켜기는 막지 않는다(WP-2225)")
+  @DisplayName("트리거 라벨 이름이 바뀌면 START_TRIGGER_LABEL_RENAMED 경고만 나오고 켜기는 막지 않는다(WP-2225)")
   void labelTrigger_renamedLabel_warnsAndStillEnables() {
     long original = label("Queue");
     long id = create("트리거 라벨", valid() + "triggers:\n  - { on: labelAdded, label: Queue }\n");
@@ -1151,7 +1151,7 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     dsl.update(LABEL).set(LABEL.NAME, "Moved").where(LABEL.ID.eq(original)).execute();
 
     JsonNode problems = ok(get(path(id)), ownerId).path("draftProblems");
-    assertThat(codes(problems)).contains("TRIGGER_LABEL_RENAMED");
+    assertThat(codes(problems)).contains("START_TRIGGER_LABEL_RENAMED");
     assertThat(problems.get(0).path("severity").asString()).isEqualTo("WARNING");
     assertThat(ok(patchReq(id, "enabled", false), ownerId).path("enabled").asBoolean()).isFalse();
     assertThat(ok(patchReq(id, "enabled", true), ownerId).path("enabled").asBoolean()).isTrue();

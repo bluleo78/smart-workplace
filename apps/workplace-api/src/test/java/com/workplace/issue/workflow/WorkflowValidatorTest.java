@@ -2513,8 +2513,40 @@ class WorkflowValidatorTest {
         .containsExactly(org.assertj.core.groups.Tuple.tuple("START_ISSUE_LABEL_UNKNOWN", "ERROR"));
   }
 
-  /** 트리거의 라벨 ID 를 뗀 모델 — 라벨 ID 를 잇기 전의 옛 게시본 꼴(WP-2225). */
-  private static WorkflowModel withoutTriggerLabelIds(WorkflowModel m) {
+  @Test
+  @DisplayName("시작 라벨과 다른 라벨 ID 로 이어진 같은 이름 트리거는 흐름을 시작시키지 못하므로 이름 바뀜 문구에 센다(WP-2225 리뷰 후속)")
+  void startLabel_renamed_triggerLinkedToOtherLabel_counted() {
+    String yaml =
+        wf(
+                ROLES_OWNER,
+                START_NODE + WORK + END_NODE,
+                "start:\n  - { when: { issueType: Queue }, to: work }\n")
+            + "triggers:\n  - { on: labelAdded, label: Queue }\n";
+    // 시작 라벨 Queue(5)는 Moved 로 이름이 바뀌고, 트리거는 같은 이름의 다른 라벨 Queue(9)에 ID 로 이어진 꼴.
+    WorkflowModel published =
+        withTriggerLabelIds(
+            readLabelStart(yaml)
+                .withStartLabelIds(
+                    ProjectVocabulary.of(Set.of("TASK"), Map.of("Queue", List.of(5L)), Set.of()),
+                    null),
+            9L);
+    ProjectVocabulary renamed =
+        ProjectVocabulary.of(
+            Set.of("TASK"), Map.of("Moved", List.of(5L), "Queue", List.of(9L)), Set.of());
+
+    List<WorkflowProblem> problems =
+        WorkflowValidator.validatePublishedLabelIds(published, SourceMap.empty(), renamed);
+    assertThat(problems)
+        .extracting(WorkflowProblem::code)
+        .containsExactly("START_ISSUE_LABEL_RENAMED");
+    // 트리거는 Queue(9)에만, 시작 줄은 Moved(5)에만 맞아 어느 라벨을 붙여도 흐름이 시작되지 않는다.
+    assertThat(problems.get(0).message())
+        .isEqualTo(
+            "시작 단계 라벨 'Queue' 의 이름이 'Moved' 로 바뀌었습니다 — 라벨 추가 트리거는 이름으로 맞추므로 지금은 시작되지 않습니다 — YAML 의 라벨 이름을 지금 이름으로 고쳐 다시 게시해 주세요.");
+  }
+
+  /** 모든 트리거의 라벨 ID 를 주어진 값으로 바꾼 꼴(null 이면 ID 없는 옛 게시본). */
+  private static WorkflowModel withTriggerLabelIds(WorkflowModel m, Long labelId) {
     return new WorkflowModel(
         m.schema(),
         m.name(),
@@ -2523,7 +2555,12 @@ class WorkflowValidatorTest {
         m.nodes(),
         m.start(),
         m.layout(),
-        m.triggers().stream().map(t -> t.withLabelId(null)).toList());
+        m.triggers().stream().map(t -> t.withLabelId(labelId)).toList());
+  }
+
+  /** 트리거의 라벨 ID 를 뗀 모델 — 라벨 ID 를 잇기 전의 옛 게시본 꼴(WP-2225). */
+  private static WorkflowModel withoutTriggerLabelIds(WorkflowModel m) {
+    return withTriggerLabelIds(m, null);
   }
 
   /** 시작 라벨은 'Other', 트리거는 labelAdded Queue 인 정의를 게시한 꼴(Queue=5, Other=7)로 만든다. */
@@ -2542,7 +2579,7 @@ class WorkflowValidatorTest {
   }
 
   @Test
-  @DisplayName("트리거 라벨 이름이 바뀌면 TRIGGER_LABEL_RENAMED 경고만 낸다(WP-2225)")
+  @DisplayName("트리거 라벨 이름이 바뀌면 START_TRIGGER_LABEL_RENAMED 경고만 낸다(WP-2225)")
   void triggerLabel_renamed_warns() {
     WorkflowModel draft = publishedQueueTrigger();
     assertThat(draft.triggers().get(0).labelId()).isEqualTo(5L);
@@ -2556,14 +2593,15 @@ class WorkflowValidatorTest {
 
     assertThat(problems)
         .extracting(WorkflowProblem::code, WorkflowProblem::severity)
-        .containsExactly(org.assertj.core.groups.Tuple.tuple("TRIGGER_LABEL_RENAMED", "WARNING"));
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple("START_TRIGGER_LABEL_RENAMED", "WARNING"));
     assertThat(problems.get(0).message())
         .isEqualTo(
             "트리거 라벨 'Queue' 의 이름이 'Moved' 로 바뀌었습니다 — 트리거는 계속 맞지만 YAML 을 지금 이름으로 고쳐 다시 게시해 주세요.");
   }
 
   @Test
-  @DisplayName("이름이 여러 라벨과 맞는 트리거 라벨은 TRIGGER_LABEL_AMBIGUOUS 경고를 낸다(WP-2225 리뷰)")
+  @DisplayName("이름이 여러 라벨과 맞는 트리거 라벨은 START_TRIGGER_LABEL_AMBIGUOUS 경고를 낸다(WP-2225 리뷰)")
   void triggerLabel_ambiguous_warns() {
     String yaml =
         wf(
@@ -2582,7 +2620,8 @@ class WorkflowValidatorTest {
 
     assertThat(problems)
         .extracting(WorkflowProblem::code, WorkflowProblem::severity)
-        .containsExactly(org.assertj.core.groups.Tuple.tuple("TRIGGER_LABEL_AMBIGUOUS", "WARNING"));
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple("START_TRIGGER_LABEL_AMBIGUOUS", "WARNING"));
     assertThat(problems.get(0).message())
         .isEqualTo(
             "프로젝트에 'Queue' 이름과 일치하는 라벨이 여럿이라 트리거를 라벨 하나로 이을 수 없습니다 — 이름으로 맞추므로 그 라벨들 중 어느 것을 붙여도 시작되고, 이름이 바뀌면 맞지 않습니다. 라벨 이름을 구분해 주세요.");
