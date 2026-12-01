@@ -349,6 +349,27 @@ class WorkflowModelJsonTest {
   }
 
   @Test
+  @DisplayName("트리거 라벨 ID 는 JSON 으로 왕복하고 없으면 키를 쓰지 않는다(WP-2225)")
+  void triggerLabelId_roundTrips() {
+    var withId =
+        new WorkflowModel.Trigger(
+            WorkflowModel.TriggerKind.LABEL_ADDED, null, null, "Queue", null, null, 5L);
+    var noId =
+        new WorkflowModel.Trigger(
+            WorkflowModel.TriggerKind.ISSUE_CREATED, null, null, "Queue", null);
+    WorkflowModel m =
+        new WorkflowModel(
+            "genia/workflow@1", "n", null, null, null, null, null, List.of(withId, noId));
+    String json = WorkflowModelJson.write(m);
+    WorkflowModel back = WorkflowModelJson.read(json);
+    assertThat(back.triggers().get(0).labelId()).isEqualTo(5L);
+    assertThat(back.triggers().get(1).labelId()).isNull();
+    JsonNode root = JsonMappers.JACKSON2.readTree(json);
+    assertThat(root.get("triggers").get(0).has("labelId")).isTrue();
+    assertThat(root.get("triggers").get(1).has("labelId")).isFalse();
+  }
+
+  @Test
   @DisplayName("모르는 종류의 트리거(더 새 버전이 쓴 종류)는 쓸 때 건너뛴다 — NPE 없이 아는 줄만 남는다")
   void unknownTriggerKind_skippedOnWrite() {
     String json =

@@ -87,13 +87,25 @@ public record WorkflowModel(
   }
 
   /**
-   * 시작 라벨을 프로젝트 라벨 ID 에 연결한다. 같은 이름으로 남은 줄은, 게시본이 가리킨 ID 의 라벨이 프로젝트에 아직 있으면(이름이 바뀌었어도) 늘 그 ID 를
-   * 유지한다 — 같은 이름의 라벨이 하나 더 생기거나 다른 라벨이 옛 이름을 가져가도 기존 연결이 조용히 바뀌지 않게 하려는 것이다(WP-2186 리뷰 후속). 이름만
-   * 바뀌었으면 검사기가 START_ISSUE_LABEL_RENAMED 경고로 알린다. 옛 ID 의 라벨이 지워졌을 때만 현재 어휘에서 이름으로 다시 찾는다.
+   * 라벨로 거르는 정의인지 — 시작 라벨 조건이 있거나, 라벨을 쓰는 종류(라벨 추가·이슈 생성)의 트리거에 라벨이 있으면 참(WP-2225). 라벨을 쓰지 않는 종류는 세지
+   * 않는다.
+   */
+  public boolean hasLabelFilter() {
+    return hasLabelStart()
+        || (triggers != null && triggers.stream().anyMatch(Trigger::usesLabelFilter));
+  }
+
+  /**
+   * 시작 라벨을 프로젝트 라벨 ID 에 연결한다. 라벨이 있는 트리거(라벨 추가·이슈 생성)도 같은 규칙으로 잇는다(WP-2225) — 게시본에서 같은 종류·같은 이름의
+   * 트리거 ID 가 아직 있으면 유지하고, 아니면 이름으로 하나뿐일 때만 찾는다. 같은 이름으로 남은 줄은, 게시본이 가리킨 ID 의 라벨이 프로젝트에 아직 있으면(이름이
+   * 바뀌었어도) 늘 그 ID 를 유지한다 — 같은 이름의 라벨이 하나 더 생기거나 다른 라벨이 옛 이름을 가져가도 기존 연결이 조용히 바뀌지 않게 하려는 것이다(WP-2186
+   * 리뷰 후속). 이름만 바뀌었으면 검사기가 START_ISSUE_LABEL_RENAMED 경고로 알린다. 옛 ID 의 라벨이 지워졌을 때만 현재 어휘에서 이름으로 다시
+   * 찾는다.
    *
    * <p>왜: 지워진 옛 ID 를 그대로 쓰면 같은 이름으로 라벨을 새로 만들어도 초안이 영영 없는 ID 를 가리켜 저장·검사·게시가 막힌다(WP-2186 리뷰).
    */
   public WorkflowModel withStartLabelIds(ProjectVocabulary vocabulary, WorkflowModel published) {
+    // 게시본의 (정규화 이름 → 라벨 ID). 같은 이름이 여럿이면 마지막 것이 이긴다(put) — 시작 조건·트리거 모두 같은 규칙.
     Map<String, Long> previous = new HashMap<>();
     if (published != null) {
       for (Condition c : published.start()) {
@@ -105,21 +117,51 @@ public record WorkflowModel(
     List<Condition> resolved =
         start.stream()
             .map(
-                c -> {
-                  String label = c.issueLabel();
-                  if (label == null) {
-                    return c;
-                  }
-                  Long prevId = previous.get(ProjectVocabulary.norm(label));
-                  if (vocabulary.hasLabelId(prevId)) {
-                    // 게시한 라벨이 아직 있다(이름이 같든 바뀌었든) — 옛 연결을 지킨다.
-                    return c.withIssueLabelId(prevId);
-                  }
-                  // 게시한 라벨이 없거나 지워졌다 — 이름으로 하나를 찾으면 그 라벨로 잇는다.
-                  return c.withIssueLabelId(vocabulary.labelId(label));
-                })
+                c ->
+                    c.issueLabel() == null
+                        ? c
+                        : c.withIssueLabelId(
+                            keepOrLookup(
+                                previous.get(ProjectVocabulary.norm(c.issueLabel())),
+                                c.issueLabel(),
+                                vocabulary)))
             .toList();
-    return new WorkflowModel(schema, name, roles, shared, nodes, resolved, layout, triggers);
+    // 게시본 트리거의 (종류, 정규화 이름) → 라벨 ID. 라벨 거르기를 쓰는 종류만 담는다(WP-2225 리뷰) — 무시되는 라벨은 잇지 않는다.
+    Map<String, Long> previousTrigger = new HashMap<>();
+    if (published != null && published.triggers() != null) {
+      for (Trigger t : published.triggers()) {
+        if (t.usesLabelFilter()) {
+          previousTrigger.put(triggerKey(t), t.labelId());
+        }
+      }
+    }
+    List<Trigger> resolvedTriggers =
+        triggers == null
+            ? null
+            : triggers.stream()
+                .map(
+                    t ->
+                        t.usesLabelFilter()
+                            ? t.withLabelId(
+                                keepOrLookup(
+                                    previousTrigger.get(triggerKey(t)), t.label(), vocabulary))
+                            : t)
+                .toList();
+    return new WorkflowModel(
+        schema, name, roles, shared, nodes, resolved, layout, resolvedTriggers);
+  }
+
+  /**
+   * 게시본이 가리킨 라벨 ID 를 이을지 이름으로 다시 찾을지 정한다(WP-2225) — 시작 조건·트리거가 같은 규칙을 쓴다. 게시한 라벨이 프로젝트에 아직 있으면(이름이
+   * 같든 바뀌었든) 옛 연결을 지키고, 없거나 지워졌으면 이름으로 하나뿐일 때만 찾는다(못 찾으면 null).
+   */
+  private static Long keepOrLookup(Long prevId, String label, ProjectVocabulary vocabulary) {
+    return vocabulary.hasLabelId(prevId) ? prevId : vocabulary.labelId(label);
+  }
+
+  /** 트리거를 게시본과 맞대는 열쇠 — 종류와 정규화한 라벨 이름(WP-2225). */
+  private static String triggerKey(Trigger t) {
+    return t.kind().name() + ":" + ProjectVocabulary.norm(t.label());
   }
 
   /**
@@ -242,11 +284,53 @@ public record WorkflowModel(
    * 이름이다.
    */
   public record Trigger(
-      TriggerKind kind, String role, String type, String label, String status, Schedule schedule) {
+      TriggerKind kind,
+      String role,
+      String type,
+      String label,
+      String status,
+      Schedule schedule,
+      Long labelId) {
+
+    /** 라벨 ID 없이 만드는 꼴 — YAML 파서·옛 호출부용(labelId 는 게시 때만 채운다, WP-2225). */
+    public Trigger(
+        TriggerKind kind,
+        String role,
+        String type,
+        String label,
+        String status,
+        Schedule schedule) {
+      this(kind, role, type, label, status, schedule, null);
+    }
 
     /** 예약 설정이 없는 기존 이벤트 트리거용. */
     public Trigger(TriggerKind kind, String role, String type, String label, String status) {
-      this(kind, role, type, label, status, null);
+      this(kind, role, type, label, status, null, null);
+    }
+
+    /**
+     * 라벨 거르기를 실제로 쓰는 트리거인지 — 라벨 추가·이슈 생성 종류이고 라벨이 있을 때만 참(WP-2225 리뷰). 다른 종류에 적힌 라벨은 무시되므로 ID 를 잇거나
+     * 검사하지 않는다.
+     */
+    public boolean usesLabelFilter() {
+      return label != null
+          && (kind == TriggerKind.LABEL_ADDED || kind == TriggerKind.ISSUE_CREATED);
+    }
+
+    /** 라벨 ID 만 바꾼 사본 — 게시·검사 때 프로젝트 어휘로 트리거 라벨을 잇는다(WP-2225). */
+    public Trigger withLabelId(Long id) {
+      return new Trigger(kind, role, type, label, status, schedule, id);
+    }
+
+    /**
+     * 이 트리거의 라벨 거르기가 그 라벨(ID·이름)에 맞는지(WP-2225). 게시로 라벨 ID 가 이어졌으면 ID 로 견줘 이름이 바뀌어도 같은 라벨을 따라가고, 아직
+     * 안 이어졌으면(옛 게시본) 이름({@link #filtersLabel})으로 견준다. 라벨 거르기가 없으면 거짓.
+     */
+    public boolean matchesLabel(Long id, String name) {
+      if (label == null) {
+        return false;
+      }
+      return labelId != null ? labelId.equals(id) : filtersLabel(name);
     }
 
     /**

@@ -2428,8 +2428,20 @@ class WorkflowValidatorTest {
     ProjectVocabulary renamed =
         ProjectVocabulary.of(Set.of("TASK"), Map.of("Moved", List.of(5L)), Set.of());
 
-    List<WorkflowProblem> problems =
+    // 트리거가 라벨 ID 를 이었으면(재게시 경로, WP-2225) 이름이 바뀌어도 계속 맞으므로 시작 줄 문구만 나온다.
+    List<WorkflowProblem> linked =
         WorkflowValidator.validatePublishedLabelIds(published, SourceMap.empty(), renamed);
+    assertThat(linked)
+        .extracting(WorkflowProblem::code)
+        .containsExactly("START_ISSUE_LABEL_RENAMED");
+    assertThat(linked.get(0).message())
+        .isEqualTo(
+            "시작 단계 라벨 'Queue' 의 이름이 'Moved' 로 바뀌었습니다 — 시작은 계속 되지만 YAML 을 지금 이름으로 고쳐 다시 게시해 주세요.");
+
+    // 라벨 ID 가 없는 옛 게시본 트리거는 이름으로 맞추므로 지금 문구를 그대로 낸다.
+    List<WorkflowProblem> problems =
+        WorkflowValidator.validatePublishedLabelIds(
+            withoutTriggerLabelIds(published), SourceMap.empty(), renamed);
     assertThat(problems)
         .extracting(WorkflowProblem::code)
         .containsExactly("START_ISSUE_LABEL_RENAMED");
@@ -2443,7 +2455,8 @@ class WorkflowValidatorTest {
             .withStartLabelIds(
                 ProjectVocabulary.of(Set.of("TASK"), Map.of("Queue", List.of(5L)), Set.of()), null);
     assertThat(
-            WorkflowValidator.validatePublishedLabelIds(both, SourceMap.empty(), renamed)
+            WorkflowValidator.validatePublishedLabelIds(
+                    withoutTriggerLabelIds(both), SourceMap.empty(), renamed)
                 .get(0)
                 .message())
         .contains("라벨 추가·이슈 생성 트리거는 이름으로 맞추므로 지금은 시작되지 않습니다");
@@ -2498,6 +2511,144 @@ class WorkflowValidatorTest {
     assertThat(WorkflowValidator.validatePublishedLabelIds(published, SourceMap.empty(), deleted))
         .extracting(WorkflowProblem::code, WorkflowProblem::severity)
         .containsExactly(org.assertj.core.groups.Tuple.tuple("START_ISSUE_LABEL_UNKNOWN", "ERROR"));
+  }
+
+  /** 트리거의 라벨 ID 를 뗀 모델 — 라벨 ID 를 잇기 전의 옛 게시본 꼴(WP-2225). */
+  private static WorkflowModel withoutTriggerLabelIds(WorkflowModel m) {
+    return new WorkflowModel(
+        m.schema(),
+        m.name(),
+        m.roles(),
+        m.shared(),
+        m.nodes(),
+        m.start(),
+        m.layout(),
+        m.triggers().stream().map(t -> t.withLabelId(null)).toList());
+  }
+
+  /** 시작 라벨은 'Other', 트리거는 labelAdded Queue 인 정의를 게시한 꼴(Queue=5, Other=7)로 만든다. */
+  private static WorkflowModel publishedQueueTrigger() {
+    String yaml =
+        wf(
+                ROLES_OWNER,
+                START_NODE + WORK + END_NODE,
+                "start:\n  - { when: { issueType: Other }, to: work }\n")
+            + "triggers:\n  - { on: labelAdded, label: Queue }\n";
+    return readLabelStart(yaml)
+        .withStartLabelIds(
+            ProjectVocabulary.of(
+                Set.of("TASK"), Map.of("Queue", List.of(5L), "Other", List.of(7L)), Set.of()),
+            null);
+  }
+
+  @Test
+  @DisplayName("트리거 라벨 이름이 바뀌면 TRIGGER_LABEL_RENAMED 경고만 낸다(WP-2225)")
+  void triggerLabel_renamed_warns() {
+    WorkflowModel draft = publishedQueueTrigger();
+    assertThat(draft.triggers().get(0).labelId()).isEqualTo(5L);
+    ProjectVocabulary renamed =
+        ProjectVocabulary.of(
+            Set.of("TASK"), Map.of("Moved", List.of(5L), "Other", List.of(7L)), Set.of());
+
+    List<WorkflowProblem> problems =
+        WorkflowValidator.validateResolvedLabels(
+            draft, everyone(draft), SourceMap.empty(), renamed);
+
+    assertThat(problems)
+        .extracting(WorkflowProblem::code, WorkflowProblem::severity)
+        .containsExactly(org.assertj.core.groups.Tuple.tuple("TRIGGER_LABEL_RENAMED", "WARNING"));
+    assertThat(problems.get(0).message())
+        .isEqualTo(
+            "트리거 라벨 'Queue' 의 이름이 'Moved' 로 바뀌었습니다 — 트리거는 계속 맞지만 YAML 을 지금 이름으로 고쳐 다시 게시해 주세요.");
+  }
+
+  @Test
+  @DisplayName("이름이 여러 라벨과 맞는 트리거 라벨은 TRIGGER_LABEL_AMBIGUOUS 경고를 낸다(WP-2225 리뷰)")
+  void triggerLabel_ambiguous_warns() {
+    String yaml =
+        wf(
+                ROLES_OWNER,
+                START_NODE + WORK + END_NODE,
+                "start:\n  - { when: { issueType: Other }, to: work }\n")
+            + "triggers:\n  - { on: labelAdded, label: Queue }\n";
+    ProjectVocabulary dup =
+        ProjectVocabulary.of(
+            Set.of("TASK"), Map.of("Queue", List.of(5L, 6L), "Other", List.of(7L)), Set.of());
+    WorkflowModel draft = readLabelStart(yaml).withStartLabelIds(dup, null);
+    assertThat(draft.triggers().get(0).labelId()).isNull();
+
+    List<WorkflowProblem> problems =
+        WorkflowValidator.validateResolvedLabels(draft, everyone(draft), SourceMap.empty(), dup);
+
+    assertThat(problems)
+        .extracting(WorkflowProblem::code, WorkflowProblem::severity)
+        .containsExactly(org.assertj.core.groups.Tuple.tuple("TRIGGER_LABEL_AMBIGUOUS", "WARNING"));
+    assertThat(problems.get(0).message())
+        .isEqualTo(
+            "프로젝트에 'Queue' 이름과 일치하는 라벨이 여럿이라 트리거를 라벨 하나로 이을 수 없습니다 — 이름으로 맞추므로 그 라벨들 중 어느 것을 붙여도 시작되고, 이름이 바뀌면 맞지 않습니다. 라벨 이름을 구분해 주세요.");
+  }
+
+  @Test
+  @DisplayName("상태 변경 트리거에 적힌(무시되는) 라벨이 지워져도 켜기를 막지 않는다(WP-2225 리뷰)")
+  void ignoredTriggerLabel_deleted_noError() {
+    WorkflowModel base = publishedQueueTrigger();
+    WorkflowModel.Trigger t = base.triggers().get(0);
+    WorkflowModel.Trigger status =
+        new WorkflowModel.Trigger(
+            WorkflowModel.TriggerKind.STATUS_CHANGED, null, null, "Queue", "Done", null, 5L);
+    WorkflowModel m =
+        new WorkflowModel(
+            base.schema(),
+            base.name(),
+            base.roles(),
+            base.shared(),
+            base.nodes(),
+            base.start(),
+            base.layout(),
+            java.util.List.of(status));
+    ProjectVocabulary gone =
+        ProjectVocabulary.of(Set.of("TASK"), Map.of("Other", List.of(7L)), Set.of());
+
+    assertThat(t.usesLabelFilter()).isTrue();
+    assertThat(WorkflowValidator.validatePublishedLabelIds(m, SourceMap.empty(), gone)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("트리거 라벨 이름이 그대로면 문제가 없다(WP-2225)")
+  void triggerLabel_unchanged_noProblem() {
+    WorkflowModel draft = publishedQueueTrigger();
+    ProjectVocabulary same =
+        ProjectVocabulary.of(
+            Set.of("TASK"), Map.of("Queue", List.of(5L), "Other", List.of(7L)), Set.of());
+
+    assertThat(
+            WorkflowValidator.validateResolvedLabels(
+                draft, everyone(draft), SourceMap.empty(), same))
+        .isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "게시한 트리거 라벨이 지워졌으면 켜기 검사가 START_TRIGGER_LABEL_UNKNOWN 오류를 내고, ID 없는 옛 트리거는 보지 않는다(WP-2225)")
+  void publishedTriggerLabel_deleted_errors() {
+    WorkflowModel published = publishedQueueTrigger();
+    ProjectVocabulary recreated =
+        ProjectVocabulary.of(
+            Set.of("TASK"), Map.of("Queue", List.of(9L), "Other", List.of(7L)), Set.of());
+
+    List<WorkflowProblem> problems =
+        WorkflowValidator.validatePublishedLabelIds(published, SourceMap.empty(), recreated);
+    assertThat(problems)
+        .extracting(WorkflowProblem::code, WorkflowProblem::severity)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple("START_TRIGGER_LABEL_UNKNOWN", "ERROR"));
+    assertThat(problems.get(0).message())
+        .isEqualTo("프로젝트에서 처음 지정한 'Queue' 트리거 라벨을 찾을 수 없습니다. 같은 이름의 라벨이 있으니 다시 게시해 이어 주세요.");
+
+    assertThat(
+            WorkflowValidator.validatePublishedLabelIds(
+                withoutTriggerLabelIds(published), SourceMap.empty(), recreated))
+        .isEmpty();
   }
 
   /** YAML 스키마에 의존하지 않고 저장 형식에서 같은 시작 모델을 만든다. */
