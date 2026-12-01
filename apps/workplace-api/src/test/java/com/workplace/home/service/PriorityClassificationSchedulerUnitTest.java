@@ -16,6 +16,7 @@ import com.workplace.auth.service.AssistantResolver;
 import com.workplace.global.tenant.TenantScopedRunner;
 import com.workplace.home.outbound.AiAgentPriorityClient;
 import com.workplace.home.repository.PriorityItemRepository;
+import com.workplace.home.repository.PriorityStateRepository;
 import com.workplace.issue.service.IssueSearchService;
 import com.workplace.mail.dto.MailSummaryResponse;
 import com.workplace.mail.service.MailMessageService;
@@ -66,6 +67,7 @@ class PriorityClassificationSchedulerUnitTest {
   @Mock private AiAgentPriorityClient aiClient;
   @Mock private AssistantResolver assistantResolver;
   @Mock private PriorityItemRepository repo;
+  @Mock private PriorityStateRepository stateRepo;
   @Mock private PlatformTransactionManager txManager;
 
   private PriorityClassificationScheduler scheduler;
@@ -89,6 +91,7 @@ class PriorityClassificationSchedulerUnitTest {
             assistantResolver,
             new AssistantLimitGuard(null, null), // 준비됨·없음 해석만 쓰므로 의존은 필요 없다
             repo,
+            stateRepo,
             txManager,
             com.workplace.airun.AiCallTimeouts.defaults());
     // 해석 결과 기본값 — 비서 없음(스텁하지 않은 목은 null 을 돌려 NPE 가 난다).
@@ -137,6 +140,8 @@ class PriorityClassificationSchedulerUnitTest {
     InOrder order = Mockito.inOrder(txManager, repo);
     order.verify(txManager, times(1)).getTransaction(any(TransactionDefinition.class));
     order.verify(repo).replaceForUser(USER_ID, List.of());
+    // 후보 0건이면 지문도 같은 트랜잭션에서 지운다(WP-2234).
+    verify(stateRepo).delete(USER_ID);
 
     verify(repo, times(1)).replaceForUser(eq(USER_ID), eq(List.of()));
   }

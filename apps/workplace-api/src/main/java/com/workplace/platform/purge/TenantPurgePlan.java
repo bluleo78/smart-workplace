@@ -153,6 +153,7 @@ public final class TenantPurgePlan {
           HOME_MESSAGE,
           HOME_SESSION,
           USER_PRIORITY_ITEM,
+          USER_PRIORITY_STATE, // 우선순위 분류 입력 지문(WP-2234) — user·tenant 외 FK 가 없어 순서 무관
           USER_DASHBOARD,
           ASSISTANT_CONFIG,
           WORKSPACE_ASSISTANT,

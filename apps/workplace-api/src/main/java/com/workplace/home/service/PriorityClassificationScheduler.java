@@ -19,6 +19,7 @@ import com.workplace.home.outbound.PriorityAiConfig;
 import com.workplace.home.outbound.dto.PriorityClassifyRequest;
 import com.workplace.home.outbound.dto.PriorityClassifyResult;
 import com.workplace.home.repository.PriorityItemRepository;
+import com.workplace.home.repository.PriorityStateRepository;
 import com.workplace.issue.dto.IssueDueWindow;
 import com.workplace.issue.dto.IssueResponse;
 import com.workplace.issue.service.IssueSearchService;
@@ -30,6 +31,7 @@ import com.workplace.user.dto.UserResponse;
 import com.workplace.user.repository.UserRepository;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -68,13 +70,28 @@ public class PriorityClassificationScheduler {
   /** 잠금 최대 — @SchedulerLock 에 값을 따로 적지 않아 SchedulerLockConfig 기본값을 그대로 참조한다. */
   static final Duration LOCK_AT_MOST = Duration.parse(SchedulerLockConfig.DEFAULT_LOCK_AT_MOST_FOR);
 
+  /**
+   * 입력이 같아도 다시 분류하는 상한(WP-2234) — 배포로 프롬프트가 바뀌었거나 모델 응답이 흔들려 저품질 결과가 굳은 경우에서 회복하려고 둔다. 입력이 그대로인
+   * 사용자는 하루 최대 4회만 부른다(15분 주기 96회 대신).
+   */
+  static final Duration RECLASSIFY_AFTER = Duration.ofHours(6);
+
   private record TenantUser(long tenantId, long userId) {}
 
   /**
    * 한 사용자의 후보 — truncatedSources 는 상한(SOURCE_LIMIT)에 닿아 잘렸을 수 있는 소스. 그 소스의 저장 행은 후보에 없어도 사라진 것이 아니라
    * 정리에서 뺀다(WP-1104 리뷰).
    */
-  private record Candidates(List<PriorityCandidate> items, Set<String> truncatedSources) {}
+  private record Candidates(
+      List<PriorityCandidate> items,
+      Set<String> truncatedSources,
+      PriorityStateRepository.State lastState) {
+
+    /** 정리 트랜잭션에서 함께 읽은 지문 행을 싣는다(WP-2234) — 지문 비교를 위해 트랜잭션을 따로 열지 않게. 없거나 지웠으면 null. */
+    Candidates withLastState(PriorityStateRepository.State state) {
+      return new Candidates(items, truncatedSources, state);
+    }
+  }
 
   /**
    * 다음 회차의 시작 위치(수집 순서 기준 인덱스) — 시간 예산에 걸려 분류를 멈춘 사용자 자리(WP-2111). 회차는 ShedLock 아래 한 스레드라 일반 필드로
@@ -95,6 +112,10 @@ public class PriorityClassificationScheduler {
   private final AssistantResolver assistantResolver;
   private final AssistantLimitGuard limitGuard;
   private final PriorityItemRepository repo;
+
+  /** 사용자별 마지막 성공 분류의 입력 지문(WP-2234) — 입력이 그대로면 AI 를 다시 부르지 않는 판단 근거. */
+  private final PriorityStateRepository stateRepo;
+
   private final TransactionTemplate txTemplate;
 
   /** AI 호출 실행 상한 표(WP-2111) — 분류 요청의 timeoutMs 를 비서 설정이 아닌 표에서 가져온다. */
@@ -111,6 +132,7 @@ public class PriorityClassificationScheduler {
       AssistantResolver assistantResolver,
       AssistantLimitGuard limitGuard,
       PriorityItemRepository repo,
+      PriorityStateRepository stateRepo,
       PlatformTransactionManager txManager,
       AiCallTimeouts timeouts) {
     this.timeouts = timeouts;
@@ -124,6 +146,7 @@ public class PriorityClassificationScheduler {
     this.assistantResolver = assistantResolver;
     this.limitGuard = limitGuard;
     this.repo = repo;
+    this.stateRepo = stateRepo;
     this.txTemplate = new TransactionTemplate(txManager);
   }
 
@@ -238,20 +261,24 @@ public class PriorityClassificationScheduler {
       // 진짜 "후보 없음" 케이스만 전량 삭제(replaceForUser 빈 리스트) — AI 호출 자체를 안 했으니 모호함이 없다.
       // 짧은 트랜잭션으로 감싸 TenantAwareTransactionManager.doBegin() 이 RLS GUC(app.tenant_id) 를
       // 주입하도록 보장 — 트랜잭션 밖 호출은 GUC 미주입으로 tenant_id NULL → NOT NULL 위반(Critical, 리뷰 지적).
-      txTemplate.executeWithoutResult(status -> repo.replaceForUser(userId, List.of()));
+      // 지문도 함께 지운다(WP-2234) — 남겨 두면 같은 후보가 6시간 안에 다시 생겼을 때 빈 저장 행인 채로 분류를 건너뛴다.
+      txTemplate.executeWithoutResult(
+          status -> {
+            repo.replaceForUser(userId, List.of());
+            stateRepo.delete(userId);
+          });
       return null;
     }
     // 끝난 항목 정리는 AI 결과와 무관하게 먼저 한다(WP-1177) — 비서가 없거나 ai-agent 호출이 실패·생략돼도 그사이 끝난 이슈·읽은 멘션·회신한
     // 메일·읽은 대화가 이전 점수로 남지 않게. 분류가 성공하면 classifyAndStore 의 replaceForUser 가 다시 맞춘다.
-    pruneToCandidates(userId, collected);
-    return collected;
+    return collected.withLastState(pruneToCandidates(userId, collected));
   }
 
   /**
    * 정리를 마친 후보를 ai-agent 로 분류(tx 밖)해 저장(짧은 tx, replaceForUser).
    *
-   * @return ai-agent 를 실제로 불러 응답을 받았으면 true(비서가 없어 부르지 않았으면 false) — 호출부가 "연속 불가" 횟수를 agent 응답
-   *     기준으로만 리셋하도록
+   * @return ai-agent 를 실제로 불러 응답을 받았으면 true(비서가 없거나 입력이 그대로라 부르지 않았으면 false) — 호출부가 "연속 불가" 횟수를
+   *     agent 응답 기준으로만 리셋하도록
    */
   private boolean classifyAndStore(long userId, Candidates collected) {
     List<PriorityCandidate> candidates = collected.items();
@@ -281,6 +308,17 @@ public class PriorityClassificationScheduler {
             spec.model(),
             spec.maxTurns(),
             timeouts.timeoutMs(AiCall.HOME_PRIORITY_CLASSIFY));
+    // WP-2234: 입력이 마지막 성공 분류와 같고 그 분류가 상한(6시간) 안이면 AI 를 부르지 않는다 — 저장된 점수는 그대로 유효하다.
+    // false 를 돌려 outage 가드를 건드리지 않는다(agent 를 부르지 않았으니 가용 여부의 근거가 아니다). ai_run 에도 남기지 않는다(설계).
+    String inputHash = PriorityInputFingerprint.of(candidates, req.model(), req.assistantAgentId());
+    Instant now = clock.instant();
+    PriorityStateRepository.State last = collected.lastState();
+    if (last != null
+        && last.inputHash().equals(inputHash)
+        && Duration.between(last.classifiedAt(), now).compareTo(RECLASSIFY_AFTER) < 0) {
+      log.debug("우선순위 분류 입력이 직전 성공과 같음 — AI 호출 생략 user={}", userId);
+      return false;
+    }
     // 실패 시 RuntimeException — 상위(runOnce)에서 격리. 한도로 실패하면 그 자격을 대기로 건다(WP-2108).
     PriorityClassifyResult result = limitGuard.call(spec, () -> aiClient.classify(req));
 
@@ -330,8 +368,24 @@ public class PriorityClassificationScheduler {
           userId);
       return true;
     }
-    // 짧은 트랜잭션으로 감싸 RLS GUC 주입 보장 (위 빈-후보 분기와 동일 이유).
-    txTemplate.executeWithoutResult(status -> repo.replaceForUser(userId, rows));
+    // 짧은 트랜잭션으로 감싸 RLS GUC 주입 보장 (위 빈-후보 분기와 동일 이유). 지문은 점수를 실제로 저장한 이때만 남긴다(WP-2234) —
+    // 빈 결과·매칭 없음·호출 실패는 위에서 끝나 지문이 남지 않으므로 다음 회차에 다시 시도한다. 두 쓰기를 한 트랜잭션에 묶어 점수 없이 지문만
+    // 남는 일이 없게 한다. 시각은 호출 전에 잡은 now — 호출이 길어도 상한을 넘겨 잡지 않는다.
+    // 모든 후보가 점수를 받았을 때만 지문을 남긴다(WP-2234 리뷰) — 일부만 채점된 부분 결과는 replaceForUser 가 빠진 후보의 행을 지우므로, 이때
+    // 지문을 남기면 그 후보들이 6시간 동안 화면에서 사라진다. 부분 결과도 받은 점수는 저장하되 다음 회차에 다시 분류한다.
+    // AI 가 같은 후보를 두 번 돌려주면 행 수만으로는 빠진 후보를 놓치므로 서로 다른 키 수로 센다.
+    boolean complete =
+        rows.stream().map(r -> PriorityItemRow.key(r.sourceType(), r.sourceId())).distinct().count()
+            == candidates.size();
+    txTemplate.executeWithoutResult(
+        status -> {
+          repo.replaceForUser(userId, rows);
+          if (complete) {
+            stateRepo.upsert(userId, inputHash, now);
+          } else {
+            stateRepo.delete(userId);
+          }
+        });
     return true;
   }
 
@@ -339,14 +393,27 @@ public class PriorityClassificationScheduler {
    * 분류 전에 이번 후보에 없는 저장 행을 지운다(WP-1104, WP-1177 — 새 점수를 저장하지 못하는 회차·비서 없음·ai-agent 실패에도) — 그사이 끝난
    * 이슈·읽은 멘션·회신한 메일이 이전 점수로 「긴급」에 계속 남지 않게. 후보에 남은 행은 이전 점수를 그대로 둔다(빈 응답이 파싱 실패일 수 있어 점수는 덮지 않는다).
    * 상한에 닿은 소스는 후보 밖에도 유효한 행이 있을 수 있어 지우지 않는다.
+   *
+   * @return 남은 지문 행(WP-2234). 없거나 이번 정리로 지웠으면 null
    */
-  private void pruneToCandidates(long userId, Candidates collected) {
+  private PriorityStateRepository.State pruneToCandidates(long userId, Candidates collected) {
     List<String> keys =
         collected.items().stream()
             .map(c -> PriorityItemRow.key(c.sourceType(), c.sourceId()))
             .toList();
-    txTemplate.executeWithoutResult(
-        status -> repo.deleteExcept(userId, keys, collected.truncatedSources()));
+    // 정리로 행이 하나라도 지워지면 지문도 지운다(WP-2234 리뷰) — 이 회차가 분류·저장까지 가지 못하면(AI 실패·빈 결과·비서 없음·한도 대기·
+    // outage·시간 예산) 지문은 지워진 행이 있던 때의 것으로 남는다. 그 뒤 같은 후보가 돌아오면 지문이 같아 건너뛰고, 지워진 행이 6시간 동안
+    // 비게 된다. 분류가 성공하면 저장 지점이 새 지문을 남기므로 지워도 손해가 없다.
+    // 남은 지문 행도 같은 트랜잭션에서 읽어 돌려준다 — 지문 비교에 트랜잭션을 하나 더 열지 않게(사용자마다 15분마다 도는 길).
+    return txTemplate.execute(
+        status -> {
+          int deleted = repo.deleteExcept(userId, keys, collected.truncatedSources());
+          if (deleted > 0) {
+            stateRepo.delete(userId);
+            return null;
+          }
+          return stateRepo.find(userId).orElse(null);
+        });
   }
 
   /**
@@ -440,6 +507,6 @@ public class PriorityClassificationScheduler {
                     : "/chat/channels/" + c.conversationId()));
       }
     }
-    return new Candidates(out, truncated);
+    return new Candidates(out, truncated, null);
   }
 }

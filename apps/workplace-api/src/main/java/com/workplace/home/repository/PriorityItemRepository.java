@@ -87,8 +87,9 @@ public class PriorityItemRepository {
    * @param userId 대상 사용자
    * @param keptKeys 남길 키(비어 있으면 전부 지운다)
    * @param keptSourceTypes 키와 상관없이 통째로 남길 소스 — 후보가 상한에 닿아 잘린 소스는 「후보에 없음」이 「사라짐」이 아니다
+   * @return 지운 행 수 — 호출부가 「저장 행이 바뀌었다」를 알아 분류 지문을 무효로 할 수 있게(WP-2234 리뷰)
    */
-  public void deleteExcept(long userId, List<String> keptKeys, Set<String> keptSourceTypes) {
+  public int deleteExcept(long userId, List<String> keptKeys, Set<String> keptSourceTypes) {
     var where = USER_PRIORITY_ITEM.USER_ID.eq(userId);
     if (!keptKeys.isEmpty()) {
       where =
@@ -102,6 +103,6 @@ public class PriorityItemRepository {
     if (!keptSourceTypes.isEmpty()) {
       where = where.and(USER_PRIORITY_ITEM.SOURCE_TYPE.notIn(keptSourceTypes));
     }
-    dsl.deleteFrom(USER_PRIORITY_ITEM).where(where).execute();
+    return dsl.deleteFrom(USER_PRIORITY_ITEM).where(where).execute();
   }
 }

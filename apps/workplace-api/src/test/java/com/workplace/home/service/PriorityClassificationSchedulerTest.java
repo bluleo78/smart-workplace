@@ -12,9 +12,12 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -44,17 +47,20 @@ import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -476,7 +482,9 @@ class PriorityClassificationSchedulerTest extends IntegrationTestBase {
 
     @Override
     public Clock withZone(ZoneId zone) {
-      return this;
+      // 그 순간의 시각을 요청한 시간대로 돌려준다 — 예전처럼 this(UTC)를 돌려주면 KST 「오늘」이 UTC 날짜가 되어, 시계를 몇 시간 밀 때
+      // 「오늘 마감」↔「마감 지남」이 UTC 자정에서 바뀌어 지문 테스트(WP-2234)가 시각에 따라 흔들린다.
+      return Clock.fixed(now.get(), zone);
     }
 
     @Override
@@ -858,5 +866,328 @@ class PriorityClassificationSchedulerTest extends IntegrationTestBase {
     when(aiClient.classify(any())).thenReturn(new PriorityClassifyResult(List.of()));
     scheduler.runOnce();
     assertThat(repo.findForUser(userId)).hasSize(21);
+  }
+
+  // ---- WP-2234: 후보가 그대로면 AI 를 다시 부르지 않는다 ----
+  // 다른 테스트가 남긴 사용자도 같은 회차에 분류되므로, 호출 수는 늘 「이 테스트 이슈를 담은 요청」만 센다.
+
+  /** 이 이슈의 마감 후보인지 — 호출 검증·부분 응답·요청 캡처가 같은 기준을 쓴다. */
+  private static boolean isIssue(PriorityClassifyRequest.CandidateLine c, long issueId) {
+    return PriorityItemRow.ISSUE_DUE.equals(c.sourceType())
+        && c.sourceId().equals(String.valueOf(issueId));
+  }
+
+  /** 받은 후보 모두에 같은 점수를 주는 AI 응답 — 분류가 실제로 저장되게(지문이 남는 경로). */
+  private static Answer<PriorityClassifyResult> scoreAll(int score) {
+    return scoreWhere(c -> true, score);
+  }
+
+  /** 받은 후보 중 조건에 맞는 것에만 같은 점수를 주는 AI 응답. */
+  private static Answer<PriorityClassifyResult> scoreWhere(
+      Predicate<PriorityClassifyRequest.CandidateLine> which, int score) {
+    return inv -> {
+      PriorityClassifyRequest req = inv.getArgument(0);
+      return new PriorityClassifyResult(
+          req.items().stream()
+              .filter(which)
+              .map(
+                  c ->
+                      new PriorityClassifyResult.ScoreLine(
+                          c.sourceType(), c.sourceId(), score, score, "근거 " + score))
+              .toList());
+    };
+  }
+
+  /** 이 이슈를 후보로 담은 분류 요청이 정확히 n 번 나갔는지 본다. */
+  private void verifyClassifiedWith(long issueId, int n) {
+    verify(aiClient, times(n))
+        .classify(argThat(r -> r != null && r.items().stream().anyMatch(c -> isIssue(c, issueId))));
+  }
+
+  /** 이 사용자 대상의 HOME_PRIORITY_CLASSIFY 건너뜀 기록 수 — 지문으로 건너뛴 회차는 기록을 남기지 않는다(설계 「ai_run」). */
+  private long skippedRunsFor(long userId) {
+    return callInTenant(
+        tenantId,
+        () ->
+            (long)
+                dsl.fetchCount(
+                    dsl.selectFrom(AI_RUN)
+                        .where(AI_RUN.KIND.eq("HOME_PRIORITY_CLASSIFY"))
+                        .and(AI_RUN.STATUS.eq("SKIPPED"))
+                        .and(AI_RUN.TARGET_ID.eq(String.valueOf(userId)))));
+  }
+
+  @Test
+  @DisplayName("후보가 그대로면 다음 회차에 AI 를 부르지 않고 이전 점수를 유지한다(WP-2234)")
+  void 후보가_그대로면_다음_회차에_AI_를_부르지_않고_점수를_유지한다() {
+    long issueId = seedUserWithOverdueIssue("aaa-same");
+    long userId = userIdOfIssue(issueId);
+    MovingClock clock = new MovingClock(Instant.now());
+    scheduler.useClock(clock);
+    doAnswer(scoreAll(70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    // 다음 회차(15분 뒤) — 불렸다면 10점으로 덮였을 것이다.
+    clock.advance(Duration.ofMinutes(15));
+    doAnswer(scoreAll(10)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    verifyClassifiedWith(issueId, 1);
+    assertThat(repo.findForUser(userId))
+        .singleElement()
+        .satisfies(r -> assertThat(r.importanceScore()).isEqualTo(70));
+    assertThat(skippedRunsFor(userId)).isZero();
+  }
+
+  @Test
+  @DisplayName("후보가 추가되면 다시 분류한다(WP-2234)")
+  void 후보가_추가되면_다시_분류한다() {
+    long issueId = seedUserWithOverdueIssue("aaa-add");
+    long userId = userIdOfIssue(issueId);
+    MovingClock clock = new MovingClock(Instant.now());
+    scheduler.useClock(clock);
+    doAnswer(scoreAll(70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    insertOverdueIssue(projectOf(issueId), 2, userId, "새로 생긴 마감 지난 이슈");
+    clock.advance(Duration.ofMinutes(15));
+    scheduler.runOnce();
+
+    verifyClassifiedWith(issueId, 2);
+  }
+
+  @Test
+  @DisplayName("후보가 삭제되면 남은 후보로 다시 분류한다(WP-2234)")
+  void 후보가_삭제되면_남은_후보로_다시_분류한다() {
+    long issueId = seedUserWithOverdueIssue("aaa-remove");
+    long userId = userIdOfIssue(issueId);
+    IssueRow other = insertOverdueIssue(projectOf(issueId), 2, userId, "곧 담당에서 빠질 이슈");
+    MovingClock clock = new MovingClock(Instant.now());
+    scheduler.useClock(clock);
+    doAnswer(scoreAll(70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    baseDsl.deleteFrom(ISSUE_ASSIGNEE).where(ISSUE_ASSIGNEE.ISSUE_ID.eq(other.id())).execute();
+    clock.advance(Duration.ofMinutes(15));
+    scheduler.runOnce();
+
+    verifyClassifiedWith(issueId, 2);
+    // 두 번째 요청에는 빠진 이슈가 없다 — 남은 후보로 분류했다.
+    verifyClassifiedWith(other.id(), 1);
+  }
+
+  @Test
+  @DisplayName("후보 제목이 바뀌면 다시 분류한다(WP-2234)")
+  void 후보_제목이_바뀌면_다시_분류한다() {
+    long issueId = seedUserWithOverdueIssue("aaa-title");
+    MovingClock clock = new MovingClock(Instant.now());
+    scheduler.useClock(clock);
+    doAnswer(scoreAll(70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    baseDsl.update(ISSUE).set(ISSUE.TITLE, "바뀐 제목").where(ISSUE.ID.eq(issueId)).execute();
+    clock.advance(Duration.ofMinutes(15));
+    scheduler.runOnce();
+
+    verifyClassifiedWith(issueId, 2);
+  }
+
+  @Test
+  @DisplayName("6시간이 지나면 같은 후보여도 다시 분류한다(WP-2234)")
+  void 여섯시간이_지나면_같은_후보여도_다시_분류한다() {
+    long issueId = seedUserWithOverdueIssue("aaa-6h");
+    MovingClock clock = new MovingClock(Instant.now());
+    scheduler.useClock(clock);
+    doAnswer(scoreAll(70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    // 마감 지난 이슈는 날짜가 바뀌어도 「마감 지남」 그대로라 입력(지문)은 같다 — 상한 시간만으로 다시 분류된다.
+    clock.advance(Duration.ofHours(6).plusMinutes(1));
+    scheduler.runOnce();
+
+    verifyClassifiedWith(issueId, 2);
+  }
+
+  @Test
+  @DisplayName("직전 분류 뒤 5시간 59분이면 같은 후보는 건너뛴다(WP-2234)")
+  void 다섯시간_59분이면_건너뛴다() {
+    long issueId = seedUserWithOverdueIssue("aaa-5h59");
+    MovingClock clock = new MovingClock(Instant.now());
+    scheduler.useClock(clock);
+    doAnswer(scoreAll(70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    clock.advance(Duration.ofHours(5).plusMinutes(59));
+    scheduler.runOnce();
+
+    verifyClassifiedWith(issueId, 1);
+  }
+
+  @Test
+  @DisplayName("KST 자정을 넘겨 「오늘 마감」이 「마감 지남」이 되면 다시 분류한다(WP-2234)")
+  void 날짜가_바뀌어_오늘_마감이_마감_지남이_되면_다시_분류한다() {
+    // 2026-10-30 23:50 KST = 2026-10-30 14:50 UTC — 20분 뒤면 KST 31일.
+    // 회차마다 고정 시계를 둔다 — 자정 앞뒤 두 시각을 그대로 드러내려고(MovingClock 도 KST 날짜를 맞게 계산한다).
+    scheduler.useClock(Clock.fixed(Instant.parse("2026-10-30T14:50:00Z"), ZoneId.of("UTC")));
+    long anyId = seedUserWithOverdueIssue("aaa-midnight");
+    long userId = userIdOfIssue(anyId);
+    IssueRow dueToday =
+        insertDueIssue(projectOf(anyId), 2, userId, "KST 30일 마감", LocalDate.of(2026, 10, 30));
+    doAnswer(scoreAll(70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    scheduler.useClock(Clock.fixed(Instant.parse("2026-10-30T15:10:00Z"), ZoneId.of("UTC")));
+    scheduler.runOnce();
+
+    ArgumentCaptor<PriorityClassifyRequest> captor =
+        ArgumentCaptor.forClass(PriorityClassifyRequest.class);
+    verify(aiClient, atLeastOnce()).classify(captor.capture());
+    // 이 이슈를 담은 요청이 두 번 — 첫 번째는 「오늘 마감」, 두 번째는 「마감 지남」.
+    assertThat(captor.getAllValues())
+        .flatExtracting(PriorityClassifyRequest::items)
+        .filteredOn(c -> isIssue(c, dueToday.id()))
+        .extracting(PriorityClassifyRequest.CandidateLine::context)
+        .containsExactly("오늘 마감", "마감 지남");
+  }
+
+  @Test
+  @DisplayName("AI 호출이 실패한 뒤에는 같은 후보여도 다음 회차에 다시 부른다(WP-2234)")
+  void AI_실패_뒤에는_다음_회차에_다시_부른다() {
+    long issueId = seedUserWithOverdueIssue("aaa-fail-retry");
+    MovingClock clock = new MovingClock(Instant.now());
+    scheduler.useClock(clock);
+    doThrow(new IllegalStateException("잘못된 응답")).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    clock.advance(Duration.ofMinutes(15));
+    doAnswer(scoreAll(70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    verifyClassifiedWith(issueId, 2);
+  }
+
+  @Test
+  @DisplayName("AI 가 빈 결과를 낸 뒤에는 같은 후보여도 다음 회차에 다시 부른다(WP-2234)")
+  void 빈_결과_뒤에는_다음_회차에_다시_부른다() {
+    long issueId = seedUserWithOverdueIssue("aaa-empty-retry");
+    MovingClock clock = new MovingClock(Instant.now());
+    scheduler.useClock(clock);
+    doReturn(new PriorityClassifyResult(List.of())).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    clock.advance(Duration.ofMinutes(15));
+    doAnswer(scoreAll(70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    verifyClassifiedWith(issueId, 2);
+  }
+
+  @Test
+  @DisplayName("후보가 0건이 되면 지문을 지워, 같은 후보가 다시 생기면 6시간 안이어도 분류한다(WP-2234)")
+  void 후보가_0건이_되면_지문을_지우고_같은_후보가_돌아오면_다시_분류한다() {
+    long issueId = seedUserWithOverdueIssue("aaa-zero");
+    long userId = userIdOfIssue(issueId);
+    MovingClock clock = new MovingClock(Instant.now());
+    scheduler.useClock(clock);
+    doAnswer(scoreAll(70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    // 담당에서 빠져 후보 0건 — 저장 행을 비우고 지문도 지운다.
+    baseDsl.deleteFrom(ISSUE_ASSIGNEE).where(ISSUE_ASSIGNEE.ISSUE_ID.eq(issueId)).execute();
+    clock.advance(Duration.ofMinutes(15));
+    scheduler.runOnce();
+    assertThat(repo.findForUser(userId)).isEmpty();
+
+    // 같은 후보가 그대로 돌아온다 — 지문이 남아 있었다면 건너뛰어 빈 화면이 6시간 이어졌을 것이다.
+    issueAssigneeRepository.add(issueId, userId, userId);
+    clock.advance(Duration.ofMinutes(15));
+    scheduler.runOnce();
+
+    verifyClassifiedWith(issueId, 2);
+    assertThat(repo.findForUser(userId)).hasSize(1);
+  }
+
+  /** 받은 후보 중 이 이슈에만 점수를 주는 AI 응답 — 일부 후보만 채점한 부분 결과. */
+  private static Answer<PriorityClassifyResult> scoreOnly(long issueId, int score) {
+    return scoreWhere(c -> isIssue(c, issueId), score);
+  }
+
+  @Test
+  @DisplayName("분류 없이 정리로 행이 지워진 회차 뒤에는 같은 후보가 돌아와도 다시 분류한다(WP-2234 리뷰)")
+  void 정리로_행이_지워지면_같은_후보가_돌아와도_다시_분류한다() {
+    long issueId = seedUserWithOverdueIssue("aaa-prune-hash");
+    long userId = userIdOfIssue(issueId);
+    IssueRow other = insertOverdueIssue(projectOf(issueId), 2, userId, "잠시 담당에서 빠질 이슈");
+    MovingClock clock = new MovingClock(Instant.now());
+    scheduler.useClock(clock);
+    // 1회차: {A,X} 분류·저장 — 지문 H 가 남는다.
+    doAnswer(scoreAll(70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    // 2회차: X 가 빠져 정리로 X 행이 지워지지만 AI 는 실패 — 새 점수도 새 지문도 저장되지 않는다.
+    baseDsl.deleteFrom(ISSUE_ASSIGNEE).where(ISSUE_ASSIGNEE.ISSUE_ID.eq(other.id())).execute();
+    clock.advance(Duration.ofMinutes(15));
+    doThrow(new IllegalStateException("잘못된 응답")).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    // 3회차: {A,X} 그대로 돌아온다 — 입력은 H 와 같지만 X 행이 없으니 건너뛰면 안 된다.
+    issueAssigneeRepository.add(other.id(), userId, userId);
+    clock.advance(Duration.ofMinutes(15));
+    doAnswer(scoreAll(70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    verifyClassifiedWith(other.id(), 2);
+    assertThat(repo.findForUser(userId))
+        .extracting(PriorityItemRow::sourceId)
+        .containsExactlyInAnyOrder(String.valueOf(issueId), String.valueOf(other.id()));
+  }
+
+  @Test
+  @DisplayName("AI 가 일부 후보만 채점한 부분 결과 뒤에는 같은 후보여도 다음 회차에 다시 분류한다(WP-2234 리뷰)")
+  void 부분_결과_뒤에는_같은_후보여도_다시_분류한다() {
+    long issueId = seedUserWithOverdueIssue("aaa-partial");
+    long userId = userIdOfIssue(issueId);
+    IssueRow other = insertOverdueIssue(projectOf(issueId), 2, userId, "채점이 빠질 이슈");
+    MovingClock clock = new MovingClock(Instant.now());
+    scheduler.useClock(clock);
+    doAnswer(scoreOnly(issueId, 70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    clock.advance(Duration.ofMinutes(15));
+    doAnswer(scoreAll(80)).when(aiClient).classify(any());
+    scheduler.runOnce();
+
+    verifyClassifiedWith(other.id(), 2);
+    assertThat(repo.findForUser(userId)).hasSize(2);
+  }
+
+  @Test
+  @DisplayName("후보의 딥링크가 바뀌면(이슈 번호·프로젝트 이동) 다시 분류해 저장 링크를 새로 맞춘다(WP-2234 리뷰)")
+  void 딥링크가_바뀌면_다시_분류한다() {
+    long issueId = seedUserWithOverdueIssue("aaa-link");
+    long userId = userIdOfIssue(issueId);
+    MovingClock clock = new MovingClock(Instant.now());
+    scheduler.useClock(clock);
+    doAnswer(scoreAll(70)).when(aiClient).classify(any());
+    scheduler.runOnce();
+    String before = repo.findForUser(userId).get(0).deepLink();
+
+    // 제목·마감은 그대로, 링크만 바뀐다(번호 변경 — 다른 프로젝트로 옮긴 것과 같은 효과).
+    baseDsl.update(ISSUE).set(ISSUE.NUMBER, 99).where(ISSUE.ID.eq(issueId)).execute();
+    clock.advance(Duration.ofMinutes(15));
+    scheduler.runOnce();
+
+    verifyClassifiedWith(issueId, 2);
+    assertThat(repo.findForUser(userId))
+        .singleElement()
+        .satisfies(r -> assertThat(r.deepLink()).isNotEqualTo(before).endsWith("/99"));
+  }
+
+  /** 이슈가 속한 프로젝트 id. */
+  private long projectOf(long issueId) {
+    return dsl.select(ISSUE.PROJECT_ID)
+        .from(ISSUE)
+        .where(ISSUE.ID.eq(issueId))
+        .fetchOne(ISSUE.PROJECT_ID);
   }
 }
