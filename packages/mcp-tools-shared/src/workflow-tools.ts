@@ -50,7 +50,8 @@ export const getWorkflowInput = z.object({
 });
 export const validateWorkflowInput = z.object({
   projectKey: z.string().min(1),
-  // 워크플로우 이름(선택) — 기존 것이면 게시본의 라벨 참조로 검사한다. 없으면 YAML 의 name 을 쓴다.
+  // 워크플로우 이름(선택) — 이미 있는 워크플로우를 검사하면 꼭 넘긴다(도구 설명이 알린다). 그래야 게시본이 연결한 라벨 ID 로 검사한다.
+  // 없으면 새 워크플로우로 검사해 게시한 라벨 ID 를 쓰지 않는다(YAML 의 name 은 보지 않는다 — WP-2186 리뷰 후속).
   name: nullAsOmitted(z.string().trim().min(1)),
   yaml: z.string(),
 });
@@ -246,19 +247,6 @@ function findWorkflowByName(rows: WorkflowSummaryRow[], name: string): WorkflowS
 }
 
 /**
- * YAML 맨 위 `name:` 값(따옴표·줄 끝 주석을 뗀 것) — 없거나 비면 undefined. validate_workflow 가 기존 워크플로우를 찾는 데만 쓴다.
- * YAML 라이브러리를 들이지 않으려고 맨 위 한 줄만 본다(들여쓴 노드의 name 은 줄 머리에 공백이 있어 걸리지 않는다).
- */
-export function yamlTopLevelName(yaml: string): string | undefined {
-  const m = /^name:[ \t]*(.*)$/m.exec(yaml);
-  if (!m) return undefined;
-  const raw = m[1].trim();
-  const quoted = /^(["'])(.*?)\1/.exec(raw);
-  const value = quoted ? quoted[2] : raw.replace(/\s+#.*$/, '');
-  return value.trim() || undefined;
-}
-
-/**
  * YAML 문제 → 한 줄씩 `줄:열 [SEVERITY CODE] 메시지`(노드가 있으면 ` (노드 key)`). 모델이 고칠 자리를 줄 번호로 바로 찾게 한다.
  */
 export function formatProblems(problems: WorkflowProblemRow[]): string[] {
@@ -326,7 +314,7 @@ async function saveOrCreate(
 }
 
 /** 정의를 읽고 쓰는 도구가 같은 라벨 시작 조건 문법을 안내한다. */
-const START_LABEL_HELP = 'Start `issueLabel` matches an existing project label.';
+const START_LABEL_HELP = 'Start issueLabel = existing project label.';
 
 /** 워크플로우 도구 — 이슈 실행 3종(issue 앱)과 정의 3종(project 앱). */
 export function buildWorkflowTools(
@@ -454,14 +442,14 @@ export function buildWorkflowTools(
       name: 'validate_workflow',
       app: 'project',
       kind: 'read',
-      description: 'Checks workflow YAML (incl. triggers) unsaved; ok=false on any ERROR. ' + START_LABEL_HELP,
+      description: 'Checks workflow YAML (incl. triggers) unsaved; ok=false on ERROR. Pass name if saved, else checked as new. ' + START_LABEL_HELP,
       inputSchema: validateWorkflowInput,
       async handler(args) {
         const { projectKey, name, yaml } = validateWorkflowInput.parse(args);
         // 기존 워크플로우면 id 를 함께 보내 게시본이 가리킨 라벨 ID 로 판정하게 한다 — 웹 저장·게시와 같은 결과(WP-2186).
-        // update_workflow 와 같은 이름 찾기를 쓰고, 이름이 없거나 못 찾거나 모호하면 지금처럼 프로젝트만 보낸다(새 워크플로우 검사).
-        const target = name ?? yamlTopLevelName(yaml);
-        const found = target ? findWorkflowByName(await client.listWorkflows(projectKey), target) : null;
+        // 명시한 name 인자로만 찾는다(도구 설명과 같다) — YAML 의 name 으로는 찾지 않는다(WP-2186 리뷰 후속).
+        // update_workflow 와 같은 이름 찾기를 쓰고, 이름이 없거나 못 찾거나 모호하면 프로젝트만 보낸다(새 워크플로우 검사 — 게시한 라벨 ID 를 쓰지 않는다).
+        const found = name ? findWorkflowByName(await client.listWorkflows(projectKey), name) : null;
         const { problems } =
           found && found !== 'ambiguous'
             ? await client.validateWorkflow(projectKey, yaml, found.id)

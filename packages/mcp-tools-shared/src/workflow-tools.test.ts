@@ -664,13 +664,20 @@ describe('validate_workflow', () => {
     expect(c.validateWorkflow).toHaveBeenCalledWith('WP', 'name: 개발\n', 6);
   });
 
-  it('입력 name 이 없으면 YAML 의 name 으로 찾는다(따옴표·주석·대소문자 무시)', async () => {
+  // WP-2186 리뷰 후속: 이미 있는 워크플로우면 name 을 꼭 넘기라고 입력 설명이 알린다 — 없으면 새 워크플로우로 검사한다.
+  it('도구 설명이 이미 있는 워크플로우면 name 을 넘기라고 알린다', () => {
+    expect(tool(mockClient(), 'validate_workflow').description).toContain('Pass name if saved, else checked as new.');
+  });
+
+  // WP-2186 리뷰 후속: YAML 의 name 은 쓰지 않는다(도구 설명) — 명시한 name 인자로만 기존 워크플로우를 찾는다.
+  it('입력 name 이 없으면 YAML 의 name 이 기존 워크플로우와 같아도 찾지 않고 프로젝트만 보낸다', async () => {
     const c = mockClient();
-    c.listWorkflows.mockResolvedValueOnce([wf(5, 'Dev Flow', true, 2)]);
+    c.listWorkflows.mockResolvedValue([wf(5, 'Dev Flow', true, 2)]);
     c.validateWorkflow.mockResolvedValueOnce({ problems: [] });
-    const yaml = 'schema: genia/workflow@1\nname: "dev flow" # 주석\nstart: []\n';
+    const yaml = 'schema: genia/workflow@1\nname: Dev Flow\nstart: []\n';
     await tool(c, 'validate_workflow').handler({ projectKey: 'WP', yaml });
-    expect(c.validateWorkflow).toHaveBeenCalledWith('WP', yaml, 5);
+    expect(c.listWorkflows).not.toHaveBeenCalled();
+    expect(c.validateWorkflow).toHaveBeenCalledWith('WP', yaml);
   });
 
   it('이름이 없거나 못 찾거나 모호하면 프로젝트만 보낸다', async () => {

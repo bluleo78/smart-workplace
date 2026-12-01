@@ -17,7 +17,7 @@ class ProjectVocabularyTest {
   @Test
   @DisplayName("null 집합·맵은 빈 값으로 담아 EMPTY 와 같게 본다")
   void nullInputs_areEmpty() {
-    ProjectVocabulary vocab = new ProjectVocabulary(null, null, null);
+    ProjectVocabulary vocab = ProjectVocabulary.of(null, null, null);
 
     assertThat(vocab.known()).isFalse();
     assertThat(vocab.labelIds()).isEmpty();
@@ -32,7 +32,7 @@ class ProjectVocabularyTest {
     raw.put("bug", List.of(2L));
     raw.put("Docs", List.of(3L));
 
-    ProjectVocabulary vocab = new ProjectVocabulary(Set.of(), raw, Set.of());
+    ProjectVocabulary vocab = ProjectVocabulary.of(Set.of(), raw, Set.of());
 
     assertThat(vocab.labelIds()).containsOnlyKeys("bug", "docs");
     assertThat(vocab.labelIds().get("bug")).containsExactlyInAnyOrder(1L, 2L);
@@ -53,7 +53,7 @@ class ProjectVocabularyTest {
     Set<String> types = new HashSet<>();
     types.add(null);
 
-    ProjectVocabulary vocab = new ProjectVocabulary(types, raw, Set.of());
+    ProjectVocabulary vocab = ProjectVocabulary.of(types, raw, Set.of());
 
     assertThat(vocab.labelIds()).isEmpty();
     assertThat(vocab.types()).isEmpty();

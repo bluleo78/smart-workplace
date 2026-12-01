@@ -391,7 +391,7 @@ class WorkflowRunApiTest extends IntegrationTestBase {
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  @DisplayName("라벨 이름을 바꾸거나 지운 뒤 다른 라벨이 그 이름을 써도 원래 줄에는 맞지 않는다")
+  @DisplayName("라벨 이름을 바꾸면 게시한 ID 로 계속 맞고, 다른 라벨이 그 이름을 써도 원래 줄에는 맞지 않는다")
   void manualStart_staleLabelReference_doesNotRouteByReusedName(boolean rename) {
     long queue = label("Dev Queue");
     long review = label("AI Review");
@@ -401,8 +401,9 @@ class WorkflowRunApiTest extends IntegrationTestBase {
 
     if (rename) {
       dsl.update(LABEL).set(LABEL.NAME, "Moved").where(LABEL.ID.eq(queue)).execute();
+      // 시작은 게시한 라벨 ID 로만 맞춘다 — 이름이 바뀌어도 원래 줄이 맞는다(WP-2186 리뷰 후속).
       assertThat(ok(startReq(issue, wf, true), pm).path("currentNode").path("key").asString())
-          .isEqualTo("review");
+          .isEqualTo("queue");
     } else {
       dsl.deleteFrom(LABEL).where(LABEL.ID.eq(queue)).execute();
     }

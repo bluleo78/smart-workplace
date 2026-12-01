@@ -626,6 +626,37 @@ class AssigneeResolutionTest {
     assertThat(startByType(many, ids(B)).assignees()).containsExactly(B);
   }
 
+  @Test
+  @DisplayName(
+      "시작: 빈 담당 예외는 맞은 줄의 종류로 정한다 — 라벨 줄은 빈 담당, 맞은 사람이 빈 담당 역할 줄은 ASSIGNEE_REQUIRED(WP-2186 리뷰 후속)")
+  void start_emptyAssigneeException_decidedByConditionKind() {
+    WorkflowModel labelModel =
+        RunModels.model(
+            List.of(role("y", "b", "c")),
+            List.of(new WorkflowModel.Condition(null, null, null, null, "t", null, "bug", 7L)),
+            start("start"),
+            task("t", "y", out("done", "end", null)),
+            end("end"));
+    RunRoleMembers lm = members(labelModel);
+    StartMatch labelMatch =
+        WorkflowRouting.start(labelModel, ids(), lm, List.of(), Map.of(7L, "bug")).orElseThrow();
+    Route labelRoute = WorkflowRouting.route(labelModel, labelMatch.to(), List.of(), Map.of(), lm);
+    Resolution byLabel = AssigneeResolution.forStart(labelModel, labelMatch, labelRoute, ids(), lm);
+    assertThat(byLabel.violation()).isNull();
+    assertThat(byLabel.assignees()).isEmpty();
+
+    assertThat(labelMatch.byTypeOrLabel()).isTrue();
+
+    // 담당 역할 줄인데 맞은 사람 목록이 빈 매치 — 목록이 비었다는 것만으로 빈 담당 예외에 걸리지 않는다.
+    WorkflowModel roleModel = startModel(List.of("a"), List.of("b", "c"));
+    RunRoleMembers rm = members(roleModel);
+    StartMatch emptyRoleMatch = new StartMatch(0, "t", List.of(), false);
+    Route roleRoute = WorkflowRouting.route(roleModel, "t", List.of(), Map.of(), rm);
+    Resolution byRole =
+        AssigneeResolution.forStart(roleModel, emptyRoleMatch, roleRoute, ids(), rm);
+    assertThat(byRole.violation().code()).isEqualTo("WORKFLOW_ASSIGNEE_REQUIRED");
+  }
+
   /** start(issueType X) → t(y). */
   private static WorkflowModel typeStartModel(List<String> y) {
     return RunModels.model(

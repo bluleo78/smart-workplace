@@ -15,7 +15,6 @@ import com.workplace.label.dto.LabelSummary;
 import com.workplace.label.repository.LabelRepository;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -50,7 +49,7 @@ public class WorkflowVocabularyLookup {
                     LabelRow::name, Collectors.mapping(LabelRow::id, Collectors.toList())));
     List<String> statuses =
         statusRepository.findByProject(projectId).stream().map(ProjectStatusRow::name).toList();
-    return new ProjectVocabulary(Set.copyOf(types), labelIds, Set.copyOf(statuses));
+    return ProjectVocabulary.of(types, labelIds, statuses);
   }
 
   /**

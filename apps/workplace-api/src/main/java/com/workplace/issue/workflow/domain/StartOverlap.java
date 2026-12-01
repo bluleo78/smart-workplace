@@ -119,11 +119,12 @@ public final class StartOverlap {
       RunRoleMembers mineMembers,
       Other other,
       RunRoleMembers otherMembers) {
-    // 이슈 생성과 라벨 추가는 한 사건에 라벨이 여럿일 수 있어 서로 다른 라벨 거르기에도 동시에 맞을 수 있다.
-    boolean multipleLabels =
-        a.kind() == TriggerKind.ISSUE_CREATED || a.kind() == TriggerKind.LABEL_ADDED;
+    // 라벨 거르기 비교(WP-2186 리뷰 후속) — 이슈 생성만 건너뛴다(생성 흐름은 라벨이 달라도 겹침으로 보수적으로 막는 WP-2182 의도).
+    // 라벨 추가는 라벨로 흐름을 나누는 기본 사용을 막지 않으려고 비교한다. 한꺼번에 두 라벨을 붙인 드문 사건은
+    // WorkflowTriggerService.pick 이 id 가 작은 정의 하나만 시작한다.
+    boolean skipLabel = a.kind() == TriggerKind.ISSUE_CREATED;
     if (!typeCompatible(a.type(), b.type())
-        || (!multipleLabels && !compatible(a.label(), b.label()))
+        || (!skipLabel && !compatible(a.label(), b.label()))
         || !compatible(a.status(), b.status())) {
       return Optional.empty();
     }

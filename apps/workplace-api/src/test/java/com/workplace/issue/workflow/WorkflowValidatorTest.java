@@ -2275,7 +2275,7 @@ class WorkflowValidatorTest {
             "start:\n  - when:\n      issueType: '  AI Queue  '\n    to: work\n");
     WorkflowModel model = readLabelStart(yaml);
     SourceMap source = WorkflowYamlParser.parse(yaml.replace("issueType", "issueLabel")).source();
-    ProjectVocabulary vocab = new ProjectVocabulary(Set.of("TASK"), Map.of(), Set.of());
+    ProjectVocabulary vocab = ProjectVocabulary.of(Set.of("TASK"), Map.of(), Set.of());
 
     List<WorkflowProblem> problems =
         WorkflowValidator.validate(model, everyone(model), source, vocab);
@@ -2299,10 +2299,131 @@ class WorkflowValidatorTest {
             "start:\n  - { when: { issueType: '  aI QUEUE  ' }, to: work }\n");
     WorkflowModel model = readLabelStart(yaml);
     ProjectVocabulary vocab =
-        new ProjectVocabulary(Set.of(), Map.of("ai queue", List.of(1L)), Set.of());
+        ProjectVocabulary.of(Set.of(), Map.of("ai queue", List.of(1L)), Set.of());
 
     assertThat(WorkflowValidator.validate(model, everyone(model), SourceMap.empty(), vocab))
         .isEmpty();
+  }
+
+  @Test
+  @DisplayName("게시한 라벨 ID 가 남아 있고 이름만 바뀌면 START_ISSUE_LABEL_RENAMED 경고만 낸다(WP-2186 리뷰 후속)")
+  void startLabel_renamed_warnsWithCurrentName() {
+    String yaml =
+        wf(
+            ROLES_OWNER,
+            START_NODE + WORK + END_NODE,
+            "start:\n  - { when: { issueType: ' Queue ' }, to: work }\n");
+    WorkflowModel published =
+        readLabelStart(yaml)
+            .withStartLabelIds(
+                ProjectVocabulary.of(Set.of("TASK"), Map.of("Queue", List.of(5L)), Set.of()), null);
+    ProjectVocabulary renamed =
+        ProjectVocabulary.of(Set.of("TASK"), Map.of(" Moved ", List.of(5L)), Set.of());
+    WorkflowModel draft = readLabelStart(yaml).withStartLabelIds(renamed, published);
+
+    assertThat(draft.start().get(0).issueLabelId()).isEqualTo(5L);
+    List<WorkflowProblem> problems =
+        WorkflowValidator.validateResolvedLabels(
+            draft, everyone(draft), SourceMap.empty(), renamed);
+    assertThat(problems)
+        .extracting(WorkflowProblem::code)
+        .containsExactly("START_ISSUE_LABEL_RENAMED");
+    assertThat(problems.get(0).severity()).isEqualTo("WARNING");
+    assertThat(problems.get(0).message())
+        .isEqualTo(
+            "시작 단계 라벨 'Queue' 의 이름이 'Moved' 로 바뀌었습니다 — 시작은 계속 되지만 YAML 을 지금 이름으로 고쳐 다시 게시해 주세요.");
+    // 켜기 검사(게시본 그대로)도 경고뿐이라 켜기를 막지 않는다.
+    assertThat(WorkflowValidator.validatePublishedLabelIds(published, SourceMap.empty(), renamed))
+        .extracting(WorkflowProblem::severity)
+        .containsExactly("WARNING");
+  }
+
+  @Test
+  @DisplayName("이름이 바뀐 시작 라벨을 라벨 추가·이슈 생성 트리거가 옛 이름으로 거르면 지금은 시작되지 않는다고 경고한다(심각도는 경고)")
+  void startLabel_renamed_withLabelTriggers_warnsNotStarting() {
+    String yaml =
+        wf(
+                ROLES_OWNER,
+                START_NODE + WORK + END_NODE,
+                "start:\n  - { when: { issueType: Queue }, to: work }\n")
+            + "triggers:\n  - { on: labelAdded, label: ' queue ' }\n";
+    WorkflowModel published =
+        readLabelStart(yaml)
+            .withStartLabelIds(
+                ProjectVocabulary.of(Set.of("TASK"), Map.of("Queue", List.of(5L)), Set.of()), null);
+    ProjectVocabulary renamed =
+        ProjectVocabulary.of(Set.of("TASK"), Map.of("Moved", List.of(5L)), Set.of());
+
+    List<WorkflowProblem> problems =
+        WorkflowValidator.validatePublishedLabelIds(published, SourceMap.empty(), renamed);
+    assertThat(problems)
+        .extracting(WorkflowProblem::code)
+        .containsExactly("START_ISSUE_LABEL_RENAMED");
+    assertThat(problems.get(0).severity()).isEqualTo("WARNING");
+    assertThat(problems.get(0).message())
+        .isEqualTo(
+            "시작 단계 라벨 'Queue' 의 이름이 'Moved' 로 바뀌었습니다 — 라벨 추가 트리거는 이름으로 맞추므로 지금은 시작되지 않습니다 — YAML 의 라벨 이름을 지금 이름으로 고쳐 다시 게시해 주세요.");
+
+    WorkflowModel both =
+        readLabelStart(yaml + "  - { on: issueCreated, label: Queue }\n")
+            .withStartLabelIds(
+                ProjectVocabulary.of(Set.of("TASK"), Map.of("Queue", List.of(5L)), Set.of()), null);
+    assertThat(
+            WorkflowValidator.validatePublishedLabelIds(both, SourceMap.empty(), renamed)
+                .get(0)
+                .message())
+        .contains("라벨 추가·이슈 생성 트리거는 이름으로 맞추므로 지금은 시작되지 않습니다");
+  }
+
+  @Test
+  @DisplayName("켜기(게시본 검사)에서 지워진 시작 라벨과 같은 이름의 라벨이 있으면 다시 게시하라고 안내한다")
+  void startLabel_deleted_publishedCheck_suggestsRepublish() {
+    String yaml =
+        wf(
+            ROLES_OWNER,
+            START_NODE + WORK + END_NODE,
+            "start:\n  - { when: { issueType: Queue }, to: work }\n");
+    WorkflowModel published =
+        readLabelStart(yaml)
+            .withStartLabelIds(
+                ProjectVocabulary.of(Set.of("TASK"), Map.of("Queue", List.of(5L)), Set.of()), null);
+    ProjectVocabulary recreated =
+        ProjectVocabulary.of(Set.of("TASK"), Map.of("Queue", List.of(9L)), Set.of());
+
+    List<WorkflowProblem> problems =
+        WorkflowValidator.validatePublishedLabelIds(published, SourceMap.empty(), recreated);
+    assertThat(problems)
+        .extracting(WorkflowProblem::code)
+        .containsExactly("START_ISSUE_LABEL_UNKNOWN");
+    assertThat(problems.get(0).message())
+        .isEqualTo("프로젝트에서 처음 지정한 'Queue' 라벨을 찾을 수 없습니다. 같은 이름의 라벨이 있으니 다시 게시하면 그 라벨로 이어집니다.");
+  }
+
+  @Test
+  @DisplayName("게시한 라벨 ID 의 라벨이 지워졌으면 지금처럼 START_ISSUE_LABEL_UNKNOWN 오류다")
+  void startLabel_deleted_stillErrors() {
+    String yaml =
+        wf(
+            ROLES_OWNER,
+            START_NODE + WORK + END_NODE,
+            "start:\n  - { when: { issueType: Queue }, to: work }\n");
+    WorkflowModel published =
+        readLabelStart(yaml)
+            .withStartLabelIds(
+                ProjectVocabulary.of(Set.of("TASK"), Map.of("Queue", List.of(5L)), Set.of()), null);
+    ProjectVocabulary deleted =
+        ProjectVocabulary.of(Set.of("TASK"), Map.of("Other", List.of(6L)), Set.of());
+    WorkflowModel draft = readLabelStart(yaml).withStartLabelIds(deleted, published);
+
+    assertThat(draft.start().get(0).issueLabelId()).isNull();
+    assertThat(
+            WorkflowValidator.validateResolvedLabels(
+                draft, everyone(draft), SourceMap.empty(), deleted))
+        .extracting(WorkflowProblem::code, WorkflowProblem::severity)
+        .containsExactly(org.assertj.core.groups.Tuple.tuple("START_ISSUE_LABEL_UNKNOWN", "ERROR"));
+    assertThat(WorkflowValidator.validatePublishedLabelIds(published, SourceMap.empty(), deleted))
+        .extracting(WorkflowProblem::code, WorkflowProblem::severity)
+        .containsExactly(org.assertj.core.groups.Tuple.tuple("START_ISSUE_LABEL_UNKNOWN", "ERROR"));
   }
 
   /** YAML 스키마에 의존하지 않고 저장 형식에서 같은 시작 모델을 만든다. */

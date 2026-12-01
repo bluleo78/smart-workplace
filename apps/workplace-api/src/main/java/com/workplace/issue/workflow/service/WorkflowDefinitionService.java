@@ -348,15 +348,17 @@ public class WorkflowDefinitionService {
 
   // ───────────────────────── 규칙 ─────────────────────────
 
-  /** 켜려는 게시본의 라벨이 현재 프로젝트에서도 같은 이름과 ID 인지 원문 위치와 함께 검사한다. */
+  /**
+   * 켜려는 게시본의 라벨 ID 가 현재 프로젝트에 아직 있는지 원문 위치와 함께 검사한다. 이름만 바뀐 라벨은 경고(START_ISSUE_LABEL_RENAMED)라 켜기를
+   * 막지 않는다 — 시작은 ID 로 맞춘다(WP-2186 리뷰 후속).
+   */
   private void assertPublishedLabelIds(WorkflowRow locked, WorkflowModel published) {
     if (!published.hasLabelStart()) {
       return;
     }
     ProjectVocabulary vocabulary = vocabularyLookup.of(locked.projectId());
     // 위치 없이 먼저 본다 — 대부분은 문제가 없어 버전 행 읽기·YAML 재파싱(오류 위치용)을 하지 않는다.
-    if (WorkflowValidator.validatePublishedLabelIds(published, SourceMap.empty(), vocabulary)
-        .isEmpty()) {
+    if (publishedLabelErrors(published, SourceMap.empty(), vocabulary).isEmpty()) {
       return;
     }
     WorkflowVersionRow version =
@@ -364,8 +366,19 @@ public class WorkflowDefinitionService {
             .findVersionById(locked.activeVersionId())
             .orElseThrow(WorkflowException::notFound);
     throw WorkflowException.invalid(
-        WorkflowValidator.validatePublishedLabelIds(
+        publishedLabelErrors(
             published, WorkflowYamlParser.parse(version.sourceYaml()).source(), vocabulary));
+  }
+
+  /**
+   * 게시본 라벨 ID 검사에서 켜기를 막는 문제(ERROR)만 — 이름만 바뀐 라벨의 경고(START_ISSUE_LABEL_RENAMED)는 켜기를 막지 않는다(WP-2186
+   * 리뷰 후속). 위치 없는 빠른 판정과 위치를 채운 거절이 같은 거르기를 쓰게 한 곳에 둔다.
+   */
+  private static List<WorkflowProblem> publishedLabelErrors(
+      WorkflowModel published, SourceMap source, ProjectVocabulary vocabulary) {
+    return WorkflowValidator.validatePublishedLabelIds(published, source, vocabulary).stream()
+        .filter(p -> WorkflowProblem.ERROR.equals(p.severity()))
+        .toList();
   }
 
   /** 검증 결과(모델과 검증에 쓴 구성원 표는 파서 ERROR 가 있으면 null). */

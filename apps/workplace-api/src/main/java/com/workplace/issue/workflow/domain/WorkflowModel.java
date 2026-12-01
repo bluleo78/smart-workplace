@@ -85,11 +85,11 @@ public record WorkflowModel(
   }
 
   /**
-   * 시작 라벨을 프로젝트 라벨 ID 에 연결한다. 같은 이름으로 남은 줄은, 게시본이 가리킨 ID 가 그 이름으로 아직 있을 때만 그 ID 를 유지한다 — 같은 이름의 라벨이
-   * 하나 더 생겨도 기존 연결이 흔들리지 않게 하려는 것이다. 옛 ID 가 지워졌거나 이름이 바뀌었으면 현재 어휘에서 이름으로 다시 찾는다.
+   * 시작 라벨을 프로젝트 라벨 ID 에 연결한다. 같은 이름으로 남은 줄은, 게시본이 가리킨 ID 의 라벨이 프로젝트에 아직 있으면(이름이 바뀌었어도) 늘 그 ID 를
+   * 유지한다 — 같은 이름의 라벨이 하나 더 생기거나 다른 라벨이 옛 이름을 가져가도 기존 연결이 조용히 바뀌지 않게 하려는 것이다(WP-2186 리뷰 후속). 이름만
+   * 바뀌었으면 검사기가 START_ISSUE_LABEL_RENAMED 경고로 알린다. 옛 ID 의 라벨이 지워졌을 때만 현재 어휘에서 이름으로 다시 찾는다.
    *
-   * <p>왜: 옛 ID 를 무조건 쓰면 라벨을 지우거나 이름을 바꾼 뒤 같은 이름으로 새로 만들어도 초안이 영영 없는 ID 를 가리켜 저장·검사·게시가 막힌다(WP-2186
-   * 리뷰).
+   * <p>왜: 지워진 옛 ID 를 그대로 쓰면 같은 이름으로 라벨을 새로 만들어도 초안이 영영 없는 ID 를 가리켜 저장·검사·게시가 막힌다(WP-2186 리뷰).
    */
   public WorkflowModel withStartLabelIds(ProjectVocabulary vocabulary, WorkflowModel published) {
     Map<String, Long> previous = new HashMap<>();
@@ -109,8 +109,12 @@ public record WorkflowModel(
                     return c;
                   }
                   Long prevId = previous.get(ProjectVocabulary.norm(label));
-                  return c.withIssueLabelId(
-                      vocabulary.hasLabel(label, prevId) ? prevId : vocabulary.labelId(label));
+                  if (vocabulary.hasLabelId(prevId)) {
+                    // 게시한 라벨이 아직 있다(이름이 같든 바뀌었든) — 옛 연결을 지킨다.
+                    return c.withIssueLabelId(prevId);
+                  }
+                  // 게시한 라벨이 없거나 지워졌다 — 이름으로 하나를 찾으면 그 라벨로 잇는다.
+                  return c.withIssueLabelId(vocabulary.labelId(label));
                 })
             .toList();
     return new WorkflowModel(schema, name, roles, shared, nodes, resolved, layout, triggers);
@@ -234,7 +238,18 @@ public record WorkflowModel(
    * 시작 트리거 한 건(WP-2182). 종류별로 쓰는 거르기 값만 채워진다 — assigned 는 role(선택), issueCreated 는 type·label(선택),
    * labelAdded 는 label(필수), statusChanged 는 status(필수). 유형·라벨·상태는 프로젝트의 이름이다.
    */
-  public record Trigger(TriggerKind kind, String role, String type, String label, String status) {}
+  public record Trigger(TriggerKind kind, String role, String type, String label, String status) {
+
+    /**
+     * 이 트리거의 라벨 거르기가 그 라벨 이름에 맞는지 — 거르기가 있고 {@link ProjectVocabulary#norm} 열쇠(대소문자·앞뒤 공백 무시)가 같으면
+     * 참. 라벨 추가·이슈 생성 트리거 고르기와 검사기의 이름 바뀜 경고가 같은 술어를 쓰게 한 곳에 둔다(WP-2186).
+     */
+    public boolean filtersLabel(String name) {
+      return label != null
+          && name != null
+          && ProjectVocabulary.norm(label).equals(ProjectVocabulary.norm(name));
+    }
+  }
 
   /** 트리거 종류. YAML triggers 항목의 {@code on} 값 하나가 한 종류다. */
   public enum TriggerKind {

@@ -30,8 +30,10 @@ public final class WorkflowRouting {
    * @param index start 목록 안의 자리
    * @param to 도착 노드
    * @param matched 그 조건에 맞은 지금 이슈 담당(이슈 담당 순서)
+   * @param byTypeOrLabel 맞은 줄이 유형·라벨 줄인지(WP-2186) — 시작 담당을 정하지 못할 때 빈 담당으로 시작할지 정한다. 맞은 사람이 빈지로
+   *     대신하지 않고 줄 종류를 판정한 이곳이 직접 채운다
    */
-  public record StartMatch(int index, String to, List<Long> matched) {
+  public record StartMatch(int index, String to, List<Long> matched, boolean byTypeOrLabel) {
     /** 매치 목록을 불변으로. */
     public StartMatch {
       matched = List.copyOf(matched);
@@ -67,9 +69,12 @@ public final class WorkflowRouting {
   }
 
   /**
-   * 시작 조건을 위에서부터 보고 첫 매치를 돌려준다. 유형은 현재 이슈의 이름, 라벨은 게시한 ID 와 현재 이름이 모두 맞아야 한다. 이름을 비교할 때는 대소문자·앞뒤
-   * 공백을 무시하고 유형·라벨 줄의 matched 는 빈 목록으로 둔다. 시스템 유형은 저장 이름(BUG)과 화면 이름(버그)을 둘 다 받으므로 YAML 에 어느 쪽을 적어도
-   * 맞는다(WP-2182).
+   * 시작 조건을 위에서부터 보고 첫 매치를 돌려준다. 유형은 현재 이슈의 이름(대소문자·앞뒤 공백 무시)으로, 라벨은 게시할 때 연결한 라벨 ID 로만 맞춘다 — 이슈에 그
+   * ID 의 라벨이 붙어 있으면 맞고 지금 이름은 보지 않는다(WP-2186 리뷰 후속). 왜: 이름까지 견주면 켜진 흐름의 라벨 이름을 바꾸는 순간 아무 알림 없이 시작이
+   * 멈춘다. 이름이 YAML 과 달라진 것은 정의 상세의 경고(START_ISSUE_LABEL_RENAMED)로 알린다. 게시본은
+   * 검사(validateResolvedLabels)를 통과해야 하므로 라벨 줄의 ID 가 늘 채워져 있고, ID 가 없는 줄(검증 전 모델·옛 시험 모델)은 맞지 않는다 —
+   * 이름으로 맞추면 게시 검사를 거치지 않은 이름이 시작을 정하게 된다. 유형·라벨 줄의 matched 는 빈 목록으로 둔다. 시스템 유형은 저장 이름(BUG)과 화면
+   * 이름(버그)을 둘 다 받으므로 YAML 에 어느 쪽을 적어도 맞는다(WP-2182).
    *
    * <p>start 조건에는 context 를 쓸 수 없다(검증기 START_CONTEXT_UNAVAILABLE). 혹시 있어도 시작 때 context 는 비었으므로 맞지
    * 않는다.
@@ -77,7 +82,7 @@ public final class WorkflowRouting {
    * @param issueAssignees 지금 이슈 담당(순서 유지)
    * @param members 역할 해석표(역할 밖·비활성은 자연히 빠진다)
    * @param issueTypeNames 이슈 유형의 이름들(null·빈 목록이면 유형 줄은 맞지 않는다)
-   * @param issueLabels 이슈에 현재 붙은 라벨 ID → 이름(null·빈 표이면 라벨 줄은 맞지 않는다)
+   * @param issueLabels 이슈에 현재 붙은 라벨 ID → 이름(null·빈 표이면 라벨 줄은 맞지 않는다). 시작 판정은 열쇠(ID)만 쓴다
    */
   public static Optional<StartMatch> start(
       WorkflowModel model,
@@ -92,18 +97,16 @@ public final class WorkflowRouting {
         // 유형 줄 — 담당과 무관하게 이름만 본다.
         if (issueTypeNames != null
             && issueTypeNames.stream().anyMatch(n -> sameName(c.issueType(), n))) {
-          return Optional.of(new StartMatch(i, c.to(), List.of()));
+          return Optional.of(new StartMatch(i, c.to(), List.of(), true));
         }
         continue;
       }
       if (c.issueLabel() != null) {
-        String current =
-            c.issueLabelId() == null || issueLabels == null
-                ? null
-                : issueLabels.get(c.issueLabelId());
-        if (current != null
-            && ProjectVocabulary.norm(c.issueLabel()).equals(ProjectVocabulary.norm(current))) {
-          return Optional.of(new StartMatch(i, c.to(), List.of()));
+        // 라벨 줄 — 게시한 ID 의 라벨이 이슈에 붙어 있는지만 본다(이름은 보지 않는다).
+        if (c.issueLabelId() != null
+            && issueLabels != null
+            && issueLabels.containsKey(c.issueLabelId())) {
+          return Optional.of(new StartMatch(i, c.to(), List.of(), true));
         }
         continue;
       }
@@ -120,7 +123,7 @@ public final class WorkflowRouting {
         }
       }
       if (!matched.isEmpty()) {
-        return Optional.of(new StartMatch(i, c.to(), matched));
+        return Optional.of(new StartMatch(i, c.to(), matched, false));
       }
     }
     return Optional.empty();
