@@ -166,7 +166,7 @@ function scalarRanges(node: unknown): Array<[number, number]> {
   return out;
 }
 
-/** 블록 맵 pair 의 줄 구간 — trail 은 다음 형제 key 에 넘긴 꼬리 줄(빈 줄·주석) 구간 [end, trail) 의 끝(그 형제 key 줄 머리). 넘긴 줄이 없으면 end. */
+/** 블록 맵 pair 의 줄 구간 — trail 은 다음 key 에 넘긴 꼬리 줄(빈 줄·주석) 구간 [end, trail) 의 끝(그 key 줄 머리). 넘긴 줄이 없으면 end. */
 interface PairSpan extends Span {
   trail: number;
 }
@@ -176,9 +176,9 @@ interface PairSpan extends Span {
  * 블록 스칼라·블록 컬렉션의 range[1] 은 끝에 붙은 빈 줄·주석 줄은 물론 다음 key 줄의 들여쓰기 공백까지 삼킬 수 있다 —
  * 그래서 range[1] 에서 공백·개행을 걷어낸 마지막 글자가 있는 줄을 끝 줄로 잡고(안 그러면 다음 key 줄까지 지운다), 끝에 붙은 빈 줄·주석 줄을 걷어 내용 끝을 찾는다.
  * 스칼라 범위 안의 `#` 줄은 블록 스칼라 본문(마크다운 제목 등)이라 내용이다.
- * 내용 끝 뒤의 빈 줄·주석 줄은 누구 것인지 다음 내용 줄로 정한다(2차 리뷰):
- * - 다음 내용 줄이 같은 열(keyCol)의 형제 key 면 모두 그 형제의 머리 주석 — 범위에서 빼고 trail 로 알린다.
- * - 형제가 없으면(얕은 key 나 파일 끝) key 보다 깊은 주석 줄은 이 pair 자신의 것 — 범위에 넣어 함께 지우고 함께 읽는다.
+ * 내용 끝 뒤의 빈 줄·주석 줄은 누구 것인지 다음 내용 줄로 정한다(3차 리뷰 — 코디네이터 판정):
+ * - 다음 내용 줄이 같은 최상위 구역 안의 key(열 > 0)면 — 형제든 조상의 형제든 — 모두 그 key 의 머리 주석이다. 범위에서 빼고 trail 로 알린다.
+ * - 다음 내용 줄이 최상위 key(열 0)이거나 파일 끝이면 key 보다 깊은 주석 줄은 이 pair 자신의 것 — 범위에 넣어 함께 지우고 함께 읽는다.
  *   key 보다 얕은(같거나 작은) 주석은 바깥 key 의 머리 주석이라 넣지 않는다(그 뒤의 깊은 주석도).
  */
 function pairSpan(src: string, pair: AnyPair): PairSpan {
@@ -213,27 +213,27 @@ function pairSpan(src: string, pair: AnyPair): PairSpan {
     }
     pos = le;
   }
-  const siblingFollows = pos < src.length && indentOf(src.slice(pos, lineEndOf(src, pos))) === keyCol;
-  if (siblingFollows) return { start, end, trail: pos };
+  const sameSectionKeyFollows = pos < src.length && indentOf(src.slice(pos, lineEndOf(src, pos))) > 0;
+  if (sameSectionKeyFollows) return { start, end, trail: pos };
   return { start, end: ownEnd, trail: ownEnd };
 }
 
 /**
- * 다음 형제에게 넘긴 꼬리 주석 구간 [from, to) 이 편집 결과에서 블록 스칼라 본문으로 빨려들었으면, 그 주석 줄을 다음 key 열로 당겨 주석으로 되돌린다(2차 리뷰).
+ * 다음 key 에 넘긴 꼬리 주석 구간 [from, to) 이 편집 결과에서 블록 스칼라 본문으로 빨려들었으면, 그 주석 줄을 다음 key 열로 당겨 주석으로 되돌린다(2차 리뷰).
  * 블록 스칼라(`|`·`>`)로 끝나는 값을 새로 쓰거나, 앞 노드가 블록 스칼라로 끝나는데 사이 노드를 지우면 깊은 주석이 본문 줄이 된다 —
- * 파서 오류가 없어 assertParses 로도 안 잡히고 값이 조용히 바뀐다. 주석을 지우는 것보다 형제 key 열(블록 본문보다 반드시 얕다)로 당겨
+ * 파서 오류가 없어 assertParses 로도 안 잡히고 값이 조용히 바뀐다. 주석을 지우는 것보다 다음 key 열(블록 본문보다 반드시 얕다)로 당겨
  * 다음 key 의 머리 주석으로 남기는 편이 덜 놀랍다(내가 정함). 빨려들지 않았으면 바이트 그대로 둔다.
  */
 function releaseHandoff(text: string, from: number, to: number): string {
   if (to <= from || to >= text.length) return text;
+  const lines: Array<{ ls: number; line: string }> = [];
+  for (let ls = from; ls < to; ls = lineEndOf(text, ls)) lines.push({ ls, line: text.slice(ls, lineEndOf(text, ls)) });
+  const isComment = (l: string) => l.trimStart().startsWith('#');
+  // 넘긴 구간에 주석 줄이 없으면(빈 줄뿐) 빨려들 것이 없다 — 큰 초안을 다시 파싱하지 않는다(3차 리뷰 perf).
+  if (!lines.some((l) => isComment(l.line))) return text;
   const doc = parseDocument(text);
   if (firstParseError(doc) !== null) return text;
   const scalars = scalarRanges(doc.contents);
-  const lines: Array<{ ls: number; le: number; line: string }> = [];
-  for (let ls = from; ls < to; ls = lineEndOf(text, ls)) {
-    lines.push({ ls, le: lineEndOf(text, ls), line: text.slice(ls, lineEndOf(text, ls)) });
-  }
-  const isComment = (l: string) => l.trimStart().startsWith('#');
   const absorbed = lines.some((l) => isComment(l.line) && scalars.some(([a, b]) => l.ls >= a && l.ls < b));
   if (!absorbed) return text;
   const col = indentOf(text.slice(to, lineEndOf(text, to)));
@@ -511,16 +511,19 @@ interface Applied {
   end: number;
 }
 
-/** set/remove 결과가 여전히 YAML 로 읽히는지 본다 — 접합 실수가 서버까지 가지 않게 하는 안전망. */
+/**
+ * 텍스트가 YAML 로 읽히는지 본다 — 접합 실수·깨진 anchor 가 서버까지 가지 않게 하는 안전망.
+ * edit 마다가 아니라 묶음 끝에 한 번 부른다(3차 리뷰) — anchor 이름 바꾸기처럼 중간 결과만 깨지는 여러 단계 편집을 막지 않으려고.
+ */
 function assertParses(text: string): void {
   const doc = parseDocument(text);
   const first = firstParseError(doc);
-  if (first !== null) throw new Error(`고친 결과를 YAML 로 해석할 수 없습니다 — ${first}`);
+  if (first !== null) throw new Error(`고친 결과(edits 전체 적용 뒤)를 YAML 로 해석할 수 없습니다 — ${first}`);
   // 갈 곳 없는 별칭(*x)은 parse errors 에 안 잡히고 toJS 에서야 드러난다 — anchor(&x) 를 가진 값을 set·remove 로 지운 경우다.
   try {
     doc.toJS();
   } catch (e) {
-    throw new Error(`고친 결과를 YAML 로 해석할 수 없습니다 — ${(e as Error).message.split('\n')[0]}`);
+    throw new Error(`고친 결과(edits 전체 적용 뒤)를 YAML 로 해석할 수 없습니다 — ${(e as Error).message.split('\n')[0]}`);
   }
 }
 
@@ -545,7 +548,6 @@ function applySet(src: string, edit: WorkflowEdit): Applied {
     const spliced = src.slice(0, span.start) + rendered + tail + src.slice(span.end);
     const from = span.start + rendered.length + tail.length;
     const yaml = releaseHandoff(spliced, from, from + span.trail - span.end);
-    assertParses(yaml);
     return { yaml, start: span.start, end: span.start + rendered.length };
   }
 
@@ -574,7 +576,6 @@ function applySet(src: string, edit: WorkflowEdit): Applied {
   const spliced = src.slice(0, at) + pre + rendered + eol + src.slice(at);
   const from = at + pre.length + rendered.length + eol.length;
   const yaml = releaseHandoff(spliced, from, from + anchorSpan.trail - anchorSpan.end);
-  assertParses(yaml);
   const start = at + pre.length;
   return { yaml, start, end: start + rendered.length };
 }
@@ -587,7 +588,6 @@ function applyRemove(src: string, edit: WorkflowEdit): Applied {
   if (r.parent.flow) throw flowParentError(r.parentPath);
   const span = pairSpan(src, r.pair);
   const yaml = releaseHandoff(src.slice(0, span.start) + src.slice(span.end), span.start, span.start + span.trail - span.end);
-  assertParses(yaml);
   return { yaml, start: span.start, end: span.start };
 }
 
@@ -671,9 +671,6 @@ function applyReplace(src: string, edit: WorkflowEdit): Applied {
     const from = range.end + delta * hits.length;
     yaml = releaseHandoff(yaml, from, from + range.trail - range.end);
   }
-  // 원문이 멀쩡했으면 결과도 YAML 로 읽혀야 한다 — anchor 를 지우는 등 깨진 YAML 이 저장되지 않게(PR 리뷰 후속·2차 리뷰).
-  // 이미 문법 오류가 있던 초안만 검사하지 않는다 — path 없는 replace 가 그 오류를 고치는 길이라서.
-  if (parsesCleanly(src)) assertParses(yaml);
   const start = hits[0];
   const end = hits[hits.length - 1] + delta * (hits.length - 1) + newString.length;
   return { yaml, start, end };
@@ -694,6 +691,8 @@ function describeChange(index: number, applied: Applied): WorkflowEditChange {
 /**
  * edits 를 차례로 적용한다 — 뒤 edit 은 앞 edit 의 결과 위에서 위치를 다시 찾는다.
  * 하나라도 실패하면 `failedEdit <i>: <이유> — 아무것도 저장하지 않았습니다` 를 던진다(원자성 — 호출자는 저장하지 않는다).
+ * 결과가 YAML 로 읽히는지는 묶음 끝에 한 번 본다 — 원문이 멀쩡했거나 path 를 쓴 edit 이 하나라도 있을 때만(이미 깨진 초안을 path 없는 replace 로
+ * 고치는 길은 열어 둔다). 실패하면 마지막 edit 번호로 `failedEdit <끝 i>: 고친 결과(edits 전체 적용 뒤)를 …` 를 던진다(내가 정함).
  * changed 의 줄 번호는 그 edit 을 적용한 직후 텍스트 기준이다(내가 정함).
  */
 export function applyWorkflowEdits(
@@ -714,5 +713,12 @@ export function applyWorkflowEdits(
     changed.push(describeChange(i, applied));
     current = applied.yaml;
   });
+  if (edits.some((e) => e.path !== undefined) || parsesCleanly(source)) {
+    try {
+      assertParses(current);
+    } catch (e) {
+      throw new Error(`failedEdit ${edits.length - 1}: ${(e as Error).message} — ${NOT_SAVED}`);
+    }
+  }
   return { yaml: current, changed };
 }

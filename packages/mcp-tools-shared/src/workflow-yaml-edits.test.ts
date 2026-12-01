@@ -530,3 +530,63 @@ describe('2차 리뷰 후속', () => {
     expect(() => applyWorkflowEdits(anchored, [{ op: 'replace', oldString: '&x ', newString: '' }])).toThrow(/failedEdit 0/);
   });
 });
+
+describe('3차 리뷰 후속', () => {
+  // (a) 깊은 꼬리 주석 다음 내용 줄이 같은 구역 안의 key(열 > 0)면 — 조상의 형제여도 — 그 key 의 머리 주석이다.
+  const handed =
+    'nodes:\n  develop:\n    type: ai\n    on:\n      done: review\n      # review 노드 설명\n  review:\n    type: human\n';
+  const kept = '      # review 노드 설명\n  review:\n    type: human\n';
+
+  it('(a) 조상의 형제 위 주석은 칸 remove·set 에도 남는다', () => {
+    expect(applyWorkflowEdits(handed, [{ op: 'remove', path: 'nodes.develop.on' }]).yaml).toBe(
+      `nodes:\n  develop:\n    type: ai\n${kept}`,
+    );
+    expect(applyWorkflowEdits(handed, [{ op: 'set', path: 'nodes.develop.on', yaml: '{ done: x }' }]).yaml).toBe(
+      `nodes:\n  develop:\n    type: ai\n    on: { done: x }\n${kept}`,
+    );
+    expect(applyWorkflowEdits(handed, [{ op: 'remove', path: 'nodes.develop' }]).yaml).toBe(`nodes:\n${kept}`);
+    expect(applyWorkflowEdits(handed, [{ op: 'set', path: 'nodes.develop', yaml: 'type: agent' }]).yaml).toBe(
+      `nodes:\n  develop:\n    type: agent\n${kept}`,
+    );
+  });
+
+  it('(a) 칸 path 읽기에는 그 주석이 없다', () => {
+    expect(readWorkflowPath(handed, 'nodes.develop.on').text).toBe('    on:\n      done: review');
+  });
+
+  it('(a) after 없는 새 칸은 그 주석 앞에 들어간다', () => {
+    expect(applyWorkflowEdits(handed, [{ op: 'set', path: 'nodes.develop.name', yaml: '개발' }]).yaml).toBe(
+      `nodes:\n  develop:\n    type: ai\n    on:\n      done: review\n    name: 개발\n${kept}`,
+    );
+  });
+
+  // (b) 다음 내용 줄이 최상위 key(열 0)이거나 파일 끝이면 깊은 꼬리 주석은 지금 pair 의 것이다.
+  const own = 'nodes:\n  review:\n    type: human\n  done:\n    type: end\n    # next: archive\nstart:\n  - { to: review }\n';
+
+  it('(b) 다음이 최상위 구역이면 꼬리 주석은 마지막 노드 몫', () => {
+    expect(applyWorkflowEdits(own, [{ op: 'remove', path: 'nodes.done' }]).yaml).toBe(
+      'nodes:\n  review:\n    type: human\nstart:\n  - { to: review }\n',
+    );
+    expect(readWorkflowPath(own, 'nodes.done').text).toBe('  done:\n    type: end\n    # next: archive');
+  });
+
+  // 묶음은 원자적이다 — 중간 결과가 깨져도 마지막 결과가 멀쩡하면 저장한다(anchor 이름 바꾸기처럼 두 단계가 필요한 경우).
+  it('anchor 이름을 두 edit 로 바꾸면 통과한다', () => {
+    const anchored = 'name: f\nshared:\n  r: &x hi\n  s: *x\n';
+    const { yaml } = applyWorkflowEdits(anchored, [
+      { op: 'replace', oldString: '&x', newString: '&y' },
+      { op: 'replace', oldString: '*x', newString: '*y' },
+    ]);
+    expect(yaml).toBe('name: f\nshared:\n  r: &y hi\n  s: *y\n');
+  });
+
+  it('anchor 를 깨는 replace 하나만이면 묶음 끝에서 거절한다', () => {
+    const anchored = 'name: f\nshared:\n  r: &x hi\n  s: *x\n';
+    expect(() =>
+      applyWorkflowEdits(anchored, [
+        { op: 'replace', oldString: 'name: f', newString: 'name: g' },
+        { op: 'replace', oldString: '&x', newString: '&y' },
+      ]),
+    ).toThrow(/failedEdit 1: 고친 결과\(edits 전체 적용 뒤\)를 YAML 로 해석할 수 없습니다 — .* — 아무것도 저장하지 않았습니다/);
+  });
+});
