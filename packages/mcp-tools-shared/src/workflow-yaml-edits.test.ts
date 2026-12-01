@@ -589,4 +589,68 @@ describe('3차 리뷰 후속', () => {
       ]),
     ).toThrow(/failedEdit 1: 고친 결과\(edits 전체 적용 뒤\)를 YAML 로 해석할 수 없습니다 — .* — 아무것도 저장하지 않았습니다/);
   });
+
+  // 리뷰 후속 ①: 묶음 끝 검사가 실패하면 마지막 번호가 아니라 처음 깨뜨린 edit 번호를 댄다.
+  it('묶음 끝 검사가 실패하면 처음 깨뜨린 edit 번호를 댄다', () => {
+    const anchored = 'name: f\nshared:\n  r: &x hi\n  s: *x\n  t: 1\n';
+    expect(() =>
+      applyWorkflowEdits(anchored, [
+        { op: 'remove', path: 'shared.r' },
+        { op: 'set', path: 'shared.t', yaml: '2' },
+      ]),
+    ).toThrow(/^failedEdit 0: 고친 결과\(edits 전체 적용 뒤\)를 YAML 로 해석할 수 없습니다 — .* — 아무것도 저장하지 않았습니다$/);
+  });
+
+  // 깨졌다가 고쳐진 뒤 다시 깨졌으면, 끝까지 깨진 채 남은 구간을 시작한 edit 을 댄다(앞의 두 단계 anchor 바꾸기는 탓하지 않는다).
+  it('고쳐진 뒤 다시 깨뜨린 edit 을 댄다', () => {
+    const anchored = 'name: f\nshared:\n  r: &x hi\n  s: *x\n';
+    expect(() =>
+      applyWorkflowEdits(anchored, [
+        { op: 'replace', oldString: '&x', newString: '&y' },
+        { op: 'replace', oldString: '*x', newString: '*y' },
+        { op: 'replace', oldString: 'name: f', newString: 'name: [f' },
+      ]),
+    ).toThrow(/^failedEdit 2: /);
+    const src = 'name: f\nshared:\n  r: hi\n  t: 1\n';
+    expect(() =>
+      applyWorkflowEdits(src, [
+        { op: 'replace', oldString: 'r: hi', newString: 'r: [hi' },
+        { op: 'replace', oldString: '[hi', newString: 'hi' },
+        { op: 'replace', oldString: 'name: f', newString: 'name: [f' },
+        { op: 'set', path: 'shared.t', yaml: '2' },
+      ]),
+    ).toThrow(/^failedEdit 2: 이 edit 뒤 YAML 문법이 깨져.* edit 3 이 path/);
+  });
+
+  // 리뷰 후속 ②: 원문은 멀쩡했는데 앞의 path 없는 replace 가 문법을 깨면, 뒤 path edit 의 실패를 그 앞 edit 탓으로 알린다.
+  it('앞 replace 가 문법을 깨 뒤 path edit 이 실패하면 깨뜨린 edit 을 댄다', () => {
+    const src = 'name: f\nshared:\n  r: hi\n  t: 1\n';
+    let message = '';
+    try {
+      applyWorkflowEdits(src, [
+        { op: 'replace', oldString: 'r: hi', newString: 'r: [hi' },
+        { op: 'set', path: 'shared.t', yaml: '2' },
+      ]);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/^failedEdit 0: 이 edit 뒤 YAML 문법이 깨져\(.*\) edit 1 이 path 로 위치를 찾을 수 없습니다 — 아무것도 저장하지 않았습니다$/);
+    expect(message).not.toMatch(/원문 YAML/);
+  });
+
+  // 리뷰 후속 ③: 원문이 parse 는 되고 toJS 만 실패해도(갈 곳 없는 별칭) path 없는 replace 결과의 문법 오류는 막는다.
+  it('별칭만 깨진 원문에서도 path 없는 replace 가 문법을 깨면 거절한다', () => {
+    const dangling = 'name: f\nshared:\n  s: *x\n';
+    expect(() => applyWorkflowEdits(dangling, [{ op: 'replace', oldString: 'name: f', newString: 'name: [f' }])).toThrow(
+      /failedEdit 0: 고친 결과\(edits 전체 적용 뒤\)를 YAML 로 해석할 수 없습니다/,
+    );
+    // 별칭을 고치는 replace 는 그대로 통과한다 — 깨진 초안을 고치는 길은 열어 둔다.
+    expect(applyWorkflowEdits(dangling, [{ op: 'replace', oldString: '*x', newString: 'hi' }]).yaml).toBe(
+      'name: f\nshared:\n  s: hi\n',
+    );
+    // 별칭은 그대로 두고 다른 줄만 고쳐도 통과한다 — 원래 깨져 있던 toJS 로 막지 않는다.
+    expect(applyWorkflowEdits(dangling, [{ op: 'replace', oldString: 'name: f', newString: 'name: g' }]).yaml).toBe(
+      'name: g\nshared:\n  s: *x\n',
+    );
+  });
 });
