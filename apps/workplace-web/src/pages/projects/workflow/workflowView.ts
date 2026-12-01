@@ -10,8 +10,9 @@ export function workflowViewFromParam(value: string | null): WorkflowView {
 /**
  * 워크플로우 탭 주소(검색 파라미터) 조립 한 곳(WP-2091) — 보기 전환(setView)과 서랍 「최근 실행」 링크가 같은 규칙을 쓴다.
  * current 를 복사해 view·run·node(실행 보기의 노드 거르기)만 바꾼다(`?workflow=` 등 나머지는 지킨다 — 통째로 바꾸면 고른 워크플로우가 사라진다).
- * - view: 주어지면 `?view=` 를 쓴다. 실행(runs)이 아닌 보기로 가면 run·runsView 를 지운다(실행을 떠나면 그 상태도 버린다).
- * - run: 문자열이면 그 실행을 열고, null 이면 실행 선택을 푼다. 주어지면(바꾸면) 모아 보기(runsView)는 항상 지운다.
+ * - view: 주어지면 `?view=` 를 쓴다. 실행(runs)이 아닌 보기로 가면 run·node 를 지운다(실행을 떠나면 그 상태도 버린다).
+ * - run: 문자열이면 그 실행을 열고, null 이면 실행 선택을 푼다.
+ * - 옛 모아 보기 값(runsView)은 쓰지 않으므로 주소를 바꿀 때마다 지운다(WP-2237 — 공유한 옛 주소에 남지 않게).
  */
 export function workflowTabSearch(
   current: URLSearchParams,
@@ -22,7 +23,6 @@ export function workflowTabSearch(
   if (patch.run !== undefined) {
     if (patch.run === null) params.delete('run')
     else params.set('run', patch.run)
-    params.delete('runsView')
   }
   if (patch.node !== undefined) {
     if (patch.node === null) params.delete('node')
@@ -31,8 +31,8 @@ export function workflowTabSearch(
   if (patch.view !== undefined && patch.view !== 'runs') {
     params.delete('node')
     params.delete('run')
-    params.delete('runsView')
   }
+  params.delete('runsView')
   return params
 }
 
@@ -46,15 +46,3 @@ export function runsNodeFromParam(params: URLSearchParams): string | null {
   return node ? node : null
 }
 
-/**
- * 실행 필터 「노드」 select 의 항목 — 게시본의 일하는 노드(시작·끝 제외). 지금 거르는 키가 그 안에 없으면(시작·끝·모델에 없는 키)
- * 키 글자로 한 항목을 앞에 더한다 — 없으면 select 가 「노드: 전체」로 보여 실제 거름과 어긋난다.
- */
-export function runNodeFilterOptions(
-  nodes: { key: string; name?: string | null; type: string }[],
-  selected: string | undefined,
-): { value: string; label: string }[] {
-  const options = nodes.filter((n) => n.type !== 'start' && n.type !== 'end').map((n) => ({ value: n.key, label: n.name ?? n.key }))
-  if (selected && !options.some((o) => o.value === selected)) options.unshift({ value: selected, label: selected })
-  return options
-}

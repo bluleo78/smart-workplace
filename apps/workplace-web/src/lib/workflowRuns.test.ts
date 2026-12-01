@@ -3,13 +3,18 @@ import { describe, expect, it } from 'vitest'
 import { mkAskModel, mkModel } from '@/test/kits/projects/workflowRunFixtures'
 
 import {
+  collapsedDurations,
+  collapsedRunPaint,
   mentionTokensAsNames,
   nodeDurationsMs,
   paintRun,
   pendingQuestion,
   questionFirstLine,
+  questionOwners,
+  runAskMarks,
   runMoveRows,
   runUserNames,
+  traversedEdges,
   type WorkflowNodeRun,
   type WorkflowRunDetail,
 } from './workflowRuns'
@@ -255,5 +260,85 @@ describe('workflowRuns', () => {
     expect(pendingQuestion(ctx, 'b')).toBe('뒤 질문')
     expect(pendingQuestion(ctx, 'a')).toBeNull()
     expect(pendingQuestion({}, 'b')).toBeNull()
+  })
+})
+
+describe('traversedEdges', () => {
+  const v = (id: number, nodeKey: string) => ({ id, nodeKey })
+  const e = (from: string, to: string) => ({ from, to })
+  it('이웃 방문 쌍 중 선이 있는 것만 지나간 선이다', () => {
+    const r = traversedEdges([v(1, 'start'), v(2, 'triage'), v(3, 'assign'), v(4, 'develop')],
+      [e('start', 'triage'), e('triage', 'assign'), e('assign', 'develop'), e('start', 'develop')])
+    expect([...r].sort()).toEqual(['assign->develop', 'start->triage', 'triage->assign'])
+  })
+  it('되돌림·자기 고리·질문 왕복도 선이 있으면 잡는다', () => {
+    expect(traversedEdges([v(1, 'review'), v(2, 'develop')], [e('review', 'develop')])).toEqual(new Set(['review->develop']))
+    expect(traversedEdges([v(1, 'develop'), v(2, 'develop')], [e('develop', 'develop')])).toEqual(new Set(['develop->develop']))
+    const r = traversedEdges([v(1, 'develop'), v(2, 'develop_ask'), v(3, 'develop')], [e('develop', 'develop_ask'), e('develop_ask', 'develop')])
+    expect(r).toEqual(new Set(['develop->develop_ask', 'develop_ask->develop']))
+  })
+  it('단일 방문·선 없는 전이는 비어 있다', () => {
+    expect(traversedEdges([v(1, 'start')], [e('start', 'a')]).size).toBe(0)
+    expect(traversedEdges([v(1, 'develop'), v(2, 'done')], [e('develop', 'review')]).size).toBe(0)
+  })
+  it('입력 id 순서가 섞여도 같은 결과다', () => {
+    const edges = [e('a', 'b'), e('b', 'c')]
+    expect(traversedEdges([v(3, 'c'), v(1, 'a'), v(2, 'b')], edges)).toEqual(new Set(['a->b', 'b->c']))
+  })
+})
+
+describe('questionOwners · runAskMarks · collapsedRunPaint · collapsedDurations', () => {
+  const askDetail = (nodeRuns: WorkflowNodeRun[], status: string, currentNode: string): WorkflowRunDetail => ({ ...detail(nodeRuns, status, currentNode), model: mkAskModel() })
+  const owners = new Map([['work_ask', 'work']])
+  const visits = [
+    visit(1, 'work', '2026-01-01T00:00:00Z', '2026-01-01T00:01:00Z', { outcome: 'ask' }),
+    visit(2, 'work_ask', '2026-01-01T00:01:00Z', null),
+  ]
+  it('questionOwners 는 숨은 노드로 가는 ask 선의 출발을 주인으로 고른다', () => {
+    const edges = [
+      { from: 'work', to: 'work_ask', kind: 'ask' },
+      { from: 'work_ask', to: 'work', kind: 'outcome' },
+      { from: 'work', to: 'review', kind: 'outcome' },
+    ]
+    expect(questionOwners(new Set(['work_ask']), edges)).toEqual(owners)
+    // 숨지 않은 노드는 ask 로 닿아도 주인이 없다 — 그래프에 그대로 보이는 노드라 접지 않는다
+    expect(questionOwners(new Set(), edges).size).toBe(0)
+  })
+  it('활성이고 지금 질문 노드면 waiting', () => {
+    const d = askDetail(visits, 'WAITING', 'work_ask')
+    expect(runAskMarks(d, paintRun(d), owners)).toEqual({ work: 'waiting' })
+  })
+  it('끝난 실행에서 질문 노드를 방문했으면 passed, 방문 없으면 빈 객체', () => {
+    const done = visits.map((x) => ({ ...x, leftAt: x.leftAt ?? '2026-01-01T00:02:00Z' }))
+    const d1 = askDetail(done, 'COMPLETED', 'end')
+    expect(runAskMarks(d1, paintRun(d1), owners)).toEqual({ work: 'passed' })
+    const d2 = askDetail([visits[0]], 'COMPLETED', 'end')
+    expect(runAskMarks(d2, paintRun(d2), owners)).toEqual({})
+  })
+  it('질문 단계에서 실패로 멈추면 사람 차례(waiting)가 아니고 주인이 실패로 칠해진다', () => {
+    const failed = [visits[0], { ...visits[1], status: 'FAILED' as const }]
+    const d = askDetail(failed, 'SUSPENDED', 'work_ask')
+    const paint = paintRun(d)
+    expect(paint.work_ask).toBe('failed')
+    expect(runAskMarks(d, paint, owners).work).not.toBe('waiting')
+    expect(collapsedRunPaint(paint, owners).work).toBe('failed')
+  })
+  it('지금 노드가 질문 노드면 주인을 current 로 칠하고 원본은 그대로', () => {
+    const d = askDetail(visits, 'WAITING', 'work_ask')
+    const paint = paintRun(d)
+    expect(paint.work_ask).toBe('current')
+    const before = { ...paint }
+    const out = collapsedRunPaint(paint, owners)
+    expect(out.work).toBe('current')
+    expect(paint).toEqual(before)
+  })
+  it('주인이 없으면(펼침·숨은 질문 없음) 같은 객체를 돌려준다', () => {
+    const d = askDetail(visits, 'WAITING', 'work_ask')
+    const paint = paintRun(d)
+    expect(collapsedRunPaint(paint, new Map())).toBe(paint)
+  })
+  it('collapsedDurations 는 숨은 질문 노드의 머문 시간을 주인에 더한다', () => {
+    expect(collapsedDurations({ work: 60_000, work_ask: 3_000, review: 5 }, owners)).toEqual({ work: 63_000, review: 5 })
+    expect(collapsedDurations({ work_ask: 7 }, owners)).toEqual({ work: 7 })
   })
 })

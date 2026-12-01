@@ -1,6 +1,6 @@
 /**
  * 분기 조건(WP-2181)의 문장·간선 라벨 순수 함수 — 비교 키, 출력 유형별 비교 목록, 접힌 줄 문장, 캔버스 간선 라벨.
- * 편집기(pages/projects/workflow)와 게시 모델 그래프(lib/workflowGraphLayout)가 함께 쓰므로 lib 에 둔다 — lib 가 pages 를 부르지 않게.
+ * 편집기 쪽 graphYaml·DecisionConditionsSection·branchConditions(pages/projects/workflow)가 쓴다.
  * 조사는 값·이름 끝소리에 맞추고, 한글로 끝나지 않으면 「이(가)」「와(과)」처럼 둘 다 적는다(@/lib/utils).
  */
 import { andParticle, subjectParticle } from './utils'
@@ -20,11 +20,6 @@ export const COMPARE_VALUE_KIND: Record<CompareKey, 'number' | 'string' | 'boole
   gt: 'number',
   lt: 'number',
   empty: 'boolean',
-}
-
-/** 게시 모델의 비교 종류(서버 enum 이름, 대문자)를 YAML 비교 키로 — 없으면 옛 꼴(같으면). */
-export function compareKeyOfModelOp(op: string | null | undefined): CompareKey {
-  return (op ? op.toLowerCase() : 'equals') as CompareKey
 }
 
 /** 숫자 비교 키의 말 — 비교 목록(compareOptions)·문장·라벨이 같이 쓴다. 선언 순서가 화면 비교 순서다. */

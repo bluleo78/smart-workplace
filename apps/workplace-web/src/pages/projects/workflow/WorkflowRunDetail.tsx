@@ -1,8 +1,10 @@
 // 워크플로우 실행 상세(WP-1991) — 머리·사람 차례/조치 필요 배너·그래프(지나온 노드 칠하기)·이동 기록.
 // 왜: 어느 이슈가 어느 단계에서 누구를 기다리는지 한 화면에서 보고, 막힌 실행은 여기서 바로 조치하게 한다.
+// WP-2237: 실행 보기 세 칸(목록 | 그래프 | 이동 기록)의 가운데·오른쪽 두 칸을 낸다. 그래프는 편집기와 같은 읽기 전용 캔버스로,
+// 실행이 걸린 버전(run.versionNo)의 원문을 그린다 — 게시 버전이 바뀌어도 그 실행이 지난 그림 그대로 보이게.
 import { useQueryClient } from '@tanstack/react-query'
 import { MoreHorizontal } from 'lucide-react'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
@@ -18,18 +20,18 @@ import {
   isRunActive,
   mentionTokensAsNames,
   nodeDurationsMs,
-  paintRun,
   pendingQuestion,
   questionFirstLine,
   runMoveRows,
   runUserNames,
   type WorkflowRunDetail as RunDetail,
 } from '@/lib/workflowRuns'
+import { useWorkflowVersion } from '@/lib/workflows'
 import { IssueWorkflowBanner } from '@/pages/projects/components/IssueWorkflowBanner'
 
 import { assigneeLine } from './assigneeLabel'
 import { RecoverDialog } from './RecoverDialog'
-import { WorkflowGraphView } from './WorkflowGraphView'
+import { type CanvasRun, WorkflowCanvas } from './WorkflowCanvas'
 
 interface Props {
   runId: number
@@ -43,10 +45,35 @@ interface Props {
    */
   canRecover: boolean
   meId: number
+  /** 좁은 폭의 「‹ 실행 목록」 — 실행 선택을 풀어 목록으로 돌아간다(부모가 주소 run 을 지운다). */
+  onBack: () => void
 }
 
-/** 실행 상세 — 고른 실행 하나를 읽어 그린다. 없으면(404) 안내만 보이고 목록은 그대로 남는다(부모가 따로 그린다). */
-export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, canRecover, meId }: Props) {
+/** 가운데 칸 공통 모양 — 넓은 폭에서 칸 안에서 스크롤하고 왼쪽 경계선을 긋는다(세 칸 보기, WP-2237). */
+const CENTER_PANE = 'flex min-h-0 min-w-0 flex-col gap-3 @3xl/runs:overflow-y-auto @3xl/runs:border-l @3xl/runs:px-4'
+
+/** 좁은 폭에서만 보이는 「‹ 실행 목록」 단추 — 넓은 폭은 목록 칸이 늘 옆에 있어 숨긴다. */
+function BackToList({ onBack }: { onBack: () => void }) {
+  return (
+    <Button variant="ghost" size="sm" className="-ml-2 self-start @3xl/runs:hidden" onClick={onBack}>‹ 실행 목록</Button>
+  )
+}
+
+/** 상세 대신 보이는 안내 한 줄(로딩·오류·다른 워크플로우) — 가운데 칸 하나에 「‹ 실행 목록」과 함께 둔다(좁은 폭에서도 돌아갈 길이 있게). */
+function CenterNotice({ onBack, children }: { onBack: () => void; children: ReactNode }) {
+  return (
+    <div className={CENTER_PANE}>
+      <BackToList onBack={onBack} />
+      {children}
+    </div>
+  )
+}
+
+/**
+ * 실행 상세 — 고른 실행 하나를 읽어 가운데 칸(머리·배너·캔버스)과 오른쪽 칸(이동 기록) 두 형제 section 으로 그린다(부모 grid 의 두 칸).
+ * 없으면(404)·실패·다른 워크플로우면 가운데 칸 하나에 안내만 보이고 목록은 그대로 남는다(부모가 따로 그린다).
+ */
+export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, canRecover, meId, onBack }: Props) {
   const query = useWorkflowRun(runId)
   const queryClient = useQueryClient()
   const headingId = useId()
@@ -57,8 +84,8 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
     if (headingRef.current) focusRow(headingRef.current)
   }, [])
   const detail = query.data
-  // 낮은 곳의 그래프 칠하기·소요 시간 — 상세가 바뀔 때만 다시 계산한다(소요 시간은 그때의 now 까지).
-  const paint = useMemo(() => (detail ? paintRun(detail) : undefined), [detail])
+  // 그래프 원문 — 실행이 걸린 버전의 원문. 다른 워크플로우의 실행이면 이 정의의 버전을 묻지 않는다(null 이면 요청 없음).
+  const version = useWorkflowVersion(workflowId, detail && detail.run.workflowId === workflowId ? detail.run.versionNo : null)
   // 지금 노드에 머문 시간이 멈추지 않게 now 를 분마다 갱신해 의존성에 둔다.
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -66,23 +93,27 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
     return () => clearInterval(t)
   }, [])
   const durations = useMemo(() => (detail ? nodeDurationsMs(detail, now) : undefined), [detail, now])
+  // 캔버스에 넘길 실행 — 칠하기 계산이 이 객체를 의존성으로 쓰므로 상세·소요 시간이 바뀔 때만 새로 만든다.
+  const canvasRun = useMemo<CanvasRun | undefined>(() => (detail && durations ? { detail, durations } : undefined), [detail, durations])
   const rows = useMemo(() => (detail ? runMoveRows(detail) : []), [detail])
   // 조치 창 — 창을 열 때의 revision 을 고정한다(열린 동안 상세가 새로 고쳐져도 이 값으로 보냄). null 이면 닫힘. 배너 단추와 ⋯ 메뉴가 같은 창을 연다.
   const [openRevision, setOpenRevision] = useState<number | null>(null)
 
   if (query.isError) {
-    if (isNotFoundError(query.error)) return <p role="alert" className="text-sm">실행을 찾을 수 없습니다</p>
+    if (isNotFoundError(query.error)) return <CenterNotice onBack={onBack}><p role="alert" className="text-sm">실행을 찾을 수 없습니다</p></CenterNotice>
     return (
-      <p role="alert" className="text-sm">
-        실행을 불러오지 못했습니다. <Button variant="link" size="sm" onClick={() => void query.refetch()}>다시 불러오기</Button>
-      </p>
+      <CenterNotice onBack={onBack}>
+        <p role="alert" className="text-sm">
+          실행을 불러오지 못했습니다. <Button variant="link" size="sm" onClick={() => void query.refetch()}>다시 불러오기</Button>
+        </p>
+      </CenterNotice>
     )
   }
-  if (!detail || !paint || !durations) return <p className="text-sm text-muted-foreground">실행을 불러오는 중…</p>
+  if (!detail || !canvasRun) return <CenterNotice onBack={onBack}><p className="text-sm text-muted-foreground">실행을 불러오는 중…</p></CenterNotice>
 
   const { run } = detail
   // 주소의 run 이 다른 워크플로우의 실행이면(링크·주소 편집) 이 정의의 화면으로 그리지 않는다.
-  if (run.workflowId !== workflowId) return <p role="alert" className="text-sm">이 실행은 다른 워크플로우의 실행입니다</p>
+  if (run.workflowId !== workflowId) return <CenterNotice onBack={onBack}><p role="alert" className="text-sm">이 실행은 다른 워크플로우의 실행입니다</p></CenterNotice>
   // 지금 방문 — 지금 노드의 아직 떠나지 않은 가장 늦은 방문.
   const atCurrent = [...detail.nodeRuns].reverse().filter((v) => v.nodeKey === run.currentNode)
   // 열린 방문이 없는 SUSPENDED 실행(연쇄 한도 초과 — 서버가 닫힌 FAILED 방문을 씀)은 가장 늦은 방문이 멈춘 방문(FAILED·BLOCKED)일 때만
@@ -106,75 +137,85 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   const canAct = run.status === 'SUSPENDED' && canRecover
 
   return (
-    // WP-2053: 상세를 영역(region)·제목(h2)으로 둔다 — 스크린리더 영역 탐색에서 어느 실행인지 보인다.
-    // 열림 안내는 목록 쪽 ResultStatus 가 읽으므로 여기서 포커스를 옮기지 않는다(목록 줄에서 계속 탐색하게).
-    <section aria-labelledby={headingId} className="min-w-0 space-y-3" data-testid="run-detail">
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <h2 ref={headingRef} id={headingId} className="truncate text-base font-medium"><span className="sr-only">{`${run.issueKey} `}</span>{run.title}</h2>
-          <p className="text-xs text-muted-foreground">
-            <span className={RUN_STATUS_TEXT[run.status]}>{`● ${RUN_STATUS_LABEL[run.status]}`}</span>
-            <span>{` · ${meta}`}</span>
-          </p>
+    <>
+      {/* WP-2053: 상세를 영역(region)·제목(h2)으로 둔다 — 스크린리더 영역 탐색에서 어느 실행인지 보인다.
+          열림 안내는 목록 쪽 ResultStatus 가 읽으므로 여기서 포커스를 옮기지 않는다(목록 줄에서 계속 탐색하게). */}
+      <section aria-labelledby={headingId} className={CENTER_PANE} data-testid="run-detail">
+        <div className="flex items-start gap-2">
+          <BackToList onBack={onBack} />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <h2 ref={headingRef} id={headingId} className="truncate text-base font-medium"><span className="sr-only">{`${run.issueKey} `}</span>{run.title}</h2>
+            <p className="text-xs text-muted-foreground">
+              <span className={RUN_STATUS_TEXT[run.status]}>{`● ${RUN_STATUS_LABEL[run.status]}`}</span>
+              <span>{` · ${meta}`}</span>
+            </p>
+          </div>
+          {/* 앱 안으로 이어지는 링크는 ↗ 대신 › 표기 — 새 창으로 여는 외부 링크와 구분한다(WP-2160, 이슈 6번). */}
+          <Link className="shrink-0 text-xs text-primary hover:underline" to={issuePath(projectKey, run.issueNumber)}>이슈 열기 ›</Link>
+          {canAct && (
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label="실행 메뉴"><MoreHorizontal className="size-4" /></Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => setOpenRevision(run.revision)}>조치 고르기</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
-        {/* 앱 안으로 이어지는 링크는 ↗ 대신 › 표기 — 새 창으로 여는 외부 링크와 구분한다(WP-2160, 이슈 6번). */}
-        <Link className="shrink-0 text-xs text-primary hover:underline" to={issuePath(projectKey, run.issueNumber)}>이슈 열기 ›</Link>
+        <RunBanner detail={detail} visit={visit} projectKey={projectKey} canRecover={canRecover} meId={meId} onLeave={focusHeading} onPickRecover={() => setOpenRevision(run.revision)} />
         {canAct && (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label="실행 메뉴"><MoreHorizontal className="size-4" /></Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setOpenRevision(run.revision)}>조치 고르기</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <RecoverDialog
+            open={openRevision !== null} onOpenChange={(o) => { if (!o) setOpenRevision(null) }}
+            issueId={run.issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
+            currentNode={node} model={detail.model} canManage={canManage} onDone={() => {
+              void query.refetch()
+              // WP-2157: 조치로 상태가 바뀌면 목록 줄·탭 숫자(run-counts)도 낡으므로 함께 다시 읽게 한다.
+              void invalidateRunListAndCounts(queryClient, workflowId)
+            }}
+          />
         )}
-      </div>
-      <RunBanner detail={detail} visit={visit} projectKey={projectKey} canRecover={canRecover} meId={meId} onLeave={focusHeading} onPickRecover={() => setOpenRevision(run.revision)} />
-      {canAct && (
-        <RecoverDialog
-          open={openRevision !== null} onOpenChange={(o) => { if (!o) setOpenRevision(null) }}
-          issueId={run.issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
-          currentNode={node} model={detail.model} canManage={canManage} onDone={() => {
-            void query.refetch()
-            // WP-2157: 조치로 상태가 바뀌면 목록 줄·탭 숫자(run-counts)도 낡으므로 함께 다시 읽게 한다.
-            void invalidateRunListAndCounts(queryClient, workflowId)
-          }}
-        />
-      )}
-      {/* 컨테이너 쿼리 — 상세 칸 자체 폭이 충분할 때만 그래프 | 이동 기록 두 칸, 좁으면 위아래. */}
-      <div className="@container/run-detail">
-        <div className="grid gap-4 @xl/run-detail:grid-cols-[minmax(0,1fr)_240px]">
-          <WorkflowGraphView model={detail.model} readOnly paint={paint} durations={durations} compact currentNode={isRunActive(run.status) ? run.currentNode : null} />
-          <section aria-label="이동 기록" className="min-w-0 space-y-2 @xl/run-detail:border-l @xl/run-detail:pl-4">
-            <h3 className="text-sm font-medium">이동 기록</h3>
-            <ul className="space-y-2.5 text-sm">
-              {rows.map((r, i) => {
-                const first = r.from !== null ? `${r.from} → ${r.to}` : r.soleStart ? '워크플로우 시작' : `워크플로우 시작 → ${r.to}`
-                const second = [
-                  r.actorName,
-                  r.outcome ? `결과 ${r.outcome}` : null,
-                  formatDateTimeMinute(r.at),
-                  r.assigned.length > 0 ? `담당 → ${r.assigned.join(', ')}` : null,
-                ].filter(Boolean).join(' · ')
-                // 가장 최근 줄의 점은 진행 중이면 상태 색, 그 밖은 지나온 초록.
-                const dot = i === 0 && isRunActive(run.status) ? RUN_STATUS_DOT[run.status] : 'bg-success'
-                return (
-                  <li key={r.id} className="flex gap-2">
-                    <span className={`mt-1.5 size-2 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
-                    <div className="min-w-0">
-                      <div className="font-medium">{first}</div>
-                      <div className="text-xs text-muted-foreground">{second}</div>
-                      {r.question && <div className="text-xs">{`「${r.question}」`}</div>}
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
-          </section>
+        {/* 캔버스 — 넓은 폭은 남은 높이를 채우고(배너가 길어도 너무 줄지 않게 최소 높이), 좁은 폭은 고정 높이(칸이 위아래로 쌓여 남은 높이가 없다). */}
+        <div className="h-[360px] shrink-0 overflow-hidden rounded-md border @3xl/runs:h-auto @3xl/runs:min-h-60 @3xl/runs:flex-1">
+          {version.isError ? (
+            <p role="alert" className="p-3 text-sm">
+              실행 버전을 불러오지 못했습니다. <Button variant="link" size="sm" onClick={() => void version.refetch()}>다시 불러오기</Button>
+            </p>
+          ) : version.data ? (
+            <WorkflowCanvas yaml={version.data.sourceYaml} run={canvasRun} ariaLabel={`${run.issueKey} 실행 그래프`} />
+          ) : (
+            <p className="p-3 text-sm text-muted-foreground">실행 버전을 불러오는 중…</p>
+          )}
         </div>
-      </div>
-    </section>
+      </section>
+      {/* 오른쪽 칸 — 이동 기록. 상세와 형제라 넓은 폭에서 따로 스크롤하고, 좁은 폭에서는 캔버스 아래로 쌓인다. */}
+      <section aria-label="이동 기록" data-testid="run-moves" className="min-h-0 min-w-0 space-y-2 @3xl/runs:overflow-y-auto @3xl/runs:border-l @3xl/runs:pl-4">
+        <h3 className="text-sm font-medium">이동 기록</h3>
+        <ul className="space-y-2.5 text-sm">
+          {rows.map((r, i) => {
+            const first = r.from !== null ? `${r.from} → ${r.to}` : r.soleStart ? '워크플로우 시작' : `워크플로우 시작 → ${r.to}`
+            const second = [
+              r.actorName,
+              r.outcome ? `결과 ${r.outcome}` : null,
+              formatDateTimeMinute(r.at),
+              r.assigned.length > 0 ? `담당 → ${r.assigned.join(', ')}` : null,
+            ].filter(Boolean).join(' · ')
+            // 가장 최근 줄의 점은 진행 중이면 상태 색, 그 밖은 지나온 초록.
+            const dot = i === 0 && isRunActive(run.status) ? RUN_STATUS_DOT[run.status] : 'bg-success'
+            return (
+              <li key={r.id} className="flex gap-2">
+                <span className={`mt-1.5 size-2 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
+                <div className="min-w-0">
+                  <div className="font-medium">{first}</div>
+                  <div className="text-xs text-muted-foreground">{second}</div>
+                  {r.question && <div className="text-xs">{`「${r.question}」`}</div>}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      </section>
+    </>
   )
 }
 

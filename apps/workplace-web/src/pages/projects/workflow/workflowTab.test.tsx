@@ -359,7 +359,9 @@ it('nonManager_readOnly', async () => {
   expect(yaml).toHaveAttribute('readonly')
   expect(yaml).toHaveValue('name: 정리\nnodes:\n  review: {}')
   await userEvent.click(screen.getByRole('tab', { name: '그래프' }))
-  expect(await screen.findByText('살펴보기')).toBeVisible()
+  // 게시본 원문(sourceYaml)을 편집기와 같은 읽기 전용 캔버스로 그린다(WP-2237)
+  expect(await screen.findByTestId('workflow-canvas')).toBeVisible()
+  await waitFor(() => expect(document.querySelector('.react-flow__node[data-id="review"]')).not.toBeNull())
   await userEvent.click(screen.getByRole('tab', { name: '게시 이력' }))
   expect(await screen.findByText('실행 3개')).toBeVisible()
   for (const name of ['워크플로우 만들기', '초안 저장', '되돌리기', '게시', '초안으로 복원']) {
@@ -813,7 +815,6 @@ it('publish_notBlockedWhenPublishedSourceFails', async () => {
 it('tab_viewParamOpensRunsPanel', async () => {
   server.use(
     http.get('/api/v1/workflows/42/runs', () => HttpResponse.json({ items: [], nextCursor: null })),
-    http.get('/api/v1/projects/WP/members', () => HttpResponse.json([])),
   )
   renderWorkflow({ search: '?view=runs' })
   expect(await screen.findByRole('tab', { name: /^실행/, selected: true })).toBeVisible()
@@ -822,23 +823,11 @@ it('tab_viewParamOpensRunsPanel', async () => {
   expect(await screen.findByRole('button', { name: /^진행 중/ })).toBeVisible()
 })
 
-// WP-2044 탭이 versions 의 옛 버전 activeRuns(v1 1개)를 모아 보기 안내로 넘긴다 — 배선 확인.
-it('tab_graphView_passesOlderVersionRunsToNotice', async () => {
-  server.use(
-    http.get('/api/v1/workflows/42/run-counts', () => HttpResponse.json({ counts: { review: 3 } })),
-    http.get('/api/v1/projects/WP/members', () => HttpResponse.json([])),
-  )
-  renderWorkflow({ search: '?view=runs&runsView=graph' })
-  const notice = await screen.findByRole('note')
-  expect(notice).toHaveTextContent('옛 버전 실행 1개는 이 그래프에 표시하지 않습니다 (v1 1개) — 게시 버전 v2의 실행만 단계에 셉니다.')
-})
-
-// 이슈 카드의 「자세히 ›」가 싣는 ?workflow= 로 그 정의의 목록이 열린다(없으면 첫 정의), 정의를 바꾸면 run·모아 보기가 지워진다.
+// 이슈 카드의 「자세히 ›」가 싣는 ?workflow= 로 그 정의의 목록이 열린다(없으면 첫 정의), 정의를 바꾸면 run 이 지워진다.
 it('tab_workflowParamOpensThatDefinition_changeClearsRun', async () => {
   server.use(
     http.get('/api/v1/workflows/:id/runs', () => HttpResponse.json({ items: [], nextCursor: null })),
     http.get('/api/v1/workflow-runs/7', () => HttpResponse.json({ code: 'NOT_FOUND', message: 'x' }, { status: 404 })),
-    http.get('/api/v1/projects/WP/members', () => HttpResponse.json([])),
   )
   renderWorkflow({ multiple: true, search: '?view=runs&workflow=43&run=7' })
   const select = await screen.findByRole('combobox', { name: '워크플로우 선택' })
@@ -856,7 +845,6 @@ it('tab_workflowParamOpensThatDefinition_changeClearsRun', async () => {
 it('tab_unknownWorkflowParam_fallsBackToFirst', async () => {
   server.use(
     http.get('/api/v1/workflows/42/runs', () => HttpResponse.json({ items: [], nextCursor: null })),
-    http.get('/api/v1/projects/WP/members', () => HttpResponse.json([])),
   )
   renderWorkflow({ multiple: true, search: '?view=runs&workflow=999' })
   expect(await screen.findByRole('combobox', { name: '워크플로우 선택' })).toHaveValue('42')
@@ -868,7 +856,6 @@ it('tab_runsPanel_versionsFailure_offersRetry', async () => {
   server.use(
     http.get('/api/v1/workflows/42/versions', () => new HttpResponse(null, { status: 500 })),
     http.get('/api/v1/workflows/42/runs', () => HttpResponse.json({ items: [], nextCursor: null })),
-    http.get('/api/v1/projects/WP/members', () => HttpResponse.json([])),
   )
   expect(await screen.findByText(/실행 수를 불러오지 못했습니다/)).toBeVisible()
   expect(screen.getByRole('button', { name: '다시 불러오기' })).toBeVisible()
@@ -892,7 +879,6 @@ it('tab_runsPanel_recover_refreshesActiveRunCount', async () => {
     http.get('/api/v1/workflow-runs/7', () => HttpResponse.json({ run, nodeRuns: [], events: [], model: mkModel() })),
     http.get('/api/v1/issues/70/workflow', () => HttpResponse.json({ runId: 7, status: 'SUSPENDED', revision: 3, workflowId: 42, versionNo: 2, currentNode: null, outcomes: [], path: [], remainingNodeKeys: [], context: {} })),
     http.post('/api/v1/issues/70/workflow/recover', () => HttpResponse.json({ runId: 7, status: 'CANCELLED', revision: 4, workflowId: 42, versionNo: 2, currentNode: null, outcomes: [], path: [], remainingNodeKeys: [], context: {} })),
-    http.get('/api/v1/projects/WP/members', () => HttpResponse.json([])),
   )
   await waitFor(() => expect(versionsCalls).toBe(1))
   await userEvent.click(await screen.findByRole('button', { name: '조치 고르기' }))
@@ -940,7 +926,11 @@ it('tab_graphNodeDrawer_noHeadingLevelSkip', async () => {
 
 it('workflowTab_viewerSeesReadOnlyGraph', async () => {
   renderWorkflow({ manager: false, search: '?workflow=42' })
-  expect(await screen.findByText('살펴보기')).toBeVisible()
+  // 비관리자 그래프 탭은 게시본 원문을 읽기 전용 캔버스로 — 편집 도구는 없고 보기 도구(질문 경로)만 있다(WP-2237)
+  const canvas = await screen.findByTestId('workflow-canvas')
+  expect(within(canvas).getByRole('button', { name: '질문 경로' })).toBeVisible()
+  expect(canvas.closest('.min-h-\\[24rem\\]')).not.toBeNull()
+  await waitFor(() => expect(canvas.querySelector('.react-flow__node[data-id="review"]')).not.toBeNull())
   expect(screen.queryByRole('button', { name: '+ 노드' })).not.toBeInTheDocument()
 })
 
@@ -980,7 +970,6 @@ it('tab_panelsStartWithH2_noHeadingLevelSkip', async () => {
   renderWorkflow()
   server.use(
     http.get('/api/v1/workflows/42/runs', () => HttpResponse.json({ items: [], nextCursor: null })),
-    http.get('/api/v1/projects/WP/members', () => HttpResponse.json([])),
   )
   // 탭 패널 제목 — 페이지 h1 다음 h3 로 건너뛰지 않게 패널마다 h2 가 먼저 온다(WP-2054)
   await screen.findByRole('tab', { name: '그래프' })
@@ -1001,7 +990,6 @@ it('view_defaultsToGraph_andSwitchWritesUrl', async () => {
   expect(await screen.findByRole('tab', { name: '그래프', selected: true })).toBeVisible()
   server.use(
     http.get('/api/v1/workflows/42/runs', () => HttpResponse.json({ items: [], nextCursor: null })),
-    http.get('/api/v1/projects/WP/members', () => HttpResponse.json([])),
   )
   await userEvent.click(screen.getByRole('tab', { name: 'YAML' }))
   expect(search()).toContain('view=yaml')

@@ -13,7 +13,8 @@ import { applyConnection } from './applyConnection'
 import type { DrawerState, GraphProblems } from './drawerModel'
 import { computeGraphLayout, drawnEdge, SHAPE_SIZE } from './graphLayout'
 import { addAskPath, autoLayout, connectFromFlow, moveManyFromDrag, parseWorkflowGraph, placeNodes, REFUSE_NO_ROLE, REFUSE_SELF, type WorkflowGraph } from './graphYaml'
-import { FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM, WorkflowGraphEditor } from './WorkflowGraphEditor'
+import { FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM } from './WorkflowCanvas'
+import { WorkflowGraphEditor } from './WorkflowGraphEditor'
 import { ASK_TIP } from './WorkflowGraphShapes'
 
 // 서랍의 「역할」 절이 프로젝트 구성원을 읽는다 — 네트워크 없이 고정 목록

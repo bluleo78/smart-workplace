@@ -4,13 +4,14 @@ import {
   BaseEdge, type Edge, EdgeLabelRenderer, type EdgeProps, getBezierPath, Handle, type Node, type NodeProps, Position,
   useInternalNode,
 } from '@xyflow/react'
-import { Info, MessageCircle } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Check, Info, MessageCircle, X } from 'lucide-react'
+import { type CSSProperties, useEffect, useRef, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover'
 import { Button } from '@/components/ui/button'
 import { QUESTION_EDGE_STYLE } from '@/lib/graphCurves'
 import { cn, directionParticle } from '@/lib/utils'
+import type { AskMark, NodePaint } from '@/lib/workflowRuns'
 
 import { stopFlowKeys } from './flowKeys'
 import { nodeActorLabel } from './graphA11y'
@@ -34,7 +35,46 @@ export interface FlowNodeData extends Record<string, unknown> {
   problem?: 'ERROR' | 'WARNING'
   /** 질문 경로 노드(GraphLayoutResult.questionKeys, WP-2184) — 메인 카드보다 작은 점선 알약으로 그린다 */
   question: boolean
+  /** 실행 칠(WP-2237) — 실행 보기 캔버스만 준다. 루트에 data-paint 로 달고 흐림·링·테두리·✓/× 로 보인다 */
+  paint?: NodePaint
+  /** 이 노드에 머문 시간(formatDurationMs 결과, WP-2237) — 카드는 담당 줄 오른쪽, 도형·알약은 상자 아래에 띄운 작은 글자 */
+  duration?: string
+  /** 접힌 질문 단계의 표식(WP-2237) — 💬 를 지나옴(성공색)·기다림(주의색 + 「사람 차례」)으로 칠한다 */
+  ask?: AskMark
 }
+
+/** 실행 칠에 따른 노드 루트 class(WP-2237) — 안 간 노드는 흐리게, 지금 노드는 링, 실패 노드는 파괴색 테두리 */
+function paintClass(paint: NodePaint | undefined): string | false {
+  if (paint === 'unvisited') return 'opacity-50'
+  if (paint === 'current') return 'ring-2 ring-primary'
+  if (paint === 'failed') return 'border-destructive'
+  return false
+}
+
+/**
+ * 지나옴(✓)·실패(×) 표식(WP-2237) — 색만으로 뜻을 전하지 않게 아이콘에 이름을 단다. 그 밖의 칠은 표식이 없다.
+ * className 이 없으면 줄 안에 붙고(카드), 주면 그 자리에 얹는다(도형·알약 — 폭이 이름에 딱 맞아 줄 안에 두면 이름이 0폭으로 잘린다).
+ */
+function PaintMark({ paint, className = 'shrink-0' }: { paint?: NodePaint; className?: string }) {
+  if (paint === 'passed') {
+    return <span role="img" aria-label="지나온 노드" className={cn('text-success', className)}><Check className="size-3.5" aria-hidden="true" /></span>
+  }
+  if (paint === 'failed') {
+    return <span role="img" aria-label="실패한 노드" className={cn('text-destructive', className)}><X className="size-3.5" aria-hidden="true" /></span>
+  }
+  return null
+}
+
+/** 도형·알약의 ✓/× 자리 — 오른쪽 위 모서리에 걸쳐 얹는다. 둥근 카드 바탕을 깔아 테두리·선 위에서도 읽힌다(폭을 차지하지 않는다) */
+const FLOATING_MARK_CLASS = 'absolute -top-1.5 -right-1.5 z-10 flex rounded-full bg-card'
+
+/** 노드에 머문 시간 글자(WP-2237) — 흐린 작은 글자로 이름·담당보다 한 단계 물러나 있다 */
+function DurationText({ duration, className, style }: { duration?: string; className?: string; style?: CSSProperties }) {
+  return duration ? <span className={cn('shrink-0 text-xs text-muted-foreground tabular-nums', className)} style={style}>{duration}</span> : null
+}
+
+/** 도형·알약의 머문 시간 자리 — 상자 바로 아래에 띄운 작은 글자. 상자 폭(nodeSize, 이름에 딱 맞음)을 넘보지 않게 흐름 밖(absolute)에 둔다 */
+const FLOATING_DURATION_CLASS = 'pointer-events-none absolute top-full mt-0.5 whitespace-nowrap text-[11px] leading-4'
 
 /**
  * 검사 결과 배지(WP-2091) — 오류는 빨간, 경고는 노란 「!」. 뜻은 노드 접근 이름(「, 오류 있음」)이 전하므로 배지 자체는 aria-hidden.
@@ -59,14 +99,20 @@ function ProblemBadge({ level, className }: { level: 'ERROR' | 'WARNING'; classN
  * 왜 따로 두나: 카드와 알약이 높이(top)만 다르고 같은 마크업을 그려, 한쪽만 고치면 둘이 어긋난다.
  * top 은 세로 자리 클래스(카드 'top-1.5', 알약 '-top-1').
  */
-function CornerMarks({ askHost, problem, top }: { askHost: boolean; problem?: 'ERROR' | 'WARNING'; top: string }) {
+function CornerMarks({ askHost, problem, top, ask }: { askHost: boolean; problem?: 'ERROR' | 'WARNING'; top: string; ask?: AskMark }) {
+  // 실행 보기(WP-2237): 질문을 거쳐 갔으면 성공색, 지금 답을 기다리면 주의색 💬 와 그 왼쪽 「사람 차례」 배지
+  const askColor = ask === 'passed' ? 'text-success' : ask === 'waiting' ? 'text-warning-text' : 'text-info'
+  const askLabel = ask === 'passed' ? '질문을 거쳐 감' : ask === 'waiting' ? '질문 답을 기다리는 중' : ASK_TIP
   return (
     <>
-      {askHost && (
+      {(askHost || ask) && (
         // 아이콘만 있으면 읽히지 않으므로 감싼 span 에 이름(aria-label)과 툴팁(title)을 둘 다 단다
-        <span role="img" aria-label={ASK_TIP} title={ASK_TIP} className={`absolute ${top} right-1.5 text-info`}>
+        <span role="img" aria-label={askLabel} title={askLabel} className={`absolute ${top} right-1.5 ${askColor}`}>
           <MessageCircle className="size-3.5" aria-hidden="true" />
         </span>
+      )}
+      {ask === 'waiting' && (
+        <span className={`absolute ${top} right-6 rounded-sm bg-warning px-1 text-[11px] leading-4 text-warning-foreground`}>사람 차례</span>
       )}
       {problem && <ProblemBadge level={problem} className={askHost ? `${top} right-6` : `${top} right-1.5`} />}
     </>
@@ -100,34 +146,38 @@ function SideHandles({ shape = false }: { shape?: boolean }) {
 
 /** 작업 노드 카드 — 종류 아이콘·이름(잘림)·담당 줄. 크기는 CARD_WIDTH×CARD_HEIGHT 로 고정해 배치 계산과 같게 한다. */
 function NodeCard({ data, selected }: { data: FlowNodeData; selected: boolean }) {
-  const { node, roleName, askHost, commonRecovery, problem } = data
-  // 오른쪽 위에 얹는 표식 수(💬·「!」) — 이름 줄이 그 밑으로 들어가지 않게 그만큼 비운다
-  const marks = (askHost ? 1 : 0) + (problem ? 1 : 0)
+  const { node, roleName, askHost, commonRecovery, problem, paint, duration, ask } = data
+  // 오른쪽 위에 얹는 표식 수(💬·「!」) — 이름 줄이 그 밑으로 들어가지 않게 그만큼 비운다. 「사람 차례」 배지(WP-2237)는 더 넓게 비운다
+  const marks = (askHost || ask ? 1 : 0) + (problem ? 1 : 0)
   // 담당 줄은 접근 이름(nodeAriaLabel)과 같은 함수로 만들어 화면 글자와 스크린리더 이름이 어긋나지 않게 한다(WP-2052)
   const actor = nodeActorLabel(node, roleName)
   return (
     <div
       data-shape="card"
+      data-paint={paint}
       style={{ width: CARD_WIDTH, height: CARD_HEIGHT }}
-      className={`relative flex flex-col justify-center rounded-md border bg-card px-3 text-sm ${node.virtual ? 'border-dashed' : ''} ${selected ? 'ring-2 ring-ring' : ''}`}
+      className={cn('relative flex flex-col justify-center rounded-md border bg-card px-3 text-sm', node.virtual && 'border-dashed', selected && 'ring-2 ring-ring', paintClass(paint))}
     >
       <SideHandles />
       {/* 긴 글자를 자르는 overflow-hidden 은 글자 줄을 감싼 안쪽에만 둔다 — 손잡이를 가진 바깥 상자에 두면 바깥 절반이 잘린다 */}
       <div className="flex min-w-0 flex-col justify-center overflow-hidden">
-        <div className={cn('flex min-w-0 items-center gap-2 font-medium', marks === 1 && 'pr-5', marks === 2 && 'pr-10')}>
+        <div className={cn('flex min-w-0 items-center gap-2 font-medium', ask === 'waiting' ? 'pr-20' : marks === 1 ? 'pr-5' : marks === 2 && 'pr-10')}>
           <NodeKindIcon type={node.type} />
           <span className="truncate">{node.name ?? node.key}</span>
+          <PaintMark paint={paint} />
         </div>
-        {(actor || commonRecovery) && (
+        {(actor || commonRecovery || duration) && (
           <div className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
             {actor && <span className="truncate">{actor}</span>}
             {commonRecovery && (
               <span className="ml-auto shrink-0 rounded-sm bg-muted px-1 text-[11px] text-foreground">{COMMON_RECOVERY_BADGE}</span>
             )}
+            {/* 걸린 시간은 담당 줄 오른쪽 끝(WP-2237) — 공통 복구 표식이 이미 오른쪽으로 밀었으면 그 뒤에 붙는다 */}
+            <DurationText duration={duration} className={commonRecovery ? undefined : 'ml-auto'} />
           </div>
         )}
       </div>
-      <CornerMarks askHost={askHost} problem={problem} top="top-1.5" />
+      <CornerMarks askHost={askHost} problem={problem} top="top-1.5" ask={ask} />
       <Handle id="s-bottom" type="source" position={Position.Bottom} />
     </div>
   )
@@ -138,22 +188,26 @@ function NodeCard({ data, selected }: { data: FlowNodeData; selected: boolean })
  * 선택 링·💬·「!」 표식 규칙은 카드와 같다. 손잡이는 카드와 같은 네 변 가운데라 flowHandles(node, { question: true }) 와 자리가 같다.
  */
 function NodeQuestionPill({ data, selected }: { data: FlowNodeData; selected: boolean }) {
-  const { node, askHost, problem } = data
+  const { node, askHost, problem, paint, duration } = data
   const size = nodeSize(node, { question: true })
   // 오른쪽 위 표식 수 — 이름이 그 밑으로 들어가지 않게 그만큼 비운다(카드와 같은 규칙)
   const marks = (askHost ? 1 : 0) + (problem ? 1 : 0)
   return (
     <div
       data-shape="pill"
+      data-paint={paint}
       style={{ width: size.width, height: size.height }}
       className={cn(
         'relative flex items-center gap-1.5 rounded-full border border-dashed bg-card px-3 text-xs text-muted-foreground',
-        marks === 1 && 'pr-5', marks === 2 && 'pr-10', selected && 'ring-2 ring-ring',
+        marks === 1 && 'pr-5', marks === 2 && 'pr-10', selected && 'ring-2 ring-ring', paintClass(paint),
       )}
     >
       <SideHandles />
       <NodeKindIcon type={node.type} className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate">{node.name ?? node.key}</span>
+      {/* ✓/×·머문 시간은 흐름 밖에 얹는다 — 알약 폭이 이름에 딱 맞아 줄 안에 두면 이름이 잘린다(WP-2237) */}
+      <PaintMark paint={paint} className={FLOATING_MARK_CLASS} />
+      <DurationText duration={duration} className={cn(FLOATING_DURATION_CLASS, 'left-1/2 -translate-x-1/2')} />
       <CornerMarks askHost={askHost} problem={problem} top="-top-1" />
       <Handle id="s-bottom" type="source" position={Position.Bottom} />
     </div>
@@ -162,19 +216,25 @@ function NodeQuestionPill({ data, selected }: { data: FlowNodeData; selected: bo
 
 /** 분기(마름모)·시작·끝(원) — 도형 오른쪽에 이름을 붙인다. 바깥 상자는 nodeSize 와 같다. */
 function NodeShape({ data, selected }: { data: FlowNodeData; selected: boolean }) {
-  const { node, commonRecovery, problem } = data
+  const { node, commonRecovery, problem, paint, duration } = data
   const size = nodeSize(node)
   // 도형 오른쪽 위 모서리에 걸친 배지(WP-2091) — 도형 상자(SHAPE_SIZE)를 기준으로 둔다
   const badge = problem ? <ProblemBadge level={problem} className="-top-1 -right-1" /> : null
   const ring = selected ? 'ring-2 ring-ring' : ''
+  // 실행 칠(WP-2237) — 링(지금)·파괴색 테두리(실패)는 도형 자체에, 흐림(안 간 노드)은 이름까지 함께 루트에 준다
+  const paintCls = paintClass(paint)
+  const shapePaint = paint !== 'unvisited' && paintCls
+  // ✓/× 는 도형 오른쪽 위 모서리에 걸친다(검사 「!」 배지와 같은 자리 — 「!」는 편집기, ✓/× 는 실행 보기에만 있어 겹치지 않는다)
+  const mark = <PaintMark paint={paint} className={FLOATING_MARK_CLASS} />
   let shape
   if (node.type === 'decision') {
     shape = (
       <div data-shape="diamond" className="relative flex shrink-0 items-center justify-center" style={{ width: SHAPE_SIZE, height: SHAPE_SIZE }}>
-        <div className={`flex rotate-45 items-center justify-center border bg-card ${ring}`} style={{ width: DIAMOND_SIDE, height: DIAMOND_SIDE }}>
+        <div className={cn('flex rotate-45 items-center justify-center border bg-card', ring, shapePaint)} style={{ width: DIAMOND_SIDE, height: DIAMOND_SIDE }}>
           <NodeKindIcon type={node.type} className="size-3 shrink-0 -rotate-45 text-muted-foreground" />
         </div>
         {badge}
+        {mark}
       </div>
     )
   } else {
@@ -183,18 +243,22 @@ function NodeShape({ data, selected }: { data: FlowNodeData; selected: boolean }
     shape = (
       <div
         data-shape="circle"
-        className={`relative shrink-0 rounded-full bg-card ${border} ${ring}`}
+        className={cn('relative shrink-0 rounded-full bg-card', border, ring, shapePaint)}
         style={{ width: SHAPE_SIZE, height: SHAPE_SIZE }}
-      >{badge}</div>
+      >{badge}{mark}</div>
     )
   }
+  // 도형은 칠의 링·테두리를 도형 자체에 두고(위), 루트에는 흐림(안 간 노드)만 준다 — 이름까지 링으로 감싸지 않게(WP-2237).
+  // 루트 폭은 nodeSize(도형 + 이름 길이)에 딱 맞으므로 ✓/×·머문 시간은 줄에 넣지 않고 absolute 로 얹는다 — 넣으면 이름이 0폭(…)이 된다
   return (
-    <div className="flex items-center" style={{ width: size.width, height: size.height, gap: SHAPE_LABEL_GAP }}>
+    <div data-paint={paint} className={cn('relative flex items-center', paint === 'unvisited' && paintCls)} style={{ width: size.width, height: size.height, gap: SHAPE_LABEL_GAP }}>
       <SideHandles shape />
       {shape}
       <span className="min-w-0 truncate text-xs font-medium" title={commonRecovery ? COMMON_RECOVERY_BADGE : undefined}>
         {node.name ?? node.key}
       </span>
+      {/* 머문 시간은 이름 아래(이름 시작 x 에 맞춤) — 도형 아래 손잡이·선과 겹치지 않게 도형 오른쪽으로 비켜 둔다 */}
+      <DurationText duration={duration} className={FLOATING_DURATION_CLASS} style={{ left: SHAPE_SIZE + SHAPE_LABEL_GAP }} />
       <Handle id="s-bottom" type="source" position={Position.Bottom} style={SHAPE_HANDLE_STYLE} />
     </div>
   )
@@ -217,6 +281,8 @@ export interface RoutedEdgeData extends Record<string, unknown> {
   path: string
   /** 질문 경로 선(LaidEdge.question, WP-2184) — 가늘고 흐린 점선(QUESTION_EDGE_STYLE) */
   question: boolean
+  /** 실행이 실제로 지나간 선(WP-2237) — 성공색 굵은 선으로 칠한다 */
+  traversed?: boolean
   /** dagre 라벨 중심(라벨이 없으면 null) */
   labelPos: { x: number; y: number } | null
   /** 되돌림 색으로 그릴지 — drawnEdge 가 정한다(질문 선은 늘 false) */
@@ -258,15 +324,18 @@ export function RoutedEdge(props: EdgeProps<Edge<RoutedEdgeData, 'routed'>>) {
   const label = data?.label ?? ''
   // 라벨이 「…」로 줄었을 때만 전체 문구를 마우스 올림으로 보인다 — 라벨 상자는 pointer-events-none 이라 선(<g>)에 단다
   const fullLabel = label && data?.fullLabel && data.fullLabel !== label ? data.fullLabel : null
-  const style = question
+  const traversed = data?.traversed ?? false
+  const baseStyle = question
     ? QUESTION_EDGE_STYLE
     : {
         ...(data?.dashed ? { strokeDasharray: '5 4' } : {}),
         ...(back ? { stroke: 'var(--warning-text)' } : {}),
       }
+  // 실행이 지나간 선(WP-2237)은 종류(되돌림·질문)와 상관없이 성공색 굵은 선 — 지나온 길이 한눈에 이어져 보이게
+  const style = traversed ? { ...baseStyle, stroke: 'var(--success)', strokeWidth: 2 } : baseStyle
   return (
     <>
-      <g data-back={back ? 'true' : 'false'} data-question={question ? 'true' : 'false'}>
+      <g data-back={back ? 'true' : 'false'} data-question={question ? 'true' : 'false'} data-traversed={traversed ? 'true' : undefined}>
         {fullLabel && <title>{fullLabel}</title>}
         <BaseEdge path={path} markerEnd={markerEnd} style={style} />
       </g>

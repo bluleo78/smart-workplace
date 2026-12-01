@@ -153,8 +153,8 @@ export function edgeCurve(
 }
 
 /**
- * 질문 선 스타일(WP-2184) — 가늘고 흐린 점선. 편집 그래프 간선(RoutedEdge)·범례·실행 상세 compact 그래프의 곁 노드 선이 함께 쓴다.
- * 왜 여기 두나: 읽기 전용 그래프(WorkflowGraphView)가 ReactFlow 그림 조각 파일을 불러오지 않고도 같은 값을 쓰게 한다.
+ * 질문 선 스타일(WP-2184) — 가늘고 흐린 점선. 편집 그래프 간선(RoutedEdge)·범례·읽기 전용 캔버스가 함께 쓴다.
+ * 왜 여기 두나: ReactFlow 그림 조각 파일을 불러오지 않고도 같은 값을 쓰게 한다.
  * SVG 속성(stroke·strokeWidth·strokeDasharray)으로 펼치거나 style 객체로 그대로 넘긴다.
  */
 export const QUESTION_EDGE_STYLE = { strokeWidth: 1, stroke: 'var(--muted-foreground)', strokeDasharray: '2 3' } as const;

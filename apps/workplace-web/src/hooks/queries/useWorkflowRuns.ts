@@ -7,11 +7,11 @@ import type { MyWorkflowTurnList, RunFilters, WorkflowRunCounts, WorkflowRunDeta
 import { workflowRunKeys } from './workflowRunKeys'
 
 /**
- * 실행 목록 — cursor 로 다음 쪽을 이어 읽는다. 정의를 고르기 전·enabled 가 false 일 때(그래프 모아 보기)는 묻지 않는다.
+ * 실행 목록 — cursor 로 다음 쪽을 이어 읽는다. 정의를 고르기 전·enabled 가 false 일 때(노드 서랍이 닫혀 있을 때 등)는 묻지 않는다 — 기본은 묻는다.
  * size 는 한 쪽 줄 수(기본 30) — 몇 줄만 보이는 곳(노드 서랍 「진행 중」)이 줄여 묻는다(WP-2179). 기본과 다르면 캐시 키에 넣어
  * 같은 필터의 실행 보기(30줄)와 쪽 크기가 섞이지 않게 하고, 기본이면 키를 그대로 둔다.
  */
-export function useWorkflowRuns(workflowId: number | undefined, filters: RunFilters, enabled: boolean, size = 30) {
+export function useWorkflowRuns(workflowId: number | undefined, filters: RunFilters, enabled = true, size = 30) {
   return useInfiniteQuery({
     queryKey: workflowRunKeys.list(workflowId, size === 30 ? filters : { ...filters, size }),
     initialPageParam: null as string | null,
