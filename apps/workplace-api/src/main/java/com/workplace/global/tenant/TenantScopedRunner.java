@@ -413,11 +413,30 @@ public class TenantScopedRunner {
    * @param batchOp 묶음 크기를 받아 처리한 수를 돌려주는 작업
    */
   public static int drainUntilEmpty(int batchSize, IntUnaryOperator batchOp) {
+    // 바깥 호출자는 무제한이어야 기존 동작이 그대로다 — 상한이 필요하면 3인자 판을 쓴다(WP-2217).
+    return drainUntilEmpty(batchSize, Integer.MAX_VALUE, batchOp);
+  }
+
+  /**
+   * 「0 까지」판의 묶음 수 상한 오버로드(WP-2217) — {@link #drain(int, int, IntUnaryOperator)} 와 짝을 이루는 {@link
+   * #drainUntilEmpty(int, IntUnaryOperator)} 상한판. {@code maxBatches} 번까지만 {@code batchOp} 을 부르고, 0
+   * 이 나와 대상이 바닥나면 상한 전에 멈춘다. 왜 짝을 만드는가: 캡이 고정 필드가 아니라 런타임에 정해지는 테넌트 몫이라 인자로 받아야 한다(2인자 판이 무제한이어야 기존
+   * 동작이 그대로인 것과 같다).
+   *
+   * @param batchOp 묶음 크기를 받아 처리한 수를 돌려주는 작업 — 0 보다 클 동안, 상한 안에서만 부른다
+   * @param maxBatches 한 회차에 부를 수 있는 batchOp 수(1 이상) — 1 미만이면 상한 없는 회차가 되어 바로 거부한다
+   * @return 처리한 수의 합계
+   */
+  public static int drainUntilEmpty(int batchSize, int maxBatches, IntUnaryOperator batchOp) {
     requireBatchSize(batchSize);
+    requireMaxBatches(maxBatches);
     int total = 0;
+    int batches = 0;
     int n;
-    while ((n = batchOp.applyAsInt(batchSize)) > 0) {
+    // 상한에 닿으면 남은 대상이 있어도 다음 회차로 넘기고, 0 을 돌려주면 상한 전에 끝낸다.
+    while (batches < maxBatches && (n = batchOp.applyAsInt(batchSize)) > 0) {
       total += n;
+      batches++;
     }
     return total;
   }

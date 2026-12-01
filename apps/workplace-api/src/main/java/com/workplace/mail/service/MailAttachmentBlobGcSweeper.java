@@ -3,10 +3,12 @@ package com.workplace.mail.service;
 import static com.workplace.jooq.Tables.CONTENT_ATTACHMENT;
 import static com.workplace.jooq.Tables.MAIL_ATTACHMENT_BLOB;
 
+import com.workplace.global.tenant.RoundBudget;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.TenantScopedRunner;
 import com.workplace.mail.api.MailBlobConditions;
 import com.workplace.mail.repository.MailAttachmentPreviewRepository;
+import com.workplace.tenant.repository.TenantRepository;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -51,6 +53,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 1시간 이상 경과한 파일만 — in-flight store 와의 레이스 방지). baseDir 는 통합 스토리지 루트라 반드시 mail 세그먼트로 한정해야 한다 — 다른 모듈
  * 파일까지 지운다.
  *
+ * <p>회차 상한(WP-2217): 한 스케줄러 회차 전체가 {@code workplace.scheduler.retention-max-batches} 묶음을 넘겨 지우지
+ * 않는다. 예산({@link RoundBudget})은 테넌트마다가 아니라 <b>회차 전체</b>에 하나만 두어, 밀린 양이 커도 한 실행이 무한정 길어지지 않는다. 상한에서
+ * 밀린 양은 다음 회차(1시간 뒤)가 이어 처리한다.
+ *
  * <p>{@link MailContentGcSweeper} 와 동일한 {@code @Scheduled fixedDelay/initialDelay}, sweepAllTenants
  * TenantContext 루프, TransactionTemplate-per-tenant 패턴.
  */
@@ -73,6 +79,7 @@ public class MailAttachmentBlobGcSweeper {
   record BlobRow(long id, String fileRef) {}
 
   private final TenantScopedRunner tenantRunner;
+  private final TenantRepository tenantRepository;
   private final DSLContext dsl;
   private final TransactionTemplate txTemplate;
   private final MailAttachmentBlobStore blobStore;
@@ -81,12 +88,15 @@ public class MailAttachmentBlobGcSweeper {
 
   public MailAttachmentBlobGcSweeper(
       TenantScopedRunner tenantRunner,
+      TenantRepository tenantRepository,
       DSLContext dsl,
       PlatformTransactionManager txManager,
       MailAttachmentBlobStore blobStore,
       MailAttachmentPreviewRepository previewRepo,
       @Value("${workplace.storage.mail.ttl-days:7}") long ttlDays) {
     this.tenantRunner = tenantRunner;
+    // 회차 예산(RoundBudget)의 테넌트 수를 세기 위한 빈 — NotificationArchiveJob 이 이미 쓰는 빈이다.
+    this.tenantRepository = tenantRepository;
     this.dsl = dsl;
     // @Primary TenantAwareTransactionManager 사용 — 트랜잭션 진입 시 GUC 주입
     this.txTemplate = new TransactionTemplate(txManager);
@@ -107,12 +117,29 @@ public class MailAttachmentBlobGcSweeper {
    *
    * <p>테스트에서 직접 호출하는 진입점. 각 테넌트마다 {@link TenantScopedRunner} 가 {@link TenantContext} 와 문장 제한 범위를 세워
    * 트랜잭션 시작 시 {@code TenantAwareTransactionManager} 가 GUC 를 주입하도록 한다.
+   *
+   * <p>회차 예산(WP-2217)을 왜 테넌트 밖에 두는가: {@link RoundBudget} 을 테넌트마다 만들면 각 테넌트가 자기 상한까지 따로 쓰게 되어 회차 전체
+   * 길이가 상한 × 테넌트 수로 불어난다. 회차 전체가 예산 하나를 공유하면 한 실행 전체가 상한에 걸리고, 앞 테넌트가 쓰지 않고 남긴 몫은 뒤 테넌트 몫으로 자연스럽게
+   * 넘어가며, 예산이 떨어진 테넌트는 건너뛰고 남은 양은 다음 회차가 이어 처리한다.
    */
   public void sweepAllTenants() {
     log.debug("첨부 blob GC 스윕 시작");
 
+    // 회차 예산 하나 — 테넌트 수와 회차 상한으로 만든다(테스트 진입점과 달리 여기서 만드는 예산이 스케줄러 한 회차를 모두가 공유한다).
+    int tenantCount = tenantRepository.findActiveTenantIds().size();
+    RoundBudget budget = new RoundBudget(tenantCount, tenantRunner.retentionMaxBatches());
+
     // 테넌트 컨텍스트·문장 제한 범위·실패 격리는 러너가 맡는다(WP-2205). 테넌트마다 트랜잭션은 sweepTenant 가 연다.
-    tenantRunner.forEachActiveTenantWithoutTx(tenantId -> sweepTenant());
+    tenantRunner.forEachActiveTenantWithoutTx(
+        tenantId -> {
+          int share = budget.beginTenant();
+          if (share <= 0) {
+            // 회차 예산이 이미 떨어졌다 — 이 테넌트의 밀린 양은 다음 회차(스케줄러 주기)가 이어 처리한다.
+            log.warn("첨부 blob GC — 회차 예산 소진, 테넌트 {} 건너뜀", tenantId);
+            return;
+          }
+          sweepTenant(share, budget);
+        });
 
     log.debug("첨부 blob GC 스윕 완료");
   }
@@ -129,6 +156,8 @@ public class MailAttachmentBlobGcSweeper {
    *   <li>orphan-file 백스톱 스윕.
    *   <li>참조가 0 인 미리보기(WP-432) 행 삭제와 파일 삭제(묶음마다 같은 트랜잭션 — 행 잠금을 쥔 채).
    * </ol>
+   *
+   * <p>1·2 단계는 회차 상한(WP-2217) 안에서 돈다 — 상한에 걸리면 남은 대상과 미리보기 정리는 다음 회차(1시간 뒤)로 넘어간다.
    */
   public void sweepTenant() {
     sweepTenant(tenantRunner.retentionBatchSize());
@@ -141,8 +170,37 @@ public class MailAttachmentBlobGcSweeper {
    * <p>삭제 문장이 조건을 다시 봐서 고른 행 일부를 건너뛰거나 남이 잠근 행을 고르지 않으면(WP-2211) 묶음이 덜 차므로, 묶음 크기 미만에서 멈추는 {@link
    * TenantScopedRunner#drain} 대신 {@link TenantScopedRunner#drainUntilEmpty} 를 쓴다 — 멈추면 남은 대상이 다음
    * 회차(1시간 뒤)로 밀린다(WP-2209).
+   *
+   * <p>회차 상한(WP-2217): 테스트가 단독으로 불러도 상한 없는 회차가 되지 않게, 몫은 회차 상한 전체({@code retention-max-batches})이고
+   * 예산은 이 호출 전용으로 새로 만든다 — 상한만큼만 지우고 남은 대상은 다음 회차로 넘어간다.
    */
   void sweepTenant(int batchSize) {
+    int maxBatches = tenantRunner.retentionMaxBatches();
+    sweepStages(batchSize, maxBatches, new RoundBudget(1, maxBatches));
+  }
+
+  /**
+   * 회차 몫으로 세 단계를 도는 내부 경로(WP-2217) — {@link #sweepAllTenants()} 가 테넌트마다 몫({@code allowance})과 공유 예산
+   * ({@code budget})을 나눠 준 뒤 부른다. 묶음 크기는 러너의 보존 정리 묶음 크기({@code retention-batch-size})를 쓴다.
+   *
+   * @param allowance 이 테넌트에 배정된 회차 몫(묶음 수, 1 이상)
+   * @param budget 회차 전체가 공유하는 묶음 수 예산 — 쓴 만큼 기록해 다음 테넌트 몫 계산에 반영한다
+   */
+  void sweepTenant(int allowance, RoundBudget budget) {
+    sweepStages(tenantRunner.retentionBatchSize(), allowance, budget);
+  }
+
+  /**
+   * 세 단계 본체(WP-2217) — evict 를 회차 몫 안에서 돌리고, orphan 백스톱을 몫과 무관하게 돌린 뒤, 남은 몫이 있으면 미리보기 정리를 돈다.
+   *
+   * <p>왜 orphan 은 회차 몫에서 빠지는가: orphan-file 백스톱은 파일 시스템 walk 라 묶음(행 단위) 예산의 대상이 아니고, 이슈(WP-2217)의
+   * 비목표다 — 백스톱 자체가 고아 파일만 1시간 유예 후 지우는 가벼운 작업이라 그대로 둔다.
+   *
+   * @param batchSize 한 묶음 크기(문장 제한 안에 끝나게 나눈다)
+   * @param allowance evict 과 미리보기가 함께 나눠 쓰는 묶음 수 몫
+   * @param budget 회차 전체 공유 예산 — 성공한 묶음마다 1 을 기록한다
+   */
+  private void sweepStages(int batchSize, int allowance, RoundBudget budget) {
     Long tenantId = TenantContext.get();
     // 기준 시각은 DB 시계로 잡는다(묶음 트랜잭션의 now()) — touch·등록이 마지막 접근을 DB 시계로 쓰므로, 앱 서버 시계가 앞서면 유예가 줄어
     // 방금 접근된 행이 다시 대상이 된다(WP-2209 리뷰).
@@ -152,20 +210,37 @@ public class MailAttachmentBlobGcSweeper {
         DSL.field(
             "now() - (? * interval '1 second')", OffsetDateTime.class, UNREFERENCED_GRACE_SECONDS);
 
-    // 묶음 크기 검증(1 미만 거부)·반복은 러너 도우미가 한다.
+    // evict 가 쓴 회차 예산 — 아래 미리보기 정리의 남은 몫을 뺄 때 쓴다(알림 잡의 정리 허용분 계산과 같은 방식).
+    int usedBefore = budget.used();
+
+    // 묶음 크기 검증(1 미만 거부)·반복은 러너 도우미가 한다. 몫(allowance)만큼 묶음에서 멈춘다.
     int total =
         TenantScopedRunner.drainUntilEmpty(
-            batchSize, size -> evictBatch(ttlCutoff, unreferencedCutoff, size));
+            batchSize,
+            allowance,
+            size -> {
+              int evicted = evictBatch(ttlCutoff, unreferencedCutoff, size);
+              if (evicted > 0) {
+                // 0건 묶음(대상 소진 확인용 호출)은 회차 예산을 쓰지 않는다 — 빈 테넌트가 뒤 테넌트의 몫을 빼앗지 않게.
+                budget.spend(1);
+              }
+              return evicted;
+            });
 
     if (total > 0) {
       log.info("테넌트 {} 첨부 blob {} 건 evict(TTL/refcount-0)", tenantId, total);
     }
 
-    // 4) orphan-file 백스톱: 디스크 파일 중 DB 행 없는 것 정리.
+    // 4) orphan-file 백스톱: 디스크 파일 중 DB 행 없는 것 정리 — 회차 몫과 무관하게 그대로 돈다(이슈 범위의 비목표).
     sweepOrphanFiles(tenantId, batchSize);
 
-    // 5) 미리보기 refcount-0 정리.
-    sweepUnreferencedPreviews(tenantId, batchSize);
+    // 5) 미리보기 refcount-0 정리 — evict 가 쓰고 남은 몫이 있을 때만. 몫을 다 쓰면 미리보기도 다음 회차로 미룬다.
+    int left = allowance - (budget.used() - usedBefore);
+    if (left <= 0) {
+      log.info("테넌트 {} 첨부 blob GC — 회차 몫 소진, 미리보기 정리 건너뜀(다음 회차로)", tenantId);
+      return;
+    }
+    sweepUnreferencedPreviews(tenantId, batchSize, left, budget);
   }
 
   /**
@@ -266,12 +341,18 @@ public class MailAttachmentBlobGcSweeper {
    * <p>커밋 뒤에 지우면, 그 사이 같은 해시를 새로 선점·변환한 작업의 결과 파일(결정적 경로라 같은 위치)을 지울 수 있다. DELETE 로 잡은 행 잠금을 쥔 채
    * 파일을 지우면 같은 키의 선점 업서트는 커밋까지 기다린다. 행을 먼저 지우므로 진행 중이던 변환 작업은 READY 기록(CAS)에 실패해 스스로 결과를 지운다. 유효
    * 리스의 CONVERTING 행은 저장소가 남긴다. 파일 삭제 실패는 건별로 삼킨다 — 행 삭제까지 롤백되지 않게.
+   *
+   * <p>회차 상한(WP-2217): evict 가 쓰고 남은 몫({@code allowance}) 안에서만 돌고, 성공한 묶음마다 회차 예산({@code budget})에
+   * 1 을 기록한다 — evict 와 미리보기가 같은 테넌트 몫을 나눠 쓰므로 한쪽이 다 쓰면 다른 쪽은 다음 회차로 넘어간다. 남은 몫은 evict 가 이미 회차 예산에
+   * 기록한 만큼을 빼서 계산하므로(sweepStages), 이 메서드는 받은 몫 안에서만 소비를 기록한다.
    */
-  private void sweepUnreferencedPreviews(Long tenantId, int batchSize) {
+  private void sweepUnreferencedPreviews(
+      Long tenantId, int batchSize, int allowance, RoundBudget budget) {
     AtomicInteger deleted = new AtomicInteger();
     // 묶음마다 새 트랜잭션 — 한 문장이 스케줄러 문장 제한(30초)에 걸리지 않게(WP-2205 리뷰 후속). 반복 판단은 고른 수로 한다.
     TenantScopedRunner.drain(
         batchSize,
+        allowance,
         size -> {
           Integer picked =
               txTemplate.execute(
@@ -281,7 +362,12 @@ public class MailAttachmentBlobGcSweeper {
                     deleted.addAndGet(batch.paths().size());
                     return batch.picked();
                   });
-          return picked == null ? 0 : picked;
+          int n = picked == null ? 0 : picked;
+          if (n > 0) {
+            // 0건 묶음은 회차 예산을 쓰지 않는다(끝에서 한 번 확인 호출이 더 돌 수 있다).
+            budget.spend(1);
+          }
+          return n;
         });
     if (deleted.get() > 0) {
       log.info("테넌트 {} 참조 없는 미리보기 {} 건 정리", tenantId, deleted.get());
