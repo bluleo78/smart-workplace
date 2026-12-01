@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { extractJsonObject } from './mail-parser.js'
 import { ModelOutputError } from './provider-error.js'
 import { runText } from './run-messaging-ai.js'
+import { clip } from './text-format.js'
 import type { RunAgentDeps } from './run-agent.js'
 
 // 개별 후보 항목 — 이슈 마감/멘션/드래프트 등 소스 종류를 가리지 않는다.
@@ -30,6 +31,11 @@ export interface PriorityClassifyResult {
   reason: string
 }
 
+// reason 은 홈 화면에서 한 줄로 truncate 되어 보이므로 긴 문장은 화면에 이득 없이 출력 토큰(=지연·타임아웃 위험)만 늘린다.
+// 그래서 프롬프트로 20자 이내를 요구하고, 모델이 지시를 약간 넘긴 구절은 살리되 장문만 막는 저장 방어선을 30자로 둔다(20/30 여유).
+// 자르기는 공용 clip(UTF-16 단위, 서로게이트 쌍은 쪼개지 않음, 「…」는 상한 밖)을 그대로 쓴다.
+const REASON_MAX_CHARS = 30
+
 // sourceId 는 4개의 독립된 BIGSERIAL 시퀀스(이슈/알림/메일/대화)에서 온 원시 PK 라 단독으로는 충돌한다
 // (예: 이슈#1과 알림#1이 둘 다 sourceId="1"). sourceType 을 함께 반환하게 해 (sourceType, sourceId)
 // 복합키로만 후보를 식별할 수 있게 한다 — Java 쪽 PriorityItemRepository.replaceForUser 의
@@ -39,7 +45,7 @@ const scoreLineSchema = z.object({
   sourceId: z.string(),
   importanceScore: z.number().int().min(0).max(100),
   urgencyScore: z.number().int().min(0).max(100),
-  reason: z.string(),
+  reason: z.string().transform((s) => clip(s.trim(), REASON_MAX_CHARS)),
 })
 
 const llmOutputSchema = z.object({ results: z.array(scoreLineSchema) })
@@ -47,7 +53,7 @@ const llmOutputSchema = z.object({ results: z.array(scoreLineSchema) })
 const PRIORITY_CLASSIFY_SYSTEM_PROMPT =
   '아래 항목들을 하나씩 읽고 중요도(importanceScore)와 긴급도(urgencyScore)를 0~100 정수로 독립적으로 ' +
   '판단해. 소스 타입에 따라 고정된 순위를 매기지 말고 각 항목의 실제 내용(제목·맥락)을 근거로 판단해. ' +
-  '각 항목마다 한국어 한 줄 근거(reason)도 함께 줘. sourceId 는 소스 타입마다 별개 채번이라 sourceId 만으로는 ' +
+  '각 항목마다 근거(reason)를 한국어 20자 이내의 짧은 구절로 줘(문장·설명 금지 — 항목 내용에 맞는 핵심어만, 예: "오늘 마감", "대표 회신 요청", "배포 장애 언급"). sourceId 는 소스 타입마다 별개 채번이라 sourceId 만으로는 ' +
   '항목을 구분할 수 없으니, 결과 각 줄에 입력에 있던 sourceType 값을 그대로 반드시 포함해. ' +
   '다른 텍스트 없이 반드시 아래 JSON 형식만 반환:\n' +
   '{"results":[{"sourceType":"...","sourceId":"...","importanceScore":0,"urgencyScore":0,"reason":"..."}]}'

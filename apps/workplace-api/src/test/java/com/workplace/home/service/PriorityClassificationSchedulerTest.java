@@ -330,13 +330,13 @@ class PriorityClassificationSchedulerTest extends IntegrationTestBase {
     assertThat(issueDueIds)
         .contains(String.valueOf(openIssueId))
         .doesNotContain(String.valueOf(doneIssueId), String.valueOf(canceledIssueId));
-    // WP-2111: 분류 요청의 실행 상한은 비서 설정(60s)이 아니라 상한 표의 HOME_PRIORITY_CLASSIFY(120s)를 싣는다.
+    // WP-2111: 분류 요청의 실행 상한은 비서 설정(60s)이 아니라 상한 표의 HOME_PRIORITY_CLASSIFY(180s)를 싣는다.
     assertThat(captor.getAllValues())
-        .allSatisfy(r -> assertThat(r.timeoutMs()).isEqualTo(120_000L));
+        .allSatisfy(r -> assertThat(r.timeoutMs()).isEqualTo(180_000L));
   }
 
   @Test
-  @DisplayName("비서에 timeout_ms=5000 이 저장돼 있어도 분류 요청의 실행 상한은 표의 120_000 이다(WP-2111)")
+  @DisplayName("비서에 timeout_ms=5000 이 저장돼 있어도 분류 요청의 실행 상한은 표의 180_000 이다(WP-2111)")
   void 비서_timeout_ms_가_작아도_분류_요청_상한은_표의_값이다() {
     seedUserWithOverdueIssue("aaa-timeout-ms");
     // 옛 설정 값(5초)이 남아 있는 비서 — 값은 보존만 하고 실행 상한에는 쓰지 않는다.
@@ -350,7 +350,7 @@ class PriorityClassificationSchedulerTest extends IntegrationTestBase {
     verify(aiClient, atLeastOnce()).classify(captor.capture());
     assertThat(captor.getAllValues())
         .isNotEmpty()
-        .allSatisfy(r -> assertThat(r.timeoutMs()).isEqualTo(120_000L));
+        .allSatisfy(r -> assertThat(r.timeoutMs()).isEqualTo(180_000L));
   }
 
   @Test
@@ -437,7 +437,7 @@ class PriorityClassificationSchedulerTest extends IntegrationTestBase {
                       .filter(c -> c.sourceType().equals("ISSUE_DUE"))
                       .map(PriorityClassifyRequest.CandidateLine::sourceId)
                       .toList());
-              // 남은 예산 1분 < 호출 최악(120 + 30초) — 이 회차의 다음 사용자부터는 분류하지 않는다.
+              // 남은 예산 1분 < 호출 최악(180 + 30초) — 이 회차의 다음 사용자부터는 분류하지 않는다.
               clock.advance(java.time.Duration.ofMinutes(27));
               return new PriorityClassifyResult(List.of());
             });

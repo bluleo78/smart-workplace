@@ -20,7 +20,7 @@ class AiCallTimeoutsTest {
   @Test
   void defaultsMatchTable() {
     AiCallTimeouts t = AiCallTimeouts.defaults();
-    assertThat(t.timeoutMs(HOME_PRIORITY_CLASSIFY)).isEqualTo(120_000);
+    assertThat(t.timeoutMs(HOME_PRIORITY_CLASSIFY)).isEqualTo(180_000);
     assertThat(t.timeoutMs(WORK_PROFILE)).isEqualTo(180_000);
     assertThat(t.timeoutMs(AI_CHAT)).isEqualTo(180_000);
     assertThat(t.timeoutMs(HOME_SUGGESTIONS_STARTER)).isEqualTo(15_000);

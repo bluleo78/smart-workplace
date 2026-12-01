@@ -21,8 +21,8 @@ public enum AiCall {
    */
   AI_CHAT("AI_CHAT", Duration.ofSeconds(180), Duration.ofMinutes(4)),
 
-  /** 홈 우선순위 분류(백그라운드). 입력이 커서 60초를 넘는 실행이 잦다. */
-  HOME_PRIORITY_CLASSIFY("HOME_PRIORITY_CLASSIFY", Duration.ofSeconds(120)),
+  /** 홈 우선순위 분류(백그라운드). 입력이 커서 60초를 넘는 실행이 잦고, 긴 출력·느린 모델에서는 2분도 넘겨 180초로 올렸다(WP-2233). */
+  HOME_PRIORITY_CLASSIFY("HOME_PRIORITY_CLASSIFY", Duration.ofSeconds(180)),
 
   /** 홈 컨텍스트 요약(백그라운드). */
   HOME_CONTEXT_SUMMARY("HOME_CONTEXT_SUMMARY", Duration.ofSeconds(60)),
