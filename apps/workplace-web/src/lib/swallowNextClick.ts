@@ -34,10 +34,13 @@ export function swallowNextClick(): void {
     e.stopPropagation();
   };
   // 주 단추의 click 은 그 누름의 마지막 이벤트라 삼키고 바로 푼다.
+  // 누름이 만들지 않은 click(detail 0 — element.click()·키보드 Enter·Space)은 삼키지 않고 지나가게 한 뒤 푼다(WP-2072 리뷰 후속):
+  // 스크롤바를 누르면 pointerup·click·pointercancel 이 오지 않아 삼키기가 남는데, 그 뒤의 프로그램 click 을 삼키지 않게.
+  // 시간 상한으로 풀면 1초 넘게 쥐었다 뗀 클릭이 아래 행까지 가므로 시간이 아니라 click 의 출처로 가른다.
   document.addEventListener(
     'click',
     (e) => {
-      block(e);
+      if (e.detail !== 0) block(e);
       release();
     },
     opts,
