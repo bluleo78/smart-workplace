@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AiRunScope, closeOpenAiRunScopes, currentAiRunScope, withAiRunScope } from './scope.js';
+import { AiRunScope, closeOpenAiRunScopes, currentAiRunScope, resetAiRunShutdownForTest, withAiRunScope } from './scope.js';
 import { RunnerLimitError } from '../agent/runner-limit.js';
 import type { AiRunRecord } from './types.js';
 
@@ -394,11 +394,14 @@ describe('AiRunScope', () => {
 // 종료 시 열린 범위를 한꺼번에 닫는 레지스트리 (WP-2235)
 describe('closeOpenAiRunScopes (WP-2235)', () => {
   // 앞선 describe 가 닫지 않고 남긴 범위가 섞이지 않게 시작 전과 끝난 뒤 모두 비운다.
+  // 종료 표지는 모듈 전역이라 테스트 사이에 되돌린다.
   beforeEach(() => {
     closeOpenAiRunScopes('test', 'cleanup');
+    resetAiRunShutdownForTest();
   });
   afterEach(() => {
     closeOpenAiRunScopes('test', 'cleanup');
+    resetAiRunShutdownForTest();
   });
   const DETAIL = '종료 대기 상한(330000ms)에 걸려 중단';
 
@@ -440,6 +443,38 @@ describe('closeOpenAiRunScopes (WP-2235)', () => {
     expect(closed).toEqual([{ runId: b.scope.runId, kind: 'AI_CHAT' }]);
     b.scope.close({ ok: true });
     expect(b.sink).toHaveLength(2);
+  });
+
+  it('종료 표지가 켜진 뒤 처음 러너를 시작하는 범위는 RUNNING 을 낸 즉시 같은 사유로 닫힌다 (WP-2235 리뷰 후속)', () => {
+    closeOpenAiRunScopes('shutdown', DETAIL);
+    const a = make();
+    a.scope.runnerStarted('m', 'c');
+    expect(a.sink.map((r) => r.status)).toEqual(['RUNNING', 'FAILED']);
+    expect(a.sink[1]).toMatchObject({ errorReason: 'shutdown', errorDetail: DETAIL });
+    expect(a.scope.closed).toBe(true);
+    expect(closeOpenAiRunScopes('shutdown', DETAIL)).toEqual([]);
+  });
+
+  it('종료 표지를 되돌리면 새 범위는 평소처럼 RUNNING 으로 남는다', () => {
+    closeOpenAiRunScopes('shutdown', DETAIL);
+    resetAiRunShutdownForTest();
+    const a = make();
+    a.scope.runnerStarted('m', 'c');
+    expect(a.sink.map((r) => r.status)).toEqual(['RUNNING']);
+  });
+
+  it('종료 표지 뒤 늦게 시작해 바로 닫히는 범위는 runId·kind 를 경고 로그로 남긴다 (WP-2235 리뷰 후속)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      closeOpenAiRunScopes('shutdown', DETAIL);
+      const a = make();
+      a.scope.runnerStarted('m', 'c');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain(`${a.scope.runId}(AI_CHAT)`);
+      expect(String(warn.mock.calls[0][0])).toContain('shutdown');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('호출 뒤 열린 범위 수는 0', () => {
