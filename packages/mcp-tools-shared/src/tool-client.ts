@@ -1178,6 +1178,11 @@ export interface WorkflowToolClient {
    * 라벨 ID 로 시작 라벨 참조를 검사한다(웹 저장·게시와 같은 판정).
    */
   validateWorkflow(projectKey: string, yaml: string, workflowId?: number): Promise<{ problems: WorkflowProblemRow[] }>;
+  /**
+   * GET /staged-files/{fileId}/text — 내가 upload_file 로 올려 둔 임시 텍스트(UTF-8)의 내용(WP-2228). 파일은 소비하지 않는다.
+   * 남의 파일·없는 파일·만료된 파일은 400(한 문구), UTF-8 이 아니면 400.
+   */
+  readStagedTextFile(fileId: number): Promise<{ name: string; content: string }>;
   /** POST /workflows/{id}/publish — expectedDraftUpdatedAt 을 주면 그사이 초안이 바뀐 경우 409 WORKFLOW_DRAFT_CONFLICT. */
   publishWorkflow(workflowId: number, expectedDraftUpdatedAt?: string): Promise<{ versionNo: number; runningRunsOnOlderVersions: number }>;
 }

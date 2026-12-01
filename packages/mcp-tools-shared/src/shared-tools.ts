@@ -79,6 +79,6 @@ export function buildSharedTools(client: SharedToolClient, opts: SharedToolOptio
     ...buildFileTools(client, opts),
     ...buildHelpTools(client),
     // WP-1988: 이슈 워크플로우 실행(issue 앱). 뒤에 붙여 기존 도구 순서(스냅샷)를 흔들지 않는다.
-    ...buildWorkflowTools(client),
+    ...buildWorkflowTools(client, opts),
   ];
 }

@@ -84,6 +84,7 @@ function mockClient() {
     saveWorkflowDraft: vi.fn(),
     validateWorkflow: vi.fn(),
     publishWorkflow: vi.fn(),
+    readStagedTextFile: vi.fn(),
     getProjectMembers: vi.fn().mockResolvedValue([]),
     getMe: vi.fn(),
     getMember: vi.fn().mockRejectedValue({ response: { status: 404 } }),
@@ -855,5 +856,102 @@ describe('공유 워크플로우 스키마', () => {
     expect(Object.keys(schema.$defs.ScheduledIssueTemplate.properties)).toEqual([
       'title', 'type', 'parentIssueKey', 'assigneeUsername',
     ]);
+  });
+});
+
+// WP-2228: 큰 YAML 을 upload_file 로 올린 fileId 로 넘기는 갈래 — yaml 갈래와 검사·저장 결과가 같다.
+describe('validate_workflow·update_workflow 의 fileId 갈래(WP-2228)', () => {
+  const BIG = 'a: 1\n'.repeat(30000);
+
+  it('validate_workflow: fileId 면 서버가 읽어 준 내용을 그대로 검사한다', async () => {
+    const c = mockClient();
+    c.readStagedTextFile.mockResolvedValue({ name: 'x.yaml', content: BIG });
+    c.validateWorkflow.mockResolvedValue({ problems: [] });
+    const r = out(await tool(c, 'validate_workflow').handler({ projectKey: 'WP', fileId: 7 }));
+    expect(c.readStagedTextFile).toHaveBeenCalledWith(7);
+    expect(c.validateWorkflow).toHaveBeenCalledWith('WP', BIG);
+    expect(r.ok).toBe(true);
+  });
+
+  it('validate_workflow: name 이 있으면 listWorkflows 가 끝난 뒤에 파일을 읽는다', async () => {
+    const c = mockClient();
+    const order: string[] = [];
+    c.listWorkflows.mockImplementation(async () => { order.push('listWorkflows'); return [wf(3, '개발', true, 1)]; });
+    c.readStagedTextFile.mockImplementation(async () => { order.push('readStagedTextFile'); return { name: 'x.yaml', content: BIG }; });
+    c.validateWorkflow.mockImplementation(async () => { order.push('validateWorkflow'); return { problems: [] }; });
+    await tool(c, 'validate_workflow').handler({ projectKey: 'WP', name: '개발', fileId: 7 });
+    expect(order).toEqual(['listWorkflows', 'readStagedTextFile', 'validateWorkflow']);
+  });
+
+  it('validate_workflow: listWorkflows 가 실패하면 readStagedTextFile 을 부르지 않는다', async () => {
+    const c = mockClient();
+    const err = new Error('목록 실패');
+    c.listWorkflows.mockRejectedValue(err);
+    await expect(tool(c, 'validate_workflow').handler({ projectKey: 'WP', name: '개발', fileId: 7 })).rejects.toBe(err);
+    expect(c.readStagedTextFile).not.toHaveBeenCalled();
+  });
+
+  it('update_workflow: fileId 면 읽은 내용을 초안으로 저장한다(createWorkflow 갈래 포함)', async () => {
+    const c = mockClient();
+    c.readStagedTextFile.mockResolvedValue({ name: 'x.yaml', content: BIG });
+    c.listWorkflows.mockResolvedValue([]);
+    c.createWorkflow.mockResolvedValue({ id: 5, draftProblems: [], draftUpdatedAt: 't1' });
+    const r = out(await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '새 흐름', fileId: 9 }));
+    expect(c.readStagedTextFile).toHaveBeenCalledWith(9);
+    expect(c.createWorkflow).toHaveBeenCalledWith('WP', '새 흐름', BIG);
+    expect(r).toMatchObject({ saved: true, created: true });
+  });
+
+  it('update_workflow: 있는 워크플로우는 saveWorkflowDraft 에 읽은 내용을 넘긴다', async () => {
+    const c = mockClient();
+    c.readStagedTextFile.mockResolvedValue({ name: 'x.yaml', content: BIG });
+    c.listWorkflows.mockResolvedValue([wf(3, '개발', true, 1)]);
+    c.saveWorkflowDraft.mockResolvedValue({ draftUpdatedAt: 't2', problems: [] });
+    await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', fileId: 9, expectedDraftUpdatedAt: 't1' });
+    expect(c.saveWorkflowDraft).toHaveBeenCalledWith(3, BIG, 't1');
+  });
+
+  it('update_workflow: 이름 검사에서 거절되면 파일을 읽지 않는다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([]);
+    await expect(tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '오타', fileId: 9, expectedDraftUpdatedAt: 't' })).rejects.toThrow(/워크플로우가 없습니다/);
+    expect(c.readStagedTextFile).not.toHaveBeenCalled();
+  });
+
+  it.each(['validate_workflow', 'update_workflow'])('%s: yaml·fileId 둘 다, 둘 다 없음은 한국어 입력 오류 — API 를 부르지 않는다', async (name) => {
+    const c = mockClient();
+    const base = { projectKey: 'WP', name: '개발' };
+    await expect(tool(c, name).handler({ ...base, yaml: 'a: 1', fileId: 1 })).rejects.toThrow(/함께 줄 수 없습니다/);
+    await expect(tool(c, name).handler({ ...base })).rejects.toThrow(/yaml\(내용\) 또는 fileId/);
+    await expect(tool(c, name).handler({ ...base, yaml: null, fileId: null })).rejects.toThrow(/yaml\(내용\) 또는 fileId/);
+    expect(c.readStagedTextFile).not.toHaveBeenCalled();
+    expect(c.listWorkflows).not.toHaveBeenCalled();
+    expect(c.validateWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('서버가 남의·없는·만료된 fileId 를 거절하면 그 오류를 그대로 던진다', async () => {
+    const c = mockClient();
+    const err = apiError(400, {}, '첨부 파일을 사용할 수 없어요. 파일을 다시 올려 주세요. (fileId: 4)');
+    c.readStagedTextFile.mockRejectedValue(err);
+    await expect(tool(c, 'validate_workflow').handler({ projectKey: 'WP', fileId: 4 })).rejects.toBe(err);
+    expect(c.validateWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('yaml 이 빈 문자열이어도 yaml 갈래다(fileId 를 읽지 않는다)', async () => {
+    const c = mockClient();
+    c.validateWorkflow.mockResolvedValue({ problems: [] });
+    await tool(c, 'validate_workflow').handler({ projectKey: 'WP', yaml: '' });
+    expect(c.readStagedTextFile).not.toHaveBeenCalled();
+    expect(c.validateWorkflow).toHaveBeenCalledWith('WP', '');
+  });
+
+  it('설명은 판에 맞게 갈린다 — 링크를 쓰는 판은 upload_file link, AI Chat 판은 content', () => {
+    for (const name of ['validate_workflow', 'update_workflow']) {
+      const withLink = buildWorkflowTools(mockClient()).find((t) => t.name === name)!;
+      const chat = buildWorkflowTools(mockClient(), { allowUploadLink: false }).find((t) => t.name === name)!;
+      expect(withLink.description).toContain('fileId of a staged link upload');
+      expect(chat.description).toContain('fileId of a staged text file');
+      expect(chat.description).not.toContain('link');
+    }
   });
 });

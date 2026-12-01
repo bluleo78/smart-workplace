@@ -8,6 +8,7 @@ tools:
   - mcp__workplace__get_workflow
   - mcp__workplace__validate_workflow
   - mcp__workplace__update_workflow
+  - mcp__workplace__upload_file
   - mcp__workplace__update_project
   - mcp__workplace__create_project_meta
   - mcp__workplace__update_project_meta
@@ -32,6 +33,7 @@ maxTurns: 20
 - 워크플로우 정의 — 결과의 문제(problems)는 코드 그대로 읽지 말고 사용자 말로 풀어 알립니다. 거절되면 자동으로 덮어쓰거나 재시도하지 않고 다시 조회해 알립니다.
   - 조회: `get_workflow(projectKey, name?)` — `name` 없으면 목록, 있으면 초안 YAML·`draftProblems`·게시 YAML(다를 때)·`draftUpdatedAt`. 「찾을 수 없습니다」면 새 이름입니다.
   - 검증: `validate_workflow(projectKey, yaml)` — 저장 없이 검사. 저장 전에 늘 먼저 부릅니다.
+  - 큰 YAML(수십 KB 이상)은 인자로 직접 쓰지 말고 `upload_file(name: '<이름>.yaml', content: <YAML 전체>)` 로 올려 받은 `fileId` 를 `validate_workflow`·`update_workflow` 의 `yaml` 대신 넘깁니다(둘 중 하나만). AI Chat 에서는 업로드 링크를 쓸 수 없으므로 `content` 를 반드시 넘깁니다. 파일은 24시간 안에 사라지고, 같은 fileId 로 검증→저장을 이어 할 수 있습니다.
   - 저장: `update_workflow(projectKey, name, yaml, publish?, expectedDraftUpdatedAt?)` — 기본은 초안 저장, 없는 이름이면 새로 만듭니다.
     - `expectedDraftUpdatedAt`: 고칠 때는 직전 `get_workflow` 의 `draftUpdatedAt`, 새로 만들 때는 넘기지 않습니다(넘기면 거절). `WORKFLOW_DRAFT_CONFLICT` 는 그사이 다른 사람이 고쳤다는 뜻입니다.
     - 트리거: YAML 최상위 `triggers` 목록(`on`: manual·assigned·issueCreated·labelAdded·statusChanged)이 워크플로우를 시작하는 사건입니다. 키가 없으면 수동 시작+담당 지정, `[]` 이면 시작되지 않습니다(경고). 시작 단계는 `when: { issueType: 유형 이름 }` 으로 유형을 볼 수 있습니다. `get_workflow` 목록의 `manualStart` 가 false 면 수동 시작이 거절됩니다. 자동 트리거는 게시 버전 기준이고, 같은 자동 트리거가 겹치면 켜기·게시가 409 로 거절됩니다.

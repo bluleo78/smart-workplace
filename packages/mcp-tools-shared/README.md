@@ -381,8 +381,8 @@ AI 가 `report_agent_work`(`INPUT_REQUIRED` + `message`)로 사람에게 물을 
 - `start_issue_workflow`(write, 멱등 아님): 이슈에 워크플로우를 시작한다. `workflowName` 을 생략하면 켜진 게시본이 하나일 때 그것을 쓰고, 여럿이면 이름 목록과 함께 거절한다.
 - `move_issue_workflow`(write, 멱등): 현재 노드(`fromNode`)에서 결과(`outcome`)로 이동한다. 필수 출력·코멘트·다음 담당(username)을 주고 `expectedRevision` 이 어긋나면 `WORKFLOW_STALE`. 공백뿐인 `comment` 는 본문에서 뺀다. 멱등 키는 `issueKey:fromNode:revision:outcome`. `runId`(get_issue_workflow 의 값)를 주면 그 실행을 겨눈다. 응답의 `context._qa`(질문·답 기록)는 `askedBy`·`answeredBy` 를 `{username, name}` 으로, 본문의 `<@id>` 를 `@이름(username)` 으로 풀고 못 찾은 사람은 칸을 빼거나 `@(알 수 없는 사용자)` 로 둔다(get·start 도 같다).
 - `get_workflow`(read): `name` 을 생략하면 목록, 주면 초안 YAML·문제 줄(`줄:열 [SEVERITY CODE] 메시지`)·게시본(초안과 다를 때만 `publishedYaml`)·`draftUpdatedAt`. 이름이 대소문자만 다른 여럿이면 정확한 이름을 달라고 거절한다.
-- `validate_workflow`(read): 저장하지 않고 YAML 을 검증해 `ok`·문제 줄을 돌려준다.
-- `update_workflow`(write, 멱등 아님): 이름으로 초안을 저장한다(없는 이름이면 만든다). `expectedDraftUpdatedAt`(get_workflow 의 `draftUpdatedAt`)을 주면 초안 저장에 넘겨, 그사이 남이 바꾼 초안을 덮지 않게 서버가 409 `WORKFLOW_DRAFT_CONFLICT` 로 거절한다. `publish: true` 면 오류가 없을 때 게시하며 프로젝트 관리 권한(`project:manage`)이 필요하다. 게시에는 방금 저장한 초안의 `draftUpdatedAt` 을 `expectedDraftUpdatedAt` 으로 넘겨, 그사이 다른 사람이 초안을 바꿨으면 서버가 409 `WORKFLOW_DRAFT_CONFLICT` 로 거절한다(오류는 그대로 던진다). 422 `WORKFLOW_INVALID` 는 문제 줄을 오류 문장에 붙여 던진다.
+- `validate_workflow`(read): 저장하지 않고 YAML 을 검증해 `ok`·문제 줄을 돌려준다. `yaml` 대신 `fileId`(`upload_file` 로 올린 UTF-8 텍스트 파일)도 받는다 — 둘 중 하나만(WP-2228: 137KB 급 정의를 한 번의 도구 인자로 쓰기 어려워서). 서버 `GET /staged-files/{fileId}/text` 가 내가 올린 살아 있는 임시 파일만 읽어 주고(남의·없는·만료 파일은 같은 400) 파일은 소비하지 않아 검사 뒤 저장에 같은 fileId 를 다시 쓸 수 있다.
+- `update_workflow`(write, 멱등 아님): 이름으로 초안을 저장한다(없는 이름이면 만든다). `yaml` 대신 `fileId` 도 받는다(`validate_workflow` 와 같다). `expectedDraftUpdatedAt`(get_workflow 의 `draftUpdatedAt`)을 주면 초안 저장에 넘겨, 그사이 남이 바꾼 초안을 덮지 않게 서버가 409 `WORKFLOW_DRAFT_CONFLICT` 로 거절한다. `publish: true` 면 오류가 없을 때 게시하며 프로젝트 관리 권한(`project:manage`)이 필요하다. 게시에는 방금 저장한 초안의 `draftUpdatedAt` 을 `expectedDraftUpdatedAt` 으로 넘겨, 그사이 다른 사람이 초안을 바꿨으면 서버가 409 `WORKFLOW_DRAFT_CONFLICT` 로 거절한다(오류는 그대로 던진다). 422 `WORKFLOW_INVALID` 는 문제 줄을 오류 문장에 붙여 던진다.
 
 ### 응답 크기 — 정리 뷰
 
