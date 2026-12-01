@@ -21,11 +21,11 @@ function mockClient(): FileToolClient {
 const uploadFile = (c: FileToolClient) => buildFileTools(c).find((t) => t.name === 'upload_file')!;
 
 describe('buildFileTools (WP-421)', () => {
-  it('upload_file 하나 — issue·messaging·wiki 앱의 쓰기(추가만, 비멱등)', () => {
+  it('upload_file 하나 — issue·messaging·wiki·project 앱의 쓰기(추가만, 비멱등)', () => {
     const tools = buildFileTools(mockClient());
     expect(tools.map((t) => t.name)).toEqual(['upload_file']);
     const [t] = tools;
-    expect(t.app).toEqual(['issue', 'messaging', 'wiki']);
+    expect(t.app).toEqual(['issue', 'messaging', 'wiki', 'project']);
     expect(t.kind).toBe('write');
     expect(t.kind === 'read' ? undefined : t.hints).toEqual({ destructive: false, idempotent: false });
     // 설명은 content 모드 부분(AI Chat 판이 그대로 쓴다) + 링크 부분이다.
