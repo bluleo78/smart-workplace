@@ -57,17 +57,47 @@ export function IssueSortMenu({
   // 마우스·터치·펜 모두 pointerdown 캡처가 click 보다 먼저라 한 곳에서 막는다. 트리거는 Radix 가 스스로 여닫으니 뺀다.
   // 그 누름도 아래로 보내지 않는다 — 행의 끌기(dnd-kit)·길게 누르기가 시작되지 않게(modal 일 때 body pointer-events 가 막던 것).
   // 우클릭·가운데 클릭이 만드는 contextmenu·auxclick 도 swallowNextClick 이 함께 삼킨다(행 우클릭 메뉴·새 탭 열기 막기).
+  // 터치·펜은 누를 때 닫지 않고 그 누름이 탭으로 끝날 때(pointercancel 없이 pointerup) 닫는다(WP-2072 리뷰 후속) — 목록을 스크롤하려고
+  // 누르기만 해도 메뉴가 닫히던 것. 스크롤이 되면 브라우저가 pointercancel 을 보내므로 그 누름은 잊고 메뉴를 열어 둔다.
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (target && (contentRef.current?.contains(target) || triggerRef.current?.contains(target))) return;
-      e.stopPropagation();
-      swallowNextClick();
-      setOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+    const ac = new AbortController();
+    const opts = { capture: true, signal: ac.signal };
+    // 닫기를 미룬 터치·펜 누름의 pointerId — 그 누름의 pointerup 에서만 닫는다.
+    let pendingPointerId: number | null = null;
+    document.addEventListener(
+      'pointerdown',
+      (e) => {
+        const target = e.target as Node | null;
+        if (target && (contentRef.current?.contains(target) || triggerRef.current?.contains(target))) return;
+        e.stopPropagation();
+        swallowNextClick();
+        // 터치·펜만 닫기를 미룬다 — 그 밖(마우스·알 수 없는 종류)은 pointerup 이 오리란 보장이 없어 바로 닫는다(자체 리뷰).
+        if (e.pointerType !== 'touch' && e.pointerType !== 'pen') {
+          setOpen(false);
+          return;
+        }
+        pendingPointerId = e.pointerId;
+      },
+      opts,
+    );
+    document.addEventListener(
+      'pointerup',
+      (e) => {
+        if (pendingPointerId === null || e.pointerId !== pendingPointerId) return;
+        pendingPointerId = null;
+        setOpen(false);
+      },
+      opts,
+    );
+    document.addEventListener(
+      'pointercancel',
+      (e) => {
+        if (e.pointerId === pendingPointerId) pendingPointerId = null;
+      },
+      opts,
+    );
+    return () => ac.abort();
   }, [open]);
   // 한 묶음(기준 또는 방향)의 라디오 — 골라도 메뉴를 닫지 않는다(preventDefault): 기준을 고르고 이어서 방향을 바꾸며 뒤의 목록을 볼 수 있게(열 메뉴와 같다).
   // 기본 상태의 체크는 실제 순서인 수정일·내림차순이고, 그 조합을 다시 골라도 기본 그대로다(sortMenuModel).

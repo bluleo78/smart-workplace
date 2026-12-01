@@ -1,11 +1,18 @@
 // 이슈 정렬 메뉴 — modal 이 아니어야 열기 INP 가 낮다(WP-2072).
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { renderWithProviders } from '@/test/renderWithProviders';
 
 import { IssueSortMenu } from './IssueSortMenu';
+
+/** 터치 포인터 이벤트 — jsdom 에 PointerEvent 가 없어 pointerType·pointerId 를 붙인 Event 로 만든다. */
+function touchPointer(type: string, pointerId: number): Event {
+  const ev = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperties(ev, { pointerType: { value: 'touch' }, pointerId: { value: pointerId } });
+  return ev;
+}
 
 describe('IssueSortMenu', () => {
   it('열려 있는 동안 body 를 잠그지 않는다(modal 아님 — WP-2072)', async () => {
@@ -65,6 +72,34 @@ describe('IssueSortMenu', () => {
     expect(screen.queryByTestId('issue-sort-menu')).not.toBeInTheDocument();
     await user.pointer({ keys: '[TouchA]', target: screen.getByRole('button', { name: '뒤 단추' }) });
     expect(onBehind).toHaveBeenCalledTimes(1);
+  });
+
+  // 터치 화면에서 목록을 스크롤하려고 누르기만 해도 메뉴가 닫혔다(리뷰 후속) — 탭으로 끝날 때만 닫고, 스크롤(pointercancel)이면 열어 둔다.
+  it('터치로 바깥을 누르기만 하거나 스크롤로 끝나면 메뉴는 열린 채 남는다', async () => {
+    const user = userEvent.setup();
+    const onBehind = vi.fn();
+    renderWithProviders(
+      <>
+        <IssueSortMenu sort={null} onChange={vi.fn()} />
+        <button type="button" onClick={onBehind}>
+          뒤 단추
+        </button>
+      </>,
+    );
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    await screen.findByTestId('issue-sort-menu');
+    const behind = screen.getByRole('button', { name: '뒤 단추', hidden: true });
+    act(() => {
+      behind.dispatchEvent(touchPointer('pointerdown', 7));
+    });
+    expect(screen.getByTestId('issue-sort-menu')).toBeInTheDocument();
+    // 브라우저가 스크롤로 넘기며 누름을 취소한다 — 그 누름은 잊으므로 같은 id 의 pointerup 이 늦게 와도 닫지 않는다.
+    act(() => {
+      behind.dispatchEvent(touchPointer('pointercancel', 7));
+      behind.dispatchEvent(touchPointer('pointerup', 7));
+    });
+    expect(screen.getByTestId('issue-sort-menu')).toBeInTheDocument();
+    expect(onBehind).not.toHaveBeenCalled();
   });
 
   it('바깥 누름은 아래 요소의 pointerdown(행 끌기·길게 누르기)에도 가지 않는다', async () => {

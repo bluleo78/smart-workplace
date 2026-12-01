@@ -4,6 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { swallowNextClick } from './swallowNextClick';
 
+/** 포인터 누름이 만든 click — 누름의 click 은 detail 이 1 이상이다(element.click() 은 0). */
+function pointerClick(): MouseEvent {
+  return new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+}
+
 /** 마우스 pointerup — jsdom 에 PointerEvent 가 없어 pointerType·button 을 붙인 Event 로 만든다. */
 function mouseUp(button: number): Event {
   const up = new Event('pointerup', { bubbles: true });
@@ -23,9 +28,9 @@ describe('swallowNextClick', () => {
     document.body.append(btn);
 
     swallowNextClick();
-    btn.click();
+    btn.dispatchEvent(pointerClick());
     expect(onClick).not.toHaveBeenCalled();
-    btn.click();
+    btn.dispatchEvent(pointerClick());
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
@@ -37,7 +42,7 @@ describe('swallowNextClick', () => {
 
     swallowNextClick();
     btn.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-    btn.click();
+    btn.dispatchEvent(pointerClick());
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
@@ -52,7 +57,7 @@ describe('swallowNextClick', () => {
       swallowNextClick();
       document.body.dispatchEvent(new Event('pointerup', { bubbles: true }));
       vi.runAllTimers();
-      btn.click();
+      btn.dispatchEvent(pointerClick());
       expect(onClick).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
@@ -68,7 +73,7 @@ describe('swallowNextClick', () => {
 
     swallowNextClick();
     document.body.dispatchEvent(new Event('pointercancel', { bubbles: true }));
-    btn.click();
+    btn.dispatchEvent(pointerClick());
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
@@ -85,14 +90,45 @@ describe('swallowNextClick', () => {
       Object.defineProperty(up, 'pointerType', { value: 'touch' });
       document.body.dispatchEvent(up);
       vi.advanceTimersByTime(50);
-      btn.click();
+      btn.dispatchEvent(pointerClick());
       expect(onClick).not.toHaveBeenCalled();
 
       swallowNextClick();
       document.body.dispatchEvent(up);
       vi.advanceTimersByTime(600);
-      btn.click();
+      btn.dispatchEvent(pointerClick());
       expect(onClick).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // 스크롤바를 누르면 pointerup·click·pointercancel 이 오지 않는다 — 삼키기가 남아 나중의 element.click() 을 삼켰다(리뷰 후속).
+  it('누름이 만들지 않은 click(element.click()·키보드)은 삼키지 않고, 그 뒤로는 풀린다', () => {
+    const btn = document.createElement('button');
+    const onClick = vi.fn();
+    btn.addEventListener('click', onClick);
+    document.body.append(btn);
+
+    swallowNextClick();
+    btn.click();
+    expect(onClick).toHaveBeenCalledTimes(1);
+    btn.dispatchEvent(pointerClick());
+    expect(onClick).toHaveBeenCalledTimes(2);
+  });
+
+  it('1초 넘게 쥐었다 뗀 클릭도 삼킨다(시간으로 풀지 않는다)', () => {
+    vi.useFakeTimers();
+    try {
+      const btn = document.createElement('button');
+      const onClick = vi.fn();
+      btn.addEventListener('click', onClick);
+      document.body.append(btn);
+
+      swallowNextClick();
+      vi.advanceTimersByTime(1500);
+      btn.dispatchEvent(pointerClick());
+      expect(onClick).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -106,7 +142,7 @@ describe('swallowNextClick', () => {
 
     swallowNextClick();
     window.dispatchEvent(new Event('blur'));
-    btn.click();
+    btn.dispatchEvent(pointerClick());
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
@@ -118,7 +154,7 @@ describe('swallowNextClick', () => {
 
     swallowNextClick();
     btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    btn.click();
+    btn.dispatchEvent(pointerClick());
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
@@ -128,7 +164,7 @@ describe('swallowNextClick', () => {
     document.body.append(box);
 
     swallowNextClick();
-    box.click();
+    box.dispatchEvent(pointerClick());
     expect(box.checked).toBe(false);
   });
 
@@ -202,7 +238,7 @@ describe('swallowNextClick', () => {
     swallowNextClick();
     btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', bubbles: true }));
     btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', repeat: true, bubbles: true }));
-    btn.click();
+    btn.dispatchEvent(pointerClick());
     expect(onClick).not.toHaveBeenCalled();
   });
 });
