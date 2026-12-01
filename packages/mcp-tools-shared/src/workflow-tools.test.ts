@@ -1102,7 +1102,7 @@ describe('update_workflow yaml 노드 급감 검사(WP-2232)', () => {
     const c = shrinkEditsClient();
     await expect(
       tool(c, 'update_workflow').handler({ projectKey: 'WP', name: 'flow', edits: [setNodes], expectedDraftUpdatedAt: 'T' }),
-    ).rejects.toThrow(/edits 로 노드 4개 → 1개 — nodes 통째 set 대신 노드별 set\/remove, .*confirmShrink: true\. 저장하지 않았습니다/);
+    ).rejects.toThrow('edits 로 노드 4개 → 1개 — 의도했다면 confirmShrink: true. 저장하지 않았습니다');
     expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
   });
 

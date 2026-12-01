@@ -399,8 +399,8 @@ function sameInstant(a: string, b: string): boolean {
  * `develop:\n  type: …` 처럼 nodes 없이 노드 하나만 보낸 경우가 바로 막으려는 사고라서다(내가 정함).
  */
 function assertNoShrink(oldYaml: string, newYaml: string, via = ''): void {
-  // edits 로 부른 쪽에 「edits 를 쓰라」고 하면 같은 일을 되풀이한다 — nodes 를 통째로 set 하지 말고 노드별로 고치라고 안내한다.
-  const hint = via ? 'nodes 통째 set 대신 노드별 set/remove' : '일부만 고치려면 edits';
+  // edits 로 부른 쪽에 「edits 를 쓰라」고 하면 같은 일을 되풀이한다 — 의도를 묻는 중립 문구만 둔다(2차 리뷰).
+  const hint = via ? '의도했다면' : '일부만 고치려면 edits, 정말 줄이려면';
   const before = countWorkflowNodes(oldYaml);
   if (before == null || before < 2) return;
   const counted = countWorkflowNodes(newYaml);
@@ -409,7 +409,7 @@ function assertNoShrink(oldYaml: string, newYaml: string, via = ''): void {
   const after = counted ?? 0;
   if (after * 2 <= before) {
     throw new Error(
-      `${via}노드 ${before}개 → ${after}개 — ${hint}, 정말 줄이려면 confirmShrink: true. 저장하지 않았습니다`,
+      `${via}노드 ${before}개 → ${after}개 — ${hint} confirmShrink: true. 저장하지 않았습니다`,
     );
   }
 }

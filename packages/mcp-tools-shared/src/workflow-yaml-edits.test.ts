@@ -2,6 +2,7 @@
 // path·set·remove·replace 규칙과 실패 문구가 spec 「핵심 규칙」대로인지 합성 픽스처와 실제 정의 파일로 확인한다.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { parse as parseYaml } from 'yaml';
 import {
   applyWorkflowEdits,
   countWorkflowNodes,
@@ -466,5 +467,66 @@ describe('PR 리뷰 후속', () => {
     expect(readWorkflowPath(md, 'nodes.develop').text).toBe('  develop:\n    prompt: |\n      본문\n      ## 끝 제목');
     // 값 자체가 블록 스칼라인 pair 도 본문 끝 # 줄을 남긴다.
     expect(readWorkflowPath(md, 'nodes.develop.prompt').text.endsWith('      ## 끝 제목')).toBe(true);
+  });
+});
+
+describe('2차 리뷰 후속', () => {
+  // develop 의 깊은 꼬리 주석은 바로 아래 형제 review 의 머리 주석이다.
+  const handed =
+    'nodes:\n  develop:\n    type: ai\n    on:\n      done: review\n      # review 노드 설명\n  review:\n    type: human\n';
+  /** 결과에서 주석이 여전히 주석(review 바로 위)으로 남았는지와 nodes 값을 함께 본다. */
+  function nodesOf(text: string): Record<string, Record<string, unknown>> {
+    return parseYaml(text).nodes;
+  }
+
+  it('set 이 블록 스칼라로 끝나도 다음 노드 위 주석이 본문에 섞이지 않는다', () => {
+    const out = applyWorkflowEdits(handed, [{ op: 'set', path: 'nodes.develop', yaml: 'type: ai\nprompt: |\n  hello' }]).yaml;
+    expect(nodesOf(out).develop.prompt).toBe('hello\n');
+    expect(out).toContain('# review 노드 설명\n  review:\n    type: human\n');
+  });
+
+  it('after 로 넣은 새 key 가 블록 스칼라로 끝나도 주석이 섞이지 않는다', () => {
+    const out = applyWorkflowEdits(handed, [
+      { op: 'set', path: 'nodes.extra', after: 'develop', yaml: 'type: agent\nprompt: |\n  hi' },
+    ]).yaml;
+    expect(nodesOf(out).extra.prompt).toBe('hi\n');
+    expect(out).toContain('# review 노드 설명\n  review:\n');
+  });
+
+  it('remove 로 앞 노드 블록 스칼라 뒤에 붙어도 주석이 섞이지 않는다', () => {
+    const src3 =
+      'nodes:\n  a:\n    prompt: |\n      x\n  develop:\n    type: ai\n    on:\n      done: review\n      # review 노드 설명\n  review:\n    type: human\n';
+    const out = applyWorkflowEdits(src3, [{ op: 'remove', path: 'nodes.develop' }]).yaml;
+    expect(nodesOf(out).a.prompt).toBe('x\n');
+    expect(out).toContain('# review 노드 설명\n  review:\n');
+  });
+
+  // 뒤에 같은 열의 형제가 없으면 깊은 꼬리 주석은 그 노드 자신의 것이다 — 지울 때 함께 지우고 읽을 때 함께 읽는다.
+  const own = 'nodes:\n  review:\n    type: human\n  done:\n    type: end\n    # next: archive\n';
+  const ownThenSection = `${own}roles:\n  r: { name: x }\n`;
+
+  it('뒤에 형제가 없으면 remove 가 그 노드의 꼬리 주석도 지운다', () => {
+    expect(applyWorkflowEdits(own, [{ op: 'remove', path: 'nodes.done' }]).yaml).toBe(
+      'nodes:\n  review:\n    type: human\n',
+    );
+    expect(applyWorkflowEdits(ownThenSection, [{ op: 'remove', path: 'nodes.done' }]).yaml).toBe(
+      'nodes:\n  review:\n    type: human\nroles:\n  r: { name: x }\n',
+    );
+  });
+
+  it('뒤에 형제가 없으면 path 읽기에 꼬리 주석이 들어간다', () => {
+    expect(readWorkflowPath(own, 'nodes.done').text).toBe('  done:\n    type: end\n    # next: archive');
+    expect(readWorkflowPath(ownThenSection, 'nodes.done').text).toBe('  done:\n    type: end\n    # next: archive');
+  });
+
+  it('끝에 새 key 를 넣으면 마지막 노드의 꼬리 주석 뒤에 들어가고 섞이지 않는다', () => {
+    const out = applyWorkflowEdits(ownThenSection, [{ op: 'set', path: 'nodes.extra', yaml: 'prompt: |\n  hi' }]).yaml;
+    expect(out).toBe(`${own}  extra:\n    prompt: |\n      hi\nroles:\n  r: { name: x }\n`);
+    expect(nodesOf(out).extra.prompt).toBe('hi\n');
+  });
+
+  it('path 없는 replace 도 원문이 멀쩡했으면 깨진 결과를 거절한다', () => {
+    const anchored = 'name: f\nshared:\n  r: &x hi\n  s: *x\n';
+    expect(() => applyWorkflowEdits(anchored, [{ op: 'replace', oldString: '&x ', newString: '' }])).toThrow(/failedEdit 0/);
   });
 });
