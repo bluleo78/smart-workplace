@@ -110,7 +110,6 @@ export interface MyWorkflowTurn {
 export interface RunFilters {
   status?: RunStatus | 'ACTIVE'
   node?: string
-  assigneeId?: number
 }
 
 /** run-counts 응답(GET /workflows/{id}/run-counts) — 노드별 진행 중 수와 상태별 실행 수(WP-2157). */
@@ -158,6 +157,98 @@ export function paintRun(detail: WorkflowRunDetail): Record<string, NodePaint> {
   if (detail.run.status === 'SUSPENDED' && current in paint && stoppedAt(detail.nodeRuns, current)) paint[current] = 'failed'
   else if (isRunActive(detail.run.status) && current in paint) paint[current] = 'current'
   return paint
+}
+
+/** 그래프 선 하나의 식별자 — 편집기·실행 그래프가 같은 키로 선을 가리킨다. */
+export function edgeKey(from: string, to: string): string {
+  return `${from}->${to}`
+}
+
+/**
+ * 실제로 지나간 선 — 방문을 id 순으로 늘어놓고 이웃한 (앞, 뒤) 쌍 중 그래프에 선이 있는 것의 edgeKey 모음.
+ * 선이 없는 전이(예: 복구 이동)는 그릴 선이 없으므로 뺀다. 입력 순서와 무관하다.
+ */
+export function traversedEdges(
+  nodeRuns: readonly Pick<WorkflowNodeRun, 'id' | 'nodeKey'>[],
+  edges: readonly { from: string; to: string }[],
+): Set<string> {
+  const exists = new Set(edges.map((e) => edgeKey(e.from, e.to)))
+  const visits = [...nodeRuns].sort((a, b) => a.id - b.id)
+  const out = new Set<string>()
+  for (let i = 1; i < visits.length; i++) {
+    const key = edgeKey(visits[i - 1].nodeKey, visits[i].nodeKey)
+    if (exists.has(key)) out.add(key)
+  }
+  return out
+}
+
+/** 질문 단계 표식 — passed: 질문을 거쳐 감, waiting: 지금 질문 답을 기다림. */
+export type AskMark = 'passed' | 'waiting'
+
+/**
+ * 접힌 질문 노드 → 그 질문을 한 주인 노드 — 화면에서 숨는 질문 노드(hidden, 그래프 배치의 questionNodeKeys)마다 그 노드로 가는 ask 선의 출발.
+ * 숨김 판정과 주인 찾기를 한 곳에 두어, 칠 옮기기·표식·머문 시간이 그래프가 실제로 숨긴 노드와 늘 같은 집합을 쓰게 한다(WP-2237 리뷰).
+ */
+export function questionOwners(
+  hidden: ReadonlySet<string>,
+  edges: readonly { from: string; to: string; kind?: string }[],
+): Map<string, string> {
+  const owners = new Map<string, string>()
+  for (const e of edges) {
+    if (e.kind === 'ask' && hidden.has(e.to) && !hidden.has(e.from) && !owners.has(e.to)) owners.set(e.to, e.from)
+  }
+  return owners
+}
+
+/**
+ * 접힌 질문 노드를 주인 노드의 표식으로 모은다 — 질문 노드가 「지금」(paintRun 의 current)이면 waiting, 그 밖에 방문했으면 passed(waiting 우선).
+ * 실패로 멈춘 질문 노드(paint failed)는 사람 차례가 아니므로 waiting 으로 보이지 않는다 — 실패는 collapsedRunPaint 가 주인에 옮긴다.
+ */
+export function runAskMarks(
+  detail: WorkflowRunDetail,
+  paint: Record<string, NodePaint>,
+  owners: ReadonlyMap<string, string>,
+): Record<string, AskMark> {
+  const visited = new Set(detail.nodeRuns.map((v) => v.nodeKey))
+  const marks: Record<string, AskMark> = {}
+  for (const [q, owner] of owners) {
+    if (paint[q] === 'current') marks[owner] = 'waiting'
+    else if (visited.has(q) && marks[owner] !== 'waiting') marks[owner] = 'passed'
+  }
+  return marks
+}
+
+/**
+ * 질문 단계를 접은 그래프용 칠하기 — 접힌 질문 노드의 「지금」·「실패」 칠을 주인 노드로 옮긴다(숨은 노드의 칠은 화면에 없으므로).
+ * 실패가 지금보다 앞선다. 옮길 것이 없으면 같은 객체를, 있으면 새 객체를 돌려준다(원본은 바꾸지 않는다).
+ */
+export function collapsedRunPaint(
+  paint: Record<string, NodePaint>,
+  owners: ReadonlyMap<string, string>,
+): Record<string, NodePaint> {
+  let out = paint
+  for (const [q, owner] of owners) {
+    const p = paint[q]
+    if (p !== 'current' && p !== 'failed') continue
+    if (out[owner] === 'failed') continue
+    if (out === paint) out = { ...paint }
+    out[owner] = p
+  }
+  return out
+}
+
+/** 접힌 질문 노드의 머문 시간을 주인 노드에 더한다 — 숨은 질문 단계에서 기다린 시간이 화면에서 사라지지 않게 한다. */
+export function collapsedDurations(
+  durations: Record<string, number>,
+  owners: ReadonlyMap<string, string>,
+): Record<string, number> {
+  const out = { ...durations }
+  for (const [q, owner] of owners) {
+    if (!(q in durations)) continue
+    out[owner] = (out[owner] ?? 0) + durations[q]
+    delete out[q]
+  }
+  return out
 }
 
 /** 노드별 머문 시간 합(ms) — 아직 머무는 방문은 now 까지. 같은 노드를 여러 번 방문하면 더한다. */
@@ -307,35 +398,6 @@ export function runUserNames(detail: Pick<WorkflowRunDetail, 'run' | 'nodeRuns'>
  */
 export function mentionTokensAsNames(text: string, names: ReadonlyMap<number, string>): string {
   return text.replace(MENTION_TOKEN, (_, id: string) => `@${names.get(Number(id)) ?? '사용자'}`)
-}
-
-/** 옛 버전에 걸린 진행 중 실행 수 — 버전 번호별(버전 요약 WorkflowVersionSummary 의 두 칸과 같은 모양이라 그대로 넘겨도 된다). */
-export interface OlderVersionRuns {
-  versionNo: number
-  activeRuns: number
-}
-
-/**
- * 게시 버전이 아닌 버전 중 진행 중 실행이 있는 것만 버전 내림차순으로 고른다.
- * 서버 run-counts 는 게시 버전의 실행만 세므로, 다시 게시하면 옛 버전 실행이 그래프에서 빠진다 — 그 몫을 안내하려고 따로 모은다.
- * 게시 버전이 없거나(null) 버전 목록이 아직 없으면 빈 배열.
- */
-export function olderVersionRuns(
-  versions: readonly OlderVersionRuns[] | undefined,
-  activeVersionNo: number | null,
-): OlderVersionRuns[] {
-  if (activeVersionNo === null || !versions) return []
-  return versions
-    .filter((v) => v.versionNo !== activeVersionNo && v.activeRuns > 0)
-    .sort((a, b) => b.versionNo - a.versionNo)
-}
-
-/** 옛 버전 실행이 그래프에 안 보인다는 안내 문구. 게시 버전이 없거나 옛 버전 실행이 없으면 null(안내 안 함). */
-export function olderRunsNotice(older: readonly OlderVersionRuns[], activeVersionNo: number | null): string | null {
-  if (activeVersionNo === null || older.length === 0) return null
-  const total = older.reduce((sum, o) => sum + o.activeRuns, 0)
-  const detail = older.map((o) => `v${o.versionNo} ${o.activeRuns}개`).join(', ')
-  return `옛 버전 실행 ${total}개는 이 그래프에 표시하지 않습니다 (${detail}) — 게시 버전 v${activeVersionNo}의 실행만 단계에 셉니다.`
 }
 
 /** 실행 상세가 열렸을 때 스크린리더에 읽힐 문구(WP-2053) — 어느 이슈의 상세인지 알린다. */

@@ -1,11 +1,11 @@
 import '@xyflow/react/dist/style.css'
 
 import {
-  Background, type Connection, ConnectionMode, type Edge, getViewportForBounds, MarkerType, MiniMap, type Node, type OnNodesChange, Panel, type PanelPosition, ReactFlow,
-  ReactFlowProvider, useNodesState, useReactFlow, useViewport, type Viewport,
+  Background, type Connection, ConnectionMode, getViewportForBounds, MiniMap, type Node, type OnNodesChange, ReactFlow,
+  ReactFlowProvider, useNodesState, useReactFlow, type Viewport,
 } from '@xyflow/react'
-import { MessageCircleQuestion, Minus, Plus, Undo2 } from 'lucide-react'
-import { type KeyboardEvent, type ReactNode, type SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { MessageCircleQuestion, Undo2 } from 'lucide-react'
+import { type KeyboardEvent, type SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
@@ -14,8 +14,6 @@ import { Button } from '@/components/ui/button'
 import { useLatest } from '@/hooks/useLatest'
 import { useObservedHeight } from '@/hooks/useObservedHeight'
 import { isEditableTarget } from '@/lib/escapeOverlay'
-import { edgeCurve, type KeyedCurveBox } from '@/lib/graphCurves'
-import { TOGGLE_ON_CLASS, TOGGLE_ON_SOLID_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
 import type { WorkflowProblem } from '@/lib/workflows'
 
@@ -24,11 +22,9 @@ import {
   type DrawerFocus, type DrawerState, fieldTab, type GraphProblems, levelsByNode, type NodeDrawerTab, problemField, problemsByNode, problemTargetNode,
 } from './drawerModel'
 import { YamlFixButton } from './DrawerShell'
-import { stopFlowKeys } from './flowKeys'
-import { edgeAriaLabel, GRAPH_ARIA_LABEL_CONFIG, GRAPH_ARIA_LABEL_CONFIG_READONLY, GRAPH_EDITOR_ARIA_LABEL, nodeAriaLabel, panelActionFromKeyDown } from './graphA11y'
-import { drawnEdge, edgeTangent, flowHandles, isShapeNode, nodeSize, routedPoints } from './graphLayout'
+import { GRAPH_ARIA_LABEL_CONFIG, GRAPH_ARIA_LABEL_CONFIG_READONLY, GRAPH_EDITOR_ARIA_LABEL, panelActionFromKeyDown } from './graphA11y'
 import {
-  addAskPath, addNodeAtFreeSpot, autoLayout, moveManyFromDrag, type NewNodeType, parseWorkflowGraph, placeNodes, type WorkflowGraph,
+  addAskPath, addNodeAtFreeSpot, autoLayout, moveManyFromDrag, type NewNodeType, parseWorkflowGraph, type WorkflowGraph,
 } from './graphYaml'
 import type { InstructionEditorTarget } from './instructionLock'
 import { NodeDrawer } from './NodeDrawer'
@@ -36,7 +32,10 @@ import { NodeInstructionEditor } from './NodeInstructionEditor'
 import { OverviewDrawer } from './OverviewDrawer'
 import { useNarrowWidth } from './useNarrowWidth'
 import { nodeScreenRect, revealOffset, visibleAboveSheet } from './viewportReveal'
-import { type FlowNodeData, GraphLegend, RoutedEdge, type RoutedEdgeData, WorkflowNodeView } from './WorkflowGraphShapes'
+import {
+  ASK_ON_CLASS, edgeTypes, FIT_VIEW_OPTIONS, FloatingPanel, MAX_ZOOM, MIN_ZOOM, nodeTypes, TOOL_BUTTON_CLASS, TOOLS_TOP_INSET, useFlowElements, ZoomControls,
+} from './WorkflowCanvas'
+import { type FlowNodeData, GraphLegend } from './WorkflowGraphShapes'
 
 /** 문제 없는 서랍에 넘기는 빈 목록 — 렌더마다 새 배열을 만들어 서랍의 문제 배치 memo 가 다시 돌지 않게 한 값을 쓴다 */
 const NO_PROBLEMS: WorkflowProblem[] = []
@@ -49,81 +48,8 @@ const NEW_NODE_MENU: { type: NewNodeType; label: string }[] = [
   { type: 'decision', label: '분기' },
   { type: 'end', label: '종료' },
 ]
-// 컴포넌트 밖에 두어야 ReactFlow 가 매 렌더마다 노드·간선 종류를 다시 만들지 않는다.
-const nodeTypes = { workflow: WorkflowNodeView }
-const edgeTypes = { routed: RoutedEdge }
-/** 간선 끝 화살표 — 위→아래 흐름의 방향을 보인다. */
-const EDGE_MARKER = { type: MarkerType.ArrowClosed, width: 16, height: 16 }
-const BACK_EDGE_MARKER = { ...EDGE_MARKER, color: 'var(--warning-text)' }
-
-/**
- * 배율 한계 — 하한 0.2, 상한 2. 맞춤 계산과 확대·축소 한계 판단이 ReactFlow minZoom·maxZoom 과 함께 쓴다.
- * WP-2188: 하한이 0.5 면 노드가 많은 큰 그래프의 「맞춤」이 50% 에서 멈춰 다 들어오지 않았다 — 0.2 까지 내려 큰 그래프도 한눈에 맞춘다.
- * 작은 그래프는 getViewportForBounds 가 MAX_ZOOM 까지만 키우므로 그대로 크게 맞춰진다.
- */
-export const MIN_ZOOM = 0.2
-export const MAX_ZOOM = 2
-/** 캔버스 왼쪽 위 도구 패널이 덮는 높이(px) — FIT_VIEW_OPTIONS.padding.top 과 같다(WP-2178) */
-const TOOLS_TOP_INSET = 64
-/**
- * 처음 맞춤·「맞춤」 단추가 함께 쓰는 여백(WP-2178) — 위는 왼쪽 위 도구 줄(좁은 폭 단추 40px + 패널 위치 12px + 여유 12px)을 덮을 만큼 남겨
- * 노드가 도구 밑에 가려지지 않게 한다. 아래는 왼쪽 아래 범례(좁은 폭에서 두 줄 ≈48px + 위치 12px)와 좁은 폭 배율 상자(40px + 12px)를
- * 덮을 만큼 남긴다 — 좁은 폭 실화면에서 「끝」 노드가 범례 밑에 가려졌다(WP-2178).
- */
-export const FIT_VIEW_OPTIONS = { padding: { top: `${TOOLS_TOP_INSET}px`, right: '24px', bottom: '72px', left: '24px' } } as const
-
-/** 도구 패널 단추 공통 — 바깥 상자가 없으니 단추마다 불투명 배경·그림자를 입고, 좁은 편집기(터치)는 40px·편집기 폭 @3xl/editor 이상은 32px */
-// WP-2188: 다크의 --card·--accent 는 알파(4.5%·7%)라 단추 배경으로 깔면 뒤의 노드가 비친다. 그래서 불투명한 bg-popover 로 고정한다
-// (outline 변형의 dark:bg-input/30 · hover:bg-accent · dark:hover:bg-input/50 도 같은 색으로 덮는다). hover 는 불투명한 토큰이 없어
-// 배경 이미지 한 겹(accent 틴트)만 올린다 — 이미지는 색 위에 그려지므로 단추는 불투명한 채 hover 만 눈에 띈다. shrink-0 — 한 줄 스크롤에서 단추가 찌그러지지 않게.
-// 꺼짐(저장·게시 중 readOnly): Button 기본 disabled:opacity-50 은 불투명 배경까지 반투명으로 만든다. 다크는 노드 글자가 밝아 또렷이 비치므로
-// 다크에서만 opacity-100 으로 되돌리고 꺼짐은 muted 글자색으로 보인다. 라이트는 흰 바탕 위 흰 노드라 비침이 거의 없어 앱 공통 꺼짐(opacity-50)을 그대로 둔다.
-const TOOL_BUTTON_CLASS = 'h-10 shrink-0 dark:disabled:opacity-100 dark:disabled:text-muted-foreground bg-popover dark:bg-popover hover:bg-popover dark:hover:bg-popover hover:bg-[image:linear-gradient(var(--accent),var(--accent))] shadow-sm @3xl/editor:h-8'
-// 질문 경로 켜짐: 토글 켜짐(TOGGLE_ON_CLASS)에 불투명 바탕을 더한 TOGGLE_ON_SOLID_CLASS 를 뒤에 병합해 hover 틴트를 켜짐 틴트로 덮는다
-const ASK_ON_CLASS = cn(TOGGLE_ON_CLASS, TOGGLE_ON_SOLID_CLASS)
-// 캔버스에 떠 있는 상자(패널·범례·미니맵) 공통 모양 — 불투명 bg-popover 로 뒤의 노드·선이 비치지 않게 한다(다크 --card 는 반투명)
-const PANEL_SURFACE_CLASS = 'rounded-md border bg-popover p-1 shadow-sm'
 // 미니맵: xyflow 가 자기 배경색을 먼저 입히므로 ! 로 이기고, 좁은 폭에서는 숨긴다. 모서리·테두리·그림자는 패널과 같다
 const MINIMAP_CLASS = '!hidden !rounded-md !border !bg-popover !shadow-sm @3xl/editor:!block'
-
-/**
- * 캔버스 위에 떠 있는 도구 패널 — 카드 배경·테두리로 얹혀도 읽히게 하고, ReactFlow 키(Space·화살표·Delete/Backspace)만 올리지 않는다
- * (단추의 Space 가 이동 켜짐으로 읽히지 않게). 위치·testid·추가 class 만 받는다.
- */
-function FloatingPanel({ position, testId, className, bare, children }: {
-  position: PanelPosition
-  testId: string
-  className?: string
-  /** true 면 바깥 테두리·배경·그림자·패딩 없이 단추만 띄운다(도구 패널 — 단추가 각자 카드 배경을 입는다, WP-2178) */
-  bare?: boolean
-  children: ReactNode
-}) {
-  return (
-    <Panel position={position} data-testid={testId} onKeyDown={stopFlowKeys} className={cn('flex items-center gap-1', !bare && PANEL_SURFACE_CLASS, className)}>
-      {children}
-    </Panel>
-  )
-}
-
-/**
- * 확대·축소·맞춤 단추와 현재 배율. ReactFlow 안(Provider 아래)에서만 쓸 수 있다. 읽기 전용이어도 보기 조작이라 켜 둔다.
- * onZoom — 확대·축소로 배율이 실제로 바뀔 때(한계 배율이 아닐 때) 알린다: 사용자가 배율을 정했으니 편집기는 자동 다시 맞춤을 끈다(WP-2178 리뷰).
- *   단추로 바꾼 시야는 onMoveStart 의 event 가 null 이라 거기서 잡히지 않는다.
- * onFit — 「맞춤」: 편집기가 처음 맞춤으로 바로 돌리고 자동 다시 맞춤을 다시 켠다(ReactFlow fitView() 는 노드 갱신까지 미뤄질 수 있어 쓰지 않는다).
- */
-function ZoomControls({ onZoom, onFit }: { onZoom: () => void; onFit: () => void }) {
-  const { zoomIn, zoomOut } = useReactFlow()
-  const { zoom } = useViewport()
-  // 좁은 편집기(@3xl/editor 미만 — 캔버스 폭이 아니라 편집기 폭, 서랍을 열어도 그대로)에서는 왼쪽 위 도구와 겹치지 않게 오른쪽 아래로 내린다. keydown 은 ReactFlow 로 올리지 않는다(단추의 Space 가 이동 켜짐으로 읽히지 않게)
-  return (
-    <FloatingPanel position="top-right" testId="workflow-graph-zoom" className="text-xs !top-auto !bottom-0 @3xl/editor:!top-0 @3xl/editor:!bottom-auto">
-      <Button type="button" variant="ghost" size="icon-xs" className="size-10 @3xl/editor:size-6" aria-label="축소" onClick={() => { if (zoom > MIN_ZOOM) onZoom(); void zoomOut() }}><Minus /></Button>
-      <span className="w-10 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
-      <Button type="button" variant="ghost" size="icon-xs" className="size-10 @3xl/editor:size-6" aria-label="확대" onClick={() => { if (zoom < MAX_ZOOM) onZoom(); void zoomIn() }}><Plus /></Button>
-      <Button type="button" variant="ghost" size="xs" className="h-10 @3xl/editor:h-6" onClick={onFit}>맞춤</Button>
-    </FloatingPanel>
-  )
-}
 
 /**
  * 그래프 편집 화면의 본체 — ReactFlow 캔버스 위에 떠 있는 도구(+ 노드·자동 정렬·실행 취소·질문 경로, 배율·맞춤)·미니맵·범례와,
@@ -237,7 +163,6 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     if (sheetWasOpen.current && !sheetOpen && !viewTouched.current) fitNow()
     sheetWasOpen.current = sheetOpen
   }, [sheetOpen, fitNow])
-  const roleNames = useMemo(() => new Map(graph.roles.map((r) => [r.key, r.name ?? r.key])), [graph.roles])
   // 노드별 가장 센 검사 등급 — 숨은 질문 노드의 문제는 그 질문을 낸 노드에 단다(WP-2091)
   // 질문 경로(ask) 펼침 여부 — 보기만 바꾸는 지역 상태라 읽기 전용이어도 켤 수 있다(기본은 접힘).
   const [showAsk, setShowAsk] = useState(false)
@@ -247,40 +172,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   const problemLevels = useMemo(() => levelsByNode(byNode), [byNode])
   // 「자동 정렬」 직전·직후 YAML — 지금 YAML 이 직후와 같은 동안만 「실행 취소」를 보인다(다른 편집이 끼면 덮지 않게).
   const [undoLayout, setUndoLayout] = useState<{ before: string; after: string } | null>(null)
-  const placed = useMemo(() => placeNodes(graph, { showAsk }), [graph, showAsk])
-  const { positions, layout, view } = placed
-  // 화면에 그리는 노드는 보이는 것(view.nodes)뿐이다 — 접혀 숨은 질문 노드는 positions 에도 없다.
-  // width·height 를 배치 계산의 nodeSize 와 같게 주어 그려진 상자가 겹침 검사의 상자와 똑같게 한다.
-  // 질문 노드(layout.questionKeys)는 알약 크기 — 크기·손잡이 모두 같은 질문 여부로 잰다(WP-2184)
-  const derivedNodes: Node<FlowNodeData>[] = useMemo(() => view.nodes.map((n) => {
-    const question = layout.questionKeys.has(n.key)
-    const size = nodeSize(n, { question })
-    const roleName = n.role ? roleNames.get(n.role) ?? n.role : undefined
-    const problem = problemLevels.get(n.key)
-    return {
-      id: n.key,
-      type: 'workflow',
-      position: positions.get(n.key) ?? { x: 0, y: 0 },
-      width: size.width,
-      height: size.height,
-      handles: flowHandles(n, { question }),
-      data: {
-        node: n,
-        roleName,
-        askHost: !showAsk && view.askHosts.has(n.key),
-        commonRecovery: n.key === view.commonErrorTo,
-        problem,
-        question,
-      },
-      // 스크린리더용 한국어 이름(표시 이름, 담당) — React Flow 기본은 영어 안내라 직접 준다(WP-2052). 검사 결과가 있으면 끝에 붙인다(WP-2091)
-      ariaLabel: nodeAriaLabel(n, roleName, problem),
-      selected: n.key === selected,
-      // 가상 노드만 막고, 나머지는 undefined 로 두어 ReactFlow 의 nodesDraggable·nodesConnectable(readOnly)을 따르게 한다
-      // 질문 경로를 펼친 보기는 보기 전용 배치라 끌어 옮길 수 없다(끌면 접힘 배치 좌표를 덮어쓴다)
-      draggable: n.virtual || showAsk ? false : undefined,
-      connectable: n.virtual ? false : undefined,
-    }
-  }), [view, layout, positions, roleNames, selected, showAsk, problemLevels])
+  // 노드·선은 공용 캔버스 모듈이 graph 에서 만든다(실행 보기 캔버스와 같은 그림 — WP-2237)
+  const { nodes: derivedNodes, edges, positions, commonRecoveryName } = useFlowElements(graph, { showAsk, selected, problemLevels })
   // 드래그 중 노드가 커서를 따라오려면 ReactFlow 가 바뀐 좌표를 들고 있어야 한다(v12 의 제어 노드는 onNodesChange 가 적용해야 움직인다).
   // YAML 에서 만든 노드가 바뀌면 지역 상태를 다시 맞춘다 — 드래그가 끝나면 moveManyFromDrag 가 YAML 을 고쳐 같은 좌표로 수렴한다.
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<FlowNodeData>>(derivedNodes)
@@ -358,49 +251,6 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     const late = lateReveal.current
     if (height !== null && late && flow.getInternalNode(late.key)) applyReveal(late.key)
   })
-  // 간선은 배치 결과(평행 간선을 합치고 숨길 선을 뺀 것)를 그대로 쓴다. 배치 때 양 끝 자리를 실어 옮겼는지 판정하게 한다.
-  // 선 이름용 「노드 키 → 표시 이름」 맵(WP-2052)
-  const nodeNames = useMemo(() => new Map(graph.nodes.map((n) => [n.key, n.name ?? n.key])), [graph.nodes])
-  const edges: Edge<RoutedEdgeData>[] = useMemo(() => {
-    const shapeKeys = new Set(view.nodes.filter(isShapeNode).map((n) => n.key))
-    // 출발·도착 쌍마다 ask 가 아닌 선이 있는지 — 선마다 view.edges 를 훑지 않도록 미리 모은다
-    const pairKey = (from: string, to: string) => `${from}\u0000${to}`
-    const nonAskPairs = new Set(view.edges.filter((x) => x.kind !== 'ask').map((x) => pairKey(x.from, x.to)))
-    // 곡선이 피할 노드 상자 — 그리는 자리(positions)와 배치 크기(layout.sizes). 간선마다 양 끝 노드만 뺀다(WP-2184)
-    const boxes: KeyedCurveBox[] = []
-    for (const [key, { x, y }] of positions) {
-      const size = layout.sizes.get(key)
-      if (size) boxes.push({ key, x, y, width: size.width, height: size.height })
-    }
-    return layout.edges.map((e) => {
-      // 되돌림·점선·손잡이는 그린 자리로 한 번에 정한다(양 끝이 배치 자리를 벗어났으면 두 노드 가운데 y 로 가른다)
-      const { back, dashed, sourceHandle, targetHandle } = drawnEdge(e, positions, layout)
-      // 합친 묶음이 모두 질문 경로 선이면 접근 이름을 「(질문)」으로 읽는다 — 묶음에는 종류가 없어 원래 간선에서 본다
-      const askOnly = !nonAskPairs.has(pairKey(e.from, e.to))
-      const points = routedPoints(e, layout, shapeKeys)
-      // 돌아오는 질문 선은 배치가 라벨 자리를 비웠다(labelPos null) — 끌어 옮긴 대체 경로에서도 라벨을 그리지 않게 글자를 비운다
-      const label = e.question && e.labelPos === null ? '' : e.label
-      return {
-      id: e.id,
-      source: e.from,
-      target: e.to,
-      type: 'routed',
-      sourceHandle,
-      targetHandle,
-      // 스크린리더용 한국어 이름(출발 → 도착, WP-2052)
-      ariaLabel: edgeAriaLabel({ id: e.id, from: e.from, to: e.to, label: e.fullLabel, kind: askOnly ? 'ask' : 'outcome' }, nodeNames),
-      // 되돌림 선은 화살촉도 선과 같은 글자 강도 색으로 — 기본 화살촉(회색)이면 선과 따로 보인다(질문 선은 drawnEdge 가 back=false 로 준다)
-      markerEnd: back ? BACK_EDGE_MARKER : EDGE_MARKER,
-      data: {
-        label, fullLabel: e.fullLabel, points, path: edgeCurve(points, boxes, e.from, e.to, edgeTangent(e)), labelPos: e.labelPos, back, dashed, question: e.question,
-        fromAt: layout.positions.get(e.from), toAt: layout.positions.get(e.to),
-      },
-      }
-    })
-  }, [layout, view, nodeNames, positions])
-  const commonRecoveryName = view.commonErrorTo
-    ? (graph.nodes.find((n) => n.key === view.commonErrorTo)?.name ?? view.commonErrorTo)
-    : null
   const canUndoLayout = undoLayout !== null && undoLayout.before !== undoLayout.after && yaml === undoLayout.after
   // YAML 에 실제로 있는 노드의 키(가상 노드 제외)
   const realKeys = useMemo(() => new Set(graph.nodes.filter((n) => !n.virtual).map((n) => n.key)), [graph])

@@ -27,7 +27,6 @@ import {
   getWorkflowDraftGeneration, getWorkflowDraftSessions, subscribeWorkflowDraftSessions,
   updateWorkflowDraftSession, workflowDraftStorageKey,
 } from '@/lib/workflowDraftSessions'
-import { olderRunsNotice, olderVersionRuns } from '@/lib/workflowRuns'
 import {
   useWorkflow, useWorkflowVersion, useWorkflowVersions, workflowApi, type WorkflowDetail, workflowKeys, type WorkflowProblem,
 } from '@/lib/workflows'
@@ -38,9 +37,9 @@ import type { DrawerState, GraphProblems } from './drawerModel'
 import { addAskPath, parseWorkflowGraph } from './graphYaml'
 import { PublishDialog } from './PublishDialog'
 import { HEADER_NARROW_WIDTH, useNarrowWidth } from './useNarrowWidth'
+import { WorkflowCanvas } from './WorkflowCanvas'
 import { WorkflowEnableSwitch } from './WorkflowEnableSwitch'
 import { WorkflowGraphEditor } from './WorkflowGraphEditor'
-import { WorkflowGraphView } from './WorkflowGraphView'
 import { WorkflowProblemsBadge } from './WorkflowProblemsBadge'
 import { WorkflowProblemsPanel } from './WorkflowProblemsPanel'
 import { WorkflowRuns } from './WorkflowRuns'
@@ -87,7 +86,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
   // 고른 정의는 주소 `?workflow=` 에 둔다(이슈 카드 「자세히 ›」가 그 실행의 정의를 바로 열게). 없거나 모르는 값이면 첫 정의.
   const [workspaceParams, setWorkspaceParams] = useSearchParams()
   const selectedId = Number(workspaceParams.get('workflow')) || undefined
-  /** 정의를 바꾼다 — 이전 정의의 실행(run)·모아 보기(runsView)와 하위 보기(view)는 지운다 — 만들기·바꾸기 모두 편집기로 연다. */
+  /** 정의를 바꾼다 — 이전 정의의 실행(run)과 하위 보기(view)는 지운다 — 만들기·바꾸기 모두 편집기로 연다. */
   // 고르면 머리(선택 상자 포함)가 새 정의로 다시 그려지므로, 키보드 사용자의 초점이 사라지지 않게 새 선택 상자에 초점을 되돌린다.
   const refocusPicker = useRef(false)
   const selectWorkflow = useCallback((workflowId: number, refocus = false) => {
@@ -97,7 +96,6 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
       const params = new URLSearchParams(prev)
       params.set('workflow', String(workflowId))
       params.delete('run')
-      params.delete('runsView')
       params.delete('view')
       return params
     }, { replace: true })
@@ -142,7 +140,6 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
         const params = new URLSearchParams(prev)
         params.delete('workflow')
         params.delete('run')
-        params.delete('runsView')
         params.delete('view')
         return params
       }, { replace: true })
@@ -352,7 +349,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   reload: () => Promise<WorkflowDetail>
 }) {
   const { id, projectId, activeVersion } = detail
-  // 보기는 주소 `?view=` 에 묶는다(이슈 카드 「자세히 ›」가 바로 열 수 있게). 기본·모르는 값은 그래프. 바꿀 때는 replace 로 쓰고, 실행을 떠나면 run·runsView 를 지운다.
+  // 보기는 주소 `?view=` 에 묶는다(이슈 카드 「자세히 ›」가 바로 열 수 있게). 기본·모르는 값은 그래프. 바꿀 때는 replace 로 쓰고, 실행을 떠나면 run 을 지운다.
   const [searchParams, setSearchParams] = useSearchParams()
   const view = workflowViewFromParam(searchParams.get('view'))
   const setView = useCallback((next: string) => {
@@ -403,15 +400,10 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const checkingRunCount = activeVersionNo !== null && (versions.isFetching || versions.isError)
   const publishedYaml = activeVersionNo === null ? '' : published.data?.sourceYaml
     ?? (publishedByThisEditor ? publishedHere?.yaml : undefined)
-  // 모아 보기 그래프가 빼는 옛 버전 실행의 안내 — 머리글 수와 같은 versions 에서 만든다(WP-2044).
   // 그래프로 파싱되는 초안인지 — 파싱 오류면 그래프 보기에 서랍이 없어 배지가 열 곳이 없다(WP-2091)
   // YAML 은 한 번만 읽어 편집기에 내려 준다(편집기가 다시 파싱하지 않게)
   const parsedGraph = useMemo(() => parseWorkflowGraph(yaml), [yaml])
   const graphParsable = 'graph' in parsedGraph
-  const olderNotice = useMemo(
-    () => olderRunsNotice(olderVersionRuns(versions.data, activeVersionNo), activeVersionNo),
-    [versions.data, activeVersionNo],
-  )
   const unpostedChanges = useMemo(
     () => canManage && publishedYaml !== undefined ? countWorkflowYamlChanges(publishedYaml, yaml) : null,
     [canManage, publishedYaml, yaml],
@@ -883,13 +875,13 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
           <PublishedWorkflow mode="yaml" published={published} hasVersion={activeVersionNo !== null} editor={editorRef} />
         )}
       </TabsContent>
-      <TabsContent value="runs" className={`${PANE} space-y-3`}>
+      {/* 실행 보기는 세 칸이 칸마다 스크롤하므로(WP-2237) 패널 자체는 세로로 스크롤하지 않는다 — 감싸개가 남은 높이를 그대로 넘긴다. */}
+      <TabsContent value="runs" className="min-h-0 flex-1 overflow-hidden p-4">
         <h2 className="sr-only">실행</h2>
         {/* 진행 중 수는 목록 글자 탭(WorkflowRuns, byStatus)이 보인다. runningCount·runningFailed 는 versions 기반 폴백·실패 알림용. */}
-        <div className="@container/runs">
-        <WorkflowRuns workflowId={id} projectKey={project.key} activeVersionNo={activeVersionNo} canManage={canManage} canRecover={project.viewerIsMember} meId={user?.id ?? 0}
-          runningCount={running} runningFailed={running === null && versions.isError} onRetryRunning={() => void versions.refetch()}
-          olderNotice={olderNotice} />
+        <div className="@container/runs h-full min-h-0">
+          <WorkflowRuns workflowId={id} projectKey={project.key} activeVersionNo={activeVersionNo} canManage={canManage} canRecover={project.viewerIsMember} meId={user?.id ?? 0}
+            runningCount={running} runningFailed={running === null && versions.isError} onRetryRunning={() => void versions.refetch()} />
         </div>
       </TabsContent>
       <TabsContent value="versions" className={`${PANE} space-y-3`}>
@@ -965,7 +957,8 @@ function PublishedWorkflow({ published, hasVersion, mode, editor }: {
       게시 버전을 불러오지 못했습니다. <Button variant="link" size="sm" onClick={() => void published.refetch()}>다시 불러오기</Button>
     </p>
   )
-  if (mode === 'graph') return <div className="h-full overflow-auto rounded-md border"><WorkflowGraphView model={published.data.model} readOnly={true} /></div>
+  // 그래프는 편집기와 같은 읽기 전용 캔버스(WP-2237) — 캔버스는 부모 높이를 채우므로 최소 높이를 준다.
+  if (mode === 'graph') return <div className="h-full min-h-[24rem] rounded-md border"><WorkflowCanvas yaml={published.data.sourceYaml} ariaLabel="게시된 워크플로우 그래프" /></div>
   // 넓은 폭은 관리 화면 편집기와 같이 12rem 까지 줄 수 있게 한다(좁은 폭은 편집기 기본 최소 높이) — 두 보기의 최소 높이를 맞춘다.
   return <WorkflowYamlEditor className="@3xl:min-h-48" yaml={published.data.sourceYaml} textareaRef={editor} problems={NO_PROBLEMS} readOnly onChange={() => {}} />
 }

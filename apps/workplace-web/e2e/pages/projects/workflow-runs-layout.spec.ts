@@ -1,0 +1,237 @@
+// 워크플로우 실행 보기 세 칸 배치(WP-2237) — 넓은 폭 목록 | 그래프 | 이동 기록이 남은 높이를 채우고, 캔버스는 처음에 맞춤으로 열리며,
+// 좁은 폭은 목록 → 상세 → 「‹ 실행 목록」·뒤로 가기로 한 칸씩 오간다. 기하(높이·경계·상자 안)는 jsdom 이 잴 수 없어 E2E 로 본다.
+import type { Locator, Page } from '@playwright/test'
+
+import { createProject } from '../../factories/project.factory'
+import { expect, test } from '../../fixtures/auth.fixture'
+
+const runUser = { id: 3, username: 'kim', name: '김', kind: 'HUMAN' }
+const runNode = (key: string, type: string, extra: object = {}) => ({
+  key, type, use: [], requires: [], outputs: [], outcomes: [], conditions: [], ...extra,
+})
+const runOutcome = (key: string, to: string) => ({ key, to, requireComment: false })
+
+/** 실행 버전 모델 — start→dev(done→review, ask→dev_ask), review(merged→end, rework→dev). 아래 RUN_YAML 과 같은 그림이다. */
+function runModel() {
+  return {
+    schema: 'v1', roles: [], shared: [], start: [], layout: [],
+    nodes: [
+      runNode('start', 'start', { defaultTo: 'dev' }),
+      runNode('dev', 'human_task', { name: '개발', outcomes: [runOutcome('done', 'review'), runOutcome('ask', 'dev_ask')] }),
+      runNode('dev_ask', 'human_task', { returnTo: 'dev', outcomes: [runOutcome('answered', 'dev')] }),
+      runNode('review', 'human_task', { name: '리뷰', outcomes: [runOutcome('merged', 'end'), runOutcome('rework', 'dev')] }),
+      runNode('end', 'end'),
+    ],
+  }
+}
+
+/** 실행 버전 원문 — 캔버스가 이 YAML 을 그린다(실행이 걸린 버전 v2 의 sourceYaml). */
+const RUN_YAML = `schema: genia/workflow@1
+roles: {}
+nodes:
+  start: { type: start }
+  dev:
+    type: human_task
+    name: 개발
+    outcomes:
+      done: { to: review }
+      ask: { to: dev_ask }
+  dev_ask:
+    type: human_task
+    returnTo: dev
+    outcomes:
+      answered: { to: dev }
+  review:
+    type: human_task
+    name: 리뷰
+    outcomes:
+      merged: { to: end }
+      rework: { to: dev }
+  end: { type: end }
+start:
+  - { when: { label: go }, to: dev }
+`
+
+/** 노드 방문 한 줄 — 기본은 정상으로 떠난 방문. */
+const runVisit = (id: number, nodeKey: string, nodeName: string | null, extra: object = {}) => ({
+  id, nodeKey, nodeName, visitNo: 1, status: 'COMPLETED', assignees: [], workflowAssigned: [], outcome: null, outputs: null,
+  commentId: null, waitingReason: null, error: null, actor: null, enteredAt: '2026-11-20T01:00:00Z', leftAt: '2026-11-20T02:00:00Z', viaReturn: false, ...extra,
+})
+
+/** 실행 상세 응답 — 개발을 지나 리뷰에서 진행 중(RUNNING)인 실행. */
+function runDetailBody(runId: number) {
+  return {
+    run: {
+      runId, workflowId: 42, versionNo: 2, issueId: runId * 10, issueNumber: runId * 10, issueKey: 'WP-' + runId * 10, title: '로그인 개선 ' + runId,
+      status: 'RUNNING', revision: 3, currentNode: 'review', startedBy: runUser, startedAt: '2026-11-20T00:00:00Z', endedAt: null, context: {},
+    },
+    nodeRuns: [
+      runVisit(1, 'start', null, { outcome: 'go', actor: runUser, enteredAt: '2026-11-20T00:00:00Z', leftAt: '2026-11-20T00:00:01Z' }),
+      runVisit(2, 'dev', '개발', { outcome: 'done', actor: runUser, enteredAt: '2026-11-20T00:00:01Z', leftAt: '2026-11-20T01:00:00Z' }),
+      runVisit(3, 'review', '리뷰', { status: 'ACTIVE', assignees: [runUser], enteredAt: '2026-11-20T01:00:00Z', leftAt: null }),
+    ],
+    events: [],
+    model: runModel(),
+  }
+}
+
+/** 실행 보기가 부르는 프로젝트·정의·목록·건수·버전 목록·실행 상세·실행 버전(v2 원문)을 스텁한다. */
+async function mockRunsView(page: Page) {
+  await page.route('**/api/v1/projects/WP', (route) => route.fulfill({
+    json: createProject({ id: 7, key: 'WP', viewerRole: 'OWNER' }),
+  }))
+  await page.route('**/api/v1/projects/7/workflows', (route) => route.fulfill({
+    json: [{ id: 42, name: '작업 정리', enabled: true, activeVersionNo: 2, draftChanged: false, manualStart: true, assignedStart: true }],
+  }))
+  await page.route('**/api/v1/workflows/42', (route) => route.fulfill({
+    json: {
+      id: 42, projectId: 7, name: '작업 정리', enabled: true, activeVersion: { no: 2, createdAt: '2026-11-22T10:00:00Z', createdBy: null },
+      draftYaml: RUN_YAML, draftUpdatedAt: '2026-11-22T10:00:00Z', draftProblems: [],
+    },
+  }))
+  await page.route('**/api/v1/workflows/validate', (route) => route.fulfill({ json: { problems: [] } }))
+  const item = (runId: number) => ({
+    runId, issueId: runId * 10, issueNumber: runId * 10, issueKey: 'WP-' + runId * 10, title: '로그인 개선 ' + runId, status: 'RUNNING', currentNode: 'review',
+    currentNodeName: '리뷰', assignees: [runUser], enteredAt: new Date(Date.now() - 3600_000).toISOString(),
+    startedAt: '2026-11-20T00:00:00Z', versionNo: 2,
+  })
+  await page.route('**/api/v1/workflows/42/runs?*', (route) => route.fulfill({
+    json: { items: [item(1), item(2)], nextCursor: null },
+  }))
+  await page.route('**/api/v1/workflows/42/run-counts', (route) => route.fulfill({
+    json: { counts: { review: 2 }, byStatus: { RUNNING: 2, WAITING: 0, SUSPENDED: 0, COMPLETED: 0, CANCELED: 0 } },
+  }))
+  await page.route('**/api/v1/workflows/42/versions', (route) => route.fulfill({
+    json: [{ versionNo: 2, createdAt: '2026-11-22T10:00:00Z', createdBy: null, activeRuns: 2 }],
+  }))
+  await page.route('**/api/v1/workflows/42/versions/2', (route) => route.fulfill({
+    json: { versionNo: 2, sourceYaml: RUN_YAML, model: runModel() },
+  }))
+  await page.route('**/api/v1/workflow-runs/*', (route) => route.fulfill({
+    json: runDetailBody(Number(new URL(route.request().url()).pathname.split('/').pop())),
+  }))
+}
+
+/** 탭 패널의 안쪽 여백(p-4 = 16px) — 실행 보기 영역의 바닥이 패널 바닥에서 이만큼 위에 있어야 남은 높이를 다 채운 것이다 */
+const TAB_PANEL_PADDING = 16
+
+/** 상자 높이·위치가 기대값과 ±2px 안에서 맞을 때까지 기다린다(레이아웃·폰트가 자리 잡는 동안). */
+async function expectSpan(target: Locator, top: number, height: number) {
+  await expect.poll(async () => {
+    const box = await target.boundingBox()
+    return box ? Math.abs(box.y - top) <= 2 && Math.abs(box.height - height) <= 2 : false
+  }).toBe(true)
+}
+
+test('workflowRuns_wide_threePanesFillHeight_bordersTopToBottom', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockRunsView(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow?view=runs&run=1')
+  const list = page.getByTestId('runs-list-pane')
+  const detail = page.getByTestId('run-detail')
+  const moves = page.getByRole('region', { name: '이동 기록' })
+  await expect(detail).toBeVisible()
+  await expect(moves).toBeVisible()
+  await expect(list.getByRole('button', { name: /로그인 개선 1/ })).toBeVisible()
+  await expect(page.getByTestId('workflow-canvas')).toBeVisible()
+
+  // 실행 보기 영역 = 세 칸을 담은 grid. 영역은 탭 패널(p-4) 바닥까지 남은 높이를 채운다.
+  const area = page.getByTestId('runs-grid')
+  const areaBox = (await area.boundingBox())!
+  const panel = (await page.getByRole('tabpanel').boundingBox())!
+  expect(Math.abs(areaBox.y + areaBox.height - (panel.y + panel.height - TAB_PANEL_PADDING))).toBeLessThanOrEqual(2)
+  expect(areaBox.height).toBeGreaterThan(500)
+
+  // 세 칸 모두 영역 높이를 위아래로 채운다(±2px) — 내용 길이에 따라 칸이 짧아지면 경계선이 중간에서 끊긴다.
+  for (const pane of [list, detail, moves]) await expectSpan(pane, areaBox.y, areaBox.height)
+
+  // 왼쪽 → 가운데 → 오른쪽 순서로 나란히 놓인다
+  const [listBox, detailBox, movesBox] = await Promise.all([list.boundingBox(), detail.boundingBox(), moves.boundingBox()])
+  expect(listBox!.x + listBox!.width).toBeLessThanOrEqual(detailBox!.x + 1)
+  expect(detailBox!.x + detailBox!.width).toBeLessThanOrEqual(movesBox!.x + 1)
+  expect(Math.abs(listBox!.width - 300)).toBeLessThanOrEqual(2)
+  expect(Math.abs(movesBox!.width - 260)).toBeLessThanOrEqual(2)
+
+  // 칸 사이 경계 — 가운데·오른쪽 칸의 왼쪽 테두리가 실선으로 있고, 칸이 영역 높이를 채우므로 위에서 아래까지 이어진다.
+  for (const pane of [detail, moves]) {
+    const border = await pane.evaluate((node) => {
+      const style = getComputedStyle(node)
+      return { width: parseFloat(style.borderLeftWidth), style: style.borderLeftStyle }
+    })
+    expect(border.width).toBeGreaterThanOrEqual(1)
+    expect(border.style).toBe('solid')
+  }
+})
+
+test('workflowRuns_canvas_fitsAllNodesOnOpen', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockRunsView(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow?view=runs&run=1')
+  const canvas = page.getByTestId('workflow-canvas')
+  const nodes = canvas.locator('.react-flow__node')
+  // 질문 노드(dev_ask)는 기본으로 숨기므로 보이는 노드는 시작·개발·리뷰·끝 넷 이상이다
+  await expect.poll(() => nodes.count()).toBeGreaterThanOrEqual(4)
+
+  // 처음 맞춤이 끝나면 모든 노드 상자가 캔버스 상자 안에 든다 — 맞춤 전 기본 시야면 일부가 밖으로 잘린다.
+  await expect.poll(async () => {
+    const frame = await canvas.boundingBox()
+    if (!frame) return false
+    const boxes = await nodes.evaluateAll((els) => els.map((el) => {
+      const r = el.getBoundingClientRect()
+      return { x: r.x, y: r.y, width: r.width, height: r.height }
+    }))
+    return boxes.length >= 4 && boxes.every((b) => b.width > 0
+      && b.x >= frame.x - 1 && b.y >= frame.y - 1
+      && b.x + b.width <= frame.x + frame.width + 1 && b.y + b.height <= frame.y + frame.height + 1)
+  }).toBe(true)
+})
+
+// 도형(시작·끝·분기)의 바깥 상자 폭은 이름 길이에 딱 맞다(nodeSize) — ✓·머문 시간이 같은 줄에서 폭을 차지하면 이름이 0폭(…)으로 잘린다.
+// 지나온 시작 노드의 이름 글자가 보이고 잘리지 않는지 본다(✓·머문 시간은 흐름 밖에 얹는다).
+test('workflowRuns_canvas_passedShapeNameNotClipped', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockRunsView(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow?view=runs&run=1')
+  const start = page.getByTestId('workflow-canvas').locator('.react-flow__node[data-id="start"]')
+  await expect(start.locator('[data-paint="passed"]')).toBeVisible()
+  await expect(start.getByRole('img', { name: '지나온 노드' })).toBeVisible()
+  const name = start.locator('span.truncate', { hasText: 'start' })
+  await expect(name).toBeVisible()
+  const size = await name.evaluate((el) => ({ client: el.clientWidth, scroll: el.scrollWidth }))
+  expect(size.client).toBeGreaterThan(10)
+  expect(size.scroll).toBeLessThanOrEqual(size.client + 1)
+})
+
+test('workflowRuns_narrow_listThenDetail_backButtonAndHistoryBack', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockRunsView(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/projects/WP/workflow?view=runs')
+  const list = page.getByTestId('runs-list-pane')
+  const detail = page.getByTestId('run-detail')
+  const row = list.getByRole('button', { name: /로그인 개선 1/ })
+
+  // 고르기 전에는 목록만 — 상세 자리 안내도 숨는다
+  await expect(row).toBeVisible()
+  await expect(detail).toHaveCount(0)
+  await expect(page.getByText('실행을 고르면 여기에 상세가 보입니다.')).toBeHidden()
+
+  // 줄을 누르면 목록을 숨기고 상세만 — 캔버스는 고정 높이 360px
+  await row.click()
+  await expect(detail).toBeVisible()
+  await expect(list).toBeHidden()
+  const frame = page.getByTestId('workflow-canvas').locator('..')
+  await expect.poll(async () => Math.abs(((await frame.boundingBox())?.height ?? 0) - 360)).toBeLessThanOrEqual(2)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+
+  // 「‹ 실행 목록」으로 목록에 돌아간다
+  await page.getByRole('button', { name: '‹ 실행 목록' }).click()
+  await expect(row).toBeVisible()
+  await expect(detail).toHaveCount(0)
+
+  // 다시 고른 뒤 브라우저 뒤로 가기로도 목록에 돌아간다(선택은 주소 ?run= 에 push)
+  await row.click()
+  await expect(detail).toBeVisible()
+  await page.goBack()
+  await expect(row).toBeVisible()
+  await expect(detail).toHaveCount(0)
+})

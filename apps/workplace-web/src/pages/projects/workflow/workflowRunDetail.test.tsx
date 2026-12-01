@@ -1,7 +1,8 @@
 // 워크플로우 실행 상세 — 그래프 칠하기·머리, 사람 차례 배너, 조치 창, 이동 기록(WP-1991).
+// 그래프는 실행 버전 원문(versions/<run.versionNo>)을 공용 읽기 전용 캔버스로 그리고, 이동 기록은 상세 밖 형제 칸이다(WP-2237).
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { mkAskModel, mkModel } from '@/test/kits/projects/workflowRunFixtures'
 import { renderScreen } from '@/test/renderScreen'
@@ -9,6 +10,64 @@ import { renderScreen } from '@/test/renderScreen'
 import { WorkflowRunDetail } from './WorkflowRunDetail'
 
 const base = '/api/v1'
+
+// jsdom 에는 ReactFlow 가 쓰는 DOMMatrixReadOnly 가 없다 — 캔버스 테스트와 같은 최소 스텁
+beforeAll(() => {
+  vi.stubGlobal('DOMMatrixReadOnly', class { m22 = 1 })
+})
+
+/** mkModel 과 같은 모양의 실행 버전 원문 — 시작 → a(작성) → b(검토) → end */
+const RUN_YAML = `schema: genia/workflow@1
+roles: {}
+nodes:
+  start: { type: start }
+  a:
+    type: agent_task
+    name: 작성
+    outcomes:
+      done: { to: b }
+  b:
+    type: human_task
+    name: 검토
+    outcomes:
+      ok: { to: end }
+  end: { type: end }
+start:
+  - { when: { label: go }, to: a }
+`
+
+/** mkAskModel 과 같은 모양 — work(작업) → ask → work_ask(질문 답변, returnTo work) → answered → work */
+const ASK_YAML = `schema: genia/workflow@1
+roles: {}
+nodes:
+  start: { type: start }
+  work:
+    type: agent_task
+    name: 작업
+    outcomes:
+      ask: { to: work_ask }
+      done: { to: end }
+  work_ask:
+    type: human_task
+    name: 질문 답변
+    returnTo: work
+    outcomes:
+      answered: { to: work }
+  end: { type: end }
+start:
+  - { when: { label: go }, to: work }
+`
+
+/** 실행 버전 원문 조회 — 요청한 버전 번호를 모은다. fail 이면 500. */
+function versionHandler(seen: string[] = [], fail: () => boolean = () => false, yaml = RUN_YAML) {
+  return http.get(base + '/workflows/42/versions/:no', ({ params }) => {
+    seen.push(String(params.no))
+    return fail() ? new HttpResponse(null, { status: 500 }) : HttpResponse.json({ versionNo: Number(params.no), sourceYaml: yaml, model: mkModel() })
+  })
+}
+
+const flowNode = (key: string) => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${key}"]`)
+const paintOf = (key: string) => flowNode(key)?.querySelector('[data-paint]')?.getAttribute('data-paint') ?? null
 const kim = { id: 3, username: 'kim', name: '김', kind: 'HUMAN' as const }
 const park = { id: 4, username: 'park', name: '박', kind: 'HUMAN' as const }
 const lee = { id: 5, username: 'lee', name: '이', kind: 'HUMAN' as const }
@@ -40,20 +99,22 @@ const issueView = (revision = 3) => ({
   path: [], remainingNodeKeys: [], context: {},
 })
 
-function setup(body: object | (() => object), opts: { canManage?: boolean; canRecover?: boolean; meId?: number } = {}) {
+function setup(body: object | (() => object), opts: { canManage?: boolean; canRecover?: boolean; meId?: number; versionFails?: () => boolean; onBack?: () => void; yaml?: string } = {}) {
   const gets = { detail: 0 }
+  const versions: string[] = []
   const posts: { url: string; body: Record<string, unknown> }[] = []
   const view = body
-  const r = renderScreen(<WorkflowRunDetail runId={7} workflowId={42} projectKey="WP" canManage={opts.canManage ?? false} canRecover={opts.canRecover ?? true} meId={opts.meId ?? 1} />, {
+  const r = renderScreen(<WorkflowRunDetail runId={7} workflowId={42} projectKey="WP" canManage={opts.canManage ?? false} canRecover={opts.canRecover ?? true} meId={opts.meId ?? 1} onBack={opts.onBack ?? (() => {})} />, {
     path: '/projects/WP/workflow?view=runs&run=7',
     handlers: [
+      versionHandler(versions, opts.versionFails, opts.yaml),
       http.get(base + '/workflow-runs/7', () => { gets.detail += 1; return HttpResponse.json(typeof view === 'function' ? (view as () => object)() : view) }),
       http.get(base + '/issues/70/workflow', () => HttpResponse.json(issueView())),
       http.post(base + '/issues/70/workflow/move', async ({ request }) => { posts.push({ url: 'move', body: (await request.json()) as Record<string, unknown> }); return HttpResponse.json(issueView(4)) }),
       http.post(base + '/issues/70/workflow/recover', async ({ request }) => { posts.push({ url: 'recover', body: (await request.json()) as Record<string, unknown> }); return HttpResponse.json(issueView(4)) }),
     ],
   })
-  return { ...r, gets, posts }
+  return { ...r, gets, posts, versions }
 }
 
 describe('실행 상세', () => {
@@ -62,10 +123,56 @@ describe('실행 상세', () => {
     expect(await screen.findByText(/실행 #7 · v2/)).toBeVisible()
     expect(screen.getByText(/김 시작/)).toBeVisible()
     expect(screen.getByRole('link', { name: '이슈 열기 ›' })).toHaveAttribute('href', '/projects/WP/issues/70')
-    const paint = (key: string) => document.querySelector(`[data-node-key="${key}"]`)!.getAttribute('data-paint')
-    expect(paint('a')).toBe('passed')
-    expect(paint('b')).toBe('current')
-    expect(paint('end')).toBe('unvisited')
+    await waitFor(() => expect(paintOf('a')).toBe('passed'))
+    expect(paintOf('b')).toBe('current')
+    expect(paintOf('end')).toBe('unvisited')
+  })
+
+  // WP-2237: 그래프 원문은 게시 버전이 아니라 실행 버전(run.versionNo)에서 읽고, 실제로 지나간 선(a→b)만 칠한다.
+  it('runDetail_graphFromRunVersion_paintsAndTraversedEdges', async () => {
+    const { versions } = setup(detail('WAITING', {}, { versionNo: 1 }))
+    expect(await screen.findByTestId('workflow-canvas')).toBeInTheDocument()
+    expect(versions).toEqual(['1'])
+    await waitFor(() => expect(paintOf('b')).toBe('current'))
+    expect(paintOf('a')).toBe('passed')
+    await waitFor(() => expect(document.querySelectorAll('[data-traversed="true"]')).toHaveLength(1))
+    const id = document.querySelector('[data-traversed="true"]')!.closest('.react-flow__edge')!.getAttribute('data-id')
+    expect(id?.startsWith('a->b')).toBe(true)
+  })
+
+  it('runDetail_versionLoadFails_showsErrorAndRetries', async () => {
+    let fail = true
+    const { user, versions } = setup(detail('WAITING'), { versionFails: () => fail })
+    expect(await screen.findByText(/실행 버전을 불러오지 못했습니다\./, undefined, { timeout: 10000 })).toBeVisible()
+    expect(screen.queryByTestId('workflow-canvas')).not.toBeInTheDocument()
+    const before = versions.length
+    fail = false
+    await user.click(screen.getByRole('button', { name: '다시 불러오기' }))
+    await waitFor(() => expect(versions.length).toBeGreaterThan(before))
+    expect(await screen.findByTestId('workflow-canvas')).toBeInTheDocument()
+    expect(screen.queryByText(/실행 버전을 불러오지 못했습니다/)).not.toBeInTheDocument()
+  })
+
+  // 세 칸 보기: 이동 기록은 상세(가운데 칸) 밖의 형제 칸이다.
+  it('runDetail_moveLogIsSiblingOfDetail', async () => {
+    setup(detail('WAITING'))
+    const center = await screen.findByTestId('run-detail')
+    const moves = screen.getByTestId('run-moves')
+    expect(moves).toHaveAccessibleName('이동 기록')
+    expect(center.contains(moves)).toBe(false)
+    expect(moves.parentElement).toBe(center.parentElement)
+  })
+
+  // 좁은 폭의 「‹ 실행 목록」 — 가운데 머리 맨 앞, 넓은 폭에서는 숨는다. 누르면 onBack.
+  it('runDetail_backToListButton', async () => {
+    const onBack = vi.fn()
+    const { user } = setup(detail('WAITING'), { onBack })
+    const center = await screen.findByTestId('run-detail')
+    const back = within(center).getByRole('button', { name: '‹ 실행 목록' })
+    expect(back).toHaveClass('@3xl/runs:hidden')
+    expect(center.firstElementChild!.firstElementChild).toBe(back)
+    await user.click(back)
+    expect(onBack).toHaveBeenCalledTimes(1)
   })
 
   // 사람 차례(WAITING) 상태 글자가 warning 색을 갖는지 본다 — 색 매핑이 빠지면 목록·상세에서 상태가 눈에 안 띈다.
@@ -89,9 +196,10 @@ describe('실행 상세', () => {
   // WP-2055 리뷰 후속: 넘긴 뒤 다음 단계가 남의 차례라 배너가 물러나면 초점이 body 가 아니라 실행 제목으로 간다.
   it('waitingBanner_movedAway_focusesRunHeading', async () => {
     let moved = false
-    const r = renderScreen(<WorkflowRunDetail runId={7} workflowId={42} projectKey="WP" canManage={false} canRecover meId={4} />, {
+    const r = renderScreen(<WorkflowRunDetail runId={7} workflowId={42} projectKey="WP" canManage={false} canRecover meId={4} onBack={() => {}} />, {
       path: '/projects/WP/workflow?view=runs&run=7',
       handlers: [
+        versionHandler(),
         // 넘긴 뒤에는 담당이 이(5)로 바뀐 상세·보기를 돌려준다.
         http.get(base + '/workflow-runs/7', () => HttpResponse.json(moved ? detail('WAITING', { assignees: [lee] }, { revision: 4 }) : detail('WAITING'))),
         http.get(base + '/issues/70/workflow', () =>
@@ -299,9 +407,10 @@ describe('실행 상세', () => {
       model: mkAskModel(),
     }
     d.nodeRuns = [visit(1, 'work', '작업', { actor: kim, outcome: 'ask' }), d.nodeRuns[1]]
-    setup(d)
+    setup(d, { yaml: ASK_YAML })
     await screen.findByRole('heading', { level: 2 })
-    expect(document.querySelector('[data-node-key="work_ask"][data-paint="current"]')).toBeNull()
+    await waitFor(() => expect(paintOf('work')).not.toBeNull())
+    expect(document.querySelector('[data-paint="current"]')).toBeNull()
   })
 
   // WP-2157 리뷰: 첫 방문이 start 가 아니면 「워크플로우 시작」으로 합치지 않고 그 노드 이름을 보인다.
@@ -342,7 +451,7 @@ describe('실행 상세', () => {
   })
 
   it('runOfAnotherWorkflow_showsNoticeInsteadOfDetail', async () => {
-    renderScreen(<WorkflowRunDetail runId={7} workflowId={99} projectKey="WP" canManage={false} canRecover meId={1} />, {
+    renderScreen(<WorkflowRunDetail runId={7} workflowId={99} projectKey="WP" canManage={false} canRecover meId={1} onBack={() => {}} />, {
       handlers: [http.get(base + '/workflow-runs/7', () => HttpResponse.json(detail('WAITING')))],
     })
     expect(await screen.findByText('이 실행은 다른 워크플로우의 실행입니다')).toBeVisible()
@@ -350,7 +459,7 @@ describe('실행 상세', () => {
   })
 
   it('runDetail_404_showsNotFound', async () => {
-    renderScreen(<WorkflowRunDetail runId={7} workflowId={42} projectKey="WP" canManage={false} canRecover meId={1} />, {
+    renderScreen(<WorkflowRunDetail runId={7} workflowId={42} projectKey="WP" canManage={false} canRecover meId={1} onBack={() => {}} />, {
       handlers: [http.get(base + '/workflow-runs/7', () => HttpResponse.json({ code: 'NOT_FOUND', message: 'x' }, { status: 404 }))],
     })
     expect(await screen.findByText('실행을 찾을 수 없습니다')).toBeVisible()
