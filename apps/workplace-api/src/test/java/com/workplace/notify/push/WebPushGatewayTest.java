@@ -14,6 +14,7 @@ import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -120,6 +121,53 @@ class WebPushGatewayTest {
     PushGateway.Result r = gw.deliver("not a url", new byte[] {1}, Map.of());
 
     assertThat(r.status()).isEqualTo(-1);
+  }
+
+  /**
+   * WP-2227 회귀 — 실제(운영) 생성자로 만든 클라이언트가 암호화 본문(byte[], application/octet-stream)을 그대로 보내야 한다. 공통
+   * 빌더(OutboundJson)에서 기본 변환기가 빠지면 요청 전에 "No HttpMessageConverter" 로 -1 이 되는데,
+   * MockRestServiceServer 기반 테스트는 다른 빌더를 써서 이를 잡지 못했다. 그래서 로컬 HTTP 서버로 실제 발송하고 받은 바이트·헤더까지 확인한다.
+   */
+  @Test
+  void deliver_realClient_sendsOctetStreamBody() throws IOException {
+    HttpServer server =
+        HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    AtomicReference<byte[]> received = new AtomicReference<>();
+    AtomicReference<String> contentType = new AtomicReference<>();
+    server.createContext(
+        "/sub",
+        ex -> {
+          received.set(ex.getRequestBody().readAllBytes());
+          contentType.set(ex.getRequestHeaders().getFirst("Content-Type"));
+          ex.sendResponseHeaders(201, -1);
+          ex.close();
+        });
+    server.start();
+    try {
+      WebPushGateway real =
+          new WebPushGateway(
+              new PushProperties(true, true, null, Duration.ofSeconds(2), null, null),
+              // 운영 설정(spring.http.clients.imperative.factory=jdk)과 같은 구현
+              org.springframework.boot.http.client.ClientHttpRequestFactoryBuilder.jdk());
+      String ep = "http://127.0.0.1:" + server.getAddress().getPort() + "/sub";
+      byte[] body = {1, 2, 3, (byte) 0xff};
+
+      // PushSender 가 실제로 붙이는 헤더 조합 그대로
+      PushGateway.Result r =
+          real.deliver(
+              ep,
+              body,
+              Map.of(
+                  "TTL", "60",
+                  "Content-Encoding", "aes128gcm",
+                  "Content-Type", "application/octet-stream"));
+
+      assertThat(r).isEqualTo(PushGateway.Result.of(201));
+      assertThat(received.get()).isEqualTo(body);
+      assertThat(contentType.get()).isEqualTo("application/octet-stream");
+    } finally {
+      server.stop(0);
+    }
   }
 
   /**

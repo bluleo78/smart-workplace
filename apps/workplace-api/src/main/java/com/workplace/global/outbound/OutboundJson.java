@@ -42,11 +42,17 @@ public final class OutboundJson {
    * Jackson 2 기본값의 Jackson 3 JSON 변환기가 이미 지정된 새 RestClient 빌더 — 정적 아웃바운드 클라이언트는 {@code
    * RestClient.builder()} 대신 이것으로 시작한다(고정이 생성 시점에 보장된다. {@code InternalHttpArchTest} 가 직접 호출을 막는다).
    * 나머지 변환기는 기본값 유지.
+   *
+   * <p>{@code registerDefaults()} 를 반드시 부른다 — {@code configureMessageConverters} 의 빌더는 기본
+   * 변환기(byte[]·문자열 등)를 스스로 등록하지 않아, 빠지면 JSON 변환기 하나만 남는다. 그러면 웹 푸시의 암호화 본문(byte[], octet-stream)을 쓸
+   * 변환기가 없어 모든 발송이 요청 전에 실패했다(WP-2227).
    */
   public static RestClient.Builder restClientBuilder() {
     return RestClient.builder()
         .configureMessageConverters(
             converters ->
-                converters.withJsonConverter(new JacksonJsonHttpMessageConverter(MAPPER)));
+                converters
+                    .registerDefaults()
+                    .withJsonConverter(new JacksonJsonHttpMessageConverter(MAPPER)));
   }
 }
