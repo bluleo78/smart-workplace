@@ -163,7 +163,7 @@ test('공백뿐인 메모는 - 를 보인다', async () => {
   expect((await valueOf('메모')).textContent).toBe('-')
 })
 
-test('메모 앞의 빈 줄은 그리지 않는다', async () => {
-  setupExternal('\n\n줄1\n줄2')
-  expect((await valueOf('메모')).textContent).toBe('줄1\n줄2')
+test('메모 앞의 빈 줄은 그리지 않고 첫 줄 들여쓰기는 남긴다', async () => {
+  setupExternal('\n\n  줄1\n줄2')
+  expect((await valueOf('메모')).textContent).toBe('  줄1\n줄2')
 })
