@@ -1,7 +1,7 @@
 // 묶음 전송기(WP-1828) — 버퍼·묶음 크기·주기·상한·실패 격리·동시 flush.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AiRunReporter } from './reporter.js';
+import { AiRunReporter, formatRunIds } from './reporter.js';
 import type { AiRunRecord } from './types.js';
 
 /** 테스트용 레코드 — runId 로 구분한다. */
@@ -126,6 +126,43 @@ describe('AiRunReporter', () => {
     expect(r.size).toBe(0);
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0][0]).toContain('run_id: r-1');
+  });
+
+  /** 타임아웃 오류 흉내 — axios 가 응답 없이 10초 기다린 뒤 내는 오류. */
+  function timeoutError(code: string): Error {
+    return Object.assign(httpError(undefined, 'timeout of 10000ms exceeded'), { code });
+  }
+
+  // 코드·종료 여부별 기대 전송 횟수 — 평상시 타임아웃은 재시도(2회), 종료 중 타임아웃은 바로 버림(1회), 종료 중 5xx 는 재시도(2회).
+  it.each([
+    ['ECONNABORTED', false, 2],
+    ['ETIMEDOUT', false, 2],
+    ['ECONNABORTED', true, 1],
+    ['ETIMEDOUT', true, 1],
+    ['HTTP503', true, 2],
+  ] as const)('오류 %s, 종료 중=%s 이면 send 를 %i번 부른다 (WP-2235 리뷰 후속)', async (code, shuttingDown, calls) => {
+    const log = vi.fn();
+    const err = code === 'HTTP503' ? httpError(503, 'unavailable') : timeoutError(code);
+    const send = vi.fn().mockRejectedValueOnce(err).mockResolvedValue({});
+    if (calls === 1) send.mockRejectedValue(err); // 재시도하지 않는 경우 — 호출이 늘면 실패하도록 계속 거부
+    const r = new AiRunReporter({ send, log });
+    r.enqueue(rec(1));
+    if (shuttingDown) r.beginShutdown();
+    const p = r.flush();
+    await vi.advanceTimersByTimeAsync(500);
+    await p;
+    expect(send).toHaveBeenCalledTimes(calls);
+    expect(log).toHaveBeenCalledTimes(calls === 1 ? 1 : 0);
+    if (calls === 1) expect(log.mock.calls[0][0]).toContain('run_id: r-1');
+  });
+
+  it('formatRunIds 는 50개까지만 적고 나머지는 「외 n건」으로 줄인다', () => {
+    const ids = Array.from({ length: 53 }, (_, i) => `r-${i}`);
+    const s = formatRunIds(ids);
+    expect(s).toContain('r-49');
+    expect(s).not.toContain('r-50');
+    expect(s.endsWith(' 외 3건')).toBe(true);
+    expect(formatRunIds(['a', 'b'])).toBe('a, b');
   });
 
   it.each([500, 502, 503, 429, undefined])('HTTP 상태 %s 는 일시 오류로 보고 한 번 재시도한다 (WP-2235)', async (status) => {

@@ -7,7 +7,7 @@ import dotenv from 'dotenv';
 import { createWorkplaceApiClient } from './clients/workplace-api.js';
 import { closeAllServers } from './agent/opencode-server-pool.js';
 import { DEFAULT_PORT } from './constants.js';
-import { AiRunReporter } from './ai-run/reporter.js';
+import { AiRunReporter, formatRunIds } from './ai-run/reporter.js';
 import { closeOpenAiRunScopes } from './ai-run/scope.js';
 import { gracefulShutdown } from './graceful-shutdown.js';
 import { internalAuth } from './middleware/internal-auth.js';
@@ -112,6 +112,8 @@ function shutdown(signal: string) {
     // 진행 중 실행이 끝난 뒤에 opencode 서버(및 그 stdio MCP 자식 프로세스)를 정리 — 안 하면 좀비 프로세스로 남는다.
     // 먼저 닫으면 실행 중이던 에이전트가 끊긴다.
     cleanup: async () => {
+      // WP-2235: 종료 중에는 요청 타임아웃(10초)을 재시도하지 않는다 — flush 상한(5초)보다 길다.
+      aiRunReporter.beginShutdown();
       // WP-1828: 남은 기록을 최대 5초 안에 비운 뒤 서버를 정리 — 전송이 느려도 종료를 막지 않는다.
       let timer: NodeJS.Timeout | undefined;
       const limit = new Promise<void>((resolve) => {
@@ -128,7 +130,7 @@ function shutdown(signal: string) {
       console.warn(
         closed.length === 0
           ? '[ai-agent] 종료 대기 상한 — 열린 처리 기록 없음'
-          : `[ai-agent] 종료 대기 상한 — 처리 기록 ${closed.length}건을 shutdown 으로 닫음: ${closed.map((c) => `${c.runId}(${c.kind})`).join(', ')}`,
+          : `[ai-agent] 종료 대기 상한 — 처리 기록 ${closed.length}건을 shutdown 으로 닫음: ${formatRunIds(closed.map((c) => `${c.runId}(${c.kind})`))}`,
       );
     },
     exit: (code) => process.exit(code),

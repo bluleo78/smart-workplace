@@ -90,6 +90,18 @@ export function errorMessage(e: unknown): string {
 const openScopes = new Set<AiRunScope>();
 
 /**
+ * 종료 중 표지 (WP-2235 리뷰 후속). closeOpenAiRunScopes 가 불리면 켜지고 사유·상세를 기억한다.
+ * 상한 시점에 아직 러너를 시작하지 않았던 처리(자격 조회·첨부 내려받기 중)가 그 뒤에 처음 러너를 시작해 RUNNING 으로 남지 않게,
+ * 표지가 켜진 뒤 처음 시작하는 범위는 같은 사유로 바로 닫는다.
+ */
+let shutdownMark: { reason: string; detail: string } | null = null;
+
+/** 테스트 전용 — 모듈 전역 종료 표지를 되돌린다. */
+export function resetAiRunShutdownForTest(): void {
+  shutdownMark = null;
+}
+
+/**
  * AI 처리 한 건(요청·이벤트 하나)의 범위 (WP-1828).
  * 러너 호출을 모아 토큰 합·모델·실패 여부를 쌓고, 첫 러너 시작 때 RUNNING,
  * close 때 최종 상태를 sink 로 넘긴다. 러너를 한 번도 부르지 않았으면 아무것도 넣지 않는다.
@@ -167,6 +179,13 @@ export class AiRunScope {
     this.started = true;
     openScopes.add(this); // WP-2235: RUNNING 을 냈으니 종료 때 닫을 대상
     swallowRecording('RUNNING 기록', () => this.emit(this.build('RUNNING', null, null, null)));
+    // WP-2235 리뷰 후속: 종료 중에 늦게 시작한 처리는 RUNNING 을 낸 즉시 shutdown 으로 닫아 FAILED 로 남긴다.
+    if (shutdownMark) {
+      const { reason, detail } = shutdownMark;
+      // 처리 이력의 FAILED(shutdown) 줄과 운영 로그를 맞출 수 있게 남긴다.
+      console.warn(`[ai-agent] 종료 표지 뒤 늦게 시작한 처리 기록을 shutdown 으로 닫음: ${this.runId}(${this.ctx.kind})`);
+      swallowRecording('종료 중 범위 닫기', () => this.close({ ok: false, reason, detail }));
+    }
     return startSeq;
   }
 
@@ -303,6 +322,7 @@ export class AiRunScope {
  * 종료 대기 상한을 넘겨 실행이 끊길 때 RUNNING 기록이 남지 않게 하려는 것이다. 한 범위가 실패해도 나머지를 닫고, 오류는 던지지 않는다.
  */
 export function closeOpenAiRunScopes(reason: string, detail: string): Array<{ runId: string; kind: string }> {
+  shutdownMark = { reason, detail }; // 이후 처음 시작하는 범위도 같은 사유로 닫는다
   const closed: Array<{ runId: string; kind: string }> = [];
   for (const scope of [...openScopes]) {
     const info = { runId: scope.runId, kind: scope.kind };
