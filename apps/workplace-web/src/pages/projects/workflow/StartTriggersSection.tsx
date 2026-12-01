@@ -69,6 +69,9 @@ function TriggerRow({ trigger, graph, types, labels, statuses, members, projectK
   }
   const roleName = (key: string) => graph.roles.find((r) => r.key === key)?.name ?? key
   const summary = triggerSummary(shown, roleName)
+  // 일정은 만들 이슈의 유형이 필수라 바꿀 때 프로젝트 첫 유형으로 채운다 — 유형 목록이 아직 오지 않았으면 유형 없이 바뀌어 저장되므로
+  // 목록이 올 때까지 「일정」을 고를 수 없게 둔다(WP-2185 리뷰 후속). 이미 일정인 줄은 그대로 보인다.
+  const kindOptions = KIND_OPTIONS.map((o) => (o.value === 'schedule' && types.length === 0 && trigger.kind !== 'schedule' ? { ...o, disabled: true } : o))
   const patchFilter = (key: 'role' | 'type' | 'label' | 'status') => (value: string) => onChange({ [key]: value === '' ? null : value })
   const filterSelect = (key: 'role' | 'type' | 'label' | 'status', label: string, options: NameOption[], value: string | undefined, all: boolean) => (
     <LabeledSelect
@@ -97,7 +100,7 @@ function TriggerRow({ trigger, graph, types, labels, statuses, members, projectK
           id={id + '-kind'}
           label="트리거"
           value={trigger.kind}
-          options={KIND_OPTIONS}
+          options={kindOptions}
           fallbackLabel={trigger.kind}
           disabled={readOnly}
           onChange={(kind) => onChange({ kind: kind as TriggerKind })}

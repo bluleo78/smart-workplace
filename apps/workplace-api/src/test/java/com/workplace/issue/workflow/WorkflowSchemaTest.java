@@ -81,7 +81,8 @@ class WorkflowSchemaTest {
     assertThat(section4)
         .contains("issueType")
         .contains("triggers")
-        .contains("{kind, role?, type?, label?, status?}");
+        // 일정 트리거(WP-2185)의 schedule 칸도 꼴에 적는다.
+        .contains("{kind, role?, type?, label?, status?, schedule?}");
     for (TriggerKind kind : TriggerKind.values()) {
       assertThat(section4).contains(kind.name());
     }

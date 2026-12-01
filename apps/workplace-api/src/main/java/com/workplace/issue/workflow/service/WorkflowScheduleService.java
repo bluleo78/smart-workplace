@@ -43,6 +43,7 @@ import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -91,6 +92,9 @@ public class WorkflowScheduleService {
   /** 회차 하나의 처리 트랜잭션 — 선점·이슈 생성·실행 시작을 한 단위로 묶는다. */
   private final TransactionTemplate occurrenceTx;
 
+  /** 후보 판정 안에서 정의 하나의 모델 읽기를 감싸는 저장점 — 그 정의의 SQL 오류가 바깥 읽기 트랜잭션을 중단 상태로 남기지 않게. */
+  private final TransactionTemplate defTx;
+
   public WorkflowScheduleService(
       WorkflowRepository workflowRepository,
       WorkflowScheduleRepository scheduleRepository,
@@ -114,6 +118,8 @@ public class WorkflowScheduleService {
     this.readTx = new TransactionTemplate(txManager);
     this.readTx.setReadOnly(true);
     this.occurrenceTx = new TransactionTemplate(txManager);
+    this.defTx = new TransactionTemplate(txManager);
+    this.defTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
   }
 
   /**
@@ -141,7 +147,12 @@ public class WorkflowScheduleService {
     return created;
   }
 
-  /** 지금 KST 분에 해당하는 회차 후보 — 짧은 읽기 트랜잭션 하나로 정의와 활성 버전 모델을 읽는다. KST 날짜·분은 여기서 한 번만 계산한다. */
+  /**
+   * 지금 KST 분에 해당하는 회차 후보 — 읽기 트랜잭션 하나로 정의와 활성 버전 모델을 읽는다. KST 날짜·분은 여기서 한 번만 계산한다.
+   *
+   * <p>정의마다의 모델 읽기는 저장점(중첩 트랜잭션) 안에서 한다(WP-2185 리뷰 후속) — 한 정의의 버전 행 읽기가 SQL 오류로 실패하면 Postgres 가 그
+   * 트랜잭션의 뒤 문장을 모두 거절하므로, 저장점으로 되돌려 같은 테넌트의 다른 정의 일정까지 그 분에 멈추지 않게 한다.
+   */
   List<Due> dueAt(Instant now) {
     ZonedDateTime local = now.atZone(KST).truncatedTo(ChronoUnit.MINUTES);
     List<Due> dues = readTx.execute(s -> findDue(local.toLocalDate(), local.toLocalTime()));
@@ -172,7 +183,8 @@ public class WorkflowScheduleService {
   }
 
   /**
-   * 켜지고 게시된 정의 중 이 날짜·분에 맞는 일정 트리거가 있는 것. 정의마다 한 회차(유일 선점 열쇠가 정의·날짜·시각이다).
+   * 켜지고 게시된 정의 중 이 날짜·분의 회차를 아직 처리하지 않은 것. 일정 트리거가 맞는지는 정의마다 {@link #dueOf} 가 본다(정의마다 한 회차 — 유일 선점
+   * 열쇠가 정의·날짜·시각이다).
    *
    * <p>이 분의 회차 행이 이미 커밋된(CREATED·SKIPPED) 정의는 뺀다 — 분 안의 뒤 틱(:15·:30·:45)이 처리를 마친 회차를 다시 선점하려다 충돌로
    * 빈손이 되며 id 시퀀스만 쓰지 않게. 되돌아간 회차는 행이 남지 않으므로 그대로 다시 시도한다. 동시에 도는 폴러끼리의 경합은 여전히 유일 색인 선점이 막는다.
@@ -184,15 +196,34 @@ public class WorkflowScheduleService {
       if (handled.contains(def.id())) {
         continue;
       }
-      WorkflowModel model = modelLoader.get(def.activeVersionId());
-      for (Trigger t : model.effectiveTriggers()) {
-        if (t.kind() == TriggerKind.SCHEDULE && matches(t.schedule(), date, minute)) {
-          out.add(new Due(def, model, t.schedule(), date, minute));
-          break;
+      // 정의 하나의 모델을 읽거나 해석하다 실패해도(깨진 버전 행·일시 오류) 그 정의만 건너뛴다. 폴러가 분마다 여러 번 돌므로 스택은 DEBUG 로만 남긴다.
+      try {
+        Due due = defTx.execute(s -> dueOf(def, date, minute));
+        if (due != null) {
+          out.add(due);
         }
+      } catch (RuntimeException e) {
+        log.warn(
+            "[workflow-schedule] 정의 {}({}) 버전 {} 후보 판정 실패 — 이 정의만 건너뜀: {}",
+            def.id(),
+            def.name(),
+            def.activeVersionId(),
+            e.toString());
+        log.debug("[workflow-schedule] 정의 {} 후보 판정 실패 스택", def.id(), e);
       }
     }
     return out;
+  }
+
+  /** 정의 하나의 활성 버전 모델에서 이 날짜·분에 맞는 첫 일정 트리거로 회차를 만든다. 맞는 일정이 없으면 null. */
+  private Due dueOf(EnabledPublishedInTenant def, LocalDate date, LocalTime minute) {
+    WorkflowModel model = modelLoader.get(def.activeVersionId());
+    for (Trigger t : model.effectiveTriggers()) {
+      if (t.kind() == TriggerKind.SCHEDULE && matches(t.schedule(), date, minute)) {
+        return new Due(def, model, t.schedule(), date, minute);
+      }
+    }
+    return null;
   }
 
   /** 일정이 이 날짜·분에 해당하는지 — 시각이 같고, 매일이거나 매주 요일 목록에 그날 요일이 있다. */
