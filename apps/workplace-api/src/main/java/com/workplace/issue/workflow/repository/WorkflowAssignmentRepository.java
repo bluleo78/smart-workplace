@@ -24,11 +24,36 @@ public class WorkflowAssignmentRepository {
   /** 지정 한 건(종류·키·사용자). */
   public record Row(String kind, String key, long userId) {}
 
+  /** keepOld 이름 바꾸기가 남긴 옛 키 행 표시(V360). */
+  private static final org.jooq.Field<Boolean> RETIRED_BY_RENAME =
+      org.jooq.impl.DSL.field(
+          org.jooq.impl.DSL.name("workflow_assignment", "retired_by_rename"), Boolean.class);
+
   private final DSLContext dsl;
 
   /** 정의의 역할별 담당 사용자 id(키 → 집합). 지정이 없는 역할은 담기지 않는다. */
   public Map<String, Set<Long>> roleUserIds(long workflowId) {
     return byKind(workflowId, "ROLE");
+  }
+
+  /**
+   * 모델이 쓰지 않는 키의 지정 행을 지운다 — 게시 때 keepOld 로 남긴 옛 키 행의 정리(WP-2230). 지운 행 수를 돌려준다.
+   *
+   * @param roleKeys 게시 모델의 역할 키(이 밖의 ROLE 행을 지운다)
+   * @param nodeKeys 게시 모델의 노드 키(이 밖의 NODE 행을 지운다)
+   */
+  public int deleteUnusedKeys(long workflowId, Set<String> roleKeys, Set<String> nodeKeys) {
+    // keepOld 가 표시한 옛 키 행만 지운다 — YAML 에서 키를 그냥 지운 매핑은 남겨 UNUSED 로 조회되게 한다.
+    var base = WORKFLOW_ASSIGNMENT.WORKFLOW_ID.eq(workflowId).and(RETIRED_BY_RENAME.isTrue());
+    var unusedRole = WORKFLOW_ASSIGNMENT.KIND.eq("ROLE");
+    var unusedNode = WORKFLOW_ASSIGNMENT.KIND.eq("NODE");
+    if (!roleKeys.isEmpty()) {
+      unusedRole = unusedRole.and(WORKFLOW_ASSIGNMENT.KEY.notIn(roleKeys));
+    }
+    if (!nodeKeys.isEmpty()) {
+      unusedNode = unusedNode.and(WORKFLOW_ASSIGNMENT.KEY.notIn(nodeKeys));
+    }
+    return dsl.deleteFrom(WORKFLOW_ASSIGNMENT).where(base.and(unusedRole.or(unusedNode))).execute();
   }
 
   /** 정의의 노드별 담당 사용자 id(키 → 집합). */
@@ -134,6 +159,13 @@ public class WorkflowAssignmentRepository {
       throw new IllegalStateException("이미 지정이 있는 키로는 바꿀 수 없다: " + kind + "/" + newKey);
     }
     if (keepOld) {
+      // 옛 키 행은 게시 전까지 활성 게시본이 읽으므로 남기되, 게시 뒤 정리 대상으로 표시한다.
+      dsl.update(WORKFLOW_ASSIGNMENT)
+          .set(RETIRED_BY_RENAME, true)
+          .where(WORKFLOW_ASSIGNMENT.WORKFLOW_ID.eq(workflowId))
+          .and(WORKFLOW_ASSIGNMENT.KIND.eq(kind))
+          .and(WORKFLOW_ASSIGNMENT.KEY.eq(oldKey))
+          .execute();
       return dsl.insertInto(
               WORKFLOW_ASSIGNMENT,
               WORKFLOW_ASSIGNMENT.WORKFLOW_ID,

@@ -1320,6 +1320,50 @@ describe('담당 지정(WP-2230)', () => {
     expect(body.problems).toEqual([]);
   });
 
+  it('update_workflow_assignmentPutFails: 지정 PUT 이 중간에 실패하면 저장된 것(초안·앞 지정)을 알린다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    c.getProjectMembers.mockResolvedValue([{ userId: 42, username: 'kim', name: '김개발' }]);
+    c.saveWorkflowDraft.mockResolvedValueOnce({ draftUpdatedAt: 't', problems: [] });
+    c.updateWorkflowAssignments.mockResolvedValueOnce(assignmentsView).mockRejectedValueOnce(new Error('boom'));
+    const text = await errorText(
+      tool(c, 'update_workflow').handler({
+        projectKey: 'WP',
+        name: '개발',
+        yaml: 'y',
+        assignments: [
+          { kind: 'ROLE', key: 'developer', usernames: ['kim'] },
+          { kind: 'NODE', key: 'deploy', usernames: ['kim'] },
+        ],
+      }),
+    );
+    expect(text).toContain('NODE/deploy');
+    expect(text).toContain('boom');
+    expect(text).toContain('이미 저장됨: 초안, 지정 ROLE/developer');
+  });
+
+  it('update_workflow_assignmentPutFails_serverReason: 서버 응답이 있으면 그 이유를 싣는다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    c.getProjectMembers.mockResolvedValue([{ userId: 42, username: 'kim', name: '김개발' }]);
+    c.saveWorkflowDraft.mockResolvedValueOnce({ draftUpdatedAt: 't', problems: [] });
+    c.updateWorkflowAssignments.mockRejectedValueOnce(
+      Object.assign(new Error('Request failed with status code 409'), {
+        response: { status: 409, data: { message: '이 키에는 지정을 둘 수 없습니다' } },
+      }),
+    );
+    const text = await errorText(
+      tool(c, 'update_workflow').handler({
+        projectKey: 'WP',
+        name: '개발',
+        yaml: 'y',
+        assignments: [{ kind: 'ROLE', key: 'developer', usernames: ['kim'] }],
+      }),
+    );
+    expect(text).toContain('이 키에는 지정을 둘 수 없습니다');
+    expect(text).toContain('API 오류 409');
+  });
+
   it('update_workflow_unknownUsername: 멤버가 아니면 아무것도 저장하지 않고 사용 가능 username 을 안내한다', async () => {
     const c = mockClient();
     c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);

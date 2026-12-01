@@ -126,6 +126,22 @@ public class WorkflowAssignmentRecord extends UpdatableRecordImpl<WorkflowAssign
         return (OffsetDateTime) get(6);
     }
 
+    /**
+     * Setter for <code>public.workflow_assignment.retired_by_rename</code>.
+     * keepOld 이름 바꾸기로 남은 옛 키 행(게시 뒤 정리 대상)
+     */
+    public void setRetiredByRename(Boolean value) {
+        set(7, value);
+    }
+
+    /**
+     * Getter for <code>public.workflow_assignment.retired_by_rename</code>.
+     * keepOld 이름 바꾸기로 남은 옛 키 행(게시 뒤 정리 대상)
+     */
+    public Boolean getRetiredByRename() {
+        return (Boolean) get(7);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -149,7 +165,7 @@ public class WorkflowAssignmentRecord extends UpdatableRecordImpl<WorkflowAssign
     /**
      * Create a detached, initialised WorkflowAssignmentRecord
      */
-    public WorkflowAssignmentRecord(Long id, Long tenantId, Long workflowId, String kind, String key, Long userId, OffsetDateTime createdAt) {
+    public WorkflowAssignmentRecord(Long id, Long tenantId, Long workflowId, String kind, String key, Long userId, OffsetDateTime createdAt, Boolean retiredByRename) {
         super(WorkflowAssignment.WORKFLOW_ASSIGNMENT);
 
         setId(id);
@@ -159,6 +175,7 @@ public class WorkflowAssignmentRecord extends UpdatableRecordImpl<WorkflowAssign
         setKey(key);
         setUserId(userId);
         setCreatedAt(createdAt);
+        setRetiredByRename(retiredByRename);
         resetTouchedOnNotNull();
     }
 }

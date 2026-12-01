@@ -215,6 +215,57 @@ class WorkflowAssignmentApiTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("keepOld 로 남은 옛 키 지정은 다음 게시(옛 버전 실행 없음) 때 정리된다")
+  void publishCleansLeftoverOldKey() {
+    long id = create(yaml("owner"));
+    ok(putAssign(id, "ROLE", "owner", List.of(memberId)), ownerId);
+    ok(putAssign(id, "NODE", "pick", List.of(memberId)), ownerId);
+    ok(post(path(id) + "/publish").content("{}"), ownerId);
+    ok(
+        putDraft(id, yaml("lead"), List.of(Map.of("kind", "ROLE", "from", "owner", "to", "lead"))),
+        ownerId);
+
+    ok(post(path(id) + "/publish").content("{}"), ownerId);
+
+    // 새 키만 남고 옛 키 행은 지워진다. 노드 지정은 그대로다.
+    assertThat(
+            dsl.fetchCount(
+                WORKFLOW_ASSIGNMENT,
+                WORKFLOW_ASSIGNMENT.WORKFLOW_ID.eq(id).and(WORKFLOW_ASSIGNMENT.KEY.eq("owner"))))
+        .isZero();
+    assertThat(
+            dsl.fetchCount(
+                WORKFLOW_ASSIGNMENT,
+                WORKFLOW_ASSIGNMENT.WORKFLOW_ID.eq(id).and(WORKFLOW_ASSIGNMENT.KEY.eq("lead"))))
+        .isEqualTo(1);
+    assertThat(
+            dsl.fetchCount(
+                WORKFLOW_ASSIGNMENT,
+                WORKFLOW_ASSIGNMENT.WORKFLOW_ID.eq(id).and(WORKFLOW_ASSIGNMENT.KEY.eq("pick"))))
+        .isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("YAML 에서 키를 그냥 지운 매핑은 게시해도 남는다(keepOld 로 남은 옛 키만 정리 대상)")
+  void publishKeepsPlainRemovedKey() {
+    long id = create(yaml("owner"));
+    ok(putAssign(id, "ROLE", "owner", List.of(memberId)), ownerId);
+    ok(putAssign(id, "NODE", "pick", List.of(memberId)), ownerId);
+    ok(post(path(id) + "/publish").content("{}"), ownerId);
+    // 이름 바꾸기 없이 owner 를 지우고 lead 로 바꾼 YAML 을 저장·게시한다.
+    ok(putDraft(id, yaml("lead"), List.of()), ownerId);
+    ok(putAssign(id, "ROLE", "lead", List.of(memberId)), ownerId);
+
+    ok(post(path(id) + "/publish").content("{}"), ownerId);
+
+    assertThat(
+            dsl.fetchCount(
+                WORKFLOW_ASSIGNMENT,
+                WORKFLOW_ASSIGNMENT.WORKFLOW_ID.eq(id).and(WORKFLOW_ASSIGNMENT.KEY.eq("owner"))))
+        .isEqualTo(1);
+  }
+
+  @Test
   @DisplayName("게시한 모델 JSON 의 memberUsernames 에 지정표 username 이 계속 적힌다(롤링 배포 중 옛 파드 호환)")
   void publishKeepsMemberUsernamesForOldPods() {
     long id = create(yaml("owner"));
