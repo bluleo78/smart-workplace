@@ -37,6 +37,7 @@ import com.workplace.project.repository.ProjectIssueSequenceRepository;
 import com.workplace.project.service.ProjectService;
 import com.workplace.support.AsyncPools;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.WorkflowYamlAssignmentSeedConfig;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -965,6 +966,13 @@ class WorkflowTriggerTest extends IntegrationTestBase {
 
   /** {@link #enable(String)} 를 주어진 시나리오의 프로젝트에. */
   private long enable(OpenScenario.Result s, String yaml) {
+    long wf = enableUnseeded(s, yaml);
+    // 정의의 members 를 담당 지정표로 옮긴다(시험용 다리, WP-2230).
+    WorkflowYamlAssignmentSeedConfig.seed(baseDsl, wf, yaml);
+    return wf;
+  }
+
+  private long enableUnseeded(OpenScenario.Result s, String yaml) {
     return callInTenant(
         1L,
         () -> {

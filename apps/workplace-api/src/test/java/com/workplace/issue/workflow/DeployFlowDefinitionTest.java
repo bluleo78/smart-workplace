@@ -46,15 +46,12 @@ class DeployFlowDefinitionTest {
     skill = new String(Files.readAllBytes(RepoFiles.findUp(SKILL)), StandardCharsets.UTF_8);
   }
 
-  /** 정의의 역할 구성원을 프로젝트 구성원으로 — 승인자는 사람, 배포 담당은 외부 실행 AI. */
+  /**
+   * 검증에 넘길 프로젝트 구성원 — 비어 있다. 역할의 담당(승인자·배포 담당)은 YAML 이 아니라 워크플로우별 담당 지정에서 정하므로(WP-2230) 정의 파일에는
+   * 구성원이 없고, 담당 지정 검사(assignment)는 넘기지 않아(null) 문법·그래프 검사만 한다.
+   */
   private static ProjectMembers members() {
-    return ProjectMembers.of(
-        java.util.stream.Stream.concat(
-                model.roles().get("owner").memberUsernames().stream()
-                    .map(u -> new ProjectMembers.Member(u, "USER", null)),
-                model.roles().get("deployer").memberUsernames().stream()
-                    .map(u -> new ProjectMembers.Member(u, "AGENT", "EXTERNAL")))
-            .toList());
+    return ProjectMembers.of(java.util.List.of());
   }
 
   private static WorkflowModel.Node node(String key) {
@@ -72,7 +69,7 @@ class DeployFlowDefinitionTest {
   }
 
   @Test
-  @DisplayName("정의 파일이 파서·검증기 문제 없이 통과한다(ERROR·WARNING 모두 0)")
+  @DisplayName("정의 파일이 파서·검증기 문제 없이 통과한다(ERROR·WARNING 모두 0 — members 도 적지 않는다)")
   void noProblemsAtAll() {
     assertThat(parsed.problems()).isEmpty();
     assertThat(WorkflowValidator.validate(model, members(), parsed.source())).isEmpty();

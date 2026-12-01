@@ -435,6 +435,25 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     assertThat(allStates(issue, bot)).containsExactly("COMPLETED");
   }
 
+  @Test
+  @DisplayName("MOVE_TO — 역할 없는 노드(활성 구성원 전체)로 옮기면 그 노드 후보에서 담당을 정해 머문다(WP-2230)")
+  void moveTo_roleLessNode_usesNodeCandidates() {
+    long bot = agent("EXTERNAL");
+    // check 에 role 이 없다 — 지정 없음 노드는 활성 구성원 전체가 후보다. 옛 대체(역할로 바꾸기)는 역할 없는 노드를 후보 없음으로 보고 422 를 냈다.
+    String yaml =
+        yaml(bot, "")
+            .replace(
+                "check: { type: human_task, role: lead, outcomes",
+                "check: { type: human_task, outcomes");
+    long issue = startedIssue(yaml);
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+
+    JsonNode v = ok(recover(issue, "MOVE_TO", "check", null, 1), pm);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("check");
+    assertThat(runStatus(issue)).isEqualTo("WAITING");
+  }
+
   // ───────────────────────── 취소 ─────────────────────────
 
   @Test

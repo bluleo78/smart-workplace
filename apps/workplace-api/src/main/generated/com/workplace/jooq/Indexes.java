@@ -180,6 +180,7 @@ import com.workplace.jooq.tables.WikiSpaceMemberGroup;
 import com.workplace.jooq.tables.WorkProfile;
 import com.workplace.jooq.tables.WorkerJob;
 import com.workplace.jooq.tables.Workflow;
+import com.workplace.jooq.tables.WorkflowAssignment;
 import com.workplace.jooq.tables.WorkflowMoveIdempotency;
 import com.workplace.jooq.tables.WorkflowRun;
 import com.workplace.jooq.tables.WorkflowRunEvent;
@@ -578,6 +579,8 @@ public class Indexes {
     public static final Index IDX_WIKI_SPACE_TENANT = Internal.createIndex(DSL.name("idx_wiki_space_tenant"), WikiSpace.WIKI_SPACE, new OrderField[] { WikiSpace.WIKI_SPACE.TENANT_ID }, false);
     public static final Index IDX_WORK_PROFILE_TENANT = Internal.createIndex(DSL.name("idx_work_profile_tenant"), WorkProfile.WORK_PROFILE, new OrderField[] { WorkProfile.WORK_PROFILE.TENANT_ID }, false);
     public static final Index IDX_WORKFLOW_ACTIVE_VERSION_ID = Internal.createIndex(DSL.name("idx_workflow_active_version_id"), Workflow.WORKFLOW, new OrderField[] { Workflow.WORKFLOW.ACTIVE_VERSION_ID }, false);
+    public static final Index IDX_WORKFLOW_ASSIGNMENT_TENANT = Internal.createIndex(DSL.name("idx_workflow_assignment_tenant"), WorkflowAssignment.WORKFLOW_ASSIGNMENT, new OrderField[] { WorkflowAssignment.WORKFLOW_ASSIGNMENT.TENANT_ID }, false);
+    public static final Index IDX_WORKFLOW_ASSIGNMENT_USER = Internal.createIndex(DSL.name("idx_workflow_assignment_user"), WorkflowAssignment.WORKFLOW_ASSIGNMENT, new OrderField[] { WorkflowAssignment.WORKFLOW_ASSIGNMENT.USER_ID }, false);
     public static final Index IDX_WORKFLOW_DRAFT_UPDATED_BY = Internal.createIndex(DSL.name("idx_workflow_draft_updated_by"), Workflow.WORKFLOW, new OrderField[] { Workflow.WORKFLOW.DRAFT_UPDATED_BY }, false);
     public static final Index IDX_WORKFLOW_MOVE_IDEMPOTENCY_ACTOR = Internal.createIndex(DSL.name("idx_workflow_move_idempotency_actor"), WorkflowMoveIdempotency.WORKFLOW_MOVE_IDEMPOTENCY, new OrderField[] { WorkflowMoveIdempotency.WORKFLOW_MOVE_IDEMPOTENCY.ACTOR_ID }, false);
     public static final Index IDX_WORKFLOW_MOVE_IDEMPOTENCY_TENANT = Internal.createIndex(DSL.name("idx_workflow_move_idempotency_tenant"), WorkflowMoveIdempotency.WORKFLOW_MOVE_IDEMPOTENCY, new OrderField[] { WorkflowMoveIdempotency.WORKFLOW_MOVE_IDEMPOTENCY.TENANT_ID }, false);

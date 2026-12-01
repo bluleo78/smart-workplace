@@ -11,6 +11,7 @@ import com.workplace.issue.workflow.domain.AssignedStartRule;
 import com.workplace.issue.workflow.domain.AssigneeResolution;
 import com.workplace.issue.workflow.domain.AssigneeResolution.Resolution;
 import com.workplace.issue.workflow.domain.RunRoleMembers;
+import com.workplace.issue.workflow.domain.WorkflowAssignments;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Condition;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
@@ -57,6 +58,7 @@ public class WorkflowAutoStartService {
   private final IssueRepository issueRepository;
   private final IssueAssigneeRepository assigneeRepository;
   private final WorkflowMemberLookup memberLookup;
+  private final WorkflowAssignmentLookup assignmentLookup;
   private final WorkflowModelLoader modelLoader;
   private final WorkflowRunService runService;
   private final WorkflowVocabularyLookup vocabularyLookup;
@@ -124,12 +126,15 @@ public class WorkflowAutoStartService {
     List<ActiveMember> active = memberLookup.activeMembersOf(projectId);
     List<String> typeNames = vocabularyLookup.issueTypeNames(issue);
     Map<Long, String> issueLabels = null;
+    // 정의들의 지정표를 한 번에 읽는다(정의마다 읽지 않는다).
+    Map<Long, WorkflowAssignments> assignmentsByDef =
+        assignmentLookup.assignmentsOf(defs.stream().map(EnabledPublishedDef::id).toList());
     for (EnabledPublishedDef def : defs) {
       WorkflowModel model = modelLoader.get(def.activeVersionId());
       if (issueLabels == null && model.hasLabelStart()) {
         issueLabels = vocabularyLookup.issueLabels(issue);
       }
-      RunRoleMembers members = RunRoleMembers.of(model, active);
+      RunRoleMembers members = RunRoleMembers.of(model, active, assignmentsByDef.get(def.id()));
       // 담당 지정 깨우기 억제(WorkflowAgentWorkBridge.couldStartFor)와 같은 한 판정을 쓴다 — 둘이 어긋나면 AI 가 깨워지지도 시작되지도
       // 않는다.
       Optional<StartMatch> match =

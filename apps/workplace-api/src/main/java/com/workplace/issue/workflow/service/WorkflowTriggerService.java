@@ -12,6 +12,7 @@ import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.workflow.domain.ActiveMember;
 import com.workplace.issue.workflow.domain.ProjectVocabulary;
 import com.workplace.issue.workflow.domain.RunRoleMembers;
+import com.workplace.issue.workflow.domain.WorkflowAssignments;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Trigger;
 import com.workplace.issue.workflow.domain.WorkflowModel.TriggerKind;
@@ -69,6 +70,7 @@ public class WorkflowTriggerService {
   private final IssueAssigneeRepository assigneeRepository;
   private final ProjectRepository projectRepository;
   private final WorkflowMemberLookup memberLookup;
+  private final WorkflowAssignmentLookup assignmentLookup;
   private final WorkflowModelLoader modelLoader;
   private final WorkflowRunService runService;
   private final WorkflowVocabularyLookup vocabularyLookup;
@@ -90,6 +92,7 @@ public class WorkflowTriggerService {
       IssueAssigneeRepository assigneeRepository,
       ProjectRepository projectRepository,
       WorkflowMemberLookup memberLookup,
+      WorkflowAssignmentLookup assignmentLookup,
       WorkflowModelLoader modelLoader,
       WorkflowRunService runService,
       WorkflowVocabularyLookup vocabularyLookup,
@@ -104,6 +107,7 @@ public class WorkflowTriggerService {
     this.assigneeRepository = assigneeRepository;
     this.projectRepository = projectRepository;
     this.memberLookup = memberLookup;
+    this.assignmentLookup = assignmentLookup;
     this.modelLoader = modelLoader;
     this.runService = runService;
     this.vocabularyLookup = vocabularyLookup;
@@ -367,6 +371,9 @@ public class WorkflowTriggerService {
       return Optional.empty();
     }
     IssueFacts facts = new IssueFacts(issue);
+    // 후보 정의의 지정표를 한 번에 읽는다(정의마다 읽지 않는다).
+    Map<Long, WorkflowAssignments> assignmentsByDef =
+        assignmentLookup.assignmentsOf(candidates.stream().map(c -> c.def().id()).toList());
     for (Candidate c : candidates) {
       boolean triggered =
           c.model().effectiveTriggers().stream()
@@ -378,7 +385,8 @@ public class WorkflowTriggerService {
       if (WorkflowRouting.start(
               c.model(),
               facts.assignees(),
-              RunRoleMembers.of(c.model(), facts.activeMembers()),
+              RunRoleMembers.of(
+                  c.model(), facts.activeMembers(), assignmentsByDef.get(c.def().id())),
               facts.typeNames(),
               c.model().hasLabelStart() ? facts.issueLabels() : Map.of())
           .isEmpty()) {

@@ -9,10 +9,12 @@ schema: genia/workflow@1
 name: AI 개발 흐름
 
 roles:
-  lead:      { name: 팀장,   members: [teamleader@iacloud.kr] }
-  planner:   { name: 기획자, members: [planner@iacloud.kr] }
-  developer: { name: 개발자, members: [developer1@iacloud.kr, developer2@iacloud.kr, developer3@iacloud.kr, developer4@iacloud.kr, developer5@iacloud.kr, developer6@iacloud.kr, developer7@iacloud.kr, developer8@iacloud.kr, developer9@iacloud.kr, developer10@iacloud.kr, developer11@iacloud.kr, developer12@iacloud.kr, developer13@iacloud.kr] }
-  owner:     { name: 확인자, members: [dh.yang@iacloud.kr] }
+  # 역할의 담당(누가 팀장·기획자·개발자·확인자인가)은 YAML 이 아니라 워크플로우별 담당 지정에서 정한다
+  # (워크플로우 화면 또는 MCP update_workflow 의 assignments). members 는 더 쓰지 않는다.
+  lead:      { name: 팀장 }
+  planner:   { name: 기획자 }
+  developer: { name: 개발자 }
+  owner:     { name: 확인자 }
 
 shared:
   priorities: |

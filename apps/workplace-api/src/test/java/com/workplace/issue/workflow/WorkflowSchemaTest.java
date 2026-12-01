@@ -30,6 +30,19 @@ class WorkflowSchemaTest {
   }
 
   @Test
+  @DisplayName("스키마는 노드 assign(direct 만)을 허용하고 role.members 는 deprecated·선택이다(WP-2230)")
+  void assign_allowed_membersDeprecated() {
+    JsonNode defs = WorkflowSchema.root().get("$defs");
+    assertThat(defs.get("Node").get("properties").get("assign").get("enum").toString())
+        .isEqualTo("[\"direct\"]");
+    assertThat(WorkflowSchema.nodeTypes().get("agent_task").toString()).contains("\"assign\"");
+    assertThat(WorkflowSchema.nodeTypes().get("human_task").toString()).contains("\"assign\"");
+    JsonNode role = defs.get("Role");
+    assertThat(role.has("required")).isFalse();
+    assertThat(role.get("properties").get("members").get("deprecated").asBoolean()).isTrue();
+  }
+
+  @Test
   @DisplayName("스키마는 검사기가 아는 키워드만 쓰고, 아는 키워드는 모두 쓰인다")
   void onlySupportedKeywords() {
     Set<String> used = new HashSet<>();

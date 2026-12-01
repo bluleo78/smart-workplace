@@ -171,7 +171,7 @@ public class WorkflowRecoveryService {
       // 관리자 옮기기·취소로 조치하거나 담당을 다시 넣은 뒤 다시 시도한다.
       throw WorkflowException.fromViolation(
           MoveViolation.assigneeRequired(
-              c.node().roleKey(),
+              AssigneeResolution.roleLabel(c.node()),
               "",
               "멈춘 단계의 담당이 모두 이슈에서 빠져 다시 시도할 사람이 없습니다. 담당을 다시 넣거나 다른 조치를 골라 주세요."));
     }
@@ -248,8 +248,10 @@ public class WorkflowRecoveryService {
   }
 
   /**
-   * 조치가 만든 결과로 담당을 정하지 못하면(위반) 머무는 노드의 역할을 assignTo 로 바꾼 결과를 돌려준다 — 역할에 한 명이면 그 사람이 된다. 머무는 노드에 역할이
-   * 없거나(end·한도) 처음부터 정해지면 그대로 둔다. 바꿔도 못 정하면 relocate 가 그 위반(422)을 그대로 낸다.
+   * 조치가 만든 결과로 담당을 정하지 못하면(위반) 머무는 노드의 후보에서 다시 정한 결과를 돌려준다 — 후보가 한 명이면 그 사람이 된다. 역할 노드는 그 역할을
+   * assignTo 로, 역할이 없는 노드(직접 지정·지정 없음 = 활성 전체, WP-2230)는 assignTo 를 생략해 그 노드 후보({@code
+   * RunRoleMembers.nodeMembers})에서 정한다. 머무는 노드가 없거나(end·한도) 처음부터 정해지면, 또는 이미 생략이라 바꿀 것이 없으면 그대로 둔다.
+   * 바꿔도 못 정하면 relocate 가 그 위반(422)을 그대로 낸다.
    */
   private static Outcome withRoleFallback(Context c, Outcome first) {
     MovePlan plan = plan(c, first);
@@ -257,7 +259,10 @@ public class WorkflowRecoveryService {
       return first;
     }
     Node stop = c.before().model().nodes().get(plan.route().stopNode());
-    if (stop == null || stop.roleKey() == null) {
+    if (stop == null || !NodeTypes.isTask(stop)) {
+      return first;
+    }
+    if (stop.roleKey() == null && first.assignTo() == null) {
       return first;
     }
     return new Outcome(first.key(), first.to(), stop.roleKey(), false, null);

@@ -1,12 +1,13 @@
 package com.workplace.issue.workflow;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.workplace.issue.workflow.domain.ActiveMember;
 import com.workplace.issue.workflow.domain.ParseResult;
 import com.workplace.issue.workflow.domain.ProjectMembers;
 import com.workplace.issue.workflow.domain.ProjectVocabulary;
 import com.workplace.issue.workflow.domain.SourceMap;
+import com.workplace.issue.workflow.domain.WorkflowAssignments;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModelJson;
 import com.workplace.issue.workflow.domain.WorkflowValidator;
@@ -19,11 +20,15 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.yaml.snakeyaml.Yaml;
 
 /** 워크플로우 정적 검증기의 규칙·위치·상한을 DB 없이 확인한다(WP-1984). YAML 은 파서를 거쳐 줄이 진짜 줄이다. */
 class WorkflowValidatorTest {
@@ -40,28 +45,100 @@ class WorkflowValidatorTest {
     return "schema: genia/workflow@1\nname: t\n" + roles + "nodes:\n" + nodes + start;
   }
 
-  /** 모든 역할 구성원을 프로젝트 사람 구성원으로 만든 표. */
+  /** 모델만으로 검증하는 시험의 구성원 표 — 모델 역할은 이제 사람을 담지 않으므로(WP-2230) 빈 표다. 지정표 없이 부르는 검증은 지정 검사를 건너뛴다. */
   private static ProjectMembers everyone(WorkflowModel m) {
-    List<ProjectMembers.Member> list = new ArrayList<>();
-    m.roles()
-        .values()
+    return ProjectMembers.of(List.of());
+  }
+
+  /** 시험 username → 고정 사용자 id(처음 본 순서). 대소문자가 다르면 다른 사람이다. */
+  private static final Map<String, Long> IDS = new ConcurrentHashMap<>();
+
+  private static final AtomicLong NEXT_ID = new AtomicLong(1);
+
+  private static long idOf(String username) {
+    return IDS.computeIfAbsent(username, u -> NEXT_ID.getAndIncrement());
+  }
+
+  /** 시험 문서의 roles.<키>.members(옛 문법 — 모델은 읽지 않는다)를 역할 키 → username 목록으로 읽는다. */
+  private static Map<String, List<String>> listedMembers(String yaml) {
+    Map<String, List<String>> out = new LinkedHashMap<>();
+    if (new Yaml().load(yaml) instanceof Map<?, ?> top
+        && top.get("roles") instanceof Map<?, ?> roles) {
+      roles.forEach(
+          (k, v) -> {
+            if (v instanceof Map<?, ?> role && role.get("members") instanceof List<?> names) {
+              out.put(String.valueOf(k), names.stream().map(String::valueOf).toList());
+            }
+          });
+    }
+    return out;
+  }
+
+  /**
+   * 시험 문서의 members 를 담당 지정표로 옮긴다(WP-2230) — 옛 시험 문서를 그대로 두고 지정을 같은 뜻으로 채운다. members 가 빈 목록인 역할은 지정
+   * 없음이다(표에 키가 없다).
+   */
+  private static WorkflowAssignments assignmentsFrom(String yaml) {
+    Map<String, Set<Long>> roles = new LinkedHashMap<>();
+    listedMembers(yaml)
         .forEach(
-            r ->
-                r.memberUsernames()
-                    .forEach(u -> list.add(new ProjectMembers.Member(u, "USER", null))));
-    return ProjectMembers.of(list);
+            (k, names) -> {
+              if (!names.isEmpty()) {
+                Set<Long> ids = new LinkedHashSet<>();
+                names.forEach(n -> ids.add(idOf(n)));
+                roles.put(k, ids);
+              }
+            });
+    return new WorkflowAssignments(roles, Map.of());
   }
 
+  /** 구성원을 지정 검사의 활성 구성원(id·username)으로. */
+  private static List<ActiveMember> activeOf(List<ProjectMembers.Member> people) {
+    return people.stream().map(p -> new ActiveMember(idOf(p.username()), p.username())).toList();
+  }
+
+  /** 문서에 적힌 모든 username 을 활성 사람 구성원으로 두고 게시 판정으로 검증한다. */
   private static List<WorkflowProblem> validate(String yaml) {
-    ParseResult r = WorkflowYamlParser.parse(yaml);
-    assertThat(r.model()).as("파서 문제: %s", r.problems()).isNotNull();
-    return WorkflowValidator.validate(r.model(), everyone(r.model()), r.source());
+    return withoutDeprecated(validateAll(yaml));
   }
 
-  private static List<WorkflowProblem> validate(String yaml, ProjectMembers members) {
+  /** {@link #validate(String)} 와 같되 MEMBERS_DEPRECATED 도 남긴다(건수 상한 시험용). */
+  private static List<WorkflowProblem> validateAll(String yaml) {
+    List<ProjectMembers.Member> people = new ArrayList<>();
+    listedMembers(yaml).values().stream()
+        .flatMap(List::stream)
+        .distinct()
+        .forEach(u -> people.add(new ProjectMembers.Member(u, "USER", null)));
+    return validateRaw(yaml, people, assignmentsFrom(yaml), true);
+  }
+
+  /** 주어진 구성원만 활성으로 두고(문서 members 는 지정표로) 게시 판정으로 검증한다. */
+  private static List<WorkflowProblem> validate(String yaml, List<ProjectMembers.Member> people) {
+    return withoutDeprecated(validateRaw(yaml, people, assignmentsFrom(yaml), true));
+  }
+
+  /** 지정표·활성 구성원·게시 여부를 직접 주어 검증한다(경고 거르기 없음). */
+  private static List<WorkflowProblem> validateRaw(
+      String yaml,
+      List<ProjectMembers.Member> people,
+      WorkflowAssignments assignments,
+      boolean publishing) {
     ParseResult r = WorkflowYamlParser.parse(yaml);
     assertThat(r.model()).as("파서 문제: %s", r.problems()).isNotNull();
-    return WorkflowValidator.validate(r.model(), members, r.source());
+    return WorkflowValidator.validate(
+        r.model(),
+        ProjectMembers.of(people),
+        r.source(),
+        ProjectVocabulary.EMPTY,
+        new WorkflowValidator.AssignmentCheck(assignments, activeOf(people), publishing));
+  }
+
+  /**
+   * 옛 시험 문서는 members 를 지정표로 옮겨 쓰므로 그 줄마다 나는 MEMBERS_DEPRECATED 경고는 뺀다 — 그 경고 자체는 따로 시험한다 ({@code
+   * membersDeprecated_warns}).
+   */
+  private static List<WorkflowProblem> withoutDeprecated(List<WorkflowProblem> ps) {
+    return ps.stream().filter(p -> !p.code().equals("MEMBERS_DEPRECATED")).toList();
   }
 
   private static List<WorkflowProblem> with(List<WorkflowProblem> ps, String code) {
@@ -217,20 +294,22 @@ class WorkflowValidatorTest {
   }
 
   @Test
-  @DisplayName("역할 구성원이 프로젝트에 없으면 그 구성원 줄에 ROLE_MEMBER_NOT_IN_PROJECT")
-  void roleMemberNotInProject() {
+  @DisplayName("역할에 지정된 사람이 모두 활성 구성원이 아니면 그 역할 줄에 ASSIGNMENT_NO_ACTIVE 경고(WP-2230)")
+  void roleAssignmentNoActive() {
+    // 옛 시험(ROLE_MEMBER_NOT_IN_PROJECT)은 YAML members 를 프로젝트 구성원과 맞췄다. 이제 사람은 지정표에 있어, 지정된 사람이 지금
+    // 활성이
+    // 아닌 것을 역할 단위 경고로 본다.
     String yaml =
         wf(
-            "roles:\n  owner:\n    members:\n      - owner@example.com\n      - ghost@example.com\n",
+            "roles:\n  owner:\n    members:\n      - ghost@example.com\n",
             START_NODE + WORK + END_NODE,
             START_TO_WORK);
-    ProjectMembers pm =
-        ProjectMembers.of(List.of(new ProjectMembers.Member("owner@example.com", "USER", null)));
 
-    List<WorkflowProblem> ps = validate(yaml, pm);
+    List<WorkflowProblem> ps = validate(yaml, List.of());
 
-    assertThat(with(ps, "ROLE_MEMBER_NOT_IN_PROJECT")).hasSize(1);
-    expect(ps, "ROLE_MEMBER_NOT_IN_PROJECT", "ERROR", null, lineOf(yaml, "- ghost@example.com"));
+    assertThat(with(ps, "ASSIGNMENT_NO_ACTIVE")).hasSize(1);
+    expect(ps, "ASSIGNMENT_NO_ACTIVE", "WARNING", "work", lineOf(yaml, "  owner:"));
+    assertThat(with(ps, "ASSIGNMENT_MISSING")).isEmpty();
   }
 
   @Test
@@ -382,7 +461,8 @@ class WorkflowValidatorTest {
   }
 
   @Test
-  @DisplayName("agent·human task 에 role 이나 outcome 이 없으면 TASK_ROLE_MISSING·TASK_OUTCOME_MISSING")
+  @DisplayName(
+      "agent·human task 에 outcome 이 없으면 TASK_OUTCOME_MISSING, role 이 없는 것은 문제가 아니다(WP-2230)")
   void taskWithoutOutcomeOrRole() {
     String yaml =
         wf(
@@ -396,9 +476,9 @@ class WorkflowValidatorTest {
 
     List<WorkflowProblem> ps = validate(yaml);
 
-    expect(ps, "TASK_ROLE_MISSING", "ERROR", "bare_agent", lineOf(yaml, "bare_agent:"));
+    // TASK_ROLE_MISSING 은 지웠다 — role 도 assign 도 없는 task 는 활성 구성원 전체가 후보다.
+    assertThat(with(ps, "TASK_ROLE_MISSING")).isEmpty();
     expect(ps, "TASK_OUTCOME_MISSING", "ERROR", "bare_agent", lineOf(yaml, "bare_agent:"));
-    expect(ps, "TASK_ROLE_MISSING", "ERROR", "bare_human", lineOf(yaml, "bare_human:"));
     expect(ps, "TASK_OUTCOME_MISSING", "ERROR", "bare_human", lineOf(yaml, "bare_human:"));
     assertThat(with(ps, "NODE_DEAD_END"))
         .extracting(WorkflowProblem::nodeKey)
@@ -528,7 +608,7 @@ class WorkflowValidatorTest {
   }
 
   @Test
-  @DisplayName("노드 role 인 역할의 members 가 비면 역할마다 ROLE_EMPTY 하나(첫 노드)")
+  @DisplayName("노드 role 인 역할에 지정이 없으면 역할마다 ASSIGNMENT_MISSING 하나(첫 노드, 게시 판정은 ERROR)")
   void usedRoleWithoutMembers() {
     String yaml =
         wf(
@@ -542,8 +622,8 @@ class WorkflowValidatorTest {
 
     List<WorkflowProblem> ps = validate(yaml);
 
-    assertThat(with(ps, "ROLE_EMPTY")).hasSize(1);
-    expect(ps, "ROLE_EMPTY", "ERROR", "w1", lineOf(yaml, "idle:"));
+    assertThat(with(ps, "ASSIGNMENT_MISSING")).hasSize(1);
+    expect(ps, "ASSIGNMENT_MISSING", "ERROR", "w1", lineOf(yaml, "idle:"));
   }
 
   @Test
@@ -671,9 +751,7 @@ class WorkflowValidatorTest {
 
     List<WorkflowProblem> internal =
         validate(
-            yaml,
-            ProjectMembers.of(
-                List.of(new ProjectMembers.Member("bot@example.com", "AGENT", "INTERNAL"))));
+            yaml, (List.of(new ProjectMembers.Member("bot@example.com", "AGENT", "INTERNAL"))));
     assertThat(with(internal, "CAPABILITY_MISSING")).hasSize(1);
     expect(internal, "CAPABILITY_MISSING", "WARNING", "coder", lineOf(yaml, "- local-repo"));
     assertThat(with(internal, "CAPABILITY_MISSING").get(0).message())
@@ -683,10 +761,8 @@ class WorkflowValidatorTest {
     List<WorkflowProblem> named =
         validate(
             yaml,
-            ProjectMembers.of(
-                List.of(
-                    new ProjectMembers.Member(
-                        "bot@example.com", "AGENT", "INTERNAL", "AI 기획자03"))));
+            (List.of(
+                new ProjectMembers.Member("bot@example.com", "AGENT", "INTERNAL", "AI 기획자03"))));
     assertThat(with(named, "CAPABILITY_MISSING").get(0).message())
         .isEqualTo("AI 기획자03은(는) 저장소를 쓸 수 없습니다");
 
@@ -694,10 +770,9 @@ class WorkflowValidatorTest {
     List<WorkflowProblem> both =
         validate(
             two,
-            ProjectMembers.of(
-                List.of(
-                    new ProjectMembers.Member("a@x.com", "AGENT", "INTERNAL", "A"),
-                    new ProjectMembers.Member("b@x.com", "AGENT", "INTERNAL", "B"))));
+            (List.of(
+                new ProjectMembers.Member("a@x.com", "AGENT", "INTERNAL", "A"),
+                new ProjectMembers.Member("b@x.com", "AGENT", "INTERNAL", "B"))));
     assertThat(with(both, "CAPABILITY_MISSING")).hasSize(1);
     assertThat(with(both, "CAPABILITY_MISSING").get(0).message())
         .isEqualTo("A, B은(는) 저장소를 쓸 수 없습니다");
@@ -706,23 +781,40 @@ class WorkflowValidatorTest {
     List<WorkflowProblem> noFinal =
         validate(
             yaml,
-            ProjectMembers.of(
-                List.of(new ProjectMembers.Member("bot@example.com", "AGENT", "INTERNAL", "코디"))));
+            (List.of(new ProjectMembers.Member("bot@example.com", "AGENT", "INTERNAL", "코디"))));
     assertThat(with(noFinal, "CAPABILITY_MISSING").get(0).message()).isEqualTo("코디는 저장소를 쓸 수 없습니다");
     List<WorkflowProblem> withFinal =
         validate(
             yaml,
-            ProjectMembers.of(
-                List.of(new ProjectMembers.Member("bot@example.com", "AGENT", "INTERNAL", "기획봇"))));
+            (List.of(new ProjectMembers.Member("bot@example.com", "AGENT", "INTERNAL", "기획봇"))));
     assertThat(with(withFinal, "CAPABILITY_MISSING").get(0).message())
         .isEqualTo("기획봇은 저장소를 쓸 수 없습니다");
 
     List<WorkflowProblem> external =
         validate(
-            yaml,
-            ProjectMembers.of(
-                List.of(new ProjectMembers.Member("bot@example.com", "AGENT", "EXTERNAL"))));
+            yaml, (List.of(new ProjectMembers.Member("bot@example.com", "AGENT", "EXTERNAL"))));
     assertThat(with(external, "CAPABILITY_MISSING")).isEmpty();
+  }
+
+  @Test
+  @DisplayName("역할·직접 지정이 없는 task(후보 = 활성 구성원 전체)도 내부 AI 가 있으면 CAPABILITY_MISSING 경고")
+  void requiresCapabilityMissing_unassignedNode() {
+    String yaml =
+        wf(
+            "roles:\n  other: { name: 기타 }\n",
+            START_NODE
+                + "  coder:\n    type: agent_task\n    requires:\n      - local-repo\n"
+                + "    outcomes: { done: { to: end } }\n"
+                + END_NODE,
+            "start:\n  - { when: { assigneeRole: other }, to: coder }\n");
+
+    List<WorkflowProblem> internal =
+        validate(
+            yaml, List.of(new ProjectMembers.Member("bot@example.com", "AGENT", "INTERNAL", "코디")));
+
+    assertThat(with(internal, "CAPABILITY_MISSING")).hasSize(1);
+    assertThat(with(internal, "CAPABILITY_MISSING").get(0).message())
+        .isEqualTo("코디는 저장소를 쓸 수 없습니다");
   }
 
   @Test
@@ -821,27 +913,13 @@ class WorkflowValidatorTest {
   }
 
   @Test
-  @DisplayName("username 은 대소문자를 가리지 않는다(구성원 조회·역할 겹침)")
+  @DisplayName("구성원 조회표는 username 대소문자를 가리지 않는다(일정 이슈 담당·내부 AI 판정)")
   void memberUsername_caseInsensitive() {
+    // 옛 시험의 YAML members 대소문자 해석 부분은 지웠다 — 역할 사람은 지정표의 사용자 id 라 이름 해석이 없다(WP-2230).
     ProjectMembers pm =
         ProjectMembers.of(List.of(new ProjectMembers.Member("Owner@Example.com", "USER", null)));
     assertThat(pm.find("OWNER@example.COM")).isPresent();
     assertThat(pm.find("other@example.com")).isEmpty();
-
-    String yaml =
-        wf(
-            ROLES_OWNER + "  twin: { members: [OWNER@EXAMPLE.COM] }\n",
-            START_NODE
-                + "  work:\n    type: human_task\n    role: owner\n    outcomes:\n"
-                + "      done: { to: end }\n      hand: { to: twin_task, assignTo: owner }\n"
-                + "  twin_task: { type: human_task, role: twin, outcomes: { done: { to: end } } }\n"
-                + END_NODE,
-            START_TO_WORK);
-
-    List<WorkflowProblem> ps = validate(yaml, pm);
-
-    assertThat(with(ps, "ROLE_MEMBER_NOT_IN_PROJECT")).isEmpty();
-    assertThat(with(ps, "ASSIGNEE_OUTSIDE_TARGET_ROLE")).isEmpty();
   }
 
   @Test
@@ -911,7 +989,8 @@ class WorkflowValidatorTest {
                 + END_NODE,
             START_TO_WORK);
 
-    List<WorkflowProblem> ps = validate(yaml);
+    // 건수 상한은 MEMBERS_DEPRECATED 까지 센 그대로 본다.
+    List<WorkflowProblem> ps = validateAll(yaml);
 
     assertThat(ps.stream().filter(p -> p.severity().equals("ERROR"))).hasSize(1);
     assertThat(ps.stream().filter(p -> p.severity().equals("WARNING"))).hasSize(100);
@@ -1028,46 +1107,35 @@ class WorkflowValidatorTest {
   }
 
   @Test
-  @DisplayName("구성원 없는 역할로 보내는 이동은 ASSIGNEE_OUTSIDE_TARGET_ROLE(outcome·onError·start)")
+  @DisplayName("지정 없는 역할로 보내는 이동은 겹침 ERROR 대신 ASSIGNMENT_MISSING(outcome·onError·start, 게시 ERROR)")
   void emptyAssignRole_isRejectedMove() {
+    // 옛 시험은 ASSIGNEE_OUTSIDE_TARGET_ROLE 을 봤다. 이제 보내는 역할에 지정이 없으면 지정 없음 하나로 말한다(WP-2230 리뷰).
     String toW = "start:\n  - { when: { assigneeRole: owner }, to: w }\n";
 
     String outcome =
         emptyAssignRoleDoc(
             "    outcomes:\n      next:\n        to: w2\n        assignTo: nobody\n", toW);
-    expect(
-        validate(outcome),
-        "ASSIGNEE_OUTSIDE_TARGET_ROLE",
-        "ERROR",
-        "w",
-        lineOf(outcome, "assignTo: nobody"));
+    List<WorkflowProblem> byOutcome = validate(outcome);
+    expect(byOutcome, "ASSIGNMENT_MISSING", "ERROR", "w", lineOf(outcome, "  nobody:"));
+    assertThat(with(byOutcome, "ASSIGNEE_OUTSIDE_TARGET_ROLE")).isEmpty();
 
     String onError =
         emptyAssignRoleDoc(
             "    onError:\n      to: w2\n      assignTo: nobody\n"
                 + "    outcomes: { done: { to: end } }\n",
             toW);
-    expect(
-        validate(onError),
-        "ASSIGNEE_OUTSIDE_TARGET_ROLE",
-        "ERROR",
-        "w",
-        lineOf(onError, "assignTo: nobody"));
+    expect(validate(onError), "ASSIGNMENT_MISSING", "ERROR", "w", lineOf(onError, "  nobody:"));
 
     String start =
         emptyAssignRoleDoc(
             "    outcomes: { done: { to: end } }\n",
             "start:\n  - { when: { assigneeRole: nobody }, to: w }\n");
-    expect(
-        validate(start),
-        "ASSIGNEE_OUTSIDE_TARGET_ROLE",
-        "ERROR",
-        null,
-        lineOf(start, "assigneeRole: nobody"));
+    expect(validate(start), "ASSIGNMENT_MISSING", "ERROR", null, lineOf(start, "  nobody:"));
   }
 
   @Test
-  @DisplayName("보내는 역할이 비었고 어느 노드의 role 이기도 하면 ROLE_EMPTY 가 말하므로 겹침은 따로 내지 않는다(노드 순서 무관)")
+  @DisplayName(
+      "보내는 역할에 지정이 없고 어느 노드의 role 이기도 하면 ASSIGNMENT_MISSING 이 말하므로 겹침은 따로 내지 않는다(노드 순서 무관)")
   void emptyAssignRoleUsedAsNodeRole_leftToRoleEmpty() {
     String yaml =
         wf(
@@ -1082,7 +1150,7 @@ class WorkflowValidatorTest {
 
     List<WorkflowProblem> ps = validate(yaml);
 
-    assertThat(with(ps, "ROLE_EMPTY")).hasSize(1);
+    assertThat(with(ps, "ASSIGNMENT_MISSING")).hasSize(1);
     assertThat(with(ps, "ASSIGNEE_OUTSIDE_TARGET_ROLE")).isEmpty();
   }
 
@@ -1107,7 +1175,8 @@ class WorkflowValidatorTest {
                 + END_NODE,
             START_TO_WORK);
 
-    List<WorkflowProblem> ps = validate(yaml);
+    // 건수 상한은 MEMBERS_DEPRECATED 까지 센 그대로 본다.
+    List<WorkflowProblem> ps = validateAll(yaml);
 
     assertThat(ps.stream().filter(p -> p.severity().equals("WARNING"))).hasSize(100);
     assertThat(with(ps, "NODE_UNREACHABLE")).hasSize(1);
@@ -1191,10 +1260,7 @@ class WorkflowValidatorTest {
             "start:\n  - { when: { assigneeRole: bot }, to: coder }\n");
 
     List<WorkflowProblem> ps =
-        validate(
-            yaml,
-            ProjectMembers.of(
-                List.of(new ProjectMembers.Member("bot@example.com", "USER", "INTERNAL"))));
+        validate(yaml, (List.of(new ProjectMembers.Member("bot@example.com", "USER", "INTERNAL"))));
 
     assertThat(with(ps, "CAPABILITY_MISSING")).isEmpty();
   }
@@ -1613,7 +1679,8 @@ class WorkflowValidatorTest {
                 null, "plan.out", WorkflowModel.CompareOp.CONTAINS, 5L, "end"))) {
       WorkflowModel m = withRouteCondition(r.model(), c);
 
-      List<WorkflowProblem> ps = WorkflowValidator.validate(m, everyone(m), r.source());
+      List<WorkflowProblem> ps =
+          withoutDeprecated(WorkflowValidator.validate(m, everyone(m), r.source()));
 
       assertThat(ps)
           .as("%s", c)
@@ -1747,7 +1814,9 @@ class WorkflowValidatorTest {
 
     List<WorkflowProblem> ps = validate(yaml);
 
-    assertThat(ps).noneMatch(p -> p.severity().equals("ERROR"));
+    // 담당 지정은 YAML 밖(workflow_assignment)이라 이 순수 검증에는 없다 — 이 시험은 옛 equals 조건만 본다(WP-2230).
+    assertThat(ps)
+        .noneMatch(p -> p.severity().equals("ERROR") && !p.code().equals("ASSIGNMENT_MISSING"));
     assertThat(ps)
         .extracting(WorkflowProblem::code)
         .doesNotContain("CONTEXT_OP_MISMATCH", "CONTEXT_VALUE_INVALID", "CONTEXT_TYPE_MISMATCH");
@@ -1864,91 +1933,11 @@ class WorkflowValidatorTest {
   }
 
   @Test
-  @DisplayName("대소문자만 다른 구성원이 둘 이상이면 그 줄에 ROLE_MEMBER_AMBIGUOUS 하나뿐, 후보는 싣지 않는다")
-  void roleMember_ambiguous() {
-    String yaml =
-        wf(
-            "roles:\n  owner:\n    members:\n      - KIM\n",
-            START_NODE + WORK + END_NODE,
-            START_TO_WORK);
-
-    List<WorkflowProblem> ps =
-        validate(yaml, ProjectMembers.of(List.of(person("Kim"), person("kim"))));
-
-    assertThat(ps).extracting(WorkflowProblem::code).containsExactly("ROLE_MEMBER_AMBIGUOUS");
-    WorkflowProblem p = expect(ps, "ROLE_MEMBER_AMBIGUOUS", "ERROR", null, lineOf(yaml, "- KIM"));
-    assertThat(p.column()).isEqualTo("      - ".length() + 1);
-    assertThat(p.message())
-        .contains("정확한 username 으로 적어 주세요")
-        .contains("KIM")
-        .doesNotContain("Kim")
-        .doesNotContain("kim");
-  }
-
-  @Test
-  @DisplayName("대소문자만 다른 구성원이 있어도 정확히 적으면 문제가 없다")
-  void roleMember_exactAmongTwins() {
-    ProjectMembers twins = ProjectMembers.of(List.of(person("Kim"), person("kim")));
-    for (String typed : List.of("Kim", "kim")) {
-      String yaml =
-          wf(
-              "roles:\n  owner: { members: [" + typed + "] }\n",
-              START_NODE + WORK + END_NODE,
-              START_TO_WORK);
-      assertThat(validate(yaml, twins)).as(typed).isEmpty();
-    }
-    String both =
-        wf(
-            "roles:\n  owner: { members: [Kim, kim] }\n",
-            START_NODE + WORK + END_NODE,
-            START_TO_WORK);
-    assertThat(validate(both, twins)).as("서로 다른 두 사람이라 겹친 줄이 아니다").isEmpty();
-  }
-
-  @Test
-  @DisplayName("한 역할에 같은 사람으로 해석되는 줄이 또 있으면 뒤의 줄마다 ROLE_MEMBER_DUPLICATE 경고")
-  void roleMember_duplicate() {
-    String yaml =
-        wf(
-            "roles:\n  owner:\n    members:\n      - Owner@Example.com\n      - other@example.com\n"
-                + "      - owner@example.com # 둘째\n      - Owner@Example.com # 셋째\n",
-            START_NODE + WORK + END_NODE,
-            START_TO_WORK);
-
-    List<WorkflowProblem> ps =
-        validate(
-            yaml,
-            ProjectMembers.of(List.of(person("Owner@Example.com"), person("other@example.com"))));
-
-    assertThat(ps)
-        .extracting(WorkflowProblem::code)
-        .containsExactly("ROLE_MEMBER_DUPLICATE", "ROLE_MEMBER_DUPLICATE");
-    for (String marker : List.of("# 둘째", "# 셋째")) {
-      WorkflowProblem p =
-          expect(ps, "ROLE_MEMBER_DUPLICATE", "WARNING", null, lineOf(yaml, marker));
-      assertThat(p.column()).isEqualTo("      - ".length() + 1);
-    }
-  }
-
-  @Test
-  @DisplayName("다른 역할에 같은 사람이 있거나 못 찾은 이름이 겹치는 것은 겹친 줄 경고가 아니다")
-  void roleMember_notDuplicate() {
-    assertThat(validate(handOver("kim", "KIM"), ProjectMembers.of(List.of(person("Kim")))))
-        .isEmpty();
-
-    List<WorkflowProblem> ps =
-        validate(handOver("ghost, GHOST", "ghost"), ProjectMembers.of(List.of()));
-    assertThat(ps).extracting(WorkflowProblem::code).containsOnly("ROLE_MEMBER_NOT_IN_PROJECT");
-    assertThat(ps).hasSize(3);
-  }
-
-  @Test
-  @DisplayName("역할 겹침은 해석된 구성원으로 본다 — 대소문자만 다른 두 사람은 겹치지 않는다")
+  @DisplayName("역할 겹침은 지정표의 사용자 id 로 본다 — 대소문자만 다른 두 사람은 겹치지 않는다(WP-2230)")
   void roleOverlap_byResolvedMember() {
     String yaml = handOver("Kim", "kim");
 
-    List<WorkflowProblem> twins =
-        validate(yaml, ProjectMembers.of(List.of(person("Kim"), person("kim"))));
+    List<WorkflowProblem> twins = validate(yaml, List.of(person("Kim"), person("kim")));
     assertThat(twins)
         .extracting(WorkflowProblem::code)
         .containsExactly("ASSIGNEE_OUTSIDE_TARGET_ROLE");
@@ -1959,41 +1948,23 @@ class WorkflowValidatorTest {
         "work",
         lineOf(yaml, "hand: { to: target, assignTo: a }"));
 
-    assertThat(validate(yaml, ProjectMembers.of(List.of(person("KIM")))))
-        .as("둘 다 같은 한 사람으로 해석된다")
+    assertThat(validate(handOver("Kim", "Kim"), List.of(person("Kim"))))
+        .as("두 역할에 같은 사람이 지정됐다")
         .isEmpty();
   }
 
-  @Test
-  @DisplayName("해석하지 못한 이름은 소문자로 겹침을 봐서 그 문제 밖의 문제가 늘지 않는다")
-  void roleOverlap_unresolvedByLowerCase() {
-    ProjectMembers twins =
-        ProjectMembers.of(List.of(person("Kim"), person("kim"), person("zoe@example.com")));
-    for (List<String> sides :
-        List.of(List.of("KIM", "Kim"), List.of("Kim", "KIM"), List.of("KIM", "kIM"))) {
-      assertThat(validate(handOver(sides.get(0), sides.get(1)), twins))
-          .as("%s", sides)
-          .extracting(WorkflowProblem::code)
-          .containsOnly("ROLE_MEMBER_AMBIGUOUS");
-    }
-    assertThat(validate(handOver("GHOST", "ghost"), twins))
-        .extracting(WorkflowProblem::code)
-        .containsOnly("ROLE_MEMBER_NOT_IN_PROJECT");
-
-    // 누구로 해석되든 겹칠 수 없는 이동은 그대로 말한다.
-    assertThat(validate(handOver("KIM", "zoe@example.com"), twins))
-        .extracting(WorkflowProblem::code)
-        .contains("ROLE_MEMBER_AMBIGUOUS", "ASSIGNEE_OUTSIDE_TARGET_ROLE");
-  }
+  // YAML members 이름 해석 시험(ROLE_MEMBER_AMBIGUOUS·ROLE_MEMBER_DUPLICATE·ROLE_MEMBER_NOT_IN_PROJECT,
+  // 해석 못 한 이름의
+  // 소문자 겹침) 다섯 건은 지웠다 — 역할 사람은 YAML 이 아니라 담당 지정표(사용자 id)에 있어 이름 해석 자체가 없어졌다(WP-2230). 지정된 사람이
+  // 활성이 아닌 경우는 ASSIGNMENT_NO_ACTIVE 시험이 본다.
 
   @Test
-  @DisplayName("내부 AI 판정은 해석된 구성원으로 한다")
+  @DisplayName("내부 AI 판정은 지정된 사용자로 한다(WP-2230)")
   void internalAi_byResolvedMember() {
     ProjectMembers.Member ai = new ProjectMembers.Member("Bot", "AGENT", "INTERNAL");
     ProjectMembers.Member human = person("bot");
     for (List<ProjectMembers.Member> order : List.of(List.of(ai, human), List.of(human, ai))) {
-      ProjectMembers pm = ProjectMembers.of(order);
-      for (String typed : List.of("Bot", "bot", "BOT")) {
+      for (String typed : List.of("Bot", "bot")) {
         String yaml =
             wf(
                 "roles:\n  owner: { members: [" + typed + "] }\n",
@@ -2003,65 +1974,18 @@ class WorkflowValidatorTest {
                     + END_NODE,
                 START_TO_WORK);
 
-        assertThat(with(validate(yaml, pm), "CAPABILITY_MISSING"))
+        assertThat(with(validate(yaml, order), "CAPABILITY_MISSING"))
             .as("%s %s", order, typed)
             .hasSize(typed.equals("Bot") ? 1 : 0);
       }
     }
   }
 
-  @Test
-  @DisplayName("게시 모델은 구성원만 저장된 username 으로 바뀌고 처음 자리 순서·나머지는 그대로다")
-  void withStoredUsernames_replacesOnlyMembers() {
-    String yaml =
-        wf(
-            "roles:\n  owner: { name: 확인자, members: [ZED, amy, zed, Zed, Amy] }\n"
-                + "  idle: { members: [] }\n  pair: { members: [kim, Kim] }\n",
-            START_NODE + WORK + END_NODE,
-            START_TO_WORK + "layout: { work: { x: 1, y: 2 } }\n");
-    WorkflowModel typed = WorkflowYamlParser.parse(yaml).model();
-
-    WorkflowModel stored =
-        typed.withStoredUsernames(
-            ProjectMembers.of(List.of(person("Zed"), person("Amy"), person("Kim"), person("kim"))));
-
-    assertThat(stored.roles().keySet()).containsExactly("owner", "idle", "pair");
-    assertThat(stored.roles().get("owner").name()).isEqualTo("확인자");
-    assertThat(stored.roles().get("owner").memberUsernames()).containsExactly("Zed", "Amy");
-    assertThat(stored.roles().get("idle").memberUsernames()).isEmpty();
-    assertThat(stored.roles().get("pair").memberUsernames()).containsExactly("kim", "Kim");
-    assertThat(stored.nodes()).isEqualTo(typed.nodes());
-    assertThat(stored.nodes().keySet()).containsExactly("start", "work", "end");
-    assertThat(stored.start()).isEqualTo(typed.start());
-    assertThat(stored.layout()).isEqualTo(typed.layout());
-    assertThat(stored.shared()).isEqualTo(typed.shared());
-    assertThat(stored.schema()).isEqualTo(typed.schema());
-    assertThat(stored.name()).isEqualTo(typed.name());
-    assertThat(typed.roles().get("owner").memberUsernames())
-        .as("받은 모델은 바꾸지 않는다")
-        .containsExactly("ZED", "amy", "zed", "Zed", "Amy");
-  }
+  // 게시 모델의 구성원 username 저장(withStoredUsernames) 시험 두 건은 삭제했다 — 사람은 YAML 이 아니라 담당 지정 표로
+  // 옮겨졌다(WP-2230).
 
   @Test
-  @DisplayName("해석되지 않은 구성원이 있는 모델은 게시 모델로 바꾸지 않는다(조용히 남기거나 빼지 않는다)")
-  void withStoredUsernames_rejectsUnresolved() {
-    for (String name : List.of("ghost", "KIM")) {
-      WorkflowModel typed =
-          WorkflowYamlParser.parse(
-                  wf(
-                      "roles:\n  owner: { members: [" + name + "] }\n",
-                      START_NODE + WORK + END_NODE,
-                      START_TO_WORK))
-              .model();
-      ProjectMembers twins = ProjectMembers.of(List.of(person("Kim"), person("kim")));
-
-      assertThatThrownBy(() -> typed.withStoredUsernames(twins))
-          .isInstanceOf(IllegalStateException.class);
-    }
-  }
-
-  @Test
-  @DisplayName("빈 역할이 시작 조건이거나 task 아닌 곳으로 넘기는 담당이면 ROLE_EMPTY(그 흐름은 시작·이동할 수 없다)")
+  @DisplayName("지정 없는 역할이 시작 조건이거나 task 아닌 곳으로 넘기는 담당이면 ASSIGNMENT_MISSING(그 흐름은 시작·이동할 수 없다)")
   void emptyRole_towardNonTask() {
     String roles = ROLES_OWNER + "  nobody: { members: [] }\n";
     String route = "  route: { type: decision, default: work }\n";
@@ -2071,7 +1995,7 @@ class WorkflowValidatorTest {
             roles,
             START_NODE + route + WORK + END_NODE,
             "start:\n  - { when: { assigneeRole: nobody }, to: route }\n");
-    expect(validate(start), "ROLE_EMPTY", "ERROR", null, lineOf(start, "  nobody:"));
+    expect(validate(start), "ASSIGNMENT_MISSING", "ERROR", null, lineOf(start, "  nobody:"));
 
     String outcome =
         wf(
@@ -2080,7 +2004,7 @@ class WorkflowValidatorTest {
                 + "  work: { type: human_task, role: owner, outcomes: { done: { to: end, assignTo: nobody } } }\n"
                 + END_NODE,
             START_TO_WORK);
-    expect(validate(outcome), "ROLE_EMPTY", "ERROR", "work", lineOf(outcome, "  nobody:"));
+    expect(validate(outcome), "ASSIGNMENT_MISSING", "ERROR", "work", lineOf(outcome, "  nobody:"));
 
     String onError =
         wf(
@@ -2091,7 +2015,215 @@ class WorkflowValidatorTest {
                 + "    outcomes: { done: { to: end } }\n"
                 + END_NODE,
             START_TO_WORK);
-    expect(validate(onError), "ROLE_EMPTY", "ERROR", "work", lineOf(onError, "  nobody:"));
+    expect(validate(onError), "ASSIGNMENT_MISSING", "ERROR", "work", lineOf(onError, "  nobody:"));
+  }
+
+  // ───────────────────────── 담당 지정(WP-2230) ─────────────────────────
+
+  /** 직접 지정 노드 하나를 가진 문서(role 없음, owner 는 시작 조건만). */
+  private static final String DIRECT_DOC =
+      wf(
+          "roles:\n  owner: { name: 주인 }\n",
+          START_NODE
+              + "  pick:\n    type: human_task\n    assign: direct\n"
+              + "    outcomes: { done: { to: end } }\n"
+              + END_NODE,
+          "start:\n  - { when: { assigneeRole: owner }, to: pick }\n");
+
+  private static WorkflowAssignments assigned(
+      Map<String, Set<Long>> roles, Map<String, Set<Long>> nodes) {
+    return new WorkflowAssignments(roles, nodes);
+  }
+
+  @Test
+  @DisplayName(
+      "지정 없는 역할로 지정 없음 task(활성 전체)에 넘기는 assignTo·시작 조건은 ASSIGNMENT_MISSING(게시 ERROR) — 빈 역할이 전체로 열리지 않게")
+  void emptyRoleTowardAnyoneTask_isMissing() {
+    String roles = ROLES_OWNER + "  nobody: { members: [] }\n";
+    String anyone = "  anyone: { type: human_task, outcomes: { done: { to: end } } }\n";
+
+    String outcome =
+        wf(
+            roles,
+            START_NODE
+                + "  work: { type: human_task, role: owner, outcomes: { done: { to: anyone, assignTo: nobody } } }\n"
+                + anyone
+                + END_NODE,
+            START_TO_WORK);
+    expect(validate(outcome), "ASSIGNMENT_MISSING", "ERROR", "work", lineOf(outcome, "  nobody:"));
+
+    String start =
+        wf(
+            roles,
+            START_NODE + WORK + anyone + END_NODE,
+            START_TO_WORK + "  - { when: { assigneeRole: nobody }, to: anyone }\n");
+    expect(validate(start), "ASSIGNMENT_MISSING", "ERROR", null, lineOf(start, "  nobody:"));
+  }
+
+  @Test
+  @DisplayName(
+      "assignTo 역할에 지정이 없거나 활성 구성원이 없으면 겹침 ERROR 대신 ASSIGNMENT_MISSING·ASSIGNMENT_NO_ACTIVE 가 말한다")
+  void assignRoleWithoutPeople_reportedAsAssignment() {
+    String yaml =
+        wf(
+            ROLES_OWNER + "  dev: { members: [dev@example.com] }\n",
+            START_NODE
+                + "  work:\n    type: human_task\n    role: owner\n    outcomes:\n"
+                + "      hand: { to: work2, assignTo: dev }\n"
+                + "  work2: { type: human_task, role: owner, outcomes: { done: { to: end } } }\n"
+                + END_NODE,
+            START_TO_WORK);
+
+    // dev 에 지정된 사람이 나갔다(활성은 owner 뿐) — 나간 사람 때문에 「항상 거절되는 이동」 ERROR 로 게시가 막히지 않는다.
+    List<WorkflowProblem> left = validate(yaml, List.of(person("owner@example.com")));
+    assertThat(with(left, "ASSIGNEE_OUTSIDE_TARGET_ROLE")).isEmpty();
+    expect(left, "ASSIGNMENT_NO_ACTIVE", "WARNING", null, lineOf(yaml, "  dev:"));
+    assertThat(left).noneMatch(p -> p.severity().equals("ERROR"));
+
+    // dev 에 지정이 한 건도 없다 — 지정 없음이 게시를 막는다.
+    List<WorkflowProblem> none =
+        validateRaw(
+            yaml,
+            List.of(person("owner@example.com")),
+            new WorkflowAssignments(Map.of("owner", Set.of(idOf("owner@example.com"))), Map.of()),
+            true);
+    assertThat(with(none, "ASSIGNEE_OUTSIDE_TARGET_ROLE")).isEmpty();
+    expect(none, "ASSIGNMENT_MISSING", "ERROR", "work", lineOf(yaml, "  dev:"));
+  }
+
+  @Test
+  @DisplayName("role 도 assign 도 없는 task 는 ERROR 가 없다(활성 구성원 전체가 후보)")
+  void taskWithoutRole_isValid() {
+    String yaml =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  anyone: { type: human_task, outcomes: { done: { to: end } } }\n"
+                + END_NODE,
+            "start:\n  - { when: { assigneeRole: owner }, to: anyone }\n");
+
+    List<WorkflowProblem> ps = validate(yaml);
+
+    assertThat(ps).noneMatch(p -> p.severity().equals("ERROR"));
+    assertThat(with(ps, "TASK_ROLE_MISSING")).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "assign: direct 와 role 을 함께 쓰면 assign 줄에 ASSIGN_DIRECT_WITH_ROLE(ERROR) — 지정표 없이도 본다")
+  void assignDirectWithRole_isError() {
+    String yaml =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  work:\n    type: human_task\n    role: owner\n    assign: direct\n"
+                + "    outcomes: { done: { to: end } }\n"
+                + END_NODE,
+            START_TO_WORK);
+
+    expect(
+        validate(yaml), "ASSIGN_DIRECT_WITH_ROLE", "ERROR", "work", lineOf(yaml, "assign: direct"));
+
+    ParseResult r = WorkflowYamlParser.parse(yaml);
+    assertThat(
+            with(
+                WorkflowValidator.validate(r.model(), null, r.source()), "ASSIGN_DIRECT_WITH_ROLE"))
+        .hasSize(1);
+  }
+
+  @Test
+  @DisplayName("직접 지정 노드에 지정이 없으면 ASSIGNMENT_MISSING — 게시 판정은 ERROR, 초안은 WARNING")
+  void directNodeWithoutAssignment_missing() {
+    List<ProjectMembers.Member> people = List.of(person("kim"));
+    WorkflowAssignments owner = assigned(Map.of("owner", Set.of(idOf("kim"))), Map.of());
+
+    List<WorkflowProblem> publish = validateRaw(DIRECT_DOC, people, owner, true);
+    expect(publish, "ASSIGNMENT_MISSING", "ERROR", "pick", lineOf(DIRECT_DOC, "assign: direct"));
+
+    List<WorkflowProblem> draft = validateRaw(DIRECT_DOC, people, owner, false);
+    expect(draft, "ASSIGNMENT_MISSING", "WARNING", "pick", lineOf(DIRECT_DOC, "assign: direct"));
+    assertThat(draft).noneMatch(p -> p.severity().equals("ERROR"));
+
+    WorkflowAssignments both =
+        assigned(Map.of("owner", Set.of(idOf("kim"))), Map.of("pick", Set.of(idOf("kim"))));
+    assertThat(validateRaw(DIRECT_DOC, people, both, true)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("노드가 쓰는 역할에 지정이 없으면 초안 판정에서는 ASSIGNMENT_MISSING 경고라 초안을 막지 않는다")
+  void roleWithoutAssignment_draftIsWarning() {
+    String yaml =
+        wf("roles:\n  owner: { name: 주인 }\n", START_NODE + WORK + END_NODE, START_TO_WORK);
+
+    List<WorkflowProblem> draft = validateRaw(yaml, List.of(), WorkflowAssignments.empty(), false);
+    expect(draft, "ASSIGNMENT_MISSING", "WARNING", "work", lineOf(yaml, "  owner:"));
+    assertThat(draft).noneMatch(p -> p.severity().equals("ERROR"));
+
+    List<WorkflowProblem> publish = validateRaw(yaml, List.of(), WorkflowAssignments.empty(), true);
+    expect(publish, "ASSIGNMENT_MISSING", "ERROR", "work", lineOf(yaml, "  owner:"));
+  }
+
+  @Test
+  @DisplayName("지정은 있으나 활성 구성원이 없으면 ASSIGNMENT_NO_ACTIVE 경고(역할·직접 지정 노드)")
+  void assignmentWithoutActive_warns() {
+    WorkflowAssignments gone =
+        assigned(Map.of("owner", Set.of(idOf("left"))), Map.of("pick", Set.of(idOf("left"))));
+
+    List<WorkflowProblem> ps = validateRaw(DIRECT_DOC, List.of(person("kim")), gone, true);
+
+    assertThat(with(ps, "ASSIGNMENT_NO_ACTIVE")).hasSize(2);
+    expect(ps, "ASSIGNMENT_NO_ACTIVE", "WARNING", "pick", lineOf(DIRECT_DOC, "assign: direct"));
+    expect(ps, "ASSIGNMENT_NO_ACTIVE", "WARNING", null, lineOf(DIRECT_DOC, "  owner:"));
+    assertThat(ps).noneMatch(p -> p.severity().equals("ERROR"));
+  }
+
+  @Test
+  @DisplayName("YAML 에 없는 키의 지정은 ASSIGNMENT_ORPHAN 경고(옛 역할 키·옛 직접 지정 노드 키)")
+  void orphanAssignment_warns() {
+    long kim = idOf("kim");
+    WorkflowAssignments stale =
+        assigned(
+            Map.of("owner", Set.of(kim), "oldRole", Set.of(kim)),
+            Map.of("pick", Set.of(kim), "oldNode", Set.of(kim)));
+
+    List<WorkflowProblem> ps = validateRaw(DIRECT_DOC, List.of(person("kim")), stale, true);
+
+    assertThat(with(ps, "ASSIGNMENT_ORPHAN")).hasSize(2);
+    assertThat(with(ps, "ASSIGNMENT_ORPHAN"))
+        .allMatch(p -> p.severity().equals("WARNING"))
+        .anyMatch(p -> p.message().contains("oldRole") && p.message().contains("옛 키"))
+        .anyMatch(p -> p.message().contains("oldNode") && p.message().contains("새 키"));
+    expect(ps, "ASSIGNMENT_ORPHAN", "WARNING", null, lineOf(DIRECT_DOC, "roles:"));
+  }
+
+  @Test
+  @DisplayName("roles.<키>.members 를 쓰면 그 줄에 MEMBERS_DEPRECATED 경고 — 지정표 없이도 본다")
+  void membersDeprecated_warns() {
+    String yaml =
+        wf("roles:\n  owner:\n    members: [kim]\n", START_NODE + WORK + END_NODE, START_TO_WORK);
+
+    List<WorkflowProblem> ps = validateAll(yaml);
+    WorkflowProblem p = expect(ps, "MEMBERS_DEPRECATED", "WARNING", null, lineOf(yaml, "members:"));
+    assertThat(p.message()).isEqualTo("members 는 더 쓰지 않습니다 — 담당 지정으로 옮겨졌습니다");
+
+    ParseResult r = WorkflowYamlParser.parse(yaml);
+    assertThat(with(WorkflowValidator.validate(r.model(), null, r.source()), "MEMBERS_DEPRECATED"))
+        .hasSize(1);
+  }
+
+  @Test
+  @DisplayName("지정표 없이(워크플로우 id 없는 자유 YAML) 검증하면 지정 검사를 건너뛴다")
+  void withoutAssignments_skipsAssignmentChecks() {
+    String yaml =
+        wf("roles:\n  owner: { name: 주인 }\n", START_NODE + WORK + END_NODE, START_TO_WORK);
+    ParseResult r = WorkflowYamlParser.parse(yaml);
+
+    List<WorkflowProblem> ps = WorkflowValidator.validate(r.model(), null, r.source());
+
+    assertThat(ps)
+        .extracting(WorkflowProblem::code)
+        .doesNotContain("ASSIGNMENT_MISSING", "ASSIGNMENT_NO_ACTIVE", "ASSIGNMENT_ORPHAN");
+    assertThat(ps).isEmpty();
   }
 
   @Test
@@ -2352,7 +2484,7 @@ class WorkflowValidatorTest {
     ProjectVocabulary vocab = ProjectVocabulary.of(Set.of("TASK"), Map.of(), Set.of());
 
     List<WorkflowProblem> problems =
-        WorkflowValidator.validate(model, everyone(model), source, vocab);
+        withoutDeprecated(WorkflowValidator.validate(model, everyone(model), source, vocab));
 
     assertThat(problems)
         .extracting(WorkflowProblem::code)

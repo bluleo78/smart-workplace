@@ -13,9 +13,12 @@ import { type AssigneeResolverClient, resolveAssigneeIds } from './resolve.js';
 import { questionOptionsInput, stagedFileIdsInput } from './schemas.js';
 import { nullAsOmitted } from './tool-definitions.js';
 import type {
+  AssignmentRenameBody,
   IssueWorkflowViewRow,
   MemberToolClient,
   MoveWorkflowBody,
+  WorkflowAssignmentEntryRow,
+  WorkflowAssignmentsRow,
   WorkflowProblemRow,
   WorkflowSummaryRow,
   WorkflowToolClient,
@@ -68,6 +71,8 @@ export const validateWorkflowInput = z.object({
   yaml: nullAsOmitted(z.string()),
   fileId: nullAsOmitted(z.number().int().positive()),
 }).superRefine(yamlOrFileId);
+/** 담당 지정 키 종류 — 역할(ROLE) 또는 `assign: direct` 노드(NODE). */
+const assignmentKind = z.enum(['ROLE', 'NODE']);
 export const updateWorkflowInput = z.object({
   projectKey: z.string().min(1),
   name: z.string().trim().min(1),
@@ -76,6 +81,10 @@ export const updateWorkflowInput = z.object({
   publish: nullAsOmitted(z.boolean()),
   // get_workflow 가 준 draftUpdatedAt — 주면 그사이 남이 초안을 바꿨을 때 서버가 409 WORKFLOW_DRAFT_CONFLICT 로 덮어쓰기를 막는다.
   expectedDraftUpdatedAt: nullAsOmitted(z.string().min(1)),
+  // 담당 지정(WP-2230) — 키 하나의 담당을 username 으로 통째로 바꾼다. 도구가 id 로 풀어 키마다 한 번씩 PUT 한다. 빈 목록은 지정 해제.
+  assignments: nullAsOmitted(z.array(z.object({ kind: assignmentKind, key: z.string().min(1), usernames: z.array(z.string().min(1)) }))),
+  // YAML 에서 키 이름을 바꿀 때 옛 키의 지정을 새 키로 넘긴다 — 초안 저장과 같은 요청으로 간다.
+  renames: nullAsOmitted(z.array(z.object({ kind: assignmentKind, from: z.string().min(1), to: z.string().min(1) }))),
 }).superRefine(yamlOrFileId);
 
 /** yaml 을 그대로 쓰거나, fileId 면 서버에서 올려 둔 파일 내용을 읽어 온다(WP-2228) — 이후 검사·저장은 두 갈래가 같다. */
@@ -162,6 +171,19 @@ export function toIssueWorkflowView(v: IssueWorkflowViewRow) {
     remaining: v.remainingNodeKeys ?? [],
     context: v.context ?? {},
   };
+}
+
+/**
+ * 서버 담당 지정 요약 → 모델용. 사람은 {username, name, active} 로만 싣는다(숫자 id 는 뺀다 — no-user-ids, #833).
+ */
+export function toAssignmentsView(a: WorkflowAssignmentsRow) {
+  const entry = (e: WorkflowAssignmentEntryRow) => ({
+    key: e.key,
+    name: e.name ?? undefined,
+    users: e.users.map((u) => ({ username: u.username, name: u.name, active: u.active })),
+    unused: e.unused,
+  });
+  return { roles: a.roles.map(entry), nodes: a.nodes.map(entry), warnings: a.warnings };
 }
 
 /** 서버가 context 에 남기는 질문·답 기록의 예약 키(WorkflowRunService.QA_KEY). */
@@ -325,13 +347,30 @@ async function saveOrCreate(
   name: string,
   yaml: string,
   expected: string | undefined,
+  renames?: AssignmentRenameBody[],
 ): Promise<{ id: number; created: boolean; problems: WorkflowProblemRow[]; draftUpdatedAt: string }> {
   if (found) {
-    const saved = await client.saveWorkflowDraft(found.id, yaml, expected);
+    const saved = renames?.length
+      ? await client.saveWorkflowDraft(found.id, yaml, expected, renames)
+      : await client.saveWorkflowDraft(found.id, yaml, expected);
     return { id: found.id, created: false, problems: saved.problems ?? [], draftUpdatedAt: saved.draftUpdatedAt };
   }
   const created = await client.createWorkflow(projectKey, name, yaml);
   return { id: created.id, created: true, problems: created.draftProblems ?? [], draftUpdatedAt: created.draftUpdatedAt };
+}
+
+/** 프로젝트 멤버·호출자 조회를 한 번만 하도록 약속(Promise)을 메모한 resolver 클라이언트 — 지정이 여럿이어도 읽기는 한 번이다. */
+function memoizedResolver(client: AssigneeResolverClient): AssigneeResolverClient {
+  const members = new Map<string, ReturnType<AssigneeResolverClient['getProjectMembers']>>();
+  let me: ReturnType<AssigneeResolverClient['getMe']> | undefined;
+  return {
+    getProjectMembers: (projectKey) => {
+      let p = members.get(projectKey);
+      if (!p) members.set(projectKey, (p = client.getProjectMembers(projectKey)));
+      return p;
+    },
+    getMe: () => (me ??= client.getMe()),
+  };
 }
 
 /** 정의를 읽고 쓰는 도구가 같은 라벨 시작 조건 문법을 안내한다. */
@@ -426,7 +465,7 @@ export function buildWorkflowTools(
       app: 'project',
       kind: 'read',
       description:
-        'Project workflows (rows flag start triggers); with name: draft YAML, problems, published YAML if different. ' +
+        'Project workflows (rows flag start triggers); with name: draft YAML, problems, published YAML if different, assignments+warnings. ' +
         'YAML `name` optional, ignored; triggers: no key = defaults, [] = never starts; `on: schedule` = KST daily/weekly creates an issue then starts. ' + START_LABEL_HELP,
       inputSchema: getWorkflowInput,
       async handler(args) {
@@ -458,6 +497,7 @@ export function buildWorkflowTools(
           // update_workflow 의 expectedDraftUpdatedAt 으로 되보낼 값 — 그사이 남이 바꾼 초안을 덮지 않게.
           draftUpdatedAt: d.draftUpdatedAt,
           draftProblems: formatProblems(d.draftProblems ?? []),
+          ...(d.assignments && { assignments: toAssignmentsView(d.assignments) }),
           ...(publishedYaml !== undefined && { publishedYaml }),
         });
       },
@@ -494,11 +534,13 @@ export function buildWorkflowTools(
       description:
         'Saves workflow YAML as draft by name; creates it if the name is new (not with expectedDraftUpdatedAt). publish: true publishes unless errors; ' +
         "publishing needs manage permission. expectedDraftUpdatedAt (get_workflow's draftUpdatedAt) avoids overwriting edits. " +
-        "YAML `name` is optional, ignored; the workflow name is its identity. " + START_LABEL_HELP + fileIdHelp,
+        "YAML `name` is optional, ignored; the workflow name is its identity. " +
+        'Assignee: no role = any member; role = its users (role with no active assigned user is blocked, not open to all); assign: direct = per-node users. Set outside YAML: assignments [{kind ROLE|NODE, key, usernames}] replace users ([] clears); ' +
+        'renames [{kind, from, to}] move them when a key is renamed. ' + START_LABEL_HELP + fileIdHelp,
       inputSchema: updateWorkflowInput,
       async handler(args) {
         const input = updateWorkflowInput.parse(args);
-        const { projectKey, name, publish, expectedDraftUpdatedAt } = input;
+        const { projectKey, name, publish, expectedDraftUpdatedAt, assignments, renames } = input;
         const rows = await client.listWorkflows(projectKey);
         const found = findWorkflowByName(rows, name);
         if (found === 'ambiguous') throw ambiguousNameError(rows, name);
@@ -506,10 +548,27 @@ export function buildWorkflowTools(
         if (found === null && expectedDraftUpdatedAt != null) {
           throw new Error(`이름 ${name} 의 워크플로우가 없습니다 — get_workflow 로 이름을 확인하세요 (있는 것: ${namesOf(rows)})`);
         }
-        // fileId 갈래는 이름 검사를 모두 통과한 뒤에 읽는다 — 틀린 이름에 큰 파일을 읽어 오지 않게.
+        // 담당 username 은 저장 전에 모두 id 로 푼다 — 못 찾으면 초안도 저장하기 전에 던져 일부만 반영된 상태를 막는다(me 별칭·멤버 확인은 move 와 같은 resolveAssigneeIds).
+        // 같은 프로젝트의 멤버·호출자 조회는 지정 개수와 무관하게 한 번만 하도록 읽기를 메모한다.
+        const resolver = memoizedResolver(client);
+        const resolved = await Promise.all(
+          (assignments ?? []).map(async (a) => ({
+            kind: a.kind,
+            key: a.key,
+            userIds: a.usernames.length ? await resolveAssigneeIds(resolver, projectKey, a.usernames) : [],
+          })),
+        );
+        // fileId 갈래는 이름 검사·담당 username 풀기를 모두 통과한 뒤에 읽는다 — 틀린 이름·username 에 큰 파일을 읽어 오지 않게(WP-2228).
         const yaml = await resolveYaml(client, input);
-        const { id, created, problems, draftUpdatedAt } = await saveOrCreate(client, found, projectKey, name, yaml, expectedDraftUpdatedAt ?? undefined);
-        const base = { saved: true, created };
+        const saved = await saveOrCreate(client, found, projectKey, name, yaml, expectedDraftUpdatedAt ?? undefined, renames ?? undefined);
+        const { id, created, draftUpdatedAt } = saved;
+        let { problems } = saved;
+        // 담당 지정은 게시와 무관하게 키마다 PUT 한다(멱등). 마지막 응답이 모든 변경이 반영된 새 요약이다.
+        let assignmentsView: WorkflowAssignmentsRow | undefined;
+        for (const r of resolved) assignmentsView = await client.updateWorkflowAssignments(id, r);
+        // 위 problems 는 지정 PUT 전에 검사한 것이라 방금 지정한 키의 ASSIGNMENT_MISSING 이 남아 보인다 — 지정을 바꿨으면 지금 표로 다시 검사한다.
+        if (resolved.length > 0) problems = (await client.validateWorkflow(projectKey, yaml, id)).problems;
+        const base = { saved: true, created, ...(assignmentsView && { assignments: toAssignmentsView(assignmentsView) }) };
         const lines = formatProblems(problems);
         if (!publish) return JSON.stringify({ ...base, problems: lines });
         // 오류가 있으면 서버가 어차피 422 로 거절한다 — 부르지 않고 이유와 문제 줄만 돌려준다.

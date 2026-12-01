@@ -85,8 +85,7 @@ final class WorkflowModelBuilder {
         .forEach(
             (k, v) -> {
               Map<String, Node> f = entries(v);
-              roles.put(
-                  k, new WorkflowModel.Role(k, str(f.get("name")), strings(f.get("members"))));
+              roles.put(k, new WorkflowModel.Role(k, str(f.get("name")), List.of()));
             });
 
     Map<String, String> shared = new LinkedHashMap<>();
@@ -263,7 +262,8 @@ final class WorkflowModelBuilder {
             f.get("maxVisits") == null ? null : Integer.valueOf(str(f.get("maxVisits"))),
             timeout(f.get("timeout")),
             target(f.get("onError")),
-            str(f.get("returnTo"))));
+            str(f.get("returnTo")),
+            "direct".equals(str(f.get("assign")))));
 
     if (askRole != null) {
       expandAsk(key, askKey, str(f.get("name")), askRole, nodes, s);

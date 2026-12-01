@@ -100,6 +100,7 @@ public class WorkflowRunService {
   private final WorkflowRepository workflowRepository;
   private final WorkflowRunRepository runRepository;
   private final WorkflowMemberLookup memberLookup;
+  private final WorkflowAssignmentLookup assignmentLookup;
   private final WorkflowModelLoader modelLoader;
   // 시작 단계 유형 조건에 견줄 이슈 유형 이름(시스템 유형은 저장·화면 이름 둘 다, WP-2182).
   private final WorkflowVocabularyLookup vocabularyLookup;
@@ -305,7 +306,9 @@ public class WorkflowRunService {
     }
     WorkflowVersionRef version =
         workflowRepository.findVersionRefById(versionId).orElseThrow(WorkflowException::notFound);
-    RunRoleMembers members = RunRoleMembers.of(model, memberLookup.activeMembersOf(project.id()));
+    RunRoleMembers members =
+        assignmentLookup.membersOf(
+            model, memberLookup.activeMembersOf(project.id()), version.workflowId());
     List<Long> issueAssignees = issueAssignees(issue.id());
 
     Optional<StartMatch> startMatch =
@@ -435,10 +438,16 @@ public class WorkflowRunService {
     if (node == null || !NodeTypes.isTask(node)) {
       return false;
     }
+    WorkflowVersionRef version =
+        workflowRepository.findVersionRefById(run.versionId()).orElse(null);
+    if (version == null) {
+      return false;
+    }
     RunRoleMembers members =
-        RunRoleMembers.of(model, memberLookup.activeMembersOf(issue.projectId()));
-    // 이슈 담당 순서와 무관하게 역할 구성원 표 순서로 고른다 — 시작·이동의 담당 순서와 같은 기준.
-    List<Long> ids = members.ids(node.roleKey()).stream().filter(added::contains).toList();
+        assignmentLookup.membersOf(
+            model, memberLookup.activeMembersOf(issue.projectId()), version.workflowId());
+    // 이슈 담당 순서와 무관하게 노드 후보 순서(활성 구성원 조회 순서)로 고른다 — 시작·이동의 담당 순서와 같은 기준.
+    List<Long> ids = members.nodeIds(node).stream().filter(added::contains).toList();
     if (ids.isEmpty()) {
       return false;
     }
@@ -835,7 +844,9 @@ public class WorkflowRunService {
             .findVersionRefById(run.versionId())
             .orElseThrow(WorkflowException::notFound);
     WorkflowModel model = model(run.versionId());
-    RunRoleMembers members = RunRoleMembers.of(model, memberLookup.activeMembersOf(project.id()));
+    RunRoleMembers members =
+        assignmentLookup.membersOf(
+            model, memberLookup.activeMembersOf(project.id()), version.workflowId());
     return snapshot(issue, run, version.workflowId(), version.versionNo(), model, members);
   }
 

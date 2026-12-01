@@ -3,6 +3,7 @@ package com.workplace.issue.workflow;
 import com.workplace.issue.workflow.domain.ActiveMember;
 import com.workplace.issue.workflow.domain.RunRoleMembers;
 import com.workplace.issue.workflow.domain.RunState;
+import com.workplace.issue.workflow.domain.WorkflowAssignments;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Condition;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
@@ -30,6 +31,32 @@ import java.util.Set;
  */
 final class RunModels {
 
+  /**
+   * 옛 정의의 역할 memberUsernames 를 지금 활성 구성원 username(정확히 같은 것)으로 지정표로 바꾼다 — 기존 도메인 시험이 지정표 기준 해석에서도 같은
+   * 뜻을 갖게 한다(WP-2230).
+   */
+  static WorkflowAssignments assignmentsFrom(WorkflowModel model, List<ActiveMember> active) {
+    Map<String, Set<Long>> roles = new LinkedHashMap<>();
+    model
+        .roles()
+        .forEach(
+            (key, role) -> {
+              Set<Long> ids = new LinkedHashSet<>();
+              for (ActiveMember m : active) {
+                if (role.memberUsernames().contains(m.username())) {
+                  ids.add(m.id());
+                }
+              }
+              roles.put(key, ids);
+            });
+    return new WorkflowAssignments(roles, Map.of());
+  }
+
+  /** 모델의 memberUsernames 로 만든 지정표로 푼 역할 구성원 표. */
+  static RunRoleMembers members(WorkflowModel model, List<ActiveMember> active) {
+    return RunRoleMembers.of(model, active, assignmentsFrom(model, active));
+  }
+
   /** 예시 정의 구성원의 id — 역할 순서대로. */
   static final long LEAD = 1L;
 
@@ -46,15 +73,47 @@ final class RunModels {
       String yaml =
           Files.readString(
               Path.of("src/test/resources/workflow/spec-example.yaml"), StandardCharsets.UTF_8);
-      return WorkflowYamlParser.parse(yaml).model();
+      return withYamlMembers(WorkflowYamlParser.parse(yaml).model(), yaml);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
   }
 
+  /**
+   * 파서는 YAML members 를 모델에 담지 않으므로(WP-2230), 도메인 시험이 쓰는 예시 모델에는 YAML 의 members 를 memberUsernames 로
+   * 다시 채운다 — 시험 입력(assignmentsFrom)으로만 쓰이는 값이다.
+   */
+  @SuppressWarnings("unchecked")
+  static WorkflowModel withYamlMembers(WorkflowModel parsed, String yaml) {
+    Map<String, Object> top = new org.yaml.snakeyaml.Yaml().load(yaml);
+    Map<String, Object> rawRoles = (Map<String, Object>) top.get("roles");
+    Map<String, Role> roles = new LinkedHashMap<>();
+    parsed
+        .roles()
+        .forEach(
+            (key, role) -> {
+              Object members = ((Map<String, Object>) rawRoles.get(key)).get("members");
+              roles.put(
+                  key,
+                  new Role(
+                      role.key(),
+                      role.name(),
+                      members == null ? List.of() : (List<String>) members));
+            });
+    return new WorkflowModel(
+        parsed.schema(),
+        parsed.name(),
+        roles,
+        parsed.shared(),
+        parsed.nodes(),
+        parsed.start(),
+        parsed.layout(),
+        parsed.triggers());
+  }
+
   /** 예시 정의의 구성원이 모두 지금 활성인 표. */
   static RunRoleMembers specMembers(WorkflowModel model) {
-    return RunRoleMembers.of(
+    return members(
         model,
         List.of(
             new ActiveMember(LEAD, "teamleader@iacloud.kr"),
@@ -131,6 +190,28 @@ final class RunModels {
   /** agent_task 노드. */
   static Node task(String key, String role, Outcome... outcomes) {
     return node(key, "agent_task", role, List.of(outcomes), List.of(), null);
+  }
+
+  /** 노드 지정(assignDirect) agent_task 노드 — 후보는 그 노드의 지정표다(WP-2230). */
+  static Node taskDirect(String key, Outcome... outcomes) {
+    Node n = node(key, "agent_task", null, List.of(outcomes), List.of(), null);
+    return new Node(
+        n.key(),
+        n.type(),
+        n.name(),
+        n.roleKey(),
+        n.instructions(),
+        n.use(),
+        n.requires(),
+        n.outputs(),
+        n.outcomes(),
+        n.conditions(),
+        n.defaultTo(),
+        n.maxVisits(),
+        n.timeout(),
+        n.onError(),
+        n.returnTo(),
+        true);
   }
 
   /** decision 노드. */

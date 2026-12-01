@@ -1035,6 +1035,18 @@ describe('createSharedToolClient 워크플로우 경로(WP-1988)', () => {
     expect(http.put).toHaveBeenCalledWith('/workflows/9/draft', { yaml: 'y', expectedDraftUpdatedAt: '2026-11-23T01:02:03Z' });
   });
 
+  it('saveWorkflowDraft_withRenames: 키 옮기기를 주면 본문에 renames 로 보낸다(WP-2230)', async () => {
+    const { http, client } = mockHttp();
+    await client.saveWorkflowDraft(9, 'y', undefined, [{ kind: 'ROLE', from: 'a', to: 'b' }]);
+    expect(http.put).toHaveBeenCalledWith('/workflows/9/draft', { yaml: 'y', renames: [{ kind: 'ROLE', from: 'a', to: 'b' }] });
+  });
+
+  it('updateWorkflowAssignments 는 PUT /workflows/{id}/assignments (WP-2230)', async () => {
+    const { http, client } = mockHttp();
+    await client.updateWorkflowAssignments(9, { kind: 'NODE', key: 'deploy', userIds: [1] });
+    expect(http.put).toHaveBeenCalledWith('/workflows/9/assignments', { kind: 'NODE', key: 'deploy', userIds: [1] });
+  });
+
   it('validateWorkflow_sendsProjectId — projectKey WP → projectId 3', async () => {
     const { http, client } = mockHttp();
     http.get.mockResolvedValueOnce({ data: { id: 3 } });

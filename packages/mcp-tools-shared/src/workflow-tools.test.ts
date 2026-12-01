@@ -85,6 +85,7 @@ function mockClient() {
     validateWorkflow: vi.fn(),
     publishWorkflow: vi.fn(),
     readStagedTextFile: vi.fn(),
+    updateWorkflowAssignments: vi.fn(),
     getProjectMembers: vi.fn().mockResolvedValue([]),
     getMe: vi.fn(),
     getMember: vi.fn().mockRejectedValue({ response: { status: 404 } }),
@@ -953,5 +954,111 @@ describe('validate_workflow·update_workflow 의 fileId 갈래(WP-2228)', () => 
       expect(chat.description).toContain('fileId of a staged text file');
       expect(chat.description).not.toContain('link');
     }
+  });
+});
+
+/** 서버 WorkflowAssignmentsView 모양 — users 에 숫자 id 가 있다(도구는 싣지 않는다). */
+const assignmentsView = {
+  roles: [{ key: 'developer', name: '개발자', users: [{ id: 42, username: 'kim', name: '김개발', active: true }], unused: false }],
+  nodes: [{ key: 'deploy', name: '배포', users: [], unused: false }],
+  warnings: [{ kind: 'NO_ASSIGNEE', key: 'deploy', message: '배포 노드에 담당이 없습니다' }],
+};
+
+describe('담당 지정(WP-2230)', () => {
+  it('get_workflow_assignments: 상세에 담당 지정·경고를 싣고 사람은 username·name·active 만(숫자 id 없음)', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, null)]);
+    c.getWorkflow.mockResolvedValueOnce(detail({ activeVersion: null, assignments: assignmentsView }));
+    const body = out(await tool(c, 'get_workflow').handler({ projectKey: 'WP', name: '개발' }));
+    expect(body.assignments).toEqual({
+      roles: [{ key: 'developer', name: '개발자', users: [{ username: 'kim', name: '김개발', active: true }], unused: false }],
+      nodes: [{ key: 'deploy', name: '배포', users: [], unused: false }],
+      warnings: assignmentsView.warnings,
+    });
+    expect(JSON.stringify(body.assignments)).not.toMatch(/"id":/);
+  });
+
+  it('get_workflow 는 옛 서버(assignments 칸 없음)면 칸을 싣지 않는다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, null)]);
+    c.getWorkflow.mockResolvedValueOnce(detail({ activeVersion: null }));
+    expect(out(await tool(c, 'get_workflow').handler({ projectKey: 'WP', name: '개발' }))).not.toHaveProperty('assignments');
+  });
+
+  it('update_workflow_assignments: username 을 id 로 풀어 항목마다 PUT 하고 새 요약을 숫자 id 없이 돌려준다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    c.getProjectMembers.mockResolvedValue([
+      { userId: 42, username: 'kim', name: '김개발' },
+      { userId: 43, username: 'lee', name: '이검토' },
+    ]);
+    // 지정 PUT 전의 검사에는 ASSIGNMENT_MISSING 이 남아 있고, 지정 뒤 다시 검사하면 사라진다.
+    c.saveWorkflowDraft.mockResolvedValueOnce({ draftUpdatedAt: 't', problems: [problem('WARNING', 2, 'ASSIGNMENT_MISSING')] });
+    c.validateWorkflow.mockResolvedValueOnce({ problems: [] });
+    c.updateWorkflowAssignments.mockResolvedValue(assignmentsView);
+    const body = out(
+      await tool(c, 'update_workflow').handler({
+        projectKey: 'WP',
+        name: '개발',
+        yaml: 'y',
+        assignments: [
+          { kind: 'ROLE', key: 'developer', usernames: ['kim', 'lee'] },
+          { kind: 'NODE', key: 'deploy', usernames: [] },
+        ],
+        renames: [{ kind: 'ROLE', from: 'dev', to: 'developer' }],
+      }),
+    );
+    expect(c.saveWorkflowDraft).toHaveBeenCalledWith(5, 'y', undefined, [{ kind: 'ROLE', from: 'dev', to: 'developer' }]);
+    expect(c.updateWorkflowAssignments).toHaveBeenCalledTimes(2);
+    expect(c.updateWorkflowAssignments).toHaveBeenNthCalledWith(1, 5, { kind: 'ROLE', key: 'developer', userIds: [42, 43] });
+    expect(c.updateWorkflowAssignments).toHaveBeenNthCalledWith(2, 5, { kind: 'NODE', key: 'deploy', userIds: [] });
+    expect(body.assignments.roles[0].users).toEqual([{ username: 'kim', name: '김개발', active: true }]);
+    expect(JSON.stringify(body)).not.toMatch(/"id":/);
+    // 지정 뒤 다시 검사해 방금 지정한 키의 옛 경고가 남지 않는다.
+    expect(c.validateWorkflow).toHaveBeenCalledWith('WP', 'y', 5);
+    expect(body.problems).toEqual([]);
+  });
+
+  it('update_workflow_unknownUsername: 멤버가 아니면 아무것도 저장하지 않고 사용 가능 username 을 안내한다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    c.getProjectMembers.mockResolvedValue([{ userId: 42, username: 'kim', name: '김개발' }]);
+    await expect(
+      tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', yaml: 'y', assignments: [{ kind: 'ROLE', key: 'developer', usernames: ['nobody'] }] }),
+    ).rejects.toThrow(/nobody.*kim/);
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+    expect(c.updateWorkflowAssignments).not.toHaveBeenCalled();
+  });
+
+  it('update_workflow_newWorkflow: 새로 만든 워크플로우의 id 로 담당을 지정한다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([]);
+    c.getProjectMembers.mockResolvedValue([{ userId: 42, username: 'kim', name: '김개발' }]);
+    c.createWorkflow.mockResolvedValueOnce(detail({ id: 8, name: '버그', activeVersion: null }));
+    c.updateWorkflowAssignments.mockResolvedValue(assignmentsView);
+    c.validateWorkflow.mockResolvedValueOnce({ problems: [] });
+    await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '버그', yaml: 'y', assignments: [{ kind: 'ROLE', key: 'developer', usernames: ['kim'] }] });
+    expect(c.updateWorkflowAssignments).toHaveBeenCalledWith(8, { kind: 'ROLE', key: 'developer', userIds: [42] });
+  });
+
+  it('assignments·renames 를 안 주면 지정 호출 없이 기존 모양 그대로 저장한다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    c.saveWorkflowDraft.mockResolvedValueOnce({ draftUpdatedAt: 't', problems: [] });
+    const body = out(await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', yaml: 'y' }));
+    expect(c.updateWorkflowAssignments).not.toHaveBeenCalled();
+    expect(c.saveWorkflowDraft).toHaveBeenCalledWith(5, 'y', undefined);
+    expect(body).toEqual({ saved: true, created: false, problems: [] });
+  });
+
+  it('도구 설명: members 를 말하지 않고 assign: direct 와 세 가지 지정 방식을 안내한다', () => {
+    const c = mockClient();
+    for (const n of ['get_workflow', 'update_workflow', 'validate_workflow']) {
+      expect(tool(c, n).description).not.toContain('members');
+    }
+    const d = tool(c, 'update_workflow').description;
+    expect(d).toContain('assign: direct');
+    expect(d).toContain('assignments');
+    expect(d).toContain('renames');
   });
 });

@@ -20,6 +20,27 @@ import tools.jackson.databind.JsonNode;
 class WorkflowModelJsonTest {
 
   @Test
+  @DisplayName("assignDirect 는 JSON 으로 왕복하고, 키가 없는 옛 JSON 은 false 로 읽는다(WP-2230)")
+  void assignDirect_roundTrip() {
+    String yaml =
+        "schema: genia/workflow@1\nroles:\n  owner: {}\nnodes:\n  start: { type: start }\n"
+            + "  end: { type: end }\n  w:\n    type: human_task\n    assign: direct\n"
+            + "    outcomes: { done: { to: end } }\n"
+            + "start:\n  - { when: { assigneeRole: owner }, to: w }\n";
+    WorkflowModel model = WorkflowYamlParser.parse(yaml).model();
+    assertThat(model).isNotNull();
+    assertThat(model.nodes().get("w").assignDirect()).isTrue();
+
+    String json = WorkflowModelJson.write(model);
+
+    assertThat(json).contains("\"assignDirect\":true");
+    assertThat(WorkflowModelJson.read(json)).isEqualTo(model);
+    String old = json.replace(",\"assignDirect\":true", "");
+    assertThat(old).doesNotContain("assignDirect");
+    assertThat(WorkflowModelJson.read(old).nodes().get("w").assignDirect()).isFalse();
+  }
+
+  @Test
   @DisplayName("nodes·outcomes 는 key 가 든 배열, 기간은 ISO, 읽은 뒤에도 값·순서가 같다")
   void roundTrip_keepsOrder() throws IOException {
     String yaml =

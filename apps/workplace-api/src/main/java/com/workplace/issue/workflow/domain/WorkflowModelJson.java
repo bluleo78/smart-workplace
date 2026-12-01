@@ -243,6 +243,10 @@ public final class WorkflowModelJson {
       putIfPresent(t, "assignTo", n.onError().assignTo());
     }
     putIfPresent(o, "returnTo", n.returnTo());
+    // 직접 지정(assign: direct)일 때만 쓴다 — 없으면 false 로 읽어 옛 게시본과 같은 꼴을 지킨다(WP-2230).
+    if (n.assignDirect()) {
+      o.put("assignDirect", true);
+    }
     return o;
   }
 
@@ -298,7 +302,8 @@ public final class WorkflowModelJson {
         o.hasNonNull("maxVisits") ? Integer.valueOf(o.get("maxVisits").asInt()) : null,
         timeout,
         onError,
-        text(o, "returnTo"));
+        text(o, "returnTo"),
+        o.path("assignDirect").asBoolean(false));
   }
 
   /**

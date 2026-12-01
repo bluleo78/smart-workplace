@@ -7,8 +7,10 @@ import com.workplace.issue.workflow.dto.PublishResult;
 import com.workplace.issue.workflow.dto.PublishWorkflowRequest;
 import com.workplace.issue.workflow.dto.SaveDraftResult;
 import com.workplace.issue.workflow.dto.SaveWorkflowDraftRequest;
+import com.workplace.issue.workflow.dto.UpdateAssignmentsRequest;
 import com.workplace.issue.workflow.dto.UpdateWorkflowRequest;
 import com.workplace.issue.workflow.dto.ValidateWorkflowRequest;
+import com.workplace.issue.workflow.dto.WorkflowAssignmentsView;
 import com.workplace.issue.workflow.dto.WorkflowDetail;
 import com.workplace.issue.workflow.dto.WorkflowSummary;
 import com.workplace.issue.workflow.dto.WorkflowValidationResult;
@@ -78,6 +80,24 @@ public class WorkflowController {
       @PathVariable long id,
       @Valid @RequestBody SaveWorkflowDraftRequest req) {
     return ResponseEntity.ok(workflowService.saveDraft(id, req, callerId(auth)));
+  }
+
+  /** 담당 지정 조회 — 역할·노드별 사용자와 경고(WP-2230). */
+  @GetMapping("/workflows/{id}/assignments")
+  @RequirePermission("project:read")
+  public ResponseEntity<WorkflowAssignmentsView> assignments(
+      Authentication auth, @PathVariable long id) {
+    return ResponseEntity.ok(workflowService.assignments(id, callerId(auth)));
+  }
+
+  /** 한 키의 담당 지정을 통째로 바꾼다(멱등, 게시 불필요) — 새 요약을 돌려준다(WP-2230). */
+  @PutMapping("/workflows/{id}/assignments")
+  @RequirePermission("project:manage")
+  public ResponseEntity<WorkflowAssignmentsView> updateAssignments(
+      Authentication auth,
+      @PathVariable long id,
+      @Valid @RequestBody UpdateAssignmentsRequest req) {
+    return ResponseEntity.ok(workflowService.updateAssignments(id, req, callerId(auth)));
   }
 
   /** 저장 없이 검증. */

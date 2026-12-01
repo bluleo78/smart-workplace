@@ -346,7 +346,7 @@ public class WorkflowRepository {
 
   /** 같은 프로젝트에서 켜져 있고 게시된 다른 정의의 이름과 활성 버전 id(겹침 검사용). {@code exceptId} 는 뺀다. 정의 id 순. */
   public List<EnabledPublished> findOtherEnabledPublished(long projectId, long exceptId) {
-    return dsl.select(WORKFLOW.NAME, WORKFLOW.ACTIVE_VERSION_ID)
+    return dsl.select(WORKFLOW.ID, WORKFLOW.NAME, WORKFLOW.ACTIVE_VERSION_ID)
         .from(WORKFLOW)
         .where(WORKFLOW.PROJECT_ID.eq(projectId))
         .and(WORKFLOW.ID.ne(exceptId))
@@ -354,11 +354,11 @@ public class WorkflowRepository {
         .and(WORKFLOW.ENABLED.isTrue())
         .and(WORKFLOW.ACTIVE_VERSION_ID.isNotNull())
         .orderBy(WORKFLOW.ID)
-        .fetch(r -> new EnabledPublished(r.value1(), r.value2()));
+        .fetch(r -> new EnabledPublished(r.value1(), r.value2(), r.value3()));
   }
 
   /** 켜진 게시 정의의 이름과 활성 버전 id. */
-  public record EnabledPublished(String name, long activeVersionId) {}
+  public record EnabledPublished(long id, String name, long activeVersionId) {}
 
   /** 요약에 쓰는 칸만 고른다(원문·모델 없이). */
   private SelectJoinStep<Record4<Long, Integer, OffsetDateTime, Long>> selectVersionSummary() {

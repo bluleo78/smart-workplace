@@ -4136,6 +4136,45 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "assignments": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  "kind": {
+                    "enum": [
+                      "ROLE",
+                      "NODE",
+                    ],
+                    "type": "string",
+                  },
+                  "usernames": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string",
+                    },
+                    "type": "array",
+                  },
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "usernames",
+                ],
+                "type": "object",
+              },
+              "type": "array",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
         "expectedDraftUpdatedAt": {
           "anyOf": [
             {
@@ -4171,6 +4210,42 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "anyOf": [
             {
               "type": "boolean",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "renames": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "from": {
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  "kind": {
+                    "enum": [
+                      "ROLE",
+                      "NODE",
+                    ],
+                    "type": "string",
+                  },
+                  "to": {
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "kind",
+                  "from",
+                  "to",
+                ],
+                "type": "object",
+              },
+              "type": "array",
             },
             {
               "type": "null",

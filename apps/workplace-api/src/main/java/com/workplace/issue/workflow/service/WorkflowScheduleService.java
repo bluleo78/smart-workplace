@@ -80,6 +80,7 @@ public class WorkflowScheduleService {
   private final WorkflowScheduleRepository scheduleRepository;
   private final WorkflowModelLoader modelLoader;
   private final WorkflowMemberLookup memberLookup;
+  private final WorkflowAssignmentLookup assignmentLookup;
   private final WorkflowRunService runService;
   private final IssueService issueService;
   private final IssueRepository issueRepository;
@@ -100,6 +101,7 @@ public class WorkflowScheduleService {
       WorkflowScheduleRepository scheduleRepository,
       WorkflowModelLoader modelLoader,
       WorkflowMemberLookup memberLookup,
+      WorkflowAssignmentLookup assignmentLookup,
       WorkflowRunService runService,
       IssueService issueService,
       IssueRepository issueRepository,
@@ -110,6 +112,7 @@ public class WorkflowScheduleService {
     this.scheduleRepository = scheduleRepository;
     this.modelLoader = modelLoader;
     this.memberLookup = memberLookup;
+    this.assignmentLookup = assignmentLookup;
     this.runService = runService;
     this.issueService = issueService;
     this.issueRepository = issueRepository;
@@ -307,7 +310,7 @@ public class WorkflowScheduleService {
 
     // 시작 경로를 이슈를 만들기 전에 판정한다 — 「시작하지 않음」이면 이슈를 만들지 않는다.
     List<Long> assignees = assigneeId == null ? List.of() : List.of(assigneeId);
-    RunRoleMembers members = RunRoleMembers.of(due.model(), active);
+    RunRoleMembers members = assignmentLookup.membersOf(due.model(), active, def.id());
     Optional<StartMatch> match =
         WorkflowRouting.start(
             due.model(),
