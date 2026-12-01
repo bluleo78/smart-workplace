@@ -11,6 +11,7 @@ import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.Workflow.WorkflowPath;
 import com.workplace.jooq.tables.WorkflowRun.WorkflowRunPath;
+import com.workplace.jooq.tables.WorkflowScheduleOccurrence.WorkflowScheduleOccurrencePath;
 import com.workplace.jooq.tables.records.WorkflowVersionRecord;
 
 import java.time.OffsetDateTime;
@@ -250,6 +251,19 @@ public class WorkflowVersion extends TableImpl<WorkflowVersionRecord> {
             _workflowRun = new WorkflowRunPath(this, null, Keys.WORKFLOW_RUN__WORKFLOW_RUN_WORKFLOW_VERSION_ID_FKEY.getInverseKey());
 
         return _workflowRun;
+    }
+
+    private transient WorkflowScheduleOccurrencePath _workflowScheduleOccurrence;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.workflow_schedule_occurrence</code> table
+     */
+    public WorkflowScheduleOccurrencePath workflowScheduleOccurrence() {
+        if (_workflowScheduleOccurrence == null)
+            _workflowScheduleOccurrence = new WorkflowScheduleOccurrencePath(this, null, Keys.WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_VERSION_ID_FKEY.getInverseKey());
+
+        return _workflowScheduleOccurrence;
     }
 
     @Override

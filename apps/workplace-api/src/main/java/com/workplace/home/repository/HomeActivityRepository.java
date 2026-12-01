@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.ISSUE_WATCHER;
 import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.USER;
 
+import com.workplace.global.dto.UserSummary;
 import com.workplace.home.dto.ActivityEntryResponse;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -26,15 +27,17 @@ public class HomeActivityRepository {
 
   private ActivityEntryResponse map(Record r) {
     OffsetDateTime created = r.get(ISSUE_HISTORY.CREATED_AT);
+    // 행위자가 없으면 시스템(워크플로우 일정 등, WP-2185)이 한 일이다 — 이슈 이력 목록과 같이 이름·종류를 시스템으로 채운다.
+    Long actorId = r.get(ISSUE_HISTORY.ACTOR_ID);
     return new ActivityEntryResponse(
         r.get(ISSUE_HISTORY.ID),
         r.get(ISSUE_HISTORY.ISSUE_ID),
         r.get(PROJECT.KEY),
         r.get(ISSUE.NUMBER),
         r.get(ISSUE.TITLE),
-        r.get(ISSUE_HISTORY.ACTOR_ID),
-        r.get(USER.NAME),
-        r.get(USER.KIND),
+        actorId,
+        UserSummary.actorName(actorId, r.get(USER.NAME)),
+        UserSummary.actorKind(actorId, r.get(USER.KIND)),
         r.get(ISSUE_HISTORY.EVENT_TYPE),
         created != null ? created.toInstant() : null);
   }
@@ -63,7 +66,12 @@ public class HomeActivityRepository {
             .and(ISSUE.DELETED_AT.isNull())
             .and(PROJECT.DELETED_AT.isNull());
     if (actorKind != null && !actorKind.isBlank()) {
-      where = where.and(USER.KIND.eq(actorKind));
+      // 시스템 주체는 사용자 행이 없으므로 행위자 없음으로 거른다(WP-2185). 사람·AI 거르기는 바깥 조인의 null 행을 자연히 뺀다.
+      where =
+          where.and(
+              UserSummary.SYSTEM_KIND.equals(actorKind)
+                  ? ISSUE_HISTORY.ACTOR_ID.isNull()
+                  : USER.KIND.eq(actorKind));
     }
     // 커서 id 는 세션(UUID)과 공용 String 이라 비숫자일 수 있다. 파싱 실패 시 커서를 무시(첫 페이지)하여 500 방어.
     Long cursorId = cursor == null ? null : cursor.longId();
@@ -91,7 +99,8 @@ public class HomeActivityRepository {
         .on(ISSUE.ID.eq(ISSUE_HISTORY.ISSUE_ID))
         .join(PROJECT)
         .on(PROJECT.ID.eq(ISSUE.PROJECT_ID))
-        .join(USER)
+        // 행위자가 없는(시스템이 한, WP-2185) 이력도 보이도록 바깥 조인한다.
+        .leftJoin(USER)
         .on(USER.ID.eq(ISSUE_HISTORY.ACTOR_ID))
         .where(where)
         .orderBy(ISSUE_HISTORY.CREATED_AT.desc(), ISSUE_HISTORY.ID.desc())

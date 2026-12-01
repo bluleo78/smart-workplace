@@ -75,10 +75,10 @@ public final class WorkflowRunEvents {
    * 되돌림이 아닌 방문 수가 노드의 maxVisits 이상이 되는 진입 — 이동은 그대로 하고 사람에게 알린다(설계 §10).
    *
    * @param visits 되돌림을 뺀 방문 수(이번 진입 포함)
-   * @param actorId 이동을 일으킨 사람(알림에서 뺀다)
+   * @param actorId 이동을 일으킨 사람(알림에서 뺀다). 시스템이 일으킨 진입(일정 트리거 시작, WP-2185)이면 null
    */
   public record WorkflowVisitLimitReached(
-      long tenantId, long runId, long issueId, String nodeKey, int visits, long actorId) {}
+      long tenantId, long runId, long issueId, String nodeKey, int visits, Long actorId) {}
 
   /**
    * 기다림 타이머(WP-1987) — 한 방문이 오래 기다려 담당에게 다시 알린다. 알림 모듈이 동기로 받아 알림을 만든다(타이머의 방문별 세이브포인트 안에서 처리되어,

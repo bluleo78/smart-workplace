@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.chat.service.ChatFixtures;
+import com.workplace.global.dto.UserSummary;
 import com.workplace.home.dto.ActivityEntryResponse;
 import com.workplace.issue.repository.IssueHistoryRepository;
 import com.workplace.support.IntegrationTestBase;
@@ -70,6 +71,32 @@ class HomeActivityServiceTest extends IntegrationTestBase {
     List<ActivityEntryResponse> watched =
         activityService.recent(s.watcherId(), null, null, 20).items();
     assertThat(watched).hasSize(2);
+  }
+
+  /**
+   * WP-2185 — 행위자 없는 이력(워크플로우 일정 등 시스템이 한 일)도 활동 피드에 「시스템」 주체로 보인다. 예전에는 사용자 안쪽 조인으로 빠졌다. 사람·AI
+   * 거르기에는 들지 않고, SYSTEM 거르기로는 그것만 나온다.
+   */
+  @Test
+  void activity_includesSystemHistoryWithoutActor() {
+    ChatFixtures.Setup s = fx.setup();
+    historyRepo.insert(s.issueId(), s.reporterId(), "STATUS", "TODO", "IN_PROGRESS"); // HUMAN
+    historyRepo.insert(s.issueId(), null, "CREATED", null, null); // 시스템
+
+    List<ActivityEntryResponse> all =
+        activityService.recent(s.assigneeId(), null, null, 20).items();
+    assertThat(all).hasSize(2);
+    ActivityEntryResponse system =
+        all.stream().filter(a -> a.actorId() == null).findFirst().orElseThrow();
+    assertThat(system.actorName()).isEqualTo(UserSummary.SYSTEM_NAME);
+    assertThat(system.actorKind()).isEqualTo(UserSummary.SYSTEM_KIND);
+
+    assertThat(activityService.recent(s.assigneeId(), "HUMAN", null, 20).items())
+        .extracting(ActivityEntryResponse::actorKind)
+        .containsExactly("HUMAN");
+    assertThat(activityService.recent(s.assigneeId(), "SYSTEM", null, 20).items())
+        .extracting(ActivityEntryResponse::actorId)
+        .containsExactly((Long) null);
   }
 
   /** #622 — 이슈가 소프트삭제되면 해당 이슈의 history 는 활동 피드에서 제외된다(#618 알림·#621 채팅과 동일 패턴). */

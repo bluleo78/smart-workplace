@@ -224,7 +224,8 @@ export interface HomeMessage {
   createdAt: string; // ISO 8601
 }
 
-export type ActorKind = 'HUMAN' | 'AGENT';
+// SYSTEM: 사용자 행이 없는 시스템 행위(워크플로우 일정 등, WP-2185) — actorId 가 null 이고 이름은 「시스템」.
+export type ActorKind = 'HUMAN' | 'AGENT' | 'SYSTEM';
 
 /** GET /api/v1/me/activity 항목. */
 export interface ActivityEntry {
@@ -233,7 +234,7 @@ export interface ActivityEntry {
   projectKey: string;
   issueNumber: number;
   issueTitle: string;
-  actorId: number;
+  actorId: number | null;
   actorName: string;
   actorKind: ActorKind;
   eventType: string;

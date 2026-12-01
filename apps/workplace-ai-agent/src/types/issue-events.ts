@@ -11,13 +11,41 @@ const userSummary = z.object({
   kind: z.enum(['HUMAN', 'AGENT']),
 });
 
+// WP-2185: 시스템 주체 — 워크플로우 일정이 시작한 실행처럼 사람·AI 가 아닌 시스템이 일으킨 이벤트의 actor.
+// API(UserSummary.system())는 사용자 행이 없으므로 id·username 을 null 로, 이름 「시스템」과 kind SYSTEM 만 싣는다.
+const systemActorSummary = z.object({
+  id: z.null(),
+  username: z.null(),
+  name: z.string().nullish(),
+  kind: z.literal('SYSTEM'),
+});
+
+// actor 는 사람·AI 요약이거나 시스템 주체다. 담당자·added/removed 는 여전히 실제 사용자만이라 userSummary 그대로다.
+// 기존 사람·AI 모양은 그대로 통과하므로 구 API 와 호환된다.
+const actorSummary = z.union([userSummary, systemActorSummary]);
+
+export type ActorSummary = z.infer<typeof actorSummary>;
+
+/**
+ * 지시문에 넣을 행위자 표기 — 사람·AI 는 `@username`, 시스템 주체(WP-2185)는 username 이 없으므로 `시스템`(name)으로 적는다.
+ * 시스템을 @멘션처럼 쓰면 모델이 그런 사용자를 찾거나 멘션하려 들 수 있어서 @ 를 붙이지 않는다.
+ */
+export function actorHandle(actor: ActorSummary): string {
+  return isSystemActor(actor) ? (actor.name ?? '시스템') : `@${actor.username}`;
+}
+
+/** 시스템 주체(WP-2185 — 워크플로우 일정 등)인지. 지시문이 사람·AI 와 다르게 적을 곳(이름(@아이디) 꼴·「자동으로 시작한 실행」 안내)이 함께 쓴다. */
+export function isSystemActor(actor: ActorSummary): actor is z.infer<typeof systemActorSummary> {
+  return actor.kind === 'SYSTEM';
+}
+
 // 모든 이벤트 공통 — issue 식별·actor·assignees·발생 시각.
 const common = {
   projectKey: z.string(),
   issueKey: z.string(),
   issueId: z.number(),
   issueTitle: z.string(),
-  actor: userSummary,
+  actor: actorSummary,
   assignees: z.array(userSummary),
   occurredAt: z.string(),
   // WP-371: API 가 서버 실행(INTERNAL) 에이전트 중 이벤트 원인에 맞춰 골라 보내는 대행 AI id.

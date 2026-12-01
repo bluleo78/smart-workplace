@@ -8,9 +8,9 @@ public final class WatcherDomainEvents {
 
   /**
    * 이슈 watcher 추가 직후. 진입점은 본인 구독({@code WatcherService.watch()}, actorUserId == userId)과 자동
-   * 등록({@code WatcherAutoEnroller} — 이슈 생성·담당자 지정·댓글 작성, actorUserId 는 그 행위자라 담당자 지정 시 userId 와 다를
-   * 수 있다).
+   * 등록({@code WatcherAutoEnroller} — 이슈 생성·담당자 지정·댓글 작성, actorUserId 는 그 행위자(시스템이 만든 이슈면 null,
+   * WP-2185)라 담당자 지정 시 userId 와 다를 수 있다).
    */
   public record WatcherAddedEvent(
-      long issueId, long userId, long actorUserId, Instant occurredAt) {}
+      long issueId, long userId, Long actorUserId, Instant occurredAt) {}
 }

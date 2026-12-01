@@ -26,8 +26,14 @@ import { Badge } from '@/components/ui/badge';
 
 import { type ActivityOrder, DEFAULT_ACTIVITY_ORDER, orderActivity } from '../../../lib/activityOrder';
 import { formatDateTimeMinute, parseUtcDate } from '../../../lib/formatters';
-import { isWorkflowTimelineRow, type TimelineRow, useIssueWorkflow, workflowStepsToTimelineRows } from '../../../lib/workflow';
-import type { IssueHistoryEntry, IssueHistoryEventType } from '../../../types/issue';
+import {
+  isWorkflowTimelineRow,
+  scheduleCreatedTimelineRow,
+  type TimelineRow,
+  useIssueWorkflow,
+  workflowStepsToTimelineRows,
+} from '../../../lib/workflow';
+import type { IssueHistoryEntry, IssueHistoryEventType, IssueScheduleSource } from '../../../types/issue';
 import {
   formatAssigneesChanged,
   formatAttachmentsChanged,
@@ -170,6 +176,8 @@ export function IssueActivityTimeline({
   projectKey,
   order = DEFAULT_ACTIVITY_ORDER,
   issueId,
+  scheduleSource,
+  createdAt,
 }: {
   entries: IssueHistoryEntry[];
   /** 부모 이력의 키(RX-68) 표기용(부모는 늘 같은 프로젝트, WP-862)·관계 상대가 같은 프로젝트인지 가르는 기준(WP-887). */
@@ -181,6 +189,10 @@ export function IssueActivityTimeline({
    * 페이지가 아니라 타임라인이 구독해 실행이 바뀔 때 이 목록만 다시 그린다. 없으면 이력만.
    */
   issueId?: number;
+  /** 워크플로우 일정이 만든 이슈의 출처(WP-2185) — 있으면 이슈 생성 시각에 「시스템이 워크플로우 「이름」 일정으로 이 이슈를 만들었습니다」 줄을 더한다. */
+  scheduleSource?: IssueScheduleSource | null;
+  /** 이슈 생성 시각 — 일정 출처 줄의 시각. */
+  createdAt?: string;
 }) {
   // showAll: 전체 보기 여부. 기본은 최근 MAX_VISIBLE 건만 표시.
   const [showAll, setShowAll] = useState(false);
@@ -190,11 +202,13 @@ export function IssueActivityTimeline({
   // 시각은 정렬 전에 한 번만 읽고, 이력·실행이 바뀔 때만 다시 합친다(펼치기 같은 로컬 상태에는 다시 하지 않는다).
   const merged = useMemo<(IssueHistoryEntry | TimelineRow)[]>(() => {
     const rows = run ? workflowStepsToTimelineRows(run.path, run.currentNode, run.status, run.endedAt) : [];
-    return [...entries, ...rows]
+    // 일정이 만든 이슈는 만든 기록을 맨 앞(생성 시각)에 둔다 — 같은 시각의 「워크플로우를 시작했습니다」보다 먼저 오게 앞에 넣는다(안정 정렬).
+    const created = scheduleCreatedTimelineRow(scheduleSource, createdAt);
+    return [...(created ? [created] : []), ...entries, ...rows]
       .map((e) => ({ e, t: parseUtcDate(e.createdAt).getTime() }))
       .sort((a, b) => a.t - b.t)
       .map(({ e }) => e);
-  }, [entries, run]);
+  }, [entries, run, scheduleSource, createdAt]);
 
   if (merged.length === 0) {
     return <p className="text-muted-foreground text-sm">변경 이력 없음</p>;

@@ -34,6 +34,8 @@ beforeEach(() => serveProjectLabels())
 function serveProjectLabels(...names: string[]) {
   server.use(http.get('/api/v1/projects/WP/labels', () => HttpResponse.json(names.map((name) => createLabel({ name })))))
 }
+// 「트리거」 절의 일정 담당자 후보(WP-2185)도 이 파일의 관심 밖 — 비운다
+vi.mock('@/hooks/queries/useProjectMembers', () => ({ useProjectMembers: () => ({ data: [] }) }))
 
 const YAML = `schema: genia/workflow@1
 name: 흐름

@@ -10,7 +10,7 @@ import java.util.List;
  * 있었을 때 409(#611). 담당자는 별도 PUT 엔드포인트로 관리하므로 본 record 에서 제거되었다.
  */
 public record UpdateIssueRequest(
-    @Size(max = 200) String title,
+    @Size(max = IssueTextLimits.TITLE_MAX) String title,
     @Size(max = IssueTextLimits.BODY_MAX) String body,
     @Pattern(regexp = IssueStatuses.CATEGORY_REGEX) String status,
     @Pattern(regexp = IssuePriorities.REGEX) String priority,

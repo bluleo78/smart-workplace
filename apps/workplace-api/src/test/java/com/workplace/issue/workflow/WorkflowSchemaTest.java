@@ -120,6 +120,65 @@ class WorkflowSchemaTest {
       """;
 
   @Test
+  @DisplayName("예약 스키마는 올바른 시각과 요일을 읽고 잘못된 필드의 위치를 알린다")
+  void schedule_schema() {
+    String schedule =
+        """
+        triggers:
+          - on: schedule
+            schedule:
+              frequency: weekly
+              time: "08:05"
+              daysOfWeek: [MONDAY, FRIDAY]
+              issueTemplate: { title: 점검, type: 태스크 }
+        """;
+    assertThat(WorkflowYamlParser.parse(TRIGGER_DOC.formatted(schedule)).problems()).isEmpty();
+    for (String time : new String[] {"8:05", "24:00", "01:60", "01:01:00", "01:01 ", "08:05\\n"}) {
+      var result = WorkflowYamlParser.parse(TRIGGER_DOC.formatted(schedule.replace("08:05", time)));
+      assertThat(result.model()).isNull();
+      assertThat(result.problems())
+          .singleElement()
+          .satisfies(
+              problem -> {
+                assertThat(problem.code()).isEqualTo("SCHEMA_VALUE");
+                assertThat(problem.message()).contains("triggers.0.schedule.time");
+              });
+    }
+    var invalidDay =
+        WorkflowYamlParser.parse(TRIGGER_DOC.formatted(schedule.replace("MONDAY", "MON")));
+    assertThat(invalidDay.problems())
+        .singleElement()
+        .satisfies(
+            problem -> {
+              assertThat(problem.code()).isEqualTo("SCHEMA_VALUE");
+              assertThat(problem.message()).contains("daysOfWeek");
+            });
+  }
+
+  @Test
+  @DisplayName("만들 이슈 제목과 이슈 유형은 스키마의 필수 필드다")
+  void schedule_requiresIssueTemplateFields() {
+    String missing =
+        """
+        triggers:
+          - on: schedule
+            schedule:
+              frequency: daily
+              time: '08:05'
+              issueTemplate: {}
+        """;
+    var result = WorkflowYamlParser.parse(TRIGGER_DOC.formatted(missing));
+    assertThat(result.model()).isNull();
+    assertThat(result.problems())
+        .hasSize(2)
+        .allSatisfy(problem -> assertThat(problem.code()).isEqualTo("SCHEMA_REQUIRED"));
+    assertThat(result.problems())
+        .anySatisfy(problem -> assertThat(problem.message()).contains("'title'"));
+    assertThat(result.problems())
+        .anySatisfy(problem -> assertThat(problem.message()).contains("'type'"));
+  }
+
+  @Test
   @DisplayName("트리거 YAML 은 스키마를 통과하고 on: weekly 는 거절한다")
   void triggers_schema() {
     var ok =

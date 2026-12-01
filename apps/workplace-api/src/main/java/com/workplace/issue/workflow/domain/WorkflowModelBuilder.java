@@ -1,6 +1,8 @@
 package com.workplace.issue.workflow.domain;
 
+import java.time.DayOfWeek;
 import java.time.Duration;
+import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -143,10 +145,29 @@ final class WorkflowModelBuilder {
                 str(f.get("role")),
                 str(f.get("type")),
                 str(f.get("label")),
-                str(f.get("status"))));
+                str(f.get("status")),
+                schedule(f.get("schedule"))));
       }
     }
     return out;
+  }
+
+  /** 스키마로 확인한 주기와 KST 시각, 요일, 이슈 양식을 모델로 옮긴다. */
+  private static WorkflowModel.Schedule schedule(Node node) {
+    if (!(node instanceof MappingNode)) {
+      return null;
+    }
+    Map<String, Node> fields = entries(node);
+    Map<String, Node> template = entries(fields.get("issueTemplate"));
+    return new WorkflowModel.Schedule(
+        WorkflowModel.ScheduleFrequency.fromKey(str(fields.get("frequency"))),
+        LocalTime.parse(str(fields.get("time"))),
+        strings(fields.get("daysOfWeek")).stream().map(DayOfWeek::valueOf).toList(),
+        new WorkflowModel.ScheduledIssueTemplate(
+            str(template.get("title")),
+            str(template.get("type")),
+            str(template.get("parentIssueKey")),
+            str(template.get("assigneeUsername"))));
   }
 
   /** 노드 하나를 만들어 nodes 에 넣고, agent_task 의 ask 줄임이면 바로 뒤에 질문 노드를 펼친다. */

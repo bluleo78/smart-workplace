@@ -3,6 +3,7 @@
 // 예전엔 헤더가 두 곳에 하드코딩돼 열을 바꾸려면 세 파일을 함께 고쳐야 했고, 폭이 어긋나면 사이클 구간 정렬이 깨졌다.
 // 체크박스·상태·ID·제목·⋯ 는 항상 보이는 고정 열이라 여기서 다루지 않는다(키 모델은 lib/issueListColumns).
 
+import { Workflow } from 'lucide-react';
 import { type ReactNode, useMemo } from 'react';
 
 import { ComponentChips } from '../../../components/components/ComponentChip';
@@ -22,9 +23,17 @@ import { isOverdue } from '../../../lib/issueOverdue';
 import { columnSortKey } from '../../../lib/issueSort';
 import { cn } from '../../../lib/utils';
 import type { IssueFieldDef, IssueFieldEntry } from '../../../types/customField';
-import type { IssueResponse } from '../../../types/issue';
+import { type IssueResponse, SYSTEM_ACTOR_NAME } from '../../../types/issue';
 import { IssueClosedDate } from './IssueClosedDate';
 import { type HeadSort, SortableTh } from './IssueSortHeader';
+
+/**
+ * 시스템(워크플로우 일정)이 만든 이슈인가(WP-2185) — 목록 응답에서 사람 보고자가 없으면 reporterId 가 null 이다.
+ * 구버전 응답·테스트 조각처럼 필드 자체가 없으면(undefined) 시스템으로 보지 않는다.
+ */
+function isSystemIssue(it: IssueResponse): boolean {
+  return it.reporterId === null;
+}
 
 /** 열 폭(rem) — 쓰는 폭만 둔다. 새 폭을 쓰려면 아래 WIDTH_CLASS 에도 더해야 컴파일된다. */
 export type ColumnWidthRem = 2.25 | 5 | 7 | 8;
@@ -248,10 +257,16 @@ function builtinDef(key: BuiltinColumnKey): IssueListColumnDef {
       return {
         key, header: '보고자', side: 'right', widthRem: 8, testId: tid,
         cellClass: () => TEXT_CELL,
-        cellTitle: (it) => it.reporter?.name ?? undefined,
-        // 롤링 배포 중 구버전 응답·모르는 사용자면 reporter 가 없다 → 「—」.
+        cellTitle: (it) => (isSystemIssue(it) ? SYSTEM_ACTOR_NAME : (it.reporter?.name ?? undefined)),
+        // 워크플로우 일정이 만든 이슈(WP-2185)는 보고자 id 가 null 이다 — 상세의 「시스템 · 워크플로우 이름」과 맞춰 「시스템」으로 보인다
+        // (목록 응답에는 일정 출처가 없어 이름은 상세에서만). 롤링 배포 중 구버전 응답·모르는 사용자면 reporter 가 없다 → 「—」.
         cell: (it) =>
-          it.reporter ? (
+          isSystemIssue(it) ? (
+            <span className="flex min-w-0 items-center gap-1.5" data-testid="issue-list-reporter-system">
+              <Workflow className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0 truncate">{SYSTEM_ACTOR_NAME}</span>
+            </span>
+          ) : it.reporter ? (
             <span className="flex min-w-0 items-center gap-1.5">
               <UserAvatar user={it.reporter} size="xs" agent={it.reporter.kind === 'AGENT'} />
               <span className="min-w-0 truncate">{it.reporter.name}</span>

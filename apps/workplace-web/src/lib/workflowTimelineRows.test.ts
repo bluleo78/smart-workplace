@@ -1,7 +1,7 @@
 // 워크플로우 이동 기록(WP-1989) — 서버 path(지금 단계 제외, actor = 방문을 마치게 한 사람)를 이력 줄로 바꾸는 순수 함수.
 import { describe, expect, test } from 'vitest'
 
-import { type WorkflowPathStep, workflowStepsToTimelineRows } from './workflow'
+import { scheduleCreatedTimelineRow, type WorkflowPathStep, workflowStepsToTimelineRows } from './workflow'
 
 const who = (id: number, name: string) => ({ id, username: name, name, kind: 'AGENT' as const })
 const step = (key: string, name: string, actor: ReturnType<typeof who> | null, enteredAt: string, leftAt: string | null): WorkflowPathStep => ({
@@ -55,5 +55,24 @@ describe('workflowStepsToTimelineRows', () => {
   test('path 가 비면 지금 단계로 시작 줄만, 둘 다 없으면 빈 목록', () => {
     expect(workflowStepsToTimelineRows([], cur('a', '분류', '2026-01-01T00:00:00Z')).map((r) => r.text)).toEqual(['워크플로우를 시작했습니다 — 분류'])
     expect(workflowStepsToTimelineRows([], null)).toEqual([])
+  })
+})
+
+// WP-2185 — 일정이 만든 이슈의 만든 기록 줄. 출처나 시각이 없으면 줄을 내지 않는다.
+describe('scheduleCreatedTimelineRow', () => {
+  test('출처와 생성 시각이 있으면 워크플로우 이름을 담은 한국어 한 줄', () => {
+    expect(scheduleCreatedTimelineRow({ workflowName: '결함 탐색' }, '2026-01-01T00:00:00Z')).toEqual({
+      kind: 'workflow',
+      id: 'workflow-schedule-created',
+      actorName: '',
+      actorKind: 'HUMAN',
+      createdAt: '2026-01-01T00:00:00Z',
+      text: '시스템이 워크플로우 「결함 탐색」 일정으로 이 이슈를 만들었습니다',
+    })
+  })
+  test('출처가 없거나 시각이 없으면 null', () => {
+    expect(scheduleCreatedTimelineRow(null, '2026-01-01T00:00:00Z')).toBeNull()
+    expect(scheduleCreatedTimelineRow(undefined, '2026-01-01T00:00:00Z')).toBeNull()
+    expect(scheduleCreatedTimelineRow({ workflowName: '결함 탐색' }, undefined)).toBeNull()
   })
 })

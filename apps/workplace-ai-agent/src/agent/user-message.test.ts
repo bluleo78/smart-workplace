@@ -67,6 +67,24 @@ describe('buildUserMessage', () => {
     expect(m).toContain('이슈를 닫으면 워크플로우가 취소');
   });
 
+  // WP-2185: 일정이 시작한 실행은 시스템 주체가 깨운다 — @null 같은 표기 없이 「시스템」과 자동 시작임을 적는다.
+  it('시스템 주체가 깨운 노드 지시문은 @username 대신 시스템으로 적는다', () => {
+    const m = buildUserMessage({
+      type: 'issue.assigned',
+      payload: {
+        ...common,
+        actor: { id: null, username: null, name: '시스템', kind: 'SYSTEM' },
+        added: common.assignees,
+        removed: [],
+        workflow: { runId: 7, nodeKey: 'dev' },
+      },
+    } as IssueEventEnvelope);
+    expect(m).toContain('[이벤트: workflow.node_entered]');
+    expect(m).toContain('깨운 사람: 시스템 (사람이 아니라 워크플로우 일정 등이 자동으로 시작한 실행)');
+    expect(m).not.toContain('@null');
+    expect(m).not.toContain('@undefined');
+  });
+
   it('workflow 칸이 null 이면 기존 issue.assigned 지시', () => {
     const m = buildUserMessage({
       type: 'issue.assigned',

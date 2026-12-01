@@ -204,6 +204,7 @@ import com.workplace.jooq.tables.Workflow;
 import com.workplace.jooq.tables.WorkflowMoveIdempotency;
 import com.workplace.jooq.tables.WorkflowRun;
 import com.workplace.jooq.tables.WorkflowRunEvent;
+import com.workplace.jooq.tables.WorkflowScheduleOccurrence;
 import com.workplace.jooq.tables.WorkflowVersion;
 import com.workplace.jooq.tables.WorkspaceAssistant;
 import com.workplace.jooq.tables.records.AgentAccountBindingRecord;
@@ -406,6 +407,7 @@ import com.workplace.jooq.tables.records.WorkflowMoveIdempotencyRecord;
 import com.workplace.jooq.tables.records.WorkflowRecord;
 import com.workplace.jooq.tables.records.WorkflowRunEventRecord;
 import com.workplace.jooq.tables.records.WorkflowRunRecord;
+import com.workplace.jooq.tables.records.WorkflowScheduleOccurrenceRecord;
 import com.workplace.jooq.tables.records.WorkflowVersionRecord;
 import com.workplace.jooq.tables.records.WorkspaceAssistantRecord;
 
@@ -683,6 +685,7 @@ public class Keys {
     public static final UniqueKey<WorkflowMoveIdempotencyRecord> WORKFLOW_MOVE_IDEMPOTENCY_PKEY = Internal.createUniqueKey(WorkflowMoveIdempotency.WORKFLOW_MOVE_IDEMPOTENCY, DSL.name("workflow_move_idempotency_pkey"), new TableField[] { WorkflowMoveIdempotency.WORKFLOW_MOVE_IDEMPOTENCY.RUN_ID, WorkflowMoveIdempotency.WORKFLOW_MOVE_IDEMPOTENCY.KEY }, true);
     public static final UniqueKey<WorkflowRunRecord> WORKFLOW_RUN_PKEY = Internal.createUniqueKey(WorkflowRun.WORKFLOW_RUN, DSL.name("workflow_run_pkey"), new TableField[] { WorkflowRun.WORKFLOW_RUN.ID }, true);
     public static final UniqueKey<WorkflowRunEventRecord> WORKFLOW_RUN_EVENT_PKEY = Internal.createUniqueKey(WorkflowRunEvent.WORKFLOW_RUN_EVENT, DSL.name("workflow_run_event_pkey"), new TableField[] { WorkflowRunEvent.WORKFLOW_RUN_EVENT.ID }, true);
+    public static final UniqueKey<WorkflowScheduleOccurrenceRecord> WORKFLOW_SCHEDULE_OCCURRENCE_PKEY = Internal.createUniqueKey(WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, DSL.name("workflow_schedule_occurrence_pkey"), new TableField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.ID }, true);
     public static final UniqueKey<WorkflowVersionRecord> UQ_WORKFLOW_VERSION_NO = Internal.createUniqueKey(WorkflowVersion.WORKFLOW_VERSION, DSL.name("uq_workflow_version_no"), new TableField[] { WorkflowVersion.WORKFLOW_VERSION.WORKFLOW_ID, WorkflowVersion.WORKFLOW_VERSION.VERSION_NO }, true);
     public static final UniqueKey<WorkflowVersionRecord> WORKFLOW_VERSION_PKEY = Internal.createUniqueKey(WorkflowVersion.WORKFLOW_VERSION, DSL.name("workflow_version_pkey"), new TableField[] { WorkflowVersion.WORKFLOW_VERSION.ID }, true);
     public static final UniqueKey<WorkspaceAssistantRecord> WORKSPACE_ASSISTANT_PKEY = Internal.createUniqueKey(WorkspaceAssistant.WORKSPACE_ASSISTANT, DSL.name("workspace_assistant_pkey"), new TableField[] { WorkspaceAssistant.WORKSPACE_ASSISTANT.TENANT_ID }, true);
@@ -1191,6 +1194,11 @@ public class Keys {
     public static final ForeignKey<WorkflowRunEventRecord, UserRecord> WORKFLOW_RUN_EVENT__WORKFLOW_RUN_EVENT_ACTOR_ID_FKEY = ForeignKeys0.WORKFLOW_RUN_EVENT__WORKFLOW_RUN_EVENT_ACTOR_ID_FKEY;
     public static final ForeignKey<WorkflowRunEventRecord, WorkflowRunRecord> WORKFLOW_RUN_EVENT__WORKFLOW_RUN_EVENT_RUN_ID_FKEY = ForeignKeys0.WORKFLOW_RUN_EVENT__WORKFLOW_RUN_EVENT_RUN_ID_FKEY;
     public static final ForeignKey<WorkflowRunEventRecord, TenantRecord> WORKFLOW_RUN_EVENT__WORKFLOW_RUN_EVENT_TENANT_ID_FKEY = ForeignKeys0.WORKFLOW_RUN_EVENT__WORKFLOW_RUN_EVENT_TENANT_ID_FKEY;
+    public static final ForeignKey<WorkflowScheduleOccurrenceRecord, IssueRecord> WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE_ID_FKEY = ForeignKeys1.WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE_ID_FKEY;
+    public static final ForeignKey<WorkflowScheduleOccurrenceRecord, ProjectRecord> WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_PROJECT_ID_FKEY = ForeignKeys1.WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_PROJECT_ID_FKEY;
+    public static final ForeignKey<WorkflowScheduleOccurrenceRecord, TenantRecord> WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_TENANT_ID_FKEY = ForeignKeys1.WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_TENANT_ID_FKEY;
+    public static final ForeignKey<WorkflowScheduleOccurrenceRecord, WorkflowVersionRecord> WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_VERSION_ID_FKEY = ForeignKeys1.WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_VERSION_ID_FKEY;
+    public static final ForeignKey<WorkflowScheduleOccurrenceRecord, WorkflowRecord> WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_WORKFLOW_ID_FKEY = ForeignKeys1.WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_WORKFLOW_ID_FKEY;
     public static final ForeignKey<WorkflowVersionRecord, UserRecord> WORKFLOW_VERSION__WORKFLOW_VERSION_CREATED_BY_FKEY = ForeignKeys1.WORKFLOW_VERSION__WORKFLOW_VERSION_CREATED_BY_FKEY;
     public static final ForeignKey<WorkflowVersionRecord, TenantRecord> WORKFLOW_VERSION__WORKFLOW_VERSION_TENANT_ID_FKEY = ForeignKeys1.WORKFLOW_VERSION__WORKFLOW_VERSION_TENANT_ID_FKEY;
     public static final ForeignKey<WorkflowVersionRecord, WorkflowRecord> WORKFLOW_VERSION__WORKFLOW_VERSION_WORKFLOW_ID_FKEY = ForeignKeys1.WORKFLOW_VERSION__WORKFLOW_VERSION_WORKFLOW_ID_FKEY;
@@ -1706,6 +1714,11 @@ public class Keys {
     }
 
     private static class ForeignKeys1 {
+        public static final ForeignKey<WorkflowScheduleOccurrenceRecord, IssueRecord> WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE_ID_FKEY = Internal.createForeignKey(WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, DSL.name("workflow_schedule_occurrence_issue_id_fkey"), new TableField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.ISSUE_ID }, Keys.ISSUE_PKEY, new TableField[] { Issue.ISSUE.ID }, true, ForeignKeyRule.SET_NULL, ForeignKeyRule.NO_ACTION);
+        public static final ForeignKey<WorkflowScheduleOccurrenceRecord, ProjectRecord> WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_PROJECT_ID_FKEY = Internal.createForeignKey(WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, DSL.name("workflow_schedule_occurrence_project_id_fkey"), new TableField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.PROJECT_ID }, Keys.PROJECT_PKEY, new TableField[] { Project.PROJECT.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
+        public static final ForeignKey<WorkflowScheduleOccurrenceRecord, TenantRecord> WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_TENANT_ID_FKEY = Internal.createForeignKey(WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, DSL.name("workflow_schedule_occurrence_tenant_id_fkey"), new TableField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
+        public static final ForeignKey<WorkflowScheduleOccurrenceRecord, WorkflowVersionRecord> WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_VERSION_ID_FKEY = Internal.createForeignKey(WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, DSL.name("workflow_schedule_occurrence_version_id_fkey"), new TableField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.VERSION_ID }, Keys.WORKFLOW_VERSION_PKEY, new TableField[] { WorkflowVersion.WORKFLOW_VERSION.ID }, true, ForeignKeyRule.SET_NULL, ForeignKeyRule.NO_ACTION);
+        public static final ForeignKey<WorkflowScheduleOccurrenceRecord, WorkflowRecord> WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_WORKFLOW_ID_FKEY = Internal.createForeignKey(WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, DSL.name("workflow_schedule_occurrence_workflow_id_fkey"), new TableField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.WORKFLOW_ID }, Keys.WORKFLOW_PKEY, new TableField[] { Workflow.WORKFLOW.ID }, true, ForeignKeyRule.SET_NULL, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkflowVersionRecord, UserRecord> WORKFLOW_VERSION__WORKFLOW_VERSION_CREATED_BY_FKEY = Internal.createForeignKey(WorkflowVersion.WORKFLOW_VERSION, DSL.name("workflow_version_created_by_fkey"), new TableField[] { WorkflowVersion.WORKFLOW_VERSION.CREATED_BY }, Keys.USER_PKEY, new TableField[] { User.USER.ID }, true, ForeignKeyRule.SET_NULL, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkflowVersionRecord, TenantRecord> WORKFLOW_VERSION__WORKFLOW_VERSION_TENANT_ID_FKEY = Internal.createForeignKey(WorkflowVersion.WORKFLOW_VERSION, DSL.name("workflow_version_tenant_id_fkey"), new TableField[] { WorkflowVersion.WORKFLOW_VERSION.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkflowVersionRecord, WorkflowRecord> WORKFLOW_VERSION__WORKFLOW_VERSION_WORKFLOW_ID_FKEY = Internal.createForeignKey(WorkflowVersion.WORKFLOW_VERSION, DSL.name("workflow_version_workflow_id_fkey"), new TableField[] { WorkflowVersion.WORKFLOW_VERSION.WORKFLOW_ID }, Keys.WORKFLOW_PKEY, new TableField[] { Workflow.WORKFLOW.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);

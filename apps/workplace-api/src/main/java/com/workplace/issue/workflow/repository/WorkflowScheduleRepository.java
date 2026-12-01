@@ -1,0 +1,146 @@
+package com.workplace.issue.workflow.repository;
+
+import static com.workplace.jooq.Tables.WORKFLOW_SCHEDULE_OCCURRENCE;
+
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.Optional;
+import java.util.Set;
+import lombok.RequiredArgsConstructor;
+import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
+import org.springframework.stereotype.Repository;
+
+/**
+ * 워크플로우 일정 회차 저장소(WP-2185) — 회차 선점(유일 색인), 제목 #번호 계산, 이슈 → 워크플로우 출처 조회.
+ *
+ * <p>왜 DB 선점인가: 폴러는 여러 서버에서 돌 수 있고 재시작될 수 있다. (정의, KST 날짜, KST 시각) 유일 색인에 먼저 행을 넣은 트랜잭션만 그 회차를
+ * 처리하고, 같은 회차를 노린 다른 트랜잭션은 커밋을 기다렸다가 충돌로 빈손이 된다. 처리 트랜잭션이 실패해 되돌아가면 선점도 함께 사라져 같은 분 안의 다음 폴(폴러는 분마다
+ * 여러 번 돈다)이 다시 시도한다. 표는 RLS 테이블이라 테넌트 GUC 가 선 트랜잭션 안에서만 부른다.
+ */
+@Repository
+@RequiredArgsConstructor
+public class WorkflowScheduleRepository {
+
+  /** 선점만 한 상태 — 같은 트랜잭션에서 CREATED·SKIPPED 로 바뀐다. */
+  public static final String CLAIMED = "CLAIMED";
+
+  /** 이슈를 만들고 실행을 시작했다. */
+  public static final String CREATED = "CREATED";
+
+  /** 이슈를 만들지 않았다 — 시작 경로가 「시작하지 않음」이거나 설정 문제(참조 없음·생성 규칙 위반). 까닭은 skip_reason. */
+  public static final String SKIPPED = "SKIPPED";
+
+  /**
+   * #번호 계산 직렬화 잠금의 classId — 「classId = 이슈 번호」 관례(WorkflowRepository.acquireProjectEnableLock 과
+   * 같음).
+   */
+  private static final int NUMBERING_LOCK_CLASS = 2185;
+
+  private final DSLContext dsl;
+
+  /**
+   * 회차를 선점한다 — (정의, 날짜, 시각) 행을 넣고 그 id 를 돌려준다. 이미 있으면(다른 서버·이전 폴이 처리했거나 처리 중) 빈 값이다. 다른 트랜잭션이 같은
+   * 회차를 넣고 아직 커밋하지 않았으면 그 끝을 기다린다(유일 색인 대기).
+   *
+   * @param titleTemplate 치환 전 제목 틀(#번호 범위 열쇠)
+   */
+  public Optional<Long> claim(
+      long projectId,
+      long workflowId,
+      String workflowName,
+      long versionId,
+      LocalDate localDate,
+      LocalTime localTime,
+      String titleTemplate) {
+    return dsl.insertInto(WORKFLOW_SCHEDULE_OCCURRENCE)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.PROJECT_ID, projectId)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.WORKFLOW_ID, workflowId)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.WORKFLOW_NAME, workflowName)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.VERSION_ID, versionId)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.LOCAL_DATE, localDate)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.LOCAL_TIME, localTime)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.OUTCOME, CLAIMED)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.TITLE_TEMPLATE, titleTemplate)
+        .onConflictDoNothing()
+        .returning(WORKFLOW_SCHEDULE_OCCURRENCE.ID)
+        .fetchOptional(WORKFLOW_SCHEDULE_OCCURRENCE.ID);
+  }
+
+  /**
+   * 이 KST 날짜·시각의 회차 행이 이미 있는(커밋된 — 처리를 마친) 정의 id. 후보 조회가 처리를 마친 회차를 다시 선점하려 들지 않게 거른다. 되돌아간 회차는 행이
+   * 없으므로 들지 않는다. 정의가 지워져 정의 id 가 비워진 행은 뺀다.
+   */
+  public Set<Long> findOccurredWorkflowIds(LocalDate localDate, LocalTime localTime) {
+    return dsl.select(WORKFLOW_SCHEDULE_OCCURRENCE.WORKFLOW_ID)
+        .from(WORKFLOW_SCHEDULE_OCCURRENCE)
+        .where(WORKFLOW_SCHEDULE_OCCURRENCE.LOCAL_DATE.eq(localDate))
+        .and(WORKFLOW_SCHEDULE_OCCURRENCE.LOCAL_TIME.eq(localTime))
+        .and(WORKFLOW_SCHEDULE_OCCURRENCE.WORKFLOW_ID.isNotNull())
+        .fetchSet(WORKFLOW_SCHEDULE_OCCURRENCE.WORKFLOW_ID);
+  }
+
+  /**
+   * 프로젝트 하나의 #번호 계산을 트랜잭션 끝까지 줄 세운다 — 같은 제목 틀·상위의 두 정의가 같은 분에 돌아도 같은 번호를 읽지 않게. 2-인자
+   * pg_advisory_xact_lock(classId=2185, projectId).
+   */
+  public void acquireNumberingLock(long projectId) {
+    dsl.execute("SELECT pg_advisory_xact_lock(?, ?)", NUMBERING_LOCK_CLASS, (int) projectId);
+  }
+
+  /**
+   * 다음 #번호 — 같은 프로젝트·상위 이슈(없음 포함)·치환 전 제목 틀에서 이슈를 만든 회차의 가장 큰 번호 + 1(처음이면 1). {@link
+   * #acquireNumberingLock} 뒤에 부른다(READ COMMITTED 라 잠금을 얻은 뒤의 문장은 앞선 커밋을 본다).
+   */
+  public int nextSeq(long projectId, String titleTemplate, Long parentIssueId) {
+    Integer max =
+        dsl.select(DSL.max(WORKFLOW_SCHEDULE_OCCURRENCE.SEQ_NO))
+            .from(WORKFLOW_SCHEDULE_OCCURRENCE)
+            .where(WORKFLOW_SCHEDULE_OCCURRENCE.PROJECT_ID.eq(projectId))
+            .and(WORKFLOW_SCHEDULE_OCCURRENCE.TITLE_TEMPLATE.eq(titleTemplate))
+            .and(WORKFLOW_SCHEDULE_OCCURRENCE.PARENT_ISSUE_ID.isNotDistinctFrom(parentIssueId))
+            .fetchOne(0, Integer.class);
+    return (max == null ? 0 : max) + 1;
+  }
+
+  /** 선점한 회차를 「이슈를 만들었다」로 바꾸고 만든 이슈·상위·번호를 남긴다. */
+  public void markCreated(long occurrenceId, long issueId, Long parentIssueId, int seqNo) {
+    dsl.update(WORKFLOW_SCHEDULE_OCCURRENCE)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.OUTCOME, CREATED)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.ISSUE_ID, issueId)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.PARENT_ISSUE_ID, parentIssueId)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.SEQ_NO, seqNo)
+        .where(WORKFLOW_SCHEDULE_OCCURRENCE.ID.eq(occurrenceId))
+        .execute();
+  }
+
+  /**
+   * 선점한 회차를 「이슈를 만들지 않음」으로 남긴다 — 같은 회차를 다시 판정하지 않는다.
+   *
+   * @param reason 건너뛴 까닭(시작 조건 불일치·참조 없음·이슈 생성 규칙 위반 등, 사람이 읽는 문구)
+   */
+  public void markSkipped(long occurrenceId, String reason) {
+    dsl.update(WORKFLOW_SCHEDULE_OCCURRENCE)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.OUTCOME, SKIPPED)
+        .set(WORKFLOW_SCHEDULE_OCCURRENCE.SKIP_REASON, reason)
+        .where(WORKFLOW_SCHEDULE_OCCURRENCE.ID.eq(occurrenceId))
+        .execute();
+  }
+
+  /** 이슈를 만든 일정의 출처 — 정의 id(지워졌으면 null)와 처리 당시 이름 사본. 일정이 만든 이슈가 아니면 빈 값. */
+  public Optional<ScheduleSource> findSourceByIssue(long issueId) {
+    return dsl.select(
+            WORKFLOW_SCHEDULE_OCCURRENCE.WORKFLOW_ID, WORKFLOW_SCHEDULE_OCCURRENCE.WORKFLOW_NAME)
+        .from(WORKFLOW_SCHEDULE_OCCURRENCE)
+        .where(WORKFLOW_SCHEDULE_OCCURRENCE.ISSUE_ID.eq(issueId))
+        .fetchOptional(r -> new ScheduleSource(r.value1(), r.value2()));
+  }
+
+  /**
+   * 일정 출처 한 건.
+   *
+   * @param workflowId 정의 id(정의가 지워지면 null)
+   * @param workflowName 처리 당시 정의 이름
+   */
+  public record ScheduleSource(Long workflowId, String workflowName) {}
+}

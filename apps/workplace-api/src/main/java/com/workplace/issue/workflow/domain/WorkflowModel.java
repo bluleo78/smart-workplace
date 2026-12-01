@@ -1,6 +1,8 @@
 package com.workplace.issue.workflow.domain;
 
+import java.time.DayOfWeek;
 import java.time.Duration;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -232,9 +234,110 @@ public record WorkflowModel(
 
   /**
    * 시작 트리거 한 건(WP-2182). 종류별로 쓰는 거르기 값만 채워진다 — assigned 는 role(선택), issueCreated 는 type·label(선택),
-   * labelAdded 는 label(필수), statusChanged 는 status(필수). 유형·라벨·상태는 프로젝트의 이름이다.
+   * labelAdded 는 label(필수), statusChanged 는 status(필수), schedule 은 예약 설정(필수)을 쓴다. 유형·라벨·상태는 프로젝트의
+   * 이름이다.
    */
-  public record Trigger(TriggerKind kind, String role, String type, String label, String status) {}
+  public record Trigger(
+      TriggerKind kind, String role, String type, String label, String status, Schedule schedule) {
+
+    /** 예약 설정이 없는 기존 이벤트 트리거용. */
+    public Trigger(TriggerKind kind, String role, String type, String label, String status) {
+      this(kind, role, type, label, status, null);
+    }
+  }
+
+  /** 예약 시작 설정. 시각은 KST 현지 시각이고, 매주 일정만 ISO 요일 목록을 쓴다. */
+  public record Schedule(
+      ScheduleFrequency frequency,
+      LocalTime time,
+      List<DayOfWeek> daysOfWeek,
+      ScheduledIssueTemplate issueTemplate) {
+
+    /** 요일의 원문 순서를 복사하고, 선택이 없는 매일 일정은 빈 목록으로 둔다. */
+    public Schedule {
+      daysOfWeek = daysOfWeek == null ? List.of() : List.copyOf(daysOfWeek);
+    }
+  }
+
+  /** YAML 과 게시 JSON 에서 같은 글로 쓰는 예약 주기. */
+  public enum ScheduleFrequency {
+    DAILY("daily"),
+    WEEKLY("weekly");
+
+    private final String key;
+
+    ScheduleFrequency(String key) {
+      this.key = key;
+    }
+
+    /** YAML 과 게시 JSON 에 저장하는 소문자 주기. */
+    public String key() {
+      return key;
+    }
+
+    /** 모르는 주기는 실행 가능한 값으로 읽지 않는다. */
+    public static ScheduleFrequency fromKey(String key) {
+      for (ScheduleFrequency f : values()) {
+        if (f.key.equals(key)) {
+          return f;
+        }
+      }
+      return null;
+    }
+  }
+
+  /** 만들 이슈 생성 양식. 유형 이름은 필수이고 부모 이슈 키와 담당자 username 은 선택이다. */
+  public record ScheduledIssueTemplate(
+      String title, String type, String parentIssueKey, String assigneeUsername) {
+
+    /** 제목의 번호 자리 표시 — 회차가 #n 으로 바꾼다. */
+    public static final String SEQ_PLACEHOLDER = "#번호";
+
+    /** 제목의 날짜 자리 표시 — 회차가 (KST yyyy-MM-dd) 로 바꾼다. */
+    public static final String DATE_PLACEHOLDER = "(날짜)";
+
+    /**
+     * 번호 자릿수 여유(WP-2185) — 게시 검사는 #번호가 이 자릿수(최대 999,999회)까지 늘어나도 상한을 넘지 않는지 본다. 그보다 커져 넘으면 그 회차는 실행
+     * 시점 판정이 건너뛴다.
+     */
+    public static final int SEQ_DIGITS_MARGIN = 6;
+
+    /** 날짜 자리 표시 하나가 늘리는 글자 수 — 「(날짜)」 4자 → 「(2026-11-30)」 12자. */
+    static final int DATE_GROWTH = "(yyyy-MM-dd)".length() - DATE_PLACEHOLDER.length();
+
+    /** 번호 자리 표시 하나가 늘리는 글자 수의 상한 — 「#번호」 3자 → 「#」 + 자릿수 여유. */
+    static final int SEQ_GROWTH = 1 + SEQ_DIGITS_MARGIN - SEQ_PLACEHOLDER.length();
+
+    /** 제목 틀을 회차에 맞게 펼친다 — 「#번호」는 #seq, 「(날짜)」는 (KST yyyy-MM-dd). */
+    public static String expandTitle(String template, int seq, java.time.LocalDate date) {
+      return template
+          .replace(SEQ_PLACEHOLDER, "#" + seq)
+          .replace(DATE_PLACEHOLDER, "(" + date + ")");
+    }
+
+    /**
+     * 펼친 제목이 될 수 있는 최대 길이(WP-2185) — 앞뒤 공백을 뺀 틀 길이에 자리 표시마다 늘어나는 글자 수(날짜 8자, 번호는 자릿수 여유까지)를 더한다. 게시
+     * 검사가 이 값이 시스템 생성 제목 상한을 넘으면 오류로 낸다.
+     */
+    public static int maxExpandedLength(String template) {
+      if (template == null) {
+        return 0;
+      }
+      String t = template.strip();
+      return t.length()
+          + occurrences(t, DATE_PLACEHOLDER) * DATE_GROWTH
+          + occurrences(t, SEQ_PLACEHOLDER) * SEQ_GROWTH;
+    }
+
+    /** 겹치지 않게 센 등장 횟수 — String.replace 가 바꾸는 횟수와 같다. */
+    private static int occurrences(String text, String token) {
+      int count = 0;
+      for (int i = text.indexOf(token); i >= 0; i = text.indexOf(token, i + token.length())) {
+        count++;
+      }
+      return count;
+    }
+  }
 
   /** 트리거 종류. YAML triggers 항목의 {@code on} 값 하나가 한 종류다. */
   public enum TriggerKind {
@@ -242,7 +345,8 @@ public record WorkflowModel(
     ASSIGNED("assigned"),
     ISSUE_CREATED("issueCreated"),
     LABEL_ADDED("labelAdded"),
-    STATUS_CHANGED("statusChanged");
+    STATUS_CHANGED("statusChanged"),
+    SCHEDULE("schedule");
 
     private final String yamlKey;
 
@@ -250,7 +354,7 @@ public record WorkflowModel(
       this.yamlKey = yamlKey;
     }
 
-    /** YAML on 에 적는 키(manual·assigned·issueCreated·labelAdded·statusChanged). */
+    /** YAML on 에 적는 키. */
     public String yamlKey() {
       return yamlKey;
     }

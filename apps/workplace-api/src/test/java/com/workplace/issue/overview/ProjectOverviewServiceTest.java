@@ -19,6 +19,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.workplace.global.dto.UserSummary;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.issue.dto.CreateIssueRequest;
 import com.workplace.issue.dto.IssueResponse;
@@ -172,7 +173,7 @@ class ProjectOverviewServiceTest extends IntegrationTestBase {
     dsl.update(ISSUE).set(ISSUE.DELETED_AT, OLD).where(ISSUE.ID.eq(issueId)).execute();
   }
 
-  private void history(long issueId, long actorId, String type, OffsetDateTime at) {
+  private void history(long issueId, Long actorId, String type, OffsetDateTime at) {
     dsl.insertInto(ISSUE_HISTORY)
         .set(ISSUE_HISTORY.ISSUE_ID, issueId)
         .set(ISSUE_HISTORY.ACTOR_ID, actorId)
@@ -769,6 +770,30 @@ class ProjectOverviewServiceTest extends IntegrationTestBase {
     assertThat(groups.get(1).issue().issueKey()).isEqualTo(key(p, i2));
     assertThat(groups.get(1).issue().number()).isEqualTo(number(i2));
     assertThat(groups.get(2).count()).isEqualTo(1);
+  }
+
+  /** WP-2185 — 행위자 없는 이력(워크플로우 일정이 만든 이슈 등)도 「시스템」 주체 묶음으로 보이고, 이어진 시스템 이력끼리 묶인다. */
+  @Test
+  void activity_includes_system_history_without_actor() {
+    long a = human("가");
+    var p = project(a);
+    long i1 = open(a, p);
+    long i2 = open(a, p);
+
+    // 최신 → 과거: 시스템 생성×2(i1·i2) / 가 상태×1
+    history(i1, null, "CREATED", kst("2026-11-11T10:00:00"));
+    history(i2, null, "CREATED", kst("2026-11-11T09:00:00"));
+    history(i1, a, "STATUS_CHANGED", kst("2026-11-11T08:00:00"));
+
+    List<ActivityGroup> groups = overview(a, p).activity();
+
+    assertThat(groups).hasSize(2);
+    assertThat(groups.get(0).actor().id()).isNull();
+    assertThat(groups.get(0).actor().name()).isEqualTo(UserSummary.SYSTEM_NAME);
+    assertThat(groups.get(0).actor().kind()).isEqualTo(UserSummary.SYSTEM_KIND);
+    assertThat(groups.get(0).actor().active()).isTrue();
+    assertThat(groups.get(0).count()).isEqualTo(2);
+    assertThat(groups.get(1).actor().id()).isEqualTo(a);
   }
 
   @Test

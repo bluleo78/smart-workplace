@@ -30,6 +30,7 @@ import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.UserGroup.UserGroupPath;
 import com.workplace.jooq.tables.WikiSpace.WikiSpacePath;
 import com.workplace.jooq.tables.Workflow.WorkflowPath;
+import com.workplace.jooq.tables.WorkflowScheduleOccurrence.WorkflowScheduleOccurrencePath;
 import com.workplace.jooq.tables.records.ProjectRecord;
 
 import java.time.OffsetDateTime;
@@ -530,6 +531,19 @@ public class Project extends TableImpl<ProjectRecord> {
             _workflow = new WorkflowPath(this, null, Keys.WORKFLOW__WORKFLOW_PROJECT_ID_FKEY.getInverseKey());
 
         return _workflow;
+    }
+
+    private transient WorkflowScheduleOccurrencePath _workflowScheduleOccurrence;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.workflow_schedule_occurrence</code> table
+     */
+    public WorkflowScheduleOccurrencePath workflowScheduleOccurrence() {
+        if (_workflowScheduleOccurrence == null)
+            _workflowScheduleOccurrence = new WorkflowScheduleOccurrencePath(this, null, Keys.WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_PROJECT_ID_FKEY.getInverseKey());
+
+        return _workflowScheduleOccurrence;
     }
 
     /**

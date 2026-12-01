@@ -24,7 +24,9 @@ import com.workplace.issue.dto.IssueFieldEntry;
 import com.workplace.issue.dto.IssuePriorities;
 import com.workplace.issue.dto.IssueResponse;
 import com.workplace.issue.dto.IssueRow;
+import com.workplace.issue.dto.IssueScheduleSource;
 import com.workplace.issue.dto.IssueStatuses;
+import com.workplace.issue.dto.IssueTextLimits;
 import com.workplace.issue.dto.IssueTypeRow;
 import com.workplace.issue.dto.IssueTypeSummary;
 import com.workplace.issue.dto.ParentRef;
@@ -66,6 +68,7 @@ import com.workplace.issue.repository.IssueLabelRepository;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.repository.IssueTypeRepository;
 import com.workplace.issue.repository.ProjectStatusRepository;
+import com.workplace.issue.workflow.repository.WorkflowScheduleRepository;
 import com.workplace.issue.workflow.service.WorkflowAgentWorkBridge;
 import com.workplace.label.exception.InvalidLabelForProjectException;
 import com.workplace.label.repository.LabelRepository;
@@ -188,6 +191,9 @@ public class IssueService {
   /** WP-1038 에픽 삭제 때 하위를 지우지 않고 뗀다. */
   private final EpicChildDetacher epicChildDetacher;
 
+  /** WP-2185 워크플로우 일정이 만든 이슈의 출처(정의 id·이름 사본) — 상세 응답에 싣는다. */
+  private final WorkflowScheduleRepository scheduleRepository;
+
   /** 해석된 프로젝트 상태(WP-807) — 이슈에 쓸 상태 id·범주·이름·색(WP-870, 생성 응답을 재조회 없이 채운다). */
   record ResolvedStatus(long id, String category, String name, String color) {
 
@@ -308,6 +314,157 @@ public class IssueService {
     // WP-1038 다른 프로젝트 에픽 아래에 만들었으면 그 에픽 프로젝트도 갱신한다(에픽 하위 수·진행률).
     notifyParentProject(project, parent, callerId);
     return finishCreate(callerId, project, row, number, assigneeIds, assignees, plan.components());
+  }
+
+  /**
+   * 시스템이 만드는 이슈(WP-2185 워크플로우 일정 트리거) — 사람 호출자가 없는 좁은 생성 경계. 보고자·담당 지정자·이벤트 행위자를 비워(null) 「시스템」이 만든
+   * 것으로 남긴다(사람으로 가장하지 않는다 — 사람 결정 2026-11-30). 권한 확인은 없다: 부르는 쪽(일정 서비스)이 켜지고 게시된 정의의 일정으로만 부른다.
+   *
+   * <p>검증은 일반 생성과 같은 규칙을 쓴다 — 유형은 이 프로젝트의 것, 에픽은 상위를 둘 수 없고 하위 태스크는 상위가 있어야 하며, 상위 규칙({@link
+   * #checkParentRules})과 담당 규칙(구성원·활성, {@link AssigneePolicy})도 같다. 상위는 같은 프로젝트 이슈만 받는다(일정 양식은 프로젝트
+   * 안 참조만 쓴다). 상태는 할 일 기본 상태, 우선순위는 기본값이다.
+   *
+   * <p>후속은 일반 생성의 {@code finishCreate} 에서 시작 관련 동기 이벤트만 뺀 것이다: 담당 매핑·워처·생성 이벤트·갱신 알림·배정 이벤트(AI 깨우기
+   * 꺼짐)를 낸다. 담당 지정 자동 시작({@link IssueAssigneesReplacedEvent})과 「시작 전」 AI 작업은 내지 않는다 — 부르는 쪽이 같은
+   * 트랜잭션에서 그 일정의 게시 버전을 직접 시작하고, AI 는 노드 진입이 깨운다.
+   *
+   * @param title 치환을 마친 제목(정리·길이 검사는 여기서)
+   * @param typeId 이 프로젝트의 이슈 유형 id
+   * @param parentIssueId 같은 프로젝트의 상위 이슈 id(없으면 null)
+   * @param assigneeId 담당자 사용자 id(없으면 null)
+   * @return 만든 이슈 행
+   */
+  public IssueRow createBySystem(
+      ProjectRow project, String title, long typeId, Long parentIssueId, Long assigneeId) {
+    if (systemTitleTooLong(title)) {
+      throw new IllegalArgumentException("이슈 제목이 " + IssueTextLimits.TITLE_MAX + "자를 넘습니다");
+    }
+    String normalized = normalizeTitle(title);
+    IssueTypeRow typeRow =
+        typeRepository
+            .findById(typeId)
+            .filter(t -> t.projectId().equals(project.id()))
+            .orElseThrow(InvalidTypeForProjectException::new);
+    boolean isEpic = "EPIC".equals(typeRow.name());
+    ResolvedStatus status = resolveStatus(project, null, Optional.empty(), null, null);
+
+    // 상위 — 공유 잠금으로 읽어 상위 삭제와 차례를 세운다(일반 생성의 lockParentForShare 와 같은 이유, WP-759).
+    IssueRow parent = null;
+    IssueTypeRow parentType = null;
+    if (parentIssueId != null) {
+      if (isEpic) throw new EpicCannotHaveParentException();
+      parent =
+          issueRepository
+              .findActiveByIdForShare(parentIssueId)
+              .filter(p -> p.projectId().equals(project.id()))
+              .orElseThrow(() -> new InvalidParentException("부모로 지정한 이슈를 찾을 수 없습니다"));
+      parentType =
+          typeRepository
+              .findById(parent.typeId())
+              .orElseThrow(() -> new InvalidParentException("부모로 지정한 이슈의 유형을 확인할 수 없습니다"));
+    }
+    // 유형·상위 규칙은 일정 서비스의 사전 판정·게시 검사와 같은 한 곳(checkSystemCreate)에서 본다.
+    Optional<SystemCreateViolation> violation =
+        checkSystemCreate(project, typeRow, parent, parentType, status.category());
+    if (violation.isPresent()) throw violation.get().error();
+
+    // 담당 — 구성원 행을 공유 잠금한 채 구성원·활성을 본다(동시 구성원 제거와 겹쳐 비구성원 담당이 남지 않게, WP-775).
+    List<Long> assigneeIds = assigneeId == null ? List.of() : List.of(assigneeId);
+    List<AssigneeInfo> assignees = List.of();
+    if (!assigneeIds.isEmpty()) {
+      memberRepository.lockMemberUserIds(project.id(), assigneeIds);
+      AssigneePolicy.requireMembers(project, assigneeIds, memberRepository);
+      assignees = userRepository.findAssigneeInfos(assigneeIds, TenantContext.get());
+      AssigneePolicy.requireActive(assignees);
+    }
+
+    CreateIssuePlan plan =
+        new CreateIssuePlan(
+            project,
+            assigneeIds,
+            assignees,
+            typeRow.id(),
+            parent == null ? null : parent.id(),
+            List.of(),
+            null,
+            null,
+            List.of(),
+            List.of(),
+            status,
+            List.of(),
+            isEpic);
+    int number = sequenceRepository.allocateNext(project.id());
+    IssueRow row =
+        insertFromPlan(
+            plan,
+            number,
+            new CreateIssueRequest(
+                normalized,
+                null,
+                null,
+                null,
+                assigneeIds,
+                typeRow.id(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null),
+            null,
+            null);
+
+    // 담당 매핑·워처 — 지정자·행위자는 시스템(null).
+    for (Long uid : assigneeIds) {
+      assigneeRepository.add(row.id(), uid, null);
+      watcherAutoEnroller.enroll(project, row.id(), uid, null);
+    }
+    List<UserSummary> assigneeSummaries = assignees.stream().map(AssigneeInfo::toSummary).toList();
+    String issueKey = project.key() + "-" + number;
+    Instant occurredAt = Instant.now();
+    publisher.publishEvent(
+        new IssueCreatedEvent(
+            row.id(),
+            project.key(),
+            issueKey,
+            row.title(),
+            row.status(),
+            row.priority(),
+            null,
+            assigneeSummaries,
+            occurredAt,
+            // 일정이 만든 이슈는 같은 트랜잭션에서 실행을 시작하므로 미룬 깨우기가 없다(WP-2182 의 wakeDeferred).
+            false));
+    changeNotifier.created(project, number, row.id(), null);
+    if (!assigneeSummaries.isEmpty()) {
+      // 배정 알림은 보내되 AI 실행(wakeAgent)은 끈다 — 같은 트랜잭션에서 시작하는 실행의 노드 진입이 AI 를 깨운다.
+      publisher.publishEvent(
+          new IssueAssignedEvent(
+              row.id(),
+              project.key(),
+              issueKey,
+              row.title(),
+              null,
+              assigneeSummaries,
+              assigneeSummaries,
+              List.of(),
+              occurredAt,
+              false));
+    }
+    return row;
+  }
+
+  /**
+   * 시스템 생성 제목이 길이 상한을 넘는가(WP-2185) — {@link #createBySystem} 과 같은 정리(한 줄·앞뒤 공백 제거) 뒤 길이로 본다. 일정
+   * 서비스가 이슈 번호를 쓰기 전에 미리 판정해 회차를 SKIPPED 로 남길 수 있게 공개한다.
+   */
+  public static boolean systemTitleTooLong(String title) {
+    String normalized = title == null ? "" : SingleLineTitles.normalize(title);
+    return normalized.length() > IssueTextLimits.TITLE_MAX;
   }
 
   /**
@@ -1074,15 +1231,22 @@ public class IssueService {
                     || untouchedByTeam(
                         row,
                         !assignees.isEmpty(),
-                        comments.stream().anyMatch(c -> !row.reporterId().equals(c.authorId())))));
+                        comments.stream()
+                            .anyMatch(c -> !Objects.equals(row.reporterId(), c.authorId())))));
     // 보고자 요약(WP-272) — 상세 화면이 이름·AI 여부를 그릴 수 있게 한다. 사용자 행이 없으면 null(프론트는 「알 수 없음」).
+    // 보고자가 없는 이슈는 시스템(워크플로우 일정)이 만든 것이다(WP-2185) — 가상 SYSTEM 요약과 일정 출처를 함께 싣는다.
     UserSummary reporter =
         row.reporterId() == null
-            ? null
+            ? UserSummary.system()
             : userRepository
                 .findById(row.reporterId())
                 .map(u -> new UserSummary(u.id(), u.username(), u.name(), u.kind()))
                 .orElse(null);
+    IssueScheduleSource scheduleSource =
+        scheduleRepository
+            .findSourceByIssue(row.id())
+            .map(s -> new IssueScheduleSource(s.workflowId(), s.workflowName()))
+            .orElse(null);
 
     return new IssueDetailResponse(
         summaryResponse,
@@ -1101,7 +1265,8 @@ public class IssueService {
         relationService.listFor(callerId, row, project),
         externalLinkService.listFor(row.id()),
         // 옛 상위 키(WP-2097) — 조회 경로는 유형 변경 요청이 아니므로 늘 null, setType 이 반환 직전에 덮어쓴다.
-        null);
+        null,
+        scheduleSource);
   }
 
   /**
@@ -1886,12 +2051,13 @@ public class IssueService {
     var project = accessGuard.resolve(projectKey);
     var found = issueRepository.findByProjectAndNumber(project.id(), number);
     if (!accessGuard.canRead(project, callerId)
-        && found.map(r -> !r.reporterId().equals(callerId)).orElse(true)) {
+        && found.map(r -> !Objects.equals(r.reporterId(), callerId)).orElse(true)) {
       throw ProjectNotFoundException.hidden();
     }
     var row = found.orElseThrow(() -> new IssueNotFoundException(projectKey, number));
 
-    boolean isReporter = row.reporterId().equals(callerId);
+    // 보고자가 없는(시스템이 만든, WP-2185) 이슈는 누구의 제보도 아니다.
+    boolean isReporter = Objects.equals(row.reporterId(), callerId);
     boolean isOwner = accessGuard.isOwner(project, callerId);
     // ADMIN 회귀 방지: 기존 구현은 assertMember(ADMIN 우회) + assertWithRole(OWNER, ADMIN 우회)로
     // ADMIN 이 비PERSONAL 이슈를 삭제할 수 있었다. resolve 로 전환하면서 이 능력이 사라지므로 명시 복원.
@@ -2076,6 +2242,77 @@ public class IssueService {
     if (parentIsEpic && isDoneEpicWithOpenChild(parent, childStatus)) {
       throw ParentViolation.DONE_EPIC_OPEN_CHILD.toException();
     }
+  }
+
+  /** 시스템 생성 규칙 위반의 갈래(WP-2185) — 게시 검사가 갈래마다 다른 오류 코드·위치를 붙인다. */
+  public enum SystemCreateRule {
+    /** 개인 프로젝트는 TASK 유형만 만든다. */
+    TYPE_NOT_ALLOWED,
+    /** 에픽은 상위를 둘 수 없다. */
+    PARENT_NOT_ALLOWED,
+    /** 하위 태스크는 상위가 있어야 한다. */
+    PARENT_REQUIRED,
+    /** 상위 유형·상태 규칙({@link #checkParentRules}) 위반 — 하위 태스크·완료 에픽 아래 등. */
+    PARENT_INVALID
+  }
+
+  /**
+   * 시스템 생성 규칙 위반 한 건(WP-2185).
+   *
+   * @param rule 위반 갈래
+   * @param error {@link #createBySystem} 이 던질 예외 — 메시지를 사람에게 보일 까닭으로도 쓴다
+   */
+  public record SystemCreateViolation(SystemCreateRule rule, RuntimeException error) {
+
+    /** 사람이 읽는 까닭. */
+    public String message() {
+      return error.getMessage();
+    }
+  }
+
+  /**
+   * 시스템 생성({@link #createBySystem})의 유형·상위 규칙을 예외 없이 판정한다(WP-2185). 생성 경로·일정 회차의 사전 판정·일정 게시 검사가 이
+   * 한 곳을 써서 「게시는 통과했는데 회차마다 실패」하는 조합이 없게 한다. 상위 유형·상태 규칙은 일반 경로와 같은 {@link #checkParentRules} 다(같은
+   * 프로젝트 상위만).
+   *
+   * @param project 이슈를 만들 프로젝트
+   * @param type 만들 이슈 유형(이 프로젝트의 것)
+   * @param parent 같은 프로젝트에서 찾은 활성 상위(없으면 null)
+   * @param parentType 상위의 유형(상위가 없으면 null)
+   * @param childStatus 새 이슈의 상태 범주 — 시스템 생성은 할 일 기본 상태라 보통 {@link IssueStatuses#TODO}
+   * @return 위반이 없으면 빈 값
+   */
+  public static Optional<SystemCreateViolation> checkSystemCreate(
+      ProjectRow project,
+      IssueTypeRow type,
+      IssueRow parent,
+      IssueTypeRow parentType,
+      String childStatus) {
+    if (project.isPersonal() && !"TASK".equals(type.name())) {
+      return Optional.of(
+          new SystemCreateViolation(
+              SystemCreateRule.TYPE_NOT_ALLOWED, new InvalidTypeForProjectException()));
+    }
+    boolean isSubtask = "SUBTASK".equals(type.name());
+    boolean isEpic = "EPIC".equals(type.name());
+    if (parent == null) {
+      return isSubtask
+          ? Optional.of(
+              new SystemCreateViolation(
+                  SystemCreateRule.PARENT_REQUIRED, new SubtaskParentRequiredException()))
+          : Optional.empty();
+    }
+    if (isEpic) {
+      return Optional.of(
+          new SystemCreateViolation(
+              SystemCreateRule.PARENT_NOT_ALLOWED, new EpicCannotHaveParentException()));
+    }
+    ParentViolation violation =
+        checkParentRules(project, isSubtask, childStatus, parent, parentType, project, true);
+    return violation == null
+        ? Optional.empty()
+        : Optional.of(
+            new SystemCreateViolation(SystemCreateRule.PARENT_INVALID, violation.toException()));
   }
 
   /**

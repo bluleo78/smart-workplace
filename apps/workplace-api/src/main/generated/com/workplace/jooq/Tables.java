@@ -205,6 +205,7 @@ import com.workplace.jooq.tables.Workflow;
 import com.workplace.jooq.tables.WorkflowMoveIdempotency;
 import com.workplace.jooq.tables.WorkflowRun;
 import com.workplace.jooq.tables.WorkflowRunEvent;
+import com.workplace.jooq.tables.WorkflowScheduleOccurrence;
 import com.workplace.jooq.tables.WorkflowVersion;
 import com.workplace.jooq.tables.WorkspaceAssistant;
 
@@ -1223,6 +1224,11 @@ public class Tables {
      * 워크플로우 실행 이벤트 — 시작·이동·중단 등 실행에 일어난 일을 쌓는 기록
      */
     public static final WorkflowRunEvent WORKFLOW_RUN_EVENT = WorkflowRunEvent.WORKFLOW_RUN_EVENT;
+
+    /**
+     * 워크플로우 일정 회차 — 정의·KST 날짜·시각마다 한 번만 처리하는 선점 기록이자 일정이 만든 이슈의 출처
+     */
+    public static final WorkflowScheduleOccurrence WORKFLOW_SCHEDULE_OCCURRENCE = WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE;
 
     /**
      * 워크플로우 게시 버전 — 게시 때의 YAML 원문과 해석한 모델을 고치지 않고 쌓는다

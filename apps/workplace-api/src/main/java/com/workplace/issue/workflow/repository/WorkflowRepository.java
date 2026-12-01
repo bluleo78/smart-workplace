@@ -1,5 +1,6 @@
 package com.workplace.issue.workflow.repository;
 
+import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.WORKFLOW;
 import static com.workplace.jooq.Tables.WORKFLOW_VERSION;
 import static org.jooq.impl.DSL.exists;
@@ -307,6 +308,29 @@ public class WorkflowRepository {
 
   /** {@link #findEnabledPublishedDefs} 의 한 행. */
   public record EnabledPublishedDef(long id, String name, long activeVersionId) {}
+
+  /**
+   * 이 테넌트(RLS)의 켜져 있고 게시된 정의 전부 — 일정 트리거 폴러(WP-2185)가 매분 지금 분의 회차를 고르는 데 쓴다. 모델은 부르는 쪽이 활성 버전 id 로
+   * 캐시에서 꺼낸다. 정의 id 순.
+   */
+  public List<EnabledPublishedInTenant> findEnabledPublishedInTenant() {
+    return dsl.select(WORKFLOW.ID, WORKFLOW.PROJECT_ID, WORKFLOW.NAME, WORKFLOW.ACTIVE_VERSION_ID)
+        .from(WORKFLOW)
+        // 지운(휴지통) 프로젝트의 정의는 뺀다 — 프로젝트 삭제는 프로젝트 행에만 deleted_at 을 찍어 정의가 켜진 채 남는데, 그대로 두면 회차마다
+        // 「프로젝트를 찾을 수 없음」 SKIPPED 행이 끝없이 쌓인다.
+        .join(PROJECT)
+        .on(PROJECT.ID.eq(WORKFLOW.PROJECT_ID))
+        .where(WORKFLOW.DELETED_AT.isNull())
+        .and(PROJECT.DELETED_AT.isNull())
+        .and(WORKFLOW.ENABLED.isTrue())
+        .and(WORKFLOW.ACTIVE_VERSION_ID.isNotNull())
+        .orderBy(WORKFLOW.ID)
+        .fetch(r -> new EnabledPublishedInTenant(r.value1(), r.value2(), r.value3(), r.value4()));
+  }
+
+  /** {@link #findEnabledPublishedInTenant} 의 한 행 — 정의 id·프로젝트·이름·활성 버전 id. */
+  public record EnabledPublishedInTenant(
+      long id, long projectId, String name, long activeVersionId) {}
 
   /**
    * 프로젝트별 「켜기」 직렬화 잠금(WP-2119, 트랜잭션 종료 시 자동 해제) — 같은 프로젝트에서 두 정의가 동시에 켜져 서로의 겹침 검사를 지나치는 것을 막는다.

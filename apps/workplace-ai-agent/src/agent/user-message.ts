@@ -1,6 +1,6 @@
 // 4 type envelope → Claude CLI 에 넘길 user message 문자열 변환.
 // spec §"Type 별 user message" 와 일치.
-import { isWorkflowNodeWake } from '../types/issue-events.js';
+import { actorHandle, isSystemActor, isWorkflowNodeWake } from '../types/issue-events.js';
 import type { IssueAssignedPayload, IssueEventEnvelope, IssueRecurringRunPayload, WorkflowWakeMark } from '../types/issue-events.js';
 import { KOREAN_ONLY_RULE, RECURRING_DECISION_HEADING, RECURRING_QUESTION_MARKER } from './system-prompt.js';
 import { hasDecisionSection } from './decision-section.js';
@@ -311,7 +311,8 @@ function buildRecurringFollowUpMessage(
   f: NonNullable<IssueRecurringRunPayload['followUp']>,
   test: boolean,
 ): string {
-  const who = p.actor.name ? `${p.actor.name}(@${p.actor.username})` : `@${p.actor.username}`;
+  // 시스템 주체(WP-2185)는 username 이 없어 「이름(@아이디)」 꼴로 쓰지 않고 actorHandle 만 쓴다.
+  const who = !isSystemActor(p.actor) && p.actor.name ? `${p.actor.name}(${actorHandle(p.actor)})` : actorHandle(p.actor);
   return (
     `[이벤트: ${recurringEventType(test)} · 이어 처리]\n` +
     `반복 작업의 회차가 남긴 질문에 ${who} 님이 이슈 챗에서 답했습니다. 그 회차를 이어서 처리하세요. 답한 시각: ${formatKst(p.runAt)}\n` +
@@ -351,7 +352,7 @@ export function buildRecurringRunMessage(p: IssueRecurringRunPayload, opts: { te
         ? `한 번만 실행하도록 예약된 작업의 실행입니다. 실행 시각: ${formatKst(p.runAt)}\n`
         : `반복 작업의 ${round} 실행입니다. 실행 시각: ${formatKst(p.runAt)}\n`) +
     recurringIssueLines(p, hourly) +
-    (p.actor ? `요청자: @${p.actor.username}\n` : '') +
+    (p.actor ? `요청자: ${actorHandle(p.actor)}\n` : '') +
     `\n## 이슈 본문 (이번 회차에 할 일)\n${recurringBody(p)}\n\n` +
     recentChatSections(p) +
     `## 이번 회차 규칙\n` +
@@ -390,7 +391,8 @@ export function buildWorkflowNodeMessage(p: IssueAssignedPayload, workflow: Work
     `이슈키: ${p.issueKey}\n` +
     `제목: ${p.issueTitle}\n` +
     `노드: ${node} (실행 ${workflow.runId})\n` +
-    `깨운 사람: @${p.actor.username}\n\n` +
+    // WP-2185: 일정이 시작한 실행은 시스템 주체라 @username 이 없다 — 사람이 깨운 것이 아님을 밝힌다.
+    `깨운 사람: ${actorHandle(p.actor)}${isSystemActor(p.actor) ? ' (사람이 아니라 워크플로우 일정 등이 자동으로 시작한 실행)' : ''}\n\n` +
     `get_issue_workflow 와 get_issue_detail 은 서로 기다릴 필요가 없으니 같은 턴에 함께 부르세요.\n` +
     `1. get_issue_workflow 로 현재 상태를 읽습니다. 지금 노드가 '${node}' 가 아니거나, 진행 중인 워크플로우가 없거나, 읽은 runId 가 위 실행 번호와 다르면 아무것도 바꾸지 말고 바로 끝내세요.\n` +
     `2. currentNode 의 instructions 와 이슈 본문·코멘트(get_issue_detail), context 를 읽고 그 지시대로 일을 합니다. context 의 _qa 에 이전 질문과 답이 있으면 읽고 이어서 하세요.\n` +
@@ -411,7 +413,7 @@ export function buildUserMessage(env: IssueEventEnvelope): string {
         `이슈가 새로 생성됐고 당신이 담당자입니다.\n` +
         `이슈키: ${p.issueKey}\n` +
         `제목: ${p.issueTitle}\n` +
-        `생성자: @${p.actor.username}\n\n` +
+        `생성자: ${actorHandle(p.actor)}\n\n` +
         // WP-1219: 방향만 알리고 끝내지 않게 — 맡은 일을 이번 실행 안에서 끝내 결과를 남기게 한다(issue.assigned 와 같은 지시).
         DO_THE_WORK
       );
@@ -425,7 +427,7 @@ export function buildUserMessage(env: IssueEventEnvelope): string {
         `당신이 이 이슈의 담당자로 지정됐습니다.\n` +
         `이슈키: ${p.issueKey}\n` +
         `제목: ${p.issueTitle}\n` +
-        `지정자: @${p.actor.username}\n\n` +
+        `지정자: ${actorHandle(p.actor)}\n\n` +
         DO_THE_WORK
       );
     }
@@ -435,7 +437,7 @@ export function buildUserMessage(env: IssueEventEnvelope): string {
         `[이벤트: issue.commented]\n` +
         `담당한 이슈에 사용자가 코멘트를 남겼습니다.\n` +
         `이슈키: ${p.issueKey}\n` +
-        `작성자: @${p.actor.username} (${p.actor.kind})\n` +
+        `작성자: ${actorHandle(p.actor)} (${p.actor.kind})\n` +
         `코멘트: "${p.commentBody}"\n\n` +
         `적절히 응답. 추가 컨텍스트 필요시 get_issue_detail.`
       );
@@ -446,7 +448,7 @@ export function buildUserMessage(env: IssueEventEnvelope): string {
       const label = (category: string, name?: string | null) => (name ? `${name}(${category})` : category);
       return (
         `[이벤트: issue.status_changed]\n` +
-        `담당한 이슈의 상태가 변경됐습니다: ${label(p.previousStatus, p.previousStatusName)} → ${label(p.newStatus, p.newStatusName)} (by @${p.actor.username}).\n` +
+        `담당한 이슈의 상태가 변경됐습니다: ${label(p.previousStatus, p.previousStatusName)} → ${label(p.newStatus, p.newStatusName)} (by ${actorHandle(p.actor)}).\n` +
         `이슈키: ${p.issueKey}\n\n` +
         `필요한 대응이 있으면 진행. 단순 알림이면 무시.`
       );

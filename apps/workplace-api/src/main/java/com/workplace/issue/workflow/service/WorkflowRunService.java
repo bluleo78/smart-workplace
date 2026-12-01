@@ -204,6 +204,32 @@ public class WorkflowRunService {
     return start(project, issue, published, false, actorId, alreadyNotified, skipMissing);
   }
 
+  /**
+   * 일정 트리거 시작(WP-2185) — 일정이 방금 만든 이슈를, 회차를 고른 게시 버전({@code expectedVersionId})으로 시작한다. 시스템 시작이라
+   * 시작한 사람이 없다: 실행의 started_by·이벤트 행위자·담당 지정자·이력 행위자가 모두 비어(null) 「시스템」으로 남는다(사람으로 가장하지 않는다 — 사람 결정
+   * 2026-11-30). 수동 시작 트리거·구성원 확인은 하지 않는다(트리거 시작과 같다).
+   *
+   * <p>정의가 그사이 지워졌거나 꺼졌거나, 다른 버전이 게시됐거나(회차를 고른 버전과 다르면 그 일정이 지금도 이 분인지 알 수 없다), 시작 조건에 더는 맞지 않으면 예외
+   * 대신 빈 값을 돌려준다 — 부르는 쪽이 트랜잭션을 되돌려 이슈도 남기지 않는다. 정의 행은 이슈 잠금 뒤 공유 잠금으로 읽어 커밋까지 게시·끄기와 겹치지 않는다(잠금 순서
+   * 이슈 → 정의).
+   *
+   * @param alreadyNotified 이슈를 만들며 이미 ASSIGNED 를 받은 일정 담당자
+   * @return 시작한 실행의 view, 위 이유로 시작하지 않았으면 빈 값
+   */
+  Optional<IssueWorkflowView> startBySchedule(
+      long issueId, long workflowId, long expectedVersionId, Set<Long> alreadyNotified) {
+    IssueRow seen = issueRepository.findById(issueId).orElseThrow(IssueNotFoundException::new);
+    ProjectRow project =
+        projectRepository.findById(seen.projectId()).orElseThrow(IssueNotFoundException::new);
+    IssueRow issue = lockUnlessDryRun(seen, false);
+    Published published = published(issue, project, workflowId, false, true);
+    if (published == null || published.versionId() != expectedVersionId) {
+      return Optional.empty();
+    }
+    return Optional.ofNullable(
+        start(project, issue, published, false, null, alreadyNotified, true));
+  }
+
   /** dryRun 이 아니면 이슈 행을 잠가 다시 읽는다(dryRun 은 잠그지 않고 읽은 행 그대로). */
   private IssueRow lockUnlessDryRun(IssueRow seen, boolean dryRun) {
     return dryRun
@@ -271,7 +297,7 @@ public class WorkflowRunService {
       IssueRow issue,
       Published published,
       boolean dryRun,
-      long actorId,
+      Long actorId,
       Set<Long> alreadyNotified,
       boolean skipMissing) {
     long versionId = published.versionId();

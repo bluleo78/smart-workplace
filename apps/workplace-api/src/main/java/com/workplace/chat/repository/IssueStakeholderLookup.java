@@ -115,12 +115,13 @@ public class IssueStakeholderLookup {
   /** reporter + assignees + watchers 합집합. chat thread 초기 멤버 시드용. */
   public Set<Long> findInitialStakeholders(IssueRow issue) {
     Set<Long> ids = new HashSet<>();
-    ids.add(issue.reporterId());
+    // 시스템이 만든 이슈(WP-2185)는 보고자가 없다 — 비어 있는 보고자는 시드에서 뺀다.
+    if (issue.reporterId() != null) ids.add(issue.reporterId());
     ids.addAll(findAssignees(issue.id()));
     ids.addAll(findWatchers(issue.id()));
     return ids;
   }
 
   /** 이슈 핵심 식별자 묶음 (chat 가 issue 모듈을 import 하지 않기 위한 경량 record). */
-  public record IssueRow(long id, long reporterId, long projectId) {}
+  public record IssueRow(long id, Long reporterId, long projectId) {}
 }

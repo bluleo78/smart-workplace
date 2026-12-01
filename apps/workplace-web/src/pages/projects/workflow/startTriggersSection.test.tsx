@@ -21,6 +21,10 @@ vi.mock('@/hooks/queries/useLabels', () => ({
 vi.mock('@/hooks/queries/useProjectStatuses', () => ({
   useProjectStatusList: () => [{ id: 1, name: '할 일' }, { id: 2, name: '진행 중' }],
 }))
+// 일정 트리거의 「담당자」 후보(WP-2185) — 프로젝트 구성원
+vi.mock('@/hooks/queries/useProjectMembers', () => ({
+  useProjectMembers: () => ({ data: [{ userId: 3, username: 'owner', name: '오너', kind: 'HUMAN' }, { userId: 4, username: 'bot', name: '봇', kind: 'AGENT' }] }),
+}))
 
 const BASE = `schema: genia/workflow@1
 name: 흐름
@@ -38,7 +42,8 @@ const NO_KEY = BASE + `start:
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const doc = (y: string) => parse(y) as Record<string, any>
 
-function Harness({ onYaml = () => {}, problems = [], readOnly = false, initial = NO_KEY }: {
+function Harness({ onYaml = () => {}, problems = [], readOnly = false, initial = NO_KEY, projectKey = 'WP' }: {
+  projectKey?: string
   initial?: string
   onYaml?: (y: string) => void
   problems?: WorkflowProblem[]
@@ -52,7 +57,7 @@ function Harness({ onYaml = () => {}, problems = [], readOnly = false, initial =
       yaml={yaml} graph={parsed.graph} nodeKey="start" tab="settings" onTabChange={() => {}} readOnly={readOnly}
       onChange={(next) => { setYaml(next); onYaml(next) }}
       onClose={() => {}} onOpenYaml={() => {}} onOpenInstructions={() => {}} workflowId={1} narrow={false}
-      problems={problems} projectKey="WP"
+      problems={problems} projectKey={projectKey}
     />
   )
 }
@@ -165,4 +170,111 @@ it('readOnly_disablesAddAndTrash', () => {
   renderWithProviders(<Harness readOnly />)
   expect(within(section()).getByRole('button', { name: '+ 트리거' })).toBeDisabled()
   expect(within(section()).getByRole('button', { name: '수동 시작 트리거 지우기' })).toBeDisabled()
+})
+
+// ───── 일정 트리거(WP-2185) ─────
+
+const DAILY = BASE + `triggers:
+  - { on: manual }
+  - on: schedule
+    schedule:
+      frequency: daily
+      time: '09:00'
+      issueTemplate:
+        title: 정기 점검
+        type: 버그
+`
+
+it('schedule_pickKind_writesDefaultBlock_keepsOtherTriggers_andTimeUpdatesSummary', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness onYaml={onYaml} initial={BASE + 'triggers:\n  - { on: manual }\n  - { on: labelAdded, label: AI }\n'} />)
+  await userEvent.click(head('수동 시작'))
+  await userEvent.selectOptions(within(section()).getByLabelText('트리거'), '일정')
+  // 기본 일정(매일 09:00·날짜 붙은 제목 틀) + 프로젝트 첫 유형(화면 이름) — 다른 트리거는 그대로
+  expect(doc(onYaml.mock.lastCall![0]).triggers).toEqual([
+    { on: 'schedule', schedule: { frequency: 'daily', time: '09:00', issueTemplate: { title: '정기 작업 (날짜)', type: '버그' } } },
+    { on: 'labelAdded', label: 'AI' },
+  ])
+  expect(head('일정 · 매일 09:00')).toHaveAttribute('aria-expanded', 'true')
+  fireEvent.change(within(section()).getByLabelText('시각 (한국 시간)'), { target: { value: '01:00' } })
+  expect(doc(onYaml.mock.lastCall![0]).triggers[0].schedule.time).toBe('01:00')
+  expect(onYaml.mock.lastCall![0]).toContain("time: '01:00'")
+  expect(heads().map((b) => b.textContent)).toEqual(['일정 · 매일 01:00', '라벨 추가 · AI'])
+})
+
+it('schedule_weekly_daysToggle_writesIsoDays_andSummary', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness onYaml={onYaml} initial={DAILY} />)
+  await userEvent.click(head('일정 · 매일 09:00'))
+  // 매일에는 요일 칸이 없다
+  expect(within(section()).queryByRole('group', { name: '요일' })).toBeNull()
+  await userEvent.selectOptions(within(section()).getByLabelText('반복'), '매주')
+  expect(doc(onYaml.mock.lastCall![0]).triggers[1].schedule.daysOfWeek).toEqual(['MONDAY'])
+  const days = within(section()).getByRole('group', { name: '요일' })
+  expect(within(days).getByRole('button', { name: '월' })).toHaveAttribute('aria-pressed', 'true')
+  await userEvent.click(within(days).getByRole('button', { name: '금' }))
+  expect(doc(onYaml.mock.lastCall![0]).triggers[1].schedule.daysOfWeek).toEqual(['MONDAY', 'FRIDAY'])
+  expect(head('일정 · 매주 월·금 09:00')).toBeInTheDocument()
+  await userEvent.click(within(days).getByRole('button', { name: '월' }))
+  expect(doc(onYaml.mock.lastCall![0]).triggers[1].schedule.daysOfWeek).toEqual(['FRIDAY'])
+  // 매일로 돌리면 요일 목록을 지운다
+  await userEvent.selectOptions(within(section()).getByLabelText('반복'), '매일')
+  expect(doc(onYaml.mock.lastCall![0]).triggers[1].schedule).toEqual({ frequency: 'daily', time: '09:00', issueTemplate: { title: '정기 점검', type: '버그' } })
+  // 수동 시작 줄은 손대지 않았다
+  expect(doc(onYaml.mock.lastCall![0]).triggers[0]).toEqual({ on: 'manual' })
+})
+
+it('schedule_issueTemplateFields_writeApiKeys_andOptionalFieldsClear', async () => {
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness onYaml={onYaml} initial={DAILY} />)
+  await userEvent.click(head('일정 · 매일 09:00'))
+  const s = within(section())
+  // 시안 용어 — 소제목 「만들 이슈」 아래 제목·유형·부모·담당, 보이는 라벨은 「반복」·「시각」(WP-2185 라이브 검수 D-1)
+  expect(s.getByRole('heading', { name: '만들 이슈' })).toBeInTheDocument()
+  expect(s.getByText('반복', { selector: 'label' })).toBeInTheDocument()
+  expect(s.getByText('시각', { selector: 'label' })).toBeInTheDocument()
+  expect(s.queryByText(/KST|주기|상위 이슈|담당자/)).toBeNull()
+  // 치환 안내는 부연 글자 대신 자리 표시 예시로만 보인다(D-2) — 「#번호 는 … 로 바뀝니다」 글자는 없다
+  expect(s.getByLabelText('제목')).toHaveAttribute('placeholder', '결함 탐색 #번호 (날짜)')
+  expect(s.queryByText(/바뀝니다/)).toBeNull()
+  // 부모 칸 자리 표시 예시는 현재 프로젝트 키로 보이고, 소제목은 위 칸과 구역이 갈리도록 mt-2 를 가진다(WP-2185)
+  expect(s.getByLabelText('부모')).toHaveAttribute('placeholder', 'WP-10')
+  expect(s.getByRole('heading', { name: '만들 이슈' })).toHaveClass('mt-2')
+  fireEvent.change(s.getByLabelText('제목'), { target: { value: '주간 점검 #번호 (날짜)' } })
+  await userEvent.selectOptions(s.getByLabelText('유형'), '태스크')
+  fireEvent.change(s.getByLabelText('부모'), { target: { value: 'WP-10' } })
+  await userEvent.selectOptions(s.getByLabelText('담당'), '오너')
+  expect(doc(onYaml.mock.lastCall![0]).triggers[1].schedule.issueTemplate).toEqual({
+    title: '주간 점검 #번호 (날짜)', type: '태스크', parentIssueKey: 'WP-10', assigneeUsername: 'owner',
+  })
+  // 선택 칸을 비우면 키를 지운다
+  fireEvent.change(s.getByLabelText('부모'), { target: { value: '' } })
+  await userEvent.selectOptions(s.getByLabelText('담당'), '없음')
+  expect(doc(onYaml.mock.lastCall![0]).triggers[1].schedule.issueTemplate).toEqual({ title: '주간 점검 #번호 (날짜)', type: '태스크' })
+})
+
+it('schedule_problemInsideSchedule_showsInThatRow_andRemoveKeepsOthers', () => {
+  const onYaml = vi.fn()
+  const line = DAILY.split('\n').findIndex((l) => l.includes("time: '09:00'")) + 1
+  const p = problem('SCHEDULE_OVERLAP', '같은 요일과 시각에 시작하는 일정이 이미 있습니다.', line, 'ERROR')
+  renderWithProviders(<Harness onYaml={onYaml} initial={DAILY} problems={[p]} />)
+  expect(head('일정 · 매일 09:00')).toHaveAttribute('aria-expanded', 'true')
+  expect(within(section()).getByText(p.message)).toBeInTheDocument()
+  fireEvent.click(within(section()).getByRole('button', { name: '일정 · 매일 09:00 트리거 지우기' }))
+  expect(doc(onYaml.mock.lastCall![0]).triggers).toEqual([{ on: 'manual' }])
+})
+
+it('schedule_readOnly_disablesFields', async () => {
+  renderWithProviders(<Harness readOnly initial={DAILY} />)
+  await userEvent.click(head('일정 · 매일 09:00'))
+  const s = within(section())
+  expect(s.getByLabelText('시각 (한국 시간)')).toBeDisabled()
+  expect(s.getByLabelText('제목')).toBeDisabled()
+  expect(s.getByLabelText('부모')).toBeDisabled()
+})
+
+it('schedule_parentPlaceholder_usesCurrentProjectKey', async () => {
+  renderWithProviders(<Harness initial={DAILY} projectKey="PLAN" />)
+  await userEvent.click(head('일정 · 매일 09:00'))
+  expect(within(section()).getByLabelText('부모')).toHaveAttribute('placeholder', 'PLAN-10')
 })

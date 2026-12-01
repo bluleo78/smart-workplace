@@ -183,6 +183,7 @@ import com.workplace.jooq.tables.Workflow;
 import com.workplace.jooq.tables.WorkflowMoveIdempotency;
 import com.workplace.jooq.tables.WorkflowRun;
 import com.workplace.jooq.tables.WorkflowRunEvent;
+import com.workplace.jooq.tables.WorkflowScheduleOccurrence;
 import com.workplace.jooq.tables.WorkflowVersion;
 import com.workplace.jooq.tables.WorkspaceAssistant;
 
@@ -587,6 +588,9 @@ public class Indexes {
     public static final Index IDX_WORKFLOW_RUN_STARTED_BY = Internal.createIndex(DSL.name("idx_workflow_run_started_by"), WorkflowRun.WORKFLOW_RUN, new OrderField[] { WorkflowRun.WORKFLOW_RUN.STARTED_BY }, false);
     public static final Index IDX_WORKFLOW_RUN_TENANT = Internal.createIndex(DSL.name("idx_workflow_run_tenant"), WorkflowRun.WORKFLOW_RUN, new OrderField[] { WorkflowRun.WORKFLOW_RUN.TENANT_ID }, false);
     public static final Index IDX_WORKFLOW_RUN_VERSION = Internal.createIndex(DSL.name("idx_workflow_run_version"), WorkflowRun.WORKFLOW_RUN, new OrderField[] { WorkflowRun.WORKFLOW_RUN.WORKFLOW_VERSION_ID, WorkflowRun.WORKFLOW_RUN.ID.desc() }, false);
+    public static final Index IDX_WORKFLOW_SCHEDULE_OCCURRENCE_SEQ = Internal.createIndex(DSL.name("idx_workflow_schedule_occurrence_seq"), WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, new OrderField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.PROJECT_ID, WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.TITLE_TEMPLATE, WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.PARENT_ISSUE_ID, WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.SEQ_NO }, false);
+    public static final Index IDX_WORKFLOW_SCHEDULE_OCCURRENCE_TENANT = Internal.createIndex(DSL.name("idx_workflow_schedule_occurrence_tenant"), WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, new OrderField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.TENANT_ID }, false);
+    public static final Index IDX_WORKFLOW_SCHEDULE_OCCURRENCE_VERSION = Internal.createIndex(DSL.name("idx_workflow_schedule_occurrence_version"), WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, new OrderField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.VERSION_ID }, false);
     public static final Index IDX_WORKFLOW_TENANT = Internal.createIndex(DSL.name("idx_workflow_tenant"), Workflow.WORKFLOW, new OrderField[] { Workflow.WORKFLOW.TENANT_ID }, false);
     public static final Index IDX_WORKFLOW_VERSION_CREATED_BY = Internal.createIndex(DSL.name("idx_workflow_version_created_by"), WorkflowVersion.WORKFLOW_VERSION, new OrderField[] { WorkflowVersion.WORKFLOW_VERSION.CREATED_BY }, false);
     public static final Index IDX_WORKFLOW_VERSION_TENANT = Internal.createIndex(DSL.name("idx_workflow_version_tenant"), WorkflowVersion.WORKFLOW_VERSION, new OrderField[] { WorkflowVersion.WORKFLOW_VERSION.TENANT_ID }, false);
@@ -638,4 +642,6 @@ public class Indexes {
     public static final Index UQ_WIKI_SPACE_LINKED_PROJECT = Internal.createIndex(DSL.name("uq_wiki_space_linked_project"), WikiSpace.WIKI_SPACE, new OrderField[] { WikiSpace.WIKI_SPACE.LINKED_PROJECT_ID }, true);
     public static final Index UQ_WIKI_SPACE_PERSONAL_OWNER = Internal.createIndex(DSL.name("uq_wiki_space_personal_owner"), WikiSpace.WIKI_SPACE, new OrderField[] { WikiSpace.WIKI_SPACE.TENANT_ID, WikiSpace.WIKI_SPACE.OWNER_ID }, true);
     public static final Index UQ_WORKFLOW_RUN_ACTIVE_ISSUE = Internal.createIndex(DSL.name("uq_workflow_run_active_issue"), WorkflowRun.WORKFLOW_RUN, new OrderField[] { WorkflowRun.WORKFLOW_RUN.ISSUE_ID }, true);
+    public static final Index UQ_WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE = Internal.createIndex(DSL.name("uq_workflow_schedule_occurrence_issue"), WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, new OrderField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.ISSUE_ID }, true);
+    public static final Index UQ_WORKFLOW_SCHEDULE_OCCURRENCE_SLOT = Internal.createIndex(DSL.name("uq_workflow_schedule_occurrence_slot"), WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE, new OrderField[] { WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.WORKFLOW_ID, WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.LOCAL_DATE, WorkflowScheduleOccurrence.WORKFLOW_SCHEDULE_OCCURRENCE.LOCAL_TIME }, true);
 }

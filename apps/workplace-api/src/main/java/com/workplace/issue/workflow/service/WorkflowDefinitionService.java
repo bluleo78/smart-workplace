@@ -1,6 +1,14 @@
 package com.workplace.issue.workflow.service;
 
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.issue.domain.IssueKeys;
+import com.workplace.issue.domain.IssueTypeNames;
+import com.workplace.issue.dto.IssueRow;
+import com.workplace.issue.dto.IssueStatuses;
+import com.workplace.issue.dto.IssueTypeRow;
+import com.workplace.issue.repository.IssueRepository;
+import com.workplace.issue.repository.IssueTypeRepository;
+import com.workplace.issue.service.IssueService;
 import com.workplace.issue.workflow.domain.ParseResult;
 import com.workplace.issue.workflow.domain.ProjectMembers;
 import com.workplace.issue.workflow.domain.ProjectVocabulary;
@@ -73,6 +81,10 @@ public class WorkflowDefinitionService {
   private final UserRepository userRepository;
   private final WorkflowModelLoader modelLoader;
   private final WorkflowVocabularyLookup vocabularyLookup;
+  private final IssueRepository issueRepository;
+
+  /** 일정 만들 이슈 유형·상위 조합 검사용(WP-2185). */
+  private final IssueTypeRepository typeRepository;
 
   /**
    * 프로젝트의 워크플로우 목록(요약). manualStart 는 활성 게시본 모델(캐시)에 수동 시작 트리거가 있는지다 — 실제 시작이 활성 버전으로 하므로 초안이 아니라
@@ -397,6 +409,7 @@ public class WorkflowDefinitionService {
       }
       problems.addAll(
           WorkflowValidator.validateResolvedLabels(model, members, parsed.source(), vocabulary));
+      problems.addAll(checkScheduleParents(projectId, parsed));
     }
     return new Checked(model, members, List.copyOf(problems));
   }
@@ -408,7 +421,144 @@ public class WorkflowDefinitionService {
         model.triggers() != null
             && model.triggers().stream()
                 .anyMatch(t -> t.type() != null || t.label() != null || t.status() != null);
-    return typedStart || model.hasLabelStart() || filteredTrigger;
+    // 일정 트리거의 만들 이슈 유형도 프로젝트 유형 이름으로 검사한다(WP-2185).
+    boolean scheduled =
+        model.triggers() != null && model.triggers().stream().anyMatch(t -> t.schedule() != null);
+    return typedStart || model.hasLabelStart() || filteredTrigger || scheduled;
+  }
+
+  /**
+   * 일정 트리거의 만들 이슈 양식을 DB 와 맞춰 본다(WP-2185) — 검증기는 DB 를 보지 않으므로 여기서 본다.
+   *
+   * <ul>
+   *   <li>상위 이슈 키가 이 프로젝트의 지금 있는 이슈인지. 키 꼴이 아닌 글은 검증기가 이미 오류로 냈으므로 건너뛴다. 다른 프로젝트 키도 오류다(만들 이슈는 정의의
+   *       프로젝트에 만든다).
+   *   <li>유형·상위 조합이 시스템 생성 규칙({@link IssueService#checkSystemCreate})을 지키는지 — 하위 태스크인데 상위 없음, 에픽인데
+   *       상위 있음, 개인 프로젝트의 TASK 아닌 유형, 하위 태스크·완료 에픽 같은 상위 유형·상태 규칙. 게시는 통과했는데 회차마다 이슈를 만들지 못하는 조합을
+   *       게시 전에 막는다.
+   * </ul>
+   *
+   * <p>코드는 모두 SCHEDULE_ 로 시작해 웹 서랍이 그 트리거 줄에 붙인다.
+   */
+  private List<WorkflowProblem> checkScheduleParents(long projectId, ParseResult parsed) {
+    List<WorkflowModel.Trigger> triggers = parsed.model().triggers();
+    if (triggers == null || triggers.isEmpty()) {
+      return List.of();
+    }
+    ProjectRow project = null;
+    List<IssueTypeRow> types = null;
+    List<WorkflowProblem> out = new ArrayList<>();
+    for (int i = 0; i < triggers.size(); i++) {
+      WorkflowModel.Schedule schedule = triggers.get(i).schedule();
+      WorkflowModel.ScheduledIssueTemplate template =
+          schedule == null ? null : schedule.issueTemplate();
+      if (template == null) {
+        continue;
+      }
+      if (project == null) {
+        project = projectRepository.findById(projectId).orElse(null);
+        if (project == null) {
+          return out;
+        }
+        types = typeRepository.findByProject(projectId);
+      }
+      String at = "triggers." + i + ".schedule.issueTemplate.";
+      String key = template.parentIssueKey();
+      boolean keyWritten = key != null && !key.isBlank();
+      Optional<IssueKeys.IssueKey> parsedKey =
+          key == null ? Optional.empty() : IssueKeys.parse(key.strip()).filter(k -> k.number() > 0);
+      if (keyWritten && parsedKey.isEmpty()) {
+        // 키 꼴이 아니다 — 검증기가 이미 알렸고 상위를 알 수 없어 조합도 보지 않는다.
+        continue;
+      }
+      IssueRow parent = null;
+      if (parsedKey.isPresent()) {
+        IssueKeys.IssueKey k = parsedKey.get();
+        parent =
+            k.projectKey().equalsIgnoreCase(project.key())
+                ? issueRepository.findByProjectAndNumber(project.id(), k.number()).orElse(null)
+                : null;
+        if (parent == null) {
+          out.add(
+              problem(
+                  parsed,
+                  at + "parentIssueKey",
+                  "SCHEDULE_ISSUE_PARENT_NOT_FOUND",
+                  "만들 이슈의 부모 " + key.strip() + " 을(를) 이 프로젝트에서 찾을 수 없습니다."));
+          continue;
+        }
+      }
+      // 유형을 못 찾으면(검증기가 SCHEDULE_ISSUE_TYPE_UNKNOWN 으로 알림) 조합을 볼 수 없다.
+      IssueTypeRow type = findTypeByName(types, template.type());
+      if (type == null) {
+        continue;
+      }
+      IssueTypeRow parentType =
+          parent == null ? null : typeRepository.findById(parent.typeId()).orElse(null);
+      if (parent != null && parentType == null) {
+        continue;
+      }
+      Optional<IssueService.SystemCreateViolation> violation =
+          IssueService.checkSystemCreate(project, type, parent, parentType, IssueStatuses.TODO);
+      if (violation.isPresent()) {
+        out.add(scheduleRuleProblem(parsed, at, violation.get(), key));
+      }
+    }
+    return out;
+  }
+
+  /** 시스템 생성 규칙 위반을 갈래별 SCHEDULE_ 코드와 필드 위치로 바꾼다(WP-2185). */
+  private static WorkflowProblem scheduleRuleProblem(
+      ParseResult parsed, String at, IssueService.SystemCreateViolation v, String parentKey) {
+    return switch (v.rule()) {
+      case TYPE_NOT_ALLOWED ->
+          problem(
+              parsed,
+              at + "type",
+              "SCHEDULE_ISSUE_TYPE_NOT_ALLOWED",
+              "개인 프로젝트에서는 만들 이슈의 유형을 태스크로만 둘 수 있습니다.");
+      case PARENT_REQUIRED ->
+          problem(
+              parsed,
+              at + "type",
+              "SCHEDULE_ISSUE_PARENT_REQUIRED",
+              "만들 이슈의 유형이 하위 태스크이면 부모를 정해야 합니다.");
+      case PARENT_NOT_ALLOWED ->
+          problem(
+              parsed,
+              at + "parentIssueKey",
+              "SCHEDULE_ISSUE_PARENT_NOT_ALLOWED",
+              "만들 이슈의 유형이 에픽이면 부모를 둘 수 없습니다.");
+      case PARENT_INVALID ->
+          problem(
+              parsed,
+              at + "parentIssueKey",
+              "SCHEDULE_ISSUE_PARENT_INVALID",
+              "만들 이슈를 부모 " + parentKey.strip() + " 아래에 둘 수 없습니다: " + v.message());
+    };
+  }
+
+  /** 원문 위치를 붙인 게시 차단 오류 하나. 위치가 원문에 없으면(적지 않은 키) 가장 가까운 상위 위치다. */
+  private static WorkflowProblem problem(
+      ParseResult parsed, String path, String code, String message) {
+    SourceMap.Pos pos = parsed.source().at(path);
+    return new WorkflowProblem(
+        WorkflowProblem.ERROR, code, message, pos.line(), pos.column(), null);
+  }
+
+  /** 프로젝트 유형 중 이름(저장 이름 또는 시스템 유형의 화면 이름)이 같은 것 — 대소문자·앞뒤 공백 무시(일정 서비스와 같은 규칙). */
+  private static IssueTypeRow findTypeByName(List<IssueTypeRow> types, String name) {
+    if (name == null || name.isBlank()) {
+      return null;
+    }
+    String wanted = name.strip().toLowerCase(java.util.Locale.ROOT);
+    return types.stream()
+        .filter(
+            t ->
+                IssueTypeNames.namesOf(t.name()).stream()
+                    .anyMatch(n -> n.strip().toLowerCase(java.util.Locale.ROOT).equals(wanted)))
+        .findFirst()
+        .orElse(null);
   }
 
   /** 저장할 글의 크기 상한(파서와 같은 규칙). */

@@ -2,6 +2,7 @@ import { useId, useMemo } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { useIssueTypes } from '@/hooks/queries/useIssueTypes'
+import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { useProjectStatusList } from '@/hooks/queries/useProjectStatuses'
 import type { WorkflowProblem } from '@/lib/workflows'
 
@@ -10,9 +11,11 @@ import { type DrawerFocus, shiftAfterRemove, worstLevel } from './drawerModel'
 import { DrawerSection } from './DrawerShell'
 import { FieldProblems } from './FieldProblems'
 import {
-  addTrigger, nextTriggerKind, readTriggers, removeTrigger, type TriggerKind, triggerSummary, updateTrigger, type WorkflowGraph, type WorkflowTrigger,
+  addTrigger, nextTriggerKind, readTriggers, removeTrigger, type SchedulePatch, type TriggerKind, triggerSummary, updateTrigger, updateTriggerSchedule,
+  type WorkflowGraph, type WorkflowTrigger,
 } from './graphYaml'
 import { LabeledSelect } from './LabeledSelect'
+import { ScheduleTriggerFields } from './ScheduleTriggerFields'
 import { canonicalName, issueTypeOptions, type NameOption, plainOptions } from './triggerOptions'
 import { useAutoOpen } from './useAutoOpen'
 import { useProjectLabelOptions } from './useProjectLabelOptions'
@@ -25,27 +28,35 @@ const KIND_OPTIONS: { value: TriggerKind; label: string }[] = [
   { value: 'issueCreated', label: '이슈 생성' },
   { value: 'labelAdded', label: '라벨 추가' },
   { value: 'statusChanged', label: '상태 변경' },
+  { value: 'schedule', label: '일정' },
 ]
 
 /** 「전체」 = 거르기 키 없음(값 ''). 필수 칸(라벨 추가·상태 변경)에는 넣지 않는다. */
 const ALL_OPTION = { value: '', label: '전체' }
 
 /**
- * 트리거 한 줄 — 접힌 머리 「종류 · 값」, 펼치면 「트리거」 고르기(다섯 종류, 스펙 문구)와 종류별 거르기 칸.
+ * 트리거 한 줄 — 접힌 머리 「종류 · 값」, 펼치면 「트리거」 고르기(여섯 종류, 스펙 문구)와 종류별 거르기 칸.
  * 거르기 칸은 프로젝트의 이름 목록에서 고르고, 목록에 없는 값(지워진 라벨·사람이 쓴 이름)도 지금 값으로 보이게 LabeledSelect 가 한 항목을 더한다.
+ * 일정(WP-2185)은 거르기 대신 주기·시각·요일과 만들 이슈 양식 칸(ScheduleTriggerFields)을 보인다.
  */
-function TriggerRow({ trigger, graph, types, labels, statuses, readOnly, open, onOpenChange, problems, onChange, onRemove }: {
+function TriggerRow({ trigger, graph, types, labels, statuses, members, projectKey, readOnly, open, onOpenChange, problems, onChange, onScheduleChange, onRemove }: {
   trigger: WorkflowTrigger
   graph: WorkflowGraph
   types: NameOption[]
   labels: NameOption[]
   statuses: NameOption[]
+  /** 일정 트리거 담당자 후보(WP-2185) */
+  members: NameOption[]
+  /** 일정 트리거 부모 칸 예시에 쓰는 프로젝트 키 */
+  projectKey: string
   readOnly: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   problems: WorkflowProblem[]
   /** 거르기 값은 '' 이면 「전체」(키 삭제) */
   onChange: (patch: { kind?: TriggerKind; role?: string | null; type?: string | null; label?: string | null; status?: string | null }) => void
+  /** 일정 칸 고치기(WP-2185) */
+  onScheduleChange: (patch: SchedulePatch) => void
   onRemove: () => void
 }) {
   const id = useId()
@@ -96,6 +107,16 @@ function TriggerRow({ trigger, graph, types, labels, statuses, readOnly, open, o
         {trigger.kind === 'issueCreated' && filterSelect('label', '라벨', labels, shown.label, true)}
         {trigger.kind === 'labelAdded' && filterSelect('label', '라벨', labels, shown.label, false)}
         {trigger.kind === 'statusChanged' && filterSelect('status', '상태', statuses, shown.status, false)}
+        {trigger.kind === 'schedule' && (
+          <ScheduleTriggerFields
+            schedule={trigger.schedule ?? { daysOfWeek: [], issueTemplate: {} }}
+            projectKey={projectKey}
+            types={types}
+            members={members}
+            readOnly={readOnly}
+            onChange={onScheduleChange}
+          />
+        )}
       </div>
       <FieldProblems problems={problems} />
     </CollapsibleRow>
@@ -123,9 +144,15 @@ export function StartTriggersSection({ yaml, graph, projectKey, readOnly, onChan
   const { triggers } = useMemo(() => readTriggers(yaml), [yaml])
   const issueTypes = useIssueTypes(projectKey).data
   const statusList = useProjectStatusList(projectKey)
+  const memberList = useProjectMembers(projectKey).data
   const types = useMemo(() => issueTypeOptions(issueTypes), [issueTypes])
   const { labels } = useProjectLabelOptions(projectKey)
   const statuses = useMemo(() => plainOptions(statusList.map((s) => s.name)), [statusList])
+  // 일정 이슈 담당자 후보 — YAML 에는 username 을, 고르기에는 이름을 보인다(AI 는 「(AI)」를 붙여 사람과 구분)
+  const members = useMemo<NameOption[]>(
+    () => (memberList ?? []).map((m) => ({ value: m.username, label: m.kind === 'AGENT' ? `${m.name} (AI)` : m.name })),
+    [memberList],
+  )
 
   // 지우기 직후 옛 순번 문제를 숨긴다(시작 단계 절과 공용). 줄 위치도 옛 YAML 기준이라 지운 뒤에는 순번을 못 구할 수 있어,
   // 절 단위 문제(START_TRIGGERS_EMPTY)를 뺀 트리거 문제는 모두 줄에 묶인 것으로 본다 — 다음 검사 결과가 오기 전까지 밀린 줄에 잘못 붙지 않게
@@ -169,11 +196,19 @@ export function StartTriggersSection({ yaml, graph, projectKey, readOnly, onChan
           types={types}
           labels={labels}
           statuses={statuses}
+          members={members}
+          projectKey={projectKey}
           readOnly={readOnly}
           open={openSet.has(t.index)}
           onOpenChange={(open) => setOpen(t.index, open)}
           problems={shownProblems.filter((p) => p.triggerIndex === t.index).map((p) => p.problem)}
-          onChange={(patch) => onChange(updateTrigger(yaml, t.index, patch))}
+          onChange={(patch) => {
+            let next = updateTrigger(yaml, t.index, patch)
+            // 일정으로 바꾸면 만들 이슈의 유형을 프로젝트 첫 유형으로 채운다(유형은 필수 — 프로젝트마다 달라 YAML 편집 함수가 모른다)
+            if (patch.kind === 'schedule' && t.kind !== 'schedule' && types.length > 0) next = updateTriggerSchedule(next, t.index, { type: types[0].value })
+            onChange(next)
+          }}
+          onScheduleChange={(patch) => onChange(updateTriggerSchedule(yaml, t.index, patch))}
           onRemove={() => {
             const next = removeTrigger(yaml, t.index)
             if (next === yaml) return

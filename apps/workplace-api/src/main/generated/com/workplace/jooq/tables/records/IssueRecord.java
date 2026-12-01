@@ -134,14 +134,16 @@ public class IssueRecord extends UpdatableRecordImpl<IssueRecord> {
     }
 
     /**
-     * Setter for <code>public.issue.reporter_id</code>.
+     * Setter for <code>public.issue.reporter_id</code>. 보고자(이슈를 만든 사용자). NULL
+     * 이면 시스템(워크플로우 일정 등)이 만든 이슈
      */
     public void setReporterId(Long value) {
         set(8, value);
     }
 
     /**
-     * Getter for <code>public.issue.reporter_id</code>.
+     * Getter for <code>public.issue.reporter_id</code>. 보고자(이슈를 만든 사용자). NULL
+     * 이면 시스템(워크플로우 일정 등)이 만든 이슈
      */
     public Long getReporterId() {
         return (Long) get(8);

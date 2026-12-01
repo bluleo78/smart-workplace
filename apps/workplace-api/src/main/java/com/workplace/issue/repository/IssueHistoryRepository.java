@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_HISTORY;
 import static com.workplace.jooq.Tables.USER;
 
+import com.workplace.global.dto.UserSummary;
 import com.workplace.issue.dto.IssueHistoryEntryResponse;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -23,11 +24,13 @@ public class IssueHistoryRepository {
   /** SELECT 결과를 {@link IssueHistoryEntryResponse} 로 매핑. user.name/kind/username JOIN 포함. */
   private IssueHistoryEntryResponse mapToResponse(Record r) {
     OffsetDateTime created = r.get(ISSUE_HISTORY.CREATED_AT);
+    // 행위자가 없으면 시스템(워크플로우 일정 등, WP-2185)이 한 일이다 — 이름·종류를 시스템으로 채운다.
+    Long actorId = r.get(ISSUE_HISTORY.ACTOR_ID);
     return new IssueHistoryEntryResponse(
         r.get(ISSUE_HISTORY.ID),
-        r.get(ISSUE_HISTORY.ACTOR_ID),
-        r.get(USER.NAME),
-        r.get(USER.KIND),
+        actorId,
+        UserSummary.actorName(actorId, r.get(USER.NAME)),
+        UserSummary.actorKind(actorId, r.get(USER.KIND)),
         r.get(ISSUE_HISTORY.EVENT_TYPE),
         r.get(ISSUE_HISTORY.FROM_VALUE),
         r.get(ISSUE_HISTORY.TO_VALUE),
@@ -48,7 +51,8 @@ public class IssueHistoryRepository {
             ISSUE_HISTORY.TO_VALUE,
             ISSUE_HISTORY.CREATED_AT)
         .from(ISSUE_HISTORY)
-        .join(USER)
+        // 행위자가 없는(시스템이 한, WP-2185) 이력도 보이도록 바깥 조인한다.
+        .leftJoin(USER)
         .on(USER.ID.eq(ISSUE_HISTORY.ACTOR_ID))
         .where(ISSUE_HISTORY.ISSUE_ID.eq(issueId))
         .orderBy(ISSUE_HISTORY.CREATED_AT.asc())

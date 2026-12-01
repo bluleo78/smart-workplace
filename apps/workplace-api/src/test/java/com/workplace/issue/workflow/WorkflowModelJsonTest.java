@@ -352,9 +352,13 @@ class WorkflowModelJsonTest {
   @DisplayName("모르는 종류의 트리거(더 새 버전이 쓴 종류)는 쓸 때 건너뛴다 — NPE 없이 아는 줄만 남는다")
   void unknownTriggerKind_skippedOnWrite() {
     String json =
-        "{\"schema\":\"genia/workflow@1\",\"name\":\"n\",\"roles\":[],\"shared\":[],"
-            + "\"nodes\":[],\"start\":[],\"layout\":[],"
-            + "\"triggers\":[{\"kind\":\"FUTURE_KIND\",\"label\":\"x\"},{\"kind\":\"MANUAL\"}]}";
+        """
+        {"schema":"genia/workflow@1","name":"n","roles":[],"shared":[],
+          "nodes":[],"start":[],"layout":[],"triggers":[
+            {"kind":"FUTURE_KIND","label":"x","schedule":{"daysOfWeek":["HOLIDAY"]}},
+            {"kind":"MANUAL"}
+          ]}
+        """;
     WorkflowModel m = WorkflowModelJson.read(json);
     assertThat(m.triggers())
         .extracting(WorkflowModel.Trigger::kind)
@@ -365,6 +369,27 @@ class WorkflowModelJsonTest {
     assertThat(back.triggers())
         .extracting(WorkflowModel.Trigger::kind)
         .containsExactly(WorkflowModel.TriggerKind.MANUAL);
+  }
+
+  @Test
+  @DisplayName("게시 JSON 은 일정과 기존 트리거를 함께 보존한다")
+  void schedule_roundTrip() {
+    String published =
+        """
+        {"schema":"genia/workflow@1","triggers":[
+          {"kind":"ASSIGNED","role":"owner"},
+          {"kind":"SCHEDULE","schedule":{"frequency":"weekly","time":"08:05",
+            "daysOfWeek":["MONDAY","FRIDAY"],
+            "issueTemplate":{"title":"주간 점검 #번호 (날짜)","type":"태스크","parentIssueKey":"WP-10","assigneeUsername":"owner"}}},
+          {"kind":"SCHEDULE","schedule":{"frequency":"daily","time":"00:00",
+            "issueTemplate":{"title":"일일 점검","type":"태스크"}}}
+        ]}
+        """;
+    var model = WorkflowModelJson.read(published);
+    String saved = WorkflowModelJson.write(model);
+    assertThat(WorkflowModelJson.read(saved)).isEqualTo(model);
+    assertThat(JsonMappers.JACKSON2.readTree(saved).get("triggers"))
+        .isEqualTo(JsonMappers.JACKSON2.readTree(published).get("triggers"));
   }
 
   @Test

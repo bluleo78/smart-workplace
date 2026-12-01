@@ -240,10 +240,10 @@ public class NotificationService {
    *
    * <p>OWNER 조회(project_member·RLS)는 이 트랜잭션 안에서 한다 — 커밋 뒤 비동기 스레드에서 테넌트 GUC 가 주입된 뒤 조회해야 한다.
    *
-   * @param actorId 그 노드로 이동시킨 사람(알림에서 뺀다)
+   * @param actorId 그 노드로 이동시킨 사람(알림에서 뺀다). 시스템 진입(일정 트리거 시작, WP-2185)이면 null
    */
   @Transactional
-  public void createWorkflowVisitLimitAndFanOut(long issueId, long actorId) {
+  public void createWorkflowVisitLimitAndFanOut(long issueId, Long actorId) {
     create(
         IssueNotice.of(NotificationType.WORKFLOW_VISIT_LIMIT, actorId, issueId, null),
         repo.findActiveHumanOwnerIds(issueId));

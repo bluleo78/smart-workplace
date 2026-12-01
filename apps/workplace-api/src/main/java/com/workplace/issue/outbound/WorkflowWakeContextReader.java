@@ -49,9 +49,12 @@ public class WorkflowWakeContextReader {
     if (project == null) {
       return Optional.empty();
     }
+    // 일정이 시작한 실행(WP-2185)은 행위자가 없다(actorId null) — null 로 보내면 ai-agent 의 payload 검증(actor 필수)이 400
+    // 으로
+    // 거절해 내부 AI 가 깨지 않는다. 사람으로 가장하지 않는 시스템 주체(id·username 없음, kind SYSTEM)로 싣는다.
     UserSummary actor =
         e.actorId() == null
-            ? null
+            ? UserSummary.system()
             : userRepository.findById(e.actorId()).map(UserResponse::toSummary).orElse(null);
     List<AssigneeInfo> infos = userRepository.findAssigneeInfos(e.agentIds(), TenantContext.get());
     List<AssigneeInfo> ordered =

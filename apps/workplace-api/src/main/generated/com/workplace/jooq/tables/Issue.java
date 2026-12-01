@@ -38,6 +38,7 @@ import com.workplace.jooq.tables.ProjectStatus.ProjectStatusPath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.WorkflowRun.WorkflowRunPath;
+import com.workplace.jooq.tables.WorkflowScheduleOccurrence.WorkflowScheduleOccurrencePath;
 import com.workplace.jooq.tables.records.IssueRecord;
 
 import java.time.LocalDate;
@@ -134,9 +135,10 @@ public class Issue extends TableImpl<IssueRecord> {
     public final TableField<IssueRecord, LocalDate> DUE_DATE = createField(DSL.name("due_date"), SQLDataType.LOCALDATE, this, "");
 
     /**
-     * The column <code>public.issue.reporter_id</code>.
+     * The column <code>public.issue.reporter_id</code>. 보고자(이슈를 만든 사용자). NULL
+     * 이면 시스템(워크플로우 일정 등)이 만든 이슈
      */
-    public final TableField<IssueRecord, Long> REPORTER_ID = createField(DSL.name("reporter_id"), SQLDataType.BIGINT.nullable(false), this, "");
+    public final TableField<IssueRecord, Long> REPORTER_ID = createField(DSL.name("reporter_id"), SQLDataType.BIGINT, this, "보고자(이슈를 만든 사용자). NULL 이면 시스템(워크플로우 일정 등)이 만든 이슈");
 
     /**
      * The column <code>public.issue.created_at</code>.
@@ -716,6 +718,19 @@ public class Issue extends TableImpl<IssueRecord> {
             _workflowRun = new WorkflowRunPath(this, null, Keys.WORKFLOW_RUN__WORKFLOW_RUN_ISSUE_ID_FKEY.getInverseKey());
 
         return _workflowRun;
+    }
+
+    private transient WorkflowScheduleOccurrencePath _workflowScheduleOccurrence;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.workflow_schedule_occurrence</code> table
+     */
+    public WorkflowScheduleOccurrencePath workflowScheduleOccurrence() {
+        if (_workflowScheduleOccurrence == null)
+            _workflowScheduleOccurrence = new WorkflowScheduleOccurrencePath(this, null, Keys.WORKFLOW_SCHEDULE_OCCURRENCE__WORKFLOW_SCHEDULE_OCCURRENCE_ISSUE_ID_FKEY.getInverseKey());
+
+        return _workflowScheduleOccurrence;
     }
 
     /**

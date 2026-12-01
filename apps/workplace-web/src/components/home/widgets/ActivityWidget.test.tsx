@@ -47,6 +47,16 @@ test('시작일·마일스톤 변경, 필드 변경, 모르는 종류를 프로�
   raws.forEach((raw, i) => expect(rows[i]).not.toContain(raw))
 })
 
+test('행위자 없는 시스템 활동(워크플로우 일정, WP-2185)은 「시스템」으로 AI 배지 없이 보인다', () => {
+  const page = pageOf(['CREATED'])
+  page.items[0] = { ...page.items[0], actorId: null, actorName: '시스템', actorKind: 'SYSTEM' }
+  renderScreen(<ActivityWidget previewData={page} />)
+  const [row] = rowTexts()
+  expect(row).toContain('시스템')
+  expect(row).toContain('이슈 1')
+  expect(within(screen.getByTestId('activity-items')).queryByText('AI')).not.toBeInTheDocument()
+})
+
 test('이슈 이력 표의 모든 종류가 원본 문자열이 아닌 공용 문구(historyEventPhrase)로 보인다', () => {
   // 이력 표에 새 종류가 생기면 위젯도 따라오는지 함께 본다(표와 백엔드 enum 대조는 issueHistoryLabels.backend.test.ts).
   const types = Object.keys(HISTORY_EVENT_LABEL)

@@ -26,7 +26,7 @@ public record IssueDetailResponse(
     boolean viewerCanComment,
     /**
      * 보고자(이슈를 만든 사람) 요약 — 상세 속성 레일·모바일 속성 시트 표시용(WP-272). summary.reporterId 는 숫자뿐이라 이름·종류를 함께 싣는다.
-     * 사용자 행을 찾지 못하면 null.
+     * 사용자 행을 찾지 못하면 null. 보고자가 없는(시스템이 만든) 이슈는 {@link UserSummary#system()}(WP-2185).
      */
     UserSummary reporter,
     /** 보고자를 바꿀 수 있는지(WP-944) — 프로젝트 OWNER·ADMIN 또는 지금 보고자 본인. */
@@ -39,7 +39,9 @@ public record IssueDetailResponse(
     /** 외부 링크(WP-887) — 다른 시스템 이슈를 관계 유형·키·제목·주소로 붙인 것. */
     List<IssueExternalLinkView> externalLinks,
     /** 유형 변경으로 상위가 바뀌었을 때의 옛 상위 키 — 아니면 null (WP-2097) */
-    String releasedParentKey) {
+    String releasedParentKey,
+    /** 워크플로우 일정이 만든 이슈의 출처(WP-2185) — 일정이 만들지 않았으면 null. 이때 reporter 는 시스템(kind SYSTEM) 요약이다. */
+    IssueScheduleSource scheduleSource) {
 
   /** 응답에 옛 상위 키를 싣는 새 인스턴스(WP-2097) — setType 이 반환 직전에 부른다. */
   public IssueDetailResponse withReleasedParentKey(String key) {
@@ -58,6 +60,7 @@ public record IssueDetailResponse(
         viewerCanChangeReporter,
         relations,
         externalLinks,
-        key);
+        key,
+        scheduleSource);
   }
 }

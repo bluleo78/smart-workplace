@@ -47,6 +47,7 @@ import {
   updateNode,
   updateStartStep,
   updateTrigger,
+  updateTriggerSchedule,
   type WorkflowGraph,
 } from './graphYaml'
 import { SPEC } from './specFixture'
@@ -1879,5 +1880,113 @@ describe('graphYaml 트리거 편집(WP-2182)', () => {
     expect(t).toEqual({ when: { issueType: '작업' }, to: 'm' })
     const r = parse(updateStartStep(y, 0, { role: 'a' })).start[0]
     expect(r).toEqual({ when: { assigneeRole: 'a' }, to: 'n' })
+  })
+})
+
+describe('graphYaml 일정 트리거(WP-2185)', () => {
+  const base = 'name: x\nstart:\n  - when: { assigneeRole: a }\n    to: n\n'
+  // Task 1 계약(API YAML) 그대로의 예 — 키 이름·자리가 이 꼴로 저장·복구돼야 한다
+  const contract = `triggers:
+  - on: manual
+  - on: schedule
+    schedule:
+      frequency: weekly
+      time: '08:05'
+      daysOfWeek: [MONDAY, FRIDAY]
+      issueTemplate:
+        title: '주간 점검 #번호 (날짜)'
+        type: 태스크
+        parentIssueKey: WP-10
+        assigneeUsername: owner
+` + base
+
+  it('계약 YAML 의 일정 트리거를 읽는다 — 매주 요일·시각·이슈 양식', () => {
+    const { triggers } = readTriggers(contract)
+    expect(triggers).toEqual([
+      { index: 0, kind: 'manual' },
+      {
+        index: 1,
+        kind: 'schedule',
+        schedule: {
+          frequency: 'weekly',
+          time: '08:05',
+          daysOfWeek: ['MONDAY', 'FRIDAY'],
+          issueTemplate: { title: '주간 점검 #번호 (날짜)', type: '태스크', parentIssueKey: 'WP-10', assigneeUsername: 'owner' },
+        },
+      },
+    ])
+  })
+
+  it('매일 일정은 요일 없이 읽고, schedule 이 없으면 빈 설정으로 읽는다', () => {
+    const y = "triggers:\n  - on: schedule\n    schedule: { frequency: daily, time: '01:00', issueTemplate: { title: 점검, type: 버그 } }\n  - { on: schedule }\n" + base
+    const { triggers } = readTriggers(y)
+    expect(triggers[0].schedule).toEqual({ frequency: 'daily', time: '01:00', daysOfWeek: [], issueTemplate: { title: '점검', type: '버그' } })
+    expect(triggers[1]).toEqual({ index: 1, kind: 'schedule', schedule: { daysOfWeek: [], issueTemplate: {} } })
+  })
+
+  it('종류를 일정으로 바꾸면 기본 일정(매일 09:00·제목 틀)을 블록으로 적고, 다른 종류로 바꾸면 schedule 을 지운다', () => {
+    const y = 'triggers:\n  - { on: manual }\n  - { on: labelAdded, label: AI }\n' + base
+    const out = updateTrigger(y, 0, { kind: 'schedule' })
+    expect(parse(out).triggers).toEqual([
+      { on: 'schedule', schedule: { frequency: 'daily', time: '09:00', issueTemplate: { title: '정기 작업 (날짜)' } } },
+      { on: 'labelAdded', label: 'AI' },
+    ])
+    // 시각은 따옴표로 — YAML 1.1 파서가 10:30 같은 값을 60진수 숫자로 읽지 않게
+    expect(out).toContain("time: '09:00'")
+    // 한 줄 흐름 항목은 블록으로 다시 세우고, 손대지 않은 다른 줄은 원문 글자 그대로다
+    expect(out).toContain("  - on: schedule\n    schedule:\n      frequency: daily\n      time: '09:00'\n")
+    expect(out).toContain('  - { on: labelAdded, label: AI }\n')
+    const back = updateTrigger(out, 0, { kind: 'manual' })
+    expect(parse(back).triggers[0]).toEqual({ on: 'manual' })
+  })
+
+  it('updateTriggerSchedule — 주기·요일·시각·양식을 API 키로 적고 다른 트리거는 그대로 둔다', () => {
+    const y = '# 머리\ntriggers:\n  # 수동\n  - { on: manual }\n  - on: schedule\n    schedule:\n      frequency: daily\n      time: \'09:00\'\n      issueTemplate: { title: 점검 }\n  - { on: statusChanged, status: 진행 중 }\n' + base
+    let out = updateTriggerSchedule(y, 1, { frequency: 'weekly' })
+    // 매주로 바꾸면 요일 하나(월)를 채워 검사 오류 없이 시작한다
+    expect(parse(out).triggers[1].schedule.daysOfWeek).toEqual(['MONDAY'])
+    // 요일은 계약 예처럼 시각 바로 뒤에 적는다
+    expect(out).toContain("      time: '09:00'\n      daysOfWeek: [MONDAY]\n")
+    out = updateTriggerSchedule(out, 1, { daysOfWeek: ['FRIDAY', 'MONDAY'] })
+    expect(parse(out).triggers[1].schedule.daysOfWeek).toEqual(['MONDAY', 'FRIDAY'])
+    out = updateTriggerSchedule(out, 1, { time: '10:30' })
+    expect(out).toContain("time: '10:30'")
+    out = updateTriggerSchedule(out, 1, { title: '주간 점검 #번호 (날짜)', type: '태스크', parentIssueKey: 'WP-10', assigneeUsername: 'owner' })
+    const doc = parse(out)
+    expect(doc.triggers).toEqual([
+      { on: 'manual' },
+      {
+        on: 'schedule',
+        schedule: {
+          frequency: 'weekly',
+          time: '10:30',
+          daysOfWeek: ['MONDAY', 'FRIDAY'],
+          issueTemplate: { title: '주간 점검 #번호 (날짜)', type: '태스크', parentIssueKey: 'WP-10', assigneeUsername: 'owner' },
+        },
+      },
+      { on: 'statusChanged', status: '진행 중' },
+    ])
+    expect(doc.start).toEqual([{ when: { assigneeRole: 'a' }, to: 'n' }])
+    expect(out).toContain('# 머리')
+    expect(out).toContain('# 수동')
+    // 선택 칸을 비우면 키를 지우고, 매일로 돌리면 요일 목록을 지운다
+    out = updateTriggerSchedule(out, 1, { parentIssueKey: null, assigneeUsername: '', frequency: 'daily' })
+    expect(parse(out).triggers[1].schedule).toEqual({ frequency: 'daily', time: '10:30', issueTemplate: { title: '주간 점검 #번호 (날짜)', type: '태스크' } })
+  })
+
+  it('updateTriggerSchedule — 일정이 아닌 줄이나 없는 줄은 바꾸지 않는다', () => {
+    const y = 'triggers:\n  - { on: manual }\n' + base
+    expect(updateTriggerSchedule(y, 0, { time: '10:00' })).toBe(y)
+    expect(updateTriggerSchedule(y, 3, { time: '10:00' })).toBe(y)
+  })
+
+  it('triggerSummary — 일정 · 매일 01:00 / 일정 · 매주 월·금 08:05', () => {
+    expect(triggerSummary({ index: 0, kind: 'schedule', schedule: { frequency: 'daily', time: '01:00', daysOfWeek: [], issueTemplate: {} } })).toBe('일정 · 매일 01:00')
+    expect(triggerSummary({ index: 0, kind: 'schedule', schedule: { frequency: 'weekly', time: '08:05', daysOfWeek: ['MONDAY', 'FRIDAY'], issueTemplate: {} } })).toBe('일정 · 매주 월·금 08:05')
+    expect(triggerSummary({ index: 0, kind: 'schedule' })).toBe('일정')
+  })
+
+  it('nextTriggerKind 는 일정을 고르지 않는다 — 일정은 양식이 필요해 종류 칸에서 고른다', () => {
+    expect(nextTriggerKind(['manual', 'assigned', 'issueCreated', 'labelAdded', 'statusChanged'].map((kind, index) => ({ index, kind: kind as TriggerKind })))).toBe('issueCreated')
   })
 })
