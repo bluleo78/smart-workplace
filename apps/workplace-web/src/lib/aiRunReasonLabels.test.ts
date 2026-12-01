@@ -51,3 +51,10 @@ describe('aiRunReasonLabel 한도 대기 건너뜀 (WP-2108)', () => {
     expect(aiRunReasonLabel('limit_wait')).toBe('한도 대기(건너뜀)')
   })
 })
+
+describe('aiRunReasonLabel 배포로 중단 (WP-2235)', () => {
+  // WP-2235 — AI 서버 배포(종료 대기 상한)로 끊긴 처리의 사유 코드 shutdown 을 관리자가 「배포로 중단」 으로 읽게 한다.
+  it('shutdown -> 배포로 중단 (WP-2235)', () => {
+    expect(aiRunReasonLabel('shutdown')).toBe('배포로 중단')
+  })
+})

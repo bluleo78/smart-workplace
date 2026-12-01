@@ -84,6 +84,12 @@ export function errorMessage(e: unknown): string {
 }
 
 /**
+ * 러너를 시작했고 아직 닫히지 않은 범위 (WP-2235).
+ * 배포 종료가 대기 상한에 걸려 실행 도중 끊길 때, 아무도 close 하지 못한 범위가 RUNNING 으로 남지 않게 종료 훅이 한꺼번에 닫는 데 쓴다.
+ */
+const openScopes = new Set<AiRunScope>();
+
+/**
  * AI 처리 한 건(요청·이벤트 하나)의 범위 (WP-1828).
  * 러너 호출을 모아 토큰 합·모델·실패 여부를 쌓고, 첫 러너 시작 때 RUNNING,
  * close 때 최종 상태를 sink 로 넘긴다. 러너를 한 번도 부르지 않았으면 아무것도 넣지 않는다.
@@ -121,6 +127,11 @@ export class AiRunScope {
     this.startedAt = now();
   }
 
+  /** 범위 종류 — 종료 시 닫은 범위 목록을 남길 때 쓴다(WP-2235). */
+  get kind(): string {
+    return this.ctx.kind;
+  }
+
   get closed(): boolean {
     return this._closed;
   }
@@ -154,6 +165,7 @@ export class AiRunScope {
     this.credentialLabel = credentialLabel;
     if (this.started) return startSeq;
     this.started = true;
+    openScopes.add(this); // WP-2235: RUNNING 을 냈으니 종료 때 닫을 대상
     swallowRecording('RUNNING 기록', () => this.emit(this.build('RUNNING', null, null, null)));
     return startSeq;
   }
@@ -210,6 +222,7 @@ export class AiRunScope {
   close(o: { ok: boolean; reason?: string; detail?: string; error?: unknown }): void {
     if (this._closed) return;
     this._closed = true;
+    openScopes.delete(this); // WP-2235
     if (!this.started) return;
     const forced = this.forcedFailure;
     const runnerFailed = this.runnerFailures.length > 0;
@@ -283,6 +296,20 @@ export class AiRunScope {
       console.warn('[ai-run] 기록 전달 실패(무시):', errorMessage(e));
     }
   }
+}
+
+/**
+ * 열린 범위를 모두 close({ ok: false, reason, detail }) 로 닫고 닫은 목록을 돌려준다 (WP-2235).
+ * 종료 대기 상한을 넘겨 실행이 끊길 때 RUNNING 기록이 남지 않게 하려는 것이다. 한 범위가 실패해도 나머지를 닫고, 오류는 던지지 않는다.
+ */
+export function closeOpenAiRunScopes(reason: string, detail: string): Array<{ runId: string; kind: string }> {
+  const closed: Array<{ runId: string; kind: string }> = [];
+  for (const scope of [...openScopes]) {
+    const info = { runId: scope.runId, kind: scope.kind };
+    swallowRecording('열린 범위 닫기', () => scope.close({ ok: false, reason, detail }));
+    closed.push(info);
+  }
+  return closed;
 }
 
 const storage = new AsyncLocalStorage<AiRunScope>();

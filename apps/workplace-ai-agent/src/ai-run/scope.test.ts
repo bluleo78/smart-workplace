@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { AiRunScope, currentAiRunScope, withAiRunScope } from './scope.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AiRunScope, closeOpenAiRunScopes, currentAiRunScope, withAiRunScope } from './scope.js';
 import { RunnerLimitError } from '../agent/runner-limit.js';
 import type { AiRunRecord } from './types.js';
 
@@ -388,5 +388,64 @@ describe('AiRunScope', () => {
     scope.runnerFinished({ ok: false, usage: null, error: LIMIT });
     scope.close({ ok: false, reason: 'client_closed' });
     expect(sink[1].errorReason).toBe('client_closed');
+  });
+});
+
+// 종료 시 열린 범위를 한꺼번에 닫는 레지스트리 (WP-2235)
+describe('closeOpenAiRunScopes (WP-2235)', () => {
+  // 앞선 describe 가 닫지 않고 남긴 범위가 섞이지 않게 시작 전과 끝난 뒤 모두 비운다.
+  beforeEach(() => {
+    closeOpenAiRunScopes('test', 'cleanup');
+  });
+  afterEach(() => {
+    closeOpenAiRunScopes('test', 'cleanup');
+  });
+  const DETAIL = '종료 대기 상한(330000ms)에 걸려 중단';
+
+  it('러너를 시작한 열린 범위를 shutdown FAILED 로 닫고 목록을 돌려준다', () => {
+    const a = make({ kind: 'RECURRING_RUN' });
+    const b = make({ kind: 'HOME_PRIORITY_CLASSIFY' });
+    a.scope.runnerStarted('m', 'c');
+    b.scope.runnerStarted('m', 'c');
+    a.scope.runnerFinished({ ok: true, usage: { inputTokens: 10, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 } as never });
+    const closed = closeOpenAiRunScopes('shutdown', DETAIL);
+    expect(closed).toHaveLength(2);
+    expect(closed).toEqual(
+      expect.arrayContaining([
+        { runId: a.scope.runId, kind: 'RECURRING_RUN' },
+        { runId: b.scope.runId, kind: 'HOME_PRIORITY_CLASSIFY' },
+      ]),
+    );
+    for (const x of [a, b]) {
+      const last = x.sink[x.sink.length - 1];
+      expect(last).toMatchObject({ status: 'FAILED', errorReason: 'shutdown', errorDetail: DETAIL });
+      expect(last.endedAt).not.toBeNull();
+    }
+    expect(a.sink[a.sink.length - 1].inputTokens).toBe(10);
+  });
+
+  it('러너를 시작하지 않은 범위는 닫지도 기록하지도 않는다', () => {
+    const a = make();
+    expect(closeOpenAiRunScopes('shutdown', DETAIL)).toEqual([]);
+    expect(a.sink).toHaveLength(0);
+  });
+
+  it('이미 닫힌 범위는 대상이 아니고, shutdown 으로 닫힌 범위를 다시 close 해도 기록이 늘지 않는다', () => {
+    const a = make();
+    const b = make();
+    a.scope.runnerStarted('m', 'c');
+    a.scope.close({ ok: true });
+    b.scope.runnerStarted('m', 'c');
+    const closed = closeOpenAiRunScopes('shutdown', DETAIL);
+    expect(closed).toEqual([{ runId: b.scope.runId, kind: 'AI_CHAT' }]);
+    b.scope.close({ ok: true });
+    expect(b.sink).toHaveLength(2);
+  });
+
+  it('호출 뒤 열린 범위 수는 0', () => {
+    const a = make();
+    a.scope.runnerStarted('m', 'c');
+    expect(closeOpenAiRunScopes('shutdown', DETAIL)).toHaveLength(1);
+    expect(closeOpenAiRunScopes('shutdown', DETAIL)).toHaveLength(0);
   });
 });

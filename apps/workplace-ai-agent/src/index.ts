@@ -8,6 +8,7 @@ import { createWorkplaceApiClient } from './clients/workplace-api.js';
 import { closeAllServers } from './agent/opencode-server-pool.js';
 import { DEFAULT_PORT } from './constants.js';
 import { AiRunReporter } from './ai-run/reporter.js';
+import { closeOpenAiRunScopes } from './ai-run/scope.js';
 import { gracefulShutdown } from './graceful-shutdown.js';
 import { internalAuth } from './middleware/internal-auth.js';
 import { aiRunScopeMiddleware } from './middleware/ai-run-scope.js';
@@ -120,6 +121,15 @@ function shutdown(signal: string) {
       clearTimeout(timer);
       aiRunReporter.stop();
       closeAllServers();
+    },
+    // WP-2235: 상한에 걸려 버려질 실행의 열린 AI 처리 범위를 shutdown 으로 닫는다 — cleanup 의 flush 가 그 기록을 내보낸다.
+    onDrainTimeout: () => {
+      const closed = closeOpenAiRunScopes('shutdown', `종료 대기 상한(${SHUTDOWN_DRAIN_MS}ms)에 걸려 중단`);
+      console.warn(
+        closed.length === 0
+          ? '[ai-agent] 종료 대기 상한 — 열린 처리 기록 없음'
+          : `[ai-agent] 종료 대기 상한 — 처리 기록 ${closed.length}건을 shutdown 으로 닫음: ${closed.map((c) => `${c.runId}(${c.kind})`).join(', ')}`,
+      );
     },
     exit: (code) => process.exit(code),
   });
