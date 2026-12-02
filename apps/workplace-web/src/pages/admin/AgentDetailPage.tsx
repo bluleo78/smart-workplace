@@ -204,7 +204,8 @@ function AgentDetailView({
       <AgentStatusSection agent={agent} worksRun={worksRun} />
       <AgentBasicInfoSection agent={agent} />
       {!personal && <AgentRolesSection agent={agent} />}
-      <AgentDutySection agent={agent} />
+      {/* 다른 AI 상세로 바로 옮겨도 앞 AI 의 입력값이 남지 않게 AI 마다 새로 그린다(WP-2245 리뷰 후속). */}
+      <AgentDutySection key={agent.id} agent={agent} />
       <AgentRunSection agent={agent} templates={templates} worksRun={worksRun} savedTemplateName={saved?.templateName ?? null} savedLocationId={saved?.locationId ?? null} />
       {agent.runMode !== 'SERVER' && !personal && <AgentRepoSection agent={agent} />}
       {!personal && <AgentDangerSection agent={agent} />}
