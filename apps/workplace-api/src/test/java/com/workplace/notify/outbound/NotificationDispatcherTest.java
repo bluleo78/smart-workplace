@@ -392,6 +392,11 @@ class NotificationDispatcherTest {
     org.mockito.Mockito.doThrow(new IllegalStateException("boom"))
         .when(service)
         .createWorkflowAssignedAndFanOut(11L, List.of(32L), 1L);
-    dispatcher.onWorkflowAssigneesChanged(new WorkflowAssigneesChanged(1L, 11L, List.of(32L), 1L));
+    org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+        () ->
+            dispatcher.onWorkflowAssigneesChanged(
+                new WorkflowAssigneesChanged(1L, 11L, List.of(32L), 1L)));
+    // 던지는 갈래도 서비스까지는 불렸다 — 예외만 삼키고 호출 자체를 건너뛰지 않는다.
+    verify(service).createWorkflowAssignedAndFanOut(11L, List.of(32L), 1L);
   }
 }
