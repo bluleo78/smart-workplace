@@ -1,6 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { client } from '@/api/client'
+import { handleApiError } from '@/lib/api-error'
 
 /** 프로젝트 탭과 목록에서 공유하는 워크플로우 요약. */
 export interface WorkflowSummary {
@@ -111,12 +112,40 @@ interface PublishResult {
   runningRunsOnOlderVersions: number
 }
 
+/** 지정표의 사람 한 명 — active=false 는 프로젝트를 나간 사람(WP-2231). */
+export interface AssignmentUser {
+  id: number
+  username: string
+  name: string
+  active: boolean
+}
+
+/** 지정표 한 줄 — 역할 또는 직접 지정 노드. unused 는 쓰이지 않는 항목. */
+export interface AssignmentEntry {
+  key: string
+  name: string | null
+  users: AssignmentUser[]
+  unused: boolean
+}
+
+/** 지정표 조회 응답 — warnings 는 서버가 낸 경고. */
+export interface WorkflowAssignments {
+  roles: AssignmentEntry[]
+  nodes: AssignmentEntry[]
+  warnings: { kind: string; key: string; message: string }[]
+}
+
+export type AssignmentKind = 'ROLE' | 'NODE'
+
 /** 조회·저장·복원에서 같은 캐시를 쓰기 위한 키. */
 export const workflowKeys = {
   list: (projectId: number | undefined) => ['workflows', 'project', projectId] as const,
   detail: (id: number | undefined) => ['workflows', 'detail', id] as const,
   versions: (id: number) => [...workflowKeys.detail(id), 'versions'] as const,
   version: (id: number, no: number | null) => [...workflowKeys.versions(id), no] as const,
+  assignments: (id: number) => [...workflowKeys.detail(id), 'assignments'] as const,
+  /** 지정 저장 변이 키 — 어느 화면의 저장이든 useIsMutating 으로 함께 센다 */
+  assignmentUpdate: (id: number) => [...workflowKeys.detail(id), 'assignments', 'update'] as const,
 }
 
 /** 목록은 레이아웃에서 한 번 읽어 탭 가시성과 본문에 함께 쓴다. */
@@ -136,6 +165,37 @@ export function useWorkflow(id: number | undefined) {
     queryFn: ({ signal }) => client.get<WorkflowDetail>(`/workflows/${id}`, { signal }).then((r) => r.data),
     enabled: id != null,
   })
+}
+
+/** 워크플로우 담당 지정표(WP-2231) — 초안·게시와 무관하게 바로 반영되는 서버 상태. */
+export function useWorkflowAssignments(id: number | undefined) {
+  return useQuery({
+    queryKey: workflowKeys.assignments(id ?? 0),
+    queryFn: ({ signal }) => client.get<WorkflowAssignments>(`/workflows/${id}/assignments`, { signal }).then((r) => r.data),
+    enabled: id != null,
+  })
+}
+
+/**
+ * 지정 한 줄 저장 — 성공하면 응답(전체 지정표)을 캐시에 넣고, 서버가 거절(4xx 등)하면 메시지를 보인 뒤
+ * 지정표를 다시 받아 서버 상태로 되돌린다. 호출부는 mutateAsync 로 성공 여부를 안다(오류는 다시 던져진다).
+ */
+export function useUpdateAssignment(id: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationKey: workflowKeys.assignmentUpdate(id),
+    mutationFn: (body: { kind: AssignmentKind; key: string; userIds: number[] }) => workflowApi.updateAssignments(id, body),
+    onSuccess: (data) => qc.setQueryData(workflowKeys.assignments(id), data),
+    onError: (error) => {
+      handleApiError(error, '지정을 저장하지 못했습니다')
+      return qc.invalidateQueries({ queryKey: workflowKeys.assignments(id) })
+    },
+  })
+}
+
+/** 어느 화면의 지정 저장이든 도는 중인가 — 낡은 지정표로 겹쳐 저장하지 않게 고르기·옮기기를 끌 때 쓴다. */
+export function useIsAssignmentSaving(id: number): boolean {
+  return useIsMutating({ mutationKey: workflowKeys.assignmentUpdate(id) }) > 0
 }
 
 /** 비교와 실행 수를 읽는 게시 버전 목록. */
@@ -174,6 +234,9 @@ export const workflowApi = {
     client.patch<WorkflowDetail>(`/workflows/${id}`, body).then((r) => r.data),
   /** 워크플로우 삭제(숨김) — 진행 중 실행이 있으면 409 WORKFLOW_HAS_ACTIVE_RUNS(본문 code 로 구분). */
   delete: (id: number) => client.delete(`/workflows/${id}`).then(() => undefined),
+  /** 지정 한 줄을 통째로 바꾼다 — userIds 는 활성 구성원만(아니면 400 WORKFLOW_ASSIGNMENT_INVALID). */
+  updateAssignments: (id: number, body: { kind: AssignmentKind; key: string; userIds: number[] }) =>
+    client.put<WorkflowAssignments>(`/workflows/${id}/assignments`, body).then((r) => r.data),
   restoreDraft: (id: number, no: number, expectedDraftUpdatedAt: string) =>
     client.post<WorkflowDetail>(`/workflows/${id}/versions/${no}/restore-draft`, { expectedDraftUpdatedAt }).then((r) => r.data),
 }

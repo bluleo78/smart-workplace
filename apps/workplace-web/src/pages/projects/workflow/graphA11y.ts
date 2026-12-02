@@ -13,13 +13,15 @@ const KIND_LABEL: Record<string, string> = {
 }
 
 /**
- * 노드 카드의 담당 줄 — agent_task → AI, human_task → 사람, 역할 이름이 있으면 ` · <역할>`. 담당이 없는 종류는 null.
+ * 노드 카드의 담당 줄(WP-2262) — agent_task → AI, human_task → 사람 뒤에 담당 방식을 붙인다:
+ * assign: direct 면 「직접 지정」(역할이 함께 적혀 있어도 직접 지정이 우선), 아니면 역할 이름, 둘 다 없으면 「지정 없음」. 담당이 없는 종류는 null.
  * 화면 카드와 접근 이름이 함께 쓰는 한 곳이다.
  */
 export function nodeActorLabel(node: GraphNode, roleName?: string): string | null {
   const actor = node.type === 'agent_task' ? 'AI' : node.type === 'human_task' ? '사람' : null
   if (!actor) return null
-  return roleName ? `${actor} · ${roleName}` : actor
+  if (node.assign === 'direct') return `${actor} · 직접 지정`
+  return `${actor} · ${roleName || '지정 없음'}`
 }
 
 /** 검사 결과 등급을 노드 접근 이름 끝에 붙이는 말(WP-2091) — 「!」 배지는 aria-hidden 이라 뜻은 이름이 전한다. */

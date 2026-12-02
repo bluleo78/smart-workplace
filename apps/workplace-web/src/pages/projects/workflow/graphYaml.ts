@@ -21,6 +21,8 @@ export interface GraphNode {
   type: GraphNodeType
   name?: string
   role?: string
+  /** 담당을 노드에 직접 지정하는 노드(WP-2231) — YAML `assign: direct` 만 인식한다 */
+  assign?: 'direct'
   position?: { x: number; y: number }
   /** ask 줄임 표기가 그리는 가상 노드(YAML 에는 아직 없다) */
   virtual?: boolean
@@ -55,6 +57,8 @@ export interface NodeDetail {
   type: string
   name?: string
   role?: string
+  /** 직접 지정 노드(WP-2231) — YAML `assign: direct` 만 인식한다 */
+  assign?: 'direct'
   requires: string[]
   instructions?: string
   use: string[]
@@ -79,6 +83,8 @@ export type NewNodeType = 'start' | 'agent_task' | 'human_task' | 'decision' | '
 export interface NodePatch {
   name?: string | null
   role?: string | null
+  /** 직접 지정(WP-2231) — null 이면 assign 칸을 지운다 */
+  assign?: 'direct' | null
   requires?: string[]
   instructions?: string | null
   use?: string[]
@@ -247,6 +253,7 @@ function readGraph(doc: Document): WorkflowGraph {
       type: str(n.type) ?? '',
       name: str(n.name),
       role: str(n.role),
+      ...(n.assign === 'direct' ? { assign: 'direct' as const } : {}),
       ...(isPlain(pos) && typeof pos.x === 'number' && typeof pos.y === 'number'
         ? { position: { x: pos.x, y: pos.y } }
         : {}),
@@ -384,6 +391,7 @@ export function readNodeDetail(yaml: string, key: string): NodeDetail | null {
     type: str(n.type) ?? '',
     name: str(n.name),
     role: str(n.role),
+    ...(n.assign === 'direct' ? { assign: 'direct' as const } : {}),
     requires: strs(n.requires),
     instructions: str(n.instructions),
     use: strs(n.use),
@@ -663,6 +671,8 @@ function applyPatch(doc: Document, key: string, patch: NodePatch, hints: RenameH
   }
   text('name')
   text('role')
+  // 직접 지정은 role 과 같은 방식 — null 이면 칸을 지운다(WP-2231)
+  if (patch.assign !== undefined) setOrDelete(doc, p('assign'), patch.assign, patch.assign === null)
   text('instructions')
   for (const f of ['requires', 'use'] as const) {
     const v = patch[f]
@@ -1836,7 +1846,7 @@ export function roleUsage(yaml: string, key: string): RoleUsage {
   return roleUsages(yaml).get(key) ?? { nodes: [], other: 0 }
 }
 
-/** 새 역할을 끝에 더한다 — key 는 `role_N`(비어 있는 첫 번호), 값은 `{ name: 새 역할, members: [] }`. roles 가 없으면 만든다. */
+/** 새 역할을 끝에 더한다 — key 는 `role_N`(비어 있는 첫 번호), 값은 `{ name: 새 역할 }`(members 는 만들지 않는다 — 담당은 지정표가 맡는다). roles 가 없으면 만든다. */
 export function addRole(yaml: string): { yaml: string; key: string } {
   let key = ''
   const out = applyEdit(yaml, (doc) => {
@@ -1845,7 +1855,7 @@ export function addRole(yaml: string): { yaml: string; key: string } {
     let n = 1
     while (roles.has(`role_${n}`)) n++
     key = `role_${n}`
-    const entry = doc.createNode({ name: NEW_ROLE_NAME, members: [] }) as YAMLMap
+    const entry = doc.createNode({ name: NEW_ROLE_NAME }) as YAMLMap
     entry.flow = true
     roles.set(key, entry)
   })
@@ -1874,5 +1884,21 @@ export function removeRole(yaml: string, key: string): string {
   return editDoc(yaml, (doc) => {
     if (!isMap(doc.getIn(['roles'], true)) || !doc.hasIn(['roles', key])) return false
     doc.deleteIn(['roles', key])
+  })
+}
+
+/**
+ * 역할의 `members` 칸을 지운다(WP-2231) — 「지정으로 옮기기」 뒤 YAML 에서 구성원 이름을 걷어 낼 때 쓴다.
+ * keys 를 주면 그 역할만, 없으면 모든 역할. 다른 칸·주석은 그대로 두고, 고칠 것이 없으면 입력 그대로.
+ */
+export function removeRoleMembers(yaml: string, keys?: string[]): string {
+  return editDoc(yaml, (doc) => {
+    const roles = doc.getIn(['roles'], true)
+    if (!isMap(roles)) return false
+    for (const p of roles.items as Pair[]) {
+      const k = pairKey(p)
+      if (keys && !keys.includes(k)) continue
+      if (isMap(p.value)) p.value.delete('members')
+    }
   })
 }

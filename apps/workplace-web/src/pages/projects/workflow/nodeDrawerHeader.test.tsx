@@ -1,11 +1,13 @@
 // 노드 서랍 머리(이름 ✎·⋯ 메뉴)와 노드 종류별 틀(WP-2179) — 이름 고치기 저장·취소, 메뉴 항목, 탭 이름, 머리 아래 문제 줄.
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
 import { useMemo, useState } from 'react'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
 import type { WorkflowProblem } from '@/lib/workflows'
+import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import type { NodeDrawerTab } from './drawerModel'
@@ -14,6 +16,11 @@ import { NodeDrawer } from './NodeDrawer'
 
 // 「출력 추가」 거절 알림(toast.info)을 확인하려고 sonner 를 가로챈다
 const toastInfo = vi.hoisted(() => vi.fn())
+// 설정 탭의 담당 칸이 지정표를 읽는다(WP-2262) — 빈 지정표를 준다
+beforeEach(() => {
+  server.use(http.get('/api/v1/workflows/1/assignments', () => HttpResponse.json({ roles: [], nodes: [], warnings: [] })))
+})
+
 vi.mock('sonner', async (importOriginal) => {
   const actual = await importOriginal<typeof import('sonner')>()
   return { ...actual, toast: Object.assign(actual.toast, { info: toastInfo }) }
@@ -66,7 +73,7 @@ function Harness({ nodeKey, onYaml = () => {}, onClose = () => {}, onOpenYaml = 
   const parsed = useMemo(() => parseWorkflowGraph(yaml), [yaml])
   if (!('graph' in parsed)) return null
   return (
-    <NodeDrawer
+    <NodeDrawer savedYaml={undefined}
       yaml={yaml}
       graph={parsed.graph}
       nodeKey={nodeKey}

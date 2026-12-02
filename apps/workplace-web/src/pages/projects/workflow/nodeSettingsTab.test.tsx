@@ -1,13 +1,16 @@
 // 노드 서랍 「설정」 탭(WP-2179) — 절 구성(담당·지시/안내·출력), 저장소 사용, 출력 펼침 줄 편집 → YAML, 칸 아래 경고, YAML use 보존.
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useMemo, useState } from 'react'
+import { http, HttpResponse } from 'msw'
+import { type ReactElement, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
 import type { WorkflowProblem } from '@/lib/workflows'
-import { renderWithProviders } from '@/test/renderWithProviders'
+import { server } from '@/test/msw/server'
+import { renderScreen } from '@/test/renderScreen'
+import { renderWithProviders as renderBase } from '@/test/renderWithProviders'
 
 import type { DrawerFocus, NodeDrawerTab } from './drawerModel'
 import { parseWorkflowGraph, REFUSE_ADD_OUTPUT } from './graphYaml'
@@ -55,6 +58,15 @@ start:
   - { when: { assigneeRole: dev }, to: build }
 `
 
+/** 담당 칸이 지정표·구성원을 읽으므로 MSW 로 빈 응답을 깔고 그린다(WP-2262) — 기존 테스트는 그대로 쓴다 */
+function renderWithProviders(ui: ReactElement) {
+  server.use(
+    http.get('/api/v1/workflows/1/assignments', () => HttpResponse.json({ roles: [], nodes: [], warnings: [] })),
+    http.get('/api/v1/projects/WP/members', () => HttpResponse.json([])),
+  )
+  return renderBase(ui)
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const doc = (y: string) => parse(y) as Record<string, any>
 
@@ -62,7 +74,10 @@ const doc = (y: string) => parse(y) as Record<string, any>
 const lineOf = (text: string) => YAML.split('\n').findIndex((l) => l.includes(text)) + 1
 
 /** 부모처럼 yaml·탭을 들고 onChange·onTabChange 결과를 다시 내려 주는 하네스 — 「설정」 탭에서 시작한다 */
-function Harness({ nodeKey, onYaml = () => {}, problems = [], initial = YAML, focus }: {
+function Harness({ nodeKey, onYaml = () => {}, problems = [], initial = YAML, focus, savedYaml, readOnly = false }: {
+  /** 서버에 저장된 초안 — 직접 지정 가능 판정 */
+  savedYaml?: string
+  readOnly?: boolean
   nodeKey: string
   /** 검사 결과에서 고른 것처럼 주는 focus */
   focus?: DrawerFocus
@@ -76,18 +91,18 @@ function Harness({ nodeKey, onYaml = () => {}, problems = [], initial = YAML, fo
   const parsed = useMemo(() => parseWorkflowGraph(yaml), [yaml])
   if (!('graph' in parsed)) return null
   return (
-    <NodeDrawer
+    <NodeDrawer savedYaml={savedYaml}
       yaml={yaml}
       graph={parsed.graph}
       nodeKey={nodeKey}
       tab={tab}
       onTabChange={setTab}
-      readOnly={false}
+      readOnly={readOnly}
       onChange={(next) => { setYaml(next); onYaml(next) }}
       onClose={() => {}}
       onOpenYaml={() => {}}
       onOpenInstructions={() => {}}
-      workflowId={1} projectKey=""
+      workflowId={1} projectKey="WP"
       narrow={false}
       problems={problems}
       focus={focus}
@@ -238,7 +253,7 @@ function NodeDrawerWithFocus({ nonce }: { nonce?: number } = {}) {
   const parsed = parseWorkflowGraph(YAML)
   if (!('graph' in parsed)) return null
   return (
-    <NodeDrawer
+    <NodeDrawer savedYaml={undefined}
       yaml={YAML} graph={parsed.graph} nodeKey="build" tab="settings" onTabChange={() => {}} readOnly={false}
       onChange={() => {}} onClose={() => {}} onOpenYaml={() => {}} onOpenInstructions={() => {}} workflowId={1} projectKey="" narrow={false}
       problems={[]} focus={{ field: 'outputs', outputKey: 'when', nonce }}
@@ -358,4 +373,151 @@ it('outputRow_choiceType_chipsAddRemove_writesOptions', async () => {
   fireEvent.change(within(outputs()).getByLabelText('유형'), { target: { value: 'string' } })
   expect(doc(onYaml.mock.lastCall![0]).nodes.build.outputs.prUrl).toEqual({ type: 'string', required: true, name: 'PR' })
   expect(within(outputs()).queryByRole('textbox', { name: '선택 항목 추가' })).toBeNull()
+})
+
+// WP-2262 — 「담당」 세 칸 고르기(지정 없음·역할·직접 지정)
+const members = [
+  { userId: 7, username: 'kim', name: '김개발', kind: 'HUMAN', role: 'MEMBER', createdAt: null },
+  { userId: 9, username: 'bot', name: '리뷰봇', kind: 'AGENT', role: 'MEMBER', createdAt: null },
+]
+const DIRECT = YAML.replace('  plain:\n    type: agent_task\n    name: 정리\n    role: dev\n', '  plain:\n    type: agent_task\n    name: 정리\n    assign: direct\n')
+const u = (id: number, name: string, active = true) => ({ id, username: 'u' + id, name, active })
+
+let puts: { kind: string; key: string; userIds: number[] }[]
+let nodeUsers: ReturnType<typeof u>[]
+/** true 면 지정표에 NODE 줄이 없다 — 서버가 아직 모르는 노드 */
+let noNodeEntry = false
+
+/** 지정표 GET·PUT·구성원 GET — PUT 은 puts 에 모으고 NODE 줄을 바뀐 사람으로 돌려 준다 */
+function assignHandlers() {
+  const view = () => ({
+    roles: [{ key: 'dev', name: '개발자', users: [u(1, '김개발'), u(2, '리뷰봇')], unused: false }],
+    nodes: noNodeEntry ? [] : [{ key: 'plain', name: '정리', users: nodeUsers, unused: false }],
+    warnings: [],
+  })
+  return [
+    http.get('/api/v1/workflows/1/assignments', () => HttpResponse.json(view())),
+    http.put('/api/v1/workflows/1/assignments', async ({ request }) => {
+      const body = (await request.json()) as (typeof puts)[number]
+      puts.push(body)
+      nodeUsers = body.userIds.map((id) => (id === 9 ? u(9, '리뷰봇') : u(id, '김개발')))
+      return HttpResponse.json(view())
+    }),
+    http.get('/api/v1/projects/WP/members', () => HttpResponse.json(members)),
+  ]
+}
+
+function setupAssign(opts: { nodeKey?: string; initial?: string; savedYaml?: string; readOnly?: boolean; noEntry?: boolean } = {}) {
+  puts = []
+  nodeUsers = []
+  noNodeEntry = opts.noEntry ?? false
+  const onYaml = vi.fn()
+  const view = renderScreen(
+    <Harness nodeKey={opts.nodeKey ?? 'plain'} initial={opts.initial ?? DIRECT} savedYaml={opts.savedYaml ?? DIRECT} readOnly={opts.readOnly} onYaml={onYaml} />,
+    { handlers: assignHandlers() },
+  )
+  return { onYaml, ...view }
+}
+const mode = (name: string) => within(screen.getByRole('radiogroup', { name: '담당 방식' })).getByRole('radio', { name })
+
+it('assignMode_radiogroup_reflectsRoleAndAssign', async () => {
+  setupAssign({ nodeKey: 'build' })
+  expect(mode('역할')).toHaveAttribute('aria-checked', 'true')
+  expect(mode('직접 지정')).toHaveAttribute('aria-checked', 'false')
+  // 역할 방식 — 그 역할 구성원 요약과 안내
+  expect(await screen.findByText('구성원 2명')).toBeInTheDocument()
+  expect(screen.getByText('구성원은 워크플로우 서랍 「역할」에서 바꿉니다')).toBeInTheDocument()
+})
+
+it('assignMode_toDirect_patchesRoleNullAssignDirect_noPut', async () => {
+  const { onYaml, user } = setupAssign({ nodeKey: 'build', initial: YAML })
+  await user.click(mode('직접 지정'))
+  const n = doc(onYaml.mock.lastCall![0]).nodes.build
+  expect(n.role).toBeUndefined()
+  expect(n.assign).toBe('direct')
+  expect(puts).toEqual([])
+})
+
+it('assignMode_toNone_clearsRoleAndAssign', async () => {
+  const { onYaml, user } = setupAssign({ nodeKey: 'plain' })
+  await user.click(mode('지정 없음'))
+  const n = doc(onYaml.mock.lastCall![0]).nodes.plain
+  expect(n.role).toBeUndefined()
+  expect(n.assign).toBeUndefined()
+  expect(puts).toEqual([])
+})
+
+it('assignMode_directToRole_usesFirstRole_noPut', async () => {
+  const { onYaml, user } = setupAssign({ nodeKey: 'plain' })
+  await user.click(mode('역할'))
+  const n = doc(onYaml.mock.lastCall![0]).nodes.plain
+  expect(n.role).toBe('dev')
+  expect(n.assign).toBeUndefined()
+  expect(puts).toEqual([])
+})
+
+it('direct_pickAi_putsNodeEntry_andShowsChip', async () => {
+  const { user } = setupAssign()
+  expect(await screen.findByText('직접 지정할 사람을 고르세요')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '사람 고르기' }))
+  await user.click(await screen.findByRole('option', { name: /리뷰봇/ }))
+  await waitFor(() => expect(puts).toEqual([{ kind: 'NODE', key: 'plain', userIds: [9] }]))
+  const field = within(drawer()).getByRole('region', { name: '담당' })
+  expect(await within(field).findByText('리뷰봇')).toBeInTheDocument()
+  expect(within(field).getByRole('button', { name: '바꾸기' })).toBeInTheDocument()
+  expect(within(field).getByText('바로 반영 · 게시 불필요')).toBeInTheDocument()
+  expect(within(field).queryByText('직접 지정할 사람을 고르세요')).toBeNull()
+})
+
+it('direct_leftPerson_strikethroughChip_andReselectLabel', async () => {
+  setupAssign()
+  nodeUsers = [u(5, '나간이', false)]
+  const field = within(drawer()).getByRole('region', { name: '담당' })
+  expect(await within(field).findByText('나간이')).toHaveClass('line-through')
+  expect(within(field).getByText('프로젝트를 나간 사람입니다 — 다시 고르세요')).toBeInTheDocument()
+  expect(within(field).getByRole('button', { name: '다시 고르기' })).toBeEnabled()
+})
+
+it('direct_notInSavedDraft_showsSaveFirst_andDisablesPicker', async () => {
+  setupAssign({ savedYaml: YAML, noEntry: true })
+  // 지정표가 오면 서버가 모르는 노드라 「초안 저장 뒤 지정」 — 오기 전(로딩 중)에는 띄우지 않는다
+  expect(screen.queryByText('초안 저장 뒤 지정')).toBeNull()
+  expect(await screen.findByText('초안 저장 뒤 지정')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '사람 고르기' })).toBeDisabled()
+})
+
+it('readOnly_radiosAndPickerDisabled_chipStillShown', async () => {
+  setupAssign({ readOnly: true })
+  nodeUsers = [u(7, '김개발')]
+  expect(await within(drawer()).findByText('김개발')).toBeInTheDocument()
+  for (const name of ['지정 없음', '역할', '직접 지정']) expect(mode(name)).toBeDisabled()
+  expect(within(drawer()).getByRole('button', { name: '바꾸기' })).toBeDisabled()
+})
+
+it('역할이 하나도 없으면 「역할」 라디오가 꺼지고 먼저 만들라고 안내한다', () => {
+  const none = `schema: genia/workflow@1
+name: 흐름
+nodes:
+  start: { type: start }
+  plain:
+    type: agent_task
+    name: 정리
+    assign: direct
+`
+  setupAssign({ nodeKey: 'plain', initial: none, savedYaml: none })
+  expect(mode('역할')).toBeDisabled()
+  expect(screen.getByText(/역할을 먼저 만드세요/)).toBeInTheDocument()
+})
+
+it('역할 방식에서 지정표 조회가 실패하면 「지정을 불러오지 못했습니다」를 보인다', async () => {
+  setupAssign({ nodeKey: 'build' })
+  server.use(http.get('/api/v1/workflows/1/assignments', () => HttpResponse.json({ message: 'x' }, { status: 500 })))
+  expect(await screen.findByText('지정을 불러오지 못했습니다')).toBeInTheDocument()
+})
+
+it('역할 방식의 역할 고르기에는 「없음」 이 없다 — 역할을 비우는 것은 「지정 없음」 방식이 맡는다', () => {
+  setupAssign({ nodeKey: 'build', initial: YAML })
+  const select = screen.getByRole('combobox', { name: '담당 역할 선택' })
+  expect(within(select).queryByRole('option', { name: '없음' })).not.toBeInTheDocument()
+  expect((select as HTMLSelectElement).value).toBe('dev')
 })
