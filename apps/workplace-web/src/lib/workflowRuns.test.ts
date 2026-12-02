@@ -5,6 +5,7 @@ import { mkAskModel, mkModel } from '@/test/kits/projects/workflowRunFixtures'
 import {
   collapsedDurations,
   collapsedRunPaint,
+  elapsedTickMs,
   mentionTokensAsNames,
   nodeDurationsMs,
   paintRun,
@@ -12,6 +13,8 @@ import {
   questionFirstLine,
   questionOwners,
   runAskMarks,
+  runDetailPollMs,
+  runDetailTickMs,
   runMoveRows,
   runUserNames,
   traversedEdges,
@@ -340,5 +343,50 @@ describe('questionOwners · runAskMarks · collapsedRunPaint · collapsedDuratio
   it('collapsedDurations 는 숨은 질문 노드의 머문 시간을 주인에 더한다', () => {
     expect(collapsedDurations({ work: 60_000, work_ask: 3_000, review: 5 }, owners)).toEqual({ work: 63_000, review: 5 })
     expect(collapsedDurations({ work_ask: 7 }, owners)).toEqual({ work: 7 })
+  })
+})
+
+// 실행 상세 실시간 갱신(WP-2286) — 진행 중일 때만 30초 주기로 다시 읽고, 경과 시간 표시는 크기에 따라 1초/1분 틱.
+const runWith = (status: string) => ({ run: { status } }) as unknown as WorkflowRunDetail
+
+describe('runDetailPollMs', () => {
+  it('runDetailPollMs_activeRun_30s', () => {
+    for (const s of ['RUNNING', 'WAITING', 'SUSPENDED']) expect(runDetailPollMs(runWith(s))).toBe(30_000)
+  })
+  it('runDetailPollMs_endedRun_false', () => {
+    for (const s of ['COMPLETED', 'CANCELED']) expect(runDetailPollMs(runWith(s))).toBe(false)
+  })
+  it('runDetailPollMs_noData_false', () => {
+    expect(runDetailPollMs(undefined)).toBe(false)
+  })
+})
+
+describe('elapsedTickMs', () => {
+  it('1시간 미만은 1초 주기', () => {
+    expect(elapsedTickMs(0)).toBe(1000)
+    expect(elapsedTickMs(3_599_999)).toBe(1000)
+  })
+  it('elapsedTickMs_boundary: 1시간부터 1분 주기', () => {
+    expect(elapsedTickMs(3_600_000)).toBe(60_000)
+  })
+  it('값이 없거나 잘못되면 null', () => {
+    expect(elapsedTickMs(undefined)).toBeNull()
+    expect(elapsedTickMs(-1)).toBeNull()
+    expect(elapsedTickMs(NaN)).toBeNull()
+  })
+})
+
+// WP-2286: 경과 tick 은 진행 중이고 지금 노드에 열린 방문이 있을 때만 건다.
+describe('runDetailTickMs', () => {
+  const runAt = (status: string, leftAt: string | null) =>
+    ({ run: { status, currentNode: 'work' }, nodeRuns: [{ nodeKey: 'work', leftAt }] }) as unknown as WorkflowRunDetail
+  it('runDetailTickMs_openVisit_followsElapsed', () => {
+    expect(runDetailTickMs(runAt('WAITING', null), { work: 10_000 })).toBe(1_000)
+    expect(runDetailTickMs(runAt('RUNNING', null), { work: 3_600_000 })).toBe(60_000)
+  })
+  it('runDetailTickMs_closedVisitOrEnded_null', () => {
+    expect(runDetailTickMs(runAt('SUSPENDED', '2026-11-20T02:00:00Z'), { work: 10_000 })).toBeNull()
+    expect(runDetailTickMs(runAt('COMPLETED', null), { work: 10_000 })).toBeNull()
+    expect(runDetailTickMs(undefined, undefined)).toBeNull()
   })
 })

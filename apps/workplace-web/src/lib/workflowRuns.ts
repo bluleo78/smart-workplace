@@ -145,6 +145,38 @@ export function isRunActive(status: RunStatus): boolean {
   return ACTIVE_RUN_STATUSES.includes(status)
 }
 
+/** run-counts·실행 상세를 다시 읽는 주기(ms) — 워크플로우 탭이 열려 있는 동안 돈다(WP-2238, WP-2286). */
+export const WORKFLOW_RUN_REFETCH_MS = 30_000
+
+/**
+ * 실행 상세를 다시 읽을 주기 — 진행 중(RUNNING·WAITING·SUSPENDED)이면 30초, 끝났거나 아직 못 읽었으면 false(멈춤).
+ * 다른 곳(AI·다른 사용자)이 실행을 진행시켜도 열어 둔 상세가 낡지 않게 하되, 끝난 실행은 더 변하지 않으므로 묻지 않는다(WP-2286).
+ */
+export function runDetailPollMs(detail: WorkflowRunDetail | undefined): number | false {
+  return detail && isRunActive(detail.run.status) ? WORKFLOW_RUN_REFETCH_MS : false
+}
+
+/**
+ * 경과 시간 표시를 갱신할 틱 간격(ms) — 1시간 미만은 초 단위가 보이므로 1초, 그 이상은 분 단위라 1분.
+ * 값이 없거나 음수·NaN 이면 null(틱 없음)(WP-2286).
+ */
+/**
+ * 실행 상세의 경과 시간 tick 주기 — 진행 중이고 지금 노드에 열린(떠나지 않은) 방문이 있을 때만 elapsedTickMs 로 정한다(WP-2286).
+ * 열린 방문이 없으면(연쇄 한도로 멈춘 SUSPENDED — 닫힌 방문뿐) 머문 시간이 더 늘지 않으니 null(타이머 없음).
+ * durations 는 nodeDurationsMs 결과 — 화면이 이미 계산한 값을 받아 다시 세지 않는다.
+ */
+export function runDetailTickMs(detail: WorkflowRunDetail | undefined, durations: Record<string, number> | undefined): number | null {
+  if (!detail || !durations || !isRunActive(detail.run.status)) return null
+  const { currentNode } = detail.run
+  if (!detail.nodeRuns.some((v) => v.nodeKey === currentNode && v.leftAt == null)) return null
+  return elapsedTickMs(durations[currentNode])
+}
+
+export function elapsedTickMs(elapsedMs: number | undefined): number | null {
+  if (elapsedMs === undefined || Number.isNaN(elapsedMs) || elapsedMs < 0) return null
+  return elapsedMs < 3_600_000 ? 1_000 : 60_000
+}
+
 /** 그 노드의 마지막 방문(id 가 가장 큰)이 실패·차단으로 멈췄는지 — 멈춘(SUSPENDED) 실행의 지금 노드를 실패로 칠할지 가린다. */
 function stoppedAt(nodeRuns: WorkflowRunDetail['nodeRuns'], nodeKey: string): boolean {
   let last: WorkflowRunDetail['nodeRuns'][number] | undefined

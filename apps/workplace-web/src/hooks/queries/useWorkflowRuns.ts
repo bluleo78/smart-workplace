@@ -1,8 +1,17 @@
 // 워크플로우 실행 조회 서버 상태 훅 — 정의의 실행 목록·상세·노드별 진행 수·내 차례(WP-1991). 타입·순수 함수는 lib/workflowRuns.ts.
-import { keepPreviousData, type QueryClient, skipToken, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, type Query, type QueryClient, skipToken, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
 import { client } from '@/api/client'
-import type { MyWorkflowTurnList, RunFilters, WorkflowRunCounts, WorkflowRunDetail, WorkflowRunPage } from '@/lib/workflowRuns'
+import { isNotFoundError } from '@/lib/api-error'
+import {
+  type MyWorkflowTurnList,
+  runDetailPollMs,
+  type RunFilters,
+  WORKFLOW_RUN_REFETCH_MS,
+  type WorkflowRunCounts,
+  type WorkflowRunDetail,
+  type WorkflowRunPage,
+} from '@/lib/workflowRuns'
 
 import { workflowRunKeys } from './workflowRunKeys'
 
@@ -29,7 +38,7 @@ export function useWorkflowRuns(workflowId: number | undefined, filters: RunFilt
     getNextPageParam: (last) => last.nextCursor,
     placeholderData: keepPreviousData,
     // 목록 줄도 run-counts 와 같은 방식으로 갱신한다 — 한쪽만 주기로 읽으면 숫자와 줄이 어긋난다(WP-2238). 백그라운드 탭은 쉰다.
-    ...(poll ? { staleTime: 0, refetchOnWindowFocus: true, refetchInterval: WORKFLOW_RUN_COUNTS_REFETCH_MS, refetchIntervalInBackground: false } : {}),
+    ...(poll ? { staleTime: 0, refetchOnWindowFocus: true, refetchInterval: WORKFLOW_RUN_REFETCH_MS, refetchIntervalInBackground: false } : {}),
   })
 }
 
@@ -44,19 +53,31 @@ export function invalidateRunListAndCounts(queryClient: QueryClient, workflowId:
   ])
 }
 
-/** 실행 한 건의 상세 — 고른 실행이 없으면 묻지 않는다. */
-export function useWorkflowRun(runId: number | null) {
+/**
+ * 실행 한 건의 상세 — 고른 실행이 없으면 묻지 않는다.
+ * poll 이면 진행 중인 실행을 열어 둔 동안 포커스·30초 주기로 다시 읽는다 — 다른 곳(AI·다른 사용자)이 진행시켜도 낡지 않게(WP-2286).
+ * 끝난 실행·없어진 실행(404)은 멈추고, 백그라운드 탭은 쉰다. 시작 정보만 쓰는 곳(이슈 워크플로우 카드)은 poll 을 넘기지 않는다 —
+ * 바뀌지 않는 값 때문에 큰 상세를 30초마다 받지 않게.
+ */
+export function useWorkflowRun(runId: number | null, { poll = false }: { poll?: boolean } = {}) {
   return useQuery({
     queryKey: workflowRunKeys.detail(runId),
     queryFn:
       runId == null
         ? skipToken
         : ({ signal }) => client.get<WorkflowRunDetail>(`/workflow-runs/${runId}`, { signal }).then((r) => r.data),
+    // poll 이 아니면 전역 기본값(staleTime·포커스 재조회 끔·주기 없음)을 그대로 쓴다.
+    ...(poll
+      ? {
+          staleTime: 0,
+          // 실패 뒤에도 state.data 는 마지막 성공(진행 중) 값이라, 없어진 실행(404)은 따로 멈춘다 — 30초마다 404 를 두드리지 않게.
+          refetchInterval: (q: Query<WorkflowRunDetail>) => (isNotFoundError(q.state.error) ? false : runDetailPollMs(q.state.data)),
+          refetchOnWindowFocus: (q: Query<WorkflowRunDetail>) => !isNotFoundError(q.state.error) && runDetailPollMs(q.state.data) !== false,
+          refetchIntervalInBackground: false,
+        }
+      : {}),
   })
 }
-
-/** run-counts 를 다시 읽는 주기(ms) — 워크플로우 탭이 열려 있는 동안 돈다(WP-2238). */
-export const WORKFLOW_RUN_COUNTS_REFETCH_MS = 30_000
 
 /** run-counts 전체(노드별 진행 중 수 + 상태별 실행 수) — enabled 일 때만 묻는다. */
 export function useWorkflowRunCounts(workflowId: number | undefined, enabled: boolean) {
@@ -73,7 +94,7 @@ export function useWorkflowRunCounts(workflowId: number | undefined, enabled: bo
     // 기대지 않고 탭에 돌아오면·열어 둔 동안 30초마다 다시 읽는다. 백그라운드 탭은 쉰다(WP-2238, useMyWorkflowTurns 와 같은 방식).
     staleTime: 0,
     refetchOnWindowFocus: true,
-    refetchInterval: WORKFLOW_RUN_COUNTS_REFETCH_MS,
+    refetchInterval: WORKFLOW_RUN_REFETCH_MS,
     refetchIntervalInBackground: false,
   })
 }
