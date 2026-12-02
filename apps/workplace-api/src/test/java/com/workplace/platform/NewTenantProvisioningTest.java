@@ -136,6 +136,18 @@ class NewTenantProvisioningTest extends IntegrationTestBase {
     assertThat(agentCodes).isEqualTo(roleCodes(1L, "AGENT"));
   }
 
+  /** WP-2264: version:manage 는 신규 테넌트 ADMIN(전체 권한)에만 있고 USER·AGENT 에는 없다. */
+  @Test
+  void createTenant_versionManage_onlyAdmin() {
+    long owner = createHumanUser("owner");
+    TenantDetailResponse detail =
+        service.createTenant(new CreateTenantRequest("VersionManage", uniqueSlug(), owner));
+
+    assertThat(roleCodes(detail.id(), "ADMIN")).contains("version:manage");
+    assertThat(roleCodes(detail.id(), "USER")).doesNotContain("version:manage");
+    assertThat(roleCodes(detail.id(), "AGENT")).doesNotContain("version:manage");
+  }
+
   @Test
   void createTenant_userRole_hasWorkPermissions_sameAsTenant1User() {
     // WP-104: 신규 테넌트 USER 가 self 권한만 받아 연락처·프로젝트·이슈·캘린더가 전부 403 이던 문제.

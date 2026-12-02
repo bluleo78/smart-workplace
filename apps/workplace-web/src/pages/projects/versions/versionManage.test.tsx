@@ -14,8 +14,7 @@ import { expectNoRequest, setBadInput } from '@/test/dateInput'
 import { atRoute } from '@/test/kits/projects/atRoute'
 import { InProjectTabs } from '@/test/kits/projects/projectTabs'
 import { shellHandlers } from '@/test/msw/baseHandlers'
-import { settleMembers } from '@/test/msw/projectMetaHandlers'
-import { BASE, KEY, OWNER_MEMBERS, PLAIN_MEMBERS, versionApi, type VersionApiOptions, type Write } from '@/test/msw/versionHandlers'
+import { BASE, KEY, versionApi, type VersionApiOptions, type Write } from '@/test/msw/versionHandlers'
 import { renderScreen } from '@/test/renderScreen'
 
 import { createIssueSearchResponse } from '../../../../e2e/factories/issue.factory'
@@ -80,33 +79,56 @@ describe('출시 대화상자 → release 요청', () => {
 
 describe('버전 목록 — 관리 권한', () => {
   /** 같은 데이터로 목록을 열고 행이 그려지고 구성원 응답이 나간 뒤를 돌려준다 — 그 전의 「없음」 은 권한 판정 전이라 의미가 없다. */
-  async function openList(members: VersionApiOptions['members']) {
-    const api = versionApi({ versions: [createVersion({ id: 1, name: '1.0.0', releaseDate: '2026-12-01' })], members })
+  async function openList(canManageVersions: boolean) {
+    const api = versionApi({ versions: [createVersion({ id: 1, name: '1.0.0', releaseDate: '2026-12-01' })], canManageVersions })
     const view = renderScreen(atRoute('/projects/:key/versions', <InProjectTabs><VersionsPage /></InProjectTabs>), {
       path: `/projects/${KEY}/versions`,
       handlers: [...api.handlers, ...shellHandlers],
     })
     expect(await screen.findByTestId('version-row-1')).toHaveTextContent('1.0.0')
-    await settleMembers(view)
     return view
   }
 
-  test('소유자는 만들기와 행 ⋯ 메뉴가 보인다(양성 대조)', async () => {
-    await openList(OWNER_MEMBERS)
+  test('서버가 관리 가능(viewerCanManageVersions true)이라 하면 만들기와 행 ⋯ 메뉴가 보인다(양성 대조)', async () => {
+    await openList(true)
     expect(await screen.findByTestId('version-new')).toBeInTheDocument()
     expect(screen.getByTestId('version-menu-1')).toBeInTheDocument()
   })
 
-  test('일반 멤버는 같은 목록을 읽기만 한다 — 만들기·⋯ 메뉴가 없다', async () => {
-    await openList(PLAIN_MEMBERS)
+  test('viewerCanManageVersions false 면 같은 목록을 읽기만 한다 — 만들기·⋯ 메뉴가 없다', async () => {
+    await openList(false)
     expect(screen.queryByTestId('version-new')).not.toBeInTheDocument()
     expect(screen.queryByTestId('version-menu-1')).not.toBeInTheDocument()
   })
 })
 
+describe('버전 상세 — 관리 권한 (WP-2264)', () => {
+  async function openDetail(canManageVersions: boolean) {
+    const api = versionApi({ versions: [createVersion({ id: 1, name: '1.0.0' })], canManageVersions })
+    renderScreen(atRoute('/projects/:key/versions/:versionId', <VersionDetailPage />), {
+      path: `/projects/${KEY}/versions/1`,
+      handlers: [...api.handlers, ...shellHandlers],
+    })
+    // 버전 응답이 와 머리가 그려진 뒤에야 「없음」 이 의미가 있다.
+    await screen.findByTestId('version-period')
+  }
+
+  test('viewerCanManageVersions true 면 편집·출시 버튼이 보인다(양성 대조)', async () => {
+    await openDetail(true)
+    expect(await screen.findByTestId('version-release')).toBeInTheDocument()
+    expect(screen.getByTestId('version-edit')).toBeInTheDocument()
+  })
+
+  test('viewerCanManageVersions false 면 편집·출시 버튼이 없다', async () => {
+    await openDetail(false)
+    expect(screen.queryByTestId('version-release')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('version-edit')).not.toBeInTheDocument()
+  })
+})
+
 describe('버전 만들기 — 서버 오류 정리 (WP-1558)', () => {
   test('이름 중복으로 거절돼 보인 오류는 이름을 고치면 사라진다', async () => {
-    const api = versionApi({ versions: [createVersion({ id: 1, name: '1.0.0' })], members: OWNER_MEMBERS })
+    const api = versionApi({ versions: [createVersion({ id: 1, name: '1.0.0' })] })
     const { user } = renderScreen(atRoute('/projects/:key/versions', <InProjectTabs><VersionsPage /></InProjectTabs>), {
       path: `/projects/${KEY}/versions`,
       handlers: [

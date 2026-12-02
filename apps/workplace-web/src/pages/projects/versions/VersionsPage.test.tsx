@@ -1,4 +1,4 @@
-// VersionsPage(WP-888) 권한·빈 상태·접기 분기 — OWNER/ADMIN 은 만들기·⋯ 메뉴, 멤버는 읽기 전용, 삭제는 보관된 행만, 비면 안내 문구.
+// VersionsPage(WP-888) 권한·빈 상태·접기 분기 — 서버 플래그 viewerCanManageVersions(WP-2264) true 면 만들기·⋯ 메뉴, 아니면 읽기 전용, 삭제는 보관된 행만, 비면 안내 문구.
 // 훅을 vi.mock 으로 끊고 분기만 본다(WP-413). 실제 API(MSW)를 지나는 권한·출시 요청은 versionManage.test.tsx, 화면 배선은 E2E(issue-versions.spec.ts)가 맡는다.
 import { fireEvent, screen } from '@testing-library/react';
 import { Route, Routes } from 'react-router-dom';
@@ -13,8 +13,7 @@ import VersionsPage from './VersionsPage';
 
 const state = vi.hoisted(() => ({
   versions: [] as unknown[],
-  members: [] as unknown[],
-  isAdmin: false,
+  canManage: true,
   type: 'TEAM',
 }));
 
@@ -30,12 +29,6 @@ vi.mock('@/hooks/queries/useVersions', () => {
     useDeleteVersion: () => mutation,
   };
 });
-vi.mock('@/hooks/queries/useProjectMembers', () => ({
-  useProjectMembers: () => ({ isLoading: false, data: state.members }),
-}));
-vi.mock('@/hooks/useAuth', () => ({
-  useAuth: () => ({ user: { id: 1 }, isAdmin: state.isAdmin }),
-}));
 
 const ver = (id: number, name: string, status: VersionStatus, extra: Partial<VersionResponse> = {}): VersionResponse => ({
   id, name, description: null, startDate: null, releaseDate: null, status, releasedAt: null,
@@ -50,7 +43,7 @@ function renderPage() {
         element={
           // 버전 탭은 탭 레이아웃이 넘기는 프로젝트(컨텍스트)를 읽는다 — 레이아웃 대신 같은 값을 직접 준다(WP-1477).
           <ProjectTabsContext.Provider
-            value={{ project: { key: 'WP', name: '워크플레이스', type: state.type } as ProjectResponse, openCreate: () => {} }}
+            value={{ project: { key: 'WP', name: '워크플레이스', type: state.type, viewerCanManageVersions: state.canManage } as ProjectResponse, openCreate: () => {} }}
           >
             <VersionsPage />
           </ProjectTabsContext.Provider>
@@ -63,8 +56,7 @@ function renderPage() {
 describe('VersionsPage', () => {
   beforeEach(() => {
     state.versions = [];
-    state.members = [{ userId: 1, role: 'OWNER' }];
-    state.isAdmin = false;
+    state.canManage = true;
     state.type = 'TEAM';
   });
 
@@ -75,7 +67,7 @@ describe('VersionsPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('OWNER 는 만들기와 행 ⋯ 메뉴가 보이고 요약에 미출시·출시됨 수가 나온다', () => {
+  it('관리 가능하면 만들기와 행 ⋯ 메뉴가 보이고 요약에 미출시·출시됨 수가 나온다', () => {
     state.versions = [ver(1, 'v1.0', 'RELEASED'), ver(2, 'v1.1', 'UNRELEASED'), ver(3, 'v1.2', 'UNRELEASED')];
     renderPage();
     expect(screen.getByTestId('version-new')).toBeInTheDocument();
@@ -83,8 +75,8 @@ describe('VersionsPage', () => {
     expect(screen.getByTestId('version-summary')).toHaveTextContent('미출시 2 · 출시됨 1');
   });
 
-  it('멤버는 읽기 전용 — 만들기·⋯ 메뉴가 없다', () => {
-    state.members = [{ userId: 1, role: 'MEMBER' }];
+  it('서버 플래그가 false 면 읽기 전용 — 만들기·⋯ 메뉴가 없다', () => {
+    state.canManage = false;
     state.versions = [ver(1, 'v1.0', 'UNRELEASED')];
     renderPage();
     expect(screen.queryByTestId('version-new')).not.toBeInTheDocument();
@@ -92,12 +84,11 @@ describe('VersionsPage', () => {
     expect(screen.getByText('v1.0')).toBeInTheDocument();
   });
 
-  it('테넌트 ADMIN 은 멤버가 아니어도 관리할 수 있다', () => {
-    state.members = [];
-    state.isAdmin = true;
+  it('플래그가 없는(구버전 서버) 응답은 읽기 전용으로 본다', () => {
+    state.canManage = undefined as unknown as boolean;
     state.versions = [ver(1, 'v1.0', 'UNRELEASED')];
     renderPage();
-    expect(screen.getByTestId('version-new')).toBeInTheDocument();
+    expect(screen.queryByTestId('version-new')).not.toBeInTheDocument();
   });
 
   it('보관한 버전은 접혀 있다가 펼치면 보이고, 삭제는 보관된 행에만 있다', async () => {

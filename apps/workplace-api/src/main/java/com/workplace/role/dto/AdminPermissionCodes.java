@@ -8,7 +8,8 @@ import java.util.Set;
  *
  * <p>기준(WP-769): ADMIN 시스템 역할에만 있는 권한(일반 구성원 USER 에는 없는 것) + 플랫폼(운영자) 권한. 프로젝트 관리(project:manage)처럼
  * USER 도 가진 권한은 프로젝트 소유자 경계 안에서만 쓰이므로 넣지 않는다. 관리자 전용 권한을 새로 만들면 여기에도 더한다 — {@code
- * RoleKindAssignmentTest} 가 이 기준과 목록이 같은지 검사한다.
+ * RoleKindAssignmentTest} 가 이 기준과 목록이 같은지 검사한다. 예외: {@code version:manage}(WP-2264)는 ADMIN 시스템 역할에만
+ * 기본으로 있지만 프로젝트 멤버십 안에서만 쓰이고 배포 AI 에게 주려고 만든 권한이라 넣지 않는다(테스트가 같은 예외를 둔다).
  */
 public final class AdminPermissionCodes {
 

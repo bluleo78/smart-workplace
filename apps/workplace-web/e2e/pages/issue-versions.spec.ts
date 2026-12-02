@@ -23,7 +23,7 @@ const BASE = `/api/v1/projects/${KEY}`;
 
 const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
-/** 현재 사용자(id 1)가 프로젝트 OWNER 인 구성원 목록 — 버전 관리 권한이 있다. */
+/** 현재 사용자(id 1)가 프로젝트 OWNER 인 구성원 목록 — 버전 관리 권한은 프로젝트 응답의 viewerCanManageVersions(서버 판정, WP-2264)로 준다. */
 const OWNER_MEMBERS = [createMember({ userId: 1, username: 'testuser', name: '테스트 사용자', role: 'OWNER' })];
 
 interface SetupOptions {
@@ -44,7 +44,7 @@ async function setup(page: Page, opts: SetupOptions = {}) {
   let nextId = 900;
   const issue = createIssue({ id: 1, number: 1, title: '결제 모듈 개편', ...opts.issue });
 
-  await page.route(`**${BASE}`, (route) => route.fulfill(json(createProject())));
+  await page.route(`**${BASE}`, (route) => route.fulfill(json(createProject({ viewerCanManageVersions: true }))));
   await page.route(`**${BASE}/members`, (route) =>
     route.request().method() === 'GET' ? route.fulfill(json(OWNER_MEMBERS)) : route.fallback(),
   );

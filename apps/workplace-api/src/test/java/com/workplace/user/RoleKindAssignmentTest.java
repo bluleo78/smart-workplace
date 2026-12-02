@@ -100,6 +100,21 @@ class RoleKindAssignmentTest extends IntegrationTestBase {
     assertThat(roleNames(agent)).containsExactlyInAnyOrder("AGENT", "USER", "VIEWER_728");
   }
 
+  /** WP-2264: version:manage 는 관리 권한이 아니라 AI 에게도 줄 수 있다. */
+  @Test
+  void AI_에게_version_manage_만_든_역할은_준다() throws Exception {
+    Long versionRole = roleService.createRole("VERSIONER_2264", null, admin).id();
+    roleService.setRolePermissions(versionRole, permissionIds("version:manage"), admin);
+
+    setRoles(agent, roleId("AGENT"), versionRole).andExpect(status().isNoContent());
+    assertThat(roleNames(agent)).containsExactlyInAnyOrder("AGENT", "VERSIONER_2264");
+    as(
+            admin,
+            org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                "/api/v1/roles"))
+        .andExpect(jsonPath("$[?(@.name=='VERSIONER_2264')].grantsAdmin").value(false));
+  }
+
   @Test
   void 사람에게_AGENT_역할을_주지_못한다() throws Exception {
     setRoles(human, roleId("AGENT"))
@@ -160,6 +175,8 @@ class RoleKindAssignmentTest extends IntegrationTestBase {
   void 관리_권한_목록은_ADMIN_에만_있는_권한과_플랫폼_권한이다() {
     java.util.Set<String> expected = new java.util.TreeSet<>(roleCodes("ADMIN"));
     expected.removeAll(roleCodes("USER"));
+    // version:manage(WP-2264)는 ADMIN 에만 시드되지만 관리 권한이 아니다 — 프로젝트 안 버전 변경 위임용이라 AI 에게도 줄 수 있다.
+    expected.remove("version:manage");
     expected.addAll(
         dsl.select(PERMISSION.CODE)
             .from(PERMISSION)

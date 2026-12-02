@@ -91,7 +91,8 @@ class ProjectControllerTest extends WebMvcSliceTestBase {
         null,
         null,
         false,
-        "H2");
+        "H2",
+        false);
   }
 
   @Test
@@ -135,7 +136,8 @@ class ProjectControllerTest extends WebMvcSliceTestBase {
             null,
             null,
             false,
-            "H2");
+            "H2",
+            false);
     when(projectService.create(eq(1L), any())).thenReturn(personal);
 
     mockMvc

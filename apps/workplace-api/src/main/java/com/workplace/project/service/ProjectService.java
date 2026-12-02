@@ -93,7 +93,9 @@ public class ProjectService {
     changeNotifier.changed(
         ProjectChangeNotifier.RESOURCE_PROJECT, OP_CREATED, row, row.id(), callerId);
     // 생성자는 항상 OWNER — viewerIsMember=true
-    return ProjectResponse.from(row, true, "OWNER");
+    // 버전 변경 가능 여부(WP-2264) — 생성자는 OWNER 라 회사 역할 project:manage 또는 version:manage 가 있으면 true.
+    return ProjectResponse.from(
+        row, true, "OWNER", accessGuard.canManageVersionsAs("OWNER", callerId));
   }
 
   /**
@@ -164,6 +166,9 @@ public class ProjectService {
     // 내 역할도 한 번에(WP-1129) — 행마다 멤버 행·부서 상위 재귀를 다시 보지 않게.
     var roles = memberRepository.findRolesByProjects(projectIds, callerId);
     var ownerNames = userRepository.findNamesByIds(rows.stream().map(ProjectRow::ownerId).toList());
+    // 버전 변경 판정용 호출자 권한은 한 번만 읽는다(WP-2264) — 행마다 권한을 다시 조회하지 않게.
+    boolean hasProjectManage = permissionChecker.hasPermission(callerId, "project:manage");
+    boolean hasVersionManage = permissionChecker.hasPermission(callerId, "version:manage");
 
     List<ProjectResponse> content =
         rows.stream()
@@ -199,7 +204,9 @@ public class ProjectService {
                       memberCount,
                       topNames,
                       viewerIsMember(row, role, isAdmin),
-                      role);
+                      role,
+                      ProjectAccessGuard.viewerCanManageVersions(
+                          row, role, isAdmin, () -> hasProjectManage, () -> hasVersionManage));
                 })
             .toList();
 
@@ -214,7 +221,26 @@ public class ProjectService {
     // viewerIsMember: 멤버 여부를 서버에서 계산해 프론트 재파생 방지.
     String role = memberRole(project, callerId);
     boolean isAdmin = permissionChecker.userHasRole(callerId, "ADMIN");
-    return ProjectResponse.from(project, viewerIsMember(project, role, isAdmin), role);
+    return ProjectResponse.from(
+        project,
+        viewerIsMember(project, role, isAdmin),
+        role,
+        canManageVersions(project, role, isAdmin, callerId));
+  }
+
+  /**
+   * 응답 viewerCanManageVersions — {@link ProjectAccessGuard#canManageVersions} 와 같은 규칙을 이미 읽은
+   * 역할·ADMIN 여부로 계산한다. 개인 프로젝트는 버전을 쓰지 않으므로(VERSION_PERSONAL_PROJECT) 늘 false — 버튼이 보였다가 400 으로 끝나지
+   * 않게.
+   */
+  private boolean canManageVersions(
+      ProjectRow project, String role, boolean isAdmin, Long callerId) {
+    return ProjectAccessGuard.viewerCanManageVersions(
+        project,
+        role,
+        isAdmin,
+        () -> permissionChecker.hasPermission(callerId, "project:manage"),
+        () -> permissionChecker.hasPermission(callerId, "version:manage"));
   }
 
   /** 호출자의 실제 멤버 역할(OWNER/MEMBER, 아니면 null) — 응답 viewerRole(WP-1011). ADMIN 우회 없이 멤버 행 한 번만 본다. */
@@ -270,7 +296,10 @@ public class ProjectService {
         callerId,
         Map.of("nameChanged", nameChanged));
     // update 는 OWNER(또는 ADMIN 우회)만 가능 — 업데이트 성공 시 항상 viewerIsMember. 역할은 실제 멤버 행으로.
-    return ProjectResponse.from(updated, true, memberRole(updated, callerId));
+    String role = memberRole(updated, callerId);
+    boolean isAdmin = permissionChecker.userHasRole(callerId, "ADMIN");
+    return ProjectResponse.from(
+        updated, true, role, canManageVersions(updated, role, isAdmin, callerId));
   }
 
   /**

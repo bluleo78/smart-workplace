@@ -509,7 +509,7 @@ export function buildProjectTools(client: ProjectToolClient & Pick<MemberToolCli
       description:
         'Creates a label, milestone, cycle or version (라벨·마일스톤·사이클·버전) by kind. Per kind (other fields rejected): label color (default GRAY); ' +
         'milestone dueDate (required), description; cycle startDate, endDate (required), goal, status PLANNED|ACTIVE|COMPLETED; version description, startDate, ' +
-        'releaseDate. Dates yyyy-MM-dd. Labels: any member; others: OWNER or ADMIN.',
+        'releaseDate. Dates yyyy-MM-dd. Labels: any member; milestone/cycle: OWNER or ADMIN; version: also version:manage.',
       inputSchema: createProjectMetaInput,
       async handler(args) {
         const { projectKey, kind, name, color, ...rest } = omitNulls(createProjectMetaInput.parse(args));
