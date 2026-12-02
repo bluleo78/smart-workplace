@@ -444,8 +444,10 @@ public class WorkflowAgentWorkBridge {
     }
     runRepository.cancelOpenNodeRuns(canceled.stream().map(RunRow::id).toList(), now);
     for (RunRow run : canceled) {
-      recordRunCanceled(run.id(), run.issueId(), run.currentNode(), "ISSUE_CLOSED", null, now);
+      appendRunCanceled(run.id(), run.issueId(), run.currentNode(), "ISSUE_CLOSED", null, now);
     }
+    // WP-2289: 일괄 닫힘은 실행마다 조회·이벤트를 내지 않고 프로젝트당 한 번에 알린다.
+    runChangeNotifier.changedAll(canceled);
   }
 
   /**
@@ -457,13 +459,19 @@ public class WorkflowAgentWorkBridge {
    */
   void recordRunCanceled(
       long runId, long issueId, String node, String reason, Long actorId, Instant now) {
+    appendRunCanceled(runId, issueId, node, reason, actorId, now);
+    runChangeNotifier.changed(runId); // WP-2289: 실행 화면 실시간 갱신
+  }
+
+  /** {@link #recordRunCanceled} 에서 실시간 알림만 뺀 것 — 일괄 경로가 알림을 모아 한 번에 내려고 쓴다. */
+  private void appendRunCanceled(
+      long runId, long issueId, String node, String reason, Long actorId, Instant now) {
     runRepository.insertEvent(
         runId,
         WorkflowRunWriter.RUN_CANCELED,
         objectMapper.writeValueAsString(WorkflowRunWriter.map("node", node, "reason", reason)),
         actorId,
         now);
-    runChangeNotifier.changed(runId); // WP-2289: 실행 화면 실시간 갱신
     publisher.publishEvent(
         new WorkflowRunEnded(TenantContext.get(), runId, issueId, RunState.CANCELED));
   }

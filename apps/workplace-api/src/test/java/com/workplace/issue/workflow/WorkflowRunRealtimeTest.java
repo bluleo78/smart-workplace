@@ -274,7 +274,43 @@ class WorkflowRunRealtimeTest extends IntegrationTestBase {
           return null;
         });
 
-    assertOneUpdated(runId);
+    // 일괄 경로 — 프로젝트당 이벤트 1건(ids=[runId]), 실행이 섞일 수 있어 workflowId·issueId 는 싣지 않는다.
+    List<ResourceChangedEvent> got = runEvents();
+    assertThat(got).hasSize(1);
+    assertThat(got.getFirst().op()).isEqualTo(ResourceChangedEvent.OP_UPDATED);
+    assertThat(got.getFirst().scopeId()).isEqualTo(s.project().id());
+    assertThat(got.getFirst().ids()).containsExactly(runId);
+    assertThat(got.getFirst().attrs())
+        .containsEntry("projectKey", s.projectKey())
+        .doesNotContainKeys("workflowId", "issueId");
+  }
+
+  @Autowired org.springframework.transaction.PlatformTransactionManager txManager;
+
+  @Test
+  @DisplayName("안쪽 REQUIRES_NEW 트랜잭션은 바깥 트랜잭션과 알린 실행 집합을 공유하지 않는다 — 각 트랜잭션이 1건씩")
+  void requiresNew_doesNotShareSet() {
+    long runId = startRun();
+    events.clear();
+
+    callInTenant(
+        1L,
+        () -> {
+          var outer = new org.springframework.transaction.support.TransactionTemplate(txManager);
+          var inner = new org.springframework.transaction.support.TransactionTemplate(txManager);
+          inner.setPropagationBehavior(
+              org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+          outer.executeWithoutResult(
+              st -> {
+                notifier.changed(runId);
+                notifier.changed(runId); // 같은 트랜잭션 — 합쳐진다
+                inner.executeWithoutResult(in -> notifier.changed(runId)); // 안쪽 — 따로 1건
+                notifier.changed(runId); // 바깥 — 이미 알렸으니 합쳐진다
+              });
+          return null;
+        });
+
+    assertThat(runEvents()).hasSize(2);
   }
 
   @Test
