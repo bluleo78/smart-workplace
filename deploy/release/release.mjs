@@ -3,7 +3,8 @@
 //   node deploy/release/release.mjs deploy <x.y.z> [--manifest <file>] [--current <x.y.z>] [--yes] [--force]
 //   node deploy/release/release.mjs rollback [--yes] [--force]
 //   node deploy/release/release.mjs status [--manifest <file>]
-//   공통: --context <kube context, 기본 iacloud-prod-public>  --namespace <기본 smart-workplace>
+//   공통: --context <kube context>  --namespace <기본 smart-workplace>
+//         --context 기본은 노트북이면 iacloud-prod-public, Pod 안(KUBERNETES_SERVICE_HOST 있음)이면 없음(서비스 계정 in-cluster 설정)
 //
 // deploy   릴리스 태그 지점의 차트(git archive v<버전> deploy/helm)와 매니페스트의 digest 고정 이미지로 `helm upgrade --install` 한다.
 //          반영 전 배포 체크리스트(checklist.mjs)를 보여 주고 ⚠ 항목이 있으면 확인을 묻는다(--yes 면 생략). 반영 뒤 파드 digest·앱 버전을 확인해
@@ -16,13 +17,14 @@
 // `helm get values` 는 --revision 없이 부르면 status 와 무관하게 「가장 마지막」 리비전을 주므로 항상 --revision 을 명시한다.
 //
 // 모든 helm 호출에 --kube-context, kubectl 호출에 --context 를 명시한다(노트북의 현재 컨텍스트는 PoC 라 기대지 않는다).
+// 단 Pod 안(KUBERNETES_SERVICE_HOST 있음)에서 --context 를 안 주면 kubeconfig 가 없으므로 두 인자를 모두 뺀다(WP-2263).
 // `helm get values` 결과에는 옛 리비전의 secrets.* 가 들어 있을 수 있어 release 키만 꺼내 쓰고 출력·오류 메시지에 values 를 남기지 않는다.
 // 종료 코드: 0 = 성공, 1 = 실패·거부(사유는 stderr `오류: …`). 진행 로그는 stderr(log), 체크리스트·상태 표는 stdout.
 // 위치 인자는 엄격하다: deploy 는 정확히 1개(버전), rollback·status 는 0개 — 입력과 다른 동작이 실행되지 않게 남는 인자는 helm·kubectl 호출 전에 거부한다.
 // helm 자신의 stdout(릴리스 요약 등)은 stderr 로 보낸다 — 위 stdout 계약(체크리스트·상태 표 전용)을 지킨다.
 // 필요 환경: 매니페스트를 GitLab 패키지에서 받을 때 CI_API_V4_URL · CI_PROJECT_ID · GITLAB_TOKEN. deploy --manifest <파일> 이면 필요 없다.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir as osTmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir as osTmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +40,39 @@ import { compareVersions, parseVersion } from './lib/semver.mjs';
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const RELEASE_NAME = 'smart-workplace';
 const DEFAULT_CONTEXT = 'iacloud-prod-public';
+
+/**
+ * kube context 를 정한다. 반환 null = 「context 인자를 붙이지 않는다」(Pod 안에서 서비스 계정 in-cluster 설정으로 붙는다).
+ * - --context 를 줬으면 그 값(빈 문자열은 오타로 보고 거부 — 조용히 기본값으로 가면 엉뚱한 클러스터를 건드린다).
+ *   앞뒤 공백은 떼어 쓴다(따옴표 친 스크립트 변수에서 붙어 와 「context 없음」으로 늦게 실패하지 않게).
+ * - 안 줬고 Pod 안(KUBERNETES_SERVICE_HOST 가 비어 있지 않음)이면 null — Pod 에는 kubeconfig context 가 없다.
+ *   다만 kubeconfig(KUBECONFIG 또는 ~/.kube/config)가 있으면 거부한다 — context 인자를 빼면 helm·kubectl 이 서비스 계정보다
+ *   그 current-context 를 먼저 써서, 「서비스 계정으로 붙는다」고 믿은 채 엉뚱한 클러스터(PoC 등)에 반영할 수 있다.
+ * - 그 밖(노트북)은 DEFAULT_CONTEXT 를 명시한다.
+ */
+export function resolveContext({ flag, env, kubeconfigExists = () => false }) {
+  if (typeof flag === 'string') {
+    const trimmed = flag.trim();
+    if (trimmed === '') throw new Error('--context 값이 비었다');
+    return trimmed;
+  }
+  if (env.KUBERNETES_SERVICE_HOST) {
+    if (kubeconfigExists(env)) throw new Error('Pod 안인데 kubeconfig(KUBECONFIG 또는 ~/.kube/config)가 있다 — 그 current-context 로 붙지 않게 --context 로 대상 클러스터를 명시하라');
+    return null;
+  }
+  return DEFAULT_CONTEXT;
+}
+
+/** context 인자 — null(Pod 안 서비스 계정)이면 붙이지 않는다. helm 은 '--kube-context', kubectl·이 도구는 '--context'. 호출·안내 문구가 같은 규칙을 쓰게 한 곳에 둔다. */
+function contextArgs(context, flag) {
+  return context === null ? [] : [flag, context];
+}
+
+/** 이 프로세스에 kubeconfig 가 있는가 — KUBECONFIG 가 비어 있지 않거나 ~/.kube/config 파일이 있다. Pod 안 판정(resolveContext)에 쓴다. */
+export function hasKubeconfig(env) {
+  if (env.KUBECONFIG) return true;
+  return existsSync(join(env.HOME || homedir(), '.kube', 'config'));
+}
 const DEFAULT_NAMESPACE = 'smart-workplace';
 const HELM_TIMEOUT = '15m';
 const SELF = 'node deploy/release/release.mjs';
@@ -71,8 +106,9 @@ export async function ttyConfirm(question, { stdin = process.stdin } = {}) {
 
 /** helm·kubectl 호출 도우미 — 컨텍스트·네임스페이스를 한 곳에서 붙여 빠뜨리지 않게 한다. 컨텍스트·네임스페이스 자체가 필요한 곳(안내 문구)은 ctx 에서 읽는다. */
 function makeClusterTools({ exec, context, namespace }) {
-  const helm = (args, opts) => exec('helm', [...args, '-n', namespace, '--kube-context', context], opts).stdout;
-  const kubectl = (args, opts) => exec('kubectl', ['--context', context, ...args], opts).stdout;
+  // context 가 null 이면(Pod 안) 두 플래그를 뺀다.
+  const helm = (args, opts) => exec('helm', [...args, '-n', namespace, ...contextArgs(context, '--kube-context')], opts).stdout;
+  const kubectl = (args, opts) => exec('kubectl', [...contextArgs(context, '--context'), ...args], opts).stdout;
   /** JSON 출력을 파싱한다. 실패 시 원문 조각이 든 기본 메시지 대신 고정 문구만 던진다(values 의 비밀값이 오류로 새지 않게). */
   const parseJson = (text, what) => {
     try {
@@ -229,7 +265,7 @@ function assertClusterSecrets(tools) {
  * 새 리비전이 생겼어도 rollback 은 되돌아갈 정상 리비전이 있을 때(반영 전 deployed 가 있고 지금 롤백 계획이 선다)만 권한다.
  */
 function upgradeFailureHint({ before, after, ctx }) {
-  const status = `상태 확인: ${ctx.cmd('status')}  (helm history ${RELEASE_NAME} -n ${ctx.namespace} --kube-context ${ctx.context})`;
+  const status = `상태 확인: ${ctx.cmd('status')}  (helm history ${RELEASE_NAME} ${['-n', ctx.namespace, ...contextArgs(ctx.context, '--kube-context')].join(' ')})`;
   if (after === null) {
     return `\nhelm upgrade 가 실패했고 helm history 를 다시 읽지 못했다 — 새 리비전이 생겼는지 알 수 없다. 자동 롤백은 하지 않았다. rollback 전에 먼저 ${status}`;
   }
@@ -324,7 +360,7 @@ async function deploy({ positionals, values, ctx }) {
     const imagesFile = join(work, 'images.json');
     writeFileSync(imagesFile, JSON.stringify(imageValues(manifest)));
 
-    log(`\n반영: ${current} → ${version} (context ${context}, namespace ${namespace})`);
+    log(`\n반영: ${current} → ${version} (context ${context ?? 'in-cluster'}, namespace ${namespace})`);
     try {
       // --atomic 금지: 실패 시 자동 롤백이 Flyway 마이그레이션 뒤의 스키마와 어긋날 수 있다.
       tools.helmLive(['upgrade', '--install', RELEASE_NAME, chartDir, '-f', join(chartDir, 'values.prod.yaml'), '-f', imagesFile, '--wait', '--timeout', HELM_TIMEOUT, '--description', `release ${version} (${manifest.commit.slice(0, 12)})`]);
@@ -512,7 +548,7 @@ async function status({ values, ctx }) {
  * CLI 본체. 외부 의존(exec·다운로드·확인 질문·로그·stdout·임시 디렉터리·체크리스트)을 주입받아 테스트가 helm·kubectl·git·네트워크 없이 흐름을 검증한다.
  * 실패·거부는 throw 한다(진입점이 `오류: …` 를 찍고 종료 코드 1 로 끝낸다).
  */
-export async function main(argv, { repoRoot = REPO_ROOT, exec = defaultExec, download = downloadManifest, confirm = ttyConfirm, log = console.error, stdout = (s) => process.stdout.write(s), tmpdir = osTmpdir(), checklist = checklistMain } = {}) {
+export async function main(argv, { repoRoot = REPO_ROOT, exec = defaultExec, download = downloadManifest, confirm = ttyConfirm, log = console.error, stdout = (s) => process.stdout.write(s), tmpdir = osTmpdir(), checklist = checklistMain, env = process.env, kubeconfigExists = hasKubeconfig } = {}) {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -521,7 +557,7 @@ export async function main(argv, { repoRoot = REPO_ROOT, exec = defaultExec, dow
       current: { type: 'string' },
       yes: { type: 'boolean', default: false },
       force: { type: 'boolean', default: false },
-      context: { type: 'string', default: DEFAULT_CONTEXT },
+      context: { type: 'string' },
       namespace: { type: 'string', default: DEFAULT_NAMESPACE },
     },
     strict: true,
@@ -532,11 +568,13 @@ export async function main(argv, { repoRoot = REPO_ROOT, exec = defaultExec, dow
   if (allowed !== undefined && rest.length > allowed) {
     throw new Error(allowed === 0 ? `${command} 는 위치 인자를 받지 않는다 (받은 인자: ${rest.join(' ')}). ${command === 'rollback' ? '마지막 정상 리비전으로만 되돌린다 — 리비전은 고를 수 없다' : '옵션만 쓴다'}` : `${command} 는 버전 하나만 받는다: ${SELF} deploy <x.y.z> (받은 인자: ${rest.join(' ')})`);
   }
-  const context = values.context;
+  const context = resolveContext({ flag: values.context, env, kubeconfigExists });
+  // 알 수 있는 명령일 때만 알린다 — 사용법 오류로 끝날 실행에 「붙는다」를 먼저 찍지 않는다.
+  if (context === null && allowed !== undefined) log('Pod 안(KUBERNETES_SERVICE_HOST) — kube context 없이 서비스 계정으로 붙는다');
   const namespace = values.namespace;
   const tools = makeClusterTools({ exec, context, namespace });
-  /** 안내 문구에 넣을 이 도구의 명령 — 같은 클러스터를 가리키도록 --context·--namespace 를 항상 붙인다. */
-  const cmd = (name) => `${SELF} ${name} --context ${context} --namespace ${namespace}`;
+  /** 안내 문구에 넣을 이 도구의 명령 — 같은 클러스터를 가리키도록 --context(Pod 안이면 생략)·--namespace 를 붙인다. */
+  const cmd = (name) => [SELF, name, ...contextArgs(context, '--context'), '--namespace', namespace].join(' ');
   const ctx = { repoRoot, exec, download, confirm, log, stdout, tmpdir, tools, checklist, context, namespace, cmd };
   switch (command) {
     case 'deploy':

@@ -26,6 +26,11 @@ ARG GLAB_SHA256_ARM64=f7c1930977fdd75bea6735eed0b628d4411536b3208c124101db42d6cf
 ARG KUBECTL_VERSION=v1.36.2
 ARG KUBECTL_SHA256_AMD64=1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82
 ARG KUBECTL_SHA256_ARM64=c957eb8c4bea27a3bb35b269edd9082e27f027f7b76b20b5bf4afebc726c6d3e
+# helm(WP-2263) — 배포 담당 AI 가 release.mjs 로 운영에 반영할 때 쓴다(helm 이 없으면 release.mjs 가 ENOENT 로 실패한다).
+# 운영 리허설이 Helm 4 라 같은 계열로 고정한다 — 올릴 때 아래 두 해시도 같이 바꾼다.
+ARG HELM_VERSION=v4.3.2
+ARG HELM_SHA256_AMD64=d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+ARG HELM_SHA256_ARM64=df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0
 # 빌드 때 genia-works 마켓플레이스를 받을 곳 — Pod 는 뜰 때 자기 Works 주소로 갱신한다.
 ARG GENIA_WORKS_ORIGIN=https://genia-works.iacloud.kr
 
@@ -87,6 +92,17 @@ RUN set -eux; \
     install -m 0755 /tmp/kubectl /usr/local/bin/kubectl; \
     rm /tmp/kubectl; \
     kubectl version --client
+
+# helm — 공식 릴리스(get.helm.sh) tar.gz 를 아키텍처별 해시로 확인해 받고, 압축 안의 helm 바이너리만 꺼내 넣는다.
+RUN set -eux; \
+    arch=$(dpkg --print-architecture); \
+    case "$arch" in amd64) sum="$HELM_SHA256_AMD64" ;; arm64) sum="$HELM_SHA256_ARM64" ;; *) echo "helm: 지원하지 않는 아키텍처 $arch" >&2; exit 1 ;; esac; \
+    curl -fsSL -o /tmp/helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-linux-${arch}.tar.gz"; \
+    echo "${sum}  /tmp/helm.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/helm.tar.gz -C /tmp "linux-${arch}/helm"; \
+    install -m 0755 "/tmp/linux-${arch}/helm" /usr/local/bin/helm; \
+    rm -rf /tmp/helm.tar.gz "/tmp/linux-${arch}"; \
+    helm version
 
 # Claude Code(고정 버전, 자동 업데이트 끔)·TS 언어 서버·pnpm(corepack — 저장소의 packageManager 버전을 쓴다).
 # npm 전역 설치가 가장 단순하고 버전 고정이 확실하다(네이티브 설치는 홈에 깔려 휘발 홈과 맞지 않는다).

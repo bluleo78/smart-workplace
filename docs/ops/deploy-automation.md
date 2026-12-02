@@ -129,6 +129,23 @@ factory-board 에서 걸린 것들:
 
 factory-board 첫 배포(DFB-8)는 맡긴 뒤 약 2분 만에 끝났다(준비 24초, 승인 뒤 반영 28초). 같은 태그로 낸 DFB-9 는 12초 만에 `nothing` 으로 끝났다.
 
+## Works 자신(smart-workplace)의 사례 (WP-2263)
+
+Works 의 운영 반영도 같은 배포 담당 AI 가 Pod 안에서 `release.mjs` 로 한다. 사람이 2026-12-02 운영 클러스터에 아래처럼 설치했다.
+
+- helm 릴리스 `deploy-smart-workplace`, 차트 `deploy/helm-deploy-target`, 네임스페이스 `genia-agents`.
+- 기존 `deploy-bot` 계정을 그대로 쓰고 `smart-workplace` 네임스페이스에 Role·RoleBinding 만 더한다(`serviceAccount.create: false`, `targetNamespace: smart-workplace`).
+- `extraRules`
+  - 「쓰기」는 verbs `get, list, watch, create, update, patch, delete` 이다(사람이 실제 설치한 값과 같다).
+  - core: secrets·configmaps·persistentvolumeclaims·services 쓰기, `services/proxy` 는 get, events 는 get·list·watch
+  - apps: deployments·statefulsets 쓰기
+  - networking.k8s.io: ingresses·networkpolicies 쓰기
+  - policy: poddisruptionbudgets 쓰기
+  - cert-manager.io: certificates 쓰기
+- Works 차트(`deploy/helm`)에 새 리소스 종류가 생기면 `extraRules` 에 더해 `helm upgrade deploy-smart-workplace` 를 해야 한다. 안 하면 반영이 권한 오류로 막힌다.
+- `release.mjs` 의 context 규칙: Pod 안(`KUBERNETES_SERVICE_HOST` 있음)에서 `--context` 를 안 주면 `helm --kube-context`·`kubectl --context` 를 빼고 서비스 계정으로 붙는다. `--context` 를 주면 그 값, 노트북은 기본 `iacloud-prod-public` 을 명시한다.
+- Pod 안에서 context 없이 붙을 때 helm·kubectl 은 `KUBECONFIG` 나 `~/.kube/config` 가 있으면 그 current-context 를 먼저 쓴다. 그래서 release.mjs 는 Pod 안에 kubeconfig 가 있으면 `--context` 없이는 거부한다. 배포 Pod 에는 kubeconfig 를 두지 않는다(이미지에 없고 홈은 휘발).
+
 ## 알려진 위험
 
 - **같은 노드의 특권 dind 가 토큰 파일에 닿을 수 있다**(WP-2139, 보류).
@@ -136,6 +153,9 @@ factory-board 첫 배포(DFB-8)는 맡긴 뒤 약 2분 만에 끝났다(준비 2
   - 그래서 같은 노드에 뜬 다른 AI 의 특권 dind 가 노드 디스크를 마운트하면 읽을 수 있다.
   - 전용 노드·위치로 떼어 놓는 것은 아직 하지 않았다(리소스 부족).
   - 그동안 권한을 앱 네임스페이스 하나, Secret·exec·지우기 없음으로 좁혀 피해 범위를 줄인다.
+  - 예외는 Works(smart-workplace)의 `deploy-bot` 이다. Helm 이 릴리스 기록을 Secret 에 두기 때문에 `smart-workplace` 네임스페이스의 secrets 쓰기(get 포함)가 있다.
+  - 그래서 앱 비밀값(`smart-workplace-secrets` 등)도 읽을 수 있다. 토큰이 새면(WP-2139 dind 위험) 피해 범위가 넓다.
+  - 후속으로 `resourceNames` 로 좁히는 방법을 검토한다.
 - **일반 AI 의 GitLab 토큰 범위가 넓다**(WP-2140, 보류). 개발 AI 의 저장소 토큰으로 앱 저장소의 배포 스크립트·`.genia/deploy.yaml` 을 바꿀 수 있다.
   - 배포 준비가 이 두 파일의 변경을 의견 맨 위에 경고로 올린다.
   - 승인자는 그 경고를 보고 승인한다.
