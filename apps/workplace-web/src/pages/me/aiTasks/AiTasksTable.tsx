@@ -51,7 +51,10 @@ export function AiTaskAssignee({ issue, work, testId }: { issue: IssueResponse; 
   // 작업자 요약에도 서버가 active 를 싣는다(WP-1160) — 담당에서 빠진 작업자도 정지 여부를 안다.
   // 사람 차례만 있는 행(WP-2265)은 노드 담당(사람)이 담당자 — 여럿이면 +N.
   const turn = humanTurnOnly(issue)
-  const u = turn?.assignees[0] ?? work?.worker ?? issue.assignees.find((a) => a.kind === 'AGENT') ?? issue.assignees[0]
+  // 노드 담당이 비면 이슈의 AI 담당으로 떨어지지 않고 빈 칸(「—」)으로 둔다 — 사람 차례의 담당자는 노드 담당뿐이다.
+  const u = turn
+    ? turn.assignees[0]
+    : (work?.worker ?? issue.assignees.find((a) => a.kind === 'AGENT') ?? issue.assignees[0])
   if (!u) return DASH
   const more = turn ? turn.assignees.length - 1 : (issue.agentWork?.length ?? 0) - 1
   // 좁은 폭에서 에이전트 유형 칸이 숨어도 도구를 알 수 있게 툴팁에 「이름 · 도구」(WP-917). 도구를 모르면 이름만.

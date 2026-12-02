@@ -87,7 +87,7 @@ public class AiTaskSearchService {
     // WP-989 반복 AI 작업 — 반복 행이 있는 이슈만 키가 있다(없으면 행에 recurrence 를 싣지 않는다).
     var recurrences =
         recurrenceRepository.findByIssueIds(issueRows.stream().map(IssueRow::id).toList());
-    var turns = workflowTurns(issueRows.stream().map(IssueRow::id).toList());
+    var turns = workflowTurns(callerId, query.all(), items);
     List<IssueResponse> withGroups = new ArrayList<>(items.size());
     for (int i = 0; i < items.size(); i++) {
       AiTaskRow r = rows.get(i);
@@ -134,10 +134,26 @@ public class AiTaskSearchService {
 
   /**
    * 사람 차례(WP-2265) — 페이지 이슈들 중 활성 실행의 지금 노드가 사람 노드인 이슈의 {@link WorkflowTurnView}. 노드 이름이 없으면 key 로
-   * 대신하고, 담당은 한 번에 읽은 사용자 요약이다(없는 사용자는 건너뜀).
+   * 대신하고, 담당은 한 번에 읽은 사용자 요약이다(없는 사용자는 건너뜀). 목록 쿼리의 사람 차례 범위와 같게 — 전체 범위가 아니면 내 이슈(보고자·담당)이거나 내가 그
+   * 노드 담당일 때만 싣는다(범위 밖 차례가 배지로 새지 않게).
    */
-  private Map<Long, WorkflowTurnView> workflowTurns(List<Long> issueIds) {
-    Map<Long, HumanTurnRow> rows = workflowRunRepository.findHumanTurnsByIssueIds(issueIds);
+  private Map<Long, WorkflowTurnView> workflowTurns(
+      long callerId, boolean all, List<IssueResponse> items) {
+    Map<Long, IssueResponse> byId = new HashMap<>();
+    for (IssueResponse it : items) byId.put(it.id(), it);
+    Map<Long, HumanTurnRow> rows =
+        new HashMap<>(workflowRunRepository.findHumanTurnsByIssueIds(List.copyOf(byId.keySet())));
+    if (!all) {
+      rows.entrySet()
+          .removeIf(
+              e -> {
+                IssueResponse it = byId.get(e.getKey());
+                boolean mine =
+                    it.reporterId() != null && it.reporterId() == callerId
+                        || it.assignees().stream().anyMatch(a -> a.id() == callerId);
+                return !mine && !e.getValue().assigneeIds().contains(callerId);
+              });
+    }
     if (rows.isEmpty()) return Map.of();
     List<Long> userIds =
         rows.values().stream().flatMap(t -> t.assigneeIds().stream()).distinct().toList();

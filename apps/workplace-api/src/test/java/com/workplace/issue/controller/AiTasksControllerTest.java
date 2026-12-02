@@ -204,6 +204,36 @@ class AiTasksControllerTest extends IntegrationTestBase {
     assertThat(all).hasSize(6).doesNotHaveDuplicates();
   }
 
+  /** 살아 있는 AI 행이 있으면 사람 차례는 「답변 필요」로 세지 않는다 — 화면 배지는 AI 상태라 칩·정렬이 어긋나지 않게(WP-2265 리뷰 후속). */
+  @Test
+  void 살아있는_AI_행이_있으면_사람_차례는_답변필요로_세지_않고_AI_상태로_센다() throws Exception {
+    long t = issue("live-ai", me);
+    assign(t, agent);
+    work(t, agent, "WORKING");
+    humanTurn(t, "WAITING", "confirm", me);
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactly("live-ai");
+    assertThat(counts("/api/v1/me/ai-tasks/counts"))
+        .containsEntry("all", 1)
+        .containsEntry("working", 1)
+        .containsEntry("inputRequired", 0);
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=INPUT_REQUIRED"))).isEmpty();
+  }
+
+  /** 내 범위 밖 사람 차례는 다른 이유로 목록에 든 행에도 workflowTurn 을 싣지 않는다(전체 범위는 싣는다). */
+  @Test
+  void 범위_밖_사람_차례는_다른_이유로_보이는_행에도_workflowTurn_을_싣지_않는다() throws Exception {
+    long t = issue("out-of-scope", other);
+    work(t, me, "WORKING");
+    humanTurn(t, "RUNNING", "confirm", other);
+
+    JsonNode mine = getJson("/api/v1/me/ai-tasks").get("items");
+    assertThat(mine).hasSize(1);
+    assertThat(mine.get(0).get("workflowTurn")).isNull();
+    JsonNode all = getJson("/api/v1/me/ai-tasks?scope=ALL").get("items");
+    assertThat(all.get(0).get("workflowTurn")).isNotNull();
+  }
+
   /** 이슈에 활성 실행을 심고 지금 노드(node, type)에 담당 {@code assignee} 의 ACTIVE 방문을 둔다. */
   private void humanTurn(long issueId, String runStatus, String node, long assignee) {
     humanTurn(issueId, runStatus, node, assignee, "human_task");

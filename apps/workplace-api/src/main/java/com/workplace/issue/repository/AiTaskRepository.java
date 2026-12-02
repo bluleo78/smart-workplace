@@ -217,6 +217,12 @@ public class AiTaskRepository {
     /** 사람 차례가 이 범위에서 보이는지 — turnAt 이 있으면 참. */
     final Condition liveTurn;
 
+    /**
+     * AI 작업은 없고 사람 차례만 있는지 — 살아 있는 AI 행이 있으면 웹은 그 AI 상태를 보이므로(humanTurnOnly), 「답변 필요」 가중·정렬 시각은 이때만
+     * 준다(서버 칩·정렬과 화면 배지가 어긋나지 않게). 살아 있는 작업 불리언이 NULL(작업 행 없음)이어도 참이 되도록 IS DISTINCT FROM.
+     */
+    final Condition turnOnly;
+
     /** 진행 중 상태 묶음 키 → 그 상태들 중 하나인 진행 중 작업이 있는지. */
     final Map<String, Field<Boolean>> liveIn = new LinkedHashMap<>();
 
@@ -267,16 +273,26 @@ public class AiTaskRepository {
       liveStateSets.forEach(
           (key, states) ->
               cols.add(DSL.boolOr(live.and(AGENT_WORK.STATE.in(states))).as("w_live_" + key)));
+      cols.add(count().as("w_cnt"));
+      // 사람 차례 서브쿼리는 안쪽 집계에서 한 번만 평가하고(w_turn_at), 바깥 WHERE 가 그 값을 재사용해 요약 행을 남긴다(WP-2265).
+      Table<?> inner =
+          select(cols)
+              .from(AGENT_WORK)
+              .join(USER)
+              .on(USER.ID.eq(AGENT_WORK.WORKER_ID))
+              .where(AGENT_WORK.ISSUE_ID.eq(ISSUE.ID))
+              .asTable("aw_in");
       table =
           DSL.lateral(
-                  select(cols)
-                      .from(AGENT_WORK)
-                      .join(USER)
-                      .on(USER.ID.eq(AGENT_WORK.WORKER_ID))
-                      .where(AGENT_WORK.ISSUE_ID.eq(ISSUE.ID))
+                  select(inner.asterisk())
+                      .from(inner)
                       // 작업 기록이 없는 이슈는 요약 행 자체가 없다 → 조인에서 빠진다(사전 필터). 어느 보기든 작업 기록을 요구한다.
                       // 작업 기록이 없어도 사람 차례(활성 실행이 사람 노드)면 요약 행을 남긴다(WP-2265).
-                      .having(count().gt(0).or(exists(humanTurn(DSL.inline(1), turnScope)))))
+                      .where(
+                          inner
+                              .field("w_cnt", Integer.class)
+                              .gt(0)
+                              .or(inner.field("w_turn_at", OffsetDateTime.class).isNotNull())))
               .as("aw");
       Condition agentAssignedCol = DSL.condition(table.field("w_agent_assigned", Boolean.class));
       issueMine =
@@ -289,6 +305,7 @@ public class AiTaskRepository {
       myLive = all ? null : table.field("w_my_live", Boolean.class);
       turnAt = table.field("w_turn_at", OffsetDateTime.class);
       liveTurn = turnAt.isNotNull();
+      turnOnly = liveTurn.and(hasLiveCol.isDistinctFrom(true));
       liveStale = withLiveStale ? table.field("w_live_stale", Boolean.class) : null;
       allDoneAt = table.field("w_all_done_at", OffsetDateTime.class);
       humanDoneAt = table.field("w_human_done_at", OffsetDateTime.class);
@@ -303,7 +320,7 @@ public class AiTaskRepository {
                 Field<Boolean> col = table.field("w_live_" + key, Boolean.class);
                 // 「답변 필요」 묶음에는 사람 차례도 든다 — AI 행 INPUT_REQUIRED 와 겹쳐도 이슈 단위 불리언이라 한 번만 센다.
                 boolean withTurn = liveStateSets.get(key).contains(AgentWorkState.INPUT_REQUIRED);
-                liveIn.put(key, withTurn ? field(DSL.condition(col).or(liveTurn)) : col);
+                liveIn.put(key, withTurn ? field(DSL.condition(col).or(turnOnly)) : col);
               });
     }
 
@@ -352,20 +369,25 @@ public class AiTaskRepository {
           .otherwise(tier(allDoneId, humanDoneId, myDoneId));
     }
 
+    /** 가족 최근 보고 재료 — 살아 있는 작업의 마지막 보고 시각, 없고 사람 차례만 있으면 그 방문 진입 시각(sortAt 과 같은 기준). */
+    Field<OffsetDateTime> liveOrTurnAt() {
+      return when(hasLive(), liveAt).when(turnOnly, turnAt);
+    }
+
     /** 정렬 키 1 — 살아 있는 작업 중 가장 급한 상태의 순위, 없거나 모르는 상태뿐이면 맨 뒤(NO_WORK_RANK). */
     Field<Integer> rank() {
       Field<Integer> last = inline(AgentWorkState.NO_WORK_RANK);
       Field<Integer> base = coalesce(when(hasLive(), liveRank), last);
       // 사람 차례는 「답변 필요」 순위로 끌어올린다(AI 행이 더 급하면 그대로) — 사람이 할 일이 먼저 보이게.
       return when(
-              liveTurn, DSL.least(base, inline(AgentWorkState.rank(AgentWorkState.INPUT_REQUIRED))))
+              turnOnly, DSL.least(base, inline(AgentWorkState.rank(AgentWorkState.INPUT_REQUIRED))))
           .otherwise(base);
     }
 
     /** 정렬 키 2 — 살아 있는 작업의 마지막 보고 시각, 없으면(완료 보기) 대표 종료 작업의 종료 시각, 그것도 없으면 이슈 수정 시각. */
     Field<OffsetDateTime> sortAt() {
-      // 사람 차례면 그 방문에 들어온 시각이 마지막 보고 시각이다.
-      return when(liveTurn, turnAt)
+      // AI 작업 없이 사람 차례면 그 방문에 들어온 시각이 마지막 보고 시각이다(AI 행이 있으면 그 보고 시각 — 화면 배지와 같은 쪽).
+      return when(turnOnly, turnAt)
           .otherwise(
               coalesce(
                   when(hasLive(), liveAt),
@@ -511,7 +533,7 @@ public class AiTaskRepository {
                         parent.PARENT_ISSUE_ID.as("b_grand"),
                         // 살아 있는 작업의 마지막 보고 시각(가족 최근 보고). sortAt()·rank() 처럼 hasLive() 로 감싼다 —
                         // 완료 보기의 닫힌 하위에 종료되지 않은 작업 행이 남아 있어도 가족 lastReportAt 에 섞이지 않게.
-                        when(w.hasLive(), w.liveAt).as("b_live_at"),
+                        w.liveOrTurnAt().as("b_live_at"),
                         // 이 행의 살아 있는 작업 중 무소식이 있는지(가족 머리 무소식 판정) — 같은 이유로 살아 있을 때만.
                         when(w.hasLive(), w.liveStale).as("b_stale_self"))
                     .from(ISSUE)
