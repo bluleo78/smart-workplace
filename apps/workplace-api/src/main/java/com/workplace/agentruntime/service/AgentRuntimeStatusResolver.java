@@ -13,6 +13,9 @@ import java.time.OffsetDateTime;
  */
 public final class AgentRuntimeStatusResolver {
 
+  /** runner 가 보고하는 「떠서 도는 중」 phase — 상태 판정과 가용성 조회(WP-2247)가 함께 쓴다. */
+  public static final String PHASE_RUNNING = "RUNNING";
+
   private AgentRuntimeStatusResolver() {}
 
   /**
@@ -98,7 +101,7 @@ public final class AgentRuntimeStatusResolver {
           : AgentRuntimeStatus.STOPPING;
     }
     if (observedGeneration == null || "STARTING".equals(phase)) return AgentRuntimeStatus.STARTING;
-    if ("RUNNING".equals(phase)) {
+    if (PHASE_RUNNING.equals(phase)) {
       return observedGeneration < generation
           ? AgentRuntimeStatus.APPLY_PENDING
           : AgentRuntimeStatus.RUNNING;

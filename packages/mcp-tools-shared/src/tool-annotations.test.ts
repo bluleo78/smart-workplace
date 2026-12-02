@@ -44,6 +44,7 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   get_issue_detail: ['read', R, R, R],
   get_mail: ['read', R, R, R],
   get_mail_summary: ['read', R, R, R],
+  get_agent_availability: ['read', R, R, R],
   get_member: ['read', R, R, R],
   get_member_contact: ['read', R, R, R],
   get_project: ['read', R, R, R],

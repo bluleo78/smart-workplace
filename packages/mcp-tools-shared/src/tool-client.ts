@@ -517,6 +517,11 @@ export interface MemberToolClient {
    */
   getMember(userId: number): Promise<MemberRow>;
   getMemberContact(userId: number): Promise<unknown>;
+  /**
+   * GET /ai-agents/availability?usernames=a,b — 후보 AI 의 가용성(접속·런타임·자리·진행 중 작업 수·assignable/reason)을 한 번에 읽는다(WP-2247).
+   * 응답 { agents, notFound } 를 그대로 돌려준다(숫자 userId 가 없다). 0명·51명 이상은 서버가 400.
+   */
+  getAgentAvailability(usernames: string[]): Promise<unknown>;
   /** 응답 래퍼 { items, nextCursor } 를 그대로 반환(가공은 핸들러). */
   listContacts(params: ContactListParams): Promise<unknown>;
   getExternalContact(externalId: number): Promise<unknown>;

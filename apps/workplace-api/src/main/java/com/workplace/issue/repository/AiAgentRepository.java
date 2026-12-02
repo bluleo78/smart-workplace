@@ -59,6 +59,11 @@ public class AiAgentRepository {
     }
   }
 
+  /** 가시 범위·호출자 없이 작업자들의 열린 작업 행 — 개수·자리 계산용이라 visible/mine 칸은 쓰지 않는다. */
+  public List<WorkRow> findLiveWorks(Collection<Long> workerIds) {
+    return findLiveWorks(workerIds, DSL.trueCondition(), 0L);
+  }
+
   /**
    * 작업자들의 열린 작업 행 — 살아 있는 작업({@link AgentWorkRepository#liveWork()})이고 이슈·프로젝트가 지워지지 않은 것.
    * visibleScope 는 호출자의 이슈 접근 범위(IssueRepository#memberScopeCondition)를 받는다.
@@ -141,6 +146,31 @@ public class AiAgentRepository {
             r -> {
               if (r.get(last) != null) result.put(r.get(USER.ID), r.get(last).toInstant());
             });
+    return result;
+  }
+
+  /**
+   * 작업자마다 가장 최근 작업 보고의 도구(WP-2247) — 끝난 행도 포함하고, 도구가 적힌 행만 본다. 없으면 키가 없다. 작업자별 DISTINCT ON 한 번으로
+   * 읽는다.
+   */
+  public Map<Long, String> findLatestTools(Collection<Long> workerIds) {
+    if (workerIds.isEmpty()) return Map.of();
+    Map<Long, String> result = new HashMap<>();
+    dsl.select(AGENT_WORK.WORKER_ID, AGENT_WORK.TOOL)
+        .distinctOn(AGENT_WORK.WORKER_ID)
+        .from(AGENT_WORK)
+        .join(ISSUE)
+        .on(ISSUE.ID.eq(AGENT_WORK.ISSUE_ID))
+        .join(PROJECT)
+        .on(PROJECT.ID.eq(ISSUE.PROJECT_ID))
+        .where(AGENT_WORK.WORKER_ID.in(workerIds))
+        .and(AGENT_WORK.TOOL.isNotNull())
+        // 삭제된 이슈·프로젝트의 행은 제외(findLiveWorks 와 같음). 끝난 행은 허용한다.
+        .and(ISSUE.DELETED_AT.isNull())
+        .and(PROJECT.DELETED_AT.isNull())
+        .orderBy(AGENT_WORK.WORKER_ID, AGENT_WORK.UPDATED_AT.desc(), AGENT_WORK.ID.desc())
+        .fetch()
+        .forEach(r -> result.put(r.get(AGENT_WORK.WORKER_ID), r.get(AGENT_WORK.TOOL)));
     return result;
   }
 

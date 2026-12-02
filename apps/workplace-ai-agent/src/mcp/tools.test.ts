@@ -129,6 +129,7 @@ function sharedMock(): MockedShared {
     searchMembersPage: vi.fn().mockResolvedValue({ items: [], hasMore: false, page: 0 }),
     getMember: vi.fn().mockResolvedValue({ userId: 1, username: 'me-user', name: '나' }),
     getMemberContact: vi.fn().mockResolvedValue({}),
+    getAgentAvailability: vi.fn().mockResolvedValue({ agents: [], notFound: [] }),
     listContacts: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
     getExternalContact: vi.fn().mockResolvedValue({}),
     // 연락처 부가 기능(#839)

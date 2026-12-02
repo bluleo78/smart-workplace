@@ -133,7 +133,18 @@ class AiDevFlowDefinitionTest {
           "blocked", List.of("같은 단계가 3번 되풀이돼도", "실행에 조치해야 이 노드가 다시 열린다"),
           // report_style 이 시키는 SCHEDULED 를 허용 목록에도 둔다
           // 질문은 이슈 챗 질문 글로 남고 답도 챗으로 온다(WP-2093)
-          "workflow_rules", List.of("WORKFLOW_USE_MOVE", "다음 회차 대기(SCHEDULED", "이슈 챗 질문 글", "챗 답"));
+          "workflow_rules",
+              List.of(
+                  "WORKFLOW_USE_MOVE",
+                  "다음 회차 대기(SCHEDULED",
+                  "이슈 챗 질문 글",
+                  "챗 답",
+                  // 개발자 고르기는 가용성 조회로 한다(WP-2248)
+                  "get_agent_availability",
+                  "assignable",
+                  "activeWorkCount",
+                  "notFound",
+                  "접속 기록 없음"));
 
   /** 모든 agent_task 가 use 해야 하는 공통 shared 이름 — 위 문구 표의 이름이 곧 그 목록이다(두 곳에 적지 않게). */
   private static final List<String> COMMON_SHARED = List.copyOf(COMMON_MARKERS.keySet());
@@ -453,6 +464,19 @@ class AiDevFlowDefinitionTest {
     assertThat(drop).as("triage.drop").isNotNull();
     assertThat(drop.to()).isEqualTo("done");
     assertThat(drop.requireComment()).isTrue();
+  }
+
+  @Test
+  @DisplayName("개발자 고르기는 가용성 조회를 쓰고 열린 이슈 수를 list_issues 로 세지 않는다(WP-2248)")
+  void developerPick_usesAvailabilityNotOpenIssueCount() {
+    String rules = model.shared().get("workflow_rules");
+
+    assertThat(rules).contains("get_agent_availability");
+    // 옛 방식: assignee 별 list_issues 로 끝나지 않은 이슈를 세던 문구
+    assertThat(rules).doesNotContain("list_issues({ projectKey, assignee");
+    // 옛 규칙: get_member 의 자리(slots)로 고르고 끝나지 않은 이슈 수로 비교하던 문구
+    assertThat(rules).doesNotContain("`get_member` 가 자리");
+    assertThat(rules).doesNotContain("끝나지 않은 이슈가 가장 적은");
   }
 
   /** 펼친 지시에는 shared 이름이 붙지 않으므로 글마다 제목을 달아 노드 지시의 「…」 참조가 가리킬 곳을 둔다(최종 리뷰 I2). */

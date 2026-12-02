@@ -28,6 +28,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "draft_issue_from_mail": "read",
   "draft_mail_reply": "read",
   "flag_mail": "write",
+  "get_agent_availability": "read",
   "get_contact_facets": "read",
   "get_drive_file_summary": "read",
   "get_event": "read",
@@ -1178,6 +1179,28 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       "required": [
         "messageId",
         "flagged",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "get_agent_availability",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "usernames": {
+          "items": {
+            "minLength": 1,
+            "type": "string",
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array",
+        },
+      },
+      "required": [
+        "usernames",
       ],
       "type": "object",
     },

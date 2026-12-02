@@ -126,6 +126,8 @@ export const searchMembersInput = z.object({
   channelId: z.number().int().positive().optional(),
 });
 export const memberInput = z.object({ username: z.string().min(1) });
+// WP-2247: 후보 AI 가용성 조회 입력 — 서버 한도(1~50명)와 같다.
+export const agentAvailabilityInput = z.object({ usernames: z.array(z.string().min(1)).min(1).max(50) });
 export const listContactsInput = z.object({
   search: z.string().optional(),
   type: z.enum(['MEMBER', 'EXTERNAL']).optional(),
@@ -155,7 +157,7 @@ async function channelMembersView(client: MemberToolClient, input: z.infer<typeo
   return numberedPageView(items, { total: rows.length, hasMore: start + input.size < rows.length, page: input.page });
 }
 
-/** 구성원 3종 + 연락처 2종 읽기 도구. */
+/** 구성원 3종(+ AI 가용성) + 연락처 2종 읽기 도구. */
 export function buildMemberTools(client: MemberToolClient & CurrentUserClient): SharedTool[] {
   return [
     {
@@ -196,6 +198,19 @@ export function buildMemberTools(client: MemberToolClient & CurrentUserClient): 
         // 성공 문자열로 돌려주면 "없음" 이 정상 결과로 읽힌다 — contact-tools 처럼 throw 해 isError 로 전달되게 한다.
         if (!found) throw memberNotFound(username);
         return JSON.stringify(toMemberView(found));
+      },
+    },
+    {
+      name: 'get_agent_availability',
+      app: 'member',
+      kind: 'read',
+      description:
+        'AI availability for assignment: online (15 min), runtime, slots, active work, assignable + reason. Non-AI/unknown names → notFound.',
+      inputSchema: agentAvailabilityInput,
+      async handler(args) {
+        // 담당 후보를 고르는 AI 가 한 번에 비교하도록 서버 응답({agents, notFound})을 가공 없이 돌려준다 — 서버가 숫자 userId 를 싣지 않는다.
+        const { usernames } = agentAvailabilityInput.parse(args);
+        return JSON.stringify(await client.getAgentAvailability(usernames));
       },
     },
     {

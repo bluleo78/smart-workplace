@@ -85,6 +85,8 @@ describe('멤버', () => {
       hasMore: false,
     }),
     getExternalContact: vi.fn(),
+    // WP-2247: 가용성 응답에는 숫자 userId 가 없다(username 만).
+    getAgentAvailability: vi.fn().mockResolvedValue({ agents: [{ username: 'minsu', name: '민수', assignable: true, reason: null }], notFound: [] }),
     // 서버 ChannelMemberResponse — 숫자 userId 와 username 이 함께 온다(WP-355).
     listChannelMembers: vi.fn().mockResolvedValue([{ userId: 3, username: 'minsu', name: '김민수', kind: 'HUMAN', role: 'MEMBER', joinedAt: 't' }]),
   };
@@ -98,6 +100,7 @@ describe('멤버', () => {
       ['get_member', { username: 'me' }], // WP-376: 단건 /members/{id} 응답의 숫자 userId 도 뺀다
       ['get_member_contact', { username: 'minsu' }],
       ['list_contacts', {}],
+      ['get_agent_availability', { usernames: ['minsu'] }],
     ] as const) {
       const body = out(await find(tools, name).handler(args));
       expect(userIdLeaks(body), name).toEqual([]);
