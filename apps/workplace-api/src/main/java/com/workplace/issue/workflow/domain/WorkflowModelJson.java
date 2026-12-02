@@ -81,6 +81,11 @@ public final class WorkflowModelJson {
       }
     }
 
+    // 정의 기본 반응 없음 기준 — 없으면 키를 쓰지 않아 옛 게시본과 같은 꼴을 지킨다(WP-2246).
+    if (m.unresponsiveDefaults() != null) {
+      writeUnresponsive(root.putObject("unresponsiveDefaults"), m.unresponsiveDefaults());
+    }
+
     ArrayNode layout = root.putArray("layout");
     m.layout()
         .forEach(
@@ -140,8 +145,45 @@ public final class WorkflowModelJson {
                 t.hasNonNull("labelId") ? Long.valueOf(t.get("labelId").asLong()) : null));
       }
     }
+    WorkflowModel.Unresponsive defaults =
+        root.hasNonNull("unresponsiveDefaults")
+            ? readUnresponsive(root.get("unresponsiveDefaults"))
+            : null;
     return new WorkflowModel(
-        text(root, "schema"), text(root, "name"), roles, shared, nodes, start, layout, triggers);
+        text(root, "schema"),
+        text(root, "name"),
+        roles,
+        shared,
+        nodes,
+        start,
+        layout,
+        triggers,
+        defaults);
+  }
+
+  /** 반응 없음 기준을 쓴다 — 적지 않은 기간은 쓰지 않고, off 는 참일 때만 쓴다(WP-2246). */
+  private static void writeUnresponsive(ObjectNode out, WorkflowModel.Unresponsive u) {
+    if (u.pickup() != null) {
+      out.put("pickup", u.pickup().toString());
+    }
+    if (u.pickupBusy() != null) {
+      out.put("pickupBusy", u.pickupBusy().toString());
+    }
+    if (u.silence() != null) {
+      out.put("silence", u.silence().toString());
+    }
+    if (u.off()) {
+      out.put("off", true);
+    }
+  }
+
+  /** 반응 없음 기준을 읽는다 — 없는 칸은 null·false. */
+  private static WorkflowModel.Unresponsive readUnresponsive(JsonNode o) {
+    return new WorkflowModel.Unresponsive(
+        o.hasNonNull("pickup") ? Duration.parse(text(o, "pickup")) : null,
+        o.hasNonNull("pickupBusy") ? Duration.parse(text(o, "pickupBusy")) : null,
+        o.hasNonNull("silence") ? Duration.parse(text(o, "silence")) : null,
+        o.path("off").asBoolean(false));
   }
 
   /** 예약 설정을 YAML 과 같은 필드·값으로 남겨 게시본을 원래 의미로 실행한다. */
@@ -247,6 +289,13 @@ public final class WorkflowModelJson {
     if (n.assignDirect()) {
       o.put("assignDirect", true);
     }
+    // 반응 없음 기준·되돌릴 수 없음 표시(WP-2246) — 없으면 키를 쓰지 않는다.
+    if (n.unresponsive() != null) {
+      writeUnresponsive(o.putObject("unresponsive"), n.unresponsive());
+    }
+    if (n.irreversible()) {
+      o.put("irreversible", true);
+    }
     return o;
   }
 
@@ -303,7 +352,9 @@ public final class WorkflowModelJson {
         timeout,
         onError,
         text(o, "returnTo"),
-        o.path("assignDirect").asBoolean(false));
+        o.path("assignDirect").asBoolean(false),
+        o.hasNonNull("unresponsive") ? readUnresponsive(o.get("unresponsive")) : null,
+        o.path("irreversible").asBoolean(false));
   }
 
   /**

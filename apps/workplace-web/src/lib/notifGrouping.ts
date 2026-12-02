@@ -63,6 +63,7 @@ export function notifSection(n: NotificationResponse): NotifSection {
     n.type === "WORKFLOW_VISIT_LIMIT" || // WP-1985
     n.type === "WORKFLOW_TURN_REMIND" || // WP-1987 오래 기다리는 내 차례 — 행동 필요
     n.type === "WORKFLOW_TURN_ESCALATE" || // WP-1987 관리자 확인 필요
+    n.type === "WORKFLOW_UNRESPONSIVE" || // WP-2249 담당 AI 반응 없음 — 조치 필요
     isPersonalAssistantRevokedType(n) ||
     isAssistantLoginExpiryType(n) || // WP-2175 다시 로그인해야 비서를 쓸 수 있음
     isAiLimitWaitType(n) || // WP-2108 한도에 걸린 내 비서·관리 대상 — 풀리거나 모델을 바꿀 사람이 확인해야 함
@@ -119,6 +120,7 @@ const TYPE_ORDER: NotificationResponse["type"][] = [
   "WORKFLOW_VISIT_LIMIT", // WP-1985
   "WORKFLOW_TURN_REMIND", // WP-1987
   "WORKFLOW_TURN_ESCALATE", // WP-1987
+  "WORKFLOW_UNRESPONSIVE", // WP-2249
   "ISSUE_CHAT_MENTION",
   "ISSUE_COMMENT_MENTION",
   "ASSIGNED",
@@ -163,6 +165,8 @@ function deltaSummary(group: NotificationResponse[]): string {
       parts.push(c > 1 ? `오래 기다림 ${c}건` : "오래 기다림"); // WP-1987
     else if (t === "WORKFLOW_TURN_ESCALATE")
       parts.push(c > 1 ? `관리자 확인 ${c}건` : "관리자 확인"); // WP-1987
+    else if (t === "WORKFLOW_UNRESPONSIVE")
+      parts.push(c > 1 ? `AI 반응 없음 ${c}건` : "AI 반응 없음"); // WP-2249
     else if (t === "ISSUE_CHAT_MENTION")
       parts.push(c > 1 ? `멘션 ${c}건` : "멘션");
     else if (t === "ISSUE_COMMENT_MENTION")

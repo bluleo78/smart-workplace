@@ -564,8 +564,9 @@ export function InboxList({
                           </span>
                         </>
                       ) : n.type === "WORKFLOW_TURN_REMIND" ||
-                        n.type === "WORKFLOW_TURN_ESCALATE" ? (
-                        // 워크플로우 차례 타이머(WP-1987) — 행위자 없는 시스템 알림. 「시스템님이」로 읽히지 않게 문구만 + 이슈 줄.
+                        n.type === "WORKFLOW_TURN_ESCALATE" ||
+                        n.type === "WORKFLOW_UNRESPONSIVE" ? (
+                        // 워크플로우 차례 타이머(WP-1987)·반응 없음 멈춤(WP-2249) — 행위자 없는 시스템 알림. 「시스템님이」로 읽히지 않게 문구만 + 이슈 줄.
                         <>
                           <span className="font-medium">
                             {notificationAction(n)}

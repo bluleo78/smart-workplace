@@ -5,6 +5,7 @@ import com.workplace.issue.domain.IssueKeys;
 import com.workplace.issue.dto.IssueTextLimits;
 import com.workplace.issue.workflow.dto.WorkflowProblem;
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -342,6 +343,10 @@ public final class WorkflowValidator {
     }
     checkEdges();
     checkTriggers();
+    if (model.unresponsiveDefaults() != null) {
+      checkUnresponsiveDurations(
+          model.unresponsiveDefaults(), path("defaults", "unresponsive"), null);
+    }
     checkRoles();
     checkStructure();
     out.sort(
@@ -509,6 +514,7 @@ public final class WorkflowValidator {
     } else {
       checkFieldsAllowed(k, n);
       checkRequired(i, k, n);
+      checkUnresponsiveAndIrreversible(k, n);
     }
 
     for (int u = 0; u < n.use().size(); u++) {
@@ -575,6 +581,10 @@ public final class WorkflowValidator {
   private void checkFieldsAllowed(String k, WorkflowModel.Node n) {
     Set<String> allowed = ALLOWED.getOrDefault(n.type(), Set.of());
     for (String field : NODE_FIELDS) {
+      // unresponsive·irreversible 는 전용 코드(UNRESPONSIVE_NOT_AGENT_TASK·IRREVERSIBLE_NOT_TASK)로 알린다.
+      if (field.equals("unresponsive") || field.equals("irreversible")) {
+        continue;
+      }
       if (allowed.contains(field) || !(hasValue(n, field) || src.has(path("nodes", k, field)))) {
         continue;
       }
@@ -584,6 +594,58 @@ public final class WorkflowValidator {
           path("nodes", k, field),
           k);
     }
+  }
+
+  /** 감시 기준이 너무 짧다고 볼 하한(WP-2246). */
+  private static final Duration UNRESPONSIVE_MIN = Duration.ofMinutes(5);
+
+  /**
+   * unresponsive 는 agent_task 에만(UNRESPONSIVE_NOT_AGENT_TASK), 기간은 5분 이상(UNRESPONSIVE_TOO_SHORT),
+   * irreversible 은 task 노드(agent_task·human_task)에만(IRREVERSIBLE_NOT_TASK) 쓸 수 있다(WP-2246).
+   *
+   * <p>왜: 사람 작업·분기 노드에는 감시할 AI 가 없고, 너무 짧은 기준은 정상 작업을 반응 없음으로 멈춘다.
+   */
+  private void checkUnresponsiveAndIrreversible(String k, WorkflowModel.Node n) {
+    if (n.unresponsive() != null) {
+      if (!"agent_task".equals(n.type())) {
+        error(
+            "UNRESPONSIVE_NOT_AGENT_TASK",
+            () ->
+                q(n.type()) + " 노드에는 'unresponsive' 를 쓸 수 없습니다. AI 작업(agent_task) 노드에만 적을 수 있습니다.",
+            path("nodes", k, "unresponsive"),
+            k);
+      } else {
+        checkUnresponsiveDurations(n.unresponsive(), path("nodes", k, "unresponsive"), k);
+      }
+    }
+    if (n.irreversible() && !"agent_task".equals(n.type()) && !"human_task".equals(n.type())) {
+      error(
+          "IRREVERSIBLE_NOT_TASK",
+          () -> q(n.type()) + " 노드에는 'irreversible' 을 쓸 수 없습니다. 작업(task) 노드에만 적을 수 있습니다.",
+          path("nodes", k, "irreversible"),
+          k);
+    }
+  }
+
+  /** 기간 칸마다 5분 미만이면 UNRESPONSIVE_TOO_SHORT(적지 않은 칸은 건너뜀). */
+  private void checkUnresponsiveDurations(
+      WorkflowModel.Unresponsive u, List<String> base, String nodeKey) {
+    Map<String, Duration> values = new LinkedHashMap<>();
+    values.put("pickup", u.pickup());
+    values.put("pickupBusy", u.pickupBusy());
+    values.put("silence", u.silence());
+    values.forEach(
+        (name, d) -> {
+          if (d != null && d.compareTo(UNRESPONSIVE_MIN) < 0) {
+            List<String> p = new ArrayList<>(base);
+            p.add(name);
+            error(
+                "UNRESPONSIVE_TOO_SHORT",
+                () -> "unresponsive." + name + " 은(는) 5분 이상이어야 합니다.",
+                p,
+                nodeKey);
+          }
+        });
   }
 
   /** 모델에 이 필드 값이 들어 있는지. */
@@ -603,6 +665,8 @@ public final class WorkflowValidator {
       case "onError" -> n.onError() != null;
       case "returnTo" -> n.returnTo() != null;
       case "assign" -> n.assignDirect();
+      case "unresponsive" -> n.unresponsive() != null;
+      case "irreversible" -> n.irreversible();
       default -> false;
     };
   }

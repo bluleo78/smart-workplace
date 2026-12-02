@@ -18,6 +18,7 @@ import com.workplace.issue.outbound.IssueDomainEvents.IssueCommentedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssuePriorityChangedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssueReporterChangedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssueStatusChangedEvent;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeUnresponsive;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeWakeEvent;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowTurnEscalate;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowTurnRemind;
@@ -357,6 +358,16 @@ public class NotificationDispatcher {
     if (managers.isEmpty()) return;
     service.createWorkflowTurnAndFanOut(
         NotificationType.WORKFLOW_TURN_ESCALATE, e.issueId(), managers);
+  }
+
+  /**
+   * 워크플로우 담당 AI 반응 없음 멈춤(WP-2249) → 이슈 담당 사람 + 프로젝트 관리자에게 WORKFLOW_UNRESPONSIVE. 동기·예외 전파인 이유는
+   * {@link #onWorkflowTurnRemind} 와 같다 — 감시의 방문 트랜잭션 안에서 멈춤과 알림 행을 함께 커밋해, 알림이 실패하면 멈춤도 되돌아가 다음
+   * poll 이 다시 판정한다. SSE·푸시는 그 커밋 뒤에 나간다.
+   */
+  @EventListener
+  public void onWorkflowNodeUnresponsive(WorkflowNodeUnresponsive e) {
+    service.createWorkflowUnresponsiveAndFanOut(e.issueId());
   }
 
   /**

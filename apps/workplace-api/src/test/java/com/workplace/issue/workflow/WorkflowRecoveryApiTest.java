@@ -124,9 +124,10 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     assertThat(runRevision(issue)).isEqualTo(2);
     assertThat(v.get("status").asString()).isEqualTo("RUNNING");
     assertThat(v.get("currentNode").get("key").asString()).isEqualTo("work");
-    // 막혀 있던 같은 행을 SUBMITTED 로 되돌리고 다시 깨운다.
+    // 막혀 있던 행은 CANCELED 로 닫히고 새 SUBMITTED 행으로 다시 깨운다.
     assertThat(activeStates(issue, bot)).containsExactly("SUBMITTED");
-    assertThat(activeRowId(issue, bot)).isEqualTo(rowId);
+    // 앞 막힌 행은 CANCELED 로 닫히고 새 행이 SUBMITTED 로 열린다(WP-2251).
+    assertThat(activeRowId(issue, bot)).isNotEqualTo(rowId);
     assertThat(wakes()).hasSize(1);
     assertThat(wakes().getFirst().agentIds()).containsExactly(bot);
     assertThat(wakes().getFirst().actorId()).isEqualTo(lead);
@@ -316,11 +317,312 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     assertThat(wakes()).isEmpty();
   }
 
+  // ───────────────────────── 앞 담당 행 정리·새 담당 깨우기 (WP-2251) ─────────────────────────
+
+  @Test
+  @DisplayName("MOVE_TO 로 담당 AI B 의 노드로 옮기면 앞 담당 A 의 행은 CANCELED, B 에 SUBMITTED 행과 깨우기 1건")
+  void recoverMoveTo_cancelsPreviousAgentWork_andWakesNewNode() {
+    long a = agent("EXTERNAL");
+    long b = agent("EXTERNAL");
+    long issue = startedIssue(twoAgentYaml(a, b));
+    reportOk(issue, a, "BLOCKED", "막혔습니다");
+    events.clear();
+
+    ok(recover(issue, "MOVE_TO", "second", null, 1), pm);
+
+    assertThat(allStates(issue, a)).containsExactly("CANCELED");
+    assertThat(activeStates(issue, a)).isEmpty();
+    assertThat(activeStates(issue, b)).containsExactly("SUBMITTED");
+    assertThat(wakes()).hasSize(1);
+    assertThat(wakes().getFirst().agentIds()).containsExactly(b);
+  }
+
+  @Test
+  @DisplayName(
+      "FAILED 로 멈춘 뒤 ON_ERROR 로 다른 AI 노드로 옮기면 끝난 FAILED 행은 그대로이고, 새 담당 B 가 SUBMITTED 로 깨어난다")
+  void recoverOnError_keepsFailedRow_wakesNewAgent() {
+    long a = agent("EXTERNAL");
+    long b = agent("EXTERNAL");
+    long issue =
+        startedIssue(
+            twoAgentYaml(a, b)
+                .replace(
+                    "instructions: 첫째",
+                    "instructions: 첫째\n    onError: { to: second, assignTo: bb }"));
+    reportOk(issue, a, "FAILED", "깨졌습니다");
+    events.clear();
+
+    ok(recover(issue, "ON_ERROR", null, null, 1), pm);
+
+    assertThat(allStates(issue, a)).containsExactly("FAILED");
+    assertThat(activeStates(issue, b)).containsExactly("SUBMITTED");
+    assertThat(wakes()).hasSize(1);
+    assertThat(wakes().getFirst().agentIds()).containsExactly(b);
+  }
+
+  @Test
+  @DisplayName("BLOCKED 뒤 RETRY — 같은 AI 의 옛 행은 CANCELED 로 닫히고 새 SUBMITTED 행이 따로 생겨 1건만 깨운다")
+  void recoverRetry_sameAgent_newSubmittedRow() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(bot, true);
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    long oldRow = activeRowId(issue, bot);
+    events.clear();
+
+    ok(recover(issue, "RETRY", null, null, 1), lead);
+
+    assertThat(allStates(issue, bot)).containsExactly("CANCELED", "SUBMITTED");
+    assertThat(activeRowId(issue, bot)).isNotEqualTo(oldRow);
+    assertThat(wakes()).hasSize(1);
+  }
+
+  @Test
+  @DisplayName(
+      "MOVE_TO 뒤 앞 담당 AI A 의 이동은 403 WORKFLOW_NOT_ASSIGNEE 로 거절되고 실행은 그대로이며, 현재 담당 B 의 같은 이동은 성공한다")
+  void previousAssignee_moveAfterRecover_rejected() {
+    long a = agent("EXTERNAL");
+    long b = agent("EXTERNAL");
+    // 실제 AI 는 issue:write 를 가진 역할로 등록된다 — 직접 이동하려면 USER 역할이 필요하다(없으면 담당 판정 앞에서 403 이 난다).
+    TestFixtures.grantRole(dsl, a, "USER");
+    TestFixtures.grantRole(dsl, b, "USER");
+    long issue = startedIssue(twoAgentYaml(a, b));
+    reportOk(issue, a, "BLOCKED", "막혔습니다");
+    ok(recover(issue, "MOVE_TO", "second", null, 1), pm);
+    // 조치 뒤 실제 revision 으로 이동을 보낸다 — 거절 원인이 담당 판정임을 가르려 노드·revision 은 맞춘다.
+    int revision = runRevision(issue);
+
+    JsonNode body = expectAsAgent(moveFromSecond(issue, revision, "k-prev"), a, 403);
+
+    assertThat(code(body)).isEqualTo("WORKFLOW_NOT_ASSIGNEE");
+    assertThat(runRevision(issue)).isEqualTo(revision);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    // 대조군 — 현재 담당 B 가 같은 이동을 하면 성공해 실행이 끝난다.
+    expectAsAgent(moveFromSecond(issue, revision, "k-cur"), b, 200);
+    assertThat(runStatus(issue)).isEqualTo("COMPLETED");
+  }
+
+  /** second 노드의 done 결과로 옮기는 이동 요청. */
+  private MockHttpServletRequestBuilder moveFromSecond(long issue, int revision, String key) {
+    return post(API + "/issues/" + issue + "/workflow/move")
+        .content(
+            json(
+                "fromNode",
+                "second",
+                "outcome",
+                "done",
+                "expectedRevision",
+                revision,
+                "idempotencyKey",
+                key));
+  }
+
+  @Test
+  @DisplayName("FAILED 보고 뒤 RETRY — 옛 FAILED 행은 그대로 두고 새 SUBMITTED 행이 따로 생겨 1건만 깨운다")
+  void recoverRetry_afterFailed_keepsFailedRow_newSubmittedRow() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(bot, true);
+    reportOk(issue, bot, "FAILED", "깨졌습니다");
+    events.clear();
+
+    ok(recover(issue, "RETRY", null, null, 1), lead);
+
+    assertThat(allStates(issue, bot)).containsExactly("FAILED", "SUBMITTED");
+    assertThat(wakes()).hasSize(1);
+    assertThat(wakes().getFirst().agentIds()).containsExactly(bot);
+  }
+
+  /** AI 둘이 차례로 맡는 정의 — first(a)·second(b, 역할 bb). 관리자 옮기기의 대상은 second 다. */
+  private String twoAgentYaml(long a, long b) {
+    return """
+    schema: genia/workflow@1
+    name: 둘이 차례로
+    roles:
+      lead: { members: ["%s"] }
+      aa: { members: ["%s"] }
+      bb: { members: ["%s"] }
+    nodes:
+      start: { type: start }
+      route: { type: decision, default: first }
+      first:
+        type: agent_task
+        role: aa
+        instructions: 첫째
+        outcomes:
+          done: { to: second, assignTo: bb }
+      second: { type: agent_task, role: bb, instructions: 둘째, outcomes: { done: { to: end } } }
+      end: { type: end }
+    start:
+      - { when: { assigneeRole: lead }, to: route }
+    """
+        .formatted(username(lead), username(a), username(b));
+  }
+
+  // ───────────────────────── 되돌릴 수 없는 노드 확인 (WP-2246) ─────────────────────────
+
+  /**
+   * develop(사람) → review(irreversible, reviewType) → report(AI) → publish(사람) 정의. reviewType 이
+   * agent_task 면 review 의 담당은 bot 이다.
+   */
+  private String irreversibleYaml(long bot, String reviewType) {
+    return """
+    schema: genia/workflow@1
+    name: 되돌릴 수 없음
+    roles:
+      lead: { members: ["%s"] }
+      bot: { members: ["%s"] }
+    nodes:
+      start: { type: start }
+      develop: { type: human_task, name: 개발, role: lead, outcomes: { done: { to: review, assignTo: %s } } }
+      review:
+        type: %s
+        name: 배포
+        role: %s
+        irreversible: true
+        instructions: 배포
+        outcomes: { ok: { to: report, assignTo: bot } }
+      report: { type: agent_task, name: 보고, role: bot, instructions: 보고, outcomes: { done: { to: publish, assignTo: lead } } }
+      publish: { type: human_task, name: 게시, role: lead, outcomes: { ok: { to: end } } }
+      end: { type: end }
+    start:
+      - { when: { assigneeRole: lead }, to: develop }
+    """
+        .formatted(
+            username(lead),
+            username(bot),
+            "human_task".equals(reviewType) ? "lead" : "bot",
+            reviewType,
+            "human_task".equals(reviewType) ? "lead" : "bot");
+  }
+
+  /** 사람(lead)이 노드의 결과로 한 걸음 옮긴다. */
+  private void humanMove(long issue, String from, String outcome) {
+    ok(
+        post(API + "/issues/" + issue + "/workflow/move")
+            .content(
+                json(
+                    "fromNode",
+                    from,
+                    "outcome",
+                    outcome,
+                    "expectedRevision",
+                    runRevision(issue),
+                    "idempotencyKey",
+                    "k-" + from)),
+        lead);
+  }
+
+  /** develop → review → report 로 가 report 에서 AI 가 막혀 멈춘 이슈. */
+  private long suspendedAfterReview(long bot) {
+    long issue = startedIssue(irreversibleYaml(bot, "human_task"));
+    humanMove(issue, "develop", "done");
+    humanMove(issue, "review", "ok");
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    return issue;
+  }
+
+  @Test
+  @DisplayName("되돌릴 수 없는 노드를 지난 실행을 그 앞(develop)으로 MOVE_TO — 확인이 없으면 409 이고 실행은 그대로")
+  void moveTo_beforePassedIrreversible_409() {
+    long bot = agent("EXTERNAL");
+    long issue = suspendedAfterReview(bot);
+    int revision = runRevision(issue);
+
+    JsonNode body = expect(recover(issue, "MOVE_TO", "develop", null, revision), pm, 409);
+
+    assertThat(code(body)).isEqualTo("WORKFLOW_IRREVERSIBLE_PASSED");
+    assertThat(body.get("message").asString()).contains("배포").contains("confirmIrreversible");
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(runRevision(issue)).isEqualTo(revision);
+    assertThat(runEvents(issue)).doesNotContain("OVERRIDE_MOVED");
+  }
+
+  @Test
+  @DisplayName("confirmIrreversible 를 켜면 이동하고 OVERRIDE_MOVED 이벤트에 irreversiblePassed 를 남긴다")
+  void moveTo_withConfirm_moves_andRecordsEvent() {
+    long bot = agent("EXTERNAL");
+    long issue = suspendedAfterReview(bot);
+    Map<String, Object> req = new LinkedHashMap<>();
+    req.put("action", "MOVE_TO");
+    req.put("toNode", "develop");
+    req.put("expectedRevision", runRevision(issue));
+    req.put("confirmIrreversible", true);
+
+    JsonNode v =
+        ok(
+            post(API + "/issues/" + issue + "/workflow/recover")
+                .content(om.writeValueAsString(req)),
+            pm);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("develop");
+    JsonNode payload =
+        om.readTree(
+            lastEventOfType(issue, "OVERRIDE_MOVED").get(WORKFLOW_RUN_EVENT.PAYLOAD).data());
+    assertThat(payload.get("irreversiblePassed")).hasSize(1);
+    assertThat(payload.get("irreversiblePassed").get(0).asString()).isEqualTo("review");
+  }
+
+  @Test
+  @DisplayName(
+      "되돌릴 수 없는 노드 뒤에 처음 가는 노드(publish)로 MOVE_TO 는 확인 없이 이동하고 이벤트에 irreversiblePassed 가 없다")
+  void moveTo_afterIrreversible_noConfirmNeeded() {
+    long bot = agent("EXTERNAL");
+    long issue = suspendedAfterReview(bot);
+
+    JsonNode v = ok(recover(issue, "MOVE_TO", "publish", null, runRevision(issue)), pm);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("publish");
+    JsonNode payload =
+        om.readTree(
+            lastEventOfType(issue, "OVERRIDE_MOVED").get(WORKFLOW_RUN_EVENT.PAYLOAD).data());
+    assertThat(payload.has("irreversiblePassed")).isFalse();
+  }
+
+  @Test
+  @DisplayName(
+      "irreversible 노드에서 막혀 멈춘 실행(지금 방문이 COMPLETED 가 아님)도 앞으로 옮기려면 확인이 필요하다 — 이미 머지했을 수 있다")
+  void moveTo_suspendedAtIrreversible_needsConfirm() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(irreversibleYaml(bot, "agent_task"));
+    humanMove(issue, "develop", "done");
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    int revision = runRevision(issue);
+
+    JsonNode body = expect(recover(issue, "MOVE_TO", "develop", null, revision), pm, 409);
+    assertThat(code(body)).isEqualTo("WORKFLOW_IRREVERSIBLE_PASSED");
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+
+    Map<String, Object> req = new LinkedHashMap<>();
+    req.put("action", "MOVE_TO");
+    req.put("toNode", "develop");
+    req.put("expectedRevision", revision);
+    req.put("confirmIrreversible", true);
+    JsonNode v =
+        ok(
+            post(API + "/issues/" + issue + "/workflow/recover")
+                .content(om.writeValueAsString(req)),
+            pm);
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("develop");
+  }
+
+  @Test
+  @DisplayName(
+      "view 의 irreversibleGuardNodes — 지난 irreversible 노드까지 들어간 노드(start 제외, 들어간 순서)이고 그 뒤 노드는 없다")
+  void view_irreversibleGuardNodes() {
+    long bot = agent("EXTERNAL");
+    long issue = suspendedAfterReview(bot);
+
+    JsonNode v = ok(recover(issue, "RETRY", null, null, runRevision(issue)), pm);
+
+    List<String> guard = new ArrayList<>();
+    v.get("irreversibleGuardNodes").forEach(n -> guard.add(n.asString()));
+    assertThat(guard).containsExactly("develop", "review");
+  }
+
   // ───────────────────────── onError ─────────────────────────
 
   @Test
   @DisplayName(
-      "ON_ERROR — onError.to 로 이동(assignTo 적용), 막힌 방문은 FAILED 로 닫히고 AI 작업은 COMPLETED, 이벤트 ON_ERROR_MOVED")
+      "ON_ERROR — onError.to 로 이동(assignTo 적용), 막힌 방문은 FAILED 로 닫히고 AI 작업은 CANCELED, 이벤트 ON_ERROR_MOVED")
   void onError_movesToDefinedTarget() {
     long bot = agent("EXTERNAL");
     long issue = startedIssue(bot, true);
@@ -336,7 +638,7 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     assertThat(left.get(NODE_RUN.LEFT_AT)).isNotNull();
     assertThat(nodeRuns(issue, "triage").getFirst().get(NODE_RUN.STATUS)).isEqualTo("ACTIVE");
     assertThat(activeStates(issue, bot)).isEmpty();
-    assertThat(allStates(issue, bot)).containsExactly("COMPLETED");
+    assertThat(allStates(issue, bot)).containsExactly("CANCELED");
     Record ev = lastEventOfType(issue, "ON_ERROR_MOVED");
     JsonNode payload = om.readTree(ev.get(WORKFLOW_RUN_EVENT.PAYLOAD).data());
     assertThat(payload.get("from").asString()).isEqualTo("work");
@@ -393,7 +695,7 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     assertThat(v.get("currentNode").get("key").asString()).isEqualTo("check");
     assertThat(runStatus(issue)).isEqualTo("WAITING");
     assertThat(nodeRuns(issue, "work").getFirst().get(NODE_RUN.STATUS)).isEqualTo("FAILED");
-    assertThat(allStates(issue, bot)).containsExactly("COMPLETED");
+    assertThat(allStates(issue, bot)).containsExactly("CANCELED");
     Record ev = lastEventOfType(issue, "OVERRIDE_MOVED");
     assertThat(ev.get(WORKFLOW_RUN_EVENT.ACTOR_ID)).isEqualTo(pm);
     JsonNode payload = om.readTree(ev.get(WORKFLOW_RUN_EVENT.PAYLOAD).data());
@@ -432,7 +734,7 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     assertThat(runStatus(issue)).isEqualTo("COMPLETED");
     assertThat(events.stream(WorkflowRunEnded.class).map(WorkflowRunEnded::status))
         .containsExactly("COMPLETED");
-    assertThat(allStates(issue, bot)).containsExactly("COMPLETED");
+    assertThat(allStates(issue, bot)).containsExactly("CANCELED");
   }
 
   @Test
@@ -875,6 +1177,29 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
       map.put((String) pairs[i], pairs[i + 1]);
     }
     return om.writeValueAsString(map);
+  }
+
+  /**
+   * AI 의 ak_ 키·수행 도구 헤더로 보낸다(reportOk 와 같은 인증). AI 는 사람 JWT 로는 issue:write 가 없어 거절되므로, 담당 판정까지 닿으려면
+   * 키로 보내야 한다.
+   */
+  private JsonNode expectAsAgent(MockHttpServletRequestBuilder req, long worker, int status) {
+    req.contentType(MediaType.APPLICATION_JSON);
+    req.header(
+        "Authorization",
+        "Bearer "
+            + agentKeyService.issue(pm, worker, new IssueAgentKeyRequest("wf")).plaintextKey());
+    req.header(AgentToolContext.HEADER, "claude-code");
+    try {
+      var response = mvc.perform(req).andReturn().getResponse();
+      String text = response.getContentAsString(StandardCharsets.UTF_8);
+      assertThat(response.getStatus()).as("%s", text).isEqualTo(status);
+      return text.isBlank() ? null : om.readTree(text);
+    } catch (Exception e) {
+      throw new IllegalStateException("요청 실패", e);
+    } finally {
+      TenantContext.set(1L);
+    }
   }
 
   private JsonNode ok(MockHttpServletRequestBuilder req, long caller) {

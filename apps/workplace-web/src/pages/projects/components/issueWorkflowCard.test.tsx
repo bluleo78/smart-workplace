@@ -516,6 +516,36 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
     revision: 4,
     currentNode: { ...runningView.currentNode, nodeRunStatus: 'BLOCKED' },
   }
+  // WP-2246: 조치 필요 칩 아래 지금 단계 줄에 멈춘 까닭을 오류 색으로 보인다. 반응 없음은 말머리가 붙고 BLOCKED 는 그대로.
+  test('suspendReason_unresponsive_showsPrefixedReasonLine', async () => {
+    const view = { ...suspended, currentNode: { ...suspended.currentNode, suspendReason: { rule: 'UNRESPONSIVE', message: '30분 동안 작업을 시작하지 않았습니다' } } }
+    renderScreen(card(), { handlers: handlers(view) })
+    expect(await screen.findByText('조치 필요')).toBeInTheDocument()
+    const line = await screen.findByTestId('workflow-suspend-reason')
+    expect(line).toHaveTextContent('담당 AI 반응 없음 — 30분 동안 작업을 시작하지 않았습니다')
+    expect(line).toHaveClass('text-destructive')
+    expect(screen.getByText('구현 질문 답변').closest('li')).toContainElement(line)
+  })
+
+  test('suspendReason_blocked_showsMessageOnly', async () => {
+    const view = { ...suspended, currentNode: { ...suspended.currentNode, suspendReason: { rule: 'BLOCKED', message: '막혔습니다' } } }
+    renderScreen(card(), { handlers: handlers(view) })
+    expect(await screen.findByTestId('workflow-suspend-reason')).toHaveTextContent(/^막혔습니다$/)
+  })
+
+  test('suspendReason_messageNull_noLine', async () => {
+    const view = { ...suspended, currentNode: { ...suspended.currentNode, suspendReason: { rule: 'FAILED', message: null } } }
+    renderScreen(card(), { handlers: handlers(view) })
+    await screen.findByText('조치 필요')
+    expect(screen.queryByTestId('workflow-suspend-reason')).not.toBeInTheDocument()
+  })
+
+  test('waitingQuestion_noReasonLine', async () => {
+    renderScreen(card(), { handlers: handlers(questionWaitingView) })
+    expect(await screen.findByText('질문 대기', { exact: false })).toBeInTheDocument()
+    expect(screen.queryByTestId('workflow-suspend-reason')).not.toBeInTheDocument()
+  })
+
   const running = { ...runningView, status: 'RUNNING', revision: 4, currentNode: { ...runningView.currentNode, nodeRunStatus: 'ACTIVE' } }
   const mkNode = (n: { key: string; name: string; type?: string }, extra: object = {}) => ({
     type: 'task', use: [], requires: [], outputs: [], outcomes: [], conditions: [], ...n, ...extra,

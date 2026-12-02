@@ -769,6 +769,7 @@ nodes:
     type: agent_task
     name: PR 리뷰·머지
     role: lead
+    irreversible: true
     maxVisits: 3
     use:
       - common

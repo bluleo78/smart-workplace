@@ -61,15 +61,18 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, PLUGIN_TOOL_PREFIX, SHARED_TOOL_NAME_MAX_LE
  *   설명·스키마를 함께 늘려 합친 측정이 20,228 이다. 각 PR 이 따로 20,000 안에 맞춘 것이 합쳐 넘은 것이라 측정 올림 50 단위로 올렸다(검토자 결정 — dh.yang 에게 알림).
  * 20,250 → 20,350: 2026-12-02 WP-2247 get_agent_availability(member) 도구 추가 — 담당 후보 AI 의 가용성(접속·런타임·자리·진행 중 작업·assignable/reason)을 한 번에 읽는다.
  *   설명을 한 문장으로 줄여 본 뒤 측정 20,349(약 +121). 새 도구라 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 확인 요청).
+ * 20,350 → 20,600: 2026-12-02 WP-2246 멈춘 실행 조치 도구 recover_issue_workflow(한국어 설명 한 줄 + 스키마 6칸)가 늘었다(WP-2247 와 합친 측정 20,566, 약 +216).
+ *   설명을 한 줄로 줄여 본 뒤의 값이고 50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
  */
-const DEFINITION_TOKEN_CAP = 20_350;
+const DEFINITION_TOKEN_CAP = 20_600;
 /**
  * 앱당 도구 수 상한. 사용자 결정(2026-10-13). 15 → 16: WP-800(2026-10-22 사용자 승인). 16 → 18: WP-887 관계 도구 2종(2026-10-24 사용자 승인).
  * 18 → 19: WP-719 add_issue_chat(2026-10-27 사용자 승인).
  * 19 → 22: 2026-11-23 WP-1988 워크플로우 도구 6종 중 이슈 앱 실행 3종(get/start/move_issue_workflow)으로 이슈 앱이 22개가 됐다.
  *   상한 맞추려 다른 도구를 합치지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
+ * 22 → 23: 2026-12-02 WP-2246 이슈 앱 도구 recover_issue_workflow(멈춘 실행 조치)로 이슈 앱이 23개가 됐다. 상한 맞추려 다른 도구를 합치지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
  */
-const APP_TOOL_CAP = 22;
+const APP_TOOL_CAP = 23;
 
 // 도구 구성 시점에는 클라이언트 메서드를 부르지 않으므로 빈 객체로 충분하다.
 const tools = buildSharedTools({} as unknown as SharedToolClient);

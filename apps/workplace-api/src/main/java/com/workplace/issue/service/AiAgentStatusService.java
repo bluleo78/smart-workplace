@@ -248,8 +248,11 @@ public class AiAgentStatusService implements AgentSlotCounter {
     return isConnectedWithin(lastSeen, now, RECONNECT_GRACE);
   }
 
-  /** 마지막 연결 시각이 {@code window} 안이면 연결로 본다(시각이 없으면 끊김). 유예 시간만 다른 판정이 함께 쓴다. */
-  static boolean isConnectedWithin(Instant lastSeen, Instant now, Duration window) {
+  /**
+   * 마지막 연결 시각이 {@code window} 안이면 연결로 본다(시각이 없으면 끊김). 유예 시간만 다른 판정이 함께 쓴다. 워크플로우 반응 없음 감시(WP-2249,
+   * issue.workflow.service)도 가용성 조회와 같은 「꺼짐」 판정을 쓰려고 공개한다.
+   */
+  public static boolean isConnectedWithin(Instant lastSeen, Instant now, Duration window) {
     return lastSeen != null && Duration.between(lastSeen, now).compareTo(window) < 0;
   }
 }

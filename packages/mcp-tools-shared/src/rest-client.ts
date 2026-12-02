@@ -357,6 +357,9 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async moveIssueWorkflow(issueKey, body) {
       return (await http.post(`/issues/${await issueId(issueKey)}/workflow/move`, body)).data;
     },
+    async recoverIssueWorkflow(issueKey, body) {
+      return (await http.post(`/issues/${await issueId(issueKey)}/workflow/recover`, body)).data;
+    },
     async listWorkflows(projectKey) {
       return (await http.get(`/projects/${await projectId(projectKey)}/workflows`)).data ?? [];
     },

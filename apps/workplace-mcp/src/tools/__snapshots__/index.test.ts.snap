@@ -81,6 +81,7 @@ exports[`buildUserTools > 노출 도구 이름·kind 스냅샷 1`] = `
   "open_dm:write",
   "react:write",
   "read_file:read",
+  "recover_issue_workflow:write",
   "remove_contact_favorite:write",
   "remove_issue_relation:write",
   "remove_user_group_member:write",

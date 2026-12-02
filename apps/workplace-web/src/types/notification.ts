@@ -50,7 +50,10 @@ export interface NotificationResponse {
     | "WORKFLOW_VISIT_LIMIT"
     // WP-1987: 워크플로우 노드가 오래 기다림 — 행위자 없는 시스템 알림. REMIND 는 담당자, ESCALATE 는 프로젝트 관리자(OWNER)가 받는다. 이슈 상세로 연다.
     | "WORKFLOW_TURN_REMIND"
-    | "WORKFLOW_TURN_ESCALATE";
+    | "WORKFLOW_TURN_ESCALATE"
+    // WP-2249: 워크플로우 담당 AI 가 오래 반응하지 않아 실행이 조치 필요(SUSPENDED)로 멈춤 — 행위자 없는 시스템 알림.
+    // 이슈 담당 사람과 프로젝트 관리자(OWNER)가 받는다. 설정은 AI 「실패」 줄과 같다. 이슈 상세로 연다.
+    | "WORKFLOW_UNRESPONSIVE";
   actorId: number | null;
   actorName: string | null;
   actorKind: string | null; // 'HUMAN' | 'AGENT' | null

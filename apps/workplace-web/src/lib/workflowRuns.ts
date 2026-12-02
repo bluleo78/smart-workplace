@@ -80,8 +80,23 @@ export interface WorkflowRunDetail {
     context: Record<string, unknown>
   }
   nodeRuns: WorkflowNodeRun[]
-  events: unknown[]
+  events: WorkflowRunEvent[]
   model: WorkflowModel
+}
+
+/** 실행 이벤트 한 건(서버 EventItem) — payload 는 종류마다 모양이 다르다. NODE_UNRESPONSIVE 는 {node, nodeRunId, rule, message, …}. */
+export interface WorkflowRunEvent {
+  id: number
+  type: string
+  payload: Record<string, unknown> | null
+  actor: WorkflowUser | null
+  at: string
+}
+
+/** 담당 AI 반응 없음 이벤트의 설명 글 — payload.message 가 글이 아니면 null. */
+export function unresponsiveMessage(e: WorkflowRunEvent): string | null {
+  const m = e.payload?.['message']
+  return typeof m === 'string' && m !== '' ? m : null
 }
 
 /** 내 작업 「내 차례」 한 줄. */

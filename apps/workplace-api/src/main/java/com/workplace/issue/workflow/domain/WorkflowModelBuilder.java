@@ -43,8 +43,32 @@ final class WorkflowModelBuilder {
     }
   }
 
+  /** unresponsive 맵의 pickup·pickupBusy·silence 기간 글을 확인한다(맵이 아니거나 off 면 건너뜀, WP-2246). */
+  private static void checkUnresponsiveDurations(Node node, List<String> base, ParseSession s) {
+    if (!(node instanceof MappingNode)) {
+      return;
+    }
+    for (String name : List.of("pickup", "pickupBusy", "silence")) {
+      if (field(node, name) instanceof ScalarNode d
+          && YamlScalars.kind(d) != YamlScalars.Kind.NULL
+          && parseDuration(d.getValue()) == null) {
+        List<String> path = new ArrayList<>(base);
+        path.add(name);
+        s.errorAt(
+            "DURATION_INVALID",
+            () ->
+                "기간 '"
+                    + ParseSession.clip(d.getValue())
+                    + "' 을(를) 읽을 수 없습니다. 0 보다 긴 ISO-8601 기간(예: PT30M, PT3H)으로 적어 주세요.",
+            path);
+      }
+    }
+  }
+
   /** 형태가 어긋났을 수 있는 트리에서 기간과 maxVisits 값을 느슨하게 확인한다(없거나 모양이 틀리면 건너뜀). */
   static void checkValues(Node root, ParseSession s) {
+    checkUnresponsiveDurations(
+        field(field(root, "defaults"), "unresponsive"), List.of("defaults", "unresponsive"), s);
     Node nodes = field(root, "nodes");
     if (!(nodes instanceof MappingNode nodeMap)) {
       return;
@@ -65,6 +89,10 @@ final class WorkflowModelBuilder {
                     + "' 을(를) 읽을 수 없습니다. 0 보다 긴 ISO-8601 기간(예: PT48H, P2D)으로 적어 주세요.",
             List.of("nodes", key.getValue(), "timeout", "after"));
       }
+      checkUnresponsiveDurations(
+          field(t.getValueNode(), "unresponsive"),
+          List.of("nodes", key.getValue(), "unresponsive"),
+          s);
       if (field(t.getValueNode(), "maxVisits") instanceof ScalarNode mv
           && YamlScalars.kind(mv) == YamlScalars.Kind.INT
           && Long.parseLong(mv.getValue()) > Integer.MAX_VALUE) {
@@ -122,7 +150,8 @@ final class WorkflowModelBuilder {
         nodes,
         start,
         layout,
-        triggers(top.get("triggers")));
+        triggers(top.get("triggers")),
+        unresponsive(field(top.get("defaults"), "unresponsive")));
   }
 
   /**
@@ -263,7 +292,9 @@ final class WorkflowModelBuilder {
             timeout(f.get("timeout")),
             target(f.get("onError")),
             str(f.get("returnTo")),
-            "direct".equals(str(f.get("assign")))));
+            "direct".equals(str(f.get("assign"))),
+            unresponsive(f.get("unresponsive")),
+            bool(f.get("irreversible"))));
 
     if (askRole != null) {
       expandAsk(key, askKey, str(f.get("name")), askRole, nodes, s);
@@ -422,6 +453,33 @@ final class WorkflowModelBuilder {
     }
     Map<String, Node> f = entries(node);
     return new WorkflowModel.Timeout(parseDuration(str(f.get("after"))), str(f.get("then")));
+  }
+
+  /**
+   * unresponsive 를 옮긴다(WP-2246). 없으면 null, 스칼라 {@code off} 면 감시 끔, 맵이면 pickup·pickupBusy·silence
+   * 기간(적지 않은 칸·형식 오류는 null — 오류는 checkValues 가 알린다).
+   */
+  private static WorkflowModel.Unresponsive unresponsive(Node node) {
+    if (node == null) {
+      return null;
+    }
+    if (node instanceof ScalarNode) {
+      return "off".equals(str(node))
+          ? new WorkflowModel.Unresponsive(null, null, null, true)
+          : null;
+    }
+    Map<String, Node> f = entries(node);
+    return new WorkflowModel.Unresponsive(
+        optionalDuration(f.get("pickup")),
+        optionalDuration(f.get("pickupBusy")),
+        optionalDuration(f.get("silence")),
+        false);
+  }
+
+  /** 기간 칸(없거나 글이 아니거나 읽을 수 없으면 null). */
+  private static Duration optionalDuration(Node node) {
+    String text = str(node);
+    return text == null ? null : parseDuration(text);
   }
 
   /** onError 를 옮긴다(없으면 null). */

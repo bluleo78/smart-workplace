@@ -63,6 +63,13 @@ describe('notificationAction — 워크플로우 차례 타이머 (WP-1987)', ()
   });
 });
 
+// WP-2249 — 담당 AI 반응 없음 멈춤: 행위자 없는 독립 문구, 서버 푸시와 같은 글자.
+describe('notificationAction — 담당 AI 반응 없음 (WP-2249)', () => {
+  it('조치 필요 문구', () => {
+    expect(notificationAction(n({ type: 'WORKFLOW_UNRESPONSIVE' }))).toBe('조치 필요 — 담당 AI 반응 없음');
+  });
+});
+
 // WP-1985 — 워크플로우 되돌림 한도: 서버 푸시(PushContentService)와 같은 문구.
 describe('notificationAction — 워크플로우 되돌림 한도 (WP-1985)', () => {
   it('행위자 이름 뒤에 붙는 한도 문구', () => {

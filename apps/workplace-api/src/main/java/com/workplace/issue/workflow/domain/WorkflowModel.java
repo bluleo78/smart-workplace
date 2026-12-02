@@ -24,6 +24,8 @@ import java.util.Map;
  * @param start 최상위 start 조건 목록
  * @param layout 노드 키 → 편집기 좌표
  * @param triggers 시작 트리거 목록 — null 이면 키 없음(기본: 수동 시작 + 담당 지정), 빈 목록이면 트리거 없음(WP-2182)
+ * @param unresponsiveDefaults 최상위 defaults.unresponsive — 노드가 적지 않은 「담당 AI 반응 없음」 기준의 기본값. null 이면
+ *     적지 않음(WP-2246)
  */
 public record WorkflowModel(
     String schema,
@@ -33,7 +35,8 @@ public record WorkflowModel(
     LinkedHashMap<String, Node> nodes,
     List<Condition> start,
     Map<String, Point> layout,
-    List<Trigger> triggers) {
+    List<Trigger> triggers,
+    Unresponsive unresponsiveDefaults) {
 
   /**
    * 트리거 없이 만드는 옛 꼴(triggers=null, 키 없음). 트리거를 모르는 호출부·테스트용이며, 모델을 옮겨 만드는 main 코드는 정식 생성자로 triggers
@@ -47,7 +50,23 @@ public record WorkflowModel(
       LinkedHashMap<String, Node> nodes,
       List<Condition> start,
       Map<String, Point> layout) {
-    this(schema, name, roles, shared, nodes, start, layout, null);
+    this(schema, name, roles, shared, nodes, start, layout, null, null);
+  }
+
+  /**
+   * 옛 8칸 생성자 — unresponsiveDefaults 는 null(적지 않음)이다. 왜: 이 칸을 모르는 호출부·시험이 그대로 모델을 만들게 한다(WP-2246).
+   * 모델을 옮겨 만드는 main 코드는 정식 생성자로 이 칸을 그대로 넘겨야 한다.
+   */
+  public WorkflowModel(
+      String schema,
+      String name,
+      Map<String, Role> roles,
+      Map<String, String> shared,
+      LinkedHashMap<String, Node> nodes,
+      List<Condition> start,
+      Map<String, Point> layout,
+      List<Trigger> triggers) {
+    this(schema, name, roles, shared, nodes, start, layout, triggers, null);
   }
 
   /** 빈 값 규칙을 지키도록 null 목록·맵을 비어 있는 값으로 바꾸고 순서를 보존해 복사한다. triggers 는 null(키 없음)을 그대로 둔다. */
@@ -58,6 +77,21 @@ public record WorkflowModel(
     start = start == null ? List.of() : List.copyOf(start);
     layout = orderedCopy(layout);
     triggers = triggers == null ? null : List.copyOf(triggers);
+  }
+
+  /**
+   * 노드에 실제로 적용되는 「반응 없음」 기준(WP-2246) — 노드 값 → defaults 값 → 서버 기본(SERVER_DEFAULT) 순으로 칸마다 덮어쓴다. 노드가
+   * off 면 off=true(기간 칸은 그대로 채움). agent_task 가 아니거나 노드가 null 이면 null(감시 대상 아님).
+   *
+   * <p>왜: 감시기가 노드마다 같은 규칙으로 기준을 읽게 하고, 정의에 적지 않은 옛 게시본도 서버 기본으로 감시한다.
+   */
+  public Unresponsive effectiveUnresponsive(Node node) {
+    if (node == null || !NodeTypes.AGENT_TASK.equals(node.type())) {
+      return null;
+    }
+    // off 는 노드 값만 본다 — 적지 않은 노드는 빈 기준(감시 켬)에서 시작해 칸마다 위로 채운다.
+    Unresponsive own = node.unresponsive() == null ? Unresponsive.EMPTY : node.unresponsive();
+    return own.orElse(unresponsiveDefaults).orElse(Unresponsive.SERVER_DEFAULT);
   }
 
   /**
@@ -146,7 +180,15 @@ public record WorkflowModel(
                             : t)
                 .toList();
     return new WorkflowModel(
-        schema, name, roles, shared, nodes, resolved, layout, resolvedTriggers);
+        schema,
+        name,
+        roles,
+        shared,
+        nodes,
+        resolved,
+        layout,
+        resolvedTriggers,
+        unresponsiveDefaults);
   }
 
   /**
@@ -190,7 +232,51 @@ public record WorkflowModel(
       Timeout timeout,
       Target onError,
       String returnTo,
-      boolean assignDirect) {
+      boolean assignDirect,
+      Unresponsive unresponsive,
+      boolean irreversible) {
+    /**
+     * 옛 16칸 생성자 — unresponsive 는 null(적지 않음)·irreversible 은 false 다. 왜: 새 칸을 모르는 호출부·시험이 같은 모양으로
+     * 노드를 만들게 해 JSON·게시본과 하위 호환을 지킨다(WP-2246). 노드를 옮겨 만드는 main 코드는 정식 생성자로 두 칸을 그대로 넘겨야 한다.
+     */
+    public Node(
+        String key,
+        String type,
+        String name,
+        String roleKey,
+        String instructions,
+        List<String> use,
+        List<String> requires,
+        Map<String, OutputSpec> outputs,
+        LinkedHashMap<String, Outcome> outcomes,
+        List<Condition> conditions,
+        String defaultTo,
+        Integer maxVisits,
+        Timeout timeout,
+        Target onError,
+        String returnTo,
+        boolean assignDirect) {
+      this(
+          key,
+          type,
+          name,
+          roleKey,
+          instructions,
+          use,
+          requires,
+          outputs,
+          outcomes,
+          conditions,
+          defaultTo,
+          maxVisits,
+          timeout,
+          onError,
+          returnTo,
+          assignDirect,
+          null,
+          false);
+    }
+
     /**
      * 옛 15칸 생성자 — assignDirect 는 false(노드 지정 없음)다. 왜: 파서·빌더·시험이 새 칸을 모르고도 같은 모양으로 노드를 만들게 해
      * JSON·게시본과 하위 호환을 지킨다(WP-2230, YAML assign 키 읽기는 파서 몫).
@@ -524,6 +610,39 @@ public record WorkflowModel(
     /** 선택 항목은 바깥에서 바꾸지 못하게 복사한다(null 항목도 그대로 담아 검사기가 알린다). */
     public OutputSpec {
       options = options == null ? null : Collections.unmodifiableList(new ArrayList<>(options));
+    }
+  }
+
+  /**
+   * 담당 AI 「반응 없음」 감시 기준(WP-2246). 각 기간은 null 이면 적지 않음(상위 기본값을 쓴다). {@code off} 는 이 노드의 감시를 끈다.
+   *
+   * @param pickup 진행 행이 없거나 제출만 된 채 이 시간이 지나면 「시작 안 함」
+   * @param pickupBusy 담당 AI 가 다른 일로 바쁠 때의 pickup
+   * @param silence 작업 중인데 이 시간 동안 소식이 없으면 「소식 없음」
+   * @param off 감시 끔
+   */
+  public record Unresponsive(Duration pickup, Duration pickupBusy, Duration silence, boolean off) {
+    /** 정의 어디에도 적지 않았을 때의 서버 기본 — 30분 · 3시간 · 60분, 감시 켬. */
+    public static final Unresponsive SERVER_DEFAULT =
+        new Unresponsive(
+            Duration.ofMinutes(30), Duration.ofHours(3), Duration.ofMinutes(60), false);
+
+    /** 아무 칸도 적지 않은 기준(감시 켬). */
+    static final Unresponsive EMPTY = new Unresponsive(null, null, null, false);
+
+    /**
+     * 적지 않은(null) 기간 칸을 fallback 의 값으로 채운다. off 는 이 기준의 값을 그대로 둔다. 왜: 노드 → defaults → 서버 기본의 칸별
+     * 덮어쓰기를 한 줄로 잇는다. fallback 이 null 이면 그대로.
+     */
+    Unresponsive orElse(Unresponsive fallback) {
+      if (fallback == null) {
+        return this;
+      }
+      return new Unresponsive(
+          pickup != null ? pickup : fallback.pickup(),
+          pickupBusy != null ? pickupBusy : fallback.pickupBusy(),
+          silence != null ? silence : fallback.silence(),
+          off);
     }
   }
 

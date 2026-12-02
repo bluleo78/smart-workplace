@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.workplace.notify.dto.NotificationSettingItem;
 import com.workplace.notify.dto.NotificationType;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
@@ -370,6 +371,22 @@ class PushContentServiceTest extends IntegrationTestBase {
     assertThat(remind.body()).isEqualTo("워크플로우 차례가 오래 기다리고 있습니다");
     assertThat(escalate.body()).isEqualTo("워크플로우 단계가 오래 멈춰 있습니다 — 관리자 확인이 필요합니다");
     assertThat(remind.url()).isEqualTo("/projects/" + key + "/issues/7");
+  }
+
+  /** 담당 AI 반응 없음 멈춤(WP-2249) — 행위자 없는 독립 문구 「조치 필요 — 담당 AI 반응 없음」, 분류 ISSUE, 이슈 상세로. */
+  @Test
+  void forInbox_workflowUnresponsive_standalonePhrase() {
+    seedIssue();
+    PushMessage m =
+        content.forInbox(
+            new InboxPushRequestedEvent(
+                1L, NotificationType.WORKFLOW_UNRESPONSIVE, List.of(99L), null, issueId, null));
+
+    assertThat(m.category()).isEqualTo(PushCategory.ISSUE);
+    assertThat(m.body()).isEqualTo("조치 필요 — 담당 AI 반응 없음");
+    assertThat(m.url()).isEqualTo("/projects/" + key + "/issues/7");
+    assertThat(NotificationSettingItem.of(NotificationType.WORKFLOW_UNRESPONSIVE))
+        .isEqualTo(NotificationSettingItem.ISSUE_AI_FAILED);
   }
 
   /** 상태 경로 「답변 필요」(WP-913) — 인박스와 같은 상태별 문구. 상태 없는 AI_QUESTION(챗 질문)은 기존 문구(위 테스트). */

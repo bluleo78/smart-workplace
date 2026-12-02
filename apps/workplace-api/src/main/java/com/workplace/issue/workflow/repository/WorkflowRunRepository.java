@@ -347,6 +347,23 @@ public class WorkflowRunRepository {
         .map(WorkflowRunRows::toNodeRun);
   }
 
+  /**
+   * 실행 중(RUNNING) 실행의 활성 방문(ACTIVE) 전부 — 담당 AI 반응 없음 감시(WP-2246)의 입력. id 순. 타이머 후보({@link
+   * #findActiveNodeRunsOfOpenRuns})와 달리 TIMER_ESCALATE 가 남은 방문도 포함한다 — 타이머가 관리자에게 알린 뒤에도 담당 AI 가 끝내
+   * 시작하지 않으면 감시가 실행을 멈춰야 하기 때문이다(중복 멈춤은 서비스가 방문 재확인·실행 상태로 막는다).
+   */
+  public List<NodeRunRow> findActiveNodeRunsOfRunningRuns() {
+    return dsl.select(NODE_RUN.fields())
+        .from(NODE_RUN)
+        .join(WORKFLOW_RUN)
+        .on(WORKFLOW_RUN.ID.eq(NODE_RUN.RUN_ID))
+        .where(NODE_RUN.STATUS.eq("ACTIVE"))
+        .and(WORKFLOW_RUN.STATUS.eq("RUNNING"))
+        .orderBy(NODE_RUN.ID)
+        .fetchInto(NODE_RUN)
+        .map(WorkflowRunRows::toNodeRun);
+  }
+
   /** 타이머 이벤트 payload 의 nodeRunId 글 — SQL 에서 방문과 맞대는 한 곳의 식. */
   private static Field<String> payloadNodeRunId() {
     return DSL.field("{0}->>'nodeRunId'", String.class, WORKFLOW_RUN_EVENT.PAYLOAD);
@@ -359,6 +376,22 @@ public class WorkflowRunRepository {
         .and(WORKFLOW_RUN_EVENT.TYPE.eq(type))
         .and(payloadNodeRunId().eq(Long.toString(nodeRunId)))
         .orderBy(WORKFLOW_RUN_EVENT.ID)
+        .limit(1)
+        .fetchOptional()
+        .map(WorkflowRunRows::toEvent);
+  }
+
+  /**
+   * 방문(nodeRunId)에 묶인 이벤트 중 types 에 드는 가장 최근 것 하나(id 가 가장 큰 것) — 멈춘 까닭을 이벤트 종류마다 따로 묻지 않고 한 번에 읽는다
+   * (WP-2246). 없으면 빈 값.
+   */
+  public Optional<RunEventRow> findLatestVisitEvent(
+      long runId, Collection<String> types, long nodeRunId) {
+    return dsl.selectFrom(WORKFLOW_RUN_EVENT)
+        .where(WORKFLOW_RUN_EVENT.RUN_ID.eq(runId))
+        .and(WORKFLOW_RUN_EVENT.TYPE.in(types))
+        .and(payloadNodeRunId().eq(Long.toString(nodeRunId)))
+        .orderBy(WORKFLOW_RUN_EVENT.ID.desc())
         .limit(1)
         .fetchOptional()
         .map(WorkflowRunRows::toEvent);

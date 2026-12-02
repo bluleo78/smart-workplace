@@ -15,7 +15,7 @@ import { issueChatPath } from '@/lib/agentWork'
 import { isNotFoundError } from '@/lib/api-error'
 import { issuePath } from '@/lib/appUrl'
 import { formatDateTimeMinute } from '@/lib/formatters'
-import { isAskWaitingState, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT } from '@/lib/workflow'
+import { isAskWaitingState, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT, UNRESPONSIVE_LABEL, useIssueWorkflow } from '@/lib/workflow'
 import {
   isRunActive,
   mentionTokensAsNames,
@@ -24,6 +24,7 @@ import {
   questionFirstLine,
   runMoveRows,
   runUserNames,
+  unresponsiveMessage,
   type WorkflowRunDetail as RunDetail,
 } from '@/lib/workflowRuns'
 import { useWorkflowVersion } from '@/lib/workflows'
@@ -96,8 +97,19 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   // 캔버스에 넘길 실행 — 칠하기 계산이 이 객체를 의존성으로 쓰므로 상세·소요 시간이 바뀔 때만 새로 만든다.
   const canvasRun = useMemo<CanvasRun | undefined>(() => (detail && durations ? { detail, durations } : undefined), [detail, durations])
   const rows = useMemo(() => (detail ? runMoveRows(detail) : []), [detail])
+  // 이동 기록에 섞는 「담당 AI 반응 없음」 줄(WP-2246) — 방문 줄과 같은 시간 역순으로 끼운다(이벤트는 그 방문에 들어간 뒤라 방문 줄 위에 온다).
+  const logItems = useMemo(() => {
+    const events = (detail?.events ?? [])
+      .filter((e) => e.type === 'NODE_UNRESPONSIVE' && unresponsiveMessage(e) != null)
+      .map((e) => ({ kind: 'unresponsive' as const, id: `ev-${e.id}`, at: e.at, text: `${UNRESPONSIVE_LABEL} — ${unresponsiveMessage(e)}` }))
+    const moves = rows.map((r, index) => ({ kind: 'move' as const, id: r.id, at: r.at, row: r, index }))
+    return [...events, ...moves].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+  }, [detail, rows])
   // 조치 창 — 창을 열 때의 revision 을 고정한다(열린 동안 상세가 새로 고쳐져도 이 값으로 보냄). null 이면 닫힘. 배너 단추와 ⋯ 메뉴가 같은 창을 연다.
   const [openRevision, setOpenRevision] = useState<number | null>(null)
+  // 되돌릴 수 없는 단계 경고 대상 — 실행 상세 응답엔 없어 이슈 workflow 응답에서 읽는다(조치할 수 있는 멈춘 실행에서만 묻는다, WP-2246).
+  const guardIssueId = detail && detail.run.status === 'SUSPENDED' && canRecover ? detail.run.issueId : undefined
+  const guardView = useIssueWorkflow(guardIssueId)
 
   if (query.isError) {
     if (isNotFoundError(query.error)) return <CenterNotice onBack={onBack}><p role="alert" className="text-sm">실행을 찾을 수 없습니다</p></CenterNotice>
@@ -168,7 +180,7 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
           <RecoverDialog
             open={openRevision !== null} onOpenChange={(o) => { if (!o) setOpenRevision(null) }}
             issueId={run.issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
-            currentNode={node} model={detail.model} canManage={canManage} onDone={() => {
+            currentNode={node} model={detail.model} irreversibleGuardNodes={guardView.data?.irreversibleGuardNodes} passedNodeKeys={guardView.data?.path.filter((p) => p.leftAt != null).map((p) => p.key)} canManage={canManage} onDone={() => {
               void query.refetch()
               // WP-2157: 조치로 상태가 바뀌면 목록 줄·탭 숫자(run-counts)도 낡으므로 함께 다시 읽게 한다.
               void invalidateRunListAndCounts(queryClient, workflowId)
@@ -192,7 +204,20 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
       <section aria-label="이동 기록" data-testid="run-moves" className="min-h-0 min-w-0 space-y-2 @3xl/runs:overflow-y-auto @3xl/runs:border-l @3xl/runs:pl-4">
         <h3 className="text-sm font-medium">이동 기록</h3>
         <ul className="space-y-2.5 text-sm">
-          {rows.map((r, i) => {
+          {logItems.map((item) => {
+            if (item.kind === 'unresponsive') {
+              return (
+                <li key={item.id} className="flex gap-2" data-testid="run-move-unresponsive">
+                  <span className="mt-1.5 size-2 shrink-0 rounded-full bg-destructive" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="font-medium text-destructive">{item.text}</div>
+                    <div className="text-xs text-muted-foreground">{formatDateTimeMinute(item.at)}</div>
+                  </div>
+                </li>
+              )
+            }
+            const r = item.row
+            const i = item.index
             const first = r.from !== null ? `${r.from} → ${r.to}` : r.soleStart ? '워크플로우 시작' : `워크플로우 시작 → ${r.to}`
             const second = [
               r.actorName,
@@ -264,7 +289,10 @@ function RunBanner({ detail, visit, projectKey, canRecover, meId, onLeave, onPic
   }
 
   if (run.status === 'SUSPENDED') {
-    const reason = visit?.error ?? visit?.waitingReason ?? '멈춘 이유가 기록되지 않았습니다'
+    // 담당 AI 반응 없음 이벤트가 이 방문에 묶여 있으면 말머리를 붙여 까닭으로 보인다(WP-2246).
+    const unresponsive = visit ? [...detail.events].reverse().find((e) => e.type === 'NODE_UNRESPONSIVE' && e.payload?.['nodeRunId'] === visit.id) : undefined
+    const unresponsiveText = unresponsive && unresponsiveMessage(unresponsive)
+    const reason = unresponsiveText ? `${UNRESPONSIVE_LABEL} — ${unresponsiveText}` : (visit?.error ?? visit?.waitingReason ?? '멈춘 이유가 기록되지 않았습니다')
     return (
       <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm" data-testid="run-suspended-banner">
         <div className="font-medium text-destructive">{`${node?.name ?? run.currentNode} — 조치 필요`}</div>

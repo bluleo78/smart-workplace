@@ -263,4 +263,38 @@ class WorkflowSchemaTest {
             r.source());
     assertThat(ps).extracting(p -> p.code()).contains("START_TRIGGER_VALUE_REQUIRED");
   }
+
+  @Test
+  @DisplayName("스키마는 defaults.unresponsive·노드 unresponsive(off 포함)·irreversible 을 허용한다(WP-2246)")
+  void unresponsiveFields_allowed() {
+    String yaml =
+        """
+        schema: genia/workflow@1
+        roles:
+          owner: {}
+        defaults:
+          unresponsive: { pickup: PT30M, pickupBusy: PT3H, silence: PT60M }
+        nodes:
+          start: { type: start }
+          end: { type: end }
+          a:
+            type: agent_task
+            irreversible: true
+            unresponsive: { silence: PT2H }
+            outcomes: { done: { to: b } }
+          b:
+            type: agent_task
+            unresponsive: off
+            outcomes: { done: { to: end } }
+        start:
+          - { when: { assigneeRole: owner }, to: a }
+        """;
+
+    assertThat(WorkflowYamlParser.parse(yaml).problems())
+        .noneMatch(p -> p.code().startsWith("SCHEMA_"));
+
+    String bad = yaml.replace("unresponsive: off", "unresponsive: maybe");
+    assertThat(WorkflowYamlParser.parse(bad).problems())
+        .anyMatch(p -> p.code().startsWith("SCHEMA_"));
+  }
 }

@@ -1,0 +1,664 @@
+package com.workplace.issue.workflow;
+
+import static com.workplace.jooq.Tables.AGENT_RUNTIME_SETTING;
+import static com.workplace.jooq.Tables.AGENT_WORK;
+import static com.workplace.jooq.Tables.NODE_RUN;
+import static com.workplace.jooq.Tables.NOTIFICATION;
+import static com.workplace.jooq.Tables.USER;
+import static com.workplace.jooq.Tables.WORKFLOW_RUN;
+import static com.workplace.jooq.Tables.WORKFLOW_RUN_EVENT;
+import static com.workplace.support.TestFixtures.uniqueProjectKey;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+import com.workplace.global.realtime.AgentConnectionRepository;
+import com.workplace.global.security.JwtTokenProvider;
+import com.workplace.global.tenant.TenantContext;
+import com.workplace.issue.repository.IssueRepository;
+import com.workplace.issue.service.IssueClock;
+import com.workplace.issue.workflow.service.WorkflowTimerService;
+import com.workplace.issue.workflow.service.WorkflowUnresponsiveService;
+import com.workplace.jooq.tables.records.NodeRunRecord;
+import com.workplace.project.dto.AddMemberRequest;
+import com.workplace.project.dto.CreateProjectRequest;
+import com.workplace.project.repository.ProjectMemberRepository;
+import com.workplace.project.service.ProjectService;
+import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.TestFixtures;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.jooq.DSLContext;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * WP-2249 담당 AI 반응 없음 감시(WorkflowUnresponsiveService) — 기준이 지나면 실행을 SUSPENDED(조치 필요)로, 지금 방문을
+ * FAILED(error = 까닭 문구)로 바꾸고 NODE_UNRESPONSIVE 이벤트 하나와 WORKFLOW_UNRESPONSIVE 알림(이슈 담당 사람 + 관리자)을
+ * 남긴다.
+ *
+ * <p>시각은 {@link IssueClock#now()} 를 방문의 entered_at 기준으로 고정해 「오래 반응 없는」 상황을 만든다. 서비스는 시험 트랜잭션 안에서 직접
+ * 부른다(스케줄러는 테스트 프로필에서 꺼져 있다) — 방문 트랜잭션(NESTED)은 시험 트랜잭션의 세이브포인트로 돈다. 반환값은 테넌트 전체 수라 정확한 수를 단언하지 않고
+ * 이 시험이 만든 이슈의 실행·이벤트·알림으로 판정한다.
+ */
+@Transactional
+class WorkflowUnresponsiveTest extends IntegrationTestBase {
+
+  private static final String API = "/api/v1";
+
+  @Autowired MockMvc mvc;
+  @Autowired ObjectMapper om;
+  @Autowired DSLContext dsl;
+  @Autowired JwtTokenProvider jwt;
+  @Autowired ProjectService projectService;
+  @Autowired ProjectMemberRepository projectMemberRepository;
+  @Autowired IssueClock issueClock;
+  @Autowired AgentConnectionRepository agentConnectionRepository;
+  @Autowired WorkflowUnresponsiveService unresponsiveService;
+  @Autowired WorkflowTimerService timerService;
+
+  /** 잠근 뒤 다시 읽기 전에 방문을 옮기는 시험용 스파이. */
+  @MockitoSpyBean IssueRepository issueRepository;
+
+  /** 프로젝트 OWNER(관리자). */
+  private long pm;
+
+  /** 이슈 담당 사람(시작 역할). */
+  private long lead;
+
+  private String key;
+  private long projectId;
+
+  @BeforeEach
+  void seed() {
+    TenantContext.set(1L);
+    pm = human();
+    lead = human();
+    key = uniqueProjectKey("WU");
+    projectId = projectService.create(pm, new CreateProjectRequest(key, "감시", "x", "TEAM")).id();
+    TenantContext.set(1L);
+    projectService.addMember(pm, key, new AddMemberRequest(lead, "MEMBER"));
+  }
+
+  @AfterEach
+  void clearTenant() {
+    TenantContext.clear();
+  }
+
+  @Test
+  @DisplayName("깨운 뒤 30분 넘게 시작 안 하면 실행 SUSPENDED·방문 FAILED·이벤트 1건·담당 사람과 관리자에게 알림")
+  void pickup_suspendsRun_failsVisit_recordsEvent_andNotifies() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    NodeRunRecord visit = visit(issue, "work");
+    Instant entered = visit.getEnteredAt().toInstant();
+
+    runDue(entered.plus(Duration.ofMinutes(29)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(events(issue)).isEmpty();
+
+    assertThat(runDue(entered.plus(Duration.ofMinutes(31)))).isGreaterThanOrEqualTo(1);
+
+    String message = "담당 AI " + name(bot) + " 깨운 뒤 31분 동안 시작 안 함 · 마지막 접속 없음";
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(runRevision(issue)).isEqualTo(1);
+    NodeRunRecord after = visit(issue, "work");
+    assertThat(after.getStatus()).isEqualTo("FAILED");
+    assertThat(after.getError()).isEqualTo(message);
+    assertThat(events(issue)).hasSize(1);
+    JsonNode p = events(issue).getFirst();
+    assertThat(p.get("node").asString()).isEqualTo("work");
+    assertThat(p.get("nodeRunId").asLong()).isEqualTo(visit.getId());
+    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
+    assertThat(p.get("thresholdMinutes").asLong()).isEqualTo(30);
+    assertThat(p.get("message").asString()).isEqualTo(message);
+    JsonNode agent = p.get("agents").get(0);
+    assertThat(agent.get("id").asLong()).isEqualTo(bot);
+    assertThat(agent.get("name").asString()).isEqualTo(name(bot));
+    assertThat(agent.get("lastSeenAt").isNull()).isTrue();
+    assertThat(agent.get("busyKeys").isArray()).isTrue();
+    assertThat(recipients(issue)).containsExactlyInAnyOrder(lead, pm);
+
+    // 화면·MCP 가 읽는 멈춘 까닭(Task 4 suspendReason)이 UNRESPONSIVE 로 보인다.
+    JsonNode reason =
+        ok(get(API + "/issues/" + issue + "/workflow"), pm).get("currentNode").get("suspendReason");
+    assertThat(reason.get("rule").asString()).isEqualTo("UNRESPONSIVE");
+    assertThat(reason.get("message").asString()).isEqualTo(message);
+  }
+
+  @Test
+  @DisplayName("사람 노드(human_task)는 오래 지나도 멈추지 않는다")
+  void humanTask_neverSuspended() {
+    long issue = started(humanYaml());
+    runDue(enteredAt(issue, "work").plus(Duration.ofHours(10)));
+    assertUntouched(issue);
+  }
+
+  @Test
+  @DisplayName("사람을 기다리는(WAITING) 실행은 멈추지 않는다")
+  void waitingRun_neverSuspended() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    setRunStatus(issue, "WAITING");
+    runDue(enteredAt(issue, "work").plus(Duration.ofHours(10)));
+    assertThat(runStatus(issue)).isEqualTo("WAITING");
+    assertThat(events(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("이미 멈춘 실행은 그대로 둔다")
+  void alreadySuspended_noop() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    setRunStatus(issue, "SUSPENDED");
+    int revision = runRevision(issue);
+    runDue(enteredAt(issue, "work").plus(Duration.ofHours(10)));
+    assertThat(runRevision(issue)).isEqualTo(revision);
+    assertThat(events(issue)).isEmpty();
+    assertThat(recipients(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("질문 답을 3시간 기다린 뒤 돌아온 방문은 들어간 시각부터 다시 센다 — 10분 뒤 멈추지 않는다")
+  void answeredAsk_clockRestarts() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    NodeRunRecord first = visit(issue, "work");
+    ok(move(issue, "work", "ask", "질문입니다", 0, "k1"), pm);
+    ok(move(issue, "work_ask", "answered", "답입니다", 1, "k2"), pm);
+    // 첫 방문은 3시간 전에 들어간 것으로 — 질문 대기가 길었던 상황.
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.ENTERED_AT, first.getEnteredAt().minusHours(3))
+        .where(NODE_RUN.ID.eq(first.getId()))
+        .execute();
+    NodeRunRecord second = visit(issue, "work");
+    assertThat(second.getId()).isNotEqualTo(first.getId());
+
+    runDue(second.getEnteredAt().toInstant().plus(Duration.ofMinutes(10)));
+
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(events(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("담당 AI 가 둘이고 하나가 살아 있으면 멈추지 않는다")
+  void twoAgents_oneAlive_doesNotSuspend() {
+    long bot = agent("EXTERNAL");
+    long bot2 = agent("EXTERNAL");
+    long issue = started(agentYaml2(bot, bot2), bot, bot2);
+    assertThat(visit(issue, "work").getAssigneeIds()).contains(bot, bot2);
+    // bot2 는 다음 회차를 기다리는 중(SCHEDULED) — 반응 있음.
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.STATE, "SCHEDULED")
+        .where(AGENT_WORK.ISSUE_ID.eq(issue).and(AGENT_WORK.WORKER_ID.eq(bot2)))
+        .and(AGENT_WORK.ENDED_AT.isNull())
+        .execute();
+
+    runDue(enteredAt(issue, "work").plus(Duration.ofHours(5)));
+
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(events(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("담당 AI 가 둘이고 모두 반응 없으면 첫 AI 문구 + 「 외 1명」으로 멈춘다")
+  void twoAgents_bothSilent_suspendsWithOthersCount() {
+    long bot = agent("EXTERNAL");
+    long bot2 = agent("EXTERNAL");
+    long issue = started(agentYaml2(bot, bot2), bot, bot2);
+
+    runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(31)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(visit(issue, "work").getError())
+        .isEqualTo("담당 AI " + name(bot) + " 깨운 뒤 31분 동안 시작 안 함 · 마지막 접속 없음 외 1명");
+    assertThat(events(issue).getFirst().get("agents")).hasSize(2);
+  }
+
+  @Test
+  @DisplayName("노드가 unresponsive: off 면 멈추지 않는다")
+  void nodeOff_neverSuspended() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", "    unresponsive: off\n"));
+    runDue(enteredAt(issue, "work").plus(Duration.ofHours(10)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(events(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("정의 값을 쓴다 — defaults pickup 10분이면 9분엔 그대로, 11분에 멈춘다")
+  void definitionValuesUsed() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "defaults:\n  unresponsive: { pickup: PT10M }\n", ""));
+    Instant entered = enteredAt(issue, "work");
+
+    runDue(entered.plus(Duration.ofMinutes(9)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+
+    runDue(entered.plus(Duration.ofMinutes(11)));
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(events(issue).getFirst().get("thresholdMinutes").asLong()).isEqualTo(10);
+  }
+
+  @Test
+  @DisplayName("두 번 돌려도 이벤트·revision·알림은 한 번")
+  void secondRun_noDuplicate() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant now = enteredAt(issue, "work").plus(Duration.ofHours(1));
+
+    runDue(now);
+    runDue(now.plus(Duration.ofMinutes(1)));
+
+    assertThat(events(issue)).hasSize(1);
+    assertThat(runRevision(issue)).isEqualTo(1);
+    assertThat(recipients(issue)).hasSize(2);
+  }
+
+  @Test
+  @DisplayName("후보 조회 뒤 방문이 떠나면(잠근 뒤 다시 읽어 ACTIVE 아님) 아무것도 쓰지 않는다")
+  void visitMovedAfterScan_noop() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    NodeRunRecord visit = visit(issue, "work");
+    doAnswer(
+            inv -> {
+              if (Long.valueOf(issue).equals(inv.getArgument(0))) {
+                dsl.update(NODE_RUN)
+                    .set(NODE_RUN.STATUS, "COMPLETED")
+                    .set(NODE_RUN.LEFT_AT, OffsetDateTime.now())
+                    .where(NODE_RUN.ID.eq(visit.getId()))
+                    .execute();
+              }
+              return inv.callRealMethod();
+            })
+        .when(issueRepository)
+        .findActiveByIdForNoKeyUpdate(any());
+
+    runDue(visit.getEnteredAt().toInstant().plus(Duration.ofHours(1)));
+
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(runRevision(issue)).isZero();
+    assertThat(events(issue)).isEmpty();
+    assertThat(recipients(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("agent_task 라도 담당에 AI 가 없으면(사람만) 보지 않는다")
+  void noAgentAssignee_skipped() {
+    long issue = started(agentYamlWithHuman());
+    runDue(enteredAt(issue, "work").plus(Duration.ofHours(10)));
+    assertUntouched(issue);
+  }
+
+  @Test
+  @DisplayName("managed AI 가 접속 중이어도 다른 이슈 키만 들고 60분 넘게 소식 없으면 SILENCE 로 멈춘다")
+  void managedOnline_otherIssueKeys_silence() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    agentConnectionRepository.touch(List.of(bot));
+    dsl.insertInto(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.AGENT_USER_ID, bot)
+        .set(AGENT_RUNTIME_SETTING.TEMPLATE_NAME, "claude-code")
+        .set(AGENT_RUNTIME_SETTING.TEMPLATE_VERSION, "1")
+        .set(AGENT_RUNTIME_SETTING.AGENT_ISSUE_KEYS, new String[] {"OTHER-1"})
+        .execute();
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.STATE, "WORKING")
+        .set(AGENT_WORK.UPDATED_AT, entered.atOffset(ZoneOffset.UTC))
+        .where(AGENT_WORK.ISSUE_ID.eq(issue).and(AGENT_WORK.WORKER_ID.eq(bot)))
+        .and(AGENT_WORK.ENDED_AT.isNull())
+        .execute();
+
+    runDue(entered.plus(Duration.ofMinutes(59)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+
+    runDue(entered.plus(Duration.ofMinutes(61)));
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    JsonNode p = events(issue).getFirst();
+    assertThat(p.get("rule").asString()).isEqualTo("SILENCE");
+    assertThat(p.get("message").asString())
+        .startsWith("담당 AI " + name(bot) + " 1시간 1분째 소식 없음 · 마지막 접속 ");
+    assertThat(p.get("agents").get(0).get("lastSeenAt").isNull()).isFalse();
+  }
+
+  @Test
+  @DisplayName("타이머가 escalate 로 알린 방문도 AI 가 끝내 시작하지 않으면 감시가 멈춘다")
+  void timerEscalatedVisit_stillWatched() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", "    timeout: { after: PT20M, then: escalate }\n"));
+    Instant entered = enteredAt(issue, "work");
+
+    // 21분 — 타이머가 관리자에게 알린다(TIMER_ESCALATE). 감시 기준(30분) 전이라 멈추지 않는다.
+    doReturn(entered.plus(Duration.ofMinutes(21))).when(issueClock).now();
+    timerService.runDue(entered.plus(Duration.ofMinutes(21)));
+    runDue(entered.plus(Duration.ofMinutes(21)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(
+            dsl.fetchCount(
+                WORKFLOW_RUN_EVENT,
+                WORKFLOW_RUN_EVENT
+                    .TYPE
+                    .eq("TIMER_ESCALATE")
+                    .and(
+                        WORKFLOW_RUN_EVENT.RUN_ID.in(
+                            dsl.select(WORKFLOW_RUN.ID)
+                                .from(WORKFLOW_RUN)
+                                .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))))))
+        .isEqualTo(1);
+
+    runDue(entered.plus(Duration.ofMinutes(31)));
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(events(issue)).hasSize(1);
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
+  }
+
+  @Test
+  @DisplayName("내부 AI 라도 진행 행이 시작되지 않은 채 30분이 지나면 PICKUP 으로 멈춘다(마지막 접속 없음 표기)")
+  void internalAgent_neverStarted_pickup() {
+    long bot = agent("INTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    dsl.deleteFrom(AGENT_WORK)
+        .where(AGENT_WORK.ISSUE_ID.eq(issue).and(AGENT_WORK.WORKER_ID.eq(bot)))
+        .execute();
+
+    runDue(entered.plus(Duration.ofMinutes(29)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+
+    runDue(entered.plus(Duration.ofMinutes(31)));
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(events(issue).getFirst().get("message").asString())
+        .isEqualTo("담당 AI " + name(bot) + " 깨운 뒤 31분 동안 시작 안 함 · 마지막 접속 없음");
+  }
+
+  // ───────────────────────── 시험 도우미 ─────────────────────────
+
+  /** 시각을 고정하고 감시를 한 번 돌린다. */
+  private int runDue(Instant now) {
+    doReturn(now).when(issueClock).now();
+    return unresponsiveService.runDue(now);
+  }
+
+  /** 실행(상태는 사람 노드면 WAITING)·방문·이벤트·알림이 그대로인지. */
+  private void assertUntouched(long issue) {
+    assertThat(runStatus(issue)).isIn("RUNNING", "WAITING");
+    assertThat(visit(issue, "work").getStatus()).isEqualTo("ACTIVE");
+    assertThat(events(issue)).isEmpty();
+    assertThat(recipients(issue)).isEmpty();
+  }
+
+  /**
+   * lead 담당 이슈에서 정의를 시작한다 — 시작 뒤에도 lead 가 이슈 담당 사람으로 남게 둔다.
+   *
+   * @param agentAssignees 시작 전에 이슈 담당으로 넣을 AI(역할 구성원이 여럿일 때)
+   */
+  private long started(String yaml, long... agentAssignees) {
+    long wf = publish(yaml);
+    long issue = createIssue();
+    TestFixtures.seedAssignees(dsl, pm, issue, lead);
+    // 역할 구성원이 여럿이면 시작 전에 이슈 담당으로 넣어 둔 AI 를 노드 담당으로 고른다.
+    TestFixtures.seedAssignees(dsl, pm, issue, agentAssignees);
+    ok(
+        post(API + "/issues/" + issue + "/workflow/start")
+            .content(json("workflowId", wf, "dryRun", false)),
+        pm);
+    TestFixtures.seedAssignees(dsl, pm, issue, lead);
+    return issue;
+  }
+
+  /** bot 이 맡는 work(agent_task)와 질문 노드가 있는 정의. topLines 는 최상위(defaults 등), workExtra 는 work 노드 줄. */
+  private String agentYaml(long bot, String topLines, String workExtra) {
+    return """
+    schema: genia/workflow@1
+    name: 감시
+    roles:
+      lead: { members: ["%s"] }
+      bot: { members: ["%s"] }
+    %snodes:
+      start: { type: start }
+      route: { type: decision, default: work }
+      work:
+        type: agent_task
+        role: bot
+        instructions: 작업
+    %s    outcomes:
+          ask: { to: work_ask, assignTo: lead, requireComment: true }
+          done: { to: end }
+      work_ask:
+        type: human_task
+        role: lead
+        returnTo: work
+        outcomes:
+          answered: { to: work, assignTo: keep, requireComment: true }
+      end: { type: end }
+    start:
+      - { when: { assigneeRole: lead }, to: route }
+    """
+        .formatted(username(lead), username(bot), topLines, workExtra);
+  }
+
+  /** 두 AI 가 함께 맡는 work. */
+  private String agentYaml2(long bot, long bot2) {
+    return """
+    schema: genia/workflow@1
+    name: 둘
+    roles:
+      lead: { members: ["%s"] }
+      bot: { members: ["%s", "%s"] }
+    nodes:
+      start: { type: start }
+      route: { type: decision, default: work }
+      work: { type: agent_task, role: bot, instructions: 작업, outcomes: { done: { to: end } } }
+      end: { type: end }
+    start:
+      - { when: { assigneeRole: lead }, to: route }
+    """
+        .formatted(username(lead), username(bot), username(bot2));
+  }
+
+  /** 사람만 맡는 agent_task. */
+  private String agentYamlWithHuman() {
+    return """
+    schema: genia/workflow@1
+    name: 사람만
+    roles:
+      lead: { members: ["%s"] }
+    nodes:
+      start: { type: start }
+      work: { type: agent_task, role: lead, instructions: 작업, outcomes: { done: { to: end } } }
+      end: { type: end }
+    start:
+      - { when: { assigneeRole: lead }, to: work }
+    """
+        .formatted(username(lead));
+  }
+
+  private String humanYaml() {
+    return """
+    schema: genia/workflow@1
+    name: 사람
+    roles:
+      lead: { members: ["%s"] }
+    nodes:
+      start: { type: start }
+      work: { type: human_task, role: lead, outcomes: { done: { to: end } } }
+      end: { type: end }
+    start:
+      - { when: { assigneeRole: lead }, to: work }
+    """
+        .formatted(username(lead));
+  }
+
+  private MockHttpServletRequestBuilder move(
+      long issue, String from, String outcome, String comment, int revision, String idemKey) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("fromNode", from);
+    body.put("outcome", outcome);
+    if (comment != null) body.put("comment", comment);
+    body.put("expectedRevision", revision);
+    body.put("idempotencyKey", idemKey);
+    return post(API + "/issues/" + issue + "/workflow/move").content(om.writeValueAsString(body));
+  }
+
+  private long publish(String yaml) {
+    JsonNode created =
+        ok(
+            post(API + "/projects/" + projectId + "/workflows")
+                .content(json("name", "흐름 " + UUID.randomUUID(), "yaml", yaml)),
+            pm,
+            201);
+    long id = created.get("id").asLong();
+    ok(post(API + "/workflows/" + id + "/publish"), pm, 200);
+    // 한 프로젝트에서 여러 번 게시해 id 로 시작한다 — 시작 조건이 겹쳐 켜기가 막히지 않게 앞 정의는 꺼 둔다(WP-2119).
+    dsl.update(com.workplace.jooq.Tables.WORKFLOW)
+        .set(com.workplace.jooq.Tables.WORKFLOW.ENABLED, false)
+        .where(com.workplace.jooq.Tables.WORKFLOW.PROJECT_ID.eq(projectId))
+        .execute();
+    ok(patch(API + "/workflows/" + id).content(json("enabled", true)), pm, 200);
+    return id;
+  }
+
+  private long createIssue() {
+    return ok(
+            post(API + "/projects/" + key + "/issues")
+                .content(json("title", "이슈", "assigneeIds", List.of())),
+            pm)
+        .get("id")
+        .asLong();
+  }
+
+  private long human() {
+    long id = withMembership(TestFixtures.createHuman(dsl));
+    TestFixtures.grantRole(dsl, id, "USER");
+    return id;
+  }
+
+  /** 프로젝트 구성원 AI — runtime 은 INTERNAL|EXTERNAL. */
+  private long agent(String runtime) {
+    long id = withMembership(TestFixtures.createAgentNoToken(dsl));
+    dsl.update(USER).set(USER.AGENT_RUNTIME, runtime).where(USER.ID.eq(id)).execute();
+    projectMemberRepository.insert(projectId, id, "MEMBER");
+    return id;
+  }
+
+  private String username(long userId) {
+    return dsl.select(USER.USERNAME).from(USER).where(USER.ID.eq(userId)).fetchSingle().value1();
+  }
+
+  private String name(long userId) {
+    return dsl.select(USER.NAME).from(USER).where(USER.ID.eq(userId)).fetchSingle().value1();
+  }
+
+  private String json(Object... pairs) {
+    Map<String, Object> map = new LinkedHashMap<>();
+    for (int i = 0; i < pairs.length; i += 2) map.put((String) pairs[i], pairs[i + 1]);
+    return om.writeValueAsString(map);
+  }
+
+  private JsonNode ok(MockHttpServletRequestBuilder req, long caller) {
+    return ok(req, caller, 200);
+  }
+
+  private JsonNode ok(MockHttpServletRequestBuilder req, long caller, int status) {
+    req.contentType(MediaType.APPLICATION_JSON);
+    req.header("Authorization", "Bearer " + jwt.generateAccessToken(caller, "u-" + caller, 1L));
+    try {
+      var response = mvc.perform(req).andReturn().getResponse();
+      String text = response.getContentAsString(StandardCharsets.UTF_8);
+      assertThat(response.getStatus()).as("%s", text).isEqualTo(status);
+      return text.isBlank() ? null : om.readTree(text);
+    } catch (Exception e) {
+      throw new IllegalStateException("요청 실패", e);
+    } finally {
+      TenantContext.set(1L);
+    }
+  }
+
+  /** 노드의 가장 최근 방문 행. */
+  private NodeRunRecord visit(long issue, String node) {
+    return dsl.selectFrom(NODE_RUN)
+        .where(
+            NODE_RUN
+                .RUN_ID
+                .in(
+                    dsl.select(WORKFLOW_RUN.ID)
+                        .from(WORKFLOW_RUN)
+                        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue)))
+                .and(NODE_RUN.NODE_KEY.eq(node)))
+        .orderBy(NODE_RUN.ID.desc())
+        .limit(1)
+        .fetchSingle();
+  }
+
+  private Instant enteredAt(long issue, String node) {
+    return visit(issue, node).getEnteredAt().toInstant();
+  }
+
+  private String runStatus(long issue) {
+    return dsl.select(WORKFLOW_RUN.STATUS)
+        .from(WORKFLOW_RUN)
+        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+        .fetchSingle()
+        .value1();
+  }
+
+  private int runRevision(long issue) {
+    return dsl.select(WORKFLOW_RUN.REVISION)
+        .from(WORKFLOW_RUN)
+        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+        .fetchSingle()
+        .value1();
+  }
+
+  private void setRunStatus(long issue, String status) {
+    dsl.update(WORKFLOW_RUN)
+        .set(WORKFLOW_RUN.STATUS, status)
+        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+        .execute();
+  }
+
+  /** 이슈 실행의 NODE_UNRESPONSIVE 이벤트 payload(일어난 순서). */
+  private List<JsonNode> events(long issue) {
+    return dsl.select(WORKFLOW_RUN_EVENT.PAYLOAD)
+        .from(WORKFLOW_RUN_EVENT)
+        .join(WORKFLOW_RUN)
+        .on(WORKFLOW_RUN.ID.eq(WORKFLOW_RUN_EVENT.RUN_ID))
+        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+        .and(WORKFLOW_RUN_EVENT.TYPE.eq("NODE_UNRESPONSIVE"))
+        .orderBy(WORKFLOW_RUN_EVENT.ID)
+        .fetch(r -> om.readTree(r.value1().data()));
+  }
+
+  /** 그 이슈의 WORKFLOW_UNRESPONSIVE 알림을 받은 사람. */
+  private List<Long> recipients(long issue) {
+    return dsl.select(NOTIFICATION.RECIPIENT_ID)
+        .from(NOTIFICATION)
+        .where(NOTIFICATION.ISSUE_ID.eq(issue))
+        .and(NOTIFICATION.TYPE.eq("WORKFLOW_UNRESPONSIVE"))
+        .orderBy(NOTIFICATION.RECIPIENT_ID)
+        .fetch(NOTIFICATION.RECIPIENT_ID);
+  }
+}

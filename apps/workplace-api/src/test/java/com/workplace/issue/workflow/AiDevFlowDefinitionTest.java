@@ -295,6 +295,17 @@ class AiDevFlowDefinitionTest {
   }
 
   @Test
+  @DisplayName("review 만 되돌릴 수 없는 노드다(머지는 되돌릴 수 없다, WP-2246)")
+  void reviewNode_isIrreversible() {
+    assertThat(node("review").irreversible()).isTrue();
+    for (WorkflowModel.Node n : model.nodes().values()) {
+      if (!"review".equals(n.key())) {
+        assertThat(n.irreversible()).as("%s.irreversible", n.key()).isFalse();
+      }
+    }
+  }
+
+  @Test
   @DisplayName("관문 노드는 산출물(검증한 HEAD·PR 주소·기획 문서)을 꼭 내놓아야 한다")
   void gateOutputsRequired() {
     assertOutput("develop", "verifiedHead", "string");
