@@ -80,6 +80,7 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
   private static final String API = "/api/v1";
 
   @Autowired MockMvc mvc;
+  @Autowired com.workplace.issue.workflow.service.WorkflowAgentWorkBridge bridge;
   @Autowired ObjectMapper om;
   @Autowired DSLContext dsl;
   @Autowired JwtTokenProvider jwt;
@@ -961,6 +962,79 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
     var dispatcher = new NotificationDispatcher(notificationService);
     events.stream(IssueAssignedEvent.class).forEach(dispatcher::onIssueAssigned);
     wakes().forEach(dispatcher::onWorkflowNodeWake);
+  }
+
+  // ───────────────────────── 끝난 실행의 질문 행 (WP-2273) ─────────────────────────
+
+  @Test
+  @DisplayName("질문 대기 중 실행을 취소하면 INPUT_REQUIRED 행이 CANCELED 로 닫힌다")
+  void cancelRun_closesInputRequiredRow() {
+    long bot = agent("EXTERNAL");
+    long wf = publish(yaml(bot, agent("EXTERNAL")));
+    long issue = issue(lead);
+    ok(startReq(issue, wf), pm);
+    ok(move(issue, "work", "ask", "어느 쪽으로 할까요?", 0, "k1"), pm);
+    assertThat(activeStates(issue, bot)).containsExactly("INPUT_REQUIRED");
+    // 조치는 멈춘 실행만 받는다 — 질문 대기 실행을 멈춘 상태로 만든 뒤 취소한다(현재 revision 유지).
+    int rev = runRevision(issue);
+    dsl.update(WORKFLOW_RUN)
+        .set(WORKFLOW_RUN.STATUS, "SUSPENDED")
+        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+        .execute();
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.STATUS, "BLOCKED")
+        .set(NODE_RUN.WAITING_REASON, "BLOCKED")
+        .where(NODE_RUN.LEFT_AT.isNull())
+        .and(
+            NODE_RUN.RUN_ID.in(
+                DSL.select(WORKFLOW_RUN.ID)
+                    .from(WORKFLOW_RUN)
+                    .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))))
+        .execute();
+
+    ok(
+        post(API + "/issues/" + issue + "/workflow/recover")
+            .content(json("action", "CANCEL", "expectedRevision", rev)),
+        lead);
+
+    assertThat(runStatus(issue)).isEqualTo("CANCELED");
+    assertThat(activeStates(issue, bot)).isEmpty();
+    assertThat(allStates(issue, bot)).containsExactly("CANCELED");
+  }
+
+  @Test
+  @DisplayName("실행이 끝에 도달해 끝나면 남은 INPUT_REQUIRED 행이 COMPLETED 로 닫히고, 다른 상태 행은 건드리지 않는다")
+  void runCompleted_closesInputRequiredRowOnly() {
+    long bot = agent("EXTERNAL");
+    long other = agent("EXTERNAL");
+    long wf = publish(yaml(bot, other));
+    long issue = issue(lead);
+    ok(startReq(issue, wf), pm);
+    ok(move(issue, "work", "ask", "어느 쪽으로 할까요?", 0, "k1"), pm);
+    long runId =
+        dsl.select(WORKFLOW_RUN.ID)
+            .from(WORKFLOW_RUN)
+            .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+            .fetchOne(WORKFLOW_RUN.ID);
+
+    // 이 실행과 무관한 다른 AI 의 작업 중 행 — 실행 끝이 건드리지 않아야 한다.
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.STATE, "WORKING")
+        .where(AGENT_WORK.ISSUE_ID.eq(issue))
+        .and(AGENT_WORK.WORKER_ID.eq(bot))
+        .execute();
+    bridge.onRunEnded(issue, runId, false);
+    assertThat(activeStates(issue, bot)).containsExactly("WORKING");
+
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.STATE, "INPUT_REQUIRED")
+        .where(AGENT_WORK.ISSUE_ID.eq(issue))
+        .and(AGENT_WORK.WORKER_ID.eq(bot))
+        .execute();
+    bridge.onRunEnded(issue, runId, false);
+
+    assertThat(activeStates(issue, bot)).isEmpty();
+    assertThat(allStates(issue, bot)).containsExactly("COMPLETED");
   }
 
   // ───────────────────────── 이슈 닫기 ─────────────────────────

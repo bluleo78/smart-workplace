@@ -3,6 +3,7 @@ package com.workplace.issue.service;
 import static com.workplace.issue.service.SearchParams.csv;
 import static com.workplace.issue.service.SearchParams.trimToNull;
 
+import com.workplace.global.dto.UserSummary;
 import com.workplace.issue.dto.AgentWorkState;
 import com.workplace.issue.dto.AiTaskCounts;
 import com.workplace.issue.dto.AiTaskCursor;
@@ -13,13 +14,19 @@ import com.workplace.issue.dto.IssueRecurrenceSummary;
 import com.workplace.issue.dto.IssueResponse;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueSearchResponse;
+import com.workplace.issue.dto.WorkflowTurnView;
 import com.workplace.issue.repository.AiTaskRepository;
 import com.workplace.issue.repository.AiTaskRepository.AiTaskQuery;
 import com.workplace.issue.repository.AiTaskRepository.AiTaskRow;
 import com.workplace.issue.repository.IssueRecurrenceRepository;
 import com.workplace.issue.repository.IssueRepository;
+import com.workplace.issue.workflow.repository.HumanTurnRow;
+import com.workplace.issue.workflow.repository.WorkflowRunRepository;
 import com.workplace.project.repository.ProjectRepository;
+import com.workplace.user.dto.UserResponse;
+import com.workplace.user.repository.UserRepository;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -44,6 +51,9 @@ public class AiTaskSearchService {
   private final AgentWorkService agentWorkService;
   // WP-989 행의 반복 요약 — 페이지 이슈들의 반복 행을 한 번에 읽는다.
   private final IssueRecurrenceRepository recurrenceRepository;
+  // WP-2265 사람 차례 — 페이지 이슈들의 활성 실행 위치를 한 번에 읽고, 방문 담당을 사용자 요약으로 푼다.
+  private final WorkflowRunRepository workflowRunRepository;
+  private final UserRepository userRepository;
 
   /**
    * 프로젝트 → 에픽 묶음 단위 급한 순 한 페이지(WP-375, WP-426). 마지막 행의 정렬 키 10개가 다음 커서, 에픽 묶음 행에는 aiGroup 을, 모든 행에는
@@ -77,6 +87,7 @@ public class AiTaskSearchService {
     // WP-989 반복 AI 작업 — 반복 행이 있는 이슈만 키가 있다(없으면 행에 recurrence 를 싣지 않는다).
     var recurrences =
         recurrenceRepository.findByIssueIds(issueRows.stream().map(IssueRow::id).toList());
+    var turns = workflowTurns(issueRows.stream().map(IssueRow::id).toList());
     List<IssueResponse> withGroups = new ArrayList<>(items.size());
     for (int i = 0; i < items.size(); i++) {
       AiTaskRow r = rows.get(i);
@@ -98,6 +109,7 @@ public class AiTaskSearchService {
       withGroups.add(
           items
               .get(i)
+              .withWorkflowTurn(turns.get(r.row().id()))
               .withAiGroup(g)
               .withAiProject(new AiTaskProject(pName, r.projectSize()))
               .withRecurrence(
@@ -118,6 +130,31 @@ public class AiTaskSearchService {
       hasMore = true;
     }
     return new IssueSearchResponse(withGroups, nextCursor, hasMore);
+  }
+
+  /**
+   * 사람 차례(WP-2265) — 페이지 이슈들 중 활성 실행의 지금 노드가 사람 노드인 이슈의 {@link WorkflowTurnView}. 노드 이름이 없으면 key 로
+   * 대신하고, 담당은 한 번에 읽은 사용자 요약이다(없는 사용자는 건너뜀).
+   */
+  private Map<Long, WorkflowTurnView> workflowTurns(List<Long> issueIds) {
+    Map<Long, HumanTurnRow> rows = workflowRunRepository.findHumanTurnsByIssueIds(issueIds);
+    if (rows.isEmpty()) return Map.of();
+    List<Long> userIds =
+        rows.values().stream().flatMap(t -> t.assigneeIds().stream()).distinct().toList();
+    Map<Long, UserSummary> users = new HashMap<>();
+    for (UserResponse u : userRepository.findByIds(userIds)) users.put(u.id(), u.toSummary());
+    Map<Long, WorkflowTurnView> out = new HashMap<>();
+    rows.forEach(
+        (issueId, t) ->
+            out.put(
+                issueId,
+                new WorkflowTurnView(
+                    t.nodeKey(),
+                    t.nodeName() == null ? t.nodeKey() : t.nodeName(),
+                    t.assigneeIds().stream().map(users::get).filter(Objects::nonNull).toList(),
+                    t.enteredAt(),
+                    t.asking())));
+    return out;
   }
 
   /**

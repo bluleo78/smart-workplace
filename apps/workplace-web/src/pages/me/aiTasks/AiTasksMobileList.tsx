@@ -14,11 +14,12 @@ import {
   AgentStateBadge,
   AgentToolChip,
 } from '@/components/ai/agentWork/AgentWorkBits'
+import { relTime } from '@/components/ai/relTime'
 import { ProjectRunHead } from '@/components/issue/ProjectRunHead'
 import { RecurrenceMarker } from '@/components/issue/recurrence/RecurrenceMarker'
 import { IssueStatusIcon } from '@/components/issues/IssueStatusIcon'
 import { ParentChip } from '@/components/issues/ParentChip'
-import { displayState, issueChatPath, primaryWork } from '@/lib/agentWork'
+import { displayState, humanTurnNote, humanTurnOnly, primaryWork, stateLinkPath } from '@/lib/agentWork'
 import { splitByProject } from '@/lib/projectRuns'
 import { cn } from '@/lib/utils'
 import type { IssueResponse } from '@/types/issue'
@@ -35,6 +36,9 @@ import { EpicHeadTitle, NoEpicHeadTitle } from './EpicHeadTitle'
 function MobileRow({ it, depth = 1, showParent = false }: { it: IssueResponse; depth?: 1 | 2; showParent?: boolean }) {
   const w = primaryWork(it.agentWork)
   const state = displayState(it)
+  // 사람 차례만 있는 행(WP-2265) — 최근 보고 줄·마지막 보고를 workflowTurn 으로 채운다.
+  const turn = humanTurnOnly(it)
+  const note = turn ? humanTurnNote(turn) : w?.note
   const tid = `ai-row-${it.id}`
   return (
     <li className={cn('border-b px-1 py-2.5', depth === 2 && 'pl-10')} data-testid={tid}>
@@ -62,7 +66,7 @@ function MobileRow({ it, depth = 1, showParent = false }: { it: IssueResponse; d
               {state && (
                 <AgentStateBadge
                   state={state}
-                  to={state === 'INPUT_REQUIRED' ? issueChatPath(it.projectKey, it.number) : undefined}
+                  to={stateLinkPath(it, state)}
                   data-testid={`${tid}-state`}
                 />
               )}
@@ -73,12 +77,17 @@ function MobileRow({ it, depth = 1, showParent = false }: { it: IssueResponse; d
               {w && <AgentProgress w={w} variant="text" hideEmpty className="shrink-0" data-testid={`${tid}-progress`} />}
               {/* 가족 머리는 하위까지 본 최근 보고 기준(WP-1800). */}
               {w && <AgentLastReport w={familyLastReport(it, w)} className="shrink-0" endedLabel data-testid={`${tid}-last`} />}
+              {turn && (
+                <span className="shrink-0 text-xs text-muted-foreground" title={`마지막 보고 ${relTime(turn.enteredAt)}`} data-testid={`${tid}-last`}>
+                  {relTime(turn.enteredAt)}
+                </span>
+              )}
             </div>
             <AiTaskAssignee issue={it} work={w} />
           </div>
-          {w?.note && (
-            <p className="mt-1 truncate text-xs text-muted-foreground" title={w.note} data-testid={`${tid}-note`}>
-              {w.note}
+          {note && (
+            <p className="mt-1 truncate text-xs text-muted-foreground" title={note} data-testid={`${tid}-note`}>
+              {note}
             </p>
           )}
         </div>
@@ -97,7 +106,7 @@ function MobileGroupHead({ tid, head, children }: { tid: string; head: IssueResp
       <div className="flex min-h-7 min-w-0 items-center gap-1.5">{children}</div>
       {head && state && (
         <div className="mt-1 flex min-w-0 items-center gap-1.5 pl-[22px] text-xs text-muted-foreground" data-testid={`${tid}-meta`}>
-          <AgentStateBadge state={state} to={state === 'INPUT_REQUIRED' ? issueChatPath(head.projectKey, head.number) : undefined} />
+          <AgentStateBadge state={state} to={stateLinkPath(head, state)} />
           {w && <AgentNextRun w={w} className="shrink-0" data-testid={`${tid}-next-run`} />}
           {w?.note && <span className="min-w-0 truncate" title={w.note}>{w.note}</span>}
         </div>

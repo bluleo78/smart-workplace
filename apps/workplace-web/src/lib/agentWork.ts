@@ -1,7 +1,7 @@
 // AI 작업 진행(WP-377) 순수 로직 — 라벨·정렬·대표 작업·진행률 계산. 컴포넌트는 이 모듈만 호출한다(vitest 로 검증 가능).
 import { ISSUE_CHAT_QUERY } from '@/lib/issueChatParam'
 
-import type { AgentWorkState, AgentWorkView, IssueResponse } from '../types/issue'
+import type { AgentWorkState, AgentWorkView, IssueResponse, WorkflowTurnView } from '../types/issue'
 import { kstParts, kstWeekday, parseUtcDate, sameDay } from './formatters'
 import { ownLookup } from './ownLookup'
 
@@ -139,12 +139,40 @@ export function progressView(
   return { pct, text: w.stepsTotal ? `${w.stepsDone ?? 0}/${w.stepsTotal}` : `${pct}%` }
 }
 
-/** 목록·상세에 보일 AI 진행 상태 — 대표 작업 상태, 작업이 없고 AI 담당 + TODO 면 시작 전, 그 외 null(배지 없음). */
+/**
+ * 사람 차례만 있는 행인지(WP-2265) — AI 작업(agent_work)은 없고 워크플로우 실행이 사람 노드에서 결과 선택을 기다리는 이슈.
+ * 이 행은 AI 진행 칸을 「답변 필요」로 채우고 최근 보고·담당자·마지막 보고를 workflowTurn 으로 그린다.
+ */
+export function humanTurnOnly(issue: Pick<IssueResponse, 'agentWork' | 'workflowTurn'>): WorkflowTurnView | null {
+  return primaryWork(issue.agentWork) ? null : (issue.workflowTurn ?? null)
+}
+
+/** 사람 차례 행의 최근 보고 글 — 「<노드 이름> — 결과 고르기」. */
+export function humanTurnNote(turn: Pick<WorkflowTurnView, 'nodeName'>): string {
+  return `${turn.nodeName} — 결과 고르기`
+}
+
+/**
+ * 「답변 필요」 배지·행이 가리킬 링크 — 사람 차례는 질문 대기(asking)면 이슈 챗, 아니면 이슈 상세(결과를 거기서 고른다).
+ * AI 질문(INPUT_REQUIRED)은 기존처럼 이슈 챗. 그 밖의 상태는 링크 없음.
+ */
+export function stateLinkPath(
+  issue: Pick<IssueResponse, 'projectKey' | 'number' | 'agentWork' | 'workflowTurn'>,
+  state: AgentWorkState | 'NOT_STARTED' | null,
+): string | undefined {
+  if (state !== 'INPUT_REQUIRED') return undefined
+  const turn = humanTurnOnly(issue)
+  if (turn && !turn.asking) return `/projects/${issue.projectKey}/issues/${issue.number}`
+  return issueChatPath(issue.projectKey, issue.number)
+}
+
+/** 목록·상세에 보일 AI 진행 상태 — 대표 작업 상태, 작업이 없고 사람 차례면 답변 필요(WP-2265), 작업이 없고 AI 담당 + TODO 면 시작 전, 그 외 null(배지 없음). */
 export function displayState(
-  issue: Pick<IssueResponse, 'assignees' | 'status' | 'agentWork'>,
+  issue: Pick<IssueResponse, 'assignees' | 'status' | 'agentWork'> & { workflowTurn?: WorkflowTurnView | null },
 ): AgentWorkState | 'NOT_STARTED' | null {
   const p = primaryWork(issue.agentWork)
   if (p) return p.state
+  if (issue.workflowTurn) return 'INPUT_REQUIRED'
   if (issue.status === 'TODO' && issue.assignees.some((a) => a.kind === 'AGENT')) return 'NOT_STARTED'
   return null
 }

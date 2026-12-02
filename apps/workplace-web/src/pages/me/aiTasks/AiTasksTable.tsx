@@ -13,6 +13,7 @@ import {
   AgentStateBadge,
   AgentToolChip,
 } from '@/components/ai/agentWork/AgentWorkBits'
+import { relTime } from '@/components/ai/relTime'
 import { ProjectRunHead } from '@/components/issue/ProjectRunHead'
 import { RecurrenceMarker } from '@/components/issue/recurrence/RecurrenceMarker'
 import { ChildProgress } from '@/components/issues/ChildProgress'
@@ -21,7 +22,7 @@ import { IssueStatusIcon } from '@/components/issues/IssueStatusIcon'
 import { ParentChip } from '@/components/issues/ParentChip'
 import { IssueTypeBadge } from '@/components/issueTypes/IssueTypeBadge'
 import { AssigneeAvatar } from '@/components/users/UserAvatar'
-import { agentToolLabel, displayState, issueChatPath, primaryWork, progressView } from '@/lib/agentWork'
+import { agentToolLabel, displayState, humanTurnNote, humanTurnOnly, primaryWork, progressView, stateLinkPath } from '@/lib/agentWork'
 import { LIST_HEAD_CELL_CLASS } from '@/lib/listStyles'
 import { splitByProject } from '@/lib/projectRuns'
 import { isInactiveUser, withInactiveSuffix } from '@/lib/userStatus'
@@ -48,9 +49,11 @@ const PROGRESS_COL_CLASS = 'hidden @min-[53.25rem]/ai:table-cell'
  *  대표 작업 작업자 → 없으면 첫 AI 담당자 → 그 외 첫 담당자. 진행 중 작업이 2건 이상이면 +N. */
 export function AiTaskAssignee({ issue, work, testId }: { issue: IssueResponse; work: AgentWorkView | null; testId?: string }) {
   // 작업자 요약에도 서버가 active 를 싣는다(WP-1160) — 담당에서 빠진 작업자도 정지 여부를 안다.
-  const u = work?.worker ?? issue.assignees.find((a) => a.kind === 'AGENT') ?? issue.assignees[0]
+  // 사람 차례만 있는 행(WP-2265)은 노드 담당(사람)이 담당자 — 여럿이면 +N.
+  const turn = humanTurnOnly(issue)
+  const u = turn?.assignees[0] ?? work?.worker ?? issue.assignees.find((a) => a.kind === 'AGENT') ?? issue.assignees[0]
   if (!u) return DASH
-  const more = (issue.agentWork?.length ?? 0) - 1
+  const more = turn ? turn.assignees.length - 1 : (issue.agentWork?.length ?? 0) - 1
   // 좁은 폭에서 에이전트 유형 칸이 숨어도 도구를 알 수 있게 툴팁에 「이름 · 도구」(WP-917). 도구를 모르면 이름만.
   const tool = work?.tool ? agentToolLabel(work.tool) : null
   // 정지된 담당자는 담당자 칸·작업 목록처럼 회색 아바타 + 「(비활성)」(WP-1100).
@@ -75,7 +78,10 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
     )
   const w = primaryWork(it.agentWork)
   const state = displayState(it)
-  const to = state === 'INPUT_REQUIRED' ? issueChatPath(it.projectKey, it.number) : undefined
+  const to = stateLinkPath(it, state)
+  // 사람 차례만 있는 행(WP-2265) — 최근 보고·마지막 보고를 workflowTurn 으로 채운다(진행률·에이전트 유형은 비움).
+  const turn = humanTurnOnly(it)
+  const note = turn ? humanTurnNote(turn) : w?.note
   return (
     <>
       <td>
@@ -103,8 +109,8 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
           {w && <AgentNextRun w={w} className="shrink-0" data-testid={`${tid}-next-run`} />}
           {/* 반복 작업(WP-989) — 예정 라벨 옆에 「↻ 매주 월·수 08:30」. */}
           {it.recurrence && <RecurrenceMarker recurrence={it.recurrence} className="shrink-0" data-testid={`${tid}-recurrence`} />}
-          <p className="min-w-0 truncate font-normal text-muted-foreground" title={w?.note ?? undefined} data-testid={`${tid}-note`}>
-            {w?.note ?? '—'}
+          <p className="min-w-0 truncate font-normal text-muted-foreground" title={note ?? undefined} data-testid={`${tid}-note`}>
+            {note ?? '—'}
           </p>
         </div>
       </td>
@@ -112,7 +118,13 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
       <td className="pr-2"><AiTaskAssignee issue={it} work={w} testId={`${tid}-assignee`} /></td>
       <td className={TOOL_COL_CLASS}>{w?.tool ? <AgentToolChip tool={w.tool} className="max-w-full" data-testid={`${tid}-tool`} /> : DASH}</td>
       {/* 가족 머리 행은 하위까지 본 가장 최근 보고 시각·정체 여부로 보인다(WP-1800). */}
-      <td>{w && w.state !== 'SUBMITTED' ? <AgentLastReport w={familyLastReport(it, w)} data-testid={`${tid}-last`} /> : DASH}</td>
+      <td>
+        {turn ? (
+          <span className="text-xs text-muted-foreground" title={`마지막 보고 ${relTime(turn.enteredAt)}`} data-testid={`${tid}-last`}>
+            {relTime(turn.enteredAt)}
+          </span>
+        ) : w && w.state !== 'SUBMITTED' ? <AgentLastReport w={familyLastReport(it, w)} data-testid={`${tid}-last`} /> : DASH}
+      </td>
     </>
   )
 }

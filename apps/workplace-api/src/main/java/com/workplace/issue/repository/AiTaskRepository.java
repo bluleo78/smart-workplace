@@ -6,7 +6,10 @@ import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
+import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.USER;
+import static com.workplace.jooq.Tables.WORKFLOW_RUN;
+import static com.workplace.jooq.Tables.WORKFLOW_VERSION;
 import static org.jooq.impl.DSL.coalesce;
 import static org.jooq.impl.DSL.count;
 import static org.jooq.impl.DSL.exists;
@@ -26,6 +29,9 @@ import com.workplace.issue.dto.AiTaskCounts;
 import com.workplace.issue.dto.AiTaskCursor;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.repository.KeysetSeek.SeekKey;
+import com.workplace.jooq.tables.NodeRun;
+import com.workplace.jooq.tables.WorkflowRun;
+import com.workplace.jooq.tables.WorkflowVersion;
 import com.workplace.user.dto.UserKind;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -41,6 +47,8 @@ import org.jooq.CommonTableExpression;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
+import org.jooq.Record1;
+import org.jooq.SelectConditionStep;
 import org.jooq.SelectField;
 import org.jooq.SortField;
 import org.jooq.Table;
@@ -198,6 +206,17 @@ public class AiTaskRepository {
     final Field<Long> humanDoneId;
     final Field<Long> myDoneId;
 
+    /**
+     * 사람 차례(WP-2265) — 활성 실행의 지금 노드가 human_task 이고 <b>이 범위에서 보이는</b> 이슈의 그 방문 진입 시각(없으면 NULL).
+     * agent_work 행이 없어도 목록·건수에 「답변 필요」로 싣기 위해 실행 위치로 계산한다. 보이는 범위 = 전체 범위이거나, 나와 관련(내 이슈 또는 내가 그 방문
+     * 담당) — 범위 판정을 서브쿼리 안에 두어 한 번만 계산하고, open·done·정렬이 같은 값을 쓴다(보이지 않는 차례 때문에 이슈가 어느 보기에도 안 걸리는 일이
+     * 없게).
+     */
+    final Field<OffsetDateTime> turnAt;
+
+    /** 사람 차례가 이 범위에서 보이는지 — turnAt 이 있으면 참. */
+    final Condition liveTurn;
+
     /** 진행 중 상태 묶음 키 → 그 상태들 중 하나인 진행 중 작업이 있는지. */
     final Map<String, Field<Boolean>> liveIn = new LinkedHashMap<>();
 
@@ -236,6 +255,12 @@ public class AiTaskRepository {
       if (withLiveStale) {
         cols.add(DSL.boolOr(live.and(AgentWorkRepository.stale())).as("w_live_stale"));
       }
+      // 사람 차례(WP-2265) — 바깥 ISSUE 만 참조하는 스칼라 서브쿼리(범위 조건 포함).
+      Condition turnScope =
+          all
+              ? DSL.trueCondition()
+              : issueMine(callerId).or(DSL.val(callerId).eq(DSL.any(HT_NODE.ASSIGNEE_IDS)));
+      cols.add(humanTurn(HT_NODE.ENTERED_AT, turnScope).asField("w_turn_at"));
       addDone(cols, "all", ended, withDoneIds);
       addDone(cols, "human", ended.and(human), withDoneIds);
       if (!all) addDone(cols, "my", ended.and(mine), withDoneIds);
@@ -250,7 +275,8 @@ public class AiTaskRepository {
                       .on(USER.ID.eq(AGENT_WORK.WORKER_ID))
                       .where(AGENT_WORK.ISSUE_ID.eq(ISSUE.ID))
                       // 작업 기록이 없는 이슈는 요약 행 자체가 없다 → 조인에서 빠진다(사전 필터). 어느 보기든 작업 기록을 요구한다.
-                      .having(count().gt(0)))
+                      // 작업 기록이 없어도 사람 차례(활성 실행이 사람 노드)면 요약 행을 남긴다(WP-2265).
+                      .having(count().gt(0).or(exists(humanTurn(DSL.inline(1), turnScope)))))
               .as("aw");
       Condition agentAssignedCol = DSL.condition(table.field("w_agent_assigned", Boolean.class));
       issueMine =
@@ -261,6 +287,8 @@ public class AiTaskRepository {
       liveAt = table.field("w_live_at", OffsetDateTime.class);
       humanLive = table.field("w_human_live", Boolean.class);
       myLive = all ? null : table.field("w_my_live", Boolean.class);
+      turnAt = table.field("w_turn_at", OffsetDateTime.class);
+      liveTurn = turnAt.isNotNull();
       liveStale = withLiveStale ? table.field("w_live_stale", Boolean.class) : null;
       allDoneAt = table.field("w_all_done_at", OffsetDateTime.class);
       humanDoneAt = table.field("w_human_done_at", OffsetDateTime.class);
@@ -270,7 +298,13 @@ public class AiTaskRepository {
       myDoneId = withDoneIds && !all ? table.field("w_my_done_id", Long.class) : null;
       liveStateSets
           .keySet()
-          .forEach(key -> liveIn.put(key, table.field("w_live_" + key, Boolean.class)));
+          .forEach(
+              key -> {
+                Field<Boolean> col = table.field("w_live_" + key, Boolean.class);
+                // 「답변 필요」 묶음에는 사람 차례도 든다 — AI 행 INPUT_REQUIRED 와 겹쳐도 이슈 단위 불리언이라 한 번만 센다.
+                boolean withTurn = liveStateSets.get(key).contains(AgentWorkState.INPUT_REQUIRED);
+                liveIn.put(key, withTurn ? field(DSL.condition(col).or(liveTurn)) : col);
+              });
     }
 
     /** 근거 하나의 대표 종료 작업 — 최근 종료 시각과, 같은 순서(종료 시각 DESC → 취소 뒤 → id DESC)의 첫 id. */
@@ -301,31 +335,75 @@ public class AiTaskRepository {
     /** 미완료 보기 — 살아 있는 작업이 있고, AI 담당이거나 / 내 이슈에서 사람 작업이 진행 중이거나 / 내 사람 작업이 진행 중. */
     Condition open() {
       Condition c = delegated.or(issueMine.and(DSL.condition(humanLive)));
-      return hasLive().and(all ? c : c.or(DSL.condition(myLive)));
+      return hasLive().and(all ? c : c.or(DSL.condition(myLive))).or(liveTurn);
     }
 
     /** 완료 보기 — 살아 있는 작업이 없고(미완료와 배타), 근거별 후보 안에 요청한 종료 상태의 종료 작업이 있음. */
     Condition done() {
-      return DSL.not(hasLive()).and(tier(allDoneAt, humanDoneAt, myDoneAt).isNotNull());
+      // 사람 차례인 이슈는 아직 끝난 게 아니므로 완료 보기에서 뺀다(WP-2265).
+      return DSL.not(hasLive())
+          .and(DSL.not(liveTurn))
+          .and(tier(allDoneAt, humanDoneAt, myDoneAt).isNotNull());
     }
 
     /** 대표 종료 작업 id — 살아 있는 작업이 없을 때만(완료 보기 행), 그 밖은 NULL. */
     Field<Long> endedWorkId() {
-      return when(hasLive(), inline((Long) null, Long.class))
+      return when(hasLive().or(liveTurn), inline((Long) null, Long.class))
           .otherwise(tier(allDoneId, humanDoneId, myDoneId));
     }
 
     /** 정렬 키 1 — 살아 있는 작업 중 가장 급한 상태의 순위, 없거나 모르는 상태뿐이면 맨 뒤(NO_WORK_RANK). */
     Field<Integer> rank() {
       Field<Integer> last = inline(AgentWorkState.NO_WORK_RANK);
-      return coalesce(when(hasLive(), liveRank), last);
+      Field<Integer> base = coalesce(when(hasLive(), liveRank), last);
+      // 사람 차례는 「답변 필요」 순위로 끌어올린다(AI 행이 더 급하면 그대로) — 사람이 할 일이 먼저 보이게.
+      return when(
+              liveTurn, DSL.least(base, inline(AgentWorkState.rank(AgentWorkState.INPUT_REQUIRED))))
+          .otherwise(base);
     }
 
     /** 정렬 키 2 — 살아 있는 작업의 마지막 보고 시각, 없으면(완료 보기) 대표 종료 작업의 종료 시각, 그것도 없으면 이슈 수정 시각. */
     Field<OffsetDateTime> sortAt() {
-      return coalesce(
-          when(hasLive(), liveAt), tier(allDoneAt, humanDoneAt, myDoneAt), ISSUE.UPDATED_AT);
+      // 사람 차례면 그 방문에 들어온 시각이 마지막 보고 시각이다.
+      return when(liveTurn, turnAt)
+          .otherwise(
+              coalesce(
+                  when(hasLive(), liveAt),
+                  tier(allDoneAt, humanDoneAt, myDoneAt),
+                  ISSUE.UPDATED_AT));
     }
+  }
+
+  /** 사람 차례 판정용 별칭 — 바깥 쿼리의 워크플로우 표와 겹치지 않게 접두를 둔다. */
+  private static final WorkflowRun HT_RUN = WORKFLOW_RUN.as("ht_run");
+
+  private static final NodeRun HT_NODE = NODE_RUN.as("ht_node");
+  private static final WorkflowVersion HT_VER = WORKFLOW_VERSION.as("ht_ver");
+
+  /**
+   * 사람 차례(WP-2265) 서브쿼리 — 바깥 이슈의 활성 실행(RUNNING·WAITING)에서 ACTIVE 방문이 지금 노드이고, 그 노드가 게시본 모델의
+   * human_task 인 한 건에서 {@code value} 를 읽는다. 이슈가 종료(DONE·CANCELED)면 없다. 이슈당 활성 실행·진행 방문은 각각 하나(부분 유일
+   * 색인)라 최대 한 행. 판정을 SQL 안에 두어 복합 커서와 건수가 같은 정의를 쓴다.
+   */
+  private static <T> SelectConditionStep<Record1<T>> humanTurn(
+      SelectField<T> value, Condition scope) {
+    return select(value)
+        .from(HT_RUN)
+        .join(HT_NODE)
+        .on(HT_NODE.RUN_ID.eq(HT_RUN.ID))
+        .join(HT_VER)
+        .on(HT_VER.ID.eq(HT_RUN.WORKFLOW_VERSION_ID))
+        .where(HT_RUN.ISSUE_ID.eq(ISSUE.ID))
+        .and(HT_RUN.STATUS.in("RUNNING", "WAITING"))
+        .and(HT_NODE.STATUS.eq("ACTIVE"))
+        .and(HT_NODE.NODE_KEY.eq(HT_RUN.CURRENT_NODE))
+        .and(AgentWorkRepository.issueOpen())
+        .and(scope)
+        .and(
+            DSL.condition(
+                "exists (select 1 from jsonb_array_elements({0} -> 'nodes') as nd(v)"
+                    + " where nd.v ->> 'key' = {1} and nd.v ->> 'type' = 'human_task')",
+                HT_VER.MODEL, HT_RUN.CURRENT_NODE));
   }
 
   /** AI 구성원이 담당자인 이슈(바깥 ISSUE). */

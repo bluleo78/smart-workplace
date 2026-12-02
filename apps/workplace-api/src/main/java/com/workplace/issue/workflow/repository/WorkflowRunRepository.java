@@ -11,6 +11,8 @@ import static org.jooq.impl.DSL.count;
 import static org.jooq.impl.DSL.max;
 import static org.jooq.impl.DSL.select;
 
+import com.workplace.global.json.JsonMappers;
+import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.workflow.domain.RunState;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -695,6 +697,58 @@ public class WorkflowRunRepository {
                     r.value11().toInstant(),
                     r.value12().data(),
                     r.value13()));
+  }
+
+  /**
+   * 이슈들의 사람 차례(WP-2265) — 활성(RUNNING·WAITING) 실행의 지금 노드가 ACTIVE 방문이고 게시본 모델에서 human_task 인 것을 이슈 id
+   * 로 모아 읽는다. 종료(DONE·CANCELED) 이슈는 뺀다. 이슈당 활성 실행·진행 방문은 하나(부분 유일 색인)라 이슈마다 최대 한 건이다. 목록
+   * 쿼리(AiTaskRepository)가 쓰는 판정과 같은 정의이며, 노드 이름·returnTo 는 모델 JSON 의 해당 노드에서 읽는다.
+   */
+  public Map<Long, HumanTurnRow> findHumanTurnsByIssueIds(Collection<Long> issueIds) {
+    Map<Long, HumanTurnRow> out = new LinkedHashMap<>();
+    if (issueIds == null || issueIds.isEmpty()) return out;
+    // 모델의 지금 노드 원소(human_task 만) — 없으면 NULL 이라 where 로 거른다.
+    Field<JSONB> node =
+        DSL.field(
+            "(select nd.v from jsonb_array_elements({0} -> 'nodes') as nd(v)"
+                + " where nd.v ->> 'key' = {1} and nd.v ->> 'type' = 'human_task' limit 1)",
+            JSONB.class, WORKFLOW_VERSION.MODEL, WORKFLOW_RUN.CURRENT_NODE);
+    dsl.select(
+            WORKFLOW_RUN.ISSUE_ID,
+            NODE_RUN.NODE_KEY,
+            NODE_RUN.ASSIGNEE_IDS,
+            NODE_RUN.ENTERED_AT,
+            node)
+        .from(WORKFLOW_RUN)
+        .join(NODE_RUN)
+        .on(NODE_RUN.RUN_ID.eq(WORKFLOW_RUN.ID))
+        .join(WORKFLOW_VERSION)
+        .on(WORKFLOW_VERSION.ID.eq(WORKFLOW_RUN.WORKFLOW_VERSION_ID))
+        .join(ISSUE)
+        .on(ISSUE.ID.eq(WORKFLOW_RUN.ISSUE_ID))
+        .where(WORKFLOW_RUN.ISSUE_ID.in(issueIds))
+        .and(WORKFLOW_RUN.STATUS.in("RUNNING", "WAITING"))
+        .and(NODE_RUN.STATUS.eq("ACTIVE"))
+        .and(NODE_RUN.NODE_KEY.eq(WORKFLOW_RUN.CURRENT_NODE))
+        .and(ISSUE.STATUS.notIn(IssueStatuses.CLOSED))
+        .and(node.isNotNull())
+        .forEach(
+            r -> {
+              var n = JsonMappers.JACKSON2.readTree(r.value5().data());
+              String name = n.path("name").isString() ? n.path("name").asString() : null;
+              boolean asking =
+                  n.path("returnTo").isString() && !n.path("returnTo").asString().isBlank();
+              out.put(
+                  r.value1(),
+                  new HumanTurnRow(
+                      r.value1(),
+                      r.value2(),
+                      name,
+                      Arrays.asList(r.value3()),
+                      r.value4().toInstant(),
+                      asking));
+            });
+    return out;
   }
 
   /**
