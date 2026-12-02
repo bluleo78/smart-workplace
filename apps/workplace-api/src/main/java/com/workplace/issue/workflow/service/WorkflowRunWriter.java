@@ -419,6 +419,12 @@ class WorkflowRunWriter {
         e.route().passed().isEmpty() && !e.viaOnError());
   }
 
+  /** 담당 바꾸기로 새로 들어온 사람 노드 담당에게 ASSIGNED 알림을 커밋 뒤에 내도록 도메인 이벤트를 낸다(WP-2242). */
+  void assigneesChanged(long issueId, List<Long> recipientIds, Long actorId) {
+    publisher.publishEvent(
+        new WorkflowAssigneesChanged(TenantContext.get(), issueId, recipientIds, actorId));
+  }
+
   /**
    * 머무는 노드의 진입 도메인 이벤트를 낸다 — 노드 진입({@link #enter})과 빈 담당 노드 채우기({@code
    * WorkflowRunService#fillEmptyNode}, WP-2186)가 같은 이벤트 모양으로 깨우게 한 곳에 둔다(필드가 늘어도 두 곳이 어긋나지 않게).
@@ -428,12 +434,6 @@ class WorkflowRunWriter {
    *     이동은 AI_QUESTION 이 알려서 겹치지 않게 거짓이다
    * @param actorMoved 행위자가 이 노드로 곧장 옮겼는가 — 참일 때만 차례 알림에서 행위자를 뺀다(WP-2267 리뷰 후속)
    */
-  /** 담당 바꾸기로 새로 들어온 사람 노드 담당에게 ASSIGNED 알림을 커밋 뒤에 내도록 도메인 이벤트를 낸다(WP-2242). */
-  void assigneesChanged(long issueId, List<Long> recipientIds, Long actorId) {
-    publisher.publishEvent(
-        new WorkflowAssigneesChanged(TenantContext.get(), issueId, recipientIds, actorId));
-  }
-
   void nodeEntered(
       long runId,
       long issueId,
