@@ -2060,11 +2060,16 @@ test('work-loop 의 금지(main·gitlab push·태그·운영 배포·DONE)는 �
   assert.ok(!line.includes('승인 다음 노드에서 deploy 스킬로 하는 반영 —'), '옛 좁은 예외가 남았다');
   assert.ok(!/DONE 의 예외는 아래 「본문 지시」가 시킨 이슈 닫기뿐이다/.test(line), 'DONE 예외가 본문 지시뿐으로 남았다');
   includesAll(lineWith(skillBody, '- **push 는 PR 흐름에서만 한다**'), ['배포 예외'], 'push 는 PR 흐름');
+  // 개발·검토 AI 의 금지는 그대로다 — 배포 예외가 그들에게 넓어지지 않게 고정한다.
+  assert.ok(line.includes('개발·검토 AI 에게는 해당하지 않는다'), '배포 예외가 개발·검토 AI 에게 한정되지 않았다');
 });
 test('deploy SKILL.md 는 노드가 시킨 일 전체를 예외로 적고 반영은 승인 다음 노드에서만 한다 (WP-2260)', () => {
   const text = deploySkill;
   const line = lineWith(text, '- **규칙의 예외');
   includesAll(line, [DEPLOY_NODE_WORK, '승인 다음 노드'], '규칙의 예외');
+  // 노드 지시와 상관없이 하지 않는 운영 변경 — 예외가 이것까지 풀지 않게 고정한다.
+  includesAll(line, ['이미지 빌드', 'Secret', '다른 네임스페이스', '노드가 시켜도 하지 않는다'], '운영 변경 금지');
+  assert.ok(!line.includes('노드가 시키지 않은 운영 변경'), '느슨한 옛 문구가 남았다');
 });
 
 // WP-2240 — 워크플로우가 넘긴 내 노드(③-2)는 HOLD 만 받고 동시 진행 상한은 받지 않는다. 상한은 스스로 가져오는 새 작업(③-1·⑤⑥·대기열)에만 쓴다.

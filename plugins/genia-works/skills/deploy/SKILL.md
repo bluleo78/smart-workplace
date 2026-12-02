@@ -20,7 +20,7 @@ description: Use when a deploy-role AI is on a node of the 「운영 배포」 w
 
 - **승인 없이 반영하지 않는다.** `apply` 는 「운영 배포」 워크플로우에서 사람이 `approve` 로 넘긴 바로 다음 노드에서만 한다(아래 apply 1번). 워크플로우 밖에서 사람이 `apply` 를 불러도 하지 않는다 — 워크플로우로 배포 이슈를 내라고 안내한다.
 - **승인된 태그만 낸다.** `apply` 는 준비 노드가 낸 `tag`·`commit` 을 실행 `context` 에서 읽어 그대로 쓴다. 브랜치 끝을 다시 보거나 새로 고르지 않는다 — 승인 뒤 머지된 커밋이 승인 없이 나가지 않게.
-- **규칙의 예외는 노드가 시킨 일이다.** work-loop·CLAUDE.md 의 금지(main·gitlab push·태그·운영 배포·이슈 DONE)는 일반 개발·검토 AI 의 규칙이다. 배포 담당 AI 가 「운영 배포」 워크플로우 노드가 시킨 일(릴리스 노트 머지·main·gitlab push·태그 push·운영 반영·포함 이슈 닫기)은 예외다. 이 스킬로 반영할 때는 위 「승인 없이 반영하지 않는다」대로 승인 다음 노드에서만 한다. 노드가 시키지 않은 운영 변경(이미지 빌드·Secret·다른 네임스페이스·지우기)은 하지 않는다 — 권한도 없다(deploy-target 차트).
+- **규칙의 예외는 노드가 시킨 일이다.** work-loop·CLAUDE.md 의 금지(main·gitlab push·태그·운영 배포·이슈 DONE)는 일반 개발·검토 AI 의 규칙이다. 배포 담당 AI 가 「운영 배포」 워크플로우 노드가 시킨 일(릴리스 노트 머지·main·gitlab push·태그 push·운영 반영·포함 이슈 닫기)은 예외다. 이 스킬로 반영할 때는 위 「승인 없이 반영하지 않는다」대로 승인 다음 노드에서만 한다. 이미지 빌드·Secret·다른 네임스페이스·지우기 같은 그 밖의 운영 변경은 노드가 시켜도 하지 않는다(태그 push 로 CI 가 이미지를 빌드하는 것은 AI 의 이미지 빌드가 아니다) — 권한도 없다(deploy-target 차트).
 - 클러스터는 Pod 의 ServiceAccount 로만 다룬다. `--context` 를 붙이지 않는다.
 - 보고는 work-on 4번 규칙(note·message)을 따른다. 워크플로우 노드에서는 결과 이동(`move_issue_workflow`)이 끝이다 — work-loop 「워크플로우 이슈」의 넘기기·`WORKFLOW_STALE` 규칙 그대로.
 
