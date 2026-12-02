@@ -70,6 +70,20 @@ describe('get_member 의 me (WP-376)', () => {
     expect(tool(c, 'get_member').description).toContain('slots');
   });
 
+  it('get_member: AI 행은 서버가 준 맡을 수 있는 난이도 두 칸을 그대로 주고, 사람 행에는 없다 (WP-2245)', async () => {
+    const c = mockClient();
+    vi.mocked(c.searchMembers).mockResolvedValue([
+      { ...aiRow, maxDifficulty: 'HIGH', maxDifficultySource: 'SET' },
+      { userId: 8, username: 'kim', name: '김', kind: 'HUMAN' },
+    ]);
+    const ai = JSON.parse(resultText(await tool(c, 'get_member').handler({ username: 'ai-dev' })));
+    expect(ai.maxDifficulty).toBe('HIGH');
+    expect(ai.maxDifficultySource).toBe('SET');
+    const human = JSON.parse(resultText(await tool(c, 'get_member').handler({ username: 'kim' })));
+    expect(human).not.toHaveProperty('maxDifficulty');
+    expect(human).not.toHaveProperty('maxDifficultySource');
+  });
+
   it("get_member: ' ME ' 도 호출자다", async () => {
     const c = mockClient();
     vi.mocked(c.getMe).mockResolvedValue({ id: 7, username: 'ai-dev' });
@@ -100,6 +114,18 @@ describe('get_agent_availability (WP-2247)', () => {
     const out = await tool(c, 'get_agent_availability').handler({ usernames: ['a', 'b'] });
     expect(c.getAgentAvailability).toHaveBeenCalledWith(['a', 'b']);
     expect(JSON.parse(resultText(out))).toEqual(body);
+  });
+
+  it('응답의 maxDifficulty·maxDifficultySource 를 그대로 낸다 (WP-2245)', async () => {
+    const c = mockClient();
+    const body = {
+      agents: [{ username: 'a', assignable: true, reason: null, maxDifficulty: 'MID', maxDifficultySource: 'DEFAULT' }],
+      notFound: [],
+    };
+    vi.mocked(c.getAgentAvailability).mockResolvedValue(body as never);
+    const out = JSON.parse(resultText(await tool(c, 'get_agent_availability').handler({ usernames: ['a'] })));
+    expect(out.agents[0].maxDifficulty).toBe('MID');
+    expect(out.agents[0].maxDifficultySource).toBe('DEFAULT');
   });
 
   it('0명·51명·빈 이름은 zod 가 거절한다', async () => {

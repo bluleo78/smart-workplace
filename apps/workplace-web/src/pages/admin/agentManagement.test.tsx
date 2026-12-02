@@ -7,7 +7,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, describe, expect, test } from 'vitest'
 
 import { AvatarsProvider } from '@/components/users/AvatarsProvider'
 import { MCP_ENDPOINT } from '@/lib/mcpEndpoint'
@@ -529,6 +529,89 @@ test('기본 AI 에 적힌 지시는 열린 칸에 보이고, 맡은 일만 고�
   expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
   expect(calls.puts).toEqual([{ username: 'was_ext', name: '전외부봇', description: '새 설명' }])
   expect(calls.puts[0]).not.toHaveProperty('instructions')
+})
+
+// WP-2245: 맡을 수 있는 난이도 — 맡은 일과 지시 섹션의 고르기. 저장은 바뀐 칸만 보낸다(빼면 서버가 그대로 둔다).
+const DIFFICULTY_AGENT = { maxDifficultySource: 'DEFAULT', maxDifficulty: 'LOW', defaultMaxDifficulty: 'LOW', difficultyTool: 'opencode' } as const
+const SET_HIGH = { maxDifficulty: 'HIGH', maxDifficultySource: 'SET', defaultMaxDifficulty: 'LOW', difficultyTool: 'opencode' } as const
+
+// 상세 응답을 makeAgents 의 해당 에이전트에 난이도 칸을 덮어 돌려주는 핸들러.
+function detailWithDifficulty(difficulty: Record<string, unknown>) {
+  return http.get('/api/v1/admin/agents/:id', ({ params }) =>
+    HttpResponse.json({ ...makeAgents().find((a) => a.id === Number(params.id)), ...difficulty }),
+  )
+}
+
+describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
+  test('고른 등급 「상」·기본 「기본 — 하 (opencode)」·도구 없음 「기본 — 중 (모름)」을 보이고 안내 문구가 있다', async () => {
+    const { unmount } = await renderDetail(100, {}, [
+      detailWithDifficulty(SET_HIGH),
+    ])
+    expect(await screen.findByTestId('agent-difficulty-select')).toHaveTextContent('상')
+    expect(screen.getByTestId('agent-duty-section')).toHaveTextContent('개발자 할당 단계가 이슈 난이도 이상을 맡을 수 있는 AI 만 고릅니다')
+    unmount()
+
+    await renderDetail(100, {}, [
+      detailWithDifficulty(DIFFICULTY_AGENT),
+    ])
+    expect(await screen.findByTestId('agent-difficulty-select')).toHaveTextContent('기본 — 하 (opencode)')
+  })
+
+  test('도구를 모르면 「기본 — 중 (모름)」', async () => {
+    await renderDetail(100, {}, [
+      detailWithDifficulty({ maxDifficulty: 'MID', maxDifficultySource: 'DEFAULT', defaultMaxDifficulty: 'MID', difficultyTool: null }),
+    ])
+    expect(await screen.findByTestId('agent-difficulty-select')).toHaveTextContent('기본 — 중 (모름)')
+  })
+
+  test('「중」을 고르고 저장하면 maxDifficulty "MID", 「기본」을 고르고 저장하면 "" 를 보낸다', async () => {
+    const detail = detailWithDifficulty(SET_HIGH)
+    const { user, calls } = await renderDetail(100, {}, [detail])
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(calls.puts).toHaveLength(1))
+    expect(calls.puts[0]).toMatchObject({ maxDifficulty: 'MID' })
+
+    await user.click(screen.getByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '기본 — 하 (opencode)' }))
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(calls.puts).toHaveLength(2))
+    expect(calls.puts[1]).toMatchObject({ maxDifficulty: '' })
+  })
+
+  test('등급을 바꾸지 않고 맡은 일만 저장하면 body 에 maxDifficulty 가 없다', async () => {
+    const detail = detailWithDifficulty(SET_HIGH)
+    const { user, calls } = await renderDetail(100, {}, [detail])
+    await user.click(await screen.findByLabelText('맡은 일'))
+    await user.paste('설명')
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(calls.puts).toHaveLength(1))
+    expect(calls.puts[0]).not.toHaveProperty('maxDifficulty')
+  })
+
+  test('개인 비서 — 고르기가 막힌다', async () => {
+    await renderDetail(106, {}, [
+      http.get('/api/v1/admin/agents/:id', () => HttpResponse.json({ ...PERSONAL, ...DIFFICULTY_AGENT })),
+    ])
+    expect(await screen.findByTestId('agent-difficulty-select')).toBeDisabled()
+  })
+})
+
+test('목록 — 이름 옆에 맡을 수 있는 난이도 글자를 보이고, 기본값이면 흐리게 보인다', async () => {
+  await renderAgents({
+    extraAgents: [
+      { ...base, id: 110, username: 'dif_set', name: '정한봇', type: 'REGULAR', runtime: 'INTERNAL', runMode: 'SERVER', maxDifficulty: 'HIGH', maxDifficultySource: 'SET', defaultMaxDifficulty: 'LOW', difficultyTool: 'opencode' },
+      { ...base, id: 111, username: 'dif_def', name: '기본봇', type: 'REGULAR', runtime: 'INTERNAL', runMode: 'SERVER', maxDifficulty: 'LOW', maxDifficultySource: 'DEFAULT', defaultMaxDifficulty: 'LOW', difficultyTool: 'opencode' },
+    ],
+  })
+  // 데스크톱 표와 모바일 줄에 같은 testid 가 둘 있을 수 있어 첫 것만 본다.
+  const set = (await screen.findAllByTestId('agent-difficulty-dif_set'))[0]
+  expect(set).toHaveTextContent('상')
+  expect(set).not.toHaveClass('text-muted-foreground')
+  const def = screen.getAllByTestId('agent-difficulty-dif_def')[0]
+  expect(def).toHaveTextContent('하')
+  expect(def).toHaveClass('text-muted-foreground')
 })
 
 test('기본 → 외부 — PUT 뒤 「연결 방법」이 도움말 외부 도구 연결 절을 열고, 명령의 아이디가 채워지며 복사 단추가 그 명령을 복사한다 (WP-1507)', async () => {

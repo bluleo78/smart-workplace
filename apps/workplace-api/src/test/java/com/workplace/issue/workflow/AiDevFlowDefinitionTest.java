@@ -24,7 +24,8 @@ import org.junit.jupiter.api.Test;
  * 저장소의 「AI 개발 흐름」 워크플로우 정의(docs/workflows/ai-dev-flow.yaml)가 서버 파서·검증기를 문제 없이 통과하고 흐름의 핵심 약속(질문
  * 경로·리뷰 횟수 상한·관문 산출물·노드 지시의 필수 문구)을 지키는지 확인한다(WP-1992).
  *
- * <p>왜: 정의는 사람이 손으로 쓴 큰 YAML 이라 고치다 그래프·지시가 깨지기 쉽다. DB 없이 파일만 읽어 빠르게 지킨다.
+ * <p>왜: 정의는 사람이 손으로 쓴 큰 YAML 이라 고치다 그래프·지시가 깨지기 쉽다. DB 없이 파일만 읽어 빠르게 지킨다. 저장소 정의는 운영 게시본(v5) 구조 —
+ * 공통 글 common·repo·code·evidence 와 개발자 할당(assign) 노드 — 를 따른다(WP-2245).
  */
 class AiDevFlowDefinitionTest {
 
@@ -40,22 +41,22 @@ class AiDevFlowDefinitionTest {
   /** 정의 파일의 저장소 상대 경로. */
   private static final String DEFINITION = "docs/workflows/ai-dev-flow.yaml";
 
-  /**
-   * 노드 키 → 그 노드의 펼친 지시에 꼭 있어야 하는 문구. 뒤 Task 가 노드별 지시를 채우며 줄만 더한다. 모든 agent_task 공통 문구는 {@link
-   * #COMMON_MARKERS} 가 맡는다.
-   */
+  /** 이슈 난이도 선택 항목 — 등급은 대문자 셋뿐이다(WP-2245). */
+  private static final List<String> DIFFICULTY_OPTIONS = List.of("HIGH", "MID", "LOW");
+
+  /** 노드 키 → 그 노드의 펼친 지시(use 한 공통 글 포함)에 꼭 있어야 하는 문구. 공통 글 자체의 문구는 {@link #COMMON_MARKERS} 가 맡는다. */
   private static final Map<String, List<String>> NODE_MARKERS =
       Map.ofEntries(
           Map.entry(
               "develop",
               List.of(
-                  // 공통 규칙(셸·시작점)
-                  "Dangerous rm",
+                  // 공통 규칙(셸 한 줄 금지·시작점)
+                  "한 줄 셸 함수",
                   "origin/green",
-                  // 1단계 이해·설계: 질문 판단, 세 스킬, 계획 파일
+                  // 1단계 이해·설계: 질문 판단, 두 스킬, 계획 파일
+                  "「판단 기준」대로 물을지 정한다",
                   "brainstorming",
                   "writing-plans",
-                  "질문 판단",
                   // 2단계 구현: SDD 와 하위 에이전트, 원장을 notes 로, 「전」 캡처
                   "subagent-driven-development",
                   "원장:",
@@ -64,9 +65,9 @@ class AiDevFlowDefinitionTest {
                   // 3단계 자체 리뷰: 리뷰·정리 스킬
                   "/code-review medium",
                   "/simplify",
-                  // 4단계 커밋 합치기: 합치기 방법과 뜻 충돌 반려 때의 rebase
+                  // 4단계 커밋 합치기: 합치기 방법과 결과 rebase 로 들어왔을 때의 rebase
                   "git reset --soft",
-                  "뜻 충돌",
+                  "git rebase origin/main",
                   // 5단계 라이브 검증: 격리 스택과 반영 근거
                   "LIVE_STACK_NAME=work-loop",
                   "반영 근거",
@@ -76,25 +77,25 @@ class AiDevFlowDefinitionTest {
                   "--no-verify",
                   "개발: ",
                   "절차:",
-                  // 리뷰 후속·풀테스트 실패 수정 절
+                  // 리뷰 후속·풀테스트 실패 고치기
                   "[리뷰 후속]",
-                  "[풀테스트 실패] 받기",
+                  "풀테스트 실패 고치기",
                   "cherry-pick -m 1",
                   // 단계 진행 보고와 다시 들어옴 갈래
                   "stepsDone",
-                  "결과 `changes`",
-                  "결과 `redo_procedure`",
-                  "결과 `rebase`",
-                  "결과 `followup`",
+                  "`changes`",
+                  "`redo_procedure`",
+                  "`rebase`",
+                  "`followup`",
                   "rework",
                   // 답을 받아 돌아올 때 이어 할 단계를 정하는 notes 칸
                   "현재 단계",
-                  // 되돌림을 이슈에 남기고 같은 종류 3번째면 BLOCKED 로 막는다
+                  // 되돌림을 이슈에 남기고 같은 종류 3번째면 사람에게 넘긴다
                   "단계 되돌리기")),
           Map.entry(
               "report",
-              // 되돌린 글은 이 PR 의 mergeCommit 으로만 센다(다른 PR 의 되돌림을 세지 않게)
-              List.of("사용 가이드", "확인 위치", "`mergeCommit` 의 앞부분")),
+              // 되돌린 글은 이 이슈의 머지 커밋(짧은 SHA 포함)으로 센다 — 다른 PR 의 되돌림을 세지 않게
+              List.of("사용 가이드", "어디서 보나", "[검토 대기]", "앞부분이 같은 짧은 SHA")),
           Map.entry(
               "review",
               List.of(
@@ -107,56 +108,85 @@ class AiDevFlowDefinitionTest {
                   "--admin",
                   "check-migration-versions",
                   // 호스트에서 머지된 PR 이 review 에 남지 않게
-                  "결과 `merged` 로 이동",
+                  "리뷰 없이 결과 `merged`",
                   // 풀테스트 실패 되돌림이 develop 으로 들어가는 길(결과 followup)
-                  "결과 `followup` 으로 이동",
+                  "결과 `followup`, `assignees` 인자에 PR 본문 `개발:`",
                   // 머지 멈춤 중 사람이 머지한 PR 의 판정·prUrl 출처
-                  "`머지 대기:` 줄이 있으면",
-                  "앞 이동들이 낸 `prUrl`")),
-          Map.entry("triage", List.of("[분류]", "사람에게 질문", "바로 개발")),
-          Map.entry("plan", List.of("비교 조사", "의견 수렴", "기획안")),
-          Map.entry("plan_review", List.of("팀장 검토")),
-          Map.entry("plan_ok", List.of("확정")),
-          Map.entry("handoff", List.of("하위 이슈", "동시 진행: 형제와 따로 가져가도 된다")));
-
-  /**
-   * 공통 shared 글마다 있어야 하는 문구. 노드마다가 아니라 그 shared 글에서 한 번 본다 — 문구가 다른 shared 로 옮겨 가거나 짝을 이루는 두
-   * 글(report_style·workflow_rules 의 SCHEDULED)이 어긋나면 잡히게 shared 이름별로 나눈다.
-   */
-  private static final Map<String, List<String>> COMMON_MARKERS =
-      Map.of(
-          "priorities", List.of("gw-repo", "실행에 조치해야 이 노드가 다시 열린다"),
-          // 차단·인증 필요는 WORKING 보고로 풀리지 않는다
-          "report_style", List.of("note 쓰는 법", "사람이 실행에 조치해야만 풀린다", "'SCHEDULED'", "챗 답"),
-          "shell_rules", List.of("Dangerous rm"),
-          "repo_facts", List.of(".work-loop/project.md", "현재 단계"),
-          "blocked", List.of("같은 단계가 3번 되풀이돼도", "실행에 조치해야 이 노드가 다시 열린다"),
-          // report_style 이 시키는 SCHEDULED 를 허용 목록에도 둔다
-          // 질문은 이슈 챗 질문 글로 남고 답도 챗으로 온다(WP-2093)
-          "workflow_rules",
+                  "`머지 대기:` 줄을 지우고",
+                  "`prUrl` 출력(가장 최근 값)")),
+          Map.entry(
+              "triage",
               List.of(
-                  "WORKFLOW_USE_MOVE",
-                  "다음 회차 대기(SCHEDULED",
-                  "이슈 챗 질문 글",
-                  "챗 답",
-                  // 개발자 고르기는 가용성 조회로 한다(WP-2248)
+                  "[분류]",
+                  "[분류 질문 run <runId>]",
+                  "바로 개발",
+                  // 이슈 난이도를 출력으로 남긴다(WP-2245)
+                  "difficulty",
+                  "한 영역 기능")),
+          Map.entry(
+              "assign",
+              List.of(
+                  // 가용성 조회로 후보를 거른다(WP-2248)
                   "get_agent_availability",
                   "assignable",
                   "activeWorkCount",
                   "notFound",
-                  "접속 기록 없음"));
+                  "접속 기록 없음",
+                  // 맡을 수 있는 난이도로 거른다(WP-2245)
+                  "maxDifficulty",
+                  "LOW < MID < HIGH",
+                  // 분류 출력이 없는 옛 실행은 MID 로 본다
+                  "둘 다 없으면(분류 출력이 없는 옛 실행) `MID`",
+                  // 등급 미달로 모두 빠졌을 때 묻는 방안
+                  "한 단계 낮은",
+                  // INTERNAL AI 는 넘겨도 시작하지 않는다
+                  "INTERNAL")),
+          Map.entry("plan", List.of("비슷한 서비스", "AI 의견", "기획안")),
+          Map.entry("plan_review", List.of("[기획 검토] 승인")),
+          Map.entry("plan_ok", List.of("확정")),
+          Map.entry(
+              "handoff",
+              List.of(
+                  "하위 이슈",
+                  // 하위에 AI 를 넣으면 다른 AI 가 따로 가져가 같은 파일을 동시에 고친다
+                  "다른 AI 가 따로 가져가",
+                  "difficulty")));
 
-  /** 모든 agent_task 가 use 해야 하는 공통 shared 이름 — 위 문구 표의 이름이 곧 그 목록이다(두 곳에 적지 않게). */
-  private static final List<String> COMMON_SHARED = List.copyOf(COMMON_MARKERS.keySet());
+  /**
+   * 공통 shared 글마다 있어야 하는 문구. 노드마다가 아니라 그 shared 글에서 한 번 본다 — 문구가 다른 shared 로 옮겨 가면 잡히게 shared 이름별로
+   * 나눈다.
+   */
+  private static final Map<String, List<String>> COMMON_MARKERS =
+      Map.of(
+          "common",
+          List.of(
+              // 넘기기·질문은 이동으로만 한다
+              "넘기기·질문은 이동이 한다",
+              // 질문은 이슈 챗 질문으로 남고 답도 챗으로 온다(WP-2093)
+              "이슈 챗 질문",
+              "사람이 이슈 챗에 쓴 글이 답이다",
+              "`SCHEDULED`",
+              // 차단·인증 필요는 WORKING 보고로 풀리지 않는다
+              "사람이 다시 시도를 걸어야 풀린다",
+              "같은 질문은 두 번 하지 않는다"),
+          "repo",
+          List.of("gw-repo", "한 줄 셸 함수", "LIVE_STACK_NAME=work-loop"),
+          "code",
+          List.of("procedure-check", "bg-job", "run_in_background", "origin/green", "현재 단계:"),
+          "evidence",
+          List.of("사용 가이드", "전 캡처", "검증한 HEAD SHA"));
 
-  /** 개발·리뷰 노드(long_jobs·subagent_wait 를 쓰는 노드). */
+  /** 모든 agent_task 가 use 해야 하는 공통 shared 이름. */
+  private static final List<String> COMMON_SHARED = List.of("common");
+
+  /** 개발·리뷰 노드(오래 걸리는 작업·하위 에이전트 기다리기 — code 글 — 를 쓰는 노드). */
   private static final List<String> DEV_NODES = List.of("develop", "review");
 
   /** 개발·리뷰 노드의 펼친 지시에 있어야 하는 문구. */
   private static final List<String> DEV_MARKERS =
       List.of(
-          "bg-job", // long_jobs
-          "run_in_background"); // subagent_wait
+          "bg-job", // 오래 걸리는 작업
+          "run_in_background"); // 하위 에이전트 기다리기
 
   /** 노드 지시에 남으면 안 되는 실행기 몫·스킬 폴더 경로 문구. */
   private static final List<String> FORBIDDEN =
@@ -207,6 +237,16 @@ class AiDevFlowDefinitionTest {
     }
   }
 
+  /** shared 글과 노드 지시를 (이름, 글) 쌍으로 모두 낸다 — 글 전체에 같은 검사를 걸 때 쓴다. */
+  private static Stream<Map.Entry<String, String>> allTexts() {
+    return Stream.concat(
+        model.shared().entrySet().stream()
+            .map(e -> Map.entry("shared " + e.getKey(), e.getValue())),
+        model.nodes().values().stream()
+            .filter(n -> n.instructions() != null)
+            .map(n -> Map.entry("node " + n.key(), n.instructions())));
+  }
+
   @Test
   @DisplayName("owner 가 answered 로 옮긴다는 옛 안내가 정의에 남지 않는다(챗 답이 공식 경로, WP-2093)")
   void noStaleOwnerMovesAnsweredGuidance() {
@@ -226,12 +266,21 @@ class AiDevFlowDefinitionTest {
     assertThat(problems).isEmpty();
   }
 
+  /**
+   * report 는 예외다 — 그 노드의 결과 ask 는 묻기가 아니라 「사람 검토」(confirm)로 넘기는 길이라 확인자에게 바로 간다(운영 v5). 나머지
+   * agent_task 는 사람에게 묻는 길(<키>_ask)을 가진다.
+   */
   @Test
-  @DisplayName("모든 agent_task 는 사람에게 묻는 길(<키>_ask, returnTo 가 자기)을 가진다")
+  @DisplayName("agent_task 는 사람에게 묻는 길(<키>_ask, returnTo 가 자기)을 가지고, report 의 ask 는 사람 검토로 간다")
   void everyAgentTaskHasAskPath() {
     for (WorkflowModel.Node n : agentTasks()) {
       WorkflowModel.Outcome ask = n.outcomes().get("ask");
       assertThat(ask).as("%s 의 ask 결과", n.key()).isNotNull();
+      if ("report".equals(n.key())) {
+        assertThat(ask.to()).isEqualTo("confirm");
+        assertThat(ask.assignTo()).isEqualTo("owner");
+        continue;
+      }
       assertThat(ask.to()).isEqualTo(n.key() + "_ask");
       WorkflowModel.Node askNode = node(ask.to());
       assertThat(askNode.type()).isEqualTo("human_task");
@@ -260,8 +309,25 @@ class AiDevFlowDefinitionTest {
     assertThat(spec.required()).isTrue();
   }
 
+  /**
+   * 분류·넘기기는 이슈 난이도를 선택 출력으로 남긴다. 왜 required false: 출력은 노드 단위라 꼭 냄으로 두면 진행 안 함(drop)에도 강요된다 —
+   * ready·need_plan 에서 내라는 약속은 지시 문구가 맡는다(WP-2245).
+   */
   @Test
-  @DisplayName("개발 노드로 오는 길과 나가는 길")
+  @DisplayName("triage·handoff 는 선택 출력 difficulty(HIGH·MID·LOW, 꼭 냄 아님)를 가진다")
+  void difficultyOutputs() {
+    for (String key : List.of("triage", "handoff")) {
+      WorkflowModel.OutputSpec spec = node(key).outputs().get("difficulty");
+      assertThat(spec).as("%s.difficulty", key).isNotNull();
+      assertThat(spec.type()).isEqualTo("choice");
+      assertThat(spec.name()).isEqualTo("난이도");
+      assertThat(spec.options()).containsExactlyElementsOf(DIFFICULTY_OPTIONS);
+      assertThat(spec.required()).isFalse();
+    }
+  }
+
+  @Test
+  @DisplayName("분류·기획 넘기기는 개발자 할당으로, 개발자 할당은 개발로 간다")
   void developRoutes() {
     WorkflowModel.Node n = node("develop");
 
@@ -274,8 +340,15 @@ class AiDevFlowDefinitionTest {
           .as("review.%s", outcome)
           .isEqualTo("develop");
     }
-    assertThat(node("triage").outcomes().get("ready").to()).isEqualTo("develop");
-    assertThat(node("handoff").outcomes().get("done").to()).isEqualTo("develop");
+    // 누가 개발할지는 개발자 할당 노드(팀장)가 정한다
+    assertThat(node("triage").outcomes().get("ready").to()).isEqualTo("assign");
+    assertThat(node("triage").outcomes().get("ready").assignTo()).isEqualTo("lead");
+    assertThat(node("handoff").outcomes().get("done").to()).isEqualTo("assign");
+    assertThat(node("handoff").outcomes().get("done").assignTo()).isEqualTo("lead");
+    WorkflowModel.Node assign = node("assign");
+    assertThat(assign.outcomes().keySet()).containsExactlyInAnyOrder("assigned", "ask");
+    assertThat(assign.outcomes().get("assigned").to()).isEqualTo("develop");
+    assertThat(assign.outcomes().get("assigned").assignTo()).isEqualTo("developer");
     assertThat(node("confirm").outcomes().get("rework").to()).isEqualTo("develop");
   }
 
@@ -293,12 +366,7 @@ class AiDevFlowDefinitionTest {
   @Test
   @DisplayName("지시·공통 글이 없어진 노드 이름을 가리키지 않는다")
   void noRemovedNodeReferences() {
-    Stream.concat(
-            model.shared().entrySet().stream()
-                .map(e -> Map.entry("shared " + e.getKey(), e.getValue())),
-            model.nodes().values().stream()
-                .filter(n -> n.instructions() != null)
-                .map(n -> Map.entry("node " + n.key(), n.instructions())))
+    allTexts()
         .forEach(
             e -> {
               for (String k : REMOVED_NODES) {
@@ -311,8 +379,8 @@ class AiDevFlowDefinitionTest {
   }
 
   @Test
-  @DisplayName("사용자 노드는 열두 개다(개발자 7노드를 개발 하나로 합쳤다)")
-  void nodeSetIsTwelve() {
+  @DisplayName("사용자 노드는 열세 개다(개발자 할당 노드가 분류·넘기기와 개발 사이에 있다)")
+  void nodeSetIsThirteen() {
     Set<String> keys = new HashSet<>(model.nodes().keySet());
     keys.removeIf(k -> k.endsWith("_ask"));
 
@@ -320,6 +388,7 @@ class AiDevFlowDefinitionTest {
         .containsExactlyInAnyOrder(
             "start",
             "triage",
+            "assign",
             "plan",
             "plan_review",
             "plan_gate",
@@ -335,7 +404,7 @@ class AiDevFlowDefinitionTest {
   @Test
   @DisplayName("로컬 저장소를 만지는 노드는 local-repo 능력을 요구한다")
   void localRepoNodes() {
-    for (String key : List.of("develop", "report", "review", "plan", "handoff")) {
+    for (String key : List.of("develop", "report", "review", "plan", "plan_review", "handoff")) {
       assertThat(node(key).requires()).as("%s 의 requires", key).contains("local-repo");
     }
   }
@@ -361,19 +430,20 @@ class AiDevFlowDefinitionTest {
   }
 
   @Test
-  @DisplayName("develop 지시에 6단계와 리뷰 후속 절 제목이 이 순서로 있다")
+  @DisplayName("develop 지시에 6단계와 리뷰 후속·풀테스트 실패 고치기 절이 이 순서로 있다")
   void developStepsInOrder() {
     String text = node("develop").instructions();
     int last = -1;
     for (String heading :
         List.of(
-            "### 1단계",
-            "### 2단계",
-            "### 3단계",
-            "### 4단계",
-            "### 5단계",
-            "### 6단계",
-            "### 리뷰 후속·풀테스트 실패 수정")) {
+            "1. **이해·설계**",
+            "2. **구현**",
+            "3. **자체 리뷰**",
+            "4. **커밋 합치기**",
+            "5. **라이브 검증**",
+            "6. **PR 올리기**",
+            "#### 리뷰 후속 고치기",
+            "#### 풀테스트 실패 고치기")) {
       int at = text.indexOf(heading);
       assertThat(at).as("develop 지시의 '%s' 위치", heading).isGreaterThan(last);
       last = at;
@@ -381,18 +451,13 @@ class AiDevFlowDefinitionTest {
   }
 
   @Test
-  @DisplayName("공통 문구는 shared 글에 있고, 모든 agent_task 는 그 shared 를 use 한다")
+  @DisplayName("공통 문구는 shared 글에 있고, 모든 agent_task 는 common 을 use 한다")
   void commonSharedUsedByEveryAgentTask() {
     // 펼친 지시에 shared 글이 들어가는 것은 파서가 보장하므로 글은 한 번, 노드는 use 만 본다
     COMMON_MARKERS.forEach(
         (name, markers) -> assertContainsAll("shared " + name, model.shared().get(name), markers));
     // 목록 항목이 앞 문장에 붙지 않았다(줄바꿈이 빠진 편집을 잡는다). shared 와 노드 지시 모두 본다
-    Stream.concat(
-            model.shared().entrySet().stream()
-                .map(e -> Map.entry("shared " + e.getKey(), e.getValue())),
-            model.nodes().values().stream()
-                .filter(n -> n.instructions() != null)
-                .map(n -> Map.entry("node " + n.key(), n.instructions())))
+    allTexts()
         .forEach(
             e ->
                 assertThat(e.getValue())
@@ -400,6 +465,10 @@ class AiDevFlowDefinitionTest {
                     .doesNotContainPattern("\\S {2,}- \\S"));
     for (WorkflowModel.Node n : agentTasks()) {
       assertThat(n.use()).as("%s 의 use", n.key()).containsAll(COMMON_SHARED);
+    }
+    // 개발·리뷰는 개발 규칙(code)을 함께 받는다
+    for (String key : DEV_NODES) {
+      assertThat(node(key).use()).as("%s 의 use", key).contains("code");
     }
   }
 
@@ -466,17 +535,23 @@ class AiDevFlowDefinitionTest {
     assertThat(drop.requireComment()).isTrue();
   }
 
+  /**
+   * 개발자 할당은 가용성 조회(assignable·activeWorkCount)와 맡을 수 있는 난이도(maxDifficulty)로 고른다 — 열린 이슈 수를
+   * list_issues 로 세거나 에이전트 종류 표(Claude/그 외)로 가르지 않는다(WP-2248·WP-2245).
+   */
   @Test
-  @DisplayName("개발자 고르기는 가용성 조회를 쓰고 열린 이슈 수를 list_issues 로 세지 않는다(WP-2248)")
+  @DisplayName("개발자 할당은 가용성·난이도로 고르고 열린 이슈 수나 에이전트 종류 표를 쓰지 않는다(WP-2248·WP-2245)")
   void developerPick_usesAvailabilityNotOpenIssueCount() {
-    String rules = model.shared().get("workflow_rules");
+    String text = node("assign").instructions();
 
-    assertThat(rules).contains("get_agent_availability");
-    // 옛 방식: assignee 별 list_issues 로 끝나지 않은 이슈를 세던 문구
-    assertThat(rules).doesNotContain("list_issues({ projectKey, assignee");
+    assertThat(text).contains("get_agent_availability").contains("maxDifficulty");
+    // 옛 방식: assignee 별 list_issues 로 맡은 이슈를 세던 문구
+    assertThat(text).doesNotContain("list_issues");
+    // 옛 표: Claude 에이전트·그 외 에이전트로 맡길 이슈를 가르던 문구
+    assertThat(text).doesNotContain("Claude 에이전트").doesNotContain("그 외 에이전트");
     // 옛 규칙: get_member 의 자리(slots)로 고르고 끝나지 않은 이슈 수로 비교하던 문구
-    assertThat(rules).doesNotContain("`get_member` 가 자리");
-    assertThat(rules).doesNotContain("끝나지 않은 이슈가 가장 적은");
+    assertThat(text).doesNotContain("`get_member` 가 자리");
+    assertThat(text).doesNotContain("끝나지 않은 이슈가 가장 적은");
   }
 
   /** 펼친 지시에는 shared 이름이 붙지 않으므로 글마다 제목을 달아 노드 지시의 「…」 참조가 가리킬 곳을 둔다(최종 리뷰 I2). */

@@ -2025,12 +2025,13 @@ test('process-issue.md 1번 「시작」은 옛 워크플로우 notes 를 SKILL.
 // 여기서 version 동행 문구가 조용히 빠지면 AI 가 version 없이 본문을 써 409 루프를 도는 회귀가 어떤 테스트에도 걸리지 않는다.
 test('기획안 쓰기 지시(plan-issue.md·ai-dev-flow.yaml): 제목·본문을 바꿀 때 get_issue_detail 의 version 을 함께 보낸다 (WP-2113)', () => {
   const yaml = readFileSync(new URL('../../../docs/workflows/ai-dev-flow.yaml', import.meta.url), 'utf8');
-  for (const [name, text] of [['plan-issue.md', planIssue], ['ai-dev-flow.yaml', yaml]]) {
-    const line = lineWith(text, '기획안은 이슈 본문에 쓴다');
-    includesAll(line, ['`get_issue_detail` 에서 읽은 `version` 을 함께 보낸다', '409', 'WP-2113'], name);
-    // 예시 자체가 version 없는 호출이면 복사-실행 경로가 지시와 어긋난다(리뷰 Minor 7).
-    includesAll(line, ['`update_issue({ issueKey, body, fileIds, version })`'], `${name} 예시`);
-  }
+  const line = lineWith(planIssue, '기획안은 이슈 본문에 쓴다');
+  includesAll(line, ['`get_issue_detail` 에서 읽은 `version` 을 함께 보낸다', '409', 'WP-2113'], 'plan-issue.md');
+  // 예시 자체가 version 없는 호출이면 복사-실행 경로가 지시와 어긋난다(리뷰 Minor 7).
+  includesAll(line, ['`update_issue({ issueKey, body, fileIds, version })`'], 'plan-issue.md 예시');
+  // 워크플로우 정의는 운영 게시본(v5) 문구를 따른다(WP-2245) — 기획안 쓰기 절차 줄이 version 을 새로 읽어 update_issue 에 함께 보내라고 한다.
+  const yamlLine = lineWith(yaml, '**기획안 쓰기**');
+  includesAll(yamlLine, ['`get_issue_detail` 도구로 `version` 을 새로 읽어', '`update_issue` 도구에 함께 보낸다'], 'ai-dev-flow.yaml');
 });
 
 // WP-2143 deploy — 「운영 배포」 워크플로우 템플릿(WP-2144)과의 계약(결과·산출물 이름)과 승인 없이 반영하지 않는 순서를 고정한다.

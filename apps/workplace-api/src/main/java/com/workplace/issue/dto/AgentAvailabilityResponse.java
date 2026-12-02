@@ -1,6 +1,8 @@
 package com.workplace.issue.dto;
 
+import com.workplace.global.ai.AgentDifficulty;
 import com.workplace.global.ai.AgentRuntimeSummary;
+import com.workplace.global.ai.DifficultySource;
 import java.time.Instant;
 import java.util.List;
 
@@ -30,6 +32,8 @@ public record AgentAvailabilityResponse(List<Agent> agents, List<String> notFoun
    * @param model 실행 설정의 model(없으면 null)
    * @param assignable 지금 일을 맡겨도 되는가
    * @param reason assignable=false 일 때의 까닭(STOPPED|OFFLINE|NOT_ACCEPTING|SLOTS_FULL), 아니면 null
+   * @param maxDifficulty 맡을 수 있는 난이도(WP-2245) — 저장 값, 없으면 tool 기준 기본값(HIGH|MID|LOW)
+   * @param maxDifficultySource 저장 값이면 SET, 기본값이면 DEFAULT
    */
   public record Agent(
       String username,
@@ -43,7 +47,9 @@ public record AgentAvailabilityResponse(List<Agent> agents, List<String> notFoun
       String tool,
       String model,
       boolean assignable,
-      String reason) {}
+      String reason,
+      AgentDifficulty maxDifficulty,
+      DifficultySource maxDifficultySource) {}
 
   /**
    * 실행 설정 요약 — Works 가 띄우는(실행 설정 행이 있는) AI 면 managed=true.

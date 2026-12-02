@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_GROUP;
 
+import com.workplace.global.ai.AgentDifficulty;
 import com.workplace.global.org.Departments;
 import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.global.util.LikePatternUtils;
@@ -72,6 +73,7 @@ public class MemberDirectoryRepository {
           MEMBERSHIP.STATUS,
           USER.DESCRIPTION,
           USER.AGENT_RUNTIME,
+          USER.AGENT_MAX_DIFFICULTY,
           DEPARTMENT);
 
   /** AI 본인 단건 조회 컬럼 — 공용 컬럼에 지시(WP-1077)를 더한다. */
@@ -232,6 +234,9 @@ public class MemberDirectoryRepository {
         // 지시(WP-1077)는 AI 본인 단건 조회만 싣는다 — 그 밖에는 컬럼을 읽지 않았다.
         withInstructions && isAgent ? r.get(USER.INSTRUCTIONS) : null,
         // 자리(WP-1205)는 저장소가 모른다 — 서비스가 AI 본인 조회에만 붙인다.
+        null,
+        // 적용 난이도(WP-2245)는 도구를 알아야 해서 서비스가 정한다 — 서비스가 정하기 전까지 maxDifficulty 는 저장 값을 담는다.
+        isAgent ? AgentDifficulty.parse(r.get(USER.AGENT_MAX_DIFFICULTY)).orElse(null) : null,
         null);
   }
 }

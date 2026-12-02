@@ -7,6 +7,7 @@ import static org.jooq.impl.DSL.trueCondition;
 import static org.jooq.impl.DSL.val;
 
 import com.workplace.auth.repository.AgentApiKeyRepository;
+import com.workplace.global.ai.AgentDifficulty;
 import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.global.util.LikePatternUtils;
 import com.workplace.user.dto.AgentResponse;
@@ -187,16 +188,30 @@ public class UserRepository {
     return where;
   }
 
-  /** 활성 AI 한 명의 요약 — AI 위임 작업 「AI별」 보기(WP-1201)용. */
+  /**
+   * 활성 AI 한 명의 요약 — AI 위임 작업 「AI별」 보기(WP-1201)용. maxDifficulty 는 저장된 맡을 수 있는 난이도(WP-2245, 없으면 null
+   * — 가용성 조회가 도구 기본값과 합쳐 적용 값을 정한다).
+   */
   public record ActiveAgent(
-      long id, String username, String name, String runtime, String description) {}
+      long id,
+      String username,
+      String name,
+      String runtime,
+      String description,
+      String maxDifficulty) {}
 
   /**
    * 이 테넌트에서 활성(워크스페이스 기준)인 AI — 개인 비서 제외, 이름순. 관리 목록({@link #findAgents})과 같은 기준이되 30초마다 읽는 화면용이라 키
    * 사용 시각·소유자·공통 비서 조인 없이 가볍게 읽는다.
    */
   public List<ActiveAgent> findActiveAgents(long tenantId) {
-    return dsl.select(USER.ID, USER.USERNAME, USER.NAME, USER.AGENT_RUNTIME, USER.DESCRIPTION)
+    return dsl.select(
+            USER.ID,
+            USER.USERNAME,
+            USER.NAME,
+            USER.AGENT_RUNTIME,
+            USER.DESCRIPTION,
+            USER.AGENT_MAX_DIFFICULTY)
         .from(USER)
         .join(MEMBERSHIP)
         .on(USER.ID.eq(MEMBERSHIP.USER_ID))
@@ -210,7 +225,8 @@ public class UserRepository {
                     r.get(USER.USERNAME),
                     r.get(USER.NAME),
                     r.get(USER.AGENT_RUNTIME),
-                    r.get(USER.DESCRIPTION)));
+                    r.get(USER.DESCRIPTION),
+                    r.get(USER.AGENT_MAX_DIFFICULTY)));
   }
 
   /**
@@ -275,6 +291,7 @@ public class UserRepository {
             USER.AGENT_RUNTIME,
             USER.DESCRIPTION,
             USER.INSTRUCTIONS,
+            USER.AGENT_MAX_DIFFICULTY,
             keyLastUsed,
             pluginVersion,
             pluginVersionAt,
@@ -334,7 +351,12 @@ public class UserRepository {
                   r.get(pluginVersion),
                   r.get(pluginVersionAt) != null ? r.get(pluginVersionAt).toInstant() : null,
                   // 최신 버전은 설정값이라 서비스가 넘겨준 값을 그대로 싣는다(UserService.listAgents·getAgent).
-                  latestPluginVersion);
+                  latestPluginVersion,
+                  // 적용 난이도(WP-2245)는 도구를 아는 서비스가 정한다 — 서비스가 정하기 전까지 maxDifficulty 는 저장 값을 담는다.
+                  AgentDifficulty.parse(r.get(USER.AGENT_MAX_DIFFICULTY)).orElse(null),
+                  null,
+                  null,
+                  null);
             });
   }
 
@@ -387,15 +409,22 @@ public class UserRepository {
 
   /**
    * AGENT 의 식별자(username)·표시 이름(name)·설명(description)·지시(instructions, WP-1077)만 변경한다.
-   * email/password 등 다른 필드는 절대 건드리지 않는다(관리자 rename 전용). description·instructions 가 null 이면 지운다.
+   * email/password 등 다른 필드는 절대 건드리지 않는다(관리자 rename 전용).
+   * description·instructions·maxDifficulty(WP-2245, HIGH|MID|LOW) 가 null 이면 지운다.
    */
   public void renameAgentIdentity(
-      Long id, String username, String name, String description, String instructions) {
+      Long id,
+      String username,
+      String name,
+      String description,
+      String instructions,
+      String maxDifficulty) {
     dsl.update(USER)
         .set(USER.USERNAME, username)
         .set(USER.NAME, name)
         .set(USER.DESCRIPTION, description)
         .set(USER.INSTRUCTIONS, instructions)
+        .set(USER.AGENT_MAX_DIFFICULTY, maxDifficulty)
         .set(USER.UPDATED_AT, LocalDateTime.now())
         .where(USER.ID.eq(id))
         .execute();
@@ -406,14 +435,22 @@ public class UserRepository {
    * 호출 전에 행이 있음을 확인한다. 비었으면 각각 null.
    */
   public AgentTexts findAgentTexts(Long id) {
-    return dsl.select(USER.DESCRIPTION, USER.INSTRUCTIONS)
+    return dsl.select(USER.DESCRIPTION, USER.INSTRUCTIONS, USER.AGENT_MAX_DIFFICULTY)
         .from(USER)
         .where(USER.ID.eq(id))
-        .fetchSingle(r -> new AgentTexts(r.get(USER.DESCRIPTION), r.get(USER.INSTRUCTIONS)));
+        .fetchSingle(
+            r ->
+                new AgentTexts(
+                    r.get(USER.DESCRIPTION),
+                    r.get(USER.INSTRUCTIONS),
+                    r.get(USER.AGENT_MAX_DIFFICULTY)));
   }
 
-  /** AGENT 의 설명(역할)·지시 한 쌍 — {@link #findAgentTexts(Long)} 의 결과. */
-  public record AgentTexts(String description, String instructions) {}
+  /**
+   * AGENT 의 설명(역할)·지시·맡을 수 있는 난이도(WP-2245, 저장 값 HIGH|MID|LOW, 없으면 null) — {@link
+   * #findAgentTexts(Long)} 의 결과.
+   */
+  public record AgentTexts(String description, String instructions, String maxDifficulty) {}
 
   /**
    * 에이전트 실행 방식(INTERNAL|EXTERNAL) 변경 (WP-371). 호출 전 AGENT 여부·보호 대상(비서) 검증은 서비스가 한다. 값이 실제로 바뀐 경우에만

@@ -141,7 +141,8 @@ describe('graphLayout', () => {
   })
 
   it('commonErrorTarget_aiDevFlow', () => {
-    expect(commonErrorTarget(aiDevGraph())).toBe('triage')
+    // 운영 v5 정의는 onError 를 두지 않는다(WP-2245) — 공통 오류 목적지가 없다. 있는 경우는 아래 합성 정의 시험이 본다
+    expect(commonErrorTarget(aiDevGraph())).toBeNull()
   })
 
   it('commonErrorTarget_singleOrScattered_null', () => {
@@ -244,12 +245,21 @@ describe('graphLayout', () => {
     const g = aiDevGraph()
     const v = visibleGraph(g, { showAsk: false })
     expect(v.nodes.some((n) => n.virtual)).toBe(false)
-    expect(v.edges.some((e) => e.kind === 'ask')).toBe(false)
-    expect(v.commonErrorTo).toBe('triage')
-    expect(v.edges.some((e) => e.kind === 'onError' && e.to === 'triage')).toBe(false)
-    const hosts = new Set(g.edges.filter((e) => e.kind === 'ask').map((e) => e.from))
+    // 숨는 질문 노드로 가는 ask 선만 빠진다 — report 의 ask 처럼 흐름이 있는 노드(confirm)로 가는 선은 남는다(WP-2245, 운영 v5)
+    const virtualKeys = new Set(g.nodes.filter((n) => n.virtual).map((n) => n.key))
+    expect(v.edges.some((e) => e.kind === 'ask' && virtualKeys.has(e.to))).toBe(false)
+    const hosts = new Set(g.edges.filter((e) => e.kind === 'ask' && virtualKeys.has(e.to)).map((e) => e.from))
     expect(hosts.size).toBeGreaterThan(0)
     expect(v.askHosts.size).toBe(hosts.size)
+
+    // 공통 오류(onError 셋 이상이 같은 곳)는 접으면 선을 숨기고 목적지만 남긴다 — 운영 v5 정의에 onError 가 없어 합성 정의로 본다
+    const r = parseWorkflowGraph(
+      'nodes:\n  start: { type: start }\n  a: { type: agent_task, onError: { to: triage } }\n  b: { type: agent_task, onError: { to: triage } }\n  c: { type: agent_task, onError: { to: triage } }\n  triage: { type: human_task }\nstart:\n  - { to: a }\n  - { to: triage }\n',
+    )
+    if ('error' in r) throw new Error(r.error)
+    const ve = visibleGraph(r.graph, { showAsk: false })
+    expect(ve.commonErrorTo).toBe('triage')
+    expect(ve.edges.some((e) => e.kind === 'onError' && e.to === 'triage')).toBe(false)
   })
 
   it('visibleGraph_expanded_keepsQuestionNodes', () => {

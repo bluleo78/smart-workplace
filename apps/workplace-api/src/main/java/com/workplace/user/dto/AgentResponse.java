@@ -1,8 +1,11 @@
 package com.workplace.user.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.workplace.global.ai.AgentDifficulty;
+import com.workplace.global.ai.DifficultySource;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import lombok.With;
 
 /**
  * 에이전트 관리 목록 항목. UserResponse 에 유형(type)과 소유자(ownerName)를 더한다.
@@ -24,6 +27,10 @@ import java.time.LocalDateTime;
  * <p>WP-1707: pluginVersion·pluginVersionAt 은 외부 AI 의 genia-works 플러그인이 AI 키 요청에 실어 보낸 버전과 그 버전이 처음
  * 보고된 시각 — 활성 키 중 가장 최근에 쓰인 키의 값(지금 돌고 있는 쪽)이다. 보고가 없으면 null. latestPluginVersion 은 이 릴리스의 플러그인
  * 버전(workplace.agent-runtime.plugin-version, 비면 null). 「업데이트 필요」 판정은 웹 한 곳(pluginUpdateInfo)에서만 한다.
+ *
+ * <p>WP-2245: maxDifficulty·maxDifficultySource 는 맡을 수 있는 난이도의 적용 값과 출처(SET|DEFAULT),
+ * defaultMaxDifficulty 는 저장 값과 무관한 도구 기본값, difficultyTool 은 그 기본값의 근거 도구(managed 는 템플릿 이름, 아니면 마지막
+ * 보고 도구 — 모르면 null, 화면이 「기본 — 중 (모름)」 으로 보인다). 저장소는 maxDifficulty 에 저장 값만 넣고, 서비스가 도구와 합쳐 네 칸을 정한다.
  */
 public record AgentResponse(
     Long id,
@@ -41,7 +48,11 @@ public record AgentResponse(
     String instructions,
     String pluginVersion,
     Instant pluginVersionAt,
-    String latestPluginVersion) {
+    String latestPluginVersion,
+    @With AgentDifficulty maxDifficulty,
+    @With DifficultySource maxDifficultySource,
+    @With AgentDifficulty defaultMaxDifficulty,
+    @With String difficultyTool) {
 
   public static final String TYPE_PERSONAL = "PERSONAL";
   public static final String TYPE_WORKSPACE = "WORKSPACE";

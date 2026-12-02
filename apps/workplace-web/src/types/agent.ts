@@ -2,6 +2,8 @@
 // type: PERSONAL=개인 비서(소유자 있음) · WORKSPACE=공통 비서(테넌트 지정) · REGULAR=일반.
 // runtime/lastKeyUsedAt 은 WP-371 추가. ownerName 은 PERSONAL 일 때 소유자(사람) 이름, 그 외 null.
 
+import type { AgentDifficulty, AgentDifficultySource } from '../lib/agentDifficulty';
+
 export type AgentType = 'PERSONAL' | 'WORKSPACE' | 'REGULAR';
 
 // 실행 방식: INTERNAL=서버의 AI 가 이슈·멘션 처리 · EXTERNAL=사용자 키로 접속한 외부 에이전트가 처리(서버 이벤트 제외).
@@ -34,4 +36,10 @@ export interface AgentResponse {
   pluginVersionAt?: string | null;
   // 이 릴리스의 플러그인 버전 — 운영 배포가 넣는다. 로컬처럼 모르면 null(판정하지 않는다).
   latestPluginVersion?: string | null;
+  // WP-2245: 맡을 수 있는 난이도 — 실효 등급·출처(SET=정함/DEFAULT=도구 기본)·도구 기본 등급·판정에 쓴 도구(모르면 null).
+  // 옛 서버 응답에는 칸이 없어 선택값으로 둔다.
+  maxDifficulty?: AgentDifficulty;
+  maxDifficultySource?: AgentDifficultySource;
+  defaultMaxDifficulty?: AgentDifficulty;
+  difficultyTool?: string | null;
 }
