@@ -70,6 +70,33 @@ describe('사람 차례 행 렌더', () => {
     expect(screen.getByTestId('ai-row-501-state').closest('a')?.getAttribute('href')).toContain('/projects/WP/issues/9?')
   })
 
+  test('노드 담당이 비면 담당자 칸은 이슈의 AI 담당으로 떨어지지 않고 비운다', () => {
+    const agent = { id: 9, username: 'bot', name: '봇', kind: 'AGENT' as const }
+    const it = createIssue({ id: 502, number: 10, projectKey: 'WP', assignees: [agent], agentWork: undefined, workflowTurn: turn({ assignees: [] }) })
+    render(
+      <MemoryRouter>
+        <AiTasksTable items={[it]} />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByTestId('ai-row-502-assignee')).toBeNull()
+  })
+
+  test('모바일 — 사람 차례만 있는 에픽 머리에도 최근 보고·시각이 보인다', () => {
+    const head = createIssue({
+      id: 600, number: 1, projectKey: 'WP', assignees: [], agentWork: undefined,
+      workflowTurn: turn(), aiGroup: { epicNumber: 1, size: 2, epicChildCount: 1, epicChildDoneCount: 0 },
+    })
+    const child = createIssue({ id: 601, number: 2, projectKey: 'WP', aiGroup: { epicNumber: 1, size: 2, epicChildCount: 1, epicChildDoneCount: 0 },
+      agentWork: [{ id: 1, state: 'WORKING', worker: { id: 9, username: 'bot', name: '봇', kind: 'AGENT' }, updatedAt: new Date().toISOString() } as never] })
+    render(
+      <MemoryRouter>
+        <AiTasksMobileList items={[head, child]} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByTestId('ai-epic-1-meta')).toHaveTextContent('검토 — 결과 고르기')
+    expect(screen.getByTestId('ai-epic-1-meta')).toHaveTextContent('3시간 전')
+  })
+
   test('모바일 카드', () => {
     render(
       <MemoryRouter>

@@ -101,6 +101,9 @@ function MobileRow({ it, depth = 1, showParent = false }: { it: IssueResponse; d
 function MobileGroupHead({ tid, head, children }: { tid: string; head: IssueResponse | null; children: ReactNode }) {
   const w = head ? primaryWork(head.agentWork) : null
   const state = head ? displayState(head) : null
+  // 사람 차례만 있는 머리(WP-2265) — 최근 보고 글·마지막 보고 시각을 workflowTurn 으로 채운다.
+  const turn = head ? humanTurnOnly(head) : null
+  const note = turn ? humanTurnNote(turn) : w?.note
   return (
     <li className="border-b bg-muted/40 px-1 py-2" data-testid={tid}>
       <div className="flex min-h-7 min-w-0 items-center gap-1.5">{children}</div>
@@ -108,7 +111,8 @@ function MobileGroupHead({ tid, head, children }: { tid: string; head: IssueResp
         <div className="mt-1 flex min-w-0 items-center gap-1.5 pl-[22px] text-xs text-muted-foreground" data-testid={`${tid}-meta`}>
           <AgentStateBadge state={state} to={stateLinkPath(head, state)} />
           {w && <AgentNextRun w={w} className="shrink-0" data-testid={`${tid}-next-run`} />}
-          {w?.note && <span className="min-w-0 truncate" title={w.note}>{w.note}</span>}
+          {note && <span className="min-w-0 truncate" title={note}>{note}</span>}
+          {turn && <span className="shrink-0" title={`마지막 보고 ${relTime(turn.enteredAt)}`}>{relTime(turn.enteredAt)}</span>}
         </div>
       )}
     </li>
