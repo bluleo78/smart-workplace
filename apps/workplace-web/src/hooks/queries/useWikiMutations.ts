@@ -202,6 +202,23 @@ export function useCreateSpace() {
   })
 }
 
+// 팀 노트 스페이스 이름 바꾸기(WP-2271) — 성공 시 이름이 실린 목록을 무효화해 선택 상자·⋯ 메뉴·즐겨찾기 등의 이름을 바로 바꾼다.
+// 오류 토스트는 두지 않는다 — 이름 창이 오류를 입력칸 아래에 보이므로 토스트까지 띄우면 같은 문구가 두 번 보인다.
+export function useRenameSpace() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ spaceId, name }: { spaceId: number; name: string }) => wikiApi.renameSpace(spaceId, name),
+    // 스페이스 이름이 실려 오는 목록만 다시 받는다 — 스페이스 목록과 즐겨찾기·최근 행. 열린 페이지 본문·트리는 이름과 무관해 건드리지 않는다
+    // (다른 멤버 화면은 실시간 wiki-space 갱신이 같은 키를 무효화한다 — resourceInvalidation).
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: wikiKeys.spaces() }),
+        qc.invalidateQueries({ queryKey: wikiKeys.starred() }),
+        qc.invalidateQueries({ queryKey: wikiKeys.recent() }),
+      ]),
+  })
+}
+
 // 팀 노트 스페이스 삭제(WP-580). onDeleted(화면 이동)를 캐시 정리보다 먼저 부른다 — 지운 스페이스 화면에 머문 채 캐시를 지우면
 // 사이드바가 "볼 수 없는 공간"으로 깜박이고 트리를 다시 받다 404 가 난다. 목록에서는 바로 빼 /wiki 리다이렉트가 지운 스페이스로
 // 돌아가지 않게 한다(다시 받기는 실시간 wiki-space/deleted 알림이 한다 — resourceInvalidation).

@@ -41,14 +41,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/overlay/select'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useWikiLastSpaceKey } from '@/hooks/useWikiLastVisitedKey'
 import { parseId } from '@/lib/historyParam'
 import { failedWithoutData } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import { readWikiLastVisited } from '@/lib/wikiLastVisited'
-import { groupWikiSpaces } from '@/lib/wikiSpaceGroups'
-import { canDeleteWikiSpace } from '@/lib/wikiSpaces'
+import { groupWikiSpaces, isProjectWikiSpace } from '@/lib/wikiSpaceGroups'
+import { canDeleteWikiSpace, canRenameWikiSpace } from '@/lib/wikiSpaces'
 import { childrenByParent } from '@/lib/wikiTree'
 
 import { useDeletePage, useDeleteSpace, useMovePage } from '../../hooks/queries/useWikiMutations'
@@ -68,6 +69,7 @@ import { WikiMoveShareDialog } from './WikiMoveShareDialog'
 import { lastChildPosition } from './wikiMoveTargets'
 import { WikiNoPages } from './WikiNoPages'
 import { WikiNoSpaces } from './WikiNoSpaces'
+import { WikiRenameSpaceDialog } from './WikiRenameSpaceDialog'
 import { useWikiRoutes } from './WikiRoutesContext'
 import { hasShareMoveImpact, shareMoveImpact, treeShareMarks } from './wikiShare'
 import { WikiSharedPagesDialog } from './WikiSharedPagesDialog'
@@ -92,6 +94,8 @@ const KEYBOARD_OPTIONS = {
 // Select 하단 "새 스페이스" 항목의 sentinel value — 실제 스페이스 id 와 충돌하지 않는 문자열.
 // 선택되어도 Select 는 controlled(value={spaceId}) 라 표시 값이 바뀌지 않는다.
 const CREATE_SENTINEL = '__create__'
+// 프로젝트 노트 공간의 비활성 「이름 바꾸기」 이유(WP-2271) — 공간 이름은 프로젝트 이름을 따라간다.
+const PROJECT_SPACE_RENAME_REASON = '프로젝트 이름을 따라갑니다 — 프로젝트 설정에서 바꾸세요'
 
 // 평면화된 트리 항목 — DnD 정렬/투영의 단위.
 interface FlatItem {
@@ -261,6 +265,8 @@ export function WikiSidebar({
   const [membersOpen, setMembersOpen] = useState(false)
   // 스페이스 삭제 확인 열림 상태(WP-580).
   const [spaceDeleteOpen, setSpaceDeleteOpen] = useState(false)
+  // 스페이스 이름 바꾸기 창 열림 상태(WP-2271).
+  const [spaceRenameOpen, setSpaceRenameOpen] = useState(false)
   // 공유 중인 페이지 목록 열림 상태(WP-579).
   const [sharedOpen, setSharedOpen] = useState(false)
   // 지운 뒤 /wiki 로 보내 남은 첫 스페이스(또는 빈 상태)를 연다.
@@ -344,6 +350,10 @@ export function WikiSidebar({
   const canEdit = canEditWikiSpace(spaces, spaceId)
   // 스페이스 삭제는 TEAM + OWNER 만 — 개인 스페이스는 다음 접속 때 자동으로 다시 생기므로 대상이 아니다(WP-580).
   const canDeleteSpace = canDeleteWikiSpace(selectedSpace)
+  // 이름 바꾸기(WP-2271) — 삭제와 같은 TEAM + OWNER. 프로젝트 노트 공간의 OWNER 에게는 왜 못 바꾸는지 알리는 비활성 항목을 보인다
+  // (편집자·보기 멤버는 원래도 못 바꾸므로 프로젝트 공간이어도 항목 자체가 없다).
+  const canRenameSpace = canRenameWikiSpace(selectedSpace)
+  const showRenameDisabled = isProjectWikiSpace(selectedSpace) && selectedSpace?.role === 'OWNER'
   // 선택 상자 묶음(WP-1480) — 개인 / 팀 / 프로젝트.
   const spaceGroups = useMemo(() => groupWikiSpaces(spaces ?? []), [spaces])
   // 모바일 빈 공간(페이지 0개) — 트리 대신 생성 진입점 빈 상태(WP-179). 데스크톱은 본문(WikiPageView)이 빈 상태를 그린다.
@@ -593,6 +603,36 @@ export function WikiSidebar({
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {/* 이름 바꾸기는 맨 위 — 임베디드 사이드바(프로젝트 탭)는 삭제와 같이 숨긴다. */}
+                {!embedded && canRenameSpace && (
+                  <DropdownMenuItem data-testid="wiki-space-rename" onSelect={() => setSpaceRenameOpen(true)}>
+                    이름 바꾸기
+                  </DropdownMenuItem>
+                )}
+                {!embedded && showRenameDisabled && (
+                  // Radix disabled 를 쓰지 않는다 — disabled 항목은 화살표 이동에서 건너뛰어 키보드 사용자가 이유를 볼 수 없다.
+                  // 대신 aria-disabled 로 막힌 것을 알리고 고르기를 무시하며, 초점·호버 모두 툴팁을 띄우고 이유는 aria-describedby 로 보조기기에도 잇는다.
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <DropdownMenuItem
+                          aria-disabled="true"
+                          className="opacity-50 cursor-not-allowed"
+                          data-testid="wiki-space-rename-disabled"
+                          aria-describedby="wiki-space-rename-disabled-reason"
+                          onSelect={(e) => e.preventDefault()}
+                        >
+                          이름 바꾸기
+                        </DropdownMenuItem>
+                      </TooltipTrigger>
+                      <TooltipContent side="left">{PROJECT_SPACE_RENAME_REASON}</TooltipContent>
+                    </Tooltip>
+                    {/* 항목 밖에 두어 항목 이름에 섞이지 않게 한다 — 설명으로만 읽힌다. */}
+                    <span id="wiki-space-rename-disabled-reason" className="sr-only">
+                      {PROJECT_SPACE_RENAME_REASON}
+                    </span>
+                  </TooltipProvider>
+                )}
                 {isTeamSpace && (
                   <DropdownMenuItem data-testid="wiki-space-members" onSelect={() => setMembersOpen(true)}>
                     멤버
@@ -779,6 +819,14 @@ export function WikiSidebar({
         />
       )}
       {createSpaceDialog}
+      {selectedSpace && (
+        <WikiRenameSpaceDialog
+          open={spaceRenameOpen}
+          onOpenChange={setSpaceRenameOpen}
+          spaceId={selectedSpace.id}
+          currentName={selectedSpace.name}
+        />
+      )}
       <WikiDeleteSpaceDialog
         open={spaceDeleteOpen}
         onOpenChange={setSpaceDeleteOpen}

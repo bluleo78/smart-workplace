@@ -56,6 +56,9 @@ export const wikiApi = {
   listSpaces: () => client.get<WikiSpace[]>('/wiki/spaces'),
   createSpace: (name: string) => client.post<WikiSpace>('/wiki/spaces', { name }),
   getSpace: (spaceId: number) => client.get<WikiSpace>(`/wiki/spaces/${spaceId}`),
+  // 팀 스페이스 이름 바꾸기(WP-2271) — OWNER 만. 개인·프로젝트 노트 공간은 서버가 400, 내가 볼 수 있는 팀 스페이스와 겹치면 409.
+  renameSpace: (spaceId: number, name: string): Promise<WikiSpace> =>
+    client.patch<WikiSpace>(`/wiki/spaces/${spaceId}`, { name }).then((r) => r.data),
   // 팀 스페이스 영구 삭제(WP-580) — OWNER 만, 개인 스페이스는 서버가 거부한다.
   deleteSpace: (spaceId: number) => client.delete<void>(`/wiki/spaces/${spaceId}`),
   // 프로젝트 노트 공간(WP-1480) — 요약 조회는 공간 멤버(= 프로젝트 멤버)만(아니면 404), 연결은 프로젝트 OWNER 이면서 대상 팀 공간 OWNER 만.

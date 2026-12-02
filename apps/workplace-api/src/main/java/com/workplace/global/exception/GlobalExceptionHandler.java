@@ -910,6 +910,15 @@ public class GlobalExceptionHandler {
     return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
   }
 
+  /** 이름을 바꿀 수 없는 노트 스페이스(개인·프로젝트 노트 공간) — 400(WP-2271). */
+  @ExceptionHandler(com.workplace.wiki.exception.WikiSpaceRenameNotAllowedException.class)
+  public ResponseEntity<ErrorResponse> handleWikiSpaceRenameNotAllowed(
+      com.workplace.wiki.exception.WikiSpaceRenameNotAllowedException ex,
+      HttpServletRequest request) {
+    ErrorResponse response = buildError(HttpStatus.BAD_REQUEST, ex.getMessage(), null, request);
+    return ResponseEntity.badRequest().body(response);
+  }
+
   // 노트 이미지 첨부 — 미존재(404, 바인딩 불일치 포함) / 거부(400, 빈 파일·크기 초과·형식 아님) / 한도 초과(409)
   @ExceptionHandler(com.workplace.wiki.exception.WikiAttachmentNotFoundException.class)
   public ResponseEntity<ErrorResponse> handleWikiAttachmentNotFound(

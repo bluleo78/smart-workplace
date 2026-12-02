@@ -77,7 +77,7 @@ public class WikiSpaceRepository {
   /**
    * callerId 가 볼 수 있는(실효 멤버인 — 직접 또는 조직도 부서, WP-1052) TEAM 공간 중 같은 이름이 있는지(대소문자 무시, #696). 볼 수 없는
    * 공간까지 견주면 거절 여부로 남의 비공개 스페이스 존재·이름이 드러난다(WP-693 — 채널 WP-590 과 같은 범위). excludeId 는 이름변경 시 자기 자신
-   * 제외용(현재 TEAM 공간은 이름변경 API 가 없어 항상 null).
+   * 제외용(만들기는 null, 팀 스페이스 이름 바꾸기 WP-2271 은 그 스페이스 id).
    */
   public boolean existsVisibleTeamSpaceName(String name, long callerId, Long excludeId) {
     // 저장값도 다듬어 비교한다 — WP-562 이전에 공백째 저장된 옛 이름도 같은 이름으로 본다.
@@ -187,7 +187,7 @@ public class WikiSpaceRepository {
         .execute();
   }
 
-  /** 공간 이름을 바꾼다 — 프로젝트 공간이 프로젝트 이름을 따라갈 때만 쓴다(사용자 이름변경 API 는 없다). */
+  /** 공간 이름을 바꾼다 — 프로젝트 공간이 프로젝트 이름을 따라갈 때와 OWNER 의 팀 스페이스 이름 바꾸기(WP-2271)가 쓴다. */
   public void rename(long spaceId, String name) {
     dsl.update(WIKI_SPACE)
         .set(WIKI_SPACE.NAME, name)
