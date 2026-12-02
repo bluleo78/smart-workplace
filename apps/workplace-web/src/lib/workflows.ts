@@ -90,6 +90,8 @@ export interface WorkflowModelNode {
   timeout?: { after: string; then?: string }
   onError?: { to: string; assignTo?: string }
   returnTo?: string
+  /** 되돌릴 수 없는 단계(WP-2246) — 이미 지난 뒤 앞으로 옮기면 확인을 받는다. */
+  irreversible?: boolean
 }
 
 export interface WorkflowVersionDetail {

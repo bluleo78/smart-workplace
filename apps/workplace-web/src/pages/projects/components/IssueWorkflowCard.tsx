@@ -22,6 +22,7 @@ import {
   RUN_STATUS_TONE,
   type RunStatus,
   startConditionSuffix,
+  suspendReasonText,
   useAssignPreview,
   useIssueWorkflow,
   useIssueWorkflowCardVisible,
@@ -121,7 +122,7 @@ function RecoverActions({
       <RecoverDialog
         open={openRevision !== null} onOpenChange={(o) => { if (!o) setOpenRevision(null) }}
         issueId={issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
-        currentNode={current} model={model} canManage={isManager} onDone={() => {}}
+        currentNode={current} model={model} irreversibleGuardNodes={run.irreversibleGuardNodes} passedNodeKeys={run.path.filter((p) => p.leftAt != null).map((p) => p.key)} canManage={isManager} onDone={() => {}}
       />
     </>
   )
@@ -221,6 +222,7 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
   const defName = list.data?.find((w) => w.id === workflowId)?.name
   const status = run.status
   const ended = isRunEnded(run)
+  const reasonText = suspendReasonText(run.currentNode?.suspendReason)
 
   return (
     <div className="space-y-2 text-sm" data-testid="issue-workflow-card">
@@ -278,6 +280,10 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
                 </div>
                 {meta && (
                   <div className={cn('text-xs', row.questionWaiting ? 'text-warning-text' : 'text-muted-foreground')}>{meta}</div>
+                )}
+                {/* 멈춘 까닭 — 조치 필요일 때 지금 단계 줄 아래(담당 AI 반응 없음·막힘·실패 공통, WP-2246). */}
+                {row.state === 'current' && status === 'SUSPENDED' && reasonText && (
+                  <div className="text-xs text-destructive" data-testid="workflow-suspend-reason">{reasonText}</div>
                 )}
                 {/* 답한 질문 수 — 0 이면 줄을 그리지 않는다. */}
                 {row.questionAnswered > 0 && (

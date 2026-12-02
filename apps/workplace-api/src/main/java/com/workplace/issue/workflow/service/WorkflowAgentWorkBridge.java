@@ -178,6 +178,37 @@ public class WorkflowAgentWorkBridge {
         issueId, nodeAssigneeIds, asked ? AgentWorkState.INPUT_REQUIRED : AgentWorkState.COMPLETED);
   }
 
+  /**
+   * 조치(WP-2251)·반응 없음 조치(WP-2242)처럼 사람이 멈춘 노드를 다른 곳·다른 담당으로 넘길 때, 앞 담당 중 AI 의 끝나지 않은 진행 행을 CANCELED
+   * 로 닫는다(막힘·작업 중 행이 그대로 남아 새 담당과 겹치지 않게). 떠난 노드에서 미룬 서버 실행 실패도 비워 다음 노드의 실행 끝이 따르지 않게 한다. 이미 끝난
+   * 행(FAILED 등)은 {@code markState} 규칙대로 건드리지 않는다. 깨우기는 하지 않는다 — 새 노드 진입({@link #onNodeEntered})이
+   * 한다. 이동의 {@link #onNodeLeft}(COMPLETED)와 달리 정상 끝이 아니라 취소다. 공용 함수(WP-2242 도 쓴다).
+   *
+   * @param previousAssigneeIds 앞 방문의 담당 — 그중 AI 만 본다
+   */
+  public void handOffNodeAgents(long issueId, List<Long> previousAssigneeIds) {
+    if (previousAssigneeIds == null || previousAssigneeIds.isEmpty()) {
+      return;
+    }
+    serverRunRepository.discardPendingFailures(issueId, previousAssigneeIds);
+    markAgents(issueId, previousAssigneeIds, AgentWorkState.CANCELED);
+  }
+
+  /**
+   * 조치 RETRY(WP-2251) — 같은 노드에 다시 들어가기 전에 앞 방문의 외부 AI 행만 {@link #handOffNodeAgents} 처럼 CANCELED 로
+   * 닫아 진입이 새 SUBMITTED 행을 열게 한다. 내부 AI 는 행을 새로 만들지 않고 진입({@link #onNodeEntered})이 남은 멈춤 상태를 제자리에서
+   * 풀므로 건드리지 않는다.
+   */
+  void handOffExternalNodeAgents(long issueId, List<Long> previousAssigneeIds) {
+    // 빈 담당은 agentsOf·handOffNodeAgents 가 각각 아무것도 하지 않는다.
+    List<Long> external =
+        agentsOf(previousAssigneeIds).stream()
+            .filter(AssigneeInfo::isExternalAgent)
+            .map(AssigneeInfo::id)
+            .toList();
+    handOffNodeAgents(issueId, external);
+  }
+
   /** 워크플로우 이동이 이슈 담당에서 뺀 사람 중 AI 의 반복만 거둔다 — 그 AI 의 작업은 {@link #onNodeLeft} 가 닫는다(설계 §5-1). */
   void retireRemovedAgents(long issueId, Collection<Long> removedIds) {
     if (removedIds == null || removedIds.isEmpty()) {
@@ -237,26 +268,74 @@ public class WorkflowAgentWorkBridge {
     if (runState.isSuspended()) {
       return true;
     }
+    Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    Map<String, Object> payload =
+        WorkflowRunWriter.map(
+            "node", run.currentNode(), "nodeRunId", visit.id(), "state", state, "note", note);
+    boolean suspended =
+        blocked
+            ? suspend(
+                run,
+                visit,
+                RunState.NODE_BLOCKED,
+                state,
+                WorkflowRunWriter.NODE_BLOCKED,
+                payload,
+                note,
+                agentId,
+                now)
+            : suspendVisit(run, visit, WorkflowRunWriter.NODE_FAILED, payload, note, agentId, now);
+    if (!suspended) {
+      // 이슈 행을 잠근 뒤라 일어나지 않아야 한다 — 일어나면 반쯤 반영하지 않게 보고 전체를 되돌린다.
+      RunRow latest = runRepository.findRun(run.id()).orElse(run);
+      throw WorkflowException.fromViolation(
+          MoveViolation.stale(latest.currentNode(), latest.revision()));
+    }
+    return true;
+  }
+
+  /**
+   * 실행을 멈추고(SUSPENDED) 지금 방문을 FAILED(error) 로 막은 뒤 이벤트 하나를 쌓는다 — 실패 보고({@link #onAgentReport})와 반응
+   * 없음 감시(WP-2249 {@code WorkflowUnresponsiveService})가 같은 모양을 남기게 한곳에 둔다. 부르는 쪽이 이슈 행을 먼저 잠그고
+   * 실행·방문을 다시 읽어 RUNNING·같은 방문 ACTIVE 를 확인한 뒤 부른다.
+   *
+   * <p>실행 revision 비교 갱신이 실패하면(그사이 이동·조치가 실행을 바꿈) 아무것도 쓰지 않고 false 를 돌려준다 — 방문·이벤트를 겹쳐 쓰지 않는다.
+   *
+   * @param eventType 쌓을 이벤트 종류(NODE_FAILED·NODE_UNRESPONSIVE)
+   * @param payload 이벤트 payload(JSON 으로 적는다)
+   * @param error 방문 error 에 남길 사유(화면·MCP 의 멈춘 까닭 message)
+   * @param actorId 이벤트 행위자(시스템이면 null)
+   * @return 멈췄으면 true, revision 비교 실패로 아무것도 쓰지 않았으면 false
+   */
+  public boolean suspendVisit(
+      RunRow run,
+      NodeRunRow visit,
+      String eventType,
+      Map<String, Object> payload,
+      String error,
+      Long actorId,
+      Instant now) {
+    return suspend(run, visit, RunState.NODE_FAILED, null, eventType, payload, error, actorId, now);
+  }
+
+  /** 멈춤 쓰기 본체 — 방문 상태(FAILED·BLOCKED)와 waiting_reason 만 {@link #suspendVisit} 과 다르다(차단 보고가 쓴다). */
+  private boolean suspend(
+      RunRow run,
+      NodeRunRow visit,
+      String nodeStatus,
+      String waitingReason,
+      String eventType,
+      Map<String, Object> payload,
+      String error,
+      Long actorId,
+      Instant now) {
     if (!runRepository.compareAndAdvance(
         run.id(), run.revision(), RunState.SUSPENDED, run.currentNode(), run.contextJson(), null)) {
-      // 이슈 행을 잠근 뒤라 일어나지 않아야 한다 — 일어나면 반쯤 반영하지 않게 보고 전체를 되돌린다.
-      RunRow now = runRepository.findRun(run.id()).orElse(run);
-      throw WorkflowException.fromViolation(MoveViolation.stale(now.currentNode(), now.revision()));
+      return false;
     }
-    runRepository.blockNodeRun(
-        visit.id(),
-        blocked ? RunState.NODE_BLOCKED : RunState.NODE_FAILED,
-        blocked ? state : null,
-        note);
-    Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    runRepository.blockNodeRun(visit.id(), nodeStatus, waitingReason, error);
     runRepository.insertEvent(
-        run.id(),
-        blocked ? WorkflowRunWriter.NODE_BLOCKED : WorkflowRunWriter.NODE_FAILED,
-        objectMapper.writeValueAsString(
-            WorkflowRunWriter.map(
-                "node", run.currentNode(), "nodeRunId", visit.id(), "state", state, "note", note)),
-        agentId,
-        now);
+        run.id(), eventType, objectMapper.writeValueAsString(payload), actorId, now);
     return true;
   }
 
@@ -516,8 +595,14 @@ public class WorkflowAgentWorkBridge {
     return agents;
   }
 
-  /** id 들 중 AI(AGENT) 구성원 — 사용자 정보를 한 번에 읽어 종류·실행 방식을 함께 본다. 입력 순서를 지킨다. */
-  private List<AssigneeInfo> agentsOf(Collection<Long> ids) {
+  /**
+   * id 들 중 AI(AGENT) 구성원 — 사용자 정보를 한 번에 읽어 종류·실행 방식을 함께 본다. 입력 순서를 지킨다(반응 없음 문구의 「첫 AI」). 비었거나 null
+   * 이면 읽지 않고 빈 목록. 반응 없음 감시(WP-2246)도 같은 규칙을 쓰도록 패키지에 연다.
+   */
+  List<AssigneeInfo> agentsOf(Collection<Long> ids) {
+    if (ids == null || ids.isEmpty()) {
+      return List.of();
+    }
     List<AssigneeInfo> infos = userRepository.findAssigneeInfos(ids, TenantContext.get());
     return ids.stream()
         .distinct()

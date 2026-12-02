@@ -30,6 +30,26 @@ export interface WorkflowNodeView {
   instructions: string | null
   /** 질문 경로 노드(returnTo 가 있는 사람 노드)면 돌아갈 노드 키 — 이 노드는 결과 단추 대신 이슈 챗에서 답한다(WP-2093) */
   returnTo?: string | null
+  /** 지금 방문이 BLOCKED·FAILED 일 때 멈춘 까닭(WP-2246) — 아니면 없음/null. rule 이 UNRESPONSIVE 면 담당 AI 반응 없음. */
+  suspendReason?: SuspendReason | null
+}
+
+/** 멈춘 까닭 — rule 은 어떤 감시·실패가 멈췄는지, message 는 사람에게 보일 설명(없을 수 있다). */
+export interface SuspendReason {
+  rule: 'UNRESPONSIVE' | 'BLOCKED' | 'FAILED' | 'VISIT_LIMIT'
+  message: string | null
+}
+
+/** 담당 AI 반응 없음으로 멈췄을 때 까닭 앞에 붙이는 말머리(까닭 줄·이동 기록 줄 공통). */
+export const UNRESPONSIVE_LABEL = '담당 AI 반응 없음'
+
+/**
+ * 멈춘 까닭 줄 문구(WP-2246) — UNRESPONSIVE 면 「담당 AI 반응 없음 — {message}」, 그 밖은 message 그대로.
+ * message 가 비면 줄을 그리지 않도록 null 을 돌려준다.
+ */
+export function suspendReasonText(reason: SuspendReason | null | undefined): string | null {
+  if (!reason?.message) return null
+  return reason.rule === 'UNRESPONSIVE' ? `${UNRESPONSIVE_LABEL} — ${reason.message}` : reason.message
 }
 
 export interface WorkflowOutcomeView {
@@ -73,6 +93,8 @@ export interface IssueWorkflowView {
   path: WorkflowPathStep[]
   remainingNodeKeys: string[]
   context: Record<string, unknown>
+  /** 「다른 노드로 옮기기」 때 되돌릴 수 없는 단계를 이미 지났다는 경고가 필요한 대상 노드 키(WP-2246) — 판정은 서버, 옛 응답엔 없다. */
+  irreversibleGuardNodes?: string[]
 }
 
 /** 실행 상태 칩 문구 — 쉬운 우리말로 통일. */
@@ -307,7 +329,7 @@ export function useMoveIssueWorkflow(issueId: number, projectKey: string) {
 export function useRecoverIssueWorkflow(issueId: number, projectKey: string) {
   const { refresh, refreshIfStale } = useIssueWorkflowRefresh(issueId, projectKey)
   return useMutation({
-    mutationFn: (v: { action: RecoverAction; toNode?: string; comment?: string; expectedRevision: number }) =>
+    mutationFn: (v: { action: RecoverAction; toNode?: string; comment?: string; expectedRevision: number; confirmIrreversible?: boolean }) =>
       client.post<IssueWorkflowView>(`/issues/${issueId}/workflow/recover`, v).then((r) => r.data),
     onSuccess: refresh,
     onError: refreshIfStale,
@@ -407,6 +429,7 @@ export function scheduleCreatedTimelineRow(
 /** 오류 문구 — 그사이 단계가 바뀐 경우(WORKFLOW_STALE)는 서버 문구 대신 쉬운 안내. */
 export function workflowErrorMessage(e: unknown, fallback: string): string {
   if (extractApiErrorCode(e) === 'WORKFLOW_STALE') return '그사이 단계가 바뀌었어요. 새로 불러왔어요.'
+  if (extractApiErrorCode(e) === 'WORKFLOW_IRREVERSIBLE_PASSED') return '되돌릴 수 없는 단계를 이미 지났어요. 새로 불러온 뒤 다시 골라 확인해 주세요.'
   return extractApiError(e, fallback)
 }
 

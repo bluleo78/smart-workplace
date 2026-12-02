@@ -1094,6 +1094,8 @@ export interface IssueWorkflowViewRow {
     enteredAt: string;
     nodeRunStatus: string;
     instructions: string | null;
+    /** 지금 방문이 BLOCKED·FAILED 일 때 멈춘 까닭(WP-2246) — 아니면 null. 옛 서버엔 없을 수 있다. */
+    suspendReason?: { rule: 'UNRESPONSIVE' | 'BLOCKED' | 'FAILED' | 'VISIT_LIMIT'; message: string | null } | null;
   } | null;
   outcomes: {
     key: string;
@@ -1202,6 +1204,17 @@ export interface MoveWorkflowBody {
   options?: string[];
 }
 
+/** POST /issues/{id}/workflow/recover 본문 — 서버 RecoverRequest 와 1:1(WP-2246). */
+export interface RecoverWorkflowBody {
+  action: 'RETRY' | 'ON_ERROR' | 'MOVE_TO' | 'CANCEL';
+  /** MOVE_TO 에서만 필수. */
+  toNode?: string;
+  comment?: string;
+  expectedRevision: number;
+  /** 되돌릴 수 없는 노드를 이미 지난 실행을 앞으로 옮길 때의 확인(MOVE_TO). */
+  confirmIrreversible?: boolean;
+}
+
 export interface WorkflowToolClient {
   /** GET /issues/{id}/workflow — 이슈 키 → 이슈 id 를 조회해 쓴다. */
   getIssueWorkflow(issueKey: string): Promise<IssueWorkflowViewRow>;
@@ -1209,6 +1222,8 @@ export interface WorkflowToolClient {
   startIssueWorkflow(issueKey: string, workflowId: number): Promise<IssueWorkflowViewRow>;
   /** POST /issues/{id}/workflow/move. */
   moveIssueWorkflow(issueKey: string, body: MoveWorkflowBody): Promise<IssueWorkflowViewRow>;
+  /** POST /issues/{id}/workflow/recover — 멈춘(SUSPENDED) 실행의 조치. */
+  recoverIssueWorkflow(issueKey: string, body: RecoverWorkflowBody): Promise<IssueWorkflowViewRow>;
   /** GET /projects/{pid}/workflows — 프로젝트 키 → id 는 getProject 로 얻는다. */
   listWorkflows(projectKey: string): Promise<WorkflowSummaryRow[]>;
   /** GET /workflows/{id}. */

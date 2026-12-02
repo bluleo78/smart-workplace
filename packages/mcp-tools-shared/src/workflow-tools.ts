@@ -25,6 +25,7 @@ import type {
   IssueWorkflowViewRow,
   MemberToolClient,
   MoveWorkflowBody,
+  RecoverWorkflowBody,
   WorkflowAssignmentEntryRow,
   WorkflowAssignmentsRow,
   WorkflowProblemRow,
@@ -54,6 +55,16 @@ export const moveIssueWorkflowInput = z.object({
   // WP-2147: 질문 이동(ask)의 질문 글에 붙일 시안 첨부·답 칩 — report_agent_work 의 fileIds·options 와 같은 규칙. 질문 글(의견)이 있어야 한다.
   fileIds: nullAsOmitted(stagedFileIdsInput),
   options: nullAsOmitted(questionOptionsInput),
+});
+export const recoverIssueWorkflowInput = z.object({
+  issueKey: z.string().min(1),
+  action: z.enum(['RETRY', 'ON_ERROR', 'MOVE_TO', 'CANCEL']),
+  // MOVE_TO 에서만 필수 — 서버가 검사한다.
+  toNode: nullAsOmitted(z.string().min(1)),
+  comment: nullAsOmitted(z.string()),
+  expectedRevision: z.number().int().min(0),
+  // 되돌릴 수 없는 노드를 이미 지난 실행을 앞으로 옮길 때의 확인 — 없으면 서버가 409 로 거절한다.
+  confirmIrreversible: nullAsOmitted(z.boolean()),
 });
 /**
  * outline·path 는 한 워크플로우의 부분 읽기라 name 이 있어야 하고, 둘을 함께 주면 어느 응답인지 모호해 거절한다(WP-2232).
@@ -207,6 +218,8 @@ export function toIssueWorkflowView(v: IssueWorkflowViewRow) {
       enteredAt: n.enteredAt,
       nodeRunStatus: n.nodeRunStatus,
       instructions: n.instructions,
+      // 멈춘 까닭(WP-2246) — 멈춘 방문일 때만 있다.
+      ...(n.suspendReason && { suspendReason: n.suspendReason }),
     },
     outcomes: (v.outcomes ?? []).map((o) => ({
       key: o.key,
@@ -560,6 +573,29 @@ export function buildWorkflowTools(
           ...(options && { options }),
         };
         return viewJson(await client.moveIssueWorkflow(issueKey, body), client);
+      },
+    },
+    {
+      name: 'recover_issue_workflow',
+      app: 'issue',
+      kind: 'write',
+      // 같은 revision 의 재시도는 서버가 409 로 막고 조치는 값을 덮거나 지우지 않는다(CANCEL 도 실행만 닫는다) — 멱등·destructive 아님.
+      hints: { destructive: false, idempotent: false },
+      description:
+        '멈춘(SUSPENDED) 실행에만. action RETRY·ON_ERROR·CANCEL, MOVE_TO 는 toNode, 관리자만. expectedRevision 필수(get_issue_workflow). 되돌릴 수 없는 노드를 지난 실행을 앞으로 옮기면 confirmIrreversible: true.',
+      inputSchema: recoverIssueWorkflowInput,
+      async handler(args) {
+        const { issueKey, action, toNode, comment, expectedRevision, confirmIrreversible } = recoverIssueWorkflowInput.parse(args);
+        // 의견은 공백뿐이면 보내지 않는다(move 와 같은 규칙).
+        const linkedComment = comment != null && comment.trim() !== '' ? await linkMentions(client, comment) : undefined;
+        const body: RecoverWorkflowBody = {
+          action,
+          ...(toNode != null && { toNode }),
+          ...(linkedComment !== undefined && { comment: linkedComment }),
+          expectedRevision,
+          ...(confirmIrreversible != null && { confirmIrreversible }),
+        };
+        return viewJson(await client.recoverIssueWorkflow(issueKey, body), client);
       },
     },
     {

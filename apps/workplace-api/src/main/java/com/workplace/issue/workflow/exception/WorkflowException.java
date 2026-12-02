@@ -102,6 +102,22 @@ public class WorkflowException extends RuntimeException {
         List.of());
   }
 
+  /**
+   * 되돌릴 수 없는 노드(irreversible)를 이미 지난 실행을 그 앞으로 옮기려 했는데 확인이 없다(WP-2246). 옮기면 이미 일어난 일(배포·발송 등)이 다시
+   * 일어날 수 있어 알고 옮기라고 되묻는다 — 이름은 정의의 노드 이름(없으면 키)이다.
+   *
+   * @param nodeNames 이미 지난 되돌릴 수 없는 노드의 이름들
+   */
+  public static WorkflowException irreversiblePassed(List<String> nodeNames) {
+    return new WorkflowException(
+        HttpStatus.CONFLICT,
+        "WORKFLOW_IRREVERSIBLE_PASSED",
+        "되돌릴 수 없는 단계("
+            + String.join(", ", nodeNames)
+            + ")를 이미 지났습니다. 알고 옮기려면 confirmIrreversible 을 켜 주세요.",
+        List.of());
+  }
+
   /** 관리자 옮기기(override)는 프로젝트 관리자만 한다(WP-1986). */
   public static WorkflowException notManager() {
     return new WorkflowException(

@@ -88,7 +88,9 @@ public enum NotificationSettingItem {
       case AI_REVIEW_REQUESTED -> ISSUE_AI_REVIEW_REQUESTED;
       // 워크플로우 되돌림 한도(WP-1985)도 「AI 에게 넘긴 일이 막혔다」라 실패 줄로 받는다(설계 §10).
       // 워크플로우 단계 멈춤 관리자 알림(WP-1987)도 「단계가 막혀 관리자가 안다」는 같은 뜻이라 실패 줄.
-      case AI_WORK_FAILED, WORKFLOW_VISIT_LIMIT, WORKFLOW_TURN_ESCALATE -> ISSUE_AI_FAILED;
+      // 담당 AI 반응 없음 멈춤(WP-2249)도 「AI 에게 넘긴 일이 막혀 조치가 필요하다」라 실패 줄.
+      case AI_WORK_FAILED, WORKFLOW_VISIT_LIMIT, WORKFLOW_TURN_ESCALATE, WORKFLOW_UNRESPONSIVE ->
+          ISSUE_AI_FAILED;
       case REMINDER -> CALENDAR_REMINDER;
       case CALENDAR_INVITED -> CALENDAR_INVITED;
       case CALENDAR_RSVP_CHANGED -> CALENDAR_RSVP_CHANGED;

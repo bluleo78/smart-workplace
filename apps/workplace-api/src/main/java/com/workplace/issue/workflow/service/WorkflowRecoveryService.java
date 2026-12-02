@@ -111,7 +111,8 @@ public class WorkflowRecoveryService {
     switch (req.action()) {
       case RETRY -> retry(ctx, req.comment());
       case ON_ERROR -> onError(ctx, req.comment());
-      case MOVE_TO -> moveTo(ctx, req.toNode(), req.comment());
+      case MOVE_TO ->
+          moveTo(ctx, req.toNode(), req.comment(), Boolean.TRUE.equals(req.confirmIrreversible()));
       case CANCEL -> cancel(ctx, req.comment());
     }
     return views.build(
@@ -156,7 +157,8 @@ public class WorkflowRecoveryService {
           c,
           withRoleFallback(c, new Outcome(RECOVER_OUTCOME, c.node().key(), null, false, null)),
           comment,
-          WorkflowRunWriter.RETRIED);
+          WorkflowRunWriter.RETRIED,
+          List.of());
       return;
     }
     WorkflowModel model = c.before().model();
@@ -189,6 +191,8 @@ public class WorkflowRecoveryService {
             "node", c.node().key(), "nodeRunId", c.visit().id(), "commentId", commentId),
         c.actorId(),
         now);
+    // 막히거나 끝난 앞 행을 닫아 진입이 새 SUBMITTED 행을 열게 한다(WP-2251). 끝난 FAILED 행은 건드리지 않는다.
+    agentWorkBridge.handOffExternalNodeAgents(c.issue().id(), c.visit().assigneeIds());
     writer.enter(
         new WorkflowRunWriter.Entry(
             c.run().id(),
@@ -225,7 +229,8 @@ public class WorkflowRecoveryService {
         c,
         new Outcome(RECOVER_OUTCOME, target.to(), target.assignTo(), false, null),
         comment,
-        WorkflowRunWriter.ON_ERROR_MOVED);
+        WorkflowRunWriter.ON_ERROR_MOVED,
+        List.of());
   }
 
   // ───────────────────────── 관리자 옮기기 ─────────────────────────
@@ -234,7 +239,7 @@ public class WorkflowRecoveryService {
    * MOVE_TO — 간선·조건·방문 규칙을 건너뛰어(override) 대상 노드로 옮긴다(설계 §9-5). 대상은 모델에 있는 노드이고 start 는 안 된다. 담당은 그
    * 노드에 마지막으로 머문 사람(keep)을 먼저, 없으면 그 노드 역할에서 정한다(한 명이면 그 사람). end 면 실행이 보통처럼 끝난다.
    */
-  private void moveTo(Context c, String toNode, String comment) {
+  private void moveTo(Context c, String toNode, String comment, boolean confirmIrreversible) {
     if (toNode == null || toNode.isBlank()) {
       throw WorkflowException.recoverTargetInvalid(true);
     }
@@ -242,9 +247,22 @@ public class WorkflowRecoveryService {
     if (target == null || NodeTypes.START.equals(target.type())) {
       throw WorkflowException.recoverTargetInvalid(false);
     }
+    // 되돌릴 수 없는 노드를 이미 지났는데 그 앞으로 옮기면 확인을 받는다(WP-2246). relocate 가 방문 기록을 바꾸기 전, 읽어 둔 방문으로 판정한다.
+    List<String> crossed =
+        WorkflowRunViews.irreversibleCrossed(c.before().model(), c.before().nodeRuns(), toNode);
+    if (!crossed.isEmpty() && !confirmIrreversible) {
+      throw WorkflowException.irreversiblePassed(
+          crossed.stream()
+              .map(
+                  k -> {
+                    Node n = c.before().model().nodes().get(k);
+                    return n.name() == null || n.name().isBlank() ? k : n.name();
+                  })
+              .toList());
+    }
     // 대상에 머문 적이 없어 keep 기준이 비면 대상 역할에서 고른다.
     Outcome keep = new Outcome(RECOVER_OUTCOME, toNode, AssigneeResolution.KEEP, false, null);
-    relocate(c, withRoleFallback(c, keep), comment, WorkflowRunWriter.OVERRIDE_MOVED);
+    relocate(c, withRoleFallback(c, keep), comment, WorkflowRunWriter.OVERRIDE_MOVED, crossed);
   }
 
   /**
@@ -292,13 +310,19 @@ public class WorkflowRecoveryService {
 
   /**
    * 지금 노드를 떠나 outcome.to 로 옮긴다 — 이동과 같은 계획(연쇄·담당)·담당 변경·의견·revision 갱신·진입을 쓰고, 멈춘 방문은 FAILED 로
-   * 닫는다({@link #closeVisit}). 떠난 노드가 agent_task 면 그 AI 의 작업은 COMPLETED(이동처럼 {@code
-   * onNodeLeft(asked=false)}).
+   * 닫는다({@link #closeVisit}). 떠난 노드가 agent_task 면 그 AI 의 작업은 CANCELED({@link
+   * WorkflowAgentWorkBridge#handOffNodeAgents}).
    *
    * @param eventType 남길 이벤트 — 관리자 옮기기(OVERRIDE_MOVED)면 내용에 행위자를 적고(「관리자 override」 기록), 연쇄 한도 다시
    *     시도(RETRIED)면 다시 시도 진입으로 들어간다
+   * @param irreversiblePassed 확인하고 다시 지나게 된 되돌릴 수 없는 노드 키(WP-2246) — 비어 있지 않으면 이벤트 내용에 남긴다
    */
-  private void relocate(Context c, Outcome outcome, String comment, String eventType) {
+  private void relocate(
+      Context c,
+      Outcome outcome,
+      String comment,
+      String eventType,
+      List<String> irreversiblePassed) {
     WorkflowModel model = c.before().model();
     MovePlan plan = plan(c, outcome);
     if (plan.resolution().violation() != null) {
@@ -337,6 +361,9 @@ public class WorkflowRecoveryService {
       // 관리자 옮기기는 누가 규칙을 건너뛰었는지 내용에도 남긴다(payload 는 jsonb 라 키 순서는 저장되지 않는다).
       payload.put("actor", c.actorId());
     }
+    if (!irreversiblePassed.isEmpty()) {
+      payload.put("irreversiblePassed", irreversiblePassed);
+    }
     if (retry) {
       // 다음 진입이 이 다시 시도의 방문을 알아보게 닫은 멈춘 방문을 남긴다(task 다시 시도의 RETRIED 와 같은 칸).
       payload.put("nodeRunId", leaving.id());
@@ -345,7 +372,9 @@ public class WorkflowRecoveryService {
     // 이동과 같은 순서 — 반복 회수 → 떠난 노드의 AI 작업 닫기 → 다음 노드 진입(같은 AI 가 다음 노드도 맡으면 닫은 뒤에 새 SUBMITTED 를 연다).
     agentWorkBridge.retireRemovedAgents(c.issue().id(), diff.remove());
     if (NodeTypes.AGENT_TASK.equals(c.node().type())) {
-      agentWorkBridge.onNodeLeft(c.issue().id(), leaving.assigneeIds(), false);
+      // 멈춘 방문의 AI 작업은 끝낸 것이 아니라 넘긴 것이라 CANCELED 로 닫는다(WP-2251) — 같은 AI 가 다음 노드도 맡으면 진입이 새 SUBMITTED
+      // 를 연다.
+      agentWorkBridge.handOffNodeAgents(c.issue().id(), leaving.assigneeIds());
     }
     writer.enter(
         new WorkflowRunWriter.Entry(

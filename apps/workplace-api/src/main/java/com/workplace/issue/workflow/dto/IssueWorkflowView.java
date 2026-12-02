@@ -22,6 +22,8 @@ import java.util.Map;
  * @param remainingNodeKeys end 까지 남은 기본 경로(질문 경로 제외, 지금 노드 제외)
  * @param context 실행 context(노드 키 → 출력, 예약 키 {@code _qa})
  * @param endedAt 실행이 끝난 시각(진행 중·실행 없음이면 null) — 웹이 취소 시각을 이력에 쓴다
+ * @param irreversibleGuardNodes 되돌릴 수 없는 노드(irreversible)를 이미 지난 실행에서, 그 앞(그 노드 포함)으로 옮기면 확인이 필요한
+ *     노드 키 — 들어간 순서, 없으면 빈 목록(WP-2246). 웹이 관리자 옮기기 대상에 확인 표시를 붙이는 근거다
  */
 public record IssueWorkflowView(
     Long runId,
@@ -34,12 +36,14 @@ public record IssueWorkflowView(
     List<NodeRunSummary> path,
     List<String> remainingNodeKeys,
     Map<String, Object> context,
-    Instant endedAt) {
+    Instant endedAt,
+    List<String> irreversibleGuardNodes) {
 
   /** 실행이 하나도 없는 이슈의 view. */
   public static IssueWorkflowView none() {
     return new IssueWorkflowView(
-        null, null, 0, null, null, null, List.of(), List.of(), List.of(), Map.of(), null);
+        null, null, 0, null, null, null, List.of(), List.of(), List.of(), Map.of(), null,
+        List.of());
   }
 
   /**
@@ -48,6 +52,7 @@ public record IssueWorkflowView(
    * @param assignees 지금 node_run 의 담당
    * @param nodeRunStatus 지금 node_run 의 상태(ACTIVE·BLOCKED·COMPLETED·FAILED)
    * @param instructions 게시본의 지시(펼친 값)
+   * @param suspendReason 지금 방문이 BLOCKED·FAILED 일 때 멈춘 까닭(아니면 null, WP-2246)
    * @param returnTo 질문 경로 노드(human_task + returnTo)면 돌아갈 노드 키, 아니면 null — 웹이 「챗에서 답하기」로 보일지
    *     가른다(WP-2093)
    */
@@ -60,7 +65,16 @@ public record IssueWorkflowView(
       Instant enteredAt,
       String nodeRunStatus,
       String instructions,
-      String returnTo) {}
+      String returnTo,
+      SuspendReason suspendReason) {}
+
+  /**
+   * 실행이 멈춘 까닭(WP-2246) — 조치 화면·도구가 「왜 멈췄는지」를 바로 보이게 한다.
+   *
+   * @param rule UNRESPONSIVE(반응 없음 감시)·BLOCKED(담당 AI 차단 보고)·FAILED(담당 AI 실패 보고)·VISIT_LIMIT(연쇄 한도)
+   * @param message 방문의 error 글(없으면 null)
+   */
+  public record SuspendReason(String rule, String message) {}
 
   /**
    * 고를 수 있는 결과 하나.

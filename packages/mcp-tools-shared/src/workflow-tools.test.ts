@@ -77,6 +77,7 @@ function mockClient() {
     getIssueWorkflow: vi.fn().mockResolvedValue(runningView),
     startIssueWorkflow: vi.fn().mockResolvedValue(runningView),
     moveIssueWorkflow: vi.fn().mockResolvedValue(runningView),
+    recoverIssueWorkflow: vi.fn().mockResolvedValue(runningView),
     listWorkflows: vi.fn().mockResolvedValue([]),
     // update_workflow(yaml) 가 노드 급감 검사로 지금 초안을 읽는다(WP-2232) — 기본 초안은 nodes 가 없어 검사를 건너뛴다.
     getWorkflow: vi.fn().mockResolvedValue(detail()),
@@ -282,6 +283,49 @@ describe('start_issue_workflow', () => {
       '이름이 대소문자만 다른 워크플로우가 여럿입니다: Dev (있는 것: dev, DEV) — 정확한 이름을 주세요.',
     );
     expect(c.startIssueWorkflow).not.toHaveBeenCalled();
+  });
+});
+
+describe('recover_issue_workflow', () => {
+  const base = { issueKey: 'WP-7', action: 'MOVE_TO' as const, toNode: 'dev', expectedRevision: 3 };
+
+  it('MOVE_TO 는 toNode·confirmIrreversible 을 본문에 실어 조치 경로를 부른다(WP-2246)', async () => {
+    const c = mockClient();
+    await tool(c, 'recover_issue_workflow').handler({ ...base, comment: '다시 돌립니다', confirmIrreversible: true });
+    expect(c.recoverIssueWorkflow).toHaveBeenCalledWith('WP-7', {
+      action: 'MOVE_TO',
+      toNode: 'dev',
+      comment: '다시 돌립니다',
+      expectedRevision: 3,
+      confirmIrreversible: true,
+    });
+  });
+
+  it('쓰지 않는 칸(null·공백 의견)은 본문에서 뺀다', async () => {
+    const c = mockClient();
+    await tool(c, 'recover_issue_workflow').handler({ issueKey: 'WP-7', action: 'RETRY', toNode: null, comment: '  ', confirmIrreversible: null, expectedRevision: 3 });
+    expect(c.recoverIssueWorkflow).toHaveBeenCalledWith('WP-7', { action: 'RETRY', expectedRevision: 3 });
+  });
+
+  it('알 수 없는 action 은 서버를 부르기 전에 거절한다', async () => {
+    const c = mockClient();
+    await expect(tool(c, 'recover_issue_workflow').handler({ ...base, action: 'DELETE' })).rejects.toThrow();
+    expect(c.recoverIssueWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('응답의 멈춘 까닭(suspendReason)을 지금 노드에 싣는다', async () => {
+    const c = mockClient();
+    c.getIssueWorkflow.mockResolvedValue({
+      ...runningView,
+      runId: 5,
+      status: 'SUSPENDED',
+      currentNode: {
+        key: 'dev', name: '개발', type: 'agent_task', roleKey: null, assignees: [], enteredAt: '2026-12-02T00:00:00Z', nodeRunStatus: 'BLOCKED',
+        instructions: null, suspendReason: { rule: 'UNRESPONSIVE', message: '반응 없음' },
+      },
+    });
+    const v = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7' }));
+    expect(v.currentNode.suspendReason).toEqual({ rule: 'UNRESPONSIVE', message: '반응 없음' });
   });
 });
 
@@ -522,6 +566,7 @@ describe('도구 메타', () => {
       get_issue_workflow: ['issue', 'read', null],
       start_issue_workflow: ['issue', 'write', { destructive: false, idempotent: false }],
       move_issue_workflow: ['issue', 'write', { destructive: false, idempotent: true }],
+      recover_issue_workflow: ['issue', 'write', { destructive: false, idempotent: false }],
       get_workflow: ['project', 'read', null],
       validate_workflow: ['project', 'read', null],
       update_workflow: ['project', 'write', { destructive: false, idempotent: false }],

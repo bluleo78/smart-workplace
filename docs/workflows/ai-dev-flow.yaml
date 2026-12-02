@@ -531,6 +531,7 @@ nodes:
     type: agent_task
     name: PR 리뷰·머지
     role: lead
+    irreversible: true
     use: [priorities, workflow_rules, report_style, shell_rules, repo_facts, blocked, long_jobs, subagent_wait, procedure_line]
     requires: [local-repo]
     instructions: |

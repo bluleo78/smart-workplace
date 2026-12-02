@@ -1268,4 +1268,74 @@ class WorkflowYamlParserTest {
     assertThat(r.model().start())
         .containsExactly(new WorkflowModel.Condition(null, null, null, null, "end", "버그"));
   }
+
+  /** unresponsive·irreversible 줄을 끼운 agent_task + review 노드 정의(WP-2246). 기간은 ISO-8601 이다. */
+  private static String unresponsiveDoc(
+      String defaultsBlock, String workExtra, String reviewExtra) {
+    return HEAD
+        + defaultsBlock
+        + "nodes:\n"
+        + START_END
+        + "  work:\n    type: agent_task\n"
+        + workExtra
+        + "    outcomes: { done: { to: review } }\n"
+        + "  review:\n    type: human_task\n"
+        + reviewExtra
+        + "    outcomes: { done: { to: end } }\n"
+        + TAIL;
+  }
+
+  @Test
+  @DisplayName("defaults.unresponsive 와 노드 값은 칸 단위로 덮어써 effectiveUnresponsive 가 된다(WP-2246)")
+  void parsesUnresponsiveDefaultsAndNodeOverride() {
+    ParseResult r =
+        parse(
+            unresponsiveDoc(
+                "defaults:\n  unresponsive: { pickup: PT20M }\n",
+                "    unresponsive: { silence: PT2H }\n",
+                ""));
+
+    assertThat(r.problems()).isEmpty();
+    WorkflowModel m = r.model();
+    WorkflowModel.Unresponsive eff = m.effectiveUnresponsive(m.nodes().get("work"));
+    assertThat(eff.pickup()).isEqualTo(Duration.ofMinutes(20));
+    assertThat(eff.pickupBusy()).isEqualTo(Duration.ofHours(3));
+    assertThat(eff.silence()).isEqualTo(Duration.ofHours(2));
+    assertThat(eff.off()).isFalse();
+    // agent_task 가 아니면 감시 대상이 아니다.
+    assertThat(m.effectiveUnresponsive(m.nodes().get("review"))).isNull();
+  }
+
+  @Test
+  @DisplayName("unresponsive: off 는 off=true 로 읽는다")
+  void parsesUnresponsiveOff() {
+    ParseResult r = parse(unresponsiveDoc("", "    unresponsive: off\n", ""));
+
+    assertThat(r.problems()).isEmpty();
+    WorkflowModel m = r.model();
+    assertThat(m.nodes().get("work").unresponsive().off()).isTrue();
+    assertThat(m.effectiveUnresponsive(m.nodes().get("work")).off()).isTrue();
+  }
+
+  @Test
+  @DisplayName("적지 않으면 서버 기본(30분·3시간·60분)이고 irreversible 은 적은 노드만 true 다")
+  void parsesIrreversibleAndServerDefault() {
+    ParseResult r = parse(unresponsiveDoc("", "", "    irreversible: true\n"));
+
+    assertThat(r.problems()).isEmpty();
+    WorkflowModel m = r.model();
+    assertThat(m.nodes().get("review").irreversible()).isTrue();
+    assertThat(m.nodes().get("work").irreversible()).isFalse();
+    assertThat(m.nodes().get("work").unresponsive()).isNull();
+    assertThat(m.effectiveUnresponsive(m.nodes().get("work")))
+        .isEqualTo(WorkflowModel.Unresponsive.SERVER_DEFAULT);
+  }
+
+  @Test
+  @DisplayName("unresponsive 기간을 읽을 수 없으면 DURATION_INVALID 다")
+  void unresponsiveDurationInvalid() {
+    ParseResult r = parse(unresponsiveDoc("", "    unresponsive: { pickup: 30m }\n", ""));
+
+    assertThat(codes(r)).contains("DURATION_INVALID");
+  }
 }

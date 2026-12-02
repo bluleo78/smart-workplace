@@ -51,6 +51,9 @@ describe('notifSection', () => {
     expect(notifSection(notif({ type: 'WORKFLOW_TURN_ESCALATE' }))).toBe('mine')
     expect(groupNotifications([notif({ id: 1, type: 'WORKFLOW_TURN_REMIND' })]).mine[0].deltaSummary).toBe('오래 기다림')
     expect(groupNotifications([notif({ id: 2, type: 'WORKFLOW_TURN_ESCALATE' })]).mine[0].deltaSummary).toBe('관리자 확인')
+    // WP-2249 담당 AI 반응 없음 멈춤도 내 차례(조치 필요).
+    expect(notifSection(notif({ type: 'WORKFLOW_UNRESPONSIVE' }))).toBe('mine')
+    expect(groupNotifications([notif({ id: 3, type: 'WORKFLOW_UNRESPONSIVE' })]).mine[0].deltaSummary).toBe('AI 반응 없음')
   })
 
   it('워크플로우 되돌림 한도는 내 차례, 델타는 「되돌림 한도」, 이슈 상세로 (WP-1985)', () => {
@@ -102,6 +105,7 @@ const ALL_TYPES = Object.keys({
   WORKFLOW_VISIT_LIMIT: true,
   WORKFLOW_TURN_REMIND: true,
   WORKFLOW_TURN_ESCALATE: true,
+  WORKFLOW_UNRESPONSIVE: true, // WP-2249
 } satisfies Record<NotificationResponse['type'], true>) as NotificationResponse['type'][]
 
 describe('멘션 판정과 받은편지함 구역 (WP-1141)', () => {
@@ -125,6 +129,7 @@ describe('멘션 판정과 받은편지함 구역 (WP-1141)', () => {
         'WIKI_SHARE_ACCESS_REQUESTED',
         'WORKFLOW_TURN_ESCALATE',
         'WORKFLOW_TURN_REMIND',
+        'WORKFLOW_UNRESPONSIVE', // WP-2249
         'WORKFLOW_VISIT_LIMIT',
       ].sort(),
     )

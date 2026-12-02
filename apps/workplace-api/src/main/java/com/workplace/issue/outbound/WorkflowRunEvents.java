@@ -99,4 +99,14 @@ public final class WorkflowRunEvents {
    * 와 같다.
    */
   public record WorkflowTurnEscalate(long tenantId, long runId, long issueId, String nodeKey) {}
+
+  /**
+   * 담당 AI 반응 없음 감시(WP-2249)가 실행을 멈췄다(SUSPENDED, 방문 FAILED) — 이슈 담당 사람과 프로젝트 관리자에게 「조치 필요」 알림을
+   * 보낸다(받는 사람은 알림 모듈이 정한다). 처리 방식은 {@link WorkflowTurnRemind} 와 같다: 감시의 방문별 트랜잭션 안에서 동기로 알림 행을 만들고,
+   * SSE·푸시는 그 커밋 뒤에 나간다. 알림이 실패하면 멈춤도 함께 되돌아가 다음 poll 에서 다시 판정한다.
+   *
+   * @param message 멈춘 까닭 문구(방문 error 와 같음)
+   */
+  public record WorkflowNodeUnresponsive(
+      long tenantId, long runId, long issueId, String nodeKey, String message) {}
 }

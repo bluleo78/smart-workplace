@@ -111,8 +111,8 @@ public class PushContentService {
                       category,
                       Texts.truncateCodePoints(
                           i.projectKey() + "-" + i.number() + " " + i.title(), 120),
-                      // 타이머 알림(WP-1987)은 행위자가 없어 「시스템」 접두를 붙이지 않는다.
-                      e.type().isWorkflowTurn() ? label(e.type()) : actor + issueLabel(e),
+                      // 타이머 알림(WP-1987)·반응 없음 멈춤(WP-2249)은 행위자가 없어 「시스템」 접두를 붙이지 않는다.
+                      e.type().isActorlessWorkflow() ? label(e.type()) : actor + issueLabel(e),
                       issueUrl(i.projectKey(), i.number(), e.type()),
                       "issue-" + e.issueId(),
                       "normal",
@@ -287,6 +287,8 @@ public class PushContentService {
       // 웹 notifText 의 ACTION_LABEL 과 같은 문구.
       case WORKFLOW_TURN_REMIND -> "워크플로우 차례가 오래 기다리고 있습니다";
       case WORKFLOW_TURN_ESCALATE -> "워크플로우 단계가 오래 멈춰 있습니다 — 관리자 확인이 필요합니다";
+      // 담당 AI 반응 없음 멈춤(WP-2249) — 행위자 없는 독립 문구. 웹 notifText 의 ACTION_LABEL 과 같은 문구.
+      case WORKFLOW_UNRESPONSIVE -> "조치 필요 — 담당 AI 반응 없음";
     };
   }
 }

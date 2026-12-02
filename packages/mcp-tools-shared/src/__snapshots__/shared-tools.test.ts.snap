@@ -81,6 +81,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "open_dm": "write",
   "react": "write",
   "read_file": "read",
+  "recover_issue_workflow": "write",
   "remove_contact_favorite": "write",
   "remove_issue_relation": "write",
   "remove_user_group_member": "write",
@@ -2869,6 +2870,70 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       },
       "required": [
         "source",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "recover_issue_workflow",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "RETRY",
+            "ON_ERROR",
+            "MOVE_TO",
+            "CANCEL",
+          ],
+          "type": "string",
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "confirmIrreversible": {
+          "anyOf": [
+            {
+              "type": "boolean",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "expectedRevision": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer",
+        },
+        "issueKey": {
+          "minLength": 1,
+          "type": "string",
+        },
+        "toNode": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+      },
+      "required": [
+        "issueKey",
+        "action",
+        "expectedRevision",
       ],
       "type": "object",
     },

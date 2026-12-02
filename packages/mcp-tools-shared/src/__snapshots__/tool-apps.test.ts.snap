@@ -81,6 +81,7 @@ exports[`도구 앱 태그 (WP-350) > 도구별 앱 스냅샷 1`] = `
   "open_dm": "messaging",
   "react": "issue,messaging",
   "read_file": "issue,drive,wiki,mail,messaging",
+  "recover_issue_workflow": "issue",
   "remove_contact_favorite": "contacts",
   "remove_issue_relation": "issue",
   "remove_user_group_member": "contacts",

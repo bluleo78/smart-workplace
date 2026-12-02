@@ -46,6 +46,8 @@ export const ACTION_LABEL: Record<NotificationResponse['type'], string> = {
   // WP-1987 워크플로우 차례 타이머 — 행위자 없는 알림이라 이름 접두 없이 독립 문구. 서버 푸시(PushContentService)와 같은 문구.
   WORKFLOW_TURN_REMIND: '워크플로우 차례가 오래 기다리고 있습니다',
   WORKFLOW_TURN_ESCALATE: '워크플로우 단계가 오래 멈춰 있습니다 — 관리자 확인이 필요합니다',
+  // WP-2249 담당 AI 반응 없음으로 실행이 멈춤 — 행위자 없는 독립 문구. 서버 푸시(PushContentService)와 같은 문구.
+  WORKFLOW_UNRESPONSIVE: '조치 필요 — 담당 AI 반응 없음',
 };
 
 // 메일 보내기 실패 중 결과를 모르는 변형(WP-1786, mailSendUnknown) — 보내다 멈춰 나갔는지 모르니 보낸편지함을 보게 한다.

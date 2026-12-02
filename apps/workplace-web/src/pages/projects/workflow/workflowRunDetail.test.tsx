@@ -96,7 +96,7 @@ const issueView = (revision = 3) => ({
   runId: 7, status: 'WAITING', revision, workflowId: 42, versionNo: 2,
   currentNode: { key: 'b', name: '검토', type: 'human_task', roleKey: null, assignees: [park], enteredAt: '2026-11-20T01:00:00Z', nodeRunStatus: 'ACTIVE', instructions: null },
   outcomes: [{ key: 'approve', name: 'approve', to: 'end', requireComment: false, requiredOutputs: [], assigneeRequired: false, candidateAssignees: [] }],
-  path: [], remainingNodeKeys: [], context: {},
+  path: [], remainingNodeKeys: [], context: {}, irreversibleGuardNodes: ['a'],
 })
 
 function setup(body: object | (() => object), opts: { canManage?: boolean; canRecover?: boolean; meId?: number; versionFails?: () => boolean; onBack?: () => void; yaml?: string } = {}) {
@@ -279,6 +279,22 @@ describe('실행 상세', () => {
     expect(await screen.findByRole('button', { name: 'approve' })).toBeVisible()
   })
 
+  // WP-2246: 담당 AI 반응 없음 이벤트가 그 방문에 묶여 있으면 배너에 말머리와 함께 까닭이 보이고, 이동 기록에도 한 줄이 생긴다.
+  it('unresponsive_event_showsInBannerAndMoveLog', async () => {
+    const d = detail('SUSPENDED', { status: 'BLOCKED', error: '원문 오류' })
+    d.events = [{ id: 9, type: 'NODE_UNRESPONSIVE', payload: { node: 'b', nodeRunId: 2, rule: 'PICKUP', message: '30분 동안 작업을 시작하지 않았습니다' }, actor: null, at: '2026-11-20T01:40:00Z' }] as never
+    setup(d)
+    const banner = await screen.findByTestId('run-suspended-banner')
+    expect(banner).toHaveTextContent('담당 AI 반응 없음 — 30분 동안 작업을 시작하지 않았습니다')
+    expect(banner).not.toHaveTextContent('원문 오류')
+    const line = screen.getByTestId('run-move-unresponsive')
+    expect(line).toHaveTextContent('담당 AI 반응 없음 — 30분 동안 작업을 시작하지 않았습니다')
+    expect(line).toHaveClass('flex')
+    // 시간 역순 — 이 줄은 b 로 들어간 줄(01:00)보다 위에 온다.
+    const items = within(screen.getByTestId('run-moves')).getAllByRole('listitem')
+    expect(items[0]).toBe(line)
+  })
+
   it('suspendedBanner_showsReason', async () => {
     setup(detail('SUSPENDED', { status: 'BLOCKED', error: '빌드가 깨졌습니다' }))
     expect(await screen.findByText('빌드가 깨졌습니다')).toBeVisible()
@@ -336,8 +352,13 @@ describe('실행 상세', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: '옮길 노드' }), 'a')
     await user.type(screen.getByRole('textbox', { name: '남길 말(선택)' }), '다시 작성')
     await user.click(screen.getByRole('button', { name: '확인' }))
+    // 이슈 workflow 응답이 a 를 경고 대상으로 알린다(WP-2246) — 알고 옮기기를 체크해야 보낼 수 있다.
+    expect(await screen.findByTestId('irreversible-warning')).toBeVisible()
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+    await user.click(screen.getByRole('checkbox', { name: '알고 옮기기' }))
+    await user.click(screen.getByRole('button', { name: '확인' }))
     await waitFor(() => expect(posts).toHaveLength(1))
-    expect(posts[0].body).toEqual({ action: 'MOVE_TO', toNode: 'a', comment: '다시 작성', expectedRevision: 3 })
+    expect(posts[0].body).toEqual({ action: 'MOVE_TO', toNode: 'a', comment: '다시 작성', confirmIrreversible: true, expectedRevision: 3 })
   })
 
   // STALE 이면 토스트로 이유를 보이고 상세를 다시 읽은 뒤 창을 닫는다(열린 채면 고정된 revision 으로 계속 STALE).

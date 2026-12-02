@@ -1,0 +1,99 @@
+// 조치 창의 되돌릴 수 없는 단계 경고(WP-2246) — 경고 대상 노드로 옮길 때만 상자·체크가 나오고 체크해야 보낼 수 있다.
+import { screen, waitFor } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { describe, expect, it } from 'vitest'
+
+import type { WorkflowModel } from '@/lib/workflows'
+import { renderScreen } from '@/test/renderScreen'
+
+import { RecoverDialog } from './RecoverDialog'
+
+const base = '/api/v1'
+const node = (key: string, name: string, extra: object = {}) => ({
+  key, name, type: 'agent_task', use: [], requires: [], outputs: [], outcomes: [], conditions: [], ...extra,
+})
+const model = {
+  schema: 's', roles: [], shared: [], layout: [], start: [],
+  nodes: [node('start', '시작', { type: 'start' }), node('a', '작성'), node('review', '리뷰', { irreversible: true }), node('merge', '머지', { irreversible: true }), node('b', '검토')],
+} as unknown as WorkflowModel
+
+function setup(guard: string[] | undefined, passed: string[] = ['start', 'a', 'review'], recoverStatus = 200, current = model.nodes[4]) {
+  const posts: Record<string, unknown>[] = []
+  const r = renderScreen(
+    <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={current} model={model}
+      irreversibleGuardNodes={guard} passedNodeKeys={passed} canManage onDone={() => {}} />,
+    {
+      handlers: [http.post(base + '/issues/70/workflow/recover', async ({ request }) => { posts.push((await request.json()) as Record<string, unknown>); return recoverStatus === 200 ? HttpResponse.json({}) : HttpResponse.json({ errors: { code: 'WORKFLOW_IRREVERSIBLE_PASSED' }, message: 'x' }, { status: recoverStatus }) })],
+    },
+  )
+  return { ...r, posts }
+}
+
+const pickMove = async (user: ReturnType<typeof setup>['user'], to: string) => {
+  await user.click(await screen.findByRole('radio', { name: '다른 노드로 옮기기' }))
+  await user.selectOptions(screen.getByRole('combobox', { name: '옮길 노드' }), to)
+}
+
+describe('조치 창 — 되돌릴 수 없는 단계 경고', () => {
+  it('guardNode_showsWarning_confirmDisabledUntilChecked_sendsConfirm', async () => {
+    const { user, posts } = setup(['a'])
+    await pickMove(user, 'a')
+    const box = screen.getByTestId('irreversible-warning')
+    expect(box).toHaveTextContent('되돌릴 수 없는 단계 「리뷰」을(를) 이미 지났습니다. 이 단계로 옮기면 그 단계에서 한 일(예: 머지)은 되돌려지지 않습니다.')
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+    await user.click(screen.getByRole('checkbox', { name: '알고 옮기기' }))
+    expect(screen.getByRole('button', { name: '확인' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]).toEqual({ action: 'MOVE_TO', toNode: 'a', confirmIrreversible: true, expectedRevision: 3 })
+  })
+
+  it('nonGuardNode_noWarning_noConfirmField', async () => {
+    const { user, posts } = setup(['a'])
+    await pickMove(user, 'review')
+    expect(screen.queryByTestId('irreversible-warning')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]).toEqual({ action: 'MOVE_TO', toNode: 'review', expectedRevision: 3 })
+  })
+
+  // 되돌릴 수 없는 노드가 둘이고 하나(리뷰)만 지났으면 안 지난 머지는 문구에 넣지 않는다.
+  it('warning_listsOnlyPassedIrreversibleNodes', async () => {
+    const { user } = setup(['a'])
+    await pickMove(user, 'a')
+    const text = screen.getByTestId('irreversible-warning').textContent ?? ''
+    expect(text).toContain('「리뷰」')
+    expect(text).not.toContain('「머지」')
+    expect(text).not.toContain(', 머지')
+  })
+
+  // 지금 멈춘 노드가 되돌릴 수 없는 노드면(path 에 leftAt 이 없어도) 그 노드도 지난 것으로 문구에 적는다.
+  it('warning_includesCurrentSuspendedIrreversibleNode', async () => {
+    const { user } = setup(['a', 'review'], ['start', 'a'], 200, model.nodes[2])
+    await pickMove(user, 'a')
+    expect(screen.getByTestId('irreversible-warning').textContent ?? '').toContain('「리뷰」')
+  })
+
+  it('actionChange_resetsConfirm', async () => {
+    const { user } = setup(['a'])
+    await pickMove(user, 'a')
+    await user.click(screen.getByRole('checkbox', { name: '알고 옮기기' }))
+    await user.click(screen.getByRole('radio', { name: '다시 시도' }))
+    await user.click(screen.getByRole('radio', { name: '다른 노드로 옮기기' }))
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+  })
+
+  // 가드 목록을 못 받은 채 서버가 409 로 막으면 쉬운 안내가 창 안에 보인다.
+  it('serverIrreversible409_showsKoreanGuidance', async () => {
+    const { user } = setup(undefined, [], 409)
+    await pickMove(user, 'a')
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('되돌릴 수 없는 단계를 이미 지났어요')
+  })
+
+  it('noGuardList_noWarning', async () => {
+    const { user } = setup(undefined)
+    await pickMove(user, 'a')
+    expect(screen.queryByTestId('irreversible-warning')).not.toBeInTheDocument()
+  })
+})

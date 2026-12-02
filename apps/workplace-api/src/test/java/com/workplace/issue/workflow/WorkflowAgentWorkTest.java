@@ -511,6 +511,22 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
     assertThat(runEvents(issue)).contains("NODE_BLOCKED");
     // agent_work 는 지금처럼 저장된다.
     assertThat(activeStates(issue, bot)).containsExactly("BLOCKED");
+    // 멈춘 까닭(WP-2246) — GET workflow 의 지금 노드에 BLOCKED 와 보고 글이 실린다.
+    JsonNode reason =
+        ok(get(API + "/issues/" + issue + "/workflow"), pm).get("currentNode").get("suspendReason");
+    assertThat(reason.get("rule").asString()).isEqualTo("BLOCKED");
+    assertThat(reason.get("message").asString()).isEqualTo("저장소 권한이 없습니다");
+  }
+
+  @Test
+  @DisplayName("진행 중인 노드의 suspendReason 은 null 이다")
+  void activeNode_suspendReasonNull() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(bot);
+
+    JsonNode node = ok(get(API + "/issues/" + issue + "/workflow"), pm).get("currentNode");
+
+    assertThat(node.get("suspendReason").isNull()).isTrue();
   }
 
   @Test
@@ -547,6 +563,10 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
     assertThat(runEvents(issue)).contains("NODE_FAILED");
     assertThat(activeStates(issue, bot)).isEmpty();
     assertThat(allStates(issue, bot)).containsExactly("FAILED");
+    JsonNode reason =
+        ok(get(API + "/issues/" + issue + "/workflow"), pm).get("currentNode").get("suspendReason");
+    assertThat(reason.get("rule").asString()).isEqualTo("FAILED");
+    assertThat(reason.get("message").asString()).isEqualTo("빌드가 깨졌습니다");
   }
 
   @Test

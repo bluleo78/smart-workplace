@@ -45,7 +45,8 @@ public class AgentRuntimeSummariesImpl implements AgentRuntimeSummaries {
               r.phase(),
               r.acceptNewWork(),
               paneBlocked,
-              running));
+              running,
+              r.agentIssueKeys()));
     }
     return result;
   }

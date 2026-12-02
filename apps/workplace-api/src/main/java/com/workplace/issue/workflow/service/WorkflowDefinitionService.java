@@ -329,7 +329,8 @@ public class WorkflowDefinitionService {
         model.nodes(),
         model.start(),
         model.layout(),
-        model.triggers());
+        model.triggers(),
+        model.unresponsiveDefaults());
   }
 
   /** 프로젝트의 지금 활성 실효 구성원 id. */

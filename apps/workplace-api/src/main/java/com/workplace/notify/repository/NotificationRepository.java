@@ -69,6 +69,25 @@ public class NotificationRepository {
   }
 
   /**
+   * 이슈 담당 중 활성 사람(HUMAN) id(오름차순) — 워크플로우 담당 AI 반응 없음 멈춤 알림(WP-2249)의 받는 사람 후보. issue_assignee 는
+   * RLS 대상이라 테넌트 GUC 가 주입된 트랜잭션 안에서 호출해야 한다.
+   */
+  public List<Long> findHumanAssigneeIds(long issueId) {
+    // create() 는 열람 권한만 거르고 비활성(탈퇴·삭제) 사용자는 거르지 않으므로 findActiveHumanOwnerIds 처럼 워크스페이스 활성 사람만 남긴다.
+    return dsl.select(USER.ID)
+        .from(ISSUE_ASSIGNEE)
+        .join(USER)
+        .on(USER.ID.eq(ISSUE_ASSIGNEE.USER_ID))
+        .leftJoin(MEMBERSHIP)
+        .on(WorkspaceActive.join(ISSUE_ASSIGNEE.USER_ID, ISSUE_ASSIGNEE.TENANT_ID))
+        .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(issueId))
+        .and(USER.KIND.eq("HUMAN"))
+        .and(WorkspaceActive.condition())
+        .orderBy(USER.ID)
+        .fetch(USER.ID);
+  }
+
+  /**
    * 주어진 id 중 존재하는 HUMAN 사용자만(입력 순서 무관, 중복 없이 id 오름차순). 멘션 토큰처럼 검증 전 id 를 거를 때 쓴다(WP-650). 종류 조회는
    * {@link #findKinds} 한 곳에서 한다 — 없는 사용자는 결과에서 빠진다(알림 설정 판정은 없는 사용자를 사람으로 보지만, 여기서는 「존재하는 사람」만).
    */

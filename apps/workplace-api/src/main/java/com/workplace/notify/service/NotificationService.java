@@ -22,6 +22,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -265,6 +266,23 @@ public class NotificationService {
       throw new IllegalArgumentException("워크플로우 차례 알림 종류가 아닙니다: " + type);
     }
     create(IssueNotice.of(type, null, issueId, null), recipientIds, false, true);
+  }
+
+  /**
+   * 담당 AI 반응 없음 멈춤 알림(WP-2249) — 받는 사람은 이슈 담당 중 사람 + 프로젝트 관리자(타이머 에스컬레이션과 같은 {@link
+   * #workflowManagerIds}), 중복 제거. 행위자 없음·열람 권한·설정(ISSUE_AI_FAILED 줄)·푸시(ISSUE)는 기존 create 경로 그대로.
+   *
+   * <p>감시의 방문 트랜잭션 안에서 동기로 불리므로(멈춤과 알림을 함께 커밋·롤백) SSE 는 그 커밋 뒤에 보낸다 — 타이머 알림과 같다.
+   */
+  @Transactional
+  public void createWorkflowUnresponsiveAndFanOut(long issueId) {
+    Set<Long> recipients = new LinkedHashSet<>(repo.findHumanAssigneeIds(issueId));
+    recipients.addAll(repo.findActiveHumanOwnerIds(issueId));
+    create(
+        IssueNotice.of(NotificationType.WORKFLOW_UNRESPONSIVE, null, issueId, null),
+        List.copyOf(recipients),
+        false,
+        true);
   }
 
   /**

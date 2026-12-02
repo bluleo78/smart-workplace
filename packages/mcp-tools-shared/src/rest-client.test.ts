@@ -999,6 +999,14 @@ describe('createSharedToolClient 워크플로우 경로(WP-1988)', () => {
     expect(http.post).toHaveBeenCalledWith('/issues/77/workflow/move', body);
   });
 
+  it('recoverIssueWorkflow 는 /issues/{id}/workflow/recover 로 본문을 그대로 POST(WP-2246)', async () => {
+    const { http, client } = mockHttp();
+    http.get.mockResolvedValueOnce({ data: { summary: { id: 77 } } });
+    const body = { action: 'MOVE_TO' as const, toNode: 'dev', expectedRevision: 3, confirmIrreversible: true };
+    await client.recoverIssueWorkflow('WP-7', body);
+    expect(http.post).toHaveBeenCalledWith('/issues/77/workflow/recover', body);
+  });
+
   it('listWorkflows 는 프로젝트 id 를 조회해 /projects/{id}/workflows 를 GET, 빈 응답은 []', async () => {
     const { http, client } = mockHttp();
     http.get.mockResolvedValueOnce({ data: { id: 3 } });

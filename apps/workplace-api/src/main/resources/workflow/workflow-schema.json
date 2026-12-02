@@ -37,6 +37,14 @@
       "description": "이 워크플로우가 시작되는 때. 키가 없으면 [{on: manual}, {on: assigned}] 로 읽는다(수동 시작·담당 지정). 빈 목록이면 트리거가 없어 시작되지 않는다. on: manual(수동 시작) · assigned(담당 지정, role 로 거르기) · issueCreated(이슈 생성, type·label 로 거르기) · labelAdded(라벨 추가, label 필수) · statusChanged(상태 변경, status 필수). 유형·라벨·상태는 프로젝트의 이름이다.",
       "items": { "$ref": "#/$defs/Trigger" }
     },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "노드가 적지 않은 값의 정의 기본값(선택). unresponsive 는 담당 AI 반응 없음 감시 기준이다.",
+      "properties": {
+        "unresponsive": { "$ref": "#/$defs/Unresponsive" }
+      }
+    },
     "layout": {
       "type": "object",
       "description": "그래프 편집기 좌표(선택). 노드 키 → {x, y}",
@@ -48,8 +56,8 @@
     "start": ["type", "name"],
     "end": ["type", "name"],
     "decision": ["type", "name", "conditions", "default"],
-    "agent_task": ["type", "name", "role", "assign", "instructions", "use", "requires", "outputs", "outcomes", "maxVisits", "timeout", "onError", "ask"],
-    "human_task": ["type", "name", "role", "assign", "instructions", "use", "outputs", "outcomes", "maxVisits", "timeout", "onError", "returnTo"]
+    "agent_task": ["type", "name", "role", "assign", "instructions", "use", "requires", "outputs", "outcomes", "maxVisits", "timeout", "onError", "unresponsive", "irreversible", "ask"],
+    "human_task": ["type", "name", "role", "assign", "instructions", "use", "outputs", "outcomes", "maxVisits", "timeout", "onError", "irreversible", "returnTo"]
   },
   "$defs": {
     "Role": {
@@ -99,6 +107,14 @@
         "maxVisits": { "type": "integer", "minimum": 1, "description": "같은 실행에서 들어올 수 있는 최대 횟수" },
         "timeout": { "$ref": "#/$defs/Timeout" },
         "onError": { "$ref": "#/$defs/Target", "description": "차단·실패가 풀리지 않을 때 갈 곳" },
+        "unresponsive": {
+          "description": "agent_task: 담당 AI 반응 없음 감시 기준(최상위 defaults.unresponsive 를 칸 단위로 덮어씀). off 면 이 노드는 감시하지 않는다.",
+          "oneOf": [
+            { "const": "off" },
+            { "$ref": "#/$defs/Unresponsive" }
+          ]
+        },
+        "irreversible": { "type": "boolean", "description": "task 노드: 이 노드를 지나면 되돌릴 수 없는 일(배포·발송 등)이 일어난다는 표시. 이전으로 옮길 때 확인을 받는다." },
         "returnTo": { "type": "string", "description": "human_task: 답하면 돌아갈 질문한 노드" },
         "ask": { "$ref": "#/$defs/AskSpec" }
       }
@@ -136,6 +152,15 @@
       "properties": {
         "to": { "type": "string" },
         "assignTo": { "type": "string", "description": "생략하면 결과의 assignTo 생략과 같은 규칙(지금 담당 → 도착 노드 이전 담당 → 역할 구성원)" }
+      }
+    },
+    "Unresponsive": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pickup": { "type": "string", "description": "시작 안 함 기준 — 0 보다 큰 ISO-8601 기간(5분 이상, 기본 PT30M)" },
+        "pickupBusy": { "type": "string", "description": "담당 AI 가 바쁠 때의 시작 안 함 기준(5분 이상, 기본 PT3H)" },
+        "silence": { "type": "string", "description": "소식 없음 기준(5분 이상, 기본 PT60M)" }
       }
     },
     "Timeout": {

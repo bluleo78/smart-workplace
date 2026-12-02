@@ -450,4 +450,46 @@ class WorkflowModelJsonTest {
     // 키 없음은 쓸 때도 키를 만들지 않는다(옛 게시본과 같은 꼴).
     assertThat(WorkflowModelJson.write(m)).doesNotContain("triggers");
   }
+
+  @Test
+  @DisplayName(
+      "unresponsive·irreversible·defaults 는 JSON 으로 왕복하고, 새 칸 없는 옛 JSON 은 null·false 로 읽는다(WP-2246)")
+  void unresponsive_roundTrip() {
+    String yaml =
+        "schema: genia/workflow@1\nroles:\n  owner: {}\n"
+            + "defaults:\n  unresponsive: { pickup: PT20M, silence: PT90M }\n"
+            + "nodes:\n  start: { type: start }\n  end: { type: end }\n"
+            + "  w:\n    type: agent_task\n    irreversible: true\n"
+            + "    unresponsive: { pickupBusy: PT4H }\n"
+            + "    outcomes: { done: { to: end } }\n"
+            + "  x:\n    type: agent_task\n    unresponsive: off\n"
+            + "    outcomes: { done: { to: end } }\n"
+            + "start:\n  - { when: { assigneeRole: owner }, to: w }\n";
+    WorkflowModel model = WorkflowYamlParser.parse(yaml).model();
+    assertThat(model).isNotNull();
+
+    String json = WorkflowModelJson.write(model);
+    WorkflowModel back = WorkflowModelJson.read(json);
+
+    assertThat(back).isEqualTo(model);
+    assertThat(back.unresponsiveDefaults().pickup()).isEqualTo(java.time.Duration.ofMinutes(20));
+    assertThat(back.nodes().get("w").unresponsive().pickupBusy())
+        .isEqualTo(java.time.Duration.ofHours(4));
+    assertThat(back.nodes().get("w").irreversible()).isTrue();
+    assertThat(back.nodes().get("x").unresponsive().off()).isTrue();
+
+    WorkflowModel plain =
+        WorkflowYamlParser.parse(
+                yaml.replace("defaults:\n  unresponsive: { pickup: PT20M, silence: PT90M }\n", "")
+                    .replace("    irreversible: true\n", "")
+                    .replace("    unresponsive: { pickupBusy: PT4H }\n", "")
+                    .replace("    unresponsive: off\n", ""))
+            .model();
+    String oldJson = WorkflowModelJson.write(plain);
+    assertThat(oldJson).doesNotContain("unresponsive").doesNotContain("irreversible");
+    WorkflowModel old = WorkflowModelJson.read(oldJson);
+    assertThat(old.unresponsiveDefaults()).isNull();
+    assertThat(old.nodes().get("w").unresponsive()).isNull();
+    assertThat(old.nodes().get("w").irreversible()).isFalse();
+  }
 }

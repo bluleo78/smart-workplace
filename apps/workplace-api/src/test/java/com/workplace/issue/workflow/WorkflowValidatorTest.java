@@ -2850,4 +2850,54 @@ class WorkflowValidatorTest {
     assertThat(ps.get(0).severity()).isEqualTo("ERROR");
     assertThat(ps.get(0).message()).isEqualTo("유형 조건은 시작 단계에서만 쓸 수 있습니다.");
   }
+
+  @Test
+  @DisplayName(
+      "human_task 의 unresponsive 는 UNRESPONSIVE_NOT_AGENT_TASK, 5분 미만은 UNRESPONSIVE_TOO_SHORT, decision 의 irreversible 은 IRREVERSIBLE_NOT_TASK(WP-2246)")
+  void unresponsiveAndIrreversibleRules() {
+    String human =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  work:\n    type: human_task\n    role: owner\n    unresponsive: { pickup: PT10M }\n"
+                + "    outcomes: { done: { to: end } }\n"
+                + END_NODE,
+            START_TO_WORK);
+    assertThat(with(validate(human), "UNRESPONSIVE_NOT_AGENT_TASK")).hasSize(1);
+    assertThat(with(validate(human), "NODE_FIELD_NOT_ALLOWED")).isEmpty();
+
+    String shortAgent =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  work:\n    type: agent_task\n    role: owner\n    unresponsive: { pickup: PT4M }\n"
+                + "    outcomes: { done: { to: end } }\n"
+                + END_NODE,
+            START_TO_WORK);
+    assertThat(with(validate(shortAgent), "UNRESPONSIVE_TOO_SHORT")).hasSize(1);
+    assertThat(with(validate(shortAgent), "UNRESPONSIVE_NOT_AGENT_TASK")).isEmpty();
+
+    String decision =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  d:\n    type: decision\n    irreversible: true\n    default: end\n"
+                + END_NODE,
+            "start:\n  - { when: { assigneeRole: owner }, to: d }\n");
+    assertThat(with(validate(decision), "IRREVERSIBLE_NOT_TASK")).hasSize(1);
+
+    String ok =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  work:\n    type: agent_task\n    role: owner\n    irreversible: true\n"
+                + "    unresponsive: { pickup: PT5M, silence: PT2H }\n"
+                + "    outcomes: { done: { to: end } }\n"
+                + END_NODE,
+            START_TO_WORK);
+    assertThat(validate(ok))
+        .extracting(WorkflowProblem::code)
+        .doesNotContain(
+            "UNRESPONSIVE_TOO_SHORT", "UNRESPONSIVE_NOT_AGENT_TASK", "IRREVERSIBLE_NOT_TASK");
+  }
 }

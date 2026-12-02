@@ -19,7 +19,9 @@ import com.workplace.issue.workflow.dto.IssueWorkflowView.NodeRunSummary;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.NodeView;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.OutcomeView;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.RequiredOutput;
+import com.workplace.issue.workflow.dto.IssueWorkflowView.SuspendReason;
 import com.workplace.issue.workflow.repository.NodeRunRow;
+import com.workplace.issue.workflow.repository.WorkflowRunRepository;
 import com.workplace.user.dto.AssigneeInfo;
 import com.workplace.user.repository.UserRepository;
 import java.time.Instant;
@@ -48,6 +50,14 @@ import org.springframework.stereotype.Component;
 class WorkflowRunViews {
 
   private final UserRepository userRepository;
+  private final WorkflowRunRepository runRepository;
+
+  /** 멈춤 이벤트 종류 → 멈춘 까닭 rule(view suspendReason). */
+  private static final Map<String, String> SUSPEND_RULES =
+      Map.of(
+          WorkflowRunWriter.NODE_UNRESPONSIVE, "UNRESPONSIVE",
+          WorkflowRunWriter.NODE_BLOCKED, "BLOCKED",
+          WorkflowRunWriter.NODE_FAILED, "FAILED");
 
   /**
    * view 를 만들 실행의 모습.
@@ -146,7 +156,8 @@ class WorkflowRunViews {
                 current == null ? null : current.enteredAt(),
                 current == null ? null : current.status(),
                 node.instructions(),
-                node.returnTo());
+                node.returnTo(),
+                suspendReason(s, current));
 
     List<OutcomeView> outcomeViews = new ArrayList<>();
     for (OutcomeOptions c : choices) {
@@ -190,7 +201,103 @@ class WorkflowRunViews {
         List.copyOf(path),
         state.isActive() ? remaining(model, s.currentNode()) : List.of(),
         s.context(),
-        s.endedAt());
+        s.endedAt(),
+        irreversibleGuardNodes(model, s.nodeRuns()));
+  }
+
+  /**
+   * 지금 방문이 BLOCKED·FAILED 일 때 멈춘 까닭 — 그 방문(nodeRunId)의 가장 최근 멈춤 이벤트 종류가 rule 이다(NODE_UNRESPONSIVE →
+   * UNRESPONSIVE, NODE_BLOCKED → BLOCKED, NODE_FAILED → FAILED). 방문에 묶인 멈춤 이벤트가 없으면 연쇄
+   * 한도(VISIT_LIMIT)로 멈춘 것이다. 그 밖의 방문이거나 저장 전 계획(dryRun, runId 없음)이면 null. message 는 방문의 error.
+   */
+  private SuspendReason suspendReason(Snapshot s, NodeRunRow current) {
+    if (current == null
+        || s.runId() == null
+        || !(RunState.NODE_BLOCKED.equals(current.status())
+            || RunState.NODE_FAILED.equals(current.status()))) {
+      return null;
+    }
+    // 세 멈춤 이벤트 중 가장 최근 것 하나를 한 번에 읽는다 — 없으면 연쇄 한도다.
+    String rule =
+        runRepository
+            .findLatestVisitEvent(s.runId(), SUSPEND_RULES.keySet(), current.id())
+            .map(e -> SUSPEND_RULES.get(e.type()))
+            .orElse("VISIT_LIMIT");
+    return new SuspendReason(rule, current.error());
+  }
+
+  /**
+   * 되돌릴 수 없는 노드(irreversible)를 지난 방문 — 들어간 순서. COMPLETED 방문에 더해, 지금 머무는(가장 늦게 들어간) 방문이 아직 끝나지 않았어도
+   * 그 노드가 되돌릴 수 없는 노드면 지난 것으로 본다 — 리뷰·머지 노드 한가운데서 보고 없이 멈춘 실행은 이미 머지했을 수 있어서다(WP-2246 최종 리뷰). 없으면 빈
+   * 목록.
+   */
+  private static List<NodeRunRow> passedIrreversibleVisits(
+      WorkflowModel model, List<NodeRunRow> visits) {
+    // 되돌릴 수 없는 노드가 없는 모델(대부분)은 방문을 훑지 않는다.
+    if (model.nodes().values().stream().noneMatch(Node::irreversible)) {
+      return List.of();
+    }
+    // 지금 방문 — 가장 늦게 들어간 방문(같은 시각이면 목록 뒤쪽).
+    NodeRunRow current = null;
+    for (NodeRunRow r : visits) {
+      if (current == null || !r.enteredAt().isBefore(current.enteredAt())) {
+        current = r;
+      }
+    }
+    final NodeRunRow cur = current;
+    return visits.stream()
+        .filter(
+            r -> {
+              Node n = model.nodes().get(r.nodeKey());
+              return n != null
+                  && n.irreversible()
+                  && (RunState.COMPLETED.equals(r.status()) || r == cur);
+            })
+        .toList();
+  }
+
+  /**
+   * 이 실행에서 되돌릴 수 없는 노드 N 의 COMPLETED 방문 V 가 있을 때, 방문 중 들어간 시각이 V 이하인 노드 키들(N 포함, 중복 없음, 들어간 순서) — 이
+   * 노드들로 옮기면 이미 지난 일이 다시 일어날 수 있어 확인이 필요하다(WP-2246). V 가 여럿이면 가장 늦은 것을 기준으로 한다(가장 넓다). 없으면 빈 목록.
+   */
+  static List<String> irreversibleGuardNodes(WorkflowModel model, List<NodeRunRow> visits) {
+    List<NodeRunRow> passed = passedIrreversibleVisits(model, visits);
+    if (passed.isEmpty()) {
+      return List.of();
+    }
+    Instant limit = passed.get(passed.size() - 1).enteredAt();
+    Set<String> keys = new LinkedHashSet<>();
+    for (NodeRunRow r : visits) {
+      // start 노드는 MOVE_TO 대상이 될 수 없어 확인 표시를 붙일 곳이 아니다.
+      if (!r.enteredAt().isAfter(limit) && !isStart(model, r.nodeKey())) {
+        keys.add(r.nodeKey());
+      }
+    }
+    return List.copyOf(keys);
+  }
+
+  /** 노드가 start 타입인지. */
+  private static boolean isStart(WorkflowModel model, String key) {
+    Node n = model.nodes().get(key);
+    return n != null && NodeTypes.START.equals(n.type());
+  }
+
+  /**
+   * target 으로 옮기면 다시 지나게 되는 되돌릴 수 없는 노드의 키(지난 순서, 중복 없음) — target 의 방문 중 어느 하나가 그 노드의 COMPLETED 방문
+   * 이전(같은 시각 포함)에 들어간 것이면 그 노드는 앞으로 되돌아가는 것이다. 없으면 빈 목록(WP-2246).
+   */
+  static List<String> irreversibleCrossed(
+      WorkflowModel model, List<NodeRunRow> visits, String target) {
+    Set<String> out = new LinkedHashSet<>();
+    for (NodeRunRow v : passedIrreversibleVisits(model, visits)) {
+      boolean crossed =
+          visits.stream()
+              .anyMatch(r -> r.nodeKey().equals(target) && !r.enteredAt().isAfter(v.enteredAt()));
+      if (crossed) {
+        out.add(v.nodeKey());
+      }
+    }
+    return List.copyOf(out);
   }
 
   /**
