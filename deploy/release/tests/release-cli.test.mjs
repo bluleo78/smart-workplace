@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { main as realChecklist } from '../checklist.mjs';
 import { defaultExec } from '../lib/build.mjs';
 import { deploysWithHelm } from '../lib/catalog.mjs';
-import { VERSION_ENDPOINTS, main, ttyConfirm } from '../release.mjs';
+import { VERSION_ENDPOINTS, hasKubeconfig, main, resolveContext, ttyConfirm } from '../release.mjs';
 import { REPO, SHA, baseManifest, catalog, fakeDigest, makeTmp } from './helpers.mjs';
 
 const CTX = 'iacloud-prod-public';
@@ -152,13 +152,16 @@ function clusterViolations(cmd, args, { ctx, ns }) {
   const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
   const where = `${cmd} ${args.join(' ')}`;
   const problems = [];
+  // ctx 가 null(Pod 안 서비스 계정)이면 그 플래그가 없어야 하고, 아니면 값이 ctx 여야 한다.
+  const wrongCtx = (name) => (ctx === null ? args.includes(name) : after(name) !== ctx);
+  const ctxLabel = ctx === null ? '없어야 함' : `${ctx} 아님`;
   if (cmd === 'helm') {
-    if (after('--kube-context') !== ctx) problems.push(`--kube-context ${ctx} 아님: ${where}`);
+    if (wrongCtx('--kube-context')) problems.push(`--kube-context ${ctxLabel}: ${where}`);
     if (after('-n') !== ns) problems.push(`-n ${ns} 아님: ${where}`);
     if (args[0] === 'get' && !args.includes('--revision')) problems.push(`--revision 없음: ${where}`);
   }
   if (cmd === 'kubectl') {
-    if (after('--context') !== ctx) problems.push(`--context ${ctx} 아님: ${where}`);
+    if (wrongCtx('--context')) problems.push(`--context ${ctxLabel}: ${where}`);
     if (args.includes('--raw')) {
       if (!after('--raw').startsWith(`/api/v1/namespaces/${ns}/services/`)) problems.push(`--raw 경로의 네임스페이스가 ${ns} 아님: ${where}`);
     } else if (after('-n') !== ns) problems.push(`-n ${ns} 아님: ${where}`);
@@ -171,14 +174,16 @@ function clusterViolations(cmd, args, { ctx, ns }) {
  * exec 는 감싸서 모든 helm·kubectl 호출의 클러스터 명시를 검사한다 — 기대값은 argv 의 --context·--namespace(없으면 기본값)이고,
  * run() 이 끝나면(성공·실패 모두) 위반이 없어야 한다. 던지지 않고 모으는 이유: CLI 가 exec 오류를 삼키는 경로(Secret 점검·프록시·tolerate 등)에서도 위반이 사라지지 않게.
  */
-function cli(argv, { exec, download = async () => baseManifest(), checklist = fakeChecklist(), answer = true, confirmThrows = false } = {}) {
+function cli(argv, { exec, download = async () => baseManifest(), checklist = fakeChecklist(), answer = true, confirmThrows = false, env = {}, kubeconfig = false } = {}) {
   const tmp = tmpDir('release-cli-test-');
   const logs = [];
   const out = [];
   const questions = [];
   const violations = [];
   const flag = (name, fallback) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : fallback);
-  const expected = { ctx: flag('--context', CTX), ns: flag('--namespace', NS) };
+  // 기대 컨텍스트는 리터럴로 정한다(resolveContext 를 다시 부르면 구현이 틀려도 같이 틀려 검사가 순환한다) —
+  // --context 를 줬으면 그 값, 안 줬고 Pod 안(KUBERNETES_SERVICE_HOST)이면 null(인자 없음), 그 밖은 기본 CTX.
+  const expected = { ctx: flag('--context', env.KUBERNETES_SERVICE_HOST ? null : CTX), ns: flag('--namespace', NS) };
   const checkedExec = (cmd, args, opts) => {
     violations.push(...clusterViolations(cmd, args, expected));
     return exec(cmd, args, opts);
@@ -190,7 +195,7 @@ function cli(argv, { exec, download = async () => baseManifest(), checklist = fa
   };
   const run = async () => {
     try {
-      return await main(argv, { repoRoot: REPO, exec: checkedExec, download, confirm, log: (l) => logs.push(String(l)), stdout: (s) => out.push(String(s)), tmpdir: tmp, checklist });
+      return await main(argv, { repoRoot: REPO, exec: checkedExec, download, confirm, log: (l) => logs.push(String(l)), stdout: (s) => out.push(String(s)), tmpdir: tmp, checklist, env, kubeconfigExists: () => kubeconfig });
     } finally {
       assert.deepEqual(violations, [], '모든 helm·kubectl 호출은 컨텍스트·네임스페이스를 명시한다');
     }
@@ -693,6 +698,57 @@ test('rollback: TTY 가 없어 확인할 수 없으면(--yes 없음) helm 을 �
   assert.equal(exec.of('helm', 'rollback').length, 0);
 });
 
+// ---------------------------------------------------------------- context 결정 (WP-2263)
+
+const IN_POD = { KUBERNETES_SERVICE_HOST: '10.0.0.1' };
+
+test('resolveContext: 노트북 기본·빈 env 는 iacloud-prod-public, Pod 안은 null, 명시하면 그 값, 빈 값은 거부', () => {
+  assert.equal(resolveContext({ flag: undefined, env: {} }), 'iacloud-prod-public');
+  assert.equal(resolveContext({ flag: undefined, env: { KUBERNETES_SERVICE_HOST: '' } }), 'iacloud-prod-public');
+  assert.equal(resolveContext({ flag: undefined, env: IN_POD }), null);
+  assert.equal(resolveContext({ flag: 'other-ctx', env: IN_POD }), 'other-ctx');
+  assert.equal(resolveContext({ flag: 'other-ctx', env: {} }), 'other-ctx');
+  assert.throws(() => resolveContext({ flag: '', env: {} }), /--context 값이 비었다/);
+  assert.throws(() => resolveContext({ flag: '  ', env: IN_POD }), /--context 값이 비었다/);
+  // 앞뒤 공백은 떼어 쓴다 — 따옴표 친 스크립트 변수에서 붙어 온 공백으로 「context 없음」 실패를 내지 않게.
+  assert.equal(resolveContext({ flag: ' other-ctx ', env: {} }), 'other-ctx');
+  // Pod 안이라도 kubeconfig 가 있으면 current-context 로 조용히 붙지 않게 거부, --context 를 주면 그 값.
+  assert.throws(() => resolveContext({ flag: undefined, env: IN_POD, kubeconfigExists: () => true }), /kubeconfig/);
+  assert.equal(resolveContext({ flag: 'other-ctx', env: IN_POD, kubeconfigExists: () => true }), 'other-ctx');
+  // 노트북은 kubeconfig 가 있어도 기본 context 를 명시한다(지금과 같다).
+  assert.equal(resolveContext({ flag: undefined, env: {}, kubeconfigExists: () => true }), 'iacloud-prod-public');
+});
+
+test('Pod 안 status: context 인자 없이 붙는다', async () => {
+  const exec = makeRelease({ history: [{ revision: 12, status: 'deployed', description: 'Upgrade complete' }], values: { 12: { release: { version: '0.9.0', commit: SHA } } }, pods: { db: podsJson('db', fakeDigest('old:db')) } });
+  const t = cli(['status'], { exec, download: async () => manifest09(), env: IN_POD });
+  await t.run();
+  const all = exec.calls.filter((c) => c.cmd === 'helm' || c.cmd === 'kubectl');
+  assert.ok(all.length > 0);
+  for (const c of all) assert.ok(!c.args.includes('--kube-context') && !c.args.includes('--context'), `${c.cmd} ${c.args.join(' ')}`);
+  assert.match(t.logs.join('\n'), /Pod 안\(KUBERNETES_SERVICE_HOST\)/);
+});
+
+test('Pod 안 deploy: 모든 호출이 context 없이, 안내 문구에 --context 가 없다', async () => {
+  // 안내 문구(rollback·status 명령)는 upgrade 실패 경로에서 나온다 — 그 경로로 확인한다.
+  const historyAfter = [...HIST_BASE, { revision: 12, status: 'failed', description: 'Upgrade failed' }];
+  const { exec, ...t } = deployCli(['--yes'], { release: { failUpgrade: true, historyAfter }, env: IN_POD });
+  await assert.rejects(t.run(), /helm upgrade 실패/);
+  const text = t.logs.join('\n');
+  assert.match(text, /release\.mjs rollback --namespace smart-workplace/);
+  assert.match(text, /\(helm history smart-workplace -n smart-workplace\)/);
+  const guide = text.split('\n').filter((l) => /release\.mjs|helm history/.test(l)).join('\n');
+  assert.doesNotMatch(guide, /--context|--kube-context|null|undefined/);
+});
+
+test('Pod 안이라도 --context 를 주면 그 값', async () => {
+  const { exec, ...t } = deployCli(['--yes', '--context', 'other-ctx'], { env: IN_POD });
+  await t.run();
+  const all = exec.calls.filter((c) => c.cmd === 'helm' || c.cmd === 'kubectl');
+  assert.ok(all.length > 0);
+  for (const c of all) assert.ok(c.args.includes('other-ctx'), `${c.cmd} ${c.args.join(' ')}`);
+});
+
 // ---------------------------------------------------------------- status
 
 test('status: 리비전·릴리스와 앱별 표(원 빌드 버전·manifest digest 앞 19자·일치)를 stdout 으로 낸다', async () => {
@@ -1115,4 +1171,34 @@ test('C9: VERSION_ENDPOINTS 의 서비스 이름·포트가 차트의 서비스 
     assert.match(yaml, new RegExp(`^\\s+- port: ${ep.port}$`, 'm'), `${ep.service}: port ${ep.port}`);
   }
   assert.deepEqual(VERSION_ENDPOINTS.map((e) => e.service).sort(), ['admin', 'api', 'web']);
+});
+
+test('hasKubeconfig: KUBECONFIG 가 있거나 HOME/.kube/config 파일이 있으면 true', () => {
+  const home = tmpDir('release-kubeconfig-');
+  assert.equal(hasKubeconfig({ HOME: home }), false);
+  assert.equal(hasKubeconfig({ HOME: home, KUBECONFIG: '/x/config' }), true);
+  mkdirSync(join(home, '.kube'));
+  writeFileSync(join(home, '.kube', 'config'), '');
+  assert.equal(hasKubeconfig({ HOME: home }), true);
+});
+
+test('Pod 안에 kubeconfig 가 있으면 helm·kubectl 을 부르기 전에 거부한다', async () => {
+  const calls = [];
+  const exec = (cmd) => {
+    calls.push(cmd);
+    return { stdout: '' };
+  };
+  const logs = [];
+  await assert.rejects(
+    main(['status'], { repoRoot: REPO, exec, log: (l) => logs.push(String(l)), stdout: () => {}, env: IN_POD, kubeconfigExists: () => true }),
+    /kubeconfig/,
+  );
+  assert.deepEqual(calls, []);
+  assert.ok(!logs.some((l) => l.includes('서비스 계정')), logs.join('\n'));
+});
+
+test('Pod 안 알 수 없는 명령은 「서비스 계정으로 붙는다」를 먼저 찍지 않는다', async () => {
+  const logs = [];
+  await assert.rejects(main(['foo'], { repoRoot: REPO, exec: () => ({ stdout: '' }), log: (l) => logs.push(String(l)), stdout: () => {}, env: IN_POD, kubeconfigExists: () => false }), /사용법/);
+  assert.deepEqual(logs, []);
 });
