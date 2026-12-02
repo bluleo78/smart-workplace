@@ -1,7 +1,7 @@
 import '@xyflow/react/dist/style.css'
 
 import {
-  Background, type Connection, ConnectionMode, getViewportForBounds, MiniMap, type Node, type OnNodesChange, ReactFlow,
+  Background, type Connection, ConnectionMode, MiniMap, type Node, type OnNodesChange, ReactFlow,
   ReactFlowProvider, useNodesState, useReactFlow, type Viewport,
 } from '@xyflow/react'
 import { MessageCircleQuestion, Undo2 } from 'lucide-react'
@@ -30,11 +30,13 @@ import type { InstructionEditorTarget } from './instructionLock'
 import { NodeDrawer } from './NodeDrawer'
 import { NodeInstructionEditor } from './NodeInstructionEditor'
 import { OverviewDrawer } from './OverviewDrawer'
+import { useInitialRefit } from './useInitialRefit'
 import { useNarrowWidth } from './useNarrowWidth'
 import { nodeScreenRect, revealOffset, visibleAboveSheet } from './viewportReveal'
 import {
-  ASK_ON_CLASS, edgeTypes, FIT_VIEW_OPTIONS, FloatingPanel, MAX_ZOOM, MIN_ZOOM, nodeTypes, TOOL_BUTTON_CLASS, TOOLS_TOP_INSET, useFlowElements, ZoomControls,
+  ASK_ON_CLASS, edgeTypes, FloatingPanel, nodeTypes, TOOL_BUTTON_CLASS, useFlowElements, ZoomControls,
 } from './WorkflowCanvas'
+import { type FitMode, fitViewportFor, INITIAL_FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM, TOOLS_TOP_INSET } from './workflowFit'
 import { type FlowNodeData, GraphLegend } from './WorkflowGraphShapes'
 
 /** 문제 없는 서랍에 넘기는 빈 목록 — 렌더마다 새 배열을 만들어 서랍의 문제 배치 memo 가 다시 돌지 않게 한 값을 쓴다 */
@@ -115,6 +117,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // 진행 중인 노드 드러내기 이동의 목표 시야(WP-2189) — d3 보간은 이동 중 배율을 잠깐 내려, 끝나기 전에 지금 시야를 읽으면 사용자의 배율이 1~2% 낮아진다
   const revealTarget = useRef<Viewport | null>(null)
   const drawerOpenRef = useLatest(drawer !== null)
+  // 자동 다시 맞춤의 배율 범위(WP-2282) — 처음·만지기 전 자동 다시 맞춤은 80%~120%(initial), 「맞춤」 단추를 한 번 누른 뒤로는 전체 범위(full)
+  const fitMode = useRef<FitMode>('initial')
   // 프로그램이 거는 시야 이동(맞춤·드러내기) — 애니메이션이 끝날 때까지 목표 시야를 revealTarget 에 남긴다(WP-2189).
   // d3 보간은 이동 중 배율을 잠깐 내리므로, 그사이 다시 불린 드러내기가 지금 시야 대신 이 목표를 기준으로 삼아야 사용자 배율이 줄지 않는다.
   // 목표는 전환이 끝나거나 끊길 때(setViewport 의 promise — xyflow 는 end·interrupt·cancel 모두에서 끝낸다) 지운다 — 시계 마감에 기대지 않는다.
@@ -136,11 +140,14 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   const fitNow = useCallback((duration = 200) => {
     const canvas = canvasRef.current
     const nodesNow = flow.getNodes()
-    if (!canvas || nodesNow.length === 0) return
+    if (!canvas || nodesNow.length === 0) return false
     const rect = canvas.getBoundingClientRect()
-    if (rect.width === 0 || rect.height === 0) return
+    if (rect.width === 0 || rect.height === 0) return false
     // 맞춤도 애니메이션 동안은 목표 시야로 남겨 둔다 — 그사이 불린 드러내기가 보간 중 배율을 읽지 않게(WP-2189)
-    animateTo(getViewportForBounds(flow.getNodesBounds(nodesNow), rect.width, rect.height, MIN_ZOOM, MAX_ZOOM, FIT_VIEW_OPTIONS.padding), duration)
+    // WP-2282 — 모드에 따라 80%~120%(처음) 또는 전체 범위(「맞춤」 단추 뒤)로 계산한다
+    animateTo(fitViewportFor(flow.getNodesBounds(nodesNow), rect.width, rect.height, fitMode.current), duration)
+    // 실제로 시야를 걸었는지 알린다(WP-2282) — 노드를 잰 뒤 처음 다시 맞춤이 캔버스 크기 0 등에 막혔는지 가린다
+    return true
   }, [flow, animateTo])
   // 사용자가 시야를 바꿨다(확대·축소 단추·끌기·휠·노드 끌기) — 크기 변화에 다시 맞추지 않고, 진행 중이던 프로그램 이동 목표도 버린다
   const markViewTouched = useCallback(() => { viewTouched.current = true; revealTarget.current = null }, [])
@@ -154,6 +161,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   }, [markViewTouched])
   const fitFromButton = useCallback(() => {
     viewTouched.current = false
+    // WP-2282 — 사용자가 「맞춤」 을 눌렀으니 이후 자동 다시 맞춤(크기 변화·시트 닫기)도 전체 범위로 맞춘다
+    fitMode.current = 'full'
     fitNow()
   }, [fitNow])
   // 좁은 폭 아래 시트를 닫을 때 사용자가 시야를 만지지 않았으면 처음 맞춤으로 돌린다(WP-2178) — 시트 위로 노드를 보이게 하려고 올린 시야가
@@ -178,6 +187,9 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // YAML 에서 만든 노드가 바뀌면 지역 상태를 다시 맞춘다 — 드래그가 끝나면 moveManyFromDrag 가 YAML 을 고쳐 같은 좌표로 수렴한다.
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<FlowNodeData>>(derivedNodes)
   useEffect(() => { setNodes(derivedNodes) }, [derivedNodes, setNodes])
+  // 노드를 다 잰 뒤 한 번 처음 맞춤(WP-2282, useInitialRefit) — 서랍이 열린 채 쟀으면(딥 링크) 이 한 번은 쓰고 넘긴다.
+  // 서랍을 연 동안의 노드 보이기 이동을 닫을 때 되돌리지 않게 — 좁은 폭 시트 닫기 다시 맞춤은 따로 있다(WP-2282 리뷰).
+  const markInitialRefitDone = useInitialRefit(fitNow, viewTouched, drawer !== null, derivedNodes)
   // 노드를 캔버스 안에 들이는 시야 이동 — 지금 캔버스 크기 기준으로 그 노드 상자를 재서 벗어난 만큼만 옮긴다(effect 와 크기 변화 뒤 재맞춤이 함께 쓴다)
   const applyReveal = useCallback((key: string) => {
     const canvas = canvasRef.current
@@ -240,11 +252,12 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
       }
       // 처음 맞춤(fitView)은 첫 그리기에 한 번뿐인데, 그 뒤 좁은 폭 판정(두 줄 머리)·바닥 줄이 붙으며 캔버스가 줄면 맨 아래 노드가
       // 범례·배율 상자 밑으로 밀린다(WP-2178 실화면). 사용자가 아직 화면을 만지지 않았고 서랍도 닫혀 있으면 줄어든 캔버스에 다시 맞춘다.
-      if (!viewTouched.current && !drawerOpenRef.current) fitNow(0)
+      // 여기서 맞췄으면 노드를 다 잰 뒤 한 번 하는 처음 맞춤도 끝난 것으로 친다 — 남겨 두면 뒤늦은 노드 변화가 시야를 다시 튀게 한다(WP-2282 리뷰)
+      if (!viewTouched.current && !drawerOpenRef.current && fitNow(0)) markInitialRefitDone()
     })
     observer.observe(canvas)
     return () => observer.disconnect()
-  }, [flow, applyReveal, drawerOpenRef, fitNow])
+  }, [flow, applyReveal, drawerOpenRef, fitNow, markInitialRefitDone])
   // 좁은 폭의 아래 시트는 캔버스 위에 뜰 뿐 캔버스를 줄이지 않아 위 관찰자가 못 본다 — 시트 본문이 늦게 차 높이가 자라는 때도
   // 같은 마감 안에서 노드를 다시 시트 위 띠로 맞춘다(WP-2178). 시트 요소는 서랍을 그린 커밋 뒤에 문서에 있다.
   useObservedHeight(sheetOpen ? drawerEl : null, (height) => {
@@ -412,7 +425,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             fitView
-            fitViewOptions={FIT_VIEW_OPTIONS}
+            fitViewOptions={INITIAL_FIT_VIEW_OPTIONS}
             minZoom={MIN_ZOOM}
             maxZoom={MAX_ZOOM}
             // 사용자가 일으킨 이동(event 있음)·노드 끌기 뒤로는 크기 변화에 다시 맞추지 않는다(WP-2178) — 프로그램 이동(fitView·시야 옮기기)은 event 가 null
