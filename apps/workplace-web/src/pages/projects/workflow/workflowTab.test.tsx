@@ -1274,10 +1274,10 @@ it('header_createIsIconButton', async () => {
 
 it('header_runsTabCountOnlyWhenRunning', async () => {
   renderWorkflow()
+  // 탭 숫자는 run-counts 의 활성 합계(WP-2238)
+  server.use(http.get('/api/v1/workflows/:id/run-counts', () => HttpResponse.json({ counts: {}, byStatus: { RUNNING: 4, WAITING: 0, SUSPENDED: 0, COMPLETED: 0, CANCELED: 0 } })))
   expect(await screen.findByRole('tab', { name: '실행 4' })).toBeVisible()
-  server.use(http.get('/api/v1/workflows/42/versions', () => HttpResponse.json([
-    { versionNo: 2, createdAt: draftTime, createdBy: null, activeRuns: 0 },
-  ])))
+  server.use(http.get('/api/v1/workflows/:id/run-counts', () => HttpResponse.json({ counts: {}, byStatus: { RUNNING: 0, WAITING: 0, SUSPENDED: 0, COMPLETED: 0, CANCELED: 0 } })))
   cleanup()
   renderWorkflow()
   expect(await screen.findByRole('tab', { name: '실행' })).toBeVisible()
@@ -1582,6 +1582,7 @@ it('enableSwitch_dialogOpen_versionsRefetching_keepsCountAndTurnOff', async () =
 // 리뷰 후속 ① — 실행 수를 받은 뒤 다시 불러오기가 실패하면 낡은 수 대신 실패와 다시 불러오기를 보인다(끄기는 막지 않는다).
 it('enableSwitch_versionsRefetchFails_dialogShowsLoadErrorInsteadOfStaleCount', async () => {
   const view = renderWorkflow()
+  server.use(http.get('/api/v1/workflows/:id/run-counts', () => HttpResponse.json({ counts: {}, byStatus: { RUNNING: 4, WAITING: 0, SUSPENDED: 0, COMPLETED: 0, CANCELED: 0 } })))
   const bodies = enabledWorkflow(() => HttpResponse.json({ ...workflowDetail, enabled: false }))
   let fail = false
   server.use(http.get('/api/v1/workflows/42/versions', () => fail
@@ -2023,4 +2024,20 @@ it('wide_noBottomBar_singleRowHeader', async () => {
   expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument()
   expect(screen.queryByTestId('workflow-header-views')).not.toBeInTheDocument()
   expect(screen.getAllByTestId('workflow-change-live')).toHaveLength(1)
+})
+
+it('WP-2238: run-counts 를 못 읽으면 보기 탭 「실행 N」은 버전 요약 합계(4)로 대신 보인다', async () => {
+  renderWorkflow({})
+  server.use(http.get('/api/v1/workflows/:id/run-counts', () => new HttpResponse(null, { status: 500 })))
+  expect(await screen.findByRole('tab', { name: '실행 4' })).toBeVisible()
+})
+
+it('WP-2238: 보기 탭 「실행 N」은 버전별 합계(4)가 아니라 실행 목록 머리와 같은 run-counts 활성 합계(3)를 보인다', async () => {
+  // 버전 요약(activeRuns 합 4)과 run-counts(RUNNING 2 + WAITING 1)가 어긋난 상황 — 탭은 run-counts 를 따라야 한다.
+  renderWorkflow({})
+  server.use(http.get('/api/v1/workflows/:id/run-counts', () => HttpResponse.json({
+    counts: {}, byStatus: { RUNNING: 2, WAITING: 1, SUSPENDED: 0, COMPLETED: 5, CANCELED: 0 },
+  })))
+  expect(await screen.findByRole('tab', { name: '실행 3' })).toBeVisible()
+  expect(screen.queryByRole('tab', { name: '실행 4' })).not.toBeInTheDocument()
 })

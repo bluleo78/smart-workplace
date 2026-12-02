@@ -53,7 +53,7 @@ export function WorkflowRuns({ workflowId, projectKey, activeVersionNo, canManag
   const nodeName = nodeFilter ? published.data?.model.nodes.find((n) => n.key === nodeFilter)?.name ?? nodeFilter : null
   const queryFilters: RunFilters = { node: nodeFilter ?? undefined, status: tab === 'ALL' ? undefined : tab }
 
-  const runs = useWorkflowRuns(workflowId, queryFilters)
+  const runs = useWorkflowRuns(workflowId, queryFilters, true, 30, true)
   const counts = useWorkflowRunCounts(workflowId, true)
   const byStatus = counts.data?.byStatus
   const activeCount = byStatus ? ACTIVE_RUN_STATUSES.reduce((sum, st) => sum + byStatus[st], 0) : null

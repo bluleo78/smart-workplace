@@ -10,8 +10,9 @@ import { workflowRunKeys } from './workflowRunKeys'
  * 실행 목록 — cursor 로 다음 쪽을 이어 읽는다. 정의를 고르기 전·enabled 가 false 일 때(노드 서랍이 닫혀 있을 때 등)는 묻지 않는다 — 기본은 묻는다.
  * size 는 한 쪽 줄 수(기본 30) — 몇 줄만 보이는 곳(노드 서랍 「진행 중」)이 줄여 묻는다(WP-2179). 기본과 다르면 캐시 키에 넣어
  * 같은 필터의 실행 보기(30줄)와 쪽 크기가 섞이지 않게 하고, 기본이면 키를 그대로 둔다.
+ * poll 이면 열어 둔 동안 포커스·30초 주기로 다시 읽는다 — 실행 보기의 목록이 머리 「진행 중 N」·탭 숫자(run-counts)와 함께 낡지 않게(WP-2238).
  */
-export function useWorkflowRuns(workflowId: number | undefined, filters: RunFilters, enabled = true, size = 30) {
+export function useWorkflowRuns(workflowId: number | undefined, filters: RunFilters, enabled = true, size = 30, poll = false) {
   return useInfiniteQuery({
     queryKey: workflowRunKeys.list(workflowId, size === 30 ? filters : { ...filters, size }),
     initialPageParam: null as string | null,
@@ -27,6 +28,8 @@ export function useWorkflowRuns(workflowId: number | undefined, filters: RunFilt
               .then((r) => r.data),
     getNextPageParam: (last) => last.nextCursor,
     placeholderData: keepPreviousData,
+    // 목록 줄도 run-counts 와 같은 방식으로 갱신한다 — 한쪽만 주기로 읽으면 숫자와 줄이 어긋난다(WP-2238). 백그라운드 탭은 쉰다.
+    ...(poll ? { staleTime: 0, refetchOnWindowFocus: true, refetchInterval: WORKFLOW_RUN_COUNTS_REFETCH_MS, refetchIntervalInBackground: false } : {}),
   })
 }
 
@@ -52,6 +55,9 @@ export function useWorkflowRun(runId: number | null) {
   })
 }
 
+/** run-counts 를 다시 읽는 주기(ms) — 워크플로우 탭이 열려 있는 동안 돈다(WP-2238). */
+export const WORKFLOW_RUN_COUNTS_REFETCH_MS = 30_000
+
 /** run-counts 전체(노드별 진행 중 수 + 상태별 실행 수) — enabled 일 때만 묻는다. */
 export function useWorkflowRunCounts(workflowId: number | undefined, enabled: boolean) {
   return useQuery({
@@ -63,6 +69,12 @@ export function useWorkflowRunCounts(workflowId: number | undefined, enabled: bo
               .get<WorkflowRunCounts>(`/workflows/${workflowId}/run-counts`, { signal })
               .then((r) => r.data)
         : skipToken,
+    // 다른 곳(AI·다른 사용자)에서 실행이 시작·끝나도 탭 숫자와 목록 머리가 낡지 않게 — 전역 기본(staleTime 30초·포커스 재조회 끔)에
+    // 기대지 않고 탭에 돌아오면·열어 둔 동안 30초마다 다시 읽는다. 백그라운드 탭은 쉰다(WP-2238, useMyWorkflowTurns 와 같은 방식).
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchInterval: WORKFLOW_RUN_COUNTS_REFETCH_MS,
+    refetchIntervalInBackground: false,
   })
 }
 

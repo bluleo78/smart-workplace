@@ -15,6 +15,7 @@ import { DisabledReasonTooltip } from '@/components/ui/disabled-reason-tooltip'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { useWorkflowRunCounts } from '@/hooks/queries/useWorkflowRuns'
 import { useAuth } from '@/hooks/useAuth'
 import { DISABLED_REASON_WRAPPER_ATTR } from '@/hooks/useDialogFocusRestore'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
@@ -22,6 +23,7 @@ import { useRestoreFocusAfterAction } from '@/hooks/useRestoreFocusAfterAction'
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
 import { apiErrorResponse, apiErrorStatus, extractApiError, extractApiErrorCode, isConflictError } from '@/lib/api-error'
+import { ACTIVE_RUN_STATUSES } from '@/lib/workflow'
 import type { WorkflowDraftSession } from '@/lib/workflowDraftSessions'
 import {
   getWorkflowDraftGeneration, getWorkflowDraftSessions, subscribeWorkflowDraftSessions,
@@ -397,6 +399,11 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const yaml = edit?.yaml ?? detail.draftYaml
   const expected = edit?.expectedDraftUpdatedAt ?? detail.draftUpdatedAt
   const running = activeVersionNo === null ? 0 : versions.data?.reduce((total, version) => total + version.activeRuns, 0) ?? null
+  // WP-2238: 보기 탭 「실행 N」은 실행 보기 머리의 「진행 중 N」과 같은 출처(run-counts 활성 상태 합)를 쓴다 — 버전 요약과 어긋나던 것을 막는다.
+  // 같은 쿼리 키라 요청이 늘지 않고 주기 재조회도 함께 받는다. 아직 못 읽었거나 실패했으면 「진행 중 없음」과 구별되도록 버전 요약 합계로 대신 보인다.
+  const runCounts = useWorkflowRunCounts(id, activeVersionNo !== null)
+  const runCountByStatus = runCounts.data?.byStatus
+  const tabRunCount = runCountByStatus ? ACTIVE_RUN_STATUSES.reduce((sum, st) => sum + runCountByStatus[st], 0) : running ?? 0
   const checkingRunCount = activeVersionNo !== null && (versions.isFetching || versions.isError)
   const publishedYaml = activeVersionNo === null ? '' : published.data?.sourceYaml
     ?? (publishedByThisEditor ? publishedHere?.yaml : undefined)
@@ -726,7 +733,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     <TabsList ref={tabsListRef} variant="default" className={narrow ? 'h-[46px] w-full group-data-[orientation=horizontal]/tabs:h-[46px]' : 'h-8 group-data-[orientation=horizontal]/tabs:h-8'} aria-label="워크플로우 보기">
       <TabsTrigger value="graph" className={triggerClass}>그래프</TabsTrigger>
       <TabsTrigger value="yaml" className={triggerClass}>YAML</TabsTrigger>
-      <TabsTrigger value="runs" className={triggerClass}>{running ? `실행 ${running}` : '실행'}</TabsTrigger>
+      <TabsTrigger value="runs" className={triggerClass}>{tabRunCount ? `실행 ${tabRunCount}` : '실행'}</TabsTrigger>
       <TabsTrigger value="versions" className={triggerClass}>게시 이력</TabsTrigger>
     </TabsList>
   )
