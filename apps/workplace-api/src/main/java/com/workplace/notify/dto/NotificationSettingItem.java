@@ -79,7 +79,8 @@ public enum NotificationSettingItem {
       // 보고자로 지정됨(WP-944)도 「나에게 맡겨진 이슈」라 같은 줄로 받는다.
       case ASSIGNED, REPORTER_ASSIGNED -> ISSUE_ASSIGNED;
       // 워크플로우 차례 타이머 알림(WP-1987) — 다시 알림은 「나에게 맡겨진 일」이 오래 기다린다는 뜻이라 같은 줄. 행위자가 없어 「사람이」 칸으로 판정된다.
-      case WORKFLOW_TURN_REMIND -> ISSUE_ASSIGNED;
+      // 사람 노드에 들어와 내 차례가 됨(WP-2267)도 「나에게 맡겨진 일」이라 같은 줄.
+      case WORKFLOW_TURN_REMIND, WORKFLOW_TURN -> ISSUE_ASSIGNED;
       case COMMENTED -> ISSUE_COMMENTED;
       case STATUS_CHANGED -> ISSUE_STATUS_CHANGED;
       case PRIORITY_CHANGED -> ISSUE_PRIORITY_CHANGED;

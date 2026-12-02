@@ -55,6 +55,13 @@ describe('notificationAction — AI 작업 알림 (WP-913)', () => {
   });
 });
 
+// WP-2267 — 사람 노드 차례 시작 알림 문구.
+describe('notificationAction — 워크플로우 차례 (WP-2267)', () => {
+  it('차례 시작 문구', () => {
+    expect(notificationAction(n({ type: 'WORKFLOW_TURN' }))).toBe('워크플로우 차례가 됐습니다');
+  });
+});
+
 // WP-1987 — 워크플로우 차례 타이머: 행위자 없는 독립 문구, 서버 푸시와 같은 글자.
 describe('notificationAction — 워크플로우 차례 타이머 (WP-1987)', () => {
   it('다시 알림·관리자 알림 문구', () => {

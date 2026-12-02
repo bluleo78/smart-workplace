@@ -10,6 +10,7 @@ import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowRunEnded;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowVisitLimitReached;
 import com.workplace.issue.service.IssueAssigneeService;
 import com.workplace.issue.service.IssueCommentService;
+import com.workplace.issue.workflow.domain.NodeTypes;
 import com.workplace.issue.workflow.domain.RunState;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
@@ -151,6 +152,9 @@ class WorkflowRunWriter {
    * @param failedWorkflowAssigned 위의 workflow_assigned_ids
    * @param notifiedIds 이번 담당 변경({@link #applyAssignees} 의 add)으로 이미 ASSIGNED 알림을 받은 사람 — 진입 이벤트에 실어
    *     깨우기 알림이 겹치지 않게 한다(WP-1986)
+   * @param question 질문 글(의견)을 실제로 올린 질문 이동(ask 결과)으로 들어온 진입인가(WP-2267) — 참일 때만 「차례가 됐다」 알림을 그 질문 글의
+   *     AI_QUESTION 에 맡기고 건너뛴다. 의견 없는 ask·관리자 옮기기·onError·시작 등은 질문 글이 없으므로 거짓이다. AI_QUESTION 은 「답변
+   *     필요」 설정 줄을 따르므로 그 줄만 끈 사람은 이 진입에서 알림을 받지 않는다(받아들인 차이)
    * @param retry 조치 다시 시도(RETRY)의 진입인지 — 참이면 이번 첫 방문(머무는 노드, 연쇄 한도 다시 시도면 첫 자동 노드)을 방문 수에 세지 않는다(설계
    *     §5-5). {@code WorkflowRecoveryService.retry} 만 켠다(코드 리뷰 nit — 방문 순서로 짐작하면 같은 노드로의
    *     onError·옮기기도 다시 시도로 보여 maxVisits 를 피했다)
@@ -170,7 +174,44 @@ class WorkflowRunWriter {
       Long actorId,
       Instant now,
       Set<Long> notifiedIds,
-      boolean retry) {
+      boolean retry,
+      boolean question) {
+
+    /** 질문 이동 여부가 없는 진입(시작·onError·옮기기·다시 시도) — question 은 거짓. */
+    Entry(
+        long runId,
+        long issueId,
+        WorkflowModel model,
+        List<NodeRunRow> existing,
+        String startKey,
+        String returnTo,
+        Route route,
+        List<Long> stopAssignees,
+        List<Long> stopWorkflowAssigned,
+        List<Long> failedAssignees,
+        List<Long> failedWorkflowAssigned,
+        Long actorId,
+        Instant now,
+        Set<Long> notifiedIds,
+        boolean retry) {
+      this(
+          runId,
+          issueId,
+          model,
+          existing,
+          startKey,
+          returnTo,
+          route,
+          stopAssignees,
+          stopWorkflowAssigned,
+          failedAssignees,
+          failedWorkflowAssigned,
+          actorId,
+          now,
+          notifiedIds,
+          retry,
+          false);
+    }
 
     /** 다시 시도가 아닌 진입(시작·이동·onError·옮기기). */
     Entry(
@@ -310,7 +351,15 @@ class WorkflowRunWriter {
       checkVisitLimit(e, node, viaReturn, forward, e.actorId());
     }
     nodeEntered(
-        e.runId(), e.issueId(), stop, node.type(), e.stopAssignees(), e.actorId(), e.notifiedIds());
+        e.runId(),
+        e.issueId(),
+        stop,
+        node.type(),
+        e.stopAssignees(),
+        e.actorId(),
+        e.notifiedIds(),
+        // 사람 노드이고 질문 글이 올라간 질문 이동으로 들어온 게 아니면 차례 알림 대상(WP-2267) — 그 질문 이동은 AI_QUESTION 이 알린다
+        NodeTypes.HUMAN_TASK.equals(node.type()) && !e.question());
   }
 
   /**
@@ -318,6 +367,8 @@ class WorkflowRunWriter {
    * WorkflowRunService#fillEmptyNode}, WP-2186)가 같은 이벤트 모양으로 깨우게 한 곳에 둔다(필드가 늘어도 두 곳이 어긋나지 않게).
    *
    * @param notifiedIds 이번 담당 변경으로 이미 ASSIGNED 알림을 받은 사람 — 깨우기 알림이 겹치지 않게 한다
+   * @param turnNotice 담당 사람에게 「차례가 됐다」 알림을 보낼 진입인가 — 사람 노드이고 질문 글이 올라간 질문 이동이 아닐 때 참(WP-2267). 그 질문
+   *     이동은 AI_QUESTION 이 알려서 겹치지 않게 거짓이다
    */
   void nodeEntered(
       long runId,
@@ -326,7 +377,8 @@ class WorkflowRunWriter {
       String nodeType,
       List<Long> assigneeIds,
       Long actorId,
-      Set<Long> notifiedIds) {
+      Set<Long> notifiedIds,
+      boolean turnNotice) {
     publisher.publishEvent(
         new WorkflowNodeEntered(
             TenantContext.get(),
@@ -336,7 +388,8 @@ class WorkflowRunWriter {
             nodeType,
             assigneeIds,
             actorId,
-            notifiedIds));
+            notifiedIds,
+            turnNotice));
   }
 
   /** 머물지 않는 자동 노드(start·decision) 방문 — COMPLETED 로 들어가고 바로 나온다. */

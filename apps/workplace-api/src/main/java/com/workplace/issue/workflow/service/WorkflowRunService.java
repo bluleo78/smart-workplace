@@ -471,7 +471,15 @@ public class WorkflowRunService {
     // 깨우기는 노드 진입과 같은 길(WorkflowAgentWorkBridge.onNodeEntered)을 쓴다 — 담당 교체는 활성 실행이 있어 깨우기·「시작 전」 작업을
     // 이미 껐다. 새로 넣은 사람은 이번 교체로 ASSIGNED 알림을 받았으므로 이미 알림 받은 사람으로 넘겨 알림이 겹치지 않게 한다.
     writer.nodeEntered(
-        run.id(), issueId, visit.nodeKey(), node.type(), ids, actorId, Set.copyOf(ids));
+        run.id(),
+        issueId,
+        visit.nodeKey(),
+        node.type(),
+        ids,
+        actorId,
+        Set.copyOf(ids),
+        // 새로 넣은 담당은 이미 ASSIGNED 로 알림을 받았고 알림 받은 사람이 곧 전체 대상이라 받을 사람이 남지 않는다 — 차례 알림은 끈다(WP-2267)
+        false);
     return true;
   }
 
@@ -791,7 +799,10 @@ public class WorkflowRunService {
             leaving.workflowAssignedIds(),
             actorId,
             now,
-            Set.copyOf(add)));
+            Set.copyOf(add),
+            false,
+            // 질문 글을 실제로 올렸을 때만(그 글이 AI_QUESTION 을 낸다) 차례 알림을 건너뛴다 — 게시 결과로 판정해 조건이 어긋나지 않게(WP-2267)
+            questionMessageId != null));
 
     IssueWorkflowView view =
         views.build(snapshot(issue, runRepository.findRun(run.id()).orElseThrow(), before));

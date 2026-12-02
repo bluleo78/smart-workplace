@@ -253,9 +253,11 @@ public class NotificationService {
    * 워크플로우 차례 타이머 알림(WP-1987) — 노드가 한 방문에서 오래 기다리면 REMIND(담당자) 또는 ESCALATE(관리자)를 행위자 없이 보낸다. 열람
    * 권한·설정 필터·푸시는 기존 create 경로 그대로. 노드·실행 상태는 건드리지 않는다.
    *
-   * <p>타이머의 방문 트랜잭션 안에서 동기로 불리므로(표시 이벤트와 알림을 함께 커밋·롤백) SSE 는 {@link AfterCommit} 으로 그 커밋 뒤에 보낸다.
+   * <p>타이머(REMIND·ESCALATE)는 방문 트랜잭션 안에서 동기로 부르고(표시 이벤트와 알림을 함께 커밋·롤백), 노드 진입(WORKFLOW_TURN,
+   * WP-2267)은 이동 커밋 뒤 비동기 리스너의 새 트랜잭션에서 {@link #createWorkflowTurnEnteredAndFanOut} 을 거쳐 부른다. 어느
+   * 쪽이든 SSE 는 {@link AfterCommit} 으로 그 트랜잭션 커밋 뒤에 보낸다.
    *
-   * @param type WORKFLOW_TURN_REMIND 또는 WORKFLOW_TURN_ESCALATE 만 허용
+   * @param type WORKFLOW_TURN · WORKFLOW_TURN_REMIND · WORKFLOW_TURN_ESCALATE 만 허용
    * @throws IllegalArgumentException 그 밖의 종류
    */
   @Transactional
@@ -265,6 +267,24 @@ public class NotificationService {
       throw new IllegalArgumentException("워크플로우 차례 알림 종류가 아닙니다: " + type);
     }
     create(IssueNotice.of(type, null, issueId, null), recipientIds, false, true);
+  }
+
+  /**
+   * 워크플로우 사람 노드 진입 알림(WP-2267) — 노드 담당 중 사람만 남기고 제외 대상(이미 ASSIGNED 를 받은 사람·행위자)을 뺀 뒤 WORKFLOW_TURN
+   * 을 행위자 없이 보낸다. AI 는 사람 필터로 걸러지고(AI 는 깨우기 경로가 따로 있다), 받을 사람이 없으면 아무것도 하지 않는다.
+   *
+   * @param assigneeIds 그 노드의 담당(사람·AI 섞임)
+   * @param excludeIds 알림에서 뺄 사람 — 이번 담당 변경으로 이미 ASSIGNED 를 받은 사람, 진입을 일으킨 행위자
+   */
+  @Transactional
+  public void createWorkflowTurnEnteredAndFanOut(
+      long issueId, List<Long> assigneeIds, Set<Long> excludeIds) {
+    // 제외 대상을 먼저 빼 사람 조회(DB)를 아낀다 — 남은 후보가 없으면 바로 끝낸다.
+    List<Long> candidates = assigneeIds.stream().filter(id -> !excludeIds.contains(id)).toList();
+    if (candidates.isEmpty()) return;
+    List<Long> recipients = repo.filterHumanIds(candidates);
+    if (recipients.isEmpty()) return;
+    createWorkflowTurnAndFanOut(NotificationType.WORKFLOW_TURN, issueId, recipients);
   }
 
   /**

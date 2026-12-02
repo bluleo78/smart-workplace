@@ -18,6 +18,7 @@ import com.workplace.issue.outbound.IssueDomainEvents.IssueCommentedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssuePriorityChangedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssueReporterChangedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssueStatusChangedEvent;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeEntered;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeWakeEvent;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowTurnEscalate;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowTurnRemind;
@@ -28,7 +29,9 @@ import com.workplace.notify.service.NotificationService;
 import com.workplace.wiki.outbound.WikiShareNotifyEvents.WikiShareAccessApprovedEvent;
 import com.workplace.wiki.outbound.WikiShareNotifyEvents.WikiShareAccessRequestedEvent;
 import com.workplace.wiki.outbound.WikiShareNotifyEvents.WikiSharedWithPeopleEvent;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
@@ -82,6 +85,34 @@ public class NotificationDispatcher {
           e.issueId(), e.agentIds(), e.alreadyNotifiedIds(), e.actorId());
     } catch (Exception ex) {
       log.warn("[notify] 워크플로우 깨우기 알림 실패 issueId={}: {}", e.issueId(), ex.getMessage());
+    }
+  }
+
+  /**
+   * 워크플로우 사람 노드 진입(WP-2267): 그 노드 담당 사람에게 WORKFLOW_TURN(「차례가 됐습니다」). 이벤트의 turnNotice 가 참일 때만 (사람 노드
+   * + 질문 이동 아님 — agent_task 는 AI 깨우기 경로, 질문 이동은 AI_QUESTION 이 알린다). 이번 담당 변경으로 이미 ASSIGNED 를 받은 사람과
+   * 행위자는 뺀다.
+   *
+   * <p>커밋 뒤 비동기 스레드라 이벤트에 실린 테넌트를 다시 세워 RLS 가 통하게 하고, 실패는 로그만 남긴다(이미 커밋된 이동을 되돌리지 않는다).
+   */
+  @Async("notifyEventExecutor")
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+  public void onWorkflowNodeEntered(WorkflowNodeEntered e) {
+    // 사람 노드·질문 이동 여부는 발행처가 turnNotice 한 값으로 정해 보낸다(WP-2267).
+    if (!e.turnNotice()) return;
+    try {
+      Set<Long> exclude = new HashSet<>(e.alreadyNotifiedIds());
+      if (e.actorId() != null) exclude.add(e.actorId());
+      TenantContext.runAs(
+          e.tenantId(),
+          () -> service.createWorkflowTurnEnteredAndFanOut(e.issueId(), e.assigneeIds(), exclude));
+    } catch (Exception ex) {
+      log.warn(
+          "[notify] 워크플로우 차례 진입 알림 실패 issueId={} runId={} node={}: {}",
+          e.issueId(),
+          e.runId(),
+          e.nodeKey(),
+          ex.getMessage());
     }
   }
 
