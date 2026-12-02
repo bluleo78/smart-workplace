@@ -259,7 +259,7 @@ describe('코멘트 링크 (WP-1175)', () => {
 })
 
 describe('코멘트 표시 (#320·#344)', () => {
-  test('날짜는 초 없이 분 단위(YYYY-MM-DD HH:mm), 본문은 body-secondary(text-sm·leading-6·text-foreground)', async () => {
+  test('날짜는 초 없이 분 단위(YYYY-MM-DD HH:mm), 본문은 body-secondary(본문 글자 크기 body-text·leading-6·text-foreground)', async () => {
     await open([createComment({ id: 30, issueId: ISSUE_ID, authorId: ME_ID, body: '날짜 포맷 테스트 코멘트', createdAt: '2026-06-08T03:06:36Z' })])
     const body = await screen.findByText('날짜 포맷 테스트 코멘트')
     const item = commentItems()[0]
@@ -267,7 +267,9 @@ describe('코멘트 표시 (#320·#344)', () => {
     expect(item.textContent).not.toMatch(/\d{1,2}:\d{2}:\d{2}/)
     const bodyDiv = within(item).getByTestId('markdown-content')
     expect(bodyDiv).toContainElement(body)
-    expect(bodyDiv).toHaveClass('text-sm', 'leading-6', 'text-foreground')
+    // WP-2269: 글자 크기는 고정 text-sm 대신 개인 설정 본문 글자 크기(body-text, 보통 14px).
+    expect(bodyDiv).toHaveClass('body-text', 'leading-6', 'text-foreground')
+    expect(bodyDiv).not.toHaveClass('text-sm')
   })
 })
 

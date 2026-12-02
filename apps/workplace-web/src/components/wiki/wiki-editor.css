@@ -752,6 +752,18 @@
   font-size: 0.8125rem; /* 13px = code-block 타이포 토큰 (02-typography.md) */
   line-height: 1.25rem;
 }
+/* 노트 본문(.wiki-note-body, WP-2269)은 본문 글자 크기를 따른다 — 소스 보기도 rem 대신 em 으로 본문 크기에 비례시킨다.
+   본문 기준 16px(보통)에서 0.8125em = 13px. 줄 높이는 단위 없는 20/13 — em 은 자기 글자(13px) 기준이라 1.25em 이면 16.25px 로 줄어든다. 보통에서 20px 로 지금과 같다. */
+.wiki-note-body .ProseMirror .wiki-html-embed__gutter,
+.wiki-note-body .ProseMirror .wiki-html-embed__source {
+  font-size: 0.8125em;
+  line-height: calc(20 / 13);
+}
+/* pre 가 이미 0.8125em 이라 안쪽 code 는 그대로(1em) 물려받는다 — 또 곱하면 겹 곱. 줄 높이도 pre 의 계산된 값을 그대로 쓴다. */
+.wiki-note-body .ProseMirror .wiki-html-embed__source code {
+  font-size: 1em;
+  line-height: inherit;
+}
 .wiki-editor .ProseMirror .wiki-html-embed__gutter {
   position: sticky;
   left: 0;
@@ -840,4 +852,26 @@
 /* 노트가 글을 쓸 줄이 아닌 블록(HTML 블록·모양 영역·표·코드 블록)으로 끝나면 아래에 클릭할 빈자리를 둔다(WP-1288) — 누르면 그 뒤에 새 줄이 생긴다(wikiBlockExit). */
 .wiki-editor .ProseMirror[contenteditable='true'][data-ends-with-block] {
   padding-bottom: 2.5rem;
+}
+
+/* WP-2269 노트 본문 글자 크기 — 노트 화면·공개 공유 화면의 본문(EditorContent 에 wiki-note-body body-text-scaled, 기준 16px)은
+   개인 설정 「화면」 본문 글자 크기의 배율(--body-font-scale)을 따른다. 제목·코드 블록도 같은 비율로 커지게 index.css 의 rem 크기를
+   em(본문 16px 대비 같은 비율)으로 다시 정한다 — 「보통」(배율 1)에서는 px 가 지금과 같다.
+   wiki-editor 가 아니라 wiki-note-body 범위인 까닭: 워크플로 지시문 편집기(InstructionRichEditor)도 wiki-editor 를 쓰지만 text-sm 바탕이라
+   em 으로 바꾸면 그쪽 제목 크기가 달라진다. */
+.wiki-note-body .ProseMirror h1 {
+  font-size: 1.75em; /* 28px @16 */
+}
+.wiki-note-body .ProseMirror h2 {
+  font-size: 1.5em; /* 24px @16 */
+}
+.wiki-note-body .ProseMirror h3 {
+  font-size: 1.125em; /* 18px @16 */
+}
+.wiki-note-body .ProseMirror h4 {
+  font-size: 1em; /* 16px @16 */
+}
+.wiki-note-body .ProseMirror pre code {
+  font-size: 0.8125em; /* 13px @16 — pre 는 본문 크기를 물려받는다 */
+  line-height: calc(20 / 13); /* 20px @13 — 지금의 1.25rem 과 같고 글자와 함께 커진다 */
 }

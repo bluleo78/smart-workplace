@@ -44,6 +44,7 @@ import { useIsTouchShell } from '@/hooks/useIsTouchShell'
 import { useRestoreFocusOnExit } from '@/hooks/useRestoreFocusOnExit'
 import type { ToolbarRowProps } from '@/hooks/useToolbarReveal'
 import { parseAppLink, visibleAppLinks } from '@/lib/appLinks'
+import { BODY_TEXT_CLASS } from '@/lib/bodyFontSize'
 import { formatClockTime, formatClockTimeCompact } from '@/lib/formatters'
 import { itemActionLabel } from '@/lib/itemActionLabel'
 import { messageDomId } from '@/lib/messageLinkJump'
@@ -299,7 +300,8 @@ export function MessageRow({
   ) : ownBubble && !hasBody ? null : (
     <div
       data-testid={`message-body-${m.id}`}
-      className={`text-sm break-words whitespace-pre-wrap ${
+      // 글자 크기는 개인 설정 본문 글자 크기(BODY_TEXT_CLASS, WP-2269) — 고정 text-sm 이 아니다.
+      className={`${BODY_TEXT_CLASS} break-words whitespace-pre-wrap ${
         // 본인: 말풍선. 삭제된 메시지는 색 없는 점선 테두리로 자리를 유지한다.
         // wrap-anywhere: 공백 없는 긴 문자열도 말풍선 안에서 끊어 min-content 폭을 줄인다(가로 스크롤 방지).
         ownBubble ? `wrap-anywhere rounded-2xl px-3 py-1.5 ${m.deleted ? 'border border-dashed' : 'bg-primary/10'}` : ''
@@ -309,7 +311,7 @@ export function MessageRow({
         '(삭제됨)'
       ) : m.authorKind === 'AGENT' ? (
         // #356: AI(에이전트) 메시지는 마크다운 렌더. 멘션은 사람 글과 같은 칩(WP-1009).
-        <MarkdownMessage mentions={m.mentions} renderMention={renderMention} renderIssueRef={renderIssueKeyRef}>{m.body}</MarkdownMessage>
+        <MarkdownMessage bodyText mentions={m.mentions} renderMention={renderMention} renderIssueRef={renderIssueKeyRef}>{m.body}</MarkdownMessage>
       ) : (
         // 사람 메시지 — 채팅 마크다운 부분집합(굵게·목록·코드 등, WP-101). 서식 없는 예전 평문은 예전과 같게 보인다.
         // 본문 URL 은 새 탭 링크(WP-874), 멘션 토큰은 칩, 평문 이슈 키는 이슈 링크 + 미리보기(WP-1237).

@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { pageTitleClass } from '@/components/layout/sidebar-link'
 import { cn } from '@/lib/utils'
 
+import { NOTE_BODY_CLASS } from '../../lib/bodyFontSize'
 import { useWikiAttachmentViewer } from './useWikiAttachmentViewer'
 import { WikiHtmlBlockScopeProvider, WikiHtmlScriptBar } from './wikiHtmlBlockSecurity'
 import { WikiImage } from './wikiImageNode'
@@ -100,7 +101,12 @@ function RevisionPreviewContent({ body, title, compareTo, showDiff, className }:
       <h1 className={cn('mb-4 break-words', pageTitleClass, !title && 'text-muted-foreground')}>{title || '제목 없음'}</h1>
       {/* 칩 NodeView 는 EditorContent 가 렌더하는 포털이라 라벨 Provider(WikiRevisionPreview) 안에 있어야 라벨이 채워진다. */}
       <WikiHtmlScriptBar />
-      <EditorContent editor={editor} className="wiki-editor [&_.ProseMirror]:outline-none" onClick={attachments.onClick} />
+      {/* 미리 보기도 노트 본문과 같이 본문 글자 크기 설정(기준 16px × 개인 설정 배율)을 따른다(WP-2269 리뷰 결정). min-h 는 두지 않는다. */}
+      <EditorContent
+        editor={editor}
+        className={`${NOTE_BODY_CLASS} [&_.ProseMirror]:outline-none`}
+        onClick={attachments.onClick}
+      />
       {attachments.viewer}
     </div>
   )

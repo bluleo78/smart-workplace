@@ -43,6 +43,7 @@ import { useSearchDraft } from '@/hooks/useSearchDraft'
 import { handleApiError } from '@/lib/api-error'
 import { appUrl, mailMessagePath } from '@/lib/appUrl'
 import { backoffDelay } from '@/lib/backoff'
+import { BODY_TEXT_CLASS } from '@/lib/bodyFontSize'
 import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { formatDateTime, formatFileSize, formatRelativeTime } from '@/lib/formatters'
 import { hasOpenMark, parseId } from '@/lib/historyParam'
@@ -83,7 +84,6 @@ import {
   MailPermanentDeleteMenuItem,
   MailTrashEmptyRow,
 } from '../../components/mail/MailTrashActions'
-import { SandboxedHtmlFrame } from '../../components/SandboxedHtmlFrame'
 import { mailAttachmentMime, mailAttachmentName } from '../../components/viewer/viewerItems'
 import { splitName } from '../../components/viewer/viewerNav'
 import { mailMessageKeys } from '../../hooks/queries/mailMessageKeys'
@@ -123,6 +123,7 @@ import {
 import { MailDraftsPage } from './MailDraftsPage'
 import { mailListEmptyCopy } from './mailEmptyCopy'
 import { MAIL_DETAIL_PARAM } from './mailHistory'
+import { MailHtmlFrame } from './MailHtmlFrame'
 import { MailListActions, MailSyncControls } from './MailInboxFilterControls'
 import { MailListFrame } from './MailListFrame'
 import { MailMobileDetail, MailMobileDetailBar, MailMobileSummaryButton } from './MailMobileDetail'
@@ -912,14 +913,14 @@ function MessageDetailPanel({
     // HTML 본문 iframe 은 스크롤 영역 높이(100cqh, 위아래 여백 1rem 제외)를 차지한다 — MailMobileDetail 주석 참조.
     // HTML 우선(showsHtml), 없으면 text(WP-1725).
     const mobileBody = showsHtml && bodyHtml ? (
-      <SandboxedHtmlFrame
+      <MailHtmlFrame
         data-testid="mail-body-html"
         title="메일 본문"
         html={bodyHtml}
         className="block h-[calc(100cqh-1rem)] min-h-[300px] w-full border-0"
       />
     ) : detail.bodyText ? (
-      <pre className="whitespace-pre-wrap break-words font-sans text-sm">{detail.bodyText}</pre>
+      <pre data-testid="mail-body-text" className={`whitespace-pre-wrap break-words font-sans ${BODY_TEXT_CLASS}`}>{detail.bodyText}</pre>
     ) : (
       <div className="text-sm text-muted-foreground">본문이 없습니다</div>
     )
@@ -1252,7 +1253,7 @@ function MessageDetailPanel({
                 {showOriginal ? '다크 배경으로 보기' : '원본 배경으로 보기'}
               </Button>
             )}
-            <SandboxedHtmlFrame
+            <MailHtmlFrame
               data-testid="mail-body-html"
               title="메일 본문"
               html={bodyHtml}
@@ -1260,7 +1261,7 @@ function MessageDetailPanel({
             />
           </div>
         ) : detail.bodyText ? (
-          <pre className="whitespace-pre-wrap break-words font-sans text-sm">{detail.bodyText}</pre>
+          <pre data-testid="mail-body-text" className={`whitespace-pre-wrap break-words font-sans ${BODY_TEXT_CLASS}`}>{detail.bodyText}</pre>
         ) : (
           <div className="text-sm text-muted-foreground">본문이 없습니다</div>
         )}

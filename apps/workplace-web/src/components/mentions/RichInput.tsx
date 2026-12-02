@@ -28,6 +28,7 @@ import { IssueBodyImageButton } from '@/components/issue/IssueBodyImageButton';
 import { Button } from '@/components/ui/button';
 import { usePersistentToggle } from '@/hooks/usePersistentToggle';
 import { extractApiError } from '@/lib/api-error';
+import { BODY_TEXT_CLASS } from '@/lib/bodyFontSize';
 import { filesFromPaste, isFileDrag } from '@/lib/clipboardFiles';
 import { INVALID_IMAGE_MSG, isValidImageFile } from '@/lib/imageUpload';
 import { ImeCommitFlush } from '@/lib/imeCommitFlush';
@@ -132,6 +133,10 @@ interface RichInputProps {
    *     (모바일 이슈 만들기 시트처럼 바깥이 이미 칸을 그려 둔 곳). 마운트 때 한 번만 읽는다(bodySetup).
    *  이미지 업로드는 imageUpload 로 한다(본문 모드에서 필요). */
   bodyMode?: { projectKey: string; frame?: 'boxed' | 'bare' };
+  /** 본문 글자 크기(WP-2269) — 켜면 편집칸 글자가 개인 설정 「화면」 본문 글자 크기를 따른다(이슈 본문 편집·코멘트 작성·수정).
+   *  boxed 는 고정 text-sm 대신 body-text(줄 높이는 text-sm 과 같게), bare 는 고정 text-base 대신 16px 기준 배율(body-text-scaled).
+   *  끄면(기본 — 팀 채팅·이슈 채팅 입력창) 지금처럼 고정 크기다. */
+  bodyText?: boolean;
   /** 본문 모드 — 내용이 바뀔 때마다 다듬지 않은 원문(serializeToBody). 바깥 draft 를 이것으로 맞춘다. */
   onBodyChange?: (body: string) => void;
   /** 본문 모드 — 업로드 중 이미지(자리표시)가 있는지가 바뀔 때. 바깥이 저장 버튼·단축키·모바일 바를 막는 데 쓴다. */
@@ -230,6 +235,7 @@ export function RichInput({
   imageUpload,
   formatting = false,
   bodyMode,
+  bodyText = false,
   onBodyChange,
   onUploadingChange,
   editorAria,
@@ -615,8 +621,8 @@ export function RichInput({
         // 본문 모드 frame='bare'(WP-1657): 테두리·rounded·배경·px/py·포커스 링 없이 글자만 — 최소 3줄(4.5rem)·모바일 입력 확대 방지로 text-base(16px).
         // 'boxed'(기본)는 아래 기존 class 그대로.
         class: bodySetup?.bare
-          ? `chat-rich-input min-h-[4.5rem] ${editorMaxHeightClass} overflow-auto bg-transparent text-base leading-6 focus-visible:outline-none`
-          : `chat-rich-input ${bodyModeEnabled ? 'min-h-40' : inlineSubmit ? 'min-h-11 max-lg:rounded-2xl lg:min-h-9 lg:py-1.5' : 'min-h-[44px]'} ${editorMaxHeightClass} overflow-auto rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`,
+          ? `chat-rich-input min-h-[4.5rem] ${editorMaxHeightClass} overflow-auto bg-transparent ${bodyText ? 'body-text-scaled [--body-base:16px] leading-[1.5]' : 'text-base leading-6'} focus-visible:outline-none`
+          : `chat-rich-input ${bodyModeEnabled ? 'min-h-40' : inlineSubmit ? 'min-h-11 max-lg:rounded-2xl lg:min-h-9 lg:py-1.5' : 'min-h-[44px]'} ${editorMaxHeightClass} overflow-auto rounded-md border border-input bg-background px-3 py-2 ${bodyText ? BODY_TEXT_CLASS : 'text-sm'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`,
       },
       // 클립보드 파일(스크린샷 등)은 본문에 넣지 않고 첨부로 넘긴다. 텍스트가 함께 있으면 텍스트 붙여넣기(filesFromPaste).
       handlePaste: (view, event) => {

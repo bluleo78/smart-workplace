@@ -11,6 +11,7 @@ import { LinkedText, TextLink } from '@/components/LinkedText';
 import { blankLinesBetween, MENTION_TOKEN, parseChatMarkdown, safeHref } from '@/components/mentions/chatMarkdown';
 import { mentionSeg, type RenderMention } from '@/components/mentions/parseMessageSegments';
 import type { MentionUser } from '@/components/mentions/types';
+import { BODY_CODE_SIZE_CLASS } from '@/lib/bodyFontSize'
 import { mayContainIssueKey, renderIssueKeys, type RenderIssueRef } from '@/lib/issueKeyRefs';
 
 export type { RenderMention };
@@ -92,8 +93,9 @@ function renderBlock(b: RootContent, ctx: Ctx, key: string): ReactNode {
       );
     }
     case 'code':
+      // 코드 블록 글자는 말풍선 글자 크기의 12/14(WP-2269 — 본문 글자 크기를 따라 커진다. 보통 14px 에서 지금의 text-xs 12px·줄 높이 16px 그대로).
       return (
-        <pre className="my-0.5 overflow-x-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre text-foreground" data-chat-md="pre">
+        <pre className={`my-0.5 overflow-x-auto rounded-md bg-muted px-2 py-1.5 font-mono ${BODY_CODE_SIZE_CLASS} whitespace-pre text-foreground`} data-chat-md="pre">
           <code>{b.value}</code>
         </pre>
       );

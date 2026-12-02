@@ -56,6 +56,25 @@ function lastArg<T>(fn: { mock: { calls: T[][] } }): T | undefined {
   return fn.mock.calls.at(-1)?.[0]
 }
 
+// WP-2269: 본문 글자 크기는 켠 곳(이슈 본문·코멘트)만 — 채팅 입력창(기본)은 그대로 text-sm.
+describe('RichInput 본문 글자 크기(bodyText)', () => {
+  it('bodyText 를 켜면 편집칸이 body-text 를 쓰고 text-sm 이 없다', () => {
+    const { el } = renderBody({ bodyText: true })
+    expect(el).toHaveClass('body-text')
+    expect(el).not.toHaveClass('text-sm')
+  })
+  it('bare 틀에서 켜면 16px 기준 배율(body-text-scaled)을 쓰고 text-base 가 없다', () => {
+    const { el } = renderBody({ bodyText: true, bodyMode: { projectKey: 'WP', frame: 'bare' } })
+    expect(el).toHaveClass('body-text-scaled')
+    expect(el).not.toHaveClass('text-base')
+  })
+  it('채팅 입력창(bodyMode·bodyText 없음)은 지금처럼 text-sm 이고 body-text 가 없다', () => {
+    const { el } = renderBody({ bodyMode: undefined, imageUpload: undefined })
+    expect(el).toHaveClass('text-sm')
+    expect(el).not.toHaveClass('body-text')
+  })
+})
+
 describe('RichInput 본문 모드', () => {
   it('Enter 는 onSubmit·onCancel 을 부르지 않는다(줄바꿈)', () => {
     const { el, onSubmit, onCancel } = renderBody({ initialBody: '한 줄' })

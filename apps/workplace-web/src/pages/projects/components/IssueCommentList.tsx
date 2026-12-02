@@ -359,6 +359,8 @@ const CommentItem = memo(function CommentItem({
         {editing ? (
           <RichInput
             ariaLabel="코멘트 수정"
+            // 코멘트 수정칸도 본문 글자 크기(WP-2269).
+            bodyText
             members={mentionCandidates}
             initialBody={comment.body}
             initialMentions={commentMentionUsers}
@@ -381,6 +383,8 @@ const CommentItem = memo(function CommentItem({
              (이슈 채팅 ChatMessageRow 와 동일 패턴). 원시 HTML 은 여전히 비허용. 한 줄 개행은 p 의 pre-wrap 이 보존하므로 평문 코멘트는 이전과 같게 보인다.
              whitespace-pre-wrap 은 빼야 한다 — 블록 사이 개행 텍스트 노드가 빈 줄로 보인다(p 가 자체로 줄바꿈 보존). */
           <MarkdownMessage
+            // 본문 글자 크기(WP-2269) — 개인 설정을 따른다.
+            bodyText
             className="leading-6 text-foreground"
             renderImage={renderImage}
             mentions={commentMentionUsers}

@@ -14,6 +14,7 @@ import com.workplace.user.dto.AgentResponse;
 import com.workplace.user.dto.AgentRuntime;
 import com.workplace.user.dto.AgentUsernames;
 import com.workplace.user.dto.AssigneeInfo;
+import com.workplace.user.dto.BodyFontSize;
 import com.workplace.user.dto.UserKind;
 import com.workplace.user.dto.UserResponse;
 import java.time.LocalDateTime;
@@ -630,6 +631,25 @@ public class UserRepository {
   public void updateAiMemoryEnabled(long id, boolean enabled) {
     dsl.update(USER)
         .set(USER.AI_MEMORY_ENABLED, enabled)
+        .set(USER.UPDATED_AT, LocalDateTime.now())
+        .where(USER.ID.eq(id))
+        .execute();
+  }
+
+  /** 본문 글자 크기(WP-2269). NULL(미설정)·없는 사용자는 MEDIUM. */
+  public BodyFontSize findBodyFontSize(long id) {
+    String v =
+        dsl.select(USER.BODY_FONT_SIZE)
+            .from(USER)
+            .where(USER.ID.eq(id))
+            .fetchOne(USER.BODY_FONT_SIZE);
+    return v == null ? BodyFontSize.DEFAULT : BodyFontSize.valueOf(v);
+  }
+
+  /** 본문 글자 크기 저장(WP-2269) — enum 이름을 그대로 문자열로 넣는다(DB CHECK 가 네 값만 허용). */
+  public void updateBodyFontSize(long id, BodyFontSize size) {
+    dsl.update(USER)
+        .set(USER.BODY_FONT_SIZE, size.name())
         .set(USER.UPDATED_AT, LocalDateTime.now())
         .where(USER.ID.eq(id))
         .execute();

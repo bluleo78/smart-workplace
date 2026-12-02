@@ -400,6 +400,18 @@
   }
 }
 
+/* WP-2269 본문 글자 크기 — 개인 설정 「화면」 값이 <html> 의 --body-font-size(px)·--body-font-scale(크기/14)로 온다(BodyFontSizeApplier).
+   .body-text: 본문 기본 크기(14px)를 쓰는 영역. .body-text-scaled: 영역마다 다른 기준 크기(--body-base, 기본 14px)에 배율을 곱한다.
+   메뉴·레일·사이드바·목록·툴바·버튼·대화상자는 이 클래스를 쓰지 않으므로 바뀌지 않는다. */
+@layer utilities {
+  .body-text {
+    font-size: var(--body-font-size, 14px);
+  }
+  .body-text-scaled {
+    font-size: calc(var(--body-base, 14px) * var(--body-font-scale, 1));
+  }
+}
+
 /* 터치 기기 입력창 자동 확대 방지 — iOS Safari 는 글자 크기 16px 미만인 입력 요소에 포커스하면
    화면을 확대해 모바일 레이아웃이 깨진다(채팅 입력창 text-sm=14px 등).
    왜 viewport maximum-scale=1 이 아닌가: Android 에선 핀치 줌까지 막혀 접근성을 해친다.
@@ -411,6 +423,16 @@
   select,
   [contenteditable]:not([contenteditable="false"]) {
     font-size: 16px;
+  }
+  /* WP-2269: 편집 본문은 설정이 16px 이상이면 그 크기를 따른다(하한 16px 유지 — 작게·보통에서는 16px 그대로). */
+  [contenteditable]:not([contenteditable="false"]).body-text,
+  textarea.body-text {
+    font-size: max(16px, var(--body-font-size, 14px));
+  }
+  /* 기준이 다른 편집 본문(노트 16px — 편집 요소의 부모에 클래스, 메일 작성 모바일 15px·본문 모드 bare 16px — 편집 요소 자신)도 같은 하한. */
+  [contenteditable]:not([contenteditable="false"]).body-text-scaled,
+  .body-text-scaled > [contenteditable]:not([contenteditable="false"]) {
+    font-size: max(16px, calc(var(--body-base, 14px) * var(--body-font-scale, 1)));
   }
 }
 

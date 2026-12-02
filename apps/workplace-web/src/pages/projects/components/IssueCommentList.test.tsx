@@ -187,6 +187,16 @@ describe('IssueCommentList — 코멘트 마크다운 렌더 (WP-1015)', () => {
 // ─── 코멘트 머리 띠(WP-1034) ────────────────────────────────────────────
 // 코멘트가 여러 개 쌓여도 어디까지가 한 코멘트인지·누가 썼는지 보이게 — 코멘트마다 아바타·굵은 이름·시각이 든 머리 띠를 둔다.
 
+// WP-2269: 코멘트 본문은 본문 글자 크기 설정(body-text)을 따른다.
+describe('IssueCommentList — 본문 글자 크기 (WP-2269)', () => {
+  it('코멘트 마크다운 루트에 body-text 가 붙고 고정 text-sm 은 없다', () => {
+    renderList([createComment({ id: 1, authorId: 2, body: '본문' })])
+    const md = within(screen.getByRole('region', { name: '코멘트' })).getByTestId('markdown-content')
+    expect(md).toHaveClass('body-text')
+    expect(md).not.toHaveClass('text-sm')
+  })
+})
+
 describe('코멘트 머리 띠 (WP-1034)', () => {
   it('코멘트마다 머리 띠에 아바타·굵은 작성자 이름·작성 시각이 있다 — 같은 사람이 연달아 써도 각각', () => {
     const at = '2026-10-27T00:12:00Z'

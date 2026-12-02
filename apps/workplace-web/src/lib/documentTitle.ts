@@ -20,6 +20,7 @@ export function formatDocumentTitle(parts: readonly TitlePart[]): string {
 const SETTINGS_TITLES: Record<string, string> = {
   profile: '프로필',
   mail: '메일 계정',
+  display: '화면',
   notifications: '알림',
   assistant: 'AI 비서',
   tokens: 'API 토큰',

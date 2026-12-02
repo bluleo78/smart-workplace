@@ -2,6 +2,7 @@ import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useState
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 
 import { AdminRoute } from './components/AdminRoute'
+import { BodyFontSizeApplier } from './components/BodyFontSizeApplier'
 import { DriveUploadProvider } from './components/drive/upload/DriveUploadProvider'
 import { IssueModuleLayout } from './components/issue/IssueModuleLayout'
 import { AppLayout } from './components/layout/AppLayout'
@@ -168,6 +169,7 @@ const TabEditPage = lazy(() => import('./pages/apps/TabEditPage'))
 const PushOpenPage = lazy(() => import('./pages/PushOpenPage'))
 const ProfileSettingsPage = lazy(() => import('./pages/settings/ProfileSettingsPage'))
 const MailSettingsPage = lazy(() => import('./pages/settings/MailSettingsPage'))
+const DisplaySettingsPage = lazy(() => import('./pages/settings/DisplaySettingsPage'))
 const NotificationSettingsPage = lazy(() => import('./pages/settings/NotificationSettingsPage'))
 const AssistantSettingsPage = lazy(() => import('./pages/settings/AssistantSettingsPage'))
 const TokenSettingsPage = lazy(() => import('./pages/settings/TokenSettingsPage'))
@@ -267,6 +269,8 @@ export default function App() {
         {/* WP-1534: 드라이브 업로드 큐 — 공유 링크 입구(WikiShareGate)가 AppLayout 을 따로 마운트해도 업로드가 끊기지 않게 셸보다 한 단계 위. */}
         <DriveUploadProvider>
         <RouteDocumentTitle />
+        {/* WP-2269: 개인 설정 본문 글자 크기를 html CSS 변수로 둔다 — 한 번만. */}
+        <BodyFontSizeApplier />
         <Suspense fallback={<PageLoader />}>
           <Routes>
             {/* 공개 라우트 */}
@@ -395,6 +399,7 @@ export default function App() {
                   <Route path="settings" element={<DesktopOnly><Navigate to="/settings/profile" replace /></DesktopOnly>} />
                   <Route path="settings/profile" element={<ProfileSettingsPage />} />
                   <Route path="settings/mail" element={<MailSettingsPage />} />
+                  <Route path="settings/display" element={<DisplaySettingsPage />} />
                   <Route path="settings/notifications" element={<NotificationSettingsPage />} />
                   <Route path="settings/assistant" element={<AssistantSettingsPage />} />
                   <Route path="settings/tokens" element={<TokenSettingsPage />} />

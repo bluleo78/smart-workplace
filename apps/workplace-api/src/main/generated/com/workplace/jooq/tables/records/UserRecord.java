@@ -272,6 +272,20 @@ public class UserRecord extends UpdatableRecordImpl<UserRecord> {
         return (String) get(17);
     }
 
+    /**
+     * Setter for <code>public.user.body_font_size</code>.
+     */
+    public void setBodyFontSize(String value) {
+        set(18, value);
+    }
+
+    /**
+     * Getter for <code>public.user.body_font_size</code>.
+     */
+    public String getBodyFontSize() {
+        return (String) get(18);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -295,7 +309,7 @@ public class UserRecord extends UpdatableRecordImpl<UserRecord> {
     /**
      * Create a detached, initialised UserRecord
      */
-    public UserRecord(Long id, String username, String email, String password, String name, Boolean isActive, LocalDateTime createdAt, LocalDateTime updatedAt, String kind, Long personalAssistantAgentId, String title, String agentRuntime, Boolean aiSuggestionsEnabled, Boolean aiMemoryEnabled, String description, String instructions, String avatarHash, String agentMaxDifficulty) {
+    public UserRecord(Long id, String username, String email, String password, String name, Boolean isActive, LocalDateTime createdAt, LocalDateTime updatedAt, String kind, Long personalAssistantAgentId, String title, String agentRuntime, Boolean aiSuggestionsEnabled, Boolean aiMemoryEnabled, String description, String instructions, String avatarHash, String agentMaxDifficulty, String bodyFontSize) {
         super(User.USER);
 
         setId(id);
@@ -316,6 +330,7 @@ public class UserRecord extends UpdatableRecordImpl<UserRecord> {
         setInstructions(instructions);
         setAvatarHash(avatarHash);
         setAgentMaxDifficulty(agentMaxDifficulty);
+        setBodyFontSize(bodyFontSize);
         resetTouchedOnNotNull();
     }
 }

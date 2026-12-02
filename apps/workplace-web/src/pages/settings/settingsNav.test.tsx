@@ -53,6 +53,7 @@ describe('일반 사용자', () => {
     renderPage('/settings/profile', { handlers: settingsHandlers })
     const nav = await sidebar()
     expect(within(nav).getByRole('link', { name: '내 공유' })).toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: '화면' })).toBeInTheDocument() // WP-2269
     expect(screen.queryByTestId('settings-admin-group')).not.toBeInTheDocument()
     expect(screen.queryByTestId('settings-apps-group')).not.toBeInTheDocument()
   })

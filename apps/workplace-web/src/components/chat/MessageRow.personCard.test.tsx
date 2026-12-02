@@ -64,6 +64,22 @@ function renderRow({ id = 11, currentUserId = 1, authorId = 7, startsGroup = tru
   )
 }
 
+// WP-2269: 메시지 본문은 본문 글자 크기 설정(body-text)을 따른다 — 고정 text-sm 이 아니다. AI 글 마크다운도 같은 크기로.
+describe('메시지 본문 글자 크기 (WP-2269)', () => {
+  test('사람 메시지 본문에 body-text 가 붙고 text-sm 은 없다', () => {
+    renderRow()
+    const body = screen.getByTestId('message-body-11')
+    expect(body).toHaveClass('body-text')
+    expect(body).not.toHaveClass('text-sm')
+  })
+  test('AI 메시지 마크다운 루트도 body-text 다', () => {
+    renderRow({ authorKind: 'AGENT', authorName: 'AI' })
+    const md = within(screen.getByTestId('message-body-11')).getByTestId('markdown-content')
+    expect(md).toHaveClass('body-text')
+    expect(md).not.toHaveClass('text-sm')
+  })
+})
+
 // 이름 트리거 — 같은 접근 이름의 아바타 트리거(tabindex -1)와 구분해 탭 순서에 있는 쪽을 고른다.
 function nameTrigger(name = '김민수') {
   return screen.getAllByRole('button', { name }).find((b) => b.getAttribute('tabindex') !== '-1')!

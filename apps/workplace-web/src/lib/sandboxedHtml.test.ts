@@ -192,6 +192,17 @@ describe('buildSandboxDoc', () => {
     expect(buildSandboxDoc(html, true)).not.toContain('data-scrolling-document')
   })
 
+  // WP-2269: 메일 본문만 본문 글자 크기 설정을 iframe 기본 글자 크기로 받는다 — :where 라 문서가 정한 크기가 이긴다.
+  it('baseFontPx 를 주면 머리말에 명시도 0 의 기본 글자 크기를 넣고, 없으면 넣지 않는다', () => {
+    const doc = buildSandboxDoc(html, false, undefined, false, 18.29)
+    expect(doc).toBe(
+      '<!doctype html>' + SANDBOX_HEAD + '<style data-body-font-size>:where(body){font-size:18.29px}</style>' +
+        '<a target="_self" href="about:srcdoc#s">목차</a><h2 id="s">절</h2>',
+    )
+    expect(buildSandboxDoc(html, false)).not.toContain('data-body-font-size')
+    expect(buildSandboxDoc(html, false, undefined, false, undefined)).not.toContain('font-size')
+  })
+
   it('공용 머리말(SANDBOX_HEAD·SCRIPT_SANDBOX_HEAD — 메일 본문·서명·자동 높이 블록)에는 body 스크롤 스타일이 없다', () => {
     expect(SANDBOX_HEAD).not.toContain('data-scrolling-document')
     expect(SCRIPT_SANDBOX_HEAD).not.toContain('data-scrolling-document')

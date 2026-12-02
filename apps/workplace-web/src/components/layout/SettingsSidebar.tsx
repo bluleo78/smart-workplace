@@ -1,7 +1,7 @@
 // apps/workplace-web/src/components/layout/SettingsSidebar.tsx
 // 설정 앱 2차 사이드바 — 개인 설정(전체) + 워크스페이스 관리·앱 설정(어드민 전용) 3그룹.
 // 앱 설정(WP-887): 앱마다 항목 하나(시안 A) — 들어가면 그 앱의 설정 묶음. 앱 설정이 늘어도 사이드바는 앱 수만큼만 는다.
-import { Activity, Bell, BookOpen, Bot, CircleHelp, FileText, KeyRound, LayoutList, Link2, LogIn, Mail, Settings, Shield, User, Users } from 'lucide-react'
+import { Activity, ALargeSmall, Bell, BookOpen, Bot, CircleHelp, FileText, KeyRound, LayoutList, Link2, LogIn, Mail, Settings, Shield, User, Users } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 
 import { sidebarLinkClass, sidebarTitleClass } from '@/components/layout/sidebar-link'
@@ -11,6 +11,8 @@ import { useAuth } from '@/hooks/useAuth'
 const PERSONAL_ITEMS = [
   { label: '프로필', href: '/settings/profile', icon: User },
   { label: '메일 계정', href: '/settings/mail', icon: Mail },
+  // WP-2269 본문 글자 크기.
+  { label: '화면', href: '/settings/display', icon: ALargeSmall },
   { label: '알림', href: '/settings/notifications', icon: Bell },
   { label: 'AI 비서', href: '/settings/assistant', icon: Bot },
   { label: 'API 토큰', href: '/settings/tokens', icon: KeyRound },

@@ -5,6 +5,7 @@ import { Link, useInRouterContext, useLocation } from 'react-router-dom'
 import { mentionSeg, parseMessageSegments, type RenderMention } from '@/components/mentions/parseMessageSegments'
 import type { MentionUser } from '@/components/mentions/types'
 import { chatLinkSessionId, isInternalHref, withChatParam } from '@/lib/aiChatLink'
+import { BODY_CODE_SIZE_CLASS, BODY_TEXT_CLASS } from '@/lib/bodyFontSize'
 import { mayContainIssueKey, type RenderIssueRef, splitIssueKeys } from '@/lib/issueKeyRefs'
 import { markdownBasePlugins } from '@/lib/markdownBasePlugins'
 import { markdownListClass } from '@/lib/markdownListClass'
@@ -216,6 +217,37 @@ const BASE_COMPONENTS: Components = {
 }
 
 /**
+ * 본문 글자 크기를 따르는 자리(bodyText, WP-2269)의 요소 스타일 — 고정 크기(text-base·text-sm·text-xs)를 루트 크기에 대한 비율(em)로 바꾼다.
+ * 비율은 14px 루트 기준의 지금 크기 그대로(제목 16/14, 소제목 1, 코드·표 12/14)라 「보통」에서 px·줄 높이가 같다.
+ */
+/**
+ * pre·표 안의 코드는 부모가 이미 BODY_CODE_SIZE_CLASS 크기라 또 곱하면 겹 곱(≈10.3px)이 된다.
+ * 그래서 pre·table 안에서는 [pre_&]·[table_&] 변형으로 부모 크기 그대로(1em)로 되돌린다.
+ */
+const BODY_CODE_NESTED_RESET = '[pre_&]:text-[length:1em] [table_&]:text-[length:1em]'
+
+const BODY_TEXT_COMPONENTS: Components = {
+  ...BASE_COMPONENTS,
+  h1: ({ children }) => <h1 className="text-[length:calc(16em/14)]/[1.5] font-semibold">{children}</h1>,
+  h2: ({ children }) => <h2 className="font-semibold">{children}</h2>,
+  h3: ({ children }) => <h3 className="font-semibold">{children}</h3>,
+  code: ({ className: codeClassName, children }) =>
+    /language-/.test(codeClassName ?? '') ? (
+      <code className={codeClassName}>{children}</code>
+    ) : (
+      <code className={`rounded bg-muted px-1 py-0.5 ${BODY_CODE_SIZE_CLASS} ${BODY_CODE_NESTED_RESET}`}>{children}</code>
+    ),
+  pre: ({ children }) => (
+    <pre className={`overflow-x-auto rounded bg-muted p-2 ${BODY_CODE_SIZE_CLASS}`}>{children}</pre>
+  ),
+  table: ({ children }) => (
+    <div className="overflow-x-auto">
+      <table className={`w-full border-collapse ${BODY_CODE_SIZE_CLASS}`}>{children}</table>
+    </div>
+  ),
+}
+
+/**
  * AI(에이전트) 메시지 본문을 마크다운으로 렌더한다 (#356).
  *
  * 배경: AI 응답은 ## ** --- | 표 등 마크다운을 포함하는데, 사람 메시지용 plain-text 렌더로는
@@ -239,9 +271,15 @@ export function MarkdownMessage({
   renderMention,
   renderIssueRef,
   helpAnswer,
+  bodyText,
 }: {
   children: string
   className?: string
+  /**
+   * WP-2269: 본문 영역(대화 말풍선·이슈 본문·코멘트) — 루트 고정 text-sm 대신 개인 설정 본문 글자 크기(body-text)를 쓰고,
+   * 제목·코드·표도 그 크기에 비례한다. 없으면(AI 패널·도움말·새 소식 등) 지금처럼 14px 고정.
+   */
+  bodyText?: boolean
   renderImage?: (props: { src?: string; alt?: string }) => ReactNode
   /** WP-1009: 채팅의 AI 글·이슈 코멘트(WP-1093) — 멘션 토큰 <@id> 를 사람 글과 같은 칩으로 그린다(이름·종류는 mentions). 없으면 토큰을 다루지 않는다. */
   mentions?: MentionUser[]
@@ -267,9 +305,10 @@ export function MarkdownMessage({
   const body = parsed ? parsed.body : children
   const mentionById = useMemo(() => new Map((mentions ?? []).map((m) => [m.id, m])), [mentions])
   const components = useMemo<Components>(() => {
+    const base = bodyText ? BODY_TEXT_COMPONENTS : BASE_COMPONENTS
     const withImage: Components = renderImage
-      ? { ...BASE_COMPONENTS, img: ({ src, alt }) => renderImage({ src: typeof src === 'string' ? src : undefined, alt }) }
-      : BASE_COMPONENTS
+      ? { ...base, img: ({ src, alt }) => renderImage({ src: typeof src === 'string' ? src : undefined, alt }) }
+      : base
     // mention 은 splitMentionTokens 가 만든 전용 요소라 Components 의 HTML 태그 목록에 없다.
     const withMentions: Components = renderMention
       ? ({
@@ -295,7 +334,7 @@ export function MarkdownMessage({
       ? { ...withIssueRefs, a: ({ href, children: c }) => <AiLink href={href} onPageLink={onPageLink}>{c}</AiLink> }
       : withIssueRefs
     return actions ? withHelpAnswerComponents(withLinks) : withLinks
-  }, [renderImage, internalLinks, onPageLink, mentionById, renderMention, renderIssueRef, actions])
+  }, [bodyText, renderImage, internalLinks, onPageLink, mentionById, renderMention, renderIssueRef, actions])
   const withMention = !!renderMention && body.includes('<@')
   // 이슈 키가 있을 수도 없으면 나누기 단계를 끼우지 않는다(대부분의 글). 원문은 서식 기호(`_WP-12_`)가 섞여 있어
   // 경계를 보지 않는 느슨한 후보로만 거른다 — 정확한 판정은 글자 조각마다 splitIssueKeyTokens 가 한다.
@@ -307,7 +346,7 @@ export function MarkdownMessage({
     <div
       data-testid="markdown-content"
       // whitespace-normal: 호출자 말풍선의 pre-wrap 을 끊는다. 줄바꿈 보존은 p·li 가 직접 맡고, 블록 사이 포맷용 개행은 stripLayoutWhitespace 가 지운다.
-      className={cn('space-y-2 whitespace-normal break-words text-sm [overflow-wrap:anywhere]', className)}
+      className={cn('space-y-2 whitespace-normal break-words [overflow-wrap:anywhere]', bodyText ? BODY_TEXT_CLASS : 'text-sm', className)}
     >
       <ReactMarkdown
         remarkPlugins={markdownBasePlugins}

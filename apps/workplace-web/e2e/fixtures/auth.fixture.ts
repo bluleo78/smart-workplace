@@ -204,6 +204,8 @@ export async function setupAuthMocks(page: Page, user: UserResponse, roles: Role
   // 추천을 검증하는 spec 은 ai-suggestions-mock 으로 나중에 등록(LIFO 우선).
   // WP-55: 메모리 사용(기본 켜짐) + 빈 메모리 목록 — 설정 화면이 목록을 부른다. 검증 spec 은 ai-memory-mock 으로 나중에 등록(LIFO 우선).
   await mockApi(page, 'GET', '/api/v1/users/me/ai-preferences', { suggestionsEnabled: true, memoryEnabled: true })
+  // WP-2269: 본문 글자 크기 — 앱 셸 적용기가 부른다. 기본 보통.
+  await mockApi(page, 'GET', '/api/v1/users/me/display-preferences', { bodyFontSize: 'MEDIUM' })
   await mockApi(page, 'GET', '/api/v1/users/me/ai-memories', { items: [], limit: 50 })
   // WP-385: 설정 메모리 카드가 「AI가 정리한 기록」 첫 묶음(지난 30일 횟수)을 부른다 — 기본은 0번(안내 줄 숨김). 검증 spec 은 mockMemoryChanges 로 나중에 등록(LIFO 우선).
   await mockApi(page, 'GET', '/api/v1/users/me/ai-memories/changes', { items: [], nextCursor: null, count30d: 0 })
