@@ -667,14 +667,20 @@ public class NotificationService {
   }
 
   /**
-   * AI 사용 한도 대기 알림(WP-2108) — AI 가 사용 한도에 걸려 쉬기 시작했을 때 수신자마다 1건. 내 AI 가 멈춘 것을 알리는 계정 알림이라 알림 설정과
-   * 무관하게 늘 보낸다(설정 줄이 없다). scope 는 status_name 칸에, 서버가 만든 본문은 message 에 싣는다. insert 후 SSE
-   * fan-out·푸시(본문·scope 를 이벤트의 eventTitle·statusName 칸으로 넘긴다).
+   * AI 사용 한도 대기 알림(WP-2108) — AI 가 사용 한도에 걸려 쉬기 시작했을 때 수신자마다 1건. 범위(scope)에 따른 설정 줄(WP-2236, 내 AI
+   * 비서 / AI 계정·공통 비서)과 AI 앱 스위치로 수신자를 먼저 거른다(AI 수신자는 늘 받음). 모두 걸러지면 insert·SSE·푸시 모두 하지 않는다. scope
+   * 는 status_name 칸에, 서버가 만든 본문은 message 에 싣는다. insert 후 SSE fan-out·푸시(본문·scope 를 이벤트의
+   * eventTitle·statusName 칸으로 넘긴다).
    */
   @Transactional
   public void createAiLimitWaitAndFanOut(
-      List<Long> recipientIds, Long actorId, String scope, String message) {
-    if (recipientIds == null || recipientIds.isEmpty()) return;
+      List<Long> allRecipientIds, Long actorId, String scope, String message) {
+    if (allRecipientIds == null || allRecipientIds.isEmpty()) return;
+    // 범위별 설정 줄·앱 스위치로 거른다 — 비면 아무것도 넣지 않는다.
+    List<Long> recipientIds =
+        settings.filterRecipients(
+            allRecipientIds, NotificationSettingItem.forLimitScope(scope), actorId);
+    if (recipientIds.isEmpty()) return;
     NotificationType type = NotificationType.AI_ASSISTANT_LIMIT_WAIT;
     for (long recipientId : recipientIds) {
       repo.insertAiLimitWaitNotice(recipientId, actorId, scope, message);

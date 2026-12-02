@@ -1,5 +1,5 @@
-// 알림 설정 mock 팩토리(WP-913) — /api/v1/notification-settings 응답. 서버 NotificationSettingItem 기본값(스펙 §4)과 같은 18칸이며
-// 칸이 없는 쪽은 null 이다. 앱·줄 순서도 서버 응답 순서(이슈 → 채팅 → 캘린더 → 노트)와 같다.
+// 알림 설정 mock 팩토리(WP-913) — /api/v1/notification-settings 응답. 서버 NotificationSettingItem 기본값(스펙 §4)과 같은 20칸이며
+// 칸이 없는 쪽은 null 이다. 앱·줄 순서도 서버 응답 순서(이슈 → 채팅 → 캘린더 → 노트 → AI, WP-2236 — 관리자 기준이라 AI 계정·공통 비서 줄 포함)와 같다.
 import type { NotificationItemSetting, NotificationSettings } from '../../src/types/notificationSettings'
 
 const item = (i: NotificationItemSetting['item'], human: boolean | null, agent: boolean | null): NotificationItemSetting => ({
@@ -45,6 +45,11 @@ export function defaultNotificationSettings(): NotificationSettings {
         app: 'WIKI',
         enabled: true,
         items: [item('WIKI_SHARED', true, true), item('WIKI_ACCESS_REQUESTED', true, true), item('WIKI_ACCESS_APPROVED', true, true)],
+      },
+      {
+        app: 'AI',
+        enabled: true,
+        items: [item('AI_LIMIT_PERSONAL', null, true), item('AI_LIMIT_MANAGED', null, true)],
       },
     ],
   }

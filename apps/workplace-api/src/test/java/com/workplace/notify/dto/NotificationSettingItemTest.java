@@ -11,7 +11,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * 알림 설정 항목 상수 단위 테스트 — 기본값이 코드 상수라 스펙 §4 표가 유일한 근거다. 표 18줄 전체(칸 없음 포함)를 그대로 옮겨 단언해 기본값 오타가 통과하지 못하게
+ * 알림 설정 항목 상수 단위 테스트 — 기본값이 코드 상수라 스펙 §4 표가 유일한 근거다. 표 20줄 전체(칸 없음 포함)를 그대로 옮겨 단언해 기본값 오타가 통과하지 못하게
  * 한다.
  */
 class NotificationSettingItemTest {
@@ -40,7 +40,9 @@ class NotificationSettingItemTest {
           new Row(CALENDAR_REMINDER, NotificationApp.CALENDAR, true, null),
           new Row(WIKI_SHARED, NotificationApp.WIKI, true, true),
           new Row(WIKI_ACCESS_REQUESTED, NotificationApp.WIKI, true, true),
-          new Row(WIKI_ACCESS_APPROVED, NotificationApp.WIKI, true, true));
+          new Row(WIKI_ACCESS_APPROVED, NotificationApp.WIKI, true, true),
+          new Row(AI_LIMIT_PERSONAL, NotificationApp.AI, null, true),
+          new Row(AI_LIMIT_MANAGED, NotificationApp.AI, null, true));
 
   @Test
   void everyNotificationType_mapsToAnItem() {
@@ -121,5 +123,29 @@ class NotificationSettingItemTest {
     assertThat(CALENDAR_REMINDER.column(AGENT)).isEqualTo(HUMAN);
     assertThat(ISSUE_ASSIGNED.column(AGENT)).isEqualTo(AGENT);
     assertThat(ISSUE_ASSIGNED.column(HUMAN)).isEqualTo(HUMAN);
+  }
+
+  /** AI 사용 한도 알림(WP-2236) — 개인 비서만 개인 줄, 나머지(null 포함)는 관리용 줄. */
+  @Test
+  void forLimitScope_mapsScopes() {
+    assertThat(forLimitScope("PERSONAL_ASSISTANT")).isEqualTo(AI_LIMIT_PERSONAL);
+    assertThat(forLimitScope("WORKSPACE_ASSISTANT")).isEqualTo(AI_LIMIT_MANAGED);
+    assertThat(forLimitScope("AGENT_ACCOUNT")).isEqualTo(AI_LIMIT_MANAGED);
+    assertThat(forLimitScope(null)).isEqualTo(AI_LIMIT_MANAGED);
+  }
+
+  /** 관리자 전용 줄은 AI 계정·공통 비서 한도 하나뿐이다 — 칸·기본값은 위 기본값 표가 확인한다. */
+  @Test
+  void adminOnly_onlyManagedAiLimit() {
+    for (NotificationSettingItem item : NotificationSettingItem.values()) {
+      assertThat(item.adminOnly()).as(item.name()).isEqualTo(item == AI_LIMIT_MANAGED);
+    }
+  }
+
+  /** 한도 알림 종류 자체는 범위를 몰라 of() 로는 줄을 못 고른다 — forLimitScope 를 써야 한다. */
+  @Test
+  void of_aiAssistantLimitWait_stillThrows() {
+    assertThatThrownBy(() -> NotificationSettingItem.of(NotificationType.AI_ASSISTANT_LIMIT_WAIT))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 }

@@ -33,12 +33,20 @@ describe('ITEM_META', () => {
     expect(ITEM_META.WIKI_ACCESS_APPROVED).toEqual({ label: '접근 승인' })
   })
 
-  it('18개 항목을 모두 가진다', () => {
-    expect(Object.keys(ITEM_META)).toHaveLength(18)
+  it('AI 사용 한도 두 줄 문구 — AI 배지는 붙이지 않는다', () => {
+    expect(ITEM_META.AI_LIMIT_PERSONAL).toEqual({ label: '내 AI 비서 사용 한도', description: '내 개인 비서가 한도에 걸려 쉼' })
+    expect(ITEM_META.AI_LIMIT_MANAGED).toEqual({
+      label: 'AI 계정 · 공통 비서 사용 한도',
+      description: '워크스페이스 AI 계정·공통 비서가 한도에 걸려 쉼',
+    })
+  })
+
+  it('20개 항목을 모두 가진다', () => {
+    expect(Object.keys(ITEM_META)).toHaveLength(20)
   })
 
   it('앱 이름', () => {
-    expect(APP_LABEL).toEqual({ ISSUE: '이슈', CHAT: '채팅', CALENDAR: '캘린더', WIKI: '노트' })
+    expect(APP_LABEL).toEqual({ ISSUE: '이슈', CHAT: '채팅', CALENDAR: '캘린더', WIKI: '노트', AI: 'AI' })
   })
 })
 
@@ -75,5 +83,24 @@ describe('knownApps', () => {
     const out = knownApps(apps)
     expect(out.map((a) => a.app)).toEqual(['ISSUE'])
     expect(out[0].items.map((it) => it.item)).toEqual(['ISSUE_ASSIGNED'])
+  })
+
+  it('AI 앱과 두 줄을 그대로 남긴다', () => {
+    const apps: NotificationAppSetting[] = [
+      {
+        app: 'AI',
+        enabled: true,
+        items: [
+          { item: 'AI_LIMIT_PERSONAL', human: null, agent: true },
+          { item: 'AI_LIMIT_MANAGED', human: null, agent: true },
+        ],
+      },
+    ]
+    expect(knownApps(apps)).toEqual(apps)
+  })
+
+  it('서버가 관리용 줄을 빼고 보내면(관리자 아님) 화면도 한 줄만 그린다', () => {
+    const apps: NotificationAppSetting[] = [{ app: 'AI', enabled: true, items: [{ item: 'AI_LIMIT_PERSONAL', human: null, agent: true }] }]
+    expect(knownApps(apps)[0].items.map((it) => it.item)).toEqual(['AI_LIMIT_PERSONAL'])
   })
 })

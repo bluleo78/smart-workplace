@@ -42,7 +42,10 @@ class NotificationSettingsControllerTest extends IntegrationTestBase {
   @BeforeEach
   void setUp() {
     userId = TestFixtures.createHuman(dsl);
-    token = jwt.generateAccessToken(userId, "u");
+    // AI 한도 관리자 줄을 보려면 테넌트 1 의 활성 ADMIN 이어야 한다 — 테넌트 토큰으로 발급.
+    TestFixtures.ensureActiveMember(dsl, userId, 1L);
+    TestFixtures.grantRole(dsl, userId, "ADMIN");
+    token = jwt.generateAccessToken(userId, "u", 1L);
   }
 
   private ResultActions putJson(String body) throws Exception {
@@ -62,13 +65,14 @@ class NotificationSettingsControllerTest extends IntegrationTestBase {
   void get_returnsDefaultsMatrix() throws Exception {
     mvc.perform(get(URL).header("Authorization", "Bearer " + token))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.apps", hasSize(4)))
-        .andExpect(jsonPath("$.apps[*].app", contains("ISSUE", "CHAT", "CALENDAR", "WIKI")))
-        .andExpect(jsonPath("$.apps[*].enabled", contains(true, true, true, true)))
+        .andExpect(jsonPath("$.apps", hasSize(5)))
+        .andExpect(jsonPath("$.apps[*].app", contains("ISSUE", "CHAT", "CALENDAR", "WIKI", "AI")))
+        .andExpect(jsonPath("$.apps[*].enabled", contains(true, true, true, true, true)))
         .andExpect(jsonPath("$.apps[0].items", hasSize(8)))
         .andExpect(jsonPath("$.apps[1].items", hasSize(2)))
         .andExpect(jsonPath("$.apps[2].items", hasSize(5)))
         .andExpect(jsonPath("$.apps[3].items", hasSize(3)))
+        .andExpect(jsonPath("$.apps[4].items", hasSize(2)))
         .andExpect(jsonPath("$.apps[0].items[0].item").value("ISSUE_ASSIGNED"))
         .andExpect(jsonPath(item("ISSUE_ASSIGNED", "human"), contains(true)))
         .andExpect(jsonPath(item("ISSUE_ASSIGNED", "agent"), contains(false)))
@@ -167,6 +171,25 @@ class NotificationSettingsControllerTest extends IntegrationTestBase {
         .andExpect(status().isBadRequest());
   }
 
+  /** 관리자가 아닌 멤버가 AI 계정·공통 비서 한도 줄을 바꾸면 HTTP 400 — 보이지 않는 줄은 바꿀 수 없다(WP-2236). */
+  @Test
+  void put_nonAdmin_managedAiLimitCell_returns400() throws Exception {
+    long member = TestFixtures.createHuman(dsl);
+    TestFixtures.ensureActiveMember(dsl, member, 1L);
+    String memberToken = jwt.generateAccessToken(member, "m", 1L);
+    mvc.perform(
+            put(URL)
+                .header("Authorization", "Bearer " + memberToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"cells\":[{\"item\":\"AI_LIMIT_MANAGED\",\"actor\":\"AGENT\",\"enabled\":false}]}"))
+        .andExpect(status().isBadRequest());
+    // 같은 줄을 관리자는 바꿀 수 있다.
+    putJson("{\"cells\":[{\"item\":\"AI_LIMIT_MANAGED\",\"actor\":\"AGENT\",\"enabled\":false}]}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath(item("AI_LIMIT_MANAGED", "agent"), contains(false)));
+  }
+
   @Test
   void put_nonexistentCell_savesNothing() throws Exception {
     // 앞의 정상 칸·앱 스위치도 저장되지 않는다(검증이 저장보다 먼저).
@@ -214,7 +237,7 @@ class NotificationSettingsControllerTest extends IntegrationTestBase {
 
     mvc.perform(get(URL).header("Authorization", "Bearer " + token))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.apps", hasSize(4)))
+        .andExpect(jsonPath("$.apps", hasSize(5)))
         .andExpect(jsonPath(item("ISSUE_ASSIGNED", "human"), contains(true)));
   }
 

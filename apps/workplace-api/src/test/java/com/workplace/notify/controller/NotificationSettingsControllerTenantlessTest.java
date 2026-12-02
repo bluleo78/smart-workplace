@@ -62,4 +62,13 @@ class NotificationSettingsControllerTenantlessTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.apps[3].enabled").value(false))
         .andExpect(jsonPath("$.apps[*].items[?(@.item == 'CHAT_DM')].agent", contains(false)));
   }
+
+  /** 테넌트 없는 토큰은 관리자일 수 없다 — AI 앱에 AI_LIMIT_MANAGED 줄이 없다. */
+  @Test
+  void tenantless_hidesManagedRow() throws Exception {
+    mvc.perform(get("/api/v1/notification-settings").header("Authorization", "Bearer " + token))
+        .andExpect(status().isOk())
+        .andExpect(
+            jsonPath("$.apps[?(@.app == 'AI')].items[*].item", contains("AI_LIMIT_PERSONAL")));
+  }
 }

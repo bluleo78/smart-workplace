@@ -3,25 +3,20 @@ package com.workplace.notify.service;
 import static com.workplace.jooq.Tables.NOTIFICATION;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.awaitility.Awaitility.await;
 
 import com.workplace.auth.outbound.AiLimitWaitNoticeEvent;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.notify.dto.NotificationActor;
+import com.workplace.notify.dto.NotificationApp;
 import com.workplace.notify.dto.NotificationSettingItem;
-import com.workplace.notify.dto.NotificationSettingsResponse.AppSettings;
-import com.workplace.notify.dto.NotificationSettingsResponse.ItemSettings;
-import com.workplace.notify.dto.NotificationType;
-import com.workplace.notify.dto.UpdateNotificationSettingsRequest;
-import com.workplace.notify.dto.UpdateNotificationSettingsRequest.CellChange;
+import com.workplace.notify.repository.NotificationSettingRepository;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,15 +26,15 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * AI 사용 한도 대기 알림(WP-2108, AI_ASSISTANT_LIMIT_WAIT) — 서비스가 수신자마다 인박스 1행을 넣고, 커밋 뒤 이벤트로도 들어가며, 알림 설정을
- * 모두 꺼도 늘 들어간다. 이벤트 경로가 AFTER_COMMIT + @Async 라 @Transactional 을 쓰지 않는다(외부 트랜잭션 안에서는 AFTER_COMMIT 이
- * 발화하지 않는다).
+ * AI 사용 한도 대기 알림(WP-2108, AI_ASSISTANT_LIMIT_WAIT) — 서비스가 수신자마다 인박스 1행을 넣고, 커밋 뒤 이벤트로도 들어가며, 범위별 설정
+ * 줄(내 AI 비서 / AI 계정·공통 비서)과 AI 앱 스위치로 수신자를 거른다(WP-2236, AI 수신자는 늘 받음). 이벤트 경로가 AFTER_COMMIT
+ * + @Async 라 @Transactional 을 쓰지 않는다(외부 트랜잭션 안에서는 AFTER_COMMIT 이 발화하지 않는다).
  */
 class AiLimitWaitNotificationTest extends IntegrationTestBase {
 
   @Autowired DSLContext dsl;
   @Autowired NotificationService service;
-  @Autowired NotificationSettingService settingService;
+  @Autowired NotificationSettingRepository settingRepo;
   @Autowired ApplicationEventPublisher publisher;
   @Autowired TransactionTemplate tx;
 
@@ -134,29 +129,100 @@ class AiLimitWaitNotificationTest extends IntegrationTestBase {
   @org.springframework.beans.factory.annotation.Qualifier("notifyEventExecutor")
   java.util.concurrent.Executor notifyEventExecutor;
 
-  /** 알림 설정의 앱 스위치와 모든 칸을 꺼도 들어간다 — 설정 줄이 없는 계정 알림이다. */
+  /** 관리용 줄(AI 계정·공통 비서)을 끈 수신자는 AI 계정·공통 비서 알림을 받지 않는다. */
   @Test
-  void 알림_설정을_모두_꺼도_들어가고_설정_줄이_없다() {
+  void 관리용_줄을_끈_수신자는_AI계정_알림을_받지_않는다() {
     long a = member();
-    Map<com.workplace.notify.dto.NotificationApp, Boolean> apps = new HashMap<>();
-    List<CellChange> cells = new ArrayList<>();
-    for (AppSettings app : settingService.get(a).apps()) {
-      apps.put(app.app(), false);
-      for (ItemSettings item : app.items()) {
-        if (item.human() != null) {
-          cells.add(new CellChange(item.item(), NotificationActor.HUMAN, false));
-        }
-        if (item.agent() != null) {
-          cells.add(new CellChange(item.item(), NotificationActor.AGENT, false));
-        }
-      }
-    }
-    settingService.update(a, new UpdateNotificationSettingsRequest(apps, cells));
+    long b = member();
+    settingRepo.upsertCell(
+        a, NotificationSettingItem.AI_LIMIT_MANAGED, NotificationActor.AGENT, false);
 
-    service.createAiLimitWaitAndFanOut(List.of(a), null, "AGENT_ACCOUNT", "AI 계정 대기");
+    service.createAiLimitWaitAndFanOut(List.of(a, b), null, "AGENT_ACCOUNT", "AI 계정 대기");
+    service.createAiLimitWaitAndFanOut(List.of(a, b), null, "WORKSPACE_ASSISTANT", "공통 비서 대기");
+
+    assertThat(count(a)).isEqualTo(0);
+    assertThat(count(b)).isEqualTo(2);
+  }
+
+  /** 관리용 줄을 꺼도 내 비서 알림은 받는다 — 줄이 범위별로 독립이다. */
+  @Test
+  void 관리용_줄을_꺼도_내_비서_알림은_받는다() {
+    long a = member();
+    settingRepo.upsertCell(
+        a, NotificationSettingItem.AI_LIMIT_MANAGED, NotificationActor.AGENT, false);
+
+    service.createAiLimitWaitAndFanOut(List.of(a), null, "PERSONAL_ASSISTANT", "내 비서 대기");
 
     assertThat(count(a)).isEqualTo(1);
-    assertThatThrownBy(() -> NotificationSettingItem.of(NotificationType.AI_ASSISTANT_LIMIT_WAIT))
-        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  /** 내 비서 줄을 끄면 내 비서 알림만 안 오고 AI 계정 알림은 온다. */
+  @Test
+  void 내_비서_줄을_끄면_내_비서_알림만_안_온다() {
+    long a = member();
+    settingRepo.upsertCell(
+        a, NotificationSettingItem.AI_LIMIT_PERSONAL, NotificationActor.AGENT, false);
+
+    service.createAiLimitWaitAndFanOut(List.of(a), null, "PERSONAL_ASSISTANT", "내 비서 대기");
+    assertThat(count(a)).isEqualTo(0);
+    service.createAiLimitWaitAndFanOut(List.of(a), null, "AGENT_ACCOUNT", "AI 계정 대기");
+    assertThat(count(a)).isEqualTo(1);
+  }
+
+  /** AI 앱 스위치를 끄면 두 범위 모두 안 오고, 다시 켜면 돌아온다. */
+  @Test
+  void AI_앱_스위치를_끄면_둘_다_안_오고_다시_켜면_돌아온다() {
+    long a = member();
+    settingRepo.upsertApp(a, NotificationApp.AI, false);
+
+    service.createAiLimitWaitAndFanOut(List.of(a), null, "PERSONAL_ASSISTANT", "내 비서 대기");
+    service.createAiLimitWaitAndFanOut(List.of(a), null, "AGENT_ACCOUNT", "AI 계정 대기");
+    assertThat(count(a)).isEqualTo(0);
+
+    settingRepo.upsertApp(a, NotificationApp.AI, true);
+    service.createAiLimitWaitAndFanOut(List.of(a), null, "PERSONAL_ASSISTANT", "내 비서 대기");
+    assertThat(count(a)).isEqualTo(1);
+    service.createAiLimitWaitAndFanOut(List.of(a), null, "AGENT_ACCOUNT", "AI 계정 대기");
+    assertThat(count(a)).isEqualTo(2);
+  }
+
+  /** 설정을 바꾸지 않으면(기본 켬) 세 범위 모두 받는다. */
+  @Test
+  void 설정을_바꾸지_않으면_세_범위_모두_받는다() {
+    long a = member();
+
+    service.createAiLimitWaitAndFanOut(List.of(a), null, "PERSONAL_ASSISTANT", "내 비서 대기");
+    service.createAiLimitWaitAndFanOut(List.of(a), null, "WORKSPACE_ASSISTANT", "공통 비서 대기");
+    service.createAiLimitWaitAndFanOut(List.of(a), null, "AGENT_ACCOUNT", "AI 계정 대기");
+
+    assertThat(count(a)).isEqualTo(3);
+  }
+
+  /** AI(에이전트) 수신자는 설정 행이 있어도 늘 받는다(filterRecipients 기존 규칙). */
+  @Test
+  void AI_수신자는_꺼도_받는다() {
+    long agent = TestFixtures.createAgentNoToken(dsl);
+    userIds.add(agent);
+    settingRepo.upsertCell(
+        agent, NotificationSettingItem.AI_LIMIT_MANAGED, NotificationActor.AGENT, false);
+    settingRepo.upsertApp(agent, NotificationApp.AI, false);
+
+    service.createAiLimitWaitAndFanOut(List.of(agent), null, "AGENT_ACCOUNT", "AI 계정 대기");
+
+    assertThat(count(agent)).isEqualTo(1);
+  }
+
+  /** 유일한 수신자가 꺼 두면 아무것도 넣지 않고 예외도 없다. */
+  @Test
+  void 모두_걸러지면_아무것도_넣지_않는다() {
+    long a = member();
+    settingRepo.upsertCell(
+        a, NotificationSettingItem.AI_LIMIT_MANAGED, NotificationActor.AGENT, false);
+
+    assertThatCode(
+            () -> service.createAiLimitWaitAndFanOut(List.of(a), null, "AGENT_ACCOUNT", "AI 계정 대기"))
+        .doesNotThrowAnyException();
+
+    assertThat(count(a)).isEqualTo(0);
   }
 }
