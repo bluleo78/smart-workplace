@@ -340,3 +340,31 @@ it('쓰이지 않는 지정 — 편집 중 초안에서 다시 직접 지정으�
   await waitFor(() => expect(gets).toBeGreaterThan(0))
   expect(screen.queryByText('노드 · 직접 지정 아님')).not.toBeInTheDocument()
 })
+
+it('쓰이지 않는 지정 — 지운 역할 키를 초안에서 다시 만들면 그 키는 쓰이지 않는 지정에 보이지 않고 다른 줄의 옮길 대상으로만 보인다(리뷰 후속)', async () => {
+  // 서버는 저장된 초안 기준으로 dev 를 unused 로 주지만, 편집 중 초안에는 dev 가 다시 있다
+  view.roles = [entry('dev', [u(1, '김개발')], true), entry('old', [u(3, '이기획')], true)]
+  setup()
+  const row = (await screen.findByText('old')).closest('li')!
+  expect(screen.queryByRole('button', { name: 'dev 지우기' })).not.toBeInTheDocument()
+  const options = within(within(row).getByRole('combobox', { name: 'old 옮길 역할' })).getAllByRole('option').map((o) => o.getAttribute('value'))
+  expect(options).toContain('dev')
+  expect(options).not.toContain('old')
+})
+
+it('쓰이지 않는 지정 — 저장 중에는 옮길 역할 고르기도 꺼진다(리뷰 후속)', async () => {
+  view.roles = [entry('dev', []), entry('old', [u(1, '김개발')], true)]
+  const { user } = setup({ opts: { putDelay: 300 } })
+  const row = (await screen.findByText('old')).closest('li')!
+  const select = within(row).getByRole('combobox', { name: 'old 옮길 역할' })
+  expect(select).toBeEnabled()
+  await user.click(within(row).getByRole('button', { name: 'old 지우기' }))
+  await waitFor(() => expect(select).toBeDisabled())
+  await waitFor(() => expect(puts).toHaveLength(1))
+})
+
+it('읽기 전용이면 「바로 반영 · 게시 불필요」 안내가 없다(리뷰 후속)', async () => {
+  setup({ readOnly: true })
+  await findHead(/개발자/)
+  expect(screen.queryByText('바로 반영 · 게시 불필요')).not.toBeInTheDocument()
+})

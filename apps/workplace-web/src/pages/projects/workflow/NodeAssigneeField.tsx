@@ -68,7 +68,8 @@ export function NodeDirectAssignee({ workflowId, projectKey, nodeKey, savedYaml,
       {!loadFailed && assignments.isSuccess && !assignable && <p className="text-xs text-muted-foreground">초안 저장 뒤 지정</p>}
       {left && <p className="text-xs text-warning-text">프로젝트를 나간 사람입니다 — 다시 고르세요</p>}
       {empty && <p className="text-xs text-warning-text">직접 지정할 사람을 고르세요</p>}
-      {assignable && <p className="text-xs text-muted-foreground">바로 반영 · 게시 불필요</p>}
+      {/* 읽기 전용이면 바꿀 수 없어 「바로 반영」 안내를 내지 않는다(리뷰 후속) */}
+      {assignable && !readOnly && <p className="text-xs text-muted-foreground">바로 반영 · 게시 불필요</p>}
     </div>
   )
 }

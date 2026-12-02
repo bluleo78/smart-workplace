@@ -1,3 +1,4 @@
+import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import { useId } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -24,6 +25,7 @@ const MODES: { value: AssignMode; label: string }[] = [
   { value: 'role', label: '역할' },
   { value: 'direct', label: '직접 지정' },
 ]
+
 
 /** 목록에서 item 을 on 이면 더하고 아니면 뺀 새 목록 — 다른 값은 그대로 둔다. */
 function toggle(list: string[], item: string, on: boolean): string[] {
@@ -102,16 +104,21 @@ export function NodeSettingsTab({ yaml, graph, nodeKey, detail, readOnly, onChan
     <>
       {fields.has('role') && (
         <DrawerSection title="담당">
-          <div role="radiogroup" aria-label="담당 방식" className="flex flex-wrap gap-1.5">
+          {/* Radix 라디오 그룹 — 화살표 키·고른 칸만 Tab 에 멈추기(roving tabindex)·꺼진 칸 건너뛰기를 맡긴다(리뷰 후속 — 손수 만든 role=radio 는 키보드로 못 바꿨다).
+              칸 모양은 Button 그대로(asChild). 화살표로 옮기면 그 칸이 바로 골라져 onValueChange 가 온다 */}
+          <RadioGroupPrimitive.Root
+            aria-label="담당 방식" className="flex flex-wrap gap-1.5" value={mode} disabled={readOnly}
+            onValueChange={(next) => changeMode(next as AssignMode)}
+          >
             {MODES.map(({ value, label }) => (
-              <Button
-                key={value} type="button" role="radio" aria-checked={mode === value} variant={mode === value ? 'default' : 'outline'} size="sm"
-                className="pointer-coarse:h-10" disabled={readOnly || (value === 'role' && noRoles && mode !== 'role')}
-                title={value === 'role' && noRoles ? '역할을 먼저 만드세요' : undefined}
-                onClick={() => { if (mode !== value) changeMode(value) }}
-              >{label}</Button>
+              <RadioGroupPrimitive.Item key={value} value={value} asChild disabled={value === 'role' && noRoles && mode !== 'role'}>
+                <Button
+                  type="button" variant={mode === value ? 'default' : 'outline'} size="sm" className="pointer-coarse:h-10"
+                  title={value === 'role' && noRoles ? '역할을 먼저 만드세요' : undefined}
+                >{label}</Button>
+              </RadioGroupPrimitive.Item>
             ))}
-          </div>
+          </RadioGroupPrimitive.Root>
           {noRoles && mode !== 'role' && <p className="text-xs text-muted-foreground">역할을 먼저 만드세요 (워크플로우 서랍 「역할」)</p>}
           {mode === 'role' && (
             <>
