@@ -524,6 +524,16 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
     assertThat(row()).isNull();
   }
 
+  /** WP-2290: 결과 글 머리·실패·미수신·빈 결과 문구는 화면 이름과 같은 「지금 실행」으로 고정한다(상수 이름은 그대로). */
+  @Test
+  void 지금_실행_결과_문구는_지금_실행으로_표시한다() {
+    assertThat(IssueRecurrenceService.TEST_LABEL + "보고 메일 초안을 만들었습니다")
+        .isEqualTo("**[지금 실행]** 보고 메일 초안을 만들었습니다");
+    assertThat(IssueRecurrenceService.TEST_FAILED_PREFIX).isEqualTo("지금 실행을 하지 못했습니다: ");
+    assertThat(IssueRecurrenceService.TEST_LOST).isEqualTo("지금 실행 결과를 받지 못했습니다");
+    assertThat(IssueRecurrenceService.EMPTY_TEST_RESULT).isEqualTo("(지금 실행 결과가 비어 있습니다)");
+  }
+
   // ───────────────────────────── 도우미 ─────────────────────────────
 
   /** 정기 회차 상태(다음 회차·연속 실패 수·회차 수·마지막 실행·켜짐)가 같은지 — 테스트 실행이 건드리지 않아야 하는 값. */

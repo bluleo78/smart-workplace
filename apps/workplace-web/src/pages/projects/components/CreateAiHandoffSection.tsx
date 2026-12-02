@@ -106,10 +106,10 @@ export function CreateAiHandoffSection({ ai, disabled = false }: { ai: CreateAiH
           )}
 
           <p className="text-xs text-muted-foreground">설명이 AI 에게 주는 지시가 됩니다. 확인받을 일도 설명에 적어 주세요.</p>
-          {/* 한 번만 + 만들고 지금 실행 = 지금 테스트 실행 한 번 + 정한 시각의 실행 한 번 — 두 번 도는 것을 미리 알린다. */}
+          {/* 한 번만 + 만들고 지금 실행 = 지금 실행 한 번 + 정한 시각의 실행 한 번 — 두 번 도는 것을 미리 알린다. */}
           {ai.form.freq === 'ONCE' && (
             <p className="text-xs text-muted-foreground" data-testid="create-ai-handoff-once-hint">
-              만들고 지금 실행하면 지금 테스트 실행을 한 번 하고, 정한 시각에 한 번 더 실행합니다.
+              만들고 지금 실행하면 지금 한 번 실행하고, 정한 시각에 한 번 더 실행합니다.
             </p>
           )}
 

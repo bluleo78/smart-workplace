@@ -395,6 +395,7 @@ describe('runRecurring — 테스트 실행', () => {
     const input = vi.mocked(runSdkCollect).mock.calls[0][0];
     expect(input.userMessage).toContain('[이벤트: issue.recurring_test_run]');
     expect(input.userMessage).toContain('「지금 실행」');
+    expect(input.userMessage).not.toContain('테스트 실행');
     expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, { runId: '3-t1790000000123', ok: true, message: '## 정리\n- 3건' });
   });
 
@@ -424,6 +425,7 @@ describe('runRecurring — 테스트 실행', () => {
     const body = c2.scoped.reportRecurringRun.mock.calls[0][2];
     expect(body).toMatchObject({ ok: true, question: true, pausedActions: [{ tool: 'delete_event', args: { eventId: 7 } }] });
     expect(body.message).toContain('delete_event');
+    expect(body.message).toMatch(/^지금 실행이라 되돌릴 수 없는 쓰기\(/);
   });
 
   // 멈춘 쓰기가 있는데 실행이 비정상으로 끝나면(최대 턴·시간 초과·오류) 실패로 버리지 않고 질문으로 — 답하면 그 쓰기만 이어 처리한다.
@@ -440,6 +442,7 @@ describe('runRecurring — 테스트 실행', () => {
     expect(body).toMatchObject({ runId: '3-t1790000000123', ok: true, question: true, pausedActions: [{ tool: 'send_mail', args: mail }] });
     expect(body.message).toContain('실행이 중간에 끝났습니다(AI 실행이 정상적으로 끝나지 않았습니다 — 걸린 시간');
     expect(body.message).toContain('메일 보내기 (`send_mail`)');
+    expect(body.message).toContain('그 전에 지금 실행이라 아래 되돌릴 수 없는 쓰기는 하지 않고');
     expect(body.message).toContain('주간 보고');
   });
 

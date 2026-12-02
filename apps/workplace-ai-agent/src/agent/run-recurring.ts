@@ -478,7 +478,7 @@ export function looksLikeUnmarkedQuestion(text: string): boolean {
 // WP-1313: 멈춘 쓰기는 있는데 모델 답이 비었을 때 대신 남기는 질문 — 무엇을 멈췄는지만 알린다.
 function pausedFallback(paused: PausedAction[]): string {
   const names = [...new Set(paused.map((a) => a.tool))].join(', ');
-  return `테스트 실행이라 되돌릴 수 없는 쓰기(${names})를 하기 전에 멈췄습니다. 진행해도 될까요?`;
+  return `지금 실행이라 되돌릴 수 없는 쓰기(${names})를 하기 전에 멈췄습니다. 진행해도 될까요?`;
 }
 
 // 멈춘 쓰기 인자를 질문 글에 보일 때의 길이 상한 — 무엇을 하려 했는지 알아볼 만큼만.
@@ -494,7 +494,7 @@ export function endedEarlyQuestion(why: string, paused: PausedAction[]): string 
     return `- ${label ? `${label} (\`${a.tool}\`)` : `\`${a.tool}\``}${shown ? ` ${shown}` : ''}`;
   });
   return (
-    `실행이 중간에 끝났습니다(${why}). 그 전에 테스트 실행이라 아래 되돌릴 수 없는 쓰기는 하지 않고 멈춰 두었습니다.\n` +
+    `실행이 중간에 끝났습니다(${why}). 그 전에 지금 실행이라 아래 되돌릴 수 없는 쓰기는 하지 않고 멈춰 두었습니다.\n` +
     `${lines.join('\n')}\n\n진행해도 될까요? 답하시면 이 쓰기만 이어서 처리합니다.`
   );
 }
