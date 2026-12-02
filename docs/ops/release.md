@@ -13,7 +13,7 @@ Gen:iA Works 운영(prod, kubecontext `iacloud-prod-public`, namespace `smart-wo
 - 이미지: `docker.io/iacloudops/genia-works-<앱>` (private). 릴리스마다 바뀐 앱만 새로 빌드하고 나머지는 이전 이미지를 승계한다. 운영은 태그가 아니라 **digest** 로 참조한다.
 - 릴리스 매니페스트(앱별 repository·digest·원 빌드 버전): GitLab 패키지 `release-manifest/<버전>/release-manifest.json`.
 - 노트: `releases/<버전>.md` — web 빌드에 들어가 앱 사용자 메뉴 「새 소식」으로 보인다(반영과 함께 나가고 롤백하면 함께 되돌아간다).
-- `release.mjs` 의 kube context: 노트북에서는 `--context` 기본이 `iacloud-prod-public`(명시), 배포 담당 AI 의 Pod 안(`KUBERNETES_SERVICE_HOST` 있음)에서는 `--context` 를 안 주면 `--kube-context`·`--context` 를 모두 빼고 서비스 계정으로 붙는다(WP-2263). Pod 안에서도 `--context` 를 주면 그 값을 쓴다. Pod 안에 kubeconfig(`KUBECONFIG`·`~/.kube/config`)가 있으면 그 current-context 로 붙을 수 있어 `--context` 없이는 거부한다.
+- `release.mjs` 의 kube context: 노트북에서는 `--context` 기본이 `iacloud-prod-public`(명시), 배포 담당 AI 의 Pod 안(`KUBERNETES_SERVICE_HOST` 있음)에서는 `--context` 를 안 주면 `--kube-context`·`--context` 를 모두 빼고 서비스 계정으로 붙는다(WP-2263). Pod 안에서도 `--context` 를 주면 그 값을 쓴다. Pod 안에 kubeconfig(`KUBECONFIG`·`~/.kube/config`)가 있으면 그 current-context 로 붙을 수 있어, `KUBERNETES_SERVICE_PORT` 가 없으면 서비스 계정 설정을 쓸 수 없어 `--context` 없이는 거부한다. Pod 안에서는 붙는 API 서버(`https://<KUBERNETES_SERVICE_HOST>:<KUBERNETES_SERVICE_PORT>`)를 로그에 찍는다.
 - 이 문서는 Works 자신의 반영이다. Works 위에서 개발하는 **다른 앱**(예: factory-board)을 배포 담당 AI 로 운영에 내는 연결은 [앱 배포 자동화 연결](deploy-automation.md)(WP-2145).
 
 ## ① 준비
