@@ -237,7 +237,7 @@ function useIssueWorkflowRefresh(issueId: number, projectKey: string) {
   const refreshIfStale = (e: unknown) => {
     if (extractApiErrorCode(e) === 'WORKFLOW_STALE') refresh()
   }
-  return { refresh, refreshIfStale }
+  return { refresh, refreshIfStale, qc }
 }
 
 /** 담당 미리보기 응답(WP-2120) — 이 담당 집합으로 지정하면 시작될 워크플로우(없으면 null)와 시작 조건의 역할 키들. */
@@ -327,12 +327,17 @@ export function useMoveIssueWorkflow(issueId: number, projectKey: string) {
 
 /** 멈춘 실행의 조치 — 다시 시도·onError·관리자 옮기기·취소. */
 export function useRecoverIssueWorkflow(issueId: number, projectKey: string) {
-  const { refresh, refreshIfStale } = useIssueWorkflowRefresh(issueId, projectKey)
+  const { refresh, refreshIfStale, qc } = useIssueWorkflowRefresh(issueId, projectKey)
   return useMutation({
     mutationFn: (v: { action: RecoverAction; toNode?: string; comment?: string; expectedRevision: number; confirmIrreversible?: boolean }) =>
       client.post<IssueWorkflowView>(`/issues/${issueId}/workflow/recover`, v).then((r) => r.data),
     onSuccess: refresh,
-    onError: refreshIfStale,
+    // 「되돌릴 수 없는 단계를 이미 지남」 409 는 경고 대상 자료(이슈 워크플로우)만 낡은 것이다 — 그것만 다시 읽어 체크 상자가 보이게 한다(WP-2246).
+    // 훅에 두어 조치 창을 여는 모든 화면(이슈 카드·실행 상세)이 함께 고쳐지고, 다시 읽기를 기다려 돌려주므로 그동안 조치가 진행 중(확인 꺼짐)으로 남는다.
+    onError: (e: unknown) => {
+      if (extractApiErrorCode(e) === 'WORKFLOW_IRREVERSIBLE_PASSED') return qc.invalidateQueries({ queryKey: issueWorkflowKey(issueId) })
+      refreshIfStale(e)
+    },
   })
 }
 

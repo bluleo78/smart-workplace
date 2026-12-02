@@ -276,8 +276,8 @@ public class WorkflowUnresponsiveService {
   }
 
   /**
-   * 이슈 키(예: WP-12) — 프로젝트가 안 보이면 null(managed 판정에서 「이 이슈를 들고 있지 않음」으로 읽힌다). 프로젝트 키는 runDue 한 번 동안
-   * 프로젝트마다 한 번만 읽는다.
+   * 이슈 키(예: WP-12) — 프로젝트가 안 보이면 null(그때 판정은 managed 의 「들고 있지 않음」 검사만 건너뛰고 다른 판정은 그대로 한다). 프로젝트 키는
+   * runDue 한 번 동안 프로젝트마다 한 번만 읽는다.
    */
   private String issueKeyOf(IssueRow issue, Map<Long, Optional<String>> projectKeys) {
     return projectKeys
