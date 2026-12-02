@@ -22,6 +22,9 @@ public final class WorkflowRunEvents {
    * @param turnNotice 소비자가 담당 사람에게 「차례가 됐다」 알림(WP-2267)을 보내야 하는가 — 사람 노드(human_task)이고, 질문 글(의견)을
    *     올린 질문 이동으로 들어온 게 아닐 때만 참이다. 그 질문 이동은 질문 글의 AI_QUESTION 알림이 따로 알리므로 겹치지 않게 거짓으로 싣는다. 판정을
    *     발행처가 한 값으로 정해 소비자는 노드 종류·질문 여부를 다시 알 필요가 없다
+   * @param actorMoved 행위자가 이 노드로 직접 옮겼는가(WP-2267 리뷰 후속) — 시작·이동·관리자 옮기기·다시 시도로 자동 노드를 지나지 않고 곧장
+   *     들어왔으면 참. 참일 때만 차례 알림에서 행위자를 뺀다. 자동 노드(decision)를 지났거나 onError 로 보낸 노드는 행위자가 고른 노드가 아니라서,
+   *     담당이 행위자와 같아도 차례를 알려야 한다
    */
   public record WorkflowNodeEntered(
       long tenantId,
@@ -32,7 +35,8 @@ public final class WorkflowRunEvents {
       List<Long> assigneeIds,
       Long actorId,
       Set<Long> alreadyNotifiedIds,
-      boolean turnNotice) {
+      boolean turnNotice,
+      boolean actorMoved) {
     /** 목록을 불변으로(null 은 빈 집합). */
     public WorkflowNodeEntered {
       assigneeIds = List.copyOf(assigneeIds);

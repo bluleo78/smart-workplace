@@ -19,6 +19,7 @@ import com.workplace.auth.service.AgentApiKeyService;
 import com.workplace.global.security.AgentToolContext;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeEntered;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeWakeEvent;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowRunEnded;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowVisitLimitReached;
@@ -148,6 +149,25 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     assertThat(activeStates(issue, bot)).containsExactly("SUBMITTED");
     assertThat(activeNote(issue, bot)).isNull();
     assertThat(nodeRuns(issue, "work").get(0).get(NODE_RUN.ERROR)).isEqualTo("막힘");
+  }
+
+  @Test
+  @DisplayName(
+      "ON_ERROR 로 보낸 사람 노드는 행위자가 그 담당이어도 actorMoved 가 거짓 — 차례 알림에서 행위자를 빼지 않는다(WP-2267 리뷰 후속)")
+  void onError_toHumanNode_actorNotMoved() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(bot, true);
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    events.clear();
+
+    // lead 가 조치했지만 들어갈 노드(triage, 담당 lead)는 정의의 onError 가 정했다.
+    ok(recover(issue, "ON_ERROR", null, null, 1), lead);
+
+    WorkflowNodeEntered entered = events.stream(WorkflowNodeEntered.class).toList().getFirst();
+    assertThat(entered.nodeKey()).isEqualTo("triage");
+    assertThat(entered.actorId()).isEqualTo(lead);
+    assertThat(entered.turnNotice()).isTrue();
+    assertThat(entered.actorMoved()).isFalse();
   }
 
   @Test

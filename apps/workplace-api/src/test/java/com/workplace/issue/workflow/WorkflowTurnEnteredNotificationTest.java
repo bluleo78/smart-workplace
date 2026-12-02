@@ -44,7 +44,8 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * WP-2267 사람 노드 진입 알림 — 워크플로우가 사람 노드(human_task)에 들어오면 그 노드 담당 사람에게 WORKFLOW_TURN 을 한 번 보낸다. 이번 담당
- * 변경으로 이미 ASSIGNED 를 받은 사람·행위자·AI·질문 대기 노드(human_task + returnTo)·agent_task 는 받지 않는다.
+ * 변경으로 이미 ASSIGNED 를 받은 사람·AI·agent_task 는 받지 않고, 질문 글(의견)을 올린 ask 이동으로 들어온 진입만 건너뛴다(AI_QUESTION 이
+ * 알린다). 행위자는 그 노드로 곧장 옮긴 때만 빠지고, 자동 노드(decision)를 지나 들어온 노드는 담당이 행위자여도 받는다.
  *
  * <p>요청은 시험 트랜잭션에 합류하고 롤백돼 커밋 뒤 비동기 리스너는 돌지 않는다. 그래서 기록된 {@link WorkflowNodeEntered} 를 이 스레드에서 새로
  * 만든 dispatcher 에 직접 넘겨 소비자 경로(리스너 판정 → 서비스 → 알림 행)를 그대로 태운다(WorkflowAgentWorkTest 와 같은 방식).
@@ -131,8 +132,28 @@ class WorkflowTurnEnteredNotificationTest extends IntegrationTestBase {
     ok(move(issue, "check", "next", currentRevision(issue), "k2"), lead);
 
     assertThat(entered().getFirst().actorId()).isEqualTo(lead);
+    assertThat(entered().getFirst().actorMoved()).isTrue();
     dispatchEntered();
     assertThat(turnRecipients(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("담당 본인이 옮겼어도 자동 노드(decision)를 지나 들어간 사람 노드면 그 담당에게 차례를 알린다(WP-2267 리뷰 후속)")
+  void actorIsAssignee_enteredViaAutoNode_notified() {
+    long bot = agent();
+    long issue = startedIssue(bot);
+    ok(move(issue, "work", "done", 0, "k1"), pm);
+    events.clear();
+
+    // check → gate(decision, 자동 통과) → check2 — lead 가 옮겼지만 check2 는 lead 가 고른 노드가 아니다.
+    ok(move(issue, "check", "viaGate", currentRevision(issue), "k2"), lead);
+
+    WorkflowNodeEntered entered = entered().getFirst();
+    assertThat(entered.nodeKey()).isEqualTo("check2");
+    assertThat(entered.actorId()).isEqualTo(lead);
+    assertThat(entered.actorMoved()).isFalse();
+    dispatchEntered();
+    assertThat(turnRecipients(issue)).containsExactly(lead);
   }
 
   @Test
@@ -226,7 +247,7 @@ class WorkflowTurnEnteredNotificationTest extends IntegrationTestBase {
     new NotificationDispatcher(notificationService)
         .onWorkflowNodeEntered(
             new WorkflowNodeEntered(
-                1L, 1L, issue, "check", "human_task", List.of(), pm, Set.of(), true));
+                1L, 1L, issue, "check", "human_task", List.of(), pm, Set.of(), true, true));
 
     assertThat(turnRecipients(issue)).isEmpty();
   }
@@ -259,7 +280,8 @@ class WorkflowTurnEnteredNotificationTest extends IntegrationTestBase {
 
   /**
    * lead 가 담당이면 decision 을 지나 bot 이 맡는 work 에 머무는 정의. work 의 결과: done(check 로, lead 지정), keep(check
-   * 로, 담당 유지), ask(질문 대기 work_ask). check(사람)의 결과: next(check2, 담당 유지), back(work, 담당 유지).
+   * 로, 담당 유지), ask(질문 대기 work_ask). check(사람)의 결과: next(check2, 담당 유지), back(work, 담당 유지),
+   * viaGate(자동 노드 gate 를 지나 check2).
    */
   private String yaml(long bot) {
     return """
@@ -293,6 +315,8 @@ class WorkflowTurnEnteredNotificationTest extends IntegrationTestBase {
           next: { to: check2, assignTo: lead }
           back: { to: work, assignTo: bot }
           toAsk: { to: work_ask, assignTo: lead }
+          viaGate: { to: gate, assignTo: lead }
+      gate: { type: decision, default: check2 }
       review: { type: human_task, role: rev, outcomes: { ok: { to: end } } }
       check2: { type: human_task, role: lead, outcomes: { ok: { to: end } } }
       end: { type: end }
@@ -349,7 +373,7 @@ class WorkflowTurnEnteredNotificationTest extends IntegrationTestBase {
     return id;
   }
 
-  /** 시작 정의를 이 이슈가 쓰도록 먼저 게시해 둔 상태에서, startedIssue 가 쓰는 이슈 — 담당을 행으로 바로 넣는다. */
+  /** 담당을 행으로 바로 넣은 이슈 id — 시작 판정을 거치지 않아 실행은 따로 시작하거나(startedIssue) 담당 교체로 일으킨다. */
   private long issue(long... assignees) {
     JsonNode body =
         expect(

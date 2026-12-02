@@ -392,7 +392,10 @@ public class WorkflowRecoveryService {
             c.actorId(),
             now,
             Set.copyOf(diff.add()),
-            retry));
+            retry,
+            false,
+            // onError 로 보냄은 들어갈 노드를 정의가 정한다 — 그 노드 담당이 행위자여도 차례를 알리게 표시한다(WP-2267 리뷰 후속)
+            WorkflowRunWriter.ON_ERROR_MOVED.equals(eventType)));
   }
 
   /**
