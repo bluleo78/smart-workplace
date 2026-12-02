@@ -4,9 +4,13 @@ import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
+import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.ROLE;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
+import static com.workplace.jooq.Tables.WORKFLOW;
+import static com.workplace.jooq.Tables.WORKFLOW_RUN;
+import static com.workplace.jooq.Tables.WORKFLOW_VERSION;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -85,6 +89,185 @@ class AiTasksControllerTest extends IntegrationTestBase {
     var project = projectService.create(me, new CreateProjectRequest(uniqueKey("AT"), "P-ai", "x"));
     projectId = project.id();
     projectMemberRepository.insert(projectId, other, "MEMBER");
+  }
+
+  // ---------------------------------------------------------------- 사람 차례(WP-2265)
+
+  /** agent_work 가 없어도 활성 실행이 사람 노드에 있으면 MINE(담당자=나)·ALL·건수·답변 필요 필터에 나온다. */
+  @Test
+  void 사람_차례_이슈는_작업기록이_없어도_목록과_건수에_답변필요로_나온다() throws Exception {
+    long t = issue("turn", other);
+    humanTurn(t, "RUNNING", "confirm", me);
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactly("turn");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL"))).containsExactly("turn");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=INPUT_REQUIRED")))
+        .containsExactly("turn");
+    assertThat(counts("/api/v1/me/ai-tasks/counts"))
+        .containsEntry("all", 1)
+        .containsEntry("inputRequired", 1)
+        .containsEntry("working", 0)
+        .containsEntry("done", 0);
+    // 완료 보기에는 나오지 않는다.
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=" + DONE_STATES))).isEmpty();
+  }
+
+  /** AI 노드이거나 끝난·멈춘 실행, 종료된 이슈는 사람 차례가 아니다. */
+  @Test
+  void AI노드_끝난실행_SUSPENDED_종료이슈는_사람_차례가_아니다() throws Exception {
+    humanTurn(issue("agent-node", me), "RUNNING", "dev", me, "agent_task");
+    humanTurn(issue("completed", me), "COMPLETED", "confirm", me);
+    humanTurn(issue("canceled", me), "CANCELED", "confirm", me);
+    humanTurn(issue("suspended", me), "SUSPENDED", "confirm", me);
+    long closed = issue("closed", me);
+    humanTurn(closed, "WAITING", "confirm", me);
+    setStatus(closed, "DONE");
+    long waiting = issue("waiting", me);
+    humanTurn(waiting, "WAITING", "confirm", me);
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL"))).containsExactly("waiting");
+    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL")).containsEntry("all", 1);
+  }
+
+  /** 내 이슈도·내 담당 방문도 아니면 MINE 에는 없고 ALL 에는 있다. 내가 방문 담당이면 MINE 에도 나온다. */
+  @Test
+  void 사람_차례_범위_MINE_은_내_이슈나_내_담당_방문만() throws Exception {
+    humanTurn(issue("not-mine", other), "RUNNING", "confirm", other);
+    humanTurn(issue("mine-node", other), "RUNNING", "confirm", me);
+    humanTurn(issue("mine-issue", me), "RUNNING", "confirm", other);
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks")))
+        .containsExactlyInAnyOrder("mine-node", "mine-issue");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL")))
+        .containsExactlyInAnyOrder("not-mine", "mine-node", "mine-issue");
+    assertThat(counts("/api/v1/me/ai-tasks/counts")).containsEntry("all", 2);
+  }
+
+  /** AI 행 INPUT_REQUIRED 와 사람 차례가 겹쳐도 한 행·건수 1. */
+  @Test
+  void AI_질문대기와_사람_차례가_겹쳐도_한_행_건수_1() throws Exception {
+    long t = issue("both", me);
+    assign(t, agent);
+    work(t, agent, "INPUT_REQUIRED");
+    humanTurn(t, "WAITING", "confirm", me);
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactly("both");
+    assertThat(counts("/api/v1/me/ai-tasks/counts"))
+        .containsEntry("all", 1)
+        .containsEntry("inputRequired", 1);
+  }
+
+  /** 응답 항목에 workflowTurn(노드 이름·담당·enteredAt·asking)이 실리고, 일반 항목은 생략된다. */
+  @Test
+  void 사람_차례_응답에_workflowTurn_이_실린다() throws Exception {
+    long t = issue("turn", me);
+    humanTurn(t, "WAITING", "confirm", me, "human_task", "검토", "dev");
+    long ask = issue("ask", me);
+    humanTurn(ask, "WAITING", "q", me, "human_task", null, null);
+    long w = issue("work", me);
+    assign(w, agent);
+    work(w, agent, "WORKING");
+
+    JsonNode items = getJson("/api/v1/me/ai-tasks?scope=ALL").get("items");
+    JsonNode turn = null;
+    JsonNode plainNode = null;
+    JsonNode work = null;
+    for (JsonNode it : items) {
+      switch (it.get("title").asString()) {
+        case "turn" -> turn = it.get("workflowTurn");
+        case "ask" -> plainNode = it.get("workflowTurn");
+        default -> work = it.get("workflowTurn");
+      }
+    }
+    assertThat(turn.get("nodeKey").asString()).isEqualTo("confirm");
+    assertThat(turn.get("nodeName").asString()).isEqualTo("검토");
+    // returnTo 가 있는 노드는 질문 대기(asking=true), 없는 노드는 false·이름 없으면 key.
+    assertThat(turn.get("asking").asBoolean()).isTrue();
+    assertThat(turn.get("assignees").get(0).get("id").asLong()).isEqualTo(me);
+    assertThat(turn.get("enteredAt").asString()).isNotBlank();
+    assertThat(plainNode.get("nodeName").asString()).isEqualTo("q");
+    assertThat(plainNode.get("asking").asBoolean()).isFalse();
+    assertThat(work).isNull();
+  }
+
+  /** 사람 차례 행이 커서 페이지 경계에서 중복·누락되지 않는다. */
+  @Test
+  void 사람_차례_행은_커서_페이지에서_중복_누락_없다() throws Exception {
+    for (int i = 0; i < 5; i++) {
+      humanTurn(issue("turn-" + i, me), "RUNNING", "confirm", me);
+    }
+    long w = issue("work", me);
+    assign(w, agent);
+    work(w, agent, "WORKING");
+
+    List<String> all = field(walk(2), "title");
+    assertThat(all).hasSize(6).doesNotHaveDuplicates();
+  }
+
+  /** 이슈에 활성 실행을 심고 지금 노드(node, type)에 담당 {@code assignee} 의 ACTIVE 방문을 둔다. */
+  private void humanTurn(long issueId, String runStatus, String node, long assignee) {
+    humanTurn(issueId, runStatus, node, assignee, "human_task");
+  }
+
+  private void humanTurn(
+      long issueId, String runStatus, String node, long assignee, String nodeType) {
+    humanTurn(issueId, runStatus, node, assignee, nodeType, null, null);
+  }
+
+  /** 노드 이름·returnTo 까지 지정한다(null 이면 모델 노드에 싣지 않음). */
+  private void humanTurn(
+      long issueId,
+      String runStatus,
+      String node,
+      long assignee,
+      String nodeType,
+      String name,
+      String returnTo) {
+    long wf =
+        dsl.insertInto(WORKFLOW)
+            .set(WORKFLOW.PROJECT_ID, projectId)
+            .set(WORKFLOW.NAME, "wf-" + UUID.randomUUID())
+            .set(WORKFLOW.DRAFT_YAML, "x")
+            .set(WORKFLOW.DRAFT_UPDATED_AT, OffsetDateTime.now())
+            .returning(WORKFLOW.ID)
+            .fetchOne()
+            .getId();
+    String model =
+        "{\"nodes\":[{\"key\":\""
+            + node
+            + "\",\"type\":\""
+            + nodeType
+            + "\""
+            + (name == null ? "" : ",\"name\":\"" + name + "\"")
+            + (returnTo == null ? "" : ",\"returnTo\":\"" + returnTo + "\"")
+            + "}]}";
+    long ver =
+        dsl.insertInto(WORKFLOW_VERSION)
+            .set(WORKFLOW_VERSION.WORKFLOW_ID, wf)
+            .set(WORKFLOW_VERSION.VERSION_NO, 1)
+            .set(WORKFLOW_VERSION.SOURCE_YAML, "x")
+            .set(WORKFLOW_VERSION.MODEL, org.jooq.JSONB.valueOf(model))
+            .returning(WORKFLOW_VERSION.ID)
+            .fetchOne()
+            .getId();
+    boolean ended = runStatus.equals("COMPLETED") || runStatus.equals("CANCELED");
+    long run =
+        dsl.insertInto(WORKFLOW_RUN)
+            .set(WORKFLOW_RUN.ISSUE_ID, issueId)
+            .set(WORKFLOW_RUN.WORKFLOW_VERSION_ID, ver)
+            .set(WORKFLOW_RUN.STATUS, runStatus)
+            .set(WORKFLOW_RUN.CURRENT_NODE, node)
+            .set(WORKFLOW_RUN.ENDED_AT, ended ? OffsetDateTime.now() : null)
+            .returning(WORKFLOW_RUN.ID)
+            .fetchOne()
+            .getId();
+    dsl.insertInto(NODE_RUN)
+        .set(NODE_RUN.RUN_ID, run)
+        .set(NODE_RUN.NODE_KEY, node)
+        .set(NODE_RUN.VISIT_NO, 1)
+        .set(NODE_RUN.STATUS, "ACTIVE")
+        .set(NODE_RUN.ASSIGNEE_IDS, new Long[] {assignee})
+        .execute();
   }
 
   // ---------------------------------------------------------------- 범위

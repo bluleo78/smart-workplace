@@ -78,7 +78,97 @@ public record IssueResponse(
     // WP-1239 가져올 때 받은 원본 시스템 키(예: Jira INFRA-123, issue.import_source_key) — 가져온 이슈를 원래 키로 찾게
     // 상세·목록에 싣는다.
     // 가져오지 않았거나 원본 키 없이 가져온 이슈는 null.
-    String sourceKey) {
+    String sourceKey,
+    // WP-2265 사람 차례 — 활성 워크플로우 실행의 지금 노드가 human_task 일 때(/me/ai-tasks 만 채운다). 없으면 JSON 에서 생략.
+    @JsonInclude(JsonInclude.Include.NON_NULL) WorkflowTurnView workflowTurn) {
+
+  /** 사람 차례(workflowTurn)를 채우지 않던 41-인자 호환 생성자 — 기존 from* 팩토리용(workflowTurn null). */
+  public IssueResponse(
+      Long id,
+      String projectKey,
+      int number,
+      String title,
+      String status,
+      Long statusId,
+      String statusName,
+      String statusColor,
+      String priority,
+      LocalDate dueDate,
+      LocalDate startDate,
+      Long milestoneId,
+      String milestoneName,
+      Long reporterId,
+      Instant createdAt,
+      Instant updatedAt,
+      Instant closedAt,
+      List<LabelSummary> labels,
+      int attachmentCount,
+      IssueTypeSummary type,
+      List<UserSummary> assignees,
+      ParentRef parent,
+      int childCount,
+      int childDoneCount,
+      List<IssueLinkSummary> blockedBy,
+      List<IssueLinkSummary> blocks,
+      boolean blocked,
+      List<IssueFieldEntry> customFields,
+      int version,
+      List<AgentWorkView> agentWork,
+      AiTaskGroup aiGroup,
+      AiTaskProject aiProject,
+      AiTaskProject projectGroup,
+      UserSummary reporter,
+      List<CycleSummary> cycles,
+      List<ComponentSummary> components,
+      List<VersionSummary> fixVersions,
+      List<VersionSummary> affectsVersions,
+      String epicColor,
+      IssueRecurrenceSummary recurrence,
+      String sourceKey) {
+    this(
+        id,
+        projectKey,
+        number,
+        title,
+        status,
+        statusId,
+        statusName,
+        statusColor,
+        priority,
+        dueDate,
+        startDate,
+        milestoneId,
+        milestoneName,
+        reporterId,
+        createdAt,
+        updatedAt,
+        closedAt,
+        labels,
+        attachmentCount,
+        type,
+        assignees,
+        parent,
+        childCount,
+        childDoneCount,
+        blockedBy,
+        blocks,
+        blocked,
+        customFields,
+        version,
+        agentWork,
+        aiGroup,
+        aiProject,
+        projectGroup,
+        reporter,
+        cycles,
+        components,
+        fixVersions,
+        affectsVersions,
+        epicColor,
+        recurrence,
+        sourceKey,
+        null);
+  }
 
   /** 원본 키가 없던 40-인자 호환 생성자 — 원본 키를 채우지 않는 기존 호출부용(sourceKey null). */
   public IssueResponse(
@@ -546,7 +636,55 @@ public record IssueResponse(
         newAffectsVersions,
         epicColor,
         recurrence,
-        sourceKey);
+        sourceKey,
+        workflowTurn);
+  }
+
+  /** 사람 차례를 채운 사본(WP-2265 — /me/ai-tasks 조립 단계). */
+  public IssueResponse withWorkflowTurn(WorkflowTurnView t) {
+    return new IssueResponse(
+        id,
+        projectKey,
+        number,
+        title,
+        status,
+        statusId,
+        statusName,
+        statusColor,
+        priority,
+        dueDate,
+        startDate,
+        milestoneId,
+        milestoneName,
+        reporterId,
+        createdAt,
+        updatedAt,
+        closedAt,
+        labels,
+        attachmentCount,
+        type,
+        assignees,
+        parent,
+        childCount,
+        childDoneCount,
+        blockedBy,
+        blocks,
+        blocked,
+        customFields,
+        version,
+        agentWork,
+        aiGroup,
+        aiProject,
+        projectGroup,
+        reporter,
+        cycles,
+        components,
+        fixVersions,
+        affectsVersions,
+        epicColor,
+        recurrence,
+        sourceKey,
+        t);
   }
 
   /** 반복 AI 작업 요약을 채운 사본(WP-989 — /me/ai-tasks 조립 단계). */
@@ -592,7 +730,8 @@ public record IssueResponse(
         affectsVersions,
         epicColor,
         r,
-        sourceKey);
+        sourceKey,
+        workflowTurn);
   }
 
   /**

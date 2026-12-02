@@ -178,6 +178,44 @@ public class WorkflowAgentWorkBridge {
         issueId, nodeAssigneeIds, asked ? AgentWorkState.INPUT_REQUIRED : AgentWorkState.COMPLETED);
   }
 
+  /**
+   * 실행이 끝났다(end 도달 COMPLETED·취소 CANCELED, WP-2273) — 그 실행의 질문으로 INPUT_REQUIRED 에 남은 AI 작업 행을 닫는다.
+   * 질문으로 떠난 AI 의 행은 {@link #onNodeLeft} 가 닫지 않고 「답변 필요」로 두는데, 실행이 답 없이 끝나면 그 행을 닫아 줄 길이 없어 목록에 영영
+   * 남는다 (조치 CANCEL 은 지금 노드 담당만 닫아 질문한 AI 가 사람 노드 뒤에 있으면 빠진다). 실행의 모든 방문 담당 중 AI 의 진행 중 행이
+   * INPUT_REQUIRED 일 때만 COMPLETED(끝에 도달)·CANCELED(취소)로 끝낸다 — WORKING 등 다른 상태의 행은 건드리지 않는다. 가정: 이슈당
+   * AI 별 진행 중 행은 하나라 실행을 거친 AI 의 INPUT_REQUIRED 는 이 실행의 질문으로 본다(실행 밖에서 같은 AI 가 따로 낸 질문 행도 실행이 끝나며
+   * 함께 닫힐 수 있다 — 실행이 끝난 이슈의 질문 대기를 남기지 않는 쪽을 택했다). 이슈 닫힘 경로는 곁에서 행을 먼저 닫으므로 진행 중 행이 없어 이중 처리되지 않는다.
+   * 실행 종료 이벤트의 동기 리스너로 모든 종료 경로(이동·자동 연쇄·시작 즉시 끝·취소)가 한곳을 지난다.
+   */
+  @EventListener
+  public void onRunEnded(WorkflowRunEnded e) {
+    boolean canceled = RunState.CANCELED.equals(e.status());
+    if (!canceled && !RunState.COMPLETED.equals(e.status())) {
+      return;
+    }
+    onRunEnded(e.issueId(), e.runId(), canceled);
+  }
+
+  /**
+   * {@link #onRunEnded(WorkflowRunEnded)} 의 본체 — 실행 id 의 방문 담당 AI 중 질문 대기(INPUT_REQUIRED) 행을 끝낸다.
+   */
+  public void onRunEnded(long issueId, long runId, boolean canceled) {
+    Set<Long> visitors = new LinkedHashSet<>();
+    for (NodeRunRow visit : runRepository.findNodeRuns(runId)) {
+      visitors.addAll(visit.assigneeIds());
+    }
+    if (visitors.isEmpty()) {
+      return;
+    }
+    String terminal = canceled ? AgentWorkState.CANCELED : AgentWorkState.COMPLETED;
+    for (AssigneeInfo agent : agentsOf(visitors)) {
+      agentWorkRepository
+          .findActive(issueId, agent.id())
+          .filter(row -> AgentWorkState.INPUT_REQUIRED.equals(row.state()))
+          .ifPresent(row -> agentWorkService.markState(issueId, row, terminal));
+    }
+  }
+
   /** 워크플로우 이동이 이슈 담당에서 뺀 사람 중 AI 의 반복만 거둔다 — 그 AI 의 작업은 {@link #onNodeLeft} 가 닫는다(설계 §5-1). */
   void retireRemovedAgents(long issueId, Collection<Long> removedIds) {
     if (removedIds == null || removedIds.isEmpty()) {

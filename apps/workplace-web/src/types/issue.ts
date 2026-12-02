@@ -208,6 +208,17 @@ export interface IssueResponse {
   projectGroup?: AiTaskProject | null;
   // AI 위임 작업(WP-989) — 개인 작업의 반복 요약. 반복이 없거나 이 목록 밖에서는 null·생략.
   recurrence?: IssueRecurrenceSummary | null;
+  // AI 위임 작업(WP-2265) — 활성 워크플로우 실행의 지금 노드가 사람 노드일 때의 「사람 차례」. 아니면 null·생략.
+  workflowTurn?: WorkflowTurnView | null;
+}
+
+/** 사람 차례(WP-2265) — 워크플로우 실행이 사람의 결과 선택을 기다리는 노드. asking 은 질문 대기(returnTo 가 있는 노드). */
+export interface WorkflowTurnView {
+  nodeKey: string;
+  nodeName: string;
+  assignees: UserSummary[];
+  enteredAt: string;
+  asking: boolean;
 }
 
 export interface IssueCommentResponse {
