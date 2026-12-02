@@ -263,6 +263,25 @@ class WorkflowHandoffApiTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName(
+      "관리자 조치로 같은 노드에 옮겨져 FAILED 가 아닌 상태로 닫힌(메모 없음) 앞 방문도 건너뛰어 handoff 가 원래 넘긴 의견이다(WP-2266 리뷰 후속)")
+  void handoff_afterMoveToSameNode_skipsClosedSameNodeVisit() {
+    long issue = startedAtWork("지시 사항");
+    reportBlocked(issue, "저장소 권한이 없습니다");
+    ok(
+        post(API + "/issues/" + issue + "/workflow/recover")
+            .content(json("action", "MOVE_TO", "toNode", "work", "expectedRevision", 2)),
+        pm);
+
+    JsonNode view = ok(get(API + "/issues/" + issue + "/workflow"), lead);
+    assertThat(view.get("currentNode").get("key").asString()).isEqualTo("work");
+    JsonNode h = view.get("currentNode").get("handoff");
+    assertThat(h.isNull()).isFalse();
+    assertThat(h.get("fromNodeKey").asString()).isEqualTo("plan");
+    assertThat(h.get("comment").asString()).isEqualTo("지시 사항");
+  }
+
+  @Test
   @DisplayName("다시 시도 메모(코멘트)를 남겼으면 FAILED 방문이 sender 라 그 메모가 handoff 에 실린다")
   void handoff_afterRetryWithMemo_usesFailedVisitComment() {
     long issue = startedAtWork("지시 사항");

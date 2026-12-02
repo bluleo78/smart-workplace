@@ -370,13 +370,20 @@ async function resolveQaUsers(
 /**
  * 글 한 덩이의 멘션 토큰 `<@id>` 를 `@이름(username)` 으로 푼다 — id 마다 getMember 로 한 번 찾고, 못 찾은 것은 「@(알 수 없는 사용자)」(resolveMentionTokens).
  * 토큰이 없으면 조회 없이 그대로 돌려준다. 조회 실패는 응답 전체를 실패시키지 않는다.
+ * known 은 서버가 같이 준 mentions(구성원으로 걸러진 것) — 거기 있는 id 는 getMember 를 부르지 않고, 빠진 id 만 조회한다(WP-2266 리뷰 후속).
  */
-async function resolveMentionsIn(text: string, client: Pick<MemberToolClient, 'getMember'>): Promise<string> {
+async function resolveMentionsIn(
+  text: string,
+  client: Pick<MemberToolClient, 'getMember'>,
+  known: { id: number; name?: string; username?: string }[] = [],
+): Promise<string> {
   const ids = [...new Set([...text.matchAll(MENTION_ID)].map((m) => Number(m[1])))];
   if (ids.length === 0) return text;
-  const mentions: { id: number; username: string; name?: string }[] = [];
+  // 서버가 구성원으로 걸러 실어 준 mentions(known)에 있는 id 는 다시 묻지 않는다 — 빠진 id 만 getMember 로 찾는다.
+  const mentions: { id: number; username?: string; name?: string }[] = [...known];
+  const knownIds = new Set(known.map((k) => k.id));
   await Promise.all(
-    ids.map(async (id) => {
+    ids.filter((id) => !knownIds.has(id)).map(async (id) => {
       try {
         const m = await client.getMember(id);
         if (m?.username) mentions.push({ id, ...userRef(m.username, m.name ?? undefined) });
@@ -395,7 +402,7 @@ async function viewJson(v: IssueWorkflowViewRow, client: Pick<MemberToolClient, 
   const view = toIssueWorkflowView(v);
   // handoff 의견 본문의 멘션 토큰 <@id> 도 숫자 id 가 새지 않게 이름으로 푼다(WP-2266).
   const currentNode = view.currentNode?.handoff
-    ? { ...view.currentNode, handoff: { ...view.currentNode.handoff, comment: await resolveMentionsIn(view.currentNode.handoff.comment, client) } }
+    ? { ...view.currentNode, handoff: { ...view.currentNode.handoff, comment: await resolveMentionsIn(view.currentNode.handoff.comment, client, v.currentNode?.handoff?.mentions) } }
     : view.currentNode;
   return JSON.stringify({ ...view, currentNode, context: await resolveQaUsers(v.context ?? {}, client) });
 }

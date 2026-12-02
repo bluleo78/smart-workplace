@@ -140,6 +140,34 @@ describe('get_issue_workflow', () => {
     expect(JSON.stringify(body.currentNode.handoff)).not.toContain('"id"');
   });
 
+  // WP-2266 리뷰 후속: 서버가 구성원으로 걸러 실어 준 handoff.mentions 에 있는 id 는 getMember 를 부르지 않고, 빠진 id 만 조회한다.
+  it('getIssueWorkflow_handoffMentions: 서버 mentions 로 푼 id 는 getMember 를 부르지 않고 빠진 id 만 조회한다', async () => {
+    const view = {
+      ...runningView,
+      currentNode: {
+        ...runningView.currentNode!,
+        handoff: {
+          fromNodeKey: 'plan',
+          fromNodeName: '계획',
+          by: lee,
+          at: '2026-11-22T02:00:00Z',
+          commentId: 901,
+          comment: '<@42> 님 먼저, <@43> 님도 부탁드려요.',
+          mentions: [{ id: 42, name: '김철수', kind: 'HUMAN' }],
+        },
+      },
+    } as unknown as IssueWorkflowViewRow;
+    const c = mockClient();
+    c.getIssueWorkflow.mockResolvedValue(view);
+    c.getMember.mockResolvedValue(member(43, 'park'));
+    const body = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7' }));
+    expect(body.currentNode.handoff.comment).toContain('@김철수');
+    expect(body.currentNode.handoff.comment).toContain('park');
+    expect(body.currentNode.handoff.comment).not.toMatch(/<@\d+>/);
+    expect(c.getMember).toHaveBeenCalledTimes(1);
+    expect(c.getMember).toHaveBeenCalledWith(43);
+  });
+
   it('getIssueWorkflow_handoffNull: handoff 가 없으면 null', async () => {
     const body = out(await tool(mockClient(), 'get_issue_workflow').handler({ issueKey: 'WP-7' }));
     expect(body.currentNode.handoff).toBeNull();

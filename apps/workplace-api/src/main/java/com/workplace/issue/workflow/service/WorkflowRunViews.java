@@ -375,11 +375,10 @@ class WorkflowRunViews {
       if (n != null && !NodeTypes.isTask(n)) {
         continue;
       }
-      // (d) 관리자 「다시 시도」로 FAILED 로 닫힌 같은 키의 앞 방문은 건너뛴다 — 재시도 방문이 이어받은 같은 노드 시도라 넘겨받은 의견이 아니다.
+      // (d) 결과(outcome) 없이 닫힌 같은 키의 앞 방문은 상태와 상관없이 건너뛴다 — 관리자 「다시 시도」(FAILED)·조치로 닫히거나 같은 노드로 옮겨진
+      // 방문은 이어받은 같은 노드 시도라 넘겨받은 의견이 아니다. 진짜 이동(결과 있음)은 sender 로 남는다.
       // 다만 「다시 시도」 메모(댓글)를 남겼으면 그 방문이 sender 다 — 메모가 「볼 것」에 보이게.
-      if (r.nodeKey().equals(current.nodeKey())
-          && RunState.NODE_FAILED.equals(r.status())
-          && r.commentId() == null) {
+      if (r.nodeKey().equals(current.nodeKey()) && r.outcome() == null && r.commentId() == null) {
         continue;
       }
       // (b) 지금 노드와 같은 키의 앞 방문 — 바로 뒤가 이 노드로 돌아온 질문 방문일 때(질문 왕복 전)만 건너뛴다.

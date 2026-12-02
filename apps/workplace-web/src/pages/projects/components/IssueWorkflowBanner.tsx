@@ -47,8 +47,8 @@ interface Props {
   onPostedBodyUsed?: () => void
   /** 내가 넘긴 뒤 배너가 더는 보이지 않게 됐을 때 한 번 불린다(WP-2055) — 부모가 초점을 둘 곳을 정한다. */
   onLeave?: () => void
-  /** 「볼 것」 상자의 질문 줄·「챗에서 보기」를 그리지 않는다 — 질문 첫 줄과 「챗에서 답하기」가 이미 있는 맥락(내 차례 패널)에서 같은 내용이 두 번 보이지 않게. */
-  hideChatLink?: boolean
+  /** 「볼 것」 상자의 질문 줄과 「챗에서 보기」 링크를 둘 다 그리지 않는다(앞사람 의견은 그대로) — 질문 첫 줄과 「챗에서 답하기」가 이미 있는 맥락(내 차례 패널)에서 같은 내용이 두 번 보이지 않게. */
+  hideQuestionAndChatLink?: boolean
 }
 
 /**
@@ -104,7 +104,7 @@ function announceText(outcome: WorkflowOutcomeView | undefined, noCandidate: boo
   return `${head} 아래에서 ${fields}${comment}을 적고 넘기기를 누르세요.`
 }
 
-export function IssueWorkflowBanner({ issueId, projectKey, meId, issueNumber, posted, onPostedBodyUsed, onLeave, hideChatLink }: Props) {
+export function IssueWorkflowBanner({ issueId, projectKey, meId, issueNumber, posted, onPostedBodyUsed, onLeave, hideQuestionAndChatLink }: Props) {
   const view = useIssueWorkflow(issueId)
   const run = view.data
   const cur = run?.currentNode
@@ -170,7 +170,7 @@ export function IssueWorkflowBanner({ issueId, projectKey, meId, issueNumber, po
       issueId={issueId}
       projectKey={projectKey}
       issueNumber={issueNumber}
-      hideChatLink={hideChatLink}
+      hideQuestionAndChatLink={hideQuestionAndChatLink}
       posted={posted}
       onPostedBodyUsed={onPostedBodyUsed}
       onMoving={() => {
@@ -221,7 +221,7 @@ function BannerBody({
   issueId,
   projectKey,
   issueNumber,
-  hideChatLink,
+  hideQuestionAndChatLink,
   posted,
   onPostedBodyUsed,
   onMoving,
@@ -346,10 +346,10 @@ function BannerBody({
       <WorkflowHandoffBox
         key={visitKey}
         handoff={cur.handoff}
-        question={hideChatLink ? null : q}
+        question={hideQuestionAndChatLink ? null : q}
         questionMentions={cur.questionMentions}
         commentTo={cur.handoff && issueNumber != null ? issueCommentPath(projectKey, issueNumber, cur.handoff.commentId) : undefined}
-        chatTo={issueNumber != null && !hideChatLink ? issueChatPath(projectKey, issueNumber) : undefined}
+        chatTo={issueNumber != null && !hideQuestionAndChatLink ? issueChatPath(projectKey, issueNumber) : undefined}
       />
       {/* 노드(방문)가 바뀌면 key 로 새로 마운트해 접힘 상태를 처음(접힘)으로 되돌린다(WP-2158 리뷰 후속). */}
       {cur.instructions && <Instructions key={visitKey} text={cur.instructions} />}
