@@ -2,7 +2,7 @@
 import { keepPreviousData, type Query, type QueryClient, skipToken, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
 import { client } from '@/api/client'
-import { isNotFoundError } from '@/lib/api-error'
+import { apiErrorStatus, isPermanentClientStatus } from '@/lib/api-error'
 import {
   type MyWorkflowTurnList,
   runDetailPollMs,
@@ -54,6 +54,14 @@ export function invalidateRunListAndCounts(queryClient: QueryClient, workflowId:
 }
 
 /**
+ * 실행 상세의 주기 재조회를 멈출 실패인가 — 다시 물어도 같은 답인 4xx(없어짐 404·로그인 상실 401·권한 없음 403 등, 408·429 제외).
+ * 쿼리 재시도·토큰 갱신이 쓰는 같은 규칙(isPermanentClientStatus)을 따른다.
+ */
+function isPollStopError(error: unknown): boolean {
+  return isPermanentClientStatus(apiErrorStatus(error))
+}
+
+/**
  * 실행 한 건의 상세 — 고른 실행이 없으면 묻지 않는다.
  * poll 이면 진행 중인 실행을 열어 둔 동안 포커스·30초 주기로 다시 읽는다 — 다른 곳(AI·다른 사용자)이 진행시켜도 낡지 않게(WP-2286).
  * 끝난 실행·없어진 실행(404)은 멈추고, 백그라운드 탭은 쉰다. 시작 정보만 쓰는 곳(이슈 워크플로우 카드)은 poll 을 넘기지 않는다 —
@@ -70,9 +78,10 @@ export function useWorkflowRun(runId: number | null, { poll = false }: { poll?: 
     ...(poll
       ? {
           staleTime: 0,
-          // 실패 뒤에도 state.data 는 마지막 성공(진행 중) 값이라, 없어진 실행(404)은 따로 멈춘다 — 30초마다 404 를 두드리지 않게.
-          refetchInterval: (q: Query<WorkflowRunDetail>) => (isNotFoundError(q.state.error) ? false : runDetailPollMs(q.state.data)),
-          refetchOnWindowFocus: (q: Query<WorkflowRunDetail>) => !isNotFoundError(q.state.error) && runDetailPollMs(q.state.data) !== false,
+          // 실패 뒤에도 state.data 는 마지막 성공(진행 중) 값이라, 없어진 실행(404)·권한을 잃은 실행(401·403) 같은 4xx 는 따로 멈춘다
+          // — 다시 물어도 같은 답이라 30초마다 두드리지 않게(WP-2286 리뷰 후속).
+          refetchInterval: (q: Query<WorkflowRunDetail>) => (isPollStopError(q.state.error) ? false : runDetailPollMs(q.state.data)),
+          refetchOnWindowFocus: (q: Query<WorkflowRunDetail>) => !isPollStopError(q.state.error) && runDetailPollMs(q.state.data) !== false,
           refetchIntervalInBackground: false,
         }
       : {}),

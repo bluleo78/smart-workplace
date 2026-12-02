@@ -6,12 +6,14 @@ import { useQueryClient } from '@tanstack/react-query'
 import { MoreHorizontal } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { toast } from 'sonner'
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { invalidateRunListAndCounts, useWorkflowRun } from '@/hooks/queries/useWorkflowRuns'
 import { focusRow } from '@/hooks/useListFocusRescue'
+import { useResetOnChange } from '@/hooks/useResetOnChange'
 import { issueChatPath } from '@/lib/agentWork'
 import { isNotFoundError } from '@/lib/api-error'
 import { issuePath } from '@/lib/appUrl'
@@ -19,12 +21,12 @@ import { formatDateTimeMinute } from '@/lib/formatters'
 import { canReassignStatus, isAskWaitingState, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT, UNRESPONSIVE_LABEL, useIssueWorkflow } from '@/lib/workflow'
 import {
   isRunActive,
+  liveNodeKey,
   mentionTokensAsNames,
   nodeDurationsMs,
   pendingQuestion,
   questionFirstLine,
   type ReassignRow,
-  runDetailTickMs,
   runTimelineRows,
   runUserNames,
   unresponsiveMessage,
@@ -91,18 +93,16 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   const detail = query.data
   // 그래프 원문 — 실행이 걸린 버전의 원문. 다른 워크플로우의 실행이면 이 정의의 버전을 묻지 않는다(null 이면 요청 없음).
   const version = useWorkflowVersion(workflowId, detail && detail.run.workflowId === workflowId ? detail.run.versionNo : null)
-  // 지금 노드에 머문 시간이 멈추지 않게 now 를 보이는 단위만큼 갱신한다 — 1시간 미만은 초가 보이므로 1초, 그 이상은 1분(WP-2286).
-  const [now, setNow] = useState(() => new Date())
-  const durations = useMemo(() => (detail ? nodeDurationsMs(detail, now) : undefined), [detail, now])
-  // 주기는 지금 노드의 머문 시간으로 정한다(runDetailTickMs). effect 는 주기 숫자(number|null)에만 기대 주기가 바뀔 때만 타이머를 다시 건다.
-  const tickMs = runDetailTickMs(detail, durations)
-  useEffect(() => {
-    if (tickMs === null) return
-    const t = setInterval(() => setNow(new Date()), tickMs)
-    return () => clearInterval(t)
-  }, [tickMs])
+  // 노드별 머문 시간은 상세를 처음 받은 시각(dataUpdatedAt)으로 잰다 — 상세 객체가 바뀔 때만 새로 잰다(WP-2286).
+  // 바뀐 것 없는 재조회는 구조 공유로 같은 detail 이라 시각을 그대로 둔다 — 30초마다 캔버스를 다시 칠하지 않게(리뷰 후속).
+  // 지금 노드의 늘어나는 경과는 캔버스의 그 글자가 이 시각부터 스스로 센다(liveNode) — 1초마다 캔버스 전체를 다시 칠하지 않게.
+  const [measuredAt] = useResetOnChange(detail, query.dataUpdatedAt)
+  const durations = useMemo(() => (detail ? nodeDurationsMs(detail, new Date(measuredAt)) : undefined), [detail, measuredAt])
   // 캔버스에 넘길 실행 — 칠하기 계산이 이 객체를 의존성으로 쓰므로 상세·소요 시간이 바뀔 때만 새로 만든다.
-  const canvasRun = useMemo<CanvasRun | undefined>(() => (detail && durations ? { detail, durations } : undefined), [detail, durations])
+  const canvasRun = useMemo<CanvasRun | undefined>(
+    () => (detail && durations ? { detail, durations, at: measuredAt, liveNode: liveNodeKey(detail) } : undefined),
+    [detail, durations, measuredAt],
+  )
   const rows = useMemo(() => (detail ? runTimelineRows(detail) : []), [detail])
   // 이동 기록에 섞는 「담당 AI 반응 없음」 줄(WP-2246) — 방문 줄과 같은 시간 역순으로 끼운다(이벤트는 그 방문에 들어간 뒤라 방문 줄 위에 온다).
   const logItems = useMemo(() => {
@@ -119,6 +119,26 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   // 되돌릴 수 없는 단계 경고 대상 — 실행 상세 응답엔 없어 이슈 workflow 응답에서 읽는다(조치할 수 있는 멈춘 실행에서만 묻는다, WP-2246).
   const guardIssueId = detail && detail.run.status === 'SUSPENDED' && canRecover ? detail.run.issueId : undefined
   const guardView = useIssueWorkflow(guardIssueId)
+  // 30초 재조회로 실행이 다른 곳에서 진행되면(조치·담당 바꾸기를 더 할 수 없거나 revision 이 바뀜) 열린 창의 고정 revision 을 지운다
+  // — 그대로 두면 창이 사라졌다가 나중에 조건이 다시 맞을 때 옛 revision 으로 저절로 열린다(WP-2286 리뷰 후속).
+  const runRevision = detail?.run.revision
+  // 조치 — 멈춘 실행에서 조치 권한이 있을 때만. 담당 바꾸기 — 관리자만, 진행 중 실행의 지금 노드가 역할을 가질 때만(이슈가 닫혔으면 서버가 409 로 알린다).
+  const canAct = detail != null && detail.run.status === 'SUSPENDED' && canRecover
+  const canReassign = detail != null && canManage && canReassignStatus(detail.run.status)
+    && detail.model.nodes.find((n) => n.key === detail.run.currentNode)?.roleKey != null
+  useEffect(() => {
+    // 실행이 움직였나(열 때 고정한 revision 이 지금과 다름) — 움직였거나 더는 할 수 없으면 창을 닫는다
+    const openMoved = openRevision !== null && openRevision !== runRevision
+    const reassignMoved = reassignRevision !== null && reassignRevision !== runRevision
+    const staleOpen = openRevision !== null && (!canAct || openMoved)
+    const staleReassign = reassignRevision !== null && (!canReassign || reassignMoved)
+    if (!staleOpen && !staleReassign) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 바깥(서버 재조회)에서 바뀐 실행에 맞춰 열린 창을 닫는 동기화다
+    if (staleOpen) setOpenRevision(null)
+    if (staleReassign) setReassignRevision(null)
+    // 실행이 움직였을 때(revision 바뀜)만 알린다 — 보는 사람의 권한만 바뀐 것은 실행이 진행된 게 아니라 조용히 닫는다(리뷰 후속).
+    if (openMoved || reassignMoved) toast.info('실행이 다른 곳에서 진행돼 창을 닫았습니다')
+  }, [openRevision, reassignRevision, runRevision, canAct, canReassign])
 
   // 오류 화면은 보여 줄 상세가 없거나 실행이 없어졌을(404) 때만 — 이미 보이는 상세는 30초 배경 재조회 한 번이 실패해도
   // 그대로 둔다(열린 조치 창·입력을 잃지 않게, WP-2286).
@@ -157,9 +177,6 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
     `${formatDateTimeMinute(run.startedAt)}${run.startedBy ? ` ${run.startedBy.name} 시작` : ''}`,
   ].filter(Boolean).join(' · ')
   // 메뉴는 modal={false} — 메뉴에서 조치 창(Dialog)을 열 때 body 에 pointer-events:none·낡은 포커스 트랩이 남지 않게 한다.
-  const canAct = run.status === 'SUSPENDED' && canRecover
-  // 담당 바꾸기 — 관리자만, 진행 중 실행의 지금 노드가 역할을 가질 때만(이슈가 닫혔으면 서버가 409 로 알린다).
-  const canReassign = canManage && canReassignStatus(run.status) && node?.roleKey != null
 
   return (
     <>
