@@ -267,6 +267,11 @@ const RULES: Record<string, Rule> = {
           // 이름 바꾸기(WP-2271) — 즐겨찾기·최근 목록 행에 실린 스페이스 이름도 새로 받는다(둘 다 작은 내 목록이라 멤버 변경 때 함께 받아도 싸다).
           { queryKey: wikiKeys.starred() },
           { queryKey: wikiKeys.recent() },
+          // WP-2271 리뷰 후속: 공유 중 목록·백링크도 스페이스 이름을 싣는다 — 다른 멤버 화면에서도 옛 이름이 남지 않게.
+          { queryKey: wikiKeys.sharedPages(p.spaceId) },
+          { queryKey: wikiKeys.myShares() },
+          { queryKey: wikiKeys.allShares() },
+          { queryKey: ['wiki', 'backlinks'] },
         ]
       : []),
   ],

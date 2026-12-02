@@ -210,8 +210,13 @@ export function useRenameSpace() {
     mutationFn: ({ spaceId, name }: { spaceId: number; name: string }) => wikiApi.renameSpace(spaceId, name),
     // 스페이스 이름이 실려 오는 목록만 다시 받는다 — 스페이스 목록과 즐겨찾기·최근 행. 열린 페이지 본문·트리는 이름과 무관해 건드리지 않는다
     // (다른 멤버 화면은 실시간 wiki-space 갱신이 같은 키를 무효화한다 — resourceInvalidation).
-    onSuccess: () =>
+    // WP-2271 리뷰 후속: 공유 중 목록(sharedPages·myShares·allShares)과 백링크도 spaceName 을 싣고 있어 함께 무효화한다 — 안 하면 옛 이름이 남는다.
+    onSuccess: (_, { spaceId }) =>
       Promise.all([
+        qc.invalidateQueries({ queryKey: wikiKeys.sharedPages(spaceId) }),
+        qc.invalidateQueries({ queryKey: wikiKeys.myShares() }),
+        qc.invalidateQueries({ queryKey: wikiKeys.allShares() }),
+        qc.invalidateQueries({ queryKey: ['wiki', 'backlinks'] }),
         qc.invalidateQueries({ queryKey: wikiKeys.spaces() }),
         qc.invalidateQueries({ queryKey: wikiKeys.starred() }),
         qc.invalidateQueries({ queryKey: wikiKeys.recent() }),

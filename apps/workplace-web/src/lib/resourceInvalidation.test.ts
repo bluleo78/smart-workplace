@@ -418,6 +418,11 @@ describe('규칙 키 값 고정', () => {
       { queryKey: ['wiki', 'tree', 2] },
       { queryKey: ['wiki', 'starred'] },
       { queryKey: ['wiki', 'recent'] },
+      // WP-2271 리뷰 후속: 스페이스 이름을 싣는 공유 중 목록·백링크
+      { queryKey: ['wiki', 'sharedPages', 2] },
+      { queryKey: ['wiki', 'myShares'] },
+      { queryKey: ['wiki', 'allShares'] },
+      { queryKey: ['wiki', 'backlinks'] },
     ]);
     // 삭제(WP-580)는 목록만 — 지운 스페이스의 트리·멤버를 다시 받지 않는다.
     expect(keys({ resource: 'wiki-space', op: 'deleted', spaceId: 2 })).toEqual([{ queryKey: ['wiki', 'spaces'] }]);
