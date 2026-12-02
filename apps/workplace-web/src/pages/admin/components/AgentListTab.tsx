@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { DIFFICULTY_LABEL } from '@/lib/agentDifficulty';
 import { formatDateOnly } from '@/lib/formatters';
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea';
 
@@ -17,6 +18,7 @@ import { useAgentRuntimeSummaries } from '../../../hooks/queries/useAgentRuntime
 import { useAgents } from '../../../hooks/queries/useAgents';
 import { useWorkspaceAssistant } from '../../../hooks/queries/useAssistant';
 import { clickableRowProps } from '../../../lib/clickableRowProps';
+import { cn } from '../../../lib/utils';
 import type { AgentResponse } from '../../../types/agent';
 import type { AgentAccountResponse } from '../../../types/agentAccount';
 import { AgentAccountCell, AgentRunLocationCell, AgentRunModeCell, AgentRunStateCell, AgentRuntimeMetaBadge } from './AgentRuntimeCell';
@@ -148,6 +150,19 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
                       </span>
                       <div className="min-w-0">
                         <span className="font-medium break-words whitespace-normal md:whitespace-nowrap">{a.name}</span>
+                        {/* 맡을 수 있는 난이도(WP-2245) — 상·중·하 한 글자. 기본값(도구가 정함)이면 흐리게, 관리자가 정했으면 진하게. */}
+                        {a.maxDifficulty && (
+                          <span
+                            className={cn(
+                              'ml-2 align-middle text-xs',
+                              a.maxDifficultySource === 'SET' ? 'font-medium text-foreground' : 'text-muted-foreground',
+                            )}
+                            title="맡을 수 있는 난이도"
+                            data-testid={`agent-difficulty-${a.username}`}
+                          >
+                            {DIFFICULTY_LABEL[a.maxDifficulty]}
+                          </span>
+                        )}
                         {/* 사용 중지된 AI(삭제 때 기록이 남아 정지된 경우 포함, WP-705) — 상세의 「사용」으로 다시 쓸 수 있다. */}
                         {!a.isActive && (
                           <Badge variant="secondary" className="ml-2 align-middle" data-testid={`agent-inactive-${a.id}`}>

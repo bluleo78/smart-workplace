@@ -258,6 +258,20 @@ public class UserRecord extends UpdatableRecordImpl<UserRecord> {
         return (String) get(16);
     }
 
+    /**
+     * Setter for <code>public.user.agent_max_difficulty</code>.
+     */
+    public void setAgentMaxDifficulty(String value) {
+        set(17, value);
+    }
+
+    /**
+     * Getter for <code>public.user.agent_max_difficulty</code>.
+     */
+    public String getAgentMaxDifficulty() {
+        return (String) get(17);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -281,7 +295,7 @@ public class UserRecord extends UpdatableRecordImpl<UserRecord> {
     /**
      * Create a detached, initialised UserRecord
      */
-    public UserRecord(Long id, String username, String email, String password, String name, Boolean isActive, LocalDateTime createdAt, LocalDateTime updatedAt, String kind, Long personalAssistantAgentId, String title, String agentRuntime, Boolean aiSuggestionsEnabled, Boolean aiMemoryEnabled, String description, String instructions, String avatarHash) {
+    public UserRecord(Long id, String username, String email, String password, String name, Boolean isActive, LocalDateTime createdAt, LocalDateTime updatedAt, String kind, Long personalAssistantAgentId, String title, String agentRuntime, Boolean aiSuggestionsEnabled, Boolean aiMemoryEnabled, String description, String instructions, String avatarHash, String agentMaxDifficulty) {
         super(User.USER);
 
         setId(id);
@@ -301,6 +315,7 @@ public class UserRecord extends UpdatableRecordImpl<UserRecord> {
         setDescription(description);
         setInstructions(instructions);
         setAvatarHash(avatarHash);
+        setAgentMaxDifficulty(agentMaxDifficulty);
         resetTouchedOnNotNull();
     }
 }

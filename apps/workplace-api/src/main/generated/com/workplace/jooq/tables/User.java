@@ -274,6 +274,11 @@ public class User extends TableImpl<UserRecord> {
      */
     public final TableField<UserRecord, String> AVATAR_HASH = createField(DSL.name("avatar_hash"), SQLDataType.VARCHAR(64), this, "");
 
+    /**
+     * The column <code>public.user.agent_max_difficulty</code>.
+     */
+    public final TableField<UserRecord, String> AGENT_MAX_DIFFICULTY = createField(DSL.name("agent_max_difficulty"), SQLDataType.VARCHAR(8), this, "");
+
     private User(Name alias, Table<UserRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -2414,6 +2419,7 @@ public class User extends TableImpl<UserRecord> {
         return Arrays.asList(
             Internal.createCheck(this, DSL.name("chk_user_agent_runtime"), "(((agent_runtime)::text = ANY ((ARRAY['INTERNAL'::character varying, 'EXTERNAL'::character varying])::text[])))", true),
             Internal.createCheck(this, DSL.name("chk_user_email_not_blank"), "(((email IS NULL) OR ((email)::text ~ '[^ \\t\\n\\r\\f\\v]'::text)))", true),
+            Internal.createCheck(this, DSL.name("user_agent_max_difficulty_check"), "(((agent_max_difficulty)::text = ANY ((ARRAY['HIGH'::character varying, 'MID'::character varying, 'LOW'::character varying])::text[])))", true),
             Internal.createCheck(this, DSL.name("user_kind_check"), "(((kind)::text = ANY ((ARRAY['HUMAN'::character varying, 'AGENT'::character varying])::text[])))", true)
         );
     }

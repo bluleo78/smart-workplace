@@ -22,6 +22,9 @@ export interface MemberRow {
   instructions?: string | null;
   /** AI 의 동시 진행 자리(WP-1205) — 쓰는 자리·상한·자리를 쥔 이슈 키. 지시와 같이 AI 본인 단건 조회에만 실린다. */
   slots?: { used: number; limit: number; issues: string[] };
+  /** AI 가 맡을 수 있는 이슈 난이도 HIGH|MID|LOW 와 출처 SET|DEFAULT(WP-2245) — 서버가 AI 행에만 싣고 사람 행에는 없다. toMemberView 가 rest 로 그대로 통과시킨다. */
+  maxDifficulty?: 'HIGH' | 'MID' | 'LOW';
+  maxDifficultySource?: 'SET' | 'DEFAULT';
   [key: string]: unknown;
 }
 

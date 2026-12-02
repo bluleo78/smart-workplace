@@ -9,6 +9,9 @@ import com.workplace.auth.repository.WorkspaceAssistantRepository;
 import com.workplace.auth.service.AssistantResolver;
 import com.workplace.auth.service.AuthService;
 import com.workplace.auth.service.LoginAttemptService;
+import com.workplace.global.ai.AgentDifficulty;
+import com.workplace.global.ai.AgentToolLookup;
+import com.workplace.global.ai.ResolvedDifficulty;
 import com.workplace.global.dto.PageResponse;
 import com.workplace.global.security.AuthDetails;
 import com.workplace.global.tenant.TenantContext;
@@ -87,6 +90,9 @@ public class UserService {
   private final AvatarService avatarService;
   // WP-1707: 이 릴리스의 플러그인 버전 — AI 목록·상세 응답에 실어 웹이 「업데이트 필요」를 판정한다.
   private final AgentRuntimeProperties agentRuntimeProperties;
+
+  /** AI 실행 도구 조회(WP-2245) — 난이도 도구 기본값용. */
+  private final AgentToolLookup agentToolLookup;
 
   /** kind 미지정 호출부(설정 > 사용자 관리 등 기존 호출) — HUMAN 만 노출하는 기존 동작 유지. */
   @Transactional(readOnly = true)
@@ -197,8 +203,9 @@ public class UserService {
    */
   @Transactional(readOnly = true)
   public List<com.workplace.user.dto.AgentResponse> listAgents(boolean includePersonal) {
-    return userRepository.findAgents(
-        requireTenant(), includePersonal, agentRuntimeProperties.pluginVersion());
+    return withDifficulties(
+        userRepository.findAgents(
+            requireTenant(), includePersonal, agentRuntimeProperties.pluginVersion()));
   }
 
   /** AGENT 한 명 — 관리 상세 화면용(WP-1281). 개인 비서·사용 중지 AI 도 열린다. 이 워크스페이스의 AI 가 아니면 404. */
@@ -206,7 +213,31 @@ public class UserService {
   public com.workplace.user.dto.AgentResponse getAgent(long userId) {
     return userRepository
         .findAgent(requireTenant(), userId, agentRuntimeProperties.pluginVersion())
+        .map(a -> withDifficulties(List.of(a)).getFirst())
         .orElseThrow(() -> UserNotFoundException.ofId(userId));
+  }
+
+  /**
+   * 관리 목록 행에 맡을 수 있는 난이도(WP-2245)를 붙인다 — 저장 값과 도구 기본값을 합친다. 도구는 목록의 AI 들을 모아 한 번에 읽는다(행마다 읽지 않게).
+   */
+  private List<com.workplace.user.dto.AgentResponse> withDifficulties(
+      List<com.workplace.user.dto.AgentResponse> rows) {
+    if (rows.isEmpty()) return rows;
+    Map<Long, String> tools =
+        agentToolLookup.toolsOf(
+            rows.stream().map(com.workplace.user.dto.AgentResponse::id).toList());
+    return rows.stream()
+        .map(a -> withResolved(a, ResolvedDifficulty.resolve(a.maxDifficulty(), tools.get(a.id()))))
+        .toList();
+  }
+
+  /** 저장 값을 담은 행에 적용 난이도(값·출처·기본값·도구)를 채운다(WP-2245). */
+  private static com.workplace.user.dto.AgentResponse withResolved(
+      com.workplace.user.dto.AgentResponse a, ResolvedDifficulty d) {
+    return a.withMaxDifficulty(d.value())
+        .withMaxDifficultySource(d.source())
+        .withDefaultMaxDifficulty(d.defaultValue())
+        .withDifficultyTool(d.tool());
   }
 
   /** 감사 로그용 username 조회 — caller 사용자가 없는 테스트 환경에서는 "system" 으로 대체. */
@@ -228,6 +259,18 @@ public class UserService {
   /** 관리자 변경의 선택 글 칸(설명·지시) — 빠지면(null) 이전 값, 공백뿐이면 지움(null), 그 밖엔 앞뒤 공백을 뗀 값. */
   private static String keepOrReplace(String previous, String requested) {
     return requested == null ? previous : Texts.blankToNull(requested.strip());
+  }
+
+  /**
+   * 관리자 변경의 난이도 칸(WP-2245) — null 이면 이전 값 유지, 빈 문자열이면 지움(null), 정확히 대문자 HIGH|MID|LOW 면 그 값. 그
+   * 밖(소문자·공백뿐인 값 포함)은 저장하지 않고 400(IllegalArgumentException).
+   */
+  private static String resolveMaxDifficulty(String previous, String requested) {
+    if (requested == null) return previous;
+    if (requested.isEmpty()) return null;
+    return AgentDifficulty.parse(requested)
+        .map(AgentDifficulty::name)
+        .orElseThrow(() -> new IllegalArgumentException("맡을 수 있는 난이도는 HIGH·MID·LOW 중 하나여야 합니다"));
   }
 
   /**
@@ -477,9 +520,12 @@ public class UserService {
     UserRepository.AgentTexts old = userRepository.findAgentTexts(userId);
     String description = keepOrReplace(old.description(), req.description());
     String instructions = keepOrReplace(old.instructions(), req.instructions());
+    // 맡을 수 있는 난이도(WP-2245): 빠지면 그대로, 빈 문자열이면 지움(기본으로), 대문자 HIGH|MID|LOW 만 저장 — 그 밖은 400.
+    String maxDifficulty = resolveMaxDifficulty(old.maxDifficulty(), req.maxDifficulty());
     // 표시 이름은 만들 때와 같은 사람 이름 규칙(WP-671).
     String name = PersonNames.normalize(req.name());
-    userRepository.renameAgentIdentity(userId, username, name, description, instructions);
+    userRepository.renameAgentIdentity(
+        userId, username, name, description, instructions, maxDifficulty);
     // 감사 로그 — AGENT_RENAMED (이전/이후 username·name 메타).
     // 설명 문구엔 실제로 바뀐 필드만 반영한다 — username 이 그대로인 채 name 만 바뀌면
     // "username → 동일 username" 만 찍혀 변경이 없었던 것처럼 보이는 오해를 방지(#796).
@@ -497,6 +543,8 @@ public class UserService {
     }
     recordTextChange(changes, meta, "설명", "Description", old.description(), description);
     recordTextChange(changes, meta, "지시", "Instructions", old.instructions(), instructions);
+    recordTextChange(
+        changes, meta, "맡을 수 있는 난이도", "MaxDifficulty", old.maxDifficulty(), maxDifficulty);
     auditUserAction(
         callerId,
         resolveUsername(callerId),

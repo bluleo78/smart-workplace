@@ -1,6 +1,7 @@
 // AGENT 유저 + API 키 ADMIN 엔드포인트 — 권한 `user:manage` 필요.
 // baseURL `/api/v1` 가 client 에 포함되어 있어 경로는 상대로 작성.
 
+import type { AgentDifficulty } from '../lib/agentDifficulty';
 import type { AgentResponse, AgentRuntime } from '../types/agent';
 import type { AgentApiKey, AgentApiKeyIssueResponse } from '../types/agentKey';
 import type { UserResponse } from '../types/auth';
@@ -38,10 +39,10 @@ export async function createAgent(body: {
 }
 
 // AGENT 이름/식별자/설명(역할)/지시 변경 — username·name·description(WP-455)·instructions(WP-1077).
-// description·instructions 는 빈 문자열이면 지우고 빼면 그대로 둔다. 개인 비서는 백엔드에서 403 거부.
+// description·instructions 는 빈 문자열이면 지우고 빼면 그대로 둔다. maxDifficulty(WP-2245)도 같다 — "" = 기본으로, HIGH|MID|LOW = 저장. 개인 비서는 백엔드에서 403 거부.
 export async function renameAgent(
   userId: number,
-  body: { username: string; name: string; description: string; instructions?: string },
+  body: { username: string; name: string; description: string; instructions?: string; maxDifficulty?: AgentDifficulty | '' },
 ): Promise<void> {
   await client.put<void>(`/admin/agents/${userId}`, body);
 }

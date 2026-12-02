@@ -3,6 +3,8 @@ package com.workplace.issue.service;
 import com.workplace.global.ai.AgentRuntimeSummaries;
 import com.workplace.global.ai.AgentRuntimeSummary;
 import com.workplace.global.ai.AgentSlotLimits;
+import com.workplace.global.ai.AgentToolLookup;
+import com.workplace.global.ai.ResolvedDifficulty;
 import com.workplace.global.realtime.AgentConnectionRepository;
 import com.workplace.global.realtime.AgentConnectionRepository.LastSeen;
 import com.workplace.global.tenant.TenantContext;
@@ -158,6 +160,10 @@ public class AgentAvailabilityService {
       reason = AgentAvailabilityResponse.REASON_SLOTS_FULL;
     }
 
+    // 도구는 AgentToolLookup 과 같은 한 규칙(managed → 템플릿, 아니면 최근 보고 도구). 난이도 기본값도 이 도구로 정한다(WP-2245).
+    String resolvedTool = AgentToolLookup.toolOf(setting, tool);
+    ResolvedDifficulty difficulty = ResolvedDifficulty.resolve(a.maxDifficulty(), resolvedTool);
+
     return new Agent(
         a.username(),
         a.name(),
@@ -167,9 +173,11 @@ public class AgentAvailabilityService {
         runtime,
         new Slots(used, slotLimit),
         activeWorkCount,
-        runtime.managed() ? setting.templateName() : tool,
+        resolvedTool,
         runtime.managed() ? setting.model() : null,
         reason == null,
-        reason);
+        reason,
+        difficulty.value(),
+        difficulty.source());
   }
 }

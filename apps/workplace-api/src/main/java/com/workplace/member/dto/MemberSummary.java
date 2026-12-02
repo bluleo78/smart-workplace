@@ -1,7 +1,9 @@
 package com.workplace.member.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.workplace.global.ai.AgentDifficulty;
 import com.workplace.global.ai.AgentSlotCounter.AgentSlots;
+import com.workplace.global.ai.DifficultySource;
 import lombok.With;
 
 /**
@@ -22,6 +24,9 @@ import lombok.With;
  *     목록·남의 조회에는 빠진다(null 이면 JSON 에서 키째 뺀다).
  * @param slots AI 의 동시 진행 자리(WP-1205, {@code AgentSlotCounter}) — instructions 와 같이 AI 본인 단건 조회에만
  *     싣는다.
+ * @param maxDifficulty AI 가 맡을 수 있는 난이도(WP-2245) — 저장 값, 없으면 도구 기본값. 사람은 null(JSON 에서 키째 뺀다). 저장소는
+ *     저장 값만 넣고, 도구를 아는 서비스가 적용 값으로 바꾼다.
+ * @param maxDifficultySource 저장 값이면 SET, 기본값이면 DEFAULT — 사람은 null(키째 뺀다).
  */
 public record MemberSummary(
     long userId,
@@ -38,4 +43,7 @@ public record MemberSummary(
     String department,
     @JsonInclude(JsonInclude.Include.NON_NULL) String instructions,
     // 자리는 저장소가 모르므로 서비스가 withSlots 로 붙인다.
-    @With @JsonInclude(JsonInclude.Include.NON_NULL) AgentSlots slots) {}
+    @With @JsonInclude(JsonInclude.Include.NON_NULL) AgentSlots slots,
+    // 난이도 두 칸은 도구를 아는 서비스가 withMaxDifficulty·withMaxDifficultySource 로 정한다(저장소는 저장 값만 안다).
+    @With @JsonInclude(JsonInclude.Include.NON_NULL) AgentDifficulty maxDifficulty,
+    @With @JsonInclude(JsonInclude.Include.NON_NULL) DifficultySource maxDifficultySource) {}

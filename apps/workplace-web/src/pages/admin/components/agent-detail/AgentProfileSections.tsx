@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { settingsFieldClass, SettingsSection } from '@/components/layout/SettingsSection';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/overlay/select';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,6 +27,13 @@ import { AvatarEditor } from '@/components/users/AvatarEditor';
 import { AvatarPicture } from '@/components/users/AvatarPicture';
 import { useAvatarUrl } from '@/hooks/avatar-map-context';
 import { useAfterAvatarChange } from '@/hooks/queries/useAvatars';
+import {
+  type AgentDifficulty,
+  defaultDifficultyLabel,
+  DIFFICULTY_HINT,
+  DIFFICULTY_LABEL,
+  DIFFICULTY_OPTIONS,
+} from '@/lib/agentDifficulty';
 
 import { deleteAgentAvatar, uploadAgentAvatar } from '../../../../api/agents';
 import { rolesApi } from '../../../../api/roles';
@@ -165,6 +173,9 @@ export function AgentRolesSection({ agent }: { agent: AgentResponse }) {
   );
 }
 
+/** 난이도 고르기 값 — DEFAULT=도구 기본값(저장 값 없음). */
+type DifficultyChoice = 'DEFAULT' | AgentDifficulty;
+
 /**
  * 맡은 일과 지시 — 맡은 일(설명, WP-455)은 다른 AI 가 일을 맡길 상대를 고를 때 읽고, 지시(WP-1077)는 이 AI 가 이슈를 맡을 때마다 따른다.
  * 지시는 실행 방식(기본·외부·작업 공간)과 상관없이 따르므로 칸을 늘 열어 둔다(WP-1368 — 예전엔 기본 방식에서 막았다). 개인 비서만 주인이 정해 막는다.
@@ -175,10 +186,14 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
   const savedInstructions = agent.instructions ?? '';
   const [description, setDescription] = useState(savedDescription);
   const [instructions, setInstructions] = useState(savedInstructions);
+  // 맡을 수 있는 난이도(WP-2245) — 고르기 값은 DEFAULT(도구 기본)|HIGH|MID|LOW. 저장된 값은 출처가 SET 일 때만 등급, 아니면 DEFAULT.
+  const savedDifficulty: DifficultyChoice = agent.maxDifficultySource === 'SET' && agent.maxDifficulty ? agent.maxDifficulty : 'DEFAULT';
+  const [difficulty, setDifficulty] = useState<DifficultyChoice>(savedDifficulty);
   const personal = agent.type === 'PERSONAL';
-  // 맡은 일이나 지시 중 하나라도 저장된 값과 다르면 저장할 수 있다(지시는 실행 방식과 상관없이 따른다, WP-1368).
+  // 맡은 일이나 지시·난이도 중 하나라도 저장된 값과 다르면 저장할 수 있다(지시는 실행 방식과 상관없이 따른다, WP-1368).
   const instructionsChanged = instructions.trim() !== savedInstructions;
-  const dirty = description.trim() !== savedDescription || instructionsChanged;
+  const difficultyChanged = difficulty !== savedDifficulty;
+  const dirty = description.trim() !== savedDescription || instructionsChanged || difficultyChanged;
 
   return (
     <SettingsSection
@@ -225,6 +240,26 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
           </span>
         </div>
       </div>
+      {/* 옛 서버 응답에는 난이도 칸이 없어 있을 때만 그린다. */}
+      {agent.defaultMaxDifficulty && (
+        <div className="space-y-1.5">
+          <Label htmlFor="agent-difficulty-select">맡을 수 있는 난이도</Label>
+          <Select value={difficulty} disabled={personal} onValueChange={(v) => setDifficulty(v as DifficultyChoice)}>
+            <SelectTrigger id="agent-difficulty-select" data-testid="agent-difficulty-select" className={settingsFieldClass}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="DEFAULT">{defaultDifficultyLabel(agent.defaultMaxDifficulty, agent.difficultyTool)}</SelectItem>
+              {DIFFICULTY_OPTIONS.map((level) => (
+                <SelectItem key={level} value={level}>
+                  {DIFFICULTY_LABEL[level]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">{DIFFICULTY_HINT}</p>
+        </div>
+      )}
       {!personal && (
         <Button
           disabled={!dirty || rename.isPending}
@@ -239,6 +274,8 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
               // 지시는 저장된 값과 달라졌을 때만 보낸다 — 빈 문자열이면 서버가 지우고, 빼면 서버가 저장된 값을 그대로 둔다.
               // WP-1368: 맡은 일만 고쳤는데 화면을 연 뒤 다른 곳(다른 관리자·주인)에서 바뀐 지시를 옛 값으로 덮어쓰지 않게 한다.
               ...(instructionsChanged ? { instructions: instructions.trim() } : {}),
+              // 난이도도 바뀌었을 때만 보낸다 — 「기본」은 빈 문자열(서버가 지워 도구 기본으로), 빼면 서버가 그대로 둔다.
+              ...(difficultyChanged ? { maxDifficulty: difficulty === 'DEFAULT' ? '' : difficulty } : {}),
             })
           }
         >

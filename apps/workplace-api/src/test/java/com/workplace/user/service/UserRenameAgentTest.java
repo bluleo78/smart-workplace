@@ -64,7 +64,7 @@ class UserRenameAgentTest extends IntegrationTestBase {
             callerId, new CreateAgentRequest("r-bot", "R Bot", "r-bot@example.com"));
 
     userService.renameAgent(
-        callerId, agent.id(), new RenameAgentRequest("r-bot2", "R Bot 2", null, null));
+        callerId, agent.id(), new RenameAgentRequest("r-bot2", "R Bot 2", null, null, null));
 
     var row =
         dsl.select(USER.USERNAME, USER.NAME, USER.EMAIL)
@@ -85,7 +85,7 @@ class UserRenameAgentTest extends IntegrationTestBase {
             callerId, new CreateAgentRequest("keep-id", "Old Name", "keep-id@example.com"));
 
     userService.renameAgent(
-        callerId, agent.id(), new RenameAgentRequest("keep-id", "New Name", null, null));
+        callerId, agent.id(), new RenameAgentRequest("keep-id", "New Name", null, null, null));
 
     String name =
         dsl.select(USER.NAME).from(USER).where(USER.ID.eq(agent.id())).fetchOne(USER.NAME);
@@ -111,7 +111,7 @@ class UserRenameAgentTest extends IntegrationTestBase {
                 userService.renameAgent(
                     callerId,
                     personalAgentId,
-                    new RenameAgentRequest("hacked", "Hacked", null, null)))
+                    new RenameAgentRequest("hacked", "Hacked", null, null, null)))
         .isInstanceOf(PersonalAssistantRenameForbiddenException.class);
   }
 
@@ -127,7 +127,7 @@ class UserRenameAgentTest extends IntegrationTestBase {
                 userService.renameAgent(
                     callerId,
                     agent.id(),
-                    new RenameAgentRequest("__assistant_u999", "Sneaky", null, null)))
+                    new RenameAgentRequest("__assistant_u999", "Sneaky", null, null, null)))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
@@ -143,7 +143,9 @@ class UserRenameAgentTest extends IntegrationTestBase {
     assertThatThrownBy(
             () ->
                 userService.renameAgent(
-                    callerId, agent2.id(), new RenameAgentRequest("taken", "Free2", null, null)))
+                    callerId,
+                    agent2.id(),
+                    new RenameAgentRequest("taken", "Free2", null, null, null)))
         .isInstanceOf(UsernameAlreadyExistsException.class);
   }
 
@@ -158,7 +160,7 @@ class UserRenameAgentTest extends IntegrationTestBase {
             callerId, new CreateAgentRequest("code-bot", "코드리뷰어", "code-bot@example.com"));
 
     userService.renameAgent(
-        callerId, agent.id(), new RenameAgentRequest("code-bot", "코드리뷰어2", null, null));
+        callerId, agent.id(), new RenameAgentRequest("code-bot", "코드리뷰어2", null, null, null));
 
     List<AuditLogResponse> logs =
         auditLogService.findByResource("AGENT_RENAMED", "user", String.valueOf(agent.id()));
@@ -177,7 +179,7 @@ class UserRenameAgentTest extends IntegrationTestBase {
             callerId, new CreateAgentRequest("old-id", "Same Name", "old-id@example.com"));
 
     userService.renameAgent(
-        callerId, agent.id(), new RenameAgentRequest("new-id", "Same Name", null, null));
+        callerId, agent.id(), new RenameAgentRequest("new-id", "Same Name", null, null, null));
 
     List<AuditLogResponse> logs =
         auditLogService.findByResource("AGENT_RENAMED", "user", String.valueOf(agent.id()));
@@ -195,7 +197,7 @@ class UserRenameAgentTest extends IntegrationTestBase {
             callerId, new CreateAgentRequest("both-old", "Old Name", "both-old@example.com"));
 
     userService.renameAgent(
-        callerId, agent.id(), new RenameAgentRequest("both-new", "New Name", null, null));
+        callerId, agent.id(), new RenameAgentRequest("both-new", "New Name", null, null, null));
 
     List<AuditLogResponse> logs =
         auditLogService.findByResource("AGENT_RENAMED", "user", String.valueOf(agent.id()));
@@ -213,9 +215,9 @@ class UserRenameAgentTest extends IntegrationTestBase {
             callerId, new CreateAgentRequest("desc-bot", "리뷰봇", "desc-bot@example.com"));
 
     userService.renameAgent(
-        callerId, agent.id(), new RenameAgentRequest("desc-bot", "리뷰봇", "코드 리뷰를 맡습니다", null));
+        callerId, agent.id(), new RenameAgentRequest("desc-bot", "리뷰봇", "코드 리뷰를 맡습니다", null, null));
     userService.renameAgent(
-        callerId, agent.id(), new RenameAgentRequest("desc-bot", "리뷰봇", "코드 리뷰를 맡습니다", null));
+        callerId, agent.id(), new RenameAgentRequest("desc-bot", "리뷰봇", "코드 리뷰를 맡습니다", null, null));
 
     List<AuditLogResponse> logs =
         auditLogService.findByResource("AGENT_RENAMED", "user", String.valueOf(agent.id()));
@@ -237,9 +239,11 @@ class UserRenameAgentTest extends IntegrationTestBase {
             callerId, new CreateAgentRequest("plan-bot", "기획봇", "plan-bot@example.com"));
 
     userService.renameAgent(
-        callerId, agent.id(), new RenameAgentRequest("plan-bot", "기획봇", null, "다른 서비스를 참고한다"));
+        callerId,
+        agent.id(),
+        new RenameAgentRequest("plan-bot", "기획봇", null, "다른 서비스를 참고한다", null));
     userService.renameAgent(
-        callerId, agent.id(), new RenameAgentRequest("plan-bot", "기획봇", null, null));
+        callerId, agent.id(), new RenameAgentRequest("plan-bot", "기획봇", null, null, null));
 
     List<AuditLogResponse> logs =
         auditLogService.findByResource("AGENT_RENAMED", "user", String.valueOf(agent.id()));
@@ -258,7 +262,7 @@ class UserRenameAgentTest extends IntegrationTestBase {
     assertThatThrownBy(
             () ->
                 userService.renameAgent(
-                    callerId, 99_999_999L, new RenameAgentRequest("x", "X", null, null)))
+                    callerId, 99_999_999L, new RenameAgentRequest("x", "X", null, null, null)))
         .isInstanceOf(UserNotFoundException.class);
   }
 
@@ -270,7 +274,7 @@ class UserRenameAgentTest extends IntegrationTestBase {
                 userService.renameAgent(
                     callerId,
                     callerId,
-                    new RenameAgentRequest("human-new", "Human New", null, null)))
+                    new RenameAgentRequest("human-new", "Human New", null, null, null)))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
@@ -286,11 +290,13 @@ class UserRenameAgentTest extends IntegrationTestBase {
     assertThatThrownBy(
             () ->
                 userService.renameAgent(
-                    callerId, agent.id(), new RenameAgentRequest("CASE-TAKEN", "Free", null, null)))
+                    callerId,
+                    agent.id(),
+                    new RenameAgentRequest("CASE-TAKEN", "Free", null, null, null)))
         .isInstanceOf(UsernameAlreadyExistsException.class);
 
     userService.renameAgent(
-        callerId, agent.id(), new RenameAgentRequest(" Case-Free ", "Free", null, null));
+        callerId, agent.id(), new RenameAgentRequest(" Case-Free ", "Free", null, null, null));
     assertThat(
             dsl.select(USER.USERNAME)
                 .from(USER)
@@ -308,7 +314,9 @@ class UserRenameAgentTest extends IntegrationTestBase {
     assertThatThrownBy(
             () ->
                 userService.renameAgent(
-                    callerId, agent.id(), new RenameAgentRequest("a <b>", "Chars", null, null)))
+                    callerId,
+                    agent.id(),
+                    new RenameAgentRequest("a <b>", "Chars", null, null, null)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("아이디에는 글자·숫자와 . _ @ + - 만 쓸 수 있습니다");
   }
