@@ -100,12 +100,13 @@ public class WikiSpaceService {
     if (TenantContext.get() == null) {
       throw new WikiForbiddenException("워크스페이스를 고른 뒤에 노트 공간 이름을 바꿀 수 있습니다");
     }
-    // 소유자 판정은 직접 멤버 행을 잠가 읽는다(FOR SHARE) — 판정과 이름 쓰기 사이에 같은 사람이 강등·제거되면 그 커밋을 기다린 뒤 다시 판정해,
-    // 막 강등된 사람이 이름을 바꾸는 틈을 막는다.
-    perms.requireRoleLocked(spaceId, callerId, "OWNER");
-    // 공간 행을 FOR UPDATE 로 잠근다(삭제·프로젝트 연결과 같은 잠금) — 종류 판정과 이름 쓰기 사이에 공간이 지워지거나 프로젝트에 이어지는 틈을 막고,
-    // 같은 공간의 동시 이름 바꾸기도 차례를 세운다.
+    // WP-2271 리뷰 후속: 잠금 순서를 삭제·프로젝트 연결과 같게 한다 — 공간 행(FOR UPDATE) 먼저, 멤버 행(FOR SHARE) 나중.
+    // 멤버 행을 먼저 잠그면 공동 소유자가 동시에 이름 바꾸기·삭제할 때 서로 반대 순서로 잡아 교착(한쪽 500)이 난다.
+    perms.requireRole(spaceId, callerId, "OWNER");
     spaces.lockForDelete(spaceId);
+    // 소유자 판정을 잠가 다시 한다(FOR SHARE) — 판정과 이름 쓰기 사이에 같은 사람이 강등·제거되면 그 커밋을 기다린 뒤 다시 판정해,
+    // 막 강등된 사람이 이름을 바꾸는 틈을 막는다. 공간 행 잠금 아래라 순서가 안전하다.
+    perms.requireRoleLocked(spaceId, callerId, "OWNER");
     var typeAndLink =
         spaces
             .findTypeAndLinkForShare(spaceId)
