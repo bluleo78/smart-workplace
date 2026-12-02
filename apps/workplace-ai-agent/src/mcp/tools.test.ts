@@ -791,7 +791,8 @@ describe('프로필 구성', () => {
       const regular = find(buildTools(c, AGENT_ID, 'recurring'), 'add_comment');
       // 같은 핸들러(래핑 없음)라 실행 경로가 정기 회차와 같다.
       expect(find(tools, 'add_comment').description).toBe(regular.description);
-      expect(find(tools, 'send_mail').description).toContain('테스트 실행');
+      expect(find(tools, 'send_mail').description).toContain('「지금 실행」에서는');
+      expect(find(tools, 'send_mail').description).not.toContain('테스트 실행');
       expect(b.onProposal).not.toHaveBeenCalled();
     });
 

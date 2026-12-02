@@ -38,7 +38,7 @@ describe('aiRunKindLabel 이벤트 종류', () => {
   it.each([
     ['ISSUE_AGENT_RUN', '이슈 AI 실행'],
     ['RECURRING_RUN', '반복 작업 실행'],
-    ['RECURRING_TEST_RUN', '반복 작업 테스트 실행'],
+    ['RECURRING_TEST_RUN', '반복 작업 지금 실행'],
     ['ISSUE_CHAT_REPLY', '이슈 챗 AI 답'],
     ['MESSAGING_REPLY', '채팅 AI 답'],
   ])('%s -> %s', (code, label) => {

@@ -169,17 +169,19 @@ public class IssueRecurrenceService {
 
   // ─── 「지금 실행」(테스트 실행, WP-1313) ───
 
-  /** 테스트 실행·그 이어 처리 결과 글의 머리 — 정기 회차 결과와 구별되게 이슈 챗에 표시한다. */
-  static final String TEST_LABEL = "**[테스트 실행]** ";
+  /** 「지금 실행」·그 이어 처리 결과 글의 머리 — 정기 회차 결과와 구별되게 이슈 챗에 표시한다. */
+  static final String TEST_LABEL = "**[지금 실행]** ";
 
-  /** 실패한 테스트 실행 글의 머리 — 연속 실패로 세지 않는다. */
-  static final String TEST_FAILED_PREFIX = "테스트 실행을 하지 못했습니다: ";
+  /** 실패한 「지금 실행」 글의 머리 — 연속 실패로 세지 않는다. */
+  static final String TEST_FAILED_PREFIX = "지금 실행을 하지 못했습니다: ";
 
-  /** 결과를 결과 대기 시간({@link IssueRecurrenceProperties#pendingTimeout}) 안에 받지 못한 테스트 실행을 비울 때 남기는 글. */
-  static final String TEST_LOST = "테스트 실행 결과를 받지 못했습니다";
+  /**
+   * 결과를 결과 대기 시간({@link IssueRecurrenceProperties#pendingTimeout}) 안에 받지 못한 「지금 실행」을 비울 때 남기는 글.
+   */
+  static final String TEST_LOST = "지금 실행 결과를 받지 못했습니다";
 
-  /** 테스트 실행 결과 글이 비었을 때 대신 남기는 글. */
-  static final String EMPTY_TEST_RESULT = "(테스트 실행 결과가 비어 있습니다)";
+  /** 「지금 실행」 결과 글이 비었을 때 대신 남기는 글. */
+  static final String EMPTY_TEST_RESULT = "(지금 실행 결과가 비어 있습니다)";
 
   static final String NO_RECURRENCE = "실행 일정이 없습니다 — 먼저 실행 일정을 저장하세요";
   static final String RUN_IN_FLIGHT = "이미 실행 중입니다 — 결과가 채팅에 남은 뒤 다시 실행하세요";
@@ -388,7 +390,7 @@ public class IssueRecurrenceService {
     // 가른다.
     String runId = issue.id() + "-t" + now.toEpochMilli();
     repository.markTestDispatched(issue.id(), runId, now, callerId);
-    log.info("[recurrence] 지금 실행(테스트) 보냄 issueId={} runId={}", issue.id(), runId);
+    log.info("[recurrence] 지금 실행 보냄 issueId={} runId={}", issue.id(), runId);
     publisher.publishEvent(
         runEvent(
             userRepository,
@@ -462,7 +464,7 @@ public class IssueRecurrenceService {
       try {
         perRow.executeWithoutResult(status -> sweepTestRun(row));
       } catch (RuntimeException e) {
-        log.warn("[recurrence] 테스트 실행 결과 대기 초과 정리 실패 — 이 행만 건너뛴다. issueId={}", row.issueId(), e);
+        log.warn("[recurrence] 지금 실행 결과 대기 초과 정리 실패 — 이 행만 건너뛴다. issueId={}", row.issueId(), e);
       }
     }
     // WP-1315: 끝난 「한 번만」 예약의 질문이 답 기한(7일)을 넘겼다 — 질문을 비우고 답을 기다리던 작업 기록을 끝낸다. 정기 반복의 질문은 다음 회차가
@@ -541,11 +543,11 @@ public class IssueRecurrenceService {
   }
 
   /**
-   * 결과를 오래 못 받은 테스트 실행 하나(WP-1313) — 대기를 비우고 「테스트 실행 결과를 받지 못했습니다」를 남긴다. 연속 실패 수·다음 회차·AI 작업 기록은
-   * 그대로다. 묘비면 글 없이 비우기만 한다(기다리는 다른 실행이 없으면 행을 지운다).
+   * 결과를 오래 못 받은 테스트 실행 하나(WP-1313) — 대기를 비우고 「지금 실행 결과를 받지 못했습니다」({@link #TEST_LOST})를 남긴다. 연속 실패
+   * 수·다음 회차·AI 작업 기록은 그대로다. 묘비면 글 없이 비우기만 한다(기다리는 다른 실행이 없으면 행을 지운다).
    */
   private void sweepTestRun(IssueRecurrenceRow row) {
-    log.info("[recurrence] 테스트 실행 결과 대기 시간 초과 issueId={} runId={}", row.issueId(), row.testRunId());
+    log.info("[recurrence] 지금 실행 결과 대기 시간 초과 issueId={} runId={}", row.issueId(), row.testRunId());
     if (row.deleted()) {
       finishTombstone(row, RunKind.TEST, null);
       return;
@@ -987,7 +989,7 @@ public class IssueRecurrenceService {
   /** 결과를 기다리는 실행의 이름 — 미룸 로그에 어느 실행 때문인지 남긴다(정기 회차가 먼저, 다음 테스트 실행, 이어 처리 순). */
   private static String inFlightRunLabel(IssueRecurrenceRow row) {
     if (row.pendingRunId() != null) return "지난 회차";
-    if (row.testRunId() != null) return "테스트 실행";
+    if (row.testRunId() != null) return "지금 실행";
     return "이어 처리";
   }
 

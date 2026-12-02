@@ -207,12 +207,12 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
     expect(within(dialog).getByTestId('create-ai-handoff-summary')).toHaveTextContent('내 AI 비서 · 한 번만')
   })
 
-  test('한 번만이면 지금 실행이 테스트 실행 한 번 + 정한 시각 한 번이라는 안내를 보인다', async () => {
+  test('한 번만이면 지금 실행이 지금 실행 한 번 + 정한 시각 한 번이라는 안내를 보인다', async () => {
     const { user, dialog } = await openCreate()
     await user.click(within(dialog).getByTestId('create-ai-handoff-toggle'))
     const panel = await within(dialog).findByTestId('create-ai-handoff-panel')
     expect(within(panel).getByTestId('create-ai-handoff-once-hint')).toHaveTextContent(
-      '만들고 지금 실행하면 지금 테스트 실행을 한 번 하고, 정한 시각에 한 번 더 실행합니다.',
+      '만들고 지금 실행하면 지금 한 번 실행하고, 정한 시각에 한 번 더 실행합니다.',
     )
     await user.click(within(panel).getByRole('button', { name: '매일' }))
     expect(within(panel).queryByTestId('create-ai-handoff-once-hint')).toBeNull()

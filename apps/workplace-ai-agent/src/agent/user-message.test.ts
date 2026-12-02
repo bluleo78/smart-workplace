@@ -431,6 +431,16 @@ describe('TEST_GATED_DESC', () => {
     expect(TEST_GATED_DESC.split(', ')).toHaveLength(RECURRING_TEST_GATED_TOOLS.size);
   });
 
+  it('지금 실행 지시문은 「지금 실행」 문구만 쓰고 「테스트」·「시험」을 말하지 않는다(WP-2290)', () => {
+    const msg = buildRecurringRunMessage(
+      { ...common, ownerUserId: 7, runId: '42-t1', runAt: '2026-09-22T10:00:00+09:00', recurrence: { rrule: 'FREQ=DAILY', time: '09:00' }, issueBody: '매주 보고 메일' },
+      { test: true },
+    );
+    expect(msg).toContain('사람이 「지금 실행」으로 미리 돌려 보는 실행');
+    expect(msg).not.toContain('테스트');
+    expect(msg).not.toContain('시험');
+  });
+
   it('테스트 실행 지시문에 목록이 그대로 실린다', () => {
     const msg = buildRecurringRunMessage(
       {
@@ -607,7 +617,7 @@ describe('TEST_GATED_DESC', () => {
         { test: true },
       );
       expect(m).toContain('issue.recurring_test_run · 이어 처리');
-      expect(m).toContain('테스트 실행)의 이어 처리');
+      expect(m).toContain('「지금 실행」의 이어 처리');
       expect(m).toContain(SEC_HUMAN);
       expect(m).toContain('- [새 글] [2026-11-04 10:00 KST] (맡긴 사람) 홍: 네');
       expect(m).toContain(RULE1);

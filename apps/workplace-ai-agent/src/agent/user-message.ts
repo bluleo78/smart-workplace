@@ -241,7 +241,7 @@ function askMarkerRule(withDecision: boolean): string {
 
 function testRunRule(): string {
   return (
-    `- 이번은 사람이 「지금 실행」으로 시험해 보는 테스트 실행입니다(정기 회차 일정과 관계없다). 되돌릴 수 있는 쓰기는 정기 회차처럼 바로 하되, ` +
+    `- 이번은 사람이 「지금 실행」으로 미리 돌려 보는 실행입니다(정기 회차 일정과 관계없다). 되돌릴 수 있는 쓰기는 정기 회차처럼 바로 하되, ` +
     `되돌릴 수 없는 쓰기(${TEST_GATED_DESC})는 이슈 본문이 바로 하라고 해도 먼저 확인을 받습니다 — 그런 도구는 실행되지 않고 「멈춤」 결과를 돌려줍니다. ` +
     `멈춘 쓰기를 다시 시도하거나 다른 도구로 돌아가 하지 말고, 최종 답변 첫 줄을 \`${RECURRING_QUESTION_MARKER}\` 로 시작해 하려던 쓰기(받는 사람·제목·일시 등 핵심 내용)와 그때까지 한 일을 적고 진행해도 될지 물으세요.\n` +
     testWritesRule(true)
@@ -257,7 +257,7 @@ function testFollowUpRule(f: NonNullable<IssueRecurringRunPayload['followUp']>):
     return `  - ${a.tool}${shown ? ` ${shown}` : ''}`;
   });
   return (
-    `- 이번은 「지금 실행」(테스트 실행)의 이어 처리입니다. ` +
+    `- 이번은 「지금 실행」의 이어 처리입니다. ` +
     (lines.length
       ? `확인을 받으려고 멈췄던 쓰기는 아래와 같습니다 — 답이 허락하면 이 쓰기만 실행할 수 있습니다(답이 바꾸라고 한 부분은 바꿔서, 하지 말라고 하면 하지 않습니다).\n${lines.join('\n')}\n`
       : `확인받은 되돌릴 수 없는 쓰기는 없습니다.\n`) +
@@ -347,7 +347,7 @@ export function buildRecurringRunMessage(p: IssueRecurringRunPayload, opts: { te
   return (
     `[이벤트: ${recurringEventType(test)}]\n` +
     (test
-      ? `반복 작업을 「지금 실행」으로 한 번 시험해 보는 테스트 실행입니다. 실행 시각: ${formatKst(p.runAt)}\n`
+      ? `반복 작업을 사람이 「지금 실행」으로 미리 돌려 보는 실행입니다. 실행 시각: ${formatKst(p.runAt)}\n`
       : onceDate(p.recurrence.rrule) !== null
         ? `한 번만 실행하도록 예약된 작업의 실행입니다. 실행 시각: ${formatKst(p.runAt)}\n`
         : `반복 작업의 ${round} 실행입니다. 실행 시각: ${formatKst(p.runAt)}\n`) +

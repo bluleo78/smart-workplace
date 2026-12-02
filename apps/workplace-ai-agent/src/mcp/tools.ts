@@ -438,7 +438,7 @@ export const RECURRING_TEST_GATED_TOOLS: ReadonlySet<string> = new Set([
 
 /** WP-1313: 테스트 실행이 되돌릴 수 없는 쓰기를 멈췄을 때 도구 결과로 돌려주는 안내 — 모델이 다시 시도하지 않고 질문 표지로 묻게 한다. */
 export const RECURRING_TEST_PAUSED_MESSAGE =
-  '실행하지 않았습니다(멈춤). 이번은 「지금 실행」 테스트 실행이라 되돌릴 수 없는 쓰기는 사람의 확인을 받은 뒤에만 합니다. ' +
+  '실행하지 않았습니다(멈춤). 이번은 「지금 실행」이라 되돌릴 수 없는 쓰기는 사람의 확인을 받은 뒤에만 합니다. ' +
   `이 쓰기를 다시 시도하지 말고, 최종 답변 첫 줄을 ${RECURRING_QUESTION_MARKER} 로 시작해 하려던 쓰기(받는 사람·제목·일시 등 핵심 내용)를 적고 진행해도 될지 물으세요.`;
 
 /**
@@ -1636,7 +1636,7 @@ export function gateRecurringTestTools(
     if (!RECURRING_TEST_GATED_TOOLS.has(t.name)) return t;
     return {
       ...t,
-      description: `${t.description} (「지금 실행」 테스트 실행에서는 사람이 확인한 쓰기만 실행되고, 그 밖에는 실행하지 않고 멈춥니다.)`,
+      description: `${t.description} (「지금 실행」에서는 사람이 확인한 쓰기만 실행되고, 그 밖에는 실행하지 않고 멈춥니다.)`,
       handler: async (args: unknown) => {
         const left = remaining.get(t.name) ?? 0;
         if (left > 0) {
