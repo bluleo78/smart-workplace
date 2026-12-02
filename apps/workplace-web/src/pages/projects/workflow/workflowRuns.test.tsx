@@ -152,6 +152,24 @@ it('runsListRetry_refetchesCountsToo', async () => {
   await waitFor(() => expect(countCalls).toBeGreaterThan(before))
 })
 
+// WP-2238: 실행 목록도 열어 둔 동안 30초 주기로 다시 읽어, 머리 「진행 중 N」과 함께 낡지 않는다.
+it('runsList_pollsEvery30Seconds', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    let calls = 0
+    setup(undefined, { counts: { counts: {}, byStatus } })
+    server.use(http.get(base + '/workflows/42/runs', () => {
+      calls += 1
+      return HttpResponse.json({ items: [item(calls === 1 ? 1 : 7)], nextCursor: null })
+    }))
+    expect(await screen.findByText('제목 1')).toBeVisible()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(await screen.findByText('제목 7')).toBeVisible()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('tabsWithoutCountsWhenCountsFail', async () => {
   setup(undefined, { countsFail: true })
   expect(await screen.findByText('제목 1')).toBeVisible()
