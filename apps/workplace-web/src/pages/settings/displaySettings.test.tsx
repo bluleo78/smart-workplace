@@ -96,6 +96,52 @@ describe('본문 글자 크기 카드', () => {
     )
   })
 
+  test('연속으로 고르다 앞 저장이 실패해도 뒤 저장이 끝나기 전까지 뒤에 고른 값(아주 크게)이 남는다', async () => {
+    // 리뷰 후속(WP-2269): 앞 저장의 실패 되돌림이 뒤 저장의 낙관 값을 덮어 라디오·본문이 튀지 않아야 한다.
+    const { user, puts } = openPage({
+      reply: async (body) => {
+        if (body.bodyFontSize === 'LARGE') {
+          await delay(30)
+          return HttpResponse.json({ message: 'x' }, { status: 500 })
+        }
+        await delay(300)
+        return HttpResponse.json(body)
+      },
+    })
+    await screen.findByRole('radiogroup', { name: '본문 글자 크기' })
+    await user.click(radio('크게'))
+    await user.click(radio('아주 크게'))
+    // 앞 저장(크게)이 실패해 뒤 저장(아주 크게)이 보내진 그 순간에도 뒤에 고른 값이 그대로여야 한다.
+    await waitFor(() => expect(puts).toHaveLength(2))
+    expect(radio('아주 크게')).toBeChecked()
+    expect(radio('보통')).not.toBeChecked()
+    // 뒤 저장이 성공했으니 앞 실패 토스트는 띄우지 않는다(결과는 마지막 저장이 정한다).
+    await waitFor(() => expect(radio('아주 크게')).toBeChecked())
+    await delay(350)
+    expect(screen.queryByText('글자 크기를 저장하지 못했어요')).not.toBeInTheDocument()
+  })
+
+  test('연속 저장이 모두 실패하고 다시 받기도 실패하면 저장된 적 있는 값(보통)으로 돌아온다', async () => {
+    // 리뷰 후속(WP-2269): 뒤 저장의 고르기 전 값은 앞 저장의 낙관 값(크게)이라 그것으로 되돌리면 저장 안 된 값이 남는다.
+    const { user, puts, gets, queryClient } = openPage({
+      refetchFails: true,
+      reply: async () => {
+        await delay(30)
+        return HttpResponse.json({ message: 'x' }, { status: 500 })
+      },
+    })
+    await screen.findByRole('radiogroup', { name: '본문 글자 크기' })
+    await user.click(radio('크게'))
+    await user.click(radio('아주 크게'))
+    await waitFor(() => expect(puts).toHaveLength(2))
+    expect(await screen.findByText('글자 크기를 저장하지 못했어요')).toBeInTheDocument()
+    await waitFor(() => expect(gets()).toBe(2))
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    expect(radio('보통')).toBeChecked()
+    expect(radio('크게')).not.toBeChecked()
+    expect(radio('아주 크게')).not.toBeChecked()
+  })
+
   test('저장에 실패하면 다시 받은 서버 값(보통)으로 돌아오고 오류 토스트', async () => {
     const { user, puts } = openPage({
       refetched: { bodyFontSize: 'MEDIUM' },

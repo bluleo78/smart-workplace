@@ -37,3 +37,15 @@ test('설정 조회가 실패해도 기본 크기로 그린다', async () => {
   await waitFor(() => expect(container.querySelectorAll('iframe')).toHaveLength(1))
   expect(container.querySelector('iframe')!.getAttribute('srcdoc')).not.toContain('data-body-font-size')
 })
+
+test('설정 조회가 실패해 다시 시도하는 중이면 기다리지 않고 기본 크기로 그린다', async () => {
+  // 리뷰 후속(WP-2269): 5xx 재시도 동안 빈 aria-busy 상자로 남지 않아야 한다 — 첫 실패 뒤 바로 그린다.
+  const { container } = renderScreen(<MailHtmlFrame html="<p>본문</p>" title="메일 본문" />, {
+    queryRetry: 3,
+    handlers: [http.get(URL, () => new HttpResponse(null, { status: 500 }))],
+  })
+  // 재시도 간격(1초·2초·4초)보다 짧게 기다린다 — 재시도가 끝날 때까지 기다리면 실패한다.
+  await waitFor(() => expect(container.querySelectorAll('iframe')).toHaveLength(1), { timeout: 800 })
+  expect(container.querySelector('iframe')!.getAttribute('srcdoc')).not.toContain('data-body-font-size')
+  expect(screen.queryByTestId('mail-html-frame-pending')).toBeNull()
+})
