@@ -11,7 +11,7 @@
 // 같은 AI 의 회차는 API 가 줄 세워 하나씩 보내므로 여기서는 기다리지 않고 받은 대로 바로 돌린다. 실행 기록(모델 호출·도구 호출·마지막 단계)을
 // 러너 이벤트 스트림에서 모아(run-trace) 끝날 때 로그 한 줄로 남기고, 실패 글에 원인·걸린 시간·줄 대기·요약을 붙인다.
 import axios from 'axios';
-import { RECURRING_QUESTION_MARKER, RECURRING_RUN_SYSTEM_PROMPT } from './system-prompt.js';
+import { RECURRING_QUESTION_MARKER, RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT } from './system-prompt.js';
 import { hasDecisionSection } from './decision-section.js';
 import { buildRecurringRunMessage, TEST_GATED_LABELS } from './user-message.js';
 import { defaultSleep } from './sleep.js';
@@ -240,7 +240,8 @@ export async function runRecurring(
     const events: RunnerEvent[] = [];
     const handle = runnerFor(credential).stream({
       userMessage,
-      systemPrompt: withAgentInstructions(RECURRING_RUN_SYSTEM_PROMPT, instructions),
+      // WP-2290: 「지금 실행」이면 그 전용 프롬프트 — 모델이 지시문을 읽어 가리지 않게 여기서 고른다.
+      systemPrompt: withAgentInstructions(test ? RECURRING_TEST_RUN_SYSTEM_PROMPT : RECURRING_RUN_SYSTEM_PROMPT, instructions),
       model,
       maxTurns,
       credential,

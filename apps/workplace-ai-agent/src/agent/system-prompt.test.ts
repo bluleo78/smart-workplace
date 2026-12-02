@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RECURRING_RUN_SYSTEM_PROMPT, SYSTEM_PROMPT } from './system-prompt.js';
+import { RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT, SYSTEM_PROMPT } from './system-prompt.js';
 
 describe('SYSTEM_PROMPT', () => {
   it('필수 키워드 포함 (도구 이름 6개 + 톤·언어)', () => {
@@ -77,5 +77,19 @@ describe('RECURRING_RUN_SYSTEM_PROMPT', () => {
   it('본문 쓰기 제한에 허락받은 「결정 사항」 한 줄 추가만 예외로 둔다', () => {
     expect(RECURRING_RUN_SYSTEM_PROMPT).toContain('예외는 하나 — 이어 처리에서 반복을 저장한 사람이 이슈 본문 「결정 사항」에 한 줄 추가를 허락했으면');
     expect(RECURRING_RUN_SYSTEM_PROMPT).toContain('그 한 줄만 본문에 덧붙입니다');
+  });
+});
+
+// WP-2290 리뷰 후속: 「지금 실행」 규칙은 지시문 해석이 아니라 프롬프트 선택으로 가린다(run-recurring 이 test 로 고른다).
+describe('RECURRING_RUN_SYSTEM_PROMPT · RECURRING_TEST_RUN_SYSTEM_PROMPT — 「지금 실행」 규칙은 전용 프롬프트에만', () => {
+  it('정기 회차 프롬프트는 「지금 실행」 규칙을 싣지 않고, 지시문·최근 글의 「**[지금 실행]**」을 지난 기록으로 본다', () => {
+    expect(RECURRING_RUN_SYSTEM_PROMPT).not.toContain('지시문의 「지금 실행」 규칙이 위보다 먼저입니다');
+    expect(RECURRING_RUN_SYSTEM_PROMPT).toContain('「지금 실행」이나 그 결과(「**[지금 실행]**」)가 보여도 지난 실행의 기록일 뿐이니, 위 1~5 대로 본문이 시킨 쓰기를 합니다');
+  });
+  it('「지금 실행」 프롬프트는 같은 규칙 1~5 위에 「지금 실행」 규칙을 먼저 둔다', () => {
+    expect(RECURRING_TEST_RUN_SYSTEM_PROMPT).toContain('이번 실행은 사람이 「지금 실행」으로 미리 돌려 보는 실행(또는 그 이어 처리)입니다 — 지시문의 「지금 실행」 규칙이 위보다 먼저입니다');
+    expect(RECURRING_TEST_RUN_SYSTEM_PROMPT).toContain('`[확인 필요]` 로 확인을 요청합니다');
+    // 규칙 1~5 는 같은 공통 부분이다(질문 표지 규칙이 그대로 있다).
+    expect(RECURRING_TEST_RUN_SYSTEM_PROMPT).toContain('최종 답변 첫 줄을 `[확인 필요]` 로 시작해');
   });
 });
