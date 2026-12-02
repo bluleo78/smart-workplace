@@ -24,6 +24,7 @@ import {
   pendingQuestion,
   questionFirstLine,
   type ReassignRow,
+  runDetailTickMs,
   runTimelineRows,
   runUserNames,
   unresponsiveMessage,
@@ -78,7 +79,7 @@ function CenterNotice({ onBack, children }: { onBack: () => void; children: Reac
  * 없으면(404)·실패·다른 워크플로우면 가운데 칸 하나에 안내만 보이고 목록은 그대로 남는다(부모가 따로 그린다).
  */
 export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, canRecover, meId, onBack }: Props) {
-  const query = useWorkflowRun(runId)
+  const query = useWorkflowRun(runId, { poll: true })
   const queryClient = useQueryClient()
   const headingId = useId()
   // WP-2055 리뷰 후속: 배너에서 넘긴 뒤 다음 단계가 남의 차례라 배너가 물러나면 초점을 실행 제목으로 옮긴다(body 로 떨어지지 않게).
@@ -90,13 +91,16 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   const detail = query.data
   // 그래프 원문 — 실행이 걸린 버전의 원문. 다른 워크플로우의 실행이면 이 정의의 버전을 묻지 않는다(null 이면 요청 없음).
   const version = useWorkflowVersion(workflowId, detail && detail.run.workflowId === workflowId ? detail.run.versionNo : null)
-  // 지금 노드에 머문 시간이 멈추지 않게 now 를 분마다 갱신해 의존성에 둔다.
+  // 지금 노드에 머문 시간이 멈추지 않게 now 를 보이는 단위만큼 갱신한다 — 1시간 미만은 초가 보이므로 1초, 그 이상은 1분(WP-2286).
   const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 60_000)
-    return () => clearInterval(t)
-  }, [])
   const durations = useMemo(() => (detail ? nodeDurationsMs(detail, now) : undefined), [detail, now])
+  // 주기는 지금 노드의 머문 시간으로 정한다(runDetailTickMs). effect 는 주기 숫자(number|null)에만 기대 주기가 바뀔 때만 타이머를 다시 건다.
+  const tickMs = runDetailTickMs(detail, durations)
+  useEffect(() => {
+    if (tickMs === null) return
+    const t = setInterval(() => setNow(new Date()), tickMs)
+    return () => clearInterval(t)
+  }, [tickMs])
   // 캔버스에 넘길 실행 — 칠하기 계산이 이 객체를 의존성으로 쓰므로 상세·소요 시간이 바뀔 때만 새로 만든다.
   const canvasRun = useMemo<CanvasRun | undefined>(() => (detail && durations ? { detail, durations } : undefined), [detail, durations])
   const rows = useMemo(() => (detail ? runTimelineRows(detail) : []), [detail])
@@ -116,7 +120,9 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   const guardIssueId = detail && detail.run.status === 'SUSPENDED' && canRecover ? detail.run.issueId : undefined
   const guardView = useIssueWorkflow(guardIssueId)
 
-  if (query.isError) {
+  // 오류 화면은 보여 줄 상세가 없거나 실행이 없어졌을(404) 때만 — 이미 보이는 상세는 30초 배경 재조회 한 번이 실패해도
+  // 그대로 둔다(열린 조치 창·입력을 잃지 않게, WP-2286).
+  if (query.isError && (!detail || isNotFoundError(query.error))) {
     if (isNotFoundError(query.error)) return <CenterNotice onBack={onBack}><p role="alert" className="text-sm">실행을 찾을 수 없습니다</p></CenterNotice>
     return (
       <CenterNotice onBack={onBack}>

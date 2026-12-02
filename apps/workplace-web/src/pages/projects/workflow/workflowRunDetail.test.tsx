@@ -2,7 +2,7 @@
 // 그래프는 실행 버전 원문(versions/<run.versionNo>)을 공용 읽기 전용 캔버스로 그리고, 이동 기록은 상세 밖 형제 칸이다(WP-2237).
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { mkAskModel, mkModel } from '@/test/kits/projects/workflowRunFixtures'
 import { renderScreen } from '@/test/renderScreen'
@@ -118,6 +118,8 @@ function setup(body: object | (() => object), opts: { canManage?: boolean; canRe
 }
 
 describe('실행 상세', () => {
+  afterEach(() => { vi.useRealTimers() })
+
   it('runDetail_paintsPassedCurrentUnvisited', async () => {
     setup(detail('WAITING'))
     expect(await screen.findByText(/실행 #7 · v2/)).toBeVisible()
@@ -484,6 +486,87 @@ describe('실행 상세', () => {
       handlers: [http.get(base + '/workflow-runs/7', () => HttpResponse.json({ code: 'NOT_FOUND', message: 'x' }, { status: 404 }))],
     })
     expect(await screen.findByText('실행을 찾을 수 없습니다')).toBeVisible()
+  })
+
+  // WP-2286: 진행 중 실행의 상세는 30초마다 다시 읽는다(다른 곳에서 진행돼도 낡지 않게).
+  it('runDetail_activeRun_refetchesEvery30s', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { gets } = setup(detail('WAITING'))
+    expect(await screen.findByText(/실행 #7 · v2/)).toBeVisible()
+    const first = gets.detail
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(gets.detail).toBe(first + 1))
+  })
+
+  // WP-2286: 끝난 실행은 더 변하지 않으므로 다시 읽지 않는다.
+  it('runDetail_endedRun_doesNotRefetch', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { gets } = setup(detail('COMPLETED', { status: 'COMPLETED', leftAt: '2026-11-20T02:00:00Z' }, { endedAt: '2026-11-20T02:00:00Z' }))
+    expect(await screen.findByText(/실행 #7 · v2/)).toBeVisible()
+    const first = gets.detail
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(gets.detail).toBe(first)
+  })
+
+  // WP-2286: 지금 노드의 경과 시간은 초 단위가 보이는 동안 1초마다 갱신된다(예전엔 60초 tick).
+  it('runDetail_elapsedTicksEverySecond', async () => {
+    const entered = new Date('2026-11-20T01:00:00Z').getTime()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(entered + 10_000)
+    setup(detail('WAITING', { enteredAt: '2026-11-20T01:00:00Z' }))
+    // 1분 미만은 0.1초까지 보이고(formatDurationMs) 응답·타이머 등록에 실제 시간이 조금 흐르므로 소수 자리는 묻지 않는다.
+    expect(await screen.findByText(/^10(\.\d)?초$/)).toBeVisible()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await screen.findByText(/^11(\.\d)?초$/)).toBeVisible()
+  })
+
+  // WP-2286 리뷰: 이미 보이는 상세는 배경 재조회 한 번이 실패해도 오류 화면으로 바뀌지 않는다(열린 조치 창·입력을 지킨다).
+  it('runDetail_backgroundRefetchFails_keepsDetail', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let fail = false
+    let gets = 0
+    renderScreen(<WorkflowRunDetail runId={7} workflowId={42} projectKey="WP" canManage={false} canRecover meId={1} onBack={() => {}} />, {
+      handlers: [
+        versionHandler([]),
+        http.get(base + '/workflow-runs/7', () => {
+          gets += 1
+          return fail ? HttpResponse.json({ code: 'INTERNAL', message: 'x' }, { status: 500 }) : HttpResponse.json(detail('WAITING'))
+        }),
+        http.get(base + '/issues/70/workflow', () => HttpResponse.json(issueView())),
+      ],
+    })
+    expect(await screen.findByText(/실행 #7 · v2/)).toBeVisible()
+    fail = true
+    const before = gets
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(gets).toBeGreaterThan(before))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(screen.getByText(/실행 #7 · v2/)).toBeVisible()
+    expect(screen.queryByText(/실행을 불러오지 못했습니다/)).not.toBeInTheDocument()
+  })
+
+  // WP-2286 리뷰: 보던 실행이 없어지면(404) 찾을 수 없다고 보이고 30초마다 404 를 다시 묻지 않는다.
+  it('runDetail_goneWhileOpen_showsNotFoundAndStopsPolling', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let gone = false
+    let gets = 0
+    renderScreen(<WorkflowRunDetail runId={7} workflowId={42} projectKey="WP" canManage={false} canRecover meId={1} onBack={() => {}} />, {
+      handlers: [
+        versionHandler([]),
+        http.get(base + '/workflow-runs/7', () => {
+          gets += 1
+          return gone ? HttpResponse.json({ code: 'NOT_FOUND', message: 'x' }, { status: 404 }) : HttpResponse.json(detail('WAITING'))
+        }),
+        http.get(base + '/issues/70/workflow', () => HttpResponse.json(issueView())),
+      ],
+    })
+    expect(await screen.findByText(/실행 #7 · v2/)).toBeVisible()
+    gone = true
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(await screen.findByText('실행을 찾을 수 없습니다')).toBeVisible()
+    const after = gets
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(gets).toBe(after)
   })
 })
 
