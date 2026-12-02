@@ -1,4 +1,5 @@
-// 실행 일정 입력 칸(WP-989·WP-1315) — 일정 칩(한 번만·매일·평일·매주·매월·몇 시간마다, 편집기는 「안 함」도) + 요일(매주) + 날짜(매월) + 실행 시각(한국 시간).
+// 실행 일정 입력 칸(WP-989·WP-1315) — 일정 칩(한 번만·직접 실행·매일·평일·매주·매월·몇 시간마다, 편집기는 「안 함」도) + 요일(매주) + 날짜(매월) + 실행 시각(한국 시간).
+// WP-2291: 「직접 실행」(FREQ=MANUAL) 칩 — 「지금 실행」으로만 도는 일정이라 고르면 요일·날짜·시각 칸과 시각 미리보기를 그리지 않는다.
 // 이슈 상세의 「AI 에게 맡기기」 편집기(TaskRecurrenceEditor)와 만들기 창의 「AI 에게 맡기기」(CreateAiHandoffSection)가 같은 칸을 쓴다.
 // 폼 상태는 부르는 쪽이 들고 있고, 이 컴포넌트는 그리고 고칠 값만 알린다.
 // WP-1373: 「몇 시간마다」 칩 — 고르면 간격(1·2·3·4·6·12시간)·시간대(부터~까지)·요일(기본 월~금)과 실행 시각 미리보기가 펼쳐진다(시안 안 A).
@@ -25,6 +26,7 @@ import { cn } from '@/lib/utils';
 const FREQ_LABEL: Record<TaskRecurrenceFreq, string> = {
   NONE: '안 함',
   ONCE: '한 번만',
+  MANUAL: '직접 실행',
   DAILY: '매일',
   WEEKDAYS: '평일',
   WEEKLY: '매주',
@@ -46,12 +48,13 @@ type Weekday = (typeof WEEKDAY_CODES)[number];
 
 /**
  * 칩 줄 배치(WP-1373) — 칩 목록마다 배치를 따로 정한다(칩 개수에서 배치를 짐작하지 않는다 — 칩이 늘거나 줄 때 「몇 시간마다」 칸이 우연히 바뀌지 않게).
- * 편집기(「안 함」 포함 일곱 칸)는 네 칸씩 두 줄에 「몇 시간마다」가 두 칸을 차지해 둘째 줄을 채우고, 만들기 창(여섯 칸)은 세 칸씩 두 줄이다 —
- * 320px 팝오버에서 「몇 시간마다」 글자가 잘리지 않게(시안 안 A).
+ * WP-2291: 「직접 실행」이 늘어 편집기(「안 함」 포함 여덟 칸)는 세 칸씩 세 줄(안 함·한 번만·직접 실행 / 매일·평일·매주 / 매월·몇 시간마다(두 칸)),
+ * 만들기 창(일곱 칸)은 네 칸씩 두 줄(한 번만·직접 실행·매일·평일 / 매주·매월·몇 시간마다(두 칸))로 빈칸 없이 채운다 —
+ * 320px 팝오버·390px 모바일에서 「몇 시간마다」·「직접 실행」 글자가 잘리지 않게.
  */
 const CHIP_LAYOUTS = {
-  editor: { freqs: EDITOR_FREQS, gridClass: 'grid-cols-4', hourlyClass: 'col-span-2' },
-  create: { freqs: CREATE_FREQS, gridClass: 'grid-cols-3', hourlyClass: undefined },
+  editor: { freqs: EDITOR_FREQS, gridClass: 'grid-cols-3', hourlyClass: 'col-span-2' },
+  create: { freqs: CREATE_FREQS, gridClass: 'grid-cols-4', hourlyClass: 'col-span-2' },
 } as const satisfies Record<string, { freqs: TaskRecurrenceFreq[]; gridClass: string; hourlyClass: string | undefined }>;
 
 /**
@@ -284,7 +287,8 @@ export function TaskRecurrenceScheduleFields({
         </div>
       )}
 
-      {form.freq !== 'NONE' && !hourly && (
+      {/* 실행 시각 — 안 함·몇 시간마다(시간대 칸이 따로 있다)·직접 실행(시각이 없다, WP-2291)은 그리지 않는다. */}
+      {form.freq !== 'NONE' && form.freq !== 'MANUAL' && !hourly && (
         <label className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           <span className="shrink-0 text-muted-foreground">시각</span>
           <TimeInput

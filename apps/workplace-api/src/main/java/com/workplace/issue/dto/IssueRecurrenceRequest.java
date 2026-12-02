@@ -5,8 +5,9 @@ package com.workplace.issue.dto;
  * Bean Validation 어노테이션 하나로 표현하기 어렵다.
  *
  * @param rrule 반복 규칙(FREQ=DAILY | FREQ=WEEKLY;BYDAY=MO,WE | FREQ=MONTHLY;BYMONTHDAY=15 |
- *     FREQ=HOURLY;INTERVAL=2;BYDAY=MO,TU;UNTILTIME=18:00 — 몇 시간마다, WP-1373)
- * @param time KST 실행 시각 "HH:mm" — 몇 시간마다는 시간대의 시작 시각
+ *     FREQ=HOURLY;INTERVAL=2;BYDAY=MO,TU;UNTILTIME=18:00 — 몇 시간마다, WP-1373 | FREQ=MANUAL — 직접 실행,
+ *     WP-2291)
+ * @param time KST 실행 시각 "HH:mm" — 몇 시간마다는 시간대의 시작 시각. 직접 실행은 회차가 없어 쓰지 않지만 형식 검사는 같다
  * @param agentUserId 회차를 실행할 담당 AI(WP-1314, 선택). 없으면 개인 작업은 소유자의 AI 비서, 팀 이슈는 지금 일정의 AI(없으면 저장하는
  *     사람의 AI 비서)
  */

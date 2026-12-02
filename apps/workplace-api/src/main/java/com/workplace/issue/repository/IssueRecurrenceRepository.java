@@ -415,6 +415,18 @@ public class IssueRecurrenceRepository {
         .execute();
   }
 
+  /**
+   * 마지막 실행 시각만 바꾼다(WP-2291) — 직접 실행(FREQ=MANUAL)의 「지금 실행」은 테스트 실행 자리로 돌아 {@link #markDispatched} 를
+   * 쓰지 않지만, 이슈 챗 새 글 표시(WP-1375)의 기준이 이 값이라 보낸 시각으로 옮긴다. 회차 수·다음 회차·실패 수·켜짐은 건드리지 않는다.
+   */
+  public void markLastRunAt(long issueId, Instant ranAt) {
+    dsl.update(ISSUE_RECURRENCE)
+        .set(ISSUE_RECURRENCE.LAST_RUN_AT, utc(ranAt))
+        .set(ISSUE_RECURRENCE.UPDATED_AT, OffsetDateTime.now(ZoneOffset.UTC))
+        .where(ISSUE_RECURRENCE.ISSUE_ID.eq(issueId))
+        .execute();
+  }
+
   /** 회차 결과를 반영한다 — 결과 대기 회차 id·줄 대기(WP-1407)를 비우고 연속 실패 수·켜짐 여부를 바꾼다. */
   public void recordResult(long issueId, int consecutiveFailures, boolean enabled) {
     dsl.update(ISSUE_RECURRENCE)

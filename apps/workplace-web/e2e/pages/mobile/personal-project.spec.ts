@@ -10,6 +10,7 @@ import { createLabel, toLabelSummary } from '../../factories/label.factory';
 import { createMember, createProject } from '../../factories/project.factory';
 import { mockApi } from '../../fixtures/api-mock';
 import { expect, expectNoHorizontalOverflow, test } from '../../fixtures/mobile.fixture';
+import { expectScheduleChipGrid } from '../../fixtures/layout';
 import { trackRequests } from '../../fixtures/requests';
 
 const KEY = 'PME';
@@ -165,5 +166,16 @@ test('반복 시트의 「시각」 칸이 시각 글자(오전·오후 포함)�
     return { actual: el.getBoundingClientRect().width, needed };
   });
   expect(actual).toBeGreaterThanOrEqual(needed - 0.5);
+  await expectNoHorizontalOverflow(page);
+});
+
+// WP-2291: 「직접 실행」이 더해져 편집 시트의 일정 칩 여덟 개를 세 칸씩 세 줄(몇 시간마다 두 칸)로 놓는다 — 글자 줄 수·잘림은 jsdom 이 잴 수 없다.
+test('반복 시트의 실행 일정 칩 여덟 개가 세 칸씩 세 줄에 각자 한 줄 글자로 보인다(WP-2291)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await stubPersonal(page);
+  await mockApi(page, 'GET', `/api/v1/projects/${KEY}/issues/1/recurrence`, null);
+  await page.goto(`/projects/${KEY}?task=1`);
+  await page.getByTestId('mobile-prop-recurrence').tap();
+  const sheet = page.getByTestId('issue-recurrence-sheet');
+  await expectScheduleChipGrid(sheet.getByRole('group', { name: '실행 일정' }), ['안 함', '한 번만', '직접 실행', '매일', '평일', '매주', '매월', '몇 시간마다'], [3, 3, 2]);
   await expectNoHorizontalOverflow(page);
 });

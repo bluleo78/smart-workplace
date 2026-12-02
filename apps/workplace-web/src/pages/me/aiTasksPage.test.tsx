@@ -304,6 +304,16 @@ describe('AI 위임 작업 표', () => {
     expect(screen.getByTestId('ai-row-702-recurrence')).toHaveTextContent(/^매월 15일 07:00 · 꺼짐$/)
     expect(screen.queryByTestId('ai-row-703-recurrence')).not.toBeInTheDocument()
   })
+
+  // WP-2291: 「직접 실행」 맡기기는 되풀이가 아니라 반복 아이콘 없이 「직접 실행」만 보인다.
+  test('직접 실행 행은 반복 아이콘 없이 「직접 실행」 표식을 보인다', async () => {
+    const rows = [{ ...createScheduledIssue(704, '보고서 정리'), recurrence: { rrule: 'FREQ=MANUAL', time: '09:00', enabled: true } }]
+    renderAiTasks('/me/ai-tasks', rows, createAiTaskCounts({ all: 1, scheduled: 1 }))
+    const marker = await screen.findByTestId('ai-row-704-recurrence')
+    expect(marker).toHaveTextContent(/^직접 실행$/)
+    expect(marker).toHaveAttribute('title', '직접 실행')
+    expect(marker.querySelector('svg')).toBeNull()
+  })
 })
 
 describe('AI 위임 작업 빈·실패 상태', () => {

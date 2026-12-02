@@ -7,6 +7,7 @@ import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
 import { mockApi } from '../../fixtures/api-mock';
+import { expectScheduleChipGrid } from '../../fixtures/layout';
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory';
 import { systemTypes } from '../../factories/issueType.factory';
 import { createProject } from '../../factories/project.factory';
@@ -93,5 +94,25 @@ test.describe('새 이슈 창 — 화면보다 길면 창 안에서 스크롤 (W
     await submit.click();
     const sent = await create.waitForRequest();
     expect(sent.payload).toMatchObject({ title: '회의록 정리' });
+  });
+});
+
+// WP-2291: 만들기 창의 일정 칩 일곱 개(「직접 실행」 포함)는 네 칸씩 두 줄(몇 시간마다 두 칸) — 글자 잘림·줄바꿈은 jsdom 이 잴 수 없다.
+test.describe('새 이슈 창 — 실행 일정 칩 배치 (WP-2291)', () => {
+  test('실행 일정 칩 일곱 개가 네 칸씩 두 줄에 각자 한 줄 글자로 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await stubProject(page);
+    await page.setViewportSize(VIEWPORT);
+    await page.goto(`/projects/${PROJECT_KEY}`);
+    await page.getByRole('button', { name: '+ 새 이슈' }).click();
+    const dialog = page.getByRole('dialog', { name: '새 이슈' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId('create-ai-handoff-toggle').click();
+    await expect(dialog.getByTestId('create-and-run')).toBeEnabled();
+    await expect.poll(() => dialog.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+    await expectScheduleChipGrid(
+      dialog.getByRole('group', { name: '실행 일정' }),
+      ['한 번만', '직접 실행', '매일', '평일', '매주', '매월', '몇 시간마다'],
+      [4, 3],
+    );
   });
 });

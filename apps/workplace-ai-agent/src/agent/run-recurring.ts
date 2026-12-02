@@ -13,7 +13,7 @@
 import axios from 'axios';
 import { RECURRING_QUESTION_MARKER, RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT } from './system-prompt.js';
 import { hasDecisionSection } from './decision-section.js';
-import { buildRecurringRunMessage, TEST_GATED_LABELS } from './user-message.js';
+import { buildRecurringRunMessage, isManualRule, TEST_GATED_LABELS } from './user-message.js';
 import { defaultSleep } from './sleep.js';
 import { withSharedMemory } from './shared-memory-block.js';
 import { fetchAgentInstructions, withAgentInstructions } from './agent-instructions.js';
@@ -96,6 +96,12 @@ export async function runRecurring(
   opts: { test?: boolean } = {},
 ): Promise<void> {
   const test = opts.test === true;
+  // WP-2291: 직접 실행(FREQ=MANUAL) 일정의 「지금 실행」은 정기 회차와 같게 돈다 — 쓰기를 멈추는 테스트 규칙(프로필·프롬프트·브리지·허락)은
+  // 일정이 있는 반복의 「미리 돌려 보기」(gated)에만 쓴다. 로그 태그·trace·보고는 test 그대로(서버가 test_run_id 로 받는다).
+  // 단, followUp.rrule 은 답할 때의 일정이다 — 일정 있는 「지금 실행」이 멈추고 물은 뒤(permittedActions 가 남음) 일정을 직접 실행으로 바꾸고 답하면
+  // 멈춘 쓰기 외의 쓰기까지 막힘 없이 돌게 된다. 그래서 멈춤 질문에서 이어진 실행(허락 목록이 하나 이상)은 규칙과 상관없이 계속 막는다.
+  // 반대(직접 실행 질문 뒤 일정 있는 것으로 바꿈)는 막히는 쪽이라 안전해 그대로 둔다.
+  const gated = test && (!isManualRule(p.recurrence.rrule) || (p.followUp?.permittedActions?.length ?? 0) > 0);
   const agentId = p.actingAgentId;
   const ownerId = p.ownerUserId;
   const logTag = `agent:issue.recurring_${test ? 'test_' : ''}run${p.followUp ? ':follow_up' : ''}:${p.issueKey}:${agentId}`;
@@ -163,7 +169,7 @@ export async function runRecurring(
   // WP-1313: 테스트 실행이 멈춘 되돌릴 수 없는 쓰기 — recurring-test 도구 래퍼가 onProposal 로 알린다(opencode 는 HTTP 브리지 경유).
   // 카드·답 제출·담당 해제는 이 실행에 없어 무시한다.
   const paused: PausedAction[] = [];
-  const hostBridge: HostBridge | undefined = test
+  const hostBridge: HostBridge | undefined = gated
     ? {
         onProposal: (x) => {
           paused.push({ tool: x.actionType, args: x.params });
@@ -173,7 +179,7 @@ export async function runRecurring(
       }
     : undefined;
   // 테스트 질문의 이어 처리면 그 질문이 멈춘 쓰기만 실행을 허락한다(하나당 한 번 — 도구 래퍼가 센다).
-  const recurringPermits = test ? (p.followUp?.permittedActions ?? []).map((a) => a.tool) : undefined;
+  const recurringPermits = gated ? (p.followUp?.permittedActions ?? []).map((a) => a.tool) : undefined;
 
   // WP-1407: 실행 기록 — 러너 호출 직전부터 잰다. 줄 대기는 정기 회차만(API 가 보낸 시각 - 회차 시각), 이어 처리·테스트 실행은 회차 시각이 없다.
   const trace = new RunTraceRecorder();
@@ -241,7 +247,7 @@ export async function runRecurring(
     const handle = runnerFor(credential).stream({
       userMessage,
       // WP-2290: 「지금 실행」이면 그 전용 프롬프트 — 모델이 지시문을 읽어 가리지 않게 여기서 고른다.
-      systemPrompt: withAgentInstructions(test ? RECURRING_TEST_RUN_SYSTEM_PROMPT : RECURRING_RUN_SYSTEM_PROMPT, instructions),
+      systemPrompt: withAgentInstructions(gated ? RECURRING_TEST_RUN_SYSTEM_PROMPT : RECURRING_RUN_SYSTEM_PROMPT, instructions),
       model,
       maxTurns,
       credential,
@@ -255,7 +261,7 @@ export async function runRecurring(
       mcp: {
         client: scoped,
         onBehalfOfId: ownerId,
-        profile: test ? 'recurring-test' : 'recurring',
+        profile: gated ? 'recurring-test' : 'recurring',
         onBehalfOfTenantId: p.tenantId ?? undefined, // opencode stdio MCP 도 같은 테넌트로 호출
         // WP-1816: 도구 신원이 AI 자신(ownerId === agentId)일 때만 add_issue_chat 을 싣는다. 개인 비서(주인 대행)면 그 글이 사람 글이 되어
         // 반복의 대기 질문을 사람의 답으로 소비하거나 예약 AI 를 깨우고 멘션한 서버 AI 를 깨울 수 있어 읽기(get_issue_chat)만 싣는다.
@@ -267,7 +273,7 @@ export async function runRecurring(
       trace.on(ev, Date.now());
     });
     await handle.done;
-    if (test && p.followUp) carried = unusedPermits(p.followUp.permittedActions ?? [], events);
+    if (gated && p.followUp) carried = unusedPermits(p.followUp.permittedActions ?? [], events);
     if (!resultOk(events)) {
       await reportFailure('not_ok', 'AI 실행이 정상적으로 끝나지 않았습니다', carried);
       return;

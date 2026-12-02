@@ -104,3 +104,41 @@ export async function expectSettingsBodyCapped(page: Page) {
   expect(b.width).toBeLessThanOrEqual(1024)
   expect(Math.abs(heading.x - (header.x + PAGE_GUTTER)), `섹션 x ${heading.x} vs 헤더 기준선 ${header.x + PAGE_GUTTER}`).toBeLessThanOrEqual(1)
 }
+
+/**
+ * 「AI 에게 맡기기」 실행 일정 칩 줄 판정(WP-2291) — 칩 이름 차례, 칩마다 글자 한 줄·칩 밖으로 넘치지 않음, 줄마다 칩 수(rows),
+ * 마지막 칩(「몇 시간마다」)이 두 칸을 차지해 마지막 줄을 오른쪽 끝까지 채우는지를 본다. 글자 줄 수·넘침은 jsdom 이 잴 수 없다.
+ */
+export async function expectScheduleChipGrid(group: Locator, names: string[], rows: number[]) {
+  const chips = group.getByRole('button')
+  await expect(chips).toHaveText(names)
+  const [lines, groupBox] = await Promise.all([
+    chips.evaluateAll((els) =>
+      els.map((el) => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const r = el.getBoundingClientRect()
+        return {
+          name: el.textContent,
+          lines: new Set([...range.getClientRects()].map((c) => Math.round(c.top))).size,
+          fits: el.scrollWidth <= el.clientWidth,
+          top: Math.round(r.top),
+          right: r.right,
+          width: r.width,
+        }
+      }),
+    ),
+    boxOf(group),
+  ])
+  for (const l of lines) {
+    expect(l.lines, `${l.name} 글자 줄 수`).toBe(1)
+    expect(l.fits, `${l.name} 글자가 칩 안에 들어간다`).toBe(true)
+  }
+  // 줄마다 윗변이 같은 칩 수 — 줄 차례대로 rows 와 같다.
+  const tops = [...new Set(lines.map((l) => l.top))].sort((a, b) => a - b)
+  expect(tops.map((t) => lines.filter((l) => l.top === t).length)).toEqual(rows)
+  // 마지막 칩은 두 칸(앞 칩의 두 배 안팎)이고 줄 오른쪽 끝까지 채운다(빈칸 없음).
+  const last = lines[lines.length - 1]
+  expect(last.width).toBeGreaterThan(lines[0].width * 1.8)
+  expect(Math.abs(last.right - (groupBox.x + groupBox.width))).toBeLessThanOrEqual(1)
+}

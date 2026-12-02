@@ -495,6 +495,58 @@ describe('runRecurring — 테스트 실행', () => {
     expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, { runId: '3-f77', ok: true, message: '보냈습니다' });
   });
 
+  // WP-2291: 직접 실행(FREQ=MANUAL) 일정의 「지금 실행」은 정기 회차처럼 — 쓰기를 멈추지 않는 recurring 프로필·정기 프롬프트.
+  it('직접 실행 일정의 「지금 실행」은 recurring 프로필·정기 프롬프트로, 멈춤 경로 없이 돈다', async () => {
+    runWithPaused('## 정리\n- 3건', []);
+    const c = client();
+    const manual = { ...testRun, recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' } };
+    await runRecurring(manual, { client: c }, { test: true });
+    const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls[0][0];
+    expect(mcp.profile).toBe('recurring');
+    expect(mcp.hostBridge).toBeUndefined();
+    expect(mcp.recurringPermits).toBeUndefined();
+    const input = vi.mocked(runSdkCollect).mock.calls[0][0];
+    expect(input.systemPrompt).toBe(RECURRING_RUN_SYSTEM_PROMPT);
+    expect(input.userMessage).toContain('[이벤트: issue.recurring_test_run]');
+    expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, { runId: '3-t1790000000123', ok: true, message: '## 정리\n- 3건' });
+  });
+
+  // 리뷰(WP-2291): 이어 처리의 rrule 은 답할 때의 일정 — 일정 있는 「지금 실행」의 멈춤 질문 뒤 직접 실행으로 바꿔 답해도 막힘을 유지한다.
+  it('직접 실행으로 바뀐 뒤라도 멈춘 쓰기(permittedActions)가 있는 이어 처리는 recurring-test 로 막힌 채 돈다', async () => {
+    runWithPaused('보냈습니다', []);
+    const c = client();
+    const followUp = {
+      ...testRun,
+      runId: '3-f78',
+      recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' },
+      followUp: {
+        question: '주간 보고 메일을 보낼까요?',
+        answer: '보내 줘',
+        permittedActions: [{ tool: 'send_mail', args: { subject: '주간 보고' } }],
+      },
+    };
+    await runRecurring(followUp, { client: c }, { test: true });
+    const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls[0][0];
+    expect(mcp).toMatchObject({ profile: 'recurring-test', recurringPermits: ['send_mail'] });
+    expect(mcp.hostBridge).toBeDefined();
+    expect(vi.mocked(runSdkCollect).mock.calls[0][0].systemPrompt).toBe(RECURRING_TEST_RUN_SYSTEM_PROMPT);
+  });
+
+  it.each([
+    ['이어 처리 없음', undefined],
+    ['허락 목록 없음', { question: 'q', answer: 'a' }],
+    ['허락 목록 비어 있음', { question: 'q', answer: 'a', permittedActions: [] }],
+  ])('직접 실행 — %s 이면 recurring 프로필로 돈다', async (_name, followUp) => {
+    runWithPaused('ok', []);
+    const c = client();
+    const run = { ...testRun, recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' }, ...(followUp ? { runId: '3-f79', followUp } : {}) };
+    await runRecurring(run, { client: c }, { test: true });
+    const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls[0][0];
+    expect(mcp.profile).toBe('recurring');
+    expect(mcp.hostBridge).toBeUndefined();
+    expect(vi.mocked(runSdkCollect).mock.calls[0][0].systemPrompt).toBe(RECURRING_RUN_SYSTEM_PROMPT);
+  });
+
   it('정기 회차는 호스트 브리지·허락 없이 recurring 프로필로 돈다', async () => {
     runWithPaused('ok', []);
     await runRecurring(payload, { client: client() });

@@ -4,6 +4,7 @@
 // WP-1315: 「한 번만」(FREQ=ONCE;DATE=yyyy-MM-dd — 정한 날짜·시각에 한 번 실행하고 일정이 꺼진다)과 「평일」(매주 월~금의 줄임) 칩을 더했다.
 // WP-1373: 「몇 시간마다」(FREQ=HOURLY;INTERVAL=n;BYDAY=..;UNTILTIME=HH:mm — 고른 요일마다 시작 시각(time)부터 n 시간 간격으로, 끝 시각 이하인
 // 회차만 실행) 칩을 더했다. 서버(IssueRecurrenceRules)와 같은 규칙이다.
+// WP-2291: 「직접 실행」(FREQ=MANUAL — 자동 실행 없이 「지금 실행」으로만 도는 일정, 시각·날짜·다음 실행이 없다) 칩을 더했다.
 // WP-1413: 「몇 시간마다」에 「시간대 정하기」 스위치(기본 꺼짐 = 하루 종일)를 더했다. 서버는 그대로 — 꺼짐은 시작 00:00 + UNTILTIME=23:59 로 저장하고,
 // 읽을 때 이 조합이면 꺼짐으로 그린다(사용자가 직접 00:00~23:59 를 고른 것과 실행이 같으므로 같게 보여도 된다).
 import type { IssueRecurrence } from '../types/issueRecurrence';
@@ -22,15 +23,15 @@ export const WEEKDAYS_ONLY: readonly WeekdayCode[] = ['MO', 'TU', 'WE', 'TH', 'F
 
 /**
  * 실행 일정 칩 값 — 캘린더 반복의 안 함·매일·매주·매월에 「한 번만」(ONCE)과 「평일」(WEEKDAYS, 매주 월~금의 줄임)을 더한다(WP-1315).
- * WP-1373: 「몇 시간마다」(HOURLY).
+ * WP-1373: 「몇 시간마다」(HOURLY). WP-2291: 「직접 실행」(MANUAL).
  */
-export type TaskRecurrenceFreq = RecurrenceFreq | 'ONCE' | 'WEEKDAYS' | 'HOURLY';
+export type TaskRecurrenceFreq = RecurrenceFreq | 'ONCE' | 'WEEKDAYS' | 'HOURLY' | 'MANUAL';
 
 /** 이슈 상세 편집기의 일정 칩 — 「안 함」으로 저장하면 일정을 끈다. 「몇 시간마다」(WP-1373)는 기존 칩 뒤에 둔다. */
-export const EDITOR_FREQS: TaskRecurrenceFreq[] = ['NONE', 'ONCE', 'DAILY', 'WEEKDAYS', 'WEEKLY', 'MONTHLY', 'HOURLY'];
+export const EDITOR_FREQS: TaskRecurrenceFreq[] = ['NONE', 'ONCE', 'MANUAL', 'DAILY', 'WEEKDAYS', 'WEEKLY', 'MONTHLY', 'HOURLY'];
 
 /** 만들기 창의 일정 칩(WP-1315) — 끄기는 「맡기지 않기」가 따로 한다. */
-export const CREATE_FREQS: TaskRecurrenceFreq[] = ['ONCE', 'DAILY', 'WEEKDAYS', 'WEEKLY', 'MONTHLY', 'HOURLY'];
+export const CREATE_FREQS: TaskRecurrenceFreq[] = ['ONCE', 'MANUAL', 'DAILY', 'WEEKDAYS', 'WEEKLY', 'MONTHLY', 'HOURLY'];
 
 /** 「몇 시간마다」에 고를 수 있는 간격(시간, WP-1373) — 서버 IssueRecurrenceRules.HOURLY_INTERVALS 와 같다. 최소 1시간. */
 export const HOURLY_INTERVALS = [1, 2, 3, 4, 6, 12] as const;
@@ -99,6 +100,8 @@ function isAllDayHourly(form: TaskRecurrenceForm): boolean {
  * 편집기 저장·만들기 창 저장·만들기 창 요약이 같이 쓴다(폼의 time 은 다시 켤 때 되살리려고 그대로 둔다).
  */
 export function taskRunTime(form: TaskRecurrenceForm): string {
+  // 직접 실행(WP-2291)은 시각 칸이 숨어 사용자가 고칠 수 없다 — 시각이 HH:mm 이 아니면 00:00 을 보내 서버 400 을 피한다.
+  if (form.freq === 'MANUAL' && !TIME_RE.test(form.time)) return ALL_DAY_START;
   return isAllDayHourly(form) ? ALL_DAY_START : form.time;
 }
 
@@ -202,6 +205,8 @@ function pendingOnceDate(form: TaskRecurrenceForm, now: Date): string | null {
 export function buildTaskRRule(form: TaskRecurrenceForm, now: Date = new Date()): string | null {
   // 매일·매주·매월은 하루 1회 — INTERVAL·종료 조건은 두지 않는다(몇 시간마다만 간격·끝 시각을 쓴다, WP-1373).
   if (form.freq === 'NONE') return null;
+  // 직접 실행(WP-2291) — 다른 항목 없이 FREQ=MANUAL 만 보낸다(서버 규칙).
+  if (form.freq === 'MANUAL') return 'FREQ=MANUAL';
   // 한 번만 — 저장된 날짜가 아직 오지 않았으면 그대로 두고, 없거나 지났으면 날짜를 빼 서버가 그 시각의 다음 때로 정하게 한다.
   if (form.freq === 'ONCE') {
     const keep = pendingOnceDate(form, now);
@@ -241,7 +246,7 @@ export function parseTaskRRule(rrule: string | null | undefined, time?: string |
   const tokens = tokenizeRRule(rrule);
   const { map } = tokens;
   const freq = map.get('FREQ');
-  form.freq = freq === 'DAILY' || freq === 'WEEKLY' || freq === 'MONTHLY' || freq === 'ONCE' || freq === 'HOURLY' ? freq : 'NONE';
+  form.freq = freq === 'DAILY' || freq === 'WEEKLY' || freq === 'MONTHLY' || freq === 'ONCE' || freq === 'HOURLY' || freq === 'MANUAL' ? freq : 'NONE';
   if (freq === 'ONCE') {
     const date = map.get('DATE');
     form.onceDate = date && DATE_RE.test(date) ? date : null;
@@ -289,7 +294,8 @@ function isWeekdaysOnly(days: readonly WeekdayCode[]): boolean {
 
 /** 저장 전 검사 — 문제가 있으면 화면에 보일 문구, 없으면 null. 반복 안 함은 늘 통과. */
 export function validateTaskRecurrence(form: TaskRecurrenceForm): string | null {
-  if (form.freq === 'NONE') return null;
+  // 직접 실행(WP-2291)은 시각·요일이 없어 검사할 것이 없다.
+  if (form.freq === 'NONE' || form.freq === 'MANUAL') return null;
   if (form.freq === 'WEEKLY' && form.byDay.length === 0) return '요일을 하나 이상 고르세요';
   if (form.freq === 'MONTHLY' && !(Number.isInteger(form.monthDay) && form.monthDay >= 1 && form.monthDay <= 31)) {
     return '날짜는 1일부터 31일 사이로 고르세요';
@@ -375,6 +381,8 @@ export function recurrenceLabel(rrule: string, time: string): string {
     const date = shortDate(map.get('DATE') ?? '');
     return date ? `한 번만 ${date} ${time}` : `한 번만 ${time}`;
   }
+  // 직접 실행(WP-2291) — 시각이 없는 일정이라 time 을 붙이지 않는다.
+  if (freq === 'MANUAL') return '직접 실행';
   if (freq === 'DAILY') return `매일 ${time}`;
   // 몇 시간마다(WP-1373) — 「평일 09~18시 · 2시간마다」, 시간대를 정하지 않았으면(00:00~23:59, WP-1413) 「평일 · 2시간마다」.
   // 요일·간격·끝 시각 중 하나라도 읽을 수 없으면 아래에서 원문을 보인다.
@@ -398,6 +406,11 @@ export function recurrenceLabel(rrule: string, time: string): string {
   return `${rrule} ${time}`;
 }
 
+/** 「직접 실행」 규칙인가(WP-2291) — 자동 실행 없이 「지금 실행」으로만 돈다. */
+export function isManualRule(rrule: string | null | undefined): boolean {
+  return !!rrule && tokenizeRRule(rrule).map.get('FREQ') === 'MANUAL';
+}
+
 /** 「한 번만」 규칙인가(WP-1315). */
 export function isOnceRule(rrule: string | null | undefined): boolean {
   return !!rrule && tokenizeRRule(rrule).map.get('FREQ') === 'ONCE';
@@ -408,7 +421,8 @@ export function isOnceRule(rrule: string | null | undefined): boolean {
  * 한 번만은 저장된 날짜가 아직 오지 않았으면 그날, 아니면 그 시각의 다음 때. 매월 29~31일은 그 날짜가 없는 달을 건너뛴다. 안 함·검사 실패면 null.
  */
 export function previewNextRun(form: TaskRecurrenceForm, now: Date = new Date()): Date | null {
-  if (form.freq === 'NONE' || validateTaskRecurrence(form)) return null;
+  // 직접 실행(WP-2291)은 다음 실행이 없다.
+  if (form.freq === 'NONE' || form.freq === 'MANUAL' || validateTaskRecurrence(form)) return null;
   if (form.freq === 'ONCE') {
     const date = pendingOnceDate(form, now) ?? onceDateFor(form.time, now);
     return date ? new Date(kstInstant(date, form.time)) : null;
@@ -488,7 +502,8 @@ export interface AiHandoffParts {
  */
 export function aiHandoffParts(r: { rrule: string; time: string; agentName: string } | null | undefined): AiHandoffParts | null {
   if (!r) return null;
-  return { agent: r.agentName, schedule: recurrenceLabel(r.rrule, r.time), repeating: !isOnceRule(r.rrule) };
+  // 한 번만·직접 실행은 되풀이가 아니라 반복 아이콘을 붙이지 않는다(WP-2291).
+  return { agent: r.agentName, schedule: recurrenceLabel(r.rrule, r.time), repeating: !isOnceRule(r.rrule) && !isManualRule(r.rrule) };
 }
 
 /** 담당 AI 후보 이름(WP-1314) — 내 개인 비서는 「(내 AI 비서)」를 붙인다. 이름이 비면 username. */

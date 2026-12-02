@@ -6,10 +6,13 @@ import {
   aiHandoffLabel,
   aiHandoffParts,
   buildTaskRRule,
+  CREATE_FREQS,
   createHandoffSummary,
   DEFAULT_TASK_RECURRENCE_FORM,
+  EDITOR_FREQS,
   hourlyPreviewText,
   hourlyRunTimes,
+  isManualRule,
   isOnceRule,
   kstShortDateTime,
   monthDayMaySkip,
@@ -367,6 +370,12 @@ describe('몇 시간마다 시간대 정하기 (WP-1413)', () => {
     expect(taskRunTime(form({ freq: 'DAILY', time: '08:30', hourlyWindow: false }))).toBe('08:30')
   })
 
+  test('직접 실행은 시각이 HH:mm 이 아니면 00:00 을 보낸다 — 올바른 시각은 그대로', () => {
+    expect(taskRunTime(form({ freq: 'MANUAL', time: '' }))).toBe('00:00')
+    expect(taskRunTime(form({ freq: 'MANUAL', time: '9시' }))).toBe('00:00')
+    expect(taskRunTime(form({ freq: 'MANUAL', time: '09:00' }))).toBe('09:00')
+  })
+
   test('00:00 + UNTILTIME=23:59 는 꺼짐으로 읽고 시각 칸에는 기본 09:00~18:00 을 둔다 — 그대로 저장하면 같은 규칙', () => {
     const rrule = 'FREQ=HOURLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR;UNTILTIME=23:59'
     const f = parseTaskRRule(rrule, '00:00')
@@ -435,5 +444,32 @@ describe('aiHandoffParts (WP-1413)', () => {
       repeating: false,
     })
     expect(aiHandoffParts(null)).toBeNull()
+  })
+})
+
+// WP-2291: 「직접 실행」(FREQ=MANUAL) — 자동 실행 없이 「지금 실행」으로만 도는 일정. 시각·날짜가 없고 다음 실행도 없다.
+describe('직접 실행 FREQ=MANUAL (WP-2291)', () => {
+  const NOW = new Date('2026-11-02T23:00:00Z')
+  test('칩 목록에 한 번만 다음으로 들어간다', () => {
+    expect(EDITOR_FREQS).toEqual(['NONE', 'ONCE', 'MANUAL', 'DAILY', 'WEEKDAYS', 'WEEKLY', 'MONTHLY', 'HOURLY'])
+    expect(CREATE_FREQS).toEqual(['ONCE', 'MANUAL', 'DAILY', 'WEEKDAYS', 'WEEKLY', 'MONTHLY', 'HOURLY'])
+  })
+  test('폼 ↔ RRULE 왕복', () => {
+    expect(buildTaskRRule(form({ freq: 'MANUAL' }), NOW)).toBe('FREQ=MANUAL')
+    expect(parseTaskRRule('FREQ=MANUAL', '09:00').freq).toBe('MANUAL')
+    expect(isManualRule('FREQ=MANUAL')).toBe(true)
+    expect(isManualRule('FREQ=DAILY')).toBe(false)
+    expect(isManualRule(null)).toBe(false)
+  })
+  test('요약 문구 — 시각 없이 「직접 실행」, 반복 아이콘 없음', () => {
+    expect(recurrenceLabel('FREQ=MANUAL', '09:00')).toBe('직접 실행')
+    expect(aiHandoffParts({ rrule: 'FREQ=MANUAL', time: '09:00', agentName: '내 비서' })).toEqual({ agent: '내 비서', schedule: '직접 실행', repeating: false })
+    expect(aiHandoffLabel({ rrule: 'FREQ=MANUAL', time: '09:00', agentName: '내 비서' })).toBe('내 비서 · 직접 실행')
+    const mine = { name: '도우미', username: 'my-ai', personalAssistant: true }
+    expect(createHandoffSummary(mine, form({ freq: 'MANUAL' }), NOW)).toBe('내 AI 비서 · 직접 실행')
+  })
+  test('다음 실행은 없고 검사는 늘 통과한다', () => {
+    expect(previewNextRun(form({ freq: 'MANUAL' }), NOW)).toBeNull()
+    expect(validateTaskRecurrence(form({ freq: 'MANUAL', time: 'xx' }))).toBeNull()
   })
 })

@@ -3,6 +3,7 @@ import type { ChatMessagePostedPayload } from '../types/chat-events.js';
 import type { ChatMessageItem } from '../clients/workplace-api.js';
 import type { PresentedAttachments } from './attachment-presenter.js';
 import { statusDisplay } from './status-display.js';
+import { isManualRule } from './user-message.js';
 import { formatKstShort, headUtf16, oneLine } from './text-format.js';
 
 /**
@@ -32,7 +33,9 @@ export function truncateIssueBodyForChat(body: string, issueKey: string): string
 // agent 에 없어 원문을 그대로 쓴다. 반복이 아니면(recurrence 없음) 빈 문자열.
 function recurrenceBlock(r: ChatMessagePostedPayload['recurrence']): string {
   if (!r) return '';
-  const when = r.rrule ? `${r.rrule} ${r.time}` : r.time;
+  // WP-2291: 직접 실행(FREQ=MANUAL)은 정한 시각이 없다 — 원문 규칙·시각 대신 「직접 실행(「지금 실행」)」으로 적는다.
+  const manual = r.rrule != null && isManualRule(r.rrule);
+  const when = manual ? '직접 실행(「지금 실행」)' : r.rrule ? `${r.rrule} ${r.time}` : r.time;
   const next = !r.enabled ? '없음(꺼짐)' : r.nextRunAt ? `${formatKstShort(r.nextRunAt)} KST` : '없음';
   // 맡긴 사람 — 회차는 이 사람의 결정만 따르므로, 이슈챗 AI 가 글쓴이가 맡긴 사람인지 보고 답하게 한다. 이름 속 줄바꿈은 공백으로(가짜 줄 방지).
   const owner = r.ownerName ? oneLine(r.ownerName) : '알 수 없음';
@@ -41,7 +44,7 @@ function recurrenceBlock(r: ChatMessagePostedPayload['recurrence']): string {
     `- 이 이슈는 AI 에게 맡긴 반복 업무입니다(${when}, 맡긴 사람 ${owner}, 담당 AI ${r.agentName != null ? oneLine(r.agentName) : '미지정'}, 다음 실행 ${next}).\n` +
     // 꺼진 반복은 다음 회차가 없어 글이 전달되지 않는다 — 전달된다고 답하지 않게 안내를 바꾼다.
     (r.enabled
-      ? `- 이슈챗에 사람이 남긴 최근 글(최대 20건, 길면 오래된 것부터 생략)이 다음 회차에 함께 전달됩니다. 회차는 맡긴 사람의 결정만 따릅니다.\n`
+      ? `- 이슈챗에 사람이 남긴 최근 글(최대 20건, 길면 오래된 것부터 생략)이 ${manual ? '다음 「지금 실행」 때' : '다음 회차에'} 함께 전달됩니다. 회차는 맡긴 사람의 결정만 따릅니다.\n`
       : `- 지금은 반복이 꺼져 있어 다음 회차가 없습니다.\n`)
   );
 }

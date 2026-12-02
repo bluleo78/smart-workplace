@@ -115,6 +115,16 @@ describe('buildChatUserMessage', () => {
       expect(msg.indexOf('## 반복 업무')).toBeGreaterThan(msg.indexOf('## 현재 이슈 컨텍스트'));
       expect(msg.indexOf('## 반복 업무')).toBeLessThan(msg.indexOf('## 최근 thread 흐름'));
     });
+    it('직접 실행(FREQ=MANUAL)이면 시각 없이 「직접 실행(「지금 실행」)」, 전달 시점도 「다음 「지금 실행」 때」 — 기존 일정은 그대로', () => {
+      const msg = buildChatUserMessage({ ...payload, recurrence: { ...rec, rrule: 'FREQ=MANUAL', nextRunAt: null } }, recent, NONE_PRESENTED);
+      expect(msg).toContain('(직접 실행(「지금 실행」), 맡긴 사람 홍길동');
+      expect(msg).not.toContain('FREQ=MANUAL');
+      expect(msg).toContain('이 다음 「지금 실행」 때 함께 전달됩니다');
+      expect(msg).not.toContain('다음 회차에');
+      const daily = buildChatUserMessage({ ...payload, recurrence: rec }, recent, NONE_PRESENTED);
+      expect(daily).toContain('(FREQ=DAILY 08:00, 맡긴 사람');
+      expect(daily).toContain('다음 회차에 함께 전달됩니다');
+    });
     it('enabled=false 면 다음 실행은 「없음(꺼짐)」', () => {
       const msg = buildChatUserMessage({ ...payload, recurrence: { ...rec, enabled: false } }, recent, NONE_PRESENTED);
       expect(msg).toContain('다음 실행 없음(꺼짐)');

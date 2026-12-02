@@ -35,6 +35,9 @@ import org.springframework.stereotype.Component;
  * <p>WP-1373: 「몇 시간마다」 — {@code FREQ=HOURLY;INTERVAL=n;BYDAY=MO,...;UNTILTIME=HH:mm}. 고른 요일마다 실행
  * 시각(run_time)부터 n 시간 간격으로, 「까지」(UNTILTIME) 시각 이하인 회차만 돈다. 사람이 없는 실행이 너무 잦지 않게 간격은 {@link
  * #HOURLY_INTERVALS} 만 받는다(최소 1시간). UNTILTIME 은 RFC 5545 에 없는 이 기능 전용 값이라 캘린더 전개기를 거치지 않고 여기서 계산한다.
+ *
+ * <p>WP-2291: 「직접 실행」 — {@code FREQ=MANUAL}. 정한 회차가 없어 스케줄러가 깨우지 않고 사람이 「지금 실행」을 누를 때만 돈다. 다음 회차는 늘
+ * 없고({@link #nextRunAfter} → null), 다른 항목은 받지 않는다. 이 기능 전용 값이라 캘린더 전개기를 거치지 않는다.
  */
 @Component
 @RequiredArgsConstructor
@@ -84,7 +87,14 @@ public class IssueRecurrenceRules {
           "SA", DayOfWeek.SATURDAY,
           "SU", DayOfWeek.SUNDAY);
 
-  private static final Set<String> FREQS = Set.of("DAILY", "WEEKLY", "MONTHLY", ONCE, HOURLY);
+  /** 「직접 실행」의 빈도 값(WP-2291) — 정기 회차 없이 「지금 실행」으로만 돈다. */
+  public static final String MANUAL = "MANUAL";
+
+  /** 「직접 실행」 규칙의 저장 모양(WP-2291) — 다른 항목이 없는 이 한 가지뿐이다. */
+  private static final String MANUAL_RULE = "FREQ=" + MANUAL;
+
+  private static final Set<String> FREQS =
+      Set.of("DAILY", "WEEKLY", "MONTHLY", ONCE, HOURLY, MANUAL);
   private static final Set<String> KEYS =
       Set.of("FREQ", "INTERVAL", "BYDAY", "BYMONTHDAY", "DATE", "UNTILTIME");
   private static final Set<String> WEEKDAYS = DAY_OF_WEEK.keySet();
@@ -94,9 +104,9 @@ public class IssueRecurrenceRules {
   /**
    * 반복 규칙을 검증하고 저장할 값(앞뒤 공백 제거·대문자)을 돌려준다. 허용: FREQ=DAILY, FREQ=WEEKLY;BYDAY=MO,WE,
    * FREQ=MONTHLY;BYMONTHDAY=15(쉼표 목록 허용), FREQ=ONCE[;DATE=yyyy-MM-dd](WP-1315),
-   * FREQ=HOURLY;INTERVAL=n;BYDAY=..;UNTILTIME=HH:mm(WP-1373). 그 밖의 키·빈도, 「몇 시간마다」 밖의 INTERVAL≠1 은
-   * 400. 「까지」 시각이 실행 시각보다 뒤인지는 시각을 함께 보는 {@link #checkHourlyWindow} 가 본다 — 저장은 둘을 함께 부르는 {@link
-   * #normalizeForSave} 를 쓴다.
+   * FREQ=HOURLY;INTERVAL=n;BYDAY=..;UNTILTIME=HH:mm(WP-1373), FREQ=MANUAL(WP-2291, 다른 항목 없음). 그 밖의
+   * 키·빈도, 「몇 시간마다」 밖의 INTERVAL≠1 은 400. 「까지」 시각이 실행 시각보다 뒤인지는 시각을 함께 보는 {@link #checkHourlyWindow}
+   * 가 본다 — 저장은 둘을 함께 부르는 {@link #normalizeForSave} 를 쓴다.
    */
   public String normalizeRrule(String raw) {
     if (raw == null || raw.isBlank()) throw invalid("반복 규칙을 입력해 주세요");
@@ -114,7 +124,12 @@ public class IssueRecurrenceRules {
     }
     String freq = parts.get("FREQ");
     if (freq == null || !FREQS.contains(freq)) {
-      throw invalid("실행 일정은 한 번만·매일·매주·매월·몇 시간마다만 쓸 수 있습니다");
+      throw invalid("실행 일정은 직접 실행·한 번만·매일·매주·매월·몇 시간마다만 쓸 수 있습니다");
+    }
+    // 「직접 실행」(WP-2291)은 정할 회차가 없어 다른 항목(요일·날짜·간격 등)을 받지 않는다 — 저장 모양은 늘 FREQ=MANUAL.
+    if (MANUAL.equals(freq)) {
+      if (parts.size() > 1) throw invalid("직접 실행에는 요일·날짜·간격 같은 항목을 쓸 수 없습니다");
+      return MANUAL_RULE;
     }
     if (ONCE.equals(freq)) return normalizeOnce(parts);
     if (HOURLY.equals(freq)) return normalizeHourly(parts);
@@ -289,6 +304,14 @@ public class IssueRecurrenceRules {
     }
   }
 
+  /**
+   * 「직접 실행」 규칙인지(WP-2291) — 저장 모양 {@code FREQ=MANUAL} 과 정확히 같을 때만(대소문자 무시, null 이면 false). 다음 회차
+   * 계산·작업 기록 메모를 가를 때 쓴다.
+   */
+  public static boolean isManual(String rrule) {
+    return rrule != null && rrule.equalsIgnoreCase(MANUAL_RULE);
+  }
+
   /** 「한 번만」 예약 규칙인지(WP-1315). 규칙을 읽을 수 없으면 false. */
   public static boolean isOnce(String rrule) {
     return rrule != null && ONCE_RULE.matcher(rrule).matches();
@@ -384,6 +407,8 @@ public class IssueRecurrenceRules {
    * 2년 안에 회차가 없으면(이론상 없음) null.
    */
   public Instant nextRunAfter(String rrule, LocalTime runTime, Instant after) {
+    // 「직접 실행」(WP-2291)은 정기 회차가 없다 — 「지금 실행」으로만 돈다.
+    if (isManual(rrule)) return null;
     // 「한 번만」(WP-1315)은 정한 날짜·시각 하나뿐 — after 뒤면 그 시각, 이미 지났으면(실행했거나 놓침) 다음 회차가 없다.
     if (isOnce(rrule)) {
       LocalDate date = onceDate(rrule);
