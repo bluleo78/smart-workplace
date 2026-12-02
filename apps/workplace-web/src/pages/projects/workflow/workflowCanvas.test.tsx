@@ -203,7 +203,7 @@ describe('WorkflowCanvas', () => {
   it('fit_nodesInitialized_afterUserMove_doesNotRefit', () => {
     const { rerender } = renderWithProviders(<div style={{ width: 1000, height: 600 }}><WorkflowCanvas yaml={YAML} /></div>)
     screen.getByTestId('workflow-canvas').getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 300, width: 1000, height: 300, x: 0, y: 0, toJSON: () => ({}) })
-    ;(spy.props as unknown as { onMoveStart: (e: unknown) => void }).onMoveStart(new MouseEvent('wheel'))
+    act(() => { (spy.props as unknown as { onMoveStart: (e: unknown) => void }).onMoveStart(new MouseEvent('wheel')) })
     spy.nodesInitialized = true
     rerender(<div style={{ width: 1000, height: 600 }}><WorkflowCanvas yaml={YAML} /></div>)
     expect(spy.setViewport).toHaveLength(0)

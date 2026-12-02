@@ -3,7 +3,7 @@ import { getViewportForBounds, type Rect, type Viewport } from '@xyflow/react'
 /*
  * 워크플로우 그래프 맞춤 시야 계산(WP-2282) — 처음 열 때의 맞춤은 배율을 80%~120% 로 묶어 글자가 읽히게 하고,
  * 「맞춤」 단추(full)는 기존처럼 전체 범위(MIN_ZOOM~MAX_ZOOM)로 그래프 전체를 담는다.
- * WorkflowCanvas.tsx 가 이 모듈을 import 하므로 순환을 피하려고 맞춤 상수를 여기에 두고 그쪽에서 다시 export 한다.
+ * 맞춤 상수(배율 한계·여백·fitView 옵션)의 단일 원본은 이 모듈이다 — 편집기·읽기 전용 캔버스·테스트가 여기서 바로 import 한다.
  */
 
 /**
