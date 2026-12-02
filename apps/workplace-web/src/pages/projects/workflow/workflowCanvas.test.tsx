@@ -1,12 +1,51 @@
 // 읽기 전용 워크플로우 캔버스(WP-2237) — 편집 도구 없이 그래프를 그리고, 실행 한 건을 노드 칠·지나간 선·질문 표식으로 칠한다.
-import { fireEvent, screen, waitFor } from '@testing-library/react'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { WorkflowNodeRun, WorkflowRunDetail } from '@/lib/workflowRuns'
 import type { WorkflowModel } from '@/lib/workflows'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import { WorkflowCanvas } from './WorkflowCanvas'
+import { INITIAL_FIT_VIEW_OPTIONS, INITIAL_MAX_ZOOM, INITIAL_MIN_ZOOM } from './workflowFit'
+
+// 첫 그리기 옵션(fitViewOptions)을 잡고 시야 이동(setViewport)을 기록한다 — jsdom 은 노드를 재지 않아 useNodesInitialized 도 강제로 준다(WP-2282)
+const spy = vi.hoisted(() => ({
+  props: null as null | { fitViewOptions?: unknown; minZoom?: number; maxZoom?: number },
+  setViewport: [] as { x: number; y: number; zoom: number }[],
+  nodesInitialized: null as null | boolean,
+}))
+vi.mock('@xyflow/react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@xyflow/react')>()
+  const { useMemo } = await import('react')
+  return {
+    ...actual,
+    useNodesInitialized: (...args: Parameters<typeof actual.useNodesInitialized>) => {
+      const real = actual.useNodesInitialized(...args)
+      return spy.nodesInitialized ?? real
+    },
+    ReactFlow: (props: React.ComponentProps<typeof actual.ReactFlow>) => {
+      spy.props = props as never
+      return <actual.ReactFlow {...props} />
+    },
+    useReactFlow: () => {
+      const flow = actual.useReactFlow()
+      return useMemo(() => ({
+        ...flow,
+        setViewport: (v: { x: number; y: number; zoom: number }, o?: { duration?: number }) => {
+          spy.setViewport.push(v)
+          return flow.setViewport(v, o)
+        },
+      }), [flow])
+    },
+  }
+})
+
+beforeEach(() => {
+  spy.props = null
+  spy.setViewport = []
+  spy.nodesInitialized = null
+})
 
 // jsdom 에는 ReactFlow 가 쓰는 DOMMatrixReadOnly 가 없다 — 편집기 테스트와 같은 최소 스텁(ResizeObserver 는 setup.ts 가 깐다)
 beforeAll(() => {
@@ -98,6 +137,76 @@ describe('WorkflowCanvas', () => {
     for (const name of ['축소', '확대', '맞춤']) expect(screen.getByRole('button', { name })).toBeInTheDocument()
     // 미니맵은 없다
     expect(document.querySelector('.react-flow__minimap')).toBeNull()
+  })
+
+  // WP-2282 — 첫 그리기 옵션은 0.8~1.2, 노드를 잰 뒤 시야를 만지기 전이면 한 번 다시 맞추고, 「맞춤」 단추는 전체 범위(0.2~2)로 맞춘다
+  it('fit_initialThenButton_usesModeRange', () => {
+    const { rerender } = renderWithProviders(<div style={{ width: 1000, height: 600 }}><WorkflowCanvas yaml={YAML} /></div>)
+    expect(spy.props?.fitViewOptions).toBe(INITIAL_FIT_VIEW_OPTIONS)
+    expect(spy.props?.minZoom).toBe(0.2)
+    expect(spy.props?.maxZoom).toBe(2)
+    // 세로가 낮은 캔버스 — 전체 범위로 맞추면 0.8 밑으로 줄어야 그래프가 다 들어온다
+    screen.getByTestId('workflow-canvas').getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 300, width: 1000, height: 300, x: 0, y: 0, toJSON: () => ({}) })
+    spy.nodesInitialized = true
+    rerender(<div style={{ width: 1000, height: 600 }}><WorkflowCanvas yaml={YAML} /></div>)
+    const lastZoom = () => spy.setViewport[spy.setViewport.length - 1].zoom
+    expect(spy.setViewport).toHaveLength(1)
+    expect(lastZoom()).toBeGreaterThanOrEqual(INITIAL_MIN_ZOOM)
+    expect(lastZoom()).toBeLessThanOrEqual(INITIAL_MAX_ZOOM)
+    fireEvent.click(screen.getByRole('button', { name: '맞춤' }))
+    expect(spy.setViewport).toHaveLength(2)
+    expect(lastZoom()).toBeLessThan(INITIAL_MIN_ZOOM)
+    expect(lastZoom()).toBeGreaterThanOrEqual(0.2)
+  })
+
+  // WP-2282 — 노드를 잰 순간 캔버스 크기가 0 이면 처음 다시 맞춤을 소진하지 않고, 크기가 생긴 뒤 다시 시도한다
+  it('fit_nodesInitialized_zeroRect_retriesLater', () => {
+    const ui = (yaml: string) => <div style={{ width: 1000, height: 600 }}><WorkflowCanvas yaml={yaml} /></div>
+    const { rerender } = renderWithProviders(ui(YAML))
+    const canvas = screen.getByTestId('workflow-canvas')
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) })
+    spy.nodesInitialized = true
+    rerender(ui(YAML))
+    expect(spy.setViewport).toHaveLength(0)
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 300, width: 1000, height: 300, x: 0, y: 0, toJSON: () => ({}) })
+    rerender(ui(YAML + '\n# 갱신\n'))
+    expect(spy.setViewport).toHaveLength(1)
+  })
+
+  // WP-2282 리뷰 — 크기 변화(숨은 칸이 보이게 됨)로 이미 맞췄으면 노드를 다 잰 뒤·노드 갱신 때 처음 맞춤을 다시 하지 않는다
+  it('fit_resizeRefit_consumesInitialRefit', () => {
+    const observers: { cb: ResizeObserverCallback; ro: ResizeObserver }[] = []
+    const Original = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class {
+      cb: ResizeObserverCallback
+      constructor(cb: ResizeObserverCallback) { this.cb = cb; observers.push({ cb, ro: this as unknown as ResizeObserver }) }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    try {
+      const ui = (yaml: string) => <div style={{ width: 1000, height: 600 }}><WorkflowCanvas yaml={yaml} /></div>
+      const { rerender } = renderWithProviders(ui(YAML))
+      screen.getByTestId('workflow-canvas').getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 300, width: 1000, height: 300, x: 0, y: 0, toJSON: () => ({}) })
+      // 캔버스 관찰자가 여럿 걸려 있을 수 있어(효과 다시 실행) 맞춘 횟수 자체가 아니라 그 뒤로 늘지 않는지를 본다
+      act(() => { for (const o of observers) o.cb([], o.ro) })
+      const fitted = spy.setViewport.length
+      expect(fitted).toBeGreaterThanOrEqual(1)
+      spy.nodesInitialized = true
+      rerender(ui(YAML + '\n# 갱신\n'))
+      expect(spy.setViewport).toHaveLength(fitted)
+    } finally {
+      globalThis.ResizeObserver = Original
+    }
+  })
+
+  it('fit_nodesInitialized_afterUserMove_doesNotRefit', () => {
+    const { rerender } = renderWithProviders(<div style={{ width: 1000, height: 600 }}><WorkflowCanvas yaml={YAML} /></div>)
+    screen.getByTestId('workflow-canvas').getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 300, width: 1000, height: 300, x: 0, y: 0, toJSON: () => ({}) })
+    ;(spy.props as unknown as { onMoveStart: (e: unknown) => void }).onMoveStart(new MouseEvent('wheel'))
+    spy.nodesInitialized = true
+    rerender(<div style={{ width: 1000, height: 600 }}><WorkflowCanvas yaml={YAML} /></div>)
+    expect(spy.setViewport).toHaveLength(0)
   })
 
   it('run_paintsNodesAndTraversedEdges', async () => {

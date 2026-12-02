@@ -15,7 +15,7 @@ import { applyConnection } from './applyConnection'
 import type { DrawerState, GraphProblems } from './drawerModel'
 import { computeGraphLayout, drawnEdge, SHAPE_SIZE } from './graphLayout'
 import { addAskPath, autoLayout, connectFromFlow, moveManyFromDrag, parseWorkflowGraph, placeNodes, REFUSE_NO_ROLE, REFUSE_SELF, type WorkflowGraph } from './graphYaml'
-import { FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM } from './WorkflowCanvas'
+import { FIT_VIEW_OPTIONS, INITIAL_FIT_VIEW_OPTIONS, INITIAL_MAX_ZOOM, INITIAL_MIN_ZOOM, MAX_ZOOM, MIN_ZOOM } from './workflowFit'
 import { WorkflowGraphEditor } from './WorkflowGraphEditor'
 import { ASK_TIP } from './WorkflowGraphShapes'
 
@@ -88,12 +88,18 @@ const captured = vi.hoisted(() => ({
 const flowSpy = vi.hoisted(() => ({
   setViewport: [] as { x: number; y: number; zoom: number }[],
   viewport: null as null | { x: number; y: number; zoom: number },
+  // useNodesInitialized 를 강제로 돌려준다 — jsdom 은 노드를 재지 않아 실제 값이 끝내 false 라 처음 맞춤 재계산(WP-2282)을 흉내 낸다. null 이면 실제 값.
+  nodesInitialized: null as null | boolean,
 }))
 vi.mock('@xyflow/react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@xyflow/react')>()
   const { useMemo: useMemoReal } = await import('react')
   return {
     ...actual,
+    useNodesInitialized: (...args: Parameters<typeof actual.useNodesInitialized>) => {
+      const real = actual.useNodesInitialized(...args)
+      return flowSpy.nodesInitialized ?? real
+    },
     ReactFlow: (props: React.ComponentProps<typeof actual.ReactFlow>) => {
       captured.props = props as never
       return <actual.ReactFlow {...props} />
@@ -120,6 +126,7 @@ beforeEach(() => {
   captured.props = null
   flowSpy.setViewport = []
   flowSpy.viewport = null
+  flowSpy.nodesInitialized = null
 })
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -131,9 +138,16 @@ beforeAll(() => {
   class ResizeObserverStub {
     cb: ResizeObserverCallback
     constructor(cb: ResizeObserverCallback) { this.cb = cb }
-    observe(el: Element) { if (el.classList.contains('@container/editor')) rootObservers.add({ el, cb: this.cb, ro: this as unknown as ResizeObserver }) }
+    observe(el: Element) {
+      if (el.classList.contains('@container/editor')) rootObservers.add({ el, cb: this.cb, ro: this as unknown as ResizeObserver })
+      // 캔버스 크기 변화 다시 맞춤(WP-2282)을 부르려고 캔버스 관찰자도 붙든다
+      if (el.getAttribute('data-testid') === 'workflow-graph-canvas') canvasObservers.add({ el, cb: this.cb, ro: this as unknown as ResizeObserver })
+    }
     unobserve() {}
-    disconnect() { for (const o of rootObservers) if (o.ro === (this as unknown as ResizeObserver)) rootObservers.delete(o) }
+    disconnect() {
+      for (const o of rootObservers) if (o.ro === (this as unknown as ResizeObserver)) rootObservers.delete(o)
+      for (const o of canvasObservers) if (o.ro === (this as unknown as ResizeObserver)) canvasObservers.delete(o)
+    }
   }
   class DOMMatrixStub {
     m22 = 1
@@ -149,7 +163,14 @@ function setEditorWidth(width: number) {
     for (const o of rootObservers) o.cb([{ target: o.el, contentRect: { width, height: 600 } } as unknown as ResizeObserverEntry], o.ro)
   })
 }
-afterEach(() => rootObservers.clear())
+const canvasObservers = new Set<{ el: Element; cb: ResizeObserverCallback; ro: ResizeObserver }>()
+/** 캔버스 크기가 바뀐 것처럼 알린다(가짜 ResizeObserver) — 만지기 전 자동 다시 맞춤을 부른다(WP-2282) */
+function resizeCanvas() {
+  act(() => {
+    for (const o of canvasObservers) o.cb([{ target: o.el } as unknown as ResizeObserverEntry], o.ro)
+  })
+}
+afterEach(() => { rootObservers.clear(); canvasObservers.clear() })
 
 /** 검사 결과가 없는 기본값 — 렌더마다 새 객체를 만들지 않게 밖에 둔다 */
 const NO_GRAPH_PROBLEMS: GraphProblems = { problems: [], checking: false, failed: false, stale: false, onRetry: () => {} }
@@ -1254,7 +1275,99 @@ it('graphFit_reservesTopForTools', () => {
   expect(FIT_VIEW_OPTIONS.padding).toEqual({ top: '64px', right: '24px', bottom: '72px', left: '24px' })
   expect(captured.props).toBeNull()
   renderWithProviders(<Harness initial={FIXTURE} />)
-  expect((captured.props as { fitViewOptions?: unknown } | null)?.fitViewOptions).toBe(FIT_VIEW_OPTIONS)
+  // WP-2282 — 처음 맞춤 옵션은 여백 그대로에 배율 0.8~1.2, ReactFlow 의 minZoom·maxZoom 은 손 조작용 0.2·2 그대로
+  const props = captured.props as { fitViewOptions?: unknown; minZoom?: number; maxZoom?: number } | null
+  expect(props?.fitViewOptions).toBe(INITIAL_FIT_VIEW_OPTIONS)
+  expect(INITIAL_FIT_VIEW_OPTIONS.padding).toEqual(FIT_VIEW_OPTIONS.padding)
+  expect(props?.minZoom).toBe(0.2)
+  expect(props?.maxZoom).toBe(2)
+})
+
+// WP-2282 — 처음 맞춤·만지기 전 자동 다시 맞춤은 0.8~1.2, 「맞춤」 단추부터는 전체 범위(0.2~2)
+it('fit_initialThenButton_usesModeRange', () => {
+  const { rerender } = renderWithProviders(<Harness initial={FIXTURE} />)
+  const canvas = screen.getByTestId('workflow-graph-canvas')
+  // 세로가 낮은 캔버스 — 전체 범위로 맞추면 0.8 밑으로 줄어야 그래프가 다 들어온다
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 300, width: 1000, height: 300, x: 0, y: 0, toJSON: () => ({}) })
+  const lastZoom = () => flowSpy.setViewport[flowSpy.setViewport.length - 1].zoom
+  // (a) 노드를 잰 뒤 처음 맞춤 재계산 — 0.8~1.2 안
+  flowSpy.nodesInitialized = true
+  rerender(<Harness initial={FIXTURE} />) // 강제 값을 읽도록 다시 그린다 — 노드를 잰 뒤 처음 맞춤이 한 번 돈다
+  expect(flowSpy.setViewport.length).toBeGreaterThan(0)
+  expect(lastZoom()).toBeGreaterThanOrEqual(INITIAL_MIN_ZOOM)
+  expect(lastZoom()).toBeLessThanOrEqual(INITIAL_MAX_ZOOM)
+  // (b) 「맞춤」 단추 — 전체 범위라 0.8 밑으로 내려가 그래프 전체를 담는다
+  fireEvent.click(within(screen.getByTestId('workflow-graph-zoom')).getByRole('button', { name: '맞춤' }))
+  const full = lastZoom()
+  expect(full).toBeLessThan(INITIAL_MIN_ZOOM)
+  expect(full).toBeGreaterThanOrEqual(MIN_ZOOM)
+  // (c) 그 뒤 크기 변화 자동 다시 맞춤도 전체 범위
+  const before = flowSpy.setViewport.length
+  resizeCanvas()
+  expect(flowSpy.setViewport.length).toBeGreaterThan(before)
+  expect(lastZoom()).toBe(full)
+})
+
+// WP-2282 — 노드를 다 잰 뒤(useNodesInitialized) 시야를 만지기 전이면 처음 맞춤을 한 번 다시 계산한다(큰 그래프 위쪽 정렬)
+it('fit_nodesInitialized_refitsOnceUnlessTouched', () => {
+  const { rerender } = renderWithProviders(<Harness initial={FIXTURE} />)
+  screen.getByTestId('workflow-graph-canvas').getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700, x: 0, y: 0, toJSON: () => ({}) })
+  expect(flowSpy.setViewport).toHaveLength(0)
+  flowSpy.nodesInitialized = true
+  rerender(<Harness initial={FIXTURE} />)
+  expect(flowSpy.setViewport).toHaveLength(1)
+  // 한 번뿐 — 다시 그려도 더 맞추지 않는다
+  rerender(<Harness initial={FIXTURE} />)
+  expect(flowSpy.setViewport).toHaveLength(1)
+})
+
+// WP-2282 — 노드를 잰 순간 캔버스 크기가 0 이면 처음 다시 맞춤을 소진하지 않고, 크기가 생긴 뒤 다시 시도한다
+it('fit_nodesInitialized_zeroRect_retriesLater', () => {
+  const { rerender } = renderWithProviders(<Harness initial={FIXTURE} />)
+  const canvas = screen.getByTestId('workflow-graph-canvas')
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) })
+  flowSpy.nodesInitialized = true
+  rerender(<Harness initial={FIXTURE} />)
+  expect(flowSpy.setViewport).toHaveLength(0)
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700, x: 0, y: 0, toJSON: () => ({}) })
+  // 노드가 바뀌어(YAML 갱신) 효과가 다시 돈다 — 소진되지 않았으니 이번에는 맞춘다
+  rerender(<Harness initial={FIXTURE + '\n# 갱신\n'} />)
+  expect(flowSpy.setViewport).toHaveLength(1)
+})
+
+// WP-2282 리뷰 — 크기 변화 다시 맞춤으로 이미 맞췄으면 노드를 다 잰 뒤의 처음 맞춤을 다시 하지 않는다(뒤늦게 시야가 튀지 않게)
+it('fit_resizeRefit_consumesInitialRefit', () => {
+  const { rerender } = renderWithProviders(<Harness initial={FIXTURE} />)
+  screen.getByTestId('workflow-graph-canvas').getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700, x: 0, y: 0, toJSON: () => ({}) })
+  resizeCanvas()
+  expect(flowSpy.setViewport).toHaveLength(1)
+  flowSpy.nodesInitialized = true
+  rerender(<Harness initial={FIXTURE} />)
+  expect(flowSpy.setViewport).toHaveLength(1)
+})
+
+// WP-2282 리뷰 — 서랍이 열린 채 노드를 다 쟀으면 그 처음 맞춤은 쓰고 넘긴다 — 서랍을 닫을 때 서랍을 연 동안의 시야를 되돌리지 않는다
+it('fit_drawerOpenAtMeasure_doesNotRefitOnClose', async () => {
+  const { rerender } = renderWithProviders(<Harness initial={FIXTURE} />)
+  screen.getByTestId('workflow-graph-canvas').getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700, x: 0, y: 0, toJSON: () => ({}) })
+  const node = screen.getByLabelText('개발, AI · developer')
+  fireEvent.keyDown(node, { key: 'Enter' })
+  expect(await screen.findByRole('heading', { level: 3, name: '개발' })).toBeInTheDocument()
+  flowSpy.nodesInitialized = true
+  rerender(<Harness initial={FIXTURE} />)
+  const afterOpen = flowSpy.setViewport.length
+  fireEvent.keyDown(node, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('button', { name: '이름 고치기' })).toBeNull())
+  expect(flowSpy.setViewport).toHaveLength(afterOpen)
+})
+
+it('fit_nodesInitialized_afterUserMove_doesNotRefit', () => {
+  const { rerender } = renderWithProviders(<Harness initial={FIXTURE} />)
+  screen.getByTestId('workflow-graph-canvas').getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700, x: 0, y: 0, toJSON: () => ({}) })
+  act(() => { (captured.props as unknown as { onMoveStart: (e: unknown) => void }).onMoveStart(new MouseEvent('wheel')) })
+  flowSpy.nodesInitialized = true
+  rerender(<Harness initial={FIXTURE} />)
+  expect(flowSpy.setViewport).toHaveLength(0)
 })
 
 it('zoomBounds_minZoomIsPointTwo_fitCanShowLargeGraphs', () => {

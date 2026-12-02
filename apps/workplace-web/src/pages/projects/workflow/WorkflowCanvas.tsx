@@ -1,8 +1,8 @@
 import '@xyflow/react/dist/style.css'
 
 import {
-  Background, ConnectionMode, type Edge, getViewportForBounds, MarkerType, type Node, Panel, type PanelPosition, ReactFlow, ReactFlowProvider, useReactFlow,
-  useViewport,
+  Background, ConnectionMode, type Edge, MarkerType, type Node, Panel, type PanelPosition, ReactFlow, ReactFlowProvider,
+  useReactFlow, useViewport,
 } from '@xyflow/react'
 import { MessageCircleQuestion, Minus, Plus } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -20,6 +20,8 @@ import { stopFlowKeys } from './flowKeys'
 import { edgeAriaLabel, GRAPH_ARIA_LABEL_CONFIG_READONLY, nodeAriaLabel } from './graphA11y'
 import { drawnEdge, edgeTangent, flowHandles, isShapeNode, nodeSize, routedPoints } from './graphLayout'
 import { parseWorkflowGraph, placeNodes, type WorkflowGraph } from './graphYaml'
+import { useInitialRefit } from './useInitialRefit'
+import { type FitMode, fitViewportFor, INITIAL_FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM } from './workflowFit'
 import { type FlowNodeData, GraphLegend, RoutedEdge, type RoutedEdgeData, WorkflowNodeView } from './WorkflowGraphShapes'
 
 /*
@@ -37,22 +39,6 @@ const EDGE_MARKER = { type: MarkerType.ArrowClosed, width: 16, height: 16 }
 const BACK_EDGE_MARKER = { ...EDGE_MARKER, color: 'var(--warning-text)' }
 /** 실행이 지나간 선의 화살촉 — 선과 같은 성공색(WP-2237) */
 const TRAVERSED_EDGE_MARKER = { ...EDGE_MARKER, color: 'var(--success)' }
-
-/**
- * 배율 한계 — 하한 0.2, 상한 2. 맞춤 계산과 확대·축소 한계 판단이 ReactFlow minZoom·maxZoom 과 함께 쓴다.
- * WP-2188: 하한이 0.5 면 노드가 많은 큰 그래프의 「맞춤」이 50% 에서 멈춰 다 들어오지 않았다 — 0.2 까지 내려 큰 그래프도 한눈에 맞춘다.
- * 작은 그래프는 getViewportForBounds 가 MAX_ZOOM 까지만 키우므로 그대로 크게 맞춰진다.
- */
-export const MIN_ZOOM = 0.2
-export const MAX_ZOOM = 2
-/** 캔버스 왼쪽 위 도구 패널이 덮는 높이(px) — FIT_VIEW_OPTIONS.padding.top 과 같다(WP-2178) */
-export const TOOLS_TOP_INSET = 64
-/**
- * 처음 맞춤·「맞춤」 단추가 함께 쓰는 여백(WP-2178) — 위는 왼쪽 위 도구 줄(좁은 폭 단추 40px + 패널 위치 12px + 여유 12px)을 덮을 만큼 남겨
- * 노드가 도구 밑에 가려지지 않게 한다. 아래는 왼쪽 아래 범례(좁은 폭에서 두 줄 ≈48px + 위치 12px)와 좁은 폭 배율 상자(40px + 12px)를
- * 덮을 만큼 남긴다 — 좁은 폭 실화면에서 「끝」 노드가 범례 밑에 가려졌다(WP-2178).
- */
-export const FIT_VIEW_OPTIONS = { padding: { top: `${TOOLS_TOP_INSET}px`, right: '24px', bottom: '72px', left: '24px' } } as const
 
 /** 도구 패널 단추 공통 — 바깥 상자가 없으니 단추마다 불투명 배경·그림자를 입고, 좁은 편집기(터치)는 40px·편집기 폭 @3xl/editor 이상은 32px */
 // WP-2188: 다크의 --card·--accent 는 알파(4.5%·7%)라 단추 배경으로 깔면 뒤의 노드가 비친다. 그래서 불투명한 bg-popover 로 고정한다
@@ -254,27 +240,36 @@ function ReadOnlyCanvas({ graph, run, ariaLabel }: { graph: WorkflowGraph; run?:
   // 사용자가 시야를 만졌는지 — 만지지 않았으면 캔버스 크기가 바뀔 때 다시 맞춘다(편집기와 같은 규칙, WP-2178)
   const viewTouched = useRef(false)
   const markViewTouched = useCallback(() => { viewTouched.current = true }, [])
+  // 자동 다시 맞춤의 배율 범위(WP-2282) — 처음·만지기 전은 80%~120%(initial), 「맞춤」 단추를 누른 뒤로는 전체 범위(full)
+  const fitMode = useRef<FitMode>('initial')
   // 처음 맞춤과 같은 시야로 지금 바로 맞춘다 — 편집기 fitNow 와 같은 계산(ReactFlow fitView() 는 노드 갱신까지 미뤄질 수 있다)
   const fitNow = useCallback((duration = 200) => {
     const canvas = canvasRef.current
     const nodesNow = flow.getNodes()
-    if (!canvas || nodesNow.length === 0) return
+    if (!canvas || nodesNow.length === 0) return false
     const rect = canvas.getBoundingClientRect()
-    if (rect.width === 0 || rect.height === 0) return
-    void flow.setViewport(getViewportForBounds(flow.getNodesBounds(nodesNow), rect.width, rect.height, MIN_ZOOM, MAX_ZOOM, FIT_VIEW_OPTIONS.padding), { duration })
+    if (rect.width === 0 || rect.height === 0) return false
+    void flow.setViewport(fitViewportFor(flow.getNodesBounds(nodesNow), rect.width, rect.height, fitMode.current), { duration })
+    // 실제로 시야를 걸었는지 알린다(WP-2282) — 노드를 잰 뒤 처음 다시 맞춤이 캔버스 크기 0 등에 막혔는지 가린다
+    return true
   }, [flow])
   const fitFromButton = useCallback(() => {
     viewTouched.current = false
+    // WP-2282 — 「맞춤」 을 누르면 이후 자동 다시 맞춤도 전체 범위로 맞춘다
+    fitMode.current = 'full'
     fitNow()
   }, [fitNow])
+  // 노드를 다 잰 뒤 한 번 처음 맞춤 — 편집기와 같은 규칙(WP-2282, useInitialRefit)
+  const markInitialRefitDone = useInitialRefit(fitNow, viewTouched, false, nodes)
   // 세 칸 보기의 칸 폭이 바뀌거나 창 크기가 바뀌면 줄어든 캔버스에 다시 맞춘다 — 계속 바뀌는 크기 변화라 애니메이션 없이(0)
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => { if (!viewTouched.current) fitNow(0) })
+    // 여기서 맞췄으면 노드를 다 잰 뒤 한 번 하는 처음 맞춤도 끝난 것으로 친다 — 숨은 칸에서 열려 크기 변화로 맞춘 뒤 실행 갱신(노드 변화)이 시야를 다시 튀게 하지 않게(WP-2282 리뷰)
+    const observer = new ResizeObserver(() => { if (!viewTouched.current && fitNow(0)) markInitialRefitDone() })
     observer.observe(canvas)
     return () => observer.disconnect()
-  }, [fitNow])
+  }, [fitNow, markInitialRefitDone])
   return (
     // ReactFlow 의 .react-flow 는 height: 100% 라 부모 높이가 확정이어야 한다 — 부르는 칸이 높이를 준다(h-full)
     // 바깥은 @container/editor — 배율 도구·도구 단추(ZoomControls·TOOL_BUTTON_CLASS)의 @3xl/editor 규칙이 이 캔버스 폭으로 갈린다
@@ -289,7 +284,7 @@ function ReadOnlyCanvas({ graph, run, ariaLabel }: { graph: WorkflowGraph; run?:
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           fitView
-          fitViewOptions={FIT_VIEW_OPTIONS}
+          fitViewOptions={INITIAL_FIT_VIEW_OPTIONS}
           minZoom={MIN_ZOOM}
           maxZoom={MAX_ZOOM}
           // 사용자가 일으킨 이동(event 있음)만 센다 — 프로그램 이동(맞춤)은 event 가 null
