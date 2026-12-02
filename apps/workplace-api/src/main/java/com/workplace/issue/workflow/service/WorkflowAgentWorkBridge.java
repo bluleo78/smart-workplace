@@ -4,6 +4,7 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.dto.AgentWorkState;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueStatuses;
+import com.workplace.issue.outbound.WorkflowRunChangeNotifier;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeEntered;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeWakeEvent;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowRunEnded;
@@ -92,6 +93,7 @@ public class WorkflowAgentWorkBridge {
   private final WorkflowVocabularyLookup vocabularyLookup;
   private final ApplicationEventPublisher publisher;
   private final ObjectMapper objectMapper;
+  private final WorkflowRunChangeNotifier runChangeNotifier;
 
   /**
    * 머무는 노드 진입 — agent_task 이면 노드 담당 중 AI 를 깨운다. human_task 는 agent_work 를 만들지 않는다(사람 할 일은 다른 이슈의
@@ -374,6 +376,7 @@ public class WorkflowAgentWorkBridge {
     runRepository.blockNodeRun(visit.id(), nodeStatus, waitingReason, error);
     runRepository.insertEvent(
         run.id(), eventType, objectMapper.writeValueAsString(payload), actorId, now);
+    runChangeNotifier.changed(run.id()); // WP-2289: 실행 화면 실시간 갱신
     return true;
   }
 
@@ -460,6 +463,7 @@ public class WorkflowAgentWorkBridge {
         objectMapper.writeValueAsString(WorkflowRunWriter.map("node", node, "reason", reason)),
         actorId,
         now);
+    runChangeNotifier.changed(runId); // WP-2289: 실행 화면 실시간 갱신
     publisher.publishEvent(
         new WorkflowRunEnded(TenantContext.get(), runId, issueId, RunState.CANCELED));
   }

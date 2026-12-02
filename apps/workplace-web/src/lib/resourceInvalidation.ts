@@ -17,6 +17,7 @@ import { messagingKeys } from '../hooks/queries/messagingKeys';
 import { notificationKeys } from '../hooks/queries/notificationKeys';
 import { projectStatusesKey } from '../hooks/queries/useProjectStatuses';
 import { wikiKeys } from '../hooks/queries/wikiKeys';
+import { workflowRunKeys } from '../hooks/queries/workflowRunKeys';
 
 /** 서버 ResourceSseDispatcher payload — attrs 는 평탄화되어 온다. */
 export interface ResourceChangedPayload {
@@ -28,6 +29,9 @@ export interface ResourceChangedPayload {
   actorId?: number | null;
   projectKey?: string;
   issueNumber?: number;
+  /** workflow-run 이벤트가 싣는 정의·이슈 id — 열린 실행 화면·이슈 카드만 좁혀 다시 읽는다(WP-2289). */
+  workflowId?: number;
+  issueId?: number;
   channelId?: number;
   spaceId?: number;
   accountId?: number;
@@ -120,6 +124,21 @@ const notificationsOnDelete = (p: ResourceChangedPayload): InvalidationTarget[] 
 
 // 리소스 → 무효화 대상. 새 리소스는 resource-contract.json 과 함께 여기에 규칙을 추가한다.
 const RULES: Record<string, Rule> = {
+  // 워크플로우 실행 변화(WP-2289) — 서버가 커밋 뒤 실행당 1건 낸다. 내용은 싣지 않으니 열린 실행 상세·목록·건수·노드 방문·내 차례·이슈 카드를 다시 읽는다.
+  // workflowId·issueId 를 모르는 이벤트는 접두사로 넓게 무효화한다.
+  'workflow-run': (p) => [
+    ...(p.workflowId != null
+      ? [
+          { queryKey: workflowRunKeys.lists(p.workflowId) },
+          { queryKey: workflowRunKeys.counts(p.workflowId) },
+          { queryKey: [...workflowRunKeys.all, 'node-visits', p.workflowId] },
+        ]
+      : [{ queryKey: workflowRunKeys.all }]),
+    ...(p.ids ?? []).map((id) => ({ queryKey: workflowRunKeys.detail(id) })),
+    { queryKey: workflowRunKeys.myTurns() },
+    ...(p.issueId != null ? [{ queryKey: issueWorkflowKeys.detail(p.issueId) }] : [{ queryKey: issueWorkflowKeys.all }]),
+    { queryKey: ['ai-tasks'] },
+  ],
   // 이벤트가 이슈 id 를 실으면 워크플로우 캐시는 그 이슈 것만 다시 읽는다(없으면 접두사 전체).
   issue: (p) => (p.projectKey ? [...issueTargets(p.projectKey, p.ids), ...notificationsOnDelete(p)] : []),
   project: (p) => [

@@ -52,6 +52,7 @@ class WorkflowRunWriterTest {
           mock(IssueAssigneeService.class),
           mock(IssueCommentService.class),
           mock(IssueChangeNotifier.class),
+          mock(com.workplace.issue.outbound.WorkflowRunChangeNotifier.class),
           publisher,
           JsonMapper.builder().build());
 
