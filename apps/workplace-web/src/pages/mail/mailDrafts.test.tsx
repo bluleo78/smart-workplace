@@ -1853,3 +1853,10 @@ test('QUEUED 행 안내 토스트는 SEND_UNDO_MS(10초) 동안 떠 있다', asy
   await tick(2_000)
   await waitFor(() => expect(screen.queryByText('이 메일은 이미 보내는 중이에요')).not.toBeInTheDocument())
 })
+
+test('임시보관함 목록 칸 경계에 「메일 목록 폭 조절」 손잡이가 하나 있다(WP-2268)', async () => {
+  const server = draftServer([draftDetail({ id: 7, subject: '손잡이 확인', version: 1 })])
+  renderMail('/mail/1?folder=drafts', { handlers: server.handlers })
+  const list = await screen.findByTestId('mail-list')
+  expect(within(list).getAllByRole('separator', { name: '메일 목록 폭 조절' })).toHaveLength(1)
+})

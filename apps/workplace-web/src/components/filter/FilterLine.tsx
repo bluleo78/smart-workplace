@@ -42,6 +42,9 @@ const FADE = 'pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-
  * - 줄 폭 672px(@2xl 컨테이너 쿼리) 이상: 한 줄. 키워드 칸(w-64) → chips(늘 다 보임) → 오른쪽 end(줄지 않음).
  *   키워드가 160px 까지 줄어도 모자라면 end(와 뒤따르는 clear)만 둘째 줄 오른쪽으로 내려간다. chips 가 줄 폭보다 넓을 때만 이 묶음이 가로 스크롤.
  * - 그보다 좁으면(모바일·데스크톱의 좁은 칸 포함): 키워드 전폭 한 줄 + 그 아래 chips·end 를 한 줄 가로 스크롤(줄바꿈 없음).
+ *   단 `wrap` 이면 예외 — 스크롤·페이드 없이 chips·end 가 줄바꿈하고, chips 의 직계 자식도 줄어들 수 있다(nowrap·shrink-0 은 @2xl 이상만).
+ *   좁은 폭에는 스크롤 영역이 없어 직계 자식의 nowrap·shrink-0 이 칸 밖 넘침을 만들기 때문이다(긴 동기화 문구는 호출부가 말줄임).
+ *   `wrap` 은 메일 받은편지함만 쓰며 그 칩 자식(동기화 상태·새로고침)은 줄어도 안전하다. QuickFilterBar 처럼 스스로 줄바꿈하는 칩 묶음을 넘기는 호출부는 wrap 을 켜면 안 된다.
  *   chips·end 가 둘 다 없으면 둘째 줄을 그리지 않는다.
  * - 슬롯 계약: 보일 것이 없는 슬롯은 호출부가 `undefined`(또는 null·false)를 넘긴다. Fragment(`<>…</>`)는 안이 비어도
  *   「있음」으로 보여 빈 둘째 줄이 생기므로, 슬롯을 그릴지는 호출부가 조건을 계산해 정한다.
@@ -56,6 +59,7 @@ export function FilterLine({
   chips,
   end,
   clear,
+  wrap = false,
   className,
   'data-testid': testId,
 }: {
@@ -67,6 +71,11 @@ export function FilterLine({
   end?: ReactNode;
   /** 스크롤에 가려지면 안 되는 「필터 지우기」 등 — chips 스크롤 영역 밖. 없으면 undefined */
   clear?: ReactNode;
+  /**
+   * 좁은 폭의 둘째 줄을 가로 스크롤·페이드 대신 줄바꿈한다(WP-2268) — 폭을 끌어 바꾸는 목록 칸처럼 줄 폭이 자주 좁아지는 곳용.
+   * end 묶음도 줄바꿈되며 ml-auto 는 유지한다. 기본 false 라 다른 호출부의 출력은 그대로다.
+   */
+  wrap?: boolean;
   className?: string;
   'data-testid'?: string;
 }) {
@@ -78,6 +87,25 @@ export function FilterLine({
   const chipsScrollRef = useRef<HTMLDivElement>(null);
   const restFade = useCanScrollRight(restScrollRef);
   const chipsFade = useCanScrollRight(chipsScrollRef);
+  // wrap 여부에 따른 클래스 묶음 — 한 번 정해 두고 아래 JSX 에서는 이름으로만 쓴다(출력은 wrap 별로 고정).
+  // 둘째 줄 영역: wrap 은 스크롤 대신 줄바꿈(스크롤바 숨김도 필요 없다)
+  const restCls = cn(
+    'flex min-w-0 items-center gap-2 px-0.5 py-0.5 @2xl:contents',
+    wrap ? 'flex-wrap' : cn('overflow-x-auto', HIDE_SCROLLBAR),
+  );
+  // chips 바깥(넓은 폭: 칩의 자연 폭을 지키는 relative 래퍼)
+  const chipsOuterCls = cn('flex @2xl:relative @2xl:max-w-full @2xl:shrink-0', wrap ? 'min-w-0 max-w-full' : 'shrink-0');
+  // chips 안쪽 스크롤 영역 — 넓은 폭의 스크롤바 숨김은 @2xl: 접두사가 붙어 HIDE_SCROLLBAR 상수를 쓸 수 없다. 같은 shadcn no-scrollbar 유틸리티를 변형과 함께 직접 쓴다(WP-1502).
+  // 직계 자식 [&>*]:flex-nowrap 은 QuickFilterBar 같은 wrap 칩 묶음이 칩 줄 안에서 줄바꿈하지 않게 한다(규칙 5). wrap: 좁은 폭에서 칩이 줄바꿈한다(넓은 폭은 기존 스크롤 그대로).
+  // wrap 일 때 자식 규칙은 @2xl 이상에만 건다 — 계약은 위 JSDoc 의 wrap 항목.
+  const chipsScrollCls = cn(
+    'flex items-center gap-2 @2xl:min-w-0 @2xl:shrink @2xl:overflow-x-auto @2xl:px-0.5 @2xl:py-0.5 @2xl:no-scrollbar',
+    wrap
+      ? 'min-w-0 flex-wrap @2xl:flex-nowrap [&>*]:min-w-0 @2xl:[&>*]:flex-nowrap @2xl:[&>*]:shrink-0'
+      : 'shrink-0 [&>*]:flex-nowrap [&>*]:shrink-0',
+  );
+  // 오른쪽 끝 묶음 — ml-auto 는 항상 유지, wrap 은 좁은 폭에서 줄바꿈하고 넓은 폭에서는 줄지 않는다
+  const endCls = cn('ml-auto flex items-center gap-2', wrap ? 'flex-wrap justify-end @2xl:shrink-0 @2xl:flex-nowrap' : 'shrink-0');
   return (
     // 바깥 @container 가 줄 자신의 폭을 잰다 — 안쪽 줄의 @2xl: 분기는 뷰포트가 아니라 이 폭 기준이다.
     // 부모가 배치·여백을 주는 요소가 이 루트라 className·data-testid 를 여기에 둔다.
@@ -93,16 +121,14 @@ export function FilterLine({
             <div className="relative min-w-0 flex-1 @2xl:contents">
               <div
                 ref={restScrollRef}
-                className={cn('flex min-w-0 items-center gap-2 overflow-x-auto px-0.5 py-0.5 @2xl:contents', HIDE_SCROLLBAR)}
+                className={restCls}
               >
                 {has(chips) && (
                   // 넓은 폭: 바깥(relative)은 칩의 자연 폭을 지키고(줄지 않음 — 모자라면 끝 묶음이 둘째 줄로 내려간다) 줄 폭까지만 커지며 페이드를 얹고, 안쪽이 스크롤한다. 좁은 폭에서는 둘 다 평범한 shrink-0 묶음이다.
-                  // 직계 자식 [&>*]:flex-nowrap 은 QuickFilterBar 같은 wrap 칩 묶음이 칩 줄 안에서 줄바꿈하지 않게 한다(규칙 5).
-                  <div className="flex shrink-0 @2xl:relative @2xl:max-w-full @2xl:shrink-0">
+                  <div className={chipsOuterCls}>
                     <div
                       ref={chipsScrollRef}
-                      // 넓은 폭의 스크롤바 숨김은 @2xl: 접두사가 붙어 HIDE_SCROLLBAR 상수를 쓸 수 없다 — 같은 shadcn no-scrollbar 유틸리티를 변형과 함께 직접 쓴다(WP-1502).
-                      className="flex shrink-0 items-center gap-2 @2xl:min-w-0 @2xl:shrink @2xl:overflow-x-auto @2xl:px-0.5 @2xl:py-0.5 @2xl:no-scrollbar [&>*]:flex-nowrap [&>*]:shrink-0"
+                      className={chipsScrollCls}
                     >
                       {chips}
                     </div>
@@ -110,9 +136,9 @@ export function FilterLine({
                   </div>
                 )}
                 {/* DOM 순서 = 보이는 순서 = Tab 순서: chips → end → clear(줄 끝). CSS order 로 바꾸지 않는다(키보드 순서가 어긋남) */}
-                {has(end) && <div className="ml-auto flex shrink-0 items-center gap-2">{end}</div>}
+                {has(end) && <div className={endCls}>{end}</div>}
               </div>
-              {restFade && <div data-testid="filter-line-rest-fade" className={cn(FADE, '@2xl:hidden')} aria-hidden="true" />}
+              {restFade && !wrap && <div data-testid="filter-line-rest-fade" className={cn(FADE, '@2xl:hidden')} aria-hidden="true" />}
             </div>
             {has(clear) && (
               // 스크롤 밖·줄지 않음 — 칩이 넘쳐도 「필터 지우기」는 늘 보인다

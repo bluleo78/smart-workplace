@@ -5,6 +5,7 @@ import { Page } from '@/components/layout/Page'
 import { MailComposePaneSlot } from '../../components/mail/MailComposePaneSlot'
 import { useMailAccounts } from '../../hooks/queries/useMailAccounts'
 import { useMailDraftCount } from '../../hooks/queries/useMailDrafts'
+import { MailListFrame } from './MailListFrame'
 import { MailScheduledDetailEmpty, MailScheduledList } from './MailScheduledList'
 import { useMailScreenContext } from './useMailScreenContext'
 
@@ -29,9 +30,9 @@ export function MailScheduledPage({ accountId }: { accountId: number }) {
     <Page>
       <Page.Header title="예약됨" />
       <Page.Body padded={false}>
-        <div className="flex min-w-0 flex-1 flex-col border-r lg:max-w-md" data-testid="mail-list">
+        <MailListFrame data-testid="mail-list">
           <MailScheduledList accountId={accountId} />
-        </div>
+        </MailListFrame>
         {/* 안내를 읽기 자리 슬롯으로 감싸 작성창을 「읽기 창으로」 옮길 수 있게 한다(WP-2229). */}
         <div className="hidden min-w-0 flex-1 lg:block" data-testid="mail-detail-pane">
           <MailComposePaneSlot>

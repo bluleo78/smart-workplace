@@ -154,3 +154,10 @@ test('예약됨 화면에서 연 작성창의 「읽기 창으로」가 켜지�
   await user.click(screen.getByTestId('mail-compose-close'))
   await waitFor(() => expect(screen.getByTestId('mail-scheduled-detail-empty')).toBeVisible())
 })
+
+test('예약됨 목록 칸 경계에 「메일 목록 폭 조절」 손잡이가 하나 있다(WP-2268)', async () => {
+  renderMail('/mail/1?folder=scheduled', { handlers: [countHandler(3), listHandler(ROWS)] })
+  await screen.findAllByTestId('mail-scheduled-row')
+  const list = screen.getByTestId('mail-list')
+  expect(within(list).getAllByRole('separator', { name: '메일 목록 폭 조절' })).toHaveLength(1)
+})

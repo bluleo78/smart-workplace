@@ -27,6 +27,8 @@ export function MailSyncControls({
 }) {
   // 아이콘 단추의 이름 한 곳에서 — aria-label 과 툴팁이 같은 문자열을 써야 어긋날 수 없다(CopyLinkButton 과 같은 방식).
   const label = '지금 새로고침'
+  // 진행률 문구 — 화면 글자와 툴팁(말줄임 때 전체 보기)이 같은 값을 쓴다.
+  const progressLabel = progress ? `본문 ${progress.done}/${progress.total}` : null
   // 단추에는 aria-describedby 를 복사해 넣지 않는다(WP-1864 리뷰 후속 ③) — 복사 대상(툴팁 문구)이 aria-label 과
   // 같아 화면 낭독기가 같은 말을 두 번 읽고, 읽는 시점이 useEffect 라 한 렌더 늦었다. 설명은 Radix 가 트리거(바깥 span)에
   // 걸어 두고, 단추의 접근 이름은 aria-label 로 충분하다.
@@ -79,10 +81,10 @@ export function MailSyncControls({
           </>
         )}
       </span>
-      {/* 본문 보충 진행률 — 두 줄로 꺾여 필터 줄 높이가 바뀌지 않게 한 줄 고정. */}
-      {progress && (
-        <span data-testid="mail-sync-progress" className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
-          본문 {progress.done}/{progress.total}
+      {/* 본문 보충 진행률 — 두 줄로 꺾여 필터 줄 높이가 바뀌지 않게 한 줄 고정. 좁은 목록 칸(320px)에서 칸 밖으로 넘치지 않게 min-w-0 + 말줄임. */}
+      {progressLabel && (
+        <span data-testid="mail-sync-progress" title={progressLabel} className="min-w-0 truncate whitespace-nowrap text-xs text-muted-foreground">
+          {progressLabel}
         </span>
       )}
     </>
