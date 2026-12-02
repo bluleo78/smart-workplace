@@ -168,6 +168,8 @@ class WorkflowRunWriter {
    * @param retry 조치 다시 시도(RETRY)의 진입인지 — 참이면 이번 첫 방문(머무는 노드, 연쇄 한도 다시 시도면 첫 자동 노드)을 방문 수에 세지 않는다(설계
    *     §5-5). {@code WorkflowRecoveryService.retry} 만 켠다(코드 리뷰 nit — 방문 순서로 짐작하면 같은 노드로의
    *     onError·옮기기도 다시 시도로 보여 maxVisits 를 피했다)
+   * @param viaOnError 멈춘 실행의 조치 「onError 로 보냄」의 진입인지(WP-2267 리뷰 후속) — 들어갈 노드를 행위자가 아니라 정의(onError)가
+   *     정해서, 자동 통과처럼 그 노드의 담당이 행위자와 같아도 차례 알림에서 빼지 않는다
    */
   record Entry(
       long runId,
@@ -185,9 +187,51 @@ class WorkflowRunWriter {
       Instant now,
       Set<Long> notifiedIds,
       boolean retry,
-      boolean question) {
+      boolean question,
+      boolean viaOnError) {
 
-    /** 질문 이동 여부가 없는 진입(시작·onError·옮기기·다시 시도) — question 은 거짓. */
+    /** onError 조치가 아닌 진입(시작·이동·옮기기·다시 시도) — viaOnError 는 거짓. */
+    Entry(
+        long runId,
+        long issueId,
+        WorkflowModel model,
+        List<NodeRunRow> existing,
+        String startKey,
+        String returnTo,
+        Route route,
+        List<Long> stopAssignees,
+        List<Long> stopWorkflowAssigned,
+        List<Long> failedAssignees,
+        List<Long> failedWorkflowAssigned,
+        Long actorId,
+        Instant now,
+        Set<Long> notifiedIds,
+        boolean retry,
+        boolean question) {
+      this(
+          runId,
+          issueId,
+          model,
+          existing,
+          startKey,
+          returnTo,
+          route,
+          stopAssignees,
+          stopWorkflowAssigned,
+          failedAssignees,
+          failedWorkflowAssigned,
+          actorId,
+          now,
+          notifiedIds,
+          retry,
+          question,
+          false);
+    }
+
+    /**
+     * 질문 이동 여부가 없는 진입(시작·옮기기·다시 시도) — question·viaOnError 는 거짓. onError 조치는 정식 생성자로 viaOnError 를
+     * 켠다.
+     */
     Entry(
         long runId,
         long issueId,
@@ -223,7 +267,7 @@ class WorkflowRunWriter {
           false);
     }
 
-    /** 다시 시도가 아닌 진입(시작·이동·onError·옮기기). */
+    /** 다시 시도가 아닌 진입(시작·이동·옮기기) — onError 조치는 정식 생성자로 viaOnError 를 켠다. */
     Entry(
         long runId,
         long issueId,
@@ -369,7 +413,10 @@ class WorkflowRunWriter {
         e.actorId(),
         e.notifiedIds(),
         // 사람 노드이고 질문 글이 올라간 질문 이동으로 들어온 게 아니면 차례 알림 대상(WP-2267) — 그 질문 이동은 AI_QUESTION 이 알린다
-        NodeTypes.HUMAN_TASK.equals(node.type()) && !e.question());
+        NodeTypes.HUMAN_TASK.equals(node.type()) && !e.question(),
+        // 행위자가 곧장 고른 노드만 행위자를 차례 알림에서 뺀다(WP-2267 리뷰 후속) — 자동 노드(decision)를 지났거나 onError 로 보낸 노드는
+        // 행위자가 고른 게 아니라서 그 담당이 행위자여도 알린다. 시작이 곧장 닿은 노드는 이동과 같게 행위자가 일으킨 것으로 본다
+        e.route().passed().isEmpty() && !e.viaOnError());
   }
 
   /**
@@ -379,6 +426,7 @@ class WorkflowRunWriter {
    * @param notifiedIds 이번 담당 변경으로 이미 ASSIGNED 알림을 받은 사람 — 깨우기 알림이 겹치지 않게 한다
    * @param turnNotice 담당 사람에게 「차례가 됐다」 알림을 보낼 진입인가 — 사람 노드이고 질문 글이 올라간 질문 이동이 아닐 때 참(WP-2267). 그 질문
    *     이동은 AI_QUESTION 이 알려서 겹치지 않게 거짓이다
+   * @param actorMoved 행위자가 이 노드로 곧장 옮겼는가 — 참일 때만 차례 알림에서 행위자를 뺀다(WP-2267 리뷰 후속)
    */
   /** 담당 바꾸기로 새로 들어온 사람 노드 담당에게 ASSIGNED 알림을 커밋 뒤에 내도록 도메인 이벤트를 낸다(WP-2242). */
   void assigneesChanged(long issueId, List<Long> recipientIds, Long actorId) {
@@ -394,7 +442,8 @@ class WorkflowRunWriter {
       List<Long> assigneeIds,
       Long actorId,
       Set<Long> notifiedIds,
-      boolean turnNotice) {
+      boolean turnNotice,
+      boolean actorMoved) {
     publisher.publishEvent(
         new WorkflowNodeEntered(
             TenantContext.get(),
@@ -405,7 +454,8 @@ class WorkflowRunWriter {
             assigneeIds,
             actorId,
             notifiedIds,
-            turnNotice));
+            turnNotice,
+            actorMoved));
   }
 
   /** 머물지 않는 자동 노드(start·decision) 방문 — COMPLETED 로 들어가고 바로 나온다. */

@@ -92,8 +92,9 @@ public class NotificationDispatcher {
 
   /**
    * 워크플로우 사람 노드 진입(WP-2267): 그 노드 담당 사람에게 WORKFLOW_TURN(「차례가 됐습니다」). 이벤트의 turnNotice 가 참일 때만 (사람 노드
-   * + 질문 이동 아님 — agent_task 는 AI 깨우기 경로, 질문 이동은 AI_QUESTION 이 알린다). 이번 담당 변경으로 이미 ASSIGNED 를 받은 사람과
-   * 행위자는 뺀다.
+   * + 질문 글을 올린 ask 이동 아님 — agent_task 는 AI 깨우기 경로, 그 질문 이동은 AI_QUESTION 이 알린다). 이번 담당 변경으로 이미
+   * ASSIGNED 를 받은 사람은 늘 빼고, 행위자는 그 노드로 곧장 옮긴 때(actorMoved)만 뺀다 — 자동 노드를 지났거나 onError 로 보낸 노드는 행위자가
+   * 고른 게 아니라 담당이 행위자여도 알린다.
    *
    * <p>커밋 뒤 비동기 스레드라 이벤트에 실린 테넌트를 다시 세워 RLS 가 통하게 하고, 실패는 로그만 남긴다(이미 커밋된 이동을 되돌리지 않는다).
    */
@@ -104,7 +105,8 @@ public class NotificationDispatcher {
     if (!e.turnNotice()) return;
     try {
       Set<Long> exclude = new HashSet<>(e.alreadyNotifiedIds());
-      if (e.actorId() != null) exclude.add(e.actorId());
+      // 행위자가 곧장 옮겨 들어온 노드만 행위자를 뺀다(WP-2267 리뷰 후속) — 자동 경로로 들어온 노드의 담당이 행위자면 알려야 한다
+      if (e.actorMoved() && e.actorId() != null) exclude.add(e.actorId());
       TenantContext.runAs(
           e.tenantId(),
           () -> service.createWorkflowTurnEnteredAndFanOut(e.issueId(), e.assigneeIds(), exclude));

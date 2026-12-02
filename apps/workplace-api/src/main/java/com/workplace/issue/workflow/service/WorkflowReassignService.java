@@ -154,7 +154,16 @@ public class WorkflowReassignService {
     if (!added.isEmpty() && agentNode && !suspendedAgent) {
       // AI 노드 깨우기라 사람 차례 알림은 없다(WP-2267 turnNotice — 사람 노드만 참).
       writer.nodeEntered(
-          run.id(), issue.id(), node.key(), node.type(), added, actorId, Set.of(), false);
+          run.id(),
+          issue.id(),
+          node.key(),
+          node.type(),
+          added,
+          actorId,
+          Set.of(),
+          false,
+          // 차례 알림을 끄므로 행위자 제외 여부는 쓰이지 않는다(WP-2267 actorMoved)
+          false);
     } else if (!added.isEmpty() && !agentNode) {
       // 사람 노드 — 진입 이벤트의 소비자(다리)는 AI 노드만 보므로, 새로 들어온 담당 사람은 ASSIGNED 알림 이벤트로 알린다(이슈 담당이어도
       // 담당 바꾸기는 일반 담당 지정 이벤트를 내지 않아 이 알림이 유일하다). 알림은 커밋 뒤 구독자가 만든다.

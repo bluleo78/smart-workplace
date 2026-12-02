@@ -48,7 +48,8 @@ public enum NotificationType {
   // ISSUE_AI_FAILED(WORKFLOW_VISIT_LIMIT 와 같은 「단계가 막혀 관리자가 안다」), 푸시 분류는 ISSUE. 노드·실행 상태는 바꾸지 않는다
   WORKFLOW_TURN_REMIND,
   // 워크플로우 실행이 사람 노드(human_task)에 들어와 그 노드 담당 사람의 차례가 됨(WP-2267) — 행위자 없는 시스템 알림(REMIND 와 같은 성격).
-  // 설정 줄은 ISSUE_ASSIGNED, 푸시 분류는 ISSUE. 이번 담당 변경으로 이미 ASSIGNED 를 받은 사람·행위자·AI·질문 대기 노드는 받지 않는다
+  // 설정 줄은 ISSUE_ASSIGNED, 푸시 분류는 ISSUE. 이번 담당 변경으로 이미 ASSIGNED 를 받은 사람·AI 는 받지 않고, 질문 글(의견)을 올린 ask
+  // 이동으로 들어온 진입은 건너뛴다(AI_QUESTION 이 알린다). 행위자는 그 노드로 곧장 옮긴 때만 빠진다(자동 통과·onError 는 알린다)
   WORKFLOW_TURN,
   WORKFLOW_TURN_ESCALATE,
   // 워크플로우 담당 AI 반응 없음으로 실행이 멈춤(WP-2249, 감시) — 행위자 없는 시스템 알림. 이슈 담당 중 사람과 프로젝트 관리자(활성 사람 OWNER)가

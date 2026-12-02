@@ -479,6 +479,8 @@ public class WorkflowRunService {
         actorId,
         Set.copyOf(ids),
         // 새로 넣은 담당은 이미 ASSIGNED 로 알림을 받았고 알림 받은 사람이 곧 전체 대상이라 받을 사람이 남지 않는다 — 차례 알림은 끈다(WP-2267)
+        false,
+        // 차례 알림을 끄므로 행위자 제외 여부는 쓰이지 않는다
         false);
     return true;
   }
