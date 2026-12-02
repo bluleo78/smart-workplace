@@ -673,7 +673,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
       const trigger = screen.getByRole('combobox', { name: '동시 진행' })
       expect(trigger).toHaveTextContent('1개 (기본)')
       await user.click(trigger)
-      expect(within(await screen.findByRole('listbox')).getAllByRole('option').map((o) => o.textContent)).toEqual(['1개 (기본)', '2개', '3개', '5개'])
+      expect(within(await screen.findByRole('listbox')).getAllByRole('option').map((o) => o.textContent)).toEqual(['1개 (기본)', '2개', '3개', '5개', '10개', '15개', '20개'])
       await user.click(screen.getByRole('option', { name: '2개' }))
       await waitFor(() => expect(calls.slotLimits).toEqual([{ slotLimit: 2 }]))
       await waitFor(() => expect(queryClient.getQueryState(aiAgentsKeys.scope('ALL'))?.isInvalidated).toBe(true))
@@ -730,6 +730,33 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
       await queryClient.refetchQueries({ queryKey: ['agent-runtime', 'slots'] })
       await waitFor(() => expect(row).not.toHaveTextContent('지금'))
       expect(calls.slotsReads).toBe(before + 1) // 재시도하지 않는다
+    })
+
+    test('20개를 고르면 PUT {slotLimit:20} 이고 트리거에 20개가 보인다 (WP-2239)', async () => {
+      const { user, calls } = await renderDetail(works({ settings: { [id]: running() } }))
+      await user.click(await screen.findByRole('combobox', { name: '동시 진행' }))
+      await user.click(await screen.findByRole('option', { name: '20개' }))
+      await waitFor(() => expect(calls.slotLimits).toEqual([{ slotLimit: 20 }]))
+      await waitFor(() => expect(screen.getByRole('combobox', { name: '동시 진행' })).toHaveTextContent('20개'))
+    })
+
+    test('저장된 값이 선택지 밖(7)이면 목록에 끼워 보인다 (WP-2239)', async () => {
+      const setting = createSetting(id, { status: 'RUNNING', desired: 'RUN', slotLimit: 7, effectiveSlotLimit: 7 })
+      const { user } = await renderDetail(works({ settings: { [id]: setting } }))
+      await user.click(await screen.findByRole('combobox', { name: '동시 진행' }))
+      const opts = within(await screen.findByRole('listbox')).getAllByRole('option').map((o) => o.textContent)
+      expect(opts).toEqual(['1개 (기본)', '2개', '3개', '5개', '7개', '10개', '15개', '20개'])
+    })
+
+    // 템플릿 기본이 선택지 밖(7)이고 AI 에 고른 값(3)이 있어도 기본을 골라 되돌릴 수 있어야 한다(WP-2239).
+    test('템플릿 기본(7)이 선택지 밖이면 「7개 (기본)」이 목록에 있고 고르면 PUT {slotLimit:null} (WP-2239)', async () => {
+      const setting = createSetting(id, { status: 'RUNNING', desired: 'RUN', slotLimit: 3, defaultSlotLimit: 7, effectiveSlotLimit: 3 })
+      const { user, calls } = await renderDetail(works({ settings: { [id]: setting } }))
+      await user.click(await screen.findByRole('combobox', { name: '동시 진행' }))
+      const opts = within(await screen.findByRole('listbox')).getAllByRole('option').map((o) => o.textContent)
+      expect(opts).toEqual(['1개', '2개', '3개', '5개', '7개 (기본)', '10개', '15개', '20개'])
+      await user.click(screen.getByRole('option', { name: '7개 (기본)' }))
+      await waitFor(() => expect(calls.slotLimits).toEqual([{ slotLimit: null }]))
     })
 
     test('AI 에 고른 값이 있으면 그 값을, 템플릿 기본이 다르면 기본 옆에 「(기본)」을 보인다', async () => {

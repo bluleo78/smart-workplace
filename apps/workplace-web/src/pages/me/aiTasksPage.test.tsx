@@ -623,6 +623,16 @@ describe('AI 위임 작업 AI별 보기', () => {
     expect(cells(five)).toBe(5)
   })
 
+  // 상한이 5 를 넘으면 칸 대신 비율 막대 하나 — 칸이 열을 넘치던 문제(WP-2239)
+  test('상한이 5 를 넘으면 자리 막대는 칸 없이 비율 막대 하나다 (WP-2239)', async () => {
+    renderAgents('/me/ai-tasks?view=agents&scope=all', [createAiAgentStatus(33, 'AI 스물', { slotLimit: 20, slotsUsed: 3 })])
+    const el = await screen.findByTestId('ai-agent-33-slots')
+    expect(el).toHaveTextContent('3/20')
+    expect(el.querySelectorAll('[aria-hidden] > span').length).toBe(1)
+    const bar = within(el).getByTestId('ai-agent-33-slots-bar')
+    expect((bar.firstElementChild as HTMLElement).style.width).toBe('15%')
+  })
+
   // 옛 API 응답(WP-1754 전)에는 agents[].slotLimit 이 없다 — 최상위 slotLimit, 그것도 없으면 5 칸으로 그린다(WP-1775).
   test('agents[].slotLimit 이 없으면 최상위 slotLimit, 그것도 없으면 5 칸을 쓴다 (WP-1775)', async () => {
     const legacy = (id: number, name: string) => {

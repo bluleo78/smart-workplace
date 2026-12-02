@@ -620,8 +620,8 @@ function RunGroup({ agent, run }: { agent: AgentResponse; run: WorksRun }) {
   );
 }
 
-/** 「동시 진행」에서 고를 수 있는 값 — 서버(PUT slot-limit)가 받는 1·2·3·5 와 같다. */
-const SLOT_LIMIT_CHOICES = [1, 2, 3, 5];
+/** 「동시 진행」에서 고를 수 있는 값 — 서버(PUT slot-limit)는 1~20 을 받고, 화면은 고르기 쉬운 값만 보인다(WP-2239). */
+const SLOT_LIMIT_CHOICES = [1, 2, 3, 5, 10, 15, 20];
 
 /**
  * 「동시 진행」 행(WP-1754) — 이 AI 가 한 번에 맡는 이슈 수. 템플릿 기본값을 고르면 null 을 보내 「기본을 따름」으로 되돌린다.
@@ -636,7 +636,8 @@ function SlotLimitRow({ agentId, saved, running }: { agentId: number; saved: Age
   const slotsUsed = running && !slots.isError ? slots.data?.used : undefined;
   // 요청 중이면 보낸 값을 바로 보인다(null 은 기본값). 실패하면 진행 중 값이 사라져 저장된 값으로 돌아간다.
   const value = mut.isPending ? (mut.variables ?? saved.defaultSlotLimit) : saved.effectiveSlotLimit;
-  const choices = SLOT_LIMIT_CHOICES.includes(value) ? SLOT_LIMIT_CHOICES : [...SLOT_LIMIT_CHOICES, value].sort((a, b) => a - b);
+  // 지금 값과 템플릿 기본값이 선택지 밖이어도(템플릿·API 는 1~20 아무 값이나 줄 수 있다, WP-2239) 목록에 끼워 기본으로 되돌릴 수 있게 한다.
+  const choices = [...new Set([...SLOT_LIMIT_CHOICES, value, saved.defaultSlotLimit])].sort((a, b) => a - b);
   const onChange = (next: string) => {
     const n = Number(next);
     mut.mutate(n === saved.defaultSlotLimit ? null : n);

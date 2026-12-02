@@ -282,11 +282,13 @@ public class AgentRuntimeSettingService {
 
   /**
    * 「동시 진행」 상한 변경(WP-1754) — {@link #setAcceptNewWork} 와 같은 모양으로 값만 바꾼다. generation·runner 알림이 없어
-   * AI 를 다시 띄우지 않는다. null 은 덮어쓴 값을 지워 템플릿 기본을 따르게 하고, 1·2·3·5 밖이면 400.
+   * AI 를 다시 띄우지 않는다. null 은 덮어쓴 값을 지워 템플릿 기본을 따르게 하고, 1~20 밖이면 400.
    */
   public AgentRuntimeSettingResponse setSlotLimit(long callerId, long agentId, Integer slotLimit) {
-    if (slotLimit != null && !AgentSlotLimits.ALLOWED.contains(slotLimit)) {
-      throw new InvalidAgentConfigException("동시 진행은 1·2·3·5 중에서 고를 수 있습니다");
+    if (slotLimit != null && !AgentSlotLimits.isAllowed(slotLimit)) {
+      // 범위 문구는 상수에서 만든다 — 범위를 바꿀 때 문구가 따로 낡지 않게(WP-2239).
+      throw new InvalidAgentConfigException(
+          "동시 진행은 " + AgentSlotLimits.MIN + "~" + AgentSlotLimits.MAX + " 사이로 정할 수 있습니다");
     }
     Row row = lockRow(agentId);
     Long effective = locationService.effectiveLocationId(row.locationId());
