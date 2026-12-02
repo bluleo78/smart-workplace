@@ -25,7 +25,7 @@ import { runSdkCollect, runSdkStream } from './sdk-runner.js';
 import { RunnerLimitError } from './runner-limit.js';
 import { log } from '../logger.js';
 import { buildInProcessWorkplaceMcpServer } from './sdk-mcp-server.js';
-import { RECURRING_RUN_SYSTEM_PROMPT } from './system-prompt.js';
+import { RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT } from './system-prompt.js';
 import { AGENT_INSTRUCTIONS_HEADER } from './agent-instructions.js';
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
 import type { IssueRecurringRunPayload } from '../types/issue-events.js';
@@ -394,6 +394,8 @@ describe('runRecurring — 테스트 실행', () => {
     expect(mcp.hostBridge).toBeDefined();
     const input = vi.mocked(runSdkCollect).mock.calls[0][0];
     expect(input.userMessage).toContain('[이벤트: issue.recurring_test_run]');
+    // WP-2290: 「지금 실행」은 전용 시스템 프롬프트로 돈다(정기 회차 프롬프트에는 「지금 실행」 규칙이 없다).
+    expect(input.systemPrompt).toBe(RECURRING_TEST_RUN_SYSTEM_PROMPT);
     expect(input.userMessage).toContain('「지금 실행」');
     expect(input.userMessage).not.toContain('테스트 실행');
     expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, { runId: '3-t1790000000123', ok: true, message: '## 정리\n- 3건' });

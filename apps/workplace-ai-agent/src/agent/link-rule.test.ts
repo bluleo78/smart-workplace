@@ -4,7 +4,7 @@ import { assistantSystemPrompt } from './assistant-system-prompt.js';
 import { CHAT_SYSTEM_PROMPT } from './chat-system-prompt.js';
 import { MESSAGING_SYSTEM_PROMPT } from './messaging-system-prompt.js';
 import { loadSubagents, withLinkRule } from './subagent-loader.js';
-import { RECURRING_RUN_SYSTEM_PROMPT, SYSTEM_PROMPT, WORKPLACE_LINK_RULE } from './system-prompt.js';
+import { RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT, SYSTEM_PROMPT, WORKPLACE_LINK_RULE } from './system-prompt.js';
 
 // WP-1523: AI 가 본문·코멘트·메시지에 없는 화면 주소를 지어냈다 — 웹 AI Chat 의 본문을 쓰는 프롬프트가 모두 같은 링크 규칙(이슈는 키, 주소는 도구 url 만)을 싣는다.
 describe('링크 규칙 (WP-1523)', () => {
@@ -24,6 +24,7 @@ describe('링크 규칙 (WP-1523)', () => {
       ['assistant(opencode)', assistantSystemPrompt('opencode')],
       ['issue', SYSTEM_PROMPT],
       ['recurring', RECURRING_RUN_SYSTEM_PROMPT],
+      ['recurring-test', RECURRING_TEST_RUN_SYSTEM_PROMPT],
       ['chat', CHAT_SYSTEM_PROMPT],
       ['messaging', MESSAGING_SYSTEM_PROMPT],
     ] as const) {
