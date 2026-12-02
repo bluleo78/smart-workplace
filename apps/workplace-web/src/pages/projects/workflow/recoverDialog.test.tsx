@@ -3,6 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 
+import { useIssueWorkflow } from '@/lib/workflow'
 import type { WorkflowModel } from '@/lib/workflows'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -17,11 +18,14 @@ const model = {
   nodes: [node('start', '시작', { type: 'start' }), node('a', '작성'), node('review', '리뷰', { irreversible: true }), node('merge', '머지', { irreversible: true }), node('b', '검토')],
 } as unknown as WorkflowModel
 
-function setup(guard: string[] | undefined, passed: string[] = ['start', 'a', 'review'], recoverStatus = 200, current = model.nodes[4]) {
+function setup(
+  guard: string[] | undefined, passed: string[] = ['start', 'a', 'review'], recoverStatus = 200, current = model.nodes[4],
+  extra: { guardState?: 'loading' | 'error' | 'ready'; onReloadGuard?: () => void } = {},
+) {
   const posts: Record<string, unknown>[] = []
   const r = renderScreen(
     <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={current} model={model}
-      irreversibleGuardNodes={guard} passedNodeKeys={passed} canManage onDone={() => {}} />,
+      irreversibleGuardNodes={guard} guardState={extra.guardState} onReloadGuard={extra.onReloadGuard} passedNodeKeys={passed} canManage onDone={() => {}} />,
     {
       handlers: [http.post(base + '/issues/70/workflow/recover', async ({ request }) => { posts.push((await request.json()) as Record<string, unknown>); return recoverStatus === 200 ? HttpResponse.json({}) : HttpResponse.json({ errors: { code: 'WORKFLOW_IRREVERSIBLE_PASSED' }, message: 'x' }, { status: recoverStatus }) })],
     },
@@ -89,6 +93,45 @@ describe('조치 창 — 되돌릴 수 없는 단계 경고', () => {
     await pickMove(user, 'a')
     await user.click(screen.getByRole('button', { name: '확인' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('되돌릴 수 없는 단계를 이미 지났어요')
+  })
+
+  // 리뷰 후속(#2045): 경고 자료가 아직 없으면(로딩·실패) 옮기기 확인을 막고 안내한다 — 체크 상자 없이 409 만 되풀이되지 않게.
+  it('guardLoading_blocksMoveConfirm_withNotice', async () => {
+    const { user, posts } = setup(undefined, [], 200, model.nodes[4], { guardState: 'loading' })
+    await pickMove(user, 'a')
+    expect(screen.getByTestId('irreversible-guard-missing')).toHaveTextContent('되돌릴 수 없는 단계 정보를 불러오는 중이에요.')
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+    expect(posts).toHaveLength(0)
+  })
+
+  it('guardError_offersReload', async () => {
+    let reloads = 0
+    const { user } = setup(undefined, [], 200, model.nodes[4], { guardState: 'error', onReloadGuard: () => { reloads += 1 } })
+    await pickMove(user, 'a')
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '다시 불러오기' }))
+    expect(reloads).toBe(1)
+  })
+
+  // 409 WORKFLOW_IRREVERSIBLE_PASSED 를 받으면 조치 훅이 이슈 워크플로우(경고 자료)를 다시 읽는다 — 창을 여는 화면이 어디든(카드·실행 상세).
+  it('server409_refetchesIssueWorkflow', async () => {
+    let gets = 0
+    function Harness() {
+      const view = useIssueWorkflow(70)
+      return <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={model.nodes[4]} model={model}
+        irreversibleGuardNodes={view.data?.irreversibleGuardNodes} passedNodeKeys={[]} canManage onDone={() => {}} />
+    }
+    const { user } = renderScreen(<Harness />, {
+      handlers: [
+        http.get(base + '/issues/70/workflow', () => { gets += 1; return HttpResponse.json({ irreversibleGuardNodes: [], path: [] }) }),
+        http.post(base + '/issues/70/workflow/recover', () => HttpResponse.json({ errors: { code: 'WORKFLOW_IRREVERSIBLE_PASSED' }, message: 'x' }, { status: 409 })),
+      ],
+    })
+    await waitFor(() => expect(gets).toBe(1))
+    await pickMove(user, 'a')
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    await screen.findByRole('alert')
+    await waitFor(() => expect(gets).toBe(2))
   })
 
   it('noGuardList_noWarning', async () => {

@@ -180,7 +180,8 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
           <RecoverDialog
             open={openRevision !== null} onOpenChange={(o) => { if (!o) setOpenRevision(null) }}
             issueId={run.issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
-            currentNode={node} model={detail.model} irreversibleGuardNodes={guardView.data?.irreversibleGuardNodes} passedNodeKeys={guardView.data?.path.filter((p) => p.leftAt != null).map((p) => p.key)} canManage={canManage} onDone={() => {
+            currentNode={node} model={detail.model} irreversibleGuardNodes={guardView.data?.irreversibleGuardNodes}
+            guardState={guardView.data ? 'ready' : guardView.isError ? 'error' : 'loading'} onReloadGuard={() => void guardView.refetch()} passedNodeKeys={guardView.data?.path.filter((p) => p.leftAt != null).map((p) => p.key)} canManage={canManage} onDone={() => {
               void query.refetch()
               // WP-2157: 조치로 상태가 바뀌면 목록 줄·탭 숫자(run-counts)도 낡으므로 함께 다시 읽게 한다.
               void invalidateRunListAndCounts(queryClient, workflowId)

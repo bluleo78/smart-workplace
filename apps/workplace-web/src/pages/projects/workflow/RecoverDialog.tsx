@@ -27,6 +27,13 @@ interface Props {
   model: WorkflowModel | undefined
   /** 되돌릴 수 없는 단계를 이미 지난 실행에서 옮길 때 경고가 필요한 대상 노드 키(서버 view 의 irreversibleGuardNodes, WP-2246). 모르면 undefined(경고 없음 — 서버가 409 로 막는다). */
   irreversibleGuardNodes?: string[]
+  /**
+   * 경고 대상 자료(irreversibleGuardNodes)를 읽는 상태 — 실행 상세는 이슈 워크플로우를 따로 읽어 로딩·실패가 있다(리뷰 후속 #2045).
+   * 'ready' 가 아니면 옮기기 확인을 막고 안내한다 — 자료 없이 보내면 체크 상자 없이 409 만 되풀이된다. 생략하면 'ready'(이슈 카드처럼 같은 응답에서 받는 곳).
+   */
+  guardState?: 'loading' | 'error' | 'ready'
+  /** 경고 대상 자료 읽기에 실패했을 때 「다시 불러오기」로 다시 읽는다(409 뒤 다시 읽기는 조치 훅이 한다). */
+  onReloadGuard?: () => void
   /** 이 실행이 이미 마친(떠난) 노드 키들(서버 view path 중 leftAt 있는 방문) — 경고 문구가 실제로 지난 되돌릴 수 없는 단계만 가리키게 한다. */
   passedNodeKeys?: string[]
   /** 프로젝트 관리 권한 — 「다른 노드로 옮기기」는 관리자만. */
@@ -50,7 +57,7 @@ export function RecoverDialog({ open, onOpenChange, ...rest }: Props) {
 }
 
 function RecoverBody({
-  issueId, projectKey, revision, currentNode, model, irreversibleGuardNodes, passedNodeKeys, canManage, onDone, onClose,
+  issueId, projectKey, revision, currentNode, model, irreversibleGuardNodes, guardState = 'ready', onReloadGuard, passedNodeKeys, canManage, onDone, onClose,
 }: Omit<Props, 'open' | 'onOpenChange'> & { onClose: () => void }) {
   const recover = useRecoverIssueWorkflow(issueId, projectKey)
   // 모델·지금 노드를 모르면 오류 경로의 대상 노드를 알 수 없어 그 경로는 내놓지 않는다.
@@ -72,6 +79,8 @@ function RecoverBody({
   const irreversibleNames = (model?.nodes ?? []).filter((n) => n.irreversible && passed.has(n.key)).map((n) => n.name ?? n.key)
   const warnNames = (irreversibleNames.length > 0 ? irreversibleNames : [moveCandidates.find((n) => n.key === toNode)?.name ?? toNode]).join(', ')
   const [error, setError] = useState<string | null>(null)
+  // 옮기기인데 경고 대상 자료가 아직 없으면(로딩·실패) 확인을 막는다 — 서버만 아는 경고를 화면이 놓치지 않게.
+  const guardMissing = action === 'MOVE_TO' && guardState !== 'ready'
 
   async function submit() {
     setError(null)
@@ -135,12 +144,20 @@ function RecoverBody({
             </label>
           </div>
         )}
+        {canManage && model && guardMissing && (
+          <p role="status" className="text-sm text-muted-foreground" data-testid="irreversible-guard-missing">
+            {guardState === 'loading' ? '되돌릴 수 없는 단계 정보를 불러오는 중이에요.' : '되돌릴 수 없는 단계 정보를 불러오지 못했어요.'}
+            {guardState === 'error' && onReloadGuard && (
+              <Button type="button" variant="link" size="sm" onClick={onReloadGuard}>다시 불러오기</Button>
+            )}
+          </p>
+        )}
         <Textarea aria-label="남길 말(선택)" placeholder="남길 말(선택)" rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>취소</Button>
-        <Button type="button" disabled={recover.isPending || (action === 'MOVE_TO' && toNode === '') || (needsConfirm && !confirmed)} onClick={() => void submit()}>
+        <Button type="button" disabled={recover.isPending || (action === 'MOVE_TO' && toNode === '') || guardMissing || (needsConfirm && !confirmed)} onClick={() => void submit()}>
           확인
         </Button>
       </DialogFooter>
