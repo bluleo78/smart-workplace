@@ -124,14 +124,14 @@ describe('레일 항목', () => {
     const { user } = renderRail()
     const toggle = await screen.findByTestId('rail-toggle')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(toggle).toHaveAccessibleName('사이드바 펼치기')
+    expect(toggle).toHaveAccessibleName('메뉴 펼치기')
     // 워드마크(Works)의 숨김·노출은 CSS(lg:hidden) 라 jsdom 이 잴 수 없다 — app-rail.spec.ts 의 @layout 이 본다.
 
     await user.click(toggle)
     expect(screen.queryByTestId('rail-toggle')).not.toBeInTheDocument()
     const collapse = screen.getByTestId('rail-collapse')
     expect(collapse).toHaveAttribute('aria-expanded', 'true')
-    expect(collapse).toHaveAccessibleName('사이드바 접기')
+    expect(collapse).toHaveAccessibleName('메뉴 접기')
     expect(window.localStorage.getItem('app-rail-expanded')).toBe('true')
 
     await user.click(collapse)

@@ -4,10 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memoryStorage } from '@/test/memoryStorage'
 
 import {
+  readSidebarCollapsed,
   readSidebarWidth,
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,
   sidebarMaxFor,
+  writeSidebarCollapsed,
   writeSidebarWidth,
 } from './sidebarWidth'
 
@@ -52,5 +54,35 @@ describe('writeSidebarWidth', () => {
   it('저장소 쓰기가 막혀도 던지지 않는다', () => {
     vi.stubGlobal('localStorage', { setItem: () => { throw new Error('quota') } })
     expect(() => writeSidebarWidth('drive', 300)).not.toThrow()
+  })
+})
+
+describe('접힘 저장(WP-2270)', () => {
+  it('저장값이 없으면 펼침(false)', () => {
+    expect(readSidebarCollapsed('wiki')).toBe(false)
+  })
+
+  it('접힘을 저장하면 읽히고, 펼침으로 되돌리면 키를 지운다', () => {
+    writeSidebarCollapsed('wiki', true)
+    expect(readSidebarCollapsed('wiki')).toBe(true)
+    writeSidebarCollapsed('wiki', false)
+    expect(readSidebarCollapsed('wiki')).toBe(false)
+    expect(localStorage.getItem('sidebar-collapsed:wiki')).toBeNull()
+  })
+
+  it('앱마다 독립이다', () => {
+    writeSidebarCollapsed('wiki', true)
+    expect(readSidebarCollapsed('mail')).toBe(false)
+  })
+
+  it('저장소 접근이 막혀도 읽기는 false, 쓰기는 던지지 않는다', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => { throw new Error('blocked') },
+      setItem: () => { throw new Error('quota') },
+      removeItem: () => { throw new Error('blocked') },
+    })
+    expect(readSidebarCollapsed('wiki')).toBe(false)
+    expect(() => writeSidebarCollapsed('wiki', true)).not.toThrow()
+    expect(() => writeSidebarCollapsed('wiki', false)).not.toThrow()
   })
 })

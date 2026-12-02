@@ -97,6 +97,34 @@ test.describe('데스크톱', () => {
     expect(await page.evaluate(() => localStorage.getItem('sidebar-width:contacts'))).toBeNull()
   })
 
+  // WP-2270: « 로 접으면 12px 띠가 되고, 새로고침 뒤에도 유지되며, » 로 원래 폭으로 돌아온다. 단추가 실제로 보이고 눌리는지도 본다.
+  test('보조 패널 « 로 접으면 12px 띠가 되고 새로고침 뒤에도 유지되며 » 로 펼친다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await openApp(page, '/contacts')
+    await page.getByTestId('sidebar-collapse').click()
+    // 접히면 <aside> 는 숨겨지므로 틀 폭만 잰다.
+    const frame = page.getByTestId('sidebar-frame')
+    await expect.poll(async () => Math.round((await frame.boundingBox())!.width)).toBe(12)
+
+    await page.reload()
+    await expect(page.getByTestId('sidebar-expand')).toBeVisible()
+    expect(Math.round((await frame.boundingBox())!.width)).toBe(12)
+
+    await page.getByTestId('sidebar-expand').click()
+    await expect.poll(async () => (await widths(page)).frameW).toBe(224)
+  })
+
+  // WP-2270: 실제 키 입력(Ctrl+\)으로 접고 다시 편다 — keydown 배선(창 단위 리스너·키 판정)은 jsdom 이 아닌 브라우저에서 확인한다.
+  test('Ctrl+\\ 키 입력으로 보조 패널을 12px 로 접고 다시 원래 폭으로 편다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    await openApp(page, '/contacts')
+    const frame = page.getByTestId('sidebar-frame')
+    await page.keyboard.press('Control+Backslash')
+    await expect.poll(async () => Math.round((await frame.boundingBox())!.width)).toBe(12)
+    await expect(page.getByTestId('sidebar-expand')).toBeVisible()
+
+    await page.keyboard.press('Control+Backslash')
+    await expect.poll(async () => (await widths(page)).frameW).toBe(224)
+  })
+
   // 8개 앱 목록이 모두 틀을 꽉 채우는지 — 틀은 <aside> 직계 규약에 기대므로 앱마다 배선을 확인한다.
   // 앱 키(widthKey)와 모듈 루트 경로가 같다(/tasks → tasks).
   for (const key of ['tasks', 'chat', 'wiki', 'drive', 'settings', 'mail', 'contacts', 'calendar'] as const) {

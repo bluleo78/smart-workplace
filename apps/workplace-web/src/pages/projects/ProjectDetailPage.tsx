@@ -268,7 +268,7 @@ function ProjectIssuesSection({
       {/* 모바일엔 패널 토글이 없으므로 저장된 열림 상태(데스크톱용)를 무시한다 — 닫을 수 없는 패널이 목록을 좁히지 않게. */}
       {/* 폭은 경계선 끌기로 조절·기억(WP-1343) — 앱 목록과 같은 ResizableSidebar, 키만 따로(epic-panel). */}
       {epicPanelOpen && !isMobile && (
-        <ResizableSidebar widthKey={EPIC_PANEL_WIDTH_KEY} testIdPrefix="epic-panel" label="에픽 패널 폭 조절">
+        <ResizableSidebar widthKey={EPIC_PANEL_WIDTH_KEY} testIdPrefix="epic-panel" label="에픽 패널 폭 조절" collapsible={false}>
           <EpicSidePanel projectKey={projectKey} canCreateIssue={canCreateEpic} />
         </ResizableSidebar>
       )}

@@ -181,7 +181,7 @@ export function AppRail() {
                 <button
                   type="button"
                   onClick={toggle}
-                  aria-label="사이드바 펼치기"
+                  aria-label="메뉴 펼치기"
                   aria-expanded={false}
                   data-testid="rail-toggle"
                   className="hidden shrink-0 rounded-md transition-opacity hover:opacity-80 lg:flex"
@@ -201,7 +201,7 @@ export function AppRail() {
               <button
                 type="button"
                 onClick={toggle}
-                aria-label="사이드바 접기"
+                aria-label="메뉴 접기"
                 aria-expanded
                 data-testid="rail-collapse"
                 className={cn(
