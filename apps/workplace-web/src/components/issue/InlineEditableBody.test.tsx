@@ -67,6 +67,20 @@ function blockEscapeAtDocument() {
   onTestFinished(() => document.removeEventListener('keydown', block, true))
 }
 
+// WP-2269: 이슈 본문 보기·편집 모두 본문 글자 크기 설정(body-text)을 따른다.
+describe('InlineEditableBody 본문 글자 크기', () => {
+  it('보기 마크다운과 편집칸에 body-text 가 붙고 고정 text-sm 은 없다', async () => {
+    renderBody()
+    const md = screen.getByTestId('markdown-content')
+    expect(md).toHaveClass('body-text')
+    expect(md).not.toHaveClass('text-sm')
+    await userEvent.click(screen.getByRole('button', { name: '본문 편집' }))
+    const editor = screen.getByTestId('issue-body-textarea')
+    expect(editor).toHaveClass('body-text')
+    expect(editor).not.toHaveClass('text-sm')
+  })
+})
+
 describe('InlineEditableBody 편집칸', () => {
   it('편집 중 disabled 가 되면 편집칸이 흐려지고 입력이 막힌다(inert), 풀리면 원래 모양', async () => {
     const { base, rerender } = renderBody()

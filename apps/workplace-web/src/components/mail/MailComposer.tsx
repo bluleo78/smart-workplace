@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { extractApiError } from '@/lib/api-error';
+import { BODY_TEXT_CLASS } from '@/lib/bodyFontSize';
 import { filesFromPaste, isFileDrag } from '@/lib/clipboardFiles';
 import { downscaleImageForUpload } from '@/lib/imageDownscale';
 import { INVALID_IMAGE_MSG, isValidImageFile } from '@/lib/imageUpload';
@@ -90,12 +91,13 @@ interface MailComposerProps {
  * 배치별 본문(ProseMirror) 클래스. editorProps 는 렌더마다 setOptions 로 다시 적용되므로
  * 같은 에디터 인스턴스로 작은 창(dock) ↔ 읽기 창(fill)을 오가도 쓰던 내용을 잃지 않고 크기만 바뀐다.
  */
-const BOXED_EDITOR_CLASS =
-  'overflow-y-auto rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+// 글자 크기는 개인 설정 「화면」 본문 글자 크기를 따른다(WP-2269) — 작은 창·읽기 창은 14px 기준(body-text, 줄 높이는 text-sm 과 같게),
+// 모바일은 지금 기준 15px 에 배율(body-text-scaled). 터치 기기는 index.css 의 입력 16px 하한이 그대로 걸린다.
+const BOXED_EDITOR_CLASS = `overflow-y-auto rounded-md border border-input bg-background px-3 py-2 ${BODY_TEXT_CLASS} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`;
 const EDITOR_CLASS: Record<MailComposerLayout, string> = {
   dock: `min-h-[180px] max-h-[40vh] ${BOXED_EDITOR_CLASS}`,
   fill: `min-h-[12rem] flex-1 ${BOXED_EDITOR_CLASS}`,
-  mobile: 'min-h-[30vh] bg-background py-2 text-[15px] leading-relaxed focus-visible:outline-none',
+  mobile: 'min-h-[30vh] bg-background py-2 body-text-scaled [--body-base:15px] leading-relaxed focus-visible:outline-none',
 };
 
 /**

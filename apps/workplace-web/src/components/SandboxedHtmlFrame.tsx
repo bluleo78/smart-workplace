@@ -26,6 +26,7 @@ export function SandboxedHtmlFrame({
   ownScript,
   pageScripts = true,
   scrollingDocument = false,
+  baseFontPx,
   ...props
 }: {
   html: string
@@ -51,12 +52,18 @@ export function SandboxedHtmlFrame({
    * 켜지 않는다 — 잰 높이가 iframe 높이에 묶여 줄지 않는다. 메일 본문은 투명 iframe + 다크 변환이라 흰 띠가 없어 켜지 않는다.
    */
   scrollingDocument?: boolean
+  /**
+   * 문서 기본 글자 크기(px, WP-2269) — 메일 본문만 준다(개인 설정 「화면」 본문 글자 크기). iframe 은 앱 CSS 변수를 못 읽어 값을 문서에 넣는다.
+   * 명시도 0 이라 문서가 정한 크기가 이긴다. 없으면(인용 원문·서명·노트 HTML 블록·미리보기) 넣지 않는다.
+   */
+  baseFontPx?: number
 } & Omit<ComponentProps<'iframe'>, 'srcDoc' | 'sandbox' | 'src'>) {
   const ownOnly = allowScripts && !pageScripts
   // nonce 는 문서를 만들 때마다 새로 — 같은 문서를 다시 그릴 때(렌더)는 그대로다.
   const doc = useMemo(
-    () => buildSandboxDoc(html, allowScripts, { script: ownScript, nonce: ownOnly ? newScriptNonce() : undefined }, scrollingDocument),
-    [html, allowScripts, ownScript, ownOnly, scrollingDocument],
+    () =>
+      buildSandboxDoc(html, allowScripts, { script: ownScript, nonce: ownOnly ? newScriptNonce() : undefined }, scrollingDocument, baseFontPx),
+    [html, allowScripts, ownScript, ownOnly, scrollingDocument, baseFontPx],
   )
   // 문서가 바뀔 때마다 올리는 세대 번호 — iframe key. 수 MB 문서 자체를 key 로 쓰지 않으려고 렌더 중에 번호만 갱신한다.
   const [frame, setFrame] = useState({ doc, generation: 0 })

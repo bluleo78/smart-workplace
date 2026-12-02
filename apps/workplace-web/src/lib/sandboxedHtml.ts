@@ -87,6 +87,16 @@ export const SCROLLING_DOCUMENT_STYLE =
   'width:-webkit-fill-available;width:-moz-available;width:stretch}' +
   '</style>'
 
+/**
+ * 메일 본문 기본 글자 크기 스타일(WP-2269) — 개인 설정 「화면」 본문 글자 크기를 iframe 문서의 기본 크기로 준다.
+ * iframe 안은 앱 CSS 변수(--body-font-size)를 읽지 못해 px 값을 문서에 직접 넣는다.
+ * :where() 라 명시도 0 이고 문서 스타일보다 앞에 오므로, 보낸 쪽이 body·문단에 정한 크기는 그대로 이긴다(그 확대는 WP-2276).
+ * 메일 본문 전용 — 인용 원문·서명·노트 HTML 블록·미리보기 iframe 에는 넣지 않는다(SandboxedHtmlFrame 의 baseFontPx 를 메일 본문만 준다).
+ */
+export function bodyFontSizeStyle(px: number): string {
+  return `<style data-body-font-size>:where(body){font-size:${px}px}</style>`
+}
+
 /** HTML 공백(파서가 건너뛰는 문자). */
 const isHtmlSpace = (c: string) => c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f'
 
@@ -223,11 +233,19 @@ export const SCRIPT_SANDBOX_HEAD = SANDBOX_HEAD + IN_PAGE_LINK_SCRIPT
  * 격리 iframe 의 srcdoc 을 만든다 — 스크립트 허용 여부에 맞춰 문서 안 이동 링크를 처리하고 머리말을 주입한다(WP-1271).
  * scrollingDocument 면(고정 높이로 스스로 스크롤하는 표면) body 가 스크롤을 맡는 스타일을 더한다(WP-1749) —
  * 다만 문서 자신의 스크립트가 돌 때(스크립트 허용 + 「우리 스크립트만」 아님 + 문서에 스크립트가 있음)는 넣지 않는다(SCROLLING_DOCUMENT_STYLE 참고).
+ * baseFontPx 가 있으면(메일 본문, WP-2269) 머리말 끝에 기본 글자 크기 스타일을 더한다(bodyFontSizeStyle).
  */
-export function buildSandboxDoc(html: string, allowScripts: boolean, own?: OwnScripts, scrollingDocument = false): string {
+export function buildSandboxDoc(
+  html: string,
+  allowScripts: boolean,
+  own?: OwnScripts,
+  scrollingDocument = false,
+  baseFontPx?: number,
+): string {
   // 스크립트 판정은 스크롤 표면일 때만 — 메일 본문 등 수 MB 문서에서 정규식을 더 돌리지 않게.
   const bodyScrolls = scrollingDocument && !(allowScripts && !own?.nonce && htmlHasScripts(html))
-  const base = bodyScrolls ? SANDBOX_HEAD + SCROLLING_DOCUMENT_STYLE : SANDBOX_HEAD
+  const fontStyle = baseFontPx ? bodyFontSizeStyle(baseFontPx) : ''
+  const base = (bodyScrolls ? SANDBOX_HEAD + SCROLLING_DOCUMENT_STYLE : SANDBOX_HEAD) + fontStyle
   if (allowScripts && own?.nonce) {
     // 우리 스크립트만(WP-1290 × WP-1309) — CSP 를 맨 앞에 두고, 우리 스크립트(문서 안 이동·own.script)에만 nonce 를 단다.
     const head = ownScriptsCsp(own.nonce) + base + withScriptNonce(IN_PAGE_LINK_SCRIPT, own.nonce)

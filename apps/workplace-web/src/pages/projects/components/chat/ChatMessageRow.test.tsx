@@ -44,6 +44,19 @@ describe('ChatMessageRow 멘션 칩 (WP-1009)', () => {
   })
 })
 
+// WP-2269: 이슈 채팅 말풍선도 본문 글자 크기 설정(body-text)을 따른다.
+describe('ChatMessageRow 본문 글자 크기 (WP-2269)', () => {
+  it('사람·AI 글 본문에 body-text 가 붙고 고정 text-sm 은 없다 — AI 마크다운 루트도 같다', () => {
+    const human = renderRow('HUMAN', 3)
+    expect(human).toHaveClass('body-text')
+    expect(human).not.toHaveClass('text-sm')
+    const agent = renderRow('AGENT', 4)
+    const md = agent.querySelector('[data-testid="markdown-content"]')
+    expect(md).toHaveClass('body-text')
+    expect(md).not.toHaveClass('text-sm')
+  })
+})
+
 describe('ChatMessageRow 앱 링크 카드 (WP-896)', () => {
   it('이슈 채팅에도 같은 호스트의 이슈 링크 아래 카드가 붙고, 지우기 ✕ 는 없다', async () => {
     server.use(

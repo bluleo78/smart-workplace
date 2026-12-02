@@ -8,6 +8,29 @@ import { MarkdownMessage } from './MarkdownMessage'
 
 const render = (md: string) => renderToStaticMarkup(createElement(MarkdownMessage, null, md))
 
+describe('MarkdownMessage bodyText 코드 글자 크기', () => {
+  const renderBody = (md: string) => renderToStaticMarkup(createElement(MarkdownMessage, { bodyText: true, children: md }))
+
+  it('인라인 코드는 12/14 em 이고 pre·표 안에서는 1em 으로 되돌려 겹 곱을 막는다', () => {
+    const html = renderBody('문장 `a`')
+    expect(html).toContain('text-[length:calc(12em/14)]')
+    // SSR 마크업은 & 를 &amp; 로 내보낸다.
+    expect(html).toContain('[pre_&amp;]:text-[length:1em]')
+    expect(html).toContain('[table_&amp;]:text-[length:1em]')
+  })
+
+  it('언어 없는 코드 블록의 안쪽 code 도 pre 안에서 1em 으로 되돌린다', () => {
+    const html = renderBody('```\nx\n```')
+    expect(html).toMatch(/<pre class="[^"]*text-\[length:calc\(12em\/14\)\]/)
+    expect(html).toMatch(/<code class="[^"]*\[pre_&amp;\]:text-\[length:1em\]/)
+  })
+
+  it('표 셀 안 인라인 코드는 table 안에서 1em 으로 되돌린다', () => {
+    const html = renderBody('| a |\n|---|\n| `x` |')
+    expect(html).toMatch(/<td[^>]*><code class="[^"]*\[table_&amp;\]:text-\[length:1em\]/)
+  })
+})
+
 describe('MarkdownMessage 포맷용 공백 정리', () => {
   it('tight list 항목 사이·항목 안 블록 옆 개행을 지우고 항목 안 줄바꿈은 남긴다', () => {
     const html = render('1. a\n2. b\n이어지는 문장')

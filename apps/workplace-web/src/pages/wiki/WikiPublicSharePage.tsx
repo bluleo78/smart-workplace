@@ -25,6 +25,7 @@ import { wikiRenderExtensions } from '../../components/wiki/wikiRenderExtensions
 import { WikiSharePageSelect } from '../../components/wiki/WikiSharePageSelect'
 import { WikiShareLoadError, WikiShareTreeNav } from '../../components/wiki/WikiShareViewParts'
 import { wikiKeys } from '../../hooks/queries/wikiKeys'
+import { NOTE_BODY_CLASS } from '../../lib/bodyFontSize'
 import { HTML_DOCUMENT_CANVAS_CLASS } from '../../lib/sandboxedHtml'
 import type { WikiPublicShare } from '../../types/wiki'
 
@@ -227,7 +228,8 @@ function PublicBody({ markdown, pageId, token }: { markdown: string; pageId: num
   return (
     <WikiHtmlBlockScopeProvider scope={scope}>
       <WikiHtmlScriptBar />
-      <EditorContent editor={editor} className="wiki-editor" onClick={attachments.onClick} />
+      {/* 본문 글자 크기(WP-2269) — 노트 화면과 같은 클래스. 로그인하지 않은 방문자는 변수가 없어 기본(16px). */}
+      <EditorContent editor={editor} className={NOTE_BODY_CLASS} onClick={attachments.onClick} />
       {attachments.viewer}
     </WikiHtmlBlockScopeProvider>
   )

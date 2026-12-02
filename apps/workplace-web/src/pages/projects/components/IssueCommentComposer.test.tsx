@@ -22,6 +22,16 @@ vi.mock('../../../hooks/queries/useIssueComments', () => ({
   }),
 }))
 
+// WP-2269: 코멘트 작성칸은 본문 글자 크기 설정을 따른다(채팅 입력창은 그대로 — RichInputBodyMode.test).
+describe('IssueCommentComposer 글자 크기', () => {
+  it('작성칸에 body-text 가 붙고 고정 text-sm 은 없다', () => {
+    renderWithProviders(<IssueCommentComposer projectKey="WP" issueNumber={1} issueId={1} />)
+    const input = screen.getByTestId('issue-comment-input')
+    expect(input).toHaveClass('body-text')
+    expect(input).not.toHaveClass('text-sm')
+  })
+})
+
 describe('IssueCommentComposer 초안 경고', () => {
   it('전송 중 이어 쓴 글자가 남으면 성공 뒤에도 초안으로 본다', async () => {
     renderWithProviders(<IssueCommentComposer projectKey="WP" issueNumber={1} issueId={1} />)

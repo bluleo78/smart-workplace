@@ -279,6 +279,11 @@ public class User extends TableImpl<UserRecord> {
      */
     public final TableField<UserRecord, String> AGENT_MAX_DIFFICULTY = createField(DSL.name("agent_max_difficulty"), SQLDataType.VARCHAR(8), this, "");
 
+    /**
+     * The column <code>public.user.body_font_size</code>.
+     */
+    public final TableField<UserRecord, String> BODY_FONT_SIZE = createField(DSL.name("body_font_size"), SQLDataType.VARCHAR(10), this, "");
+
     private User(Name alias, Table<UserRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -2420,6 +2425,7 @@ public class User extends TableImpl<UserRecord> {
             Internal.createCheck(this, DSL.name("chk_user_agent_runtime"), "(((agent_runtime)::text = ANY ((ARRAY['INTERNAL'::character varying, 'EXTERNAL'::character varying])::text[])))", true),
             Internal.createCheck(this, DSL.name("chk_user_email_not_blank"), "(((email IS NULL) OR ((email)::text ~ '[^ \\t\\n\\r\\f\\v]'::text)))", true),
             Internal.createCheck(this, DSL.name("user_agent_max_difficulty_check"), "(((agent_max_difficulty)::text = ANY ((ARRAY['HIGH'::character varying, 'MID'::character varying, 'LOW'::character varying])::text[])))", true),
+            Internal.createCheck(this, DSL.name("user_body_font_size_check"), "(((body_font_size IS NULL) OR ((body_font_size)::text = ANY ((ARRAY['SMALL'::character varying, 'MEDIUM'::character varying, 'LARGE'::character varying, 'XLARGE'::character varying])::text[]))))", true),
             Internal.createCheck(this, DSL.name("user_kind_check"), "(((kind)::text = ANY ((ARRAY['HUMAN'::character varying, 'AGENT'::character varying])::text[])))", true)
         );
     }

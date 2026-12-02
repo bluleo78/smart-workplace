@@ -461,7 +461,8 @@ export function InlineEditableBody({
       >
         {/* 뷰 모드 = 마크다운 렌더(## 제목·**볼드**·- [ ] 체크박스). 편집 모드(편집칸)는 원문 — 대비 확보. */}
         {body ? (
-          <MarkdownMessage renderImage={renderImage} mentions={mentionUsers} renderMention={renderMention}>
+          // 본문 글자 크기(WP-2269) — 개인 설정을 따른다(bodyText).
+          <MarkdownMessage bodyText renderImage={renderImage} mentions={mentionUsers} renderMention={renderMention}>
             {body}
           </MarkdownMessage>
         ) : (
@@ -523,6 +524,8 @@ export function InlineEditableBody({
           key={editorSeed.key}
           ref={richRef}
           bodyMode={bodyMode}
+          // 편집칸 글자도 보기와 같은 본문 글자 크기(WP-2269).
+          bodyText
           // 마운트 때 한 번 읽는다 — 편집 진입·불러오기 때 그 원문으로 새로 만들어진다(editorSeed).
           initialBody={editorSeed.body}
           initialMentions={mentionUsers}

@@ -3,7 +3,7 @@ slug: my-settings
 title: 내 설정
 part: 3
 audience: [member, admin]
-routes: [/settings/profile, /settings/mail, /settings/notifications, /settings/assistant, /settings/tokens, /oauth/authorize, /settings/my-shares]
+routes: [/settings/profile, /settings/mail, /settings/display, /settings/notifications, /settings/assistant, /settings/tokens, /oauth/authorize, /settings/my-shares]
 ---
 
 # 내 설정
@@ -14,6 +14,7 @@ routes: [/settings/profile, /settings/mail, /settings/notifications, /settings/a
 >
 > - 이름·연락 이메일과 비밀번호를 바꿉니다.
 > - 메일 계정을 연결합니다.
+> - 읽고 쓰는 본문 글자 크기를 고릅니다.
 > - 받을 알림을 고르고, 이 기기에서 푸시를 받습니다.
 > - AI 비서와 AI 메모리를 설정합니다.
 > - API 토큰을 발급해 외부 AI 도구를 연결합니다.
@@ -102,6 +103,25 @@ SSO 로만 로그인하던 계정은 이 섹션이 **비밀번호 설정** 이�
 휴대폰에서는 고른 값과 상관없이 작성 창이 늘 화면 전체로 열립니다.
 
 여기서 고르는 것은 처음 열 곳뿐입니다. 쓰는 중에도 작성 창 머리의 **읽기 창으로**·**우측 하단으로**·**새 창으로 열기** 단추로 그때그때 옮길 수 있습니다([메일을 쓴다](06-mail.md#메일을-쓴다)).
+
+## 본문 글자를 키운다 {help=display-body-font-size label=본문 글자 크기}
+
+**설정 › 화면** 의 **본문 글자 크기** 에서 읽고 쓰는 글의 크기를 내 눈에 맞게 고릅니다. 고른 값은 계정에 저장되어 다른 기기에서 로그인해도 같은 크기로 보입니다.
+
+1. 레일 맨 아래 **설정** 을 눌러 왼쪽 **개인 설정** 에서 **화면** 을 엽니다.
+2. **작게**·**보통**·**크게**·**아주 크게** 중 하나를 고릅니다. 고르면 따로 **저장** 을 누르지 않아도 바로 저장되고 화면에 적용됩니다. 한 번도 고르지 않았으면 **보통** 입니다.
+3. 칸 아래 미리 보기 글로 바뀐 크기를 확인합니다. 저장하지 못하면 오류 안내가 뜨고 전에 고른 값으로 돌아갑니다.
+
+| 고르는 값 | 본문 글자 크기 |
+| --- | --- |
+| **작게** | 13px |
+| **보통** | 14px |
+| **크게** | 16px |
+| **아주 크게** | 18px |
+
+바뀌는 곳은 글 본문입니다. 메일 본문(HTML 메일도 같은 비율로 커지고 작아집니다), 대화의 메시지, 노트 본문, 이슈 본문과 댓글이 바뀌고, 메일 작성 창·노트 편집·이슈 본문 편집·이슈 댓글 입력처럼 그 글을 쓰는 칸도 함께 바뀝니다.
+
+메뉴·레일·사이드바·목록·툴바·단추·대화상자의 글자와 대화 입력 칸, AI 어시스턴트 패널은 바뀌지 않습니다. 휴대폰에서는 입력 칸의 글자가 16px 아래로 내려가지 않아, **작게** 나 **보통** 을 골라도 입력 칸은 16px 으로 보입니다.
 
 ## 받을 알림을 고른다 {help=notifications label=알림}
 

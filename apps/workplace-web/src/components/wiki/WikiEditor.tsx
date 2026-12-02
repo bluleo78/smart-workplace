@@ -38,6 +38,7 @@ import { useCollabSession } from '../../hooks/useCollabSession'
 import { usePresence } from '../../hooks/usePresence'
 import { startWikiAiStream } from '../../hooks/useWikiAiStream'
 import { handleApiError } from '../../lib/api-error'
+import { NOTE_BODY_CLASS } from '../../lib/bodyFontSize'
 import { requestAiApply } from '../../lib/collab/aiApplyHandshake'
 import { acceptResume, type ResumeGate, shouldShowAwayToast } from '../../lib/collab/collabResume'
 import { isAccessLost, isEditRole, isTerminalStatus } from '../../lib/collab/collabStatus'
@@ -1272,7 +1273,8 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
                   <div onClick={onBodyClick} data-presence-stale={stale ? '' : undefined}>
                     <EditorContent
                       editor={editor}
-                      className="wiki-editor [&_.ProseMirror]:min-h-[300px] [&_.ProseMirror]:outline-none"
+                      // wiki-note-body body-text-scaled: 본문 글자 크기(WP-2269) — 기준 16px × 개인 설정 배율. 제목·코드 비율은 wiki-editor.css.
+                      className={`${NOTE_BODY_CLASS} [&_.ProseMirror]:min-h-[300px] [&_.ProseMirror]:outline-none`}
                     />
                   </div>
                 </WikiHtmlBlockScopeProvider>

@@ -71,6 +71,14 @@ export const helpMetricBaseHandlers = [
 export const mailSettingsBaseHandlers = [http.get(`${API}/mail/settings`, () => HttpResponse.json(createMailSettings()))]
 
 /**
+ * 본문 글자 크기 기본 응답(WP-2269, 보통) — 앱 셸의 적용기뿐 아니라 메일 화면(HTML 본문 iframe 기본 크기)도 부르므로
+ * renderScreen 도 맨 뒤에 깐다(메일 작성 방식 기본값과 같은 방식). 크기별 동작을 보려는 테스트는 같은 경로를 앞에 건다.
+ */
+export const displayPreferencesBaseHandlers = [
+  http.get(`${API}/users/me/display-preferences`, () => HttpResponse.json({ bodyFontSize: 'MEDIUM' })),
+]
+
+/**
  * 새 일정 기본 캘린더 설정(WP-2169) — 캘린더 사이드바·일정 창이 부른다. GET 기본은 null(웹이 목록의 isDefault 캘린더로 폴백 —
  * 목록은 테스트마다 달라 고정 id 를 줄 수 없다). PUT 은 받은 id 를 실효값으로 돌려준다. 지정을 검증하는 테스트는 자기 핸들러를 앞에 건다.
  */
@@ -183,6 +191,8 @@ export const shellHandlers = [
   http.get(`${API}/home/sessions/:id/proposals`, () => HttpResponse.json([])),
   http.get(`${API}/ai/chat/active`, () => HttpResponse.json({ limit: 3, items: [] })),
   http.get(`${API}/users/me/ai-preferences`, () => HttpResponse.json({ suggestionsEnabled: true, memoryEnabled: true })),
+  // WP-2269: 본문 글자 크기 — 앱 셸의 적용기가 부른다. 기본 보통.
+  ...displayPreferencesBaseHandlers,
   http.get(`${API}/users/me/ai-memories`, () => HttpResponse.json({ items: [], limit: 50 })),
   http.get(`${API}/users/me/ai-memories/changes`, () => HttpResponse.json({ items: [], nextCursor: null, count30d: 0 })),
   http.get(`${API}/shared-ai-memories/spaces`, () => HttpResponse.json({ items: [] })),

@@ -68,6 +68,8 @@ export function IssueCommentComposer({
     // RichInput — 이슈 채팅(ChatComposer)과 동일한 컴포넌트로 시각 일관성(#310) + 멘션 자동완성(#785) 확보
     <RichInput
       ariaLabel="코멘트 작성"
+      // 코멘트 작성칸은 본문 글자 크기를 따른다(WP-2269) — 채팅 입력창은 그대로.
+      bodyText
       members={mentionCandidates}
       onSubmit={handleSubmit}
       onChange={handleDraftChange}
