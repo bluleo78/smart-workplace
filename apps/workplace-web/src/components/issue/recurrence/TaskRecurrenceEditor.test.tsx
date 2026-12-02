@@ -285,3 +285,74 @@ describe('TaskRecurrenceEditor 몇 시간마다(WP-1373)', () => {
     expect(screen.getByTestId('task-recurrence-error')).toHaveTextContent('끝 시각은 시작 시각보다 뒤로 고르세요')
   })
 })
+
+// WP-2291: 「직접 실행」 칩 — 「한 번만」 다음에 있고, 고르면 시각 칸·다음 실행 줄이 숨고 안내가 바뀌며 FREQ=MANUAL 로 저장한다.
+describe('TaskRecurrenceEditor 직접 실행(WP-2291)', () => {
+  beforeEach(() => {
+    saved.bodies = []
+    agents.options = [{ id: 5, username: 'my-ai', name: '내 비서', personalAssistant: true }]
+    agents.loading = false
+  })
+
+  it('칩은 안 함·한 번만·직접 실행·매일·평일·매주·매월·몇 시간마다 차례다', () => {
+    renderWithProviders(<TaskRecurrenceEditor projectKey="TM" number={3} recurrence={null} onDone={vi.fn()} />)
+    const chips = screen.getAllByRole('button').filter((b) => b.closest('[aria-label="실행 일정"]'))
+    expect(chips.map((b) => b.textContent)).toEqual(['안 함', '한 번만', '직접 실행', '매일', '평일', '매주', '매월', '몇 시간마다'])
+  })
+
+  it('고르면 시각 칸·다음 실행 줄이 숨고 안내가 「지금 실행」을 누를 때만으로 바뀌며, 저장하면 FREQ=MANUAL 을 보낸다', async () => {
+    const onDone = vi.fn()
+    renderWithProviders(
+      <TaskRecurrenceEditor
+        projectKey="ME"
+        number={3}
+        recurrence={{ ...recurrence('FREQ=DAILY'), nextRunAt: '2999-01-05T00:00:00Z' }}
+        onDone={onDone}
+      />,
+    )
+    expect(screen.getByTestId('task-recurrence-status')).toHaveTextContent('다음 실행')
+    expect(screen.getByTestId('task-recurrence-time')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '직접 실행' }))
+    expect(screen.getByRole('button', { name: '직접 실행' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('task-recurrence-time')).toBeNull()
+    expect(screen.queryByTestId('task-recurrence-status')).toBeNull()
+    expect(screen.getByTestId('task-recurrence-guide')).toHaveTextContent(
+      '설명이 AI 에게 주는 지시가 됩니다. 「지금 실행」을 누를 때만 담당 AI 가 이 작업을 하고, 결과는 이 작업의 채팅에 남습니다. 저장하면 담당 AI 가 담당자에 들어가요.',
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: '저장' }))
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=MANUAL', time: '09:00', agentUserId: 9 }])
+    expect(onDone).toHaveBeenCalled()
+  })
+
+  it('멈춘 일정에서 직접 실행 칩을 골라도 멈춤 문구는 남고 다음 실행은 안 보인다', async () => {
+    renderWithProviders(
+      <TaskRecurrenceEditor
+        projectKey="ME"
+        number={3}
+        recurrence={{ ...recurrence('FREQ=DAILY'), enabled: false, consecutiveFailures: 3, nextRunAt: '2999-01-05T00:00:00Z' }}
+        onDone={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('task-recurrence-status')).toHaveTextContent('멈춤 — 3회 연속 실패')
+    await userEvent.click(screen.getByRole('button', { name: '직접 실행' }))
+    expect(screen.getByTestId('task-recurrence-status')).toHaveTextContent('멈춤 — 3회 연속 실패')
+    expect(screen.getByTestId('task-recurrence-status')).not.toHaveTextContent('다음 실행')
+  })
+
+  it('다른 칩의 안내는 그대로 「정한 시각마다」다', () => {
+    open('FREQ=DAILY')
+    expect(screen.getByTestId('task-recurrence-guide')).toHaveTextContent('정한 시각마다 담당 AI 가 이 작업을 하고')
+  })
+
+  it('저장된 직접 실행을 열면 그 칩이 눌려 있고 시각 칸이 없다 — 매일로 바꿔 저장하면 시각과 함께 보낸다', async () => {
+    open('FREQ=MANUAL')
+    expect(screen.getByRole('button', { name: '직접 실행' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('task-recurrence-time')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '매일' }))
+    expect(screen.getByTestId('task-recurrence-time')).toHaveValue('09:00')
+    await userEvent.click(screen.getByRole('button', { name: '저장' }))
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=DAILY', time: '09:00', agentUserId: 9 }])
+  })
+})

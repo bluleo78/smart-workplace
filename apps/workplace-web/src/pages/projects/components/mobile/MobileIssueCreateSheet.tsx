@@ -86,8 +86,9 @@ export function MobileIssueCreateSheet({ projectKey, open, onOpenChange, persona
                 data-testid="issue-create-submit"
               >
                 {/* AI 에게 맡겼으면(WP-1315) 「만들고 지금 실행」 — 「만들기만」은 맡기기 칸 아래에 있다. 담당 AI 후보를 받는 중이면 잠근다. */}
+                {/* 「직접 실행」(WP-2291)이면 지금 실행이 없어 「만들기」 — 「만들기만」 단추도 그리지 않는다. */}
                 {f.aiActions
-                  ? f.isCreating ? '만드는 중…' : '만들고 지금 실행'
+                  ? f.isCreating ? '만드는 중…' : f.ai.manual ? '만들기' : '만들고 지금 실행'
                   : f.isCreating ? '생성 중…' : '생성'}
               </Button>
             </header>
@@ -184,7 +185,7 @@ export function MobileIssueCreateSheet({ projectKey, open, onOpenChange, persona
               {!f.intakeOnly && (
                 <div className="space-y-2">
                   <CreateAiHandoffSection ai={f.ai} disabled={f.isSubmitting} />
-                  {f.aiActions && (
+                  {f.aiActions && !f.ai.manual && (
                     <Button
                       type="button"
                       variant="outline"

@@ -1,6 +1,7 @@
 // 「AI 에게 맡기기」 편집기(WP-989, WP-1314) — 데스크톱 팝오버와 모바일 바텀시트, 개인 작업과 팀 이슈가 같은 본문을 쓴다.
 // 담당 AI(서버 실행 AI 후보 중) + 실행 일정: 안 함 / 한 번만 / 매일 / 평일 / 매주(요일 여러 개, 하나 이상) / 매월(1~31일) / 몇 시간마다(간격·시간대·요일, WP-1373) + 실행 시각(한국 시간 HH:mm).
 // 일정 칸은 만들기 창과 같은 TaskRecurrenceScheduleFields 를 쓴다(WP-1315).
+// WP-2291: 「직접 실행」(FREQ=MANUAL)을 고르면 머리의 「다음 실행」만 숨기고(멈춤·꺼짐 안내는 남김) 안내를 「「지금 실행」을 누를 때만」으로 바꾼다.
 // 저장 = PUT(안 함으로 저장하면 기존 일정을 끈다), 「일정 끄기」 = DELETE. 저장하면 서버가 담당 AI 를 담당자에 넣는다.
 // 담당 AI 가 남의 개인 비서인 일정(editable=false)은 주인만 바꾸므로 읽기 전용으로 보인다.
 // 409(쓸 수 있는 AI 없음·완료된 작업 등)·403 은 훅의 handleApiError 가 토스트로 보인다.
@@ -35,10 +36,19 @@ import type { IssueRecurrence } from '@/types/issueRecurrence';
 import { TaskRecurrenceScheduleFields } from './TaskRecurrenceScheduleFields';
 
 /** 지금 반복 상태 줄 — 다음 실행 시각과 꺼짐·멈춤 문구. 반복이 없으면 그리지 않는다. 트리거 아래·편집기 머리에서 같이 쓴다. */
-export function TaskRecurrenceStatus({ recurrence, className }: { recurrence: IssueRecurrence | null | undefined; className?: string }) {
+export function TaskRecurrenceStatus({
+  recurrence,
+  className,
+  hideNext,
+}: {
+  recurrence: IssueRecurrence | null | undefined;
+  className?: string;
+  /** true 면 「다음 실행」은 숨기고 멈춤·꺼짐 안내만 보인다(직접 실행을 고른 편집기 — 다음 실행 시각이 없어질 것이므로). */
+  hideNext?: boolean;
+}) {
   if (!recurrence) return null;
   const paused = recurrencePausedText(recurrence);
-  const next = recurrence.enabled ? nextRunText(recurrence.nextRunAt) : null;
+  const next = recurrence.enabled && !hideNext ? nextRunText(recurrence.nextRunAt) : null;
   if (!paused && !next) return null;
   return (
     <p className={cn('text-xs', paused ? 'text-warning-text' : 'text-muted-foreground', className)} data-testid="task-recurrence-status">
@@ -87,6 +97,8 @@ export function TaskRecurrenceEditor({
   const locked = pending || !editable;
   const error = validateTaskRecurrence(form);
   const patch = (p: Partial<TaskRecurrenceForm>) => setForm((f) => ({ ...f, ...p }));
+  // 직접 실행(WP-2291) — 저장하면 다음 실행 시각이 없어지므로 「다음 실행」만 숨긴다(멈춤·꺼짐 안내는 남긴다).
+  const manual = form.freq === 'MANUAL';
 
   const onSave = () => {
     setTouched(true);
@@ -104,7 +116,7 @@ export function TaskRecurrenceEditor({
 
   return (
     <div className="space-y-3" data-testid="task-recurrence-editor">
-      <TaskRecurrenceStatus recurrence={recurrence} />
+      <TaskRecurrenceStatus recurrence={recurrence} hideNext={manual} />
 
       {!editable && (
         <p className="text-xs text-muted-foreground" data-testid="task-recurrence-locked">
@@ -151,9 +163,10 @@ export function TaskRecurrenceEditor({
         </p>
       )}
 
-      {/* 동작·결과 위치 안내 — 설명이 지시라는 것(WP-1310 §4)과, 저장하면 담당 AI 가 담당자에 들어간다는 것. */}
-      <p className="text-xs text-muted-foreground">
-        설명이 AI 에게 주는 지시가 됩니다. 정한 시각마다 담당 AI 가 이 작업을 하고, 결과는 이 작업의 채팅에 남습니다. 저장하면 담당 AI 가 담당자에 들어가요.
+      {/* 동작·결과 위치 안내 — 설명이 지시라는 것(WP-1310 §4)과, 저장하면 담당 AI 가 담당자에 들어간다는 것.
+          직접 실행(WP-2291)은 정한 시각이 없어 「「지금 실행」을 누를 때만」 돈다고 알린다. */}
+      <p className="text-xs text-muted-foreground" data-testid="task-recurrence-guide">
+        설명이 AI 에게 주는 지시가 됩니다. {manual ? '「지금 실행」을 누를 때만' : '정한 시각마다'} 담당 AI 가 이 작업을 하고, 결과는 이 작업의 채팅에 남습니다. 저장하면 담당 AI 가 담당자에 들어가요.
       </p>
 
       <div className="flex items-center gap-2">

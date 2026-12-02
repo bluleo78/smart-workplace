@@ -10,7 +10,7 @@ import { createLabel, toLabelSummary } from '../../factories/label.factory';
 import { createProject } from '../../factories/project.factory';
 import { mockApi } from '../../fixtures/api-mock';
 import { expect, test } from '../../fixtures/auth.fixture';
-import { boxOf, expectEndAligned } from '../../fixtures/layout';
+import { boxOf, expectEndAligned, expectScheduleChipGrid } from '../../fixtures/layout';
 import { trackRequests } from '../../fixtures/requests';
 import { expectStays } from '../../fixtures/wait';
 import type { IssueStatus } from '../../../src/types/issue';
@@ -492,6 +492,29 @@ test('「몇 시간마다」를 골라 팝오버가 커져도 화면 안에 머�
   }));
   if (scrollHeight > clientHeight) expect(overflowY).toBe('auto');
   else expect(box.height).toBeGreaterThanOrEqual(scrollHeight - 1);
+});
+
+// WP-2291 — 「직접 실행」이 더해져 320px 팝오버의 일정 칩 여덟 개를 세 칸씩 세 줄(안 함·한 번만·직접 실행 / 매일·평일·매주 / 매월·몇 시간마다(두 칸))로 놓는다.
+// 칩 글자가 잘리거나 두 줄로 꺾이지 않는지는 jsdom 이 잴 수 없다.
+test('「AI 에게 맡기기」 팝오버의 일정 칩이 세 칸씩 세 줄에 각자 한 줄 글자로 보인다(WP-2291)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await mockPersonal(page, [createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' })]);
+  await mockTaskDetail(page);
+  await mockApi(page, 'GET', `/api/v1/projects/${KEY}/issues/1/recurrence`, null);
+  await mockApi(page, 'GET', `/api/v1/projects/${KEY}/issues/1/recurrence/agents`, [
+    { id: 900, username: 'my-assistant', name: '내 비서', personalAssistant: true },
+  ]);
+  await page.goto(`/projects/${KEY}?task=1`);
+
+  const trigger = page.getByTestId('task-recurrence-trigger');
+  await expect(trigger).toBeEnabled();
+  await trigger.click();
+  const popover = page.getByTestId('task-recurrence-popover');
+  await expectScheduleChipGrid(popover.getByRole('group', { name: '실행 일정' }), ['안 함', '한 번만', '직접 실행', '매일', '평일', '매주', '매월', '몇 시간마다'], [3, 3, 2]);
+  // 「직접 실행」을 고르면 시각 칸이 사라진다(시각 칸 유무는 화면 테스트도 보지만, 고른 뒤에도 칩 배치가 그대로인지 함께 본다).
+  await popover.getByRole('button', { name: '직접 실행' }).click();
+  await expect(popover.getByTestId('task-recurrence-time')).toHaveCount(0);
+  await expectScheduleChipGrid(popover.getByRole('group', { name: '실행 일정' }), ['안 함', '한 번만', '직접 실행', '매일', '평일', '매주', '매월', '몇 시간마다'], [3, 3, 2]);
 });
 
 // WP-1388 — 「AI 에게 맡기기」 요약 버튼이 공용 Button 의 한 줄 고정(whitespace-nowrap·h-8)이라, 긴 담당 AI 이름 + 「몇 시간마다」 문구가

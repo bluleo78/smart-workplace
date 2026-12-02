@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRecurringRunMessage, buildUserMessage, formatKst, TEST_GATED_DESC, TEST_GATED_LABELS } from './user-message.js';
+import { buildRecurringRunMessage, buildUserMessage, formatKst, isManualRule, TEST_GATED_DESC, TEST_GATED_LABELS } from './user-message.js';
 import { RECURRING_TEST_GATED_TOOLS } from '../mcp/tools.js';
 import { KOREAN_ONLY_RULE } from './system-prompt.js';
 import { issueEventEnvelope, type IssueEventEnvelope } from '../types/issue-events.js';
@@ -660,6 +660,44 @@ describe('TEST_GATED_DESC', () => {
         parse({ recentChat: { humanMessages: [{ authorName: 'a', body: 'b', createdAt: '2026-11-04T01:00:00Z', owner: true, isNew: false }] } }).success,
       ).toBe(true);
     });
+  });
+});
+
+// WP-2291: 직접 실행(FREQ=MANUAL) 일정의 「지금 실행」 — 정기 회차와 같은 규칙(멈춤·테스트 문구 없음).
+describe('반복 지시문 — 직접 실행 (WP-2291)', () => {
+  const base = {
+    ...common,
+    ownerUserId: 7,
+    runId: '42-t1',
+    runAt: '2026-09-22T10:00:00+09:00',
+    recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' },
+    issueBody: '메일 보내 줘',
+  };
+  it('isManualRule — 정확히 FREQ=MANUAL 만(대소문자·공백 허용)', () => {
+    expect(isManualRule('FREQ=MANUAL')).toBe(true);
+    expect(isManualRule(' freq=manual ')).toBe(true);
+    expect(isManualRule('FREQ=DAILY')).toBe(false);
+    expect(isManualRule('FREQ=MANUAL;X=1')).toBe(false);
+  });
+  it('첫 실행 — 정기 회차 규칙, 일정 줄은 직접(「지금 실행」)', () => {
+    const m = buildRecurringRunMessage(base, { test: true });
+    expect(m).toContain('[이벤트: issue.recurring_test_run]');
+    expect(m).toContain('반복 작업을 사람이 「지금 실행」으로 시킨 실행입니다 — 정기 회차와 같은 규칙으로 합니다.');
+    expect(m).toContain('실행: 직접(「지금 실행」)\n');
+    expect(m).not.toContain('FREQ=MANUAL');
+    expect(m).not.toContain('미리 돌려 보는');
+    expect(m).not.toContain('테스트');
+    expect(m).not.toContain('되돌릴 수 없는 쓰기(');
+  });
+  it('이어 처리 — 테스트 이어 처리 규칙 없이 정기 이어 처리 규칙', () => {
+    const f = { question: '보낼까요?', answer: '진행' };
+    const m = buildRecurringRunMessage({ ...base, followUp: f }, { test: true });
+    expect(m).toContain('[이벤트: issue.recurring_test_run · 이어 처리]');
+    expect(m).toContain('실행: 직접(「지금 실행」)\n');
+    expect(m).not.toContain('되돌릴 수 없는 쓰기(');
+    // 일정 있는 test 이어 처리는 테스트 이어 처리 규칙이 더 붙어 더 길다.
+    const sched = buildRecurringRunMessage({ ...base, recurrence: { rrule: 'FREQ=DAILY', time: '09:00' }, followUp: f }, { test: true });
+    expect(sched.length).toBeGreaterThan(m.length);
   });
 });
 

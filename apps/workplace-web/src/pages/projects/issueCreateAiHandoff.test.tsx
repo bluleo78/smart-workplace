@@ -265,4 +265,58 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
       agentUserId: 5,
     })
   })
+
+  // WP-2291: 「직접 실행」 — 칩은 「한 번만」 다음, 고르면 시각 칸·다음 실행·한 번만 안내가 없고 단추는 「만들기」 하나다.
+  // 만들면 맡기기만 저장하고(FREQ=MANUAL) 지금 실행(test-runs)은 보내지 않는다.
+  test('직접 실행을 고르면 시각·다음 실행 없이 단추가 「만들기」 하나 — 만들면 FREQ=MANUAL 만 저장하고 지금 실행은 보내지 않는다', async () => {
+    const { user, sent, dialog } = await openCreate()
+    await user.click(within(dialog).getByTestId('create-ai-handoff-toggle'))
+    const panel = await within(dialog).findByTestId('create-ai-handoff-panel')
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '만들고 지금 실행' })).toBeInTheDocument())
+    const chips = within(within(panel).getByRole('group', { name: '실행 일정' })).getAllByRole('button')
+    expect(chips.map((b) => b.textContent)).toEqual(['한 번만', '직접 실행', '매일', '평일', '매주', '매월', '몇 시간마다'])
+
+    await user.click(within(panel).getByRole('button', { name: '직접 실행' }))
+    expect(within(dialog).getByTestId('create-ai-handoff-summary')).toHaveTextContent(/^내 AI 비서 · 직접 실행$/)
+    expect(within(panel).queryByLabelText('실행 시각 (한국 시간)')).toBeNull()
+    expect(within(panel).queryByTestId('create-ai-handoff-next')).toBeNull()
+    expect(within(panel).queryByTestId('create-ai-handoff-once-hint')).toBeNull()
+    expect(within(dialog).getByRole('button', { name: '만들기' })).toBeEnabled()
+    expect(within(dialog).queryByRole('button', { name: '만들고 지금 실행' })).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: '만들기만' })).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: '생성' })).toBeNull()
+
+    await user.click(within(dialog).getByRole('button', { name: '만들기' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '새 이슈' })).toBeNull())
+    expect(sent.filter((s) => s.call !== 'GET agents')).toEqual([
+      { call: 'POST issue', body: expect.objectContaining({ title: '회의록 정리' }) },
+      { call: 'PUT recurrence', body: { rrule: 'FREQ=MANUAL', time: '09:00', agentUserId: 5 } },
+    ])
+    expect(await screen.findByText('작업을 만들고 AI 에게 맡겼습니다')).toBeInTheDocument()
+  })
+
+  test('직접 실행에서 다른 칩으로 바꾸면 「만들고 지금 실행」·「만들기만」이 돌아온다', async () => {
+    const { user, dialog } = await openCreate()
+    await user.click(within(dialog).getByTestId('create-ai-handoff-toggle'))
+    const panel = await within(dialog).findByTestId('create-ai-handoff-panel')
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '만들고 지금 실행' })).toBeInTheDocument())
+    await user.click(within(panel).getByRole('button', { name: '직접 실행' }))
+    expect(within(dialog).queryByRole('button', { name: '만들고 지금 실행' })).toBeNull()
+
+    await user.click(within(panel).getByRole('button', { name: '매일' }))
+    expect(within(dialog).getByRole('button', { name: '만들고 지금 실행' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '만들기만' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: '만들기' })).toBeNull()
+  })
+
+  test('직접 실행에서 Enter 로 제출해도 지금 실행은 보내지 않는다', async () => {
+    const { user, sent, dialog } = await openCreate()
+    await user.click(within(dialog).getByTestId('create-ai-handoff-toggle'))
+    const panel = await within(dialog).findByTestId('create-ai-handoff-panel')
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '만들고 지금 실행' })).toBeInTheDocument())
+    await user.click(within(panel).getByRole('button', { name: '직접 실행' }))
+    await user.type(within(dialog).getByLabelText(/^제목/), '{Enter}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '새 이슈' })).toBeNull())
+    expect(sent.map((s) => s.call).filter((c) => c !== 'GET agents')).toEqual(['POST issue', 'PUT recurrence'])
+  })
 })

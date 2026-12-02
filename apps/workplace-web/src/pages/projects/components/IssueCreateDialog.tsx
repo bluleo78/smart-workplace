@@ -312,7 +312,12 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
             <Button type="button" variant="outline" onClick={requestClose}>취소</Button>
             {/* AI 에게 맡겼으면(WP-1315) 주 버튼이 「만들고 지금 실행」, 옆에 「만들기만」(일정만 저장). 아니면 지금처럼 「생성」 하나. */}
             {/* 담당 AI 후보를 받는 중이면 같은 두 버튼을 잠가 둔다 — 받기 전에 눌러 맡기기가 빠진 채 만들어지지 않게. */}
-            {f.aiActions ? (
+            {/* 「직접 실행」(WP-2291)이면 지금 실행이 없으므로 「만들기」 하나 — 만든 뒤 맡기기만 저장한다. */}
+            {f.aiActions && f.ai.manual ? (
+              <Button type="submit" disabled={f.isSubmitting || f.ai.loading} data-testid="create-manual">
+                {f.isCreating ? '만드는 중…' : '만들기'}
+              </Button>
+            ) : f.aiActions ? (
               <>
                 <Button type="button" variant="outline" disabled={f.isSubmitting || f.ai.loading} onClick={() => void f.onSubmitOnly()} data-testid="create-only">
                   만들기만

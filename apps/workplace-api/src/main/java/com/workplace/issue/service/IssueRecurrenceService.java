@@ -152,6 +152,12 @@ public class IssueRecurrenceService {
   /** 「한 번만」 예약(WP-1315)이 남긴 질문의 답을 기한(7일) 안에 받지 못해 작업 기록을 끝낼 때 남기는 메모. */
   static final String NOTE_ONCE_UNANSWERED = "질문의 답을 받지 못한 채 한 번만 실행을 마쳤습니다";
 
+  /**
+   * 「직접 실행」 일정(WP-2291, FREQ=MANUAL)의 작업 메모 — 정기 회차가 없어 다음 회차 시각 없이 「다음 회차 대기」(SCHEDULED)로 두고, 사람이
+   * 「지금 실행」을 누를 때만 돈다고 알린다.
+   */
+  static final String NOTE_MANUAL = "직접 실행 — 「지금 실행」을 누를 때만 돕니다";
+
   /** 이어 처리(WP-1312)가 도는 동안의 작업 메모. */
   static final String NOTE_FOLLOW_UP = "답을 받아 이어 처리 중";
 
@@ -302,9 +308,12 @@ public class IssueRecurrenceService {
       throw conflict(NOT_PROJECT_MEMBER);
     }
 
-    // 켜진 반복은 늘 다음 회차가 있어야 한다 — 계산할 수 없는 규칙은 저장하지 않는다.
+    // 켜진 반복은 늘 다음 회차가 있어야 한다 — 계산할 수 없는 규칙은 저장하지 않는다. 「직접 실행」(WP-2291)은 다음 회차가 없는 것이 정상이라
+    // next_run_at 을 비운 채 켜 둔다(스케줄러는 next_run_at 이 없는 행을 깨우지 않는다).
     Instant next = rules.nextRunAfter(rrule, time, now);
-    if (next == null) throw new InvalidIssueRecurrenceException("다음 회차를 정할 수 없는 반복 규칙입니다");
+    if (next == null && !IssueRecurrenceRules.isManual(rrule)) {
+      throw new InvalidIssueRecurrenceException("다음 회차를 정할 수 없는 반복 규칙입니다");
+    }
 
     boolean agentChanged = old != null && old.agentUserId() != agentId;
     List<Long> assigneeIds = assigneeRepository.findUserIdsByIssue(issue.id());
@@ -326,7 +335,7 @@ public class IssueRecurrenceService {
     boolean running =
         old != null && !agentChanged && (old.pendingRunId() != null || old.followUpRunId() != null);
     agentWorkService.startOrUpdateTracked(
-        issue.id(), agentId, TOOL, running ? runningPatch() : scheduledPatch(next));
+        issue.id(), agentId, TOOL, running ? runningPatch() : scheduledPatch(rrule, next));
     return toResponse(repository.find(issue.id()).orElseThrow(), callerId);
   }
 
@@ -389,7 +398,12 @@ public class IssueRecurrenceService {
     // 테스트 실행 id 는 보낸 시각(ms)으로 — 정기 회차("<id>-<epoch 초>")·이어 처리("<id>-f<글 id>")와 모양이 달라 결과 보고가 어느 쪽인지
     // 가른다.
     String runId = issue.id() + "-t" + now.toEpochMilli();
+    // 일정 있는 반복의 테스트 실행은 lastRunAt 을 바꾸지 않는다 — 새 글 기준은 마지막 정기 회차를 보낸 시각. row 는 잠글 때 읽은 갱신 전 값이다.
+    var chat = recentChat.read(row);
     repository.markTestDispatched(issue.id(), runId, now, callerId);
+    // WP-2291: 직접 실행은 이 「지금 실행」이 곧 회차라 정기 회차가 없어 lastRunAt 이 영영 비고, 그러면 매번 모든 사람 글이 새 글로 보인다.
+    // 정기 회차(markDispatched)처럼 맥락을 읽은 뒤 보낸 시각으로 옮긴다 — 회차 수·실패 수·다음 회차·켜짐·작업 기록은 그대로(테스트 실행 자리).
+    if (IssueRecurrenceRules.isManual(row.rrule())) repository.markLastRunAt(issue.id(), now);
     log.info("[recurrence] 지금 실행 보냄 issueId={} runId={}", issue.id(), runId);
     publisher.publishEvent(
         runEvent(
@@ -406,8 +420,7 @@ public class IssueRecurrenceService {
             null,
             callerId,
             true,
-            // 테스트 실행은 lastRunAt 을 바꾸지 않는다 — 기준은 마지막 정기 회차를 보낸 시각.
-            recentChat.read(row)));
+            chat));
   }
 
   /**
@@ -868,7 +881,9 @@ public class IssueRecurrenceService {
           issueId,
           agentId,
           TOOL,
-          row.followUpRunId() != null ? followUpPatch() : scheduledPatch(row.nextRunAt()));
+          row.followUpRunId() != null
+              ? followUpPatch()
+              : scheduledPatch(row.rrule(), row.nextRunAt()));
     }
     return failures;
   }
@@ -944,7 +959,7 @@ public class IssueRecurrenceService {
         row.issueId(),
         row.agentUserId(),
         TOOL,
-        row.pendingRunId() != null ? runningPatch() : scheduledPatch(row.nextRunAt()));
+        row.pendingRunId() != null ? runningPatch() : scheduledPatch(row.rrule(), row.nextRunAt()));
   }
 
   /**
@@ -1180,8 +1195,13 @@ public class IssueRecurrenceService {
         TOOL, AgentWorkState.WORKING, NOTE_FOLLOW_UP, false, null, null, null);
   }
 
-  /** 「다음 회차 대기」 작업 패치 — SCHEDULED + 다음 회차 시각. */
-  private static AgentWorkPatch scheduledPatch(Instant next) {
+  /**
+   * 「다음 회차 대기」 작업 패치 — 규칙에 맞는 메모를 고른다. 「직접 실행」(WP-2291)이면 다음 회차 시각 없이 {@link #NOTE_MANUAL}, 아니면
+   * SCHEDULED + 다음 회차 시각과 {@link #NOTE_SCHEDULED}. 저장·결과 보고·이어 처리 뒤 복귀가 모두 이 입구를 써서 직접 실행 메모가 빠지지
+   * 않게 한다.
+   */
+  private static AgentWorkPatch scheduledPatch(String rrule, Instant next) {
+    if (IssueRecurrenceRules.isManual(rrule)) return scheduledPatch(null, NOTE_MANUAL);
     return scheduledPatch(next, NOTE_SCHEDULED);
   }
 

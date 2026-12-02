@@ -150,6 +150,11 @@ function hourlyRoundRule(interval: number | null): string {
   );
 }
 
+// WP-2291: 직접 실행 일정(rrule 이 정확히 FREQ=MANUAL) 여부. 정기 회차가 없고 사람이 「지금 실행」으로만 돌린다.
+export function isManualRule(rrule: string): boolean {
+  return /^FREQ=MANUAL$/i.test(rrule.trim());
+}
+
 // 반복 일정 줄. 몇 시간마다(WP-1373)는 원문 규칙과 시작 시각 하나만 적으면 그 시각에만 도는 것으로 읽히므로
 // 「반복: 평일 09:00~18:00 2시간마다 (KST)」(시간대 없으면 「평일 하루 종일 2시간마다」, WP-1413)처럼 요일·시간대·간격을 사람 말로 적는다. 한 부분이라도 읽을 수 없으면 지어내지 않고
 // 다른 빈도처럼 원문 규칙 · 시각으로 적는다.
@@ -166,8 +171,10 @@ function recurringScheduleLine(p: IssueRecurringRunPayload, hourly: HourlyRule |
 // 이슈키·제목·실행 일정 세 줄. 한 번만은 반복이 아니라 정한 날 한 번 실행하는 예약이라고 알린다(다음 회차가 없다 — PR #1147 리뷰).
 function recurringIssueLines(p: IssueRecurringRunPayload, hourly: HourlyRule | null): string {
   const date = onceDate(p.recurrence.rrule);
-  const schedule =
-    date === null
+  // WP-2291: 직접 실행(FREQ=MANUAL)은 정해진 시각이 없다 — 원문 규칙·시각 대신 「직접(「지금 실행」)」으로 적는다.
+  const schedule = isManualRule(p.recurrence.rrule)
+    ? `실행: 직접(「지금 실행」)\n`
+    : date === null
       ? recurringScheduleLine(p, hourly)
       : `실행 일정: 한 번만${date ? ` ${date}` : ''} ${p.recurrence.time} KST — 반복이 아니라 한 번 실행하는 예약입니다(다음 회차 없음)\n`;
   return `이슈키: ${p.issueKey}\n` + `제목: ${p.issueTitle}\n` + schedule;
@@ -324,7 +331,7 @@ function buildRecurringFollowUpMessage(
     `## 이어 처리 규칙\n` +
     `- 질문에서 멈췄던 일을 이 답에 따라 이슈 본문대로 이어서 하세요. 답이 진행을 허락하면 그 쓰기를 확인 카드 없이 바로 하고, 하지 말라고 하면 하지 않습니다. 질문·이슈 본문과 상관없는 일은 하지 않습니다.\n` +
     (isDecisionQuestion(f) ? DECISION_FOLLOW_UP_RULE : CONFIRM_FOLLOW_UP_RULE) +
-    (test ? testFollowUpRule(f) : '') +
+    (test && !isManualRule(p.recurrence.rrule) ? testFollowUpRule(f) : '') +
     askMarkerRule(isDecisionQuestion(f)) +
     `- ${KOREAN_ONLY_RULE}\n` +
     CHAT_CONTEXT_RULES +
@@ -344,10 +351,14 @@ export function buildRecurringRunMessage(p: IssueRecurringRunPayload, opts: { te
   const round = p.round ? `${p.round}회차` : '이번 회차';
   // 몇 시간마다(WP-1373)인지 한 번 읽어 반복 줄과 회차 규칙 줄이 나눠 쓴다.
   const hourly = parseHourly(p.recurrence.rrule);
+  const manual = isManualRule(p.recurrence.rrule);
   return (
     `[이벤트: ${recurringEventType(test)}]\n` +
     (test
-      ? `반복 작업을 사람이 「지금 실행」으로 미리 돌려 보는 실행입니다. 실행 시각: ${formatKst(p.runAt)}\n`
+      ? manual
+        ? // WP-2291: 직접 실행의 「지금 실행」은 그 일정의 정기 실행 그 자체 — 미리 돌려 보는 게 아니라 정기 회차와 같은 규칙으로 한다.
+          `반복 작업을 사람이 「지금 실행」으로 시킨 실행입니다 — 정기 회차와 같은 규칙으로 합니다. 실행 시각: ${formatKst(p.runAt)}\n`
+        : `반복 작업을 사람이 「지금 실행」으로 미리 돌려 보는 실행입니다. 실행 시각: ${formatKst(p.runAt)}\n`
       : onceDate(p.recurrence.rrule) !== null
         ? `한 번만 실행하도록 예약된 작업의 실행입니다. 실행 시각: ${formatKst(p.runAt)}\n`
         : `반복 작업의 ${round} 실행입니다. 실행 시각: ${formatKst(p.runAt)}\n`) +
@@ -359,7 +370,7 @@ export function buildRecurringRunMessage(p: IssueRecurringRunPayload, opts: { te
     `- 이슈 본문이 요청한 일을 이번 회차(${formatKst(p.runAt)}) 기준으로 수행하세요. 본문이 시킨 쓰기(메일 보내기, 이슈·일정 만들기·고치기 등)는 확인 카드 없이 바로 합니다. 본문에 없는 쓰기는 하지 말고 결과 끝의 「제안」 절에 적습니다.\n` +
     `- 본문이 쓰기 전에 확인을 받으라고 하면 그 쓰기를 하지 말고, 최종 답변 첫 줄을 \`${RECURRING_QUESTION_MARKER}\` 로 시작해 하려는 일과 확인받을 내용을 적으세요.\n` +
     `- 사용자가 정해야 실행할 수 있는 항목은 추측해 실행하지 말고 결과 맨 끝 ${DECISION_H} 절에 번호 목록으로 적으세요(정할 항목이 없으면 이 절을 쓰지 않습니다). 참고용 「제안」 절은 질문이 아닙니다. 그 밖에는 질문하지 않습니다.\n` +
-    (test ? testRunRule() : '') +
+    (test && !manual ? testRunRule() : '') +
     askMarkerRule(true) +
     `- ${KOREAN_ONLY_RULE}\n` +
     CHAT_CONTEXT_RULES +

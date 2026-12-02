@@ -286,5 +286,21 @@ describe('모바일 이슈 생성 시트 — AI 에게 맡기기(WP-1315)', () =
     expect(screen.getByTestId('issue-create-submit')).toBeEnabled()
     expect(within(sheet).queryByTestId('create-only')).toBeNull()
   })
+
+  // WP-2291: 「직접 실행」이면 헤더 단추가 「만들기」 하나 — 「만들기만」 없음, 만들면 맡기기만 저장하고 지금 실행은 보내지 않는다.
+  test('직접 실행을 고르면 헤더가 「만들기」이고 「만들기만」이 없다 — 만들면 FREQ=MANUAL 만 저장한다', async () => {
+    const { user, sent, puts, sheet } = await openPersonal()
+    fireEvent.change(screen.getByTestId('issue-create-title'), { target: { value: '회의록 정리' } })
+    await user.click(within(sheet).getByTestId('create-ai-handoff-toggle'))
+    await waitFor(() => expect(screen.getByTestId('issue-create-submit')).toHaveTextContent('만들고 지금 실행'))
+    await user.click(within(sheet).getByRole('button', { name: '직접 실행' }))
+    expect(within(sheet).getByTestId('create-ai-handoff-summary')).toHaveTextContent('내 AI 비서 · 직접 실행')
+    expect(screen.getByTestId('issue-create-submit')).toHaveTextContent(/^만들기$/)
+    expect(within(sheet).queryByTestId('create-only')).toBeNull()
+
+    await user.click(screen.getByTestId('issue-create-submit'))
+    await waitFor(() => expect(sent).toEqual(['PUT recurrence']))
+    expect(puts).toEqual([{ rrule: 'FREQ=MANUAL', time: '09:00', agentUserId: 5 }])
+  })
 })
 

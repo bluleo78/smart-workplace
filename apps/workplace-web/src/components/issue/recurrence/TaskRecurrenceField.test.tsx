@@ -166,3 +166,23 @@ describe('TaskRecurrenceField 요약 두 줄(WP-1413)', () => {
     expect(screen.queryByTestId('task-recurrence-trigger-schedule')).toBeNull()
   })
 })
+
+// WP-2291: 「직접 실행」 — 요약 2줄은 반복 아이콘 없이 「직접 실행」, 「다음 실행」 줄 없이 「지금 실행」 단추만 보인다.
+describe('TaskRecurrenceField 직접 실행(WP-2291)', () => {
+  it('「<AI> · 직접 실행」으로 읽히고, 반복 아이콘·다음 실행 줄 없이 지금 실행 단추가 보인다', async () => {
+    setup(recurrence({ rrule: 'FREQ=MANUAL', nextRunAt: null }))
+    const trigger = await screen.findByTestId('task-recurrence-trigger')
+    await waitFor(() => expect(screen.getByTestId('task-recurrence-trigger-schedule')).toHaveTextContent(/^직접 실행$/))
+    expect(screen.getByTestId('task-recurrence-trigger-agent')).toHaveTextContent('내 비서')
+    expect(screen.queryByTestId('task-recurrence-trigger-repeat')).toBeNull()
+    expect(trigger).toHaveAccessibleName('AI 에게 맡기기: 내 비서 · 직접 실행')
+    expect(screen.queryByTestId('task-recurrence-status')).toBeNull()
+    expect(screen.getByTestId('task-recurrence-run-now')).toBeEnabled()
+  })
+
+  it('지금 실행을 누르면 test-runs 를 보낸다', async () => {
+    const { user, state } = setup(recurrence({ rrule: 'FREQ=MANUAL' }))
+    await user.click(await screen.findByTestId('task-recurrence-run-now'))
+    await waitFor(() => expect(state.posts).toBe(1))
+  })
+})

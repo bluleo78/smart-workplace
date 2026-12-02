@@ -34,6 +34,9 @@ export type CreateMode = 'run' | 'only';
  * 그때도 칸은 다른 후보를 고를 수 있게 보이고, 사용자가 고르면 pickedAgentId 가 바뀌어 notMember 가 풀린다.
  * projectKey 가 열린 채 바뀌면(WP-1768) 열릴 때처럼 처음 상태로 돌아가 initialAgentId 를 새 프로젝트 후보로 다시 판정한다.
  *
+ * manual(WP-2291): 「직접 실행」을 골랐다 — 화면은 단추를 「만들기」 하나로 그리고, afterCreate 는 맡기기만 저장하고 지금 실행(test-runs)을 보내지 않는다
+ * (「직접 실행」의 지금 실행은 멈춤 없이 바로 쓰기를 하므로 만드는 순간 실수로 돌지 않게 — 돌리려면 만든 뒤 「지금 실행」을 누른다).
+ *
  * 만들기와 일정 저장은 화면이 차례로 부른다(afterCreate) — 작업 만들기는 성공했는데 일정 저장이 실패하면 작업은 남기고 이유를 알린다.
  */
 export function useCreateAiHandoff(projectKey: string, open: boolean, initialAgentId?: number) {
@@ -56,6 +59,8 @@ export function useCreateAiHandoff(projectKey: string, open: boolean, initialAge
   const active = on && agent != null;
   const loading = on && agents.isPending;
   const error = active ? validateTaskRecurrence(form) : null;
+  // 직접 실행(WP-2291) — 만든 뒤 바로 실행하지 않는다.
+  const manual = form.freq === 'MANUAL';
 
   // 창을 다시 열면 처음 상태로 — 지난번에 켜 둔 맡기기가 다음 작업에 남지 않게. 미리 채운 AI 가 있으면 켜고 펼쳐 그 AI 를 고른다.
   // 열린 채 프로젝트가 바뀌어도(WP-1768 창 안 프로젝트 고르기) 같이 처음으로 — 미리 채운 AI 를 다시 골라 새 프로젝트 후보로 판정한다
@@ -117,6 +122,11 @@ export function useCreateAiHandoff(projectKey: string, open: boolean, initialAge
       qc.invalidateQueries({ queryKey: ['ai-tasks'] });
       qc.invalidateQueries({ queryKey: issueKeys.search(projectKey) });
     }
+    // 직접 실행(WP-2291)은 어느 단추·Enter 로 만들어도 지금 실행을 보내지 않는다.
+    if (manual) {
+      toast.success('작업을 만들고 AI 에게 맡겼습니다');
+      return true;
+    }
     if (mode === 'run') {
       try {
         await postIssueRecurrenceTestRun(projectKey, issueNumber);
@@ -133,7 +143,7 @@ export function useCreateAiHandoff(projectKey: string, open: boolean, initialAge
 
   return {
     expanded, toggle, turnOff, form, patch, agents, options, agentId, agent, setAgentId: setPickedAgentId,
-    active, loading, notMember, error: touched ? error : null, check, afterCreate,
+    active, loading, notMember, manual, error: touched ? error : null, check, afterCreate,
   };
 }
 
