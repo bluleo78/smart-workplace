@@ -205,6 +205,30 @@ describe('ResizableSidebar 접기', () => {
     expect(document.activeElement).toBe(screen.getByTestId('sidebar-expand'))
   })
 
+  it('AltGr(Ctrl+Alt) 로 \\ 를 치는 배열은 접지 않고 기본 동작도 막지 않는다', () => {
+    renderSidebar()
+    const ev = new KeyboardEvent('keydown', { key: '\\', ctrlKey: true, altKey: true, cancelable: true })
+    window.dispatchEvent(ev)
+    expect(frame().style.width).toBe('224px')
+    expect(ev.defaultPrevented).toBe(false)
+  })
+
+  it('key 가 글자인 배열은 code 가 Backslash 여도 접지 않고, 글자가 아니면 code 로 접는다', () => {
+    renderSidebar()
+    fireEvent.keyDown(window, { key: 'ö', code: 'Backslash', ctrlKey: true })
+    expect(frame().style.width).toBe('224px')
+    fireEvent.keyDown(window, { key: 'Dead', code: 'Backslash', ctrlKey: true })
+    expect(frame().style.width).toBe('12px')
+  })
+
+  it('접힌 12px 띠는 테두리·배경이 있어 페이지와 구별된다', () => {
+    renderSidebar()
+    expect(frame().className).not.toContain('border-r')
+    pressBackslash({ ctrlKey: true })
+    expect(frame().className).toContain('border-r')
+    expect(frame().className).toContain('bg-sidebar')
+  })
+
   it('키를 누르고 있는 자동 반복(repeat)은 무시한다', () => {
     renderSidebar()
     pressBackslash({ ctrlKey: true, repeat: true })
