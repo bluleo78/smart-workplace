@@ -1036,9 +1036,9 @@ export interface ProjectToolClient extends ProjectMetaClient, IssueRelationTypeC
   createProjectMeta(projectKey: string, kind: ProjectMetaKind, body: Record<string, unknown>): Promise<unknown>;
   /** PATCH /projects/{key}/{kind}/{id} — 서버는 본문 전체로 덮어쓴다(생략=비움). 병합은 핸들러가 한다(WP-356). */
   updateProjectMeta(projectKey: string, kind: ProjectMetaKind, id: number, body: Record<string, unknown>): Promise<unknown>;
-  /** POST /projects/{key}/versions/{id}/release — 버전 출시(WP-1005). 출시일은 본문 > 기존 출시 예정일 > 오늘 순. OWNER 만. */
+  /** POST /projects/{key}/versions/{id}/release — 버전 출시(WP-1005). 출시일은 본문 > 기존 출시 예정일 > 오늘 순. OWNER(project:manage)·ADMIN 또는 version:manage 멤버. */
   releaseProjectVersion(projectKey: string, id: number): Promise<unknown>;
-  /** POST /projects/{key}/versions/{id}/unrelease — 출시 취소(WP-1005). 출시일은 남는다. OWNER 만. */
+  /** POST /projects/{key}/versions/{id}/unrelease — 출시 취소(WP-1005). 출시일은 남는다. 권한은 출시와 같다. */
   unreleaseProjectVersion(projectKey: string, id: number): Promise<unknown>;
 }
 

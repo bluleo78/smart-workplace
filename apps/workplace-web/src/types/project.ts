@@ -26,6 +26,9 @@ export interface ProjectResponse {
   viewerIsMember: boolean;
   // 실제 멤버 역할(OWNER/MEMBER, 아니면 null) — viewerIsMember 와 달리 ADMIN 우회가 없다(WP-1011, 외부 AI 가 맡을 프로젝트 고르기).
   viewerRole?: 'OWNER' | 'MEMBER' | null;
+  // 이 사용자가 프로젝트 버전을 만들고·고치고·출시할 수 있는지(WP-2264) — 서버 판정(테넌트 ADMIN·OWNER+project:manage·version:manage 멤버). 재파생 금지.
+  // 구버전 서버는 undefined → 읽기 전용으로 본다.
+  viewerCanManageVersions?: boolean;
   // 연결된 저장소(WP-1011) — AI 가 이 프로젝트의 이슈를 처리할 때 쓰는 코드 저장소 주소·기본 브랜치. 없으면 null.
   repositoryUrl?: string | null;
   repositoryBranch?: string | null;

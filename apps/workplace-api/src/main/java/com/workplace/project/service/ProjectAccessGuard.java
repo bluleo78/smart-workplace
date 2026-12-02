@@ -11,6 +11,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -196,6 +197,75 @@ public class ProjectAccessGuard {
       return "ADMIN";
     }
     return memberRepository.find(project.id(), userId).map(MemberRow::role).orElse(null);
+  }
+
+  /** 버전 변경 거절 문구 — 웹·MCP 가 같은 문구를 안내한다(WP-2264). */
+  static final String VERSION_MANAGE_DENIED =
+      "버전을 다룰 권한이 없습니다 — 프로젝트 소유자이거나 version:manage 권한이 있는 멤버여야 합니다";
+
+  /**
+   * 버전 변경(만들기·수정·출시·출시 취소·삭제) 가드(WP-2264). 멤버십·404/403·ADMIN 우회는 {@link #assertMember} 와 같고, 멤버면
+   * (프로젝트 OWNER ∧ 회사 역할 project:manage) 이거나 version:manage 권한이 있어야 한다. 마일스톤·사이클·구성요소·멤버 판정은 그대로
+   * OWNER 다.
+   *
+   * @throws ProjectAccessDeniedException 멤버지만 자격이 없는 경우
+   */
+  public ProjectRow assertCanManageVersions(String projectKey, Long userId) {
+    ProjectRow project = assertMember(projectKey, userId);
+    if (!canManageVersions(project, userId)) {
+      throw new ProjectAccessDeniedException(VERSION_MANAGE_DENIED);
+    }
+    return project;
+  }
+
+  /**
+   * {@link #assertCanManageVersions} 의 boolean 판정 — 비멤버(ADMIN 우회 제외)는 false. 응답 플래그
+   * viewerCanManageVersions 가 쓴다.
+   */
+  public boolean canManageVersions(ProjectRow project, Long userId) {
+    return canManageVersionsAs(viewerRole(project, userId), userId);
+  }
+
+  /**
+   * 이미 계산한 viewerRole("ADMIN"·"OWNER"·"MEMBER"·null)로 버전 변경 여부를 판정한다. 권한 코드는 필요할 때만 읽는다(ADMIN·비멤버는
+   * 조회 없음, OWNER 가 project:manage 를 가지면 version:manage 는 읽지 않음).
+   */
+  public boolean canManageVersionsAs(String viewerRole, Long userId) {
+    return versionManageAllowed(
+        viewerRole,
+        () -> permissionChecker.hasPermission(userId, "project:manage"),
+        () -> permissionChecker.hasPermission(userId, "version:manage"));
+  }
+
+  /**
+   * 응답 플래그 viewerCanManageVersions — 이미 읽은 멤버 역할·ADMIN 여부로 계산한다(목록처럼 행마다 멤버 행을 다시 읽지 않게). 개인 프로젝트는
+   * 버전을 쓰지 않으므로(VERSION_PERSONAL_PROJECT) 늘 false — 버튼이 보였다가 400 으로 끝나지 않게. 쓰기 가드는 400 을 그대로 내도록 이
+   * 제외를 두지 않는다.
+   */
+  public static boolean viewerCanManageVersions(
+      ProjectRow project,
+      String memberRole,
+      boolean isAdmin,
+      BooleanSupplier hasProjectManage,
+      BooleanSupplier hasVersionManage) {
+    return !project.isPersonal()
+        && versionManageAllowed(isAdmin ? "ADMIN" : memberRole, hasProjectManage, hasVersionManage);
+  }
+
+  /**
+   * 버전 변경 판정의 순수 규칙 한 곳 — ADMIN 이면 통과, 비멤버(null)는 거절, 멤버면 (OWNER ∧ project:manage) ∨
+   * version:manage. 권한은 공급자로 받아 필요할 때만 읽는다. viewerRole 은 {@link #viewerRole} 의 값.
+   */
+  public static boolean versionManageAllowed(
+      String viewerRole, BooleanSupplier hasProjectManage, BooleanSupplier hasVersionManage) {
+    if ("ADMIN".equals(viewerRole)) {
+      return true;
+    }
+    if (viewerRole == null) {
+      return false;
+    }
+    return ("OWNER".equals(viewerRole) && hasProjectManage.getAsBoolean())
+        || hasVersionManage.getAsBoolean();
   }
 
   /**

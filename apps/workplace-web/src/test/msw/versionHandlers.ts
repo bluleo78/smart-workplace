@@ -6,7 +6,6 @@ import { http, HttpResponse } from 'msw'
 
 import { emptyChildrenHandler } from '@/test/kits/projects/children'
 import type { IssueResponse } from '@/types/issue'
-import type { MemberResponse } from '@/types/project'
 import type { VersionIssueCount, VersionResponse } from '@/types/version'
 
 import { createIssue, createIssueDetail, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
@@ -27,7 +26,8 @@ export interface VersionApiOptions {
   issue?: Partial<IssueResponse>
   /** 출시 대화상자가 읽는 붙은 이슈 수. */
   count?: VersionIssueCount
-  members?: MemberResponse[]
+  /** 프로젝트 응답의 viewerCanManageVersions(WP-2264) — 기본 true. */
+  canManageVersions?: boolean
 }
 
 export type Write = { method: string; path: string; body: unknown }
@@ -35,14 +35,13 @@ export type Write = { method: string; path: string; body: unknown }
 /** 버전 화면·이슈 상세·이슈 목록이 부르는 API 를 한꺼번에 준다. */
 export function versionApi(opts: VersionApiOptions = {}) {
   let list = [...(opts.versions ?? [])]
-  const members = opts.members ?? OWNER_MEMBERS
   const issue = createIssue({ id: 1, number: 1, title: '결제 모듈 개편', ...opts.issue })
   const writes: Write[] = []
   const served = { versions: false }
 
   const handlers = [
-    http.get(BASE, () => HttpResponse.json(createProject())),
-    http.get(`${BASE}/members`, () => HttpResponse.json(members)),
+    http.get(BASE, () => HttpResponse.json(createProject({ viewerCanManageVersions: opts.canManageVersions ?? true }))),
+    http.get(`${BASE}/members`, () => HttpResponse.json(OWNER_MEMBERS)),
     http.get(`${BASE}/types`, () => HttpResponse.json(systemTypes())),
     http.get(`${BASE}/views`, () => HttpResponse.json([])),
     // 사용자 정의 필드 — 목록 필터·열 후보가 부른다. 이 테스트들은 쓰지 않는다.

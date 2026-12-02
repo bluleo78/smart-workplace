@@ -69,9 +69,9 @@ public class VersionService {
     return toResponses(List.of(findInProject(project, versionId, false))).get(0);
   }
 
-  /** 버전 추가 — OWNER·ADMIN. 개인 프로젝트·상한·이름 중복·날짜 순서 위반은 400. */
+  /** 버전 추가 — OWNER·ADMIN·version:manage 멤버. 개인 프로젝트·상한·이름 중복·날짜 순서 위반은 400. */
   public VersionResponse create(Long callerId, String projectKey, CreateVersionRequest req) {
-    var project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
+    var project = accessGuard.assertCanManageVersions(projectKey, callerId);
     if (project.isPersonal()) {
       throw VersionException.personalProject();
     }
@@ -102,12 +102,12 @@ public class VersionService {
   }
 
   /**
-   * 부분 수정 — OWNER·ADMIN. 보낸 필드만 바꾼다. 대상 행을 잠그고 읽어 동시 변경과 겹치지 않게 하고, 날짜 순서는 기존 값과 합쳐 검사한다 — 출시일만 보내도
-   * 기존 시작일보다 앞서면 거절. 보관·복원은 {@code archived_at} 만 바꿔 출시 상태가 그대로 남는다.
+   * 부분 수정 — OWNER·ADMIN·version:manage 멤버. 보낸 필드만 바꾼다. 대상 행을 잠그고 읽어 동시 변경과 겹치지 않게 하고, 날짜 순서는 기존 값과
+   * 합쳐 검사한다 — 출시일만 보내도 기존 시작일보다 앞서면 거절. 보관·복원은 {@code archived_at} 만 바꿔 출시 상태가 그대로 남는다.
    */
   public VersionResponse update(
       Long callerId, String projectKey, long versionId, UpdateVersionRequest req) {
-    var project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
+    var project = accessGuard.assertCanManageVersions(projectKey, callerId);
     VersionRow row = findInProject(project, versionId, true);
     String name = row.name();
     if (req.name() != null && !req.name().equals(row.name())) {
@@ -136,14 +136,14 @@ public class VersionService {
   }
 
   /**
-   * 출시 — OWNER·ADMIN. 출시일은 보낸 값 &gt; 기존 출시 예정일 &gt; 오늘(Asia/Seoul) 순으로 정하고, 시작일보다 앞서면 400
-   * VERSION_INVALID_DATES. {@code moveUnresolvedTo} 가 있으면 이 버전을 수정 버전으로 가진 끝나지 않은 이슈를 그 버전으로 옮긴다(영향
-   * 버전은 건드리지 않는다). 대상이 잘못되면(자기 자신·다른 프로젝트·보관됨·이미 출시됨) 아무것도 바꾸지 않고 400 VERSION_MOVE_TARGET_INVALID.
-   * 출시할 버전이 보관돼 있으면 400 VERSION_ARCHIVED.
+   * 출시 — OWNER·ADMIN·version:manage 멤버. 출시일은 보낸 값 &gt; 기존 출시 예정일 &gt; 오늘(Asia/Seoul) 순으로 정하고, 시작일보다
+   * 앞서면 400 VERSION_INVALID_DATES. {@code moveUnresolvedTo} 가 있으면 이 버전을 수정 버전으로 가진 끝나지 않은 이슈를 그
+   * 버전으로 옮긴다(영향 버전은 건드리지 않는다). 대상이 잘못되면(자기 자신·다른 프로젝트·보관됨·이미 출시됨) 아무것도 바꾸지 않고 400
+   * VERSION_MOVE_TARGET_INVALID. 출시할 버전이 보관돼 있으면 400 VERSION_ARCHIVED.
    */
   public VersionResponse release(
       Long callerId, String projectKey, long versionId, ReleaseVersionRequest req) {
-    var project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
+    var project = accessGuard.assertCanManageVersions(projectKey, callerId);
     Long target = req == null ? null : req.moveUnresolvedTo();
     // 잠그기 전 존재·소속 확인(404)과 자기 자신 대상 거절 — 버전 행은 아직 잠그지 않는다(잠금 순서 이슈 → 버전).
     findInProject(project, versionId, false);
@@ -181,9 +181,9 @@ public class VersionService {
     return response(versionId);
   }
 
-  /** 출시 취소 — OWNER·ADMIN. 출시 시각만 지우고 출시일은 남긴다(옮긴 이슈는 되돌리지 않는다). */
+  /** 출시 취소 — OWNER·ADMIN·version:manage 멤버. 출시 시각만 지우고 출시일은 남긴다(옮긴 이슈는 되돌리지 않는다). */
   public VersionResponse unrelease(Long callerId, String projectKey, long versionId) {
-    var project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
+    var project = accessGuard.assertCanManageVersions(projectKey, callerId);
     findInProject(project, versionId, true);
     versionRepository.unrelease(versionId);
     changeNotifier.changed(
@@ -204,7 +204,7 @@ public class VersionService {
    * 같은 프로젝트의 보관 아님 버전이어야 하고(출시된 것은 된다) 아니면 400 VERSION_MOVE_TARGET_INVALID.
    */
   public void delete(Long callerId, String projectKey, long versionId, Long moveTo) {
-    var project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
+    var project = accessGuard.assertCanManageVersions(projectKey, callerId);
     findInProject(project, versionId, false);
     if (moveTo != null && moveTo == versionId) throw VersionException.moveTargetInvalid();
 

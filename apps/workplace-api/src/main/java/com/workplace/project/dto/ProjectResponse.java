@@ -24,11 +24,16 @@ public record ProjectResponse(
     String repositoryUrl, // 연결된 저장소 주소(WP-1011) — AI 가 이 프로젝트 이슈를 처리할 때 clone. 없으면 null
     String repositoryBranch, // 연결된 저장소의 기본 브랜치 — 없으면 저장소의 기본 브랜치
     boolean nonMemberComment, // OPEN 프로젝트에서 비멤버도 이슈에 댓글을 달 수 있는지(WP-1495)
-    String statusSummaryInterval) { // 개요 상태 요약 갱신 간격 H1|H2|H4|DAILY(WP-1479)
+    String statusSummaryInterval, // 개요 상태 요약 갱신 간격 H1|H2|H4|DAILY(WP-1479)
+    boolean viewerCanManageVersions) { // 요청자가 버전을 만들고 고칠 수 있는지(WP-2264) — 서버 판정, 버전 화면 버튼 게이트
 
-  /** 집계 없는 단건 응답(상세/생성 등) — 카운트 0/빈값. viewerIsMember·viewerRole 은 호출자가 명시적으로 지정. */
-  public static ProjectResponse from(ProjectRow row, boolean viewerIsMember, String viewerRole) {
-    return from(row, 0, 0, 0, List.of(), viewerIsMember, viewerRole);
+  /**
+   * 집계 없는 단건 응답(상세/생성 등) — 카운트 0/빈값. viewerIsMember·viewerRole·viewerCanManageVersions 는 호출자가 명시적으로
+   * 지정.
+   */
+  public static ProjectResponse from(
+      ProjectRow row, boolean viewerIsMember, String viewerRole, boolean viewerCanManageVersions) {
+    return from(row, 0, 0, 0, List.of(), viewerIsMember, viewerRole, viewerCanManageVersions);
   }
 
   /** 목록 응답 — 이슈 진행률/멤버 집계 포함. */
@@ -39,7 +44,8 @@ public record ProjectResponse(
       int memberCount,
       List<String> memberNames,
       boolean viewerIsMember,
-      String viewerRole) {
+      String viewerRole,
+      boolean viewerCanManageVersions) {
     return new ProjectResponse(
         row.id(),
         row.key(),
@@ -59,6 +65,7 @@ public record ProjectResponse(
         row.repositoryUrl(),
         row.repositoryBranch(),
         row.nonMemberComment(),
-        row.statusSummaryInterval());
+        row.statusSummaryInterval(),
+        viewerCanManageVersions);
   }
 }

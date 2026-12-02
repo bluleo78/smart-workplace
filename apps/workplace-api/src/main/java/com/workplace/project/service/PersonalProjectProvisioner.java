@@ -39,7 +39,8 @@ public class PersonalProjectProvisioner {
     // PERSONAL 프로젝트 — EPIC 제외 5종 시드.
     issueTypeService.seedSystemTypes(row.id(), false);
     // 생성자는 항상 OWNER — viewerIsMember=true
-    return ProjectResponse.from(row, true, "OWNER");
+    // 버전 변경 가능 여부(WP-2264) — 개인 프로젝트는 버전을 쓰지 않는다(VERSION_PERSONAL_PROJECT) — 늘 false.
+    return ProjectResponse.from(row, true, "OWNER", false);
   }
 
   /** "P" + base36(userId) 기반, 충돌 시 접미사 부여. VARCHAR(10) 한도 준수. */

@@ -14,8 +14,8 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 
 import { IssueTypeBadge } from '../../../components/issueTypes/IssueTypeBadge';
 import { useIssueTypes } from '../../../hooks/queries/useIssueTypes';
+import { useProject } from '../../../hooks/queries/useProjects';
 import { useVersionIssues, useVersions, type VersionIssueKind } from '../../../hooks/queries/useVersions';
-import { useCanManageProject } from '../../../hooks/useCanManageProject';
 import { buildVersionDetailContext } from '../../../lib/aiScreenContext/builders/version';
 import { kstDateKey } from '../../../lib/formatters';
 import { peopleSummary } from '../../../lib/userStatus';
@@ -40,7 +40,9 @@ export default function VersionDetailPage() {
   const { key = '', versionId = '' } = useParams();
   const id = Number(versionId);
   const navigate = useNavigate();
-  const { project, canManage } = useCanManageProject(key);
+  const project = useProject(key);
+  // 버전 관리 권한은 서버 판정 플래그(WP-2264) — 멤버 역할로 다시 계산하지 않는다.
+  const canManage = project.data?.viewerCanManageVersions === true;
   const versions = useVersions(key);
   const types = useIssueTypes(key);
   const fixIssues = useVersionIssues(key, 'fixVersion', id);

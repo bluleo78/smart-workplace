@@ -1,5 +1,5 @@
 // 프로젝트 버전 목록(WP-888) — 「미출시 N · 출시됨 N」 요약, 표(이름·상태·진행·시작일·출시일)와 ⋯ 메뉴, 보관한 버전 접기.
-// 만들기·편집·출시·보관·삭제는 프로젝트 OWNER 와 테넌트 ADMIN(canManage) — 그 밖에는 읽기 전용. 모바일은 표 대신 카드 목록.
+// 만들기·편집·출시·보관·삭제는 서버가 판정한 project.viewerCanManageVersions(OWNER·version:manage 멤버·테넌트 ADMIN, WP-2264) — 그 밖에는 읽기 전용. 모바일은 표 대신 카드 목록.
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -11,7 +11,6 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { cn } from '@/lib/utils';
 
 import { useVersions } from '../../../hooks/queries/useVersions';
-import { useCanManageProjectOf } from '../../../hooks/useCanManageProject';
 import { EMPTY_GLYPH, kstDateKey } from '../../../lib/formatters';
 import { versionDateText, versionDueState } from '../../../lib/versions';
 import type { VersionResponse } from '../../../types/version';
@@ -32,7 +31,8 @@ export default function VersionsPage() {
   const isMobile = useIsMobile();
   // 프로젝트는 탭 레이아웃이 불러와 넘긴다 — 로딩·접근 불가(403·404) 화면도 레이아웃이 맡는다(WP-1477).
   const { project } = useProjectTabs();
-  const canManage = useCanManageProjectOf(key, project);
+  // 버전 관리 권한은 서버 판정 플래그를 그대로 쓴다 — 멤버 목록·역할로 다시 계산하지 않는다(version:manage 는 클라이언트가 알 수 없다).
+  const canManage = project.viewerCanManageVersions === true;
   const versions = useVersions(key);
   const actions = useVersionActions(key);
   useDocumentTitle(['버전', project.name]);
