@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { main as realChecklist } from '../checklist.mjs';
 import { defaultExec } from '../lib/build.mjs';
 import { deploysWithHelm } from '../lib/catalog.mjs';
-import { VERSION_ENDPOINTS, hasKubeconfig, main, resolveContext, ttyConfirm } from '../release.mjs';
+import { VERSION_ENDPOINTS, hasKubeconfig, main, resolveContext, inClusterServer, ttyConfirm } from '../release.mjs';
 import { REPO, SHA, baseManifest, catalog, fakeDigest, makeTmp } from './helpers.mjs';
 
 const CTX = 'iacloud-prod-public';
@@ -700,7 +700,7 @@ test('rollback: TTY 가 없어 확인할 수 없으면(--yes 없음) helm 을 �
 
 // ---------------------------------------------------------------- context 결정 (WP-2263)
 
-const IN_POD = { KUBERNETES_SERVICE_HOST: '10.0.0.1' };
+const IN_POD = { KUBERNETES_SERVICE_HOST: '10.0.0.1', KUBERNETES_SERVICE_PORT: '443' };
 
 test('resolveContext: 노트북 기본·빈 env 는 iacloud-prod-public, Pod 안은 null, 명시하면 그 값, 빈 값은 거부', () => {
   assert.equal(resolveContext({ flag: undefined, env: {} }), 'iacloud-prod-public');
@@ -715,6 +715,9 @@ test('resolveContext: 노트북 기본·빈 env 는 iacloud-prod-public, Pod 안
   // Pod 안이라도 kubeconfig 가 있으면 current-context 로 조용히 붙지 않게 거부, --context 를 주면 그 값.
   assert.throws(() => resolveContext({ flag: undefined, env: IN_POD, kubeconfigExists: () => true }), /kubeconfig/);
   assert.equal(resolveContext({ flag: 'other-ctx', env: IN_POD, kubeconfigExists: () => true }), 'other-ctx');
+  // Pod 안인데 PORT 가 없으면 in-cluster 설정을 쓸 수 없다 — 거부, --context 를 주면 그 값.
+  assert.throws(() => resolveContext({ flag: undefined, env: { KUBERNETES_SERVICE_HOST: '10.0.0.1' } }), /KUBERNETES_SERVICE_PORT/);
+  assert.equal(resolveContext({ flag: 'other-ctx', env: { KUBERNETES_SERVICE_HOST: '10.0.0.1' } }), 'other-ctx');
   // 노트북은 kubeconfig 가 있어도 기본 context 를 명시한다(지금과 같다).
   assert.equal(resolveContext({ flag: undefined, env: {}, kubeconfigExists: () => true }), 'iacloud-prod-public');
 });
@@ -726,7 +729,12 @@ test('Pod 안 status: context 인자 없이 붙는다', async () => {
   const all = exec.calls.filter((c) => c.cmd === 'helm' || c.cmd === 'kubectl');
   assert.ok(all.length > 0);
   for (const c of all) assert.ok(!c.args.includes('--kube-context') && !c.args.includes('--context'), `${c.cmd} ${c.args.join(' ')}`);
-  assert.match(t.logs.join('\n'), /Pod 안\(KUBERNETES_SERVICE_HOST\)/);
+  assert.match(t.logs.join('\n'), /Pod 안\(KUBERNETES_SERVICE_HOST\) — .*API 서버 https:\/\/10\.0\.0\.1:443 에 붙는다/);
+});
+
+test('inClusterServer: KUBERNETES_SERVICE_HOST:PORT, IPv6 는 대괄호', () => {
+  assert.equal(inClusterServer({ KUBERNETES_SERVICE_HOST: '10.0.0.1', KUBERNETES_SERVICE_PORT: '6443' }), 'https://10.0.0.1:6443');
+  assert.equal(inClusterServer({ KUBERNETES_SERVICE_HOST: 'fd00::1', KUBERNETES_SERVICE_PORT: '443' }), 'https://[fd00::1]:443');
 });
 
 test('Pod 안 deploy: 모든 호출이 context 없이, 안내 문구에 --context 가 없다', async () => {
@@ -735,6 +743,8 @@ test('Pod 안 deploy: 모든 호출이 context 없이, 안내 문구에 --contex
   const { exec, ...t } = deployCli(['--yes'], { release: { failUpgrade: true, historyAfter }, env: IN_POD });
   await assert.rejects(t.run(), /helm upgrade 실패/);
   const text = t.logs.join('\n');
+  // 반영 줄도 context 이름 대신 붙는 API 서버를 보인다.
+  assert.match(text, /반영: .*\(in-cluster https:\/\/10\.0\.0\.1:443, namespace smart-workplace\)/);
   assert.match(text, /release\.mjs rollback --namespace smart-workplace/);
   assert.match(text, /\(helm history smart-workplace -n smart-workplace\)/);
   const guide = text.split('\n').filter((l) => /release\.mjs|helm history/.test(l)).join('\n');
@@ -1198,7 +1208,10 @@ test('Pod 안에 kubeconfig 가 있으면 helm·kubectl 을 부르기 전에 거
 });
 
 test('Pod 안 알 수 없는 명령은 「서비스 계정으로 붙는다」를 먼저 찍지 않는다', async () => {
-  const logs = [];
-  await assert.rejects(main(['foo'], { repoRoot: REPO, exec: () => ({ stdout: '' }), log: (l) => logs.push(String(l)), stdout: () => {}, env: IN_POD, kubeconfigExists: () => false }), /사용법/);
-  assert.deepEqual(logs, []);
+  // kubeconfig 가 있어도 kubeconfig 거부 대신 사용법으로 거부한다 — 모르는 명령은 context 를 정하기 전에 걸러진다.
+  for (const kubeconfig of [false, true]) {
+    const logs = [];
+    await assert.rejects(main(['foo'], { repoRoot: REPO, exec: () => ({ stdout: '' }), log: (l) => logs.push(String(l)), stdout: () => {}, env: IN_POD, kubeconfigExists: () => kubeconfig }), /^Error: 사용법/);
+    assert.deepEqual(logs, []);
+  }
 });
