@@ -422,6 +422,8 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     queryClient.setQueryData<WorkflowDetail>(workflowKeys.detail(id), (current) => ({ ...(current ?? detail), ...updated }))
     updateDraft(id, null, generation)
     void queryClient.invalidateQueries({ queryKey: workflowKeys.list(projectId) })
+    // 지정표의 「쓰이지 않는 지정」·캔버스 「!」 가 새 초안 기준으로 바로 갱신되게 한다
+    void queryClient.invalidateQueries({ queryKey: workflowKeys.assignments(id) })
   }
 
   /** 초안 저장이 성공한 응답만 받아 편집과 충돌 상태를 지운다. */
@@ -836,6 +838,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
             onDrawerChange={setDrawer}
             problems={graphProblems}
             workflowId={id}
+            savedYaml={detail.draftYaml}
             workflowName={detail.name}
             projectKey={project.key}
             onRenameWorkflow={renameWorkflow}

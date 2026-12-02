@@ -1,12 +1,14 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Editor } from '@tiptap/core'
 import { type Connection, ConnectionMode, type Edge, getViewportForBounds } from '@xyflow/react'
+import { http, HttpResponse } from 'msw'
 import { useMemo, useState } from 'react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 
 import { TOGGLE_ON_CLASS, TOGGLE_ON_SOLID_CLASS } from '@/lib/selectionStyles'
+import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import { applyConnection } from './applyConnection'
@@ -16,6 +18,9 @@ import { addAskPath, autoLayout, connectFromFlow, moveManyFromDrag, parseWorkflo
 import { FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM } from './WorkflowCanvas'
 import { WorkflowGraphEditor } from './WorkflowGraphEditor'
 import { ASK_TIP } from './WorkflowGraphShapes'
+
+// 서랍의 「역할」 절이 담당 지정표를 읽는다(WP-2261) — 기본은 빈 지정표
+beforeEach(() => server.use(http.get('/api/v1/workflows/42/assignments', () => HttpResponse.json({ roles: [], nodes: [], warnings: [] }))))
 
 // 서랍의 「역할」 절이 프로젝트 구성원을 읽는다 — 네트워크 없이 고정 목록
 vi.mock('@/hooks/queries/useProjectMembers', () => ({ useProjectMembers: () => ({ data: [] }) }))
@@ -186,6 +191,7 @@ function Harness({ initial, readOnly = false, onYaml, onOpenYaml = () => {}, pro
           onDrawerChange={setDrawer}
           problems={problems}
           workflowId={42}
+          savedYaml={initial}
           workflowName="기획 흐름"
           projectKey="WP"
           onRenameWorkflow={onRename}
@@ -1118,7 +1124,7 @@ it('backEdge_savedTargetAboveSource_isBack', async () => {
 // 손잡이는 자리마다 s-* 하나뿐이다 — 같은 자리에 t-* 를 겹치면 느슨한 모드가 연결 불가 쪽을 잡는다(WP-2089)
 it('handles_onlyOneSourceHandlePerSide_onEveryShape', () => {
   // 카드·마름모(decision)·원(start/end)이 모두 들어 있는 그래프 — RECOVERY 는 decision(pick)을 가진다
-  const { container } = render(<Harness initial={RECOVERY} />)
+  const { container } = renderWithProviders(<Harness initial={RECOVERY} />)
   for (const shape of ['card', 'diamond', 'circle']) {
     const node = container.querySelector(`[data-shape="${shape}"]`)
     // 모양이 없어 검사가 건너뛰어지지 않게 한다
@@ -1138,7 +1144,7 @@ it('handles_onlyOneSourceHandlePerSide_onEveryShape', () => {
 
 // 느슨한 연결 모드의 대체 동작 고정 — 모든 선의 출발·도착 손잡이 id 가 그려진 노드에 실제로 있어야 한다(선 끝이 사라지지 않는다). 손잡이가 s-* 하나뿐이라는 것은 위 테스트가 확인한다
 it('edges_endpointHandleIdsExistOnRenderedNodes', () => {
-  const { container } = render(<Harness initial={FIXTURE} />)
+  const { container } = renderWithProviders(<Harness initial={FIXTURE} />)
   const edges = captured.props!.edges!
   expect(edges.length).toBeGreaterThan(0)
   const handlesOf = (id: string) =>
@@ -1150,13 +1156,13 @@ it('edges_endpointHandleIdsExistOnRenderedNodes', () => {
 })
 
 it('reactFlow_usesLooseConnectionMode', () => {
-  render(<Harness initial={FIXTURE} />)
+  renderWithProviders(<Harness initial={FIXTURE} />)
   expect(captured.props?.connectionMode).toBe(ConnectionMode.Loose)
 })
 
 it.each(['s-top', 's-left'])('onConnect_dropOnHandle_%s_keepsDirectionFromStartNode', (targetHandle) => {
   const onYaml = vi.fn()
-  render(<Harness initial={FIXTURE} onYaml={onYaml} />)
+  renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
   captured.props!.onConnect!({ source: 'triage', target: 'done', sourceHandle: 's-right', targetHandle })
   const out = doc(onYaml.mock.lastCall![0])
   expect(Object.values(out.nodes.triage.outcomes).map((o) => (o as { to: string }).to)).toContain('done')
@@ -1166,7 +1172,7 @@ it.each(['s-top', 's-left'])('onConnect_dropOnHandle_%s_keepsDirectionFromStartN
 it('onConnect_selfConnection_refusedWithToast', () => {
   toastInfo.mockClear()
   const onYaml = vi.fn()
-  render(<Harness initial={FIXTURE} onYaml={onYaml} />)
+  renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
   captured.props!.onConnect!({ source: 'dev', target: 'dev', sourceHandle: 's-right', targetHandle: 's-top' })
   expect(onYaml).not.toHaveBeenCalled()
   expect(toastInfo).toHaveBeenCalledWith(REFUSE_SELF)
@@ -2063,4 +2069,62 @@ it('editor_truncatedMergedLabel_keepsFullTextForA11yAndHover', async () => {
   // 줄지 않은 선에는 <title> 을 달지 않는다
   const plain = captured.props!.edges!.find((e) => e.source === 'triage' && e.target === 'dev')!
   expect(document.querySelector(`.react-flow__edge[data-id="${plain.id}"] g > title`)).toBeNull()
+})
+
+// WP-2262 — 직접 지정 노드는 부제가 「직접 지정」이고, 지정표 NODE 줄의 활성 사람이 0명이면 기존 문제 표식과 같은 「!」 를 단다
+const DIRECT_YAML = `schema: genia/workflow@1
+name: 직접
+nodes:
+  start: { type: start }
+  pick:
+    type: human_task
+    name: 고르기
+    assign: direct
+    outcomes:
+      done: { to: end }
+  fill:
+    type: agent_task
+    name: 채움
+    assign: direct
+    outcomes:
+      done: { to: end }
+  free:
+    type: human_task
+    name: 자유
+    outcomes:
+      done: { to: end }
+  end: { type: end }
+`
+
+it('graphNode_directAssign_subtitleAndMissingBadge', async () => {
+  server.use(http.get('/api/v1/workflows/42/assignments', () => HttpResponse.json({
+    roles: [],
+    nodes: [
+      { key: 'pick', users: [] },
+      // 나간 사람만 남은 줄도 활성 0명이라 「!」
+      { key: 'fill', users: [{ id: 9, name: '나간이', active: false }] },
+    ],
+    warnings: [],
+  })))
+  renderWithProviders(<Harness initial={DIRECT_YAML} />)
+  await waitFor(() => expect(flowNode('pick')!.querySelector('[data-problem-badge]')).not.toBeNull())
+  expect(flowNode('pick')).toHaveTextContent('사람 · 직접 지정')
+  expect(flowNode('fill')).toHaveTextContent('AI · 직접 지정')
+  expect(flowNode('free')).toHaveTextContent('사람 · 지정 없음')
+  expect(flowNode('fill')!.querySelector('[data-problem-badge]')).not.toBeNull()
+  expect(flowNode('free')!.querySelector('[data-problem-badge]')).toBeNull()
+  expect(flowNode('pick')!.getAttribute('aria-label')).toBe('고르기, 사람 · 직접 지정, 경고 있음')
+})
+
+it('graphNode_directAssign_withActiveUser_noBadge', async () => {
+  server.use(http.get('/api/v1/workflows/42/assignments', () => HttpResponse.json({
+    roles: [],
+    nodes: [{ key: 'pick', users: [{ id: 1, name: '김', active: true }] }, { key: 'fill', users: [{ id: 1, name: '김', active: true }] }],
+    warnings: [],
+  })))
+  renderWithProviders(<Harness initial={DIRECT_YAML} />)
+  await waitFor(() => expect(flowNode('pick')).toHaveTextContent('직접 지정'))
+  // 지정표를 받은 뒤에도 활성 사람이 있으면 표식이 없다
+  await new Promise((r) => setTimeout(r, 50))
+  expect(flowNode('pick')!.querySelector('[data-problem-badge]')).toBeNull()
 })

@@ -55,7 +55,7 @@ function Harness({ onYaml = () => {}, problems = [], readOnly = false, initial =
   const parsed = useMemo(() => parseWorkflowGraph(yaml), [yaml])
   if (!('graph' in parsed)) return null
   return (
-    <NodeDrawer
+    <NodeDrawer savedYaml={undefined}
       yaml={yaml} graph={parsed.graph} nodeKey="start" tab="settings" onTabChange={() => {}} readOnly={readOnly}
       onChange={(next) => { setYaml(next); onYaml(next) }}
       onClose={() => {}} onOpenYaml={() => {}} onOpenInstructions={() => {}} workflowId={1} narrow={false}

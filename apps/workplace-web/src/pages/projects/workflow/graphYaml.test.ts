@@ -8,6 +8,7 @@ import {
   addNode,
   addNodeAtFreeSpot,
   addOutput,
+  addRole,
   addStartStep,
   addTrigger,
   autoLayout,
@@ -37,6 +38,7 @@ import {
   REFUSE_SELF,
   removeDecisionCondition,
   removeNode,
+  removeRoleMembers,
   removeStartStep,
   removeTrigger,
   setDecisionDefaultTo,
@@ -1988,5 +1990,43 @@ describe('graphYaml 일정 트리거(WP-2185)', () => {
 
   it('nextTriggerKind 는 일정을 고르지 않는다 — 일정은 양식이 필요해 종류 칸에서 고른다', () => {
     expect(nextTriggerKind(['manual', 'assigned', 'issueCreated', 'labelAdded', 'statusChanged'].map((kind, index) => ({ index, kind: kind as TriggerKind })))).toBe('issueCreated')
+  })
+})
+
+describe('graphYaml 직접 지정·역할 구성원 칸(WP-2231)', () => {
+  const Y = 'roles:\n  a: { name: 팀장, members: [x@a.kr] } # 주석\n  b: { name: 개발, members: [y@a.kr, z@a.kr] }\nnodes:\n  n1:\n    type: human_task\n    role: a\n  n2:\n    type: human_task\n    assign: direct\n  n3:\n    type: human_task\n    assign: other\n'
+
+  it('readNodeDetail·parseWorkflowGraph 가 assign: direct 만 읽는다', () => {
+    expect(readNodeDetail(Y, 'n2')?.assign).toBe('direct')
+    expect(readNodeDetail(Y, 'n3')?.assign).toBeUndefined()
+    const g = parseWorkflowGraph(Y)
+    if (!('graph' in g)) throw new Error(g.error)
+    expect(g.graph.nodes.find((n) => n.key === 'n2')?.assign).toBe('direct')
+    expect(g.graph.nodes.find((n) => n.key === 'n1')?.assign).toBeUndefined()
+  })
+
+  it('updateNode 가 assign 을 쓰고 지운다', () => {
+    const direct = updateNode(Y, 'n1', { role: null, assign: 'direct' })
+    expect(direct).toContain('assign: direct')
+    expect(readNodeDetail(direct, 'n1')?.role).toBeUndefined()
+    const role = updateNode(Y, 'n2', { role: 'a', assign: null })
+    expect(role).not.toContain('assign: direct')
+    expect(readNodeDetail(role, 'n2')?.role).toBe('a')
+  })
+
+  it('removeRoleMembers 는 members 만 지우고 name·주석을 남긴다', () => {
+    const out = removeRoleMembers(Y)
+    expect(out).not.toContain('members')
+    expect(out).toContain('name: 팀장')
+    expect(out).toContain('# 주석')
+    const some = removeRoleMembers(Y, ['a'])
+    expect(some).not.toContain('x@a.kr')
+    expect(some).toContain('y@a.kr')
+  })
+
+  it('addRole 은 members 를 만들지 않는다', () => {
+    const r = addRole(Y)
+    expect(r.yaml).toContain('role_1: { name: 새 역할 }')
+    expect(r.yaml).not.toContain('role_1: { name: 새 역할, members')
   })
 })

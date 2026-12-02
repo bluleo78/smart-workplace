@@ -5,6 +5,7 @@ import {
   GRAPH_ARIA_LABEL_CONFIG,
   GRAPH_ARIA_LABEL_CONFIG_READONLY,
   GRAPH_EDITOR_ARIA_LABEL,
+  nodeActorLabel,
   nodeAriaLabel,
   panelActionFromKeyDown,
 } from './graphA11y'
@@ -12,15 +13,22 @@ import {
 describe('graphA11y', () => {
   it('nodeAriaLabel_problemSuffix', () => {
     const node = { key: 'dev', type: 'agent_task', name: '개발' }
-    expect(nodeAriaLabel(node, undefined, 'ERROR')).toBe('개발, AI, 오류 있음')
+    expect(nodeAriaLabel(node, undefined, 'ERROR')).toBe('개발, AI · 지정 없음, 오류 있음')
     expect(nodeAriaLabel(node, '팀장', 'WARNING')).toBe('개발, AI · 팀장, 경고 있음')
-    expect(nodeAriaLabel(node, undefined, undefined)).toBe('개발, AI')
+    expect(nodeAriaLabel(node, undefined, undefined)).toBe('개발, AI · 지정 없음')
   })
 
+  it('nodeActorLabel_threeModes', () => {
+    expect(nodeActorLabel({ key: 'a', type: 'human_task', assign: 'direct' })).toBe('사람 · 직접 지정')
+    expect(nodeActorLabel({ key: 'a', type: 'agent_task', assign: 'direct', role: 'lead' }, '팀장')).toBe('AI · 직접 지정')
+    expect(nodeActorLabel({ key: 'a', type: 'agent_task', role: 'lead' }, '팀장')).toBe('AI · 팀장')
+    expect(nodeActorLabel({ key: 'a', type: 'human_task' })).toBe('사람 · 지정 없음')
+    expect(nodeActorLabel({ key: 'a', type: 'start' })).toBeNull()
+  })
   it('nodeAriaLabel_actorWithRole', () => {
     expect(nodeAriaLabel({ key: 'work', type: 'human_task', name: '작업' }, '확인자')).toBe('작업, 사람 · 확인자')
     expect(nodeAriaLabel({ key: 'triage', type: 'agent_task', name: '분류' }, '팀장')).toBe('분류, AI · 팀장')
-    expect(nodeAriaLabel({ key: 'dev', type: 'agent_task', name: '개발' })).toBe('개발, AI')
+    expect(nodeAriaLabel({ key: 'dev', type: 'agent_task', name: '개발' })).toBe('개발, AI · 지정 없음')
   })
   it('nodeAriaLabel_kindWhenNoActor_keyWhenNoName', () => {
     expect(nodeAriaLabel({ key: 'start', type: 'start' })).toBe('start, 시작')
@@ -35,7 +43,7 @@ describe('graphA11y', () => {
     expect(edgeAriaLabel({ id: 'e3', from: 'a', to: 'check', kind: 'outcome', label: '' }, names)).toBe('a → 확인 단계')
   })
   it('nodeAriaLabel_virtualNodeSaysNotEditable', () => {
-    expect(nodeAriaLabel({ key: 'a_ask', type: 'human_task', name: '질문', virtual: true })).toBe('질문, 사람, 질문 경로(편집 불가)')
+    expect(nodeAriaLabel({ key: 'a_ask', type: 'human_task', name: '질문', virtual: true })).toBe('질문, 사람 · 지정 없음, 질문 경로(편집 불가)')
   })
   it('edgeAriaLabel_askEdgeReadsAsQuestion', () => {
     const names = new Map([['a', '가'], ['b', '나']])

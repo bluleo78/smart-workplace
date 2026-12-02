@@ -13,7 +13,7 @@ import { WorkflowDrawerHeader } from './WorkflowDrawerHeader'
  * 예전 탭(검사 결과·역할·공통 지시)은 없앴다 — 한 화면에서 문제와 역할을 함께 본다.
  * 접근 이름(label)은 「워크플로우 개요」 를 유지한다.
  */
-export function OverviewDrawer({ yaml, graph, problems, readOnly, workflowName, projectKey, onChange, onRename, onDelete, onSelectProblem, onAddAskPath, onClose, narrow, shellRef }: {
+export function OverviewDrawer({ yaml, graph, problems, readOnly, workflowName, projectKey, workflowId, savedYaml, onChange, onRename, onDelete, onSelectProblem, onAddAskPath, onClose, narrow, shellRef }: {
   yaml: string
   /** 부모가 이미 파싱한 그래프 — 문제 줄의 노드 이름을 읽는다 */
   graph: WorkflowGraph
@@ -21,6 +21,10 @@ export function OverviewDrawer({ yaml, graph, problems, readOnly, workflowName, 
   readOnly: boolean
   workflowName: string
   projectKey: string
+  /** 담당 지정표 조회·저장용 정의 id */
+  workflowId: number
+  /** 서버에 저장된 초안 YAML — 지정 가능한 역할 판정(WP-2261) */
+  savedYaml: string | undefined
   /** 역할 편집이 만든 새 YAML — 초안 변경으로 잡힌다 */
   onChange: (yaml: string) => void
   onRename: (name: string) => Promise<void>
@@ -43,8 +47,8 @@ export function OverviewDrawer({ yaml, graph, problems, readOnly, workflowName, 
       heading={<WorkflowDrawerHeader name={workflowName} readOnly={readOnly} narrow={narrow} onRename={onRename} onDelete={onDelete} />}
       onClose={onClose}
     >
-      <ProblemsSection problems={problems} graph={graph} readOnly={sectionReadOnly} onSelectProblem={onSelectProblem} onAddAskPath={onAddAskPath} />
-      <RolesSection yaml={yaml} readOnly={readOnly} projectKey={projectKey} onChange={onChange} />
+      <ProblemsSection problems={problems} graph={graph} readOnly={sectionReadOnly} yaml={yaml} savedYaml={savedYaml} workflowId={workflowId} projectKey={projectKey} onChange={onChange} onSelectProblem={onSelectProblem} onAddAskPath={onAddAskPath} />
+      <RolesSection yaml={yaml} graph={graph} savedYaml={savedYaml} workflowId={workflowId} readOnly={readOnly} projectKey={projectKey} onChange={onChange} />
     </DrawerShell>
   )
 }

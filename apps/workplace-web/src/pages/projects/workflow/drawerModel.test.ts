@@ -195,7 +195,7 @@ describe('problemField(WP-2179)', () => {
   ].join('\n')
 
   it('codeTable_mapsCodesToFields', () => {
-    for (const c of ['TASK_ROLE_MISSING', 'REF_ROLE_UNKNOWN', 'CAPABILITY_MISSING', 'CAPABILITY_UNKNOWN', 'ASSIGNEE_OUTSIDE_TARGET_ROLE']) expect(problemField(at(c)).field).toBe('role')
+    for (const c of ['TASK_ROLE_MISSING', 'REF_ROLE_UNKNOWN', 'CAPABILITY_MISSING', 'CAPABILITY_UNKNOWN', 'ASSIGNEE_OUTSIDE_TARGET_ROLE', 'ASSIGNMENT_MISSING', 'ASSIGNMENT_NO_ACTIVE']) expect(problemField(at(c)).field).toBe('role')
     expect(problemField(at('REF_SHARED_UNKNOWN')).field).toBe('instructions')
     for (const c of ['TASK_OUTCOME_MISSING', 'NODE_DEAD_END', 'AUTO_LOOP', 'ASK_PATH_MISSING', 'RETURN_TO_WITHOUT_ASK']) expect(problemField(at(c)).field).toBe('outcomes')
     expect(problemField(at('LOOP_WITHOUT_MAX_VISITS')).field).toBe('maxVisits')

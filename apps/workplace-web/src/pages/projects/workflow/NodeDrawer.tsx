@@ -27,7 +27,7 @@ const FIRST_SECTION = '[&>section:first-child]:border-t-0'
  * 부모는 key={노드 키} 로 그려 노드를 바꾸면 줄의 지역 상태(입력 중인 값 키·지시 펼침·⋯ 로 정한 펼칠 줄)가 새로 시작되게 한다.
  * 탭은 부모가 든다(tab·onTabChange) — 검사 결과에서 노드의 특정 탭을 열 수 있게.
  */
-export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, onChange, onClose, onOpenYaml, onOpenInstructions, workflowId, narrow, shellRef, problems, focus, projectKey }: {
+export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, onChange, onClose, onOpenYaml, onOpenInstructions, workflowId, narrow, shellRef, problems, focus, projectKey, savedYaml }: {
   yaml: string
   /** 부모가 이미 파싱한 그래프 — 서랍이 YAML 을 다시 파싱하지 않게 역할·공용 지시·노드 목록을 여기서 읽는다 */
   graph: WorkflowGraph
@@ -53,6 +53,8 @@ export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, o
   focus?: DrawerFocus
   /** 프로젝트 키 — 시작 노드 서랍이 유형·라벨·상태 이름 목록을 읽는다(WP-2182). 없으면 목록이 비어 현재 값만 보인다 */
   projectKey: string
+  /** 서버에 저장된 초안 YAML — 노드 직접 지정 가능 여부 판정(WP-2262) */
+  savedYaml: string | undefined
 }) {
   // yaml·노드가 같은 재렌더(선택·호버 등)에서는 다시 파싱하지 않는다
   const detail = useMemo(() => readNodeDetail(yaml, nodeKey), [yaml, nodeKey])
@@ -132,7 +134,7 @@ export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, o
             <TabsTrigger value="flow">흐름</TabsTrigger>
             <TabsTrigger value="runs">실행</TabsTrigger>
           </TabsList>
-          <TabsContent value="settings" className={FIRST_SECTION}><NodeSettingsTab {...tabProps} problems={placement.placed} focus={activeFocus} onOpenInstructions={onOpenInstructions} /></TabsContent>
+          <TabsContent value="settings" className={FIRST_SECTION}><NodeSettingsTab {...tabProps} workflowId={workflowId} projectKey={projectKey} savedYaml={savedYaml} problems={placement.placed} focus={activeFocus} onOpenInstructions={onOpenInstructions} /></TabsContent>
           <TabsContent value="flow" className={FIRST_SECTION}><NodeFlowTab {...tabProps} problems={placement.placed} focus={activeFocus} /></TabsContent>
           <TabsContent value="runs"><NodeRunsTab workflowId={workflowId} nodeKey={nodeKey} enabled={tab === 'runs'} /></TabsContent>
         </Tabs>

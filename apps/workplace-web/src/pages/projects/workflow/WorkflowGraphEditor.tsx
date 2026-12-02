@@ -15,9 +15,10 @@ import { useLatest } from '@/hooks/useLatest'
 import { useObservedHeight } from '@/hooks/useObservedHeight'
 import { isEditableTarget } from '@/lib/escapeOverlay'
 import { cn } from '@/lib/utils'
-import type { WorkflowProblem } from '@/lib/workflows'
+import { useWorkflowAssignments, type WorkflowProblem } from '@/lib/workflows'
 
 import { applyConnection } from './applyConnection'
+import { entryOf } from './assignmentModel'
 import {
   type DrawerFocus, type DrawerState, fieldTab, type GraphProblems, levelsByNode, type NodeDrawerTab, problemField, problemsByNode, problemTargetNode,
 } from './drawerModel'
@@ -58,7 +59,7 @@ const MINIMAP_CLASS = '!hidden !rounded-md !border !bg-popover !shadow-sm @3xl/e
  * 서랍 상태(drawer)는 부모가 든다 — 탭 머리 검사 배지도 같은 서랍을 열어야 하기 때문이다.
  * 지역 상태는 드래그 중 좌표·질문 경로 펼침·자동 정렬 실행 취소 기억뿐이다 — 원본을 둘로 들지 않으려는 것이다.
  */
-function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, problems, onOpenYaml, onOpenInstructions, workflowId, workflowName, projectKey, onRenameWorkflow, onDeleteWorkflow }: {
+function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, problems, onOpenYaml, onOpenInstructions, workflowId, savedYaml, workflowName, projectKey, onRenameWorkflow, onDeleteWorkflow }: {
   yaml: string
   readOnly: boolean
   onChange: (yaml: string) => void
@@ -71,6 +72,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   onOpenInstructions: (target: InstructionEditorTarget) => void
   /** 노드 서랍 「최근 실행」 조회용 정의 id */
   workflowId: number
+  /** 서버에 저장된 초안 YAML — 워크플로우 서랍 역할 절이 지정 가능한 역할을 가린다(WP-2261) */
+  savedYaml: string | undefined
   /** 워크플로우 서랍 머리·역할 절이 쓰는 값 — 이름·프로젝트 키·이름 바꾸기·삭제(확인 창은 부모가 연다). 프로젝트 키는 시작 노드 서랍이 유형·라벨·상태 이름을 읽는 데도 쓴다(WP-2182) */
   workflowName: string
   projectKey: string
@@ -169,10 +172,20 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // 펼치면 질문 노드가 화면에 있으니 그 노드 자신에게 단다(접힌 동안만 호스트로 옮긴다)
   // 문제를 노드 키별로 한 번만 모아 배지 등급과 열린 서랍의 문제 목록(panelProblems)이 함께 쓴다
   const byNode = useMemo(() => problemsByNode(graph, problems.problems, showAsk, yaml), [graph, problems.problems, showAsk, yaml])
-  const problemLevels = useMemo(() => levelsByNode(byNode), [byNode])
   // 「자동 정렬」 직전·직후 YAML — 지금 YAML 이 직후와 같은 동안만 「실행 취소」를 보인다(다른 편집이 끼면 덮지 않게).
   const [undoLayout, setUndoLayout] = useState<{ before: string; after: string } | null>(null)
   // 노드·선은 공용 캔버스 모듈이 graph 에서 만든다(실행 보기 캔버스와 같은 그림 — WP-2237)
+  // 직접 지정인데 지정표의 활성 사람이 0명인 노드(WP-2262) — 지정표를 받은 뒤 그 NODE 줄이 있는 노드만 센다
+  const assignments = useWorkflowAssignments(workflowId).data
+  const assignMissing = useMemo(() => new Set(graph.nodes
+    .filter((n) => n.assign === 'direct' && (entryOf(assignments, 'NODE', n.key)?.users.some((u) => u.active) === false))
+    .map((n) => n.key)), [graph.nodes, assignments])
+  // 검사 등급 맵 — 검사 결과가 우선이고, 없는 빈 직접 지정 노드만 경고로 더해 캔버스에 한 번에 넘긴다
+  const problemLevels = useMemo(() => {
+    const levels = new Map(levelsByNode(byNode))
+    for (const key of assignMissing) if (!levels.has(key)) levels.set(key, 'WARNING')
+    return levels
+  }, [byNode, assignMissing])
   const { nodes: derivedNodes, edges, positions, commonRecoveryName } = useFlowElements(graph, { showAsk, selected, problemLevels })
   // 드래그 중 노드가 커서를 따라오려면 ReactFlow 가 바뀐 좌표를 들고 있어야 한다(v12 의 제어 노드는 onNodesChange 가 적용해야 움직인다).
   // YAML 에서 만든 노드가 바뀌면 지역 상태를 다시 맞춘다 — 드래그가 끝나면 moveManyFromDrag 가 YAML 을 고쳐 같은 좌표로 수렴한다.
@@ -509,6 +522,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             onOpenInstructions={onOpenInstructions}
             workflowId={workflowId}
             projectKey={projectKey}
+            savedYaml={savedYaml}
             narrow={drawerNarrow}
             shellRef={setDrawerShell}
             problems={panelProblems}
@@ -523,6 +537,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             readOnly={readOnly}
             workflowName={workflowName}
             projectKey={projectKey}
+            workflowId={workflowId}
+            savedYaml={savedYaml}
             onChange={onChange}
             onRename={onRenameWorkflow}
             onDelete={onDeleteWorkflow}
@@ -542,7 +558,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
  * 워크플로우 초안을 그래프로 보고 고치는 편집기. 그래프의 모든 편집은 graphYaml 함수로 YAML 문자열을 고쳐
  * onChange 로 올릴 뿐이다 — 원본은 언제나 YAML 이다.
  */
-export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYaml, drawer, onDrawerChange, problems, workflowId, workflowName, projectKey, onRenameWorkflow, onDeleteWorkflow }: {
+export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYaml, drawer, onDrawerChange, problems, workflowId, savedYaml, workflowName, projectKey, onRenameWorkflow, onDeleteWorkflow }: {
   yaml: string
   /** yaml 을 부모가 이미 읽은 결과 — 부모(탭 머리 배지 판정)와 같은 파싱을 한 번만 하려고 받는다 */
   parsed: ReturnType<typeof parseWorkflowGraph>
@@ -557,6 +573,8 @@ export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYa
   problems: GraphProblems
   /** 이 워크플로우 정의 id — 노드 서랍 「최근 실행」이 실행을 조회하는 데 쓴다 */
   workflowId: number
+  /** 서버에 저장된 초안 YAML(WorkflowTab 의 detail.draftYaml) — 역할 지정 가능 판정 */
+  savedYaml: string | undefined
   workflowName: string
   /** 프로젝트 키 — 워크플로우 서랍 역할 절과 시작 노드 서랍의 트리거·시작 조건 값 목록(WP-2182) */
   projectKey: string
@@ -601,6 +619,7 @@ export function WorkflowGraphEditor({ yaml, parsed, readOnly, onChange, onOpenYa
             onOpenYaml={onOpenYaml}
             onOpenInstructions={openInstructions}
             workflowId={workflowId}
+            savedYaml={savedYaml}
             workflowName={workflowName}
             projectKey={projectKey}
             onRenameWorkflow={onRenameWorkflow}

@@ -58,6 +58,8 @@ export function renderWorkflow({ manager = true, empty = false, enterTab = true,
     })),
     // 워크플로우 서랍 「역할」 절이 구성원 이름을 읽는다(WP-2180) — 기본은 빈 목록.
     http.get(base + '/projects/WP/members', () => HttpResponse.json([])),
+    // 서랍 「역할」 절이 읽는 담당 지정표(WP-2261) — 기본은 빈 지정표.
+    http.get(base + '/workflows/:id/assignments', () => HttpResponse.json({ roles: [], nodes: [], warnings: [] })),
     http.get(base + '/wiki/project-spaces/WP', () => new HttpResponse(null, { status: 404 })),
     http.get(base + '/projects/7/workflows', getSummaries),
     http.get(base + '/workflows/42', () => HttpResponse.json(workflowDetail)),

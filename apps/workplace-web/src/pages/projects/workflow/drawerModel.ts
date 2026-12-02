@@ -165,6 +165,7 @@ export type ProblemField = 'header' | 'role' | 'instructions' | 'outputs' | 'out
 /** 담당 칸에서 고치는 코드 */
 const ROLE_CODES: ReadonlySet<string> = new Set([
   'TASK_ROLE_MISSING', 'REF_ROLE_UNKNOWN', 'CAPABILITY_MISSING', 'CAPABILITY_UNKNOWN', 'ASSIGNEE_OUTSIDE_TARGET_ROLE',
+  'ASSIGNMENT_MISSING', 'ASSIGNMENT_NO_ACTIVE',
 ])
 /** 지시·안내 칸에서 고치는 코드(공유 글·context 참조) */
 const INSTRUCTION_CODES: ReadonlySet<string> = new Set(['REF_SHARED_UNKNOWN'])
