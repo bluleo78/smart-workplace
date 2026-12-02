@@ -115,6 +115,10 @@ describe('내 차례 탭', () => {
     expect(await within(panel).findByRole('button', { name: 'approve' })).toBeVisible()
     expect(within(panel).queryByRole('button', { name: 'answered' })).not.toBeInTheDocument()
     expect(within(panel).getByRole('link', { name: '챗에서 답하기' })).toHaveAttribute('href', '/projects/WP/issues/70?chat=1')
+    // 같은 주소의 챗 링크가 배너 「볼 것」 상자에서 한 번 더 보이지 않는다(WP-2266 리뷰).
+    expect(within(panel).queryByRole('link', { name: '챗에서 보기' })).not.toBeInTheDocument()
+    // 질문도 패널 줄 하나로만 보인다 — 「볼 것」 상자에 질문 줄이 한 번 더 나오지 않는다(WP-2266 리뷰 4차).
+    expect(within(panel).getAllByText(/어느 쪽으로 할까요/)).toHaveLength(1)
   })
 
   // WP-2050: 고른 줄이 없으면 오른쪽에 안내를 보이고, 줄을 고르면 안내 대신 패널이 보인다.

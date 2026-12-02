@@ -1,5 +1,6 @@
 package com.workplace.issue.workflow.dto;
 
+import com.workplace.global.dto.MentionResponse;
 import com.workplace.global.dto.UserSummary;
 import java.time.Instant;
 import java.util.List;
@@ -50,6 +51,9 @@ public record IssueWorkflowView(
    * @param instructions 게시본의 지시(펼친 값)
    * @param returnTo 질문 경로 노드(human_task + returnTo)면 돌아갈 노드 키, 아니면 null — 웹이 「챗에서 답하기」로 보일지
    *     가른다(WP-2093)
+   * @param handoff 이 노드에 들어오게 한 마지막 일반 이동이 남긴 의견(없거나 댓글이 지워졌으면 null, WP-2266)
+   * @param questionMentions 지금 노드의 대기 질문 속 멘션 — 질문 노드는 handoff 가 없어 질문 줄의 <@id&gt; 를 이름으로 풀 때
+   *     쓴다(없으면 빈 목록)
    */
   public record NodeView(
       String key,
@@ -60,7 +64,29 @@ public record IssueWorkflowView(
       Instant enteredAt,
       String nodeRunStatus,
       String instructions,
-      String returnTo) {}
+      String returnTo,
+      HandoffView handoff,
+      List<MentionResponse> questionMentions) {}
+
+  /**
+   * 넘겨받은 의견 — 지금 노드로 넘긴 이동의 의견 댓글. 질문(ask) 왕복 방문은 건너뛴 마지막 일반 이동 기준이다(WP-2266).
+   *
+   * @param fromNodeKey 넘긴 노드 키
+   * @param fromNodeName 넘긴 노드 이름(모델에 없으면 null)
+   * @param by 넘긴 사람(알 수 없으면 null)
+   * @param at 넘긴 시각(그 방문이 끝난 시각)
+   * @param commentId 의견 댓글 id
+   * @param comment 의견 본문
+   * @param mentions 의견 본문의 멘션 — 본문 토큰 <@id> 를 이름으로 보이게 한다(없으면 빈 목록)
+   */
+  public record HandoffView(
+      String fromNodeKey,
+      String fromNodeName,
+      UserSummary by,
+      Instant at,
+      Long commentId,
+      String comment,
+      List<MentionResponse> mentions) {}
 
   /**
    * 고를 수 있는 결과 하나.

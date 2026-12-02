@@ -30,6 +30,26 @@ export interface WorkflowNodeView {
   instructions: string | null
   /** 질문 경로 노드(returnTo 가 있는 사람 노드)면 돌아갈 노드 키 — 이 노드는 결과 단추 대신 이슈 챗에서 답한다(WP-2093) */
   returnTo?: string | null
+  /** 넘겨받은 의견(WP-2266) — 이 노드로 넘긴 마지막 일반 이동의 의견 댓글. 없거나 댓글이 지워졌거나 옛 서버 응답이면 null·없음 */
+  handoff?: WorkflowHandoffView | null
+  /** 지금 노드의 대기 질문 속 멘션(WP-2266) — 질문 줄의 <@id> 를 이름으로 푼다. 없거나 옛 서버 응답이면 빈 목록·없음 */
+  questionMentions?: { id: number; name: string; kind: string }[]
+}
+
+/** 넘겨받은 의견 — 서버 IssueWorkflowView.HandoffView 와 같은 모양(WP-2266). */
+export interface WorkflowHandoffView {
+  fromNodeKey: string
+  /** 넘긴 노드 이름 — 모델에 없으면 null */
+  fromNodeName: string | null
+  /** 넘긴 사람 — 알 수 없으면 null */
+  by: WorkflowUser | null
+  at: string
+  /** 의견 댓글 id — 「댓글에서 보기」가 이 댓글로 간다 */
+  commentId: number
+  /** 의견 본문(마크다운) */
+  comment: string
+  /** 의견·질문 본문의 <@id> 를 이름으로 풀 멘션 — 옛 서버 응답엔 없을 수 있다 */
+  mentions?: { id: number; name: string; kind: 'HUMAN' | 'AGENT' }[]
 }
 
 export interface WorkflowOutcomeView {

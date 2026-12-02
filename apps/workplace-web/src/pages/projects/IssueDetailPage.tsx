@@ -625,6 +625,7 @@ export default function IssueDetailPage() {
                   issueId={summary.id}
                   projectKey={key}
                   meId={user.id}
+                  issueNumber={issueNumber}
                   posted={lastPosted}
                   onPostedBodyUsed={() => setLastPosted(null)}
                   onLeave={focusTitle}
