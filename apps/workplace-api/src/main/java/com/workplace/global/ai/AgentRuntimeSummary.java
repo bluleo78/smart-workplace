@@ -1,0 +1,21 @@
+package com.workplace.global.ai;
+
+/**
+ * AI 실행 설정의 요약(WP-2247) — 가용성 판정에 필요한 값만 담는다. 실행 설정 행·상태 판정 규칙은 agentruntime 모듈이 알고, 이 값은 그 결과다.
+ *
+ * @param templateName 템플릿 이름
+ * @param model 설정의 "model" 값(없으면 null)
+ * @param desired 원하는 상태 이름("RUN"/"STOP", 없으면 null)
+ * @param phase 관찰된 단계(없으면 null)
+ * @param acceptNewWork 새 작업을 받는지
+ * @param paneBlocked 지금 세대의 칸이 막혀 못 뜬 상태인지
+ * @param running 실제로 돌고 있는지 — 원하는 상태가 RUN 이고 단계가 RUNNING 이며 칸이 막히지 않음
+ */
+public record AgentRuntimeSummary(
+    String templateName,
+    String model,
+    String desired,
+    String phase,
+    boolean acceptNewWork,
+    boolean paneBlocked,
+    boolean running) {}

@@ -48,6 +48,12 @@ public class AiAgentStatusService implements AgentSlotCounter {
   static final Duration RECONNECT_GRACE = Duration.ofMinutes(3);
 
   /**
+   * 일을 맡길 때 「접속 중」으로 보는 시간(WP-2247) — 마지막 접속이 이 안이면 배정 가능한 접속 상태. 화면 「AI별」의 3분({@link
+   * #RECONNECT_GRACE})은 끊김 깜빡임을 막는 짧은 유예라 별개다 — 이쪽은 팀장 AI 가 꺼진 AI 를 고르지 않게 하는 넉넉한 기준이다.
+   */
+  public static final Duration ASSIGNABLE_ONLINE_WINDOW = Duration.ofMinutes(15);
+
+  /**
    * 끊긴 시각을 보여 주는 기간(WP-1201) — 지나면 「언제 끊겼는지 모름」이라 목록에서 시각을 아는 끊김 뒤로 간다. 없으면 오래 안 쓴 AI 가 막 끊기거나 막힌
    * AI 위에 줄곧 남는다.
    */
@@ -64,6 +70,17 @@ public class AiAgentStatusService implements AgentSlotCounter {
           AgentWorkState.WAITING,
           AgentWorkState.INPUT_REQUIRED,
           AgentWorkState.AUTH_REQUIRED);
+
+  /**
+   * 진행 중 작업 수에 세는 상태(WP-2247) — 작업 중·대기 중·답변 필요·시작 전. {@link #SLOT_STATES}(자리)와 달리 SUBMITTED 를 넣고
+   * AUTH_REQUIRED 를 뺀다: 자리는 「지금 붙들고 있는 세션」, 이쪽은 「맡아 둔 일의 양」이라서.
+   */
+  static final Set<String> ACTIVE_WORK_STATES =
+      Set.of(
+          AgentWorkState.WORKING,
+          AgentWorkState.WAITING,
+          AgentWorkState.INPUT_REQUIRED,
+          AgentWorkState.SUBMITTED);
 
   private final AiAgentRepository aiAgentRepository;
   private final IssueRepository issueRepository;
@@ -123,12 +140,25 @@ public class AiAgentStatusService implements AgentSlotCounter {
    * 것. 자리를 쥔(센) 하위가 있는 부모는 하위가 각자 세므로 뺀다. AI별 보기와 AI 본인 조회가 이 규칙 하나를 쓴다.
    */
   static List<WorkRow> slotRows(List<WorkRow> rows) {
+    return countedRows(rows, SLOT_STATES);
+  }
+
+  /**
+   * 진행 중 작업 행(WP-2247 리뷰 반려) — {@link #slotRows} 와 같은 규칙(무소식·회차 줄 대기·자리 대기·쉬는 행 빼기, 센 하위가 있는 부모
+   * 빼기)을 {@link #ACTIVE_WORK_STATES} 로 적용한다. 일 없는 AI 가 쉬는 행 때문에 바쁜 AI 로 보이거나 부모·하위가 둘로 세지지 않게.
+   */
+  static List<WorkRow> activeWorkRows(List<WorkRow> rows) {
+    return countedRows(rows, ACTIVE_WORK_STATES);
+  }
+
+  /** 주어진 상태의 행 중 실제로 일을 쥔 행만 고르고, 센 하위가 있는 부모 행을 뺀다 — 자리와 진행 중 작업 수가 같은 규칙을 쓰게 한 곳에 둔다. */
+  private static List<WorkRow> countedRows(List<WorkRow> rows, Set<String> states) {
     // 먼저 센 행을 고른 뒤, 그중 하위의 부모 id 를 모아 부모 행을 뺀다 — 무소식 하위는 자리를 쥔 게 아니므로 부모를 가리지 않는다.
     List<WorkRow> counted =
         rows.stream()
             .filter(
                 r ->
-                    SLOT_STATES.contains(r.state())
+                    states.contains(r.state())
                         && !r.stale()
                         && !isRecurrenceQueued(r)
                         && !isSlotWaitAfterBlocker(r)
@@ -215,6 +245,11 @@ public class AiAgentStatusService implements AgentSlotCounter {
    * 시각). 시각이 없으면(한 번도 안 붙음) 끊김.
    */
   static boolean isConnected(Instant lastSeen, Instant now) {
-    return lastSeen != null && Duration.between(lastSeen, now).compareTo(RECONNECT_GRACE) < 0;
+    return isConnectedWithin(lastSeen, now, RECONNECT_GRACE);
+  }
+
+  /** 마지막 연결 시각이 {@code window} 안이면 연결로 본다(시각이 없으면 끊김). 유예 시간만 다른 판정이 함께 쓴다. */
+  static boolean isConnectedWithin(Instant lastSeen, Instant now, Duration window) {
+    return lastSeen != null && Duration.between(lastSeen, now).compareTo(window) < 0;
   }
 }

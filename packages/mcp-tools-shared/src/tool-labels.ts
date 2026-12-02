@@ -100,6 +100,7 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   create_issue_from_mail: { label: '메일로 이슈 생성', icon: '📝' },
   // 구성원·연락처·그룹
   search_members: { label: '구성원 검색', icon: '👥' },
+  get_agent_availability: { label: 'AI 가용성 조회', icon: '🟢' },
   get_member: { label: '구성원 조회', icon: '👤' },
   get_member_contact: { label: '구성원 연락처 조회', icon: '👤' },
   list_contacts: { label: '연락처 목록', icon: '👤' },

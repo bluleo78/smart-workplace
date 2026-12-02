@@ -586,6 +586,10 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async getMemberContact(userId) {
       return (await http.get(`/contacts/members/${userId}`)).data;
     },
+    async getAgentAvailability(usernames) {
+      // 쉼표로 이어 한 쿼리 값으로 보낸다 — axios 가 값 안의 특수문자를 URL 인코딩한다.
+      return (await http.get('/ai-agents/availability', { params: { usernames: usernames.join(',') } })).data;
+    },
     async listContacts(params) {
       return (await http.get('/contacts', { params })).data;
     },

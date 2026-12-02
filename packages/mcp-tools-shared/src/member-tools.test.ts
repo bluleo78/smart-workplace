@@ -12,6 +12,7 @@ function mockClient(): MemberToolClient & CurrentUserClient {
     searchMembersPage: vi.fn().mockResolvedValue({ items: [], hasMore: false, page: 0 }),
     getMember: vi.fn().mockRejectedValue({ response: { status: 404 } }),
     getMemberContact: vi.fn().mockResolvedValue({}),
+    getAgentAvailability: vi.fn().mockResolvedValue({ agents: [], notFound: [] }),
     listContacts: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
     getExternalContact: vi.fn().mockResolvedValue({}),
     listChannelMembers: vi.fn().mockResolvedValue([]),
@@ -91,11 +92,31 @@ describe('get_member 의 me (WP-376)', () => {
   });
 });
 
+describe('get_agent_availability (WP-2247)', () => {
+  it('usernames 를 서버로 넘기고 응답을 그대로 문자열로 돌려준다', async () => {
+    const c = mockClient();
+    const body = { agents: [{ username: 'a', assignable: true, reason: null }], notFound: ['b'] };
+    vi.mocked(c.getAgentAvailability).mockResolvedValue(body as never);
+    const out = await tool(c, 'get_agent_availability').handler({ usernames: ['a', 'b'] });
+    expect(c.getAgentAvailability).toHaveBeenCalledWith(['a', 'b']);
+    expect(JSON.parse(resultText(out))).toEqual(body);
+  });
+
+  it('0명·51명·빈 이름은 zod 가 거절한다', async () => {
+    const c = mockClient();
+    const t = tool(c, 'get_agent_availability');
+    await expect(t.handler({ usernames: [] })).rejects.toThrow();
+    await expect(t.handler({ usernames: Array.from({ length: 51 }, (_, i) => `ai${i}`) })).rejects.toThrow();
+    await expect(t.handler({ usernames: [''] })).rejects.toThrow();
+    expect(c.getAgentAvailability).not.toHaveBeenCalled();
+  });
+});
+
 describe('buildMemberTools (#833)', () => {
-  it('정확히 5종을 반환하고 쓰기 도구는 노출하지 않는다', () => {
+  it('정확히 6종을 반환하고 쓰기 도구는 노출하지 않는다', () => {
     const names = buildMemberTools(mockClient()).map((t) => t.name);
     expect(names.sort()).toEqual(
-      ['get_external_contact', 'get_member', 'get_member_contact', 'list_contacts', 'search_members'].sort(),
+      ['get_agent_availability', 'get_external_contact', 'get_member', 'get_member_contact', 'list_contacts', 'search_members'].sort(),
     );
     expect(names.some((n) => n.startsWith('propose_'))).toBe(false);
   });

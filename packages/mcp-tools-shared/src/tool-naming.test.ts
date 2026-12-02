@@ -59,8 +59,10 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, PLUGIN_TOOL_PREFIX, SHARED_TOOL_NAME_MAX_LE
  *   50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — dh.yang 확인: 20,000 그대로).
  * 20,000 → 20,250: 2026-12-01 WP-2232 손 머지 — WP-2228(fileId)·WP-2230(assignments·renames)·WP-2232(outline·path·edits)가 같은 update_workflow·get_workflow
  *   설명·스키마를 함께 늘려 합친 측정이 20,228 이다. 각 PR 이 따로 20,000 안에 맞춘 것이 합쳐 넘은 것이라 측정 올림 50 단위로 올렸다(검토자 결정 — dh.yang 에게 알림).
+ * 20,250 → 20,350: 2026-12-02 WP-2247 get_agent_availability(member) 도구 추가 — 담당 후보 AI 의 가용성(접속·런타임·자리·진행 중 작업·assignable/reason)을 한 번에 읽는다.
+ *   설명을 한 문장으로 줄여 본 뒤 측정 20,349(약 +121). 새 도구라 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 확인 요청).
  */
-const DEFINITION_TOKEN_CAP = 20_250;
+const DEFINITION_TOKEN_CAP = 20_350;
 /**
  * 앱당 도구 수 상한. 사용자 결정(2026-10-13). 15 → 16: WP-800(2026-10-22 사용자 승인). 16 → 18: WP-887 관계 도구 2종(2026-10-24 사용자 승인).
  * 18 → 19: WP-719 add_issue_chat(2026-10-27 사용자 승인).
