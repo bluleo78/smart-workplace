@@ -19,6 +19,9 @@ public final class WorkflowRunEvents {
    * @param actorId 진입을 일으킨 사람(시작·이동·조치의 요청자 — 자동 통과도 그 요청의 사람). AI 깨우기 이벤트의 행위자로 쓴다(WP-1986)
    * @param alreadyNotifiedIds 이번 시작·이동의 담당 변경으로 이미 ASSIGNED 알림을 받은 사람(새로 넣은 담당) — 깨우기 알림을 또 보내지 않게
    *     깨우기 이벤트로 넘긴다(WP-1986)
+   * @param turnNotice 소비자가 담당 사람에게 「차례가 됐다」 알림(WP-2267)을 보내야 하는가 — 사람 노드(human_task)이고, 질문 글(의견)을
+   *     올린 질문 이동으로 들어온 게 아닐 때만 참이다. 그 질문 이동은 질문 글의 AI_QUESTION 알림이 따로 알리므로 겹치지 않게 거짓으로 싣는다. 판정을
+   *     발행처가 한 값으로 정해 소비자는 노드 종류·질문 여부를 다시 알 필요가 없다
    */
   public record WorkflowNodeEntered(
       long tenantId,
@@ -28,7 +31,8 @@ public final class WorkflowRunEvents {
       String nodeType,
       List<Long> assigneeIds,
       Long actorId,
-      Set<Long> alreadyNotifiedIds) {
+      Set<Long> alreadyNotifiedIds,
+      boolean turnNotice) {
     /** 목록을 불변으로(null 은 빈 집합). */
     public WorkflowNodeEntered {
       assigneeIds = List.copyOf(assigneeIds);

@@ -367,6 +367,14 @@ class PushContentServiceTest extends IntegrationTestBase {
             new InboxPushRequestedEvent(
                 1L, NotificationType.WORKFLOW_TURN_ESCALATE, List.of(99L), null, issueId, null));
 
+    // 진입 알림(WP-2267) — REMIND 와 같은 갈래(행위자 없는 독립 문구, 분류 ISSUE).
+    PushMessage entered =
+        content.forInbox(
+            new InboxPushRequestedEvent(
+                1L, NotificationType.WORKFLOW_TURN, List.of(99L), null, issueId, null));
+    assertThat(entered.category()).isEqualTo(PushCategory.ISSUE);
+    assertThat(entered.body()).isEqualTo("워크플로우 차례가 됐습니다");
+
     assertThat(remind.category()).isEqualTo(PushCategory.ISSUE);
     assertThat(remind.body()).isEqualTo("워크플로우 차례가 오래 기다리고 있습니다");
     assertThat(escalate.body()).isEqualTo("워크플로우 단계가 오래 멈춰 있습니다 — 관리자 확인이 필요합니다");

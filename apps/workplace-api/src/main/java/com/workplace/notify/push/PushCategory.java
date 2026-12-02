@@ -31,6 +31,7 @@ public enum PushCategory {
           AI_REVIEW_REQUESTED,
           AI_WORK_FAILED,
           WORKFLOW_VISIT_LIMIT,
+          WORKFLOW_TURN,
           WORKFLOW_TURN_REMIND,
           WORKFLOW_TURN_ESCALATE,
           WORKFLOW_UNRESPONSIVE ->

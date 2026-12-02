@@ -52,6 +52,7 @@ const TYPE_ICON: Record<NotificationResponse["type"], typeof UserPlus> = {
   OAUTH_APP_CONNECTED: Plug, // 새 앱 연결(WP-1686)
   MAIL_SEND_FAILED: MailX, // 메일 보내기 실패(WP-1786)
   WORKFLOW_VISIT_LIMIT: RotateCcw, // 워크플로우 되돌림 한도(WP-1985)
+  WORKFLOW_TURN: UserPlus, // 워크플로우 차례가 내게 옴 — 담당 지정과 같은 아이콘(WP-2267)
   WORKFLOW_TURN_REMIND: Clock, // 워크플로우 차례가 오래 기다림(WP-1987)
   WORKFLOW_TURN_ESCALATE: Clock, // 워크플로우 단계가 오래 멈춤 — 관리자 확인(WP-1987)
   WORKFLOW_UNRESPONSIVE: CircleAlert, // 담당 AI 반응 없음으로 실행이 멈춤 — 조치 필요(WP-2249)

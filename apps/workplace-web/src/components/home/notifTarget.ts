@@ -111,6 +111,18 @@ export function isMailSendFailedType(n: NotificationResponse): boolean {
   return n.type === 'MAIL_SEND_FAILED'
 }
 
+/**
+ * 워크플로우 차례 알림 판별(WP-2267) — 진입(WORKFLOW_TURN)·타이머 재촉(REMIND)·에스컬레이션(ESCALATE, WP-1987) 셋을 하나로 본다.
+ * 서버 NotificationType.isWorkflowTurn() 과 같은 묶음이라 호출처가 세 종류를 나열하지 않게 한다.
+ */
+export function isWorkflowTurnType(n: NotificationResponse): boolean {
+  return (
+    n.type === 'WORKFLOW_TURN' ||
+    n.type === 'WORKFLOW_TURN_REMIND' ||
+    n.type === 'WORKFLOW_TURN_ESCALATE'
+  )
+}
+
 /** 메일 보내기 실패 알림의 행 제목 — 메일 제목. 비었으면 서버와 같은 「(제목 없음)」(WP-1786). */
 export function mailSendFailedLabel(n: NotificationResponse): string {
   return n.message || '(제목 없음)'
@@ -122,7 +134,7 @@ export function mailSendFailedLabel(n: NotificationResponse): string {
  * 이슈 챗 알림(AI_QUESTION/ISSUE_CHAT_MENTION)은 이슈 상세 + 챗 드로워(`?chat=1`)로 — 상태 알림(권한 필요·차단됨)인 AI_QUESTION 도 같다.
  * AI 작업 검토 요청·실패(AI_REVIEW_REQUESTED/AI_WORK_FAILED, WP-913)는 결과를 볼 이슈 상세 그대로(챗 드로워 없음).
  * 워크플로우 되돌림 한도(WORKFLOW_VISIT_LIMIT, WP-1985)도 실행을 확인할 이슈 상세 그대로(아래 이슈 분기).
- * 워크플로우 차례 타이머(WORKFLOW_TURN_REMIND/ESCALATE, WP-1987)도 같다.
+ * 워크플로우 차례 알림(WORKFLOW_TURN[WP-2267]·REMIND/ESCALATE[WP-1987])도 같다.
  * 식별 정보가 없으면 인박스 대용(내 작업)으로 폴백(데드 클릭 방지).
  *
  * 캘린더 알림은 메일 알림(`/mail/:accountId?messageId=N`)과 동일 수준으로 해당 일정까지

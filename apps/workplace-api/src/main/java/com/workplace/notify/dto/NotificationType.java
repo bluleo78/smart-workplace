@@ -47,6 +47,9 @@ public enum NotificationType {
   // 프로젝트 관리자(활성 사람 OWNER)에게 알린다. 설정 줄은 REMIND 는 ISSUE_ASSIGNED, ESCALATE 는
   // ISSUE_AI_FAILED(WORKFLOW_VISIT_LIMIT 와 같은 「단계가 막혀 관리자가 안다」), 푸시 분류는 ISSUE. 노드·실행 상태는 바꾸지 않는다
   WORKFLOW_TURN_REMIND,
+  // 워크플로우 실행이 사람 노드(human_task)에 들어와 그 노드 담당 사람의 차례가 됨(WP-2267) — 행위자 없는 시스템 알림(REMIND 와 같은 성격).
+  // 설정 줄은 ISSUE_ASSIGNED, 푸시 분류는 ISSUE. 이번 담당 변경으로 이미 ASSIGNED 를 받은 사람·행위자·AI·질문 대기 노드는 받지 않는다
+  WORKFLOW_TURN,
   WORKFLOW_TURN_ESCALATE,
   // 워크플로우 담당 AI 반응 없음으로 실행이 멈춤(WP-2249, 감시) — 행위자 없는 시스템 알림. 이슈 담당 중 사람과 프로젝트 관리자(활성 사람 OWNER)가
   // 받는다. 설정 줄은 ISSUE_AI_FAILED(「AI 에게 넘긴 일이 막혔다」), 푸시 분류는 ISSUE. 푸시·인박스 문구 「조치 필요 — 담당 AI 반응 없음」
@@ -58,9 +61,9 @@ public enum NotificationType {
   // 계정 알림이라 알림 설정과 무관하게 늘 보낸다(설정 줄 없음). 행위자는 없다(null)
   PERSONAL_ASSISTANT_LOGIN_EXPIRED;
 
-  /** 워크플로우 차례 타이머 알림(WP-1987)인지 — 행위자 없는 시스템 알림이라 푸시 문구·생성 가드가 따로 다룬다. */
+  /** 워크플로우 차례 알림(진입 WP-2267·타이머 WP-1987)인지 — 행위자 없는 시스템 알림이라 푸시 문구·생성 가드가 따로 다룬다. */
   public boolean isWorkflowTurn() {
-    return this == WORKFLOW_TURN_REMIND || this == WORKFLOW_TURN_ESCALATE;
+    return this == WORKFLOW_TURN || this == WORKFLOW_TURN_REMIND || this == WORKFLOW_TURN_ESCALATE;
   }
 
   /** 행위자 없는 워크플로우 시스템 알림(차례 타이머 WP-1987 + 반응 없음 멈춤 WP-2249)인지 — 푸시 문구에 「시스템」 같은 이름 접두를 붙이지 않는다. */
