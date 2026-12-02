@@ -124,6 +124,7 @@ import { MailDraftsPage } from './MailDraftsPage'
 import { mailListEmptyCopy } from './mailEmptyCopy'
 import { MAIL_DETAIL_PARAM } from './mailHistory'
 import { MailListActions, MailSyncControls } from './MailInboxFilterControls'
+import { MailListFrame } from './MailListFrame'
 import { MailMobileDetail, MailMobileDetailBar, MailMobileSummaryButton } from './MailMobileDetail'
 import { MailScheduledPage } from './MailScheduledPage'
 import { MailToIssueDialog } from './MailToIssueDialog'
@@ -327,7 +328,7 @@ function MessageRow({
             className="absolute inset-y-0 left-0 w-[3px] bg-primary"
           />
         )}
-        <span className="flex items-center gap-2">
+        <span className="flex min-w-0 items-center gap-2">
           {/* WP-1741 별표 — 열기 버튼 앞(형제). 안쪽에 넣으면 버튼 중첩이 된다(WP-1550). */}
           <MailRowStar id={m.id} flagged={m.flagged} onToggle={onToggleFlag} />
           {/* WP-1325: 이름과 「외부」 태그를 한 묶음으로 — 태그가 이름 바로 뒤에 붙고, 긴 이름만 줄여 태그는 늘 보인다.
@@ -2177,11 +2178,9 @@ function MailInbox() {
       {/* 본문 — 목록·상세 마스터-디테일이라 스크롤·여백은 각 칸이 소유(padded=false), 행은 px-4 페이지 여백. */}
       <Page.Body padded={false}>
         {/* 목록 (마스터) — 좁은 화면 + 선택 시 숨김 */}
-        <div
-          className={cn(
-            'flex min-w-0 flex-1 flex-col border-r lg:max-w-md',
-            selectedId != null && 'hidden lg:flex',
-          )}
+        {/* 데스크톱은 목록 칸 오른쪽 경계를 끌어 폭을 바꾼다(WP-2268) — 폭·최대 폭은 MailListFrame 이 소유 */}
+        <MailListFrame
+          className={cn(selectedId != null && 'hidden lg:flex')}
           data-testid="mail-list"
         >
           {/* 스크린리더 헤딩 탐색용 숨은 구역 헤딩(WP-1889) — 목록 칸을 헤딩으로 건너뛸 수 있게 한다 */}
@@ -2191,6 +2190,7 @@ function MailInbox() {
               보일 것이 없는 슬롯은 undefined 로 넘긴다(FilterLine 슬롯 계약). 줄 폭이 좁으면(목록 칸 448px) 키워드 줄 + 컨트롤 줄로 쌓인다. */}
           {showListChrome && (
             <FilterLine
+              wrap
               data-testid="mail-filter-line"
               className="border-b px-4 py-2"
               keyword={
@@ -2385,7 +2385,7 @@ function MailInbox() {
               )}
             </>
           )}
-        </div>
+        </MailListFrame>
 
         {/* WP-187 모바일 길게 누르기 작업 시트 — 터치 셸에서만 렌더(데스크톱은 hover 토글) */}
         {touchShell && (

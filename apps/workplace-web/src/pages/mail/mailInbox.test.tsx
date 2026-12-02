@@ -829,3 +829,11 @@ test('기밀 메일 상세(데스크톱)는 제목 옆 배지와 「[기밀]」 
   expect(within(panel).getByTestId('mail-confidential-badge')).toBeInTheDocument()
   expect(within(panel).getByRole('heading', { level: 2, name: /단가 협상안/ })).not.toHaveTextContent('[기밀]')
 })
+
+test('받은편지함 목록 칸 경계에 「메일 목록 폭 조절」 손잡이가 하나 있고 필터 줄은 줄바꿈한다(WP-2268)', async () => {
+  renderMail('/mail/1', { messages: twoRows() })
+  await screen.findByTestId('mail-search')
+  const list = screen.getByTestId('mail-list')
+  expect(within(list).getAllByRole('separator', { name: '메일 목록 폭 조절' })).toHaveLength(1)
+  expect(screen.getByTestId('filter-line-rest').querySelector('.flex-wrap')).not.toBeNull()
+})

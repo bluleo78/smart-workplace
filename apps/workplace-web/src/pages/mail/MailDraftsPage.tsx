@@ -6,6 +6,7 @@ import { MailComposePaneSlot } from '../../components/mail/MailComposePaneSlot'
 import { useMailAccounts } from '../../hooks/queries/useMailAccounts'
 import { useMailDraftCount } from '../../hooks/queries/useMailDrafts'
 import { MailDraftsDetailEmpty, MailDraftsList } from './MailDraftsList'
+import { MailListFrame } from './MailListFrame'
 import { useMailScreenContext } from './useMailScreenContext'
 
 /** 임시보관함 — 헤더(제목만, 검색 없음) + 임시저장 목록 + 오른쪽 안내(데스크톱). */
@@ -31,9 +32,9 @@ export function MailDraftsPage({ accountId }: { accountId: number }) {
       {/* 임시보관함은 검색하지 않는다(임시저장 목록 API 에 검색어가 없다) — 검색 입력·모바일 🔍 를 두지 않는다. */}
       <Page.Header title="임시보관함" />
       <Page.Body padded={false}>
-        <div className="flex min-w-0 flex-1 flex-col border-r lg:max-w-md" data-testid="mail-list">
+        <MailListFrame data-testid="mail-list">
           <MailDraftsList accountId={accountId} />
-        </div>
+        </MailListFrame>
         {/* 행이 작성창을 열므로 상세 대신 안내만 둔다(좁은 화면에서는 숨김).
             안내를 읽기 자리 슬롯으로 감싸 작성창을 「읽기 창으로」 옮길 수 있게 한다(WP-2229). */}
         <div className="hidden min-w-0 flex-1 lg:block" data-testid="mail-detail-pane">

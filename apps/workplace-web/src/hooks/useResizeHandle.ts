@@ -37,6 +37,10 @@ interface ResizeHandleOptions {
   onPreview: (width: number) => void
   /** 확정 폭(손을 뗌·키보드·두 번 누르기·끄는 도중 끝남) — 저장한다. */
   onCommit: (width: number) => void
+  /** 두 번 누름 전용 — 있으면 onCommit(defaultWidth) 대신 부른다(「기본으로 되돌림」을 폭 값 비교 없이 구분해야 하는 호출처용). */
+  onReset?: () => void
+  /** 끌기가 확정 없이 끝났을 때(움직였지만 시작 폭으로 돌아옴 — 움직임이 없으면 부르지 않는다) — onPreview 로 바꿔 둔 상태를 되돌리는 데 쓴다. */
+  onCancel?: () => void
   /** 스크린리더용 손잡이 이름. */
   label: string
 }
@@ -54,6 +58,8 @@ export function useResizeHandle({
   defaultWidth,
   onPreview,
   onCommit,
+  onReset,
+  onCancel,
   label,
 }: ResizeHandleOptions) {
   // 진행 중인 끌기를 끝내는 함수 — 손잡이가 든 컴포넌트가 언마운트될 때도 부른다.
@@ -109,6 +115,7 @@ export function useResizeHandle({
       window.removeEventListener('pointercancel', finish)
       document.removeEventListener('lostpointercapture', finish)
       if (moved && last !== startWidth) onCommit(last)
+      else if (moved) onCancel?.()
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', finish)
@@ -145,6 +152,6 @@ export function useResizeHandle({
     title: '끌어서 폭 조절 · 두 번 눌러 원래 폭으로',
     onPointerDown,
     onKeyDown,
-    onDoubleClick: () => onCommit(defaultWidth),
+    onDoubleClick: () => (onReset ? onReset() : onCommit(defaultWidth)),
   } as const
 }

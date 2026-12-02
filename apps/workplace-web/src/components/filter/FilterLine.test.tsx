@@ -156,4 +156,20 @@ describe('FilterLine', () => {
       expect(screen.queryByTestId('filter-line-chips-fade')).toBeNull();
     });
   });
+  describe('wrap (WP-2268)', () => {
+    it('기본이면 둘째 줄이 가로 스크롤(overflow-x-auto)이고 flex-wrap 이 없다', () => {
+      render(<FilterLine keyword={<input />} chips={<button>chip</button>} end={<button>end</button>} />);
+      const scroller = screen.getByTestId('filter-line-rest').querySelector('.overflow-x-auto') as HTMLElement;
+      expect(scroller).not.toBeNull();
+      expect(scroller).not.toHaveClass('flex-wrap');
+    });
+
+    it('wrap 이면 둘째 줄이 flex-wrap 이고 overflow-x-auto 가 없으며 end 는 ml-auto 를 유지한다', () => {
+      render(<FilterLine wrap keyword={<input />} chips={<button>chip</button>} end={<button>end</button>} />);
+      const rest = screen.getByTestId('filter-line-rest');
+      expect(rest.querySelector('.overflow-x-auto')).toBeNull();
+      expect(rest.querySelector('.flex-wrap')).not.toBeNull();
+      expect(screen.getByText('end').parentElement).toHaveClass('ml-auto', 'flex-wrap', '@2xl:shrink-0', '@2xl:flex-nowrap');
+    });
+  });
 });
