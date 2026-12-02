@@ -5,6 +5,7 @@ import com.workplace.global.util.PersonNames;
 import com.workplace.issue.dto.CreateCommentRequest;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.outbound.IssueChangeNotifier;
+import com.workplace.issue.outbound.WorkflowRunChangeNotifier;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowAssigneesChanged;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeEntered;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowRunEnded;
@@ -104,6 +105,7 @@ class WorkflowRunWriter {
   private final IssueAssigneeService assigneeService;
   private final IssueCommentService commentService;
   private final IssueChangeNotifier changeNotifier;
+  private final WorkflowRunChangeNotifier runChangeNotifier;
   private final ApplicationEventPublisher publisher;
   private final ObjectMapper objectMapper;
 
@@ -564,6 +566,12 @@ class WorkflowRunWriter {
   /** 실행 이벤트 한 줄. */
   void event(long runId, String type, Map<String, Object> payload, Long actorId, Instant at) {
     runRepository.insertEvent(runId, type, json(payload), actorId, at);
+    // WP-2289: 실행 화면 실시간 갱신 — 시작은 created, 나머지는 updated. 같은 트랜잭션 여러 줄은 실행당 1건으로 합쳐진다.
+    if (RUN_STARTED.equals(type)) {
+      runChangeNotifier.created(runId);
+    } else {
+      runChangeNotifier.changed(runId);
+    }
   }
 
   private void event(Entry e, String type, Map<String, Object> payload, Long actorId) {

@@ -22,6 +22,24 @@ describe('issue 변경 → 키 링크 상태 캐시(WP-2102)', () => {
 });
 
 describe('invalidationTargets', () => {
+  it('workflow-run → 정의·이슈 id 가 있으면 그 실행 상세·목록·건수·노드 방문·내 차례·이슈 카드·AI 작업을 무효화한다(WP-2289)', () => {
+    const keys = invalidationTargets({ resource: 'workflow-run', op: 'updated', ids: [7], workflowId: 3, issueId: 11, projectKey: 'WP' }).map((t) => t.queryKey);
+    expect(keys).toEqual([
+      ['workflow-runs', 'list', 3],
+      ['workflow-runs', 'counts', 3],
+      ['workflow-runs', 'node-visits', 3],
+      ['workflow-runs', 'detail', 7],
+      ['me', 'workflow-turns'],
+      ['issue-workflow', 11],
+      ['ai-tasks'],
+    ]);
+  });
+
+  it('workflow-run → workflowId·issueId 가 없으면 접두사로 넓게 무효화한다', () => {
+    const keys = invalidationTargets({ resource: 'workflow-run', op: 'updated', ids: [7] }).map((t) => t.queryKey);
+    expect(keys).toEqual([['workflow-runs'], ['workflow-runs', 'detail', 7], ['me', 'workflow-turns'], ['issue-workflow'], ['ai-tasks']]);
+  });
+
   it('issue → 이슈 id 가 있으면 워크플로우 캐시는 그 이슈 것만, 없으면 접두사', () => {
     const base = { resource: 'issue', op: 'updated', projectKey: 'EX', issueNumber: 21 } as const;
     const withId = invalidationTargets({ ...base, ids: [39] }).map((t) => t.queryKey);

@@ -1,6 +1,7 @@
 package com.workplace.issue.workflow.service;
 
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.issue.outbound.WorkflowRunChangeNotifier;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowTurnEscalate;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowTurnRemind;
 import com.workplace.issue.workflow.domain.NodeTypes;
@@ -53,6 +54,7 @@ public class WorkflowTimerService {
   private final WorkflowModelLoader modelLoader;
   private final ApplicationEventPublisher publisher;
   private final ObjectMapper objectMapper;
+  private final WorkflowRunChangeNotifier runChangeNotifier;
 
   /**
    * 방문(과 후보 조회)마다 쓰는 짧은 트랜잭션 템플릿 — NESTED: 바깥 트랜잭션이 없으면(스케줄러) 새 트랜잭션을 열어 끝에 커밋하고, 바깥 트랜잭션이 있으면(시험
@@ -69,11 +71,13 @@ public class WorkflowTimerService {
       WorkflowModelLoader modelLoader,
       ApplicationEventPublisher publisher,
       ObjectMapper objectMapper,
+      WorkflowRunChangeNotifier runChangeNotifier,
       PlatformTransactionManager txManager) {
     this.runRepository = runRepository;
     this.modelLoader = modelLoader;
     this.publisher = publisher;
     this.objectMapper = objectMapper;
+    this.runChangeNotifier = runChangeNotifier;
     this.visitTx = new TransactionTemplate(txManager);
     this.visitTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
   }
@@ -188,5 +192,6 @@ public class WorkflowTimerService {
     String payload =
         objectMapper.writeValueAsString(Map.of("nodeRunId", visit.id(), "node", visit.nodeKey()));
     runRepository.insertEvent(run.id(), type, payload, null, now);
+    runChangeNotifier.changed(run.id()); // WP-2289: 실행 화면 실시간 갱신
   }
 }
