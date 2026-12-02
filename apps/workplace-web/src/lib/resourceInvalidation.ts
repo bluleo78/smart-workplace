@@ -264,6 +264,9 @@ const RULES: Record<string, Rule> = {
           // 부서 멤버(WP-1052) — 다른 소유자가 부서를 넣고 빼거나 부서 구성원이 바뀌면 열린 멤버 창의 부서 행·인원 수도 다시 받는다.
           { queryKey: wikiKeys.memberGroups(p.spaceId) },
           { queryKey: wikiKeys.tree(p.spaceId) },
+          // 이름 바꾸기(WP-2271) — 즐겨찾기·최근 목록 행에 실린 스페이스 이름도 새로 받는다(둘 다 작은 내 목록이라 멤버 변경 때 함께 받아도 싸다).
+          { queryKey: wikiKeys.starred() },
+          { queryKey: wikiKeys.recent() },
         ]
       : []),
   ],

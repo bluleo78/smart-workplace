@@ -101,6 +101,17 @@ class WikiResourceChangedIntegrationTest extends ExternalClientMockedTestBase {
   }
 
   @Test
+  @DisplayName("팀 스페이스 이름 바꾸기는 멤버 전원에게 wiki-space updated(WP-2271)")
+  void wikiRenameSpace_reachesMembers() {
+    spaceService.addMember(owner, spaceId, member, "EDITOR");
+    clearInvocations(registry);
+    spaceService.renameTeamSpace(spaceId, owner, "rc-바뀐-" + UUID.randomUUID());
+    var c = capture("wiki-space", "updated");
+    assertThat(c.recipients()).contains(owner, member);
+    assertThat(c.payload().get("spaceId")).isEqualTo(spaceId);
+  }
+
+  @Test
   @DisplayName("첨부 업로드는 스페이스 멤버 전원에게, spaceId·pageId 포함")
   void wikiAttachmentUpload_reachesSpaceMembers() {
     spaceService.addMember(owner, spaceId, member, "EDITOR");

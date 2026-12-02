@@ -10,6 +10,7 @@ import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiLastOwnerException;
 import com.workplace.wiki.exception.WikiSpaceNameDuplicatedException;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
+import com.workplace.wiki.exception.WikiSpaceRenameNotAllowedException;
 import com.workplace.wiki.outbound.WikiChangeNotifier;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageAccessRevokedEvent;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiSpaceMembershipChangedEvent;
@@ -44,6 +45,8 @@ public class WikiSpaceService {
   private final WikiShareLifecycle shareLifecycle;
   // WP-1480: 사람의 멤버 편집·삭제 가드(TEAM·프로젝트 공간 아님) — 부서 멤버 서비스와 공용.
   private final WikiTeamSpaceGuard teamSpaceGuard;
+  // WP-2271: 팀 스페이스 이름 변경 감사.
+  private final WikiSpaceAudit audit;
 
   /** 개인 공간 보장(없으면 생성). 멱등. */
   @Transactional
@@ -82,6 +85,56 @@ public class WikiSpaceService {
     long id = spaces.insert("TEAM", name, callerId);
     members.add(id, callerId, "OWNER");
     return spaces.findForUser(id, callerId).orElseThrow(() -> new WikiSpaceNotFoundException(id));
+  }
+
+  /**
+   * 팀 스페이스 이름 바꾸기(WP-2271). OWNER 전용이고 개인 스페이스·프로젝트 노트 공간은 400 으로 거절한다(프로젝트 공간 이름은 프로젝트 이름을 따라간다).
+   * 이름 규칙은 만들기와 같다 — 다듬고 NFC, 내가 볼 수 있는 다른 팀 스페이스와 겹치면 409. 다듬은 이름이 지금 이름과 같으면 쓰기·감사·알림 없이 그대로
+   * 돌려준다(멱등). 페이지·멤버·공유 링크는 스페이스 id 에 묶여 있어 그대로다.
+   *
+   * @return 바뀐 스페이스(조회 {@link #getSpace} 와 같은 응답)
+   */
+  @Transactional
+  public WikiSpaceResponse renameTeamSpace(long spaceId, long callerId, String rawName) {
+    // 만들기와 같은 테넌트 확인(WP-804) — 워크스페이스 없는 세션은 한국어 403.
+    if (TenantContext.get() == null) {
+      throw new WikiForbiddenException("워크스페이스를 고른 뒤에 노트 공간 이름을 바꿀 수 있습니다");
+    }
+    // 소유자 판정은 직접 멤버 행을 잠가 읽는다(FOR SHARE) — 판정과 이름 쓰기 사이에 같은 사람이 강등·제거되면 그 커밋을 기다린 뒤 다시 판정해,
+    // 막 강등된 사람이 이름을 바꾸는 틈을 막는다.
+    perms.requireRoleLocked(spaceId, callerId, "OWNER");
+    // 공간 행을 FOR UPDATE 로 잠근다(삭제·프로젝트 연결과 같은 잠금) — 종류 판정과 이름 쓰기 사이에 공간이 지워지거나 프로젝트에 이어지는 틈을 막고,
+    // 같은 공간의 동시 이름 바꾸기도 차례를 세운다.
+    spaces.lockForDelete(spaceId);
+    var typeAndLink =
+        spaces
+            .findTypeAndLinkForShare(spaceId)
+            .orElseThrow(() -> new WikiSpaceNotFoundException(spaceId));
+    if (!"TEAM".equals(typeAndLink.type())) {
+      throw WikiSpaceRenameNotAllowedException.personal();
+    }
+    if (typeAndLink.linkedProjectId() != null) {
+      throw WikiSpaceRenameNotAllowedException.projectSpace();
+    }
+    // 만들기와 같은 정규화(WP-562) — 앞뒤 공백 다듬기 + NFC.
+    String name = UnicodeNames.toNfc(rawName.strip());
+    String oldName =
+        spaces.findName(spaceId).orElseThrow(() -> new WikiSpaceNotFoundException(spaceId));
+    // 지금 이름과 정확히 같으면 바꿀 것이 없다 — 감사·실시간 알림이 헛되이 남지 않게 그대로 돌려준다.
+    if (!name.equals(oldName)) {
+      // 같은 이름의 동시 생성·이름 바꾸기와 차례를 세운 뒤 중복을 본다(WP-772). 자기 자신은 빼고 본다 — 대소문자만 바꾸는 것은 허용.
+      spaces.lockTeamSpaceName(name);
+      if (spaces.existsVisibleTeamSpaceName(name, callerId, spaceId)) {
+        throw new WikiSpaceNameDuplicatedException(name);
+      }
+      spaces.rename(spaceId, name);
+      audit.renamed(spaceId, callerId, oldName, name);
+      // 멤버 화면의 스페이스 목록·제목을 새로 고치게 한다 — 트랜잭션 안에서 불러 커밋 뒤 배달된다.
+      notifier.spaceChanged(spaceId, callerId, List.of());
+    }
+    return spaces
+        .findForUser(spaceId, callerId)
+        .orElseThrow(() -> new WikiSpaceNotFoundException(spaceId));
   }
 
   /** 내 공간 목록(개인 자동생성 보장 + 멤버 팀). */

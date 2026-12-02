@@ -358,6 +358,185 @@ test('프로젝트 노트 공간은 OWNER 여도 ⋯ 메뉴에 삭제가 없다(
   expect(screen.queryByTestId('wiki-space-delete')).not.toBeInTheDocument()
 })
 
+// ── 스페이스 이름 바꾸기(wiki-space-rename, WP-2271) ─────────────────────────────
+
+/** 팀 스페이스(2)를 연 사이드바 — PATCH 응답 상태를 정하고, 성공하면 목록의 이름이 바뀐다. hold 가 있으면 그 약속이 풀릴 때까지 응답을 붙든다. */
+function openRename(team: WikiSpace = TEAM, patchStatus = 200, hold?: Promise<void>) {
+  let spaces: WikiSpace[] = [PERSONAL, team]
+  const patches: unknown[] = []
+  const view = open({
+    path: '/wiki/spaces/2',
+    spaces: () => spaces,
+    tree: (id) => (id === 2 ? TEAM_TREE : []),
+    handlers: [
+      http.patch('/api/v1/wiki/spaces/2', async ({ request }) => {
+        const body = (await request.json()) as { name: string }
+        patches.push(body)
+        if (hold) await hold
+        if (patchStatus !== 200)
+          return HttpResponse.json({ status: patchStatus, message: '이미 존재하는 스페이스 이름입니다' }, { status: patchStatus })
+        const renamed = { ...team, name: body.name }
+        spaces = [PERSONAL, renamed]
+        return HttpResponse.json(renamed)
+      }),
+    ],
+  })
+  return { ...view, patches }
+}
+
+/** ⋯ 메뉴를 열어 「이름 바꾸기」로 창을 띄운다. */
+async function openRenameDialog(user: ReturnType<typeof renderScreen>['user']) {
+  await screen.findByText('회의록')
+  await user.click(screen.getByTestId('wiki-space-menu'))
+  await user.click(await screen.findByTestId('wiki-space-rename'))
+  return screen.findByTestId('wiki-rename-space-dialog')
+}
+
+test('소유자 팀 스페이스 메뉴 맨 위에 이름 바꾸기', async () => {
+  const { user } = openRename()
+  await screen.findByText('회의록')
+  await user.click(screen.getByTestId('wiki-space-menu'))
+  const items = await screen.findAllByRole('menuitem')
+  expect(items[0]).toHaveTextContent('이름 바꾸기')
+  expect(items[0]).toHaveAttribute('data-testid', 'wiki-space-rename')
+  expect(screen.queryByTestId('wiki-space-rename-disabled')).not.toBeInTheDocument()
+})
+
+test('편집자·보기·개인 스페이스에는 없다', async () => {
+  for (const role of ['EDITOR', 'VIEWER'] as const) {
+    const { user, unmount } = openRename({ ...TEAM, role })
+    await screen.findByText('회의록')
+    await user.click(screen.getByTestId('wiki-space-menu'))
+    expect(await screen.findByTestId('wiki-space-members')).toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-space-rename')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-space-rename-disabled')).not.toBeInTheDocument()
+    unmount()
+  }
+  const { user } = open()
+  await user.click(await screen.findByTestId('wiki-space-menu'))
+  expect(await screen.findByTestId('wiki-space-shared-pages')).toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-space-rename')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-space-rename-disabled')).not.toBeInTheDocument()
+})
+
+test('프로젝트 노트 공간 소유자에게 비활성 항목', async () => {
+  const { user, unmount } = openRename({ ...TEAM, projectKey: 'WP' })
+  await screen.findByText('회의록')
+  await user.click(screen.getByTestId('wiki-space-menu'))
+  const disabled = await screen.findByTestId('wiki-space-rename-disabled')
+  expect(disabled).toHaveAttribute('aria-disabled', 'true')
+  expect(disabled).toHaveTextContent('이름 바꾸기')
+  // 왜 못 바꾸는지를 보조기기에도 잇는다 — 항목 이름에는 섞이지 않는다.
+  expect(disabled).toHaveAccessibleDescription('프로젝트 이름을 따라갑니다 — 프로젝트 설정에서 바꾸세요')
+  expect(disabled).toHaveAccessibleName('이름 바꾸기')
+  expect((await screen.findAllByRole('menuitem'))[0]).toBe(disabled)
+  expect(screen.queryByTestId('wiki-space-rename')).not.toBeInTheDocument()
+  // 키보드 사용자도 이 항목에 닿아 이유를 들을 수 있다 — 화살표 이동이 건너뛰지 않는다.
+  await user.keyboard('{ArrowDown}')
+  expect(disabled).toHaveFocus()
+  // 골라도 아무 일도 없다 — 이름 창이 열리지 않는다.
+  await user.click(disabled)
+  expect(screen.queryByTestId('wiki-rename-space-dialog')).not.toBeInTheDocument()
+  unmount()
+
+  // 편집자에게는 프로젝트 공간이어도 보이지 않는다.
+  const editor = openRename({ ...TEAM, role: 'EDITOR', projectKey: 'WP' })
+  await screen.findByText('회의록')
+  await editor.user.click(screen.getByTestId('wiki-space-menu'))
+  expect(await screen.findByTestId('wiki-space-members')).toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-space-rename-disabled')).not.toBeInTheDocument()
+})
+
+test('새 이름 저장 → PATCH payload {name:"새 이름"} 후 창 닫힘', async () => {
+  const { user, patches } = openRename()
+  const dialog = await openRenameDialog(user)
+  expect(dialog).toHaveTextContent('스페이스 이름 바꾸기')
+  expect(dialog).toHaveTextContent('페이지·멤버·공유 링크는 그대로 유지돼요')
+  const input = within(dialog).getByTestId('wiki-rename-space-name') as HTMLInputElement
+  expect(input).toHaveValue('제품기획팀')
+  setInputValue(input, '  새 이름 ')
+  await user.click(within(dialog).getByTestId('wiki-rename-space-submit'))
+  expect(await screen.findByText('스페이스 이름을 바꿨습니다')).toBeInTheDocument()
+  expect(patches).toEqual([{ name: '새 이름' }])
+  await waitFor(() => expect(screen.queryByTestId('wiki-rename-space-dialog')).not.toBeInTheDocument())
+})
+
+test('같은 이름 미전송', async () => {
+  const { user, patches } = openRename()
+  const dialog = await openRenameDialog(user)
+  setInputValue(within(dialog).getByTestId('wiki-rename-space-name'), '  제품기획팀 ')
+  await user.click(within(dialog).getByTestId('wiki-rename-space-submit'))
+  await waitFor(() => expect(screen.queryByTestId('wiki-rename-space-dialog')).not.toBeInTheDocument())
+  expect(patches).toEqual([])
+})
+
+test('취소하면 요청 없이 창이 닫힌다', async () => {
+  const { user, patches } = openRename()
+  const dialog = await openRenameDialog(user)
+  setInputValue(within(dialog).getByTestId('wiki-rename-space-name'), '다른 이름')
+  await user.click(within(dialog).getByTestId('wiki-rename-space-cancel'))
+  await waitFor(() => expect(screen.queryByTestId('wiki-rename-space-dialog')).not.toBeInTheDocument())
+  expect(patches).toEqual([])
+})
+
+test('빈 이름 → 문구, 요청 없음, 창 유지', async () => {
+  const { user, patches } = openRename()
+  const dialog = await openRenameDialog(user)
+  setInputValue(within(dialog).getByTestId('wiki-rename-space-name'), '   ')
+  await user.click(within(dialog).getByTestId('wiki-rename-space-submit'))
+  expect(await within(dialog).findByTestId('wiki-rename-space-error')).toHaveTextContent('스페이스 이름을 입력해 주세요')
+  expect(screen.getByTestId('wiki-rename-space-dialog')).toBeInTheDocument()
+  expect(patches).toEqual([])
+})
+
+test('256자 → 길이 문구, 요청 없음', async () => {
+  const { user, patches } = openRename()
+  const dialog = await openRenameDialog(user)
+  const input = within(dialog).getByTestId('wiki-rename-space-name')
+  setInputValue(input, '가'.repeat(256))
+  // 입력칸이 잘라 내지 않는다(maxLength 없음) — 붙여넣은 이름이 모르게 바뀌지 않게.
+  expect(input).toHaveValue('가'.repeat(256))
+  await user.click(within(dialog).getByTestId('wiki-rename-space-submit'))
+  expect(await within(dialog).findByTestId('wiki-rename-space-error')).toHaveTextContent(
+    '스페이스 이름은 255자 이하로 입력해 주세요',
+  )
+  expect(patches).toEqual([])
+})
+
+test('409 → 「이미 같은 이름의 스페이스가 있습니다」, 입력 유지', async () => {
+  const { user, patches } = openRename(TEAM, 409)
+  const dialog = await openRenameDialog(user)
+  const input = within(dialog).getByTestId('wiki-rename-space-name')
+  setInputValue(input, '디자인팀')
+  await user.click(within(dialog).getByTestId('wiki-rename-space-submit'))
+  expect(await within(dialog).findByTestId('wiki-rename-space-error')).toHaveTextContent(
+    '이미 같은 이름의 스페이스가 있습니다',
+  )
+  expect(patches).toEqual([{ name: '디자인팀' }])
+  expect(screen.getByTestId('wiki-rename-space-dialog')).toBeInTheDocument()
+  expect(input).toHaveValue('디자인팀')
+})
+
+test('저장 중 중복 제출 없음', async () => {
+  let release!: () => void
+  const hold = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const { user, patches } = openRename(TEAM, 200, hold)
+  const dialog = await openRenameDialog(user)
+  setInputValue(within(dialog).getByTestId('wiki-rename-space-name'), '새 이름')
+  // React 가 저장 중 표시를 반영하기 전에 두 번 — 원시 이벤트를 같은 틱에 연달아 보낸다(만들기 「같은 틱 두 번 클릭」과 같은 방식).
+  const submit = within(dialog).getByTestId('wiki-rename-space-submit')
+  act(() => {
+    submit.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    submit.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+  await waitFor(() => expect(patches).toHaveLength(1))
+  release()
+  expect(await screen.findByText('스페이스 이름을 바꿨습니다')).toBeInTheDocument()
+  expect(patches).toHaveLength(1)
+})
+
 // ── 스페이스 멤버(wiki-members) ─────────────────────────────────────────────
 
 const teamSpace = (over: Partial<WikiSpace> = {}) => wikiSpace({ id: 1, type: 'TEAM', name: '팀 위키', role: 'OWNER', ...over })

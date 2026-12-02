@@ -8,6 +8,7 @@ import com.workplace.wiki.dto.ChangeRoleRequest;
 import com.workplace.wiki.dto.CreateHtmlPageRequest;
 import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.CreateSpaceRequest;
+import com.workplace.wiki.dto.RenameSpaceRequest;
 import com.workplace.wiki.dto.WikiMemberGroupResponse;
 import com.workplace.wiki.dto.WikiMemberResponse;
 import com.workplace.wiki.dto.WikiPageDetail;
@@ -70,6 +71,15 @@ public class WikiSpaceController {
       @AuthenticationPrincipal Long callerId, @PathVariable("id") long spaceId) {
     spaceService.deleteTeamSpace(callerId, spaceId);
     return ResponseEntity.noContent().build();
+  }
+
+  /** 팀 스페이스 이름 바꾸기(WP-2271) — OWNER 전용, 개인·프로젝트 노트 공간은 400. 응답은 조회와 같은 스페이스. */
+  @PatchMapping("/spaces/{id}")
+  public ResponseEntity<WikiSpaceResponse> rename(
+      @AuthenticationPrincipal Long callerId,
+      @PathVariable("id") long spaceId,
+      @Valid @RequestBody RenameSpaceRequest req) {
+    return ResponseEntity.ok(spaceService.renameTeamSpace(spaceId, callerId, req.name()));
   }
 
   @GetMapping("/spaces/{id}/members")
