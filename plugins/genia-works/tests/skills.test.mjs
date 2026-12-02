@@ -2033,9 +2033,13 @@ test('기획안 쓰기 지시(plan-issue.md·ai-dev-flow.yaml): 제목·본문�
   }
 });
 
+// deploy 스킬 본문과 배포 예외 문구(WP-2260) — 아래 deploy·work-loop 테스트가 함께 쓴다.
+const deploySkill = body(readFileSync(new URL('deploy/SKILL.md', skillsDir), 'utf8'));
+const DEPLOY_NODE_WORK = '「운영 배포」 워크플로우 노드가 시킨 일(릴리스 노트 머지·main·gitlab push·태그 push·운영 반영·포함 이슈 닫기)';
+
 // WP-2143 deploy — 「운영 배포」 워크플로우 템플릿(WP-2144)과의 계약(결과·산출물 이름)과 승인 없이 반영하지 않는 순서를 고정한다.
 test('deploy SKILL.md 는 결과 ready·nothing·blocked·deployed·failed 와 산출물 tag·commit·previousTag 를 정하고, 반영 전에 승인을 확인한다', () => {
-  const text = body(readFileSync(new URL('deploy/SKILL.md', skillsDir), 'utf8'));
+  const text = deploySkill;
   for (const k of ['`ready`', '`nothing`', '`blocked`', '`deployed`', '`failed`', '`approve`']) assert.ok(text.includes(k), `${k} 가 없다`);
   assert.ok(text.includes('{ tag, commit: <전체 SHA>, previousTag: <지금 운영 태그> }'));
   const apply = text.slice(text.indexOf('\n## apply'));
@@ -2050,8 +2054,17 @@ test('deploy SKILL.md 는 결과 ready·nothing·blocked·deployed·failed 와 �
   assert.ok(readFileSync(new URL('deploy/config.md', skillsDir), 'utf8').includes('`.genia/deploy.yaml`'));
 });
 
-test('work-loop 의 「운영 배포 하지 않는다」는 deploy 스킬 예외를 적는다 (WP-2143)', () => {
-  assert.match(skillBody, /운영 배포\(예외: 배포 담당 AI 가 「운영 배포」 워크플로우의 승인 다음 노드에서 deploy 스킬로 하는 반영/);
+test('work-loop 의 금지(main·gitlab push·태그·운영 배포·DONE)는 「운영 배포」 노드가 시킨 일을 배포 담당 AI 예외로 적는다 (WP-2143·WP-2260)', () => {
+  const line = lineWith(skillBody, '- **하지 않는다**');
+  includesAll(line, [`배포 담당 AI 가 ${DEPLOY_NODE_WORK}`, 'WP-2260'], '하지 않는다');
+  assert.ok(!line.includes('승인 다음 노드에서 deploy 스킬로 하는 반영 —'), '옛 좁은 예외가 남았다');
+  assert.ok(!/DONE 의 예외는 아래 「본문 지시」가 시킨 이슈 닫기뿐이다/.test(line), 'DONE 예외가 본문 지시뿐으로 남았다');
+  includesAll(lineWith(skillBody, '- **push 는 PR 흐름에서만 한다**'), ['배포 예외'], 'push 는 PR 흐름');
+});
+test('deploy SKILL.md 는 노드가 시킨 일 전체를 예외로 적고 반영은 승인 다음 노드에서만 한다 (WP-2260)', () => {
+  const text = deploySkill;
+  const line = lineWith(text, '- **규칙의 예외');
+  includesAll(line, [DEPLOY_NODE_WORK, '승인 다음 노드'], '규칙의 예외');
 });
 
 // WP-2240 — 워크플로우가 넘긴 내 노드(③-2)는 HOLD 만 받고 동시 진행 상한은 받지 않는다. 상한은 스스로 가져오는 새 작업(③-1·⑤⑥·대기열)에만 쓴다.
