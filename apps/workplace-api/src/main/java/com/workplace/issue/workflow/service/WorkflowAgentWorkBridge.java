@@ -357,6 +357,21 @@ public class WorkflowAgentWorkBridge {
     markAgents(issueId, nodeAssigneeIds, AgentWorkState.CANCELED);
   }
 
+  /**
+   * 담당 바꾸기(WP-2242)로 노드 담당에서 빠진 AI 의 작업을 거둔다 — 미룬 실패를 비우고 진행 중 작업을 CANCELED 로 닫는다(이동으로 떠난 것과 달리 일을
+   * 끝낸 것이 아니라 넘겨준 것이라 COMPLETED 가 아니다). 새 담당의 작업·깨우기는 부르는 쪽이 노드 진입 이벤트({@link
+   * WorkflowRunWriter#nodeEntered})로 연다.
+   *
+   * @param removedIds 이번 변경으로 노드 담당에서 빠진 사람 — 그중 AI 만 본다
+   */
+  void cancelReassignedAgents(long issueId, List<Long> removedIds) {
+    if (removedIds == null || removedIds.isEmpty()) {
+      return;
+    }
+    serverRunRepository.discardPendingFailures(issueId, removedIds);
+    markAgents(issueId, removedIds, AgentWorkState.CANCELED);
+  }
+
   /** 담당 중 AI 의 진행 중 작업을 모두 지정 상태로 바꾼다(노드 떠남·조치 취소가 같이 쓴다). 담당이 없으면 아무것도 하지 않는다. */
   private void markAgents(long issueId, List<Long> assigneeIds, String state) {
     if (assigneeIds == null || assigneeIds.isEmpty()) {

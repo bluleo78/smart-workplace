@@ -261,6 +261,81 @@ class MyWorkflowTurnsApiTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("nodeType 없이 부르면 AI 노드가 섞이지 않고, nodeType=human_task 도 같다(WP-2255)")
+  void myTurns_defaultExcludesAgentNodes() {
+    Instant t = Instant.now().minus(1, ChronoUnit.HOURS);
+    long human = seedRun(keyA, wfA, "WAITING", "confirm", me, t);
+    seedRun(keyA, wfA, "RUNNING", "dev", me, t.minusSeconds(60));
+
+    JsonNode plain = ok(get(API + "/me/workflow-turns"), me).get("items");
+    JsonNode explicit =
+        ok(get(API + "/me/workflow-turns").param("nodeType", "human_task"), me).get("items");
+
+    assertThat(plain).hasSize(1);
+    assertThat(plain.get(0).get("runId").asLong()).isEqualTo(human);
+    assertThat(explicit.toString()).isEqualTo(plain.toString());
+  }
+
+  @Test
+  @DisplayName("nodeType=agent_task 는 내가 지금 담당인 AI 노드를 이슈 담당과 무관하게 주고 사람 노드는 뺀다(WP-2255)")
+  void myTurns_agentTask_myNodeRegardlessOfIssueAssignee() {
+    Instant t = Instant.now().minus(1, ChronoUnit.HOURS);
+    long agentRun = seedRun(keyA, wfA, "RUNNING", "dev", me, t);
+    long waitingAgent = seedRun(keyB, wfB, "WAITING", "review", me, t.plusSeconds(60));
+    seedRun(keyA, wfA, "WAITING", "confirm", me, t);
+    seedRun(keyA, wfA, "RUNNING", "dev", other, t);
+
+    JsonNode items =
+        ok(get(API + "/me/workflow-turns").param("nodeType", "agent_task"), me).get("items");
+
+    assertThat(items).hasSize(2);
+    assertThat(items.get(0).get("runId").asLong()).isEqualTo(agentRun);
+    assertThat(items.get(0).get("nodeKey").asString()).isEqualTo("dev");
+    assertThat(items.get(0).get("nodeName").asString()).isEqualTo("개발");
+    assertThat(items.get(0).get("projectKey").asString()).isEqualTo(keyA);
+    assertThat(items.get(1).get("runId").asLong()).isEqualTo(waitingAgent);
+  }
+
+  @Test
+  @DisplayName("projectKey 를 주면 그 프로젝트의 차례만 준다(WP-2255)")
+  void myTurns_projectKeyFilter() {
+    Instant t = Instant.now().minus(1, ChronoUnit.HOURS);
+    seedRun(keyA, wfA, "WAITING", "confirm", me, t);
+    long inB = seedRun(keyB, wfB, "WAITING", "confirm", me, t.plusSeconds(60));
+    long agentB = seedRun(keyB, wfB, "RUNNING", "dev", me, t);
+
+    JsonNode human = ok(get(API + "/me/workflow-turns").param("projectKey", keyB), me).get("items");
+    JsonNode agent =
+        ok(
+                get(API + "/me/workflow-turns")
+                    .param("nodeType", "agent_task")
+                    .param("projectKey", keyB),
+                me)
+            .get("items");
+
+    assertThat(human).hasSize(1);
+    assertThat(human.get(0).get("runId").asLong()).isEqualTo(inB);
+    assertThat(agent).hasSize(1);
+    assertThat(agent.get(0).get("runId").asLong()).isEqualTo(agentB);
+    // 소문자로 보내도 같은 프로젝트를 건다(프로젝트 키는 대문자로 저장된다).
+    JsonNode lower =
+        ok(
+                get(API + "/me/workflow-turns")
+                    .param("nodeType", "agent_task")
+                    .param("projectKey", keyB.toLowerCase(java.util.Locale.ROOT)),
+                me)
+            .get("items");
+    assertThat(lower).hasSize(1);
+    assertThat(lower.get(0).get("runId").asLong()).isEqualTo(agentB);
+  }
+
+  @Test
+  @DisplayName("알 수 없는 nodeType 은 400(WP-2255)")
+  void myTurns_invalidNodeType_400() {
+    expect(get(API + "/me/workflow-turns").param("nodeType", "start"), me, 400);
+  }
+
+  @Test
   @DisplayName("진행 중 실행 수는 게시(활성) 버전의 실행만 센다")
   void runCounts_onlyActiveVersion() {
     seedRun(keyA, wfA, "WAITING", "confirm", me, Instant.now());

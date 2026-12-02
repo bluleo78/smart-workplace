@@ -65,6 +65,22 @@ public final class WorkflowRunEvents {
   }
 
   /**
+   * 지금 노드의 담당을 관리자가 바꿔 새로 들어온 사람에게 알린다(WP-2242) — 담당 바꾸기는 이슈 담당을 건드리지 않아 일반 담당 지정 이벤트가 나가지 않으므로, 이슈
+   * 담당·워처가 아닌 새 담당 사람이 알 길이 이 이벤트의 ASSIGNED 알림뿐이다. 쓰기 트랜잭션 안에서 발행하고 알림은 커밋 뒤에 만든다 (알림 실패가 담당 바꾸기를
+   * 되돌리지 않게). AI 노드는 노드 진입 이벤트가 깨우므로 사람 노드에만 쓴다.
+   *
+   * @param recipientIds 새로 들어온 담당 사람
+   * @param actorId 담당을 바꾼 사람(알림에서 뺀다)
+   */
+  public record WorkflowAssigneesChanged(
+      long tenantId, long issueId, List<Long> recipientIds, Long actorId) {
+    /** 목록을 불변으로. */
+    public WorkflowAssigneesChanged {
+      recipientIds = List.copyOf(recipientIds);
+    }
+  }
+
+  /**
    * 실행이 끝났다.
    *
    * @param status 끝난 상태(COMPLETED·CANCELED)

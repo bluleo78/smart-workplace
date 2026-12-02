@@ -102,5 +102,7 @@ describeSkillTools('work-loop', {
   search_members: ['kind'],
   claim_issue: ['issueKey', 'queueLabel'],
   add_issue_chat: ['issueKey', 'body'],
+  // WP-2242: 이슈 담당이 아니어도 노드 담당인 내 AI 노드(agent_task)를 ③-2 후보로 더한다.
+  list_my_workflow_turns: ['projectKey', 'nodeType'],
   // 새 프로젝트 확인은 MCP 도구가 아니라 스크립트(gw-agent-projects --assigned)가 맡는다(WP-1275) — 그래서 list_projects 는 없다.
 }, ['agent_report']); // agent_report: Gen:iA Code 하위 에이전트가 결과를 넘기는 실행기 도구(process-issue.md 「하위 에이전트 기다리기」, WP-1817)

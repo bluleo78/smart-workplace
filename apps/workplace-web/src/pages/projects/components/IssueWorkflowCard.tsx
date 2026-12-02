@@ -13,6 +13,7 @@ import { issueChatPath } from '@/lib/agentWork'
 import { buildWorkflowStepRows, type WorkflowStepRow, type WorkflowStepState } from '@/lib/issueWorkflowSteps'
 import { cn } from '@/lib/utils'
 import {
+  canReassignStatus,
   hasAssignedStartWorkflow,
   isAskWaiting,
   isRunEnded,
@@ -28,6 +29,7 @@ import {
 } from '@/lib/workflow'
 import { useProjectWorkflows, useWorkflowVersion, type WorkflowModel } from '@/lib/workflows'
 
+import { ReassignDialog } from '../workflow/ReassignDialog'
 import { RecoverDialog } from '../workflow/RecoverDialog'
 import { IssuePropertyGroup } from './IssuePropertyGroup'
 
@@ -122,6 +124,28 @@ function RecoverActions({
         open={openRevision !== null} onOpenChange={(o) => { if (!o) setOpenRevision(null) }}
         issueId={issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
         currentNode={current} model={model} canManage={isManager} onDone={() => {}}
+      />
+    </>
+  )
+}
+
+/**
+ * 지금 단계 줄 끝의 「담당 바꾸기」 글자 단추와 창(WP-2242) — 관리자에게만. 창은 실행 상세와 같은 ReassignDialog.
+ * 왜: 노드 담당이 자리를 비웠을 때 이슈 화면에서 바로 같은 역할의 다른 구성원으로 바꾼다. 창을 열 때의 revision 을 고정해 보낸다.
+ */
+function ReassignAction({ issueId, projectKey, run, model }: { issueId: number; projectKey: string; run: IssueWorkflowView; model: WorkflowModel | undefined }) {
+  const [openRevision, setOpenRevision] = useState<number | null>(null)
+  const cur = run.currentNode
+  if (!cur || cur.roleKey == null) return null
+  return (
+    <>
+      <Button type="button" variant="link" size="sm" className="ml-auto h-auto p-0 text-xs" onClick={() => setOpenRevision(run.revision)}>
+        담당 바꾸기
+      </Button>
+      <ReassignDialog
+        open={openRevision !== null} onOpenChange={(o) => { if (!o) setOpenRevision(null) }}
+        issueId={issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
+        node={{ key: cur.key, name: cur.name, roleKey: cur.roleKey }} model={model} currentAssignees={cur.assignees} onDone={() => {}}
       />
     </>
   )
@@ -275,6 +299,10 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
                   {row.repeat && <span className="text-[10px] text-muted-foreground">{row.repeat}</span>}
                   {/* 에이전트 주체 표식 — Bot 아이콘 하나만 쓴다(글자 배지·이모지 금지, WP-2160). */}
                   {row.actors.some((a) => a.kind === 'AGENT') && <Bot className="size-3 shrink-0 text-ai-accent" aria-hidden />}
+                  {/* 담당 바꾸기 — 관리자·진행 중 실행·열린 이슈의 지금 단계 줄에만(WP-2242). */}
+                  {row.state === 'current' && !row.isEnd && isManager && !closed && canReassignStatus(status) && (
+                    <ReassignAction issueId={issueId} projectKey={projectKey} run={run} model={version.data?.model} />
+                  )}
                 </div>
                 {meta && (
                   <div className={cn('text-xs', row.questionWaiting ? 'text-warning-text' : 'text-muted-foreground')}>{meta}</div>

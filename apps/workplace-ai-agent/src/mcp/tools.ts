@@ -68,6 +68,8 @@ export const CARD_ONLY_SHARED_TOOLS: Readonly<Record<string, readonly string[]>>
  * WP-719: add_issue_chat 도 같다 — 외부 AI 가 담당 밖 이슈의 멘션에 이슈 챗으로 답하는 도구이고, 서버 AI 는 이슈 챗 스레드에서 직접 대화한다.
  * WP-1816: 반복 실행(recurring·recurring-test)만 get_issue_chat·add_issue_chat 두 도구를 싣는다(RECURRING_RUN_ISSUE_CHAT_TOOLS) — 다른 이슈의 이슈챗에 있는 검토 보고를 읽고
  * 보충을 요청하는 반복 업무(VOC 관리)를 위해서다(add_issue_chat 은 도구 신원이 AI 자신일 때만 — buildTools 의 recurringSelfIdentity). report_agent_work·claim_issue 는 반복 실행에서도 계속 제외한다.
+ * WP-2242: reassign_issue_workflow·list_my_workflow_turns 도 같다 — 노드 담당 바꾸기는 관리 권한 사람의 일이고, 내 차례 조회는 외부 AI(work-loop)가
+ * 이슈 담당이 아닌 내 AI 노드를 후보로 찾는 도구다(서버 AI 는 노드 깨우기 시점에 일을 받는다).
  * tools.test.ts 의 "공유 도구 전부 노출" 검사도 이 목록만 빼고 본다. CARD_ONLY_SHARED_TOOLS 와 달리 대체 도구(확인 카드)는 없다.
  */
 export const AI_AGENT_EXCLUDED_SHARED_TOOLS: ReadonlySet<string> = new Set([
@@ -75,6 +77,8 @@ export const AI_AGENT_EXCLUDED_SHARED_TOOLS: ReadonlySet<string> = new Set([
   'get_issue_chat',
   'add_issue_chat',
   'claim_issue',
+  'reassign_issue_workflow',
+  'list_my_workflow_turns',
 ]);
 
 /**

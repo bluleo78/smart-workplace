@@ -234,6 +234,24 @@ public class NotificationService {
   }
 
   /**
+   * 워크플로우 담당 바꾸기 알림(WP-2242) — 지금 노드의 새 담당 사람에게 ASSIGNED 를 만든다. 담당 바꾸기는 이슈 담당을 건드리지 않아 일반 담당 지정
+   * 이벤트(IssueAssignedEvent)가 나가지 않으므로, 이슈 담당·워처가 아닌 새 담당 사람이 알 길이 이 알림뿐이다. 행위자 제외·열람 권한·알림 설정
+   * 필터·푸시는 다른 이슈 알림과 같은 경로({@link #create})를 탄다.
+   *
+   * <p>담당 바꾸기 커밋 뒤 {@code NotificationDispatcher} 가 부른다(도메인 이벤트 {@code WorkflowAssigneesChanged}).
+   *
+   * @param actorId 담당을 바꾼 사람(알림에서 뺀다)
+   */
+  @Transactional
+  public void createWorkflowAssignedAndFanOut(long issueId, List<Long> recipientIds, Long actorId) {
+    create(
+        IssueNotice.of(NotificationType.ASSIGNED, actorId, issueId, null),
+        recipientIds,
+        false,
+        true);
+  }
+
+  /**
    * 워크플로우 되돌림 한도 알림(WP-1985, 설계 §10) — 한 노드에 되돌림이 아닌 방문이 maxVisits 이상이 된 진입마다 그 이슈 프로젝트의 활성 사람
    * OWNER 에게 WORKFLOW_VISIT_LIMIT 를 만든다. 모델에 「확인자」 표시가 없어 프로젝트를 책임지는 사람에게 보낸다. 행위자 제외·이슈 열람 가능·알림
    * 설정(ISSUE_AI_FAILED 줄) 필터와 푸시(ISSUE 분류)는 다른 이슈 알림과 같은 경로({@link #create})를 탄다.

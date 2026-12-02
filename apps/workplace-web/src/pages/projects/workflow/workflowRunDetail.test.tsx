@@ -465,3 +465,42 @@ describe('실행 상세', () => {
     expect(await screen.findByText('실행을 찾을 수 없습니다')).toBeVisible()
   })
 })
+
+// 담당 바꾸기(WP-2242) — 실행 메뉴 항목·이동 기록의 담당 변경 줄.
+describe('실행 상세 — 담당 바꾸기', () => {
+  const roleModel = () => { const m = mkModel(); return { ...m, nodes: m.nodes.map((n) => (n.key === 'b' ? { ...n, roleKey: 'dev' } : n)) } }
+  const withRole = (status: string, events: unknown[] = []) => ({ ...detail(status), events, model: roleModel() })
+
+  it('manager_running_menuHasReassign', async () => {
+    const { user } = setup(withRole('WAITING'), { canManage: true })
+    await user.click(await screen.findByRole('button', { name: '실행 메뉴' }))
+    expect(await screen.findByRole('menuitem', { name: '담당 바꾸기' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: '조치 고르기' })).not.toBeInTheDocument()
+  })
+
+  it('nonManager_noReassignMenu', async () => {
+    setup(withRole('WAITING'))
+    await screen.findByText(/실행 #7/)
+    expect(screen.queryByRole('button', { name: '실행 메뉴' })).not.toBeInTheDocument()
+  })
+
+  it('ended_noReassignMenu', async () => {
+    setup(withRole('COMPLETED'), { canManage: true })
+    await screen.findByText(/실행 #7/)
+    expect(screen.queryByRole('button', { name: '실행 메뉴' })).not.toBeInTheDocument()
+  })
+
+  it('reassignEvent_showsMoveLine', async () => {
+    renderScreen(<WorkflowRunDetail runId={7} workflowId={42} projectKey="WP" canManage={false} canRecover meId={1} onBack={() => {}} />, {
+      path: '/projects/WP/workflow?view=runs&run=7',
+      handlers: [
+        versionHandler(),
+        http.get(base + '/workflow-runs/7', () => HttpResponse.json(withRole('WAITING', [
+          { id: 5, type: 'NODE_ASSIGNEES_CHANGED', payload: { node: 'b', previous: [9], assignees: [4] }, actor: kim, at: '2026-11-20T01:30:00Z' },
+        ]))),
+        http.get(base + '/projects/WP/members', () => HttpResponse.json([{ userId: 9, username: 'old', name: '옛담당', kind: 'HUMAN', role: 'MEMBER', createdAt: null }])),
+      ],
+    })
+    expect(await screen.findByText('담당 변경 옛담당 → 박 (김)')).toBeInTheDocument()
+  })
+})

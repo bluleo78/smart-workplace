@@ -5,9 +5,11 @@ import com.workplace.issue.workflow.dto.AssignPreviewRequest;
 import com.workplace.issue.workflow.dto.AssignPreviewView;
 import com.workplace.issue.workflow.dto.IssueWorkflowView;
 import com.workplace.issue.workflow.dto.MoveRequest;
+import com.workplace.issue.workflow.dto.ReassignRequest;
 import com.workplace.issue.workflow.dto.RecoverRequest;
 import com.workplace.issue.workflow.dto.StartWorkflowRequest;
 import com.workplace.issue.workflow.service.WorkflowAutoStartService;
+import com.workplace.issue.workflow.service.WorkflowReassignService;
 import com.workplace.issue.workflow.service.WorkflowRecoveryService;
 import com.workplace.issue.workflow.service.WorkflowRunService;
 import jakarta.validation.Valid;
@@ -35,6 +37,7 @@ public class IssueWorkflowController {
 
   private final WorkflowRunService runService;
   private final WorkflowRecoveryService recoveryService;
+  private final WorkflowReassignService reassignService;
   private final WorkflowAutoStartService autoStartService;
 
   /** 실행 view — 실행이 없으면 200 과 빈 view. */
@@ -81,6 +84,14 @@ public class IssueWorkflowController {
   public ResponseEntity<IssueWorkflowView> recover(
       Authentication auth, @PathVariable long issueId, @Valid @RequestBody RecoverRequest req) {
     return ResponseEntity.ok(recoveryService.recover(issueId, req, callerId(auth)));
+  }
+
+  /** 진행 중 노드의 담당 바꾸기(WP-2242) — 관리자만, 같은 방문의 담당만 갱신하고 이슈 담당은 그대로다. */
+  @PostMapping("/reassign")
+  @RequirePermission("issue:write")
+  public ResponseEntity<IssueWorkflowView> reassign(
+      Authentication auth, @PathVariable long issueId, @Valid @RequestBody ReassignRequest req) {
+    return ResponseEntity.ok(reassignService.reassign(issueId, req, callerId(auth)));
   }
 
   /** 인증 주체(사용자 id). */

@@ -18,6 +18,7 @@ import com.workplace.issue.outbound.IssueDomainEvents.IssueCommentedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssuePriorityChangedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssueReporterChangedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssueStatusChangedEvent;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowAssigneesChanged;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeWakeEvent;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowTurnEscalate;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowTurnRemind;
@@ -82,6 +83,17 @@ public class NotificationDispatcher {
           e.issueId(), e.agentIds(), e.alreadyNotifiedIds(), e.actorId());
     } catch (Exception ex) {
       log.warn("[notify] 워크플로우 깨우기 알림 실패 issueId={}: {}", e.issueId(), ex.getMessage());
+    }
+  }
+
+  /** 워크플로우 노드 담당 바꾸기(WP-2242): 새로 들어온 사람 담당에게 ASSIGNED — 커밋 뒤에 만들어 알림 실패가 담당 바꾸기를 되돌리지 않는다. */
+  @Async("notifyEventExecutor")
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+  public void onWorkflowAssigneesChanged(WorkflowAssigneesChanged e) {
+    try {
+      service.createWorkflowAssignedAndFanOut(e.issueId(), e.recipientIds(), e.actorId());
+    } catch (Exception ex) {
+      log.warn("[notify] 워크플로우 담당 바꾸기 알림 실패 issueId={}: {}", e.issueId(), ex.getMessage());
     }
   }
 

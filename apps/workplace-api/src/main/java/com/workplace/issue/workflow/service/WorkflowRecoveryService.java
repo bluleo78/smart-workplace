@@ -136,8 +136,8 @@ public class WorkflowRecoveryService {
    * {@link WorkflowRunWriter#enter} 라 진입 이벤트로 다리가 노드 AI 를 SUBMITTED 로 되돌리고(막힌 행) 또는 새로 열고(끝난 FAILED
    * 행) 다시 깨운다. 실행 상태는 노드 종류대로(RUNNING·WAITING)다.
    *
-   * <p>담당: 멈춘 방문의 담당 ∩ 지금 이슈 담당으로 다시 들어간다 — 멈춘 동안 이슈에서 빠진 사람은 다시 넣지도 깨우지도 않는다. 남는 사람이 없으면 422
-   * {@code WORKFLOW_ASSIGNEE_REQUIRED}(아무것도 쓰지 않는다).
+   * <p>담당: 멈춘 방문의 담당 ∩ (지금 이슈 담당 ∪ 담당 바꾸기로 들어온 사람)으로 다시 들어간다 — 멈춘 동안 이슈에서 빠진 사람은 다시 넣지도 깨우지도 않는다.
+   * 남는 사람이 없으면 422 {@code WORKFLOW_ASSIGNEE_REQUIRED}(아무것도 쓰지 않는다).
    *
    * <p>방문 수: 다시 시도는 되돌림이 아니라 maxVisits 에 세지 않는다(설계 §5-5) — 진입에 다시 시도 표시(Entry.retry)를 켜 이번 방문을 빼고,
    * 다음 진입부터는 이벤트 RETRIED 의 nodeRunId(닫은 멈춘 방문)로 그 뒤 방문을 다시 시도로 알아본다({@link
@@ -164,6 +164,8 @@ public class WorkflowRecoveryService {
     // 담당은 멈춘 방문의 담당 중 지금도 이슈 담당인 사람만 — 멈춘 동안 사람이 이슈에서 뺀 AI 를 다시 넣거나 깨우지 않는다(최종 리뷰 I2). 이동의
     // assigneeDiff 는 N − C 를 다시 넣으므로 여기서는 쓰지 않는다(뺀 AI 가 되돌아온다).
     Set<Long> current = new HashSet<>(c.before().issueAssignees());
+    // 단 관리자가 담당 바꾸기로 이 방문에 넣은 사람은 이슈 담당이 아니어도 지킨다(WP-2242) — 뺀 것이 아니라 일부러 맡긴 노드 담당이다.
+    current.addAll(writer.reassignedAssignees(c.run().id(), c.visit().id()));
     List<Long> stay = retainCurrent(c.visit().assigneeIds(), current);
     List<Long> stayWorkflowAssigned = retainCurrent(c.visit().workflowAssignedIds(), current);
     if (stay.isEmpty() && !c.visit().assigneeIds().isEmpty()) {

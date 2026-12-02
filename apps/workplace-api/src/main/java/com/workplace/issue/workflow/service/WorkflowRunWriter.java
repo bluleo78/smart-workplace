@@ -5,6 +5,7 @@ import com.workplace.global.util.PersonNames;
 import com.workplace.issue.dto.CreateCommentRequest;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.outbound.IssueChangeNotifier;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowAssigneesChanged;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeEntered;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowRunEnded;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowVisitLimitReached;
@@ -85,6 +86,12 @@ class WorkflowRunWriter {
 
   /** node_run 상태(활성 방문). */
   static final String NODE_COMPLETED = "COMPLETED";
+
+  /**
+   * 관리자가 진행 중 노드의 담당을 바꿨다(WP-2242) — 같은 방문(node_run)의 담당만 갱신한다. payload node·nodeRunId·previous(앞
+   * 담당 id 목록)·assignees(새 담당 id 목록)·actor(바꾼 사람)·commentId, actor 칸에도 바꾼 사람.
+   */
+  static final String NODE_ASSIGNEES_CHANGED = "NODE_ASSIGNEES_CHANGED";
 
   /** 빈 담당 노드 방문을 역할 구성원 담당으로 채웠다(WP-2186) — payload node·assignees, actor 는 담당을 넣은 사람. */
   static final String NODE_ASSIGNEES_FILLED = "NODE_ASSIGNEES_FILLED";
@@ -319,6 +326,12 @@ class WorkflowRunWriter {
    *
    * @param notifiedIds 이번 담당 변경으로 이미 ASSIGNED 알림을 받은 사람 — 깨우기 알림이 겹치지 않게 한다
    */
+  /** 담당 바꾸기로 새로 들어온 사람 노드 담당에게 ASSIGNED 알림을 커밋 뒤에 내도록 도메인 이벤트를 낸다(WP-2242). */
+  void assigneesChanged(long issueId, List<Long> recipientIds, Long actorId) {
+    publisher.publishEvent(
+        new WorkflowAssigneesChanged(TenantContext.get(), issueId, recipientIds, actorId));
+  }
+
   void nodeEntered(
       long runId,
       long issueId,
@@ -369,6 +382,35 @@ class WorkflowRunWriter {
     return previous != null
         && retriedStops.contains(previous.id())
         && previous.nodeKey().equals(row.nodeKey());
+  }
+
+  /**
+   * 담당 바꾸기({@link #NODE_ASSIGNEES_CHANGED})로 그 방문에 새로 들어온 담당 — 이슈 담당이 아니어도 노드 담당으로 맡은 사람이다. 다시 시도가
+   * 멈춘 동안 이슈에서 빠진 사람과 가리도록 쓴다(WP-2242). 이벤트마다 바뀐 뒤 담당에서 바꾸기 전 담당(previous)을 뺀 사람만 모은다 — 바꾸기 전부터 있던
+   * 담당까지 모으면 멈춘 동안 이슈에서 뺀 기존 담당을 다시 시도가 되살린다. 바뀐 적이 없으면 빈 집합.
+   */
+  Set<Long> reassignedAssignees(long runId, long nodeRunId) {
+    Set<Long> ids = new HashSet<>();
+    for (RunEventRow ev : runRepository.findEvents(runId, NODE_ASSIGNEES_CHANGED)) {
+      JsonNode payload = objectMapper.readTree(ev.payloadJson());
+      JsonNode visit = payload.get("nodeRunId");
+      JsonNode assignees = payload.get("assignees");
+      if (visit == null || !visit.isNumber() || visit.asLong() != nodeRunId || assignees == null) {
+        continue;
+      }
+      Set<Long> before = new HashSet<>();
+      JsonNode previous = payload.get("previous");
+      if (previous != null) {
+        previous.forEach(a -> before.add(a.asLong()));
+      }
+      assignees.forEach(
+          a -> {
+            if (!before.contains(a.asLong())) {
+              ids.add(a.asLong());
+            }
+          });
+    }
+    return ids;
   }
 
   /**

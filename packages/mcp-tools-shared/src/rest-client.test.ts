@@ -999,6 +999,23 @@ describe('createSharedToolClient 워크플로우 경로(WP-1988)', () => {
     expect(http.post).toHaveBeenCalledWith('/issues/77/workflow/move', body);
   });
 
+  it('reassignIssueWorkflow_postsBody — 이슈 id 를 풀어 /workflow/reassign 으로 본문을 보낸다', async () => {
+    const { http, client } = mockHttp();
+    http.get.mockResolvedValueOnce({ data: { summary: { id: 77 } } });
+    const body = { nodeKey: 'dev', expectedRevision: 3, assigneeIds: [2], comment: 'c' };
+    await client.reassignIssueWorkflow('WP-7', body);
+    expect(http.post).toHaveBeenCalledWith('/issues/77/workflow/reassign', body);
+  });
+
+  it('listMyWorkflowTurns 는 /me/workflow-turns 에 필터를 params 로 GET 하고 items 를 돌려준다(없으면 [])', async () => {
+    const { http, client } = mockHttp();
+    http.get.mockResolvedValueOnce({ data: { items: [{ runId: 1 }] } });
+    expect(await client.listMyWorkflowTurns({ nodeType: 'agent_task', projectKey: 'WP' })).toEqual([{ runId: 1 }]);
+    expect(http.get).toHaveBeenCalledWith('/me/workflow-turns', { params: { nodeType: 'agent_task', projectKey: 'WP' } });
+    http.get.mockResolvedValueOnce({ data: undefined });
+    expect(await client.listMyWorkflowTurns({})).toEqual([]);
+  });
+
   it('listWorkflows 는 프로젝트 id 를 조회해 /projects/{id}/workflows 를 GET, 빈 응답은 []', async () => {
     const { http, client } = mockHttp();
     http.get.mockResolvedValueOnce({ data: { id: 3 } });

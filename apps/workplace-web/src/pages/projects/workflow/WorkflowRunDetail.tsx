@@ -9,20 +9,22 @@ import { Link } from 'react-router-dom'
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
 import { Button } from '@/components/ui/button'
+import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { invalidateRunListAndCounts, useWorkflowRun } from '@/hooks/queries/useWorkflowRuns'
 import { focusRow } from '@/hooks/useListFocusRescue'
 import { issueChatPath } from '@/lib/agentWork'
 import { isNotFoundError } from '@/lib/api-error'
 import { issuePath } from '@/lib/appUrl'
 import { formatDateTimeMinute } from '@/lib/formatters'
-import { isAskWaitingState, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT } from '@/lib/workflow'
+import { canReassignStatus, isAskWaitingState, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT } from '@/lib/workflow'
 import {
   isRunActive,
   mentionTokensAsNames,
   nodeDurationsMs,
   pendingQuestion,
   questionFirstLine,
-  runMoveRows,
+  type ReassignRow,
+  runTimelineRows,
   runUserNames,
   type WorkflowRunDetail as RunDetail,
 } from '@/lib/workflowRuns'
@@ -30,6 +32,7 @@ import { useWorkflowVersion } from '@/lib/workflows'
 import { IssueWorkflowBanner } from '@/pages/projects/components/IssueWorkflowBanner'
 
 import { assigneeLine } from './assigneeLabel'
+import { ReassignDialog } from './ReassignDialog'
 import { RecoverDialog } from './RecoverDialog'
 import { type CanvasRun, WorkflowCanvas } from './WorkflowCanvas'
 
@@ -95,7 +98,9 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   const durations = useMemo(() => (detail ? nodeDurationsMs(detail, now) : undefined), [detail, now])
   // 캔버스에 넘길 실행 — 칠하기 계산이 이 객체를 의존성으로 쓰므로 상세·소요 시간이 바뀔 때만 새로 만든다.
   const canvasRun = useMemo<CanvasRun | undefined>(() => (detail && durations ? { detail, durations } : undefined), [detail, durations])
-  const rows = useMemo(() => (detail ? runMoveRows(detail) : []), [detail])
+  const rows = useMemo(() => (detail ? runTimelineRows(detail) : []), [detail])
+  // 담당 바꾸기 창 — 조치 창과 같이 연 순간의 revision 을 고정한다(null 이면 닫힘).
+  const [reassignRevision, setReassignRevision] = useState<number | null>(null)
   // 조치 창 — 창을 열 때의 revision 을 고정한다(열린 동안 상세가 새로 고쳐져도 이 값으로 보냄). null 이면 닫힘. 배너 단추와 ⋯ 메뉴가 같은 창을 연다.
   const [openRevision, setOpenRevision] = useState<number | null>(null)
 
@@ -135,6 +140,8 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   ].filter(Boolean).join(' · ')
   // 메뉴는 modal={false} — 메뉴에서 조치 창(Dialog)을 열 때 body 에 pointer-events:none·낡은 포커스 트랩이 남지 않게 한다.
   const canAct = run.status === 'SUSPENDED' && canRecover
+  // 담당 바꾸기 — 관리자만, 진행 중 실행의 지금 노드가 역할을 가질 때만(이슈가 닫혔으면 서버가 409 로 알린다).
+  const canReassign = canManage && canReassignStatus(run.status) && node?.roleKey != null
 
   return (
     <>
@@ -152,13 +159,14 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
           </div>
           {/* 앱 안으로 이어지는 링크는 ↗ 대신 › 표기 — 새 창으로 여는 외부 링크와 구분한다(WP-2160, 이슈 6번). */}
           <Link className="shrink-0 text-xs text-primary hover:underline" to={issuePath(projectKey, run.issueNumber)}>이슈 열기 ›</Link>
-          {canAct && (
+          {(canAct || canReassign) && (
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label="실행 메뉴"><MoreHorizontal className="size-4" /></Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => setOpenRevision(run.revision)}>조치 고르기</DropdownMenuItem>
+                {canAct && <DropdownMenuItem onSelect={() => setOpenRevision(run.revision)}>조치 고르기</DropdownMenuItem>}
+                {canReassign && <DropdownMenuItem onSelect={() => setReassignRevision(run.revision)}>담당 바꾸기</DropdownMenuItem>}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -171,6 +179,16 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
             currentNode={node} model={detail.model} canManage={canManage} onDone={() => {
               void query.refetch()
               // WP-2157: 조치로 상태가 바뀌면 목록 줄·탭 숫자(run-counts)도 낡으므로 함께 다시 읽게 한다.
+              void invalidateRunListAndCounts(queryClient, workflowId)
+            }}
+          />
+        )}
+        {canReassign && node && (
+          <ReassignDialog
+            open={reassignRevision !== null} onOpenChange={(o) => { if (!o) setReassignRevision(null) }}
+            issueId={run.issueId} projectKey={projectKey} revision={reassignRevision ?? run.revision}
+            node={node} model={detail.model} currentAssignees={visit?.assignees ?? []} onDone={() => {
+              void query.refetch()
               void invalidateRunListAndCounts(queryClient, workflowId)
             }}
           />
@@ -193,6 +211,18 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
         <h3 className="text-sm font-medium">이동 기록</h3>
         <ul className="space-y-2.5 text-sm">
           {rows.map((r, i) => {
+            if ('kind' in r) {
+              // 담당 변경 줄(WP-2242) — 「담당 변경 앞 → 새 (바꾼 사람)」, 둘째 줄에 노드·시각.
+              return (
+                <li key={r.id} className="flex gap-2">
+                  <span className="mt-1.5 size-2 shrink-0 rounded-full bg-muted-foreground/60" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <ReassignLine row={r} projectKey={projectKey} />
+                    <div className="text-xs text-muted-foreground">{[r.nodeName, formatDateTimeMinute(r.at)].join(' · ')}</div>
+                  </div>
+                </li>
+              )
+            }
             const first = r.from !== null ? `${r.from} → ${r.to}` : r.soleStart ? '워크플로우 시작' : `워크플로우 시작 → ${r.to}`
             const second = [
               r.actorName,
@@ -217,6 +247,17 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
       </section>
     </>
   )
+}
+
+/**
+ * 담당 변경 줄의 글(WP-2242) — 「담당 변경 앞 → 새 (바꾼 사람)」. 상세에 안 실린 사람(이전 담당 등)은 프로젝트 구성원에서 이름을 보충한다.
+ * 이 줄이 있을 때만 구성원을 읽도록 따로 둔 컴포넌트다(없는 실행은 요청이 늘지 않는다).
+ */
+function ReassignLine({ row, projectKey }: { row: ReassignRow; projectKey: string }) {
+  const members = useProjectMembers(projectKey)
+  const nameOf = (u: { id: number; name: string | null }) => u.name ?? members.data?.find((m) => m.userId === u.id)?.name ?? '사용자'
+  const join = (us: { id: number; name: string | null }[]) => us.map(nameOf).join(', ')
+  return <div className="font-medium">{`담당 변경 ${join(row.previous)} → ${join(row.next)}${row.actorName ? ` (${row.actorName})` : ''}`}</div>
 }
 
 /** 상태별 배너 — 사람 차례(주황)·조치 필요(빨강). 그 밖의 상태는 배너가 없다. */

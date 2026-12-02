@@ -1197,6 +1197,34 @@ export interface MoveWorkflowBody {
   options?: string[];
 }
 
+/** POST /issues/{id}/workflow/reassign 본문 — 서버 ReassignRequest 와 1:1(WP-2242). 지금 노드의 담당만 바꾼다. */
+export interface ReassignWorkflowBody {
+  nodeKey: string;
+  expectedRevision: number;
+  assigneeIds: number[];
+  comment?: string;
+}
+
+/** GET /me/workflow-turns 의 한 줄 — 서버 MyWorkflowTurn(WP-1991·WP-2255). handedBy 는 서버 UserSummary 라 숫자 id 가 딸려 온다. */
+export interface MyWorkflowTurnRow {
+  runId: number;
+  issueId: number;
+  issueNumber: number;
+  issueKey: string;
+  title: string;
+  projectId: number;
+  projectKey: string;
+  workflowId: number;
+  workflowName: string;
+  versionNo: number;
+  nodeKey: string;
+  nodeName: string | null;
+  enteredAt: string;
+  handedBy: WorkflowUserRow | null;
+  question: string | null;
+  asking: boolean;
+}
+
 export interface WorkflowToolClient {
   /** GET /issues/{id}/workflow — 이슈 키 → 이슈 id 를 조회해 쓴다. */
   getIssueWorkflow(issueKey: string): Promise<IssueWorkflowViewRow>;
@@ -1204,6 +1232,10 @@ export interface WorkflowToolClient {
   startIssueWorkflow(issueKey: string, workflowId: number): Promise<IssueWorkflowViewRow>;
   /** POST /issues/{id}/workflow/move. */
   moveIssueWorkflow(issueKey: string, body: MoveWorkflowBody): Promise<IssueWorkflowViewRow>;
+  /** POST /issues/{id}/workflow/reassign — 진행 중 노드의 담당 바꾸기(WP-2242). 새 실행 뷰를 돌려준다. */
+  reassignIssueWorkflow(issueKey: string, body: ReassignWorkflowBody): Promise<IssueWorkflowViewRow>;
+  /** GET /me/workflow-turns?nodeType&projectKey — 내가 담당인 활성 노드(기본 사람 노드, agent_task 면 AI 노드). 응답의 items 를 돌려준다. */
+  listMyWorkflowTurns(params: { nodeType?: 'human_task' | 'agent_task'; projectKey?: string }): Promise<MyWorkflowTurnRow[]>;
   /** GET /projects/{pid}/workflows — 프로젝트 키 → id 는 getProject 로 얻는다. */
   listWorkflows(projectKey: string): Promise<WorkflowSummaryRow[]>;
   /** GET /workflows/{id}. */

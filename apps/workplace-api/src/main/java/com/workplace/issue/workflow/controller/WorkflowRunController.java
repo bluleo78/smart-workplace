@@ -69,11 +69,18 @@ public class WorkflowRunController {
     return ResponseEntity.ok(queryService.runCounts(id, callerId(auth)));
   }
 
-  /** 내 작업 「내 차례」(WP-1991) — 내가 담당인 활성 사람 노드, 오래 기다린 순. 읽을 수 없는 프로젝트는 뺀다. */
+  /**
+   * 내 작업 「내 차례」(WP-1991) — 내가 담당인 활성 노드, 오래 기다린 순. 읽을 수 없는 프로젝트는 뺀다. nodeType(human_task
+   * 기본·agent_task, 그 밖은 400)·projectKey(선택)로 좁힌다(WP-2255).
+   */
   @GetMapping("/me/workflow-turns")
   @RequirePermission("project:read")
-  public ResponseEntity<Map<String, List<MyWorkflowTurn>>> myTurns(Authentication auth) {
-    return ResponseEntity.ok(Map.of("items", queryService.myTurns(callerId(auth))));
+  public ResponseEntity<Map<String, List<MyWorkflowTurn>>> myTurns(
+      Authentication auth,
+      @RequestParam(required = false) String nodeType,
+      @RequestParam(required = false) String projectKey) {
+    return ResponseEntity.ok(
+        Map.of("items", queryService.myTurns(callerId(auth), nodeType, projectKey)));
   }
 
   /** 인증 주체(사용자 id). */

@@ -4,7 +4,8 @@ import com.workplace.global.dto.UserSummary;
 import java.time.Instant;
 
 /**
- * 내 작업 「내 차례」 한 줄(WP-1991, {@code GET /me/workflow-turns}) — 내가 담당인 활성 사람 노드.
+ * 내 작업 「내 차례」 한 줄(WP-1991, {@code GET /me/workflow-turns}) — 내가 담당인 활성 노드(기본 사람 노드, {@code
+ * nodeType=agent_task} 면 AI 노드 — WP-2255. 모양은 같다).
  *
  * @param issueNumber 프로젝트 안의 이슈 번호 — 이슈 링크용(issueKey 를 쪼개 읽지 않게)
  * @param issueKey 「프로젝트 키-번호」

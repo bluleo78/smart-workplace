@@ -166,6 +166,15 @@ public class WorkflowException extends RuntimeException {
         List.of());
   }
 
+  /** 내 차례의 nodeType 이 human_task·agent_task 가 아니다(WP-2255). 받은 값은 되비추지 않는다. */
+  public static WorkflowException invalidNodeType() {
+    return new WorkflowException(
+        HttpStatus.BAD_REQUEST,
+        "WORKFLOW_INVALID_NODE_TYPE",
+        "nodeType 은 human_task·agent_task 중 하나여야 합니다.",
+        List.of());
+  }
+
   /** 실행 목록의 cursor 를 읽을 수 없다(WP-1985) — 앞 응답의 nextCursor 를 그대로 보내야 한다. */
   public static WorkflowException invalidCursor() {
     return new WorkflowException(

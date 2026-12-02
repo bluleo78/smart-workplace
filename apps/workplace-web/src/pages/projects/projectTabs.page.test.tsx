@@ -72,6 +72,10 @@ const publishedYaml = 'name: 게시 워크플로우'
 function publishedWorkflowHandlers() {
   return [
     http.get('/api/v1/workflows/42', () => HttpResponse.json(workflowDetail)),
+    // WP-2238: 보기 탭 「실행 N」이 run-counts 활성 합계를 읽는다 — 핸들러가 없으면 MSW 누락으로 테스트가 실패한다.
+    http.get('/api/v1/workflows/42/run-counts', () =>
+      HttpResponse.json({ counts: {}, byStatus: { RUNNING: 0, WAITING: 0, SUSPENDED: 0, COMPLETED: 0, CANCELED: 0 } }),
+    ),
     http.get('/api/v1/workflows/42/versions', () =>
       HttpResponse.json([{ versionNo: 2, createdAt: draftTime, createdBy: null, activeRuns: 0 }]),
     ),

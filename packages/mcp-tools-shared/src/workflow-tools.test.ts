@@ -77,6 +77,8 @@ function mockClient() {
     getIssueWorkflow: vi.fn().mockResolvedValue(runningView),
     startIssueWorkflow: vi.fn().mockResolvedValue(runningView),
     moveIssueWorkflow: vi.fn().mockResolvedValue(runningView),
+    reassignIssueWorkflow: vi.fn().mockResolvedValue(runningView),
+    listMyWorkflowTurns: vi.fn().mockResolvedValue([]),
     listWorkflows: vi.fn().mockResolvedValue([]),
     // update_workflow(yaml) 가 노드 급감 검사로 지금 초안을 읽는다(WP-2232) — 기본 초안은 nodes 가 없어 검사를 건너뛴다.
     getWorkflow: vi.fn().mockResolvedValue(detail()),
@@ -522,6 +524,8 @@ describe('도구 메타', () => {
       get_issue_workflow: ['issue', 'read', null],
       start_issue_workflow: ['issue', 'write', { destructive: false, idempotent: false }],
       move_issue_workflow: ['issue', 'write', { destructive: false, idempotent: true }],
+      reassign_issue_workflow: ['issue', 'write', { destructive: false, idempotent: false }],
+      list_my_workflow_turns: ['issue', 'read', null],
       get_workflow: ['project', 'read', null],
       validate_workflow: ['project', 'read', null],
       update_workflow: ['project', 'write', { destructive: false, idempotent: false }],
@@ -1405,5 +1409,81 @@ describe('담당 지정(WP-2230)', () => {
     expect(d).toContain('assign: direct');
     expect(d).toContain('assignments');
     expect(d).toContain('renames');
+  });
+});
+
+// WP-2242: 진행 중 노드의 담당 바꾸기 도구와 내 차례(agent_task) 조회 도구.
+describe('reassign_issue_workflow (WP-2242)', () => {
+  const rbase = { issueKey: 'WP-7', nodeKey: 'dev', expectedRevision: 3, assignees: ['kim'] };
+
+  it('reassign_resolvesUsernamesToIds: username 을 id 로 풀어 본문(nodeKey·expectedRevision·assigneeIds)으로 보낸다', async () => {
+    const c = mockClient();
+    c.getProjectMembers.mockResolvedValue([member(42, 'kim')]);
+    const r = out(await tool(c, 'reassign_issue_workflow').handler(rbase));
+    expect(c.reassignIssueWorkflow).toHaveBeenCalledWith('WP-7', { nodeKey: 'dev', expectedRevision: 3, assigneeIds: [42] });
+    expect(r.runId).toBe(11);
+  });
+
+  it('reassign_comment_linkedAndTrimmed: 공백뿐인 글은 빼고, 글은 멘션 토큰으로 바꿔 보낸다', async () => {
+    const c = mockClient();
+    c.getProjectMembers.mockResolvedValue([member(42, 'kim')]);
+    await tool(c, 'reassign_issue_workflow').handler({ ...rbase, comment: '   ' });
+    expect(c.reassignIssueWorkflow.mock.calls[0][1]).not.toHaveProperty('comment');
+    await tool(c, 'reassign_issue_workflow').handler({ ...rbase, comment: '휴가라 넘깁니다' });
+    expect(c.reassignIssueWorkflow.mock.calls[1][1].comment).toBe('휴가라 넘깁니다');
+  });
+
+  it('reassign_unknownAssignee_failsBeforeServer: 못 찾은 담당이면 서버를 부르지 않는다', async () => {
+    const c = mockClient();
+    c.getProjectMembers.mockResolvedValue([member(42, 'kim')]);
+    await expect(tool(c, 'reassign_issue_workflow').handler({ ...rbase, assignees: ['ghost'] })).rejects.toThrow(/ghost/);
+    expect(c.reassignIssueWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('reassign_emptyAssignees_rejectedBySchema: 빈 담당은 스키마가 거절한다', async () => {
+    const c = mockClient();
+    await expect(tool(c, 'reassign_issue_workflow').handler({ ...rbase, assignees: [] })).rejects.toThrow();
+    expect(c.reassignIssueWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('reassign_runIdMismatch_failsBeforeServer: runId 가 지금 실행과 다르면 서버 변경을 부르지 않는다', async () => {
+    const c = mockClient();
+    c.getProjectMembers.mockResolvedValue([member(42, 'kim')]);
+    await expect(tool(c, 'reassign_issue_workflow').handler({ ...rbase, runId: 99 })).rejects.toThrow(/WORKFLOW_STALE/);
+    expect(c.reassignIssueWorkflow).not.toHaveBeenCalled();
+    await tool(c, 'reassign_issue_workflow').handler({ ...rbase, runId: 11 });
+    expect(c.reassignIssueWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it('reassign_notManager_passesErrorCode: 403 WORKFLOW_NOT_MANAGER 는 코드 그대로 던진다', async () => {
+    const c = mockClient();
+    c.getProjectMembers.mockResolvedValue([member(42, 'kim')]);
+    c.reassignIssueWorkflow.mockRejectedValueOnce(apiError(403, { code: 'WORKFLOW_NOT_MANAGER' }, '담당을 바꿀 권한이 없습니다.'));
+    const text = await errorText(tool(c, 'reassign_issue_workflow').handler(rbase));
+    expect(text).toContain('403');
+    expect(text).toContain('WORKFLOW_NOT_MANAGER');
+  });
+});
+
+describe('list_my_workflow_turns (WP-2242)', () => {
+  const row = {
+    runId: 11, issueId: 77, issueNumber: 7, issueKey: 'WP-7', title: '제목', projectId: 3, projectKey: 'WP', workflowId: 5, workflowName: '개발',
+    versionNo: 2, nodeKey: 'dev', nodeName: '개발', enteredAt: '2026-12-02T00:00:00Z', handedBy: kim, question: null, asking: false,
+  };
+
+  it('turns_passesFiltersAndDropsNumericIds: nodeType·projectKey 를 넘기고 응답에서 숫자 id 를 뺀다', async () => {
+    const c = mockClient();
+    c.listMyWorkflowTurns.mockResolvedValue([row]);
+    const r = out(await tool(c, 'list_my_workflow_turns').handler({ nodeType: 'agent_task', projectKey: 'WP' }));
+    expect(c.listMyWorkflowTurns).toHaveBeenCalledWith({ nodeType: 'agent_task', projectKey: 'WP' });
+    expect(r.items).toHaveLength(1);
+    expect(r.items[0]).toMatchObject({ runId: 11, issueKey: 'WP-7', nodeKey: 'dev', handedBy: { username: 'kim', name: '김개발' } });
+    expect(JSON.stringify(r)).not.toMatch(/"(issueId|projectId|workflowId|id)"/);
+  });
+
+  it('turns_noArgs_sendsEmptyFilter: 인자를 안 주면 빈 필터', async () => {
+    const c = mockClient();
+    await tool(c, 'list_my_workflow_turns').handler({});
+    expect(c.listMyWorkflowTurns).toHaveBeenCalledWith({});
   });
 });
