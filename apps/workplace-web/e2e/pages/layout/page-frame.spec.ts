@@ -173,7 +173,7 @@ test.describe('긴 제목도 AI 칩과 겹치지 않고 남는 자리까지 보�
     await page.setViewportSize({ width: 1440, height: 900 })
     await gotoLongProject(page)
     await expectHeaderFitsBeforeChip(page)
-    await page.getByTestId('app-rail').getByRole('button', { name: '사이드바 펼치기' }).click()
+    await page.getByTestId('app-rail').getByRole('button', { name: '메뉴 펼치기' }).click()
     await expect(page.getByTestId('app-rail')).toHaveCSS('width', '152px')
     await expectHeaderFitsBeforeChip(page)
   })

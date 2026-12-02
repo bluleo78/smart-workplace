@@ -47,3 +47,28 @@ export function writeSidebarWidth(widthKey: string, width: number): void {
     // 저장소가 막힌 환경 — 무시
   }
 }
+
+/** 접힌 보조 패널의 폭(px) — 가장자리에 얇은 띠만 남겨 다시 펼칠 손잡이로 쓴다. */
+export const SIDEBAR_COLLAPSED_WIDTH = 12
+
+/** 앱마다 따로 기억한다 — 키 예: sidebar-collapsed:wiki */
+const sidebarCollapsedKey = (widthKey: string) => `sidebar-collapsed:${widthKey}`
+
+/** 접힘 여부를 읽는다. 저장값이 없거나 저장소 접근이 막혔으면 펼침(false). */
+export function readSidebarCollapsed(widthKey: string): boolean {
+  try {
+    return localStorage.getItem(sidebarCollapsedKey(widthKey)) === '1'
+  } catch {
+    return false
+  }
+}
+
+/** 접힘을 저장한다. 펼침이면 키를 지워 「손대지 않음」 상태로 돌린다. 저장 실패는 조용히 무시(이번 화면에서만 유지). */
+export function writeSidebarCollapsed(widthKey: string, collapsed: boolean): void {
+  try {
+    if (collapsed) localStorage.setItem(sidebarCollapsedKey(widthKey), '1')
+    else localStorage.removeItem(sidebarCollapsedKey(widthKey))
+  } catch {
+    // 저장소가 막힌 환경 — 무시
+  }
+}
