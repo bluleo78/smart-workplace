@@ -157,21 +157,19 @@ export function runDetailPollMs(detail: WorkflowRunDetail | undefined): number |
 }
 
 /**
+ * 머문 시간이 지금도 늘어나는 노드 — 진행 중이고 지금 노드에 열린(떠나지 않은) 방문이 있으면 그 노드 키, 아니면 null(WP-2286).
+ * 열린 방문이 없으면(연쇄 한도로 멈춘 SUSPENDED — 닫힌 방문뿐) 머문 시간이 더 늘지 않는다. 화면은 이 노드의 경과 글자만 따로 갱신한다.
+ */
+export function liveNodeKey(detail: WorkflowRunDetail): string | null {
+  if (!isRunActive(detail.run.status)) return null
+  const { currentNode } = detail.run
+  return detail.nodeRuns.some((v) => v.nodeKey === currentNode && v.leftAt == null) ? currentNode : null
+}
+
+/**
  * 경과 시간 표시를 갱신할 틱 간격(ms) — 1시간 미만은 초 단위가 보이므로 1초, 그 이상은 분 단위라 1분.
  * 값이 없거나 음수·NaN 이면 null(틱 없음)(WP-2286).
  */
-/**
- * 실행 상세의 경과 시간 tick 주기 — 진행 중이고 지금 노드에 열린(떠나지 않은) 방문이 있을 때만 elapsedTickMs 로 정한다(WP-2286).
- * 열린 방문이 없으면(연쇄 한도로 멈춘 SUSPENDED — 닫힌 방문뿐) 머문 시간이 더 늘지 않으니 null(타이머 없음).
- * durations 는 nodeDurationsMs 결과 — 화면이 이미 계산한 값을 받아 다시 세지 않는다.
- */
-export function runDetailTickMs(detail: WorkflowRunDetail | undefined, durations: Record<string, number> | undefined): number | null {
-  if (!detail || !durations || !isRunActive(detail.run.status)) return null
-  const { currentNode } = detail.run
-  if (!detail.nodeRuns.some((v) => v.nodeKey === currentNode && v.leftAt == null)) return null
-  return elapsedTickMs(durations[currentNode])
-}
-
 export function elapsedTickMs(elapsedMs: number | undefined): number | null {
   if (elapsedMs === undefined || Number.isNaN(elapsedMs) || elapsedMs < 0) return null
   return elapsedMs < 3_600_000 ? 1_000 : 60_000

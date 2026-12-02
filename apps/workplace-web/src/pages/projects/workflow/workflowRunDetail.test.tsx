@@ -494,7 +494,10 @@ describe('실행 상세', () => {
     const { gets } = setup(detail('WAITING'))
     expect(await screen.findByText(/실행 #7 · v2/)).toBeVisible()
     const first = gets.detail
-    await vi.advanceTimersByTimeAsync(30_000)
+    // 30초 전에는 묻지 않는다(주기가 30초보다 짧아지지 않았는지)
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(gets.detail).toBe(first)
+    await vi.advanceTimersByTimeAsync(1_000)
     await waitFor(() => expect(gets.detail).toBe(first + 1))
   })
 
@@ -567,6 +570,67 @@ describe('실행 상세', () => {
     const after = gets
     await vi.advanceTimersByTimeAsync(61_000)
     expect(gets).toBe(after)
+  })
+
+  // WP-2286 리뷰 후속: 권한을 잃으면(403) 다시 물어도 같은 답이라 주기 재조회를 멈춘다 — 보이던 상세는 그대로 둔다.
+  it('runDetail_forbiddenWhileOpen_stopsPolling', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let forbidden = false
+    let gets = 0
+    renderScreen(<WorkflowRunDetail runId={7} workflowId={42} projectKey="WP" canManage={false} canRecover meId={1} onBack={() => {}} />, {
+      handlers: [
+        versionHandler([]),
+        http.get(base + '/workflow-runs/7', () => {
+          gets += 1
+          return forbidden ? HttpResponse.json({ code: 'FORBIDDEN', message: 'x' }, { status: 403 }) : HttpResponse.json(detail('WAITING'))
+        }),
+        http.get(base + '/issues/70/workflow', () => HttpResponse.json(issueView())),
+      ],
+    })
+    expect(await screen.findByText(/실행 #7 · v2/)).toBeVisible()
+    forbidden = true
+    const before = gets
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(gets).toBe(before + 1))
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(gets).toBe(before + 1)
+    expect(screen.getByText(/실행 #7 · v2/)).toBeVisible()
+  })
+
+  // WP-2286 리뷰 후속: 조치 창이 열린 동안 실행이 다른 곳에서 멈춤을 벗어나면 창을 닫고 알린다 — 다시 멈춰도 옛 revision 으로 저절로 열리지 않는다.
+  it('recoverDialog_runResumedElsewhere_closesAndDoesNotReopen', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let body: object = detail('SUSPENDED', { status: 'BLOCKED', error: 'x' })
+    const { user, gets } = setup(() => body)
+    await user.click(await screen.findByRole('button', { name: '조치 고르기' }))
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    body = detail('WAITING', {}, { revision: 4 })
+    const before = gets.detail
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(gets.detail).toBeGreaterThan(before))
+    expect(await screen.findByText('실행이 다른 곳에서 진행돼 창을 닫았습니다')).toBeVisible()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    body = detail('SUSPENDED', { status: 'BLOCKED', error: 'y' }, { revision: 5 })
+    const again = gets.detail
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(gets.detail).toBeGreaterThan(again))
+    expect(await screen.findByText('y')).toBeVisible()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  // WP-2286 리뷰 후속: 열린 동안 revision 만 바뀌어도(여전히 멈춤) 고정한 revision 이 낡았으니 창을 닫고 알린다.
+  it('recoverDialog_revisionChangedElsewhere_closes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let body: object = detail('SUSPENDED', { status: 'BLOCKED', error: 'x' })
+    const { user, gets } = setup(() => body)
+    await user.click(await screen.findByRole('button', { name: '조치 고르기' }))
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    body = detail('SUSPENDED', { status: 'BLOCKED', error: 'x' }, { revision: 4 })
+    const before = gets.detail
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(gets.detail).toBeGreaterThan(before))
+    expect(await screen.findByText('실행이 다른 곳에서 진행돼 창을 닫았습니다')).toBeVisible()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 })
 

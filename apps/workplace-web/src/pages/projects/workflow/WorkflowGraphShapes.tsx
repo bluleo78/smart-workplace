@@ -9,9 +9,10 @@ import { type CSSProperties, useEffect, useRef, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover'
 import { Button } from '@/components/ui/button'
+import { formatDurationMs } from '@/lib/formatters'
 import { QUESTION_EDGE_STYLE } from '@/lib/graphCurves'
 import { cn, directionParticle } from '@/lib/utils'
-import type { AskMark, NodePaint } from '@/lib/workflowRuns'
+import { type AskMark, elapsedTickMs, type NodePaint } from '@/lib/workflowRuns'
 
 import { stopFlowKeys } from './flowKeys'
 import { nodeActorLabel } from './graphA11y'
@@ -39,6 +40,11 @@ export interface FlowNodeData extends Record<string, unknown> {
   paint?: NodePaint
   /** 이 노드에 머문 시간(formatDurationMs 결과, WP-2237) — 카드는 담당 줄 오른쪽, 도형·알약은 상자 아래에 띄운 작은 글자 */
   duration?: string
+  /**
+   * 머문 시간이 지금도 늘어나는 노드(지금 노드의 열린 방문)면 「경과 0」이 되는 시각(epoch ms, WP-2286) — 글자가 스스로 시계를 돌려
+   * duration 대신 지금까지의 경과를 보인다. 캔버스 전체를 1초마다 다시 칠하지 않으려고 이 글자만 따로 갱신한다.
+   */
+  durationSince?: number
   /** 접힌 질문 단계의 표식(WP-2237) — 💬 를 지나옴(성공색)·기다림(주의색 + 「사람 차례」)으로 칠한다 */
   ask?: AskMark
 }
@@ -68,9 +74,28 @@ function PaintMark({ paint, className = 'shrink-0' }: { paint?: NodePaint; class
 /** 도형·알약의 ✓/× 자리 — 오른쪽 위 모서리에 걸쳐 얹는다. 둥근 카드 바탕을 깔아 테두리·선 위에서도 읽힌다(폭을 차지하지 않는다) */
 const FLOATING_MARK_CLASS = 'absolute -top-1.5 -right-1.5 z-10 flex rounded-full bg-card'
 
-/** 노드에 머문 시간 글자(WP-2237) — 흐린 작은 글자로 이름·담당보다 한 단계 물러나 있다 */
-function DurationText({ duration, className, style }: { duration?: string; className?: string; style?: CSSProperties }) {
-  return duration ? <span className={cn('shrink-0 text-xs text-muted-foreground tabular-nums', className)} style={style}>{duration}</span> : null
+/** 노드에 머문 시간 글자(WP-2237) — 흐린 작은 글자로 이름·담당보다 한 단계 물러나 있다. since 가 있으면 경과를 스스로 갱신한다(WP-2286) */
+function DurationText({ duration, since, className, style }: { duration?: string; since?: number; className?: string; style?: CSSProperties }) {
+  const cls = cn('shrink-0 text-xs text-muted-foreground tabular-nums', className)
+  // since 가 바뀌면(같은 노드로 되돌아와 누적이 바뀜) 시계를 새로 띄워 옛 now 로 한 tick 동안 틀린 값을 보이지 않게 한다
+  if (since != null) return <LiveDurationText key={since} since={since} className={cls} style={style} />
+  return duration ? <span className={cls} style={style}>{duration}</span> : null
+}
+
+/**
+ * 지금 노드의 경과 글자(WP-2286) — 보이는 단위만큼(1시간 미만 1초, 그 이상 1분) 자기 시계만 다시 그린다.
+ * 상세·캔버스는 다시 칠하지 않는다 — 1초마다 그래프 전체가 다시 계산되지 않게(리뷰 후속).
+ */
+function LiveDurationText({ since, className, style }: { since: number; className: string; style?: CSSProperties }) {
+  const [now, setNow] = useState(() => Date.now())
+  const elapsed = Math.max(0, now - since)
+  const tickMs = elapsedTickMs(elapsed)
+  useEffect(() => {
+    if (tickMs === null) return
+    const t = setInterval(() => setNow(Date.now()), tickMs)
+    return () => clearInterval(t)
+  }, [tickMs])
+  return <span className={className} style={style}>{formatDurationMs(elapsed)}</span>
 }
 
 /** 도형·알약의 머문 시간 자리 — 상자 바로 아래에 띄운 작은 글자. 상자 폭(nodeSize, 이름에 딱 맞음)을 넘보지 않게 흐름 밖(absolute)에 둔다 */
@@ -146,7 +171,7 @@ function SideHandles({ shape = false }: { shape?: boolean }) {
 
 /** 작업 노드 카드 — 종류 아이콘·이름(잘림)·담당 줄. 크기는 CARD_WIDTH×CARD_HEIGHT 로 고정해 배치 계산과 같게 한다. */
 function NodeCard({ data, selected }: { data: FlowNodeData; selected: boolean }) {
-  const { node, roleName, askHost, commonRecovery, problem, paint, duration, ask } = data
+  const { node, roleName, askHost, commonRecovery, problem, paint, duration, durationSince, ask } = data
   // 오른쪽 위에 얹는 표식 수(💬·「!」) — 이름 줄이 그 밑으로 들어가지 않게 그만큼 비운다. 「사람 차례」 배지(WP-2237)는 더 넓게 비운다
   const marks = (askHost || ask ? 1 : 0) + (problem ? 1 : 0)
   // 담당 줄은 접근 이름(nodeAriaLabel)과 같은 함수로 만들어 화면 글자와 스크린리더 이름이 어긋나지 않게 한다(WP-2052)
@@ -173,7 +198,7 @@ function NodeCard({ data, selected }: { data: FlowNodeData; selected: boolean })
               <span className="ml-auto shrink-0 rounded-sm bg-muted px-1 text-[11px] text-foreground">{COMMON_RECOVERY_BADGE}</span>
             )}
             {/* 걸린 시간은 담당 줄 오른쪽 끝(WP-2237) — 공통 복구 표식이 이미 오른쪽으로 밀었으면 그 뒤에 붙는다 */}
-            <DurationText duration={duration} className={commonRecovery ? undefined : 'ml-auto'} />
+            <DurationText duration={duration} since={durationSince} className={commonRecovery ? undefined : 'ml-auto'} />
           </div>
         )}
       </div>
@@ -188,7 +213,7 @@ function NodeCard({ data, selected }: { data: FlowNodeData; selected: boolean })
  * 선택 링·💬·「!」 표식 규칙은 카드와 같다. 손잡이는 카드와 같은 네 변 가운데라 flowHandles(node, { question: true }) 와 자리가 같다.
  */
 function NodeQuestionPill({ data, selected }: { data: FlowNodeData; selected: boolean }) {
-  const { node, askHost, problem, paint, duration } = data
+  const { node, askHost, problem, paint, duration, durationSince } = data
   const size = nodeSize(node, { question: true })
   // 오른쪽 위 표식 수 — 이름이 그 밑으로 들어가지 않게 그만큼 비운다(카드와 같은 규칙)
   const marks = (askHost ? 1 : 0) + (problem ? 1 : 0)
@@ -207,7 +232,7 @@ function NodeQuestionPill({ data, selected }: { data: FlowNodeData; selected: bo
       <span className="min-w-0 truncate">{node.name ?? node.key}</span>
       {/* ✓/×·머문 시간은 흐름 밖에 얹는다 — 알약 폭이 이름에 딱 맞아 줄 안에 두면 이름이 잘린다(WP-2237) */}
       <PaintMark paint={paint} className={FLOATING_MARK_CLASS} />
-      <DurationText duration={duration} className={cn(FLOATING_DURATION_CLASS, 'left-1/2 -translate-x-1/2')} />
+      <DurationText duration={duration} since={durationSince} className={cn(FLOATING_DURATION_CLASS, 'left-1/2 -translate-x-1/2')} />
       <CornerMarks askHost={askHost} problem={problem} top="-top-1" />
       <Handle id="s-bottom" type="source" position={Position.Bottom} />
     </div>
@@ -216,7 +241,7 @@ function NodeQuestionPill({ data, selected }: { data: FlowNodeData; selected: bo
 
 /** 분기(마름모)·시작·끝(원) — 도형 오른쪽에 이름을 붙인다. 바깥 상자는 nodeSize 와 같다. */
 function NodeShape({ data, selected }: { data: FlowNodeData; selected: boolean }) {
-  const { node, commonRecovery, problem, paint, duration } = data
+  const { node, commonRecovery, problem, paint, duration, durationSince } = data
   const size = nodeSize(node)
   // 도형 오른쪽 위 모서리에 걸친 배지(WP-2091) — 도형 상자(SHAPE_SIZE)를 기준으로 둔다
   const badge = problem ? <ProblemBadge level={problem} className="-top-1 -right-1" /> : null
@@ -258,7 +283,7 @@ function NodeShape({ data, selected }: { data: FlowNodeData; selected: boolean }
         {node.name ?? node.key}
       </span>
       {/* 머문 시간은 이름 아래(이름 시작 x 에 맞춤) — 도형 아래 손잡이·선과 겹치지 않게 도형 오른쪽으로 비켜 둔다 */}
-      <DurationText duration={duration} className={FLOATING_DURATION_CLASS} style={{ left: SHAPE_SIZE + SHAPE_LABEL_GAP }} />
+      <DurationText duration={duration} since={durationSince} className={FLOATING_DURATION_CLASS} style={{ left: SHAPE_SIZE + SHAPE_LABEL_GAP }} />
       <Handle id="s-bottom" type="source" position={Position.Bottom} style={SHAPE_HANDLE_STYLE} />
     </div>
   )

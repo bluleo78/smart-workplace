@@ -2,6 +2,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { formatDurationMs } from '@/lib/formatters'
 import type { WorkflowNodeRun, WorkflowRunDetail } from '@/lib/workflowRuns'
 import type { WorkflowModel } from '@/lib/workflows'
 import { renderWithProviders } from '@/test/renderWithProviders'
@@ -253,6 +254,24 @@ describe('WorkflowCanvas', () => {
     expect(paintOf('develop_ask')).toBe('current')
     expect(paintOf('develop')).toBe('passed')
     expect(screen.queryByText('사람 차례')).toBeNull()
+  })
+
+  // WP-2286 리뷰 후속: 늘어나는 경과는 그 노드 글자만 스스로 갱신한다 — 접힌 질문 노드면 주인 노드 글자가(주인 머문 시간 + 질문 경과) 센다.
+  it('run_liveQuestionNode_collapsedOwnerLabelTicks', async () => {
+    const at = new Date('2026-11-20T03:00:00Z').getTime()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.setSystemTime(at)
+      const run = detail('develop_ask', [
+        visit(1, 'start', 'COMPLETED'), visit(2, 'triage', 'COMPLETED'), visit(3, 'develop', 'COMPLETED'), visit(4, 'develop_ask', 'ACTIVE'),
+      ])
+      renderCanvas({ yaml: YAML, run: { detail: run, durations: { develop: 60_000, develop_ask: 5_000 }, at, liveNode: 'develop_ask' } })
+      expect(flowNode('develop')).toHaveTextContent(formatDurationMs(65_000))
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      expect(flowNode('develop')).toHaveTextContent(formatDurationMs(66_000))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('syntaxError_showsAlert', () => {

@@ -6,6 +6,7 @@ import {
   collapsedDurations,
   collapsedRunPaint,
   elapsedTickMs,
+  liveNodeKey,
   mentionTokensAsNames,
   nodeDurationsMs,
   paintRun,
@@ -14,7 +15,6 @@ import {
   questionOwners,
   runAskMarks,
   runDetailPollMs,
-  runDetailTickMs,
   runMoveRows,
   runUserNames,
   traversedEdges,
@@ -376,17 +376,16 @@ describe('elapsedTickMs', () => {
   })
 })
 
-// WP-2286: 경과 tick 은 진행 중이고 지금 노드에 열린 방문이 있을 때만 건다.
-describe('runDetailTickMs', () => {
+// WP-2286: 경과 글자는 진행 중이고 지금 노드에 열린 방문이 있을 때만 따로 갱신한다.
+describe('liveNodeKey', () => {
   const runAt = (status: string, leftAt: string | null) =>
     ({ run: { status, currentNode: 'work' }, nodeRuns: [{ nodeKey: 'work', leftAt }] }) as unknown as WorkflowRunDetail
-  it('runDetailTickMs_openVisit_followsElapsed', () => {
-    expect(runDetailTickMs(runAt('WAITING', null), { work: 10_000 })).toBe(1_000)
-    expect(runDetailTickMs(runAt('RUNNING', null), { work: 3_600_000 })).toBe(60_000)
+  it('liveNodeKey_openVisit_currentNode', () => {
+    expect(liveNodeKey(runAt('WAITING', null))).toBe('work')
+    expect(liveNodeKey(runAt('RUNNING', null))).toBe('work')
   })
-  it('runDetailTickMs_closedVisitOrEnded_null', () => {
-    expect(runDetailTickMs(runAt('SUSPENDED', '2026-11-20T02:00:00Z'), { work: 10_000 })).toBeNull()
-    expect(runDetailTickMs(runAt('COMPLETED', null), { work: 10_000 })).toBeNull()
-    expect(runDetailTickMs(undefined, undefined)).toBeNull()
+  it('liveNodeKey_closedVisitOrEnded_null', () => {
+    expect(liveNodeKey(runAt('SUSPENDED', '2026-11-20T02:00:00Z'))).toBeNull()
+    expect(liveNodeKey(runAt('COMPLETED', null))).toBeNull()
   })
 })

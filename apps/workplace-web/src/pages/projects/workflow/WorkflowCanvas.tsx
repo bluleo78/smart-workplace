@@ -96,6 +96,8 @@ interface NodeOverlay {
   paint: Record<string, NodePaint>
   durations: Record<string, number>
   askMarks: Record<string, AskMark>
+  /** 경과를 스스로 갱신하는 노드와 그 「경과 0」 시각(epoch ms) — 없으면 null(WP-2286) */
+  live: { key: string; since: number } | null
 }
 
 /** useFlowElements 의 보기 선택 — 질문 경로 펼침, 선택 노드, 노드별 검사 등급(편집기), 실행 칠(실행 보기) */
@@ -124,11 +126,18 @@ export function useFlowElements(graph: WorkflowGraph, { showAsk, selected = null
     const shown = new Set(view.nodes.map((n) => n.key))
     return questionOwners(new Set(graph.nodes.filter((n) => !shown.has(n.key)).map((n) => n.key)), graph.edges)
   }, [graph, view])
-  const overlay = useMemo<NodeOverlay | undefined>(() => (run && detail && fullPaint ? {
-    paint: collapsedRunPaint(fullPaint, owners),
-    durations: collapsedDurations(run.durations, owners),
-    askMarks: runAskMarks(detail, fullPaint, owners),
-  } : undefined), [run, detail, fullPaint, owners])
+  const overlay = useMemo<NodeOverlay | undefined>(() => {
+    if (!run || !detail || !fullPaint) return undefined
+    const durations = collapsedDurations(run.durations, owners)
+    // 머문 시간이 늘어나는 노드(접혔으면 그 주인) — 그 글자만 「경과 0」 시각(at - 그때까지 머문 시간)으로 스스로 갱신한다(WP-2286)
+    const liveKey = run.liveNode == null ? null : owners.get(run.liveNode) ?? run.liveNode
+    return {
+      paint: collapsedRunPaint(fullPaint, owners),
+      durations,
+      askMarks: runAskMarks(detail, fullPaint, owners),
+      live: liveKey != null && run.at != null && liveKey in durations ? { key: liveKey, since: run.at - durations[liveKey] } : null,
+    }
+  }, [run, detail, fullPaint, owners])
   // 실제로 지나간 선 — 그래프의 선 모두를 후보로 잰다(배치 결과의 선은 그래프 선의 출발·도착 쌍을 합친 것이라 edgeKey 판정 결과가 같다)
   const traversed = useMemo(() => (detail ? traversedEdges(detail.nodeRuns, graph.edges) : undefined), [detail, graph.edges])
   // 화면에 그리는 노드는 보이는 것(view.nodes)뿐이다 — 접혀 숨은 질문 노드는 positions 에도 없다.
@@ -157,6 +166,7 @@ export function useFlowElements(graph: WorkflowGraph, { showAsk, selected = null
         ...(overlay && {
           paint: overlay.paint[n.key],
           duration: n.key in overlay.durations ? formatDurationMs(overlay.durations[n.key]) : undefined,
+          durationSince: overlay.live?.key === n.key ? overlay.live.since : undefined,
           ask: overlay.askMarks[n.key],
         }),
       },
@@ -225,6 +235,10 @@ export function useFlowElements(graph: WorkflowGraph, { showAsk, selected = null
 export interface CanvasRun {
   detail: WorkflowRunDetail
   durations: Record<string, number>
+  /** durations 를 잰 시각(epoch ms) — liveNode 의 경과 글자가 여기서부터 이어 센다(WP-2286) */
+  at?: number
+  /** 머문 시간이 지금도 늘어나는 노드(liveNodeKey) — 없으면(null·생략) 고정 글자. 그 노드 글자만 스스로 갱신하고 캔버스는 다시 칠하지 않는다 */
+  liveNode?: string | null
 }
 
 /**
