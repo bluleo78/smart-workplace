@@ -1,5 +1,6 @@
 package com.workplace.notify.dto;
 
+import static com.workplace.notify.dto.NotificationApp.AI;
 import static com.workplace.notify.dto.NotificationApp.CALENDAR;
 import static com.workplace.notify.dto.NotificationApp.CHAT;
 import static com.workplace.notify.dto.NotificationApp.ISSUE;
@@ -28,7 +29,10 @@ public enum NotificationSettingItem {
   CALENDAR_REMINDER(CALENDAR, true, null), // 행위자 없음 → 「사람이」 한 칸
   WIKI_SHARED(WIKI, true, true),
   WIKI_ACCESS_REQUESTED(WIKI, true, true),
-  WIKI_ACCESS_APPROVED(WIKI, true, true);
+  WIKI_ACCESS_APPROVED(WIKI, true, true),
+  // AI 사용 한도 대기 알림(WP-2236) — 「AI가」 칸만 있고 기본 켬(관리자 전용 줄은 서비스가 따로 가린다).
+  AI_LIMIT_PERSONAL(AI, null, true), // 내 개인 비서가 한도에 걸려 쉼
+  AI_LIMIT_MANAGED(AI, null, true); // 워크스페이스 AI 계정·공통 비서가 한도에 걸려 쉼
 
   private final NotificationApp app;
   private final Boolean humanDefault; // null = 「사람이」 칸 없음
@@ -43,6 +47,14 @@ public enum NotificationSettingItem {
   /** 이 줄이 속한 앱(앱 전체 스위치 판정용). */
   public NotificationApp app() {
     return app;
+  }
+
+  /**
+   * 현재 워크스페이스의 활성 관리자에게만 보이고 바꿀 수 있는 줄인지(WP-2236) — 받는 사람이 관리자뿐인 알림이라 관리자가 아니면 줄이 헷갈린다. 판정은
+   * NotificationSettingService 가 조회·수정 모두 이 값 하나로 한다.
+   */
+  public boolean adminOnly() {
+    return this == AI_LIMIT_MANAGED;
   }
 
   /** 그 행위자 열에 칸이 있는지. */
@@ -103,15 +115,24 @@ public enum NotificationSettingItem {
       // 개인 비서 연결 회수(WP-1170)는 설정 줄이 없다 — 늘 보내므로 설정 판정을 거치지 않는다(NotificationService).
       // 새 앱 연결(WP-1686)도 모르는 연결을 알아채게 하는 계정 알림이라 같은 이유로 줄이 없다.
       // 메일 발송 실패(WP-1786)도 내 메일이 안 나간 것을 알리는 계정 알림이라 줄이 없다.
-      // AI 사용 한도 대기(WP-2108)도 내 AI 가 멈춘 것을 알리는 계정 알림이라 줄이 없다.
       // 개인 비서 Gen:iA 로그인 만료 7일 전·만료(WP-2175)도 내 비서 로그인을 알리는 계정 알림이라 줄이 없다.
       case PERSONAL_ASSISTANT_REVOKED,
           OAUTH_APP_CONNECTED,
           MAIL_SEND_FAILED,
-          AI_ASSISTANT_LIMIT_WAIT,
           PERSONAL_ASSISTANT_LOGIN_EXPIRING,
           PERSONAL_ASSISTANT_LOGIN_EXPIRED ->
           throw new IllegalArgumentException(type + " 는 알림 설정 없이 늘 보낸다");
+      // AI 사용 한도 대기(WP-2108)는 줄이 범위마다 달라 종류만으로는 한 줄을 못 고른다 — forLimitScope 로 고른다(WP-2236).
+      case AI_ASSISTANT_LIMIT_WAIT ->
+          throw new IllegalArgumentException(type + " 는 범위로 줄을 고른다 — forLimitScope(scope) 를 쓴다");
     };
+  }
+
+  /**
+   * AI 사용 한도 대기 알림의 범위(scope) → 설정 줄(WP-2236). 개인 비서만 「내 AI 비서」 줄이고, 워크스페이스 공통 비서·AI 계정·그 밖(null
+   * 포함)은 관리용 줄로 모은다 — 모르는 범위도 관리용으로 보내 알림이 설정 없이 새지 않게 한다.
+   */
+  public static NotificationSettingItem forLimitScope(String scope) {
+    return "PERSONAL_ASSISTANT".equals(scope) ? AI_LIMIT_PERSONAL : AI_LIMIT_MANAGED;
   }
 }

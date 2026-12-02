@@ -1,5 +1,6 @@
 package com.workplace.notify.service;
 
+import com.workplace.global.tenant.TenantContext;
 import com.workplace.notify.dto.NotificationActor;
 import com.workplace.notify.dto.NotificationApp;
 import com.workplace.notify.dto.NotificationSettingItem;
@@ -13,6 +14,7 @@ import com.workplace.notify.repository.NotificationRepository;
 import com.workplace.notify.repository.NotificationSettingRepository;
 import com.workplace.notify.repository.NotificationSettingRepository.CellKey;
 import com.workplace.user.dto.UserKind;
+import com.workplace.user.repository.UserRepository;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -34,17 +36,22 @@ public class NotificationSettingService {
 
   private final NotificationSettingRepository repo;
   private final NotificationRepository notifications;
+  private final UserRepository userRepository;
 
   /** 설정 전체 — 앱 스위치는 저장값 또는 켜짐, 칸은 저장값 또는 기본값(칸 없는 쪽은 null). */
   @Transactional(readOnly = true)
   public NotificationSettingsResponse get(long userId) {
     Map<NotificationApp, Boolean> apps = repo.findApps(userId);
     Map<CellKey, Boolean> cells = repo.findCells(userId);
+    // 관리자 판정 쿼리는 호출당 한 번만 한다.
+    boolean isAdmin = isWorkspaceAdmin(userId);
     List<AppSettings> out = new ArrayList<>();
     for (NotificationApp app : NotificationApp.values()) {
       List<ItemSettings> items = new ArrayList<>();
       for (NotificationSettingItem item : NotificationSettingItem.values()) {
         if (item.app() != app) continue;
+        // 관리자 전용 줄은 관리자가 아니면 목록에서 뺀다.
+        if (item.adminOnly() && !isAdmin) continue;
         items.add(
             new ItemSettings(
                 item,
@@ -62,6 +69,10 @@ public class NotificationSettingService {
     List<CellChange> cells = req.cells() == null ? List.of() : req.cells();
     for (CellChange c : cells) {
       if (!c.item().has(c.actor())) throw new NotificationSettingCellNotFoundException();
+    }
+    // 관리자 전용 줄은 관리자가 아니면 보이지 않으므로 없는 칸과 같게 400 — 저장 전에 막아 일부만 저장되는 일이 없다. 관리자 판정은 그런 칸이 있을 때만 한 번.
+    if (cells.stream().anyMatch(c -> c.item().adminOnly()) && !isWorkspaceAdmin(userId)) {
+      throw new NotificationSettingCellNotFoundException();
     }
     if (req.apps() != null) {
       req.apps().forEach((app, enabled) -> repo.upsertApp(userId, app, enabled));
@@ -123,5 +134,14 @@ public class NotificationSettingService {
       Map<CellKey, Boolean> cells, NotificationSettingItem item, NotificationActor actor) {
     if (!item.has(actor)) return null;
     return cells.getOrDefault(new CellKey(item, actor), item.defaultFor(actor));
+  }
+
+  /**
+   * 관리자 전용 줄(NotificationSettingItem#adminOnly — AI 계정·공통 비서 한도)을 보고 바꿀 수 있는지 — 현재 워크스페이스의 활성 관리자만.
+   * 테넌트가 없으면(선택 전 토큰) 관리자일 수 없다. 설정은 사용자 단위 글로벌 — 관리자인 워크스페이스에서 바꾼 값이 다른 워크스페이스에도 같이 적용된다.
+   */
+  private boolean isWorkspaceAdmin(long userId) {
+    Long tenantId = TenantContext.get();
+    return tenantId != null && userRepository.isWorkspaceActiveAdmin(userId, tenantId);
   }
 }

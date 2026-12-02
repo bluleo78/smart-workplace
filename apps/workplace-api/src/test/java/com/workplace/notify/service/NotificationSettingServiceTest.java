@@ -3,9 +3,14 @@ package com.workplace.notify.service;
 import static com.workplace.notify.dto.NotificationActor.AGENT;
 import static com.workplace.notify.dto.NotificationActor.HUMAN;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.workplace.notify.dto.NotificationApp;
 import com.workplace.notify.dto.NotificationSettingItem;
+import com.workplace.notify.dto.NotificationSettingsResponse;
+import com.workplace.notify.dto.UpdateNotificationSettingsRequest;
+import com.workplace.notify.dto.UpdateNotificationSettingsRequest.CellChange;
+import com.workplace.notify.exception.NotificationSettingCellNotFoundException;
 import com.workplace.notify.repository.NotificationSettingRepository;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
@@ -111,5 +116,90 @@ class NotificationSettingServiceTest extends IntegrationTestBase {
   void emptyRecipients() {
     assertThat(service.filterRecipients(List.of(), NotificationSettingItem.CHAT_DM, humanActor))
         .isEmpty();
+  }
+
+  /** 테넌트 1 의 활성 ADMIN. */
+  private long admin() {
+    long id = TestFixtures.createHuman(dsl);
+    TestFixtures.ensureActiveMember(dsl, id, 1L);
+    TestFixtures.grantRole(dsl, id, "ADMIN");
+    return id;
+  }
+
+  /** 테넌트 1 의 일반 멤버. */
+  private long member() {
+    long id = TestFixtures.createHuman(dsl);
+    TestFixtures.ensureActiveMember(dsl, id, 1L);
+    return id;
+  }
+
+  private static List<NotificationSettingItem> aiItems(NotificationSettingsResponse r) {
+    return r.apps().stream()
+        .filter(x -> x.app() == NotificationApp.AI)
+        .flatMap(x -> x.items().stream())
+        .map(NotificationSettingsResponse.ItemSettings::item)
+        .toList();
+  }
+
+  @Test
+  void get_admin_seesBothAiRows() {
+    NotificationSettingsResponse r = service.get(admin());
+    assertThat(aiItems(r))
+        .containsExactly(
+            NotificationSettingItem.AI_LIMIT_PERSONAL, NotificationSettingItem.AI_LIMIT_MANAGED);
+    assertThat(r.apps().get(r.apps().size() - 1).app()).isEqualTo(NotificationApp.AI);
+    r.apps()
+        .get(r.apps().size() - 1)
+        .items()
+        .forEach(
+            i -> {
+              assertThat(i.human()).isNull();
+              assertThat(i.agent()).isTrue();
+            });
+  }
+
+  @Test
+  void get_nonAdmin_seesOnlyPersonalRow() {
+    assertThat(aiItems(service.get(member())))
+        .containsExactly(NotificationSettingItem.AI_LIMIT_PERSONAL);
+  }
+
+  @Test
+  void update_nonAdmin_managedCell_throws_andNothingSaved() {
+    long u = member();
+    var req =
+        new UpdateNotificationSettingsRequest(
+            null,
+            List.of(
+                new CellChange(NotificationSettingItem.ISSUE_ASSIGNED, HUMAN, false),
+                new CellChange(NotificationSettingItem.AI_LIMIT_MANAGED, AGENT, false)));
+    assertThatThrownBy(() -> service.update(u, req))
+        .isInstanceOf(NotificationSettingCellNotFoundException.class);
+    var issue =
+        service.get(u).apps().stream()
+            .filter(x -> x.app() == NotificationApp.ISSUE)
+            .flatMap(x -> x.items().stream())
+            .filter(i -> i.item() == NotificationSettingItem.ISSUE_ASSIGNED)
+            .findFirst()
+            .orElseThrow();
+    assertThat(issue.human()).isTrue();
+  }
+
+  @Test
+  void update_admin_managedCell_saved() {
+    long u = admin();
+    var res =
+        service.update(
+            u,
+            new UpdateNotificationSettingsRequest(
+                null,
+                List.of(new CellChange(NotificationSettingItem.AI_LIMIT_MANAGED, AGENT, false))));
+    var managed =
+        res.apps().stream()
+            .flatMap(x -> x.items().stream())
+            .filter(i -> i.item() == NotificationSettingItem.AI_LIMIT_MANAGED)
+            .findFirst()
+            .orElseThrow();
+    assertThat(managed.agent()).isFalse();
   }
 }

@@ -2,10 +2,10 @@
 // 앱·항목·행위자별 알림 설정 타입(WP-913) — 백엔드 NotificationSettingsController 계약(GET/PUT /notification-settings)과 1:1.
 // e2e 팩토리가 상대 경로로 가져다 쓰므로 `@/` 별칭 import 를 두지 않는다.
 
-/** 알림 설정의 앱 묶음 — 응답 순서가 화면 카드 순서(이슈 → 채팅 → 캘린더 → 노트). */
-export type NotificationApp = 'ISSUE' | 'CHAT' | 'CALENDAR' | 'WIKI'
+/** 알림 설정의 앱 묶음 — 응답 순서가 화면 카드 순서(이슈 → 채팅 → 캘린더 → 노트 → AI). */
+export type NotificationApp = 'ISSUE' | 'CHAT' | 'CALENDAR' | 'WIKI' | 'AI'
 
-/** 알림 설정의 한 줄(알림 종류 하나). 서버 enum NotificationSettingItem 과 같은 18개. */
+/** 알림 설정의 한 줄(알림 종류 하나). 서버 enum NotificationSettingItem 과 같은 20개. */
 export type NotificationSettingItem =
   | 'ISSUE_ASSIGNED'
   | 'ISSUE_COMMENTED'
@@ -25,6 +25,9 @@ export type NotificationSettingItem =
   | 'WIKI_SHARED'
   | 'WIKI_ACCESS_REQUESTED'
   | 'WIKI_ACCESS_APPROVED'
+  // AI 사용 한도 대기 알림 — 관리용 줄은 서버가 현재 워크스페이스 활성 관리자에게만 내려준다(WP-2236)
+  | 'AI_LIMIT_PERSONAL'
+  | 'AI_LIMIT_MANAGED'
 
 /** 알림을 일으킨 쪽 — 줄마다 「사람이」·「AI가」 두 칸. */
 export type NotificationActor = 'HUMAN' | 'AGENT'
