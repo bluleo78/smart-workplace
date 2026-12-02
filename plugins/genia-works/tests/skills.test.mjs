@@ -2031,7 +2031,9 @@ test('기획안 쓰기 지시(plan-issue.md·ai-dev-flow.yaml): 제목·본문�
   includesAll(line, ['`update_issue({ issueKey, body, fileIds, version })`'], 'plan-issue.md 예시');
   // 워크플로우 정의는 운영 게시본(v5) 문구를 따른다(WP-2245) — 기획안 쓰기 절차 줄이 version 을 새로 읽어 update_issue 에 함께 보내라고 한다.
   const yamlLine = lineWith(yaml, '**기획안 쓰기**');
-  includesAll(yamlLine, ['`get_issue_detail` 도구로 `version` 을 새로 읽어', '`update_issue` 도구에 함께 보낸다'], 'ai-dev-flow.yaml');
+  includesAll(yamlLine, ['`get_issue_detail` 도구로 `version` 을 새로 읽어', '`update_issue` 도구에 함께 보낸다', '409', 'WP-2113'], 'ai-dev-flow.yaml');
+  // 예시 호출도 version 을 함께 싣는다 — plan-issue.md 와 같은 복사-실행 경로(리뷰 후속, PR #2042).
+  includesAll(yamlLine, ['`update_issue({ issueKey, body, fileIds, version })`'], 'ai-dev-flow.yaml 예시');
 });
 
 // deploy 스킬 본문과 배포 예외 문구(WP-2260) — 아래 deploy·work-loop 테스트가 함께 쓴다.

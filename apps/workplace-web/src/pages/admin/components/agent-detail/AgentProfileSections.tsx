@@ -188,7 +188,11 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
   const [instructions, setInstructions] = useState(savedInstructions);
   // 맡을 수 있는 난이도(WP-2245) — 고르기 값은 DEFAULT(도구 기본)|HIGH|MID|LOW. 저장된 값은 출처가 SET 일 때만 등급, 아니면 DEFAULT.
   const savedDifficulty: DifficultyChoice = agent.maxDifficultySource === 'SET' && agent.maxDifficulty ? agent.maxDifficulty : 'DEFAULT';
-  const [difficulty, setDifficulty] = useState<DifficultyChoice>(savedDifficulty);
+  // 관리자가 고르고 아직 저장하지 않은 등급만 따로 들고, 없으면 저장된 값을 보인다(WP-2245 리뷰 후속).
+  // 처음 연 값을 상태로 붙들면 다른 관리자가 바꾼 뒤 맡은 일만 고쳐 저장할 때 옛 등급이 새 등급을 덮어쓴다 —
+  // 저장된 값에서 바로 파생하면 다시 받은 상세를 따라가고, 고른 값은 말없이 바뀌지 않는다.
+  const [pickedDifficulty, setPickedDifficulty] = useState<DifficultyChoice | null>(null);
+  const difficulty = pickedDifficulty ?? savedDifficulty;
   const personal = agent.type === 'PERSONAL';
   // 맡은 일이나 지시·난이도 중 하나라도 저장된 값과 다르면 저장할 수 있다(지시는 실행 방식과 상관없이 따른다, WP-1368).
   const instructionsChanged = instructions.trim() !== savedInstructions;
@@ -244,7 +248,7 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
       {agent.defaultMaxDifficulty && (
         <div className="space-y-1.5">
           <Label htmlFor="agent-difficulty-select">맡을 수 있는 난이도</Label>
-          <Select value={difficulty} disabled={personal} onValueChange={(v) => setDifficulty(v as DifficultyChoice)}>
+          <Select value={difficulty} disabled={personal} onValueChange={(v) => setPickedDifficulty(v === savedDifficulty ? null : (v as DifficultyChoice))}>
             <SelectTrigger id="agent-difficulty-select" data-testid="agent-difficulty-select" className={settingsFieldClass}>
               <SelectValue />
             </SelectTrigger>
@@ -276,6 +280,9 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
               ...(instructionsChanged ? { instructions: instructions.trim() } : {}),
               // 난이도도 바뀌었을 때만 보낸다 — 「기본」은 빈 문자열(서버가 지워 도구 기본으로), 빼면 서버가 그대로 둔다.
               ...(difficultyChanged ? { maxDifficulty: difficulty === 'DEFAULT' ? '' : difficulty } : {}),
+            }, {
+              // 저장했으면 고른 값을 놓고 다시 받은 저장 값을 따른다 — 붙들고 있으면 나중에 바뀐 등급을 또 덮어쓴다.
+              onSuccess: () => setPickedDifficulty(null),
             })
           }
         >

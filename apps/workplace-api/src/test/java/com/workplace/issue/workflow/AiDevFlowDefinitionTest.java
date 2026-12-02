@@ -135,8 +135,8 @@ class AiDevFlowDefinitionTest {
                   // 맡을 수 있는 난이도로 거른다(WP-2245)
                   "maxDifficulty",
                   "LOW < MID < HIGH",
-                  // 분류 출력이 없는 옛 실행은 MID 로 본다
-                  "둘 다 없으면(분류 출력이 없는 옛 실행) `MID`",
+                  // 난이도 출력이 없으면(옛 실행 등) MID 로 본다
+                  "`MID` 로 보고(출처 `기본`)",
                   // 등급 미달로 모두 빠졌을 때 묻는 방안
                   "한 단계 낮은",
                   // INTERNAL AI 는 넘겨도 시작하지 않는다
@@ -563,6 +563,25 @@ class AiDevFlowDefinitionTest {
     // 옛 규칙: get_member 의 자리(slots)로 고르고 끝나지 않은 이슈 수로 비교하던 문구
     assertThat(text).doesNotContain("`get_member` 가 자리");
     assertThat(text).doesNotContain("끝나지 않은 이슈가 가장 적은");
+  }
+
+  /**
+   * 이슈 난이도는 분류·넘기기 중 가장 최근에 쓴 값이다 — context 는 노드마다 지난 출력을 남겨, 넘기기 값을 늘 먼저 읽으면 넘기기 뒤 다시 분류한 새 값을 옛
+   * 넘기기 값이 이긴다. 값이 없어 MID 로 볼 때는 이동 의견에 적어 조용히 넘기지 않는다(WP-2245 리뷰 후속).
+   */
+  @Test
+  @DisplayName("개발자 할당은 가장 최근에 쓴 난이도를 쓰고, 없으면 MID 로 본다고 이동 의견에 적는다(WP-2245 리뷰 후속)")
+  void developerPick_usesLatestDifficultyAndNotesMissing() {
+    String text = node("assign").instructions();
+
+    assertThat(text).contains("가장 최근에 쓴 `difficulty`").contains("마지막으로 지나간 노드");
+    assertThat(text).contains("분류 난이도 없음 — MID 로 봄");
+    // 분류 값도 그 분류가 실제로 냈을 때만 쓴다 — context 에 남은 앞 회차 값을 쓰지 않는다.
+    assertThat(text).contains("가장 최근 `[분류]` 댓글에 `난이도 <값>` 이 있을 때만");
+    // 「한 단계 낮은 AI 에게 맡김」 답은 낮춘 값으로 다시 고른다 — 난이도를 다시 정하면 같은 질문으로 돌아간다.
+    assertThat(text).contains("출처 `낮춤`").contains("이슈 난이도 1~3으로 다시 정하지 않는다");
+    // 옛 규칙: 넘기기 값을 늘 먼저 읽던 문구
+    assertThat(text).doesNotContain("`difficulty` 출력(가장 최근 값), 없으면 분류");
   }
 
   /** 펼친 지시에는 shared 이름이 붙지 않으므로 글마다 제목을 달아 노드 지시의 「…」 참조가 가리킬 곳을 둔다(최종 리뷰 I2). */

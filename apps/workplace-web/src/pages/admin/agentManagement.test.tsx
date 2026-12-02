@@ -542,6 +542,15 @@ function detailWithDifficulty(difficulty: Record<string, unknown>) {
   )
 }
 
+// 상세 응답의 난이도 칸을 테스트 도중 바꿀 수 있는 핸들러 — 다른 관리자가 바꾼 뒤 다시 받는 상황을 흉내 낸다.
+function mutableDetail(initial: Record<string, unknown>) {
+  let current = initial
+  const detail = http.get('/api/v1/admin/agents/:id', ({ params }) =>
+    HttpResponse.json({ ...makeAgents().find((a) => a.id === Number(params.id)), ...current }),
+  )
+  return { detail, setDifficulty: (next: Record<string, unknown>) => { current = next } }
+}
+
 describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
   test('고른 등급 「상」·기본 「기본 — 하 (opencode)」·도구 없음 「기본 — 중 (모름)」을 보이고 안내 문구가 있다', async () => {
     const { unmount } = await renderDetail(100, {}, [
@@ -588,6 +597,42 @@ describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
     await user.click(screen.getByTestId('agent-duty-save'))
     await waitFor(() => expect(calls.puts).toHaveLength(1))
     expect(calls.puts[0]).not.toHaveProperty('maxDifficulty')
+  })
+
+  // 리뷰 후속(PR #2042): 화면을 연 뒤 다른 관리자가 등급을 바꾸면, 다시 받은 상세의 등급으로 고르기가 맞춰져야
+  // 맡은 일만 고쳐 저장할 때 처음 본 옛 등급(상)이 새 등급(하)을 덮어쓰지 않는다.
+  test('다시 받은 상세의 등급이 바뀌면 고르기가 그 값으로 맞춰지고, 맡은 일만 저장할 때 옛 등급을 보내지 않는다', async () => {
+    const { detail, setDifficulty } = mutableDetail(SET_HIGH)
+    const { user, calls } = await renderDetail(100, {}, [detail])
+    expect(await screen.findByTestId('agent-difficulty-select')).toHaveTextContent('상')
+
+    // 다른 관리자가 「하」로 바꿨다 — 내 저장 뒤 상세를 다시 받으면 그 값이 온다.
+    setDifficulty({ ...SET_HIGH, maxDifficulty: 'LOW' })
+    await user.click(screen.getByLabelText('맡은 일'))
+    await user.paste('설명')
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(calls.puts).toHaveLength(1))
+    await waitFor(() => expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('하'))
+
+    await user.click(screen.getByLabelText('맡은 일'))
+    await user.paste(' 더')
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(calls.puts).toHaveLength(2))
+    expect(calls.puts[1]).not.toHaveProperty('maxDifficulty')
+  })
+
+  // 리뷰 후속 리뷰: 고르고 아직 저장하지 않은 값은 다시 받은 저장 값이 말없이 덮지 않는다.
+  test('고르고 저장하지 않은 등급은 다시 받은 상세의 등급이 바뀌어도 그대로 남는다', async () => {
+    const { detail, setDifficulty } = mutableDetail(SET_HIGH)
+    const { user, queryClient } = await renderDetail(100, {}, [detail])
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+
+    setDifficulty({ ...SET_HIGH, maxDifficulty: 'LOW' })
+    await queryClient.invalidateQueries()
+    // 다시 받은 뒤에도 고른 「중」이 남고, 저장할 수 있다.
+    await waitFor(() => expect(screen.getByTestId('agent-duty-save')).toBeEnabled())
+    expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('중')
   })
 
   test('개인 비서 — 고르기가 막힌다', async () => {
