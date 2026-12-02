@@ -22,6 +22,9 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   start_issue_workflow: ['write', false, false, false],
   move_issue_workflow: ['write', false, true, false],
   recover_issue_workflow: ['write', false, false, false], // WP-2246
+  // WP-2242: 담당 바꾸기는 성공하면 revision 이 올라 같은 요청의 재시도가 409/422 라 멱등 아님, 이동처럼 값을 지우지 않아 비파괴. 내 차례 조회는 읽기.
+  reassign_issue_workflow: ['write', false, false, false],
+  list_my_workflow_turns: ['read', R, R, R],
   get_issue_workflow: ['read', R, R, R],
   // WP-1988: 정의 저장은 publish 가 부를 때마다 새 버전을 만들어 멱등 아님, 게시본·지난 버전이 남아 비파괴.
   update_workflow: ['write', false, false, false],

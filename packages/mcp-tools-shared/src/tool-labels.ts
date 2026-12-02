@@ -29,6 +29,8 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   start_issue_workflow: { label: '워크플로우 시작', icon: '▶️' },
   move_issue_workflow: { label: '워크플로우 넘기기', icon: '⏭️' },
   recover_issue_workflow: { label: '멈춘 워크플로우 조치', icon: '🛠️' }, // WP-2246: 멈춘 실행 다시 시도·onError·옮기기·취소
+  reassign_issue_workflow: { label: '워크플로우 담당 바꾸기', icon: '🔁' }, // WP-2242
+  list_my_workflow_turns: { label: '내 워크플로우 차례', icon: '🙋' }, // WP-2242
   watch_issue: { label: '이슈 구독 변경', icon: '👀' }, // WP-421: watch_issue·unwatch_issue 통합(watching)
   // 프로젝트
   list_projects: { label: '프로젝트 목록', icon: '🗂️' },

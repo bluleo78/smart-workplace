@@ -70,6 +70,8 @@ export const CARD_ONLY_SHARED_TOOLS: Readonly<Record<string, readonly string[]>>
  * 보충을 요청하는 반복 업무(VOC 관리)를 위해서다(add_issue_chat 은 도구 신원이 AI 자신일 때만 — buildTools 의 recurringSelfIdentity). report_agent_work·claim_issue 는 반복 실행에서도 계속 제외한다.
  * WP-2247: get_agent_availability 도 같다 — 담당 후보 AI 를 고르는 외부 AI(work-loop)가 접속·자리를 비교하는 도구이고, 서버 AI 는 담당 지정을 스스로 하지 않아 쓸 데가 없다.
  * WP-2246: recover_issue_workflow 도 같다 — 멈춘 워크플로우 실행의 조치(다시 시도·옮기기·취소)는 사람·외부 AI(work-loop)가 정하는 일이고, 서버 AI 가 자기 노드의 멈춤을 스스로 풀게 하지 않는다.
+ * WP-2242: reassign_issue_workflow·list_my_workflow_turns 도 같다 — 노드 담당 바꾸기는 관리 권한 사람의 일이고, 내 차례 조회는 외부 AI(work-loop)가
+ * 이슈 담당이 아닌 내 AI 노드를 후보로 찾는 도구다(서버 AI 는 노드 깨우기 시점에 일을 받는다).
  * tools.test.ts 의 "공유 도구 전부 노출" 검사도 이 목록만 빼고 본다. CARD_ONLY_SHARED_TOOLS 와 달리 대체 도구(확인 카드)는 없다.
  */
 export const AI_AGENT_EXCLUDED_SHARED_TOOLS: ReadonlySet<string> = new Set([
@@ -79,6 +81,8 @@ export const AI_AGENT_EXCLUDED_SHARED_TOOLS: ReadonlySet<string> = new Set([
   'claim_issue',
   'get_agent_availability',
   'recover_issue_workflow',
+  'reassign_issue_workflow',
+  'list_my_workflow_turns',
 ]);
 
 /**

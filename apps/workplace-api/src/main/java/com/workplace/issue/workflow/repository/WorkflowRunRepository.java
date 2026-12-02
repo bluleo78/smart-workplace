@@ -2,6 +2,7 @@ package com.workplace.issue.workflow.repository;
 
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.NODE_RUN;
+import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.WORKFLOW;
 import static com.workplace.jooq.Tables.WORKFLOW_MOVE_IDEMPOTENCY;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
@@ -161,6 +162,21 @@ public class WorkflowRunRepository {
             .where(NODE_RUN.ID.eq(nodeRunId))
             .and(NODE_RUN.STATUS.eq(RunState.NODE_ACTIVE))
             .and(DSL.cardinality(NODE_RUN.ASSIGNEE_IDS).eq(0))
+            .execute()
+        == 1;
+  }
+
+  /**
+   * 열린 방문의 담당 바꾸기(WP-2242) — 아직 나오지 않은(left_at 없음) 방문의 담당만 통째로 바꾼다. 방문 번호·들어간 시각·상태는 그대로라 방문 수에 세지
+   * 않는다. workflow_assigned_ids(워크플로우가 이슈 담당에 더한 사람)는 건드리지 않는다 — 이슈 담당은 이 변경과 따로다.
+   *
+   * @return 갱신했으면 true(이미 닫힌 방문이면 false)
+   */
+  public boolean replaceNodeRunAssignees(long nodeRunId, List<Long> assigneeIds) {
+    return dsl.update(NODE_RUN)
+            .set(NODE_RUN.ASSIGNEE_IDS, assigneeIds.toArray(Long[]::new))
+            .where(NODE_RUN.ID.eq(nodeRunId))
+            .and(NODE_RUN.LEFT_AT.isNull())
             .execute()
         == 1;
   }
@@ -671,8 +687,12 @@ public class WorkflowRunRepository {
    *
    * <p>사람 노드(human_task) 판정·프로젝트 읽기 권한은 모델·접근 판정이 필요해 부르는 쪽(서비스)이 거른다. 앞 방문의 행위자는 같은 실행에서 id 가 바로
    * 앞인 방문의 actor_id 다.
+   *
+   * <p>{@code agentNodes} 가 true 면 AI 노드(agent_task)용이다(WP-2255) — AI 노드는 실행이 RUNNING 으로도 머무르므로 실행
+   * 상태를 RUNNING·WAITING 으로 넓힌다. {@code projectKey} 가 있으면 그 프로젝트의 이슈만 거른다(없으면 전체).
    */
-  public List<MyTurnRow> findMyActiveTurns(long userId, int limit, int offset) {
+  public List<MyTurnRow> findMyActiveTurns(
+      long userId, boolean agentNodes, String projectKey, int limit, int offset) {
     var cur = NODE_RUN.as("cur");
     var prev = NODE_RUN.as("prv");
     Field<Long> handedBy =
@@ -708,9 +728,19 @@ public class WorkflowRunRepository {
         .on(ISSUE.ID.eq(WORKFLOW_RUN.ISSUE_ID))
         .where(cur.STATUS.eq("ACTIVE"))
         .and(DSL.val(userId).eq(DSL.any(cur.ASSIGNEE_IDS)))
-        .and(WORKFLOW_RUN.STATUS.eq("WAITING"))
+        .and(
+            agentNodes
+                ? WORKFLOW_RUN.STATUS.in("RUNNING", "WAITING")
+                : WORKFLOW_RUN.STATUS.eq("WAITING"))
         .and(cur.NODE_KEY.eq(WORKFLOW_RUN.CURRENT_NODE))
         .and(ISSUE.DELETED_AT.isNull())
+        .and(
+            projectKey == null
+                ? DSL.noCondition()
+                : ISSUE.PROJECT_ID.in(
+                    select(PROJECT.ID)
+                        .from(PROJECT)
+                        .where(PROJECT.KEY.eq(projectKey.toUpperCase(java.util.Locale.ROOT)))))
         .orderBy(cur.ENTERED_AT.asc(), cur.ID.asc())
         .limit(limit)
         .offset(offset)

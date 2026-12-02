@@ -119,10 +119,13 @@ class MoveRulesTest {
   }
 
   @Test
-  @DisplayName("이슈 담당에서 빠진 노드 담당은 담당으로 보지 않는다")
-  void removedFromIssue_notAssignee() {
+  @DisplayName("이슈 담당에서 빠졌어도 노드 담당이면 담당으로 본다 — 노드 담당은 이슈 담당과 따로다(WP-2242)")
+  void removedFromIssue_stillNodeAssignee() {
     RunState s = RunModels.state(SPEC, "dev", 3, list(DEV1), ids(), Map.of(), Map.of());
-    assertThat(firstCode(check(s, submit(outputs("prUrl", PR)), new MoveActor(DEV1, false))))
+    assertThat(check(s, submit(outputs("prUrl", PR)), new MoveActor(DEV1, false))).isEmpty();
+    // 이슈 담당이어도 노드 담당이 아니면 담당이 아니다.
+    RunState other = RunModels.state(SPEC, "dev", 3, list(DEV1), ids(DEV2), Map.of(), Map.of());
+    assertThat(firstCode(check(other, submit(outputs("prUrl", PR)), new MoveActor(DEV2, false))))
         .isEqualTo("WORKFLOW_NOT_ASSIGNEE");
   }
 

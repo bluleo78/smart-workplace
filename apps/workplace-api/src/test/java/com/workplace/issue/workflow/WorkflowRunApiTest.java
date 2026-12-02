@@ -933,8 +933,8 @@ class WorkflowRunApiTest extends IntegrationTestBase {
   }
 
   @Test
-  @DisplayName("사람이 이슈에서 뺀 담당은 node_run 에 남아 있어도 넘길 수 없고 담당도 되살아나지 않는다")
-  void removedAssignee_cannotMove() {
+  @DisplayName("사람이 이슈에서 뺀 담당도 node_run 에 노드 담당으로 남아 있으면 넘길 수 있다(WP-2242 — 노드 담당은 이슈 담당과 따로다)")
+  void removedFromIssueAssignee_stillNodeAssignee_canMove() {
     long wf = publish(spec());
     long issue = issue(lead, dev2);
     ok(startReq(issue, wf, false), lead);
@@ -944,10 +944,9 @@ class WorkflowRunApiTest extends IntegrationTestBase {
             .content(json("userIds", List.of(dev2))),
         pm);
 
-    assertCode(
-        expect(moveReq(issue, "triage", "ready", null, List.of(dev1), null, 0, "k1"), lead, 403),
-        "WORKFLOW_NOT_ASSIGNEE");
-    assertThat(issueAssignees(issue)).containsExactly(dev2);
+    JsonNode moved =
+        ok(moveReq(issue, "triage", "ready", null, List.of(dev1), null, 0, "k1"), lead);
+    assertThat(moved.get("currentNode").get("key").asString()).isEqualTo("dev");
   }
 
   @Test

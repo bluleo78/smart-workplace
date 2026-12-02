@@ -761,3 +761,39 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
     expect(screen.queryByRole('button', { name: '조치' })).not.toBeInTheDocument()
   })
 })
+
+// 「담당 바꾸기」 단추(WP-2242) — 관리자·진행 중 실행·열린 이슈의 지금 단계에만.
+describe('AI 작업 단계 카드 — 담당 바꾸기 단추', () => {
+  const withRole = (over: object = {}) => ({ ...runningView, currentNode: { ...runningView.currentNode, roleKey: 'dev' }, ...over })
+  const open = (view: object, props: { isManager?: boolean; closed?: boolean } = {}) =>
+    renderScreen(card(props), { path: '/projects/WP/issues/1', handlers: handlers(view) })
+
+  test('manager_running_showsButton', async () => {
+    open(withRole(), { isManager: true })
+    expect(await screen.findByRole('button', { name: '담당 바꾸기' })).toBeInTheDocument()
+  })
+
+  test('nonManager_noButton', async () => {
+    open(withRole())
+    await screen.findByText('구현 질문 답변')
+    expect(screen.queryByRole('button', { name: '담당 바꾸기' })).not.toBeInTheDocument()
+  })
+
+  test('closedIssue_noButton', async () => {
+    open(withRole(), { isManager: true, closed: true })
+    await screen.findByText('구현 질문 답변')
+    expect(screen.queryByRole('button', { name: '담당 바꾸기' })).not.toBeInTheDocument()
+  })
+
+  test('endedRun_noButton', async () => {
+    open(withRole({ status: 'COMPLETED' }), { isManager: true })
+    await screen.findByText('구현 질문 답변')
+    expect(screen.queryByRole('button', { name: '담당 바꾸기' })).not.toBeInTheDocument()
+  })
+
+  test('nodeWithoutRole_noButton', async () => {
+    open(runningView, { isManager: true })
+    await screen.findByText('구현 질문 답변')
+    expect(screen.queryByRole('button', { name: '담당 바꾸기' })).not.toBeInTheDocument()
+  })
+})

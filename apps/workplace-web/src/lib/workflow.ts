@@ -336,6 +336,25 @@ export function useRecoverIssueWorkflow(issueId: number, projectKey: string) {
   })
 }
 
+/**
+ * 진행 중 노드의 담당 바꾸기(WP-2242) — 노드는 그대로 두고 그 노드 방문의 담당만 같은 역할 구성원으로 바꾼다. 관리자만.
+ * 낡은 화면(STALE)이어도 새로 읽는다.
+ */
+export function useReassignIssueWorkflow(issueId: number, projectKey: string) {
+  const { refresh, refreshIfStale } = useIssueWorkflowRefresh(issueId, projectKey)
+  return useMutation({
+    mutationFn: (v: { nodeKey: string; expectedRevision: number; assigneeIds: number[]; comment?: string }) =>
+      client.post<IssueWorkflowView>(`/issues/${issueId}/workflow/reassign`, v).then((r) => r.data),
+    onSuccess: refresh,
+    onError: refreshIfStale,
+  })
+}
+
+/** 담당 바꾸기를 할 수 있는 실행 상태 — 진행 중(RUNNING·WAITING·SUSPENDED)만. 끝난 실행은 서버가 WORKFLOW_NOT_ACTIVE 로 거절한다. */
+export function canReassignStatus(status: RunStatus | null | undefined): boolean {
+  return status === 'RUNNING' || status === 'WAITING' || status === 'SUSPENDED'
+}
+
 /** 이슈 이력 탭에 섞는 한 줄 — 워크플로우 단계 이동 기록(WP-1989). 이력 줄(IssueHistoryEntry)과 `kind` 로 가른다. */
 export interface TimelineRow {
   kind: 'workflow'

@@ -12,7 +12,7 @@ import java.util.Set;
 
 /**
  * 머무는 노드의 담당 정하기(설계 §6 시작·§7 표·§11 options). DB·Spring 없는 순수 함수. 생략 결과의 담당은 지금 담당 → 이전 담당 → 도착 역할
- * 구성원 순이다(WP-2183) — 이번 방문에 사람이 이슈에서 뺀 지금 담당은 이전 담당·유일 후보로 자동으로 되살리지 않는다.
+ * 구성원 순이다(WP-2183). ① 은 지금 노드 담당 기준이고 이슈 담당 여부는 보지 않는다(WP-2242).
  *
  * <p>왜: 이동 검증({@link MoveRules#check})·저장·조회 view 가 같은 후보(pool)·기준을 써야 「view 는 고르라 했는데 이동은 거절」 같은
  * 어긋남이 없다(원장 R1). 역할 구성원은 {@link RunRoleMembers} 의 정확한 username 해석만 쓴다.
@@ -65,11 +65,10 @@ public final class AssigneeResolution {
 
   /**
    * assigneeRole 판정의 기준 사람들(설계 §8) — assignTo 가 역할이면 assigneeIds(모두 그 역할의 지금 구성원일 때만) 또는 그 역할의 지금
-   * 구성원, keep·생략이면 현재 노드 담당 ∩ 지금 이슈 담당. 담당 확정보다 먼저 정한다. (생략의 ②·③ 은 도착 노드를 알아야 해서 라우팅 기준에는 쓰지 않는다.)
+   * 구성원, keep·생략이면 현재 노드 담당. 담당 확정보다 먼저 정한다. (생략의 ②·③ 은 도착 노드를 알아야 해서 라우팅 기준에는 쓰지 않는다.)
    *
-   * <p>왜 이슈 담당과 교집합: {@link #forMove} 의 생략 기준·{@link MoveActor} 의 담당 판정처럼 사람이 이슈에서 뺀 노드 담당은 더 이상 그
-   * 노드의 담당이 아니다(원장 R1 — check·plan·options 가 같은 기준). 교집합이 비면 기준도 비어 assigneeRole 조건은 맞지 않고 decision
-   * 의 다른 조건·default 로 간다 — 기준이 빈 다른 경로({@code WorkflowRouting} 의 판정)와 같다.
+   * <p>왜 노드 담당만 보나(WP-2242): 노드 담당은 이슈 담당과 따로 바뀌므로({@link #forMove} 의 생략 기준·{@link MoveActor} 의 담당
+   * 판정과 같게) 이슈 담당과 교집합을 하지 않는다(원장 R1 — check·plan·options 가 같은 기준).
    *
    * <p>왜 검증된 id 만 쓰나: 연쇄가 end 에 닿거나 한도를 넘으면 담당 고르기({@link #forMove})가 그 id 들을 담당으로 쓰지 않는다. 아무 id 나
    * 기준으로 받으면 이동자가 decision 을 end 로 몰 수 있다(코드 리뷰 R28). 역할 밖 id 가 섞이면 보내지 않은 것처럼 역할 구성원으로 판정하고, 그 id
@@ -83,12 +82,12 @@ public final class AssigneeResolution {
       List<Long> req = distinct(requested);
       return !req.isEmpty() && roleIds.containsAll(req) ? req : roleIds;
     }
-    return keepIn(state.nodeAssignees(), state.issueAssignees());
+    return distinct(state.nodeAssignees());
   }
 
   /**
    * 이동의 담당(설계 §7 표). 생략(assignTo 없음)은 ① 지금 담당 ∩ Y → ② 그 노드의 이전 담당 ∩ Y → ③ Y 구성원(한 명이면 자동, 여럿이면 고르기,
-   * 없으면 남은 구성원 없음) 순으로 정한다(WP-2183). 이번 방문에 사람이 이슈에서 뺀 지금 담당은 ② 기준·③ 자동 배정으로 되살리지 않는다(고르기).
+   * 없으면 남은 구성원 없음) 순으로 정한다(WP-2183). ① 의 지금 담당은 이슈 담당 여부와 무관하다(WP-2242).
    *
    * <p>연쇄 한도를 넘었거나 end 면 담당을 바꾸지 않으므로 빈 결과다 — 한도면 이동은 200 으로 SUSPENDED 가 된다(§8). 단 assignTo 역할 밖
    * assigneeIds 는 여기서도 NOT_IN_ROLE 이다(R28).
@@ -127,12 +126,6 @@ public final class AssigneeResolution {
     if (!KEEP.equals(outcome.assignTo())) {
       // 생략 + 기준 없음 ③ — 도착 역할 구성원에서 정한다(한 명이면 자동, 여럿이면 고르기, 0명이면 남은 구성원 없음).
       List<Long> roleIds = members.nodeIds(target);
-      if (req.isEmpty() && onlyMemberRemovedFromIssue(roleIds, state)) {
-        // 그 한 명이 방금 사람이 이슈에서 뺀 지금 담당이면 자동으로 되살리지 않고 고르게 한다(코드 리뷰 — 뺀 사람을 조용히 다시 넣지 않는다).
-        return Resolution.fail(
-            MoveViolation.assigneeRequired(
-                y, usernames(roleIds, members), "다음 단계 담당을 이 역할 중에서 골라 주세요."));
-      }
       return pickFromPool(roleIds, req, y, members);
     }
     // keep 인데 기준이 없으면 Y 안에서 골라야 한다(한 명이어도 — 「그 사람에게」라는 뜻이라 자동 배정하지 않는다).
@@ -195,7 +188,7 @@ public final class AssigneeResolution {
    * 구성원·아니면 빈 목록이고 required 는 null.
    *
    * <p>생략 결과의 후보는 ① 지금 담당(역할 안) → ② 도착 노드의 이전 담당(역할 안) → ③ 역할 구성원 순으로 정하고, 이때 required 는 {@code
-   * size != 1} 이다(한 명이면 자동, 여럿이면 고름). 이번 방문에 사람이 이슈에서 뺀 지금 담당은 ② 에 쓰지 않고, ③ 의 유일 후보면 고르기 필수다.
+   * size != 1} 이다(한 명이면 자동, 여럿이면 고름). ① 의 지금 담당은 이슈 담당 여부와 무관하다(WP-2242).
    *
    * @param from 쓰지 않음(계획 서명 호환). 생략의 기준은 state 의 지금 node_run 담당(①)과 노드별 이전 담당(②), 역할 구성원(③)으로 본다
    */
@@ -225,19 +218,7 @@ public final class AssigneeResolution {
       return new Options(roleIds, true);
     }
     // 생략 + 기준 없음 ③ — 한 명이면 자동으로 정해지므로 고르기 불필요, 여럿·0명이면 요청이 보내야 한다.
-    // 그 한 명이 사람이 이슈에서 뺀 지금 담당이면 forMove 와 같게 고르기 필수.
-    return new Options(roleIds, roleIds.size() != 1 || onlyMemberRemovedFromIssue(roleIds, state));
-  }
-
-  /**
-   * ③ 의 유일한 후보가 지금 노드 담당이었는데 사람이 이슈에서 뺀 사람인가 — 그렇다면 자동 배정하면 뺀 사람이 조용히 되돌아온다. forMove·options 가 같은
-   * 판정을 써야 이동 검증과 화면의 필수 표시가 어긋나지 않는다(원장 R1).
-   */
-  private static boolean onlyMemberRemovedFromIssue(List<Long> roleIds, RunState state) {
-    if (roleIds.size() != 1) {
-      return false;
-    }
-    return removedFromIssueThisVisit(roleIds.get(0), state);
+    return new Options(roleIds, roleIds.size() != 1);
   }
 
   /** 역할 X 의 후보 — X ∩ 도착 노드 후보(노드 후보 순서), decision 을 지났고 비면 도착 노드 후보. */
@@ -251,8 +232,8 @@ public final class AssigneeResolution {
   }
 
   /**
-   * keep·생략의 기준. keep 은 최종 노드의 가장 최근 담당 ∩ Y. 생략은 ① 지금 노드 담당 ∩ 지금 이슈 담당 ∩ Y, 비면 ② 같은 실행에서 최종 노드의 가장
-   * 최근 담당 ∩ Y(그중 이번 방문에 사람이 이슈에서 뺀 지금 노드 담당이 있으면 쓰지 않는다). 둘 다 비면 빈 목록(호출자가 ③ 역할 구성원으로 정한다).
+   * keep·생략의 기준. keep 은 최종 노드의 가장 최근 담당 ∩ Y. 생략은 ① 지금 노드 담당 ∩ Y(이슈 담당 여부와 무관 — WP-2242), 비면 ② 같은
+   * 실행에서 최종 노드의 가장 최근 담당 ∩ Y. 둘 다 비면 빈 목록(호출자가 ③ 역할 구성원으로 정한다).
    *
    * <p>왜 ② 는 도착이 지금 노드와 다를 때만: lastAssigneesByNode 는 지금 노드도 들고 이슈 담당 필터가 없어, 같은 노드로 돌아갈 때 쓰면 사람이
    * 이슈에서 뺀 담당을 되살린다. ② 에 이슈 담당 필터를 걸지 않는 이유는 이동이 앞 노드 담당을 이슈에서 빼므로(assigneeDiff) 「이전 담당에게 되돌림」이 깨지기
@@ -264,20 +245,11 @@ public final class AssigneeResolution {
     if (KEEP.equals(outcome.assignTo())) {
       return keepIn(state.lastAssigneesByNode().get(stopNode), roleIds);
     }
-    List<Long> current = keepIn(keepIn(state.nodeAssignees(), state.issueAssignees()), roleIds);
+    List<Long> current = keepIn(state.nodeAssignees(), roleIds);
     if (!current.isEmpty() || stopNode.equals(state.currentNode())) {
       return current;
     }
-    // ② 의 이전 담당 중 이번 방문에 이슈에서 뺀 사람이 있으면 ③ 으로 넘긴다(되살리지 않되, ③ 에서 직접 고를 수는 있게).
-    List<Long> previous = keepIn(state.lastAssigneesByNode().get(stopNode), roleIds);
-    return previous.stream().anyMatch(id -> removedFromIssueThisVisit(id, state))
-        ? List.of()
-        : previous;
-  }
-
-  /** 지금 노드 담당이었는데 사람이 이슈에서 뺀 사람인가(이번 방문 동안). */
-  private static boolean removedFromIssueThisVisit(Long id, RunState state) {
-    return state.nodeAssignees().contains(id) && !state.issueAssignees().contains(id);
+    return keepIn(state.lastAssigneesByNode().get(stopNode), roleIds);
   }
 
   /** 후보에서 고르기 — 보냈으면 모두 후보 안이어야, 안 보냈으면 한 명일 때만 그 사람. */
@@ -326,7 +298,7 @@ public final class AssigneeResolution {
   }
 
   /** null·중복을 뺀 목록(null 이면 빈 목록). */
-  private static List<Long> distinct(List<Long> ids) {
+  public static List<Long> distinct(List<Long> ids) {
     if (ids == null) {
       return List.of();
     }
@@ -340,7 +312,7 @@ public final class AssigneeResolution {
   }
 
   /** 후보 username 쉼표 목록(오류 errors.candidates). */
-  private static String usernames(List<Long> ids, RunRoleMembers members) {
+  public static String usernames(List<Long> ids, RunRoleMembers members) {
     List<String> names = new ArrayList<>();
     for (Long id : ids) {
       members.username(id).ifPresent(names::add);

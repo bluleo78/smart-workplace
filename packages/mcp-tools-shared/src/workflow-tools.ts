@@ -26,6 +26,7 @@ import type {
   MemberToolClient,
   MoveWorkflowBody,
   RecoverWorkflowBody,
+  ReassignWorkflowBody,
   WorkflowAssignmentEntryRow,
   WorkflowAssignmentsRow,
   WorkflowProblemRow,
@@ -65,6 +66,24 @@ export const recoverIssueWorkflowInput = z.object({
   expectedRevision: z.number().int().min(0),
   // 되돌릴 수 없는 노드를 이미 지난 실행을 앞으로 옮길 때의 확인 — 없으면 서버가 409 로 거절한다.
   confirmIrreversible: nullAsOmitted(z.boolean()),
+});
+// WP-2242: 진행 중 노드의 담당 바꾸기 — 이동과 달리 노드를 넘기지 않고 담당만 갈아 끼운다(관리자·프로젝트 소유 권한 필요, 서버가 403 WORKFLOW_NOT_MANAGER).
+export const reassignIssueWorkflowInput = z.object({
+  issueKey: z.string().min(1),
+  // 요청자가 본 지금 노드 — 지금 노드가 아니면 서버가 409 WORKFLOW_STALE.
+  nodeKey: z.string().min(1),
+  expectedRevision: z.number().int().min(0),
+  // 새 담당 — username 으로 받아 도구가 id 로 푼다. 비울 수 없다(서버 422).
+  assignees: z.array(z.string().min(1)).min(1),
+  // 남길 말(선택) — 이슈 댓글 「[담당 변경] …」 뒤에 붙는다.
+  comment: nullAsOmitted(z.string()),
+  // 겨눈 실행(get_issue_workflow 의 runId) — 주면 지금 실행이 그 실행일 때만 바꾼다(실행이 바뀐 뒤 옛 노드를 건드리지 않게).
+  runId: nullAsOmitted(z.number().int().positive()),
+});
+// WP-2242: 내 차례 조회 — nodeType 을 안 주면 사람 노드(human_task), agent_task 면 AI 노드(이슈 담당이 아니어도 노드 담당인 것까지).
+export const listMyWorkflowTurnsInput = z.object({
+  nodeType: nullAsOmitted(z.enum(['human_task', 'agent_task'])),
+  projectKey: nullAsOmitted(z.string().min(1)),
 });
 /**
  * outline·path 는 한 워크플로우의 부분 읽기라 name 이 있어야 하고, 둘을 함께 주면 어느 응답인지 모호해 거절한다(WP-2232).
@@ -596,6 +615,67 @@ export function buildWorkflowTools(
           ...(confirmIrreversible != null && { confirmIrreversible }),
         };
         return viewJson(await client.recoverIssueWorkflow(issueKey, body), client);
+      },
+    },
+    {
+      name: 'reassign_issue_workflow',
+      app: 'issue',
+      kind: 'write',
+      // 성공하면 revision 이 올라 같은 요청을 다시 보내면 409(STALE)·422(UNCHANGED)다 — 재시도가 같은 결과가 아니라 idempotent 가 아니다.
+      hints: { destructive: false, idempotent: false },
+      description:
+        'Reassigns the current node of the run to assignees (usernames, within its candidates), keeping the node; needs manage permission (WORKFLOW_NOT_MANAGER). ' +
+        'Give nodeKey, expectedRevision, runId from get_issue_workflow; WORKFLOW_STALE if changed. Optional comment is added to the issue.',
+      inputSchema: reassignIssueWorkflowInput,
+      async handler(args) {
+        const { issueKey, nodeKey, expectedRevision, assignees, comment, runId } = reassignIssueWorkflowInput.parse(args);
+        // runId 를 줬으면 지금 실행이 그 실행인지 먼저 본다(서버 본문에는 runId 칸이 없다) — 다르면 서버를 부르기 전에 알린다.
+        if (runId != null) {
+          const current = await client.getIssueWorkflow(issueKey);
+          if (current.runId !== runId) {
+            throw new Error(`WORKFLOW_STALE: 지금 실행은 ${current.runId ?? '없음'} 입니다(요청 runId ${runId}) — get_issue_workflow 로 다시 읽으세요.`);
+          }
+        }
+        // 담당을 모두 id 로 푼 뒤에 서버를 부른다(move 와 같은 resolveAssigneeIds — 못 찾으면 던진다).
+        const assigneeIds = await resolveAssigneeIds(client, parseIssueKey(issueKey).projectKey, assignees);
+        const linkedComment = comment != null && comment.trim() !== '' ? await linkMentions(client, comment) : undefined;
+        const body: ReassignWorkflowBody = {
+          nodeKey,
+          expectedRevision,
+          assigneeIds,
+          ...(linkedComment !== undefined && { comment: linkedComment }),
+        };
+        return viewJson(await client.reassignIssueWorkflow(issueKey, body), client);
+      },
+    },
+    {
+      name: 'list_my_workflow_turns',
+      app: 'issue',
+      kind: 'read',
+      description:
+        'Workflow nodes assigned to me now (my turn), oldest first. nodeType human_task (default) or agent_task (AI nodes, even when not issue assignee); projectKey narrows. ' +
+        'Each: runId, issueKey, nodeKey, enteredAt, handedBy, question.',
+      inputSchema: listMyWorkflowTurnsInput,
+      async handler(args) {
+        const { nodeType, projectKey } = listMyWorkflowTurnsInput.parse(args);
+        const rows = await client.listMyWorkflowTurns({ ...(nodeType && { nodeType }), ...(projectKey && { projectKey }) });
+        // 숫자 id(issueId·projectId·workflowId)와 사람의 숫자 id 는 싣지 않는다 — 키·이름만(no-user-ids, #833).
+        return JSON.stringify({
+          items: rows.map((r) => ({
+            runId: r.runId,
+            issueKey: r.issueKey,
+            title: r.title,
+            projectKey: r.projectKey,
+            workflowName: r.workflowName,
+            versionNo: r.versionNo,
+            nodeKey: r.nodeKey,
+            nodeName: r.nodeName,
+            enteredAt: r.enteredAt,
+            handedBy: r.handedBy ? toUserRef(r.handedBy) : null,
+            question: r.question,
+            asking: r.asking,
+          })),
+        });
       },
     },
     {

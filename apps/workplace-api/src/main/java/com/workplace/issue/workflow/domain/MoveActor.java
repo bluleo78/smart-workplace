@@ -21,12 +21,13 @@ public record MoveActor(long id, boolean manager, boolean chatAnswer) {
   }
 
   /**
-   * 지금 노드의 담당인지 — node_run 담당에 있고 <b>지금도 이슈 담당</b>이어야 한다.
+   * 지금 노드의 담당인지 — node_run 담당에 있으면 된다(이슈 담당 여부는 보지 않는다).
    *
-   * <p>왜: 사람이 이슈에서 뺀 AI 가 node_run 에 남은 이름으로 계속 넘기지 못하게 한다(설계 §5).
+   * <p>왜(WP-2242): 노드 담당은 이슈 담당과 따로 관리자가 「담당 바꾸기」로 정한다. 새 담당이 이슈 담당이 아니어도 일하고 넘길 수 있어야 하고, 사람이 이슈
+   * 담당에서 뺐어도 노드 담당으로 남아 있으면 이동 권한이 유지된다. 노드 담당을 바꾸려면 관리자가 담당 바꾸기를 쓴다(앞 담당은 그 순간 권한을 잃는다).
    */
   public boolean isAssignee(RunState state) {
-    return state.nodeAssignees().contains(id) && state.issueAssignees().contains(id);
+    return state.nodeAssignees().contains(id);
   }
 
   /** 담당 검사를 통과하는지 — 지금 노드 담당이거나 관리자이거나 챗 답(WP-2093)이다. */

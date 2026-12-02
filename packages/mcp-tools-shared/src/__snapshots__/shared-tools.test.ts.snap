@@ -63,6 +63,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "list_mail_accounts": "read",
   "list_my_drive_files": "read",
   "list_my_wiki_pages": "read",
+  "list_my_workflow_turns": "read",
   "list_notifications": "read",
   "list_projects": "read",
   "list_thread_replies": "read",
@@ -81,6 +82,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "open_dm": "write",
   "react": "write",
   "read_file": "read",
+  "reassign_issue_workflow": "write",
   "recover_issue_workflow": "write",
   "remove_contact_favorite": "write",
   "remove_issue_relation": "write",
@@ -2244,6 +2246,41 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
     },
   },
   {
+    "name": "list_my_workflow_turns",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "nodeType": {
+          "anyOf": [
+            {
+              "enum": [
+                "human_task",
+                "agent_task",
+              ],
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "projectKey": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+      },
+      "type": "object",
+    },
+  },
+  {
     "name": "list_notifications",
     "schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2870,6 +2907,65 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       },
       "required": [
         "source",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "reassign_issue_workflow",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "assignees": {
+          "items": {
+            "minLength": 1,
+            "type": "string",
+          },
+          "minItems": 1,
+          "type": "array",
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "expectedRevision": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer",
+        },
+        "issueKey": {
+          "minLength": 1,
+          "type": "string",
+        },
+        "nodeKey": {
+          "minLength": 1,
+          "type": "string",
+        },
+        "runId": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+      },
+      "required": [
+        "issueKey",
+        "nodeKey",
+        "expectedRevision",
+        "assignees",
       ],
       "type": "object",
     },

@@ -365,6 +365,53 @@ export function runMoveRows(detail: WorkflowRunDetail): RunMoveRow[] {
   return rows.reverse()
 }
 
+/** 이동 기록에 섞이는 「담당 변경」 줄(WP-2242) — NODE_ASSIGNEES_CHANGED 이벤트 한 건. */
+export interface ReassignRow {
+  kind: 'reassign'
+  id: string
+  /** 바뀐 노드 이름(정의에 없으면 키) */
+  nodeName: string
+  /** 담당 id 와, 상세에 실려 이름을 아는 사람이면 이름(모르면 null — 화면이 프로젝트 구성원에서 보충한다) */
+  previous: { id: number; name: string | null }[]
+  next: { id: number; name: string | null }[]
+  actorName: string | null
+  at: string
+}
+
+/**
+ * 이동 기록 줄 + 담당 변경 줄을 시각 역순으로 합친다(WP-2242).
+ * 왜: 담당 바꾸기는 노드를 옮기지 않아 방문 줄이 늘지 않는다 — 이벤트(NODE_ASSIGNEES_CHANGED)로만 남으므로 따로 줄을 만들어 끼운다.
+ * 이벤트 payload 의 previous·assignees 는 사용자 id 라 상세에 실린 사람(runUserNames)으로 이름을 풀고, 모르는 id 는 name null 로 둔다.
+ * 시각이 같으면 담당 변경 줄이 위(더 나중 일).
+ */
+export function runTimelineRows(detail: WorkflowRunDetail): (RunMoveRow | ReassignRow)[] {
+  const moves = runMoveRows(detail)
+  const names = runUserNames(detail)
+  const nodeName = new Map(detail.model.nodes.map((n) => [n.key, n.name ?? n.key]))
+  const toNames = (v: unknown) => (Array.isArray(v) ? v.map((id) => ({ id: Number(id), name: names.get(Number(id)) ?? null })) : [])
+  const changes: ReassignRow[] = []
+  for (const e of detail.events) {
+    const ev = e as { id?: number; type?: string; payload?: { node?: string; previous?: unknown; assignees?: unknown } | null; actor?: WorkflowUser | null; at?: string }
+    if (ev.type !== 'NODE_ASSIGNEES_CHANGED' || !ev.payload || !ev.at) continue
+    changes.push({
+      kind: 'reassign',
+      id: `e${ev.id}`,
+      nodeName: nodeName.get(ev.payload.node ?? '') ?? ev.payload.node ?? '',
+      previous: toNames(ev.payload.previous),
+      next: toNames(ev.payload.assignees),
+      actorName: ev.actor?.name ?? null,
+      at: ev.at,
+    })
+  }
+  if (changes.length === 0) return moves
+  const merged: (RunMoveRow | ReassignRow)[] = [...moves]
+  for (const c of changes) {
+    const i = merged.findIndex((m) => Date.parse(m.at) <= Date.parse(c.at))
+    merged.splice(i === -1 ? merged.length : i, 0, c)
+  }
+  return merged
+}
+
 /** 지금 노드에서 아직 답하지 않은 질문 — 서버 _qa 의 마지막 미답 항목(answerNode 가 그 노드). 없으면 null. */
 export function pendingQuestion(context: Record<string, unknown>, nodeKey: string): string | null {
   const qa = context['_qa']

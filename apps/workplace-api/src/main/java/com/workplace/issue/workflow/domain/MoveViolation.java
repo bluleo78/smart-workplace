@@ -84,6 +84,12 @@ public record MoveViolation(int status, String code, String message, Map<String,
         422, "WORKFLOW_ASSIGNEE_REQUIRED", message, roleErrors(role, candidates));
   }
 
+  /** 담당 바꾸기(WP-2242)의 새 담당이 지금 노드 담당과 같다 — 바꿀 것이 없어 거절한다(방문·revision·알림을 헛되이 올리지 않게). */
+  public static MoveViolation assigneeUnchanged() {
+    return new MoveViolation(
+        422, "WORKFLOW_ASSIGNEE_UNCHANGED", "지금 단계의 담당과 같습니다. 바꿀 담당을 다시 골라 주세요.", Map.of());
+  }
+
   /** 보낸 담당이 후보 밖이다. */
   public static MoveViolation assigneeNotInRole(String role, String candidates) {
     return new MoveViolation(

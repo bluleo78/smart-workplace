@@ -317,18 +317,34 @@ public class WorkflowRunQueryService {
    * 없는 프로젝트는 빼고(에러 없이), 노드 종류·이름은 실행이 고정한 버전 모델로 판정한다. 사람 요약은 한 번에 읽는다.
    */
   public List<MyWorkflowTurn> myTurns(long callerId) {
+    return myTurns(callerId, NodeTypes.HUMAN_TASK, null);
+  }
+
+  /**
+   * 내 차례를 노드 종류·프로젝트로 좁혀 읽는다(WP-2255). {@code nodeType} 은 human_task(기본)·agent_task 만 받고 그 밖은 400
+   * 이다. agent_task 는 내가 지금 노드 담당(node_run 담당)인 활성 AI 노드를 이슈 담당과 무관하게 돌려준다. {@code projectKey} 가 비어
+   * 있지 않으면 그 프로젝트만. 판정·권한·정렬은 사람 노드와 같은 코드를 쓴다.
+   */
+  public List<MyWorkflowTurn> myTurns(long callerId, String nodeType, String projectKey) {
+    String type = nodeType == null || nodeType.isBlank() ? NodeTypes.HUMAN_TASK : nodeType;
+    if (!NodeTypes.HUMAN_TASK.equals(type) && !NodeTypes.AGENT_TASK.equals(type)) {
+      throw WorkflowException.invalidNodeType();
+    }
+    String key = projectKey == null || projectKey.isBlank() ? null : projectKey.trim();
     // 프로젝트 읽기 판정·버전 모델은 서로 다른 값마다 한 번(캐시).
     Map<Long, ProjectRow> projects = new HashMap<>();
     Map<Long, WorkflowModel> models = new HashMap<>();
     List<Turn> kept = new ArrayList<>();
     // 앞쪽에 못 읽는 프로젝트·사람 아닌 노드 행이 많아도 뒤의 진짜 차례가 빠지지 않게 쪽으로 이어 읽는다.
     for (int offset = 0; kept.size() < MY_TURNS_MAX; offset += MY_TURNS_PAGE) {
-      List<MyTurnRow> rows = runRepository.findMyActiveTurns(callerId, MY_TURNS_PAGE, offset);
+      List<MyTurnRow> rows =
+          runRepository.findMyActiveTurns(
+              callerId, NodeTypes.AGENT_TASK.equals(type), key, MY_TURNS_PAGE, offset);
       for (MyTurnRow r : rows) {
         if (kept.size() >= MY_TURNS_MAX) {
           break;
         }
-        myTurnOf(r, callerId, projects, models).ifPresent(kept::add);
+        myTurnOf(r, callerId, type, projects, models).ifPresent(kept::add);
       }
       if (rows.size() < MY_TURNS_PAGE) {
         break;
@@ -432,11 +448,15 @@ public class WorkflowRunQueryService {
   private record Turn(MyTurnRow row, ProjectRow project, WorkflowModel model) {}
 
   /**
-   * 한 행이 내 차례인지 판정해 맞으면 돌려준다 — 프로젝트를 읽을 수 있고 지금 노드가 사람 노드(human_task)여야 한다. 프로젝트·모델은 캐시(값마다 한 번만
-   * 읽음)에 담는다. 못 읽는 프로젝트는 빈 값이다.
+   * 한 행이 내 차례인지 판정해 맞으면 돌려준다 — 프로젝트를 읽을 수 있고 지금 노드가 요청한 종류(human_task·agent_task)여야 한다. 프로젝트·모델은
+   * 캐시(값마다 한 번만 읽음)에 담는다. 못 읽는 프로젝트는 빈 값이다.
    */
   private Optional<Turn> myTurnOf(
-      MyTurnRow r, long callerId, Map<Long, ProjectRow> projects, Map<Long, WorkflowModel> models) {
+      MyTurnRow r,
+      long callerId,
+      String nodeType,
+      Map<Long, ProjectRow> projects,
+      Map<Long, WorkflowModel> models) {
     ProjectRow project =
         projects.computeIfAbsent(
             r.projectId(),
@@ -450,7 +470,7 @@ public class WorkflowRunQueryService {
     }
     WorkflowModel model = models.computeIfAbsent(r.versionId(), this::model);
     Node node = model.nodes().get(r.nodeKey());
-    return node != null && NodeTypes.HUMAN_TASK.equals(node.type())
+    return node != null && nodeType.equals(node.type())
         ? Optional.of(new Turn(r, project, model))
         : Optional.empty();
   }

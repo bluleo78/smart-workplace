@@ -17,6 +17,7 @@ import com.workplace.issue.outbound.IssueDomainEvents.IssueAssignedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssueCommentedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssuePriorityChangedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssueStatusChangedEvent;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowAssigneesChanged;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeWakeEvent;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowVisitLimitReached;
 import com.workplace.notify.dto.NotificationType;
@@ -380,5 +381,17 @@ class NotificationDispatcherTest {
         new WorkflowNodeWakeEvent(1L, 10L, 5L, "dev", List.of(21L, 22L), Set.of(21L), 1L));
 
     verify(service).createWorkflowWakeAndFanOut(10L, List.of(21L, 22L), Set.of(21L), 1L);
+  }
+
+  /** WP-2242: 노드 담당 바꾸기로 새로 들어온 사람에게 ASSIGNED 를 만들고, 서비스가 실패해도 예외를 밖으로 내지 않는다. */
+  @Test
+  void onWorkflowAssigneesChanged_createsAssignedAndSwallowsFailure() {
+    dispatcher.onWorkflowAssigneesChanged(new WorkflowAssigneesChanged(1L, 10L, List.of(31L), 1L));
+    verify(service).createWorkflowAssignedAndFanOut(10L, List.of(31L), 1L);
+
+    org.mockito.Mockito.doThrow(new IllegalStateException("boom"))
+        .when(service)
+        .createWorkflowAssignedAndFanOut(11L, List.of(32L), 1L);
+    dispatcher.onWorkflowAssigneesChanged(new WorkflowAssigneesChanged(1L, 11L, List.of(32L), 1L));
   }
 }

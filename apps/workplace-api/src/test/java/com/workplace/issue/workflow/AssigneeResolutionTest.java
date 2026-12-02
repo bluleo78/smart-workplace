@@ -156,13 +156,13 @@ class AssigneeResolutionTest {
   }
 
   @Test
-  @DisplayName("생략은 현재 노드 담당 중 지금도 이슈 담당인 사람만 기준으로 삼는다")
-  void omitted_filtersRemovedIssueAssignee() {
+  @DisplayName("생략은 현재 노드 담당을 이슈 담당 여부와 무관하게 기준으로 삼는다(WP-2242)")
+  void omitted_ignoresIssueAssignees() {
     WorkflowModel model = model(List.of("b", "c"), List.of("b", "c"));
     RunState s = state(model, list(B, C), ids(C), Map.of());
     Resolution r = move(model, s, "omit", null);
     assertThat(r.violation()).isNull();
-    assertThat(r.assignees()).containsExactly(C);
+    assertThat(r.assignees()).containsExactly(B, C);
   }
 
   @Test
@@ -288,8 +288,8 @@ class AssigneeResolutionTest {
   }
 
   @Test
-  @DisplayName("생략: 자기 자신으로 돌아갈 때 이슈에서 뺀 이전 담당을 ② 가 되살리지 않는다")
-  void omitted_selfLoop_removedAssignee_notRevived() {
+  @DisplayName("생략: 자기 자신으로 돌아갈 때 이슈에서 빠졌어도 지금 노드 담당이 이어진다(WP-2242)")
+  void omitted_selfLoop_nodeAssigneeKept() {
     WorkflowModel model =
         RunModels.model(
             List.of(role("y", "a", "c")),
@@ -300,15 +300,16 @@ class AssigneeResolutionTest {
     RunState s = state(model, list(A), ids(), Map.of("from", list(A)));
     MoveRequest r = new MoveRequest("from", "again", null, null, null, 0, "k");
     Resolution res = MoveRules.plan(r, s, members(model)).resolution();
-    assertThat(res.violation().code()).isEqualTo("WORKFLOW_ASSIGNEE_REQUIRED");
+    assertThat(res.violation()).isNull();
+    assertThat(res.assignees()).containsExactly(A);
     Options o = options(model, s, "again");
-    assertThat(o.candidates()).containsExactly(A, C);
-    assertThat(o.required()).isTrue();
+    assertThat(o.candidates()).containsExactly(A);
+    assertThat(o.required()).isFalse();
   }
 
   @Test
-  @DisplayName("생략 ③: 역할 유일 구성원이 사람이 이슈에서 뺀 지금 담당이면 자동으로 되살리지 않고 고르기 필수")
-  void omitted_onlyMemberRemovedFromIssue_requiresPick() {
+  @DisplayName("생략 ①: 역할 유일 구성원이 이슈에서 빠진 지금 노드 담당이어도 노드 담당이라 그대로 이어진다(WP-2242)")
+  void omitted_onlyMemberRemovedFromIssue_keptAsNodeAssignee() {
     WorkflowModel model =
         RunModels.model(
             List.of(role("y", "a")),
@@ -319,11 +320,12 @@ class AssigneeResolutionTest {
     RunState s = state(model, list(A), ids(), Map.of("from", list(A)));
     MoveRequest r = new MoveRequest("from", "again", null, null, null, 0, "k");
     Resolution res = MoveRules.plan(r, s, members(model)).resolution();
-    assertThat(res.violation().code()).isEqualTo("WORKFLOW_ASSIGNEE_REQUIRED");
+    assertThat(res.violation()).isNull();
+    assertThat(res.assignees()).containsExactly(A);
     Options o = options(model, s, "again");
     assertThat(o.candidates()).containsExactly(A);
-    assertThat(o.required()).isTrue();
-    // 사람이 그 사람을 직접 고르면 받아들인다.
+    assertThat(o.required()).isFalse();
+    // 그 사람을 직접 보내도 받아들인다.
     MoveRequest picked = new MoveRequest("from", "again", null, list(A), null, 0, "k");
     Resolution ok = MoveRules.plan(picked, s, members(model)).resolution();
     assertThat(ok.violation()).isNull();
@@ -331,32 +333,31 @@ class AssigneeResolutionTest {
   }
 
   @Test
-  @DisplayName("생략 ②: 이번 방문에 사람이 이슈에서 뺀 지금 담당이 도착 노드 이전 담당이어도 되살리지 않고 ③(여럿이면 고르기)")
-  void omitted_previousRemovedThisVisit_notRevived() {
+  @DisplayName("생략 ①: 이슈에서 빠진 지금 노드 담당도 역할 안이면 ② 이전 담당보다 먼저 이어진다(WP-2242)")
+  void omitted_removedNodeAssignee_keptBeforePrevious() {
     WorkflowModel model = model(List.of("a", "b"), List.of("b", "c"));
     // 지금 노드 담당 B 를 사람이 이슈에서 뺐다. B 는 도착 노드 t 의 이전 담당이다.
     RunState s = state(model, list(B), ids(), Map.of("t", list(B)));
     Resolution r = move(model, s, "omit", null);
-    assertThat(r.violation().code()).isEqualTo("WORKFLOW_ASSIGNEE_REQUIRED");
+    assertThat(r.violation()).isNull();
+    assertThat(r.assignees()).containsExactly(B);
     Options o = options(model, s, "omit");
-    assertThat(o.candidates()).containsExactly(B, C);
-    assertThat(o.required()).isTrue();
+    assertThat(o.candidates()).containsExactly(B);
+    assertThat(o.required()).isFalse();
   }
 
   @Test
-  @DisplayName("생략 ②: 이전 담당 일부만 이번 방문에 이슈에서 뺐으면 ② 를 쓰지 않고 ③ — 뺀 사람을 직접 골라 다시 넣을 수 있다")
-  void omitted_previousPartlyRemovedThisVisit_fallsToRole() {
+  @DisplayName("생략 ①: 지금 노드 담당이 기준이면 이전 담당(②)은 쓰지 않는다 — 다른 사람을 보내면 거절한다(WP-2242)")
+  void omitted_nodeAssigneeBasis_rejectsOthers() {
     WorkflowModel model = model(List.of("a", "b"), List.of("b", "c"));
     // 도착 노드 t 의 이전 담당 [B, C], 지금 노드 담당 B 를 사람이 이슈에서 뺐다.
     RunState s = state(model, list(B), ids(), Map.of("t", list(B, C)));
-    assertThat(move(model, s, "omit", null).violation().code())
-        .isEqualTo("WORKFLOW_ASSIGNEE_REQUIRED");
+    assertThat(move(model, s, "omit", null).assignees()).containsExactly(B);
     Options o = options(model, s, "omit");
-    assertThat(o.candidates()).containsExactly(B, C);
-    assertThat(o.required()).isTrue();
+    assertThat(o.candidates()).containsExactly(B);
+    assertThat(o.required()).isFalse();
     Resolution picked = move(model, s, "omit", list(B, C));
-    assertThat(picked.violation()).isNull();
-    assertThat(picked.assignees()).containsExactly(B, C);
+    assertThat(picked.violation().code()).isEqualTo("WORKFLOW_ASSIGNEE_NOT_IN_ROLE");
   }
 
   @Test
@@ -434,11 +435,11 @@ class AssigneeResolutionTest {
   }
 
   @Test
-  @DisplayName("생략이 decision 을 지나면 현재 담당 ∩ 이슈 담당 ∩ 최종 노드 역할")
+  @DisplayName("생략이 decision 을 지나면 현재 노드 담당 ∩ 최종 노드 역할(이슈 담당과 무관, WP-2242)")
   void omitted_throughDecision_usesCurrentAssignees() {
     WorkflowModel model = model(List.of("b", "c"), List.of("b", "c"));
     RunState s = state(model, list(B, C), ids(B), Map.of());
-    assertThat(move(model, s, "dOmit", null).assignees()).containsExactly(B);
+    assertThat(move(model, s, "dOmit", null).assignees()).containsExactly(B, C);
   }
 
   /**
@@ -495,22 +496,22 @@ class AssigneeResolutionTest {
   }
 
   @Test
-  @DisplayName("keep·생략의 decision 기준은 노드 담당 ∩ 지금 이슈 담당 — 사람이 이슈에서 뺀 노드 담당은 기준에 들지 않는다")
-  void keepOrOmitted_routingBasis_excludesRemovedIssueAssignee() {
+  @DisplayName("keep·생략의 decision 기준은 노드 담당 — 이슈 담당에서 빠졌어도 기준에 든다(WP-2242)")
+  void keepOrOmitted_routingBasis_isNodeAssignees() {
     for (String assignTo : new String[] {"keep", null}) {
-      // 노드 담당은 a·c 지만 c(o 역할)는 사람이 이슈 담당에서 뺐다 — c 가 기준이면 d 가 end 로 보낸다.
+      // 노드 담당은 a·c 이고 c(o 역할)는 이슈 담당이 아니지만 노드 담당이라 기준에 든다 — c 가 기준이라 d 가 end 로 보낸다.
       WorkflowModel model = steerable("o", assignTo);
       MoveRequest r = new MoveRequest("from", "go", null, null, null, 0, "k");
       MoveRules.MovePlan plan =
           MoveRules.plan(r, state(model, list(A, C), ids(A), Map.of()), members(model));
-      assertThat(plan.basis()).containsExactly(A);
-      assertThat(plan.route().stopNode()).isEqualTo("t");
+      assertThat(plan.basis()).containsExactly(A, C);
+      assertThat(plan.route().stopNode()).isEqualTo("end");
 
-      // 교집합이 비면 기준도 비어 assigneeRole 조건은 맞지 않고 default 로 간다.
-      MoveRules.MovePlan empty =
+      // 이슈 담당과 하나도 겹치지 않아도 노드 담당이 기준이다.
+      MoveRules.MovePlan only =
           MoveRules.plan(r, state(model, list(C), ids(A), Map.of()), members(model));
-      assertThat(empty.basis()).isEmpty();
-      assertThat(empty.route().stopNode()).isEqualTo("t");
+      assertThat(only.basis()).containsExactly(C);
+      assertThat(only.route().stopNode()).isEqualTo("end");
     }
   }
 

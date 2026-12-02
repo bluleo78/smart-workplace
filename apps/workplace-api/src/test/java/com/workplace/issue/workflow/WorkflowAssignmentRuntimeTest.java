@@ -1,7 +1,9 @@
 package com.workplace.issue.workflow;
 
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
+import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.USER;
+import static com.workplace.jooq.Tables.WORKFLOW_RUN;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -140,6 +142,16 @@ class WorkflowAssignmentRuntimeTest extends IntegrationTestBase {
     dsl.deleteFrom(ISSUE_ASSIGNEE)
         .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(s.issue))
         .and(ISSUE_ASSIGNEE.USER_ID.eq(dev1))
+        .execute();
+    // 노드 담당은 이슈 담당과 따로라(WP-2242) 이슈에서 빼는 것만으로는 기준이 없어지지 않는다 — 열린 방문의 담당도 비운다.
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.ASSIGNEE_IDS, new Long[0])
+        .where(NODE_RUN.LEFT_AT.isNull())
+        .and(
+            NODE_RUN.RUN_ID.in(
+                dsl.select(WORKFLOW_RUN.ID)
+                    .from(WORKFLOW_RUN)
+                    .where(WORKFLOW_RUN.ISSUE_ID.eq(s.issue))))
         .execute();
 
     JsonNode view = ok(get(viewPath(s.issue)), pm);
