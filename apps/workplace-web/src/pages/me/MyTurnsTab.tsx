@@ -43,7 +43,7 @@ function TurnPanel({ turn, meId, settleList }: { turn: MyWorkflowTurn; meId: num
           챗에서 답하기
         </Link>
       )}
-      <IssueWorkflowBanner issueId={turn.issueId} projectKey={turn.projectKey} meId={meId} onLeave={onLeave} />
+      <IssueWorkflowBanner issueId={turn.issueId} projectKey={turn.projectKey} issueNumber={turn.issueNumber} meId={meId} onLeave={onLeave} hideChatLink />
     </section>
   )
 }

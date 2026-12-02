@@ -1099,6 +1099,19 @@ export interface IssueWorkflowViewRow {
     instructions: string | null;
     /** 지금 방문이 BLOCKED·FAILED 일 때 멈춘 까닭(WP-2246) — 아니면 null. 옛 서버엔 없을 수 있다. */
     suspendReason?: { rule: 'UNRESPONSIVE' | 'BLOCKED' | 'FAILED' | 'VISIT_LIMIT'; message: string | null } | null;
+    /** WP-2266: 이 노드로 넘겨받은 의견 — 앞 노드가 일반 이동에 남긴 댓글. 없으면 null(옛 서버엔 칸이 없을 수 있다). */
+    handoff?: {
+      fromNodeKey: string;
+      fromNodeName: string | null;
+      by: WorkflowUserRow | null;
+      at: string;
+      commentId: number;
+      comment: string;
+      /** 의견 본문의 멘션 — <@id> 를 이름으로 풀 때 쓴다. 옛 서버엔 없을 수 있다. */
+      mentions?: { id: number; name: string; kind: string }[];
+    } | null;
+    /** WP-2266: 지금 노드의 대기 질문 속 멘션 — 질문의 <@id> 를 이름으로 풀 때 쓴다. 옛 서버엔 없을 수 있다. */
+    questionMentions?: { id: number; name: string; kind: string }[];
   } | null;
   outcomes: {
     key: string;

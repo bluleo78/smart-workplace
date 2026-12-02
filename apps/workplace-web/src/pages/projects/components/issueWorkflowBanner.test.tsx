@@ -486,67 +486,42 @@ describe('워크플로우 사람 차례 배너', () => {
     expect(screen.getByRole('textbox', { name: 'memo' })).toBeInTheDocument()
   })
 
-  // WP-2158 리뷰 후속 — 다른 노드로 넘어가면 펼쳐 둔 지시가 처음(접힘)으로 돌아간다.
-  test('longInstructions_nodeChange_resetsToCollapsed', async () => {
-    const long = Array.from({ length: 10 }, (_, i) => `줄 ${i + 1}`).join('\n\n')
-    const first = run({ currentNode: { ...(run().currentNode as object), instructions: long } })
-    // revision 은 그대로 둔다 — 본문(BannerBody)은 revision key 로 다시 마운트되므로, 노드만 바뀌어도 지시 key 가 접힘을 되돌리는지 따로 본다.
-    const next = run({ currentNode: { ...(run().currentNode as object), key: 'qa', name: 'QA 확인', instructions: long } })
+  // WP-2266 — 노드 지시는 길이와 상관없이 처음엔 접혀 있고 「지시 보기」로 펼친다. 다른 노드로 넘어가면 다시 접힌다.
+  test('instructions_alwaysCollapsed_expandOnClick_resetOnNodeChange', async () => {
+    const first = run({ currentNode: { ...(run().currentNode as object), instructions: '짧은 지시' } })
+    const next = run({ currentNode: { ...(run().currentNode as object), key: 'qa', name: 'QA 확인', instructions: '다음 지시' } })
     const counter = { gets: 0 }
     setup((gets) => (gets <= 1 ? first : next), [], {}, 200, counter)
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: '지시 보기' }))
-    expect(screen.getByRole('button', { name: '접기' })).toBeInTheDocument()
+    const toggle = await screen.findByRole('button', { name: '지시 보기' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('짧은 지시')).not.toBeInTheDocument()
+    await user.click(toggle)
+    expect(screen.getByText('짧은 지시')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '지시 접기' })).toHaveAttribute('aria-expanded', 'true')
     await user.click(screen.getByRole('button', { name: 'answered' }))
     await user.click(screen.getByRole('button', { name: '넘기기' }))
     await waitFor(() => expect(screen.getByTestId('issue-workflow-banner-title')).toHaveTextContent(/^QA 확인/))
     expect(screen.getByRole('button', { name: '지시 보기' })).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByTestId('issue-workflow-instructions')).toHaveClass('max-h-28')
+    expect(screen.queryByText('다음 지시')).not.toBeInTheDocument()
   })
 
   test('instructions_renderedAsMarkdown', async () => {
     const base = run()
     setup(run({ currentNode: { ...(base.currentNode as object), instructions: '### 확인할 것\n\n| 항목 | 값 |\n|---|---|\n| 태그 | v1 |\n\n- 하나\n- 둘' } }))
-    const banner = await screen.findByTestId('issue-workflow-banner')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '지시 보기' }))
+    const banner = screen.getByTestId('issue-workflow-banner')
     expect(within(banner).getByRole('heading', { name: '확인할 것' })).toBeInTheDocument()
     expect(within(banner).getByRole('table')).toBeInTheDocument()
     expect(within(banner).getAllByRole('listitem')).toHaveLength(2)
   })
 
-  test('longInstructions_collapsedWithToggle', async () => {
-    const base = run()
-    const long = Array.from({ length: 10 }, (_, i) => `줄 ${i + 1}`).join('\n\n')
-    setup(run({ currentNode: { ...(base.currentNode as object), instructions: long } }))
-    const user = userEvent.setup()
-    const toggle = await screen.findByRole('button', { name: '지시 보기' })
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByTestId('issue-workflow-instructions')).toHaveClass('max-h-28')
-    await user.click(toggle)
-    expect(screen.getByTestId('issue-workflow-instructions')).not.toHaveClass('max-h-28')
-    const open = screen.getByRole('button', { name: '접기' })
-    expect(open).toHaveAttribute('aria-expanded', 'true')
-  })
-
-  test('blankLinesNotCounted_noToggle', async () => {
-    const base = run()
-    // 빈 줄 포함 7줄이지만 내용이 있는 줄은 4줄 — 접지 않는다
-    const text = ['가', '나', '다', '라'].join('\n\n')
-    setup(run({ currentNode: { ...(base.currentNode as object), instructions: text } }))
-    await screen.findByText('가', { exact: false })
-    expect(screen.queryByRole('button', { name: '지시 보기' })).not.toBeInTheDocument()
-  })
-
-  test('shortInstructions_noToggle', async () => {
-    const base = run()
-    setup(run({ currentNode: { ...(base.currentNode as object), instructions: '하나\n둘\n셋' } }))
-    await screen.findByText('하나', { exact: false })
-    expect(screen.queryByRole('button', { name: '지시 보기' })).not.toBeInTheDocument()
-  })
-
   test('instructions_scriptNotRendered', async () => {
     const base = run()
     setup(run({ currentNode: { ...(base.currentNode as object), instructions: '안녕 <script>window.__x=1</script>' } }))
-    const banner = await screen.findByTestId('issue-workflow-banner')
+    await userEvent.setup().click(await screen.findByRole('button', { name: '지시 보기' }))
+    const banner = screen.getByTestId('issue-workflow-banner')
     expect(banner.querySelector('script')).toBeNull()
   })
 
@@ -587,4 +562,54 @@ describe('워크플로우 사람 차례 배너', () => {
     expect(moves[0].assigneeIds).toEqual([6])
     expect(screen.queryByText(/assignTo|keep/)).not.toBeInTheDocument()
   })
+  // WP-2266 — 「볼 것」 상자.
+  const handoff = (comment: string, over: object = {}) => ({ fromNodeKey: 'review', fromNodeName: '검토 대기 보고', by: { id: 2, username: 'kim', name: '김개발', kind: 'HUMAN' }, at: new Date().toISOString(), commentId: 77, comment, ...over })
+  const withHandoff = (h: object | null, over: object = {}) => run({ currentNode: { ...(run().currentNode as object), handoff: h }, context: {}, ...over })
+
+  test('handoff_shownWithHeadAndMarkdown', async () => {
+    setup(withHandoff(handoff('### 결과\n\n- 하나\n- 둘')))
+    expect(await screen.findByTestId('workflow-handoff-head')).toHaveTextContent('볼 것 · 검토 대기 보고 · 김개발 · 방금 전')
+    const box = screen.getByTestId('workflow-handoff-box')
+    expect(within(box).getByRole('heading', { name: '결과' })).toBeInTheDocument()
+    expect(within(box).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(box).queryByRole('button', { name: '전체 보기' })).not.toBeInTheDocument()
+  })
+
+  test('handoff_null_noBox_outcomeButtonKeepsName', async () => {
+    setup(withHandoff(null, { outcomes: [outcome({ key: 'approve', name: '승인합니다' })] }))
+    expect(await screen.findByRole('button', { name: '승인합니다' })).toBeInTheDocument()
+    expect(screen.queryByTestId('workflow-handoff-box')).not.toBeInTheDocument()
+  })
+
+  test('handoff_longByLines_collapsedThenExpands', async () => {
+    const long = Array.from({ length: 11 }, (_, i) => `줄 ${i + 1}`).join('\n\n')
+    setup(withHandoff(handoff(long)))
+    const user = userEvent.setup()
+    const toggle = await screen.findByRole('button', { name: '전체 보기' })
+    expect(screen.getByTestId('workflow-handoff-body')).toHaveClass('max-h-40')
+    await user.click(toggle)
+    expect(screen.getByTestId('workflow-handoff-body')).not.toHaveClass('max-h-40')
+    expect(screen.getByRole('button', { name: '접기' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  test('handoff_longByChars_collapsed', async () => {
+    setup(withHandoff(handoff('가'.repeat(801))))
+    expect(await screen.findByRole('button', { name: '전체 보기' })).toBeInTheDocument()
+  })
+
+  test('handoff_tenNonBlankLines_notCollapsed', async () => {
+    const ten = Array.from({ length: 10 }, (_, i) => `줄 ${i + 1}`).join('\n\n')
+    setup(withHandoff(handoff(ten)))
+    await screen.findByTestId('workflow-handoff-box')
+    expect(screen.queryByRole('button', { name: '전체 보기' })).not.toBeInTheDocument()
+  })
+
+  test('question_aboveHandoff_withChatLink', async () => {
+    setup(withHandoff(handoff('보고 본문'), { context: { _qa: [{ askNode: 'dev', answerNode: 'dev_ask', question: '크기는?\n둘째 줄', askedBy: 9 }] } }))
+    const q = await screen.findByTestId('workflow-handoff-question')
+    expect(q).toHaveTextContent('「크기는?」')
+    const box = screen.getByTestId('workflow-handoff-box')
+    expect(q.compareDocumentPosition(within(box).getByText('보고 본문')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
 })

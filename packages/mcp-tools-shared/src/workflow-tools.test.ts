@@ -118,6 +118,37 @@ async function errorText(p: Promise<unknown>): Promise<string> {
 }
 
 describe('get_issue_workflow', () => {
+  // WP-2266: 지금 노드로 넘긴 앞 노드의 의견(handoff)을 그대로 싣는다 — 넘긴 사람은 username·name 만(숫자 id 없음), 본문 멘션 토큰은 이름으로 푼다.
+  it('getIssueWorkflow_handoff: handoff 가 있으면 fromNodeName·by·comment 를 싣고 숫자 id 는 뺀다', async () => {
+    const view = {
+      ...runningView,
+      currentNode: {
+        ...runningView.currentNode!,
+        handoff: { fromNodeKey: 'plan', fromNodeName: '계획', by: lee, at: '2026-11-22T02:00:00Z', commentId: 901, comment: '설계는 끝났습니다. <@42> 님 부탁드려요.' },
+      },
+    } as unknown as IssueWorkflowViewRow;
+    const c = mockClient();
+    c.getIssueWorkflow.mockResolvedValue(view);
+    c.getMember.mockResolvedValue(member(42, 'kim'));
+    const body = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7' }));
+    expect(body.currentNode.handoff.fromNodeName).toBe('계획');
+    expect(body.currentNode.handoff.fromNodeKey).toBe('plan');
+    expect(body.currentNode.handoff.by).toEqual({ username: 'lee', name: '이검토' });
+    expect(body.currentNode.handoff.comment).toContain('설계는 끝났습니다.');
+    expect(body.currentNode.handoff.comment).not.toContain('<@42>');
+    expect(body.currentNode.handoff.comment).toContain('kim');
+    expect(JSON.stringify(body.currentNode.handoff)).not.toContain('"id"');
+  });
+
+  it('getIssueWorkflow_handoffNull: handoff 가 없으면 null', async () => {
+    const body = out(await tool(mockClient(), 'get_issue_workflow').handler({ issueKey: 'WP-7' }));
+    expect(body.currentNode.handoff).toBeNull();
+  });
+
+  it('getIssueWorkflow_descriptionMentionsHandoff: 도구 설명이 handoff 를 안내한다', () => {
+    expect(tool(mockClient(), 'get_issue_workflow').description).toContain('handoff');
+  });
+
   it('getIssueWorkflow_showsInstructionsAndOutcomes: 지시·고를 결과를 싣고 사람은 username·name 만', async () => {
     const c = mockClient();
     const body = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7' }));

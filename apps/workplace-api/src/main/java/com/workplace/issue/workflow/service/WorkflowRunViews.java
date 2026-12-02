@@ -1,7 +1,13 @@
 package com.workplace.issue.workflow.service;
 
+import com.workplace.global.dto.MentionResponse;
 import com.workplace.global.dto.UserSummary;
+import com.workplace.global.tenant.MembershipGuard;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.global.util.MentionParser;
+import com.workplace.issue.dto.IssueCommentResponse;
+import com.workplace.issue.repository.IssueCommentRepository;
+import com.workplace.issue.service.IssueCommentMentionService;
 import com.workplace.issue.workflow.domain.AssigneeResolution;
 import com.workplace.issue.workflow.domain.AssigneeResolution.Options;
 import com.workplace.issue.workflow.domain.NodeTypes;
@@ -15,6 +21,7 @@ import com.workplace.issue.workflow.domain.WorkflowModel.Node;
 import com.workplace.issue.workflow.domain.WorkflowModel.Outcome;
 import com.workplace.issue.workflow.dto.IssueWorkflowView;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.ChoiceOutput;
+import com.workplace.issue.workflow.dto.IssueWorkflowView.HandoffView;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.NodeRunSummary;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.NodeView;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.OutcomeView;
@@ -58,6 +65,12 @@ class WorkflowRunViews {
           WorkflowRunWriter.NODE_UNRESPONSIVE, "UNRESPONSIVE",
           WorkflowRunWriter.NODE_BLOCKED, "BLOCKED",
           WorkflowRunWriter.NODE_FAILED, "FAILED");
+
+  private final IssueCommentRepository commentRepository;
+  // 의견 댓글의 멘션 사용자를 싣는다(WP-2266) — 코멘트 응답과 같은 규칙(워크스페이스 구성원만).
+  private final IssueCommentMentionService commentMentionService;
+  // 질문 멘션 사용자도 같은 규칙으로 거른다(WP-2266 리뷰) — 다른 워크스페이스 사용자의 이름이 나가지 않게.
+  private final MembershipGuard membershipGuard;
 
   /**
    * view 를 만들 실행의 모습.
@@ -136,6 +149,23 @@ class WorkflowRunViews {
     }
     choices.forEach(c -> ids.addAll(c.options().candidates()));
     List<NodeRunRow> passed = passedVisits(s, current);
+    // 넘겨받은 의견 — 보낸 방문과 삭제되지 않은 댓글이 모두 있을 때만(WP-2266).
+    // 지금 노드 자체가 질문 노드면 handoff 를 두지 않는다 — 질문이 '질문 줄'과 '볼 것'에 두 번 보이지 않게.
+    NodeRunRow sender = node != null && node.returnTo() != null ? null : handoffSender(s, current);
+    IssueCommentResponse handoffComment =
+        sender == null || sender.commentId() == null
+            ? null
+            : commentRepository
+                .findById(sender.commentId())
+                .map(commentMentionService::enrich)
+                .orElse(null);
+    if (handoffComment != null && sender.actorId() != null) {
+      ids.add(sender.actorId());
+    }
+    // 지금 노드의 대기 질문에 든 멘션 — 질문 노드는 handoff 가 없어 이름을 따로 싣는다.
+    List<Long> questionMentionIds =
+        memberOnly(pendingQuestionMentionIds(s.context(), s.currentNode()));
+    ids.addAll(questionMentionIds);
     passed.forEach(
         r -> {
           if (r.actorId() != null) {
@@ -157,7 +187,9 @@ class WorkflowRunViews {
                 current == null ? null : current.status(),
                 node.instructions(),
                 node.returnTo(),
-                suspendReason(s, current));
+                suspendReason(s, current),
+                handoffComment == null ? null : handoff(model, sender, handoffComment, users),
+                questionMentions(questionMentionIds, users));
 
     List<OutcomeView> outcomeViews = new ArrayList<>();
     for (OutcomeOptions c : choices) {
@@ -310,6 +342,122 @@ class WorkflowRunViews {
     }
     Outcome o = node == null ? null : node.outcomes().get(outcomeKey);
     return WorkflowDisplayNames.outcome(outcomeKey, o == null ? null : o.name());
+  }
+
+  /**
+   * 지금 노드로 넘긴 방문 — 지금 방문 바로 앞에서부터 거슬러 올라가며, 질문 왕복(질문 노드 방문과 그 앞의 자기 방문)만 건너뛴다. 그래야 질문에 답하고 돌아온 노드가
+   * 질문 앞의 일반 이동 의견을 보고, 질문 노드가 다른 결과로 넘긴 노드는 질문 노드 방문을 sender 로 본다(WP-2266). 없으면 null.
+   */
+  private static NodeRunRow handoffSender(Snapshot s, NodeRunRow current) {
+    if (current == null) {
+      return null;
+    }
+    List<NodeRunRow> runs = s.nodeRuns();
+    int idx = -1;
+    for (int i = 0; i < runs.size(); i++) {
+      if (runs.get(i) == current) {
+        idx = i;
+      }
+    }
+    for (int i = idx - 1; i >= 0; i--) {
+      NodeRunRow r = runs.get(i);
+      Node n = s.model().nodes().get(r.nodeKey());
+      // (a) 질문 노드 방문 — answered 로 원래 노드(returnTo)에 돌아온 왕복일 때만 건너뛴다.
+      // reject 등 다른 결과로 넘겼다면 returnTo 로 돌아왔어도 그 방문이 sender(되돌린 의견)다.
+      if (n != null && n.returnTo() != null) {
+        if (isAskRoundTrip(s, r, current)) {
+          continue;
+        }
+        return r;
+      }
+      // (c) 일 노드가 아닌 방문(결정·시작 등 자동 통과)은 의견을 남기지 않으므로 건너뛰어 그 앞의 일 노드 방문을 sender 로 본다.
+      // 기획 검토 approve → 결정(plan_gate) → 사람 확정 경로가 이 경우다.
+      if (n != null && !NodeTypes.isTask(n)) {
+        continue;
+      }
+      // (d) 관리자 「다시 시도」로 FAILED 로 닫힌 같은 키의 앞 방문은 건너뛴다 — 재시도 방문이 이어받은 같은 노드 시도라 넘겨받은 의견이 아니다.
+      // 다만 「다시 시도」 메모(댓글)를 남겼으면 그 방문이 sender 다 — 메모가 「볼 것」에 보이게.
+      if (r.nodeKey().equals(current.nodeKey())
+          && RunState.NODE_FAILED.equals(r.status())
+          && r.commentId() == null) {
+        continue;
+      }
+      // (b) 지금 노드와 같은 키의 앞 방문 — 바로 뒤가 이 노드로 돌아온 질문 방문일 때(질문 왕복 전)만 건너뛴다.
+      // A→B→A 같은 자기 반복·되돌림은 바로 앞 방문이 sender 이므로 여기서 걸리지 않는다.
+      if (r.nodeKey().equals(current.nodeKey()) && isAskRoundTrip(s, runs.get(i + 1), current)) {
+        continue;
+      }
+      return r;
+    }
+    return null;
+  }
+
+  /** {@code visit} 가 {@code current} 노드로 돌아오는 질문 노드 방문인지 — 질문 왕복 판정. */
+  private static boolean isAskRoundTrip(Snapshot s, NodeRunRow visit, NodeRunRow current) {
+    Node n = s.model().nodes().get(visit.nodeKey());
+    return n != null
+        && current.nodeKey().equals(n.returnTo())
+        && "answered".equals(visit.outcome());
+  }
+
+  /**
+   * 지금 노드의 대기 질문(context._qa 의 마지막 미답 항목, answerNode 가 이 노드)에 든 멘션 토큰 id — 웹 pendingQuestion 과 같은
+   * 기준(WP-2266). 질문이 없으면 빈 목록.
+   */
+  private static List<Long> pendingQuestionMentionIds(Map<String, Object> context, String nodeKey) {
+    if (context == null
+        || nodeKey == null
+        || !(context.get(WorkflowRunService.QA_KEY) instanceof List<?> qa)) {
+      return List.of();
+    }
+    for (int i = qa.size() - 1; i >= 0; i--) {
+      if (qa.get(i) instanceof Map<?, ?> e
+          && nodeKey.equals(e.get("answerNode"))
+          && e.get("answer") == null
+          && e.get("question") instanceof String q) {
+        return MentionParser.parse(q);
+      }
+    }
+    return List.of();
+  }
+
+  /** 현재 워크스페이스 구성원이 아닌 id 를 뺀다 — 코멘트 멘션({@link IssueCommentMentionService})과 같은 기준. */
+  private List<Long> memberOnly(List<Long> ids) {
+    if (ids.isEmpty()) {
+      return ids;
+    }
+    Set<Long> foreign = new HashSet<>(membershipGuard.nonMemberUserIds(ids));
+    return ids.stream().filter(id -> !foreign.contains(id)).toList();
+  }
+
+  /** 질문 멘션 id 를 사용자 요약 맵으로 풀어 MentionResponse 목록으로 — 사용자 행이 없는 id 는 빠진다. */
+  private static List<MentionResponse> questionMentions(
+      List<Long> ids, Map<Long, UserSummary> users) {
+    List<MentionResponse> out = new ArrayList<>();
+    for (Long id : ids) {
+      UserSummary u = users.get(id);
+      if (u != null) {
+        out.add(new MentionResponse(u.id(), u.username(), u.name(), u.kind()));
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  /** 넘긴 방문과 댓글로 HandoffView 를 만든다. */
+  private static HandoffView handoff(
+      WorkflowModel model,
+      NodeRunRow sender,
+      IssueCommentResponse comment,
+      Map<Long, UserSummary> users) {
+    Node from = model.nodes().get(sender.nodeKey());
+    return new HandoffView(
+        sender.nodeKey(),
+        from == null ? null : from.name(),
+        user(sender.actorId(), users),
+        sender.leftAt(),
+        comment.id(),
+        comment.body(),
+        comment.mentions() == null ? List.of() : comment.mentions());
   }
 
   /** 지나온 방문 — 지금 노드의 방문을 뺀 나머지(들어간 순서). */

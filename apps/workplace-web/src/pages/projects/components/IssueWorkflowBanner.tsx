@@ -3,7 +3,7 @@
 // 보일 조건(WAITING · human_task · 내가 담당)이 아니면 아무것도 그리지 않는다.
 // 결과가 answered 뿐인 질문 경로 노드(returnTo 있음)는 그리지 않는다(WP-2093) — 질문이 이슈 챗에 와 있고 챗 답 글이 실행을 움직이므로 결과 단추가 필요 없다.
 // 질문 노드에 다른 결과도 있으면 배너는 보이되 answered 단추만 뺀다(답은 챗으로).
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { MarkdownMessage } from '@/components/ai/MarkdownMessage'
@@ -15,8 +15,10 @@ import { Textarea } from '@/components/ui/textarea'
 import { focusRow } from '@/hooks/useListFocusRescue'
 // 초점을 잃었을 때만 옮긴다 — 넘긴 뒤 재조회가 오기 전에 사용자가 다른 곳(코멘트 편집기 등)으로 옮겼으면 그 자리를 뺏지 않는다(WP-2055).
 import { focusLostOrDetached as focusIsLost } from '@/hooks/useRestoreFocusOnExit'
+import { issueChatPath } from '@/lib/agentWork'
 import { extractApiErrorCode } from '@/lib/api-error'
 import { formatRelativeTime, parseUtcDate } from '@/lib/formatters'
+import { issueCommentPath } from '@/lib/issueCommentLink'
 import {
   bannerOutcomes,
   isAskWaiting,
@@ -31,16 +33,22 @@ import { outcomeDisplayName, outputDisplayName } from '@/lib/workflowNames'
 import { pendingQuestion } from '@/lib/workflowRuns'
 import { workflowSelectClass } from '@/pages/projects/workflow/WorkflowVersions'
 
+import { WorkflowHandoffBox } from './WorkflowHandoffBox'
+
 interface Props {
   issueId: number
   projectKey: string
   meId: number
+  /** 이슈 번호 — 있으면 「볼 것」 상자의 「댓글에서 보기」·「챗에서 보기」가 이슈 상세로 이동하는 링크가 된다(WP-2266). */
+  issueNumber?: number
   /** 방금 코멘트·채팅에 쓴 글과 쓴 시각(ms) — 지금 노드에 들어온 뒤의 글만 「답으로 보내기」로 의견 칸에 담는다. */
   posted?: { body: string; at: number } | null
   /** 글을 의견으로 가져갔다 — 부모가 비운다. */
   onPostedBodyUsed?: () => void
   /** 내가 넘긴 뒤 배너가 더는 보이지 않게 됐을 때 한 번 불린다(WP-2055) — 부모가 초점을 둘 곳을 정한다. */
   onLeave?: () => void
+  /** 「볼 것」 상자의 질문 줄·「챗에서 보기」를 그리지 않는다 — 질문 첫 줄과 「챗에서 답하기」가 이미 있는 맥락(내 차례 패널)에서 같은 내용이 두 번 보이지 않게. */
+  hideChatLink?: boolean
 }
 
 /**
@@ -96,7 +104,7 @@ function announceText(outcome: WorkflowOutcomeView | undefined, noCandidate: boo
   return `${head} 아래에서 ${fields}${comment}을 적고 넘기기를 누르세요.`
 }
 
-export function IssueWorkflowBanner({ issueId, projectKey, meId, posted, onPostedBodyUsed, onLeave }: Props) {
+export function IssueWorkflowBanner({ issueId, projectKey, meId, issueNumber, posted, onPostedBodyUsed, onLeave, hideChatLink }: Props) {
   const view = useIssueWorkflow(issueId)
   const run = view.data
   const cur = run?.currentNode
@@ -161,6 +169,8 @@ export function IssueWorkflowBanner({ issueId, projectKey, meId, posted, onPoste
       runId={run.runId}
       issueId={issueId}
       projectKey={projectKey}
+      issueNumber={issueNumber}
+      hideChatLink={hideChatLink}
       posted={posted}
       onPostedBodyUsed={onPostedBodyUsed}
       onMoving={() => {
@@ -184,29 +194,21 @@ export function IssueWorkflowBanner({ issueId, projectKey, meId, posted, onPoste
   )
 }
 
-/** 접어 둘 기준 — 글 줄 수·글자 수(렌더 높이가 아니라 글로 판정해 jsdom 에서도 같게 동작한다). */
-const INSTRUCTIONS_COLLAPSE_LINES = 6
-const INSTRUCTIONS_COLLAPSE_CHARS = 400
-
 /**
  * 노드 지시를 마크다운으로 그린다(WP-2158) — 이슈 댓글과 같은 앱 렌더러라 표·목록·제목이 서식대로 보이고 원시 HTML 은 막힌다.
- * 길면(빈 줄을 뺀 6줄 초과 또는 400자 초과) 처음엔 높이를 제한해 접어 두고 「지시 보기」로 펼친다 — 결과 단추가 화면 밖으로 밀리지 않게.
+ * 길이와 상관없이 늘 접어 두고 「지시 보기」로 펼친다(WP-2266) — 카드의 첫 자리는 앞사람이 남긴 의견(「볼 것」)이 차지하고, 결과 단추가 화면 밖으로 밀리지 않게.
  */
 const Instructions = memo(function Instructions({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
-  const long = useMemo(
-    () => text.split('\n').filter((l) => l.trim() !== '').length > INSTRUCTIONS_COLLAPSE_LINES || text.length > INSTRUCTIONS_COLLAPSE_CHARS,
-    [text],
-  )
   return (
     <div className="space-y-1">
-      <div className={long && !open ? 'max-h-28 overflow-hidden' : undefined} data-testid="issue-workflow-instructions">
-        <MarkdownMessage className="text-xs text-muted-foreground">{text}</MarkdownMessage>
-      </div>
-      {long && (
-        <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          {open ? '접기' : '지시 보기'}
-        </Button>
+      <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {open ? '지시 접기' : '지시 보기'}
+      </Button>
+      {open && (
+        <div data-testid="issue-workflow-instructions">
+          <MarkdownMessage className="text-xs text-muted-foreground">{text}</MarkdownMessage>
+        </div>
       )}
     </div>
   )
@@ -218,6 +220,8 @@ function BannerBody({
   runId,
   issueId,
   projectKey,
+  issueNumber,
+  hideChatLink,
   posted,
   onPostedBodyUsed,
   onMoving,
@@ -253,6 +257,8 @@ function BannerBody({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const q = pendingQuestion(run.context, cur.key)
+  // 방문이 바뀌면 key 로 새로 마운트해 「볼 것」·지시의 접힘 상태를 처음으로 되돌린다.
+  const visitKey = `${cur.key}:${cur.enteredAt ?? ''}`
   // 고를 수 있는 결과 — 질문 노드의 answered 는 이슈 챗 답으로만 고른다(WP-2093).
   const outcomes = bannerOutcomes(cur.returnTo, run.outcomes)
   const outcome: WorkflowOutcomeView | undefined = outcomes.find((o) => o.key === picked)
@@ -336,9 +342,17 @@ function BannerBody({
       <div ref={titleRef} data-testid="issue-workflow-banner-title" className="font-medium text-warning-text">{`${cur.name ?? cur.key} — 내 차례`}
         {cur.enteredAt && <span className="ml-1 text-xs font-normal">{`· ${formatRelativeTime(cur.enteredAt)}`}</span>}
       </div>
-      {q && <p>{`「${q}」`}</p>}
+      {/* 「볼 것」 상자(WP-2266) — 질문(있으면)과 앞사람이 남긴 의견을 제목 바로 아래, 노드 지시보다 먼저 보인다. */}
+      <WorkflowHandoffBox
+        key={visitKey}
+        handoff={cur.handoff}
+        question={hideChatLink ? null : q}
+        questionMentions={cur.questionMentions}
+        commentTo={cur.handoff && issueNumber != null ? issueCommentPath(projectKey, issueNumber, cur.handoff.commentId) : undefined}
+        chatTo={issueNumber != null && !hideChatLink ? issueChatPath(projectKey, issueNumber) : undefined}
+      />
       {/* 노드(방문)가 바뀌면 key 로 새로 마운트해 접힘 상태를 처음(접힘)으로 되돌린다(WP-2158 리뷰 후속). */}
-      {cur.instructions && <Instructions key={`${cur.key}:${cur.enteredAt ?? ''}`} text={cur.instructions} />}
+      {cur.instructions && <Instructions key={visitKey} text={cur.instructions} />}
       {/* 질문 노드(WP-2093) — 질문에 대한 답은 결과 단추가 아니라 이슈 챗 글로 한다. */}
       {cur.returnTo && <p className="text-xs text-muted-foreground">질문에 대한 답은 이슈 챗에 쓰면 돼요.</p>}
       <div className="flex flex-wrap gap-2">

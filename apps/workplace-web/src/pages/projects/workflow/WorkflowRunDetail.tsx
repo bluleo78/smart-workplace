@@ -319,7 +319,7 @@ function RunBanner({ detail, visit, projectKey, canRecover, meId, onLeave, onPic
       )
     }
     // 내가 지금 방문의 담당이면 답할 수 있는 배너, 아니면 질문과 담당만 보인다.
-    if (assignees.some((a) => a.id === meId)) return <IssueWorkflowBanner issueId={run.issueId} projectKey={projectKey} meId={meId} onLeave={onLeave} />
+    if (assignees.some((a) => a.id === meId)) return <IssueWorkflowBanner issueId={run.issueId} projectKey={projectKey} issueNumber={run.issueNumber} meId={meId} onLeave={onLeave} />
     const q = pendingQuestion(run.context, run.currentNode)
     return (
       <div className="space-y-1 rounded-md border border-warning/40 bg-warning-subtle p-3 text-sm" data-testid="run-waiting-banner">

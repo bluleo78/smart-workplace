@@ -239,6 +239,17 @@ export function toIssueWorkflowView(v: IssueWorkflowViewRow) {
       instructions: n.instructions,
       // 멈춘 까닭(WP-2246) — 멈춘 방문일 때만 있다.
       ...(n.suspendReason && { suspendReason: n.suspendReason }),
+      // WP-2266: 이 노드로 넘겨받은 의견 — 넘긴 사람은 {username, name} 으로만(숫자 id 는 뺀다). 없으면 null.
+      handoff: n.handoff
+        ? {
+            fromNodeKey: n.handoff.fromNodeKey,
+            fromNodeName: n.handoff.fromNodeName,
+            by: n.handoff.by ? toUserRef(n.handoff.by) : null,
+            at: n.handoff.at,
+            commentId: n.handoff.commentId,
+            comment: n.handoff.comment,
+          }
+        : null,
     },
     outcomes: (v.outcomes ?? []).map((o) => ({
       key: o.key,
@@ -356,11 +367,37 @@ async function resolveQaUsers(
   return { ...context, [QA_KEY]: resolved };
 }
 
+/**
+ * 글 한 덩이의 멘션 토큰 `<@id>` 를 `@이름(username)` 으로 푼다 — id 마다 getMember 로 한 번 찾고, 못 찾은 것은 「@(알 수 없는 사용자)」(resolveMentionTokens).
+ * 토큰이 없으면 조회 없이 그대로 돌려준다. 조회 실패는 응답 전체를 실패시키지 않는다.
+ */
+async function resolveMentionsIn(text: string, client: Pick<MemberToolClient, 'getMember'>): Promise<string> {
+  const ids = [...new Set([...text.matchAll(MENTION_ID)].map((m) => Number(m[1])))];
+  if (ids.length === 0) return text;
+  const mentions: { id: number; username: string; name?: string }[] = [];
+  await Promise.all(
+    ids.map(async (id) => {
+      try {
+        const m = await client.getMember(id);
+        if (m?.username) mentions.push({ id, ...userRef(m.username, m.name ?? undefined) });
+      } catch {
+        // 못 찾은 사람은 resolveMentionTokens 가 「알 수 없는 사용자」로 바꾼다.
+      }
+    }),
+  );
+  return resolveMentionTokens(text, mentions);
+}
+
 /** 응답 문자열 — get·start·move 가 같은 모양을 쓴다. context._qa 의 사람 id 는 이름으로 푼 뒤 싣는다. */
 async function viewJson(v: IssueWorkflowViewRow, client: Pick<MemberToolClient, 'getMember'>): Promise<string> {
   // 실행이 없으면(runId null) 시작 안내만 있고 context 가 없다.
   if (v.runId == null) return JSON.stringify(toIssueWorkflowView(v));
-  return JSON.stringify({ ...toIssueWorkflowView(v), context: await resolveQaUsers(v.context ?? {}, client) });
+  const view = toIssueWorkflowView(v);
+  // handoff 의견 본문의 멘션 토큰 <@id> 도 숫자 id 가 새지 않게 이름으로 푼다(WP-2266).
+  const currentNode = view.currentNode?.handoff
+    ? { ...view.currentNode, handoff: { ...view.currentNode.handoff, comment: await resolveMentionsIn(view.currentNode.handoff.comment, client) } }
+    : view.currentNode;
+  return JSON.stringify({ ...view, currentNode, context: await resolveQaUsers(v.context ?? {}, client) });
 }
 
 /** 오류 안내에 붙일 이름 목록. */
@@ -523,8 +560,8 @@ export function buildWorkflowTools(
       app: 'issue',
       kind: 'read',
       description:
-        "Issue's workflow run: current node with instructions and assignees (empty until role member assigned), outcomes (key to move by, name; required outputs, comment, next assignee candidates), " +
-        'path, remaining nodes, revision for move_issue_workflow.',
+        "Issue's workflow run: current node (instructions, assignees: empty until role assigned, handoff: prior move's comment), outcomes (key for move_issue_workflow, name; required outputs, comment, assignee candidates), " +
+        'path, remaining, revision.',
       inputSchema: issueWorkflowInput,
       async handler(args) {
         const { issueKey } = issueWorkflowInput.parse(args);
