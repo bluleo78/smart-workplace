@@ -125,7 +125,7 @@ class AgentTemplateRegistryTest {
     assertThat(t.slotLimit()).isEqualTo(1);
   }
 
-  /** 템플릿 slotLimit(WP-1754) — 1·2·3·5 와 생략(기본 5)은 읽히고, 0·음수·4 는 읽을 때 실패한다. */
+  /** 템플릿 slotLimit(WP-1754) — 1~20 안의 값과 생략(기본 5)은 읽히고, 0·음수·21 은 읽을 때 실패한다(WP-2239). */
   @Test
   void load_whenSlotLimit_acceptsOnlyAllowedValues() {
     assertThat(
@@ -133,14 +133,14 @@ class AgentTemplateRegistryTest {
                 .get(0)
                 .slotLimit())
         .isEqualTo(5);
-    for (int ok : new int[] {1, 2, 3, 5}) {
+    for (int ok : new int[] {1, 2, 3, 5, 7, 10, 20}) {
       AgentTemplate t =
           AgentTemplateRegistry.load(
                   List.of(yaml("a", "SERVER", "slotLimit: " + ok + "\n")), ALLOWED, "dev")
               .get(0);
       assertThat(t.slotLimit()).isEqualTo(ok);
     }
-    for (int bad : new int[] {0, -1, 4, 6}) {
+    for (int bad : new int[] {0, -1, 21}) {
       assertThatThrownBy(
               () ->
                   AgentTemplateRegistry.load(

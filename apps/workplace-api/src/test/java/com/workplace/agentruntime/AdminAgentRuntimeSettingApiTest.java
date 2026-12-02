@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.AUDIT_LOG;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -773,17 +774,49 @@ class AdminAgentRuntimeSettingApiTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.effectiveSlotLimit").value(5));
   }
 
-  /** 1·2·3·5 밖의 값은 400 이고 행은 그대로, 설정이 없는 AI 는 404. */
+  /** 1~20 밖의 값은 400(메시지에 허용 범위)이고 행은 그대로, 설정이 없는 AI 는 404. */
   @Test
   void slotLimit_rejectsOutOfRange() throws Exception {
     long agent = newAgent();
     putClaude(agent);
 
-    putSlotLimit(agent, "{\"slotLimit\":4}").andExpect(status().isBadRequest());
-    putSlotLimit(agent, "{\"slotLimit\":0}").andExpect(status().isBadRequest());
+    putSlotLimit(agent, "{\"slotLimit\":0}")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message", containsString("1~20")));
+    putSlotLimit(agent, "{\"slotLimit\":21}")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message", containsString("1~20")));
     call(get(base(agent))).andExpect(jsonPath("$.slotLimit").doesNotExist());
 
     putSlotLimit(newAgent(), "{\"slotLimit\":2}").andExpect(status().isNotFound());
+  }
+
+  /** 상한은 20 까지 올릴 수 있고(WP-2239) 4·7 같은 중간 값도 받는다. 감사 로그에 바뀐 값이 남는다. */
+  @Test
+  void slotLimit_acceptsUpToTwenty() throws Exception {
+    long agent = newAgent();
+    putClaude(agent);
+
+    putSlotLimit(agent, "{\"slotLimit\":20}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.slotLimit").value(20))
+        .andExpect(jsonPath("$.effectiveSlotLimit").value(20));
+
+    TenantContext.set(1L);
+    var audit =
+        dsl.selectFrom(AUDIT_LOG)
+            .where(
+                AUDIT_LOG
+                    .ACTION_TYPE
+                    .eq("AGENT_RUNTIME_SLOT_LIMIT_CHANGED")
+                    .and(AUDIT_LOG.RESOURCE_ID.eq(String.valueOf(agent))))
+            .fetchOne();
+    assertThat(audit).isNotNull();
+    assertThat(om.readTree(audit.getMetadata().data()).get("slotLimit").asInt()).isEqualTo(20);
+
+    putSlotLimit(agent, "{\"slotLimit\":7}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.slotLimit").value(7));
   }
 
   /** 설정 PUT(템플릿 바꾸기)은 사람이 바꾼 상한을 건드리지 않는다. */

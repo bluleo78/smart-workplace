@@ -231,9 +231,10 @@ public class AgentTemplateRegistry {
     if (t.card() == null || isBlank(t.card().title())) {
       throw new IllegalStateException(who + " 에 카드 제목이 없습니다");
     }
-    // 동시 진행 상한은 1·2·3·5 만 허용한다(WP-1754) — 0·음수·4 같은 값이 템플릿 기본으로 들어오면 자리 계산이 깨진다.
-    if (!AgentSlotLimits.ALLOWED.contains(t.slotLimit())) {
-      throw new IllegalStateException(who + " 의 slotLimit 은 1·2·3·5 중 하나여야 합니다");
+    // 동시 진행 상한은 1~20 만 허용한다(WP-1754, WP-2239) — 0·음수·21 같은 값이 템플릿 기본으로 들어오면 자리 계산이 깨진다.
+    if (!AgentSlotLimits.isAllowed(t.slotLimit())) {
+      throw new IllegalStateException(
+          who + " 의 slotLimit 은 " + AgentSlotLimits.MIN + "~" + AgentSlotLimits.MAX + " 사이여야 합니다");
     }
     for (String need : t.requires()) {
       if (!REQUIREMENTS.contains(need)) {

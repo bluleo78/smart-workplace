@@ -62,16 +62,32 @@ function WorkChip({ w, testId }: { w: AiAgentWork; testId: string }) {
   )
 }
 
-/** 자리 막대 — 상한(AI 마다 agents[].slotLimit, WP-1754) 중 쓰는 자리를 칸으로. 빈 칸이 보이면 더 맡길 수 있다는 뜻. */
+/** 자리 막대를 칸으로 그리는 최대 상한 — 이보다 크면 비율 막대로 그린다(WP-2239). */
+const SEAT_CELL_MAX = 5
+
+/**
+ * 자리 막대 — 상한(AI 마다 agents[].slotLimit, WP-1754) 중 쓰는 자리를 칸으로. 빈 칸이 보이면 더 맡길 수 있다는 뜻.
+ * 상한이 5 를 넘으면(WP-2239: 최대 20) 칸이 w-24 열을 넘쳐 다음 열을 덮으므로, 두 자리 「n/상한」 숫자까지
+ * w-24 안에 들도록 5 칸보다 좁은 고정 폭(w-12)의 비율 막대 하나로 그린다(채움 = used/limit, used 는 limit 으로 캡).
+ */
 function SlotMeter({ used, limit, testId }: { used: number; limit: number; testId: string }) {
   const full = used >= limit
   return (
     <span className="inline-flex items-center gap-1.5" title={`동시 진행 ${used}/${limit}`} data-testid={testId}>
-      <span className="inline-flex gap-0.5" aria-hidden>
-        {Array.from({ length: limit }, (_, i) => (
-          <span key={i} className={cn('h-1.5 w-3 rounded-full', i < used ? (full ? 'bg-warning' : 'bg-primary') : 'bg-muted')} />
-        ))}
-      </span>
+      {limit <= SEAT_CELL_MAX ? (
+        <span className="inline-flex gap-0.5" aria-hidden>
+          {Array.from({ length: limit }, (_, i) => (
+            <span key={i} className={cn('h-1.5 w-3 rounded-full', i < used ? (full ? 'bg-warning' : 'bg-primary') : 'bg-muted')} />
+          ))}
+        </span>
+      ) : (
+        <span className="inline-flex h-1.5 w-12 overflow-hidden rounded-full bg-muted" aria-hidden data-testid={`${testId}-bar`}>
+          <span
+            className={cn('h-full', full ? 'bg-warning' : 'bg-primary')}
+            style={{ width: `${(Math.min(used, limit) / limit) * 100}%` }}
+          />
+        </span>
+      )}
       <span className={cn('text-xs tabular-nums', full ? 'text-warning-text' : 'text-muted-foreground')}>
         {used}/{limit}
       </span>
