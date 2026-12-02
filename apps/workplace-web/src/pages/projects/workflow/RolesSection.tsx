@@ -202,7 +202,7 @@ function UnusedRow({ entry, targets, readOnly, busy, view, save }: {
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <select
-          aria-label={`${entry.key} 옮길 역할`} value={target} disabled={readOnly} onChange={(e) => setTarget(e.target.value)}
+          aria-label={`${entry.key} 옮길 역할`} value={target} disabled={readOnly || busy} onChange={(e) => setTarget(e.target.value)}
           className="h-8 rounded-md border bg-background px-2 text-xs pointer-coarse:h-10"
         >
           <option value="">옮길 역할</option>
@@ -279,7 +279,10 @@ export function RolesSection({ yaml, graph, savedYaml, workflowId, readOnly, pro
     const { yaml: next, key } = addRole(yaml)
     if (applyOrRefuse(yaml, next, REFUSE_ROLE, onChange)) setOpen(key, true)
   }
-  const unusedRoles = (view?.roles ?? []).filter((e) => e.unused)
+  // 서버의 unused 는 저장된 초안 기준이라, 지운 역할 키를 편집 중 초안에서 「+ 역할」로 다시 만들면 그 키는 다시 쓰이는 역할이다 —
+  // 역할 줄과 겹쳐 보이고 지우기가 방금 만든 역할의 지정을 비우지 않게 지금 초안 roles 에 있는 키는 뺀다(리뷰 후속).
+  // 옮길 대상(targets)은 지금 초안 roles 에서만 고르므로, 이렇게 거르면 줄의 대상에 자기 키가 들 일도 없다
+  const unusedRoles = (view?.roles ?? []).filter((e) => e.unused && !roles.some((r) => r.key === e.key))
   // 서버의 unused 는 저장된 초안 기준이라, 편집 중 초안에서 다시 직접 지정으로 돌린 노드는 곧 다시 쓰일 지정이다 — 줄에서 빼 지우지 못하게 한다(리뷰 지적)
   const unusedNodes = (view?.nodes ?? []).filter((e) => e.unused && graph.nodes.find((n) => n.key === e.key)?.assign !== 'direct')
   // 노드 줄의 이름 — 초안에 그 노드가 남아 있으면(직접 지정을 다른 방식으로 바꾼 노드) 이름, 지운 노드면 키
@@ -290,7 +293,8 @@ export function RolesSection({ yaml, graph, savedYaml, workflowId, readOnly, pro
       title="역할"
       action={<Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-xs pointer-coarse:h-10" disabled={readOnly} onClick={add}>+ 역할</Button>}
     >
-      <p className="text-xs text-muted-foreground">바로 반영 · 게시 불필요</p>
+      {/* 바꿀 수 없는 읽기 전용 사용자에게는 「바로 반영」 안내가 뜻이 없다(리뷰 후속) */}
+      {!readOnly && <p className="text-xs text-muted-foreground">바로 반영 · 게시 불필요</p>}
       <div className="space-y-2">
         {roles.map((role) => (
           <RoleRow

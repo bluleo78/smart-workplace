@@ -521,3 +521,57 @@ it('역할 방식의 역할 고르기에는 「없음」 이 없다 — 역할�
   expect(within(select).queryByRole('option', { name: '없음' })).not.toBeInTheDocument()
   expect((select as HTMLSelectElement).value).toBe('dev')
 })
+
+/**
+ * 화살표 키를 누른 채로 다음 칸에 포커스가 옮겨질 때까지 기다린 뒤 뗀다 — Radix 는 포커스를 setTimeout 으로 옮기고
+ * 그 순간 화살표 키가 눌려 있어야 그 칸을 고른다(user-event 는 누르자마자 떼어 jsdom 에서는 고르기가 빠진다)
+ */
+async function arrow(user: ReturnType<typeof userEvent.setup>, key: string, expected: () => HTMLElement) {
+  await user.keyboard(`{${key}>}`)
+  await waitFor(() => expect(expected()).toHaveFocus())
+  await user.keyboard(`{/${key}}`)
+}
+
+it('담당 방식 — Tab 은 고른 칸에 멈추고 화살표 키로 다음 방식을 골라 포커스를 옮긴다(리뷰 후속)', async () => {
+  const { onYaml, user } = setupAssign({ nodeKey: 'plain' })
+  // Tab 으로 그룹에 들어오면 고른 칸(직접 지정)에 멈춘다
+  // Tab 차례에는 고른 칸(직접 지정)만 든다
+  mode('직접 지정').focus()
+  await waitFor(() => expect(mode('직접 지정')).toHaveAttribute('tabindex', '0'))
+  expect(mode('지정 없음')).toHaveAttribute('tabindex', '-1')
+  // 끝에서 오른쪽 → 처음으로 돈다(직접 지정 → 지정 없음), 옮긴 칸이 바로 골라진다
+  await arrow(user, 'ArrowRight', () => mode('지정 없음'))
+  await waitFor(() => expect(mode('지정 없음')).toHaveAttribute('aria-checked', 'true'))
+  expect(doc(onYaml.mock.lastCall![0]).nodes.plain.assign).toBeUndefined()
+  await arrow(user, 'ArrowDown', () => mode('역할'))
+  await waitFor(() => expect(mode('역할')).toHaveAttribute('aria-checked', 'true'))
+  expect(doc(onYaml.mock.lastCall![0]).nodes.plain.role).toBe('dev')
+  await arrow(user, 'ArrowLeft', () => mode('지정 없음'))
+  await waitFor(() => expect(mode('지정 없음')).toHaveAttribute('aria-checked', 'true'))
+  // 고른 칸만 Tab 차례에 든다 — 나머지는 tabindex -1
+  expect(mode('역할')).toHaveAttribute('tabindex', '-1')
+  expect(mode('직접 지정')).toHaveAttribute('tabindex', '-1')
+})
+
+it('담당 방식 — 역할이 없으면 화살표 키가 꺼진 「역할」 칸을 건너뛴다(리뷰 후속)', async () => {
+  const none = `schema: genia/workflow@1
+name: 흐름
+nodes:
+  start: { type: start }
+  plain:
+    type: agent_task
+    name: 정리
+`
+  const { onYaml, user } = setupAssign({ nodeKey: 'plain', initial: none, savedYaml: none })
+  mode('지정 없음').focus()
+  await arrow(user, 'ArrowRight', () => mode('직접 지정'))
+  await waitFor(() => expect(doc(onYaml.mock.lastCall![0]).nodes.plain.assign).toBe('direct'))
+})
+
+it('읽기 전용이면 직접 지정 칸에 「바로 반영 · 게시 불필요」 안내가 없다(리뷰 후속)', async () => {
+  setupAssign({ readOnly: true })
+  nodeUsers = [u(7, '김개발')]
+  const field = within(drawer()).getByRole('region', { name: '담당' })
+  expect(await within(field).findByText('김개발')).toBeInTheDocument()
+  expect(within(field).queryByText('바로 반영 · 게시 불필요')).toBeNull()
+})
