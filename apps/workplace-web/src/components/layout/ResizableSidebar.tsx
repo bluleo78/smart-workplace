@@ -68,7 +68,11 @@ export function ResizableSidebar({
     const onKeyDown = (e: KeyboardEvent) => {
       // 다른 곳에서 이미 처리한 키, 또는 모달이 열린 동안(뒤 패널이 접혀 저장되는 것)은 건너뛴다.
       if (e.defaultPrevented || document.querySelector('[role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true]')) return
-      if ((e.key === '\\' || e.code === 'Backslash') && (e.ctrlKey || e.metaKey)) {
+      // AltGr 로 \ 를 치는 배열(독일·프랑스 Windows 등)은 ctrlKey+altKey 로 와 문자 입력이다 — altKey 면 건너뛴다(lib/platform.ts isAiToggleKey 와 같은 방침).
+      // e.code 는 e.key 가 글자가 아닐 때만 대체로 본다(키 배열이 달라 key 가 \ 가 아닌 경우).
+      if (e.altKey) return
+      const isBackslash = e.key === '\\' || (e.code === 'Backslash' && !/^\p{L}$/u.test(e.key))
+      if (isBackslash && (e.ctrlKey || e.metaKey)) {
         e.preventDefault()
         if (!e.repeat) toggleCollapsed()
       }
@@ -121,8 +125,9 @@ export function ResizableSidebar({
       // [&>aside]: 사이드바 루트 <aside> 의 w-56 을 틀 폭으로 덮는다(자식 선택자라 .w-56 보다 우선).
       // 단추 위치 top-16: 앱 상단 헤더(h-14, z-[45], 전체 폭)가 y 0~56 을 덮어 그보다 위의 단추는 클릭이 가로채인다 — 헤더 아래에 둔다.
       // 틀에는 z-index 를 두지 않는다 — stacking context 를 만들면 본문의 오버레이가 사이드바 아래로 가려진다. 대신 접기 단추에만 z-10(WP-2270).
+      // 접힌 12px 띠는 aside 가 숨겨져 페이지와 구별되지 않으므로 border-r·bg-sidebar/40(다른 사이드바와 같은 토큰)을 준다(WP-2270).
       // max-w-[40%]: 틀의 부모(부모 flex 줄 — 앱 목록은 앱 영역, 에픽 패널은 태스크 section)의 40% — SIDEBAR_MAX_RATIO 와 같은 값.
-      className={cn('relative flex max-w-[40%] shrink-0 [&>aside]:w-full [&>aside]:min-w-0', collapsible && collapsed && '[&>aside]:hidden')}
+      className={cn('relative flex max-w-[40%] shrink-0 [&>aside]:w-full [&>aside]:min-w-0', collapsible && collapsed && 'border-r bg-sidebar/40 [&>aside]:hidden')}
     >
       {children}
       {/* 경계선 손잡이 — 경계선(border-r) 위에 걸쳐 좌우로 잡기 쉽게 둔다(AI 사이드 패널 손잡이와 같은 훅·모양). */}

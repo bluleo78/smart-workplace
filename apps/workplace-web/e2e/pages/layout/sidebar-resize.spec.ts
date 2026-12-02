@@ -98,7 +98,7 @@ test.describe('데스크톱', () => {
   })
 
   // WP-2270: « 로 접으면 12px 띠가 되고, 새로고침 뒤에도 유지되며, » 로 원래 폭으로 돌아온다. 단추가 실제로 보이고 눌리는지도 본다.
-  test('보조 패널 « 로 접으면 12px 띠가 되고 새로고침 뒤에도 유지되며 » 로 펼친다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  test('보조 패널 « 로 접으면 12px 띠가 되고 새로고침 뒤에도 유지되며 » 로 펼친다', { tag: ['@layout', '@platform'] }, async ({ authenticatedPage: page }) => {
     await openApp(page, '/contacts')
     await page.getByTestId('sidebar-collapse').click()
     // 접히면 <aside> 는 숨겨지므로 틀 폭만 잰다.
