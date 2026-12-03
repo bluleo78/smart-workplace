@@ -140,3 +140,29 @@ describe('cycleMetaText 담은 양 (WP-2308)', () => {
     expect(cycleMetaText({ ...c, capacityMinutes: null }, progress)).toBe('9월 29일 ~ 10월 10일 · 45%')
   })
 })
+
+describe('capacitySummary 비율과 넘침 판정 맞춤 (WP-2308 리뷰 후속)', () => {
+  const p = (estimateMinutes: number) => ({ estimateMinutes, spentMinutes: 0, remainingMinutes: 0 })
+  it('1분 모자라면 내려서 99% · 넘침 없음', () => {
+    const s = capacitySummary(2400, p(2399))!
+    expect(s.percent).toBe(99)
+    expect(s.overflowText).toBeNull()
+  })
+  it('딱 맞으면 100% · 넘침 없음', () => {
+    const s = capacitySummary(2400, p(2400))!
+    expect(s.percent).toBe(100)
+    expect(s.overflowText).toBeNull()
+  })
+  it('딱 29%·110% 는 부동소수 오차 없이 29·110', () => {
+    expect(capacitySummary(6000, p(1740))!.percent).toBe(29)
+    const s = capacitySummary(6000, p(6600))!
+    expect(s.percent).toBe(110)
+    expect(s.overflowText).toBe('10시간 넘침')
+  })
+  it('1분 넘치면 올려서 101% · 「1분 넘침」', () => {
+    const s = capacitySummary(2400, p(2401))!
+    expect(s.percent).toBe(101)
+    expect(s.label).toContain('(101%)')
+    expect(s.overflowText).toBe('1분 넘침')
+  })
+})

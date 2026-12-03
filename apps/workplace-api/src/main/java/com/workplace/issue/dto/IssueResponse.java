@@ -807,13 +807,15 @@ public record IssueResponse(
   }
 
   /**
-   * 합계용 남은 시간(WP-2308) — 끝난(완료·취소) 이슈는 0, 그 밖에는 {@link #displayRemaining} 표시값(없으면 null). 사이클 시간 합이
-   * 쓰며, 끝난 이슈의 남은 일이 합에 남지 않게 한다.
+   * 합계용 남은 시간(WP-2307·2308) — {@link #displayRemaining} 표시값에서 끝난(완료·취소) 이슈는 남은 일이 없어 0 으로 센다(값 없는
+   * 이슈는 그대로 null). 하위 포함 합계와 사이클 시간 합(SQL 의 같은 CASE)이 함께 쓴다. 이슈 하나의 화면 남은 값은 상태와 무관하게 그대로라, 끝난 하위가
+   * 있으면 행의 남은 합과 합계가 다를 수 있다 — 합계는 「남은 일」을 보여 준다.
    */
   public static Integer rollupRemaining(
       Integer estimate, Integer storedRemaining, int spent, String status) {
-    if (IssueStatuses.isClosed(status)) return 0;
-    return displayRemaining(estimate, storedRemaining, spent);
+    Integer shown = displayRemaining(estimate, storedRemaining, spent);
+    // Integer.valueOf — 0 과 Integer 를 섞은 삼항은 shown 을 언박싱해 null 이면 NPE 가 난다.
+    return shown != null && IssueStatuses.isClosed(status) ? Integer.valueOf(0) : shown;
   }
 
   /** 사람 차례를 채운 사본(WP-2265 — /me/ai-tasks 조립 단계). */
