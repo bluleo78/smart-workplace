@@ -1,17 +1,24 @@
 // IssueBulkActions — 일괄 작업 바 가독성(WP-1019). 바탕은 불투명 표면이고(다크 muted 는 흰 5% 알파라 아래 목록 글자가 비쳤다)
 // 글자는 회색(muted-foreground)이 아닌 본문색이다. 실제 겹침·대비 픽셀은 라이브 스택 스크린샷으로 확인한다.
 import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import { parseFilters } from '@/lib/issueFilters'
 import { HIDE_SCROLLBAR } from '@/lib/scrollStyles'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
+import { exportIssues } from '../../../api/issues'
 import { IssueBulkActions } from './IssueBulkActions'
 
 const mobile = vi.hoisted(() => ({ value: false }))
 vi.mock('../../../hooks/useIsMobile', () => ({ useIsMobile: () => mobile.value }))
 vi.mock('../../../hooks/queries/useProjectMembers', () => ({ useProjectMembers: () => ({ data: [] }) }))
 vi.mock('../../../hooks/queries/useProjectStatuses', () => ({ useProjectStatusList: () => [] }))
+vi.mock('../../../api/issues', () => ({
+  exportIssues: vi.fn(),
+  getIssueGroupCounts: vi.fn().mockResolvedValue({ groupBy: 'status', groups: [] }),
+}))
 vi.mock('../../../hooks/queries/useBulkIssueActions', () => ({
   useBulkAssign: () => ({ mutate: vi.fn() }),
   useBulkDeleteIssues: () => ({ mutate: vi.fn() }),
@@ -19,7 +26,7 @@ vi.mock('../../../hooks/queries/useBulkIssueActions', () => ({
 }))
 
 function bar(selected: Set<number>) {
-  return <IssueBulkActions projectKey="WP" selected={selected} onClear={vi.fn()} onSettled={vi.fn()} />
+  return <IssueBulkActions projectKey="WP" filters={parseFilters(new URLSearchParams())} selected={selected} onClear={vi.fn()} onSettled={vi.fn()} />
 }
 
 function renderBar(selected = new Set([1, 2])) {
@@ -96,5 +103,36 @@ describe('IssueBulkActions — 스크린리더 안내 (WP-2065)', () => {
     expect(screen.queryByTestId('issue-bulk-toolbar')).toBeNull()
     expect(screen.getByRole('status')).toBe(status)
     expect(status).toHaveTextContent(/^$/)
+  })
+})
+
+// WP-2313 — 데스크톱 바의 「내보내기」는 고른 이슈를 대상으로 연 대화상자를 띄운다. 모바일 바엔 없다.
+describe('IssueBulkActions — 내보내기 (WP-2313)', () => {
+  it('데스크톱: bulk-export 를 누르면 「고른 이슈 2건」이 선택된 대화상자가 열린다', async () => {
+    mobile.value = false
+    renderBar()
+    await userEvent.setup().click(screen.getByTestId('bulk-export'))
+    expect(screen.getByTestId('issue-export-target-selected')).toBeChecked()
+    expect(screen.getByText('고른 이슈 2건')).toBeInTheDocument()
+  })
+
+  it('고른 이슈는 고른 순서가 아니라 화면 순서(orderedNumbers)로 ids 를 보낸다', async () => {
+    mobile.value = false
+    vi.mocked(exportIssues).mockResolvedValue({ blob: new Blob(['x']), filename: 'a.csv', truncated: false })
+    renderWithProviders(
+      <IssueBulkActions projectKey="WP" filters={parseFilters(new URLSearchParams())} selected={new Set([3, 1])} orderedNumbers={[1, 2, 3]} onClear={vi.fn()} onSettled={vi.fn()} />,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByTestId('bulk-export'))
+    await user.click(screen.getByTestId('issue-export-submit'))
+    await waitFor(() => expect(exportIssues).toHaveBeenCalled())
+    const params = vi.mocked(exportIssues).mock.calls[0][1] as URLSearchParams
+    expect(params.get('ids')).toBe('1,3')
+  })
+
+  it('모바일: bulk-export 가 없다', () => {
+    mobile.value = true
+    renderBar()
+    expect(screen.queryByTestId('bulk-export')).not.toBeInTheDocument()
   })
 })

@@ -1,6 +1,7 @@
 // 이슈 API 클라이언트.
 
 import { resolveClosedRange } from '../lib/closedRange';
+import { dispositionFileName } from '../lib/download';
 import { componentTokens, versionTokens } from '../lib/issueFilters';
 import type {
   ChildrenState,
@@ -112,6 +113,41 @@ export function issueFilterParams(filters: IssueFilters): URLSearchParams {
   return params;
 }
 
+/**
+ * 목록 정렬 파라미터(sort·direction·closedLast)를 싣는다 — 검색(searchIssues)과 내보내기(issueExportParams)가 같은 규칙을 쓰게 공용(WP-2313).
+ * 정렬(WP-1238) — 목록·보드 컬럼·사이클 구간이 모두 이 규칙으로 받는다(그룹 총계엔 순서가 없어 issueFilterParams 에 두지 않는다).
+ * checklist 정렬(order=checklist, 개인 체크리스트)과는 함께 보내지 않는다 — 서버 계약상 둘은 배타라, 주소·조건 기억에 남은 정렬이 체크리스트로 새도 막는다(hasChecklistOrder).
+ * 커서는 정렬별로 만들어지므로 다음 페이지도 같은 sort·direction 을 실어야 한다(쿼리 키가 필터를 담아 늘 같은 값이 간다).
+ * 끝난 이슈 아래로(WP-2103) — 서버가 sort 와 함께 쓸 수 있지만 checklist 정렬과는 배타라 order 가 있으면 보내지 않는다.
+ */
+export function applyListOrderParams(params: URLSearchParams, filters: IssueFilters, hasChecklistOrder: boolean): void {
+  if (hasChecklistOrder) return;
+  if (filters.sort && filters.direction) {
+    params.set('sort', filters.sort);
+    params.set('direction', filters.direction);
+  }
+  if (filters.closedLast) params.set('closedLast', 'true');
+}
+
+/**
+ * 이슈 목록 내보내기(WP-2313) — 파일 본문을 blob 으로 받는다. 파일명은 Content-Disposition(없으면 대체 이름),
+ * 상한(5,000건)에 걸려 잘렸는지는 X-Export-Truncated 헤더로 읽는다.
+ */
+export async function exportIssues(
+  projectKey: string,
+  params: URLSearchParams,
+): Promise<{ blob: Blob; filename: string; truncated: boolean }> {
+  const res = await client.get<Blob>(`/projects/${projectKey}/issues/export?${params.toString()}`, {
+    responseType: 'blob',
+  });
+  const ext = params.get('format') === 'csv' ? 'csv' : 'xlsx';
+  return {
+    blob: res.data,
+    filename: dispositionFileName(res.headers?.['content-disposition'], `${projectKey}-issues.${ext}`),
+    truncated: res.headers?.['x-export-truncated'] === 'true',
+  };
+}
+
 // 이슈 검색 — cursor 페이지네이션 + 필터 단일 엔드포인트.
 export async function searchIssues(
   projectKey: string,
@@ -123,15 +159,7 @@ export async function searchIssues(
 ): Promise<IssueSearchResponse> {
   const params = issueFilterParams(filters);
   if (extra) for (const [k, v] of Object.entries(extra)) params.set(k, v);
-  // 정렬(WP-1238) — 목록·보드 컬럼·사이클 구간이 모두 이 함수로 받으므로 여기서 한 번 싣는다(그룹 총계엔 순서가 없어 issueFilterParams 에 두지 않는다).
-  // checklist 정렬(order=checklist, 개인 체크리스트)과는 함께 보내지 않는다 — 서버 계약상 둘은 배타라, 주소·조건 기억에 남은 정렬이 체크리스트로 새도 막는다.
-  // 커서는 정렬별로 만들어지므로 다음 페이지도 같은 sort·direction 을 실어야 한다(쿼리 키가 필터를 담아 늘 같은 값이 간다).
-  if (filters.sort && filters.direction && !extra?.order) {
-    params.set('sort', filters.sort);
-    params.set('direction', filters.direction);
-  }
-  // 끝난 이슈 아래로(WP-2103) — 서버가 sort 와 함께 쓸 수 있지만 checklist 정렬(order)과는 배타라 order 가 있으면 보내지 않는다.
-  if (filters.closedLast && !extra?.order) params.set('closedLast', 'true');
+  applyListOrderParams(params, filters, !!extra?.order);
   if (cursor) params.set('cursor', cursor);
   params.set('size', String(size));
   const { data } = await client.get<IssueSearchResponse>(

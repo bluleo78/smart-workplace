@@ -14,7 +14,11 @@ import type { SharedWithMeItem } from '@/types/drive'
 import { DriveSharedFolderView } from './DriveSharedFolderView'
 
 // 내려받기는 앵커 클릭(jsdom 에서 이동을 일으킨다)이라 파일 저장 도우미만 끊는다 — 공개 경로 호출·재시도는 그대로 본다.
-vi.mock('@/lib/download', () => ({ downloadBlob: vi.fn() }))
+// 파일 이름 해석(dispositionFileName)은 실제 구현을 써야 다운로드 경로가 끝까지 돈다.
+vi.mock('@/lib/download', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/download')>()),
+  downloadBlob: vi.fn(),
+}))
 
 const PUBLIC = '/api/v1/public/drive/share/sl_f'
 

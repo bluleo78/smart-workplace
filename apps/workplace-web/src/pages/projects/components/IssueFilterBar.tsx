@@ -26,6 +26,7 @@ import type { IssueGroupBy } from '../../../types/issue';
 import { type IssueFilterBarOptions, useIssueFilterControls } from '../hooks/useIssueFilterControls';
 import { IssueColumnPickerButton } from './IssueColumnPicker';
 import { IssueConditionChips } from './IssueConditionChips';
+import { IssueExportButton } from './IssueExportDialog';
 import { IssueSortMenu } from './IssueSortMenu';
 
 export function IssueFilterBar({
@@ -129,6 +130,10 @@ export function IssueFilterBar({
             완료일 기간 필터가 걸리면 완료일 열이 자동으로 켜져 메뉴에 「필터로 켜짐」이 보인다. */}
           {c.view === 'list' && (options?.showColumnPicker ?? true) && (
             <IssueColumnPickerButton projectKey={projectKey} closedFilterActive={c.filters.closedIn != null} />
+          )}
+          {/* 내보내기(WP-2313) — 열 단추 바로 오른쪽, 같은 조건(표가 있는 목록 뷰·데스크톱). 모바일은 이 막대 대신 모바일 툴바를 쓴다. */}
+          {c.view === 'list' && (options?.showColumnPicker ?? true) && (
+            <IssueExportButton projectKey={projectKey} filters={c.filters} groupBy={c.groupBy} />
           )}
 
           {/* 뷰 전환 — 아이콘 토글. AppRail 과 동일하게 shadcn Tooltip 사용(키보드 포커스 툴팁 지원). */}

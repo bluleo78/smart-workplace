@@ -16,7 +16,11 @@ import type { DriveRecentFile, DriveRecentPage, DriveSpace, DriveStarTarget } fr
 import { DriveRecentView } from './DriveRecentView'
 
 // 실제 a[download] 클릭은 happy-dom 주소를 blob: 으로 바꿔 뒤 테스트를 깨므로 끊는다 — 요청 여부만 본다.
-vi.mock('@/lib/download', () => ({ downloadBlob: vi.fn() }))
+// 파일 이름 해석(dispositionFileName)은 실제 구현을 그대로 쓴다.
+vi.mock('@/lib/download', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/download')>()),
+  downloadBlob: vi.fn(),
+}))
 
 // 지금 시각을 KST 낮 15시로 고정한다(WP-1759 — vitest 는 TZ=Asia/Seoul) — 「오늘/어제」 묶음은 달력 날짜로 가르므로, 자정 직후(00시대)에 돌면
 // 「1시간 전」이 어제로 넘어가 「어제 23:09 내가 올림」이 나와 깨졌다(push 게이트가 이 시간대에 늘 실패). Date 만 가짜로 둔다 —

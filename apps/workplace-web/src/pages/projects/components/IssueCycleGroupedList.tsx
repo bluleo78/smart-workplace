@@ -12,7 +12,7 @@ import { useCycleProgress, useCycles } from '../../../hooks/queries/useCycles';
 import { useProjectStatusList } from '../../../hooks/queries/useProjectStatuses';
 import { useIssueSelection } from '../../../hooks/useIssueSelection';
 import { buildCycleSections } from '../../../lib/issueCycleSections';
-import { filterOnlyKey, withDefaultIssueScope } from '../../../lib/issueFilters';
+import { filterOnlyKey, withDefaultIssueScope, withListOrder } from '../../../lib/issueFilters';
 import { DEFAULT_COLUMNS, type IssueListColumnKey } from '../../../lib/issueListColumns';
 import { sortOf } from '../../../lib/issueSort';
 import { failedWithoutData } from '../../../lib/queryFailure';
@@ -83,6 +83,15 @@ export function IssueCycleGroupedList({
   const headSort = useMemo(() => ({ sort: sortOf({ sort: sortKey, direction: sortDirection }), onSort: setSort }), [sortKey, sortDirection, setSort]);
 
   // 정렬(WP-1238)은 필터가 아니라 뺀다 — 정렬만 바꿔도 일괄 선택이 풀리거나, 정렬만 고른 빈 구간에 필터 빈 상태가 뜨지 않게.
+  // 구간별로 화면에 그려진 이슈 번호 — 고른 이슈를 화면 순서(구간 순서 × 구간 안 순서)로 내보내는 데 쓴다(WP-2313).
+  const [visibleBySection, setVisibleBySection] = useState<Record<string, number[]>>({});
+  const reportVisible = useCallback((sectionKey: string, numbers: number[]) => {
+    setVisibleBySection((prev) => {
+      const before = prev[sectionKey] ?? [];
+      if (before.length === numbers.length && before.every((n, i) => n === numbers[i])) return prev;
+      return { ...prev, [sectionKey]: numbers };
+    });
+  }, []);
   const filterKey = filterOnlyKey(filters);
   const hasActiveFilters = filterKey !== '';
   const { selected, toggle: toggleSelected, clear: clearSelected, settleBulk } = useIssueSelection(filterKey);
@@ -131,6 +140,9 @@ export function IssueCycleGroupedList({
 
   // 사이클 목록을 못 불러오면 구간을 만들 수 없다 — 백로그만 남은 목록이나 「사이클 없음」 대신 실패로 알린다(WP-858).
   // 구간별 이슈 실패는 각 구간(IssueCycleSection)이 따로 알린다. 스켈레톤보다 먼저 본다 — 다시 부르는 동안에도 안내를 둔다(WP-893).
+  // 구간 순서 × 구간 안 순서 — 화면에 그려진 순서대로 이은 번호(WP-2313).
+  const screenOrder = sections.flatMap((s) => visibleBySection[s.key] ?? []);
+
   if (failedWithoutData(cycles)) {
     return <IssueLoadErrorState queries={[cycles]} />;
   }
@@ -162,7 +174,7 @@ export function IssueCycleGroupedList({
         className={cn(!isMobile && 'sticky top-0 left-0 z-20 w-[100cqw]')}
         data-sticky-bulk-bar={!isMobile && selected.size > 0 ? '' : undefined}
       >
-        <IssueBulkActions projectKey={projectKey} selected={selected} onClear={clearSelected} onSettled={settleBulk} closedHiding={closedHiding} />
+        <IssueBulkActions projectKey={projectKey} filters={withListOrder(withDefaultIssueScope(filters), 'cycle')} columns={columns} selected={selected} orderedNumbers={screenOrder} onClear={clearSelected} onSettled={settleBulk} closedHiding={closedHiding} />
       </div>
       {/* 컬럼명 — 구간마다 반복하지 않고 첫 구간 위에 한 번만. 구간과 같은 테두리·여백(border+pl-3)으로 컬럼을 맞춘다.
           정렬 단추(WP-1238)가 있어 보조기기에서 숨기지 않는다 — 숨기면 초점은 가는데 읽히지 않는다(aria-hidden-focus).
@@ -198,6 +210,7 @@ export function IssueCycleGroupedList({
             // 접힌 구간은 푸터가 없으니 i >= lastExpanded 로 충분하다.
             autoLoadMore={i >= lastExpanded}
             columns={columnDefs}
+            onVisibleNumbers={reportVisible}
           />
         ))}
       </div>

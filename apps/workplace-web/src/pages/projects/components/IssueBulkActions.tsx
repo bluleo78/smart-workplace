@@ -3,7 +3,7 @@
 // 사이클 구간 목록(IssueCycleGroupedList, #878)이 같은 동작을 쓰도록 분리했다.
 
 import { useQueryClient } from '@tanstack/react-query';
-import { UserPlus, X } from 'lucide-react';
+import { Download, UserPlus, X } from 'lucide-react';
 import { type FocusEvent, Fragment, useState } from 'react';
 
 import {
@@ -46,10 +46,13 @@ import { bulkSelectionAnnouncement } from '../../../lib/bulkSelectionAnnouncemen
 import type { ClosedHidingNotice } from '../../../lib/closedHiding';
 import { bulkDeleteDescription, countCascadedChildren } from '../../../lib/issueBulkDelete';
 import { ISSUE_STATUS_LABEL, ISSUE_STATUSES } from '../../../lib/issueGrouping';
+import { DEFAULT_COLUMNS, type IssueListColumnKey } from '../../../lib/issueListColumns';
 import { findStatus, statusesByCategory } from '../../../lib/projectStatuses';
 import { HIDE_SCROLLBAR } from '../../../lib/scrollStyles';
+import type { IssueFilters } from '../../../types/issue';
 import type { ProjectStatus } from '../../../types/projectStatus';
 import { statusPickerOptions } from '../hooks/statusFacets';
+import { IssueExportDialog } from './IssueExportDialog';
 
 /**
  * 모바일 고정 바(+하단 탭바) 높이만큼의 여백 — 목록 맨 아래 행이 바에 가리지 않게 목록 끝에 둔다.
@@ -89,13 +92,22 @@ function revealFocusedInBar(e: FocusEvent<HTMLDivElement>) {
 export function IssueBulkActions({
   projectKey,
   selected,
+  orderedNumbers,
   onClear,
   onSettled,
   closedHiding,
+  filters,
+  columns = DEFAULT_COLUMNS,
 }: {
   projectKey: string;
+  /** 목록이 서버에 보내는 필터(기본 범위·정렬 반영) — 내보내기 대화상자가 「지금 조건」 건수·요청에 쓴다(WP-2313). */
+  filters: IssueFilters;
+  /** 목록에 보이는 열 — 내보내기의 「보이는 열만」 기준. */
+  columns?: IssueListColumnKey[];
   /** 선택된 이슈 number 집합. */
   selected: Set<number>;
+  /** 화면에 그려진 이슈 번호(화면 순서) — 고른 이슈 내보내기가 이 순서로 파일을 만든다(WP-2313). 없으면 고른 순서. */
+  orderedNumbers?: number[];
   /** 선택 해제(「선택 해제」 버튼). */
   onClear: () => void;
   /** 일괄 작업이 끝난 뒤 실패한 이슈 number — 호출 쪽이 그것만 선택에 남긴다(WP-851, 빈 배열이면 선택 해제). */
@@ -105,6 +117,7 @@ export function IssueBulkActions({
 }) {
   const isMobile = useIsMobile();
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   // 모바일은 드롭다운(32px 항목) 대신 바텀 피커 시트로 고른다.
   const [picker, setPicker] = useState<'status' | 'assignee' | null>(null);
   const members = useProjectMembers(projectKey);
@@ -117,6 +130,9 @@ export function IssueBulkActions({
   const bulkDelete = useBulkDeleteIssues(projectKey);
   const qc = useQueryClient();
   const selectedNumbers = [...selected];
+  // 내보내기용 — 화면 순서의 번호 중 고른 것, 화면에 없는 선택(다른 곳에서 고른 것)은 뒤에 붙인다(WP-2313).
+  const inScreen = (orderedNumbers ?? []).filter((n) => selected.has(n));
+  const exportNumbers = [...inScreen, ...selectedNumbers.filter((n) => !inScreen.includes(n))];
   // 모바일은 터치 타깃 44px 확보 + 눌림 피드백, 데스크톱은 기존 hover 밑줄 유지.
   // 색은 버튼별로 따로 지정한다(삭제는 text-destructive) — 공통 클래스에 넣으면 두 색이 충돌해 회색이 이긴다.
   const triggerBase = isMobile ? 'min-h-11 rounded-md px-3 active:bg-accent' : 'hover:underline';
@@ -275,6 +291,13 @@ export function IssueBulkActions({
               {desktopMenus}
             </>
           )}
+          {/* 내보내기(WP-2313) — 데스크톱 전용. 고른 이슈를 대상으로 대화상자를 연다. */}
+          {!isMobile && (
+            <button type="button" data-testid="bulk-export" onClick={() => setExportOpen(true)} className={`${triggerCls} inline-flex items-center gap-1`}>
+              <Download className="size-3.5" aria-hidden />
+              내보내기
+            </button>
+          )}
           <button
             type="button"
             data-testid="bulk-delete"
@@ -320,6 +343,15 @@ export function IssueBulkActions({
           />
         </>
       )}
+
+      <IssueExportDialog
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        projectKey={projectKey}
+        filters={filters}
+        columns={columns}
+        selected={exportNumbers}
+      />
 
       {/* #606: 벌크 삭제 확인 — IssueDetailPage 단건 삭제와 동일한 제어형 AlertDialog 패턴. */}
       <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>

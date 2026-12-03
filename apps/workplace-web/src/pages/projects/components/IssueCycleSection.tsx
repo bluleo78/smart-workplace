@@ -4,7 +4,7 @@
 
 import { useDroppable } from '@dnd-kit/core';
 import { ChevronRight } from 'lucide-react';
-import { useId, useMemo } from 'react';
+import { useEffect, useId, useMemo } from 'react';
 
 import { LoadErrorState } from '@/components/LoadErrorState';
 import { LoadMoreFooter } from '@/components/ui/load-more-footer';
@@ -110,6 +110,7 @@ export function IssueCycleSection({
   hideEpic = false,
   autoLoadMore = true,
   columns,
+  onVisibleNumbers,
 }: {
   def: CycleSectionDef;
   expanded: boolean;
@@ -142,6 +143,8 @@ export function IssueCycleSection({
   autoLoadMore?: boolean;
   /** 선택 열 정의(WP-270) — 목록(IssueCycleGroupedList)이 한 번 만들어 모든 구간이 같은 열·폭을 쓴다. */
   columns: ColumnDefs;
+  /** 이 구간이 화면에 그리는 이슈 번호(위→아래 순서)를 알린다 — 접힌 구간은 빈 배열. 고른 이슈를 화면 순서로 내보내려는 목록이 쓴다(WP-2313). */
+  onVisibleNumbers?: (sectionKey: string, numbers: number[]) => void;
 }) {
   const bodyId = useId();
   // 모바일은 @container·가로 스크롤이 없어 헤더·「더 보기」에 sticky/cqw 폭을 주지 않는다(sectionVisible 주석 참고).
@@ -156,6 +159,13 @@ export function IssueCycleSection({
     () => query?.data?.pages.flatMap((p) => p.items ?? []).filter((x) => x != null) ?? [],
     [query?.data],
   );
+
+  // 화면에 그려지는 번호를 위로 알린다(WP-2313) — 접히면 비우고, 사라질 때도 비운다.
+  const defKey = def.key;
+  useEffect(() => {
+    onVisibleNumbers?.(defKey, expanded ? items.map((it) => it.number) : []);
+    return () => onVisibleNumbers?.(defKey, []);
+  }, [onVisibleNumbers, defKey, expanded, items]);
 
   const active = cycle?.status === 'ACTIVE';
   const title = cycle ? cycle.name : '백로그';
