@@ -329,7 +329,7 @@ export function buildProjectTools(client: ProjectToolClient & Pick<MemberToolCli
         // #844: 이슈 쓰기 도구의 type·labels·assignees(#854: milestone·cycles) 값을 조회로 조달하게 한다(추측 방지). 모두 독립 조회라 병렬.
         // WP-356: 마일스톤 기한·사이클 기간(계획 판단용)과 커스텀 필드 정의(update_issue 의 fields·list_issues 의 field 가 받는 이름·선택지)도 싣는다.
         // WP-807: 프로젝트 상태(이름·범주·순서)도 싣는다 — update_issue·list_issues 의 status 가 받는 이름이다.
-        const [project, types, labels, components, versions, milestones, cycles, fields, statuses, members, relationTypes] = await Promise.all([
+        const [project, types, labels, components, versions, milestones, cycles, fields, statuses, members, relationTypes, issueTemplates] = await Promise.all([
           client.getProject(projectKey),
           client.getProjectTypes(projectKey),
           client.getProjectLabels(projectKey),
@@ -344,10 +344,20 @@ export function buildProjectTools(client: ProjectToolClient & Pick<MemberToolCli
           client.getProjectMembers(projectKey),
           // WP-887: 관계 유형은 부가 정보다 — 아직 이 API 가 없는 서버(롤링 배포에서 MCP 가 API 보다 먼저 뜬 경우)나 일시 오류가 모든 쓰기 도구가 기대는 get_project 를 깨지 않게 실패하면 건너뛴다.
           client.listIssueRelationTypes().catch(() => null),
+          // WP-2312: 이슈 템플릿도 부가 정보다 — 아직 이 API 가 없는 서버(롤링 배포)나 일시 오류가 get_project 를 깨지 않게 실패하면 건너뛴다.
+          client.getProjectIssueTemplates(projectKey).catch(() => null),
         ]);
+        // WP-2312: 유형 이름 → 그 유형의 템플릿 [{ name, isDefault? }] — create_issue 의 template 이 받는 이름. 본문은 싣지 않는다(응답이 커지지 않게).
+        // 템플릿이 없거나 조회가 실패했으면 키를 생략한다(issueTypes 는 이름 배열 그대로라 기존 소비자가 깨지지 않는다).
+        const templatesByType = Object.fromEntries(
+          types
+            .map((t) => [t.name, (issueTemplates ?? []).filter((x) => x.typeId === t.id).map((x) => dropEmpty({ name: x.name, isDefault: x.isDefault || undefined }))] as const)
+            .filter(([, list]) => list.length > 0),
+        );
         return JSON.stringify({
           ...toProjectView(project as Record<string, unknown>),
           issueTypes: types.map((t) => t.name),
+          ...(Object.keys(templatesByType).length > 0 && { issueTemplates: templatesByType }),
           labels: labels.map((l) => l.name),
           // WP-933: 구성요소 — 보관된 것도 싣되(archived) 새로 붙일 수 없다. 담당자는 username 으로만, 지금 유효하지 않으면 자동 지정에서 빠지므로 뺀다.
           // 조회가 실패했으면 키를 생략한다(빈 배열로 두면 「구성요소가 없다」는 뜻으로 읽힌다).

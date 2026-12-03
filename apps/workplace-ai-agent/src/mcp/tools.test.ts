@@ -63,6 +63,7 @@ function sharedMock(): MockedShared {
     claimIssueAttachments: vi.fn().mockResolvedValue([]),
     claimIssue: vi.fn().mockResolvedValue({ assignees: [], labels: [] }),
     // 프로젝트 메타·목록(ProjectToolClient)
+    getProjectIssueTemplates: vi.fn().mockResolvedValue([]),
     getProjectTypes: vi.fn().mockResolvedValue([]),
     getProjectMembers: vi.fn().mockResolvedValue([]),
     getMe: vi.fn().mockResolvedValue({ id: 1, username: 'me' }),

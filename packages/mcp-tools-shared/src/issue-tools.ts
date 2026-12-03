@@ -10,6 +10,7 @@ import { toAgentWorkView } from './agent-work-view.js';
 import { labelNames, toAuthorView, toPeopleView, toSeoulIso } from './issue-view.js';
 import { findMemberByUsername } from './member-tools.js';
 import { toIssueListItem } from './project-tools.js';
+import { issuePriorityInput } from './schemas.js';
 import {
   createdLabelsField,
   fieldDefByName,
@@ -24,6 +25,7 @@ import {
   resolveMilestoneId,
   resolveRelationType,
   resolveStatusPatch,
+  resolveIssueTemplate,
   resolveTypeId,
   toFieldValue,
   unknownStatusMessage,
@@ -229,14 +231,17 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
       hints: { destructive: false, idempotent: false },
       // WP-1510: 정의 크기 상한 — fileIds 안내는 입력 스키마 설명(issueAttachmentFileIdsInput)과 같은 말이라 설명에서 뺐다(update_issue·report_agent_work 도 같음).
       description:
-        'Creates an issue (이슈) in projectKey. type, milestone, cycles, components, assignees (usernames, "me" = caller): names ' +
-        'from get_project; unknown fail before creating, listing allowed values. labels too, but unknown labels are ' +
-        'created (gray; createdLabels). New assignees are notified; an assigned AI starts working ' +
-        '(not agentRuntime INTERNAL, which ignore other AIs\' actions).' +
+        'Creates an issue in projectKey. type, milestone, cycles, components, assignees (usernames, "me" = caller): names ' +
+        'from get_project; unknown fail, listing allowed. template (needs type; get_project issueTemplates) fills unset body/labels/priority. labels: unknown ones are ' +
+        'created (gray). Assignees are notified; an assigned AI starts (INTERNAL ones ignore other AIs).' +
         LINK_RULE_AUTOLINK,
       inputSchema: createIssueInput,
       async handler(args) {
-        const { projectKey, type, assignees, parent, labels, components, fixVersions, affectsVersions, milestone, cycles, ...rest } = createIssueInput.parse(args);
+        const { projectKey, type, template, assignees, parent, labels, components, fixVersions, affectsVersions, milestone, cycles, ...rest } = createIssueInput.parse(args);
+        // WP-2312: 템플릿은 유형에 딸려 있어 type 없이는 고를 수 없다 — 이슈를 만들기 전에 막는다(type 만 주고 template 이 없으면 템플릿을 쓰지 않는다).
+        if (template && !type) {
+          throw new Error("template 은 type 과 함께 줘야 합니다 — 템플릿은 유형별입니다. get_project 의 issueTemplates 에서 유형·템플릿 이름을 고르세요.");
+        }
         // 리졸브(이름→ID)를 create 이전에 수행 — 실패 시 이슈를 만들지 않고 throw. 서로 독립 조회라 병렬로 보낸다.
         // WP-356: 라벨·마일스톤·사이클도 서버가 생성과 같은 트랜잭션에서 붙인다 — 생성 후 update_issue 를 따로 부르지 않아도 된다.
         const parentRef = parent != null ? parentRefOf(parent, projectKey) : undefined;
@@ -249,6 +254,8 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
           components?.length ? client.getProjectComponents(projectKey) : undefined,
           fixVersions?.length || affectsVersions?.length ? client.getProjectVersions(projectKey) : undefined,
         ]);
+        // WP-2312: 템플릿 이름도 만들기 전에 해석한다 — 없는 이름이면 이슈를 만들지 않고 그 유형의 사용 가능한 이름을 담아 throw.
+        const tpl = template && type && typeId !== undefined ? await resolveIssueTemplate(client, projectKey, typeId, type, template) : undefined;
         // WP-888: 버전도 이슈를 만들기 전에 이름을 해석한다 — 없는·보관된 이름이면 만들지 않고 throw. 만들기 API 에는 버전 인자가 없어 만든 뒤 PUT versions 로 붙인다.
         const fixVersionIds = existingVersions && fixVersions?.length ? resolveVersionIds(fixVersions, existingVersions) : undefined;
         const affectsVersionIds = existingVersions && affectsVersions?.length ? resolveVersionIds(affectsVersions, existingVersions) : undefined;
@@ -257,14 +264,20 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         // WP-933: 구성요소는 라벨과 달리 만들지 않는다 — 없는 이름·보관된 이름은 이슈를 만들기 전에 throw. 서버가 담당자 없는 이슈에 기본 담당자를 붙인다.
         const componentIds = existingComponents && components ? resolveComponentIds(components, existingComponents) : undefined;
         // undefined 는 JSON 직렬화에서 빠진다 — 준 값만 서버로 간다.
+        // WP-2312: 템플릿 값은 호출자가 주지 않은 칸에만 쓴다 — 준 본문·우선순위·라벨(빈 배열 포함)은 그대로 이긴다.
+        // 서버가 준 문자열이라 우선순위 enum 밖일 수 있다 — 캐스팅하지 않고 검사해 맞을 때만 쓴다(밖이면 우선순위 없이 만든다).
+        // 템플릿 기본 라벨 — 라벨 인자를 따로 주지 않았을 때만(`labels: []` 도 준 값), 비어 있으면 싣지 않는다.
+        const tplLabelIds = tpl && labels === undefined && tpl.labels.length > 0 ? tpl.labels.map((l) => l.id) : undefined;
+        const tplPriority = issuePriorityInput.safeParse(tpl?.defaultPriority).data;
         const body = {
           ...rest,
+          ...(tpl && { body: rest.body ?? tpl.body, priority: rest.priority ?? tplPriority }),
           typeId,
           assigneeIds,
           // WP-1038 같은 프로젝트 부모는 번호, 다른 프로젝트 에픽은 키로 보낸다.
           parentNumber: typeof parentRef === 'number' ? parentRef : undefined,
           parentKey: typeof parentRef === 'string' ? parentRef : undefined,
-          labelIds: labelPart?.ids,
+          labelIds: labelPart?.ids ?? tplLabelIds,
           labelNames: labelPart?.created,
           componentIds,
           milestoneId,

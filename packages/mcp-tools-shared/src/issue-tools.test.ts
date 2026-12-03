@@ -34,6 +34,7 @@ const VERSIONS = [
 function mockClient(): IssueToolClient {
   return {
     getProjectTypes: vi.fn().mockResolvedValue([{ id: 2, name: 'BUG' }]),
+    getProjectIssueTemplates: vi.fn().mockResolvedValue([]),
     getProjectMembers: vi.fn().mockResolvedValue([{ userId: 10, username: 'alice' }]),
     getProject: vi.fn().mockResolvedValue({ key: 'WP', type: 'TEAM' }),
     getMe: vi.fn().mockResolvedValue({ id: 10, username: 'alice' }),
@@ -435,6 +436,73 @@ describe('buildSharedIssueTools', () => {
     expect(c.replaceIssueLabels).not.toHaveBeenCalled();
     expect(c.replaceIssueCycles).not.toHaveBeenCalled();
     expect(c.updateIssueContent).not.toHaveBeenCalled();
+  });
+
+  // WP-2312: 템플릿 이름으로 만들기 — 본문·라벨·우선순위는 템플릿 값, 준 값은 템플릿을 이긴다.
+  describe('create_issue template (WP-2312)', () => {
+    const FUNC = { id: 11, typeId: 2, name: '기능 결함', body: '## 재현 절차', defaultPriority: 'HIGH', isDefault: true, position: 0, labels: [{ id: 501, name: '버그' }] };
+    const PERF = { id: 12, typeId: 2, name: '성능 결함', body: '## 측정값', defaultPriority: null, isDefault: false, position: 1, labels: [] };
+    const OTHER = { id: 13, typeId: 1, name: '기능 요청', body: '요청', defaultPriority: null, isDefault: false, position: 0, labels: [] };
+    function withTemplates() {
+      const c = mockClient();
+      vi.mocked(c.getProjectIssueTemplates).mockResolvedValue([FUNC, PERF, OTHER]);
+      return { c, t: buildSharedIssueTools(c).find((x) => x.name === 'create_issue')! };
+    }
+
+    it('본문·라벨·우선순위를 템플릿 값으로 채운다', async () => {
+      const { c, t } = withTemplates();
+      await t.handler({ projectKey: 'WP', title: '결함', type: 'BUG', template: '기능 결함' });
+      expect(c.createIssue).toHaveBeenCalledWith('WP', expect.objectContaining({ typeId: 2, body: '## 재현 절차', priority: 'HIGH', labelIds: [501] }));
+    });
+
+    it('준 본문·우선순위·라벨은 템플릿을 이기고, 템플릿에 우선순위가 없으면 보내지 않는다', async () => {
+      const { c, t } = withTemplates();
+      await t.handler({ projectKey: 'WP', title: '결함', type: 'BUG', template: '기능 결함', body: '내 글', priority: 'LOW', labels: [] });
+      expect(c.createIssue).toHaveBeenLastCalledWith('WP', expect.objectContaining({ body: '내 글', priority: 'LOW' }));
+      // labels: [] 는 준 값이라 템플릿 라벨을 막는다 — labelIds 는 아예 실리지 않는다.
+      expect((vi.mocked(c.createIssue).mock.calls.at(-1)![1] as Record<string, unknown>).labelIds).toBeUndefined();
+      await t.handler({ projectKey: 'WP', title: '성능', type: 'BUG', template: '성능 결함' });
+      const sent = vi.mocked(c.createIssue).mock.calls.at(-1)![1] as Record<string, unknown>;
+      expect(sent.body).toBe('## 측정값');
+      expect(sent.priority).toBeUndefined();
+    });
+
+    it('서버 값이 우선순위 enum 밖이면 템플릿 우선순위를 빼고 만든다', async () => {
+      const { c, t } = withTemplates();
+      vi.mocked(c.getProjectIssueTemplates).mockResolvedValue([{ ...FUNC, defaultPriority: 'URGENT' }]);
+      await t.handler({ projectKey: 'WP', title: '결함', type: 'BUG', template: '기능 결함' });
+      const sent = vi.mocked(c.createIssue).mock.calls.at(-1)![1] as Record<string, unknown>;
+      expect(sent.body).toBe('## 재현 절차');
+      expect(sent.priority).toBeUndefined();
+    });
+
+    it('type 만 주고 template 이 없으면 템플릿을 쓰지 않는다', async () => {
+      const { c, t } = withTemplates();
+      await t.handler({ projectKey: 'WP', title: '결함', type: 'BUG' });
+      const sent = vi.mocked(c.createIssue).mock.calls.at(-1)![1] as Record<string, unknown>;
+      expect(sent.body).toBeUndefined();
+      expect(c.getProjectIssueTemplates).not.toHaveBeenCalled();
+    });
+
+    it('없는 이름이면 만들지 않고 그 유형에서 고를 수 있는 이름을 담아 실패한다(다른 유형 템플릿은 빠진다)', async () => {
+      const { c, t } = withTemplates();
+      await expect(t.handler({ projectKey: 'WP', title: 'x', type: 'BUG', template: '없는 것' })).rejects.toThrow(/사용 가능: 기능 결함, 성능 결함/);
+      await expect(t.handler({ projectKey: 'WP', title: 'x', type: 'BUG', template: '기능 요청' })).rejects.toThrow(/사용 가능: 기능 결함, 성능 결함/);
+      expect(c.createIssue).not.toHaveBeenCalled();
+    });
+
+    it('템플릿 목록 조회가 실패하면 만들지 않고 template 없이 만들라는 안내를 낸다', async () => {
+      const { c, t } = withTemplates();
+      vi.mocked(c.getProjectIssueTemplates).mockRejectedValue(new Error('404'));
+      await expect(t.handler({ projectKey: 'WP', title: 'x', type: 'BUG', template: '기능 결함' })).rejects.toThrow(/template 없이 만드세요: 404/);
+      expect(c.createIssue).not.toHaveBeenCalled();
+    });
+
+    it('template 만 주고 type 이 없으면 만들지 않는다', async () => {
+      const { c, t } = withTemplates();
+      await expect(t.handler({ projectKey: 'WP', title: 'x', template: '기능 결함' })).rejects.toThrow(/type 과 함께/);
+      expect(c.createIssue).not.toHaveBeenCalled();
+    });
   });
 
   // WP-1523: 서버가 준 화면 주소(url)를 결과에 옮긴다 — AI 가 본문에 주소를 지어내지 않고 이 값을 쓴다. 서버가 안 주면(공개 웹 주소 미설정) 키가 없다.

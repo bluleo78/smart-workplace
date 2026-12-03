@@ -21,6 +21,22 @@ export interface ProjectMetaClient {
   getProjectFields(projectKey: string): Promise<ProjectFieldDef[]>;
   /** GET /projects/{key}/statuses — 프로젝트 상태 목록(WP-807). category 는 범주(TODO·IN_PROGRESS·DONE·CANCELED). */
   getProjectStatuses(projectKey: string): Promise<{ id: number; name: string; category: string; position: number }[]>;
+  /** GET /projects/{key}/issue-templates — 이슈 템플릿 목록(WP-2312). 유형별 위치 순서로 온다. */
+  getProjectIssueTemplates(projectKey: string): Promise<IssueTemplateRow[]>;
+}
+
+/** 이슈 템플릿 행(IssueTemplateResponse) — 이름 해석·get_project 표시·create_issue 채우기에 쓰는 필드만. */
+export interface IssueTemplateRow {
+  id: number;
+  typeId: number;
+  name: string;
+  body: string;
+  /** 없으면 null — 만들 때 우선순위를 채우지 않는다. */
+  defaultPriority: string | null;
+  isDefault: boolean;
+  position: number;
+  /** 기본 라벨 — 서버가 템플릿에 없는 라벨은 남기지 않는다(연결이 함께 지워짐). */
+  labels: { id: number; name: string }[];
 }
 
 /** 프로젝트 구성요소 행(ComponentResponse) — 이름 해석·get_project 표시에 쓰는 필드만. 기본 담당자는 username 으로만 가리킨다. */
@@ -90,6 +106,34 @@ export async function resolveTypeId(client: Pick<ProjectMetaClient, 'getProjectT
   const row =
     rows.find((r) => r.name === typeName) ?? (SYSTEM_TYPE_CODES.has(code) ? rows.find((r) => r.name === code) : undefined);
   return (row ?? rowByName(rows, typeName, '유형')).id;
+}
+
+/**
+ * 이슈 템플릿 이름 → 그 유형의 템플릿 행(WP-2312). 템플릿은 유형에 딸려 이름이 유형 안에서만 고유하므로 typeId 로 좁힌 뒤 찾는다.
+ * 없으면 그 유형에서 고를 수 있는 이름(없으면 「템플릿 없음」)을 담아 throw — 호출자가 이름을 바로 고쳐 다시 부를 수 있게.
+ */
+export async function resolveIssueTemplate(
+  client: Pick<ProjectMetaClient, 'getProjectIssueTemplates'>,
+  projectKey: string,
+  typeId: number,
+  typeName: string,
+  templateName: string,
+): Promise<IssueTemplateRow> {
+  // 서버가 아직 이 API 를 모르면(롤링 배포에서 MCP 가 먼저 뜸) 날것의 HTTP 오류 대신 template 없이 만들라는 안내를 낸다.
+  const all = await client.getProjectIssueTemplates(projectKey).catch((e: unknown) => {
+    throw new Error(`이슈 템플릿 목록을 읽지 못했습니다 — template 없이 만드세요: ${e instanceof Error ? e.message : String(e)}`);
+  });
+  const rows = all.filter((t) => t.typeId === typeId);
+  // 앞뒤 공백은 무시한다(resolveTypeId 와 같은 관용) — LLM 입력의 공백 때문에 이름이 안 맞는 일을 막는다.
+  const wanted = templateName.trim();
+  const found = rows.find((t) => t.name === wanted);
+  if (found) return found;
+  const names = rows.map((t) => t.name);
+  throw new Error(
+    names.length > 0
+      ? `유형 '${typeName}' 에 템플릿 '${wanted}' 이(가) 없습니다. 사용 가능: ${names.join(', ')}`
+      : `유형 '${typeName}' 에는 이슈 템플릿이 없습니다 — template 없이 만드세요.`,
+  );
 }
 
 /**

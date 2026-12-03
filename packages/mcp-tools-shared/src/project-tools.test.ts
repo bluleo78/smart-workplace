@@ -20,6 +20,7 @@ function mockClient(): Client {
     listProjects: vi.fn().mockResolvedValue({ items: [{ key: 'WP' }], total: 1, hasMore: false, page: 0 }),
     getProject: vi.fn().mockResolvedValue({ key: 'WP' }),
     getProjectTypes: vi.fn().mockResolvedValue([]),
+    getProjectIssueTemplates: vi.fn().mockResolvedValue([]),
     getProjectLabels: vi.fn().mockResolvedValue([]),
     getProjectComponents: vi.fn().mockResolvedValue([]),
     getProjectVersions: vi.fn().mockResolvedValue([]),
@@ -170,6 +171,21 @@ describe('get_project', () => {
       { name: 'v0.1', status: 'ARCHIVED' },
     ]);
     expect(c.getProjectVersions).toHaveBeenCalledWith('WP');
+  });
+
+  it('WP-2312: get_project 는 유형별 템플릿 이름·기본 표시를 싣고(본문 없음), 템플릿이 없거나 조회가 실패하면 키를 생략한다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getProjectTypes).mockResolvedValue([{ id: 1, name: 'TASK' }, { id: 2, name: 'BUG' }]);
+    vi.mocked(c.getProjectIssueTemplates).mockResolvedValue([
+      { id: 11, typeId: 2, name: '기능 결함', body: '긴 본문', defaultPriority: 'HIGH', isDefault: true, position: 0, labels: [{ id: 5, name: '버그' }] },
+      { id: 12, typeId: 2, name: '성능 결함', body: '본문', defaultPriority: null, isDefault: false, position: 1, labels: [] },
+    ]);
+    const out = JSON.parse(resultText(await tool(c, 'get_project').handler({ projectKey: 'WP' })));
+    expect(out.issueTypes).toEqual(['TASK', 'BUG']);
+    expect(out.issueTemplates).toEqual({ BUG: [{ name: '기능 결함', isDefault: true }, { name: '성능 결함' }] });
+    expect(JSON.stringify(out)).not.toContain('긴 본문');
+    vi.mocked(c.getProjectIssueTemplates).mockRejectedValue(new Error('404'));
+    expect(JSON.parse(resultText(await tool(c, 'get_project').handler({ projectKey: 'WP' })))).not.toHaveProperty('issueTemplates');
   });
 
   it('옛 파라미터 key 는 거부한다(projectKey 만)', async () => {

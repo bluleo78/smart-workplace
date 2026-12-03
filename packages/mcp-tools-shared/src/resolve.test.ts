@@ -7,6 +7,7 @@ import {
   resolveMilestoneId,
   resolveRelationType,
   resolveTypeId,
+  resolveIssueTemplate,
   rowByName,
   toFieldValue,
   splitLabelNames,
@@ -25,6 +26,7 @@ import type { IssueRelationTypeRow } from './tool-client.js';
 function client(): ProjectMetaClient & CurrentUserClient {
   return {
     getMe: vi.fn().mockResolvedValue({ id: 10, username: 'alice' }),
+    getProjectIssueTemplates: vi.fn().mockResolvedValue([]),
     getProjectTypes: vi.fn().mockResolvedValue([
       { id: 1, name: 'TASK' },
       { id: 2, name: 'BUG' },
@@ -89,6 +91,17 @@ describe('resolveTypeId', () => {
     await expect(resolveTypeId(client(), 'WP', 'EPIC')).rejects.toThrow(
       "유형 'EPIC' 을(를) 찾을 수 없습니다. 사용 가능: TASK, BUG",
     );
+  });
+});
+
+describe('resolveIssueTemplate (WP-2312)', () => {
+  const rows = [{ typeId: 2, name: '기능 결함' }, { typeId: 2, name: '긴급' }];
+  const c = () => ({ getProjectIssueTemplates: vi.fn().mockResolvedValue(rows) }) as never;
+  it('템플릿 이름 앞뒤 공백은 무시한다', async () => {
+    await expect(resolveIssueTemplate(c(), 'WP', 2, 'BUG', ' 기능 결함 ')).resolves.toMatchObject({ name: '기능 결함' });
+  });
+  it('없으면 오류 메시지에 trim 한 이름을 쓴다', async () => {
+    await expect(resolveIssueTemplate(c(), 'WP', 2, 'BUG', '  없음 ')).rejects.toThrow("템플릿 '없음' 이(가) 없습니다");
   });
 });
 
