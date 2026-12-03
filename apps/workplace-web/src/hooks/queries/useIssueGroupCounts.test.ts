@@ -11,6 +11,7 @@ describe('groupCountsBy', () => {
   it('우선순위·담당자는 그대로, 에픽·그룹 없음은 세지 않는다', () => {
     expect(groupCountsBy('priority')).toBe('priority');
     expect(groupCountsBy('assignee')).toBe('assignee');
+    expect(groupCountsBy('reporter')).toBe('reporter');
     expect(groupCountsBy('epic')).toBeNull();
     expect(groupCountsBy(null)).toBeNull();
   });

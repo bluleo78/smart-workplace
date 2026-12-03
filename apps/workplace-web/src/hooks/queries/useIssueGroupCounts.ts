@@ -6,7 +6,7 @@ import { withoutViewOrder } from '../../lib/issueFilters';
 import type { IssueClientGroupBy, IssueCountableGroupBy, IssueFilters, IssueGroupCountsBy } from '../../types/issue';
 import { keepPreviousInProject } from './useIssueSearch';
 
-const COUNTABLE: ReadonlySet<IssueClientGroupBy> = new Set<IssueCountableGroupBy>(['status', 'priority', 'assignee']);
+const COUNTABLE: ReadonlySet<IssueClientGroupBy> = new Set<IssueCountableGroupBy>(['status', 'priority', 'assignee', 'reporter']);
 
 /**
  * 서버에 보낼 그룹 기준 — 셀 수 없는 그룹(에픽·없음)이면 null.

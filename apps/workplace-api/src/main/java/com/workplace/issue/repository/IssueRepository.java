@@ -939,7 +939,7 @@ public class IssueRepository {
   /**
    * 검색 필터에 걸리는 이슈를 그룹별로 센다(WP-472) — 목록 그룹 헤더의 정확한 수. 키는 status·priority 값, statusId 는 상태 id
    * 문자열(WP-807), assignee 는 담당자 user id 문자열(담당자가 여럿이면 각자에 한 번씩 — 목록 그룹과 같다)이고 담당자 없는 이슈는 null 키로
-   * 센다. 0건인 그룹은 돌려주지 않는다.
+   * 센다. reporter(WP-2321)는 보고자 user id 문자열이고 보고자 없는 이슈(시스템이 만든 이슈)는 null 키다. 0건인 그룹은 돌려주지 않는다.
    */
   public java.util.Map<String, Integer> countGrouped(
       Long projectId, com.workplace.issue.dto.IssueSearchQuery query, String groupBy) {
@@ -982,6 +982,15 @@ public class IssueRepository {
                             .from(ISSUE_ASSIGNEE)
                             .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(ISSUE.ID)))));
         if (unassigned > 0) out.put(null, unassigned);
+      }
+      case "reporter" -> {
+        // 보고자는 이슈당 하나(issue.reporter_id)라 그대로 묶고, NULL(시스템 이슈)은 null 키로 둔다.
+        dsl.select(ISSUE.REPORTER_ID, org.jooq.impl.DSL.count())
+            .from(ISSUE)
+            .where(where)
+            .groupBy(ISSUE.REPORTER_ID)
+            .forEach(
+                r -> out.put(r.value1() == null ? null : String.valueOf(r.value1()), r.value2()));
       }
       default -> throw new IllegalArgumentException("groupBy: " + groupBy);
     }

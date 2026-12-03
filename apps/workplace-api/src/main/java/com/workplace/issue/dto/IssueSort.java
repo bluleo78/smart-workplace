@@ -32,7 +32,8 @@ public record IssueSort(List<Key> keys, boolean closedLast) {
     CREATED_AT("createdAt"),
     UPDATED_AT("updatedAt"),
     STATUS("status"),
-    ASSIGNEE("assignee");
+    ASSIGNEE("assignee"),
+    REPORTER("reporter");
 
     private final String param;
 

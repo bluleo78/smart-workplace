@@ -9,6 +9,7 @@ import {
   type IssuePriority,
   type IssueResponse,
   type IssueStatus,
+  SYSTEM_ACTOR_NAME,
 } from '../types/issue';
 import type { ProjectStatus } from '../types/projectStatus';
 import { compareEpicGroups, epicGroupOf, type EpicGroupRef, issueEpicOf } from './epicGroup';
@@ -75,6 +76,7 @@ export const ISSUE_GROUP_BY_LABEL: Record<IssueGroupBy, string> = {
   cycle: '사이클',
   status: '상태',
   assignee: '담당자',
+  reporter: '보고자',
   priority: '우선순위',
   epic: '에픽',
 };
@@ -169,6 +171,35 @@ export function groupIssues(
     if (none.length > 0) groups.push({ key: 'no-epic', label: '에픽 없음', issues: none });
     return groups;
   }
+  // reporter — 동적 버킷. 한 이슈는 보고자 한 묶음에만 든다. 보고자 없는 시스템 이슈(reporterId null)는 마지막 「시스템」.
+  // 목록 응답에 보고자 요약이 없는 행(권한상 가려짐 등)도 행을 잃지 않게 「알 수 없는 사용자」 묶음으로 남긴다.
+  if (groupBy === 'reporter') {
+    // 보고자 id → 묶음. id 를 키로 들고 있어 동률 깨기에 key 글자를 다시 풀지 않는다.
+    const byReporter = new Map<number, IssueGroup>();
+    const system: IssueResponse[] = [];
+    for (const it of issues) {
+      if (it.reporterId == null) {
+        system.push(it);
+        continue;
+      }
+      let g = byReporter.get(it.reporterId);
+      if (!g) {
+        g = {
+          key: `${USER_GROUP_KEYS.reporter.prefix}${it.reporterId}`,
+          label: it.reporter?.name ?? '알 수 없는 사용자',
+          issues: [],
+        };
+        byReporter.set(it.reporterId, g);
+      }
+      g.issues.push(it);
+    }
+    // 같은 이름 다른 사용자도 묶음 순서가 불러온 순서에 따라 바뀌지 않게 보고자 id(숫자) 순으로 동률을 깬다 — key 글자 비교면 r-10 이 r-9 앞에 온다.
+    const rGroups = [...byReporter.entries()]
+      .sort(([ia, a], [ib, b]) => a.label.localeCompare(b.label, 'ko') || ia - ib)
+      .map(([, g]) => g);
+    if (system.length > 0) rGroups.push({ key: USER_GROUP_KEYS.reporter.none, label: SYSTEM_ACTOR_NAME, issues: system });
+    return rGroups;
+  }
   // assignee — 동적 버킷.
   const buckets = new Map<string, IssueGroup>();
   const unassigned: IssueResponse[] = [];
@@ -178,7 +209,7 @@ export function groupIssues(
       continue;
     }
     for (const u of it.assignees) {
-      const key = `u-${u.id}`;
+      const key = `${USER_GROUP_KEYS.assignee.prefix}${u.id}`;
       let g = buckets.get(key);
       if (!g) {
         g = { key, label: u.name, issues: [] };
@@ -191,7 +222,7 @@ export function groupIssues(
     a.label.localeCompare(b.label, 'ko'),
   );
   if (unassigned.length > 0) {
-    groups.push({ key: 'unassigned', label: '미지정', issues: unassigned });
+    groups.push({ key: USER_GROUP_KEYS.assignee.none, label: '미지정', issues: unassigned });
   }
   return groups;
 }
@@ -216,13 +247,24 @@ function groupByProjectStatus(issues: IssueResponse[], statuses: readonly Projec
 }
 
 /**
+ * 사용자로 묶는 그룹의 key 규칙 — 묶음 id 앞머리와 「없음」 묶음 key. groupIssues 와 groupCountsByKey 가 함께 읽어
+ * 두 곳의 key 가 어긋나 헤더 총계가 빠지는 일을 막는다.
+ */
+const USER_GROUP_KEYS = {
+  assignee: { prefix: 'u-', none: 'unassigned' },
+  reporter: { prefix: 'r-', none: 'system' },
+} as const;
+
+/**
  * 서버 그룹 총계(WP-472)를 groupIssues 의 그룹 key 로 옮긴 맵 — 헤더가 「불러온 행 수」 대신 정확한 수를 쓴다.
- * 상태(범주 또는 statusId, WP-808)·우선순위는 값 그대로, 담당자는 `u-{id}`, 담당자 없음(null)은 `unassigned`.
+ * 상태(범주 또는 statusId, WP-808)·우선순위는 값 그대로, 담당자는 `u-{id}`, 담당자 없음(null)은 `unassigned`, 보고자는 `r-{id}`, 보고자 없음(null)은 `system`.
  */
 export function groupCountsByKey(res: IssueGroupCountsResponse | undefined): ReadonlyMap<string, number> {
   const out = new Map<string, number>();
   for (const g of res?.groups ?? []) {
-    const key = res!.groupBy === 'assignee' ? (g.key == null ? 'unassigned' : `u-${g.key}`) : (g.key ?? '');
+    const by = res!.groupBy;
+    const userKeys = by === 'assignee' || by === 'reporter' ? USER_GROUP_KEYS[by] : undefined;
+    const key = userKeys ? (g.key == null ? userKeys.none : `${userKeys.prefix}${g.key}`) : (g.key ?? '');
     out.set(key, g.count);
   }
   return out;

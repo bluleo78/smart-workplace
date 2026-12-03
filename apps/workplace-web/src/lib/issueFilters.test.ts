@@ -34,6 +34,7 @@ describe('parseGroupBy', () => {
     expect(parseGroupBy(new URLSearchParams('group=status'))).toBe('status');
     expect(parseGroupBy(new URLSearchParams('group=assignee'))).toBe('assignee');
     expect(parseGroupBy(new URLSearchParams('group=priority'))).toBe('priority');
+    expect(parseGroupBy(new URLSearchParams('group=reporter'))).toBe('reporter');
   });
 
   it('부재/미지값은 null', () => {
