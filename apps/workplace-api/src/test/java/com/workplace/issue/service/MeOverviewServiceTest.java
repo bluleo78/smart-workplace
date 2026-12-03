@@ -19,8 +19,11 @@ import com.workplace.issue.dto.CreateIssueRequest;
 import com.workplace.issue.dto.MeDaySummary;
 import com.workplace.issue.dto.MeOverviewPeriod;
 import com.workplace.issue.dto.MeOverviewResponse;
+import com.workplace.issue.dto.MeOverviewResponse.EstimateActual;
+import com.workplace.issue.dto.MeOverviewResponse.EstimateActualItem;
 import com.workplace.issue.dto.MeOverviewResponse.UpcomingItem;
 import com.workplace.issue.metrics.MetricsGranularity;
+import com.workplace.issue.repository.IssueWorklogRepository;
 import com.workplace.issue.repository.MeOverviewRepository;
 import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.CreateProjectRequest;
@@ -53,6 +56,7 @@ class MeOverviewServiceTest extends IntegrationTestBase {
   @Autowired ProjectService projectService;
   @Autowired MeOverviewService service;
   @Autowired MeOverviewRepository repository;
+  @Autowired IssueWorklogRepository worklogRepository;
   @Autowired MockMvc mvc;
   @Autowired JwtTokenProvider jwtTokenProvider;
 
@@ -180,7 +184,8 @@ class MeOverviewServiceTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.period").value("MONTH"))
         .andExpect(jsonPath("$.granularity").value("DAY"))
         .andExpect(jsonPath("$.upcoming.openAssigned").value(0))
-        .andExpect(jsonPath("$.day.overdue").value(0));
+        .andExpect(jsonPath("$.day.overdue").value(0))
+        .andExpect(jsonPath("$.estimateActual.count").value(0));
 
     // 같은 데이터를 그 사람 자신이 보면 자기 것으로 보인다.
     mvc.perform(
@@ -500,5 +505,147 @@ class MeOverviewServiceTest extends IntegrationTestBase {
     // 서비스는 표시 정보가 없는 id 를 목록에서 뺀다 — 지운 이슈·지운 프로젝트 이슈는 표시 정보가 오지 않아야 한다.
     var displays = repository.findDisplays(List.of(alive, deleted, inDeletedProject));
     assertThat(displays).containsOnlyKeys(alive);
+  }
+
+  /** 예상 시간(분)을 적는다. */
+  private void estimate(long issueId, int minutes) {
+    dsl.update(ISSUE).set(ISSUE.ESTIMATE_MINUTES, minutes).where(ISSUE.ID.eq(issueId)).execute();
+  }
+
+  /** 작업 기록 한 줄(날짜는 의미 없음 — 이슈의 모든 기록 합만 본다). */
+  private void worklog(long issueId, long userId, int minutes) {
+    worklogRepository.insert(issueId, userId, d("2026-11-01"), minutes, null);
+  }
+
+  /** 내가 담당인 DONE 이슈를 예상·닫힌 시각과 함께 만든다. */
+  private long doneWithEstimate(
+      Long me, ProjectResponse p, String title, int estimateMinutes, OffsetDateTime closedAt) {
+    long id = issue(me, p, title, t("2026-09-01T00:00:00Z"));
+    assign(id, me);
+    estimate(id, estimateMinutes);
+    close(id, closedAt, null);
+    return id;
+  }
+
+  /**
+   * 지금 = 2026-11-11(수) 02:00 KST(= UTC 로는 전날 11-10 17:00). 서울·UTC 날짜가 달라 오늘을 UTC 로 잘못 구하면 경계 테스트가
+   * 깨진다. 28일 창의 시작 = 오늘 포함 28일 = 10-15 00:00 KST = 10-14T15:00Z.
+   */
+  private static final OffsetDateTime EA_NOW = OffsetDateTime.parse("2026-11-10T17:00:00Z");
+
+  private static final OffsetDateTime EA_START = OffsetDateTime.parse("2026-10-14T15:00:00Z");
+
+  private EstimateActual estimateActualOf(Long me) {
+    return service
+        .overview(me, MeOverviewPeriod.MONTH, MetricsGranularity.DAY, EA_NOW)
+        .estimateActual();
+  }
+
+  @Test
+  void estimate_actual_sums_done_assigned_issues_with_estimate_in_last_28_days() {
+    Long me = user("mo-me");
+    Long other = user("mo-other");
+    var p = project(me);
+    member(p, me, other);
+    // A: 나 + 다른 사람 담당, 예상 4시간, 기록은 남의 것까지 합쳐 6시간 — 2일 전 완료.
+    long a = doneWithEstimate(me, p, "A", 240, EA_NOW.minusDays(2));
+    assign(a, other);
+    worklog(a, me, 180);
+    worklog(a, other, 180);
+    // B: 예상 2시간, 기록 1시간 30분 — 1일 전 완료.
+    long b = doneWithEstimate(me, p, "B", 120, EA_NOW.minusDays(1));
+    worklog(b, me, 90);
+    // C: 시작 시각 정각에 완료, 기록 없음 — 대상에 들고 쓴 0분(어긋남 1).
+    long c = doneWithEstimate(me, p, "C", 60, EA_START);
+
+    // 빠져야 하는 것들.
+    long noEstimate = issue(me, p, "예상 없음", t("2026-09-01T00:00:00Z"));
+    assign(noEstimate, me);
+    close(noEstimate, EA_NOW.minusDays(1), null);
+    worklog(noEstimate, me, 30);
+    long canceled = doneWithEstimate(me, p, "취소", 60, EA_NOW.minusDays(1));
+    dsl.update(ISSUE)
+        .set(ISSUE.STATUS, "CANCELED")
+        .set(ISSUE.STATUS_ID, TestFixtures.defaultStatusId(ISSUE.PROJECT_ID, "CANCELED"))
+        .where(ISSUE.ID.eq(canceled))
+        .execute();
+    worklog(canceled, me, 30);
+    doneWithEstimate(me, p, "창 1초 전", 60, EA_START.minusSeconds(1));
+    // 창의 끝(서울 내일 자정, 제외) — 「지금」보다 뒤에 닫힌 이슈는 세지 않는다(개요의 다른 숫자와 같은 [from, toExclusive)).
+    doneWithEstimate(me, p, "창 끝", 60, OffsetDateTime.parse("2026-11-11T15:00:00Z"));
+    long theirs = issue(me, p, "남만 담당", t("2026-09-01T00:00:00Z"));
+    assign(theirs, other);
+    estimate(theirs, 60);
+    close(theirs, EA_NOW.minusDays(1), null);
+    long open = issue(me, p, "열림", t("2026-09-01T00:00:00Z"));
+    assign(open, me);
+    estimate(open, 60);
+    worklog(open, me, 30);
+
+    EstimateActual ea = estimateActualOf(me);
+
+    assertThat(ea.count()).isEqualTo(3);
+    assertThat(ea.estimateMinutes()).isEqualTo(420);
+    assertThat(ea.spentMinutes()).isEqualTo(450);
+    // 어긋남: C 1.0 > A 0.5 > B 0.25.
+    assertThat(ea.top()).extracting(EstimateActualItem::issueId).containsExactly(c, a, b);
+    EstimateActualItem first = ea.top().get(0);
+    assertThat(first.projectKey()).isEqualTo(p.key());
+    assertThat(first.title()).isEqualTo("C");
+    assertThat(first.estimateMinutes()).isEqualTo(60);
+    assertThat(first.spentMinutes()).isZero();
+    assertThat(first.closedAt().toInstant()).isEqualTo(EA_START.toInstant());
+    assertThat(ea.top().get(1).spentMinutes()).isEqualTo(360);
+    assertThat(ea.top().get(2).spentMinutes()).isEqualTo(90);
+  }
+
+  @Test
+  void estimate_actual_ties_go_to_recent_close() {
+    Long me = user("mo-me");
+    var p = project(me);
+    // 150% 와 50% — 어긋남이 둘 다 0.5 라 최근 완료(50%)가 먼저.
+    long over = doneWithEstimate(me, p, "150%", 120, EA_NOW.minusDays(3));
+    worklog(over, me, 180);
+    long under = doneWithEstimate(me, p, "50%", 120, EA_NOW.minusDays(1));
+    worklog(under, me, 60);
+
+    assertThat(estimateActualOf(me).top())
+        .extracting(EstimateActualItem::issueId)
+        .containsExactly(under, over);
+  }
+
+  @Test
+  void estimate_actual_excludes_unreadable_project() {
+    Long me = user("mo-me");
+    Long owner = user("mo-owner");
+    var p = project(owner);
+    member(p, owner, me);
+    long id = doneWithEstimate(me, p, "비공개", 60, EA_NOW.minusDays(1));
+    worklog(id, me, 30);
+    // 멤버에서 빠지면 담당도 풀리지만, 남은 담당 행(유령 담당)이 있어도 읽을 수 없는 프로젝트라 빠져야 한다 — 담당을 다시 걸어 둔다.
+    projectService.removeMember(owner, p.key(), me);
+    assign(id, me);
+
+    EstimateActual ea = estimateActualOf(me);
+    assertThat(ea.count()).isZero();
+    assertThat(ea.estimateMinutes()).isZero();
+    assertThat(ea.spentMinutes()).isZero();
+    assertThat(ea.top()).isEmpty();
+  }
+
+  @Test
+  void estimate_actual_keeps_top_three() {
+    Long me = user("mo-me");
+    var p = project(me);
+    for (int i = 1; i <= 4; i++) {
+      long id = doneWithEstimate(me, p, "E" + i, 60, EA_NOW.minusDays(i));
+      worklog(id, me, 60 + i * 10);
+    }
+
+    EstimateActual ea = estimateActualOf(me);
+    assertThat(ea.count()).isEqualTo(4);
+    assertThat(ea.top()).hasSize(3);
+    // 어긋남 큰 순: E4(70분 초과) → E3 → E2.
+    assertThat(ea.top()).extracting(EstimateActualItem::title).containsExactly("E4", "E3", "E2");
   }
 }

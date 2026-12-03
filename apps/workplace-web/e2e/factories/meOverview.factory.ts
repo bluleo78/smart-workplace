@@ -1,5 +1,5 @@
 // 「내 작업 · 개요」(WP-1484) 응답 팩토리 — vitest 화면 테스트(src/pages/me/myOverview.test.tsx)와 E2E(e2e/pages/me/my-tasks.spec.ts)가 같이 쓴다.
-import type { LateItem, MeDaySummary, MeOverviewResponse, MetricsBucket, UpcomingItem } from '../../src/types/meOverview'
+import type { EstimateActualItem, LateItem, MeDaySummary, MeOverviewResponse, MetricsBucket, UpcomingItem } from '../../src/types/meOverview'
 
 export const overviewDays = (from: number, to: number, f: (d: string) => Partial<MetricsBucket> = () => ({})): MetricsBucket[] =>
   Array.from({ length: to - from + 1 }, (_, i) => {
@@ -9,6 +9,17 @@ export const overviewDays = (from: number, to: number, f: (d: string) => Partial
 
 /** 마감 준수 카드의 늦게 완료한 이슈 한 줄. */
 export const createLateItem = (issueId: number, title: string, lateDays: number): LateItem => ({ issueId, projectKey: 'WP', number: issueId, title, lateDays })
+
+/** 추정 대비 실제 카드의 이슈 한 줄(예상·쓴 시간은 분). */
+export const createEstimateActualItem = (issueId: number, title: string, estimateMinutes: number, spentMinutes: number): EstimateActualItem => ({
+  issueId,
+  projectKey: 'WP',
+  number: issueId,
+  title,
+  estimateMinutes,
+  spentMinutes,
+  closedAt: '2026-11-10T01:00:00Z',
+})
 
 export const createUpcomingItem = (issueId: number, title: string, dueDate: string | null, aiNames: string[] = []): UpcomingItem => ({
   issueId,
@@ -82,6 +93,12 @@ export function createMeOverview(over: Partial<MeOverviewResponse> = {}): MeOver
       otherTop: [],
     },
     lateTop: [createLateItem(1465, '노트 표 붙여넣기', 2)],
+    estimateActual: {
+      count: 2,
+      estimateMinutes: 360,
+      spentMinutes: 450,
+      top: [createEstimateActualItem(1400, 'A 일', 240, 360), createEstimateActualItem(1401, 'B 일', 120, 90)],
+    },
     ...over,
   }
 }
@@ -98,6 +115,7 @@ export function createEmptyMeOverview(): MeOverviewResponse {
     buckets: overviewDays(1, 11),
     upcoming: { openAssigned: 0, overdue: 0, dueSoon: 0, waiting: 0, other: 0, overdueTop: [], dueSoonTop: [], waitingTop: [], otherTop: [] },
     lateTop: [],
+    estimateActual: { count: 0, estimateMinutes: 0, spentMinutes: 0, top: [] },
   }
 }
 

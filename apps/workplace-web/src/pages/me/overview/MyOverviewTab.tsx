@@ -15,6 +15,7 @@ import { wikiPagePath } from '@/lib/appUrl'
 import { cn } from '@/lib/utils'
 import type { MeDaySummary, MeOverviewPeriod, MeOverviewResponse, MetricsGranularity } from '@/types/meOverview'
 
+import { EstimateActualCard } from './EstimateActualCard'
 import { CompareHint, OverviewCard } from './OverviewCard'
 import { DueCard, TrendCard } from './OverviewCharts'
 import { UpcomingCard } from './OverviewLists'
@@ -105,6 +106,8 @@ export function MyOverviewTab() {
         <DueCard className="lg:col-span-4" data={data} />
       </div>
       <WorkProfileCard period={period} />
+      {/* 옛 API(배포 중 섞인 파드)의 응답에는 칸이 없다 — 개요 전체를 깨지 않게 카드만 뺀다. */}
+      {data.estimateActual && <EstimateActualCard data={data.estimateActual} />}
       <UpcomingCard upcoming={data.upcoming} today={data.day.today} />
     </div>
   )

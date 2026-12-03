@@ -28,7 +28,7 @@ import org.springframework.stereotype.Repository;
 
 /**
  * 「내 작업 · 개요」(WP-1484) 전용 조회 — 지표 모듈({@code IssueMetricsService})이 주지 않는 값만 가져온다: 열린 이슈(오늘·맡은 이슈),
- * 늦게 완료한 이슈의 표시 정보(키·제목), 맡은 이슈에 지금 담당인 AI 이름.
+ * 늦게 완료한 이슈의 표시 정보(키·제목), 맡은 이슈에 지금 담당인 AI 이름, 추정 대비 실제 카드의 후보(예상을 적고 최근 끝낸 내 이슈).
  *
  * <p>읽을 수 있는 범위는 지표 모듈과 같은 {@link IssueMetricsRepository#readableBy} 를 쓴다 — 두 숫자가 다른 범위에서 나오면 「오늘
  * 기한 지남」과 「끝낸 이슈」가 서로 다른 프로젝트 집합을 보게 된다. 쿼리 수는 이슈 수와 무관하게 고정이고, id 목록은 {@code = ANY(?)} 배열 하나로
@@ -59,6 +59,15 @@ public class MeOverviewRepository {
       boolean waiting,
       OffsetDateTime waitingSince) {}
 
+  /** 추정 대비 실제 후보 한 건 — 지금 내가 담당인, 예상을 적은 DONE 이슈(WP-2309). 쓴 시간은 서비스가 기록 합으로 따로 붙인다. */
+  public record EstimateCandidate(
+      long issueId,
+      String projectKey,
+      int number,
+      String title,
+      int estimateMinutes,
+      OffsetDateTime closedAt) {}
+
   /** 완료한 이슈 표시 정보 — 키·제목만(마감 준수 카드의 늦게 완료한 이슈 줄). */
   public record IssueDisplay(long issueId, String projectKey, int number, String title) {}
 
@@ -74,13 +83,7 @@ public class MeOverviewRepository {
    * 타일·상위 목록을 나눈다(타일 넷 × 상위 3건을 쿼리 넷으로 나누지 않게).
    */
   public List<OpenIssueRow> findOpenIssues(long userId) {
-    Field<Boolean> assigned =
-        DSL.field(
-            DSL.exists(
-                DSL.selectOne()
-                    .from(ISSUE_ASSIGNEE)
-                    .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(ISSUE.ID))
-                    .and(ISSUE_ASSIGNEE.USER_ID.eq(userId))));
+    Field<Boolean> assigned = DSL.field(assignedTo(userId));
     // 「AI 답변 기다림」 정의는 프로젝트 개요 「기다리는 중」과 같은
     // IssueAttentionConditions.inputRequiredWork·awaitingAgentInput 를
     // 쓴다(WP-1478).
@@ -125,6 +128,52 @@ public class MeOverviewRepository {
                     Boolean.TRUE.equals(r.get(assigned)),
                     Boolean.TRUE.equals(r.get(waiting)),
                     r.get(waitingSince)));
+  }
+
+  /** 이슈에 지금 그 사람이 담당자로 걸려 있다 — 열린 이슈·추정 대비 실제 후보가 같은 「지금 담당」 정의를 쓴다. */
+  private static Condition assignedTo(long userId) {
+    return DSL.exists(
+        DSL.selectOne()
+            .from(ISSUE_ASSIGNEE)
+            .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(ISSUE.ID))
+            .and(ISSUE_ASSIGNEE.USER_ID.eq(userId)));
+  }
+
+  /**
+   * 추정 대비 실제 후보(WP-2309) — 지금 내가 담당이고, DONE 으로 [since, until) 안에 닫혔고, 예상을 적은 이슈. CANCELED 는 상태로
+   * 빠진다. 읽을 수 있는 범위·살아 있는 이슈 규칙은 열린 이슈 조회와 같다. 28일 안 내 완료 이슈라 건수가 작아 전부 가져와 자바에서 합·정렬한다.
+   *
+   * @param since 창의 시작 시각(포함)
+   * @param until 창의 끝 시각(제외) — 서울 오늘 다음 날 자정. 개요의 다른 숫자처럼 [from, toExclusive) 로 닫는다
+   */
+  public List<EstimateCandidate> findDoneWithEstimate(
+      long userId, OffsetDateTime since, OffsetDateTime until) {
+    return dsl.select(
+            ISSUE.ID,
+            PROJECT.KEY,
+            ISSUE.NUMBER,
+            ISSUE.TITLE,
+            ISSUE.ESTIMATE_MINUTES,
+            ISSUE.CLOSED_AT)
+        .from(ISSUE)
+        .join(PROJECT)
+        .on(PROJECT.ID.eq(ISSUE.PROJECT_ID))
+        .where(metricsRepository.readableBy(userId))
+        .and(alive())
+        .and(ISSUE.STATUS.eq(IssueStatuses.DONE))
+        .and(ISSUE.CLOSED_AT.ge(since))
+        .and(ISSUE.CLOSED_AT.lt(until))
+        .and(ISSUE.ESTIMATE_MINUTES.isNotNull())
+        .and(assignedTo(userId))
+        .fetch(
+            r ->
+                new EstimateCandidate(
+                    r.get(ISSUE.ID),
+                    r.get(PROJECT.KEY),
+                    r.get(ISSUE.NUMBER),
+                    r.get(ISSUE.TITLE),
+                    r.get(ISSUE.ESTIMATE_MINUTES),
+                    r.get(ISSUE.CLOSED_AT)));
   }
 
   /**

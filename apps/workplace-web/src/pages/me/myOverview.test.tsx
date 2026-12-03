@@ -159,6 +159,21 @@ describe('내 작업 · 개요', () => {
     expect(page.lastElementChild).toBe(screen.getByTestId('overview-upcoming'))
   })
 
+  test('「추정 대비 실제」 카드가 업무 프로파일 다음·맡은 이슈 앞에 보인다', async () => {
+    renderTasks('/me/tasks/overview')
+    const page = await screen.findByTestId('overview')
+    const card = await screen.findByTestId('overview-estimate-actual')
+    expect(screen.getByTestId('overview-estimate-actual-summary')).toHaveTextContent('예상 6시간 · 쓴 7시간 30분 (125%)')
+    expect(card.nextElementSibling).toBe(screen.getByTestId('overview-upcoming'))
+    expect(page).toContainElement(card)
+  })
+
+  test('응답에 「추정 대비 실제」 칸이 없으면(배포 중 옛 API) 카드만 빠지고 개요는 그대로 보인다', async () => {
+    renderTasks('/me/tasks/overview', () => ({ ...overview(), estimateActual: undefined }))
+    expect(await screen.findByTestId('overview-upcoming')).toBeInTheDocument()
+    expect(screen.queryByTestId('overview-estimate-actual')).toBeNull()
+  })
+
   test('「완료한 이슈」 카드를 누르면 할당 탭 완료 목록이 이 기간·완료(취소 제외)로 열린다', async () => {
     const { user, location } = renderTasks('/me/tasks/overview')
     const link = await screen.findByTestId('stat-completed-link')
