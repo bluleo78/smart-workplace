@@ -304,7 +304,7 @@ export const listIssuesInput = z.object({
   startFrom: z.string().optional(),
   startTo: z.string().optional(),
   // WP-1238: 정렬 — 서버에 그대로 넘긴다(모르는 기준·방향은 서버가 400). order 는 체크리스트 정렬(order=checklist)이 이미 써서 방향은 direction. 생략하면 updatedAt 내림차순.
-  sort: z.string().optional().describe('CSV: dueDate,priority,createdAt,updatedAt,status,assignee'),
+  sort: z.string().optional().describe('CSV: dueDate,priority,createdAt,updatedAt,status,assignee,reporter'),
   direction: z.string().optional().describe('asc|desc CSV; one = all'),
   assignee: z
     .string()

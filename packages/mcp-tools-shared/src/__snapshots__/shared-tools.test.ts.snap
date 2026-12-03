@@ -2068,7 +2068,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "integer",
         },
         "sort": {
-          "description": "CSV: dueDate,priority,createdAt,updatedAt,status,assignee",
+          "description": "CSV: dueDate,priority,createdAt,updatedAt,status,assignee,reporter",
           "type": "string",
         },
         "sourceKey": {
