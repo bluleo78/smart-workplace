@@ -115,6 +115,38 @@ class IssueTimeRollupApiTest extends IntegrationTestBase {
     assertThat(rollup.get("childCount").asInt()).isEqualTo(2);
   }
 
+  /**
+   * 완료·취소 하위는 남은 일이 없다 — 예상·쓴은 그대로 더하되 남은은 0 으로 센다. 하위1(예상 240·기록 60 → 표시 남은 180)을 완료, 하위2(예상
+   * 120·기록 0 → 120)를 취소하면 남은 합은 0, 열린 하위3(예상 60 → 60)만 남는다.
+   */
+  @Test
+  void closed_children_count_zero_remaining() throws Exception {
+    int parent = create(tw, "상위", null, null, null);
+    int c1 = create(tw, "하위1", subtaskType(tw), parent, null);
+    int c2 = create(tw, "하위2", subtaskType(tw), parent, null);
+    int c3 = create(tw, "하위3", subtaskType(tw), parent, null);
+    estimate(tw, c1, 240);
+    log(tw, c1, 60);
+    estimate(tw, c2, 120);
+    estimate(tw, c3, 60);
+    issueService.updateStatus(alice, tw.key(), c1, IssueStatuses.DONE);
+    issueService.updateStatus(alice, tw.key(), c2, IssueStatuses.CANCELED);
+
+    JsonNode rollup = detail(alice, tw, parent).get("timeRollup");
+    assertThat(rollup.get("estimateMinutes").asInt()).isEqualTo(420);
+    assertThat(rollup.get("spentMinutes").asInt()).isEqualTo(60);
+    assertThat(rollup.get("remainingMinutes").asInt()).isEqualTo(60);
+    assertThat(rollup.get("childCount").asInt()).isEqualTo(3);
+
+    // 상위 자신(예상 30)도 끝나면 같은 규칙 — 자신의 남은도 0 으로 센다.
+    estimate(tw, parent, 30);
+    assertThat(detail(alice, tw, parent).get("timeRollup").get("remainingMinutes").asInt())
+        .isEqualTo(90);
+    issueService.updateStatus(alice, tw.key(), parent, IssueStatuses.DONE);
+    assertThat(detail(alice, tw, parent).get("timeRollup").get("remainingMinutes").asInt())
+        .isEqualTo(60);
+  }
+
   /** 에픽도 같은 규칙 — 끝난(완료) 하위도 합계에 든다. 하위 자신의 합계 칸은 하위가 없으니 null. */
   @Test
   void epic_children_rollup() throws Exception {

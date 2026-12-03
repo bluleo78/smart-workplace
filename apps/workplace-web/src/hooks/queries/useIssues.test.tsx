@@ -8,10 +8,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { issuesApi } from '../../api/issues'
 import { fetchProjectOverview } from '../../api/projectOverview'
 import type { CreateIssueRequest } from '../../types/issue'
-import { invalidateIssueCaches } from './useBulkIssueActions'
+import { invalidateIssueCaches, useBulkDeleteIssues } from './useBulkIssueActions'
 import { useRemoveIssue } from './useIssueRowMutations'
 import { issueKeys, useCreateIssue, useDeleteIssue } from './useIssues'
 import { projectOverviewKey, useProjectOverview } from './useProjectOverview'
+import { useUpdateIssueStatus } from './useUpdateIssueStatus'
 
 vi.mock('../../api/issues', () => ({
   issuesApi: {
@@ -157,5 +158,75 @@ describe('다른 이슈 쓰기 경로의 개요 무효화(WP-1652)', () => {
 
     expect(isInvalidated(qc, projectOverviewKey('P'))).toBe(true)
     expect(isInvalidated(qc, projectOverviewKey('Q'))).toBe(false)
+  })
+})
+
+// WP-2307: 하위를 만들고·지우고·상태를 바꾸면 부모 상세의 「하위 포함」 합계가 바뀐다 — 다른 프로젝트 에픽 부모 상세도 무효화하는지,
+// 그리고 상세·검색 캐시에서 이 이슈를 빼기 전에 부모를 찾는지 훅 단위로 지킨다.
+describe('부모 상세 「하위 포함」 합계 무효화(WP-2307)', () => {
+  const epicKey = issueKeys.detail('EPIC', 9)
+  const epicParent = { number: 9, projectKey: 'EPIC', title: '에픽', type: null }
+
+  /** 다른 프로젝트 에픽 상세를 캐시에 넣고, 1번 이슈를 목록 행(검색 캐시)에 그 에픽의 하위로 둔다. */
+  function seedEpicChild(qc: QueryClient) {
+    qc.setQueryData(epicKey, { summary: { number: 9 } })
+    qc.setQueryData([...issueKeys.search('P'), { q: '' }], { pages: [{ items: [{ number: 1, parent: epicParent }] }], pageParams: [null] })
+  }
+
+  beforeEach(() => vi.clearAllMocks())
+
+  it('하위로 만들면 응답의 부모(다른 프로젝트 에픽) 상세를 무효화한다', async () => {
+    vi.mocked(issuesApi.create).mockResolvedValue({ data: { number: 5, parent: epicParent } } as never)
+    const { qc, wrapper } = setup()
+    qc.setQueryData(epicKey, { summary: { number: 9 } })
+    const { result } = renderHook(() => useCreateIssue('P'), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync({ title: '하위' } as CreateIssueRequest)
+    })
+    expect(isInvalidated(qc, epicKey)).toBe(true)
+  })
+
+  it('상세 화면에서 지우면 지운 이슈 상세의 부모를 캐시에서 지우기 전에 찾아 무효화한다', async () => {
+    vi.mocked(issuesApi.remove).mockResolvedValue({ data: undefined } as never)
+    const { qc, wrapper } = setup()
+    qc.setQueryData(epicKey, { summary: { number: 9 } })
+    qc.setQueryData(issueKeys.detail('P', 1), { summary: { parent: epicParent } })
+    const { result } = renderHook(() => useDeleteIssue('P', 1), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync()
+    })
+    expect(isInvalidated(qc, epicKey)).toBe(true)
+  })
+
+  it('목록 행에서 지우면(상세 캐시 없음) 행의 부모로 무효화한다', async () => {
+    vi.mocked(issuesApi.remove).mockResolvedValue({ data: undefined } as never)
+    const { qc, wrapper } = setup()
+    seedEpicChild(qc)
+    const { result } = renderHook(() => useRemoveIssue('P'), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync(1)
+    })
+    expect(isInvalidated(qc, epicKey)).toBe(true)
+  })
+
+  it('일괄 삭제도 각 행의 부모 상세를 무효화한다', async () => {
+    vi.mocked(issuesApi.remove).mockResolvedValue({ data: undefined } as never)
+    const { qc, wrapper } = setup()
+    seedEpicChild(qc)
+    const { result } = renderHook(() => useBulkDeleteIssues('P'), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync([1])
+    })
+    expect(isInvalidated(qc, epicKey)).toBe(true)
+  })
+
+  it('보드·행에서 상태를 바꾸면 부모 상세를 무효화한다(끝난 하위는 남은 0)', async () => {
+    const { qc, wrapper } = setup()
+    seedEpicChild(qc)
+    const { result } = renderHook(() => useUpdateIssueStatus('P'), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync({ number: 1, to: { id: 3, category: 'DONE', name: '완료' } as never })
+    })
+    await waitFor(() => expect(isInvalidated(qc, epicKey)).toBe(true))
   })
 })

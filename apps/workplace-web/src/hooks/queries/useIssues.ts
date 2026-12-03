@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { issuesApi } from '../../api/issues';
 import { handleApiError } from '../../lib/api-error';
 import type { CreateIssueRequest } from '../../types/issue';
+import { invalidateParentDetail } from './parentDetailInvalidation';
 import { projectOverviewKey } from './useProjectOverview';
 import { refreshStatusesIfGone } from './useProjectStatuses';
 
@@ -28,7 +29,9 @@ export function useCreateIssue(projectKey: string) {
   return useMutation({
     mutationFn: (data: CreateIssueRequest) =>
       issuesApi.create(projectKey, data).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (created) => {
+      // 하위로 만들면 부모 상세의 「하위 포함」 합계(하위 수·값)가 바뀐다(WP-2307) — 응답의 부모로 찾는다.
+      if (created) invalidateParentDetail(qc, projectKey, created.number, [created.parent]);
       qc.invalidateQueries({ queryKey: issueKeys.search(projectKey) });
       // 개요 화면에 머문 채 만들어도 열린 이슈 수·활동이 바로 바뀌게 개요도 무효화한다(WP-1652).
       qc.invalidateQueries({ queryKey: projectOverviewKey(projectKey) });
@@ -52,6 +55,8 @@ export function useDeleteIssue(
   return useMutation({
     mutationFn: () => issuesApi.remove(projectKey, number).then((r) => r.data),
     onSuccess: () => {
+      // 부모 상세의 「하위 포함」 합계에서 빠진다(WP-2307) — 캐시에서 이 이슈를 지우기 전에 부모를 찾는다.
+      invalidateParentDetail(qc, projectKey, number);
       qc.invalidateQueries({ queryKey: issueKeys.search(projectKey) });
       // 지운 이슈의 상세는 무효화(재조회)하지 않고 캐시에서 지운다(WP-2036) — 무효화하면 상세가 닫히기 전에
       // 다시 가져와 잠깐 「찾을 수 없음」과 헛 GET(404)이 난다. 선례: useIssueRowMutations 의 useRemoveIssue.

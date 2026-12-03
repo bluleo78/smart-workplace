@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { issueWorklogsApi } from '../../api/issueWorklogs';
 import type { CreateWorklogRequest, UpdateWorklogRequest } from '../../types/issueWorklog';
-import { invalidateParentDetail } from './useIssue';
+import { invalidateParentDetail } from './parentDetailInvalidation';
 import { issueKeys } from './useIssues';
 
 export const worklogKeys = {

@@ -1295,7 +1295,8 @@ public class IssueService {
    * 읽는 하위의 값·수는 새지 않게 아예 빼고, 읽을 수 있는 하위가 없으면 null(합계가 자신 값과 같아 줄을 그릴 까닭이 없다).
    *
    * <p>예상·남은은 값 있는 이슈만 더하고 하나도 없으면 null, 남은은 이슈마다 표시값({@link IssueResponse#displayRemaining})을 더해
-   * 화면에 보이는 각 이슈의 남은과 합이 맞게 한다. 쿼리는 하위 행 한 번 + 작업 기록 합 한 번(하위 것만 — 자신의 쓴 시간은 이미 읽었다).
+   * 화면에 보이는 각 이슈의 남은과 합이 맞게 한다. 다만 완료·취소 이슈(자신·하위)는 남은 일이 없어 남은을 0 으로 센다(예상·쓴은 그대로). 쿼리는 하위 행 한 번 +
+   * 작업 기록 합 한 번(하위 것만 — 자신의 쓴 시간은 이미 읽었다).
    *
    * @param selfSpent 이 이슈 자신의 쓴 시간(이미 계산한 summary 의 값)
    */
@@ -1322,7 +1323,10 @@ public class IssueService {
     // 자신을 먼저 넣고 하위를 하나씩 더한다 — null 은 「값 없음」이라 값 있는 것만 더한다.
     Integer estimate = self.estimateMinutes();
     Integer remaining =
-        IssueResponse.displayRemaining(self.estimateMinutes(), self.remainingMinutes(), selfSpent);
+        closedAsZero(
+            IssueResponse.displayRemaining(
+                self.estimateMinutes(), self.remainingMinutes(), selfSpent),
+            self.status());
     int spent = selfSpent;
     for (var c : children) {
       int childSpent = spentById.getOrDefault(c.id(), 0);
@@ -1331,10 +1335,22 @@ public class IssueService {
       remaining =
           addNullable(
               remaining,
-              IssueResponse.displayRemaining(
-                  c.estimateMinutes(), c.remainingMinutes(), childSpent));
+              closedAsZero(
+                  IssueResponse.displayRemaining(
+                      c.estimateMinutes(), c.remainingMinutes(), childSpent),
+                  c.status()));
     }
     return new IssueTimeRollup(estimate, spent, remaining, children.size());
+  }
+
+  /**
+   * 합계용 남은 값 — 완료·취소 이슈(자신·하위 모두)는 남은 일이 없어 0 으로 센다(값 없는 이슈는 그대로 없음). 이슈 하나의 화면 남은 값 ({@link
+   * IssueResponse#displayRemaining})은 상태와 무관하게 그대로라, 끝난 하위가 있으면 행의 남은 합과 이 합계가 다를 수 있다(리뷰 후속
+   * WP-2307 — 합계는 「남은 일」을 보여 준다).
+   */
+  private static Integer closedAsZero(Integer remaining, String status) {
+    // Integer.valueOf — 0 과 Integer 를 섞은 삼항은 remaining 을 언박싱해 null 이면 NPE 가 난다.
+    return remaining != null && IssueStatuses.isClosed(status) ? Integer.valueOf(0) : remaining;
   }
 
   /** 둘 다 없으면 null, 하나만 있으면 그 값, 둘 다 있으면 합 — 「값 있는 것만 더하기」. */

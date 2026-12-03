@@ -1,12 +1,13 @@
 // 이슈 단건 조회 + 수정 mutation 훅.
 
-import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 
 import { issuesApi } from '../../api/issues';
 import { handleApiError, isVersionConflictError } from '../../lib/api-error';
 import type { IssueDetailResponse, UpdateIssueRequest } from '../../types/issue';
 import { issueKeyStatusKeys } from './issueKeyStatusKeys';
+import { invalidateParentDetail } from './parentDetailInvalidation';
 import { issueKeys } from './useIssues';
 import { projectOverviewKey } from './useProjectOverview';
 import { refreshStatusesIfGone } from './useProjectStatuses';
@@ -20,26 +21,6 @@ export function issueDetailQuery(projectKey: string, number: number) {
     queryKey: issueKeys.detail(projectKey, number),
     queryFn: () => issuesApi.get(projectKey, number).then(r => r.data),
   });
-}
-
-/**
- * 이 이슈의 부모 상세 캐시를 무효화한다(WP-2307) — 자식의 시간(예상·남은·작업 기록)을 바꾼 뒤 부르는 곳(수정·작업 기록 훅)이 함께 쓴다.
- */
-export function invalidateParentDetail(qc: QueryClient, projectKey: string, number: number) {
-  const parentKey = parentDetailKey(qc, projectKey, number);
-  if (parentKey) qc.invalidateQueries({ queryKey: parentKey });
-}
-
-/**
- * 캐시된 이 이슈 상세에서 부모 이슈 상세 키를 찾는다(WP-2307) — 부모 상세의 「하위 포함」 시간 합계(timeRollup)는 자식의
- * 예상·남은·작업 기록으로 바뀌므로, 자식을 바꾼 뒤 부모 상세도 무효화해 합계가 낡지 않게 한다.
- * 상세를 캐시에 받은 적 없거나, 부모가 없거나, 볼 수 없는 부모(hidden)면 null.
- */
-export function parentDetailKey(qc: QueryClient, projectKey: string, number: number) {
-  const parent = qc.getQueryData<IssueDetailResponse>(issueKeys.detail(projectKey, number))?.summary.parent;
-  if (!parent || parent.hidden || !parent.number) return null;
-  // 에픽 부모는 다른 프로젝트일 수 있다 — 키가 없으면(같은 프로젝트·구 응답) 자식의 프로젝트 키로 본다.
-  return issueKeys.detail(parent.projectKey ?? projectKey, parent.number);
 }
 
 export function useIssue(projectKey: string, number: number) {
@@ -73,8 +54,8 @@ export function useUpdateIssue(projectKey: string, number: number, options?: { q
       }
       // 단건 캐시 무효화
       qc.invalidateQueries({ queryKey: detailKey });
-      // 부모 상세의 「하위 포함」 시간 합계도 이 이슈의 예상·남은에 따라 바뀐다(WP-2307).
-      invalidateParentDetail(qc, projectKey, number);
+      // 부모 상세의 「하위 포함」 시간 합계도 이 이슈의 예상·남은·상태에 따라 바뀐다(WP-2307) — 응답의 부모도 함께.
+      invalidateParentDetail(qc, projectKey, number, [updated?.summary?.parent]);
       // 검색/목록 캐시 무효화 — 실제 목록·보드가 사용하는 issueKeys.search 키를 무효화한다 (#175).
       qc.invalidateQueries({ queryKey: issueKeys.search(projectKey) });
       // 홈 합성 위젯의 마감 마커(useMyIssueDues, ['my-issue-dues', from, to])도 무효화 —
