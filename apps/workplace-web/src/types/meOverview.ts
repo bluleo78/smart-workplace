@@ -77,6 +77,26 @@ export interface LateItem {
   lateDays: number
 }
 
+/** 추정 대비 실제 카드의 이슈 한 줄 — 예상·쓴 시간은 분. */
+export interface EstimateActualItem {
+  issueId: number
+  projectKey: string
+  number: number
+  title: string
+  estimateMinutes: number
+  spentMinutes: number
+  /** 완료 시각(ISO). */
+  closedAt: string
+}
+
+/** 추정 대비 실제 — 최근 28일에 완료한, 지금 내가 맡은 이슈 중 예상을 적은 이슈의 합계(분)와 어긋남 큰 상위 3건. */
+export interface EstimateActual {
+  count: number
+  estimateMinutes: number
+  spentMinutes: number
+  top: EstimateActualItem[]
+}
+
 /** 개요 한 화면 전체. */
 export interface MeOverviewResponse {
   period: MeOverviewPeriod
@@ -93,6 +113,10 @@ export interface MeOverviewResponse {
   upcoming: Upcoming
   /** 늦게 완료한 이슈 상위 2건 — 기간 전체에서 서버가 고른다. */
   lateTop: LateItem[]
+  /**
+   * 추정 대비 실제(WP-2309) — 기간과 무관하게 최근 28일. 배포 중 옛 API 가 주는 응답에는 없을 수 있어 선택 칸이다(없으면 카드를 그리지 않는다).
+   */
+  estimateActual?: EstimateActual
 }
 
 // 업무 프로파일(WP-1485) — 백엔드 WorkProfileResponse·WorkProfileAnalyzeResponse 와 1:1. 끝낸 이슈를 AI 가 분류한 결과(보고서 원자료).

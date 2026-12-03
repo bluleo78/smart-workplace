@@ -4,6 +4,8 @@ import com.workplace.issue.dto.IssueDueWindow;
 import com.workplace.issue.dto.MeDaySummary;
 import com.workplace.issue.dto.MeOverviewPeriod;
 import com.workplace.issue.dto.MeOverviewResponse;
+import com.workplace.issue.dto.MeOverviewResponse.EstimateActual;
+import com.workplace.issue.dto.MeOverviewResponse.EstimateActualItem;
 import com.workplace.issue.dto.MeOverviewResponse.LateItem;
 import com.workplace.issue.dto.MeOverviewResponse.Upcoming;
 import com.workplace.issue.dto.MeOverviewResponse.UpcomingItem;
@@ -16,7 +18,9 @@ import com.workplace.issue.metrics.MetricsBucket;
 import com.workplace.issue.metrics.MetricsGranularity;
 import com.workplace.issue.metrics.MetricsPeriod;
 import com.workplace.issue.metrics.MetricsSummary;
+import com.workplace.issue.repository.IssueWorklogRepository;
 import com.workplace.issue.repository.MeOverviewRepository;
+import com.workplace.issue.repository.MeOverviewRepository.EstimateCandidate;
 import com.workplace.issue.repository.MeOverviewRepository.IssueDisplay;
 import com.workplace.issue.repository.MeOverviewRepository.OpenIssueRow;
 import java.time.Clock;
@@ -44,7 +48,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 되는 것」).
  *
  * <p>쿼리 수는 이슈 수와 무관하게 고정이다: 지표 모듈 호출 1~2번(기간, 어제를 기간 결과에서 꺼낼 수 없으면 어제) + 열린 이슈 1 + 늦은 이슈 표시 정보 1 +
- * 맡은 이슈 AI 이름 1.
+ * 맡은 이슈 AI 이름 1 + 추정 대비 실제 후보 1 + 그 후보의 기록 합 1(후보가 없으면 생략).
  */
 @Service
 @RequiredArgsConstructor
@@ -59,8 +63,12 @@ public class MeOverviewService {
   /** 마감 준수 카드의 「가장 늦게 완료한 이슈」 건수 — 기간 전체에서 서버가 고른다. */
   static final int LATE_TOP_N = 2;
 
+  /** 추정 대비 실제 카드의 창(일) — 서울 날짜 기준 오늘 포함 28일(WP-2309, 기간 선택과 무관). */
+  static final int ESTIMATE_ACTUAL_DAYS = 28;
+
   private final IssueMetricsService metricsService;
   private final MeOverviewRepository repository;
+  private final IssueWorklogRepository worklogRepository;
 
   /** 「오늘」의 기준 시계 — 서울 날짜로 바꿔 쓴다(JVM 기본 zone 이 UTC 라 그대로 쓰면 00~09시 KST 에 하루 밀린다). */
   private final Clock clock = Clock.systemUTC();
@@ -116,7 +124,67 @@ public class MeOverviewService {
         metrics.previous(),
         metrics.buckets(),
         withAiNames(upcoming),
-        lateTop(metrics.closedIssues()));
+        lateTop(metrics.closedIssues()),
+        loadEstimateActual(callerId, today));
+  }
+
+  /**
+   * 추정 대비 실제 — 창(서울 오늘 − 27일의 서울 자정 포함 ~ 서울 내일 자정 제외) 안에 끝낸 후보를 받고, 그 id 들의 기록 합을 한 번에 붙인다. 후보가 없으면
+   * 기록 합을 부르지 않는다.
+   */
+  private EstimateActual loadEstimateActual(long callerId, LocalDate today) {
+    OffsetDateTime since = IssueDueWindow.startOfDay(today.minusDays(ESTIMATE_ACTUAL_DAYS - 1));
+    List<EstimateCandidate> rows =
+        repository.findDoneWithEstimate(callerId, since, IssueDueWindow.endOfDayExclusive(today));
+    Map<Long, Integer> spent =
+        rows.isEmpty()
+            ? Map.of()
+            : worklogRepository.sumMinutesByIssueIds(
+                rows.stream().map(EstimateCandidate::issueId).toList());
+    return estimateActual(rows, spent);
+  }
+
+  /**
+   * 추정 대비 실제 합·상위 계산(순수) — 예상 합·쓴 합(기록 없으면 0)과, 어긋남 |쓴 ÷ 예상 − 1| 큰 순 상위 {@link #TOP_N} 건. 같은 어긋남이면
+   * 최근 완료 먼저, 그래도 같으면 id 큰 것 먼저.
+   *
+   * <p>어긋남 비교는 부동소수 없이 교차곱(|s1 − e1| × e2 vs |s2 − e2| × e1, long)으로 한다 — 150% 와 50% 처럼 같은 어긋남이 반올림
+   * 오차로 갈리지 않게. 예상은 양수라(DB 검사 제약) 0 으로 나눌 일이 없다.
+   *
+   * @param rows 후보(지금 담당·DONE·창 안·예상 있음)
+   * @param spent 이슈 id → 쓴 시간(분). 없는 id 는 0
+   */
+  static EstimateActual estimateActual(List<EstimateCandidate> rows, Map<Long, Integer> spent) {
+    List<EstimateActualItem> items =
+        rows.stream()
+            .map(
+                r ->
+                    new EstimateActualItem(
+                        r.issueId(),
+                        r.projectKey(),
+                        r.number(),
+                        r.title(),
+                        r.estimateMinutes(),
+                        spent.getOrDefault(r.issueId(), 0),
+                        r.closedAt()))
+            .toList();
+    long estimateSum = items.stream().mapToLong(EstimateActualItem::estimateMinutes).sum();
+    long spentSum = items.stream().mapToLong(EstimateActualItem::spentMinutes).sum();
+    Comparator<EstimateActualItem> byDeviationDesc =
+        (x, y) -> {
+          long dx = Math.abs((long) x.spentMinutes() - x.estimateMinutes()) * y.estimateMinutes();
+          long dy = Math.abs((long) y.spentMinutes() - y.estimateMinutes()) * x.estimateMinutes();
+          return Long.compare(dy, dx);
+        };
+    List<EstimateActualItem> top =
+        items.stream()
+            .sorted(
+                byDeviationDesc
+                    .thenComparing(EstimateActualItem::closedAt, Comparator.reverseOrder())
+                    .thenComparing(EstimateActualItem::issueId, Comparator.reverseOrder()))
+            .limit(TOP_N)
+            .toList();
+    return new EstimateActual(items.size(), estimateSum, spentSum, top);
   }
 
   /**
