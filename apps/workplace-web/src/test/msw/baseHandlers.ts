@@ -143,7 +143,8 @@ export const shellHandlers = [
   http.get(`${API}/messaging/threads/inbox/unread-count`, () => HttpResponse.json({ count: 0 })),
   http.get(`${API}/notification-settings`, () => HttpResponse.json(defaultNotificationSettings())),
   // versions(WP-888): 이슈 상세·목록 필터·타임라인이 늘 부른다 — 빈 목록이면 칸·필터·레인이 숨는다(E2E setupAuthMocks 와 같음).
-  ...['cycles', 'cycles/progress', 'types', 'milestones', 'labels', 'members', 'saved-views', 'components', 'versions'].map((sub) =>
+  // issue-templates(WP-2310): 프로젝트 설정 「이슈 템플릿」 절이 늘 부른다 — 설정 화면을 띄우는 다른 테스트가 모킹 누락으로 깨지지 않게 빈 목록을 깐다.
+  ...['cycles', 'cycles/progress', 'types', 'milestones', 'labels', 'members', 'saved-views', 'components', 'versions', 'issue-templates'].map((sub) =>
     http.get(`${API}/projects/:key/${sub}`, () => HttpResponse.json([])),
   ),
   // 워크플로우 탭 가시성은 프로젝트 화면에서 확인한다 — 기본은 등록된 정의 없음.
