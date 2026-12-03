@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { buildSharedIssueTools } from './issue-tools.js';
 import type { IssueToolClient } from './tool-client.js';
 import { resultText } from './mcp-content.js';
+import { updateIssueInput } from './schemas.js';
 
 /** 관계 유형 목록 mock(GET /issue-relation-types) — 기본 유형 일부 + 사용자 정의 유형 + 숨긴 유형. */
 const relationType = (o: Record<string, unknown>) => ({ id: 0, code: null, name: '', directed: true, outwardLabel: '', inwardLabel: null, externalOnly: false, hidden: false, sortOrder: 1000, ...o });
@@ -1243,6 +1244,12 @@ describe('buildSharedIssueTools', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('update_issue: logTime.note 는 서버 @Size 와 같은 2000자까지 받는다', () => {
+    const at = (n: number) => updateIssueInput.safeParse({ issueKey: 'WP-12', logTime: { duration: '1h', note: 'a'.repeat(n) } });
+    expect(at(2000).success).toBe(true);
+    expect(at(2001).success).toBe(false);
   });
 
   it('update_issue: logTime.date 를 주면 그 날짜로 기록한다', async () => {

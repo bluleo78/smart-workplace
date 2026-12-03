@@ -1,5 +1,6 @@
 // src/schemas.ts — 이슈 도구 입력 zod 스키마. 두 앱 공유(기존 중복 제거).
 import { z } from 'zod';
+import { MAX_WORKLOG_NOTE_LENGTH } from './duration.js';
 import { AGENT_WORK_STATE_INPUTS } from './tool-client.js';
 import { nullAsOmitted } from './tool-definitions.js';
 
@@ -157,7 +158,7 @@ export const updateIssueInput = z.object({
     .object({
       duration: z.string().min(1),
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      note: z.string().optional(),
+      note: z.string().max(MAX_WORKLOG_NOTE_LENGTH).optional(),
     })
     .optional(),
   fileIds: issueAttachmentFileIdsInput.optional(), // WP-422·WP-1780: 생성·수정 모두 서버가 같은 트랜잭션에서 붙인다(수정은 내용 PATCH 의 fileIds — 실패하면 내용과 함께 되돌린다)

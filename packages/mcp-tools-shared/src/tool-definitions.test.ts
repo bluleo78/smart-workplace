@@ -99,8 +99,9 @@ describe('wireInputSchema 날짜·레코드 키', () => {
 
 describe('toolDefinition', () => {
   it('표시 이름은 최상위 title 하나만 싣고(annotations.title 중복 제거) 스펙 기본값과 다른 힌트는 그대로 둔다', () => {
-    const def = toolDefinition(tool('update_issue'));
-    expect(def.title).toBe('이슈 수정');
+    // update_issue 는 logTime 때문에 멱등이 아니게 됐다(WP-2306) — 멱등 쓰기 도구인 link_issues 로 본다.
+    const def = toolDefinition(tool('link_issues'));
+    expect(def.title).toBe('이슈 의존관계');
     // readOnlyHint:false·destructiveHint:true 는 스펙 기본값이라 빠지고, idempotentHint(true)·openWorldHint(false)는 남는다.
     expect(def.annotations).toEqual({ idempotentHint: true, openWorldHint: false });
     expect(Object.keys(def)).toEqual(['name', 'title', 'description', 'inputSchema', 'annotations']);

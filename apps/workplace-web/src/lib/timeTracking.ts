@@ -2,7 +2,12 @@
 import { parseDuration } from '@smart-workplace/mcp-tools-shared/duration';
 
 // 입력 해석·상한은 MCP 와 같은 규칙이라 공유 패키지 것을 그대로 내보낸다(서버 검증과 같은 값).
-export { MAX_ESTIMATE_MINUTES, MAX_WORKLOG_MINUTES, parseDuration } from '@smart-workplace/mcp-tools-shared/duration';
+export {
+  MAX_ESTIMATE_MINUTES,
+  MAX_WORKLOG_MINUTES,
+  MAX_WORKLOG_NOTE_LENGTH,
+  parseDuration,
+} from '@smart-workplace/mcp-tools-shared/duration';
 
 /** 남은 시간 칸 해석 — parseDuration 과 같은 꼴이되 0('0'·'0m'·'0:00')도 받는다(일이 끝나 남은 시간이 0 인 경우). 빈 칸은 호출부가 따로 다룬다. */
 export function parseRemainingDuration(input: string): number | null {

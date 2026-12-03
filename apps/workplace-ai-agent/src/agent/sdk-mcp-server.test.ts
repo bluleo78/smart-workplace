@@ -39,7 +39,7 @@ describe('adaptMcpTool', () => {
   });
 
   it('McpTool.annotations 를 SDK 도구 정의에 그대로 싣는다(WP-342)', () => {
-    const annotations = { title: '이슈 수정', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
+    const annotations = { title: '이슈 수정', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
     const adapted = adaptMcpTool({ name: 't', description: 'd', inputSchema: z.object({}), handler: async () => 'x', annotations });
     expect(adapted.annotations).toEqual(annotations);
     // 로컬 전용 도구는 힌트가 없다.

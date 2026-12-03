@@ -236,7 +236,7 @@ describe('registerStdioTool', () => {
 
   it('annotations·title 을 tools/list 로 알린다(WP-342)', async () => {
     const server = new McpServer({ name: 'workplace', version: '1.0.0' });
-    const annotations = { title: '이슈 수정', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
+    const annotations = { title: '이슈 수정', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
     registerStdioTool(server, { name: 't', description: 'd', inputSchema: z.object({}), handler: async () => 'x', annotations });
     const [clientT, serverT] = InMemoryTransport.createLinkedPair();
     await server.connect(serverT);
