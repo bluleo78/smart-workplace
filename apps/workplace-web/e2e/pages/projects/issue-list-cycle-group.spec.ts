@@ -432,7 +432,7 @@ test.describe('이슈 목록 사이클 그룹 (#878)', () => {
       // 그래서 주입 전에 바가 에픽 패널(최대 폭)과 AI 패널만큼 실제로 좁아졌는지 따로 본다.
       const barWidth = await bar.evaluate((el) => el.clientWidth);
       expect(barWidth, `바 폭 ${barWidth}px — 좁히기 전 목록 ${listBefore}px 에서 에픽 패널 ${epicWidth}px·AI 패널 ${aiWidth}px 만큼 줄었다`).toBeLessThanOrEqual(listBefore - epicWidth - aiWidth + 1);
-      // 넘침 주입(WP-2153) — 바 자식(선택 개수·단추 넷)마다 바 폭의 1/3 을 최소 폭으로 주면 합이 바보다 항상 커서 어떤 글꼴에서도 넘친다.
+      // 넘침 주입(WP-2153) — 바 자식(선택 개수·단추 다섯)마다 바 폭의 1/3 을 최소 폭으로 주면 합이 바보다 항상 커서 어떤 글꼴에서도 넘친다.
       await page.addStyleTag({
         content: `[data-testid="issue-bulk-toolbar"] > * { min-width: ${Math.ceil(barWidth / 3)}px }`,
       });
@@ -476,7 +476,8 @@ test.describe('이슈 목록 사이클 그룹 (#878)', () => {
             inside: r.left >= br.left - 0.5 && r.right <= br.right + 0.5 && r.top >= br.top - 0.5 && r.bottom <= br.bottom + 0.5,
           };
         });
-      const buttons = ['bulk-status-trigger', 'bulk-assignee-trigger', 'bulk-delete', 'bulk-clear'];
+      // 내보내기(WP-2313)는 담당자 지정과 삭제 사이에 선다.
+      const buttons = ['bulk-status-trigger', 'bulk-assignee-trigger', 'bulk-export', 'bulk-delete', 'bulk-clear'];
 
       // 위로: 행 체크박스에서 Shift+Tab 으로 바에 들어가 오른쪽 끝(선택 해제)부터 왼쪽으로 지나간다.
       await checkbox.focus();
@@ -510,14 +511,15 @@ test.describe('이슈 목록 사이클 그룹 (#878)', () => {
       const slotTop = await slotScroll(300);
       expect(slotTop, '슬롯이 아래로 내려가 있다(전제)').toBeGreaterThan(100);
       const slotSteps: { id: string | null; top: number }[] = [];
-      for (const [i, key] of ['Shift+Tab', 'Shift+Tab', 'Shift+Tab', 'Tab', 'Tab', 'Tab'].entries()) {
+      for (const [i, key] of ['Shift+Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab', 'Tab', 'Tab', 'Tab', 'Tab'].entries()) {
         // 돌아올 때는 바를 맨 왼쪽으로 되돌려 둔다 — 마지막 Tab 에서 잘린 「선택 해제」를 드러내는 스크롤이 슬롯을 세게 둔 채 일어나게.
-        if (i === 3) await bar.evaluate((el) => { el.scrollLeft = 0; });
+        if (i === 4) await bar.evaluate((el) => { el.scrollLeft = 0; });
         await page.keyboard.press(key);
         slotSteps.push({ id: (await focusedInBar())?.id ?? null, top: await slotScroll() });
       }
       expect(slotSteps.map((s) => s.id)).toEqual([
-        'bulk-delete', 'bulk-assignee-trigger', 'bulk-status-trigger', 'bulk-assignee-trigger', 'bulk-delete', 'bulk-clear',
+        'bulk-delete', 'bulk-export', 'bulk-assignee-trigger', 'bulk-status-trigger',
+        'bulk-assignee-trigger', 'bulk-export', 'bulk-delete', 'bulk-clear',
       ]);
       expect(slotSteps.filter((s) => Math.abs(s.top - slotTop) > 1), '바 단추로 초점이 갈 때 슬롯이 움직였다').toEqual([]);
       expect((await focusedInBar())?.inside, '슬롯을 내린 채에도 Tab 으로 간 「선택 해제」가 바 안에 보인다').toBe(true);

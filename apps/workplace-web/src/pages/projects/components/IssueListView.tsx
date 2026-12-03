@@ -256,6 +256,8 @@ export function IssueListView({
   const hideEpic = filters.parentNumber != null || groupBy === 'epic';
 
   const allNumbers = items.map((it) => it.number);
+  // 화면에 그려지는 순서(묶음이 있으면 묶음 순서 × 묶음 안 순서) — 고른 이슈 내보내기가 이 순서를 그대로 따른다(WP-2313).
+  const screenOrder = groups ? groups.flatMap((g) => g.issues.map((it) => it.number)) : allNumbers;
   const allSelected = allNumbers.length > 0 && allNumbers.every((n) => selected.has(n));
   // 일부만 고르면 머리 체크박스를 「일부 선택」으로(WP-1071) — 툴바의 「선택 N개」와 같은 기준(selected 전체).
   const someSelected = !allSelected && selected.size > 0;
@@ -269,7 +271,7 @@ export function IssueListView({
     // 높이를 안 주는 부모에서는 h-full 이 무시돼 기존처럼 콘텐츠 높이대로 늘어난다.
     <div className="flex h-full flex-col">
       {/* #606: 선택된 항목이 있을 때만 노출되는 벌크 액션 툴바(+삭제 확인) — 사이클 구간 목록과 공유. */}
-      <IssueBulkActions projectKey={projectKey} selected={selected} onClear={clearSelected} onSettled={settleBulk} closedHiding={closedHiding} />
+      <IssueBulkActions projectKey={projectKey} filters={scopedFilters} columns={columns} selected={selected} orderedNumbers={screenOrder} onClear={clearSelected} onSettled={settleBulk} closedHiding={closedHiding} />
       {/* 테이블 스크롤 영역 — thead 가 이 컨테이너 기준 sticky 로 붙는다(래퍼가 overflow-x 만 가지면 sticky 가 무력화됨).
           border-collapse 표에서 sticky 행은 테두리가 사라지므로 하단 구분선은 tr border 대신 inset shadow 로 그린다. */}
       <RefreshingResults refreshing={refreshing} className="min-h-0 flex-1">

@@ -55,6 +55,15 @@ public class AppWebLinks {
     return absolute(issuePath(projectKey, number));
   }
 
+  /**
+   * 이슈 상세 링크 — 공개 웹 주소가 있으면 절대 주소, 없으면 상대 경로. 파일(내보내기 등) 안 링크가 비지 않게 하려는 곳이 쓴다(AI 응답용 {@link
+   * #issue} 는 상대 경로를 내보내지 않으려 null 을 돌려주므로 따로 둔다).
+   */
+  public String issueOrPath(String projectKey, Integer number) {
+    String abs = projectKey == null || number == null ? null : issue(projectKey, number);
+    return abs != null ? abs : issuePath(projectKey, number);
+  }
+
   /** 노트 페이지 절대 주소. */
   public String wikiPage(long spaceId, long pageId) {
     return absolute(wikiPagePath(spaceId, pageId));

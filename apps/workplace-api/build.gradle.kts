@@ -102,6 +102,8 @@ dependencies {
     // Open Graph 메타 추출용 HTML 파서(WP-874). BOM 비관리라 버전 고정.
     // 1.23.2 — 1.18.3 의 HIGH 취약점(운영 이미지 trivy 검사, WP-1571).
     implementation("org.jsoup:jsoup:1.23.2")
+    // 이슈 목록 엑셀 내보내기(WP-2313) — 스트리밍 xlsx 쓰기. POI 보다 가볍다.
+    implementation("org.dhatim:fastexcel:0.20.3")
     // 프로필 아바타(WP-1222) — JDK ImageIO 는 WEBP 를 읽지 못한다. 읽기 전용 WEBP 플러그인(SPI 로 ImageIO 에 등록)만 더한다.
     // 쓰기는 PNG·JPEG(JDK 기본)로만 한다. BOM 비관리라 버전 고정.
     implementation("com.twelvemonkeys.imageio:imageio-webp:3.15.3")
@@ -118,6 +120,8 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-security-test")
     // 메일 연결 테스트용 임베디드 IMAP/SMTP 서버
     testImplementation("com.icegreen:greenmail-junit5:2.1.0")
+    // 내보낸 xlsx 를 읽어 검증(WP-2313)
+    testImplementation("org.dhatim:fastexcel-reader:0.20.3")
     // 아키텍처 정적 검사 — 컨트롤러 Repository 직접 주입 시 @Transactional 강제(#640, RLS fail-closed 재발 방지)
     testImplementation("com.tngtech.archunit:archunit-junit5:1.3.0")
     // Testcontainers — 통합 테스트마다 격리된 Postgres(+pgvector) 컨테이너.

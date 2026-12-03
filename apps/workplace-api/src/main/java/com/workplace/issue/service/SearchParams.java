@@ -11,7 +11,7 @@ import java.util.Locale;
  * 목록 검색 쿼리 파라미터 정규화 공용 헬퍼. 이슈 검색({@link IssueSearchService})과 AI 작업 목록({@link
  * AiTaskSearchService})이 같은 규칙(trim·CSV·페이지 크기)을 쓰도록 한 곳에 모았다.
  */
-final class SearchParams {
+public final class SearchParams {
 
   /** 이슈 상태 값 — DB CHECK(V5) 와 같은 집합, 오류 문구에 이 순서로 나열한다. */
   private static final List<String> STATUSES = IssueStatuses.CATEGORY_ORDER;
@@ -32,7 +32,7 @@ final class SearchParams {
   }
 
   /** 쉼표 구분 값 → trim·빈 값 제외 목록. 미지정이면 빈 목록. */
-  static List<String> csv(String s) {
+  public static List<String> csv(String s) {
     String t = trimToNull(s);
     if (t == null) return List.of();
     return Arrays.stream(t.split(",")).map(String::trim).filter(x -> !x.isEmpty()).toList();

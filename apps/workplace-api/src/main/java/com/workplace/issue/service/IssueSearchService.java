@@ -49,6 +49,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -465,6 +466,26 @@ public class IssueSearchService {
       case "closed" -> true;
       default -> throw new InvalidCursorException("state 는 open·closed 중 하나여야 합니다");
     };
+  }
+
+  /**
+   * 프로젝트의 이슈를 번호로 바로 읽어 numbers 순서대로 돌려준다(WP-2313 선택 내보내기).
+   *
+   * <p>읽기 권한은 검색과 같게 assertReadable 로 검사한다. 없거나 삭제된 번호는 건너뛰고, 중복 번호는 한 번만 싣는다.
+   */
+  public List<IssueResponse> findByNumbers(
+      Long callerId, String projectKey, List<Integer> numbers) {
+    var project = accessGuard.assertReadable(projectKey, callerId);
+    Map<Integer, IssueRow> byNumber =
+        issueRepository.findByProjectAndNumbers(project.id(), numbers);
+    List<IssueRow> rows = new ArrayList<>();
+    for (Integer n : new LinkedHashSet<>(numbers)) {
+      IssueRow row = byNumber.get(n);
+      if (row != null) {
+        rows.add(row);
+      }
+    }
+    return assembleItems(callerId, rows, pid -> project.key());
   }
 
   /** rows → IssueSearchResponse 조립. 항목 조립은 {@link #assembleItems} 에 맡기고 여기선 커서만 계산한다. */

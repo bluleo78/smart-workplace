@@ -236,6 +236,8 @@ public class SecurityConfig {
     config.setAllowedHeaders(List.of("*"));
     config.setAllowCredentials(true);
     config.setMaxAge(3600L);
+    // 이슈 내보내기(WP-2313) — 브라우저(웹)가 파일 이름·잘림 여부를 읽도록 응답 헤더를 노출한다.
+    config.setExposedHeaders(List.of("Content-Disposition", "X-Export-Truncated"));
     UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
     // OAuth 공개 엔드포인트(WP-1685) — 브라우저 기반 MCP 클라이언트도 메타데이터·등록·토큰을 부르므로 모든 원점을 받되 자격 증명(쿠키)은
     // 싣지 않는다. 쿠키·세션을 쓰지 않는 경로라 안전하다. 원본은 먼저 맞는 패턴의 설정을 쓰므로 /api/** 보다 먼저 등록한다.

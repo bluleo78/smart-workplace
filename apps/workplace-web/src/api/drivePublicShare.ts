@@ -4,7 +4,7 @@
 // 로그인 중이면 Bearer 를 함께 보낸다(사내 링크 판정·드라이브에서 열기 대상 계산에 쓰인다).
 // 인터셉터를 안 타므로 만료된 Bearer 의 갱신·재시도는 shareFetch 한 곳에서 한다(WP-1540).
 
-import { downloadBlob } from '../lib/download'
+import { dispositionFileName, downloadBlob } from '../lib/download'
 import type { BlobProgress } from './blobContent'
 import { getAccessToken, refreshAccessToken } from './client'
 import { type ConvertedPreviewResponse, readJsonBody } from './drive'
@@ -205,19 +205,6 @@ export async function fetchShareConverted(path: string, viewToken: string | null
   return { status: 422, code: 'UNAVAILABLE', transient: true }
 }
 
-/** Content-Disposition 의 파일 이름 — RFC-5987(filename*=UTF-8'') 우선, 없으면 filename="…", 그것도 없으면 fallback. */
-function dispositionFileName(disposition: string, fallback: string): string {
-  const rfc5987 = disposition.match(/filename\*=UTF-8''([^;]+)/i)
-  if (rfc5987) {
-    try {
-      return decodeURIComponent(rfc5987[1].trim())
-    } catch {
-      // 잘못된 인코딩은 아래 폴백으로
-    }
-  }
-  return disposition.match(/filename="([^"]+)"/i)?.[1] ?? fallback
-}
-
 /**
  * 공개 다운로드 경로로 받아 브라우저 저장 — 열람 토큰이 있으면 헤더로(감사 로그 경로). 실패는 SharePublicError.
  * WP-1538: 파일 링크(`…/download`)와 폴더 링크 하위 파일(`…/files/{id}/download`)이 함께 쓰도록 경로를 받는다.
@@ -226,5 +213,5 @@ export async function downloadShare(path: string, viewToken: string | null, fall
   const res = await shareFetch(path, viewToken)
   if (!res.ok) throw new SharePublicError(res.status)
   const blob = await res.blob()
-  downloadBlob(dispositionFileName(res.headers.get('Content-Disposition') ?? '', fallbackName), blob)
+  downloadBlob(dispositionFileName(res.headers.get('Content-Disposition'), fallbackName), blob)
 }
