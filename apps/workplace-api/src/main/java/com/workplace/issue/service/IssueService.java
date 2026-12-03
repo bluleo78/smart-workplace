@@ -1323,10 +1323,8 @@ public class IssueService {
     // 자신을 먼저 넣고 하위를 하나씩 더한다 — null 은 「값 없음」이라 값 있는 것만 더한다.
     Integer estimate = self.estimateMinutes();
     Integer remaining =
-        closedAsZero(
-            IssueResponse.displayRemaining(
-                self.estimateMinutes(), self.remainingMinutes(), selfSpent),
-            self.status());
+        IssueResponse.rollupRemaining(
+            self.estimateMinutes(), self.remainingMinutes(), selfSpent, self.status());
     int spent = selfSpent;
     for (var c : children) {
       int childSpent = spentById.getOrDefault(c.id(), 0);
@@ -1335,22 +1333,10 @@ public class IssueService {
       remaining =
           addNullable(
               remaining,
-              closedAsZero(
-                  IssueResponse.displayRemaining(
-                      c.estimateMinutes(), c.remainingMinutes(), childSpent),
-                  c.status()));
+              IssueResponse.rollupRemaining(
+                  c.estimateMinutes(), c.remainingMinutes(), childSpent, c.status()));
     }
     return new IssueTimeRollup(estimate, spent, remaining, children.size());
-  }
-
-  /**
-   * 합계용 남은 값 — 완료·취소 이슈(자신·하위 모두)는 남은 일이 없어 0 으로 센다(값 없는 이슈는 그대로 없음). 이슈 하나의 화면 남은 값 ({@link
-   * IssueResponse#displayRemaining})은 상태와 무관하게 그대로라, 끝난 하위가 있으면 행의 남은 합과 이 합계가 다를 수 있다(리뷰 후속
-   * WP-2307 — 합계는 「남은 일」을 보여 준다).
-   */
-  private static Integer closedAsZero(Integer remaining, String status) {
-    // Integer.valueOf — 0 과 Integer 를 섞은 삼항은 remaining 을 언박싱해 null 이면 NPE 가 난다.
-    return remaining != null && IssueStatuses.isClosed(status) ? Integer.valueOf(0) : remaining;
   }
 
   /** 둘 다 없으면 null, 하나만 있으면 그 값, 둘 다 있으면 합 — 「값 있는 것만 더하기」. */

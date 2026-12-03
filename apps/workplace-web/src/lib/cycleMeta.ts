@@ -3,7 +3,7 @@ import type { CycleProgress, CycleResponse } from '@/types/cycle'
 
 import { formatDateRangeMonthDay } from './formatters'
 import { completionPct } from './progress'
-import { formatMinutes, formatMinutesShort, MAX_ESTIMATE_MINUTES, parseDuration, progressPercent } from './timeTracking'
+import { formatMinutes, formatMinutesShort, MAX_ESTIMATE_MINUTES, parseDuration } from './timeTracking'
 
 /**
  * 사이클 이름 상한 — 서버 CreateCycleRequest.name·CycleCompleteRequest.newCycleName 의 @Size(max = 60)(다듬은 뒤 길이)와 같다.
@@ -53,7 +53,7 @@ function capacityMetaSuffix(capacity: number | null, p: CycleProgress | undefine
 export interface CapacitySummary {
   /** 「담은 양 34시간 / 팀 가용량 40시간 (85%)」 또는 가용량이 없으면 「담은 양 34시간」. */
   label: string
-  /** 담은 양 ÷ 가용량(반올림, 100 초과 가능). 가용량이 없으면 null — 0 나누기를 피한다. */
+  /** 담은 양 ÷ 가용량(넘치지 않으면 내림·넘치면 올림, 100 초과 가능). 가용량이 없으면 null — 0 나누기를 피한다. */
   percent: number | null
   /** 가용량을 넘겼을 때만 「6시간 넘침」. */
   overflowText: string | null
@@ -75,11 +75,16 @@ export function capacitySummary(
   if (capacity === null && estimate === 0) return null
   const timeText = spent === 0 && estimate === 0 ? null : `쓴 ${formatMinutes(spent)} · 남은 ${formatMinutes(remaining)}`
   if (capacity === null) return { label: `담은 양 ${formatMinutes(estimate)}`, percent: null, overflowText: null, timeText }
-  const percent = progressPercent(estimate, capacity) ?? 0 // capacity 는 위에서 null 이 아니고 양수(서버 검증)라 null 이 나오지 않는다
+  // 비율은 넘침 판정(분 단위)과 맞춘다 — 넘치지 않으면 내림, 넘치면 올림. 반올림이면 ±0.5% 안에서 「(100%)」와 「1분 넘침」이
+  // 함께 보이거나, 「(100%)」인데 넘침이 없는 경우가 어긋나 보였다(리뷰 후속 #2092). capacity 는 위에서 null 이 아니고 양수(서버 검증).
+  const over = estimate > capacity
+  // 정수 나눗셈으로 — (estimate / capacity) * 100 은 부동소수 오차(29% → 28.999…)로 내림·올림이 1% 어긋난다.
+  const scaled = estimate * 100
+  const percent = over ? Math.ceil(scaled / capacity) : Math.floor(scaled / capacity)
   return {
     label: `담은 양 ${formatMinutes(estimate)} / 팀 가용량 ${formatMinutes(capacity)} (${percent}%)`,
     percent,
-    overflowText: estimate > capacity ? `${formatMinutes(estimate - capacity)} 넘침` : null,
+    overflowText: over ? `${formatMinutes(estimate - capacity)} 넘침` : null,
     timeText,
   }
 }

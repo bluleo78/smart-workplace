@@ -288,7 +288,14 @@ public class IssueSortedRepository {
    * 때는 CASE 로 먼저 NULL 을 낸다(빠뜨리면 예상 없는 이슈가 남은 0 으로 맨 앞에 선다). 쓴 시간은 {@link #SPENT} LATERAL 의 열이다.
    */
   private static Field<Integer> remainingMinutes() {
-    Field<Integer> spent = coalesce(SPENT.field("sk_spent_minutes", Integer.class), inline(0));
+    return displayRemaining(coalesce(SPENT.field("sk_spent_minutes", Integer.class), inline(0)));
+  }
+
+  /**
+   * 남은 시간 표시값 SQL 식 — {@link #remainingMinutes()} 의 규칙을 쓴 시간 열을 받아 만든다. 사이클 시간
+   * 합(IssueCycleRepository, WP-2308)도 같은 식을 쓰도록 패키지 안에 연다(규칙이 SQL 로 한 곳에만 있게).
+   */
+  static Field<Integer> displayRemaining(Field<Integer> spent) {
     Field<Integer> fromEstimate =
         when(
             ISSUE.ESTIMATE_MINUTES.isNotNull(),
