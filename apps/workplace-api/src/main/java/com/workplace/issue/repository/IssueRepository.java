@@ -1627,17 +1627,22 @@ public class IssueRepository {
 
   /** 하위 한 건의 시간 값(WP-2307) — 「하위 포함」 합계용. 읽기 판정에 쓸 프로젝트 id 와 예상·저장 남은(둘 다 없을 수 있음)만 싣는다. */
   public record ChildTimeRow(
-      long id, long projectId, Integer estimateMinutes, Integer remainingMinutes) {}
+      long id, long projectId, Integer estimateMinutes, Integer remainingMinutes, String status) {}
 
   /**
    * 부모의 활성(미삭제) 하위 1단계 전부의 시간 값(WP-2307) — 다른 프로젝트 하위와 완료·취소 하위를 포함한다. 상세 「하위 포함」 합계가 조회자 권한으로 거른 뒤
    * 더하므로 거르기 전 전체를 돌려준다. 쿼리 한 번, idx_issue_parent 를 탄다.
    */
   public List<ChildTimeRow> findActiveChildTimes(Long parentId) {
-    return dsl.select(ISSUE.ID, ISSUE.PROJECT_ID, ISSUE.ESTIMATE_MINUTES, ISSUE.REMAINING_MINUTES)
+    return dsl.select(
+            ISSUE.ID,
+            ISSUE.PROJECT_ID,
+            ISSUE.ESTIMATE_MINUTES,
+            ISSUE.REMAINING_MINUTES,
+            ISSUE.STATUS)
         .from(ISSUE)
         .where(ISSUE.PARENT_ISSUE_ID.eq(parentId).and(ISSUE.DELETED_AT.isNull()))
-        .fetch(r -> new ChildTimeRow(r.value1(), r.value2(), r.value3(), r.value4()));
+        .fetch(r -> new ChildTimeRow(r.value1(), r.value2(), r.value3(), r.value4(), r.value5()));
   }
 
   /** 미완료 하위 한 건의 위치(WP-1038) — 하위가 다른 프로젝트일 수 있어 키를 만들 프로젝트 키와 읽기 판정용 id 를 함께 싣는다. */

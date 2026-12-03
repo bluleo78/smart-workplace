@@ -12,6 +12,7 @@ import type { IssuePriority } from '../../types/issue';
 import type { UserSummary } from '../../types/user';
 import { chatKeys } from './chatKeys';
 import { patchIssueInSearchCache } from './issueSearchCache';
+import { invalidateParentDetail } from './parentDetailInvalidation';
 import { invalidateIssueCaches } from './useBulkIssueActions';
 import { issueKeys } from './useIssues';
 import { projectOverviewKey } from './useProjectOverview';
@@ -69,6 +70,8 @@ export function useRemoveIssue(projectKey: string) {
   return useMutation({
     mutationFn: (number: number) => issuesApi.remove(projectKey, number),
     onSuccess: (_data, number) => {
+      // 부모 상세의 「하위 포함」 합계에서 빠진다(WP-2307) — 상세 캐시를 지우기 전에 부모를 찾는다.
+      invalidateParentDetail(qc, projectKey, number);
       qc.removeQueries({ queryKey: issueKeys.detail(projectKey, number) });
       // 지운 뒤 개요의 열린 이슈 수·활동이 바로 바뀌게 개요도 무효화한다(WP-1652).
       qc.invalidateQueries({ queryKey: projectOverviewKey(projectKey) });

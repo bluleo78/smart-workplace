@@ -13,6 +13,7 @@ import type { ClosedHidingNotice } from '../../lib/closedHiding';
 import type { IssuePriority, IssueStatus } from '../../types/issue';
 import { chatKeys } from './chatKeys';
 import { toastStatusChange } from './closedHidingToast';
+import { invalidateParentDetail } from './parentDetailInvalidation';
 import { issueKeys } from './useIssues';
 import { projectOverviewKey } from './useProjectOverview';
 import { statusRequestBody } from './useUpdateIssueStatus';
@@ -29,7 +30,9 @@ const issueKeysOf = (projectKey: string, numbers: number[]) => numbers.map((n) =
 // 공통 무효화 — 검색/상세 캐시를 모두 갱신.
 // 사이클 진행률도 함께 — 목록 사이클 구간 헤더(#878)가 행 바로 위에 진행률을 보이므로, 일괄 완료·삭제 직후
 // 행만 바뀌고 진행률이 옛 값으로 남지 않게 한다(검색 키 패밀리 밖이라 자동으로 걸리지 않는다).
-export function invalidateIssueCaches(qc: ReturnType<typeof useQueryClient>, projectKey: string) {
+export function invalidateIssueCaches(qc: ReturnType<typeof useQueryClient>, projectKey: string, numbers: number[] = []) {
+  // 바꾼·지운 이슈의 부모 상세(「하위 포함」 합계, 다른 프로젝트 에픽 포함 — WP-2307)는 검색 캐시를 무효화하기 전에 행에서 부모를 찾아 무효화한다.
+  for (const n of numbers) invalidateParentDetail(qc, projectKey, n);
   qc.invalidateQueries({ queryKey: issueKeys.search(projectKey) });
   qc.invalidateQueries({ queryKey: ['issues', projectKey, 'detail'] });
   qc.invalidateQueries({ queryKey: ['cycleProgress', projectKey] });
@@ -56,7 +59,7 @@ export function useBulkUpdateStatus(projectKey: string, closedHiding?: ClosedHid
       const changed = numbers.filter((_, i) => results[i]?.status === 'fulfilled');
       void toastStatusChange(projectKey, changed, status, closedHiding, level, message);
     },
-    onSettled: () => invalidateIssueCaches(qc, projectKey),
+    onSettled: (_r, _e, { numbers }) => invalidateIssueCaches(qc, projectKey, numbers),
   });
 }
 
@@ -92,6 +95,6 @@ export function useBulkDeleteIssues(projectKey: string) {
     mutationFn: async (numbers: number[]) =>
       Promise.allSettled(numbers.map((n) => issuesApi.remove(projectKey, n))),
     onSuccess: (results, numbers) => reportBulkResult(projectKey, numbers, results, { done: '삭제했습니다', fail: '삭제하지 못했습니다' }),
-    onSettled: () => invalidateIssueCaches(qc, projectKey),
+    onSettled: (_r, _e, numbers) => invalidateIssueCaches(qc, projectKey, numbers),
   });
 }

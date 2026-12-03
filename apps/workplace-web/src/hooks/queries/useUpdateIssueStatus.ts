@@ -13,6 +13,7 @@ import type { ProjectStatus } from '../../types/projectStatus';
 import { toastStatusChange } from './closedHidingToast';
 import { issueKeyStatusKeys } from './issueKeyStatusKeys';
 import { copyIssueIntoStatusColumn, findIssueInSearchCache, patchIssueInSearchCache } from './issueSearchCache';
+import { invalidateParentDetail } from './parentDetailInvalidation';
 import { projectOverviewKey } from './useProjectOverview';
 import { refreshStatusesIfGone } from './useProjectStatuses';
 
@@ -77,6 +78,8 @@ export function useUpdateIssueStatus(projectKey: string, closedHiding?: ClosedHi
       refreshStatusesIfGone(qc, projectKey, err);
     },
     onSettled: (_data, _err, vars) => {
+      // 끝난 하위는 부모의 「하위 포함」 남은에서 0 으로 세므로 부모 상세도(다른 프로젝트 에픽 포함, WP-2307). 검색 캐시를 무효화하기 전에 부모를 찾는다.
+      invalidateParentDetail(qc, projectKey, vars.number);
       qc.invalidateQueries({ queryKey: ['issues', 'search', projectKey] });
       qc.invalidateQueries({ queryKey: ['issues', projectKey, 'detail'] });
       // 본문 이슈 키 링크의 상태(삭선) 캐시도 새로 받는다(WP-2102).
