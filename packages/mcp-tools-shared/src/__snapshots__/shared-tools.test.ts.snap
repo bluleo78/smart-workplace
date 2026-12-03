@@ -824,6 +824,10 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
           "type": "string",
         },
+        "template": {
+          "minLength": 1,
+          "type": "string",
+        },
         "title": {
           "maxLength": 200,
           "minLength": 1,

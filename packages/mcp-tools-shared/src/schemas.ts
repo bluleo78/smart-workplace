@@ -99,6 +99,8 @@ export const createIssueInput = z.object({
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   type: z.string().optional(), // 유형 이름(예: BUG) → typeId 리졸브
+  // WP-2312: 이슈 템플릿 이름 — 그 유형의 템플릿(get_project 의 issueTemplates)이 주지 않은 본문·라벨·우선순위를 채운다. type 과 함께 줘야 한다.
+  template: z.string().min(1).optional(),
   assignees: z.array(z.string()).optional(), // username[] → assigneeIds 리졸브
   parent: z.string().min(1).describe('Parent issue key (same project, or an EPIC in another project)').optional(), // 부모 이슈 키(WP-12) — 같은 프로젝트면 번호로, 다른 프로젝트 에픽이면 키로 서버에 보낸다(#833, WP-353, WP-1038)
   // WP-356: 라벨·마일스톤·사이클 이름 → id. 서버가 생성과 같은 트랜잭션에서 붙인다(생성 후 update_issue 를 따로 부를 필요 없음).

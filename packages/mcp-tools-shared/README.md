@@ -143,6 +143,7 @@ workplace-mcp 는 이 태그로 `/mcp/x/{apps}`·`X-MCP-Toolsets` 연결을 걸�
 
 | 기능 | 처리 | 근거 |
 |---|---|---|
+| 생성 때 이슈 템플릿(WP-2312) | `create_issue` 의 `template`(유형별 이름, `get_project` 의 `issueTemplates`: 유형 이름 → `[{name, isDefault?}]`) | **새 도구 없이** 기존 도구에 싣는다(이슈 앱 24개 상한). 본문·라벨·우선순위는 호출자가 주지 않은 것만 템플릿 값으로 채운다(`labels: []` 도 준 값). `type` 없이 `template` 만 주거나 없는 이름이면 만들기 전에 거절하고, 없는 이름은 그 유형의 사용 가능한 이름을 담는다. `type` 만 주면 템플릿을 쓰지 않는다 |
 | 생성 때 라벨·마일스톤·사이클 | `create_issue` 의 `labels`·`milestone`·`cycles`(이름, `get_project`) | **서버 `CreateIssueRequest` 에 `labelIds`·`milestoneId`·`cycleIds` 를 더했다** — 생성 후 PUT 을 따로 부르면 중간 실패 시 라벨 없는 이슈만 남는다. 검증은 `planCreate` 라 확인 카드 사전검증도 같이 막는다. OPEN 프로젝트 비멤버는 수정 경로처럼 지정할 수 없다(403). 사이클은 집합 교체와 같이 완료 사이클도 허용한다 |
 | 목록 필터 | `list_issues` 의 `milestone`(이름 CSV)·`parent`(이슈 키)·`field`(`"이름=값"`)·`watching` | 서버는 마일스톤을 id 로만 받고 숫자가 아닌 토큰을 조용히 버려 이름은 도구가 해석한다. `parent` 는 서버가 프로젝트 안의 번호라 키의 프로젝트로 범위를 고정한다(없으면 모든 프로젝트의 같은 번호). 커스텀 필드는 서버가 jsonb 를 텍스트로 캐스트해 같음을 비교하므로 값을 JSON 으로 직렬화한다(문자열은 따옴표 포함, `IssueSearchServiceFieldFilterTest`). 복수 선택은 배열 전체가 같아야 맞아 거부한다. `parent`·`watching` 은 담당자와 무관한 질문이라 기본 `assignee=me` 를 붙이지 않는다 |
 | 워치 중인 이슈 | `list_issues` 의 `watching:true` | `GET /me/watched-issues` 는 다른 필터를 못 받고 응답에 담당자·유형이 없다 — **서버 이슈 검색에 `watching=true` 필터를 더해** 같은 응답·커서·필터 조합으로 쓴다 |

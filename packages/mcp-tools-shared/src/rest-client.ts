@@ -171,6 +171,9 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async getProjectTypes(key) {
       return (await http.get(`${project(key)}/types`)).data ?? [];
     },
+    async getProjectIssueTemplates(key) {
+      return (await http.get(`${project(key)}/issue-templates`)).data ?? [];
+    },
     async getProjectLabels(key) {
       return (await http.get(`${project(key)}/labels`)).data ?? [];
     },

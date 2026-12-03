@@ -297,6 +297,7 @@ describe('이슈', () => {
     listIssueRelationTypes: vi.fn().mockResolvedValue([{ id: 2, code: 'RELATES', name: '관련', directed: false, outwardLabel: '관련', inwardLabel: null, externalOnly: false, hidden: false, sortOrder: 20 }]),
     addIssueRelation: vi.fn().mockResolvedValue([]),
     getProjectTypes: vi.fn().mockResolvedValue([]),
+    getProjectIssueTemplates: vi.fn().mockResolvedValue([]),
     getProjectMembers: vi.fn().mockResolvedValue([]),
     // WP-1009: 서버 ChatThreadResponse.members(ChatMemberResponse — userId·lastReadMessageId·joinedAt) 그대로.
     getIssueChatThreadId: vi.fn().mockResolvedValue(55),
@@ -419,6 +420,7 @@ describe('프로젝트', () => {
     listProjects: vi.fn().mockResolvedValue({ items: [project], total: 1, hasMore: false, page: 0 }),
     getProject: vi.fn().mockResolvedValue(project),
     getProjectTypes: vi.fn().mockResolvedValue([]),
+    getProjectIssueTemplates: vi.fn().mockResolvedValue([]),
     getProjectLabels: vi.fn().mockResolvedValue([]),
     getProjectComponents: vi.fn().mockResolvedValue([]),
     getProjectVersions: vi.fn().mockResolvedValue([]),
