@@ -516,3 +516,21 @@ describe('끝난 이슈 아래로(closedLastOff)', () => {
     expect(filtersToParams(withListOrder(EMPTY, null), 'list', null).has('closedLast')).toBe(false);
   });
 });
+
+// WP-2320: 보고자(reporter) 필터 — id 목록, 비면 필드 자체를 두지 않는다.
+describe('보고자 reporter 필터 (WP-2320)', () => {
+  it('양의 정수 토큰만 reporterIds 로 읽는다', () => {
+    expect(parseFilters(new URLSearchParams('reporter=3,0,abc,-1,7')).reporterIds).toEqual([3, 7]);
+  });
+  it('없으면 reporterIds 키가 없다', () => {
+    expect(parseFilters(new URLSearchParams(''))).not.toHaveProperty('reporterIds');
+    expect(parseFilters(new URLSearchParams('reporter=abc'))).not.toHaveProperty('reporterIds');
+  });
+  it('왕복 — assignee 바로 뒤에 reporter 를 쓴다', () => {
+    const f = parseFilters(new URLSearchParams('assignee=2&reporter=3,7'));
+    expect(filtersToParams(f, 'list', null).toString()).toBe('assignee=2&reporter=3%2C7');
+  });
+  it('종료 이슈 숨김을 해제하지 않는다', () => {
+    expect(overridesClosedHiding(parseFilters(new URLSearchParams('reporter=3')))).toBe(false);
+  });
+});

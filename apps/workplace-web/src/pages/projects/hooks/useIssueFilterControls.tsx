@@ -45,6 +45,7 @@ import type {
 import { ClosedRangeExtra } from '../components/ClosedRangeExtra';
 import { assigneeFacetValue, assigneeFilterFromFacet, buildAssigneeFacet } from './assigneeFacet';
 import { buildComponentFacet, componentFacetValue, componentFilterFromFacet } from './componentFacet';
+import { buildReporterFacet } from './reporterFacet';
 import { buildStatusFacets } from './statusFacets';
 import { useSetIssueSort } from './useIssueSortParam';
 import { cancelPendingIssueSearchWrite, issueFiltersResetOptions, readIssueFiltersReset, registerPendingSearchCancel } from './useResetIssueFilters';
@@ -82,6 +83,8 @@ function filtersToFacetValue(filters: IssueFilters): FilterValue {
     type: filters.typeIds,
     // 담당자 — id 와 「미지정」('none', URL assignee=null)을 한 facet 값으로(WP-1020).
     assignee: assigneeFacetValue(filters.assigneeIds, filters.includeUnassigned),
+    // 보고자 — 담당자와 달리 「미지정」이 없어 id 배열 그대로(WP-2320).
+    reporter: filters.reporterIds ?? [],
     // 완료일 기간은 토큰 하나(프리셋 또는 'from~to') — 단일 선택 facet.
     closedIn: filters.closedIn ? [filters.closedIn] : [],
   };
@@ -106,6 +109,8 @@ function facetValueToFilters(fv: FilterValue): Partial<IssueFilters> {
     typeIds: (fv.type ?? []) as number[],
     // 담당자 — id 와 「미지정」을 includeUnassigned 로 나눈다(WP-1020).
     ...assigneeFilterFromFacet(fv.assignee),
+    // 보고자 — 비면 []; filtersToParams 가 빈 배열은 URL 에 쓰지 않는다(WP-2320).
+    reporterIds: (fv.reporter ?? []) as number[],
     closedIn: fv.closedIn?.[0] != null ? String(fv.closedIn[0]) : null,
   };
 }
@@ -340,6 +345,8 @@ export function useIssueFilterControls(
   // 버전 필터가 걸려 있는가 — 버전이 모두 보관돼도 facet 을 남겨 풀 수 있게 한다.
   const fixVersionFilterActive = filters.fixVersionIds.length > 0 || filters.fixVersionNone;
   const affectsVersionFilterActive = filters.affectsVersionIds.length > 0 || filters.affectsVersionNone;
+  // 보고자 필터가 걸려 있는가(WP-2320) — 개인 화면에서도 걸린 조건을 풀 수 있게 facet 을 남기는 기준.
+  const reporterFilterActive = (filters.reporterIds?.length ?? 0) > 0;
 
   // 「완료일」 프리셋 라벨의 기준일 — KST 오늘. 날짜가 바뀌면 라벨이 새로 계산되게 facet 메모의 의존값으로 쓴다.
   const todayKey = kstDateKey(new Date());
@@ -394,6 +401,9 @@ export function useIssueFilterControls(
         : []),
       // 담당자 facet — 프로젝트 멤버 목록을 옵션으로 사용(#363). 맨 위 「나」·「미지정」(WP-1020).
       buildAssigneeFacet(members.data ?? [], meId),
+      // 보고자 facet(WP-2320) — 팀 프로젝트 전용(개인 화면은 보고자가 본인뿐). 「더 보기」에 둔다.
+      // 개인 화면이라도 주소로 보고자 조건이 걸려 오면 풀 수 있게 남긴다(사이클 facet 과 같은 방식).
+      ...(showType || reporterFilterActive ? [buildReporterFacet(members.data ?? [], meId)] : []),
       // 사이클 facet — 사이클이 하나도 없으면 고를 게 없어 넣지 않는다(걸린 필터가 있으면 풀 수 있게 남긴다, WP-1020).
       ...(showCycle && ((cycles.data?.length ?? 0) > 0 || filters.cycleIds.length > 0)
         ? [
@@ -440,7 +450,7 @@ export function useIssueFilterControls(
           ]
         : []),
     ],
-    [projectStatuses, labels.data, components.data, componentFilterActive, versions.data, fixVersionFilterActive, affectsVersionFilterActive, members.data, meId, cycles.data, filters.cycleIds.length, types.data, showCycle, showType, showClosedFilter, todayNoon],
+    [projectStatuses, labels.data, components.data, componentFilterActive, versions.data, fixVersionFilterActive, affectsVersionFilterActive, members.data, meId, reporterFilterActive, cycles.data, filters.cycleIds.length, types.data, showCycle, showType, showClosedFilter, todayNoon],
   );
 
   // FilterValue → URL filters. 숫자 facet 값은 number 로 왕복(DOM stringify 금지).

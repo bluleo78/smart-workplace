@@ -168,6 +168,34 @@ describe('검색 쿼리', () => {
     await waitFor(() => expect(location()).toMatch(/assignee=2/))
     await waitFor(() => expect(lastSearch()?.searchParams.get('assignee')).toBe('2'))
   })
+
+  // WP-2320: 보고자 facet 은 「더 보기」 안에 있고, 고르면 URL·검색 요청에 reporter(사용자 id)가 실린다.
+  test('보고자 facet 을 「더 보기」에서 고르면 URL 과 검색에 reporter 가 실린다', async () => {
+    const { user, lastSearch, location } = openList([], {
+      extra: [
+        http.get(`${API}/projects/${KEY}/members`, () =>
+          HttpResponse.json([
+            createMember({ userId: 2, name: '김개발', username: 'kim@example.com' }),
+            createMember({ userId: 3, name: '이테스트', username: 'lee@example.com', role: 'MEMBER' }),
+          ]),
+        ),
+      ],
+    })
+    await openFacet(user, 'reporter')
+    expect(await screen.findByTestId('facet-value-reporter-2')).toHaveTextContent('김개발')
+    await user.click(screen.getByTestId('facet-value-reporter-2'))
+    await waitFor(() => expect(location()).toMatch(/reporter=2/))
+    await waitFor(() => expect(lastSearch()?.searchParams.get('reporter')).toBe('2'))
+  })
+
+  // WP-2320: 주소의 reporter 가 검색에 그대로 실리고, 「필터 지우기」로 주소·요청에서 함께 빠진다.
+  test('reporter 가 걸린 주소로 열면 검색에 reporter 가 실리고 필터 지우기로 빠진다', async () => {
+    const { user, lastSearch, location } = openList([], { path: `/projects/${KEY}?reporter=2,3` })
+    await waitFor(() => expect(lastSearch()?.searchParams.get('reporter')).toBe('2,3'))
+    await user.click(await screen.findByTestId('quick-filter-clear-all'))
+    await waitFor(() => expect(location()).not.toMatch(/reporter/))
+    await waitFor(() => expect(lastSearch()?.searchParams.has('reporter')).toBe(false))
+  })
 })
 
 describe('빈 상태 (#337)', () => {

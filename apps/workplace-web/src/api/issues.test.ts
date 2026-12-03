@@ -139,3 +139,14 @@ describe('issueFilterParams — 오래 멈춤·기다리는 중', () => {
     expect(issueFilterParams(EMPTY).has('waiting')).toBe(false);
   });
 });
+
+// WP-2320: 보고자 필터는 서버에 reporter=id CSV 로 실린다.
+describe('issueFilterParams — 보고자', () => {
+  it('reporter 를 id CSV 로 보낸다', () => {
+    const f = parseFilters(new URLSearchParams('reporter=3,7'));
+    expect(issueFilterParams(f).get('reporter')).toBe('3,7');
+    expect(issueFilterParams(EMPTY).has('reporter')).toBe(false);
+    // facet 을 바꾸면 facetValueToFilters 가 빈 배열을 쓴다 — 빈 값 reporter= 가 나가지 않아야 한다.
+    expect(issueFilterParams({ ...EMPTY, reporterIds: [] }).has('reporter')).toBe(false);
+  });
+});

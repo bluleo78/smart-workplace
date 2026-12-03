@@ -104,6 +104,8 @@ export function buildIssueListContext(input: IssueListContextInput): AiScreenCon
         ['상태', names(f.statusIds, lookups.statuses)],
         ['상태 범주', joinMapped(f.statuses, ISSUE_STATUS_LABEL)],
         ['담당', assignee],
+        // 보고자(WP-2320) — 담당과 같은 멤버 이름 해석.
+        ['보고자', names(f.reporterIds ?? [], memberList)],
         ['우선순위', joinMapped(f.priorities, ISSUE_PRIORITY_LABEL)],
         ['라벨', names(f.labelIds, lookups.labels)],
         ['구성요소', component],

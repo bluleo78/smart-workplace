@@ -1195,7 +1195,7 @@ describe('편집·완료 토글', () => {
 describe('툴바 — 검색·필터·그룹 → URL·요청 파라미터', () => {
   // 개인 필터는 상태/우선순위/라벨 등만 — 사이클·유형(팀 전용)과 완료일 기간(WP-873, 종료 이슈 옵트아웃)은 없다.
   // 빠른 필터 칩(WP-1020)은 상태·우선순위만 바로 보이고, 상태 범주·라벨·담당자는 「더 보기」에 있다.
-  test('개인 칩은 상태·우선순위, 「더 보기」엔 상태 범주·라벨·담당자(사이클·유형·완료일 부재)', async () => {
+  test('개인 칩은 상태·우선순위, 「더 보기」엔 상태 범주·라벨·담당자(사이클·유형·완료일·보고자 부재)', async () => {
     const api = personalApi()
     const { user } = await open(`/projects/${KEY}`, api, 'personal-checklist')
     const chips = Array.from(within(await screen.findByTestId('quick-filter-bar')).getAllByTestId(/^quick-filter-\w+-trigger$/))
@@ -1204,7 +1204,8 @@ describe('툴바 — 검색·필터·그룹 → URL·요청 파라미터', () =>
     expect(await screen.findByTestId('quick-filter-more-facet-status')).toBeInTheDocument()
     expect(screen.getByTestId('quick-filter-more-facet-label')).toBeInTheDocument()
     expect(screen.getByTestId('quick-filter-more-facet-assignee')).toBeInTheDocument()
-    for (const key of ['cycle', 'type', 'closedIn']) {
+    // 보고자(WP-2320)는 팀 프로젝트 전용 — 개인 프로젝트는 올린 사람이 늘 본인이라 항목이 없다.
+    for (const key of ['cycle', 'type', 'closedIn', 'reporter']) {
       expect(screen.queryByTestId(`quick-filter-more-facet-${key}`)).not.toBeInTheDocument()
       expect(screen.queryByTestId(`quick-filter-${key}`)).not.toBeInTheDocument()
     }
@@ -1309,6 +1310,14 @@ describe('빈 상태(#252·WP-918)', () => {
   test('담당자 미지정 필터만 걸린 0건 → 필터 0건 빈 상태', async () => {
     const api = personalApi([])
     await open(`/projects/${KEY}?assignee=null`, api, 'personal-empty-filter')
+    expect(screen.getByTestId('personal-empty-filter')).toHaveTextContent('일치하는 작업이 없습니다')
+    expect(screen.queryByTestId('personal-empty-create')).not.toBeInTheDocument()
+  })
+
+  // 주소로 걸려 온 보고자 조건(WP-2320)만으로 0건이어도 필터 0건 — 개인 화면엔 보고자 칩이 없지만 걸린 조건은 「더 보기」에 남아 풀 수 있다.
+  test('보고자 필터만 걸린 0건 → 필터 0건 빈 상태', async () => {
+    const api = personalApi([])
+    await open(`/projects/${KEY}?reporter=99`, api, 'personal-empty-filter')
     expect(screen.getByTestId('personal-empty-filter')).toHaveTextContent('일치하는 작업이 없습니다')
     expect(screen.queryByTestId('personal-empty-create')).not.toBeInTheDocument()
   })

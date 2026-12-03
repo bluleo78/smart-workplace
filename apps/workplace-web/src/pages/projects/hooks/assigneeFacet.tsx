@@ -2,7 +2,7 @@
 // 맨 위에 「나」(로그인 사용자가 멤버일 때)와 「미지정」을 두고, 그 아래 나머지 멤버를 멤버 목록 순서로 둔다.
 // 「미지정」은 facet 값 'none'(URL assignee 의 null 토큰)으로 담아 칩 요약·개수가 특별 처리 없이 맞게 한다 — 구성요소 「없음」과 같은 방식.
 
-import type { FacetDef, FacetValue } from '@/components/filter';
+import type { FacetDef, FacetOption, FacetValue } from '@/components/filter';
 
 import { UserAvatar } from '../../../components/users/UserAvatar';
 import type { MemberResponse } from '../../../types/project';
@@ -26,14 +26,13 @@ function withAvatar(m: Pick<MemberResponse, 'userId' | 'username' | 'name'>, lab
  * @param meId 로그인 사용자 id(없으면 「나」 없음)
  */
 export function buildAssigneeFacet(members: readonly MemberResponse[], meId: number | null | undefined): FacetDef {
-  const me = meId == null ? undefined : members.find((m) => m.userId === meId);
-  const others = members.filter((m) => m !== me);
+  const { me, others } = memberFacetOptions(members, meId);
   return {
     key: 'assignee',
     label: '담당자',
     countUnit: '명',
     options: [
-      ...(me ? [{ value: me.userId, label: `나 (${me.name})`, render: withAvatar(me, `나 (${me.name})`) }] : []),
+      ...me,
       {
         value: ASSIGNEE_NONE,
         label: '미지정',
@@ -46,8 +45,24 @@ export function buildAssigneeFacet(members: readonly MemberResponse[], meId: num
           </span>
         ),
       },
-      ...others.map((m) => ({ value: m.userId, label: m.name, render: withAvatar(m, m.name) })),
+      ...others,
     ],
+  };
+}
+
+/**
+ * 멤버 facet 선택지 — 「나 (이름)」(로그인 사용자가 멤버일 때 0~1개)와 나머지 멤버(서버 순서). 담당자·보고자(WP-2320) facet 이 같이 쓴다.
+ * 「나」는 아래 목록에서 뺀다 — 같은 값이 두 줄이면 안 된다.
+ */
+export function memberFacetOptions(
+  members: readonly MemberResponse[],
+  meId: number | null | undefined,
+): { me: FacetOption[]; others: FacetOption[] } {
+  const me = meId == null ? undefined : members.find((m) => m.userId === meId);
+  const meLabel = me ? `나 (${me.name})` : '';
+  return {
+    me: me ? [{ value: me.userId, label: meLabel, render: withAvatar(me, meLabel) }] : [],
+    others: members.filter((m) => m !== me).map((m) => ({ value: m.userId, label: m.name, render: withAvatar(m, m.name) })),
   };
 }
 

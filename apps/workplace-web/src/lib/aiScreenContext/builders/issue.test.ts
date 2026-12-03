@@ -88,6 +88,17 @@ describe('buildIssueListContext', () => {
     });
   });
 
+  it('보고자 id 를 멤버 이름으로 해석해 담당 바로 뒤에 싣는다 (WP-2320)', () => {
+    const ctx = buildIssueListContext({
+      projectKey: 'WP', projectName: 'Workplace', view: 'list', groupBy: null,
+      filters: { ...emptyFilters, assigneeIds: [1], reporterIds: [2] },
+      lookups: { members: [{ userId: 1, name: '양동희' }, { userId: 2, name: '이영희' }], labels: [], types: [], cycles: [], milestones: [], statuses: [] },
+    });
+    const labels = ctx.scope!.facts!.map((x) => x.label);
+    expect(ctx.scope!.facts).toContainEqual({ label: '보고자', value: '이영희' });
+    expect(labels.indexOf('보고자')).toBe(labels.indexOf('담당') + 1);
+  });
+
   it('필터가 없으면 보기만', () => {
     const ctx = buildIssueListContext({
       projectKey: 'WP', projectName: 'Workplace', view: 'board', groupBy: null, filters: emptyFilters,

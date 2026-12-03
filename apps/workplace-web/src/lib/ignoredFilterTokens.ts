@@ -19,6 +19,7 @@ const LIST_KEYS: Record<string, string> = {
   statusId: '상태',
   priority: '우선순위',
   assignee: '담당자',
+  reporter: '보고자', // WP-2320
   label: '라벨',
   cycle: '사이클',
   milestone: '마일스톤',
