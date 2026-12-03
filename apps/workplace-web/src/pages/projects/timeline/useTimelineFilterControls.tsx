@@ -22,6 +22,18 @@ export interface TimelineFilterControls extends MobileFilterControls {
   toggleAssignee: (userId: number) => void;
 }
 
+// 활성 필터 수 — 모바일 칩 「필터 N」. 보고자(WP-2320)는 facet 이 없어도 목록 주소에서 걸려 올 수 있어 함께 센다.
+export function timelineActiveFilterCount(filters: IssueFilters): number {
+  return [filters.statusIds, filters.statuses, filters.labelIds, filters.milestoneIds, filters.assigneeIds, filters.reporterIds ?? []].filter(
+    (v) => v.length > 0,
+  ).length;
+}
+
+// 「전체 해제」가 쓸 필터 — 위에서 센 조건(보고자 포함, WP-2320)을 모두 비우고 검색어 등은 남긴다.
+export function clearedTimelineFacets(filters: IssueFilters): IssueFilters {
+  return { ...filters, statuses: [], statusIds: [], labelIds: [], milestoneIds: [], assigneeIds: [], includeUnassigned: false, reporterIds: [] };
+}
+
 /**
  * @param includeAssignee 담당자 facet 포함 — 모바일엔 아바타 스택이 없어 필터 시트에 담당자를 둔다. 데스크톱은 false
  *   (아바타 스택이 담당자 필터의 유일한 쓰기 경로라 facet 중복 노출을 피한다 — #647).
@@ -92,14 +104,12 @@ export function useTimelineFilterControls(
     });
   }
 
-  // 활성 필터 수 — 상태·상태 범주·라벨·마일스톤·담당자(아바타로 건 담당자도 모바일 칩 「필터 N」에 센다).
-  const activeFilterCount = [filters.statusIds, filters.statuses, filters.labelIds, filters.milestoneIds, filters.assigneeIds].filter(
-    (v) => v.length > 0,
-  ).length;
+  // 활성 필터 수 — 무엇을 세는지는 timelineActiveFilterCount 주석.
+  const activeFilterCount = timelineActiveFilterCount(filters);
 
-  // 모바일 필터 시트 「전체 해제」 — 위 5종을 모두 비운다(검색어 등 그 밖의 URL 값은 parseFilters 왕복으로 유지).
+  // 모바일 필터 시트 「전체 해제」 — 센 조건을 모두 비운다(clearedTimelineFacets).
   const clearFacets = () =>
-    write({ ...filters, statuses: [], statusIds: [], labelIds: [], milestoneIds: [], assigneeIds: [], includeUnassigned: false });
+    write(clearedTimelineFacets(filters));
 
   const toggleAssignee = (userId: number) => {
     const cur = filters.assigneeIds;

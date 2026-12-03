@@ -515,6 +515,8 @@ export interface IssueFilters {
   priorities: string[];
   assigneeIds: number[];
   includeUnassigned: boolean;
+  // 보고자 OR 필터(WP-2320) — 고른 사용자 중 누군가가 보고한 이슈. URL·서버 키 reporter. 비면 필드를 두지 않는다(stale 처럼).
+  reporterIds?: number[];
   dueFrom: string | null;
   dueTo: string | null;
   // 다중 라벨 AND 필터 — 모든 라벨이 부착된 이슈만 매칭.

@@ -151,6 +151,7 @@ export function parseFilters(params: URLSearchParams): IssueFilters {
   // 라벨·사이클·마일스톤·유형 — 양의 정수 토큰만(positiveIds).
   const labelIds = positiveIds(params.get('label'));
   const cycleIds = positiveIds(params.get('cycle'));
+  const reporterIds = positiveIds(params.get('reporter'));
   const milestoneIds = positiveIds(params.get('milestone'));
   // 구성요소(WP-933) — id 토큰 + 「구성요소 없음」 none 토큰(사이클 none 과 같은 규약). 이름 토큰은 화면이 만들지 않아 버린다.
   const componentRaw = params.get('component');
@@ -205,6 +206,8 @@ export function parseFilters(params: URLSearchParams): IssueFilters {
     excludeSubtasks,
     closedIn: parseClosedIn(params.get('closedIn')),
     showAllClosed,
+    // 보고자(WP-2320) — 양의 정수 id 만, 비면 필드를 두지 않아 예전 필터 객체와 같은 모양이다(toEqual·쿼리 키).
+    ...(reporterIds.length ? { reporterIds } : {}),
     // 개요 「살펴볼 이슈」 조건(WP-1478) — 'true' 만 통과. 꺼진 값은 필드를 두지 않아 예전 필터 객체와 같은 모양이다(toEqual·쿼리 키).
     ...(params.get('stale') === 'true' ? { stale: true } : {}),
     ...(params.get('waiting') === 'true' ? { waiting: true } : {}),
@@ -313,6 +316,8 @@ export function filtersToParams(
   const assigneeTokens: string[] = [...f.assigneeIds.map(String)];
   if (f.includeUnassigned) assigneeTokens.push('null');
   if (assigneeTokens.length) p.set('assignee', assigneeTokens.join(','));
+  // 보고자(WP-2320) — 고른 때만 명시.
+  if (f.reporterIds?.length) p.set('reporter', f.reporterIds.join(','));
   if (f.dueFrom) p.set('dueFrom', f.dueFrom);
   if (f.dueTo) p.set('dueTo', f.dueTo);
   // 완료일 기간(WP-873) — 프리셋·직접 지정 토큰 그대로. 「완료 모두 보기」(closed=all)와 별개 키.

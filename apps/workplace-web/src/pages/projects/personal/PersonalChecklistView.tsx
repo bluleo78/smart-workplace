@@ -90,7 +90,9 @@ export function PersonalChecklistView({
     filters.priorities.length > 0 ||
     filters.labelIds.length > 0 ||
     filters.assigneeIds.length > 0 ||
-    filters.includeUnassigned;
+    filters.includeUnassigned ||
+    // 주소로 걸려 온 보고자 조건(WP-2320)도 필터로 센다 — 0건이면 「필터 지우기」 빈 상태가 보이게.
+    (filters.reporterIds?.length ?? 0) > 0;
   // 필터 0건 — 데이터 없음과 구분해 필터 지우기를 준다(DS 06 §B).
   const filterEmpty = (
     <ListEmptyState

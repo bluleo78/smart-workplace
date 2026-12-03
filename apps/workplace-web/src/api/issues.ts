@@ -61,6 +61,8 @@ export function issueFilterParams(filters: IssueFilters): URLSearchParams {
     ...(filters.includeUnassigned ? ['null'] : []),
   ];
   if (assigneeTokens.length) params.set('assignee', assigneeTokens.join(','));
+  // 보고자(WP-2320) — 서버가 reporter 를 사용자 id CSV 로 받는다.
+  if (filters.reporterIds?.length) params.set('reporter', filters.reporterIds.join(','));
   if (filters.dueFrom) params.set('dueFrom', filters.dueFrom);
   if (filters.dueTo) params.set('dueTo', filters.dueTo);
   // 완료일 기간(WP-873) — 프리셋 토큰은 지금 시점의 KST 날짜 범위로 풀어 보낸다(저장 뷰·링크에 담긴 「지난 주」가 열 때마다 새로 풀린다).

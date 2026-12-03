@@ -18,6 +18,9 @@ describe('ignoredFilterTokens', () => {
       { key: 'component', label: '구성요소', value: 'x' },
     ]);
   });
+  it('보고자 목록에서 잘못된 토큰만 버려진다 (WP-2320)', () => {
+    expect(ign('reporter=3,abc')).toEqual([{ key: 'reporter', label: '보고자', value: 'abc' }]);
+  });
   it('NULL·NONE 대소문자는 살아남는다', () => {
     expect(ign('assignee=NULL&component=None')).toEqual([]);
   });
