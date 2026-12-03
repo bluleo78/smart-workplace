@@ -20,6 +20,8 @@ RUN pnpm install --frozen-lockfile --filter @smart-workplace/workplace-web...
 COPY packages/mcp-tools-shared/src/tool-labels.ts ./packages/mcp-tools-shared/src/
 # 외부 MCP 앱 목록(WP-350, 토큰 발급 안내)도 마찬가지로 소스 한 파일만 직접 import 한다 — import 없는 순수 모듈이라 zod·핸들러가 딸려 오지 않는다.
 COPY packages/mcp-tools-shared/src/tool-apps.ts ./packages/mcp-tools-shared/src/
+# 이슈 시간 문구 해석·상한(WP-2306)도 같은 방식으로 소스 한 파일만 — import 없는 순수 모듈이다.
+COPY packages/mcp-tools-shared/src/duration.ts ./packages/mcp-tools-shared/src/
 # 노트 에디터 공용 스키마(WP-284) — 마찬가지로 소스 TS 를 Vite 가 직접 번들한다(빌드 불요).
 COPY packages/wiki-editor-schema/src/ ./packages/wiki-editor-schema/src/
 COPY apps/workplace-web/ ./apps/workplace-web/

@@ -1,6 +1,6 @@
 // src/duration.ts — 이슈 예상·작업 기록 시간 문구 해석·상한(WP-2306).
 // 웹(apps/workplace-web/src/lib/timeTracking.ts)도 이 파일의 parseDuration·상한을 그대로 가져다 쓴다 — 규칙은 여기 한 곳.
-import { toSeoulIso } from './issue-view.js';
+// 웹 이미지(apps/workplace-web/Dockerfile)는 이 파일 하나만 복사하므로 다른 모듈을 import 하지 않는다(import 없는 순수 모듈).
 
 /** 예상·남은 시간 한 값의 상한 — 9999시간(분). 서버 IssueTimeLimits.MAX_ESTIMATE_MINUTES 와 같은 값. */
 export const MAX_ESTIMATE_MINUTES = 9999 * 60;
@@ -47,5 +47,6 @@ function valid(minutes: number, allowZero: boolean): number | null {
 
 /** 서버 시간대(Asia/Seoul) 기준 오늘 yyyy-MM-dd — logTime.date 를 생략했을 때의 기본 작업일. */
 export function todayKst(now: Date = new Date()): string {
-  return (toSeoulIso(now.toISOString()) as string).slice(0, 10);
+  // UTC 시각에 9시간을 더한 날짜 — issue-view 의 toSeoulIso 와 같은 계산(서울은 서머타임이 없다).
+  return new Date(now.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
 }
