@@ -5,7 +5,6 @@ import type { IssueTemplateResponse } from '@/types/issueTemplate';
 
 import { defaultTemplateOf, isBodyReplaceable, planTemplateFill } from './issueTemplateFill';
 
-const 라벨1 = { id: 1, name: '버그', color: '#ff0000' };
 const base = { body: '쓴 글', lastAppliedBody: null, priorityTouched: false, labelsTouched: false };
 
 function tpl(id: number, isDefault: boolean): IssueTemplateResponse {
@@ -28,20 +27,16 @@ describe('isBodyReplaceable', () => {
 });
 
 describe('planTemplateFill', () => {
-  const t = { defaultPriority: 'HIGH' as const, labels: [라벨1] as never };
-  it('쓴 글이 있으면 본문은 두고 나머지는 채운다', () => {
-    expect(planTemplateFill(base, t)).toEqual({ applyBody: false, applyPriority: true, applyLabels: true });
+  it('쓴 글이 있으면 본문은 두고 손대지 않은 칸은 덮는다', () => {
+    expect(planTemplateFill(base)).toEqual({ applyBody: false, applyPriority: true, applyLabels: true });
   });
-  it('손댄 칸은 채우지 않는다', () => {
-    expect(planTemplateFill({ ...base, priorityTouched: true }, t).applyPriority).toBe(false);
-    expect(planTemplateFill({ ...base, labelsTouched: true }, t).applyLabels).toBe(false);
+  it('손댄 칸은 덮지 않는다', () => {
+    expect(planTemplateFill({ ...base, priorityTouched: true }).applyPriority).toBe(false);
+    expect(planTemplateFill({ ...base, labelsTouched: true }).applyLabels).toBe(false);
   });
-  it('기본 우선순위가 없으면 우선순위를 채우지 않는다', () => {
-    expect(planTemplateFill(base, { ...t, defaultPriority: null }).applyPriority).toBe(false);
-  });
-  it('템플릿 없음이면 우선순위·라벨은 두고 본문만 비울 수 있다', () => {
-    expect(planTemplateFill({ ...base, body: '' }, null)).toEqual({ applyBody: true, applyPriority: false, applyLabels: false });
-    expect(planTemplateFill(base, null).applyBody).toBe(false);
+  it('본문이 비었거나 직전 템플릿 원문이면 본문도 덮는다', () => {
+    expect(planTemplateFill({ ...base, body: '' }).applyBody).toBe(true);
+    expect(planTemplateFill({ ...base, body: 'T', lastAppliedBody: 'T' }).applyBody).toBe(true);
   });
 });
 

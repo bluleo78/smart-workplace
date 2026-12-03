@@ -82,7 +82,7 @@ export function CreateTemplateField({
       </div>
       {blocked && (
         <div className="flex items-center gap-2 text-sm text-muted-foreground" data-testid="create-template-blocked">
-          <span>본문을 이미 써서 템플릿을 넣지 않았어요</span>
+          <span>{replaceDisabled ? '이미지를 올리는 중이라 템플릿을 넣지 않았어요 · 업로드가 끝나면 바꿀 수 있어요' : '본문을 이미 써서 템플릿을 넣지 않았어요'}</span>
           <Button type="button" variant="outline" size="sm" data-testid="create-template-replace" disabled={replaceDisabled} onClick={() => setConfirming(true)}>
             바꾸기
           </Button>

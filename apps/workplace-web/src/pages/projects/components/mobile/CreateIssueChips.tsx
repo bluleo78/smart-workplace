@@ -305,8 +305,13 @@ export function CreateIssueChips({
         options={labelList.map((l) => ({ value: String(l.id), label: l.name }))}
         onClose={(picked) => {
           // 프로젝트 목록 순서로 정리해 넘긴다 — 칩·송신 순서가 같다.
+          // 목록에 없는 id(지운 라벨·목록 로딩 전의 템플릿 라벨)는 시트가 못 그린 값이라 그대로 뒤에 남긴다 — 빠지면 집합이 바뀐 것으로 쳐 손댄 값이 된다.
           const chosen = new Set(picked.map(Number));
-          const next = labelList.filter((l) => chosen.has(l.id)).map((l) => l.id);
+          const listed = new Set(labelList.map((l) => l.id));
+          const next = [
+            ...labelList.filter((l) => chosen.has(l.id)).map((l) => l.id),
+            ...labelIds.filter((id) => !listed.has(id)),
+          ];
           // 집합이 그대로면 훅의 setLabelIds 가 무시한다(열었다 닫기만 해서는 손댄 것으로 치지 않는다).
           setLabelIds(next);
           closeSheet();
