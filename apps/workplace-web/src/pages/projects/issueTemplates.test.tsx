@@ -37,6 +37,14 @@ function renderSection(isOwner: boolean, templates: IssueTemplateResponse[], ext
 }
 
 describe('설정 — 이슈 템플릿', () => {
+  test('유형 목록 조회가 실패하면 「템플릿 없음」이 아니라 불러오기 실패를 보인다', async () => {
+    renderSection(true, [template({ id: 1, name: '기능 결함' })], [
+      http.get(`${BASE}/types`, () => HttpResponse.json({ message: 'x' }, { status: 500 })),
+    ])
+    expect(await screen.findByTestId('issue-template-error')).toBeInTheDocument()
+    expect(screen.queryByTestId('issue-template-empty')).not.toBeInTheDocument()
+  })
+
   test('구성원에게는 추가·고치기·삭제·순서 단추가 없고 목록은 보인다', async () => {
     renderSection(false, [template({ id: 1, name: '기능 결함', isDefault: true, defaultPriority: 'HIGH', labels: [{ id: 7, name: '버그', colorToken: 'RED' }] })])
     const row = await screen.findByTestId('issue-template-row-1')
