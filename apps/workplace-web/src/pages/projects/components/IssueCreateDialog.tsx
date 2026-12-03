@@ -28,6 +28,8 @@ import { SUPPORTED_DATE_MAX, SUPPORTED_DATE_MIN } from '../../../lib/supportedDa
 import type { IssuePriority } from '../../../types/issue';
 import { useIssueCreateForm } from '../hooks/useIssueCreateForm';
 import { CreateAiHandoffSection } from './CreateAiHandoffSection';
+import { CreateLabelsField } from './CreateLabelsField';
+import { CreateTemplateField } from './CreateTemplateField';
 import { IssueCreateProjectField } from './IssueCreateProjectField';
 import { MobileIssueCreateSheet } from './mobile/MobileIssueCreateSheet';
 
@@ -145,6 +147,15 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
           <FormField label="제목" htmlFor="issue-title" required error={errors.title?.message}>
             <Input id="issue-title" {...register('title')} />
           </FormField>
+          {/* 이슈 템플릿(WP-2311) — 본문 바로 위. 템플릿이 없는 유형·접수 전용·개인 프로젝트는 그리지 않는다. */}
+          <CreateTemplateField
+            templates={f.templates}
+            selectedId={f.selectedTemplateId}
+            onSelect={f.selectTemplate}
+            blocked={f.templateBlocked}
+            onReplace={f.forceApplyTemplate}
+            replaceDisabled={f.uploading}
+          />
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2">
               {/* 편집칸은 contenteditable 이라 <label htmlFor> 로 이어지지 않는다 — 이름은 편집칸의 ariaLabel 로 준다. */}
@@ -154,6 +165,7 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
             {/* 본문 칸(WP-1657) — 본문 모드 RichInput: 원문(마크다운)을 그대로 두면서 붙여넣기·드롭·버튼으로 넣은 이미지를 칸 안에 그림으로 보인다.
                 Enter 는 줄바꿈, Cmd/Ctrl+Enter 는 폼 제출(업로드 중엔 RichInput 이 부르지 않는다). 창이 열릴 때마다 새로 마운트돼 빈 칸으로 시작한다.
                 창 안에서 프로젝트를 바꾸면(WP-1768) key 가 바뀌어 새 프로젝트 설정으로 다시 마운트되고 지금 본문(initialBody)을 잇는다.
+                템플릿을 넣을 때도 key(templateVersion)로 다시 마운트된다.
                 최대 40vh 에서 멈추고 안에서 스크롤 — 아래 칸·버튼이 밀려나지 않게. */}
             <RichInput
               key={bodyKey}
@@ -229,7 +241,7 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
               {/* shadcn Select — native <select> 대신 사용(다크모드 스타일 일관성 #270) */}
               <Select
                 value={watch('priority') ?? 'MID'}
-                onValueChange={(v) => setValue('priority', v as IssuePriority)}
+                onValueChange={(v) => f.setPriority(v as IssuePriority)}
               >
                 <SelectTrigger id="issue-priority" className="w-full">
                   <SelectValue />
@@ -284,6 +296,8 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
           {f.showComponents && (
             <CreateComponentsField components={f.componentList} value={f.componentIds} onChange={f.setComponentIds} />
           )}
+          {/* 라벨(WP-2311) — 우선순위·시작일 그리드 아래. 라벨은 프로젝트 공통이라 개인 프로젝트도 그린다. */}
+          <CreateLabelsField labels={f.labelList} value={f.labelIds} onChange={f.setLabelIds} />
           {/* SUBTASK 선택 시에만 부모 number 입력 노출 (Phase 4a).
               valueAsNumber 로 number 변환 — 빈 값은 NaN 이 되어 송신 시 undefined. */}
           {isSubtaskSelected && (

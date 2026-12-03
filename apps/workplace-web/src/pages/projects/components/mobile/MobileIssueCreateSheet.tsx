@@ -25,6 +25,7 @@ import { formatDateMonthDay } from '../../../../lib/formatters';
 import { autoAssignHint } from '../../../../lib/issueComponents';
 import { useIssueCreateForm } from '../../hooks/useIssueCreateForm';
 import { CreateAiHandoffSection } from '../CreateAiHandoffSection';
+import { CreateTemplateField } from '../CreateTemplateField';
 import type { IssueCreateFormProps } from '../IssueCreateDialog';
 import { HIT_EXPAND } from './chipStyles';
 import { CreateIssueChips } from './CreateIssueChips';
@@ -125,9 +126,20 @@ export function MobileIssueCreateSheet({ projectKey, open, onOpenChange, persona
                   {errors.title.message}
                 </p>
               )}
+              {/* 템플릿 고르기(WP-2311) — 설명 칸 바로 위. 지금 유형에 템플릿이 없으면 그리지 않는다. */}
+              <CreateTemplateField
+                mobile
+                templates={f.templates}
+                selectedId={f.selectedTemplateId}
+                onSelect={f.selectTemplate}
+                blocked={f.templateBlocked}
+                onReplace={f.forceApplyTemplate}
+                replaceDisabled={f.uploading}
+              />
               {/* 설명 — 본문 모드 RichInput(테두리 없음, 최소 3줄, 최대 높이 없음 — 시트 본문이 스크롤한다). 붙여넣은 이미지는 칸 안 그림.
                   이미지 버튼은 지금처럼 없다(붙여넣기만). 시트가 열릴 때마다 새로 마운트돼 빈 칸으로 시작한다.
-                  시트 안에서 프로젝트를 바꾸면(WP-1768) key 가 바뀌어 새 프로젝트 설정으로 다시 마운트되고 지금 설명(initialBody)을 잇는다. */}
+                  시트 안에서 프로젝트를 바꾸면(WP-1768) key 가 바뀌어 새 프로젝트 설정으로 다시 마운트되고 지금 설명(initialBody)을 잇는다.
+                  템플릿을 넣을 때도 key(templateVersion)로 다시 마운트된다. */}
               <RichInput
                 key={bodyKey}
                 ref={bodyEditorRef}

@@ -260,6 +260,8 @@ describe('만들기 창 — 구성요소', () => {
         http.get(`${BASE}/members`, () => HttpResponse.json(MEMBERS)),
         http.get(`${BASE}/types`, () => HttpResponse.json(systemTypes())),
         http.get(`${BASE}/statuses`, () => HttpResponse.json(seedStatuses())),
+        http.get(`${BASE}/labels`, () => HttpResponse.json([])),
+        http.get(`${BASE}/issue-templates`, () => HttpResponse.json([])),
         ...projectScreen(KEY, { project: createProject({ key: KEY, ...project }) }).handlers,
       ],
     })

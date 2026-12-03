@@ -14,11 +14,12 @@ import { handleApiError } from '../../lib/api-error';
 import type { IssueTemplateMutationBody } from '../../types/issueTemplate';
 
 // 프로젝트의 템플릿 전체(유형 순서·유형 안 순서).
-export function useIssueTemplates(projectKey: string) {
+// opts.enabled — 접수 전용(비멤버)·개인 프로젝트처럼 템플릿을 쓸 일이 없는 새 이슈 창이 조회를 끌 때(WP-2311).
+export function useIssueTemplates(projectKey: string, opts?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ['issueTemplates', projectKey],
     queryFn: () => listIssueTemplates(projectKey),
-    enabled: !!projectKey,
+    enabled: !!projectKey && (opts?.enabled ?? true),
   });
 }
 

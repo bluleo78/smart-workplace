@@ -8,11 +8,12 @@ import { createLabel, deleteLabel, listLabels, updateLabel } from '../../api/lab
 import { handleApiError } from '../../lib/api-error';
 
 // 프로젝트 라벨 전체 목록.
-export function useLabels(projectKey: string) {
+// opts.enabled — 접수 전용(비멤버)처럼 라벨을 볼 일이 없는 화면이 조회를 끌 때(WP-2311).
+export function useLabels(projectKey: string, opts?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ['labels', projectKey],
     queryFn: () => listLabels(projectKey),
-    enabled: !!projectKey,
+    enabled: !!projectKey && (opts?.enabled ?? true),
   });
 }
 

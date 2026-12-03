@@ -1,7 +1,7 @@
 // 모바일 이슈 생성 속성 칩 줄(WP-196) — 시트 맨 아래(=키보드 바로 위, 원칙 ②)에 유형·우선순위·담당자·구성요소·마감·에픽·✦ AI·⋯ 를 가로 한 줄로.
 // 칩을 누르는 순간 입력칸 포커스를 기억하고 blur(키보드 내림) → 선택 시트 → 닫히면 그 칸으로 포커스 복귀(원칙 ③).
 // 상위 번호 입력·AI 이유·시작일 표시는 본문 영역 몫이라 여기선 칩 줄과 시트만 렌더한다.
-import { Boxes, CalendarDays, CalendarPlus, Diamond, Flag, Hash, MoreHorizontal, User } from 'lucide-react';
+import { Boxes, CalendarDays, CalendarPlus, Diamond, Flag, Hash, MoreHorizontal, Tag, User } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -29,7 +29,7 @@ import { epicSheetValue } from './epicSheetValue';
 import { memberOptions } from './issuePropOptions';
 import { ComponentPickerSheet, EpicPickerSheet } from './issuePropSheets';
 
-type Sheet = 'type' | 'priority' | 'assignee' | 'component' | 'due' | 'epic' | 'start' | 'more' | null;
+type Sheet = 'type' | 'priority' | 'assignee' | 'component' | 'label' | 'due' | 'epic' | 'start' | 'more' | null;
 
 export function CreateIssueChips({
   projectKey, personal, f, focusReturn, onFocusParent,
@@ -44,6 +44,8 @@ export function CreateIssueChips({
   const { form, types, selectedType, isEpicSelected, isSubtaskSelected, classify, handleClassify, epic: epicChoice, setEpic } = f;
   // 구성요소(WP-933) — 구성원이고 사용 중 구성요소가 있을 때만 칩을 둔다.
   const { showComponents, componentList, componentIds, setComponentIds } = f;
+  // 라벨(WP-2311) — 접수 전용이 아니면(이 칩 줄은 접수 전용에 안 그려진다) 개인 프로젝트도 칩을 둔다.
+  const { labelList, labelIds, setLabelIds } = f;
   const { watch, setValue } = form;
   const [sheet, setSheet] = useState<Sheet>(null);
   // ⋯ 시트에서 액션을 골랐는지 — 액션 없이 닫혔을 때만 포커스를 복귀한다.
@@ -84,6 +86,10 @@ export function CreateIssueChips({
   const componentText = firstComponent
     ? `${firstComponent.name}${componentIds.length > 1 ? ` +${componentIds.length - 1}` : ''}`
     : null;
+
+  // 라벨 칩 글자 — 첫 이름 + 「+N」(구성요소 칩과 같은 모양).
+  const firstLabel = labelList.find((l) => l.id === labelIds[0]);
+  const labelText = firstLabel ? `${firstLabel.name}${labelIds.length > 1 ? ` +${labelIds.length - 1}` : ''}` : null;
 
   // 시트를 동기로 닫고(포커스 트랩 해제) 같은 클릭 핸들러 안에서 직전 입력칸에 포커스를 돌려준다 — iOS 키보드가 다시 올라오도록.
   const closeSheet = () => {
@@ -193,6 +199,16 @@ export function CreateIssueChips({
               componentIds.length > 0,
               componentIds.length === 0,
             )}
+          {chip(
+            'label',
+            labelWithValue('라벨', labelText),
+            <>
+              <Tag className="size-4" aria-hidden />
+              <span className="max-w-40 truncate">{labelText ?? '라벨'}</span>
+            </>,
+            labelIds.length > 0,
+            labelIds.length === 0,
+          )}
           {chip('due', labelWithValue('마감일', dueText), <><CalendarDays className="size-4" aria-hidden />{dueText ?? '마감'}</>, !!dueDate, !dueDate)}
           {showEpic &&
             chip(
@@ -252,7 +268,7 @@ export function CreateIssueChips({
         title="우선순위"
         value={priority}
         options={ISSUE_PRIORITY_OPTIONS}
-        onSelect={(v) => setValue('priority', v as IssuePriority)}
+        onSelect={(v) => f.setPriority(v as IssuePriority)}
       />
       <MobileMultiPickerSheet
         testId="create-assignee-sheet"
@@ -279,6 +295,23 @@ export function CreateIssueChips({
           }}
         />
       )}
+      <MobileMultiPickerSheet
+        testId="create-label-sheet"
+        open={sheet === 'label'}
+        title="라벨"
+        countUnit="개"
+        searchable={labelList.length > 8}
+        value={labelIds.map(String)}
+        options={labelList.map((l) => ({ value: String(l.id), label: l.name }))}
+        onClose={(picked) => {
+          // 프로젝트 목록 순서로 정리해 넘긴다 — 칩·송신 순서가 같다.
+          const chosen = new Set(picked.map(Number));
+          const next = labelList.filter((l) => chosen.has(l.id)).map((l) => l.id);
+          // 집합이 그대로면 훅의 setLabelIds 가 무시한다(열었다 닫기만 해서는 손댄 것으로 치지 않는다).
+          setLabelIds(next);
+          closeSheet();
+        }}
+      />
       <MobileDateSheet
         testId="create-due-sheet"
         open={sheet === 'due'}
