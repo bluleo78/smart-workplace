@@ -132,7 +132,7 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   upload_file: ['write', false, false, false],
   update_comment: ['write', true, true, false],
   update_external_contact: ['write', true, true, false],
-  update_issue: ['write', true, true, false],
+  update_issue: ['write', true, false, false],
   // WP-1341: 내 사본의 분류만 바꾼다 — null 로 AI 분류에 되돌릴 수 있고, 같은 값을 다시 보내도 결과가 같다(멱등).
   update_mail_category: ['write', false, true, false],
   update_project: ['write', true, true, false],
@@ -171,12 +171,12 @@ describe('toolAnnotations', () => {
     });
   });
 
-  it('write: 덮어쓰기(update_issue)는 destructive, 멱등으로 알린다', () => {
+  it('write: 덮어쓰기(update_issue)는 destructive, logTime 이 기록을 더하므로 멱등이 아니다', () => {
     expect(toolAnnotations(byName('update_issue'))).toEqual({
       title: '이슈 수정',
       readOnlyHint: false,
       destructiveHint: true,
-      idempotentHint: true,
+      idempotentHint: false,
       openWorldHint: false,
     });
   });

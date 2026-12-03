@@ -23,6 +23,7 @@ import {
   formatMinutesShort,
   MAX_ESTIMATE_MINUTES,
   MAX_WORKLOG_MINUTES,
+  MAX_WORKLOG_NOTE_LENGTH,
   parseDuration,
   parseRemainingDuration,
 } from '@/lib/timeTracking';
@@ -34,6 +35,8 @@ export const DURATION_FORMAT_ERROR = '시간을 1h 30m · 1.5h · 90m · 1:30 �
 export const ESTIMATE_MAX_ERROR = '9999시간 이하로 넣어 주세요';
 /** 한 기록 상한(7일)을 넘었을 때 — 서버도 400 으로 막는다. */
 const DURATION_MAX_ERROR = '한 기록은 7일(168h)까지 넣을 수 있어요';
+/** 메모 상한(2000자)을 넘었을 때 — 서버도 400 으로 막는다(리뷰 후속: 저장 때 토스트만 뜨던 것을 칸 아래로). */
+const NOTE_MAX_ERROR = `메모는 ${MAX_WORKLOG_NOTE_LENGTH}자까지 쓸 수 있어요`;
 
 interface WorklogDialogProps {
   projectKey: string;
@@ -101,9 +104,16 @@ function WorklogForm({
       : remaining !== undefined && remaining > MAX_ESTIMATE_MINUTES
         ? ESTIMATE_MAX_ERROR
         : null;
+  // 서버는 앞뒤 공백을 뗀 메모를 저장하지만 @Size 는 받은 글 그대로 본다 — 보내는 값(trim)으로 잰다.
+  const noteError = note.trim().length > MAX_WORKLOG_NOTE_LENGTH ? NOTE_MAX_ERROR : null;
   const saving = create.isPending || update.isPending;
   const canSubmit =
-    minutes !== null && durationError === null && remainingError === null && workDate !== '' && !saving;
+    minutes !== null &&
+    durationError === null &&
+    remainingError === null &&
+    noteError === null &&
+    workDate !== '' &&
+    !saving;
 
   async function submit() {
     if (submittingRef.current || !canSubmit || minutes === null) return;
@@ -172,7 +182,10 @@ function WorklogForm({
             onChange={(e) => setNote(e.target.value)}
             placeholder="무엇을 했는지 (선택)"
             rows={2}
+            aria-invalid={noteError !== null || undefined}
+            aria-describedby={noteError ? 'worklog-note-error' : undefined}
           />
+          <FormError id="worklog-note-error">{noteError}</FormError>
         </div>
         <div className="space-y-1">
           <Label htmlFor="worklog-remaining">남은 시간</Label>

@@ -308,6 +308,28 @@ describe('이슈 상세 「시간」 절 (WP-2306)', () => {
     await waitFor(() => expect(api.calls.posts).toEqual([{ workDate: kstDateKey(new Date()), minutes: 90 }]))
   })
 
+  test('메모가 2000자를 넘으면 칸 아래 오류를 보이고 저장하지 않는다(2000자는 저장된다)', async () => {
+    const api = timeApi({ time: { estimateMinutes: null, spentMinutes: 0, remainingMinutes: null } })
+    const { user } = renderTime(api)
+
+    await user.click(await screen.findByTestId('issue-time-log'))
+    const dialog = await screen.findByRole('dialog', { name: '작업 기록' })
+    await user.type(within(dialog).getByLabelText('쓴 시간'), '1h')
+    const note = within(dialog).getByLabelText('메모')
+    fireEvent.change(note, { target: { value: 'a'.repeat(2001) } })
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('메모는 2000자까지 쓸 수 있어요')
+    expect(note).toHaveAttribute('aria-invalid', 'true')
+    const save = within(dialog).getByRole('button', { name: '저장' })
+    expect(save).toBeDisabled()
+
+    fireEvent.change(note, { target: { value: 'a'.repeat(2000) } })
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    await user.click(save)
+    await waitFor(() =>
+      expect(api.calls.posts).toEqual([{ workDate: kstDateKey(new Date()), minutes: 60, note: 'a'.repeat(2000) }]),
+    )
+  })
+
   test('읽을 수 없는 시간이면 칸 아래 오류를 보이고 저장 단추를 막는다', async () => {
     const api = timeApi({ time: { estimateMinutes: 480, spentMinutes: 0, remainingMinutes: 480 } })
     const { user } = renderTime(api)

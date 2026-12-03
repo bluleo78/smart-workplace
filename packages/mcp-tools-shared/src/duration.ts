@@ -8,6 +8,9 @@ export const MAX_ESTIMATE_MINUTES = 9999 * 60;
 /** 한 작업 기록의 상한 — 7일(분). 서버 IssueTimeLimits.MAX_WORKLOG_MINUTES 와 같은 값. */
 export const MAX_WORKLOG_MINUTES = 1440 * 7;
 
+/** 작업 기록 메모 최대 길이 — 서버 CreateIssueWorklogRequest.NOTE_MAX(@Size 2000)와 같은 값. 웹 기록 창·MCP logTime.note 가 함께 쓴다. */
+export const MAX_WORKLOG_NOTE_LENGTH = 2000;
+
 /**
  * 사람이 쓴 시간 문구를 정수 분으로 바꾼다 — '1h 30m'·'1h30m'·'1.5h'·'90m'·'1:30' 은 모두 90.
  * 숫자만('2')은 시간으로 읽는다(120). 소수는 분으로 반올림. 0 이하·읽을 수 없음·분이 60 이상인 'H:MM' 은 null.

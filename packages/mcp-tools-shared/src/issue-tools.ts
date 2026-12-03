@@ -308,7 +308,8 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
       name: 'update_issue',
       app: 'issue',
       kind: 'write',
-      hints: { destructive: true, idempotent: true },
+      // logTime 은 부를 때마다 작업 기록을 하나 더하므로 멱등이 아니다(WP-2306 리뷰 후속) — 클라이언트가 힌트를 믿고 다시 보내 기록이 겹치지 않게.
+      hints: { destructive: true, idempotent: false },
       description:
         'Updates an issue (이슈); only given fields change. assignees (usernames, "me" = caller), labels, cycles, components replace the set ([] clears). ' +
         'reporter (username, human; open projects: non-members ok): OWNER/ADMIN/current reporter only. ' +

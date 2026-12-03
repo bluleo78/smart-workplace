@@ -56,7 +56,8 @@ describe('/mcp', { timeout: ROUNDTRIP_TEST_TIMEOUT_MS }, () => {
     expect(byName.get('create_issue')?.annotations).toEqual({ destructiveHint: false, openWorldHint: false });
     // 덮어쓰기(집합 교체 포함)는 write 여도 destructive 다 — kind 와 분리된 hint (WP-342). destructiveHint:true 는 스펙 기본값이라 정의에서 뺀다
     // (WP-340 웨이브 5 — 힌트가 없으면 클라이언트는 파괴적일 수 있다고 본다. 보수적인 쪽이라 덜 보호되는 도구가 없다).
-    expect(byName.get('update_issue')?.annotations).toEqual({ idempotentHint: true, openWorldHint: false });
+    // update_issue 는 logTime 이 부를 때마다 기록을 더해 멱등이 아니다(WP-2306) — idempotentHint:false 도 스펙 기본값이라 빠진다.
+    expect(byName.get('update_issue')?.annotations).toEqual({ openWorldHint: false });
     // 표시 이름은 top-level title 하나로 나간다 — annotations.title 은 같은 값의 옛 클라이언트용 중복이라 tools/list 에서 뺐다(WP-340 웨이브 5).
     expect(byName.get('update_issue')?.title).toBe('이슈 수정');
     expect(byName.get('update_issue')?.annotations).not.toHaveProperty('title');
