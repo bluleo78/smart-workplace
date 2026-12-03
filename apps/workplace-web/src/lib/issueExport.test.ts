@@ -25,6 +25,12 @@ describe('issueExportParams', () => {
     expect(p.has('ids')).toBe(false)
   })
 
+  it('보이는 열만인데 선택 열을 모두 끄면 cols 를 빈 값으로 보낸다(빼면 서버가 기본 열을 넣는다)', () => {
+    const p = issueExportParams(parseFilters(new URLSearchParams()), { ...base, columns: [] })
+    expect(p.has('cols')).toBe(true)
+    expect(p.get('cols')).toBe('')
+  })
+
   it('모든 필드면 cols 를 보내지 않는다', () => {
     const p = issueExportParams(parseFilters(new URLSearchParams()), { ...base, fields: 'all', format: 'csv' })
     expect(p.has('cols')).toBe(false)

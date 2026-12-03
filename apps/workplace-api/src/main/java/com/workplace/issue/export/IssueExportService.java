@@ -75,8 +75,9 @@ public class IssueExportService {
     IssueExportResult result = collect(callerId, projectKey, params);
 
     boolean all = "all".equalsIgnoreCase(params.get("fields"));
-    List<String> cols = SearchParams.csv(params.get("cols"));
-    boolean needDefs = all || cols.stream().anyMatch(c -> c.startsWith("cf"));
+    // cols 가 아예 없으면 null(기본 열), 빈 값이면 빈 목록(선택 열 없음) — 둘을 갈라 숨긴 열이 파일에 들어가지 않게 한다.
+    List<String> cols = params.containsKey("cols") ? SearchParams.csv(params.get("cols")) : null;
+    boolean needDefs = all || (cols != null && cols.stream().anyMatch(c -> c.startsWith("cf")));
     List<IssueFieldDefResponse> defs =
         needDefs ? fieldDefService.list(callerId, projectKey) : List.of();
     Function<IssueResponse, String> linkOf = i -> webLinks.issueOrPath(i.projectKey(), i.number());

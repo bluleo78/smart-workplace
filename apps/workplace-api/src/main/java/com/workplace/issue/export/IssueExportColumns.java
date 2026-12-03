@@ -67,9 +67,12 @@ public final class IssueExportColumns {
   private IssueExportColumns() {}
 
   /**
-   * 화면에 보이는 열 — 고정 열(상태·ID·제목·링크) + 선택 열. colKeys 가 비면 기본 열. 모르는 키·정의 없는 커스텀 필드는 건너뛴다.
+   * 화면에 보이는 열 — 고정 열(상태·ID·제목·링크) + 선택 열. 모르는 키·정의 없는 커스텀 필드는 건너뛴다.
    *
-   * @param colKeys 웹 `cols` 와 같은 열 키(순서 무관 — 표시 순서는 여기서 정한다)
+   * <p>colKeys 가 null 이면(cols 파라미터 없음 — 열 설정을 보내지 않음) 기본 열을 넣고, 빈 목록이면(「열」 메뉴에서 선택 열을 모두 끔) 고정 열만
+   * 담는다. 둘을 같게 읽으면 숨긴 기본 열이 「보이는 열만」 파일에 들어간다(WP-2313 리뷰 후속).
+   *
+   * @param colKeys 웹 `cols` 와 같은 열 키(순서 무관 — 표시 순서는 여기서 정한다). null 이면 기본 열
    * @param fieldDefs 프로젝트의 커스텀 필드 정의(표시 순서대로)
    * @param linkOf 이슈 → 상세 링크 URL
    */
@@ -77,10 +80,7 @@ public final class IssueExportColumns {
       List<String> colKeys,
       List<IssueFieldDefResponse> fieldDefs,
       Function<IssueResponse, String> linkOf) {
-    Set<String> selected = new HashSet<>(colKeys == null ? List.of() : colKeys);
-    if (selected.isEmpty()) {
-      selected.addAll(DEFAULT_COLUMNS);
-    }
+    Set<String> selected = new HashSet<>(colKeys == null ? DEFAULT_COLUMNS : colKeys);
     return ordered(selected::contains, fieldDefs, List.of(), linkOf);
   }
 

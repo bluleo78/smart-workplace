@@ -221,6 +221,22 @@ class IssueExportApiTest extends IntegrationTestBase {
     }
   }
 
+  /**
+   * 「보이는 열만」에서 선택 열을 모두 끄면 웹이 cols=(빈 값)을 보낸다 — 머리글은 고정 열(상태·ID·제목·링크)만이다. cols 가 아예 없으면 기본
+   * 열(우선순위·담당자·마감)이 들어간다(WP-2313 리뷰 후속).
+   */
+  @Test
+  void exportEmptyColsHasFixedColumnsOnly() throws Exception {
+    long me = createUser("ex-c0");
+    String key = uniqueProjectKey("EX");
+    projectService.create(me, new CreateProjectRequest(key, "EX", "x"));
+
+    assertThat(csvLines(key, "format=csv&fields=visible&cols=", me).get(0))
+        .isEqualTo("상태,ID,제목,링크");
+    assertThat(csvLines(key, "format=csv&fields=visible", me).get(0))
+        .isEqualTo("상태,우선순위,ID,제목,담당자,마감,링크");
+  }
+
   /** 맞는 이슈가 없으면 머리글 한 줄만. 잘림 헤더도 없다. */
   @Test
   void exportEmptyResultHasHeaderOnly() throws Exception {

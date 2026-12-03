@@ -35,10 +35,18 @@ class IssueExportColumnsTest {
     assertThat(headers(cols)).containsExactly("상태", "우선순위", "ID", "제목", "담당자", "마감", "링크");
   }
 
+  /** cols 파라미터가 없으면(null) 기본 열(우선순위·담당자·마감). */
   @Test
-  void emptyColsMeansDefaultColumns() {
-    var cols = IssueExportColumns.visible(List.of(), List.of(), i -> "L");
+  void missingColsMeansDefaultColumns() {
+    var cols = IssueExportColumns.visible(null, List.of(), i -> "L");
     assertThat(headers(cols)).containsExactly("상태", "우선순위", "ID", "제목", "담당자", "마감", "링크");
+  }
+
+  /** cols 가 빈 값이면(선택 열을 모두 끔) 고정 열만 — 숨긴 기본 열이 들어가지 않는다(WP-2313 리뷰 후속). */
+  @Test
+  void emptyColsMeansFixedColumnsOnly() {
+    var cols = IssueExportColumns.visible(List.of(), List.of(), i -> "L");
+    assertThat(headers(cols)).containsExactly("상태", "ID", "제목", "링크");
   }
 
   @Test
