@@ -14,6 +14,9 @@ export type IssueExportFormat = 'xlsx' | 'csv'
 /** 서버의 한 번 내보내기 상한(건) — 넘으면 서버가 앞 5000건만 담고 X-Export-Truncated 로 알린다. */
 export const ISSUE_EXPORT_LIMIT = 5000
 
+/** 「고른 이슈」로 한 번에 보낼 수 있는 상한(건) — 서버 IssueExportService.IDS_LIMIT 과 같다(넘으면 서버가 400). GET 주소 길이 때문. */
+export const ISSUE_EXPORT_IDS_LIMIT = 500
+
 /**
  * 내보내기 요청 쿼리를 만든다. 목록 검색과 같은 필터·정렬 규칙(applyListOrderParams)을 써 화면 순서와 파일 순서가 같다.
  * - cols 는 「보이는 열만」일 때만(모든 필드는 서버가 전체 열을 정한다).

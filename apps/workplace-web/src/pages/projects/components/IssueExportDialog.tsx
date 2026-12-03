@@ -23,6 +23,7 @@ import { exportIssues, getIssueGroupCounts } from '../../../api/issues';
 import { extractApiErrorAsync } from '../../../lib/api-error';
 import { formatNumber } from '../../../lib/formatters';
 import {
+  ISSUE_EXPORT_IDS_LIMIT,
   ISSUE_EXPORT_LIMIT,
   type IssueExportFields,
   type IssueExportFormat,
@@ -67,8 +68,11 @@ function ExportBody({
   setBusy: (busy: boolean) => void;
   onOpenChange: (open: boolean) => void;
 }) {
-  // 고른 이슈가 있으면 그것부터(일괄 막대에서 연 경우), 없으면 지금 조건 — 고른 이슈가 없을 땐 「고른 이슈」를 고를 수 없다.
-  const [target, setTarget] = useState<IssueExportTarget>(selected.length > 0 ? 'selected' : 'filter');
+  // 고른 이슈가 있으면 그것부터(일괄 막대에서 연 경우), 없으면 지금 조건 — 고른 이슈가 없거나 상한(500건)을 넘으면 「고른 이슈」를 고를 수 없다.
+  // 상한을 넘겨 보내면 서버가 400 으로 거절하므로, 미리 막고 안내한다(WP-2313 리뷰 후속).
+  const selectedOverLimit = selected.length > ISSUE_EXPORT_IDS_LIMIT;
+  const canSelect = selected.length > 0 && !selectedOverLimit;
+  const [target, setTarget] = useState<IssueExportTarget>(canSelect ? 'selected' : 'filter');
   const [fields, setFields] = useState<IssueExportFields>('visible');
   const [format, setFormat] = useState<IssueExportFormat>('xlsx');
   const [error, setError] = useState<string | null>(null);
@@ -113,10 +117,15 @@ function ExportBody({
             <Choice
               id="issue-export-target-selected"
               value="selected"
-              label={`고른 이슈 ${selected.length}건`}
-              disabled={selected.length === 0}
+              label={`고른 이슈 ${formatNumber(selected.length)}건`}
+              disabled={!canSelect}
             />
           </RadioGroup>
+          {selectedOverLimit && (
+            <p data-testid="issue-export-selected-limit-notice" className="text-xs text-muted-foreground">
+              고른 이슈는 한 번에 {formatNumber(ISSUE_EXPORT_IDS_LIMIT)}건까지 내보낼 수 있습니다. 고른 수를 줄이거나 지금 조건으로 내보내 주세요.
+            </p>
+          )}
           {overLimit && (
             <p data-testid="issue-export-limit-notice" className="text-xs text-muted-foreground">
               한 번에 최대 {formatNumber(ISSUE_EXPORT_LIMIT)}건까지 내보냅니다. 넘는 이슈는 담기지 않으니 조건을 좁혀 주세요.

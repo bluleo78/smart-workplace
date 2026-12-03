@@ -63,6 +63,20 @@ describe('IssueExportDialog', () => {
     expect(screen.getByText('고른 이슈 2건')).toBeInTheDocument()
   })
 
+  it('고른 이슈가 500건을 넘으면 「고른 이슈」가 비활성이고 지금 조건으로 시작하며 안내가 보인다', () => {
+    open({ selected: Array.from({ length: 501 }, (_, i) => i + 1) })
+    expect(screen.getByTestId('issue-export-target-selected')).toBeDisabled()
+    expect(screen.getByTestId('issue-export-target-filter')).toBeChecked()
+    expect(screen.getByText('고른 이슈 501건')).toBeInTheDocument()
+    expect(screen.getByTestId('issue-export-selected-limit-notice')).toHaveTextContent('500건까지')
+  })
+
+  it('고른 이슈가 딱 500건이면 「고른 이슈」를 고를 수 있고 안내가 없다', () => {
+    open({ selected: Array.from({ length: 500 }, (_, i) => i + 1) })
+    expect(screen.getByTestId('issue-export-target-selected')).toBeChecked()
+    expect(screen.queryByTestId('issue-export-selected-limit-notice')).not.toBeInTheDocument()
+  })
+
   it('총계가 5,000건을 넘으면 상한 안내가 보인다', async () => {
     api.getIssueGroupCounts.mockResolvedValue({ groupBy: 'status', groups: [{ key: 'TODO', count: 5001 }] })
     open()
