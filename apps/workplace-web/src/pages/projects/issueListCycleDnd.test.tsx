@@ -14,7 +14,7 @@ import { createMember, createProject } from '../../../e2e/factories/project.fact
 const KEY = 'WP'
 
 const CYCLES: CycleResponse[] = [
-  { id: 1, projectId: 1, name: '스프린트 12', goal: null, startDate: '2026-09-21', endDate: '2026-10-03', status: 'ACTIVE', createdAt: '', updatedAt: '' },
+  { id: 1, projectId: 1, name: '스프린트 12', goal: null, startDate: '2026-09-21', endDate: '2026-10-03', status: 'ACTIVE', capacityMinutes: null, createdAt: '', updatedAt: '' },
 ]
 
 /** 진행 중 사이클 하나에 #12 를 둔 목록을 연다. 이동 요청이 나가면 moves 에 쌓인다. */

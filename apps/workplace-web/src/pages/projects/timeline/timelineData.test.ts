@@ -89,6 +89,7 @@ function cycle(overrides: Partial<CycleResponse> = {}): CycleResponse {
     startDate: null,
     endDate: null,
     status: 'ACTIVE',
+    capacityMinutes: null,
     createdAt: now,
     updatedAt: now,
     ...overrides,

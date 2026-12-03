@@ -56,7 +56,15 @@ public class CycleService {
     String status = req.status() == null ? CycleStatus.DEFAULT : CycleStatus.validate(req.status());
     assertDateRangeValid(req.startDate(), req.endDate());
     return toResponse(
-        insertCycle(project, callerId, name, req.goal(), req.startDate(), req.endDate(), status));
+        insertCycle(
+            project,
+            callerId,
+            name,
+            req.goal(),
+            req.startDate(),
+            req.endDate(),
+            status,
+            req.capacityMinutes()));
   }
 
   /** OWNER — 사이클 수정. status 미지정 시 기존 값 유지. */
@@ -68,7 +76,15 @@ public class CycleService {
     String status = req.status() == null ? row.status() : CycleStatus.validate(req.status());
     assertDateRangeValid(req.startDate(), req.endDate());
     try {
-      cycleRepository.update(cycleId, name, req.goal(), req.startDate(), req.endDate(), status);
+      // 가용량은 요청의 규칙(없으면 유지·값이면 변경·clearCapacity 면 지움)대로 정한다
+      cycleRepository.update(
+          cycleId,
+          name,
+          req.goal(),
+          req.startDate(),
+          req.endDate(),
+          status,
+          req.capacityFor(row.capacityMinutes()));
     } catch (DuplicateKeyException e) {
       throw new CycleNameDuplicatedException(name);
     }
@@ -127,7 +143,7 @@ public class CycleService {
 
     // 1) 목적지 검증 — 쓰기 전에 모두 끝낸다(거절이면 원 사이클이 진행 중 그대로 남게). 보낼 사이클 준비는 완료 뒤에 실행한다
     Supplier<Long> prepareTarget =
-        resolveDestination(project, callerId, cycleId, req, completingLow ? highRow : lowRow);
+        resolveDestination(project, callerId, row, req, completingLow ? highRow : lowRow);
 
     // 2) 완료 처리 — 이름·목표·기간은 그대로 두고 상태만 바꾼다
     setStatus(project, callerId, row, CycleStatus.COMPLETED);
@@ -154,9 +170,10 @@ public class CycleService {
   private Supplier<Long> resolveDestination(
       ProjectRow project,
       Long callerId,
-      Long cycleId,
+      CycleRow row,
       CycleCompleteRequest req,
       Optional<CycleRow> lockedTarget) {
+    Long cycleId = row.id();
     return switch (req.destination()) {
       case NEW -> {
         // 사이클 생성과 같게 이름·시작일·종료일이 모두 있어야 한다(WP-1316). 없으면 400(전역 처리기가 IllegalArgumentException 을 400
@@ -179,7 +196,9 @@ public class CycleService {
                     null,
                     req.newCycleStartDate(),
                     req.newCycleEndDate(),
-                    CycleStatus.ACTIVE)
+                    CycleStatus.ACTIVE,
+                    // 새 사이클은 완료한 사이클의 팀 가용량을 이어받는다(완료 창에서 따로 받지 않음)
+                    row.capacityMinutes())
                 .id();
       }
       case SCHEDULED -> {
@@ -213,9 +232,12 @@ public class CycleService {
       String goal,
       LocalDate startDate,
       LocalDate endDate,
-      String status) {
+      String status,
+      Integer capacityMinutes) {
     try {
-      var row = cycleRepository.insert(project.id(), name, goal, startDate, endDate, status);
+      var row =
+          cycleRepository.insert(
+              project.id(), name, goal, startDate, endDate, status, capacityMinutes);
       changeNotifier.changed(
           ProjectChangeNotifier.RESOURCE_CYCLE, OP_CREATED, project, row.id(), callerId);
       return row;
@@ -224,10 +246,19 @@ public class CycleService {
     }
   }
 
-  /** 사이클 상태만 바꾸고(이름·목표·기간은 그대로) 수정 알림을 낸다 — 완료 처리와 예정 사이클 시작이 함께 쓴다. */
+  /**
+   * 사이클 상태만 바꾸고(이름·목표·기간·가용량은 그대로) 수정 알림을 낸다 — 완료 처리와 예정 사이클 시작이 함께 쓴다. 가용량을 읽은 행 값으로 넘겨야 완료 뒤에도
+   * 남는다(WP-2308).
+   */
   private void setStatus(ProjectRow project, Long callerId, CycleRow row, String status) {
     cycleRepository.update(
-        row.id(), row.name(), row.goal(), row.startDate(), row.endDate(), status);
+        row.id(),
+        row.name(),
+        row.goal(),
+        row.startDate(),
+        row.endDate(),
+        status,
+        row.capacityMinutes());
     changeNotifier.changed(
         ProjectChangeNotifier.RESOURCE_CYCLE, OP_UPDATED, project, row.id(), callerId);
   }
@@ -271,6 +302,7 @@ public class CycleService {
         r.endDate(),
         r.status(),
         r.createdAt(),
-        r.updatedAt());
+        r.updatedAt(),
+        r.capacityMinutes());
   }
 }

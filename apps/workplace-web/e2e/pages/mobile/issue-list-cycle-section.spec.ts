@@ -16,12 +16,12 @@ const json = (body: unknown) => ({ status: 200, contentType: 'application/json',
 // 이름이 길고 기간·목표가 있는 진행 중 사이클 — 헤더가 가장 빽빽한 경우(제목 말줄임 + 상태 배지 + 기간 + 진행률).
 const CYCLES: CycleResponse[] = [
   {
-    id: 1, projectId: 1, status: 'ACTIVE', goal: '결제 승인 실패율을 낮춘다', createdAt: '', updatedAt: '',
+    id: 1, projectId: 1, status: 'ACTIVE', goal: '결제 승인 실패율을 낮춘다', capacityMinutes: null, createdAt: '', updatedAt: '',
     name: '2026 4분기 결제 모듈 재구축 1차 스프린트 — 이름이 아주 긴 사이클',
     startDate: '2026-10-19', endDate: '2026-10-30',
   },
 ];
-const PROGRESS: CycleProgress[] = [{ cycleId: 1, total: 20, done: 9, byStatus: { DONE: 9, TODO: 11 } }];
+const PROGRESS: CycleProgress[] = [{ cycleId: 1, total: 20, done: 9, byStatus: { DONE: 9, TODO: 11 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }];
 
 /** 사이클 구간은 다음 페이지가 남아 「더 보기」가 보이고, 백로그 구간은 비어 빈 문구가 보인다. */
 async function mock(page: Page) {

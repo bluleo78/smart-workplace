@@ -922,6 +922,26 @@ describe('create_project_meta·update_project_meta (WP-356)', () => {
     });
   });
 
+  it('update_project_meta keeps cycle capacity (WP-2308): 이름·목표만 고쳐도 가용량을 함께 보낸다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getProjectCycles).mockResolvedValue([
+      { id: 3, name: 'S1', goal: null, startDate: '2026-12-01', endDate: '2026-12-14', status: 'PLANNED', capacityMinutes: 2400 },
+    ]);
+    await tool(c, 'update_project_meta').handler({ projectKey: 'WP', kind: 'cycle', name: 'S1', goal: '새 목표' });
+    const body = vi.mocked(c.updateProjectMeta).mock.calls[0][3] as Record<string, unknown>;
+    expect(body.capacityMinutes).toBe(2400);
+    expect(body.goal).toBe('새 목표');
+  });
+
+  it('가용량 칸이 없는 옛 서버 응답이면 본문에 capacityMinutes 키를 넣지 않는다 (WP-2308)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getProjectCycles).mockResolvedValue([
+      { id: 3, name: 'S1', goal: null, startDate: '2026-12-01', endDate: '2026-12-14', status: 'PLANNED' },
+    ]);
+    await tool(c, 'update_project_meta').handler({ projectKey: 'WP', kind: 'cycle', name: 'S1', goal: 'x' });
+    expect(vi.mocked(c.updateProjectMeta).mock.calls[0][3]).not.toHaveProperty('capacityMinutes');
+  });
+
   it('마일스톤 이름만 바꿔도 기한·설명이 유지되고, 라벨 색만 바꿔도 이름이 유지된다', async () => {
     const c = mockClient();
     vi.mocked(c.getProjectMilestones).mockResolvedValue([{ id: 4, name: 'v1', dueDate: '2026-12-01', description: '첫 출시' }]);

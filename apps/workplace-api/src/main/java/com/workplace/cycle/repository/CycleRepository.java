@@ -38,6 +38,7 @@ public class CycleRepository {
         r.get(CYCLE.START_DATE),
         r.get(CYCLE.END_DATE),
         r.get(CYCLE.STATUS),
+        r.get(CYCLE.CAPACITY_MINUTES),
         created != null ? created.toInstant() : null,
         updated != null ? updated.toInstant() : null);
   }
@@ -98,14 +99,18 @@ public class CycleRepository {
         .fetch(this::mapToRow);
   }
 
-  /** 신규 사이클 삽입. 이름 유니크(대소문자 무시) 위반은 DuplicateKeyException 으로 전파. */
+  /**
+   * 신규 사이클 삽입. 이름 유니크(대소문자 무시) 위반은 DuplicateKeyException 으로 전파. capacityMinutes 는 팀 가용량(분, null
+   * 허용).
+   */
   public CycleRow insert(
       Long projectId,
       String name,
       String goal,
       java.time.LocalDate startDate,
       java.time.LocalDate endDate,
-      String status) {
+      String status,
+      Integer capacityMinutes) {
     try {
       return dsl.insertInto(CYCLE)
           .set(CYCLE.PROJECT_ID, projectId)
@@ -114,6 +119,7 @@ public class CycleRepository {
           .set(CYCLE.START_DATE, startDate)
           .set(CYCLE.END_DATE, endDate)
           .set(CYCLE.STATUS, status)
+          .set(CYCLE.CAPACITY_MINUTES, capacityMinutes)
           .returning()
           .fetchOptional()
           .map(this::mapToRow)
@@ -123,14 +129,15 @@ public class CycleRepository {
     }
   }
 
-  /** 사이클 갱신. */
+  /** 사이클 갱신 — 모든 칸을 덮어쓴다(가용량 null 은 지움). 상태만 바꾸는 호출자는 읽은 행의 값을 그대로 넘긴다. */
   public void update(
       Long id,
       String name,
       String goal,
       java.time.LocalDate startDate,
       java.time.LocalDate endDate,
-      String status) {
+      String status,
+      Integer capacityMinutes) {
     try {
       dsl.update(CYCLE)
           .set(CYCLE.NAME, name)
@@ -138,6 +145,7 @@ public class CycleRepository {
           .set(CYCLE.START_DATE, startDate)
           .set(CYCLE.END_DATE, endDate)
           .set(CYCLE.STATUS, status)
+          .set(CYCLE.CAPACITY_MINUTES, capacityMinutes)
           .set(CYCLE.UPDATED_AT, OffsetDateTime.now())
           .where(CYCLE.ID.eq(id))
           .execute();

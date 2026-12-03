@@ -62,7 +62,7 @@ const MILESTONES: MilestoneResponse[] = [
 ]
 
 function createCycle(o: Partial<CycleResponse>): CycleResponse {
-  return { id: 1, projectId: 1, name: 'GW-1', goal: null, startDate: '2026-09-01', endDate: '2026-09-30', status: 'PLANNED', createdAt: '', updatedAt: '', ...o }
+  return { id: 1, projectId: 1, name: 'GW-1', goal: null, startDate: '2026-09-01', endDate: '2026-09-30', status: 'PLANNED', capacityMinutes: null, createdAt: '', updatedAt: '', ...o }
 }
 
 type Opts = {

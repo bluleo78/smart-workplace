@@ -25,13 +25,14 @@ const ACTIVE_CYCLE: CycleResponse = {
   projectId: 1,
   name: '스프린트 12',
   goal: null,
+  capacityMinutes: null,
   startDate: '2026-09-21',
   endDate: '2026-10-10',
   status: 'ACTIVE',
   createdAt: '',
   updatedAt: '',
 };
-const PROGRESS: CycleProgress[] = [{ cycleId: 1, total: 3, done: 0, byStatus: { TODO: 3 } }];
+const PROGRESS: CycleProgress[] = [{ cycleId: 1, total: 3, done: 0, byStatus: { TODO: 3 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }];
 
 /** 공통 목 — withCycle 이면 진행 중 사이클 하나를 줘 기본 그룹이 사이클 구간이 된다(없으면 평면 목록). */
 async function setup(

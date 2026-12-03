@@ -17,6 +17,8 @@ import com.workplace.project.dto.ProjectResponse;
 import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.jooq.DSLContext;
@@ -35,6 +37,7 @@ class IssueCycleRepositoryTest extends IntegrationTestBase {
   @Autowired IssueService issueService;
   @Autowired ProjectService projectService;
   @Autowired ProjectStatusRepository statusRepository;
+  @Autowired IssueWorklogRepository worklogRepository;
 
   private Long createUser(String prefix) {
     String suffix = UUID.randomUUID().toString().substring(0, 8);
@@ -158,5 +161,63 @@ class IssueCycleRepositoryTest extends IntegrationTestBase {
             .orElseThrow();
     assertThat(progress.total()).isEqualTo(2);
     assertThat(progress.done()).isEqualTo(1);
+  }
+
+  /**
+   * WP-2308: 사이클 시간 합 — 담은 양(예상 합)은 완료 이슈도 더하고 예상 없는 이슈는 빼며, 쓴 시간은 작업 기록 합, 남은 시간은 이슈마다 표시 남은 값(저장값
+   * 없으면 예상 − 쓴)을 더하되 완료·취소 이슈는 0, 표시 남은 값이 없는(예상 없음) 이슈는 더하지 않는다. 삭제된 이슈는 어디에도 세지 않는다. 이슈 없는 사이클은
+   * 0·0·0.
+   */
+  @Test
+  void progress_time_sums() {
+    Long owner = createUser("ts");
+    ProjectResponse p =
+        projectService.create(owner, new CreateProjectRequest(uniqueKey("PT"), "P", "x"));
+    var c1 =
+        cycleService.create(owner, p.key(), new CreateCycleRequest("S1", null, null, null, null));
+    var empty =
+        cycleService.create(owner, p.key(), new CreateCycleRequest("S2", null, null, null, null));
+
+    timedIssue(owner, p, c1.id(), "A", 1200, 60);
+    timedIssue(owner, p, c1.id(), "B", 840, 0);
+    long c = timedIssue(owner, p, c1.id(), "C", 600, 300);
+    timedIssue(owner, p, c1.id(), "D", null, 30);
+    long e = timedIssue(owner, p, c1.id(), "E", 999, 50);
+    dsl.update(ISSUE)
+        .set(ISSUE.STATUS, "DONE")
+        .set(ISSUE.STATUS_ID, TestFixtures.defaultStatusId(ISSUE.PROJECT_ID, "DONE"))
+        .where(ISSUE.ID.eq(c))
+        .execute();
+    dsl.update(ISSUE).set(ISSUE.DELETED_AT, OffsetDateTime.now()).where(ISSUE.ID.eq(e)).execute();
+
+    var byId =
+        issueCycleRepository.progressByProject(p.id()).stream()
+            .collect(java.util.stream.Collectors.toMap(x -> x.cycleId(), x -> x));
+    var s1 = byId.get(c1.id());
+    assertThat(s1.total()).isEqualTo(4);
+    assertThat(s1.estimateMinutes()).isEqualTo(1200 + 840 + 600);
+    assertThat(s1.spentMinutes()).isEqualTo(60 + 0 + 300 + 30);
+    assertThat(s1.remainingMinutes()).isEqualTo((1200 - 60) + 840);
+
+    var s2 = byId.get(empty.id());
+    assertThat(s2.estimateMinutes()).isZero();
+    assertThat(s2.spentMinutes()).isZero();
+    assertThat(s2.remainingMinutes()).isZero();
+  }
+
+  /** 예상(null 이면 없음)과 쓴 시간(0 이면 기록 없음)을 가진 이슈를 만들어 사이클에 붙이고 id 를 돌려준다. */
+  private long timedIssue(
+      Long owner, ProjectResponse p, Long cycleId, String title, Integer estimate, int spent) {
+    var it =
+        issueService.create(
+            owner,
+            p.key(),
+            new CreateIssueRequest(title, null, null, null, null, null, null, null));
+    dsl.update(ISSUE).set(ISSUE.ESTIMATE_MINUTES, estimate).where(ISSUE.ID.eq(it.id())).execute();
+    if (spent > 0) {
+      worklogRepository.insert(it.id(), owner, LocalDate.of(2026, 6, 2), spent, null);
+    }
+    issueCycleService.replace(owner, p.key(), it.number(), List.of(cycleId));
+    return it.id();
   }
 }

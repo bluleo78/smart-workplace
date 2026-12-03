@@ -20,6 +20,8 @@ export interface CycleResponse {
   startDate: string | null; // ISO date (yyyy-MM-dd)
   endDate: string | null;
   status: CycleStatus;
+  // 팀 가용량(분) — 없으면 null(WP-2308).
+  capacityMinutes: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -39,6 +41,10 @@ export interface CycleRequest {
   startDate: string;
   endDate: string;
   status?: CycleStatus;
+  // 팀 가용량(분) — 폼은 늘 싣는다(전체 덮어쓰기). null 이면 지운다(WP-2308).
+  capacityMinutes?: number | null;
+  // true 면 서버가 가용량을 지운다 — 수정에서 capacityMinutes 가 없으면 기존 값을 유지하므로(옛 클라이언트 보호) 빈 칸은 이 값으로 지운다.
+  clearCapacity?: boolean;
 }
 
 // 사이클 진행 집계.
@@ -47,6 +53,10 @@ export interface CycleProgress {
   total: number;
   done: number;
   byStatus: Record<string, number>;
+  // 담은 양·쓴 시간·남은 시간 합(분, 없으면 0) — 막대·집계 문구용(WP-2308).
+  estimateMinutes: number;
+  spentMinutes: number;
+  remainingMinutes: number;
 }
 
 // 이슈 사이클 이동 결과 (#881) — 이동 후 집합 + 실제 적용한 차분(되돌리기는 이 차분만 역적용한다).

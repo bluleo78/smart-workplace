@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { issueWorklogsApi } from '../../api/issueWorklogs';
 import type { CreateWorklogRequest, UpdateWorklogRequest } from '../../types/issueWorklog';
+import { cycleProgressKey } from './useCycles';
 import { invalidateParentDetail } from './useIssue';
 import { issueKeys } from './useIssues';
 
@@ -23,12 +24,14 @@ export function useIssueWorklogs(projectKey: string, number: number) {
  * (detail 쿼리와 worklogs 쿼리가 같은 접두를 공유한다.)
  * 이슈 목록(search) 응답에도 쓴·남은 시간이 실리므로 목록 캐시도 함께 무효화한다(WP-2306).
  * 부모 상세의 「하위 포함」 합계도 쓴 시간에 따라 바뀌므로 부모 상세도 무효화한다(WP-2307).
+ * 사이클 화면의 담은 양·쓴·남은 합(cycleProgress)도 쓴 시간에 따라 바뀌므로 함께 무효화한다(WP-2308).
  */
 function useInvalidateIssueTime(projectKey: string, number: number) {
   const qc = useQueryClient();
   return () => {
     qc.invalidateQueries({ queryKey: issueKeys.search(projectKey) });
     invalidateParentDetail(qc, projectKey, number);
+    qc.invalidateQueries({ queryKey: cycleProgressKey(projectKey) });
     return qc.invalidateQueries({ queryKey: issueKeys.detail(projectKey, number) });
   };
 }

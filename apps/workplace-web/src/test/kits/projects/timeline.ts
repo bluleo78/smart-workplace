@@ -47,7 +47,7 @@ export function stubCanvas() {
 
 /** 사이클 응답 한 건. */
 export function cycle(overrides: Partial<CycleResponse>): CycleResponse {
-  return { id: 7, projectId: 1, name: '사이클 7', goal: null, startDate: '2026-07-01', endDate: '2026-07-14', status: 'ACTIVE', createdAt: '', updatedAt: '', ...overrides }
+  return { id: 7, projectId: 1, name: '사이클 7', goal: null, startDate: '2026-07-01', endDate: '2026-07-14', status: 'ACTIVE', capacityMinutes: null, createdAt: '', updatedAt: '', ...overrides }
 }
 
 /** 마일스톤 응답 한 건. */

@@ -19,7 +19,7 @@ import { makeEpicType, systemTypes } from '../../../e2e/factories/issueType.fact
 const EPIC_TYPE_ID = String(makeEpicType().id)
 
 function cycle(overrides: Partial<CycleResponse>): CycleResponse {
-  return { id: 1, projectId: 1, name: '스프린트', goal: null, startDate: null, endDate: null, status: 'ACTIVE', createdAt: '', updatedAt: '', ...overrides }
+  return { id: 1, projectId: 1, name: '스프린트', goal: null, startDate: null, endDate: null, status: 'ACTIVE', capacityMinutes: null, createdAt: '', updatedAt: '', ...overrides }
 }
 // 진행 중 사이클 1개 + 지난(완료) 사이클 1개 — 목록 기본 그룹이 사이클(진행 중 → 백로그)이 된다.
 const CYCLES = [cycle({ id: 1, name: '스프린트 3', status: 'ACTIVE' }), cycle({ id: 2, name: '스프린트 2', status: 'COMPLETED' })]

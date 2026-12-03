@@ -161,6 +161,20 @@ public class CycleRecord extends UpdatableRecordImpl<CycleRecord> {
         return (Long) get(9);
     }
 
+    /**
+     * Setter for <code>public.cycle.capacity_minutes</code>.
+     */
+    public void setCapacityMinutes(Integer value) {
+        set(10, value);
+    }
+
+    /**
+     * Getter for <code>public.cycle.capacity_minutes</code>.
+     */
+    public Integer getCapacityMinutes() {
+        return (Integer) get(10);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -184,7 +198,7 @@ public class CycleRecord extends UpdatableRecordImpl<CycleRecord> {
     /**
      * Create a detached, initialised CycleRecord
      */
-    public CycleRecord(Long id, Long projectId, String name, String goal, LocalDate startDate, LocalDate endDate, String status, OffsetDateTime createdAt, OffsetDateTime updatedAt, Long tenantId) {
+    public CycleRecord(Long id, Long projectId, String name, String goal, LocalDate startDate, LocalDate endDate, String status, OffsetDateTime createdAt, OffsetDateTime updatedAt, Long tenantId, Integer capacityMinutes) {
         super(Cycle.CYCLE);
 
         setId(id);
@@ -197,6 +211,7 @@ public class CycleRecord extends UpdatableRecordImpl<CycleRecord> {
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
         setTenantId(tenantId);
+        setCapacityMinutes(capacityMinutes);
         resetTouchedOnNotNull();
     }
 }

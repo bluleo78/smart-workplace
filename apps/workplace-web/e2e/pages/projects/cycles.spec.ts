@@ -66,6 +66,9 @@ test.describe('사이클 관리', () => {
         total: 4,
         done: 1,
         byStatus: { DONE: 1, TODO: 3 },
+        estimateMinutes: 0,
+        spentMinutes: 0,
+        remainingMinutes: 0,
       };
 
       await setupCyclesPageStubs(page, [cycle], [progress]);
@@ -131,7 +134,7 @@ test.describe('사이클 관리', () => {
     // 이름 상한(60자)을 꽉 채운 띄어쓰기 없는 영문 — 한글과 달리 글자 사이에서 끊기지 않아 break-words(overflow-wrap) 가 있어야 접힌다
     const longName = 'W'.repeat(60);
     const cycle = createCycle({ id: 2, name: longName, status: 'PLANNED', goal: 'g'.repeat(400) });
-    await setupCyclesPageStubs(page, [cycle], [{ cycleId: 2, total: 1, done: 0, byStatus: { TODO: 1 } }]);
+    await setupCyclesPageStubs(page, [cycle], [{ cycleId: 2, total: 1, done: 0, byStatus: { TODO: 1 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }]);
     await page.goto(`/projects/${KEY}/cycles`);
 
     const row = page.getByTestId('cycle-row-2');

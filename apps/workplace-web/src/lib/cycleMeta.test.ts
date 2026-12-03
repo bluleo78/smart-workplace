@@ -5,18 +5,18 @@ import { describe, expect, it } from 'vitest'
 
 import { CYCLE_STATUS_LABEL, CYCLE_STATUSES } from '@/types/cycle'
 
-import { canPickCycle, cycleMetaText, isCycleDateMissing, isCycleDateRangeInvalid } from './cycleMeta'
+import { canPickCycle, capacityInputText, capacitySummary, cycleMetaText, emptyCycleProgress, isCycleDateMissing, isCycleDateRangeInvalid, parseCapacityInput } from './cycleMeta'
 
-const progress = { cycleId: 1, total: 20, done: 9, byStatus: { DONE: 9, TODO: 11 } }
+const progress = { cycleId: 1, total: 20, done: 9, byStatus: { DONE: 9, TODO: 11 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }
 
 describe('cycleMetaText', () => {
   it('기간 + 완료 비율(반올림)', () => {
-    expect(cycleMetaText({ startDate: '2026-09-29', endDate: '2026-10-10' }, progress)).toBe('9월 29일 ~ 10월 10일 · 45%')
+    expect(cycleMetaText({ startDate: '2026-09-29', endDate: '2026-10-10', capacityMinutes: null }, progress)).toBe('9월 29일 ~ 10월 10일 · 45%')
   })
   it('시작만·끝만은 열린 범위, 날짜 없으면 「—」, 이슈 0건이면 「이슈 없음」', () => {
-    expect(cycleMetaText({ startDate: '2026-10-13', endDate: null }, undefined)).toBe('10월 13일 ~ · 이슈 없음')
-    expect(cycleMetaText({ startDate: null, endDate: '2026-10-31' }, undefined)).toBe('~ 10월 31일 · 이슈 없음')
-    expect(cycleMetaText({ startDate: null, endDate: null }, { ...progress, total: 0, done: 0 })).toBe('— · 이슈 없음')
+    expect(cycleMetaText({ startDate: '2026-10-13', endDate: null, capacityMinutes: null }, undefined)).toBe('10월 13일 ~ · 이슈 없음')
+    expect(cycleMetaText({ startDate: null, endDate: '2026-10-31', capacityMinutes: null }, undefined)).toBe('~ 10월 31일 · 이슈 없음')
+    expect(cycleMetaText({ startDate: null, endDate: null, capacityMinutes: null }, emptyCycleProgress(1))).toBe('— · 이슈 없음')
   })
 })
 
@@ -58,5 +58,85 @@ describe('canPickCycle (WP-659)', () => {
   it('완료가 아닌 사이클은 늘 고를 수 있다', () => {
     expect(canPickCycle({ id: 3, status: 'ACTIVE' }, new Set())).toBe(true)
     expect(canPickCycle({ id: 4, status: 'PLANNED' }, new Set())).toBe(true)
+  })
+})
+
+describe('parseCapacityInput (WP-2308)', () => {
+  it('시간 문구를 분으로 읽는다', () => {
+    expect(parseCapacityInput('40')).toEqual({ ok: true, minutes: 2400 })
+    expect(parseCapacityInput('37.5')).toEqual({ ok: true, minutes: 2250 })
+    expect(parseCapacityInput('37h 30m')).toEqual({ ok: true, minutes: 2250 })
+  })
+  it('빈 칸은 null(가용량 지움)', () => {
+    expect(parseCapacityInput('')).toEqual({ ok: true, minutes: null })
+    expect(parseCapacityInput('  ')).toEqual({ ok: true, minutes: null })
+  })
+  it('0·글자·음수는 오류', () => {
+    for (const t of ['0', 'abc', '-3']) {
+      expect(parseCapacityInput(t)).toEqual({ ok: false, error: '팀 가용량은 40 이나 37h 30m 처럼 0보다 큰 시간으로 적어 주세요' })
+    }
+  })
+  it('상한(9999시간) 초과는 상한 오류, 상한 값은 통과', () => {
+    expect(parseCapacityInput('10000')).toEqual({ ok: false, error: '9999시간까지 적을 수 있어요' })
+    expect(parseCapacityInput('9999')).toEqual({ ok: true, minutes: 9999 * 60 })
+  })
+})
+
+describe('capacityInputText (WP-2308)', () => {
+  it('null 은 빈 칸, 정시는 숫자, 나머지는 h m', () => {
+    expect(capacityInputText(null)).toBe('')
+    expect(capacityInputText(2400)).toBe('40')
+    expect(capacityInputText(2250)).toBe('37h 30m')
+  })
+})
+
+describe('capacitySummary (WP-2308)', () => {
+  const P = (estimateMinutes: number, spentMinutes = 720, remainingMinutes = 1320) => ({ estimateMinutes, spentMinutes, remainingMinutes })
+
+  it('가용량 40시간·담은 양 34시간 → 85%, 넘침 없음, 쓴·남은 합', () => {
+    expect(capacitySummary(2400, P(2040))).toEqual({
+      label: '담은 양 34시간 / 팀 가용량 40시간 (85%)', percent: 85, overflowText: null, timeText: '쓴 12시간 · 남은 22시간',
+    })
+  })
+  it('담은 양이 넘치면 115% 와 「6시간 넘침」', () => {
+    const r = capacitySummary(2400, P(2760))
+    expect(r?.label).toBe('담은 양 46시간 / 팀 가용량 40시간 (115%)')
+    expect(r?.percent).toBe(115)
+    expect(r?.overflowText).toBe('6시간 넘침')
+  })
+  it('진행 집계가 아직 없으면(undefined) 가용량이 있어도 null — 0% 깜빡임 방지', () => {
+    expect(capacitySummary(2400, undefined)).toBeNull()
+  })
+  it('가용량도 담은 양도 없으면 null', () => {
+    expect(capacitySummary(null, P(0, 0, 0))).toBeNull()
+    expect(capacitySummary(null, undefined)).toBeNull()
+  })
+  it('가용량만 있고 담은 양 0 이면 0% — NaN 없음, 시간 합 없음', () => {
+    expect(capacitySummary(2400, P(0, 0, 0))).toEqual({
+      label: '담은 양 0분 / 팀 가용량 40시간 (0%)', percent: 0, overflowText: null, timeText: null,
+    })
+  })
+  it('가용량 없이 담은 양만 있으면 퍼센트 없이 담은 양만', () => {
+    const r = capacitySummary(null, P(2040))
+    expect(r?.label).toBe('담은 양 34시간')
+    expect(r?.percent).toBeNull()
+    expect(r?.overflowText).toBeNull()
+  })
+})
+
+describe('cycleMetaText 담은 양 (WP-2308)', () => {
+  it('진행 집계가 없으면 가용량이 있어도 꼬리를 붙이지 않는다', () => {
+    expect(cycleMetaText({ startDate: '2026-09-29', endDate: '2026-10-10', capacityMinutes: 2400 }, undefined)).toBe('9월 29일 ~ 10월 10일 · 이슈 없음')
+  })
+  const c = { startDate: '2026-09-29', endDate: '2026-10-10', capacityMinutes: 2400 }
+  it('가용량이 있으면 끝에 「담은 양 34/40시간」', () => {
+    expect(cycleMetaText(c, { ...progress, estimateMinutes: 2040 })).toBe('9월 29일 ~ 10월 10일 · 45% · 담은 양 34/40시간')
+  })
+  it('넘치면 「(6시간 넘침)」', () => {
+    expect(cycleMetaText(c, { ...progress, estimateMinutes: 2760 })).toBe('9월 29일 ~ 10월 10일 · 45% · 담은 양 46/40시간 (6시간 넘침)')
+  })
+  it('가용량 없고 담은 양만 있으면 「담은 양 34시간」, 둘 다 없으면 덧붙이지 않는다', () => {
+    expect(cycleMetaText({ ...c, capacityMinutes: null }, { ...progress, estimateMinutes: 2040 })).toBe('9월 29일 ~ 10월 10일 · 45% · 담은 양 34시간')
+    expect(cycleMetaText({ ...c, capacityMinutes: null }, progress)).toBe('9월 29일 ~ 10월 10일 · 45%')
   })
 })

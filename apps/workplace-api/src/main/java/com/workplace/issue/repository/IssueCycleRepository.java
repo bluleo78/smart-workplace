@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.ISSUE_CYCLE;
 
 import com.workplace.cycle.dto.CycleSummary;
 import com.workplace.issue.dto.CycleProgress;
+import com.workplace.issue.dto.IssueResponse;
 import com.workplace.issue.dto.IssueStatuses;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -23,6 +24,7 @@ import org.springframework.stereotype.Repository;
 public class IssueCycleRepository {
 
   private final DSLContext dsl;
+  private final IssueWorklogRepository worklogRepository;
 
   /** 이슈에 연결된 사이클 ID 집합. */
   public List<Long> findCycleIdsByIssue(Long issueId) {
@@ -79,31 +81,50 @@ public class IssueCycleRepository {
   }
 
   /**
-   * 프로젝트의 모든 사이클 진행 집계. issue_cycle ⨝ issue (비삭제) 를 (cycle_id, status) 로 그룹핑한다. 이슈가 N개 사이클에 걸치면 N개
-   * 모두에 카운트(Jira 멀티-스프린트). 이슈 0건 사이클도 0 으로 포함.
+   * 프로젝트의 모든 사이클 진행 집계. issue_cycle ⨝ issue (비삭제)를 한 번 읽어 사이클별 상태 카운트와 시간 합을 함께 만든다. 이슈가 N개 사이클에
+   * 걸치면 N개 모두에 카운트(Jira 멀티-스프린트). 이슈 0건 사이클도 0 으로 포함.
+   *
+   * <p>시간 합(WP-2308)은 읽은 이슈의 예상·저장 남은 값·상태에 쓴 시간(작업 기록 GROUP BY 한 번)을 붙여 자바에서 더한다 — 남은 시간이 이슈 응답과
+   * 같은 계산({@link IssueResponse#rollupRemaining})을 써야 해서 SQL 합으로 옮기지 않는다. 쿼리 수는 사이클·이슈 수와 무관하게 일정하다.
    */
   public List<CycleProgress> progressByProject(Long projectId) {
     // 1) 프로젝트의 모든 사이클 id (이슈 0건도 결과에 포함하기 위해 선조회)
     List<Long> cycleIds =
         dsl.select(CYCLE.ID).from(CYCLE).where(CYCLE.PROJECT_ID.eq(projectId)).fetch(CYCLE.ID);
 
-    // 2) (cycle_id, status) 별 카운트
-    Map<Long, Map<String, Integer>> byCycle = new LinkedHashMap<>();
-    for (Long id : cycleIds) byCycle.put(id, new LinkedHashMap<>());
-
-    var rows =
-        dsl.select(ISSUE_CYCLE.CYCLE_ID, ISSUE.STATUS, DSL.count())
+    // 2) 사이클에 붙은 비삭제 이슈 — 상태 카운트와 시간 합이 같은 행을 쓴다
+    var issueRows =
+        dsl.select(
+                ISSUE_CYCLE.CYCLE_ID,
+                ISSUE.ID,
+                ISSUE.ESTIMATE_MINUTES,
+                ISSUE.REMAINING_MINUTES,
+                ISSUE.STATUS)
             .from(ISSUE_CYCLE)
             .join(ISSUE)
             .on(ISSUE.ID.eq(ISSUE_CYCLE.ISSUE_ID))
             .where(ISSUE.PROJECT_ID.eq(projectId))
             .and(ISSUE.DELETED_AT.isNull())
-            .groupBy(ISSUE_CYCLE.CYCLE_ID, ISSUE.STATUS)
             .fetch();
-    for (var r : rows) {
+
+    // 3) 쓴 시간 — 사이클에 붙은 이슈의 작업 기록 합 (한 쿼리)
+    Map<Long, Integer> spentByIssue = worklogRepository.sumMinutesForCycleIssues(projectId);
+
+    Map<Long, Map<String, Integer>> byCycle = new LinkedHashMap<>();
+    for (Long id : cycleIds) byCycle.put(id, new LinkedHashMap<>());
+    Map<Long, TimeSums> timeByCycle = new LinkedHashMap<>();
+    for (var r : issueRows) {
+      Long cycleId = r.get(ISSUE_CYCLE.CYCLE_ID);
       byCycle
-          .computeIfAbsent(r.get(ISSUE_CYCLE.CYCLE_ID), k -> new LinkedHashMap<>())
-          .put(r.get(ISSUE.STATUS), r.get(DSL.count()));
+          .computeIfAbsent(cycleId, k -> new LinkedHashMap<>())
+          .merge(r.get(ISSUE.STATUS), 1, Integer::sum);
+      timeByCycle
+          .computeIfAbsent(cycleId, k -> new TimeSums())
+          .add(
+              r.get(ISSUE.ESTIMATE_MINUTES),
+              r.get(ISSUE.REMAINING_MINUTES),
+              spentByIssue.getOrDefault(r.get(ISSUE.ID), 0),
+              r.get(ISSUE.STATUS));
     }
 
     List<CycleProgress> result = new ArrayList<>();
@@ -111,9 +132,43 @@ public class IssueCycleRepository {
       Map<String, Integer> byStatus = byCycle.getOrDefault(id, Map.of());
       int total = byStatus.values().stream().mapToInt(Integer::intValue).sum();
       int done = IssueStatuses.CLOSED.stream().mapToInt(s -> byStatus.getOrDefault(s, 0)).sum();
-      result.add(new CycleProgress(id, total, done, byStatus));
+      TimeSums t = timeByCycle.getOrDefault(id, new TimeSums());
+      result.add(
+          new CycleProgress(
+              id,
+              total,
+              done,
+              byStatus,
+              clampInt(t.estimate),
+              clampInt(t.spent),
+              clampInt(t.remaining)));
     }
     return result;
+  }
+
+  /** long 합을 int 범위로 자른다(CycleProgress 가 int 라서). */
+  private static int clampInt(long v) {
+    return (int) Math.min(v, Integer.MAX_VALUE);
+  }
+
+  /** 한 사이클의 시간 합(분)을 이슈 하나씩 더해 가는 그릇(WP-2308). */
+  private static final class TimeSums {
+    // 이슈가 많아도 넘치지 않게 long 으로 더하고, CycleProgress 에 넣을 때 Integer.MAX_VALUE 로 자른다
+    private long estimate;
+    private long spent;
+    private long remaining;
+
+    /**
+     * 이슈 하나를 더한다. 담은 양은 완료·취소 이슈도 예상이 있으면 더하고, 남은 시간은 {@link IssueResponse#rollupRemaining} 값을
+     * 더한다(없으면 더하지 않는다).
+     */
+    void add(Integer estimateMinutes, Integer storedRemaining, int spentMinutes, String status) {
+      if (estimateMinutes != null) estimate += estimateMinutes;
+      spent += spentMinutes;
+      Integer shown =
+          IssueResponse.rollupRemaining(estimateMinutes, storedRemaining, spentMinutes, status);
+      if (shown != null) remaining += shown;
+    }
   }
 
   /**

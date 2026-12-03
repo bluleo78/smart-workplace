@@ -11,6 +11,7 @@ export function createCycle(overrides: Partial<CycleResponse> = {}): CycleRespon
     startDate: null,
     endDate: null,
     status: 'ACTIVE',
+    capacityMinutes: null,
     createdAt: now,
     updatedAt: now,
     ...overrides,

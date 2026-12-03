@@ -93,6 +93,7 @@ function setupTimelineStubs(page: Page) {
           projectId: 1,
           name: '사이클 7',
           goal: null,
+          capacityMinutes: null,
           startDate: '2026-07-01',
           endDate: '2026-07-14',
           status: 'ACTIVE',
@@ -471,7 +472,7 @@ test('겹치는 사이클 이름표는 줄을 나눠 겹치지 않고, 차트 �
   await setupTimelineStubs(page);
   const now = new Date().toISOString();
   const cyc = (id: number, name: string, startDate: string, endDate: string, status: CycleResponse['status']): CycleResponse => ({
-    id, projectId: 1, name, goal: null, startDate, endDate, status, createdAt: now, updatedAt: now,
+    id, projectId: 1, name, goal: null, startDate, endDate, status, capacityMinutes: null, createdAt: now, updatedAt: now,
   });
   await page.route(`**/api/v1/projects/${KEY}/cycles`, (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
@@ -528,7 +529,7 @@ test('같은 기간 사이클이 많으면 이름표는 2줄까지만 쌓이고 
   // 「+N」 주인(사이클 2)만 10/17 에 일찍 끝난다 — 주인 기간이 왼쪽 밖으로 지나가도 접힌 사이클(~10/28)이 보이면 이름표가 남는지 본다.
   const cycles: CycleResponse[] = [1, 2, 3, 4, 5, 6].map((id) => ({
     id, projectId: 1, name: `동시 사이클 ${id}`, goal: null, startDate: '2026-10-15', endDate: id === 2 ? '2026-10-17' : '2026-10-28',
-    status: 'ACTIVE', createdAt: now, updatedAt: now,
+    status: 'ACTIVE', capacityMinutes: null, createdAt: now, updatedAt: now,
   }));
   await page.route(`**/api/v1/projects/${KEY}/cycles`, (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
@@ -590,7 +591,7 @@ test('사이클 띠는 간트 위 사이클 칸에 그려져 첫 행 에픽 막�
   await setupTimelineStubs(page);
   const now = new Date().toISOString();
   const cyc = (id: number, name: string, startDate: string, endDate: string): CycleResponse => ({
-    id, projectId: 1, name, goal: null, startDate, endDate, status: 'ACTIVE', createdAt: now, updatedAt: now,
+    id, projectId: 1, name, goal: null, startDate, endDate, status: 'ACTIVE', capacityMinutes: null, createdAt: now, updatedAt: now,
   });
   // 월~일 주간 사이클 5개(한 줄에 이어진다) + 그 기간과 겹치는 긴 사이클 1개(둘째 줄).
   const weekly = [
