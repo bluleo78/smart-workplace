@@ -1936,6 +1936,15 @@ public class GlobalExceptionHandler {
         .body(buildError(HttpStatus.CONFLICT, ex.getMessage(), null, request));
   }
 
+  /** 순서 저장 중 템플릿 목록이 바뀜 — 409(WP-2310 리뷰 후속). */
+  @ExceptionHandler(com.workplace.issue.exception.IssueTemplateListChangedException.class)
+  public ResponseEntity<ErrorResponse> handleIssueTemplateListChanged(
+      com.workplace.issue.exception.IssueTemplateListChangedException ex,
+      HttpServletRequest request) {
+    return ResponseEntity.status(HttpStatus.CONFLICT)
+        .body(buildError(HttpStatus.CONFLICT, ex.getMessage(), null, request));
+  }
+
   /** 같은 유형 안 템플릿 이름 중복 — 409(WP-2310). */
   @ExceptionHandler(com.workplace.issue.exception.IssueTemplateNameDuplicatedException.class)
   public ResponseEntity<ErrorResponse> handleIssueTemplateNameDuplicated(

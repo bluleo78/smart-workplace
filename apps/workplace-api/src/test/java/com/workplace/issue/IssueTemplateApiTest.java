@@ -168,6 +168,14 @@ class IssueTemplateApiTest extends IssueComponentTestSupport {
             put(base() + "/order")
                 .content(om.writeValueAsString(Map.of("typeId", bug, "ids", List.of(idB)))),
             ownerId)
+        .andExpect(status().isConflict());
+    // 이 유형 것이 아닌(없는) id 가 섞이면 404.
+    call(
+            put(base() + "/order")
+                .content(
+                    om.writeValueAsString(
+                        Map.of("typeId", bug, "ids", List.of(idB, idA, 99999999L)))),
+            ownerId)
         .andExpect(status().isNotFound());
     JsonNode out =
         json(

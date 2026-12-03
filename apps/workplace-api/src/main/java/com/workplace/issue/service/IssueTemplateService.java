@@ -9,6 +9,7 @@ import com.workplace.issue.dto.IssueTemplateRow;
 import com.workplace.issue.dto.IssueTypeRow;
 import com.workplace.issue.dto.ReorderIssueTemplatesRequest;
 import com.workplace.issue.dto.SaveIssueTemplateRequest;
+import com.workplace.issue.exception.IssueTemplateListChangedException;
 import com.workplace.issue.exception.IssueTemplateNameDuplicatedException;
 import com.workplace.issue.exception.IssueTemplateNotFoundException;
 import com.workplace.issue.exception.TypeNotFoundException;
@@ -128,7 +129,7 @@ public class IssueTemplateService {
     changed(OP_DELETED, project, id, callerId);
   }
 
-  /** 한 유형 안의 순서 저장 — ids 는 그 유형 템플릿 전부여야 한다(빠지거나 남의 것이면 404). */
+  /** 한 유형 안의 순서 저장 — ids 는 그 유형 템플릿 전부여야 한다(남의 것이면 404, 목록이 달라졌으면 409). */
   public List<IssueTemplateResponse> reorder(
       Long callerId, String projectKey, ReorderIssueTemplatesRequest req) {
     var project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
@@ -138,9 +139,11 @@ public class IssueTemplateService {
     var current = repo.findByProject(project.id(), req.typeId());
     var currentIds = current.stream().map(IssueTemplateRow::id).collect(Collectors.toSet());
     var wanted = new LinkedHashSet<>(req.ids());
-    if (!wanted.equals(currentIds) || wanted.size() != req.ids().size()) {
+    // 이 유형 것이 아닌·없는 id 이거나 중복이면 404, id 는 모두 맞는데 목록만 달라졌으면(그사이 추가) 409.
+    if (!currentIds.containsAll(wanted) || wanted.size() != req.ids().size()) {
       throw new IssueTemplateNotFoundException();
     }
+    if (!wanted.equals(currentIds)) throw new IssueTemplateListChangedException();
     repo.savePositions(List.copyOf(wanted));
     // 순서 변경은 템플릿 하나가 아니라 한 유형의 목록 전체가 바뀌므로 이벤트 id 로 유형 id 를 싣는다(웹은 프로젝트 키로만 갱신한다).
     changed(OP_UPDATED, project, req.typeId(), callerId);
@@ -155,12 +158,14 @@ public class IssueTemplateService {
         .orElseThrow(() -> new TypeNotFoundException(typeId));
   }
 
+  /** 이 프로젝트 소속 템플릿만 돌려주고, 없거나 다른 프로젝트 것이면 404 — 다른 프로젝트 id 의 존재를 드러내지 않으려고 같은 응답. */
   private IssueTemplateRow owned(Long projectId, Long id) {
     return repo.findById(id)
         .filter(t -> t.projectId().equals(projectId))
         .orElseThrow(IssueTemplateNotFoundException::new);
   }
 
+  /** 본문이 비어 있으면(null) 빈 문자열로 — 열은 NOT NULL 이라 저장 전에 맞춘다. */
   private static String bodyOf(SaveIssueTemplateRequest req) {
     return req.body() == null ? "" : req.body();
   }
@@ -184,11 +189,13 @@ public class IssueTemplateService {
     return distinct;
   }
 
+  /** 템플릿이 바뀌었음을 프로젝트 화면에 알린다(실시간 갱신용 변경 이벤트). */
   private void changed(String op, ProjectRow project, long id, Long callerId) {
     changeNotifier.changed(
         ProjectChangeNotifier.RESOURCE_ISSUE_TEMPLATE, op, project, id, callerId);
   }
 
+  /** 행 목록을 응답으로 바꾼다 — 기본 라벨을 한 번에 모아 읽어 행마다 조회하지 않는다. */
   private List<IssueTemplateResponse> toResponses(List<IssueTemplateRow> rows) {
     Map<Long, List<LabelSummary>> labels =
         repo.labelsOf(rows.stream().map(IssueTemplateRow::id).toList());

@@ -32,6 +32,7 @@ public class IssueTemplateRepository {
 
   private final DSLContext dsl;
 
+  /** jOOQ 레코드를 템플릿 행 DTO 로 옮긴다(라벨은 따로 모아 읽는다). */
   private IssueTemplateRow map(Record r) {
     return new IssueTemplateRow(
         r.get(ISSUE_TEMPLATE.ID),

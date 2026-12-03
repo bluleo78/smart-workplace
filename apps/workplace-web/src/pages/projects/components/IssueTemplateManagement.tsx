@@ -69,8 +69,13 @@ export function IssueTemplateManagement({
       title="이슈 템플릿"
       description="새 이슈를 만들 때 유형에 맞춰 본문·라벨·우선순위를 미리 채워요. 한 유형에 여러 개 둘 수 있어요."
     >
-      {templates.isLoading ? (
+      {templates.isLoading || types.isLoading ? (
         <p className="text-muted-foreground">로딩 중…</p>
+      ) : templates.isError || types.isError ? (
+        // 유형·템플릿 조회가 실패했을 때 「템플릿 없음」으로 잘못 보이지 않게 따로 알린다.
+        <p className="text-sm text-destructive" data-testid="issue-template-error">
+          템플릿을 불러오지 못했어요. 새로고침해 주세요.
+        </p>
       ) : groups.length === 0 ? (
         <p className="text-sm text-muted-foreground" data-testid="issue-template-empty">
           아직 템플릿이 없어요.

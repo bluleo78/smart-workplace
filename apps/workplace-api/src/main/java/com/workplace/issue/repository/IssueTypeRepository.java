@@ -50,7 +50,8 @@ public class IssueTypeRepository {
   }
 
   /**
-   * 유형 행을 잠근다(FOR UPDATE) — 같은 유형에 딸린 템플릿의 동시 추가·기본 변경을 줄 세울 때 쓴다(WP-2310).
+   * 유형 행을 잠근다(FOR NO KEY UPDATE) — 같은 유형에 딸린 템플릿의 동시 추가·기본 변경을 줄 세울 때 쓴다(WP-2310). FOR UPDATE 는 이슈
+   * 생성·유형 변경의 FK 검사(FOR KEY SHARE)까지 막으므로, 템플릿 쓰기끼리만 겹치게 키를 안 건드리는 잠금을 쓴다.
    *
    * @return 잠근 행이 있으면 true — 기다리는 사이 유형이 지워졌으면 false(호출 쪽이 404 로 바꾼다)
    */
@@ -58,7 +59,7 @@ public class IssueTypeRepository {
     return dsl.select(ISSUE_TYPE_DEF.ID)
         .from(ISSUE_TYPE_DEF)
         .where(ISSUE_TYPE_DEF.ID.eq(id))
-        .forUpdate()
+        .forNoKeyUpdate()
         .fetchOptional()
         .isPresent();
   }
