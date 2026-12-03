@@ -248,8 +248,11 @@ export function useIssueCreateForm({
       setBlockedFlag(template !== null && nextBody !== current);
     }
     // 손대지 않은 칸은 템플릿 값으로, 템플릿에 값이 없거나 「템플릿 없음」이면 기본값(MID·라벨 없음)으로 되돌린다 — 앞 템플릿 값이 남지 않게.
-    if (force || plan.applyPriority) {
-      setValue('priority', template?.defaultPriority ?? 'MID');
+    // 「바꾸기」(force) 에서 우선순위 없는 템플릿이면 사람이 고른 우선순위를 그대로 둔다(확인 창 문구와 같게).
+    if (template?.defaultPriority != null && (force || plan.applyPriority)) {
+      setValue('priority', template.defaultPriority);
+    } else if (!force && plan.applyPriority) {
+      setValue('priority', 'MID');
     }
     if (force || plan.applyLabels) {
       // 라벨 목록이 아직 안 왔을 수 있어(템플릿 목록이 먼저 도착) 여기서는 거르지 않고 템플릿 라벨 id 를 그대로 둔다.

@@ -156,6 +156,23 @@ describe('데스크톱 만들기 창 이슈 템플릿', () => {
     expect(within(screen.getByTestId('create-labels')).queryByText('버그')).not.toBeInTheDocument()
   })
 
+  it('「바꾸기」 확인 때 우선순위 없는 템플릿이면 사람이 고른 우선순위는 그대로다', async () => {
+    const { user, body } = await openDesktop()
+    await chooseType(user, '버그')
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    await pick(user, document.getElementById('issue-priority')!, '낮음')
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('!')
+    })
+    await chooseTemplate(user, '성능 결함')
+    await user.click(await screen.findByTestId('create-template-replace'))
+    await user.click(await screen.findByTestId('create-template-replace-confirm'))
+    await waitFor(() => expect(bodyText(body)).toBe('성능 결함 본문'))
+    expect(document.getElementById('issue-priority')).toHaveTextContent('낮음')
+  })
+
   it('만들면 POST 의 body·priority·labelIds 가 화면 값과 같다', async () => {
     const { user, api, body, title } = await openDesktop()
     fireEvent.change(title, { target: { value: '결함' } })
