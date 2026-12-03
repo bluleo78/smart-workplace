@@ -8,6 +8,7 @@ import com.workplace.jooq.Indexes;
 import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
 import com.workplace.jooq.tables.Issue.IssuePath;
+import com.workplace.jooq.tables.IssueTemplate.IssueTemplatePath;
 import com.workplace.jooq.tables.Project.ProjectPath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.records.IssueTypeDefRecord;
@@ -227,6 +228,19 @@ public class IssueTypeDef extends TableImpl<IssueTypeDefRecord> {
             _project = new ProjectPath(this, Keys.ISSUE_TYPE_DEF__ISSUE_TYPE_DEF_PROJECT_ID_FKEY, null);
 
         return _project;
+    }
+
+    private transient IssueTemplatePath _issueTemplate;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.issue_template</code> table
+     */
+    public IssueTemplatePath issueTemplate() {
+        if (_issueTemplate == null)
+            _issueTemplate = new IssueTemplatePath(this, null, Keys.ISSUE_TEMPLATE__ISSUE_TEMPLATE_TYPE_ID_FKEY.getInverseKey());
+
+        return _issueTemplate;
     }
 
     private transient IssuePath _issue;

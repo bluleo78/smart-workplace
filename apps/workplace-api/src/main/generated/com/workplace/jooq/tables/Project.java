@@ -11,6 +11,7 @@ import com.workplace.jooq.tables.Cycle.CyclePath;
 import com.workplace.jooq.tables.Issue.IssuePath;
 import com.workplace.jooq.tables.IssueBodyImage.IssueBodyImagePath;
 import com.workplace.jooq.tables.IssueFieldDef.IssueFieldDefPath;
+import com.workplace.jooq.tables.IssueTemplate.IssueTemplatePath;
 import com.workplace.jooq.tables.IssueTypeDef.IssueTypeDefPath;
 import com.workplace.jooq.tables.Label.LabelPath;
 import com.workplace.jooq.tables.Milestone.MilestonePath;
@@ -324,6 +325,19 @@ public class Project extends TableImpl<ProjectRecord> {
             _issue = new IssuePath(this, null, Keys.ISSUE__ISSUE_PROJECT_ID_FKEY.getInverseKey());
 
         return _issue;
+    }
+
+    private transient IssueTemplatePath _issueTemplate;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.issue_template</code> table
+     */
+    public IssueTemplatePath issueTemplate() {
+        if (_issueTemplate == null)
+            _issueTemplate = new IssueTemplatePath(this, null, Keys.ISSUE_TEMPLATE__ISSUE_TEMPLATE_PROJECT_ID_FKEY.getInverseKey());
+
+        return _issueTemplate;
     }
 
     private transient IssueTypeDefPath _issueTypeDef;

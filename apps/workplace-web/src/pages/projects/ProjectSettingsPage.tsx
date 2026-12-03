@@ -35,6 +35,7 @@ import { type UpdateProjectFormData,updateProjectSchema } from '../../lib/valida
 import { CommentPermissionSettings } from './components/CommentPermissionSettings';
 import { ComponentManagement } from './components/ComponentManagement';
 import { CustomFieldManagement } from './components/CustomFieldManagement';
+import { IssueTemplateManagement } from './components/IssueTemplateManagement';
 import { IssueTypeManagement } from './components/IssueTypeManagement';
 import { LabelManagement } from './components/LabelManagement';
 import { MemberManagement } from './components/MemberManagement';
@@ -235,6 +236,8 @@ export default function ProjectSettingsPage() {
           {!isPersonal && project.data && <ComponentManagement projectKey={key} canManage={canManage} />}
 
           <IssueTypeManagement projectKey={key} isOwner={isOwner} />
+          {/* 이슈 템플릿(WP-2310) — 유형에 딸린 것이라 「이슈 유형」 바로 아래 */}
+          <IssueTemplateManagement projectKey={key} isOwner={isOwner} />
 
           <CustomFieldManagement projectKey={key} isOwner={isOwner} />
 

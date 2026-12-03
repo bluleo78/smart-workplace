@@ -47,6 +47,9 @@ public class ProjectChangeNotifier {
   /** 프로젝트 버전(WP-888) — 추가·편집·보관·출시·삭제 시 버전 목록·상세와 이슈 칩을 다시 받게 한다. */
   public static final String RESOURCE_VERSION = "version";
 
+  /** 이슈 템플릿(WP-2310) — 추가·고치기·삭제·순서 변경 시 설정 절과 새 이슈 창의 템플릿 목록을 다시 받게 한다. */
+  public static final String RESOURCE_ISSUE_TEMPLATE = "issue-template";
+
   private final ApplicationEventPublisher publisher;
 
   /**

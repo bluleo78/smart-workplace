@@ -9,6 +9,8 @@ import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
 import com.workplace.jooq.tables.Issue.IssuePath;
 import com.workplace.jooq.tables.IssueLabel.IssueLabelPath;
+import com.workplace.jooq.tables.IssueTemplate.IssueTemplatePath;
+import com.workplace.jooq.tables.IssueTemplateLabel.IssueTemplateLabelPath;
 import com.workplace.jooq.tables.Project.ProjectPath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.User.UserPath;
@@ -241,12 +243,33 @@ public class Label extends TableImpl<LabelRecord> {
         return _issueLabel;
     }
 
+    private transient IssueTemplateLabelPath _issueTemplateLabel;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.issue_template_label</code> table
+     */
+    public IssueTemplateLabelPath issueTemplateLabel() {
+        if (_issueTemplateLabel == null)
+            _issueTemplateLabel = new IssueTemplateLabelPath(this, null, Keys.ISSUE_TEMPLATE_LABEL__ISSUE_TEMPLATE_LABEL_LABEL_ID_FKEY.getInverseKey());
+
+        return _issueTemplateLabel;
+    }
+
     /**
      * Get the implicit many-to-many join path to the <code>public.issue</code>
      * table
      */
     public IssuePath issue() {
         return issueLabel().issue();
+    }
+
+    /**
+     * Get the implicit many-to-many join path to the
+     * <code>public.issue_template</code> table
+     */
+    public IssueTemplatePath issueTemplate() {
+        return issueTemplateLabel().issueTemplate();
     }
 
     @Override

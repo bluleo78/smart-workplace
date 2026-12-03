@@ -1,0 +1,153 @@
+// 프로젝트 이슈 템플릿 관리(WP-2310) — 프로젝트 설정 페이지의 「이슈 유형」 바로 아래 절.
+// 유형별 템플릿 목록·추가·고치기·지우기·순서. 추가·고치기·지우기·순서는 OWNER 에게만 보인다(서버도 403).
+
+import { ArrowDown, ArrowUp } from 'lucide-react';
+import { useState } from 'react';
+
+import { SettingsSection } from '@/components/layout/SettingsSection';
+import { Button } from '@/components/ui/button';
+
+import { IssueTypeBadge } from '../../../components/issueTypes/IssueTypeBadge';
+import { LabelChip } from '../../../components/labels/LabelChip';
+import { DeleteConfirmDialog } from '../../../components/ui/delete-confirm-dialog';
+import {
+  useCreateIssueTemplate,
+  useDeleteIssueTemplate,
+  useIssueTemplates,
+  useReorderIssueTemplates,
+  useUpdateIssueTemplate,
+} from '../../../hooks/queries/useIssueTemplates';
+import { useIssueTypes } from '../../../hooks/queries/useIssueTypes';
+import { useLabels } from '../../../hooks/queries/useLabels';
+import { ISSUE_PRIORITY_LABEL } from '../../../lib/issueGrouping';
+import type { IssueTemplateResponse } from '../../../types/issueTemplate';
+import { type IssueTemplateDialogTarget,IssueTemplateEditDialog } from './IssueTemplateEditDialog';
+
+export function IssueTemplateManagement({
+  projectKey,
+  isOwner,
+}: {
+  projectKey: string;
+  isOwner: boolean;
+}) {
+  const types = useIssueTypes(projectKey);
+  const templates = useIssueTemplates(projectKey);
+  const labels = useLabels(projectKey);
+  const create = useCreateIssueTemplate(projectKey);
+  const update = useUpdateIssueTemplate(projectKey);
+  const del = useDeleteIssueTemplate(projectKey);
+  const reorder = useReorderIssueTemplates(projectKey);
+  const [target, setTarget] = useState<IssueTemplateDialogTarget | null>(null);
+
+  const typeList = types.data ?? [];
+  const all = templates.data ?? [];
+  // 서버가 유형·순서대로 주지만 화면은 유형 목록 순서(설정의 「이슈 유형」과 같은 순서)로 묶는다.
+  const groups = typeList
+    .map((t) => ({ type: t, items: all.filter((x) => x.typeId === t.id) }))
+    .filter((g) => g.items.length > 0);
+
+  // 위·아래로 한 칸 — 그 유형 템플릿 전부의 새 순서를 보낸다.
+  function move(typeId: number, items: IssueTemplateResponse[], index: number, delta: -1 | 1) {
+    const ids = items.map((x) => x.id);
+    const j = index + delta;
+    [ids[index], ids[j]] = [ids[j], ids[index]];
+    reorder.mutate({ typeId, ids });
+  }
+
+  function summary(t: IssueTemplateResponse) {
+    return (
+      <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+        {t.defaultPriority && <span>우선순위 {ISSUE_PRIORITY_LABEL[t.defaultPriority]}</span>}
+        {t.labels.map((l) => <LabelChip key={l.id} label={l} size="sm" />)}
+      </span>
+    );
+  }
+
+  return (
+    <SettingsSection
+      data-help="project-settings.issue-types"
+      title="이슈 템플릿"
+      description="새 이슈를 만들 때 유형에 맞춰 본문·라벨·우선순위를 미리 채워요. 한 유형에 여러 개 둘 수 있어요."
+    >
+      {templates.isLoading ? (
+        <p className="text-muted-foreground">로딩 중…</p>
+      ) : groups.length === 0 ? (
+        <p className="text-sm text-muted-foreground" data-testid="issue-template-empty">
+          아직 템플릿이 없어요.
+        </p>
+      ) : (
+        <div className="space-y-4">
+          {groups.map(({ type, items }) => (
+            <div key={type.id} data-testid={`issue-template-group-${type.id}`}>
+              <IssueTypeBadge type={type} />
+              <ul className="space-y-1">
+                {items.map((t, i) => (
+                  <li key={t.id} className="flex items-center gap-2 row-divider py-2" data-testid={`issue-template-row-${t.id}`}>
+                    <div className="min-w-0 flex flex-col gap-0.5">
+                      <span className="flex items-center gap-2">
+                        <span className="font-medium break-words">{t.name}</span>
+                        {t.isDefault && <span className="rounded bg-muted px-1.5 text-xs">기본</span>}
+                      </span>
+                      {summary(t)}
+                    </div>
+                    {isOwner && (
+                      <div className="ml-auto flex shrink-0 gap-1">
+                        <Button
+                          variant="ghost" size="icon-sm" aria-label={`${t.name} 위로`}
+                          disabled={i === 0 || reorder.isPending}
+                          onClick={() => move(type.id, items, i, -1)}
+                        >
+                          <ArrowUp />
+                        </Button>
+                        <Button
+                          variant="ghost" size="icon-sm" aria-label={`${t.name} 아래로`}
+                          disabled={i === items.length - 1 || reorder.isPending}
+                          onClick={() => move(type.id, items, i, 1)}
+                        >
+                          <ArrowDown />
+                        </Button>
+                        <Button variant="ghost" size="sm" aria-label={`${t.name} 고치기`} onClick={() => setTarget({ mode: 'edit', template: t })}>
+                          고치기
+                        </Button>
+                        <DeleteConfirmDialog
+                          entityName="이슈 템플릿"
+                          data-help="project-settings.issue-types"
+                          itemName={t.name}
+                          onConfirm={() => del.mutate(t.id)}
+                          trigger={<Button variant="ghost" size="sm" aria-label={`${t.name} 삭제`}>삭제</Button>}
+                        />
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {isOwner && typeList.length > 0 && (
+        <div>
+          <Button
+            variant="outline"
+            onClick={() => setTarget({ mode: 'create', typeId: typeList.find((t) => t.name === 'BUG')?.id ?? typeList[0].id })}
+          >
+            템플릿 추가
+          </Button>
+        </div>
+      )}
+
+      <IssueTemplateEditDialog
+        target={target}
+        types={typeList}
+        labels={labels.data ?? []}
+        onSave={(body) =>
+          target?.mode === 'edit'
+            ? update.mutateAsync({ id: target.template.id, body })
+            : create.mutateAsync(body)
+        }
+        onClose={() => setTarget(null)}
+      />
+    </SettingsSection>
+  );
+}

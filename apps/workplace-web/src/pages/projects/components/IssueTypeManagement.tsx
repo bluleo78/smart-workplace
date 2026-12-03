@@ -152,6 +152,8 @@ export function IssueTypeManagement({
                     entityName="이슈 유형"
                     data-help="project-settings.issue-types"
                     itemName={t.name}
+                    // 유형을 지우면 그 유형의 템플릿도 함께 지워진다(WP-2310) — 몇 개인지 알린다.
+                    impact={t.templateCount > 0 ? `이 유형의 이슈 템플릿 ${t.templateCount}개도 함께 삭제됩니다.` : undefined}
                     onConfirm={() => del.mutate(t.id)}
                     trigger={
                       <Button variant="ghost" size="sm" aria-label={`${t.name} 삭제`}>

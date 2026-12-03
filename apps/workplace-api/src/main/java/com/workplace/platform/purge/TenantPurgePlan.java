@@ -65,6 +65,9 @@ public final class TenantPurgePlan {
           // 버전 연결(WP-888)은 issue·project_version 을 참조 — 이슈보다 먼저 지우고 버전은 프로젝트 앞에서 지운다.
           ISSUE_VERSION,
           ISSUE_LABEL,
+          // 이슈 템플릿(WP-2310) — 연결 표가 템플릿·라벨을 참조하므로 라벨(LABEL)·유형(ISSUE_TYPE_DEF)보다 먼저 지운다.
+          ISSUE_TEMPLATE_LABEL,
+          ISSUE_TEMPLATE,
           ISSUE_ASSIGNEE,
           ISSUE_WATCHER,
           ISSUE_CYCLE,

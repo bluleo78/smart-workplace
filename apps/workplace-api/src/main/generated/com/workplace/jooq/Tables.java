@@ -105,6 +105,8 @@ import com.workplace.jooq.tables.IssueLabel;
 import com.workplace.jooq.tables.IssueRecurrence;
 import com.workplace.jooq.tables.IssueRelation;
 import com.workplace.jooq.tables.IssueRelationType;
+import com.workplace.jooq.tables.IssueTemplate;
+import com.workplace.jooq.tables.IssueTemplateLabel;
 import com.workplace.jooq.tables.IssueTypeDef;
 import com.workplace.jooq.tables.IssueVersion;
 import com.workplace.jooq.tables.IssueWatcher;
@@ -725,6 +727,16 @@ public class Tables {
      * The table <code>public.issue_relation_type</code>.
      */
     public static final IssueRelationType ISSUE_RELATION_TYPE = IssueRelationType.ISSUE_RELATION_TYPE;
+
+    /**
+     * 이슈 템플릿 — 유형별 본문(마크다운)·기본 우선순위. 기본 라벨은 issue_template_label
+     */
+    public static final IssueTemplate ISSUE_TEMPLATE = IssueTemplate.ISSUE_TEMPLATE;
+
+    /**
+     * 이슈 템플릿의 기본 라벨 연결
+     */
+    public static final IssueTemplateLabel ISSUE_TEMPLATE_LABEL = IssueTemplateLabel.ISSUE_TEMPLATE_LABEL;
 
     /**
      * The table <code>public.issue_type_def</code>.

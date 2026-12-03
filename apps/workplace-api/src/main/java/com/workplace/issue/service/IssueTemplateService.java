@@ -1,0 +1,210 @@
+package com.workplace.issue.service;
+
+import static com.workplace.global.realtime.ResourceChangedEvent.OP_CREATED;
+import static com.workplace.global.realtime.ResourceChangedEvent.OP_DELETED;
+import static com.workplace.global.realtime.ResourceChangedEvent.OP_UPDATED;
+
+import com.workplace.issue.dto.IssueTemplateResponse;
+import com.workplace.issue.dto.IssueTemplateRow;
+import com.workplace.issue.dto.IssueTypeRow;
+import com.workplace.issue.dto.ReorderIssueTemplatesRequest;
+import com.workplace.issue.dto.SaveIssueTemplateRequest;
+import com.workplace.issue.exception.IssueTemplateNameDuplicatedException;
+import com.workplace.issue.exception.IssueTemplateNotFoundException;
+import com.workplace.issue.exception.TypeNotFoundException;
+import com.workplace.issue.repository.IssueTemplateRepository;
+import com.workplace.issue.repository.IssueTypeRepository;
+import com.workplace.label.dto.LabelRow;
+import com.workplace.label.dto.LabelSummary;
+import com.workplace.label.exception.InvalidLabelForProjectException;
+import com.workplace.label.repository.LabelRepository;
+import com.workplace.project.dto.ProjectRow;
+import com.workplace.project.outbound.ProjectChangeNotifier;
+import com.workplace.project.service.ProjectAccessGuard;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 이슈 템플릿(WP-2310) 서비스 — 유형별 본문 템플릿·기본 라벨·기본 우선순위. 읽기는 프로젝트를 읽을 수 있는 사람, 쓰기(추가·고치기·삭제·순서)는 OWNER 다
+ * (유형 관리와 같은 권한). 유형을 지우면 DB FK CASCADE 로 템플릿도 함께 사라진다.
+ */
+@Service
+@Transactional
+@RequiredArgsConstructor
+public class IssueTemplateService {
+
+  private final IssueTemplateRepository repo;
+  private final IssueTypeRepository typeRepo;
+  private final LabelRepository labelRepo;
+  private final ProjectAccessGuard accessGuard;
+  private final ProjectChangeNotifier changeNotifier;
+
+  /** 프로젝트의 템플릿 목록 — typeId 를 주면 그 유형만. 유형 순서·유형 안 순서대로. */
+  @Transactional(readOnly = true)
+  public List<IssueTemplateResponse> list(Long callerId, String projectKey, Long typeId) {
+    var project = accessGuard.assertReadable(projectKey, callerId);
+    return toResponses(repo.findByProject(project.id(), typeId));
+  }
+
+  /** 템플릿 추가 — 유형은 이 프로젝트 소속이어야 한다. 그 유형의 첫 템플릿이면 자동으로 기본이 된다. */
+  public IssueTemplateResponse create(
+      Long callerId, String projectKey, SaveIssueTemplateRequest req) {
+    var project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
+    if (req.typeId() == null) throw new IllegalArgumentException("유형을 골라 주세요");
+    var type = ownedType(project.id(), req.typeId());
+    // 같은 유형의 동시 추가가 순서·첫 템플릿 판정을 겹쳐 쓰지 않게 유형 행을 잠근다.
+    // 잠그는 사이 유형이 지워졌으면 FK 위반(500) 대신 404.
+    if (!typeRepo.lockById(type.id())) throw new TypeNotFoundException(type.id());
+    String name = req.name().trim();
+    assertNameDistinct(type.id(), name, null);
+    var labelIds = validLabelIds(project, req.labelIds());
+    // 유형의 첫 템플릿은 기본으로 — 새 이슈 창이 유형을 고르면 곧바로 채울 수 있게 한다.
+    boolean makeDefault = Boolean.TRUE.equals(req.isDefault()) || repo.countByType(type.id()) == 0;
+    if (makeDefault) repo.clearDefault(type.id(), null);
+    IssueTemplateRow row;
+    try {
+      row =
+          repo.insert(
+              project.id(),
+              type.id(),
+              name,
+              bodyOf(req),
+              req.defaultPriority(),
+              makeDefault,
+              repo.nextPosition(type.id()));
+    } catch (DuplicateKeyException e) {
+      throw new IssueTemplateNameDuplicatedException(name);
+    }
+    repo.replaceLabels(row.id(), labelIds);
+    changed(OP_CREATED, project, row.id(), callerId);
+    return toResponses(List.of(row)).get(0);
+  }
+
+  /**
+   * 템플릿 고치기 — 유형은 옮기지 않는다. 기본 표시는 켜기만 의미가 있다: 끄면 그 유형에 기본이 없어질 수 있어, 켜져 있던 것을 끄는 요청은 기본을 그대로 둔다(다른
+   * 템플릿을 기본으로 정하면 그때 내려간다).
+   */
+  public IssueTemplateResponse update(
+      Long callerId, String projectKey, Long id, SaveIssueTemplateRequest req) {
+    var project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
+    var stale = owned(project.id(), id);
+    typeRepo.lockById(stale.typeId());
+    // 잠금을 잡기 전에 읽은 행은 낡았을 수 있다(동시 삭제·기본 변경) — 잠근 뒤 다시 읽어 판단한다.
+    var row = owned(project.id(), id);
+    String name = req.name().trim();
+    assertNameDistinct(row.typeId(), name, id);
+    var labelIds = validLabelIds(project, req.labelIds());
+    boolean makeDefault = row.isDefault() || Boolean.TRUE.equals(req.isDefault());
+    if (makeDefault) repo.clearDefault(row.typeId(), id);
+    try {
+      repo.update(id, name, bodyOf(req), req.defaultPriority(), makeDefault);
+    } catch (DuplicateKeyException e) {
+      throw new IssueTemplateNameDuplicatedException(name);
+    }
+    repo.replaceLabels(id, labelIds);
+    changed(OP_UPDATED, project, id, callerId);
+    return toResponses(List.of(owned(project.id(), id))).get(0);
+  }
+
+  /** 템플릿 삭제 — 기본이던 것을 지우면 그 유형의 첫 템플릿이 기본을 이어받는다. */
+  public void delete(Long callerId, String projectKey, Long id) {
+    var project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
+    var stale = owned(project.id(), id);
+    typeRepo.lockById(stale.typeId());
+    // 잠금 뒤 다시 읽어, 그 사이 지워졌으면 404 로 하고 기본 승계는 최신 값으로 판단한다.
+    var row = owned(project.id(), id);
+    repo.delete(id);
+    if (row.isDefault()) {
+      repo.findByProject(project.id(), row.typeId()).stream()
+          .findFirst()
+          .ifPresent(first -> repo.setDefault(first.id()));
+    }
+    changed(OP_DELETED, project, id, callerId);
+  }
+
+  /** 한 유형 안의 순서 저장 — ids 는 그 유형 템플릿 전부여야 한다(빠지거나 남의 것이면 404). */
+  public List<IssueTemplateResponse> reorder(
+      Long callerId, String projectKey, ReorderIssueTemplatesRequest req) {
+    var project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
+    // 이 프로젝트의 유형이 아니면 빈 목록으로 성공하지 않고 404.
+    ownedType(project.id(), req.typeId());
+    if (!typeRepo.lockById(req.typeId())) throw new TypeNotFoundException(req.typeId());
+    var current = repo.findByProject(project.id(), req.typeId());
+    var currentIds = current.stream().map(IssueTemplateRow::id).collect(Collectors.toSet());
+    var wanted = new LinkedHashSet<>(req.ids());
+    if (!wanted.equals(currentIds) || wanted.size() != req.ids().size()) {
+      throw new IssueTemplateNotFoundException();
+    }
+    repo.savePositions(List.copyOf(wanted));
+    // 순서 변경은 템플릿 하나가 아니라 한 유형의 목록 전체가 바뀌므로 이벤트 id 로 유형 id 를 싣는다(웹은 프로젝트 키로만 갱신한다).
+    changed(OP_UPDATED, project, req.typeId(), callerId);
+    return toResponses(repo.findByProject(project.id(), req.typeId()));
+  }
+
+  /** 이 프로젝트 소속 유형만 돌려주고, 아니면 404. */
+  private IssueTypeRow ownedType(Long projectId, Long typeId) {
+    return typeRepo
+        .findById(typeId)
+        .filter(t -> t.projectId().equals(projectId))
+        .orElseThrow(() -> new TypeNotFoundException(typeId));
+  }
+
+  private IssueTemplateRow owned(Long projectId, Long id) {
+    return repo.findById(id)
+        .filter(t -> t.projectId().equals(projectId))
+        .orElseThrow(IssueTemplateNotFoundException::new);
+  }
+
+  private static String bodyOf(SaveIssueTemplateRequest req) {
+    return req.body() == null ? "" : req.body();
+  }
+
+  /** 같은 유형 안 이름 중복(대소문자 무시) 검사. */
+  private void assertNameDistinct(Long typeId, String name, Long excludeId) {
+    if (repo.existsName(typeId, name, excludeId)) {
+      throw new IssueTemplateNameDuplicatedException(name);
+    }
+  }
+
+  /** 기본 라벨이 모두 이 프로젝트 소속인지 확인하고 중복을 없앤다. */
+  private List<Long> validLabelIds(ProjectRow project, List<Long> labelIds) {
+    if (labelIds == null || labelIds.isEmpty()) return List.of();
+    var distinct = List.copyOf(new LinkedHashSet<>(labelIds));
+    List<LabelRow> found = labelRepo.findByIds(distinct);
+    if (found.size() != distinct.size()
+        || found.stream().anyMatch(l -> !l.projectId().equals(project.id()))) {
+      throw new InvalidLabelForProjectException();
+    }
+    return distinct;
+  }
+
+  private void changed(String op, ProjectRow project, long id, Long callerId) {
+    changeNotifier.changed(
+        ProjectChangeNotifier.RESOURCE_ISSUE_TEMPLATE, op, project, id, callerId);
+  }
+
+  private List<IssueTemplateResponse> toResponses(List<IssueTemplateRow> rows) {
+    Map<Long, List<LabelSummary>> labels =
+        repo.labelsOf(rows.stream().map(IssueTemplateRow::id).toList());
+    return rows.stream()
+        .map(
+            r ->
+                new IssueTemplateResponse(
+                    r.id(),
+                    r.projectId(),
+                    r.typeId(),
+                    r.name(),
+                    r.body(),
+                    r.defaultPriority(),
+                    r.isDefault(),
+                    r.position(),
+                    labels.getOrDefault(r.id(), List.of())))
+        .toList();
+  }
+}
