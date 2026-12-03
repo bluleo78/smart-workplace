@@ -27,6 +27,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "create_wiki_page": "write",
   "draft_issue_from_mail": "read",
   "draft_mail_reply": "read",
+  "export_issues": "write",
   "flag_mail": "write",
   "get_agent_availability": "read",
   "get_contact_facets": "read",
@@ -1163,6 +1164,152 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       },
       "required": [
         "messageId",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "export_issues",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "affectsVersion": {
+          "description": "Names CSV; "none"",
+          "type": "string",
+        },
+        "assignee": {
+          "description": "CSV: me, null (unassigned), any, usernames; omit = all",
+          "type": "string",
+        },
+        "blocked": {
+          "description": "Has unfinished blocker",
+          "type": "boolean",
+        },
+        "closedFrom": {
+          "type": "string",
+        },
+        "closedTo": {
+          "type": "string",
+        },
+        "columns": {
+          "enum": [
+            "default",
+            "all",
+          ],
+          "type": "string",
+        },
+        "component": {
+          "description": "Names CSV; any matches; "none" = no component",
+          "type": "string",
+        },
+        "createdFrom": {
+          "type": "string",
+        },
+        "createdTo": {
+          "type": "string",
+        },
+        "cycle": {
+          "description": "CSV, any match: cycle (사이클) names, active, none, backlog (no active/planned); names/active need projectKey",
+          "type": "string",
+        },
+        "direction": {
+          "description": "asc|desc CSV; one = all",
+          "type": "string",
+        },
+        "dueFrom": {
+          "type": "string",
+        },
+        "dueTo": {
+          "type": "string",
+        },
+        "field": {
+          "description": ""name=value" custom field match (not MULTI_SELECT); needs projectKey",
+          "type": "string",
+        },
+        "fixVersion": {
+          "description": "Names CSV; "none"",
+          "type": "string",
+        },
+        "format": {
+          "enum": [
+            "xlsx",
+            "csv",
+          ],
+          "type": "string",
+        },
+        "label": {
+          "description": "Names CSV; all must match",
+          "type": "string",
+        },
+        "milestone": {
+          "description": "Milestone names CSV, any match; needs projectKey",
+          "type": "string",
+        },
+        "parent": {
+          "description": "Only children of this issue key",
+          "type": "string",
+        },
+        "priority": {
+          "items": {
+            "enum": [
+              "HIGHEST",
+              "HIGH",
+              "MID",
+              "LOW",
+              "LOWEST",
+            ],
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "projectKey": {
+          "minLength": 1,
+          "type": "string",
+        },
+        "q": {
+          "description": "Title/body substring",
+          "type": "string",
+        },
+        "reporter": {
+          "description": "CSV: "me" or usernames",
+          "type": "string",
+        },
+        "sort": {
+          "description": "CSV: dueDate,priority,createdAt,updatedAt,status,assignee,reporter,estimate,remaining",
+          "type": "string",
+        },
+        "sourceKey": {
+          "description": "Exact import key",
+          "type": "string",
+        },
+        "startFrom": {
+          "type": "string",
+        },
+        "startTo": {
+          "type": "string",
+        },
+        "status": {
+          "description": "CSV: TODO,IN_PROGRESS,DONE,CANCELED or status names, not both",
+          "type": "string",
+        },
+        "topLevel": {
+          "description": "No parent",
+          "type": "boolean",
+        },
+        "type": {
+          "description": "Names CSV; any matches",
+          "type": "string",
+        },
+        "updatedFrom": {
+          "type": "string",
+        },
+        "updatedTo": {
+          "type": "string",
+        },
+      },
+      "required": [
+        "projectKey",
       ],
       "type": "object",
     },

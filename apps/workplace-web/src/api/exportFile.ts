@@ -5,6 +5,24 @@ import { client } from './client'
 /** 내보내기로 받은 파일 — 본문, 파일명, 상한에 걸려 잘렸는지. */
 export type ExportedFile = { blob: Blob; filename: string; truncated: boolean }
 
+/** 드라이브 「내보낸 파일」에 저장한 결과(WP-2315) — path 는 저장된 파일을 여는 웹 경로(/drive/spaces/…). */
+export type SavedExport = {
+  driveFileId: number
+  spaceId: number
+  folderId: number
+  name: string
+  url: string
+  path: string
+  count: number
+  truncated: boolean
+}
+
+/** 내보내기를 내 드라이브 「내보낸 파일」에 저장한다(WP-2315) — url 은 GET 내보내기 경로, 서버 저장 경로는 그 뒤 /drive. */
+export async function saveExportToDrive(url: string, params: URLSearchParams): Promise<SavedExport> {
+  const { data } = await client.post<SavedExport>(`${url}/drive?${params.toString()}`)
+  return data
+}
+
 /**
  * 내보내기 URL 을 blob 으로 받는다. 파일명은 Content-Disposition(없으면 「<fallbackBase>.<확장자>」),
  * 잘림은 X-Export-Truncated 헤더로 읽는다. 확장자는 params 의 format 을 따른다.

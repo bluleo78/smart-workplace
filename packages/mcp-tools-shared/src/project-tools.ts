@@ -8,11 +8,11 @@ import { z } from 'zod';
 import type { SharedTool } from './mcp-tool.js';
 import { requireActiveMember } from './member-tools.js';
 import { nullAsOmitted } from './tool-definitions.js';
-import { DEFAULT_LABEL_COLOR, defaultListAssignee, fieldDefByName, resolveCycleFilter, resolveMilestoneFilter, resolveVersionFilter, rowByName, splitStatusTokens, toFieldValue } from './resolve.js';
+import { DEFAULT_LABEL_COLOR, defaultListAssignee, fieldDefByName, isAnyAssignee, resolveCycleFilter, resolveMilestoneFilter, resolveVersionFilter, rowByName, splitStatusTokens, toFieldValue } from './resolve.js';
 import { formatIssueKey, parseIssueKey } from './parse.js';
 import { cursorPageView, dropEmpty, numberedPageView, omitKeys } from './compact.js';
 import { componentNames, versionNames, labelNames, toChildrenView, toParentView, toPeopleView, toSeoulIso, typeName } from './issue-view.js';
-import { listIssuesInput } from './schemas.js';
+import { exportIssuesInput, listIssuesInput } from './schemas.js';
 import type { CreateProjectBody, IssueListQuery, IssueRow, MemberToolClient, ProjectMetaKind, ProjectToolClient } from './tool-client.js';
 
 export const listProjectsInput = z.object({
@@ -295,6 +295,67 @@ async function resolveFieldFilter(client: Pick<ProjectToolClient, 'getProjectFie
   return { fieldId: def.id, fieldValue: JSON.stringify(toFieldValue(def, field.slice(eq + 1).trim())) };
 }
 
+/** 목록 필터 해석 입력 — list_issues 입력에서 fields·size 를 뺀 것(export_issues 입력도 이 부분집합이다). */
+export type IssueListFilterArgs = Omit<z.infer<typeof listIssuesInput>, 'fields' | 'size'>;
+
+/**
+ * 이슈 목록 필터 → 서버 쿼리(WP-2315: list_issues 에서 뺐다). list_issues 와 export_issues 가 같은 이름 해석·검증을 쓴다.
+ * 부모 키→번호(+projectKey 고정), status 범주/이름 분리, 사이클·마일스톤·버전·필드 이름→id 를 서버를 부르기 전에 해석하고
+ * 해석 실패는 모두 throw 한다(서버는 모르는 토큰을 조용히 버린다). 담당자 기본값은 적용하지 않는다 — 호출자가 assignee 에 넣어 준다.
+ * size 는 넣지 않는다(목록 전용).
+ */
+export async function resolveIssueListQuery(client: ProjectToolClient, args: IssueListFilterArgs): Promise<IssueListQuery> {
+  const { priority, cycle: cycleCsv, milestone: milestoneCsv, fixVersion: fixVersionCsv, affectsVersion: affectsVersionCsv, parent, field, watching, pendingForMe, mentionsMe, ...p } = args;
+  // WP-356: 부모는 이슈 키로 받는다 — 서버 parent 는 프로젝트 안의 번호라 키의 프로젝트로 범위를 고정한다(없으면 모든 프로젝트의 같은 번호가 걸린다).
+  let projectKey = p.projectKey;
+  let parentNumber: number | undefined;
+  if (parent) {
+    const key = parseIssueKey(parent);
+    if (projectKey && projectKey !== key.projectKey) {
+      throw new Error(`부모 이슈 ${parent} 는 projectKey(${projectKey}) 와 다른 프로젝트입니다.`);
+    }
+    projectKey = key.projectKey;
+    parentNumber = key.number;
+  }
+  // WP-807: status CSV 의 범주는 서버 status, 그 밖의 값은 statusName 으로 나눈다 — 이름 해석(모르는 이름 400 + 사용 가능 목록)은 서버가 한다.
+  // projectKey 가 없으면 서버가 볼 수 있는 모든 프로젝트의 같은 이름 상태를 OR 로 맞춘다.
+  const statusTokens = p.status ? splitStatusTokens(p.status) : undefined;
+  // 서버는 범주(status)와 이름(statusName)을 AND 로 묶는다 — 섞어 주면 사용자가 뜻한 OR 대신 거의 빈 결과가 되므로 조회 전에 거절한다.
+  if (statusTokens?.categories.length && statusTokens.names.length) {
+    throw new Error('status 에 범주(TODO 등)와 상태 이름을 함께 쓸 수 없습니다 — 따로 조회하세요');
+  }
+  // WP-176: 사이클 이름·active·none·backlog → 서버 토큰(id·none·null). WP-356: 마일스톤 이름 → id, 필드 "이름=값" → fieldId + JSON 값.
+  // 서버는 해석 못 한 토큰을 조용히 버리므로 해석 실패는 모두 조회 전에 throw 한다.
+  const [cycle, milestone, fixVersion, affectsVersion, fieldFilter] = await Promise.all([
+    cycleCsv ? resolveCycleFilter(client, projectKey, cycleCsv) : undefined,
+    milestoneCsv ? resolveMilestoneFilter(client, projectKey, milestoneCsv) : undefined,
+    // WP-888: 버전 이름 → id(숫자 이름 버전 대응). projectKey 가 없는 교차 검색은 이름을 그대로 넘긴다.
+    fixVersionCsv ? resolveVersionFilter(client, projectKey, fixVersionCsv) : undefined,
+    affectsVersionCsv ? resolveVersionFilter(client, projectKey, affectsVersionCsv) : undefined,
+    field ? resolveFieldFilter(client, projectKey, field) : undefined,
+  ]);
+  // undefined 필드는 쿼리에서 뺀다 — 서버는 빈 값과 미지정을 다르게 볼 수 있다.
+  const query: IssueListQuery = Object.fromEntries(
+    Object.entries({
+      ...p,
+      projectKey,
+      status: statusTokens?.categories.join(',') || undefined,
+      statusName: statusTokens?.names.join(',') || undefined,
+      cycle,
+      milestone,
+      fixVersion,
+      affectsVersion,
+      parent: parentNumber,
+      ...fieldFilter,
+      watching: watching || undefined,
+      pendingForMe: pendingForMe || undefined,
+      mentionsMe: mentionsMe || undefined,
+    }).filter((e): e is [string, string | number | boolean] => e[1] !== undefined),
+  );
+  if (priority?.length) query.priority = priority.join(',');
+  return query;
+}
+
 /**
  * 프로젝트·이슈 목록 조회 도구 3종(list_projects/get_project/list_issues) + 프로젝트 쓰기(update_project/create_project/add_project_member)
  * + 라벨·마일스톤·사이클 생성·수정(create_project_meta/update_project_meta, WP-356 — 삭제는 계속 확인 카드만).
@@ -393,58 +454,12 @@ export function buildProjectTools(client: ProjectToolClient & Pick<MemberToolCli
         `${ISSUE_LIST_FIELDS.join(',')} (absent = none). fields: CSV subset (+issueKey). body/comments: get_issue_detail.`,
       inputSchema: listIssuesInput,
       async handler(args) {
-        const { priority, size, cycle: cycleCsv, milestone: milestoneCsv, fixVersion: fixVersionCsv, affectsVersion: affectsVersionCsv, parent, field, watching, pendingForMe, mentionsMe, fields: fieldsCsv, ...p } = listIssuesInput.parse(args);
+        const { size, fields: fieldsCsv, ...rest } = listIssuesInput.parse(args);
         // WP-1494: 고를 항목 키 — 모르는 이름은 서버를 부르기 전에 거절한다.
         const pick = fieldsCsv ? parseIssueListFields(fieldsCsv) : undefined;
-        // WP-356: 부모는 이슈 키로 받는다 — 서버 parent 는 프로젝트 안의 번호라 키의 프로젝트로 범위를 고정한다(없으면 모든 프로젝트의 같은 번호가 걸린다).
-        let projectKey = p.projectKey;
-        let parentNumber: number | undefined;
-        if (parent) {
-          const key = parseIssueKey(parent);
-          if (projectKey && projectKey !== key.projectKey) {
-            throw new Error(`부모 이슈 ${parent} 는 projectKey(${projectKey}) 와 다른 프로젝트입니다.`);
-          }
-          projectKey = key.projectKey;
-          parentNumber = key.number;
-        }
-        const assignee = defaultListAssignee({ ...p, watching, parent, mentionsMe });
-        // WP-807: status CSV 의 범주는 서버 status, 그 밖의 값은 statusName 으로 나눈다 — 이름 해석(모르는 이름 400 + 사용 가능 목록)은 서버가 한다.
-        // projectKey 가 없으면 서버가 볼 수 있는 모든 프로젝트의 같은 이름 상태를 OR 로 맞춘다.
-        const statusTokens = p.status ? splitStatusTokens(p.status) : undefined;
-        // 서버는 범주(status)와 이름(statusName)을 AND 로 묶는다 — 섞어 주면 사용자가 뜻한 OR 대신 거의 빈 결과가 되므로 조회 전에 거절한다.
-        if (statusTokens?.categories.length && statusTokens.names.length) {
-          throw new Error('status 에 범주(TODO 등)와 상태 이름을 함께 쓸 수 없습니다 — 따로 조회하세요');
-        }
-        // WP-176: 사이클 이름·active·none·backlog → 서버 토큰(id·none·null). WP-356: 마일스톤 이름 → id, 필드 "이름=값" → fieldId + JSON 값.
-        // 서버는 해석 못 한 토큰을 조용히 버리므로 해석 실패는 모두 조회 전에 throw 한다.
-        const [cycle, milestone, fixVersion, affectsVersion, fieldFilter] = await Promise.all([
-          cycleCsv ? resolveCycleFilter(client, projectKey, cycleCsv) : undefined,
-          milestoneCsv ? resolveMilestoneFilter(client, projectKey, milestoneCsv) : undefined,
-          // WP-888: 버전 이름 → id(숫자 이름 버전 대응). projectKey 가 없는 교차 검색은 이름을 그대로 넘긴다.
-          fixVersionCsv ? resolveVersionFilter(client, projectKey, fixVersionCsv) : undefined,
-          affectsVersionCsv ? resolveVersionFilter(client, projectKey, affectsVersionCsv) : undefined,
-          field ? resolveFieldFilter(client, projectKey, field) : undefined,
-        ]);
-        // undefined 필드는 쿼리에서 뺀다 — 서버는 빈 값과 미지정을 다르게 볼 수 있다.
-        const query: IssueListQuery = Object.fromEntries(
-          Object.entries({
-            ...p,
-            projectKey,
-            status: statusTokens?.categories.join(',') || undefined,
-            statusName: statusTokens?.names.join(',') || undefined,
-            assignee,
-            cycle,
-            milestone,
-            fixVersion,
-            affectsVersion,
-            parent: parentNumber,
-            ...fieldFilter,
-            watching: watching || undefined,
-            pendingForMe: pendingForMe || undefined,
-            mentionsMe: mentionsMe || undefined,
-          }).filter((e): e is [string, string | number | boolean] => e[1] !== undefined),
-        );
-        if (priority?.length) query.priority = priority.join(',');
+        // 담당자 기본값(me)은 목록 조회만 적용한다 — export_issues 는 안 주면 전체(WP-2315).
+        const assignee = defaultListAssignee(rest);
+        const query = await resolveIssueListQuery(client, { ...rest, assignee });
         query.size = size ?? 30;
         const page = await client.listIssues(query);
         // #850: 행마다 반복되는 null·빈 배열 키는 빼 토큰을 줄인다(빠진 키 = 값 없음).
@@ -452,6 +467,28 @@ export function buildProjectTools(client: ProjectToolClient & Pick<MemberToolCli
         // WP-1494: fields 를 주면 항목을 그 키로만 줄인다(페이지 필드 hasMore·nextCursor 는 그대로). 안 주면 예전 응답 그대로.
         const items = page.items.map((it) => dropEmpty(toIssueListItem(it)));
         return JSON.stringify(cursorPageView(pick ? items.map((it) => pickListFields(it, pick)) : items, page));
+      },
+    },
+    {
+      name: 'export_issues',
+      app: 'issue',
+      kind: 'write',
+      // 매 호출마다 드라이브에 새 파일을 만든다(같은 이름이면 서버가 「 (2)」 같은 번호를 붙여 새 파일로 저장) — 멱등이 아니다. 이슈·기존 파일은 건드리지 않는다.
+      hints: { destructive: false, idempotent: false },
+      description:
+        'Exports project issues (이슈) matching list_issues filters to an xlsx/csv file in my drive folder 내보낸 파일 (max 5000 rows); ' +
+        'returns {name,url,driveFileId,count,truncated?}. Filters as list_issues (CSV names; dates yyyy-MM-dd KST). No assignee = all issues.',
+      inputSchema: exportIssuesInput,
+      async handler(args) {
+        const { projectKey, format, columns, ...filter } = exportIssuesInput.parse(args);
+        // 필터 이름 해석·검증은 list_issues 와 같다. 담당자 기본값(me)은 붙이지 않는다 — 파일은 필터에 맞는 전체를 담는다.
+        // assignee "any" 는 조건 없음이라 서버에는 보내지 않는다(서버는 사용자명으로 읽어 400).
+        const assignee = isAnyAssignee(filter.assignee) ? undefined : filter.assignee;
+        // projectKey 는 서버 경로(/projects/{key}/issues/export/drive)로 가므로 쿼리에서 뺀다 — 중복으로 보내면 경로와 어긋날 수 있다. fields: visible = 웹 기본 열, all = 전체 열.
+        const { projectKey: _inPath, ...query } = await resolveIssueListQuery(client, { ...filter, assignee, projectKey });
+        const saved = await client.exportIssuesToDrive(projectKey, { ...query, format: format ?? 'xlsx', fields: columns === 'all' ? 'all' : 'visible' });
+        const { driveFileId, name, url, count, truncated } = saved;
+        return JSON.stringify(dropEmpty({ name, url, driveFileId, count, truncated: truncated || undefined }));
       },
     },
     {

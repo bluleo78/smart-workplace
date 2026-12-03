@@ -1,12 +1,14 @@
 // 이슈 목록 내보내기 대화상자·툴바 단추(WP-2313) — 대상(지금 조건/고른 이슈)·열(보이는 열/모든 필드)·형식(엑셀/CSV)을 고르면
-// 서버 GET /projects/{key}/issues/export 로 파일을 받아 내려받게 한다.
+// 서버 GET /projects/{key}/issues/export 로 파일을 받아 내려받게 한다. 「드라이브에 저장」을 켜면 POST …/export/drive 로 내 드라이브에 저장한다(WP-2315).
 
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -98,16 +100,32 @@ function ExportBody({
   const [target, setTarget] = useState<IssueExportTarget>(canSelect ? 'selected' : 'filter');
   const [fields, setFields] = useState<IssueExportFields>('visible');
   const [format, setFormat] = useState<IssueExportFormat>('xlsx');
+  // 켜면 파일을 내려받지 않고 내 드라이브 「내보낸 파일」에 저장한다(WP-2315) — 기본은 꺼짐(지금처럼 내려받기).
+  const [saveToDrive, setSaveToDrive] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
+  const navigate = useNavigate();
 
   async function submit() {
     setBusy(true);
     setError(null);
     try {
-      const res = await source.run(source.params({ target, fields, format }));
-      downloadBlob(res.filename, res.blob);
-      if (res.truncated) toast.info(`앞 ${formatNumber(ISSUE_EXPORT_LIMIT)}건만 내보냈습니다.`);
+      const params = source.params({ target, fields, format });
+      // 상한에 걸려 잘렸는지 — 저장·내려받기 어느 쪽이든 끝난 뒤 한 번 알린다.
+      let truncated: boolean;
+      if (saveToDrive) {
+        const saved = await source.save(params);
+        // 저장한 파일로 바로 갈 수 있게 토스트에 「열기」를 둔다 — 서버가 준 웹 경로(path)로 이동.
+        toast.success('내 드라이브 「내보낸 파일」에 저장했습니다', {
+          description: saved.name,
+          action: { label: '열기', onClick: () => navigate(saved.path) },
+        });
+        truncated = saved.truncated;
+      } else {
+        const res = await source.run(params);
+        downloadBlob(res.filename, res.blob);
+        truncated = res.truncated;
+      }
+      if (truncated) toast.info(`앞 ${formatNumber(ISSUE_EXPORT_LIMIT)}건만 ${saveToDrive ? '저장했습니다' : '내보냈습니다'}.`);
       onOpenChange(false);
     } catch (e) {
       setError(await extractApiErrorAsync(e, '이슈를 내보내지 못했습니다. 잠시 후 다시 시도해 주세요.'));
@@ -167,6 +185,20 @@ function ExportBody({
             <Choice id="issue-export-format-csv" value="csv" label="CSV" />
           </RadioGroup>
         </fieldset>
+        <div className="flex items-start gap-2">
+          <Checkbox
+            id="issue-export-save-drive"
+            data-testid="issue-export-save-drive"
+            checked={saveToDrive}
+            onCheckedChange={(v) => setSaveToDrive(v === true)}
+            disabled={busy}
+            className="mt-0.5"
+          />
+          <div className="grid gap-0.5">
+            <Label htmlFor="issue-export-save-drive">드라이브에 저장</Label>
+            <p className="text-xs text-muted-foreground">내 드라이브 「내보낸 파일」 폴더에 저장합니다</p>
+          </div>
+        </div>
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
@@ -177,8 +209,9 @@ function ExportBody({
         <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
           취소
         </Button>
+        {/* 드라이브에 저장할 때는 내려받기가 없으니 단추 이름도 「저장」으로 바꿔 무엇이 일어날지 보이게 한다. */}
         <Button type="button" data-testid="issue-export-submit" disabled={busy} onClick={submit}>
-          내보내기
+          {saveToDrive ? '저장' : '내보내기'}
         </Button>
       </DialogFooter>
     </>

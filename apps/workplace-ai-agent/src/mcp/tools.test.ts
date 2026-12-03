@@ -84,6 +84,7 @@ function sharedMock(): MockedShared {
     listProjects: vi.fn().mockResolvedValue({ items: [], hasMore: false, page: 0 }),
     getProject: vi.fn().mockResolvedValue({}),
     listIssues: vi.fn().mockResolvedValue({ items: [] }),
+    exportIssuesToDrive: vi.fn().mockResolvedValue({}), // WP-2315
     // 노트
     listWikiSpaces: vi.fn().mockResolvedValue([]),
     searchWikiPages: vi.fn().mockResolvedValue([]),

@@ -225,6 +225,10 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
       const data = (await http.get('/me/issues', { params: query })).data;
       return { items: data?.items ?? [], nextCursor: data?.nextCursor, hasMore: data?.hasMore };
     },
+    async exportIssuesToDrive(projectKey, query) {
+      // 필터는 목록 조회와 같은 쿼리 파라미터로 보낸다(본문 없음) — 서버가 같은 검색을 돌려 파일로 저장한다.
+      return (await http.post(`${project(projectKey)}/issues/export/drive`, null, { params: query })).data;
+    },
     async getIssueChatThreadId(issueKey) {
       return issueChatThreadId(issueKey);
     },
