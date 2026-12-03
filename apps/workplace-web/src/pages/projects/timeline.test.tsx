@@ -287,6 +287,25 @@ describe('타임라인 — 필터', () => {
     expect(location()).not.toMatch(/assignee/)
   })
 
+  // WP-2320 리뷰 후속 — 이슈 목록 주소에서 걸려 온 보고자 조건이 타임라인에도 칩으로 보이고, 칩 ×로 풀린다.
+  test('주소의 보고자 조건은 칩으로 보이고 ×로 풀린다', async () => {
+    const api = defaultApi()
+    const { user, location } = await openTimeline(`/projects/${KEY}/timeline?period=all&reporter=2`, api)
+    expect(await screen.findByTestId('filter-chip-reporter')).toHaveTextContent('김개발')
+    await waitFor(() => expect(api.searches.some((u) => /reporter=2/.test(decodeURIComponent(u.search)))).toBe(true))
+    await user.click(screen.getByTestId('filter-chip-reporter-remove'))
+    await waitFor(() => expect(location()).not.toMatch(/reporter/))
+    expect(screen.queryByTestId('filter-chip-reporter')).not.toBeInTheDocument()
+  })
+
+  // 보고자 조건이 없으면 타임라인 필터 추가 목록에 보고자를 두지 않는다(목록 주소에서 걸려 올 때만 보인다).
+  test('보고자 조건이 없으면 보고자 facet 이 없다', async () => {
+    const { user } = await openTimeline()
+    await user.click(screen.getByTestId('add-filter-trigger'))
+    expect(await screen.findByTestId('add-filter-facet-label')).toBeInTheDocument()
+    expect(screen.queryByTestId('add-filter-facet-reporter')).not.toBeInTheDocument()
+  })
+
   // +N 팝오버의 나머지 멤버도 같은 필터로 토글된다.
   test('+N 팝오버에서 나머지 멤버를 고른다', async () => {
     const six = ['김개발', '이테스트', '박세번', '최네번', '정다섯', '한여섯'].map((name, i) =>

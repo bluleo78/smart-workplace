@@ -10,9 +10,11 @@ import { useLabels } from '../../../hooks/queries/useLabels';
 import { useMilestones } from '../../../hooks/queries/useMilestones';
 import { useProjectMembers } from '../../../hooks/queries/useProjectMembers';
 import { useProjectStatusList } from '../../../hooks/queries/useProjectStatuses';
+import { useAuth } from '../../../hooks/useAuth';
 import { filtersToParams, parseFilters } from '../../../lib/issueFilters';
 import type { IssueFilters } from '../../../types/issue';
 import type { MobileFilterControls } from '../components/mobile/MobileFilterSheet';
+import { buildReporterFacet } from '../hooks/reporterFacet';
 import { buildStatusFacets } from '../hooks/statusFacets';
 
 export interface TimelineFilterControls extends MobileFilterControls {
@@ -22,7 +24,7 @@ export interface TimelineFilterControls extends MobileFilterControls {
   toggleAssignee: (userId: number) => void;
 }
 
-// 활성 필터 수 — 모바일 칩 「필터 N」. 보고자(WP-2320)는 facet 이 없어도 목록 주소에서 걸려 올 수 있어 함께 센다.
+// 활성 필터 수 — 모바일 칩 「필터 N」. 보고자(WP-2320)는 목록 주소에서 걸려 올 수 있어 함께 센다.
 export function timelineActiveFilterCount(filters: IssueFilters): number {
   return [filters.statusIds, filters.statuses, filters.labelIds, filters.milestoneIds, filters.assigneeIds, filters.reporterIds ?? []].filter(
     (v) => v.length > 0,
@@ -49,6 +51,9 @@ export function useTimelineFilterControls(
   const milestones = useMilestones(projectKey);
   // 타임라인은 한 프로젝트 화면이라 이슈 목록과 같이 「상태」(프로젝트 상태)·「상태 범주」를 따로 둔다(WP-808).
   const projectStatuses = useProjectStatusList(projectKey);
+  const { user } = useAuth();
+  // 보고자(WP-2320 리뷰 후속)는 이슈 목록 주소에서 걸려 올 때만 facet 으로 보인다 — 타임라인에서도 조건이 보이고 풀 수 있게(목록의 구성요소·버전과 같은 방식).
+  const reporterFilterActive = (filters.reporterIds?.length ?? 0) > 0;
   // filtersToParams 는 URL 을 새로 만든다 — 타임라인 전용 `period`(WP-247)는 필터 모델 밖이라 이전 값을 옮겨 둔다.
   const write = (next: IssueFilters) =>
     setParams(
@@ -82,6 +87,7 @@ export function useTimelineFilterControls(
     ...(includeAssignee
       ? [{ key: 'assignee', label: '담당자', options: (members.data ?? []).map((m) => ({ value: m.userId, label: m.name })) } satisfies FacetDef]
       : []),
+    ...(reporterFilterActive ? [buildReporterFacet(members.data ?? [], user?.id)] : []),
   ];
 
   const filterValue: FilterValue = {
@@ -90,6 +96,7 @@ export function useTimelineFilterControls(
     label: filters.labelIds,
     milestone: filters.milestoneIds,
     ...(includeAssignee ? { assignee: filters.assigneeIds } : {}),
+    ...(reporterFilterActive ? { reporter: filters.reporterIds ?? [] } : {}),
   };
 
   function onFilterChange(next: FilterValue) {
@@ -101,6 +108,8 @@ export function useTimelineFilterControls(
       milestoneIds: (next.milestone ?? []) as number[],
       // 데스크톱은 담당자 facet 이 없으므로 기존 값을 그대로 유지한다(아바타 스택이 유일한 쓰기 경로).
       assigneeIds: includeAssignee ? ((next.assignee ?? []) as number[]) : filters.assigneeIds,
+      // 보고자 facet 이 없을 때(조건 없음)는 값을 그대로 둔다.
+      reporterIds: reporterFilterActive ? ((next.reporter ?? []) as number[]) : filters.reporterIds,
     });
   }
 
