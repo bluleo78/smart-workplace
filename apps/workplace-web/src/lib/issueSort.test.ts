@@ -98,9 +98,10 @@ describe('withSortParams — 정렬 쓰기의 단일 경로', () => {
 });
 
 describe('보고자 정렬 (WP-2321)', () => {
-  it('정렬 메뉴 기준 맨 끝에 보고자가 있고 열 머리도 보고자 정렬에 연결된다', () => {
+  // WP-2307 이 시간 정렬(예상·남은)을 보고자 뒤에 더해 「맨 끝」 대신 메뉴에 보고자 기준이 있는지만 본다
+  it('정렬 메뉴 기준에 보고자가 있고 열 머리도 보고자 정렬에 연결된다', () => {
     const keys = sortMenuModel(null).keys;
-    expect(keys[keys.length - 1]).toMatchObject({ value: 'reporter', label: '보고자' });
+    expect(keys.find((k) => k.value === 'reporter')).toMatchObject({ value: 'reporter', label: '보고자' });
     expect(columnSortKey('reporter')).toBe('reporter');
   });
 });
