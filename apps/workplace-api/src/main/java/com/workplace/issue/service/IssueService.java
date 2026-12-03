@@ -67,6 +67,7 @@ import com.workplace.issue.repository.IssueHistoryRepository;
 import com.workplace.issue.repository.IssueLabelRepository;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.repository.IssueTypeRepository;
+import com.workplace.issue.repository.IssueWorklogRepository;
 import com.workplace.issue.repository.ProjectStatusRepository;
 import com.workplace.issue.workflow.repository.WorkflowScheduleRepository;
 import com.workplace.issue.workflow.service.WorkflowAgentWorkBridge;
@@ -170,6 +171,9 @@ public class IssueService {
 
   /** 외부 링크(WP-887) — 상세의 외부 링크 목록. */
   private final IssueExternalLinkService externalLinkService;
+
+  /** 작업 기록(WP-2306) — 상세의 쓴 시간(기록 합). */
+  private final IssueWorklogRepository worklogRepository;
 
   /** 구성요소(WP-933) — 생성 시 소속·보관 검증, 응답의 구성요소 요약. */
   private final ComponentRepository componentRepository;
@@ -1071,8 +1075,16 @@ public class IssueService {
     long total = issueRepository.countByProject(project.id());
     var rows = issueRepository.findByProject(project.id(), page, size);
     int totalPages = (size == 0) ? 0 : (int) Math.ceil((double) total / size);
+    // WP-2306 쓴 시간(작업 기록 합)을 페이지의 이슈 id 묶음으로 한 번에(GROUP BY) — 남은 표시값도 이 값으로 맞춘다.
+    var spentByIssue =
+        worklogRepository.sumMinutesByIssueIds(rows.stream().map(r -> r.id()).toList());
     return new PageResponse<>(
-        rows.stream().map(r -> IssueResponse.from(project.key(), r)).toList(),
+        rows.stream()
+            .map(
+                r ->
+                    IssueResponse.from(project.key(), r)
+                        .withSpentMinutes(r, spentByIssue.getOrDefault(r.id(), 0)))
+            .toList(),
         page,
         size,
         total,
@@ -1203,7 +1215,9 @@ public class IssueService {
                 fieldsByIssue.getOrDefault(row.id(), List.of()))
             .withAgentWork(agentWorkService.viewsByIssueIds(ids).getOrDefault(row.id(), List.of()))
             .withComponents(componentsOf(row.id()))
-            .withVersions(versions.fix(), versions.affects());
+            .withVersions(versions.fix(), versions.affects())
+            // WP-2306 쓴 시간 = 작업 기록 합(조회 때 계산) — 남은 표시값도 이 값으로 계산된다.
+            .withSpentMinutes(row, worklogRepository.sumMinutes(row.id()));
     // AI Instant Context: 항상 반환 — 블로커는 항상 계산, summary/nextAction/generatedAt 은 저장본 없으면 null.
     // 생성 버튼은 항상 렌더(aiContext non-null)해야 하므로 저장본/블로커 여부와 무관하게 인스턴스화.
     var blockers = blockerCalculator.compute(summaryResponse);
@@ -1266,7 +1280,9 @@ public class IssueService {
         externalLinkService.listFor(row.id()),
         // 옛 상위 키(WP-2097) — 조회 경로는 유형 변경 요청이 아니므로 늘 null, setType 이 반환 직전에 덮어쓴다.
         null,
-        scheduleSource);
+        scheduleSource,
+        // 시간 기록(WP-2306) — 작업 기록 추가 가드(IssueWorklogService.add 의 assertMember)와 같은 멤버/ADMIN 판정.
+        memberOrAdmin);
   }
 
   /**
@@ -1336,7 +1352,9 @@ public class IssueService {
               || req.startDate() != null
               || Boolean.TRUE.equals(req.clearStartDate())
               || req.milestoneId() != null
-              || Boolean.TRUE.equals(req.clearMilestone());
+              || Boolean.TRUE.equals(req.clearMilestone())
+              // WP-2306 예상·남은 시간도 처리팀이 정하는 칸이다.
+              || req.touchesTime();
       if (touchesWorkflow) {
         throw new ProjectAccessDeniedException("상태·우선순위·마감일은 처리팀(멤버)만 변경할 수 있습니다");
       }
@@ -1400,6 +1418,13 @@ public class IssueService {
                 ? milestoneService.loadInProject(req.milestoneId(), project.id()).id()
                 : before.milestoneId());
 
+    // WP-2306 예상·남은 시간 — clear 플래그가 이긴다(마감일과 같은 규약).
+    Integer newEstimate =
+        Boolean.TRUE.equals(req.clearEstimate())
+            ? null
+            : (req.estimateMinutes() != null ? req.estimateMinutes() : before.estimateMinutes());
+    Integer newRemaining = resolveRemaining(req, before, newEstimate);
+
     // closed_at 전이: 종료 상태로 진입 시 now(), 재오픈 시 NULL, 그 외 유지
     boolean wasClosed = IssueStatuses.CLOSED.contains(before.status());
     boolean nowClosed = IssueStatuses.CLOSED.contains(newStatus);
@@ -1436,7 +1461,9 @@ public class IssueService {
         newDue,
         newStart,
         newMilestoneId,
-        newClosedAt);
+        newClosedAt,
+        newEstimate,
+        newRemaining);
     // 종료 상태(DONE/CANCELED)로 진입하면 그 이슈의 진행 중 AI 작업을 전부 끝낸다(WP-377 §4.3).
     // DONE 은 COMPLETED(착수 전 SUBMITTED 만 CANCELED), CANCELED 는 CANCELED 로 닫고, 재오픈은 되살리지 않는다.
     // 알림은 아래 changeNotifier.updated 가 이미 보내므로 여기서는 기록만 닫는다.
@@ -1539,6 +1566,24 @@ public class IssueService {
             false);
       }
     }
+  }
+
+  /**
+   * 수정 뒤 저장할 남은 시간(WP-2306). 우선순위: clearRemaining → 요청의 remainingMinutes → 예상이 실제로 바뀌었으면 지움(새 예상 기준
+   * 계산값으로 — 예상을 다시 잡으면 남은 시간도 다시 잡는 흔한 경우) → 그대로. 같은 예상 값 재전송은 바뀐 것이 아니라 저장된 남은 값을 지킨다.
+   */
+  private static Integer resolveRemaining(
+      UpdateIssueRequest req, IssueRow before, Integer newEstimate) {
+    if (Boolean.TRUE.equals(req.clearRemaining())) {
+      return null;
+    }
+    if (req.remainingMinutes() != null) {
+      return req.remainingMinutes();
+    }
+    if (!Objects.equals(newEstimate, before.estimateMinutes())) {
+      return null;
+    }
+    return before.remainingMinutes();
   }
 
   /**

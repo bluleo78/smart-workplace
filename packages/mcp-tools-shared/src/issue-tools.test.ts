@@ -65,6 +65,7 @@ function mockClient(): IssueToolClient {
     getProjectCycles: vi.fn().mockResolvedValue([{ id: 30, name: 'Sprint 3' }]),
     replaceIssueCycles: vi.fn().mockResolvedValue([]),
     getIssueCycles: vi.fn().mockResolvedValue([]),
+    createIssueWorklog: vi.fn().mockResolvedValue({ id: 1 }),
     watchIssue: vi.fn().mockResolvedValue(undefined),
     unwatchIssue: vi.fn().mockResolvedValue(undefined),
     getIssueWatchers: vi.fn().mockResolvedValue([]),
@@ -1226,6 +1227,73 @@ describe('buildSharedIssueTools', () => {
     await t.handler({ issueKey: 'WP-12', status: 'done' });
     expect(c.updateIssueContent).toHaveBeenCalledWith('WP-12', { status: 'DONE' });
     expect(c.getProjectStatuses).not.toHaveBeenCalled();
+  });
+
+  // WP-2306: 예상·작업 기록
+  it('update_issue: estimate 와 logTime 은 PATCH estimateMinutes 와 POST worklogs 로 나간다', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-03T16:00:00Z')); // KST 12-04 01:00
+    try {
+      const c = mockClient();
+      const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+      const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', estimate: '8h', logTime: { duration: '2h', note: '구현' } })));
+      expect(c.updateIssueContent).toHaveBeenCalledWith('WP-12', { estimateMinutes: 480 });
+      expect(c.createIssueWorklog).toHaveBeenCalledWith('WP-12', { workDate: '2026-12-04', minutes: 120, note: '구현' });
+      expect(out).toMatchObject({ ok: true, results: { content: 'ok', estimate: 'ok', logTime: 'ok' } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('update_issue: logTime.date 를 주면 그 날짜로 기록한다', async () => {
+    const c = mockClient();
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    await t.handler({ issueKey: 'WP-12', logTime: { duration: '1:30', date: '2026-12-01' } });
+    expect(c.createIssueWorklog).toHaveBeenCalledWith('WP-12', { workDate: '2026-12-01', minutes: 90 });
+    expect(c.updateIssueContent).not.toHaveBeenCalled();
+  });
+
+  it('update_issue: estimate 빈 문자열은 clearEstimate 로 지운다', async () => {
+    const c = mockClient();
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    await t.handler({ issueKey: 'WP-12', estimate: '' });
+    expect(c.updateIssueContent).toHaveBeenCalledWith('WP-12', { clearEstimate: true });
+  });
+
+  it('update_issue: logTime.duration 을 못 읽으면 POST 없이 logTime 만 실패하고 다른 칸은 저장된다', async () => {
+    const c = mockClient();
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', title: '수정', version: 1, logTime: { duration: 'abc' } })));
+    expect(c.createIssueWorklog).not.toHaveBeenCalled();
+    expect(c.updateIssueContent).toHaveBeenCalledWith('WP-12', { title: '수정', version: 1 });
+    expect(out.ok).toBe(false);
+    expect(out.results.content).toBe('ok');
+    expect(out.results.logTime).toMatch(/^failed:/);
+  });
+
+  it('update_issue: estimate 를 못 읽으면 그 칸만 실패하고 다른 칸은 저장된다', async () => {
+    const c = mockClient();
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', priority: 'HIGH', estimate: 'abc' })));
+    expect(c.updateIssueContent).toHaveBeenCalledWith('WP-12', { priority: 'HIGH' });
+    expect(out.results.estimate).toMatch(/^failed:/);
+    expect(out.results.content).toBe('ok');
+  });
+
+  it('update_issue: estimate 가 9999시간을 넘으면 PATCH 에 싣지 않고 그 칸만 실패한다', async () => {
+    const c = mockClient();
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', priority: 'HIGH', estimate: '10000h' })));
+    expect(c.updateIssueContent).toHaveBeenCalledWith('WP-12', { priority: 'HIGH' });
+    expect(out.results.estimate).toMatch(/^failed:/);
+  });
+
+  it('update_issue: logTime.duration 이 7일을 넘으면 POST 하지 않고 logTime 만 실패한다', async () => {
+    const c = mockClient();
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', logTime: { duration: '169h' } })));
+    expect(c.createIssueWorklog).not.toHaveBeenCalled();
+    expect(out.results.logTime).toMatch(/^failed:/);
   });
 
   it('update_issue: 빈 status 는 스키마 오류다', async () => {

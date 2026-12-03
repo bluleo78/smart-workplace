@@ -76,6 +76,15 @@ public class IssueHistoryRecorder {
               : milestoneRepository.findById(after.milestoneId()).map(m -> m.name()).orElse(null);
       historyRepository.insert(before.id(), actorId, "MILESTONE_CHANGED", fromName, toName);
     }
+    // 예상 작업량(WP-2306) — 분 문자열로 남긴다(화면이 「8시간」 등으로 그린다). 남은 시간 직접 지정은 이력에 남기지 않는다(기록 창마다 바뀌어 소음).
+    if (!Objects.equals(before.estimateMinutes(), after.estimateMinutes())) {
+      historyRepository.insert(
+          before.id(),
+          actorId,
+          IssueHistoryEventType.ESTIMATE_CHANGED.name(),
+          stringify(before.estimateMinutes()),
+          stringify(after.estimateMinutes()));
+    }
   }
 
   /** 이력에 남길 상태 값 — 상태 이름, 이름을 모르는 행(서브쿼리 없이 만든 행)이면 범주 코드. */
@@ -419,6 +428,22 @@ public class IssueHistoryRecorder {
         eventType,
         from == null ? null : externalLinkJson(from),
         externalLinkJson(to));
+  }
+
+  /**
+   * 작업 기록 추가·고침·지움 한 건 기록(WP-2306). 값은 분 문자열 — 추가는 to 만, 고침은 from(옛 분)·to(새 분), 지움은 from 만.
+   *
+   * @param eventType {@link IssueHistoryEventType#WORKLOG_ADDED}·{@code WORKLOG_UPDATED}·{@code
+   *     WORKLOG_DELETED}
+   */
+  public void recordWorklog(
+      IssueHistoryEventType eventType,
+      Long actorId,
+      long issueId,
+      Integer fromMinutes,
+      Integer toMinutes) {
+    historyRepository.insert(
+        issueId, actorId, eventType.name(), stringify(fromMinutes), stringify(toMinutes));
   }
 
   /** 외부 링크 이력에 남기는 한 시점의 값 — label 은 이 이슈 쪽 말(당시 값). */

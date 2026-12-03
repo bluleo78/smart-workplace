@@ -93,6 +93,10 @@ export interface IssueDetail {
   /** 마감일·시작일(yyyy-MM-dd). */
   dueDate: string | null;
   startDate: string | null;
+  /** 예상·쓴·남은 시간(분, WP-2306) — 서버가 안 주면 null. remainingMinutes 는 표시값(저장값 없으면 max(예상 − 쓴, 0)). */
+  estimateMinutes: number | null;
+  spentMinutes: number | null;
+  remainingMinutes: number | null;
   /** 시각은 Asia/Seoul 오프셋 ISO. closedAt 은 DONE·CANCELED 진입 시각(재오픈 시 null) — 완료/취소 구분은 status. */
   createdAt: string | null;
   updatedAt: string | null;
@@ -266,6 +270,9 @@ export function normalizeIssueDetail(raw: unknown, options: NormalizeIssueDetail
     reporter: r.reporter ? toPersonView(r.reporter as Raw) : null,
     dueDate: (s.dueDate as string | null) ?? null,
     startDate: (s.startDate as string | null) ?? null,
+    estimateMinutes: (s.estimateMinutes as number | null) ?? null,
+    spentMinutes: (s.spentMinutes as number | null) ?? null,
+    remainingMinutes: (s.remainingMinutes as number | null) ?? null,
     createdAt: toSeoulIso(s.createdAt),
     updatedAt: toSeoulIso(s.updatedAt),
     closedAt: toSeoulIso(s.closedAt),

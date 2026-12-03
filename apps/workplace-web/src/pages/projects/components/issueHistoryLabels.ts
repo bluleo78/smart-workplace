@@ -4,6 +4,7 @@
 import { priorityLabel, statusLabel } from '@/lib/issueGrouping';
 import { relatedIssueKey } from '@/lib/issueRelations';
 import { HIDDEN_PARENT_LABEL } from '@/lib/parentRef';
+import { formatMinutes } from '@/lib/timeTracking';
 import { directionParticle } from '@/lib/utils';
 import type { IssueHistoryEventType } from '@/types/issue';
 
@@ -39,6 +40,10 @@ export const HISTORY_EVENT_LABEL: Record<IssueHistoryEventType, string> = {
   COMPONENTS_CHANGED: '구성요소 변경',
   FIX_VERSIONS_CHANGED: '수정 버전 변경',
   AFFECTS_VERSIONS_CHANGED: '영향 버전 변경',
+  ESTIMATE_CHANGED: '예상 시간 변경',
+  WORKLOG_ADDED: '작업 기록 추가',
+  WORKLOG_UPDATED: '작업 기록 수정',
+  WORKLOG_DELETED: '작업 기록 삭제',
 };
 
 /**
@@ -56,6 +61,24 @@ const ACTIVITY_PHRASE_OVERRIDE: Partial<Record<IssueHistoryEventType, string>> =
 export function historyEventPhrase(type: string): string {
   const t = type as IssueHistoryEventType;
   return ACTIVITY_PHRASE_OVERRIDE[t] ?? HISTORY_EVENT_LABEL[t] ?? '수정';
+}
+
+/** 분 문자열 이력 값 → '5시간 30분'. 비었거나 숫자가 아니면 '없음'(옛 값 보호). */
+function minutesText(v: string | null): string {
+  if (v == null || v === '') return '없음';
+  const n = Number(v);
+  return Number.isFinite(n) ? formatMinutes(n) : v;
+}
+
+/**
+ * 시간 이력(ESTIMATE_CHANGED·WORKLOG_*) 문구(WP-2306) — 값은 분 문자열. 예상 변경·기록 수정은 「이전 → 이후」,
+ * 기록 추가는 새 분, 삭제는 지운 분만 보인다. 분이 그대로인 기록 수정(날짜·메모만 고침)은 「1시간 → 1시간」 대신 「1시간 (날짜·메모)」.
+ */
+export function formatTimeHistory(type: IssueHistoryEventType, from: string | null, to: string | null): string {
+  if (type === 'WORKLOG_ADDED') return minutesText(to);
+  if (type === 'WORKLOG_DELETED') return minutesText(from);
+  if (type === 'WORKLOG_UPDATED' && from === to) return `${minutesText(to)} (날짜·메모)`;
+  return `${minutesText(from)} → ${minutesText(to)}`;
 }
 
 /** 상태 이력 값 → 표시명. null/빈 값은 '없음'. */

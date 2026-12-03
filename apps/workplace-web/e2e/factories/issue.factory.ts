@@ -26,6 +26,10 @@ export function createIssue(overrides: Partial<IssueResponse> = {}): IssueRespon
     dueDate: null,
     // 종료 시각 — 종료 이슈 테스트는 overrides 로 채운다(WP-873). 기본은 미종료.
     closedAt: null,
+    // 예상·남은·쓴 시간(WP-2306) — 기본은 예상 없음·기록 없음.
+    estimateMinutes: null,
+    remainingMinutes: null,
+    spentMinutes: 0,
     // 타임라인 간트 뷰 필드 (#620) — 기본은 미배치 이슈.
     startDate: null,
     milestoneId: null,
@@ -100,6 +104,7 @@ export function createIssueDetail(overrides: Partial<IssueDetailResponse> = {}):
     comments: [],
     history: [],
     attachments: [],
+    viewerCanLogTime: true,
     viewerCanEditContent: true,
     viewerCanEditWorkflow: true,
     viewerCanDelete: true,

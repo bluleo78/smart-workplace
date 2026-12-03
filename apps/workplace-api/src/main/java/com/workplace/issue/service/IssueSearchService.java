@@ -36,6 +36,7 @@ import com.workplace.issue.repository.IssueRepository.ChecklistRow;
 import com.workplace.issue.repository.IssueSortedRepository;
 import com.workplace.issue.repository.IssueSortedRepository.SortedPage;
 import com.workplace.issue.repository.IssueTypeRepository;
+import com.workplace.issue.repository.IssueWorklogRepository;
 import com.workplace.issue.repository.MeIssueGroupedRepository;
 import com.workplace.issue.repository.MeIssueGroupedRepository.GroupedRow;
 import com.workplace.label.dto.LabelSummary;
@@ -92,6 +93,10 @@ public class IssueSearchService {
   // WP-933: 목록 항목에 붙은 구성요소를 싣는다.
   private final com.workplace.component.repository.ComponentRepository componentRepository;
   private final VersionRepository versionRepository;
+
+  /** WP-2306 목록 항목의 쓴 시간(작업 기록 합) batch. */
+  private final IssueWorklogRepository worklogRepository;
+
   // WP-1038: 다른 프로젝트 에픽 부모를 조회자 권한으로 가린다.
   private final ParentRefReader parentRefReader;
   // WP-1238: 사용자 지정 정렬(sort·direction) — 목록·보드 컬럼·/me/issues 공용.
@@ -526,6 +531,8 @@ public class IssueSearchService {
     var componentsByIssue = componentRepository.summariesByIssueIds(issueIds);
     // WP-888 — 수정·영향 버전 batch(한 쿼리, N+1 회피). 없는 이슈는 빈 배열.
     var versionsByIssue = versionRepository.summariesByIssueIdsBothKinds(issueIds);
+    // WP-2306 — 쓴 시간(작업 기록 합) batch(GROUP BY 한 번, N+1 회피). 기록 없는 이슈는 0.
+    var spentByIssue = worklogRepository.sumMinutesByIssueIds(issueIds);
     return rows.stream()
         .map(
             r ->
@@ -554,7 +561,8 @@ public class IssueSearchService {
                             .fix(),
                         versionsByIssue
                             .getOrDefault(r.id(), VersionRepository.IssueVersionSummaries.EMPTY)
-                            .affects()))
+                            .affects())
+                    .withSpentMinutes(r, spentByIssue.getOrDefault(r.id(), 0)))
         .toList();
   }
 

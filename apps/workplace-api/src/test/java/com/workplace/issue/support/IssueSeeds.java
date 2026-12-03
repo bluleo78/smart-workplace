@@ -98,8 +98,20 @@ public final class IssueSeeds {
             : defaultStatus(dsl, current.value1(), status)
                 .map(ProjectStatusRow::id)
                 .orElseThrow(() -> new IllegalStateException("프로젝트에 " + status + " 범주 상태가 없음"));
+    // 예상·남은 시간(WP-2306)은 시드가 쓰지 않는 칸이라 비운다.
     issues.updateAll(
-        id, title, body, status, statusId, priority, dueDate, startDate, milestoneId, closedAt);
+        id,
+        title,
+        body,
+        status,
+        statusId,
+        priority,
+        dueDate,
+        startDate,
+        milestoneId,
+        closedAt,
+        null,
+        null);
   }
 
   /**

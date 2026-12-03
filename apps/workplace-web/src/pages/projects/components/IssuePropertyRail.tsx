@@ -17,6 +17,7 @@ import { isOverdue } from '../../../lib/issueOverdue';
 import type { ComponentSummary } from '../../../types/component';
 import type { IssueFieldEntry } from '../../../types/customField';
 import type {
+  IssueDetailResponse,
   IssueExternalLinkView,
   IssueLinkSummary,
   IssuePriority,
@@ -44,6 +45,7 @@ import { IssueReporterField, type ReporterEdit } from './IssueReporterField';
 import { IssueStatusSelect } from './IssueStatusSelect';
 import { IssueWorkflowGroup } from './IssueWorkflowCard';
 import { MilestonePickerPopover } from './MilestonePickerPopover';
+import { IssueTimeSection } from './time/IssueTimeSection';
 
 // 속성 레일이 받는 props — 기존 aside 가 사용하던 summary.* 값 그대로 전달.
 interface IssuePropertyRailProps {
@@ -92,6 +94,8 @@ interface IssuePropertyRailProps {
     projectId: number;
     isManager: boolean;
   };
+  /** 상세 응답 — 「시간」 절(WP-2306)이 예상·쓴·남은 값과 기록 권한을 읽는다. 없으면 절을 그리지 않는다. */
+  issueDetail?: IssueDetailResponse;
 }
 
 export function IssuePropertyRail({
@@ -132,6 +136,7 @@ export function IssuePropertyRail({
   aiClassifyReason,
   variant = 'rail',
   workflow,
+  issueDetail,
 }: IssuePropertyRailProps) {
   // 상태 선택지 — 프로젝트 상태 목록(WP-808). 시트(variant=sheet)는 상태 칩이 맡지만 같은 캐시라 추가 요청은 없다.
   const statuses = useProjectStatusList(projectKey);
@@ -325,6 +330,16 @@ export function IssuePropertyRail({
               }
             />
           </div>
+        )}
+        {/* 시간(WP-2306) — 마감일 다음·사이클 앞. 시트(모바일)는 마감일처럼 칩(시간 칩 → 시트)이 맡으므로 레일에서만 그린다. */}
+        {variant === 'rail' && issueDetail && (
+          <IssueTimeSection
+            issue={issueDetail}
+            projectKey={projectKey}
+            number={issueNumber}
+            canEdit={canEditWorkflow}
+            canLog={issueDetail.viewerCanLogTime ?? false}
+          />
         )}
         {/* 사이클 피커 — 이슈에 연결된 사이클 조회·변경 */}
         <section data-testid="issue-cycles-section">

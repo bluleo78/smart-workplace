@@ -164,6 +164,8 @@ export const shellHandlers = [
   // 이슈 상세의 「AI 에게 맡기기」 칸(WP-1314) — 실행 일정 없음(204)과 담당 AI 후보 없음.
   http.get(`${API}/projects/:key/issues/:n/recurrence`, () => new HttpResponse(null, { status: 204 })),
   http.get(`${API}/projects/:key/issues/:n/recurrence/agents`, () => HttpResponse.json([])),
+  // 이슈 상세 「시간」 절의 작업 기록(WP-2306) — 레일이 늘 부른다. 기본은 기록 없음.
+  http.get(`${API}/projects/:key/issues/:n/worklogs`, () => HttpResponse.json([])),
   http.get(`${API}/mail/accounts/:id/folders`, () => HttpResponse.json([])),
   http.get(`${API}/me/dashboard`, () => HttpResponse.json({ widgets: [], version: 0 })),
   http.get(`${API}/me/mail-summary`, () => HttpResponse.json({ unreadCount: 0, recent: [] })),

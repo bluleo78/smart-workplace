@@ -73,6 +73,7 @@ public final class TenantPurgePlan {
           ISSUE_CYCLE,
           ISSUE_FIELD_VALUE,
           ISSUE_HISTORY,
+          ISSUE_WORKLOG, // 작업 기록(WP-2306) — issue 를 참조하므로 이슈보다 먼저
           ISSUE_COMMENT_REACTION,
           ISSUE_COMMENT,
           ISSUE_ATTACHMENT,

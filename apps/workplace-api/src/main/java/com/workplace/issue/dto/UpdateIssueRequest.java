@@ -1,6 +1,9 @@
 package com.workplace.issue.dto;
 
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 import java.util.List;
@@ -29,7 +32,54 @@ public record UpdateIssueRequest(
     String statusName,
     // WP-1780 먼저 올려 둔 스테이징 파일(WP-421)을 이슈 첨부로 묶는다 — 만들기(CreateIssueRequest.fileIds)와 같은 규칙. 본문
     // 자리표시에 쓴 번호는 서버가 빼므로 클라이언트가 가려내지 않아도 된다.
-    @Size(max = 20) List<Long> fileIds) {
+    @Size(max = 20) List<Long> fileIds,
+    // WP-2306 예상 작업량(분, 0 보다 큼) — null 이면 변경 없음, clearEstimate 로 지운다. 예상이 바뀌면 저장된 남은 값을 지운다(같은 요청의
+    // remainingMinutes 가 있으면 그 값).
+    @Positive @Max(value = IssueTimeLimits.MAX_ESTIMATE_MINUTES, message = "예상 시간은 9999시간 이하여야 합니다")
+        Integer estimateMinutes,
+    Boolean clearEstimate,
+    // WP-2306 남은 시간(분, 0 이상) 직접 지정 — null 이면 변경 없음, clearRemaining 으로 지워 계산값(예상 − 쓴)으로 되돌린다.
+    @PositiveOrZero
+        @Max(value = IssueTimeLimits.MAX_ESTIMATE_MINUTES, message = "남은 시간은 9999시간 이하여야 합니다")
+        Integer remainingMinutes,
+    Boolean clearRemaining) {
+
+  /** WP-2306 이전의 14-인자 호환 생성자 — 시간 칸(예상·남은) 없이 만든다. 기존 호출부가 그대로 쓴다. */
+  public UpdateIssueRequest(
+      String title,
+      String body,
+      String status,
+      String priority,
+      LocalDate dueDate,
+      Boolean clearDueDate,
+      LocalDate startDate,
+      Boolean clearStartDate,
+      Long milestoneId,
+      Boolean clearMilestone,
+      Integer version,
+      Long statusId,
+      String statusName,
+      List<Long> fileIds) {
+    this(
+        title,
+        body,
+        status,
+        priority,
+        dueDate,
+        clearDueDate,
+        startDate,
+        clearStartDate,
+        milestoneId,
+        clearMilestone,
+        version,
+        statusId,
+        statusName,
+        fileIds,
+        null,
+        null,
+        null,
+        null);
+  }
 
   /** WP-1780 이전의 13-인자 호환 생성자 — 첨부(fileIds) 없이 만든다. 기존 호출부가 그대로 쓴다. */
   public UpdateIssueRequest(
@@ -98,7 +148,11 @@ public record UpdateIssueRequest(
         version,
         resolvedStatusId,
         null,
-        fileIds);
+        fileIds,
+        estimateMinutes,
+        clearEstimate,
+        remainingMinutes,
+        clearRemaining);
   }
 
   /**
@@ -120,6 +174,15 @@ public record UpdateIssueRequest(
         && startDate == null
         && !Boolean.TRUE.equals(clearStartDate)
         && milestoneId == null
-        && !Boolean.TRUE.equals(clearMilestone);
+        && !Boolean.TRUE.equals(clearMilestone)
+        && !touchesTime();
+  }
+
+  /** 예상·남은 시간(WP-2306)을 바꾸는 요청인지 — 첨부 전용 판정과 비구성원 차단(워크플로 칸) 판정이 함께 쓴다. */
+  public boolean touchesTime() {
+    return estimateMinutes != null
+        || Boolean.TRUE.equals(clearEstimate)
+        || remainingMinutes != null
+        || Boolean.TRUE.equals(clearRemaining);
   }
 }

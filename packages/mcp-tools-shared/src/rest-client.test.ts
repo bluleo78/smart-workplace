@@ -97,6 +97,12 @@ describe('createSharedToolClient 경로 매핑', () => {
     expect(vi.mocked(http.patch).mock.lastCall![1]).not.toHaveProperty('convertSubtasksToTypeId');
   });
 
+  it('createIssueWorklog 는 이슈 worklogs 경로로 POST (WP-2306)', async () => {
+    const { http, client } = mockHttp();
+    await client.createIssueWorklog('WP-12', { workDate: '2026-12-03', minutes: 90 });
+    expect(http.post).toHaveBeenCalledWith('/projects/WP/issues/12/worklogs', { workDate: '2026-12-03', minutes: 90 });
+  });
+
   it('updateIssueContent 는 이슈 경로로 PATCH', async () => {
     const { http, client } = mockHttp();
     await client.updateIssueContent('WP-12', { title: 't' });

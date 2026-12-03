@@ -496,6 +496,8 @@ export default function IssueDetailPage() {
               isAiClassifying={classify.isPending}
               aiClassifyReason={classifyReason}
               variant={variant}
+              // 「시간」 절(WP-2306) — 상세 응답의 예상·쓴·남은 값과 기록 권한.
+              issueDetail={data}
               // AI 작업 단계 카드(WP-1989) — 시작은 담당 지정이 한다(WP-2120).
               workflow={
                 project.data
@@ -592,6 +594,7 @@ export default function IssueDetailPage() {
                     updatePending={update.isPending}
                     onPatch={(c) => void patch(c)}
                     onOpenMore={() => setMoreOpen(true)}
+                    time={{ detail: data, canLog: data.viewerCanLogTime ?? false }}
                     trailing={lockedNotice && <WorkflowLockedHint message={lockedNotice} variant="chip" />}
                   />
                 ) : (

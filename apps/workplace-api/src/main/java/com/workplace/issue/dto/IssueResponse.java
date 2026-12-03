@@ -80,7 +80,106 @@ public record IssueResponse(
     // 가져오지 않았거나 원본 키 없이 가져온 이슈는 null.
     String sourceKey,
     // WP-2265 사람 차례 — 활성 워크플로우 실행의 지금 노드가 human_task 일 때(/me/ai-tasks 만 채운다). 없으면 JSON 에서 생략.
-    @JsonInclude(JsonInclude.Include.NON_NULL) WorkflowTurnView workflowTurn) {
+    @JsonInclude(JsonInclude.Include.NON_NULL) WorkflowTurnView workflowTurn,
+    // WP-2306 예상 작업량(분) — 정하지 않았으면 null.
+    Integer estimateMinutes,
+    // WP-2306 남은 시간 표시값(분) — 저장값이 있으면 그 값, 없으면 max(예상 − 쓴, 0), 예상도 없으면 null({@link
+    // #displayRemaining}).
+    Integer remainingMinutes,
+    // WP-2306 쓴 시간(분) — 작업 기록 합. 조회 때 계산한다(저장하지 않음). 기록이 없거나 합을 싣지 않는 경로는 0.
+    int spentMinutes) {
+
+  /** 시간 칸(예상·남은·쓴)이 없던 42-인자 호환 생성자 — 기존 호출부용(예상·남은 null, 쓴 0). */
+  public IssueResponse(
+      Long id,
+      String projectKey,
+      int number,
+      String title,
+      String status,
+      Long statusId,
+      String statusName,
+      String statusColor,
+      String priority,
+      LocalDate dueDate,
+      LocalDate startDate,
+      Long milestoneId,
+      String milestoneName,
+      Long reporterId,
+      Instant createdAt,
+      Instant updatedAt,
+      Instant closedAt,
+      List<LabelSummary> labels,
+      int attachmentCount,
+      IssueTypeSummary type,
+      List<UserSummary> assignees,
+      ParentRef parent,
+      int childCount,
+      int childDoneCount,
+      List<IssueLinkSummary> blockedBy,
+      List<IssueLinkSummary> blocks,
+      boolean blocked,
+      List<IssueFieldEntry> customFields,
+      int version,
+      List<AgentWorkView> agentWork,
+      AiTaskGroup aiGroup,
+      AiTaskProject aiProject,
+      AiTaskProject projectGroup,
+      UserSummary reporter,
+      List<CycleSummary> cycles,
+      List<ComponentSummary> components,
+      List<VersionSummary> fixVersions,
+      List<VersionSummary> affectsVersions,
+      String epicColor,
+      IssueRecurrenceSummary recurrence,
+      String sourceKey,
+      WorkflowTurnView workflowTurn) {
+    this(
+        id,
+        projectKey,
+        number,
+        title,
+        status,
+        statusId,
+        statusName,
+        statusColor,
+        priority,
+        dueDate,
+        startDate,
+        milestoneId,
+        milestoneName,
+        reporterId,
+        createdAt,
+        updatedAt,
+        closedAt,
+        labels,
+        attachmentCount,
+        type,
+        assignees,
+        parent,
+        childCount,
+        childDoneCount,
+        blockedBy,
+        blocks,
+        blocked,
+        customFields,
+        version,
+        agentWork,
+        aiGroup,
+        aiProject,
+        projectGroup,
+        reporter,
+        cycles,
+        components,
+        fixVersions,
+        affectsVersions,
+        epicColor,
+        recurrence,
+        sourceKey,
+        workflowTurn,
+        null,
+        null,
+        0);
+  }
 
   /** 사람 차례(workflowTurn)를 채우지 않던 41-인자 호환 생성자 — 기존 from* 팩토리용(workflowTurn null). */
   public IssueResponse(
@@ -637,7 +736,74 @@ public record IssueResponse(
         epicColor,
         recurrence,
         sourceKey,
-        workflowTurn);
+        workflowTurn,
+        estimateMinutes,
+        remainingMinutes,
+        spentMinutes);
+  }
+
+  /**
+   * 쓴 시간(작업 기록 합)을 채운 사본(WP-2306 — 상세·목록 조립 단계에서 이슈 id 묶음으로 한 번에 합해 주입). 남은 표시값도 이 쓴 시간으로 다시 계산한다 —
+   * 저장된 남은 값은 행({@link IssueRow#remainingMinutes})에만 있으므로 행을 함께 받는다.
+   */
+  public IssueResponse withSpentMinutes(IssueRow row, int spent) {
+    return new IssueResponse(
+        id,
+        projectKey,
+        number,
+        title,
+        status,
+        statusId,
+        statusName,
+        statusColor,
+        priority,
+        dueDate,
+        startDate,
+        milestoneId,
+        milestoneName,
+        reporterId,
+        createdAt,
+        updatedAt,
+        closedAt,
+        labels,
+        attachmentCount,
+        type,
+        assignees,
+        parent,
+        childCount,
+        childDoneCount,
+        blockedBy,
+        blocks,
+        blocked,
+        customFields,
+        version,
+        agentWork,
+        aiGroup,
+        aiProject,
+        projectGroup,
+        reporter,
+        cycles,
+        components,
+        fixVersions,
+        affectsVersions,
+        epicColor,
+        recurrence,
+        sourceKey,
+        workflowTurn,
+        row.estimateMinutes(),
+        displayRemaining(row.estimateMinutes(), row.remainingMinutes(), spent),
+        spent);
+  }
+
+  /**
+   * 남은 시간 표시값(WP-2306) — 사람이 정한 저장값이 있으면 그 값, 없으면 max(예상 − 쓴, 0), 예상도 없으면 null. 웹·MCP 가 같은 값을 보도록
+   * 서버가 한 곳에서 계산해 싣는다.
+   */
+  public static Integer displayRemaining(Integer estimate, Integer storedRemaining, int spent) {
+    if (storedRemaining != null) {
+      return storedRemaining;
+    }
+    return estimate == null ? null : Math.max(estimate - spent, 0);
   }
 
   /** 사람 차례를 채운 사본(WP-2265 — /me/ai-tasks 조립 단계). */
@@ -684,7 +850,10 @@ public record IssueResponse(
         epicColor,
         recurrence,
         sourceKey,
-        t);
+        t,
+        estimateMinutes,
+        remainingMinutes,
+        spentMinutes);
   }
 
   /** 반복 AI 작업 요약을 채운 사본(WP-989 — /me/ai-tasks 조립 단계). */
@@ -731,7 +900,10 @@ public record IssueResponse(
         epicColor,
         r,
         sourceKey,
-        workflowTurn);
+        workflowTurn,
+        estimateMinutes,
+        remainingMinutes,
+        spentMinutes);
   }
 
   /**
@@ -780,7 +952,11 @@ public record IssueResponse(
         List.of(),
         r.epicColor(),
         null,
-        r.sourceKey());
+        r.sourceKey(),
+        null,
+        r.estimateMinutes(),
+        displayRemaining(r.estimateMinutes(), r.remainingMinutes(), 0),
+        0);
   }
 
   /**
@@ -830,7 +1006,11 @@ public record IssueResponse(
         List.of(),
         r.epicColor(),
         null,
-        r.sourceKey());
+        r.sourceKey(),
+        null,
+        r.estimateMinutes(),
+        displayRemaining(r.estimateMinutes(), r.remainingMinutes(), 0),
+        0);
   }
 
   /** 라벨 + 첨부 카운트까지 채운 버전 — Phase 3b 호출자 호환. type null, assignees 빈 리스트. */
@@ -877,7 +1057,11 @@ public record IssueResponse(
         List.of(),
         r.epicColor(),
         null,
-        r.sourceKey());
+        r.sourceKey(),
+        null,
+        r.estimateMinutes(),
+        displayRemaining(r.estimateMinutes(), r.remainingMinutes(), 0),
+        0);
   }
 
   /** 라벨 + 첨부 카운트 + 담당자까지 채운 풀버전 — Phase 3c 호출자 호환. type null. */
@@ -928,7 +1112,11 @@ public record IssueResponse(
         List.of(),
         r.epicColor(),
         null,
-        r.sourceKey());
+        r.sourceKey(),
+        null,
+        r.estimateMinutes(),
+        displayRemaining(r.estimateMinutes(), r.remainingMinutes(), 0),
+        0);
   }
 
   /** Phase 4 — 라벨 + 첨부 카운트 + 유형 + 담당자 모두 채운 풀버전. */
@@ -980,7 +1168,11 @@ public record IssueResponse(
         List.of(),
         r.epicColor(),
         null,
-        r.sourceKey());
+        r.sourceKey(),
+        null,
+        r.estimateMinutes(),
+        displayRemaining(r.estimateMinutes(), r.remainingMinutes(), 0),
+        0);
   }
 
   /**
@@ -1038,7 +1230,11 @@ public record IssueResponse(
         List.of(),
         r.epicColor(),
         null,
-        r.sourceKey());
+        r.sourceKey(),
+        null,
+        r.estimateMinutes(),
+        displayRemaining(r.estimateMinutes(), r.remainingMinutes(), 0),
+        0);
   }
 
   /** Phase 4b — 의존성(blockedBy/blocks/blocked) 까지 채운 최신 풀버전. 검색/상세 경로에서 사용. */
@@ -1096,7 +1292,11 @@ public record IssueResponse(
         List.of(),
         r.epicColor(),
         null,
-        r.sourceKey());
+        r.sourceKey(),
+        null,
+        r.estimateMinutes(),
+        displayRemaining(r.estimateMinutes(), r.remainingMinutes(), 0),
+        0);
   }
 
   /**
@@ -1157,6 +1357,10 @@ public record IssueResponse(
         List.of(),
         r.epicColor(),
         null,
-        r.sourceKey());
+        r.sourceKey(),
+        null,
+        r.estimateMinutes(),
+        displayRemaining(r.estimateMinutes(), r.remainingMinutes(), 0),
+        0);
   }
 }

@@ -11,6 +11,7 @@ import {
   formatParentChanged,
   formatRelationChanged,
   formatStatusMigrated,
+  formatTimeHistory,
   formatVersionsChanged,
   historyPriorityLabel,
   historyStatusLabel,
@@ -200,5 +201,17 @@ describe('formatVersionsChanged', () => {
   it('빈 값은 「버전 변경」, 깨진 JSON 은 원문', () => {
     expect(formatVersionsChanged(null)).toBe('버전 변경');
     expect(formatVersionsChanged('{oops')).toBe('{oops');
+  });
+});
+
+describe('formatTimeHistory (WP-2306)', () => {
+  it('기록 수정은 「이전 → 이후」, 분이 그대로면(날짜·메모만 고침) 「1시간 (날짜·메모)」', () => {
+    expect(formatTimeHistory('WORKLOG_UPDATED', '60', '90')).toBe('1시간 → 1시간 30분');
+    expect(formatTimeHistory('WORKLOG_UPDATED', '60', '60')).toBe('1시간 (날짜·메모)');
+  });
+  it('추가는 새 분, 삭제는 지운 분, 예상 변경은 「이전 → 이후」', () => {
+    expect(formatTimeHistory('WORKLOG_ADDED', null, '30')).toBe('30분');
+    expect(formatTimeHistory('WORKLOG_DELETED', '30', null)).toBe('30분');
+    expect(formatTimeHistory('ESTIMATE_CHANGED', null, '240')).toBe('없음 → 4시간');
   });
 });

@@ -177,6 +177,12 @@ export interface IssueResponse {
   // 에픽 색 토큰(WP-1017, 라벨과 같은 12색) — 에픽에 쓴다. 에픽에서 다른 유형으로 바뀐 이슈도 옛 색을 실을 수 있어 읽는 쪽은 유형이 EPIC 일 때만 쓴다.
   // 색을 정하기 전 에픽·구버전 응답엔 없어 optional(없으면 유형 색).
   epicColor?: string | null;
+  // 예상 시간(분, WP-2306) — 없으면 null. 구버전 서버 응답엔 없어 optional(읽을 때 `?? null`).
+  estimateMinutes?: number | null;
+  // 남은 시간 표시값(분) — 저장값, 없으면 max(예상 − 쓴, 0), 예상도 없으면 null.
+  remainingMinutes?: number | null;
+  // 작업 기록 합계(분) — 기록 없으면 0.
+  spentMinutes?: number;
   // 이슈에 부착된 첨부 개수 — N+1 회피용 카운트 (목록 카드 표시).
   attachmentCount: number;
   // 이슈 유형 요약 — 검색·상세 응답에는 항상 채워지지만,
@@ -273,7 +279,13 @@ export type IssueHistoryEventType =
   | 'COMPONENTS_CHANGED'
   // 수정 버전·영향 버전 추가·제거(WP-888). toValue = {added:[{id,name}], removed:[{id,name}]} — 당시 이름.
   | 'FIX_VERSIONS_CHANGED'
-  | 'AFFECTS_VERSIONS_CHANGED';
+  | 'AFFECTS_VERSIONS_CHANGED'
+  // 예상 시간 변경(WP-2306) — from/to 는 분 문자열(없으면 null).
+  | 'ESTIMATE_CHANGED'
+  // 작업 기록 추가·수정·삭제(WP-2306) — 추가 to=분, 수정 from=옛 분·to=새 분, 삭제 from=분.
+  | 'WORKLOG_ADDED'
+  | 'WORKLOG_UPDATED'
+  | 'WORKLOG_DELETED';
 
 export interface IssueHistoryEntry {
   id: number;
@@ -341,6 +353,7 @@ export interface IssueDetailResponse {
   aiContext?: IssueAiContext | null;
   // 서버가 내려주는 뷰어 권한 플래그 — 클라이언트에서 재파생하지 않는다.
   // OPEN reporter: viewerCanEditContent=true, viewerCanEditWorkflow=false, viewerCanDelete=true(본인 작성)
+  viewerCanLogTime?: boolean;      // 작업 기록 추가 가능(WP-2306) — 서버 판정. 구버전 응답엔 없어 optional
   viewerCanEditContent: boolean;   // 제목·본문 편집 가능 (멤버 또는 OPEN reporter)
   viewerCanEditWorkflow: boolean;  // 상태·우선순위·유형·담당자 변경 가능 (멤버만)
   viewerCanDelete: boolean;        // 이슈 삭제 가능 (reporter 또는 OWNER)
@@ -490,6 +503,14 @@ export interface UpdateIssueRequest {
   milestoneId?: number;
   // milestoneId 단독 비우기(연결 해제) 플래그.
   clearMilestone?: boolean;
+  // 예상 시간(분, WP-2306) — 0 초과. 바꾸면 서버가 저장된 남은 값을 지운다.
+  estimateMinutes?: number;
+  // 예상 시간 단독 비우기 플래그 — true 면 estimateMinutes 무시.
+  clearEstimate?: boolean;
+  // 남은 시간(분, 0 이상) — 같은 요청에 예상을 함께 주면 이 값이 이긴다.
+  remainingMinutes?: number;
+  // 저장된 남은 시간 비우기(예상 − 쓴 으로 돌아간다).
+  clearRemaining?: boolean;
   // #611 마지막으로 읽은 이슈 version — 생략하면 서버가 충돌 검사를 하지 않는다.
   // 단, 제목·본문(WP-2113)은 실제로 값이 바뀌면 생략해도 409 — 에코(같은 값)·다른 필드 단독·첨부 전용은 그대로 통과한다.
   version?: number;

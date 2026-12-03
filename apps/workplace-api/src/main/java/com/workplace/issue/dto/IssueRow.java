@@ -40,7 +40,64 @@ public record IssueRow(
     // 되면 원래 색으로 돌아온다.
     String epicColor,
     // WP-1239 가져온 이슈의 원본 키(issue.import_source_key) — 없으면 null.
-    String sourceKey) {
+    String sourceKey,
+    // WP-2306 예상 작업량(분) — 정하지 않았으면 null.
+    Integer estimateMinutes,
+    // WP-2306 사람이 직접 정한 남은 시간(분, 저장값) — 없으면 null(표시값은 예상 − 쓴 시간으로 계산한다).
+    Integer remainingMinutes) {
+
+  /** 예상·남은 시간이 없던 23-인자 호환 생성자 — 시간 칸을 모르는 기존 호출부(테스트 픽스처 등)용(둘 다 null). */
+  public IssueRow(
+      Long id,
+      Long projectId,
+      int number,
+      String title,
+      String body,
+      String status,
+      String priority,
+      LocalDate dueDate,
+      Long reporterId,
+      Instant createdAt,
+      Instant updatedAt,
+      Instant closedAt,
+      Long typeId,
+      Long parentIssueId,
+      LocalDate startDate,
+      Long milestoneId,
+      int version,
+      String milestoneName,
+      Long statusId,
+      String statusName,
+      String statusColor,
+      String epicColor,
+      String sourceKey) {
+    this(
+        id,
+        projectId,
+        number,
+        title,
+        body,
+        status,
+        priority,
+        dueDate,
+        reporterId,
+        createdAt,
+        updatedAt,
+        closedAt,
+        typeId,
+        parentIssueId,
+        startDate,
+        milestoneId,
+        version,
+        milestoneName,
+        statusId,
+        statusName,
+        statusColor,
+        epicColor,
+        sourceKey,
+        null,
+        null);
+  }
 
   /** 원본 키가 없던 22-인자 호환 생성자 — 원본 키를 모르는 기존 호출부(테스트 픽스처 등)용(sourceKey null). */
   public IssueRow(
@@ -165,6 +222,8 @@ public record IssueRow(
         statusName,
         statusColor,
         newEpicColor,
-        sourceKey);
+        sourceKey,
+        estimateMinutes,
+        remainingMinutes);
   }
 }

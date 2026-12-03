@@ -33,6 +33,15 @@ describe('normalizeIssueDetail agentWork (WP-377)', () => {
   });
 });
 
+describe('normalizeIssueDetail 시간 칸 (WP-2306)', () => {
+  it('예상·쓴·남은 시간을 싣고, 서버가 안 주면 null', () => {
+    const d = normalizeIssueDetail({ ...raw, summary: { ...raw.summary, estimateMinutes: 480, spentMinutes: 120, remainingMinutes: 360 } });
+    expect([d.estimateMinutes, d.spentMinutes, d.remainingMinutes]).toEqual([480, 120, 360]);
+    const none = normalizeIssueDetail(raw);
+    expect([none.estimateMinutes, none.spentMinutes, none.remainingMinutes]).toEqual([null, null, null]);
+  });
+});
+
 describe('normalizeIssueDetail relations·externalLinks (WP-887)', () => {
   const relations = [
     { id: 31, typeId: 2, typeCode: 'RELATES', label: '관련', issue: { projectKey: 'AB', number: 7, title: '다른 팀 이슈', status: 'TODO', type: null } },

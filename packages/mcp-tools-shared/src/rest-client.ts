@@ -322,6 +322,9 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async getIssueCycles(issueKey) {
       return (await http.get(`${issue(issueKey)}/cycles`)).data ?? [];
     },
+    async createIssueWorklog(issueKey, body) {
+      return (await http.post(`${issue(issueKey)}/worklogs`, body)).data;
+    },
     async watchIssue(issueKey) {
       await http.post(`${issue(issueKey)}/watch`);
     },

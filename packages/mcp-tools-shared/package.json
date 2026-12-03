@@ -19,6 +19,10 @@
       "types": "./src/tool-apps.ts",
       "default": "./src/tool-apps.ts"
     },
+    "./duration": {
+      "types": "./src/duration.ts",
+      "default": "./src/duration.ts"
+    },
     "./workflow-schema.json": "./src/workflow-schema.json"
   },
   "scripts": {

@@ -281,6 +281,8 @@ export interface IssueToolClient
   replaceIssueCycles(issueKey: string, cycleIds: number[]): Promise<unknown>;
   /** GET .../cycles — 이슈에 연결된 사이클 요약(id·name·status). get_issue_detail 동봉용(WP-176). */
   getIssueCycles(issueKey: string): Promise<{ id: number; name: string; status: string }[]>;
+  /** POST .../worklogs — 작업 기록 추가(WP-2306). 본문 {workDate, minutes, note?, remainingMinutes?} → 만든 기록. */
+  createIssueWorklog(issueKey: string, body: { workDate: string; minutes: number; note?: string; remainingMinutes?: number }): Promise<unknown>;
   /** POST/DELETE .../watch — 멱등(이미 워치 중이면 no-op). 도구는 watch_issue 하나이고 watching 값으로 핸들러가 둘 중 하나를 고른다(WP-421). */
   watchIssue(issueKey: string): Promise<void>;
   unwatchIssue(issueKey: string): Promise<void>;

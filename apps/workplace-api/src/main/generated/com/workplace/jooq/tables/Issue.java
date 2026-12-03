@@ -29,6 +29,7 @@ import com.workplace.jooq.tables.IssueRelation.IssueRelationPath;
 import com.workplace.jooq.tables.IssueTypeDef.IssueTypeDefPath;
 import com.workplace.jooq.tables.IssueVersion.IssueVersionPath;
 import com.workplace.jooq.tables.IssueWatcher.IssueWatcherPath;
+import com.workplace.jooq.tables.IssueWorklog.IssueWorklogPath;
 import com.workplace.jooq.tables.Label.LabelPath;
 import com.workplace.jooq.tables.Milestone.MilestonePath;
 import com.workplace.jooq.tables.Notification.NotificationPath;
@@ -224,6 +225,16 @@ public class Issue extends TableImpl<IssueRecord> {
      * The column <code>public.issue.epic_color</code>.
      */
     public final TableField<IssueRecord, String> EPIC_COLOR = createField(DSL.name("epic_color"), SQLDataType.VARCHAR(16), this, "");
+
+    /**
+     * The column <code>public.issue.estimate_minutes</code>.
+     */
+    public final TableField<IssueRecord, Integer> ESTIMATE_MINUTES = createField(DSL.name("estimate_minutes"), SQLDataType.INTEGER, this, "");
+
+    /**
+     * The column <code>public.issue.remaining_minutes</code>.
+     */
+    public final TableField<IssueRecord, Integer> REMAINING_MINUTES = createField(DSL.name("remaining_minutes"), SQLDataType.INTEGER, this, "");
 
     private Issue(Name alias, Table<IssueRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
@@ -694,6 +705,19 @@ public class Issue extends TableImpl<IssueRecord> {
         return _issueWatcher;
     }
 
+    private transient IssueWorklogPath _issueWorklog;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.issue_worklog</code> table
+     */
+    public IssueWorklogPath issueWorklog() {
+        if (_issueWorklog == null)
+            _issueWorklog = new IssueWorklogPath(this, null, Keys.ISSUE_WORKLOG__ISSUE_WORKLOG_ISSUE_ID_FKEY.getInverseKey());
+
+        return _issueWorklog;
+    }
+
     private transient NotificationPath _notification;
 
     /**
@@ -785,6 +809,8 @@ public class Issue extends TableImpl<IssueRecord> {
     public List<Check<IssueRecord>> getChecks() {
         return Arrays.asList(
             Internal.createCheck(this, DSL.name("chk_issue_start_before_due"), "(((start_date IS NULL) OR (due_date IS NULL) OR (start_date <= due_date)))", true),
+            Internal.createCheck(this, DSL.name("ck_issue_estimate_minutes"), "(((estimate_minutes IS NULL) OR (estimate_minutes > 0)))", true),
+            Internal.createCheck(this, DSL.name("ck_issue_remaining_minutes"), "(((remaining_minutes IS NULL) OR (remaining_minutes >= 0)))", true),
             Internal.createCheck(this, DSL.name("issue_priority_check"), "(((priority)::text = ANY ((ARRAY['HIGHEST'::character varying, 'HIGH'::character varying, 'MID'::character varying, 'LOW'::character varying, 'LOWEST'::character varying])::text[]))) NOT VALID", true),
             Internal.createCheck(this, DSL.name("issue_status_check"), "(((status)::text = ANY ((ARRAY['TODO'::character varying, 'IN_PROGRESS'::character varying, 'DONE'::character varying, 'CANCELED'::character varying])::text[])))", true)
         );
