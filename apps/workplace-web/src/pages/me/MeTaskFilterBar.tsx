@@ -7,11 +7,13 @@ import { useSearchParams } from 'react-router-dom';
 
 import { type FacetDef, type FilterValue, QuickFilterBar } from '@/components/filter';
 import { ShowAllClosedToggle } from '@/components/issue/ShowAllClosedToggle';
+import { useIsMobile } from '@/hooks/useIsMobile';
 
 import { CLOSED_PRESETS, closedRangeLabel } from '../../lib/closedRange';
 import { parseFilters } from '../../lib/issueFilters';
 import { ISSUE_PRIORITY_OPTIONS } from '../../lib/issueGrouping';
-import { overridesMyTasksClosedHiding } from './myTasksQuery';
+import { IssueExportButton } from '../projects/components/IssueExportDialog';
+import { myTasksExportSource, overridesMyTasksClosedHiding } from './myTasksQuery';
 
 // 상태 옵션 — 백엔드 IssueStatus enum 과 일치. IssueFilterBar 와 동일 라벨 유지.
 const STATUS_OPTIONS = [
@@ -24,9 +26,19 @@ const STATUS_OPTIONS = [
 // 빠른 필터 칩(WP-1020) — 이 화면의 facet 은 둘뿐이라 둘 다 칩으로 바로 보이고 「더 보기」·칩 고정 메뉴는 없다.
 const ME_QUICK_CHIPS: readonly string[] = ['status', 'priority'];
 
-/** showClosedToggle — 「완료 모두 보기」 토글 노출(할당 탭만, WP-916). 내가 만든 탭은 만든 이력이라 완료를 숨기지 않는다. */
-export function MeTaskFilterBar({ showClosedToggle = false }: { showClosedToggle?: boolean }) {
+/**
+ * showClosedToggle — 「완료 모두 보기」 토글 노출(할당 탭만, WP-916). 내가 만든 탭은 만든 이력이라 완료를 숨기지 않는다.
+ * exportTab — 주어지면 오른쪽 끝에 「내보내기」 단추(WP-2314). 구독 탭처럼 내보낼 수 없는 화면은 생략한다.
+ */
+export function MeTaskFilterBar({
+  showClosedToggle = false,
+  exportTab,
+}: {
+  showClosedToggle?: boolean;
+  exportTab?: 'assigned' | 'reported';
+}) {
   const [params, setParams] = useSearchParams();
+  const isMobile = useIsMobile();
   const filters = parseFilters(params);
   // 상태 범주를 직접 고르면 숨김이 이미 풀린다 — 프로젝트 목록처럼 눌린 채 비활성. 판정은 숨김 쿼리와 같은 함수(myTasksQuery).
   const closedHidingOverridden = overridesMyTasksClosedHiding(filters);
@@ -93,6 +105,12 @@ export function MeTaskFilterBar({ showClosedToggle = false }: { showClosedToggle
           onToggle={toggleShowAllClosed}
           className="ml-auto"
         />
+      )}
+      {/* 내보내기는 데스크톱 전용(WP-2314) — 모바일에는 단추를 두지 않는다. */}
+      {exportTab && !isMobile && (
+        <div className={showClosedToggle ? undefined : 'ml-auto'}>
+          <IssueExportButton source={myTasksExportSource(exportTab, params)} />
+        </div>
       )}
     </div>
   );

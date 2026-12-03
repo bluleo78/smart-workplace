@@ -45,6 +45,7 @@ import { failedOf } from '../../../lib/bulkResult';
 import { bulkSelectionAnnouncement } from '../../../lib/bulkSelectionAnnouncement';
 import type { ClosedHidingNotice } from '../../../lib/closedHiding';
 import { bulkDeleteDescription, countCascadedChildren } from '../../../lib/issueBulkDelete';
+import { projectExportSource } from '../../../lib/issueExportSource';
 import { ISSUE_STATUS_LABEL, ISSUE_STATUSES } from '../../../lib/issueGrouping';
 import { DEFAULT_COLUMNS, type IssueListColumnKey } from '../../../lib/issueListColumns';
 import { findStatus, statusesByCategory } from '../../../lib/projectStatuses';
@@ -347,10 +348,7 @@ export function IssueBulkActions({
       <IssueExportDialog
         open={exportOpen}
         onOpenChange={setExportOpen}
-        projectKey={projectKey}
-        filters={filters}
-        columns={columns}
-        selected={exportNumbers}
+        source={projectExportSource(projectKey, filters, columns, exportNumbers)}
       />
 
       {/* #606: 벌크 삭제 확인 — IssueDetailPage 단건 삭제와 동일한 제어형 AlertDialog 패턴. */}

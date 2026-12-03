@@ -28,7 +28,8 @@ export function issueExportParams(
     target: IssueExportTarget
     fields: IssueExportFields
     format: IssueExportFormat
-    columns: IssueListColumnKey[]
+    /** null 이면(보드처럼 표의 열이 없는 화면) cols 를 싣지 않아 서버 기본 열을 쓴다. */
+    columns: IssueListColumnKey[] | null
     selected: number[]
   },
 ): URLSearchParams {
@@ -43,6 +44,6 @@ export function issueExportParams(
   }
   params.set('format', opts.format)
   params.set('fields', opts.fields)
-  if (opts.fields === 'visible') params.set('cols', serializeColumns(opts.columns))
+  if (opts.fields === 'visible' && opts.columns !== null) params.set('cols', serializeColumns(opts.columns))
   return params
 }

@@ -26,7 +26,7 @@ import type { IssueGroupBy } from '../../../types/issue';
 import { type IssueFilterBarOptions, useIssueFilterControls } from '../hooks/useIssueFilterControls';
 import { IssueColumnPickerButton } from './IssueColumnPicker';
 import { IssueConditionChips } from './IssueConditionChips';
-import { IssueExportButton } from './IssueExportDialog';
+import { ProjectIssueExportButton } from './IssueExportDialog';
 import { IssueSortMenu } from './IssueSortMenu';
 
 export function IssueFilterBar({
@@ -131,9 +131,15 @@ export function IssueFilterBar({
           {c.view === 'list' && (options?.showColumnPicker ?? true) && (
             <IssueColumnPickerButton projectKey={projectKey} closedFilterActive={c.filters.closedIn != null} />
           )}
-          {/* 내보내기(WP-2313) — 열 단추 바로 오른쪽, 같은 조건(표가 있는 목록 뷰·데스크톱). 모바일은 이 막대 대신 모바일 툴바를 쓴다. */}
-          {c.view === 'list' && (options?.showColumnPicker ?? true) && (
-            <IssueExportButton projectKey={projectKey} filters={c.filters} groupBy={c.groupBy} />
+          {/* 내보내기(WP-2313·2314) — 열 단추 바로 오른쪽, 목록·보드 모두(모바일은 이 막대 대신 모바일 툴바를 쓴다).
+            보드는 표의 열이 없으니 cols 없이(서버 기본 열) 요청한다. 화면 필터와 달라지는 개인 프로젝트는 showExport=false 로 숨긴다. */}
+          {(options?.showExport ?? true) && (
+            <ProjectIssueExportButton
+              board={c.view === 'board'}
+              projectKey={projectKey}
+              filters={c.filters}
+              groupBy={c.groupBy}
+            />
           )}
 
           {/* 뷰 전환 — 아이콘 토글. AppRail 과 동일하게 shadcn Tooltip 사용(키보드 포커스 툴팁 지원). */}

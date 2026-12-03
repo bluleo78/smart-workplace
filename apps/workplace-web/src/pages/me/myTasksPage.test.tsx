@@ -6,11 +6,13 @@
 // 헤더 정렬·행 높이·배지 한 줄·ID 헤더 x 맞춤(@layout)과 /me/tasks → 할당 탭 대표 흐름(@wiring), 구버전 /me/watched 라우트(@wiring)는 E2E 에 남는다.
 // 페이지 컴포넌트를 탭 경로 라우트 하나로 감싸 renderScreen 으로 띄운다 — 탭은 경로 세그먼트(:tab)라 Route 가 필요하고, 앱 셸은 필요 없다.
 import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { openQuickFacet } from '@/test/kits/projects/quickFilter'
+import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 import { testAuthValue } from '@/test/renderWithProviders'
 import type { IssueSearchResponse } from '@/types/issue'
@@ -437,5 +439,45 @@ describe('내 작업 구독 탭', () => {
   test('구독 중인 작업이 없으면 빈 메시지를 표시한다', async () => {
     renderMyTasks('/me/tasks/watched')
     expect(await screen.findByTestId('watched-row-empty')).toHaveTextContent('구독 중인 작업이 없습니다')
+  })
+})
+
+describe('내 작업 내보내기(WP-2314)', () => {
+  // 할당 탭 → 내보내기 대화상자(건수 없이 「지금 조건의 이슈」) → /me/issues/export 에 assignee=me·format=xlsx.
+  test('할당 탭에서 내보내면 assignee=me·format=xlsx 로 요청한다', async () => {
+    const exported: URLSearchParams[] = []
+    const { seen } = renderMyTasks('/me/tasks/assigned')
+    expect(await screen.findByTestId('assigned-row-52')).toBeInTheDocument()
+    expect(seen.length).toBeGreaterThan(0)
+    server.use(
+      http.get('/api/v1/me/issues/export', ({ request }) => {
+        exported.push(new URL(request.url).searchParams)
+        return new HttpResponse(new Blob(['x']), { headers: { 'Content-Disposition': "attachment; filename*=UTF-8''a.xlsx" } })
+      }),
+    )
+    // 내려받기용 a.click() 이 jsdom 주소를 옮겨 다음 테스트를 흔들지 않게 막는다.
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      const user = userEvent.setup()
+      await user.click(screen.getByTestId('issue-export-trigger'))
+      expect(screen.getByText('지금 조건의 이슈')).toBeInTheDocument()
+      await user.click(screen.getByTestId('issue-export-submit'))
+      await waitFor(() => expect(exported).toHaveLength(1))
+      expect(exported[0].get('assignee')).toBe('me')
+      expect(exported[0].get('format')).toBe('xlsx')
+      await waitFor(() => expect(clickSpy).toHaveBeenCalled())
+    } finally {
+      // 실패해도 다른 테스트로 spy 가 새지 않게 복원한다.
+      clickSpy.mockRestore()
+    }
+  })
+
+  test('구독 탭에는 내보내기 단추가 없다', async () => {
+    renderMyTasks('/me/tasks/watched', undefined, () =>
+      createIssueSearchResponse([createIssue({ id: 5, projectKey: 'EX', number: 5, title: '구독한 이슈', projectGroup: EX })]),
+    )
+    // 구독 탭 목록이 그려질 때까지 기다린 뒤 단추 부재를 본다.
+    expect(await screen.findByTestId('watched-row-5')).toBeInTheDocument()
+    expect(screen.queryByTestId('issue-export-trigger')).not.toBeInTheDocument()
   })
 })

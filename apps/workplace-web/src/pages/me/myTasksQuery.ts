@@ -1,4 +1,6 @@
 // 내 작업 탭·URL → /me/issues 쿼리 파라미터(WP-916). 컴포넌트와 분리(react-refresh) — 페이지와 필터 바가 같은 판정을 쓴다.
+import { exportMeIssues } from '../../api/meIssues'
+import type { IssueExportSource } from '../../lib/issueExportSource'
 import { parseFilters } from '../../lib/issueFilters'
 import type { IssueFilters } from '../../types/issue'
 import { meFacetParams } from './meFacetParams'
@@ -57,5 +59,24 @@ export function myTasksQueryParams(tab: 'assigned' | 'reported', params: URLSear
     group: 'due',
     ...(isHidingClosed(params) ? { hideClosed: 'true' } : {}),
     ...facets,
+  }
+}
+
+/**
+ * 내 작업 탭의 내보내기 source(WP-2314). 요청은 목록 조회와 같은 파라미터(myTasksQueryParams)에 format·fields 를 더한다.
+ * 건수 조회가 없어(count 생략) 대화상자는 「지금 조건의 이슈」로만 보인다. 「보이는 열만」이면 탭 표의 열(우선순위·담당자·마감)을 cols 로 보낸다
+ * — 할당 탭은 내가 맡은 일이라 담당자 열이 없다.
+ */
+export function myTasksExportSource(tab: 'assigned' | 'reported', params: URLSearchParams): IssueExportSource {
+  const cols = tab === 'assigned' ? 'priority,due' : 'priority,assignee,due'
+  return {
+    params: (opts) => {
+      const sp = new URLSearchParams(myTasksQueryParams(tab, params))
+      sp.set('format', opts.format)
+      sp.set('fields', opts.fields)
+      if (opts.fields === 'visible') sp.set('cols', cols)
+      return sp
+    },
+    run: exportMeIssues,
   }
 }

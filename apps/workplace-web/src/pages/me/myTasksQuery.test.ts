@@ -5,6 +5,7 @@ import {
   clearMyTasksFilters,
   hasMyTasksFilters,
   isHidingClosed,
+  myTasksExportSource,
   myTasksQueryParams,
   overridesMyTasksClosedHiding,
 } from './myTasksQuery'
@@ -74,5 +75,31 @@ describe('clearMyTasksFilters', () => {
       new URLSearchParams('status=DONE&priority=HIGH&dueFrom=a&dueTo=b&dueDate=today&blocked=true&closed=all&x=1'),
     )
     expect(out.toString()).toBe('x=1')
+  })
+})
+
+// 내 작업 내보내기 source(WP-2314) — 목록 조회와 같은 파라미터 + format·fields·cols.
+describe('myTasksExportSource', () => {
+  const opts = { target: 'filter', fields: 'visible', format: 'csv' } as const
+  it('할당은 목록 파라미터와 cols=priority,due 를 담는다', () => {
+    const src = myTasksExportSource('assigned', new URLSearchParams('priority=HIGH'))
+    const p = src.params(opts)
+    expect(Object.fromEntries(p)).toEqual({
+      assignee: 'me', group: 'due', hideClosed: 'true', priority: 'HIGH', format: 'csv', fields: 'visible', cols: 'priority,due',
+    })
+    expect(src.count).toBeUndefined()
+    expect(src.selected).toBeUndefined()
+  })
+  it('내가 만든은 reporter=me·group=recent·cols=priority,assignee,due, hideClosed 없음', () => {
+    const p = myTasksExportSource('reported', new URLSearchParams('')).params(opts)
+    expect(p.get('reporter')).toBe('me')
+    expect(p.get('group')).toBe('recent')
+    expect(p.get('cols')).toBe('priority,assignee,due')
+    expect(p.has('hideClosed')).toBe(false)
+  })
+  it('fields=all 이면 cols 를 싣지 않는다', () => {
+    const p = myTasksExportSource('assigned', new URLSearchParams('')).params({ ...opts, fields: 'all' })
+    expect(p.get('fields')).toBe('all')
+    expect(p.has('cols')).toBe(false)
   })
 })
