@@ -19,13 +19,13 @@ mockViewport()
 const KEY = 'WP'
 const now = '2026-10-01T00:00:00Z'
 const cycle = (o: Partial<CycleResponse>): CycleResponse => ({
-  id: 1, projectId: 1, name: '스프린트', goal: null, startDate: null, endDate: null, status: 'ACTIVE', createdAt: now, updatedAt: now, ...o,
+  id: 1, projectId: 1, name: '스프린트', goal: null, startDate: null, endDate: null, status: 'ACTIVE', capacityMinutes: null, createdAt: now, updatedAt: now, ...o,
 })
 const CYCLES = [
   cycle({ id: 1, name: '결제 모듈 재구축 1차', startDate: '2026-09-29', endDate: '2026-10-10', status: 'ACTIVE' }),
   cycle({ id: 2, name: '시작만', startDate: '2026-10-13', status: 'PLANNED' }),
 ]
-const PROGRESS: CycleProgress[] = [{ cycleId: 1, total: 20, done: 9, byStatus: { DONE: 9, TODO: 11 } }]
+const PROGRESS: CycleProgress[] = [{ cycleId: 1, total: 20, done: 9, byStatus: { DONE: 9, TODO: 11 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }]
 
 /** 사이클 화면 응답. DELETE 는 deletes 에 id 를 모은다. */
 function handlers(deletes: number[]) {
@@ -56,6 +56,14 @@ test('⋯ → 삭제 → 취소는 요청 없이 유지, 다시 ⋯ → 삭제 �
   await user.click(within(await screen.findByTestId('cycle-sheet')).getByTestId('mobile-action-delete'))
   await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '삭제' }))
   await waitFor(() => expect(deletes).toEqual([2]))
+})
+
+test('메타 글 끝에 「담은 양 34/40시간」이 붙는다 (WP-2308)', async () => {
+  const progress: CycleProgress[] = [{ ...PROGRESS[0], estimateMinutes: 2040 }]
+  // 먼저 등록한 핸들러가 이기므로 덮어쓸 두 개를 앞에 둔다.
+  const hs = [http.get(`/api/v1/projects/${KEY}/cycles`, () => HttpResponse.json([cycle({ id: 1, name: 'A', capacityMinutes: 2400 })])), http.get(`/api/v1/projects/${KEY}/cycles/progress`, () => HttpResponse.json(progress)), ...handlers([])]
+  renderMobileRoute('/projects/:key/cycles', <InProjectTabs><CyclesPage /></InProjectTabs>, { path: `/projects/${KEY}/cycles`, handlers: hs })
+  expect((await screen.findByTestId('cycle-row-meta-1')).textContent).toMatch(/ · 담은 양 34\/40시간$/)
 })
 
 test('행을 누르면 그 사이클로 필터된 이슈 목록으로 간다', async () => {

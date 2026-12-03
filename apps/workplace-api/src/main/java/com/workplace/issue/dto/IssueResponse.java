@@ -806,6 +806,16 @@ public record IssueResponse(
     return estimate == null ? null : Math.max(estimate - spent, 0);
   }
 
+  /**
+   * 합계용 남은 시간(WP-2308) — 끝난(완료·취소) 이슈는 0, 그 밖에는 {@link #displayRemaining} 표시값(없으면 null). 사이클 시간 합이
+   * 쓰며, 끝난 이슈의 남은 일이 합에 남지 않게 한다.
+   */
+  public static Integer rollupRemaining(
+      Integer estimate, Integer storedRemaining, int spent, String status) {
+    if (IssueStatuses.isClosed(status)) return 0;
+    return displayRemaining(estimate, storedRemaining, spent);
+  }
+
   /** 사람 차례를 채운 사본(WP-2265 — /me/ai-tasks 조립 단계). */
   public IssueResponse withWorkflowTurn(WorkflowTurnView t) {
     return new IssueResponse(

@@ -90,6 +90,30 @@ describe('useUpdateIssue 성공(WP-1652)', () => {
     expect(qc.getQueryState(['projectOverview', 'OTHER'])?.isInvalidated).toBe(false);
   });
 
+  it('상태·예상·남은 시간을 바꾸는 수정이 성공하면 cycleProgress 를 무효화한다 (WP-2308)', async () => {
+    vi.mocked(issuesApi.update).mockResolvedValue({ data: { summary: { version: 2 } } } as never);
+    const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    qc.setQueryData(['cycleProgress', 'WP'], []);
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useUpdateIssue('WP', 1), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ status: 'DONE' });
+    });
+    expect(qc.getQueryState(['cycleProgress', 'WP'])?.isInvalidated).toBe(true);
+  });
+
+  it('제목만 바꾸는 수정은 cycleProgress 를 무효화하지 않는다 (WP-2308)', async () => {
+    vi.mocked(issuesApi.update).mockResolvedValue({ data: { summary: { version: 2 } } } as never);
+    const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    qc.setQueryData(['cycleProgress', 'WP'], []);
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useUpdateIssue('WP', 1), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ title: 't' });
+    });
+    expect(qc.getQueryState(['cycleProgress', 'WP'])?.isInvalidated).toBe(false);
+  });
+
   it('수정이 성공하면 끝난 이슈 키 링크 상태 캐시(WP-2102)도 무효화한다', async () => {
     vi.mocked(issuesApi.update).mockResolvedValueOnce({ data: { summary: { version: 2 } } } as never);
     const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });

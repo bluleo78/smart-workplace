@@ -14,7 +14,7 @@ import { trackRequests } from '../../fixtures/requests';
 const KEY = 'WP';
 const now = new Date().toISOString();
 const cycle = (o: Partial<CycleResponse>): CycleResponse => ({
-  id: 1, projectId: 1, name: '스프린트', goal: null, startDate: null, endDate: null, status: 'ACTIVE', createdAt: now, updatedAt: now, ...o,
+  id: 1, projectId: 1, name: '스프린트', goal: null, startDate: null, endDate: null, status: 'ACTIVE', capacityMinutes: null, createdAt: now, updatedAt: now, ...o,
 });
 const CYCLES = [
   cycle({ id: 1, name: '2026 4분기 결제 모듈 재구축 1차 스프린트 — 이름이 아주 긴 사이클', goal: '결제 승인 실패율을 0.5% 미만으로 낮추고 정산 배치를 신규 파이프라인으로 이관한다', startDate: '2026-09-29', endDate: '2026-10-10', status: 'ACTIVE' }),
@@ -22,7 +22,7 @@ const CYCLES = [
   cycle({ id: 3, name: '끝만', endDate: '2026-10-31', status: 'PLANNED' }),
   cycle({ id: 4, name: '날짜 없음', status: 'COMPLETED' }),
 ];
-const PROGRESS: CycleProgress[] = [{ cycleId: 1, total: 20, done: 9, byStatus: { DONE: 9, TODO: 11 } }];
+const PROGRESS: CycleProgress[] = [{ cycleId: 1, total: 20, done: 9, byStatus: { DONE: 9, TODO: 11 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }];
 
 async function setup(page: Page, cycles: CycleResponse[] = CYCLES) {
   const deletes = trackRequests(page, 'DELETE', /\/api\/v1\/projects\/WP\/cycles\/\d+$/);

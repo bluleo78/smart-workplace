@@ -12,5 +12,7 @@ public record CycleRow(
     LocalDate startDate,
     LocalDate endDate,
     String status,
+    // WP-2308 팀 가용량(분) — null 이면 정하지 않음
+    Integer capacityMinutes,
     Instant createdAt,
     Instant updatedAt) {}

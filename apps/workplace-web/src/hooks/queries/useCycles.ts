@@ -26,10 +26,13 @@ export function useCycles(projectKey: string, options?: { enabled?: boolean }) {
   });
 }
 
+// 사이클 진행 집계 쿼리 키 — 이슈·작업 기록 훅도 이 키로 무효화한다(WP-2308).
+export const cycleProgressKey = (projectKey: string) => ['cycleProgress', projectKey] as const;
+
 // 프로젝트 사이클 진행 집계.
 export function useCycleProgress(projectKey: string) {
   return useQuery({
-    queryKey: ['cycleProgress', projectKey],
+    queryKey: cycleProgressKey(projectKey),
     queryFn: () => listCycleProgress(projectKey),
     enabled: !!projectKey,
   });
@@ -42,7 +45,7 @@ export function useCycleProgress(projectKey: string) {
  */
 function invalidateCycleCaches(qc: QueryClient, projectKey: string) {
   qc.invalidateQueries({ queryKey: ['cycles', projectKey] });
-  qc.invalidateQueries({ queryKey: ['cycleProgress', projectKey] });
+  qc.invalidateQueries({ queryKey: cycleProgressKey(projectKey) });
   qc.invalidateQueries({ queryKey: ['issues', 'search', projectKey] });
 }
 
@@ -52,7 +55,7 @@ export function useCreateCycle(projectKey: string) {
     mutationFn: (body: CycleRequest) => createCycle(projectKey, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['cycles', projectKey] });
-      qc.invalidateQueries({ queryKey: ['cycleProgress', projectKey] });
+      qc.invalidateQueries({ queryKey: cycleProgressKey(projectKey) });
       toast.success('사이클을 생성했습니다');
     },
     onError: (e) => handleApiError(e, '사이클 생성에 실패했습니다'),
@@ -99,7 +102,7 @@ export function useUpdateIssueCycles(projectKey: string, issueNumber: number) {
     mutationFn: (cycleIds: number[]) => replaceIssueCycles(projectKey, issueNumber, cycleIds),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['issueCycles', projectKey, issueNumber] });
-      qc.invalidateQueries({ queryKey: ['cycleProgress', projectKey] });
+      qc.invalidateQueries({ queryKey: cycleProgressKey(projectKey) });
       // 이슈 검색 결과도 무효화 — queryKey 접두사 매칭으로 전체 캐시 갱신.
       qc.invalidateQueries({ queryKey: ['issues', 'search', projectKey] });
       toast.success('사이클을 변경했습니다');

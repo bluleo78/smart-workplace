@@ -22,6 +22,7 @@ function cycle(overrides: Partial<CycleResponse>): CycleResponse {
     projectId: 1,
     name: '스프린트',
     goal: null,
+    capacityMinutes: null,
     startDate: null,
     endDate: null,
     status: 'ACTIVE',

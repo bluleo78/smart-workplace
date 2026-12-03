@@ -19,7 +19,13 @@ import { Textarea } from '@/components/ui/textarea';
 import { useFieldHint } from '@/hooks/useFieldHint';
 
 import { useCreateCycle, useUpdateCycle } from '../../hooks/queries/useCycles';
-import { CYCLE_NAME_MAX, isCycleDateMissing, isCycleDateRangeInvalid } from '../../lib/cycleMeta';
+import {
+  capacityInputText,
+  CYCLE_NAME_MAX,
+  isCycleDateMissing,
+  isCycleDateRangeInvalid,
+  parseCapacityInput,
+} from '../../lib/cycleMeta';
 import { CYCLE_STATUS_LABEL, CYCLE_STATUSES, type CycleResponse, type CycleStatus } from '../../types/cycle';
 
 export function CycleFormDialog({
@@ -40,6 +46,8 @@ export function CycleFormDialog({
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [status, setStatus] = useState<CycleStatus>('PLANNED');
+  // 팀 가용량(시간) 칸 글자 — 빈 칸은 가용량 없음(WP-2308).
+  const [capacityText, setCapacityText] = useState('');
   // 저장 중복 제출 가드(WP-1554) — 빠른 두 번 클릭은 리렌더 전에 들어와 isPending 이 아직 false 일 수 있어
   // 동기적으로 읽히는 ref 로 실제 차단한다. 요청 promise 가 끝나면(성공·실패) 푼다.
   const submittingRef = useRef(false);
@@ -52,8 +60,12 @@ export function CycleFormDialog({
   // 종료일이 시작일보다 빠르면 오류(#804).
   const dateRangeInvalid = isCycleDateRangeInvalid(startDate, endDate);
   const rangeHint = useFieldHint(dateRangeInvalid);
+  // 팀 가용량 칸 해석 — 잘못된 값이면 칸 아래에 오류를 보이고 저장을 막는다(WP-2308).
+  const capacity = parseCapacityInput(capacityText);
+  const capacityError = capacity.ok ? null : capacity.error;
+  const capacityHint = useFieldHint(capacityError !== null);
   // 저장 단추 잠금 조건 — 단추와 Enter 제출(WP-1616)이 같이 쓴다.
-  const canSubmit = name.trim().length > 0 && !dateMissing && !dateRangeInvalid && !saving;
+  const canSubmit = name.trim().length > 0 && !dateMissing && !dateRangeInvalid && capacity.ok && !saving;
 
   useEffect(() => {
     if (open) {
@@ -62,6 +74,7 @@ export function CycleFormDialog({
       setStartDate(cycle?.startDate ?? '');
       setEndDate(cycle?.endDate ?? '');
       setStatus(cycle?.status ?? 'PLANNED');
+      setCapacityText(capacityInputText(cycle?.capacityMinutes ?? null));
     }
   }, [open, cycle]);
 
@@ -75,13 +88,17 @@ export function CycleFormDialog({
   async function submit() {
     // 저장 요청 진행 중(두 번째 POST 가 409 로 성공·오류 토스트가 같이 뜨던 문제, WP-1554)이거나
     // 단추가 잠길 조건이면(폼 submit 이벤트로 들어와도, WP-1616) 보내지 않는다.
-    if (submittingRef.current || !canSubmit) return;
+    // !capacity.ok 는 canSubmit 이 이미 포함하지만, 아래에서 capacity.minutes 를 쓰도록 타입을 좁히기 위해 다시 적는다
+    if (submittingRef.current || !canSubmit || !capacity.ok) return;
     const body = {
       name: name.trim(),
       goal: goal.trim() || null,
       startDate,
       endDate,
       status,
+      // 가용량은 늘 싣는다 — 값이 있으면 그 값, 빈 칸이면 null + clearCapacity(서버는 capacityMinutes 만 없으면 기존 값을 유지한다, WP-2308).
+      capacityMinutes: capacity.minutes,
+      ...(capacity.minutes === null && cycle ? { clearCapacity: true } : {}),
     };
     submittingRef.current = true;
     // 가드는 렌더 타이밍이 아니라 요청 promise 가 끝나는 시점에 푼다(WP-1554) — 응답이 빨라 pending→idle 이
@@ -154,6 +171,17 @@ export function CycleFormDialog({
             {/* 날짜 뒤집힘은 입력하는 도중에 뜨는 안내라 polite 로 읽히게 한다(WP-1901 리뷰) — role=alert 는 제출 실패에만. */}
             <FieldError id={rangeHint.id} data-testid="cycle-date-range-error">
               {dateRangeInvalid ? '종료일은 시작일 이후여야 합니다' : null}
+            </FieldError>
+            <Input
+              placeholder="팀 가용량(시간) — 예: 40 또는 37h 30m (선택)"
+              value={capacityText}
+              onChange={(e) => setCapacityText(e.target.value)}
+              aria-label="팀 가용량(시간)"
+              data-testid="cycle-capacity-input"
+              {...capacityHint.inputProps}
+            />
+            <FieldError id={capacityHint.id} data-testid="cycle-capacity-error">
+              {capacityError}
             </FieldError>
             {/* shadcn Select — native <select> 대신 사용(다크모드 스타일 일관성 #270) */}
             <Select value={status} onValueChange={(v) => setStatus(v as CycleStatus)}>

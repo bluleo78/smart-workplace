@@ -599,6 +599,9 @@ export function buildProjectTools(client: ProjectToolClient & Pick<MemberToolCli
         const merged: Record<string, unknown> = { name: newName ?? current.name };
         if (kind === 'label') merged.colorToken = labelColor(color) ?? current.colorToken;
         else for (const k of META_FIELDS[kind]) merged[k] = given[k] === undefined ? current[k] : given[k];
+        // WP-2308: 서버 PATCH 가 본문 전체 덮어쓰기라 팀 가용량도 지금 값을 실어야 이름·목표만 고쳐도 지워지지 않는다.
+        // 가용량 칸이 없는 옛 서버 응답이면 키를 넣지 않는다.
+        if (kind === 'cycle' && current.capacityMinutes !== undefined) merged.capacityMinutes = current.capacityMinutes;
         // WP-1316: 사이클 기간은 비울 수 없다 — 날짜 없이 만들어진 예전 사이클은 두 날짜를 함께 줘야 바뀐다(서버 400 전에 거부).
         if (kind === 'cycle' && (!merged.startDate || !merged.endDate)) {
           throw new Error('사이클 startDate·endDate 는 비울 수 없습니다 — 기간이 없는 사이클이면 두 날짜(yyyy-MM-dd)를 함께 주세요.');

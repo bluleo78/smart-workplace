@@ -8,6 +8,7 @@ import { handleApiError, isVersionConflictError } from '../../lib/api-error';
 import type { IssueDetailResponse, UpdateIssueRequest } from '../../types/issue';
 import { issueKeyStatusKeys } from './issueKeyStatusKeys';
 import { invalidateParentDetail } from './parentDetailInvalidation';
+import { cycleProgressKey } from './useCycles';
 import { issueKeys } from './useIssues';
 import { projectOverviewKey } from './useProjectOverview';
 import { refreshStatusesIfGone } from './useProjectStatuses';
@@ -21,6 +22,21 @@ export function issueDetailQuery(projectKey: string, number: number) {
     queryKey: issueKeys.detail(projectKey, number),
     queryFn: () => issuesApi.get(projectKey, number).then(r => r.data),
   });
+}
+
+/**
+ * 이 수정이 사이클 집계(완료 수·담은 양·쓴·남은 합)를 바꿀 수 있는가(WP-2308) — 상태(status·statusId)·예상·남은 시간(값 지정·비우기)을
+ * 건드린 요청만 true. 제목·본문·우선순위 등만 바꾼 저장은 집계가 그대로라 다시 받지 않는다.
+ */
+function affectsCycleProgress(req: UpdateIssueRequest): boolean {
+  return (
+    req.status !== undefined ||
+    req.statusId !== undefined ||
+    req.estimateMinutes !== undefined ||
+    req.remainingMinutes !== undefined ||
+    req.clearEstimate !== undefined ||
+    req.clearRemaining !== undefined
+  );
 }
 
 export function useIssue(projectKey: string, number: number) {
@@ -43,7 +59,7 @@ export function useUpdateIssue(projectKey: string, number: number, options?: { q
       const version = data.version ?? qc.getQueryData<IssueDetailResponse>(detailKey)?.summary.version;
       return issuesApi.update(projectKey, number, { ...data, version }).then(r => r.data);
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, variables) => {
       // 응답의 새 version 을 곧바로 상세 캐시에 반영한다 — 다음 저장이 리페치를 기다리지 않고 최신 version 을 쓰게.
       // (나머지 필드는 아래 무효화 리페치가 맞춘다.)
       const version = updated?.summary?.version;
@@ -56,6 +72,10 @@ export function useUpdateIssue(projectKey: string, number: number, options?: { q
       qc.invalidateQueries({ queryKey: detailKey });
       // 부모 상세의 「하위 포함」 시간 합계도 이 이슈의 예상·남은·상태에 따라 바뀐다(WP-2307) — 응답의 부모도 함께.
       invalidateParentDetail(qc, projectKey, number, [updated?.summary?.parent]);
+      // 사이클 집계(완료 수·담은 양·남은 합)는 상태·예상·남은 시간이 바뀔 때만 달라진다 — 제목·본문 등만 바꾼 저장은 다시 받지 않는다(WP-2308).
+      if (affectsCycleProgress(variables)) {
+        qc.invalidateQueries({ queryKey: cycleProgressKey(projectKey) });
+      }
       // 검색/목록 캐시 무효화 — 실제 목록·보드가 사용하는 issueKeys.search 키를 무효화한다 (#175).
       qc.invalidateQueries({ queryKey: issueKeys.search(projectKey) });
       // 홈 합성 위젯의 마감 마커(useMyIssueDues, ['my-issue-dues', from, to])도 무효화 —

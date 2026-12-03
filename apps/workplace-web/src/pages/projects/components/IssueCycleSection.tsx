@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { CycleProgressBar } from '../../../components/cycle/CycleProgressBar';
 import { cycleSectionQueryKey, useCycleSectionIssues } from '../../../hooks/queries/useCycleSectionIssues';
 import { useIssueTotal } from '../../../hooks/queries/useIssueGroupCounts';
+import { emptyCycleProgress } from '../../../lib/cycleMeta';
 import {
   type CycleDropData,
   cycleSectionDropId,
@@ -337,7 +338,7 @@ export function IssueCycleSection({
             )}
             <CycleProgressBar
               compact
-              progress={progress ?? { cycleId: cycle.id, total: 0, done: 0, byStatus: {} }}
+              progress={progress ?? emptyCycleProgress(cycle.id)}
             />
           </div>
         )}

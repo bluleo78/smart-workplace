@@ -1,5 +1,7 @@
 package com.workplace.issue.repository;
 
+import static com.workplace.jooq.Tables.ISSUE;
+import static com.workplace.jooq.Tables.ISSUE_CYCLE;
 import static com.workplace.jooq.Tables.ISSUE_WORKLOG;
 import static com.workplace.jooq.Tables.USER;
 import static org.jooq.impl.DSL.sum;
@@ -14,6 +16,7 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
 import org.jooq.Record;
+import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -109,6 +112,24 @@ public class IssueWorklogRepository {
   /** 한 이슈의 쓴 시간(분) — 기록이 없으면 0. */
   public int sumMinutes(long issueId) {
     return sumMinutesByIssueIds(List.of(issueId)).getOrDefault(issueId, 0);
+  }
+
+  /**
+   * 프로젝트에서 어느 사이클에든 붙은 (삭제되지 않은) 이슈의 쓴 시간(분)을 이슈별로 — 사이클 진행 집계용(WP-2308). 이슈 id 목록을 IN 으로 보내지 않고 작업
+   * 기록 ⨝ 이슈 를 프로젝트·삭제 여부·사이클 연결로 걸러 한 번에 합한다. 기록 없는 이슈는 맵에 없다.
+   */
+  public Map<Long, Integer> sumMinutesForCycleIssues(long projectId) {
+    Map<Long, Integer> out = new HashMap<>();
+    dsl.select(ISSUE_WORKLOG.ISSUE_ID, sum(ISSUE_WORKLOG.MINUTES))
+        .from(ISSUE_WORKLOG)
+        .join(ISSUE)
+        .on(ISSUE.ID.eq(ISSUE_WORKLOG.ISSUE_ID))
+        .where(ISSUE.PROJECT_ID.eq(projectId))
+        .and(ISSUE.DELETED_AT.isNull())
+        .and(DSL.exists(DSL.selectOne().from(ISSUE_CYCLE).where(ISSUE_CYCLE.ISSUE_ID.eq(ISSUE.ID))))
+        .groupBy(ISSUE_WORKLOG.ISSUE_ID)
+        .forEach(r -> out.put(r.value1(), r.value2().intValue()));
+    return out;
   }
 
   /** 여러 이슈의 쓴 시간(분)을 GROUP BY 한 번으로 — 목록 조립의 N+1 을 피한다. 기록 없는 이슈는 맵에 없다(호출자가 0 으로 읽는다). */

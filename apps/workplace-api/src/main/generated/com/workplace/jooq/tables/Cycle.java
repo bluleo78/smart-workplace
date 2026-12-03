@@ -116,6 +116,11 @@ public class Cycle extends TableImpl<CycleRecord> {
      */
     public final TableField<CycleRecord, Long> TENANT_ID = createField(DSL.name("tenant_id"), SQLDataType.BIGINT.nullable(false).defaultValue(DSL.field(DSL.raw("(NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::bigint"), SQLDataType.BIGINT)), this, "");
 
+    /**
+     * The column <code>public.cycle.capacity_minutes</code>.
+     */
+    public final TableField<CycleRecord, Integer> CAPACITY_MINUTES = createField(DSL.name("capacity_minutes"), SQLDataType.INTEGER, this, "");
+
     private Cycle(Name alias, Table<CycleRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -251,6 +256,7 @@ public class Cycle extends TableImpl<CycleRecord> {
     @Override
     public List<Check<CycleRecord>> getChecks() {
         return Arrays.asList(
+            Internal.createCheck(this, DSL.name("ck_cycle_capacity_minutes"), "(((capacity_minutes IS NULL) OR (capacity_minutes > 0)))", true),
             Internal.createCheck(this, DSL.name("cycle_status_check"), "(((status)::text = ANY ((ARRAY['PLANNED'::character varying, 'ACTIVE'::character varying, 'COMPLETED'::character varying])::text[])))", true)
         );
     }

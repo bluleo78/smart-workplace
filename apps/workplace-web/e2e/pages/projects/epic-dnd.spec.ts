@@ -290,7 +290,7 @@ test.describe('이슈 → 에픽 드래그 앤 드롭', { tag: '@input' }, () =>
   // 두 구간에 같은 행이 렌더된다 — 드래그 id 가 구간별로 달라야 잡은 행이 정확히 끌린다.
   test('사이클 그룹 목록: 여러 구간에 보이는 행을 에픽 A 로 옮기면 PATCH parentNumber=A', async ({ authenticatedPage: page }) => {
     const active = (id: number, name: string): CycleResponse => ({
-      id, projectId: 1, name, goal: null, startDate: '2026-09-21', endDate: '2026-10-03', status: 'ACTIVE', createdAt: '', updatedAt: '',
+      id, projectId: 1, name, goal: null, startDate: '2026-09-21', endDate: '2026-10-03', status: 'ACTIVE', capacityMinutes: null, createdAt: '', updatedAt: '',
     });
     const { patches } = await setup(page, {
       issues: [createIssue({ id: 1, number: 1, title: '행' })],

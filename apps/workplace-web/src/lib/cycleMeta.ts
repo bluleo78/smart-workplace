@@ -3,6 +3,7 @@ import type { CycleProgress, CycleResponse } from '@/types/cycle'
 
 import { formatDateRangeMonthDay } from './formatters'
 import { completionPct } from './progress'
+import { formatMinutes, formatMinutesShort, MAX_ESTIMATE_MINUTES, parseDuration, progressPercent } from './timeTracking'
 
 /**
  * 사이클 이름 상한 — 서버 CreateCycleRequest.name·CycleCompleteRequest.newCycleName 의 @Size(max = 60)(다듬은 뒤 길이)와 같다.
@@ -10,15 +11,77 @@ import { completionPct } from './progress'
  */
 export const CYCLE_NAME_MAX = 60
 
+/** 진행 집계가 아직 없을 때의 대체 값(WP-2308) — 모두 0. 화면·테스트 픽스처가 같은 모양을 쓰게 한다. */
+export function emptyCycleProgress(cycleId: number): CycleProgress {
+  return { cycleId, total: 0, done: 0, byStatus: {}, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }
+}
+
 /**
  * 모바일 사이클 행 2줄째 — 「날짜 · 진행」(상태는 1줄째 배지에만, R2).
  * 한쪽 날짜만 있으면 열린 범위(「10월 13일 ~」·「~ 10월 31일」)로, 둘 다 없으면 「—」. 이슈가 0건이면 퍼센트 대신 「이슈 없음」.
  */
-export function cycleMetaText(c: Pick<CycleResponse, 'startDate' | 'endDate'>, p: CycleProgress | undefined): string {
+export function cycleMetaText(
+  c: Pick<CycleResponse, 'startDate' | 'endDate' | 'capacityMinutes'>,
+  p: CycleProgress | undefined,
+): string {
   const range = formatDateRangeMonthDay(c.startDate, c.endDate, '—', { openEnded: true })
   const total = p?.total ?? 0
-  const progress = total > 0 ? `${completionPct(p?.done ?? 0, total)}%` : '이슈 없음'
-  return `${range} · ${progress}`
+  const progress = p && total > 0 ? `${completionPct(p.done, total)}%` : '이슈 없음'
+  // 진행 집계가 오기 전(p 없음)에는 담은 양 꼬리를 붙이지 않는다 — 「담은 양 0/40시간」이 깜빡이지 않게
+  const suffix = capacityMetaSuffix(c.capacityMinutes, p)
+  return `${range} · ${progress}${suffix}`
+}
+
+/**
+ * 모바일 메타 글 끝에 붙는 담은 양(WP-2308) — 가용량이 있으면 「 · 담은 양 34/40시간」(넘치면 「 (6시간 넘침)」),
+ * 가용량이 없고 담은 양만 있으면 「 · 담은 양 34시간」, 둘 다 없으면(또는 진행 집계가 아직 없으면) 빈 글자.
+ * 넘침·분기 규칙은 capacitySummary 한 곳에서 오고, 여기서는 모바일용으로 「34/40시간」처럼 줄여 쓰기만 한다.
+ * 정시가 아니면 「5시간 30분 / 40시간」처럼 단위를 모두 적는다.
+ */
+function capacityMetaSuffix(capacity: number | null, p: CycleProgress | undefined): string {
+  const s = capacitySummary(capacity, p)
+  if (!s || !p) return ''
+  if (capacity === null) return ` · ${s.label}`
+  const estimate = p.estimateMinutes
+  const whole = estimate % 60 === 0 && capacity % 60 === 0
+  const amount = whole ? `${estimate / 60}/${capacity / 60}시간` : `${formatMinutes(estimate)} / ${formatMinutes(capacity)}`
+  const over = s.overflowText ? ` (${s.overflowText})` : ''
+  return ` · 담은 양 ${amount}${over}`
+}
+
+/** 사이클 행의 담은 양 / 가용량 요약(WP-2308) — CycleCapacityBar 가 그대로 그린다. */
+export interface CapacitySummary {
+  /** 「담은 양 34시간 / 팀 가용량 40시간 (85%)」 또는 가용량이 없으면 「담은 양 34시간」. */
+  label: string
+  /** 담은 양 ÷ 가용량(반올림, 100 초과 가능). 가용량이 없으면 null — 0 나누기를 피한다. */
+  percent: number | null
+  /** 가용량을 넘겼을 때만 「6시간 넘침」. */
+  overflowText: string | null
+  /** 「쓴 12시간 · 남은 22시간」 — 쓴·담은 양이 모두 0 이면 null. */
+  timeText: string | null
+}
+
+/**
+ * 사이클 행 담은 양 요약(WP-2308). 가용량도 담은 양도 없으면 줄을 숨기도록 null.
+ * percent 는 가용량이 있을 때만 계산해 「NaN%」·0 나누기가 나지 않게 한다.
+ * 진행 집계가 아직 없으면(p undefined) null — 「담은 양 0분 / … (0%)」가 깜빡이지 않게 집계가 올 때까지 줄을 그리지 않는다.
+ */
+export function capacitySummary(
+  capacity: number | null,
+  p: Pick<CycleProgress, 'estimateMinutes' | 'spentMinutes' | 'remainingMinutes'> | undefined,
+): CapacitySummary | null {
+  if (!p) return null
+  const { estimateMinutes: estimate, spentMinutes: spent, remainingMinutes: remaining } = p
+  if (capacity === null && estimate === 0) return null
+  const timeText = spent === 0 && estimate === 0 ? null : `쓴 ${formatMinutes(spent)} · 남은 ${formatMinutes(remaining)}`
+  if (capacity === null) return { label: `담은 양 ${formatMinutes(estimate)}`, percent: null, overflowText: null, timeText }
+  const percent = progressPercent(estimate, capacity) ?? 0 // capacity 는 위에서 null 이 아니고 양수(서버 검증)라 null 이 나오지 않는다
+  return {
+    label: `담은 양 ${formatMinutes(estimate)} / 팀 가용량 ${formatMinutes(capacity)} (${percent}%)`,
+    percent,
+    overflowText: estimate > capacity ? `${formatMinutes(estimate - capacity)} 넘침` : null,
+    timeText,
+  }
 }
 
 /**
@@ -43,4 +106,25 @@ export function isCycleDateRangeInvalid(startDate: string, endDate: string): boo
  */
 export function canPickCycle(c: Pick<CycleResponse, 'id' | 'status'>, attachedIds: ReadonlySet<number>): boolean {
   return c.status !== 'COMPLETED' || attachedIds.has(c.id)
+}
+
+/** 팀 가용량 칸 해석 결과 — 성공이면 분(빈 칸은 null=지움), 실패면 칸 아래에 보일 오류 문구. */
+export type CapacityParse = { ok: true; minutes: number | null } | { ok: false; error: string }
+
+/**
+ * 팀 가용량 칸(시간) 해석(WP-2308) — 빈 칸은 가용량 없음(null). '40'·'37.5'·'37h 30m' 는 분으로 바꾼다.
+ * 0 이하·읽을 수 없는 값·상한(9999시간) 초과는 오류로 돌려 저장을 막는다(서버도 같은 규칙으로 400).
+ */
+export function parseCapacityInput(text: string): CapacityParse {
+  if (!text.trim()) return { ok: true, minutes: null }
+  const minutes = parseDuration(text)
+  if (minutes === null) return { ok: false, error: '팀 가용량은 40 이나 37h 30m 처럼 0보다 큰 시간으로 적어 주세요' }
+  if (minutes > MAX_ESTIMATE_MINUTES) return { ok: false, error: '9999시간까지 적을 수 있어요' }
+  return { ok: true, minutes }
+}
+
+/** 저장된 가용량(분)을 칸 글자로 — null 은 빈 칸, 정시는 '40', 아니면 '37h 30m'(parseCapacityInput 이 다시 읽을 수 있는 꼴). */
+export function capacityInputText(minutes: number | null): string {
+  if (minutes === null) return ''
+  return minutes % 60 === 0 ? String(minutes / 60) : formatMinutesShort(minutes)
 }

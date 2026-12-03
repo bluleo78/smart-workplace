@@ -10,6 +10,7 @@ import { describe, expect, test } from 'vitest'
 
 import { CycleCompleteDialog } from '@/components/cycle/CycleCompleteDialog'
 import { CyclePickerPopover } from '@/components/cycle/CyclePickerPopover'
+import { emptyCycleProgress } from '@/lib/cycleMeta'
 import { renderProjectScreen } from '@/test/kits/projects/projectDetailScreen'
 import { InProjectTabs } from '@/test/kits/projects/projectTabs'
 import { openQuickFacet } from '@/test/kits/projects/quickFilter'
@@ -29,7 +30,7 @@ const ISSUE = `/api/v1/projects/${KEY}/issues/1`
 /** 사이클 팩토리. */
 function createCycle(overrides: Partial<CycleResponse> = {}): CycleResponse {
   return {
-    id: 1, projectId: 1, name: '스프린트 1', goal: null, startDate: null, endDate: null, status: 'ACTIVE',
+    id: 1, projectId: 1, name: '스프린트 1', goal: null, startDate: null, endDate: null, status: 'ACTIVE', capacityMinutes: null,
     createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z', ...overrides,
   }
 }
@@ -59,7 +60,7 @@ async function openCycles(
 
 describe('사이클 관리', () => {
   test('진행 중 1건뿐이면 강조색·회색 칸 없이 0/1 완료(0%) — 색과 완료율이 어긋나지 않는다 (#771·WP-921)', async () => {
-    await openCycles({ current: [createCycle()] }, [{ cycleId: 1, total: 1, done: 0, byStatus: { IN_PROGRESS: 1 } }])
+    await openCycles({ current: [createCycle()] }, [{ cycleId: 1, total: 1, done: 0, byStatus: { IN_PROGRESS: 1 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }])
     const bar = screen.getByTestId('cycle-progress-1')
     expect(bar).toHaveTextContent('0/1 완료 (0%)')
     for (const cls of ['bg-primary', 'bg-destructive', 'bg-success', 'bg-muted-foreground']) {
@@ -68,8 +69,29 @@ describe('사이클 관리', () => {
     expect(bar.querySelectorAll('.bg-muted > *')).toHaveLength(0)
   })
 
+  test('담은 양 / 팀 가용량 막대 — 문구·aria-valuenow 85, 넘치면 「6시간 넘침」과 경고색 (WP-2308)', async () => {
+    const prog = (cycleId: number, estimateMinutes: number): CycleProgress => ({ cycleId, total: 3, done: 1, byStatus: { DONE: 1 }, estimateMinutes, spentMinutes: 720, remainingMinutes: 1320 })
+    await openCycles({ current: [createCycle({ id: 1, capacityMinutes: 2400 }), createCycle({ id: 2, name: '넘침', capacityMinutes: 2400 })] }, [prog(1, 2040), prog(2, 2760)])
+    const ok = await screen.findByTestId('cycle-capacity-1')
+    expect(within(ok).getByText('담은 양 34시간 / 팀 가용량 40시간 (85%)')).toBeInTheDocument()
+    expect(within(ok).getByText('쓴 12시간 · 남은 22시간')).toBeInTheDocument()
+    expect(within(ok).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '85')
+    expect(within(ok).queryByText(/넘침/)).not.toBeInTheDocument()
+    const over = screen.getByTestId('cycle-capacity-2')
+    expect(within(over).getByText('6시간 넘침').className).toContain('text-destructive')
+    expect(within(over).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100')
+    expect(within(over).getByRole('progressbar')).toHaveAttribute('aria-valuetext', '담은 양 46시간 / 팀 가용량 40시간 (115%)')
+    expect(within(over).getByTestId('cycle-capacity-fill-2').className).toContain('bg-destructive')
+    expect(within(over).getByTestId('cycle-capacity-fill-2')).toHaveStyle({ width: '100%' })
+  })
+
+  test('가용량도 담은 양도 없으면 막대 줄이 없다 (WP-2308)', async () => {
+    await openCycles({ current: [createCycle({ id: 1 })] }, [emptyCycleProgress(1)])
+    expect(screen.queryByTestId('cycle-capacity-1')).not.toBeInTheDocument()
+  })
+
   test('취소도 완료로 집계 — DONE 1·CANCELED 1 이면 2/2 완료(100%), 두 칸 모두 완료색 (WP-243)', async () => {
-    await openCycles({ current: [createCycle()] }, [{ cycleId: 1, total: 2, done: 2, byStatus: { DONE: 1, CANCELED: 1 } }])
+    await openCycles({ current: [createCycle()] }, [{ cycleId: 1, total: 2, done: 2, byStatus: { DONE: 1, CANCELED: 1 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }])
     const bar = screen.getByTestId('cycle-progress-1')
     expect(bar).toHaveTextContent('2/2 완료 (100%)')
     expect(bar.querySelectorAll('[class*="bg-success"]')).toHaveLength(2)
@@ -122,6 +144,69 @@ describe('사이클 관리', () => {
     await waitFor(() => expect(posts).toHaveLength(1))
     expect(posts[0]).toMatchObject({ name: '스프린트 A', startDate: '2026-09-01', endDate: '2026-09-14' })
     expect(await screen.findByTestId('cycle-row-1')).toHaveTextContent('스프린트 A')
+  })
+
+  test('팀 가용량(시간) — 새 사이클에 「40」을 적으면 POST 본문에 capacityMinutes 2400 이 실린다 (WP-2308)', async () => {
+    const cycles = { current: [] as CycleResponse[] }
+    const posts: Array<Record<string, unknown>> = []
+    const { user } = await openCycles(cycles)
+    server.use(
+      http.post(CYCLES, async ({ request }) => {
+        posts.push((await request.json()) as Record<string, unknown>)
+        const created = createCycle({ id: 1, name: 'A', status: 'PLANNED' })
+        cycles.current = [created]
+        return HttpResponse.json(created, { status: 201 })
+      }),
+    )
+    await user.click(screen.getByTestId('cycle-new'))
+    await screen.findByTestId('cycle-form-dialog')
+    await user.click(screen.getByTestId('cycle-name-input'))
+    await user.paste('A')
+    await user.type(screen.getByLabelText('시작일'), '2026-09-01')
+    await user.type(screen.getByLabelText('종료일'), '2026-09-14')
+    await user.click(screen.getByLabelText('팀 가용량(시간)'))
+    await user.paste('40')
+    await user.click(screen.getByTestId('cycle-submit'))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]).toMatchObject({ capacityMinutes: 2400 })
+  })
+
+  test('팀 가용량 — 수정 창에 「40」으로 열리고, 지우고 저장하면 PATCH 본문에 capacityMinutes null + clearCapacity true (WP-2308)', async () => {
+    const cycles = { current: [createCycle({ startDate: '2026-09-01', endDate: '2026-09-14', capacityMinutes: 2400 })] }
+    const patches: Array<Record<string, unknown>> = []
+    const { user } = await openCycles(cycles)
+    server.use(
+      http.patch(`${CYCLES}/1`, async ({ request }) => {
+        patches.push((await request.json()) as Record<string, unknown>)
+        return HttpResponse.json(cycles.current[0])
+      }),
+    )
+    await user.click(within(screen.getByTestId('cycle-row-1')).getByRole('button', { name: '스프린트 1 수정' }))
+    const cap = await screen.findByLabelText('팀 가용량(시간)')
+    expect(cap).toHaveValue('40')
+    await user.clear(cap)
+    await user.click(screen.getByTestId('cycle-submit'))
+    await waitFor(() => expect(patches).toHaveLength(1))
+    expect(patches[0]).toHaveProperty('capacityMinutes', null)
+    expect(patches[0]).toHaveProperty('clearCapacity', true)
+  })
+
+  test('팀 가용량 — 「0」을 적으면 칸 아래 오류가 보이고 저장이 막혀 요청이 없다 (WP-2308)', async () => {
+    let posts = 0
+    const { user } = await openCycles({ current: [] })
+    server.use(http.post(CYCLES, () => { posts++; return HttpResponse.json({}, { status: 201 }) }))
+    await user.click(screen.getByTestId('cycle-new'))
+    await screen.findByTestId('cycle-form-dialog')
+    await user.click(screen.getByTestId('cycle-name-input'))
+    await user.paste('A')
+    await user.type(screen.getByLabelText('시작일'), '2026-09-01')
+    await user.type(screen.getByLabelText('종료일'), '2026-09-14')
+    await user.click(screen.getByLabelText('팀 가용량(시간)'))
+    await user.paste('0')
+    expect(screen.getByTestId('cycle-capacity-error')).toHaveTextContent('0보다 큰 시간')
+    expect(screen.getByTestId('cycle-submit')).toBeDisabled()
+    await new Promise((r) => setTimeout(r, 100))
+    expect(posts).toBe(0)
   })
 
   test('종료일이 시작일보다 빠르면 인라인 오류를 보이고 저장 버튼이 잠겨 POST 하지 않는다 (#804)', async () => {
@@ -233,7 +318,7 @@ describe('사이클 관리', () => {
     await user.click(screen.getByTestId('cycle-name-input'))
     await user.keyboard('{Enter}')
     await waitFor(() => expect(screen.queryByTestId('cycle-form-dialog')).not.toBeInTheDocument())
-    expect(posts).toEqual([{ name: '스프린트 E', goal: null, startDate: '2026-09-01', endDate: '2026-09-14', status: 'PLANNED' }])
+    expect(posts).toEqual([{ name: '스프린트 E', goal: null, startDate: '2026-09-01', endDate: '2026-09-14', status: 'PLANNED', capacityMinutes: null }])
   })
 
   test('기간이 비면 폼 제출(Enter 저장)에도 POST 하지 않는다 (WP-1616)', async () => {
@@ -339,7 +424,7 @@ describe('사이클 관리', () => {
   test('삭제 — 확인창에 빠질 이슈 수를 알리고(WP-488), 확인하면 DELETE 뒤 행이 사라진다', async () => {
     const cycles = { current: [createCycle()] }
     const deletes: string[] = []
-    const { user } = await openCycles(cycles, [{ cycleId: 1, total: 4, done: 1, byStatus: { TODO: 3, DONE: 1 } }])
+    const { user } = await openCycles(cycles, [{ cycleId: 1, total: 4, done: 1, byStatus: { TODO: 3, DONE: 1 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }])
     server.use(
       http.delete(`${CYCLES}/1`, () => {
         deletes.push('DELETE')
@@ -368,8 +453,8 @@ describe('사이클 완료 (WP-1578)', () => {
   const GW9 = createCycle({ id: 9, name: 'GW-9', startDate: '2026-12-01', endDate: '2026-12-14', status: 'PLANNED' })
   const GW10 = createCycle({ id: 10, name: 'GW-10', startDate: '2026-12-15', endDate: '2026-12-28', status: 'PLANNED' })
   /** GW-7 진행 — 24개 중 18개 완료(미완료 6). */
-  const P7: CycleProgress = { cycleId: 7, total: 24, done: 18, byStatus: { DONE: 18, TODO: 6 } }
-  const P9: CycleProgress = { cycleId: 9, total: 3, done: 0, byStatus: { TODO: 3 } }
+  const P7: CycleProgress = { cycleId: 7, total: 24, done: 18, byStatus: { DONE: 18, TODO: 6 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }
+  const P9: CycleProgress = { cycleId: 9, total: 3, done: 0, byStatus: { TODO: 3 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }
 
   /** 완료 요청 본문을 모으는 핸들러 — reply 가 있으면 그 응답(오류)을 돌려준다. */
   function captureComplete(reply?: () => Response) {
@@ -536,7 +621,7 @@ describe('사이클 완료 (WP-1578)', () => {
   })
 
   test('미완료 0개면 드롭다운 없이 NONE', async () => {
-    const { user } = await openCycles({ current: [GW7, GW9] }, [{ cycleId: 7, total: 5, done: 5, byStatus: { DONE: 5 } }])
+    const { user } = await openCycles({ current: [GW7, GW9] }, [{ cycleId: 7, total: 5, done: 5, byStatus: { DONE: 5 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }])
     const bodies = captureComplete()
     const dialog = await openComplete(user)
     expect(within(dialog).getByTestId('cycle-complete-incomplete')).toHaveTextContent('0미완료')

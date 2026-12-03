@@ -24,6 +24,7 @@ function cycle(overrides: Partial<CycleResponse>): CycleResponse {
     projectId: 1,
     name: '스프린트',
     goal: null,
+    capacityMinutes: null,
     startDate: null,
     endDate: null,
     status: 'ACTIVE',
@@ -43,11 +44,11 @@ const CYCLES: CycleResponse[] = [
 ];
 
 const PROGRESS: CycleProgress[] = [
-  { cycleId: 1, total: 3, done: 1, byStatus: { DONE: 1, TODO: 2 } },
-  { cycleId: 2, total: 2, done: 0, byStatus: { TODO: 2 } },
-  { cycleId: 3, total: 1, done: 0, byStatus: { TODO: 1 } },
+  { cycleId: 1, total: 3, done: 1, byStatus: { DONE: 1, TODO: 2 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 },
+  { cycleId: 2, total: 2, done: 0, byStatus: { TODO: 2 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 },
+  { cycleId: 3, total: 1, done: 0, byStatus: { TODO: 1 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 },
   // 미정 스프린트 — 행(상위 작업)은 0 인데 하위 이슈 2건이 있는 경우.
-  { cycleId: 4, total: 2, done: 0, byStatus: { TODO: 2 } },
+  { cycleId: 4, total: 2, done: 0, byStatus: { TODO: 2 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 },
 ];
 
 // 구간별 이슈 — #11 은 스프린트 12·핫픽스 주간 두 사이클에 모두 속한다(M:N).

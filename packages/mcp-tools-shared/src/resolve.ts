@@ -15,7 +15,7 @@ export interface ProjectMetaClient {
   getProjectVersions(projectKey: string): Promise<ProjectVersionRow[]>;
   getProjectMilestones(projectKey: string): Promise<{ id: number; name: string; dueDate?: string | null; description?: string | null }[]>;
   getProjectCycles(projectKey: string): Promise<
-    { id: number; name: string; status?: string; goal?: string | null; startDate?: string | null; endDate?: string | null }[]
+    { id: number; name: string; status?: string; goal?: string | null; startDate?: string | null; endDate?: string | null; capacityMinutes?: number | null }[]
   >;
   /** GET /projects/{key}/fields — 커스텀 필드 정의(WP-356). options 는 SELECT·MULTI_SELECT 만. */
   getProjectFields(projectKey: string): Promise<ProjectFieldDef[]>;

@@ -21,6 +21,7 @@ function cycle(id: number, status: CycleResponse['status'], startDate: string | 
     startDate,
     endDate: null,
     status,
+    capacityMinutes: null,
     createdAt: '',
     updatedAt: '',
   };

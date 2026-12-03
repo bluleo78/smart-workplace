@@ -12,12 +12,13 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { projectIssuesPath } from '@/lib/projectTabPaths';
 
+import { CycleCapacityBar } from '../../components/cycle/CycleCapacityBar';
 import { CycleCompleteDialog } from '../../components/cycle/CycleCompleteDialog';
 import { CycleFormDialog } from '../../components/cycle/CycleFormDialog';
 import { CycleProgressBar } from '../../components/cycle/CycleProgressBar';
 import { useCycleProgress, useCycles, useDeleteCycle } from '../../hooks/queries/useCycles';
 import { useCanManageProjectOf } from '../../hooks/useCanManageProject';
-import { cycleMetaText } from '../../lib/cycleMeta';
+import { cycleMetaText, emptyCycleProgress } from '../../lib/cycleMeta';
 import { deletionImpactNote } from '../../lib/deletionImpact';
 import type { CycleProgress, CycleResponse } from '../../types/cycle';
 import { CYCLE_STATUS_LABEL } from '../../types/cycle';
@@ -146,9 +147,11 @@ export default function CyclesPage() {
                   </div>
                 )}
               </div>
-              <div className="mt-3">
+              <div className="mt-3 space-y-2">
+                {/* 담은 양 / 팀 가용량(WP-2308) — 둘 다 없으면 그리지 않는다. */}
+                <CycleCapacityBar capacity={c.capacityMinutes} progress={progressById.get(c.id)} cycleId={c.id} />
                 <CycleProgressBar
-                  progress={progressById.get(c.id) ?? { cycleId: c.id, total: 0, done: 0, byStatus: {} }}
+                  progress={progressById.get(c.id) ?? emptyCycleProgress(c.id)}
                 />
               </div>
             </li>

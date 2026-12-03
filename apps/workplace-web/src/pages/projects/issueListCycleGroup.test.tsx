@@ -17,7 +17,7 @@ import { createIssue } from '../../../e2e/factories/issue.factory'
 import { createMember } from '../../../e2e/factories/project.factory'
 
 function cycle(overrides: Partial<CycleResponse>): CycleResponse {
-  return { id: 1, projectId: 1, name: '스프린트', goal: null, startDate: null, endDate: null, status: 'ACTIVE', createdAt: '', updatedAt: '', ...overrides }
+  return { id: 1, projectId: 1, name: '스프린트', goal: null, startDate: null, endDate: null, status: 'ACTIVE', capacityMinutes: null, createdAt: '', updatedAt: '', ...overrides }
 }
 
 // 진행 중 2개, 예정 2개(미정 포함), 완료 1개 — E2E 와 같은 데이터.
@@ -29,11 +29,11 @@ const CYCLES: CycleResponse[] = [
   cycle({ id: 5, name: '스프린트 11', status: 'COMPLETED', startDate: '2026-09-01', endDate: '2026-09-14' }),
 ]
 const PROGRESS: CycleProgress[] = [
-  { cycleId: 1, total: 3, done: 1, byStatus: { DONE: 1, TODO: 2 } },
-  { cycleId: 2, total: 2, done: 0, byStatus: { TODO: 2 } },
-  { cycleId: 3, total: 1, done: 0, byStatus: { TODO: 1 } },
+  { cycleId: 1, total: 3, done: 1, byStatus: { DONE: 1, TODO: 2 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 },
+  { cycleId: 2, total: 2, done: 0, byStatus: { TODO: 2 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 },
+  { cycleId: 3, total: 1, done: 0, byStatus: { TODO: 1 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 },
   // 미정 스프린트 — 행(상위 작업)은 0 인데 하위 이슈 2건이 있는 경우.
-  { cycleId: 4, total: 2, done: 0, byStatus: { TODO: 2 } },
+  { cycleId: 4, total: 2, done: 0, byStatus: { TODO: 2 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 },
 ]
 // 구간별 이슈 — #11 은 스프린트 12·핫픽스 주간 두 사이클에 모두 속한다(M:N).
 const ISSUES_BY_CYCLE: Record<string, IssueResponse[]> = {

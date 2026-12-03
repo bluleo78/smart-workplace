@@ -32,7 +32,7 @@ const FIELD_DEFS: IssueFieldDef[] = [
 
 const CYCLE: CycleResponse = {
   id: 3, projectId: 1, name: 'GW-3', goal: null, startDate: '2026-10-19', endDate: '2026-10-30',
-  status: 'ACTIVE', createdAt: '', updatedAt: '',
+  status: 'ACTIVE', capacityMinutes: null, createdAt: '', updatedAt: '',
 };
 
 // 완료 이슈 — 마감 10/21, 서울 10/23 14:05 완료 → 「✓ 10월 23일」 + 「+2일」. 사이클 둘(첫 이름 + `+1`).
