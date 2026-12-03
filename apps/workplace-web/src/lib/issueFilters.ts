@@ -18,7 +18,7 @@ import { parseValidDateKey } from './formatters';
 import { COLS_PARAM } from './issueListColumns';
 
 const STATUSES = ['TODO', 'IN_PROGRESS', 'DONE', 'CANCELED'] as const;
-const GROUP_BYS = ['status', 'assignee', 'priority', 'cycle', 'epic'] as const;
+const GROUP_BYS = ['status', 'assignee', 'reporter', 'priority', 'cycle', 'epic'] as const;
 
 // id 토큰 하나 — 십진 양의 정수(안전 정수 범위)만 받는다. 1.5·2.0·1e3·1e20 처럼 Number 로는 유한한 양수지만
 // 서버가 id 로 받지 않는 값은 버린다 — 그대로 보내면 400 이 나 「검색 결과 없음」처럼 보였다(WP-858).

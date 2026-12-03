@@ -22,6 +22,7 @@ import com.workplace.issue.dto.IssueSortCursor;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.exception.InvalidCursorException;
 import com.workplace.issue.repository.KeysetSeek.SeekKey;
+import com.workplace.jooq.tables.User;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -77,6 +78,12 @@ public class IssueSortedRepository {
                   .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(ISSUE.ID)))
           .as("sk_as");
 
+  /**
+   * 보고자 사용자(WP-2321) — 보고자는 이슈당 하나라 담당자처럼 LATERAL 집계가 필요 없고 LEFT JOIN 으로 이름을 읽는다. 보고자 없음(NULL, 시스템
+   * 이슈)도 행이 빠지지 않고 이름이 NULL 로 남는다.
+   */
+  private static final User REPORTER_USER = USER.as("sk_rp");
+
   private final DSLContext dsl;
   private final IssueRepository issueRepository;
 
@@ -126,6 +133,7 @@ public class IssueSortedRepository {
    *       섞이지 않게 묶는다.
    *   <li>assignee: 담당자 이름(user.name) 중 가장 앞서는 것(min) — 담당자가 여럿이어도 정해진 하나로 정렬하려고 「추가 순서」 대신 이름 최솟값을
    *       쓴다(추가 시각은 같은 트랜잭션에서 같을 수 있다). 담당자 없음은 방향과 무관하게 맨 뒤.
+   *   <li>reporter: 보고자 이름(user.name). 보고자 없음(시스템이 만든 이슈, reporter_id NULL)은 방향과 무관하게 맨 뒤(WP-2321).
    * </ul>
    *
    * @param cursor 이전 페이지 마지막 행의 커서, 첫 페이지면 null — 같은 정렬에서 나온 것이어야 한다({@link IssueSortCursor#fits})
@@ -169,6 +177,9 @@ public class IssueSortedRepository {
     Table<?> from = IssueRepository.ISSUE_WITH_STATUS;
     if (sort.has(IssueSort.Field.ASSIGNEE)) {
       from = from.leftJoin(ASSIGNEE_NAME).on(trueCondition());
+    }
+    if (sort.has(IssueSort.Field.REPORTER)) {
+      from = from.leftJoin(REPORTER_USER).on(REPORTER_USER.ID.eq(ISSUE.REPORTER_ID));
     }
     Result<Record> result =
         dsl.select(fields).from(from).where(base.and(seek)).orderBy(orderBy).limit(size).fetch();
@@ -219,6 +230,7 @@ public class IssueSortedRepository {
         }
         case ASSIGNEE ->
             nullsLast(parts, a, ASSIGNEE_NAME.field("sk_assignee_name", String.class), "", d, TEXT);
+        case REPORTER -> nullsLast(parts, a, REPORTER_USER.NAME, "", d, TEXT);
       }
     }
     if (!sort.has(IssueSort.Field.UPDATED_AT)) {

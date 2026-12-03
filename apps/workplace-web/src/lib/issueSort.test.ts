@@ -2,12 +2,14 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  columnSortKey,
   cycleHeaderSort,
   displayedSort,
   normalizeSort,
   pickSortDirection,
   pickSortKey,
   sortChipLabel,
+  sortMenuModel,
   withSortParams,
 } from './issueSort';
 
@@ -79,5 +81,13 @@ describe('withSortParams — 정렬 쓰기의 단일 경로', () => {
     const s = { key: 'assignee', direction: 'asc' } as const;
     expect(withSortParams(new URLSearchParams('label=3&priority=HIGH'), s).toString())
       .toBe(withSortParams(new URLSearchParams('priority=HIGH&label=3&sort=dueDate'), s).toString());
+  });
+});
+
+describe('보고자 정렬 (WP-2321)', () => {
+  it('정렬 메뉴 기준 맨 끝에 보고자가 있고 열 머리도 보고자 정렬에 연결된다', () => {
+    const keys = sortMenuModel(null).keys;
+    expect(keys[keys.length - 1]).toMatchObject({ value: 'reporter', label: '보고자' });
+    expect(columnSortKey('reporter')).toBe('reporter');
   });
 });

@@ -129,6 +129,95 @@ class IssueSortTest extends IntegrationTestBase {
         .containsExactly(bobOnly, aliceOnly, both, none2, none1);
   }
 
+  /** 이슈 보고자를 시스템(NULL)으로 바꾼다 — 시스템이 만든 이슈. */
+  private void makeSystem(long issueId) {
+    dsl.update(ISSUE).set(ISSUE.REPORTER_ID, (Long) null).where(ISSUE.ID.eq(issueId)).execute();
+  }
+
+  /** 보고자를 정한 이슈 — 수정 시각은 시드 순서대로 1초씩 늘린다. */
+  private long seedReported(String title, long reporter) {
+    return fx.issue(p, title, reporter, null, null, null, T0.plusSeconds(++tick));
+  }
+
+  @Test
+  void reporterSortsByNameAndSystemLast() {
+    long ga = fx.loginUser("aa");
+    long na = fx.loginUser("bb");
+    long byNa = seedReported("na", na);
+    long system = seedReported("system", me);
+    makeSystem(system);
+    long byGa = seedReported("ga", ga);
+
+    assertThat(ids(page(sort("reporter", "asc"), 100, null))).containsExactly(byGa, byNa, system);
+    assertThat(ids(page(sort("reporter", "desc"), 100, null))).containsExactly(byNa, byGa, system);
+  }
+
+  @Test
+  void reporterSortPagingHasNoGapOrDuplicate() {
+    long ga = fx.loginUser("aa");
+    long na = fx.loginUser("bb");
+    List<Long> gaIds = new ArrayList<>();
+    List<Long> naIds = new ArrayList<>();
+    List<Long> sysIds = new ArrayList<>();
+    for (int i = 0; i < 5; i++) gaIds.add(seedReported("ga" + i, ga));
+    for (int i = 0; i < 3; i++) naIds.add(seedReported("na" + i, na));
+    for (int i = 0; i < 2; i++) {
+      long id = seedReported("sys" + i, me);
+      makeSystem(id);
+      sysIds.add(id);
+    }
+    // 같은 보고자 안은 수정 시각 DESC(나중 시드 먼저), 시스템이 맨 뒤.
+    List<Long> expected = new ArrayList<>();
+    for (List<Long> g : List.of(gaIds, naIds, sysIds)) {
+      List<Long> rev = new ArrayList<>(g);
+      java.util.Collections.reverse(rev);
+      expected.addAll(rev);
+    }
+    assertThat(pageThrough(sort("reporter", "asc"), 3)).containsExactlyElementsOf(expected);
+  }
+
+  @Test
+  void groupCountsByReporterIncludesSystemAsNullKey() {
+    long ga = fx.loginUser("aa");
+    long na = fx.loginUser("bb");
+    // 가의 한 건은 처음부터 DONE — 아래 status=TODO 필터에서 빠지는지 본다.
+    fx.issue(p, "ga1", ga, null, null, "DONE", T0.plusSeconds(++tick));
+    seedReported("ga2", ga);
+    seedReported("na1", na);
+    makeSystem(seedReported("sys", me));
+
+    var counts = issueSearchService.groupCounts(me, p.key(), Map.of("groupBy", "reporter"));
+    Map<String, Integer> byKey = new HashMap<>();
+    counts.groups().forEach(g -> byKey.put(g.key(), g.count()));
+    assertThat(counts.groupBy()).isEqualTo("reporter");
+    assertThat(byKey)
+        .hasSize(3)
+        .containsEntry(String.valueOf(ga), 2)
+        .containsEntry(String.valueOf(na), 1)
+        .containsEntry(null, 1);
+
+    // 검색 필터가 총계에도 걸린다 — DONE 한 건은 status=TODO 에서 빠진다.
+    var todo =
+        issueSearchService.groupCounts(
+            me, p.key(), Map.of("groupBy", "reporter", "status", "TODO"));
+    Map<String, Integer> todoByKey = new HashMap<>();
+    todo.groups().forEach(g -> todoByKey.put(g.key(), g.count()));
+    // 걸러진 총계 전체 — 가(1)·나(1)·시스템(null, 1) 세 묶음.
+    assertThat(todoByKey)
+        .hasSize(3)
+        .containsEntry(String.valueOf(ga), 1)
+        .containsEntry(String.valueOf(na), 1)
+        .containsEntry(null, 1);
+  }
+
+  @Test
+  void groupCountsInvalidGroupByMentionsReporter() {
+    assertThatThrownBy(
+            () -> issueSearchService.groupCounts(me, p.key(), Map.of("groupBy", "label")))
+        .isInstanceOf(InvalidCursorException.class)
+        .hasMessageContaining("reporter");
+  }
+
   @Test
   void multiKeyPositionalDirections() {
     long aLow = seed(p, "a-low", "LOW", date(10, 1), null);

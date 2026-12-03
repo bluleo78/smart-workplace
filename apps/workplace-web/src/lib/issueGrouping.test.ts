@@ -151,6 +151,37 @@ describe('toIssuePriority (WP-886)', () => {
   });
 });
 
+describe('groupIssues - reporter', () => {
+  it('같은 이름 두 보고자는 입력 순서와 무관하게 보고자 id 숫자 순으로 묶인다', () => {
+    // id 가 큰 쪽(10)이 먼저 들어와도, 자릿수가 달라도(9 < 10) 숫자 순이어야 한다 — 글자 비교면 r-10 이 앞선다.
+    const issues = [
+      mk({ id: 1, reporterId: 10, reporter: user(10, '가') }),
+      mk({ id: 2, reporterId: 9, reporter: user(9, '가') }),
+    ];
+    const groups = groupIssues(issues, 'reporter');
+    expect(groups.map((g) => g.key)).toEqual(['r-9', 'r-10']);
+  });
+
+  it('보고자 그룹 — 이름순, 시스템은 마지막', () => {
+    const issues = [
+      mk({ id: 1, reporterId: 20, reporter: user(20, '나') }),
+      mk({ id: 2, reporterId: 21, reporter: user(21, '가') }),
+      mk({ id: 3, reporterId: 21, reporter: user(21, '가') }),
+      mk({ id: 4, reporterId: null }),
+    ];
+    const groups = groupIssues(issues, 'reporter');
+    expect(groups.map((g) => g.key)).toEqual(['r-21', 'r-20', 'system']);
+    expect(groups.map((g) => g.label)).toEqual(['가', '나', '시스템']);
+    expect(groups[0].issues.map((i) => i.id)).toEqual([2, 3]);
+  });
+
+  it('보고자 요약이 없는 행도 묶음에 남는다', () => {
+    const groups = groupIssues([mk({ id: 1, reporterId: 9 })], 'reporter');
+    expect(groups.map((g) => g.key)).toEqual(['r-9']);
+    expect(groups[0].label).toBe('알 수 없는 사용자');
+  });
+});
+
 describe('groupIssues - assignee', () => {
   it('존재하는 담당자 버킷만 이름순으로, 미지정은 마지막에 둔다', () => {
     const issues = [
@@ -316,6 +347,12 @@ describe('groupCountsByKey (WP-472)', () => {
     const m = groupCountsByKey({ groupBy: 'assignee', groups: [{ key: '7', count: 2 }, { key: null, count: 5 }] });
     expect(m.get('u-7')).toBe(2);
     expect(m.get('unassigned')).toBe(5);
+  });
+
+  it('보고자 총계는 r-{id}, 보고자 없음(시스템)은 system 으로 옮긴다', () => {
+    const m = groupCountsByKey({ groupBy: 'reporter', groups: [{ key: '2', count: 3 }, { key: null, count: 1 }] });
+    expect(m.get('r-2')).toBe(3);
+    expect(m.get('system')).toBe(1);
   });
 
   it('응답이 없으면 빈 맵', () => {

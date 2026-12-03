@@ -399,6 +399,68 @@ describe('사용자 정의 상태 (WP-808)', () => {
   })
 })
 
+// WP-2321: 보고자 정렬·그룹 — 정렬 메뉴·열 머리·그룹 머리 총계·보드 레인이 보고자를 쓴다.
+describe('보고자 정렬·그룹 (WP-2321)', () => {
+  const kim = { id: 2, username: 'kim', name: '김개발', kind: 'HUMAN' as const }
+  const lee = { id: 3, username: 'lee', name: '이기획', kind: 'HUMAN' as const }
+  // 보고자 둘 + 시스템(reporterId null) 이슈.
+  const issues = () => [
+    createIssue({ id: 1, number: 1, title: '김 1', reporterId: 2, reporter: kim }),
+    createIssue({ id: 2, number: 2, title: '김 2', reporterId: 2, reporter: kim }),
+    createIssue({ id: 3, number: 3, title: '이 1', reporterId: 3, reporter: lee }),
+    createIssue({ id: 4, number: 4, title: '시스템 1', reporterId: null, reporter: null }),
+  ]
+
+  test('정렬 메뉴에서 보고자를 고르면 목록 요청에 sort=reporter', async () => {
+    const { user, api, location } = openList([createIssue({ number: 7 })])
+    await screen.findByTestId('issue-row-7')
+    await user.click(screen.getByTestId('issue-sort-chip'))
+    await user.click(await screen.findByTestId('issue-sort-key-reporter'))
+    await waitFor(() => expect(api.lastBodySearch()?.searchParams.get('sort')).toBe('reporter'))
+    expect(api.lastBodySearch()?.searchParams.get('direction')).toBe('asc')
+    expect(location()).toMatch(/sort=reporter/)
+  })
+
+  test('보고자 열 머리 클릭은 정렬 메뉴와 같은 주소', async () => {
+    const { user, location } = openList([createIssue({ number: 7 })])
+    await screen.findByTestId('issue-row-7')
+    // 보고자 열은 기본 숨김 — 열 메뉴에서 켠다.
+    await user.click(screen.getByTestId('issue-column-picker'))
+    await user.click(await screen.findByTestId('issue-column-option-reporter'))
+    await user.keyboard('{Escape}')
+    await user.click(await screen.findByTestId('issue-sort-head-reporter'))
+    await waitFor(() => expect(location()).toMatch(/sort=reporter&direction=asc/))
+  })
+
+  test('그룹 보고자 — 묶음 머리 개수는 서버 총계, 시스템 묶음은 맨 뒤', async () => {
+    const counts: URL[] = []
+    openList(issues(), {
+      path: `/projects/${KEY}?group=reporter`,
+      extra: [
+        http.get(`${API}/projects/${KEY}/issues/group-counts`, ({ request }) => {
+          counts.push(new URL(request.url))
+          return HttpResponse.json({ groupBy: 'reporter', groups: [{ key: '2', count: 5 }, { key: '3', count: 1 }, { key: null, count: 1 }] })
+        }),
+      ],
+    })
+    expect(await screen.findByTestId('list-group-toggle-r-2')).toHaveTextContent('김개발')
+    await waitFor(() => expect(screen.getByTestId('list-group-count-r-2')).toHaveTextContent(/^5$/))
+    expect(screen.getByTestId('list-group-toggle-system')).toHaveTextContent('시스템')
+    await waitFor(() => expect(screen.getByTestId('list-group-count-system')).toHaveTextContent(/^1$/))
+    const keys = screen.getAllByTestId(/^list-group-toggle-/).map((e) => e.getAttribute('data-testid'))
+    expect(keys).toEqual(['list-group-toggle-r-2', 'list-group-toggle-r-3', 'list-group-toggle-system'])
+    expect(counts.at(-1)?.searchParams.get('groupBy')).toBe('reporter')
+  })
+
+  test('보드 그룹 보고자 — 보고자마다 레인, 시스템 레인은 맨 뒤', async () => {
+    openList(issues(), { path: `/projects/${KEY}?view=board&group=reporter` })
+    expect(await screen.findByTestId('board-lane-r-2')).toHaveAccessibleName('김개발 레인')
+    const lanes = screen.getAllByTestId(/^board-lane-(r-\d+|system)$/).map((l) => l.getAttribute('data-testid'))
+    expect(lanes).toEqual(['board-lane-r-2', 'board-lane-r-3', 'board-lane-system'])
+    expect(screen.getByTestId('board-lane-system')).toHaveAccessibleName('시스템 레인')
+  })
+})
+
 // WP-1238: 정렬 — 열 머리 클릭(오름차순 → 내림차순 → 기본)과 필터 막대 「⇅ 정렬」 칩 메뉴가 같은 URL(sort·direction)과 검색 파라미터를 쓴다.
 describe('정렬 (WP-1238)', () => {
   /** 이슈 본문 목록 검색(에픽 패널 조회 제외 — 그쪽은 정렬을 싣지 않는다)의 마지막 정렬 파라미터. */

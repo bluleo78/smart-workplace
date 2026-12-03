@@ -108,7 +108,7 @@ public class IssueSearchService {
 
   /** 그룹별 총계를 낼 수 있는 기준(WP-472) — 에픽·사이클 그룹은 구간별로 따로 불러오거나 필터가 없어 대상이 아니다. */
   private static final java.util.Set<String> COUNTABLE_GROUPS =
-      java.util.Set.of("status", "statusId", "priority", "assignee");
+      java.util.Set.of("status", "statusId", "priority", "assignee", "reporter");
 
   /**
    * 목록 그룹별 총계(WP-472) — 검색과 같은 params(cursor·size 무시)로 거른 이슈를 groupBy 기준으로 센다. 권한도 검색과
@@ -118,7 +118,8 @@ public class IssueSearchService {
       Long callerId, String projectKey, Map<String, String> params) {
     String groupBy = params.get("groupBy");
     if (groupBy == null || !COUNTABLE_GROUPS.contains(groupBy)) {
-      throw new InvalidCursorException("groupBy 는 status·statusId·priority·assignee 중 하나여야 합니다");
+      throw new InvalidCursorException(
+          "groupBy 는 status·statusId·priority·assignee·reporter 중 하나여야 합니다");
     }
     var project = accessGuard.assertReadable(projectKey, callerId);
     IssueSearchQuery query = parse(callerId, project.id(), params);
