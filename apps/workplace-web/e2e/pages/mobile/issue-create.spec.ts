@@ -327,7 +327,8 @@ test.describe('생성 칩 줄', () => {
     await priority.dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true });
     await priority.dispatchEvent('pointerup', { pointerType: 'touch', isPrimary: true });
     // 실제 마우스로 칩 위에서 눌러 다른 칩까지 끌고 뗀다(click 은 버튼에 떨어지지 않음).
-    const a = (await page.getByTestId('create-chip-due').boundingBox())!;
+    // 시작 칩은 라벨 칩 — 라벨 칩(WP-2311)이 더해져 마감 칩은 390px 화면 밖(칩 줄 스크롤 너머)으로 밀렸다.
+    const a = (await page.getByTestId('create-chip-label').boundingBox())!;
     const b = (await priority.boundingBox())!;
     await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
     await page.mouse.down();
@@ -335,7 +336,7 @@ test.describe('생성 칩 줄', () => {
     await page.mouse.up();
     await expect(title).toBeFocused();
     await expect(page.getByTestId('create-priority-sheet')).toHaveCount(0);
-    await expect(page.getByTestId('create-due-sheet')).toHaveCount(0);
+    await expect(page.getByTestId('create-label-sheet')).toHaveCount(0);
     // 이어서 칩 탭 → 시트 → 선택 → 제목으로 복귀.
     await priority.click();
     await expect(page.getByTestId('create-priority-sheet')).toBeVisible();
