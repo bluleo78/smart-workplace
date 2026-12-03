@@ -32,6 +32,17 @@ export function formatMinutesShort(m: number): string {
   return joinHm(m, 'h', 'm', ' ');
 }
 
+/**
+ * 넘침이 숨지 않는 비율(%) = part ÷ whole — 넘치지 않으면 내림, 넘치면 올림, 상한 없음(125 가능). 반올림하면 996/1000·1004/1000 이
+ * 모두 100% 가 되어 문구로만 알리는 넘침이 경계에서 숨는다. 정수 나눗셈이라 부동소수 오차(29% → 28.999…)도 없다. whole 이 0 이하면 null.
+ * 사이클 담은 양(capacitySummary)·내 작업 개요 「추정 대비 실제」가 쓴다.
+ */
+export function overflowAwarePercent(part: number, whole: number): number | null {
+  if (whole <= 0) return null;
+  const scaled = part * 100;
+  return part > whole ? Math.ceil(scaled / whole) : Math.floor(scaled / whole);
+}
+
 /** 진행률(%) = 쓴 시간 / 예상, 반올림·상한 없음(125 가능). 예상이 없거나 0 이하면 null(막대를 그리지 않는다). */
 export function progressPercent(spent: number, estimate: number | null): number | null {
   if (estimate == null || estimate <= 0) return null;

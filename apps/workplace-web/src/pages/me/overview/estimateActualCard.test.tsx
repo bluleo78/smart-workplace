@@ -54,6 +54,15 @@ describe('추정 대비 실제 카드', () => {
     expect(screen.queryByTestId('overview-estimate-actual-list-heading')).toBeNull()
   })
 
+  test('비율은 넘치지 않으면 내림·넘치면 올림 — 100% 경계에서 넘침이 숨지 않는다', () => {
+    renderCard({ count: 3, estimateMinutes: 3000, spentMinutes: 3000, top: [item(1, '조금 모자람', 1000, 996), item(2, '조금 넘침', 1000, 1004), item(3, '딱 맞음', 1000, 1000)] })
+    const rows = within(screen.getByTestId('overview-estimate-actual-list')).getAllByRole('listitem')
+    expect(rows[0]).toHaveTextContent('(99%)')
+    expect(rows[1]).toHaveTextContent('(101%)')
+    expect(rows[2]).toHaveTextContent('(100%)')
+    expect(screen.getByTestId('overview-estimate-actual-summary')).toHaveTextContent('(100%)')
+  })
+
   test('쓴 시간이 0 이면 0분 (0%)', () => {
     renderCard({ count: 1, estimateMinutes: 60, spentMinutes: 0, top: [] })
     expect(screen.getByTestId('overview-estimate-actual-summary')).toHaveTextContent('예상 1시간 · 쓴 0분 (0%)')
