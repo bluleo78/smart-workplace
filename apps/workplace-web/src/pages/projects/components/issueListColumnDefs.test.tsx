@@ -38,6 +38,32 @@ function cellText(key: Parameters<typeof buildColumnDefs>[0][number], it: IssueR
 
 const entry = (defId: number, type: FieldType, value: unknown): IssueFieldEntry => ({ defId, name: '', type, value })
 
+describe('시간 열(WP-2307)', () => {
+  it('머리글은 예상·쓴 시간·남은 시간이고 폭 5rem', () => {
+    const defs = buildColumnDefs(['estimate', 'spent', 'remaining'], FIELDS)
+    expect(defs.map((d) => d.header)).toEqual(['예상', '쓴 시간', '남은 시간'])
+    expect(defs.every((d) => d.widthRem === 5)).toBe(true)
+  })
+
+  it('예상: 330분은 「5h 30m」, 없으면 「—」', () => {
+    expect(cellText('estimate', issue({ estimateMinutes: 330 }))).toBe('5h 30m')
+    expect(cellText('estimate', issue({ estimateMinutes: null }))).toBe('—')
+    expect(cellText('estimate', issue())).toBe('—')
+  })
+
+  it('쓴 시간: 0 이거나 없으면 「—」(기록 없음)', () => {
+    expect(cellText('spent', issue({ spentMinutes: 90 }))).toBe('1h 30m')
+    expect(cellText('spent', issue({ spentMinutes: 0 }))).toBe('—')
+    expect(cellText('spent', issue())).toBe('—')
+  })
+
+  it('남은 시간: 0 은 「0m」(다 끝남), null 은 「—」', () => {
+    expect(cellText('remaining', issue({ remainingMinutes: 0 }))).toBe('0m')
+    expect(cellText('remaining', issue({ remainingMinutes: 45 }))).toBe('45m')
+    expect(cellText('remaining', issue({ remainingMinutes: null }))).toBe('—')
+  })
+})
+
 describe('buildColumnDefs', () => {
   it('정의 없는 커스텀 필드 키(cf99)는 건너뛰고 나머지 순서를 유지한다', () => {
     const defs = buildColumnDefs(['priority', 'cf99', 'due', 'cf8'], FIELDS)

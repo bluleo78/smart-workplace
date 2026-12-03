@@ -19,6 +19,10 @@ export type BuiltinColumnKey =
   // 수정 버전·영향 버전(WP-888) — 기본 꺼짐. 보관 안 된 버전이 없는 프로젝트는 열 고르기에 보이지 않는다.
   | 'fixVersions'
   | 'affectsVersions'
+  // 시간 열 셋(WP-2307) — 예상·쓴 시간·남은 시간. 서버 내보내기 열 키와 같은 이름·순서.
+  | 'estimate'
+  | 'spent'
+  | 'remaining'
 
 /** 선택 열 키 — 내장 키 또는 커스텀 필드 `cf<필드 id>`. */
 export type IssueListColumnKey = BuiltinColumnKey | `cf${number}`
@@ -41,6 +45,9 @@ export const BUILTIN_ORDER: BuiltinColumnKey[] = [
   'components',
   'fixVersions',
   'affectsVersions',
+  'estimate',
+  'spent',
+  'remaining',
 ]
 
 /** 열 구성을 싣는 URL 쿼리 파라미터 이름. */

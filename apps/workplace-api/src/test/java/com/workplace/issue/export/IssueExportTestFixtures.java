@@ -33,6 +33,42 @@ final class IssueExportTestFixtures {
       ParentRef parent,
       IssueTypeSummary type,
       List<com.workplace.issue.dto.IssueFieldEntry> customFields) {
+    return build(
+        number,
+        title,
+        priority,
+        due,
+        created,
+        assignees,
+        parent,
+        type,
+        customFields,
+        null,
+        null,
+        0);
+  }
+
+  /** 예상·남은(표시값)·쓴 시간만 정한 이슈(WP-2307). */
+  static IssueResponse timed(int number, Integer estimate, Integer remaining, int spent) {
+    return build(
+        number, "t", null, null, null, List.of(), null, null, List.of(), estimate, remaining,
+        spent);
+  }
+
+  /** 모든 칸을 받는 조립 — full·timed 가 함께 쓴다. */
+  private static IssueResponse build(
+      int number,
+      String title,
+      String priority,
+      LocalDate due,
+      Instant created,
+      List<UserSummary> assignees,
+      ParentRef parent,
+      IssueTypeSummary type,
+      List<com.workplace.issue.dto.IssueFieldEntry> customFields,
+      Integer estimate,
+      Integer remaining,
+      int spent) {
     return new IssueResponse(
         (long) number,
         "WP",
@@ -74,7 +110,11 @@ final class IssueExportTestFixtures {
         List.of(),
         null,
         null,
-        null);
+        null,
+        null,
+        estimate,
+        remaining,
+        spent);
   }
 
   static IssueFieldDefResponse def(long id, String name, String type, int position) {

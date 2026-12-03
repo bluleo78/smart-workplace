@@ -27,6 +27,8 @@ export const ISSUE_SORT_LABEL: Record<IssueSortKey, string> = {
   status: '상태',
   assignee: '담당자',
   reporter: '보고자',
+  estimate: '예상',
+  remaining: '남은',
 };
 
 /** 방향 — 메뉴·시트의 표시 순서. */
@@ -112,7 +114,7 @@ export function sortChipLabel(s: IssueSortValue | null, closedMixed = false): st
 }
 
 /**
- * 목록 열(열 키 — issueListColumns 의 내장 키, 고정 상태 열은 'status') → 정렬 기준. 여기 있는 일곱 열만 머리를 눌러 정렬한다.
+ * 목록 열(열 키 — issueListColumns 의 내장 키, 고정 상태 열은 'status') → 정렬 기준. 여기 있는 아홉 열만 머리를 눌러 정렬한다.
  * 완료일·시작일 등은 서버 정렬 기준에 없어 누를 수 없다(누르면 아무 일 없는 머리를 만들지 않는다).
  */
 export const COLUMN_SORT_KEY: Readonly<Record<string, IssueSortKey>> = {
@@ -123,6 +125,9 @@ export const COLUMN_SORT_KEY: Readonly<Record<string, IssueSortKey>> = {
   due: 'dueDate',
   created: 'createdAt',
   updated: 'updatedAt',
+  // 시간 열(WP-2307) — 쓴 시간은 서버 정렬 기준이 없어 누를 수 없다.
+  estimate: 'estimate',
+  remaining: 'remaining',
 };
 
 /** 열 키의 정렬 기준 — 정렬할 수 없는 열(커스텀 필드 cf<id> 포함)이면 undefined. 프로토타입 이름(constructor 등)에 걸리지 않게 자기 키만 본다. */

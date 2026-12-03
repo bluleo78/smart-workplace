@@ -2,14 +2,17 @@ package com.workplace.issue.repository;
 
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
+import static com.workplace.jooq.Tables.ISSUE_WORKLOG;
 import static com.workplace.jooq.Tables.PROJECT_STATUS;
 import static com.workplace.jooq.Tables.USER;
 import static org.jooq.impl.DSL.coalesce;
+import static org.jooq.impl.DSL.greatest;
 import static org.jooq.impl.DSL.inline;
 import static org.jooq.impl.DSL.lateral;
 import static org.jooq.impl.DSL.min;
 import static org.jooq.impl.DSL.noCondition;
 import static org.jooq.impl.DSL.select;
+import static org.jooq.impl.DSL.sum;
 import static org.jooq.impl.DSL.trueCondition;
 import static org.jooq.impl.DSL.when;
 
@@ -38,6 +41,7 @@ import org.jooq.Result;
 import org.jooq.SelectField;
 import org.jooq.SortField;
 import org.jooq.Table;
+import org.jooq.impl.SQLDataType;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -83,6 +87,18 @@ public class IssueSortedRepository {
    * 이슈)도 행이 빠지지 않고 이름이 NULL 로 남는다.
    */
   private static final User REPORTER_USER = USER.as("sk_rp");
+
+  /**
+   * 쓴 시간(작업 기록 분 합) LATERAL — 남은 정렬(WP-2307)일 때만 붙인다. 남은 표시값이 「저장 남은 ?? max(예상 − 쓴, 0)」이라 저장 칸만으로는
+   * 화면과 같은 순서를 낼 수 없다. 담당자 LATERAL 과 같은 이유(플래그·값·seek 가 한 번 계산한 열을 읽는다)로 스칼라 서브쿼리 대신 쓴다. 기록이 없으면
+   * NULL 한 행(집계)이라 행이 빠지지 않는다. issue_worklog 는 (issue_id, …) 인덱스로 찾는다.
+   */
+  private static final Table<?> SPENT =
+      lateral(
+              select(sum(ISSUE_WORKLOG.MINUTES).cast(SQLDataType.INTEGER).as("sk_spent_minutes"))
+                  .from(ISSUE_WORKLOG)
+                  .where(ISSUE_WORKLOG.ISSUE_ID.eq(ISSUE.ID)))
+          .as("sk_sp");
 
   private final DSLContext dsl;
   private final IssueRepository issueRepository;
@@ -134,6 +150,9 @@ public class IssueSortedRepository {
    *   <li>assignee: 담당자 이름(user.name) 중 가장 앞서는 것(min) — 담당자가 여럿이어도 정해진 하나로 정렬하려고 「추가 순서」 대신 이름 최솟값을
    *       쓴다(추가 시각은 같은 트랜잭션에서 같을 수 있다). 담당자 없음은 방향과 무관하게 맨 뒤.
    *   <li>reporter: 보고자 이름(user.name). 보고자 없음(시스템이 만든 이슈, reporter_id NULL)은 방향과 무관하게 맨 뒤(WP-2321).
+   *   <li>estimate(WP-2307): 예상 분. 예상 없음은 방향과 무관하게 맨 뒤.
+   *   <li>remaining(WP-2307): 남은 표시값 분({@link #remainingMinutes}) — 저장 남은 ?? max(예상 − 쓴, 0). 둘 다
+   *       없으면 맨 뒤. 쓴 시간 LATERAL 은 이 정렬일 때만 붙는다.
    * </ul>
    *
    * @param cursor 이전 페이지 마지막 행의 커서, 첫 페이지면 null — 같은 정렬에서 나온 것이어야 한다({@link IssueSortCursor#fits})
@@ -180,6 +199,9 @@ public class IssueSortedRepository {
     }
     if (sort.has(IssueSort.Field.REPORTER)) {
       from = from.leftJoin(REPORTER_USER).on(REPORTER_USER.ID.eq(ISSUE.REPORTER_ID));
+    }
+    if (sort.has(IssueSort.Field.REMAINING)) {
+      from = from.leftJoin(SPENT).on(trueCondition());
     }
     Result<Record> result =
         dsl.select(fields).from(from).where(base.and(seek)).orderBy(orderBy).limit(size).fetch();
@@ -231,6 +253,10 @@ public class IssueSortedRepository {
         case ASSIGNEE ->
             nullsLast(parts, a, ASSIGNEE_NAME.field("sk_assignee_name", String.class), "", d, TEXT);
         case REPORTER -> nullsLast(parts, a, REPORTER_USER.NAME, "", d, TEXT);
+        // WP-2307 예상(분) — 컬럼 그대로. 없으면 맨 뒤.
+        case ESTIMATE -> nullsLast(parts, a, ISSUE.ESTIMATE_MINUTES, 0, d, INT);
+        // WP-2307 남은(분) — 화면 표시값과 같은 식. 예상·저장 남은 둘 다 없으면 NULL → 맨 뒤.
+        case REMAINING -> nullsLast(parts, a, remainingMinutes(), 0, d, INT);
       }
     }
     if (!sort.has(IssueSort.Field.UPDATED_AT)) {
@@ -254,6 +280,20 @@ public class IssueSortedRepository {
     parts.add(
         new Part<>(a + "null", when(value.isNull(), inline(1)).otherwise(inline(0)), false, INT));
     parts.add(new Part<>(a + "v", coalesce(value, inline(blank)), desc, parse));
+  }
+
+  /**
+   * 남은 시간 표시값(분) — 저장 남은이 있으면 그 값, 없으면 max(예상 − 쓴, 0), 예상도 없으면 NULL. IssueResponse.displayRemaining
+   * 과 같은 규칙을 SQL 로 옮긴 것이다. PostgreSQL GREATEST 는 NULL 인자를 건너뛰어 greatest(NULL, 0) = 0 이 되므로, 예상이 없을
+   * 때는 CASE 로 먼저 NULL 을 낸다(빠뜨리면 예상 없는 이슈가 남은 0 으로 맨 앞에 선다). 쓴 시간은 {@link #SPENT} LATERAL 의 열이다.
+   */
+  private static Field<Integer> remainingMinutes() {
+    Field<Integer> spent = coalesce(SPENT.field("sk_spent_minutes", Integer.class), inline(0));
+    Field<Integer> fromEstimate =
+        when(
+            ISSUE.ESTIMATE_MINUTES.isNotNull(),
+            greatest(ISSUE.ESTIMATE_MINUTES.minus(spent), inline(0)));
+    return coalesce(ISSUE.REMAINING_MINUTES, fromEstimate);
   }
 
   /**

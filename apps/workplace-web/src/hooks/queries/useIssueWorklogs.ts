@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { issueWorklogsApi } from '../../api/issueWorklogs';
 import type { CreateWorklogRequest, UpdateWorklogRequest } from '../../types/issueWorklog';
+import { invalidateParentDetail } from './useIssue';
 import { issueKeys } from './useIssues';
 
 export const worklogKeys = {
@@ -21,11 +22,13 @@ export function useIssueWorklogs(projectKey: string, number: number) {
  * 기록 목록은 detail 키 아래라 detail 접두 무효화 한 번으로 목록·상세·이력이 모두 갱신된다.
  * (detail 쿼리와 worklogs 쿼리가 같은 접두를 공유한다.)
  * 이슈 목록(search) 응답에도 쓴·남은 시간이 실리므로 목록 캐시도 함께 무효화한다(WP-2306).
+ * 부모 상세의 「하위 포함」 합계도 쓴 시간에 따라 바뀌므로 부모 상세도 무효화한다(WP-2307).
  */
 function useInvalidateIssueTime(projectKey: string, number: number) {
   const qc = useQueryClient();
   return () => {
     qc.invalidateQueries({ queryKey: issueKeys.search(projectKey) });
+    invalidateParentDetail(qc, projectKey, number);
     return qc.invalidateQueries({ queryKey: issueKeys.detail(projectKey, number) });
   };
 }

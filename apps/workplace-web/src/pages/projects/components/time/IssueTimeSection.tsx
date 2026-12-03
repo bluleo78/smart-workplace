@@ -48,6 +48,10 @@ export function IssueTimeSection({ issue, projectKey, number, canEdit, canLog }:
   const spent = summary.spentMinutes ?? 0;
   const remaining = summary.remainingMinutes ?? null;
   const percent = progressPercent(spent, estimate);
+  // 하위 포함 합계(WP-2307) — 읽을 수 있는 하위가 없거나 구버전 서버면 없음(줄을 그리지 않는다).
+  const rollup = issue.timeRollup;
+  /** 합계 줄 값 — 없음(null)은 「—」. */
+  const fmtOrDash = (m: number | null) => (m != null ? formatMinutes(m) : '—');
   const worklogs = useIssueWorklogs(projectKey, number);
   const logs = worklogs.data ?? [];
   const [dialog, setDialog] = useState<WorklogDialogState>(null);
@@ -95,6 +99,14 @@ export function IssueTimeSection({ issue, projectKey, number, canEdit, canLog }:
           </dd>
         </div>
       </dl>
+
+      {rollup && (
+        <p className="mt-1 text-xs text-muted-foreground tabular-nums" data-testid="issue-time-rollup">
+          하위 포함 예상 {fmtOrDash(rollup.estimateMinutes)}
+          {' · '}쓴 {formatMinutes(rollup.spentMinutes)}
+          {' · '}남은 {fmtOrDash(rollup.remainingMinutes)}
+        </p>
+      )}
 
       {percent !== null && (
         <div className="mt-2 flex items-center gap-2">

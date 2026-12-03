@@ -55,7 +55,7 @@ class IssueExportColumnsTest {
     assertThat(h)
         .contains(
             "유형", "라벨", "상위 이슈", "에픽", "보고자", "생성일", "수정일", "시작일", "완료일", "사이클", "마일스톤", "구성요소",
-            "수정 버전", "영향 버전", "고객사", "영향도");
+            "수정 버전", "영향 버전", "예상", "쓴 시간", "남은 시간", "고객사", "영향도");
     assertThat(new HashSet<>(h)).hasSameSizeAs(h);
     assertThat(h.get(h.size() - 1)).isEqualTo("링크");
   }
@@ -165,6 +165,44 @@ class IssueExportColumnsTest {
                 .value()
                 .apply(empty))
         .isEmpty();
+  }
+
+  /**
+   * WP-2307: 시간 열 셋 — 머리글·「5h 30m」 꼴 표기, 쓴 시간 0·값 없음은 빈 칸, 남은 0 은 「다 끝남」이라 「0m」, 모든 필드에서는 내장 열 맨
+   * 끝(링크 앞).
+   */
+  @Test
+  void time_columns() {
+    var cols =
+        IssueExportColumns.visible(List.of("remaining", "estimate", "spent"), List.of(), i -> "L");
+    assertThat(headers(cols)).containsExactly("상태", "ID", "제목", "예상", "쓴 시간", "남은 시간", "링크");
+    java.util.function.BiFunction<Integer, IssueResponse, String> cell =
+        (idx, issue) -> cols.get(idx).value().apply(issue);
+
+    IssueResponse a = timed(1, 330, 150, 180);
+    assertThat(cell.apply(3, a)).isEqualTo("5h 30m");
+    assertThat(cell.apply(4, a)).isEqualTo("3h");
+    assertThat(cell.apply(5, a)).isEqualTo("2h 30m");
+
+    IssueResponse b = timed(2, 480, 435, 45);
+    assertThat(cell.apply(3, b)).isEqualTo("8h");
+    assertThat(cell.apply(4, b)).isEqualTo("45m");
+    assertThat(cell.apply(5, b)).isEqualTo("7h 15m");
+
+    // 예상·남은 없음, 쓴 시간 0 → 모두 빈 칸.
+    IssueResponse none = timed(3, null, null, 0);
+    assertThat(cell.apply(3, none)).isEmpty();
+    assertThat(cell.apply(4, none)).isEmpty();
+    assertThat(cell.apply(5, none)).isEmpty();
+
+    // 남은 0 은 값 없음이 아니라 다 끝남 — 「0m」. 쓴 시간이 예상을 넘어도 같다.
+    IssueResponse finished = timed(4, 60, 0, 90);
+    assertThat(cell.apply(4, finished)).isEqualTo("1h 30m");
+    assertThat(cell.apply(5, finished)).isEqualTo("0m");
+
+    var h = headers(IssueExportColumns.all(List.of(), i -> "L"));
+    assertThat(h.subList(h.size() - 5, h.size()))
+        .containsExactly("영향 버전", "예상", "쓴 시간", "남은 시간", "링크");
   }
 
   @Test

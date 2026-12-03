@@ -33,7 +33,10 @@ public record IssueSort(List<Key> keys, boolean closedLast) {
     UPDATED_AT("updatedAt"),
     STATUS("status"),
     ASSIGNEE("assignee"),
-    REPORTER("reporter");
+    REPORTER("reporter"),
+    // WP-2307 예상(분)·남은(표시값, 분) — 값이 없으면 방향과 무관하게 맨 뒤.
+    ESTIMATE("estimate"),
+    REMAINING("remaining");
 
     private final String param;
 

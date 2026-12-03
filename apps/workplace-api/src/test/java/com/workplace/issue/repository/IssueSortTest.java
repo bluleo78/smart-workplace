@@ -2,6 +2,7 @@ package com.workplace.issue.repository;
 
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
+import static com.workplace.jooq.Tables.ISSUE_WORKLOG;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -505,6 +506,71 @@ class IssueSortTest extends IntegrationTestBase {
     assertThat(paged).containsExactly(pHighest, qHigh, qMid, pLow);
   }
 
+  /** WP-2307: 예상 정렬 — 값 순서대로, 예상 없는 이슈는 방향과 무관하게 맨 뒤. */
+  @Test
+  void sort_by_estimate_asc_nulls_last() {
+    long e60 = seedTime("e60", 60, null, 0);
+    long e240 = seedTime("e240", 240, null, 0);
+    long none = seedTime("none", null, null, 0);
+    long e120 = seedTime("e120", 120, null, 100);
+
+    assertThat(ids(page(sort("estimate", "asc"), 100, null)))
+        .containsExactly(e60, e120, e240, none);
+    assertThat(ids(page(sort("estimate", "desc"), 100, null)))
+        .containsExactly(e240, e120, e60, none);
+  }
+
+  /**
+   * WP-2307: 남은 정렬은 화면에 보이는 값(저장 남은 ?? max(예상 − 쓴, 0))으로 매긴다 — 저장 남은 없이 예상 120·기록 100 인 이슈는 20 으로,
+   * 저장 남은 500 인 이슈는 예상(30)과 무관하게 500 으로. 예상도 저장 남은도 없으면 맨 뒤.
+   */
+  @Test
+  void sort_by_remaining_uses_display_value() {
+    long e60 = seedTime("e60", 60, null, 0);
+    long e240 = seedTime("e240", 240, null, 0);
+    long none = seedTime("none", null, null, 0);
+    long e120 = seedTime("e120", 120, null, 100);
+    long r500 = seedTime("r500", 30, 500, 0);
+
+    assertThat(ids(page(sort("remaining", "asc"), 100, null)))
+        .containsExactly(e120, e60, e240, r500, none);
+    assertThat(ids(page(sort("remaining", "desc"), 100, null)))
+        .containsExactly(r500, e240, e60, e120, none);
+  }
+
+  /** WP-2307: 예상·남은 정렬에서 커서로 다음 쪽을 이어 받아도 한 번에 받은 순서와 같다(값 없음 묶음이 쪽 경계에 걸려도). */
+  @Test
+  void sort_by_remaining_cursor_pages() {
+    seedTime("e60", 60, null, 0);
+    seedTime("e240", 240, null, 0);
+    seedTime("none1", null, null, 0);
+    seedTime("e120", 120, null, 100);
+    seedTime("over", 60, null, 90); // 쓴 시간이 예상을 넘으면 남은 0
+    seedTime("none2", null, null, 30);
+    seedTime("r500", 30, 500, 0);
+
+    List<Map<String, String>> sorts =
+        List.of(
+            sort("remaining", "asc"),
+            sort("remaining", "desc"),
+            sort("estimate", "asc"),
+            sort("estimate,remaining", "desc,asc"));
+    for (Map<String, String> base : sorts) {
+      List<Long> all = ids(page(base, 100, null));
+      assertThat(all).as(base.toString()).hasSize(7);
+      for (int size : List.of(1, 2, 3)) {
+        assertThat(pageThrough(base, size))
+            .as(base + " size=" + size)
+            .containsExactlyElementsOf(all);
+      }
+    }
+    // /me/issues 횡단 정렬도 같은 식 — 남은 asc 첫 행은 남은 0 인 over.
+    Map<String, String> mine = new HashMap<>(sort("remaining", "asc"));
+    mine.put("size", "100");
+    List<Long> mineIds = ids(issueSearchService.searchMine(me, mine));
+    assertThat(mineIds).containsExactlyElementsOf(ids(page(sort("remaining", "asc"), 100, null)));
+  }
+
   @Test
   void groupCountsIgnoresSortParams() {
     seed(p, "a", "HIGH", null, null);
@@ -543,6 +609,31 @@ class IssueSortTest extends IntegrationTestBase {
     Long first = assignees.length == 0 ? null : assignees[0];
     long id = fx.issue(p, title, me, first, null, null, at);
     for (int i = 1; i < assignees.length; i++) assign(id, assignees[i]);
+    return id;
+  }
+
+  /**
+   * 예상·저장 남은·쓴 시간(작업 기록 한 줄)을 정한 이슈(WP-2307) — 수정 시각은 {@link #seed} 처럼 시드 순서대로 늘린다.
+   *
+   * @param spent 0 이면 작업 기록을 남기지 않는다
+   */
+  private long seedTime(String title, Integer estimate, Integer remaining, int spent) {
+    Instant at = T0.plusSeconds(++tick);
+    long id = fx.issue(p, title, me, me, null, null, at);
+    dsl.update(ISSUE)
+        .set(ISSUE.ESTIMATE_MINUTES, estimate)
+        .set(ISSUE.REMAINING_MINUTES, remaining)
+        .set(ISSUE.UPDATED_AT, at.atOffset(ZoneOffset.UTC))
+        .where(ISSUE.ID.eq(id))
+        .execute();
+    if (spent > 0) {
+      dsl.insertInto(ISSUE_WORKLOG)
+          .set(ISSUE_WORKLOG.ISSUE_ID, id)
+          .set(ISSUE_WORKLOG.USER_ID, me)
+          .set(ISSUE_WORKLOG.WORK_DATE, date(10, 1))
+          .set(ISSUE_WORKLOG.MINUTES, spent)
+          .execute();
+    }
     return id;
   }
 

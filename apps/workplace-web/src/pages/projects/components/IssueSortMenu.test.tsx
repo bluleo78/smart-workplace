@@ -33,6 +33,17 @@ describe('IssueSortMenu', () => {
     expect(screen.getByTestId('issue-sort-menu')).toBeInTheDocument();
   });
 
+  it('「예상」「남은」 항목이 있고 고르면 그 키로 onChange 를 부른다(WP-2307)', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    renderWithProviders(<IssueSortMenu sort={null} onChange={onChange} />);
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    expect(await screen.findByTestId('issue-sort-key-remaining')).toHaveTextContent('남은');
+    await user.click(screen.getByTestId('issue-sort-key-estimate'));
+    expect(screen.getByTestId('issue-sort-key-estimate')).toHaveTextContent('예상');
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ key: 'estimate' }));
+  });
+
   it('바깥을 눌러 닫으면 그 클릭은 아래 요소에 가지 않는다(modal 일 때와 같다)', async () => {
     const user = userEvent.setup();
     const onBehind = vi.fn();
