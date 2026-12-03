@@ -1,15 +1,10 @@
 package com.workplace.issue.controller;
 
 import com.workplace.global.security.RequirePermission;
-import com.workplace.issue.export.IssueExportFormat;
+import com.workplace.issue.export.IssueExportResponses;
 import com.workplace.issue.export.IssueExportService;
-import com.workplace.issue.export.IssueExportWriter;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.ContentDisposition;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,10 +25,6 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @RequiredArgsConstructor
 public class IssueExportController {
 
-  private static final MediaType XLSX =
-      MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-  private static final MediaType CSV = MediaType.parseMediaType("text/csv; charset=UTF-8");
-
   private final IssueExportService exportService;
 
   /** 파일 본문을 만들어 내려준다. 상한을 넘으면 X-Export-Truncated: true 를 단다. */
@@ -41,20 +32,7 @@ public class IssueExportController {
   @RequirePermission("project:read")
   public ResponseEntity<StreamingResponseBody> export(
       Authentication auth, @PathVariable String key, @RequestParam Map<String, String> params) {
-    IssueExportService.Prepared p = exportService.prepare((Long) auth.getPrincipal(), key, params);
-    ResponseEntity.BodyBuilder b =
-        ResponseEntity.ok()
-            .contentType(p.format() == IssueExportFormat.CSV ? CSV : XLSX)
-            .header(
-                HttpHeaders.CONTENT_DISPOSITION,
-                ContentDisposition.attachment()
-                    .filename(p.filename(), StandardCharsets.UTF_8)
-                    .build()
-                    .toString());
-    if (p.truncated()) {
-      b.header("X-Export-Truncated", "true");
-    }
-    // 행은 이미 모았으므로(잘림 헤더 때문) 파일 본문만 응답 스트림에 바로 쓴다 — 바이트 배열로 한 번 더 담지 않는다.
-    return b.body(out -> IssueExportWriter.write(p.format(), p.columns(), p.rows(), out));
+    return IssueExportResponses.file(
+        exportService.prepare((Long) auth.getPrincipal(), key, params));
   }
 }

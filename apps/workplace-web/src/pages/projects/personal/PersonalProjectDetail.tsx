@@ -36,6 +36,8 @@ const PERSONAL_FILTER_OPTIONS: IssueFilterBarOptions = {
   showClosedFilter: false,
   // 개인 목록은 이슈 표가 아니라 체크리스트라 고를 열이 없다(WP-270).
   showColumnPicker: false,
+  // 내보내기도 없다(WP-2314) — 개인 화면의 필터(topLevel·기본 범위 없음)와 내보내기가 거는 필터가 달라 같은 조건으로 내보낼 수 없다.
+  showExport: false,
   // 정렬 칩도 없다(WP-1238) — 체크리스트는 서버 checklist 순서(order=checklist)라 사용자 정렬과 배타다. 보드도 같은 툴바를 써 함께 숨긴다.
   showSort: false,
   listLabel: '체크리스트',

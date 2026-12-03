@@ -150,6 +150,7 @@ export interface IssueFilterBarOptions {
   showClosedToggle?: boolean; // 「완료 모두 보기」 노출. 기본 true — 종료 이슈 숨김 범위를 안 쓰는 화면(개인)은 false
   showClosedFilter?: boolean; // 「완료일」 기간 필터 facet 노출(WP-873). 기본 true — 종료 이슈 기능을 안 쓰는 화면(개인)은 false
   showColumnPicker?: boolean; // 목록 「▦ 열」 메뉴 노출(WP-270). 기본 true — 목록이 이슈 표가 아닌 화면(개인 체크리스트)은 false
+  showExport?: boolean; // 「내보내기」 단추 노출(WP-2314). 기본 true — 화면 필터와 내보내기 필터가 다른 개인 프로젝트는 false
   showSort?: boolean; // 「⇅ 정렬」 칩 노출(WP-1238). 기본 true — checklist 정렬을 쓰는 개인 화면은 false(서버가 둘을 같이 받지 않는다)
   groupOptions?: { value: IssueGroupBy | null; label: string }[]; // 기본 GROUP_OPTIONS
   listLabel?: string; // 뷰토글의 'list' 버튼 접근성 라벨. 기본 '리스트'

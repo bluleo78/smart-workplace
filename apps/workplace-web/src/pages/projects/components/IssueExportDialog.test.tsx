@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { AxiosError } from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { type IssueExportSource, projectExportSource } from '@/lib/issueExportSource'
 import { parseFilters } from '@/lib/issueFilters'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
@@ -20,17 +21,13 @@ vi.mock('@/lib/download', () => dl)
 
 const filters = parseFilters(new URLSearchParams())
 
-function open(props: Partial<React.ComponentProps<typeof IssueExportDialog>> = {}) {
+function open(props: { selected?: number[]; source?: IssueExportSource } = {}) {
   const onOpenChange = vi.fn()
   renderWithProviders(
     <IssueExportDialog
       open
       onOpenChange={onOpenChange}
-      projectKey="WP"
-      filters={filters}
-      columns={['priority', 'due']}
-      selected={[]}
-      {...props}
+      source={props.source ?? projectExportSource('WP', filters, ['priority', 'due'], props.selected ?? [])}
     />,
   )
   return onOpenChange
@@ -132,5 +129,24 @@ describe('IssueExportDialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('내보내지 못했습니다')
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
     expect(dl.downloadBlob).not.toHaveBeenCalled()
+  })
+
+  it('count 없는 source 는 건수 없이 「지금 조건의 이슈」로 보이고 상한만 늘 알리며 params·run 으로 내려받는다', async () => {
+    const blob = new Blob(['x'])
+    const source: IssueExportSource = {
+      params: vi.fn(() => new URLSearchParams('a=1')),
+      run: vi.fn().mockResolvedValue({ blob, filename: 'm.xlsx', truncated: false }),
+    }
+    const onOpenChange = open({ source })
+    expect(screen.getByText('지금 조건의 이슈')).toBeInTheDocument()
+    expect(screen.queryByTestId('issue-export-limit-notice')).not.toBeInTheDocument()
+    // 건수를 모르니 넘는지 미리 알 수 없다 — 상한(5,000건)만 늘 알린다(WP-2314 자체 리뷰).
+    expect(screen.getByTestId('issue-export-limit-hint')).toHaveTextContent('한 번에 최대 5,000건까지 내보냅니다.')
+    await userEvent.setup().click(screen.getByTestId('issue-export-submit'))
+    await waitFor(() => expect(dl.downloadBlob).toHaveBeenCalledWith('m.xlsx', blob))
+    expect(source.params).toHaveBeenCalledWith({ target: 'filter', fields: 'visible', format: 'xlsx' })
+    expect(source.run).toHaveBeenCalledWith(new URLSearchParams('a=1'))
+    expect(api.getIssueGroupCounts).not.toHaveBeenCalled()
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 })

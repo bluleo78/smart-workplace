@@ -195,11 +195,11 @@ export default function MyTasksPage() {
           {/* facet 바는 /me/issues 기반 탭(할당·내가 만든)에서만 노출 — 구독은 다른 엔드포인트라 제외. */}
           <TabsContent value="assigned" className="space-y-4">
             {/* 할당 탭만 완료를 기본으로 숨기므로 「완료 모두 보기」 토글을 둔다(WP-916). */}
-            <MeTaskFilterBar showClosedToggle />
+            <MeTaskFilterBar showClosedToggle exportTab="assigned" />
             <AssignedTab scrollRoot={scrollEl} />
           </TabsContent>
           <TabsContent value="reported" className="space-y-4">
-            <MeTaskFilterBar />
+            <MeTaskFilterBar exportTab="reported" />
             <ReportedTab scrollRoot={scrollEl} />
           </TabsContent>
           <TabsContent value="watched">

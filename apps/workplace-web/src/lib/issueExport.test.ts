@@ -25,6 +25,12 @@ describe('issueExportParams', () => {
     expect(p.has('ids')).toBe(false)
   })
 
+  it('columns 가 null 이면(보드) 보이는 열만이어도 cols 를 싣지 않는다', () => {
+    const p = issueExportParams(parseFilters(new URLSearchParams()), { ...base, columns: null })
+    expect(p.has('cols')).toBe(false)
+    expect(p.get('fields')).toBe('visible')
+  })
+
   it('보이는 열만인데 선택 열을 모두 끄면 cols 를 빈 값으로 보낸다(빼면 서버가 기본 열을 넣는다)', () => {
     const p = issueExportParams(parseFilters(new URLSearchParams()), { ...base, columns: [] })
     expect(p.has('cols')).toBe(true)

@@ -1,7 +1,6 @@
 // 이슈 API 클라이언트.
 
 import { resolveClosedRange } from '../lib/closedRange';
-import { dispositionFileName } from '../lib/download';
 import { componentTokens, versionTokens } from '../lib/issueFilters';
 import type {
   ChildrenState,
@@ -19,6 +18,7 @@ import type {
   UpdateIssueRequest,
 } from '../types/issue';
 import { client } from './client';
+import { type ExportedFile, fetchExportFile } from './exportFile';
 
 // 검색/목록 조회는 searchIssues 가 단일 진입점이다 (cursor 페이지네이션).
 export const issuesApi = {
@@ -133,19 +133,8 @@ export function applyListOrderParams(params: URLSearchParams, filters: IssueFilt
  * 이슈 목록 내보내기(WP-2313) — 파일 본문을 blob 으로 받는다. 파일명은 Content-Disposition(없으면 대체 이름),
  * 상한(5,000건)에 걸려 잘렸는지는 X-Export-Truncated 헤더로 읽는다.
  */
-export async function exportIssues(
-  projectKey: string,
-  params: URLSearchParams,
-): Promise<{ blob: Blob; filename: string; truncated: boolean }> {
-  const res = await client.get<Blob>(`/projects/${projectKey}/issues/export?${params.toString()}`, {
-    responseType: 'blob',
-  });
-  const ext = params.get('format') === 'csv' ? 'csv' : 'xlsx';
-  return {
-    blob: res.data,
-    filename: dispositionFileName(res.headers?.['content-disposition'], `${projectKey}-issues.${ext}`),
-    truncated: res.headers?.['x-export-truncated'] === 'true',
-  };
+export function exportIssues(projectKey: string, params: URLSearchParams): Promise<ExportedFile> {
+  return fetchExportFile(`/projects/${projectKey}/issues/export`, params, `${projectKey}-issues`);
 }
 
 // 이슈 검색 — cursor 페이지네이션 + 필터 단일 엔드포인트.
