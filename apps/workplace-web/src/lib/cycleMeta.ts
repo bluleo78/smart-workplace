@@ -3,7 +3,7 @@ import type { CycleProgress, CycleResponse } from '@/types/cycle'
 
 import { formatDateRangeMonthDay } from './formatters'
 import { completionPct } from './progress'
-import { formatMinutes, formatMinutesShort, MAX_ESTIMATE_MINUTES, parseDuration } from './timeTracking'
+import { formatMinutes, formatMinutesShort, MAX_ESTIMATE_MINUTES, overflowAwarePercent, parseDuration } from './timeTracking'
 
 /**
  * 사이클 이름 상한 — 서버 CreateCycleRequest.name·CycleCompleteRequest.newCycleName 의 @Size(max = 60)(다듬은 뒤 길이)와 같다.
@@ -78,9 +78,8 @@ export function capacitySummary(
   // 비율은 넘침 판정(분 단위)과 맞춘다 — 넘치지 않으면 내림, 넘치면 올림. 반올림이면 ±0.5% 안에서 「(100%)」와 「1분 넘침」이
   // 함께 보이거나, 「(100%)」인데 넘침이 없는 경우가 어긋나 보였다(리뷰 후속 #2092). capacity 는 위에서 null 이 아니고 양수(서버 검증).
   const over = estimate > capacity
-  // 정수 나눗셈으로 — (estimate / capacity) * 100 은 부동소수 오차(29% → 28.999…)로 내림·올림이 1% 어긋난다.
-  const scaled = estimate * 100
-  const percent = over ? Math.ceil(scaled / capacity) : Math.floor(scaled / capacity)
+  // 정수 나눗셈 — overflowAwarePercent 가 부동소수 오차 없이 내림·올림한다. capacity 가 양수라 null 이 아니다.
+  const percent = overflowAwarePercent(estimate, capacity) ?? 0
   return {
     label: `담은 양 ${formatMinutes(estimate)} / 팀 가용량 ${formatMinutes(capacity)} (${percent}%)`,
     percent,

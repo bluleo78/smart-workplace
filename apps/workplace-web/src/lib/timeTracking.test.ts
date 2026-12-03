@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatMinutes,
   formatMinutesShort,
+  overflowAwarePercent,
   parseDuration,
   parseRemainingDuration,
   progressPercent,
@@ -49,5 +50,22 @@ describe('parseRemainingDuration', () => {
   });
   it.each(['', 'abc', '-1h', '0x', '0:75'])('%j → null', (v) => {
     expect(parseRemainingDuration(v)).toBeNull();
+  });
+});
+
+describe('overflowAwarePercent', () => {
+  it('넘치지 않으면 내림·넘치면 올림 — 100% 경계에서 넘침이 숨지 않는다', () => {
+    expect(overflowAwarePercent(996, 1000)).toBe(99);
+    expect(overflowAwarePercent(1000, 1000)).toBe(100);
+    expect(overflowAwarePercent(1004, 1000)).toBe(101);
+    expect(overflowAwarePercent(450, 360)).toBe(125);
+    expect(overflowAwarePercent(0, 60)).toBe(0);
+  });
+  it('부동소수 오차 없이 정수로 — 29% 는 29%', () => {
+    expect(overflowAwarePercent(1740, 6000)).toBe(29);
+  });
+  it('전체가 0 이하면 null', () => {
+    expect(overflowAwarePercent(10, 0)).toBeNull();
+    expect(overflowAwarePercent(10, -5)).toBeNull();
   });
 });

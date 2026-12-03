@@ -3,14 +3,15 @@
 import { Link } from 'react-router-dom'
 
 import { issuePath } from '@/lib/appUrl'
-import { formatMinutes, progressPercent } from '@/lib/timeTracking'
+import { formatMinutes, overflowAwarePercent } from '@/lib/timeTracking'
 import type { EstimateActual } from '@/types/meOverview'
 
 import { OverviewCard } from './OverviewCard'
 
-/** 「예상 6시간 · 쓴 7시간 30분 (125%)」 — 합계 줄과 이슈 행이 같은 꼴을 쓴다. 예상이 0 이하면 비율을 빼 0 나눗셈을 피한다. */
+/** 「예상 6시간 · 쓴 7시간 30분 (125%)」 — 합계 줄과 이슈 행이 같은 꼴을 쓴다. 예상이 0 이하면 비율을 뺀다. */
 function estimateActualText(estimate: number, spent: number): string {
-  const pct = progressPercent(spent, estimate)
+  // 넘치지 않으면 내림·넘치면 올림 — 반올림이면 1004/1000 이 「(100%)」라 넘침이 경계에서 숨는다(리뷰 후속 #2094).
+  const pct = overflowAwarePercent(spent, estimate)
   return `예상 ${formatMinutes(estimate)} · 쓴 ${formatMinutes(spent)}${pct == null ? '' : ` (${pct}%)`}`
 }
 
