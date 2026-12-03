@@ -1919,6 +1919,32 @@ public class GlobalExceptionHandler {
         .body(buildError(HttpStatus.NOT_FOUND, ex.getMessage(), null, request));
   }
 
+  /** 이슈 템플릿을 찾을 수 없음 — 404(WP-2310). */
+  @ExceptionHandler(com.workplace.issue.exception.IssueTemplateNotFoundException.class)
+  public ResponseEntity<ErrorResponse> handleIssueTemplateNotFound(
+      com.workplace.issue.exception.IssueTemplateNotFoundException ex, HttpServletRequest request) {
+    return ResponseEntity.status(HttpStatus.NOT_FOUND)
+        .body(buildError(HttpStatus.NOT_FOUND, ex.getMessage(), null, request));
+  }
+
+  /** 같은 유형의 기본 템플릿 동시 변경 충돌 — 409(WP-2310). */
+  @ExceptionHandler(com.workplace.issue.exception.IssueTemplateDefaultConflictException.class)
+  public ResponseEntity<ErrorResponse> handleIssueTemplateDefaultConflict(
+      com.workplace.issue.exception.IssueTemplateDefaultConflictException ex,
+      HttpServletRequest request) {
+    return ResponseEntity.status(HttpStatus.CONFLICT)
+        .body(buildError(HttpStatus.CONFLICT, ex.getMessage(), null, request));
+  }
+
+  /** 같은 유형 안 템플릿 이름 중복 — 409(WP-2310). */
+  @ExceptionHandler(com.workplace.issue.exception.IssueTemplateNameDuplicatedException.class)
+  public ResponseEntity<ErrorResponse> handleIssueTemplateNameDuplicated(
+      com.workplace.issue.exception.IssueTemplateNameDuplicatedException ex,
+      HttpServletRequest request) {
+    return ResponseEntity.status(HttpStatus.CONFLICT)
+        .body(buildError(HttpStatus.CONFLICT, ex.getMessage(), null, request));
+  }
+
   /** 동일 프로젝트 내 유형 이름 중복 — 409. */
   @ExceptionHandler(TypeNameDuplicatedException.class)
   public ResponseEntity<ErrorResponse> handleTypeNameDuplicated(

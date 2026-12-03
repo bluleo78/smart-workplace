@@ -13,6 +13,7 @@ import com.workplace.issue.exception.SystemTypeImmutableException;
 import com.workplace.issue.exception.TypeInUseException;
 import com.workplace.issue.exception.TypeNameDuplicatedException;
 import com.workplace.issue.exception.TypeNotFoundException;
+import com.workplace.issue.repository.IssueTemplateRepository;
 import com.workplace.issue.repository.IssueTypeRepository;
 import com.workplace.label.dto.ColorToken;
 import com.workplace.project.outbound.ProjectChangeNotifier;
@@ -36,6 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class IssueTypeService {
 
   private final IssueTypeRepository repo;
+  private final IssueTemplateRepository templateRepo;
   private final ProjectAccessGuard accessGuard;
   private final ProjectChangeNotifier changeNotifier;
 
@@ -72,7 +74,11 @@ public class IssueTypeService {
   @Transactional(readOnly = true)
   public List<IssueTypeResponse> list(Long callerId, String projectKey) {
     var project = accessGuard.assertReadable(projectKey, callerId);
-    return repo.findByProject(project.id()).stream().map(this::toResponse).toList();
+    // 유형마다 딸린 템플릿 수를 함께 준다 — 삭제 확인 창이 함께 지워짐을 알린다(WP-2310).
+    var counts = templateRepo.countsByProject(project.id());
+    return repo.findByProject(project.id()).stream()
+        .map(r -> toResponse(r, counts.getOrDefault(r.id(), 0)))
+        .toList();
   }
 
   /** CUSTOM 유형 생성 — OWNER 권한. 색상/아이콘 화이트리스트 검증, 이름 중복 시 409. */
@@ -86,7 +92,7 @@ public class IssueTypeService {
       var row = repo.insert(project.id(), name, color, icon, false, 99);
       changeNotifier.changed(
           ProjectChangeNotifier.RESOURCE_ISSUE_TYPE, OP_CREATED, project, row.id(), callerId);
-      return toResponse(row);
+      return toResponse(row, 0);
     } catch (DuplicateKeyException e) {
       throw new TypeNameDuplicatedException(name);
     }
@@ -115,7 +121,9 @@ public class IssueTypeService {
     changeNotifier.changed(
         ProjectChangeNotifier.RESOURCE_ISSUE_TYPE, OP_UPDATED, project, typeId, callerId);
     // 수정 중에 다른 요청이 지웠으면 다시 읽기가 비어 있다 — 500 대신 처음 찾을 때와 같은 404(WP-755).
-    return toResponse(repo.findById(typeId).orElseThrow(() -> new TypeNotFoundException(typeId)));
+    return toResponse(
+        repo.findById(typeId).orElseThrow(() -> new TypeNotFoundException(typeId)),
+        templateRepo.countByType(typeId));
   }
 
   /**
@@ -165,7 +173,7 @@ public class IssueTypeService {
     return name.toLowerCase(Locale.ROOT);
   }
 
-  private IssueTypeResponse toResponse(IssueTypeRow r) {
+  private IssueTypeResponse toResponse(IssueTypeRow r, int templateCount) {
     return new IssueTypeResponse(
         r.id(),
         r.projectId(),
@@ -175,6 +183,7 @@ public class IssueTypeService {
         r.isSystem(),
         r.position(),
         r.createdAt(),
-        r.updatedAt());
+        r.updatedAt(),
+        templateCount);
   }
 }

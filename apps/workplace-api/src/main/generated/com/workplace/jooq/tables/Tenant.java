@@ -100,6 +100,8 @@ import com.workplace.jooq.tables.IssueLabel.IssueLabelPath;
 import com.workplace.jooq.tables.IssueRecurrence.IssueRecurrencePath;
 import com.workplace.jooq.tables.IssueRelation.IssueRelationPath;
 import com.workplace.jooq.tables.IssueRelationType.IssueRelationTypePath;
+import com.workplace.jooq.tables.IssueTemplate.IssueTemplatePath;
+import com.workplace.jooq.tables.IssueTemplateLabel.IssueTemplateLabelPath;
 import com.workplace.jooq.tables.IssueTypeDef.IssueTypeDefPath;
 import com.workplace.jooq.tables.IssueVersion.IssueVersionPath;
 import com.workplace.jooq.tables.IssueWatcher.IssueWatcherPath;
@@ -2053,6 +2055,32 @@ public class Tenant extends TableImpl<TenantRecord> {
             _issueCommentReaction = new IssueCommentReactionPath(this, null, Keys.ISSUE_COMMENT_REACTION__ISSUE_COMMENT_REACTION_TENANT_ID_FKEY.getInverseKey());
 
         return _issueCommentReaction;
+    }
+
+    private transient IssueTemplateLabelPath _issueTemplateLabel;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.issue_template_label</code> table
+     */
+    public IssueTemplateLabelPath issueTemplateLabel() {
+        if (_issueTemplateLabel == null)
+            _issueTemplateLabel = new IssueTemplateLabelPath(this, null, Keys.ISSUE_TEMPLATE_LABEL__ISSUE_TEMPLATE_LABEL_TENANT_ID_FKEY.getInverseKey());
+
+        return _issueTemplateLabel;
+    }
+
+    private transient IssueTemplatePath _issueTemplate;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.issue_template</code> table
+     */
+    public IssueTemplatePath issueTemplate() {
+        if (_issueTemplate == null)
+            _issueTemplate = new IssueTemplatePath(this, null, Keys.ISSUE_TEMPLATE__ISSUE_TEMPLATE_TENANT_ID_FKEY.getInverseKey());
+
+        return _issueTemplate;
     }
 
     private transient MailAccountJobPath _mailAccountJob;

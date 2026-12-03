@@ -37,6 +37,7 @@ export function makeIssueType(over: Partial<IssueTypeResponse> = {}): IssueTypeR
     position: over.position ?? 99,
     createdAt: now,
     updatedAt: now,
+    templateCount: 0,
     ...over,
   };
 }

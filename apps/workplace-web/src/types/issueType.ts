@@ -48,4 +48,6 @@ export interface IssueTypeResponse {
   position: number;
   createdAt: string;
   updatedAt: string;
+  // 이 유형에 딸린 이슈 템플릿 수(WP-2310) — 유형 삭제 확인 창이 함께 지워짐을 알린다.
+  templateCount: number;
 }

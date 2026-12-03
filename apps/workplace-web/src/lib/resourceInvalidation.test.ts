@@ -175,6 +175,7 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
   it('설정 수정·삭제의 이슈 대상은 목록·상세·내 이슈·워치만 (의존성·첨부·홈 위젯 제외)', () => {
     expect(keysOf('label', 'updated')).toEqual([
       ['labels', 'EX'],
+      ['issueTemplates', 'EX'], // 템플릿의 기본 라벨 칩도 같이 다시 받는다(WP-2310)
       ['issues', 'search', 'EX'],
       ['issues', 'EX'],
       ['me-issues'],
@@ -523,7 +524,7 @@ const SAMPLES: ResourceChangedPayload[] = [
   { resource: 'mail-account', op: 'updated', accountId: 5 },
   { resource: 'wiki-space', op: 'updated', spaceId: 2 },
   { resource: 'wiki-attachment', op: 'updated', spaceId: 2, pageId: 8 },
-  ...['project', 'project-member', 'project-member-group', 'label', 'milestone', 'cycle', 'field-def', 'issue-type', 'saved-view', 'project-status', 'component', 'version'].map(
+  ...['project', 'project-member', 'project-member-group', 'label', 'milestone', 'cycle', 'field-def', 'issue-type', 'issue-template', 'saved-view', 'project-status', 'component', 'version'].map(
     (resource) => ({ resource, op: 'updated' as const, projectKey: 'EX' }),
   ),
 ];

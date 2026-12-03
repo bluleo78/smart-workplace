@@ -100,6 +100,8 @@ import com.workplace.jooq.tables.IssueLabel;
 import com.workplace.jooq.tables.IssueRecurrence;
 import com.workplace.jooq.tables.IssueRelation;
 import com.workplace.jooq.tables.IssueRelationType;
+import com.workplace.jooq.tables.IssueTemplate;
+import com.workplace.jooq.tables.IssueTemplateLabel;
 import com.workplace.jooq.tables.IssueTypeDef;
 import com.workplace.jooq.tables.IssueVersion;
 import com.workplace.jooq.tables.IssueWatcher;
@@ -422,6 +424,10 @@ public class Indexes {
     public static final Index IDX_ISSUE_RELATION_TYPE_TENANT = Internal.createIndex(DSL.name("idx_issue_relation_type_tenant"), IssueRelationType.ISSUE_RELATION_TYPE, new OrderField[] { IssueRelationType.ISSUE_RELATION_TYPE.TENANT_ID }, false);
     public static final Index IDX_ISSUE_REPORTER_CREATED = Internal.createIndex(DSL.name("idx_issue_reporter_created"), Issue.ISSUE, new OrderField[] { Issue.ISSUE.REPORTER_ID, Issue.ISSUE.CREATED_AT }, false);
     public static final Index IDX_ISSUE_SOURCE = Internal.createIndex(DSL.name("idx_issue_source"), Issue.ISSUE, new OrderField[] { Issue.ISSUE.SOURCE_TYPE, Issue.ISSUE.SOURCE_ID }, false);
+    public static final Index IDX_ISSUE_TEMPLATE_LABEL_LABEL = Internal.createIndex(DSL.name("idx_issue_template_label_label"), IssueTemplateLabel.ISSUE_TEMPLATE_LABEL, new OrderField[] { IssueTemplateLabel.ISSUE_TEMPLATE_LABEL.LABEL_ID }, false);
+    public static final Index IDX_ISSUE_TEMPLATE_LABEL_TENANT = Internal.createIndex(DSL.name("idx_issue_template_label_tenant"), IssueTemplateLabel.ISSUE_TEMPLATE_LABEL, new OrderField[] { IssueTemplateLabel.ISSUE_TEMPLATE_LABEL.TENANT_ID }, false);
+    public static final Index IDX_ISSUE_TEMPLATE_TENANT = Internal.createIndex(DSL.name("idx_issue_template_tenant"), IssueTemplate.ISSUE_TEMPLATE, new OrderField[] { IssueTemplate.ISSUE_TEMPLATE.TENANT_ID }, false);
+    public static final Index IDX_ISSUE_TEMPLATE_TYPE = Internal.createIndex(DSL.name("idx_issue_template_type"), IssueTemplate.ISSUE_TEMPLATE, new OrderField[] { IssueTemplate.ISSUE_TEMPLATE.TYPE_ID, IssueTemplate.ISSUE_TEMPLATE.POSITION, IssueTemplate.ISSUE_TEMPLATE.ID }, false);
     public static final Index IDX_ISSUE_TENANT = Internal.createIndex(DSL.name("idx_issue_tenant"), Issue.ISSUE, new OrderField[] { Issue.ISSUE.TENANT_ID }, false);
     public static final Index IDX_ISSUE_TYPE = Internal.createIndex(DSL.name("idx_issue_type"), Issue.ISSUE, new OrderField[] { Issue.ISSUE.TYPE_ID }, false);
     public static final Index IDX_ISSUE_TYPE_DEF_PROJECT = Internal.createIndex(DSL.name("idx_issue_type_def_project"), IssueTypeDef.ISSUE_TYPE_DEF, new OrderField[] { IssueTypeDef.ISSUE_TYPE_DEF.PROJECT_ID }, false);
@@ -634,6 +640,7 @@ public class Indexes {
     public static final Index UQ_EVENT_EXTERNAL = Internal.createIndex(DSL.name("uq_event_external"), CalendarEvent.CALENDAR_EVENT, new OrderField[] { CalendarEvent.CALENDAR_EVENT.CALENDAR_ID, CalendarEvent.CALENDAR_EVENT.EXTERNAL_ID }, true);
     public static final Index UQ_ISSUE_PROJECT_IMPORT_SOURCE_KEY = Internal.createIndex(DSL.name("uq_issue_project_import_source_key"), Issue.ISSUE, new OrderField[] { Issue.ISSUE.PROJECT_ID, Issue.ISSUE.IMPORT_SOURCE_KEY }, true);
     public static final Index UQ_ISSUE_RELATION_TYPE_CODE = Internal.createIndex(DSL.name("uq_issue_relation_type_code"), IssueRelationType.ISSUE_RELATION_TYPE, new OrderField[] { IssueRelationType.ISSUE_RELATION_TYPE.TENANT_ID, IssueRelationType.ISSUE_RELATION_TYPE.CODE }, true);
+    public static final Index UQ_ISSUE_TEMPLATE_DEFAULT = Internal.createIndex(DSL.name("uq_issue_template_default"), IssueTemplate.ISSUE_TEMPLATE, new OrderField[] { IssueTemplate.ISSUE_TEMPLATE.TYPE_ID }, true);
     public static final Index UQ_MAIL_DRAFT_ATTACHMENT_FILE = Internal.createIndex(DSL.name("uq_mail_draft_attachment_file"), MailDraftAttachment.MAIL_DRAFT_ATTACHMENT, new OrderField[] { MailDraftAttachment.MAIL_DRAFT_ATTACHMENT.FILE_ID }, true);
     public static final Index UQ_NODE_RUN_OPEN = Internal.createIndex(DSL.name("uq_node_run_open"), NodeRun.NODE_RUN, new OrderField[] { NodeRun.NODE_RUN.RUN_ID }, true);
     public static final Index UQ_OAUTH_CONNECTION_ACTIVE = Internal.createIndex(DSL.name("uq_oauth_connection_active"), OauthConnection.OAUTH_CONNECTION, new OrderField[] { OauthConnection.OAUTH_CONNECTION.USER_ID, OauthConnection.OAUTH_CONNECTION.TENANT_ID, OauthConnection.OAUTH_CONNECTION.CLIENT_PK }, true);

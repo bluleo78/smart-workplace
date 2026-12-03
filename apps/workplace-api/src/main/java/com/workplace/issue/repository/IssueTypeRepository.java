@@ -49,6 +49,20 @@ public class IssueTypeRepository {
         .fetchOptional(this::mapToRow);
   }
 
+  /**
+   * 유형 행을 잠근다(FOR UPDATE) — 같은 유형에 딸린 템플릿의 동시 추가·기본 변경을 줄 세울 때 쓴다(WP-2310).
+   *
+   * @return 잠근 행이 있으면 true — 기다리는 사이 유형이 지워졌으면 false(호출 쪽이 404 로 바꾼다)
+   */
+  public boolean lockById(Long id) {
+    return dsl.select(ISSUE_TYPE_DEF.ID)
+        .from(ISSUE_TYPE_DEF)
+        .where(ISSUE_TYPE_DEF.ID.eq(id))
+        .forUpdate()
+        .fetchOptional()
+        .isPresent();
+  }
+
   /** (project, name) 으로 조회. 시스템 유형 fallback 등에서 사용. */
   public Optional<IssueTypeRow> findByProjectAndName(Long projectId, String name) {
     return dsl.selectFrom(ISSUE_TYPE_DEF)
