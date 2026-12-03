@@ -1,0 +1,34 @@
+// 이슈 예상·쓴 시간 계산 도우미(WP-2306) — 시간은 모두 정수 분으로 다루고, 입력 해석·표시·진행률 규칙을 한 곳에 둔다.
+import { parseDuration } from '@smart-workplace/mcp-tools-shared/duration';
+
+// 입력 해석·상한은 MCP 와 같은 규칙이라 공유 패키지 것을 그대로 내보낸다(서버 검증과 같은 값).
+export { MAX_ESTIMATE_MINUTES, MAX_WORKLOG_MINUTES, parseDuration } from '@smart-workplace/mcp-tools-shared/duration';
+
+/** 남은 시간 칸 해석 — parseDuration 과 같은 꼴이되 0('0'·'0m'·'0:00')도 받는다(일이 끝나 남은 시간이 0 인 경우). 빈 칸은 호출부가 따로 다룬다. */
+export function parseRemainingDuration(input: string): number | null {
+  return parseDuration(input, { allowZero: true });
+}
+
+/** 시간·분을 단위 문구로 붙인다 — 0시간이면 분만, 0분이면 시간만. */
+function joinHm(m: number, hUnit: string, mUnit: string, sep: string): string {
+  const h = Math.floor(m / 60);
+  const min = m % 60;
+  if (h === 0) return `${min}${mUnit}`;
+  return min === 0 ? `${h}${hUnit}` : `${h}${hUnit}${sep}${min}${mUnit}`;
+}
+
+/** 분 → '5시간 30분'. 0시간이면 '30분', 0분이면 '5시간', 둘 다 0이면 '0분'. */
+export function formatMinutes(m: number): string {
+  return joinHm(m, '시간', '분', ' ');
+}
+
+/** 분 → 칩용 짧은 꼴 '5h 30m' ('8h'·'30m'). */
+export function formatMinutesShort(m: number): string {
+  return joinHm(m, 'h', 'm', ' ');
+}
+
+/** 진행률(%) = 쓴 시간 / 예상, 반올림·상한 없음(125 가능). 예상이 없거나 0 이하면 null(막대를 그리지 않는다). */
+export function progressPercent(spent: number, estimate: number | null): number | null {
+  if (estimate == null || estimate <= 0) return null;
+  return Math.round((spent / estimate) * 100);
+}

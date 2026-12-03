@@ -108,6 +108,7 @@ import com.workplace.jooq.tables.IssueRelationType;
 import com.workplace.jooq.tables.IssueTypeDef;
 import com.workplace.jooq.tables.IssueVersion;
 import com.workplace.jooq.tables.IssueWatcher;
+import com.workplace.jooq.tables.IssueWorklog;
 import com.workplace.jooq.tables.Label;
 import com.workplace.jooq.tables.LoginAttempts;
 import com.workplace.jooq.tables.MailAccountJob;
@@ -758,6 +759,11 @@ public class Public extends SchemaImpl {
     public final IssueWatcher ISSUE_WATCHER = IssueWatcher.ISSUE_WATCHER;
 
     /**
+     * The table <code>public.issue_worklog</code>.
+     */
+    public final IssueWorklog ISSUE_WORKLOG = IssueWorklog.ISSUE_WORKLOG;
+
+    /**
      * The table <code>public.label</code>.
      */
     public final Label LABEL = Label.LABEL;
@@ -1396,6 +1402,7 @@ public class Public extends SchemaImpl {
             IssueTypeDef.ISSUE_TYPE_DEF,
             IssueVersion.ISSUE_VERSION,
             IssueWatcher.ISSUE_WATCHER,
+            IssueWorklog.ISSUE_WORKLOG,
             Label.LABEL,
             LoginAttempts.LOGIN_ATTEMPTS,
             MailAccountJob.MAIL_ACCOUNT_JOB,

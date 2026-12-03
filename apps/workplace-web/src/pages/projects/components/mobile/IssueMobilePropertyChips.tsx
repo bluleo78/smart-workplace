@@ -2,7 +2,7 @@
 // 제목 바로 아래 칩(상태·담당자·우선순위·마감·에픽·＋ 속성)으로 올리고, 탭하면 해당 선택 시트를 연다.
 // 에픽 칩은 EPIC(부모 불가)·SUBTASK(부모가 태스크) 이슈에선 숨긴다 — SUBTASK 부모는 「＋ 속성」 시트에서 편집.
 // 개인 작업(WP-221)은 fields 로 [상태·우선순위·마감·담당자·반복·라벨] 구성, 「＋ 속성」 없음. 반복 칩(WP-989)은 개인 작업만 쓴다.
-import { Bot, CalendarDays, Diamond, Flag, Plus, Tag, User } from 'lucide-react';
+import { Bot, CalendarDays, Clock, Diamond, Flag, Plus, Tag, User } from 'lucide-react';
 import { Fragment, useState } from 'react';
 
 import { RecurrenceRunNowButton } from '@/components/issue/recurrence/RecurrenceRunNowButton';
@@ -14,6 +14,7 @@ import { MobileSheetShell } from '@/components/mobile/MobileSheetShell';
 import { useIssueRecurrence } from '@/hooks/queries/useIssueRecurrence';
 import { aiHandoffLabel, recurrencePausedText } from '@/lib/issueRecurrence';
 import { parentTitleLabel } from '@/lib/parentRef';
+import { formatMinutesShort } from '@/lib/timeTracking';
 import { cn } from '@/lib/utils';
 
 import { IssueStatusIcon } from '../../../../components/issues/IssueStatusIcon';
@@ -32,25 +33,27 @@ import { labelWithValue } from '../../../../lib/labelWithValue';
 import { findStatus, needsDoneConfirm } from '../../../../lib/projectStatuses';
 import { peopleSummary } from '../../../../lib/userStatus';
 import { labelNameError } from '../../../../lib/validations/label';
-import type { IssuePriority, IssueResponse, UpdateIssueRequest } from '../../../../types/issue';
+import type { IssueDetailResponse, IssuePriority, IssueResponse, UpdateIssueRequest } from '../../../../types/issue';
 import { DEFAULT_LABEL_COLOR } from '../../../../types/label';
 import type { ProjectStatus } from '../../../../types/projectStatus';
 import { statusPickerOptions } from '../../hooks/statusFacets';
 import { incompleteBlockers } from '../incompleteBlockers';
 import { IssueClosedLine } from '../IssueClosedLine';
 import { StatusDoneBlockedDialog } from '../IssueStatusSelect';
+import { IssueTimeSection } from '../time/IssueTimeSection';
 import { MOBILE_CHIP } from './chipStyles';
 import { memberOptions } from './issuePropOptions';
 import { EpicPickerSheet } from './issuePropSheets';
 
 /** 칩 줄에 놓을 속성(이 순서대로 렌더). 팀 상세 기본 = TEAM_FIELDS, 개인 작업은 에픽 대신 라벨(WP-221)·반복(WP-989). */
-export type MobilePropField = 'status' | 'assignee' | 'priority' | 'due' | 'epic' | 'label' | 'recurrence';
-const TEAM_FIELDS: MobilePropField[] = ['status', 'assignee', 'priority', 'due', 'epic'];
+export type MobilePropField = 'status' | 'assignee' | 'priority' | 'due' | 'time' | 'epic' | 'label' | 'recurrence';
+// 시간 칩(WP-2306)은 마감일 다음 — 개인 작업은 fields 로 고르므로 영향 없다.
+const TEAM_FIELDS: MobilePropField[] = ['status', 'assignee', 'priority', 'due', 'time', 'epic'];
 
 type Sheet = Exclude<MobilePropField, 'label' | 'recurrence'> | null; // 라벨·반복 시트는 각 칩이 자체 상태로 연다
 
 export function IssueMobilePropertyChips({
-  projectKey, issue, canEditWorkflow, updatePending, onPatch, onOpenMore, fields = TEAM_FIELDS, trailing,
+  projectKey, issue, canEditWorkflow, updatePending, onPatch, onOpenMore, fields = TEAM_FIELDS, trailing, time,
 }: {
   projectKey: string;
   issue: IssueResponse;
@@ -63,6 +66,8 @@ export function IssueMobilePropertyChips({
   fields?: MobilePropField[];
   /** 칩 줄 맨 끝에 덧붙일 요소 — 이슈 상세의 잠김 표시(WP-503). */
   trailing?: React.ReactNode;
+  /** 시간 칩·시트(WP-2306) 재료 — 「시간」 절이 상세 응답 전체를 읽는다. 없으면(상세 미로딩·개인 작업) 시간 칩을 그리지 않는다. */
+  time?: { detail: IssueDetailResponse; canLog: boolean };
 }) {
   const [sheet, setSheet] = useState<Sheet>(null);
   // 완료 전환 확인 대기 — 미완료 선행 이슈가 있을 때만(#827, 데스크톱 Select 와 같은 다이얼로그).
@@ -157,6 +162,8 @@ export function IssueMobilePropertyChips({
           !issue.dueDate,
           isOverdue(issue) ? 'border-destructive/30 bg-destructive/15 text-destructive' : undefined,
         );
+      case 'time':
+        return time && <TimePropChip projectKey={projectKey} detail={time.detail} canLog={time.canLog} />;
       case 'epic':
         // EPIC·SUBTASK 이슈(또는 구성에 에픽이 없을 때)는 칩을 그리지 않는다.
         return (
@@ -272,6 +279,45 @@ export function IssueMobilePropertyChips({
           onSelect={(to) => parent.mutate(to)}
         />
       )}
+    </>
+  );
+}
+
+// 시간 칩 + 시트(WP-2306) — 칩 글자는 짧은 꼴 「시간 5h 30m / 8h」(예상 없으면 「시간 5h 30m」, 둘 다 없으면 「시간」).
+// 시트 본문은 데스크톱 레일과 같은 「시간」 절(예상 고치기·+ 기록·전체 보기). 예상 고치기는 일정 칸과 같은 권한(canEditWorkflow)이라 칩의 disabled 와 별개로 절이 판정한다.
+function TimePropChip({ projectKey, detail, canLog }: { projectKey: string; detail: IssueDetailResponse; canLog: boolean }) {
+  const [open, setOpen] = useState(false);
+  const { summary } = detail;
+  const spent = summary.spentMinutes ?? 0;
+  const estimate = summary.estimateMinutes ?? null;
+  // 칩에 그리는 값 글자 — 접근 이름에도 같은 문자열을 붙인다(WP-853).
+  const valueText = [spent > 0 ? formatMinutesShort(spent) : null, estimate != null ? formatMinutesShort(estimate) : null];
+  const text = estimate != null ? `${valueText[0] ?? '0m'} / ${valueText[1]}` : valueText[0];
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={text ? `시간 ${text}` : '시간'}
+        data-testid="mobile-prop-time"
+        onClick={() => setOpen(true)}
+        className={cn(MOBILE_CHIP, 'max-w-full', !text && 'text-muted-foreground')}
+      >
+        <Clock className="size-4 shrink-0" aria-hidden />
+        <span className="max-w-40 truncate">{text ? `시간 ${text}` : '시간'}</span>
+      </button>
+      <MobileSheetShell open={open} onClose={() => setOpen(false)} title="시간" description="예상·쓴·남은 시간과 작업 기록입니다." testId="issue-time-sheet">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+          {open && (
+            <IssueTimeSection
+              issue={detail}
+              projectKey={projectKey}
+              number={summary.number}
+              canEdit={detail.viewerCanEditWorkflow ?? false}
+              canLog={canLog}
+            />
+          )}
+        </div>
+      </MobileSheetShell>
     </>
   );
 }

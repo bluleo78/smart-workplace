@@ -41,7 +41,49 @@ public record IssueDetailResponse(
     /** 유형 변경으로 상위가 바뀌었을 때의 옛 상위 키 — 아니면 null (WP-2097) */
     String releasedParentKey,
     /** 워크플로우 일정이 만든 이슈의 출처(WP-2185) — 일정이 만들지 않았으면 null. 이때 reporter 는 시스템(kind SYSTEM) 요약이다. */
-    IssueScheduleSource scheduleSource) {
+    IssueScheduleSource scheduleSource,
+    /**
+     * 시간 기록을 남길 수 있는지(WP-2306) — 이슈 워크플로 편집과 같은 구성원(멤버/ADMIN). OPEN 비구성원 보고자는 false(예상·기록 모두 막힌다).
+     */
+    boolean viewerCanLogTime) {
+
+  /** 시간 기록 플래그가 없던 16-인자 호환 생성자 — 기존 호출부(테스트 픽스처 등)용(viewerCanLogTime 은 워크플로 편집 권한과 같게). */
+  public IssueDetailResponse(
+      IssueResponse summary,
+      String body,
+      List<IssueCommentResponse> comments,
+      List<IssueHistoryEntryResponse> history,
+      List<IssueAttachmentResponse> attachments,
+      IssueAiContext aiContext,
+      boolean viewerCanEditContent,
+      boolean viewerCanEditWorkflow,
+      boolean viewerCanDelete,
+      boolean viewerCanComment,
+      UserSummary reporter,
+      boolean viewerCanChangeReporter,
+      List<IssueRelationView> relations,
+      List<IssueExternalLinkView> externalLinks,
+      String releasedParentKey,
+      IssueScheduleSource scheduleSource) {
+    this(
+        summary,
+        body,
+        comments,
+        history,
+        attachments,
+        aiContext,
+        viewerCanEditContent,
+        viewerCanEditWorkflow,
+        viewerCanDelete,
+        viewerCanComment,
+        reporter,
+        viewerCanChangeReporter,
+        relations,
+        externalLinks,
+        releasedParentKey,
+        scheduleSource,
+        viewerCanEditWorkflow);
+  }
 
   /** 응답에 옛 상위 키를 싣는 새 인스턴스(WP-2097) — setType 이 반환 직전에 부른다. */
   public IssueDetailResponse withReleasedParentKey(String key) {
@@ -61,6 +103,7 @@ public record IssueDetailResponse(
         relations,
         externalLinks,
         key,
-        scheduleSource);
+        scheduleSource,
+        viewerCanLogTime);
   }
 }

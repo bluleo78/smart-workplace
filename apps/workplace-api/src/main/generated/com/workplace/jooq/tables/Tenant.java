@@ -103,6 +103,7 @@ import com.workplace.jooq.tables.IssueRelationType.IssueRelationTypePath;
 import com.workplace.jooq.tables.IssueTypeDef.IssueTypeDefPath;
 import com.workplace.jooq.tables.IssueVersion.IssueVersionPath;
 import com.workplace.jooq.tables.IssueWatcher.IssueWatcherPath;
+import com.workplace.jooq.tables.IssueWorklog.IssueWorklogPath;
 import com.workplace.jooq.tables.Label.LabelPath;
 import com.workplace.jooq.tables.MailAccountJob.MailAccountJobPath;
 import com.workplace.jooq.tables.MailAttachmentPreview.MailAttachmentPreviewPath;
@@ -1548,6 +1549,19 @@ public class Tenant extends TableImpl<TenantRecord> {
             _issueWatcher = new IssueWatcherPath(this, null, Keys.ISSUE_WATCHER__FK_ISSUE_WATCHER_TENANT.getInverseKey());
 
         return _issueWatcher;
+    }
+
+    private transient IssueWorklogPath _issueWorklog;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.issue_worklog</code> table
+     */
+    public IssueWorklogPath issueWorklog() {
+        if (_issueWorklog == null)
+            _issueWorklog = new IssueWorklogPath(this, null, Keys.ISSUE_WORKLOG__FK_ISSUE_WORKLOG_TENANT.getInverseKey());
+
+        return _issueWorklog;
     }
 
     private transient LabelPath _label;

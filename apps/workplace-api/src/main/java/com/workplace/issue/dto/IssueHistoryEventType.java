@@ -43,5 +43,11 @@ public enum IssueHistoryEventType {
   // 가리지 않는다.
   EXTERNAL_LINK_ADDED,
   EXTERNAL_LINK_UPDATED,
-  EXTERNAL_LINK_REMOVED
+  EXTERNAL_LINK_REMOVED,
+  // 예상 작업량 변경(WP-2306) — from/to 는 분 문자열(없으면 null).
+  ESTIMATE_CHANGED,
+  // 작업 기록 추가/고침/지움(WP-2306) — ADDED 는 to = 분, UPDATED 는 from = 옛 분·to = 새 분, DELETED 는 from = 분.
+  WORKLOG_ADDED,
+  WORKLOG_UPDATED,
+  WORKLOG_DELETED
 }

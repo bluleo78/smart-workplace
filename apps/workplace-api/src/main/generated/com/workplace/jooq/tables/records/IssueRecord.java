@@ -387,6 +387,34 @@ public class IssueRecord extends UpdatableRecordImpl<IssueRecord> {
         return (String) get(25);
     }
 
+    /**
+     * Setter for <code>public.issue.estimate_minutes</code>.
+     */
+    public void setEstimateMinutes(Integer value) {
+        set(26, value);
+    }
+
+    /**
+     * Getter for <code>public.issue.estimate_minutes</code>.
+     */
+    public Integer getEstimateMinutes() {
+        return (Integer) get(26);
+    }
+
+    /**
+     * Setter for <code>public.issue.remaining_minutes</code>.
+     */
+    public void setRemainingMinutes(Integer value) {
+        set(27, value);
+    }
+
+    /**
+     * Getter for <code>public.issue.remaining_minutes</code>.
+     */
+    public Integer getRemainingMinutes() {
+        return (Integer) get(27);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -410,7 +438,7 @@ public class IssueRecord extends UpdatableRecordImpl<IssueRecord> {
     /**
      * Create a detached, initialised IssueRecord
      */
-    public IssueRecord(Long id, Long projectId, Integer number, String title, String body, String status, String priority, LocalDate dueDate, Long reporterId, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime closedAt, OffsetDateTime deletedAt, Long typeId, Long parentIssueId, Long tenantId, String sourceType, Long sourceId, LocalDate startDate, Long milestoneId, Integer version, Long statusId, Long importedBy, OffsetDateTime importedAt, String importSourceKey, String epicColor) {
+    public IssueRecord(Long id, Long projectId, Integer number, String title, String body, String status, String priority, LocalDate dueDate, Long reporterId, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime closedAt, OffsetDateTime deletedAt, Long typeId, Long parentIssueId, Long tenantId, String sourceType, Long sourceId, LocalDate startDate, Long milestoneId, Integer version, Long statusId, Long importedBy, OffsetDateTime importedAt, String importSourceKey, String epicColor, Integer estimateMinutes, Integer remainingMinutes) {
         super(Issue.ISSUE);
 
         setId(id);
@@ -439,6 +467,8 @@ public class IssueRecord extends UpdatableRecordImpl<IssueRecord> {
         setImportedAt(importedAt);
         setImportSourceKey(importSourceKey);
         setEpicColor(epicColor);
+        setEstimateMinutes(estimateMinutes);
+        setRemainingMinutes(remainingMinutes);
         resetTouchedOnNotNull();
     }
 }

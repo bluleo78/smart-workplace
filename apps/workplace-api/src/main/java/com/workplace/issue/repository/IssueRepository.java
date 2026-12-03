@@ -134,7 +134,10 @@ public class IssueRepository {
     // WP-1017 에픽 색
     ISSUE.EPIC_COLOR,
     // WP-1239 가져온 이슈의 원본 키
-    ISSUE.IMPORT_SOURCE_KEY
+    ISSUE.IMPORT_SOURCE_KEY,
+    // WP-2306 예상·남은 시간(분)
+    ISSUE.ESTIMATE_MINUTES,
+    ISSUE.REMAINING_MINUTES
   };
 
   /**
@@ -171,7 +174,10 @@ public class IssueRepository {
         // 에픽 색(WP-1017) — ROW_FIELDS·RETURNING 모두 싣지만, 열을 골라 SELECT 하는 경로를 위해 없으면 null.
         r.indexOf(ISSUE.EPIC_COLOR) >= 0 ? r.get(ISSUE.EPIC_COLOR) : null,
         // 원본 키(WP-1239) — 열을 골라 SELECT 하는 경로에는 없을 수 있어 그때는 null.
-        r.indexOf(ISSUE.IMPORT_SOURCE_KEY) >= 0 ? r.get(ISSUE.IMPORT_SOURCE_KEY) : null);
+        r.indexOf(ISSUE.IMPORT_SOURCE_KEY) >= 0 ? r.get(ISSUE.IMPORT_SOURCE_KEY) : null,
+        // 예상·남은 시간(WP-2306) — 열을 골라 SELECT 하는 경로에는 없을 수 있어 그때는 null.
+        r.indexOf(ISSUE.ESTIMATE_MINUTES) >= 0 ? r.get(ISSUE.ESTIMATE_MINUTES) : null,
+        r.indexOf(ISSUE.REMAINING_MINUTES) >= 0 ? r.get(ISSUE.REMAINING_MINUTES) : null);
   }
 
   /**
@@ -573,12 +579,15 @@ public class IssueRepository {
         statusName,
         statusColor,
         inserted.epicColor(),
-        inserted.sourceKey());
+        inserted.sourceKey(),
+        inserted.estimateMinutes(),
+        inserted.remainingMinutes());
   }
 
   /**
    * 모든 변경 가능 필드 일괄 갱신. updated_at = now(), version + 1(#611). closedAt 은 호출자가 계산하여 전달. type 변경은 별도
-   * {@link #updateType}. status(범주)와 statusId(프로젝트 상태)는 같은 상태를 가리켜야 한다(WP-807, 복합 FK).
+   * {@link #updateType}. status(범주)와 statusId(프로젝트 상태)는 같은 상태를 가리켜야 한다(WP-807, 복합 FK). 예상·남은
+   * 시간(WP-2306)도 이 PATCH 가 함께 쓴다 — 호출자가 옛 값과 요청을 병합해 넘긴다.
    */
   public void updateAll(
       Long id,
@@ -590,7 +599,9 @@ public class IssueRepository {
       LocalDate dueDate,
       LocalDate startDate,
       Long milestoneId,
-      java.time.Instant closedAt) {
+      java.time.Instant closedAt,
+      Integer estimateMinutes,
+      Integer remainingMinutes) {
     dsl.update(ISSUE)
         .set(ISSUE.TITLE, title)
         .set(ISSUE.BODY, body)
@@ -601,8 +612,23 @@ public class IssueRepository {
         .set(ISSUE.START_DATE, startDate)
         .set(ISSUE.MILESTONE_ID, milestoneId)
         .set(ISSUE.CLOSED_AT, closedAt != null ? closedAt.atOffset(java.time.ZoneOffset.UTC) : null)
+        .set(ISSUE.ESTIMATE_MINUTES, estimateMinutes)
+        .set(ISSUE.REMAINING_MINUTES, remainingMinutes)
         .set(ISSUE.UPDATED_AT, OffsetDateTime.now())
         .set(ISSUE.VERSION, ISSUE.VERSION.plus(1))
+        .where(ISSUE.ID.eq(id))
+        .execute();
+  }
+
+  /**
+   * 저장된 남은 시간만 고친다(WP-2306 작업 기록 추가·고치기가 함께 준 값, 또는 기록만큼 줄인 값). 보고자 변경처럼 version 은 올리지 않는다 — 본문
+   * 편집(PATCH)과 겹치지 않는 칸이라, 기록을 남겼다고 열어 둔 편집 화면이 거짓 409 를 받지 않게. 목록 「최근 수정 순」에 잡히도록 updated_at 은
+   * 올린다.
+   */
+  public void updateRemaining(long id, Integer remainingMinutes) {
+    dsl.update(ISSUE)
+        .set(ISSUE.REMAINING_MINUTES, remainingMinutes)
+        .set(ISSUE.UPDATED_AT, OffsetDateTime.now())
         .where(ISSUE.ID.eq(id))
         .execute();
   }

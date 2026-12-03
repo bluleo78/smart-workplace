@@ -131,6 +131,37 @@ describe('속성 칩 — 문구·조건부 렌더', () => {
     expect(within(chips).getByTestId('mobile-prop-due')).toHaveTextContent('10')
   })
 
+  // WP-2306 — 시간 칩: 쓴/예상 짧은 꼴, 누르면 「시간」 절 시트(+ 기록은 viewerCanLogTime).
+  describe('시간 칩', () => {
+    const worklogs = [http.get(`${BASE}/worklogs`, () => HttpResponse.json([]))]
+    test('쓴·예상이 있으면 「시간 5h 30m / 8h」, 예상이 없으면 「시간 5h 30m」, 둘 다 없으면 「시간」', async () => {
+      const a = await open({ over: { estimateMinutes: 480, spentMinutes: 330, remainingMinutes: 150 } })
+      expect(screen.getByTestId('mobile-prop-time')).toHaveTextContent('시간 5h 30m / 8h')
+      a.unmount()
+      const b = await open({ over: { estimateMinutes: null, spentMinutes: 330, remainingMinutes: null } })
+      expect(screen.getByTestId('mobile-prop-time')).toHaveTextContent(/^시간 5h 30m$/)
+      b.unmount()
+      await open({ over: { estimateMinutes: null, spentMinutes: 0, remainingMinutes: null } })
+      expect(screen.getByTestId('mobile-prop-time')).toHaveTextContent(/^시간$/)
+    })
+
+    test('칩을 누르면 시트가 열리고 안에 「시간」 절과 「+ 기록」 이 있다', async () => {
+      await open({ over: { estimateMinutes: 480, spentMinutes: 60, remainingMinutes: 420 }, detailOver: { viewerCanLogTime: true }, extra: worklogs })
+      expect(screen.queryByTestId('issue-time-sheet')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('mobile-prop-time'))
+      const sheet = await screen.findByTestId('issue-time-sheet')
+      expect(within(sheet).getByTestId('issue-time-section')).toBeInTheDocument()
+      expect(within(sheet).getByTestId('issue-time-log')).toBeInTheDocument()
+    })
+
+    test('기록 권한이 없으면 시트에 「+ 기록」 이 없다', async () => {
+      await open({ over: { estimateMinutes: 480 }, detailOver: { viewerCanLogTime: false }, extra: worklogs })
+      fireEvent.click(screen.getByTestId('mobile-prop-time'))
+      const sheet = await screen.findByTestId('issue-time-sheet')
+      expect(within(sheet).queryByTestId('issue-time-log')).not.toBeInTheDocument()
+    })
+  })
+
   // WP-649 — 마감 지난 미완료 이슈는 경고 톤·「· 지남」·접근 이름 「마감 지남」.
   test('마감 지난 미완료 이슈는 마감 칩이 경고 톤 + 「· 지남」, 이름에도 「마감 지남」', async () => {
     await open({ over: { dueDate: '2020-01-15' } })

@@ -154,6 +154,27 @@ test.describe('속성 칩', () => {
     expect((await day.boundingBox())!.width).toBeGreaterThanOrEqual(44);
   });
 
+  // WP-2306 — 시간 칩 글자가 잘리지 않고, 누르면 시트가 390px 화면 안에서 열린다. 칩 문구·시트 내용은 페이지 테스트가 본다.
+  test('시간 칩 글자가 잘리지 않고 시트가 화면 안에 열린다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await mockDetail(page, { estimateMinutes: 480, spentMinutes: 330, remainingMinutes: 150 }, '본문 첫 줄', { viewerCanLogTime: true });
+    await page.route((u) => u.pathname === `${BASE}/worklogs`, (r) => r.fulfill(json([])));
+    await openDetail(page);
+    const chip = page.getByTestId('mobile-prop-time');
+    await expect(chip).toContainText('시간 5h 30m / 8h');
+    // 글자 span 이 말줄임(truncate)되지 않았다 — 넘친 폭이 없다.
+    const clipped = await chip.locator('span').evaluate((el) => el.scrollWidth > el.clientWidth);
+    expect(clipped).toBe(false);
+    await expectNoHorizontalOverflow(page);
+    await chip.click();
+    const sheet = page.getByTestId('issue-time-sheet');
+    await expect(sheet.getByTestId('issue-time-log')).toBeVisible();
+    const box = (await sheet.boundingBox())!;
+    const vp = page.viewportSize()!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(vp.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(vp.height);
+  });
+
   test('에픽 시트 완료/전체 숫자는 길이·선택(✓) 여부와 상관없이 오른쪽 끝이 맞는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await mockDetail(page, { parent: { number: 50, title: EPIC.title, type: makeEpicType() } });
     const BIG = createIssue({ id: 51, number: 51, projectKey: KEY, title: '레거시 이관', type: makeEpicType(), childCount: 125, childDoneCount: 10 });

@@ -492,7 +492,7 @@ public class GlobalExceptionHandler {
    * 가른다, 가득 참이면 errors.scope 도 WP-379), WP-386 공용 AI 메모리, WP-800 대기열 가져가기 거절(409), WP-936 상태가 방금
    * 삭제됨(409), WP-883 이슈 가져오기 거절, WP-933 구성요소 거절, WP-1084 채널 보관 해제 이름 겹침(409), WP-1246~1248 AI 실행
    * 위치·템플릿·실행 설정, WP-1286 AI 키 전용 API, WP-1630 프로젝트 리포트 「지금 생성」 거절, WP-1640 AI 연동 꺼짐(409
-   * AI_DISABLED).
+   * AI_DISABLED), WP-2306 작업 기록 없음(404 WORKLOG_NOT_FOUND).
    */
   @ExceptionHandler({
     AiMemoryException.class,
@@ -502,6 +502,7 @@ public class GlobalExceptionHandler {
     RequestedStatusNotFoundException.class,
     com.workplace.issue.exception.IssueImportException.class,
     com.workplace.issue.exception.IssueRelationException.class,
+    com.workplace.issue.exception.IssueWorklogNotFoundException.class,
     com.workplace.component.exception.ComponentException.class,
     com.workplace.version.exception.VersionException.class,
     com.workplace.messaging.exception.ChannelUnarchiveNameTakenException.class,

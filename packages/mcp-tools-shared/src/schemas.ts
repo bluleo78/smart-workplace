@@ -131,9 +131,9 @@ export const updateIssueInput = z.object({
   // WP-2097: 유형 변경으로 상위가 풀릴 때 옛 상위와의 관련 관계 남기기 — 생략하면 끄기(서버 기본과 같다).
   // 리뷰 후속 ② — type 없이 오거나 parent 로 상위를 따로 비우면 유형 요청에 실 수 없어 말없이 무시된다.
   // 핸들러가 값이 참일 때 쓰기 전에 에러로 돌려주므로 그 한정을 설명에도 적는다.
-  relateToReleasedParent: z.boolean().optional().describe('하위 태스크의 상위가 풀릴 때 옛 상위와 관련 관계를 남긴다 — type 과 함께, parent: null 은 에러'),
+  relateToReleasedParent: z.boolean().optional().describe('상위가 풀릴 때 옛 상위와 관련 관계를 남김 — type 과 함께(parent: null 은 에러)'),
   // WP-2098: 에픽으로 바꿀 때 하위 태스크를 함께 바꿀 유형 이름 — type 과 함께 줄 때만 쓰이고, type 없이 오면 무시한다.
-  convertSubtasksToType: z.string().optional().describe('에픽으로 바꿀 때 하위 태스크가 있으면 이 옵션으로 함께 바꾼다 — 하위 태스크를 바꿀 유형 이름(예: TASK). 하위의 상위 연결은 그대로'),
+  convertSubtasksToType: z.string().optional().describe('에픽으로 바꿀 때 하위 태스크를 함께 바꿀 유형 이름(예: TASK)'),
   assignees: z.array(z.string()).optional(), // username[] → 집합 교체
   // WP-944: 보고자 username(me=호출자) → PUT .../reporter. 프로젝트 OWNER·ADMIN·지금 보고자만, 사람만 — 서버가 거절하면 results.reporter 실패.
   reporter: z.string().min(1).optional(),
@@ -150,6 +150,16 @@ export const updateIssueInput = z.object({
     .optional(),
   // WP-356: 드라이브 파일 연결(POST .../drive-links). 이미 연결돼 있으면 서버가 무시한다.
   driveFileId: z.number().int().positive().describe('Drive file to link').optional(),
+  // WP-2306: 예상 시간(내용 PATCH 의 estimateMinutes/clearEstimate) — 빈 문자열이면 지운다. 읽을 수 없으면 그 칸만 실패.
+  estimate: z.string().describe('"8h", "" clears').optional(),
+  // WP-2306: 작업 기록 한 건 추가(POST .../worklogs) — date 생략 시 KST 오늘.
+  logTime: z
+    .object({
+      duration: z.string().min(1),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      note: z.string().optional(),
+    })
+    .optional(),
   fileIds: issueAttachmentFileIdsInput.optional(), // WP-422·WP-1780: 생성·수정 모두 서버가 같은 트랜잭션에서 붙인다(수정은 내용 PATCH 의 fileIds — 실패하면 내용과 함께 되돌린다)
 });
 

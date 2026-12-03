@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Boxes,
   Calendar,
+  Clock,
   ExternalLink,
   Flag,
   GitBranch,
@@ -43,6 +44,7 @@ import {
   formatParentChanged,
   formatRelationChanged,
   formatStatusMigrated,
+  formatTimeHistory,
   formatVersionsChanged,
   HISTORY_EVENT_LABEL,
   historyPriorityLabel,
@@ -79,6 +81,11 @@ const EVENT_ICON: Record<IssueHistoryEventType, LucideIcon> = {
   // 수정 버전·영향 버전(WP-888) — 출시 꼬리표 아이콘.
   FIX_VERSIONS_CHANGED: Tag,
   AFFECTS_VERSIONS_CHANGED: Tag,
+  // 예상·작업 기록(WP-2306) — 시계 아이콘.
+  ESTIMATE_CHANGED: Clock,
+  WORKLOG_ADDED: Clock,
+  WORKLOG_UPDATED: Clock,
+  WORKLOG_DELETED: Clock,
 };
 
 // TYPE_CHANGED 페이로드는 toValue 에 {from:{id,name}, to:{id,name}} JSON.
@@ -309,6 +316,11 @@ export function IssueActivityTimeline({
                     e.eventType === 'EXTERNAL_LINK_UPDATED' ||
                     e.eventType === 'EXTERNAL_LINK_REMOVED' ? (
                     <span>{formatExternalLinkChanged(e.fromValue, e.toValue)}</span>
+                  ) : e.eventType === 'ESTIMATE_CHANGED' ||
+                    e.eventType === 'WORKLOG_ADDED' ||
+                    e.eventType === 'WORKLOG_UPDATED' ||
+                    e.eventType === 'WORKLOG_DELETED' ? (
+                    <span>{formatTimeHistory(e.eventType, e.fromValue, e.toValue)}</span>
                   ) : e.eventType === 'CUSTOM_FIELD_CHANGED' ? (
                     <span>{formatCustomFieldChanged(e.toValue)}</span>
                   ) : (

@@ -3923,7 +3923,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "array",
         },
         "convertSubtasksToType": {
-          "description": "에픽으로 바꿀 때 하위 태스크가 있으면 이 옵션으로 함께 바꾼다 — 하위 태스크를 바꿀 유형 이름(예: TASK). 하위의 상위 연결은 그대로",
+          "description": "에픽으로 바꿀 때 하위 태스크를 함께 바꿀 유형 이름(예: TASK)",
           "type": "string",
         },
         "cycles": {
@@ -3940,6 +3940,10 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
         },
         "dueDate": {
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string",
+        },
+        "estimate": {
+          "description": ""8h", "" clears",
           "type": "string",
         },
         "fields": {
@@ -3976,6 +3980,26 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           },
           "type": "array",
         },
+        "logTime": {
+          "additionalProperties": false,
+          "properties": {
+            "date": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string",
+            },
+            "duration": {
+              "minLength": 1,
+              "type": "string",
+            },
+            "note": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "duration",
+          ],
+          "type": "object",
+        },
         "milestone": {
           "anyOf": [
             {
@@ -4011,7 +4035,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "relateToReleasedParent": {
-          "description": "하위 태스크의 상위가 풀릴 때 옛 상위와 관련 관계를 남긴다 — type 과 함께, parent: null 은 에러",
+          "description": "상위가 풀릴 때 옛 상위와 관련 관계를 남김 — type 과 함께(parent: null 은 에러)",
           "type": "boolean",
         },
         "reporter": {

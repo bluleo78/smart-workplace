@@ -3,6 +3,7 @@ import { LINK_RULE_AUTOLINK } from './link-rule.js';
 import { normalizeTimezone } from './calendar-tools.js';
 import { dropEmpty } from './compact.js';
 import { errText, parseIssueKey } from './parse.js';
+import { MAX_ESTIMATE_MINUTES, MAX_WORKLOG_MINUTES, parseDuration, todayKst } from './duration.js';
 import type { SharedTool } from './mcp-tool.js';
 import { ISSUE_DETAIL_COMMENT_HARD_LIMIT, ISSUE_DETAIL_COMMENT_LIMIT, ISSUE_DETAIL_HISTORY_LIMIT, normalizeIssueDetail } from './issue-detail.js';
 import { toAgentWorkView } from './agent-work-view.js';
@@ -310,16 +311,17 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
       hints: { destructive: true, idempotent: true },
       description:
         'Updates an issue (이슈); only given fields change. assignees (usernames, "me" = caller), labels, cycles, components replace the set ([] clears). ' +
-        'reporter (username, humans only; open projects: non-members too): OWNER/ADMIN or current reporter only. ' +
-        'Names (type, milestone, cycles, components, fields) from get_project; unknown fail before any write. ' +
-        'Parts save separately: {ok, results, createdLabels?}; unknown status fails results.content, writes nothing else. ' +
-        'Status/priority changes notify assignees, watchers, new assignees. ' +
+        'reporter (username, human; open projects: non-members ok): OWNER/ADMIN/current reporter only. ' +
+        'Names (type, milestone, cycles, components, fields) from get_project; unknown fail first. ' +
+        'Parts save separately: {ok, results, createdLabels?}; unknown status fails content, nothing else written. ' +
+        'Status/priority changes notify assignees, watchers. ' +
         'title/body need version from get_issue_detail. ' +
+        'estimate "8h"; logTime adds one worklog per call (not idempotent: no retry). ' +
         'agentRuntime INTERNAL AIs ignore other AIs\' assigning, comments, status.' +
         LINK_RULE_AUTOLINK,
       inputSchema: updateIssueInput,
       async handler(args) {
-        const { issueKey, status, type, parent, relateToReleasedParent, convertSubtasksToType, assignees, reporter, labels, components, fixVersions, affectsVersions, milestone, cycles, fields, driveFileId, fileIds, version, ...rest } = updateIssueInput.parse(args);
+        const { issueKey, status, type, parent, relateToReleasedParent, convertSubtasksToType, assignees, reporter, labels, components, fixVersions, affectsVersions, milestone, cycles, fields, driveFileId, fileIds, version, estimate, logTime, ...rest } = updateIssueInput.parse(args);
         const { projectKey } = parseIssueKey(issueKey);
 
         // 1) 리졸브를 쓰기 이전에 모두 수행 — 하나라도 실패하면 아무것도 쓰지 않고 throw.
@@ -427,6 +429,17 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         if (milestone === null) content.clearMilestone = true;
         // WP-1780: 스테이징 파일 첨부(WP-422)는 내용 PATCH 의 fileIds 로 보낸다 — 서버가 본문 자리표시 번호를 빼고 나머지를 같은 트랜잭션에서 붙인다. 빈 배열은 싣지 않는다.
         if (fileIds?.length) content.fileIds = fileIds;
+        // WP-2306: 예상 시간 — 빈 문자열이면 지우고, 읽을 수 있으면 분으로 보낸다. 읽을 수 없으면 그 칸만 실패로 알리고 다른 칸은 그대로 저장한다.
+        if (estimate !== undefined) {
+          if (estimate.trim() === '') {
+            content.clearEstimate = true;
+          } else {
+            const minutes = parseDuration(estimate);
+            if (minutes === null) results.estimate = `failed: 예상 시간 '${estimate}' 을(를) 읽을 수 없습니다 — 예: "8h", "1h 30m", "90m"`;
+            else if (minutes > MAX_ESTIMATE_MINUTES) results.estimate = 'failed: 예상 시간은 9999시간까지입니다';
+            else content.estimateMinutes = minutes;
+          }
+        }
         if (Object.keys(content).length > 0) {
           await run(
             'content',
@@ -452,6 +465,7 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
           );
           // WP-1780: 첨부는 내용 PATCH 와 한 몸이라 결과도 같은 값(성공이면 ok, 실패면 같은 실패)으로 알린다 — 일찍 돌아가는 경로보다 먼저 채운다.
           if (fileIds?.length) results.attachments = results.content;
+          if (content.estimateMinutes !== undefined || content.clearEstimate) results.estimate = results.content;
           // 상태 이름을 실은 내용 PATCH 가 실패했으면(모르는 이름 400 등) 나머지는 쓰지 않는다 — 이 앞의 쓰기는 드라이브 링크뿐이고 그때는 이름을 미리 확인했다.
           if (statusName !== undefined && results.content !== 'ok') {
             return JSON.stringify({ ok: false, results });
@@ -487,6 +501,23 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         if (versionBody !== undefined) await run('versions', () => client.replaceIssueVersions(issueKey, versionBody));
         if (cycleIds !== undefined) await run('cycles', () => client.replaceIssueCycles(issueKey, cycleIds));
         if (fieldValues !== undefined) await run('fields', () => client.updateIssueFields(issueKey, fieldValues));
+        // WP-2306: 작업 기록 — 예상 변경 뒤에 남겨 남은 시간 계산이 새 예상을 따르게 한다. 읽을 수 없으면 POST 없이 이 칸만 실패.
+        if (logTime !== undefined) {
+          const minutes = parseDuration(logTime.duration);
+          if (minutes === null) {
+            results.logTime = `failed: 시간 '${logTime.duration}' 을(를) 읽을 수 없습니다 — 예: "2h", "1h 30m", "90m"`;
+          } else if (minutes > MAX_WORKLOG_MINUTES) {
+            results.logTime = 'failed: 한 번에 7일(10080분)까지 기록할 수 있습니다';
+          } else {
+            await run('logTime', () =>
+              client.createIssueWorklog(issueKey, {
+                workDate: logTime.date ?? todayKst(),
+                minutes,
+                ...(logTime.note ? { note: logTime.note } : {}),
+              }),
+            );
+          }
+        }
         // WP-944: 보고자는 맨 마지막 — 쓰기 권한이 지금 보고자를 따르므로(OPEN 비멤버 보고자) 넘긴 뒤의 쓰기는 거절될 수 있다.
         if (reporterId !== undefined) await run('reporter', () => client.changeIssueReporter(issueKey, reporterId));
 

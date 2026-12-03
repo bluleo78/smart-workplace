@@ -108,6 +108,7 @@ import com.workplace.jooq.tables.IssueRelationType;
 import com.workplace.jooq.tables.IssueTypeDef;
 import com.workplace.jooq.tables.IssueVersion;
 import com.workplace.jooq.tables.IssueWatcher;
+import com.workplace.jooq.tables.IssueWorklog;
 import com.workplace.jooq.tables.Label;
 import com.workplace.jooq.tables.LoginAttempts;
 import com.workplace.jooq.tables.MailAccountJob;
@@ -740,6 +741,11 @@ public class Tables {
      * The table <code>public.issue_watcher</code>.
      */
     public static final IssueWatcher ISSUE_WATCHER = IssueWatcher.ISSUE_WATCHER;
+
+    /**
+     * The table <code>public.issue_worklog</code>.
+     */
+    public static final IssueWorklog ISSUE_WORKLOG = IssueWorklog.ISSUE_WORKLOG;
 
     /**
      * The table <code>public.label</code>.

@@ -75,7 +75,7 @@ export type IssueDetailOptions = {
 const read = <T>(v: T | (() => T)): T => (typeof v === 'function' ? (v as () => T)() : v)
 
 /** 상세의 하위 조회 중 테스트가 값을 주지 않으면 빈 목록으로 답하는 것들 — 상세 화면이 섹션마다 부른다. */
-const EMPTY_DETAIL_SUBS = ['watchers', 'labels', 'relations', 'dependencies', 'cycles', 'links', 'mail-links']
+const EMPTY_DETAIL_SUBS = ['watchers', 'labels', 'relations', 'dependencies', 'cycles', 'links', 'mail-links', 'worklogs']
 
 /** 상세 이슈 번호 — number 가 없으면 detail 의 summary.number(detail 도 없으면 1). */
 export function detailNumberOf({ number, detail }: Pick<IssueDetailOptions, 'number' | 'detail'>): number {

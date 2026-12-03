@@ -1,0 +1,56 @@
+// 이슈 작업 기록 조회·변경 훅(WP-2306) — 변경 성공 시 기록 목록과 이슈 상세(쓴·남은 시간·활동 이력이 상세 응답에 실린다)를 함께 무효화한다.
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { issueWorklogsApi } from '../../api/issueWorklogs';
+import type { CreateWorklogRequest, UpdateWorklogRequest } from '../../types/issueWorklog';
+import { issueKeys } from './useIssues';
+
+export const worklogKeys = {
+  list: (projectKey: string, number: number) => [...issueKeys.detail(projectKey, number), 'worklogs'] as const,
+};
+
+export function useIssueWorklogs(projectKey: string, number: number) {
+  return useQuery({
+    queryKey: worklogKeys.list(projectKey, number),
+    queryFn: () => issueWorklogsApi.list(projectKey, number).then((r) => r.data),
+  });
+}
+
+/**
+ * 기록 목록은 detail 키 아래라 detail 접두 무효화 한 번으로 목록·상세·이력이 모두 갱신된다.
+ * (detail 쿼리와 worklogs 쿼리가 같은 접두를 공유한다.)
+ * 이슈 목록(search) 응답에도 쓴·남은 시간이 실리므로 목록 캐시도 함께 무효화한다(WP-2306).
+ */
+function useInvalidateIssueTime(projectKey: string, number: number) {
+  const qc = useQueryClient();
+  return () => {
+    qc.invalidateQueries({ queryKey: issueKeys.search(projectKey) });
+    return qc.invalidateQueries({ queryKey: issueKeys.detail(projectKey, number) });
+  };
+}
+
+export function useCreateWorklog(projectKey: string, number: number) {
+  const invalidate = useInvalidateIssueTime(projectKey, number);
+  return useMutation({
+    mutationFn: (data: CreateWorklogRequest) => issueWorklogsApi.create(projectKey, number, data).then((r) => r.data),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateWorklog(projectKey: string, number: number) {
+  const invalidate = useInvalidateIssueTime(projectKey, number);
+  return useMutation({
+    mutationFn: (p: { id: number; data: UpdateWorklogRequest }) =>
+      issueWorklogsApi.update(projectKey, number, p.id, p.data).then((r) => r.data),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteWorklog(projectKey: string, number: number) {
+  const invalidate = useInvalidateIssueTime(projectKey, number);
+  return useMutation({
+    mutationFn: (id: number) => issueWorklogsApi.remove(projectKey, number, id),
+    onSuccess: invalidate,
+  });
+}

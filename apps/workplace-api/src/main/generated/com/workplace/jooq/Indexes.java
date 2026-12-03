@@ -103,6 +103,7 @@ import com.workplace.jooq.tables.IssueRelationType;
 import com.workplace.jooq.tables.IssueTypeDef;
 import com.workplace.jooq.tables.IssueVersion;
 import com.workplace.jooq.tables.IssueWatcher;
+import com.workplace.jooq.tables.IssueWorklog;
 import com.workplace.jooq.tables.Label;
 import com.workplace.jooq.tables.LoginAttempts;
 import com.workplace.jooq.tables.MailDraft;
@@ -430,6 +431,9 @@ public class Indexes {
     public static final Index IDX_ISSUE_VERSION_VERSION = Internal.createIndex(DSL.name("idx_issue_version_version"), IssueVersion.ISSUE_VERSION, new OrderField[] { IssueVersion.ISSUE_VERSION.VERSION_ID, IssueVersion.ISSUE_VERSION.KIND }, false);
     public static final Index IDX_ISSUE_WATCHER_TENANT = Internal.createIndex(DSL.name("idx_issue_watcher_tenant"), IssueWatcher.ISSUE_WATCHER, new OrderField[] { IssueWatcher.ISSUE_WATCHER.TENANT_ID }, false);
     public static final Index IDX_ISSUE_WATCHER_USER = Internal.createIndex(DSL.name("idx_issue_watcher_user"), IssueWatcher.ISSUE_WATCHER, new OrderField[] { IssueWatcher.ISSUE_WATCHER.USER_ID }, false);
+    public static final Index IDX_ISSUE_WORKLOG_ISSUE = Internal.createIndex(DSL.name("idx_issue_worklog_issue"), IssueWorklog.ISSUE_WORKLOG, new OrderField[] { IssueWorklog.ISSUE_WORKLOG.ISSUE_ID, IssueWorklog.ISSUE_WORKLOG.WORK_DATE.desc(), IssueWorklog.ISSUE_WORKLOG.ID.desc() }, false);
+    public static final Index IDX_ISSUE_WORKLOG_TENANT = Internal.createIndex(DSL.name("idx_issue_worklog_tenant"), IssueWorklog.ISSUE_WORKLOG, new OrderField[] { IssueWorklog.ISSUE_WORKLOG.TENANT_ID }, false);
+    public static final Index IDX_ISSUE_WORKLOG_USER = Internal.createIndex(DSL.name("idx_issue_worklog_user"), IssueWorklog.ISSUE_WORKLOG, new OrderField[] { IssueWorklog.ISSUE_WORKLOG.USER_ID }, false);
     public static final Index IDX_LABEL_PROJECT = Internal.createIndex(DSL.name("idx_label_project"), Label.LABEL, new OrderField[] { Label.LABEL.PROJECT_ID }, false);
     public static final Index IDX_LABEL_TENANT = Internal.createIndex(DSL.name("idx_label_tenant"), Label.LABEL, new OrderField[] { Label.LABEL.TENANT_ID }, false);
     public static final Index IDX_LOGIN_ATTEMPTS_EXPIRES_AT = Internal.createIndex(DSL.name("idx_login_attempts_expires_at"), LoginAttempts.LOGIN_ATTEMPTS, new OrderField[] { LoginAttempts.LOGIN_ATTEMPTS.EXPIRES_AT }, false);
