@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // WP-1524 — 메일 작성기 서식 확장. 글꼴·크기·색·배경이 class 없는 span 하나의 인라인 style 로, 정렬·줄 간격·들여쓰기가
 // 문단 style 로 나가는지, 붙여 넣은 목록 밖 서식은 버리는지, 저장 HTML 을 다시 열어도 같은지를 편집기 HTML 로 본다.
-import { Editor } from '@tiptap/core'
+import { Editor, type Extensions } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { MailLink } from './mailEditorLink'
 import { MAIL_FORMAT_EXTENSIONS, readMailFormatState } from './mailFormatExtensions'
 import { mailComposerHtml } from './mailSignatureNode'
+import { MAIL_TABLE_EXTENSIONS } from './mailTable'
 
 let editor: Editor | null = null
 afterEach(() => {
@@ -16,9 +17,9 @@ afterEach(() => {
   editor = null
 })
 
-/** 작성기와 같은 바탕(StarterKit·MailLink)에 메일 서식 확장을 더한 편집기. */
-const open = (content: string) => {
-  editor = new Editor({ element: document.createElement('div'), extensions: [StarterKit, MailLink, ...MAIL_FORMAT_EXTENSIONS], content })
+/** 작성기와 같은 바탕(StarterKit·MailLink)에 메일 서식 확장을 더한 편집기. extra 로 표 확장 등을 더한다. */
+const open = (content: string, extra: Extensions = []) => {
+  editor = new Editor({ element: document.createElement('div'), extensions: [StarterKit, MailLink, ...MAIL_FORMAT_EXTENSIONS, ...extra], content })
   return editor
 }
 
@@ -188,5 +189,84 @@ describe('메일 서식 확장', () => {
       align: 'center',
       lineHeight: '2.0',
     })
+  })
+})
+
+describe('목록·표 칸 안 글자 서식 (WP-2322)', () => {
+  const LI = '<ul><li><p>2025년 귀속</p></li></ul>'
+  const applyAll = (ed: Editor) => {
+    ed.commands.setMailFont('malgun')
+    ed.commands.setMailFontSize('large')
+    ed.commands.setMailColor('#dc2626')
+    ed.commands.setMailBackground('#fef08a')
+  }
+
+  it('글머리 목록 줄에 글꼴·크기·글자색·배경색이 걸린다', () => {
+    const ed = open(LI)
+    select(ed, '2025년 귀속')
+    applyAll(ed)
+    expect(ed.getHTML()).toBe('<ul><li><p><span style="' + SPAN_STYLE + '">2025년 귀속</span></p></li></ul>')
+  })
+
+  it('일반 줄과 목록 줄을 함께 고르면 두 줄 모두 걸린다', () => {
+    const ed = open('<p>일반 줄</p><ul><li><p>목록 줄</p></li></ul>')
+    ed.commands.selectAll()
+    ed.commands.setMailFontSize('large')
+    expect(ed.getHTML()).toContain('<p><span style="font-size: 18px">일반 줄</span></p>')
+    expect(ed.getHTML()).toContain('<li><p><span style="font-size: 18px">목록 줄</span></p></li>')
+  })
+
+  it('목록 줄 일부만 고르면 그 글자만 걸린다', () => {
+    const ed = open('<ul><li><p>가나다라</p></li></ul>')
+    select(ed, '나다')
+    ed.commands.setMailFontSize('large')
+    expect(ed.getHTML()).toContain('<p>가<span style="font-size: 18px">나다</span>라</p>')
+  })
+
+  it('번호·중첩 목록 글자에도 걸린다', () => {
+    const ed = open('<ol><li><p>번호</p><ul><li><p>중첩</p></li></ul></li></ol>')
+    ed.commands.selectAll()
+    ed.commands.setMailColor('#dc2626')
+    expect(ed.getHTML()).toContain('<span style="color: #dc2626">번호</span>')
+    expect(ed.getHTML()).toContain('<span style="color: #dc2626">중첩</span>')
+  })
+
+  const TABLE = '<table><tbody><tr><td><p>칸</p></td></tr></tbody></table>'
+
+  it('표 칸 안 글자에도 걸린다', () => {
+    const ed = open(TABLE, MAIL_TABLE_EXTENSIONS)
+    select(ed, '칸')
+    ed.commands.setMailFontSize('large')
+    expect(ed.getHTML()).toContain('<span style="font-size: 18px">칸</span>')
+  })
+
+  it('인용 안 글자에도 걸린다', () => {
+    const ed = open('<blockquote><p>인용</p></blockquote>')
+    select(ed, '인용')
+    ed.commands.setMailFontSize('large')
+    expect(ed.getHTML()).toContain('<blockquote><p><span style="font-size: 18px">인용</span></p></blockquote>')
+  })
+
+  // 크게 → 보통으로 되돌리면 서식 없는 처음 본문으로 돌아간다(빈 span 없음). 표는 내보낼 때 표 style 이 붙어 처음 HTML 과 달라 span 이 없는지만 본다.
+  it.each<[string, string, Extensions, boolean]>([
+    ['목록 줄', LI, [], true],
+    ['문단 줄바꿈', '<p>ab<br>cd</p>', [], true],
+    ['목록 줄 줄바꿈', '<ul><li><p>ab<br>cd</p></li></ul>', [], true],
+    ['표 칸', TABLE, MAIL_TABLE_EXTENSIONS, false],
+  ])('%s 크기를 보통으로 되돌리면 빈 span 이 남지 않는다', (_n, html, extra, exact) => {
+    const ed = open(html, extra)
+    ed.commands.selectAll()
+    ed.commands.setMailFontSize('large')
+    ed.commands.setMailFontSize('normal')
+    expect(ed.getHTML()).not.toContain('<span')
+    if (exact) expect(ed.getHTML()).toBe(html)
+  })
+
+  it('목록 안 크기 걸린 글자에 색을 더하면 한 span 에 둘 다', () => {
+    const ed = open(LI)
+    select(ed, '2025년 귀속')
+    ed.commands.setMailFontSize('large')
+    ed.commands.setMailColor('#dc2626')
+    expect(ed.getHTML()).toContain('<span style="font-size: 18px; color: #dc2626">')
   })
 })

@@ -78,6 +78,9 @@ function hasMailInlineFormat(el: HTMLElement): boolean {
   )
 }
 
+/** textStyle 속성이 모두 비었는가 — 그런 마크는 style 없는 `<span>` 만 남기므로 걷어 낸다. */
+const isEmptyTextStyle = (attrs: Record<string, unknown>) => !Object.values(attrs).some(Boolean)
+
 /**
  * textStyle 마크 — 기본 TextStyle 은 style 이 있는 span 이면 무엇이든 받아 속성이 비어도 `<span>` 을 남긴다.
  * 메일에서는 목록 안 서식이 하나라도 있는 span 만 받아, 붙여 넣은 목록 밖 서식 span 은 글자만 남게 한다.
@@ -103,9 +106,18 @@ const MailTextStyle = TextStyle.extend({
         const { tr } = props
         if (tr.selection.empty) {
           const stored = tr.storedMarks?.find((m) => m.type === this.type)
-          if (stored && !Object.values(stored.attrs).some(Boolean)) tr.removeStoredMark(this.type)
+          if (stored && isEmptyTextStyle(stored.attrs)) tr.removeStoredMark(this.type)
         }
-        return parent.removeEmptyTextStyle ? parent.removeEmptyTextStyle()(props) : true
+        // 부모 구현은 목록·표 칸 같은 감싸는 노드를 「빈 textStyle」로 보아 그 범위 전체의 서식을 지운다(WP-2322) —
+        // 그래서 인라인 노드(글자·줄바꿈·인라인 이미지)만 보고 속성이 모두 빈 마크만 걷어 낸다. 감싸는 블록은 더 내려간다.
+        const { from, to } = tr.selection
+        tr.doc.nodesBetween(from, to, (node, pos) => {
+          if (!node.isInline) return true
+          const mark = node.marks.find((m) => m.type === this.type)
+          if (mark && isEmptyTextStyle(mark.attrs)) tr.removeMark(pos, pos + node.nodeSize, this.type)
+          return false
+        })
+        return true
       },
     }
   },
