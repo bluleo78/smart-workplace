@@ -29,6 +29,8 @@ function renderCreateDialog(handlers: RequestHandler[]) {
 const dialogLookups = [
   http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(createProject({ key: KEY }))),
   http.get(`/api/v1/projects/${KEY}/statuses`, () => HttpResponse.json(seedStatuses())),
+  http.get(`/api/v1/projects/${KEY}/labels`, () => HttpResponse.json([])),
+  http.get(`/api/v1/projects/${KEY}/issue-templates`, () => HttpResponse.json([])),
   // 선택 칸 후보(구성요소 등)·본문 칸 멘션 후보(구성원, WP-1657) — 이 테스트에선 비어 있다.
   ...['components', 'members'].map((sub) => http.get(`/api/v1/projects/${KEY}/${sub}`, () => HttpResponse.json([]))),
 ]

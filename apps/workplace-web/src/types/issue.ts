@@ -483,6 +483,8 @@ export interface CreateIssueRequest {
   statusId?: number;
   // 구성요소 id(WP-933) — 구성원만. 담당자 없이 만들면 서버가 구성요소 담당자를 자동으로 붙인다.
   componentIds?: number[];
+  // 만들 때 붙일 라벨 id(WP-2311) — 비면 생략. 서버는 프로젝트 라벨만 받는다.
+  labelIds?: number[];
 }
 
 export interface UpdateIssueRequest {

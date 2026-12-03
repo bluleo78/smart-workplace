@@ -56,6 +56,8 @@ function createApi() {
     http.get(`/api/v1/projects/${KEY}/types`, () => HttpResponse.json(systemTypes())),
     http.get(`/api/v1/projects/${KEY}/members`, () => HttpResponse.json(MEMBERS)),
     http.get(`/api/v1/projects/${KEY}/components`, () => HttpResponse.json([])),
+    http.get(`/api/v1/projects/${KEY}/labels`, () => HttpResponse.json([])),
+    http.get(`/api/v1/projects/${KEY}/issue-templates`, () => HttpResponse.json([])),
     http.get(`/api/v1/projects/${KEY}/issues`, () => HttpResponse.json({ items: [], nextCursor: null, hasMore: false })),
     http.post(`/api/v1/projects/${KEY}/issues`, async ({ request }) => {
       posts.push((await request.json()) as Record<string, unknown>)

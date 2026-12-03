@@ -9,7 +9,9 @@ import type { MentionCandidate, MentionUser } from '../../../components/mentions
 import { useComponents } from '../../../hooks/queries/useComponents';
 import { useIssueAiClassify } from '../../../hooks/queries/useIssueAiClassify';
 import { useCreateIssue } from '../../../hooks/queries/useIssues';
+import { useIssueTemplates } from '../../../hooks/queries/useIssueTemplates';
 import { useIssueTypes } from '../../../hooks/queries/useIssueTypes';
+import { useLabels } from '../../../hooks/queries/useLabels';
 import { useProjectMembers } from '../../../hooks/queries/useProjectMembers';
 import { useProject } from '../../../hooks/queries/useProjects';
 import { isStatusGoneError, useProjectStatusList } from '../../../hooks/queries/useProjectStatuses';
@@ -19,9 +21,12 @@ import { INCOMPLETE_DATE_MESSAGE, isIncompleteDateInput } from '../../../lib/dat
 import { hasActiveComponents } from '../../../lib/issueComponents';
 import { type CreateEpicChoice, resolveCreateParent } from '../../../lib/issueCreateParent';
 import { hasIssueDraftContent } from '../../../lib/issueDraft';
+import { defaultTemplateOf, isBodyReplaceable, planTemplateFill } from '../../../lib/issueTemplateFill';
 import { isIntakeOnly } from '../../../lib/projectPermissions';
 import { defaultStatusOf } from '../../../lib/projectStatuses';
 import { type CreateIssueFormData, createIssueSchema } from '../../../lib/validations/issue';
+import type { IssuePriority } from '../../../types/issue';
+import type { IssueTemplateResponse } from '../../../types/issueTemplate';
 import { type CreateMode, useCreateAiHandoff } from './useCreateAiHandoff';
 
 // 본문 속 이슈 이미지 주소 전부 — 첫 묶음이 프로젝트 키. 모듈에 한 번만 만든다(렌더마다 새로 만들지 않게).
@@ -87,6 +92,22 @@ export function useIssueCreateForm({
   const componentList = components.data ?? [];
   const showComponents = !intakeOnly && hasActiveComponents(componentList);
   const [componentIds, setComponentIds] = useState<number[]>([]);
+  // 라벨(WP-2311) — 라벨은 프로젝트 공통이라 개인 프로젝트도 칸을 그린다. 접수 전용은 칸도 송신도 없다. 폼 스키마 밖 상태(구성요소와 같은 방식).
+  // labelsTouched — 사람이 라벨을 한 번이라도 바꿨는가(이슈 템플릿이 채운 값을 사람 손질이 덮이지 않게 가르는 표시). 열 때·프로젝트 전환 때 함께 되돌린다.
+  const labels = useLabels(projectKey, { enabled: !!project && !intakeOnly });
+  const labelList = useMemo(() => labels.data ?? [], [labels.data]);
+  const [labelIds, setLabelIdsState] = useState<number[]>([]);
+  // 렌더에는 안 쓰고 템플릿 적용 때만 읽으므로 ref — priorityTouched 와 같은 방식.
+  const labelsTouched = useRef(false);
+  // 사람이 바꿀 때 쓰는 setter — 바꿨다는 표시를 함께 남긴다. 고른 집합이 그대로(순서 무시)면 무시한다:
+  // 모바일 시트처럼 열었다 닫기만 해도 부르는 호출부가 템플릿 라벨을 막는 「손댄 값」으로 만들지 않게.
+  const setLabelIds = useCallback((ids: number[]) => {
+    setLabelIdsState((prev) => {
+      if (ids.length === prev.length && ids.every((id) => prev.includes(id))) return prev;
+      labelsTouched.current = true;
+      return ids;
+    });
+  }, []);
   // 「AI 에게 맡기기」(WP-1315) — 만든 뒤 실행 일정을 저장하고, 「만들고 지금 실행」이면 시험 실행을 보낸다.
   const ai = useCreateAiHandoff(projectKey, open, initialAgentId);
   // 만들기 뒤 일정 저장·지금 실행까지 도는 동안 버튼을 잠근다(만들기 요청만 끝나도 두 번 누를 수 없게).
@@ -171,6 +192,117 @@ export function useIssueCreateForm({
     };
   };
 
+  // 이슈 템플릿(WP-2311) — 지금 유형의 템플릿을 고르면 본문·우선순위·라벨을 채운다. 어느 칸을 덮을지는 lib/issueTemplateFill 이 정한다.
+  // 접수 전용·개인 프로젝트는 유형이 없어 조회 결과를 쓰지 않는다. 로딩·실패면 [] (고르기가 안 보이고 창은 그대로 동작).
+  const templatesUsable = !!project && !intakeOnly && project.type !== 'PERSONAL';
+  // 쓸 수 없는 프로젝트(접수 전용 비멤버 등)는 조회 자체를 끈다 — 읽기 권한이 없으면 열 때마다 403 이 난다.
+  const templateQuery = useIssueTemplates(projectKey, { enabled: templatesUsable });
+  const watchedTypeId = watch('typeId');
+  const templates = useMemo<IssueTemplateResponse[]>(
+    () => (!templatesUsable || watchedTypeId == null
+      ? []
+      : (templateQuery.data ?? []).filter((t) => t.typeId === watchedTypeId).sort((a, b) => a.position - b.position)),
+    [templatesUsable, watchedTypeId, templateQuery.data],
+  );
+  const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
+  // 직전에 본문 칸에 넣은 템플릿 원문 — 사람이 안 건드린 본문인지 가르는 기준(없으면 null).
+  // state 인 이유 — 렌더에서도 읽어 hasContent(템플릿만 들어간 본문은 버릴 입력으로 안 센다)를 가른다.
+  const [lastAppliedBody, setLastAppliedBody] = useState<string | null>(null);
+  // 우선순위를 사람이 Select 로 바꿨는가 — AI 분류 제안(setValue)·템플릿 적용은 올리지 않는다.
+  const priorityTouched = useRef(false);
+  // 본문을 못 덮어 안내를 보이는 중인가(원문 플래그) — 실제 노출은 아래 templateBlocked 가 본문 상태를 보고 정한다.
+  const [blockedFlag, setBlockedFlag] = useState(false);
+  // 본문 칸을 다시 마운트시키는 번호(key 에 더한다) — 비제어 편집칸이라 key 를 바꿔야 새 원문을 읽는다.
+  const [templateVersion, setTemplateVersion] = useState(0);
+  // 유형별 기본 템플릿을 한 번만 넣기 위한 표시 — 마지막으로 기본값을 적용한 유형 id(열 때·프로젝트 전환 때 비운다).
+  const autoAppliedType = useRef<number | null>(null);
+  // keepApplied 면 직전 템플릿 원문 기록은 남긴다(프로젝트 전환 — 손대지 않은 템플릿 본문이 새 프로젝트 템플릿으로 바뀌게).
+  const resetTemplateState = (keepApplied = false) => {
+    setSelectedTemplateId(null);
+    if (!keepApplied) setLastAppliedBody(null);
+    priorityTouched.current = false;
+    setBlockedFlag(false);
+    autoAppliedType.current = null;
+  };
+
+  /** 템플릿(없으면 null)을 폼에 채운다. force 면 사람이 쓴 본문·고른 우선순위·라벨도 템플릿 값으로 덮는다(「바꾸기」 확인 뒤). */
+  const applyTemplate = (template: IssueTemplateResponse | null, force: boolean) => {
+    const current = form.getValues('body') ?? '';
+    const plan = planTemplateFill(
+      { body: current, lastAppliedBody, priorityTouched: priorityTouched.current, labelsTouched: labelsTouched.current },
+      template,
+    );
+    const nextBody = template?.body ?? '';
+    // 이미지 업로드 중엔 본문 칸을 다시 마운트하지 않는다 — 마운트가 올리던 이미지를 버려 uploading 이 true 로 남고 「생성」이 막힌다.
+    // 못 덮은 본문은 업로드가 끝난 뒤 템플릿을 다시 고르거나 「바꾸기」로 넣는다.
+    if (!uploadingRef.current && (force || plan.applyBody)) {
+      if (nextBody !== current) {
+        setValue('body', nextBody, { shouldDirty: true });
+        // 본문 칸을 새 원문으로 다시 마운트 — 멘션 이름표는 템플릿 글에 없으니 비운다.
+        setBodySeed((s) => ({ ...s, body: nextBody, mentions: NO_MENTIONS }));
+        setTemplateVersion((v) => v + 1);
+      }
+      setLastAppliedBody(template ? nextBody : null);
+      setBlockedFlag(false);
+    } else {
+      setBlockedFlag(template !== null && nextBody !== current);
+    }
+    if (template && template.defaultPriority !== null && (force || plan.applyPriority)) {
+      setValue('priority', template.defaultPriority);
+    }
+    if (template && (force || plan.applyLabels)) {
+      // 라벨 목록이 아직 안 왔을 수 있어(템플릿 목록이 먼저 도착) 여기서는 거르지 않고 템플릿 라벨 id 를 그대로 둔다.
+      // 지워졌거나 보관된 라벨은 칩에 안 보이고(CreateLabelsField 가 목록에 있는 것만 그림) 보낼 때 sendableLabelIds 가 거른다.
+      setLabelIdsState(template.labels.map((l) => l.id));
+    }
+  };
+
+  // 고르기 — id null 이 「템플릿 없음」.
+  const selectTemplate = (id: number | null) => {
+    setSelectedTemplateId(id);
+    applyTemplate(id === null ? null : (templates.find((t) => t.id === id) ?? null), false);
+  };
+  // 「바꾸기」 확인 뒤 — 고른 템플릿 값으로 본문·라벨·우선순위를 덮는다.
+  const forceApplyTemplate = () => {
+    const picked = templates.find((t) => t.id === selectedTemplateId);
+    if (picked) applyTemplate(picked, true);
+  };
+  // 우선순위를 사람이 바꿀 때 — 바꿨다는 표시를 남겨 이후 템플릿이 덮지 않게 한다.
+  const setPriority = (p: IssuePriority) => {
+    priorityTouched.current = true;
+    setValue('priority', p);
+  };
+
+  // 유형이 정해지거나 바뀌면(자동 기본 유형 포함) 그 유형의 기본 템플릿을 넣는다. 템플릿 목록을 받기 전엔 기다린다.
+  useEffect(() => {
+    if (!open || !templatesUsable || watchedTypeId == null || !templateQuery.isSuccess) return;
+    if (autoAppliedType.current === watchedTypeId) return;
+    autoAppliedType.current = watchedTypeId;
+    const def = defaultTemplateOf(templates);
+    setSelectedTemplateId(def?.id ?? null);
+    applyTemplate(def, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, templatesUsable, watchedTypeId, templateQuery.isSuccess, templates]);
+
+  // 템플릿을 쓸 수 없는 프로젝트(개인 프로젝트 등)로 바뀌면 앞 프로젝트 템플릿이 넣은 본문을 거둔다 — 그대로 두면 버림 확인 없이 닫히고
+  // 제출 때 앞 프로젝트 템플릿 본문이 간다. 사람이 고쳐 쓴 본문(템플릿 원문과 다름)은 두고 기록만 지운다. project 가 와야(!!project) 판정한다.
+  useEffect(() => {
+    if (!open || !project || templatesUsable || lastAppliedBody === null) return;
+    if ((form.getValues('body') ?? '') === lastAppliedBody) {
+      setValue('body', '', { shouldDirty: true });
+      setBodySeed((s) => ({ ...s, body: '', mentions: NO_MENTIONS }));
+      setTemplateVersion((v) => v + 1);
+    }
+    setLastAppliedBody(null);
+    setSelectedTemplateId(null);
+    setBlockedFlag(false);
+  }, [open, project, templatesUsable, lastAppliedBody, form, setValue]);
+
+  // 안내 노출 — 본문이 비거나 템플릿 원문이 되면 바꿀 것이 없으니 거둔다.
+  const bodyNow = watch('body') ?? '';
+  const pickedTemplate = templates.find((t) => t.id === selectedTemplateId);
+  const templateBlocked = blockedFlag && !!pickedTemplate && !isBodyReplaceable(bodyNow, pickedTemplate.body);
+
   // dialog가 열릴 때 폼 상태 초기화 — 닫혀있는 동안 react-hook-form 상태가 유지되므로 재열기 시 reset 필요.
   useEffect(() => {
     // 업로드 상태는 열 때·닫힐 때 모두 거둔다 — 편집칸은 닫히면서 버려져(올리던 이미지도 함께) 알림이 오지 않고, 열 때마다 새로 만들어진다.
@@ -182,6 +314,9 @@ export function useIssueCreateForm({
     setClassifyReason(null); // AI 제안 이유 초기화
     setEpic(null); // 에픽 칩 선택 초기화
     setComponentIds([]); // 구성요소 선택 초기화
+    setLabelIdsState([]); // 라벨 선택·손질 표시 초기화
+    labelsTouched.current = false;
+    resetTemplateState(); // 템플릿 고름·적용 기록 초기화
   }, [open, reset]);
 
   // 열린 채 프로젝트가 바뀌면(WP-1768 창 안 프로젝트 고르기) 제목·본문만 남기고 나머지를 처음으로 — 유형·구성요소·에픽·부모·담당자는
@@ -198,6 +333,11 @@ export function useIssueCreateForm({
     setClassifyReason(null);
     setEpic(null);
     setComponentIds([]);
+    // 라벨도 프로젝트마다 다른 id 라 비운다.
+    setLabelIdsState([]);
+    labelsTouched.current = false;
+    // 템플릿도 프로젝트마다 달라 고름을 비운다. 직전 템플릿 원문 기록은 유지 — 손대지 않은 본문은 새 프로젝트 템플릿으로 바뀌고 가짜 「바꾸기」 안내가 안 뜬다.
+    resetTemplateState(true);
   }, [projectKey, open, form, reset]);
 
   // 유형 목록 로드 시 기본값 세팅 — name === 'TASK' 우선, 없으면 첫 항목.
@@ -231,7 +371,9 @@ export function useIssueCreateForm({
   const titleValue = watch('title');
   const bodyValue = watch('body');
   // hasContent 는 버림 확인에도 쓰인다. 글자 없이 이미지만 올리는 중이어도(원문은 아직 빈 글자) 버리면 아까운 입력으로 본다.
-  const hasContent = hasIssueDraftContent(titleValue, bodyValue) || uploading;
+  // 본문이 템플릿이 직전에 넣은 원문 그대로면 사람이 쓴 게 아니라 본문 내용으로 세지 않는다(제목이 있거나 업로드 중이면 그대로 센다).
+  const bodyIsTemplateOnly = lastAppliedBody !== null && bodyValue === lastAppliedBody;
+  const hasContent = hasIssueDraftContent(titleValue, bodyIsTemplateOnly ? '' : bodyValue) || uploading;
   // 프로젝트 칸 잠금(WP-1768) — 본문 이미지는 그 프로젝트 키 주소로 올라가고 서버는 같은 프로젝트 이미지만 이슈에 잇는다(나머지는 하루 뒤 정리).
   // 지금 프로젝트의 이미지를 넣었거나 올리는 중이면 프로젝트를 바꾸지 못하게 해 이미지가 조용히 사라지지 않게 한다.
   // 다른 프로젝트 이미지(다른 이슈 본문에서 붙여넣은 주소 등)는 어차피 이 이슈에 이어지지 않으므로 잠그지 않는다.
@@ -253,7 +395,8 @@ export function useIssueCreateForm({
             const matched = types.data.find((t) => t.name === result.type);
             if (matched) setValue('typeId', matched.id);
           }
-          // 우선순위 덮어쓰기.
+          // 우선순위 덮어쓰기 — AI 제안도 사람 선택처럼 쳐 이후 템플릿 기본값이 덮지 않게 한다(라벨은 AI 가 안 건드린다).
+          priorityTouched.current = true;
           setValue('priority', result.priority);
           setClassifyReason(result.reason);
         },
@@ -287,6 +430,7 @@ export function useIssueCreateForm({
       toast.error('이미지 업로드가 끝난 뒤 등록해 주세요');
       return;
     }
+    const sendableLabelIds = labelIds.filter((id) => labelList.some((l) => l.id === id));
     const payload = intakeOnly ? { title: data.title, body: data.body || undefined } : {
       ...data,
       dueDate: data.dueDate || undefined,
@@ -307,6 +451,8 @@ export function useIssueCreateForm({
       }),
       // 고른 구성요소 — 칸이 보일 때만(구성원·사용 중 구성요소 있음). 담당자를 비워 두면 서버가 구성요소 담당자를 자동으로 붙인다.
       componentIds: showComponents && componentIds.length > 0 ? componentIds : undefined,
+      // 고른 라벨 — 지금 프로젝트 라벨 목록에 있는 id 만(없어진 라벨 id 는 서버가 거절한다). 비면 생략.
+      labelIds: sendableLabelIds.length > 0 ? sendableLabelIds : undefined,
     };
     if (inFlight.current) return;
     inFlight.current = true;
@@ -342,7 +488,7 @@ export function useIssueCreateForm({
     // key·initialBody·initialMentions — 프로젝트가 바뀌면 칸을 새 프로젝트 설정으로 다시 마운트하고 지금 본문·멘션 이름을 잇는다(WP-1768).
     bodyEditor: {
       ref: bodyEditorRef, bodyMode, imageUpload, members, onBodyChange, onUploadingChange,
-      key: projectKey, initialBody: bodySeed.body, initialMentions: bodySeed.mentions,
+      key: `${projectKey}:${templateVersion}`, initialBody: bodySeed.body, initialMentions: bodySeed.mentions,
     },
     // 시작일·마감일 칸에 펼치는 register 결과 — 덜 넣은 날짜 안내를 거두는 keyUp·blur 가 얹혀 있다(WP-1644).
     dateField,
@@ -362,5 +508,11 @@ export function useIssueCreateForm({
     projectLocked,
     // 구성요소(WP-933) — 칸 노출 여부·목록(보관 포함)·고른 id.
     showComponents, componentList, componentIds, setComponentIds,
+    // 라벨(WP-2311) — 프로젝트 라벨 목록·고른 id·사람이 바꿨는가. setLabelIds 는 사람이 바꿀 때 쓴다(touched 표시).
+    labelList, labelIds, setLabelIds,
+    // 이슈 템플릿(WP-2311) — 지금 유형의 목록·고른 것·고르기·본문을 못 덮었다는 안내·「바꾸기」. setPriority 는 사람이 우선순위를 바꿀 때 쓴다.
+    templates, selectedTemplateId, selectTemplate, templateBlocked, forceApplyTemplate, setPriority,
+    // 이미지 업로드 중 — 「바꾸기」 잠금에 쓴다(isSubmitting 은 생성 요청까지 섞여 있다).
+    uploading,
   };
 }

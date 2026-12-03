@@ -1,0 +1,372 @@
+// 새 이슈 창(데스크톱)의 이슈 템플릿 적용(WP-2311) — 유형을 바꾸면 기본 템플릿이 본문·라벨·우선순위를 채우고,
+// 사람이 쓴 본문·고른 우선순위는 덮지 않으며, 본문을 못 덮으면 「바꾸기」 안내가 뜬다. 보내는 payload 가 화면 값과 같은지도 본다.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse, type RequestHandler } from 'msw'
+import { useState } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+
+import { IssueCreateDialog } from '@/pages/projects/components/IssueCreateDialog'
+import { pasteInto, projectSwitchApi } from '@/test/kits/projects/issueCreateProjectSwitch'
+import { SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
+import { editorOf } from '@/test/kits/richEditor'
+import { renderScreen } from '@/test/renderScreen'
+import type { IssueTemplateResponse } from '@/types/issueTemplate'
+
+import { createIssue } from '../../../e2e/factories/issue.factory'
+import { systemTypes } from '../../../e2e/factories/issueType.factory'
+import { createLabel } from '../../../e2e/factories/label.factory'
+import { createProject } from '../../../e2e/factories/project.factory'
+import { seedStatuses } from '../../../e2e/factories/projectStatus.factory'
+
+const KEY = 'WP'
+const BASE = `/api/v1/projects/${KEY}`
+const BUG_TYPE = 2 // systemTypes() 의 BUG
+const BUG_LABEL = createLabel({ id: 501, name: '버그', colorToken: 'RED' })
+
+const FUNC = {
+  id: 11, projectId: 1, typeId: BUG_TYPE, name: '기능 결함', body: '기능 결함 본문', defaultPriority: 'HIGH' as const,
+  isDefault: true, position: 0, labels: [{ id: 501, name: '버그', colorToken: 'RED' }],
+} satisfies IssueTemplateResponse
+const PERF = {
+  id: 12, projectId: 1, typeId: BUG_TYPE, name: '성능 결함', body: '성능 결함 본문', defaultPriority: null,
+  isDefault: false, position: 1, labels: [],
+} satisfies IssueTemplateResponse
+
+/** 만들기 창이 부르는 API — 템플릿 조회는 templatesStatus 로 실패도 만든다. */
+function createApi(templatesStatus = 200) {
+  const posts: Record<string, unknown>[] = []
+  const handlers = [
+    http.get(`${BASE}`, () => HttpResponse.json(createProject({ key: KEY }))),
+    http.get(`${BASE}/statuses`, () => HttpResponse.json(seedStatuses())),
+    http.get(`${BASE}/types`, () => HttpResponse.json(systemTypes())),
+    http.get(`${BASE}/members`, () => HttpResponse.json([])),
+    http.get(`${BASE}/components`, () => HttpResponse.json([])),
+    http.get(`${BASE}/labels`, () => HttpResponse.json([BUG_LABEL])),
+    http.get(`${BASE}/issue-templates`, () =>
+      templatesStatus === 200 ? HttpResponse.json([FUNC, PERF]) : new HttpResponse(null, { status: templatesStatus })),
+    http.post(`${BASE}/issues`, async ({ request }) => {
+      posts.push((await request.json()) as Record<string, unknown>)
+      return HttpResponse.json(createIssue({ id: 99, number: 99, projectKey: KEY, title: 'new' }), { status: 201 })
+    }),
+  ]
+  return { handlers, posts }
+}
+
+async function openDesktop(templatesStatus = 200, extra: RequestHandler[] = [], onOpenChange: (v: boolean) => void = () => {}) {
+  const api = createApi(templatesStatus)
+  // extra 는 기본 핸들러보다 먼저 맞게 앞에 둔다(라벨 목록 바꾸기·응답 지연·AI 분류 등).
+  const view = renderScreen(<IssueCreateDialog projectKey={KEY} open onOpenChange={onOpenChange} />, {
+    path: `/projects/${KEY}`,
+    handlers: [...extra, ...api.handlers],
+  })
+  await screen.findByRole('dialog')
+  const body = () => screen.getByTestId('issue-body')
+  return { ...view, api, body, title: document.getElementById('issue-title') as HTMLInputElement }
+}
+
+type User = Awaited<ReturnType<typeof openDesktop>>['user']
+
+/** Select 를 열어 이름의 항목을 고른다. */
+async function pick(user: User, trigger: HTMLElement, name: string) {
+  await user.click(trigger)
+  await user.click(await screen.findByRole('option', { name }))
+}
+const chooseType = async (user: User, name: string) => pick(user, await screen.findByTestId('create-type-select'), name)
+const chooseTemplate = async (user: User, name: string) => pick(user, await screen.findByTestId('create-template-select'), name)
+const bodyText = (body: () => HTMLElement) => body().textContent
+
+describe('데스크톱 만들기 창 이슈 템플릿', () => {
+  it('유형을 버그로 바꾸면 기본 템플릿의 본문·라벨·우선순위가 채워진다', async () => {
+    const { user, body } = await openDesktop()
+    await chooseType(user, '버그')
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    expect(within(screen.getByTestId('create-labels')).getByText('버그')).toBeInTheDocument()
+    expect(document.getElementById('issue-priority')).toHaveTextContent('높음')
+  })
+
+  it('손대지 않았으면 템플릿을 바꿀 때 본문이 바뀐다', async () => {
+    const { user, body } = await openDesktop()
+    await chooseType(user, '버그')
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    await chooseTemplate(user, '성능 결함')
+    await waitFor(() => expect(bodyText(body)).toBe('성능 결함 본문'))
+  })
+
+  it('본문에 글을 더한 뒤 템플릿을 바꾸면 본문은 그대로, 안내와 「바꾸기」가 보이고 확인하면 바뀐다', async () => {
+    const { user, body } = await openDesktop()
+    await chooseType(user, '버그')
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('!')
+    })
+    await chooseTemplate(user, '성능 결함')
+    expect(bodyText(body)).toBe('기능 결함 본문!')
+    expect(await screen.findByText('본문을 이미 써서 템플릿을 넣지 않았어요')).toBeInTheDocument()
+    await user.click(screen.getByTestId('create-template-replace'))
+    expect(await screen.findByText('본문을 템플릿으로 바꿀까요?')).toBeInTheDocument()
+    await user.click(screen.getByTestId('create-template-replace-confirm'))
+    await waitFor(() => expect(bodyText(body)).toBe('성능 결함 본문'))
+    expect(screen.queryByTestId('create-template-replace')).not.toBeInTheDocument()
+  })
+
+  it('우선순위를 직접 바꾼 뒤 템플릿을 바꿔도 그대로다', async () => {
+    const { user, body } = await openDesktop()
+    await chooseType(user, '버그')
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    await pick(user, document.getElementById('issue-priority')!, '낮음')
+    await chooseTemplate(user, '템플릿 없음')
+    await chooseTemplate(user, '기능 결함')
+    expect(document.getElementById('issue-priority')).toHaveTextContent('낮음')
+  })
+
+  it('템플릿이 없는 유형이면 고르기가 없고 본문은 그대로다', async () => {
+    const { body } = await openDesktop()
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
+    expect(screen.queryByTestId('create-template-select')).not.toBeInTheDocument()
+    expect(bodyText(body)).toBe('')
+  })
+
+  it('「템플릿 없음」을 고르면 템플릿 원문은 비워지고, 손댄 본문은 그대로다', async () => {
+    const { user, body } = await openDesktop()
+    await chooseType(user, '버그')
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    await chooseTemplate(user, '템플릿 없음')
+    await waitFor(() => expect(bodyText(body)).toBe(''))
+    await chooseTemplate(user, '성능 결함')
+    await waitFor(() => expect(bodyText(body)).toBe('성능 결함 본문'))
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('!')
+    })
+    await chooseTemplate(user, '템플릿 없음')
+    expect(bodyText(body)).toBe('성능 결함 본문!')
+  })
+
+  it('만들면 POST 의 body·priority·labelIds 가 화면 값과 같다', async () => {
+    const { user, api, body, title } = await openDesktop()
+    fireEvent.change(title, { target: { value: '결함' } })
+    await chooseType(user, '버그')
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    await user.click(screen.getByRole('button', { name: '생성' }))
+    await waitFor(() => expect(api.posts).toHaveLength(1))
+    expect(api.posts[0]).toMatchObject({ body: '기능 결함 본문', priority: 'HIGH', labelIds: [501] })
+  })
+
+  it('템플릿 조회가 500 이어도 창이 열리고 고르기는 없고 만들 수 있다', async () => {
+    const { user, api, title } = await openDesktop(500)
+    await chooseType(user, '버그')
+    expect(screen.queryByTestId('create-template-select')).not.toBeInTheDocument()
+    fireEvent.change(title, { target: { value: '실패해도' } })
+    await user.click(screen.getByRole('button', { name: '생성' }))
+    await waitFor(() => expect(api.posts).toHaveLength(1))
+  })
+
+  it('템플릿만 들어간 창은 취소가 확인 없이 닫히고, 한 글자 더 쓰면 확인 창이 뜬다', async () => {
+    const onOpenChange = vi.fn()
+    const { user, body } = await openDesktop(200, [], onOpenChange)
+    await chooseType(user, '버그')
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    await user.click(screen.getByRole('button', { name: '취소' }))
+    expect(screen.queryByTestId('issue-create-discard-dialog')).not.toBeInTheDocument()
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    onOpenChange.mockClear()
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('!')
+    })
+    await user.click(screen.getByRole('button', { name: '취소' }))
+    expect(await screen.findByTestId('issue-create-discard-dialog')).toBeInTheDocument()
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it('AI 분류가 우선순위를 돌려주면 템플릿 기본값이 아니라 AI 제안으로 남는다', async () => {
+    const classify = http.post(`${BASE}/issues/ai-classify`, () =>
+      HttpResponse.json({ type: 'BUG', priority: 'HIGHEST', labels: [], reason: '긴급' }))
+    const { user, body, title } = await openDesktop(200, [classify])
+    fireEvent.change(title, { target: { value: '결함' } })
+    await user.click(await screen.findByTestId('ai-classify-btn'))
+    expect(await screen.findByTestId('ai-classify-reason')).toBeInTheDocument()
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    expect(document.getElementById('issue-priority')).toHaveTextContent('매우 높음')
+  })
+
+  it('템플릿의 기본 라벨이 프로젝트 라벨 목록에 없으면(삭제됨) 만들기 payload 에 싣지 않는다', async () => {
+    const noLabels = http.get(`${BASE}/labels`, () => HttpResponse.json([]))
+    const { user, api, body, title } = await openDesktop(200, [noLabels])
+    fireEvent.change(title, { target: { value: '결함' } })
+    await chooseType(user, '버그')
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    await user.click(screen.getByRole('button', { name: '생성' }))
+    await waitFor(() => expect(api.posts).toHaveLength(1))
+    expect(api.posts[0]).not.toHaveProperty('labelIds')
+  })
+
+  it('템플릿 목록을 아직 받는 중이면 고르기가 없고 만들 수 있다', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => { release = r })
+    const slow = http.get(`${BASE}/issue-templates`, async () => {
+      await gate
+      return HttpResponse.json([FUNC, PERF])
+    })
+    try {
+      const { user, api, title } = await openDesktop(200, [slow])
+      await chooseType(user, '버그')
+      expect(screen.queryByTestId('create-template-select')).not.toBeInTheDocument()
+      fireEvent.change(title, { target: { value: '지연' } })
+      await user.click(screen.getByRole('button', { name: '생성' }))
+      await waitFor(() => expect(api.posts).toHaveLength(1))
+    } finally {
+      release() // 단언이 실패해도 막아 둔 응답을 풀어 다음 테스트에 남지 않게 한다
+    }
+  })
+
+  it('템플릿 없는 유형으로 바꿔도 사람이 쓴 본문은 그대로다', async () => {
+    const { user, body } = await openDesktop()
+    await chooseType(user, '버그')
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('!')
+    })
+    await chooseType(user, '태스크')
+    await waitFor(() => expect(screen.queryByTestId('create-template-select')).not.toBeInTheDocument())
+    expect(bodyText(body)).toBe('기능 결함 본문!')
+  })
+
+  it('창을 닫았다 다시 열면 우선순위 손댐이 초기화돼 템플릿이 다시 채워진다', async () => {
+    const api = createApi()
+    function Harness() {
+      const [open, setOpen] = useState(true)
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>다시 열기</button>
+          <IssueCreateDialog projectKey={KEY} open={open} onOpenChange={setOpen} />
+        </>
+      )
+    }
+    const { user } = renderScreen(<Harness />, { path: `/projects/${KEY}`, handlers: api.handlers })
+    await screen.findByRole('dialog')
+    await chooseType(user, '버그')
+    await waitFor(() => expect(document.getElementById('issue-priority')).toHaveTextContent('높음'))
+    await pick(user, document.getElementById('issue-priority')!, '낮음')
+    await user.click(screen.getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: '다시 열기' }))
+    await screen.findByRole('dialog')
+    await chooseType(user, '버그')
+    await waitFor(() => expect(document.getElementById('issue-priority')).toHaveTextContent('높음'))
+  })
+
+  it('프로젝트를 바꾸면 손대지 않은 템플릿 본문이 새 프로젝트 템플릿으로 바뀌고 「바꾸기」 안내는 뜨지 않는다', async () => {
+    const tpl = (id: number, projectId: number, body: string): IssueTemplateResponse => ({
+      id, projectId, typeId: 1, name: body, body, defaultPriority: null, isDefault: true, position: 0, labels: [],
+    })
+    const api = projectSwitchApi()
+    const handlers = [
+      // 알파(3)·베타(4) 각각의 TASK 기본 템플릿 — 프로젝트 공통 핸들러보다 먼저 맞게 앞에 둔다.
+      http.get('/api/v1/projects/ALPHA/issue-templates', () => HttpResponse.json([tpl(21, 3, '알파 본문')])),
+      http.get('/api/v1/projects/BETA/issue-templates', () => HttpResponse.json([tpl(22, 4, '베타 본문')])),
+      ...api.handlers,
+    ]
+    const { user } = renderScreen(<IssueCreateDialog projectKey="" selectProject open onOpenChange={() => {}} />, { handlers })
+    // 프로젝트 목록을 받기 전엔 대기용 창이 먼저 뜬다 — 제목 칸이 생긴 뒤의 창을 쓴다.
+    const titleInput = await screen.findByLabelText(/제목/, {}, { timeout: SCREEN_LOAD_TIMEOUT })
+    const dialog = titleInput.closest<HTMLElement>('[role="dialog"]')!
+    const body = () => within(dialog).getByTestId('issue-body')
+    await waitFor(() => expect(body().textContent).toBe('알파 본문'))
+    await user.click(within(dialog).getByRole('combobox', { name: '프로젝트' }))
+    await user.click(await screen.findByRole('option', { name: '베타 팀' }))
+    await waitFor(() => expect(body().textContent).toBe('베타 본문'))
+    expect(screen.queryByTestId('create-template-blocked')).not.toBeInTheDocument()
+  })
+
+  it('템플릿 목록이 라벨 목록보다 먼저 와도 기본 라벨이 빠지지 않고 만들기 payload 에 실린다', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => { release = r })
+    const slowLabels = http.get(`${BASE}/labels`, async () => {
+      await gate
+      return HttpResponse.json([BUG_LABEL])
+    })
+    try {
+      const { user, api, body, title } = await openDesktop(200, [slowLabels])
+      fireEvent.change(title, { target: { value: '결함' } })
+      await chooseType(user, '버그')
+      await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+      release()
+      await waitFor(() => expect(screen.getByTestId('create-labels')).toHaveTextContent('버그'))
+      await user.click(screen.getByRole('button', { name: '생성' }))
+      await waitFor(() => expect(api.posts).toHaveLength(1))
+      expect(api.posts[0].labelIds).toEqual([501])
+    } finally {
+      release()
+    }
+  })
+
+  it('「바꾸기」 확인 문구는 템플릿에 우선순위가 없으면 라벨만 말한다', async () => {
+    const { user, body } = await openDesktop()
+    await chooseType(user, '버그')
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('!')
+    })
+    await chooseTemplate(user, '성능 결함')
+    await user.click(await screen.findByTestId('create-template-replace'))
+    const dlg = await screen.findByTestId('create-template-replace-dialog')
+    expect(dlg).toHaveTextContent('라벨도 템플릿 값으로')
+    expect(dlg).not.toHaveTextContent('우선순위')
+  })
+
+  it('이미지를 올리는 중에 유형을 바꿔도 본문 칸을 다시 만들지 않아 올리던 이미지가 남고 업로드가 끝나면 만들 수 있다', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => { release = r })
+    const slowUpload = http.post(`${BASE}/issue-images`, async () => {
+      await gate
+      return HttpResponse.json({ fileId: 8, url: `/api/v1/projects/${KEY}/issue-images/8`, name: 'shot.png', mimeType: 'image/png', size: 1 })
+    })
+    // 업로드가 끝나면 본문 칸이 그림을 불러온다 — 빈 성공으로 받는다.
+    const image = http.get(`${BASE}/issue-images/8`, () => new HttpResponse(new Uint8Array([1]), { headers: { 'Content-Type': 'image/png' } }))
+    try {
+      const { user, body, title } = await openDesktop(200, [slowUpload, image])
+      fireEvent.change(title, { target: { value: '결함' } })
+      pasteInto(body(), { file: new File(['x'], 'shot.png', { type: 'image/png' }) })
+      await waitFor(() => expect(screen.getByRole('button', { name: '생성' })).toBeDisabled())
+      await chooseType(user, '버그')
+      expect(bodyText(body)).not.toContain('기능 결함 본문')
+      release()
+      await waitFor(() => expect(screen.getByRole('button', { name: '생성' })).toBeEnabled())
+    } finally {
+      release()
+    }
+  })
+
+  it('템플릿을 못 쓰는 프로젝트(개인)로 바뀌면 앞 프로젝트 템플릿 본문이 비워지고 만들기에 실리지 않는다', async () => {
+    const api = createApi()
+    const personal = [
+      http.get('/api/v1/projects/ME', () => HttpResponse.json(createProject({ id: 1, key: 'ME', type: 'PERSONAL', isDefault: true }))),
+      http.get('/api/v1/projects/ME/types', () => HttpResponse.json(systemTypes())),
+      http.get('/api/v1/projects/ME/:sub', () => HttpResponse.json([])),
+    ]
+    function Harness() {
+      const [key, setKey] = useState(KEY)
+      return (
+        <>
+          <button onClick={() => setKey('ME')}>개인으로</button>
+          <IssueCreateDialog projectKey={key} open onOpenChange={() => {}} />
+        </>
+      )
+    }
+    const { user } = renderScreen(<Harness />, { path: `/projects/${KEY}`, handlers: [...personal, ...api.handlers] })
+    await screen.findByRole('dialog')
+    await chooseType(user, '버그')
+    await waitFor(() => expect(screen.getByTestId('issue-body').textContent).toBe('기능 결함 본문'))
+    fireEvent.click(screen.getByText('개인으로')) // 모달이 바깥을 aria-hidden 으로 가려 hidden 포함
+    await waitFor(() => expect(screen.getByTestId('issue-body').textContent).toBe(''))
+  })
+})
