@@ -342,6 +342,14 @@ export function isSystemReporter(r: IssueReporter | null | undefined): r is Syst
   return r?.kind === 'SYSTEM';
 }
 
+/** 상세의 「하위 포함」 시간 합계(WP-2307) — 이 이슈 + 읽을 수 있는 하위 1단계. 하위가 없으면 서버가 null. */
+export interface IssueTimeRollup {
+  estimateMinutes: number | null;
+  spentMinutes: number;
+  remainingMinutes: number | null;
+  childCount: number;
+}
+
 export interface IssueDetailResponse {
   summary: IssueResponse;
   body: string | null;
@@ -351,6 +359,8 @@ export interface IssueDetailResponse {
   attachments: IssueAttachment[];
   // AI 즉각 컨텍스트 (#517) — 백엔드 미완료 시 undefined. 카드는 graceful하게 미렌더.
   aiContext?: IssueAiContext | null;
+  // 하위 포함 시간 합계(WP-2307) — 자신 + 읽을 수 있는 하위 1단계. 하위가 없거나 구버전 서버면 null/없음.
+  timeRollup?: IssueTimeRollup | null;
   // 서버가 내려주는 뷰어 권한 플래그 — 클라이언트에서 재파생하지 않는다.
   // OPEN reporter: viewerCanEditContent=true, viewerCanEditWorkflow=false, viewerCanDelete=true(본인 작성)
   viewerCanLogTime?: boolean;      // 작업 기록 추가 가능(WP-2306) — 서버 판정. 구버전 응답엔 없어 optional
@@ -597,7 +607,7 @@ export interface IssueFilters {
 }
 
 // 이슈 목록 정렬 기준(WP-1238) — 서버 목록 API 의 sort 토큰과 같은 이름. 빈 값(마감 없음·담당자 없음)은 서버가 방향과 무관하게 맨 뒤로 보낸다.
-export const ISSUE_SORT_KEYS = ['updatedAt', 'dueDate', 'priority', 'createdAt', 'status', 'assignee'] as const;
+export const ISSUE_SORT_KEYS = ['updatedAt', 'dueDate', 'priority', 'createdAt', 'status', 'assignee', 'estimate', 'remaining'] as const;
 export type IssueSortKey = (typeof ISSUE_SORT_KEYS)[number];
 export type IssueSortDirection = 'asc' | 'desc';
 

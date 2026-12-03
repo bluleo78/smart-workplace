@@ -54,6 +54,14 @@ const BUILTIN_GROUPS: { label: string | null; items: { key: BuiltinColumnKey; la
       { key: 'affectsVersions', label: '영향 버전' },
     ],
   },
+  {
+    label: '시간',
+    items: [
+      { key: 'estimate', label: '예상' },
+      { key: 'spent', label: '쓴 시간' },
+      { key: 'remaining', label: '남은 시간' },
+    ],
+  },
 ];
 
 const GROUP_LABEL_CLASS = 'text-xs font-normal text-muted-foreground';

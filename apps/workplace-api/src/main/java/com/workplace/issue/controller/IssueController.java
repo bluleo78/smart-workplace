@@ -49,9 +49,11 @@ public class IssueController {
   /**
    * 검색/필터 + cursor 페이징 단일 엔드포인트. 보드 상태 컬럼도 statusId 로 좁혀 이 엔드포인트를 부른다.
    *
-   * <p>정렬(WP-1238): {@code sort}=dueDate·priority·createdAt·updatedAt·status·assignee 쉼표 목록, {@code
-   * direction}=asc·desc 쉼표 목록(하나면 모든 키에, 생략하면 desc). 없으면 기존 수정 시각 desc. 범위: startFrom·startTo(시작일),
-   * updatedFrom·updatedTo(수정일, KST) — 모두 yyyy-MM-dd, 양끝 포함. 상세는 {@link IssueSearchService#search}.
+   * <p>정렬(WP-1238): {@code
+   * sort}=dueDate·priority·createdAt·updatedAt·status·assignee·estimate·remaining(WP-2307, 값 없는 이슈는
+   * 맨 뒤) 쉼표 목록, {@code direction}=asc·desc 쉼표 목록(하나면 모든 키에, 생략하면 desc). 없으면 기존 수정 시각 desc. 범위:
+   * startFrom·startTo(시작일), updatedFrom·updatedTo(수정일, KST) — 모두 yyyy-MM-dd, 양끝 포함. 상세는 {@link
+   * IssueSearchService#search}.
    *
    * <p>WP-1692: {@code parent}=N 은 바로 아래 자식만이지만 {@code descendants=true} 를 함께 보내면 손자(스토리 아래 하위
    * 태스크)까지.

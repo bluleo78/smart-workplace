@@ -2,6 +2,7 @@ package com.workplace.issue;
 
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
+import static com.workplace.jooq.Tables.ISSUE_WORKLOG;
 import static com.workplace.jooq.Tables.ROLE;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
@@ -248,6 +249,27 @@ class IssueExportApiTest extends IntegrationTestBase {
     List<String> lines = csvLines(key, "format=csv&fields=all", me);
     assertThat(lines).hasSize(2);
     assertThat(lines.get(1)).contains("2026-12-04 00:30");
+  }
+
+  /** WP-2307: 모든 필드 내보내기는 링크 앞에 예상·쓴 시간·남은 시간 세 열을 싣고, 값은 「5h 30m」 꼴(남은 = 예상 − 쓴)이다. */
+  @Test
+  void exportAllFieldsHasTimeColumns() throws Exception {
+    long me = createUser("ex-t");
+    String key = uniqueProjectKey("EX");
+    var proj = projectService.create(me, new CreateProjectRequest(key, "EX", "x"));
+    long id = seed(proj.id(), 1, "시간", null, me, me);
+    dsl.update(ISSUE).set(ISSUE.ESTIMATE_MINUTES, 330).where(ISSUE.ID.eq(id)).execute();
+    dsl.insertInto(ISSUE_WORKLOG)
+        .set(ISSUE_WORKLOG.ISSUE_ID, id)
+        .set(ISSUE_WORKLOG.USER_ID, me)
+        .set(ISSUE_WORKLOG.WORK_DATE, LocalDate.of(2026, 12, 1))
+        .set(ISSUE_WORKLOG.MINUTES, 60)
+        .execute();
+
+    List<String> lines = csvLines(key, "format=csv&fields=all", me);
+    assertThat(lines).hasSize(2);
+    assertThat(lines.get(0)).endsWith("예상,쓴 시간,남은 시간,링크");
+    assertThat(lines.get(1)).contains(",5h 30m,1h,4h 30m,");
   }
 
   /** TEAM 프로젝트 비구성원은 목록 API 와 같은 상태 코드를 받는다. */

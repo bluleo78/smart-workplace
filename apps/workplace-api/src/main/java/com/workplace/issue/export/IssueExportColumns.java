@@ -47,7 +47,11 @@ public final class IssueExportColumns {
           "cycle",
           "components",
           "fixVersions",
-          "affectsVersions");
+          "affectsVersions",
+          // WP-2307 시간 열 — 예상·쓴 시간·남은 시간(남은은 표시값).
+          "estimate",
+          "spent",
+          "remaining");
 
   /** 설정이 없을 때의 기본 선택 열 — 웹 DEFAULT_COLUMNS 와 같다. */
   static final List<String> DEFAULT_COLUMNS = List.of("priority", "assignee", "due");
@@ -173,6 +177,12 @@ public final class IssueExportColumns {
           new IssueExportColumn("수정 버전", i -> join(i.fixVersions(), VersionSummary::name));
       case "affectsVersions" ->
           new IssueExportColumn("영향 버전", i -> join(i.affectsVersions(), VersionSummary::name));
+      case "estimate" -> new IssueExportColumn("예상", i -> durationShort(i.estimateMinutes()));
+      // 쓴 시간 0 은 기록이 없다는 뜻이라 목록의 「—」처럼 빈 칸.
+      case "spent" ->
+          new IssueExportColumn(
+              "쓴 시간", i -> i.spentMinutes() == 0 ? "" : durationShort(i.spentMinutes()));
+      case "remaining" -> new IssueExportColumn("남은 시간", i -> durationShort(i.remainingMinutes()));
       default -> throw new IllegalArgumentException(key);
     };
   }
@@ -242,6 +252,23 @@ public final class IssueExportColumns {
   /** 시각을 한국 시간 yyyy-MM-dd HH:mm 으로 — null 이면 빈 문자열. */
   private static String dateTime(Instant t) {
     return t == null ? "" : DATE_TIME.format(t.atZone(IssueDueWindow.ZONE));
+  }
+
+  /**
+   * 분 → 「5h 30m」 꼴(0시간이면 「45m」, 0분이면 「8h」, 0 이면 「0m」) — 웹 목록 셀 formatMinutesShort 와 같은 표기(WP-2307).
+   * 값이 없으면(null) 빈 문자열. 남은 0 은 「다 끝남」이라 「0m」 으로 낸다 — 쓴 시간 0(기록 없음)을 비우는 것은 열 쪽({@link #builtin})이
+   * 정한다.
+   */
+  static String durationShort(Integer minutes) {
+    if (minutes == null) {
+      return "";
+    }
+    int h = minutes / 60;
+    int m = minutes % 60;
+    if (h == 0) {
+      return m + "m";
+    }
+    return m == 0 ? h + "h" : h + "h " + m + "m";
   }
 
   /** null 을 빈 문자열로 바꾼다 — 셀에 "null" 이 찍히지 않게. */

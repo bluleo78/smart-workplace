@@ -16,7 +16,7 @@ describe('상수', () => {
     expect(DEFAULT_COLUMNS).toEqual(['priority', 'assignee', 'due'])
     expect(COLS_PARAM).toBe('cols')
     expect(BUILTIN_ORDER).toEqual([
-      'priority', 'assignee', 'due', 'closed', 'start', 'created', 'updated', 'reporter', 'milestone', 'cycle', 'components', 'fixVersions', 'affectsVersions',
+      'priority', 'assignee', 'due', 'closed', 'start', 'created', 'updated', 'reporter', 'milestone', 'cycle', 'components', 'fixVersions', 'affectsVersions', 'estimate', 'spent', 'remaining',
     ])
   })
 })
@@ -137,5 +137,9 @@ describe('resolveColumns', () => {
 
   it('필터가 꺼져 있으면 closed 를 더하지 않는다', () => {
     expect(resolveColumns({ ...base, url: ['due'], stored: null }).autoClosed).toBe(false)
+  })
+
+  it('시간 열 셋(예상·쓴·남은)을 URL cols 에서 받는다', () => {
+    expect(parseColumns('estimate,spent,remaining', null)).toEqual(['estimate', 'spent', 'remaining'])
   })
 })

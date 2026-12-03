@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  columnSortKey,
   cycleHeaderSort,
   displayedSort,
   normalizeSort,
@@ -28,6 +29,19 @@ describe('cycleHeaderSort — 열 머리 클릭', () => {
     const asc = cycleHeaderSort(null, 'updatedAt');
     expect(asc).toEqual({ key: 'updatedAt', direction: 'asc' });
     expect(cycleHeaderSort(asc, 'updatedAt')).toBeNull();
+  });
+});
+
+describe('시간 열 정렬 키(WP-2307)', () => {
+  it('예상·남은 열은 같은 이름의 정렬 키, 쓴 시간 열은 정렬할 수 없다', () => {
+    expect(columnSortKey('estimate')).toBe('estimate');
+    expect(columnSortKey('remaining')).toBe('remaining');
+    expect(columnSortKey('spent')).toBeUndefined();
+  });
+
+  it('칩 문구에 「예상」「남은」 라벨이 쓰인다', () => {
+    expect(sortChipLabel({ key: 'estimate', direction: 'asc' })).toBe('정렬: 예상 ↑');
+    expect(sortChipLabel({ key: 'remaining', direction: 'desc' })).toBe('정렬: 남은 ↓');
   });
 });
 

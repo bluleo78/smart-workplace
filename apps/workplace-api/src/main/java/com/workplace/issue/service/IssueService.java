@@ -27,6 +27,7 @@ import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueScheduleSource;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.dto.IssueTextLimits;
+import com.workplace.issue.dto.IssueTimeRollup;
 import com.workplace.issue.dto.IssueTypeRow;
 import com.workplace.issue.dto.IssueTypeSummary;
 import com.workplace.issue.dto.ParentRef;
@@ -1218,6 +1219,8 @@ public class IssueService {
             .withVersions(versions.fix(), versions.affects())
             // WP-2306 쓴 시간 = 작업 기록 합(조회 때 계산) — 남은 표시값도 이 값으로 계산된다.
             .withSpentMinutes(row, worklogRepository.sumMinutes(row.id()));
+    // WP-2307 「하위 포함」 시간 합계 — 자신 + 조회자가 읽을 수 있는 하위 1단계.
+    IssueTimeRollup timeRollup = timeRollupOf(callerId, row, summaryResponse.spentMinutes());
     // AI Instant Context: 항상 반환 — 블로커는 항상 계산, summary/nextAction/generatedAt 은 저장본 없으면 null.
     // 생성 버튼은 항상 렌더(aiContext non-null)해야 하므로 저장본/블로커 여부와 무관하게 인스턴스화.
     var blockers = blockerCalculator.compute(summaryResponse);
@@ -1282,7 +1285,63 @@ public class IssueService {
         null,
         scheduleSource,
         // 시간 기록(WP-2306) — 작업 기록 추가 가드(IssueWorklogService.add 의 assertMember)와 같은 멤버/ADMIN 판정.
-        memberOrAdmin);
+        memberOrAdmin,
+        timeRollup);
+  }
+
+  /**
+   * 상세 「하위 포함」 시간 합계(WP-2307) — 이 이슈 자신 + 조회자가 읽을 수 있는 하위 1단계(완료·취소 포함)의 예상·쓴·남은 합. 읽기 규칙은 하위
+   * 목록({@code IssueSearchService.children})과 같다 — 같은 프로젝트 하위는 늘, 다른 프로젝트 하위는 조회자가 그 프로젝트를 읽을 때만. 못
+   * 읽는 하위의 값·수는 새지 않게 아예 빼고, 읽을 수 있는 하위가 없으면 null(합계가 자신 값과 같아 줄을 그릴 까닭이 없다).
+   *
+   * <p>예상·남은은 값 있는 이슈만 더하고 하나도 없으면 null, 남은은 이슈마다 표시값({@link IssueResponse#displayRemaining})을 더해
+   * 화면에 보이는 각 이슈의 남은과 합이 맞게 한다. 쿼리는 하위 행 한 번 + 작업 기록 합 한 번(하위 것만 — 자신의 쓴 시간은 이미 읽었다).
+   *
+   * @param selfSpent 이 이슈 자신의 쓴 시간(이미 계산한 summary 의 값)
+   */
+  private IssueTimeRollup timeRollupOf(Long callerId, IssueRow self, int selfSpent) {
+    var rows = issueRepository.findActiveChildTimes(self.id());
+    if (rows.isEmpty()) {
+      return null;
+    }
+    // 다른 프로젝트 하위가 있을 때만 조회자 읽기 판정을 만든다 — 하위가 모두 같은 프로젝트면 그 판정이 필요 없다.
+    var visibility =
+        rows.stream().anyMatch(c -> c.projectId() != self.projectId())
+            ? parentRefReader.forViewer(callerId)
+            : null;
+    var children =
+        rows.stream()
+            .filter(c -> c.projectId() == self.projectId() || visibility.canRead(c.projectId()))
+            .toList();
+    if (children.isEmpty()) {
+      return null;
+    }
+    var spentById =
+        worklogRepository.sumMinutesByIssueIds(
+            children.stream().map(IssueRepository.ChildTimeRow::id).toList());
+    // 자신을 먼저 넣고 하위를 하나씩 더한다 — null 은 「값 없음」이라 값 있는 것만 더한다.
+    Integer estimate = self.estimateMinutes();
+    Integer remaining =
+        IssueResponse.displayRemaining(self.estimateMinutes(), self.remainingMinutes(), selfSpent);
+    int spent = selfSpent;
+    for (var c : children) {
+      int childSpent = spentById.getOrDefault(c.id(), 0);
+      spent += childSpent;
+      estimate = addNullable(estimate, c.estimateMinutes());
+      remaining =
+          addNullable(
+              remaining,
+              IssueResponse.displayRemaining(
+                  c.estimateMinutes(), c.remainingMinutes(), childSpent));
+    }
+    return new IssueTimeRollup(estimate, spent, remaining, children.size());
+  }
+
+  /** 둘 다 없으면 null, 하나만 있으면 그 값, 둘 다 있으면 합 — 「값 있는 것만 더하기」. */
+  private static Integer addNullable(Integer a, Integer b) {
+    if (a == null) return b;
+    if (b == null) return a;
+    return a + b;
   }
 
   /**

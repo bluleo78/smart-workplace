@@ -40,13 +40,14 @@ type Time = Pick<IssueResponse, 'estimateMinutes' | 'spentMinutes' | 'remainingM
  * 상세·기록 API — 상세와 기록 목록은 요청마다 지금 값(state)을 읽는다. 쓰기 본문을 쌓고, 상세 조회 횟수를 센다.
  * 쓰기 핸들러는 state 를 바꾸지 않는다 — 테스트가 재조회 뒤 값을 직접 정한다.
  */
-function timeApi(initial: { time: Time; logs?: IssueWorklog[]; canLog?: boolean }) {
+function timeApi(initial: { time: Time; logs?: IssueWorklog[]; canLog?: boolean; timeRollup?: IssueDetailResponse['timeRollup'] }) {
   const state = { time: initial.time, logs: initial.logs ?? [], canLog: initial.canLog ?? true }
   const calls = { detail: 0, posts: [] as unknown[], patches: [] as unknown[], deletes: [] as number[], issuePatches: [] as unknown[] }
   const detail = (): IssueDetailResponse =>
     createIssueDetail({
       summary: createIssue({ projectKey: KEY, number: NUMBER, ...state.time }),
       viewerCanLogTime: state.canLog,
+      ...(initial.timeRollup !== undefined && { timeRollup: initial.timeRollup }),
       viewerCanEditWorkflow: true,
     })
   const handlers = [
@@ -99,6 +100,31 @@ function renderTime(api: ReturnType<typeof timeApi>, props: { canEdit?: boolean 
 const cell = (name: 'estimate' | 'spent' | 'remaining') => screen.getByTestId(`issue-time-${name}`)
 
 describe('이슈 상세 「시간」 절 (WP-2306)', () => {
+  test('하위가 있으면 「하위 포함」 합계 줄을 보인다', async () => {
+    const api = timeApi({
+      time: { estimateMinutes: 60, spentMinutes: 30, remainingMinutes: 30 },
+      timeRollup: { estimateMinutes: 360, spentMinutes: 240, remainingMinutes: 180, childCount: 2 },
+    })
+    renderTime(api)
+    expect(await screen.findByTestId('issue-time-rollup')).toHaveTextContent('하위 포함 예상 6시간 · 쓴 4시간 · 남은 3시간')
+  })
+
+  test('합계 예상이 없으면 「예상 —」·「남은 —」로 보인다', async () => {
+    const api = timeApi({
+      time: { estimateMinutes: null, spentMinutes: 0, remainingMinutes: null },
+      timeRollup: { estimateMinutes: null, spentMinutes: 240, remainingMinutes: null, childCount: 1 },
+    })
+    renderTime(api)
+    expect(await screen.findByTestId('issue-time-rollup')).toHaveTextContent('하위 포함 예상 — · 쓴 4시간 · 남은 —')
+  })
+
+  test('timeRollup 이 없거나 null 이면 줄이 없다', async () => {
+    const api = timeApi({ time: { estimateMinutes: 60, spentMinutes: 0, remainingMinutes: 60 }, timeRollup: null })
+    renderTime(api)
+    await screen.findByTestId('issue-time-estimate')
+    expect(screen.queryByTestId('issue-time-rollup')).not.toBeInTheDocument()
+  })
+
   test('예상·쓴·남은 값과 진행 막대(쓴 ÷ 예상)를 보인다', async () => {
     const api = timeApi({ time: { estimateMinutes: 480, spentMinutes: 330, remainingMinutes: 150 } })
     renderTime(api)

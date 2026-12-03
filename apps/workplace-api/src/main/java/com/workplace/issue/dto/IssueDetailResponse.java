@@ -45,7 +45,52 @@ public record IssueDetailResponse(
     /**
      * 시간 기록을 남길 수 있는지(WP-2306) — 이슈 워크플로 편집과 같은 구성원(멤버/ADMIN). OPEN 비구성원 보고자는 false(예상·기록 모두 막힌다).
      */
-    boolean viewerCanLogTime) {
+    boolean viewerCanLogTime,
+    /**
+     * 「하위 포함」 시간 합계(WP-2307) — 이 이슈 자신 + 조회자가 읽을 수 있는 하위 1단계. 읽을 수 있는 하위가 없으면 null(웹은 합계 줄을 그리지
+     * 않는다).
+     */
+    IssueTimeRollup timeRollup) {
+
+  /** 하위 포함 합계가 없던 17-인자 호환 생성자 — 기존 호출부(테스트 픽스처 등)용(timeRollup 은 null). */
+  public IssueDetailResponse(
+      IssueResponse summary,
+      String body,
+      List<IssueCommentResponse> comments,
+      List<IssueHistoryEntryResponse> history,
+      List<IssueAttachmentResponse> attachments,
+      IssueAiContext aiContext,
+      boolean viewerCanEditContent,
+      boolean viewerCanEditWorkflow,
+      boolean viewerCanDelete,
+      boolean viewerCanComment,
+      UserSummary reporter,
+      boolean viewerCanChangeReporter,
+      List<IssueRelationView> relations,
+      List<IssueExternalLinkView> externalLinks,
+      String releasedParentKey,
+      IssueScheduleSource scheduleSource,
+      boolean viewerCanLogTime) {
+    this(
+        summary,
+        body,
+        comments,
+        history,
+        attachments,
+        aiContext,
+        viewerCanEditContent,
+        viewerCanEditWorkflow,
+        viewerCanDelete,
+        viewerCanComment,
+        reporter,
+        viewerCanChangeReporter,
+        relations,
+        externalLinks,
+        releasedParentKey,
+        scheduleSource,
+        viewerCanLogTime,
+        null);
+  }
 
   /** 시간 기록 플래그가 없던 16-인자 호환 생성자 — 기존 호출부(테스트 픽스처 등)용(viewerCanLogTime 은 워크플로 편집 권한과 같게). */
   public IssueDetailResponse(
@@ -104,6 +149,7 @@ public record IssueDetailResponse(
         externalLinks,
         key,
         scheduleSource,
-        viewerCanLogTime);
+        viewerCanLogTime,
+        timeRollup);
   }
 }

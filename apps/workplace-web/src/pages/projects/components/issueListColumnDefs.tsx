@@ -21,6 +21,7 @@ import {
 } from '../../../lib/issueListColumns';
 import { isOverdue } from '../../../lib/issueOverdue';
 import { columnSortKey } from '../../../lib/issueSort';
+import { formatMinutesShort } from '../../../lib/timeTracking';
 import { cn } from '../../../lib/utils';
 import type { IssueFieldDef, IssueFieldEntry } from '../../../types/customField';
 import { type IssueResponse, SYSTEM_ACTOR_NAME } from '../../../types/issue';
@@ -143,6 +144,8 @@ function customFieldTitle(entry: IssueFieldEntry | undefined): string | undefine
 const DATE_CELL = 'overflow-hidden text-ellipsis whitespace-nowrap pr-3 text-muted-foreground';
 /** 텍스트 칸 공통 — 칸 폭 안에서 말줄임(안쪽 span 이 truncate). 칸 폭은 머리 행이 정한다(table-fixed). */
 const TEXT_CELL = 'pr-3';
+/** 시간 열 칸(WP-2307) — 숫자라 오른쪽 정렬·고정폭 숫자, 한 줄. */
+const TIME_CELL = 'overflow-hidden text-ellipsis whitespace-nowrap pr-3 text-right tabular-nums text-muted-foreground';
 
 /** 셀 testid — `issue-row-{n}-{key}`. */
 const cellTestId = (key: IssueListColumnKey) => (n: number) => `issue-row-${n}-${key}`;
@@ -307,6 +310,23 @@ function builtinDef(key: BuiltinColumnKey): IssueListColumnDef {
         cellTitle: (it) => (it.fixVersions?.length ? it.fixVersions.map((v) => v.name).join(', ') : undefined),
         cell: (it) =>
           it.fixVersions?.length ? <VersionChips versions={it.fixVersions} className="max-w-full overflow-hidden" /> : dash(),
+      };
+    // 시간 열(WP-2307) — 「5h 30m」 꼴(서버 내보내기 셀과 같은 문자열). 값 없음은 「—」.
+    // 예상·남은은 null 이 없음이고(남은 0 은 다 끝났다는 값이라 「0m」), 쓴 시간은 0 이 기록 없음이라 「—」.
+    case 'estimate':
+      return {
+        key, header: '예상', side: 'right', widthRem: 5, testId: tid, cellClass: () => TIME_CELL,
+        cell: (it) => (it.estimateMinutes != null ? formatMinutesShort(it.estimateMinutes) : dash()),
+      };
+    case 'spent':
+      return {
+        key, header: '쓴 시간', side: 'right', widthRem: 5, testId: tid, cellClass: () => TIME_CELL,
+        cell: (it) => (it.spentMinutes ? formatMinutesShort(it.spentMinutes) : dash()),
+      };
+    case 'remaining':
+      return {
+        key, header: '남은 시간', side: 'right', widthRem: 5, testId: tid, cellClass: () => TIME_CELL,
+        cell: (it) => (it.remainingMinutes != null ? formatMinutesShort(it.remainingMinutes) : dash()),
       };
     case 'affectsVersions':
       return {
