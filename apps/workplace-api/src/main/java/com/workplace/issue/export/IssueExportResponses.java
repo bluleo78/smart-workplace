@@ -16,11 +16,21 @@ public final class IssueExportResponses {
 
   private IssueExportResponses() {}
 
+  /** 형식별 콘텐츠 타입 — 다운로드 응답과 드라이브 저장(WP-2315)이 같은 값을 쓴다. */
+  static MediaType mediaType(IssueExportFormat format) {
+    return format == IssueExportFormat.CSV ? CSV : XLSX;
+  }
+
+  /** 드라이브 업로드용 콘텐츠 타입 문자열. */
+  static String contentType(IssueExportFormat format) {
+    return mediaType(format).toString();
+  }
+
   /** 준비된 결과를 파일 응답으로 만든다. 상한을 넘었으면 X-Export-Truncated: true 를 단다. */
   public static ResponseEntity<StreamingResponseBody> file(IssueExportService.Prepared p) {
     ResponseEntity.BodyBuilder b =
         ResponseEntity.ok()
-            .contentType(p.format() == IssueExportFormat.CSV ? CSV : XLSX)
+            .contentType(mediaType(p.format()))
             .header(
                 HttpHeaders.CONTENT_DISPOSITION,
                 ContentDisposition.attachment()

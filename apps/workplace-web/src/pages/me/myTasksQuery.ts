@@ -1,5 +1,5 @@
 // 내 작업 탭·URL → /me/issues 쿼리 파라미터(WP-916). 컴포넌트와 분리(react-refresh) — 페이지와 필터 바가 같은 판정을 쓴다.
-import { exportMeIssues } from '../../api/meIssues'
+import { exportMeIssues, saveMeIssueExportToDrive } from '../../api/meIssues'
 import type { IssueExportSource } from '../../lib/issueExportSource'
 import { parseFilters } from '../../lib/issueFilters'
 import type { IssueFilters } from '../../types/issue'
@@ -78,5 +78,6 @@ export function myTasksExportSource(tab: 'assigned' | 'reported', params: URLSea
       return sp
     },
     run: exportMeIssues,
+    save: saveMeIssueExportToDrive,
   }
 }

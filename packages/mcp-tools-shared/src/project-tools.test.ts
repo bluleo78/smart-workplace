@@ -31,6 +31,9 @@ function mockClient(): Client {
     getProjectStatuses: vi.fn().mockResolvedValue([]),
     listIssueRelationTypes: vi.fn().mockResolvedValue([]),
     listIssues: vi.fn().mockResolvedValue({ items: [] }),
+    exportIssuesToDrive: vi.fn().mockResolvedValue({
+      driveFileId: 'f1', spaceId: 's1', folderId: 'd1', name: '이슈_WP.xlsx', url: '/drive/f/f1', path: '내보낸 파일/이슈_WP.xlsx', count: 3, truncated: false,
+    }),
     updateProject: vi.fn().mockResolvedValue({ key: 'WP' }),
     createProjectMeta: vi.fn().mockResolvedValue({ id: 1, projectId: 2, name: 'x' }),
     updateProjectMeta: vi.fn().mockResolvedValue({ id: 1, projectId: 2, name: 'x' }),
@@ -368,6 +371,55 @@ describe('list_issues cycles (WP-1456)', () => {
     const d = tool(mockClient(), 'list_issues').description;
     expect(d).toContain('cycles');
     expect(d).toContain('cycles (absent = none)');
+  });
+});
+
+describe('export_issues (WP-2315)', () => {
+  it('export_issues 는 프로젝트 내보내기 저장 API 를 부르고 링크를 돌려준다', async () => {
+    const c = mockClient();
+    const out = JSON.parse(resultText(await tool(c, 'export_issues').handler({ projectKey: 'WP', format: 'xlsx', status: 'IN_PROGRESS' })));
+    // projectKey 는 경로로 가고 쿼리에는 없다. 담당자 기본값(me)은 붙이지 않는다.
+    expect(c.exportIssuesToDrive).toHaveBeenCalledWith('WP', { status: 'IN_PROGRESS', format: 'xlsx', fields: 'visible' });
+    // truncated false 면 생략, path 는 싣지 않는다.
+    expect(out).toEqual({ name: '이슈_WP.xlsx', url: '/drive/f/f1', driveFileId: 'f1', count: 3 });
+  });
+
+  it('export_issues no default assignee', async () => {
+    const c = mockClient();
+    await tool(c, 'export_issues').handler({ projectKey: 'WP' });
+    expect(vi.mocked(c.exportIssuesToDrive).mock.calls[0][1]).not.toHaveProperty('assignee');
+  });
+
+  it('assignee any 는 서버에 보내지 않는다', async () => {
+    const c = mockClient();
+    await tool(c, 'export_issues').handler({ projectKey: 'WP', assignee: 'any' });
+    expect(vi.mocked(c.exportIssuesToDrive).mock.calls[0][1]).not.toHaveProperty('assignee');
+  });
+
+  it('columns all → fields=all, 기본 format=xlsx', async () => {
+    const c = mockClient();
+    await tool(c, 'export_issues').handler({ projectKey: 'WP', columns: 'all' });
+    expect(c.exportIssuesToDrive).toHaveBeenCalledWith('WP', { format: 'xlsx', fields: 'all' });
+  });
+
+  it('잘렸으면 truncated:true 를 싣는다', async () => {
+    const c = mockClient();
+    vi.mocked(c.exportIssuesToDrive).mockResolvedValue({ driveFileId: 'f', spaceId: 's', folderId: 'd', name: 'n', url: 'u', count: 5000, truncated: true });
+    const out = JSON.parse(resultText(await tool(c, 'export_issues').handler({ projectKey: 'WP', format: 'csv' })));
+    expect(out.truncated).toBe(true);
+  });
+
+  it('cycle 이름·parent 키를 list_issues 와 같이 해석해 내보내기에 넘긴다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getProjectCycles).mockResolvedValue([{ id: 5, name: 'S13', status: 'ACTIVE' }]);
+    await tool(c, 'export_issues').handler({ projectKey: 'WP', cycle: 'S13', parent: 'WP-12' });
+    expect(c.exportIssuesToDrive).toHaveBeenCalledWith('WP', { cycle: '5', parent: 12, format: 'xlsx', fields: 'visible' });
+  });
+
+  it('export_issues rejects mixed status', async () => {
+    const c = mockClient();
+    await expect(tool(c, 'export_issues').handler({ projectKey: 'WP', status: 'TODO,검토' })).rejects.toThrow();
+    expect(c.exportIssuesToDrive).not.toHaveBeenCalled();
   });
 });
 

@@ -1,7 +1,7 @@
 // 이슈 내보내기 대화상자의 입력(source) 타입과 프로젝트용 source 생성(WP-2314) — 순수 파라미터 빌더(issueExport.ts)와 API 호출을 가르려고 따로 둔다.
 
-import { type ExportedFile } from '../api/exportFile'
-import { exportIssues, getIssueGroupCounts } from '../api/issues'
+import { type ExportedFile, type SavedExport } from '../api/exportFile'
+import { exportIssues, getIssueGroupCounts, saveIssueExportToDrive } from '../api/issues'
 import type { IssueFilters } from '../types/issue'
 import {
   type IssueExportFields,
@@ -26,6 +26,8 @@ export type IssueExportSource = {
   params: (opts: IssueExportOptions) => URLSearchParams
   /** 요청 → 받은 파일. */
   run: (params: URLSearchParams) => Promise<ExportedFile>
+  /** 요청 → 내 드라이브 「내보낸 파일」에 저장한 결과(WP-2315). */
+  save: (params: URLSearchParams) => Promise<SavedExport>
 }
 
 /**
@@ -46,5 +48,6 @@ export function projectExportSource(
     selected,
     params: (opts) => issueExportParams(filters, { ...opts, columns, selected }),
     run: (params) => exportIssues(projectKey, params),
+    save: (params) => saveIssueExportToDrive(projectKey, params),
   }
 }

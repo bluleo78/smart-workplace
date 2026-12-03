@@ -34,6 +34,8 @@ describe('issue-agent 정의', () => {
       'mcp__workplace__remove_issue_relation',
       // #854: 이슈 워치/해제(멱등) — WP-421 에서 watch_issue(watching) 하나로 합쳐졌다
       'mcp__workplace__watch_issue',
+      // WP-2315: 이슈 목록 필터 → 드라이브 파일 내보내기
+      'mcp__workplace__export_issues',
       // WP-421: 첨부용 텍스트 파일 올려 두기(AI Chat 은 content 모드만)
       'mcp__workplace__upload_file',
       // #856: 이슈·코멘트 삭제 제안(확인 카드)

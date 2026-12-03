@@ -1482,6 +1482,8 @@ export function buildTools(
       // #854·#855: 되돌릴 수 있는 쓰기(공유) — 이슈 워치·프로젝트 수정·노트 이동·휴지통 복원·RSVP·채널/DM·메일 AI.
       // WP-421: 이슈 워치·해제는 watch_issue(watching) 하나로 합쳐졌다.
       sharedTool('watch_issue'), sharedTool('update_project'), sharedTool('move_wiki_page'),
+      // WP-2315: 이슈 목록 필터를 드라이브 파일(xlsx/csv)로 저장 — 새 파일만 만드는 되돌릴 수 있는 쓰기라 직접 실행. 라우터가 아니라 issue-agent 에 둔다.
+      sharedTool('export_issues'),
       // WP-356: 라벨·마일스톤·사이클 생성·수정 — 대응 확인 카드가 없는 되돌릴 수 있는 쓰기라 직접 실행(project-agent 전용). 삭제는 도구로 두지 않는다.
       sharedTool('create_project_meta'), sharedTool('update_project_meta'),
       sharedTool('list_drive_trash'), sharedTool('restore_drive_item'), sharedTool('rsvp_event'),

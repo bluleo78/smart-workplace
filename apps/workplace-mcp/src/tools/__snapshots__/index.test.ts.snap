@@ -27,6 +27,7 @@ exports[`buildUserTools > 노출 도구 이름·kind 스냅샷 1`] = `
   "create_wiki_page:write",
   "draft_issue_from_mail:read",
   "draft_mail_reply:read",
+  "export_issues:write",
   "flag_mail:write",
   "get_agent_availability:read",
   "get_contact_facets:read",

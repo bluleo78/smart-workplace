@@ -1,7 +1,7 @@
 // 프로젝트 횡단 "내 이슈" 검색 — /me/issues. assignee/reporter 등 필터를 쿼리스트링으로 전달.
 import type { IssueSearchResponse } from '../types/issue'
 import { client } from './client'
-import { type ExportedFile, fetchExportFile } from './exportFile'
+import { type ExportedFile, fetchExportFile, type SavedExport, saveExportToDrive } from './exportFile'
 
 export async function fetchMeIssues(
   params: Record<string, string>,
@@ -23,4 +23,9 @@ export async function fetchMeIssues(
  */
 export async function exportMeIssues(params: URLSearchParams): Promise<ExportedFile> {
   return fetchExportFile('/me/issues/export', params, '내-작업')
+}
+
+/** 내 작업 이슈 내보내기를 내 드라이브 「내보낸 파일」에 저장한다(WP-2315) — 쿼리는 exportMeIssues 와 같다. */
+export async function saveMeIssueExportToDrive(params: URLSearchParams): Promise<SavedExport> {
+  return saveExportToDrive('/me/issues/export', params)
 }

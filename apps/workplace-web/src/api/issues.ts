@@ -18,7 +18,7 @@ import type {
   UpdateIssueRequest,
 } from '../types/issue';
 import { client } from './client';
-import { type ExportedFile, fetchExportFile } from './exportFile';
+import { type ExportedFile, fetchExportFile, type SavedExport, saveExportToDrive } from './exportFile';
 
 // 검색/목록 조회는 searchIssues 가 단일 진입점이다 (cursor 페이지네이션).
 export const issuesApi = {
@@ -135,6 +135,11 @@ export function applyListOrderParams(params: URLSearchParams, filters: IssueFilt
  */
 export function exportIssues(projectKey: string, params: URLSearchParams): Promise<ExportedFile> {
   return fetchExportFile(`/projects/${projectKey}/issues/export`, params, `${projectKey}-issues`);
+}
+
+/** 프로젝트 이슈 내보내기를 내 드라이브 「내보낸 파일」에 저장한다(WP-2315) — 쿼리는 내려받기(exportIssues)와 같다. */
+export async function saveIssueExportToDrive(projectKey: string, params: URLSearchParams): Promise<SavedExport> {
+  return saveExportToDrive(`/projects/${projectKey}/issues/export`, params);
 }
 
 // 이슈 검색 — cursor 페이지네이션 + 필터 단일 엔드포인트.

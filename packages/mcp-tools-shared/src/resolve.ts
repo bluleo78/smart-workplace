@@ -499,6 +499,11 @@ export async function resolveCycleFilter(
   return out.join(',');
 }
 
+/** 담당자 값이 "any"(담당자 조건 없음, WP-176)인지 — list_issues 기본값과 export_issues 가 같은 판정을 쓴다. */
+export function isAnyAssignee(assignee?: string): boolean {
+  return assignee?.trim().toLowerCase() === 'any';
+}
+
 /**
  * 이슈 목록 조회의 assignee 기본값(#841). assignee·reporter 가 둘 다 없을 때만 "me"(내 담당) —
  * reporter 만 준 "내가 만든" 조회에 담당 조건이 끼면 교집합이 되어 결과가 줄어든다.
@@ -513,7 +518,7 @@ export function defaultListAssignee(p: {
   sourceKey?: string;
 }): string | undefined {
   // WP-176: "any" 는 담당자 조건 없음 — 기본값 "me" 를 끄고 프로젝트 전체 이슈를 대상으로 한다.
-  if (p.assignee?.trim().toLowerCase() === 'any') return undefined;
+  if (isAnyAssignee(p.assignee)) return undefined;
   // WP-356: 워치 중 이슈·특정 부모의 하위 이슈는 담당자와 무관한 질문이다 — 기본 "me" 가 끼면 내 담당분만 남는다.
   // WP-719: 나를 멘션한 이슈도 담당이 아닌 이슈에서 받은 지시를 찾는 조회라 같다.
   // WP-1239: 원본 키로 찾기도 담당과 무관하다 — 가져온 이슈를 원래 키로 찾는 조회. 빈 키는 서버가 거르지 않으므로 기본 "me" 를 그대로 둔다.

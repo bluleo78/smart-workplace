@@ -1035,6 +1035,8 @@ export interface ProjectToolClient extends ProjectMetaClient, IssueRelationTypeC
   ): Promise<unknown>;
   /** GET /me/issues — { items, nextCursor, hasMore } 를 그대로 돌려준다(WP-352, 가공은 핸들러). */
   listIssues(query: IssueListQuery): Promise<CursorPage<IssueRow>>;
+  /** POST /projects/{key}/issues/export/drive — 필터에 맞는 이슈를 내 드라이브 「내보낸 파일」에 저장한다(WP-2315). 저장 결과 JSON 을 그대로 돌려준다. */
+  exportIssuesToDrive(projectKey: string, query: IssueListQuery): Promise<Record<string, unknown>>;
   /** POST /projects — 생성자가 OWNER 가 된다(WP-349). key 중복·지원하지 않는 유형은 409. */
   createProject(body: CreateProjectBody): Promise<unknown>;
   /** POST /projects/{key}/members — 프로젝트 OWNER 만(WP-349). 이미 멤버·비활성·개인 프로젝트에 사람 추가는 409. */

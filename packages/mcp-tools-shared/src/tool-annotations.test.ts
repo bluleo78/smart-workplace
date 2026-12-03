@@ -111,6 +111,7 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   update_event: ['write', true, false, true],
   link_event_note: ['write', true, true, false], // WP-1704: 기존 연결을 바꾼다. 같은 인자 다시 = 같은 상태
   unlink_event_note: ['write', true, true, false], // WP-1704: 연결만 끊는다(노트는 남음). 이미 끊겼어도 같은 결과
+  export_issues: ['write', false, false, false], // WP-2315: 드라이브에 새 파일을 만들 뿐(같은 이름이면 번호를 붙인 새 파일) 기존 것은 건드리지 않는다
   // WP-349: 셋 다 추가만 한다. 같은 키 생성·이미 멤버 추가는 409 라 비멱등이고, 채널 초대만 서버가 이미 멤버를 그대로 두고 성공해 멱등이다.
   create_project: ['write', false, false, false],
   add_project_member: ['write', false, false, false],

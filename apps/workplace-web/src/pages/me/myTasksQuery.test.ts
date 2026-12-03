@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { saveMeIssueExportToDrive } from '../../api/meIssues'
 import { parseFilters } from '../../lib/issueFilters'
 import {
   clearMyTasksFilters,
@@ -89,6 +90,8 @@ describe('myTasksExportSource', () => {
     })
     expect(src.count).toBeUndefined()
     expect(src.selected).toBeUndefined()
+    // 드라이브 저장은 내 작업용 API 로 이어진다(WP-2315).
+    expect(src.save).toBe(saveMeIssueExportToDrive)
   })
   it('내가 만든은 reporter=me·group=recent·cols=priority,assignee,due, hideClosed 없음', () => {
     const p = myTasksExportSource('reported', new URLSearchParams('')).params(opts)

@@ -36,6 +36,7 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   list_projects: { label: '프로젝트 목록', icon: '🗂️' },
   get_project: { label: '프로젝트 조회', icon: '🗂️' },
   update_project: { label: '프로젝트 수정', icon: '✏️' },
+  export_issues: { label: '이슈 내보내기', icon: '📤' },
   create_project: { label: '프로젝트 생성', icon: '🗂️' },
   add_project_member: { label: '프로젝트 멤버 추가', icon: '👥' },
   create_project_meta: { label: '라벨·마일스톤·사이클·버전 생성', icon: '🏷️' },

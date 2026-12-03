@@ -335,6 +335,21 @@ export const listIssuesInput = z.object({
   fields: z.string().optional(),
 });
 
+/**
+ * export_issues 입력(WP-2315) — list_issues 와 같은 공유 필터에 형식·열 범위를 더한다. 담당자를 안 주면 전체 이슈(me 기본값 없음).
+ * 내보내기는 한 프로젝트 단위(서버 경로)라 projectKey 필수, 행 수는 서버 상한이라 size 는 받지 않는다.
+ */
+export const exportIssuesInput = listIssuesInput
+  // 목록 전용(페이지·항목 선택·내 상태 필터)은 뺀다 — 나머지 필터는 list_issues 와 같은 이름·같은 해석이다(zod 는 모르는 키를 버리므로 빠뜨리면 조용히 전체가 내보내진다).
+  .omit({ size: true, cursor: true, fields: true, pendingForMe: true, mentionsMe: true, watching: true })
+  .extend({
+    projectKey: z.string().min(1),
+    // 내보내기는 담당자 기본값(me)이 없다 — 덮어 쓴 list_issues 설명(default me)을 바꾼다.
+    assignee: z.string().optional().describe('CSV: me, null (unassigned), any, usernames; omit = all'),
+    format: z.enum(['xlsx', 'csv']).optional(),
+    columns: z.enum(['default', 'all']).optional(),
+  });
+
 /** get_issue_chat 입력(WP-373). after 는 이전 응답의 next(메시지 id). 생략하면 내 마지막 글 이후 새 글 + 직전 맥락. */
 export const getIssueChatInput = z.object({
   issueKey: z.string().min(1),
