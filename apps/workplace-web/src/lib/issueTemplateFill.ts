@@ -24,17 +24,15 @@ export function isBodyReplaceable(body: string, lastAppliedBody: string | null):
 }
 
 /**
- * 템플릿(없으면 null)을 지금 상태에 넣을 때 어느 칸을 덮어쓸지.
- * 템플릿이 null 이면 우선순위·라벨은 건드리지 않고, 본문만 직전 템플릿 원문일 때 비운다.
+ * 템플릿을 지금 상태에 넣을 때(「템플릿 없음」·기본 템플릿 없는 유형 포함) 어느 칸을 덮어쓸지.
+ * 우선순위·라벨은 사람이 손대지 않았으면 늘 덮는다 — 값은 새 템플릿의 것이거나(없으면) 기본값(MID·라벨 없음)이라,
+ * 앞 템플릿이 넣은 값이 템플릿을 바꾼 뒤에도 남지 않는다. 손댄 칸은 그대로 둔다. 본문은 직전 템플릿 원문일 때만 덮는다.
  */
-export function planTemplateFill(
-  state: TemplateFillState,
-  template: Pick<IssueTemplateResponse, 'defaultPriority' | 'labels'> | null,
-): TemplateFill {
+export function planTemplateFill(state: TemplateFillState): TemplateFill {
   return {
     applyBody: isBodyReplaceable(state.body, state.lastAppliedBody),
-    applyPriority: template !== null && template.defaultPriority !== null && !state.priorityTouched,
-    applyLabels: template !== null && !state.labelsTouched,
+    applyPriority: !state.priorityTouched,
+    applyLabels: !state.labelsTouched,
   };
 }
 

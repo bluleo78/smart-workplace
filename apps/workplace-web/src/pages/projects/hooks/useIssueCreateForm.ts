@@ -94,7 +94,8 @@ export function useIssueCreateForm({
   const [componentIds, setComponentIds] = useState<number[]>([]);
   // 라벨(WP-2311) — 라벨은 프로젝트 공통이라 개인 프로젝트도 칸을 그린다. 접수 전용은 칸도 송신도 없다. 폼 스키마 밖 상태(구성요소와 같은 방식).
   // labelsTouched — 사람이 라벨을 한 번이라도 바꿨는가(이슈 템플릿이 채운 값을 사람 손질이 덮이지 않게 가르는 표시). 열 때·프로젝트 전환 때 함께 되돌린다.
-  const labels = useLabels(projectKey, { enabled: !!project && !intakeOnly });
+  // 닫힌 채 마운트된 생성 창이 프로젝트 화면마다 조회를 내지 않게 열려 있을 때만 받는다.
+  const labels = useLabels(projectKey, { enabled: open && !!project && !intakeOnly });
   const labelList = useMemo(() => labels.data ?? [], [labels.data]);
   const [labelIds, setLabelIdsState] = useState<number[]>([]);
   // 렌더에는 안 쓰고 템플릿 적용 때만 읽으므로 ref — priorityTouched 와 같은 방식.
@@ -196,7 +197,7 @@ export function useIssueCreateForm({
   // 접수 전용·개인 프로젝트는 유형이 없어 조회 결과를 쓰지 않는다. 로딩·실패면 [] (고르기가 안 보이고 창은 그대로 동작).
   const templatesUsable = !!project && !intakeOnly && project.type !== 'PERSONAL';
   // 쓸 수 없는 프로젝트(접수 전용 비멤버 등)는 조회 자체를 끈다 — 읽기 권한이 없으면 열 때마다 403 이 난다.
-  const templateQuery = useIssueTemplates(projectKey, { enabled: templatesUsable });
+  const templateQuery = useIssueTemplates(projectKey, { enabled: open && templatesUsable });
   const watchedTypeId = watch('typeId');
   const templates = useMemo<IssueTemplateResponse[]>(
     () => (!templatesUsable || watchedTypeId == null
@@ -228,10 +229,9 @@ export function useIssueCreateForm({
   /** 템플릿(없으면 null)을 폼에 채운다. force 면 사람이 쓴 본문·고른 우선순위·라벨도 템플릿 값으로 덮는다(「바꾸기」 확인 뒤). */
   const applyTemplate = (template: IssueTemplateResponse | null, force: boolean) => {
     const current = form.getValues('body') ?? '';
-    const plan = planTemplateFill(
-      { body: current, lastAppliedBody, priorityTouched: priorityTouched.current, labelsTouched: labelsTouched.current },
-      template,
-    );
+    const plan = planTemplateFill({
+      body: current, lastAppliedBody, priorityTouched: priorityTouched.current, labelsTouched: labelsTouched.current,
+    });
     const nextBody = template?.body ?? '';
     // 이미지 업로드 중엔 본문 칸을 다시 마운트하지 않는다 — 마운트가 올리던 이미지를 버려 uploading 이 true 로 남고 「생성」이 막힌다.
     // 못 덮은 본문은 업로드가 끝난 뒤 템플릿을 다시 고르거나 「바꾸기」로 넣는다.
@@ -247,13 +247,14 @@ export function useIssueCreateForm({
     } else {
       setBlockedFlag(template !== null && nextBody !== current);
     }
-    if (template && template.defaultPriority !== null && (force || plan.applyPriority)) {
-      setValue('priority', template.defaultPriority);
+    // 손대지 않은 칸은 템플릿 값으로, 템플릿에 값이 없거나 「템플릿 없음」이면 기본값(MID·라벨 없음)으로 되돌린다 — 앞 템플릿 값이 남지 않게.
+    if (force || plan.applyPriority) {
+      setValue('priority', template?.defaultPriority ?? 'MID');
     }
-    if (template && (force || plan.applyLabels)) {
+    if (force || plan.applyLabels) {
       // 라벨 목록이 아직 안 왔을 수 있어(템플릿 목록이 먼저 도착) 여기서는 거르지 않고 템플릿 라벨 id 를 그대로 둔다.
       // 지워졌거나 보관된 라벨은 칩에 안 보이고(CreateLabelsField 가 목록에 있는 것만 그림) 보낼 때 sendableLabelIds 가 거른다.
-      setLabelIdsState(template.labels.map((l) => l.id));
+      setLabelIdsState(template?.labels.map((l) => l.id) ?? []);
     }
   };
 
@@ -301,7 +302,8 @@ export function useIssueCreateForm({
   // 안내 노출 — 본문이 비거나 템플릿 원문이 되면 바꿀 것이 없으니 거둔다.
   const bodyNow = watch('body') ?? '';
   const pickedTemplate = templates.find((t) => t.id === selectedTemplateId);
-  const templateBlocked = blockedFlag && !!pickedTemplate && !isBodyReplaceable(bodyNow, pickedTemplate.body);
+  // 업로드 중에 막힌 것은 본문이 아직 비어 있어도 보인다(화면이 업로드 중 문구로 가른다). 업로드가 끝나 본문이 차면 아래 판정으로 이어진다.
+  const templateBlocked = blockedFlag && !!pickedTemplate && (uploading || !isBodyReplaceable(bodyNow, pickedTemplate.body));
 
   // dialog가 열릴 때 폼 상태 초기화 — 닫혀있는 동안 react-hook-form 상태가 유지되므로 재열기 시 reset 필요.
   useEffect(() => {
