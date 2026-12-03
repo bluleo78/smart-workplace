@@ -11,7 +11,8 @@ export type SavedExport = {
   spaceId: number
   folderId: number
   name: string
-  url: string
+  /** 공개 웹 주소가 설정된 배포에서만 오는 절대 주소 — 화면 이동은 path 를 쓴다. */
+  url?: string
   path: string
   count: number
   truncated: boolean

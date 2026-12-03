@@ -477,7 +477,7 @@ export function buildProjectTools(client: ProjectToolClient & Pick<MemberToolCli
       hints: { destructive: false, idempotent: false },
       description:
         'Exports project issues (이슈) matching list_issues filters to an xlsx/csv file in my drive folder 내보낸 파일 (max 5000 rows); ' +
-        'returns {name,url,driveFileId,count,truncated?}. Filters as list_issues (CSV names; dates yyyy-MM-dd KST). No assignee = all issues.',
+        'returns {name,url?,driveFileId,count,truncated?} (url only when a public web URL is configured). Filters as list_issues (CSV names; dates yyyy-MM-dd KST). No assignee = all issues.',
       inputSchema: exportIssuesInput,
       async handler(args) {
         const { projectKey, format, columns, ...filter } = exportIssuesInput.parse(args);

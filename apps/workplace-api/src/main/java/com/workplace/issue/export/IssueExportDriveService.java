@@ -54,16 +54,12 @@ public class IssueExportDriveService {
       throw new UncheckedIOException(e);
     }
     String path = AppWebLinks.driveFilePath(spaceId, folderId, file.id());
+    // 공개 웹 주소가 없는 배포면 url 은 null 이다 — path 로 채우지 않는다. AI 가 상대 경로를 받으면 호스트를 지어 붙이므로(AppWebLinks) 비워
+    // 두고,
+    // 웹은 path 로 이동한다.
     String url = webLinks.driveFile(spaceId, folderId, file.id());
     return new SavedIssueExport(
-        file.id(),
-        spaceId,
-        folderId,
-        file.name(),
-        url != null ? url : path,
-        path,
-        p.rows().size(),
-        p.truncated());
+        file.id(), spaceId, folderId, file.name(), url, path, p.rows().size(), p.truncated());
   }
 
   /** 다운로드와 같은 파일 본문을 바이트로 만든다(최대 5,000행이라 메모리에 담아도 된다). */

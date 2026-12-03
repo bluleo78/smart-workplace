@@ -402,6 +402,13 @@ describe('export_issues (WP-2315)', () => {
     expect(c.exportIssuesToDrive).toHaveBeenCalledWith('WP', { format: 'xlsx', fields: 'all' });
   });
 
+  it('서버가 url 을 주지 않으면(공개 웹 주소 없음) url 을 싣지 않는다 — 상대 경로로 채우지 않는다', async () => {
+    const c = mockClient();
+    vi.mocked(c.exportIssuesToDrive).mockResolvedValue({ driveFileId: 'f', spaceId: 's', folderId: 'd', name: 'n', path: '/drive/spaces/1?preview=2', count: 1, truncated: false });
+    const out = JSON.parse(resultText(await tool(c, 'export_issues').handler({ projectKey: 'WP' })));
+    expect(out).toEqual({ name: 'n', driveFileId: 'f', count: 1 });
+  });
+
   it('잘렸으면 truncated:true 를 싣는다', async () => {
     const c = mockClient();
     vi.mocked(c.exportIssuesToDrive).mockResolvedValue({ driveFileId: 'f', spaceId: 's', folderId: 'd', name: 'n', url: 'u', count: 5000, truncated: true });
