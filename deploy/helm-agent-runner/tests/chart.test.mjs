@@ -251,3 +251,21 @@ test('passesAgentServiceAccountsAsJsonEnv', () => {
   assert.ok(r.ok, r.err);
   assert.deepEqual(JSON.parse(JSON.parse(envValue(r.out, 'AGENT_SERVICE_ACCOUNTS'))), { 115: 'deploy-bot' });
 });
+
+// 디스크 요청값(WP-2359) — 기본은 켜짐·10Gi, 끄거나 옛 values(diskRequest 없음)도 렌더된다
+test('rendersDiskRequestEnvWithDefaults', () => {
+  assert.equal(JSON.parse(envValue(BASE.out, 'AGENT_DISK_REQUEST_ENABLED')), 'true');
+  assert.equal(JSON.parse(envValue(BASE.out, 'AGENT_DISK_REQUEST_WORK')), '10Gi');
+  const off = render({ set: { 'agent.diskRequest.enabled': 'false', 'agent.diskRequest.work': '' } });
+  assert.ok(off.ok, off.err);
+  assert.equal(JSON.parse(envValue(off.out, 'AGENT_DISK_REQUEST_ENABLED')), 'false');
+  assert.equal(JSON.parse(envValue(off.out, 'AGENT_DISK_REQUEST_WORK')), '');
+});
+
+test('rendersDiskRequestWhenValuesLackIt', () => {
+  // 옛 values 처럼 diskRequest 가 null 이어도 실패하지 않고 기본값으로 렌더된다
+  const r = render({ json: { 'agent.diskRequest': null } });
+  assert.ok(r.ok, r.err);
+  assert.equal(JSON.parse(envValue(r.out, 'AGENT_DISK_REQUEST_ENABLED')), 'true');
+  assert.equal(JSON.parse(envValue(r.out, 'AGENT_DISK_REQUEST_WORK')), '10Gi');
+});

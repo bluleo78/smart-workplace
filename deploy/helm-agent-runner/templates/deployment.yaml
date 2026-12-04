@@ -92,6 +92,13 @@ spec:
             - name: AGENT_STORAGE_CLASS
               value: {{ .Values.agent.storageClass | quote }}
             {{- end }}
+            # 디스크 요청값(WP-2359) — diskRequest 가 없는 옛 values 도 기본(켜짐·10Gi)으로 렌더한다.
+            # false·빈 문자열이 `default` 에 덮이지 않게 hasKey 로 가른다.
+            {{- $diskRequest := .Values.agent.diskRequest | default dict }}
+            - name: AGENT_DISK_REQUEST_ENABLED
+              value: {{ ternary $diskRequest.enabled true (hasKey $diskRequest "enabled") | quote }}
+            - name: AGENT_DISK_REQUEST_WORK
+              value: {{ ternary $diskRequest.work "10Gi" (hasKey $diskRequest "work") | quote }}
             {{- with include "runner.caConfigMap" . }}
             - name: AGENT_CA_CONFIGMAP
               value: {{ . | quote }}

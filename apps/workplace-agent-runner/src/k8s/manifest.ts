@@ -70,6 +70,14 @@ export const ANN_WORK_NODE = 'genia.works/work-node';
  * Helm 값만 바뀌면 runner 가 재시작될 뿐 desired generation 은 그대로라, 이 기록이 없으면 떠 있는 Pod 가 옛 권한을 계속 쥔다.
  */
 export const ANN_SERVICE_ACCOUNT = 'genia.works/service-account';
+/**
+ * Pod 에 적는 디스크 요청 안전판 표식(WP-2359) — 값이 `skipped` 면 이 Pod 는 ephemeral-storage request 와 퍼뜨리기 없이 만들어졌다.
+ * 노드에 고정된 Pod 가 디스크 예산 부족으로 Pending 일 때 요청 없이 다시 만들어, 표식으로 그 사실을 남긴다.
+ */
+export const ANN_DISK_REQUEST = 'genia.works/disk-request';
+/** 디스크 예약에 쓰는 쿠버네티스 자원 이름 — manifest 가 넣고 plan 이 알아보는 값을 한곳에 둔다(WP-2359). */
+export const EPHEMERAL_STORAGE = 'ephemeral-storage';
+export const DISK_REQUEST_SKIPPED = 'skipped';
 /** ServiceAccount 토큰을 꽂는 자리 — kubectl·client 라이브러리의 클러스터 안 설정이 찾는 표준 경로. */
 export const SERVICE_ACCOUNT_MOUNT = '/var/run/secrets/kubernetes.io/serviceaccount';
 /** 투영 토큰 수명(초) — kubelet 이 만료 전에 갈아 끼운다. 쿠버네티스 기본 자동 마운트와 같은 1시간. */
@@ -278,6 +286,8 @@ export interface BuildAgentOptions {
   repos?: RepoMount;
   /** 이 AI 의 작업 디스크 방식 — 없으면 설정(cfg.workDiskType). 설정은 hostPath 인데 pvc 로 설치된 AI 를 이어 가는 때 pvc 로 넘긴다. */
   workDisk?: 'pvc' | 'hostPath';
+  /** true 면 디스크 요청값(ephemeral-storage request)·노드 퍼뜨리기를 넣지 않고 Pod 어노테이션 `disk-request=skipped` 만 남긴다(설정에 diskRequest 가 있을 때만). */
+  skipDiskRequest?: boolean;
 }
 
 /**
@@ -297,6 +307,9 @@ export function buildAgentResources(
   const id = agent.agentUserId;
   const labels = baseLabels(id, ctx.locationId);
   const hasClaude = agent.secrets.some((s) => s.name === 'claude');
+  // 디스크 요청 켜짐 — 설정에 값이 있고 안전판(skipDiskRequest)이 꺼져 있을 때만(값은 agent 의 작업 폴더 예산)
+  const diskWork = opts.skipDiskRequest ? undefined : cfg.diskRequest?.work;
+  const diskOn = diskWork !== undefined;
   const sidecars = agent.sidecars ?? [];
   const dindSidecar = sidecars.find((s) => s.name === 'dind');
   // 템플릿이 이미 같은 이름을 쓰면 넣지 않는다 — 이름이 겹치면 API 서버가 Pod 를 거절한다
@@ -379,11 +392,25 @@ export function buildAgentResources(
   }
   if (dindSidecar) volumes.push({ name: 'dind-storage', emptyDir: { sizeLimit: cfg.dindStorageLimit } });
 
+  // 배치 예약용 ephemeral-storage request — hostPath 방식의 작업 폴더만 agent 가 노드 디스크를 쓰므로 그때만 agent 에 넣는다
+  const agentResources = resourcesOf(agent);
+  if (diskWork !== undefined && hostPathDisk) {
+    agentResources.requests = { ...agentResources.requests, [EPHEMERAL_STORAGE]: diskWork };
+  }
+  // dind 는 emptyDir 상한만큼 노드 디스크를 쓴다 — cfg.dindResources 는 건드리지 않고 복사본(structuredClone 결과)에 더한다
+  const sidecarContainers = sidecars.map((sc) => {
+    const c = sidecarContainer(sc, cfg);
+    if (diskOn && sc.name === 'dind') {
+      c.resources = { ...c.resources, requests: { ...c.resources?.requests, [EPHEMERAL_STORAGE]: cfg.dindStorageLimit } };
+    }
+    return c;
+  });
+
   const agentContainer: V1Container = {
     name: 'agent',
     image: agent.image,
     env,
-    resources: resourcesOf(agent),
+    resources: agentResources,
     // AppArmor 는 끈다 — Ubuntu 26.04 노드의 containerd 기본 프로필이 같은 컨테이너 안 kill 까지 막아(라벨이 `…//&unconfined` 로 겹쳐 붙음)
     // vitest 워커 정리·커밋 훅이 깨진다. dind 없는 템플릿에도 똑같이 막히므로 늘 끈다(차트가 네임스페이스를 privileged 로 둔다).
     securityContext: { runAsUser: AGENT_UID, runAsGroup: AGENT_UID, runAsNonRoot: true, appArmorProfile: { type: 'Unconfined' } },
@@ -396,7 +423,12 @@ export function buildAgentResources(
     ...(loginVersion ? { [ANN_LOGIN_VERSION]: loginVersion } : {}),
     ...(repos.version ? { [ANN_REPOS_VERSION]: repos.version } : {}),
     ...(serviceAccount ? { [ANN_SERVICE_ACCOUNT]: serviceAccount } : {}),
+    // 예약 없이 띄운 표시는 설정과 무관하게 적는다 — 꺼진 뒤(또는 LimitRange 기본값으로) Pending 이던 Pod 를 안전장치가 다시 만들 때도
+    // 이 표시가 있어야 같은 사유로 되풀이해 지우지 않는다(평소 꺼진 설정에서는 skipDiskRequest 가 오지 않아 Pod 는 지금과 같다)
+    ...(opts.skipDiskRequest ? { [ANN_DISK_REQUEST]: DISK_REQUEST_SKIPPED } : {}),
   };
+  // 노드에 고정되지 않은 첫 배치(pvc 이거나 workNode 없음)는 노드에 고르게 퍼뜨린다 — 같은 위치의 AI Pod 끼리, 부족하면 그래도 배치(ScheduleAnyway)
+  const spread = diskOn && (!hostPathDisk || !workNode);
 
   const pod: V1Pod = {
     apiVersion: 'v1',
@@ -420,10 +452,22 @@ export function buildAgentResources(
       ...(hostPathDisk ? { initContainers: [workOwnerContainer(agent.image)] } : {}),
       containers: [
         agentContainer,
-        ...sidecars.map((sc) => sidecarContainer(sc, cfg)),
+        ...sidecarContainers,
         ...gcContainers,
       ],
       volumes,
+      ...(spread
+        ? {
+            topologySpreadConstraints: [
+              {
+                maxSkew: 1,
+                topologyKey: 'kubernetes.io/hostname',
+                whenUnsatisfiable: 'ScheduleAnyway',
+                labelSelector: { matchLabels: { [MANAGED_BY_KEY]: MANAGED_BY_VALUE, [LOCATION_LABEL]: String(ctx.locationId) } },
+              },
+            ],
+          }
+        : {}),
       ...(Object.keys(cfg.nodeSelector).length ? { nodeSelector: cfg.nodeSelector } : {}),
       // 노드 로컬 작업 폴더는 다른 노드에서 보이지 않는다 — 처음 뜬 노드에 묶는다(그 노드가 사라지면 Pending, 끄고 켜면 풀린다).
       // spec.nodeName 과 같은 값인 노드 이름(metadata.name)으로 맞춘다 — hostname 라벨은 노드 이름과 다를 수 있다.

@@ -447,3 +447,83 @@ describe('buildAgentSecret', () => {
     expect(pod.spec?.affinity).toBeUndefined();
   });
 });
+
+describe('buildAgentResources 디스크 요청(WP-2359)', () => {
+  const diskCfg = (o = {}) =>
+    runnerConfig({ diskRequest: { work: '10Gi' }, dindStorageLimit: '20Gi', workDiskType: 'hostPath', ...o });
+
+  it('addsEphemeralStorageRequestsOnHostPath', () => {
+    const { pod } = buildAgentResources(desiredAgent(), ctx, diskCfg());
+    const agent = container(pod, 'agent');
+    const dind = container(pod, 'dind');
+    expect(agent.resources?.requests?.['ephemeral-storage']).toBe('10Gi');
+    expect(dind.resources?.requests?.['ephemeral-storage']).toBe('20Gi');
+    expect(agent.resources?.limits).not.toHaveProperty('ephemeral-storage');
+    expect(dind.resources?.limits).not.toHaveProperty('ephemeral-storage');
+    expect(agent.resources?.requests).toMatchObject({ cpu: '4', memory: '8Gi' });
+    expect(dind.resources?.requests).toMatchObject({ cpu: '250m', memory: '512Mi' });
+  });
+
+  it('pvcHasDindRequestOnly', () => {
+    const { pod } = buildAgentResources(desiredAgent(), ctx, diskCfg({ workDiskType: 'pvc' }));
+    expect(container(pod, 'agent').resources?.requests).not.toHaveProperty('ephemeral-storage');
+    expect(container(pod, 'dind').resources?.requests?.['ephemeral-storage']).toBe('20Gi');
+  });
+
+  it('spreadsUnpinnedPod', () => {
+    const { pod } = buildAgentResources(desiredAgent(), ctx, diskCfg());
+    expect(pod.spec?.topologySpreadConstraints).toEqual([
+      {
+        maxSkew: 1,
+        topologyKey: 'kubernetes.io/hostname',
+        whenUnsatisfiable: 'ScheduleAnyway',
+        labelSelector: {
+          matchLabels: { 'app.kubernetes.io/managed-by': 'genia-agent-runner', 'genia.works/location': String(ctx.locationId) },
+        },
+      },
+    ]);
+  });
+
+  it('pinnedPodHasNoSpread', () => {
+    const { pod } = buildAgentResources(desiredAgent(), ctx, diskCfg(), { workNode: 'node-a' });
+    expect(pod.spec?.topologySpreadConstraints).toBeUndefined();
+    expect(pod.spec?.affinity).toBeDefined();
+    expect(container(pod, 'agent').resources?.requests?.['ephemeral-storage']).toBe('10Gi');
+  });
+
+  it('skipDiskRequestMarksPod', () => {
+    const { pod } = buildAgentResources(desiredAgent(), ctx, diskCfg(), { workNode: 'node-a', skipDiskRequest: true });
+    expect(pod.metadata?.annotations?.['genia.works/disk-request']).toBe('skipped');
+    expect(container(pod, 'agent').resources?.requests).not.toHaveProperty('ephemeral-storage');
+    expect(container(pod, 'dind').resources?.requests).not.toHaveProperty('ephemeral-storage');
+    expect(pod.spec?.topologySpreadConstraints).toBeUndefined();
+  });
+
+  it('diskRequestOffKeepsSpec', () => {
+    const cfg = runnerConfig({ diskRequest: undefined, workDiskType: 'hostPath' });
+    const { pod } = buildAgentResources(desiredAgent(), ctx, cfg);
+    expect(pod.metadata?.annotations?.['genia.works/disk-request']).toBeUndefined();
+    expect(pod.spec?.topologySpreadConstraints).toBeUndefined();
+    expect(container(pod, 'agent').resources?.requests).not.toHaveProperty('ephemeral-storage');
+  });
+
+  it('꺼진 설정에서도 안전장치가 생략을 시키면 skipped 표시만 더한다', () => {
+    const cfg = runnerConfig({ diskRequest: undefined, workDiskType: 'hostPath' });
+    const { pod } = buildAgentResources(desiredAgent(), ctx, cfg, { skipDiskRequest: true });
+    const plain = buildAgentResources(desiredAgent(), ctx, cfg).pod;
+    expect(pod.metadata?.annotations?.['genia.works/disk-request']).toBe('skipped');
+    expect(pod.spec).toEqual(plain.spec);
+  });
+
+  it('noDindNoDindRequest', () => {
+    const { pod } = buildAgentResources(desiredAgent({ sidecars: [] }), ctx, diskCfg());
+    expect(container(pod, 'agent').resources?.requests?.['ephemeral-storage']).toBe('10Gi');
+    expect(pod.spec?.containers.map((c) => c.name)).toEqual(['agent']);
+  });
+
+  it('doesNotMutateDindResourcesConfig', () => {
+    const cfg = diskCfg();
+    buildAgentResources(desiredAgent(), ctx, cfg);
+    expect(cfg.dindResources.requests).not.toHaveProperty('ephemeral-storage');
+  });
+});

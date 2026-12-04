@@ -1,7 +1,7 @@
 // planReconcile·collectActual — desired 와 클러스터에 남은 runner 리소스를 맞춰 AI 마다 할 일을 고르는 규칙.
 import { describe, expect, it } from 'vitest';
 import type { V1ConfigMap, V1PersistentVolumeClaim, V1Pod, V1Secret } from '@kubernetes/client-node';
-import { checkImages, collectActual, planReconcile, type ActualAgent } from './plan.js';
+import { checkImages, collectActual, planReconcile, podDiskUnschedulable, REASON_DISK_BUDGET, type ActualAgent } from './plan.js';
 import { desiredAgent } from './testing/fixtures.js';
 
 const MANAGED = { 'app.kubernetes.io/managed-by': 'genia-agent-runner' };
@@ -136,7 +136,13 @@ describe('planReconcile', () => {
 
     const found = collectActual({ pods, pvcs, secrets, configMaps });
     expect(found).toEqual([
-      { agentUserId: 1, pod: { generation: 7, deleting: false, finished: false }, pvc: false, secret: false, configMap: false },
+      {
+        agentUserId: 1,
+        pod: { generation: 7, deleting: false, finished: false, diskUnschedulable: false, diskRequestSkipped: false, diskRequested: false },
+        pvc: false,
+        secret: false,
+        configMap: false,
+      },
     ]);
     // desired 가 비어도 라벨 없는 8·9 는 지울 대상이 아니다
     expect(planReconcile([], found).map((a) => a.agentUserId)).toEqual([1]);
@@ -161,5 +167,71 @@ describe('checkImages', () => {
     expect(
       checkImages(desiredAgent({ sidecars: [{ name: 'dind', image: 'quay.io/docker:27-dind', privileged: true }] }), allowed),
     ).toContain('quay.io/docker:27-dind');
+  });
+});
+
+describe('디스크 예산 Pending 안전장치(WP-2359)', () => {
+  const pendingPod = (message: string, status = 'False'): V1Pod =>
+    ({
+      status: { phase: 'Pending', conditions: [{ type: 'PodScheduled', status, reason: 'Unschedulable', message }] },
+    }) as V1Pod;
+  const DISK_MSG = "0/3 nodes are available: 1 Insufficient ephemeral-storage, 2 node(s) didn't match Pod's node affinity";
+
+  it('podDiskUnschedulable', () => {
+    expect(podDiskUnschedulable(pendingPod(DISK_MSG))).toBe(true);
+    expect(podDiskUnschedulable(pendingPod('0/3 nodes are available: 3 Insufficient cpu'))).toBe(false);
+    expect(podDiskUnschedulable(pendingPod(DISK_MSG, 'True'))).toBe(false);
+    expect(podDiskUnschedulable({ status: { phase: 'Pending' } } as V1Pod)).toBe(false);
+    // 고정 노드에 cpu 도 모자라면 디스크 예약을 빼도 낫지 않는다
+    expect(
+      podDiskUnschedulable(pendingPod("0/3 nodes are available: 1 Insufficient cpu, 1 Insufficient ephemeral-storage, 2 node(s) didn't match Pod's node affinity")),
+    ).toBe(false);
+    // 디스크 사유가 목록 끝이면 마침표가 바로 붙는다(실제 스케줄러 메시지 모양) — 그래도 디스크만 모자란 것으로 본다
+    expect(
+      podDiskUnschedulable(
+        pendingPod(
+          "0/3 nodes are available: 2 node(s) didn't match Pod's node affinity/selector, 1 Insufficient ephemeral-storage. preemption: 0/3 nodes are available: 1 No preemption victims found for incoming pod, 2 Preemption is not helpful for scheduling.",
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      podDiskUnschedulable(pendingPod('0/1 nodes are available: 1 Insufficient ephemeral-storage. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod.')),
+    ).toBe(true);
+    // 점이 든 자원 이름은 그대로 견준다 — gpu 가 모자라면 디스크 사유가 아니다
+    expect(podDiskUnschedulable(pendingPod('0/1 nodes are available: 1 Insufficient ephemeral-storage, 1 Insufficient nvidia.com/gpu.'))).toBe(false);
+    // Pod 수 상한도 걸렸으면 디스크 예약을 빼도 낫지 않는다
+    expect(podDiskUnschedulable(pendingPod('0/1 nodes are available: 1 Insufficient ephemeral-storage, 1 Too many pods.'))).toBe(false);
+  });
+
+  const plan = (pod: Partial<NonNullable<ActualAgent['pod']>>, opts: { diskRequestEnabled?: boolean } = { diskRequestEnabled: true }) =>
+    planReconcile(
+      [desiredAgent({ agentUserId: 1, generation: 7 })],
+      [actual({ agentUserId: 1, pod: { generation: 7, deleting: false, ...pod } })],
+      opts,
+    );
+
+  it('recreatesPinnedDiskUnschedulablePod', () => {
+    expect(plan({ pinnedNode: 'node-a', diskUnschedulable: true })).toEqual([
+      { kind: 'recreate', agentUserId: 1, reason: REASON_DISK_BUDGET },
+    ]);
+  });
+
+  it('기능이 꺼져 있으면(옵션 없음·false) 고정 Pod 가 디스크 Pending 이어도 keep', () => {
+    const pod = { pinnedNode: 'node-a', diskUnschedulable: true };
+    expect(plan(pod, {})[0].kind).toBe('keep');
+    expect(plan(pod, { diskRequestEnabled: false })[0].kind).toBe('keep');
+  });
+
+  it('꺼져 있어도 Pod 가 request 를 가졌으면(켜 두었을 때 만든 Pod) recreate', () => {
+    expect(plan({ pinnedNode: 'node-a', diskUnschedulable: true, diskRequested: true }, {})[0]).toEqual({
+      kind: 'recreate',
+      agentUserId: 1,
+      reason: REASON_DISK_BUDGET,
+    });
+  });
+
+  it('keepsUnpinnedOrAlreadySkippedPod', () => {
+    expect(plan({ diskUnschedulable: true })[0].kind).toBe('keep');
+    expect(plan({ pinnedNode: 'node-a', diskUnschedulable: true, diskRequestSkipped: true })[0].kind).toBe('keep');
   });
 });

@@ -30,6 +30,7 @@ AI 한 명(`agentUserId`)마다 runner 가 설치된 네임스페이스에 아�
 | Secret 어노테이션 | `genia.works/repo-hosts` | 받은 토큰의 `kind:host` 목록(`GITHUB:github.com,GITLAB:gitlab.iacloud.kr`, 원문 없음) — Pod 를 만들 때 볼륨 items 를 이것으로 만든다 |
 | Pod 어노테이션 | `genia.works/claude-version`·`genia.works/login-version`·`genia.works/repos-version` | Pod 를 만들 때 Secret 에 있던 값(없으면 어노테이션 없음). Secret 의 것과 다르면 Pod 를 다시 만든다 |
 | Pod 어노테이션 | `genia.works/service-account` | Pod 를 만들 때 붙인 ServiceAccount(허용 목록에 없으면 어노테이션 없음, WP-2135). runner 설정 `AGENT_SERVICE_ACCOUNTS` 의 것과 다르면 Pod 를 다시 만든다 |
+| Pod 어노테이션 | `genia.works/disk-request` | 값 `skipped` — 고정 노드의 디스크 예산이 모자라 Pending 이라 requests 없이 다시 띄운 Pod(WP-2359). 이 어노테이션이 있는 Pod 는 같은 사유로 다시 만들지 않는다 |
 | Secret 어노테이션 | `genia.works/work-node` | hostPath 방식에서 Pod 가 처음 배치된 노드(`spec.nodeName`). 다시 만드는 Pod 를 이 노드에 고정한다 |
 
 runner 는 `managed-by=genia-agent-runner` 라벨이 붙고 **`genia.works/location` 이 자기 위치(desired `locationId`)인** 리소스만 만지고 지운다 — 한 네임스페이스에 runner(위치)가 둘이어도 서로의 리소스를 지우지도 관찰 보고에 넣지도 않는다. 다른 위치의 리소스와 이름이 겹치면(같은 AI) 만들지 않고 `FAILED` 로 알린다. 그래도 **위치당 네임스페이스 하나**를 권장한다. 어노테이션은 runner 가 재시작해도 「이미 받은 키」를 알게 하는 유일한 기록이다 — AI 키를 다시 받으면 곧 교체(generation+1 → Pod 재생성)이기 때문이다.
@@ -172,6 +173,18 @@ OpenCode 템플릿(`opencode`)은 Works 의 「OpenAI 호환」 연결(모델 �
 | dind | Helm `dind.resources`(env `DIND_RESOURCES`, 기본 **cpu `250m`·memory `512Mi`**) | 같은 값(기본 **cpu `2`·memory `4Gi`**) |
 | dind-gc(dind 가 있을 때 runner 가 넣음) | **cpu `10m`·memory `32Mi`** | memory `128Mi` |
 | 그 밖의 sidecar | **cpu `100m`·memory `128Mi`** | 없음 |
+
+**디스크 요청(WP-2359)** — runner 설정 `AGENT_DISK_REQUEST_ENABLED`(runner 기본 false, 차트 기본 true)·`AGENT_DISK_REQUEST_WORK`(쿠버네티스 수량, 차트 기본 `10Gi`, 비우면 끔)가 켜져 있으면 `ephemeral-storage` **requests** 를 더한다(limits 는 두지 않는다). 배치 예약용이다 — hostPath 는 kubelet 이 디스크로 세지 않아, 없으면 스케줄러가 한 노드에 AI 를 몰아도 모른다.
+
+| 컨테이너 | ephemeral-storage requests |
+|---|---|
+| agent | `AGENT_DISK_REQUEST_WORK` — 작업 디스크가 hostPath 일 때만(pvc 는 없음) |
+| dind | `DIND_STORAGE_LIMIT`(`dind.storageLimit`) 와 같은 값 |
+
+- 네임스페이스 쿼터(`quota.hard`)에 `requests.ephemeral-storage` 는 걸지 않는다 — 쿼터가 그 자원을 세면 request 가 없는 컨테이너(`work-owner`·`dind-gc`·그 밖의 사이드카, pvc 방식 agent, 예약 없이 띄운 Pod)가 있는 Pod 를 승인에서 거절하고, runner 의 용량 추정(`k8s/quota.ts` — cpu·memory·pods·PVC 만)도 그 값을 세지 않는다. 디스크 예산은 노드 allocatable 이 지킨다.
+- 노드에 고정되지 않은 새 Pod(`genia.works/work-node` 없음)에는 `topologySpreadConstraints`(maxSkew 1·`kubernetes.io/hostname`·`ScheduleAnyway`·`managed-by`+`location` 라벨 일치)를 넣어 처음 배치를 노드에 퍼뜨린다.
+- **안전 밸브**: 노드에 고정된 Pod(필수 nodeAffinity `metadata.name`)의 `PodScheduled=False` 메시지의 `Insufficient …` 사유가 `ephemeral-storage` 뿐이고(cpu·memory 도 모자라면 예약을 빼도 낫지 않아 두지 않는다) `genia.works/disk-request: skipped` 어노테이션이 없으면(기능이 켜졌거나, 꺼졌어도 Pod 가 ephemeral-storage request 를 가졌을 때 — 켜 두었을 때 만든 Pod 가 끈 뒤 Pending 에 남지 않게), runner 는 `generation`·`applyNow` 와 무관하게 Pod 를 지우고 **requests 없이** 다시 만든다(Pod 어노테이션 `genia.works/disk-request: skipped`). 같은 AI 의 이 기록은 runner 메모리(AI id → generation)에 있어 다음 `generation` 변경 때는 다시 requests 를 붙여 시도하고, runner 가 다시 뜨면 기록이 사라져 Pending 을 한 번 더 겪은 뒤 다시 건너뛴다. 관찰 보고 message: `디스크 예약 없이 띄움 — 노드 <노드 이름> 디스크 예산 초과`.
+- 끄려면(enabled false 또는 work 비움) 지금처럼 requests 를 두지 않는다.
 
 클러스터가 Pod 등을 거절하면(쿼터·PodSecurity·검증) runner 는 그 AI 를 `FAILED` 로 보고하고(message: 종류·이름·HTTP 상태·서버 사유 한 줄 — Secret 은 사유만) 30초 뒤 다시 본다.
 

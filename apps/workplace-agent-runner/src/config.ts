@@ -41,6 +41,12 @@ export interface RunnerConfig {
    * 클러스터를 운영하는 쪽이 차트 값 screen.allowInput 으로 켜야만 쓴다. 기본 꺼짐(보기 전용만).
    */
   screenAllowInput: boolean;
+  /**
+   * AI Pod 의 ephemeral-storage requests(WP-2359) — 있으면 작업 디스크(hostPath 폴더)가 차지할 몫을 requests 로 적어
+   * 스케줄러가 노드의 디스크 여유를 보고 배치하게 한다. work 는 쿠버네티스 수량(예 10Gi).
+   * AGENT_DISK_REQUEST_ENABLED 가 true 이고 AGENT_DISK_REQUEST_WORK 가 비어 있지 않을 때만 객체, 아니면 undefined(요청 없음, 기존 동작).
+   */
+  diskRequest: { work: string } | undefined;
   /** dind 의 /var/lib/docker emptyDir 상한. */
   dindStorageLimit: string;
   /** 같은 상한의 KiB — 시작 때 한 번 읽어 둔다(dind-gc 임계값 계산, du -sk 와 같은 단위). */
@@ -105,6 +111,14 @@ const intEnv = (fallback: string, min: number, max: number, error: string) =>
     .optional()
     .transform((v) => Number(v?.trim() || fallback))
     .pipe(z.number({ error }).int({ error }).min(min, { error }).max(max, { error }));
+
+/** true·false env — 비어 있으면 'false', 그 밖의 값은 error 로 시작 실패. 결과는 문자열('true'·'false') 그대로다. */
+const boolEnv = (error: string) =>
+  z
+    .string()
+    .optional()
+    .transform((v) => v?.trim() || 'false')
+    .pipe(z.enum(['true', 'false'], { error }));
 
 /** 선택 문자열 env — 비어 있으면 기본값(없으면 undefined). */
 const optionalStr = (fallback?: string) =>
@@ -248,11 +262,9 @@ const envSchema = z
       AGENT_STORAGE_CLASS: optionalStr(),
       AGENT_CA_CONFIGMAP: optionalStr(),
       QUOTA_NAME: optionalStr(),
-      SCREEN_ALLOW_INPUT: z
-        .string()
-        .optional()
-        .transform((v) => v?.trim() || 'false')
-        .pipe(z.enum(['true', 'false'], { error: 'SCREEN_ALLOW_INPUT 은 true 또는 false 여야 합니다' })),
+      SCREEN_ALLOW_INPUT: boolEnv('SCREEN_ALLOW_INPUT 은 true 또는 false 여야 합니다'),
+      AGENT_DISK_REQUEST_ENABLED: boolEnv('AGENT_DISK_REQUEST_ENABLED 는 true 또는 false 여야 합니다'),
+      AGENT_DISK_REQUEST_WORK: optionalStr(),
       // 1Gi 미만(바이트로 잘못 적음 등)이면 정리 임계값이 0 에 가까워 매번 다 지운다 — 시작하지 않는다.
       // 한 번 읽어 원문(emptyDir sizeLimit 용)과 KiB(dind-gc 임계값 용)를 함께 넘긴다.
       DIND_STORAGE_LIMIT: optionalStr('20Gi').transform((v, ctx) => {
@@ -268,8 +280,18 @@ const envSchema = z
       AGENT_IMAGE_PULL_SECRETS: csvEnv,
       AGENT_SERVICE_ACCOUNTS: jsonEnv('AGENT_SERVICE_ACCOUNTS', serviceAccountsSchema, {}),
     })
-    .transform(
-      (e): Omit<RunnerConfig, 'runnerToken'> & { tokenFile: string } => ({
+    .transform((e, ctx): Omit<RunnerConfig, 'runnerToken'> & { tokenFile: string } => {
+      // 디스크 요청 — 켜졌고 값이 있을 때만 수량을 검사한다(꺼져 있으면 값이 틀려도 무시). 0 이하·해석 불가는 시작 실패.
+      let diskRequest: RunnerConfig['diskRequest'];
+      if (e.AGENT_DISK_REQUEST_ENABLED === 'true' && e.AGENT_DISK_REQUEST_WORK) {
+        const bytes = parseMemoryBytes(e.AGENT_DISK_REQUEST_WORK);
+        if (bytes === undefined || bytes <= 0) {
+          ctx.addIssue({ code: 'custom', message: 'AGENT_DISK_REQUEST_WORK 는 쿠버네티스 수량(예: 10Gi)이어야 합니다' });
+          return z.NEVER;
+        }
+        diskRequest = { work: e.AGENT_DISK_REQUEST_WORK };
+      }
+      return {
         worksUrl: e.WORKS_URL,
         tokenFile: e.RUNNER_TOKEN_FILE,
         namespace: e.NAMESPACE,
@@ -283,6 +305,7 @@ const envSchema = z
         caConfigMap: e.AGENT_CA_CONFIGMAP,
         quotaName: e.QUOTA_NAME,
         screenAllowInput: e.SCREEN_ALLOW_INPUT === 'true',
+        diskRequest,
         dindStorageLimit: e.DIND_STORAGE_LIMIT.raw,
         dindStorageLimitKib: e.DIND_STORAGE_LIMIT.kib,
         dindGcThresholdPercent: e.DIND_GC_THRESHOLD_PERCENT,
@@ -292,8 +315,8 @@ const envSchema = z
         terminationGraceSeconds: e.TERMINATION_GRACE_SECONDS,
         imagePullSecrets: e.AGENT_IMAGE_PULL_SECRETS,
         serviceAccounts: e.AGENT_SERVICE_ACCOUNTS,
-      }),
-    );
+      };
+    });
 
 /** env 에서 설정을 만든다 — 첫 오류의 한국어 문구로 Error 를 던져 시작을 멈춘다. */
 export function loadConfig(env: Env = process.env, readFile: (path: string) => string = (p) => readFileSync(p, 'utf8')): RunnerConfig {
