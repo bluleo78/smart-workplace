@@ -418,7 +418,7 @@ describe('buildAgentSecret', () => {
         name: 'work-owner',
         image: desiredAgent().image,
         // 폴더 주인을 넘기고 소유한 위치 id(ctx.locationId=3)를 폴더에 적는다 — 위치 id 는 셸 문자열이 아니라 인자로 넘긴다
-        command: ['sh', '-c', 'chown 1001:1001 /work && printf %s "$1" > /work/.genia-location', 'work-owner', '3'],
+        command: ['sh', '-c', 'chown 1001:1001 /work && { rm -rf -- /work/.genia-location; printf %s "$1" > /work/.genia-location || true; }', 'work-owner', '3'],
         securityContext: { runAsUser: 0, runAsGroup: 0, runAsNonRoot: false },
         // 쿼터 승인 — init 컨테이너도 requests 가 있어야 한다
         resources: { requests: { cpu: '100m', memory: '128Mi' } },

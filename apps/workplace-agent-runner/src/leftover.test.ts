@@ -347,6 +347,14 @@ describe('planLeftovers', () => {
     expect(plan([left(1, old)], [sweep(1, { phase: 'succeeded' })], [1], [1])).toEqual([{ kind: 'cancel', agentUserId: 1 }]);
   });
 
+  it('정리 Pod 가 Running 일 때 돌아온 AI 는 끊지 않고 끝나기를 기다린다', () => {
+    const [a] = plan([left(1, old)], [sweep(1, { phase: 'running' })], [1], []);
+    expect(a).toMatchObject({ kind: 'wait', agentUserId: 1 });
+    // 지우는 중이거나 시작 전이면 취소한다
+    expect(plan([left(1, old)], [sweep(1, { phase: 'running', deleting: true })], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1 }]);
+    expect(plan([left(1, old)], [sweep(1, { phase: 'pending' })], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1 }]);
+  });
+
   it('runner 리소스가 남아 있으면 기다린다', () => {
     const [a] = plan([left(1, old)], [], [], [1]);
     expect(a).toMatchObject({ kind: 'wait', agentUserId: 1 });
