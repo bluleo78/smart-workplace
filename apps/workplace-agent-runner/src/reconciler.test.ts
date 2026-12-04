@@ -2774,7 +2774,8 @@ describe('노드 디스크(WP-2361)', () => {
     podCommand.outputs.set(duKey('agent-1', '/work'), duOut(100));
     podCommand.outputs.set(duKey('agent-2', '/work'), duOut(700));
     await reportMeasured(r);
-    expect(new Set(podCommand.containers)).toEqual(new Set(['agent']));
+    // hostPath 도 dind 저장소(dind-gc)를 함께 재 본다 — 여기서는 그 df 가 읽히지 않아 /work 값만 쓴다
+    expect(new Set(podCommand.containers)).toEqual(new Set(['agent', 'dind-gc']));
     expect(nodeDisksOf(works)).toEqual([
       undefined,
       [
@@ -2789,6 +2790,50 @@ describe('노드 디스크(WP-2361)', () => {
         }),
       ],
     ]);
+  });
+
+  it('hostPathUsesFullerDindStorageWhenOnAnotherDisk', async () => {
+    // hostPath 설치에서 /work 와 dind 저장소(kubelet 루트 디스크)가 다른 디스크면, dind 쪽이 찼을 때 /work 만 재면 OK 로 보고된다(리뷰 후속)
+    // — 두 경로를 다 재고 더 찬 쪽을 그 노드의 값으로, 상위 AI 도 그 경로의 du 로 고른다
+    const { works, podCommand, r } = await setup([1, 2], { workDiskType: 'hostPath' });
+    podCommand.outputs.set('agent-1 df -kP /work', dfOut(50));
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', dfOut(90));
+    podCommand.outputs.set(duKey('agent-1', '/dind-storage'), duOut(300));
+    podCommand.outputs.set(duKey('agent-2', '/dind-storage'), duOut(100));
+    await reportMeasured(r);
+    expect(podCommand.calls).not.toContain(duKey('agent-1', '/work'));
+    expect(nodeDisksOf(works)).toEqual([
+      undefined,
+      [
+        expect.objectContaining({
+          node: 'n1',
+          state: 'OVER',
+          usedPercent: 90,
+          topAgents: [
+            { agentUserId: 1, bytes: 300 * 1024 },
+            { agentUserId: 2, bytes: 100 * 1024 },
+          ],
+        }),
+      ],
+    ]);
+  });
+
+  it('abortedReportSendsNothing', async () => {
+    // skipWhileRunning 이 멈춘 것으로 보고 버린 보고(끊긴 signal)는 뒤늦게 풀려도 보내지 않는다 — 새 보고의 상태를 되돌리지 않게(리뷰 후속)
+    const { works, r } = await setup([1], { podCommand: false });
+    const controller = new AbortController();
+    controller.abort(new Error('버림'));
+    await expect(r.reportObserved(controller.signal)).rejects.toThrow('버림');
+    expect(works.reportObserved).not.toHaveBeenCalled();
+  });
+
+  it('liveSignalIsPassedToWorks', async () => {
+    // 끊기지 않은 보고는 그대로 보내되 signal 을 함께 넘겨 fetch 도 끊을 수 있게 한다
+    const { works, r } = await setup([1], { podCommand: false });
+    const controller = new AbortController();
+    await r.reportObserved(controller.signal);
+    expect(works.reportObserved).toHaveBeenCalledTimes(1);
+    expect(works.reportObserved.mock.calls[0]![4]).toBe(controller.signal);
   });
 
   it('recordsEvictionDeletedByReconcileUntilReportedOnce', async () => {
@@ -3041,6 +3086,20 @@ describe('skipWhileRunning(WP-2361)', () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
+  it('swallowsRejectionOfAbandonedCall', async () => {
+    // 버린 호출이 끊김으로 실패해도 부른 쪽에 실패로 올리지 않는다 — onStale 경고 뒤에 「관찰 보고 실패」가 또 찍히지 않게
+    let t = 0;
+    const fn = vi.fn(
+      (signal: AbortSignal) =>
+        new Promise<void>((_res, rej) => signal.addEventListener('abort', () => rej(signal.reason as Error))),
+    );
+    const run = skipWhileRunning(fn, { maxRunMs: 300_000, now: () => t });
+    const first = run()!;
+    t = 300_000;
+    void run();
+    await expect(first).resolves.toBeUndefined();
+  });
+
   it('runsAgainAfterHungCallExceedsMaxRunMs', async () => {
     // 끝나지 않는 보고(연결이 반쯤 열린 채 멈춘 k8s 호출) 뒤에도 maxRunMs 가 지나면 다음 보고가 나간다 — 경고를 남기고
     let t = 0;
@@ -3056,6 +3115,10 @@ describe('skipWhileRunning(WP-2361)', () => {
     expect(second).toBeDefined();
     expect(onStale).toHaveBeenCalledWith(300_000);
     expect(fn).toHaveBeenCalledTimes(2);
+    // 버린 첫 보고의 signal 은 끊기고, 새 보고의 것은 살아 있다 — 뒤늦게 풀린 옛 보고가 보내지 않게(리뷰 후속)
+    const signals = fn.mock.calls.map((c) => (c as unknown as [AbortSignal])[0]);
+    expect(signals[0]!.aborted).toBe(true);
+    expect(signals[1]!.aborted).toBe(false);
 
     // 버린 첫 보고가 뒤늦게 끝나도 둘째의 「도는 중」 표시는 남는다(겹쳐 보내지 않는다)
     releases[0]!();

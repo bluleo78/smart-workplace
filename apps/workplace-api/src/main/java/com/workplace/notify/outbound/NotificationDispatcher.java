@@ -511,7 +511,8 @@ public class NotificationDispatcher {
   public void onAgentNodeDiskNotice(AgentNodeDiskNoticeEvent e) {
     try {
       TenantContext.runAs(
-          e.tenantId(), () -> service.createAgentNodeDiskAndFanOut(e.recipientIds(), e.message()));
+          e.tenantId(),
+          () -> service.createAgentNodeDiskAndFanOut(e.recipientIds(), e.message(), e.pushKey()));
     } catch (Exception ex) {
       // 알림 실패로 이미 커밋된 관찰 기록을 되돌리지 않는다 — 로그만 남긴다.
       log.warn("[notify] AI 실행 환경 디스크 알림 실패: {}", ex.getMessage());

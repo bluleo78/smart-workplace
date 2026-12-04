@@ -77,8 +77,9 @@ async function main() {
   clusterCheck.start();
 
   // 앞 관찰 보고가 아직 돌면 이번 박자는 건너뛴다 — 보고가 겹쳐 옛 보고가 새 보고 뒤에 도착하지 않게(WP-2361).
-  // 다만 OBSERVED_STALE_MS 넘게 끝나지 않은 보고는 멈춘 것으로 보고 경고를 남긴 뒤 새로 보낸다(멈춘 보고 하나가 이후 보고를 모두 막지 않게)
-  const reportObserved = skipWhileRunning(() => reconciler.reportObserved(), {
+  // 다만 OBSERVED_STALE_MS 넘게 끝나지 않은 보고는 멈춘 것으로 보고 경고를 남긴 뒤 새로 보낸다(멈춘 보고 하나가 이후 보고를 모두 막지 않게).
+  // 버린 보고는 signal 로 끊어 뒤늦게 풀려도 보내지 않는다
+  const reportObserved = skipWhileRunning((signal) => reconciler.reportObserved(signal), {
     maxRunMs: OBSERVED_STALE_MS,
     onStale: (ageMs) => log.warn('관찰 보고가 끝나지 않아 기다리지 않고 다시 보냅니다', { ageSeconds: Math.round(ageMs / 1000) }),
   });

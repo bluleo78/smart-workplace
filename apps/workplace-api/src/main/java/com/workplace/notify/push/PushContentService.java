@@ -6,7 +6,6 @@ import com.workplace.global.util.Texts;
 import com.workplace.issue.outbound.AgentWorkNoticeEvent;
 import com.workplace.notify.dto.NotificationType;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -68,8 +67,8 @@ public class PushContentService {
           INBOX_TTL);
     }
     // AI 실행 환경 디스크 압박(WP-2361) — 행위자 없는 관리자 알림. 본문은 서버가 만든 message(eventTitle 칸), AI 실행 환경 화면으로
-    // 보낸다. 한 보고에 여러 노드가 알려지면 노드마다 알림이 따로 오는데, 같은 tag 면 기기에서 앞 알림을 덮어 마지막 노드만 남는다 —
-    // 그래서 tag 에 본문 해시를 붙여 노드(본문)마다 따로 남게 한다.
+    // 보낸다. tag 는 서버가 정한 묶음 키(statusName 칸 — 실행 위치·노드·종류)로 만든다: 한 보고의 여러 노드·종류 알림은 서로 덮지 않고,
+    // 같은 노드의 되풀이 알림은 기기에서 앞 알림을 덮어 쌓이지 않는다(본문 해시면 사용률이 바뀔 때마다 쌓인다).
     if (e.type() == NotificationType.AGENT_NODE_DISK) {
       return new PushMessage(
           e.tenantId(),
@@ -77,7 +76,7 @@ public class PushContentService {
           "AI 실행 환경 디스크",
           e.eventTitle() == null ? "AI 실행 환경 디스크가 부족해요" : e.eventTitle(),
           "/settings/agents/locations",
-          "agent-node-disk-" + Integer.toHexString(Objects.hashCode(e.eventTitle())),
+          "agent-node-disk-" + e.statusName(),
           "normal",
           INBOX_TTL);
     }

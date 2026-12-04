@@ -121,8 +121,15 @@ export interface WorksClient {
    * metricsAvailable — 사용량 API 가 있는지(WP-1280). 모르면(일시 오류) undefined 라 보내지 않는다.
    * quota — 네임스페이스 쿼터로 띄울 수 있는 AI 수(WP-1819). 설정이 없거나 읽지 못하면 undefined 라 보내지 않고, 쿼터가 없으면 capacity null.
    * nodeDisks — 노드 디스크 사용률·압박 신호(WP-2361). 보낼 것이 없으면 undefined 라 보내지 않는다.
+   * signal — 끊기면 요청을 그만둔다(멈춘 것으로 보고 버린 옛 보고가 뒤늦게 도착하지 않게, WP-2361).
    */
-  reportObserved(agents: RunnerObservedAgent[], metricsAvailable?: boolean, quota?: ObservedQuota, nodeDisks?: ObservedNodeDisk[]): Promise<ObservedResponse>;
+  reportObserved(
+    agents: RunnerObservedAgent[],
+    metricsAvailable?: boolean,
+    quota?: ObservedQuota,
+    nodeDisks?: ObservedNodeDisk[],
+    signal?: AbortSignal,
+  ): Promise<ObservedResponse>;
 }
 
 /**
@@ -172,7 +179,9 @@ export class HttpWorksClient implements WorksClient {
     this.base = `${worksUrl}/api/v1/agent-runtime/runner`;
   }
 
-  private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  /** signal 을 주면 제한 시간과 함께 그 신호로도 끊는다. */
+  private async call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    const timeout = AbortSignal.timeout(this.timeoutMs);
     const res = await this.fetchImpl(`${this.base}${path}`, {
       method,
       headers: {
@@ -181,7 +190,7 @@ export class HttpWorksClient implements WorksClient {
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     });
     if (!res.ok) throw new WorksHttpError(res.status, path, await errorCode(res));
     return (await res.json()) as T;
@@ -217,7 +226,13 @@ export class HttpWorksClient implements WorksClient {
     return this.call('GET', `/agents/${agentUserId}/secrets/repos`);
   }
 
-  reportObserved(agents: RunnerObservedAgent[], metricsAvailable?: boolean, quota?: ObservedQuota, nodeDisks?: ObservedNodeDisk[]): Promise<ObservedResponse> {
-    return this.call('POST', '/observed', { agents, metricsAvailable, quota, nodeDisks });
+  reportObserved(
+    agents: RunnerObservedAgent[],
+    metricsAvailable?: boolean,
+    quota?: ObservedQuota,
+    nodeDisks?: ObservedNodeDisk[],
+    signal?: AbortSignal,
+  ): Promise<ObservedResponse> {
+    return this.call('POST', '/observed', { agents, metricsAvailable, quota, nodeDisks }, signal);
   }
 }

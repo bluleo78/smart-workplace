@@ -139,7 +139,7 @@ export class FakeWorks implements WorksClient {
     version: 1730505600000,
     tokens: [{ kind: 'GITHUB', host: 'github.com', token: `ghp_plain_${agentUserId}` }],
   }));
-  reportObserved = vi.fn(async (agents: RunnerObservedAgent[], _metricsAvailable?: boolean, _quota?: ObservedQuota, _nodeDisks?: ObservedNodeDisk[]) => ({
+  reportObserved = vi.fn(async (agents: RunnerObservedAgent[], _metricsAvailable?: boolean, _quota?: ObservedQuota, _nodeDisks?: ObservedNodeDisk[], _signal?: AbortSignal) => ({
     updated: agents.length,
     ignored: [] as number[],
   }));
