@@ -11,6 +11,7 @@ import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static com.workplace.jooq.Tables.LABEL;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -23,6 +24,7 @@ import com.workplace.agentruntime.service.AgentLocationService;
 import com.workplace.agentruntime.service.AgentRuntimeSettingService;
 import com.workplace.auth.service.AgentApiKeyService;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.issue.service.IssueClock;
 import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.CreateProjectRequest;
 import com.workplace.project.service.ProjectService;
@@ -67,6 +69,7 @@ class AgentWakeSnapshotApiTest extends IntegrationTestBase {
   @Autowired ProjectService projectService;
   @Autowired AgentLocationService locationService;
   @Autowired AgentRuntimeSettingService settingService;
+  @Autowired IssueClock issueClock;
 
   private long admin;
   private long other;
@@ -89,6 +92,8 @@ class AgentWakeSnapshotApiTest extends IntegrationTestBase {
     // 스냅샷은 AI 가 읽을 수 있는 프로젝트만 돌려주므로 AI 를 멤버로 둔다.
     projectService.addMember(admin, projectKey, new AddMemberRequest(agent, "MEMBER"));
     TenantContext.set(1L);
+    // mention 줄은 「지금」부터 30일 안에 쓴 글만 보므로 시드 시각(T0 근처)이 그 안에 들게 지금을 T0 다음 날로 고정한다.
+    doReturn(T0.plusDays(1).toInstant()).when(issueClock).now();
   }
 
   @AfterEach

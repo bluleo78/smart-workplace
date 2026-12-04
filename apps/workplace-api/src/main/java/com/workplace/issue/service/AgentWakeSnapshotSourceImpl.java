@@ -12,7 +12,9 @@ import com.workplace.project.service.ProjectAccessGuard;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,9 +34,16 @@ public class AgentWakeSnapshotSourceImpl implements AgentWakeSnapshotSource {
   /** WORKING 행이 이만큼 갱신되지 않으면 다시 볼 때가 된 것으로 본다(dueAt). */
   static final Duration WORKING_STALE_AFTER = Duration.ofMinutes(30);
 
+  /**
+   * mention 줄이 보는 기간 — 지금부터 이만큼 전 이후에 쓴 글만 본다(WP-2328 리뷰 후속 — 프로젝트의 모든 글을 훑지 않게). work-loop 가 끝난
+   * 이슈의 멘션(반영 안내 보충)을 받는 기간(닫힌 지 30일)과 맞췄다.
+   */
+  static final Duration MENTION_WINDOW = Duration.ofDays(30);
+
   private final AgentWakeSnapshotRepository repository;
   private final WorkflowRunQueryService workflowRunQueryService;
   private final ProjectAccessGuard accessGuard;
+  private final IssueClock clock;
 
   /**
    * 프로젝트가 없거나 삭제됐거나 AI 가 읽을 수 없으면 빈 값. 줄 형식은 계획의 「줄 형식」을 정확히 따른다(칸 구분 {@code |}, 시각은 UTC ISO-8601,
@@ -74,34 +83,47 @@ public class AgentWakeSnapshotSourceImpl implements AgentWakeSnapshotSource {
       dueAt = earlier(dueAt, dueOf(t));
     }
 
-    // 2. 대상 이슈마다 남의 마지막 글 — 내가 쓴 글은 지문을 바꾸지 않게 뺀다.
-    Map<Long, OffsetDateTime> posts =
-        repository.lastOtherPostAt(targets.stream().map(TargetIssue::issueId).toList(), agentId);
-    for (TargetIssue t : targets) {
-      OffsetDateTime at = posts.get(t.issueId());
-      if (at != null) {
-        items.add("post|" + key(project, t.number()) + "|" + time(at));
-      }
-    }
-
-    // 3. 프로젝트 전체(닫힌 이슈 포함)에서 나를 멘션한 마지막 남의 글 — 없어도 줄은 하나 둔다.
-    items.add("mention|" + time(repository.lastMentionAt(project.id(), agentId)));
-
-    // 4. 내 차례 — AI 노드와 사람 노드 둘 다(AI 가 사람 노드 담당일 수도 있어 넣는 쪽이 보수적이다).
+    // 2. 내 차례 — AI 노드와 사람 노드 둘 다(AI 가 사람 노드 담당일 수도 있어 넣는 쪽이 보수적이다).
+    List<MyWorkflowTurn> turns = new ArrayList<>();
     for (String type : List.of(NodeTypes.AGENT_TASK, NodeTypes.HUMAN_TASK)) {
-      for (MyWorkflowTurn turn : workflowRunQueryService.myTurns(agentId, type, project.key())) {
-        items.add(
-            String.join(
-                "|",
-                "turn",
-                String.valueOf(turn.runId()),
-                turn.nodeKey(),
-                turn.enteredAt() == null ? "" : turn.enteredAt().toString(),
-                String.valueOf(turn.asking())));
-      }
+      turns.addAll(workflowRunQueryService.myTurns(agentId, type, project.key()));
     }
 
-    // 5. 대기열 — 라벨이 주어졌을 때만.
+    // 3. 남의 마지막 글 — 대상 이슈와 내 차례 이슈(노드 담당만 넘겨받아 이슈 담당·진행 행이 없는 이슈 포함, WP-2328 리뷰 후속). 내가 쓴 글은
+    // 지문을 바꾸지 않게 뺀다. 이슈 id → 번호를 한 맵으로 모아 같은 이슈가 두 곳에 있어도 줄은 하나다.
+    Map<Long, Integer> postIssues = new LinkedHashMap<>();
+    for (TargetIssue t : targets) {
+      postIssues.put(t.issueId(), t.number());
+    }
+    for (MyWorkflowTurn turn : turns) {
+      postIssues.putIfAbsent(turn.issueId(), turn.issueNumber());
+    }
+    Map<Long, OffsetDateTime> posts = repository.lastOtherPostAt(postIssues.keySet(), agentId);
+    postIssues.forEach(
+        (issueId, number) -> {
+          OffsetDateTime at = posts.get(issueId);
+          if (at != null) {
+            items.add("post|" + key(project, number) + "|" + time(at));
+          }
+        });
+
+    // 4. 프로젝트 전체(닫힌 이슈 포함)에서 최근 MENTION_WINDOW 안에 남이 나를 멘션한 마지막 글 — 없어도 줄은 하나 둔다.
+    OffsetDateTime mentionSince = clock.now().minus(MENTION_WINDOW).atOffset(ZoneOffset.UTC);
+    items.add("mention|" + time(repository.lastMentionAt(project.id(), agentId, mentionSince)));
+
+    // 5. 내 차례 줄.
+    for (MyWorkflowTurn turn : turns) {
+      items.add(
+          String.join(
+              "|",
+              "turn",
+              String.valueOf(turn.runId()),
+              turn.nodeKey(),
+              turn.enteredAt() == null ? "" : turn.enteredAt().toString(),
+              String.valueOf(turn.asking())));
+    }
+
+    // 6. 대기열 — 라벨이 주어졌을 때만.
     if (queueLabel != null && !queueLabel.isBlank()) {
       for (int number : repository.queueIssueNumbers(project.id(), queueLabel)) {
         items.add("queue|" + key(project, number));
