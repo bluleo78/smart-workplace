@@ -1,7 +1,7 @@
 // mod 순수 함수 테스트 — $ 없이 node --test 로 돈다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, sameServer, isHeadless, isHeaderScriptCall, isAiKeyRegistration, mentionsHost, KEY_PATH_DENY, containsSecretKey, isRealAsk, isUnattendedLaunch, unattendedAskDeny, isShellSafetyAsk, isAiLaunch, UNATTENDED_SHELL_DENY, UNATTENDED_PERSON_DENY, promptKind } from '../hooks/lib.js';
+import { parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, sameServer, isHeadless, isHeaderScriptCall, isAiKeyRegistration, mentionsHost, KEY_PATH_DENY, containsSecretKey, isRealAsk, isUnattendedLaunch, unattendedAskDeny, isShellSafetyAsk, isAiLaunch, UNATTENDED_SHELL_DENY, UNATTENDED_PERSON_DENY, promptKind, shouldHeartbeat } from '../hooks/lib.js';
 
 test('parseKeyList: 탭 구분 줄을 이름·등록일로', () => {
   assert.deepEqual(parseKeyList('ai-dev\t10-14\nai-review\t10-12\n'), [
@@ -341,4 +341,22 @@ test('promptKind: work-loop 반복은 loop, 백그라운드 완료 알림은 not
   assert.equal(promptKind('[genia-works 알림] WP-1 ISSUE_CHAT_MENTION — 하던 일 사이에 확인해 주세요'), 'notice');
   assert.equal(promptKind('/loop 5m 다른 일'), 'human');
   assert.equal(promptKind('이거 먼저 해 줘'), 'human');
+});
+
+
+test('shouldHeartbeat: 10분이 지났거나 아직 안 보냈으면 보내고, 10분 안·파일 없음·형식 오류면 보내지 않는다 (WP-2353)', () => {
+  const now = 10000;
+  assert.deepEqual(shouldHeartbeat({ stateFileContent: 'WP-1\n0\n', nowSec: now }), { send: true, key: 'WP-1' });
+  assert.deepEqual(shouldHeartbeat({ stateFileContent: 'WP-1\n' + (now - 600) + '\n', nowSec: now }), { send: true, key: 'WP-1' });
+  assert.deepEqual(shouldHeartbeat({ stateFileContent: 'WP-1\n' + (now - 599) + '\n', nowSec: now }), { send: false, key: 'WP-1' });
+  // 마지막 시각이 미래(시계 어긋남)면 0 으로 보고 보낸다
+  assert.equal(shouldHeartbeat({ stateFileContent: 'WP-1\n' + (now + 5000) + '\n', nowSec: now }).send, true);
+  // 2줄이 없거나 숫자가 아니면 아직 안 보낸 것으로 본다
+  assert.equal(shouldHeartbeat({ stateFileContent: 'WP-1', nowSec: now }).send, true);
+  assert.equal(shouldHeartbeat({ stateFileContent: 'WP-1\nabc\n', nowSec: now }).send, true);
+  // 파일 없음(IDLE 뒤)·이슈 키 형식 오류는 보내지 않는다
+  assert.deepEqual(shouldHeartbeat({ stateFileContent: undefined, nowSec: now }), { send: false, key: '' });
+  assert.deepEqual(shouldHeartbeat({ stateFileContent: '', nowSec: now }), { send: false, key: '' });
+  assert.deepEqual(shouldHeartbeat({ stateFileContent: 'not a key\n0\n', nowSec: now }), { send: false, key: '' });
+  assert.equal(shouldHeartbeat({ stateFileContent: 'WP-1\n0\n', nowSec: now, intervalSec: 20000 }).send, false);
 });

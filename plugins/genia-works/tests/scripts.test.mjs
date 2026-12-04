@@ -4058,3 +4058,110 @@ test('gw-wake-check: 사용법 문구가 실제 인자 순서(명령 → 키 →
   assert.equal(r.status, 2);
   assert.match(r.stderr, /record <프로젝트 키> \[--pending\] \[--queue <라벨>\] \| check <프로젝트 키> \[--queue <라벨>\] \| clear <프로젝트 키>/);
 });
+
+// ---------------------------------------------------------------- 세션 하트비트 상태 파일·gw-heartbeat (WP-2353)
+
+/** 세션 하트비트 상태 파일 경로 — 세션 키(gw-session-key)와 같은 이름이다. 훅도 같은 규칙으로 경로를 만든다. */
+const hbFile = () => join(home, '.genia-works', 'heartbeat', '400-Thu_Oct_15_06_00_00_2026');
+
+test('gw-status: WORKING + 이슈 키면 세션 상태 파일에 키와 시각 0 을 적고, IDLE 이면 지운다 — Works 가 띄운 AI 가 아니어도 적는다 (WP-2353)', () => {
+  const r = run('gw-status', ['WORKING', 'WP-2353']);
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, 'RUN\n');
+  assert.equal(readFileSync(hbFile(), 'utf8'), 'WP-2353\n0\n');
+  assert.equal(statSync(hbFile()).mode & 0o777, 0o600);
+
+  // 다른 이슈를 집으면 덮어쓰고 시각은 다시 0 이다.
+  run('gw-status', ['WORKING', 'WP-9']);
+  assert.equal(readFileSync(hbFile(), 'utf8'), 'WP-9\n0\n');
+
+  // 이슈 키 없는 WORKING·형식이 아닌 키는 바꾸지 않는다.
+  run('gw-status', ['WORKING', '']);
+  run('gw-status', ['WORKING', 'wp-1']);
+  assert.equal(readFileSync(hbFile(), 'utf8'), 'WP-9\n0\n');
+
+  const idle = run('gw-status', ['IDLE']);
+  assert.equal(idle.stdout, 'RUN\n');
+  assert.equal(existsSync(hbFile()), false);
+});
+
+test('gw-heartbeat-stamp: 상태 파일의 시각 줄만 고치고, 잘못된 키·시각은 건드리지 않고 조용히 종료 0 (WP-2353)', () => {
+  run('gw-status', ['WORKING', 'WP-2353']);
+  const ok = run('gw-heartbeat-stamp', ['WP-2353', '1700000000']);
+  assert.equal(ok.status, 0);
+  assert.equal(readFileSync(hbFile(), 'utf8'), 'WP-2353\n1700000000\n');
+
+  // 형식이 아닌 이슈 키·시각은 파일을 바꾸지 않는다.
+  const badKey = run('gw-heartbeat-stamp', ['wp-1"x', '1']);
+  const badTime = run('gw-heartbeat-stamp', ['WP-2353', '12ab']);
+  assert.deepEqual([badKey.status, badTime.status], [0, 0]);
+  assert.equal(readFileSync(hbFile(), 'utf8'), 'WP-2353\n1700000000\n');
+});
+
+test('gw-heartbeat-stamp: 파일이 지워졌거나 다른 이슈 키로 바뀌었으면 되살리거나 덮어쓰지 않는다 (WP-2353 최종 리뷰)', () => {
+  // IDLE 로 지워진 뒤 늦게 온 stamp — 파일을 되살리지 않는다.
+  run('gw-status', ['WORKING', 'WP-1']);
+  run('gw-status', ['IDLE']);
+  run('gw-heartbeat-stamp', ['WP-1', '1700000000']);
+  assert.equal(existsSync(hbFile()), false);
+
+  // 다른 이슈를 집은 뒤 늦게 온 옛 이슈 stamp — 새 이슈 줄을 덮어쓰지 않는다.
+  run('gw-status', ['WORKING', 'WP-2']);
+  run('gw-heartbeat-stamp', ['WP-1', '1700000000']);
+  assert.equal(readFileSync(hbFile(), 'utf8'), 'WP-2\n0\n');
+});
+
+test('gw-status: 같은 이슈 키로 다시 WORKING 이면 마지막 하트비트 시각을 0 으로 덮지 않는다 (WP-2353 리뷰 후속)', () => {
+  run('gw-status', ['WORKING', 'WP-2353']);
+  run('gw-heartbeat-stamp', ['WP-2353', '1700000000']);
+  run('gw-status', ['WORKING', 'WP-2353']);
+  assert.equal(readFileSync(hbFile(), 'utf8'), 'WP-2353\n1700000000\n');
+  // 다른 이슈면 0 부터 다시.
+  run('gw-status', ['WORKING', 'WP-9']);
+  assert.equal(readFileSync(hbFile(), 'utf8'), 'WP-9\n0\n');
+});
+
+test('gw-status: 세션을 못 찾으면(실행기 조상 없음) 상태 파일 없이 그대로 RUN 종료 0 (WP-2353)', () => {
+  setTable([['500', '1', 'Thu Oct 15 06:40:01 2026', 'sh gw-status']]);
+  const r = run('gw-status', ['WORKING', 'WP-1']);
+  assert.deepEqual([r.status, r.stdout], [0, 'RUN\n']);
+  assert.equal(existsSync(join(home, '.genia-works', 'heartbeat')), false);
+});
+
+test('gw-heartbeat: AI 키·워크스페이스 헤더로 PUT /agent-runtime/me/heartbeat 를 보내고 본문은 {"issueKey"} — 키는 내지 않는다 (WP-2353)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ status: 204, body: '' });
+  try {
+    const r = await runAsync('gw-heartbeat', ['WP-2353'], { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_WORKS_TENANT: '3' });
+    assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+    const [q] = srv.reqs;
+    assert.equal(q.method, 'PUT');
+    assert.equal(q.url, '/api/v1/agent-runtime/me/heartbeat');
+    assert.equal(q.headers.authorization, 'Bearer ak_FAKE_DEV');
+    assert.equal(q.headers['x-on-behalf-of-tenant'], '3');
+    assert.deepEqual(JSON.parse(q.body), { issueKey: 'WP-2353' });
+  } finally {
+    srv.close();
+  }
+});
+
+test('gw-heartbeat: 실패(옛 서버 404·닿지 못함)는 한 줄만 알리고, 키 없음·잘못된 이슈 키는 보내지 않고 조용히 — 모두 종료 0 (WP-2353)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ status: 404, body: '' });
+  try {
+    const old = await runAsync('gw-heartbeat', ['WP-1'], { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url });
+    assert.equal(old.status, 0);
+    assert.match(old.stderr, /^gw-heartbeat: .*404/);
+    assert.doesNotMatch(old.stdout + old.stderr, /ak_FAKE_DEV/);
+
+    const bad = await runAsync('gw-heartbeat', ['wp-1"x'], { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url });
+    const noKey = await runAsync('gw-heartbeat', ['WP-1'], { GENIA_WORKS_API_URL: srv.url });
+    assert.deepEqual([bad.status, bad.stderr, noKey.status, noKey.stderr], [0, '', 0, '']);
+    assert.equal(srv.reqs.length, 1);
+  } finally {
+    srv.close();
+  }
+  const down = await runAsync('gw-heartbeat', ['WP-1'], { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: 'http://127.0.0.1:9/api/v1' });
+  assert.equal(down.status, 0);
+  assert.match(down.stderr, /^gw-heartbeat: /);
+});

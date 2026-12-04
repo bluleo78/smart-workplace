@@ -5,6 +5,7 @@
 # - 보고가 실패해도 일을 막지 않는다: RUN 을 내고 표준 오류에 한 줄 알린 뒤 늘 종료 0.
 # - 이슈 키가 빈 값("")이면 보내지 않는다(쉬는 중). 다음 확인 시각은 ISO-8601(예: 2026-11-01T12:00:00+09:00).
 # - 칸 키는 GENIA_WORKS_PROJECT(agent-project 가 칸마다 넣는다)에서 읽어 slot 으로 보낸다 — 없거나 형식이 아니면 보내지 않는다(서버는 한 칸으로 본다, WP-1409).
+# WORKING + 이슈 키는 세션 하트비트 상태 파일(gw_heartbeat_write)에도 적고, IDLE 은 지운다 — 서버 보고 여부와 무관하다.
 # 키·서버 주소·워크스페이스는 gw-events 와 같은 방식(gw_identity_key·gw_api_url·GENIA_WORKS_TENANT)으로 읽는다.
 # 키는 명령줄 인자로 넘기지 않고(ps 에 보인다) 표준 입력으로 curl 설정에 넣으며, 어디에도 출력하지 않는다.
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,6 +17,26 @@ fallback() {
   echo RUN
   exit 0
 }
+
+# 세션 하트비트 상태 파일(WP-2353) — 서버 보고와 별개로 먼저 적고 지운다(Works 가 띄운 AI 가 아니어서 서버에 묻지 않는 경로도 같다).
+# WORKING + 이슈 키면 「키 + 마지막 하트비트 시각 0」 을 적어 mod 의 tool.call 훅이 곧 하트비트를 보내게 하고, IDLE 이면 지운다. 실패해도 일은 계속한다.
+case "${1:-}" in
+  WORKING)
+    if gw_valid_issue_key "${2:-}"; then
+      # 같은 이슈 키로 다시 WORKING 이면 마지막 하트비트 시각을 그대로 둔다 — 시각을 0 으로 덮으면 이슈를 보고할 때마다 하트비트가 곧바로 또 나간다.
+      hb_last=0
+      hb_file=$(gw_heartbeat_file) || hb_file=""
+      if [ -n "$hb_file" ] && [ -f "$hb_file" ] && [ "$(sed -n 1p "$hb_file" 2>/dev/null)" = "$2" ]; then
+        hb_last=$(sed -n 2p "$hb_file" 2>/dev/null)
+        case "$hb_last" in '' | *[!0-9]*) hb_last=0 ;; esac
+      fi
+      gw_heartbeat_write "$2" "$hb_last" || true
+    fi
+    ;;
+  IDLE)
+    gw_heartbeat_clear
+    ;;
+esac
 
 gen="${GENIA_AGENT_GENERATION:-}"
 if [ -z "$gen" ]; then
