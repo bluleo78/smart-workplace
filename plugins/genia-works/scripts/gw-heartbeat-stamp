@@ -1,0 +1,22 @@
+#!/bin/sh
+# gw-heartbeat-stamp <이슈 키> <에포크 초> — 이 세션의 하트비트 상태 파일에 「마지막 하트비트 시각」을 적는다(WP-2353).
+# mod 의 tool.call 훅이 gw-heartbeat 를 띄우기 직전에 부른다 — 시각을 먼저 갱신해야 동시에 온 도구 호출이 같은 하트비트를 또 보내지 않는다.
+# mod 샌드박스에는 파일 쓰기가 없어 상태 파일 쓰기를 스크립트가 맡는다(gw-status 와 같은 gw_heartbeat_write). 실패해도 종료 0.
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/gw-lib.sh"
+
+issue=${1:-}
+gw_valid_issue_key "$issue" || exit 0
+case "${2:-}" in
+  '' | *[!0-9]*) exit 0 ;;
+esac
+
+# 상태 파일이 아직 있고 첫 줄 이슈 키가 같을 때만 시각을 고친다 — 훅이 파일을 읽은 뒤 병렬 호출의 gw-status IDLE(지움)·WORKING <다른 키>(덮어씀)가
+# 끼어들면 지워진 파일을 되살리거나 엉뚱한 이슈 키를 적게 되므로(WP-2353 최종 리뷰).
+hf=$(gw_heartbeat_file) || exit 0
+[ -f "$hf" ] || exit 0
+first=$(sed -n 1p "$hf" 2>/dev/null)
+[ "$first" = "$issue" ] || exit 0
+
+gw_heartbeat_write "$issue" "$2" || true
+exit 0

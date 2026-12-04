@@ -88,6 +88,18 @@ export function isUnattendedLaunch({ as, unattended }) {
   return unattended === '1' && isAiLaunch(as)
 }
 
+// 세션 하트비트(WP-2353) — 상태 파일(1줄 이슈 키, 2줄 마지막 하트비트 에포크 초)을 보고 지금 하트비트를 보낼 때인지 판정한다.
+// 서버 권장 간격은 10분. 파일이 없거나(IDLE 뒤) 형식이 틀리면 보내지 않는다. 마지막 시각이 미래(시계 어긋남)면 0 으로 보고 보낸다 — 영영 멈추지 않게.
+export const HEARTBEAT_INTERVAL_SEC = 600
+export function shouldHeartbeat({ stateFileContent, nowSec, intervalSec = HEARTBEAT_INTERVAL_SEC }) {
+  if (typeof stateFileContent !== 'string') return { send: false, key: '' }
+  const [rawKey = '', rawLast = ''] = stateFileContent.split('\n').map((s) => s.trim())
+  if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(rawKey)) return { send: false, key: '' }
+  const parsed = /^\d+$/.test(rawLast) ? Number(rawLast) : 0
+  const last = parsed > nowSec ? 0 : parsed
+  return { send: nowSec - last >= intervalSec, key: rawKey }
+}
+
 // ask 가 Claude Code Bash 도구 자신의 셸 안전 확인인지 — 판정의 출처 필드로 가른다(문구는 버전마다 바뀔 수 있어 보지 않는다).
 // 실측(2.1.318): 셸 안전 확인 ask 는 reason 만 있고 rule·hook·plugin·setting 이 모두 없다. 사용자 ask 규칙은 rule,
 // 다른 플러그인의 ask 는 plugin(엔진이 채움), classic 훅은 hook, 작업 폴더 밖 읽기 같은 설정 검사는 setting 이 붙는다.

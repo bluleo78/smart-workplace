@@ -3,6 +3,8 @@
 GW_HOME="${HOME}/.genia-works"
 GW_KEYS="$GW_HOME/keys"
 GW_SESSIONS="$GW_HOME/sessions"
+# 세션별 하트비트 상태 파일 폴더(WP-2353) — 파일 이름은 세션 선택 파일과 같은 세션 키(gw-session-key: "<pid>-<시작 시각>").
+GW_HEARTBEATS="$GW_HOME/heartbeat"
 
 # 이 파일(gw-lib.sh)이 있는 폴더(WP-1707) — 플러그인 자기 파일(../.claude-plugin/plugin.json)을 찾는 기준.
 # POSIX sh 는 source 된 파일의 경로를 알려 주지 않으므로 차례로 본다: bash 면 BASH_SOURCE, 부른 스크립트($0) 폴더에
@@ -123,8 +125,8 @@ gw_pid_alive() {
 # 프로세스가 끝났거나(pid 없음) 재사용됐을 때(시작 시각을 읽었고 다름)만 지운다.
 # 시작 시각을 읽지 못하면(ps 일시 실패) pid 가 살아 있는 한 둔다 — 살아 있는 세션의 선택을 지우면 신원이 조용히 내 토큰으로 뒤집힌다.
 gw_prune_sessions() {
-  [ -d "$GW_SESSIONS" ] || return 0
-  for f in "$GW_SESSIONS"/*; do
+  # 세션 선택 파일과 하트비트 상태 파일(WP-2353)은 같은 세션 키 이름이라 같은 기준으로 치운다.
+  for f in "$GW_SESSIONS"/* "$GW_HEARTBEATS"/*; do
     [ -f "$f" ] || continue
     k=${f##*/}
     pid=${k%%-*}
@@ -133,6 +135,31 @@ gw_prune_sessions() {
     cur=$(gw_proc_key "$pid" 2>/dev/null) || cur=""
     [ -z "$cur" ] || [ "$cur" = "$k" ] || rm -f "$f"
   done
+}
+
+# 이 세션의 하트비트 상태 파일 경로(WP-2353) — "$GW_HEARTBEATS/<세션 키>". 세션 키는 부르는 스크립트와 같은 폴더의 gw-session-key 가 낸다
+# (세션 선택 파일과 같은 키 — 실행기 조상 프로세스 pid-시작 시각). 세션을 못 찾으면 아무것도 내지 않고 1.
+# 파일 형식(두 줄): 1줄 = 지금 집은 이슈 키, 2줄 = 마지막 하트비트 에포크 초(아직 안 보냈으면 0).
+# 쓰는 쪽은 gw-status(WORKING 이면 적고 IDLE 이면 지움), 읽는 쪽은 mod 의 tool.call 훅이다 — 훅도 gw-session-key 로 같은 키를 얻어 같은 경로를 만든다.
+gw_heartbeat_file() {
+  _gw_hk=$("$(dirname "$0")/gw-session-key" 2>/dev/null) || return 1
+  [ -n "$_gw_hk" ] || return 1
+  printf '%s/%s\n' "$GW_HEARTBEATS" "$_gw_hk"
+}
+
+# 하트비트 상태 파일을 적는다 — 사용: gw_heartbeat_write <이슈 키> <마지막 하트비트 에포크 초>. 세션을 못 찾거나 쓰지 못하면 1(부르는 쪽은 무시한다).
+gw_heartbeat_write() {
+  _gw_hf=$(gw_heartbeat_file) || return 1
+  mkdir -p "$GW_HEARTBEATS" || return 1
+  chmod 700 "$GW_HOME" "$GW_HEARTBEATS" || return 1
+  gw_write_atomic "$_gw_hf" "$1
+$2"
+}
+
+# 하트비트 상태 파일을 지운다 — 쉬는 중이면 하트비트를 보내지 않게. 세션을 못 찾거나 파일이 없으면 아무 일 없이 0.
+gw_heartbeat_clear() {
+  _gw_hf=$(gw_heartbeat_file) || return 0
+  rm -f "$_gw_hf"
 }
 
 # 파일 원자적 교체 — 같은 폴더의 임시 파일에 쓰고 mv 한다(읽는 쪽이 반쯤 쓴 파일을 보지 않게).

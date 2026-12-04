@@ -1,12 +1,13 @@
 // genia-works mod — 세션별 접속 신원 선택(로그인 패널·전환·로그아웃), 신원 상태 줄, 키 파일 읽기 차단,
 // 기존 수동 등록 정리. 토큰 주입은 하지 않는다(헤더 스크립트 담당 — 플러그인 MCP 가 mod 보다 먼저 연결된다).
 // 규칙: $ 를 쓰는 코드는 모두 이 파일 안에 둔다(다른 파일 함수에 $ 를 넘기면 검증이 실패). lib.js 는 순수 함수만.
-import { COMMANDS, parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, isAiKeyRegistration, isHeaderScriptCall, HEADER_SCRIPT_DENY, KEY_PATH_DENY, mentionsHost, sameServer, isHeadless, HEADLESS_SWITCH, HEADLESS_LOGIN, containsSecretKey, validClaudeToken, splitAgentArgs, agentRunArgs, isRealAsk, isUnattendedLaunch, unattendedAskDeny, promptKind } from './lib.js'
+import { COMMANDS, parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, isAiKeyRegistration, isHeaderScriptCall, HEADER_SCRIPT_DENY, KEY_PATH_DENY, mentionsHost, sameServer, isHeadless, HEADLESS_SWITCH, HEADLESS_LOGIN, containsSecretKey, validClaudeToken, splitAgentArgs, agentRunArgs, isRealAsk, isUnattendedLaunch, unattendedAskDeny, promptKind, shouldHeartbeat, HEARTBEAT_INTERVAL_SEC } from './lib.js'
 
 const SERVER = 'plugin:genia-works:genia-works'
 let opts = {}
 // 대화형 여부 — session.start 가 알려 준다(모르면 undefined → 대화형으로 본다). 명령의 origin 과 함께 isHeadless 로 판정.
 let interactive
+// 이 세션의 키(gw-session-key 출력) — 세션 동안 안 바뀌므로 한 번만 읽어 둔다(하트비트 훅).
 
 // 플러그인 scripts/ 의 sh 스크립트 실행 — 키 저장소·세션 선택 파일은 스크립트만 다룬다(원자적 교체·권한 규칙을 한곳에).
 async function script($, name, args, stdin) {
@@ -694,8 +695,49 @@ function renderAgentPane($, e) {
   return h(Box, { flexDirection: 'column' }, ...body.filter(Boolean))
 }
 
+// 세션 하트비트(WP-2353) — 일하는 동안(상태 파일 있음) 도구를 부를 때마다 가볍게 판정해 10분이 지났으면 gw-heartbeat 를 띄운다.
+// 호출하는 쪽(tool.call)은 이 함수를 기다리지 않는다 — 하트비트가 도구 호출을 막거나 늦추지 않는다. 모든 오류는 삼킨다. 신원(AI 키) 확인은 gw-heartbeat 가 한다(아니면 조용히 끝남).
+// 판정 사이의 상태는 모듈 메모리에 둔다: 마지막으로 하트비트를 띄운 시각(lastBeatSec)과 판정 중 표시(beating)는 첫 await 전에 동기로 잡아
+// 병렬로 온 도구 호출이 같은 하트비트를 여러 번 보내지 않게 하고, 10분 안에는 파일·프로세스를 건드리지 않는다.
+// 세션 키를 못 찾은 세션(SDK·IDE 등 실행기 조상 없음)은 빈 값을 기억해 같은 간격 안에서는 다시 찾지 않는다(매 도구 호출마다 ps 를 훑지 않게).
+// 상태는 register() 가 만든 hb 객체에 둔다(세션 하나당 하나 — 모듈 전역이 아니라 테스트마다 새로 시작한다).
+function newHeartbeatState() {
+  return { lastBeatSec: -Infinity, beating: false, keyTriedSec: -Infinity, sessionKey: '' }
+}
+// 지금 하트비트를 판정해 볼 때인지 — 동기로, I/O 없이 가른다(tool.call 마다 불리므로). 맞으면 판정 중 표시를 바로 잡아 병렬로 온 호출이 중복으로 판정하지 않게 한다.
+function claimHeartbeatCheck(hb) {
+  const nowSec = Math.floor(Date.now() / 1000)
+  if (hb.beating || nowSec - hb.lastBeatSec < HEARTBEAT_INTERVAL_SEC) return false
+  if (!hb.sessionKey && nowSec - hb.keyTriedSec < HEARTBEAT_INTERVAL_SEC) return false
+  hb.beating = true
+  return true
+}
+async function maybeHeartbeat($, hb) {
+  const nowSec = Math.floor(Date.now() / 1000)
+  try {
+    if (!hb.sessionKey) {
+      hb.keyTriedSec = nowSec
+      hb.sessionKey = (await script($, 'gw-session-key', [])).stdout.trim()
+    }
+    const home = await $.env.get('HOME')
+    if (!hb.sessionKey || !home) return
+    const stateFileContent = await $.fs.read(home + '/.genia-works/heartbeat/' + hb.sessionKey).catch(() => undefined)
+    const { send, key } = shouldHeartbeat({ stateFileContent, nowSec })
+    // 파일이 없으면(IDLE 뒤) 보내지 않는다 — 시각은 건드리지 않아 일을 다시 잡으면 다음 도구 호출에서 바로 판정한다.
+    if (!send) return
+    hb.lastBeatSec = nowSec
+    // 파일의 시각 줄도 갱신해 다른 판정(재시작 뒤 등)이 같은 시각을 보게 한다.
+    await script($, 'gw-heartbeat-stamp', [key, String(nowSec)])
+    script($, 'gw-heartbeat', [key]).catch(() => {})
+  } catch {
+  } finally {
+    hb.beating = false
+  }
+}
+
 export function register(on, options) {
   opts = options ?? {}
+  const hb = newHeartbeatState()
 
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
@@ -777,6 +819,8 @@ export function register(on, options) {
     }
     // 헤더 스크립트는 활성 키를 출력하므로 모델이 직접 돌리지 못하게 한다(gw-set-key 는 키를 출력하지 않아 허용).
     if (isHeaderScriptCall(e)) return { deny: HEADER_SCRIPT_DENY }
+    // 기다리지 않는다 — 도구 호출을 늦추지 않으려고 띄워만 두고 바로 next 한다(prompt.submit 의 gw-clear-mark 와 같은 방식). 판정 중 표시는 동기로 잡는다.
+    if (claimHeartbeatCheck(hb)) maybeHeartbeat($, hb).catch(() => {})
     return next(e)
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'genia-works 키 저장소 검사에 실패해 이 도구 호출을 막았습니다' }))
 

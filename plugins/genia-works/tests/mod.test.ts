@@ -1207,3 +1207,78 @@ test('start-agent: AI 를 고르고 실행기를 읽는 사이 패널을 닫으�
   expect(runs).toEqual([])
   await ui.unmount()
 })
+
+
+// 세션 하트비트(WP-2353) — 상태 파일(fs.read)과 스크립트(process.run)를 가로채 tool.call 훅의 동작만 본다.
+function heartbeatWorld(on: any, state: string | undefined, failHeartbeat = false) {
+  hbClock = mock.clock(on)
+  const calls = stubScripts(on, { 'gw-session-key': { exitCode: 0, stdout: '123-Mon Dec  4 00:00:00 2026\n' } })
+  on('process.run', { argv: /gw-heartbeat$/ } as any, () => {
+    if (failHeartbeat) throw new Error('heartbeat boom')
+    return { value: { exitCode: 0, stdout: '', stderr: '' } }
+  })
+  on('fs.read', (_$: any, e: any) => {
+    if (state === undefined || !String(e.path).includes('/.genia-works/heartbeat/123-')) throw new Error('ENOENT')
+    return { value: state }
+  })
+  mock.env(on, { HOME: '/home/fake' })
+  on('tool.call', () => ({ result: 'ran' }))
+  return calls
+}
+const nowSec = () => Math.floor(Date.now() / 1000)
+const names = (calls: string[][]) => calls.map((c) => c[0].split('/').pop())
+// 하트비트는 도구 호출을 기다리게 하지 않고 뒤에서 돈다 — 뒤에서 도는 작업이 끝나도록 잠깐 비켜 준다.
+let hbClock: any
+const settle = async () => { for (let i = 0; i < 5; i++) await hbClock.advance(10) }
+
+test('tool.call 하트비트: 마지막 하트비트 뒤 10분이 지났으면 시각을 갱신하고 gw-heartbeat 를 띄운다', async ($, on) => {
+  const calls = heartbeatWorld(on, 'WP-9\n' + (nowSec() - 700) + '\n')
+  const r: any = await $.tool.call({ tool: 'Bash', command: 'ls' } as any)
+  expect(r.result).toBe('ran')
+  await settle()
+  const stamp = calls.findIndex((c) => c[0].endsWith('/gw-heartbeat-stamp'))
+  const beat = calls.findIndex((c) => c[0].endsWith('/gw-heartbeat'))
+  expect(stamp).toBeGreaterThanOrEqual(0)
+  expect(calls[stamp][1]).toBe('WP-9')
+  expect(beat).toBeGreaterThan(stamp) // 시각 갱신이 먼저
+  expect(calls[beat][1]).toBe('WP-9')
+})
+
+test('tool.call 하트비트: 10분 안이면 부르지 않는다', async ($, on) => {
+  const calls = heartbeatWorld(on, 'WP-9\n' + (nowSec() - 60) + '\n')
+  const r: any = await $.tool.call({ tool: 'Bash', command: 'ls' } as any)
+  expect(r.result).toBe('ran')
+  await settle()
+  expect(names(calls)).not.toContain('gw-heartbeat')
+  expect(names(calls)).not.toContain('gw-heartbeat-stamp')
+})
+
+test('tool.call 하트비트: 상태 파일이 없으면(IDLE 뒤) 부르지 않는다', async ($, on) => {
+  const calls = heartbeatWorld(on, undefined)
+  const r: any = await $.tool.call({ tool: 'Bash', command: 'ls' } as any)
+  expect(r.result).toBe('ran')
+  await settle()
+  expect(names(calls)).not.toContain('gw-heartbeat')
+})
+
+test('tool.call 하트비트: 도구 호출은 하트비트를 기다리지 않고 병렬로 와도 한 번만 띄운다 (WP-2353 리뷰 후속)', async ($, on) => {
+  const calls = heartbeatWorld(on, 'WP-9\n' + (nowSec() - 700) + '\n')
+  const rs: any[] = await Promise.all([1, 2, 3].map(() => $.tool.call({ tool: 'Bash', command: 'ls' } as any)))
+  expect(rs.map((r) => r.result)).toEqual(['ran', 'ran', 'ran'])
+  await settle()
+  expect(names(calls).filter((n) => n === 'gw-heartbeat').length).toBeLessThanOrEqual(1)
+})
+
+test('tool.call 하트비트: 스크립트가 실패해도 도구 호출(next)은 그대로 진행한다', async ($, on) => {
+  heartbeatWorld(on, 'WP-9\n0\n', true)
+  const r: any = await $.tool.call({ tool: 'Bash', command: 'ls' } as any)
+  expect(r.result).toBe('ran')
+  await settle()
+})
+
+test('tool.call 하트비트: 키 저장소 읽기 거부는 그대로이고 하트비트를 띄우지 않는다', async ($, on) => {
+  const calls = heartbeatWorld(on, 'WP-9\n0\n')
+  const r: any = await $.tool.call({ tool: 'Bash', command: 'cat ~/.genia-works/keys/ai-dev' } as any)
+  expect(r.deny).toBeTruthy()
+  expect(names(calls)).not.toContain('gw-heartbeat')
+})
