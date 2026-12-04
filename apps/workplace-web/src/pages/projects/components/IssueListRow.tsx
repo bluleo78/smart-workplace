@@ -249,8 +249,8 @@ const IssueRowCells = memo(function IssueRowCells({
                 소속 {projectKey}-{shownParent.number} {shownParent.title}
               </span>
             )}
-            {/* 하위를 가진 이슈엔 진행률(└ done/total)을 표시한다. 목록에서 SUBTASK 를 숨긴 부모는
-                이 배지로 하위 존재를 알리고, 에픽은 자식이 행으로 노출되므로 롤업 진행률로 읽힌다.
+            {/* 하위를 가진 이슈엔 진행률(└ done/total)을 표시한다. 하위 태스크는 기본으로 행에 보이고(WP-2346),
+                「하위 태스크 표시」를 끈 목록에서는 이 배지가 하위 존재를 알린다. 에픽은 자식이 행으로 노출되므로 롤업 진행률로 읽힌다.
                 childCount 는 유형과 무관하게 활성 자식 전체를 세므로(보드 카드와 동일 기준) 둘 다 표시된다. */}
             <ChildProgress
               done={it.childDoneCount}
