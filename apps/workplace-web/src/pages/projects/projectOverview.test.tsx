@@ -163,7 +163,8 @@ describe('프로젝트 개요 — 위젯', () => {
     expect(href(screen.getByTestId('open-todo'))).toBe('/projects/WP/issues?status=TODO&subtasks=off')
     expect(href(screen.getByTestId('open-unassigned'))).toBe(`/projects/WP/issues?${OPEN}&assignee=null&subtasks=off`)
     expect(href(screen.getByTestId('workload-user-6'))).toBe(`/projects/WP/issues?${OPEN}&assignee=6&subtasks=off`)
-    expect(href(screen.getByTestId('activity-all'))).toBe('/projects/WP/issues?sort=updatedAt&direction=desc&subtasks=off')
+    // 최근 활동은 모든 유형을 세므로 하위 태스크를 숨기지 않는다(WP-2346 리뷰 후속) — subtasks=off 를 달지 않는다.
+    expect(href(screen.getByTestId('activity-all'))).toBe('/projects/WP/issues?sort=updatedAt&direction=desc')
   })
 
   test('빈 프로젝트 — 숫자 0, 위젯마다 빈 문구, 관리자에게만 「사이클 만들기」 안내', async () => {
