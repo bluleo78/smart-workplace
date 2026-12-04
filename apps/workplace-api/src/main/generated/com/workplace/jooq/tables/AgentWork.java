@@ -140,6 +140,11 @@ public class AgentWork extends TableImpl<AgentWorkRecord> {
      */
     public final TableField<AgentWorkRecord, OffsetDateTime> STATE_CHANGED_AT = createField(DSL.name("state_changed_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
 
+    /**
+     * The column <code>public.agent_work.heartbeat_at</code>.
+     */
+    public final TableField<AgentWorkRecord, OffsetDateTime> HEARTBEAT_AT = createField(DSL.name("heartbeat_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
+
     private AgentWork(Name alias, Table<AgentWorkRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

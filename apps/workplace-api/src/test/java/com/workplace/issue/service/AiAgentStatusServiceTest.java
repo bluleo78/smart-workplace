@@ -50,6 +50,7 @@ class AiAgentStatusServiceTest {
         note,
         NOW,
         NOW,
+        null,
         false,
         true,
         true);
@@ -90,6 +91,7 @@ class AiAgentStatusServiceTest {
             "선행 풀림 — 자리 대기(앞 WP-9)",
             NOW,
             NOW,
+            null,
             false,
             true,
             true);

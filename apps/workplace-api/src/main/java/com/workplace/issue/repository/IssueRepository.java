@@ -419,6 +419,26 @@ public class IssueRepository {
                             .and(parent.PROJECT_ID.ne(ISSUE.PROJECT_ID)))));
   }
 
+  /**
+   * 이슈의 모든 하위(자식·손자…) 이슈 키(예: WP-12) 집합 — 삭제된 이슈는 뺀다(WP-2352). 부모 사슬을 DB 재귀 한 번으로 따라가고, UNION 이라
+   * 순환이 있어도 끝난다. managed AI 가 하위 키를 들고 있는지(=이 이슈 일을 하는지) 판정하는 데 쓴다.
+   */
+  public Set<String> descendantKeys(long issueId) {
+    return new HashSet<>(
+        dsl.fetch(
+                """
+                WITH RECURSIVE d(id) AS (
+                  SELECT id FROM issue WHERE parent_issue_id = ? AND deleted_at IS NULL
+                  UNION
+                  SELECT i.id FROM issue i JOIN d ON i.parent_issue_id = d.id WHERE i.deleted_at IS NULL
+                )
+                SELECT p."key" || '-' || i.number AS k
+                FROM d JOIN issue i ON i.id = d.id JOIN project p ON p.id = i.project_id
+                """,
+                issueId)
+            .getValues("k", String.class));
+  }
+
   /** projectId + number 로 활성 이슈 조회. */
   public Optional<IssueRow> findByProjectAndNumber(Long projectId, int number) {
     return dsl.select(ROW_FIELDS)

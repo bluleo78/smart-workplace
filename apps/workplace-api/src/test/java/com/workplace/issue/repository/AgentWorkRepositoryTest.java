@@ -252,6 +252,29 @@ class AgentWorkRepositoryTest extends IntegrationTestBase {
     assertThat(eventStates(a.id())).containsExactly("WORKING", "REVIEW", "REVIEW");
   }
 
+  /** 무소식(stale) 판정(WP-2352) — updated_at 이 3시간 전이어도 하트비트가 최근이면 stale 이 아니고, 둘 다 오래되면 stale. */
+  @Test
+  void stale_countsHeartbeatAsNews() {
+    var a = insert(issueId, humanId, "claude-code", "WORKING").orElseThrow();
+    dsl.execute(
+        "update agent_work set updated_at = now() - interval '3 hours' where id = ?", a.id());
+    assertThat(isStale(a.id())).isTrue();
+    dsl.execute(
+        "update agent_work set heartbeat_at = now() - interval '10 minutes' where id = ?", a.id());
+    assertThat(isStale(a.id())).isFalse();
+    dsl.execute(
+        "update agent_work set heartbeat_at = now() - interval '3 hours' where id = ?", a.id());
+    assertThat(isStale(a.id())).isTrue();
+  }
+
+  private boolean isStale(long workId) {
+    return dsl.fetchExists(
+        dsl.selectOne()
+            .from(AGENT_WORK)
+            .where(AGENT_WORK.ID.eq(workId))
+            .and(AgentWorkRepository.stale()));
+  }
+
   /** 도구 값 갱신·터치만 하는 update 는 이력을 부풀리지 않는다. */
   @Test
   void update_recordsNoEvent_whenTouchOnly() {

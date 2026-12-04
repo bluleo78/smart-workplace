@@ -2,6 +2,7 @@ package com.workplace.issue.workflow;
 
 import static com.workplace.jooq.Tables.AGENT_RUNTIME_SETTING;
 import static com.workplace.jooq.Tables.AGENT_WORK;
+import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.NOTIFICATION;
 import static com.workplace.jooq.Tables.USER;
@@ -342,6 +343,86 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     assertThat(p.get("message").asString())
         .startsWith("담당 AI " + name(bot) + " 1시간 1분째 소식 없음 · 마지막 접속 ");
     assertThat(p.get("agents").get(0).get("lastSeenAt").isNull()).isFalse();
+  }
+
+  @Test
+  @DisplayName("managed AI 가 이 이슈의 하위 이슈 키만 들고 있으면 들고 있는 것으로 봐 SILENCE 로 멈추지 않는다 (WP-2352)")
+  void managedOnline_holdsSubtaskKey_notSilence() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    long child = createIssue();
+    long grandChild = createIssue();
+    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, issue).where(ISSUE.ID.eq(child)).execute();
+    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, child).where(ISSUE.ID.eq(grandChild)).execute();
+    agentConnectionRepository.touch(List.of(bot));
+    holdKeys(bot, issue, entered, issueKeyOf(grandChild));
+    assertThat(issueRepository.descendantKeys(issue))
+        .contains(issueKeyOf(child), issueKeyOf(grandChild));
+
+    runDue(entered.plus(Duration.ofMinutes(61)));
+
+    assertThat(events(issue)).isEmpty();
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+  }
+
+  @Test
+  @DisplayName("하위가 아닌 다른 이슈 키(같은 프로젝트라도)만 들고 있으면 여전히 SILENCE 로 멈춘다 (WP-2352)")
+  void managedOnline_holdsUnrelatedSameProjectKey_silence() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    long unrelated = createIssue();
+    agentConnectionRepository.touch(List.of(bot));
+    holdKeys(bot, issue, entered, issueKeyOf(unrelated));
+
+    runDue(entered.plus(Duration.ofMinutes(61)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("SILENCE");
+  }
+
+  @Test
+  @DisplayName("행의 heartbeat_at 이 최근이면 마지막 소식으로 세어 SILENCE 로 멈추지 않는다 (WP-2352)")
+  void heartbeat_countsAsNews() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    holdKeys(bot, issue, entered, "OTHER-1");
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.HEARTBEAT_AT, entered.plus(Duration.ofMinutes(50)).atOffset(ZoneOffset.UTC))
+        .where(AGENT_WORK.ISSUE_ID.eq(issue).and(AGENT_WORK.WORKER_ID.eq(bot)))
+        .and(AGENT_WORK.ENDED_AT.isNull())
+        .execute();
+
+    // 갱신 시각 기준이면 61분 무소식이지만 하트비트(50분) 기준으로는 11분이다.
+    runDue(entered.plus(Duration.ofMinutes(61)));
+
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+  }
+
+  /** bot 을 managed(실행 설정 행 + 들고 있는 키)·이 이슈 WORKING(갱신 시각 = entered)으로 만든다. */
+  private void holdKeys(long bot, long issue, Instant entered, String heldKey) {
+    dsl.insertInto(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.AGENT_USER_ID, bot)
+        .set(AGENT_RUNTIME_SETTING.TEMPLATE_NAME, "claude-code")
+        .set(AGENT_RUNTIME_SETTING.TEMPLATE_VERSION, "1")
+        // 단일 키 칸과 첫 키가 같아야 배열을 믿는다(visibleIssueKeys 규칙).
+        .set(AGENT_RUNTIME_SETTING.AGENT_ISSUE_KEY, heldKey)
+        .set(AGENT_RUNTIME_SETTING.AGENT_ISSUE_KEYS, new String[] {heldKey})
+        .execute();
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.STATE, "WORKING")
+        .set(AGENT_WORK.UPDATED_AT, entered.atOffset(ZoneOffset.UTC))
+        .where(AGENT_WORK.ISSUE_ID.eq(issue).and(AGENT_WORK.WORKER_ID.eq(bot)))
+        .and(AGENT_WORK.ENDED_AT.isNull())
+        .execute();
+  }
+
+  private String issueKeyOf(long issue) {
+    return key
+        + "-"
+        + dsl.select(ISSUE.NUMBER).from(ISSUE).where(ISSUE.ID.eq(issue)).fetchSingle().value1();
   }
 
   @Test
