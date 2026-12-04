@@ -290,6 +290,11 @@ export interface IssueToolClient
   getIssueWatchers(issueKey: string): Promise<{ username: string; name?: string; [key: string]: unknown }[]>;
   /** GET .../drive-links — 연결된 드라이브 파일(DriveLinkResponse raw). get_issue_detail 동봉용(WP-356). */
   getIssueDriveLinks(issueKey: string): Promise<Record<string, unknown>[]>;
+  /**
+   * GET .../development — GitLab MR·브랜치·커밋 연결 요약(WP-2340, IssueDevelopmentResponse raw). get_issue_detail 동봉용.
+   * 404·조회 실패는 null — 개발 정보는 부가 정보라 상세 조회를 막지 않는다.
+   */
+  getIssueDevelopment(issueKey: string): Promise<Record<string, unknown> | null>;
   /** PUT .../fields — 준 필드만 바꾼다(value null = 비우기). 응답은 갱신된 상세(WP-356). */
   updateIssueFields(issueKey: string, values: { defId: number; value: unknown }[]): Promise<unknown>;
   /** POST .../drive-links — 이미 연결돼 있으면 서버가 무시한다(멱등). 드라이브 스페이스 VIEWER 이상 필요(WP-356). */

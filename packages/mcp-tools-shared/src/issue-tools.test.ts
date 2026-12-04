@@ -72,6 +72,7 @@ function mockClient(): IssueToolClient {
     unwatchIssue: vi.fn().mockResolvedValue(undefined),
     getIssueWatchers: vi.fn().mockResolvedValue([]),
     getIssueDriveLinks: vi.fn().mockResolvedValue([]),
+    getIssueDevelopment: vi.fn().mockResolvedValue(null),
     getIssueChatThreadId: vi.fn().mockResolvedValue(55),
     getIssueChatThread: vi.fn().mockResolvedValue({ threadId: 55, members: [] }),
     addIssueChatMessage: vi.fn().mockResolvedValue(undefined),
@@ -424,6 +425,68 @@ describe('buildSharedIssueTools', () => {
     vi.mocked(c.getIssueDriveLinks).mockResolvedValue([]);
     const none = JSON.parse(resultText(await buildSharedIssueTools(c).find((t) => t.name === 'get_issue_detail')!.handler({ issueKey: 'WP-12' })));
     expect(none).not.toHaveProperty('driveLinks');
+  });
+
+  /** WP-2340: 개발 정보 응답(Task 5 모양) 생성 — 목록은 n 개씩. */
+  const devResponse = (n: number, over: Record<string, unknown> = {}) => ({
+    connected: true,
+    enabled: true,
+    lastSyncedAt: '2026-12-04T00:00:00Z',
+    lastError: null,
+    mergeRequests: Array.from({ length: n }, (_, i) => ({
+      iid: i + 1, title: 'MR ' + (i + 1), state: 'OPENED', sourceBranch: 'feat/' + (i + 1), targetBranch: 'main',
+      pipelineStatus: 'success', url: 'https://gl/mr/' + (i + 1), author: 'bob', updatedAt: '2026-12-04T00:00:00Z',
+    })),
+    branches: Array.from({ length: n }, (_, i) => ({ name: 'feat/' + (i + 1), url: 'https://gl/b/' + (i + 1), committedAt: '2026-12-04T00:00:00Z' })),
+    commits: Array.from({ length: n }, (_, i) => ({ sha: 'abc' + (i + 1), title: 'C ' + (i + 1), author: 'bob', url: 'https://gl/c', committedAt: '2026-12-04T00:00:00Z' })),
+    ...over,
+  });
+  const detailOut = async (c: ReturnType<typeof mockClient>) => {
+    vi.mocked(c.getIssueDetail).mockResolvedValue({ issueKey: 'WP-12', summary: { title: 'T' }, comments: [] });
+    return JSON.parse(resultText(await buildSharedIssueTools(c).find((t) => t.name === 'get_issue_detail')!.handler({ issueKey: 'WP-12' })));
+  };
+
+  it('WP-2340: get_issue_detail 은 GitLab 개발 정보를 최근 10개 + totals 로 줄여 싣는다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getIssueDevelopment).mockResolvedValue(devResponse(12));
+    const out = await detailOut(c);
+    expect(out.development.connected).toBe(true);
+    expect(out.development.mergeRequests).toHaveLength(10);
+    expect(out.development.mergeRequests[0]).toEqual({
+      iid: 1, title: 'MR 1', state: 'OPENED', source: 'feat/1', target: 'main', pipeline: 'success', url: 'https://gl/mr/1',
+    });
+    expect(out.development.branches).toHaveLength(10);
+    expect(out.development.branches[0]).toEqual({ name: 'feat/1', url: 'https://gl/b/1' });
+    expect(out.development.commits).toHaveLength(10);
+    expect(out.development.commits[0]).toEqual({ sha: 'abc1', title: 'C 1', author: 'bob' });
+    expect(out.development.totals).toEqual({ mergeRequests: 12, branches: 12, commits: 12 });
+    expect(out.development).not.toHaveProperty('lastError');
+  });
+
+  it('WP-2340: 동기화 오류가 있으면 lastError 를 싣는다(목록이 비어도)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getIssueDevelopment).mockResolvedValue(devResponse(0, { lastError: 'GitLab 401' }));
+    const out = await detailOut(c);
+    expect(out.development.lastError).toBe('GitLab 401');
+    expect(out.development.totals).toEqual({ mergeRequests: 0, branches: 0, commits: 0 });
+  });
+
+  it.each([
+    ['null', null],
+    ['connected:false', { connected: false, enabled: true, mergeRequests: [], branches: [], commits: [] }],
+    ['빈 목록·오류 없음', devResponse(0)],
+  ])('WP-2340: 개발 정보가 %s 이면 development 키를 싣지 않는다', async (_label, value) => {
+    const c = mockClient();
+    vi.mocked(c.getIssueDevelopment).mockResolvedValue(value as Record<string, unknown> | null);
+    expect(await detailOut(c)).not.toHaveProperty('development');
+  });
+
+  it('WP-2340: getIssueDevelopment 가 던져도 get_issue_detail 은 성공한다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getIssueDevelopment).mockRejectedValue(new Error('boom'));
+    const out = await detailOut(c);
+    expect(out.issueKey).toBe('WP-12');
+    expect(out).not.toHaveProperty('development');
   });
 
   it('WP-356: create_issue 는 labels·milestone·cycles 이름을 id 로 바꿔 생성 요청 한 번에 싣는다', async () => {

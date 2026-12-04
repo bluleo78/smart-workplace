@@ -3,7 +3,7 @@
 // WP-307: 예전엔 zod 파싱이 스키마 밖 필드를 조용히 지워 날짜·라벨·마일스톤 등이 빠졌다. 이제 필드를 명시적으로 골라 만들고,
 // AI 가 판단에 쓰는 정보(날짜·분류·계층·작성자·커스텀 필드·첨부·변경 이력)를 모두 싣는다.
 import { toAgentWorkView, type AgentWorkOut } from './agent-work-view.js';
-import { reactionSummary } from './compact.js';
+import { dropEmpty, reactionSummary } from './compact.js';
 import { formatIssueKey } from './parse.js';
 import {
   componentNames,
@@ -157,6 +157,10 @@ const JSON_PAYLOAD_EVENTS = new Set([
   'EXTERNAL_LINK_UPDATED',
   'EXTERNAL_LINK_REMOVED',
   'CUSTOM_FIELD_CHANGED',
+  // WP-2340: GitLab MR 이력 — 요약 JSON {iid,title,url,source,target}.
+  'MR_OPENED',
+  'MR_MERGED',
+  'MR_CLOSED',
 ]);
 
 function stripHistoryKeys(v: unknown): unknown {
@@ -345,5 +349,38 @@ export function normalizeIssueDetail(raw: unknown, options: NormalizeIssueDetail
     }),
     ...(withHistory && historyOmitted > 0 && { historyOmitted }),
     ...(!withHistory && { historyTotal: ((r.history ?? []) as Raw[]).length }),
+  };
+}
+
+/** 개발 정보 목록(MR·브랜치·커밋)마다 싣는 최대 개수(WP-2340) — 서버가 최신순으로 주므로 앞 10개가 최근 것이다. */
+export const ISSUE_DEVELOPMENT_LIST_LIMIT = 10;
+
+/**
+ * GET .../development 응답 → get_issue_detail 의 `development` 뷰(WP-2340).
+ * - 연결 안 됨(connected 아님)·응답 없음(null)·세 목록이 모두 비고 동기화 오류도 없으면 빈 객체 — 키를 싣지 않아 출력이 늘지 않는다.
+ * - 목록은 최근 10개로 자르고 전체 개수는 totals 로 알린다. 필요한 필드(MR iid·제목·상태·브랜치·파이프라인·url, 브랜치 이름·url,
+ *   커밋 sha·제목·작성자)만 고르고 시각 등은 뺀다 — 시각이 필요해지면 toSeoulIso 로 바꿔 싣는다.
+ * 스프레드로 쓰도록 `{ development }` 또는 `{}` 를 돌려준다.
+ */
+export function toDevelopmentView(dev: Raw | null | undefined): { development?: Raw } {
+  if (!dev || dev.connected !== true) return {};
+  const list = (v: unknown): Raw[] => (Array.isArray(v) ? (v as Raw[]) : []);
+  const mrs = list(dev.mergeRequests);
+  const branches = list(dev.branches);
+  const commits = list(dev.commits);
+  const lastError = typeof dev.lastError === 'string' && dev.lastError ? dev.lastError : undefined;
+  if (mrs.length === 0 && branches.length === 0 && commits.length === 0 && !lastError) return {};
+  const top = (rows: Raw[]) => rows.slice(0, ISSUE_DEVELOPMENT_LIST_LIMIT);
+  return {
+    development: {
+      connected: true,
+      mergeRequests: top(mrs).map((m) =>
+        dropEmpty({ iid: m.iid, title: m.title, state: m.state, source: m.sourceBranch, target: m.targetBranch, pipeline: m.pipelineStatus, url: m.url }),
+      ),
+      branches: top(branches).map((b) => dropEmpty({ name: b.name, url: b.url })),
+      commits: top(commits).map((c) => dropEmpty({ sha: c.sha, title: c.title, author: c.author })),
+      totals: { mergeRequests: mrs.length, branches: branches.length, commits: commits.length },
+      ...(lastError && { lastError }),
+    },
   };
 }

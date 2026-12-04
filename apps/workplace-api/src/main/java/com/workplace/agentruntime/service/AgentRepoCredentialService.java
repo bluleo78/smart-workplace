@@ -34,8 +34,11 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class AgentRepoCredentialService {
 
+  /** GitLab 토큰 종류 — devlink 의 저장소 조회도 이 값으로 토큰을 찾는다. */
+  public static final String KIND_GITLAB = "GITLAB";
+
   /** 허용하는 kind — DB CHECK 와 같다. */
-  private static final Set<String> KINDS = Set.of("GITHUB", "GITLAB");
+  private static final Set<String> KINDS = Set.of("GITHUB", KIND_GITLAB);
 
   private static final int TOKEN_MIN = 16;
   private static final int TOKEN_MAX = 2048;
@@ -123,6 +126,17 @@ public class AgentRepoCredentialService {
                     new RunnerReposSecretResponse.Token(
                         r.kind(), r.host(), encryptionService.decrypt(r.encryptedToken())))
             .toList());
+  }
+
+  /**
+   * 서버가 직접 쓸 토큰 원문 한 개(WP-2340 — GitLab 개발 연결 조회) — 활성 행이면 복호화해 돌려주고 last_used_at 을 지금으로 고친다(「최근
+   * 사용」에 서버 조회도 포함). 폐기됐거나 없으면 404 예외. 원문은 반환값으로만 나가고 로그·예외에 싣지 않는다.
+   */
+  public String tokenForSync(long credentialId) {
+    Row row =
+        repo.findActiveById(credentialId).orElseThrow(AgentRepoCredentialNotFoundException::new);
+    repo.touchLastUsed(List.of(row.id()));
+    return encryptionService.decrypt(row.encryptedToken());
   }
 
   /**

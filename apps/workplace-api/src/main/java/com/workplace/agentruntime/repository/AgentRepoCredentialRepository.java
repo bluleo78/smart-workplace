@@ -87,6 +87,27 @@ public class AgentRepoCredentialRepository {
         .fetch(r -> toRow(r));
   }
 
+  /**
+   * 테넌트 안에서 그 종류·호스트의 활성 행들 — id 오름차순(먼저 등록한 것 먼저). 이슈 개발 연결(WP-2340)이 프로젝트 멤버 AI 의 GitLab 토큰을 고를 때
+   * 쓴다.
+   */
+  public List<Row> findActiveByKindAndHost(String kind, String host) {
+    return dsl.selectFrom(AGENT_REPO_CREDENTIAL)
+        .where(AGENT_REPO_CREDENTIAL.KIND.eq(kind))
+        .and(AGENT_REPO_CREDENTIAL.HOST.eq(host))
+        .and(AGENT_REPO_CREDENTIAL.REVOKED_AT.isNull())
+        .orderBy(AGENT_REPO_CREDENTIAL.ID)
+        .fetch(r -> toRow(r));
+  }
+
+  /** id 로 활성 행 하나 — 폐기됐거나 없으면 empty(WP-2340). */
+  public Optional<Row> findActiveById(long id) {
+    return dsl.selectFrom(AGENT_REPO_CREDENTIAL)
+        .where(AGENT_REPO_CREDENTIAL.ID.eq(id))
+        .and(AGENT_REPO_CREDENTIAL.REVOKED_AT.isNull())
+        .fetchOptional(r -> toRow(r));
+  }
+
   /** runner 가 받아 간 때를 기록한다 — 「최근 사용」. */
   public void touchLastUsed(Collection<Long> ids) {
     if (ids.isEmpty()) return;

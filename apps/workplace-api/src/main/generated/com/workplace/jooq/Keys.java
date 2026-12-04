@@ -97,6 +97,7 @@ import com.workplace.jooq.tables.IssueCommentReaction;
 import com.workplace.jooq.tables.IssueComponent;
 import com.workplace.jooq.tables.IssueCycle;
 import com.workplace.jooq.tables.IssueDependency;
+import com.workplace.jooq.tables.IssueDevLink;
 import com.workplace.jooq.tables.IssueExternalLink;
 import com.workplace.jooq.tables.IssueFieldDef;
 import com.workplace.jooq.tables.IssueFieldValue;
@@ -148,6 +149,7 @@ import com.workplace.jooq.tables.PlatformRolePermission;
 import com.workplace.jooq.tables.PlatformUserRole;
 import com.workplace.jooq.tables.Project;
 import com.workplace.jooq.tables.ProjectComponent;
+import com.workplace.jooq.tables.ProjectDevSync;
 import com.workplace.jooq.tables.ProjectFavorite;
 import com.workplace.jooq.tables.ProjectIssueSequence;
 import com.workplace.jooq.tables.ProjectMember;
@@ -304,6 +306,7 @@ import com.workplace.jooq.tables.records.IssueCommentRecord;
 import com.workplace.jooq.tables.records.IssueComponentRecord;
 import com.workplace.jooq.tables.records.IssueCycleRecord;
 import com.workplace.jooq.tables.records.IssueDependencyRecord;
+import com.workplace.jooq.tables.records.IssueDevLinkRecord;
 import com.workplace.jooq.tables.records.IssueExternalLinkRecord;
 import com.workplace.jooq.tables.records.IssueFieldDefRecord;
 import com.workplace.jooq.tables.records.IssueFieldValueRecord;
@@ -355,6 +358,7 @@ import com.workplace.jooq.tables.records.PlatformRolePermissionRecord;
 import com.workplace.jooq.tables.records.PlatformRoleRecord;
 import com.workplace.jooq.tables.records.PlatformUserRoleRecord;
 import com.workplace.jooq.tables.records.ProjectComponentRecord;
+import com.workplace.jooq.tables.records.ProjectDevSyncRecord;
 import com.workplace.jooq.tables.records.ProjectFavoriteRecord;
 import com.workplace.jooq.tables.records.ProjectIssueSequenceRecord;
 import com.workplace.jooq.tables.records.ProjectMemberGroupRecord;
@@ -554,6 +558,8 @@ public class Keys {
     public static final UniqueKey<IssueComponentRecord> ISSUE_COMPONENT_PKEY = Internal.createUniqueKey(IssueComponent.ISSUE_COMPONENT, DSL.name("issue_component_pkey"), new TableField[] { IssueComponent.ISSUE_COMPONENT.ISSUE_ID, IssueComponent.ISSUE_COMPONENT.COMPONENT_ID }, true);
     public static final UniqueKey<IssueCycleRecord> ISSUE_CYCLE_PKEY = Internal.createUniqueKey(IssueCycle.ISSUE_CYCLE, DSL.name("issue_cycle_pkey"), new TableField[] { IssueCycle.ISSUE_CYCLE.ISSUE_ID, IssueCycle.ISSUE_CYCLE.CYCLE_ID }, true);
     public static final UniqueKey<IssueDependencyRecord> ISSUE_DEPENDENCY_PKEY = Internal.createUniqueKey(IssueDependency.ISSUE_DEPENDENCY, DSL.name("issue_dependency_pkey"), new TableField[] { IssueDependency.ISSUE_DEPENDENCY.ISSUE_ID, IssueDependency.ISSUE_DEPENDENCY.BLOCKS_ISSUE_ID }, true);
+    public static final UniqueKey<IssueDevLinkRecord> ISSUE_DEV_LINK_PKEY = Internal.createUniqueKey(IssueDevLink.ISSUE_DEV_LINK, DSL.name("issue_dev_link_pkey"), new TableField[] { IssueDevLink.ISSUE_DEV_LINK.ID }, true);
+    public static final UniqueKey<IssueDevLinkRecord> UQ_ISSUE_DEV_LINK = Internal.createUniqueKey(IssueDevLink.ISSUE_DEV_LINK, DSL.name("uq_issue_dev_link"), new TableField[] { IssueDevLink.ISSUE_DEV_LINK.ISSUE_ID, IssueDevLink.ISSUE_DEV_LINK.KIND, IssueDevLink.ISSUE_DEV_LINK.EXTERNAL_ID }, true);
     public static final UniqueKey<IssueExternalLinkRecord> ISSUE_EXTERNAL_LINK_PKEY = Internal.createUniqueKey(IssueExternalLink.ISSUE_EXTERNAL_LINK, DSL.name("issue_external_link_pkey"), new TableField[] { IssueExternalLink.ISSUE_EXTERNAL_LINK.ID }, true);
     public static final UniqueKey<IssueExternalLinkRecord> UQ_ISSUE_EXTERNAL_LINK = Internal.createUniqueKey(IssueExternalLink.ISSUE_EXTERNAL_LINK, DSL.name("uq_issue_external_link"), new TableField[] { IssueExternalLink.ISSUE_EXTERNAL_LINK.ISSUE_ID, IssueExternalLink.ISSUE_EXTERNAL_LINK.URL }, true);
     public static final UniqueKey<IssueFieldDefRecord> ISSUE_FIELD_DEF_PKEY = Internal.createUniqueKey(IssueFieldDef.ISSUE_FIELD_DEF, DSL.name("issue_field_def_pkey"), new TableField[] { IssueFieldDef.ISSUE_FIELD_DEF.ID }, true);
@@ -623,6 +629,7 @@ public class Keys {
     public static final UniqueKey<ProjectRecord> PROJECT_KEY_KEY = Internal.createUniqueKey(Project.PROJECT, DSL.name("project_key_key"), new TableField[] { Project.PROJECT.KEY }, true);
     public static final UniqueKey<ProjectRecord> PROJECT_PKEY = Internal.createUniqueKey(Project.PROJECT, DSL.name("project_pkey"), new TableField[] { Project.PROJECT.ID }, true);
     public static final UniqueKey<ProjectComponentRecord> PROJECT_COMPONENT_PKEY = Internal.createUniqueKey(ProjectComponent.PROJECT_COMPONENT, DSL.name("project_component_pkey"), new TableField[] { ProjectComponent.PROJECT_COMPONENT.ID }, true);
+    public static final UniqueKey<ProjectDevSyncRecord> PROJECT_DEV_SYNC_PKEY = Internal.createUniqueKey(ProjectDevSync.PROJECT_DEV_SYNC, DSL.name("project_dev_sync_pkey"), new TableField[] { ProjectDevSync.PROJECT_DEV_SYNC.PROJECT_ID }, true);
     public static final UniqueKey<ProjectFavoriteRecord> PROJECT_FAVORITE_PKEY = Internal.createUniqueKey(ProjectFavorite.PROJECT_FAVORITE, DSL.name("project_favorite_pkey"), new TableField[] { ProjectFavorite.PROJECT_FAVORITE.TENANT_ID, ProjectFavorite.PROJECT_FAVORITE.USER_ID, ProjectFavorite.PROJECT_FAVORITE.PROJECT_ID }, true);
     public static final UniqueKey<ProjectIssueSequenceRecord> PROJECT_ISSUE_SEQUENCE_PKEY = Internal.createUniqueKey(ProjectIssueSequence.PROJECT_ISSUE_SEQUENCE, DSL.name("project_issue_sequence_pkey"), new TableField[] { ProjectIssueSequence.PROJECT_ISSUE_SEQUENCE.PROJECT_ID }, true);
     public static final UniqueKey<ProjectMemberRecord> PROJECT_MEMBER_PKEY = Internal.createUniqueKey(ProjectMember.PROJECT_MEMBER, DSL.name("project_member_pkey"), new TableField[] { ProjectMember.PROJECT_MEMBER.PROJECT_ID, ProjectMember.PROJECT_MEMBER.USER_ID }, true);
@@ -962,6 +969,9 @@ public class Keys {
     public static final ForeignKey<IssueDependencyRecord, IssueRecord> ISSUE_DEPENDENCY__ISSUE_DEPENDENCY_BLOCKS_ISSUE_ID_FKEY = ForeignKeys0.ISSUE_DEPENDENCY__ISSUE_DEPENDENCY_BLOCKS_ISSUE_ID_FKEY;
     public static final ForeignKey<IssueDependencyRecord, UserRecord> ISSUE_DEPENDENCY__ISSUE_DEPENDENCY_CREATED_BY_FKEY = ForeignKeys0.ISSUE_DEPENDENCY__ISSUE_DEPENDENCY_CREATED_BY_FKEY;
     public static final ForeignKey<IssueDependencyRecord, IssueRecord> ISSUE_DEPENDENCY__ISSUE_DEPENDENCY_ISSUE_ID_FKEY = ForeignKeys0.ISSUE_DEPENDENCY__ISSUE_DEPENDENCY_ISSUE_ID_FKEY;
+    public static final ForeignKey<IssueDevLinkRecord, TenantRecord> ISSUE_DEV_LINK__FK_ISSUE_DEV_LINK_TENANT = ForeignKeys0.ISSUE_DEV_LINK__FK_ISSUE_DEV_LINK_TENANT;
+    public static final ForeignKey<IssueDevLinkRecord, IssueRecord> ISSUE_DEV_LINK__ISSUE_DEV_LINK_ISSUE_ID_FKEY = ForeignKeys0.ISSUE_DEV_LINK__ISSUE_DEV_LINK_ISSUE_ID_FKEY;
+    public static final ForeignKey<IssueDevLinkRecord, ProjectRecord> ISSUE_DEV_LINK__ISSUE_DEV_LINK_PROJECT_ID_FKEY = ForeignKeys0.ISSUE_DEV_LINK__ISSUE_DEV_LINK_PROJECT_ID_FKEY;
     public static final ForeignKey<IssueExternalLinkRecord, TenantRecord> ISSUE_EXTERNAL_LINK__FK_ISSUE_EXTERNAL_LINK_TENANT = ForeignKeys0.ISSUE_EXTERNAL_LINK__FK_ISSUE_EXTERNAL_LINK_TENANT;
     public static final ForeignKey<IssueExternalLinkRecord, UserRecord> ISSUE_EXTERNAL_LINK__ISSUE_EXTERNAL_LINK_CREATED_BY_FKEY = ForeignKeys0.ISSUE_EXTERNAL_LINK__ISSUE_EXTERNAL_LINK_CREATED_BY_FKEY;
     public static final ForeignKey<IssueExternalLinkRecord, IssueRecord> ISSUE_EXTERNAL_LINK__ISSUE_EXTERNAL_LINK_ISSUE_ID_FKEY = ForeignKeys0.ISSUE_EXTERNAL_LINK__ISSUE_EXTERNAL_LINK_ISSUE_ID_FKEY;
@@ -1080,6 +1090,8 @@ public class Keys {
     public static final ForeignKey<ProjectComponentRecord, UserRecord> PROJECT_COMPONENT__PROJECT_COMPONENT_CREATED_BY_FKEY = ForeignKeys0.PROJECT_COMPONENT__PROJECT_COMPONENT_CREATED_BY_FKEY;
     public static final ForeignKey<ProjectComponentRecord, UserRecord> PROJECT_COMPONENT__PROJECT_COMPONENT_DEFAULT_ASSIGNEE_ID_FKEY = ForeignKeys0.PROJECT_COMPONENT__PROJECT_COMPONENT_DEFAULT_ASSIGNEE_ID_FKEY;
     public static final ForeignKey<ProjectComponentRecord, ProjectRecord> PROJECT_COMPONENT__PROJECT_COMPONENT_PROJECT_ID_FKEY = ForeignKeys0.PROJECT_COMPONENT__PROJECT_COMPONENT_PROJECT_ID_FKEY;
+    public static final ForeignKey<ProjectDevSyncRecord, TenantRecord> PROJECT_DEV_SYNC__FK_PROJECT_DEV_SYNC_TENANT = ForeignKeys0.PROJECT_DEV_SYNC__FK_PROJECT_DEV_SYNC_TENANT;
+    public static final ForeignKey<ProjectDevSyncRecord, ProjectRecord> PROJECT_DEV_SYNC__PROJECT_DEV_SYNC_PROJECT_ID_FKEY = ForeignKeys0.PROJECT_DEV_SYNC__PROJECT_DEV_SYNC_PROJECT_ID_FKEY;
     public static final ForeignKey<ProjectFavoriteRecord, TenantRecord> PROJECT_FAVORITE__FK_PROJECT_FAVORITE_TENANT = ForeignKeys0.PROJECT_FAVORITE__FK_PROJECT_FAVORITE_TENANT;
     public static final ForeignKey<ProjectFavoriteRecord, ProjectRecord> PROJECT_FAVORITE__PROJECT_FAVORITE_PROJECT_ID_FKEY = ForeignKeys0.PROJECT_FAVORITE__PROJECT_FAVORITE_PROJECT_ID_FKEY;
     public static final ForeignKey<ProjectFavoriteRecord, UserRecord> PROJECT_FAVORITE__PROJECT_FAVORITE_USER_ID_FKEY = ForeignKeys0.PROJECT_FAVORITE__PROJECT_FAVORITE_USER_ID_FKEY;
@@ -1207,11 +1219,11 @@ public class Keys {
     public static final ForeignKey<WikiSpaceMemberGroupRecord, WikiSpaceRecord> WIKI_SPACE_MEMBER_GROUP__WIKI_SPACE_MEMBER_GROUP_SPACE_ID_FKEY = ForeignKeys0.WIKI_SPACE_MEMBER_GROUP__WIKI_SPACE_MEMBER_GROUP_SPACE_ID_FKEY;
     public static final ForeignKey<WikiSpaceMemberGroupRecord, TenantRecord> WIKI_SPACE_MEMBER_GROUP__WIKI_SPACE_MEMBER_GROUP_TENANT_ID_FKEY = ForeignKeys0.WIKI_SPACE_MEMBER_GROUP__WIKI_SPACE_MEMBER_GROUP_TENANT_ID_FKEY;
     public static final ForeignKey<WorkProfileRecord, TenantRecord> WORK_PROFILE__FK_WORK_PROFILE_TENANT = ForeignKeys0.WORK_PROFILE__FK_WORK_PROFILE_TENANT;
-    public static final ForeignKey<WorkProfileRecord, UserRecord> WORK_PROFILE__WORK_PROFILE_USER_ID_FKEY = ForeignKeys0.WORK_PROFILE__WORK_PROFILE_USER_ID_FKEY;
-    public static final ForeignKey<WorkerJobRecord, TenantRecord> WORKER_JOB__WORKER_JOB_TENANT_ID_FKEY = ForeignKeys0.WORKER_JOB__WORKER_JOB_TENANT_ID_FKEY;
-    public static final ForeignKey<WorkflowRecord, WorkflowVersionRecord> WORKFLOW__FK_WORKFLOW_ACTIVE_VERSION = ForeignKeys0.WORKFLOW__FK_WORKFLOW_ACTIVE_VERSION;
-    public static final ForeignKey<WorkflowRecord, UserRecord> WORKFLOW__WORKFLOW_DRAFT_UPDATED_BY_FKEY = ForeignKeys0.WORKFLOW__WORKFLOW_DRAFT_UPDATED_BY_FKEY;
-    public static final ForeignKey<WorkflowRecord, ProjectRecord> WORKFLOW__WORKFLOW_PROJECT_ID_FKEY = ForeignKeys0.WORKFLOW__WORKFLOW_PROJECT_ID_FKEY;
+    public static final ForeignKey<WorkProfileRecord, UserRecord> WORK_PROFILE__WORK_PROFILE_USER_ID_FKEY = ForeignKeys1.WORK_PROFILE__WORK_PROFILE_USER_ID_FKEY;
+    public static final ForeignKey<WorkerJobRecord, TenantRecord> WORKER_JOB__WORKER_JOB_TENANT_ID_FKEY = ForeignKeys1.WORKER_JOB__WORKER_JOB_TENANT_ID_FKEY;
+    public static final ForeignKey<WorkflowRecord, WorkflowVersionRecord> WORKFLOW__FK_WORKFLOW_ACTIVE_VERSION = ForeignKeys1.WORKFLOW__FK_WORKFLOW_ACTIVE_VERSION;
+    public static final ForeignKey<WorkflowRecord, UserRecord> WORKFLOW__WORKFLOW_DRAFT_UPDATED_BY_FKEY = ForeignKeys1.WORKFLOW__WORKFLOW_DRAFT_UPDATED_BY_FKEY;
+    public static final ForeignKey<WorkflowRecord, ProjectRecord> WORKFLOW__WORKFLOW_PROJECT_ID_FKEY = ForeignKeys1.WORKFLOW__WORKFLOW_PROJECT_ID_FKEY;
     public static final ForeignKey<WorkflowRecord, TenantRecord> WORKFLOW__WORKFLOW_TENANT_ID_FKEY = ForeignKeys1.WORKFLOW__WORKFLOW_TENANT_ID_FKEY;
     public static final ForeignKey<WorkflowAssignmentRecord, TenantRecord> WORKFLOW_ASSIGNMENT__WORKFLOW_ASSIGNMENT_TENANT_ID_FKEY = ForeignKeys1.WORKFLOW_ASSIGNMENT__WORKFLOW_ASSIGNMENT_TENANT_ID_FKEY;
     public static final ForeignKey<WorkflowAssignmentRecord, UserRecord> WORKFLOW_ASSIGNMENT__WORKFLOW_ASSIGNMENT_USER_ID_FKEY = ForeignKeys1.WORKFLOW_ASSIGNMENT__WORKFLOW_ASSIGNMENT_USER_ID_FKEY;
@@ -1493,6 +1505,9 @@ public class Keys {
         public static final ForeignKey<IssueDependencyRecord, IssueRecord> ISSUE_DEPENDENCY__ISSUE_DEPENDENCY_BLOCKS_ISSUE_ID_FKEY = Internal.createForeignKey(IssueDependency.ISSUE_DEPENDENCY, DSL.name("issue_dependency_blocks_issue_id_fkey"), new TableField[] { IssueDependency.ISSUE_DEPENDENCY.BLOCKS_ISSUE_ID }, Keys.ISSUE_PKEY, new TableField[] { Issue.ISSUE.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<IssueDependencyRecord, UserRecord> ISSUE_DEPENDENCY__ISSUE_DEPENDENCY_CREATED_BY_FKEY = Internal.createForeignKey(IssueDependency.ISSUE_DEPENDENCY, DSL.name("issue_dependency_created_by_fkey"), new TableField[] { IssueDependency.ISSUE_DEPENDENCY.CREATED_BY }, Keys.USER_PKEY, new TableField[] { User.USER.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<IssueDependencyRecord, IssueRecord> ISSUE_DEPENDENCY__ISSUE_DEPENDENCY_ISSUE_ID_FKEY = Internal.createForeignKey(IssueDependency.ISSUE_DEPENDENCY, DSL.name("issue_dependency_issue_id_fkey"), new TableField[] { IssueDependency.ISSUE_DEPENDENCY.ISSUE_ID }, Keys.ISSUE_PKEY, new TableField[] { Issue.ISSUE.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
+        public static final ForeignKey<IssueDevLinkRecord, TenantRecord> ISSUE_DEV_LINK__FK_ISSUE_DEV_LINK_TENANT = Internal.createForeignKey(IssueDevLink.ISSUE_DEV_LINK, DSL.name("fk_issue_dev_link_tenant"), new TableField[] { IssueDevLink.ISSUE_DEV_LINK.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
+        public static final ForeignKey<IssueDevLinkRecord, IssueRecord> ISSUE_DEV_LINK__ISSUE_DEV_LINK_ISSUE_ID_FKEY = Internal.createForeignKey(IssueDevLink.ISSUE_DEV_LINK, DSL.name("issue_dev_link_issue_id_fkey"), new TableField[] { IssueDevLink.ISSUE_DEV_LINK.ISSUE_ID }, Keys.ISSUE_PKEY, new TableField[] { Issue.ISSUE.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
+        public static final ForeignKey<IssueDevLinkRecord, ProjectRecord> ISSUE_DEV_LINK__ISSUE_DEV_LINK_PROJECT_ID_FKEY = Internal.createForeignKey(IssueDevLink.ISSUE_DEV_LINK, DSL.name("issue_dev_link_project_id_fkey"), new TableField[] { IssueDevLink.ISSUE_DEV_LINK.PROJECT_ID }, Keys.PROJECT_PKEY, new TableField[] { Project.PROJECT.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<IssueExternalLinkRecord, TenantRecord> ISSUE_EXTERNAL_LINK__FK_ISSUE_EXTERNAL_LINK_TENANT = Internal.createForeignKey(IssueExternalLink.ISSUE_EXTERNAL_LINK, DSL.name("fk_issue_external_link_tenant"), new TableField[] { IssueExternalLink.ISSUE_EXTERNAL_LINK.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<IssueExternalLinkRecord, UserRecord> ISSUE_EXTERNAL_LINK__ISSUE_EXTERNAL_LINK_CREATED_BY_FKEY = Internal.createForeignKey(IssueExternalLink.ISSUE_EXTERNAL_LINK, DSL.name("issue_external_link_created_by_fkey"), new TableField[] { IssueExternalLink.ISSUE_EXTERNAL_LINK.CREATED_BY }, Keys.USER_PKEY, new TableField[] { User.USER.ID }, true, ForeignKeyRule.SET_NULL, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<IssueExternalLinkRecord, IssueRecord> ISSUE_EXTERNAL_LINK__ISSUE_EXTERNAL_LINK_ISSUE_ID_FKEY = Internal.createForeignKey(IssueExternalLink.ISSUE_EXTERNAL_LINK, DSL.name("issue_external_link_issue_id_fkey"), new TableField[] { IssueExternalLink.ISSUE_EXTERNAL_LINK.ISSUE_ID }, Keys.ISSUE_PKEY, new TableField[] { Issue.ISSUE.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
@@ -1611,6 +1626,8 @@ public class Keys {
         public static final ForeignKey<ProjectComponentRecord, UserRecord> PROJECT_COMPONENT__PROJECT_COMPONENT_CREATED_BY_FKEY = Internal.createForeignKey(ProjectComponent.PROJECT_COMPONENT, DSL.name("project_component_created_by_fkey"), new TableField[] { ProjectComponent.PROJECT_COMPONENT.CREATED_BY }, Keys.USER_PKEY, new TableField[] { User.USER.ID }, true, ForeignKeyRule.SET_NULL, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<ProjectComponentRecord, UserRecord> PROJECT_COMPONENT__PROJECT_COMPONENT_DEFAULT_ASSIGNEE_ID_FKEY = Internal.createForeignKey(ProjectComponent.PROJECT_COMPONENT, DSL.name("project_component_default_assignee_id_fkey"), new TableField[] { ProjectComponent.PROJECT_COMPONENT.DEFAULT_ASSIGNEE_ID }, Keys.USER_PKEY, new TableField[] { User.USER.ID }, true, ForeignKeyRule.SET_NULL, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<ProjectComponentRecord, ProjectRecord> PROJECT_COMPONENT__PROJECT_COMPONENT_PROJECT_ID_FKEY = Internal.createForeignKey(ProjectComponent.PROJECT_COMPONENT, DSL.name("project_component_project_id_fkey"), new TableField[] { ProjectComponent.PROJECT_COMPONENT.PROJECT_ID }, Keys.PROJECT_PKEY, new TableField[] { Project.PROJECT.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
+        public static final ForeignKey<ProjectDevSyncRecord, TenantRecord> PROJECT_DEV_SYNC__FK_PROJECT_DEV_SYNC_TENANT = Internal.createForeignKey(ProjectDevSync.PROJECT_DEV_SYNC, DSL.name("fk_project_dev_sync_tenant"), new TableField[] { ProjectDevSync.PROJECT_DEV_SYNC.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
+        public static final ForeignKey<ProjectDevSyncRecord, ProjectRecord> PROJECT_DEV_SYNC__PROJECT_DEV_SYNC_PROJECT_ID_FKEY = Internal.createForeignKey(ProjectDevSync.PROJECT_DEV_SYNC, DSL.name("project_dev_sync_project_id_fkey"), new TableField[] { ProjectDevSync.PROJECT_DEV_SYNC.PROJECT_ID }, Keys.PROJECT_PKEY, new TableField[] { Project.PROJECT.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<ProjectFavoriteRecord, TenantRecord> PROJECT_FAVORITE__FK_PROJECT_FAVORITE_TENANT = Internal.createForeignKey(ProjectFavorite.PROJECT_FAVORITE, DSL.name("fk_project_favorite_tenant"), new TableField[] { ProjectFavorite.PROJECT_FAVORITE.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<ProjectFavoriteRecord, ProjectRecord> PROJECT_FAVORITE__PROJECT_FAVORITE_PROJECT_ID_FKEY = Internal.createForeignKey(ProjectFavorite.PROJECT_FAVORITE, DSL.name("project_favorite_project_id_fkey"), new TableField[] { ProjectFavorite.PROJECT_FAVORITE.PROJECT_ID }, Keys.PROJECT_PKEY, new TableField[] { Project.PROJECT.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<ProjectFavoriteRecord, UserRecord> PROJECT_FAVORITE__PROJECT_FAVORITE_USER_ID_FKEY = Internal.createForeignKey(ProjectFavorite.PROJECT_FAVORITE, DSL.name("project_favorite_user_id_fkey"), new TableField[] { ProjectFavorite.PROJECT_FAVORITE.USER_ID }, Keys.USER_PKEY, new TableField[] { User.USER.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
@@ -1738,14 +1755,14 @@ public class Keys {
         public static final ForeignKey<WikiSpaceMemberGroupRecord, WikiSpaceRecord> WIKI_SPACE_MEMBER_GROUP__WIKI_SPACE_MEMBER_GROUP_SPACE_ID_FKEY = Internal.createForeignKey(WikiSpaceMemberGroup.WIKI_SPACE_MEMBER_GROUP, DSL.name("wiki_space_member_group_space_id_fkey"), new TableField[] { WikiSpaceMemberGroup.WIKI_SPACE_MEMBER_GROUP.SPACE_ID }, Keys.WIKI_SPACE_PKEY, new TableField[] { WikiSpace.WIKI_SPACE.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WikiSpaceMemberGroupRecord, TenantRecord> WIKI_SPACE_MEMBER_GROUP__WIKI_SPACE_MEMBER_GROUP_TENANT_ID_FKEY = Internal.createForeignKey(WikiSpaceMemberGroup.WIKI_SPACE_MEMBER_GROUP, DSL.name("wiki_space_member_group_tenant_id_fkey"), new TableField[] { WikiSpaceMemberGroup.WIKI_SPACE_MEMBER_GROUP.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkProfileRecord, TenantRecord> WORK_PROFILE__FK_WORK_PROFILE_TENANT = Internal.createForeignKey(WorkProfile.WORK_PROFILE, DSL.name("fk_work_profile_tenant"), new TableField[] { WorkProfile.WORK_PROFILE.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
+    }
+
+    private static class ForeignKeys1 {
         public static final ForeignKey<WorkProfileRecord, UserRecord> WORK_PROFILE__WORK_PROFILE_USER_ID_FKEY = Internal.createForeignKey(WorkProfile.WORK_PROFILE, DSL.name("work_profile_user_id_fkey"), new TableField[] { WorkProfile.WORK_PROFILE.USER_ID }, Keys.USER_PKEY, new TableField[] { User.USER.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkerJobRecord, TenantRecord> WORKER_JOB__WORKER_JOB_TENANT_ID_FKEY = Internal.createForeignKey(WorkerJob.WORKER_JOB, DSL.name("worker_job_tenant_id_fkey"), new TableField[] { WorkerJob.WORKER_JOB.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkflowRecord, WorkflowVersionRecord> WORKFLOW__FK_WORKFLOW_ACTIVE_VERSION = Internal.createForeignKey(Workflow.WORKFLOW, DSL.name("fk_workflow_active_version"), new TableField[] { Workflow.WORKFLOW.ACTIVE_VERSION_ID }, Keys.WORKFLOW_VERSION_PKEY, new TableField[] { WorkflowVersion.WORKFLOW_VERSION.ID }, true, ForeignKeyRule.SET_NULL, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkflowRecord, UserRecord> WORKFLOW__WORKFLOW_DRAFT_UPDATED_BY_FKEY = Internal.createForeignKey(Workflow.WORKFLOW, DSL.name("workflow_draft_updated_by_fkey"), new TableField[] { Workflow.WORKFLOW.DRAFT_UPDATED_BY }, Keys.USER_PKEY, new TableField[] { User.USER.ID }, true, ForeignKeyRule.SET_NULL, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkflowRecord, ProjectRecord> WORKFLOW__WORKFLOW_PROJECT_ID_FKEY = Internal.createForeignKey(Workflow.WORKFLOW, DSL.name("workflow_project_id_fkey"), new TableField[] { Workflow.WORKFLOW.PROJECT_ID }, Keys.PROJECT_PKEY, new TableField[] { Project.PROJECT.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);
-    }
-
-    private static class ForeignKeys1 {
         public static final ForeignKey<WorkflowRecord, TenantRecord> WORKFLOW__WORKFLOW_TENANT_ID_FKEY = Internal.createForeignKey(Workflow.WORKFLOW, DSL.name("workflow_tenant_id_fkey"), new TableField[] { Workflow.WORKFLOW.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkflowAssignmentRecord, TenantRecord> WORKFLOW_ASSIGNMENT__WORKFLOW_ASSIGNMENT_TENANT_ID_FKEY = Internal.createForeignKey(WorkflowAssignment.WORKFLOW_ASSIGNMENT, DSL.name("workflow_assignment_tenant_id_fkey"), new TableField[] { WorkflowAssignment.WORKFLOW_ASSIGNMENT.TENANT_ID }, Keys.TENANT_PKEY, new TableField[] { Tenant.TENANT.ID }, true, ForeignKeyRule.NO_ACTION, ForeignKeyRule.NO_ACTION);
         public static final ForeignKey<WorkflowAssignmentRecord, UserRecord> WORKFLOW_ASSIGNMENT__WORKFLOW_ASSIGNMENT_USER_ID_FKEY = Internal.createForeignKey(WorkflowAssignment.WORKFLOW_ASSIGNMENT, DSL.name("workflow_assignment_user_id_fkey"), new TableField[] { WorkflowAssignment.WORKFLOW_ASSIGNMENT.USER_ID }, Keys.USER_PKEY, new TableField[] { User.USER.ID }, true, ForeignKeyRule.CASCADE, ForeignKeyRule.NO_ACTION);

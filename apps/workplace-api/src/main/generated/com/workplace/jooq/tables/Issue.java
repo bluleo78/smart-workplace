@@ -19,6 +19,7 @@ import com.workplace.jooq.tables.IssueComment.IssueCommentPath;
 import com.workplace.jooq.tables.IssueComponent.IssueComponentPath;
 import com.workplace.jooq.tables.IssueCycle.IssueCyclePath;
 import com.workplace.jooq.tables.IssueDependency.IssueDependencyPath;
+import com.workplace.jooq.tables.IssueDevLink.IssueDevLinkPath;
 import com.workplace.jooq.tables.IssueExternalLink.IssueExternalLinkPath;
 import com.workplace.jooq.tables.IssueFieldDef.IssueFieldDefPath;
 import com.workplace.jooq.tables.IssueFieldValue.IssueFieldValuePath;
@@ -584,6 +585,19 @@ public class Issue extends TableImpl<IssueRecord> {
             _issueDependencyIssueIdFkey = new IssueDependencyPath(this, null, Keys.ISSUE_DEPENDENCY__ISSUE_DEPENDENCY_ISSUE_ID_FKEY.getInverseKey());
 
         return _issueDependencyIssueIdFkey;
+    }
+
+    private transient IssueDevLinkPath _issueDevLink;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.issue_dev_link</code> table
+     */
+    public IssueDevLinkPath issueDevLink() {
+        if (_issueDevLink == null)
+            _issueDevLink = new IssueDevLinkPath(this, null, Keys.ISSUE_DEV_LINK__ISSUE_DEV_LINK_ISSUE_ID_FKEY.getInverseKey());
+
+        return _issueDevLink;
     }
 
     private transient IssueExternalLinkPath _issueExternalLink;

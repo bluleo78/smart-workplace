@@ -53,6 +53,7 @@ Smart Workplace 의 **모듈러 모놀리스 백엔드**. identity(인증·권�
 | `view` | Saved View — 필터 조건 저장·공유 |
 | `chat` | 이슈 컨텍스트 채팅 — 메시지·@멘션·읽음·수정/삭제·SSE, AI/담당자 양방향 |
 | `messaging` | 팀 채팅 — 공개/비공개 채널·CRUD·탐색·멤버 역할(OWNER/ADMIN/MEMBER)·메시지·SSE (Phase 1·2) |
+| `devlink` | GitLab 저장소 주기 조회(2분)로 이슈 키가 든 브랜치·커밋·MR 을 이슈에 연결 저장 · 이슈 개발 정보 API (WP-2302) |
 
 ### 데이터 접근: jOOQ (not JPA)
 

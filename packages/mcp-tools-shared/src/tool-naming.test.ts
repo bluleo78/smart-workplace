@@ -67,8 +67,10 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, PLUGIN_TOOL_PREFIX, SHARED_TOOL_NAME_MAX_LE
  *   검토자 손 머지에서 합친 측정으로 50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
  * 21,000 → 21,750: 2026-12-03 WP-2315 export_issues(이슈 목록 필터 → 드라이브 파일 저장) 도구가 더해졌다(list_issues 와 같은 필터 전부 + 설명, 단독 +723 → 측정 21,718).
  *   필터를 줄이지 않고 list_issues 입력에서 파생해 같은 이름·해석을 보장한다(리뷰 지적). 50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
+ * 21,750 → 21,800: 2026-12-04 WP-2340 get_issue_detail 설명에 development(GitLab MR·브랜치·커밋, 최근 10개 + totals) 한 구절이 늘었다(측정 21,754, 약 +50).
+ *   50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
  */
-const DEFINITION_TOKEN_CAP = 21_750;
+const DEFINITION_TOKEN_CAP = 21_800;
 /**
  * 앱당 도구 수 상한. 사용자 결정(2026-10-13). 15 → 16: WP-800(2026-10-22 사용자 승인). 16 → 18: WP-887 관계 도구 2종(2026-10-24 사용자 승인).
  * 18 → 19: WP-719 add_issue_chat(2026-10-27 사용자 승인).

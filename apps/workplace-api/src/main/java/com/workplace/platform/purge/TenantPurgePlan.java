@@ -74,6 +74,7 @@ public final class TenantPurgePlan {
           ISSUE_FIELD_VALUE,
           ISSUE_HISTORY,
           ISSUE_WORKLOG, // 작업 기록(WP-2306) — issue 를 참조하므로 이슈보다 먼저
+          ISSUE_DEV_LINK, // GitLab 개발 연결(WP-2340) — issue·project 를 참조하므로 이슈보다 먼저
           ISSUE_COMMENT_REACTION,
           ISSUE_COMMENT,
           ISSUE_ATTACHMENT,
@@ -129,6 +130,7 @@ public final class TenantPurgePlan {
           ISSUE_RELATION_TYPE, // 관계·외부 링크가 모두 지워진 뒤(type_id RESTRICT)
           ISSUE_TYPE_DEF,
           PROJECT_STATUS,
+          PROJECT_DEV_SYNC, // GitLab 개발 연결 동기화 커서(WP-2340) — project 를 참조하므로 프로젝트보다 먼저
           PROJECT,
           // 팀 채팅 (drive_space.linked_channel_id 는 SET NULL)
           MESSAGE_REACTION,

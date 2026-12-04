@@ -10,12 +10,14 @@ import com.workplace.jooq.Public;
 import com.workplace.jooq.tables.Cycle.CyclePath;
 import com.workplace.jooq.tables.Issue.IssuePath;
 import com.workplace.jooq.tables.IssueBodyImage.IssueBodyImagePath;
+import com.workplace.jooq.tables.IssueDevLink.IssueDevLinkPath;
 import com.workplace.jooq.tables.IssueFieldDef.IssueFieldDefPath;
 import com.workplace.jooq.tables.IssueTemplate.IssueTemplatePath;
 import com.workplace.jooq.tables.IssueTypeDef.IssueTypeDefPath;
 import com.workplace.jooq.tables.Label.LabelPath;
 import com.workplace.jooq.tables.Milestone.MilestonePath;
 import com.workplace.jooq.tables.ProjectComponent.ProjectComponentPath;
+import com.workplace.jooq.tables.ProjectDevSync.ProjectDevSyncPath;
 import com.workplace.jooq.tables.ProjectFavorite.ProjectFavoritePath;
 import com.workplace.jooq.tables.ProjectIssueSequence.ProjectIssueSequencePath;
 import com.workplace.jooq.tables.ProjectMember.ProjectMemberPath;
@@ -302,6 +304,19 @@ public class Project extends TableImpl<ProjectRecord> {
         return _issueBodyImage;
     }
 
+    private transient IssueDevLinkPath _issueDevLink;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.issue_dev_link</code> table
+     */
+    public IssueDevLinkPath issueDevLink() {
+        if (_issueDevLink == null)
+            _issueDevLink = new IssueDevLinkPath(this, null, Keys.ISSUE_DEV_LINK__ISSUE_DEV_LINK_PROJECT_ID_FKEY.getInverseKey());
+
+        return _issueDevLink;
+    }
+
     private transient IssueFieldDefPath _issueFieldDef;
 
     /**
@@ -389,6 +404,19 @@ public class Project extends TableImpl<ProjectRecord> {
             _projectComponent = new ProjectComponentPath(this, null, Keys.PROJECT_COMPONENT__PROJECT_COMPONENT_PROJECT_ID_FKEY.getInverseKey());
 
         return _projectComponent;
+    }
+
+    private transient ProjectDevSyncPath _projectDevSync;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.project_dev_sync</code> table
+     */
+    public ProjectDevSyncPath projectDevSync() {
+        if (_projectDevSync == null)
+            _projectDevSync = new ProjectDevSyncPath(this, null, Keys.PROJECT_DEV_SYNC__PROJECT_DEV_SYNC_PROJECT_ID_FKEY.getInverseKey());
+
+        return _projectDevSync;
     }
 
     private transient ProjectFavoritePath _projectFavorite;
