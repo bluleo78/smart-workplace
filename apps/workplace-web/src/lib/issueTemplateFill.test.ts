@@ -10,7 +10,7 @@ const base = { body: '쓴 글', lastAppliedBody: null, priorityTouched: false, l
 function tpl(id: number, isDefault: boolean): IssueTemplateResponse {
   return {
     id, projectId: 1, typeId: 1, name: 'T' + id, body: '', defaultPriority: null,
-    isDefault, position: id, labels: [],
+    isDefault, position: id, labels: [], createdBy: null, viewerCanManage: true,
   };
 }
 

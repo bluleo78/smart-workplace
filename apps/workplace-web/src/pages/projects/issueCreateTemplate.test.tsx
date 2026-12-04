@@ -25,11 +25,11 @@ const BUG_LABEL = createLabel({ id: 501, name: '버그', colorToken: 'RED' })
 
 const FUNC = {
   id: 11, projectId: 1, typeId: BUG_TYPE, name: '기능 결함', body: '기능 결함 본문', defaultPriority: 'HIGH' as const,
-  isDefault: true, position: 0, labels: [{ id: 501, name: '버그', colorToken: 'RED' }],
+  isDefault: true, position: 0, labels: [{ id: 501, name: '버그', colorToken: 'RED' }], createdBy: null, viewerCanManage: true,
 } satisfies IssueTemplateResponse
 const PERF = {
   id: 12, projectId: 1, typeId: BUG_TYPE, name: '성능 결함', body: '성능 결함 본문', defaultPriority: null,
-  isDefault: false, position: 1, labels: [],
+  isDefault: false, position: 1, labels: [], createdBy: null, viewerCanManage: true,
 } satisfies IssueTemplateResponse
 
 /** 만들기 창이 부르는 API — 템플릿 조회는 templatesStatus 로 실패도 만든다. */
@@ -292,7 +292,7 @@ describe('데스크톱 만들기 창 이슈 템플릿', () => {
 
   it('프로젝트를 바꾸면 손대지 않은 템플릿 본문이 새 프로젝트 템플릿으로 바뀌고 「바꾸기」 안내는 뜨지 않는다', async () => {
     const tpl = (id: number, projectId: number, body: string): IssueTemplateResponse => ({
-      id, projectId, typeId: 1, name: body, body, defaultPriority: null, isDefault: true, position: 0, labels: [],
+      id, projectId, typeId: 1, name: body, body, defaultPriority: null, isDefault: true, position: 0, labels: [], createdBy: null, viewerCanManage: true,
     })
     const api = projectSwitchApi()
     const handlers = [

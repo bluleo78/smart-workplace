@@ -71,6 +71,7 @@ import com.workplace.jooq.tables.IssueHistory.IssueHistoryPath;
 import com.workplace.jooq.tables.IssueRecurrence.IssueRecurrencePath;
 import com.workplace.jooq.tables.IssueRelation.IssueRelationPath;
 import com.workplace.jooq.tables.IssueRelationType.IssueRelationTypePath;
+import com.workplace.jooq.tables.IssueTemplate.IssueTemplatePath;
 import com.workplace.jooq.tables.IssueWatcher.IssueWatcherPath;
 import com.workplace.jooq.tables.IssueWorklog.IssueWorklogPath;
 import com.workplace.jooq.tables.Label.LabelPath;
@@ -1369,6 +1370,19 @@ public class User extends TableImpl<UserRecord> {
             _issueReporterIdFkey = new IssuePath(this, null, Keys.ISSUE__ISSUE_REPORTER_ID_FKEY.getInverseKey());
 
         return _issueReporterIdFkey;
+    }
+
+    private transient IssueTemplatePath _issueTemplate;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.issue_template</code> table
+     */
+    public IssueTemplatePath issueTemplate() {
+        if (_issueTemplate == null)
+            _issueTemplate = new IssueTemplatePath(this, null, Keys.ISSUE_TEMPLATE__ISSUE_TEMPLATE_CREATED_BY_FKEY.getInverseKey());
+
+        return _issueTemplate;
     }
 
     private transient IssueWatcherPath _issueWatcher;

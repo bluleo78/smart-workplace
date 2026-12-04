@@ -47,12 +47,15 @@ export function IssueTemplateEditDialog({
   target,
   types,
   labels,
+  canSetDefault,
   onSave,
   onClose,
 }: {
   target: IssueTemplateDialogTarget | null;
   types: IssueTypeResponse[];
   labels: LabelResponse[];
+  /** 「이 유형의 기본 템플릿」 지정 가능 여부 — OWNER 만(구성원은 서버가 403). */
+  canSetDefault: boolean;
   onSave: (body: IssueTemplateMutationBody) => Promise<unknown>;
   onClose: () => void;
 }) {
@@ -65,6 +68,7 @@ export function IssueTemplateEditDialog({
           target={target}
           types={types}
           labels={labels}
+          canSetDefault={canSetDefault}
           onSave={onSave}
           onClose={onClose}
         />
@@ -77,12 +81,14 @@ function EditForm({
   target,
   types,
   labels,
+  canSetDefault,
   onSave,
   onClose,
 }: {
   target: IssueTemplateDialogTarget;
   types: IssueTypeResponse[];
   labels: LabelResponse[];
+  canSetDefault: boolean;
   onSave: (body: IssueTemplateMutationBody) => Promise<unknown>;
   onClose: () => void;
 }) {
@@ -98,6 +104,8 @@ function EditForm({
   const [saving, setSaving] = useState(false);
   // 이미 기본인 템플릿은 여기서 끌 수 없다 — 다른 템플릿을 기본으로 정하면 그때 내려간다(서버 규칙).
   const lockedDefault = editing?.isDefault === true;
+  // 구성원은 기본 지정을 못 한다(WP-2355) — 컨트롤을 끄고, 이미 기본인 것을 고칠 땐 같은 값(true)을 그대로 보낸다.
+  const defaultDisabled = lockedDefault || !canSetDefault;
 
   async function save() {
     const trimmed = name.trim();
@@ -110,7 +118,7 @@ function EditForm({
         name: trimmed,
         body,
         defaultPriority: priority === '' ? null : priority,
-        isDefault: lockedDefault || isDefault,
+        isDefault: lockedDefault || (canSetDefault && isDefault),
         labelIds,
       });
       onClose();
@@ -175,8 +183,8 @@ function EditForm({
           <label className="flex items-center gap-2 text-sm self-end h-9">
             <input
               type="checkbox"
-              checked={lockedDefault || isDefault}
-              disabled={lockedDefault}
+              checked={lockedDefault || (canSetDefault && isDefault)}
+              disabled={defaultDisabled}
               onChange={(e) => setIsDefault(e.target.checked)}
             />
             이 유형의 기본 템플릿

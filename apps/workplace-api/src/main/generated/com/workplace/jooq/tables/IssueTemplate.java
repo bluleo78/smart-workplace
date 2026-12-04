@@ -12,6 +12,7 @@ import com.workplace.jooq.tables.IssueTypeDef.IssueTypeDefPath;
 import com.workplace.jooq.tables.Label.LabelPath;
 import com.workplace.jooq.tables.Project.ProjectPath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
+import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.records.IssueTemplateRecord;
 
 import java.time.OffsetDateTime;
@@ -126,6 +127,12 @@ public class IssueTemplate extends TableImpl<IssueTemplateRecord> {
      */
     public final TableField<IssueTemplateRecord, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "마지막으로 고친 시각");
 
+    /**
+     * The column <code>public.issue_template.created_by</code>. 만든 사람(user.id).
+     * NULL = 이전 데이터이거나 탈퇴한 사용자 — OWNER·ADMIN 만 수정·삭제
+     */
+    public final TableField<IssueTemplateRecord, Long> CREATED_BY = createField(DSL.name("created_by"), SQLDataType.BIGINT, this, "만든 사람(user.id). NULL = 이전 데이터이거나 탈퇴한 사용자 — OWNER·ADMIN 만 수정·삭제");
+
     private IssueTemplate(Name alias, Table<IssueTemplateRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -215,7 +222,19 @@ public class IssueTemplate extends TableImpl<IssueTemplateRecord> {
 
     @Override
     public List<ForeignKey<IssueTemplateRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.ISSUE_TEMPLATE__ISSUE_TEMPLATE_PROJECT_ID_FKEY, Keys.ISSUE_TEMPLATE__ISSUE_TEMPLATE_TENANT_ID_FKEY, Keys.ISSUE_TEMPLATE__ISSUE_TEMPLATE_TYPE_ID_FKEY);
+        return Arrays.asList(Keys.ISSUE_TEMPLATE__ISSUE_TEMPLATE_CREATED_BY_FKEY, Keys.ISSUE_TEMPLATE__ISSUE_TEMPLATE_PROJECT_ID_FKEY, Keys.ISSUE_TEMPLATE__ISSUE_TEMPLATE_TENANT_ID_FKEY, Keys.ISSUE_TEMPLATE__ISSUE_TEMPLATE_TYPE_ID_FKEY);
+    }
+
+    private transient UserPath _user;
+
+    /**
+     * Get the implicit join path to the <code>public.user</code> table.
+     */
+    public UserPath user() {
+        if (_user == null)
+            _user = new UserPath(this, Keys.ISSUE_TEMPLATE__ISSUE_TEMPLATE_CREATED_BY_FKEY, null);
+
+        return _user;
     }
 
     private transient ProjectPath _project;

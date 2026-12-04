@@ -15,7 +15,7 @@ const BASE = `/api/v1/projects/${KEY}`
 const BUG = 2 // systemTypes() 의 BUG 유형 id
 
 function template(over: Partial<IssueTemplateResponse> & { id: number; name: string }): IssueTemplateResponse {
-  return { projectId: 1, typeId: BUG, body: '', defaultPriority: null, isDefault: false, position: 0, labels: [], ...over }
+  return { projectId: 1, typeId: BUG, body: '', defaultPriority: null, isDefault: false, position: 0, labels: [], createdBy: null, viewerCanManage: true, ...over }
 }
 
 const labels = [
@@ -24,8 +24,8 @@ const labels = [
 ]
 
 /** 설정 절만 띄운다 — types·labels·templates 조회를 준다. */
-function renderSection(isOwner: boolean, templates: IssueTemplateResponse[], extra: RequestHandler[] = []) {
-  return renderScreen(<IssueTemplateManagement projectKey={KEY} isOwner={isOwner} />, {
+function renderSection(isOwner: boolean, templates: IssueTemplateResponse[], extra: RequestHandler[] = [], isMember = true) {
+  return renderScreen(<IssueTemplateManagement projectKey={KEY} isOwner={isOwner} isMember={isMember} />, {
     path: `${BASE}/settings`,
     handlers: [
       ...extra,
@@ -36,6 +36,61 @@ function renderSection(isOwner: boolean, templates: IssueTemplateResponse[], ext
   })
 }
 
+describe('설정 — 이슈 템플릿(구성원 작성, WP-2355)', () => {
+  const me = { username: 'woody', name: '우디', kind: 'HUMAN' as const }
+  const other = { username: 'soon', name: '순이', kind: 'HUMAN' as const }
+
+  test('구성원에게 「템플릿 추가」가 보인다', async () => {
+    renderSection(false, [], [])
+    expect(await screen.findByRole('button', { name: '템플릿 추가' })).toBeInTheDocument()
+  })
+
+  test('구성원은 viewerCanManage 인 행에만 고치기·삭제가 있고 순서 단추는 없다', async () => {
+    renderSection(false, [
+      template({ id: 1, name: '내것', createdBy: me, viewerCanManage: true, position: 0 }),
+      template({ id: 2, name: '남의것', createdBy: other, viewerCanManage: false, position: 1 }),
+    ])
+    await screen.findByTestId('issue-template-row-1')
+    expect(screen.getByRole('button', { name: '내것 고치기' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '내것 삭제' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '남의것 고치기' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '남의것 삭제' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /위로|아래로/ })).not.toBeInTheDocument()
+  })
+
+  test('OWNER 에게는 순서 단추가 있다', async () => {
+    renderSection(true, [template({ id: 1, name: 'A' }), template({ id: 2, name: 'B', position: 1 })])
+    await screen.findByTestId('issue-template-row-1')
+    expect(screen.getByRole('button', { name: 'A 아래로' })).toBeInTheDocument()
+  })
+
+  test('만든 사람 이름이 보이고 createdBy 가 null 이면 빈칸이다', async () => {
+    renderSection(false, [
+      template({ id: 1, name: 'A', createdBy: other }),
+      template({ id: 2, name: 'B', createdBy: null, position: 1 }),
+    ])
+    expect(await screen.findByTestId('issue-template-creator-1')).toHaveTextContent('순이')
+    expect(screen.getByTestId('issue-template-creator-2')).toHaveTextContent(/^$/)
+  })
+
+  test('구성원의 추가 창에는 「이 유형의 기본 템플릿」이 꺼져 있고 isDefault false 로 POST 한다', async () => {
+    const posts: unknown[] = []
+    const { user } = renderSection(false, [], [
+      http.post(`${BASE}/issue-templates`, async ({ request }) => {
+        posts.push(await request.json())
+        return HttpResponse.json(template({ id: 1, name: 'X' }))
+      }),
+    ])
+    await user.click(await screen.findByRole('button', { name: '템플릿 추가' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('이 유형의 기본 템플릿')).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText('이름'), { target: { value: 'X' } })
+    await user.click(within(dialog).getByRole('button', { name: '저장' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect((posts[0] as { isDefault: boolean }).isDefault).toBe(false)
+  })
+})
+
 describe('설정 — 이슈 템플릿', () => {
   test('유형 목록 조회가 실패하면 「템플릿 없음」이 아니라 불러오기 실패를 보인다', async () => {
     renderSection(true, [template({ id: 1, name: '기능 결함' })], [
@@ -45,8 +100,8 @@ describe('설정 — 이슈 템플릿', () => {
     expect(screen.queryByTestId('issue-template-empty')).not.toBeInTheDocument()
   })
 
-  test('구성원에게는 추가·고치기·삭제·순서 단추가 없고 목록은 보인다', async () => {
-    renderSection(false, [template({ id: 1, name: '기능 결함', isDefault: true, defaultPriority: 'HIGH', labels: [{ id: 7, name: '버그', colorToken: 'RED' }] })])
+  test('구성원이 아닌 사람에게는 추가·고치기·삭제·순서 단추가 없고 목록은 보인다', async () => {
+    renderSection(false, [template({ id: 1, name: '기능 결함', isDefault: true, viewerCanManage: false, defaultPriority: 'HIGH', labels: [{ id: 7, name: '버그', colorToken: 'RED' }] })], [], false)
     const row = await screen.findByTestId('issue-template-row-1')
     expect(row).toHaveTextContent('기능 결함')
     expect(row).toHaveTextContent('기본')

@@ -1,4 +1,4 @@
-// 이슈 템플릿(WP-2310) 쿼리/뮤테이션 훅 — 목록 + OWNER 전용 CRUD·순서.
+// 이슈 템플릿(WP-2310) 쿼리/뮤테이션 훅 — 목록 + CRUD·순서(추가는 구성원, 고치기·삭제는 OWNER·ADMIN 또는 만든 사람, 순서는 OWNER 전용 — WP-2355).
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -32,7 +32,7 @@ function useInvalidate(projectKey: string) {
   };
 }
 
-// OWNER — 추가. 실패 문구(이름 중복 409 등)는 편집 창이 안에 보인다 — 토스트까지 띄우지 않는다.
+// 구성원 이상 — 추가. 실패 문구(이름 중복 409 등)는 편집 창이 안에 보인다 — 토스트까지 띄우지 않는다.
 export function useCreateIssueTemplate(projectKey: string) {
   const invalidate = useInvalidate(projectKey);
   return useMutation({
@@ -44,7 +44,7 @@ export function useCreateIssueTemplate(projectKey: string) {
   });
 }
 
-// OWNER — 고치기. 실패 문구는 창 안에 보인다.
+// OWNER·ADMIN 또는 만든 구성원 — 고치기. 실패 문구는 창 안에 보인다.
 export function useUpdateIssueTemplate(projectKey: string) {
   const invalidate = useInvalidate(projectKey);
   return useMutation({
@@ -57,7 +57,7 @@ export function useUpdateIssueTemplate(projectKey: string) {
   });
 }
 
-// OWNER — 삭제.
+// OWNER·ADMIN 또는 만든 구성원 — 삭제.
 export function useDeleteIssueTemplate(projectKey: string) {
   const invalidate = useInvalidate(projectKey);
   return useMutation({

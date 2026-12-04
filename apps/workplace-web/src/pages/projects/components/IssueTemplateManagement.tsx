@@ -1,5 +1,6 @@
 // 프로젝트 이슈 템플릿 관리(WP-2310) — 프로젝트 설정 페이지의 「이슈 유형」 바로 아래 절.
-// 유형별 템플릿 목록·추가·고치기·지우기·순서. 추가·고치기·지우기·순서는 OWNER 에게만 보인다(서버도 403).
+// 유형별 템플릿 목록·추가·고치기·지우기·순서(WP-2355 규칙). 추가는 구성원 이상, 고치기·삭제는 서버가 준 viewerCanManage 인 행만,
+// 순서 단추·「이 유형의 기본」 지정은 OWNER 에게만 보인다(서버도 403).
 
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useState } from 'react';
@@ -26,9 +27,12 @@ import { type IssueTemplateDialogTarget,IssueTemplateEditDialog } from './IssueT
 export function IssueTemplateManagement({
   projectKey,
   isOwner,
+  isMember = isOwner,
 }: {
   projectKey: string;
   isOwner: boolean;
+  /** 프로젝트 구성원(OWNER 포함) 여부 — 「템플릿 추가」 노출 기준. */
+  isMember?: boolean;
 }) {
   const types = useIssueTypes(projectKey);
   const templates = useIssueTemplates(projectKey);
@@ -95,32 +99,44 @@ export function IssueTemplateManagement({
                       </span>
                       {summary(t)}
                     </div>
-                    {isOwner && (
-                      <div className="ml-auto flex shrink-0 gap-1">
-                        <Button
-                          variant="ghost" size="icon-sm" aria-label={`${t.name} 위로`}
-                          disabled={i === 0 || reorder.isPending}
-                          onClick={() => move(type.id, items, i, -1)}
-                        >
-                          <ArrowUp />
-                        </Button>
-                        <Button
-                          variant="ghost" size="icon-sm" aria-label={`${t.name} 아래로`}
-                          disabled={i === items.length - 1 || reorder.isPending}
-                          onClick={() => move(type.id, items, i, 1)}
-                        >
-                          <ArrowDown />
-                        </Button>
-                        <Button variant="ghost" size="sm" aria-label={`${t.name} 고치기`} onClick={() => setTarget({ mode: 'edit', template: t })}>
-                          고치기
-                        </Button>
-                        <DeleteConfirmDialog
-                          entityName="이슈 템플릿"
-                          data-help="project-settings.issue-types"
-                          itemName={t.name}
-                          onConfirm={() => del.mutate(t.id)}
-                          trigger={<Button variant="ghost" size="sm" aria-label={`${t.name} 삭제`}>삭제</Button>}
-                        />
+                    {/* 만든 사람 — 없으면(이전 데이터·탈퇴자) 빈칸 */}
+                    <span className="ml-auto shrink-0 text-xs text-muted-foreground" data-testid={`issue-template-creator-${t.id}`}>
+                      {t.createdBy?.name ?? ''}
+                    </span>
+                    {(isOwner || t.viewerCanManage) && (
+                      <div className="flex shrink-0 gap-1">
+                        {isOwner && (
+                          <>
+                            <Button
+                              variant="ghost" size="icon-sm" aria-label={`${t.name} 위로`}
+                              disabled={i === 0 || reorder.isPending}
+                              onClick={() => move(type.id, items, i, -1)}
+                            >
+                              <ArrowUp />
+                            </Button>
+                            <Button
+                              variant="ghost" size="icon-sm" aria-label={`${t.name} 아래로`}
+                              disabled={i === items.length - 1 || reorder.isPending}
+                              onClick={() => move(type.id, items, i, 1)}
+                            >
+                              <ArrowDown />
+                            </Button>
+                          </>
+                        )}
+                        {t.viewerCanManage && (
+                          <>
+                            <Button variant="ghost" size="sm" aria-label={`${t.name} 고치기`} onClick={() => setTarget({ mode: 'edit', template: t })}>
+                              고치기
+                            </Button>
+                            <DeleteConfirmDialog
+                              entityName="이슈 템플릿"
+                              data-help="project-settings.issue-types"
+                              itemName={t.name}
+                              onConfirm={() => del.mutate(t.id)}
+                              trigger={<Button variant="ghost" size="sm" aria-label={`${t.name} 삭제`}>삭제</Button>}
+                            />
+                          </>
+                        )}
                       </div>
                     )}
                   </li>
@@ -131,7 +147,7 @@ export function IssueTemplateManagement({
         </div>
       )}
 
-      {isOwner && typeList.length > 0 && (
+      {(isMember || isOwner) && typeList.length > 0 && (
         <div>
           <Button
             variant="outline"
@@ -146,6 +162,7 @@ export function IssueTemplateManagement({
         target={target}
         types={typeList}
         labels={labels.data ?? []}
+        canSetDefault={isOwner}
         onSave={(body) =>
           target?.mode === 'edit'
             ? update.mutateAsync({ id: target.template.id, body })

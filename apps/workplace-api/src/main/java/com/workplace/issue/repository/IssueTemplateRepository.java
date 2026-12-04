@@ -3,10 +3,12 @@ package com.workplace.issue.repository;
 import static com.workplace.jooq.Tables.ISSUE_TEMPLATE;
 import static com.workplace.jooq.Tables.ISSUE_TEMPLATE_LABEL;
 import static com.workplace.jooq.Tables.LABEL;
+import static com.workplace.jooq.Tables.USER;
 import static org.jooq.impl.DSL.count;
 import static org.jooq.impl.DSL.max;
 
 import com.workplace.global.exception.UniqueViolations;
+import com.workplace.issue.dto.IssueTemplateCreator;
 import com.workplace.issue.dto.IssueTemplateRow;
 import com.workplace.issue.exception.IssueTemplateDefaultConflictException;
 import com.workplace.label.dto.LabelSummary;
@@ -42,7 +44,8 @@ public class IssueTemplateRepository {
         r.get(ISSUE_TEMPLATE.BODY),
         r.get(ISSUE_TEMPLATE.DEFAULT_PRIORITY),
         r.get(ISSUE_TEMPLATE.IS_DEFAULT),
-        r.get(ISSUE_TEMPLATE.POSITION));
+        r.get(ISSUE_TEMPLATE.POSITION),
+        r.get(ISSUE_TEMPLATE.CREATED_BY));
   }
 
   /** id 로 단건 조회. */
@@ -108,7 +111,8 @@ public class IssueTemplateRepository {
       String body,
       String defaultPriority,
       boolean isDefault,
-      int position) {
+      int position,
+      Long createdBy) {
     try {
       return dsl.insertInto(ISSUE_TEMPLATE)
           .set(ISSUE_TEMPLATE.PROJECT_ID, projectId)
@@ -118,6 +122,7 @@ public class IssueTemplateRepository {
           .set(ISSUE_TEMPLATE.DEFAULT_PRIORITY, defaultPriority)
           .set(ISSUE_TEMPLATE.IS_DEFAULT, isDefault)
           .set(ISSUE_TEMPLATE.POSITION, position)
+          .set(ISSUE_TEMPLATE.CREATED_BY, createdBy)
           .returning()
           .fetchOptional()
           .map(this::map)
@@ -196,6 +201,19 @@ public class IssueTemplateRepository {
         .set(ISSUE_TEMPLATE.IS_DEFAULT, true)
         .where(ISSUE_TEMPLATE.ID.eq(id))
         .execute();
+  }
+
+  /** 만든 사람 user.id 들의 표시 정보(username·name·kind) — 탈퇴·미존재 id 는 맵에 없다(WP-2355). */
+  public Map<Long, IssueTemplateCreator> creatorsOf(Collection<Long> userIds) {
+    Map<Long, IssueTemplateCreator> out = new HashMap<>();
+    if (userIds.isEmpty()) return out;
+    dsl.select(USER.ID, USER.USERNAME, USER.NAME, USER.KIND)
+        .from(USER)
+        .where(USER.ID.in(userIds))
+        .fetch()
+        .forEach(
+            r -> out.put(r.value1(), new IssueTemplateCreator(r.value2(), r.value3(), r.value4())));
+    return out;
   }
 
   /** 템플릿 id 들의 기본 라벨(이름 순) — 라벨 없는 템플릿은 맵에 없다. */

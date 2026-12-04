@@ -16,8 +16,8 @@ import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.JsonNode;
 
 /**
- * 이슈 템플릿(WP-2310) 통합 테스트 — OWNER 쓰기·구성원 읽기, 기본 템플릿 단일화, 기본 라벨 검증, 유형·라벨 삭제 시 함께 삭제, 유형 목록의
- * templateCount.
+ * 이슈 템플릿(WP-2310) 통합 테스트 — OWNER 쓰기·구성원 추가(본인 것만 수정·삭제, WP-2355), 기본 템플릿 단일화, 기본 라벨 검증, 유형·라벨 삭제 시
+ * 함께 삭제, 유형 목록의 templateCount.
  */
 class IssueTemplateApiTest extends IssueComponentTestSupport {
 
@@ -72,16 +72,105 @@ class IssueTemplateApiTest extends IssueComponentTestSupport {
     assertThat(list.get(0).get("name").asText()).isEqualTo("기능 결함");
   }
 
+  /** 구성원도 템플릿을 만들 수 있고, 응답에 만든 사람과 수정 가능 여부가 실린다(WP-2355). */
   @Test
-  void member_cannot_write_but_can_read() throws Exception {
+  void member_can_create_and_response_has_createdBy() throws Exception {
     long bug = typeId("BUG");
-    save(woodyId, Map.of("typeId", bug)).andExpect(status().isForbidden());
-    save(ownerId, Map.of("typeId", bug)).andExpect(status().isOk());
-    call(get(base()), woodyId).andExpect(status().isOk());
-    long id = json(call(get(base()), woodyId)).get(0).get("id").asLong();
+    JsonNode created = json(save(woodyId, Map.of("typeId", bug)).andExpect(status().isOk()));
+    String woodyUsername =
+        dsl.fetchOne("SELECT username FROM \"user\" WHERE id = ?", woodyId)
+            .get("username", String.class);
+    assertThat(created.get("createdBy").get("username").asText()).isEqualTo(woodyUsername);
+    assertThat(created.get("createdBy").get("kind").asText()).isEqualTo("HUMAN");
+    assertThat(created.get("createdBy").get("name").asText()).isNotBlank();
+    assertThat(created.get("viewerCanManage").asBoolean()).isTrue();
+    // 목록(OWNER 시점)에서도 만든 사람이 보이고 OWNER 는 관리할 수 있다.
+    JsonNode list = json(call(get(base()), ownerId).andExpect(status().isOk()));
+    assertThat(list.get(0).get("createdBy").get("username").asText()).isEqualTo(woodyUsername);
+    assertThat(list.get(0).get("viewerCanManage").asBoolean()).isTrue();
+  }
+
+  @Test
+  void outsider_cannot_create() throws Exception {
+    save(outsiderId, Map.of("typeId", typeId("BUG"))).andExpect(status().isForbidden());
+  }
+
+  @Test
+  void member_cannot_edit_or_delete_others() throws Exception {
+    long id = json(save(ownerId, Map.of("typeId", typeId("BUG")))).get("id").asLong();
     call(patch(base() + "/" + id).content("{\"name\":\"x\"}"), woodyId)
         .andExpect(status().isForbidden());
     call(delete(base() + "/" + id), woodyId).andExpect(status().isForbidden());
+    JsonNode list = json(call(get(base()), woodyId).andExpect(status().isOk()));
+    assertThat(list.get(0).get("viewerCanManage").asBoolean()).isFalse();
+  }
+
+  @Test
+  void member_can_edit_and_delete_own() throws Exception {
+    long id = json(save(woodyId, Map.of("typeId", typeId("BUG")))).get("id").asLong();
+    call(patch(base() + "/" + id).content("{\"name\":\"고침\"}"), woodyId).andExpect(status().isOk());
+    call(delete(base() + "/" + id), woodyId).andExpect(status().isNoContent());
+  }
+
+  @Test
+  void owner_can_edit_and_delete_members() throws Exception {
+    long id = json(save(woodyId, Map.of("typeId", typeId("BUG")))).get("id").asLong();
+    call(patch(base() + "/" + id).content("{\"name\":\"고침\"}"), ownerId).andExpect(status().isOk());
+    call(delete(base() + "/" + id), ownerId).andExpect(status().isNoContent());
+  }
+
+  /** 기본 템플릿 지정은 OWNER 전용 — 구성원은 켜기·바꾸기 모두 403, 첫 템플릿 자동 기본은 그대로. */
+  @Test
+  void member_cannot_set_default() throws Exception {
+    long bug = typeId("BUG");
+    save(woodyId, Map.of("typeId", bug, "isDefault", true)).andExpect(status().isForbidden());
+    // 첫 템플릿은 isDefault 를 안 보내도 자동으로 기본이 된다.
+    JsonNode first = json(save(woodyId, Map.of("typeId", bug)).andExpect(status().isOk()));
+    assertThat(first.get("isDefault").asBoolean()).isTrue();
+    long id = first.get("id").asLong();
+    // 본인 템플릿이어도 기본 값을 바꾸는 update 는 403.
+    call(
+            patch(base() + "/" + id)
+                .content(om.writeValueAsString(Map.of("name", "기능 결함", "isDefault", false))),
+            woodyId)
+        .andExpect(status().isForbidden());
+    // 같은 값이면 통과(이름만 바꾸는 수정).
+    call(
+            patch(base() + "/" + id)
+                .content(om.writeValueAsString(Map.of("name", "다른 이름", "isDefault", true))),
+            woodyId)
+        .andExpect(status().isOk());
+    // 기본이 아닌 본인 템플릿을 기본으로 올리는 것도 403.
+    long second = json(save(woodyId, Map.of("typeId", bug, "name", "둘째"))).get("id").asLong();
+    call(
+            patch(base() + "/" + second)
+                .content(om.writeValueAsString(Map.of("name", "둘째", "isDefault", true))),
+            woodyId)
+        .andExpect(status().isForbidden());
+  }
+
+  @Test
+  void member_cannot_reorder() throws Exception {
+    long bug = typeId("BUG");
+    long id = json(save(woodyId, Map.of("typeId", bug))).get("id").asLong();
+    call(
+            put(base() + "/order")
+                .content(om.writeValueAsString(Map.of("typeId", bug, "ids", List.of(id)))),
+            woodyId)
+        .andExpect(status().isForbidden());
+  }
+
+  /** 만든 사람 기록이 없는(이전 데이터·탈퇴자) 템플릿 — createdBy null, OWNER 만 관리. */
+  @Test
+  void legacy_null_created_by() throws Exception {
+    long id = json(save(woodyId, Map.of("typeId", typeId("BUG")))).get("id").asLong();
+    dsl.execute("UPDATE issue_template SET created_by = NULL WHERE id = ?", id);
+    JsonNode list = json(call(get(base()), woodyId).andExpect(status().isOk()));
+    assertThat(list.get(0).get("createdBy").isNull()).isTrue();
+    assertThat(list.get(0).get("viewerCanManage").asBoolean()).isFalse();
+    call(patch(base() + "/" + id).content("{\"name\":\"x\"}"), woodyId)
+        .andExpect(status().isForbidden());
+    call(patch(base() + "/" + id).content("{\"name\":\"x\"}"), ownerId).andExpect(status().isOk());
   }
 
   @Test
