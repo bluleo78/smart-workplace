@@ -230,8 +230,12 @@ export function useIssueCreateForm({
   const [templateVersion, setTemplateVersion] = useState(0);
   // 유형별 기본 템플릿을 한 번만 넣기 위한 표시 — 마지막으로 기본값을 적용한 유형 id(열 때·프로젝트 전환 때 비운다).
   const autoAppliedType = useRef<number | null>(null);
+  // 「바꾸기」 대기 중 사람이 유형을 그 템플릿의 유형으로 바꿔 선택을 유지한 상태인가 — 안내가 사라질 때 템플릿을 적용하는 데 쓴다.
+  const keptPendingTemplate = useRef(false);
   // keepApplied 면 직전 템플릿 원문 기록은 남긴다(프로젝트 전환 — 손대지 않은 템플릿 본문이 새 프로젝트 템플릿으로 바뀌게).
   const resetTemplateState = (keepApplied = false) => {
+    // 창 다시 열기·프로젝트 전환에서 유지 상태가 이어지지 않게 푼다.
+    keptPendingTemplate.current = false;
     setSelectedTemplateId(null);
     if (!keepApplied) setLastAppliedBody(null);
     priorityTouched.current = false;
@@ -317,8 +321,6 @@ export function useIssueCreateForm({
     setValue('priority', p);
   };
 
-  // 「바꾸기」 대기 중 사람이 유형을 그 템플릿의 유형으로 바꿔 선택을 유지한 상태인가 — 안내가 사라질 때 템플릿을 적용하는 데 쓴다.
-  const keptPendingTemplate = useRef(false);
   // 유형이 정해지거나 바뀌면(자동 기본 유형 포함) 그 유형의 기본 템플릿을 넣는다. 템플릿 목록을 받기 전엔 기다린다.
   useEffect(() => {
     if (!open || !templatesUsable || watchedTypeId == null || !templateQuery.isSuccess) return;
@@ -332,6 +334,8 @@ export function useIssueCreateForm({
       return;
     }
     const def = defaultTemplateOf(templates);
+    // 기본 템플릿으로 고르기가 바뀌면 「유지한 상태」는 끝난다 — 남겨 두면 나중에 본문을 비울 때 그 기본 템플릿이 편집칸에 들어간다.
+    keptPendingTemplate.current = false;
     setSelectedTemplateId(def?.id ?? null);
     applyTemplate(def, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
