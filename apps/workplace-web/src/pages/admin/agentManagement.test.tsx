@@ -643,20 +643,18 @@ describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
   })
 })
 
-test('목록 — 이름 옆에 맡을 수 있는 난이도 글자를 보이고, 기본값이면 흐리게 보인다', async () => {
+test('목록 — 이름 옆에 맡을 수 있는 난이도 글자를 보이지 않는다 (WP-2339)', async () => {
   await renderAgents({
     extraAgents: [
       { ...base, id: 110, username: 'dif_set', name: '정한봇', type: 'REGULAR', runtime: 'INTERNAL', runMode: 'SERVER', maxDifficulty: 'HIGH', maxDifficultySource: 'SET', defaultMaxDifficulty: 'LOW', difficultyTool: 'opencode' },
       { ...base, id: 111, username: 'dif_def', name: '기본봇', type: 'REGULAR', runtime: 'INTERNAL', runMode: 'SERVER', maxDifficulty: 'LOW', maxDifficultySource: 'DEFAULT', defaultMaxDifficulty: 'LOW', difficultyTool: 'opencode' },
     ],
   })
-  // 데스크톱 표와 모바일 줄에 같은 testid 가 둘 있을 수 있어 첫 것만 본다.
-  const set = (await screen.findAllByTestId('agent-difficulty-dif_set'))[0]
-  expect(set).toHaveTextContent('상')
-  expect(set).not.toHaveClass('text-muted-foreground')
-  const def = screen.getAllByTestId('agent-difficulty-dif_def')[0]
-  expect(def).toHaveTextContent('하')
-  expect(def).toHaveClass('text-muted-foreground')
+  // 행이 그려진 뒤에도 난이도 글자(상·중·하)가 이름 옆에 없어야 한다 — 난이도는 상세에서만 고른다.
+  // (행이 그려지기 전에 단언하면 아직 안 그려서 거짓으로 통과하므로 행을 먼저 기다린다.)
+  await screen.findByTestId('agent-row-110')
+  expect(screen.queryByTestId('agent-difficulty-dif_set')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('agent-difficulty-dif_def')).not.toBeInTheDocument()
 })
 
 test('기본 → 외부 — PUT 뒤 「연결 방법」이 도움말 외부 도구 연결 절을 열고, 명령의 아이디가 채워지며 복사 단추가 그 명령을 복사한다 (WP-1507)', async () => {
