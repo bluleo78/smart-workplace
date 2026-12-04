@@ -204,7 +204,7 @@ export function useIssueCreateForm({
     () => (templatesUsable ? (templateQuery.data ?? []) : []),
     [templatesUsable, templateQuery.data],
   );
-  // 지금 유형 것(position 순)과 다른 유형 것(유형 id·position 순) 두 묶음 — 고르기 목록이 쓴다.
+  // 지금 유형 것(position 순)과 다른 유형 것(프로젝트 유형 목록 순·그 안에서 position 순, 목록에 없는 유형 제외) 두 묶음 — 고르기 목록이 쓴다.
   const templateGroups = useMemo<{ current: IssueTemplateResponse[]; other: IssueTemplateResponse[] }>(() => {
     const byPosition = (a: IssueTemplateResponse, b: IssueTemplateResponse) => a.position - b.position;
     const current = allTemplates.filter((t) => t.typeId === watchedTypeId).sort(byPosition);
@@ -278,6 +278,7 @@ export function useIssueCreateForm({
   // 고르기 — id null 이 「템플릿 없음」.
   // 다른 유형의 템플릿이면 유형까지 그 템플릿의 유형으로 바꾼다(WP-2357).
   const selectTemplate = (id: number | null) => {
+    keptPendingTemplate.current = false;
     const picked = id === null ? null : (allTemplates.find((t) => t.id === id) ?? null);
     if (picked && picked.typeId !== form.getValues('typeId')) {
       // 주의: 본문을 덮을 수 있는지의 이 사전 판정은 applyTemplate 안의 판정(plan.applyBody·uploadingRef)과 같은 규칙이다 — 한쪽을 바꾸면 다른 쪽도 맞춘다.
@@ -304,6 +305,7 @@ export function useIssueCreateForm({
   };
   // 「바꾸기」 확인 뒤 — 고른 템플릿 값으로 본문·라벨·우선순위를 덮는다.
   const forceApplyTemplate = () => {
+    keptPendingTemplate.current = false;
     const picked = allTemplates.find((t) => t.id === selectedTemplateId);
     if (!picked) return;
     if (picked.typeId !== form.getValues('typeId')) switchTypeTo(picked.typeId);
@@ -315,11 +317,20 @@ export function useIssueCreateForm({
     setValue('priority', p);
   };
 
+  // 「바꾸기」 대기 중 사람이 유형을 그 템플릿의 유형으로 바꿔 선택을 유지한 상태인가 — 안내가 사라질 때 템플릿을 적용하는 데 쓴다.
+  const keptPendingTemplate = useRef(false);
   // 유형이 정해지거나 바뀌면(자동 기본 유형 포함) 그 유형의 기본 템플릿을 넣는다. 템플릿 목록을 받기 전엔 기다린다.
   useEffect(() => {
     if (!open || !templatesUsable || watchedTypeId == null || !templateQuery.isSuccess) return;
     if (autoAppliedType.current === watchedTypeId) return;
     autoAppliedType.current = watchedTypeId;
+    // 「바꾸기」 대기 중(다른 유형 템플릿을 골랐지만 유형은 그대로)에 사람이 유형을 그 템플릿의 유형으로 직접 바꾼 경우 —
+    // 고른 템플릿이 이미 새 유형 것이니 기본 템플릿으로 갈아치우지 않고 선택·안내를 그대로 둔다(본문은 「바꾸기」 확인 때 바뀐다).
+    const chosen = allTemplates.find((t) => t.id === selectedTemplateId);
+    if (chosen && chosen.typeId === watchedTypeId) {
+      keptPendingTemplate.current = true;
+      return;
+    }
     const def = defaultTemplateOf(templates);
     setSelectedTemplateId(def?.id ?? null);
     applyTemplate(def, false);
@@ -352,6 +363,14 @@ export function useIssueCreateForm({
   useEffect(() => {
     const typeUnchanged = prevTypeId.current === watchedTypeId;
     prevTypeId.current = watchedTypeId;
+    // 「바꾸기」 대기 중 유형을 그 템플릿의 유형으로 직접 바꿔 선택을 유지한 경우 — 안내가 사라지면(본문을 비움 등) 고른 템플릿을 적용하고
+    // 대기를 끝낸다. 그대로 두면 선택은 보이는데 값이 안 들어가고, 나중에 본문을 쓸 때 안내가 다시 뜬다.
+    if (typeUnchanged && keptPendingTemplate.current && pickedTemplate && pickedTemplate.typeId === watchedTypeId && !templateBlocked) {
+      keptPendingTemplate.current = false;
+      setBlockedFlag(false);
+      applyTemplate(pickedTemplate, false);
+      return;
+    }
     if (typeUnchanged && pickedTemplate && watchedTypeId != null && pickedTemplate.typeId !== watchedTypeId && !templateBlocked) {
       setSelectedTemplateId(null);
       setBlockedFlag(false);
@@ -566,7 +585,7 @@ export function useIssueCreateForm({
     // 라벨(WP-2311) — 프로젝트 라벨 목록·고른 id·사람이 바꿨는가. setLabelIds 는 사람이 바꿀 때 쓴다(touched 표시).
     labelList, labelIds, setLabelIds,
     // 이슈 템플릿(WP-2311) — 지금 유형·프로젝트 유형 목록에 있는 다른 유형의 묶음·고른 것·고르기·본문을 못 덮었다는 안내·「바꾸기」. setPriority 는 사람이 우선순위를 바꿀 때 쓴다.
-    templateGroups, allTemplates, selectedTemplateId, selectTemplate, templateBlocked, forceApplyTemplate, setPriority,
+    templateGroups, selectedTemplateId, selectTemplate, templateBlocked, forceApplyTemplate, setPriority,
     // 이미지 업로드 중 — 「바꾸기」 잠금에 쓴다(isSubmitting 은 생성 요청까지 섞여 있다).
     uploading,
   };
