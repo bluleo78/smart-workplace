@@ -48,6 +48,8 @@ public final class IssueExportColumns {
           "components",
           "fixVersions",
           "affectsVersions",
+          // WP-2342 MR 상태 — 대표 상태(+MR 이 여럿이면 건수). 웹 BUILTIN_ORDER 와 같은 자리.
+          "mrState",
           // WP-2307 시간 열 — 예상·쓴 시간·남은 시간(남은은 표시값).
           "estimate",
           "spent",
@@ -67,6 +69,10 @@ public final class IssueExportColumns {
           "MID", "보통",
           "LOW", "낮음",
           "LOWEST", "매우 낮음");
+
+  /** MR 대표 상태 코드 → 한글 라벨 — 웹 lib/mrState.ts 의 MR_STATES 라벨과 같다. */
+  private static final Map<String, String> MR_STATE_LABEL =
+      Map.of("OPENED", "열림", "MERGED", "머지됨", "CLOSED", "닫힘");
 
   private IssueExportColumns() {}
 
@@ -177,6 +183,8 @@ public final class IssueExportColumns {
           new IssueExportColumn("수정 버전", i -> join(i.fixVersions(), VersionSummary::name));
       case "affectsVersions" ->
           new IssueExportColumn("영향 버전", i -> join(i.affectsVersions(), VersionSummary::name));
+      // MR 이 없으면 빈 칸, 여럿이면 목록 셀의 툴팁과 같은 「열림 (MR 3건)」.
+      case "mrState" -> new IssueExportColumn("MR 상태", IssueExportColumns::mrStateText);
       case "estimate" -> new IssueExportColumn("예상", i -> durationShort(i.estimateMinutes()));
       // 쓴 시간 0 은 기록이 없다는 뜻이라 목록의 「—」처럼 빈 칸.
       case "spent" ->
@@ -185,6 +193,17 @@ public final class IssueExportColumns {
       case "remaining" -> new IssueExportColumn("남은 시간", i -> durationShort(i.remainingMinutes()));
       default -> throw new IllegalArgumentException(key);
     };
+  }
+
+  /** MR 상태 셀 — 대표 상태 라벨, MR 이 둘 이상이면 「라벨 (MR n건)」(n = 나머지 + 1). 대표가 없으면 빈 문자열. */
+  private static String mrStateText(IssueResponse i) {
+    if (i.mrState() == null) {
+      return "";
+    }
+    String label = MR_STATE_LABEL.getOrDefault(i.mrState(), i.mrState());
+    return i.mrExtra() != null && i.mrExtra() > 0
+        ? label + " (MR " + (i.mrExtra() + 1) + "건)"
+        : label;
   }
 
   /** 커스텀 필드 열 — 머리글은 필드 이름, 값은 이슈의 같은 정의 값(배열은 ", " 로 이음). */

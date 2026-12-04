@@ -3,6 +3,7 @@ package com.workplace.issue.repository;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_DEV_LINK;
 
+import com.workplace.issue.dto.MrSummary;
 import java.util.List;
 import org.jooq.Condition;
 import org.jooq.Select;
@@ -16,7 +17,9 @@ import org.jooq.impl.DSL;
  * 상관(correlated)으로 걸린다.
  *
  * <p>대표 상태는 MR 이 여럿일 때 OPENED &gt; MERGED &gt; CLOSED 순으로 고른 한 개다. 그래서 MERGED 는 「MERGED 가 있고 OPENED
- * 가 없는」, CLOSED 는 「CLOSED 가 있고 OPENED·MERGED 가 없는」 이슈이고, NONE 은 MR 이 하나도 없는 이슈다.
+ * 가 없는」, CLOSED 는 「CLOSED 가 있고 OPENED·MERGED 가 없는」 이슈이고, NONE 은 대표 상태가 없는 이슈 — 알려진 상태({@link
+ * MrSummary#PRIORITY})의 MR 이 하나도 없는 이슈다. 알 수 없는 상태의 MR 만 있는 이슈는 목록 열에서도 대표가 없어 「—」이므로 NONE 에 든다(열과
+ * 필터의 판정을 맞춘다).
  */
 public final class IssueDevLinkConditions {
 
@@ -47,7 +50,7 @@ public final class IssueDevLinkConditions {
   /** 대표 상태가 state 인 이슈 조건 하나. 알 수 없는 값은 아무 이슈도 맞지 않는다(검증은 호출부 몫). */
   private static Condition representativeIs(String state) {
     return switch (state) {
-      case "NONE" -> DSL.notExists(mrOf(null));
+      case "NONE" -> DSL.notExists(knownMr());
       case "OPENED" -> DSL.exists(mrOf("OPENED"));
       case "MERGED" -> DSL.exists(mrOf("MERGED")).and(DSL.notExists(mrOf("OPENED")));
       case "CLOSED" ->
@@ -58,12 +61,20 @@ public final class IssueDevLinkConditions {
     };
   }
 
-  /** 바깥 이슈에 걸린 MR 행 서브쿼리 — state 가 null 이면 상태 무관(MR 전체). */
+  /** 바깥 이슈에 걸린 특정 상태의 MR 행 서브쿼리. */
   private static Select<?> mrOf(String state) {
-    Condition where = ISSUE_DEV_LINK.ISSUE_ID.eq(ISSUE.ID).and(ISSUE_DEV_LINK.KIND.eq(MR));
-    if (state != null) {
-      where = where.and(ISSUE_DEV_LINK.STATE.eq(state));
-    }
-    return DSL.selectOne().from(ISSUE_DEV_LINK).where(where);
+    return DSL.selectOne().from(ISSUE_DEV_LINK).where(mrRows().and(ISSUE_DEV_LINK.STATE.eq(state)));
+  }
+
+  /** 바깥 이슈에 걸린 「알려진 상태」의 MR 행 서브쿼리 — 대표 상태를 낼 수 있는 MR(MrSummary 가 세는 것과 같은 집합). */
+  private static Select<?> knownMr() {
+    return DSL.selectOne()
+        .from(ISSUE_DEV_LINK)
+        .where(mrRows().and(ISSUE_DEV_LINK.STATE.in(MrSummary.PRIORITY)));
+  }
+
+  /** 바깥 이슈의 MR 행(종류 MR) 조건 — 상태는 묻지 않는다. */
+  private static Condition mrRows() {
+    return ISSUE_DEV_LINK.ISSUE_ID.eq(ISSUE.ID).and(ISSUE_DEV_LINK.KIND.eq(MR));
   }
 }

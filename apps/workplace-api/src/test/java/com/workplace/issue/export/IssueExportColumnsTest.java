@@ -9,6 +9,7 @@ import com.workplace.issue.dto.IssueFieldDefResponse;
 import com.workplace.issue.dto.IssueFieldEntry;
 import com.workplace.issue.dto.IssueResponse;
 import com.workplace.issue.dto.IssueTypeSummary;
+import com.workplace.issue.dto.MrSummary;
 import com.workplace.issue.dto.ParentRef;
 import com.workplace.issue.exception.InvalidIssueFilterException;
 import java.time.Instant;
@@ -47,6 +48,24 @@ class IssueExportColumnsTest {
   void emptyColsMeansFixedColumnsOnly() {
     var cols = IssueExportColumns.visible(List.of(), List.of(), i -> "L");
     assertThat(headers(cols)).containsExactly("상태", "ID", "제목", "링크");
+  }
+
+  /** MR 상태 열(WP-2342) — 화면 열과 같은 자리(버전 뒤·시간 앞)에 오고, 값은 대표 라벨(+MR 이 여럿이면 건수), 없으면 빈 칸. */
+  @Test
+  void mrStateColumnFollowsScreenOrderAndFormatsCell() {
+    var cols =
+        IssueExportColumns.visible(List.of("estimate", "mrState", "due"), List.of(), i -> "L");
+    assertThat(headers(cols)).containsExactly("상태", "ID", "제목", "마감", "MR 상태", "예상", "링크");
+    var mr = cols.get(4);
+    var base = issue(1, "t");
+    assertThat(mr.value().apply(base)).isEmpty();
+    assertThat(mr.value().apply(base.withMrSummary(MrSummary.of(List.of("MERGED")))))
+        .isEqualTo("머지됨");
+    assertThat(
+            mr.value()
+                .apply(base.withMrSummary(MrSummary.of(List.of("CLOSED", "OPENED", "MERGED")))))
+        .isEqualTo("열림 (MR 3건)");
+    assertThat(headers(IssueExportColumns.all(DEFS, i -> "L"))).contains("MR 상태");
   }
 
   @Test
@@ -201,8 +220,9 @@ class IssueExportColumnsTest {
     assertThat(cell.apply(5, finished)).isEqualTo("0m");
 
     var h = headers(IssueExportColumns.all(List.of(), i -> "L"));
-    assertThat(h.subList(h.size() - 5, h.size()))
-        .containsExactly("영향 버전", "예상", "쓴 시간", "남은 시간", "링크");
+    // 영향 버전 → MR 상태(WP-2342) → 시간 열 → 링크 — 웹 BUILTIN_ORDER 와 같은 순서.
+    assertThat(h.subList(h.size() - 6, h.size()))
+        .containsExactly("영향 버전", "MR 상태", "예상", "쓴 시간", "남은 시간", "링크");
   }
 
   @Test
