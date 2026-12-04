@@ -141,6 +141,48 @@ describe('IssueSortMenu', () => {
     expect(screen.getByTestId('issue-sort-menu')).toBeInTheDocument();
   });
 
+  // WP-2346 — 「하위 태스크 표시」 체크: 켜짐이 기본, closedLast 없이도(그룹·보드) 보이고, 끈 것도 기본 순서가 아니다.
+  it('하위 태스크 표시 체크가 켜진 채 보이고, 누르면 onChange(false) 를 부르며 메뉴는 열린 채 남는다', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    renderWithProviders(<IssueSortMenu sort={null} onChange={vi.fn()} subtasks={{ on: true, onChange, resetOrder: vi.fn() }} />);
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    const item = await screen.findByTestId('issue-sort-subtasks');
+    expect(item).toHaveAttribute('aria-checked', 'true');
+    expect(item).toHaveTextContent('하위 태스크 표시');
+    await user.click(item);
+    expect(onChange).toHaveBeenCalledWith(false);
+    expect(screen.getByTestId('issue-sort-menu')).toBeInTheDocument();
+  });
+
+  it('subtasks 를 안 넘기면 하위 태스크 표시 항목이 없다', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<IssueSortMenu sort={null} onChange={vi.fn()} />);
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    await screen.findByTestId('issue-sort-menu');
+    expect(screen.queryByTestId('issue-sort-subtasks')).not.toBeInTheDocument();
+  });
+
+  it('하위 태스크를 끈 것만으로 「기본으로」가 활성이고, 누르면 subtasks.resetOrder 를 부른다', async () => {
+    const user = userEvent.setup();
+    const resetOrder = vi.fn();
+    const onChange = vi.fn();
+    renderWithProviders(<IssueSortMenu sort={null} onChange={onChange} subtasks={{ on: false, onChange: vi.fn(), resetOrder }} />);
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    const reset = await screen.findByTestId('issue-sort-reset');
+    expect(reset).not.toHaveAttribute('data-disabled');
+    await user.click(reset);
+    expect(resetOrder).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('하위 태스크가 켜진 기본 상태에서는 「기본으로」가 비활성이다', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<IssueSortMenu sort={null} onChange={vi.fn()} subtasks={{ on: true, onChange: vi.fn(), resetOrder: vi.fn() }} />);
+    await user.click(screen.getByTestId('issue-sort-chip'));
+    expect(await screen.findByTestId('issue-sort-reset')).toHaveAttribute('data-disabled');
+  });
+
   it('Esc 로 닫으면 포커스는 정렬 칩으로 돌아간다(키보드 사용자 — 바깥의 포커스 받는 곳을 누를 때만 막는다)', async () => {
     const user = userEvent.setup();
     renderWithProviders(<IssueSortMenu sort={null} onChange={vi.fn()} />);

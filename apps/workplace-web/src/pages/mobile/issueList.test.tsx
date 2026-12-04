@@ -241,6 +241,43 @@ describe('모바일 이슈 목록 — 툴바', () => {
     expect(screen.getByTestId('mobile-chip-sort')).toHaveTextContent(/^⇅ 정렬$/)
   })
 
+  // WP-2346 — 정렬 시트의 「하위 태스크 표시」 스위치. 그룹 유무와 무관하게 보이고, 끄면 subtasks=off 가 주소에 남는다.
+  test('정렬 시트 — 하위 태스크 표시 스위치로 끄고 켠다(그룹을 묶은 목록에서도 보인다)', async () => {
+    const { user, location } = await open('group=status')
+    await user.click(screen.getByTestId('mobile-chip-sort'))
+    const sheet = await screen.findByTestId('mobile-sort-sheet')
+    const sw = within(sheet).getByTestId('mobile-sort-subtasks')
+    expect(sw).toHaveAttribute('role', 'switch')
+    expect(sw).toHaveAttribute('aria-checked', 'true')
+    await user.click(sw)
+    await waitFor(() => expect(params(location).get('subtasks')).toBe('off'))
+    expect(within(sheet).getByTestId('mobile-sort-subtasks')).toHaveAttribute('aria-checked', 'false')
+    await user.click(within(sheet).getByTestId('mobile-sort-subtasks'))
+    await waitFor(() => expect(params(location).has('subtasks')).toBe(false))
+  })
+
+  test('정렬 시트 — 하위 태스크를 끄면 칩이 활성이고 「기본으로」가 다시 켠다', async () => {
+    const { user, location } = await open('group=none&subtasks=off')
+    await user.click(screen.getByTestId('mobile-chip-sort'))
+    const sheet = await screen.findByTestId('mobile-sort-sheet')
+    const reset = within(sheet).getByTestId('mobile-sort-reset')
+    expect(reset).toBeEnabled()
+    await user.click(reset)
+    await waitFor(() => expect(params(location).has('subtasks')).toBe(false))
+  })
+
+  test('정렬 시트 — 필터 지우기·정렬 변경 뒤에도 subtasks=off 가 남는다', async () => {
+    const { user, location } = await open('subtasks=off&status=IN_PROGRESS')
+    await user.click(await screen.findByTestId('mobile-quick-filter-clear-all'))
+    await waitFor(() => expect(params(location).has('status')).toBe(false))
+    expect(params(location).get('subtasks')).toBe('off')
+    await user.click(screen.getByTestId('mobile-chip-sort'))
+    const sheet = await screen.findByTestId('mobile-sort-sheet')
+    await user.click(within(sheet).getByTestId('mobile-sort-key-dueDate'))
+    await waitFor(() => expect(params(location).get('sort')).toBe('dueDate'))
+    expect(params(location).get('subtasks')).toBe('off')
+  })
+
   test('정렬 시트 — 그룹을 묶은 목록에는 끝난 이슈 아래로 스위치가 없다', async () => {
     const { user } = await open('group=status')
     await user.click(screen.getByTestId('mobile-chip-sort'))

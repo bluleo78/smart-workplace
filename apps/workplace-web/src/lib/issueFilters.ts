@@ -87,16 +87,18 @@ export function withoutSort(f: IssueFilters): IssueFilters {
 }
 
 /**
- * 보기 순서 설정(정렬 + 「끝난 이슈 아래로」 끔·주입값)을 뺀 필터 — filterOnlyKey 용.
+ * 보기 설정(정렬 + 「끝난 이슈 아래로」 끔·주입값 + 「하위 태스크 숨김」(WP-2346))을 뺀 필터 — filterOnlyKey 용.
  * withoutSort 는 일부러 바꾸지 않는다: applySort 가 정렬만 갈아끼울 때 끔 설정을 지켜야 한다.
  */
 export function withoutViewOrder(f: IssueFilters): IssueFilters {
   const base = withoutSort(f);
-  if (base.closedLastOff === undefined && base.closedLast === undefined) return base;
+  if (base.closedLastOff === undefined && base.closedLast === undefined && base.subtasksOff === undefined) return base;
   // withoutSort 와 같게 복사한 뒤 지운다.
   const rest = { ...base };
   delete rest.closedLastOff;
   delete rest.closedLast;
+  // 하위 태스크 숨김은 필터가 아니라 표시 옵션 — 안 지우면 이것만 켜도 「필터 있음」으로 보인다.
+  delete rest.subtasksOff;
   return rest;
 }
 
@@ -132,6 +134,8 @@ export function carrySort(next: URLSearchParams, prev: URLSearchParams): URLSear
   }
   // 「끝난 이슈 아래로」 끔(WP-2103)도 필터가 아니라 보기 옵션이라 같이 남긴다.
   if (prev.get('closedLast') === 'off') next.set('closedLast', 'off');
+  // 「하위 태스크 숨김」(WP-2346)도 필터가 아니라 보기 옵션이라 필터를 지워도 남긴다.
+  if (prev.get('subtasks') === 'off') next.set('subtasks', 'off');
   return next;
 }
 
@@ -214,20 +218,23 @@ export function parseFilters(params: URLSearchParams): IssueFilters {
     ...parseSort(params),
     // 「끝난 이슈 아래로」 끔(WP-2103) — 'off' 만 통과. 기본(켜짐)은 필드를 두지 않는다.
     ...(params.get('closedLast') === 'off' ? { closedLastOff: true as const } : {}),
+    // 「하위 태스크 숨김」(WP-2346) — 'off' 만 통과. 기본(보임)은 필드를 두지 않는다.
+    ...(params.get('subtasks') === 'off' ? { subtasksOff: true as const } : {}),
   };
 }
 
 // 보드·목록 공통 기본 범위(Jira 관례) — 에픽은 작업 카드가 아닌 묶음이라 카드/행으로 보여주지 않고
-// (에픽 패널·타임라인·이슈 상세가 담당), 에픽 하위 이슈는 노출하며, SUBTASK 는 부모 상세에서만 본다.
+// (에픽 패널·타임라인·이슈 상세가 담당), 에픽 하위 이슈는 노출한다. SUBTASK(하위 태스크)는 기본으로 부모와 같이 보이고(WP-2346),
+// subtasksOff(URL subtasks=off)일 때만 서버 excludeSubtasks 로 숨긴다.
 // - 유형 필터를 명시하면 그 선택이 우선한다(EPIC·SUBTASK 유형을 직접 고르면 해당 이슈도 조회 가능).
 // - topLevel=true(에픽 미할당)는 "부모 없는 비에픽" 의미라 유형 필터와 무관하게 에픽을 제외하고,
-//   루트만 보므로 SUBTASK 제외는 URL 값 그대로 둔다.
+//   루트만 보므로 SUBTASK 제외는 URL 값 그대로 둔다. 하위 태스크 숨김 토글(subtasksOff)과도 무관하다.
 // 타임라인은 에픽이 그룹 행이라 이 헬퍼를 쓰지 않는다.
 export function withDefaultIssueScope(f: IssueFilters): IssueFilters {
   const explicitTypes = f.typeIds.length > 0;
   return {
     ...f,
-    excludeSubtasks: f.topLevel || explicitTypes ? f.excludeSubtasks : true,
+    excludeSubtasks: f.topLevel || explicitTypes ? f.excludeSubtasks : !!f.subtasksOff,
     excludeEpics: f.topLevel || !explicitTypes,
     // 종료(완료·취소) 이슈는 활성 사이클 소속만 남긴다(#876). 「완료 모두 보기」를 켜거나 묶음 필터를 명시하면 해제.
     hideInactiveClosed: !f.showAllClosed && !overridesClosedHiding(f),
@@ -247,8 +254,8 @@ export function overridesClosedHiding(f: IssueFilters): boolean {
     !!f.cycleUnassigned ||
     f.milestoneIds.length > 0 ||
     // 버전 필터(WP-888) — 「이슈 목록에서 열기」가 버전 상세처럼 종료 이슈까지 보이도록 숨기지 않는다.
-    // 단 기본 범위의 에픽·하위 작업 제외는 유형 필터를 명시할 때만 풀리므로(withDefaultIssueScope), 목록은 버전 상세와
-    // 달리 에픽·하위 작업을 보이지 않는다 — 건수가 다를 수 있다.
+    // 단 기본 범위의 에픽 제외는 유형 필터를 명시할 때만 풀리므로(withDefaultIssueScope), 목록은 버전 상세와
+    // 달리 에픽을 보이지 않는다(하위 작업은 WP-2346 부터 기본으로 보인다) — 건수가 다를 수 있다.
     // 구성요소(component)는 여전히 숨김을 해제하지 않는다 — 버전은 출시 단위라 끝난 이슈가 정답의 대부분이다.
     f.fixVersionIds.length > 0 ||
     f.fixVersionNone ||
@@ -352,6 +359,8 @@ export function filtersToParams(
   }
   // 「끝난 이슈 아래로」 끔(WP-2103) — 꺼진 때만 명시(기본 켜짐은 빈 정규형). closedLast(API 주입값)는 URL 에 싣지 않는다.
   if (f.closedLastOff) p.set('closedLast', 'off');
+  // 「하위 태스크 숨김」(WP-2346) — 숨긴 때만 명시(기본 보임은 빈 정규형).
+  if (f.subtasksOff) p.set('subtasks', 'off');
   return p;
 }
 

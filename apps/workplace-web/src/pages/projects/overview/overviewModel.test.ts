@@ -44,30 +44,34 @@ const OPEN = 'status=TODO%2CIN_PROGRESS'
 
 describe('이슈 탭 링크 — 늘 쿼리를 단다(조건 없는 주소는 개요로 되돌려진다)', () => {
   it('살펴볼 이슈 「n건 더」 — 기한 지남은 마감이 어제까지인 열린 이슈, 나머지는 조건 필터', () => {
-    expect(attentionHref('WP', 'overdue', TODAY)).toBe(`/projects/WP/issues?${OPEN}&dueTo=2026-11-10`)
-    expect(attentionHref('WP', 'stale', TODAY)).toBe('/projects/WP/issues?stale=true')
-    expect(attentionHref('WP', 'waiting', TODAY)).toBe('/projects/WP/issues?waiting=true')
+    expect(attentionHref('WP', 'overdue', TODAY)).toBe(`/projects/WP/issues?${OPEN}&dueTo=2026-11-10&subtasks=off`)
+    expect(attentionHref('WP', 'stale', TODAY)).toBe('/projects/WP/issues?stale=true&subtasks=off')
+    expect(attentionHref('WP', 'waiting', TODAY)).toBe('/projects/WP/issues?waiting=true&subtasks=off')
     // 달 경계.
-    expect(attentionHref('WP', 'overdue', '2026-12-01')).toBe(`/projects/WP/issues?${OPEN}&dueTo=2026-11-30`)
+    expect(attentionHref('WP', 'overdue', '2026-12-01')).toBe(`/projects/WP/issues?${OPEN}&dueTo=2026-11-30&subtasks=off`)
+  })
+
+  it('개요 링크는 늘 subtasks=off 를 단다 — 개요 숫자는 하위 태스크를 세지 않는다 (WP-2346)', () => {
+    expect(new URL(attentionHref('WP', 'stale', '2026-01-01'), 'http://x').searchParams.get('subtasks')).toBe('off')
   })
 
   it('마감 임박 — 오늘부터 6일 뒤까지(7일)', () => {
-    expect(dueSoonHref('WP', '2026-12-28')).toBe(`/projects/WP/issues?${OPEN}&dueFrom=2026-12-28&dueTo=2027-01-03`)
+    expect(dueSoonHref('WP', '2026-12-28')).toBe(`/projects/WP/issues?${OPEN}&dueFrom=2026-12-28&dueTo=2027-01-03&subtasks=off`)
   })
 
   it('열린 이슈·작업량·최근 활동·에픽', () => {
-    expect(statusHref('WP', 'IN_PROGRESS')).toBe('/projects/WP/issues?status=IN_PROGRESS')
-    expect(unassignedHref('WP')).toBe(`/projects/WP/issues?${OPEN}&assignee=null`)
-    expect(assigneeHref('WP', 5)).toBe(`/projects/WP/issues?${OPEN}&assignee=5`)
-    expect(activityAllHref('WP')).toBe('/projects/WP/issues?sort=updatedAt&direction=desc')
-    expect(epicsHref('WP', 7)).toBe(`/projects/WP/issues?${OPEN}&type=7`)
-    expect(epicsHref('WP', null)).toBe(`/projects/WP/issues?${OPEN}`)
+    expect(statusHref('WP', 'IN_PROGRESS')).toBe('/projects/WP/issues?status=IN_PROGRESS&subtasks=off')
+    expect(unassignedHref('WP')).toBe(`/projects/WP/issues?${OPEN}&assignee=null&subtasks=off`)
+    expect(assigneeHref('WP', 5)).toBe(`/projects/WP/issues?${OPEN}&assignee=5&subtasks=off`)
+    expect(activityAllHref('WP')).toBe('/projects/WP/issues?sort=updatedAt&direction=desc&subtasks=off')
+    expect(epicsHref('WP', 7)).toBe(`/projects/WP/issues?${OPEN}&type=7&subtasks=off`)
+    expect(epicsHref('WP', null)).toBe(`/projects/WP/issues?${OPEN}&subtasks=off`)
   })
 
   it('진행 중 링크 — 사이클 이슈 / 버전 상세 / 열린 이슈', () => {
-    expect(progressLink('WP', createCycleProgress())).toEqual({ label: '사이클 보기', href: '/projects/WP/issues?cycle=3' })
+    expect(progressLink('WP', createCycleProgress())).toEqual({ label: '사이클 보기', href: '/projects/WP/issues?cycle=3&subtasks=off' })
     expect(progressLink('WP', version())).toEqual({ label: '버전 보기', href: '/projects/WP/versions/12' })
-    expect(progressLink('WP', createTrendProgress())).toEqual({ label: '이슈 탭에서 보기', href: `/projects/WP/issues?${OPEN}` })
+    expect(progressLink('WP', createTrendProgress())).toEqual({ label: '이슈 탭에서 보기', href: `/projects/WP/issues?${OPEN}&subtasks=off` })
   })
 })
 

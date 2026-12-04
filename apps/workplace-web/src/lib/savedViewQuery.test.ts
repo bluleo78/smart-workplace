@@ -196,6 +196,11 @@ describe('정렬(sort·direction)', () => {
     expect(savedViewShowsDisplayChoice('group=none&closedLast=off')).toBe(true);
   });
 
+  it('subtasks=off 만 담은 저장 뷰도 보기 선택을 담은 뷰로 보고, 필터로는 세지 않는다 (WP-2346)', () => {
+    expect(savedViewShowsDisplayChoice('group=none&subtasks=off')).toBe(true);
+    expect(queryHasNoFilters('subtasks=off')).toBe(true);
+  });
+
   it('저장 뷰 비교는 정렬 차이를 본다(그룹과 같다)', () => {
     expect(queriesEqualIgnoringView('sort=dueDate&direction=asc', 'sort=dueDate&direction=desc')).toBe(false);
     expect(queriesEqualIgnoringView('direction=asc&sort=dueDate', 'sort=dueDate&direction=asc')).toBe(true);

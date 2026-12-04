@@ -55,6 +55,13 @@ export interface ClosedLastToggle {
   resetOrder: () => void;
 }
 
+/**
+ * 「하위 태스크 표시」(WP-2346) 토글 — 켜짐이 기본이라 끌 때만 URL subtasks=off. 모양은 closedLast 와 같다.
+ * 목록·그룹·보드 어디서나 쓰이므로(closedLast 는 평면 목록 전용) 컨트롤은 늘 값을 만들어 넘기고, 정렬 메뉴·시트가 있으면 항목을 보인다.
+ * resetOrder 는 closedLast 의 것과 같은 한 번의 쓰기(withoutViewOrder)라 「기본으로」가 정렬·끝난 이슈 아래로·하위 태스크 표시를 함께 되돌린다.
+ */
+export type SubtasksToggle = ClosedLastToggle;
+
 /** 필터에 정렬을 입힌다 — null(또는 기본과 같은 정렬)이면 정렬 필드를 지워 기본 정렬로(키를 아예 보내지 않는다). */
 export function applySort(f: IssueFilters, s: IssueSortValue | null): IssueFilters {
   const base = withoutSort(f);

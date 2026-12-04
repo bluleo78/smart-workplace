@@ -9,25 +9,42 @@ import { Switch } from '@/components/ui/switch';
 import { SELECTED_ROW_CLASS, TOGGLE_ON_CLASS } from '@/lib/selectionStyles';
 import { cn } from '@/lib/utils';
 
-import { type ClosedLastToggle, DEFAULT_SORT, type IssueSortValue, sortChipLabel, sortMenuModel } from '../../../../lib/issueSort';
+import {
+  type ClosedLastToggle,
+  DEFAULT_SORT,
+  type IssueSortValue,
+  sortChipLabel,
+  sortMenuModel,
+  type SubtasksToggle,
+} from '../../../../lib/issueSort';
 import { MOBILE_CHIP, MOBILE_CHIP_ACTIVE } from './chipStyles';
 
 export function MobileSortChip({
   sort,
   onChange,
   closedLast,
+  subtasks,
 }: {
   sort: IssueSortValue | null;
   onChange: (next: IssueSortValue | null) => void;
   /** 「끝난 이슈 아래로」(WP-2103) — 그룹 없는 목록에서만 넘긴다. 없으면 줄을 숨긴다. */
   closedLast?: ClosedLastToggle;
+  /** 「하위 태스크 표시」(WP-2346) — 목록·그룹·보드 모두에서 넘긴다. 없으면 줄을 숨긴다. */
+  subtasks?: SubtasksToggle;
 }) {
   const [open, setOpen] = useState(false);
   // 항목·체크·고른 뒤 값은 데스크톱 메뉴와 같은 sortMenuModel — 기본 상태의 체크는 수정일·내림차순이다.
   const { keys, directions } = sortMenuModel(sort);
   // 「끝난 이슈 아래로」를 끈 것도 기본 순서가 아니다(WP-2103 리뷰 후속) — 데스크톱 메뉴와 같게 칩·「기본으로」에 반영한다.
   const closedMixed = closedLast?.on === false;
-  const custom = sort != null || closedMixed;
+  // 하위 태스크를 숨긴 것도 기본이 아니다(WP-2346) — 칩 활성·「기본으로」에 반영한다(칩 문구는 그대로).
+  const custom = sort != null || closedMixed || subtasks?.on === false;
+  // 「기본으로」 — 데스크톱 정렬 메뉴와 같게: 토글의 resetOrder 가 있으면 그것(정렬·표시 옵션 함께), 없으면 정렬만 지운다.
+  const resetToDefault = () => {
+    const toggle = subtasks ?? closedLast;
+    if (toggle) toggle.resetOrder();
+    else onChange(null);
+  };
   return (
     <>
       {/* 고른 정렬이 있거나 끝난 이슈를 섞으면 활성 칩(primary 틴트) — 그룹 칩과 같은 줄에서 「기본 순서가 아님」을 알린다. */}
@@ -49,7 +66,7 @@ export function MobileSortChip({
           <button
             type="button"
             disabled={!custom}
-            onClick={() => (closedLast ? closedLast.resetOrder() : onChange(null))}
+            onClick={resetToDefault}
             data-testid="mobile-sort-reset"
             className="min-h-11 px-2 text-sm text-primary disabled:text-muted-foreground"
           >
@@ -90,6 +107,13 @@ export function MobileSortChip({
             </button>
           ))}
         </div>
+        {/* 하위 태스크 표시(WP-2346) — 스위치 한 줄. 끝난 이슈 아래로 위에 둔다. 「기본으로」가 함께 되돌린다. */}
+        {subtasks && (
+          <label className={cn(MOBILE_SHEET_ROW, 'border-t')}>
+            <span className="min-w-0 flex-1">하위 태스크 표시</span>
+            <Switch checked={subtasks.on} onCheckedChange={subtasks.onChange} data-testid="mobile-sort-subtasks" />
+          </label>
+        )}
         {/* 끝난 이슈 아래로(WP-2103) — 스위치 한 줄. 「기본으로」는 정렬과 이 설정을 함께 되돌린다. */}
         {closedLast && (
           // 행 전체가 label 이라 글자를 눌러도 스위치가 토글된다(MobileViewSheet 의 「완료 모두 보기」와 같은 마크업).
