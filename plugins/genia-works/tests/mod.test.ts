@@ -1210,7 +1210,7 @@ test('start-agent: AI 를 고르고 실행기를 읽는 사이 패널을 닫으�
 
 
 // 세션 하트비트(WP-2353) — 상태 파일(fs.read)과 스크립트(process.run)를 가로채 tool.call 훅의 동작만 본다.
-function heartbeatWorld(on: any, state: string | undefined, failHeartbeat = false) {
+function heartbeatWorld(on: any, state: string | undefined, failHeartbeat = false, reads = { n: 0 }) {
   hbClock = mock.clock(on)
   const calls = stubScripts(on, { 'gw-session-key': { exitCode: 0, stdout: '123-Mon Dec  4 00:00:00 2026\n' } })
   on('process.run', { argv: /gw-heartbeat$/ } as any, () => {
@@ -1218,6 +1218,7 @@ function heartbeatWorld(on: any, state: string | undefined, failHeartbeat = fals
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   })
   on('fs.read', (_$: any, e: any) => {
+    if (String(e.path).includes('/.genia-works/heartbeat/')) reads.n++
     if (state === undefined || !String(e.path).includes('/.genia-works/heartbeat/123-')) throw new Error('ENOENT')
     return { value: state }
   })
@@ -1258,6 +1259,18 @@ test('tool.call 하트비트: 상태 파일이 없으면(IDLE 뒤) 부르지 않
   const r: any = await $.tool.call({ tool: 'Bash', command: 'ls' } as any)
   expect(r.result).toBe('ran')
   await settle()
+  expect(names(calls)).not.toContain('gw-heartbeat')
+})
+
+test('tool.call 하트비트: 상태 파일이 없는 세션도 10분 안에는 파일을 다시 읽지 않는다 (WP-2353 리뷰 후속)', async ($, on) => {
+  const reads = { n: 0 }
+  const calls = heartbeatWorld(on, undefined, false, reads)
+  for (let i = 0; i < 4; i++) {
+    const r: any = await $.tool.call({ tool: 'Bash', command: 'ls' } as any)
+    expect(r.result).toBe('ran')
+    await settle()
+  }
+  expect(reads.n).toBe(1)
   expect(names(calls)).not.toContain('gw-heartbeat')
 })
 
