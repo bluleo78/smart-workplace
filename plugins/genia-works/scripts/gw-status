@@ -20,9 +20,12 @@ fallback() {
 
 # 세션 하트비트 상태 파일(WP-2353) — 서버 보고와 별개로 먼저 적고 지운다(Works 가 띄운 AI 가 아니어서 서버에 묻지 않는 경로도 같다).
 # WORKING + 이슈 키면 「키 + 마지막 하트비트 시각 0」 을 적어 mod 의 tool.call 훅이 곧 하트비트를 보내게 하고, IDLE 이면 지운다. 실패해도 일은 계속한다.
+# WORKING + 이슈 키가 아닌 모든 경우(BLOCKED·이슈 키 없는 WORKING·형식 아닌 키·IDLE)는 파일을 지운다 — 옛 이슈 키가 남아 다음 IDLE 까지 옛 이슈로 하트비트가 가지 않게.
 case "${1:-}" in
   WORKING)
-    if gw_valid_issue_key "${2:-}"; then
+    if ! gw_valid_issue_key "${2:-}"; then
+      gw_heartbeat_clear
+    else
       # 같은 이슈 키로 다시 WORKING 이면 마지막 하트비트 시각을 그대로 둔다 — 시각을 0 으로 덮으면 이슈를 보고할 때마다 하트비트가 곧바로 또 나간다.
       hb_last=0
       hb_file=$(gw_heartbeat_file) || hb_file=""
@@ -33,7 +36,7 @@ case "${1:-}" in
       gw_heartbeat_write "$2" "$hb_last" || true
     fi
     ;;
-  IDLE)
+  *)
     gw_heartbeat_clear
     ;;
 esac

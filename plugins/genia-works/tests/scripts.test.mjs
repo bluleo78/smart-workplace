@@ -4075,10 +4075,12 @@ test('gw-status: WORKING + 이슈 키면 세션 상태 파일에 키와 시각 0
   run('gw-status', ['WORKING', 'WP-9']);
   assert.equal(readFileSync(hbFile(), 'utf8'), 'WP-9\n0\n');
 
-  // 이슈 키 없는 WORKING·형식이 아닌 키는 바꾸지 않는다.
+  // 이슈 키 없는 WORKING·형식이 아닌 키는 옛 키 파일을 지운다(옛 이슈로 하트비트가 가지 않게).
   run('gw-status', ['WORKING', '']);
+  assert.equal(existsSync(hbFile()), false);
+  run('gw-status', ['WORKING', 'WP-9']);
   run('gw-status', ['WORKING', 'wp-1']);
-  assert.equal(readFileSync(hbFile(), 'utf8'), 'WP-9\n0\n');
+  assert.equal(existsSync(hbFile()), false);
 
   const idle = run('gw-status', ['IDLE']);
   assert.equal(idle.stdout, 'RUN\n');
@@ -4119,6 +4121,17 @@ test('gw-status: 같은 이슈 키로 다시 WORKING 이면 마지막 하트비�
   // 다른 이슈면 0 부터 다시.
   run('gw-status', ['WORKING', 'WP-9']);
   assert.equal(readFileSync(hbFile(), 'utf8'), 'WP-9\n0\n');
+});
+
+test('gw-status: BLOCKED 는 옛 키 파일을 지워 다음 IDLE 까지 옛 이슈로 하트비트가 가지 않게 한다 (WP-2353 리뷰 후속)', () => {
+  run('gw-status', ['WORKING', 'WP-1']);
+  assert.equal(readFileSync(hbFile(), 'utf8'), 'WP-1\n0\n');
+  const r = run('gw-status', ['BLOCKED', 'WP-1']);
+  assert.equal(r.status, 0);
+  assert.equal(existsSync(hbFile()), false);
+  // 막힌 뒤 다시 일을 잡으면 다시 적는다.
+  run('gw-status', ['WORKING', 'WP-1']);
+  assert.equal(readFileSync(hbFile(), 'utf8'), 'WP-1\n0\n');
 });
 
 test('gw-status: 세션을 못 찾으면(실행기 조상 없음) 상태 파일 없이 그대로 RUN 종료 0 (WP-2353)', () => {
