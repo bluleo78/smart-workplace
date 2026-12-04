@@ -81,6 +81,8 @@ public class AgentWorkReportService {
 
     // 워크플로우 맞물림(WP-1986) — 무엇이든 저장하기 전에 판정한다: 지금 노드 담당 AI 의 답변 필요·검토 대기는 409 로 거절해 챗 글·이슈 상태·작업
     // 행이 하나도 바뀌지 않고, 차단·실패는 node_run·실행을 같은 트랜잭션에서 멈춘다. 워크플로우 이슈가 아니면 아무것도 하지 않는다.
+    // 반응 없음으로 멈춘 방문의 담당 AI 보고는 살아 있다는 증거라 판정 전에 멈춤을 먼저 푼다(WP-2347) — 같은 트랜잭션·같은 잠금 순서.
+    workflowBridge.resumeOnAgentReport(issue.id(), callerId);
     boolean workflowNode = workflowBridge.onAgentReport(issue.id(), callerId, req.state(), note);
 
     // 종료 상태(COMPLETED·FAILED·CANCELED·REJECTED)는 진행 상태 갱신이 아니라 작업 행을 닫는 신호다.

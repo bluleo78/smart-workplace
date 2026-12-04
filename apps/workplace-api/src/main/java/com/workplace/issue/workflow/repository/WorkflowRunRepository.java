@@ -279,6 +279,23 @@ public class WorkflowRunRepository {
   }
 
   /**
+   * 멈춘(FAILED) 방문을 다시 연다(WP-2347 반응 없음 자동 재개) — ACTIVE 로 되돌리고 error·waiting_reason 을 비운다. FAILED 인
+   * 방문만 바꾸는 조건부 갱신이라 그새 다른 상태가 된 방문은 건드리지 않는다.
+   *
+   * @return 바꿨으면 true
+   */
+  public boolean reopenNodeRun(long nodeRunId) {
+    return dsl.update(NODE_RUN)
+            .set(NODE_RUN.STATUS, "ACTIVE")
+            .setNull(NODE_RUN.WAITING_REASON)
+            .setNull(NODE_RUN.ERROR)
+            .where(NODE_RUN.ID.eq(nodeRunId))
+            .and(NODE_RUN.STATUS.eq("FAILED"))
+            .execute()
+        == 1;
+  }
+
+  /**
    * 이슈들의 활성 실행을 한 문장으로 CANCELED 로 끝낸다(WP-1986 — 이슈 닫기·삭제). 활성인 것만 바꾸므로 활성 실행이 없는 이슈는 아무 일도 없다.
    * revision 을 1 올린다 — 옛 revision 을 든 이동·조치가 409 STALE 로 걸러지게.
    *
@@ -463,6 +480,19 @@ public class WorkflowRunRepository {
         .where(WORKFLOW_RUN_EVENT.RUN_ID.eq(runId))
         .orderBy(WORKFLOW_RUN_EVENT.ID)
         .fetch(WorkflowRunRows::toEvent);
+  }
+
+  /**
+   * 실행의 가장 최근 이벤트 limit 건 — 최신이 앞(id 내림차순) — 하나만 볼 때는 limit 1. 자동 재개(WP-2347)의 이동의 revision
+   * 판정(WP-2347)이 쓴다.
+   */
+  public List<RunEventRow> findLatestEvents(long runId, int limit) {
+    return dsl.selectFrom(WORKFLOW_RUN_EVENT)
+        .where(WORKFLOW_RUN_EVENT.RUN_ID.eq(runId))
+        .orderBy(WORKFLOW_RUN_EVENT.ID.desc())
+        .limit(limit)
+        .fetch()
+        .map(WorkflowRunRows::toEvent);
   }
 
   /** 실행의 한 종류 이벤트만 — 일어난 순서(id 순). 종류는 SQL 로 걸러 다른 이벤트를 읽지 않는다(WP-1986). */

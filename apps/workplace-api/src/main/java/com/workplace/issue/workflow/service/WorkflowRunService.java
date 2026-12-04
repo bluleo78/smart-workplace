@@ -542,8 +542,30 @@ public class WorkflowRunService {
       // 옛 실행을 겨눈 새 이동 — 요청자가 본 실행이 이미 지나갔으니 지금 실행 기준으로 다시 보게 한다.
       throw staleNow(run);
     }
+    // WP-2347: 반응 없음으로 멈춘 방문의 담당 AI 가 이동하면 멈춤이 근거를 잃는다 — 판정(revision·멈춤 검사) 전에 풀고 푼 뒤 revision 으로
+    // 이어 간다(보고가 먼저 풀어 준 직후의 낡은 revision 도 좁게 받는다). 이동이 다른 까닭으로 거절되면 트랜잭션이 풀림까지 되돌린다.
+    // 멈춘 실행이거나 revision 이 낡은 RUNNING 일 때만 물어 보통 이동은 추가 조회가 없다.
+    RunRow target = run;
+    MoveRequest effective = req;
+    if (RunState.SUSPENDED.equals(run.status())
+        || (RunState.RUNNING.equals(run.status()) && req.expectedRevision() < run.revision())) {
+      Integer revision =
+          agentWorkBridge.prepareMove(
+              issue.id(), run, req.fromNode(), req.expectedRevision(), actorId);
+      if (revision != null) {
+        if (RunState.SUSPENDED.equals(run.status())) {
+          target = runRepository.findRun(run.id()).orElse(run); // 푼 뒤의 실행 모습
+        }
+        effective = req.withExpectedRevision(revision);
+      }
+    }
     return advance(
-        project, issue, run, req, new MoveActor(actorId, isManager(project, actorId)), null);
+        project,
+        issue,
+        target,
+        effective,
+        new MoveActor(actorId, isManager(project, actorId)),
+        null);
   }
 
   /**

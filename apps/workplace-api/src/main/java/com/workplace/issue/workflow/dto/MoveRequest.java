@@ -42,6 +42,21 @@ public record MoveRequest(
     @Size(max = 10) List<Long> fileIds,
     List<String> options) {
 
+  /** expectedRevision 만 바꾼 사본 — 자동 재개(WP-2347) 뒤 이어 갈 revision 으로 판정하게 한다. */
+  public MoveRequest withExpectedRevision(int revision) {
+    return new MoveRequest(
+        fromNode,
+        outcome,
+        outputs,
+        assigneeIds,
+        comment,
+        revision,
+        idempotencyKey,
+        runId,
+        fileIds,
+        options);
+  }
+
   /** runId 없이 만든다 — 지금 실행을 겨눈 요청(서버 안 호출·테스트용). */
   public MoveRequest(
       String fromNode,

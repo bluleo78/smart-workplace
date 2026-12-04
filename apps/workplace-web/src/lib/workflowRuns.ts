@@ -2,7 +2,7 @@
 // 이슈 하나에 걸린 실행의 시작·이동·조치는 lib/workflow.ts, 정의 편집·게시는 lib/workflows.ts. 응답 모양은 서버 WorkflowRunPage·WorkflowRunDetail·MyWorkflowTurn 과 같다.
 import { MENTION_TOKEN } from '@/components/mentions/chatMarkdown'
 
-import { ACTIVE_RUN_STATUSES, isQuestionPathNode, type RunStatus, type WorkflowUser } from './workflow'
+import { ACTIVE_RUN_STATUSES, isQuestionPathNode, type RunStatus, UNRESPONSIVE_LABEL, type WorkflowUser } from './workflow'
 import { outcomeDisplayName } from './workflowNames'
 import type { WorkflowModel } from './workflows'
 
@@ -97,6 +97,44 @@ export interface WorkflowRunEvent {
 export function unresponsiveMessage(e: WorkflowRunEvent): string | null {
   const m = e.payload?.['message']
   return typeof m === 'string' && m !== '' ? m : null
+}
+
+/**
+ * 지금 방문(nodeRunId)에 묶인 멈춤 이벤트(NODE_UNRESPONSIVE·NODE_BLOCKED·NODE_FAILED) 중 가장 최근 것이 반응 없음이면 그 이벤트를 돌려준다.
+ * 서버 WorkflowRunViews.suspendReason 과 같은 규칙 — 자동 재개가 같은 방문을 다시 열어 뒤의 차단·실패가 앞의 반응 없음을 덮을 수 있다.
+ * events 는 일어난 순서(오래된 것 먼저)다. 아니면 undefined.
+ */
+export function latestUnresponsiveForVisit(events: readonly WorkflowRunEvent[], visitId: number | string): WorkflowRunEvent | undefined {
+  const newest = [...events]
+    .reverse()
+    .find((e) => (e.type === 'NODE_UNRESPONSIVE' || e.type === 'NODE_BLOCKED' || e.type === 'NODE_FAILED') && e.payload?.['nodeRunId'] === visitId)
+  return newest?.type === 'NODE_UNRESPONSIVE' ? newest : undefined
+}
+
+/** 이동 기록에 섞는 이벤트 줄 — unresponsive(담당 AI 반응 없음) · resumed(자동 재개, WP-2347). */
+export interface RunLogEvent {
+  kind: 'unresponsive' | 'resumed'
+  id: string
+  at: string
+  text: string
+}
+
+/**
+ * 실행 이벤트를 이동 기록 줄로 바꾼다 — NODE_UNRESPONSIVE 는 「담당 AI 반응 없음 — 설명」(설명 없으면 뺌),
+ * NODE_RESUMED(WP-2347, 반응 없음으로 멈춘 실행을 담당 AI 보고·이동이 푼 것)는 「자동 재개 — 사유」. 그 밖의 종류는 뺀다.
+ */
+export function runLogEvents(events: readonly WorkflowRunEvent[]): RunLogEvent[] {
+  const lines: RunLogEvent[] = []
+  for (const e of events) {
+    if (e.type === 'NODE_UNRESPONSIVE') {
+      const message = unresponsiveMessage(e)
+      if (message != null) lines.push({ kind: 'unresponsive', id: `ev-${e.id}`, at: e.at, text: `${UNRESPONSIVE_LABEL} — ${message}` })
+    } else if (e.type === 'NODE_RESUMED') {
+      const reason = e.payload?.['reason']
+      lines.push({ kind: 'resumed', id: `ev-${e.id}`, at: e.at, text: `자동 재개 — ${typeof reason === 'string' && reason !== '' ? reason : '담당 AI 보고로 자동 재개'}` })
+    }
+  }
+  return lines
 }
 
 /** 내 작업 「내 차례」 한 줄. */

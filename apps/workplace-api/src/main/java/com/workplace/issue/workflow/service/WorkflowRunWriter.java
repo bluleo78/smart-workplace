@@ -72,6 +72,21 @@ class WorkflowRunWriter {
   /** 담당 AI 가 설정한 시간 안에 반응하지 않아 서버가 실행을 멈춤(WP-2246) — payload 에 nodeRunId. */
   static final String NODE_UNRESPONSIVE = "NODE_UNRESPONSIVE";
 
+  /** 방문을 멈추는 이벤트 종류 — 방문의 멈춘 까닭을 가릴 때 이 셋 중 가장 최근 것을 본다. */
+  static final List<String> SUSPEND_EVENTS = List.of(NODE_UNRESPONSIVE, NODE_BLOCKED, NODE_FAILED);
+
+  /** 이벤트 payload 의 nodeRunId(방문 id) — 없거나 숫자가 아니면 null. */
+  static Long visitIdOf(ObjectMapper objectMapper, RunEventRow ev) {
+    JsonNode id = objectMapper.readTree(ev.payloadJson()).get("nodeRunId");
+    return id != null && id.isNumber() ? id.asLong() : null;
+  }
+
+  /**
+   * 반응 없음으로 멈춘 방문의 담당 AI 가 보고·이동해 서버가 멈춤을 스스로 풂(WP-2347) — payload
+   * node·nodeRunId·reason·via(REPORT|MOVE), 행위자는 그 AI. 쓰는 곳은 {@link WorkflowAgentWorkBridge}.
+   */
+  static final String NODE_RESUMED = "NODE_RESUMED";
+
   /** 이슈 닫기·삭제(WP-1986)나 조치 CANCEL 로 실행이 취소됨. 쓰는 곳은 {@link WorkflowAgentWorkBridge}. */
   static final String RUN_CANCELED = "RUN_CANCELED";
 
@@ -531,9 +546,9 @@ class WorkflowRunWriter {
     }
     Set<Long> ids = new HashSet<>();
     for (RunEventRow ev : runRepository.findEvents(runId, RETRIED)) {
-      JsonNode id = objectMapper.readTree(ev.payloadJson()).get("nodeRunId");
-      if (id != null && id.isNumber()) {
-        ids.add(id.asLong());
+      Long id = visitIdOf(objectMapper, ev);
+      if (id != null) {
+        ids.add(id);
       }
     }
     return ids;
