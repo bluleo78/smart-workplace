@@ -4178,3 +4178,53 @@ test('gw-heartbeat: 실패(옛 서버 404·닿지 못함)는 한 줄만 알리�
   assert.equal(down.status, 0);
   assert.match(down.stderr, /^gw-heartbeat: /);
 });
+
+// ---------------------------------------------------------------- gw-heartbeat-turn (WP-2354)
+
+/** gw-heartbeat-turn 을 가짜 gw-heartbeat(받은 인자를 calls 파일에 적는다)와 같은 폴더에 복사해 돌린다. */
+function runTurn(args) {
+  const dir = join(dirname(table), 'turn-scripts');
+  mkdirSync(dir, { recursive: true });
+  for (const f of ['gw-heartbeat-turn', 'gw-lib.sh']) cpSync(join(scripts, f), join(dir, f));
+  writeFileSync(join(dir, 'gw-heartbeat'), '#!/bin/sh\necho "$1" >> "' + join(dirname(table), 'calls') + '"\n', { mode: 0o755 });
+  const r = spawnSync(join(dir, 'gw-heartbeat-turn'), args, {
+    encoding: 'utf8',
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, FAKE_PS_TABLE: table, GW_PRUNE_PS_ONLY: '1' },
+  });
+  const calls = existsSync(join(dirname(table), 'calls')) ? readFileSync(join(dirname(table), 'calls'), 'utf8').trim().split('\n') : [];
+  return { status: r.status, calls };
+}
+
+/** 하트비트 상태 파일 하나를 만든다 — 이름은 "<pid>-<시작시각>", 내용은 "<이슈 키>\n0\n". */
+function putHb(pid, content) {
+  const d = join(home, '.genia-works', 'heartbeat');
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, `${pid}-Thu_Oct_15_06_00_00_2026`), content);
+}
+
+test('gw-heartbeat-turn: 인자 pid 와 같거나 그 자손인 세션의 이슈 키로만 gw-heartbeat 를 부른다 (WP-2354)', () => {
+  setTable([
+    ['300', '1', 'Thu Oct 15 06:00:00 2026', 'sh runner'],
+    ['310', '300', 'Thu Oct 15 06:00:00 2026', 'node mid'],
+    ['320', '310', 'Thu Oct 15 06:00:00 2026', 'opencode run'],
+    ['900', '1', 'Thu Oct 15 06:00:00 2026', 'claude other'],
+  ]);
+  putHb(300, 'WP-1\n0\n');
+  putHb(320, 'WP-2\n0\n');
+  putHb(900, 'WP-3\n0\n');
+  const r = runTurn(['300']);
+  assert.equal(r.status, 0);
+  assert.deepEqual(r.calls.sort(), ['WP-1', 'WP-2']);
+});
+
+test('gw-heartbeat-turn: 숫자 아닌 인자·파일 없음·이슈 키 형식 아님·죽은 세션은 부르지 않고 종료 0 (WP-2354)', () => {
+  setTable([['300', '1', 'Thu Oct 15 06:00:00 2026', 'sh runner']]);
+  assert.deepEqual(runTurn(['abc']), { status: 0, calls: [] });
+  assert.deepEqual(runTurn([]), { status: 0, calls: [] });
+  assert.deepEqual(runTurn(['300']), { status: 0, calls: [] });
+  putHb(300, 'wp-1"x\n0\n');
+  assert.deepEqual(runTurn(['300']), { status: 0, calls: [] });
+  // ps 표에 없는 세션(죽음)의 파일은 건너뛴다.
+  putHb(777, 'WP-5\n0\n');
+  assert.deepEqual(runTurn(['777']), { status: 0, calls: [] });
+});

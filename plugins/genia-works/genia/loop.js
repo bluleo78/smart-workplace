@@ -572,6 +572,57 @@ export function watchEvents({
   }
 }
 
+// 턴 하트비트 간격 — 서버가 「살아 있는 세션」으로 보는 기준(10분)보다 길지 않게 10분마다 보낸다(WP-2354).
+export const TURN_HEARTBEAT_MS = 10 * 60 * 1000
+
+/**
+ * 구동기가 도는 턴(Codex·OpenCode 자식 한 회차) 동안 intervalMs 마다 gw-heartbeat-turn <pid> 를 띄운다(WP-2354).
+ * 왜: 이 프로그램들은 Claude Code 와 달리 도구 호출 hook 이 없어, 긴 턴 동안 하트비트가 끊겨 세션이 죽은 것으로 보이기 때문.
+ * getPid() 가 undefined 면 그 회는 건너뛰고, 하트비트 실패·spawn 오류는 삼켜 구동기 회차를 막지 않는다. stop() 뒤엔 더 띄우지 않는다.
+ * spawn·타이머는 테스트용 주입 자리다. 돌려주는 값: { stop() }.
+ */
+export function startTurnHeartbeat({
+  scriptsDir,
+  getPid,
+  intervalMs = TURN_HEARTBEAT_MS,
+  spawn = nodeSpawn,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+}) {
+  let timer
+  let stopped = false
+
+  function schedule() {
+    timer = setTimer(tick, intervalMs)
+    // 타이머가 구동기 종료를 붙잡지 않게 한다(실제 Node 타이머만 unref 가 있다).
+    timer?.unref?.()
+  }
+
+  function tick() {
+    timer = undefined
+    if (stopped) return
+    try {
+      const pid = getPid()
+      if (pid !== undefined) {
+        const c = spawn(scriptsDir + '/gw-heartbeat-turn', [String(pid)], { stdio: 'ignore' })
+        c?.on?.('error', () => {}) // 띄우지 못해도 회차에는 영향이 없다.
+      }
+    } catch {
+      // 삼킨다 — 하트비트는 부가 기능이다.
+    }
+    if (!stopped) schedule()
+  }
+
+  schedule()
+  return {
+    stop() {
+      stopped = true
+      if (timer !== undefined) clearTimer(timer)
+      timer = undefined
+    },
+  }
+}
+
 /**
  * work-loop 인자의 --queue 라벨 — 「--queue "AI 개발팀"」·「--queue 'AI 개발팀'」·「--queue 라벨」·「--queue=라벨」(= 뒤도 따옴표 가능).
  * 없으면 undefined(판정의 대기열 비교에 쓴다, WP-2331).
