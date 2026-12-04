@@ -104,6 +104,12 @@ public class IssueHistory extends TableImpl<IssueHistoryRecord> {
      */
     public final TableField<IssueHistoryRecord, Long> TENANT_ID = createField(DSL.name("tenant_id"), SQLDataType.BIGINT.nullable(false).defaultValue(DSL.field(DSL.raw("(NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::bigint"), SQLDataType.BIGINT)), this, "");
 
+    /**
+     * The column <code>public.issue_history.actor_label</code>. 행위자(actor_id)가
+     * 없는 이력의 표시 이름(예: GitLab 연동, WP-2343). NULL 이면 시스템
+     */
+    public final TableField<IssueHistoryRecord, String> ACTOR_LABEL = createField(DSL.name("actor_label"), SQLDataType.CLOB, this, "행위자(actor_id)가 없는 이력의 표시 이름(예: GitLab 연동, WP-2343). NULL 이면 시스템");
+
     private IssueHistory(Name alias, Table<IssueHistoryRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

@@ -182,6 +182,16 @@ class ProjectOverviewServiceTest extends IntegrationTestBase {
         .execute();
   }
 
+  /** 행위자 없는 이력에 표시 이름(actor_label)을 단다 — 「GitLab 연동」 같은 연동이 한 일(WP-2343). */
+  private void labeledSystemHistory(long issueId, String label, String type, OffsetDateTime at) {
+    dsl.insertInto(ISSUE_HISTORY)
+        .set(ISSUE_HISTORY.ISSUE_ID, issueId)
+        .set(ISSUE_HISTORY.ACTOR_LABEL, label)
+        .set(ISSUE_HISTORY.EVENT_TYPE, type)
+        .set(ISSUE_HISTORY.CREATED_AT, at)
+        .execute();
+  }
+
   private void comment(long issueId, long authorId, OffsetDateTime at, boolean deleted) {
     dsl.insertInto(ISSUE_COMMENT)
         .set(ISSUE_COMMENT.ISSUE_ID, issueId)
@@ -794,6 +804,30 @@ class ProjectOverviewServiceTest extends IntegrationTestBase {
     assertThat(groups.get(0).actor().active()).isTrue();
     assertThat(groups.get(0).count()).isEqualTo(2);
     assertThat(groups.get(1).actor().id()).isEqualTo(a);
+  }
+
+  /**
+   * WP-2343 — 행위자 없는 이력에 표시 이름(actor_label)이 있으면 「시스템」 대신 그 이름으로 보이고, 이름이 다른 시스템 주체(「GitLab 연동」과
+   * 「시스템」)는 한 묶음으로 합쳐지지 않는다.
+   */
+  @Test
+  void activity_uses_actor_label_for_system_history() {
+    long a = human("가");
+    var p = project(a);
+    long i1 = open(a, p);
+    long i2 = open(a, p);
+
+    // 최신 → 과거: GitLab 연동 상태×1(i1) / 시스템 상태×1(i2, 라벨 없음)
+    labeledSystemHistory(i1, "GitLab 연동", "STATUS_CHANGED", kst("2026-11-11T10:00:00"));
+    history(i2, null, "STATUS_CHANGED", kst("2026-11-11T09:00:00"));
+
+    List<ActivityGroup> groups = overview(a, p).activity();
+
+    assertThat(groups).hasSize(2);
+    assertThat(groups.get(0).actor().id()).isNull();
+    assertThat(groups.get(0).actor().name()).isEqualTo("GitLab 연동");
+    assertThat(groups.get(0).actor().kind()).isEqualTo(UserSummary.SYSTEM_KIND);
+    assertThat(groups.get(1).actor().name()).isEqualTo(UserSummary.SYSTEM_NAME);
   }
 
   @Test

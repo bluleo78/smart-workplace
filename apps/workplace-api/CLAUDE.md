@@ -8,7 +8,7 @@ Smart Workplace 의 **모듈러 모놀리스 백엔드**. identity(인증·권�
 
 새 도메인 모듈을 추가할 때의 원칙: 같은 프로세스 안에 모듈로 추가하고, 다른 도메인 패키지를 직접 import 하지 않는다 (`global` 만 의존, 도메인 간 통신은 이벤트).
 
-예외(WP-2340): `devlink` 는 **읽기 전용 조회**를 위해 `agentruntime`(AI 저장소 토큰 — `AgentRepoCredentialService`·`AgentRepoCredentialRepository`·`RepoHosts`), `issue`(`IssueService.resolveAccessibleIssueId` 접근 확인·`IssueHistoryRepository`·`IssueHistoryEventType`·`IssueKeys` 이력 기록), `project`(`ProjectMemberRepository`·`MemberResponse` 멤버 AI 판별), `user`(`UserKind`)를 직접 import 한다. 이슈 접근 권한·이력 형식·토큰 선택 규칙을 두 군데 복제하지 않으려는 것이다 — 새 import 를 늘리지 말고, 늘어나면 global 포트로 돌린다.
+예외(WP-2340): `devlink` 는 **읽기 조회·프로젝트 설정 권한 확인·MR 열림 시 이슈 자동 시작(WP-2343, 이슈 상태 쓰기)** 을 위해 `agentruntime`(AI 저장소 토큰 — `AgentRepoCredentialService`·`AgentRepoCredentialRepository`·`RepoHosts`), `issue`(`IssueService.resolveAccessibleIssueId` 접근 확인·`IssueHistoryRepository`·`IssueHistoryEventType`·`IssueKeys` 이력 기록, 상태 자동 변경(WP-2343)의 `IssueRepository.findById`·`IssueRepository.startIfTodo`·`ProjectStatusRepository.findDefault`·`IssueStatuses`), `project`(`ProjectMemberRepository`·`MemberResponse` 멤버 AI 판별, `ProjectAccessGuard` 프로젝트 설정 API(WP-2343)의 접근 확인 — 저장소 주소 PATCH 와 같은 권한 규칙을 재사용하고 중복 구현하지 않는다), `user`(`UserKind`)를 직접 import 한다. 이슈 접근 권한·이력 형식·토큰 선택 규칙을 두 군데 복제하지 않으려는 것이다 — 새 import 를 늘리지 말고, 늘어나면 global 포트로 돌린다.
 
 ## Commands
 
@@ -55,7 +55,7 @@ Smart Workplace 의 **모듈러 모놀리스 백엔드**. identity(인증·권�
 | `view` | Saved View — 필터 조건 저장·공유 |
 | `chat` | 이슈 컨텍스트 채팅 — 메시지·@멘션·읽음·수정/삭제·SSE, AI/담당자 양방향 |
 | `messaging` | 팀 채팅 — 공개/비공개 채널·CRUD·탐색·멤버 역할(OWNER/ADMIN/MEMBER)·메시지·SSE (Phase 1·2) |
-| `devlink` | GitLab 저장소 주기 조회(2분)로 이슈 키가 든 브랜치·커밋·MR 을 이슈에 연결 저장 · 이슈 개발 정보 API (WP-2302) |
+| `devlink` | GitLab 저장소 주기 조회(2분)로 이슈 키가 든 브랜치·커밋·MR 을 이슈에 연결 저장 · 이슈 개발 정보 API (WP-2302) · 프로젝트 개발 연동 설정 API(`/projects/{key}/dev-sync`, WP-2343) |
 
 ### 데이터 접근: jOOQ (not JPA)
 

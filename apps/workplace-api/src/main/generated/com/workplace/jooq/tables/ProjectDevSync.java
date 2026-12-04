@@ -104,6 +104,12 @@ public class ProjectDevSync extends TableImpl<ProjectDevSyncRecord> {
      */
     public final TableField<ProjectDevSyncRecord, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
 
+    /**
+     * The column <code>public.project_dev_sync.auto_status</code>. MR 상태에 따라 이슈
+     * 상태를 자동 변경할지(WP-2343). 기본 FALSE
+     */
+    public final TableField<ProjectDevSyncRecord, Boolean> AUTO_STATUS = createField(DSL.name("auto_status"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("false"), SQLDataType.BOOLEAN)), this, "MR 상태에 따라 이슈 상태를 자동 변경할지(WP-2343). 기본 FALSE");
+
     private ProjectDevSync(Name alias, Table<ProjectDevSyncRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

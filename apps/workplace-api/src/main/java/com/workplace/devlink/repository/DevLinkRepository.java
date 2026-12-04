@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
+import org.jooq.Field;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
@@ -43,13 +44,17 @@ public class DevLinkRepository {
   /** 조회 대상 후보 — 저장소 주소가 있는 프로젝트와 동기화 켬 여부(행이 없으면 켬). */
   public record Candidate(long id, String repositoryUrl, boolean enabled) {}
 
-  /** 프로젝트 동기화 상태 한 행 — syncedRepositoryUrl 은 마지막 성공 때 읽은 저장소 주소(모르면 null). */
+  /**
+   * 프로젝트 동기화 상태 한 행 — syncedRepositoryUrl 은 마지막 성공 때 읽은 저장소 주소(모르면 null). autoStatus 는 MR 상태로 이슈
+   * 상태를 자동 변경할지(WP-2343, 기본 끔).
+   */
   public record SyncState(
       boolean enabled,
       Instant lastSyncedAt,
       Instant lastAttemptAt,
       String lastError,
-      String syncedRepositoryUrl) {}
+      String syncedRepositoryUrl,
+      boolean autoStatus) {}
 
   /**
    * 이슈에 연결할 브랜치·커밋·MR 한 건.
@@ -297,7 +302,8 @@ public class DevLinkRepository {
             PROJECT_DEV_SYNC.LAST_SYNCED_AT,
             PROJECT_DEV_SYNC.LAST_ATTEMPT_AT,
             PROJECT_DEV_SYNC.LAST_ERROR,
-            PROJECT_DEV_SYNC.SYNCED_REPOSITORY_URL)
+            PROJECT_DEV_SYNC.SYNCED_REPOSITORY_URL,
+            PROJECT_DEV_SYNC.AUTO_STATUS)
         .from(PROJECT_DEV_SYNC)
         .where(PROJECT_DEV_SYNC.PROJECT_ID.eq(projectId))
         .fetchOptional(
@@ -307,7 +313,46 @@ public class DevLinkRepository {
                     toInstant(r.value2()),
                     toInstant(r.value3()),
                     r.value4(),
-                    r.value5()));
+                    r.value5(),
+                    Boolean.TRUE.equals(r.value6())));
+  }
+
+  /**
+   * 프로젝트 개발 연동 설정(조회 켬 여부·상태 자동 변경)을 저장한다(WP-2343) — 행이 없으면 만든다. null 인자는 바꾸지 않는다(행이 새로 만들어질 때는 조회
+   * 켬·상태 자동 변경 끔이 기본). 동기화 결과 칸(커서·오류 등)은 건드리지 않으며, 반대로 {@link #upsertSync} 도 이 두 값을 건드리지 않는다.
+   *
+   * <p><b>단 한 가지 예외</b>: 조회가 꺼져 있던 행을 켜면(false → true) 커서(last_synced_at)를 비운다. 꺼 둔 동안은 조회가 돌지 않아
+   * 커서가 낡았고, 그대로 두면 다시 켠 뒤 첫 조회가 보통 회차로 잡혀 꺼 둔 사이 열린 MR 이 모두 「처음 본 MR」이 되어 걸린 할 일 이슈가 한꺼번에 진행 중으로
+   * 바뀐다. 커서가 없으면 그 조회는 첫 조회({@code DevLinkSyncService.Target#firstSync})라 연결만 저장하고 상태는 바꾸지
+   * 않는다(WP-2343).
+   */
+  public void upsertSettings(long projectId, Boolean enabled, Boolean autoStatus) {
+    dsl.insertInto(PROJECT_DEV_SYNC)
+        .set(PROJECT_DEV_SYNC.PROJECT_ID, projectId)
+        .set(PROJECT_DEV_SYNC.ENABLED, enabled == null ? Boolean.TRUE : enabled)
+        .set(PROJECT_DEV_SYNC.AUTO_STATUS, autoStatus == null ? Boolean.FALSE : autoStatus)
+        .onConflict(PROJECT_DEV_SYNC.PROJECT_ID)
+        .doUpdate()
+        .set(
+            PROJECT_DEV_SYNC.ENABLED,
+            DSL.coalesce(DSL.val(enabled, PROJECT_DEV_SYNC.ENABLED), PROJECT_DEV_SYNC.ENABLED))
+        .set(
+            PROJECT_DEV_SYNC.AUTO_STATUS,
+            DSL.coalesce(
+                DSL.val(autoStatus, PROJECT_DEV_SYNC.AUTO_STATUS), PROJECT_DEV_SYNC.AUTO_STATUS))
+        // 꺼 둔 행을 켜면 낡은 커서를 비운다(메서드 주석) — ON CONFLICT 의 SET 식은 갱신 전 행 값을 읽으므로 ENABLED 는 켜기 전 값이다.
+        .set(PROJECT_DEV_SYNC.LAST_SYNCED_AT, cursorAfterSettings(enabled))
+        .set(PROJECT_DEV_SYNC.UPDATED_AT, OffsetDateTime.now())
+        .execute();
+  }
+
+  /** 설정 저장 뒤의 커서 식 — 조회를 켜는 요청이고 저장돼 있던 값이 꺼짐이면 null, 그 밖에는 기존 커서 그대로. */
+  private static Field<OffsetDateTime> cursorAfterSettings(Boolean enabled) {
+    if (!Boolean.TRUE.equals(enabled)) return PROJECT_DEV_SYNC.LAST_SYNCED_AT;
+    return DSL.when(
+            PROJECT_DEV_SYNC.ENABLED.isFalse(),
+            DSL.inline((OffsetDateTime) null, PROJECT_DEV_SYNC.LAST_SYNCED_AT))
+        .otherwise(PROJECT_DEV_SYNC.LAST_SYNCED_AT);
   }
 
   /**

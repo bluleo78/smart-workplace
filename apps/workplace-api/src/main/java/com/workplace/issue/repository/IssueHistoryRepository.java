@@ -26,10 +26,13 @@ public class IssueHistoryRepository {
     OffsetDateTime created = r.get(ISSUE_HISTORY.CREATED_AT);
     // 행위자가 없으면 시스템(워크플로우 일정 등, WP-2185)이 한 일이다 — 이름·종류를 시스템으로 채운다.
     Long actorId = r.get(ISSUE_HISTORY.ACTOR_ID);
+    // 행위자 없는 이력에 라벨(예: 「GitLab 연동」, WP-2343)이 있으면 「시스템」 대신 그 라벨을 이름으로 쓴다. 종류는 그대로 SYSTEM.
+    String actorName =
+        UserSummary.actorName(actorId, r.get(USER.NAME), r.get(ISSUE_HISTORY.ACTOR_LABEL));
     return new IssueHistoryEntryResponse(
         r.get(ISSUE_HISTORY.ID),
         actorId,
-        UserSummary.actorName(actorId, r.get(USER.NAME)),
+        actorName,
         UserSummary.actorKind(actorId, r.get(USER.KIND)),
         r.get(ISSUE_HISTORY.EVENT_TYPE),
         r.get(ISSUE_HISTORY.FROM_VALUE),
@@ -43,6 +46,7 @@ public class IssueHistoryRepository {
     return dsl.select(
             ISSUE_HISTORY.ID,
             ISSUE_HISTORY.ACTOR_ID,
+            ISSUE_HISTORY.ACTOR_LABEL,
             USER.NAME,
             USER.KIND,
             USER.USERNAME,
@@ -60,8 +64,8 @@ public class IssueHistoryRepository {
   }
 
   /**
-   * 이력 한 건 INSERT — createdAt 이 있으면 그 시각(가져오기가 원본 이력을 보존할 때, WP-883), null 이면 DB 기본값(지금). INSERT
-   * 구현은 이 한 곳뿐이다.
+   * 이력 한 건 INSERT — createdAt 이 있으면 그 시각(가져오기가 원본 이력을 보존할 때, WP-883), null 이면 DB 기본값(지금). 행위자 라벨이
+   * 없는 형태 — 아래 라벨 오버로드로 위임한다.
    */
   public void insert(
       Long issueId,
@@ -70,10 +74,26 @@ public class IssueHistoryRepository {
       String fromValue,
       String toValue,
       OffsetDateTime createdAt) {
+    insert(issueId, actorId, null, eventType, fromValue, toValue, createdAt);
+  }
+
+  /**
+   * 이력 한 건 INSERT 의 실제 구현 — actorLabel 은 행위자(actorId)가 없는 이력의 표시 이름(예: 「GitLab 연동」, WP-2343), null
+   * 이면 읽을 때 「시스템」으로 보인다. 다른 insert 오버로드는 모두 여기로 위임한다.
+   */
+  public void insert(
+      Long issueId,
+      Long actorId,
+      String actorLabel,
+      String eventType,
+      String fromValue,
+      String toValue,
+      OffsetDateTime createdAt) {
     var insert =
         dsl.insertInto(ISSUE_HISTORY)
             .set(ISSUE_HISTORY.ISSUE_ID, issueId)
             .set(ISSUE_HISTORY.ACTOR_ID, actorId)
+            .set(ISSUE_HISTORY.ACTOR_LABEL, actorLabel)
             .set(ISSUE_HISTORY.EVENT_TYPE, eventType)
             .set(ISSUE_HISTORY.FROM_VALUE, fromValue)
             .set(ISSUE_HISTORY.TO_VALUE, toValue);

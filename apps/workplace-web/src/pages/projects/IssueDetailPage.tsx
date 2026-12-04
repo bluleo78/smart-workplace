@@ -34,6 +34,7 @@ import { appUrl, issuePath } from '@/lib/appUrl';
 import { hasIssueChatParam, ISSUE_CHAT_OPEN, ISSUE_CHAT_PARAM } from '@/lib/issueChatParam';
 import { commentIdFromHash } from '@/lib/issueCommentLink';
 import { isClosedStatus } from '@/lib/issueGrouping';
+import { parseIssueNumberParam } from '@/lib/issueKey';
 import { projectIssuesPath } from '@/lib/projectTabPaths';
 import type { ShareTarget } from '@/lib/shareTarget';
 import { cn } from '@/lib/utils';
@@ -92,7 +93,8 @@ import { ISSUES_TAB_STATE, projectTabPath } from './tabs/projectTabs';
 // 이슈 상세 페이지 — URL 파라미터에서 프로젝트 키와 이슈 번호를 받아 단건 조회.
 export default function IssueDetailPage() {
   const { key = '', number = '' } = useParams();
-  const issueNumber = Number(number);
+  // 번호 자리는 「12」뿐 아니라 「WP-12」(GitLab 외부 이슈 트래커 링크)도 받는다 — 읽을 수 없으면 NaN 이라 아래에서 not-found.
+  const issueNumber = parseIssueNumberParam(key, number);
   const navigate = useNavigate();
   // 개인 프로젝트 여부 판별 — 개인 프로젝트의 이슈는 풀페이지 대신 패널로 귀결시킨다.
   const project = useProject(key);

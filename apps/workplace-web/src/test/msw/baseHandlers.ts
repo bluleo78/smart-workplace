@@ -13,6 +13,7 @@ import { defaultRelationTypes } from '../../../e2e/factories/issueRelation.facto
 import { createMailSettings } from '../../../e2e/factories/mailSettings.factory'
 import { createMailSignature } from '../../../e2e/factories/mailSignature.factory'
 import { defaultNotificationSettings } from '../../../e2e/factories/notificationSettings.factory'
+import { NOT_CONNECTED_DEV_SYNC } from '../../../e2e/factories/projectDevSync.factory'
 import { seedStatuses } from '../../../e2e/factories/projectStatus.factory'
 import { createEmptyWorkProfile } from '../../../e2e/factories/workProfile.factory'
 
@@ -169,6 +170,8 @@ export const shellHandlers = [
   http.get(`${API}/projects/:key/issues/:n/worklogs`, () => HttpResponse.json([])),
   // 이슈 상세 「개발」 탭의 GitLab 개발 정보(WP-2341) — 활동 섹션이 늘 부른다. 기본은 연결 안 됨(탭 없음).
   http.get(`${API}/projects/:key/issues/:n/development`, () => HttpResponse.json(NOT_CONNECTED_DEVELOPMENT)),
+  // 프로젝트 설정 「GitLab 연동」 영역(WP-2343) — 저장소 설정이 늘 부른다. 기본은 연결 안 됨(영역 없음).
+  http.get(`${API}/projects/:key/dev-sync`, () => HttpResponse.json(NOT_CONNECTED_DEV_SYNC)),
   http.get(`${API}/mail/accounts/:id/folders`, () => HttpResponse.json([])),
   http.get(`${API}/me/dashboard`, () => HttpResponse.json({ widgets: [], version: 0 })),
   http.get(`${API}/me/mail-summary`, () => HttpResponse.json({ unreadCount: 0, recent: [] })),

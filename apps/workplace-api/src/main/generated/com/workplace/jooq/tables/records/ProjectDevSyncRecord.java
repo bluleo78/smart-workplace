@@ -146,6 +146,22 @@ public class ProjectDevSyncRecord extends UpdatableRecordImpl<ProjectDevSyncReco
         return (OffsetDateTime) get(8);
     }
 
+    /**
+     * Setter for <code>public.project_dev_sync.auto_status</code>. MR 상태에 따라 이슈
+     * 상태를 자동 변경할지(WP-2343). 기본 FALSE
+     */
+    public void setAutoStatus(Boolean value) {
+        set(9, value);
+    }
+
+    /**
+     * Getter for <code>public.project_dev_sync.auto_status</code>. MR 상태에 따라 이슈
+     * 상태를 자동 변경할지(WP-2343). 기본 FALSE
+     */
+    public Boolean getAutoStatus() {
+        return (Boolean) get(9);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -169,7 +185,7 @@ public class ProjectDevSyncRecord extends UpdatableRecordImpl<ProjectDevSyncReco
     /**
      * Create a detached, initialised ProjectDevSyncRecord
      */
-    public ProjectDevSyncRecord(Long projectId, Long tenantId, Boolean enabled, OffsetDateTime lastSyncedAt, OffsetDateTime lastAttemptAt, String lastError, String syncedRepositoryUrl, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+    public ProjectDevSyncRecord(Long projectId, Long tenantId, Boolean enabled, OffsetDateTime lastSyncedAt, OffsetDateTime lastAttemptAt, String lastError, String syncedRepositoryUrl, OffsetDateTime createdAt, OffsetDateTime updatedAt, Boolean autoStatus) {
         super(ProjectDevSync.PROJECT_DEV_SYNC);
 
         setProjectId(projectId);
@@ -181,6 +197,7 @@ public class ProjectDevSyncRecord extends UpdatableRecordImpl<ProjectDevSyncReco
         setSyncedRepositoryUrl(syncedRepositoryUrl);
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
+        setAutoStatus(autoStatus);
         resetTouchedOnNotNull();
     }
 }

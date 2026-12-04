@@ -99,6 +99,28 @@ class HomeActivityServiceTest extends IntegrationTestBase {
         .containsExactly((Long) null);
   }
 
+  /**
+   * 행위자 없는 이력에 라벨(actor_label, 「GitLab 연동」, WP-2343)이 있으면 홈 활동도 「시스템」 대신 그 라벨을 이름으로 보인다(종류는
+   * SYSTEM).
+   */
+  @Test
+  void activity_systemHistoryWithLabelShowsLabel() {
+    ChatFixtures.Setup s = fx.setup();
+    historyRepo.insert(
+        s.issueId(), null, "GitLab 연동", "STATUS_CHANGED", "TODO", "IN_PROGRESS", null);
+    historyRepo.insert(s.issueId(), null, "CREATED", null, null); // 라벨 없음 — 「시스템」 그대로
+
+    List<ActivityEntryResponse> all =
+        activityService.recent(s.assigneeId(), null, null, 20).items();
+
+    assertThat(all)
+        .extracting(ActivityEntryResponse::actorName)
+        .containsExactlyInAnyOrder("GitLab 연동", UserSummary.SYSTEM_NAME);
+    assertThat(all)
+        .extracting(ActivityEntryResponse::actorKind)
+        .containsOnly(UserSummary.SYSTEM_KIND);
+  }
+
   /** #622 — 이슈가 소프트삭제되면 해당 이슈의 history 는 활동 피드에서 제외된다(#618 알림·#621 채팅과 동일 패턴). */
   @Test
   void activity_excludesHistoryForSoftDeletedIssue() {

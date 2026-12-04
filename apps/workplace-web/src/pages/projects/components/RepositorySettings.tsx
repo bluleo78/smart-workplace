@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -9,10 +10,12 @@ import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
+import { projectDevSyncKey } from '../../../hooks/queries/useProjectDevSync';
 import { useUpdateProject } from '../../../hooks/queries/useProjects';
 import { handleApiError } from '../../../lib/api-error';
 import { type ProjectRepositoryFormData, projectRepositorySchema } from '../../../lib/validations/project';
 import type { ProjectResponse } from '../../../types/project';
+import { ProjectDevSyncSettings } from './ProjectDevSyncSettings';
 
 interface RepositorySettingsProps {
   project: ProjectResponse;
@@ -26,6 +29,7 @@ interface RepositorySettingsProps {
  */
 export function RepositorySettings({ project, canManage }: RepositorySettingsProps) {
   const update = useUpdateProject(project.key);
+  const queryClient = useQueryClient();
   const { register, handleSubmit, reset, formState: { errors, isDirty } } = useForm<ProjectRepositoryFormData>({
     resolver: zodResolver(projectRepositorySchema),
   });
@@ -40,6 +44,8 @@ export function RepositorySettings({ project, canManage }: RepositorySettingsPro
       // 주소를 지우면 브랜치도 지운다(서버와 같은 규칙) — 옛 브랜치가 다음 연결에 따라붙지 않게.
       const payload = data.repositoryUrl ? data : { repositoryUrl: '', repositoryBranch: '' };
       await update.mutateAsync(payload);
+      // 저장소 주소가 바뀌면 GitLab 연결 여부(아래 「GitLab 연동」 영역)도 바뀐다 — 30초 신선 시간 동안 옛 조회가 남지 않게 바로 다시 읽는다.
+      void queryClient.invalidateQueries({ queryKey: projectDevSyncKey(project.key) });
       // 저장한 값(다듬은 값)으로 바로 맞춘다 — 공백만 달라 서버 값이 그대로면 위 effect 가 돌지 않아 폼이 「바뀜」으로 남는다.
       reset(payload);
       toast.success(data.repositoryUrl ? '연결된 저장소를 저장했습니다' : '저장소 연결을 지웠습니다');
@@ -88,6 +94,8 @@ export function RepositorySettings({ project, canManage }: RepositorySettingsPro
           </Button>
         )}
       </form>
+      {/* GitLab 로 연결된 프로젝트만 — 자동 연결·상태 자동 변경 설정과 조회 상태(WP-2343). */}
+      <ProjectDevSyncSettings project={project} canManage={canManage} />
     </SettingsSection>
   );
 }

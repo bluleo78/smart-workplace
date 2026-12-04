@@ -134,6 +134,22 @@ public class IssueHistoryRecord extends UpdatableRecordImpl<IssueHistoryRecord> 
         return (Long) get(7);
     }
 
+    /**
+     * Setter for <code>public.issue_history.actor_label</code>. 행위자(actor_id)가
+     * 없는 이력의 표시 이름(예: GitLab 연동, WP-2343). NULL 이면 시스템
+     */
+    public void setActorLabel(String value) {
+        set(8, value);
+    }
+
+    /**
+     * Getter for <code>public.issue_history.actor_label</code>. 행위자(actor_id)가
+     * 없는 이력의 표시 이름(예: GitLab 연동, WP-2343). NULL 이면 시스템
+     */
+    public String getActorLabel() {
+        return (String) get(8);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -157,7 +173,7 @@ public class IssueHistoryRecord extends UpdatableRecordImpl<IssueHistoryRecord> 
     /**
      * Create a detached, initialised IssueHistoryRecord
      */
-    public IssueHistoryRecord(Long id, Long issueId, Long actorId, String eventType, String fromValue, String toValue, OffsetDateTime createdAt, Long tenantId) {
+    public IssueHistoryRecord(Long id, Long issueId, Long actorId, String eventType, String fromValue, String toValue, OffsetDateTime createdAt, Long tenantId, String actorLabel) {
         super(IssueHistory.ISSUE_HISTORY);
 
         setId(id);
@@ -168,6 +184,7 @@ public class IssueHistoryRecord extends UpdatableRecordImpl<IssueHistoryRecord> 
         setToValue(toValue);
         setCreatedAt(createdAt);
         setTenantId(tenantId);
+        setActorLabel(actorLabel);
         resetTouchedOnNotNull();
     }
 }
