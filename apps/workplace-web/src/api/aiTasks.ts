@@ -5,6 +5,8 @@ import { client } from './client'
 /** 상태별 건수 — 칩 배지용. all 은 미완료(진행 중 작업이 있는 이슈) — 옛 「전체」 칩 필드명을 서버가 호환으로 유지한다. */
 export interface AiTaskCounts {
   all: number
+  // 조치 필요 — 멈춘 워크플로우 실행이 있는 이슈(WP-2362). 미완료(all)와 겹칠 수 있는 별도 칩 건수.
+  actionRequired: number
   inputRequired: number
   review: number
   // 차단됨 + 인증 필요 합.

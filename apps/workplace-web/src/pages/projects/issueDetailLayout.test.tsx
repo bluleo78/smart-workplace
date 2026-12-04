@@ -104,6 +104,46 @@ describe('워크플로우 배너 넘긴 뒤 초점 (WP-2055)', () => {
   })
 })
 
+// 조치 필요 배너 배선(WP-2362) — 멈춘 실행이면 상세 본문 위에 배너, 권한·닫힘 규칙은 카드와 같다.
+describe('워크플로우 조치 필요 배너 배선 (WP-2362)', () => {
+  const suspendedView = {
+    runId: 5, status: 'SUSPENDED', revision: 3, workflowId: 3, versionNo: 2,
+    currentNode: {
+      key: 'dev', name: '개발', type: 'task', roleKey: null, assignees: [], enteredAt: new Date().toISOString(), nodeRunStatus: 'BLOCKED', instructions: null,
+      suspendReason: { rule: 'UNRESPONSIVE', message: '30분 동안 작업을 시작하지 않았습니다' },
+    },
+    outcomes: [], path: [], remainingNodeKeys: [], context: {},
+  }
+  const wfHandlers = [
+    http.get('/api/v1/issues/:id/workflow', () => HttpResponse.json(suspendedView)),
+    http.get('/api/v1/projects/1/workflows', () =>
+      HttpResponse.json([{ id: 3, name: 'AI 개발 흐름', enabled: true, activeVersionNo: 2, draftChanged: false }])),
+    http.get('/api/v1/workflows/3/versions/2', () => HttpResponse.json({}, { status: 404 })),
+  ]
+
+  test('멈춘 실행이면 조치 필요 배너와 「조치」 단추가 보이고, 사람 차례 배너는 없다', async () => {
+    await openIssueDetail({ key: KEY, detail: detailWith({ id: 100 }), handlers: wfHandlers })
+    const banner = await screen.findByTestId('issue-workflow-suspended-banner')
+    expect(within(banner).getByText(/개발 — 조치 필요/)).toBeInTheDocument()
+    expect(within(banner).getByRole('button', { name: '조치' })).toBeInTheDocument()
+    expect(screen.queryByTestId('issue-workflow-banner')).not.toBeInTheDocument()
+  })
+
+  test('닫힌 이슈(완료)면 배너에 안내만 남고 「조치」 단추가 없다', async () => {
+    await openIssueDetail({ key: KEY, detail: detailWith({ id: 100, status: 'DONE' }), handlers: wfHandlers })
+    const banner = await screen.findByTestId('issue-workflow-suspended-banner')
+    expect(within(banner).getByTestId('issue-workflow-suspended-guide')).toBeInTheDocument()
+    expect(within(banner).queryByRole('button', { name: '조치' })).not.toBeInTheDocument()
+  })
+
+  test('워크플로우 수정 권한이 없으면 배너에 안내만 남는다', async () => {
+    await openIssueDetail({ key: KEY, detail: createIssueDetail({ summary: createIssue({ projectKey: KEY, id: 100 }), viewerCanEditWorkflow: false }), handlers: wfHandlers })
+    const banner = await screen.findByTestId('issue-workflow-suspended-banner')
+    expect(within(banner).getByTestId('issue-workflow-suspended-guide')).toHaveTextContent('프로젝트 관리자·담당자')
+    expect(within(banner).queryByRole('button', { name: '조치' })).not.toBeInTheDocument()
+  })
+})
+
 describe('보고자 (WP-272·WP-944)', () => {
   test('상태·담당 그룹 담당자 아래에 읽기 전용 보고자 이름과 생성일이 보인다', async () => {
     await openIssueDetail({

@@ -14,13 +14,16 @@ import com.workplace.issue.dto.IssueRecurrenceSummary;
 import com.workplace.issue.dto.IssueResponse;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueSearchResponse;
+import com.workplace.issue.dto.WorkflowSuspendedView;
 import com.workplace.issue.dto.WorkflowTurnView;
 import com.workplace.issue.repository.AiTaskRepository;
 import com.workplace.issue.repository.AiTaskRepository.AiTaskQuery;
 import com.workplace.issue.repository.AiTaskRepository.AiTaskRow;
 import com.workplace.issue.repository.IssueRecurrenceRepository;
 import com.workplace.issue.repository.IssueRepository;
+import com.workplace.issue.workflow.dto.IssueWorkflowView;
 import com.workplace.issue.workflow.repository.HumanTurnRow;
+import com.workplace.issue.workflow.repository.SuspendedRunRow;
 import com.workplace.issue.workflow.repository.WorkflowRunRepository;
 import com.workplace.project.repository.ProjectRepository;
 import com.workplace.user.dto.UserResponse;
@@ -88,6 +91,8 @@ public class AiTaskSearchService {
     var recurrences =
         recurrenceRepository.findByIssueIds(issueRows.stream().map(IssueRow::id).toList());
     var turns = workflowTurns(callerId, query.all(), items);
+    // WP-2362 조치 필요 — 멈춘 실행의 지점·까닭을 같은 범위 거름으로 싣는다.
+    var suspended = workflowSuspended(callerId, query.all(), items);
     List<IssueResponse> withGroups = new ArrayList<>(items.size());
     for (int i = 0; i < items.size(); i++) {
       AiTaskRow r = rows.get(i);
@@ -110,6 +115,7 @@ public class AiTaskSearchService {
           items
               .get(i)
               .withWorkflowTurn(turns.get(r.row().id()))
+              .withWorkflowSuspended(suspended.get(r.row().id()))
               .withAiGroup(g)
               .withAiProject(new AiTaskProject(pName, r.projectSize()))
               .withRecurrence(
@@ -146,13 +152,7 @@ public class AiTaskSearchService {
     if (!all) {
       rows.entrySet()
           .removeIf(
-              e -> {
-                IssueResponse it = byId.get(e.getKey());
-                boolean mine =
-                    it.reporterId() != null && it.reporterId() == callerId
-                        || it.assignees().stream().anyMatch(a -> a.id() == callerId);
-                return !mine && !e.getValue().assigneeIds().contains(callerId);
-              });
+              e -> !inCallerScope(callerId, byId.get(e.getKey()), e.getValue().assigneeIds()));
     }
     if (rows.isEmpty()) return Map.of();
     List<Long> userIds =
@@ -170,6 +170,45 @@ public class AiTaskSearchService {
                     t.assigneeIds().stream().map(users::get).filter(Objects::nonNull).toList(),
                     t.enteredAt(),
                     t.asking())));
+    return out;
+  }
+
+  /**
+   * 「나와 관련」 범위 판정 — 내 이슈(보고자·담당)이거나 내가 그 방문 담당. 사람 차례·조치 필요 모두 목록 쿼리의 범위 조건(issueMine 또는 방문 담당)과 같은
+   * 기준이다.
+   */
+  private static boolean inCallerScope(long callerId, IssueResponse it, List<Long> visitAssignees) {
+    boolean mine =
+        it.reporterId() != null && it.reporterId() == callerId
+            || it.assignees().stream().anyMatch(a -> a.id() == callerId);
+    return mine || visitAssignees.contains(callerId);
+  }
+
+  /**
+   * 조치 필요(WP-2362) — 페이지 이슈들 중 실행이 SUSPENDED 인 이슈의 {@link WorkflowSuspendedView}. 노드 이름이 없으면 key 로
+   * 대신한다. 목록 쿼리의 조치 필요 범위와 같게 — 전체 범위가 아니면 내 이슈이거나 내가 그 방문 담당일 때만 싣는다(범위 밖 멈춤이 새지 않게).
+   */
+  private Map<Long, WorkflowSuspendedView> workflowSuspended(
+      long callerId, boolean all, List<IssueResponse> items) {
+    Map<Long, IssueResponse> byId = new HashMap<>();
+    for (IssueResponse it : items) byId.put(it.id(), it);
+    Map<Long, SuspendedRunRow> rows =
+        new HashMap<>(workflowRunRepository.findSuspendedByIssueIds(List.copyOf(byId.keySet())));
+    if (!all) {
+      rows.entrySet()
+          .removeIf(
+              e -> !inCallerScope(callerId, byId.get(e.getKey()), e.getValue().assigneeIds()));
+    }
+    Map<Long, WorkflowSuspendedView> out = new HashMap<>();
+    rows.forEach(
+        (issueId, s) ->
+            out.put(
+                issueId,
+                new WorkflowSuspendedView(
+                    s.nodeKey(),
+                    s.nodeName() == null ? s.nodeKey() : s.nodeName(),
+                    new IssueWorkflowView.SuspendReason(s.rule(), s.message()),
+                    s.suspendedAt())));
     return out;
   }
 
@@ -200,14 +239,19 @@ public class AiTaskSearchService {
 
   /**
    * 파라미터 정규화. scope 는 대소문자 무시 ALL 만 전체(그 외 "나와 관련"), size 기본 30·최대 100, CSV 는 trim·빈 값 제외,
-   * agentState 는 진행 중·종료 상태만 남기고(종료 상태 = 완료 보기, WP-396) 모르는 값은 무시한다. 이슈 status·priority 는 이슈 검색과 같이
-   * 없는 값이면 400(WP-661). 잘못된 cursor 는 InvalidCursorException(400).
+   * agentState 는 진행 중·종료 상태와 조치 필요(ACTION_REQUIRED, WP-2362)만 남기고(종료 상태 = 완료 보기, WP-396) 모르는 값은
+   * 무시한다. 이슈 status·priority 는 이슈 검색과 같이 없는 값이면 400(WP-661). 잘못된 cursor 는
+   * InvalidCursorException(400).
    */
   AiTaskQuery parse(Map<String, String> p) {
     boolean all = "ALL".equalsIgnoreCase(trimToNull(p.get("scope")));
     List<String> agentStates =
         csv(p.get("agentState")).stream()
-            .filter(s -> AgentWorkState.isActive(s) || AgentWorkState.isTerminal(s))
+            .filter(
+                s ->
+                    AgentWorkState.isActive(s)
+                        || AgentWorkState.isTerminal(s)
+                        || AiTaskRepository.ACTION_REQUIRED.equals(s))
             .toList();
 
     String cursorStr = trimToNull(p.get("cursor"));

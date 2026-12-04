@@ -3,11 +3,12 @@
 // 예전 「AI 처리중」(AI 담당 + 이슈 진행 중) 문구는 없앴다 — 실제 진행 상태는 작업 기록(agentWork)이 보여 준다.
 import { AgentStateBadge } from '@/components/ai/agentWork/AgentWorkBits';
 import { AiSignalBadge } from '@/components/ai/AiSignalBadge';
+import type { AgentDisplayState } from '@/lib/agentWork';
 import { displayState } from '@/lib/agentWork';
-import type { AgentWorkState, IssueResponse } from '@/types/issue';
+import type { IssueResponse } from '@/types/issue';
 
 /** 행 배지 종류 — AI 진행 상태(시작 전 포함), AI 위임(작업 기록 없는 AI 담당), 또는 배지 없음(null). */
-export type DelegationState = AgentWorkState | 'NOT_STARTED' | 'DELEGATED' | null;
+export type DelegationState = AgentDisplayState | 'DELEGATED' | null;
 
 // 대표 AI 진행 상태가 있으면 그것, 없고 담당자에 AGENT 가 있으면 DELEGATED, 그 외 null.
 // eslint-disable-next-line react-refresh/only-export-components

@@ -1,9 +1,10 @@
 // AI 작업 진행(WP-377) 순수 로직 — 라벨·정렬·대표 작업·진행률 계산. 컴포넌트는 이 모듈만 호출한다(vitest 로 검증 가능).
 import { ISSUE_CHAT_QUERY } from '@/lib/issueChatParam'
 
-import type { AgentWorkState, AgentWorkView, IssueResponse, WorkflowTurnView } from '../types/issue'
+import type { AgentWorkState, AgentWorkView, IssueResponse, WorkflowSuspendedView, WorkflowTurnView } from '../types/issue'
 import { kstParts, kstWeekday, parseUtcDate, sameDay } from './formatters'
 import { ownLookup } from './ownLookup'
+import { suspendReasonText } from './suspendReason'
 
 /** 사용자 관점 라벨 — "내가 할 일"이 드러나게(답변 필요·검토 필요), 메일의 "회신 필요"와 같은 어휘. */
 export const AGENT_STATE_LABEL: Record<AgentWorkState | 'NOT_STARTED', string> = {
@@ -25,6 +26,20 @@ export const AGENT_STATE_LABEL: Record<AgentWorkState | 'NOT_STARTED', string> =
   FAILED: '실패',
   CANCELED: '취소',
   REJECTED: '반려',
+}
+
+/**
+ * 목록·상세 배지가 그리는 상태(WP-2362) — AI 작업 상태 + 시작 전 + 조치 필요.
+ * 조치 필요는 agent_work 의 상태가 아니라(AgentWorkState·AGENT_STATE_LABEL 에 넣지 않는다) 멈춘 워크플로우 실행에서 오는 표시라 따로 둔다.
+ */
+export type AgentDisplayState = AgentWorkState | 'NOT_STARTED' | 'ACTION_REQUIRED'
+
+/** 조치 필요 배지·칩 글자 — 멈춘 워크플로우 실행(UNRESPONSIVE·BLOCKED·FAILED·VISIT_LIMIT)을 사람이 풀어야 한다는 뜻. */
+export const ACTION_REQUIRED_LABEL = '조치 필요'
+
+/** 조치 필요 제목 — 「<노드 이름> — 조치 필요」. 이슈 상세 배너·실행 상세 배너·목록 최근 보고가 같은 글을 쓴다. */
+export function actionRequiredTitle(nodeName: string): string {
+  return `${nodeName} — ${ACTION_REQUIRED_LABEL}`
 }
 
 /** 종료 상태 — 서버 AgentWorkState.TERMINAL 과 같은 넷. AI 위임 작업 「완료」 칩이 이 묶음으로 요청한다(WP-396). */
@@ -158,18 +173,44 @@ export function humanTurnNote(turn: Pick<WorkflowTurnView, 'nodeName'>): string 
  */
 export function stateLinkPath(
   issue: Pick<IssueResponse, 'projectKey' | 'number' | 'agentWork' | 'workflowTurn'>,
-  state: AgentWorkState | 'NOT_STARTED' | null,
+  state: AgentDisplayState | null,
 ): string | undefined {
+  // 조치 필요(WP-2362) — 멈춘 실행은 이슈 상세의 워크플로우 배너에서 조치한다(챗이 아니다).
+  if (state === 'ACTION_REQUIRED') return `/projects/${issue.projectKey}/issues/${issue.number}`
   if (state !== 'INPUT_REQUIRED') return undefined
   const turn = humanTurnOnly(issue)
   if (turn && !turn.asking) return `/projects/${issue.projectKey}/issues/${issue.number}`
   return issueChatPath(issue.projectKey, issue.number)
 }
 
-/** 목록·상세에 보일 AI 진행 상태 — 대표 작업 상태, 작업이 없고 사람 차례면 답변 필요(WP-2265), 작업이 없고 AI 담당 + TODO 면 시작 전, 그 외 null(배지 없음). */
+/**
+ * 조치 필요 행의 최근 보고 글(WP-2362) — 멈춘 까닭(suspendReasonText: UNRESPONSIVE 면 「담당 AI 반응 없음 — …」)이 있으면 그것,
+ * 까닭 메시지가 없으면 「<노드 이름> — 조치 필요」. 사람 차례 노트(humanTurnNote)와 같은 자리에 들어간다.
+ */
+export function actionRequiredNote(s: Pick<WorkflowSuspendedView, 'nodeName' | 'suspendReason'>): string {
+  return suspendReasonText(s.suspendReason) ?? actionRequiredTitle(s.nodeName)
+}
+
+/**
+ * AI 위임 작업 행의 최근 보고 글·마지막 보고 시각 — 우선순위: 멈춘 실행(조치 필요) > 사람 차례만 있는 행 > 대표 AI 작업의 note.
+ * 데스크톱 표·모바일 행·묶음 머리가 같은 규칙을 쓰도록 한 곳에 둔다. 마지막 보고 시각은 AI 작업이면 없고(호출부가 AgentLastReport 로 그린다) 멈춤·사람 차례일 때만 있다.
+ */
+export function reportLine(
+  issue: Pick<IssueResponse, 'agentWork' | 'workflowTurn' | 'workflowSuspended'>,
+): { note?: string; lastAt?: string } {
+  const stuck = issue.workflowSuspended
+  if (stuck) return { note: actionRequiredNote(stuck), lastAt: stuck.suspendedAt }
+  const turn = humanTurnOnly(issue)
+  if (turn) return { note: humanTurnNote(turn), lastAt: turn.enteredAt }
+  return { note: primaryWork(issue.agentWork)?.note ?? undefined }
+}
+
+/** 목록·상세에 보일 AI 진행 상태 — 멈춘 워크플로우 실행이 있으면 조치 필요(WP-2362, AI 작업·사람 차례보다 먼저), 대표 작업 상태, 작업이 없고 사람 차례면 답변 필요(WP-2265), 작업이 없고 AI 담당 + TODO 면 시작 전, 그 외 null(배지 없음). */
 export function displayState(
-  issue: Pick<IssueResponse, 'assignees' | 'status' | 'agentWork'> & { workflowTurn?: WorkflowTurnView | null },
-): AgentWorkState | 'NOT_STARTED' | null {
+  // workflowSuspended 는 /me/ai-tasks 항목에만 실린다 — 다른 목록·상세의 이슈에는 없어 판정이 그대로다.
+  issue: Pick<IssueResponse, 'assignees' | 'status' | 'agentWork' | 'workflowTurn' | 'workflowSuspended'>,
+): AgentDisplayState | null {
+  if (issue.workflowSuspended) return 'ACTION_REQUIRED'
   const p = primaryWork(issue.agentWork)
   if (p) return p.state
   if (issue.workflowTurn) return 'INPUT_REQUIRED'

@@ -1,5 +1,7 @@
 // 이슈/댓글/이력 관련 타입 — 백엔드 DTO 와 1:1 매칭.
 
+import type { SuspendReason } from '@/lib/suspendReason';
+
 import type { IssueAttachment } from './attachment';
 import type { ComponentSummary } from './component';
 import type { IssueFieldEntry } from './customField';
@@ -216,6 +218,16 @@ export interface IssueResponse {
   recurrence?: IssueRecurrenceSummary | null;
   // AI 위임 작업(WP-2265) — 활성 워크플로우 실행의 지금 노드가 사람 노드일 때의 「사람 차례」. 아니면 null·생략.
   workflowTurn?: WorkflowTurnView | null;
+  // AI 위임 작업(WP-2362) — 멈춘(SUSPENDED) 워크플로우 실행의 「조치 필요」. 사람이 풀어야 해서 AI 작업·사람 차례보다 먼저 보인다. 아니면 생략.
+  workflowSuspended?: WorkflowSuspendedView;
+}
+
+/** 조치 필요(WP-2362) — 워크플로우 실행이 멈춘 지금 노드와 멈춘 까닭·시각. suspendReason 은 까닭을 모르면 null. */
+export interface WorkflowSuspendedView {
+  nodeKey: string;
+  nodeName: string;
+  suspendReason: SuspendReason | null;
+  suspendedAt: string;
 }
 
 /** 사람 차례(WP-2265) — 워크플로우 실행이 사람의 결과 선택을 기다리는 노드. asking 은 질문 대기(returnTo 가 있는 노드). */

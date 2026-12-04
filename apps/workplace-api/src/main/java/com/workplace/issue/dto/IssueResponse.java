@@ -87,7 +87,108 @@ public record IssueResponse(
     // #displayRemaining}).
     Integer remainingMinutes,
     // WP-2306 쓴 시간(분) — 작업 기록 합. 조회 때 계산한다(저장하지 않음). 기록이 없거나 합을 싣지 않는 경로는 0.
-    int spentMinutes) {
+    int spentMinutes,
+    // WP-2362 조치 필요 — 활성 실행이 SUSPENDED(멈춤)일 때 그 멈춘 지점·까닭(/me/ai-tasks 만 채운다). 없으면 JSON 에서 생략.
+    @JsonInclude(JsonInclude.Include.NON_NULL) WorkflowSuspendedView workflowSuspended) {
+
+  /**
+   * 조치 필요(workflowSuspended)를 채우지 않던 45-인자 호환 생성자(WP-2362) — 기존 호출부·from* 팩토리용(workflowSuspended
+   * null). with* 사본 메서드는 이 생성자를 쓰지 않고 값을 그대로 넘긴다(사본이 조치 필요를 잃지 않게).
+   */
+  public IssueResponse(
+      Long id,
+      String projectKey,
+      int number,
+      String title,
+      String status,
+      Long statusId,
+      String statusName,
+      String statusColor,
+      String priority,
+      LocalDate dueDate,
+      LocalDate startDate,
+      Long milestoneId,
+      String milestoneName,
+      Long reporterId,
+      Instant createdAt,
+      Instant updatedAt,
+      Instant closedAt,
+      List<LabelSummary> labels,
+      int attachmentCount,
+      IssueTypeSummary type,
+      List<UserSummary> assignees,
+      ParentRef parent,
+      int childCount,
+      int childDoneCount,
+      List<IssueLinkSummary> blockedBy,
+      List<IssueLinkSummary> blocks,
+      boolean blocked,
+      List<IssueFieldEntry> customFields,
+      int version,
+      List<AgentWorkView> agentWork,
+      AiTaskGroup aiGroup,
+      AiTaskProject aiProject,
+      AiTaskProject projectGroup,
+      UserSummary reporter,
+      List<CycleSummary> cycles,
+      List<ComponentSummary> components,
+      List<VersionSummary> fixVersions,
+      List<VersionSummary> affectsVersions,
+      String epicColor,
+      IssueRecurrenceSummary recurrence,
+      String sourceKey,
+      WorkflowTurnView workflowTurn,
+      Integer estimateMinutes,
+      Integer remainingMinutes,
+      int spentMinutes) {
+    this(
+        id,
+        projectKey,
+        number,
+        title,
+        status,
+        statusId,
+        statusName,
+        statusColor,
+        priority,
+        dueDate,
+        startDate,
+        milestoneId,
+        milestoneName,
+        reporterId,
+        createdAt,
+        updatedAt,
+        closedAt,
+        labels,
+        attachmentCount,
+        type,
+        assignees,
+        parent,
+        childCount,
+        childDoneCount,
+        blockedBy,
+        blocks,
+        blocked,
+        customFields,
+        version,
+        agentWork,
+        aiGroup,
+        aiProject,
+        projectGroup,
+        reporter,
+        cycles,
+        components,
+        fixVersions,
+        affectsVersions,
+        epicColor,
+        recurrence,
+        sourceKey,
+        workflowTurn,
+        estimateMinutes,
+        remainingMinutes,
+        spentMinutes,
+        null);
+  }
 
   /** 시간 칸(예상·남은·쓴)이 없던 42-인자 호환 생성자 — 기존 호출부용(예상·남은 null, 쓴 0). */
   public IssueResponse(
@@ -739,7 +840,8 @@ public record IssueResponse(
         workflowTurn,
         estimateMinutes,
         remainingMinutes,
-        spentMinutes);
+        spentMinutes,
+        workflowSuspended);
   }
 
   /**
@@ -792,7 +894,8 @@ public record IssueResponse(
         workflowTurn,
         row.estimateMinutes(),
         displayRemaining(row.estimateMinutes(), row.remainingMinutes(), spent),
-        spent);
+        spent,
+        workflowSuspended);
   }
 
   /**
@@ -865,7 +968,59 @@ public record IssueResponse(
         t,
         estimateMinutes,
         remainingMinutes,
-        spentMinutes);
+        spentMinutes,
+        workflowSuspended);
+  }
+
+  /** 조치 필요(멈춘 실행)를 채운 사본(WP-2362 — /me/ai-tasks 조립 단계). */
+  public IssueResponse withWorkflowSuspended(WorkflowSuspendedView v) {
+    return new IssueResponse(
+        id,
+        projectKey,
+        number,
+        title,
+        status,
+        statusId,
+        statusName,
+        statusColor,
+        priority,
+        dueDate,
+        startDate,
+        milestoneId,
+        milestoneName,
+        reporterId,
+        createdAt,
+        updatedAt,
+        closedAt,
+        labels,
+        attachmentCount,
+        type,
+        assignees,
+        parent,
+        childCount,
+        childDoneCount,
+        blockedBy,
+        blocks,
+        blocked,
+        customFields,
+        version,
+        agentWork,
+        aiGroup,
+        aiProject,
+        projectGroup,
+        reporter,
+        cycles,
+        components,
+        fixVersions,
+        affectsVersions,
+        epicColor,
+        recurrence,
+        sourceKey,
+        workflowTurn,
+        estimateMinutes,
+        remainingMinutes,
+        spentMinutes,
+        v);
   }
 
   /** 반복 AI 작업 요약을 채운 사본(WP-989 — /me/ai-tasks 조립 단계). */
@@ -915,7 +1070,8 @@ public record IssueResponse(
         workflowTurn,
         estimateMinutes,
         remainingMinutes,
-        spentMinutes);
+        spentMinutes,
+        workflowSuspended);
   }
 
   /**

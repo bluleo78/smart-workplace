@@ -10,6 +10,7 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
 import static com.workplace.jooq.Tables.WORKFLOW;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
+import static com.workplace.jooq.Tables.WORKFLOW_RUN_EVENT;
 import static com.workplace.jooq.Tables.WORKFLOW_VERSION;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -112,7 +113,7 @@ class AiTasksControllerTest extends IntegrationTestBase {
     assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=" + DONE_STATES))).isEmpty();
   }
 
-  /** AI 노드이거나 끝난·멈춘 실행, 종료된 이슈는 사람 차례가 아니다. */
+  /** AI 노드이거나 끝난·멈춘 실행, 종료된 이슈는 사람 차례가 아니다 — 멈춘(SUSPENDED) 실행은 이제 「조치 필요」다(WP-2362). */
   @Test
   void AI노드_끝난실행_SUSPENDED_종료이슈는_사람_차례가_아니다() throws Exception {
     humanTurn(issue("agent-node", me), "RUNNING", "dev", me, "agent_task");
@@ -125,8 +126,15 @@ class AiTasksControllerTest extends IntegrationTestBase {
     long waiting = issue("waiting", me);
     humanTurn(waiting, "WAITING", "confirm", me);
 
-    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL"))).containsExactly("waiting");
-    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL")).containsEntry("all", 1);
+    // 사람 차례(답변 필요)에는 waiting 만 든다. 멈춘 실행(suspended)은 조치 필요로 따로 나온다.
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL&agentState=INPUT_REQUIRED")))
+        .containsExactly("waiting");
+    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL"))
+        .containsEntry("all", 2)
+        .containsEntry("inputRequired", 1)
+        .containsEntry("actionRequired", 1);
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL&agentState=ACTION_REQUIRED")))
+        .containsExactly("suspended");
   }
 
   /** 내 이슈도·내 담당 방문도 아니면 MINE 에는 없고 ALL 에는 있다. 내가 방문 담당이면 MINE 에도 나온다. */
@@ -232,6 +240,257 @@ class AiTasksControllerTest extends IntegrationTestBase {
     assertThat(mine.get(0).get("workflowTurn")).isNull();
     JsonNode all = getJson("/api/v1/me/ai-tasks?scope=ALL").get("items");
     assertThat(all.get(0).get("workflowTurn")).isNotNull();
+  }
+
+  // ---------------------------------------------------------------- 조치 필요(WP-2362)
+
+  /** 멈춘(SUSPENDED) 실행은 작업 기록이 없어도 목록·건수·조치 필요 필터에 나오고 멈춘 지점·까닭이 실린다. 완료 보기에는 없다. */
+  @Test
+  void 멈춘_실행은_조치필요로_목록_건수_필터에_나온다() throws Exception {
+    long human = issue("blocked-human", me);
+    suspended(human, me, "human_task", "승인", "배포 승인 대기 불가", "NODE_BLOCKED");
+    // AI 노드(agent_task) 멈춤도 나온다.
+    long ai = issue("failed-ai", me);
+    suspended(ai, agent, "agent_task", "개발", "빌드 실패", "NODE_FAILED");
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks")))
+        .containsExactlyInAnyOrder("blocked-human", "failed-ai");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=ACTION_REQUIRED")))
+        .containsExactlyInAnyOrder("blocked-human", "failed-ai");
+    assertThat(counts("/api/v1/me/ai-tasks/counts"))
+        .containsEntry("all", 2)
+        .containsEntry("actionRequired", 2)
+        .containsEntry("inputRequired", 0)
+        .containsEntry("blocked", 0)
+        .containsEntry("done", 0);
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=" + DONE_STATES))).isEmpty();
+
+    for (JsonNode it : getJson("/api/v1/me/ai-tasks?agentState=ACTION_REQUIRED").get("items")) {
+      JsonNode s = it.get("workflowSuspended");
+      assertThat(s).isNotNull();
+      if (it.get("title").asString().equals("blocked-human")) {
+        assertThat(s.get("nodeKey").asString()).isEqualTo("node-s");
+        assertThat(s.get("nodeName").asString()).isEqualTo("승인");
+        assertThat(s.get("suspendReason").get("rule").asString()).isEqualTo("BLOCKED");
+        assertThat(s.get("suspendReason").get("message").asString()).isEqualTo("배포 승인 대기 불가");
+        // 멈춘 시각은 멈춤 이벤트 시각(약 1시간 전)이지 방문 진입 시각(약 3시간 전)이 아니다.
+        long mins =
+            Duration.between(Instant.parse(s.get("suspendedAt").asString()), Instant.now())
+                .toMinutes();
+        assertThat(mins).isBetween(55L, 65L);
+      } else {
+        assertThat(s.get("nodeName").asString()).isEqualTo("개발");
+        assertThat(s.get("suspendReason").get("rule").asString()).isEqualTo("FAILED");
+      }
+    }
+  }
+
+  /** 반응 없음 멈춤(NODE_UNRESPONSIVE)은 UNRESPONSIVE 로 읽힌다. */
+  @Test
+  void 반응없음_멈춤_이벤트는_UNRESPONSIVE_rule_로_실린다() throws Exception {
+    suspended(issue("unresponsive", me), agent, "agent_task", "개발", null, "NODE_UNRESPONSIVE");
+
+    JsonNode s = getJson("/api/v1/me/ai-tasks").get("items").get(0).get("workflowSuspended");
+    assertThat(s.get("suspendReason").get("rule").asString()).isEqualTo("UNRESPONSIVE");
+  }
+
+  /** 조치 필요는 살아 있는 AI 작업이 있어도 우선하고, 다른 상태 칩·필터에서는 빠진다(미완료 보기에는 든다). */
+  @Test
+  void 조치필요는_살아있는_AI_작업이_있어도_우선하고_다른_칩에서는_빠진다() throws Exception {
+    long t = issue("susp-and-working", me);
+    assign(t, agent);
+    work(t, agent, "WORKING");
+    suspended(t, agent, "agent_task", "개발", "멈춤", "NODE_BLOCKED");
+
+    assertThat(counts("/api/v1/me/ai-tasks/counts"))
+        .containsEntry("all", 1)
+        .containsEntry("actionRequired", 1)
+        .containsEntry("working", 0)
+        .containsEntry("inputRequired", 0);
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=WORKING"))).isEmpty();
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=ACTION_REQUIRED")))
+        .containsExactly("susp-and-working");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactly("susp-and-working");
+  }
+
+  /** 정렬 — 조치 필요는 답변 필요와 같은 순위(같은 순위 안은 이슈 id 최신순)이고 검토 필요보다 앞이다. */
+  @Test
+  void 조치필요는_답변필요와_같은_순위로_정렬된다() throws Exception {
+    long inputA = issue("input-a", me);
+    assign(inputA, agent);
+    work(inputA, agent, "INPUT_REQUIRED");
+    long susp = issue("susp", me);
+    suspended(susp, agent, "agent_task", "개발", "멈춤", "NODE_BLOCKED");
+    long inputB = issue("input-b", me);
+    assign(inputB, agent);
+    work(inputB, agent, "INPUT_REQUIRED");
+    long review = issue("review", me);
+    assign(review, agent);
+    work(review, agent, "REVIEW");
+
+    // 같은 순위(input-b, susp, input-a 가 id 최신순)이고 순위가 낮은 review 는 가장 뒤.
+    assertThat(titles(getJson("/api/v1/me/ai-tasks")))
+        .containsExactly("input-b", "susp", "input-a", "review");
+  }
+
+  /**
+   * 범위 — MINE 은 내 이슈·내 담당 방문의 멈춤만, ALL 은 모두. 종료 이슈의 멈춘 실행은 어디에도 없다. 범위 밖이면 workflowSuspended 도 싣지
+   * 않는다.
+   */
+  @Test
+  void 범위_밖_멈춘_실행은_새지_않는다() throws Exception {
+    suspended(issue("not-mine", other), other, "human_task", "승인", "x", "NODE_BLOCKED");
+    suspended(issue("mine-node", other), me, "human_task", "승인", "x", "NODE_BLOCKED");
+    suspended(issue("mine-issue", me), other, "human_task", "승인", "x", "NODE_BLOCKED");
+    long closed = issue("closed", me);
+    suspended(closed, me, "human_task", "승인", "x", "NODE_BLOCKED");
+    setStatus(closed, "DONE");
+    // 내 범위 밖 멈춤이 다른 이유(내가 AI 도구로 작업 중)로 보이는 행에는 workflowSuspended 가 없어야 한다.
+    long leak = issue("leak", other);
+    work(leak, me, "WORKING");
+    suspended(leak, other, "human_task", "승인", "x", "NODE_BLOCKED");
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=ACTION_REQUIRED")))
+        .containsExactlyInAnyOrder("mine-node", "mine-issue");
+    assertThat(counts("/api/v1/me/ai-tasks/counts"))
+        .containsEntry("actionRequired", 2)
+        .containsEntry("working", 1);
+    for (JsonNode it : getJson("/api/v1/me/ai-tasks").get("items")) {
+      String title = it.get("title").asString();
+      if (title.equals("leak")) {
+        assertThat(it.get("workflowSuspended")).isNull();
+      } else {
+        assertThat(it.get("workflowSuspended")).as(title).isNotNull();
+      }
+    }
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL&agentState=ACTION_REQUIRED")))
+        .containsExactlyInAnyOrder("not-mine", "mine-node", "mine-issue", "leak");
+    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL")).containsEntry("actionRequired", 4);
+  }
+
+  /**
+   * 지금 노드의 옛 방문(1)만 내가 담당이었고 최근 방문(2)은 남이 담당이면 — 범위는 최근 방문 기준이라 MINE 에는 없고 ALL 에는 있다(WP-2362 리뷰).
+   */
+  @Test
+  void 옛_방문만_내_담당이면_범위_밖이다_최근_방문_기준() throws Exception {
+    long t = issue("old-visit-mine", other);
+    suspended(t, me, "human_task", "승인", "x", "NODE_BLOCKED");
+    long run =
+        dsl.select(WORKFLOW_RUN.ID)
+            .from(WORKFLOW_RUN)
+            .where(WORKFLOW_RUN.ISSUE_ID.eq(t))
+            .fetchOne(WORKFLOW_RUN.ID);
+    dsl.insertInto(NODE_RUN)
+        .set(NODE_RUN.RUN_ID, run)
+        .set(NODE_RUN.NODE_KEY, "node-s")
+        .set(NODE_RUN.VISIT_NO, 2)
+        .set(NODE_RUN.STATUS, "FAILED")
+        .set(NODE_RUN.ERROR, "다시 멈춤")
+        .set(NODE_RUN.ASSIGNEE_IDS, new Long[] {other})
+        .execute();
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).isEmpty();
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=ACTION_REQUIRED"))).isEmpty();
+    assertThat(counts("/api/v1/me/ai-tasks/counts"))
+        .containsEntry("all", 0)
+        .containsEntry("actionRequired", 0);
+    JsonNode all = getJson("/api/v1/me/ai-tasks?scope=ALL").get("items");
+    assertThat(all).hasSize(1);
+    assertThat(all.get(0).get("workflowSuspended").get("suspendReason").get("message").asString())
+        .isEqualTo("다시 멈춤");
+    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL")).containsEntry("actionRequired", 1);
+  }
+
+  /** 멈춤 이벤트가 없으면 연쇄 한도(VISIT_LIMIT), 시각은 방문 진입 시각. 노드 이름이 없으면 key 로 대신한다. */
+  @Test
+  void 멈춤_이벤트가_없으면_VISIT_LIMIT_노드이름이_없으면_key() throws Exception {
+    suspended(issue("limit", me), agent, "agent_task", null, "방문 한도", null);
+
+    JsonNode s = getJson("/api/v1/me/ai-tasks").get("items").get(0).get("workflowSuspended");
+    assertThat(s.get("suspendReason").get("rule").asString()).isEqualTo("VISIT_LIMIT");
+    assertThat(s.get("suspendReason").get("message").asString()).isEqualTo("방문 한도");
+    assertThat(s.get("nodeName").asString()).isEqualTo("node-s");
+    long mins =
+        Duration.between(Instant.parse(s.get("suspendedAt").asString()), Instant.now()).toMinutes();
+    assertThat(mins).isBetween(175L, 185L);
+  }
+
+  /** 조치 필요 행이 커서 페이지 경계에서 중복·누락되지 않는다. */
+  @Test
+  void 조치필요_행은_커서_페이지에서_중복_누락_없다() throws Exception {
+    for (int i = 0; i < 5; i++) {
+      suspended(issue("susp-" + i, me), agent, "agent_task", "개발", "멈춤", "NODE_BLOCKED");
+    }
+    long w = issue("work", me);
+    assign(w, agent);
+    work(w, agent, "WORKING");
+
+    List<String> all = field(walk(2), "title");
+    assertThat(all).hasSize(6).doesNotHaveDuplicates();
+    assertThat(all.subList(0, 5)).allMatch(s -> s.startsWith("susp-"));
+  }
+
+  /**
+   * 이슈에 멈춘(SUSPENDED) 실행을 심는다(WP-2362) — 지금 노드(node-s, nodeType, 이름 name)에 담당 {@code assignee} 의
+   * 방문(BLOCKED/FAILED, error)을 두고, eventType 이 있으면 그 멈춤 이벤트를 방문에 묶어 남긴다. 방문 진입은 3시간 전, 멈춤 이벤트는 1시간
+   * 전이다.
+   */
+  private void suspended(
+      long issueId, long assignee, String nodeType, String name, String error, String eventType) {
+    long wf =
+        dsl.insertInto(WORKFLOW)
+            .set(WORKFLOW.PROJECT_ID, projectId)
+            .set(WORKFLOW.NAME, "wf-" + UUID.randomUUID())
+            .set(WORKFLOW.DRAFT_YAML, "x")
+            .set(WORKFLOW.DRAFT_UPDATED_AT, OffsetDateTime.now())
+            .returning(WORKFLOW.ID)
+            .fetchOne()
+            .getId();
+    String model =
+        "{\"nodes\":[{\"key\":\"node-s\",\"type\":\""
+            + nodeType
+            + "\""
+            + (name == null ? "" : ",\"name\":\"" + name + "\"")
+            + "}]}";
+    long ver =
+        dsl.insertInto(WORKFLOW_VERSION)
+            .set(WORKFLOW_VERSION.WORKFLOW_ID, wf)
+            .set(WORKFLOW_VERSION.VERSION_NO, 1)
+            .set(WORKFLOW_VERSION.SOURCE_YAML, "x")
+            .set(WORKFLOW_VERSION.MODEL, org.jooq.JSONB.valueOf(model))
+            .returning(WORKFLOW_VERSION.ID)
+            .fetchOne()
+            .getId();
+    long run =
+        dsl.insertInto(WORKFLOW_RUN)
+            .set(WORKFLOW_RUN.ISSUE_ID, issueId)
+            .set(WORKFLOW_RUN.WORKFLOW_VERSION_ID, ver)
+            .set(WORKFLOW_RUN.STATUS, "SUSPENDED")
+            .set(WORKFLOW_RUN.CURRENT_NODE, "node-s")
+            .returning(WORKFLOW_RUN.ID)
+            .fetchOne()
+            .getId();
+    long visit =
+        dsl.insertInto(NODE_RUN)
+            .set(NODE_RUN.RUN_ID, run)
+            .set(NODE_RUN.NODE_KEY, "node-s")
+            .set(NODE_RUN.VISIT_NO, 1)
+            .set(NODE_RUN.STATUS, "NODE_BLOCKED".equals(eventType) ? "BLOCKED" : "FAILED")
+            .set(NODE_RUN.ERROR, error)
+            .set(NODE_RUN.ASSIGNEE_IDS, new Long[] {assignee})
+            .set(NODE_RUN.ENTERED_AT, OffsetDateTime.now().minusHours(3))
+            .returning(NODE_RUN.ID)
+            .fetchOne()
+            .getId();
+    if (eventType != null) {
+      dsl.insertInto(WORKFLOW_RUN_EVENT)
+          .set(WORKFLOW_RUN_EVENT.RUN_ID, run)
+          .set(WORKFLOW_RUN_EVENT.TYPE, eventType)
+          .set(WORKFLOW_RUN_EVENT.PAYLOAD, org.jooq.JSONB.valueOf("{\"nodeRunId\":" + visit + "}"))
+          .set(WORKFLOW_RUN_EVENT.AT, OffsetDateTime.now().minusHours(1))
+          .execute();
+    }
   }
 
   /** 이슈에 활성 실행을 심고 지금 노드(node, type)에 담당 {@code assignee} 의 ACTIVE 방문을 둔다. */
@@ -1708,6 +1967,7 @@ class AiTasksControllerTest extends IntegrationTestBase {
       int done) {
     return Map.of(
         "all", all,
+        "actionRequired", 0,
         "inputRequired", inputRequired,
         "review", review,
         "blocked", blocked,

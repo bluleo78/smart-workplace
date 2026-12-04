@@ -73,7 +73,7 @@ const ROWS: IssueResponse[] = [
 /** 목록·건수 응답 + 두 요청의 검색 파라미터 기록. list 는 함수로 주면 요청마다 고른다. */
 function aiHandlers(
   list: IssueResponse[] | ((sp: URLSearchParams) => Response) = ROWS,
-  counts = createAiTaskCounts({ all: 6, inputRequired: 7, review: 1, blocked: 3, working: 2 }),
+  counts = createAiTaskCounts({ all: 6, actionRequired: 4, inputRequired: 7, review: 1, blocked: 3, working: 2 }),
 ) {
   const seen = { list: [] as URLSearchParams[], counts: [] as URLSearchParams[] }
   const handlers = [
@@ -174,6 +174,9 @@ describe('AI 위임 작업 표', () => {
     await screen.findByTestId('ai-row-412')
     expect(screen.getByTestId('ai-quick-count-all')).toHaveTextContent(/^6$/)
     expect(screen.getByTestId('ai-quick-count-inputRequired')).toHaveTextContent(/^7$/)
+    // 조치 필요(WP-2362) — 칩이 맨 앞(미완료 바로 다음)이고 건수는 counts.actionRequired.
+    expect(screen.getByTestId('ai-quick-actionRequired')).toHaveTextContent('조치 필요')
+    expect(screen.getByTestId('ai-quick-count-actionRequired')).toHaveTextContent(/^4$/)
     expect(screen.getByTestId('ai-quick-count-review')).toHaveTextContent(/^1$/)
     expect(screen.getByTestId('ai-quick-count-blocked')).toHaveTextContent(/^3$/)
     expect(screen.getByTestId('ai-quick-count-working')).toHaveTextContent(/^2$/)
@@ -230,7 +233,7 @@ describe('AI 위임 작업 표', () => {
     const { user, location, seen } = renderAiTasks('/me/ai-tasks', DONE_ROWS, createAiTaskCounts({ all: 6, done: 4 }))
     await screen.findByTestId('ai-row-501')
     const chipIds = [...screen.getByTestId('ai-quick-chips').querySelectorAll('button')].map((e) => e.getAttribute('data-testid'))
-    expect(chipIds).toEqual(['ai-quick-all', 'ai-quick-inputRequired', 'ai-quick-review', 'ai-quick-blocked', 'ai-quick-working', 'ai-quick-waiting', 'ai-quick-scheduled', 'ai-quick-done'])
+    expect(chipIds).toEqual(['ai-quick-all', 'ai-quick-actionRequired', 'ai-quick-inputRequired', 'ai-quick-review', 'ai-quick-blocked', 'ai-quick-working', 'ai-quick-waiting', 'ai-quick-scheduled', 'ai-quick-done'])
     expect(screen.getByTestId('ai-quick-scheduled')).toHaveTextContent('다음 회차 대기')
     expect(screen.getByTestId('ai-quick-done')).toHaveTextContent('완료')
     expect(screen.getByTestId('ai-quick-count-done')).toHaveTextContent(/^4$/)
