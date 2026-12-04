@@ -6,6 +6,8 @@
 import { Workflow } from 'lucide-react';
 import { type ReactNode, useMemo } from 'react';
 
+import { Badge } from '@/components/ui/badge';
+
 import { ComponentChips } from '../../../components/components/ComponentChip';
 import { IssuePriorityBars } from '../../../components/issues/IssuePriorityBars';
 import { AssigneeAvatar, UserAvatar } from '../../../components/users/UserAvatar';
@@ -21,6 +23,7 @@ import {
 } from '../../../lib/issueListColumns';
 import { isOverdue } from '../../../lib/issueOverdue';
 import { columnSortKey } from '../../../lib/issueSort';
+import { mrStateBadgeVariant, mrStateLabel } from '../../../lib/mrState';
 import { formatMinutesShort } from '../../../lib/timeTracking';
 import { cn } from '../../../lib/utils';
 import type { IssueFieldDef, IssueFieldEntry } from '../../../types/customField';
@@ -310,6 +313,25 @@ function builtinDef(key: BuiltinColumnKey): IssueListColumnDef {
         cellTitle: (it) => (it.fixVersions?.length ? it.fixVersions.map((v) => v.name).join(', ') : undefined),
         cell: (it) =>
           it.fixVersions?.length ? <VersionChips versions={it.fixVersions} className="max-w-full overflow-hidden" /> : dash(),
+      };
+    // MR 상태(WP-2342) — 대표 상태 배지 + 나머지 MR 수(「열림 +2」). MR 가 없거나 구서버 응답(필드 없음)은 「—」. 정렬 단추는 없다.
+    case 'mrState':
+      return {
+        key, header: 'MR 상태', side: 'right', widthRem: 7, testId: tid,
+        cellClass: () => 'whitespace-nowrap pr-3',
+        cellTitle: (it) => {
+          if (!it.mrState) return undefined;
+          return it.mrExtra ? `${mrStateLabel(it.mrState)} (MR ${it.mrExtra + 1}건)` : mrStateLabel(it.mrState);
+        },
+        cell: (it) =>
+          it.mrState ? (
+            <>
+              <Badge variant={mrStateBadgeVariant(it.mrState)}>{mrStateLabel(it.mrState)}</Badge>
+              {it.mrExtra ? <span className="text-xs text-muted-foreground">{` +${it.mrExtra}`}</span> : null}
+            </>
+          ) : (
+            dash()
+          ),
       };
     // 시간 열(WP-2307) — 「5h 30m」 꼴(서버 내보내기 셀과 같은 문자열). 값 없음은 「—」.
     // 예상·남은은 null 이 없음이고(남은 0 은 다 끝났다는 값이라 「0m」), 쓴 시간은 0 이 기록 없음이라 「—」.

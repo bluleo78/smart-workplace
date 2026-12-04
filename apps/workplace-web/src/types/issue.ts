@@ -3,6 +3,7 @@
 import type { IssueAttachment } from './attachment';
 import type { ComponentSummary } from './component';
 import type { IssueFieldEntry } from './customField';
+import type { MrFilterState, MrState } from './issueDevelopment';
 import type { IssueRecurrenceSummary } from './issueRecurrence';
 import type { IssueTypeSummary } from './issueType';
 import type { LabelSummary } from './label';
@@ -174,6 +175,9 @@ export interface IssueResponse {
   // 붙은 수정 버전·영향 버전(WP-888, 목록 순서) — 구버전 서버 응답엔 없어 optional(읽을 때 `?? []`).
   fixVersions?: VersionSummary[];
   affectsVersions?: VersionSummary[];
+  // MR 대표 상태(WP-2342, 열림 > 머지됨 > 닫힘)와 대표 말고 연결된 MR 수 — 목록 응답에만 실리고 MR 가 없으면 서버가 둘 다 생략한다(구서버도 같다).
+  mrState?: MrState | null;
+  mrExtra?: number;
   // 에픽 색 토큰(WP-1017, 라벨과 같은 12색) — 에픽에 쓴다. 에픽에서 다른 유형으로 바뀐 이슈도 옛 색을 실을 수 있어 읽는 쪽은 유형이 EPIC 일 때만 쓴다.
   // 색을 정하기 전 에픽·구버전 응답엔 없어 optional(없으면 유형 색).
   epicColor?: string | null;
@@ -554,6 +558,8 @@ export interface IssueFilters {
   includeUnassigned: boolean;
   // 보고자 OR 필터(WP-2320) — 고른 사용자 중 누군가가 보고한 이슈. URL·서버 키 reporter. 비면 필드를 두지 않는다(stale 처럼).
   reporterIds?: number[];
+  // MR 상태 OR 필터(WP-2342) — 이슈의 대표 MR 상태가 고른 값 중 하나(NONE 은 MR 가 하나도 없음). URL·서버 키 mrState. 비면 필드를 두지 않는다(reporterIds 처럼).
+  mrStates?: MrFilterState[];
   dueFrom: string | null;
   dueTo: string | null;
   // 다중 라벨 AND 필터 — 모든 라벨이 부착된 이슈만 매칭.

@@ -327,6 +327,19 @@ describe('toIssueListItem sourceKey (WP-1239)', () => {
   });
 });
 
+describe('toIssueListItem mrState (WP-2342)', () => {
+  it('MR 대표 상태와 접힌 건수를 싣고, 없으면 키가 없다', () => {
+    const withMr = toIssueListItem({ projectKey: 'WP', number: 1, mrState: 'MERGED', mrExtra: 2 });
+    expect(withMr.mrState).toBe('MERGED');
+    expect(withMr.mrExtra).toBe(2);
+    const without = toIssueListItem({ projectKey: 'WP', number: 2, mrState: null });
+    expect(without.mrState).toBeUndefined();
+    expect(without.mrExtra).toBeUndefined();
+    expect(ISSUE_LIST_FIELDS).toContain('mrState');
+    expect(ISSUE_LIST_FIELDS).toContain('mrExtra');
+  });
+});
+
 describe('list_issues cycles (WP-1456)', () => {
   it('항목마다 사이클을 {name, status} 로 서버 순서대로 싣고, 없거나 null·배열 아님이면 키가 없다', async () => {
     const c = mockClient();
@@ -453,6 +466,22 @@ describe('list_issues', () => {
     const c = mockClient();
     await tool(c, 'list_issues').handler({ projectKey: 'WP', sourceKey: '  ' });
     expect(issueQuery(c)).toMatchObject({ projectKey: 'WP', assignee: 'me' });
+  });
+
+  it('mrState 를 서버 쿼리로 넘기고 담당과 무관하게 찾도록 기본 assignee=me 를 붙이지 않는다 (WP-2342)', async () => {
+    const c = mockClient();
+    await tool(c, 'list_issues').handler({ projectKey: 'WP', mrState: 'MERGED' });
+    expect(issueQuery(c)).toStrictEqual({ projectKey: 'WP', mrState: 'MERGED', size: 30 });
+  });
+
+  it('mrState 가 없거나 비어 있으면 기본 assignee=me 를 그대로 붙인다 (WP-2342)', async () => {
+    const c = mockClient();
+    await tool(c, 'list_issues').handler({ projectKey: 'WP' });
+    expect(issueQuery(c)).toMatchObject({ projectKey: 'WP', assignee: 'me' });
+    expect(issueQuery(c)).not.toHaveProperty('mrState');
+    const c2 = mockClient();
+    await tool(c2, 'list_issues').handler({ projectKey: 'WP', mrState: '  ' });
+    expect(issueQuery(c2)).toMatchObject({ projectKey: 'WP', assignee: 'me' });
   });
 
   it('assignee·reporter 모두 생략 시 assignee=me, 기본 size 30, undefined 필드는 쿼리에 없다', async () => {

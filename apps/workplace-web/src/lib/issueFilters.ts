@@ -16,6 +16,7 @@ import { BOARD_TAB_PARAM } from './boardTabs';
 import { parseClosedIn } from './closedRange';
 import { parseValidDateKey } from './formatters';
 import { COLS_PARAM } from './issueListColumns';
+import { isMrFilterState } from './mrState';
 
 const STATUSES = ['TODO', 'IN_PROGRESS', 'DONE', 'CANCELED'] as const;
 const GROUP_BYS = ['status', 'assignee', 'reporter', 'priority', 'cycle', 'epic'] as const;
@@ -156,6 +157,7 @@ export function parseFilters(params: URLSearchParams): IssueFilters {
   const labelIds = positiveIds(params.get('label'));
   const cycleIds = positiveIds(params.get('cycle'));
   const reporterIds = positiveIds(params.get('reporter'));
+  const mrStates = csv(params.get('mrState')).filter(isMrFilterState);
   const milestoneIds = positiveIds(params.get('milestone'));
   // 구성요소(WP-933) — id 토큰 + 「구성요소 없음」 none 토큰(사이클 none 과 같은 규약). 이름 토큰은 화면이 만들지 않아 버린다.
   const componentRaw = params.get('component');
@@ -212,6 +214,8 @@ export function parseFilters(params: URLSearchParams): IssueFilters {
     showAllClosed,
     // 보고자(WP-2320) — 양의 정수 id 만, 비면 필드를 두지 않아 예전 필터 객체와 같은 모양이다(toEqual·쿼리 키).
     ...(reporterIds.length ? { reporterIds } : {}),
+    // MR 상태(WP-2342) — 알려진 토큰(NONE·OPENED·MERGED·CLOSED)만, 비면 필드를 두지 않는다.
+    ...(mrStates.length ? { mrStates } : {}),
     // 개요 「살펴볼 이슈」 조건(WP-1478) — 'true' 만 통과. 꺼진 값은 필드를 두지 않아 예전 필터 객체와 같은 모양이다(toEqual·쿼리 키).
     ...(params.get('stale') === 'true' ? { stale: true } : {}),
     ...(params.get('waiting') === 'true' ? { waiting: true } : {}),
@@ -241,7 +245,7 @@ export function withDefaultIssueScope(f: IssueFilters): IssueFilters {
   };
 }
 
-// 종료 이슈 숨김(#876)을 무력화하는 명시 필터 — 상태 범주·개별 상태(WP-808) 선택, 지난 사이클·마일스톤 선택, 수정·영향 버전(WP-888), 완료일 기간(WP-873)은
+// 종료 이슈 숨김(#876)을 무력화하는 명시 필터 — 상태 범주·개별 상태(WP-808) 선택, MR 상태(WP-2342), 지난 사이클·마일스톤 선택, 수정·영향 버전(WP-888), 완료일 기간(WP-873)은
 // 그 묶음 전체가 대상이라 숨기지 않는다. 묶음을 고르는 필터 필드를 새로 추가하면 여기 포함 여부를 결정할 것.
 // (검색어 q 는 의도적으로 제외 — 검색도 기본 범위 안에서 동작하고, 지난 이슈는 「완료 모두 보기」로 찾는다.)
 // (에픽 선택 parent 도 제외 — 진행 중 에픽의 백로그에 지난 사이클 완료분이 쌓이지 않게 사용자 토글을 따른다.
@@ -261,6 +265,10 @@ export function overridesClosedHiding(f: IssueFilters): boolean {
     f.fixVersionNone ||
     f.affectsVersionIds.length > 0 ||
     f.affectsVersionNone ||
+    // MR 상태(WP-2342) — 머지·닫힘 MR 이 있는 이슈는 대개 끝난 이슈라 숨기면 「머지됨」 필터가 비어 보인다.
+    // 단 「MR 없음」(NONE)만 고르면 MR 이 한 번도 없던 종료 이슈(이력 대부분)가 전부 쏟아지므로 숨김을 유지한다 —
+    // NONE 이 아닌 값이 하나라도 있을 때만 해제로 센다.
+    !!f.mrStates?.some((s) => s !== 'NONE') ||
     f.closedIn != null
   );
 }
@@ -325,6 +333,8 @@ export function filtersToParams(
   if (assigneeTokens.length) p.set('assignee', assigneeTokens.join(','));
   // 보고자(WP-2320) — 고른 때만 명시.
   if (f.reporterIds?.length) p.set('reporter', f.reporterIds.join(','));
+  // MR 상태(WP-2342) — 고른 때만 명시.
+  if (f.mrStates?.length) p.set('mrState', f.mrStates.join(','));
   if (f.dueFrom) p.set('dueFrom', f.dueFrom);
   if (f.dueTo) p.set('dueTo', f.dueTo);
   // 완료일 기간(WP-873) — 프리셋·직접 지정 토큰 그대로. 「완료 모두 보기」(closed=all)와 별개 키.

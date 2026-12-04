@@ -111,6 +111,10 @@ export interface IssueRow {
   milestoneName?: string | null;
   /** 가져올 때 받은 원본 시스템 키(WP-1239) — 가져오지 않은 이슈는 null. */
   sourceKey?: string | null;
+  /** 연결된 MR 의 대표 상태(WP-2342) — MR 이 없으면 키가 없다(서버가 생략). */
+  mrState?: string | null;
+  /** 대표 MR 외에 접힌 MR 건수(WP-2342) — 없으면 키가 없다. */
+  mrExtra?: number;
   // WP-1038 부모는 다른 프로젝트 에픽일 수 있어 projectKey 를 싣고, 조회자가 읽을 수 없으면 hidden=true(번호·제목 없음).
   parent?: { number?: number; title?: string; status?: string; projectKey?: string; hidden?: boolean; [key: string]: unknown } | null;
   childCount?: number;

@@ -555,6 +555,8 @@ public class IssueSearchService {
     var versionsByIssue = versionRepository.summariesByIssueIdsBothKinds(issueIds);
     // WP-2306 — 쓴 시간(작업 기록 합) batch(GROUP BY 한 번, N+1 회피). 기록 없는 이슈는 0.
     var spentByIssue = worklogRepository.sumMinutesByIssueIds(issueIds);
+    // WP-2342 — MR 대표 상태·나머지 수 batch(GROUP BY 한 번, N+1 회피). MR 없는 이슈는 키가 없어 두 필드가 생략된다.
+    var mrByIssue = issueRepository.mrSummaryByIssueIds(issueIds);
     return rows.stream()
         .map(
             r ->
@@ -584,7 +586,8 @@ public class IssueSearchService {
                         versionsByIssue
                             .getOrDefault(r.id(), VersionRepository.IssueVersionSummaries.EMPTY)
                             .affects())
-                    .withSpentMinutes(r, spentByIssue.getOrDefault(r.id(), 0)))
+                    .withSpentMinutes(r, spentByIssue.getOrDefault(r.id(), 0))
+                    .withMrSummary(mrByIssue.get(r.id())))
         .toList();
   }
 
@@ -750,6 +753,10 @@ public class IssueSearchService {
             ? IssueAttentionConditions.staleCutoff(OffsetDateTime.now(clock))
             : null;
     Boolean waiting = "true".equalsIgnoreCase(p.get("waiting")) ? Boolean.TRUE : null;
+    // WP-2342 — mrState=NONE|OPENED|MERGED|CLOSED(쉼표 복수는 OR, 소문자 허용). 이슈의 MR 대표 상태(OPENED > MERGED
+    // > CLOSED)로 거른다.
+    // 그 밖의 값은 priority 와 같은 규칙으로 400.
+    List<String> mrStates = SearchParams.mrStates(p.get("mrState"));
 
     Long fieldId = null;
     String fieldValue = trimToNull(p.get("fieldValue"));
@@ -808,7 +815,8 @@ public class IssueSearchService {
         startTo,
         staleCutoff,
         waiting,
-        parentDescendants);
+        parentDescendants,
+        mrStates);
   }
 
   /** 날짜 필터 값을 LocalDate 로 읽는다. 비었으면 null(필터 없음), 형식이 틀리거나 지원 범위 밖이면 InvalidCursorException(400). */

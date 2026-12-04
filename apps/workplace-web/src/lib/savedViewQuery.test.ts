@@ -206,3 +206,23 @@ describe('정렬(sort·direction)', () => {
     expect(queriesEqualIgnoringView('direction=asc&sort=dueDate', 'sort=dueDate&direction=asc')).toBe(true);
   });
 });
+
+// WP-2342: MR 상태 필터와 열 — 저장된 보기 정규형에 mrState 가 남고, cols=mrState 는 열 구성으로 따로 남는다.
+describe('MR 상태 — 저장된 보기', () => {
+  it('정규형에 mrState 가 남고 cols 는 필터 정규형에서 빠진다', () => {
+    expect(normalizeIssueQuery('mrState=MERGED,NONE&cols=priority,mrState')).toBe('group=none&mrState=MERGED%2CNONE');
+    expect(savedViewHasColumns('mrState=MERGED&cols=mrState')).toBe(true);
+    expect(queryHasNoFilters('mrState=MERGED')).toBe(false);
+  });
+
+  it('저장 뷰를 적용할 때 mrState 와 cols 를 같이 URL 에 싣는다', () => {
+    const p = savedViewQueryToParams('mrState=MERGED&cols=priority,mrState');
+    expect(p.get('mrState')).toBe('MERGED');
+    expect(p.get('cols')).toBe('priority,mrState');
+  });
+
+  it('mrState 가 다르면 다른 뷰다', () => {
+    expect(queriesEqualIgnoringView('mrState=MERGED', 'mrState=OPENED')).toBe(false);
+    expect(savedViewMatches('mrState=MERGED&group=none&cols=mrState', 'mrState=MERGED&group=none')).toBe(true);
+  });
+});

@@ -205,3 +205,24 @@ describe('셀 렌더러', () => {
     expect(cellText('closed', issue({ status: 'CANCELED', closedAt: '2026-10-18T01:00:00Z' }))).toBe('⊘ 10월 18일')
   })
 })
+
+// WP-2342: MR 상태 열 — 대표 상태 배지 + 나머지 MR 수, 값 없음(MR 없음·구서버 응답)은 「—」.
+describe('MR 상태 열(WP-2342)', () => {
+  it('머리글은 「MR 상태」, 폭 7rem, 정렬 단추 없음', () => {
+    const [def] = buildColumnDefs(['mrState'], FIELDS)
+    expect(def.header).toBe('MR 상태')
+    expect(def.widthRem).toBe(7)
+    expect(BUILTIN_ORDER).toContain('mrState')
+  })
+
+  it('대표 상태 라벨 + 나머지 MR 수, 하나뿐이면 라벨만', () => {
+    expect(cellText('mrState', issue({ mrState: 'OPENED', mrExtra: 2 }))).toBe('열림 +2')
+    expect(cellText('mrState', issue({ mrState: 'MERGED' }))).toBe('머지됨')
+    expect(cellText('mrState', issue({ mrState: 'CLOSED', mrExtra: 0 }))).toBe('닫힘')
+  })
+
+  it('필드가 없거나 null 이면 「—」', () => {
+    expect(cellText('mrState', issue())).toBe('—')
+    expect(cellText('mrState', issue({ mrState: null }))).toBe('—')
+  })
+})

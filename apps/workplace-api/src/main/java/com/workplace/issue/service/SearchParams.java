@@ -3,6 +3,7 @@ package com.workplace.issue.service;
 import com.workplace.issue.dto.IssuePriorities;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.exception.InvalidIssueFilterException;
+import com.workplace.issue.repository.IssueDevLinkConditions;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -46,6 +47,13 @@ public final class SearchParams {
   /** priority 필터 CSV — {@link #enumCsv} 규칙. */
   static List<String> priorities(String raw) {
     return enumCsv("priority", "우선순위", raw, PRIORITIES);
+  }
+
+  /**
+   * MR 대표 상태 필터 CSV(WP-2342) — {@link #enumCsv} 규칙. 값은 NONE|OPENED|MERGED|CLOSED, 소문자는 대문자로 맞춘다.
+   */
+  static List<String> mrStates(String raw) {
+    return enumCsv("mrState", "MR 상태", raw, IssueDevLinkConditions.MR_STATES);
   }
 
   /**

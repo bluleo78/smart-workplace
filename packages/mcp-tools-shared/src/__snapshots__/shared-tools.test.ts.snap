@@ -1246,8 +1246,12 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "description": "Milestone names CSV, any match; needs projectKey",
           "type": "string",
         },
+        "mrState": {
+          "description": "MR CSV: NONE,OPENED,MERGED,CLOSED",
+          "type": "string",
+        },
         "parent": {
-          "description": "Only children of this issue key",
+          "description": "Children of this issue key",
           "type": "string",
         },
         "priority": {
@@ -2117,7 +2121,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "assignee": {
-          "description": "CSV: me, null (unassigned), any, usernames; default me unless reporter/watching/parent/mentionsMe/sourceKey",
+          "description": "CSV: me, null (unassigned), any, usernames; default me unless reporter/watching/parent/mentionsMe/sourceKey/mrState",
           "type": "string",
         },
         "blocked": {
@@ -2180,12 +2184,16 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "description": "Milestone names CSV, any match; needs projectKey",
           "type": "string",
         },
+        "mrState": {
+          "description": "MR CSV: NONE,OPENED,MERGED,CLOSED",
+          "type": "string",
+        },
         "parent": {
-          "description": "Only children of this issue key",
+          "description": "Children of this issue key",
           "type": "string",
         },
         "pendingForMe": {
-          "description": "Others posted or commented since my last post",
+          "description": "Others posted/commented since my last post",
           "type": "boolean",
         },
         "priority": {
@@ -2251,7 +2259,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "watching": {
-          "description": "Only issues I watch",
+          "description": "Issues I watch",
           "type": "boolean",
         },
       },

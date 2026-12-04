@@ -4,6 +4,7 @@
 // WP-379: app 은 홈 채팅 메모리 범위 선택용(서버로 보내는 screenContext 에선 빠진다).
 import { closedRangeLabel } from '@/lib/closedRange';
 import { ISSUE_GROUP_BY_LABEL, ISSUE_PRIORITY_LABEL, ISSUE_STATUS_LABEL, priorityLabel, statusLabel } from '@/lib/issueGrouping';
+import { MR_FILTER_LABEL } from '@/lib/mrState';
 import { ownLookup } from '@/lib/ownLookup';
 import { parentIssueKey, parentTitleLabel } from '@/lib/parentRef';
 import { MY_TASKS_TAB_LABEL } from '@/pages/me/myTasksTabs';
@@ -107,6 +108,8 @@ export function buildIssueListContext(input: IssueListContextInput): AiScreenCon
         // 보고자(WP-2320) — 담당과 같은 멤버 이름 해석.
         ['보고자', names(f.reporterIds ?? [], memberList)],
         ['우선순위', joinMapped(f.priorities, ISSUE_PRIORITY_LABEL)],
+        // MR 상태(WP-2342) — 필터 바와 같은 말(열림·머지됨·닫힘·MR 없음).
+        ['MR 상태', joinMapped(f.mrStates ?? [], MR_FILTER_LABEL)],
         ['라벨', names(f.labelIds, lookups.labels)],
         ['구성요소', component],
         ['수정 버전', fixVersion],
