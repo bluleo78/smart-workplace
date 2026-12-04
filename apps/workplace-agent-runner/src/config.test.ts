@@ -35,6 +35,7 @@ describe('loadConfig', () => {
       caConfigMap: undefined,
       quotaName: undefined,
       screenAllowInput: false,
+      diskRequest: undefined,
       dindStorageLimit: '20Gi',
       dindStorageLimitKib: 20 * 1024 * 1024,
       dindGcThresholdPercent: 70,
@@ -45,6 +46,32 @@ describe('loadConfig', () => {
       imagePullSecrets: [],
       serviceAccounts: {},
     });
+  });
+
+  it('diskRequestOffByDefault', () => {
+    expect(loadConfig(BASE, readFile).diskRequest).toBeUndefined();
+  });
+
+  it('diskRequestOnWithWork', () => {
+    expect(loadConfig({ ...BASE, AGENT_DISK_REQUEST_ENABLED: 'true', AGENT_DISK_REQUEST_WORK: '10Gi' }, readFile).diskRequest).toEqual({ work: '10Gi' });
+  });
+
+  it('diskRequestEmptyWorkTurnsOff', () => {
+    expect(loadConfig({ ...BASE, AGENT_DISK_REQUEST_ENABLED: 'true', AGENT_DISK_REQUEST_WORK: '' }, readFile).diskRequest).toBeUndefined();
+  });
+
+  it('diskRequestDisabledIgnoresWork', () => {
+    expect(loadConfig({ ...BASE, AGENT_DISK_REQUEST_ENABLED: 'false', AGENT_DISK_REQUEST_WORK: '10Gi' }, readFile).diskRequest).toBeUndefined();
+  });
+
+  it.each(['lots', '0'])('rejectsInvalidDiskRequestWork %s', (work) => {
+    expect(() => loadConfig({ ...BASE, AGENT_DISK_REQUEST_ENABLED: 'true', AGENT_DISK_REQUEST_WORK: work }, readFile)).toThrow(
+      'AGENT_DISK_REQUEST_WORK 는 쿠버네티스 수량(예: 10Gi)이어야 합니다',
+    );
+  });
+
+  it('rejectsInvalidDiskRequestEnabled', () => {
+    expect(() => loadConfig({ ...BASE, AGENT_DISK_REQUEST_ENABLED: 'yes' }, readFile)).toThrow('AGENT_DISK_REQUEST_ENABLED 는 true 또는 false 여야 합니다');
   });
 
   it('parsesAgentServiceAccountsById', () => {

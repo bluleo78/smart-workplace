@@ -43,7 +43,7 @@ AI 마다 Pod·Secret·ConfigMap(pvc 방식이면 PVC 도)을 맞추고, 본 상
   계속 끝나면 간격을 늘린다(`FINISH_BACKOFF_MS` — 첫 번째 바로, 이후 30초·1분·2분·5분). 기다리는 동안은 재시도 없이 두고 `ClusterCheck` 가 간격 뒤 깨운다. 지우기 전 `status.reason`·`message` 를 로그에 남기고 지운 때부터 6시간 동안(`finishNotices`, 컨테이너 재시작 알림이 있으면 `재시작 알림 / 끝난 Pod 알림` 으로 함께 싣는다. 단 FAILED(runner 실패·CrashLoopBackOff 등)로 보고할 때는 싣지 않는다) 관찰 보고 message 로 싣는다.
   연속 `FINISH_FAIL_AFTER`(3)번부터는 FAILED(끝난 사유)로 보고한다. Ready 로 `FINISH_STABLE_MS`(10분) 떠 있거나 generation 이 바뀌면 횟수를 지운다. 기록은 `failures` 와 따로 둔 메모리 맵(`finishLoops`)이라 runner 재시작 시 0 부터.
 - 조정은 시작·변경 스트림·재시도·desired 의 `pollIntervalSeconds`(300초)마다 돈다. 그와 따로 `ClusterCheck` 가 `CLUSTER_CHECK_SECONDS`(기본 30초)마다 마지막 desired 로
-  Pod 목록만(`listManagedPods`) 보고 `planReconcile` 에 「Pod 없음(create)·Pod 끝남(recreate)」 할 일이 있으면 조정을 깨운다(WP-1501). Works 는 부르지 않는다 — 조정은 늘 desired 를 새로 받는 회차가 해서
+  Pod 목록만(`listManagedPods`) 보고 `planReconcile` 에 「Pod 없음(create)·Pod 끝남(recreate)·디스크 예산 recreate(WP-2359)」 할 일이 있으면 조정을 깨운다(WP-1501). Works 는 부르지 않는다 — 조정은 늘 desired 를 새로 받는 회차가 해서
   오래된 desired 로 키를 다시 받는(=교체) 일이 없다. Works 쪽이 바뀌어야 낫는 실패(허용 밖 이미지·이름 충돌·모델 연결 종류 — `blocked`)인 AI·간격을 기다리는 끝난 Pod·지우는 중인 Pod·generation 차이는 깨우지 않는다(클러스터가 Pod·PVC·ConfigMap 만들기를 거절한 `rejected` AI 도 깨우지 않는다 — 재시도는 30초 'later' 가 한다. Secret 거절 같은 그 밖의 실패는 깨운다). Pod watch 대신 이것을 고른 까닭은
   기존 `listManaged`·`ReconcileLoop` 를 그대로 쓰고 watch 의 재연결·410 Gone·디바운스를 다루지 않아도 되기 때문.
 - 모델 연결 교체: Pod 어노테이션 `genia.works/claude-version`(만들 때 Secret 의 version)이 Secret 의 것과 다르면(없음 ↔ 값 포함) generation·applyNow 와
@@ -62,6 +62,7 @@ AI 마다 Pod·Secret·ConfigMap(pvc 방식이면 PVC 도)을 맞추고, 본 상
 - 클러스터 권한(WP-2135): `AGENT_SERVICE_ACCOUNTS`(Helm `agent.serviceAccounts`, `{AI 사용자 id: ServiceAccount}`)에 든 AI 만 `serviceAccountName` 을 붙이고, `automountServiceAccountToken: false` 는 둔 채 투영 토큰을 agent 컨테이너에만 `/var/run/secrets/kubernetes.io/serviceaccount` 로 꽂는다(dind 등 사이드카에는 없음 — 같은 노드의 특권 dind 가 노드 디스크로 읽는 것까지는 막지 못한다, 노드 격리는 위치·노드로). Pod 어노테이션 `genia.works/service-account` 가 설정과 다르면 미뤄 둔 generation 과 무관하게 바로 Pod 를 다시 만든다(권한 회수가 늦지 않게). ServiceAccount·RBAC 는 만들지 않는다.
 - 모든 컨테이너에 requests 를 둔다(네임스페이스 쿼터 승인) — agent 는 템플릿 값(없으면 limit, 그것도 없으면 cpu 1·memory 2Gi), dind 는 `DIND_RESOURCES`,
   그 밖의 사이드카는 cpu 100m·memory 128Mi. 계약 문서 「자원」.
+- 디스크 요청(WP-2359, `AGENT_DISK_REQUEST_ENABLED`·`AGENT_DISK_REQUEST_WORK`): agent(hostPath 만)·dind(`DIND_STORAGE_LIMIT`)에 ephemeral-storage requests(limits 없음)를 둬 노드 배치를 예약하고, 노드에 고정되지 않은 새 Pod 는 topologySpreadConstraints(maxSkew 1·hostname·ScheduleAnyway)로 퍼뜨린다. 안전 밸브: 고정된 Pod 가 `PodScheduled=False` 의 `Insufficient` 사유가 `ephemeral-storage` 뿐이고(사유 끝 마침표는 떼고 견줌) `Too many pods` 가 없는 Pending 이고 어노테이션 `genia.works/disk-request: skipped` 가 없으면 `REASON_DISK_BUDGET` 으로 지우고(판정은 plan.ts `needsDiskSkip` 하나 — 기능이 켜졌거나, 꺼졌어도 Pod 가 request 를 가졌을 때. skipped 표시는 설정과 무관하게 적는다), reconciler 가 메모리 맵(AI id → generation)에 기억해 requests 없이 다시 만든다(어노테이션 skipped, 관찰 보고 `디스크 예약 없이 띄움 — 노드 <이름> 디스크 예산 초과`). skipped Pod 는 같은 사유로 다시 만들지 않고 다음 generation 변경 때 requests 와 함께 재시도한다. runner 재시작 시 맵이 사라져 Pending 을 한 번 더 겪고 다시 건너뛴다.
 - desired 에서 빠짐 → Pod·PVC·Secret 삭제. ConfigMap 은 Pod 가 사라지고 STOPPED 보고가 받아들여진 뒤 마지막에 지운다 — 남아 있으면
   「아직 STOPPED 못 보냄」 표시라 runner 가 재시작해도 STOPPED 를 보낸다. 이미 deletionTimestamp 가 있는 리소스엔 삭제를 다시 내지 않고,
   ConfigMap 이 지워졌는데 PVC 만 Terminating 이면 STOPPED 도 다시 보내지 않는다.
@@ -69,12 +70,12 @@ AI 마다 Pod·Secret·ConfigMap(pvc 방식이면 PVC 도)을 맞추고, 본 상
   `genia.works/work-node` 에 적어 다시 만드는 Pod 를 그 노드에 고정한다(init 컨테이너 `work-owner` 가 폴더 주인을 1001 로). 노드 폴더는 지우지 않는다.
   `pvc` 방식에서만 PVC 를 만들고 지우는 중인 PVC 를 기다린다. 예전 PVC 가 남아 있으면 방식과 무관하게 desired 에서 빠질 때 지운다.
 - PVC 는 없을 때만 만든다. ConfigMap 은 Pod 를 만들 때만 쓴다(config.json 에 generation 이 있어 keep 중인 Pod 를 흔들지 않게).
-- 메모리 상태는 마지막 desired·AI 별 실패 사유·연속 끝남 기록뿐 — 나머지 기록은 모두 클러스터에 있다.
+- 메모리 상태는 마지막 desired·AI 별 실패 사유·연속 끝남 기록·끝난 Pod 알림(`finishNotices`)·디스크 예약 생략 기록(`diskSkips`)뿐 — 나머지 기록은 모두 클러스터에 있다.
 
 ## env (Helm 차트 `deploy/helm-agent-runner` 가 넣는다)
 
 `WORKS_URL`, `RUNNER_TOKEN_FILE`, `NAMESPACE`, `ALLOWED_IMAGE_PREFIXES`(쉼표), `AGENT_NODE_SELECTOR`·`AGENT_TOLERATIONS`·`AGENT_HOST_ALIASES`(JSON),
-`AGENT_WORK_DISK_TYPE`(hostPath·pvc, 기본 hostPath), `AGENT_WORK_HOST_PATH`(기본 /var/lib/genia-agents), `AGENT_STORAGE_CLASS`(pvc 만), `AGENT_CA_CONFIGMAP`(추가 CA ConfigMap — 키 `ca.crt` 를 AI Pod `/run/genia/ca` 에 꽂는다, WP-1276), `DIND_STORAGE_LIMIT`(기본 20Gi, 쿠버네티스 수량), `DIND_GC_THRESHOLD_PERCENT`(기본 70 — 사용량이 상한의 이 비율을 넘으면 AI Pod 의 dind-gc 가 정리, WP-1581), `DIND_RESOURCES`(JSON, 기본 requests 250m/512Mi·limits 2/4Gi),
+`AGENT_WORK_DISK_TYPE`(hostPath·pvc, 기본 hostPath), `AGENT_WORK_HOST_PATH`(기본 /var/lib/genia-agents), `AGENT_STORAGE_CLASS`(pvc 만), `AGENT_CA_CONFIGMAP`(추가 CA ConfigMap — 키 `ca.crt` 를 AI Pod `/run/genia/ca` 에 꽂는다, WP-1276), `AGENT_DISK_REQUEST_ENABLED`(true·false, runner 기본 false·차트 기본 true — 디스크 requests 켜기, WP-2359), `AGENT_DISK_REQUEST_WORK`(쿠버네티스 수량, 비우면 끔·잘못된 값이면 시작 실패, 차트 기본 10Gi), `DIND_STORAGE_LIMIT`(기본 20Gi, 쿠버네티스 수량), `DIND_GC_THRESHOLD_PERCENT`(기본 70 — 사용량이 상한의 이 비율을 넘으면 AI Pod 의 dind-gc 가 정리, WP-1581), `DIND_RESOURCES`(JSON, 기본 requests 250m/512Mi·limits 2/4Gi),
 `AGENT_IMAGE_PULL_SECRETS`(쉼표), `AGENT_SERVICE_ACCOUNTS`(JSON `{"<AI id>":"<ServiceAccount>"}`, 기본 `{}` — 클러스터 권한 허용 목록, WP-2135), `SCREEN_ALLOW_INPUT`(true·false, 기본 false — 작업 화면 입력 허용, WP-1277), `TERMINATION_GRACE_SECONDS`(기본 60), `HEALTH_PORT`(기본 8080 — 차트는 넣지 않는다), `CLUSTER_CHECK_SECONDS`(5~300, 기본 30 — 클러스터 다시 보기 간격, 차트는 넣지 않는다), `QUOTA_NAME`(선택 — 차트가 `quota.enabled` 일 때 넣는다. 이 ResourceQuota 의 남은 여유(hard − used)와 떠 있는 AI 수·`pods` 상한으로 띄울 수 있는 AI 수를 계산해 관찰 보고 첫 묶음의 `quota` 로 싣는다. 없으면 `capacity: null` 을 보내 화면의 묵은 경고를 지운다; runner 의 Role 에 `resourcequotas` get 권한이 필요하다).
 
 로컬 실행은 `pnpm --filter @smart-workplace/workplace-agent-runner start:local`(KUBECONFIG·env 필요). `dev` 스크립트는 일부러 없다 —

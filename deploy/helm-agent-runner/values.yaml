@@ -41,6 +41,16 @@ agent:
   workDisk:
     type: hostPath
     hostPath: /var/lib/genia-agents
+  # AI Pod 디스크 요청값(WP-2359) — ephemeral-storage requests 를 Pod 에 둬 노드 배치를 예약한다(hostPath 는 kubelet 이 디스크로
+  # 세지 않아서, 안 두면 한 노드에 AI 가 몰려도 스케줄러가 모른다). work 는 hostPath 방식에서만 agent 컨테이너에,
+  # dind 는 dind.storageLimit 와 같은 값이 들어간다. quota.hard 에 requests.ephemeral-storage 는 걸지 않는다 — 쿼터가 그 자원을
+  # 세면 request 가 없는 컨테이너(work-owner·dind-gc·그 밖의 사이드카, pvc 방식 agent, 예약 없이 띄운 Pod)가 있는 Pod 를 승인에서 거절하고,
+  # runner 의 용량 추정(k8s/quota.ts — cpu·memory·pods·PVC 만)도 그 값을 세지 않는다. 디스크 예산은 노드 allocatable 이 지킨다.
+  # 노드 allocatable ephemeral-storage 보다 AI 수 × (work + dind) 가 크면 새 AI 는 다른 노드로 가고(없으면 Pending),
+  # 고정된 노드의 예산이 모자라 Pending 이면 runner 가 예약 없이 다시 띄운다. 끄려면 enabled: false 또는 work: "" — 지금처럼 requests 없음.
+  diskRequest:
+    enabled: true
+    work: 10Gi
   # 작업 디스크 StorageClass — workDisk.type 이 pvc 일 때만 쓴다. 비우면 클러스터 기본.
   storageClass: ""
   # 추가로 믿을 CA 인증서(WP-1276) — 사내 GitLab 처럼 자체서명 인증서를 쓰는 저장소가 있을 때. AI Pod 가 시스템 CA 와 합쳐

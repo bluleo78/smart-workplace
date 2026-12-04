@@ -4,6 +4,9 @@ import type { ManagedResources } from './k8s/cluster.js';
 import {
   AGENT_LABEL,
   ANN_CLAUDE_VERSION,
+  ANN_DISK_REQUEST,
+  DISK_REQUEST_SKIPPED,
+  EPHEMERAL_STORAGE,
   ANN_LOGIN_VERSION,
   ANN_REPOS_VERSION,
   ANN_SERVICE_ACCOUNT,
@@ -36,6 +39,14 @@ export interface ActualAgent {
     finished?: boolean;
     finishReason?: string;
     readySince?: Date;
+    /** 노드에 고정된 Pod 의 노드(spec.affinity 의 metadata.name 매치, WP-2359) — 고정 안 된 Pod 는 undefined. */
+    pinnedNode?: string;
+    /** 디스크(ephemeral-storage) 예산 부족으로 배치 못 된 Pending 인지({@link podDiskUnschedulable}). */
+    diskUnschedulable?: boolean;
+    /** 디스크 예약 없이 만든 Pod(어노테이션 disk-request=skipped) — 안전장치를 한 번 쓴 Pod 라 다시 갈지 않는다. */
+    diskRequestSkipped?: boolean;
+    /** 컨테이너 중 하나라도 ephemeral-storage request 를 가졌는지(runner 가 넣었든 LimitRange 기본값이든). */
+    diskRequested?: boolean;
   };
   pvc: boolean;
   /** PVC 가 지워지는 중(deletionTimestamp) — 끄고 바로 켠 AI 는 사라질 때까지 기다렸다 새로 만든다. */
@@ -54,6 +65,8 @@ export function emptyActual(agentUserId: number): ActualAgent {
 /** planReconcile 의 사유 중 「클러스터에서 생긴 변화」 둘 — 클러스터 다시 보기(WP-1501)가 이것으로 조정을 깨울지 정한다. */
 export const REASON_NO_POD = 'no pod';
 export const REASON_POD_FINISHED = 'pod finished';
+/** 노드에 고정된 Pod 가 디스크 예산 부족으로 Pending — 예약 없이 다시 띄우는 안전장치(WP-2359). */
+export const REASON_DISK_BUDGET = 'pinned node out of disk budget';
 
 export type ActionKind = 'create' | 'recreate' | 'keep' | 'delete' | 'reportStopped';
 
@@ -72,6 +85,53 @@ export interface Action {
 export function podFinished(pod: V1Pod): boolean {
   const phase = pod.status?.phase;
   return phase === 'Succeeded' || phase === 'Failed';
+}
+
+/**
+ * 디스크 예산 때문에 배치 못 된 Pod 인지(WP-2359) — PodScheduled 조건이 False 이고 스케줄러 message 에 Insufficient ephemeral-storage 가 있을 때.
+ * cpu·memory 부족·Pod 수 상한(Too many pods) 등 다른 사유가 함께 있으면 디스크 예약을 빼도 낫지 않으므로 false.
+ */
+export function podDiskUnschedulable(pod: V1Pod): boolean {
+  const c = pod.status?.conditions?.find((x) => x.type === 'PodScheduled');
+  if (c?.status !== 'False') return false;
+  const message = c.message ?? '';
+  // Pod 수 상한(Too many pods)도 함께 걸렸으면 디스크 예약을 빼도 낫지 않는다 — 지우지 않고, 관찰 보고도 「디스크 예산 초과」로 잘못 말하지 않게
+  if (message.includes('Too many pods')) return false;
+  // 「Insufficient <자원>」 사유를 모두 모은다 — 디스크만 모자랄 때만 참(cpu 도 모자라면 예약을 빼도 계속 Pending 이고 보고 문구도 틀린다).
+  // 사유가 목록 끝이면 스케줄러가 「… ephemeral-storage. preemption: …」처럼 마침표를 바로 붙이므로 끝의 「.」·「,」를 뗀다
+  // (nvidia.com/gpu 처럼 이름 안의 점은 그대로 둔다)
+  const lacking = [...message.matchAll(/Insufficient ([A-Za-z0-9./-]+)/g)].map((m) => m[1].replace(/[.,]+$/, ''));
+  return lacking.length > 0 && lacking.every((r) => r === EPHEMERAL_STORAGE);
+}
+
+/** Pod 의 컨테이너(init 포함) 중 하나라도 ephemeral-storage request 를 가졌는지 — 기능을 끈 뒤에도 옛 request 로 Pending 인 Pod 를 알아보는 데 쓴다. */
+function podRequestsDisk(pod: V1Pod): boolean {
+  const all = [...(pod.spec?.initContainers ?? []), ...(pod.spec?.containers ?? [])];
+  return all.some((c) => c.resources?.requests?.[EPHEMERAL_STORAGE] !== undefined);
+}
+
+/**
+ * 디스크 예약 없이 다시 띄울 Pod 인지(WP-2359 안전장치) — 노드에 고정됐고, 디스크만 모자라 Pending 이고, 아직 예약 없이 띄운 Pod 가 아닐 때.
+ * 기능이 켜져 있거나, 꺼졌어도 Pod 가 request 를 가진 때만(켜 두었던 때 만든 Pod 가 끈 뒤에도 Pending 에 남지 않게).
+ * planReconcile 과 reconciler 가 이 한 함수로 판정해 둘이 어긋나지 않게 한다.
+ */
+export function needsDiskSkip(pod: NonNullable<ActualAgent['pod']>, diskRequestEnabled: boolean): boolean {
+  return (
+    Boolean(pod.pinnedNode) &&
+    pod.diskUnschedulable === true &&
+    !pod.diskRequestSkipped &&
+    (diskRequestEnabled || pod.diskRequested === true)
+  );
+}
+
+/** hostPath 방식으로 노드에 고정한 Pod 의 노드 — nodeAffinity 필수 조건의 matchFields(metadata.name) 첫 값. 없으면 undefined. */
+export function pinnedNodeOf(pod: V1Pod): string | undefined {
+  const terms = pod.spec?.affinity?.nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution?.nodeSelectorTerms ?? [];
+  for (const t of terms) {
+    const f = t.matchFields?.find((m) => m.key === 'metadata.name');
+    if (f?.values?.[0]) return f.values[0];
+  }
+  return undefined;
 }
 
 /** Running 이고 Ready 조건이 True 면 그 조건이 True 가 된 시각 — 아니면 undefined. */
@@ -131,6 +191,10 @@ export function collectActual(res: ManagedResources): ActualAgent[] {
       finished,
       finishReason: finished ? podFinishReason(p as V1Pod) : undefined,
       readySince: readySince(p as V1Pod),
+      pinnedNode: pinnedNodeOf(p as V1Pod),
+      diskUnschedulable: podDiskUnschedulable(p as V1Pod),
+      diskRequestSkipped: p.metadata?.annotations?.[ANN_DISK_REQUEST] === DISK_REQUEST_SKIPPED,
+      diskRequested: podRequestsDisk(p as V1Pod),
     };
   }
   // [목록, 있음 칸, 지우는 중 칸] — 한 번 돌며 둘 다 채운다(ConfigMap 은 지우는 중을 따로 보지 않는다)
@@ -156,11 +220,18 @@ export function collectActual(res: ManagedResources): ActualAgent[] {
  * - desired 에 있고 Pod 없음 → create(applyNow 무관 — 새 AI 는 바로 띄운다)
  * - Pod 가 지우는 중 → keep(사라지면 다음 회차에 create)
  * - Pod 가 끝남(Succeeded·Failed) → recreate(generation·applyNow 무관 — 끝난 Pod 는 하던 일이 없고, 두면 영영 다시 뜨지 않는다)
+ * - 노드에 고정된 Pod 가 디스크만 모자라 Pending(예약 없이 띄운 Pod 는 제외) → recreate(WP-2359). 판정은 {@link needsDiskSkip} —
+ *   기능이 켜졌거나(opts.diskRequestEnabled), 꺼졌어도 Pod 가 request 를 가졌을 때만. 이 규칙은 generation 검사보다 앞이라 applyNow=false 로 기다리던
+ *   새 generation 도 이때 함께 반영된다(Pod 가 Pending 이라 하던 일이 없어 해롭지 않다)
  * - generation 같음 → keep / 다르고 applyNow → recreate / applyNow=false → keep(하던 일을 마치게)
  * - desired 에 없고 Pod 가 있음 → delete(Pod·PVC·Secret, ConfigMap 은 남김 — 끝난 Pod 도 같다)
  * - desired 에 없고 Pod 는 없는데 리소스가 남음 → reportStopped(STOPPED 가 받아들여지면 ConfigMap 을 지움)
  */
-export function planReconcile(desired: RunnerDesiredAgent[], actual: ActualAgent[]): Action[] {
+export function planReconcile(
+  desired: RunnerDesiredAgent[],
+  actual: ActualAgent[],
+  opts: { diskRequestEnabled?: boolean } = {},
+): Action[] {
   const actualById = new Map(actual.map((a) => [a.agentUserId, a]));
   const desiredIds = new Set(desired.map((d) => d.agentUserId));
   const actions: Action[] = [];
@@ -174,6 +245,9 @@ export function planReconcile(desired: RunnerDesiredAgent[], actual: ActualAgent
       actions.push({ kind: 'keep', agentUserId: id, reason: 'pod terminating' });
     } else if (pod.finished) {
       actions.push({ kind: 'recreate', agentUserId: id, reason: REASON_POD_FINISHED });
+    } else if (needsDiskSkip(pod, opts.diskRequestEnabled === true)) {
+      // 고정 노드의 디스크 예산이 모자라 영영 못 뜬다 — 디스크 예약 없이 다시 띄운다(generation·applyNow 무관, 한 번만)
+      actions.push({ kind: 'recreate', agentUserId: id, reason: REASON_DISK_BUDGET });
     } else if (pod.generation === d.generation) {
       actions.push({ kind: 'keep', agentUserId: id, reason: 'generation matches' });
     } else if (d.applyNow) {

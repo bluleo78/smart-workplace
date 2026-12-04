@@ -412,6 +412,189 @@ describe('Reconciler', () => {
       ]);
     });
 
+    describe('고정 노드 디스크 예산 Pending(WP-2359)', () => {
+      const diskCfg = () => runnerConfig({ workDiskType: 'hostPath', diskRequest: { work: '10Gi' } });
+      const DISK_MSG = "0/3 nodes are available: 1 Insufficient ephemeral-storage, 2 node(s) didn't match Pod's node affinity";
+
+      /** 노드에 고정된 AI 의 Pod 가 디스크 예산 때문에 배치 못 된(Pending) 상태 — skipped 면 예약 없이 만든 Pod. */
+      function seedPending(cluster: FakeCluster, workNode: string | undefined, skipped = false, cfg = diskCfg()) {
+        const agent = desiredAgent();
+        seedHostPathAgent(cluster, agent, 'node-a', workNode);
+        const { pod } = buildAgentResources(agent, ctx, cfg, {
+          claudeVersion: '57',
+          workNode,
+          repos: REPO_MOUNT,
+          skipDiskRequest: skipped,
+        });
+        cluster.seed({
+          ...pod,
+          status: { phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message: DISK_MSG }] },
+        } as V1Pod);
+      }
+
+      it('recreatesPinnedDiskPendingPodWithoutRequest', async () => {
+        const cluster = new FakeCluster();
+        seedPending(cluster, 'node-a');
+        const works = new FakeWorks(desired([desiredAgent()]));
+        const r = makeReconciler(cluster, works, [], diskCfg());
+
+        cluster.calls.length = 0;
+        await r.reconcileOnce();
+        expect(cluster.calls).toContain('delete Pod/agent-42');
+        cluster.finishPodDeletion('agent-42');
+        await r.reconcileOnce();
+
+        const pod = cluster.get<V1Pod>('Pod', 'agent-42')!;
+        expect(pod.metadata?.annotations?.['genia.works/disk-request']).toBe('skipped');
+        for (const c of pod.spec!.containers) expect(c.resources?.requests?.['ephemeral-storage']).toBeUndefined();
+        expect(pod.spec?.affinity?.nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution?.nodeSelectorTerms).toEqual([
+          { matchFields: [{ key: 'metadata.name', operator: 'In', values: ['node-a'] }] },
+        ]);
+
+        // 관찰 보고에 사유가 실린다
+        await r.reportObserved();
+        const reported = works.reportObserved.mock.calls.at(-1)![0][0];
+        expect(reported.message).toContain('디스크 예약 없이 띄움 — 노드 node-a 디스크 예산 초과');
+      });
+
+      it('기능이 꺼져 있고 Pod 에 request 도 없으면 고정 Pod 가 디스크 Pending 이어도 지우지 않고 깨우지도 않는다', async () => {
+        const cluster = new FakeCluster();
+        const offCfg = runnerConfig({ workDiskType: 'hostPath' });
+        seedPending(cluster, 'node-a', false, offCfg);
+        const r = makeReconciler(cluster, new FakeWorks(desired([desiredAgent()])), [], offCfg);
+        cluster.calls.length = 0;
+        await r.reconcileOnce();
+        expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+        expect(await r.clusterNeedsReconcile()).toBe(false);
+      });
+
+      it('켜 두었을 때 만든 Pod 가 끈 뒤에도 디스크 Pending 이면 예약 없이(skipped) 한 번 다시 만들고 그 뒤로는 둔다', async () => {
+        const cluster = new FakeCluster();
+        seedPending(cluster, 'node-a'); // request 가 든 Pod
+        const offCfg = runnerConfig({ workDiskType: 'hostPath' });
+        const r = makeReconciler(cluster, new FakeWorks(desired([desiredAgent()])), [], offCfg);
+        await r.reconcileOnce();
+        expect(cluster.calls).toContain('delete Pod/agent-42');
+        cluster.finishPodDeletion('agent-42');
+        await r.reconcileOnce();
+        const pod = cluster.get<V1Pod>('Pod', 'agent-42')!;
+        expect(pod.metadata?.annotations?.['genia.works/disk-request']).toBe('skipped');
+        for (const c of pod.spec!.containers) expect(c.resources?.requests?.['ephemeral-storage']).toBeUndefined();
+        // 다시 Pending 이어도(예: LimitRange 기본값) 표시가 있어 되풀이해 지우지 않는다
+        pod.status = { phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message: DISK_MSG }] };
+        cluster.calls.length = 0;
+        await r.reconcileOnce();
+        expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+        expect(await r.clusterNeedsReconcile()).toBe(false);
+      });
+
+      /** 예약 없이 만든 Pod 로 만든 뒤 status 를 덮어 보고 message 를 본다. */
+      async function skippedThen(status: V1Pod['status']) {
+        const cluster = new FakeCluster();
+        seedPending(cluster, 'node-a');
+        const works = new FakeWorks(desired([desiredAgent()]));
+        const r = makeReconciler(cluster, works, [], diskCfg());
+        await r.reconcileOnce();
+        cluster.finishPodDeletion('agent-42');
+        await r.reconcileOnce();
+        cluster.get<V1Pod>('Pod', 'agent-42')!.status = status;
+        await r.reportObserved();
+        return works.reportObserved.mock.calls.at(-1)![0][0];
+      }
+
+      it('디스크 알림은 컨테이너 재시작 알림 뒤에 \' / \' 로 이어 붙는다', async () => {
+        const reported = await skippedThen({
+          phase: 'Running',
+          containerStatuses: [
+            {
+              name: 'agent',
+              ready: true,
+              restartCount: 1,
+              image: 'x',
+              imageID: 'x',
+              lastState: { terminated: { reason: 'OOMKilled', exitCode: 137, finishedAt: new Date() } },
+            },
+          ],
+        });
+        const msg = reported.message as string;
+        expect(msg).toContain('agent 컨테이너가 다시 시작됐습니다');
+        expect(msg).toContain(' / 디스크 예약 없이 띄움 — 노드 node-a 디스크 예산 초과');
+      });
+
+      it('실패로 보고하는 회차에는 디스크 알림을 싣지 않는다', async () => {
+        const reported = await skippedThen({
+          phase: 'Running',
+          containerStatuses: [
+            {
+              name: 'agent',
+              ready: false,
+              restartCount: 3,
+              image: 'x',
+              imageID: 'x',
+              state: { waiting: { reason: 'CrashLoopBackOff', message: 'back-off 5m0s' } },
+            },
+          ],
+        });
+        expect(reported.phase).toBe('FAILED');
+        expect(reported.message ?? '').not.toContain('디스크 예약 없이 띄움');
+      });
+
+      it('leavesUnpinnedDiskPendingPodAlone', async () => {
+        const cluster = new FakeCluster();
+        seedPending(cluster, undefined);
+        const r = makeReconciler(cluster, new FakeWorks(desired([desiredAgent()])), [], diskCfg());
+        cluster.calls.length = 0;
+        await r.reconcileOnce();
+        expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+      });
+
+      it('doesNotRecreateSkippedPod', async () => {
+        const cluster = new FakeCluster();
+        seedPending(cluster, 'node-a', true);
+        const r = makeReconciler(cluster, new FakeWorks(desired([desiredAgent()])), [], diskCfg());
+        cluster.calls.length = 0;
+        await r.reconcileOnce();
+        expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+      });
+
+      it('retriesDiskRequestOnNextGeneration', async () => {
+        const cluster = new FakeCluster();
+        seedPending(cluster, 'node-a');
+        const works = new FakeWorks(desired([desiredAgent()]));
+        const r = makeReconciler(cluster, works, [], diskCfg());
+        await r.reconcileOnce();
+        cluster.finishPodDeletion('agent-42');
+        await r.reconcileOnce();
+        expect(cluster.get<V1Pod>('Pod', 'agent-42')?.metadata?.annotations?.['genia.works/disk-request']).toBe('skipped');
+
+        // 새 generation 으로 바뀌면 예약을 다시 시도한다
+        works.desired = desired([desiredAgent({ generation: 8, applyNow: true })]);
+        await r.reconcileOnce();
+        cluster.finishPodDeletion('agent-42');
+        await r.reconcileOnce();
+        const pod = cluster.get<V1Pod>('Pod', 'agent-42')!;
+        expect(pod.metadata?.annotations?.['genia.works/disk-request']).toBeUndefined();
+        expect(pod.spec!.containers[0].resources?.requests?.['ephemeral-storage']).toBe('10Gi');
+      });
+
+      it('wakesClusterCheckForPinnedDiskPendingPod', async () => {
+        const cluster = new FakeCluster();
+        seedPending(cluster, 'node-a');
+        const r = makeReconciler(cluster, new FakeWorks(desired([desiredAgent()])), [], diskCfg());
+        await r.reconcileOnce();
+        cluster.finishPodDeletion('agent-42');
+        await r.reconcileOnce();
+        // 예약 없이 만든 Pod 는 깨우지 않는다
+        expect(await r.clusterNeedsReconcile()).toBe(false);
+        cluster.seed({ ...cluster.get<V1Pod>('Pod', 'agent-42')!, metadata: { ...cluster.get<V1Pod>('Pod', 'agent-42')!.metadata, annotations: {} } } as V1Pod);
+        cluster.seed({
+          ...cluster.get<V1Pod>('Pod', 'agent-42')!,
+          status: { phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', message: DISK_MSG }] },
+        } as V1Pod);
+        expect(await r.clusterNeedsReconcile()).toBe(true);
+      });
+    });
+
     it('keepsExistingPvcAfterSwitchingLocationToHostPath', async () => {
       const cluster = new FakeCluster();
       // pvc 방식으로 떠 있던 AI — 위치를 hostPath 로 올린 뒤 generation 이 바뀌어 다시 만든다

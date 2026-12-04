@@ -1,7 +1,7 @@
 // 조정 — desired 를 받아 planReconcile 대로 Pod·PVC·Secret·ConfigMap 을 맞추고, 관찰 상태를 보고한다.
-// 메모리에 들고 있는 것은 「마지막 desired」·「AI 별 실패 사유」·「AI 별 연속 끝남 기록(WP-1501)」·「끝난 Pod 알림(WP-1794)」뿐이다. 받은 키·STOPPED 미보고 같은 기록은
+// 메모리에 들고 있는 것은 「마지막 desired」·「AI 별 실패 사유」·「AI 별 연속 끝남 기록(WP-1501)」·「끝난 Pod 알림(WP-1794)」·「디스크 예약 생략 기록(WP-2359)」뿐이다. 받은 키·STOPPED 미보고 같은 기록은
 // 모두 클러스터(Secret 어노테이션·남은 ConfigMap)에 있어 runner 가 언제 다시 떠도 같은 판단을 한다(연속 끝남 기록만 재시작하면 0 부터).
-import type { V1Secret } from '@kubernetes/client-node';
+import type { V1Pod, V1Secret } from '@kubernetes/client-node';
 import type { RunnerConfig } from './config.js';
 import { ClusterError, type ClusterApi, type ManagedKind, type ManagedResources, type PodUsage } from './k8s/cluster.js';
 import {
@@ -12,7 +12,9 @@ import {
   ANN_LOGIN_VERSION,
   ANN_REPO_HOSTS,
   ANN_REPOS_VERSION,
+  ANN_DISK_REQUEST,
   ANN_WORK_NODE,
+  DISK_REQUEST_SKIPPED,
   SECRET_AGENT_KEY,
   SECRET_CLAUDE_TOKEN,
   SECRET_LOGIN_INFO,
@@ -34,9 +36,12 @@ import {
   checkImages,
   collectActual,
   emptyActual,
+  needsDiskSkip,
   ownedByLocation,
   planReconcile,
   REASON_NO_POD,
+  pinnedNodeOf,
+  REASON_DISK_BUDGET,
   REASON_POD_FINISHED,
   type Action,
   type ActualAgent,
@@ -173,6 +178,12 @@ const sameRecord = (a: Record<string, string>, b: Record<string, string>) => {
   return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
 };
 
+/** 디스크 예약 생략 알림의 노드 부분(WP-2359) — 노드를 알면 '노드 <이름> ', 모르면 '노드 ' (이름 없이 문구만 어색하지 않게). */
+function diskNodeText(pod: V1Pod): string {
+  const node = pod.spec?.nodeName ?? pinnedNodeOf(pod);
+  return node ? `노드 ${node} ` : '노드 ';
+}
+
 /**
  * 미뤄 둔 generation 인지(WP-2019) — 떠 있는 Pod 의 generation ≠ desired generation 이고 applyNow=false. 라벨이 없는(null) 옛 Pod 도
  * 다른 generation 으로 본다(plan.ts 와 같다). keep 이 Pod 를 갈지 않는 판정(swapPod)과, 그 generation 에서 난 실패에
@@ -219,6 +230,11 @@ export class Reconciler {
    * 성공·clearFailure 때 지운다.
    */
   private readonly failures = new Map<number, { message: string; blocking: boolean; rejectedGeneration?: number; generation: number | null }>();
+  /**
+   * 디스크 예약을 생략해 다시 띄운 AI(WP-2359) — AI id → 생략한 desired generation. 같은 generation 의 create 에서만 예약을 뺀다
+   * (generation 이 바뀌면 다시 예약을 시도). 메모리 맵이라 runner 재시작으로 사라지면 한 번 더 Pending 을 거친 뒤 다시 생략으로 수렴한다.
+   */
+  private readonly diskSkips = new Map<number, number>();
   /** AI 별 연속 끝남 기록(WP-1501) — failures 와 따로 둔다(reconcileDesired 가 할 일을 마치면 failures 를 지우므로). */
   private readonly finishLoops = new Map<number, FinishLoop>();
   /** AI 별 「끝나 다시 띄운 Pod」 알림(WP-1794) — 관찰 보고 message 에 6시간 싣는다. 메모리뿐이라 runner 재시작 시 사라진다. */
@@ -253,11 +269,13 @@ export class Reconciler {
 
     // desired 에서 빠진 AI 의 실패 기록은 버린다
     for (const id of [...this.failures.keys()]) if (!desiredById.has(id)) this.clearFailure(id);
+    // 디스크 예약 생략 기록도 같다
+    for (const id of [...this.diskSkips.keys()]) if (!desiredById.has(id)) this.diskSkips.delete(id);
     this.trackFinishLoops(desired.agents, actual);
 
     // planReconcile 은 AI 마다 할 일 하나지만 id 로 한 번 더 거른다 — desired 에 같은 id 가 두 번 와도 한 AI 를 동시에 두 번 다루지 않게
     const seen = new Set<number>();
-    const actions = planReconcile(desired.agents, actual).filter((a) => {
+    const actions = planReconcile(desired.agents, actual, { diskRequestEnabled: Boolean(this.cfg.diskRequest) }).filter((a) => {
       if (seen.has(a.agentUserId)) return false;
       seen.add(a.agentUserId);
       return true;
@@ -473,6 +491,10 @@ export class Reconciler {
         if (loop.count >= FINISH_FAIL_AFTER) {
           this.log.warn('AI Pod 가 계속 끝납니다 — FAILED 로 알립니다', { agentUserId: id, consecutive: loop.count, reason: loop.reason });
         }
+      } else if (pod && needsDiskSkip(pod, Boolean(this.cfg.diskRequest))) {
+        // 고정 노드의 디스크 예산 부족(WP-2359) — 이 generation 의 다음 create 는 디스크 예약을 뺀다
+        this.diskSkips.set(id, agent.generation);
+        this.log.info('고정 노드의 디스크 예산이 모자라 디스크 예약 없이 다시 띄웁니다', { agentUserId: id, node: pod.pinnedNode });
       } else {
         this.log.info('generation 이 바뀌어 Pod 를 다시 만듭니다', { agentUserId: id, generation: agent.generation });
       }
@@ -482,7 +504,9 @@ export class Reconciler {
 
     // create — PVC 는 pvc 방식에서 없을 때만(크기를 줄이거나 바꾸는 apply 는 실패할 수 있다), ConfigMap 은 새 generation 으로.
     // hostPath 방식은 Secret 에 적어 둔 노드에 고정한다(처음이면 아무 노드 — 뜬 뒤 ensureSecret 이 노드를 적는다)
+    // 디스크 예약 생략은 그 generation 에서만 — 다른 generation 이면 예약을 다시 시도한다(WP-2359. 남은 기록은 desired 에서 빠질 때 지운다)
     const { pod, pvc, configMap } = buildAgentResources(agent, ctx, this.cfg, {
+      skipDiskRequest: this.diskSkips.get(id) === agent.generation,
       claudeVersion: secret.claudeVersion,
       loginVersion: secret.loginVersion,
       workNode: secret.workNode,
@@ -825,10 +849,11 @@ export class Reconciler {
     const actual = collectActual(pods);
     this.trackFinishLoops(desired.agents, actual);
     // Pod 만 넣었으니 desired 에 없는 AI 의 delete·reportStopped 도 나올 수 있으나 create·recreate 만 본다
-    return planReconcile(desired.agents, actual).some((a) => {
+    return planReconcile(desired.agents, actual, { diskRequestEnabled: Boolean(this.cfg.diskRequest) }).some((a) => {
       const failure = this.failures.get(a.agentUserId);
       if (failure?.blocking || failure?.rejectedGeneration !== undefined) return false;
       if (a.kind === 'create' && a.reason === REASON_NO_POD) return true;
+      if (a.kind === 'recreate' && a.reason === REASON_DISK_BUDGET) return true;
       return a.kind === 'recreate' && a.reason === REASON_POD_FINISHED && this.finishBackoffLeft(a.agentUserId) === 0;
     });
   }
@@ -884,7 +909,13 @@ export class Reconciler {
       const finishText = notice
         ? `이전 Pod 가 끝나 다시 띄웠습니다 — ${notice.reason} · ${formatNoticeTime(new Date(notice.at))}`
         : undefined;
-      const lastFinish = finishText ? (state.message ? `${state.message} / ${finishText}` : finishText) : undefined;
+      // 디스크 예약 없이 띄운 Pod(WP-2359)면 그 사실을 알린다 — 노드 디스크 예산 초과라 사람이 노드 디스크를 봐야 한다. 같은 방식으로 이어 붙인다
+      const diskText =
+        !stopping && !failure && state.phase !== 'FAILED' && pod?.metadata?.annotations?.[ANN_DISK_REQUEST] === DISK_REQUEST_SKIPPED
+          ? `디스크 예약 없이 띄움 — ${diskNodeText(pod)}디스크 예산 초과`
+          : undefined;
+      const extras = [finishText, diskText].filter((t): t is string => Boolean(t));
+      const lastFinish = extras.length > 0 ? [state.message, ...extras].filter(Boolean).join(' / ') : undefined;
       const u = pod ? usage.get(name) : undefined;
       // Pod 를 못 만든 실패(클러스터 거절)는 Pod 가 없어 generation 이 null — 거절당한 그 회차의 desired generation 을 실어야 Works 가
       // 「이 요청의 실패」로 받아들이고, 옛 generation 의 실패가 새 요청을 가리지 않는다(그새 새 generation 이 와도 새 요청이 덮이지 않게
