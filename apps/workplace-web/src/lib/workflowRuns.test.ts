@@ -468,6 +468,21 @@ describe('handoffSummaryLine', () => {
   it('짝을 이룬 강조는 걷는다', () => {
     expect(handoffSummaryLine('_기울임_ 과 *강조* 와 __굵게__').line).toBe('기울임 과 강조 와 굵게')
   })
+  it('겹친 머리 기호(인용 + 목록)를 모두 걷는다(리뷰 후속)', () => {
+    expect(handoffSummaryLine('> - 항목').line).toBe('항목')
+    expect(handoffSummaryLine('> > ## 제목').line).toBe('제목')
+  })
+  it('구분선·기호뿐인 줄은 건너뛰고 다음 줄을 요약한다(리뷰 후속)', () => {
+    expect(handoffSummaryLine('---\n결과 요약')).toEqual({ line: '결과 요약', more: true })
+    expect(handoffSummaryLine('* * *\n>\n> 인용 본문').line).toBe('인용 본문')
+    expect(handoffSummaryLine('---\n___')).toEqual({ line: '', more: true })
+    expect(handoffSummaryLine('#\n실제 보고').line).toBe('실제 보고')
+    expect(handoffSummaryLine('-\n1.\n===\n실제 보고').line).toBe('실제 보고')
+  })
+  it('번호 목록 기호는 한 번만 걷어 날짜·단계 번호를 지우지 않는다(리뷰 후속)', () => {
+    expect(handoffSummaryLine('2026. 12. 04. 배포 완료').line).toBe('12. 04. 배포 완료')
+    expect(handoffSummaryLine('> 1. 첫 항목').line).toBe('첫 항목')
+  })
   it('첫 줄이 코드 펜스면 건너뛴다', () => {
     expect(handoffSummaryLine('```ts\nconst a = 1')).toEqual({ line: 'const a = 1', more: true })
   })

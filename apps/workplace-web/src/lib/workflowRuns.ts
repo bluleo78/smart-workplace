@@ -511,6 +511,29 @@ export function questionFirstLine(q: string | null): string | null {
 const SUMMARY_FOLD_LENGTH = 80
 
 /**
+ * 머리·목록·인용 기호 하나 — 「> - 항목」 처럼 겹쳐 올 수 있어 남지 않을 때까지 되풀이해 걷는다(WP-2344 리뷰 후속).
+ * 줄 끝이면 뒤 공백이 없어도 기호다(「#」·「-」 한 글자 줄). 번호 목록(「1. 」)은 여기 넣지 않는다 — 되풀이하면 「2026. 12. 04.」 날짜까지 걷는다.
+ */
+const SUMMARY_HEAD_MARK = /^(?:#+(?:\s+|$)|[-*+](?:\s+|$)|>\s*)/
+
+/** 번호 목록 기호 — 한 번만 걷는다(위 기호를 다 걷은 뒤). */
+const SUMMARY_NUMBER_MARK = /^\d+\.(?:\s+|$)/
+
+/** 구분선뿐인 줄(「---」·「* * *」·「> ___」·「===」) — 요약할 글이 없어 다음 줄을 쓴다. */
+const SUMMARY_RULE_LINE = /^(?:>\s*)*([-*_=])(?:\s*\1){2,}$/
+
+/** 줄 앞의 머리·목록·인용 기호를 모두 걷고 번호 목록 기호는 한 번만 걷는다. */
+function stripHeadMarks(s: string): string {
+  let out = s.trim()
+  let prev: string
+  do {
+    prev = out
+    out = out.replace(SUMMARY_HEAD_MARK, '').trim()
+  } while (out !== prev)
+  return out.replace(SUMMARY_NUMBER_MARK, '').trim()
+}
+
+/**
  * 「볼 것」 접힌 한 줄 요약(WP-2344) — 의견에서 빈 줄 아닌 첫 줄을 마크다운 기호 없는 평문으로 돌려주고,
  * 펼칠 내용이 있으면 more 로 알린다(줄이 둘 이상 · 요약이 원문과 다름 · 첫 줄에 링크). 한 줄 자리에 긴 원문이 결정 줄을 묻지 않게 하되,
  * 한 줄짜리 의견의 마크다운(링크 등)도 펼쳐 볼 수 있게 한다.
@@ -518,13 +541,15 @@ const SUMMARY_FOLD_LENGTH = 80
  */
 export function handoffSummaryLine(comment: string): { line: string; more: boolean } {
   const lines = comment.split(/\r?\n|\r/).filter((l) => l.trim() !== '')
-  // 코드 펜스 줄(```ts)은 요약 후보가 아니다 — 다음 줄을 요약으로 쓴다.
-  const idx = lines.findIndex((l) => !l.trim().startsWith('```'))
-  // 펜스 줄뿐이면 요약할 글이 없다 — 빈 요약에 펼침을 열어 본문은 볼 수 있게 한다.
-  if (idx === -1) return { line: '', more: lines.length > 0 }
-  const original = lines[idx].trim()
-  const line = original
-    .replace(/^(?:#+\s+|[-*]\s+|>\s*|\d+\.\s+)/, '') // 머리·목록·인용 기호
+  // 코드 펜스 줄(```ts)·구분선·기호뿐인 줄(「>」)은 요약 후보가 아니다 — 다음 줄을 요약으로 쓴다.
+  // 기호를 걷은 글은 한 번만 만들어 후보 판정과 요약에 같이 쓴다.
+  const first = lines
+    .map((l) => ({ original: l.trim(), stripped: stripHeadMarks(l) }))
+    .find(({ original, stripped }) => !original.startsWith('```') && !SUMMARY_RULE_LINE.test(original) && stripped !== '')
+  // 요약할 줄이 없으면(펜스·구분선뿐) 빈 요약에 펼침을 열어 본문은 볼 수 있게 한다.
+  if (!first) return { line: '', more: lines.length > 0 }
+  const { original } = first
+  const line = first.stripped
     // 짝을 이룬 강조·코드만 걷는다 — 단어 안의 _·*(my_file.ts)는 글자이므로 남긴다.
     .replace(/\*\*(.+?)\*\*/g, '$1')
     .replace(/__(.+?)__/g, '$1')
@@ -534,7 +559,7 @@ export function handoffSummaryLine(comment: string): { line: string; more: boole
     .replace(/`([^`]+)`/g, '$1')
     .trim()
   // 펼칠 가치가 있으면 more — 줄이 더 있거나, 요약이 원문과 달라 마크다운 서식을 잃었거나, 링크가 있어 눌러 볼 수 있어야 할 때.
-  // 첫 줄이 길면 화면이 한 줄로 자르므로 펼쳐 볼 수 있어야 한다.
+  // 첫 줄이 길면 화면이 한 줄로 자르므로 펼쳐 볼 수 있어야 한다(좁은 화면의 잘림은 화면이 재서 따로 연다 — WorkflowHandoffBox).
   const more = lines.length > 1 || line !== original || line.length > SUMMARY_FOLD_LENGTH || /https?:\/\/|\]\(/.test(original)
   return { line, more }
 }
