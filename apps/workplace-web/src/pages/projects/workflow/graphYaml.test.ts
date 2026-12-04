@@ -190,6 +190,28 @@ describe('graphYaml', () => {
     expect(d3.nodes.triage.outcomes.fresh.to).toBe('done')
   })
 
+  const flowGraph = (y: string) => {
+    const r = parseWorkflowGraph(y)
+    if (!('graph' in r)) throw new Error('parse')
+    return r.graph
+  }
+
+  it('connectFromFlow_humanTask_writesDefaultOutcomeName(WP-2345)', () => {
+    // 사람 노드에서 선을 그으면 새 결과에 「결과 N」 이름이 함께 써진다 — 없으면 단추에 키가 그대로 보인다
+    const res = connectFromFlow(FIXTURE, flowGraph(FIXTURE), { source: 'plan_ok', target: 'done' })
+    const outs = doc(res.yaml).nodes.plan_ok.outcomes as Record<string, { name?: string; to: string }>
+    const added = Object.values(outs).filter((o) => o.name?.startsWith('결과 '))
+    expect(added.length).toBe(1)
+    expect(added[0].name).toBe('결과 1')
+  })
+
+  it('connectFromFlow_agentTask_keepsNamelessOutcome', () => {
+    // 에이전트 노드 결과는 단추가 아니라 이름을 쓰지 않는다(기존 동작 유지)
+    const res = connectFromFlow(FIXTURE, flowGraph(FIXTURE), { source: 'dev', target: 'done' })
+    const outs = doc(res.yaml).nodes.dev.outcomes as Record<string, { name?: string }>
+    expect(Object.values(outs).every((o) => !o.name?.startsWith('결과 '))).toBe(true)
+  })
+
   it('nextOutcomeKey', () => {
     expect(nextOutcomeKey(FIXTURE, 'triage')).toBe('done')
     expect(nextOutcomeKey(FIXTURE, 'dev')).toBe('done')

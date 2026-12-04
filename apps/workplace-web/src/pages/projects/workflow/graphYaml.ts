@@ -482,15 +482,39 @@ export function addNodeAtFreeSpot(yaml: string, type: NewNodeType): { yaml: stri
   return at.x === findFreeSpot(before).x && at.y === findFreeSpot(before).y ? first : addNode(yaml, type, at)
 }
 
-/** 결과를 to 로 잇는다. 이미 있는 결과면 to 만 바꿔 assignTo 등은 둔다. */
-export function connectOutcome(yaml: string, from: string, outcomeKey: string, to: string): string {
+/**
+ * 새 결과의 기본 이름 「결과 N」 — 다른 결과가 이미 쓰는 「결과 N」을 피한 가장 작은 N(1부터).
+ * 결과 수 + 1 로 정하면 줄을 지운 뒤 더할 때 남은 줄과 이름이 겹친다(WP-2179 리뷰).
+ * 서랍의 「결과 추가」(drawerModel 이 다시 내보냄)와 캔버스 선 긋기(connectFromFlow)가 같은 규칙을 쓴다.
+ */
+export function nextOutcomeName(outcomes: { name?: string }[]): string {
+  const used = new Set(outcomes.map((o) => o.name?.trim()))
+  let n = 1
+  while (used.has(`결과 ${n}`)) n += 1
+  return `결과 ${n}`
+}
+
+/** 노드가 이미 가진 결과들의 이름(없으면 빈 칸) — 새 결과의 기본 이름을 정할 때 쓴다. 읽을 수 없는 모양이면 빈 목록. */
+function outcomeNamesOf(yaml: string, nodeKey: string): { name?: string }[] {
+  const root: unknown = parseDocument(yaml).toJS()
+  const node = isPlain(root) && isPlain(root.nodes) ? root.nodes[nodeKey] : undefined
+  const js = isPlain(node) ? node.outcomes : undefined
+  if (!isPlain(js)) return []
+  return Object.values(js).map((o) => ({ name: isPlain(o) ? str(o.name) : undefined }))
+}
+
+/**
+ * 결과를 to 로 잇는다. 이미 있는 결과면 to 만 바꿔 assignTo·name 등은 둔다.
+ * newName 은 새로 만드는 결과에만 쓴다 — 사람 노드의 결과 이름은 화면 단추 글자라 비우면 키가 그대로 보인다(WP-2345).
+ */
+export function connectOutcome(yaml: string, from: string, outcomeKey: string, to: string, newName?: string): string {
   return editDoc(yaml, (doc) => {
     if (!doc.hasIn(['nodes', from])) return false
     const outcomes = mapAt(doc, ['nodes', from, 'outcomes'])
     if (!outcomes) return false
     const cur = outcomes.get(outcomeKey, true)
     if (isMap(cur)) cur.set('to', to)
-    else outcomes.set(outcomeKey, flowMap(doc, { to }))
+    else outcomes.set(outcomeKey, flowMap(doc, newName ? { name: newName, to } : { to }))
   })
 }
 
@@ -1032,7 +1056,9 @@ export function connectFromFlow(yaml: string, graph: WorkflowGraph, c: { source:
     if (from.hasDefault) return { yaml, refused: REFUSE_DECISION_DEFAULT }
     return { yaml: setDecisionDefaultTo(yaml, from.key, to.key) }
   }
-  return { yaml: connectOutcome(yaml, from.key, nextOutcomeKey(yaml, from.key), to.key) }
+  // 사람 노드의 새 결과는 이름도 함께 쓴다(서랍 「결과 추가」와 같은 「결과 N」) — 없으면 OUTCOME_NAME_MISSING 경고가 바로 뜨고 단추에 키가 보인다
+  const newName = from.type === 'human_task' ? nextOutcomeName(outcomeNamesOf(yaml, from.key)) : undefined
+  return { yaml: connectOutcome(yaml, from.key, nextOutcomeKey(yaml, from.key), to.key, newName) }
 }
 
 /** 최상위 start 목록 끝에 조건과 도착 노드를 더한다. 드래그로 선을 잇는 쪽은 기존처럼 역할 키를 넘긴다. */

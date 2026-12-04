@@ -625,8 +625,8 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
           nobody: { name: 아무도 }
         nodes:
           start: { type: start }
-          work: { type: human_task, role: owner, outcomes: { done: { to: anyone, assignTo: nobody } } }
-          anyone: { type: human_task, outcomes: { done: { to: end } } }
+          work: { type: human_task, role: owner, outcomes: { done: { to: anyone, assignTo: nobody, name: 완료 } } }
+          anyone: { type: human_task, outcomes: { done: { to: end, name: 완료 } } }
           end: { type: end }
         start:
           - { when: { assigneeRole: owner }, to: work }
@@ -1827,7 +1827,7 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
       owner: { members: ["%s"] }
     nodes:
       start: { type: start }
-      work: { type: human_task, role: owner, outcomes: { done: { to: end } } }
+      work: { type: human_task, role: owner, outcomes: { done: { to: end, name: 완료 } } }
       end: { type: end }
     start:
       - { when: { assigneeRole: owner }, to: work }
