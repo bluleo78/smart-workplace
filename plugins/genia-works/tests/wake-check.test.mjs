@@ -374,3 +374,57 @@ test('상태 폴더를 못 만들면 record 는 skipped state', async (t) => {
   writeFileSync(join(f.aidir, 'state'), 'file, not dir');
   assert.equal((await f.record()).stdout, 'skipped state');
 });
+
+test('record --pending 은 .pending 만 쓰고 본 스냅샷은 없다', async (t) => {
+  const f = await fixture(t);
+  const r = await f.wake(['record', 'WP', '--pending']);
+  assert.equal(r.stdout, 'recorded pending');
+  assert.equal(existsSync(f.snap), false);
+  assert.equal(existsSync(f.snap + '.pending'), true);
+});
+
+test('pending 뒤 서버 지문이 바뀌어도 record 는 pending 을 옮겨, 다음 check 는 work changed', async (t) => {
+  const f = await fixture(t);
+  await f.wake(['record', 'WP', '--pending']);
+  f.srv.set(FP_B);
+  assert.equal((await f.record()).stdout, 'recorded from-pending');
+  assert.equal(existsSync(f.snap + '.pending'), false);
+  assert.equal((await f.check()).stdout, 'work changed');
+});
+
+test('45분 넘은 pending 은 버리고 지금 지문으로 record', async (t) => {
+  const f = await fixture(t);
+  await f.wake(['record', 'WP', '--pending'], { GW_WAKE_NOW: String(NOW - 2701) });
+  f.srv.set(FP_B);
+  assert.equal((await f.record()).stdout, 'recorded');
+  assert.equal(existsSync(f.snap + '.pending'), false);
+  assert.match((await f.check()).stdout, /^none same /);
+});
+
+test('clear 는 pending·wake-next 도 지운다', async (t) => {
+  const f = await fixture(t);
+  await f.record();
+  await f.wake(['record', 'WP', '--pending']);
+  const next = join(f.aidir, 'state', 'wake-next-WP');
+  writeFileSync(next, 'x');
+  await f.wake(['clear', 'WP']);
+  assert.equal(existsSync(f.snap), false);
+  assert.equal(existsSync(f.snap + '.pending'), false);
+  assert.equal(existsSync(next), false);
+});
+
+test('record --pending 중 조회 실패면 pending 만 지우고 본 스냅샷은 둔다', async (t) => {
+  const f = await fixture(t);
+  await f.record();
+  await f.wake(['record', 'WP', '--pending']);
+  const r = await f.wake(['record', 'WP', '--pending'], { FAKE_REPO_FAIL: '1' });
+  assert.equal(r.stdout, 'skipped repo');
+  assert.equal(existsSync(f.snap), true);
+  assert.equal(existsSync(f.snap + '.pending'), false);
+});
+
+test('--pending 은 record 에만 허용한다', async (t) => {
+  const f = await fixture(t);
+  assert.equal((await f.wake(['check', 'WP', '--pending'])).status, 2);
+  assert.equal((await f.wake(['clear', 'WP', '--pending'])).status, 2);
+});

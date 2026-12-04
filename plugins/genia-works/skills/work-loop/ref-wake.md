@@ -7,10 +7,10 @@
 | 방식 | 누가 깨우나 | 알림 감시(`Monitor`) | 다음 확인 |
 |---|---|---|---|
 | `runner` | 실행기(genia 확장·Codex 구동기)가 반복·알림 깨우기를 맡는다 — 실행기가 같은 감시를 띄워 `wake` 줄마다 이 스킬을 부른다 | 걸지도 다시 걸지도 않는다(5번 「알림으로 깨우기」) | 깨우기 도구로 잡지 않는다 — 5번 규칙대로 시각을 정하고 `gw-status` 로 쉬는 중을 보고한 뒤, 부르기의 **마지막 줄**에 `GW-NEXT-CHECK <다음 확인 시각(ISO-8601)>` 을 쓴다. 어떻게 끝나든(2번 잠금 `held`·오류 포함) 늘 쓰고, 시각은 5번이 그 끝에 정한 간격으로 정한다. 잡지 않는 경우(1번에서 멈춤·`DRAIN`·`RESTART`)만 `GW-NEXT-CHECK none` 이다. (`none` 을 받으면 실행기가 신원·`gw-status` 를 다시 확인해, AI 키 신원이 아니거나 `DRAIN`·`RESTART` 일 때만 멈추고 `RUN`·`HOLD` 이면 20분 뒤 다시 부른다.) |
-| `pane` | start-agent·Pod 로 띄운 Claude Code 칸 — 그 AI 의 알림 감시 창이 `wake` 줄을 받을 때 쉬는 칸에 `/loop /genia-works:work-loop <인자>` 를 직접 넣어 깨운다 | 걸지도 다시 걸지도 않는다 | 지금처럼 `ScheduleWakeup` 으로 잡는다(5번) — `GW-NEXT-CHECK` 줄은 쓰지 않는다. 부르기가 끝나면 감시 창이 대화를 비울 수 있다 — 이어 할 것은 notes·서버에 둔다 |
+| `pane` | start-agent·Pod 로 띄운 Claude Code 칸 — 그 AI 의 알림 감시 창이 `wake` 줄을 받을 때 쉬는 칸에 `/loop /genia-works:work-loop <인자>` 를 직접 넣어 깨운다 | 걸지도 다시 걸지도 않는다 | 지금처럼 `ScheduleWakeup` 으로 잡는다(5번) — `GW-NEXT-CHECK` 줄은 쓰지 않는다. 다만 「할 일 없음」으로 끝나 감시 창에 넘기면(5번 「감시 창에 넘기기」) 잡지 않는다. 부르기가 끝나면 감시 창이 대화를 비울 수 있다 — 이어 할 것은 notes·서버에 둔다 |
 | `self` | 이 세션이 스스로(사람이 직접 띄운 Claude Code `/loop`) | 5번대로 건다 | 지금처럼 `ScheduleWakeup` 으로 잡는다(5번) |
 
-- 다음 확인을 잡은 뒤에는 **스스로 확인한다**: `pane`·`self` 는 `ScheduleWakeup` 호출 결과(잡힌 시각)를 받았는지, `runner` 는 마지막 줄에 `GW-NEXT-CHECK` 를 썼는지. 빠졌으면 지금 바로 잡는다 — 다음 확인이 없으면 이 칸은 사람이 깨울 때까지 멈춘다.
+- 다음 확인을 잡은 뒤에는 **스스로 확인한다**: `pane`·`self` 는 `ScheduleWakeup` 호출 결과(잡힌 시각)를 받았는지(`pane` 이 넘겼으면 handoff 출력 `handed` 를 받았는지), `runner` 는 마지막 줄에 `GW-NEXT-CHECK` 를 썼는지. 빠졌으면 지금 바로 잡는다 — 다음 확인이 없으면 이 칸은 사람이 깨울 때까지 멈춘다.
 - `runner`·`pane` 에서도 그 밖(30분 넘으면 끝·할 일 없으면 끝·잠금·상태 보고)은 방식과 무관하게 그대로다 — 한 번 부르기의 경계다.
 - 아래의 `Monitor`(백그라운드 명령의 출력 줄을 받는 감시 도구)·`ScheduleWakeup`(다음 깨어남을 잡는 도구)은 Claude Code 의 도구 이름이다 — 다른 실행기에서 같은 일을 하는 도구가 있어도 방식이 `runner` 면 쓰지 않는다.
 - `gw-wake-mode` 를 부르지 못하거나 결과가 위 셋이 아니면 `self` 로 본다.
@@ -47,7 +47,7 @@
 
 ## 새 프로젝트 확인
 
-start-agent 가 띄운 칸에서만, 다음 확인을 잡기 전에 한다. 내가 중간에 다른 프로젝트에 추가되면(서버는 이것을 알리지 않는다) 그 프로젝트는 칸이 없어 아무도 보지 않는다 — 깨어날 때마다 내 소속 프로젝트를 읽어, 칸이 없는 프로젝트를 start-agent 와 같은 절차로 스스로 준비하고 칸으로 띄운다. 새 칸의 work-loop 가 그 프로젝트를 맡는다. 칸이 없는 프로젝트에서 알림(할당·멘션 등)이 오면 알림 감시 창이 이 확인을 기다리지 않고 바로 같은 절차로 칸을 연다(WP-1272) — 이 확인은 알림이 없던 프로젝트와 감시가 끊긴 동안을 메운다. 아래 `agent-home`·`agent-project` 는 `"<이 스킬 폴더>/../../scripts/agent-home"`·`"<이 스킬 폴더>/../../scripts/agent-project"` 이고, `<AI 폴더>` 는 셸이 펼치게 따옴표 안에 그대로 쓰는 `"$GENIA_WORKS_AGENT_DIR"` 다(start-agent 가 칸에 넘긴 값).
+start-agent 가 띄운 칸에서만, 다음 확인을 잡기 전에 한다. 내가 중간에 다른 프로젝트에 추가되면(서버는 이것을 알리지 않는다) 그 프로젝트는 칸이 없어 아무도 보지 않는다 — 깨어날 때마다 내 소속 프로젝트를 읽어, 칸이 없는 프로젝트를 start-agent 와 같은 절차로 스스로 준비하고 칸으로 띄운다. 새 칸의 work-loop 가 그 프로젝트를 맡는다. 칸이 없는 프로젝트에서 알림(할당·멘션 등)이 오면 알림 감시 창이 이 확인을 기다리지 않고 바로 같은 절차로 칸을 연다(WP-1272) — 이 확인은 알림이 없던 프로젝트와 감시가 끊긴 동안을 메운다. 알림 감시 창도 5분마다 같은 절차를 셸로 한다(WP-2330) — 쉬는 동안에도 새 프로젝트 칸이 뜬다. 여기서 한 번 더 해도 due 가 막는다. 아래 `agent-home`·`agent-project` 는 `"<이 스킬 폴더>/../../scripts/agent-home"`·`"<이 스킬 폴더>/../../scripts/agent-project"` 이고, `<AI 폴더>` 는 셸이 펼치게 따옴표 안에 그대로 쓰는 `"$GENIA_WORKS_AGENT_DIR"` 다(start-agent 가 칸에 넘긴 값).
 1. `agent-home <AI 폴더> due` 가 0 일 때만 이어 간다 — 같은 AI 의 칸들이 함께 깨어나도 5분에 하나만 확인한다. 1 이면(때가 아님·start-agent 로 띄운 칸이 아님) 그만둔다.
 2. `"<이 스킬 폴더>/../../scripts/gw-agent-projects" --assigned "$GENIA_WORKS_AS"` 로 맡을 프로젝트를 읽는다 — 서버가 고른(실제 멤버·연결된 저장소·키 형식) 프로젝트를 「키<탭>저장소 주소<탭>브랜치」 한 줄씩 낸다(WP-1275, start-agent 와 같은 기준). 직접 JSON 을 읽어 거르지 않는다. 실패(0 이 아닌 종료)면 이번 확인은 그만둔다.
 3. `agent-home <AI 폴더> missing <키>…`(읽은 키 전부)이 낸 키마다 — 칸이 없는 프로젝트다 — 차례로 `agent-project add <AI 폴더> "<키>" "<저장소 주소>"`(브랜치가 있으면 끝에 `"<브랜치>"` — 주소·브랜치는 프로젝트 설정의 값이라 따옴표로 감싼다)를 부른다. clone(또는 fetch)하고 칸을 띄운다.
@@ -70,6 +70,10 @@ start-agent 가 띄운 칸에서만, 다음 확인을 잡기 전에 한다. 내�
 
 다음 확인을 잡은 **뒤** `"<이 스킬 폴더>/../../scripts/gw-clear-mark" set <프로젝트 키> <idle|timeout|error>` 를 부른다(끝난 까닭 — 기록용이다: idle = 할 일 없음, timeout = 30분 넘김, error = 그 밖(잠금 오류 등)). `runner` 방식은 `ScheduleWakeup` 대신 마지막 줄 `GW-NEXT-CHECK` 를 쓰므로, 이 호출은 그 줄을 쓰기 **전에** 하고 `GW-NEXT-CHECK` 줄이 응답의 맨 마지막 줄로 남게 한다. 스크립트가 방식(`pane`)과 `GENIA_WORKS_AGENT_DIR` 를 스스로 가른다 — 방식과 상관없이 같은 자리에서 부른다. 감시 창이 이 표시를 보고 쉬는 칸의 대화를 비운다.
 
-- 부르는 조건(모두): 이 세션에서 띄운 백그라운드 작업이 모두 끝났다 — 하위 에이전트·백그라운드 셸(`Agent`·`Bash` 를 run_in_background 로 띄운 것)·`Monitor` 중 완료 알림이 이 세션으로 오는 것은 다 센다(`bg-job` 은 세션 밖이라 세지 않는다) · `ScheduleWakeup` 결과를 받았다.
+- 부르는 조건(모두): 이 세션에서 띄운 백그라운드 작업이 모두 끝났다 — 하위 에이전트·백그라운드 셸(`Agent`·`Bash` 를 run_in_background 로 띄운 것)·`Monitor` 중 완료 알림이 이 세션으로 오는 것은 다 센다(`bg-job` 은 세션 밖이라 세지 않는다) · `ScheduleWakeup` 결과를 받았다(감시 창에 넘겼으면 handoff 가 `handed` 를 냈다).
 - 부르지 않는 경우: 백그라운드 하위 에이전트를 기다리는 중 · 다음 확인을 잡지 않고 끝난 경우(1번 멈춤·`DRAIN`·`RESTART`·직접 부른 `/genia-works:work-loop`).
 - 실패해도 부르기를 막지 않는다. 출력은 없다.
+
+## 감시 창에 넘기기
+
+「할 일 없음」으로 끝날 때만. gw-status IDLE 보고 뒤에 `"<이 스킬 폴더>/../../scripts/agent-events" handoff "$GENIA_WORKS_AGENT_DIR" <프로젝트 키> <다음 확인 시각>` 을 실행한다. 출력이 `handed` 면 `ScheduleWakeup` 을 잡지 않는다 — 감시 창이 그 시각부터 판정해 바뀐 것이 있을 때만 `/loop` 를 넣는다. `schedule …`·실패·30분 넘김·그 밖이면 지금처럼 `ScheduleWakeup`. 대화 비우기 표시(`gw-clear-mark set … idle`)는 그대로.

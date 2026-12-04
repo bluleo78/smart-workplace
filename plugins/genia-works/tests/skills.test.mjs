@@ -2121,3 +2121,19 @@ test('워크플로우의 내 노드(③-2)는 동시 진행 상한을 받지 않
   const def = lineWith(skillBody, '- **시작 전 후보**');
   includesAll(def, ['③-1 은 새 작업(⑤⑥)처럼 세고 상한·`HOLD` 를 받는다', '③-2(워크플로우의 내 노드)는 `HOLD` 만 받고 상한은 받지 않는다'], '시작 전 후보 정의');
 });
+
+// WP-2330 — pane 의 「할 일 없음」 회차는 다음 확인을 감시 창에 넘기고, 넘겼으면 ScheduleWakeup 을 잡지 않는다.
+test('work-loop 문서는 pane 의 다음 확인을 감시 창에 넘기는 절차를 적는다 (WP-2330)', () => {
+  const text = skillBody;
+  const rw0 = workLoop('ref-wake.md');
+  assert.ok(rw0.includes('agent-events" handoff "$GENIA_WORKS_AGENT_DIR" <프로젝트 키> <다음 확인 시각>'));
+  assert.ok(text.includes('record <프로젝트 키> --pending'));
+  assert.ok(text.includes('감시 창에 넘기기 (pane, WP-2330)'), '넘기기 소절');
+  const rw = workLoop('ref-wake.md');
+  const sec = rw.slice(rw.indexOf('## 감시 창에 넘기기'));
+  assert.ok(sec.includes('handed') && sec.includes('ScheduleWakeup'));
+  assertBefore(sec, '`handed`', '`schedule');
+  assert.ok(text.includes('`pane` 이 넘겼으면 handoff 출력 `handed` 를 받았는지'));
+  assert.ok(workLoop('ref-wake.md').includes('handoff 가 `handed` 를 냈다'));
+  assert.ok(workLoop('ref-wake.md').includes('알림 감시 창도 5분마다 같은 절차를 셸로 한다(WP-2330)'));
+});
