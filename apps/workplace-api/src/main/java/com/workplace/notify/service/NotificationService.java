@@ -587,7 +587,7 @@ public class NotificationService {
 
   /**
    * 캘린더 참석자 알림 — 초대(CALENDAR_INVITED) 또는 RSVP 변경(CALENDAR_RSVP_CHANGED). actor==recipient 이면 자기 자신
-   * 알림 스킵. insert 후 동일 수신자에게 SSE fan-out.
+   * 알림 스킵. insert 후 동일 수신자에게 SSE fan-out. RSVP 변경은 안 읽은 같은 응답자 알림이 있으면 합친다(WP-2372).
    */
   @Transactional
   public void createEventNotificationAndFanOut(
@@ -595,10 +595,17 @@ public class NotificationService {
     // 본인 행위 → 자기 자신에게 알림 없음
     if (actorId == recipientId) return;
     if (!allowedOne(recipientId, type, actorId)) return;
-    repo.insertEventNotification(recipientId, type, actorId, eventId);
+    // RSVP 응답 알림은 안 읽은 같은 응답자·같은 일정 알림이 있으면 새로 만들지 않고 그 알림을 맨 위로 올린다(WP-2372) — 응답을 여러 번 바꿔도
+    // 한 줄. 푸시는 이미 보낸 알림이라 다시 보내지 않고, 화면은 SSE 로 목록을 새로 읽게 한다.
+    boolean merged =
+        type == NotificationType.CALENDAR_RSVP_CHANGED
+            && repo.refreshUnreadEventNotification(recipientId, type, actorId, eventId) > 0;
+    if (!merged) repo.insertEventNotification(recipientId, type, actorId, eventId);
     registry.fanOut(
         List.of(recipientId), "notify.created", Map.of("type", type.name(), "eventId", eventId));
-    publishPush(type, PushCategory.of(type), List.of(recipientId), actorId, eventId, null);
+    if (!merged) {
+      publishPush(type, PushCategory.of(type), List.of(recipientId), actorId, eventId, null);
+    }
   }
 
   /**

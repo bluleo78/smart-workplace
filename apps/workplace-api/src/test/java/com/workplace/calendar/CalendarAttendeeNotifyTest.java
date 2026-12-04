@@ -266,4 +266,102 @@ class CalendarAttendeeNotifyTest extends IntegrationTestBase {
     assertThat(notifCount(guest, eventId, "CALENDAR_INVITED")).isEqualTo(0);
     assertThat(isAttendee(eventId, guest)).isTrue();
   }
+
+  /** 주최자에게 간 CALENDAR_RSVP_CHANGED 알림의 created_at — 합침(refresh)이 시각을 올렸는지 확인용. */
+  private OffsetDateTime rsvpNotifCreatedAt(long recipientId, long eventId) {
+    return dsl.select(NOTIFICATION.CREATED_AT)
+        .from(NOTIFICATION)
+        .where(NOTIFICATION.RECIPIENT_ID.eq(recipientId))
+        .and(NOTIFICATION.EVENT_ID.eq(eventId))
+        .and(NOTIFICATION.TYPE.eq("CALENDAR_RSVP_CHANGED"))
+        .fetchOne(NOTIFICATION.CREATED_AT);
+  }
+
+  @Test
+  @DisplayName("WP-2372: 같은 응답을 다시 눌러도 알림이 늘지 않는다")
+  void rsvp_sameStatusAgain_noExtraNotification() throws Exception {
+    long org = seedUser("org");
+    long guest = seedUser("g");
+    long eventId = service.create(org, newReq("미팅", NOW, NOW.plusHours(1), List.of(guest))).id();
+    createdEventIds.add(eventId);
+    service.respondRsvp(guest, eventId, "DECLINED");
+    await()
+        .atMost(Duration.ofSeconds(3))
+        .untilAsserted(
+            () -> assertThat(notifCount(org, eventId, "CALENDAR_RSVP_CHANGED")).isEqualTo(1));
+    // 합치기 경로도 개수는 1 로 두므로, 같은 응답이 알림 경로에 아예 들어가지 않았는지 created_at 불변으로 가린다.
+    OffsetDateTime before = rsvpNotifCreatedAt(org, eventId);
+
+    service.respondRsvp(guest, eventId, "DECLINED");
+
+    AsyncPools.awaitIdle(notifyEventExecutor);
+    assertThat(notifCount(org, eventId, "CALENDAR_RSVP_CHANGED")).isEqualTo(1);
+    assertThat(rsvpNotifCreatedAt(org, eventId)).isEqualTo(before);
+  }
+
+  @Test
+  @DisplayName("WP-2372: 읽기 전에 응답을 바꾸면 새 알림을 만들지 않고 기존 알림 시각만 올린다")
+  void rsvp_changedWhileUnread_refreshesInsteadOfInserting() throws Exception {
+    long org = seedUser("org");
+    long guest = seedUser("g");
+    long eventId = service.create(org, newReq("미팅", NOW, NOW.plusHours(1), List.of(guest))).id();
+    createdEventIds.add(eventId);
+    service.respondRsvp(guest, eventId, "DECLINED");
+    await()
+        .atMost(Duration.ofSeconds(3))
+        .untilAsserted(
+            () -> assertThat(notifCount(org, eventId, "CALENDAR_RSVP_CHANGED")).isEqualTo(1));
+    OffsetDateTime first = rsvpNotifCreatedAt(org, eventId);
+
+    service.respondRsvp(guest, eventId, "ACCEPTED");
+
+    AsyncPools.awaitIdle(notifyEventExecutor);
+    assertThat(notifCount(org, eventId, "CALENDAR_RSVP_CHANGED")).isEqualTo(1);
+    assertThat(rsvpNotifCreatedAt(org, eventId)).isAfter(first);
+  }
+
+  @Test
+  @DisplayName("WP-2372: 알림을 읽은 뒤 응답을 바꾸면 새 알림이 생긴다")
+  void rsvp_changedAfterRead_createsNewNotification() throws Exception {
+    long org = seedUser("org");
+    long guest = seedUser("g");
+    long eventId = service.create(org, newReq("미팅", NOW, NOW.plusHours(1), List.of(guest))).id();
+    createdEventIds.add(eventId);
+    service.respondRsvp(guest, eventId, "DECLINED");
+    await()
+        .atMost(Duration.ofSeconds(3))
+        .untilAsserted(
+            () -> assertThat(notifCount(org, eventId, "CALENDAR_RSVP_CHANGED")).isEqualTo(1));
+    dsl.update(NOTIFICATION)
+        .set(NOTIFICATION.READ_AT, OffsetDateTime.now())
+        .where(NOTIFICATION.RECIPIENT_ID.eq(org))
+        .and(NOTIFICATION.EVENT_ID.eq(eventId))
+        .execute();
+
+    service.respondRsvp(guest, eventId, "ACCEPTED");
+
+    await()
+        .atMost(Duration.ofSeconds(3))
+        .untilAsserted(
+            () -> assertThat(notifCount(org, eventId, "CALENDAR_RSVP_CHANGED")).isEqualTo(2));
+  }
+
+  @Test
+  @DisplayName("WP-2372: 서로 다른 참석자의 응답 알림은 합치지 않는다")
+  void rsvp_differentAttendees_notMerged() throws Exception {
+    long org = seedUser("org");
+    long guest1 = seedUser("g1");
+    long guest2 = seedUser("g2");
+    long eventId =
+        service.create(org, newReq("미팅", NOW, NOW.plusHours(1), List.of(guest1, guest2))).id();
+    createdEventIds.add(eventId);
+
+    service.respondRsvp(guest1, eventId, "DECLINED");
+    service.respondRsvp(guest2, eventId, "DECLINED");
+
+    await()
+        .atMost(Duration.ofSeconds(3))
+        .untilAsserted(
+            () -> assertThat(notifCount(org, eventId, "CALENDAR_RSVP_CHANGED")).isEqualTo(2));
+  }
 }
