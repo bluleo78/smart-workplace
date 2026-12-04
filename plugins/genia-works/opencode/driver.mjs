@@ -6,6 +6,7 @@
 //   - 부르기: 쉬고 있을 때만 `opencode run`(처음)·`opencode run -s <세션>`(그 뒤)으로 work-loop 스킬을 한 번 부른다. 마지막 답의
 //     GW-NEXT-CHECK 로 다음 확인을 잡는다. none 이면 checkStop 으로 신원·상태를 확인해 멈출 까닭일 때만 멈춘다(WP-1425).
 //   - 깨우기: 알림 감시(agent-events tail·gw-events)를 자식으로 띄워 wake 줄마다 부른다 — 부르는 중이면 끝난 뒤 한 번.
+//     타이머가 깨울 때는 gw-wake-check 로 일이 있는지 먼저 판정해, 빈 주기에는 부르지 않는다(WP-2331).
 //   - 신원·키: 이 칸 신원(GENIA_WORKS_AS)의 AI 키를 gw-lib 로 읽어 opencode 프로세스의 환경 변수로만 넘긴다(명령줄·설정 내용에는 없다).
 //     셸 도구의 환경에서는 키 보호 플러그인(guard-plugin.js)이 그 변수를 비우고, 키 저장소·헤더 스크립트에 닿는 도구 호출을 막는다.
 // 환경: GENIA_WORKS_MCP_URL(없으면 운영), GENIA_WORKS_TENANT, GENIA_WORKS_AGENT_DIR(start-agent 칸), GW_OPENCODE(테스트용 opencode 경로).

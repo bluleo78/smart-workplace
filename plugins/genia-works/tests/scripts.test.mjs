@@ -3600,9 +3600,39 @@ test('gwClearMark_set_recordsOrClearsWakeSnapshot', () => {
   assert.equal(to.status, 0); assert.equal(to.stdout, '');
   run('gw-clear-mark', ['set', 'WP', 'error'], { env });
   assert.equal(readFileSync(log, 'utf8'), 'record WP\nclear WP\nclear WP\n');
-  // pane 이 아니면 부르지 않는다.
+  // self(pane 도 runner 도 아님)이면 부르지 않는다.
   run('gw-clear-mark', ['set', 'WP', 'idle'], { env: { ...env, GENIA_WORKS_WAKE_MODE: 'self' } });
   assert.equal(readFileSync(log, 'utf8'), 'record WP\nclear WP\nclear WP\n');
+});
+
+test('gwClearMark_set_runnerRecordsSnapshotWithoutClearMark', () => {
+  // runner 칸은 깨우기 스냅샷만 남기고 지운다(WP-2331) — 비워도 됨 표시(clear-ok)는 pane 만 쓴다.
+  for (const mode of [{ GENIA_WORKS_WAKE_MODE: 'runner' }, { GENIA_WORKS_RUNNER_WAKES: '1' }]) {
+    const d = aiDir();
+    const log = join(d, 'fake-calls');
+    rmSync(log, { force: true });
+    const fake = join(d, 'fake-wake-check');
+    writeFileSync(fake, '#!/bin/sh\necho "$*" >> "$FAKE_LOG"\n');
+    chmodSync(fake, 0o755);
+    const env = { GENIA_WORKS_AGENT_DIR: d, GW_WAKE_CHECK: fake, FAKE_LOG: log, ...mode };
+    run('gw-clear-mark', ['set', 'WP', 'idle'], { env });
+    assert.equal(readFileSync(log, 'utf8'), 'record WP\n');
+    assert.equal(existsSync(join(d, 'state', 'clear-ok-WP')), false);
+    run('gw-clear-mark', ['set', 'WP', 'timeout'], { env });
+    assert.equal(readFileSync(log, 'utf8'), 'record WP\nclear WP\n');
+    assert.equal(existsSync(join(d, 'state', 'clear-ok-WP')), false);
+  }
+});
+
+test('gwClearMark_set_runnerWithoutAgentDirCallsNothing', () => {
+  // runner 라도 AI 폴더 변수가 없으면 스냅샷을 만지지 않는다.
+  const d = aiDir();
+  const log = join(d, 'fake-calls');
+  const fake = join(d, 'fake-wake-check');
+  writeFileSync(fake, '#!/bin/sh\necho "$*" >> "$FAKE_LOG"\n');
+  chmodSync(fake, 0o755);
+  run('gw-clear-mark', ['set', 'WP', 'idle'], { env: { GENIA_WORKS_WAKE_MODE: 'runner', GW_WAKE_CHECK: fake, FAKE_LOG: log } });
+  assert.equal(existsSync(log), false);
 });
 
 test('gwClearMark_seen_withoutTmuxDropsAllMarks', () => {

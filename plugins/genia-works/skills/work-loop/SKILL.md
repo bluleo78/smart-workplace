@@ -106,7 +106,7 @@ description: Use when the user runs /genia-works:work-loop <프로젝트 키> (u
 
 ### 3. 후보 고르기
 
-**상태 보고 먼저** — 후보를 고를 때마다(4번에서 돌아올 때도) 먼저 `"<이 스킬 폴더>/../../scripts/gw-status" IDLE` 을 실행해 서버가 정한 다음 동작 한 줄(`RUN`·`HOLD`·`DRAIN`·`RESTART`)을 읽는다. `pane` 이면 이어 조회 셋을 내기 직전에 `"<이 스킬 폴더>/../../scripts/gw-wake-check" record <프로젝트 키> --pending` 을 실행한다(출력 무시, 실패해도 진행).
+**상태 보고 먼저** — 후보를 고를 때마다(4번에서 돌아올 때도) 먼저 `"<이 스킬 폴더>/../../scripts/gw-status" IDLE` 을 실행해 서버가 정한 다음 동작 한 줄(`RUN`·`HOLD`·`DRAIN`·`RESTART`)을 읽는다. `pane`·`runner` 이면 이어 조회 셋을 내기 직전에 `"<이 스킬 폴더>/../../scripts/gw-wake-check" record <프로젝트 키> --pending` 을 실행한다(출력 무시, 실패해도 진행).
 - `RUN`: 그대로 고른다.
 - `HOLD`: 새 작업을 받지 않는다 — ⑤⑥ 새 작업·대기열 가져가기·열린 하위를 맡을지 처음 묻기를 고르지 않고, 나머지(⓪~④·⑦)는 그대로 고르되 시작 전 후보(「동시 진행 상한」)는 새 작업처럼 다룬다(`HOLD` 를 받는다).
 - `DRAIN`·`RESTART`: 새 이슈를 집지 않고(대기열도 가져오지 않는다) 부르기를 끝낸다 — 다음 확인·새 프로젝트 확인·알림 감시를 잡지 않는다.

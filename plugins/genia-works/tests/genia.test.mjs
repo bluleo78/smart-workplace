@@ -29,6 +29,10 @@ import {
   noneBackoffDelay,
   checkStop,
   noneDecisionMessage,
+  wakeCheck,
+  wakeCheckMessage,
+  queueOf,
+  queueOfArgv,
 } from '../genia/loop.js'
 
 const NOW = Date.parse('2026-11-03T10:00:00Z')
@@ -536,6 +540,85 @@ test('checkStop: 신원 실패는 identity 로 멈춤, gw-status 의 DRAIN·REST
   assert.deepEqual(await checkStop({ scriptsDir: '/p', exec: slow, now: () => t }), { stop: false, reason: 'timeout' })
 })
 
+/** wakeCheck 용 가짜 exec — 판정기 출력 표를 돌려주고 호출·events.log 줄을 기록한다. */
+function wakeFake(first, { t = 0 } = {}) {
+  const calls = []
+  const lines = []
+  const exec = async (cmd, args, opts) => {
+    calls.push({ cmd, args, opts })
+    if (cmd.endsWith('gw-wake-check')) {
+      if (first instanceof Error) throw first
+      return first
+    }
+    return { code: 0, stdout: 'RUN\n' }
+  }
+  const run = () => wakeCheck({ scriptsDir: '/p/scripts', agentDir: '/a', projectKey: 'WP', exec, now: () => t, appendLog: (path, line) => lines.push({ path, line }) })
+  return { run, calls, lines }
+}
+
+test('wakeCheck: none same <ISO> 면 그 시각까지(자름) none, gw-status IDLE "" <다음 시각> 을 보고하고 events.log 에 wakecheck 줄', async () => {
+  const f = wakeFake({ code: 0, stdout: 'none same 1970-01-01T00:10:00Z\n' })
+  const r = await f.run()
+  assert.deepEqual(r, { action: 'none', delayMs: 600000, reason: 'same', nextCheckAt: '1970-01-01T00:10:00.000Z' })
+  assert.equal(f.calls.length, 2)
+  assert.equal(f.calls[0].cmd, '/p/scripts/gw-wake-check')
+  assert.deepEqual(f.calls[0].args, ['check', 'WP'])
+  assert.equal(f.calls[0].opts.env.GENIA_WORKS_AGENT_DIR, '/a')
+  assert.equal(f.calls[1].cmd, '/p/scripts/gw-status')
+  assert.deepEqual(f.calls[1].args, ['IDLE', '', '1970-01-01T00:10:00.000Z'])
+  assert.deepEqual(f.lines, [{ path: '/a/state/events.log', line: 'wakecheck WP none same 1970-01-01T00:10:00Z\n' }])
+})
+
+test('wakeCheck: work changed·unknown api 는 work, 빈 출력·모르는 낱말은 work unknown-output, 코드 null 은 work timeout(모두 gw-status 안 부름)', async () => {
+  const cases = [
+    [{ code: 0, stdout: 'work changed\n' }, 'work changed', 'wakecheck WP work changed\n'],
+    [{ code: 0, stdout: 'unknown api\n' }, 'unknown api', 'wakecheck WP unknown api\n'],
+    [{ code: 0, stdout: '' }, 'unknown-output', 'wakecheck WP unknown\n'],
+    [{ code: 0, stdout: 'huh x\n' }, 'unknown-output', 'wakecheck WP unknown huh x\n'],
+    [{ code: null, stdout: '' }, 'timeout', 'wakecheck WP unknown timeout\n'],
+  ]
+  for (const [out, reason, line] of cases) {
+    const f = wakeFake(out)
+    assert.deepEqual(await f.run(), { action: 'work', reason })
+    assert.equal(f.calls.length, 1)
+    assert.equal(f.lines[0].line, line)
+  }
+})
+
+test('wakeCheck: ISO 를 못 읽으면 20분, 과거 시각이면 60초', async () => {
+  assert.equal((await wakeFake({ code: 0, stdout: 'none same garbage\n' }).run()).delayMs, DEFAULT_DELAY_MS)
+  assert.equal((await wakeFake({ code: 0, stdout: 'none same 1970-01-01T00:00:00Z\n' }, { t: 600000 }).run()).delayMs, MIN_DELAY_MS)
+})
+
+test('wakeCheck: agentDir 이 없으면 스크립트를 부르지 않고 work no-agent-dir', async () => {
+  const calls = []
+  const r = await wakeCheck({ scriptsDir: '/p', projectKey: 'WP', exec: async (...a) => calls.push(a) })
+  assert.deepEqual(r, { action: 'work', reason: 'no-agent-dir' })
+  assert.equal(calls.length, 0)
+})
+
+test('wakeCheck: gw-status 보고가 throw 해도 none 을 유지하고 events.log 는 한 줄', async () => {
+  const lines = []
+  const exec = async (cmd) => {
+    if (cmd.endsWith('gw-status')) throw new Error('boom')
+    return { code: 0, stdout: 'none same 1970-01-01T00:10:00Z\n' }
+  }
+  const r = await wakeCheck({ scriptsDir: '/p', agentDir: '/a', projectKey: 'WP', exec, now: () => 0, appendLog: (_p, l) => lines.push(l) })
+  assert.equal(r.action, 'none')
+  assert.equal(r.delayMs, 600000)
+  assert.equal(lines.length, 1)
+})
+
+test('wakeCheck: exec 가 throw 해도 work', async () => {
+  const r = await wakeFake(new Error('boom')).run()
+  assert.equal(r.action, 'work')
+})
+
+test('wakeCheckMessage: none 은 분, work 는 이유', () => {
+  assert.equal(wakeCheckMessage({ action: 'none', delayMs: 600000 }), '바뀐 것이 없어 부르지 않습니다 — 10분 뒤 다시 판정')
+  assert.equal(wakeCheckMessage({ action: 'work', reason: 'work changed' }), '깨우기 판정 work changed — work-loop 를 부릅니다')
+})
+
 test('checkStop: 진짜 스크립트로 — 키가 없는 신원은 identity, 등록된 키·Works 밖이면 RUN(키는 출력되지 않는다)', async () => {
   const scripts = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts')
   const home = join(mkdtempSync(join(tmpdir(), 'gw-check-')), 'home')
@@ -555,4 +638,238 @@ test('checkStop: 진짜 스크립트로 — 키가 없는 신원은 identity, �
       else process.env[k] = v
     }
   }
+})
+
+/** 타이머 판정(WP-2331)용 가짜 genia — wakeCheck 결과를 손으로 정하고(resolve·reject), onWakeCheck 를 기록한다. withCheck=false 면 wakeCheck 없이 만든다. */
+function wakeHarness({ withCheck = true } = {}) {
+  const runs = []
+  const timers = new Map()
+  const results = []
+  const pending = []
+  let seq = 0
+  const d = new LoopDriver({
+    run: (args) => runs.push(args),
+    setTimer: (fn, ms) => {
+      const h = ++seq
+      timers.set(h, { fn, ms })
+      return h
+    },
+    clearTimer: (h) => timers.delete(h),
+    now: () => NOW,
+    wakeCheck: withCheck ? () => new Promise((resolve, reject) => pending.push({ resolve, reject })) : undefined,
+    onWakeCheck: (r) => results.push(r),
+  })
+  const fire = () => {
+    const [h, t] = [...timers.entries()][0]
+    timers.delete(h)
+    t.fn()
+  }
+  // 반복을 시작하고 한 번 일한 뒤 10분 타이머를 걸어 둔다.
+  const begin = () => {
+    d.start('WP')
+    d.settled('GW-NEXT-CHECK 2026-11-03T10:10:00Z')
+    assert.equal(timers.size, 1)
+  }
+  // wakeCheck 는 다음 마이크로태스크에서 불린다 — 결과를 정하기 전에 한 번 기다린다.
+  const tick = () => new Promise((r) => setImmediate(r))
+  return { d, runs, timers, results, pending, fire, begin, tick }
+}
+
+test('LoopDriver 판정: 타이머가 울리면 wakeCheck 를 부르고 none 이면 부르지 않고 delayMs 로 타이머를 다시 건다(WP-2331)', async () => {
+  const h = wakeHarness()
+  h.begin()
+  h.fire()
+  await h.tick()
+  h.pending[0].resolve({ action: 'none', delayMs: 300000, reason: 'quiet' })
+  await h.d.checking
+  assert.equal(h.runs.length, 1)
+  assert.equal(h.timers.size, 1)
+  assert.equal([...h.timers.values()][0].ms, 300000)
+  assert.deepEqual(h.results, [{ action: 'none', delayMs: 300000, reason: 'quiet', decided: 'timer' }])
+})
+
+test('LoopDriver 판정: delayMs 없는 none 은 기본 간격(20분)으로 타이머를 건다(WP-2331)', async () => {
+  const h = wakeHarness()
+  h.begin()
+  h.fire()
+  await h.tick()
+  h.pending[0].resolve({ action: 'none' })
+  await h.d.checking
+  assert.equal([...h.timers.values()][0].ms, 1200000)
+})
+
+test('LoopDriver 판정: work 면 부르고, wakeCheck 가 reject 해도 부른다(WP-2331)', async () => {
+  const h = wakeHarness()
+  h.begin()
+  h.fire()
+  await h.tick()
+  h.pending[0].resolve({ action: 'work' })
+  await h.d.checking
+  assert.equal(h.runs.length, 2)
+  assert.equal(h.results[0].decided, 'run')
+  h.d.settled('GW-NEXT-CHECK 2026-11-03T10:10:00Z')
+  h.fire()
+  await h.tick()
+  h.pending[1].reject(new Error('boom'))
+  await h.d.checking
+  assert.equal(h.runs.length, 3)
+  assert.deepEqual(h.results[1], { action: 'work', reason: 'error', decided: 'run' })
+})
+
+test('LoopDriver 판정: wakeCheck 가 없으면 지금처럼 타이머가 울릴 때 바로 부른다(WP-2331)', () => {
+  const h = wakeHarness({ withCheck: false })
+  h.begin()
+  h.fire()
+  assert.equal(h.runs.length, 2)
+  assert.equal(h.d.checking, undefined)
+})
+
+test('LoopDriver 판정: 판정 중 wake() 는 바로 부르고 늦게 온 none 은 버린다(WP-2331)', async () => {
+  const h = wakeHarness()
+  h.begin()
+  h.fire()
+  await h.tick()
+  h.d.wake()
+  assert.equal(h.runs.length, 2)
+  h.pending[0].resolve({ action: 'none', delayMs: 300000 })
+  await h.d.checking
+  assert.equal(h.timers.size, 0)
+  assert.equal(h.results.length, 0)
+})
+
+test('LoopDriver 판정: 판정 중 stop() 이면 결과가 와도 아무것도 하지 않는다(WP-2331)', async () => {
+  const h = wakeHarness()
+  h.begin()
+  h.fire()
+  await h.tick()
+  h.d.stop()
+  h.pending[0].resolve({ action: 'work' })
+  await h.d.checking
+  assert.equal(h.runs.length, 1)
+  assert.equal(h.timers.size, 0)
+  assert.equal(h.results.length, 0)
+})
+
+test('LoopDriver 판정: 판정 중 busy() 이면 work 는 모았다가 끝난 뒤 바로 부르고, none 은 아무것도 하지 않는다(WP-2331)', async () => {
+  const h = wakeHarness()
+  h.begin()
+  h.fire()
+  await h.tick()
+  h.d.busy()
+  h.pending[0].resolve({ action: 'work' })
+  await h.d.checking
+  assert.equal(h.runs.length, 1)
+  assert.equal(h.results[0].decided, 'pending')
+  assert.equal(h.d.settled('끝').action, 'wake')
+  assert.equal(h.runs.length, 2)
+  // none 이면 아무것도 하지 않는다.
+  h.d.settled('GW-NEXT-CHECK 2026-11-03T10:10:00Z')
+  h.fire()
+  await h.tick()
+  h.d.busy()
+  h.pending[1].resolve({ action: 'none', delayMs: 300000 })
+  await h.d.checking
+  assert.equal(h.timers.size, 0)
+  assert.equal(h.results[1].decided, 'busy')
+})
+
+test('LoopDriver 판정: none 의 delayMs 는 60초~1시간으로 자른다(WP-2331)', async () => {
+  const h = wakeHarness()
+  h.begin()
+  h.fire()
+  await h.tick()
+  h.pending[0].resolve({ action: 'none', delayMs: 5000 })
+  await h.d.checking
+  assert.equal([...h.timers.values()][0].ms, 60000)
+  h.fire()
+  await h.tick()
+  h.pending[1].resolve({ action: 'none', delayMs: 2 * 3600000 })
+  await h.d.checking
+  assert.equal([...h.timers.values()][0].ms, 3600000)
+})
+
+test('wakeCheck: none 이어도 gw-status 가 DRAIN·RESTART 면 work 로 바꿔 모델이 멈추게 한다(none 줄은 남기지 않는다)', async () => {
+  for (const desired of ['DRAIN', 'RESTART']) {
+    const lines = []
+    const exec = async (cmd) => (cmd.endsWith('gw-wake-check') ? { code: 0, stdout: 'none same 1970-01-01T00:10:00Z\n' } : { code: 0, stdout: desired + '\n' })
+    const r = await wakeCheck({ scriptsDir: '/p/scripts', agentDir: '/a', projectKey: 'WP', exec, now: () => 0, appendLog: (_path, line) => lines.push(line) })
+    assert.deepEqual(r, { action: 'work', reason: 'status ' + desired })
+    assert.deepEqual(lines, ['wakecheck WP work status-' + desired + '\n'])
+  }
+})
+
+test('wakeCheck: 인자 --queue 라벨이 AI 폴더에 저장한 라벨과 다르면 판정 없이 work queue-mismatch, 같으면 판정한다', async () => {
+  const run = async (queue, saved) => {
+    const calls = []
+    const exec = async (cmd) => {
+      calls.push(cmd)
+      if (cmd.endsWith('agent-home')) return saved
+      if (cmd.endsWith('gw-wake-check')) return { code: 0, stdout: 'none same 1970-01-01T00:10:00Z\n' }
+      return { code: 0, stdout: 'RUN\n' }
+    }
+    const r = await wakeCheck({ scriptsDir: '/p/scripts', agentDir: '/a', projectKey: 'WP', queue, exec, now: () => 0, appendLog: () => {} })
+    return { r, calls }
+  }
+  const same = await run('AI 개발팀', { code: 0, stdout: 'AI 개발팀\n' })
+  assert.equal(same.r.action, 'none')
+  assert.equal(same.calls[1], '/p/scripts/agent-home')
+  assert.deepEqual((await run('AI 개발팀', { code: 0, stdout: '다른 팀\n' })).r, { action: 'work', reason: 'queue-mismatch' })
+  // 저장한 적이 없으면(종료 1) 빈 라벨로 본다 — 인자가 빈 라벨이면 같다.
+  assert.deepEqual((await run('AI 개발팀', { code: 1, stdout: '' })).r, { action: 'work', reason: 'queue-mismatch' })
+  assert.equal((await run('', { code: 1, stdout: '' })).r.action, 'none')
+  // 인자에 --queue 가 없으면 agent-home 을 부르지 않는다.
+  const none = await run(undefined, { code: 0, stdout: 'x\n' })
+  assert.equal(none.calls.includes('/p/scripts/agent-home'), false)
+})
+
+test('queueOf: 따옴표 라벨·맨 낱말·빈 라벨을 읽고, 없으면 undefined', () => {
+  assert.equal(queueOf('WP --queue "AI 개발팀"'), 'AI 개발팀')
+  assert.equal(queueOf('WP --queue dev'), 'dev')
+  assert.equal(queueOf('WP --queue ""'), '')
+  assert.equal(queueOf('WP'), undefined)
+})
+
+test('LoopDriver 판정: 판정이 끝나면 checking 을 비운다', async () => {
+  const timers = []
+  const d = new LoopDriver({
+    run: () => {},
+    setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length },
+    clearTimer: () => {},
+    now: () => 0,
+    wakeCheck: async () => ({ action: 'none', delayMs: 300000 }),
+  })
+  d.start('WP')
+  d.settled('GW-NEXT-CHECK 1970-01-01T00:10:00Z')
+  timers.at(-1).fn()
+  const p = d.checking
+  assert.ok(p)
+  await p
+  await Promise.resolve()
+  assert.equal(d.checking, undefined)
+})
+
+test('queueOfArgv: 셸이 푼 따옴표 라벨(공백 포함)을 한 원소로 읽고, 인자가 한 문자열이면 queueOf 로 읽는다', () => {
+  assert.equal(queueOfArgv(['WP', '--queue', 'AI 개발팀']), 'AI 개발팀')
+  assert.equal(queueOfArgv(['WP', '--queue']), '')
+  assert.equal(queueOfArgv(['WP --queue "AI 개발팀"']), 'AI 개발팀')
+  assert.equal(queueOfArgv(['WP']), undefined)
+})
+
+test('LoopDriver 판정: work 면 판정 결과(onWakeCheck)를 부르기(run)보다 먼저 알린다', async () => {
+  const order = []
+  const timers = []
+  const d = new LoopDriver({
+    run: () => order.push('run'),
+    setTimer: (fn) => { timers.push(fn); return timers.length },
+    clearTimer: () => {},
+    now: () => 0,
+    wakeCheck: async () => ({ action: 'work', reason: 'work changed' }),
+    onWakeCheck: (r) => order.push('check ' + r.decided),
+  })
+  d.start('WP')
+  d.settled('GW-NEXT-CHECK 1970-01-01T00:10:00Z')
+  order.length = 0
+  timers.at(-1)()
+  await d.checking
+  assert.deepEqual(order, ['check run', 'run'])
 })
