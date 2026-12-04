@@ -39,13 +39,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/gw-lib.sh"
 
 usage() {
-  echo "사용: gw-wake-check record [--pending]|check <프로젝트 키> [--queue <라벨>] | clear <프로젝트 키>" >&2
+  echo "사용: gw-wake-check record <프로젝트 키> [--pending] [--queue <라벨>] | check <프로젝트 키> [--queue <라벨>] | clear <프로젝트 키>" >&2
   exit 2
 }
 
-# 에포크 초 -> UTC ISO-8601(YYYY-MM-DDTHH:MM:SSZ). BSD·GNU date 옵션이 달라 jq 로 만든다.
+# 에포크 초 -> UTC ISO-8601(YYYY-MM-DDTHH:MM:SSZ) — gw-lib.sh 의 gw_epoch_to_iso 를 쓴다.
 iso_of() {
-  jq -nr --argjson t "$1" '$t | todate'
+  gw_epoch_to_iso "$1"
 }
 
 # 메모의 「끝날 시각」 값 -> 에포크 초. $1=값 $2=기록 시각(에포크, HH:MM 만 있을 때 날짜를 정하는 기준). 못 읽으면 1.

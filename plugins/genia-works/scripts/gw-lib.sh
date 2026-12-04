@@ -179,12 +179,23 @@ gw_stamp_age() {
   echo $(($(date +%s) - gw_sa_val))
 }
 
-# ISO-8601 시각 -> 에포크 초. 밀리초·나노초 꼬리는 자른다(jq fromdateiso8601 은 초 단위 Z 꼴만 읽는다). 못 읽거나 빈 인자면 아무것도 내지 않고 1.
+# ISO-8601 시각 -> 에포크 초. 밀리초·나노초 꼬리는 자른다. 못 읽거나 빈 인자면 아무것도 내지 않고 1.
+# GNU date 가 없으면(BSD) jq 로 읽는다 — jq fromdateiso8601 은 초 단위 Z 꼴만 읽으므로 먼저 그대로 읽고, 안 되면 끝의 오프셋(+09:00·-0500·+09)을
+# 떼어 Z 로 읽고 오프셋만큼 뺀다(WP-2330 리뷰 후속 — 서버·노트가 +09:00 을 쓴다). 정규식이 없는 jq 빌드도 Z 꼴은 읽는다.
 # GNU date -d 가 있으면 그것으로, 실패하면 jq 로 읽는다. 빈 인자는 GNU date -d "" 가 오늘 00:00 을 내므로 먼저 막는다. agent-events·gw-wake-check 가 함께 쓴다.
+# 에포크 초 -> UTC ISO-8601(YYYY-MM-DDTHH:MM:SSZ) — gw_iso_to_epoch 의 반대. GNU date, BSD date(-r), jq 순으로 해 본다. 못 하면 1.
+gw_epoch_to_iso() {
+  case "$1" in '' | *[!0-9]*) return 1 ;; esac
+  date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || jq -nr --argjson t "$1" '$t | todate' 2>/dev/null
+}
+
 gw_iso_to_epoch() {
   [ -n "$1" ] || return 1
   gw_ie_clean=$(printf '%s' "$1" | sed 's/\.[0-9]*//')
-  gw_ie_e=$(date -u -d "$gw_ie_clean" +%s 2>/dev/null) || gw_ie_e=$(jq -nr --arg d "$gw_ie_clean" '$d | fromdateiso8601' 2>/dev/null) || return 1
+  gw_ie_e=$(date -u -d "$gw_ie_clean" +%s 2>/dev/null) || gw_ie_e=$(jq -nr --arg d "$gw_ie_clean" '
+    ($d | fromdateiso8601)? // ($d
+      | capture("^(?<b>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?<s>[-+])(?<h>[0-9]{2})(:?(?<m>[0-9]{2}))?$")
+      | (.b + "Z" | fromdateiso8601) - ((.h | tonumber) * 3600 + ((.m // "0") | tonumber) * 60) * (if .s == "+" then 1 else -1 end))' 2>/dev/null) || return 1
   case "$gw_ie_e" in '' | *[!0-9]*) return 1 ;; esac
   printf '%s\n' "$gw_ie_e"
 }

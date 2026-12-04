@@ -3606,14 +3606,35 @@ test('gwClearMark_set_recordsOrClearsWakeSnapshot', () => {
 });
 
 test('gwClearMark_seen_withoutTmuxDropsAllMarks', () => {
-  // tmux 를 못 읽으면 그 AI 의 표시를 모두 지우고, 사람 글이면 human-all 을 쓴다.
+  // tmux 를 못 읽고 칸 환경의 키도 없으면 그 AI 의 비우기 표시를 모두 지우고, 사람 글이면 human-all 을 쓴다.
+  // 넘기기 표시(wake-next-*)는 어느 칸인지 모르니 건드리지 않는다(WP-2330 리뷰 후속).
   const d = aiDir();
   mkdirSync(join(d, 'state'), { recursive: true });
   writeFileSync(join(d, 'state', 'clear-ok-WP'), ago(100)); writeFileSync(join(d, 'state', 'clear-ok-WD'), ago(100));
-  run('gw-clear-mark', ['seen', d, '%9', 'human'], { env: { GW_TMUX: 'false' } });
+  writeFileSync(join(d, 'state', 'wake-next-WP'), '123\n'); writeFileSync(join(d, 'state', 'wake-next-WD'), '123\n');
+  run('gw-clear-mark', ['seen', d, '%9', 'human'], { env: { GW_TMUX: 'false', GENIA_WORKS_PROJECT: '' } });
   assert.equal(existsSync(join(d, 'state', 'clear-ok-WP')), false);
   assert.equal(existsSync(join(d, 'state', 'clear-ok-WD')), false);
+  assert.equal(existsSync(join(d, 'state', 'wake-next-WP')), true);
+  assert.equal(existsSync(join(d, 'state', 'wake-next-WD')), true);
   assert.match(readFileSync(join(d, 'state', 'human-all'), 'utf8'), /^\d{10}\n$/);
+});
+
+test('gwClearMark_seen_withoutTmuxUsesPaneProjectEnv', () => {
+  // tmux 를 못 읽어도 칸 환경의 GENIA_WORKS_PROJECT 가 있으면 그 키의 표시만 지운다(WP-2330 리뷰 후속).
+  const d = aiDir();
+  mkdirSync(join(d, 'state'), { recursive: true });
+  for (const k of ['WP', 'WD']) {
+    writeFileSync(join(d, 'state', `clear-ok-${k}`), ago(100));
+    writeFileSync(join(d, 'state', `wake-next-${k}`), '123\n');
+  }
+  run('gw-clear-mark', ['seen', d, '%9', 'human'], { env: { GW_TMUX: 'false', GENIA_WORKS_PROJECT: 'WP' } });
+  assert.equal(existsSync(join(d, 'state', 'clear-ok-WP')), false);
+  assert.equal(existsSync(join(d, 'state', 'wake-next-WP')), false);
+  assert.equal(existsSync(join(d, 'state', 'clear-ok-WD')), true);
+  assert.equal(existsSync(join(d, 'state', 'wake-next-WD')), true);
+  assert.ok(existsSync(join(d, 'state', 'human-WP')));
+  assert.equal(existsSync(join(d, 'state', 'human-all')), false);
 });
 
 tmuxTest('gwClearMark_seen_resolvesPaneKey', async (t) => {
@@ -3705,12 +3726,32 @@ tmuxTest('sweep: 판정기가 빈 출력이면 unknown 으로 보고 깨운다',
   assert.match(log(), /^wakecheck WP unknown/m);
 });
 
-tmuxTest('sweep: 판정 none 에 ISO 가 없으면 wake-next 는 지금+1200초', async (t) => {
-  const { d, sweep } = await judgeSweep(t, { out: 'none same', next: nowSec() + 1000 });
+tmuxTest('sweep: 판정 none 에 ISO 가 없으면 wake-next 는 지금+1200초, gw-status 에도 그 시각을 ISO 로', async (t) => {
+  const { d, f, sweep } = await judgeSweep(t, { out: 'none same', next: nowSec() + 1000 });
   writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
   await sweep();
+  await until(() => f.statuses() !== '');
   const v = Number(readFileSync(wakeNext(d, 'WP'), 'utf8').trim());
   assert.ok(Math.abs(v - (nowSec() + 1200)) <= 5, String(v));
+  // 리뷰 후속: 시각 없이 보고하지 않는다 — wake-next 와 같은 시각의 UTC ISO.
+  const iso = new Date(v * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  assert.match(f.statuses(), new RegExp(`^project=WP as=\\S+ args=IDLE  ${iso}$`, 'm'));
+});
+
+tmuxTest('poke(이슈 키 없음): 판정 none 이어도 키 잠금을 다른 poke 가 쥐고 있으면 wake-next 를 다시 쓰지 않는다', async (t) => {
+  // 리뷰 후속: wake-next 기록은 poke 가 /loop 를 넣고 지우는 것과 같은 키 잠금 안에서 한다.
+  const { wrapper, tmux, d, log } = pokeSetup(t);
+  await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  const f = judgeFakes(d, 'none same 2026-12-04T10:00:00Z');
+  mkdirSync(join(d, 'state', 'poke-WP.lock'), { recursive: true });
+  writeFileSync(join(d, 'state', 'poke-WP.lock', 'owner'), `${process.pid}\n`); // 살아 있는 주인 — 넘겨받지 못한다
+  const before = `${nowSec() - 5}`;
+  writeFileSync(wakeNext(d, 'WP'), `${before}\n`);
+  const r = await runAsync('agent-events', ['poke', d, 'WP'], { ...sweepEnv(wrapper), ...f.env });
+  assert.equal(r.status, 0);
+  assert.equal(readFileSync(wakeNext(d, 'WP'), 'utf8').trim(), before);
+  assert.equal(f.statuses(), '');
+  assert.match(log(), /^poke WP wakecheck-none$/m);
 });
 
 tmuxTest('sweep: 넘긴 칸은 1시간 넘게 쉬어도 판정 none 이면 넣지 않는다', async (t) => {
@@ -3846,7 +3887,7 @@ tmuxTest('sweep: 판정하는 사이 wake-next 가 지워졌으면 다시 쓰지
   assert.equal(f.statuses(), '');
 });
 
-tmuxTest('sweep: 판정이 느려도 판정마다 하트비트를 쓴다', async (t) => {
+tmuxTest('sweep: 판정이 느려도 칸 고리를 마치면(판정을 기다리기 전에) 하트비트를 쓴다', async (t) => {
   const { wrapper, tmux, d } = pokeSetup(t);
   await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
   await fakeClaudePane(wrapper, tmux, 'HR', IDLE);
@@ -3924,7 +3965,7 @@ tmuxTest('poke: 이슈 키 없는 poke 가 일하는 칸이면 판정하지 않�
   assert.ok(existsSync(wakeNext(d, 'WP')));
 });
 
-tmuxTest('gwClearMark_seen: 칸에 입력이 들어가면 그 키의 wake-next 도 지운다(키를 모르면 모두)', async (t) => {
+tmuxTest('gwClearMark_seen: 칸에 입력이 들어가면 그 키의 wake-next 도 지운다(키를 모르면 건드리지 않는다)', async (t) => {
   const { wrapper, tmux, d } = pokeSetup(t);
   const sd = join(d, 'state');
   mkdirSync(sd, { recursive: true });
@@ -3936,7 +3977,7 @@ tmuxTest('gwClearMark_seen: 칸에 입력이 들어가면 그 키의 wake-next �
   assert.equal(existsSync(join(sd, 'wake-next-WP')), false);
   assert.equal(existsSync(join(sd, 'wake-next-WD')), true, '다른 키는 그대로');
   run('gw-clear-mark', ['seen', d, '%9', 'notice'], { env: { GW_TMUX: 'false' } });
-  assert.equal(existsSync(join(sd, 'wake-next-WD')), false, '키를 모르면 모두 지운다');
+  assert.equal(existsSync(join(sd, 'wake-next-WD')), true, '키를 모르면 다른 칸의 넘기기를 지우지 않는다(WP-2330 리뷰 후속)');
 });
 
 test('sweep-guard: 낡음 기준은 2×GW_IDLE_SWEEP_SEC+60 이상이다(STALE 가 작아도 새 beat 를 낡다고 하지 않는다)', async (t) => {
@@ -3967,4 +4008,23 @@ test('sweep-guard: 부모(run)가 SIGKILL 로 죽으면 지킴이와 sweep-loop 
   await untilSlow(() => guardPid.trim() !== '' && sweepLoopPids(d) !== '');
   wrapper.kill('SIGKILL');
   await untilSlow(() => spawnSync('kill', ['-0', guardPid.trim()]).status !== 0 && sweepLoopPids(d) === '', 10000);
+});
+
+
+// ---- WP-2330 리뷰 후속
+test('gw_iso_to_epoch: GNU date 가 없어도(jq 경로) +09:00·-0500·+09·Z·소수 초를 읽는다', () => {
+  const lib = join(scripts, 'gw-lib.sh');
+  const conv = (v) => spawnSync('sh', ['-c', '. "$1"; date() { return 1; }; gw_iso_to_epoch "$2"', 'x', lib, v], { encoding: 'utf8' });
+  const want = String(Date.parse('2026-12-04T09:00:00Z') / 1000);
+  for (const v of ['2026-12-04T09:00:00Z', '2026-12-04T18:00:00+09:00', '2026-12-04T04:00:00-0500', '2026-12-04T18:00:00.123+09:00', '2026-12-04T18:00:00+09']) {
+    const r = conv(v);
+    assert.deepEqual([r.status, r.stdout.trim()], [0, want], v);
+  }
+  for (const v of ['garbage', '2026-12-04 18:00', '']) assert.equal(conv(v).status, 1, v);
+});
+
+test('gw-wake-check: 사용법 문구가 실제 인자 순서(명령 → 키 → 선택)와 같다', () => {
+  const r = run('gw-wake-check', []);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /record <프로젝트 키> \[--pending\] \[--queue <라벨>\] \| check <프로젝트 키> \[--queue <라벨>\] \| clear <프로젝트 키>/);
 });
