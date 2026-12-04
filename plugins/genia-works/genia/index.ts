@@ -125,11 +125,12 @@ export default function (genia: any) {
     wakeCheck: agentDir
       ? () => wakeCheck({ scriptsDir: scripts, agentDir, projectKey: projectKeyOf(driver.args), queue: queueOf(driver.args) })
       : undefined,
-    // work 는 곧 부르므로 알리지 않고, none(빈 주기)일 때만 알린다.
+    // work 는 곧 부르므로 알리지 않고, none 은 wakeCheckMessage 가 알릴 것이 있을 때만(일하는 중 none 은 없음 — 리뷰 후속) 알린다.
     onWakeCheck: agentDir
-      ? (r: { action: string }) => {
+      ? (r: { action: string; decided?: string }) => {
           if (shuttingDown || r.action !== 'none') return
-          ctxRef?.ui?.notify?.(wakeCheckMessage(r as Parameters<typeof wakeCheckMessage>[0]), 'info')
+          const message = wakeCheckMessage(r as Parameters<typeof wakeCheckMessage>[0])
+          if (message) ctxRef?.ui?.notify?.(message, 'info')
         }
       : undefined,
   })
