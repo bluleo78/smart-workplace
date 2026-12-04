@@ -13,6 +13,7 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import {
+  isAgentNodeDiskType,
   isAiLimitWaitType,
   isAssistantLoginExpiryType,
   isCalendarType,
@@ -481,6 +482,11 @@ export function InboxList({
                         // AI 사용 한도(WP-2108) — 서버가 만든 완성 문장(message)을 행위자 이름 접두 없이 그대로. 대상이 비서·AI 계정이라 이슈 줄도 없다.
                         <span className="font-medium">
                           {n.message ?? AI_LIMIT_WAIT_FALLBACK}
+                        </span>
+                      ) : isAgentNodeDiskType(n) ? (
+                        // AI 실행 환경 디스크(WP-2361) — 행위자 없음·이슈 줄 없이 서버가 만든 완성 문장(message)만. 없으면 종류 라벨.
+                        <span className="font-medium">
+                          {n.message ?? notificationAction(n)}
                         </span>
                       ) : isAssistantLoginExpiryType(n) ? (
                         // 개인 비서 로그인 만료 예정·만료(WP-2175) — 행위자 없음·이슈 줄 없이 서버가 만든 완성 문장(message)만.

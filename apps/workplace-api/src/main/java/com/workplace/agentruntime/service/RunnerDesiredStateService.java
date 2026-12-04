@@ -9,6 +9,7 @@ import com.workplace.agentruntime.dto.RunnerClaudeSecretResponse;
 import com.workplace.agentruntime.dto.RunnerDesiredAgent;
 import com.workplace.agentruntime.dto.RunnerDesiredResponse;
 import com.workplace.agentruntime.dto.RunnerLoginSecretResponse;
+import com.workplace.agentruntime.dto.RunnerNodeDisk;
 import com.workplace.agentruntime.dto.RunnerObservedAgent;
 import com.workplace.agentruntime.dto.RunnerObservedRequest;
 import com.workplace.agentruntime.dto.RunnerObservedResponse;
@@ -100,6 +101,7 @@ public class RunnerDesiredStateService {
   private final AgentRuntimeTransitions transitions;
   private final AgentAccountUsageTouch accountUsageTouch;
   private final RunnerWakeup wakeup;
+  private final AgentNodeDiskAlertService nodeDiskAlerts;
 
   /**
    * 템플릿 이름@버전 → runner 모양으로 바꾼 자원·보조 컨테이너·플러그인. 템플릿은 시작 때 한 번 읽혀 바뀌지 않으므로 요청마다 다시 바꾸지 않는다. 응답과 같은
@@ -274,7 +276,25 @@ public class RunnerDesiredStateService {
     touchAccountsOfRunning(applied);
     if (becameNow) wakeup.publishChanged(tenantId, location.id());
     notifyVisibleChanges(updated.values(), decisionChanged);
+    // 노드 디스크(WP-2361) — 실렸을 때만 상태를 적고, 필요하면 관리자 알림 이벤트를 낸다(커밋 뒤 notify 가 받는다).
+    // 노드 행을 FOR UPDATE 로 잠그므로 잠금을 가장 짧게 쥐도록 트랜잭션 본문의 맨 끝에 둔다.
+    applyNodeDisks(principal.tenantId(), location, req.nodeDisks());
     return new RunnerObservedResponse(applied.size(), ignored);
+  }
+
+  /**
+   * 노드 디스크 보고를 반영한다(WP-2361). 부가 기능이라 실패해도 AI 관찰 상태 저장·응답은 그대로 둔다 — 반영은 세이브포인트(NESTED)에서 돌아 실패가 그
+   * 범위에서만 되돌려지고, 여기서는 예외 종류만 남긴다(메시지에 값이 섞이지 않게).
+   */
+  private void applyNodeDisks(
+      long tenantId, AgentLocationRepository.Row location, List<RunnerNodeDisk> disks) {
+    // 실린 것이 없으면(대부분의 보고) 세이브포인트를 열지 않게 여기서 거른다
+    if (disks == null || disks.isEmpty()) return;
+    try {
+      nodeDiskAlerts.apply(tenantId, location.id(), location.name(), disks);
+    } catch (RuntimeException e) {
+      log.warn("노드 디스크 보고 반영 실패: {}", e.getClass().getSimpleName());
+    }
   }
 
   /**

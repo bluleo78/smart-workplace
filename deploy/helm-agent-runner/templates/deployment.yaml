@@ -124,6 +124,11 @@ spec:
               value: {{ .Values.dind.storageLimit | quote }}
             - name: DIND_GC_THRESHOLD_PERCENT
               value: {{ .Values.dind.gcThresholdPercent | default 70 | toString | quote }}
+            # 노드 디스크 경고(WP-2361) — 기준 사용률(%)과 측정 간격(초)
+            - name: NODE_DISK_THRESHOLD_PERCENT
+              value: {{ .Values.nodeDisk.thresholdPercent | default 75 | toString | quote }}
+            - name: NODE_DISK_INTERVAL_SECONDS
+              value: {{ .Values.nodeDisk.intervalSeconds | default 300 | toString | quote }}
             # dind 사이드카 자원(JSON) — 쿼터가 requests 를 요구해 늘 넣는다
             - name: DIND_RESOURCES
               value: {{ .Values.dind.resources | toJson | quote }}

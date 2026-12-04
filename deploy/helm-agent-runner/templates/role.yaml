@@ -13,6 +13,7 @@ rules:
     resources: ["pods/log"]
     verbs: ["get"]
   # 관리자 화면의 「작업 화면 보기」(WP-1277) — AI Pod 에 exec 로 이미지의 agent-screen 을 붙인다(다른 명령은 runner 가 부르지 않는다).
+  # 노드 디스크 측정(WP-2361)도 같은 exec 로 읽기 전용 df·du 만 돌린다.
   # exec 는 WebSocket 업그레이드라 create 와 get 이 함께 필요하다.
   - apiGroups: [""]
     resources: ["pods/exec"]

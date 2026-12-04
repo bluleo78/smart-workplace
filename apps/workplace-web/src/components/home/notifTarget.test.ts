@@ -197,6 +197,22 @@ describe('메일 보내기 실패 알림', () => {
   })
 })
 
+// WP-2361 — AI 실행 환경 노드 디스크: 이슈 키 없이 오고 AI 실행 환경 화면으로 연다.
+describe('AI 실행 환경 디스크 알림', () => {
+  it('이슈 키가 남아 있어도 AI 실행 환경 화면으로 연다', () => {
+    const disk = notif({
+      type: 'AGENT_NODE_DISK',
+      actorId: null,
+      projectKey: 'WP',
+      issueNumber: 1,
+      issueTitle: '',
+      message: 'poc · smart-worker-wx1k7b 디스크 85% (남은 42GB) — 기준 75% 넘음',
+    })
+    expect(notifTarget(disk)).toBe('/settings/agents/locations')
+    expect(notifLabel(disk)).toBe('AI 실행 환경 디스크')
+  })
+})
+
 // WP-2108 — 비서 사용 한도 대기: 알림 행의 statusName(범위)·actorId(비서 AGENT)로 이동 경로를 확정한다. 이슈 키는 없다.
 describe('AI 사용 한도 알림', () => {
   const limit = (over: Partial<NotificationResponse> = {}) =>

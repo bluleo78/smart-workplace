@@ -165,7 +165,11 @@ Works 가 그 AI 의 키(`ak_…`)를 새로 발급해 **원문을 이 응답으
       "podUid": "3f2b…" }
   ],
   "metricsAvailable": true,
-  "quota": { "capacity": 12 }
+  "quota": { "capacity": 12 },
+  "nodeDisks": [
+    { "node": "node-1", "state": "OVER", "usedPercent": 82, "availableBytes": 19327352832, "thresholdPercent": 75,
+      "topAgents": [{ "agentUserId": 42, "bytes": 32212254720 }], "pressureAgents": [] }
+  ]
 }
 ```
 
@@ -178,6 +182,7 @@ Works 가 그 AI 의 키(`ak_…`)를 새로 발급해 **원문을 이 응답으
 - `podUid`(선택, WP-1968): 지금 떠 있는 Pod 의 `metadata.uid` — 서버가 이 값으로 보고가 지금 Pod 의 것인지 판정한다. Pod 가 없으면 `null`, 필드가 없거나 `null` 이면 서버는 지난 값을 유지한다(COALESCE) — 옛 runner 도 지난 정체가 그대로 남는다.
 - `metricsAvailable`(선택, WP-1280): 이 위치에서 CPU·메모리 사용량을 잴 수 있는지. 사용량 API(`metrics.k8s.io`)가 **없으면(404) `false`**, 조회가 되면 `true`, 일시 오류(그 밖의 실패)면 **보내지 않는다** — 서버는 값이 올 때만 위치에 적고, 없으면 마지막 값을 둔다. 관리자 화면은 `false` 인 위치의 AI CPU·메모리 칸에 「알 수 없음」과 이유(metrics-server 없음)를 보인다. 실행 위치 응답(`GET /api/v1/admin/agent-locations`)에 같은 이름으로 실린다(`null` = 아직 모름).
 - `quota`(선택, WP-1819): `{ "capacity": number | null }` — 이 위치 네임스페이스 쿼터로 띄울 수 있는 최대 AI 수(자원 키마다 떠 있는 AI 수 + floor(max(0, hard − used) ÷ AI Pod 1개 요청량)의 최솟값 — 컨트롤러가 센 used 를 그대로 쓰고, 지금 떠 있는 AI 를 포함한 총량이다. `pods` hard 는 Pod 1개당 1, 별칭 키가 여럿이면 가장 빡빡한 값, used 를 못 읽는 키는 hard 전체로 센다). 요청량은 띄울 수 있는 AI(허용 밖 이미지·모델 연결 종류 때문에 막힌 AI 는 뺌) 중 가장 큰 값이다. runner 는 `QUOTA_NAME` 이 없으면(차트가 쿼터를 끔) `capacity: null` 을 보내 묵은 경고를 지우고, 첫 묶음(batch)에만 싣는다. **생략하면 저장된 값을 그대로 둔다**(runner 가 쿼터를 읽지 못함 — 403·5xx·네트워크 오류, 또는 desired AI 가 없음), `capacity: null` 이면 쿼터 없음으로 지운다. 음수는 400. 실행 위치 응답에 `quotaCapacity` 로 실리며, 관리자 화면이 최대 AI 수가 이보다 크면 경고한다.
+- `nodeDisks`(선택, WP-2361): 노드 디스크 상태 배열 — 항목은 `node`(노드 이름 또는 배치 전 Pod 는 `(배치 전)`)·`state`(`OK` · `OVER` · `PRESSURE`)·`usedPercent`(0~100 정수, `PRESSURE` 는 `null`)·`availableBytes`(`PRESSURE` 는 `null`)·`thresholdPercent`(runner 의 경고 기준 %)·`topAgents`(`OVER` 일 때 디스크를 많이 쓰는 AI 상위 3 `{agentUserId, bytes}`, 아니면 빈 배열)·`pressureAgents`(디스크 압박 신호를 낸 AI `{agentUserId, reason}`, `reason` 은 `Evicted`(임시 저장소 때문에 쫓겨남) 또는 `disk-pressure`(노드 디스크 압박으로 못 뜸)). 사용률 측정(`OK`·`OVER`)은 runner 의 `NODE_DISK_INTERVAL_SECONDS`(기본 300초) 회차에만 실리고 `PRESSURE` 는 신호가 있는 동안 매 보고에 실린다. 한 노드에 측정 항목과 `PRESSURE` 항목이 함께 올 수 있다. 첫 묶음(batch)에만 싣고, 보낼 것이 없거나(노드를 못 쟀고 압박 신호도 없음) runner 가 측정 수단이 없으면 **생략한다**. 노드를 못 잰 회차는 그 노드 항목이 없다.
 - **변화가 없어도 60초마다 보낸다.** CPU·메모리 갱신과 함께, 관리자 화면의 위치 연결 상태가 이 호출로 정해진다(마지막 호출이 2분 안이면 「연결됨」). desired 조회만 5분마다 하면 그 사이 「끊김」으로 보인다.
 
 ### 변경 스트림 — `GET /api/v1/agent-runtime/runner/events`

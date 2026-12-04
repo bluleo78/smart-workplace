@@ -28,6 +28,8 @@ export type NotificationSettingItem =
   // AI 사용 한도 대기 알림 — 관리용 줄은 서버가 현재 워크스페이스 활성 관리자에게만 내려준다(WP-2236)
   | 'AI_LIMIT_PERSONAL'
   | 'AI_LIMIT_MANAGED'
+  // AI 실행 환경 노드 디스크 알림(WP-2361) — 관리자 전용 줄, 사람 칸만 있다
+  | 'AGENT_NODE_DISK'
 
 /** 알림을 일으킨 쪽 — 줄마다 「사람이」·「AI가」 두 칸. */
 export type NotificationActor = 'HUMAN' | 'AGENT'

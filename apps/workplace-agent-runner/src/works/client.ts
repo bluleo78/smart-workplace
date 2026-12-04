@@ -93,6 +93,9 @@ export interface RepoSecretsResponse {
   tokens: { kind: 'GITHUB' | 'GITLAB'; host: string; token: string }[];
 }
 
+export type { ObservedNodeDisk } from '../k8s/nodeDisk.js';
+import type { ObservedNodeDisk } from '../k8s/nodeDisk.js';
+
 /** 관찰 보고에 싣는 쿼터 수용량 — capacity 는 쿼터가 없거나 계산할 수 없으면 null. */
 export interface ObservedQuota {
   capacity: number | null;
@@ -117,8 +120,9 @@ export interface WorksClient {
   /**
    * metricsAvailable — 사용량 API 가 있는지(WP-1280). 모르면(일시 오류) undefined 라 보내지 않는다.
    * quota — 네임스페이스 쿼터로 띄울 수 있는 AI 수(WP-1819). 설정이 없거나 읽지 못하면 undefined 라 보내지 않고, 쿼터가 없으면 capacity null.
+   * nodeDisks — 노드 디스크 사용률·압박 신호(WP-2361). 보낼 것이 없으면 undefined 라 보내지 않는다.
    */
-  reportObserved(agents: RunnerObservedAgent[], metricsAvailable?: boolean, quota?: ObservedQuota): Promise<ObservedResponse>;
+  reportObserved(agents: RunnerObservedAgent[], metricsAvailable?: boolean, quota?: ObservedQuota, nodeDisks?: ObservedNodeDisk[]): Promise<ObservedResponse>;
 }
 
 /**
@@ -213,7 +217,7 @@ export class HttpWorksClient implements WorksClient {
     return this.call('GET', `/agents/${agentUserId}/secrets/repos`);
   }
 
-  reportObserved(agents: RunnerObservedAgent[], metricsAvailable?: boolean, quota?: ObservedQuota): Promise<ObservedResponse> {
-    return this.call('POST', '/observed', { agents, metricsAvailable, quota });
+  reportObserved(agents: RunnerObservedAgent[], metricsAvailable?: boolean, quota?: ObservedQuota, nodeDisks?: ObservedNodeDisk[]): Promise<ObservedResponse> {
+    return this.call('POST', '/observed', { agents, metricsAvailable, quota, nodeDisks });
   }
 }

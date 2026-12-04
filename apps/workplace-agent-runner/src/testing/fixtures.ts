@@ -52,6 +52,8 @@ export function runnerConfig(overrides: Partial<RunnerConfig> = {}): RunnerConfi
     quotaName: undefined,
     screenAllowInput: false,
     diskRequest: undefined,
+    nodeDiskThresholdPercent: 75,
+    nodeDiskIntervalSeconds: 300,
     dindStorageLimit: '20Gi',
     dindStorageLimitKib: 20 * 1024 * 1024,
     dindGcThresholdPercent: 70,

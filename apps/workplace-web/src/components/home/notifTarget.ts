@@ -91,6 +91,17 @@ export function aiLimitWaitPath(n: NotificationResponse): string {
   return PERSONAL_ASSISTANT_SETTINGS_PATH
 }
 
+/** AI 실행 환경 노드 디스크 알림 판별(WP-2361) — 행위자·이슈·일정·노트 id 없이 오는 관리자용 시스템 알림. */
+export function isAgentNodeDiskType(n: NotificationResponse): boolean {
+  return n.type === 'AGENT_NODE_DISK'
+}
+
+/** AI 실행 환경 디스크 알림의 행 제목(WP-2361) — 대상 객체가 없어 고정값을 쓴다. */
+export const AGENT_NODE_DISK_LABEL = 'AI 실행 환경 디스크'
+
+/** AI 실행 환경 디스크 알림의 이동 주소(WP-2361) — 노드·위치를 정리할 수 있는 AI 실행 환경 화면. */
+export const AGENT_NODE_DISK_PATH = '/settings/agents/locations'
+
 /**
  * 새 앱 연결 알림 판별(WP-1686) — 내 계정에 OAuth 앱(Claude 커넥터 등)이 연결됐다. 행위자·이슈·일정·노트 id 없이 온다.
  * 내가 한 일이 아니면 끊을 수 있도록 설정 › API 토큰의 「연결된 앱」 절로 연다(WP-1687).
@@ -157,6 +168,8 @@ export function notifTarget(n: NotificationResponse): string {
   if (isAssistantLoginExpiryType(n)) return PERSONAL_ASSISTANT_SETTINGS_PATH
   // WP-2108: 이슈 키가 남아 있어도 이슈 상세로 새지 않게 이슈 분기보다 먼저 본다.
   if (isAiLimitWaitType(n)) return aiLimitWaitPath(n)
+  // WP-2361: 이슈 키가 남아 있어도 이슈 상세로 새지 않게 이슈 분기보다 먼저 본다.
+  if (isAgentNodeDiskType(n)) return AGENT_NODE_DISK_PATH
   // WP-1686: 이슈 키가 남아 있어도 이슈 상세로 새지 않게 이슈 분기보다 먼저 본다.
   if (isOAuthAppConnectedType(n)) return CONNECTED_APPS_PATH
   // WP-1786: 이슈 분기보다 먼저 — 계정 알림이라 이슈 키가 없다.
@@ -180,6 +193,7 @@ export function notifLabel(n: NotificationResponse): string {
   if (isPersonalAssistantRevokedType(n)) return PERSONAL_ASSISTANT_LABEL
   if (isAssistantLoginExpiryType(n)) return assistantLoginExpiryLabel(n) // WP-2175
   if (isAiLimitWaitType(n)) return AI_LIMIT_WAIT_LABEL // WP-2108
+  if (isAgentNodeDiskType(n)) return AGENT_NODE_DISK_LABEL // WP-2361
   if (isOAuthAppConnectedType(n)) return OAUTH_APP_LABEL // WP-1686
   if (isMailSendFailedType(n)) return mailSendFailedLabel(n) // WP-1786
   if (isWikiShareType(n)) return n.wikiPageTitle ?? '노트'

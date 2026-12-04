@@ -16,6 +16,7 @@ import {
   MANAGED_BY_VALUE,
   podGeneration,
 } from './k8s/manifest.js';
+import { isDiskEviction } from './k8s/nodeDisk.js';
 import { podFinishReason } from './observe.js';
 import type { RunnerDesiredAgent } from './works/client.js';
 
@@ -39,6 +40,8 @@ export interface ActualAgent {
     nodeName?: string;
     finished?: boolean;
     finishReason?: string;
+    /** 끝난 까닭이 임시 저장소 축출인지(WP-2361) — 조정이 지우기 전에 노드 디스크 압박 기록으로 남긴다. */
+    diskEvicted?: boolean;
     readySince?: Date;
     /** 노드에 고정된 Pod 의 노드(spec.affinity 의 metadata.name 매치, WP-2359) — 고정 안 된 Pod 는 undefined. */
     pinnedNode?: string;
@@ -196,6 +199,7 @@ export function collectActual(res: ManagedResources): ActualAgent[] {
       nodeName: (p as V1Pod).spec?.nodeName || undefined,
       finished,
       finishReason: finished ? podFinishReason(p as V1Pod) : undefined,
+      diskEvicted: finished && isDiskEviction(p as V1Pod) ? true : undefined,
       readySince: readySince(p as V1Pod),
       pinnedNode: pinnedNodeOf(p as V1Pod),
       diskUnschedulable: podDiskUnschedulable(p as V1Pod),

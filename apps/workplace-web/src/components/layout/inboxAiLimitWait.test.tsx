@@ -25,6 +25,26 @@ function limit(over: Record<string, unknown> = {}) {
   })
 }
 
+describe('AI 실행 환경 디스크 알림 행 (WP-2361)', () => {
+  test('서버 문장을 행위자 접두 없이 그대로 보인다', async () => {
+    renderInbox({
+      inbox: [
+        limit({
+          type: 'AGENT_NODE_DISK',
+          actorId: null,
+          actorName: null,
+          actorKind: null,
+          statusName: null,
+          message: 'poc · smart-worker-wx1k7b 디스크 85% (남은 42GB) — 기준 75% 넘음',
+        }),
+      ],
+    })
+    const row = await screen.findByTestId('inbox-item')
+    expect(within(row).getByText(/poc · smart-worker-wx1k7b 디스크 85%/)).toBeInTheDocument()
+    expect(row).not.toHaveTextContent('님이')
+  })
+})
+
 describe('AI 사용 한도 알림 행 (WP-2108)', () => {
   test('서버 문장을 행위자 이름 접두 없이 그대로 보인다', async () => {
     renderInbox({ inbox: [limit()] })

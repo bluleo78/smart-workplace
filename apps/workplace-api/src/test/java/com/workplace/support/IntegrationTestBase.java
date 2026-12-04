@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
 
 import com.workplace.agentaccount.genialogin.GeniaLoginClient;
+import com.workplace.agentruntime.service.AgentNodeDiskClock;
 import com.workplace.airun.repository.AiRunRepository;
 import com.workplace.calendar.service.CalendarSyncService;
 import com.workplace.drive.outbound.DriveChangeNotifier;
@@ -97,6 +98,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 // 공통 목(ExternalClientMockedTestBase)과 겹치는 타입과 이름으로 고르는 실행기 spy 는 클래스에 남긴다.
 @MockitoSpyBean(
     types = {
+      // WP-2361: 노드 디스크 알림 되풀이 판정(24시간·1시간)의 「지금」을 옮긴다.
+      AgentNodeDiskClock.class,
       AgentWorkRepository.class,
       AiMemoryClock.class,
       AiMemoryReader.class,

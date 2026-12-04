@@ -36,6 +36,8 @@ describe('loadConfig', () => {
       quotaName: undefined,
       screenAllowInput: false,
       diskRequest: undefined,
+      nodeDiskThresholdPercent: 75,
+      nodeDiskIntervalSeconds: 300,
       dindStorageLimit: '20Gi',
       dindStorageLimitKib: 20 * 1024 * 1024,
       dindGcThresholdPercent: 70,
@@ -114,6 +116,8 @@ describe('loadConfig', () => {
         DIND_RESOURCES: '{"requests":{"cpu":"1","memory":"2Gi"},"limits":{"cpu":4,"memory":"8Gi"}}',
         HEALTH_PORT: '18080',
         CLUSTER_CHECK_SECONDS: '45',
+        NODE_DISK_THRESHOLD_PERCENT: '80',
+        NODE_DISK_INTERVAL_SECONDS: '600',
       },
       readFile,
     );
@@ -132,6 +136,8 @@ describe('loadConfig', () => {
     expect(cfg.dindResources).toEqual({ requests: { cpu: '1', memory: '2Gi' }, limits: { cpu: '4', memory: '8Gi' } });
     expect(cfg.healthPort).toBe(18080);
     expect(cfg.clusterCheckSeconds).toBe(45);
+    expect(cfg.nodeDiskThresholdPercent).toBe(80);
+    expect(cfg.nodeDiskIntervalSeconds).toBe(600);
   });
 
   it.each([
@@ -156,6 +162,11 @@ describe('loadConfig', () => {
     ['unreadable dind storage limit', { DIND_STORAGE_LIMIT: 'lots' }],
     // 너무 작은 상한(바이트로 잘못 적음 등)은 임계값이 0 에 가까워 매번 다 지운다
     ['dind storage limit under 1Gi', { DIND_STORAGE_LIMIT: '500' }],
+    // 노드 디스크 경고(WP-2361) — 임계값은 1~99%, 간격은 60~3600초
+    ['node disk threshold zero', { NODE_DISK_THRESHOLD_PERCENT: '0' }],
+    ['node disk threshold 100', { NODE_DISK_THRESHOLD_PERCENT: '100' }],
+    ['node disk interval too short', { NODE_DISK_INTERVAL_SECONDS: '59' }],
+    ['node disk interval too long', { NODE_DISK_INTERVAL_SECONDS: '3601' }],
     ['dind gc threshold zero', { DIND_GC_THRESHOLD_PERCENT: '0' }],
     ['dind gc threshold over 100', { DIND_GC_THRESHOLD_PERCENT: '101' }],
   ])('rejects %s', (_name, patch) => {

@@ -1,8 +1,10 @@
 // 홈 알림 위젯 "캐치업" 로직 — 최근 알림을 객체별로 묶고 '내 차례/업데이트'로 분류한다.
 // 전부 순수 함수(클라이언트 파생) — 백엔드 변경 없음. (내 작업 위젯 myTasks.ts 선례)
 import {
+  AGENT_NODE_DISK_LABEL,
   AI_LIMIT_WAIT_LABEL,
   assistantLoginExpiryLabel,
+  isAgentNodeDiskType,
   isAiLimitWaitType,
   isAssistantLoginExpiryType,
   isCalendarType,
@@ -67,6 +69,7 @@ export function notifSection(n: NotificationResponse): NotifSection {
     isPersonalAssistantRevokedType(n) ||
     isAssistantLoginExpiryType(n) || // WP-2175 다시 로그인해야 비서를 쓸 수 있음
     isAiLimitWaitType(n) || // WP-2108 한도에 걸린 내 비서·관리 대상 — 풀리거나 모델을 바꿀 사람이 확인해야 함
+    isAgentNodeDiskType(n) || // WP-2361 디스크가 찬 AI 실행 환경 — 관리자가 정리해야 함
     isOAuthAppConnectedType(n) || // WP-1686
     isMailSendFailedType(n) || // WP-1786
     isMentionLike(n)
@@ -83,6 +86,8 @@ function groupKey(n: NotificationResponse): string {
   if (isAssistantLoginExpiryType(n)) return `assistant-login:${n.type}`;
   // AI 사용 한도(WP-2108)는 범위(개인·공통·계정)와 비서마다 한 줄 — 같은 비서가 다시 걸리면 그 줄에 쌓인다.
   if (isAiLimitWaitType(n)) return `ai-limit:${n.statusName ?? ""}:${n.actorId ?? ""}`;
+  // AI 실행 환경 디스크(WP-2361)는 노드가 여럿이어도 한 줄 — 「AI 실행 환경 디스크 N건」. 노드별 문장은 대표(최신) 알림이 보인다.
+  if (isAgentNodeDiskType(n)) return "agent-node-disk";
   // 새 앱 연결(WP-1686)도 이슈 키가 없어 한 줄로 묶는다 — 앱이 여러 번 연결돼도 「앱 연결 N건」 한 행.
   if (isOAuthAppConnectedType(n)) return "oauth-app";
   // 메일 보내기 실패(WP-1786)는 임시보관마다 한 줄 — 같은 메일이 다시 실패하면 그 줄에 쌓이고, 다른 메일은 따로 보인다(푸시 태그와 같은 단위).
@@ -105,6 +110,7 @@ function repTitle(n: NotificationResponse): string {
   if (isPersonalAssistantRevokedType(n)) return PERSONAL_ASSISTANT_LABEL; // WP-1170
   if (isAssistantLoginExpiryType(n)) return assistantLoginExpiryLabel(n); // WP-2175 — 예정·만료로 나뉜다
   if (isAiLimitWaitType(n)) return AI_LIMIT_WAIT_LABEL; // WP-2108
+  if (isAgentNodeDiskType(n)) return AGENT_NODE_DISK_LABEL; // WP-2361
   if (isOAuthAppConnectedType(n)) return OAUTH_APP_LABEL; // WP-1686
   if (isMailSendFailedType(n)) return mailSendFailedLabel(n); // WP-1786
   if (isWikiShareType(n)) return n.wikiPageTitle ?? "노트";
@@ -139,6 +145,7 @@ const TYPE_ORDER: NotificationResponse["type"][] = [
   "WIKI_SHARE_ACCESS_APPROVED",
   "PERSONAL_ASSISTANT_REVOKED", // WP-1170
   "AI_ASSISTANT_LIMIT_WAIT", // WP-2108
+  "AGENT_NODE_DISK", // WP-2361
   "OAUTH_APP_CONNECTED", // WP-1686
   "MAIL_SEND_FAILED", // WP-1786
   "PERSONAL_ASSISTANT_LOGIN_EXPIRING", // WP-2175
@@ -195,6 +202,8 @@ function deltaSummary(group: NotificationResponse[]): string {
       parts.push(c > 1 ? `개인 비서 연결 해제 ${c}건` : "개인 비서 연결 해제"); // WP-1170
     else if (t === "AI_ASSISTANT_LIMIT_WAIT")
       parts.push(c > 1 ? `AI 사용 한도 ${c}건` : "AI 사용 한도"); // WP-2108
+    else if (t === "AGENT_NODE_DISK")
+      parts.push(c > 1 ? `AI 실행 환경 디스크 ${c}건` : "AI 실행 환경 디스크"); // WP-2361
     else if (t === "OAUTH_APP_CONNECTED")
       parts.push(c > 1 ? `앱 연결 ${c}건` : "앱 연결"); // WP-1686
     else if (t === "MAIL_SEND_FAILED") {

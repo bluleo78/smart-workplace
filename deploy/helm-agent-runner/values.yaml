@@ -79,6 +79,12 @@ agent:
 screen:
   allowInput: false
 
+# 노드 디스크 경고(WP-2361) — runner 가 AI Pod 에서 읽기 전용 df·du 로 노드 작업 디스크 사용률을 재 관찰 보고에 싣는다.
+# 사용률이 thresholdPercent(%, 1~99) 이상이면 그 노드를 경고(OVER)로 알린다. intervalSeconds(60~3600)마다 잰다.
+nodeDisk:
+  thresholdPercent: 75
+  intervalSeconds: 300
+
 dind:
   # dind 의 /var/lib/docker emptyDir 상한
   storageLimit: 20Gi

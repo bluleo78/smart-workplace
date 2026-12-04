@@ -32,7 +32,9 @@ public enum NotificationSettingItem {
   WIKI_ACCESS_APPROVED(WIKI, true, true),
   // AI 사용 한도 대기 알림(WP-2236) — 「AI가」 칸만 있고 기본 켬(관리자 전용 줄은 서비스가 따로 가린다).
   AI_LIMIT_PERSONAL(AI, null, true), // 내 개인 비서가 한도에 걸려 쉼
-  AI_LIMIT_MANAGED(AI, null, true); // 워크스페이스 AI 계정·공통 비서가 한도에 걸려 쉼
+  AI_LIMIT_MANAGED(AI, null, true), // 워크스페이스 AI 계정·공통 비서가 한도에 걸려 쉼
+  // AI 실행 환경 노드 디스크 압박(WP-2361) — 행위자 없는 시스템 알림이라 「사람이」 칸만, 기본 켬. 관리자 전용 줄.
+  AGENT_NODE_DISK(AI, true, null);
 
   private final NotificationApp app;
   private final Boolean humanDefault; // null = 「사람이」 칸 없음
@@ -54,7 +56,7 @@ public enum NotificationSettingItem {
    * NotificationSettingService 가 조회·수정 모두 이 값 하나로 한다.
    */
   public boolean adminOnly() {
-    return this == AI_LIMIT_MANAGED;
+    return this == AI_LIMIT_MANAGED || this == AGENT_NODE_DISK;
   }
 
   /** 그 행위자 열에 칸이 있는지. */
@@ -122,6 +124,8 @@ public enum NotificationSettingItem {
           PERSONAL_ASSISTANT_LOGIN_EXPIRING,
           PERSONAL_ASSISTANT_LOGIN_EXPIRED ->
           throw new IllegalArgumentException(type + " 는 알림 설정 없이 늘 보낸다");
+      // AI 실행 환경 노드 디스크 압박(WP-2361) — 관리자 전용 줄 하나.
+      case AGENT_NODE_DISK -> AGENT_NODE_DISK;
       // AI 사용 한도 대기(WP-2108)는 줄이 범위마다 달라 종류만으로는 한 줄을 못 고른다 — forLimitScope 로 고른다(WP-2236).
       case AI_ASSISTANT_LIMIT_WAIT ->
           throw new IllegalArgumentException(type + " 는 범위로 줄을 고른다 — forLimitScope(scope) 를 쓴다");

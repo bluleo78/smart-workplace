@@ -6,6 +6,7 @@ import com.workplace.global.util.Texts;
 import com.workplace.issue.outbound.AgentWorkNoticeEvent;
 import com.workplace.notify.dto.NotificationType;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -63,6 +64,20 @@ public class PushContentService {
           e.eventTitle() == null ? "AI 비서가 사용 한도에 걸렸어요" : e.eventTitle(),
           url,
           "ai-limit-wait",
+          "normal",
+          INBOX_TTL);
+    }
+    // AI 실행 환경 디스크 압박(WP-2361) — 행위자 없는 관리자 알림. 본문은 서버가 만든 message(eventTitle 칸), AI 실행 환경 화면으로
+    // 보낸다. 한 보고에 여러 노드가 알려지면 노드마다 알림이 따로 오는데, 같은 tag 면 기기에서 앞 알림을 덮어 마지막 노드만 남는다 —
+    // 그래서 tag 에 본문 해시를 붙여 노드(본문)마다 따로 남게 한다.
+    if (e.type() == NotificationType.AGENT_NODE_DISK) {
+      return new PushMessage(
+          e.tenantId(),
+          category,
+          "AI 실행 환경 디스크",
+          e.eventTitle() == null ? "AI 실행 환경 디스크가 부족해요" : e.eventTitle(),
+          "/settings/agents/locations",
+          "agent-node-disk-" + Integer.toHexString(Objects.hashCode(e.eventTitle())),
           "normal",
           INBOX_TTL);
     }
@@ -276,6 +291,8 @@ public class PushContentService {
       case MAIL_SEND_FAILED -> "메일을 보내지 못했어요";
       // AI 사용 한도 대기(WP-2108)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
       case AI_ASSISTANT_LIMIT_WAIT -> "AI 가 사용 한도에 걸렸어요";
+      // AI 실행 환경 디스크 압박(WP-2361)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
+      case AGENT_NODE_DISK -> "AI 실행 환경 디스크가 부족해요";
       // 개인 비서 Gen:iA 로그인 만료 7일 전·만료(WP-2175) — forInbox 에 전용 분기가 없어(이슈·일정 없음) 푸시로는 나가지 않고
       // 인박스·SSE fan-out 만 쓴다 — switch 를 빠짐없이 두려고 채운다.
       case PERSONAL_ASSISTANT_LOGIN_EXPIRING -> "곧 개인 비서 Gen:iA 로그인이 만료됩니다";
