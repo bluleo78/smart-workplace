@@ -12,6 +12,8 @@ AI 한 명(`agentUserId`)마다 runner 가 설치된 네임스페이스에 아�
 | PersistentVolumeClaim | `agent-<id>-work` | pvc 방식에서만. generation 재생성 때 유지, desired 에서 빠지면 바로 삭제(hostPath 방식이어도 예전에 만든 것이 남아 있으면 이때 지운다) |
 | Secret | `agent-<id>` | 위와 같음 |
 | ConfigMap | `agent-<id>` | desired 에서 빠지면 **마지막에** 삭제 — Pod 가 사라진 뒤 `STOPPED` 보고가 받아들여진 다음. 남아 있으면 「아직 STOPPED 를 보내지 못함」 표시다 |
+| ConfigMap | `agent-<id>-leftover` | hostPath 방식에서 유예(`agent.workDisk.sweep.graceDays`)가 켜져 있을 때만. AI 가 desired 에서 빠져 Secret 을 지우기 **직전**에 만들고(이미 있으면 덮어쓰지 않는다), 정리 Pod 가 폴더를 지웠거나 AI 가 desired 로 돌아오면 지운다. 「작업 디스크」 참고 |
+| Pod | `agent-sweep-<id>` | 위 기록의 유예가 지났을 때 만드는 일회성 정리 Pod. 끝나면(Succeeded) 지우고, 실패하면 10분 뒤 지워 다음 회차에 다시 만든다. AI 가 돌아오거나 기록이 없으면 바로 지운다 |
 
 ## 라벨·어노테이션
 
@@ -31,6 +33,12 @@ AI 한 명(`agentUserId`)마다 runner 가 설치된 네임스페이스에 아�
 | Pod 어노테이션 | `genia.works/claude-version`·`genia.works/login-version`·`genia.works/repos-version` | Pod 를 만들 때 Secret 에 있던 값(없으면 어노테이션 없음). Secret 의 것과 다르면 Pod 를 다시 만든다 |
 | Pod 어노테이션 | `genia.works/service-account` | Pod 를 만들 때 붙인 ServiceAccount(허용 목록에 없으면 어노테이션 없음, WP-2135). runner 설정 `AGENT_SERVICE_ACCOUNTS` 의 것과 다르면 Pod 를 다시 만든다 |
 | Secret 어노테이션 | `genia.works/work-node` | hostPath 방식에서 Pod 가 처음 배치된 노드(`spec.nodeName`). 다시 만드는 Pod 를 이 노드에 고정한다 |
+| 기록 ConfigMap·정리 Pod | `app.kubernetes.io/managed-by`·`genia.works/location` | 위와 같다. **`genia.works/agent` 라벨은 달지 않는다** — runner 가 그 라벨로 「지금 떠 있는 AI 의 리소스」를 모으므로, 떠난 AI 의 기록이 살아 있는 리소스로 보이지 않게 |
+| 기록 ConfigMap | `genia.works/leftover` | 떠난 AI 의 `<agentUserId>` |
+| 정리 Pod | `genia.works/sweep` | 폴더를 지울 AI 의 `<agentUserId>` |
+| 기록 ConfigMap 어노테이션 | `genia.works/work-node`·`genia.works/left-at` | 폴더가 있는 노드 · AI 가 떠난 시각(ISO-8601, 유예 기간의 시작점) |
+
+(위 표의 「네 리소스 모두」는 AI 의 Pod·PVC·Secret·ConfigMap 이다. 기록 ConfigMap 과 정리 Pod 는 별도 행.)
 
 runner 는 `managed-by=genia-agent-runner` 라벨이 붙고 **`genia.works/location` 이 자기 위치(desired `locationId`)인** 리소스만 만지고 지운다 — 한 네임스페이스에 runner(위치)가 둘이어도 서로의 리소스를 지우지도 관찰 보고에 넣지도 않는다. 다른 위치의 리소스와 이름이 겹치면(같은 AI) 만들지 않고 `FAILED` 로 알린다. 그래도 **위치당 네임스페이스 하나**를 권장한다. 어노테이션은 runner 가 재시작해도 「이미 받은 키」를 알게 하는 유일한 기록이다 — AI 키를 다시 받으면 곧 교체(generation+1 → Pod 재생성)이기 때문이다.
 
@@ -136,10 +144,17 @@ OpenCode 템플릿(`opencode`)은 Works 의 「OpenAI 호환」 연결(모델 �
 ## 작업 디스크 (WP-1270)
 
 - **hostPath(기본)**: `/work` 는 노드 폴더 `<hostPath>/agent-<id>` 다. kubelet 이 root 소유로 만들고 fsGroup 도 적용되지 않으므로,
-  init 컨테이너 `work-owner`(작업 공간 이미지, root, requests cpu 100m·memory 128Mi)가 `chown 1001:1001 /work` 로 폴더 자체의 주인만 넘긴다.
+  init 컨테이너 `work-owner`(작업 공간 이미지, root, requests cpu 100m·memory 128Mi)가 `chown 1001:1001 /work` 로 폴더 자체의 주인만 넘기고, 이어서 폴더에 이 AI 를 소유한 **위치 id** 를 파일 `/work/.genia-location` 로 적는다(Pod 가 뜰 때마다 덮어쓴다 — 명령은 `sh -c 'chown … && printf %s "$1" > /work/.genia-location' work-owner <위치 id>`, 위치 id 는 인자로 넘겨 셸 문자열에 끼우지 않는다. 작업 공간 이미지에 `sh` 가 있어야 한다). 정리 Pod 가 이 표시와 견주는 데 쓴다(아래).
   Pod 가 처음 배치되면 runner 가 노드 이름을 Secret 어노테이션 `genia.works/work-node` 에 적고, 그 뒤 다시 만드는 Pod(generation·모델 연결
   교체)는 `nodeAffinity`(`metadata.name` = 그 노드)로 같은 노드에 고정한다. Secret 은 desired 에서 빠지면 지워지므로 끄고 켜면 고정이 풀린다.
-  노드 폴더는 runner 가 지우지 않는다 — 같은 노드에 다시 뜨면 이어 쓰고, 버릴 때는 관리자가 노드에서 지운다(차트 README 「삭제」).
+  AI 가 desired 에서 빠져도 노드 폴더는 바로 지우지 않는다 — 유예 기간(기본 7일, `WORK_SWEEP_GRACE_DAYS`·Helm `agent.workDisk.sweep.graceDays`) 안에 돌아와 같은 노드에 다시 뜨면 이어 쓴다. 유예가 지나도 돌아오지 않으면 runner 가 정리 Pod 로 그 폴더만 지운다(WP-2358, 아래).
+  - **기록**: Secret 을 지우기 **직전**에 ConfigMap `agent-<id>-leftover`(어노테이션 `work-node`·`left-at`)를 쓴다. Secret 의 `work-node` 가 지워진 뒤에도 노드를 알 수 있는 유일한 기록이다. 이미 있으면 덮어쓰지 않아 `left-at` 이 유예의 시작점으로 고정된다. 노드를 모르면(한 번도 뜬 적 없음) 기록하지 않는다.
+  - **판정(매 회차, AI 조정보다 먼저)**: AI 가 desired 로 돌아옴 → 취소(기록·정리 Pod 를 지우고 폴더는 남김. 정리 Pod 는 지워도 종료 유예 동안 폴더를 비울 수 있어, 그 AI 의 정리 Pod 가 완전히 사라진 회차에야 AI 를 만든다 — 그동안 5초 간격으로 다시 본다) → 그 AI 의 runner 리소스(Pod·Secret 등)가 아직 있음 → 기다림 → 정리 Pod 가 지워지는 중 → 기다림 → 정리 Pod 가 이미 있으면 Succeeded 는 끝(아래), Failed 는 끝난 지 10분이 지나야 다시 만들고 그 전엔 기다림, 도는 중이면 기다림 → 정리 Pod 가 없으면 `left-at` + 유예가 지나지 않음 → 기다림, 지났으면 정리 Pod 생성. 전체 순서는 `apps/workplace-agent-runner/CLAUDE.md`(`planLeftovers`).
+  - **정리 Pod** `agent-sweep-<id>`: `nodeName` 으로 그 노드에 고정, root, `<hostPath>` 를 `/base` 에 hostPath 로 꽂고 `/base/agent-<id>` 만 지운다(`activeDeadlineSeconds` 3600). 이미지는 `WORK_SWEEP_IMAGE`(기본 `busybox:1.37` — 셸·`rm`·`du` 필요, 허용 이미지 목록과 무관한 운영자 값). 지운 용량(KiB)을 종료 메시지에 남긴다. tolerations·imagePullSecrets 는 AI Pod 와 같은 runner 설정을 쓴다.
+    **위치 표시 확인**: 스크립트는 AI id·위치 id(정리를 만든 runner 의 위치) 두 숫자를 인자로 받고, `/base/agent-<id>/.genia-location` 이 있는데 그 값이 자기 위치 id 와 다르면 — AI 가 다른 위치로 옮겨 가 같은 노드·같은 hostPath 의 이 폴더를 지금 쓰고 있다는 뜻이므로 — 아무것도 지우지 않고 종료 메시지에 `skip` 을 남긴 채 성공한다(runner 는 `작업 폴더가 다른 위치의 것이라 지우지 않았습니다` 로그만 남기고 Pod·기록을 지우며, 「정리했습니다」 알림은 싣지 않는다). **표시가 없으면(이 표시가 생기기 전에 만든 폴더) 지금까지처럼 지운다** — 그래서 위치들이 같은 노드를 나눠 쓴다면 **위치마다 `agent.workDisk.hostPath` 를 다르게 두기를 권한다**(표시는 안전망일 뿐, 폴더 경로가 겹치지 않는 것이 가장 확실하다).
+  - **끝·실패**: Succeeded 면 정리 Pod 와 기록을 지우고(종료 메시지가 `skip` 이면 알림 없이), 관찰 보고에 `STOPPED` message `작업 폴더를 정리했습니다 — <노드> <크기>` 를 6시간 싣는다(runner 메모리에만 — 다시 뜨면 잃는다). Failed 면 끝난 지 10분 뒤 정리 Pod 를 지워 다음 회차에 다시 만든다. 정리 Pod 가 Running 인 동안만 15초 간격으로 끝남을 보러 오고, 시작 전(Pending)이거나 만들기·지우기가 실패하면 짧은 재시도 없이 경고 로그만 남기고 다음 주기(desired 의 `pollIntervalSeconds`)에 다시 한다. 기록 없는 정리 Pod 는 지운다(돌아온 AI 의 폴더를 지우지 않게). 노드·시각을 읽을 수 없는 기록은 경고만 남기고 건드리지 않는다.
+  - **끔·해당 없음**: `pvc` 방식이거나 `graceDays: 0` 이면 폴더를 늘 남긴다(관리자가 노드에서 지운다, 차트 README 「삭제」). 새 RBAC 는 필요 없다.
+  - **비목표·한계**: 이 기능 전에 떠난 AI 의 폴더는 기록이 없고 노드도 모르므로 정리하지 않는다 — 관리자가 노드에서 직접 지운다. 고정한 노드가 사라진 경우 등 정리 Pod 가 시작되지 못하면 정리 Pod 가 Pending 으로 남은 채 일반 조정 주기마다(횟수 제한 없이) 다시 살펴볼 뿐 끝나지 않는다 — 관리자가 기록 ConfigMap 과 Pod 를 지운다. 기능을 끄면(`graceDays: 0`·pvc) 이미 있는 기록·정리 Pod 는 건드리지 않고 그대로 남는다. 돌아온 AI 가 옛 폴더와 다른 노드에 뜨면 옛 폴더는 남는다(누수).
 - **pvc**: `/work` 는 PVC `agent-<id>-work`(템플릿 `resources.workDisk` 크기, Helm `agent.storageClass`). 노드 고정·init 컨테이너는 없다.
 
 엔트리포인트는 `/work` 가 비어 있어도(처음 뜸) 차 있어도(다시 뜸) 같게 동작해야 한다 — 하위 폴더는 엔트리포인트가 `mkdir -p` 로 만든다.

@@ -7,6 +7,7 @@ import {
   ANN_LOGIN_VERSION,
   ANN_REPOS_VERSION,
   ANN_SERVICE_ACCOUNT,
+  ANN_WORK_NODE,
   LOCATION_LABEL,
   MANAGED_BY_KEY,
   MANAGED_BY_VALUE,
@@ -44,6 +45,11 @@ export interface ActualAgent {
   /** Secret 이 지워지는 중(파이널라이저) — 삭제를 다시 내지 않는다. */
   secretDeleting?: boolean;
   configMap: boolean;
+  /**
+   * Secret 의 `work-node` 어노테이션(hostPath 작업 폴더가 있는 노드, WP-2358) — Secret 이 없거나 기록이 없으면 undefined.
+   * AI 가 떠날 때(Secret 삭제 직전) 이 값으로 「떠난 AI」 기록을 남겨 유예 뒤 폴더를 지운다.
+   */
+  workNode?: string;
 }
 
 /** 리소스가 하나도 없는 AI(아직 만들지 않음). */
@@ -145,6 +151,7 @@ export function collectActual(res: ManagedResources): ActualAgent[] {
       if (id === null) continue;
       const a = entry(id);
       a[field] = true;
+      if (field === 'secret') a.workNode = o.metadata?.annotations?.[ANN_WORK_NODE] || undefined;
       if (deletingField && o.metadata?.deletionTimestamp) a[deletingField] = true;
     }
   }

@@ -75,8 +75,9 @@ kubectl --context <ctx> -n <ns> delete secret github-token
 
 **AI 작업 디스크**는 기본으로 노드 로컬 폴더 `/var/lib/genia-agents/agent-<id>` 입니다(`agent.workDisk`). StorageClass 가 없거나
 NFS 처럼 느린 클러스터에서도 그대로 뜹니다. AI 는 처음 뜬 노드에 고정돼 다시 시작해도 같은 폴더를 씁니다 — 그 노드가 사라지면
-「켜는 중」에 머무르므로 관리자 화면에서 AI 를 끄고 다시 켜면 다른 노드에서 새 폴더로 뜹니다. AI 를 꺼도 노드의 폴더는 지우지 않습니다
-(다음에 같은 노드에 뜨면 이어 씁니다). 디스크를 비우려면 아래 「삭제」의 폴더 정리를 봅니다. PVC 로 두려면 `agent.workDisk.type: pvc` 와
+「켜는 중」에 머무르므로 관리자 화면에서 AI 를 끄고 다시 켜면 다른 노드에서 새 폴더로 뜹니다. AI 를 꺼도 노드의 폴더는 바로 지우지 않습니다
+(유예 기간 안에 같은 노드에 다시 뜨면 이어 씁니다). 유예(`agent.workDisk.sweep.graceDays`, 기본 7일)가 지나도 돌아오지 않으면 runner 가
+정리 Pod 로 그 폴더만 지웁니다(아래 「떠난 AI 의 작업 폴더 정리」). PVC 로 두려면 `agent.workDisk.type: pvc` 와
 `agent.storageClass` 를 넣습니다.
 
 **CPU·메모리 사용량(선택)**: 관리자 화면의 AI 상태에 CPU·메모리를 보려면 클러스터에 metrics-server 가 있어야 합니다. 없으면 runner 가
@@ -150,6 +151,31 @@ AI 마다 등록한 저장소 토큰만 넣습니다. **업그레이드 전에**
 **작업 디스크를 PVC 로 쓰던 위치를 올릴 때(WP-1270)** — 기본값이 노드 로컬 폴더로 바뀌지만, 이미 PVC 가 있는 AI 는 끌 때까지 그 PVC 를
 계속 씁니다(작업 폴더를 잃지 않게). 끄면 PVC 가 지워지고 다음에 켤 때부터 노드 폴더를 씁니다. 계속 PVC 로 두려면 `agent.workDisk.type: pvc`.
 
+## 떠난 AI 의 작업 폴더 정리(WP-2358)
+
+노드 로컬 폴더 방식(`agent.workDisk.type: hostPath`)에서, AI 를 끄거나 위치에서 뺀 지 `graceDays` 일이 지나도 돌아오지 않으면
+runner 가 그 노드에 정리 Pod `agent-sweep-<id>` 를 띄워 `<hostPath>/agent-<id>` 만 지웁니다. 실수로 끈 AI 를 되살릴 여유를 두는 유예입니다.
+
+| 값 | 기본 | 설명 |
+|---|---|---|
+| `agent.workDisk.sweep.graceDays` | `7` | AI 가 떠난 뒤 폴더를 지우기까지의 일수(0~365). **0 이면 기능을 끄고** 폴더를 늘 남깁니다(runner env `WORK_SWEEP_GRACE_DAYS`). `pvc` 방식에서는 쓰지 않습니다 |
+| `agent.workDisk.sweep.image` | `busybox:1.37` | 정리 Pod 이미지(runner env `WORK_SWEEP_IMAGE`). 셸·`rm`·`du` 가 있어야 하므로 runner 이미지(distroless)는 쓸 수 없습니다 |
+
+```yaml
+agent:
+  workDisk:
+    sweep:
+      graceDays: 14
+      image: registry.example.com/mirror/busybox:1.37   # 사내 레지스트리를 쓸 때
+```
+
+- 정리 이미지는 **허용 이미지 목록과 별개인 운영자 값**이라, 클러스터가 받을 수 있어야 합니다(받기 인증은 runner 와 AI Pod 가 쓰는 `imagePullSecrets` 를, taint 허용은 `agent.tolerations` 를 그대로 씁니다. 기본값 `dockerhub-pull` 은 비공개 계정용이라 Docker Hub 의 공개 이미지 `busybox` 를 받는 데는 문제가 없습니다). 폐쇄망이면 이미지를 사내 레지스트리에 옮기고 `image` 를 바꿉니다.
+- runner 는 AI 를 지울 때 ConfigMap `agent-<id>-leftover`(노드·떠난 시각)를 남겨 유예를 셉니다. 정리가 끝나면 기록과 정리 Pod 를 지우고, 관리자 화면에는 `작업 폴더를 정리했습니다 — <노드> <크기>` 가 6시간 보입니다.
+- 유예 안에 AI 를 다시 켜면 정리를 취소하고(기록·정리 Pod 삭제) 폴더는 그대로 둡니다. 도는 정리 Pod 를 지우는 동안에는 AI 를 만들지 않고, 정리 Pod 가 사라진 뒤 회차에 만듭니다. 정리 Pod 가 실패하면 10분 뒤 다시 만듭니다.
+- AI Pod 는 뜰 때마다 폴더에 소유 위치 id 를 `.genia-location` 파일로 적고, 정리 Pod 는 그 값이 자기 위치와 다르면 폴더를 지우지 않고 건너뜁니다(AI 가 다른 위치로 옮겨 같은 노드·같은 hostPath 를 쓰는 경우의 안전망). 표시가 없는 폴더(이 표시가 생기기 전에 만든 것)는 그대로 지웁니다. **위치들이 같은 노드를 나눠 쓴다면 위치마다 `agent.workDisk.hostPath` 를 다르게 두기를 권합니다.**
+- 새 권한은 필요 없습니다(기존 Role 의 Pod·ConfigMap 권한). 정리 Pod 는 root + hostPath 로 도는데, AI Pod 의 root init 컨테이너·hostPath 가 이미 요구하는 네임스페이스 PodSecurity 수준과 같습니다.
+- **한계**: 이 기능을 켜기 전에 떠난 AI 의 폴더는 기록이 없어 정리되지 않습니다 — 아래 「삭제」처럼 노드에서 직접 지웁니다. 고정한 노드가 사라진 경우 등 정리 Pod 가 시작되지 못하면 정리 Pod 가 Pending 으로 남은 채 일반 조정 주기마다 다시 살펴볼 뿐(횟수 제한 없음) 끝나지 않습니다 — `kubectl get pods -l app.kubernetes.io/managed-by=genia-agent-runner` 로 `agent-sweep-*` 를 확인하고, 관리자가 기록 ConfigMap(`agent-<id>-leftover`)과 Pod 를 지웁니다. 돌아온 AI 가 옛 폴더와 다른 노드에 뜨면 옛 폴더는 남습니다. 기능을 끄면(`graceDays: 0`) 이미 있는 기록·정리 Pod 는 건드리지 않고 그대로 남습니다. `graceDays` 는 정수여야 하며 정수가 아니면 차트 렌더가 실패합니다.
+
 ## 삭제 — AI Pod 정리 주의
 
 **`helm uninstall` 은 runner 가 만든 AI Pod·Secret·ConfigMap(과 PVC)을 지우지 않습니다**(차트가 만든 리소스가 아니기 때문).
@@ -164,7 +190,7 @@ AI 마다 등록한 저장소 토큰만 넣습니다. **업그레이드 전에**
 
 3. 그 뒤에 `helm --kube-context <ctx> uninstall agent-runner -n <ns>`.
 4. 작업 디스크까지 버릴 때만 정리합니다 — 안에 아직 PR 로 올리지 않은 작업이 있을 수 있습니다.
-   - 노드 로컬 폴더(기본): AI 가 떴던 각 노드에서 `/var/lib/genia-agents/agent-<id>` 를 지웁니다. runner 는 노드의 폴더를 지우지 않습니다.
+   - 노드 로컬 폴더(기본): 유예(`graceDays`)가 지난 떠난 AI 의 폴더는 runner 가 지우지만, `helm uninstall` 로 runner 가 사라지면 아직 유예 중이던 기록 ConfigMap(`agent-<id>-leftover`)과 정리 Pod(`agent-sweep-<id>`)는 남고 폴더는 지워지지 않습니다. 버릴 거면 AI 가 떴던 각 노드에서 `/var/lib/genia-agents/agent-<id>` 를 직접 지우고, 위 라벨 셀렉터로 남은 기록 ConfigMap·정리 Pod 도 지웁니다. `graceDays: 0` 이면 runner 는 폴더를 지우지 않습니다.
    - PVC 방식: 위 라벨 셀렉터로 `kubectl delete pvc` 를 합니다.
 
 ## 값

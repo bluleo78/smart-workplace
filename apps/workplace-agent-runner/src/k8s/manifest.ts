@@ -150,13 +150,16 @@ const SIDECAR_DEFAULT_REQUESTS = { cpu: '100m', memory: '128Mi' };
 /**
  * hostPath 작업 폴더 주인 맞추기(init 컨테이너) — kubelet 이 DirectoryOrCreate 로 만든 폴더는 root 소유이고 fsGroup 도
  * hostPath 에는 적용되지 않아, agent(1001)가 쓸 수 있게 폴더 자체만 넘긴다(안의 파일은 agent 가 만든 것이라 이미 1001).
- * 작업 공간 이미지를 그대로 써서 허용 이미지 밖의 것을 띄우지 않는다.
+ * 이어서 폴더에 소유한 위치 id 를 `.genia-location` 파일로 적는다(Pod 가 뜰 때마다 덮어쓴다) — 위치가 다른 runner 가 같은 노드·같은 hostPath 를
+ * 나눠 쓸 때, 옛 위치의 정리 Pod 가 AI 가 옮겨 가 지금 쓰는 폴더를 지우지 않도록 정리 Pod 가 이 표시와 견준다(leftover.ts SWEEP_SCRIPT).
+ * 위치 id 는 셸 문자열에 끼워 넣지 않고 인자($1)로 넘긴다. 작업 공간 이미지를 그대로 써서 허용 이미지 밖의 것을 띄우지 않는다.
  */
-function workOwnerContainer(image: string): V1Container {
+function workOwnerContainer(image: string, locationId: number): V1Container {
+  if (!Number.isInteger(locationId) || locationId <= 0) throw new Error(`위치 id 가 양의 정수가 아닙니다: ${locationId}`);
   return {
     name: 'work-owner',
     image,
-    command: ['chown', `${AGENT_UID}:${AGENT_UID}`, '/work'],
+    command: ['sh', '-c', `chown ${AGENT_UID}:${AGENT_UID} /work && printf %s "$1" > /work/.genia-location`, 'work-owner', String(locationId)],
     securityContext: { runAsUser: 0, runAsGroup: 0, runAsNonRoot: false },
     resources: { requests: { ...SIDECAR_DEFAULT_REQUESTS } },
     volumeMounts: [{ name: 'work', mountPath: '/work' }],
@@ -417,7 +420,7 @@ export function buildAgentResources(
       ...(cfg.imagePullSecrets.length ? { imagePullSecrets: cfg.imagePullSecrets.map((name) => ({ name })) } : {}),
       // Pod 수준에는 fsGroup 만 — runAsNonRoot 를 여기 두면 root 로 도는 특권 dind 가 막힌다
       securityContext: { fsGroup: AGENT_UID },
-      ...(hostPathDisk ? { initContainers: [workOwnerContainer(agent.image)] } : {}),
+      ...(hostPathDisk ? { initContainers: [workOwnerContainer(agent.image, ctx.locationId)] } : {}),
       containers: [
         agentContainer,
         ...sidecars.map((sc) => sidecarContainer(sc, cfg)),

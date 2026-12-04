@@ -106,6 +106,50 @@ test('defaultsWorkDiskToNodeLocalFolder', () => {
   assert.equal(JSON.parse(envValue(custom.out, 'AGENT_WORK_HOST_PATH')), '/data/agents');
 });
 
+test('passesWorkSweepSettingsOnlyForHostPathWorkDisk', () => {
+  // WP-2358 — 떠난 AI 의 노드 작업 폴더 정리 설정. 노드 폴더(hostPath)일 때만 의미가 있다. 기본 7일·busybox:1.37
+  assert.equal(JSON.parse(envValue(BASE.out, 'WORK_SWEEP_GRACE_DAYS')), '7');
+  assert.equal(JSON.parse(envValue(BASE.out, 'WORK_SWEEP_IMAGE')), 'busybox:1.37');
+
+  // 0 은 「끔」 — 기본값(7)으로 되돌아가면 안 된다
+  const custom = render({ set: { 'agent.workDisk.sweep.graceDays': '0', 'agent.workDisk.sweep.image': 'registry.test/busybox:1.36' } });
+  assert.ok(custom.ok, custom.err);
+  assert.equal(JSON.parse(envValue(custom.out, 'WORK_SWEEP_GRACE_DAYS')), '0');
+  assert.equal(JSON.parse(envValue(custom.out, 'WORK_SWEEP_IMAGE')), 'registry.test/busybox:1.36');
+
+  const thirty = render({ set: { 'agent.workDisk.sweep.graceDays': '30' } });
+  assert.equal(JSON.parse(envValue(thirty.out, 'WORK_SWEEP_GRACE_DAYS')), '30');
+
+  // pvc 방식에는 노드 폴더가 없으니 넘기지 않는다
+  const pvc = render({ set: { 'agent.workDisk.type': 'pvc' } });
+  assert.ok(pvc.ok, pvc.err);
+  assert.equal(envValue(pvc.out, 'WORK_SWEEP_GRACE_DAYS'), undefined);
+  assert.equal(envValue(pvc.out, 'WORK_SWEEP_IMAGE'), undefined);
+});
+
+test('failsWhenWorkSweepGraceDaysIsNotAnInteger', () => {
+  // WP-2358 — 정수가 아닌 값이 int64 변환으로 조용히 0(= 끔)이 되면 안 된다
+  const text = render({ json: { 'agent.workDisk.sweep.graceDays': 'abc' } });
+  assert.equal(text.ok, false);
+  assert.match(text.err, /graceDays/);
+  const fraction = render({ set: { 'agent.workDisk.sweep.graceDays': '1.5' } });
+  assert.equal(fraction.ok, false);
+  assert.match(fraction.err, /graceDays/);
+  const string = render({ json: { 'agent.workDisk.sweep.graceDays': '7' } });
+  assert.equal(string.ok, false);
+  assert.match(string.err, /graceDays/);
+  // JSON 숫자(float64)라도 정수면 받는다 — 0 은 「끔」
+  const integral = render({ json: { 'agent.workDisk.sweep.graceDays': 14 } });
+  assert.ok(integral.ok, integral.err);
+  assert.equal(JSON.parse(envValue(integral.out, 'WORK_SWEEP_GRACE_DAYS')), '14');
+  const zero = render({ json: { 'agent.workDisk.sweep.graceDays': 0 } });
+  assert.ok(zero.ok, zero.err);
+  assert.equal(JSON.parse(envValue(zero.out, 'WORK_SWEEP_GRACE_DAYS')), '0');
+  // pvc 방식은 이 값을 쓰지 않으니 검증하지 않는다
+  const pvc = render({ set: { 'agent.workDisk.type': 'pvc' }, json: { 'agent.workDisk.sweep.graceDays': 'abc' } });
+  assert.ok(pvc.ok, pvc.err);
+});
+
 test('caBundleRendersConfigMapOrUsesExistingAndPassesNameToRunner', () => {
   // WP-1276 — 기본은 추가 CA 없음
   assert.equal(envValue(BASE.out, 'AGENT_CA_CONFIGMAP'), undefined);
