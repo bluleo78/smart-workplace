@@ -128,12 +128,16 @@ class IssueTemplateApiTest extends IssueComponentTestSupport {
     JsonNode first = json(save(woodyId, Map.of("typeId", bug)).andExpect(status().isOk()));
     assertThat(first.get("isDefault").asBoolean()).isTrue();
     long id = first.get("id").asLong();
-    // 본인 템플릿이어도 기본 값을 바꾸는 update 는 403.
-    call(
-            patch(base() + "/" + id)
-                .content(om.writeValueAsString(Map.of("name", "기능 결함", "isDefault", false))),
-            woodyId)
-        .andExpect(status().isForbidden());
+    // 기본인 본인 템플릿에 isDefault:false 를 보내도(창을 연 사이 기본이 넘어온 경우 등) 403 이 아니라 무시 — 기본 유지.
+    JsonNode kept =
+        json(
+            call(
+                    patch(base() + "/" + id)
+                        .content(
+                            om.writeValueAsString(Map.of("name", "기능 결함", "isDefault", false))),
+                    woodyId)
+                .andExpect(status().isOk()));
+    assertThat(kept.get("isDefault").asBoolean()).isTrue();
     // 같은 값이면 통과(이름만 바꾸는 수정).
     call(
             patch(base() + "/" + id)
