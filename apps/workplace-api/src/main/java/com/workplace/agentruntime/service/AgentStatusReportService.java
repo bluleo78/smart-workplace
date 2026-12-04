@@ -262,6 +262,21 @@ public class AgentStatusReportService {
     return new AgentStatusReportResponse(desiredFor(row, req.generation(), tenantId, keys));
   }
 
+  /**
+   * 지금 설정 행만으로 본 원하는 동작(WP-2328 깨우기 스냅샷의 action 줄) — 상태 보고 없이 읽기만 한다(행을 잠그지 않는다). 보고 generation 이
+   * 없는 보고와 같은 규칙({@link #desiredFor}): 꺼졌으면 DRAIN, 아니면 새 작업 받기에 따라 RUN/HOLD. 테넌트가 정해지지 않았거나 설정 행이
+   * 없는 AI(외부 실행)는 보고 응답과 같게 RUN.
+   */
+  @Transactional(readOnly = true)
+  public String currentAction(long userId) {
+    Long tenantId = TenantContext.get();
+    if (tenantId == null) return AgentStatusReportResponse.RUN;
+    return settings
+        .find(userId)
+        .map(row -> desiredFor(row, null, tenantId, null))
+        .orElse(AgentStatusReportResponse.RUN);
+  }
+
   /** 요청의 칸 → 저장 칸 키. 없거나 빈 값은 {@code ''}(옛 단일 칸), 그 밖은 대문자 — 'wp' 와 'WP' 를 같은 칸으로. */
   static String slotKeyOf(String slot) {
     return slot == null ? "" : slot.toUpperCase(Locale.ROOT);

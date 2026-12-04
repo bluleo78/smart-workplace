@@ -336,6 +336,28 @@ AI 가 자기 키(`Authorization: Bearer ak_…`)로 부른다(WP-1275). Works �
 - `repositoryBranch` 가 null 이면 저장소의 기본 브랜치를 쓴다. `repositoryHost` 는 저장소 주소의 호스트(소문자)를 서버가 계산한 값이다(읽을 수 없으면 null) — 저장소 토큰을 맞출 때 호스트 기준이다. 맡는 프로젝트가 없으면 `[]`.
 - 워크스페이스가 정해지지 않은 호출(여러 워크스페이스에 속한 AI 가 헤더 없이 부름)은 400(`AGENT_WORKSPACE_REQUIRED`) — `[]` 이면 「맡은 프로젝트 없음」과 구분되지 않는다. AI 키(`ak_`)가 아닌 인증으로 부르면 403(`AGENT_ONLY`).
 
+## 깨우기 스냅샷 — `GET /api/v1/agent-runtime/me/wake-snapshot?project=<키>[&queue=<라벨>]` (AI 가 부름)
+
+work-loop 가 할 일 없이 끝난 회차 뒤, 감시 창(셸)이 모델 없이 「지난 빈 회차 뒤로 서버 쪽 입력이 바뀌었나 / 시각이 된 일이 있나」를 한 번에 본다(WP-2328). AI 가 자기 키(`Authorization: Bearer ak_…`)로 부르고, 여러 워크스페이스에 속한 AI 는 `X-On-Behalf-Of-Tenant` 를 함께 보낸다. 서버는 판정(무엇을 고를지)을 하지 않고 값만 모아 해시한다.
+
+```json
+{ "fingerprint": "3f2a…(64자)", "dueAt": "2026-12-04T03:00:00Z", "items": ["action|RUN", "issue|WP-12|IN_PROGRESS|41|SCHEDULED|2026-12-04T01:00:00Z|2026-12-04T03:00:00Z|내일 이어서", "mention|", "slots|1"] }
+```
+
+- `project`: 프로젝트 키(필수 — 없으면 400). 키는 정확히(대소문자 구분) 맞춘다. 없거나 삭제됐거나 이 AI 가 읽을 수 없는 프로젝트는 404. `queue`: 대기열 라벨 이름(선택 — 대소문자·앞뒤 공백 무시로 비교).
+- `fingerprint`: `items` 를 `\n` 으로 이은 UTF-8 의 SHA-256 소문자 hex. 감시 창은 지난 값과 같은지만 본다. `items` 는 문자열 자연 순서로 정렬한 재료 줄(디버그용)이다.
+- 줄 형식(머리 = 종류, 시각은 ISO-8601 UTC, null 은 빈 칸):
+  - `issue|<키>|<상태>|<status_id>|<내 행 state>|<updatedAt>|<nextRunAt>|<note>` — 이 프로젝트의 열린 이슈 중 내가 담당이거나 내 진행 중 agent_work 행이 있는 이슈. 행이 없으면 뒤 네 칸이 비어 있다.
+  - `post|<키>|<시각>` — 위 이슈마다 남이 쓴 마지막 이슈 챗·댓글 시각(없으면 줄 없음).
+  - `mention|<시각>` — 이 프로젝트(닫힌 이슈 포함)에서 남이 나를 멘션한 가장 늦은 챗·댓글 시각(없으면 `mention|`).
+  - `turn|<runId>|<nodeKey>|<enteredAt>|<asking>` — 이 프로젝트에서 내 차례인 워크플로우 노드(AI·사람 노드 모두).
+  - `queue|<키>` — `queue` 를 주면 그 라벨이 붙은 열린 이슈마다.
+  - `slots|<used>` — 지금 쓰는 동시 진행 자리 수.
+  - `action|<RUN|HOLD|DRAIN>` — 상태 보고 없이 지금 실행 설정으로 본 동작(꺼짐 → DRAIN, 새 작업 받기 꺼짐 → HOLD, 그 밖 RUN). 실행 설정이 없는 AI 는 RUN.
+- `dueAt`: 이 프로젝트의 내 진행 행 중 SCHEDULED 의 `next_run_at`, WORKING 의 `updated_at` + 30분 중 가장 이른 시각(없으면 null). WORKING 행이 갱신되지 않으면 dueAt 은 과거로 남는다 — 감시 쪽은 과거 dueAt 을 「지금 볼 때」로 한 번 취급하고 자기 주기로 본다. 지문과 별개로 「시각이 된 일」을 본다.
+- 내 상태 보고(`PUT /me/status`)는 칸 테이블만 쓰므로 지문을 바꾸지 않는다 — 칸 상태·다음 확인 시각은 지문에 없다.
+- 워크스페이스가 정해지지 않은 호출은 400(`AGENT_WORKSPACE_REQUIRED`), AI 키(`ak_`)가 아닌 인증은 403(`AGENT_ONLY`).
+
 ## 오류
 
 본문은 다른 API 와 같은 모양(`status`·`message`·`errors`)이다.
