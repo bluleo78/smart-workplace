@@ -155,7 +155,7 @@ function readGlyph(el: Element) {
   return {
     cls: el.className,
     w: parseFloat(s.width),
-    mask: s.maskImage || s.webkitMaskImage,
+    mask: s.maskImage && s.maskImage !== 'none' ? s.maskImage : s.webkitMaskImage,
     bg: s.backgroundColor,
     boxW: parseFloat(getComputedStyle(el).width),
   };
@@ -198,4 +198,26 @@ test('열 머리를 눌러 정렬하면 정렬 화살표가 그려진다', { tag
   expect(second.cls).not.toBe(first.cls);
   expect(second.mask).toContain('data:image/svg+xml');
   expect(second.mask).not.toBe(first.mask);
+});
+
+// WP-2305 리뷰 후속 — 분할선 접기 버튼(‹ ›, hover 때만 보임)의 글리프가 24px 버튼 상자 가운데에 그려진다(까닭은 timeline-gantt.css 주석).
+test('분할선 접기 버튼의 글리프가 24px 버튼 상자 가운데에 그려진다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await setupEpicWithUndatedStubs(page);
+  await page.goto(`/projects/${KEY}/timeline?period=all`);
+  await expect(page.locator('.timeline-gantt-root .wx-grid').getByText('온보딩 개편')).toBeVisible();
+  const resizer = page.locator('.timeline-gantt-root .wx-resizer').first();
+  await resizer.hover();
+  const icon = page.locator('.timeline-gantt-root .wx-button-expand-content i').first();
+  const box = await icon.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const g = getComputedStyle(el, '::before');
+    return { h: el.getBoundingClientRect().height, align: s.alignItems, pos: g.position, mt: g.marginTop, mb: g.marginBottom, tf: g.transform };
+  });
+  expect((await icon.evaluate(readGlyph)).mask).toContain('data:image/svg+xml');
+  expect(box.h).toBeCloseTo(24, 0);
+  // 글리프는 가운데 정렬된 flex 항목으로만 놓인다 — 위치를 옮기는 여백·위치 지정·변형이 붙으면 다시 위로 붙는다
+  expect(box.align).toBe('center');
+  expect(box.pos).toBe('static');
+  expect([box.mt, box.mb]).toEqual(['0px', '0px']);
+  expect(box.tf).toBe('none');
 });
