@@ -6,11 +6,13 @@ import com.workplace.agentruntime.dto.AgentPaneReportRequest;
 import com.workplace.agentruntime.dto.AgentRuntimeProjectResponse;
 import com.workplace.agentruntime.dto.AgentStatusReportRequest;
 import com.workplace.agentruntime.dto.AgentStatusReportResponse;
+import com.workplace.agentruntime.dto.AgentWakeSnapshotResponse;
 import com.workplace.agentruntime.dto.ReportedModelsRequest;
 import com.workplace.agentruntime.service.AgentLoginService;
 import com.workplace.agentruntime.service.AgentPaneReportService;
 import com.workplace.agentruntime.service.AgentRuntimeSummaryService;
 import com.workplace.agentruntime.service.AgentStatusReportService;
+import com.workplace.agentruntime.service.AgentWakeSnapshotService;
 import com.workplace.auth.dto.ModelOption;
 import com.workplace.auth.service.AgentReportedModelService;
 import com.workplace.global.security.RequireAgent;
@@ -45,6 +47,7 @@ public class AgentRuntimeStatusController {
   private final AgentRuntimeSummaryService summaries;
   private final AgentReportedModelService reportedModels;
   private final AgentLoginService logins;
+  private final AgentWakeSnapshotService wakeSnapshots;
 
   /** 상태 보고 — 실행 설정이 없는 AI(외부 실행)는 저장 없이 RUN. */
   @PutMapping("/status")
@@ -64,6 +67,18 @@ public class AgentRuntimeStatusController {
       @AuthenticationPrincipal Long userId, @Valid @RequestBody AgentPaneReportRequest req) {
     paneReports.report(userId, req);
     return ResponseEntity.noContent().build();
+  }
+
+  /**
+   * 깨우기 판정용 스냅샷(WP-2328) — work-loop 감시 창이 빈 회차 뒤 서버 쪽 입력이 바뀌었는지·시각이 된 일이 있는지 모델 없이 본다. project 는
+   * 필수(없으면 400), 없거나 삭제된 프로젝트는 404. queue 는 대기열 라벨 이름(선택).
+   */
+  @GetMapping("/wake-snapshot")
+  public AgentWakeSnapshotResponse wakeSnapshot(
+      @AuthenticationPrincipal Long userId,
+      @RequestParam String project,
+      @RequestParam(required = false) String queue) {
+    return wakeSnapshots.snapshot(userId, project, queue);
   }
 
   /**
