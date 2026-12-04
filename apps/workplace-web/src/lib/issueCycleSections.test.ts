@@ -59,14 +59,14 @@ describe('buildCycleSections (#878)', () => {
 });
 
 describe('구간 필터 — 종료 이슈 스코프 (#876 과 동일 결과)', () => {
-  it('사이클 구간: 해당 사이클 + 종료 이슈 포함 + 기본 범위(에픽·SUBTASK 제외)', () => {
+  it('사이클 구간: 해당 사이클 + 종료 이슈 포함 + 기본 범위(에픽 제외·SUBTASK 노출, WP-2346)', () => {
     const f = cycleSectionFilters(EMPTY, 7);
     expect(f).toMatchObject({
       cycleIds: [7],
       cycleUnassigned: false,
       hideInactiveClosed: false,
       excludeEpics: true,
-      excludeSubtasks: true,
+      excludeSubtasks: false,
     });
   });
 

@@ -92,7 +92,9 @@ export function savedViewShowsDisplayChoice(query: string): boolean {
     savedGroup(params) !== 'none' ||
     savedViewHasColumns(query) ||
     filters.sort != null ||
-    filters.closedLastOff === true
+    filters.closedLastOff === true ||
+    // 「하위 태스크 숨김」(WP-2346)도 같은 표시 옵션 — 안 세면 그것만 담은 뷰 칩이 안 켜진다.
+    filters.subtasksOff === true
   );
 }
 

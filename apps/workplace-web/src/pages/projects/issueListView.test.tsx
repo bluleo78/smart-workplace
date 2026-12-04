@@ -113,13 +113,13 @@ describe('행 셀 표기', () => {
 })
 
 describe('검색 쿼리', () => {
-  // 목록 기본(#874): 에픽 행 숨김·에픽 직속 자식 유지·SUBTASK 숨김 → topLevel 미송신, excludeSubtasks·excludeEpics=true.
-  test('필터 없이 열면 topLevel 없이 excludeSubtasks=true·excludeEpics=true 로 검색한다', async () => {
+  // 목록 기본(#874, WP-2346): 에픽 행 숨김·에픽 직속 자식 유지·SUBTASK 노출 → topLevel·excludeSubtasks 미송신, excludeEpics=true.
+  test('필터 없이 열면 topLevel·excludeSubtasks 없이 excludeEpics=true 로 검색한다', async () => {
     const { lastSearch } = openList([createIssue({ number: 7 })])
     await screen.findByTestId('issue-row-7')
     const url = lastSearch()!
     expect(url.searchParams.get('topLevel')).toBeNull()
-    expect(url.searchParams.get('excludeSubtasks')).toBe('true')
+    expect(url.searchParams.get('excludeSubtasks')).toBeNull()
     expect(url.searchParams.get('excludeEpics')).toBe('true')
   })
 
@@ -642,6 +642,74 @@ describe('끝난 이슈 아래로 (WP-2103)', () => {
     await user.click(screen.getByTestId('issue-sort-chip'))
     await screen.findByTestId('issue-sort-menu')
     expect(screen.queryByTestId('issue-sort-closed-last')).not.toBeInTheDocument()
+  })
+})
+
+// WP-2346 — 정렬 메뉴의 「하위 태스크 표시」: 켜짐이 기본(요청에 excludeSubtasks 없음), 끄면 URL subtasks=off 와 excludeSubtasks=true.
+describe('하위 태스크 표시 (WP-2346)', () => {
+  test('기본은 켜짐이라 요청에 excludeSubtasks 가 없고, 끄면 주소에 subtasks=off·요청에 excludeSubtasks=true, 다시 켜면 빠진다', async () => {
+    const { user, api, location } = openList([createIssue({ number: 7 })], { path: `/projects/${KEY}?group=none` })
+    await screen.findByTestId('issue-row-7')
+    expect(api.lastBodySearch()?.searchParams.has('excludeSubtasks')).toBe(false)
+    await user.click(screen.getByTestId('issue-sort-chip'))
+    const item = await screen.findByTestId('issue-sort-subtasks')
+    expect(item).toHaveAttribute('aria-checked', 'true')
+    await user.click(item)
+    await waitFor(() => expect(location()).toMatch(/subtasks=off/))
+    await waitFor(() => expect(api.lastBodySearch()?.searchParams.get('excludeSubtasks')).toBe('true'))
+    // 메뉴는 열린 채 — 이어서 다시 켠다.
+    expect(screen.getByTestId('issue-sort-subtasks')).toHaveAttribute('aria-checked', 'false')
+    await user.click(screen.getByTestId('issue-sort-subtasks'))
+    await waitFor(() => expect(location()).not.toMatch(/subtasks/))
+    // 처음 켜짐 조회와 같은 쿼리 키라 캐시를 다시 쓴다 — 새 요청 없이 excludeSubtasks=true 검색은 끈 때의 한 번뿐이다.
+    await waitFor(() => expect(screen.getByTestId('issue-sort-subtasks')).toHaveAttribute('aria-checked', 'true'))
+    expect(api.searches.filter((u) => u.searchParams.get('excludeSubtasks') === 'true')).toHaveLength(1)
+  })
+
+  test('정렬을 바꾼 뒤에도 subtasks=off 가 남는다', async () => {
+    const { user, location } = openList([createIssue({ number: 7 })], { path: `/projects/${KEY}?group=none&subtasks=off` })
+    await screen.findByTestId('issue-row-7')
+    await user.click(screen.getByTestId('issue-sort-chip'))
+    await user.click(await screen.findByTestId('issue-sort-key-dueDate'))
+    await waitFor(() => expect(location()).toMatch(/sort=dueDate/))
+    expect(location()).toMatch(/subtasks=off/)
+  })
+
+  test('필터 지우기 뒤에도 subtasks=off 가 남는다', async () => {
+    const { user, location } = openList([createIssue({ number: 7 })], { path: `/projects/${KEY}?group=none&subtasks=off&reporter=2` })
+    await user.click(await screen.findByTestId('quick-filter-clear-all'))
+    await waitFor(() => expect(location()).not.toMatch(/reporter/))
+    expect(location()).toMatch(/subtasks=off/)
+  })
+
+  test('끈 것만으로도 칩이 켜짐 모양이고, 「기본으로」가 정렬과 함께 다시 켠다', async () => {
+    const { user, location } = openList([createIssue({ number: 7 })], { path: `/projects/${KEY}?group=none&subtasks=off&sort=dueDate&direction=asc` })
+    await screen.findByTestId('issue-row-7')
+    const chip = screen.getByTestId('issue-sort-chip')
+    expect(chip).not.toHaveClass('text-muted-foreground')
+    await user.click(chip)
+    const reset = await screen.findByTestId('issue-sort-reset')
+    expect(reset).not.toHaveAttribute('data-disabled')
+    await user.click(reset)
+    await waitFor(() => expect(location()).not.toMatch(/subtasks|sort=/))
+    expect(screen.getByTestId('issue-sort-chip')).toHaveClass('text-muted-foreground')
+  })
+
+  test('그룹을 묶은 목록·보드에서도 체크가 보인다(closedLast 와 독립)', async () => {
+    const grouped = openList([createIssue({ number: 7 })], { path: `/projects/${KEY}?group=status` })
+    await screen.findByTestId('issue-row-7')
+    await grouped.user.click(screen.getByTestId('issue-sort-chip'))
+    expect(await screen.findByTestId('issue-sort-subtasks')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByTestId('issue-sort-closed-last')).not.toBeInTheDocument()
+  })
+
+  test('보드에서도 체크가 보이고 끄면 컬럼 검색이 excludeSubtasks=true 로 간다', async () => {
+    const { user, api, location } = openList([createIssue({ number: 7 })], { path: `/projects/${KEY}?view=board` })
+    await waitFor(() => expect(api.searches.some((u) => u.searchParams.has('statusId'))).toBe(true))
+    await user.click(screen.getByTestId('issue-sort-chip'))
+    await user.click(await screen.findByTestId('issue-sort-subtasks'))
+    await waitFor(() => expect(location()).toMatch(/subtasks=off/))
+    await waitFor(() => expect(api.lastBodySearch()?.searchParams.get('excludeSubtasks')).toBe('true'))
   })
 })
 

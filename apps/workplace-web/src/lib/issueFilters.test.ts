@@ -126,9 +126,9 @@ describe('topLevel (에픽 미할당) (#168, #874)', () => {
 });
 
 describe('withDefaultIssueScope — 보드·목록 기본 범위 (#874)', () => {
-  it('기본: 에픽 제외 + SUBTASK 제외 + 에픽 하위 노출(topLevel 끔)', () => {
+  it('기본: 에픽 제외 + SUBTASK 노출(WP-2346) + 에픽 하위 노출(topLevel 끔)', () => {
     const f = withDefaultIssueScope(parseFilters(new URLSearchParams()));
-    expect(f).toMatchObject({ topLevel: false, excludeSubtasks: true, excludeEpics: true });
+    expect(f).toMatchObject({ topLevel: false, excludeSubtasks: false, excludeEpics: true });
   });
 
   it('유형 필터를 명시하면 에픽·SUBTASK 제외를 적용하지 않는다 (해당 유형을 직접 고를 수 있게)', () => {
@@ -533,5 +533,58 @@ describe('보고자 reporter 필터 (WP-2320)', () => {
   });
   it('종료 이슈 숨김을 해제하지 않는다', () => {
     expect(overridesClosedHiding(parseFilters(new URLSearchParams('reporter=3')))).toBe(false);
+  });
+});
+
+// WP-2346: 「하위 태스크 숨김」 — 기본은 보임이라 URL 에는 숨긴 상태(subtasks=off)만 싣는다.
+describe('하위 태스크 숨김(subtasksOff)', () => {
+  const OFF = parseFilters(new URLSearchParams('subtasks=off'));
+
+  it('subtasks=off 만 필드를 만들고, 부재·다른 값은 필드가 없다', () => {
+    expect(OFF.subtasksOff).toBe(true);
+    expect('subtasksOff' in EMPTY).toBe(false);
+    expect('subtasksOff' in parseFilters(new URLSearchParams('subtasks=on'))).toBe(false);
+    expect('subtasksOff' in parseFilters(new URLSearchParams('subtasks=true'))).toBe(false);
+  });
+
+  it('subtasks=off 는 왕복하고 기본 필터는 빈 문자열이다', () => {
+    expect(filtersToParams(OFF, 'list', null).toString()).toBe('subtasks=off');
+    expect(filtersToParams(EMPTY, 'list', null).toString()).toBe('');
+  });
+
+  it('withDefaultIssueScope — 기본은 하위 태스크를 보이고, 숨김이면 서버 excludeSubtasks 를 켠다', () => {
+    expect(withDefaultIssueScope(EMPTY).excludeSubtasks).toBe(false);
+    expect(withDefaultIssueScope({ ...EMPTY, subtasksOff: true }).excludeSubtasks).toBe(true);
+  });
+
+  it('유형을 명시하면 숨김과 무관하게 URL 의 excludeSubtasks 를 그대로 둔다', () => {
+    const f = withDefaultIssueScope({ ...EMPTY, typeIds: [7], subtasksOff: true });
+    expect(f.excludeSubtasks).toBe(false);
+  });
+
+  // WP-2346 — 유형 필터로 SUBTASK 만 골라도(subtasks=off 가 켜져 있든 아니든) excludeSubtasks 를 보내지 않아 하위 태스크가 조회된다.
+  it('유형 필터로 SUBTASK 만 고르면 subtasks=off 여부와 무관하게 excludeSubtasks 를 보내지 않는다', () => {
+    for (const qs of ['type=7', 'type=7&subtasks=off']) {
+      const f = withDefaultIssueScope(parseFilters(new URLSearchParams(qs)));
+      expect(f.excludeSubtasks).toBe(false);
+      expect(filtersToParams(f, 'list', null).has('excludeSubtasks')).toBe(false);
+    }
+  });
+
+  it('topLevel=true 면 숨김과 무관하게 URL 의 excludeSubtasks 를 그대로 둔다', () => {
+    const f = withDefaultIssueScope({ ...EMPTY, topLevel: true, subtasksOff: true });
+    expect(f.excludeSubtasks).toBe(false);
+    expect(withDefaultIssueScope({ ...EMPTY, topLevel: true, excludeSubtasks: true }).excludeSubtasks).toBe(true);
+  });
+
+  it('withoutViewOrder 와 filterOnlyKey 는 숨김을 필터로 세지 않는다', () => {
+    const f = withoutViewOrder({ ...OFF, sort: 'status', direction: 'asc' });
+    expect('subtasksOff' in f).toBe(false);
+    expect(filterOnlyKey(OFF)).toBe('');
+  });
+
+  it('carrySort 는 이전 쿼리의 subtasks=off 를 이어 붙인다', () => {
+    expect(carrySort(new URLSearchParams(), new URLSearchParams('subtasks=off')).get('subtasks')).toBe('off');
+    expect(carrySort(new URLSearchParams(), new URLSearchParams()).has('subtasks')).toBe(false);
   });
 });

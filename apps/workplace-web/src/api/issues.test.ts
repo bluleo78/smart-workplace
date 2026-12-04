@@ -1,7 +1,7 @@
 // WP-873 issueFilterParams — 완료일 기간 토큰이 서버 closedFrom/closedTo(KST 날짜) 로 풀려 실린다.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { parseFilters } from '@/lib/issueFilters';
+import { parseFilters, withDefaultIssueScope } from '@/lib/issueFilters';
 
 import { client } from './client';
 import { getIssueGroupCounts, issueFilterParams, searchIssues } from './issues';
@@ -79,6 +79,31 @@ describe('issueFilterParams — 에픽 필터 descendants', () => {
     expect(p.get('excludeSubtasks')).toBe('true');
     expect(p.has('descendants')).toBe(false);
     expect(p.has('parent')).toBe(false);
+  });
+});
+
+// WP-2346 — URL → 기본 범위 → 요청 파라미터까지 이어서: 하위 태스크 기본 노출이면 에픽 필터에도 excludeSubtasks 가 가지 않고, subtasks=off 면 간다.
+describe('issueFilterParams — 하위 태스크 표시 토글(URL 부터)', () => {
+  const sent = (qs: string) => issueFilterParams(withDefaultIssueScope(parseFilters(new URLSearchParams(qs))));
+
+  it('에픽 필터(parent)는 descendants=true 이고 기본(하위 태스크 표시)에선 excludeSubtasks 를 보내지 않는다', () => {
+    const p = sent('parent=7');
+    expect(p.get('parent')).toBe('7');
+    expect(p.get('descendants')).toBe('true');
+    expect(p.has('excludeSubtasks')).toBe(false);
+  });
+
+  it('에픽 필터에 subtasks=off 면 descendants=true 와 함께 excludeSubtasks=true 를 보낸다', () => {
+    const p = sent('parent=7&subtasks=off');
+    expect(p.get('descendants')).toBe('true');
+    expect(p.get('excludeSubtasks')).toBe('true');
+  });
+
+  it('에픽 필터가 아닌 기본 목록은 subtasks=off 일 때만 excludeSubtasks=true 를 보낸다', () => {
+    expect(sent('').has('excludeSubtasks')).toBe(false);
+    expect(sent('subtasks=off').get('excludeSubtasks')).toBe('true');
+    // subtasks=off 는 API 요청에 따로 실리지 않는다(서버는 excludeSubtasks 만 안다).
+    expect(sent('subtasks=off').has('subtasks')).toBe(false);
   });
 });
 

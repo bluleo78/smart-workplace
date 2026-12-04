@@ -35,7 +35,7 @@ import {
   withoutViewOrder,
 } from '../../../lib/issueFilters';
 import { ISSUE_GROUP_BY_LABEL, ISSUE_PRIORITY_OPTIONS } from '../../../lib/issueGrouping';
-import { type ClosedLastToggle, type IssueSortValue, sortOf } from '../../../lib/issueSort';
+import { type ClosedLastToggle, type IssueSortValue, sortOf, type SubtasksToggle } from '../../../lib/issueSort';
 import type {
   IssueFilters,
   IssueGroupBy,
@@ -185,6 +185,7 @@ export interface IssueFilterControls {
   sort: IssueSortValue | null; // 고른 정렬 — null = 기본(수정일 내림차순)
   setSort: (s: IssueSortValue | null) => void; // 필터·보기·그룹은 두고 정렬만 바꾼다. null = 기본으로
   closedLast: ClosedLastToggle | undefined; // 「끝난 이슈 아래로」(WP-2103) — 그룹 없는 목록 보기에서만 값이 있다(그룹·보드에선 undefined 라 항목을 숨김). 기본 켜짐, URL closedLast=off 면 꺼짐
+  subtasks: SubtasksToggle; // 「하위 태스크 표시」(WP-2346) — 목록·그룹·보드 모두에서 값이 있다. 기본 켜짐, URL subtasks=off 면 꺼짐
   conditionChips: IssueConditionChip[]; // facet 이 없는 조건(오래 멈춤·기다리는 중·마감 기간, WP-1478) — 지울 수 있는 칩
   removeCondition: (key: IssueConditionKey) => void; // 조건 칩 하나만 지운다(다른 필터·보기·그룹은 그대로)
 }
@@ -287,15 +288,17 @@ export function useIssueFilterControls(
   const { sort: sortKey, direction: sortDirection } = filters;
   const sort = useMemo(() => sortOf({ sort: sortKey, direction: sortDirection }), [sortKey, sortDirection]);
 
-  // 「끝난 이슈 아래로」(WP-2103) — 목록(평면)에서만 쓰인다. 켜짐이 기본이라 끌 때만 URL 에 closedLast=off 를 남긴다.
-  function setClosedLast(on: boolean) {
+  // 표시 옵션(켜짐이 기본) 토글 쓰기 — 켜면 필드를 지우고 끌 때만 true 로 남겨 URL 에는 끈 값만 실린다. 필터·보기·그룹·정렬은 그대로 둔다.
+  function setViewFlag(key: 'closedLastOff' | 'subtasksOff', on: boolean) {
     writeFilters((cur) => {
       const next = { ...cur.filters };
-      if (on) delete next.closedLastOff;
-      else next.closedLastOff = true;
+      if (on) delete next[key];
+      else next[key] = true;
       return { ...cur, filters: next };
     });
   }
+  // 「끝난 이슈 아래로」(WP-2103) — 목록(평면)에서만 쓰인다. 끌 때만 URL 에 closedLast=off 를 남긴다.
+  const setClosedLast = (on: boolean) => setViewFlag('closedLastOff', on);
   // 「기본으로」(WP-2103 리뷰 후속) — 정렬과 끔 설정을 한 번의 쓰기로 함께 지운다(필터·보기·그룹은 그대로).
   function resetOrder() {
     writeFilters((cur) => ({ ...cur, filters: withoutViewOrder(cur.filters) }));
@@ -306,6 +309,12 @@ export function useIssueFilterControls(
     view === 'list' && groupBy == null && !groupPending
       ? { on: !filters.closedLastOff, onChange: setClosedLast, resetOrder }
       : undefined;
+
+  // 「하위 태스크 표시」(WP-2346) — 목록·그룹·보드 모두에서 쓰인다. 켜짐이 기본이라 끌 때만 URL 에 subtasks=off 를 남긴다.
+  // 정렬·필터를 바꾸는 쓰기(withSortParams·writeFilters·reset 의 carrySort)가 이 값을 이어 가므로 따로 챙길 것이 없다.
+  const setSubtasks = (on: boolean) => setViewFlag('subtasksOff', on);
+  // closedLast 의 「기본으로」(resetOrder)와 공용 — 정렬·끝난 이슈 아래로·하위 태스크 표시를 한 번의 쓰기로 함께 되돌린다.
+  const subtasks: SubtasksToggle = { on: !filters.subtasksOff, onChange: setSubtasks, resetOrder };
 
   // 필터 지우기는 view·group·정렬(WP-1238)(과 보드 탭·목록 열 구성)은 유지하고 나머지 필터만 비운다.
   function reset() {
@@ -518,6 +527,7 @@ export function useIssueFilterControls(
     sort,
     setSort,
     closedLast,
+    subtasks,
     conditionChips,
     removeCondition,
   };

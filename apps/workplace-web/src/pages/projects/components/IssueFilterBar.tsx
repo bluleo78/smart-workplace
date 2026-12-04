@@ -125,6 +125,7 @@ export function IssueFilterBar({
               sort={c.sort}
               onChange={c.setSort}
               closedLast={c.closedLast}
+              subtasks={c.subtasks}
             />}
           {/* 표시할 열(WP-270) — 표가 있는 목록 뷰에서만. 보드엔 열이 없고, 모바일은 이 막대 대신 모바일 툴바를 쓴다.
             완료일 기간 필터가 걸리면 완료일 열이 자동으로 켜져 메뉴에 「필터로 켜짐」이 보인다. */}

@@ -30,6 +30,7 @@ import {
   sortChipLabel,
   sortMenuModel,
   type SortMenuOption,
+  type SubtasksToggle,
 } from '../../../lib/issueSort';
 
 const SECTION_LABEL_CLASS = 'text-xs font-normal text-muted-foreground';
@@ -38,17 +39,28 @@ export function IssueSortMenu({
   sort,
   onChange,
   closedLast,
+  subtasks,
 }: {
   /** 고른 정렬 — null 이면 기본(수정일 내림차순, 서버 기본). */
   sort: IssueSortValue | null;
   onChange: (next: IssueSortValue | null) => void;
   /** 「끝난 이슈 아래로」(WP-2103) — 그룹 없는 목록에서만 넘긴다. 없으면 항목을 숨긴다. */
   closedLast?: ClosedLastToggle;
+  /** 「하위 태스크 표시」(WP-2346) — 목록·그룹·보드 모두에서 넘긴다. 없으면 항목을 숨긴다. */
+  subtasks?: SubtasksToggle;
 }) {
   const { keys, directions } = sortMenuModel(sort);
   // 「끝난 이슈 아래로」를 끈 것도 기본 순서가 아니다(WP-2103 리뷰 후속) — 칩 켜짐 모양·문구·「기본으로」 활성에 함께 반영한다.
   const closedMixed = closedLast?.on === false;
-  const custom = sort != null || closedMixed;
+  // 하위 태스크를 숨긴 것도 기본 순서·범위가 아니다(WP-2346) — 칩 켜짐 모양과 「기본으로」 활성에 반영한다(칩 문구는 그대로).
+  const subtasksHidden = subtasks?.on === false;
+  const custom = sort != null || closedMixed || subtasksHidden;
+  // 「기본으로」 — 컨트롤이 내려 준 토글의 resetOrder(정렬·표시 옵션을 한 번에 되돌림)를 쓰고, 토글이 없는 쓰는 곳은 정렬만 지운다.
+  const resetToDefault = () => {
+    const toggle = subtasks ?? closedLast;
+    if (toggle) toggle.resetOrder();
+    else onChange(null);
+  };
   const [open, setOpen] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -158,6 +170,22 @@ export function IssueSortMenu({
         <DropdownMenuSeparator />
         <DropdownMenuLabel className={SECTION_LABEL_CLASS}>방향</DropdownMenuLabel>
         {radios(directions, 'issue-sort-direction')}
+        {subtasks && (
+          <>
+            <DropdownMenuSeparator />
+            {/* 골라도 메뉴를 닫지 않는다 — 정렬 항목과 같다. 「기본으로」는 정렬·끝난 이슈 아래로와 함께 되돌린다. */}
+            <DropdownMenuCheckboxItem
+              checked={subtasks.on}
+              data-testid="issue-sort-subtasks"
+              onSelect={(e) => {
+                e.preventDefault();
+                subtasks.onChange(!subtasks.on);
+              }}
+            >
+              하위 태스크 표시
+            </DropdownMenuCheckboxItem>
+          </>
+        )}
         {closedLast && (
           <>
             <DropdownMenuSeparator />
@@ -178,7 +206,7 @@ export function IssueSortMenu({
         <DropdownMenuItem
           data-testid="issue-sort-reset"
           disabled={!custom}
-          onSelect={() => (closedLast ? closedLast.resetOrder() : onChange(null))}
+          onSelect={resetToDefault}
         >
           기본으로
         </DropdownMenuItem>

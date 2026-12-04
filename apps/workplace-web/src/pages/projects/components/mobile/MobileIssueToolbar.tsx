@@ -83,6 +83,7 @@ function ToolbarBody({
                 sort={c.sort}
                 onChange={c.setSort}
                 closedLast={c.closedLast}
+                subtasks={c.subtasks}
               />}
             {/* 조건 칩(오래 멈춤·기다리는 중·마감 기간, WP-1478) — 개요 링크로 온 조건을 보이고 × 로 푼다. */}
             <IssueConditionChips chips={c.conditionChips} onRemove={c.removeCondition} variant="mobile" />

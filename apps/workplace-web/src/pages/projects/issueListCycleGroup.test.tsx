@@ -144,13 +144,14 @@ describe('이슈 목록 사이클 그룹 (#878)', () => {
     const backlog = api.params().find((p) => p.get('cycle') === 'null')
     expect(backlog?.get('hideInactiveClosed')).toBe('true')
     expect(backlog?.get('excludeEpics')).toBe('true')
-    expect(backlog?.get('excludeSubtasks')).toBe('true')
+    // 하위 태스크는 기본으로 보인다(WP-2346) — 숨김(subtasks=off)이 아니면 excludeSubtasks 를 보내지 않는다.
+    expect(backlog?.get('excludeSubtasks')).toBeNull()
     expect(backlog?.get('status')).toBeNull()
 
     const active = api.params().find((p) => p.get('cycle') === '1')
     expect(active?.get('hideInactiveClosed')).toBeNull()
     expect(active?.get('excludeEpics')).toBe('true')
-    expect(active?.get('excludeSubtasks')).toBe('true')
+    expect(active?.get('excludeSubtasks')).toBeNull()
     // WP-1929 — 사이클 판정 전에 이미 발사한 평면 프리페치 1건은 허용, 그 뒤 중복 평면 요청은 금지.
     // (옛 불변식 « 평면 목록 요청은 아예 나가지 않는다 » 는 「게이트 위 즉시 발사」 와 양립 불가라 새 불변식으로 갱신)
     const flat = api.params().filter((p) => !p.has('cycle'))
@@ -382,5 +383,16 @@ describe('사이클 구간 목록 정렬 (WP-1238)', () => {
     await user.click(screen.getByTestId('issue-sort-head-dueDate'))
     await waitFor(() => expect(location()).toMatch(/sort=dueDate/))
     expect(screen.getByTestId('issue-bulk-toolbar')).toHaveTextContent('선택 1개')
+  })
+
+  // WP-2346 — 「하위 태스크 표시」를 끄면 행이 바뀌므로 일괄 선택을 비운다(안 그러면 안 보이는 이슈에 일괄 작업이 간다).
+  test('하위 태스크 표시를 끄면 일괄 선택이 비워진다', async () => {
+    const { user, location } = await open()
+    await user.click(await within(section('backlog')).findByTestId('select-issue-41'))
+    expect(screen.getByTestId('issue-bulk-toolbar')).toHaveTextContent('선택 1개')
+    await user.click(screen.getByTestId('issue-sort-chip'))
+    await user.click(await screen.findByTestId('issue-sort-subtasks'))
+    await waitFor(() => expect(location()).toMatch(/subtasks=off/))
+    await waitFor(() => expect(screen.queryByTestId('issue-bulk-toolbar')).not.toBeInTheDocument())
   })
 })

@@ -606,6 +606,10 @@ export interface IssueFilters {
   // 「끝난 이슈 아래로」 끔(WP-2103) — URL closedLast=off. 기본은 켜짐이라 꺼진 때만 필드를 둔다(예전 필터 객체와 같은 모양).
   // 정렬처럼 필터가 아니라 표시 옵션이다(withoutViewOrder 가 뺀다).
   closedLastOff?: true;
+  // 「하위 태스크 숨김」(WP-2346) — URL subtasks=off. 목록·보드 기본 범위는 하위 태스크(SUBTASK)를 부모와 같이 보이므로(기본 켜짐),
+  // 끈 때만 필드를 둔다(예전 필터 객체와 같은 모양). 끄면 withDefaultIssueScope 가 서버 excludeSubtasks 로 바꿔 보낸다.
+  // 정렬·closedLastOff 처럼 필터가 아니라 표시 옵션이다(withoutViewOrder 가 뺀다).
+  subtasksOff?: true;
   // 끝난(DONE·CANCELED) 이슈를 정렬 맨 뒤로 보내라는 서버 요청값 — URL 비직렬화 API 전용 주입값. withListOrder 만 주입하고 searchIssues 가 closedLast=true 로 보낸다.
   closedLast?: true;
 }

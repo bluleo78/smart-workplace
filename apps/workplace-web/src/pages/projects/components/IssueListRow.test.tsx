@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@/test/renderWithProviders';
 
 import { createIssue } from '../../../../e2e/factories/issue.factory';
+import { makeSubtaskType, makeTaskType } from '../../../../e2e/factories/issueType.factory';
 import type { IssueListColumnDef } from './issueListColumnDefs';
 import { IssueRow } from './IssueListRow';
 
@@ -123,5 +124,34 @@ describe('선택 변경 리렌더(WP-2072)', () => {
     const { rerender } = renderWithProviders(row(false));
     rerender(row(false, { defs: [def], left: [], right: [def] }));
     expect(cell).toHaveBeenCalledTimes(2);
+  });
+});
+
+// WP-2346 — 목록 기본 범위에 하위 태스크가 섞여 오므로, SUBTASK 행에 부모 칩(키·제목·부모 링크)이 그려져야 한다.
+describe('데스크톱 목록 — 하위 태스크 행의 부모 칩', () => {
+  it('SUBTASK 행에 부모 칩이 나오고 부모 상세로 링크한다', () => {
+    const issue = createIssue({
+      number: 12,
+      title: '하위 태스크',
+      type: makeSubtaskType(),
+      parent: { number: 7, title: '부모 태스크', type: makeTaskType() },
+    });
+    renderWithProviders(
+      <table>
+        <tbody>
+          <IssueRow
+            issue={issue}
+            projectKey="WP"
+            selected={false}
+            onToggleSelect={() => {}}
+            columns={{ defs: [], left: [], right: [] }}
+          />
+        </tbody>
+      </table>,
+    );
+
+    const chip = screen.getByTestId('issue-row-12-parent');
+    expect(chip).toHaveTextContent('부모 태스크');
+    expect(chip).toHaveAttribute('href', '/projects/WP/issues/7');
   });
 });

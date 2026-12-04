@@ -48,7 +48,8 @@ test('그룹 헤더 수는 서버 그룹 총계이고, 목록과 같은 필터�
   const counts = requests.last('GET', `/api/v1/projects/${KEY}/issues/group-counts`)!
   expect(counts.search.get('groupBy')).toBe('statusId')
   expect(counts.search.get('q')).toBe('todo')
-  expect(counts.search.get('excludeSubtasks')).toBe('true')
+  // 하위 태스크는 기본으로 보인다(WP-2346) — 숨김이 아니면 그룹 총계 요청에도 excludeSubtasks 가 없다.
+  expect(counts.search.get('excludeSubtasks')).toBeNull()
   expect(counts.search.has('cursor')).toBe(false)
 })
 

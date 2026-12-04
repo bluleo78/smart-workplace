@@ -24,7 +24,9 @@ const OPEN_STATUSES: Partial<IssueFilters> = { statuses: ['TODO', 'IN_PROGRESS']
  * 손으로 잇지 않아 키 이름·값 모양(쉼표 목록·정렬 방향)이 이슈 탭이 읽는 모양과 갈라지지 않는다.
  */
 function issueTab(key: string, ...over: Partial<IssueFilters>[]): string {
-  const filters: IssueFilters = Object.assign(parseFilters(new URLSearchParams()), ...over)
+  // 개요 숫자는 하위 태스크를 세지 않는다 — 이슈 탭 기본이 하위 태스크를 보이게 바뀐 뒤(WP-2346)에도 숫자와 목록이 맞도록
+  // 개요 링크는 늘 하위 태스크 숨김(subtasks=off)을 단다.
+  const filters: IssueFilters = Object.assign(parseFilters(new URLSearchParams()), { subtasksOff: true }, ...over)
   // 이슈 목록 고정 주소(WP-2085) — 홈+쿼리와 같은 목록이 주소 두 벌이 되지 않게 /issues 로.
   return projectIssuesPath(key, filtersToParams(filters, 'list', null).toString())
 }

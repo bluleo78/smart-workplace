@@ -94,7 +94,10 @@ export function IssueCycleGroupedList({
   }, []);
   const filterKey = filterOnlyKey(filters);
   const hasActiveFilters = filterKey !== '';
-  const { selected, toggle: toggleSelected, clear: clearSelected, settleBulk } = useIssueSelection(filterKey);
+  // 선택 범위 키 — 표시 옵션(하위 태스크 숨김)은 filterOnlyKey 에서 빠지므로 따로 이어 붙인다.
+  // 안 그러면 「하위 태스크 표시」를 꺼서 행이 사라져도 선택이 남아 보이지 않는 이슈에 일괄 작업이 간다(WP-2346).
+  const selectionScopeKey = filters.subtasksOff ? `${filterKey}|subtasks=off` : filterKey;
+  const { selected, toggle: toggleSelected, clear: clearSelected, settleBulk } = useIssueSelection(selectionScopeKey);
 
   // 모바일 길게 누르기 액션 — 시트는 구간 밖(목록 레벨)에서 하나만 소유한다.
   // 종료 이슈 숨김 안내(WP-606) — 종료 이슈를 숨기는 구간은 백로그뿐이라(진행 중·예정 구간은 소속 전체를 보인다)
