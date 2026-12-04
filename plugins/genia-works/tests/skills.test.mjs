@@ -23,7 +23,21 @@ test('스킬 폴더마다 SKILL.md 의 name 이 폴더 이름과 같고 descript
 // WP-2333: 상황별 절을 ref-*.md 로 옮겼다 — 'SKILL.md' 를 읽을 때는 SKILL.md 뒤에 ref-*.md(이름순)를 이어 붙여,
 // 문구 검사가 옮긴 절까지 본다(기대 문구는 그대로). 개별 파일 검사는 그 파일 이름을 직접 넘긴다.
 const workLoopRaw = (file) => readFileSync(new URL(`work-loop/${file}`, skillsDir), 'utf8');
+// WP-2334: process-issue.md·plan-issue.md 의 일부 절은 새 파일로 옮겼고 옛 자리에는 「이 절은 <파일> 「<제목>」 로 옮겼다」 안내 줄만 있다.
+// 문구 검사가 옮긴 절까지 보고 절 경계(`### …`) 검사도 그대로 되도록, 안내 줄을 새 파일의 그 절 본문(제목 줄 뒤~다음 `###` 앞)으로
+// 되돌려 끼운다(옮기기 전 모양). 순서·절 존재 검사처럼 개별 파일이 필요하면 workLoopRaw 를 쓴다.
+const inlineMoved = (text) => text.split('\n').flatMap((line) => {
+  const m = /^이 절은 (\S+\.md) 「(.+)」 로 옮겼다/.exec(line);
+  if (!m) return [line];
+  const moved = workLoopRaw(m[1]).split('\n');
+  const start = moved.indexOf('### ' + m[2]);
+  assert.ok(start > -1, `${m[1]} 에 「${m[2]}」 절이 없다`);
+  let end = moved.findIndex((l, i) => i > start && l.startsWith('### '));
+  if (end < 0) end = moved.length;
+  return moved.slice(start + 1, end);
+}).join('\n');
 const workLoop = (file) => {
+  if (file === 'process-issue.md' || file === 'plan-issue.md') return inlineMoved(workLoopRaw(file));
   if (file !== 'SKILL.md') return workLoopRaw(file);
   const refs = readdirSync(new URL('work-loop/', skillsDir)).filter((n) => /^ref-.*\.md$/.test(n)).sort();
   return [workLoopRaw('SKILL.md'), ...refs.map(workLoopRaw)].join('\n');
