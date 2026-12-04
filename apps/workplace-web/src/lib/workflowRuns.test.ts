@@ -417,6 +417,10 @@ describe('runLogEvents', () => {
   it('nodeResumed_withoutReason_usesDefault', () => {
     expect(runLogEvents([ev(2, 'NODE_RESUMED', { node: 'b' })])[0].text).toBe('자동 재개 — 담당 AI 보고로 자동 재개')
   })
+  // 리뷰 후속 — 사유가 없어도 이동으로 풀린 것은 이동 문구로 적는다.
+  it('nodeResumed_withoutReason_viaMove_usesMoveDefault', () => {
+    expect(runLogEvents([ev(6, 'NODE_RESUMED', { node: 'b', via: 'MOVE' })])[0].text).toBe('자동 재개 — 담당 AI 이동으로 자동 재개')
+  })
   it('nodeUnresponsive_keepsExistingText', () => {
     const lines = runLogEvents([ev(3, 'NODE_UNRESPONSIVE', { message: '30분 동안 작업을 시작하지 않았습니다' })])
     expect(lines).toEqual([{ kind: 'unresponsive', id: 'ev-3', at: '2026-11-20T01:40:00Z', text: '담당 AI 반응 없음 — 30분 동안 작업을 시작하지 않았습니다' }])

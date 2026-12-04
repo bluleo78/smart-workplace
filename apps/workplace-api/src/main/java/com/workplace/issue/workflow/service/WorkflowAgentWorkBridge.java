@@ -269,7 +269,8 @@ public class WorkflowAgentWorkBridge {
    *
    * <ul>
    *   <li>INPUT_REQUIRED·REVIEW·COMPLETED·CANCELED·REJECTED → 409 {@code WORKFLOW_USE_MOVE}.
-   *       워크플로우에서 질문·검토·노드 끝내기는 노드 이동으로만 한다(원장 R9 — 작업만 끝내면 실행이 RUNNING 인 채 멈춘다)
+   *       워크플로우에서 질문·검토·노드 끝내기는 노드 이동으로만 한다(원장 R9 — 작업만 끝내면 실행이 RUNNING 인 채 멈춘다). 실행이 멈췄으면 반응 없음
+   *       멈춤의 담당 AI 에게만 같은 안내(이동이 멈춤을 풀어 준다), 그 밖의 멈춤에는 409 {@code WORKFLOW_NODE_SUSPENDED}
    *   <li>BLOCKED·AUTH_REQUIRED → 지금 node_run BLOCKED(waiting_reason = 보고 상태, error = note) + 실행
    *       SUSPENDED + 이벤트 NODE_BLOCKED
    *   <li>FAILED → node_run FAILED(error = note) + 실행 SUSPENDED + 이벤트 NODE_FAILED
@@ -294,9 +295,11 @@ public class WorkflowAgentWorkBridge {
     RunState runState = at.runState();
     // 진행만 알리는 보고(state 없음)는 상태를 바꾸지 않으므로 이동 규칙과 상관없다 — Set.of 는 null 을 물으면 NPE 라 먼저 거른다(코드 리뷰 I1).
     if (state != null && USE_MOVE_STATES.contains(state)) {
-      // 멈춘 노드는 이동을 받지 않으므로(WORKFLOW_NODE_SUSPENDED) 「이동을 쓰라」는 따를 수 없는 안내다 — 이동 거절과 같은 code 로 조치를 먼저
-      // 하라고 알린다(코드 리뷰 nit). 실행·작업은 그대로 두고 사람의 조치(/recover)를 기다린다.
-      if (runState.isSuspended()) {
+      // 멈춘 노드는 대개 이동을 받지 않으므로(WORKFLOW_NODE_SUSPENDED) 「이동을 쓰라」는 따를 수 없는 안내다.
+      // 이동 거절과 같은 code 로 조치를 먼저 하라고 알리고(코드 리뷰 nit), 실행·작업은 그대로 둔 채 사람의 조치(/recover)를 기다린다.
+      // 예외: 반응 없음(NODE_UNRESPONSIVE)으로 멈춘 방문의 담당 AI 는 이동으로 스스로 풀 수 있으므로(WP-2347) 풀지 않은 채 이동을 쓰라고
+      // 안내한다 — NODE_SUSPENDED 를 받으면 AI 가 사람의 다시 시도를 하염없이 기다린다(이슈 배경, PR #2116 리뷰).
+      if (runState.isSuspended() && !resumableByAgent(run, visit, runState, agentId)) {
         throw WorkflowException.fromViolation(MoveViolation.nodeSuspended());
       }
       throw WorkflowException.useMove();
@@ -356,14 +359,27 @@ public class WorkflowAgentWorkBridge {
   /**
    * {@code report_agent_work} 보고 경로(AgentWorkReportService)가 {@link #onAgentReport} 직전에 부르는 자동 재개
    * 다리(WP-2347) — 반응 없음(NODE_UNRESPONSIVE)으로 멈춘 방문의 담당 AI 가 보고했다면 살아 있다는 직접 증거라 멈춤이 근거를 잃으므로 먼저 푼다.
-   * 이어 부르는 {@link #onAgentReport} 는 풀린 모습(실행 RUNNING·방문 ACTIVE)으로 규칙을 그대로 적용하고, 그 규칙이 거절하면 같은 트랜잭션이
-   * 풀림까지 되돌린다. 담당 판정용 호출(서버 실행 끝)이나 서버 실행 실패의 BLOCKED 보고는 AI 가 살아 있다는 증거가 아니라 이 다리를 거치지 않는다.
+   * 이어 부르는 {@link #onAgentReport} 는 풀린 모습(실행 RUNNING·방문 ACTIVE)으로 규칙을 그대로 적용한다(풀린 뒤 거절은 일어나지 않아야 할
+   * STALE 뿐이고, 그때는 같은 트랜잭션이 풀림까지 되돌린다). 담당 판정용 호출(서버 실행 끝)이나 서버 실행 실패의 BLOCKED 보고는 AI 가 살아 있다는 증거가
+   * 아니라 이 다리를 거치지 않는다.
    *
    * <p>잠금: {@link #currentNodeAssignment} 가 이슈 행을 먼저 잠근다 — {@link #onAgentReport} 와 같은 순서.
    *
+   * <p>상태 없는(note·progress 만) 보고로 풀어도 곧바로 다시 멈추지 않는다 — 보고 경로가 같은 트랜잭션에서 시작 전(SUBMITTED) 행을 작업
+   * 중(WORKING)으로 바꾸고(AgentWorkService.startOrUpdateTracked) 행 갱신 시각을 지금으로 적어, 감시는 「시작 안 함」이 아니라 「소식
+   * 없음」 기준(마지막 소식 = 이 보고 시각)으로 다시 센다. 보고할 수 있는 상태에 SUBMITTED 는 없다.
+   *
+   * <p>이동 전용 상태({@link #USE_MOVE_STATES})는 풀지 않는다 — 이어 부르는 {@link #onAgentReport} 가 반응 없음 멈춤의 담당 AI
+   * 에게는 WORKFLOW_USE_MOVE(이동이 풀어 준다), 그 밖의 멈춤에는 WORKFLOW_NODE_SUSPENDED 로 거절하므로, 풀었다 되돌리는 쓰기에 기대지
+   * 않는다. 실패(FAILED)는 풀린 뒤 실패 사유로 다시 멈춘다.
+   *
+   * @param state 보고 상태(진행만 알리면 null)
    * @return 풀었으면 true
    */
-  public boolean resumeOnAgentReport(long issueId, long agentId) {
+  public boolean resumeOnAgentReport(long issueId, long agentId, String state) {
+    if (state != null && USE_MOVE_STATES.contains(state)) {
+      return false;
+    }
     NodeAssignment at = currentNodeAssignment(issueId, agentId);
     if (at == null) {
       return false;
@@ -382,35 +398,14 @@ public class WorkflowAgentWorkBridge {
    * FAILED→ACTIVE(error· waiting_reason 비움), 실행 SUSPENDED→RUNNING(노드·context 그대로, revision+1), 이벤트
    * NODE_RESUMED. 새 방문 진입이 아니라 일하던 AI 의 진행 행을 되돌리거나 다시 깨우지 않고 방문 수도 늘지 않는다. 부르는 쪽이 이슈 행을 먼저 잠근다.
    *
-   * <p>풀 조건: 실행 SUSPENDED · 지금 노드 agent_task · 지금 방문 FAILED · 그 방문의 가장 최근 멈춤 이벤트가
-   * NODE_UNRESPONSIVE(차단·실패 보고로 멈춘 실행은 조치로만 푼다) · 요청자가 노드 담당 AI. 안 맞거나 revision 비교 갱신이 실패하면 아무것도 쓰지
-   * 않고 false.
+   * <p>풀 조건은 {@link #resumableByAgent} 다. 안 맞거나 revision 비교 갱신이 실패하면 아무것도 쓰지 않고 false.
    *
    * @param via 풀게 한 요청 종류 — 이벤트에 이름(via)과 문구(reason)를 남긴다
    * @return 풀었으면 true
    */
   private boolean resumeIfUnresponsive(
       RunRow run, NodeRunRow visit, RunState state, long agentId, ResumeVia via, Instant now) {
-    if (!RunState.SUSPENDED.equals(run.status())
-        || visit == null
-        || !RunState.NODE_FAILED.equals(visit.status())
-        || run.currentNode() == null) {
-      return false;
-    }
-    Node node = state.model().nodes().get(run.currentNode());
-    if (node == null || !NodeTypes.AGENT_TASK.equals(node.type())) {
-      return false;
-    }
-    // 담당 AI 만 — 사람 담당의 이동·보고는 AI 가 살아 있다는 증거가 아니다. 메모리 판정을 먼저 하고 DB 조회는 쓰기 직전에 한다.
-    if (!new MoveActor(agentId, false).isAssignee(state)) {
-      return false;
-    }
-    boolean unresponsive =
-        runRepository
-            .findLatestVisitEvent(run.id(), WorkflowRunWriter.SUSPEND_EVENTS, visit.id())
-            .filter(e -> WorkflowRunWriter.NODE_UNRESPONSIVE.equals(e.type()))
-            .isPresent();
-    if (!unresponsive || agentsOf(List.of(agentId)).isEmpty()) {
+    if (!resumableByAgent(run, visit, state, agentId)) {
       return false;
     }
     if (!runRepository.compareAndAdvance(
@@ -442,6 +437,37 @@ public class WorkflowAgentWorkBridge {
   }
 
   /**
+   * 이 실행이 반응 없음(NODE_UNRESPONSIVE)으로 멈췄고 요청자가 그 방문의 담당 AI 라, 그 AI 의 보고·이동으로 스스로 풀 수 있는지
+   * 본다(WP-2347). 쓰기는 하지 않는다 — 자동 재개({@link #resumeIfUnresponsive})와, 풀지 않고 이동을 쓰라고 안내할지 가르는 보고
+   * 판정({@link #onAgentReport})이 같은 조건을 쓰게 한 곳에 둔다.
+   *
+   * <p>조건: 실행 SUSPENDED · 지금 노드 agent_task · 지금 방문 FAILED · 그 방문의 가장 최근 멈춤 이벤트가
+   * NODE_UNRESPONSIVE(차단·실패 보고·방문 한도로 멈춘 실행은 조치로만 푼다) · 요청자가 노드 담당 AI.
+   */
+  private boolean resumableByAgent(RunRow run, NodeRunRow visit, RunState state, long agentId) {
+    if (!RunState.SUSPENDED.equals(run.status())
+        || visit == null
+        || !RunState.NODE_FAILED.equals(visit.status())
+        || run.currentNode() == null) {
+      return false;
+    }
+    Node node = state.model().nodes().get(run.currentNode());
+    if (node == null || !NodeTypes.AGENT_TASK.equals(node.type())) {
+      return false;
+    }
+    // 담당 AI 만 — 사람 담당의 이동·보고는 AI 가 살아 있다는 증거가 아니다. 메모리 판정을 먼저 하고 DB 조회(멈춤 이벤트·AI 여부)는 맨 끝에 한다.
+    if (!new MoveActor(agentId, false).isAssignee(state)) {
+      return false;
+    }
+    boolean unresponsive =
+        runRepository
+            .findLatestVisitEvent(run.id(), WorkflowRunWriter.SUSPEND_EVENTS, visit.id())
+            .filter(e -> WorkflowRunWriter.NODE_UNRESPONSIVE.equals(e.type()))
+            .isPresent();
+    return unresponsive && !agentsOf(List.of(agentId)).isEmpty();
+  }
+
+  /**
    * 이동 요청이 반응 없음 자동 재개와 얽히는지 보고 이어 갈 revision 을 돌려준다(WP-2347) — 요청을 그대로 두면 되는 경우 null(이동 판정이 지금처럼
    * 판단한다). 부르는 쪽(WorkflowRunService.move)이 이슈 행을 잠근 뒤, 실행이 SUSPENDED 이거나 RUNNING 이면서 요청 revision 이
    * 낡았을 때만 부른다.
@@ -451,7 +477,7 @@ public class WorkflowAgentWorkBridge {
    *       값(R-1)이면 멈춤을 풀고 푼 뒤 revision(R+1)을 돌려준다 — 일하던 AI 는 멈추기 전 revision 을 들고 있어서다. 못 풀면 null.
    *   <li>실행 RUNNING: 보고가 먼저 실행을 풀어(R→R+1) 일하던 AI 가 들고 있던 값(R-1·R)이 낡아 보이는 경우를 좁게 받아 지금 revision 을
    *       돌려준다 — 요청 revision 이 지금-2 또는 지금-1 · 마지막 두 이벤트가 차례로 NODE_UNRESPONSIVE, NODE_RESUMED 이고 둘 다
-   *       지금 방문에 묶일 때만. 아니면 null.
+   *       지금 방문에 묶이고 그 NODE_RESUMED 를 일으킨 AI 가 요청자일 때만. 아니면 null.
    * </ul>
    *
    * 어느 쪽이든 요청자는 지금 노드 담당 AI 여야 한다. 부르는 쪽은 돌려받은 값을 요청의 expectedRevision 으로 바꿔 판정한다.
@@ -503,6 +529,11 @@ public class WorkflowAgentWorkBridge {
       if (!Objects.equals(WorkflowRunWriter.visitIdOf(objectMapper, e), visitId)) {
         return null;
       }
+    }
+    // 풀어 준 그 AI 만 받는다 — 함께 노드 담당인 사람·다른 AI 의 옛 revision 은 STALE. 재개는 담당 AI 만 일으키므로 행위자 일치가 곧
+    // 「요청자가 AI」다.
+    if (!Objects.equals(last.get(0).actorId(), agentId)) {
+      return null;
     }
     return run.revision();
   }
