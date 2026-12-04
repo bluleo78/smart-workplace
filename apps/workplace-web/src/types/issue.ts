@@ -232,6 +232,8 @@ export interface WorkflowSuspendedView {
   nodeName: string;
   suspendReason: SuspendReason | null;
   suspendedAt: string;
+  /** 멈춘 방문의 담당 사용자 — AI 작업 기록이 없어도 담당 칸을 채운다(없으면 빈 목록). */
+  assignees?: UserSummary[];
 }
 
 /** 사람 차례(WP-2265) — 워크플로우 실행이 사람의 결과 선택을 기다리는 노드. asking 은 질문 대기(returnTo 가 있는 노드). */

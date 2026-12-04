@@ -41,6 +41,14 @@ export function familyLastReport(it: IssueResponse, w: AgentWorkView): AgentWork
   return { ...w, updatedAt: family.lastReportAt, stale: w.stale && (family.stale ?? false) }
 }
 
+/** 멈춤(조치 필요)·사람 차례 행의 최근 보고 시각을 가족 기준으로 바꾼다(WP-2362 리뷰 후속). 서버는 가족을 가족 안 가장 늦은 시각(멈춘 시각·보고·사람 차례 진입)으로 정렬하므로,
+ *  가족 머리 행이 자기 시각만 보이면 하위가 더 늦게 멈춰 위로 올라온 행이 오래된 시각으로 보인다 — 자기 시각과 가족 최근 보고 중 늦은 쪽을 쓴다. 자기 시각이 없으면 없는 그대로. */
+export function familyReportAt(it: IssueResponse, ownAt: string | undefined): string | undefined {
+  const familyAt = it.aiGroup?.family?.lastReportAt
+  if (!ownAt || !familyAt) return ownAt
+  return Date.parse(familyAt) > Date.parse(ownAt) ? familyAt : ownAt
+}
+
 /** 서버 순서를 유지한 채 행 목록을 에픽 묶음/「에픽 없음」 묶음 항목으로 바꾼다. aiGroup 이 없는 행(이전 서버 응답)만 머리 없는 단독 행이다. */
 export function groupAiTasks(items: IssueResponse[]): AiTaskEntry[] {
   const out: AiTaskEntry[] = []

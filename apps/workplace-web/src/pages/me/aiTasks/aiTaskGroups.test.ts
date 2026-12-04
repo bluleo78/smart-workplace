@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { AgentWorkView, AiTaskFamily, AiTaskGroup, IssueResponse } from '@/types/issue'
 
-import { familyLastReport, groupAiTasks } from './aiTaskGroups'
+import { familyLastReport, familyReportAt, groupAiTasks } from './aiTaskGroups'
 
 const epicType = { id: 1, name: 'EPIC', colorToken: 'INDIGO', icon: 'Flag' }
 const it_ = (number: number, aiGroup: AiTaskGroup | null, extra: Partial<IssueResponse> = {}) =>
@@ -123,5 +123,21 @@ describe('familyLastReport', () => {
     expect(familyLastReport(head, ended)).toBe(ended)
     expect(familyLastReport(it_(2, none(1)), w)).toBe(w)
     expect(familyLastReport(it_(3, { ...none(1), family: { headNumber: 1 } }), w)).toBe(w)
+  })
+})
+
+// WP-2362 리뷰 후속 — 멈춤·사람 차례 행의 마지막 보고 시각을 서버 정렬(가족 최근 시각)과 맞춘다.
+describe('familyReportAt', () => {
+  const own = '2026-01-02T00:00:00Z'
+  it('가족 최근 보고가 더 늦으면 가족 시각을, 자기 시각이 늦으면 자기 시각을 쓴다', () => {
+    const later = it_(1, { ...none(1), family: { lastReportAt: '2026-01-05T00:00:00Z' } })
+    expect(familyReportAt(later, own)).toBe('2026-01-05T00:00:00Z')
+    const earlier = it_(1, { ...none(1), family: { lastReportAt: '2025-12-30T00:00:00Z' } })
+    expect(familyReportAt(earlier, own)).toBe(own)
+  })
+  it('자기 시각이 없거나 가족 값이 없으면 그대로', () => {
+    expect(familyReportAt(it_(1, { ...none(1), family: { lastReportAt: '2026-01-05T00:00:00Z' } }), undefined)).toBeUndefined()
+    expect(familyReportAt(it_(1, none(1)), own)).toBe(own)
+    expect(familyReportAt(it_(1, null), own)).toBe(own)
   })
 })

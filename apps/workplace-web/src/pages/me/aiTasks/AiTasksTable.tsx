@@ -29,7 +29,7 @@ import { isInactiveUser, withInactiveSuffix } from '@/lib/userStatus'
 import { cn } from '@/lib/utils'
 import type { AgentWorkView, IssueResponse } from '@/types/issue'
 
-import { type AiTaskEntry, familyLastReport, groupAiTasks } from './aiTaskGroups'
+import { type AiTaskEntry, familyLastReport, familyReportAt, groupAiTasks } from './aiTaskGroups'
 import { EpicHeadTitle, NoEpicHeadTitle } from './EpicHeadTitle'
 
 const DASH = <span className="text-muted-foreground">—</span>
@@ -50,13 +50,17 @@ const PROGRESS_COL_CLASS = 'hidden @min-[53.25rem]/ai:table-cell'
 export function AiTaskAssignee({ issue, work, testId }: { issue: IssueResponse; work: AgentWorkView | null; testId?: string }) {
   // 작업자 요약에도 서버가 active 를 싣는다(WP-1160) — 담당에서 빠진 작업자도 정지 여부를 안다.
   // 사람 차례만 있는 행(WP-2265)은 노드 담당(사람)이 담당자 — 여럿이면 +N.
-  const turn = humanTurnOnly(issue)
+  // 조치 필요 행(WP-2362)은 AI 작업 기록이 없으면 멈춘 방문의 담당이 담당자다 — 이슈 담당과 노드 담당이 달라도 「—」가 되지 않게.
+  const stuckUsers = work ? [] : (issue.workflowSuspended?.assignees ?? [])
+  const turn = stuckUsers.length ? null : humanTurnOnly(issue)
   // 노드 담당이 비면 이슈의 AI 담당으로 떨어지지 않고 빈 칸(「—」)으로 둔다 — 사람 차례의 담당자는 노드 담당뿐이다.
-  const u = turn
-    ? turn.assignees[0]
-    : (work?.worker ?? issue.assignees.find((a) => a.kind === 'AGENT') ?? issue.assignees[0])
+  const u = stuckUsers.length
+    ? stuckUsers[0]
+    : turn
+      ? turn.assignees[0]
+      : (work?.worker ?? issue.assignees.find((a) => a.kind === 'AGENT') ?? issue.assignees[0])
   if (!u) return DASH
-  const more = turn ? turn.assignees.length - 1 : (issue.agentWork?.length ?? 0) - 1
+  const more = stuckUsers.length ? stuckUsers.length - 1 : turn ? turn.assignees.length - 1 : (issue.agentWork?.length ?? 0) - 1
   // 좁은 폭에서 에이전트 유형 칸이 숨어도 도구를 알 수 있게 툴팁에 「이름 · 도구」(WP-917). 도구를 모르면 이름만.
   const tool = work?.tool ? agentToolLabel(work.tool) : null
   // 정지된 담당자는 담당자 칸·작업 목록처럼 회색 아바타 + 「(비활성)」(WP-1100).
@@ -84,7 +88,9 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
   const to = stateLinkPath(it, state)
   // 최근 보고·마지막 보고 — 조치 필요 행(WP-2362)은 멈춘 까닭·시각, 사람 차례만 있는 행(WP-2265)은 workflowTurn(진행률·에이전트 유형은 비움).
   // 살아 있는 AI 작업이 있어도 조치 필요가 우선이며 진행률·에이전트 유형 칸은 그 작업 그대로다.
-  const { note, lastAt } = reportLine(it)
+  const { note, lastAt: ownAt } = reportLine(it)
+  // 가족 머리 행은 하위까지 본 가장 최근 시각 기준 — 서버 정렬(가족 최근 시각)과 표시를 맞춘다.
+  const lastAt = familyReportAt(it, ownAt)
   return (
     <>
       <td>
