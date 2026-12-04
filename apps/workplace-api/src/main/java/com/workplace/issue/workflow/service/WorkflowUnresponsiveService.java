@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -247,6 +248,8 @@ public class WorkflowUnresponsiveService {
         aiAgentRepository.findLiveWorks(ids).stream()
             .collect(Collectors.groupingBy(WorkRow::workerId));
     List<AgentFacts> facts = new ArrayList<>();
+    // 이 이슈의 하위 키 집합 — 담당 AI 마다 재귀 쿼리를 되풀이하지 않게 필요할 때 한 번만 읽는다.
+    Supplier<Set<String>> descendants = memoize(() -> issueRepository.descendantKeys(issue.id()));
     for (AssigneeInfo a : agents) {
       LastSeen s = seen.get(a.id());
       boolean external = a.isExternalAgent();
@@ -266,7 +269,7 @@ public class WorkflowUnresponsiveService {
       if (issueKey != null
           && !held.isEmpty()
           && !held.contains(issueKey)
-          && holdsDescendant(issue, held)) {
+          && holdsDescendant(descendants.get(), held)) {
         List<String> withThis = new ArrayList<>(held);
         withThis.add(issueKey);
         held = withThis;
@@ -289,10 +292,24 @@ public class WorkflowUnresponsiveService {
     return facts;
   }
 
-  /** 들고 있는 키 중 이 이슈의 하위(손자 이하 포함) 이슈 키가 있는지 — 하위 키 집합은 DB 재귀 한 번으로 읽는다. */
-  private boolean holdsDescendant(IssueRow issue, List<String> held) {
-    Set<String> descendants = issueRepository.descendantKeys(issue.id());
+  /** 들고 있는 키 중 이 이슈의 하위(손자 이하 포함) 이슈 키가 있는지 — 하위 키 집합은 이슈마다 DB 재귀 한 번으로 읽어 넘긴다. */
+  private static boolean holdsDescendant(Set<String> descendants, List<String> held) {
     return held.stream().anyMatch(descendants::contains);
+  }
+
+  /** 처음 부를 때 한 번만 계산해 두는 공급자 — 하위 키 집합을 담당 AI 수만큼 다시 읽지 않으려는 것(스레드 하나에서만 쓴다). */
+  private static <T> Supplier<T> memoize(Supplier<T> source) {
+    Object[] box = new Object[1];
+    boolean[] done = new boolean[1];
+    return () -> {
+      if (!done[0]) {
+        box[0] = source.get();
+        done[0] = true;
+      }
+      @SuppressWarnings("unchecked")
+      T value = (T) box[0];
+      return value;
+    };
   }
 
   /**
@@ -321,6 +338,8 @@ public class WorkflowUnresponsiveService {
       a.put("name", f.name());
       a.put("lastSeenAt", f.lastSeenAt() == null ? null : f.lastSeenAt().toString());
       a.put("lastReportAt", f.rowUpdatedAt() == null ? null : f.rowUpdatedAt().toString());
+      // 마지막 하트비트(WP-2352) — 문구의 경과 시간은 보고·하트비트 중 늦은 쪽이라 payload 에도 함께 남긴다.
+      a.put("heartbeatAt", f.rowHeartbeatAt() == null ? null : f.rowHeartbeatAt().toString());
       a.put("busyKeys", verdicts.get(i).busyKeys());
       agents.add(a);
     }

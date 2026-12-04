@@ -193,6 +193,10 @@ public class AiTaskRepository {
     final Field<Boolean> hasLiveCol;
     final Field<Integer> liveRank;
     final Field<OffsetDateTime> liveAt;
+
+    /** 살아 있는 작업의 마지막 소식(보고·하트비트 중 늦은 쪽, WP-2352) — 가족 무소식 판정 전용. */
+    final Field<OffsetDateTime> liveNewsAt;
+
     final Field<Boolean> humanLive;
     final Field<Boolean> myLive;
 
@@ -255,6 +259,15 @@ public class AiTaskRepository {
               .as("w_has_live"));
       cols.add(min(stateRankCase()).filterWhere(live).as("w_live_rank"));
       cols.add(max(AGENT_WORK.UPDATED_AT).filterWhere(live).as("w_live_at"));
+      // 마지막 소식(WP-2352) — 보고(updated_at)와 하트비트(heartbeat_at) 중 늦은 쪽. 가족 무소식 판정이 stale() 과 같은 기준으로
+      // 읽는다.
+      // 정렬·화면의 마지막 보고 시각(w_live_at)은 하트비트마다 흔들리면 안 되므로 따로 둔다.
+      cols.add(
+          max(DSL.greatest(
+                  AGENT_WORK.UPDATED_AT,
+                  DSL.coalesce(AGENT_WORK.HEARTBEAT_AT, AGENT_WORK.UPDATED_AT)))
+              .filterWhere(live)
+              .as("w_live_news_at"));
       cols.add(DSL.boolOr(live.and(human)).as("w_human_live"));
       if (!all) cols.add(DSL.boolOr(live.and(mine)).as("w_my_live"));
       // 살아 있는 작업 중 무소식(작업 중인데 마지막 보고가 2시간 넘게 지남)이 있는지 — 가족 머리의 무소식 판정에 쓴다(WP-1800).
@@ -301,6 +314,7 @@ public class AiTaskRepository {
       hasLiveCol = table.field("w_has_live", Boolean.class);
       liveRank = table.field("w_live_rank", Integer.class);
       liveAt = table.field("w_live_at", OffsetDateTime.class);
+      liveNewsAt = table.field("w_live_news_at", OffsetDateTime.class);
       humanLive = table.field("w_human_live", Boolean.class);
       myLive = all ? null : table.field("w_my_live", Boolean.class);
       turnAt = table.field("w_turn_at", OffsetDateTime.class);
@@ -369,9 +383,12 @@ public class AiTaskRepository {
           .otherwise(tier(allDoneId, humanDoneId, myDoneId));
     }
 
-    /** 가족 최근 보고 재료 — 살아 있는 작업의 마지막 보고 시각, 없고 사람 차례만 있으면 그 방문 진입 시각(sortAt 과 같은 기준). */
+    /**
+     * 가족 최근 소식 재료 — 살아 있는 작업의 마지막 소식(보고·하트비트 중 늦은 쪽, WP-2352), 없고 사람 차례만 있으면 그 방문 진입 시각. 하트비트로만 살아
+     * 있는 하위 행의 가족이 무소식으로 보이지 않게 한다.
+     */
     Field<OffsetDateTime> liveOrTurnAt() {
-      return when(hasLive(), liveAt).when(turnOnly, turnAt);
+      return when(hasLive(), liveNewsAt).when(turnOnly, turnAt);
     }
 
     /** 정렬 키 1 — 살아 있는 작업 중 가장 급한 상태의 순위, 없거나 모르는 상태뿐이면 맨 뒤(NO_WORK_RANK). */
