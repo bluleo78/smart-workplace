@@ -2112,3 +2112,49 @@ test('워크플로우의 내 노드(③-2)는 동시 진행 상한을 받지 않
   const def = lineWith(skillBody, '- **시작 전 후보**');
   includesAll(def, ['③-1 은 새 작업(⑤⑥)처럼 세고 상한·`HOLD` 를 받는다', '③-2(워크플로우의 내 노드)는 `HOLD` 만 받고 상한은 받지 않는다'], '시작 전 후보 정의');
 });
+
+test('fulltest-green.md: green.md 는 현재 상태 두 줄만 두고 덧붙이지 않으며 커진 파일은 green.log 로 옮긴다 (WP-2337)', () => {
+  const g = workLoop('fulltest-green.md');
+  const fmt = section(g, '\n**green.md 형식(WP-2337)**', '\n1. **언제**');
+  assert.ok(fmt.length > 100, 'green.md 형식 절이 없다');
+  includesAll(fmt, [
+    '`green: <sha> <KST 시각>`',
+    '`풀테스트: <sha> 시작 <KST 시각> 끝날 시각 <HH:MM>`',
+    '**덧붙이지 않고 그 줄을 바꾼다**',
+    '`확인(…)`',
+    '`머지(…)`',
+    '`green.log`',
+    '이미 커진 파일',
+    // 짧은 sha 도 rev-parse 40자 sha 의 앞부분이면 같은 줄로 본다.
+    '`git rev-parse origin/green` 의 sha 와 같은 줄',
+    '짧은 sha(예: `042ff45cf`)여도 rev-parse 한 40자 sha 의 앞부분이면 같은 것으로 본다',
+    '맨 아래(가장 최근) 한 줄만 둔다',
+    // `none` 일 때만 낡은 줄 — `lost` 는 풀테스트가 죽은 것이라 머지 멈춤을 풀면 안 된다.
+    '`none`(작업 파일이 아예 없음)이면 낡은 줄이므로 지워',
+    '`running`·`passed`·`failed`(실패해 고치는 중)·`lost`',
+    '`lost` 를 낡은 줄로 보아 지우면',
+    '` lost <n>회` 가 붙는다',
+    '승인한 순서는 각 이슈에 남긴 `[머지 대기]` 글의 시각이 정한다',
+    '`green:` 이 첫 줄, `풀테스트:` 가 둘째 줄',
+  ], 'green.md 형식');
+  const step1 = section(g, '\n1. **언제**', '\n2. **띄우기**');
+  // 1번은 fetch 뒤 status 를 먼저 읽고 그 결과로 정리한다 — status 읽기가 정리보다 앞에 온다.
+  assert.ok(step1.includes('먼저 `bg-job status "<MAIN>" green` 을 읽고'), '1번은 status 를 먼저 읽는다');
+  assert.ok(step1.includes('그 결과로 정리한다(정리가 `origin/green` 과 이 status 를 읽는다)'), '1번은 status 결과로 정리한다');
+  assertBefore(step1, '먼저 `bg-job status "<MAIN>" green` 을 읽고', '그 결과로 정리한다');
+  // lost — 줄을 지우지 않고(머지 멈춤 유지) 횟수를 줄에 세며, 두 번 잇달아면 그 자리에서 돌린다.
+  assert.ok(step1.includes('`running`·`lost` 도 아니고 끝난 결과도 없고 `origin/main` 이 `origin/green` 과 같으면 할 것이 없다'));
+  includesAll(step1, ['`lost` 면 `풀테스트:` 줄을 지우지 않고(머지 멈춤 유지)', '` lost 1회` 를 더하고 2번으로 다시 띄운다', '이미 ` lost 1회` 가 있으면(두 번 잇달아) 이번에는 백그라운드로 넘기지 않고 그 자리에서 기다리며 돌린다'], '1번 lost');
+  // 띄우기·통과 단계는 줄을 바꿔 적는다(덧붙이지 않는다).
+  const step2 = section(g, '\n2. **띄우기**', '\n3. **통과**');
+  assert.ok(step2.includes('줄을 바꿔 적는다'), '2번은 풀테스트 줄을 바꿔 적는다');
+  assert.ok(step2.includes('줄 끝의 ` lost <n>회` 는 그대로 두고, 그 밖의 이유'), '2번은 lost 로 다시 띄울 때만 횟수를 지우지 않는다');
+  assert.ok(step2.includes('(4번 실패를 고친 뒤·새 `origin/main` 으로 다시 띄움)면 지운다'), '2번은 실패 뒤 다시 띄울 때 lost 횟수를 지운다');
+  const step3 = section(g, '\n3. **통과**', '\n4. **실패**');
+  assert.ok(step3.includes('줄을 바꿔 적고(덧붙이지 않는다)'), '3번은 green 줄을 바꿔 적는다');
+  // 머지 멈춤이 보는 `풀테스트:` 줄과 승인 순서 머지는 그대로다.
+  assert.ok(step3.includes('`풀테스트:` 줄을 지운 뒤'));
+  assert.ok(step3.includes('승인한 순서대로 하나씩 머지한다'));
+  // 승인 순서의 근거 — 이슈 notes 에 시각이 없어 `[머지 대기]` 글 시각으로 정하고, 없으면 PR 번호 순.
+  includesAll(step3, ['`[머지 대기]` 글', '작성 시각이 이른 순', '글을 찾지 못하면 PR 번호가 작은 순'], '3번 승인 순서');
+});
