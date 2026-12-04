@@ -31,6 +31,10 @@ for f in "$GW_HEARTBEATS"/*; do
   case "$pid" in '' | *[!0-9]*) continue ;; esac
   # 죽은 세션의 남은 파일은 건너뛴다(정리는 gw_prune_sessions 몫).
   gw_pid_alive "$pid" || continue
+  # pid 가 다른 프로세스에 다시 쓰였으면(파일 이름의 시작 시각과 지금 시작 시각이 다름) 옛 세션의 파일이다 — 엉뚱한 이슈에 보내지 않는다.
+  # 시작 시각을 읽지 못하면(ps 일시 실패) gw_prune_sessions 처럼 산 pid 로 보고 둔다.
+  cur=$(gw_proc_key "$pid" 2>/dev/null) || cur=""
+  [ -z "$cur" ] || [ "$cur" = "$k" ] || continue
   gw_turn_is_under "$pid" || continue
   issue=$(sed -n 1p "$f" 2>/dev/null)
   gw_valid_issue_key "$issue" || continue

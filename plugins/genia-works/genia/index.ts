@@ -277,6 +277,8 @@ export default function (genia: any) {
 
   genia.on('agent_end', async (e: any) => {
     lastText = lastAssistantText(e?.messages)
+    // 턴이 중단돼 agent_settled 가 오지 않아도 하트비트 타이머가 남지 않게 여기서도 멈춘다(WP-2354 리뷰 후속). 멈추는 것은 몇 번 불려도 안전하다.
+    stopHeartbeat()
   })
 
   genia.on('agent_settled', async (_e: any, ctx: any) => {
