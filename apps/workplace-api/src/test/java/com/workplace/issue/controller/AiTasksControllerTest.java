@@ -1426,6 +1426,26 @@ class AiTasksControllerTest extends IntegrationTestBase {
   }
 
   @Test
+  void 하트비트로만_살아_있는_하위가_있어도_부모는_무소식이_아니고_마지막_보고_시각은_그대로다_WP2352() throws Exception {
+    long p = issue("P", me);
+    long c = issue("C", me);
+    setParent(c, p);
+    for (long id : List.of(p, c)) assign(id, agent);
+    work(p, agent, "WORKING", REF.minus(Duration.ofHours(15)));
+    Instant reported = REF.minus(Duration.ofHours(10));
+    work(c, agent, "WORKING", reported);
+    // 하위의 보고는 10시간 전이지만 하트비트는 방금이다 — 보고(updated_at)는 건드리지 않는다.
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.HEARTBEAT_AT, Instant.now().atOffset(java.time.ZoneOffset.UTC))
+        .where(AGENT_WORK.ISSUE_ID.eq(c))
+        .execute();
+    JsonNode f = rowOf(getJson("/api/v1/me/ai-tasks?size=100"), "P").at("/aiGroup/family");
+    assertThat(f.get("stale").asBoolean()).isFalse();
+    // 화면의 마지막 보고 시각은 하트비트로 앞으로 가지 않는다.
+    assertThat(Instant.parse(f.get("lastReportAt").asString())).isEqualTo(reported);
+  }
+
+  @Test
   void 하위가_없는_행에는_family_가_없다_WP1800() throws Exception {
     seedEpicGroup();
     for (JsonNode it : getJson("/api/v1/me/ai-tasks?size=100").get("items"))

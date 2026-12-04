@@ -204,6 +204,10 @@ public class AiTaskRepository {
     final Field<Boolean> hasLiveCol;
     final Field<Integer> liveRank;
     final Field<OffsetDateTime> liveAt;
+
+    /** 살아 있는 작업의 마지막 소식(보고·하트비트 중 늦은 쪽, WP-2352) — 가족 무소식 판정 전용. */
+    final Field<OffsetDateTime> liveNewsAt;
+
     final Field<Boolean> humanLive;
     final Field<Boolean> myLive;
 
@@ -276,6 +280,15 @@ public class AiTaskRepository {
               .as("w_has_live"));
       cols.add(min(stateRankCase()).filterWhere(live).as("w_live_rank"));
       cols.add(max(AGENT_WORK.UPDATED_AT).filterWhere(live).as("w_live_at"));
+      // 마지막 소식(WP-2352) — 보고(updated_at)와 하트비트(heartbeat_at) 중 늦은 쪽. 가족 무소식 판정이 stale() 과 같은 기준으로
+      // 읽는다.
+      // 정렬·화면의 마지막 보고 시각(w_live_at)은 하트비트마다 흔들리면 안 되므로 따로 둔다.
+      cols.add(
+          max(DSL.greatest(
+                  AGENT_WORK.UPDATED_AT,
+                  DSL.coalesce(AGENT_WORK.HEARTBEAT_AT, AGENT_WORK.UPDATED_AT)))
+              .filterWhere(live)
+              .as("w_live_news_at"));
       cols.add(DSL.boolOr(live.and(human)).as("w_human_live"));
       if (!all) cols.add(DSL.boolOr(live.and(mine)).as("w_my_live"));
       // 살아 있는 작업 중 무소식(작업 중인데 마지막 보고가 2시간 넘게 지남)이 있는지 — 가족 머리의 무소식 판정에 쓴다(WP-1800).
@@ -326,6 +339,7 @@ public class AiTaskRepository {
       hasLiveCol = table.field("w_has_live", Boolean.class);
       liveRank = table.field("w_live_rank", Integer.class);
       liveAt = table.field("w_live_at", OffsetDateTime.class);
+      liveNewsAt = table.field("w_live_news_at", OffsetDateTime.class);
       humanLive = table.field("w_human_live", Boolean.class);
       myLive = all ? null : table.field("w_my_live", Boolean.class);
       turnAt = table.field("w_turn_at", OffsetDateTime.class);
@@ -403,6 +417,14 @@ public class AiTaskRepository {
     /** 가족 최근 보고 재료 — 살아 있는 작업의 마지막 보고 시각, 없고 사람 차례만 있으면 그 방문 진입 시각(sortAt 과 같은 기준). */
     Field<OffsetDateTime> liveOrTurnAt() {
       return when(liveSusp, suspAt).when(hasLive(), liveAt).when(turnOnly, turnAt);
+    }
+
+    /**
+     * 가족 무소식 판정 재료 — 살아 있는 작업의 마지막 소식(보고·하트비트 중 늦은 쪽, WP-2352), 없고 사람 차례만 있으면 그 방문 진입 시각. 하트비트로만 살아
+     * 있는 하위 행의 가족이 무소식으로 보이지 않게 한다. 화면에 보이는 시각은 liveOrTurnAt 이다.
+     */
+    Field<OffsetDateTime> liveOrTurnNewsAt() {
+      return when(hasLive(), liveNewsAt).when(turnOnly, turnAt);
     }
 
     /** 정렬 키 1 — 살아 있는 작업 중 가장 급한 상태의 순위, 없거나 모르는 상태뿐이면 맨 뒤(NO_WORK_RANK). */
@@ -615,6 +637,9 @@ public class AiTaskRepository {
                         // 살아 있는 작업의 마지막 보고 시각(가족 최근 보고). sortAt()·rank() 처럼 hasLive() 로 감싼다 —
                         // 완료 보기의 닫힌 하위에 종료되지 않은 작업 행이 남아 있어도 가족 lastReportAt 에 섞이지 않게.
                         w.liveOrTurnAt().as("b_live_at"),
+                        // 무소식 판정 전용 — 보고·하트비트 중 늦은 쪽. 화면의 마지막 보고 시각(b_live_at)은 하트비트로 흔들리지 않게 따로
+                        // 둔다.
+                        w.liveOrTurnNewsAt().as("b_live_news_at"),
                         // 이 행의 살아 있는 작업 중 무소식이 있는지(가족 머리 무소식 판정) — 같은 이유로 살아 있을 때만.
                         when(w.hasLive(), w.liveStale).as("b_stale_self"))
                     .from(ISSUE)
@@ -668,6 +693,7 @@ public class AiTaskRepository {
     Field<Long> fEndedWork = family.field("b_ended_work", Long.class);
     Field<Integer> fNumber = family.field("b_number", Integer.class);
     Field<OffsetDateTime> fLiveAt = family.field("b_live_at", OffsetDateTime.class);
+    Field<OffsetDateTime> fLiveNewsAt = family.field("b_live_news_at", OffsetDateTime.class);
     Field<Boolean> fStaleSelf = family.field("b_stale_self", Boolean.class);
     Field<Long> fKey = family.field("f_key", Long.class);
     Condition isFamilyHead = fKey.eq(fId);
@@ -692,6 +718,7 @@ public class AiTaskRepository {
                 min(fRank).over(partitionBy(fKey)).as("f_rank"),
                 max(fSortAt).over(partitionBy(fKey)).as("f_sort_at"),
                 max(fLiveAt).over(partitionBy(fKey)).as("f_live_at"),
+                max(fLiveNewsAt).over(partitionBy(fKey)).as("f_live_news_at"),
                 count().over(partitionBy(fKey)).as("f_size"),
                 max(when(isFamilyHead, fNumber)).over(partitionBy(fKey)).as("f_head_number"),
                 DSL.boolOr(DSL.condition(when(isFamilyHead, fStaleSelf)))
@@ -732,6 +759,7 @@ public class AiTaskRepository {
     Field<Integer> rFamilyRank = sorted.field("f_rank", Integer.class);
     Field<OffsetDateTime> rFamilySortAt = sorted.field("f_sort_at", OffsetDateTime.class);
     Field<OffsetDateTime> rFamilyLiveAt = sorted.field("f_live_at", OffsetDateTime.class);
+    Field<OffsetDateTime> rFamilyLiveNewsAt = sorted.field("f_live_news_at", OffsetDateTime.class);
     Field<Integer> rFamilySize = sorted.field("f_size", Integer.class);
     Field<Integer> rFamilyHeadNumber = sorted.field("f_head_number", Integer.class);
     Field<Boolean> rFamilyHeadStale = sorted.field("f_head_stale", Boolean.class);
@@ -745,7 +773,7 @@ public class AiTaskRepository {
     Field<Boolean> familyStale =
         field(
                 DSL.condition(rFamilyHeadStale)
-                    .and(rFamilyLiveAt.le(AgentWorkRepository.staleBefore())))
+                    .and(rFamilyLiveNewsAt.le(AgentWorkRepository.staleBefore())))
             .as("f_stale");
 
     List<SelectField<?>> fields = new ArrayList<>(Arrays.asList(IssueRepository.ROW_FIELDS));
