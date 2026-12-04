@@ -13,6 +13,7 @@ import { renderScreen } from '@/test/renderScreen'
 import type { IssueDetailResponse, IssueHistoryEntry } from '@/types/issue'
 
 import { createHistoryEntry, createIssue, createIssueDetail } from '../../../e2e/factories/issue.factory'
+import { NOT_CONNECTED_DEVELOPMENT } from '../../../e2e/factories/issueDevelopment.factory'
 import { makeEpicType } from '../../../e2e/factories/issueType.factory'
 import { createMember } from '../../../e2e/factories/project.factory'
 import { IssueBodyTabs } from './components/IssueBodyTabs'
@@ -41,7 +42,11 @@ async function openHistory(
   const detail = createIssueDetail({ history })
   // 타임라인이 이슈 id 로 실행을 구독한다 — 실행을 주면 그 path·지금 단계를, 안 주면 실행 없음 응답을 쓴다.
   const run = workflowRun ? { ...NO_RUN, runId: 1, status: 'RUNNING', ...workflowRun } : NO_RUN
-  const runHandlers = [http.get(`/api/v1/issues/${detail.summary.id}/workflow`, () => HttpResponse.json(run))]
+  const runHandlers = [
+    http.get(`/api/v1/issues/${detail.summary.id}/workflow`, () => HttpResponse.json(run)),
+    // 활동 탭 묶음이 개발 정보(WP-2341)도 조회한다 — 연결 안 됨(개발 탭 없음)으로 답한다.
+    http.get(`/api/v1/projects/${KEY}/issues/1/development`, () => HttpResponse.json(NOT_CONNECTED_DEVELOPMENT)),
+  ]
   const view = renderScreen(
     <IssueBodyTabs projectKey={KEY} issueNumber={1} issueId={detail.summary.id} comments={detail.comments} history={detail.history} canReact {...extra} />,
     { path: `/projects/${KEY}/issues/1`, handlers: [http.get(`/api/v1/projects/${KEY}/members`, () => HttpResponse.json([OWNER])), ...runHandlers] },

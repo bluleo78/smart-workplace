@@ -6,6 +6,7 @@ import { createTokenResponse, createUser } from '../factories/auth.factory'
 import { createMailSettings } from '../factories/mailSettings.factory'
 import { createMailSignature } from '../factories/mailSignature.factory'
 import { defaultNotificationSettings } from '../factories/notificationSettings.factory'
+import { NOT_CONNECTED_DEVELOPMENT } from '../factories/issueDevelopment.factory'
 import { defaultRelationTypes } from '../factories/issueRelation.factory'
 import { seedStatuses } from '../factories/projectStatus.factory'
 import { createEmptyWorkProfile } from '../factories/workProfile.factory'
@@ -108,6 +109,7 @@ export async function setupAuthMocks(page: Page, user: UserResponse, roles: Role
   // components(WP-933): 이슈 상세·만들기·목록 필터가 구성요소 목록을 부른다 — 빈 목록이면 칸·필터가 숨는다(기존 화면 그대로).
   // versions(WP-888): 이슈 상세·목록 필터·타임라인이 버전 목록을 부른다 — 빈 목록이면 칸·필터·레인이 숨는다.
   // worklogs(WP-2306): 이슈 상세 「시간」 절이 작업 기록을 부른다 — 빈 목록이면 최근 기록 줄이 없다.
+  // development(WP-2341): 이슈 상세 활동 섹션이 GitLab 개발 정보를 부른다 — 연결 안 됨 객체면 「개발」 탭이 없다(vitest baseHandlers 와 같은 응답).
   // 메일 서버 메일함 목록(/mail/accounts/{id}/folders, WP-961) — 메일 사이드바가 늘 조회한다. 빈 목록 = 보관·내 메일함 숨김.
   const projectLists = /^\/api\/v1\/projects\/[^/]+\/(cycles|types|milestones|labels|members|saved-views|components|versions)$/
   const issueLists = /^\/api\/v1\/projects\/[^/]+\/issues\/\d+\/(cycles|drive-links|worklogs)$/
@@ -117,6 +119,18 @@ export async function setupAuthMocks(page: Page, user: UserResponse, roles: Role
     (route) =>
       route.request().method() === 'GET'
         ? route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+        : route.fallback(),
+  )
+  const developmentPath = /^\/api\/v1\/projects\/[^/]+\/issues\/\d+\/development$/
+  await page.route(
+    (url) => developmentPath.test(url.pathname),
+    (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify(NOT_CONNECTED_DEVELOPMENT),
+          })
         : route.fallback(),
   )
   // WP-1684: 이슈 상세의 하위 목록은 에픽·일반 이슈 모두 /children 으로 받는다(예전 일반 이슈는 목록 검색의 parent 필터라 목록 스텁이 받아 줬다).
