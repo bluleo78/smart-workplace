@@ -149,6 +149,24 @@ describe('planReconcile', () => {
   });
 });
 
+describe('collectActual workNode', () => {
+  const secret = (annotations?: Record<string, string>): V1Secret => ({
+    metadata: { name: 'agent-1', labels: { ...MANAGED, 'genia.works/agent': '1' }, annotations },
+  });
+
+  it('Secret 의 work-node 어노테이션을 workNode 로 읽는다', () => {
+    const [a] = collectActual({ pods: [], pvcs: [], secrets: [secret({ 'genia.works/work-node': 'node-a' })], configMaps: [] });
+    expect(a?.workNode).toBe('node-a');
+  });
+
+  it('어노테이션이 없거나 비어 있으면 undefined', () => {
+    const none = collectActual({ pods: [], pvcs: [], secrets: [secret()], configMaps: [] });
+    expect(none[0]?.workNode).toBeUndefined();
+    const empty = collectActual({ pods: [], pvcs: [], secrets: [secret({ 'genia.works/work-node': '' })], configMaps: [] });
+    expect(empty[0]?.workNode).toBeUndefined();
+  });
+});
+
 describe('checkImages', () => {
   const allowed = ['docker.io/iacloudops/genia-works-agent-', 'docker:'];
 

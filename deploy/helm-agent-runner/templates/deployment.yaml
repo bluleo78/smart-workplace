@@ -87,6 +87,20 @@ spec:
             {{- if eq $workDiskType "hostPath" }}
             - name: AGENT_WORK_HOST_PATH
               value: {{ $workDisk.hostPath | default "/var/lib/genia-agents" | quote }}
+            # 떠난 AI 의 노드 폴더 정리(WP-2358) — 노드 폴더(hostPath)일 때만. graceDays 0 은 「끔」이라 default 로 7 이 되지 않게 hasKey 로 본다.
+            # 정수가 아닌 값(문자열·소수·null)은 int64 변환이 조용히 0(= 끔)으로 만들므로 렌더를 실패시킨다 — 정리를 꺼 두려는 의도가 아니면 폴더가 영영 안 지워진다
+            {{- $sweep := $workDisk.sweep | default dict }}
+            {{- $graceDays := 7 }}
+            {{- if hasKey $sweep "graceDays" }}
+            {{- $graceDays = $sweep.graceDays }}
+            {{- end }}
+            {{- if not (and (has (kindOf $graceDays) (list "int" "int64" "float64")) (eq (float64 $graceDays) (floor (float64 $graceDays)))) }}
+            {{- fail (printf "agent.workDisk.sweep.graceDays 는 정수(0~365)여야 합니다 — 받은 값: %v" $graceDays) }}
+            {{- end }}
+            - name: WORK_SWEEP_GRACE_DAYS
+              value: {{ $graceDays | int64 | quote }}
+            - name: WORK_SWEEP_IMAGE
+              value: {{ $sweep.image | default "busybox:1.37" | quote }}
             {{- end }}
             {{- if and (eq $workDiskType "pvc") .Values.agent.storageClass }}
             - name: AGENT_STORAGE_CLASS

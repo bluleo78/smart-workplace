@@ -61,6 +61,9 @@ export function runnerConfig(overrides: Partial<RunnerConfig> = {}): RunnerConfi
     terminationGraceSeconds: 60,
     imagePullSecrets: [],
     serviceAccounts: {},
+    // 기존 테스트가 정리 기능 없이 돌도록 기본은 끔(0) — 정리 테스트만 일수를 덮어쓴다(WP-2358)
+    workSweepGraceDays: 0,
+    workSweepImage: 'busybox:1.37',
     ...overrides,
   };
 }

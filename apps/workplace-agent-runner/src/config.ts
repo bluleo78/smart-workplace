@@ -69,6 +69,16 @@ export interface RunnerConfig {
   /** AI Pod 이미지를 받을 때 쓸 pull secret 이름들(이 네임스페이스에 미리 만든 것) — 작업 공간 이미지가 비공개 레지스트리(Docker Hub iacloudops)에 있다. */
   imagePullSecrets: string[];
   /**
+   * 떠난 AI 의 노드 작업 폴더를 지우기까지의 유예 기간(일, WP-2358) — hostPath 방식에서 AI 가 desired 를 떠난 뒤 이만큼 지나면 정리한다.
+   * 0 이면 정리 기능을 끈다(노드 폴더를 늘 남겨 두던 기존 동작). 실수로 빠진 AI 를 되살릴 여유를 주려고 기본 7일.
+   */
+  workSweepGraceDays: number;
+  /**
+   * 노드 폴더를 지우는 정리 Pod 의 이미지(WP-2358) — 셸·rm·du 가 있어야 한다. runner 이미지는 distroless 라
+   * 셸이 없어 그 이미지를 재사용할 수 없으므로 따로 둔다(기본 busybox:1.37).
+   */
+  workSweepImage: string;
+  /**
    * 쿠버네티스 API 를 쓸 수 있게 할 AI 와 그 ServiceAccount(WP-2135) — AI 사용자 id → 이 네임스페이스의 ServiceAccount 이름.
    * 배포 담당 AI 처럼 클러스터 권한이 필요한 AI 만 여기 적는다. Helm `agent.serviceAccounts` 로만 정해지고 Works 에서는 바꿀 수 없다 —
    * Works 관리자(또는 Works 가 뚫린 경우)가 임의의 AI 에 클러스터 권한을 붙이지 못하게. 권한(Role·RoleBinding)은 클러스터 운영자가 따로 만든다.
@@ -279,6 +289,9 @@ const envSchema = z
       DIND_RESOURCES: jsonEnv('DIND_RESOURCES', dindResourcesSchema, DEFAULT_DIND_RESOURCES),
       AGENT_IMAGE_PULL_SECRETS: csvEnv,
       AGENT_SERVICE_ACCOUNTS: jsonEnv('AGENT_SERVICE_ACCOUNTS', serviceAccountsSchema, {}),
+      // 떠난 AI 의 노드 작업 폴더 정리(WP-2358) — 0 이면 끔. 1년을 넘는 유예는 사실상 정리를 안 하는 것이라 막는다.
+      WORK_SWEEP_GRACE_DAYS: intEnv('7', 0, 365, 'WORK_SWEEP_GRACE_DAYS 는 0~365 의 정수여야 합니다'),
+      WORK_SWEEP_IMAGE: optionalStr('busybox:1.37'),
     })
     .transform((e, ctx): Omit<RunnerConfig, 'runnerToken'> & { tokenFile: string } => {
       // 디스크 요청 — 켜졌고 값이 있을 때만 수량을 검사한다(꺼져 있으면 값이 틀려도 무시). 0 이하·해석 불가는 시작 실패.
@@ -315,6 +328,8 @@ const envSchema = z
         terminationGraceSeconds: e.TERMINATION_GRACE_SECONDS,
         imagePullSecrets: e.AGENT_IMAGE_PULL_SECRETS,
         serviceAccounts: e.AGENT_SERVICE_ACCOUNTS,
+        workSweepGraceDays: e.WORK_SWEEP_GRACE_DAYS,
+        workSweepImage: e.WORK_SWEEP_IMAGE as string,
       };
     });
 

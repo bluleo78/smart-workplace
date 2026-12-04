@@ -41,6 +41,12 @@ agent:
   workDisk:
     type: hostPath
     hostPath: /var/lib/genia-agents
+    # 떠난 AI 의 노드 작업 폴더 정리(WP-2358) — hostPath 방식에서만 쓴다. AI 가 desired 에서 빠진 뒤 graceDays 일이 지나면
+    # runner 가 정리 Pod 를 띄워 그 노드의 <hostPath>/agent-<id> 를 지운다(실수로 뺀 AI 를 되살릴 여유). 0 이면 끈다(폴더를 늘 남김).
+    sweep:
+      graceDays: 7
+      # 정리 Pod 이미지 — 셸·rm·du 가 있는 이미지여야 한다(runner 이미지는 distroless 라 쓸 수 없다). 사내 레지스트리면 그 경로로.
+      image: busybox:1.37
   # AI Pod 디스크 요청값(WP-2359) — ephemeral-storage requests 를 Pod 에 둬 노드 배치를 예약한다(hostPath 는 kubelet 이 디스크로
   # 세지 않아서, 안 두면 한 노드에 AI 가 몰려도 스케줄러가 모른다). work 는 hostPath 방식에서만 agent 컨테이너에,
   # dind 는 dind.storageLimit 와 같은 값이 들어간다. quota.hard 에 requests.ephemeral-storage 는 걸지 않는다 — 쿼터가 그 자원을

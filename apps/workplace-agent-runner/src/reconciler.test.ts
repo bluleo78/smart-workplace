@@ -1,9 +1,10 @@
 // Reconciler — 가짜 클러스터·Works 로 조정 한 회차씩 돌려 Review Focus(키 재발급 폭주·applyNow·STOPPED)를 단언한다.
 import { describe, expect, it, vi } from 'vitest';
-import type { V1PersistentVolumeClaim, V1Pod, V1Secret } from '@kubernetes/client-node';
+import type { V1ConfigMap, V1PersistentVolumeClaim, V1Pod, V1Secret } from '@kubernetes/client-node';
 import { ClusterCheck, ReconcileLoop, Reconciler, type ReconcileResult } from './reconciler.js';
 import { ClusterError } from './k8s/cluster.js';
 import { buildAgentResources, buildAgentSecret } from './k8s/manifest.js';
+import { buildLeftoverConfigMap, buildSweepPod } from './leftover.js';
 import { podRequests } from './k8s/quota.js';
 import { formatNoticeTime, RESTART_NOTICE_MS } from './observe.js';
 import { FakeCluster, FakeWorks } from './testing/fakes.js';
@@ -2150,5 +2151,463 @@ describe('ReconcileLoop', () => {
     await loop.trigger();
     await loop.trigger();
     expect(scheduled).toEqual([5_000, 15_000, 30_000, 30_000]);
+  });
+});
+
+describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
+  const DAY = 86_400_000;
+  const sweepCfg = () => runnerConfig({ workDiskType: 'hostPath', workSweepGraceDays: 7 });
+
+  /** 시계를 직접 옮길 수 있는 Reconciler — 유예 기간(일 단위)을 가짜 시계로 건넌다. */
+  function makeSweeper(cluster: FakeCluster, works: FakeWorks, cfg = sweepCfg()) {
+    const logs: unknown[][] = [];
+    const clock = { now: new Date(NOW) };
+    const log = {
+      info: (...a: unknown[]) => logs.push(['info', ...a]),
+      warn: (...a: unknown[]) => logs.push(['warn', ...a]),
+      error: (...a: unknown[]) => logs.push(['error', ...a]),
+    };
+    const reconciler = new Reconciler({ cluster, works, cfg, now: () => clock.now, log });
+    return { reconciler, clock, logs };
+  }
+
+  const advance = (clock: { now: Date }, ms: number) => {
+    clock.now = new Date(NOW.getTime() + ms);
+  };
+
+  /** 떠난 AI 의 기록 ConfigMap 을 넣는다. */
+  function seedRecord(cluster: FakeCluster, id: number, node: string, leftAt: Date) {
+    cluster.seed(buildLeftoverConfigMap(id, ctx.locationId, 'agents', node, leftAt));
+  }
+
+  /** 정리 Pod 를 넣는다 — status 로 상태(Running·Succeeded·Failed)를 만든다. */
+  function seedSweep(cluster: FakeCluster, id: number, node: string, status: V1Pod['status']) {
+    const pod = buildSweepPod(id, ctx.locationId, sweepCfg(), node);
+    cluster.seed({ ...pod, status } as V1Pod);
+  }
+
+  const succeeded = (kib: string): V1Pod['status'] =>
+    ({
+      phase: 'Succeeded',
+      containerStatuses: [{ name: 'sweep', state: { terminated: { exitCode: 0, message: kib, finishedAt: NOW } } }],
+    }) as V1Pod['status'];
+
+  const failedAt = (at: Date): V1Pod['status'] =>
+    ({
+      phase: 'Failed',
+      containerStatuses: [{ name: 'sweep', state: { terminated: { exitCode: 1, finishedAt: at } } }],
+    }) as V1Pod['status'];
+
+  /** desired 에서 빠지는 AI — Pod(nodeName)·Secret(작업 노드 어노테이션 선택)·ConfigMap 이 아직 있다. */
+  function seedLeaving(cluster: FakeCluster, opts: { podNode?: string; secretNode?: string; withPod?: boolean } = {}) {
+    const agent = desiredAgent();
+    const { pod, configMap } = buildAgentResources(agent, ctx, sweepCfg(), { claudeVersion: '57', repos: REPO_MOUNT });
+    if (opts.withPod ?? true) cluster.seed({ ...pod, spec: { ...pod.spec!, nodeName: opts.podNode } } as V1Pod);
+    cluster.seed(configMap);
+    cluster.seed(
+      buildAgentSecret(42, ctx.locationId, 'agents', { 'agent-key': 'ak_old' }, opts.secretNode ? { 'genia.works/work-node': opts.secretNode } : {}),
+    );
+  }
+
+  const recordOf = (cluster: FakeCluster, id = 42) => cluster.get<V1ConfigMap>('ConfigMap', `agent-${id}-leftover`);
+
+  it('desired 에서 빠지는 회차에 Secret 을 지우기 전에 기록을 남긴다', async () => {
+    const cluster = new FakeCluster();
+    seedLeaving(cluster, { podNode: 'n1', secretNode: 'n1' });
+    const { reconciler, logs } = makeSweeper(cluster, new FakeWorks(desired([])));
+    await reconciler.reconcileOnce();
+
+    // Secret 이 지워지면 노드 어노테이션도 사라지므로 기록이 반드시 먼저다
+    const applyAt = cluster.calls.indexOf('apply ConfigMap/agent-42-leftover');
+    const deleteAt = cluster.calls.indexOf('delete Secret/agent-42');
+    expect(applyAt).toBeGreaterThanOrEqual(0);
+    expect(deleteAt).toBeGreaterThan(applyAt);
+    const ann = recordOf(cluster)?.metadata?.annotations;
+    expect(ann).toEqual({ 'genia.works/work-node': 'n1', 'genia.works/left-at': NOW.toISOString() });
+    expect(logs).toContainEqual(['info', '작업 폴더 정리 대상으로 기록했습니다', { agentUserId: 42, node: 'n1', graceDays: 7 }]);
+  });
+
+  it('Secret 어노테이션이 없으면 Pod 의 nodeName 으로, Pod 가 이미 없어도 남은 Secret 을 지우기 전에 기록한다', async () => {
+    const cluster = new FakeCluster();
+    seedLeaving(cluster, { podNode: 'n2' });
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([])));
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)?.metadata?.annotations?.['genia.works/work-node']).toBe('n2');
+
+    // Pod 가 사라지고 Secret 만 남은 회차(reportStopped) — 노드는 Secret 어노테이션이 안다
+    const other = new FakeCluster();
+    seedLeaving(other, { withPod: false, secretNode: 'n3' });
+    await makeSweeper(other, new FakeWorks(desired([]))).reconciler.reconcileOnce();
+    expect(other.calls.indexOf('apply ConfigMap/agent-42-leftover')).toBeLessThan(other.calls.indexOf('delete Secret/agent-42'));
+    expect(recordOf(other)?.metadata?.annotations?.['genia.works/work-node']).toBe('n3');
+  });
+
+  it('기록이 이미 있으면 다시 apply 하지 않아 left-at 을 보존한다', async () => {
+    const cluster = new FakeCluster();
+    seedLeaving(cluster, { podNode: 'n1', secretNode: 'n1' });
+    const earlier = new Date(NOW.getTime() - 2 * DAY);
+    seedRecord(cluster, 42, 'n1', earlier);
+    await makeSweeper(cluster, new FakeWorks(desired([]))).reconciler.reconcileOnce();
+    expect(cluster.calls).not.toContain('apply ConfigMap/agent-42-leftover');
+    expect(recordOf(cluster)?.metadata?.annotations?.['genia.works/left-at']).toBe(earlier.toISOString());
+  });
+
+  it.each([
+    ['노드를 모르는 AI', sweepCfg(), undefined],
+    ['pvc 방식', runnerConfig({ workDiskType: 'pvc', workSweepGraceDays: 7 }), 'n1'],
+    ['유예 0 일(끔)', runnerConfig({ workDiskType: 'hostPath', workSweepGraceDays: 0 }), 'n1'],
+  ])('%s 는 기록을 남기지 않는다', async (_name, cfg, node) => {
+    const cluster = new FakeCluster();
+    seedLeaving(cluster, { podNode: node, secretNode: node });
+    await makeSweeper(cluster, new FakeWorks(desired([])), cfg).reconciler.reconcileOnce();
+    expect(cluster.calls).toContain('delete Secret/agent-42');
+    expect(recordOf(cluster)).toBeUndefined();
+  });
+
+  it('유예 안에서는 정리 Pod 가 없고 유예가 지나면 그 노드에 정리 Pod 를 만든다', async () => {
+    const cluster = new FakeCluster();
+    seedRecord(cluster, 42, 'n1', NOW);
+    const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([])));
+
+    advance(clock, 7 * DAY - 60_000);
+    const early = await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual([]);
+    expect(early.retry).toBeUndefined();
+
+    advance(clock, 7 * DAY + 60_000);
+    const late = await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual(['apply Pod/agent-sweep-42']);
+    expect(cluster.get<V1Pod>('Pod', 'agent-sweep-42')?.spec?.nodeName).toBe('n1');
+    // 만든 직후(Pending)에는 짧은 재시도 힌트를 주지 않는다 — 다음 조정(주기 조회)이 끝남을 본다
+    expect(late.retry).toBeUndefined();
+  });
+
+  it('정리 Pod 가 Pending 이면 짧은 재시도 힌트를 주지 않고 Running 일 때만 wait 를 준다', async () => {
+    const cluster = new FakeCluster();
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([])));
+    expect((await reconciler.reconcileOnce()).retry).toBeUndefined();
+
+    cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.status = { phase: 'Running' };
+    expect((await reconciler.reconcileOnce()).retry).toBe('wait');
+  });
+
+  it('유예 안에 AI 가 desired 로 돌아오면 기록이 지워지고 정리 Pod 는 없다', async () => {
+    const cluster = new FakeCluster();
+    const agent = desiredAgent();
+    seedRunningAgent(cluster, agent);
+    seedRecord(cluster, 42, 'n1', NOW);
+    const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    advance(clock, 8 * DAY);
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
+  });
+
+  it('정리 Pod 가 이미 돌고 있을 때 AI 가 돌아오면 정리 Pod 와 기록을 모두 지운다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    const agent = desiredAgent();
+    seedRunningAgent(cluster, agent);
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', { phase: 'Running' });
+    const { reconciler, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    await reconciler.reconcileOnce();
+    // 돌아온 AI 의 작업 폴더를 정리 Pod 가 계속 지우게 두면 안 된다
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(logs).toContainEqual(['info', '작업 폴더 정리를 취소했습니다', { agentUserId: 42 }]);
+  });
+
+  it('돌아온 AI 는 정리 Pod 가 완전히 사라진 뒤 회차에야 만든다', async () => {
+    const cluster = new FakeCluster(); // Pod 삭제는 「지우는 중」으로만 바뀐다 — 종료 유예 동안 정리 Pod 가 폴더를 계속 비울 수 있다
+    const agent = desiredAgent();
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', { phase: 'Running' });
+    const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    advance(clock, 8 * DAY);
+
+    const first = await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42', 'delete ConfigMap/agent-42-leftover']);
+    // 이 회차에는 AI 의 리소스를 만들지 않고 곧 다시 본다
+    expect(first.retry).toBe('soon');
+
+    // 정리 Pod 가 지우는 중인 동안에도 만들지 않는다
+    cluster.calls.length = 0;
+    const second = await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual([]);
+    expect(second.retry).toBe('soon');
+
+    cluster.finishPodDeletion('agent-sweep-42');
+    const third = await reconciler.reconcileOnce();
+    expect(cluster.calls).toContain('apply Pod/agent-42');
+    expect(third.retry).not.toBe('soon');
+  });
+
+  it('기록 없는 정리 Pod 가 남은 채 desired 에 있는 AI 도 그 Pod 가 사라질 때까지 만들지 않는다', async () => {
+    const cluster = new FakeCluster();
+    seedSweep(cluster, 42, 'n1', { phase: 'Running' });
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([desiredAgent()])));
+    const first = await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42']);
+    expect(first.retry).toBe('soon');
+
+    cluster.finishPodDeletion('agent-sweep-42');
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toContain('apply Pod/agent-42');
+  });
+
+  it('정리 Pod 삭제(취소)가 실패하면 기록을 두고 그 AI 는 이번 회차에 만들지 않는다', async () => {
+    const cluster = new FakeCluster();
+    const agent = desiredAgent();
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', { phase: 'Running' });
+    let failDelete = true;
+    const original = cluster.delete.bind(cluster);
+    cluster.delete = async (kind, name) => {
+      if (failDelete && kind === 'Pod' && name === 'agent-sweep-42') {
+        cluster.calls.push(`delete ${kind}/${name}`);
+        throw new ClusterError('delete', 'Pod', name, 500, 'InternalError');
+      }
+      return original(kind, name);
+    };
+    const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    advance(clock, 8 * DAY);
+
+    const first = await reconciler.reconcileOnce();
+    expect(first.retry).toBe('soon');
+    // 정리 Pod 가 아직 돌 수 있으니 기록을 남기고 AI 의 Pod·Secret 은 만들지 않는다
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.calls.some((c) => c.startsWith('apply Pod/agent-42') || c.startsWith('apply Secret/agent-42'))).toBe(false);
+
+    // 삭제가 되면 다음 회차에 정리가 취소되고, 정리 Pod 가 사라진 회차에 AI 가 만들어진다
+    failDelete = false;
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+    cluster.finishPodDeletion('agent-sweep-42');
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toContain('apply Pod/agent-42');
+  });
+
+  it('기록을 못 쓰면 Secret 을 지우지 않고 다음 회차에 다시 한다', async () => {
+    const cluster = new FakeCluster();
+    seedLeaving(cluster, { podNode: 'n1', secretNode: 'n1' });
+    cluster.rejectApply = (obj) =>
+      obj.metadata?.name === 'agent-42-leftover' ? new ClusterError('apply', 'ConfigMap', 'agent-42-leftover', 403, 'Forbidden') : undefined;
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([])));
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toContain('apply ConfigMap/agent-42-leftover');
+    expect(cluster.calls).not.toContain('delete Secret/agent-42');
+    expect(cluster.get('Secret', 'agent-42')).toBeDefined();
+
+    cluster.rejectApply = undefined;
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.calls).toContain('delete Secret/agent-42');
+  });
+
+  it('그 AI 의 Pod 나 Secret 이 남아 있으면 유예가 지나도 정리 Pod 를 만들지 않는다', async () => {
+    const cluster = new FakeCluster();
+    seedLeaving(cluster, { podNode: 'n1', secretNode: 'n1' });
+    seedRecord(cluster, 42, 'n1', NOW);
+    const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([])));
+    advance(clock, 8 * DAY);
+
+    // Pod 는 지우는 중이고 Secret 도 지우는 회차 — 아직 폴더를 쓸 수 있다
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
+
+    // Pod 가 사라지고 Secret 만 남은 회차
+    cluster.finishPodDeletion('agent-42');
+    cluster.objects.delete('ConfigMap/agent-42');
+    cluster.seed(buildAgentSecret(42, ctx.locationId, 'agents', {}, {}));
+    cluster.calls.length = 0;
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
+
+    // 모두 사라진 다음 회차에야 정리 Pod
+    cluster.calls.length = 0;
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual(['apply Pod/agent-sweep-42']);
+  });
+
+  it('정리 Pod 가 끝나면 Pod·기록을 지우고 다음 관찰 보고에 STOPPED 와 노드·크기를 싣는다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', succeeded('2048'));
+    const works = new FakeWorks(desired([]));
+    const { reconciler, clock, logs } = makeSweeper(cluster, works);
+    advance(clock, 8 * DAY);
+    await reconciler.reconcileOnce();
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(logs).toContainEqual(['info', '작업 폴더를 지웠습니다', { agentUserId: 42, node: 'n1', freedKiB: 2048 }]);
+
+    await reconciler.reportObserved();
+    const reported = works.reportObserved.mock.calls.at(-1)?.[0] ?? [];
+    expect(reported).toEqual([
+      {
+        agentUserId: 42,
+        observedGeneration: null,
+        failedGeneration: null,
+        phase: 'STOPPED',
+        message: '작업 폴더를 정리했습니다 — n1 2.0 MiB',
+        cpuMillicores: null,
+        memoryBytes: null,
+        startedAt: null,
+        podUid: null,
+      },
+    ]);
+
+    // 6 시간이 지나면 더 싣지 않는다
+    advance(clock, 8 * DAY + RESTART_NOTICE_MS + 60_000);
+    await reconciler.reportObserved();
+    expect(works.reportObserved.mock.calls.at(-1)?.[0]).toEqual([]);
+  });
+
+  it('지운 용량을 모르면 보고 문구에 크기를 뺀다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', succeeded(''));
+    const works = new FakeWorks(desired([]));
+    const { reconciler } = makeSweeper(cluster, works);
+    await reconciler.reconcileOnce();
+    await reconciler.reportObserved();
+    expect(works.reportObserved.mock.calls.at(-1)?.[0]?.[0]?.message).toBe('작업 폴더를 정리했습니다 — n1');
+  });
+
+  it('실패한 정리 Pod 는 10 분이 지난 뒤에만 지워 다시 만든다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', failedAt(new Date(NOW.getTime() + 8 * DAY - 5 * 60_000)));
+    const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([])));
+    advance(clock, 8 * DAY);
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual([]);
+
+    advance(clock, 8 * DAY + 6 * 60_000); // 실패한 지 11 분
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42']);
+    expect(recordOf(cluster)).toBeDefined();
+
+    // 다음 회차에 다시 만들어진다
+    cluster.calls.length = 0;
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual(['apply Pod/agent-sweep-42']);
+  });
+
+  it('기능이 꺼진 설정이면 기존 기록·정리 Pod 가 있어도 아무것도 하지 않는다', async () => {
+    for (const cfg of [
+      runnerConfig({ workDiskType: 'hostPath', workSweepGraceDays: 0 }),
+      runnerConfig({ workDiskType: 'pvc', workSweepGraceDays: 7 }),
+    ]) {
+      const cluster = new FakeCluster();
+      seedRecord(cluster, 42, 'n1', NOW);
+      seedRecord(cluster, 43, 'n1', NOW);
+      seedSweep(cluster, 43, 'n1', succeeded('1'));
+      const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([])), cfg);
+      advance(clock, 30 * DAY);
+      await reconciler.reconcileOnce();
+      expect(cluster.calls).toEqual([]);
+    }
+  });
+
+  it('기록·정리 Pod 는 genia.works/agent 라벨이 없어 기존 조정이 그 AI 를 만들거나 지우려 들지 않는다', async () => {
+    const cluster = new FakeCluster();
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', { phase: 'Running' });
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([])));
+    const result = await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual([]);
+    // 정리 Pod 가 도는 동안은 끝나기를 기다리러 곧 다시 온다
+    expect(result.retry).toBe('wait');
+  });
+
+  it('기록 없는 정리 Pod 는 지운다(경고)', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedSweep(cluster, 42, 'n1', { phase: 'Running' });
+    const { reconciler, logs } = makeSweeper(cluster, new FakeWorks(desired([])));
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42']);
+    expect(logs.some((l) => l[0] === 'warn' && l[1] === '기록 없는 정리 Pod 를 지웁니다')).toBe(true);
+  });
+
+  it('읽을 수 없는 기록은 지우지 않고 경고한다', async () => {
+    const cluster = new FakeCluster();
+    const record = buildLeftoverConfigMap(42, ctx.locationId, 'agents', 'n1', NOW);
+    record.metadata!.annotations = {};
+    cluster.seed(record);
+    const { reconciler, logs } = makeSweeper(cluster, new FakeWorks(desired([])));
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual([]);
+    expect(recordOf(cluster)).toBeDefined();
+    expect(logs.some((l) => l[0] === 'warn' && l[1] === '읽을 수 없는 작업 폴더 정리 기록이 있습니다')).toBe(true);
+  });
+
+  it('한 건의 실패가 다른 기록을 막지 않고, 정리 쪽 실패는 짧은 재시도 힌트를 만들지 않는다', async () => {
+    const cluster = new FakeCluster();
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedRecord(cluster, 43, 'n2', NOW);
+    cluster.rejectApply = (obj) =>
+      obj.metadata?.name === 'agent-sweep-42' ? new ClusterError('apply', 'Pod', 'agent-sweep-42', 403, 'Forbidden') : undefined;
+    const { reconciler, clock, logs } = makeSweeper(cluster, new FakeWorks(desired([])));
+    advance(clock, 8 * DAY);
+
+    await reconciler.reconcileOnce();
+    // 42 가 거절돼도 43 은 만들어진다
+    expect(cluster.get('Pod', 'agent-sweep-43')).toBeDefined();
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    expect(logs.some((l) => l[0] === 'warn' && String(l[1]).startsWith('작업 폴더 정리 실패'))).toBe(true);
+
+    // 거절(쿼터·PodSecurity)이든 일시 오류든 정리 Pod 만들기 실패는 다음 주기에 맡긴다 — 짧은 힌트를 주면 실패가 이어지는 동안 조정이 계속 돈다
+    const alone = new FakeCluster();
+    seedRecord(alone, 42, 'n1', NOW);
+    alone.rejectApply = () => new ClusterError('apply', 'Pod', 'agent-sweep-42', 403, 'Forbidden');
+    const second = makeSweeper(alone, new FakeWorks(desired([])));
+    advance(second.clock, 8 * DAY);
+    expect((await second.reconciler.reconcileOnce()).retry).toBeUndefined();
+    alone.rejectApply = () => new ClusterError('apply', 'Pod', 'agent-sweep-42', 500, 'InternalError');
+    expect((await second.reconciler.reconcileOnce()).retry).toBeUndefined();
+  });
+
+  it('정리 Pod 가 skip(다른 위치의 폴더)으로 끝나면 알림 없이 Pod·기록만 지운다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', succeeded('skip'));
+    const works = new FakeWorks(desired([]));
+    const { reconciler, logs } = makeSweeper(cluster, works);
+    await reconciler.reconcileOnce();
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(logs).toContainEqual(['warn', '작업 폴더가 다른 위치의 것이라 지우지 않았습니다', { agentUserId: 42, node: 'n1' }]);
+    expect(logs.some((l) => l[1] === '작업 폴더를 지웠습니다')).toBe(false);
+
+    await reconciler.reportObserved();
+    expect(works.reportObserved.mock.calls.at(-1)?.[0]).toEqual([]);
+  });
+
+  it('Works 가 STOPPED 보고를 ignored 로 답해도 오류 없이 지나가고 다음 회차도 정상이다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', succeeded('2048'));
+    const works = new FakeWorks(desired([]));
+    works.reportObserved.mockResolvedValue({ updated: 0, ignored: [42] });
+    const { reconciler } = makeSweeper(cluster, works);
+    await reconciler.reconcileOnce();
+    await expect(reconciler.reportObserved()).resolves.toBeUndefined();
+    expect(works.reportObserved.mock.calls.at(-1)?.[0]?.[0]).toMatchObject({ agentUserId: 42, phase: 'STOPPED' });
+    cluster.calls.length = 0;
+    const next = await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual([]);
+    expect(next.retry).toBeUndefined();
   });
 });

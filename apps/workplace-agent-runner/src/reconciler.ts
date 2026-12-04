@@ -31,6 +31,16 @@ import {
   type AgentContext,
 } from './k8s/manifest.js';
 import { maxRequests, podRequests, quotaCapacity, quotaReason, type AiUsage, type PodRequests } from './k8s/quota.js';
+import {
+  buildLeftoverConfigMap,
+  buildSweepPod,
+  collectLeftovers,
+  LEFTOVER_LABEL,
+  leftoverName,
+  planLeftovers,
+  sweepPodName,
+  type LeftoverAction,
+} from './leftover.js';
 import { clip, formatNoticeTime, isWithinNoticeWindow, toObserved } from './observe.js';
 import {
   checkImages,
@@ -102,6 +112,26 @@ interface FinishNotice {
   reason: string;
   at: number;
   generation: number;
+}
+
+/**
+ * 작업 폴더를 지운 알림(WP-2358) — at: 지운 때(ms), node: 폴더가 있던 노드, freedKib: 해방한 용량(모르면 undefined).
+ * AI 가 desired 에도 클러스터에도 없어 관찰 보고에 실릴 곳이 없으므로, 6시간({@link RESTART_NOTICE_MS}) 동안 STOPPED 로 한 번 더 알린다.
+ */
+interface SweepNotice {
+  at: number;
+  node: string;
+  freedKib: number | undefined;
+}
+
+/** sweepLeftovers 가 한 회차에 하는 일의 종류 — planLeftovers 의 판정에 「기록 없는 정리 Pod 치우기(orphan)」를 더한 것. */
+type SweepTaskKind = LeftoverAction['kind'] | 'orphan';
+
+/** KiB 를 읽기 쉬운 크기로 — 1MiB 미만은 KiB, 1GiB 미만은 MiB, 그 이상은 GiB(소수 한 자리). */
+function formatKib(kib: number): string {
+  if (kib < 1024) return `${kib} KiB`;
+  if (kib < 1024 * 1024) return `${(kib / 1024).toFixed(1)} MiB`;
+  return `${(kib / 1024 / 1024).toFixed(1)} GiB`;
 }
 
 /** 두 재시도 중 더 빨리 다시 봐야 하는 쪽(없으면 다른 쪽). */
@@ -239,6 +269,8 @@ export class Reconciler {
   private readonly finishLoops = new Map<number, FinishLoop>();
   /** AI 별 「끝나 다시 띄운 Pod」 알림(WP-1794) — 관찰 보고 message 에 6시간 싣는다. 메모리뿐이라 runner 재시작 시 사라진다. */
   private readonly finishNotices = new Map<number, FinishNotice>();
+  /** AI 별 「작업 폴더를 지웠다」 알림(WP-2358) — 관찰 보고에 6시간 STOPPED 로 싣는다. 메모리뿐이라 runner 재시작 시 사라진다. */
+  private readonly sweepNotices = new Map<number, SweepNotice>();
   /** 마지막으로 조정이 끝까지 돈 시각(/healthz). */
   lastSuccessAt: Date | undefined;
 
@@ -280,8 +312,17 @@ export class Reconciler {
       seen.add(a.agentUserId);
       return true;
     });
-    const retries = await mapLimit(actions, CONCURRENCY, (action) => this.runAction(action, round));
-    const retry = sooner(retries.reduce(sooner, undefined), await this.reportStopped(round.stops));
+    // 떠난 AI 의 노드 폴더 정리 판정(WP-2358)은 AI 조정보다 먼저 한다 — 정리 Pod 가 도는 중에 AI 가 desired 로 돌아왔다면(cancel) 그 Pod 부터
+    // 지워야 한다. 조정이 먼저 돌면 새 Pod 가 뜬 뒤에야 정리 Pod 가 지워져, 그 사이(종료 유예 동안) 되살아난 AI 의 작업 폴더를 계속 비운다.
+    // 판정은 회차 처음에 읽은 목록 기준이라 먼저 돌아도 안전하다 — 이번 회차의 삭제가 새로 쓰는 기록은 목록에 없어 같은 회차에 정리되지 않고,
+    // runner 리소스가 하나라도 있는 AI 는 wait 다. 다만 정리 Pod 를 지워도 종료 유예(셸이 SIGTERM 을 무시하면 몇 초) 동안 폴더를 계속 비울 수 있어,
+    // 그 AI 의 정리 Pod 가 목록에 있었거나 이번 회차에 지웠거나 지우지 못했다면(held) 이번 회차에는 그 AI 를 조정하지 않는다 — Pod 가 사라진 뒤 회차에 만든다.
+    const actualIds = new Set(round.actualById.keys());
+    const sweep = await this.sweepLeftovers(desired.locationId, resources, new Set(desiredById.keys()), actualIds);
+    const runnable = actions.filter((a) => !sweep.held.has(a.agentUserId));
+    const retries = await mapLimit(runnable, CONCURRENCY, (action) => this.runAction(action, round));
+    const afterStopped = sooner(retries.reduce(sooner, undefined), await this.reportStopped(round.stops));
+    const retry = sooner(afterStopped, sweep.retry);
 
     this.lastSuccessAt = this.now();
     return { retry, pollIntervalSeconds: desired.pollIntervalSeconds };
@@ -310,11 +351,11 @@ export class Reconciler {
             round.ctx,
           );
         case 'delete':
-          await this.deleteAgent(current);
+          await this.deleteAgent(current, round.ctx.locationId);
           return 'wait';
         case 'reportStopped': {
           // 남은 PVC·Secret 을 지우고, STOPPED 를 보낼 일이 있으면 회차 끝 묶음에 넣는다(결과는 reportStopped 가 정한다)
-          const issued = await this.deleteLeftovers(current);
+          const issued = await this.deleteLeftovers(current, round.ctx.locationId);
           // ConfigMap 이 이미 없고(= STOPPED 가 받아들여짐) 남은 것이 모두 지워지는 중이면 아무것도 다시 보내지 않는다 —
           // 남은 PVC 가 사라지는 것은 클러스터 몫이라 곧 다시 볼 필요도 없다(주기 조회가 확인)
           if (current.configMap || issued) round.stops.push(current);
@@ -713,8 +754,10 @@ export class Reconciler {
    * PVC·Secret 중 아직 지우지 않은 것을 지운다. 이미 deletionTimestamp 가 있으면(파이널라이저 — PVC 는 Pod 가 남아 있는 동안
    * pvc-protection 으로 Terminating 에 머문다) 삭제를 다시 내지 않는다. 하나라도 냈으면 true.
    */
-  private async deleteLeftovers(a: ActualAgent): Promise<boolean> {
+  private async deleteLeftovers(a: ActualAgent, locationId: number): Promise<boolean> {
     const id = a.agentUserId;
+    // Secret 을 지우기 전에 노드 폴더를 정리 대상으로 기록한다(WP-2358)
+    await this.recordLeftover(a, locationId);
     let issued = false;
     if (a.pvc && !a.pvcDeleting) {
       await this.cluster.delete('PersistentVolumeClaim', pvcName(id));
@@ -728,13 +771,146 @@ export class Reconciler {
   }
 
   /** desired 에서 빠진 AI — Pod·PVC·Secret 을 지운다. ConfigMap 은 STOPPED 보고 뒤까지 남긴다. */
-  private async deleteAgent(a: ActualAgent): Promise<void> {
+  private async deleteAgent(a: ActualAgent, locationId: number): Promise<void> {
     const id = a.agentUserId;
     if (a.pod && !a.pod.deleting) {
       this.log.info('desired 에서 빠져 Pod 를 지웁니다', { agentUserId: id });
       await this.cluster.delete('Pod', podName(id));
     }
-    await this.deleteLeftovers(a);
+    await this.deleteLeftovers(a, locationId);
+  }
+
+  /** 떠난 AI 의 노드 폴더를 정리하는 기능이 켜져 있는지 — hostPath 방식이고 유예 일수가 0 보다 클 때만. */
+  private sweepEnabled(): boolean {
+    return this.cfg.workDiskType === 'hostPath' && this.cfg.workSweepGraceDays > 0;
+  }
+
+  /**
+   * 떠나는 AI 의 노드 폴더를 정리 대상으로 기록한다(WP-2358) — 기록 ConfigMap(노드·떠난 시각)을 만든다.
+   * 반드시 Secret 을 지우기 전에 부른다: 폴더가 있는 노드는 Secret 어노테이션(`work-node`)이 거의 유일한 기록이라 Secret 이 지워지면 잃는다.
+   * 기록을 못 쓰면 던져서 Secret 을 지우지 않고 다음 회차에 다시 한다. 이미 있으면 건드리지 않는다 — 떠난 시각(left-at)이 유예 기간의 시작점이라 바꾸면 안 된다.
+   * 노드는 Secret 어노테이션, 없으면 Pod 가 배치된 노드. 둘 다 모르면(한 번도 뜬 적 없음) 지울 폴더도 없으니 기록하지 않는다.
+   */
+  private async recordLeftover(a: ActualAgent, locationId: number): Promise<void> {
+    if (!this.sweepEnabled()) return;
+    const node = a.workNode ?? a.pod?.nodeName;
+    if (!node) return;
+    const id = a.agentUserId;
+    if (await this.cluster.exists('ConfigMap', leftoverName(id))) return;
+    await this.cluster.apply(buildLeftoverConfigMap(id, locationId, this.cfg.namespace, node, this.now()));
+    this.log.info('작업 폴더 정리 대상으로 기록했습니다', { agentUserId: id, node, graceDays: this.cfg.workSweepGraceDays });
+  }
+
+  /**
+   * 떠난 AI 의 노드 작업 폴더 정리(WP-2358) — 기록(ConfigMap)마다 {@link planLeftovers} 가 정한 일을 한다.
+   * 판정은 이번 회차 처음에 읽은 목록 기준이고 AI 조정보다 먼저 돈다(이유는 reconcileOnce). AI 의 Pod·Secret 등 runner 리소스가 하나라도 남아 있으면 정리하지 않는다 —
+   * 아직 끄는 중이거나 되살아나는 중이라 폴더를 쓰고 있을 수 있어서다(판정은 planLeftovers 가 한다).
+   * 한 건의 실패(ClusterError 등)는 다른 건을 막지 않고 로그만 남긴다. 돌려주는 값: 정리 Pod 가 만들어졌거나 돌고 있으면 'wait'(끝남을 보러 곧 다시),
+   * 'wait' 는 정리 Pod 가 Running 일 때만 — 시작 전(Pending)이거나 만들기·지우기가 실패한 경우에 짧은 힌트를 주면 풀리지 않는 동안 조정이 계속 돌므로
+   * 그때는 힌트 없이 경고만 남기고 다음 주기(desired 의 pollIntervalSeconds)에 다시 한다(관리자가 기록 ConfigMap 과 Pod 를 지울 수 있다).
+   * 예외는 desired 에 있는 AI 의 정리 Pod 를 치우는 중(held)인 경우 — Pod 가 사라지기만 기다리면 되는 짧은 일이라 'soon' 을 돌려주고,
+   * 부르는 쪽이 held 인 AI 를 이번 회차 조정에서 뺀다. 던지지 않는다.
+   */
+  private async sweepLeftovers(
+    locationId: number,
+    resources: ManagedResources,
+    desiredIds: Set<number>,
+    actualIds: Set<number>,
+  ): Promise<{ retry: Retry | undefined; held: Set<number> }> {
+    const held = new Set<number>();
+    if (!this.sweepEnabled()) return { retry: undefined, held };
+    const { leftovers, sweeps } = collectLeftovers(resources);
+    const known = new Set(leftovers.map((l) => l.agentUserId));
+    // desired 에 있는 AI 의 정리 Pod 는 기록이 있든 없든 폴더를 비우는 중일 수 있다 — 사라질 때까지 그 AI 는 조정하지 않는다
+    for (const id of sweeps.keys()) if (desiredIds.has(id)) held.add(id);
+
+    // 라벨은 있는데 노드·시각을 읽을 수 없는 기록 — 엉뚱한 노드에 정리 Pod 를 띄우지 않으려 건너뛰므로, 사람이 알도록 경고만 한다(지우지 않는다)
+    const validNames = new Set(leftovers.map((l) => leftoverName(l.agentUserId)));
+    const invalid = resources.configMaps
+      .filter((cm) => cm.metadata?.labels?.[LEFTOVER_LABEL] !== undefined && !validNames.has(cm.metadata?.name ?? ''))
+      .map((cm) => cm.metadata?.name ?? '');
+    if (invalid.length > 0) this.log.warn('읽을 수 없는 작업 폴더 정리 기록이 있습니다', { names: invalid });
+
+    const graceMs = this.cfg.workSweepGraceDays * 86_400_000;
+    const actions = planLeftovers({ leftovers, sweeps, desiredIds, actualIds, now: this.now(), graceMs });
+    const tasks: { id: number; kind: SweepTaskKind; run: () => Promise<Retry | undefined> }[] = [];
+    // 한 건의 할 일을 묶음에 넣는다 — 힌트를 내지 않는 일은 run 이 undefined 를 돌려준다
+    const addTask = (id: number, kind: SweepTaskKind, run: () => Promise<Retry | undefined>): void => {
+      tasks.push({ id, kind, run });
+    };
+
+    for (const action of actions) {
+      const id = action.agentUserId;
+      const sweep = sweeps.get(id);
+      switch (action.kind) {
+        case 'cancel':
+          // 돌아온 AI 의 폴더는 지우면 안 된다 — 정리 Pod 가 이미 돌고 있다면 그것부터 지운다(폴더를 계속 비우므로)
+          addTask(id, action.kind, async () => {
+            if (sweep && !sweep.deleting) await this.cluster.delete('Pod', sweepPodName(id));
+            await this.cluster.delete('ConfigMap', leftoverName(id));
+            this.log.info('작업 폴더 정리를 취소했습니다', { agentUserId: id });
+            return undefined;
+          });
+          break;
+        case 'sweep':
+          addTask(id, action.kind, async () => {
+            await this.cluster.apply(buildSweepPod(id, locationId, this.cfg, action.node));
+            this.log.info('작업 폴더 정리 Pod 를 만들었습니다', { agentUserId: id, node: action.node });
+            return undefined;
+          });
+          break;
+        case 'finish':
+          // 기록을 먼저 지운다 — 정리 Pod 지우기가 실패해도 기록 없는 정리 Pod 로 다음 회차에 치워지고, 반대면 이미 끝난 정리를 처음부터 다시 돌린다
+          addTask(id, action.kind, async () => {
+            await this.cluster.delete('ConfigMap', leftoverName(id));
+            if (action.skipped) {
+              // 폴더에 적힌 소유 위치가 이 위치가 아니다 — AI 가 다른 위치로 옮겨 가 지금 쓰는 폴더라 지우지 않았다. 지웠다는 알림은 싣지 않는다
+              this.log.warn('작업 폴더가 다른 위치의 것이라 지우지 않았습니다', { agentUserId: id, node: action.node });
+            } else {
+              this.sweepNotices.set(id, { at: this.now().getTime(), node: action.node, freedKib: action.freedKib });
+              this.log.info('작업 폴더를 지웠습니다', { agentUserId: id, node: action.node, freedKiB: action.freedKib });
+            }
+            await this.cluster.delete('Pod', sweepPodName(id));
+            return undefined;
+          });
+          break;
+        case 'retry':
+          // 실패한 정리 Pod 만 지운다 — 기록이 남아 있어 사라진 뒤 다음 회차에 새로 만든다
+          addTask(id, action.kind, async () => {
+            await this.cluster.delete('Pod', sweepPodName(id));
+            this.log.info('실패한 작업 폴더 정리 Pod 를 지웁니다 — 다시 만듭니다', { agentUserId: id });
+            return undefined;
+          });
+          break;
+        case 'wait':
+          // 돌고 있는(Running) 정리 Pod 만 끝나기를 곧 다시 보러 온다 — 시작 전(Pending)·지우는 중·실패 뒤 대기는 주기 조회에 맡긴다(시작이 영영 안 되면 힌트가 끝없이 돈다)
+          if (sweep?.phase === 'running' && !sweep.deleting) addTask(id, action.kind, async () => 'wait');
+          break;
+      }
+    }
+
+    // 기록 없는 정리 Pod — 기록이 취소·삭제됐는데 Pod 가 남은 것(지우기 실패 등)이라, 돌아온 AI 의 폴더를 지우지 않게 치운다
+    for (const sweep of sweeps.values()) {
+      if (known.has(sweep.agentUserId) || sweep.deleting) continue;
+      const id = sweep.agentUserId;
+      addTask(id, 'orphan', async () => {
+        this.log.warn('기록 없는 정리 Pod 를 지웁니다', { agentUserId: id });
+        await this.cluster.delete('Pod', sweepPodName(id));
+        return undefined;
+      });
+    }
+
+    const results = await mapLimit(tasks, CONCURRENCY, async (task): Promise<Retry | undefined> => {
+      try {
+        return await task.run();
+      } catch (e) {
+        // 취소·고아 정리 Pod 삭제가 실패하면 그 AI 는 이번 회차에 만들지 않는다(정리 Pod 가 아직 돌 수 있다). 재시도 힌트는 아래 held 한 곳에서만 낸다
+        if ((task.kind === 'cancel' || task.kind === 'orphan') && desiredIds.has(task.id)) held.add(task.id);
+        this.log.warn('작업 폴더 정리 실패 — 다음 조정 때 다시 합니다', { agentUserId: task.id, action: task.kind, error: errMessage(e) });
+        return undefined;
+      }
+    });
+    return { retry: sooner(results.reduce(sooner, undefined), held.size > 0 ? 'soon' : undefined), held };
   }
 
   /**
@@ -937,6 +1113,7 @@ export class Reconciler {
     const agents = [
       ...desired.agents.map((a) => report(a.agentUserId, false)),
       ...actual.filter((a) => !desiredIds.has(a.agentUserId)).map((a) => report(a.agentUserId, true)),
+      ...this.sweptReports(desiredIds, new Set(actual.map((a) => a.agentUserId))),
     ];
 
     // quota 는 위치 단위 값이라 첫 묶음에만 싣는다(AI 가 없으면 빈 묶음 하나)
@@ -947,6 +1124,32 @@ export class Reconciler {
     for (let i = 0; i < agents.length; i += OBSERVED_BATCH) {
       await this.works.reportObserved(agents.slice(i, i + OBSERVED_BATCH), metricsAvailable, i === 0 ? quota : undefined);
     }
+  }
+
+  /**
+   * 작업 폴더를 지운 AI 의 STOPPED 보고(WP-2358) — 지운 지 {@link RESTART_NOTICE_MS} 안이고 desired·클러스터 어디에도 없는 AI 만.
+   * 문구는 `작업 폴더를 정리했습니다 — <노드> <크기>`(크기를 모르면 생략). 6시간이 지난 알림은 여기서 버린다.
+   */
+  private sweptReports(desiredIds: Set<number>, actualIds: Set<number>): RunnerObservedAgent[] {
+    const now = this.now().getTime();
+    const out: RunnerObservedAgent[] = [];
+    for (const [id, notice] of [...this.sweepNotices]) {
+      if (!isWithinNoticeWindow(notice.at, now)) {
+        this.sweepNotices.delete(id);
+        continue;
+      }
+      if (desiredIds.has(id) || actualIds.has(id)) continue;
+      const size = notice.freedKib === undefined ? '' : ` ${formatKib(notice.freedKib)}`;
+      out.push({
+        agentUserId: id,
+        ...toObserved(undefined, true),
+        message: clip(`작업 폴더를 정리했습니다 — ${notice.node}${size}`),
+        failedGeneration: null,
+        cpuMillicores: null,
+        memoryBytes: null,
+      });
+    }
+    return out;
   }
 
   /**

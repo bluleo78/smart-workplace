@@ -39,6 +39,8 @@ describe('loadConfig', () => {
       dindStorageLimit: '20Gi',
       dindStorageLimitKib: 20 * 1024 * 1024,
       dindGcThresholdPercent: 70,
+      workSweepGraceDays: 7,
+      workSweepImage: 'busybox:1.37',
       dindResources: { requests: { cpu: '250m', memory: '512Mi' }, limits: { cpu: '2', memory: '4Gi' } },
       healthPort: 8080,
       clusterCheckSeconds: 30,
@@ -186,6 +188,27 @@ describe('loadConfig', () => {
 
   it('loadConfig_whenWorkDiskTypeUnknown_fails', () => {
     expect(() => loadConfig({ ...BASE, AGENT_WORK_DISK_TYPE: 'nfs' }, readFile)).toThrow('AGENT_WORK_DISK_TYPE 은 hostPath 또는 pvc 여야 합니다');
+  });
+
+  it('loadConfig_whenWorkSweepEnvMissing_usesDefaults', () => {
+    const cfg = loadConfig(BASE, readFile);
+    expect(cfg.workSweepGraceDays).toBe(7);
+    expect(cfg.workSweepImage).toBe('busybox:1.37');
+  });
+
+  it('loadConfig_whenWorkSweepGraceDaysZero_turnsSweepOff', () => {
+    expect(loadConfig({ ...BASE, WORK_SWEEP_GRACE_DAYS: '0' }, readFile).workSweepGraceDays).toBe(0);
+    expect(loadConfig({ ...BASE, WORK_SWEEP_GRACE_DAYS: ' 30 ' }, readFile).workSweepGraceDays).toBe(30);
+    expect(loadConfig({ ...BASE, WORK_SWEEP_GRACE_DAYS: '365' }, readFile).workSweepGraceDays).toBe(365);
+  });
+
+  it.each(['-1', '366', 'abc', '1.5'])('loadConfig_whenWorkSweepGraceDaysInvalid_fails (%s)', (v) => {
+    expect(() => loadConfig({ ...BASE, WORK_SWEEP_GRACE_DAYS: v }, readFile)).toThrow('WORK_SWEEP_GRACE_DAYS 는 0~365 의 정수여야 합니다');
+  });
+
+  it('loadConfig_whenWorkSweepImageBlank_usesDefault', () => {
+    expect(loadConfig({ ...BASE, WORK_SWEEP_IMAGE: '   ' }, readFile).workSweepImage).toBe('busybox:1.37');
+    expect(loadConfig({ ...BASE, WORK_SWEEP_IMAGE: ' registry.test/busybox:1.36 ' }, readFile).workSweepImage).toBe('registry.test/busybox:1.36');
   });
 
   it('loadConfig_whenWorkHostPathRelative_fails', () => {
