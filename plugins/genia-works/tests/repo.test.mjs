@@ -2,8 +2,8 @@
 // 공통 JSON 모양을 확인한다.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, chmodSync } from 'node:fs';
+import { spawnSync, spawn } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, symlinkSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -181,6 +181,115 @@ test('GitLab pr-list: 열린 MR 만 단건으로 다시 보고, 머지된 것은
   assert.match(calls()[0].args[3], /state=all&per_page=100&search=TTP-1&in=title,description$/);
   assert.equal(calls().filter((c) => c.args[3].includes('/6')).length, 0);
 });
+
+// 열린 MR n건 + 단건 응답을 꾸린다(WP-2374 병렬 조회 시험용).
+function openMrs(n, extra = {}) {
+  const base = 'glab api --hostname gitlab.iacloud.kr projects/t%2Fttp/merge_requests';
+  const map = { [base + '?']: { out: Array.from({ length: n }, (_, i) => mr({ iid: i + 1 })) } };
+  for (let i = 1; i <= n; i++) {
+    map[`${base}/${i}/approvals`] = { out: { approved_by: [] } };
+    map[`${base}/${i}/reviewers`] = { out: [] };
+    map[`${base}/${i}`] = { out: mr({ iid: i }) };
+  }
+  return { ...map, ...extra };
+}
+
+test('GitLab pr-list: 열린 MR 7건을 동시에 조회한다 — 목록 순서 그대로, 순차(6.3초)보다 충분히 빠르다', () => {
+  origin('git@gitlab.iacloud.kr:t/ttp.git');
+  reply(openMrs(7));
+  const t0 = Date.now();
+  const r = run(['pr-list'], { env: { FAKE_CLI_DELAY: '300' } });
+  const ms = Date.now() - t0;
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout).map((p) => p.number), [1, 2, 3, 4, 5, 6, 7]);
+  assert.ok(ms < 5000, `병렬이면 5초 안이어야 한다(순차면 약 6.3초): ${ms}ms`);
+});
+
+test('GitLab pr-list: 한 MR 의 단건 조회가 실패하면 비0 로 끝난다', () => {
+  origin('git@gitlab.iacloud.kr:t/ttp.git');
+  // 열쇠는 가장 긴 것이 이기므로 「…/3」 은 단건에만, 승인·리뷰어(…/3/…)는 각자의 열쇠에 맞는다.
+  reply(openMrs(7, { 'glab api --hostname gitlab.iacloud.kr projects/t%2Fttp/merge_requests/3': { code: 1, err: 'glab: 500' } }));
+  const r = run(['pr-list']);
+  assert.notEqual(r.status, 0);
+});
+
+// 비동기(spawn) 시험용 환경 — run() 과 같은 기본값에 덧붙인다.
+function childEnv(extra) {
+  return { PATH: `${bin}:${process.env.PATH}`, HOME: root, GENIA_RUN_DIR: runDir, FAKE_CLI_LOG: log, FAKE_CLI_REPLIES: replies, TMPDIR: root, ...extra };
+}
+// root 아래에 gw-repo 가 만든 임시 폴더(gw-repo.XXXXXX)가 남았는지.
+function leftoverTmp() {
+  return readdirSync(root).filter((n) => n.startsWith('gw-repo.'));
+}
+// 가짜 CLI 가 적어 둔 pid 중 아직 살아 있는 것.
+function alivePids(file) {
+  const pids = readFileSync(file, 'utf8').split('\n').filter(Boolean).map(Number);
+  return pids.filter((pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+test('GitLab pr-list: 한 MR 단건이 즉시 실패해도 같은 묶음의 나머지가 끝난 뒤 나간다 — 임시 폴더·가짜 glab 이 남지 않는다', async () => {
+  origin('git@gitlab.iacloud.kr:t/ttp.git');
+  const pidsFile = join(root, 'fake-pids');
+  writeFileSync(pidsFile, '');
+  // 묶음의 첫 번째(1번) 단건만 즉시 실패(delay 0), 나머지는 환경의 지연(1.5초)대로 느리다.
+  reply(openMrs(7, {
+    'glab api --hostname gitlab.iacloud.kr projects/t%2Fttp/merge_requests/1': { code: 1, err: 'glab: 500', delay: 0 },
+    'glab api --hostname gitlab.iacloud.kr projects/t%2Fttp/merge_requests/1/approvals': { out: {}, delay: 0 },
+    'glab api --hostname gitlab.iacloud.kr projects/t%2Fttp/merge_requests/1/reviewers': { out: [], delay: 0 },
+  }));
+  // spawnSync 는 남은 자식이 stdout 을 잡고 있으면 그 자식이 끝날 때까지 기다려 일찍 나간 것을 못 본다 — 'exit' 시점에 바로 확인한다.
+  const child = spawn(script, ['pr-list'], { cwd: repo, env: childEnv({ FAKE_CLI_DELAY: '1500', FAKE_CLI_PIDS: pidsFile }), stdio: 'ignore' });
+  const code = await new Promise((resolve) => child.on('exit', (c) => resolve(c)));
+  assert.notEqual(code, 0);
+  assert.deepEqual(alivePids(pidsFile), []);
+  assert.deepEqual(leftoverTmp(), []);
+});
+
+test('TERM 을 받으면 백그라운드 조회(glab)를 모두 죽이고 임시 폴더를 지운 뒤 143 으로 끝난다', async () => {
+  origin('git@gitlab.iacloud.kr:t/ttp.git');
+  const pidsFile = join(root, 'fake-pids');
+  writeFileSync(pidsFile, '');
+  reply(openMrs(3));
+  const child = spawn(script, ['pr-list'], { cwd: repo, env: childEnv({ FAKE_CLI_DELAY: '30000', FAKE_CLI_PIDS: pidsFile }), stdio: 'ignore' });
+  const done = new Promise((resolve) => child.on('exit', (code, signal) => resolve({ code, signal })));
+  // 가짜 glab 이 뜰 때까지 기다린다.
+  for (let i = 0; i < 50 && readFileSync(pidsFile, 'utf8').trim() === ''; i++) await new Promise((res) => setTimeout(res, 100));
+  assert.notEqual(readFileSync(pidsFile, 'utf8').trim(), '', '가짜 glab 이 떠야 한다');
+  const t0 = Date.now();
+  child.kill('SIGTERM');
+  const { code } = await done;
+  assert.equal(code, 143);
+  assert.ok(Date.now() - t0 < 5000, 'TERM 뒤 곧 끝나야 한다');
+  await new Promise((res) => setTimeout(res, 300));
+  assert.deepEqual(alivePids(pidsFile), []);
+  assert.deepEqual(leftoverTmp(), []);
+});
+
+// 목록 조회는 즉시, 단건(묶음 단계)만 30초 걸리게 해 두고 1.5초 뒤 신호를 보낸다 — 묶음 중간의 서브셸·손자 glab 이 고아로 남지 않아야 한다.
+for (const [sig, expected] of [['SIGTERM', 143], ['SIGINT', 130]]) {
+  test(`묶음 조회 중 ${sig} 를 받으면 서브셸·glab 을 모두 죽이고 임시 폴더를 지운 뒤 ${expected} 로 끝난다`, async () => {
+    origin('git@gitlab.iacloud.kr:t/ttp.git');
+    const pidsFile = join(root, 'fake-pids');
+    writeFileSync(pidsFile, '');
+    reply(openMrs(3, { 'glab api --hostname gitlab.iacloud.kr projects/t%2Fttp/merge_requests?': { out: Array.from({ length: 3 }, (_, i) => mr({ iid: i + 1 })), delay: 0 } }));
+    const child = spawn(script, ['pr-list'], { cwd: repo, env: childEnv({ FAKE_CLI_DELAY: '30000', FAKE_CLI_PIDS: pidsFile }), stdio: 'ignore' });
+    const done = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+    await new Promise((res) => setTimeout(res, 1500));
+    assert.ok(readFileSync(pidsFile, 'utf8').trim().split('\n').length > 1, '묶음 단계의 가짜 glab 이 떠 있어야 한다');
+    child.kill(sig);
+    assert.equal(await done, expected);
+    await new Promise((res) => setTimeout(res, 300));
+    assert.deepEqual(alivePids(pidsFile), []);
+    assert.deepEqual(leftoverTmp(), []);
+  });
+}
 
 test('GitLab pr-list --search: 이슈 키 아닌 값은 거절(쿼리 문자열에 그대로 붙이므로)', () => {
   origin('https://gitlab.iacloud.kr/t/ttp');

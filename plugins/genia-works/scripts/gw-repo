@@ -124,6 +124,45 @@ gh_cli() {
 tmpd=$(mktemp -d "${TMPDIR:-/tmp}/gw-repo.XXXXXX") || exit 2
 trap 'rm -rf "$tmpd"' EXIT
 req="$tmpd/req.json"
+
+# 이 셸($$)의 자손(조회 서브셸·glab)을 프로세스 표에서 재귀로 모두 모은 뒤 한꺼번에 TERM 하고, 끝나길 wait 한다.
+# 표는 한 번만 찍는다 — 죽이는 도중 부모가 먼저 죽어 손자의 부모가 1 로 바뀌면 손자를 놓치기 때문이다.
+# 프로세스 그룹(kill 0)은 쓰지 않는다 — limited 대체 경로에서 호출한 gw-wake-check 까지 죽는다.
+# wait 하는 까닭: 자식이 끝나기 전에 임시 폴더를 지우면 조회가 지워진 폴더에 쓴다.
+cleanup_children() {
+  tree=$(ps -A -o pid= -o ppid= 2> /dev/null)
+  todo=$$
+  victims=''
+  while [ -n "$todo" ]; do
+    next=''
+    for parent in $todo; do
+      kids=$(printf '%s\n' "$tree" | awk -v p="$parent" '$2 == p { print $1 }')
+      next="$next $kids"
+      victims="$victims $kids"
+    done
+    todo=$(echo $next)
+  done
+  for victim in $victims; do
+    kill -TERM "$victim" 2> /dev/null
+  done
+  wait
+}
+# 조회를 정리하고 임시 폴더를 지운 뒤 받은 종료 코드로 나간다.
+# GNU timeout 이 TERM 으로 죽일 때는 EXIT trap 이 돌지 않아 임시 폴더가 남았고, timeout 이 없는 환경의 limited 는 이 셸만 죽여 glab 이 남았다.
+cleanup_and_exit() {
+  cleanup_children
+  rm -rf "$tmpd"
+  exit "$1"
+}
+on_term() {
+  cleanup_and_exit 143
+}
+# 비대화형 셸이 &로 띄운 프로세스는 INT 를 무시하도록 시작할 수 있어, 그런 경로에서는 INT 가 막힐 수 있다(TERM 이 주된 경로다).
+on_int() {
+  cleanup_and_exit 130
+}
+trap on_term TERM
+trap on_int INT
 # GitLab 프로젝트 id 자리 — 경로의 / 를 %2F 로(경로 문자는 위에서 영문·숫자·._-/ 로 검사했다).
 proj="projects/$(printf '%s' "$path" | sed 's|/|%2F|g')"
 
@@ -164,12 +203,56 @@ def pr: .mr as $m | {
   mergeCommit: ($m.merge_commit_sha // $m.squash_commit_sha // null) };'
 
 # GitLab MR 한 건 — 단건 조회(파이프라인이 목록에는 없다)·승인·리뷰어. 승인·리뷰어 조회 실패는 빈 값으로(판단만 약해진다).
-gl_view() {
-  glab_api "$proj/merge_requests/$1" > "$tmpd/mr.json" || return $?
-  glab_api "$proj/merge_requests/$1/approvals" > "$tmpd/ap.json" 2>/dev/null || echo '{}' > "$tmpd/ap.json"
-  glab_api "$proj/merge_requests/$1/reviewers" > "$tmpd/rv.json" 2>/dev/null || echo '[]' > "$tmpd/rv.json"
-  jq -n --slurpfile mr "$tmpd/mr.json" --slurpfile ap "$tmpd/ap.json" --slurpfile rv "$tmpd/rv.json" \
+# 승인 조회 — 실패하면 빈 값으로(판단만 약해진다). gl_fetch 가 백그라운드로 부른다.
+gl_fetch_approvals() {
+  glab_api "$proj/merge_requests/$1/approvals" > "$2/ap.json" 2>/dev/null || echo '{}' > "$2/ap.json"
+}
+# 리뷰어 조회 — 실패하면 빈 값으로.
+gl_fetch_reviewers() {
+  glab_api "$proj/merge_requests/$1/reviewers" > "$2/rv.json" 2>/dev/null || echo '[]' > "$2/rv.json"
+}
+# MR 한 건의 원본 세 가지(mr.json·ap.json·rv.json)를 <디렉터리>에 채운다 — 세 호출을 동시에 보내 왕복 지연이 한 번만 든다(WP-2374).
+# MR 본문 호출이 실패하면 그 종료 코드를 돌려준다(승인·리뷰어는 실패해도 빈 값).
+gl_fetch() {
+  glab_api "$proj/merge_requests/$1" > "$2/mr.json" &
+  mr_pid=$!
+  gl_fetch_approvals "$1" "$2" &
+  gl_fetch_reviewers "$1" "$2" &
+  wait "$mr_pid"
+  mr_rc=$?
+  wait
+  return $mr_rc
+}
+# <디렉터리>의 원본 세 파일을 공통 PR JSON 한 건으로 만든다.
+gl_normalize() {
+  jq -n --slurpfile mr "$1/mr.json" --slurpfile ap "$1/ap.json" --slurpfile rv "$1/rv.json" \
     "$GL_NORMALIZE {mr: \$mr[0], approvals: \$ap[0], reviewers: \$rv[0]} | pr"
+}
+# 열린 MR 한 묶음(인자로 받은 번호들)을 동시에 조회해 out.jsonl 에 번호 순서대로 붙인다.
+# 하나가 실패해도 같은 묶음의 나머지를 모두 wait 한 뒤 첫 실패 코드를 돌려준다 — 먼저 나가면 지워진 임시 폴더에 나머지가 쓰고 glab 이 남는다(WP-2374).
+gl_flush_batch() {
+  for iid in "$@"; do
+    mkdir -p "$tmpd/g$iid"
+    gl_fetch "$iid" "$tmpd/g$iid" &
+    eval "pid_$iid=$!"
+  done
+  first_rc=0
+  for iid in "$@"; do
+    eval "wait \$pid_$iid"
+    wait_rc=$?
+    if [ "$wait_rc" -ne 0 ] && [ "$first_rc" -eq 0 ]; then
+      first_rc=$wait_rc
+    fi
+  done
+  [ "$first_rc" -eq 0 ] || return "$first_rc"
+  for iid in "$@"; do
+    gl_normalize "$tmpd/g$iid" >> "$tmpd/out.jsonl" || return $?
+  done
+}
+# 단건 조회(pr-view) — 받아서 바로 정규화해 stdout 으로.
+gl_view() {
+  gl_fetch "$1" "$tmpd" || return $?
+  gl_normalize "$tmpd"
 }
 
 case "$cmd" in
@@ -222,12 +305,28 @@ case "$cmd" in
         case "$search" in *[!A-Za-z0-9_-]*) usage ;; esac
         q="$q&search=$search&in=title,description"
       fi
-      glab_api "$proj/merge_requests?$q" > "$tmpd/list.json" || exit $?
+      # 목록 조회도 백그라운드로 띄워 wait 한다 — 셸은 foreground 명령이 끝나야 trap 을 돌려서, TERM 을 받아도 glab 이 끝날 때까지 못 끝난다.
+      glab_api "$proj/merge_requests?$q" > "$tmpd/list.json" &
+      list_pid=$!
+      wait "$list_pid" || exit $?
       # 열린 MR 만 단건으로 다시 본다(파이프라인·승인) — 닫힌 것은 목록 값만으로 충분하다. 한 건씩 파일에 모아 끝에 배열로.
       : > "$tmpd/out.jsonl"
-      for iid in $(jq -r '.[] | select(.state == "opened") | .iid' "$tmpd/list.json"); do
-        gl_view "$iid" >> "$tmpd/out.jsonl" || exit $?
+      # 동시에 보내되 6건씩 묶는다(한 건당 3호출이라 묶음당 18호출) — 한꺼번에 다 보내면 GitLab 의 속도 제한에 걸릴 수 있다(WP-2374).
+      iids=$(jq -r '.[] | select(.state == "opened") | .iid' "$tmpd/list.json")
+      batch=''
+      batch_size=0
+      for iid in $iids; do
+        batch="$batch $iid"
+        batch_size=$((batch_size + 1))
+        if [ "$batch_size" -ge 6 ]; then
+          gl_flush_batch $batch || exit $?
+          batch=''
+          batch_size=0
+        fi
       done
+      if [ "$batch_size" -gt 0 ]; then
+        gl_flush_batch $batch || exit $?
+      fi
       jq -c "$GL_NORMALIZE .[] | select(.state != \"opened\") | {mr: .} | pr" "$tmpd/list.json" >> "$tmpd/out.jsonl" || exit $?
       # 목록 순서(최근 것 먼저)로 다시 맞춘다.
       jq -s --slurpfile l "$tmpd/list.json" '. as $o | [$l[0][] | .iid as $i | $o[] | select(.number == $i)]' "$tmpd/out.jsonl"
