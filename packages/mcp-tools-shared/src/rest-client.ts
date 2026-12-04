@@ -364,6 +364,10 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async claimIssue(issueKey, queueLabel) {
       return (await http.post(`${issue(issueKey)}/claim`, { queueLabel })).data;
     },
+    // WP-2356: 이슈를 템플릿으로 저장
+    async createIssueTemplate(projectKey, body) {
+      return (await http.post(`${project(projectKey)}/issue-templates`, body)).data;
+    },
 
     // ── 워크플로우(WP-1988) ── 서버 경로는 숫자 id 를 쓰므로 이슈·프로젝트 키는 기존 조회로 id 를 얻는다.
     async getIssueWorkflow(issueKey) {

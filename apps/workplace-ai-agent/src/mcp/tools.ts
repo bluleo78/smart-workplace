@@ -382,7 +382,9 @@ export const RECURRING_RUN_TOOLS: readonly string[] = [
  * 일정 만들기·고치기(참석자 포함)·프로젝트 만들기·멤버 추가·채널 초대)도 이 경로에서만 직접 싣는다. 홈 AI 채팅·이슈 챗의 카드 전용 규칙은 그대로다.
  * 뺀 것: unassign_self(담당에서 빠지면 반복이 거둬진다), create_drive_download_link(지켜보는 사람이 없어 10분 링크를 쓸 곳이 없다),
  * 워크플로우 시작·이동·정의 저장(start/move_issue_workflow·update_workflow, WP-2033 — assistant 에만 배선. 이동은 되돌릴 수 없어 지켜보는 사람 없는
- * 반복 회차에서 움직이게 할지는 따로 정한다. 조회 get_issue_workflow·get_workflow·validate_workflow 도 RECURRING_RUN_TOOLS 에 아직 없다).
+ * 반복 회차에서 움직이게 할지는 따로 정한다. 조회 get_issue_workflow·get_workflow·validate_workflow 도 RECURRING_RUN_TOOLS 에 아직 없다),
+ * create_issue_template(WP-2356 — 이슈를 템플릿으로 저장하는 일은 사용자가 요청할 때만 하는 일이고, 지켜보는 사람 없는 반복 회차가 템플릿을 쌓을 이유가 없다),
+ * export_issues(WP-2315 — 반복 회차가 드라이브에 파일을 만들 이유가 없고 매 회차 같은 파일이 쌓인다. 대화형 issue-agent 에서만 싣는다).
  */
 export const RECURRING_RUN_WRITE_TOOLS: readonly string[] = [
   // 이슈·프로젝트
@@ -1484,6 +1486,8 @@ export function buildTools(
       sharedTool('watch_issue'), sharedTool('update_project'), sharedTool('move_wiki_page'),
       // WP-2315: 이슈 목록 필터를 드라이브 파일(xlsx/csv)로 저장 — 새 파일만 만드는 되돌릴 수 있는 쓰기라 직접 실행. 라우터가 아니라 issue-agent 에 둔다.
       sharedTool('export_issues'),
+      // WP-2356: 이슈를 템플릿으로 저장 — 새 템플릿만 만드는 되돌릴 수 있는 쓰기(구성원 권한, 기본 템플릿은 못 정함)라 직접 실행. issue-agent 에 둔다.
+      sharedTool('create_issue_template'),
       // WP-356: 라벨·마일스톤·사이클 생성·수정 — 대응 확인 카드가 없는 되돌릴 수 있는 쓰기라 직접 실행(project-agent 전용). 삭제는 도구로 두지 않는다.
       sharedTool('create_project_meta'), sharedTool('update_project_meta'),
       sharedTool('list_drive_trash'), sharedTool('restore_drive_item'), sharedTool('rsvp_event'),

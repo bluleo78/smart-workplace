@@ -1,7 +1,7 @@
 // 이슈 상세 — 본문 + 코멘트 + 우측 사이드바(상태/우선순위/마감일 인라인 편집 + 라벨 + watch 토글 + 활동).
 
 import { useQueryClient } from '@tanstack/react-query';
-import { Eye, EyeOff, FileQuestion, MoreHorizontal, Trash2 } from 'lucide-react';
+import { BookmarkPlus, Eye, EyeOff, FileQuestion, MoreHorizontal, Trash2 } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -11,7 +11,7 @@ import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAi
 import { Page, pageGutterClass } from '@/components/layout/Page';
 import { ResourceErrorState } from '@/components/layout/ResourceErrorState';
 import { type EditBarControls, MobileEditBar } from '@/components/mobile/MobileEditBar';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu';
 import { CopyLinkButton } from '@/components/share/CopyLinkButton';
 import { LinkMenuItems } from '@/components/share/LinkMenuItems';
 import { ShareSheetButton } from '@/components/share/ShareSheetButton';
@@ -80,6 +80,7 @@ import { IssueReporterField } from './components/IssueReporterField';
 import { IssueWorkflowBanner } from './components/IssueWorkflowBanner';
 import { IssueMobilePropertyChips } from './components/mobile/IssueMobilePropertyChips';
 import { PersonCardAssignHost } from './components/PersonCardAssignHost';
+import { SaveAsTemplateDialog } from './components/SaveAsTemplateDialog';
 import { WorkflowLockedHint } from './components/WorkflowLockedHint';
 import { fetchLatestIssueValues } from './hooks/fetchLatestIssueValues';
 import { useExternalEditNotice } from './hooks/useExternalEditNotice';
@@ -170,18 +171,21 @@ export default function IssueDetailPage() {
   // 모바일 「＋ 속성」 시트 open 상태 — 칩 줄의 「＋ 속성」 버튼이 열고, 아래 MobileSheetShell(issue-more-props-sheet)이 이 값으로 열림/닫힘을 제어한다.
   const [moreOpen, setMoreOpen] = useState(false);
   // 시트 안 링크(의존성·상위 배지)로 다른 이슈로 이동하면 같은 라우트라 페이지 인스턴스가 재사용된다 — 이슈가 바뀌면 시트를 닫는다(렌더 중 상태 조정).
+  // 「템플릿으로 저장」 창 열림(WP-2356) — 아래 이슈 키 변경 블록이 닫으므로 그보다 먼저 선언한다.
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
   const [prevIssueKey, setPrevIssueKey] = useState(`${key}/${issueNumber}`);
   if (prevIssueKey !== `${key}/${issueNumber}`) {
     setPrevIssueKey(`${key}/${issueNumber}`);
     setMoreOpen(false);
+    // 「템플릿으로 저장」 창도 함께 닫는다 — 안 닫으면 다른 이슈의 제목·본문으로 열려 있던 창이 새 이슈 값으로 바뀐다(WP-2356).
+    setSaveTemplateOpen(false);
     // 다른 이슈의 「방금 쓴 글」이 새 이슈 배너의 답 후보로 넘어가지 않게 비운다(WP-1989).
     setLastPosted(null);
   }
   const watcherCount = watchers.data?.length ?? 0;
   const mobileWatchLabel = isWatching ? `구독 중 · ${watcherCount}명` : '구독하기';
   // 삭제 확인 다이얼로그 open 상태 — shadcn AlertDialog 제어형.
-  const [deletePending, setDeletePending] = useState(false);
-  // 채팅 드로워 open 상태 — URL ?chat=1 (시스템 뒤로가기가 드로워부터 닫도록, H2). 헤더 채팅 버튼으로 연다.
+  const [deletePending, setDeletePending] = useState(false);  // 채팅 드로워 open 상태 — URL ?chat=1 (시스템 뒤로가기가 드로워부터 닫도록, H2). 헤더 채팅 버튼으로 연다.
   // 팀 이슈 상세를 그릴 준비가 됐는지 — 이슈를 받았고, 없는 이슈가 아니며, 팀 프로젝트로 확정됐다(개인이면 패널로 리다이렉트).
   // 채팅 서랍 펴기(WP-1414)와 ESC 복귀(#885)가 같은 조건을 쓴다.
   const teamIssueReady = !!data && !isNotFoundError(error) && project.data != null && project.data.type !== 'PERSONAL';
@@ -412,6 +416,8 @@ export default function IssueDetailPage() {
       variant={isMobile ? 'icon' : 'default'}
     />
   );
+  // 템플릿으로 저장(WP-2356) — 프로젝트 구성원만(서버 플래그 viewerIsMember, 클라 재파생 금지). 유형이 있어야 템플릿 유형을 정한다.
+  const canSaveAsTemplate = project.data?.viewerIsMember === true && summary.type != null;
   // 구독·삭제 — 데스크톱은 채팅 옆 버튼, 모바일은 ⋯ 메뉴 항목.
   const secondaryActions = (
     <>
@@ -439,6 +445,13 @@ export default function IssueDetailPage() {
           </>
         )}
       </Button>
+      {/* 모바일 ⋯ 패널의 「템플릿으로 저장」(WP-2356) — 데스크톱은 ⋯ DropdownMenu 항목이라 중복을 피한다. */}
+      {isMobile && canSaveAsTemplate && (
+        <Button variant="outline" size="sm" onClick={() => setSaveTemplateOpen(true)} data-testid="issue-save-as-template">
+          <BookmarkPlus className="h-4 w-4 mr-1" />
+          템플릿으로 저장
+        </Button>
+      )}
       {canDelete && (
         <Button
           variant="outline"
@@ -537,6 +550,16 @@ export default function IssueDetailPage() {
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <LinkMenuItems target={shareTarget} />
+                    {canSaveAsTemplate && (
+                      <DropdownMenuItem
+                        data-testid="menu-save-as-template"
+                        // 메뉴가 닫히며 초점을 돌려주는 동안 창이 열리면 초점이 충돌한다 — 다음 틱에 연다(LinkMenuItems 와 같은 이유).
+                        onSelect={() => setTimeout(() => setSaveTemplateOpen(true), 0)}
+                      >
+                        <BookmarkPlus />
+                        템플릿으로 저장
+                      </DropdownMenuItem>
+                    )}
                   </DropdownMenuContent>
                 </DropdownMenu>
               </>
@@ -786,6 +809,22 @@ export default function IssueDetailPage() {
             {renderRail('sheet')}
           </div>
         </MobileSheetShell>
+      )}
+      {/* 이슈를 템플릿으로 저장(WP-2356) — 데스크톱·모바일 메뉴가 같은 창을 연다(한 번만 렌더). */}
+      {canSaveAsTemplate && summary.type && (
+        <SaveAsTemplateDialog
+          open={saveTemplateOpen}
+          onOpenChange={setSaveTemplateOpen}
+          projectKey={key}
+          issue={{
+            title: summary.title,
+            body: data.body,
+            typeId: summary.type.id,
+            typeName: summary.type.name,
+            priority: summary.priority,
+            labelIds: summary.labels.map((l) => l.id),
+          }}
+        />
       )}
       {/* 삭제 확인 AlertDialog — window.confirm() 대체. childCount > 0 시 자식 수 경고 포함. */}
       <AlertDialog open={deletePending} onOpenChange={setDeletePending}>

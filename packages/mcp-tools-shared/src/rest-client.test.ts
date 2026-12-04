@@ -515,6 +515,11 @@ describe('createSharedToolClient 경로 매핑', () => {
     http.post.mockResolvedValueOnce({ data: { assignees: [{ username: 'ai' }], labels: [] } });
     expect(await client.claimIssue('WP-9', 'AI 개발팀')).toEqual({ assignees: [{ username: 'ai' }], labels: [] });
     expect(http.post).toHaveBeenLastCalledWith('/projects/WP/issues/9/claim', { queueLabel: 'AI 개발팀' });
+    // WP-2356: 이슈를 템플릿으로 저장 — POST /projects/{key}/issue-templates 에 바디를 그대로 보낸다.
+    const tplBody = { typeId: 2, name: 'N', body: 'b', defaultPriority: null, isDefault: false, labelIds: [] };
+    http.post.mockResolvedValueOnce({ data: { id: 70 } });
+    expect(await client.createIssueTemplate('WP', tplBody)).toEqual({ id: 70 });
+    expect(http.post).toHaveBeenLastCalledWith('/projects/WP/issue-templates', tplBody);
     await client.createProjectMeta('WP', 'label', { name: 'bug', colorToken: 'RED' });
     expect(http.post).toHaveBeenCalledWith('/projects/WP/labels', { name: 'bug', colorToken: 'RED' });
     await client.createProjectMeta('WP', 'milestone', { name: 'M', dueDate: '2026-12-01' });

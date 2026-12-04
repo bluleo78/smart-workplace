@@ -24,6 +24,7 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   add_issue_relation: { label: '이슈 관계 추가', icon: '🔗' }, // WP-887: 관련·중복·복제·원인 등(차단 제외)·외부 링크
   remove_issue_relation: { label: '이슈 관계 제거', icon: '🔗' },
   claim_issue: { label: '이슈 가져가기', icon: '🙋' }, // WP-800: 대기열 라벨 이슈를 AI 가 한 동작으로 담당
+  create_issue_template: { label: '이슈 템플릿 저장', icon: '📋' }, // WP-2356: 이슈의 유형·본문·우선순위·라벨로 템플릿 생성
   // WP-1988: 이슈 워크플로우 실행 — 지금 단계 보기·시작·다음 단계로 넘기기
   get_issue_workflow: { label: '워크플로우 보기', icon: '🔀' },
   start_issue_workflow: { label: '워크플로우 시작', icon: '▶️' },

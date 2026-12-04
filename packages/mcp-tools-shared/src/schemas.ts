@@ -79,6 +79,15 @@ export const claimIssueInput = issueKeyInput.extend({
 });
 
 /**
+ * create_issue_template 입력(WP-2356) — 템플릿으로 저장할 이슈. name 은 생략하면 이슈 제목(60자 자름), 1~60 은 서버 SaveIssueTemplateRequest 와 같다.
+ * includeLabelsAndPriority 기본 true(false 면 라벨·우선순위를 비운다). 뜻은 도구 설명에 적고 인자 설명은 두지 않는다(정의 크기).
+ */
+export const createIssueTemplateInput = issueKeyInput.extend({
+  name: z.string().min(1).max(60).optional(),
+  includeLabelsAndPriority: z.boolean().optional(),
+});
+
+/**
  * get_issue_detail 입력 — issueKey 에 코멘트 전체 읽기(allComments)를 더했다(WP-353: 기본은 최근 30건, allComments 는 최근 200건까지).
  * WP-1494: 응답이 AI 도구 결과 한도를 넘지 않게 줄이는 옵션 셋을 더했다 — 모두 생략하면 응답이 예전과 같다.
  * comments 는 최근 N건(0 = 없음, 하드 상한 200 으로 자른다 — 거절 대신 잘라 쓰기 쉽게), history:false 는 이력 빼기, bodyMaxChars 는 본문 앞 N 코드 포인트만.

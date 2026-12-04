@@ -21,6 +21,7 @@ exports[`도구 앱 태그 (WP-350) > 도구별 앱 스냅샷 1`] = `
   "create_external_contact": "contacts",
   "create_issue": "issue",
   "create_issue_from_mail": "mail",
+  "create_issue_template": "issue",
   "create_project": "project",
   "create_project_meta": "project",
   "create_user_group": "contacts",

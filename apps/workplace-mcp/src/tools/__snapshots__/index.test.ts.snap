@@ -21,6 +21,7 @@ exports[`buildUserTools > 노출 도구 이름·kind 스냅샷 1`] = `
   "create_external_contact:write",
   "create_issue:write",
   "create_issue_from_mail:write",
+  "create_issue_template:write",
   "create_project:write",
   "create_project_meta:write",
   "create_user_group:write",

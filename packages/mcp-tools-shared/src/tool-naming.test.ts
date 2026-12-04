@@ -69,8 +69,11 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, PLUGIN_TOOL_PREFIX, SHARED_TOOL_NAME_MAX_LE
  *   필터를 줄이지 않고 list_issues 입력에서 파생해 같은 이름·해석을 보장한다(리뷰 지적). 50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
  * 21,750 → 21,800: 2026-12-04 WP-2340 get_issue_detail 설명에 development(GitLab MR·브랜치·커밋, 최근 10개 + totals) 한 구절이 늘었다(측정 21,754, 약 +50).
  *   50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
+ *  * 21,800 → 21,950: 2026-12-04 WP-2356 create_issue_template(이슈를 템플릿으로 저장) 도구가 더해졌다(입력 3칸 + 한 문장 설명).
+ *   설명을 한 문장으로 줄이기 전 측정은 21,913(+159)이었고, 줄인 뒤 「사용자가 요청할 때만」 한 구절을 덧붙인 최종 측정은 21,901 이다(21,900 에서 1 넘어 50 단위로 21,950, 여유 49).
+ *   50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
  */
-const DEFINITION_TOKEN_CAP = 21_800;
+const DEFINITION_TOKEN_CAP = 21_950;
 /**
  * 앱당 도구 수 상한. 사용자 결정(2026-10-13). 15 → 16: WP-800(2026-10-22 사용자 승인). 16 → 18: WP-887 관계 도구 2종(2026-10-24 사용자 승인).
  * 18 → 19: WP-719 add_issue_chat(2026-10-27 사용자 승인).
@@ -80,8 +83,9 @@ const DEFINITION_TOKEN_CAP = 21_800;
  * 23 → 25: 2026-12-02 WP-2242 이슈 앱에 담당 바꾸기(reassign_issue_workflow)·내 차례 조회(list_my_workflow_turns)가 늘어 25개가 됐다(WP-2246 recover 와 합침)
  *   (무인 세션 결정 — 검토 때 dh.yang 확인 요청).
  * 25 → 26: 2026-12-03 WP-2315 이슈 앱에 내보내기(export_issues)가 늘어 26개가 됐다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
+ * 26 → 27: 2026-12-04 WP-2356 이슈 앱에 이슈를 템플릿으로 저장(create_issue_template)이 늘어 27개가 됐다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
  */
-const APP_TOOL_CAP = 26;
+const APP_TOOL_CAP = 27;
 
 // 도구 구성 시점에는 클라이언트 메서드를 부르지 않으므로 빈 객체로 충분하다.
 const tools = buildSharedTools({} as unknown as SharedToolClient);
