@@ -175,3 +175,13 @@ describe('issueFilterParams — 보고자', () => {
     expect(issueFilterParams({ ...EMPTY, reporterIds: [] }).has('reporter')).toBe(false);
   });
 });
+
+// WP-2342: MR 상태 필터는 서버에 mrState=CSV 로 실린다.
+describe('issueFilterParams — MR 상태', () => {
+  it('mrState 를 CSV 로 보내고, 없거나 빈 배열이면 보내지 않는다', () => {
+    expect(issueFilterParams({ ...EMPTY, mrStates: ['MERGED'] }).get('mrState')).toBe('MERGED');
+    expect(issueFilterParams({ ...EMPTY, mrStates: ['OPENED', 'NONE'] }).get('mrState')).toBe('OPENED,NONE');
+    expect(issueFilterParams(EMPTY).has('mrState')).toBe(false);
+    expect(issueFilterParams({ ...EMPTY, mrStates: [] }).has('mrState')).toBe(false);
+  });
+});

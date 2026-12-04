@@ -27,6 +27,7 @@ const LIST_KEYS: Record<string, string> = {
   component: '구성요소',
   fixVersion: '수정 버전',
   affectsVersion: '영향 버전',
+  mrState: 'MR 상태', // WP-2342
 };
 
 // 값 전체가 한 토큰인 키 — 통째로 살아남거나 통째로 버려진다.

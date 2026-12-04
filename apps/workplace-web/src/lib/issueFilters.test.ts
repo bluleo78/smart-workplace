@@ -588,3 +588,32 @@ describe('하위 태스크 숨김(subtasksOff)', () => {
     expect(carrySort(new URLSearchParams(), new URLSearchParams()).has('subtasks')).toBe(false);
   });
 });
+
+// WP-2342: MR 상태 필터 — mrState=CSV(NONE|OPENED|MERGED|CLOSED). 알려진 토큰만 통과하고 왕복된다.
+describe('parseFilters / filtersToParams — MR 상태', () => {
+  it('OPENED,NONE 을 읽고 같은 순서로 직렬화한다', () => {
+    const f = parseFilters(new URLSearchParams('mrState=OPENED,NONE'));
+    expect(f.mrStates).toEqual(['OPENED', 'NONE']);
+    expect(filtersToParams(f, 'list', null).get('mrState')).toBe('OPENED,NONE');
+  });
+
+  it('모르는 토큰은 버리고, 하나도 없으면 필드도 키도 두지 않는다', () => {
+    expect(parseFilters(new URLSearchParams('mrState=MERGED,LOCKED,opened')).mrStates).toEqual(['MERGED']);
+    const none = parseFilters(new URLSearchParams('mrState=LOCKED'));
+    expect('mrStates' in none).toBe(false);
+    expect(filtersToParams(none, 'list', null).has('mrState')).toBe(false);
+    expect('mrStates' in EMPTY).toBe(false);
+  });
+
+  it('overridesClosedHiding: NONE 이 아닌 값이 있으면 true — 머지된 이슈는 대개 끝난 이슈라 숨기면 안 된다', () => {
+    expect(overridesClosedHiding({ ...EMPTY, mrStates: ['MERGED'] })).toBe(true);
+    expect(overridesClosedHiding({ ...EMPTY, mrStates: ['NONE', 'OPENED'] })).toBe(true);
+    // 「MR 없음」만이면 MR 이 한 번도 없던 종료 이슈가 쏟아지므로 숨김을 유지한다.
+    expect(overridesClosedHiding({ ...EMPTY, mrStates: ['NONE'] })).toBe(false);
+    expect(overridesClosedHiding({ ...EMPTY, mrStates: [] })).toBe(false);
+  });
+
+  it('filterOnlyKey 에 들어 「필터 지우기」가 뜨게 한다', () => {
+    expect(filterOnlyKey({ ...EMPTY, mrStates: ['NONE'] })).toBe('mrState=NONE');
+  });
+});

@@ -306,6 +306,17 @@ describe('타임라인 — 필터', () => {
     expect(screen.queryByTestId('add-filter-facet-reporter')).not.toBeInTheDocument()
   })
 
+  // WP-2342 — 이슈 목록 주소에서 걸려 온 MR 상태 조건이 타임라인에도 칩으로 보이고, 칩 ×로 풀린다.
+  test('주소의 MR 상태 조건은 칩으로 보이고 ×로 풀린다', async () => {
+    const api = defaultApi()
+    const { user, location } = await openTimeline(`/projects/${KEY}/timeline?period=all&mrState=MERGED`, api)
+    expect(await screen.findByTestId('filter-chip-mrState')).toHaveTextContent('머지됨')
+    await waitFor(() => expect(api.searches.some((u) => /mrState=MERGED/.test(decodeURIComponent(u.search)))).toBe(true))
+    await user.click(screen.getByTestId('filter-chip-mrState-remove'))
+    await waitFor(() => expect(location()).not.toMatch(/mrState/))
+    expect(screen.queryByTestId('filter-chip-mrState')).not.toBeInTheDocument()
+  })
+
   // +N 팝오버의 나머지 멤버도 같은 필터로 토글된다.
   test('+N 팝오버에서 나머지 멤버를 고른다', async () => {
     const six = ['김개발', '이테스트', '박세번', '최네번', '정다섯', '한여섯'].map((name, i) =>

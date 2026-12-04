@@ -312,7 +312,7 @@ export const listIssuesInput = z.object({
     .string()
     .optional()
     .describe(
-      'CSV: me, null (unassigned), any, usernames; default me unless reporter/watching/parent/mentionsMe/sourceKey',
+      'CSV: me, null (unassigned), any, usernames; default me unless reporter/watching/parent/mentionsMe/sourceKey/mrState',
     ),
   cycle: z
     .string()
@@ -322,15 +322,17 @@ export const listIssuesInput = z.object({
     ),
   // WP-356: 아래 넷은 핸들러가 서버 쿼리로 바꾼다(마일스톤 이름→id, 부모 키→번호+projectKey, 필드 이름→fieldId+JSON 값, 워치=호출자).
   milestone: z.string().optional().describe('Milestone names CSV, any match; needs projectKey'),
-  parent: z.string().optional().describe('Only children of this issue key'),
+  parent: z.string().optional().describe('Children of this issue key'),
   field: z.string().optional().describe('"name=value" custom field match (not MULTI_SELECT); needs projectKey'),
-  watching: z.boolean().optional().describe('Only issues I watch'),
+  watching: z.boolean().optional().describe('Issues I watch'),
   // WP-373·WP-719: 서버 pendingForMe 필터로 바꿔 보낸다 — 내 마지막 글(이슈 챗 글·댓글) 뒤에 남의 글·댓글이 온 이슈.
-  pendingForMe: z.boolean().optional().describe('Others posted or commented since my last post'),
+  pendingForMe: z.boolean().optional().describe('Others posted/commented since my last post'),
   // WP-719: 담당과 무관하게 내 마지막 글 뒤에 나를 멘션한 남의 글이 있는 이슈 — 담당이 아닌 이슈에서 받은 지시를 찾는다.
   mentionsMe: z.boolean().optional().describe('Others @mentioned me since my last post'),
   // WP-1239: 가져올 때 받은 원본 키(예: Jira INFRA-123)와 정확히 같은 이슈 — 서버 sourceKey 필터로 그대로 보낸다. 담당과 무관한 조회라 기본 "me" 를 끈다.
   sourceKey: z.string().optional().describe('Exact import key'),
+  // WP-2342: 이슈에 연결된 MR 의 대표 상태 CSV(NONE|OPENED|MERGED|CLOSED, 쉼표 OR) — 서버 mrState 필터로 그대로 보낸다. 담당과 무관한 조회라 기본 "me" 를 끈다.
+  mrState: z.string().optional().describe('MR CSV: NONE,OPENED,MERGED,CLOSED'),
   // WP-1494: 항목을 고른 키로만 줄인다(issueKey 는 늘 남는다) — 다른 list_issues 목록 인자처럼 CSV. 쓸 수 있는 이름·쓰는 법은 도구 설명에 적는다.
   fields: z.string().optional(),
 });

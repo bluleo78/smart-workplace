@@ -13,7 +13,9 @@ import { useProjectStatusList } from '../../../hooks/queries/useProjectStatuses'
 import { useAuth } from '../../../hooks/useAuth';
 import { filtersToParams, parseFilters } from '../../../lib/issueFilters';
 import type { IssueFilters } from '../../../types/issue';
+import type { MrFilterState } from '../../../types/issueDevelopment';
 import type { MobileFilterControls } from '../components/mobile/MobileFilterSheet';
+import { buildMrStateFacet } from '../hooks/mrStateFacet';
 import { buildReporterFacet } from '../hooks/reporterFacet';
 import { buildStatusFacets } from '../hooks/statusFacets';
 
@@ -24,16 +26,16 @@ export interface TimelineFilterControls extends MobileFilterControls {
   toggleAssignee: (userId: number) => void;
 }
 
-// 활성 필터 수 — 모바일 칩 「필터 N」. 보고자(WP-2320)는 목록 주소에서 걸려 올 수 있어 함께 센다.
+// 활성 필터 수 — 모바일 칩 「필터 N」. 보고자(WP-2320)·MR 상태(WP-2342)는 목록 주소에서 걸려 올 수 있어 함께 센다.
 export function timelineActiveFilterCount(filters: IssueFilters): number {
-  return [filters.statusIds, filters.statuses, filters.labelIds, filters.milestoneIds, filters.assigneeIds, filters.reporterIds ?? []].filter(
+  return [filters.statusIds, filters.statuses, filters.labelIds, filters.milestoneIds, filters.assigneeIds, filters.reporterIds ?? [], filters.mrStates ?? []].filter(
     (v) => v.length > 0,
   ).length;
 }
 
-// 「전체 해제」가 쓸 필터 — 위에서 센 조건(보고자 포함, WP-2320)을 모두 비우고 검색어 등은 남긴다.
+// 「전체 해제」가 쓸 필터 — 위에서 센 조건(보고자 WP-2320·MR 상태 WP-2342 포함)을 모두 비우고 검색어 등은 남긴다.
 export function clearedTimelineFacets(filters: IssueFilters): IssueFilters {
-  return { ...filters, statuses: [], statusIds: [], labelIds: [], milestoneIds: [], assigneeIds: [], includeUnassigned: false, reporterIds: [] };
+  return { ...filters, statuses: [], statusIds: [], labelIds: [], milestoneIds: [], assigneeIds: [], includeUnassigned: false, reporterIds: [], mrStates: [] };
 }
 
 /**
@@ -54,6 +56,8 @@ export function useTimelineFilterControls(
   const { user } = useAuth();
   // 보고자(WP-2320 리뷰 후속)는 이슈 목록 주소에서 걸려 올 때만 facet 으로 보인다 — 타임라인에서도 조건이 보이고 풀 수 있게(목록의 구성요소·버전과 같은 방식).
   const reporterFilterActive = (filters.reporterIds?.length ?? 0) > 0;
+  // MR 상태(WP-2342)도 보고자처럼 목록 주소에서 걸려 올 때만 facet 으로 보인다 — 칩 없이 타임라인이 조용히 걸러지지 않게.
+  const mrStateFilterActive = (filters.mrStates?.length ?? 0) > 0;
   // filtersToParams 는 URL 을 새로 만든다 — 타임라인 전용 `period`(WP-247)는 필터 모델 밖이라 이전 값을 옮겨 둔다.
   const write = (next: IssueFilters) =>
     setParams(
@@ -88,6 +92,7 @@ export function useTimelineFilterControls(
       ? [{ key: 'assignee', label: '담당자', options: (members.data ?? []).map((m) => ({ value: m.userId, label: m.name })) } satisfies FacetDef]
       : []),
     ...(reporterFilterActive ? [buildReporterFacet(members.data ?? [], user?.id)] : []),
+    ...(mrStateFilterActive ? [buildMrStateFacet()] : []),
   ];
 
   const filterValue: FilterValue = {
@@ -97,6 +102,7 @@ export function useTimelineFilterControls(
     milestone: filters.milestoneIds,
     ...(includeAssignee ? { assignee: filters.assigneeIds } : {}),
     ...(reporterFilterActive ? { reporter: filters.reporterIds ?? [] } : {}),
+    ...(mrStateFilterActive ? { mrState: filters.mrStates ?? [] } : {}),
   };
 
   function onFilterChange(next: FilterValue) {
@@ -110,6 +116,8 @@ export function useTimelineFilterControls(
       assigneeIds: includeAssignee ? ((next.assignee ?? []) as number[]) : filters.assigneeIds,
       // 보고자 facet 이 없을 때(조건 없음)는 값을 그대로 둔다.
       reporterIds: reporterFilterActive ? ((next.reporter ?? []) as number[]) : filters.reporterIds,
+      // MR 상태 facet 도 조건이 있을 때만 있으므로 같은 방식. 비면 필드를 두지 않는다(parseFilters 와 같게).
+      mrStates: mrStateFilterActive ? ((next.mrState ?? []) as MrFilterState[]) : filters.mrStates,
     });
   }
 

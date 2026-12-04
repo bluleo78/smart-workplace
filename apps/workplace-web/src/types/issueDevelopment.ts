@@ -4,6 +4,9 @@
 /** MR 상태 — 서버는 OPENED | MERGED | CLOSED 를 보낸다(그 밖의 값이 와도 화면은 원문으로 버티게 라벨 함수가 string 을 받는다). */
 export type MrState = 'OPENED' | 'MERGED' | 'CLOSED';
 
+/** 이슈 목록 「MR 상태」 필터 값(WP-2342) — 응답 값 MrState 에 「MR 가 하나도 없음」(NONE)이 더해진다. URL·서버 쿼리 mrState 의 토큰과 같다. */
+export type MrFilterState = MrState | 'NONE';
+
 /** 머지 리퀘스트 — updatedAt 은 GitLab 갱신 일시. */
 export interface DevMergeRequest {
   iid: number;

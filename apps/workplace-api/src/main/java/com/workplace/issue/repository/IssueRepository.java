@@ -10,6 +10,7 @@ import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_COMMENT;
 import static com.workplace.jooq.Tables.ISSUE_COMPONENT;
 import static com.workplace.jooq.Tables.ISSUE_CYCLE;
+import static com.workplace.jooq.Tables.ISSUE_DEV_LINK;
 import static com.workplace.jooq.Tables.ISSUE_LABEL;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static com.workplace.jooq.Tables.ISSUE_VERSION;
@@ -36,6 +37,7 @@ import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueSearchQuery;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.dto.IssueTypeSummary;
+import com.workplace.issue.dto.MrSummary;
 import com.workplace.issue.dto.ParentRef;
 import com.workplace.issue.repository.KeysetSeek.SeekKey;
 import com.workplace.user.dto.UserKind;
@@ -893,6 +895,8 @@ public class IssueRepository {
     where = where.and(labelGroupsCondition(query.labelIdGroups()));
     where = where.and(cycleCondition(query));
     where = where.and(componentCondition(query));
+    // WP-2342 — MR 대표 상태 필터. 프로젝트·횡단 경로가 같은 함수를 쓴다.
+    where = where.and(IssueDevLinkConditions.mrStates(query.mrStates()));
     where =
         where.and(versionCondition(VersionKind.FIX, query.fixVersionIds(), query.fixVersionNone()));
     where =
@@ -1557,6 +1561,8 @@ public class IssueRepository {
     where = where.and(labelGroupsCondition(query.labelIdGroups()));
     where = where.and(cycleCondition(query));
     where = where.and(componentCondition(query));
+    // WP-2342 — MR 대표 상태 필터. 프로젝트·횡단 경로가 같은 함수를 쓴다.
+    where = where.and(IssueDevLinkConditions.mrStates(query.mrStates()));
     where =
         where.and(versionCondition(VersionKind.FIX, query.fixVersionIds(), query.fixVersionNone()));
     where =
@@ -2034,6 +2040,39 @@ public class IssueRepository {
         .groupBy(ISSUE.PARENT_ISSUE_ID)
         .forEach(r -> result.put(r.value1(), new ChildProgress(r.value2(), r.value3())));
     return result;
+  }
+
+  /**
+   * 이슈 id 집합 → MR 대표 요약 맵. 한 번의 GROUP BY(issue_id, state)로 읽어 목록 조립의 N+1 을 피한다. 빈 입력이면 빈 맵, MR 행이
+   * 없는 이슈는 키가 없다(호출자가 응답에서 생략).
+   */
+  public Map<Long, MrSummary> mrSummaryByIssueIds(Collection<Long> issueIds) {
+    if (issueIds == null || issueIds.isEmpty()) return Map.of();
+    Map<Long, List<String>> statesByIssue = new HashMap<>();
+    dsl.select(ISSUE_DEV_LINK.ISSUE_ID, ISSUE_DEV_LINK.STATE, count())
+        .from(ISSUE_DEV_LINK)
+        .where(
+            ISSUE_DEV_LINK
+                .ISSUE_ID
+                .in(issueIds)
+                .and(ISSUE_DEV_LINK.KIND.eq(IssueDevLinkConditions.MR)))
+        .groupBy(ISSUE_DEV_LINK.ISSUE_ID, ISSUE_DEV_LINK.STATE)
+        .forEach(
+            r -> {
+              List<String> states =
+                  statesByIssue.computeIfAbsent(r.value1(), k -> new ArrayList<>());
+              // 상태별 건수만큼 펼쳐 담는다 — of() 가 전체 수에서 대표 하나를 뺀 나머지를 센다.
+              for (int i = 0; i < r.value3(); i++) {
+                states.add(r.value2());
+              }
+            });
+    Map<Long, MrSummary> out = new HashMap<>();
+    statesByIssue.forEach(
+        (issueId, states) -> {
+          MrSummary summary = MrSummary.of(states);
+          if (summary != null) out.put(issueId, summary);
+        });
+    return out;
   }
 
   /** 부모 id 집합 → 활성 자식 수 맵. 입력에 들어온 모든 id 에 대해 0 으로 초기화 후 group by 결과로 덮어쓴다. */

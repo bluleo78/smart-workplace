@@ -19,6 +19,8 @@ export type BuiltinColumnKey =
   // 수정 버전·영향 버전(WP-888) — 기본 꺼짐. 보관 안 된 버전이 없는 프로젝트는 열 고르기에 보이지 않는다.
   | 'fixVersions'
   | 'affectsVersions'
+  // MR 상태(WP-2342) — 이슈의 대표 MR 상태(열림 > 머지됨 > 닫힘) + 나머지 MR 수. 기본 꺼짐, 개발 연결이 없는 프로젝트에서도 열 고르기에 둔다(값 없으면 「—」).
+  | 'mrState'
   // 시간 열 셋(WP-2307) — 예상·쓴 시간·남은 시간. 서버 내보내기 열 키와 같은 이름·순서.
   | 'estimate'
   | 'spent'
@@ -45,6 +47,7 @@ export const BUILTIN_ORDER: BuiltinColumnKey[] = [
   'components',
   'fixVersions',
   'affectsVersions',
+  'mrState',
   'estimate',
   'spent',
   'remaining',

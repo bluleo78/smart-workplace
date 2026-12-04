@@ -52,6 +52,7 @@ const BUILTIN_GROUPS: { label: string | null; items: { key: BuiltinColumnKey; la
       { key: 'components', label: '구성요소' },
       { key: 'fixVersions', label: '수정 버전' },
       { key: 'affectsVersions', label: '영향 버전' },
+      { key: 'mrState', label: 'MR 상태' },
     ],
   },
   {

@@ -224,7 +224,7 @@ status 미언급이면 생략(전체).
 ### 기타 필터
 - "막힌", "블로킹된" → blocked: true
 - "최상위 이슈만" → topLevel: true
-- \`list_issues\` 전용(WP-356, show_issue_list 에는 없음): "내가 워치 중인" → watching: true, "WP-12 의 하위 이슈" → parent: "WP-12", 마일스톤 → milestone: 마일스톤 **이름**(projectKey 필요), 커스텀 필드 → field: "필드이름=값"(projectKey 필요)
+- \`list_issues\` 전용(WP-356, show_issue_list 에는 없음): "내가 워치 중인" → watching: true, "WP-12 의 하위 이슈" → parent: "WP-12", 마일스톤 → milestone: 마일스톤 **이름**(projectKey 필요), 커스텀 필드 → field: "필드이름=값"(projectKey 필요), MR 상태 → mrState: NONE|OPENED|MERGED|CLOSED CSV(주면 담당자 기본값 me 가 붙지 않음)
 
 ### 정직한 거절 규칙
 - 라벨·유형 이름 필터는 거절하지 않는다 — 위 매핑대로 label/type 에 사용자가 말한 이름 그대로 넣는다(이름을 추측해 바꾸지 않는다).

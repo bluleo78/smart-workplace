@@ -101,7 +101,11 @@ public record IssueSearchQuery(
     Boolean waiting,
     // 에픽 필터 확장(WP-1692) — true 이면 parentNumber 의 직계 자식뿐 아니라 그 자식의 자식(스토리 아래 하위 태스크)까지 포함한다.
     // 웹의 「특정 에픽」 필터만 보내는 옵트인이라 MCP·플러그인의 parent(바로 아래 자식) 의미는 그대로다. parentNumber 없이는 무의미.
-    Boolean parentDescendants) {
+    Boolean parentDescendants,
+    // MR 대표 상태 필터(WP-2342) — NONE|OPENED|MERGED|CLOSED 중 하나라도 맞는 이슈(OR, 대문자). 대표 = OPENED > MERGED
+    // > CLOSED 한 개,
+    // NONE 은 MR 이 하나도 없는 이슈. 정의는 IssueDevLinkConditions.mrStates. null·빈 목록이면 미적용.
+    List<String> mrStates) {
 
   /** 에픽 하위 포함 필터 없는 45-인자 호환 생성자 — descendants 를 쓰지 않는 호출부용(WP-1692 이전 모양). */
   public IssueSearchQuery(
@@ -196,6 +200,7 @@ public record IssueSearchQuery(
         startTo,
         staleCutoff,
         waiting,
+        null,
         null);
   }
 
@@ -288,6 +293,7 @@ public record IssueSearchQuery(
         updatedTo,
         startFrom,
         startTo,
+        null,
         null,
         null,
         null);

@@ -69,3 +69,11 @@ describe('withoutIgnoredFilterTokens', () => {
     expect(withoutIgnoredFilterTokens(new URLSearchParams('parent=0&q=a')).toString()).toBe('q=a');
   });
 });
+
+describe('ignoredFilterTokens — MR 상태 (WP-2342)', () => {
+  it('모르는 mrState 토큰은 「MR 상태」 안내로 걸리고 알려진 토큰은 산다', () => {
+    expect(ign('mrState=weird')).toEqual([{ key: 'mrState', label: 'MR 상태', value: 'weird' }]);
+    expect(ign('mrState=NONE,MERGED,LOCKED')).toEqual([{ key: 'mrState', label: 'MR 상태', value: 'LOCKED' }]);
+    expect(ign('mrState=NONE,OPENED')).toEqual([]);
+  });
+});

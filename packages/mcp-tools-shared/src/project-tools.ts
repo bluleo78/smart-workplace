@@ -191,6 +191,9 @@ export function toIssueListItem(it: IssueRow) {
     issueKey: it.issueKey ?? (formatIssueKey(projectKey, number) ?? String(it.id ?? '')),
     // WP-1239: 가져온 이슈의 원본 키(예: Jira INFRA-123) — 없으면 dropEmpty 가 키를 뺀다.
     sourceKey: it.sourceKey ?? undefined,
+    // WP-2342: 연결된 MR 의 대표 상태와 접힌 건수 — MR 이 없으면(mrExtra 0 도) undefined 라 dropEmpty 가 키를 뺀다(빠진 키 = MR 없음·접힌 MR 없음).
+    mrState: it.mrState ?? undefined,
+    mrExtra: it.mrExtra || undefined,
     title: it.title ?? '',
     status: it.status ?? '',
     // WP-807: 범주(status) 안의 프로젝트 상태 이름 — 없으면 dropEmpty 가 키를 뺀다.
@@ -223,7 +226,7 @@ export function toIssueListItem(it: IssueRow) {
  * 아래 타입 검사가 toIssueListItem 에 키가 늘었는데 여기에 빠뜨리면 컴파일을 막는다(고를 수 없는 키가 생기지 않게).
  */
 export const ISSUE_LIST_FIELDS = [
-  'issueKey', 'sourceKey', 'title', 'status', 'statusName', 'priority', 'type', 'assignees', 'dueDate', 'startDate', 'createdAt', 'updatedAt',
+  'issueKey', 'sourceKey', 'mrState', 'mrExtra', 'title', 'status', 'statusName', 'priority', 'type', 'assignees', 'dueDate', 'startDate', 'createdAt', 'updatedAt',
   'closedAt', 'labels', 'components', 'fixVersions', 'affectsVersions', 'milestone', 'parent', 'children', 'blocked', 'agentWork', 'cycles',
 ] as const satisfies readonly (keyof ReturnType<typeof toIssueListItem>)[];
 type IssueListField = (typeof ISSUE_LIST_FIELDS)[number];
@@ -447,9 +450,9 @@ export function buildProjectTools(client: ProjectToolClient & Pick<MemberToolCli
       app: 'issue',
       kind: 'read',
       description:
-        'Lists issues (이슈): {items, hasMore?, nextCursor?}, size 30. If hasMore, pass nextCursor as cursor (same filters) or ' +
+        'Lists issues (이슈): {items, hasMore?, nextCursor?}. If hasMore, pass nextCursor as cursor (same filters) or ' +
         'say the list is partial. due/start/closed/created/updated From-To: yyyy-MM-dd inclusive, closed/created/updated KST; ' +
-        'default updatedAt desc, empty last; done work: ' +
+        'default updatedAt desc, empty last; done: ' +
         'status=DONE (closed ranges also hit CANCELED). Item keys: ' +
         `${ISSUE_LIST_FIELDS.join(',')} (absent = none). fields: CSV subset (+issueKey). body/comments: get_issue_detail.`,
       inputSchema: listIssuesInput,
