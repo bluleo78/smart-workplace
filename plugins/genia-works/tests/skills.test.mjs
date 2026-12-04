@@ -27,7 +27,7 @@ const workLoopRaw = (file) => readFileSync(new URL(`work-loop/${file}`, skillsDi
 // 문구 검사가 옮긴 절까지 보고 절 경계(`### …`) 검사도 그대로 되도록, 안내 줄을 새 파일의 그 절 본문(제목 줄 뒤~다음 `###` 앞)으로
 // 되돌려 끼운다(옮기기 전 모양). 순서·절 존재 검사처럼 개별 파일이 필요하면 workLoopRaw 를 쓴다.
 const inlineMoved = (text) => text.split('\n').flatMap((line) => {
-  const m = /^이 절은 (\S+\.md) 「(.+)」 로 옮겼다/.exec(line);
+  const m = /^이 절은 (\S+\.md) 「(.+)」 로 옮겼다 — 그 파일을 읽는다$/.exec(line);
   if (!m) return [line];
   const moved = workLoopRaw(m[1]).split('\n');
   const start = moved.indexOf('### ' + m[2]);
@@ -232,10 +232,12 @@ const workLoopSkill = workLoop('SKILL.md');
 // WP-2333: 3번의 세부는 ref-select.md·ref-workflow.md 로 옮겼다 — 3번 본문에 두 ref 를 이어 붙여 같은 문구를 찾게 한다.
 const s3 = section(workLoopSkill, '\n### 3. 후보 고르기\n', '\n### 4. ') + '\n' + workLoopRaw('ref-select.md') + '\n' + workLoopRaw('ref-workflow.md');
 // 4번(이슈를 하나씩 처리) 본문 — 여러 테스트가 함께 쓴다.
-const s4 = section(workLoopSkill, '\n### 4. 이슈를 하나씩 처리\n', '\n### 5. 다음 확인\n');
+// WP-2335: 4번의 긴 본문(가르기·멈출 지점·한 번에 하나씩 등)은 ref-process.md 로 옮겼다 — 3번처럼 이어 붙여 같은 문구를 찾게 한다.
+const s4 = section(workLoopSkill, '\n### 4. 이슈를 하나씩 처리\n', '\n### 5. 다음 확인\n') + '\n' + workLoopRaw('ref-process.md');
 // 한 줄을 찾는다 — 없으면 빈 문자열로 넘어가 뒤 단언이 엉뚱하게 실패하지 않게 여기서 바로 알린다.
 function lineWith(text, needle) {
-  const line = text.split('\n').find((l) => l.includes(needle));
+  // WP-2335: SKILL.md 에 짧은 요약 줄이 남고 전문은 ref 파일에 있을 수 있어, 걸리는 줄 중 가장 긴(전문) 줄을 돌려준다 — 줄이 어느 파일에 있는지가 아니라 규칙 문구를 본다.
+  const line = text.split('\n').filter((l) => l.includes(needle)).sort((x, y) => y.length - x.length)[0];
   assert.ok(line, `「${needle}」 가 든 줄이 없다`);
   return line;
 }
@@ -660,7 +662,6 @@ test('process-issue.md: 오래 걸리는 작업은 bg-job 으로 띄우고 notes
 // WP-1203 이슈 사이의 쉬는 시간을 없앤다 — 멈출 지점마다 3번으로 돌아가고(WP-994 의 백그라운드 양보 예외를 일반 규칙으로), 30분이 넘으면 한 번 멈춘다.
 test('SKILL.md 4번: 이슈가 멈출 지점에 오면 같은 부르기에서 다음 후보를 고르고, 30분이 넘으면 마친 뒤 끝낸다 (WP-1203)', () => {
   const text = workLoop('SKILL.md');
-  const s4 = text.slice(text.indexOf('\n### 4. 이슈를 하나씩 처리\n'), text.indexOf('\n### 5. 다음 확인\n'));
   assert.ok(s4.length > 30, '4번 절이 없다');
   assert.ok(s4.includes('**이슈는 한 번에 하나씩**'));
   assert.ok(s4.includes('**멈출 지점에 오면 쉬지 않고 다음 이슈로**'));
@@ -1327,8 +1328,9 @@ test('SKILL.md 3번: 조회 셋 — 멘션은 상태 없이 하나로 내고 상
   assert.ok(mention.includes('「쥔 동안 끼어들 일 확인」'));
   assert.ok(lineWith(s3, '실행 끝 요약에 「조회:').includes('쥔 동안 확인의 조회는 세지 않는다'));
   assert.ok(!lineWith(s3, '1. 내 이슈 조회').includes('list_issues('), '내 이슈 조회 호출은 첫 문단 한 곳에만 둔다');
-  assert.ok(head.includes('어느 조회든 `hasMore` 면 `nextCursor` 를 `cursor` 로 넘겨 끝까지 읽는다'));
-  assert.ok(head.includes('`<n>` 은 그 조회가 돌려준 이슈 수'));
+  // WP-2335: 이 두 문장은 ref-select.md 「조회 셋 합치기와 요약 줄」로 옮겼다 — head 창(조회 셋 목록~멘션 처리 문단)이 아니라 s3 전체에서 찾는다.
+  assert.ok(s3.includes('어느 조회든 `hasMore` 면 `nextCursor` 를 `cursor` 로 넘겨 끝까지 읽는다'));
+  assert.ok(s3.includes('`<n>` 은 그 조회가 돌려준 이슈 수'));
   // 상태별 처리·답 글 필수
   assert.ok(lineWith(s3, '`closedAt` 이 30일 안').includes('끝난 이슈의 반영 안내 보충'));
   assert.ok(lineWith(s3, '30일을 넘었거나').includes('답하지 않고 넘긴 글'), '30일을 넘긴 완료 이슈 멘션은 넘긴 글로 적는다');
@@ -1601,7 +1603,7 @@ test('work-loop: 긴 작업은 30분마다 WORKING 으로 보고하고 끊긴 �
   assert.ok(s3.includes('`updatedAt` 이 가장 최근인 것부터'));
   // 백그라운드 양보 이슈는 다시 보고로 updatedAt 이 갱신되므로 그렇지 않은 끊긴 작업을 먼저 잇는다.
   assert.ok(s3.includes('백그라운드에 양보하지 않은 것(notes 의 `마지막 완료 단계` 가 「백그라운드: …」 가 아닌 것'));
-  assert.ok(s3.includes('`process-issue.md` 「오래 걸리는 작업」') && s3.includes('다시 보고'));
+  assert.ok(s3.includes('`background.md` 「오래 걸리는 작업」') && s3.includes('다시 보고'));
 });
 
 // WP-1793 — 이슈를 쥔 동안에도 3번 고르기를 다시 해 ⓪·①·② 면 양보한다(13:26 기차 반려를 17:44 까지 못 봄)
@@ -1635,7 +1637,7 @@ test('work-loop: 이슈를 쥔 동안 사이 확인·단계 사이에 3번 고�
   assert.ok(intr.includes('지금 일이 ⓪(내 기차)·②(멘션 답)이면 양보하지 않고'));
   assert.ok(intr.includes('3번 조회·살아 있는 양보 판단·아래 「양보한 이슈 다시 보고」는 그대로 한다'));
   assert.ok(intr.includes('YYYY-MM-DDTHH:MM'));
-  assert.ok(section(workLoopSkill, '\n### 4. ', '\n### 5. ').includes('그 절 「양보하는 때」 한 곳이다'));
+  assert.ok(s4.includes('그 절 「양보하는 때」 한 곳이다')); // WP-2335: s4 = 4번 + ref-process.md
   // 3차 반려 2: 살아 있는 양보 정의는 처리 파일을 읽기 전인 고르기(3번)에서 쓴다 — 본문은 ref-select.md 로 옮겨졌고(WP-2333),
   // SKILL.md 3번에는 그 절을 가리키는 「→ 읽기:」 줄이 남는다(재시작·대화 요약 뒤에도 그 줄이 ref 로 이끈다).
   assert.ok(section(workLoopSkill, '\n### 3. 후보 고르기\n', '\n### 4. ').includes('→ 읽기:'));
@@ -1662,7 +1664,6 @@ test('work-loop: 이슈를 쥔 동안 사이 확인·단계 사이에 3번 고�
 });
 
 test('work-loop SKILL.md: 4번이 끼어든 일에 양보를 멈출 지점으로 두고 30분 예외를 한 곳에 둔다 (WP-1793)', () => {
-  const s4 = section(workLoopSkill, '\n### 4. ', '\n### 5. ');
   assert.ok(s4.includes('끼어든 일에 양보(작업 중 그대로'));
   assert.ok(s4.includes('맨 앞이 ⓪·①·② 면 지금 이슈를 양보한다'));
   assert.ok(s4.includes('끼어든 일 하나는 같은 부르기에서'));
@@ -1900,7 +1901,8 @@ test('워크플로우 이슈 절은 SUSPENDED·BLOCKED 보고·③-2 상태표·
   assert.ok(sec.includes('내 행(agent_work) 상태는 3번 상태표'));
   assert.ok(sec.includes('내 행 상태표를 통과한 이슈에만'));
   // HOLD 줄은 「시작 전 후보」(③-1·③-2)를 새 작업으로 보고, 언제 세나·상한 이상이면 두 줄은 「동시 진행 상한」 정의(③-2 는 상한 밖)를 가리킨다(WP-2240).
-  assert.ok(text.split('\n').find((l) => l.startsWith('- `HOLD`: 새 작업을 받지 않는다'))?.includes('시작 전 후보(「동시 진행 상한」)는 새 작업처럼'), 'HOLD 줄이 시작 전 후보를 가리키지 않는다');
+  // WP-2335: SKILL.md 에는 HOLD 요약 줄이, ref-select.md 에는 전문이 있다 — 전문 줄이 시작 전 후보를 가리키면 된다.
+  assert.ok(text.split('\n').filter((l) => l.startsWith('- `HOLD`: 새 작업을 받지 않는다')).some((l) => l.includes('시작 전 후보(「동시 진행 상한」)는 새 작업처럼')), 'HOLD 줄이 시작 전 후보를 가리키지 않는다');
   for (const head of ['- **언제 세나**', '- **상한 이상이면**']) {
     const line = text.split('\n').find((l) => l.startsWith(head));
     assert.ok(line?.includes('시작 전 후보는 「동시 진행 상한」 정의대로'), `「${head}」 줄이 시작 전 후보 정의를 가리키지 않는다`);

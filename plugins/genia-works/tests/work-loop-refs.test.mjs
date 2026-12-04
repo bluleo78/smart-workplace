@@ -159,6 +159,38 @@ test('process-issue.md·plan-issue.md 「절 이름」 참조는 그 파일의 �
   assert.ok(count > 0, '참조를 하나도 찾지 못했다 — 정규식이 깨졌는지 본다');
 });
 
+// WP-2335: 안내 줄만 남은 절을 SKILL.md·ref-*.md 가 `process-issue.md`·`plan-issue.md` 「절 이름」 으로 가리키면 안 된다 — 새 파일 이름을 써야 한다.
+// 옛 파일 이름에서 안내 줄이 있는 제목의 부분 문자열(접두 포함)로 닿는 참조를 stale 로 본다.
+function staleRefs(entries) {
+  const stubs = notices();
+  const out = [];
+  for (const { file: f, text } of entries) {
+    text.split('\n').forEach((line, i) => {
+      for (const m of line.matchAll(/(process-issue|plan-issue)\.md[`)]*\s*(?:\d+번\s*)?「([^」]+)」/g)) {
+        const name = plain(m[2]);
+        const hit = stubs.find((s) => s.old === m[1] + '.md' && plain(s.title).includes(name));
+        if (hit) out.push(`${f}:${i + 1} ${m[1]}.md 「${m[2]}」 → ${hit.file}`);
+      }
+    });
+  }
+  return out;
+}
+const guardedEntries = () => ['SKILL.md', ...refNames].map((f) => ({ file: f, text: read(f) }));
+
+test('옮긴 절 참조: SKILL.md·ref-*.md 에 옛 파일 이름으로 옮긴 절을 가리키는 참조가 없다', () => {
+  assert.deepEqual(staleRefs(guardedEntries()), []);
+});
+
+test('옮긴 절 참조 검사: 꾸며 낸 옛 참조(번호 낀 모양 포함)를 잡아내고 남은 절 참조는 잡지 않는다', () => {
+  const bad = staleRefs([{ file: 'fake.md', text: [
+    '자세한 것은 `process-issue.md` 「풀테스트·green (검토자)」 를 본다',
+    '`process-issue.md` 2번 「기차 (저장소가 켰을 때)」 대로 한다',
+    '`plan-issue.md` 「9. 사람 확정 (큰 기획·신규 기능만)」',
+  ].join('\n') }]);
+  assert.equal(bad.length, 3, bad.join('\n'));
+  assert.deepEqual(staleRefs([{ file: 'fake.md', text: '`process-issue.md` 1번 「시작」 · `process-issue.md` 8번 「반영 근거」 · `process-issue.md` 「5. 설계·구현」' }]), []);
+});
+
 test('「할 일 없음」 3: 풀테스트는 fulltest-green.md 만 가리키고 process-issue.md 의 그 절을 읽게 하지 않는다', () => {
   const line = read('ref-select.md').split('\n').find((l) => l.startsWith('3. **내가 검토자면 풀테스트**'));
   assert.ok(line, '「할 일 없음」 3 줄이 없다');
