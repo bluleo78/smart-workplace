@@ -59,13 +59,13 @@ interface Props {
   onBack: () => void
 }
 
-/** 가운데 칸 공통 모양 — 넓은 폭에서 칸 안에서 스크롤하고 왼쪽 경계선을 긋는다(세 칸 보기, WP-2237). */
 /** 이동 기록 이벤트 줄의 종류별 모양 — 반응 없음은 경고색, 자동 재개(WP-2347)는 중립색. */
 const RUN_LOG_EVENT_STYLE: Record<RunLogEvent['kind'], { testId: string; dot: string; text: string }> = {
   unresponsive: { testId: 'run-move-unresponsive', dot: 'bg-destructive', text: 'text-destructive' },
   resumed: { testId: 'run-move-resumed', dot: 'bg-muted-foreground/60', text: '' },
 }
 
+/** 가운데 칸 공통 모양 — 넓은 폭에서 칸 안에서 스크롤하고 왼쪽 경계선을 긋는다(세 칸 보기, WP-2237). */
 const CENTER_PANE = 'flex min-h-0 min-w-0 flex-col gap-3 @3xl/runs:overflow-y-auto @3xl/runs:border-l @3xl/runs:px-4'
 
 /** 좁은 폭에서만 보이는 「‹ 실행 목록」 단추 — 넓은 폭은 목록 칸이 늘 옆에 있어 숨긴다. */

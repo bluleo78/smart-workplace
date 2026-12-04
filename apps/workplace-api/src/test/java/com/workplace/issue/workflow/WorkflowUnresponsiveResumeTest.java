@@ -1,5 +1,6 @@
 package com.workplace.issue.workflow;
 
+import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.USER;
@@ -43,6 +44,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -154,6 +157,54 @@ class WorkflowUnresponsiveResumeTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("보고로 풀린 직후 함께 노드 담당인 다른 AI 의 옛 revision 이동은 STALE — 풀어 준 AI 만 받는다")
+  void move_afterReportResume_coAssignedAgentWithOldRevision_stale() {
+    long bot = agent("EXTERNAL");
+    long bot2 = agent("EXTERNAL");
+    // 역할 구성원이 둘이면 시작 전에 이슈 담당으로 넣어야 둘 다 노드 담당이 된다.
+    long issue = started(agentYaml(List.of(bot, bot2)), bot, bot2);
+    assertThat(visit(issue, "work").getAssigneeIds()).contains(bot, bot2);
+    int before = runRevision(issue);
+    suspendUnresponsive(issue);
+    report(issue, bot, "WORKING", "하는 중", 200);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+
+    // bot2 도 노드 담당이지만 실행을 푼 것은 bot 이다 — 옛 revision(멈추기 전·멈춘 뒤) 모두 STALE.
+    assertThatThrownBy(() -> agentMove(issue, bot2, "ask", "질문", before, "k0"))
+        .isInstanceOf(WorkflowException.class)
+        .satisfies(e -> assertThat(((WorkflowException) e).code()).isEqualTo("WORKFLOW_STALE"));
+    assertThatThrownBy(() -> agentMove(issue, bot2, "ask", "질문", before + 1, "k0b"))
+        .isInstanceOf(WorkflowException.class)
+        .satisfies(e -> assertThat(((WorkflowException) e).code()).isEqualTo("WORKFLOW_STALE"));
+    assertThat(currentNode(issue)).isEqualTo("work");
+
+    // 풀어 준 bot 은 멈추기 전 revision 으로도 이동한다.
+    agentMove(issue, bot, "ask", "질문입니다", before, "k1");
+    assertThat(currentNode(issue)).isEqualTo("work_ask");
+  }
+
+  @Test
+  @DisplayName("상태 없는 보고로 풀면 행이 작업 중이 되고 곧바로 다시 멈추지 않는다")
+  void report_withoutState_resumes_andDoesNotResuspendImmediately() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot));
+    suspendUnresponsive(issue);
+
+    Instant reportAt = Instant.now();
+    report(issue, bot, null, "진행 메모", 200);
+
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(resumed(issue)).hasSize(1);
+    assertThat(agentWorkState(issue, bot)).isEqualTo("WORKING");
+    // 감시를 바로(1분 뒤)와 50분 뒤에 다시 돌려도 「시작 안 함」으로 다시 멈추지 않는다 — 보고 시각부터 소식 없음 기준으로 센다.
+    runDue(reportAt.plus(Duration.ofMinutes(1)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    runDue(reportAt.plus(Duration.ofMinutes(50)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(eventCount(issue, "NODE_UNRESPONSIVE")).isEqualTo(1);
+  }
+
+  @Test
   @DisplayName("WORKING 보고가 실행을 풀고 시계를 보고 시각부터 다시 센다")
   void report_working_resumesRun_andClockRestarts() {
     long bot = agent("EXTERNAL");
@@ -261,30 +312,75 @@ class WorkflowUnresponsiveResumeTest extends IntegrationTestBase {
     assertThat(eventCount(issue, "NODE_BLOCKED")).isEqualTo(1);
   }
 
-  @Test
-  @DisplayName("이동 전용 상태(REVIEW)를 보고하면 409 이고 풀림까지 되돌린다")
-  void report_moveOnlyState_409AndRollsBack() {
+  @ParameterizedTest
+  @ValueSource(strings = {"REVIEW", "COMPLETED", "CANCELED", "REJECTED"})
+  @DisplayName("이동 전용 상태(검토·완료·취소·반려) 보고는 반응 없음 멈춤을 풀지 않고 WORKFLOW_USE_MOVE 로 안내하고, 안내대로 이동하면 풀린다")
+  void report_endingState_doesNotResume(String state) {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot));
     suspendUnresponsive(issue);
 
-    TransactionTemplate tx = new TransactionTemplate(txManager);
-    tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
-    assertThatThrownBy(
-            () ->
-                tx.executeWithoutResult(
-                    st -> {
-                      bridge.resumeOnAgentReport(issue, bot);
-                      bridge.onAgentReport(issue, bot, "REVIEW", "검토");
-                    }))
-        .isInstanceOf(WorkflowException.class);
+    // 반응 없음 멈춤은 담당 AI 의 이동이 풀어 주므로 「조치를 먼저」(NODE_SUSPENDED)가 아니라 「이동을 쓰라」로 안내한다(PR #2116 리뷰).
+    assertThatThrownBy(() -> reportViaBridge(issue, bot, state))
+        .isInstanceOf(WorkflowException.class)
+        .satisfies(e -> assertThat(((WorkflowException) e).code()).isEqualTo("WORKFLOW_USE_MOVE"));
 
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
     assertThat(visit(issue, "work").getStatus()).isEqualTo("FAILED");
     assertThat(resumed(issue)).isEmpty();
+
+    // 안내가 따를 수 있는 것인지 — 같은 AI 가 이동하면 멈춤이 풀리고 넘어간다(보고 판정과 이동이 같은 조건을 쓴다).
+    agentMove(issue, bot, "ask", "질문", runRevision(issue), "k-" + state);
+    assertThat(currentNode(issue)).isEqualTo("work_ask");
+    assertThat(resumed(issue)).hasSize(1);
+  }
+
+  @Test
+  @DisplayName("차단 보고로 멈춘 실행에 일을 끝내는 보고를 하면 WORKFLOW_NODE_SUSPENDED — 이동으로 풀리지 않는 멈춤이라 조치를 먼저 안내한다")
+  void report_endingState_onBlockedSuspension_nodeSuspended() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot));
+    report(issue, bot, "BLOCKED", "막힘", 200);
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+
+    assertThatThrownBy(() -> reportViaBridge(issue, bot, "COMPLETED"))
+        .isInstanceOf(WorkflowException.class)
+        .satisfies(
+            e -> assertThat(((WorkflowException) e).code()).isEqualTo("WORKFLOW_NODE_SUSPENDED"));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(resumed(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("FAILED 보고는 원래대로 풀린 뒤 실패로 다시 멈춘다 — RESUMED 1건·FAILED 1건")
+  void report_failedAfterUnresponsive_resumesThenFails() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot));
+    suspendUnresponsive(issue);
+
+    report(issue, bot, "FAILED", "실패했습니다", 200);
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(resumed(issue)).hasSize(1);
+    assertThat(eventCount(issue, "NODE_FAILED")).isEqualTo(1);
   }
 
   // ───────────────────────── 시험 도우미 ─────────────────────────
+
+  /**
+   * 보고 서비스와 같은 순서(재개 다리 → 실행 규칙)로 다리를 직접 부른다 — 이동 전용 상태 보고가 거절될 때 그 전에 쓴 것이 되돌려지게 세이브포인트(NESTED)로
+   * 감싼다(시험 트랜잭션 안이라).
+   */
+  private void reportViaBridge(long issue, long worker, String state) {
+    TransactionTemplate tx = new TransactionTemplate(txManager);
+    tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+    tx.executeWithoutResult(
+        st -> {
+          bridge.resumeOnAgentReport(issue, worker, state);
+          bridge.onAgentReport(issue, worker, state, "보고");
+        });
+  }
 
   private int eventCount(long issue, String type) {
     return dsl.fetchCount(
@@ -381,12 +477,18 @@ class WorkflowUnresponsiveResumeTest extends IntegrationTestBase {
 
   /** bot 이 맡는 work(agent_task)와 질문 노드가 있는 정의. */
   private String agentYaml(long bot) {
+    return agentYaml(List.of(bot));
+  }
+
+  /** bots 가 함께 맡는 work(agent_task)와 질문 노드가 있는 정의. */
+  private String agentYaml(List<Long> bots) {
+    String members = String.join(", ", bots.stream().map(b -> "\"" + username(b) + "\"").toList());
     return """
     schema: genia/workflow@1
     name: 재개
     roles:
       lead: { members: ["%s"] }
-      bot: { members: ["%s"] }
+      bot: { members: [%s] }
     nodes:
       start: { type: start }
       route: { type: decision, default: work }
@@ -407,7 +509,7 @@ class WorkflowUnresponsiveResumeTest extends IntegrationTestBase {
     start:
       - { when: { assigneeRole: lead }, to: route }
     """
-        .formatted(username(lead), username(bot));
+        .formatted(username(lead), members);
   }
 
   /** 시각을 고정하고 감시를 한 번 돌린다. */
@@ -416,11 +518,12 @@ class WorkflowUnresponsiveResumeTest extends IntegrationTestBase {
     return unresponsiveService.runDue(now);
   }
 
-  /** lead 담당 이슈에서 정의를 시작한다 — 시작 뒤에도 lead 가 이슈 담당 사람으로 남게 둔다. */
-  private long started(String yaml) {
+  /** lead 담당 이슈에서 정의를 시작한다 — 시작 뒤에도 lead 가 이슈 담당 사람으로 남게 둔다. extra 는 시작 전에 함께 넣을 이슈 담당. */
+  private long started(String yaml, long... extra) {
     long wf = publish(yaml);
     long issue = createIssue();
     TestFixtures.seedAssignees(dsl, pm, issue, lead);
+    for (long e : extra) TestFixtures.seedAssignees(dsl, pm, issue, e);
     ok(
         post(API + "/issues/" + issue + "/workflow/start")
             .content(json("workflowId", wf, "dryRun", false)),
@@ -525,6 +628,16 @@ class WorkflowUnresponsiveResumeTest extends IntegrationTestBase {
         .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
         .fetchSingle()
         .value1();
+  }
+
+  /** 이슈의 그 작업자 진행 중 agent_work 상태(없으면 null). */
+  private String agentWorkState(long issue, long worker) {
+    return dsl.select(AGENT_WORK.STATE)
+        .from(AGENT_WORK)
+        .where(AGENT_WORK.ISSUE_ID.eq(issue))
+        .and(AGENT_WORK.WORKER_ID.eq(worker))
+        .and(AGENT_WORK.ENDED_AT.isNull())
+        .fetchOne(AGENT_WORK.STATE);
   }
 
   private int runRevision(long issue) {

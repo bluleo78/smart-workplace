@@ -131,7 +131,10 @@ export function runLogEvents(events: readonly WorkflowRunEvent[]): RunLogEvent[]
       if (message != null) lines.push({ kind: 'unresponsive', id: `ev-${e.id}`, at: e.at, text: `${UNRESPONSIVE_LABEL} — ${message}` })
     } else if (e.type === 'NODE_RESUMED') {
       const reason = e.payload?.['reason']
-      lines.push({ kind: 'resumed', id: `ev-${e.id}`, at: e.at, text: `자동 재개 — ${typeof reason === 'string' && reason !== '' ? reason : '담당 AI 보고로 자동 재개'}` })
+      // 사유가 없으면 via(REPORT·MOVE)로 서버와 같은 기본 문구를 고른다 — 이동으로 풀린 것을 보고로 적지 않게.
+      const fallback = e.payload?.['via'] === 'MOVE' ? '담당 AI 이동으로 자동 재개' : '담당 AI 보고로 자동 재개'
+      const text = typeof reason === 'string' && reason !== '' ? reason : fallback
+      lines.push({ kind: 'resumed', id: `ev-${e.id}`, at: e.at, text: `자동 재개 — ${text}` })
     }
   }
   return lines
