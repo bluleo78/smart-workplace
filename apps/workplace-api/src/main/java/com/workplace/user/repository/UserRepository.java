@@ -904,6 +904,19 @@ public class UserRepository {
   }
 
   /**
+   * 이 워크스페이스의 활성 「사람」 ADMIN id 목록(WP-2361) — AI 실행 환경 디스크 알림의 받는 사람. {@link
+   * #findWorkspaceActiveAdminIds} 와 같은 조인·술어에 사람(HUMAN)만 더한다 — AI 관리자는 인박스를 보지 않는다.
+   */
+  public List<Long> findWorkspaceActiveHumanAdminIds(Long tenantId) {
+    return dsl.selectDistinct(USER.ID)
+        .from(workspaceAdminJoin(tenantId))
+        .where(workspaceActiveAdmin(tenantId))
+        .and(USER.KIND.eq(UserKind.HUMAN))
+        .orderBy(USER.ID)
+        .fetch(USER.ID);
+  }
+
+  /**
    * WP-417: 대상이 이 워크스페이스의 활성 ADMIN 인지(ADMIN 역할 && 전역 활성 && 이 테넌트 멤버십 ACTIVE) — 대상 정지가 활성 ADMIN 수를
    * 줄이는지 판정하는 한 번의 쿼리. {@link #countActiveAdmins} 와 같은 조인·술어를 대상 한 명에 건다.
    */

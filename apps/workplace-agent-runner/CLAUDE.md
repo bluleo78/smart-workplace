@@ -34,6 +34,7 @@ AI 마다 Pod·Secret·ConfigMap(pvc 방식이면 PVC 도)을 맞추고, 본 상
 | `src/observe.ts` | `toObserved` — Pod → phase, metrics 수량 해석(순수) |
 | `src/reconciler.ts` | 조정 한 회차(AI 별 동시 4명, STOPPED 는 회차 끝에 200명씩 모아 보냄)·관찰 보고·`ReconcileLoop`(트리거 합치기, `retry` — 일시 오류 5초·지우는 중 기다림 15초·거절 30초, 주기 조회)·`ClusterCheck`(클러스터 다시 보기, WP-1501) |
 | `src/screen.ts`·`src/works/screenSocket.ts`·`src/k8s/exec.ts` | 작업 화면 보기(WP-1277) — SSE `agent-runtime.screen` 을 받으면 Works 로 화면 소켓(`…/runner/screen/{sessionId}`)을 열고 AI Pod 에 exec 로 `agent-screen` 을 붙여 바이트를 잇는다. 보기 전용이면 입력 바이트를 버리고, 입력 허용으로 바뀌면 `--input` 으로 다시 붙는다. 입력은 `SCREEN_ALLOW_INPUT=true`(차트 `screen.allowInput`, 기본 꺼짐)일 때만 받는다 — 셸 권한과 같다. 한 runner 에 동시 10개 |
+| `src/k8s/nodeDisk.ts` | 노드 디스크 측정(WP-2361) — `df -kP`·`du -sk` 출력 해석, 측정 Pod·경로 고르기, 디스크 압박 신호(Evicted·disk-pressure) 수집, 상위 AI(순수) |
 | `src/main.ts` | 배선·`/healthz`(`HEALTH_PORT`, 기본 8080, 마지막 조정 성공 10분 안이면 200) |
 
 ## 동작 요점
@@ -69,13 +70,24 @@ AI 마다 Pod·Secret·ConfigMap(pvc 방식이면 PVC 도)을 맞추고, 본 상
   `genia.works/work-node` 에 적어 다시 만드는 Pod 를 그 노드에 고정한다(init 컨테이너 `work-owner` 가 폴더 주인을 1001 로). 노드 폴더는 지우지 않는다.
   `pvc` 방식에서만 PVC 를 만들고 지우는 중인 PVC 를 기다린다. 예전 PVC 가 남아 있으면 방식과 무관하게 desired 에서 빠질 때 지운다.
 - PVC 는 없을 때만 만든다. ConfigMap 은 Pod 를 만들 때만 쓴다(config.json 에 generation 이 있어 keep 중인 Pod 를 흔들지 않게).
-- 메모리 상태는 마지막 desired·AI 별 실패 사유·연속 끝남 기록뿐 — 나머지 기록은 모두 클러스터에 있다.
+- 메모리 상태는 마지막 desired·AI 별 실패 사유·연속 끝남 기록, 그리고 노드 디스크의 못 보낸 축출 기록·측정·마지막 측정 시각(WP-2361, 재시작하면 사라진다)뿐 — 나머지 기록은 모두 클러스터에 있다.
+
+## 노드 디스크 관찰(WP-2361)
+
+- 관찰 보고(60초)마다 디스크 압박 신호(임시 저장소 때문에 쫓겨난 Pod·disk-pressure 로 못 뜨는 Pod)를 `PRESSURE` 로, `NODE_DISK_INTERVAL_SECONDS` 마다 노드 사용률을 `OK`·`OVER` 로 첫 묶음 `nodeDisks` 에 싣는다. 보낼 것이 없으면 필드를 보내지 않는다.
+- 못 뜨는 Pod 는 스케줄러 문구에서 노드 친화 불일치 사유를 뺀 나머지가 모두 disk-pressure 일 때만 센다(`blockedOnlyByDiskPressure`) — 문구는 모든 노드의 사유를 나열해, 다른 노드의 압박이나 고정 노드의 CPU 부족을 디스크로 잘못 알리지 않게.
+- 압박 신호의 축출은 노드 디스크 압박(`The node was low on resource: ephemeral-storage`)만 센다 — Pod 자신의 ephemeral-storage 상한·EmptyDir sizeLimit 초과 축출은 그 Pod 의 상한 문제(dind 저장소는 dind-gc 가 정리)라 일부러 넣지 않는다.
+- 조정은 끝난 Pod 를 곧바로 지우고 다시 만들어 60초 보고가 Evicted Pod 를 못 보고 지나가기 쉽다. 그래서 지우기 직전 임시 저장소 축출(`isDiskEviction`)이면 `{노드, AI}` 를 메모리 기록(`diskEvictions`)에 남기고, 다음 보고가 살아 있는 신호와 합쳐(노드·AI 하나에 한 번) `Evicted` 로 싣는다. 기록은 nodeDisks 가 실린 첫 묶음이 받아들여진 뒤에만, 실제로 실린 것만 지운다(보내기 실패·상한에 잘림이면 다음 보고에 다시). runner 재시작 시 사라진다.
+- API 상한(항목 100·항목당 `pressureAgents` 50)을 넘기면 `/observed` 전체가 400 이라 runner 가 미리 자른다(`MAX_NODE_DISKS`·`MAX_PRESSURE_AGENTS`). `PRESSURE` 항목을 사용률 항목보다 앞에 둔다.
+- 측정은 노드마다 Running AI Pod 에 AI id 가 작은 쪽부터 `df -kP <경로>` 를 exec 해 처음 읽힌 값을 쓴다(한 Pod 가 실패하면 다음 Pod). 경로는 전역 설정이 아니라 그 Pod 의 `work` 볼륨으로 고른다 — hostPath 면 agent 컨테이너의 `/work`, 아니면(pvc — 설정이 hostPath 여도 pvc 로 설치된 AI 포함) `/dind-storage` 가 마운트된 첫 컨테이너(실제로는 `dind-gc`), 그 마운트가 없으면 안 잰다. 사용률은 df 처럼 올림한다. 기준 이상이면 그 노드 Pod 마다 `du -sk` 로 용량 큰 AI 상위 3 을 싣는다(실패한 Pod 는 뺀다). du 는 `sh -c` 로 감싸 오류 줄을 버리고 늘 0 으로 끝내며, `timeout` 이 있으면 Pod 안에서 55초 뒤 끝낸다(capture 시간 초과는 웹소켓만 닫아 du 가 쌓이므로) — 감싸는 까닭은 — hostPath 의 `/work` 는 uid 1001 이 못 읽는 하위 폴더가 있으면 du 가 합계를 내고도 1 로 끝나기 때문(경로는 고정 상수). df·du exec 는 모든 노드를 통틀어 동시에 `CONCURRENCY`(4)개까지다. 못 잰 노드는 경고 로그 한 줄만 남기고 항목을 내지 않으며, 측정 시각은 시도한 때로 두어 간격 뒤 다시 잰다.
+- 측정은 관찰 보고를 기다리게 하지 않는다 — 꽉 찬 노드의 du 는 몇 분 걸릴 수 있어서다. 간격이 지났고 도는 측정이 없을 때만 뒤에서 하나 시작하고(`measuringNodeDisks`), 보고는 이미 끝났지만 아직 못 보낸 측정(`pendingNodeDisks`)만 싣는다(첫 묶음이 받아들여지고 항목이 잘리지 않았을 때 비운다). 끝난 지 측정 간격의 3배가 넘은 측정은 싣지 않고 버린다 — Works 복구 뒤 옛 OVER 가 지금 값처럼 실리지 않게. `main.ts` 의 60초 보고는 `skipWhileRunning` 으로 앞 보고가 돌면 그 박자를 건너뛴다 — 보고가 겹쳐 옛 보고가 새 보고 뒤에 도착하지 않게. 단 앞 보고가 5분(`OBSERVED_STALE_MS`) 넘게 끝나지 않으면 멈춘 것으로 보고 경고 로그를 남긴 뒤 새로 보낸다(k8s 호출엔 제한 시간이 없어 멈춘 보고 하나가 이후 보고를 모두 막지 않게).
+- exec 는 `PodCommand.capture`(`KubePodExec`, 시간 초과 df 10초·du 60초, stdout 64KB) — 읽기 전용 명령 `df`·`du` 만 부른다. 상태 프레임(Success) 없이 닫힌 연결은 실패로 본다(출력이 잘렸을 수 있다). 시간 초과는 웹소켓만 닫을 뿐 Pod 안의 명령은 끝날 때까지 남는다(시간 초과 뒤에 열린 웹소켓은 열리자마자 닫고, 늦은 실패는 버린다). `podCommand` 가 없으면 측정은 안 하고 압박 신호만 보고한다.
 
 ## env (Helm 차트 `deploy/helm-agent-runner` 가 넣는다)
 
 `WORKS_URL`, `RUNNER_TOKEN_FILE`, `NAMESPACE`, `ALLOWED_IMAGE_PREFIXES`(쉼표), `AGENT_NODE_SELECTOR`·`AGENT_TOLERATIONS`·`AGENT_HOST_ALIASES`(JSON),
 `AGENT_WORK_DISK_TYPE`(hostPath·pvc, 기본 hostPath), `AGENT_WORK_HOST_PATH`(기본 /var/lib/genia-agents), `AGENT_STORAGE_CLASS`(pvc 만), `AGENT_CA_CONFIGMAP`(추가 CA ConfigMap — 키 `ca.crt` 를 AI Pod `/run/genia/ca` 에 꽂는다, WP-1276), `DIND_STORAGE_LIMIT`(기본 20Gi, 쿠버네티스 수량), `DIND_GC_THRESHOLD_PERCENT`(기본 70 — 사용량이 상한의 이 비율을 넘으면 AI Pod 의 dind-gc 가 정리, WP-1581), `DIND_RESOURCES`(JSON, 기본 requests 250m/512Mi·limits 2/4Gi),
-`AGENT_IMAGE_PULL_SECRETS`(쉼표), `AGENT_SERVICE_ACCOUNTS`(JSON `{"<AI id>":"<ServiceAccount>"}`, 기본 `{}` — 클러스터 권한 허용 목록, WP-2135), `SCREEN_ALLOW_INPUT`(true·false, 기본 false — 작업 화면 입력 허용, WP-1277), `TERMINATION_GRACE_SECONDS`(기본 60), `HEALTH_PORT`(기본 8080 — 차트는 넣지 않는다), `CLUSTER_CHECK_SECONDS`(5~300, 기본 30 — 클러스터 다시 보기 간격, 차트는 넣지 않는다), `QUOTA_NAME`(선택 — 차트가 `quota.enabled` 일 때 넣는다. 이 ResourceQuota 의 남은 여유(hard − used)와 떠 있는 AI 수·`pods` 상한으로 띄울 수 있는 AI 수를 계산해 관찰 보고 첫 묶음의 `quota` 로 싣는다. 없으면 `capacity: null` 을 보내 화면의 묵은 경고를 지운다; runner 의 Role 에 `resourcequotas` get 권한이 필요하다).
+`AGENT_IMAGE_PULL_SECRETS`(쉼표), `AGENT_SERVICE_ACCOUNTS`(JSON `{"<AI id>":"<ServiceAccount>"}`, 기본 `{}` — 클러스터 권한 허용 목록, WP-2135), `SCREEN_ALLOW_INPUT`(true·false, 기본 false — 작업 화면 입력 허용, WP-1277), `TERMINATION_GRACE_SECONDS`(기본 60), `HEALTH_PORT`(기본 8080 — 차트는 넣지 않는다), `CLUSTER_CHECK_SECONDS`(5~300, 기본 30 — 클러스터 다시 보기 간격, 차트는 넣지 않는다), `NODE_DISK_THRESHOLD_PERCENT`(1~99, 기본 75 — 노드 디스크 사용률 경고 기준, 차트 `nodeDisk.thresholdPercent`)·`NODE_DISK_INTERVAL_SECONDS`(60~3600, 기본 300 — 측정 간격, 차트 `nodeDisk.intervalSeconds`, WP-2361), `QUOTA_NAME`(선택 — 차트가 `quota.enabled` 일 때 넣는다. 이 ResourceQuota 의 남은 여유(hard − used)와 떠 있는 AI 수·`pods` 상한으로 띄울 수 있는 AI 수를 계산해 관찰 보고 첫 묶음의 `quota` 로 싣는다. 없으면 `capacity: null` 을 보내 화면의 묵은 경고를 지운다; runner 의 Role 에 `resourcequotas` get 권한이 필요하다).
 
 로컬 실행은 `pnpm --filter @smart-workplace/workplace-agent-runner start:local`(KUBECONFIG·env 필요). `dev` 스크립트는 일부러 없다 —
 루트 `pnpm dev` 가 클러스터를 만지는 runner 를 띄우지 않게.

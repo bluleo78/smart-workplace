@@ -5,7 +5,7 @@ import { KubeConfig } from '@kubernetes/client-node';
 import { loadConfig } from './config.js';
 import { KubeCluster } from './k8s/cluster.js';
 import { KubePodExec } from './k8s/exec.js';
-import { ClusterCheck, ReconcileLoop, Reconciler } from './reconciler.js';
+import { ClusterCheck, ReconcileLoop, Reconciler, skipWhileRunning } from './reconciler.js';
 import { openScreen, type ScreenRequest } from './screen.js';
 import { HttpWorksClient } from './works/client.js';
 import { runEventStream, type Logger } from './works/events.js';
@@ -15,6 +15,8 @@ import { connectScreenSocket } from './works/screenSocket.js';
 const HEALTHY_WITHIN_MS = 10 * 60_000;
 /** 위치 「연결됨」은 마지막 관찰 보고가 2분 안인지로 정해진다 — 60초마다 보낸다. */
 const OBSERVED_INTERVAL_MS = 60_000;
+/** 관찰 보고 하나가 이보다 오래 끝나지 않으면 멈춘 것으로 본다(WP-2361) — 보고 다섯 박자. 정상 보고는 몇 초면 끝난다. */
+const OBSERVED_STALE_MS = 5 * OBSERVED_INTERVAL_MS;
 
 /** 한 줄 JSON 로그. 원문 키·토큰은 부르는 쪽이 넘기지 않는다(오류 메시지도 종류·이름·상태만). */
 function jsonLogger(): Logger {
@@ -54,8 +56,9 @@ async function main() {
 
   const cluster = new KubeCluster(kc, cfg.namespace);
   const works = new HttpWorksClient(cfg.worksUrl, cfg.runnerToken);
-  const reconciler = new Reconciler({ cluster, works, cfg, log });
+  // 작업 화면 보기(WP-1277)와 노드 디스크 측정(WP-2361)이 같은 exec 구현을 쓴다
   const podExec = new KubePodExec(kc, cfg.namespace);
+  const reconciler = new Reconciler({ cluster, works, cfg, log, podCommand: podExec });
   const loop = new ReconcileLoop(() => reconciler.reconcileOnce(), log);
   const abort = new AbortController();
 
@@ -73,10 +76,14 @@ async function main() {
   );
   clusterCheck.start();
 
+  // 앞 관찰 보고가 아직 돌면 이번 박자는 건너뛴다 — 보고가 겹쳐 옛 보고가 새 보고 뒤에 도착하지 않게(WP-2361).
+  // 다만 OBSERVED_STALE_MS 넘게 끝나지 않은 보고는 멈춘 것으로 보고 경고를 남긴 뒤 새로 보낸다(멈춘 보고 하나가 이후 보고를 모두 막지 않게)
+  const reportObserved = skipWhileRunning(() => reconciler.reportObserved(), {
+    maxRunMs: OBSERVED_STALE_MS,
+    onStale: (ageMs) => log.warn('관찰 보고가 끝나지 않아 기다리지 않고 다시 보냅니다', { ageSeconds: Math.round(ageMs / 1000) }),
+  });
   const observedTimer = setInterval(() => {
-    reconciler.reportObserved().catch((e: unknown) =>
-      log.warn('관찰 보고 실패', { error: e instanceof Error ? e.message : String(e) }),
-    );
+    reportObserved()?.catch((e: unknown) => log.warn('관찰 보고 실패', { error: e instanceof Error ? e.message : String(e) }));
   }, OBSERVED_INTERVAL_MS);
 
   void runEventStream({

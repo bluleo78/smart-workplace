@@ -72,7 +72,7 @@ class NotificationSettingsControllerTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.apps[1].items", hasSize(2)))
         .andExpect(jsonPath("$.apps[2].items", hasSize(5)))
         .andExpect(jsonPath("$.apps[3].items", hasSize(3)))
-        .andExpect(jsonPath("$.apps[4].items", hasSize(2)))
+        .andExpect(jsonPath("$.apps[4].items", hasSize(3)))
         .andExpect(jsonPath("$.apps[0].items[0].item").value("ISSUE_ASSIGNED"))
         .andExpect(jsonPath(item("ISSUE_ASSIGNED", "human"), contains(true)))
         .andExpect(jsonPath(item("ISSUE_ASSIGNED", "agent"), contains(false)))

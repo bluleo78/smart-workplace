@@ -704,6 +704,39 @@ public class NotificationService {
   }
 
   /**
+   * AI 실행 환경 노드 디스크 압박 알림(WP-2361) — 관리자 수신자마다 1건. 관리자 전용 설정 줄(AGENT_NODE_DISK)과 AI 앱 스위치로 먼저 거르고,
+   * 모두 걸러지면 insert·SSE·푸시 모두 하지 않는다. 행위자 없는 시스템 알림이라 message(서버가 만든 본문)만 싣는다. insert 후 SSE
+   * fan-out·푸시(본문을 이벤트의 eventTitle 칸으로 넘긴다).
+   */
+  @Transactional
+  public void createAgentNodeDiskAndFanOut(List<Long> allRecipientIds, String message) {
+    if (allRecipientIds == null || allRecipientIds.isEmpty()) return;
+    List<Long> recipientIds =
+        settings.filterRecipients(allRecipientIds, NotificationSettingItem.AGENT_NODE_DISK, null);
+    if (recipientIds.isEmpty()) return;
+    NotificationType type = NotificationType.AGENT_NODE_DISK;
+    for (long recipientId : recipientIds) {
+      repo.insertAccountNotice(recipientId, type, null, message);
+    }
+    registry.fanOut(recipientIds, "notify.created", Map.of("type", type.name()));
+    Long tenantId = TenantContext.get();
+    // 테넌트 없으면 푸시를 건너뛴다(어느 워크스페이스로 보낼지 모른다).
+    if (tenantId == null) return;
+    publisher.publishEvent(
+        new InboxPushRequestedEvent(
+            tenantId,
+            type,
+            PushCategory.of(type),
+            recipientIds,
+            null,
+            null,
+            null,
+            null,
+            message,
+            null));
+  }
+
+  /**
    * 새 앱 연결 알림(WP-1686) — OAuth 로 앱이 새로 연결됐을 때 연결한 본인에게. 내가 하지 않은 연결을 알아채게 하는 계정 알림이라 알림 설정과 무관하게 늘
    * 보낸다(설정 줄이 없다). 행위자는 없고 앱 이름은 message 에 싣는다. 푸시 문구에 앱 이름이 필요해 이벤트의 eventTitle 칸으로 넘긴다. insert 후
    * SSE fan-out·푸시.

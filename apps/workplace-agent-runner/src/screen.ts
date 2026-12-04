@@ -27,11 +27,21 @@ export interface PodExec {
   run(opts: {
     pod: string;
     command: string[];
+    /** exec 할 컨테이너 — 없으면 agent. */
+    container?: string;
     stdin: Readable | null;
     stdout: Writable;
     tty: boolean;
-    onExit: (error: string | null) => void;
+    onExit: (error: string | null, gotStatus: boolean) => void;
   }): Promise<ExecHandle>;
+}
+
+/**
+ * Pod 에서 짧은 명령을 한 번 돌려 stdout 을 받는다(WP-2361 노드 디스크 측정용 df·du).
+ * 명령 실패·0 아닌 종료·시간 초과(기본 10초)면 던진다.
+ */
+export interface PodCommand {
+  capture(pod: string, container: string, command: string[], timeoutMs?: number): Promise<string>;
 }
 
 export interface ScreenDeps {

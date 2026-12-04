@@ -202,6 +202,52 @@ class PushContentServiceTest extends IntegrationTestBase {
     assertThat(personal.category()).isEqualTo(PushCategory.MENTION);
   }
 
+  /** AI 실행 환경 디스크 압박(WP-2361) — 제목·url 고정, 본문은 서버가 만든 message(eventTitle 칸). */
+  @Test
+  void forInbox_agentNodeDisk() {
+    PushMessage m =
+        content.forInbox(
+            new InboxPushRequestedEvent(
+                1L,
+                NotificationType.AGENT_NODE_DISK,
+                PushCategory.MENTION,
+                List.of(1L),
+                null,
+                null,
+                null,
+                null,
+                "노드 n1 디스크 91%",
+                null));
+    assertThat(m.title()).isEqualTo("AI 실행 환경 디스크");
+    assertThat(m.body()).isEqualTo("노드 n1 디스크 91%");
+    assertThat(m.url()).isEqualTo("/settings/agents/locations");
+    assertThat(m.category()).isEqualTo(PushCategory.MENTION);
+  }
+
+  /** 한 보고의 여러 노드 알림이 기기에서 서로 덮지 않게 tag 가 본문(노드)마다 다르다(WP-2361). */
+  @Test
+  void forInbox_agentNodeDisk_tagDiffersPerNode() {
+    PushMessage n1 = content.forInbox(nodeDiskEvent("노드 n1 디스크 91%"));
+    PushMessage n2 = content.forInbox(nodeDiskEvent("노드 n2 디스크 부족으로 Pod 가 쫓겨났습니다"));
+    assertThat(n1.tag()).startsWith("agent-node-disk-");
+    assertThat(n1.tag()).isNotEqualTo(n2.tag());
+    assertThat(content.forInbox(nodeDiskEvent("노드 n1 디스크 91%")).tag()).isEqualTo(n1.tag());
+  }
+
+  private static InboxPushRequestedEvent nodeDiskEvent(String message) {
+    return new InboxPushRequestedEvent(
+        1L,
+        NotificationType.AGENT_NODE_DISK,
+        PushCategory.MENTION,
+        List.of(1L),
+        null,
+        null,
+        null,
+        null,
+        message,
+        null);
+  }
+
   /** message 가 없으면 기본 문구. */
   @Test
   void forInbox_aiLimitWait_defaultBody() {

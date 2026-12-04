@@ -37,6 +37,8 @@ export const ACTION_LABEL: Record<NotificationResponse['type'], string> = {
   PERSONAL_ASSISTANT_LOGIN_EXPIRED: '개인 비서 로그인 만료',
   // WP-2108 비서·작업 AI 계정 사용 한도 대기 — 완성 문장은 message 가 싣는다(InboxList 가 행위자 접두 없이 그린다). 이 값은 종류 라벨.
   AI_ASSISTANT_LIMIT_WAIT: 'AI 사용 한도',
+  // WP-2361 AI 실행 환경 노드 디스크 — 완성 문장은 message 가 싣는다(InboxList 가 행위자 접두 없이 그린다). 이 값은 종류 라벨.
+  AGENT_NODE_DISK: 'AI 실행 환경 디스크',
   // WP-1686 새 앱 연결 — 행위자가 없어 이름 뒤에 붙지 않는다. InboxList 가 「새 앱 연결 — {앱 이름}」으로 그린다.
   OAUTH_APP_CONNECTED: '새 앱 연결',
   // WP-1786 메일 보내기 실패 — 행위자 없는 알림. 결과를 모르는 변형은 notificationAction 이 MAIL_SEND_UNKNOWN 으로 바꾼다. 메일 제목은 InboxList 가 아래 줄에.

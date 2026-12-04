@@ -41,8 +41,14 @@ describe('ITEM_META', () => {
     })
   })
 
-  it('20개 항목을 모두 가진다', () => {
-    expect(Object.keys(ITEM_META)).toHaveLength(20)
+  it('AI 실행 환경 디스크 줄 문구 (WP-2361)', () => {
+    expect(ITEM_META.AGENT_NODE_DISK.label).toBe('AI 실행 환경 디스크')
+    // 같은 스위치가 넘음(OVER)과 압박(쫓겨남·못 뜸) 알림을 함께 끈다 — 설명이 둘 다 말해야 한다
+    expect(ITEM_META.AGENT_NODE_DISK.description).toBe('AI 실행 환경 노드 디스크가 기준을 넘거나, 디스크 부족으로 AI Pod 가 쫓겨남·못 뜸 (관리자)')
+  })
+
+  it('21개 항목을 모두 가진다', () => {
+    expect(Object.keys(ITEM_META)).toHaveLength(21)
   })
 
   it('앱 이름', () => {

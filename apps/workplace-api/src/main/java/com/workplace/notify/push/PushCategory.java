@@ -47,6 +47,7 @@ public enum PushCategory {
           OAUTH_APP_CONNECTED,
           MAIL_SEND_FAILED,
           AI_ASSISTANT_LIMIT_WAIT,
+          AGENT_NODE_DISK,
           PERSONAL_ASSISTANT_LOGIN_EXPIRING,
           PERSONAL_ASSISTANT_LOGIN_EXPIRED ->
           MENTION;

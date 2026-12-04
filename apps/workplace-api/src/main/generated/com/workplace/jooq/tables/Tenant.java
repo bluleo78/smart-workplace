@@ -13,6 +13,7 @@ import com.workplace.jooq.tables.AgentAccountUsage.AgentAccountUsagePath;
 import com.workplace.jooq.tables.AgentAccountUsageCheck.AgentAccountUsageCheckPath;
 import com.workplace.jooq.tables.AgentApiKey.AgentApiKeyPath;
 import com.workplace.jooq.tables.AgentLocation.AgentLocationPath;
+import com.workplace.jooq.tables.AgentNodeDiskState.AgentNodeDiskStatePath;
 import com.workplace.jooq.tables.AgentRepoCredential.AgentRepoCredentialPath;
 import com.workplace.jooq.tables.AgentReportedModel.AgentReportedModelPath;
 import com.workplace.jooq.tables.AgentRunnerToken.AgentRunnerTokenPath;
@@ -854,6 +855,19 @@ public class Tenant extends TableImpl<TenantRecord> {
             _agentLocation = new AgentLocationPath(this, null, Keys.AGENT_LOCATION__FK_AGENT_LOCATION_TENANT.getInverseKey());
 
         return _agentLocation;
+    }
+
+    private transient AgentNodeDiskStatePath _agentNodeDiskState;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.agent_node_disk_state</code> table
+     */
+    public AgentNodeDiskStatePath agentNodeDiskState() {
+        if (_agentNodeDiskState == null)
+            _agentNodeDiskState = new AgentNodeDiskStatePath(this, null, Keys.AGENT_NODE_DISK_STATE__FK_AGENT_NODE_DISK_STATE_TENANT.getInverseKey());
+
+        return _agentNodeDiskState;
     }
 
     private transient AgentRepoCredentialPath _agentRepoCredential;

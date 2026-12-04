@@ -12,6 +12,7 @@ import com.workplace.jooq.tables.AgentAccountUsageCheck;
 import com.workplace.jooq.tables.AgentApiKey;
 import com.workplace.jooq.tables.AgentConnection;
 import com.workplace.jooq.tables.AgentLocation;
+import com.workplace.jooq.tables.AgentNodeDiskState;
 import com.workplace.jooq.tables.AgentRepoCredential;
 import com.workplace.jooq.tables.AgentReportedModel;
 import com.workplace.jooq.tables.AgentRunnerToken;
@@ -278,6 +279,11 @@ public class Public extends SchemaImpl {
      * The table <code>public.agent_location</code>.
      */
     public final AgentLocation AGENT_LOCATION = AgentLocation.AGENT_LOCATION;
+
+    /**
+     * AI 실행 환경 노드 디스크 상태 — 위치·노드마다 마지막 측정과 관리자 알림 시각(되풀이 막기, WP-2361)
+     */
+    public final AgentNodeDiskState AGENT_NODE_DISK_STATE = AgentNodeDiskState.AGENT_NODE_DISK_STATE;
 
     /**
      * The table <code>public.agent_repo_credential</code>.
@@ -1330,6 +1336,7 @@ public class Public extends SchemaImpl {
             AgentApiKey.AGENT_API_KEY,
             AgentConnection.AGENT_CONNECTION,
             AgentLocation.AGENT_LOCATION,
+            AgentNodeDiskState.AGENT_NODE_DISK_STATE,
             AgentRepoCredential.AGENT_REPO_CREDENTIAL,
             AgentReportedModel.AGENT_REPORTED_MODEL,
             AgentRunnerToken.AGENT_RUNNER_TOKEN,

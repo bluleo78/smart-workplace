@@ -42,7 +42,8 @@ class NotificationSettingItemTest {
           new Row(WIKI_ACCESS_REQUESTED, NotificationApp.WIKI, true, true),
           new Row(WIKI_ACCESS_APPROVED, NotificationApp.WIKI, true, true),
           new Row(AI_LIMIT_PERSONAL, NotificationApp.AI, null, true),
-          new Row(AI_LIMIT_MANAGED, NotificationApp.AI, null, true));
+          new Row(AI_LIMIT_MANAGED, NotificationApp.AI, null, true),
+          new Row(AGENT_NODE_DISK, NotificationApp.AI, true, null));
 
   @Test
   void everyNotificationType_mapsToAnItem() {
@@ -134,11 +135,21 @@ class NotificationSettingItemTest {
     assertThat(forLimitScope(null)).isEqualTo(AI_LIMIT_MANAGED);
   }
 
+  /** AI 실행 환경 디스크 알림은 관리자 전용 줄이고 of() 가 그 줄을 돌려준다(WP-2361). */
+  @Test
+  void agentNodeDisk_isAdminOnlyAndMapsToItself() {
+    assertThat(AGENT_NODE_DISK.adminOnly()).isTrue();
+    assertThat(NotificationSettingItem.of(NotificationType.AGENT_NODE_DISK))
+        .isEqualTo(AGENT_NODE_DISK);
+  }
+
   /** 관리자 전용 줄은 AI 계정·공통 비서 한도 하나뿐이다 — 칸·기본값은 위 기본값 표가 확인한다. */
   @Test
   void adminOnly_onlyManagedAiLimit() {
     for (NotificationSettingItem item : NotificationSettingItem.values()) {
-      assertThat(item.adminOnly()).as(item.name()).isEqualTo(item == AI_LIMIT_MANAGED);
+      assertThat(item.adminOnly())
+          .as(item.name())
+          .isEqualTo(item == AI_LIMIT_MANAGED || item == AGENT_NODE_DISK);
     }
   }
 

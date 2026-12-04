@@ -105,6 +105,7 @@ const ALL_TYPES = Object.keys({
   PERSONAL_ASSISTANT_LOGIN_EXPIRING: true, // WP-2175
   PERSONAL_ASSISTANT_LOGIN_EXPIRED: true, // WP-2175
   AI_ASSISTANT_LIMIT_WAIT: true,
+  AGENT_NODE_DISK: true, // WP-2361
   OAUTH_APP_CONNECTED: true,
   MAIL_SEND_FAILED: true,
   WORKFLOW_VISIT_LIMIT: true,
@@ -123,6 +124,7 @@ describe('멘션 판정과 받은편지함 구역 (WP-1141)', () => {
         'AI_REVIEW_REQUESTED',
         'AI_WORK_FAILED',
         'AI_ASSISTANT_LIMIT_WAIT',
+        'AGENT_NODE_DISK',
         'ASSIGNED',
         'ISSUE_CHAT_MENTION',
         'ISSUE_COMMENT_MENTION',
@@ -321,6 +323,29 @@ describe('groupNotifications', () => {
     expect(mine[0].target).toBe('/settings/assistant')
     expect(mine[0].deltaSummary).toBe('개인 비서 연결 해제 2건')
     expect(mine[0].repType).toBe('PERSONAL_ASSISTANT_REVOKED')
+  })
+
+  it('AI 실행 환경 디스크는 내 차례 한 줄로 묶고 AI 실행 환경 화면으로 간다 (WP-2361)', () => {
+    const disk = (over: Partial<NotificationResponse>) =>
+      notif({
+        type: 'AGENT_NODE_DISK',
+        actorId: null,
+        projectKey: '',
+        issueNumber: 0,
+        issueTitle: '',
+        message: 'poc · smart-worker-wx1k7b 디스크 85% (남은 42GB) — 기준 75% 넘음',
+        ...over,
+      })
+    const { mine, updates } = groupNotifications([
+      disk({ id: 1, createdAt: '2026-06-16T01:00:00Z' }),
+      disk({ id: 2, createdAt: '2026-06-16T02:00:00Z' }),
+    ])
+    expect(updates).toHaveLength(0)
+    expect(mine).toHaveLength(1)
+    expect(mine[0].target).toBe('/settings/agents/locations')
+    expect(mine[0].title).toBe('AI 실행 환경 디스크')
+    expect(mine[0].deltaSummary).toBe('AI 실행 환경 디스크 2건')
+    expect(mine[0].repType).toBe('AGENT_NODE_DISK')
   })
 
   it('AI 사용 한도는 내 차례로 범위·비서마다 한 줄로 묶고, 범위별 이동 주소로 간다 (WP-2108)', () => {

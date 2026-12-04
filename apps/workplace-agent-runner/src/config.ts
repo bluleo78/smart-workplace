@@ -41,6 +41,10 @@ export interface RunnerConfig {
    * 클러스터를 운영하는 쪽이 차트 값 screen.allowInput 으로 켜야만 쓴다. 기본 꺼짐(보기 전용만).
    */
   screenAllowInput: boolean;
+  /** 노드 디스크 사용률 경고 기준(%, 1~99, WP-2361) — 이 값 이상이면 노드를 OVER 로 보고한다. */
+  nodeDiskThresholdPercent: number;
+  /** 노드 디스크를 재 관찰 보고에 싣는 간격(초, 60~3600). 관찰 보고 주기(60초)보다 짧게는 의미가 없다. */
+  nodeDiskIntervalSeconds: number;
   /** dind 의 /var/lib/docker emptyDir 상한. */
   dindStorageLimit: string;
   /** 같은 상한의 KiB — 시작 때 한 번 읽어 둔다(dind-gc 임계값 계산, du -sk 와 같은 단위). */
@@ -264,6 +268,8 @@ const envSchema = z
         return { raw: v as string, kib: Math.floor(bytes / 1024) };
       }),
       DIND_GC_THRESHOLD_PERCENT: intEnv('70', 1, 100, 'DIND_GC_THRESHOLD_PERCENT 는 1~100 의 정수여야 합니다'),
+      NODE_DISK_THRESHOLD_PERCENT: intEnv('75', 1, 99, 'NODE_DISK_THRESHOLD_PERCENT 는 1~99 의 정수여야 합니다'),
+      NODE_DISK_INTERVAL_SECONDS: intEnv('300', 60, 3600, 'NODE_DISK_INTERVAL_SECONDS 는 60~3600 의 정수여야 합니다'),
       DIND_RESOURCES: jsonEnv('DIND_RESOURCES', dindResourcesSchema, DEFAULT_DIND_RESOURCES),
       AGENT_IMAGE_PULL_SECRETS: csvEnv,
       AGENT_SERVICE_ACCOUNTS: jsonEnv('AGENT_SERVICE_ACCOUNTS', serviceAccountsSchema, {}),
@@ -283,6 +289,8 @@ const envSchema = z
         caConfigMap: e.AGENT_CA_CONFIGMAP,
         quotaName: e.QUOTA_NAME,
         screenAllowInput: e.SCREEN_ALLOW_INPUT === 'true',
+        nodeDiskThresholdPercent: e.NODE_DISK_THRESHOLD_PERCENT,
+        nodeDiskIntervalSeconds: e.NODE_DISK_INTERVAL_SECONDS,
         dindStorageLimit: e.DIND_STORAGE_LIMIT.raw,
         dindStorageLimitKib: e.DIND_STORAGE_LIMIT.kib,
         dindGcThresholdPercent: e.DIND_GC_THRESHOLD_PERCENT,

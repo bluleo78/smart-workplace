@@ -1,12 +1,13 @@
 // Reconciler — 가짜 클러스터·Works 로 조정 한 회차씩 돌려 Review Focus(키 재발급 폭주·applyNow·STOPPED)를 단언한다.
 import { describe, expect, it, vi } from 'vitest';
 import type { V1PersistentVolumeClaim, V1Pod, V1Secret } from '@kubernetes/client-node';
-import { ClusterCheck, ReconcileLoop, Reconciler, type ReconcileResult } from './reconciler.js';
+import { ClusterCheck, ReconcileLoop, Reconciler, skipWhileRunning, type ReconcileResult } from './reconciler.js';
 import { ClusterError } from './k8s/cluster.js';
 import { buildAgentResources, buildAgentSecret } from './k8s/manifest.js';
+import { duCommand } from './k8s/nodeDisk.js';
 import { podRequests } from './k8s/quota.js';
 import { formatNoticeTime, RESTART_NOTICE_MS } from './observe.js';
-import { FakeCluster, FakeWorks } from './testing/fakes.js';
+import { FakeCluster, FakePodCommand, FakeWorks } from './testing/fakes.js';
 import { ctx, desiredAgent, runnerConfig } from './testing/fixtures.js';
 import type { RunnerDesired, RunnerDesiredAgent } from './works/client.js';
 
@@ -1967,5 +1968,462 @@ describe('ReconcileLoop', () => {
     await loop.trigger();
     await loop.trigger();
     expect(scheduled).toEqual([5_000, 15_000, 30_000, 30_000]);
+  });
+});
+
+describe('노드 디스크(WP-2361)', () => {
+  const HEADER = 'Filesystem 1024-blocks Used Available Capacity Mounted on\n';
+  /** 100000KB 중 used% 를 쓴 df 출력. */
+  const dfOut = (usedPercent: number) => HEADER + `/dev/sda1 100000 ${usedPercent * 1000} ${(100 - usedPercent) * 1000} ${usedPercent}% /dind-storage\n`;
+  const duOut = (kb: number) => `${kb}\t/dind-storage\n`;
+  /** FakePodCommand 키 — du 는 오류 줄을 버리고 늘 0 으로 끝나게 sh 로 감싸 부른다(duCommand). */
+  const duKey = (pod: string, path: string) => `${pod} ${duCommand(path, 55).join(' ')}`;
+  // 기본 설정(pvc)이라 측정 경로는 dind-gc 컨테이너에 마운트된 dind 저장소(/dind-storage)다. hostPath 는 마지막 테스트가 본다.
+  const cfg = (workDiskType: 'hostPath' | 'pvc' = 'pvc') => runnerConfig({ workDiskType });
+
+  function patchPod(cluster: FakeCluster, id: number, patch: (pod: V1Pod) => void) {
+    patch(cluster.get<V1Pod>('Pod', `agent-${id}`)!);
+  }
+
+  /**
+   * 조정을 한 번 돌려 desired 를 알린 상태의 reconciler — 그 뒤 Pod 상태를 마음대로 바꿔 관찰 보고를 본다.
+   * podWork: Pod 의 실제 작업 볼륨(기본은 설정과 같다) — 설정은 hostPath 인데 pvc 로 설치된 AI 를 흉내 내려면 'pvc' 를 따로 준다.
+   * 시드 Pod 는 pvc 모양으로 만들어지므로 hostPath 면 work 볼륨을 노드 폴더로 바꾼다.
+   */
+  async function setup(ids: number[], opts: { podCommand?: boolean; workDiskType?: 'hostPath' | 'pvc'; podWork?: 'hostPath' | 'pvc' } = {}) {
+    const cluster = new FakeCluster();
+    const works = new FakeWorks(desired(ids.map((id) => desiredAgent({ agentUserId: id }))));
+    ids.forEach((id) => seedRunningAgent(cluster, desiredAgent({ agentUserId: id })));
+    const podCommand = new FakePodCommand();
+    const logs: unknown[][] = [];
+    const clock = { now: new Date(NOW) };
+    const log = { info: () => undefined, warn: (...a: unknown[]) => logs.push(a), error: () => undefined };
+    const r = new Reconciler({ cluster, works, cfg: cfg(opts.workDiskType), now: () => clock.now, log, podCommand: opts.podCommand === false ? undefined : podCommand });
+    await r.reconcileOnce();
+    ids.forEach((id) =>
+      patchPod(cluster, id, (pod) => {
+        pod.spec!.nodeName = 'n1';
+        pod.status = { phase: 'Running' };
+        if ((opts.podWork ?? opts.workDiskType) === 'hostPath') {
+          pod.spec!.volumes = pod.spec!.volumes!.map((v) =>
+            v.name === 'work' ? { name: 'work', hostPath: { path: `/var/lib/genia-agents/agent-${id}`, type: 'DirectoryOrCreate' } } : v,
+          );
+        }
+      }),
+    );
+    return { cluster, works, podCommand, logs, clock, r };
+  }
+  /** 마지막 reportObserved 호출들 중 nodeDisks(4번째 인자)를 모은다. */
+  const nodeDisksOf = (works: FakeWorks) => works.reportObserved.mock.calls.map((c) => c[3]);
+  /**
+   * 측정은 보고를 기다리게 하지 않고 뒤에서 돈다 — 보고 한 번으로 측정을 시작하고, 끝나기를 기다린 뒤 다음 보고가 그 결과를 싣는다.
+   * 측정 결과가 실린 보고는 마지막 호출이다.
+   */
+  async function reportMeasured(r: Reconciler) {
+    await r.reportObserved();
+    await r.nodeDiskMeasurement;
+    await r.reportObserved();
+  }
+
+  it('reportsOverWithTopAgentsWhenAboveThreshold', async () => {
+    const { works, podCommand, r } = await setup([1, 2, 3, 4]);
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', dfOut(85));
+    podCommand.outputs.set(duKey('agent-1', '/dind-storage'), duOut(100));
+    podCommand.outputs.set(duKey('agent-2', '/dind-storage'), duOut(400));
+    podCommand.outputs.set(duKey('agent-3', '/dind-storage'), duOut(300));
+    podCommand.outputs.set(duKey('agent-4', '/dind-storage'), duOut(200));
+    await reportMeasured(r);
+    // pvc 방식은 dind 저장소가 마운트된 dind-gc 컨테이너에서 잰다
+    expect(new Set(podCommand.containers)).toEqual(new Set(['dind-gc']));
+    // 측정을 시작한 첫 보고에는 아직 없다
+    expect(nodeDisksOf(works)).toEqual([
+      undefined,
+      [
+        {
+          node: 'n1',
+          state: 'OVER',
+          usedPercent: 85,
+          availableBytes: 15000 * 1024,
+          thresholdPercent: 75,
+          topAgents: [
+            { agentUserId: 2, bytes: 400 * 1024 },
+            { agentUserId: 3, bytes: 300 * 1024 },
+            { agentUserId: 4, bytes: 200 * 1024 },
+          ],
+          pressureAgents: [],
+        },
+      ],
+    ]);
+  });
+
+  it('reportsOkWithoutDuWhenBelowThreshold', async () => {
+    const { works, podCommand, r } = await setup([1, 2]);
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', dfOut(60));
+    await reportMeasured(r);
+    expect(nodeDisksOf(works).at(-1)).toEqual([expect.objectContaining({ node: 'n1', state: 'OK', usedPercent: 60, topAgents: [] })]);
+    expect(podCommand.calls).toEqual(['agent-1 df -kP /dind-storage']);
+  });
+
+  it('measuresOnlyOncePerIntervalThenAgain', async () => {
+    const { works, podCommand, clock, r } = await setup([1]);
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', dfOut(60));
+    await reportMeasured(r);
+    expect(nodeDisksOf(works)[1]).toHaveLength(1);
+    // 보낸 측정은 다시 싣지 않고, 간격 안에는 다시 재지 않는다
+    await r.reportObserved();
+    expect(r.nodeDiskMeasurement).toBeUndefined();
+    expect(nodeDisksOf(works)[2]).toBeUndefined();
+    expect(podCommand.calls).toHaveLength(1);
+    clock.now = new Date(NOW.getTime() + 301_000);
+    await reportMeasured(r);
+    expect(nodeDisksOf(works)[4]).toHaveLength(1);
+    expect(podCommand.calls).toHaveLength(2);
+  });
+
+  it('skipsNodeWhenDfFailsAndWarnsOnceThenRetriesAfterInterval', async () => {
+    const { works, podCommand, logs, clock, r } = await setup([1]);
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', new Error('exec 실패'));
+    await reportMeasured(r);
+    expect(nodeDisksOf(works)).toEqual([undefined, undefined]);
+    expect(logs.filter((l) => l[0] === '노드 디스크를 재지 못했습니다')).toEqual([['노드 디스크를 재지 못했습니다', { node: 'n1', error: 'exec 실패' }]]);
+    // 실패해도 측정 시도 시각은 남아 간격 안에는 다시 재지 않는다
+    await r.reportObserved();
+    expect(r.nodeDiskMeasurement).toBeUndefined();
+    expect(podCommand.calls).toHaveLength(1);
+    clock.now = new Date(NOW.getTime() + 300_000);
+    await reportMeasured(r);
+    expect(podCommand.calls).toHaveLength(2);
+  });
+
+  it('dropsPodsWhoseDuFailsFromTopAgents', async () => {
+    const { works, podCommand, r } = await setup([1, 2]);
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', dfOut(90));
+    podCommand.outputs.set(duKey('agent-1', '/dind-storage'), new Error('timeout'));
+    podCommand.outputs.set(duKey('agent-2', '/dind-storage'), duOut(500));
+    await reportMeasured(r);
+    expect(nodeDisksOf(works).at(-1)).toEqual([expect.objectContaining({ state: 'OVER', topAgents: [{ agentUserId: 2, bytes: 500 * 1024 }] })]);
+  });
+
+  it('reportsPressureFromEvictedPodEvenWithoutMeasuring', async () => {
+    const { cluster, works, r } = await setup([1], { podCommand: false });
+    patchPod(cluster, 1, (pod) => {
+      pod.spec!.nodeName = 'n2';
+      pod.status = { phase: 'Failed', reason: 'Evicted', message: 'The node was low on resource: ephemeral-storage.' };
+    });
+    await r.reportObserved();
+    expect(nodeDisksOf(works)).toEqual([
+      [
+        {
+          node: 'n2',
+          state: 'PRESSURE',
+          usedPercent: null,
+          availableBytes: null,
+          thresholdPercent: 75,
+          topAgents: [],
+          pressureAgents: [{ agentUserId: 1, reason: 'Evicted' }],
+        },
+      ],
+    ]);
+  });
+
+  it('measuresWorkFolderInAgentContainerForHostPath', async () => {
+    const { works, podCommand, r } = await setup([1, 2], { workDiskType: 'hostPath' });
+    podCommand.outputs.set('agent-1 df -kP /work', dfOut(80));
+    podCommand.outputs.set(duKey('agent-1', '/work'), duOut(100));
+    podCommand.outputs.set(duKey('agent-2', '/work'), duOut(700));
+    await reportMeasured(r);
+    expect(new Set(podCommand.containers)).toEqual(new Set(['agent']));
+    expect(nodeDisksOf(works)).toEqual([
+      undefined,
+      [
+        expect.objectContaining({
+          node: 'n1',
+          state: 'OVER',
+          usedPercent: 80,
+          topAgents: [
+            { agentUserId: 2, bytes: 700 * 1024 },
+            { agentUserId: 1, bytes: 100 * 1024 },
+          ],
+        }),
+      ],
+    ]);
+  });
+
+  it('recordsEvictionDeletedByReconcileUntilReportedOnce', async () => {
+    // 조정이 Evicted Pod 를 지우고 다시 만들면 60초 관찰 보고가 그 Pod 를 못 본다 — 지우기 전에 남긴 기록으로 PRESSURE 를 한 번 싣는다
+    const { cluster, works, r } = await setup([1], { podCommand: false });
+    cluster.instantPodDelete = true;
+    patchPod(cluster, 1, (pod) => {
+      pod.spec!.nodeName = 'n2';
+      pod.status = { phase: 'Failed', reason: 'Evicted', message: 'The node was low on resource: ephemeral-storage.' };
+    });
+    await r.reconcileOnce();
+    expect(cluster.get<V1Pod>('Pod', 'agent-1')).toBeUndefined();
+    await r.reportObserved();
+    expect(nodeDisksOf(works).at(-1)).toEqual([
+      expect.objectContaining({ node: 'n2', state: 'PRESSURE', pressureAgents: [{ agentUserId: 1, reason: 'Evicted' }] }),
+    ]);
+    // 받아들여졌으니 다음 보고에는 없다
+    await r.reportObserved();
+    expect(nodeDisksOf(works).at(-1)).toBeUndefined();
+  });
+
+  it('keepsEvictionRecordWhenReportFailsAndDedupesWithLiveSignal', async () => {
+    const { cluster, works, r } = await setup([1], { podCommand: false });
+    patchPod(cluster, 1, (pod) => {
+      pod.spec!.nodeName = 'n2';
+      pod.status = { phase: 'Failed', reason: 'Evicted', message: 'low on ephemeral-storage' };
+    });
+    // 지우는 중(Terminating)으로 남은 Pod 도 같은 신호를 내지만 노드·AI 하나에 한 번만 싣는다
+    await r.reconcileOnce();
+    works.reportObserved.mockRejectedValueOnce(new Error('503'));
+    await expect(r.reportObserved()).rejects.toThrow('503');
+    expect(nodeDisksOf(works).at(-1)).toEqual([expect.objectContaining({ node: 'n2', pressureAgents: [{ agentUserId: 1, reason: 'Evicted' }] })]);
+    // 보내지 못했으니 기록은 남는다 — Pod 가 다 지워진 뒤 보고에도 싣는다
+    cluster.finishPodDeletion('agent-1');
+    await r.reportObserved();
+    expect(nodeDisksOf(works).at(-1)).toEqual([
+      expect.objectContaining({ node: 'n2', state: 'PRESSURE', pressureAgents: [{ agentUserId: 1, reason: 'Evicted' }] }),
+    ]);
+  });
+
+  it('countsDuOutputEvenWhenDuExitsNonZeroAndGivesDuLongTimeout', async () => {
+    // hostPath 의 /work 는 못 읽는 하위 폴더가 있으면 du 가 합계를 내고도 1 로 끝난다 — sh 로 감싸 늘 0 으로 끝나게 부른다
+    const { works, podCommand, r } = await setup([1], { workDiskType: 'hostPath' });
+    podCommand.outputs.set('agent-1 df -kP /work', dfOut(80));
+    podCommand.outputs.set(duKey('agent-1', '/work'), duOut(900));
+    await reportMeasured(r);
+    expect(podCommand.calls).toContain(duKey('agent-1', '/work'));
+    expect(podCommand.timeouts[podCommand.calls.indexOf(duKey('agent-1', '/work'))]).toBe(60_000);
+    expect(nodeDisksOf(works).at(-1)).toEqual([expect.objectContaining({ state: 'OVER', topAgents: [{ agentUserId: 1, bytes: 900 * 1024 }] })]);
+  });
+
+  it('capsConcurrentDuExecs', async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => i + 1);
+    const { podCommand, r } = await setup(ids);
+    podCommand.delayMs = 5;
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', dfOut(90));
+    for (const id of ids) podCommand.outputs.set(duKey(`agent-${id}`, '/dind-storage'), duOut(id));
+    await reportMeasured(r);
+    expect(podCommand.calls.filter((c) => c.includes(' du '))).toHaveLength(10);
+    expect(podCommand.maxInFlight).toBe(4);
+  });
+
+  it('trimsPressureAgentsToApiLimit', async () => {
+    // API 는 pressureAgents 50개까지 — 넘기면 /observed 전체가 400 이다
+    const ids = Array.from({ length: 60 }, (_, i) => i + 1);
+    const { cluster, works, r } = await setup(ids, { podCommand: false });
+    ids.forEach((id) =>
+      patchPod(cluster, id, (pod) => {
+        pod.spec!.nodeName = 'n3';
+        pod.status = { phase: 'Failed', reason: 'Evicted', message: 'low on ephemeral-storage' };
+      }),
+    );
+    await r.reportObserved();
+    const disks = nodeDisksOf(works)[0]!;
+    expect(disks).toHaveLength(1);
+    expect(disks[0]!.pressureAgents).toHaveLength(50);
+  });
+
+  it('trimsNodeDisksToApiLimit', async () => {
+    // API 는 nodeDisks 100개까지
+    const ids = Array.from({ length: 120 }, (_, i) => i + 1);
+    const { cluster, works, r } = await setup(ids, { podCommand: false });
+    ids.forEach((id) =>
+      patchPod(cluster, id, (pod) => {
+        pod.spec!.nodeName = `n${id}`;
+        pod.status = { phase: 'Failed', reason: 'Evicted', message: 'low on ephemeral-storage' };
+      }),
+    );
+    await r.reportObserved();
+    expect(nodeDisksOf(works)[0]).toHaveLength(100);
+  });
+
+  it('reportsWithoutWaitingForSlowMeasurementAndRunsOneAtATime', async () => {
+    // 꽉 찬 노드의 du 는 몇 분 걸릴 수 있다 — 보고는 측정을 기다리지 않고, 도는 측정이 있으면 새로 시작하지 않는다
+    const { works, podCommand, clock, r } = await setup([1]);
+    let release!: () => void;
+    podCommand.gate = new Promise<void>((res) => (release = res));
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', dfOut(60));
+    await r.reportObserved();
+    expect(nodeDisksOf(works)).toEqual([undefined]);
+    expect(r.nodeDiskMeasurement).toBeDefined();
+    // 간격이 지나도 앞 측정이 돌고 있으면 새로 시작하지 않는다
+    clock.now = new Date(NOW.getTime() + 301_000);
+    await r.reportObserved();
+    expect(nodeDisksOf(works)).toEqual([undefined, undefined]);
+    expect(podCommand.calls).toHaveLength(1);
+    release();
+    await r.nodeDiskMeasurement;
+    await r.reportObserved();
+    expect(nodeDisksOf(works)[2]).toEqual([expect.objectContaining({ node: 'n1', state: 'OK', usedPercent: 60 })]);
+  });
+
+  it('keepsFinishedMeasurementUntilReportAccepted', async () => {
+    const { works, podCommand, r } = await setup([1]);
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', dfOut(80));
+    podCommand.outputs.set(duKey('agent-1', '/dind-storage'), duOut(10));
+    await r.reportObserved();
+    await r.nodeDiskMeasurement;
+    works.reportObserved.mockRejectedValueOnce(new Error('503'));
+    await expect(r.reportObserved()).rejects.toThrow('503');
+    // 보내지 못했으니 다음 보고에 다시 싣고, 받아들여진 뒤에는 싣지 않는다
+    await r.reportObserved();
+    expect(nodeDisksOf(works)[2]).toEqual([expect.objectContaining({ state: 'OVER', usedPercent: 80 })]);
+    await r.reportObserved();
+    expect(nodeDisksOf(works)[3]).toBeUndefined();
+  });
+
+  it('keepsEvictionRecordsCutByApiLimitForNextReport', async () => {
+    // 한 노드에서 60명이 쫓겨나 지워졌다 — 한 항목에 50명까지만 실리므로 잘린 10명의 기록은 지우지 않고 다음 보고에 싣는다
+    const ids = Array.from({ length: 60 }, (_, i) => i + 1);
+    const { cluster, works, r } = await setup(ids, { podCommand: false });
+    cluster.instantPodDelete = true;
+    ids.forEach((id) =>
+      patchPod(cluster, id, (pod) => {
+        pod.spec!.nodeName = 'n2';
+        pod.status = { phase: 'Failed', reason: 'Evicted', message: 'low on ephemeral-storage' };
+      }),
+    );
+    await r.reconcileOnce();
+    await r.reportObserved();
+    const first = nodeDisksOf(works).at(-1)!;
+    expect(first[0]!.pressureAgents).toHaveLength(50);
+    await r.reportObserved();
+    const second = nodeDisksOf(works).at(-1)!;
+    expect(second[0]!.pressureAgents).toHaveLength(10);
+    const sentIds = [...first[0]!.pressureAgents, ...second[0]!.pressureAgents].map((a) => a.agentUserId);
+    expect(new Set(sentIds)).toEqual(new Set(ids));
+    await r.reportObserved();
+    expect(nodeDisksOf(works).at(-1)).toBeUndefined();
+  });
+
+  it('measuresDindStorageForPvcInstalledAgentEvenWhenConfigIsHostPath', async () => {
+    // 설정은 hostPath 여도 pvc 로 설치된 AI 는 PVC 로 이어 간다 — 그 Pod 의 /work 는 PVC 라 노드 값이 아니므로 dind 저장소(노드)를 잰다
+    const { works, podCommand, r } = await setup([1], { workDiskType: 'hostPath', podWork: 'pvc' });
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', dfOut(60));
+    await reportMeasured(r);
+    expect(podCommand.calls).toEqual(['agent-1 df -kP /dind-storage']);
+    expect(nodeDisksOf(works).at(-1)).toEqual([expect.objectContaining({ node: 'n1', state: 'OK', usedPercent: 60 })]);
+  });
+
+  it('triesNextPodWhenDfFailsOnFirst', async () => {
+    // 노드의 첫 Pod 에서 df 가 실패하면 같은 노드의 다음 Pod 로 잰다 — 한 Pod 의 exec 실패로 노드를 통째로 놓치지 않게
+    const { works, podCommand, logs, r } = await setup([1, 2]);
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', new Error('exec 실패'));
+    podCommand.outputs.set('agent-2 df -kP /dind-storage', dfOut(60));
+    await reportMeasured(r);
+    expect(podCommand.calls).toEqual(['agent-1 df -kP /dind-storage', 'agent-2 df -kP /dind-storage']);
+    expect(nodeDisksOf(works).at(-1)).toEqual([expect.objectContaining({ node: 'n1', state: 'OK', usedPercent: 60 })]);
+    expect(logs).toEqual([]);
+  });
+
+  it('warnsOnlyWhenEveryPodOnNodeFailsDf', async () => {
+    const { works, podCommand, logs, r } = await setup([1, 2]);
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', new Error('exec 실패 1'));
+    podCommand.outputs.set('agent-2 df -kP /dind-storage', new Error('exec 실패 2'));
+    await reportMeasured(r);
+    expect(nodeDisksOf(works).at(-1)).toBeUndefined();
+    expect(logs).toEqual([['노드 디스크를 재지 못했습니다', { node: 'n1', error: 'exec 실패 2' }]]);
+  });
+
+  it('dropsPendingMeasurementOlderThanThreeIntervals', async () => {
+    // Works 가 오래 멈춘 동안 새 측정도 실패하면 옛 OVER 가 남는다 — 복구 뒤 그것을 지금 값처럼 싣지 않고 버린다
+    const { works, podCommand, clock, logs, r } = await setup([1]);
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', dfOut(80));
+    podCommand.outputs.set(duKey('agent-1', '/dind-storage'), duOut(10));
+    await r.reportObserved();
+    await r.nodeDiskMeasurement;
+    // 그 뒤 노드를 못 잰다(Pod 가 사라진 노드 등) — 간격마다 시도는 하지만 새 값이 없다
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', new Error('exec 실패'));
+    clock.now = new Date(NOW.getTime() + 899_000);
+    works.reportObserved.mockRejectedValueOnce(new Error('503'));
+    await expect(r.reportObserved()).rejects.toThrow('503');
+    await r.nodeDiskMeasurement;
+    // 측정이 끝난 지 15분(간격 300초의 3배)이 넘었다
+    clock.now = new Date(NOW.getTime() + 901_000);
+    await r.reportObserved();
+    expect(nodeDisksOf(works).at(-1)).toBeUndefined();
+    expect(logs).toContainEqual(['오래된 노드 디스크 측정을 버립니다', { ageSeconds: 901 }]);
+  });
+
+  it('usesHighestUsageFilesystemWhenNodeMixesPathKinds', async () => {
+    // 한 노드에 hostPath(/work)·pvc(/dind-storage) Pod 가 섞이면 두 경로는 다른 디스크일 수 있다 — 경로별로 재고 더 찬 쪽을 그 노드 값으로,
+    // du 도 그 쪽 Pod 만 잰다(사용률과 상위 AI 가 같은 디스크를 말하게)
+    const { cluster, works, podCommand, r } = await setup([1, 2]);
+    // AI 2 만 hostPath 로 설치된 Pod
+    patchPod(cluster, 2, (pod) => {
+      pod.spec!.volumes = pod.spec!.volumes!.map((v) => (v.name === 'work' ? { name: 'work', hostPath: { path: '/var/lib/genia-agents/agent-2' } } : v));
+    });
+    podCommand.outputs.set('agent-1 df -kP /dind-storage', dfOut(40));
+    podCommand.outputs.set('agent-2 df -kP /work', dfOut(95));
+    podCommand.outputs.set(duKey('agent-2', '/work'), duOut(900));
+    await reportMeasured(r);
+    expect(podCommand.calls).not.toContain(duKey('agent-1', '/dind-storage'));
+    expect(nodeDisksOf(works).at(-1)).toEqual([
+      expect.objectContaining({ node: 'n1', state: 'OVER', usedPercent: 95, topAgents: [{ agentUserId: 2, bytes: 900 * 1024 }] }),
+    ]);
+  });
+
+  it('sendsNoNodeDisksWithoutPodCommand', async () => {
+    const { works, r } = await setup([1], { podCommand: false });
+    await r.reportObserved();
+    expect(nodeDisksOf(works)).toEqual([undefined]);
+  });
+});
+
+describe('skipWhileRunning(WP-2361)', () => {
+  it('skipsCallsWhilePreviousStillRunningThenRunsAgain', async () => {
+    // 관찰 보고가 60초 안에 끝나지 않으면 다음 박자는 건너뛴다 — 보고가 겹쳐 돌지 않게
+    let release!: () => void;
+    const fn = vi.fn(() => new Promise<void>((res) => (release = res)));
+    const run = skipWhileRunning(fn, { maxRunMs: 300_000 });
+    const first = run();
+    expect(first).toBeDefined();
+    expect(run()).toBeUndefined();
+    expect(fn).toHaveBeenCalledTimes(1);
+    release();
+    await first;
+    const again = run();
+    expect(again).toBeDefined();
+    expect(fn).toHaveBeenCalledTimes(2);
+    release();
+    await again;
+  });
+
+  it('runsAgainAfterFailure', async () => {
+    const fn = vi.fn(() => Promise.reject(new Error('실패')));
+    const run = skipWhileRunning(fn, { maxRunMs: 300_000 });
+    await expect(run()).rejects.toThrow('실패');
+    await expect(run()).rejects.toThrow('실패');
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('runsAgainAfterHungCallExceedsMaxRunMs', async () => {
+    // 끝나지 않는 보고(연결이 반쯤 열린 채 멈춘 k8s 호출) 뒤에도 maxRunMs 가 지나면 다음 보고가 나간다 — 경고를 남기고
+    let t = 0;
+    const releases: (() => void)[] = [];
+    const fn = vi.fn(() => new Promise<void>((res) => releases.push(res)));
+    const onStale = vi.fn();
+    const run = skipWhileRunning(fn, { maxRunMs: 300_000, now: () => t, onStale });
+    void run(); // 영영 끝나지 않는 첫 보고
+    t = 240_000;
+    expect(run()).toBeUndefined(); // 아직 기다린다
+    t = 300_000;
+    const second = run();
+    expect(second).toBeDefined();
+    expect(onStale).toHaveBeenCalledWith(300_000);
+    expect(fn).toHaveBeenCalledTimes(2);
+
+    // 버린 첫 보고가 뒤늦게 끝나도 둘째의 「도는 중」 표시는 남는다(겹쳐 보내지 않는다)
+    releases[0]!();
+    await Promise.resolve();
+    await Promise.resolve();
+    t = 310_000;
+    expect(run()).toBeUndefined();
+    releases[1]!();
+    await second;
+    expect(run()).toBeDefined();
+    expect(fn).toHaveBeenCalledTimes(3);
   });
 });

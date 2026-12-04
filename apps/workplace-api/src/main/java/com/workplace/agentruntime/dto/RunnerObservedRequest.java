@@ -12,14 +12,17 @@ import java.util.List;
  *     API(metrics-server)가 없음. null 은 이번엔 모름(일시 오류·옛 runner)이라 저장된 값을 그대로 둔다.
  * @param quota 네임스페이스 쿼터 수용량(WP-1819) — null 은 이번엔 모름이라 저장된 값을 그대로 둔다. capacity 가 null 이면 쿼터 없음으로
  *     저장값을 지운다.
+ * @param nodeDisks 노드 디스크 상태(WP-2361) — 측정 회차·압박 신호가 있을 때만 실린다. null(옛 runner·보낼 것 없음)이면 아무것도 저장하지
+ *     않는다.
  */
 public record RunnerObservedRequest(
     @NotNull @Size(max = 200) List<@Valid RunnerObservedAgent> agents,
     Boolean metricsAvailable,
-    @Valid RunnerQuota quota) {
+    @Valid RunnerQuota quota,
+    @Valid @Size(max = 100) List<RunnerNodeDisk> nodeDisks) {
 
   /** 사용량 가능 여부 없이 AI 상태만 보내는 보고(옛 runner 와 같은 모양). */
   public RunnerObservedRequest(List<RunnerObservedAgent> agents) {
-    this(agents, null, null);
+    this(agents, null, null, null);
   }
 }

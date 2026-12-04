@@ -1,7 +1,8 @@
 // 조정 — desired 를 받아 planReconcile 대로 Pod·PVC·Secret·ConfigMap 을 맞추고, 관찰 상태를 보고한다.
-// 메모리에 들고 있는 것은 「마지막 desired」·「AI 별 실패 사유」·「AI 별 연속 끝남 기록(WP-1501)」·「끝난 Pod 알림(WP-1794)」뿐이다. 받은 키·STOPPED 미보고 같은 기록은
-// 모두 클러스터(Secret 어노테이션·남은 ConfigMap)에 있어 runner 가 언제 다시 떠도 같은 판단을 한다(연속 끝남 기록만 재시작하면 0 부터).
-import type { V1Secret } from '@kubernetes/client-node';
+// 메모리에 들고 있는 것은 「마지막 desired」·「AI 별 실패 사유」·「AI 별 연속 끝남 기록(WP-1501)」·「끝난 Pod 알림(WP-1794)」과 노드 디스크(WP-2361)의
+// 「아직 못 보낸 디스크 축출 기록·측정」·「마지막 측정 시각」뿐이다. 받은 키·STOPPED 미보고 같은 기록은 모두 클러스터(Secret 어노테이션·남은 ConfigMap)에 있어
+// runner 가 언제 다시 떠도 같은 판단을 한다(연속 끝남 기록은 재시작하면 0 부터, 못 보낸 축출 기록·측정은 재시작하면 사라진다).
+import type { V1Pod, V1Secret } from '@kubernetes/client-node';
 import type { RunnerConfig } from './config.js';
 import { ClusterError, type ClusterApi, type ManagedKind, type ManagedResources, type PodUsage } from './k8s/cluster.js';
 import {
@@ -29,6 +30,21 @@ import {
   type AgentContext,
 } from './k8s/manifest.js';
 import { maxRequests, podRequests, quotaCapacity, quotaReason, type AiUsage, type PodRequests } from './k8s/quota.js';
+import {
+  duCommand,
+  labelAgentId,
+  MAX_NODE_DISKS,
+  MAX_PRESSURE_AGENTS,
+  parseDf,
+  parseDuKb,
+  pressureSignals,
+  probePath,
+  probePods,
+  topAgents,
+  type DfResult,
+  type ObservedNodeDisk,
+  type PressureAgent,
+} from './k8s/nodeDisk.js';
 import { clip, formatNoticeTime, isWithinNoticeWindow, toObserved } from './observe.js';
 import {
   checkImages,
@@ -42,6 +58,7 @@ import {
   type ActualAgent,
 } from './plan.js';
 import { refVersion, secretFetches } from './secrets.js';
+import type { PodCommand } from './screen.js';
 import type { ObservedQuota, RunnerDesired, RunnerDesiredAgent, RunnerObservedAgent, WorksClient } from './works/client.js';
 import type { Logger } from './works/events.js';
 
@@ -49,6 +66,10 @@ import type { Logger } from './works/events.js';
 const OBSERVED_BATCH = 200;
 /** AI 별 조정을 동시에 몇 명까지 — AI 끼리는 독립이라 나눠 돌리되 API 서버를 한꺼번에 두드리지 않게. */
 const CONCURRENCY = 4;
+/** du 한 번의 제한 시간(ms) — 큰 작업 폴더(/work)는 10초 안에 다 못 센다(WP-2361). df 는 capture 기본값(10초). */
+const DU_TIMEOUT_MS = 60_000;
+/** Pod 안에서 du 를 끝내는 시간(초) — capture 시간 초과보다 조금 짧게 두어 결과가 시간 안에 돌아오고 du 가 Pod 에 남지 않게. */
+const DU_LIMIT_SECONDS = DU_TIMEOUT_MS / 1000 - 5;
 const NON_ANTHROPIC_MESSAGE = 'Claude Code 템플릿은 Anthropic 연결만 씁니다';
 
 /**
@@ -118,6 +139,8 @@ export interface ReconcilerDeps {
   cfg: RunnerConfig;
   now?: () => Date;
   log: Logger;
+  /** Pod 에서 df·du 를 돌리는 실행기(WP-2361) — 없으면 노드 디스크 사용률은 재지 않고 압박 신호만 보고한다. */
+  podCommand?: PodCommand;
 }
 
 /**
@@ -204,6 +227,16 @@ export class Reconciler {
   private readonly cfg: RunnerConfig;
   private readonly now: () => Date;
   private readonly log: Logger;
+  private readonly podCommand: PodCommand | undefined;
+  /** 노드 디스크를 마지막으로 재 본 시각(ms, 측정을 시도한 때 — 실패해도 간격 뒤에 다시) — 없으면 아직 안 쟀다. */
+  private lastNodeDiskAt: number | undefined;
+  /** 뒤에서 도는 노드 디스크 측정(WP-2361) — 한 번에 하나만. 끝나면 비운다. */
+  private measuringNodeDisks: Promise<void> | undefined;
+  /**
+   * 끝났지만 아직 관찰 보고에 실려 받아들여지지 않은 마지막 측정(OK·OVER 항목들)과 그 측정이 끝난 시각(ms) — 보낸 뒤 비우고, 새 측정이 끝나면 덮어쓴다.
+   * 오래된 측정(측정 간격의 3배)은 싣지 않고 버린다 — Works 가 오래 멈췄다 돌아왔을 때 옛 OVER 가 지금 값처럼 실리지 않게.
+   */
+  private pendingNodeDisks: { entries: ObservedNodeDisk[]; at: number } | undefined;
 
   /** 마지막으로 받은 desired — 관찰 보고가 「보고할 AI」를 정할 때 쓴다. */
   private lastDesired: RunnerDesired | undefined;
@@ -223,6 +256,13 @@ export class Reconciler {
   private readonly finishLoops = new Map<number, FinishLoop>();
   /** AI 별 「끝나 다시 띄운 Pod」 알림(WP-1794) — 관찰 보고 message 에 6시간 싣는다. 메모리뿐이라 runner 재시작 시 사라진다. */
   private readonly finishNotices = new Map<number, FinishNotice>();
+  /**
+   * 조정이 지운 「임시 저장소 때문에 쫓겨난 Pod」 기록(WP-2361) — 키 `<노드>|<AI id>`. 조정은 끝난 Pod 를 곧바로 지우고 다시 만들어
+   * 60초 관찰 보고가 Evicted Pod 를 보지 못하고 지나가는 일이 잦다. 그래서 지우기 직전에 여기 남기고, 다음 관찰 보고가 PRESSURE 로 싣고
+   * 첫 묶음이 받아들여진 뒤에 지운다(보내지 못하면 다음 보고에 다시 싣는다). 메모리뿐이라 runner 재시작 시 사라진다.
+   * 크기는 노드×AI 로 묶이고, 같은 노드·AI 가 다시 쫓겨나도 한 칸을 덮어쓴다.
+   */
+  private readonly diskEvictions = new Map<string, { node: string; agentUserId: number }>();
   /** 마지막으로 조정이 끝까지 돈 시각(/healthz). */
   lastSuccessAt: Date | undefined;
 
@@ -232,6 +272,7 @@ export class Reconciler {
     this.cfg = deps.cfg;
     this.now = deps.now ?? (() => new Date());
     this.log = deps.log;
+    this.podCommand = deps.podCommand;
   }
 
   /**
@@ -460,6 +501,10 @@ export class Reconciler {
         // generation 도 바뀐 Pod 면 두 까닭을 함께 남긴다(끝남이 먼저 고른 까닭이라 generation 만 보면 왜 다시 만들었는지 놓친다)
         const generationChanged = pod.generation !== agent.generation;
         const loop = this.noteFinished(id, agent.generation, pod.finishReason ?? 'Pod 가 끝났습니다');
+        // 임시 저장소 축출이면 Pod 를 지우면 압박 신호도 사라지므로 노드 디스크 기록에 남긴다(다음 관찰 보고가 PRESSURE 로 싣는다)
+        if (pod.diskEvicted && pod.nodeName) {
+          this.diskEvictions.set(`${pod.nodeName}|${id}`, { node: pod.nodeName, agentUserId: id });
+        }
         this.log.info(
           generationChanged ? '끝나 버렸고 generation 도 바뀐 Pod 를 다시 만듭니다' : '끝나 버린 Pod 를 다시 만듭니다',
           {
@@ -908,14 +953,185 @@ export class Reconciler {
       ...actual.filter((a) => !desiredIds.has(a.agentUserId)).map((a) => report(a.agentUserId, true)),
     ];
 
-    // quota 는 위치 단위 값이라 첫 묶음에만 싣는다(AI 가 없으면 빈 묶음 하나)
+    // 노드 디스크(WP-2361) — 압박 신호와 마지막으로 끝난(아직 못 보낸) 측정만 싣는다. 측정(df·du)은 뒤에서 따로 돌아 보고를 늦추지 않는다
+    const disks = this.observeNodeDisks(resources.pods);
+    const nodeDisks = disks.entries;
+    // 실린 축출 기록·측정은 nodeDisks 가 실린 첫 묶음이 받아들여진 뒤에만 지운다(던지면 남아 다음 보고에 다시 싣는다).
+    // 잘려 실리지 못한 축출 기록은 남긴다(다음 보고에서 다시 노린다).
+    const markSent = () => {
+      for (const k of disks.sentEvictionKeys) this.diskEvictions.delete(k);
+      // 그새 더 새 측정이 끝났으면 그것은 남긴다(다음 보고가 싣는다)
+      if (disks.measurement && this.pendingNodeDisks?.entries === disks.measurement) this.pendingNodeDisks = undefined;
+    };
+
+    // nodeDisks 가 없으면 4번째 인자를 아예 넘기지 않는다(옛 호출 모양 유지)
+    const send = (batch: RunnerObservedAgent[], q: ObservedQuota | undefined, nd: ObservedNodeDisk[] | undefined) =>
+      nd ? this.works.reportObserved(batch, metricsAvailable, q, nd) : this.works.reportObserved(batch, metricsAvailable, q);
+    // quota·nodeDisks 는 위치 단위 값이라 첫 묶음에만 싣는다(AI 가 없으면 빈 묶음 하나)
     if (agents.length === 0) {
-      await this.works.reportObserved([], metricsAvailable, quota);
+      await send([], quota, nodeDisks);
+      markSent();
       return;
     }
     for (let i = 0; i < agents.length; i += OBSERVED_BATCH) {
-      await this.works.reportObserved(agents.slice(i, i + OBSERVED_BATCH), metricsAvailable, i === 0 ? quota : undefined);
+      await send(agents.slice(i, i + OBSERVED_BATCH), i === 0 ? quota : undefined, i === 0 ? nodeDisks : undefined);
+      if (i === 0) markSent();
     }
+  }
+
+  /**
+   * 뒤에서 도는 노드 디스크 측정(테스트용 엿보기) — 돌고 있으면 그 끝을 기다릴 promise, 아니면 undefined. 측정은 던지지 않는다.
+   */
+  get nodeDiskMeasurement(): Promise<void> | undefined {
+    return this.measuringNodeDisks;
+  }
+
+  /**
+   * 노드 디스크 관찰(WP-2361) — ① 디스크 압박 신호(쫓겨난·못 뜨는 Pod)는 매 보고마다 PRESSURE 로 싣고(사용률 없음),
+   * 조정이 이미 지운 축출 Pod({@link diskEvictions})도 함께 싣는다(노드·AI 하나에 한 번만).
+   * ② 사용률은 비싸서(exec — 꽉 찬 노드의 du 는 몇 분 걸릴 수 있다) 보고가 기다리지 않는다. 마지막 측정이 nodeDiskIntervalSeconds 보다
+   * 오래됐고 도는 측정이 없을 때만 뒤에서 새로 시작하고(한 번에 하나), 이번 보고에는 이미 끝났지만 아직 못 보낸 측정({@link pendingNodeDisks})만 싣는다.
+   * 그래서 보고는 늘 60초 박자로 나가고, 앞 보고가 늦게 끝나 뒤 보고보다 나중에 도착하는 일이 없다.
+   * API 상한(항목 {@link MAX_NODE_DISKS}·항목당 pressureAgents {@link MAX_PRESSURE_AGENTS})을 넘기면 /observed 전체가 400 이라 여기서 자른다 —
+   * PRESSURE 를 사용률 항목보다 앞에 두어 자를 때 경보 신호가 먼저 남게 한다. 잘린 뒤 실제로 실린 축출 기록 키와,
+   * 측정 항목이 하나도 잘리지 않고 다 실렸을 때 그 측정을 함께 돌려준다(보낸 뒤 그것만 지운다).
+   * 던지지 않는다 — 노드 하나를 못 재도 다른 노드·나머지 보고는 그대로 나간다.
+   */
+  private observeNodeDisks(pods: V1Pod[]): {
+    entries: ObservedNodeDisk[] | undefined;
+    sentEvictionKeys: string[];
+    measurement: ObservedNodeDisk[] | undefined;
+  } {
+    const threshold = this.cfg.nodeDiskThresholdPercent;
+    const entries: ObservedNodeDisk[] = [];
+
+    // 살아 있는 신호와 조정이 지운 축출 기록을 노드별로 합친다 — 같은 노드·AI 는 한 번만(살아 있는 신호가 먼저)
+    const pressure = pressureSignals(pods);
+    for (const { node, agentUserId } of this.diskEvictions.values()) {
+      const list = pressure.get(node) ?? [];
+      if (!list.some((a) => a.agentUserId === agentUserId)) pressure.set(node, [...list, { agentUserId, reason: 'Evicted' }]);
+    }
+    for (const [node, agents] of pressure) {
+      const pressureAgents: PressureAgent[] = agents.slice(0, MAX_PRESSURE_AGENTS);
+      entries.push({ node, state: 'PRESSURE', usedPercent: null, availableBytes: null, thresholdPercent: threshold, topAgents: [], pressureAgents });
+    }
+
+    // 간격이 지났고 도는 측정이 없으면 뒤에서 새로 시작한다 — 기다리지 않는다
+    const nowMs = this.now().getTime();
+    const podCommand = this.podCommand;
+    if (
+      podCommand &&
+      !this.measuringNodeDisks &&
+      (this.lastNodeDiskAt === undefined || nowMs - this.lastNodeDiskAt >= this.cfg.nodeDiskIntervalSeconds * 1000)
+    ) {
+      // 측정을 시도한 시각을 먼저 적는다 — 실패해도 간격 안에는 다시 재지 않는다
+      this.lastNodeDiskAt = nowMs;
+      this.measuringNodeDisks = this.measureNodes(podCommand, pods, threshold)
+        .then((m) => {
+          // 잰 노드가 하나도 없으면 실을 것이 없다 — 앞서 못 보낸 측정은 그대로 둔다
+          if (m.length > 0) this.pendingNodeDisks = { entries: m, at: this.now().getTime() };
+        })
+        .catch((e: unknown) => this.log.warn('노드 디스크를 재지 못했습니다', { error: errMessage(e) }))
+        .finally(() => {
+          this.measuringNodeDisks = undefined;
+        });
+    }
+    // 끝난 지 오래된 측정은 버린다 — 보고가 계속 실패하는 동안 새 측정도 실패하면(노드를 못 잼) 옛 값이 남아 있다가 복구 뒤 지금 값처럼 실린다
+    // 최대 나이는 측정 간격의 3배 — 그보다 오래면 그사이 새 측정이 두 번 넘게 실패한 것이라 지금 값으로 볼 수 없다
+    if (this.pendingNodeDisks && nowMs - this.pendingNodeDisks.at > this.cfg.nodeDiskIntervalSeconds * 3 * 1000) {
+      this.log.warn('오래된 노드 디스크 측정을 버립니다', { ageSeconds: Math.round((nowMs - this.pendingNodeDisks.at) / 1000) });
+      this.pendingNodeDisks = undefined;
+    }
+    const measurement = this.pendingNodeDisks?.entries;
+    if (measurement) entries.push(...measurement);
+
+    const kept = entries.slice(0, MAX_NODE_DISKS);
+    // 잘린 뒤 실제로 실린 (노드, AI) 만 「보낸 축출 기록」으로 센다
+    const sentPairs = new Set(
+      kept.filter((e) => e.state === 'PRESSURE').flatMap((e) => e.pressureAgents.map((a) => `${e.node}|${a.agentUserId}`)),
+    );
+    const sentEvictionKeys = [...this.diskEvictions.keys()].filter((k) => sentPairs.has(k));
+    // 측정은 항목이 다 실렸을 때만 보낸 것으로 친다(PRESSURE 가 앞이라 잘리면 측정 쪽이 잘린다)
+    const measurementSent = measurement !== undefined && kept.length === entries.length;
+    return {
+      entries: kept.length > 0 ? kept : undefined,
+      sentEvictionKeys,
+      measurement: measurementSent ? measurement : undefined,
+    };
+  }
+
+  /**
+   * 노드들의 디스크를 잰다 — ① 노드마다 첫 측정 가능 Pod 에서 df, ② 기준 이상(OVER)인 노드들의 Pod 마다 du 로 용량 큰 AI 상위 3.
+   * df·du exec 는 모두 동시에 {@link CONCURRENCY} 개까지만 — 노드·AI 가 많아도 API 서버·노드에 exec 를 한꺼번에 쏟지 않게.
+   * df 를 못 읽은 노드(exec 실패·시간 초과·형식 이상)는 경고 한 줄 남기고 항목을 내지 않는다. du 를 못 읽은 Pod 는 상위 목록에서 뺀다.
+   */
+  private async measureNodes(
+    exec: PodCommand,
+    pods: V1Pod[],
+    threshold: number,
+  ): Promise<ObservedNodeDisk[]> {
+    const nodes = [...probePods(pods)].flatMap(([node, nodePods]) => {
+      const probes = nodePods.flatMap((pod) => {
+        const target = probePath(pod);
+        return target ? [{ pod, target }] : [];
+      });
+      return probes.length > 0 ? [{ node, probes }] : [];
+    });
+
+    // ① df — 한 노드에 경로가 다른 Pod(hostPath 의 /work, pvc 의 /dind-storage)가 섞이면 둘은 다른 파일 시스템일 수 있다.
+    // 그래서 경로별로 묶어 묶음마다 Pod 를 차례로 시도해 처음 읽힌 값을 쓰고(한 Pod 의 exec 실패로 놓치지 않게), 사용률이 가장 높은 묶음을
+    // 그 노드의 값으로 삼는다 — du 도 그 묶음의 Pod 만 재서 사용률과 상위 AI 가 같은 디스크를 말하게 한다. 모든 묶음이 실패한 노드만 뺀다.
+    const dfs = await mapLimit(nodes, CONCURRENCY, async ({ node, probes }) => {
+      const groups = new Map<string, typeof probes>();
+      for (const p of probes) {
+        const group = groups.get(p.target.path);
+        if (group) group.push(p);
+        else groups.set(p.target.path, [p]);
+      }
+      const errors: unknown[] = [];
+      const reads: { node: string; probes: typeof probes; df: DfResult }[] = [];
+      for (const group of groups.values()) {
+        const df = await firstDf(exec, group, errors);
+        if (df) reads.push({ node, probes: group, df });
+      }
+      if (reads.length === 0) {
+        this.log.warn('노드 디스크를 재지 못했습니다', { node, error: errMessage(errors.at(-1)) });
+        return null;
+      }
+      return reads.reduce((a, b) => (b.df.usedPercent > a.df.usedPercent ? b : a));
+    });
+    const measured = dfs.filter((m): m is NonNullable<typeof m> => m !== null);
+
+    // ② du — 기준 이상 노드들의 Pod 전부를 한 줄로 세워 동시 개수를 묶는다. 제한 시간은 큰 폴더를 위해 길게(DU_TIMEOUT_MS)
+    const duJobs = measured
+      .filter((m) => m.df.usedPercent >= threshold)
+      .flatMap((m) => m.probes.map((p) => ({ node: m.node, ...p })));
+    const sizes = await mapLimit(duJobs, CONCURRENCY, async ({ node, pod, target }) => {
+      const id = labelAgentId(pod);
+      if (id === null) return null;
+      try {
+        const bytes = parseDuKb(
+          await exec.capture(pod.metadata?.name ?? '', target.container, duCommand(target.path, DU_LIMIT_SECONDS), DU_TIMEOUT_MS),
+        );
+        return bytes === null ? null : { node, agentUserId: id, bytes };
+      } catch {
+        return null;
+      }
+    });
+
+    return measured.map(({ node, df }) => {
+      const over = df.usedPercent >= threshold;
+      const nodeSizes = sizes.flatMap((s) => (s && s.node === node ? [{ agentUserId: s.agentUserId, bytes: s.bytes }] : []));
+      return {
+        node,
+        state: over ? ('OVER' as const) : ('OK' as const),
+        usedPercent: df.usedPercent,
+        availableBytes: df.availableBytes,
+        thresholdPercent: threshold,
+        topAgents: over ? topAgents(nodeSizes) : [],
+        pressureAgents: [],
+      };
+    });
   }
 
   /**
@@ -958,6 +1174,54 @@ export class Reconciler {
       return undefined;
     }
   }
+}
+
+/**
+ * 같은 경로 묶음의 Pod 를 차례로 df 해 처음 읽힌 값을 돌려준다(WP-2361) — 한 Pod 의 exec 실패로 묶음을 통째로 놓치지 않게.
+ * 모두 실패하면 null 이고 실패 사유는 errors 에 덧붙인다.
+ */
+async function firstDf(exec: PodCommand, group: { pod: V1Pod; target: { container: string; path: string } }[], errors: unknown[]): Promise<DfResult | null> {
+  for (const { pod, target } of group) {
+    try {
+      const df = parseDf(await exec.capture(pod.metadata?.name ?? '', target.container, ['df', '-kP', target.path]));
+      if (df) return df;
+      errors.push(new Error('df 출력을 읽지 못했습니다'));
+    } catch (e) {
+      errors.push(e);
+    }
+  }
+  return null;
+}
+
+/**
+ * 앞 호출이 아직 돌고 있으면 이번 호출을 건너뛰는 래퍼(WP-2361) — 60초 관찰 보고가 느려져도 보고가 겹쳐 돌지 않게 한다
+ * (겹치면 늦게 끝난 옛 보고가 새 보고 뒤에 도착해 Works 의 상태를 되돌릴 수 있다). 건너뛰면 undefined, 아니면 그 호출의 promise.
+ *
+ * 단 앞 호출이 maxRunMs 넘게 끝나지 않았으면 멈춘 것으로 보고(예: k8s 호출이 연결이 반쯤 열린 채 응답 없이 멈춤 — 클라이언트에 제한 시간이 없다)
+ * onStale 로 알린 뒤 더 기다리지 않고 새로 부른다. 그러지 않으면 이후 보고가 로그 없이 영영 건너뛰어져 실행 환경이 「끊김」이 되고 압박 알림도 멈춘다.
+ * 버린 호출이 나중에 끝나도 새 호출의 「도는 중」 표시를 지우지 않는다(호출마다 표식을 따로 둔다).
+ */
+export function skipWhileRunning(
+  fn: () => Promise<void>,
+  opts: { maxRunMs: number; now?: () => number; onStale?: (ageMs: number) => void },
+): () => Promise<void> | undefined {
+  const now = opts.now ?? Date.now;
+  // 지금 도는 호출의 시작 시각(없으면 도는 호출이 없다)과 호출 번호 — 버린 호출이 늦게 끝나도 새 호출의 표시를 지우지 않게 번호로 가른다
+  let startedAt: number | undefined;
+  let seq = 0;
+  return () => {
+    const t = now();
+    if (startedAt !== undefined) {
+      const age = t - startedAt;
+      if (age < opts.maxRunMs) return undefined;
+      opts.onStale?.(age);
+    }
+    const id = ++seq;
+    startedAt = t;
+    return fn().finally(() => {
+      if (seq === id) startedAt = undefined;
+    });
+  };
 }
 
 export interface LoopTimers {

@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   Clock,
   FileText,
+  HardDrive,
   MailX,
   MessageCircleQuestion,
   MessageSquare,
@@ -49,6 +50,7 @@ const TYPE_ICON: Record<NotificationResponse["type"], typeof UserPlus> = {
   PERSONAL_ASSISTANT_LOGIN_EXPIRING: Bot, // 개인 비서 로그인 만료 예정 — 7일 전(WP-2175)
   PERSONAL_ASSISTANT_LOGIN_EXPIRED: Bot, // 개인 비서 로그인 만료(WP-2175)
   AI_ASSISTANT_LIMIT_WAIT: Bot, // 비서·AI 계정 사용 한도 대기(WP-2108)
+  AGENT_NODE_DISK: HardDrive, // AI 실행 환경 노드 디스크 기준 초과(WP-2361)
   OAUTH_APP_CONNECTED: Plug, // 새 앱 연결(WP-1686)
   MAIL_SEND_FAILED: MailX, // 메일 보내기 실패(WP-1786)
   WORKFLOW_VISIT_LIMIT: RotateCcw, // 워크플로우 되돌림 한도(WP-1985)

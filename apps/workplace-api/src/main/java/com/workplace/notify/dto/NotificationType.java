@@ -60,7 +60,10 @@ public enum NotificationType {
   PERSONAL_ASSISTANT_LOGIN_EXPIRING,
   // 개인 비서 Gen:iA 로그인 만료(WP-2175) — 자격증명 주인 1명, 만료 시점 1회. 같은 만료에는 발송 이력이 막아 다시 보내지 않는다.
   // 계정 알림이라 알림 설정과 무관하게 늘 보낸다(설정 줄 없음). 행위자는 없다(null)
-  PERSONAL_ASSISTANT_LOGIN_EXPIRED;
+  PERSONAL_ASSISTANT_LOGIN_EXPIRED,
+  // AI 실행 환경(agent-runner 노드) 디스크 압박(WP-2361) — 워크스페이스 관리자 대상, 행위자 없는 시스템 알림. message=서버가 만든 본문.
+  // 설정 줄은 관리자 전용 AGENT_NODE_DISK(「사람이」 칸), 푸시 분류는 AI_ASSISTANT_LIMIT_WAIT 와 같다
+  AGENT_NODE_DISK;
 
   /** 워크플로우 차례 알림(진입 WP-2267·타이머 WP-1987)인지 — 행위자 없는 시스템 알림이라 푸시 문구·생성 가드가 따로 다룬다. */
   public boolean isWorkflowTurn() {

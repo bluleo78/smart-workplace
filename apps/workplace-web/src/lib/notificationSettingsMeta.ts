@@ -40,6 +40,7 @@ export const ITEM_META: Record<NotificationSettingItem, { label: string; descrip
   WIKI_ACCESS_APPROVED: { label: '접근 승인' },
   // AI 묶음 줄은 묶음 자체가 AI 라 「AI가 맡긴 작업」 배지(ai)를 붙이지 않는다(WP-2236).
   AI_LIMIT_PERSONAL: { label: '내 AI 비서 사용 한도', description: '내 개인 비서가 한도에 걸려 쉼' },
+  AGENT_NODE_DISK: { label: 'AI 실행 환경 디스크', description: 'AI 실행 환경 노드 디스크가 기준을 넘거나, 디스크 부족으로 AI Pod 가 쫓겨남·못 뜸 (관리자)' },
   AI_LIMIT_MANAGED: { label: 'AI 계정 · 공통 비서 사용 한도', description: '워크스페이스 AI 계정·공통 비서가 한도에 걸려 쉼' },
 }
 

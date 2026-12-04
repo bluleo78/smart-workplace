@@ -142,19 +142,23 @@ class NotificationSettingServiceTest extends IntegrationTestBase {
   }
 
   @Test
-  void get_admin_seesBothAiRows() {
+  void get_admin_seesAllThreeAiRows() {
     NotificationSettingsResponse r = service.get(admin());
     assertThat(aiItems(r))
         .containsExactly(
-            NotificationSettingItem.AI_LIMIT_PERSONAL, NotificationSettingItem.AI_LIMIT_MANAGED);
+            NotificationSettingItem.AI_LIMIT_PERSONAL,
+            NotificationSettingItem.AI_LIMIT_MANAGED,
+            NotificationSettingItem.AGENT_NODE_DISK);
     assertThat(r.apps().get(r.apps().size() - 1).app()).isEqualTo(NotificationApp.AI);
     r.apps()
         .get(r.apps().size() - 1)
         .items()
         .forEach(
             i -> {
-              assertThat(i.human()).isNull();
-              assertThat(i.agent()).isTrue();
+              // 노드 디스크 줄(WP-2361)은 행위자 없는 알림이라 「사람이」 칸만 있다.
+              boolean disk = i.item() == NotificationSettingItem.AGENT_NODE_DISK;
+              assertThat(i.human()).isEqualTo(disk ? Boolean.TRUE : null);
+              assertThat(i.agent()).isEqualTo(disk ? null : Boolean.TRUE);
             });
   }
 

@@ -4,6 +4,7 @@ import type { KubernetesObject, V1ConfigMap, V1PersistentVolumeClaim, V1Pod, V1S
 import { ClusterError, type ClusterApi, type ManagedKind, type ManagedResources } from '../k8s/cluster.js';
 import type {
   AgentKeyResponse,
+  ObservedNodeDisk,
   ObservedQuota,
   SecretPayloadResponse,
   RepoSecretsResponse,
@@ -11,6 +12,7 @@ import type {
   RunnerObservedAgent,
   WorksClient,
 } from '../works/client.js';
+import type { PodCommand } from '../screen.js';
 import { MANAGED_BY_KEY, MANAGED_BY_VALUE } from '../k8s/manifest.js';
 
 /** 메모리 클러스터 — kind/name 으로 객체를 둔다. Pod 삭제는 기본적으로 「지우는 중」(deletionTimestamp)으로만 바꾼다. */
@@ -137,7 +139,7 @@ export class FakeWorks implements WorksClient {
     version: 1730505600000,
     tokens: [{ kind: 'GITHUB', host: 'github.com', token: `ghp_plain_${agentUserId}` }],
   }));
-  reportObserved = vi.fn(async (agents: RunnerObservedAgent[], _metricsAvailable?: boolean, _quota?: ObservedQuota) => ({
+  reportObserved = vi.fn(async (agents: RunnerObservedAgent[], _metricsAvailable?: boolean, _quota?: ObservedQuota, _nodeDisks?: ObservedNodeDisk[]) => ({
     updated: agents.length,
     ignored: [] as number[],
   }));
@@ -148,5 +150,42 @@ export class FakeWorks implements WorksClient {
 
   async getDesired(): Promise<RunnerDesired> {
     return structuredClone(this.desired);
+  }
+}
+
+/** 가짜 Pod 명령 실행기(WP-2361) — 「<Pod> <명령 …>」 키(컨테이너는 키에 넣지 않고 containers 에 기록)로 출력(문자열) 또는 오류(Error)를 미리 정한다. 없는 키는 던진다. */
+export class FakePodCommand implements PodCommand {
+  readonly outputs = new Map<string, string | Error>();
+  /** 호출 기록 — 「<Pod> <명령 …>」(컨테이너는 containers 에 따로). */
+  readonly calls: string[] = [];
+
+  readonly containers: string[] = [];
+  /** 호출마다 받은 제한 시간(ms, 안 넘기면 undefined) — calls 와 같은 순서. */
+  readonly timeouts: (number | undefined)[] = [];
+  /** 0 보다 크면 출력을 내기 전에 이만큼(ms) 기다린다 — 동시에 몇 개가 도는지(maxInFlight) 보려고 쓴다. */
+  delayMs = 0;
+  /** 있으면 출력을 내기 전에 이 promise 가 풀릴 때까지 기다린다 — 오래 걸리는 측정(du)을 흉내 낸다. */
+  gate: Promise<void> | undefined;
+  /** 지금 도는 호출 수와 그 최댓값 — 동시 exec 상한 검증용. */
+  private inFlight = 0;
+  maxInFlight = 0;
+
+  async capture(pod: string, container: string, command: string[], timeoutMs?: number): Promise<string> {
+    this.containers.push(container);
+    const key = `${pod} ${command.join(' ')}`;
+    this.calls.push(key);
+    this.timeouts.push(timeoutMs);
+    this.inFlight += 1;
+    this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
+    try {
+      if (this.delayMs > 0) await new Promise((r) => setTimeout(r, this.delayMs));
+      if (this.gate) await this.gate;
+      const out = this.outputs.get(key);
+      if (out === undefined) throw new Error(`준비되지 않은 명령: ${key}`);
+      if (out instanceof Error) throw out;
+      return out;
+    } finally {
+      this.inFlight -= 1;
+    }
   }
 }

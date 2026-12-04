@@ -1,5 +1,6 @@
 package com.workplace.notify.outbound;
 
+import com.workplace.agentruntime.outbound.AgentNodeDiskNoticeEvent;
 import com.workplace.auth.outbound.AiLimitWaitNoticeEvent;
 import com.workplace.auth.outbound.OAuthConnectionCreatedEvent;
 import com.workplace.auth.outbound.PersonalAssistantCredentialRevokedEvent;
@@ -498,6 +499,22 @@ public class NotificationDispatcher {
     } catch (Exception ex) {
       // 알림 실패로 이미 커밋된 대기 표시를 되돌리지 않는다 — 로그만 남긴다.
       log.warn("[notify] AI 사용 한도 대기 알림 실패 scope={}: {}", e.scope(), ex.getMessage());
+    }
+  }
+
+  /**
+   * AI 실행 환경 노드 디스크 압박(WP-2361) → 관리자 인박스에 AGENT_NODE_DISK. 커밋 뒤 비동기 스레드라 이벤트의 tenantId 로 테넌트를 다시
+   * 세운다.
+   */
+  @Async("notifyEventExecutor")
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+  public void onAgentNodeDiskNotice(AgentNodeDiskNoticeEvent e) {
+    try {
+      TenantContext.runAs(
+          e.tenantId(), () -> service.createAgentNodeDiskAndFanOut(e.recipientIds(), e.message()));
+    } catch (Exception ex) {
+      // 알림 실패로 이미 커밋된 관찰 기록을 되돌리지 않는다 — 로그만 남긴다.
+      log.warn("[notify] AI 실행 환경 디스크 알림 실패: {}", ex.getMessage());
     }
   }
 
