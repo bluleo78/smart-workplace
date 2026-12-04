@@ -24,9 +24,21 @@ const OPEN_STATUSES: Partial<IssueFilters> = { statuses: ['TODO', 'IN_PROGRESS']
  * 손으로 잇지 않아 키 이름·값 모양(쉼표 목록·정렬 방향)이 이슈 탭이 읽는 모양과 갈라지지 않는다.
  */
 function issueTab(key: string, ...over: Partial<IssueFilters>[]): string {
-  // 개요 숫자는 하위 태스크를 세지 않는다 — 이슈 탭 기본이 하위 태스크를 보이게 바뀐 뒤(WP-2346)에도 숫자와 목록이 맞도록
-  // 개요 링크는 늘 하위 태스크 숨김(subtasks=off)을 단다.
-  const filters: IssueFilters = Object.assign(parseFilters(new URLSearchParams()), { subtasksOff: true }, ...over)
+  // 작업 범위(서버 workScope — SUBTASK·EPIC 제외)로 센 숫자의 링크 — 이슈 탭 기본이 하위 태스크를 보이게 바뀐 뒤(WP-2346)에도
+  // 숫자와 목록이 맞도록 하위 태스크 숨김(subtasks=off)을 단다.
+  return buildIssueTab(key, { subtasksOff: true }, ...over)
+}
+
+/**
+ * 모든 유형을 세는 숫자(최근 활동)의 링크 — subtasks=off 를 달지 않는다. 서버가 하위 태스크까지 세므로(WP-2346 리뷰 후속)
+ * 숨기면 숫자보다 목록이 적게 보인다.
+ */
+function issueTabAllTypes(key: string, ...over: Partial<IssueFilters>[]): string {
+  return buildIssueTab(key, {}, ...over)
+}
+
+function buildIssueTab(key: string, ...over: Partial<IssueFilters>[]): string {
+  const filters: IssueFilters = Object.assign(parseFilters(new URLSearchParams()), ...over)
   // 이슈 목록 고정 주소(WP-2085) — 홈+쿼리와 같은 목록이 주소 두 벌이 되지 않게 /issues 로.
   return projectIssuesPath(key, filtersToParams(filters, 'list', null).toString())
 }
@@ -72,9 +84,9 @@ export function assigneeHref(key: string, userId: number): string {
   return issueTab(key, OPEN_STATUSES, { assigneeIds: [userId] })
 }
 
-/** 최근 활동 「모두 보기」 — 최근 수정 순 이슈 탭(조건 없는 주소는 개요로 되돌려지므로 정렬을 적는다). */
+/** 최근 활동 「모두 보기」 — 최근 수정 순 이슈 탭(조건 없는 주소는 개요로 되돌려지므로 정렬을 적는다). 활동은 모든 유형을 세므로 하위 태스크도 보인다. */
 export function activityAllHref(key: string): string {
-  return issueTab(key, { sort: 'updatedAt', direction: 'desc' })
+  return issueTabAllTypes(key, { sort: 'updatedAt', direction: 'desc' })
 }
 
 /** 에픽 「모두 보기」 — 닫히지 않은 에픽(개요 「전체 n」과 같은 범위). 에픽 유형 id 는 응답(progress.epics.epicTypeId) — 없으면 열린 이슈 전체. */

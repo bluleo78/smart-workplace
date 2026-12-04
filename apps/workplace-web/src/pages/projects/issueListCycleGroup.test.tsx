@@ -176,6 +176,13 @@ describe('이슈 목록 사이클 그룹 (#878)', () => {
     expect(await screen.findByTestId('list-cycle-empty-cycle-4')).toHaveTextContent('표시할 상위 작업이 없습니다 (하위 이슈 2건 포함)')
   })
 
+  // WP-2346 리뷰 후속 — 하위 태스크 숨김(subtasks=off)으로 비면 진행률 안내보다 끈 사실을 먼저 알린다.
+  test('「하위 태스크 표시」를 끈 채 빈 구간은 끈 사실을 알린다', async () => {
+    const { user } = await open(`/projects/${KEY}?subtasks=off`)
+    await user.click(screen.getByTestId('list-cycle-toggle-cycle-4'))
+    expect(await screen.findByTestId('list-cycle-empty-cycle-4')).toHaveTextContent('표시할 이슈가 없습니다 (「하위 태스크 표시」가 꺼져 있습니다)')
+  })
+
   test('그룹 메뉴에서 없음 ↔ 사이클 전환이 URL 에 반영된다', async () => {
     const { user, location } = await open()
     await chooseGroup(user, 'none')

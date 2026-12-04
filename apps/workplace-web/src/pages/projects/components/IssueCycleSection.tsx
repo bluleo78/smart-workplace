@@ -195,7 +195,7 @@ export function IssueCycleSection({
   const dropTarget = isOver && !!dragFrom && !fromHere;
   const blocked = !!dragFrom && dropDisabled;
   // 백로그 헤더 건수 — 로드된 행 수이고, 다음 페이지가 남았으면 "+" 로 하한임을 알린다.
-  // 사이클 구간은 건수 대신 진행률을 보인다 — 행은 에픽·SUBTASK 를 뺀 범위라 progress(전체 기준)와 숫자가 어긋나기 때문.
+  // 사이클 구간은 건수 대신 진행률을 보인다 — 행은 에픽을 뺀 범위(하위 태스크는 「하위 태스크 표시」를 끌 때만 뺀다)라 progress(전체 기준)와 숫자가 어긋날 수 있기 때문.
   // 다음 페이지가 남았으면 같은 필터의 전체 수를 따로 센다(WP-1231) — 「더 보기」에 「전체 N건 중 M건 표시」, 백로그 헤더에 정확한 건수.
   // 모두 불러왔으면 행 수가 곧 전체라, 자동 로드 사이클 구간은 수를 보일 곳이 없어 요청하지 않는다.
   // 총계와 행은 따로 받아 잠깐 어긋날 수 있어(낙관적 이동·SSE) 불러온 행 수보다 작게 보이지 않게 한다.
@@ -211,7 +211,7 @@ export function IssueCycleSection({
       : `${items.length}건 표시 중`
     : undefined;
 
-  const emptyText = sectionEmptyText(hasActiveFilters, cycle !== null, progress?.total ?? 0);
+  const emptyText = sectionEmptyText(hasActiveFilters, cycle !== null, progress?.total ?? 0, !!filters.subtasksOff);
 
   const hasPeriod = !!cycle && !!(cycle.startDate || cycle.endDate);
 
@@ -394,8 +394,10 @@ export function IssueCycleSection({
 // 빈 구간 문구 — 필터가 걸려 비었으면 그 사실이 가장 정확하다. 필터 없이 사이클 행이 0인데 진행률엔 이슈가 있으면
 // 하위 이슈만 있다는 뜻이라 알려 0행과 진행률의 모순을 풀어준다.
 // 백로그 = 진행 중·예정 사이클 밖(완료 사이클에만 남은 이슈 포함) — 문구도 "사이클에 넣지 않은" 이 아니라 그 정의대로.
-function sectionEmptyText(hasActiveFilters: boolean, isCycle: boolean, progressTotal: number): string {
+function sectionEmptyText(hasActiveFilters: boolean, isCycle: boolean, progressTotal: number, subtasksOff: boolean): string {
   if (hasActiveFilters) return '조건에 맞는 이슈가 없습니다';
+  // 「하위 태스크 표시」를 끈 채면 하위 태스크만 남은 구간도 비어 보인다 — 끈 사실을 알려 켜게 한다(WP-2346 리뷰 후속).
+  if (subtasksOff) return '표시할 이슈가 없습니다 (「하위 태스크 표시」가 꺼져 있습니다)';
   if (!isCycle) return '진행 중·예정 사이클에 없는 미완료 이슈가 없습니다';
   if (progressTotal > 0) return `표시할 상위 작업이 없습니다 (하위 이슈 ${progressTotal}건 포함)`;
   return '이 사이클에 배정된 작업이 없습니다';

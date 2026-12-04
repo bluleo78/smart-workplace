@@ -544,6 +544,25 @@ describe('정렬 (WP-1238)', () => {
     expect(screen.queryByTestId('quick-filter-clear-all')).not.toBeInTheDocument()
   })
 
+  // WP-2346 리뷰 후속 — subtasks=off 로 행을 숨겨 비었을 때 첫 사용 안내(「새 이슈를 만들어…」) 대신 끈 사실을 알리고 다시 켜게 한다.
+  test('「하위 태스크 표시」를 끈 채 0건이면 끈 사실을 알리고, 켜기 단추가 subtasks 키만 지운다', async () => {
+    const { user, location } = openList([], { path: `/projects/${KEY}?subtasks=off&sort=createdAt&direction=asc` })
+    expect(await screen.findByTestId('empty-no-issues')).toBeInTheDocument()
+    expect(screen.getByText('표시할 이슈가 없습니다')).toBeInTheDocument()
+    expect(screen.getByText('「하위 태스크 표시」가 꺼져 있습니다. 켜면 하위 태스크가 함께 보입니다.')).toBeInTheDocument()
+    expect(screen.queryByText('새 이슈를 만들어 프로젝트를 시작하세요.')).not.toBeInTheDocument()
+    // 끈 채일 때만 켜기 단추가 있다.
+    await user.click(screen.getByTestId('empty-show-subtasks'))
+    await waitFor(() => expect(location()).not.toMatch(/subtasks=/))
+    expect(location()).toMatch(/sort=createdAt&direction=asc/)
+  })
+
+  test('「하위 태스크 표시」가 켜진 0건에는 켜기 단추가 없다', async () => {
+    openList([])
+    expect(await screen.findByTestId('empty-no-issues')).toBeInTheDocument()
+    expect(screen.queryByTestId('empty-show-subtasks')).not.toBeInTheDocument()
+  })
+
   test('「필터 지우기」는 필터만 지우고 정렬은 남긴다', async () => {
     const { user, location } = openList([createIssue({ number: 7 })], { path: `/projects/${KEY}?priority=HIGH&sort=assignee&direction=asc` })
     await screen.findByTestId('issue-row-7')

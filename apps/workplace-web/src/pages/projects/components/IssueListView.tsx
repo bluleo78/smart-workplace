@@ -35,6 +35,7 @@ import type { IssueClientGroupBy, IssueFilters, IssueResponse } from '../../../t
 import { useClosedHidingNotice } from '../hooks/useClosedHidingNotice';
 import { useIssueRowActions } from '../hooks/useIssueRowActions';
 import { useSetIssueSort } from '../hooks/useIssueSortParam';
+import { useShowSubtasks } from '../hooks/useShowSubtasks';
 import { BulkBarSpacer, IssueBulkActions } from './IssueBulkActions';
 import { IssueFilterEmptyState } from './IssueFilterEmptyState';
 import { columnHeadCells, issueListColumnCount, issueListMinWidthRem, useColumnDefs } from './issueListColumnDefs';
@@ -75,7 +76,7 @@ export function IssueListView({
   // 길게 누르기 액션(상태·에픽) 권한 — 모바일에선 canDrag 가 꺼져도 멤버면 true. 미지정 시 canDrag(개인 화면 호환).
   canEdit?: boolean;
 }) {
-  // 보드와 같은 기본 범위 — 에픽 행 제외, 에픽 하위 이슈 노출, SUBTASK 숨김(withDefaultIssueScope).
+  // 보드와 같은 기본 범위 — 에픽 행 제외, 에픽 하위 이슈 노출, SUBTASK(하위 태스크)는 보임(「하위 태스크 표시」를 끌 때만 숨김, withDefaultIssueScope).
   const isMobile = useIsMobile();
   // 선택 열 정의 — 커스텀 필드 열이 있을 때만 필드 정의를 불러온다(기본 열 화면은 요청이 늘지 않게).
   const columnDefs = useColumnDefs(projectKey, columns);
@@ -175,6 +176,8 @@ export function IssueListView({
   // 모바일 길게 누르기 액션 — 훅은 조기 반환 전에 둔다. canEdit 가 곧 멤버 여부.
   // 종료 이슈 숨김 안내(WP-606) — 행 메뉴·일괄 바로 종료한 이슈가 숨겨지면 토스트로 알린다.
   const closedHiding = useClosedHidingNotice(!!scopedFilters.hideInactiveClosed);
+  // 「하위 태스크 표시」를 끈(subtasks=off) 채로 비었을 때 빈 상태가 다시 켜는 쓰기(WP-2346 리뷰 후속).
+  const showSubtasks = useShowSubtasks();
   const rowActions = useIssueRowActions({
     projectKey, canEdit, statuses, onSelect: (i) => toggleSelected(i.number), isSelected: (i) => selected.has(i.number),
     selected, onBulkSettled: settleBulk, closedHiding,
@@ -229,9 +232,12 @@ export function IssueListView({
       >
         <LayoutList className="h-10 w-10 text-muted-foreground" aria-hidden="true" />
         <div className="space-y-1">
-          <p className="text-sm font-medium">이슈가 없습니다</p>
+          {/* 「하위 태스크 표시」를 끈 채면 하위 태스크만 남은 프로젝트도 비어 보인다 — 첫 사용 안내 대신 끈 사실을 알린다(WP-2346 리뷰 후속). */}
+          <p className="text-sm font-medium">{filters.subtasksOff ? '표시할 이슈가 없습니다' : '이슈가 없습니다'}</p>
           <p className="text-xs text-muted-foreground">
-            새 이슈를 만들어 프로젝트를 시작하세요.
+            {filters.subtasksOff
+              ? '「하위 태스크 표시」가 꺼져 있습니다. 켜면 하위 태스크가 함께 보입니다.'
+              : '새 이슈를 만들어 프로젝트를 시작하세요.'}
           </p>
           {/* 기본 범위가 종료 이슈를 숨겨 비었을 수 있다 — 숨겼다고 알리고 「완료 모두 보기」를 준다(WP-606). */}
           {closedHiding && <p className="text-xs text-muted-foreground">{CLOSED_HIDDEN_NOTE}</p>}
@@ -241,6 +247,11 @@ export function IssueListView({
           <Button size="sm" variant="outline" className={cn(isMobile && 'h-11 px-4')} onClick={closedHiding.onShowAll} data-testid="empty-show-closed">
             <CircleCheckBig className="h-4 w-4" />
             완료 모두 보기
+          </Button>
+        )}
+        {filters.subtasksOff && (
+          <Button size="sm" variant="outline" className={cn(isMobile && 'h-11 px-4')} onClick={showSubtasks} data-testid="empty-show-subtasks">
+            하위 태스크 표시 켜기
           </Button>
         )}
         {onOpenCreate && (

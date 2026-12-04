@@ -51,7 +51,11 @@ describe('이슈 탭 링크 — 늘 쿼리를 단다(조건 없는 주소는 개
     expect(attentionHref('WP', 'overdue', '2026-12-01')).toBe(`/projects/WP/issues?${OPEN}&dueTo=2026-11-30&subtasks=off`)
   })
 
-  it('개요 링크는 늘 subtasks=off 를 단다 — 개요 숫자는 하위 태스크를 세지 않는다 (WP-2346)', () => {
+  it('최근 활동 「모두 보기」는 subtasks=off 를 달지 않는다 — 활동은 모든 유형을 세 하위 태스크도 보여야 한다 (WP-2346 리뷰 후속)', () => {
+    expect(activityAllHref('WP')).toBe('/projects/WP/issues?sort=updatedAt&direction=desc')
+  })
+
+  it('작업 범위로 센 개요 링크는 subtasks=off 를 단다 — 그 숫자는 하위 태스크를 세지 않는다 (WP-2346)', () => {
     expect(new URL(attentionHref('WP', 'stale', '2026-01-01'), 'http://x').searchParams.get('subtasks')).toBe('off')
   })
 
@@ -63,7 +67,6 @@ describe('이슈 탭 링크 — 늘 쿼리를 단다(조건 없는 주소는 개
     expect(statusHref('WP', 'IN_PROGRESS')).toBe('/projects/WP/issues?status=IN_PROGRESS&subtasks=off')
     expect(unassignedHref('WP')).toBe(`/projects/WP/issues?${OPEN}&assignee=null&subtasks=off`)
     expect(assigneeHref('WP', 5)).toBe(`/projects/WP/issues?${OPEN}&assignee=5&subtasks=off`)
-    expect(activityAllHref('WP')).toBe('/projects/WP/issues?sort=updatedAt&direction=desc&subtasks=off')
     expect(epicsHref('WP', 7)).toBe(`/projects/WP/issues?${OPEN}&type=7&subtasks=off`)
     expect(epicsHref('WP', null)).toBe(`/projects/WP/issues?${OPEN}&subtasks=off`)
   })
