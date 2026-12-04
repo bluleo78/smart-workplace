@@ -5,7 +5,7 @@ import { dropEmpty } from './compact.js';
 import { errText, parseIssueKey } from './parse.js';
 import { MAX_ESTIMATE_MINUTES, MAX_WORKLOG_MINUTES, parseDuration, todayKst } from './duration.js';
 import type { SharedTool } from './mcp-tool.js';
-import { ISSUE_DETAIL_COMMENT_HARD_LIMIT, ISSUE_DETAIL_COMMENT_LIMIT, ISSUE_DETAIL_HISTORY_LIMIT, normalizeIssueDetail } from './issue-detail.js';
+import { ISSUE_DETAIL_COMMENT_HARD_LIMIT, ISSUE_DETAIL_COMMENT_LIMIT, ISSUE_DETAIL_HISTORY_LIMIT, normalizeIssueDetail, toDevelopmentView } from './issue-detail.js';
 import { toAgentWorkView } from './agent-work-view.js';
 import { labelNames, toAuthorView, toPeopleView, toSeoulIso } from './issue-view.js';
 import { findMemberByUsername } from './member-tools.js';
@@ -198,7 +198,7 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
       description:
         'One issue (이슈) by issueKey: Markdown body, all fields, cycles, parent, children, blockedBy/blocks, ' +
         'relations/externalLinks (ids for remove_issue_relation), ' +
-        `custom fields, watchers, driveLinks, attachments (attachmentId for read_file), latest ${ISSUE_DETAIL_COMMENT_LIMIT} comments/` +
+        `custom fields, watchers, driveLinks, development (GitLab MR/branches/commits, up to 10 each + totals; absent if none), attachments (attachmentId for read_file), latest ${ISSUE_DETAIL_COMMENT_LIMIT} comments/` +
         `${ISSUE_DETAIL_HISTORY_LIMIT} history; commentsOmitted/historyOmitted count older (absent = complete). ` +
         `allComments:true: up to ${ISSUE_DETAIL_COMMENT_HARD_LIMIT} comments; comments:N latest (max ${ISSUE_DETAIL_COMMENT_HARD_LIMIT}, 0 none; wins); ` +
         'history:false (historyTotal); bodyMaxChars:N (bodyTruncated, bodyLength). closedAt: DONE/CANCELED time. People ' +
@@ -208,11 +208,13 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         const { issueKey, ...sizeOptions } = getIssueDetailInput.parse(args);
         // WP-176: update_issue 의 cycles 는 집합 교체라, 기존 사이클을 알아야 추가·제거 시 다른 사이클을 지우지 않는다 — 함께 동봉.
         // WP-356: 워처·드라이브 링크도 상세 화면에 있는 정보라 함께 싣는다(모두 독립 조회라 병렬).
-        const [raw, cycles, watchers, driveLinks] = await Promise.all([
+        // WP-2340: GitLab 개발 정보(MR·브랜치·커밋)도 함께 — 부가 정보라 조회가 던져도 null 로 흡수해 상세는 성공시킨다.
+        const [raw, cycles, watchers, driveLinks, development] = await Promise.all([
           client.getIssueDetail(issueKey),
           client.getIssueCycles(issueKey),
           client.getIssueWatchers(issueKey),
           client.getIssueDriveLinks(issueKey),
+          client.getIssueDevelopment(issueKey).catch(() => null),
         ]);
         const detail = normalizeIssueDetail(raw, { ...sizeOptions, relationTypeNames: await customRelationTypeNames(client, raw) });
         return JSON.stringify({
@@ -221,6 +223,7 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
           // 숫자 userId 는 빼고 사람을 username 으로만 가리킨다(#833).
           watchers: watchers.map(({ username, name }) => ({ username, name })),
           ...(driveLinks.length > 0 && { driveLinks: driveLinks.map(toDriveLinkView) }),
+          ...toDevelopmentView(development),
         });
       },
     },

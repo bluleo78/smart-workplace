@@ -86,6 +86,17 @@ describe('normalizeIssueDetail relations·externalLinks (WP-887)', () => {
     expect(d.history![1].from).toMatchObject({ title: '옛' });
     expect(d.history![1].to).toMatchObject({ key: 'K-1', title: '새' });
   });
+
+  it('WP-2340: MR 이력은 요약 JSON 을 객체로 푼다', () => {
+    const mr = { iid: 128, title: 'WP-1 기능', url: 'https://gl/mr/128', source: 'feat/a', target: 'main' };
+    const history = [
+      { createdAt: '2026-12-04T00:00:00Z', eventType: 'MR_OPENED', toValue: JSON.stringify(mr) },
+      { createdAt: '2026-12-04T01:00:00Z', eventType: 'MR_MERGED', toValue: JSON.stringify(mr) },
+      { createdAt: '2026-12-04T02:00:00Z', eventType: 'MR_CLOSED', toValue: JSON.stringify(mr) },
+    ];
+    const d = normalizeIssueDetail({ ...raw, history });
+    for (const h of d.history!) expect(h.to).toEqual(mr);
+  });
 });
 
 describe('normalizeIssueDetail', () => {

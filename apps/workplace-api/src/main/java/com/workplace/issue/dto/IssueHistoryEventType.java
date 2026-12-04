@@ -49,5 +49,10 @@ public enum IssueHistoryEventType {
   // 작업 기록 추가/고침/지움(WP-2306) — ADDED 는 to = 분, UPDATED 는 from = 옛 분·to = 새 분, DELETED 는 from = 분.
   WORKLOG_ADDED,
   WORKLOG_UPDATED,
-  WORKLOG_DELETED
+  WORKLOG_DELETED,
+  // GitLab MR 열림/머지/닫힘(WP-2340) — 조회기(DevLinkSyncService)가 시스템 이력(actor 없음)으로 남긴다.
+  // payload(to_value) JSON: {iid, title, url, source, target}. 같은 MR 의 재열림도 MR_OPENED.
+  MR_OPENED,
+  MR_MERGED,
+  MR_CLOSED
 }

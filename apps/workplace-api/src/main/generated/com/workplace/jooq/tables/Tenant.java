@@ -92,6 +92,7 @@ import com.workplace.jooq.tables.IssueCommentReaction.IssueCommentReactionPath;
 import com.workplace.jooq.tables.IssueComponent.IssueComponentPath;
 import com.workplace.jooq.tables.IssueCycle.IssueCyclePath;
 import com.workplace.jooq.tables.IssueDependency.IssueDependencyPath;
+import com.workplace.jooq.tables.IssueDevLink.IssueDevLinkPath;
 import com.workplace.jooq.tables.IssueExternalLink.IssueExternalLinkPath;
 import com.workplace.jooq.tables.IssueFieldDef.IssueFieldDefPath;
 import com.workplace.jooq.tables.IssueFieldValue.IssueFieldValuePath;
@@ -130,6 +131,7 @@ import com.workplace.jooq.tables.PersonalReport.PersonalReportPath;
 import com.workplace.jooq.tables.PersonalReportSetting.PersonalReportSettingPath;
 import com.workplace.jooq.tables.Project.ProjectPath;
 import com.workplace.jooq.tables.ProjectComponent.ProjectComponentPath;
+import com.workplace.jooq.tables.ProjectDevSync.ProjectDevSyncPath;
 import com.workplace.jooq.tables.ProjectFavorite.ProjectFavoritePath;
 import com.workplace.jooq.tables.ProjectIssueSequence.ProjectIssueSequencePath;
 import com.workplace.jooq.tables.ProjectMember.ProjectMemberPath;
@@ -1398,6 +1400,19 @@ public class Tenant extends TableImpl<TenantRecord> {
         return _issueDependency;
     }
 
+    private transient IssueDevLinkPath _issueDevLink;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.issue_dev_link</code> table
+     */
+    public IssueDevLinkPath issueDevLink() {
+        if (_issueDevLink == null)
+            _issueDevLink = new IssueDevLinkPath(this, null, Keys.ISSUE_DEV_LINK__FK_ISSUE_DEV_LINK_TENANT.getInverseKey());
+
+        return _issueDevLink;
+    }
+
     private transient IssueExternalLinkPath _issueExternalLink;
 
     /**
@@ -1732,6 +1747,19 @@ public class Tenant extends TableImpl<TenantRecord> {
             _projectComponent = new ProjectComponentPath(this, null, Keys.PROJECT_COMPONENT__FK_PROJECT_COMPONENT_TENANT.getInverseKey());
 
         return _projectComponent;
+    }
+
+    private transient ProjectDevSyncPath _projectDevSync;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.project_dev_sync</code> table
+     */
+    public ProjectDevSyncPath projectDevSync() {
+        if (_projectDevSync == null)
+            _projectDevSync = new ProjectDevSyncPath(this, null, Keys.PROJECT_DEV_SYNC__FK_PROJECT_DEV_SYNC_TENANT.getInverseKey());
+
+        return _projectDevSync;
     }
 
     private transient ProjectFavoritePath _projectFavorite;

@@ -8,6 +8,7 @@ import {
   formatComponentsChanged,
   formatExternalLinkChanged,
   formatLabelsChanged,
+  formatMrChanged,
   formatParentChanged,
   formatRelationChanged,
   formatStatusMigrated,
@@ -213,5 +214,22 @@ describe('formatTimeHistory (WP-2306)', () => {
     expect(formatTimeHistory('WORKLOG_ADDED', null, '30')).toBe('30분');
     expect(formatTimeHistory('WORKLOG_DELETED', '30', null)).toBe('30분');
     expect(formatTimeHistory('ESTIMATE_CHANGED', null, '240')).toBe('없음 → 4시간');
+  });
+});
+
+// WP-2340: GitLab MR 이력 — toValue 의 JSON 원문 대신 「MR !128 열림」 한 줄로 보인다.
+describe('formatMrChanged', () => {
+  const v = JSON.stringify({ iid: 128, title: 'WP-1 기능', url: 'https://gl/mr/128', source: 'feat/a', target: 'main' });
+
+  it('MR !번호 와 상태 말을 한 줄로 보인다', () => {
+    expect(formatMrChanged('MR_OPENED', v)).toBe('MR !128 열림');
+    expect(formatMrChanged('MR_MERGED', v)).toBe('MR !128 머지됨');
+    expect(formatMrChanged('MR_CLOSED', v)).toBe('MR !128 닫힘');
+  });
+
+  it('값이 없거나 깨졌거나 iid 가 없으면 번호 없이 「MR 열림」', () => {
+    expect(formatMrChanged('MR_OPENED', null)).toBe('MR 열림');
+    expect(formatMrChanged('MR_MERGED', '{oops')).toBe('MR 머지됨');
+    expect(formatMrChanged('MR_CLOSED', JSON.stringify({ title: 'x' }))).toBe('MR 닫힘');
   });
 });

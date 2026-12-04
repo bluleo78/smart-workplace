@@ -58,6 +58,7 @@ function sharedMock(): MockedShared {
     // WP-356: 워처·드라이브 링크·커스텀 필드 값·드라이브 링크 추가
     getIssueWatchers: vi.fn().mockResolvedValue([]),
     getIssueDriveLinks: vi.fn().mockResolvedValue([]),
+    getIssueDevelopment: vi.fn().mockResolvedValue(null),
     updateIssueFields: vi.fn().mockResolvedValue({}),
     addIssueDriveLink: vi.fn().mockResolvedValue(undefined),
     claimIssueAttachments: vi.fn().mockResolvedValue([]),

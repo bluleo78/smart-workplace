@@ -97,6 +97,7 @@ import com.workplace.jooq.tables.IssueCommentReaction;
 import com.workplace.jooq.tables.IssueComponent;
 import com.workplace.jooq.tables.IssueCycle;
 import com.workplace.jooq.tables.IssueDependency;
+import com.workplace.jooq.tables.IssueDevLink;
 import com.workplace.jooq.tables.IssueExternalLink;
 import com.workplace.jooq.tables.IssueFieldDef;
 import com.workplace.jooq.tables.IssueFieldValue;
@@ -149,6 +150,7 @@ import com.workplace.jooq.tables.PlatformRolePermission;
 import com.workplace.jooq.tables.PlatformUserRole;
 import com.workplace.jooq.tables.Project;
 import com.workplace.jooq.tables.ProjectComponent;
+import com.workplace.jooq.tables.ProjectDevSync;
 import com.workplace.jooq.tables.ProjectFavorite;
 import com.workplace.jooq.tables.ProjectIssueSequence;
 import com.workplace.jooq.tables.ProjectMember;
@@ -706,6 +708,11 @@ public class Public extends SchemaImpl {
     public final IssueDependency ISSUE_DEPENDENCY = IssueDependency.ISSUE_DEPENDENCY;
 
     /**
+     * The table <code>public.issue_dev_link</code>.
+     */
+    public final IssueDevLink ISSUE_DEV_LINK = IssueDevLink.ISSUE_DEV_LINK;
+
+    /**
      * The table <code>public.issue_external_link</code>.
      */
     public final IssueExternalLink ISSUE_EXTERNAL_LINK = IssueExternalLink.ISSUE_EXTERNAL_LINK;
@@ -965,6 +972,11 @@ public class Public extends SchemaImpl {
      * The table <code>public.project_component</code>.
      */
     public final ProjectComponent PROJECT_COMPONENT = ProjectComponent.PROJECT_COMPONENT;
+
+    /**
+     * The table <code>public.project_dev_sync</code>.
+     */
+    public final ProjectDevSync PROJECT_DEV_SYNC = ProjectDevSync.PROJECT_DEV_SYNC;
 
     /**
      * The table <code>public.project_favorite</code>.
@@ -1403,6 +1415,7 @@ public class Public extends SchemaImpl {
             IssueComponent.ISSUE_COMPONENT,
             IssueCycle.ISSUE_CYCLE,
             IssueDependency.ISSUE_DEPENDENCY,
+            IssueDevLink.ISSUE_DEV_LINK,
             IssueExternalLink.ISSUE_EXTERNAL_LINK,
             IssueFieldDef.ISSUE_FIELD_DEF,
             IssueFieldValue.ISSUE_FIELD_VALUE,
@@ -1455,6 +1468,7 @@ public class Public extends SchemaImpl {
             PlatformUserRole.PLATFORM_USER_ROLE,
             Project.PROJECT,
             ProjectComponent.PROJECT_COMPONENT,
+            ProjectDevSync.PROJECT_DEV_SYNC,
             ProjectFavorite.PROJECT_FAVORITE,
             ProjectIssueSequence.PROJECT_ISSUE_SEQUENCE,
             ProjectMember.PROJECT_MEMBER,

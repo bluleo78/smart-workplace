@@ -44,6 +44,9 @@ export const HISTORY_EVENT_LABEL: Record<IssueHistoryEventType, string> = {
   WORKLOG_ADDED: '작업 기록 추가',
   WORKLOG_UPDATED: '작업 기록 수정',
   WORKLOG_DELETED: '작업 기록 삭제',
+  MR_OPENED: 'MR 열림',
+  MR_MERGED: 'MR 머지됨',
+  MR_CLOSED: 'MR 닫힘',
 };
 
 /**
@@ -79,6 +82,23 @@ export function formatTimeHistory(type: IssueHistoryEventType, from: string | nu
   if (type === 'WORKLOG_DELETED') return minutesText(from);
   if (type === 'WORKLOG_UPDATED' && from === to) return `${minutesText(to)} (날짜·메모)`;
   return `${minutesText(from)} → ${minutesText(to)}`;
+}
+
+/**
+ * MR_OPENED/MR_MERGED/MR_CLOSED 이력 문구(WP-2340) — toValue 는 {iid,title,url,source,target} JSON. 「MR !128 열림」·「MR !128 머지됨」·「MR !128 닫힘」.
+ * iid 를 못 읽으면(빈 값·깨진 JSON) 「MR 열림」처럼 번호 없이 보인다.
+ */
+export function formatMrChanged(type: IssueHistoryEventType, toValue: string | null): string {
+  // 기본 문구는 이력 종류 표의 「MR 열림」·「MR 머지됨」·「MR 닫힘」 — iid 를 읽으면 「MR 」 뒤에 「!번호 」를 끼운다.
+  const label = HISTORY_EVENT_LABEL[type]?.startsWith('MR ') ? HISTORY_EVENT_LABEL[type] : 'MR 변경';
+  if (!toValue) return label;
+  try {
+    const p = JSON.parse(toValue) as { iid?: unknown } | null;
+    const iid = p && typeof p === 'object' ? p.iid : undefined;
+    return typeof iid === 'number' || (typeof iid === 'string' && iid !== '') ? label.replace('MR ', `MR !${iid} `) : label;
+  } catch {
+    return label;
+  }
 }
 
 /** 상태 이력 값 → 표시명. null/빈 값은 '없음'. */

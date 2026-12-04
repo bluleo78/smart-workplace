@@ -285,7 +285,11 @@ export type IssueHistoryEventType =
   // 작업 기록 추가·수정·삭제(WP-2306) — 추가 to=분, 수정 from=옛 분·to=새 분, 삭제 from=분.
   | 'WORKLOG_ADDED'
   | 'WORKLOG_UPDATED'
-  | 'WORKLOG_DELETED';
+  | 'WORKLOG_DELETED'
+  // GitLab MR 열림·머지·닫힘(WP-2340) — toValue = {iid,title,url,source,target} JSON. 행위자 없는 시스템 이력.
+  | 'MR_OPENED'
+  | 'MR_MERGED'
+  | 'MR_CLOSED';
 
 export interface IssueHistoryEntry {
   id: number;

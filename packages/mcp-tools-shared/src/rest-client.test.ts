@@ -492,6 +492,14 @@ describe('createSharedToolClient 경로 매핑', () => {
     expect(http.get).toHaveBeenCalledWith('/projects/WP/issues/3/watchers');
     expect(await client.getIssueDriveLinks('WP-3')).toEqual([]);
     expect(http.get).toHaveBeenCalledWith('/projects/WP/issues/3/drive-links');
+    // WP-2340: 개발 정보 — 200 이면 본문, 404·실패는 null(상세 조회를 막지 않는다).
+    http.get.mockResolvedValueOnce({ data: { connected: true, mergeRequests: [] } });
+    expect(await client.getIssueDevelopment('WP-3')).toEqual({ connected: true, mergeRequests: [] });
+    expect(http.get).toHaveBeenCalledWith('/projects/WP/issues/3/development');
+    http.get.mockRejectedValueOnce(Object.assign(new Error('Not Found'), { response: { status: 404 } }));
+    expect(await client.getIssueDevelopment('WP-3')).toBeNull();
+    http.get.mockResolvedValueOnce({ data: null });
+    expect(await client.getIssueDevelopment('WP-3')).toBeNull();
     expect(await client.getProjectFields('WP')).toEqual([]);
     expect(http.get).toHaveBeenCalledWith('/projects/WP/fields');
     // WP-807: 프로젝트 상태 목록

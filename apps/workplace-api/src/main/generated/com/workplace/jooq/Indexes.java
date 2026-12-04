@@ -92,6 +92,7 @@ import com.workplace.jooq.tables.IssueCommentReaction;
 import com.workplace.jooq.tables.IssueComponent;
 import com.workplace.jooq.tables.IssueCycle;
 import com.workplace.jooq.tables.IssueDependency;
+import com.workplace.jooq.tables.IssueDevLink;
 import com.workplace.jooq.tables.IssueExternalLink;
 import com.workplace.jooq.tables.IssueFieldDef;
 import com.workplace.jooq.tables.IssueFieldValue;
@@ -398,6 +399,8 @@ public class Indexes {
     public static final Index IDX_ISSUE_CYCLE_TENANT = Internal.createIndex(DSL.name("idx_issue_cycle_tenant"), IssueCycle.ISSUE_CYCLE, new OrderField[] { IssueCycle.ISSUE_CYCLE.TENANT_ID }, false);
     public static final Index IDX_ISSUE_DEP_BLOCKS = Internal.createIndex(DSL.name("idx_issue_dep_blocks"), IssueDependency.ISSUE_DEPENDENCY, new OrderField[] { IssueDependency.ISSUE_DEPENDENCY.BLOCKS_ISSUE_ID }, false);
     public static final Index IDX_ISSUE_DEPENDENCY_TENANT = Internal.createIndex(DSL.name("idx_issue_dependency_tenant"), IssueDependency.ISSUE_DEPENDENCY, new OrderField[] { IssueDependency.ISSUE_DEPENDENCY.TENANT_ID }, false);
+    public static final Index IDX_ISSUE_DEV_LINK_ISSUE_KIND = Internal.createIndex(DSL.name("idx_issue_dev_link_issue_kind"), IssueDevLink.ISSUE_DEV_LINK, new OrderField[] { IssueDevLink.ISSUE_DEV_LINK.ISSUE_ID, IssueDevLink.ISSUE_DEV_LINK.KIND }, false);
+    public static final Index IDX_ISSUE_DEV_LINK_PROJECT_KIND = Internal.createIndex(DSL.name("idx_issue_dev_link_project_kind"), IssueDevLink.ISSUE_DEV_LINK, new OrderField[] { IssueDevLink.ISSUE_DEV_LINK.PROJECT_ID, IssueDevLink.ISSUE_DEV_LINK.KIND }, false);
     public static final Index IDX_ISSUE_DONE_CLOSED = Internal.createIndex(DSL.name("idx_issue_done_closed"), Issue.ISSUE, new OrderField[] { Issue.ISSUE.CLOSED_AT }, false);
     public static final Index IDX_ISSUE_EXTERNAL_LINK_ISSUE = Internal.createIndex(DSL.name("idx_issue_external_link_issue"), IssueExternalLink.ISSUE_EXTERNAL_LINK, new OrderField[] { IssueExternalLink.ISSUE_EXTERNAL_LINK.ISSUE_ID }, false);
     public static final Index IDX_ISSUE_EXTERNAL_LINK_TENANT = Internal.createIndex(DSL.name("idx_issue_external_link_tenant"), IssueExternalLink.ISSUE_EXTERNAL_LINK, new OrderField[] { IssueExternalLink.ISSUE_EXTERNAL_LINK.TENANT_ID }, false);

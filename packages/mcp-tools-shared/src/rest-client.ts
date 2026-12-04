@@ -344,6 +344,14 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async getIssueDriveLinks(issueKey) {
       return (await http.get(`${issue(issueKey)}/drive-links`)).data ?? [];
     },
+    async getIssueDevelopment(issueKey) {
+      // WP-2340: 부가 정보 — GitLab 미연결(404)이나 일시 오류가 get_issue_detail 전체를 실패시키지 않게 null 로 흡수한다.
+      try {
+        return (await http.get(`${issue(issueKey)}/development`)).data ?? null;
+      } catch {
+        return null;
+      }
+    },
     async updateIssueFields(issueKey, values) {
       return (await http.put(`${issue(issueKey)}/fields`, { values })).data;
     },

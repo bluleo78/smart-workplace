@@ -9,6 +9,7 @@ import {
   Flag,
   GitBranch,
   GitFork,
+  GitPullRequest,
   Layers,
   Link,
   Link2Off,
@@ -41,6 +42,7 @@ import {
   formatComponentsChanged,
   formatExternalLinkChanged,
   formatLabelsChanged,
+  formatMrChanged,
   formatParentChanged,
   formatRelationChanged,
   formatStatusMigrated,
@@ -86,6 +88,10 @@ const EVENT_ICON: Record<IssueHistoryEventType, LucideIcon> = {
   WORKLOG_ADDED: Clock,
   WORKLOG_UPDATED: Clock,
   WORKLOG_DELETED: Clock,
+  // GitLab MR(WP-2340) — 풀 리퀘스트 아이콘.
+  MR_OPENED: GitPullRequest,
+  MR_MERGED: GitPullRequest,
+  MR_CLOSED: GitPullRequest,
 };
 
 // TYPE_CHANGED 페이로드는 toValue 에 {from:{id,name}, to:{id,name}} JSON.
@@ -321,6 +327,8 @@ export function IssueActivityTimeline({
                     e.eventType === 'WORKLOG_UPDATED' ||
                     e.eventType === 'WORKLOG_DELETED' ? (
                     <span>{formatTimeHistory(e.eventType, e.fromValue, e.toValue)}</span>
+                  ) : e.eventType === 'MR_OPENED' || e.eventType === 'MR_MERGED' || e.eventType === 'MR_CLOSED' ? (
+                    <span>{formatMrChanged(e.eventType, e.toValue)}</span>
                   ) : e.eventType === 'CUSTOM_FIELD_CHANGED' ? (
                     <span>{formatCustomFieldChanged(e.toValue)}</span>
                   ) : (
