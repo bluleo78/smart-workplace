@@ -4217,6 +4217,16 @@ test('gw-heartbeat-turn: 인자 pid 와 같거나 그 자손인 세션의 이슈
   assert.deepEqual(r.calls.sort(), ['WP-1', 'WP-2']);
 });
 
+test('gw-heartbeat-turn: pid 가 재사용돼 시작 시각이 다른 옛 세션의 파일에는 보내지 않는다 (WP-2354 리뷰 후속)', () => {
+  // 파일 이름의 시작 시각(Thu Oct 15 06:00:00)과 지금 pid 300 의 시작 시각(Fri Oct 16 07:00:00)이 다르다 — 옛 세션이 죽고 pid 가 다시 쓰였다.
+  setTable([['300', '1', 'Fri Oct 16 07:00:00 2026', 'sh runner']]);
+  putHb(300, 'WP-1\n0\n');
+  assert.deepEqual(runTurn(['300']), { status: 0, calls: [] });
+  // 시작 시각이 같으면 그대로 보낸다.
+  setTable([['300', '1', 'Thu Oct 15 06:00:00 2026', 'sh runner']]);
+  assert.deepEqual(runTurn(['300']), { status: 0, calls: ['WP-1'] });
+});
+
 test('gw-heartbeat-turn: 숫자 아닌 인자·파일 없음·이슈 키 형식 아님·죽은 세션은 부르지 않고 종료 0 (WP-2354)', () => {
   setTable([['300', '1', 'Thu Oct 15 06:00:00 2026', 'sh runner']]);
   assert.deepEqual(runTurn(['abc']), { status: 0, calls: [] });
