@@ -175,7 +175,8 @@ function staleRefs(entries) {
   }
   return out;
 }
-const guardedEntries = () => ['SKILL.md', ...refNames].map((f) => ({ file: f, text: read(f) }));
+// WP-2335: work-loop/ 의 모든 .md 를 본다(SKILL.md·ref-*.md 만이 아니라 역할 파일도). 안내 줄(「이 절은 … 로 옮겼다」)은 옛 이름을 일부러 적은 줄이라 빈 줄로 바꿔 뺀다(줄 번호는 그대로).
+const guardedEntries = () => readdirSync(dir).filter((n) => n.endsWith('.md')).sort().map((f) => ({ file: f, text: read(f).split('\n').map((l) => (/이 절은 .*로 옮겼다/.test(l) || /^# .*에서 그대로 옮긴/.test(l) ? '' : l)).join('\n') }));
 
 test('옮긴 절 참조: SKILL.md·ref-*.md 에 옛 파일 이름으로 옮긴 절을 가리키는 참조가 없다', () => {
   assert.deepEqual(staleRefs(guardedEntries()), []);

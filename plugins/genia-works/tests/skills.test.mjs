@@ -667,7 +667,7 @@ test('SKILL.md 4번: 이슈가 멈출 지점에 오면 같은 부르기에서 �
   assert.ok(s4.includes('**멈출 지점에 오면 쉬지 않고 다음 이슈로**'));
   assert.ok(s4.includes('3번으로 돌아가 조회를 새로 해'));
   // 이미 멈춘 이슈도 3번 표대로 다시 고른다 — 막으면 같은 부르기 안에 온 답·리뷰를 부르기가 끝날 때까지 놓친다.
-  assert.ok(s4.includes('이번 부르기에서 이미 멈춘 이슈도 위 표대로 다시 고를 수 있다'));
+  assert.ok(s4.includes('이번 부르기에서 이미 멈춘 이슈도 `ref-select.md` 「내 작업 상태 표」대로 다시 고를 수 있다'));
   assert.ok(!text.includes('이번 부르기에서 이미 고른 이슈는 다시 고르지 않는다'));
   assert.ok(s4.includes('**30분 넘게 일했으면 한 번 멈춘다**'));
   assert.ok(s4.includes('처리 중인 이슈는 끊지 않는다'));
@@ -1902,7 +1902,10 @@ test('워크플로우 이슈 절은 SUSPENDED·BLOCKED 보고·③-2 상태표·
   assert.ok(sec.includes('내 행 상태표를 통과한 이슈에만'));
   // HOLD 줄은 「시작 전 후보」(③-1·③-2)를 새 작업으로 보고, 언제 세나·상한 이상이면 두 줄은 「동시 진행 상한」 정의(③-2 는 상한 밖)를 가리킨다(WP-2240).
   // WP-2335: SKILL.md 에는 HOLD 요약 줄이, ref-select.md 에는 전문이 있다 — 전문 줄이 시작 전 후보를 가리키면 된다.
-  assert.ok(text.split('\n').filter((l) => l.startsWith('- `HOLD`: 새 작업을 받지 않는다')).some((l) => l.includes('시작 전 후보(「동시 진행 상한」)는 새 작업처럼')), 'HOLD 줄이 시작 전 후보를 가리키지 않는다');
+  // 요약 줄(SKILL.md)과 전문 줄(ref-select.md)을 따로 검사한다 — 하나만 맞아도 통과하면 요약이 원문과 어긋나도 모른다(WP-2335 리뷰).
+  const holdLines = text.split('\n').filter((l) => l.startsWith('- `HOLD`: 새 작업을 받지 않는다'));
+  assert.ok(holdLines.length >= 2, 'HOLD 요약 줄과 전문 줄이 둘 다 있어야 한다');
+  for (const l of holdLines) assert.ok(l.includes('시작 전 후보(「동시 진행 상한」)는 새 작업처럼'), `HOLD 줄이 시작 전 후보를 가리키지 않는다: ${l.slice(0, 60)}`);
   for (const head of ['- **언제 세나**', '- **상한 이상이면**']) {
     const line = text.split('\n').find((l) => l.startsWith(head));
     assert.ok(line?.includes('시작 전 후보는 「동시 진행 상한」 정의대로'), `「${head}」 줄이 시작 전 후보 정의를 가리키지 않는다`);
