@@ -49,6 +49,21 @@ import {
 import { linkMentions, resolveMentionTokens } from './messaging-tools.js';
 import type { IssueRelationTypeRow, IssueRow, IssueToolClient } from './tool-client.js';
 
+/** 템플릿 이름·본문 최대 길이(서버 SaveIssueTemplateRequest 의 @Size — UTF-16 길이 기준, 웹 TEMPLATE_NAME_MAX·TEMPLATE_BODY_MAX 와 같다). */
+const TEMPLATE_NAME_MAX = 60;
+const TEMPLATE_BODY_MAX = 20000;
+
+/** UTF-16 길이 max 이하로 자르되 서로게이트 쌍(이모지 등)을 반으로 끊지 않는다. */
+function truncateUtf16(text: string, max: number): string {
+  let out = '';
+  for (const ch of text) {
+    if (out.length + ch.length > max) break;
+    out += ch;
+  }
+  // 자른 뒤 끝 공백이 남으면 서버가 trim 해 이름이 달라 보이므로 한 번 더 뗀다.
+  return out.trimEnd();
+}
+
 /** 첨부 텍스트 추출 상태 → {status, totalChars?, reason?} — truncated·reasonCode 같은 내부 값은 AI 에 필요 없어 뺀다. */
 function toExtractionView(extraction: unknown) {
   if (!extraction || typeof extraction !== 'object') return undefined;
@@ -793,10 +808,16 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         const summary = detail?.summary;
         if (!summary?.type) throw new Error('이슈 유형이 없어 템플릿으로 저장할 수 없습니다.');
         const { projectKey } = parseIssueKey(issueKey);
+        // 이름: 준 값이든 제목이든 앞뒤 공백을 떼고, 제목은 60자(서버 @Size, UTF-16 길이)까지만 서로게이트 쌍을 끊지 않게 자른다. 빈 이름이면 서버 400 대신 분명한 오류를 낸다.
+        const templateName = (name !== undefined ? name.trim() : truncateUtf16((summary.title ?? '').trim(), TEMPLATE_NAME_MAX));
+        if (!templateName) throw new Error('템플릿 이름이 비어 있습니다 — 이슈 제목이 비었으니 name 을 직접 주세요.');
+        // 서버 @Size(max=20000) 400 으로만 실패하면 원인을 알기 어렵다 — 저장 전에 길이를 보고 알기 쉬운 오류를 낸다(웹 창은 저장을 막고 안내한다).
+        if ((detail?.body ?? '').length > TEMPLATE_BODY_MAX) {
+          throw new Error(`이슈 본문이 ${TEMPLATE_BODY_MAX}자를 넘어 템플릿으로 저장할 수 없습니다 — 본문을 줄인 뒤 다시 시도하세요.`);
+        }
         const created = (await client.createIssueTemplate(projectKey, {
           typeId: summary.type.id,
-          // 서버 @Size(max=60) 은 UTF-16 길이 기준이라 slice 와 같다.
-          name: name ?? (summary.title ?? '').slice(0, 60),
+          name: templateName,
           body: detail?.body ?? null,
           defaultPriority: includeLabelsAndPriority ? (summary.priority ?? null) : null,
           // 구성원은 기본 템플릿을 지정할 수 없다(서버 403) — 항상 false, 유형의 첫 템플릿이면 서버가 알아서 기본으로 만든다.
