@@ -1907,11 +1907,15 @@ public class CalendarEventService {
             ref -> {
               throw new ExternalEventRsvpNotSupportedException();
             });
+    // 바꾸기 전 응답을 먼저 읽는다 — 같은 응답을 다시 누른 경우 주최자 알림·화면 갱신을 내지 않기 위해(WP-2372).
+    Optional<String> previous = attendeeRepo.findRsvpStatus(eventId, callerId);
     int updated = attendeeRepo.updateRsvp(eventId, callerId, status);
     // 참석자 아님(존재 불명) → 이벤트 존재 자체를 은닉(404). 읽기전용 이벤트는 참석자 행이 없으므로 여기서 먼저 404 로 차단됨.
     if (updated == 0) throw new CalendarEventNotFoundException(eventId);
     // 참석자 행 존재 확정 후 읽기전용 검사 — 비참석자에게 읽기전용 여부(409)를 노출하지 않도록 순서 보장.
     requireWritableEvent(eventId);
+    // 응답이 그대로면(같은 버튼 재클릭) 바뀐 게 없으니 알림·변경 통지를 내지 않는다. responded_at 은 위에서 이미 갱신됨.
+    if (previous.filter(status::equals).isPresent()) return;
     // 주최자에게 RSVP 변경 알림 발행(주최자==caller 이면 self-notify — service 에서 skip).
     repo.findOwnerId(eventId)
         .ifPresent(

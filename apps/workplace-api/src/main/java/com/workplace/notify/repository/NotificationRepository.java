@@ -162,6 +162,24 @@ public class NotificationRepository {
   }
 
   /**
+   * 같은 일정·같은 응답자의 아직 안 읽은(보관도 안 한) 알림이 있으면 created_at 만 now() 로 올리고 갱신 행 수를 돌려준다(WP-2372). 한 사람이
+   * 응답을 여러 번 바꿔도 주최자의 알림 목록에는 한 줄만 남기고 맨 위로 올리려는 것 — 새 행을 만들지 않는다. 0 이면 합칠 대상이 없다(새로 insert).
+   */
+  public int refreshUnreadEventNotification(
+      long recipientId, NotificationType type, long actorId, long eventId) {
+    return dsl.update(NOTIFICATION)
+        // DB 시계로 올린다 — insert 의 기본값 now() 와 같은 시계라 합친 행과 새 행의 정렬이 어긋나지 않는다.
+        .set(NOTIFICATION.CREATED_AT, DSL.currentOffsetDateTime())
+        .where(NOTIFICATION.RECIPIENT_ID.eq(recipientId))
+        .and(NOTIFICATION.TYPE.eq(type.name()))
+        .and(NOTIFICATION.ACTOR_ID.eq(actorId))
+        .and(NOTIFICATION.EVENT_ID.eq(eventId))
+        .and(NOTIFICATION.READ_AT.isNull())
+        .and(NOTIFICATION.ARCHIVED_AT.isNull())
+        .execute();
+  }
+
+  /**
    * 노트 공유 알림 1건 insert(WP-579) — actor 있음, wiki_page_id 사용, message 는 WIKI_SHARED 의 보낸 사람 메시지(없으면
    * null). 노트가 지워지면 FK CASCADE 로 행도 함께 사라진다.
    */

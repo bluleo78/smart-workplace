@@ -20,6 +20,9 @@ function useNotificationPages(
     queryFn: ({ pageParam }) => fetchPage(PAGE_SIZE, pageParam),
     initialPageParam: 0,
     // 마지막 페이지가 PAGE_SIZE 미만이면 더 이상 없음(offset = 지금까지 로드한 총 건수).
+    // offset 페이지네이션이라 새 알림이 끼어들면 쪽 사이에 같은 행이 겹칠 수 있다. 화면에는 flattenNotificationPages 가
+    // 겹친 행을 걸러 보여주지만, 다음 쪽 offset 은 서버가 준 원본 개수(allPages.flat().length)여야 한다 —
+    // 걸러낸 개수로 잡으면 offset 이 모자라 같은 행을 또 받아 오게 된다.
     getNextPageParam: (lastPage, allPages) =>
       lastPage.length < PAGE_SIZE ? undefined : allPages.flat().length,
     enabled,
@@ -42,8 +45,15 @@ export function useArchivedNotifications(enabled: boolean) {
 }
 
 // useNotifications() 의 페이지 배열을 평탄화한 단건 목록으로 변환(대시보드 위젯 등 첫 페이지만 필요한 소비처용).
+// 쪽 사이에 같은 알림이 겹쳐 오면(offset 페이지네이션 중 새 알림이 끼어든 경우) 같은 id 는 처음 것만 남기고 순서는 유지한다 —
+// 겹친 채로 그리면 같은 알림이 두 번 보이고 React key 도 충돌한다.
 export function flattenNotificationPages(
   pages: NotificationResponse[][] | undefined,
 ): NotificationResponse[] {
-  return pages?.flat() ?? []
+  const seen = new Set<number>()
+  return (pages?.flat() ?? []).filter((n) => {
+    if (seen.has(n.id)) return false
+    seen.add(n.id)
+    return true
+  })
 }

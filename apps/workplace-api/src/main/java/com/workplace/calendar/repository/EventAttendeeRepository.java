@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.jooq.DSLContext;
 import org.jooq.impl.DSL;
@@ -227,6 +228,17 @@ public class EventAttendeeRepository {
         dsl.selectFrom(EVENT_ATTENDEE)
             .where(EVENT_ATTENDEE.EVENT_ID.eq(eventId))
             .and(EVENT_ATTENDEE.USER_ID.eq(userId)));
+  }
+
+  /** 내부 참석자의 현재 RSVP 상태 — 참석자 행이 없으면 빈 값(WP-2372). 응답을 바꾸기 전에 읽어 「같은 응답을 다시 눌렀는지」 가리는 데 쓴다. */
+  public Optional<String> findRsvpStatus(long eventId, long userId) {
+    return dsl.select(EVENT_ATTENDEE.RSVP_STATUS)
+        .from(EVENT_ATTENDEE)
+        .where(EVENT_ATTENDEE.EVENT_ID.eq(eventId))
+        .and(EVENT_ATTENDEE.USER_ID.eq(userId))
+        // 같은 사람의 응답 요청이 동시에 두 번 들어와도 둘 다 옛 값을 읽고 알림을 두 번 내지 않도록 행을 잠가 읽는다(트랜잭션 안에서 부른다).
+        .forUpdate()
+        .fetchOptional(EVENT_ATTENDEE.RSVP_STATUS);
   }
 
   /** RSVP 상태 업데이트 + responded_at 기록. 반환값: 실제 영향 받은 행 수(0=참석자 미존재). */
