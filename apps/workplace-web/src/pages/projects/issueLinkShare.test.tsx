@@ -6,6 +6,7 @@ import { afterEach, expect, test } from 'vitest'
 
 import { closeSendToChat, sendToChatTarget } from '@/lib/sendToChat'
 import { openIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
+import { issueDetailSubHandlers } from '@/test/kits/projects/issueDetailStubs'
 
 import { createComment, createIssue, createIssueDetail } from '../../../e2e/factories/issue.factory'
 
@@ -35,9 +36,37 @@ test('⋯ 는 키 복사 · 채팅·이슈로 보내기… 순서이고, 보내�
   const { user } = await openIssueDetailScreen({ key: 'WP', number: 42 })
   await user.click(screen.getByTestId('issue-link-menu'))
   const items = await screen.findAllByRole('menuitem')
-  expect(items.map((i) => i.textContent?.trim())).toEqual([expect.stringMatching(/^키 복사/), '채팅·이슈로 보내기…'])
+  expect(items.map((i) => i.textContent?.trim())).toEqual([expect.stringMatching(/^키 복사/), '채팅·이슈로 보내기…', '템플릿으로 저장'])
   await user.click(screen.getByTestId('menu-send-to-chat'))
   await waitFor(() => expect(sendToChatTarget()?.url).toBe(`${window.location.origin}/projects/WP/issues/42`))
+})
+
+test('멤버는 ⋯ 의 「템플릿으로 저장」으로 이름·본문이 채워진 저장 창을 연다(WP-2356)', async () => {
+  const { user } = await openIssueDetailScreen({ key: 'WP', number: 42 })
+  await user.click(screen.getByTestId('issue-link-menu'))
+  await user.click(await screen.findByTestId('menu-save-as-template'))
+  expect(await screen.findByTestId('save-as-template-dialog')).toBeInTheDocument()
+  expect(screen.getByLabelText('이름')).toHaveValue(createIssue({ projectKey: 'WP', number: 42 }).title)
+})
+
+test('저장 창이 열린 채 다른 이슈로 옮기면 창이 닫힌다(WP-2356)', async () => {
+  const { user } = await openIssueDetailScreen({ key: 'WP', number: 42, handlers: issueDetailSubHandlers({ key: 'WP', number: 43 }) })
+  await user.click(screen.getByTestId('issue-link-menu'))
+  await user.click(await screen.findByTestId('menu-save-as-template'))
+  await screen.findByTestId('save-as-template-dialog')
+  // 시트 안 링크로 이슈를 옮기는 것과 같게 주소만 바꾼다(같은 라우트라 페이지가 재사용된다).
+  act(() => {
+    window.history.pushState({}, '', '/projects/WP/issues/43')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await waitFor(() => expect(screen.queryByTestId('save-as-template-dialog')).not.toBeInTheDocument())
+})
+
+test('멤버가 아니면 ⋯ 에 「템플릿으로 저장」이 없다(WP-2356)', async () => {
+  const { user } = await openIssueDetailScreen({ key: 'WP', number: 42, project: { viewerIsMember: false } })
+  await user.click(screen.getByTestId('issue-link-menu'))
+  await screen.findAllByRole('menuitem')
+  expect(screen.queryByTestId('menu-save-as-template')).not.toBeInTheDocument()
 })
 
 test('코멘트 본문의 앱 링크는 채팅과 같은 카드로 보이고 누르면 그 대상으로 간다(WP-1235)', async () => {

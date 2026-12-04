@@ -92,11 +92,12 @@ function mockClient(): IssueToolClient {
     addIssueDriveLink: vi.fn().mockResolvedValue(undefined),
     claimIssueAttachments: vi.fn().mockResolvedValue([]),
     claimIssue: vi.fn().mockResolvedValue({ assignees: [], labels: [] }),
+    createIssueTemplate: vi.fn().mockResolvedValue({ id: 70, name: '템플릿', isDefault: false, createdBy: null }),
   };
 }
 
 describe('buildSharedIssueTools', () => {
-  it('정확히 13종을 반환한다', () => {
+  it('정확히 14종을 반환한다', () => {
     const names = buildSharedIssueTools(mockClient()).map((t) => t.name).sort();
     expect(names).toEqual(
       [
@@ -106,6 +107,7 @@ describe('buildSharedIssueTools', () => {
         'add_issue_relation',
         'claim_issue',
         'create_issue',
+        'create_issue_template',
         'update_comment',
         'get_issue_chat',
         'get_issue_detail',
@@ -1561,6 +1563,56 @@ describe('buildSharedIssueTools', () => {
     vi.mocked(c.claimIssue).mockRejectedValue(new Error('API 오류 409: 대기열에 없습니다 — code: NOT_IN_QUEUE'));
     const t = buildSharedIssueTools(c).find((x) => x.name === 'claim_issue')!;
     await expect(t.handler({ issueKey: 'WP-9', queueLabel: 'AI 개발팀' })).rejects.toThrow('NOT_IN_QUEUE');
+  });
+
+  // WP-2356: 이슈를 템플릿으로 저장 — 이슈 상세(raw)의 유형·본문·우선순위·라벨 id 로 만들고 응답에는 숫자 사용자 id 를 싣지 않는다.
+  const TEMPLATE_SOURCE = {
+    issueKey: 'WP-9',
+    summary: { title: '로그인 오류 수정', priority: 'HIGH', type: { id: 2, name: 'BUG' }, labels: [{ id: 100, name: 'urgent' }, { id: 101, name: 'web' }] },
+    body: '## 재현 절차',
+  };
+
+  it('create_issue_template: 이슈의 유형·본문·우선순위·라벨 id 로 템플릿을 만들고 숫자 userId 없이 돌려준다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getIssueDetail).mockResolvedValue(TEMPLATE_SOURCE);
+    vi.mocked(c.createIssueTemplate).mockResolvedValue({
+      id: 70, projectId: 1, typeId: 2, name: '버그 템플릿', body: '## 재현 절차', isDefault: false, createdBy: { username: 'dev-ai', name: 'AI 개발자', kind: 'AGENT' },
+    });
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'create_issue_template')!;
+    expect(t.kind).toBe('write');
+    const text = resultText(await t.handler({ issueKey: 'WP-9', name: '버그 템플릿' }));
+    expect(c.createIssueTemplate).toHaveBeenCalledWith('WP', {
+      typeId: 2, name: '버그 템플릿', body: '## 재현 절차', defaultPriority: 'HIGH', isDefault: false, labelIds: [100, 101],
+    });
+    expect(JSON.parse(text)).toEqual({ id: 70, name: '버그 템플릿', typeName: 'BUG', isDefault: false, createdBy: { name: 'AI 개발자', kind: 'AGENT' } });
+    expect(text).not.toMatch(/userId|username|"projectId"/);
+  });
+
+  it('create_issue_template: includeLabelsAndPriority:false 면 우선순위 null·라벨 []', async () => {
+    const c = mockClient();
+    vi.mocked(c.getIssueDetail).mockResolvedValue(TEMPLATE_SOURCE);
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'create_issue_template')!;
+    await t.handler({ issueKey: 'WP-9', name: 'N', includeLabelsAndPriority: false });
+    expect(c.createIssueTemplate).toHaveBeenCalledWith('WP', expect.objectContaining({ defaultPriority: null, labelIds: [] }));
+  });
+
+  it('create_issue_template: name 을 생략하면 이슈 제목을 60자로 잘라 쓴다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getIssueDetail).mockResolvedValue({ ...TEMPLATE_SOURCE, summary: { ...TEMPLATE_SOURCE.summary, title: '가'.repeat(80) }, body: null });
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'create_issue_template')!;
+    await t.handler({ issueKey: 'WP-9' });
+    expect(c.createIssueTemplate).toHaveBeenCalledWith('WP', expect.objectContaining({ name: '가'.repeat(60), body: null }));
+  });
+
+  it('create_issue_template: 잘못된 입력은 서버 호출 없이 거절하고 서버 오류는 그대로 던진다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getIssueDetail).mockResolvedValue(TEMPLATE_SOURCE);
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'create_issue_template')!;
+    await expect(t.handler({ issueKey: 'WP-9', name: 'x'.repeat(61) })).rejects.toThrow();
+    await expect(t.handler({ name: 'N' })).rejects.toThrow();
+    expect(c.createIssueTemplate).not.toHaveBeenCalled();
+    vi.mocked(c.createIssueTemplate).mockRejectedValue(new Error('API 오류 409: 이 유형에 이미 있는 템플릿 이름입니다'));
+    await expect(t.handler({ issueKey: 'WP-9', name: 'N' })).rejects.toThrow('이미 있는 템플릿 이름');
   });
 
   it('link_issues 는 다른 프로젝트면 클라이언트측 거부', async () => {

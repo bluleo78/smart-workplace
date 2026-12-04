@@ -1,4 +1,4 @@
-// src/issue-tools.ts — 두 앱 공유 이슈 도구 13종(WP-800: claim_issue 추가, WP-421: watch_issue·unwatch_issue 를 watch_issue 하나로 합침). 핸들러는 IssueToolClient(issueKey 기준)만 호출.
+// src/issue-tools.ts — 두 앱 공유 이슈 도구 14종(WP-2356: create_issue_template 추가, WP-800: claim_issue 추가, WP-421: watch_issue·unwatch_issue 를 watch_issue 하나로 합침). 핸들러는 IssueToolClient(issueKey 기준)만 호출.
 import { LINK_RULE_AUTOLINK } from './link-rule.js';
 import { normalizeTimezone } from './calendar-tools.js';
 import { dropEmpty } from './compact.js';
@@ -34,6 +34,7 @@ import {
   addCommentInput,
   addIssueRelationInput,
   claimIssueInput,
+  createIssueTemplateInput,
   createIssueInput,
   linkIssuesInput,
   editCommentInput,
@@ -770,6 +771,45 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         return JSON.stringify({
           assignees: toPeopleView(assignees).map((p) => p.username),
           labels: labelNames(labels),
+        });
+      },
+    },
+    {
+      name: 'create_issue_template',
+      app: 'issue',
+      kind: 'write',
+      // 같은 이름으로 되풀이하면 409(같은 유형 안 이름 중복)라 멱등이 아니다. 새 템플릿만 만들고 아무것도 지우지 않아 destructive 도 아니다.
+      hints: { destructive: false, idempotent: false },
+      description:
+        "Saves an issue as a template of its type (members): copies body, priority, labels (not if includeLabelsAndPriority:false). name defaults to the title. Only when the user asks.",
+      inputSchema: createIssueTemplateInput,
+      async handler(args) {
+        const { issueKey, name, includeLabelsAndPriority = true } = createIssueTemplateInput.parse(args);
+        // normalizeIssueDetail 은 유형·라벨 id 를 버리므로 서버 응답(raw)에서 직접 읽는다.
+        const detail = (await client.getIssueDetail(issueKey)) as {
+          summary?: { title?: string; priority?: string; type?: { id: number; name?: string } | null; labels?: { id: number }[] };
+          body?: string | null;
+        } | null;
+        const summary = detail?.summary;
+        if (!summary?.type) throw new Error('이슈 유형이 없어 템플릿으로 저장할 수 없습니다.');
+        const { projectKey } = parseIssueKey(issueKey);
+        const created = (await client.createIssueTemplate(projectKey, {
+          typeId: summary.type.id,
+          // 서버 @Size(max=60) 은 UTF-16 길이 기준이라 slice 와 같다.
+          name: name ?? (summary.title ?? '').slice(0, 60),
+          body: detail?.body ?? null,
+          defaultPriority: includeLabelsAndPriority ? (summary.priority ?? null) : null,
+          // 구성원은 기본 템플릿을 지정할 수 없다(서버 403) — 항상 false, 유형의 첫 템플릿이면 서버가 알아서 기본으로 만든다.
+          isDefault: false,
+          labelIds: includeLabelsAndPriority ? (summary.labels ?? []).map((l) => l.id) : [],
+        })) as { id: number; name: string; isDefault: boolean; createdBy?: { name?: string; kind?: string } | null };
+        // 숫자 userId·username 은 빼고 표시 이름·종류만 돌려준다(#833).
+        return JSON.stringify({
+          id: created.id,
+          name: created.name,
+          typeName: summary.type.name,
+          isDefault: created.isDefault,
+          createdBy: created.createdBy ? { name: created.createdBy.name, kind: created.createdBy.kind } : null,
         });
       },
     },

@@ -63,6 +63,7 @@ function sharedMock(): MockedShared {
     addIssueDriveLink: vi.fn().mockResolvedValue(undefined),
     claimIssueAttachments: vi.fn().mockResolvedValue([]),
     claimIssue: vi.fn().mockResolvedValue({ assignees: [], labels: [] }),
+    createIssueTemplate: vi.fn().mockResolvedValue({}),
     // 프로젝트 메타·목록(ProjectToolClient)
     getProjectIssueTemplates: vi.fn().mockResolvedValue([]),
     getProjectTypes: vi.fn().mockResolvedValue([]),

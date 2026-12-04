@@ -64,3 +64,18 @@ test('Web Share 가 있으면 「다른 앱으로 보내기」가 제목·링크
   await user.click(within(sheet).getByTestId('mobile-action-send'))
   expect(share).toHaveBeenCalledWith({ title, url: URL_42() })
 })
+
+test('⋯ 패널에 「템플릿으로 저장」이 있고, 누르면 저장 창이 열린다(WP-2356)', async () => {
+  const { user } = await openIssueDetailScreen({ key: 'WP', number: 42 })
+  await user.click(screen.getByTestId('mobile-header-more'))
+  await user.click(await screen.findByTestId('issue-save-as-template'))
+  expect(await screen.findByTestId('save-as-template-dialog')).toBeInTheDocument()
+  // 항목을 누르면 ⋯ 패널은 닫힌다(패널이 창 뒤에 남지 않는다).
+  expect(screen.getByTestId('mobile-header-more')).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('멤버가 아니면 ⋯ 패널에 「템플릿으로 저장」이 없다(WP-2356)', async () => {
+  const { user } = await openIssueDetailScreen({ key: 'WP', number: 42, project: { viewerIsMember: false } })
+  await user.click(await screen.findByTestId('mobile-header-more'))
+  expect(screen.queryByTestId('issue-save-as-template')).not.toBeInTheDocument()
+})

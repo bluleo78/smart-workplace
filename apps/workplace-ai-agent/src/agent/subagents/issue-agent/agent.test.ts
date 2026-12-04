@@ -36,6 +36,8 @@ describe('issue-agent 정의', () => {
       'mcp__workplace__watch_issue',
       // WP-2315: 이슈 목록 필터 → 드라이브 파일 내보내기
       'mcp__workplace__export_issues',
+      // WP-2356: 이슈를 템플릿으로 저장
+      'mcp__workplace__create_issue_template',
       // WP-421: 첨부용 텍스트 파일 올려 두기(AI Chat 은 content 모드만)
       'mcp__workplace__upload_file',
       // #856: 이슈·코멘트 삭제 제안(확인 카드)

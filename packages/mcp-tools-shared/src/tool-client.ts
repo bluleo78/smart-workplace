@@ -309,6 +309,14 @@ export interface IssueToolClient
    * 응답은 ClaimIssueResponse(UserSummary·LabelSummary raw) — 도구가 username·라벨 이름으로 줄인다. 거절은 409 + errors.code.
    */
   claimIssue(issueKey: string, queueLabel: string): Promise<{ assignees: unknown[]; labels: unknown[] }>;
+  /**
+   * POST /projects/{key}/issue-templates — 이슈를 템플릿으로 저장한다(WP-2356). 구성원도 만들 수 있고(isDefault 는 항상 false),
+   * 이름이 같은 유형 안에서 겹치면 409, 프로젝트 소속이 아닌 라벨이면 400. 응답은 IssueTemplateResponse(raw) — 도구가 필요한 필드만 줄인다.
+   */
+  createIssueTemplate(
+    projectKey: string,
+    body: { typeId: number; name: string; body: string | null; defaultPriority: string | null; isDefault: boolean; labelIds: number[] },
+  ): Promise<unknown>;
 }
 
 /** 노트 페이지 요약 행(GET /wiki/spaces/{id}/pages) — 트리 조립에 쓰는 필드만 고정한다. */

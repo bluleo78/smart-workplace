@@ -18,6 +18,7 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   add_issue_relation: ['write', false, true, false],
   add_user_group_member: ['write', false, true, false],
   claim_issue: ['write', false, false, false],
+  create_issue_template: ['write', false, false, false], // WP-2356: 같은 이름 재호출은 409 라 멱등이 아니고, 만들기만 해 destructive 도 아니다
   // WP-1988: 시작은 두 번째 호출이 ALREADY_ACTIVE 라 멱등 아님, 이동은 idempotencyKey 로 서버가 같은 응답을 돌려줘 멱등.
   start_issue_workflow: ['write', false, false, false],
   move_issue_workflow: ['write', false, true, false],

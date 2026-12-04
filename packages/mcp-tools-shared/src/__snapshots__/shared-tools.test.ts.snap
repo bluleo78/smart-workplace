@@ -21,6 +21,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "create_external_contact": "write",
   "create_issue": "write",
   "create_issue_from_mail": "write",
+  "create_issue_template": "write",
   "create_project": "write",
   "create_project_meta": "write",
   "create_user_group": "write",
@@ -907,6 +908,31 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
         "messageId",
         "projectKey",
         "title",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "create_issue_template",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "includeLabelsAndPriority": {
+          "type": "boolean",
+        },
+        "issueKey": {
+          "minLength": 1,
+          "type": "string",
+        },
+        "name": {
+          "maxLength": 60,
+          "minLength": 1,
+          "type": "string",
+        },
+      },
+      "required": [
+        "issueKey",
       ],
       "type": "object",
     },
