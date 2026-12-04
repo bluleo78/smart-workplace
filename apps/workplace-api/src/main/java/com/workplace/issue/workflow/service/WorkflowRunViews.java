@@ -252,7 +252,7 @@ class WorkflowRunViews {
     // 세 멈춤 이벤트 중 가장 최근 것 하나를 한 번에 읽는다 — 없으면 연쇄 한도다.
     String rule =
         runRepository
-            .findLatestVisitEvent(s.runId(), SUSPEND_RULES.keySet(), current.id())
+            .findLatestVisitEvent(s.runId(), WorkflowRunWriter.SUSPEND_EVENTS, current.id())
             .map(e -> SUSPEND_RULES.get(e.type()))
             .orElse("VISIT_LIMIT");
     return new SuspendReason(rule, current.error());

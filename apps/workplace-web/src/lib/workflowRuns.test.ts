@@ -6,6 +6,7 @@ import {
   collapsedDurations,
   collapsedRunPaint,
   elapsedTickMs,
+  latestUnresponsiveForVisit,
   liveNodeKey,
   mentionTokensAsNames,
   nodeDurationsMs,
@@ -15,6 +16,7 @@ import {
   questionOwners,
   runAskMarks,
   runDetailPollMs,
+  runLogEvents,
   runMoveRows,
   runUserNames,
   traversedEdges,
@@ -387,5 +389,39 @@ describe('liveNodeKey', () => {
   it('liveNodeKey_closedVisitOrEnded_null', () => {
     expect(liveNodeKey(runAt('SUSPENDED', '2026-11-20T02:00:00Z'))).toBeNull()
     expect(liveNodeKey(runAt('COMPLETED', null))).toBeNull()
+  })
+})
+
+// WP-2347 멈춤 배너 까닭 — 같은 방문의 가장 최근 멈춤 이벤트가 반응 없음일 때만 반응 없음 문구를 쓴다.
+describe('latestUnresponsiveForVisit', () => {
+  const ev = (id: number, type: string, nodeRunId: number) => ({ id, type, payload: { nodeRunId }, actor: null, at: '2026-11-20T01:40:00Z' })
+  it('unresponsiveThenBlockedOnSameVisit_notUnresponsive', () => {
+    expect(latestUnresponsiveForVisit([ev(1, 'NODE_UNRESPONSIVE', 7), ev(2, 'NODE_RESUMED', 7), ev(3, 'NODE_BLOCKED', 7)], 7)).toBeUndefined()
+  })
+  it('onlyUnresponsive_returnsIt', () => {
+    expect(latestUnresponsiveForVisit([ev(1, 'NODE_UNRESPONSIVE', 7)], 7)?.id).toBe(1)
+  })
+  it('otherVisitEvents_ignored', () => {
+    expect(latestUnresponsiveForVisit([ev(1, 'NODE_UNRESPONSIVE', 7), ev(2, 'NODE_FAILED', 8)], 7)?.id).toBe(1)
+    expect(latestUnresponsiveForVisit([ev(1, 'NODE_UNRESPONSIVE', 8)], 7)).toBeUndefined()
+  })
+})
+
+// WP-2347 이동 기록에 섞는 이벤트 줄 — 반응 없음은 지금 문구 그대로, 자동 재개는 새 줄, 그 밖은 뺀다.
+describe('runLogEvents', () => {
+  const ev = (id: number, type: string, payload: Record<string, unknown> | null) => ({ id, type, payload, actor: null, at: '2026-11-20T01:40:00Z' })
+  it('nodeResumed_becomesAutoResumeLine', () => {
+    const lines = runLogEvents([ev(1, 'NODE_RESUMED', { node: 'b', nodeRunId: 2, reason: '담당 AI 보고로 자동 재개', via: 'REPORT' })])
+    expect(lines).toEqual([{ kind: 'resumed', id: 'ev-1', at: '2026-11-20T01:40:00Z', text: '자동 재개 — 담당 AI 보고로 자동 재개' }])
+  })
+  it('nodeResumed_withoutReason_usesDefault', () => {
+    expect(runLogEvents([ev(2, 'NODE_RESUMED', { node: 'b' })])[0].text).toBe('자동 재개 — 담당 AI 보고로 자동 재개')
+  })
+  it('nodeUnresponsive_keepsExistingText', () => {
+    const lines = runLogEvents([ev(3, 'NODE_UNRESPONSIVE', { message: '30분 동안 작업을 시작하지 않았습니다' })])
+    expect(lines).toEqual([{ kind: 'unresponsive', id: 'ev-3', at: '2026-11-20T01:40:00Z', text: '담당 AI 반응 없음 — 30분 동안 작업을 시작하지 않았습니다' }])
+  })
+  it('unresponsiveWithoutMessage_andOtherTypes_dropped', () => {
+    expect(runLogEvents([ev(4, 'NODE_UNRESPONSIVE', {}), ev(5, 'MOVED', { node: 'b' })])).toEqual([])
   })
 })

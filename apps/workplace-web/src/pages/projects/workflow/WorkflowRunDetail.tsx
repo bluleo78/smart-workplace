@@ -21,12 +21,15 @@ import { formatDateTimeMinute } from '@/lib/formatters'
 import { canReassignStatus, isAskWaitingState, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT, UNRESPONSIVE_LABEL, useIssueWorkflow } from '@/lib/workflow'
 import {
   isRunActive,
+  latestUnresponsiveForVisit,
   liveNodeKey,
   mentionTokensAsNames,
   nodeDurationsMs,
   pendingQuestion,
   questionFirstLine,
   type ReassignRow,
+  type RunLogEvent,
+  runLogEvents,
   runTimelineRows,
   runUserNames,
   unresponsiveMessage,
@@ -57,6 +60,12 @@ interface Props {
 }
 
 /** 가운데 칸 공통 모양 — 넓은 폭에서 칸 안에서 스크롤하고 왼쪽 경계선을 긋는다(세 칸 보기, WP-2237). */
+/** 이동 기록 이벤트 줄의 종류별 모양 — 반응 없음은 경고색, 자동 재개(WP-2347)는 중립색. */
+const RUN_LOG_EVENT_STYLE: Record<RunLogEvent['kind'], { testId: string; dot: string; text: string }> = {
+  unresponsive: { testId: 'run-move-unresponsive', dot: 'bg-destructive', text: 'text-destructive' },
+  resumed: { testId: 'run-move-resumed', dot: 'bg-muted-foreground/60', text: '' },
+}
+
 const CENTER_PANE = 'flex min-h-0 min-w-0 flex-col gap-3 @3xl/runs:overflow-y-auto @3xl/runs:border-l @3xl/runs:px-4'
 
 /** 좁은 폭에서만 보이는 「‹ 실행 목록」 단추 — 넓은 폭은 목록 칸이 늘 옆에 있어 숨긴다. */
@@ -104,11 +113,9 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
     [detail, durations, measuredAt],
   )
   const rows = useMemo(() => (detail ? runTimelineRows(detail) : []), [detail])
-  // 이동 기록에 섞는 「담당 AI 반응 없음」 줄(WP-2246) — 방문 줄과 같은 시간 역순으로 끼운다(이벤트는 그 방문에 들어간 뒤라 방문 줄 위에 온다).
+  // 이동 기록에 섞는 「담당 AI 반응 없음」(WP-2246)·「자동 재개」(WP-2347) 줄 — 방문 줄과 같은 시간 역순으로 끼운다(이벤트는 그 방문에 들어간 뒤라 방문 줄 위에 온다).
   const logItems = useMemo(() => {
-    const events = (detail?.events ?? [])
-      .filter((e) => e.type === 'NODE_UNRESPONSIVE' && unresponsiveMessage(e) != null)
-      .map((e) => ({ kind: 'unresponsive' as const, id: `ev-${e.id}`, at: e.at, text: `${UNRESPONSIVE_LABEL} — ${unresponsiveMessage(e)}` }))
+    const events = runLogEvents(detail?.events ?? [])
     const moves = rows.map((r, index) => ({ kind: 'move' as const, id: r.id, at: r.at, row: r, index }))
     return [...events, ...moves].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
   }, [detail, rows])
@@ -247,12 +254,14 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
         <h3 className="text-sm font-medium">이동 기록</h3>
         <ul className="space-y-2.5 text-sm">
           {logItems.map((item) => {
-            if (item.kind === 'unresponsive') {
+            if ('text' in item) {
+              // 이벤트 줄 — 반응 없음은 경고색, 자동 재개(WP-2347)는 중립색. 모양은 같다.
+              const style = RUN_LOG_EVENT_STYLE[item.kind]
               return (
-                <li key={item.id} className="flex gap-2" data-testid="run-move-unresponsive">
-                  <span className="mt-1.5 size-2 shrink-0 rounded-full bg-destructive" aria-hidden="true" />
+                <li key={item.id} className="flex gap-2" data-testid={style.testId}>
+                  <span className={`mt-1.5 size-2 shrink-0 rounded-full ${style.dot}`} aria-hidden="true" />
                   <div className="min-w-0">
-                    <div className="font-medium text-destructive">{item.text}</div>
+                    <div className={`font-medium ${style.text}`}>{item.text}</div>
                     <div className="text-xs text-muted-foreground">{formatDateTimeMinute(item.at)}</div>
                   </div>
                 </li>
@@ -355,7 +364,8 @@ function RunBanner({ detail, visit, projectKey, canRecover, meId, onLeave, onPic
 
   if (run.status === 'SUSPENDED') {
     // 담당 AI 반응 없음 이벤트가 이 방문에 묶여 있으면 말머리를 붙여 까닭으로 보인다(WP-2246).
-    const unresponsive = visit ? [...detail.events].reverse().find((e) => e.type === 'NODE_UNRESPONSIVE' && e.payload?.['nodeRunId'] === visit.id) : undefined
+    // 같은 방문의 가장 최근 멈춤 이벤트가 반응 없음일 때만(자동 재개 뒤 차단·실패가 덮을 수 있다).
+    const unresponsive = visit ? latestUnresponsiveForVisit(detail.events, visit.id) : undefined
     const unresponsiveText = unresponsive && unresponsiveMessage(unresponsive)
     const reason = unresponsiveText ? `${UNRESPONSIVE_LABEL} — ${unresponsiveText}` : (visit?.error ?? visit?.waitingReason ?? '멈춘 이유가 기록되지 않았습니다')
     return (

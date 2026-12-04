@@ -26,6 +26,7 @@ import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
 import com.workplace.issue.workflow.exception.WorkflowException;
 import com.workplace.issue.workflow.repository.NodeRunRow;
+import com.workplace.issue.workflow.repository.RunEventRow;
 import com.workplace.issue.workflow.repository.RunRow;
 import com.workplace.issue.workflow.repository.WorkflowRepository;
 import com.workplace.issue.workflow.repository.WorkflowRunRepository;
@@ -38,6 +39,7 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -332,6 +334,177 @@ public class WorkflowAgentWorkBridge {
           MoveViolation.stale(latest.currentNode(), latest.revision()));
     }
     return true;
+  }
+
+  /** 자동 재개를 일으킨 요청 종류 — 이벤트 via(이름)와 reason(문구)이 여기서 나온다(WP-2347). */
+  private enum ResumeVia {
+    REPORT("담당 AI 보고로 자동 재개"),
+    MOVE("담당 AI 이동으로 자동 재개");
+
+    private final String reason;
+
+    ResumeVia(String reason) {
+      this.reason = reason;
+    }
+
+    /** 이벤트 reason 에 남길 문구. */
+    String reason() {
+      return reason;
+    }
+  }
+
+  /**
+   * {@code report_agent_work} 보고 경로(AgentWorkReportService)가 {@link #onAgentReport} 직전에 부르는 자동 재개
+   * 다리(WP-2347) — 반응 없음(NODE_UNRESPONSIVE)으로 멈춘 방문의 담당 AI 가 보고했다면 살아 있다는 직접 증거라 멈춤이 근거를 잃으므로 먼저 푼다.
+   * 이어 부르는 {@link #onAgentReport} 는 풀린 모습(실행 RUNNING·방문 ACTIVE)으로 규칙을 그대로 적용하고, 그 규칙이 거절하면 같은 트랜잭션이
+   * 풀림까지 되돌린다. 담당 판정용 호출(서버 실행 끝)이나 서버 실행 실패의 BLOCKED 보고는 AI 가 살아 있다는 증거가 아니라 이 다리를 거치지 않는다.
+   *
+   * <p>잠금: {@link #currentNodeAssignment} 가 이슈 행을 먼저 잠근다 — {@link #onAgentReport} 와 같은 순서.
+   *
+   * @return 풀었으면 true
+   */
+  public boolean resumeOnAgentReport(long issueId, long agentId) {
+    NodeAssignment at = currentNodeAssignment(issueId, agentId);
+    if (at == null) {
+      return false;
+    }
+    return resumeIfUnresponsive(
+        at.run(),
+        at.visit(),
+        at.runState(),
+        agentId,
+        ResumeVia.REPORT,
+        Instant.now().truncatedTo(ChronoUnit.MICROS));
+  }
+
+  /**
+   * 반응 없음(NODE_UNRESPONSIVE)으로 멈춘 실행을 그 방문의 담당 AI 가 보고·이동했을 때 스스로 푼다(WP-2347). 같은 방문을 다시 연다 — 방문
+   * FAILED→ACTIVE(error· waiting_reason 비움), 실행 SUSPENDED→RUNNING(노드·context 그대로, revision+1), 이벤트
+   * NODE_RESUMED. 새 방문 진입이 아니라 일하던 AI 의 진행 행을 되돌리거나 다시 깨우지 않고 방문 수도 늘지 않는다. 부르는 쪽이 이슈 행을 먼저 잠근다.
+   *
+   * <p>풀 조건: 실행 SUSPENDED · 지금 노드 agent_task · 지금 방문 FAILED · 그 방문의 가장 최근 멈춤 이벤트가
+   * NODE_UNRESPONSIVE(차단·실패 보고로 멈춘 실행은 조치로만 푼다) · 요청자가 노드 담당 AI. 안 맞거나 revision 비교 갱신이 실패하면 아무것도 쓰지
+   * 않고 false.
+   *
+   * @param via 풀게 한 요청 종류 — 이벤트에 이름(via)과 문구(reason)를 남긴다
+   * @return 풀었으면 true
+   */
+  private boolean resumeIfUnresponsive(
+      RunRow run, NodeRunRow visit, RunState state, long agentId, ResumeVia via, Instant now) {
+    if (!RunState.SUSPENDED.equals(run.status())
+        || visit == null
+        || !RunState.NODE_FAILED.equals(visit.status())
+        || run.currentNode() == null) {
+      return false;
+    }
+    Node node = state.model().nodes().get(run.currentNode());
+    if (node == null || !NodeTypes.AGENT_TASK.equals(node.type())) {
+      return false;
+    }
+    // 담당 AI 만 — 사람 담당의 이동·보고는 AI 가 살아 있다는 증거가 아니다. 메모리 판정을 먼저 하고 DB 조회는 쓰기 직전에 한다.
+    if (!new MoveActor(agentId, false).isAssignee(state)) {
+      return false;
+    }
+    boolean unresponsive =
+        runRepository
+            .findLatestVisitEvent(run.id(), WorkflowRunWriter.SUSPEND_EVENTS, visit.id())
+            .filter(e -> WorkflowRunWriter.NODE_UNRESPONSIVE.equals(e.type()))
+            .isPresent();
+    if (!unresponsive || agentsOf(List.of(agentId)).isEmpty()) {
+      return false;
+    }
+    if (!runRepository.compareAndAdvance(
+        run.id(), run.revision(), RunState.RUNNING, run.currentNode(), run.contextJson(), null)) {
+      return false;
+    }
+    if (!runRepository.reopenNodeRun(visit.id())) {
+      // 방문을 읽은 뒤 바뀌었다 — 이슈 행을 잠근 뒤라 일어나지 않아야 한다. 반쯤 반영하지 않게 호출 전체를 되돌린다.
+      throw WorkflowException.fromViolation(
+          MoveViolation.stale(run.currentNode(), run.revision() + 1));
+    }
+    runRepository.insertEvent(
+        run.id(),
+        WorkflowRunWriter.NODE_RESUMED,
+        objectMapper.writeValueAsString(
+            WorkflowRunWriter.map(
+                "node",
+                run.currentNode(),
+                "nodeRunId",
+                visit.id(),
+                "reason",
+                via.reason(),
+                "via",
+                via.name())),
+        agentId,
+        now);
+    runChangeNotifier.changed(run.id()); // WP-2289: 실행 화면 실시간 갱신
+    return true;
+  }
+
+  /**
+   * 이동 요청이 반응 없음 자동 재개와 얽히는지 보고 이어 갈 revision 을 돌려준다(WP-2347) — 요청을 그대로 두면 되는 경우 null(이동 판정이 지금처럼
+   * 판단한다). 부르는 쪽(WorkflowRunService.move)이 이슈 행을 잠근 뒤, 실행이 SUSPENDED 이거나 RUNNING 이면서 요청 revision 이
+   * 낡았을 때만 부른다.
+   *
+   * <ul>
+   *   <li>실행 SUSPENDED: 요청 revision 이 멈춘 뒤 값(R)이거나, 마지막 실행 이벤트가 그 방문의 NODE_UNRESPONSIVE 일 때 멈추기 전
+   *       값(R-1)이면 멈춤을 풀고 푼 뒤 revision(R+1)을 돌려준다 — 일하던 AI 는 멈추기 전 revision 을 들고 있어서다. 못 풀면 null.
+   *   <li>실행 RUNNING: 보고가 먼저 실행을 풀어(R→R+1) 일하던 AI 가 들고 있던 값(R-1·R)이 낡아 보이는 경우를 좁게 받아 지금 revision 을
+   *       돌려준다 — 요청 revision 이 지금-2 또는 지금-1 · 마지막 두 이벤트가 차례로 NODE_UNRESPONSIVE, NODE_RESUMED 이고 둘 다
+   *       지금 방문에 묶일 때만. 아니면 null.
+   * </ul>
+   *
+   * 어느 쪽이든 요청자는 지금 노드 담당 AI 여야 한다. 부르는 쪽은 돌려받은 값을 요청의 expectedRevision 으로 바꿔 판정한다.
+   */
+  public Integer prepareMove(
+      long issueId, RunRow run, String fromNode, int expectedRevision, long agentId) {
+    if (!Objects.equals(fromNode, run.currentNode())) {
+      return null;
+    }
+    boolean suspended = RunState.SUSPENDED.equals(run.status());
+    if (!suspended && !RunState.RUNNING.equals(run.status())) {
+      return null;
+    }
+    NodeAssignment at = currentNodeAssignment(issueId, agentId);
+    if (at == null) {
+      return null;
+    }
+    long visitId = at.visit().id();
+    if (suspended) {
+      boolean current = expectedRevision == run.revision();
+      boolean preSuspend = false;
+      if (expectedRevision == run.revision() - 1) {
+        preSuspend =
+            runRepository.findLatestEvents(run.id(), 1).stream()
+                .findFirst()
+                .filter(e -> WorkflowRunWriter.NODE_UNRESPONSIVE.equals(e.type()))
+                .map(e -> Objects.equals(WorkflowRunWriter.visitIdOf(objectMapper, e), visitId))
+                .orElse(false);
+      }
+      if (!current && !preSuspend) {
+        return null;
+      }
+      Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+      if (!resumeIfUnresponsive(run, at.visit(), at.runState(), agentId, ResumeVia.MOVE, now)) {
+        return null;
+      }
+      return run.revision() + 1;
+    }
+    if (expectedRevision != run.revision() - 1 && expectedRevision != run.revision() - 2) {
+      return null;
+    }
+    List<RunEventRow> last = runRepository.findLatestEvents(run.id(), 2);
+    if (last.size() != 2
+        || !WorkflowRunWriter.NODE_RESUMED.equals(last.get(0).type())
+        || !WorkflowRunWriter.NODE_UNRESPONSIVE.equals(last.get(1).type())) {
+      return null;
+    }
+    for (RunEventRow e : last) {
+      if (!Objects.equals(WorkflowRunWriter.visitIdOf(objectMapper, e), visitId)) {
+        return null;
+      }
+    }
+    return run.revision();
   }
 
   /**
