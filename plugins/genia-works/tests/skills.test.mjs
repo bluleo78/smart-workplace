@@ -242,6 +242,13 @@ function lineWith(text, needle) {
   return line;
 }
 
+// WP-2335 리뷰 후속: 맞는 줄이 여럿(SKILL.md 요약 줄 + ref 전문 줄)일 때 내용 단언은 맞는 줄 모두에 한다 — lineWith 는 가장 긴 줄만 돌려줘 요약 줄이 조건을 빠뜨려도 통과했다.
+function lineAll(text, needle) {
+  const found = text.split('\n').filter((l) => l.includes(needle));
+  assert.ok(found.length > 0, `「${needle}」 가 든 줄이 없다`);
+  return { includes: (s) => found.every((l) => l.includes(s)) };
+}
+
 test('SKILL.md 인자에 --queue 가 있다', () => {
   const text = skillBody;
   assert.ok(text.includes('`<프로젝트 키> [--queue "<라벨>"]`'));
@@ -450,8 +457,8 @@ test('process-issue.md: 하위 에이전트는 10분씩 기다리며 사이마�
   assert.ok(section.includes('「답하지 않고 넘긴 글」') && section.includes('seen/'), '절에 답하지 않고 넘긴 글(seen/)이 없다');
   // /loop 세션의 깨우기는 work-loop 를 1번부터 새로 부른다 — 하위 에이전트 대기에 쓰지 않는다.
   assert.ok(!section.includes('ScheduleWakeup'), '절에 ScheduleWakeup 이 있다');
-  assert.ok(lineWith(p, '구현은 SDD 대로 하위 에이전트').includes('「하위 에이전트 기다리기」'), '5번 SDD 줄이 그 절을 가리키지 않는다');
-  assert.ok(lineWith(workLoop('SKILL.md'), '**`wake …` 줄이 왔을 때**').includes('「하위 에이전트 기다리기」'), 'SKILL.md 의 wake 줄 규칙이 그 절을 가리키지 않는다');
+  assert.ok(lineAll(p, '구현은 SDD 대로 하위 에이전트').includes('「하위 에이전트 기다리기」'), '5번 SDD 줄이 그 절을 가리키지 않는다');
+  assert.ok(lineAll(workLoop('SKILL.md'), '**`wake …` 줄이 왔을 때**').includes('「하위 에이전트 기다리기」'), 'SKILL.md 의 wake 줄 규칙이 그 절을 가리키지 않는다');
 });
 
 test('SKILL.md 3번: 목록과 가져가기 사이에 대기열을 떠난 이슈(ISSUE_CLOSED 포함)는 다음 후보로 넘어간다', () => {
@@ -572,9 +579,9 @@ test('note 틀에 커밋 해시·PR 번호·배지와 같은 말이 남지 않�
 
 test('상태를 보내는 보고 틀은 note 를 함께 보낸다 — 빼면 message 첫 줄이 「최근 보고」가 된다 (WP-1202)', () => {
   // 서버는 note 가 없으면 message 첫 줄(멘션·PR 주소)을 note 로 쓴다(AgentWorkReportService.noteFor).
-  assert.ok(lineWith(workLoopSkill, '끝내는 상태(COMPLETED').includes('`BLOCKED` + note 에'));
+  assert.ok(lineAll(workLoopSkill, '끝내는 상태(COMPLETED').includes('`BLOCKED` + note 에'));
   assert.ok(workLoopSkill.includes("state: 'REVIEW', note: '<하위 n개로 바뀐 것 한 줄>'"));
-  for (const state of ['CANCELED', 'REJECTED', 'FAILED']) assert.ok(lineWith(workDoneSkill, `'${state}'`).includes('note'), `${state} 틀에 note 가 없다`);
+  for (const state of ['CANCELED', 'REJECTED', 'FAILED']) assert.ok(lineAll(workDoneSkill, `'${state}'`).includes('note'), `${state} 틀에 note 가 없다`);
 });
 
 test('process-issue.md 검토자: 리뷰 → 충돌 확인 → 머지이고, 충돌은 손 머지로 풀며 rebase 하지 않는다 (WP-2003)', () => {
@@ -1029,7 +1036,7 @@ test('SKILL.md: 분류 역할 AI 는 project.md 설정이 있을 때만 켜지�
   const line = lineWith(text, '**분류 역할 AI**');
   assert.ok(line.includes('「분류 역할 AI」 절의 username'));
   assert.ok(line.includes('절이 없거나 username 이 내가 아니면 이 갈래는 없다'));
-  assert.ok(lineWith(text, '끝내는 상태(COMPLETED·CANCELED·REJECTED·FAILED)는 **보고하지 않는다**').includes('예외는 분류를 마치고 담당에서 빠질 때 하나다'));
+  assert.ok(lineAll(text, '끝내는 상태(COMPLETED·CANCELED·REJECTED·FAILED)는 **보고하지 않는다**').includes('예외는 분류를 마치고 담당에서 빠질 때 하나다'));
   assert.ok(text.includes('분류를 마치고 담당에서 빠짐'));
 });
 
@@ -1310,7 +1317,8 @@ test('SKILL.md 3번: 조회 셋 — 멘션은 상태 없이 하나로 내고 상
   assert.ok(s3.includes('셋을 다시 낸다'));
   assert.ok(s3.includes('`get_member` 의 `slots` 를 본 뒤 셋을 한 번에 함께 낸다'));
   assert.ok(!s3.includes('이것이 후보다'));
-  assert.ok(lineWith(s3, '후보는 아래 「조회 셋」을 합친 것이다').includes('내 이슈 조회를 `projectKey` 없이 읽어'));
+  // 전문(ref-select.md) 줄만 `slots` 없을 때의 예외를 담는다 — SKILL.md 요약 줄은 「→ 읽기」로 이끈다.
+  assert.ok(lineAll(workLoopRaw('ref-select.md'), '후보는 아래 「조회 셋」을 합친 것이다').includes('내 이슈 조회를 `projectKey` 없이 읽어'));
   // 두 정의는 ref-select.md 로 옮겼다 — 조회 셋보다 앞의 라우팅 줄이 그 절 이름으로 가리키는지 본다(WP-2333).
   assertBefore(s3, '「누구에게 한 글인가」', '조회 셋은 매번 모두 낸다');
   assertBefore(s3, '「답하지 않고 넘긴 글」', '조회 셋은 매번 모두 낸다');
@@ -1326,15 +1334,15 @@ test('SKILL.md 3번: 조회 셋 — 멘션은 상태 없이 하나로 내고 상
   assert.ok(mention.includes('mentionsMe: true, size: 100 })') && !mention.includes('status'), '멘션 조회는 상태 없이 size 100 으로 낸다');
   // 리뷰 후속 — 열린 이슈로 좁히는 것은 쥔 동안 확인뿐이라고 두 문서가 함께 말한다. 요약 줄은 그 조회를 세지 않는다.
   assert.ok(mention.includes('「쥔 동안 끼어들 일 확인」'));
-  assert.ok(lineWith(s3, '실행 끝 요약에 「조회:').includes('쥔 동안 확인의 조회는 세지 않는다'));
+  assert.ok(lineAll(workLoopRaw('ref-select.md'), '실행 끝 요약에 「조회:').includes('쥔 동안 확인의 조회는 세지 않는다'));
   assert.ok(!lineWith(s3, '1. 내 이슈 조회').includes('list_issues('), '내 이슈 조회 호출은 첫 문단 한 곳에만 둔다');
   // WP-2335: 이 두 문장은 ref-select.md 「조회 셋 합치기와 요약 줄」로 옮겼다 — head 창(조회 셋 목록~멘션 처리 문단)이 아니라 s3 전체에서 찾는다.
   assert.ok(s3.includes('어느 조회든 `hasMore` 면 `nextCursor` 를 `cursor` 로 넘겨 끝까지 읽는다'));
   assert.ok(s3.includes('`<n>` 은 그 조회가 돌려준 이슈 수'));
   // 상태별 처리·답 글 필수
-  assert.ok(lineWith(s3, '`closedAt` 이 30일 안').includes('끝난 이슈의 반영 안내 보충'));
-  assert.ok(lineWith(s3, '30일을 넘었거나').includes('답하지 않고 넘긴 글'), '30일을 넘긴 완료 이슈 멘션은 넘긴 글로 적는다');
-  assert.ok(lineWith(s3, '- 취소 이슈 —').includes('답하지 않고 넘긴 글'), '취소 이슈 멘션 처리가 없다');
+  assert.ok(lineAll(workLoopRaw('ref-select.md'), '`closedAt` 이 30일 안').includes('끝난 이슈의 반영 안내 보충'));
+  assert.ok(lineAll(workLoopRaw('ref-select.md'), '30일을 넘었거나').includes('답하지 않고 넘긴 글'), '30일을 넘긴 완료 이슈 멘션은 넘긴 글로 적는다');
+  assert.ok(lineAll(workLoopRaw('ref-select.md'), '- 취소 이슈 —').includes('답하지 않고 넘긴 글'), '취소 이슈 멘션 처리가 없다');
   // 답 글 필수 문단 — 그 문단 안에서만 본다.
   const rf = s3.indexOf('**멘션을 처리했으면 반드시 그 이슈에 답 글을 남긴다**');
   assert.ok(rf > -1, '답 글 필수 문단이 없다');
@@ -1342,8 +1350,8 @@ test('SKILL.md 3번: 조회 셋 — 멘션은 상태 없이 하나로 내고 상
   const reply = s3.slice(rf, rt > -1 ? rt : undefined);
   assert.ok(reply.includes('다음 조회에 다시 나온다'));
   assert.ok(!s3.includes('멘션받은 담당 밖 이슈와 같은 자리'), '옛 ② 이름이 남아 있다');
-  assert.ok(lineWith(s3, '**끝난 이슈의 반영 안내 보충** —').includes('순서는 ② 멘션받은 이슈 자리'));
-  assert.ok(lineWith(s3, '**답하지 않고 넘긴 글**').includes('(아래 멘션 조회 결과도 상태와 상관없이 같다)'));
+  assert.ok(lineAll(workLoopRaw('ref-select.md'), '**끝난 이슈의 반영 안내 보충** —').includes('순서는 ② 멘션받은 이슈 자리'));
+  assert.ok(lineAll(workLoopRaw('ref-select.md'), '**답하지 않고 넘긴 글**').includes('(아래 멘션 조회 결과도 상태와 상관없이 같다)'));
   assert.ok(s3.includes('넘긴 글로 적으면 다음부터 후보에서 빠진다(조회에는 계속 나온다)'));
   assert.ok(reply.includes('`add_comment`') && reply.includes('`add_issue_chat`'));
   assert.ok(reply.includes('「처리 중」') && reply.includes('덮지 않는다'));
@@ -1352,8 +1360,8 @@ test('SKILL.md 3번: 조회 셋 — 멘션은 상태 없이 하나로 내고 상
   const order = lineWith(s3, '순서: ⓪');
   assert.ok(order.includes('② 멘션받은 이슈(열린 이슈의 답·끝난 이슈의 반영 안내 보충)'));
   assert.ok(s3.includes('조회: 내 이슈 <n> · 새 글 <n> · 멘션 <n>(끝난 이슈 <n>)'));
-  assert.ok(lineWith(s3, '- 취소 이슈 —').includes('「멘션받은 담당 밖 이슈」처럼 답만 한다'), '답할 것이 있는 취소 이슈 멘션');
-  assert.ok(lineWith(reply, '받은 곳에 답한다').includes('이슈 챗(`add_issue_chat`) 한 번으로 답한다'), '반영 안내 보충은 댓글로 받아도 이슈 챗 한 번');
+  assert.ok(lineAll(workLoopRaw('ref-select.md'), '- 취소 이슈 —').includes('「멘션받은 담당 밖 이슈」처럼 답만 한다'), '답할 것이 있는 취소 이슈 멘션');
+  assert.ok(lineAll(reply, '받은 곳에 답한다').includes('이슈 챗(`add_issue_chat`) 한 번으로 답한다'), '반영 안내 보충은 댓글로 받아도 이슈 챗 한 번');
 });
 
 // WP-1714 — 비우기 표시는 다음 확인을 잡은 뒤에만, 끝나지 않은 백그라운드 작업이 없을 때만 남긴다. 비운 뒤 이어 하기 놓침은 miss 로 남긴다.
@@ -1618,7 +1626,7 @@ test('work-loop: 이슈를 쥔 동안 사이 확인·단계 사이에 3번 고�
     '`양보:` 줄 갈래', '완료 알림', // 돌아오기
   ]) assert.ok(intr.includes(anchor), anchor);
   // WP-1832 리뷰 후속 — 쥔 동안 확인의 멘션 조회는 열린 이슈만 읽는다(끝난 이슈 멘션을 사이 확인마다 끝까지 넘기지 않게).
-  assert.ok(lineWith(intr, '- **무엇**').includes("이 확인에서만 `status: 'TODO,IN_PROGRESS'` 를 더한다"));
+  assert.ok(lineAll(intr, '- **무엇**').includes("이 확인에서만 `status: 'TODO,IN_PROGRESS'` 를 더한다"));
   // 다시 고르면 처음부터(brainstorming) 다시 하지 않고 SDD 원장의 다음 Task 부터 잇는다.
   const start = section(pi, '\n### 1. 시작\n', '\n### 2. ');
   // 반려 1·2: 과제 검토 전 Task 부터 잇고, 작업 id 가 이 세션에 없는(사라진) 하위 에이전트의 Task 만 다시 맡긴다.
@@ -1685,7 +1693,7 @@ test('process-issue.md: 리뷰 후속이 남은 이슈는 7번에서 [리뷰 후
   const notify = lineWith(followReviewer, '7. **알림**');
   includesAll(notify, ['`[리뷰 후속]`', "state: 'WAITING'", '기차를 켜지 않은 저장소면 `-2` 브랜치의 새 PR 로'], '7번 알림');
   includesAll(lineWith(followReviewer, '통과하면 5번 확인 뒤'), ['7번의 `[리뷰 후속]` WAITING', '그 이슈마다'], '통합 PR 갈래');
-  assert.ok(lineWith(followReviewer, '**절차 확인**').includes('리뷰 후속 수정 — 앞 PR #'), '절차 확인 면제가 없다');
+  assert.ok(lineAll(followReviewer, '**절차 확인**').includes('리뷰 후속 수정 — 앞 PR #'), '절차 확인 면제가 없다');
   includesAll(lineWith(followReviewer, '다시 부탁받은 PR 이고'), ['처음부터 본다', '`승인한 HEAD` 줄을 지운다'], '새 PR 처음부터 리뷰');
 });
 test('process-issue.md: 개발자는 머지 뒤 [리뷰 후속] 글을 받으면 3번 「이해」 한 곳의 절차로 같은 이슈 키로 고치고 참조는 그곳을 가리킨다 (WP-1801)', () => {
@@ -1693,9 +1701,9 @@ test('process-issue.md: 개발자는 머지 뒤 [리뷰 후속] 글을 받으면
   includesAll(branch, ['`[리뷰 후속]` 글이 있는데', '아직 시작하지 않았으면', '-2', '6번부터', '리뷰 후속 수정 — 앞 PR #', '9번(새 PR', '차례 막힘만', '리뷰 후속이 머지된 뒤 한 번(11번)'], '3번 이해 갈래');
   assert.ok(!branch.includes('검토자의 마지막 글이'), '마지막 글 기준이 남아 있다');
   for (const anchor of ['「PR 리뷰 대기」: 새 글을 읽고', '  - 「리뷰 후속 수정」(WP-1801', '  - 「11. 검토 대기」(머지 뒤', '7. **머지 뒤**']) {
-    assert.ok(lineWith(pi, anchor).includes('리뷰 후속 수정'), `「${anchor}」 가 리뷰 후속 수정을 가리키지 않는다`);
+    assert.ok(lineAll(pi, anchor).includes('리뷰 후속 수정'), `「${anchor}」 가 리뷰 후속 수정을 가리키지 않는다`);
   }
-  assert.ok(lineWith(pi, '7. **머지 뒤**').includes('검토 대기로(리뷰 후속이 남은 이슈는 `[리뷰 후속]` 대기로) 올리면'), '기차 7번 발동 조건에 리뷰 후속 대기가 없다');
+  assert.ok(lineAll(pi, '7. **머지 뒤**').includes('검토 대기로(리뷰 후속이 남은 이슈는 `[리뷰 후속]` 대기로) 올리면'), '기차 7번 발동 조건에 리뷰 후속 대기가 없다');
 });
 test('README: 리뷰 후속은 같은 이슈에서 한 번만 고친다 (WP-1801)', () => {
   includesAll(lineWith(followReadme, '`[리뷰 후속]`'), ['같은 이슈', '한 번', '리뷰 후속이 머지된 뒤 검토 대기'], 'README');
@@ -1793,7 +1801,7 @@ test('SKILL.md 3번: 선행 대기 차단은 깨어날 때 선행 풀림을 다�
   includesAll(lineWith(block, '**판정 대상**'), ['`blocked` 가 true 일 때만', '목록 `blocked` 를 쓰지 않고'], '판정 대상');
   includesAll(lineWith(block, '**③-1 옛 형식**'), ['`선행 대기:` 줄이 없어도', '같은 시작 절차'], '③-1 옛 형식');
   // 상태 표·순서·HOLD·상한이 정의를 가리킨다
-  assert.ok(lineWith(workLoopSkill, '| 차단됨(BLOCKED) |').includes('「선행 대기 차단」'));
+  assert.ok(lineAll(workLoopSkill, '| 차단됨(BLOCKED) |').includes('「선행 대기 차단」'));
   const order = lineWith(workLoopSkill, '순서: ⓪');
   assertBefore(order, '③ 끊긴 작업', '풀린 선행 대기 차단');
   assertBefore(order, '풀린 선행 대기 차단', '④');
@@ -1804,12 +1812,12 @@ test('SKILL.md 3번: 선행 대기 차단은 깨어날 때 선행 풀림을 다�
   includesAll(lineWith(q, '**선행 확인**'), ['`blocked` 가 true 인 후보', '(a)·(c) 로 풀렸을 때만 가져간다', '다음 후보로 간다'], '대기열 선행 확인');
   assertBefore(q, '**선행 확인**', '**형제 확인**');
   // 하위를 차례로 맡을 때도 (c) 로 풀린 하위를 맡는다
-  assert.ok(lineWith(workLoopSkill, '**하위를 차례로 맡는 이슈**').includes('「선행 대기 차단」 (c) 로 풀린 것'));
+  assert.ok(lineAll(workLoopSkill, '**하위를 차례로 맡는 이슈**').includes('「선행 대기 차단」 (c) 로 풀린 것'));
   // 「시작 전 후보」는 「동시 진행 상한」에서 한 번 정의하고, HOLD·언제 세나·상한 이상이면 세 줄은 그것을 가리킨다.
   includesAll(lineWith(workLoopSkill, '- **시작 전 후보**'), ['`마지막 완료 단계` 가 없는', '③-1·③-2 후보', '새 작업(⑤⑥)처럼', '「선행 대기 차단」', '「워크플로우 이슈」'], '시작 전 후보 정의');
-  assert.ok(lineWith(workLoopSkill, '- `HOLD`: 새 작업을 받지 않는다').includes('시작 전 후보(「동시 진행 상한」)는 새 작업처럼'), 'HOLD');
+  assert.ok(lineAll(workLoopSkill, '- `HOLD`: 새 작업을 받지 않는다').includes('시작 전 후보(「동시 진행 상한」)는 새 작업처럼'), 'HOLD');
   for (const k of ['- **언제 세나**', '- **상한 이상이면**']) {
-    assert.ok(lineWith(workLoopSkill, k).includes('시작 전 후보는 「동시 진행 상한」 정의대로 — ③-1 은 새 작업처럼'), k);
+    assert.ok(lineAll(workLoopSkill, k).includes('시작 전 후보는 「동시 진행 상한」 정의대로 — ③-1 은 새 작업처럼'), k);
   }
 });
 
@@ -1872,7 +1880,7 @@ test('work-loop SKILL.md 4번은 처리 파일을 읽기 전에 get_issue_workfl
   // 응답 재사용 규칙은 「워크플로우 이슈」 후보 고르기 한 곳이고, 4번은 가리키기만 한다.
   assert.ok(s4.includes('「워크플로우 이슈」 후보 고르기의 재사용 규칙대로 쓴다'));
   assert.ok(!s4.includes('3번을 거치지 않은 이슈만'));
-  assert.ok(lineWith(wfSec, '- **후보 고르기**').includes('3번을 거치지 않은 이슈만 4번에서 부른다'));
+  assert.ok(lineAll(wfSec, '- **후보 고르기**').includes('3번을 거치지 않은 이슈만 4번에서 부른다'));
   assert.ok(!s4.includes('이번 부르기에 읽은 응답을 다시 쓰고'));
   // 3번 조회를 할 때마다 새로 읽는다(이슈 하나가 멈춘 뒤 다시 고를 때 포함) — 낡은 응답으로 가르지 않게.
   assert.ok(skillBody.includes('3번 조회를 할 때마다'));
@@ -1952,9 +1960,9 @@ test('대기 댓글은 add_comment 로 한 번만 남기고 보고를 보내지 
 
 test('대기 이슈는 ⑤⑥ 새 작업 후보에서 빠지고 상한·HOLD·요약에 세지 않으며 멈출 지점이다', () => {
   includesAll(lineWith(wfSec, '- **대기 이슈**'), ['⑤⑥ 새 작업 후보가 아니다', '대기 처리를 하고', '후보에서 뺀다', '「시작하지 않은 이슈」 요약에는 넣지 않는다'], '대기 이슈');
-  assert.ok(lineWith(wfSec, '- **후보 고르기**').includes('대기 이슈(위)는 이 후보 가운데서 대기 처리를 하고 뺀다'));
-  assert.ok(lineWith(skillBody, '- **시작 전 후보**').includes('⑤⑥ 새 작업에도 넣지 않는다'));
-  assert.ok(lineWith(skillBody, '- **보이기**').includes('대기 이슈는 세지 않는다'));
+  assert.ok(lineAll(wfSec, '- **후보 고르기**').includes('대기 이슈(위)는 이 후보 가운데서 대기 처리를 하고 뺀다'));
+  assert.ok(lineAll(skillBody, '- **시작 전 후보**').includes('⑤⑥ 새 작업에도 넣지 않는다'));
+  assert.ok(lineAll(skillBody, '- **보이기**').includes('대기 이슈는 세지 않는다'));
   assert.ok(/멈출 지점:[^\n]*대기 처리를 한 대기 이슈/.test(s4));
 });
 
@@ -1995,7 +2003,8 @@ test('대기 처리는 「대기 댓글」에만 풀어 적고 가르기 (1)·�
   const g = lineWith(wfSec, '- **가르기**');
   includesAll(g, ['그 밖(시작 전·끝난 실행)은', '「대기 댓글」대로 대기 처리를 한다'], '가르기 (1)');
   assert.ok(!g.includes('워크플로우 실행이 끝난 이슈라 새로 처리하지 않습니다') && !g.includes('끝나 멈춤'), '가르기 (1)에 안내·PAUSED 규칙을 풀어 쓰지 않는다');
-  assert.ok(lineWith(wfSec, '- **프로젝트 판정**').includes('실행이 없는 이슈는 가르기 (1)대로 한다'));
+  // 전문(ref-workflow.md) 줄만 가르기 (1) 규칙을 담는다 — SKILL.md 요약 줄은 「→ 읽기」로 이끈다.
+  assert.ok(lineAll(workLoopRaw('ref-workflow.md'), '- **프로젝트 판정**').includes('실행이 없는 이슈는 가르기 (1)대로 한다'));
   includesAll(lineWith(wfSec, '- **후보 고르기**'), ['상태표 PAUSED 행대로'], '후보 고르기');
   const r = lineWith(workLoopSkill, '끝내는 상태(COMPLETED·CANCELED·REJECTED·FAILED)는');
   includesAll(r, ['워크플로우 실행이 끝났는데 내 행이 「대기 댓글」 (나)의 대상 상태면 `PAUSED`'], 'PAUSED 예외');
@@ -2009,7 +2018,7 @@ test('끝난 실행으로 PAUSED 된 행은 새 실행의 내 노드면 시작 �
   const w = lineWith(wfSec, '- **대기 댓글**');
   includesAll(w, ['WORKING·INPUT_REQUIRED·AUTH_REQUIRED·WAITING·SCHEDULED·BLOCKED — SUBMITTED·REVIEW·PAUSED 는 그대로', '열린 PR <주소> 이 남아 있습니다', '「워크플로우를 끈 뒤 이어 하기」', '실행을 시작해 달라고 안내한다', '새 활성 실행의 내 노드면 「후보 고르기」대로 다시 골라', '켜진 워크플로우가 없어진 프로젝트면', '안내 글과 `get_workflow` 조회를 건너뛰고'], '대기 댓글');
   assert.ok(!w.includes('부르지 않고 넘어가고'), '옛 「부르지 않고 넘어가고」 표현이 남아 있다');
-  assert.ok(lineWith(skillBody, '- **시작 전 후보**').includes('워크플로우 실행이 끝나 멈춤'), '시작 전 후보');
+  assert.ok(lineAll(skillBody, '- **시작 전 후보**').includes('워크플로우 실행이 끝나 멈춤'), '시작 전 후보');
 });
 
 // WP-2129 워크플로우를 모두 끈 뒤 「워크플로우 실행이 끝나 멈춤」 PAUSED 행 이어 하기 — 늘 읽히는 3번에 한 곳, 나머지는 가리킨다.
