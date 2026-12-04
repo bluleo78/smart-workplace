@@ -401,6 +401,28 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     assertThat(runStatus(issue)).isEqualTo("RUNNING");
   }
 
+  @Test
+  @DisplayName("멈춘 이벤트 payload 의 agents 에 행의 마지막 하트비트가 heartbeatAt 으로 실린다 (WP-2352)")
+  void payload_carriesHeartbeatAt() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    holdKeys(bot, issue, entered, "OTHER-1");
+    Instant beat = entered.plus(Duration.ofMinutes(10));
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.HEARTBEAT_AT, beat.atOffset(ZoneOffset.UTC))
+        .where(AGENT_WORK.ISSUE_ID.eq(issue).and(AGENT_WORK.WORKER_ID.eq(bot)))
+        .and(AGENT_WORK.ENDED_AT.isNull())
+        .execute();
+
+    // 마지막 소식(하트비트 10분) 뒤 2시간이 넘게 조용하면 멈춘다.
+    runDue(beat.plus(Duration.ofMinutes(130)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    JsonNode agent = events(issue).getFirst().get("agents").get(0);
+    assertThat(Instant.parse(agent.get("heartbeatAt").asString())).isEqualTo(beat);
+  }
+
   /** bot 을 managed(실행 설정 행 + 들고 있는 키)·이 이슈 WORKING(갱신 시각 = entered)으로 만든다. */
   private void holdKeys(long bot, long issue, Instant entered, String heldKey) {
     dsl.insertInto(AGENT_RUNTIME_SETTING)
