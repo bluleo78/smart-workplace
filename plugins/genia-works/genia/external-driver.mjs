@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { LoopDriver, checkStop, noneDecisionMessage, projectKeyOf, queueOfArgv, wakeCheck, wakeCheckMessage, watchEvents, workLoopPrompt } from './loop.js'
+import { LoopDriver, checkStop, noneDecisionMessage, projectKeyOf, queueOfArgv, wakeCheck, wakeCheckMessage, startTurnHeartbeat, watchEvents, workLoopPrompt } from './loop.js'
 
 const DEFAULT_URL = 'https://genia-works.iacloud.kr/mcp'
 
@@ -69,6 +69,7 @@ export function runExternalDriver({ name, command, setup }) {
 
   let child
   let events
+  let heartbeat // 지금 턴의 하트비트 — 자식은 동시에 하나라 변수 하나면 된다(WP-2354)
   let exiting = false
 
   function invoke(loopArgs) {
@@ -76,9 +77,14 @@ export function runExternalDriver({ name, command, setup }) {
     if (!key) log('AI 키를 찾지 못했습니다 — GENIA_WORKS_AS 와 등록된 키를 확인하세요(work-loop 이 신원 확인에서 멈춥니다)')
     const r = run(loopArgs, key)
     child = r.child
+    // 턴 동안 10분마다 하트비트 — 자식(실행기) pid 의 세션 상태 파일로 보낸다(WP-2354).
+    heartbeat?.stop()
+    heartbeat = startTurnHeartbeat({ scriptsDir: scripts, getPid: () => child?.pid })
     child.on('error', (e) => log(`${name} 를 띄우지 못했습니다: ` + e.message))
     child.on('close', (code, signal) => {
       child = undefined
+      heartbeat?.stop()
+      heartbeat = undefined
       const text = r.finish(code)
       // 신호로 끝나면 code 는 null 이다 — OOM(SIGKILL)·바깥 종료가 보이게 신호 이름을 남긴다.
       if (signal) log(`${name} 가 신호 ${signal} 로 끝났습니다`)
@@ -119,6 +125,7 @@ export function runExternalDriver({ name, command, setup }) {
     driver.stop()
     // 알림 감시의 재시작을 막고 감시 그룹째 끝낸다.
     events?.stop()
+    heartbeat?.stop()
     child?.kill('SIGTERM')
     cleanup?.()
     process.exit(0)

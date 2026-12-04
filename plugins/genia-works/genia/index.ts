@@ -26,6 +26,7 @@ import {
   wakeCheck,
   wakeCheckMessage,
   toolBlockReason,
+  startTurnHeartbeat,
   watchEvents,
 } from './loop.js'
 import { aiPick, parseKeyList, statusLabel, validName } from '../hooks/lib.js'
@@ -257,10 +258,21 @@ export default function (genia: any) {
     shuttingDown = true
     driver.stop()
     stopEvents()
+    stopHeartbeat()
   })
+
+  // 모델 턴 동안 10분마다 하트비트를 보낸다(WP-2354) — genia 에는 Claude Code 같은 도구 호출 hook 이 없어 긴 턴 동안 세션이 죽은 것으로 보이기 때문.
+  // 하나만 유지: 이미 돌고 있으면 먼저 멈추고 새로 시작한다. 실행기 pid 는 이 확장이 도는 프로세스(process.pid)다.
+  let heartbeat: { stop(): void } | null = null
+  function stopHeartbeat() {
+    heartbeat?.stop()
+    heartbeat = null
+  }
 
   genia.on('agent_start', async () => {
     driver.busy()
+    stopHeartbeat()
+    heartbeat = startTurnHeartbeat({ scriptsDir: scripts, getPid: () => process.pid })
   })
 
   genia.on('agent_end', async (e: any) => {
@@ -268,6 +280,7 @@ export default function (genia: any) {
   })
 
   genia.on('agent_settled', async (_e: any, ctx: any) => {
+    stopHeartbeat() // 턴이 끝났으니 하트비트를 멈춘다
     ctxRef = ctx
     driver.settled(lastText)
     lastText = ''

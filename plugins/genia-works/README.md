@@ -231,6 +231,7 @@ tmux attach -t kodi
 - **준비**: genia 를 설치하고 로그인해 둡니다(`genia` 를 한 번 띄워 모델을 고르면 됩니다). `genia install` 로 따로 설치할 것은 없습니다 — 칸을 띄울 때 이 플러그인 폴더를 `genia -e` 로 함께 싣습니다(이 폴더의 `package.json` 이 genia 패키지 목록입니다 — 스킬·스크립트는 Claude Code 와 한 벌).
 - **예전 수동 등록 지우기**: `~/.genia/agent/mcp.json` 에 손으로 적은 `genia-works` 서버(토큰을 환경변수로 넘기던 방식)가 있으면 그 항목이 먼저 쓰여 신원 전환·키 보호가 듣지 않습니다. `genia mcp remove genia-works` 로 지웁니다(칸이 뜰 때 경고로도 알립니다).
 - **하는 일**: 확장(`genia/index.ts`)이 genia-works MCP 를 그 칸의 신원으로 연결하고(AI 키는 헤더 스크립트가 연결할 때 읽습니다), `/gw-loop <프로젝트 키>` 로 work-loop 를 반복합니다 — 쉬고 있을 때만 한 번 부르고, 스킬이 마지막 줄에 남긴 `GW-NEXT-CHECK` 시각에 다시 부르며, 알림 감시(`events` 창의 기록)에서 `wake` 줄이 오면 바로 부릅니다(일하는 중이면 끝난 뒤 한 번). 서버 작업 기록의 도구 이름은 `genia` 로 남습니다.
+- **하트비트**: Codex·OpenCode·Gen:iA Code 는 구동기·확장이 모델 턴 동안 10분마다 하트비트를 보냅니다(Claude Code 는 도구 호출 hook 이 보냅니다 — WP-2353, WP-2354).
 - **키 보호**: 키 저장소 경로·헤더 스크립트에 닿는 도구 호출(bash·read·write·edit·codemode)을 막고, 키 모양이 든 입력은 버립니다. 내 토큰(`GENIA_WORKS_TOKEN`)은 genia 가 뜰 때 받아 두고 환경에서 지워 bash 도구가 물려받지 않습니다. Claude Code 와 같이 다른 이름으로 복사해 실행하는 우회까지 막지는 못합니다.
 - **명령**: `/gw-as <AI 이름|me>`(신원 전환 — 연결을 다시 맺습니다)·`/gw-logout`·`/gw-login`(등록된 키와 등록 방법 — 키는 터미널에서 `gw-keys add` 로만 넣습니다). 칸을 직접 띄울 때는 `GENIA_WORKS_AS=<AI 이름> genia -e <이 플러그인 폴더> "/gw-loop <프로젝트 키>"`.
 

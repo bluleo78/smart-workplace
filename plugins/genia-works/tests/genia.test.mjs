@@ -19,6 +19,7 @@ import {
   mcpConfig,
   tenantHeader,
   watchEvents,
+  startTurnHeartbeat,
   EVENTS_RESTART_MS,
   GENIA_KEY_PATH_DENY,
   GENIA_HEADER_SCRIPT_DENY,
@@ -1012,4 +1013,88 @@ test('wakeCheckMessage: none 은 1분 바닥, 일하는 중(pending) work 는 �
 test('wakeCheckMessage: 일하는 중(busy) none 은 알릴 것이 없어 undefined(리뷰 후속)', () => {
   assert.equal(wakeCheckMessage({ action: 'none', delayMs: 600000, decided: 'busy' }), undefined)
   assert.equal(wakeCheckMessage({ action: 'none', delayMs: 600000, decided: 'timer' }), '바뀐 것이 없어 부르지 않습니다 — 10분 뒤 다시 판정')
+})
+
+// 턴 하트비트(WP-2354) — 가짜 타이머·spawn 으로 간격·pid 인자·stop·오류 삼킴을 확인한다.
+function heartbeatHarness(opts = {}) {
+  const spawned = []
+  const timers = new Map()
+  let seq = 0
+  const h = startTurnHeartbeat({
+    scriptsDir: '/p/scripts',
+    getPid: () => 4242,
+    spawn: (cmd, args, options) => {
+      spawned.push({ cmd, args, options })
+      return new EventEmitter()
+    },
+    setTimer: (fn, ms) => {
+      const id = ++seq
+      timers.set(id, { fn, ms })
+      return id
+    },
+    clearTimer: (id) => timers.delete(id),
+    ...opts,
+  })
+  const fire = () => {
+    const [id, t] = [...timers.entries()][0]
+    timers.delete(id)
+    t.fn()
+  }
+  return { h, spawned, timers, fire }
+}
+
+test('startTurnHeartbeat: 10분 뒤부터 간격마다 gw-heartbeat-turn <pid> 를 직접 띄운다', () => {
+  const { spawned, timers, fire } = heartbeatHarness()
+  assert.deepEqual([...timers.values()].map((t) => t.ms), [600000])
+  assert.equal(spawned.length, 0)
+  fire()
+  fire()
+  assert.deepEqual(spawned.map((s) => [s.cmd, s.args]), [
+    ['/p/scripts/gw-heartbeat-turn', ['4242']],
+    ['/p/scripts/gw-heartbeat-turn', ['4242']],
+  ])
+  assert.equal(spawned[0].options.stdio, 'ignore')
+  assert.notEqual(spawned[0].options.detached, true)
+  assert.deepEqual([...timers.values()].map((t) => t.ms), [600000])
+})
+
+test('startTurnHeartbeat: stop 뒤에는 더 띄우지 않고 타이머를 지운다', () => {
+  const { h, spawned, timers, fire } = heartbeatHarness()
+  fire()
+  h.stop()
+  assert.deepEqual([spawned.length, timers.size], [1, 0])
+})
+
+test('startTurnHeartbeat: pid 가 없으면 건너뛰고, spawn 오류는 삼키며 계속 돈다', () => {
+  let pid
+  const a = heartbeatHarness({ getPid: () => pid })
+  a.fire()
+  assert.equal(a.spawned.length, 0)
+  pid = 7
+  a.fire()
+  assert.deepEqual(a.spawned[0].args, ['7'])
+
+  const b = heartbeatHarness({
+    spawn: () => {
+      throw new Error('ENOENT')
+    },
+  })
+  b.fire()
+  assert.equal(b.timers.size, 1)
+})
+
+test('startTurnHeartbeat: spawn 이 비동기 error(스크립트 없음·실행 권한 없음)를 내도 프로세스가 죽지 않고 계속 돈다 (WP-2354 최종 리뷰)', () => {
+  // 실제 spawn 실패는 동기 throw 가 아니라 child 의 'error' 이벤트로 온다 — 리스너가 없으면 EventEmitter 가 던져 구동기·확장이 죽는다.
+  const children = []
+  const { timers, fire } = heartbeatHarness({
+    spawn: () => {
+      const c = new EventEmitter()
+      children.push(c)
+      return c
+    },
+  })
+  fire()
+  assert.equal(children.length, 1)
+  assert.doesNotThrow(() => children[0].emit('error', new Error('spawn ENOENT')))
+  assert.equal(timers.size, 1) // 다음 회가 그대로 예약돼 있다.
 })
