@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -71,6 +72,10 @@ public class DevLinkSyncService {
    */
   static final Duration COMMIT_LOOKBACK = Duration.ofDays(7);
 
+  /** 커밋 목록이 쪽 상한에서 잘렸을 때 last_error 에 남기는 경고 — 동기화는 성공으로 치되 오래된 커밋이 빠졌을 수 있음을 알린다. */
+  static final String COMMITS_TRUNCATED_WARNING =
+      "커밋이 너무 많아 최근 일부만 읽었습니다 — 오래된 커밋은 연결되지 않았을 수 있습니다";
+
   /** GitLab 예외가 아닌 실패의 고정 문구 — 원인 메시지에 토큰이 섞여 있을 수 있어 싣지 않는다. */
   static final String UNEXPECTED_ERROR = "조회 중 오류가 발생했습니다";
 
@@ -88,12 +93,13 @@ public class DevLinkSyncService {
       Instant lastSyncedAt,
       boolean repositoryChanged) {}
 
-  /** 트랜잭션 밖에서 받아 온 GitLab 조회 결과. */
+  /** 트랜잭션 밖에서 받아 온 GitLab 조회 결과 — warning 은 성공했지만 일부만 읽었을 때의 안내(없으면 null). */
   private record Fetched(
       List<GitLabMergeRequest> mergeRequests,
       GitLabPage<GitLabBranch> branches,
       List<GitLabCommit> commits,
-      Instant cursor) {}
+      Instant cursor,
+      String warning) {}
 
   private final DevLinkRepository repo;
   private final DevLinkTokenResolver tokenResolver;
@@ -177,7 +183,9 @@ public class DevLinkSyncService {
             // 저장소 주소가 바뀌었으면 옛 저장소의 연결(BRANCH·COMMIT·MR)을 모두 버린다 — 이력(MR_*)은 그대로 둔다.
             if (target.repositoryChanged()) repo.deleteAllLinks(projectId);
             apply(target, fetched, now);
-            repo.upsertSync(projectId, fetched.cursor(), now, null, target.repositoryUrl());
+            // 성공이면 오류는 비우되, 일부만 읽었으면(커밋 잘림) 경고를 남긴다 — 다음 완전한 회차가 지운다.
+            repo.upsertSync(
+                projectId, fetched.cursor(), now, fetched.warning(), target.repositoryUrl());
           });
     } catch (RuntimeException e) {
       log.warn("GitLab 개발 연결 반영 오류: projectId={} type={}", projectId, e.getClass().getName());
@@ -267,7 +275,7 @@ public class DevLinkSyncService {
     // 정렬이라) 다음 회차가 거기서 이어 받게 한다. 시각을 모르면 옮기지 않고 now 로 둔다.
     Instant cursor = now;
     if (mrPage.truncated() && !mrs.isEmpty() && mrs.get(mrs.size() - 1).updatedAt() != null) {
-      cursor = mrs.get(mrs.size() - 1).updatedAt();
+      cursor = truncatedCursor(mrs.get(mrs.size() - 1).updatedAt(), mrSince, now);
     }
     // 목록은 갱신 오름차순 — 뒤(최근)에서부터 단건 조회 예산을 쓴다.
     int budget = MAX_MR_DETAILS;
@@ -278,9 +286,47 @@ public class DevLinkSyncService {
       mrs.set(i, client.mergeRequest(ref, token, mr.iid()));
       budget--;
     }
-    GitLabPage<GitLabBranch> branches = client.branches(ref, token);
-    List<GitLabCommit> commits = client.commits(ref, token, commitSince).items();
-    return new Fetched(mrs, branches, commits, cursor);
+    GitLabPage<GitLabBranch> branches = branchesWithKey(ref, token, target.key());
+    GitLabPage<GitLabCommit> commitPage = client.commits(ref, token, commitSince);
+    String warning = null;
+    if (commitPage.truncated()) {
+      log.warn("GitLab 커밋 목록이 쪽 상한에서 잘림: projectId={}", target.projectId());
+      warning = COMMITS_TRUNCATED_WARNING;
+    }
+    return new Fetched(mrs, branches, commitPage.items(), cursor, warning);
+  }
+
+  /**
+   * 이름에 프로젝트 키가 든 브랜치만 받는다 — 전체를 이름순 상한까지만 읽다 뒤쪽 브랜치를 놓치지 않게 GitLab {@code search} 로 좁힌다. GitLab
+   * search 가 대소문자를 무시하는지 문서가 밝히지 않는다. 그래서 첫 결과에 키가 입력 그대로의 대소문자로는 들어 있지 않은 이름이 있으면(= 서버가 대소문자를 무시함)
+   * 그것으로 끝내고, 아니면 소문자 키(브랜치는 {@code feat/wp-12} 처럼 소문자가 흔하다)로 한 번 더 조회해 이름으로 합친다 — 좁힌 결과가 빠뜨린 브랜치를
+   * 「사라졌다」고 지우지 않게.
+   */
+  private GitLabPage<GitLabBranch> branchesWithKey(GitLabRepoRef ref, String token, String key) {
+    GitLabPage<GitLabBranch> first = client.branches(ref, token, key);
+    String lower = key.toLowerCase(Locale.ROOT);
+    if (lower.equals(key) || first.items().stream().anyMatch(b -> !b.name().contains(key))) {
+      return first;
+    }
+    GitLabPage<GitLabBranch> second = client.branches(ref, token, lower);
+    Map<String, GitLabBranch> byName = new LinkedHashMap<>();
+    first.items().forEach(b -> byName.putIfAbsent(b.name(), b));
+    second.items().forEach(b -> byName.putIfAbsent(b.name(), b));
+    return new GitLabPage<>(
+        new ArrayList<>(byName.values()), first.truncated() || second.truncated());
+  }
+
+  /**
+   * MR 목록이 잘렸을 때 옮길 커서. 기본은 마지막으로 받은 MR 의 갱신 시각 {@code last} 지만, 다음 회차는 겹침({@link
+   * #CURSOR_OVERLAP})만큼 앞에서 읽으므로 {@code last - 겹침} 이 이번 조회 시작({@code mrSince}) 이하이면 — 한 분 안에 쪽
+   * 상한(1000건) 넘게 갱신돼 받은 MR 이 모두 겹침 구간 안일 때 — 다음 회차가 같은 구간을 되풀이해 영영 나아가지 못한다. 그럴 때는 겹침을 더해 다음 조회 시작이
+   * {@code last} 가 되게 한다(경계 시각과 정확히 같은 갱신 시각의 MR 이 쪽 상한을 넘겨 있을 때만 놓칠 수 있다). 결과는 {@code now} 를 넘지
+   * 않는다.
+   */
+  static Instant truncatedCursor(Instant last, Instant mrSince, Instant now) {
+    Instant cursor = last;
+    if (!last.minus(CURSOR_OVERLAP).isAfter(mrSince)) cursor = last.plus(CURSOR_OVERLAP);
+    return cursor.isAfter(now) ? now : cursor;
   }
 
   /** 조회 결과를 반영한다(트랜잭션 안) — 존재하는 이슈 번호만 이슈마다 행으로, MR 은 상태 전이 이력도 남긴다. */
@@ -344,8 +390,32 @@ public class DevLinkSyncService {
             }
           }
         });
+    // 받은 MR 마다 지금 맞은 이슈 밖의 같은 iid 행을 지운다 — 제목·소스 브랜치에서 이슈 키가 빠지거나 다른 이슈로 바뀐 MR 이 옛 이슈에 남지 않게.
+    // (이력(MR_*)은 그대로 둔다. 브랜치처럼 목록 전체가 아니라 받은 MR 만 보므로 잘린 목록에서도 안전하다.)
+    // 저장된 행은 한 번에 읽고, 어긋난 것만 지운다(MR 마다 DELETE 를 날리지 않는다 — 첫 회차는 MR 이 1000건까지 올 수 있다).
+    Map<Long, Set<Long>> stored =
+        repo.findMrIssueIds(
+            projectId, fetched.mergeRequests().stream().map(GitLabMergeRequest::iid).toList());
+    for (GitLabMergeRequest mr : fetched.mergeRequests()) {
+      Set<Long> storedIssues = stored.get(mr.iid());
+      if (storedIssues == null) continue;
+      Set<Long> matched = existingIssueIds(numbers.getOrDefault(mr, Set.of()), issueIds);
+      for (Long issueId : storedIssues) {
+        if (!matched.contains(issueId)) repo.deleteMrLink(issueId, mr.iid());
+      }
+    }
     // 잘린 목록에는 없는 브랜치가 실제로는 남아 있을 수 있다 — 완전한 목록일 때만 사라진 브랜치 행을 지운다.
     if (!fetched.branches().truncated()) repo.deleteBranchesNotIn(projectId, keepBranches);
+  }
+
+  /** 이슈 번호들 중 존재하는 이슈의 id 만(없는 번호는 무시) — 연결 저장과 같은 규칙으로 옛 행 정리 대상을 가린다. */
+  private static Set<Long> existingIssueIds(Set<Integer> nums, Map<Integer, Long> issueIds) {
+    Set<Long> out = new HashSet<>();
+    for (Integer n : nums) {
+      Long issueId = issueIds.get(n);
+      if (issueId != null) out.add(issueId);
+    }
+    return out;
   }
 
   /** MR 한 건을 그 이슈에 저장하고, 이전 상태와 다르면 전이 이력을 남긴다. */

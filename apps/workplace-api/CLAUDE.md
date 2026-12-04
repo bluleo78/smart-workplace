@@ -8,6 +8,8 @@ Smart Workplace 의 **모듈러 모놀리스 백엔드**. identity(인증·권�
 
 새 도메인 모듈을 추가할 때의 원칙: 같은 프로세스 안에 모듈로 추가하고, 다른 도메인 패키지를 직접 import 하지 않는다 (`global` 만 의존, 도메인 간 통신은 이벤트).
 
+예외(WP-2340): `devlink` 는 **읽기 전용 조회**를 위해 `agentruntime`(AI 저장소 토큰 — `AgentRepoCredentialService`·`AgentRepoCredentialRepository`·`RepoHosts`), `issue`(`IssueService.resolveAccessibleIssueId` 접근 확인·`IssueHistoryRepository`·`IssueHistoryEventType`·`IssueKeys` 이력 기록), `project`(`ProjectMemberRepository`·`MemberResponse` 멤버 AI 판별), `user`(`UserKind`)를 직접 import 한다. 이슈 접근 권한·이력 형식·토큰 선택 규칙을 두 군데 복제하지 않으려는 것이다 — 새 import 를 늘리지 말고, 늘어나면 global 포트로 돌린다.
+
 ## Commands
 
 ```bash

@@ -11,6 +11,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -204,6 +205,34 @@ public class DevLinkRepository {
                   keepNames.stream().map(DevLinkRepository::clip).toList()));
     }
     return dsl.deleteFrom(ISSUE_DEV_LINK).where(condition).execute();
+  }
+
+  /**
+   * 이 프로젝트에 저장된 MR 행의 iid → 이슈 id 집합 — {@code iids} 로 받은 MR 만. 한 번의 조회로 읽어, 이슈 키가 빠지거나 바뀐 MR 의 옛 행을
+   * 골라낼 때 쓴다 (받은 MR 마다 DELETE 를 날리지 않는다).
+   */
+  public Map<Long, Set<Long>> findMrIssueIds(long projectId, Collection<Long> iids) {
+    Map<Long, Set<Long>> out = new HashMap<>();
+    if (iids.isEmpty()) return out;
+    dsl.select(ISSUE_DEV_LINK.EXTERNAL_ID, ISSUE_DEV_LINK.ISSUE_ID)
+        .from(ISSUE_DEV_LINK)
+        .where(ISSUE_DEV_LINK.PROJECT_ID.eq(projectId))
+        .and(ISSUE_DEV_LINK.KIND.eq(MR))
+        .and(ISSUE_DEV_LINK.EXTERNAL_ID.in(iids.stream().map(String::valueOf).toList()))
+        .forEach(
+            r ->
+                out.computeIfAbsent(Long.parseLong(r.value1()), k -> new HashSet<>())
+                    .add(r.value2()));
+    return out;
+  }
+
+  /** 그 이슈의 MR(iid) 행 하나를 지운다 — 이슈 키가 빠지거나 바뀐 MR 의 옛 행 정리용. 이력(MR_*)은 건드리지 않는다. */
+  public void deleteMrLink(long issueId, long iid) {
+    dsl.deleteFrom(ISSUE_DEV_LINK)
+        .where(ISSUE_DEV_LINK.ISSUE_ID.eq(issueId))
+        .and(ISSUE_DEV_LINK.KIND.eq(MR))
+        .and(ISSUE_DEV_LINK.EXTERNAL_ID.eq(String.valueOf(iid)))
+        .execute();
   }
 
   /**
