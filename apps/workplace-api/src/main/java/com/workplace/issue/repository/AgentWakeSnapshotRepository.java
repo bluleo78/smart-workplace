@@ -148,8 +148,12 @@ public class AgentWakeSnapshotRepository {
    * 이 프로젝트(닫힌 이슈 포함, 삭제된 이슈 제외)에서 남이 나를 멘션한 마지막 글의 시각 — 챗 글은 저장된 mentions 배열, 댓글은 본문의 {@code <@id>}
    * 토큰으로 본다({@code IssueRepository.issuePosts} 와 같은 판정). 시각은 쓴 시각과 고친 시각 중 늦은 쪽 — 고쳐서 멘션을 넣어도 지문이
    * 바뀌게. 없으면 null.
+   *
+   * <p>since 이후에 쓴 글만 본다(WP-2328 리뷰 후속) — 감시 창이 AI·회차마다 부르므로 프로젝트의 모든 글을 LIKE·jsonb 로 훑지 않게, 이슈마다
+   * (issue_id, created_at)·(thread_id, created_at) 색인의 범위로 좁힌다. 고친 시각이 아니라 쓴 시각으로 자르는 것은 그래야 색인을 타기
+   * 때문이다 — since 전에 쓴 글을 고쳐 멘션을 넣는 경우는 놓친다(주기 확인이 메운다).
    */
-  public OffsetDateTime lastMentionAt(long projectId, long agentId) {
+  public OffsetDateTime lastMentionAt(long projectId, long agentId, OffsetDateTime since) {
     OffsetDateTime chat =
         dsl.select(DSL.max(DSL.greatest(CHAT_MESSAGE.CREATED_AT, CHAT_MESSAGE.EDITED_AT)))
             .from(CHAT_MESSAGE)
@@ -161,6 +165,7 @@ public class AgentWakeSnapshotRepository {
             .and(ISSUE.DELETED_AT.isNull())
             .and(CHAT_MESSAGE.AUTHOR_ID.ne(agentId))
             .and(CHAT_MESSAGE.DELETED_AT.isNull())
+            .and(CHAT_MESSAGE.CREATED_AT.ge(since))
             .and(
                 DSL.condition(
                     "{0} @> {1}",
@@ -175,6 +180,7 @@ public class AgentWakeSnapshotRepository {
             .and(ISSUE.DELETED_AT.isNull())
             .and(ISSUE_COMMENT.AUTHOR_ID.ne(agentId))
             .and(ISSUE_COMMENT.DELETED_AT.isNull())
+            .and(ISSUE_COMMENT.CREATED_AT.ge(since))
             .and(ISSUE_COMMENT.BODY.contains(MentionParser.token(agentId)))
             .fetchOne(0, OffsetDateTime.class);
     return later(chat, comment);

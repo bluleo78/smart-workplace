@@ -13,6 +13,7 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.WORKFLOW_VERSION;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -22,6 +23,7 @@ import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.MentionParser;
 import com.workplace.issue.service.AgentWakeSnapshotSourceImpl;
+import com.workplace.issue.service.IssueClock;
 import com.workplace.issue.workflow.repository.WorkflowRunRepository;
 import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.CreateProjectRequest;
@@ -75,6 +77,7 @@ class AgentWakeSnapshotSourceTest extends IntegrationTestBase {
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper om;
   @Autowired JwtTokenProvider jwt;
+  @Autowired IssueClock issueClock;
 
   private long pm;
   private long agent;
@@ -94,6 +97,8 @@ class AgentWakeSnapshotSourceTest extends IntegrationTestBase {
     // 깨우기 스냅샷은 AI 가 읽을 수 있는 프로젝트만 모으므로 기본 시드는 AI 를 멤버로 둔다.
     projectService.addMember(pm, key, new AddMemberRequest(agent, "MEMBER"));
     TenantContext.set(1L);
+    // mention 줄은 「지금」부터 30일 안에 쓴 글만 보므로, 시드 시각(T0 근처)이 그 안에 들게 지금을 T0 다음 날로 고정한다.
+    doReturn(T0.plusDays(1).toInstant()).when(issueClock).now();
   }
 
   @Test
@@ -261,6 +266,40 @@ class AgentWakeSnapshotSourceTest extends IntegrationTestBase {
     comment(open, other, "확인 부탁 <@" + agent + ">", T0.plusMinutes(4));
     assertThat(lines(collect(null), "mention|"))
         .containsExactly("mention|" + T0.plusMinutes(4).toInstant());
+  }
+
+  @Test
+  @DisplayName("mention 줄은 지금부터 30일 안에 쓴 글만 본다 — 그보다 오래된 멘션은 빈 칸(프로젝트의 모든 글을 훑지 않게)")
+  void mentionWindow() {
+    long i = issue(projectId, "DONE");
+    // 지금 = T0+1일 → 기간 시작 = T0-29일. 그 전에 쓴 멘션 챗·댓글은 보지 않는다.
+    chat(i, other, T0.minusDays(30), List.of(agent));
+    comment(i, other, "오래된 멘션 " + MentionParser.token(agent), T0.minusDays(29).minusMinutes(1));
+    assertThat(lines(collect(null), "mention|")).containsExactly("mention|");
+
+    comment(i, other, "기간 안 멘션 " + MentionParser.token(agent), T0.minusDays(29));
+    assertThat(lines(collect(null), "mention|"))
+        .containsExactly("mention|" + T0.minusDays(29).toInstant());
+  }
+
+  @Test
+  @DisplayName("노드 담당만 넘겨받은 이슈(이슈 담당·진행 행 없음)도 남의 글이 오면 post 줄이 생긴다")
+  void postForTurnOnlyIssue() {
+    long wf = publish(projectId);
+    long i = issue(projectId, "TODO");
+    Instant entered = Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS);
+    long run =
+        runRepository
+            .insertRun(i, versionOf(wf), "RUNNING", "dev", "{}", pm, entered.minusSeconds(600))
+            .orElseThrow()
+            .id();
+    runRepository.insertNodeRun(run, "dev", 1, "ACTIVE", List.of(agent), List.of(), false, entered);
+    assertThat(lines(collect(null), "issue|")).isEmpty();
+    assertThat(lines(collect(null), "post|")).isEmpty();
+
+    chat(i, other, T0.plusMinutes(2), List.of());
+    assertThat(lines(collect(null), "post|"))
+        .containsExactly("post|" + keyOf(i) + "|" + T0.plusMinutes(2).toInstant());
   }
 
   @Test
