@@ -107,7 +107,9 @@ export function runExternalDriver({ name, command, setup }) {
     wakeCheck: agentDir ? () => wakeCheck({ scriptsDir: scripts, agentDir, projectKey, queue: queueOfArgv(process.argv.slice(2)) }) : undefined,
     onWakeCheck: agentDir
       ? (r) => {
-          if (!exiting) log(wakeCheckMessage(r))
+          // 알릴 것이 없으면(일하는 중 none — 리뷰 후속) wakeCheckMessage 가 undefined 다.
+          const message = wakeCheckMessage(r)
+          if (!exiting && message) log(message)
         }
       : undefined,
   })
