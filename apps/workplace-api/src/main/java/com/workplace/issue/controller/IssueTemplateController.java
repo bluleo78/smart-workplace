@@ -21,7 +21,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 프로젝트 이슈 템플릿(WP-2310) REST API. 조회는 구성원(project:read), 변경은 OWNER(project:manage). */
+/**
+ * 프로젝트 이슈 템플릿(WP-2310) REST API. 조회는 구성원(project:read), 추가·고치기·삭제는 구성원 쓰기 권한(project:write)이고 서비스가
+ * OWNER·만든 사람 구간을 가른다(WP-2355), 순서 저장은 OWNER(project:manage).
+ */
 @RestController
 @RequestMapping("/api/v1/projects/{key}/issue-templates")
 @RequiredArgsConstructor
@@ -39,7 +42,7 @@ public class IssueTemplateController {
 
   /** 템플릿 추가. */
   @PostMapping
-  @RequirePermission("project:manage")
+  @RequirePermission("project:write")
   public ResponseEntity<IssueTemplateResponse> create(
       Authentication auth,
       @PathVariable String key,
@@ -49,7 +52,7 @@ public class IssueTemplateController {
 
   /** 템플릿 고치기. */
   @PatchMapping("/{id}")
-  @RequirePermission("project:manage")
+  @RequirePermission("project:write")
   public ResponseEntity<IssueTemplateResponse> update(
       Authentication auth,
       @PathVariable String key,
@@ -60,7 +63,7 @@ public class IssueTemplateController {
 
   /** 템플릿 삭제. */
   @DeleteMapping("/{id}")
-  @RequirePermission("project:manage")
+  @RequirePermission("project:write")
   public ResponseEntity<Void> delete(
       Authentication auth, @PathVariable String key, @PathVariable Long id) {
     service.delete((Long) auth.getPrincipal(), key, id);

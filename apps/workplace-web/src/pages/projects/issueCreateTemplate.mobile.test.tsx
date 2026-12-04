@@ -26,11 +26,11 @@ const BUG_LABEL = createLabel({ id: 501, name: '버그', colorToken: 'RED' })
 
 const FUNC = {
   id: 11, projectId: 1, typeId: BUG_TYPE, name: '기능 결함', body: '기능 결함 본문', defaultPriority: 'HIGH' as const,
-  isDefault: true, position: 0, labels: [{ id: 501, name: '버그', colorToken: 'RED' }],
+  isDefault: true, position: 0, labels: [{ id: 501, name: '버그', colorToken: 'RED' }], createdBy: null, viewerCanManage: true,
 } satisfies IssueTemplateResponse
 const PERF = {
   id: 12, projectId: 1, typeId: BUG_TYPE, name: '성능 결함', body: '성능 결함 본문', defaultPriority: null,
-  isDefault: false, position: 1, labels: [],
+  isDefault: false, position: 1, labels: [], createdBy: null, viewerCanManage: true,
 } satisfies IssueTemplateResponse
 
 function createApi() {

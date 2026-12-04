@@ -184,6 +184,22 @@ public class IssueTemplateRecord extends UpdatableRecordImpl<IssueTemplateRecord
         return (OffsetDateTime) get(10);
     }
 
+    /**
+     * Setter for <code>public.issue_template.created_by</code>. 만든 사람(user.id).
+     * NULL = 이전 데이터이거나 탈퇴한 사용자 — OWNER·ADMIN 만 수정·삭제
+     */
+    public void setCreatedBy(Long value) {
+        set(11, value);
+    }
+
+    /**
+     * Getter for <code>public.issue_template.created_by</code>. 만든 사람(user.id).
+     * NULL = 이전 데이터이거나 탈퇴한 사용자 — OWNER·ADMIN 만 수정·삭제
+     */
+    public Long getCreatedBy() {
+        return (Long) get(11);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -207,7 +223,7 @@ public class IssueTemplateRecord extends UpdatableRecordImpl<IssueTemplateRecord
     /**
      * Create a detached, initialised IssueTemplateRecord
      */
-    public IssueTemplateRecord(Long id, Long tenantId, Long projectId, Long typeId, String name, String body, String defaultPriority, Boolean isDefault, Integer position, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+    public IssueTemplateRecord(Long id, Long tenantId, Long projectId, Long typeId, String name, String body, String defaultPriority, Boolean isDefault, Integer position, OffsetDateTime createdAt, OffsetDateTime updatedAt, Long createdBy) {
         super(IssueTemplate.ISSUE_TEMPLATE);
 
         setId(id);
@@ -221,6 +237,7 @@ public class IssueTemplateRecord extends UpdatableRecordImpl<IssueTemplateRecord
         setPosition(position);
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
+        setCreatedBy(createdBy);
         resetTouchedOnNotNull();
     }
 }

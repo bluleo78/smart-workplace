@@ -237,7 +237,7 @@ export default function ProjectSettingsPage() {
 
           <IssueTypeManagement projectKey={key} isOwner={isOwner} />
           {/* 이슈 템플릿(WP-2310) — 유형에 딸린 것이라 「이슈 유형」 바로 아래 */}
-          <IssueTemplateManagement projectKey={key} isOwner={isOwner} />
+          <IssueTemplateManagement projectKey={key} isOwner={isOwner} isMember={isMember || isOwner} />
 
           <CustomFieldManagement projectKey={key} isOwner={isOwner} />
 
