@@ -64,7 +64,7 @@ async function fixture(t) {
   const prs = join(root, 'prs.json');
   writeFileSync(prs, '[{"number":7,"headRefOid":"' + 'c'.repeat(40) + '","checks":"PASS","mergeable":"MERGEABLE","reviewDecision":null}]');
   const fakeRepo = join(root, 'fake-gw-repo');
-  writeFileSync(fakeRepo, '#!/bin/sh\n[ -z "$FAKE_REPO_FAIL" ] || exit 1\n[ -z "$FAKE_REPO_SLEEP" ] || exec sleep "$FAKE_REPO_SLEEP"\ncat "$FAKE_PRS"\n');
+  writeFileSync(fakeRepo, '#!/bin/sh\n[ -z "$FAKE_REPO_FAIL" ] || exit 1\nif [ "$1" = kind ]; then\n  echo "${FAKE_REPO_KIND:-github}"\n  exit 0\nfi\n[ -z "$FAKE_REPO_SLEEP" ] || sleep "$FAKE_REPO_SLEEP"\ncat "$FAKE_PRS"\n');
   chmodSync(fakeRepo, 0o755);
   const srv = await fakeServer();
   t.after(() => {
@@ -360,6 +360,46 @@ test('gw-repo 가 제한 시간을 넘기면 unknown repo, git 이 멈추면 unk
   const g = await f.check({ PATH: fakeBin + ':' + process.env.PATH, GW_WAKE_LOOKUP_TIMEOUT: '1' });
   assert.equal(g.stdout, 'unknown git');
   assert.ok(Date.now() - t1 < 6000, '제한 시간 안에 끝나야 한다');
+});
+
+// WP-2374 — gitlab 기본 제한(18)과 나머지 제한의 합이 loop.js 의 wake-check 제한(45초)보다 작아야 한다. 파일을 읽어 확인한다(느린 시험 아님).
+test('gw-wake-check 의 gitlab 기본 제한은 18 이고 제한 합이 loop.js WAKE_CHECK_TIMEOUT_MS 보다 작다', () => {
+  const src = readFileSync(join(scripts, 'gw-wake-check'), 'utf8');
+  const m = src.match(/^REPO_TIMEOUT_GITLAB=\$\{GW_WAKE_REPO_GITLAB_TIMEOUT:-(\d+)\}/m);
+  assert.ok(m, '기본값 줄을 찾아야 한다');
+  const gitlab = Number(m[1]);
+  assert.equal(gitlab, 18);
+  const loop = readFileSync(join(here, '..', 'genia', 'loop.js'), 'utf8');
+  const lm = loop.match(/WAKE_CHECK_TIMEOUT_MS = (\d+) \* 1000/);
+  assert.ok(lm, 'WAKE_CHECK_TIMEOUT_MS 를 찾아야 한다');
+  // 서버 요청 10 + kind 5 + gitlab pr-list + ls-remote 10.
+  assert.ok(10 + 5 + gitlab + 10 < Number(lm[1]), '제한 합이 호출자 제한보다 작아야 한다');
+});
+
+// WP-2374 — repo 조회 제한은 종류별: gitlab 은 GW_WAKE_REPO_GITLAB_TIMEOUT(기본 18), 그 밖은 10, 명시 GW_WAKE_LOOKUP_TIMEOUT 이 우선.
+test('kind=gitlab 이면 repo 조회 제한이 GW_WAKE_REPO_GITLAB_TIMEOUT — 3초 걸리는 pr-list 가 6초 제한은 통과, 1초 제한은 skipped repo', async (t) => {
+  const f = await fixture(t);
+  const slow = { FAKE_REPO_KIND: 'gitlab', FAKE_REPO_SLEEP: '3' };
+  const ok = await f.record({ ...slow, GW_WAKE_REPO_GITLAB_TIMEOUT: '6' });
+  assert.equal(ok.stdout, 'recorded');
+  assert.equal(existsSync(f.snap), true);
+  const bad = await f.record({ ...slow, GW_WAKE_REPO_GITLAB_TIMEOUT: '1' });
+  assert.equal(bad.stdout, 'skipped repo');
+});
+
+test('kind=github 이면 GitLab 제한이 적용되지 않고 repo 조회 제한은 10초', async (t) => {
+  const f = await fixture(t);
+  const t0 = Date.now();
+  const r = await f.record({ FAKE_REPO_KIND: 'github', FAKE_REPO_SLEEP: '13', GW_WAKE_REPO_GITLAB_TIMEOUT: '100' });
+  assert.equal(r.stdout, 'skipped repo');
+  const took = Date.now() - t0;
+  assert.ok(took >= 9000 && took < 12500, '10초 제한에서 끊겨야 한다: ' + took);
+});
+
+test('GW_WAKE_LOOKUP_TIMEOUT 이 있으면 kind=gitlab 이어도 그 제한이 우선', async (t) => {
+  const f = await fixture(t);
+  const r = await f.record({ FAKE_REPO_KIND: 'gitlab', FAKE_REPO_SLEEP: '3', GW_WAKE_REPO_GITLAB_TIMEOUT: '6', GW_WAKE_LOOKUP_TIMEOUT: '1' });
+  assert.equal(r.stdout, 'skipped repo');
 });
 
 test('gw-repo pr-list 가 빈 출력이면 unknown repo', async (t) => {

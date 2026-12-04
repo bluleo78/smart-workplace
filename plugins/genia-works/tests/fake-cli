@@ -6,6 +6,8 @@ const { appendFileSync, readFileSync, existsSync } = require('node:fs');
 const { basename } = require('node:path');
 
 const name = basename(process.argv[1]);
+// FAKE_CLI_PIDS — 이 파일에 자기 pid 를 한 줄 적는다(gw-repo 가 끝난 뒤 가짜 CLI 가 남았는지 보는 시험용).
+if (process.env.FAKE_CLI_PIDS) appendFileSync(process.env.FAKE_CLI_PIDS, `${process.pid}\n`);
 const args = process.argv.slice(2);
 const inputAt = args.indexOf('--input');
 const input = inputAt >= 0 && existsSync(args[inputAt + 1]) ? readFileSync(args[inputAt + 1], 'utf8') : null;
@@ -30,6 +32,9 @@ const key = Object.keys(replies)
   .filter((k) => line.startsWith(k))
   .sort((a, b) => b.length - a.length)[0];
 const r = key ? replies[key] : {};
+// FAKE_CLI_DELAY(ms) — 호출마다 이만큼 자고 응답한다(병렬 조회가 순차보다 빠른지 재는 시험용). 응답의 delay(ms)가 있으면 그 값이 우선한다.
+const delay = r.delay !== undefined ? r.delay : Number(process.env.FAKE_CLI_DELAY || 0);
+if (delay > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
 if (r.out !== undefined) process.stdout.write(typeof r.out === 'string' ? r.out : JSON.stringify(r.out));
 if (r.err) process.stderr.write(r.err);
 process.exit(r.code ?? 0);

@@ -32,8 +32,13 @@
 #   yield|<이슈 키>                                                 MAIN/.work-loop/state/notes/*.md 에 「양보:」 줄이 있는 것
 # 로컬 due: notes 중 「마지막 완료 단계: 백그라운드:」 인 파일의 「끝날 시각:」 — YYYY-MM-DD HH:MM·ISO 면 KST(+09:00, 오프셋이 있으면 그것),
 #   HH:MM 만이면 기록 시각의 KST 날짜에 붙인다. 못 읽으면 기록 시각(다음 판정에서 바로 깨운다).
-# 로컬 조회(gw-repo pr-list·git ls-remote)는 각각 10초 안에 끝나야 한다 — 넘으면 repo·git 실패. record 의 상태 파일 쓰기 실패는 skipped state.
-# 테스트 훅(운영에서 쓰지 않는다): GW_WAKE_REPO(gw-repo 대신 부를 명령) · GW_WAKE_NOW(지금 에포크) · GW_WAKE_LOOKUP_TIMEOUT(조회 제한 초, 기본 10).
+# 로컬 조회(gw-repo pr-list·git ls-remote)는 제한 안에 끝나야 한다 — 넘으면 repo·git 실패. record 의 상태 파일 쓰기 실패는 skipped state.
+#   git ls-remote 는 10초. gw-repo pr-list 는 저장소 종류(gw-repo kind, 5초 제한)에 따라 다르다 — gitlab 은 MR 마다 조회해 느리므로 18초,
+#   github 이거나 종류를 못 읽으면 10초. GW_WAKE_LOOKUP_TIMEOUT 이 설정돼 있으면 종류와 무관하게 두 조회 모두 그 값이다.
+# 제한 합(최악): 서버 요청 10 + kind 5 + gitlab pr-list 18 + ls-remote 10 = 43초 < genia/loop.js WAKE_CHECK_TIMEOUT_MS 45초.
+#   호출자(loop.js)가 45초에 이 스크립트를 죽이기 전에 스스로 실패를 알리려고, gitlab 제한을 30초가 아니라 18초로 둔다.
+# 테스트 훅(운영에서 쓰지 않는다): GW_WAKE_REPO(gw-repo 대신 부를 명령) · GW_WAKE_NOW(지금 에포크) · GW_WAKE_LOOKUP_TIMEOUT(조회 제한 초, 기본 10)
+#   · GW_WAKE_REPO_GITLAB_TIMEOUT(gitlab 저장소의 pr-list 제한 초, 기본 18).
 # 키는 gw_identity_key → gw_api_request(curl 설정 표준 입력)로만 쓰고 인자·출력·파일에 남기지 않는다.
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/gw-lib.sh"
@@ -153,7 +158,14 @@ collect_local() {
   L_DUE=-
   [ -d "$MAIN" ] || { FAIL=git; return 1; }
   _w_repo=${GW_WAKE_REPO:-$here/gw-repo}
-  limited "$LOOKUP_TIMEOUT" "$MAIN" "$_w_repo" pr-list || { FAIL=repo; return 1; }
+  # pr-list 제한 — 명시 GW_WAKE_LOOKUP_TIMEOUT 이 우선, 아니면 gitlab 은 긴 제한, 그 밖·종류 조회 실패는 기본 제한.
+  _w_rt=$LOOKUP_TIMEOUT
+  if [ "$LOOKUP_TIMEOUT_SET" = 0 ]; then
+    if limited 5 "$MAIN" "$_w_repo" kind && [ "$LIM_OUT" = gitlab ]; then
+      _w_rt=$REPO_TIMEOUT_GITLAB
+    fi
+  fi
+  limited "$_w_rt" "$MAIN" "$_w_repo" pr-list || { FAIL=repo; return 1; }
   _w_prs=$LIM_OUT
   # 빈 응답은 읽지 못한 것이다(정상이면 빈 배열 [] 이 온다).
   [ -n "$_w_prs" ] || { FAIL=repo; return 1; }
@@ -267,7 +279,19 @@ NEXT_AFTER=1200
 # pending 이 유효한 시간(45분) — 초.
 PENDING_TTL=2700
 LOOKUP_TIMEOUT=${GW_WAKE_LOOKUP_TIMEOUT:-10}
-case "$LOOKUP_TIMEOUT" in '' | *[!0-9]* | 0) LOOKUP_TIMEOUT=10 ;; esac
+LOOKUP_TIMEOUT_SET=0
+case "$LOOKUP_TIMEOUT" in
+  '' | *[!0-9]* | 0) LOOKUP_TIMEOUT=10 ;;
+  *)
+    # 유효한 값이 명시돼 있으면 repo 종류별 제한보다 우선한다.
+    if [ -n "${GW_WAKE_LOOKUP_TIMEOUT:-}" ]; then
+      LOOKUP_TIMEOUT_SET=1
+    fi
+    ;;
+esac
+# gitlab 저장소의 pr-list 제한(초) — 유효한 양수가 아니면 18.
+REPO_TIMEOUT_GITLAB=${GW_WAKE_REPO_GITLAB_TIMEOUT:-18}
+case "$REPO_TIMEOUT_GITLAB" in '' | *[!0-9]* | 0) REPO_TIMEOUT_GITLAB=18 ;; esac
 NOW=${GW_WAKE_NOW:-$(date +%s)}
 case "$NOW" in '' | *[!0-9]*) NOW=$(date +%s) ;; esac
 
