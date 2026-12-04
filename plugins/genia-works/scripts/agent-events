@@ -64,7 +64,8 @@
 #   결과는 events.log 에 「clear <키> sent|would|failed|skipped-human」 한 줄. 넣었으면 그 칸의 idle 기록을 지금부터 다시 센다(화면이 바뀐다).
 # agent-events sweep-loop <AI 폴더> — run 이 뒤에서 띄우는 주기 점검(따로 된 프로세스). run 이 끝나며 신호를 보내면 자기가 띄운 sweep(과 그 poke)까지 끝낸다.
 #   하트비트(WP-2330): 쉬기 전마다 <AI 폴더>/state/sweep-beat 에 지금 시각(에포크 한 줄)을 쓴다 — sweep 이 실행기가 claude 가 아니라 일찍 끝나도 감시 창이 살아 있음이 남는다.
-#   sweep 도 마지막 기다림 직전과 판정마다 쓴다(칸마다 poke 를 띄운 뒤라, 또는 판정이 느려 한 바퀴가 긴 경우도 살아 있음이 갱신된다).
+#   그래서 하트비트는 정상이면 GW_IDLE_SWEEP_SEC(기본 300초 = 5분)마다 새로 쓰인다. sweep 도 칸 고리를 마친 뒤 뒤에서 띄운 poke 를 기다리기 전에 한 번 쓴다 —
+#   판정(judge)은 칸마다 뒤에서 도는 poke 안에서 하므로 판정이 느려도 하트비트를 막지 않는다.
 #   wake-next 판정 경로(WP-2330): 넘겨받은 칸(state/wake-next-<키>)은 1시간 기록 대신 시각이 지났을 때 judge(gw-wake-check)로 깨울지 정한다 —
 #   none 이면 wake-next 를 다음 시각으로 고치고(그사이 지워졌으면 쓰지 않음) /loop 를 넣지 않으며, 그 밖은 poke 를 부른다(wake-next 는 poke 가 /loop 를 넣을 때 지운다 — 못 넣으면 남아 다음 sweep 이 다시 한다).
 #   이슈 키 없는 poke 도 같은 판정을 키 잠금 앞에서 하되, 칸이 idle 이 아니면 판정 없이 「poke <키> handed-not-idle」로 끝나고 none 이면 「poke <키> wakecheck-none」으로 끝난다.
@@ -636,7 +637,9 @@ stamp_now() {
 }
 
 # judge <키> — 넘겨받은 칸을 깨울지 모델 없이 판정한다(WP-2330). gw-wake-check(GW_WAKE_CHECK, 테스트 훅)의 `check <키>` 첫 줄을 읽는다.
-#   none 이면 wake-next-<키> 를 판정기가 알려 준 다음 시각(못 읽으면 지금+1200초)으로 고치고 서버에 IDLE+다음 확인 시각을 알린 뒤 1(깨우지 않음).
+#   none 이면 wake-next-<키> 를 판정기가 알려 준 다음 시각(못 읽으면 지금+1200초 — 서버에도 그 시각을 ISO 로 알린다)으로 고치고 서버에 IDLE+다음 확인 시각을 알린 뒤 1(깨우지 않음).
+#   그 기록은 키 잠금(poke-<키>.lock) 안에서 한다 — poke 가 /loop 를 넣고 wake-next 를 지우는 것도 같은 잠금 안이라, 잠금 밖에서 쓰면 방금 깨운 칸의
+#   wake-next 를 되살려 일하는 칸을 IDLE 로 덮을 수 있다(WP-2330 리뷰 후속). 잠금을 못 잡으면 다른 poke 가 넣는 중이니 쓰지 않는다. 판정과 서버 보고는 잠금 밖에서 한다(poke 설명).
 #   그 밖(work·unknown·빈 출력·모르는 낱말)은 판정을 믿지 않고 깨운다 — 0(wake-next 는 그대로 둔다. poke 가 /loop 를 넣으면 그때 지운다). 어느 쪽이든 events.log 에 wakecheck 한 줄을 남긴다.
 judge() {
   jd_key=$1
@@ -648,10 +651,15 @@ judge() {
     none)
       jd_iso=${jd_rest#* }
       [ "$jd_iso" != "$jd_rest" ] || jd_iso=
-      jd_e=$(gw_iso_to_epoch "$jd_iso") || jd_e=$(( $(date +%s) + 1200 ))
+      # 시각을 못 읽으면(없음·깨짐) 지금+1200초로 하고, 서버에 보낼 ISO 도 그 시각으로 채운다 — 시각 없는 IDLE 은 서버의 다음 확인 시각을 비운다(리뷰 후속).
+      if ! jd_e=$(gw_iso_to_epoch "$jd_iso"); then
+        jd_e=$(( $(date +%s) + 1200 ))
+        jd_iso=$(gw_epoch_to_iso "$jd_e") || jd_iso=
+      fi
       # 판정하는 사이 칸이 /loop 로 깨어 wake-next 를 지웠으면(없으면) 다시 쓰지도 서버에 알리지도 않는다 — 일하는 칸을 IDLE 로 덮지 않게(최종 리뷰).
-      if [ -f "$state/wake-next-$jd_key" ]; then
-        printf '%s\n' "$jd_e" > "$state/wake-next-$jd_key"
+      # 확인과 쓰기만 키 잠금 안(하위 셸 — 끝나면 잠금이 풀린다)에서 한다 — poke 가 /loop 를 넣고 지우는 것과 엇갈리지 않게.
+      # 서버 보고(gw-status, 최대 ~10초)는 잠금 밖에서 한다 — 그동안 온 같은 키 알림 poke 가 3초 재시도 뒤 알림을 잃지 않게(코드 리뷰).
+      if (gw_dir_lock "$state/poke-$jd_key.lock" 30 && [ -f "$state/wake-next-$jd_key" ] && printf '%s\n' "$jd_e" > "$state/wake-next-$jd_key"); then
         GENIA_WORKS_PROJECT="$jd_key" GENIA_WORKS_AS="$name" "${GW_STATUS:-$here/gw-status}" IDLE "" "$jd_iso" </dev/null >/dev/null 2>&1
       fi
       note wakecheck "$jd_key" none "$jd_rest"
@@ -765,6 +773,9 @@ guard_child_alive() {
 }
 
 # stale_sec — 하트비트·sweep-served 가 낡았다고 볼 나이(초)를 낸다 = max(GW_SWEEP_STALE_SEC(기본 600), 2×GW_IDLE_SWEEP_SEC(기본 300)+여유 60).
+# 기본 660초의 근거(WP-2330 리뷰 후속): 정상 loop 도 하트비트 사이가 「쉬기 간격(300초) + sweep 한 번 시간」이라 한 간격(300초)으로는 늘 아슬하다.
+# 두 간격을 기다려 sweep 한 번이 느려도(칸 목록·/clear 가 tmux 를 기다림) 죽이지 않고, 여유 60초는 지킴이가 살피는 주기(GW_SWEEP_GUARD_SEC 60초)만큼이다 —
+# 지킴이가 막 낡기 전에 보고 다음 확인까지 60초를 더 기다릴 수 있어서다. 줄이면 바쁜 머신에서 멀쩡한 loop 를 죽이고, 늘리면 멈춘 loop 를 늦게 잡을 뿐(그동안 1시간 안전 깨우기도 sweep 이 맡아 멈춘다).
 # sweep 간격을 늘려도 정상 loop 가 낡게 읽히지 않게 한다. 여유(GW_SWEEP_MARGIN_SEC)는 테스트가 줄이는 데 쓴다. 지킴이와 넘기기(handoff)가 같은 값을 쓴다.
 stale_sec() {
   st_a=${GW_SWEEP_STALE_SEC:-600}
