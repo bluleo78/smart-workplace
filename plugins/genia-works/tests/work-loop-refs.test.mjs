@@ -1,0 +1,110 @@
+// WP-2333 work-loop 참조 파일 검사 — SKILL.md 의 「읽는 때 표」·`→ 읽기:` 줄이 가리키는 ref-*.md 와 절 이름이 실제로 맞는지,
+// SKILL.md 가 커지지 않았는지, 다른 문서가 SKILL.md 「절 이름」으로 가리키는 곳이 아직 닿는지 본다.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+const dir = new URL('../skills/work-loop/', import.meta.url).pathname;
+const repoRoot = new URL('../../../', import.meta.url).pathname;
+const read = (name) => readFileSync(join(dir, name), 'utf8');
+// 절 이름은 본문에서 `·** 로 꾸며 적힌 수 있어(예: `@username`) 꾸밈을 뺀 글에서 찾는다.
+const plain = (text) => text.replace(/[`*]/g, '');
+const skill = read('SKILL.md');
+const refNames = readdirSync(dir).filter((n) => /^ref-.*\.md$/.test(n)).sort();
+// 「…」 로 적은 절 이름을 모두 뽑는다.
+const names = (text) => [...text.matchAll(/「([^」]+)」/g)].map((m) => m[1]);
+
+// 표 구역(마커 사이)의 데이터 행 — { file, sections } 목록.
+function tableRows() {
+  const m = /<!-- 읽는 때 표 -->\n([\s\S]*?)\n<!-- \/읽는 때 표 -->/.exec(skill);
+  assert.ok(m, 'SKILL.md 에 읽는 때 표 마커가 없다');
+  return m[1].split('\n').filter((l) => /^\| .* \| `ref-/.test(l)).map((l) => {
+    const cells = l.split('|').map((c) => c.trim());
+    return { file: cells[2].replace(/`/g, ''), sections: cells[3].split(',').map((s) => s.trim()).filter(Boolean) };
+  });
+}
+
+// `→ 읽기:` 줄 — { file, sections } 목록.
+function routingLines() {
+  return skill.split('\n').filter((l) => l.startsWith('→ 읽기:')).map((l) => {
+    const file = /`(ref-[\w-]+\.md)`/.exec(l)?.[1];
+    assert.ok(file, `라우팅 줄에 파일이 없다: ${l.slice(0, 60)}`);
+    return { file, sections: names(l.slice(l.indexOf(file))) };
+  });
+}
+
+test('읽는 때 표: 각 행의 파일이 있고 그 행의 절 이름이 모두 그 파일 본문에 있다', () => {
+  const rows = tableRows();
+  assert.ok(rows.length > 0);
+  for (const { file, sections } of rows) {
+    const text = plain(read(file)); // 파일이 없으면 여기서 던진다
+    for (const s of sections) assert.ok(text.includes(plain(s)), `${file} 에 「${s}」 가 없다`);
+  }
+});
+
+test('읽는 때 표: 표에 없는 ref-*.md 가 폴더에 없다', () => {
+  const inTable = new Set(tableRows().map((r) => r.file));
+  for (const n of refNames) assert.ok(inTable.has(n), `${n} 가 표에 없다`);
+  for (const f of inTable) assert.ok(refNames.includes(f), `표의 ${f} 가 폴더에 없다`);
+});
+
+// 표 칸은 파일별 대표 절 이름만 적는다(SKILL.md 크기 때문) — 라우팅 줄 합집합의 부분집합이면 된다.
+test('읽는 때 표: 파일마다 절 칸이 라우팅 줄들의 절 이름 합집합의 부분집합이다', () => {
+  const union = {};
+  for (const { file, sections } of routingLines()) {
+    union[file] ??= new Set();
+    for (const s of sections) union[file].add(s);
+  }
+  for (const { file, sections } of tableRows()) {
+    assert.ok(sections.length > 0, `${file} 표 칸이 비었다`);
+    for (const s of sections) assert.ok(union[file]?.has(s), `${file} 표의 「${s}」 가 라우팅 줄에 없다`);
+  }
+});
+
+test('SKILL.md 는 45,000 바이트를 넘지 않는다', () => {
+  assert.ok(statSync(join(dir, 'SKILL.md')).size <= 45000);
+});
+
+test('→ 읽기: 줄마다 적힌 파일이 있고 그 줄의 절 이름이 그 파일에 있다', () => {
+  const lines = routingLines();
+  assert.ok(lines.length > 0);
+  for (const { file, sections } of lines) {
+    const text = plain(read(file));
+    assert.ok(sections.length > 0, `${file} 라우팅 줄에 절 이름이 없다`);
+    for (const s of sections) assert.ok(text.includes(plain(s)), `${file} 에 「${s}」 가 없다`);
+  }
+});
+
+// plugins/genia-works 아래 모든 .md(tests·node_modules 제외)를 모은다.
+function mdFiles(root) {
+  const out = [];
+  for (const e of readdirSync(root, { withFileTypes: true })) {
+    if (e.name === 'tests' || e.name === 'node_modules') continue;
+    const p = join(root, e.name);
+    if (e.isDirectory()) out.push(...mdFiles(p));
+    else if (e.name.endsWith('.md')) out.push(p);
+  }
+  return out;
+}
+
+// 다른 문서가 `SKILL.md 「절 이름」` 으로 가리키는 곳 — SKILL.md 본문에 그 이름이 있어야 닿는다.
+// 접두 이름(예: 「이슈 만들기·담당 바꾸기」)은 더 긴 절 이름의 앞부분이라 부분 문자열로 본다.
+test('SKILL.md 「절 이름」 참조는 SKILL.md 본문(라우팅 줄 포함)에서 찾아진다', () => {
+  // SKILL.md 만 읽는 사람이 닿아야 하므로 ref 파일이 아니라 SKILL.md 본문(라우팅 줄 포함)에서만 찾는다.
+  const all = plain(skill);
+  const targets = [
+    ...mdFiles(join(repoRoot, 'plugins/genia-works')),
+    join(repoRoot, '.work-loop/project.md'),
+    join(repoRoot, 'CLAUDE.md'),
+  ];
+  let count = 0;
+  for (const f of targets) {
+    const text = readFileSync(f, 'utf8');
+    for (const m of text.matchAll(/SKILL\.md[`)]*\s*(?:\d+번\s*)?「([^」]+)」/g)) {
+      count++;
+      assert.ok(all.includes(plain(m[1])), `${f} 가 가리키는 「${m[1]}」 이 SKILL.md 에 없다`);
+    }
+  }
+  assert.ok(count > 0, '참조를 하나도 찾지 못했다 — 정규식이 깨졌는지 본다');
+});
