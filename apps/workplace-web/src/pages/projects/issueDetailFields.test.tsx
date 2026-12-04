@@ -7,8 +7,8 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test } from 'vitest'
 
-import { renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
-import { issueDetailSubHandlers } from '@/test/kits/projects/issueDetailStubs'
+import { openIssueDetailScreen, renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
+import { issueDetailSubHandlers, recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { API, type Call, projectScreen, toCall } from '@/test/kits/projects/projectScreens'
 import { SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
 import type { IssueDetailResponse, IssueResponse } from '@/types/issue'
@@ -483,5 +483,18 @@ describe('AI 에게 맡기기(WP-1314)', () => {
     expect(within(pop).getByTestId('task-recurrence-locked')).toHaveTextContent('주인만 일정을 바꾸거나 끌 수 있어요')
     expect(within(pop).queryByRole('button', { name: '저장' })).toBeNull()
     expect(within(pop).queryByRole('button', { name: '일정 끄기' })).toBeNull()
+  })
+})
+
+describe('주소의 번호 자리', () => {
+  // GitLab 외부 이슈 트래커 링크(…/issues/WP-12)가 이슈 키로 열린다(WP-2343) — 번호만 쓰는 기존 주소는 위 테스트들이 그대로 지킨다.
+  test('/projects/WP/issues/WP-12 로 열면 12번 이슈를 조회해 보인다', async () => {
+    const detail = detailWith({ number: 12, title: '키 주소로 연 이슈' })
+    const requests = recordRequests()
+    await openIssueDetailScreen({ key: KEY, number: 12, detail, path: `/projects/${KEY}/issues/WP-12` })
+
+    expect(await screen.findByText('키 주소로 연 이슈')).toBeInTheDocument()
+    expect(requests.count('GET', `/api/v1/projects/${KEY}/issues/12`)).toBeGreaterThan(0)
+    expect(requests.count('GET', `/api/v1/projects/${KEY}/issues/NaN`)).toBe(0)
   })
 })

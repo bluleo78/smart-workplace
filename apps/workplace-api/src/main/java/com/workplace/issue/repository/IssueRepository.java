@@ -1879,6 +1879,25 @@ public class IssueRepository {
   }
 
   /**
+   * 할 일(TODO) 범주인 이슈만 진행 중으로 옮긴다 — GitLab 연동의 상태 자동 변경(WP-2343). 조건({@code status='TODO'})을 UPDATE
+   * 자체에 둬서, 읽은 뒤 사람이 먼저 바꾼 이슈(진행 중·완료·취소…)를 덮어쓰지 않는다. 열림 범주끼리의 이동이라 closed_at 은 건드리지 않고, 사람이 같은 이슈를
+   * 열어 둔 채 저장하다 이 변경을 덮어쓰지 않도록 version 을 올린다.
+   *
+   * @param inProgressStatusId 옮길 진행 중 범주의 프로젝트 상태 id
+   * @return 바꿨으면 true, 이미 할 일이 아니었으면(동시 변경) false
+   */
+  public boolean startIfTodo(long issueId, long inProgressStatusId) {
+    return dsl.update(ISSUE)
+            .set(ISSUE.STATUS, IssueStatuses.IN_PROGRESS)
+            .set(ISSUE.STATUS_ID, inProgressStatusId)
+            .set(ISSUE.UPDATED_AT, DSL.currentOffsetDateTime())
+            .set(ISSUE.VERSION, ISSUE.VERSION.plus(1))
+            .where(ISSUE.ID.eq(issueId).and(ISSUE.STATUS.eq(IssueStatuses.TODO)))
+            .execute()
+        > 0;
+  }
+
+  /**
    * N+1 회피 — 자식 id 집합 → 부모 요약. self-alias 로 부모 row(번호·제목·상태)와 부모 type·프로젝트 키를 함께 fetch. 부모가 없는 id 는
    * 결과 맵에서 제외된다. 조회자 권한은 보지 않는다 — 다른 프로젝트 부모의 가림은 호출부가 {@code ParentRefReader} 로 한다(WP-1038).
    */

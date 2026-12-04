@@ -13,7 +13,10 @@ import com.workplace.devlink.repository.DevLinkRepository.Link;
 import com.workplace.devlink.repository.DevLinkRepository.SyncState;
 import com.workplace.devlink.service.DevLinkTokenResolver.Token;
 import com.workplace.issue.dto.IssueHistoryEventType;
+import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.repository.IssueHistoryRepository;
+import com.workplace.issue.repository.IssueRepository;
+import com.workplace.issue.repository.ProjectStatusRepository;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -84,6 +87,9 @@ public class DevLinkSyncService {
   private static final String MERGED = "MERGED";
   private static final String CLOSED = "CLOSED";
 
+  /** 상태 자동 변경 이력의 행위자 표시 이름 — 사람이 아니라 연동이 바꿨음을 이력에서 알아보게 한다(actor_id 는 null). */
+  static final String AUTO_STATUS_ACTOR = "GitLab 연동";
+
   /** 동기화 대상 한 개 — 프로젝트 키(이슈 키 접두)·해석한 저장소·커서. */
   private record Target(
       long projectId,
@@ -91,7 +97,17 @@ public class DevLinkSyncService {
       GitLabRepoRef ref,
       String repositoryUrl,
       Instant lastSyncedAt,
-      boolean repositoryChanged) {}
+      boolean repositoryChanged,
+      boolean autoStatus) {
+
+    /**
+     * 이번이 이 저장소의 첫 조회인가 — 커서가 없거나(연결 직후·계속 실패) 저장소 주소가 바뀌었다(옛 연결을 모두 버리고 처음부터 읽는다). 이때는 이미 열려 있던 MR
+     * 이 모두 「처음 본 MR」로 잡히므로 상태 자동 변경을 하지 않는다(WP-2343).
+     */
+    boolean firstSync() {
+      return repositoryChanged || lastSyncedAt == null;
+    }
+  }
 
   /** 트랜잭션 밖에서 받아 온 GitLab 조회 결과 — warning 은 성공했지만 일부만 읽었을 때의 안내(없으면 null). */
   private record Fetched(
@@ -107,6 +123,8 @@ public class DevLinkSyncService {
   private final AgentRepoCredentialRepository credentialRepository;
   private final GitLabApiClient client;
   private final IssueHistoryRepository historyRepository;
+  private final IssueRepository issueRepository;
+  private final ProjectStatusRepository statusRepository;
   private final ObjectMapper objectMapper;
   private final TransactionTemplate tx;
 
@@ -117,6 +135,8 @@ public class DevLinkSyncService {
       AgentRepoCredentialRepository credentialRepository,
       GitLabApiClient client,
       IssueHistoryRepository historyRepository,
+      IssueRepository issueRepository,
+      ProjectStatusRepository statusRepository,
       ObjectMapper objectMapper,
       PlatformTransactionManager txManager) {
     this.repo = repo;
@@ -125,6 +145,8 @@ public class DevLinkSyncService {
     this.credentialRepository = credentialRepository;
     this.client = client;
     this.historyRepository = historyRepository;
+    this.issueRepository = issueRepository;
+    this.statusRepository = statusRepository;
     this.objectMapper = objectMapper;
     // @Primary TenantAwareTransactionManager — 트랜잭션 진입 때 RLS GUC(app.tenant_id)를 넣는다.
     this.tx = new TransactionTemplate(txManager);
@@ -218,6 +240,21 @@ public class DevLinkSyncService {
   }
 
   /**
+   * 그 프로젝트의 저장소 주소가 GitLab 으로 읽히는가(WP-2343) — {@link #isConnected} 와 같은 판정에서 「동기화 켬」 검사만 뺀 것. 자동
+   * 연결을 꺼 둔 프로젝트도 설정 영역이 보여야 다시 켤 수 있어서, 설정 API 의 connected 는 이쪽을 쓴다.
+   */
+  public boolean isGitLabRepository(long projectId) {
+    return Boolean.TRUE.equals(
+        tx.execute(
+            s -> {
+              var project = repo.findProject(projectId).orElse(null);
+              if (project == null || project.repositoryUrl() == null) return false;
+              GitLabRepoRef ref = GitLabRepoRef.parse(project.repositoryUrl()).orElse(null);
+              return ref != null && isGitLabHost(ref.host());
+            }));
+  }
+
+  /**
    * 대상·커서를 읽는다(트랜잭션 안). 저장소 주소가 없거나 읽을 수 없거나, 동기화가 꺼졌거나, github.com 이면 null.
    *
    * @param requireGitLabHost true 면 GitLab 호스트 판별({@link #isGitLabHost})까지 통과해야 대상이다(조회 대상 판정). 동기화
@@ -240,7 +277,13 @@ public class DevLinkSyncService {
             && sync.syncedRepositoryUrl() != null
             && !sync.syncedRepositoryUrl().equals(url);
     return new Target(
-        projectId, project.key(), ref, url, sync == null ? null : sync.lastSyncedAt(), changed);
+        projectId,
+        project.key(),
+        ref,
+        url,
+        sync == null ? null : sync.lastSyncedAt(),
+        changed,
+        sync != null && sync.autoStatus());
   }
 
   /**
@@ -355,7 +398,8 @@ public class DevLinkSyncService {
             Long issueId = issueIds.get(n);
             if (issueId == null) continue; // 없는 이슈 번호는 무시
             switch (item) {
-              case GitLabMergeRequest mr -> applyMr(projectId, issueId, mr, now);
+              case GitLabMergeRequest mr ->
+                  applyMr(projectId, issueId, mr, now, target.autoStatus() && !target.firstSync());
               case GitLabCommit c ->
                   repo.upsertLink(
                       projectId,
@@ -418,8 +462,19 @@ public class DevLinkSyncService {
     return out;
   }
 
-  /** MR 한 건을 그 이슈에 저장하고, 이전 상태와 다르면 전이 이력을 남긴다. */
-  private void applyMr(long projectId, long issueId, GitLabMergeRequest mr, Instant now) {
+  /**
+   * MR 한 건을 그 이슈에 저장하고, 이전 상태와 다르면 전이 이력을 남기며, 「열림」으로 바뀌었고 자동 변경이 켜져 있으면 할 일 이슈를 진행 중으로
+   * 옮긴다(WP-2343).
+   *
+   * <p>호출자는 첫 조회(연결 직후·저장소 주소 변경 뒤 — {@link Target#firstSync})에는 {@code autoStatus} 를 false 로 넘긴다 —
+   * 그때는 이미 열려 있던 MR 이 모두 「처음 본 MR」이라 걸린 할 일 이슈가 한꺼번에 진행 중으로 바뀌기 때문이다. 연결만 저장하고, 다음 회차부터 새로 열린 MR 로
+   * 시작한다.
+   *
+   * <p>자동 변경은 멱등 가드(같은 상태면 반환) 뒤에서만 부른다 — 그래서 상태가 바뀐 회차에만, 즉 「이 이슈에서 처음 본 MR 이 열림」이거나 「닫힘·머지 →
+   * 열림(다시 열림)」일 때만 한 번 일어난다. 사람이 진행 중→할 일로 되돌린 뒤 같은 MR 을 다시 조회해도 상태가 그대로라 다시 옮기지 않는다.
+   */
+  private void applyMr(
+      long projectId, long issueId, GitLabMergeRequest mr, Instant now, boolean autoStatus) {
     String state = stateOf(mr.state());
     String prev = repo.findMr(issueId, mr.iid()).orElse(null);
     repo.upsertLink(
@@ -437,6 +492,13 @@ public class DevLinkSyncService {
             mr.pipelineStatus(),
             mr.updatedAt()));
     if (state.equals(prev)) return; // 같은 상태 — 기록 없음(멱등)
+    recordTransition(issueId, mr, state, prev, now);
+    if (autoStatus && OPENED.equals(state)) startIssue(projectId, issueId, now);
+  }
+
+  /** MR 상태 전이 이력을 남긴다 — 처음 본 MR 은 열림을 먼저 남기고, 이미 머지·닫힘이면 그 전이도 잇는다. */
+  private void recordTransition(
+      long issueId, GitLabMergeRequest mr, String state, String prev, Instant now) {
     String summary = summary(mr);
     if (prev == null) {
       // 이 이슈에서 처음 본 MR — 열림을 먼저 남기고, 이미 머지·닫힘이면 그 전이도 잇는다.
@@ -467,6 +529,34 @@ public class DevLinkSyncService {
               summary,
               first(mr.updatedAt(), now)); // 다시 열림
     }
+  }
+
+  /**
+   * 할 일 이슈를 진행 중으로 옮기고 행위자 「GitLab 연동」의 STATUS_CHANGED 이력을 남긴다(WP-2343). 이슈가 이미 할 일이 아니면 아무것도 하지
+   * 않는다. UPDATE 가 {@code status='TODO'} 조건부라 읽은 뒤 사람이 먼저 바꾼 이슈를 덮어쓰지 않고, 그때는 이력도 남기지 않는다. 프로젝트에 진행
+   * 중 범주 상태가 없으면 경고만 남기고 건너뛴다 — 연결 저장·동기화 전체를 실패시키지 않는다. 이력의 값은 프로젝트 상태 이름이다.
+   *
+   * <p>이슈 변경 알림(IssueChangeNotifier)은 내지 않는다 — 부르려면 devlink 가 프로젝트 행·알림 클래스까지 새로 import 해야 해서 모듈
+   * 경계를 넓히게 된다.
+   */
+  private void startIssue(long projectId, long issueId, Instant now) {
+    var issue = issueRepository.findById(issueId).orElse(null);
+    if (issue == null || !IssueStatuses.TODO.equals(issue.status())) return;
+    var inProgress =
+        statusRepository.findDefault(projectId, IssueStatuses.IN_PROGRESS).orElse(null);
+    if (inProgress == null) {
+      log.warn("상태 자동 변경 건너뜀 — 진행 중 범주 상태가 없음: projectId={}", projectId);
+      return;
+    }
+    if (!issueRepository.startIfTodo(issueId, inProgress.id())) return; // 그 사이 사람이 바꿈
+    historyRepository.insert(
+        issueId,
+        null,
+        AUTO_STATUS_ACTOR,
+        IssueHistoryEventType.STATUS_CHANGED.name(),
+        issue.statusName(),
+        inProgress.name(),
+        OffsetDateTime.ofInstant(now, ZoneOffset.UTC));
   }
 
   /**

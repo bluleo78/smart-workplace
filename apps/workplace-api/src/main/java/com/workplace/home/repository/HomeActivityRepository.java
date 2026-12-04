@@ -28,6 +28,7 @@ public class HomeActivityRepository {
   private ActivityEntryResponse map(Record r) {
     OffsetDateTime created = r.get(ISSUE_HISTORY.CREATED_AT);
     // 행위자가 없으면 시스템(워크플로우 일정 등, WP-2185)이 한 일이다 — 이슈 이력 목록과 같이 이름·종류를 시스템으로 채운다.
+    // 라벨(actor_label, 예 「GitLab 연동」, WP-2343)이 있으면 이름은 그 라벨이다 — 이슈 이력·개요 활동과 같은 규칙.
     Long actorId = r.get(ISSUE_HISTORY.ACTOR_ID);
     return new ActivityEntryResponse(
         r.get(ISSUE_HISTORY.ID),
@@ -36,7 +37,7 @@ public class HomeActivityRepository {
         r.get(ISSUE.NUMBER),
         r.get(ISSUE.TITLE),
         actorId,
-        UserSummary.actorName(actorId, r.get(USER.NAME)),
+        UserSummary.actorName(actorId, r.get(USER.NAME), r.get(ISSUE_HISTORY.ACTOR_LABEL)),
         UserSummary.actorKind(actorId, r.get(USER.KIND)),
         r.get(ISSUE_HISTORY.EVENT_TYPE),
         created != null ? created.toInstant() : null);
@@ -92,6 +93,7 @@ public class HomeActivityRepository {
             ISSUE_HISTORY.ACTOR_ID,
             USER.NAME,
             USER.KIND,
+            ISSUE_HISTORY.ACTOR_LABEL,
             ISSUE_HISTORY.EVENT_TYPE,
             ISSUE_HISTORY.CREATED_AT)
         .from(ISSUE_HISTORY)

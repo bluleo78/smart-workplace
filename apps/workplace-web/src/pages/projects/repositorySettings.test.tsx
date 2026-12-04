@@ -1,5 +1,5 @@
 // 프로젝트 설정 「연결된 저장소」(WP-1011) — 화면 테스트. 섹션 컴포넌트(RepositorySettings)만 띄워 저장 payload·형식 검증·지우기·읽기 전용을 본다.
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
@@ -11,18 +11,27 @@ import { createProject } from '../../../e2e/factories/project.factory'
 
 const KEY = 'WP'
 
-/** 섹션을 띄운다 — PATCH 본문을 모아 돌려준다. */
-function open(project: ProjectResponse, canManage = true) {
+const NOT_CONNECTED = { connected: false, autoLink: true, autoStatus: false, lastSyncedAt: null, lastAttemptAt: null, lastError: null }
+
+/**
+ * 섹션을 띄운다 — PATCH 본문을 모아 돌려준다.
+ * 「GitLab 연동」 영역의 연결 여부는 서버 규칙을 흉내 낸다: 저장한 주소에 gitlab 이 들었으면 connected(startConnected 는 처음 값).
+ */
+function open(project: ProjectResponse, canManage = true, startConnected = false) {
   const bodies: unknown[] = []
+  let connected = startConnected
   const view = renderScreen(<RepositorySettings project={project} canManage={canManage} />, {
     path: `/projects/${KEY}/settings`,
     handlers: [
       http.patch(`/api/v1/projects/${KEY}`, async ({ request }) => {
         const body = (await request.json()) as Record<string, unknown>
         bodies.push(body)
+        if (typeof body.repositoryUrl === 'string') connected = body.repositoryUrl.includes('gitlab')
         return HttpResponse.json({ ...project, ...body })
       }),
       http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(project)),
+      // 저장소 폼 아래 「GitLab 연동」 영역(WP-2343)이 부르는 조회 — 연결 안 됨이면 영역이 없어 저장소 폼 판정에 끼지 않는다.
+      http.get(`/api/v1/projects/${KEY}/dev-sync`, () => HttpResponse.json({ ...NOT_CONNECTED, connected })),
     ],
   })
   return { ...view, bodies }
@@ -124,4 +133,34 @@ test('저장 권한이 없으면 값만 보이고 칸은 막히며 저장 버튼
   expect(screen.getByLabelText('저장소 주소')).toHaveValue('https://github.com/acme/app.git')
   expect(screen.getByLabelText('기본 브랜치')).toBeDisabled()
   expect(screen.queryByRole('button', { name: '저장' })).not.toBeInTheDocument()
+})
+
+// 저장소 주소를 바꾸면 「GitLab 연동」 영역(연결 여부는 서버가 주소로 판정)이 바로 따라와야 한다 — 30초 신선 시간 동안 옛 조회가 남지 않게(WP-2343).
+test('GitLab 주소를 저장하면 「GitLab 연동」 영역이 나타난다', async () => {
+  const { user } = open(createProject())
+  await user.type(screen.getByLabelText('저장소 주소'), 'https://gitlab.example.com/g/p.git')
+  expect(screen.queryByTestId('project-dev-sync')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '저장' }))
+
+  expect(await screen.findByTestId('project-dev-sync')).toBeInTheDocument()
+})
+
+test('GitHub 주소로 바꾸거나 지우면 「GitLab 연동」 영역이 사라진다', async () => {
+  const { user } = open(createProject({ repositoryUrl: 'https://gitlab.example.com/g/p.git' }), true, true)
+  const url = screen.getByLabelText('저장소 주소')
+  expect(await screen.findByTestId('project-dev-sync')).toBeInTheDocument()
+
+  await user.clear(url)
+  await user.type(url, 'https://github.com/acme/app.git')
+  await user.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(screen.queryByTestId('project-dev-sync')).not.toBeInTheDocument())
+})
+
+test('GitLab 연결 저장소의 주소를 지워도 영역이 사라진다', async () => {
+  const { user } = open(createProject({ repositoryUrl: 'https://gitlab.example.com/g/p.git' }), true, true)
+  expect(await screen.findByTestId('project-dev-sync')).toBeInTheDocument()
+
+  await user.clear(screen.getByLabelText('저장소 주소'))
+  await user.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(screen.queryByTestId('project-dev-sync')).not.toBeInTheDocument())
 })

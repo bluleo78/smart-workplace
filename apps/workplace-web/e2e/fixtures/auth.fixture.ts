@@ -7,6 +7,7 @@ import { createMailSettings } from '../factories/mailSettings.factory'
 import { createMailSignature } from '../factories/mailSignature.factory'
 import { defaultNotificationSettings } from '../factories/notificationSettings.factory'
 import { NOT_CONNECTED_DEVELOPMENT } from '../factories/issueDevelopment.factory'
+import { NOT_CONNECTED_DEV_SYNC } from '../factories/projectDevSync.factory'
 import { defaultRelationTypes } from '../factories/issueRelation.factory'
 import { seedStatuses } from '../factories/projectStatus.factory'
 import { createEmptyWorkProfile } from '../factories/workProfile.factory'
@@ -131,6 +132,14 @@ export async function setupAuthMocks(page: Page, user: UserResponse, roles: Role
             contentType: 'application/json',
             body: JSON.stringify(NOT_CONNECTED_DEVELOPMENT),
           })
+        : route.fallback(),
+  )
+  // dev-sync(WP-2343): 프로젝트 설정 저장소 영역이 GitLab 연동 설정을 부른다 — 연결 안 됨 객체면 「GitLab 연동」 영역이 없다(vitest baseHandlers 와 같은 응답).
+  await page.route(
+    (url) => /^\/api\/v1\/projects\/[^/]+\/dev-sync$/.test(url.pathname),
+    (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(NOT_CONNECTED_DEV_SYNC) })
         : route.fallback(),
   )
   // WP-1684: 이슈 상세의 하위 목록은 에픽·일반 이슈 모두 /children 으로 받는다(예전 일반 이슈는 목록 검색의 parent 필터라 목록 스텁이 받아 줬다).

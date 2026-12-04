@@ -68,6 +68,12 @@ public class ProjectOverviewRepository {
   private static final Person SYSTEM_PERSON =
       new Person(null, UserSummary.actorName(null, null), UserSummary.actorKind(null, null), true);
 
+  /** 행위자 없는 이력의 주체 — 표시 이름(actor_label)이 있으면 그것을 이름으로, 없으면 「시스템」({@link #SYSTEM_PERSON}). */
+  private static Person systemPerson(String label) {
+    if (label == null || label.isBlank()) return SYSTEM_PERSON;
+    return new Person(null, label, SYSTEM_PERSON.kind(), true);
+  }
+
   /** {@link #PERSON_FIELDS} 로 읽은 행 → 사람. */
   private static Person person(Record r) {
     return new Person(
@@ -456,13 +462,15 @@ public class ProjectOverviewRepository {
 
   /**
    * 프로젝트 이슈의 최근 이력 — 시각 내림차순(같으면 id 큰 순) limit 건. 삭제된 이슈 이력은 뺀다. 최근 활동은 작업 범위와 상관없이 모든 유형(에픽·하위 작업
-   * 포함)을 본다 — 「무슨 일이 있었나」라서. 행위자 없는 행(워크플로우 일정 등 시스템이 한 일, WP-2185)도 「시스템」 주체로 싣는다 — 이슈 이력
+   * 포함)을 본다 — 「무슨 일이 있었나」라서. 행위자 없는 행(워크플로우 일정 등 시스템이 한 일, WP-2185)도 「시스템」 주체로 싣는다. 행위자 없는 행에 표시
+   * 이름(actor_label — 예: 「GitLab 연동」, WP-2343)이 있으면 「시스템」 대신 그 이름을 쓴다 — 이슈 이력
    * 목록(IssueHistoryRepository)과 같은 규칙.
    */
   public List<HistoryRow> recentHistory(long projectId, int limit) {
     return dsl.select(
             personAnd(
                 ISSUE_HISTORY.ACTOR_ID,
+                ISSUE_HISTORY.ACTOR_LABEL,
                 ISSUE_HISTORY.EVENT_TYPE,
                 ISSUE_HISTORY.CREATED_AT,
                 ISSUE.NUMBER,
@@ -481,7 +489,9 @@ public class ProjectOverviewRepository {
         .fetch(
             r ->
                 new HistoryRow(
-                    r.get(ISSUE_HISTORY.ACTOR_ID) == null ? SYSTEM_PERSON : person(r),
+                    r.get(ISSUE_HISTORY.ACTOR_ID) == null
+                        ? systemPerson(r.get(ISSUE_HISTORY.ACTOR_LABEL))
+                        : person(r),
                     r.get(ISSUE_HISTORY.EVENT_TYPE),
                     r.get(ISSUE_HISTORY.CREATED_AT),
                     r.get(ISSUE.NUMBER),

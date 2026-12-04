@@ -45,6 +45,16 @@ public record UserSummary(
   }
 
   /**
+   * 이력 행위자의 표시 이름 — {@link #actorName(Long, String)} 에 더해, 행위자가 없는 이력에 라벨({@code actor_label}, 예
+   * 「GitLab 연동」, WP-2343)이 있으면 「시스템」 대신 그 라벨을 쓴다(종류는 그대로 {@link #SYSTEM_KIND}). 이슈 이력·홈 활동처럼 같은 이력
+   * 행을 읽는 곳이 같은 규칙을 쓰게 한 곳에 둔다.
+   */
+  public static String actorName(Long actorId, String userName, String actorLabel) {
+    if (actorId == null && actorLabel != null && !actorLabel.isBlank()) return actorLabel;
+    return actorName(actorId, userName);
+  }
+
+  /**
    * 이력 행위자의 종류(WP-2185) — 행위자 id 가 없으면 {@link #SYSTEM_KIND}, 있으면 사용자 행의 종류. {@link #actorName} 과 짝.
    */
   public static String actorKind(Long actorId, String userKind) {

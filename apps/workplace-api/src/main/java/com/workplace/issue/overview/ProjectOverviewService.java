@@ -572,6 +572,15 @@ public class ProjectOverviewService {
         : eventType;
   }
 
+  /**
+   * 같은 행위자인가 — 사람은 id 로, 행위자 없는 시스템은 표시 이름까지 같아야 한다(「시스템」과 「GitLab 연동」(WP-2343)처럼 이름이 다른 시스템 주체를 한
+   * 묶음으로 합치지 않게).
+   */
+  private static boolean sameActor(HistoryRow a, HistoryRow b) {
+    if (!Objects.equals(a.actor().id(), b.actor().id())) return false;
+    return a.actor().id() != null || Objects.equals(a.actor().name(), b.actor().name());
+  }
+
   /** 이력 묶기 — {@link #activity} 참조. 같은 패키지 테스트가 순수하게 확인할 수 있게 정적으로 둔다. */
   static List<ActivityGroup> groupActivity(String projectKey, List<HistoryRow> rows) {
     List<ActivityGroup> out = new ArrayList<>();
@@ -581,9 +590,7 @@ public class ProjectOverviewService {
     Set<Integer> issues = new LinkedHashSet<>();
     for (HistoryRow r : rows) {
       String rKind = activityKind(r.eventType());
-      if (first != null
-          && Objects.equals(first.actor().id(), r.actor().id())
-          && kind.equals(rKind)) {
+      if (first != null && sameActor(first, r) && kind.equals(rKind)) {
         issues.add(r.number());
         continue;
       }
