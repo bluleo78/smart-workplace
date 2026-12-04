@@ -155,6 +155,24 @@ class IssueMrStateFilterTest extends IssueComponentTestSupport {
     assertThat(row.has("mrExtra")).isFalse();
   }
 
+  /**
+   * 알 수 없는 상태의 MR 만 있는 이슈는 열에서 대표가 없어(mrState 생략) 필터 NONE 에도 든다 — 열과 필터의 판정이 같다(WP-2342 리뷰 후속). 알려진
+   * 상태 필터에는 걸리지 않고, 알려진 MR 이 함께 있으면 그 MR 의 대표를 따른다.
+   */
+  @Test
+  void unknownStateMrCountsAsNone() throws Exception {
+    int weird = issue("WEIRD");
+    int weirdMerged = issue("WEIRD", "MERGED");
+    assertThat(search("NONE")).contains(weird).doesNotContain(weirdMerged);
+    assertThat(search("OPENED")).doesNotContain(weird);
+    assertThat(search("MERGED")).contains(weirdMerged).doesNotContain(weird);
+    assertThat(search("CLOSED")).doesNotContain(weird, weirdMerged);
+    JsonNode res =
+        json(call(get("/api/v1/projects/" + key + "/issues"), ownerId).andExpect(status().isOk()));
+    assertThat(byNumber(res, weird).has("mrState")).isFalse();
+    assertThat(byNumber(res, weirdMerged).get("mrState").asString()).isEqualTo("MERGED");
+  }
+
   /** 프로젝트 횡단(/me/issues) 목록도 같은 필터를 쓴다. */
   @Test
   void crossProjectMeIssues() throws Exception {

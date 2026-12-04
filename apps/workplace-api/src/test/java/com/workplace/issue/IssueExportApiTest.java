@@ -12,6 +12,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.workplace.devlink.repository.DevLinkRepository;
+import com.workplace.devlink.repository.DevLinkRepository.Link;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.issue.export.IssueExportService;
 import com.workplace.issue.repository.IssueRepository;
@@ -22,6 +24,7 @@ import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -50,6 +53,7 @@ class IssueExportApiTest extends IntegrationTestBase {
   @Autowired ProjectService projectService;
   @Autowired IssueRepository issueRepository;
   @Autowired IssueExportService exportService;
+  @Autowired DevLinkRepository devLinks;
 
   /** 담당자 필터 + 기한 오름차순 정렬로 받은 CSV 의 행(제목 순서)이 같은 파라미터의 목록 API 결과와 같다. */
   @Test
@@ -401,6 +405,39 @@ class IssueExportApiTest extends IntegrationTestBase {
     dsl.insertInto(USER_ROLE).set(USER_ROLE.USER_ID, id).set(USER_ROLE.ROLE_ID, roleId).execute();
     TestFixtures.activeMemberOfCurrentTenant(dsl, id);
     return id;
+  }
+
+  /** WP-2342: 「MR 상태」 열(cols=mrState)이 내보내기에 실린다 — 머리글·대표 상태·여럿이면 건수, MR 이 없으면 빈 칸. */
+  @Test
+  void exportsMrStateColumn() throws Exception {
+    long me = createUser("ex-mr");
+    String key = uniqueProjectKey("EM");
+    var proj = projectService.create(me, new CreateProjectRequest(key, "EM", "x"));
+    long withMr = seed(proj.id(), 1, "엠알있음", LocalDate.of(2026, 12, 1), me, me);
+    seed(proj.id(), 2, "엠알없음", LocalDate.of(2026, 12, 2), me, me);
+    int n = 0;
+    for (String state : List.of("MERGED", "OPENED")) {
+      n++;
+      devLinks.upsertLink(
+          proj.id(),
+          new Link(
+              withMr,
+              DevLinkRepository.MR,
+              String.valueOf(n),
+              "MR " + n,
+              "dev",
+              "https://git.example/mr/" + n,
+              state,
+              "feat/x",
+              "main",
+              null,
+              Instant.now()));
+    }
+    List<String> lines =
+        csvLines(key, "format=csv&fields=visible&cols=mrState&sort=dueDate&direction=asc", me);
+    assertThat(lines.get(0)).contains("MR 상태");
+    assertThat(lines.get(1)).contains("엠알있음").contains("열림 (MR 2건)");
+    assertThat(lines.get(2)).contains("엠알없음").doesNotContain("열림").doesNotContain("머지됨");
   }
 
   /** 사용자 액세스 토큰 Bearer 헤더 값. */
