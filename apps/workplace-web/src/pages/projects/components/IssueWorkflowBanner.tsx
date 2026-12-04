@@ -119,13 +119,14 @@ function soleCandidateId(o: WorkflowOutcomeView): number | null {
 /**
  * 결과 단추 툴팁 글(WP-2344) — 「<다음 노드 이름> · <담당>」. 노드 이름을 모르는 옛 응답은 노드 키로 보인다.
  * 담당: 후보 1명이면 그 이름, 여럿이면 고르기 필요 시 「담당 고르기」·아니면 「자동 배정」, 0명이면 담당 부분을 뺀다.
+ * 노드 이름·키가 둘 다 비면(null·빈 글자) 노드 부분을 뺀다 — 「null · 담당」·「 · 담당」이 보이지 않게(리뷰 후속). 둘 다 없으면 빈 글자다.
  */
 function outcomeTooltip(o: WorkflowOutcomeView): string {
-  const node = o.toNodeName ?? o.toNode
+  // ?? 가 아니라 || — 빈 이름('')도 없는 것으로 보고 키로 넘어간다.
+  const node = o.toNodeName?.trim() || o.toNode?.trim() || ''
   const n = o.candidateAssignees.length
-  if (n === 0) return node
-  if (n === 1) return `${node} · ${o.candidateAssignees[0].name}`
-  return `${node} · ${needsAssigneePick(o) ? '담당 고르기' : '자동 배정'}`
+  const who = n === 0 ? '' : n === 1 ? o.candidateAssignees[0].name : needsAssigneePick(o) ? '담당 고르기' : '자동 배정'
+  return [node, who].filter((p) => p !== '').join(' · ')
 }
 
 /**
@@ -336,12 +337,13 @@ function BannerBody({
 
   // 결과 단추 — 펼침이 필요한 결과면 펼침 칸을 열고 닫고, 아니면 의견을 검사한 뒤 바로 넘긴다(WP-2344).
   // 다른 결과를 펼치면 이전 결과에서 채운 담당·출력은 비운다 — 다른 결과의 후보 밖 사람이 그대로 실려 가지 않게.
+  // 결과를 누르면 앞서 다른 결과로 띄운 의견 오류(문구·aria-invalid)는 지운다 — 이 결과의 검사는 submit 이 다시 한다(리뷰 후속).
+  // 펼침 칸은 접을 때도 담당·출력을 비운다 — 다시 열었을 때 지난번 고른 값이 남아 모르고 그대로 넘기지 않게(리뷰 후속).
   function onOutcomeClick(o: WorkflowOutcomeView) {
     if (needsExpand(o)) {
-      if (expanded !== o.key) {
-        setAssigneeId(null)
-        setOutputs({})
-      }
+      setCommentError(null)
+      setAssigneeId(null)
+      setOutputs({})
       setExpanded((prev) => (prev === o.key ? null : o.key))
       return
     }
@@ -368,6 +370,8 @@ function BannerBody({
   // 넘기기의 단일 관문 — 필수 의견 검사도 여기서 해 결과 단추·확인 단추가 같은 규칙을 탄다.
   async function submit(target: WorkflowOutcomeView) {
     if (sending.current || !checkComment(target)) return
+    // 검사를 통과했으면 앞 시도의 의견 오류를 지운다 — 같은 결과를 다시 눌러 또 막힐 때는 오류를 그대로 두어 지웠다 다시 쓰는 깜박임을 막는다(리뷰 후속).
+    setCommentError(null)
     sending.current = true
     try {
       // 요청 전에 표지를 세운다 — 성공 처리(재조회)가 mutateAsync 보다 먼저 끝나 새 본문이 마운트돼도 초점을 잇는다.
@@ -456,6 +460,7 @@ function BannerBody({
         <div className="flex flex-wrap justify-end gap-2">
           {[...outcomes].reverse().map((o) => {
             const expandable = needsExpand(o)
+            const tip = outcomeTooltip(o)
             return (
               <Tooltip key={o.key}>
                 <TooltipTrigger asChild>
@@ -474,7 +479,8 @@ function BannerBody({
                     {expandable && <ChevronDown aria-hidden="true" className="size-3.5" />}
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>{outcomeTooltip(o)}</TooltipContent>
+                {/* 보일 글이 없으면(노드·담당 모두 없음) 빈 말풍선을 띄우지 않는다. */}
+                {tip !== '' && <TooltipContent>{tip}</TooltipContent>}
               </Tooltip>
             )
           })}

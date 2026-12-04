@@ -1,7 +1,7 @@
 // WorkflowHandoffBox(WP-2266) — 「볼 것」 상자: 한 줄 요약·자세히(WP-2344)·머리 줄·댓글/챗 링크·질문 첫 줄. 배너 통합 판정은 issueWorkflowBanner.test.tsx.
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 import { renderScreen } from '@/test/renderScreen'
 
@@ -43,6 +43,56 @@ describe('WorkflowHandoffBox', () => {
   test('questionMentions_resolveNames_whenHandoffIsNull', () => {
     renderScreen(<WorkflowHandoffBox handoff={null} question={'<@7> 크기는?'} questionMentions={[{ id: 7, name: '김개발' }]} />)
     expect(screen.getByTestId('workflow-handoff-question')).toHaveTextContent('「@김개발 크기는?」')
+  })
+
+  // 리뷰 후속: 80자 아래 한 줄이어도 좁은 화면에서 line-clamp 로 잘리면 「자세히」를 둔다 — 요소의 내용 높이가 칸보다 크면 잘린 것.
+  // jsdom 은 레이아웃이 없어 높이를 직접 준다(실제 360px 잘림은 라이브 검증으로 확인).
+  // 요약 줄 요소에만 크기를 준다 — 다른 요소까지 잘린 것으로 보이면 엉뚱한 요소를 재도 통과하므로.
+  function stubSummarySize(size: { scrollHeight?: number; clientHeight?: number; scrollWidth?: number; clientWidth?: number }) {
+    const spies = (['scrollHeight', 'clientHeight', 'scrollWidth', 'clientWidth'] as const).map((prop) => {
+      const original = Object.getOwnPropertyDescriptor(Element.prototype, prop)?.get ?? Object.getOwnPropertyDescriptor(HTMLElement.prototype, prop)?.get
+      return vi.spyOn(HTMLElement.prototype, prop, 'get').mockImplementation(function (this: HTMLElement) {
+        if (this.dataset.testid === 'workflow-handoff-summary' && size[prop] != null) return size[prop]
+        return original ? (original.call(this) as number) : 0
+      })
+    })
+    return () => spies.forEach((s) => s.mockRestore())
+  }
+
+  test('shortOneLine_clampedByLayout_showsMore', async () => {
+    const restore = stubSummarySize({ scrollHeight: 40, clientHeight: 20 })
+    try {
+      renderScreen(<WorkflowHandoffBox handoff={{ ...handoff, comment: '짧은 한 줄 의견' }} question={null} />)
+      await userEvent.click(await screen.findByRole('button', { name: '자세히' }))
+      expect(screen.getByTestId('workflow-handoff-body')).toHaveTextContent('짧은 한 줄 의견')
+    } finally {
+      restore()
+    }
+  })
+
+  test('shortOneLine_widthOverflow_showsMore', async () => {
+    const restore = stubSummarySize({ scrollHeight: 20, clientHeight: 20, scrollWidth: 300, clientWidth: 200 })
+    try {
+      renderScreen(<WorkflowHandoffBox handoff={{ ...handoff, comment: '짧은 한 줄 의견' }} question={null} />)
+      expect(await screen.findByRole('button', { name: '자세히' })).toBeInTheDocument()
+    } finally {
+      restore()
+    }
+  })
+
+  test('shortOneLine_subPixelDifference_noMore', () => {
+    const restore = stubSummarySize({ scrollHeight: 21, clientHeight: 20, scrollWidth: 201, clientWidth: 200 })
+    try {
+      renderScreen(<WorkflowHandoffBox handoff={{ ...handoff, comment: '짧은 한 줄 의견' }} question={null} />)
+      expect(screen.queryByRole('button', { name: '자세히' })).not.toBeInTheDocument()
+    } finally {
+      restore()
+    }
+  })
+
+  test('shortOneLine_notClamped_noMore', () => {
+    renderScreen(<WorkflowHandoffBox handoff={{ ...handoff, comment: '짧은 한 줄 의견' }} question={null} />)
+    expect(screen.queryByRole('button', { name: '자세히' })).not.toBeInTheDocument()
   })
 
   test('nothingToShow_rendersNothing', () => {

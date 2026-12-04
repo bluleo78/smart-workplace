@@ -174,6 +174,61 @@ describe('워크플로우 사람 차례 배너', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(/^done$/)
   })
 
+  // 리뷰 후속: 노드 이름이 null·빈 글자면 키로, 둘 다 비면 노드 부분을 뺀다(「null · 담당」·「 · 담당」 금지).
+  test('tooltip_emptyNameAndKey_dropsNodePart', async () => {
+    const planner = { ...me, id: 5, name: 'AI 기획자', kind: 'AI' }
+    setup(run({ outcomes: [outcome({ key: 'a', name: '가', toNode: 'handoff', toNodeName: '', candidateAssignees: [planner] })] }))
+    const user = userEvent.setup()
+    await user.hover(await screen.findByRole('button', { name: '가' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^handoff · AI 기획자$/)
+  })
+
+  test('tooltip_noNameNoKey_assigneeOnly', async () => {
+    const planner = { ...me, id: 5, name: 'AI 기획자', kind: 'AI' }
+    setup(run({ outcomes: [outcome({ key: 'b', name: '나', toNode: '', toNodeName: null, candidateAssignees: [planner] })] }))
+    const user = userEvent.setup()
+    await user.hover(await screen.findByRole('button', { name: '나' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^AI 기획자$/)
+  })
+
+  // 리뷰 후속: 의견이 필요한 결과로 오류가 난 뒤 다른 결과를 누르면 오류 문구·aria-invalid 가 지워진다.
+  test('commentError_clearsWhenOtherOutcomeClicked', async () => {
+    setup(run({ outcomes: [outcome({ key: 'finish', name: '마치기', requiredOutputs: [{ key: 'memo', type: 'string', name: '메모' }] }), outcome({ key: 'revise', name: '수정 요청', requireComment: true })] }))
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '수정 요청' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('수정 요청 하려면 의견을 적어 주세요')
+    await user.click(screen.getByRole('button', { name: '마치기' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '의견' })).toHaveAttribute('aria-invalid', 'false')
+  })
+
+  // 리뷰 후속: 노드·담당이 모두 없으면 빈 말풍선을 띄우지 않는다.
+  test('tooltip_nothingToShow_noBubble', async () => {
+    setup(run({ outcomes: [outcome({ key: 'b', name: '나', toNode: '', toNodeName: null })] }))
+    const user = userEvent.setup()
+    await user.hover(await screen.findByRole('button', { name: '나' }))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  // 리뷰 후속: 펼침 칸을 접었다 다시 열면 앞서 채운 출력·고른 담당이 남지 않는다.
+  test('expand_collapseThenReopen_clearsInputs', async () => {
+    const devs = [{ ...me, id: 5, name: '개발자 하나' }, { ...me, id: 6, name: '개발자 둘' }]
+    setup(run({ outcomes: [outcome({ key: 'finish', name: '마치기', requiredOutputs: [{ key: 'memo', type: 'string', name: '메모' }], candidateAssignees: devs, assigneeRequired: true })] }))
+    const user = userEvent.setup()
+    const btn = await screen.findByRole('button', { name: '마치기' })
+    await user.click(btn)
+    await user.type(screen.getByLabelText('메모'), 'x')
+    await user.click(screen.getByRole('radio', { name: '개발자 둘' }))
+    expect(screen.getByRole('button', { name: '개발자 둘에게 넘기기' })).toBeEnabled()
+    await user.click(btn)
+    expect(screen.queryByLabelText('메모')).not.toBeInTheDocument()
+    await user.click(btn)
+    expect(screen.getByLabelText('메모')).toHaveValue('')
+    expect(screen.getByRole('radio', { name: '개발자 둘' })).not.toBeChecked()
+    expect(screen.getByRole('button', { name: '넘기기' })).toBeDisabled()
+  })
+
   test('expandable_requireComment_blocksOnConfirm', async () => {
     const moves: Record<string, unknown>[] = []
     setup(run({ outcomes: [outcome({ key: 'revise', name: '수정 요청', requireComment: true, requiredOutputs: [{ key: 'memo', type: 'string', name: '메모' }] })] }), moves)
