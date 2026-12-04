@@ -34,3 +34,21 @@ test('표 마커 짝이 안 맞으면 throw', () => {
   assert.throws(() => checkMove(['<!-- /읽는 때 표 -->\na'], ['a']), /표/)
   assert.throws(() => checkMove(['a'], ['<!-- 읽는 때 표 -->\n<!-- 읽는 때 표 -->\n<!-- /읽는 때 표 -->']), /표/)
 })
+
+test('정확한 모양의 안내 줄은 새 쪽에만 있어도 extra 가 아니다', () => {
+  assert.deepEqual(checkMove(['a'], ['a\n이 절은 ref.md 「절」 로 옮겼다 — 그 파일을 읽는다']), { missing: [], extra: [] })
+})
+
+test('안내 줄이 아닌 줄이 새에 없으면 missing 이다', () => {
+  assert.deepEqual(checkMove(['a\nb'], ['a\n이 절은 ref.md 「절」 로 옮겼다 — 그 파일을 읽는다']), { missing: ['b'], extra: [] })
+})
+
+test('정확한 모양이 아닌 비슷한 줄은 면제되지 않는다', () => {
+  assert.deepEqual(checkMove(['a'], ['a\n본 절은 ref.md 「절」 로 옮겼다 — 그 파일을 읽는다']), { missing: [], extra: ['본 절은 ref.md 「절」 로 옮겼다 — 그 파일을 읽는다'] })
+  assert.deepEqual(checkMove(['a'], ['a\n- 이 절은 ref.md 「절」 로 옮겼다 — 그 파일을 읽는다']), { missing: [], extra: ['- 이 절은 ref.md 「절」 로 옮겼다 — 그 파일을 읽는다'] })
+  assert.deepEqual(checkMove(['a'], ['a\n이 절은 ref.md 로 옮겼다 — 이 줄은 본문이다']), { missing: [], extra: ['이 절은 ref.md 로 옮겼다 — 이 줄은 본문이다'] })
+})
+
+test('옛 쪽의 「이 절은 …」 줄은 본문이라 새 쪽에 없으면 missing 이다', () => {
+  assert.deepEqual(checkMove(['a\n이 절은 ref.md 「절」 로 옮겼다 — 그 파일을 읽는다'], ['a']), { missing: ['이 절은 ref.md 「절」 로 옮겼다 — 그 파일을 읽는다'], extra: [] })
+})

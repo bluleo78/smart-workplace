@@ -7,9 +7,12 @@ const TABLE_OPEN = '<!-- 읽는 때 표 -->'
 const TABLE_CLOSE = '<!-- /읽는 때 표 -->'
 
 // 한 파일 텍스트를 비교 대상 줄 목록으로 만든다.
-// 줄 끝 공백(CRLF 포함)을 지우고, 빈 줄과 예외 줄(제목 '#', '→ 읽기:', 표 구역)을 뺀다.
+// 줄 끝 공백(CRLF 포함)을 지우고, 빈 줄과 예외 줄(제목 '#', '→ 읽기:', 표 구역, 새 쪽의 옮긴 자리 안내 줄(정확한 모양))을 뺀다.
 // 표 구역 마커는 파일 안에서 열림·닫힘이 짝이 아니면 Error.
-function normalize(text) {
+// 옮긴 자리 안내 줄의 정확한 모양 — 새 쪽에서만 면제한다(옛 쪽에 있으면 본문 줄이다).
+const NOTICE = /^이 절은 \S+\.md 「.+」 로 옮겼다 — 그 파일을 읽는다$/
+
+function normalize(text, isNew = false) {
   const lines = []
   let inTable = false
   for (const raw of text.split('\n')) {
@@ -26,6 +29,7 @@ function normalize(text) {
     }
     if (inTable || line === '') continue
     if (line.startsWith('#') || line.startsWith('→ 읽기:')) continue
+    if (isNew && NOTICE.test(line)) continue
     lines.push(line)
   }
   if (inTable) throw new Error('표 구역이 닫히지 않았다')
@@ -33,9 +37,9 @@ function normalize(text) {
 }
 
 // 여러 파일의 줄을 하나의 맵(줄 → 횟수)으로 센다. 파일 경계는 상관없다(옮김이므로).
-function count(texts) {
+function count(texts, isNew = false) {
   const map = new Map()
-  for (const t of texts) for (const l of normalize(t)) map.set(l, (map.get(l) ?? 0) + 1)
+  for (const t of texts) for (const l of normalize(t, isNew)) map.set(l, (map.get(l) ?? 0) + 1)
   return map
 }
 
@@ -43,7 +47,7 @@ function count(texts) {
 // missing: 옛에만 있거나 옛이 더 많은 줄 / extra: 새에만 있거나 새가 더 많은 줄.
 export function checkMove(oldTexts, newTexts) {
   const o = count(oldTexts)
-  const n = count(newTexts)
+  const n = count(newTexts, true)
   // a 에 b 보다 더 많이 있는 줄(초과분)만 모은다.
   const surplus = (a, b) => {
     const out = []

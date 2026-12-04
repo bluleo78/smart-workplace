@@ -108,3 +108,61 @@ test('SKILL.md 「절 이름」 참조는 SKILL.md 본문(라우팅 줄 포함)�
   }
   assert.ok(count > 0, '참조를 하나도 찾지 못했다 — 정규식이 깨졌는지 본다');
 });
+
+// ---- WP-2334: process-issue.md·plan-issue.md 에서 옮긴 절의 안내 줄·참조 검사 ----
+const NOTICE = /^이 절은 (\S+\.md) 「(.+)」 로 옮겼다 — 그 파일을 읽는다$/;
+const OLD_FILES = ['process-issue.md', 'plan-issue.md'];
+// 파일의 `### ` 제목 줄(### 뒤 글)을 모은다.
+const headings = (text) => text.split('\n').filter((l) => l.startsWith('### ')).map((l) => l.slice(4).trim());
+// 옛 파일의 안내 줄 — { old, file, title, prev } (prev = 바로 앞 줄).
+function notices() {
+  const out = [];
+  for (const old of OLD_FILES) {
+    const lines = read(old).split('\n');
+    lines.forEach((l, i) => {
+      if (!l.startsWith('이 절은 ')) return;
+      const m = NOTICE.exec(l);
+      assert.ok(m, `${old} 안내 줄 형식이 다르다: ${l.slice(0, 60)}`);
+      out.push({ old, file: m[1], title: m[2], prev: lines[i - 1] });
+    });
+  }
+  return out;
+}
+
+test('옮긴 절 안내 줄: 제목 줄 바로 아래에 있고 가리키는 파일에 그 제목 절이 있다', () => {
+  const list = notices();
+  assert.ok(list.length >= 12, '옮긴 절이 12개 미만이다');
+  for (const { old, file, title, prev } of list) {
+    assert.equal(prev, '### ' + title, `${old} 안내 줄 위가 그 절 제목이 아니다: ${title}`);
+    assert.ok(headings(read(file)).includes(title), `${file} 에 「${title}」 제목 줄이 없다`);
+  }
+});
+
+// 옛 이름 참조(「…」) — 플러그인·project.md·CLAUDE.md 에서 `process-issue.md`·`plan-issue.md` 뒤 절 이름이 그 파일의 제목이거나 안내 줄이 있는 옛 자리여야 한다.
+test('process-issue.md·plan-issue.md 「절 이름」 참조는 그 파일의 제목 줄(안내 줄이 있는 옛 자리 포함)로 닿는다', () => {
+  const targets = [
+    ...mdFiles(join(repoRoot, 'plugins/genia-works')),
+    join(repoRoot, '.work-loop/project.md'),
+    join(repoRoot, 'CLAUDE.md'),
+  ];
+  const title = Object.fromEntries(OLD_FILES.map((f) => [f, headings(read(f)).map(plain)]));
+  let count = 0;
+  for (const f of targets) {
+    const text = readFileSync(f, 'utf8');
+    for (const m of text.matchAll(/(process-issue|plan-issue)\.md[`)]*\s*「([^」]+)」/g)) {
+      const name = plain(m[2]);
+      count++;
+      // 접두 이름(예: 「분류」)은 제목 앞부분이라 부분 문자열로 본다.
+      assert.ok(title[m[1] + '.md'].some((h) => h.includes(name)), `${f} 가 가리키는 ${m[1]}.md 「${m[2]}」 이 없다`);
+    }
+  }
+  assert.ok(count > 0, '참조를 하나도 찾지 못했다 — 정규식이 깨졌는지 본다');
+});
+
+test('「할 일 없음」 3: 풀테스트는 fulltest-green.md 만 가리키고 process-issue.md 의 그 절을 읽게 하지 않는다', () => {
+  const line = read('ref-select.md').split('\n').find((l) => l.startsWith('3. **내가 검토자면 풀테스트**'));
+  assert.ok(line, '「할 일 없음」 3 줄이 없다');
+  assert.ok(line.includes('`fulltest-green.md` 를 읽는다') && line.includes('통째로 읽지 않고'));
+  for (const f of ['background.md', 'review-pr.md', 'process-issue.md']) assert.ok(line.includes(f), `동반 파일 ${f} 누락`);
+  assert.ok(!/process-issue\.md`\s*「풀테스트·green/.test(line), '옛 파일의 절을 읽게 한다');
+});
