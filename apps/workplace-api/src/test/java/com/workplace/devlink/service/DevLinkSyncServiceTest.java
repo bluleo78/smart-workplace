@@ -494,6 +494,110 @@ class DevLinkSyncServiceTest extends IntegrationTestBase {
     assertThat(kinds(issue1)).containsExactly("MR");
   }
 
+  /**
+   * ⑮-2 리뷰 후속: 잘린 MR 목록이 모두 겹침 구간(커서 -1분 ~ 커서) 안이면 커서는 마지막 MR 시각이 아니라 거기에 겹침을 더한 값이다 — 아니면 다음 회차가
+   * 같은 MR 을 되풀이해 받아 영영 나아가지 못한다.
+   */
+  @Test
+  void truncated_mr_list_inside_overlap_still_advances_cursor() {
+    Instant cursor = NOW.minus(Duration.ofHours(1));
+    insertSync(cursor, gitlab.baseUrl() + "/team/repo.git");
+    Instant updated = cursor.minusSeconds(30); // 조회 시작(cursor-1분)보다는 뒤, 커서보다는 앞
+    Mr last = mr(7, key + "-1 기능", "opened", "feat/a", null, null, updated.toString());
+    serve(List.of(last), List.of(), List.of());
+    gitlab.page(API + "/merge_requests", 1, "[" + last.listJson() + "]", 2);
+    for (int p = 2; p <= 10; p++) {
+      gitlab.page(API + "/merge_requests", p, "[]", p + 1);
+    }
+
+    assertThat(syncService.syncProject(projectId, NOW)).isEqualTo(SyncOutcome.SYNCED);
+
+    // 커서가 옛 커서보다 앞으로 나아가고, 다음 조회 시작(커서-1분)이 마지막으로 받은 MR 시각이 된다.
+    assertThat(syncRow().getLastSyncedAt().toInstant())
+        .isEqualTo(updated.plus(DevLinkSyncService.CURSOR_OVERLAP))
+        .isAfter(cursor);
+  }
+
+  /** ⑮-3 잘린 목록의 커서 계산 — 겹침 밖이면 마지막 MR 시각 그대로, 겹침 안이면 겹침을 더하며, 어느 쪽이든 now 를 넘지 않는다. */
+  @Test
+  void truncated_cursor_rules() {
+    Instant since = Instant.parse("2026-12-03T00:00:00Z");
+    Instant now = Instant.parse("2026-12-04T00:00:00Z");
+    // 겹침 밖 — 마지막 MR 시각 그대로(다음 조회는 그 -1분부터).
+    assertThat(DevLinkSyncService.truncatedCursor(since.plusSeconds(600), since, now))
+        .isEqualTo(since.plusSeconds(600));
+    // 겹침 안(조회 시작 + 30초) — 겹침을 더해 다음 조회 시작이 마지막 MR 시각이 되게 한다.
+    assertThat(DevLinkSyncService.truncatedCursor(since.plusSeconds(30), since, now))
+        .isEqualTo(since.plusSeconds(90));
+    // now 를 넘지 않는다.
+    assertThat(DevLinkSyncService.truncatedCursor(now.minusSeconds(10), now.minusSeconds(20), now))
+        .isEqualTo(now);
+  }
+
+  /** ⑯ 리뷰 후속: MR 제목·소스 브랜치에서 이슈 키가 빠지거나 다른 이슈로 바뀌면 옛 이슈의 MR 행이 지워진다(이력은 남는다). */
+  @Test
+  void mr_row_is_removed_from_issue_when_key_leaves_title_or_moves() {
+    serve(List.of(mr(7, key + "-1 기능", "opened", "feat/x", null, null)), List.of(), List.of());
+    syncService.syncProject(projectId, NOW);
+    assertThat(kinds(issue1)).containsExactly("MR");
+
+    // 다른 이슈로 옮겨 적음 — 이슈 1 에서는 사라지고 이슈 2 에 생긴다.
+    serve(List.of(mr(7, key + "-2 기능", "opened", "feat/x", null, null)), List.of(), List.of());
+    syncService.syncProject(projectId, NOW.plusSeconds(120));
+    assertThat(kinds(issue1)).isEmpty();
+    assertThat(kinds(issue2)).containsExactly("MR");
+
+    // 키를 아예 뺌 — 이슈 2 에서도 사라진다. 지난 이력(MR_OPENED)은 그대로다.
+    serve(List.of(mr(7, "무관한 제목", "opened", "feat/x", null, null)), List.of(), List.of());
+    syncService.syncProject(projectId, NOW.plusSeconds(240));
+    assertThat(kinds(issue2)).isEmpty();
+    assertThat(mrHistory(issue1)).containsExactly("MR_OPENED");
+    assertThat(mrHistory(issue2)).containsExactly("MR_OPENED");
+  }
+
+  /** ⑰ 리뷰 후속: 커밋 목록이 쪽 상한에서 잘리면 동기화는 성공이지만 last_error 에 경고가 남고, 완전한 목록을 받는 다음 회차가 지운다. */
+  @Test
+  void truncated_commit_list_leaves_warning_until_next_complete_sync() {
+    serve(List.of(), List.of(), List.of(commit("a1b2c3", key + "-1 수정")));
+    for (int p = 1; p <= 10; p++) {
+      gitlab.page(API + "/repository/commits", p, "[]", p + 1);
+    }
+    gitlab.page(API + "/repository/commits", 11, "[]", null);
+
+    assertThat(syncService.syncProject(projectId, NOW)).isEqualTo(SyncOutcome.SYNCED);
+    assertThat(syncRow().getLastError()).isEqualTo(DevLinkSyncService.COMMITS_TRUNCATED_WARNING);
+    assertThat(syncRow().getLastSyncedAt().toInstant()).isEqualTo(NOW);
+
+    serve(List.of(), List.of(), List.of(commit("a1b2c3", key + "-1 수정")));
+    assertThat(syncService.syncProject(projectId, NOW.plusSeconds(120)))
+        .isEqualTo(SyncOutcome.SYNCED);
+    assertThat(syncRow().getLastError()).isNull();
+    assertThat(kinds(issue1)).containsExactly("COMMIT");
+  }
+
+  /** ⑱ 리뷰 후속: 브랜치는 프로젝트 키로 좁혀(search) 읽는다 — 대소문자 무시 여부를 몰라 입력 그대로와 소문자로 모두 조회하고 이름으로 합친다. */
+  @Test
+  void branches_are_requested_with_project_key_search() {
+    serve(List.of(), List.of(branch("feat/" + lower() + "-1-x")), List.of());
+
+    syncService.syncProject(projectId, NOW);
+
+    // 소문자 키만 든 이름이 첫 조회에 왔다 = 서버가 대소문자를 무시한다 — 한 번으로 끝난다.
+    assertThat(branchSearches()).containsExactly("search=" + key + "&per_page=100");
+    assertThat(kinds(issue1)).containsExactly("BRANCH");
+
+    // 첫 조회 결과가 입력 그대로의 키로만 이루어져 있으면 소문자 키로 한 번 더 조회해 합친다(같은 이름은 한 행).
+    serve(List.of(), List.of(branch("feat/" + key + "-2-y")), List.of());
+    syncService.syncProject(projectId, NOW.plusSeconds(120));
+    assertThat(branchSearches())
+        .containsExactly(
+            "search=" + key + "&per_page=100",
+            "search=" + key + "&per_page=100",
+            "search=" + lower() + "&per_page=100");
+    assertThat(kinds(issue2)).containsExactly("BRANCH");
+    assertThat(branchLinkCount(issue1)).isZero();
+  }
+
   // ---- 가짜 GitLab 응답 ----
 
   /**
@@ -511,6 +615,19 @@ class DevLinkSyncServiceTest extends IntegrationTestBase {
       }
     }
     return out;
+  }
+
+  /** 가짜 서버가 받은 브랜치 목록 요청의 쿼리(받은 순서). */
+  private List<String> branchSearches() {
+    return gitlab.requests().stream()
+        .filter(r -> r.rawPath().endsWith("/repository/branches"))
+        .map(FakeGitLab.Request::rawQuery)
+        .toList();
+  }
+
+  private int branchLinkCount(long issueId) {
+    return dsl.fetchCount(
+        ISSUE_DEV_LINK, ISSUE_DEV_LINK.ISSUE_ID.eq(issueId).and(ISSUE_DEV_LINK.KIND.eq("BRANCH")));
   }
 
   /** MR·브랜치·커밋 목록과 MR 단건(파이프라인 success) 응답을 정한다. */

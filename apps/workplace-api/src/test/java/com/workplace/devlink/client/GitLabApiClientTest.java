@@ -103,7 +103,9 @@ class GitLabApiClientTest {
   void 응답_404_와_그_밖의_코드는_한국어_한_줄로_알린다() {
     assertThatThrownBy(() -> client.branches(ref, TOKEN))
         .isInstanceOf(GitLabApiException.class)
-        .hasMessage("GitLab 응답 404 — 저장소를 찾을 수 없습니다");
+        .hasMessage(GitLabApiClient.NOT_FOUND_MESSAGE)
+        .hasMessageContaining("저장소를 찾을 수 없습니다")
+        .hasMessageContaining("하위 경로에 설치한 GitLab 은 지원하지 않습니다");
 
     gitlab.status("/api/v4/projects/team%2Fsub%2Frepo/repository/commits", 500, "boom");
     assertThatThrownBy(() -> client.commits(ref, TOKEN, SINCE))
@@ -204,6 +206,21 @@ class GitLabApiClientTest {
 
     assertThat(m.pipelineStatus()).isEqualTo("success");
     assertThat(m.state()).isEqualTo("opened");
+  }
+
+  /** 리뷰 후속: 브랜치는 search 로 이름에 키가 든 것만 받는다(전체를 이름순 상한까지만 읽다 뒤쪽을 놓치지 않게). */
+  @Test
+  void 브랜치_조회는_search_로_좁힐_수_있다() {
+    String base = "/api/v4/projects/team%2Fsub%2Frepo/repository";
+    gitlab.json(base + "/branches", "[]");
+
+    client.branches(ref, TOKEN, " WP ");
+    client.branches(ref, TOKEN, null);
+    client.branches(ref, TOKEN);
+
+    assertThat(gitlab.requests().get(0).rawQuery()).isEqualTo("search=WP&per_page=100");
+    assertThat(gitlab.requests().get(1).rawQuery()).isEqualTo("per_page=100");
+    assertThat(gitlab.requests().get(2).rawQuery()).isEqualTo("per_page=100");
   }
 
   @Test

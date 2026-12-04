@@ -6,6 +6,9 @@ import java.util.Optional;
 /**
  * 프로젝트에 연결된 저장소 주소를 GitLab API 호출에 쓰는 값으로 풀어 낸 결과(WP-2340).
  *
+ * <p>지원하지 않는 것: 하위 경로에 설치한 GitLab(예: {@code https://host/gitlab/group/repo}). 저장소 주소만으로는 경로의 어디까지가
+ * 설치 경로이고 어디부터 그룹인지 알 수 없어 기준 주소를 호스트까지만 잡는다 — 이런 설치는 API 가 404 를 주며, 동기화 오류 문구가 그 사실을 알린다.
+ *
  * @param baseUrl API 호출 기준 주소(스킴+호스트[+http 포트]) — 예: {@code https://gl.example.com}
  * @param projectPath 그룹/하위그룹/저장소 경로(.git 제외) — 예: {@code team/sub/repo}
  * @param host 소문자 호스트 이름(포트 제외) — 토큰 조회 키

@@ -11,7 +11,7 @@ import java.util.List;
  * @param connected 그 프로젝트가 조회 대상인가(저장소가 GitLab 이고 동기화가 켜져 있다) — false 면 세 목록은 빈 배열
  * @param enabled 프로젝트 동기화 켬 여부(project_dev_sync.enabled, 행이 없으면 true)
  * @param lastSyncedAt 마지막 성공 시각 — 동기화한 적 없으면 null
- * @param lastError 마지막 실패 사유 — 정상이면 null
+ * @param lastError 마지막 실패 사유 — 정상이면 null. 성공했지만 일부만 읽었을 때(커밋 목록이 쪽 상한에서 잘림)는 그 경고 문구
  */
 public record IssueDevelopmentResponse(
     boolean connected,

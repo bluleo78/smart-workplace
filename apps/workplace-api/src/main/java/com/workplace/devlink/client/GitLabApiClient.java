@@ -41,6 +41,13 @@ public class GitLabApiClient {
   /** 토큰 형식 오류 메시지 — 토큰 값은 절대 담지 않는다. */
   private static final String INVALID_TOKEN_MESSAGE = "GitLab 토큰 형식이 올바르지 않습니다";
 
+  /**
+   * 404 문구 — 저장소 주소가 틀렸거나 토큰이 그 저장소를 볼 수 없을 때 외에, 하위 경로(https://호스트/gitlab/그룹/저장소)에 설치한 GitLab 도
+   * 여기로 온다 (API 기준 주소를 호스트까지만 잡는다 — {@link GitLabRepoRef}). 원인을 한 줄에 함께 알린다.
+   */
+  static final String NOT_FOUND_MESSAGE =
+      "GitLab 응답 404 — 저장소를 찾을 수 없습니다(저장소 주소·토큰 권한을 확인하세요. 하위 경로에 설치한 GitLab 은 지원하지 않습니다)";
+
   /** 요청 하나의 기본 시간 초과. */
   private static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(15);
 
@@ -75,9 +82,19 @@ public class GitLabApiClient {
     return toMergeRequest(parse(res.body()));
   }
 
-  /** 브랜치 목록. */
+  /** 브랜치 목록(이름순) — 전체. 저장소가 크면 {@link #branches(GitLabRepoRef, String, String)} 로 좁힌다. */
   public GitLabPage<GitLabBranch> branches(GitLabRepoRef ref, String token) {
-    return list(ref, token, "/repository/branches", null, GitLabApiClient::toBranch);
+    return branches(ref, token, null);
+  }
+
+  /**
+   * 이름에 {@code search} 가 든 브랜치만(GitLab {@code search} 파라미터 — 부분 일치, 대소문자 무시). 이름순 쪽 상한({@value
+   * #MAX_PAGES} 쪽)에서 뒤쪽 브랜치가 잘리지 않게 이슈 키(프로젝트 키)로 좁히는 데 쓴다. {@code search} 가 비면 전체.
+   */
+  public GitLabPage<GitLabBranch> branches(GitLabRepoRef ref, String token, String search) {
+    String term = Texts.stripToNull(search);
+    String query = term == null ? null : "search=" + enc(term);
+    return list(ref, token, "/repository/branches", query, GitLabApiClient::toBranch);
   }
 
   /** {@code since} 이후 모든 브랜치의 커밋. */
@@ -150,7 +167,7 @@ public class GitLabApiClient {
     int status = res.statusCode();
     if (status >= 200 && status < 300) return res;
     if (status == 401) throw new GitLabApiException("GitLab 응답 401 — 토큰이 거절됐습니다");
-    if (status == 404) throw new GitLabApiException("GitLab 응답 404 — 저장소를 찾을 수 없습니다");
+    if (status == 404) throw new GitLabApiException(NOT_FOUND_MESSAGE);
     // 3xx — 저장소 이동·이름 변경 등. 리다이렉트는 따라가지 않으므로(토큰이 다른 호스트로 새지 않게) 안내 문구만 준다. Location 값은 싣지 않는다.
     if (status >= 300 && status < 400) {
       throw new GitLabApiException(
