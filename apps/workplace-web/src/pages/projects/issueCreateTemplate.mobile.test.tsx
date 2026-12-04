@@ -26,7 +26,7 @@ const BUG_LABEL = createLabel({ id: 501, name: '버그', colorToken: 'RED' })
 
 const FUNC = {
   id: 11, projectId: 1, typeId: BUG_TYPE, name: '기능 결함', body: '기능 결함 본문', defaultPriority: 'HIGH' as const,
-  isDefault: true, position: 0, labels: [{ id: 501, name: '버그', colorToken: 'RED' }], createdBy: null, viewerCanManage: true,
+  isDefault: true, position: 0, labels: [{ id: 501, name: '버그', colorToken: 'RED' }], createdBy: { username: 'kim', name: '김개발', kind: 'HUMAN' as const }, viewerCanManage: true,
 } satisfies IssueTemplateResponse
 const PERF = {
   id: 12, projectId: 1, typeId: BUG_TYPE, name: '성능 결함', body: '성능 결함 본문', defaultPriority: null,
@@ -131,10 +131,32 @@ describe('모바일 새 이슈 시트 이슈 템플릿', () => {
     expect(screen.queryByTestId('issue-create-discard-dialog')).not.toBeInTheDocument()
   })
 
-  it('템플릿이 없는 유형이면 고르기가 없다', async () => {
+  it('지금 유형에 템플릿이 없고 다른 유형에만 있어도 고르기가 보이고 본문은 비어 있다', async () => {
     const { body } = await openMobile()
     await waitFor(() => expect(screen.getByTestId('create-chip-type')).toHaveTextContent('태스크'))
-    expect(screen.queryByTestId('create-template-select')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('create-template-select')).toHaveTextContent('템플릿 없음')
     expect(body().textContent).toBe('')
+  })
+
+  it('시트에 지금 유형·「다른 유형」 머리와 만든 사람 부제와 「템플릿 없음」이 보인다', async () => {
+    const { user } = await openMobile()
+    await chooseBug(user)
+    await user.click(await screen.findByTestId('create-template-select'))
+    const sheet = await screen.findByTestId('create-template-sheet')
+    // BUG 선택 상태 — 지금 유형 묶음만 있고 「다른 유형」 머리는 없다.
+    expect(within(sheet).getByText('템플릿 없음')).toBeInTheDocument()
+    expect(within(sheet).getAllByTestId('picker-group').map((e) => e.textContent)).toEqual(['버그'])
+    expect(within(sheet).getByTestId('picker-option-11')).toHaveTextContent('김개발')
+  })
+
+  it('다른 유형 머리 아래에 항목이 나오고 고르면 유형 칩이 바뀌고 본문이 채워진다', async () => {
+    const { user, body } = await openMobile()
+    await user.click(await screen.findByTestId('create-template-select'))
+    const sheet = await screen.findByTestId('create-template-sheet')
+    expect(within(sheet).getAllByTestId('picker-group').map((e) => e.textContent)).toEqual(['다른 유형'])
+    await user.click(within(sheet).getByTestId('picker-option-12'))
+    await waitFor(() => expect(screen.getByTestId('create-chip-type')).toHaveTextContent('버그'))
+    await waitFor(() => expect(body().textContent).toBe('성능 결함 본문'))
+    expect(screen.getByTestId('create-template-select')).toHaveTextContent('성능 결함')
   })
 })

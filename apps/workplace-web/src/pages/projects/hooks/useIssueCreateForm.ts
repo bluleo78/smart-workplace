@@ -199,12 +199,25 @@ export function useIssueCreateForm({
   // 쓸 수 없는 프로젝트(접수 전용 비멤버 등)는 조회 자체를 끈다 — 읽기 권한이 없으면 열 때마다 403 이 난다.
   const templateQuery = useIssueTemplates(projectKey, { enabled: open && templatesUsable });
   const watchedTypeId = watch('typeId');
-  const templates = useMemo<IssueTemplateResponse[]>(
-    () => (!templatesUsable || watchedTypeId == null
-      ? []
-      : (templateQuery.data ?? []).filter((t) => t.typeId === watchedTypeId).sort((a, b) => a.position - b.position)),
-    [templatesUsable, watchedTypeId, templateQuery.data],
+  // 프로젝트 전체 템플릿 — 선택·「바꾸기」·안내는 지금 유형 것만이 아니라 여기서 찾는다(다른 유형 템플릿도 고를 수 있다, WP-2357).
+  const allTemplates = useMemo<IssueTemplateResponse[]>(
+    () => (templatesUsable ? (templateQuery.data ?? []) : []),
+    [templatesUsable, templateQuery.data],
   );
+  // 지금 유형 것(position 순)과 다른 유형 것(유형 id·position 순) 두 묶음 — 고르기 목록이 쓴다.
+  const templateGroups = useMemo<{ current: IssueTemplateResponse[]; other: IssueTemplateResponse[] }>(() => {
+    const byPosition = (a: IssueTemplateResponse, b: IssueTemplateResponse) => a.position - b.position;
+    const current = allTemplates.filter((t) => t.typeId === watchedTypeId).sort(byPosition);
+    // 다른 유형은 프로젝트 유형 목록의 순서대로(그 안에서 position) — 유형 id 숫자순이 아니다.
+    // 프로젝트 유형 목록에 없는 유형(보관·삭제 등)의 템플릿은 고를 수 없으니 뺀다 — 골라도 유형을 바꿀 수 없다.
+    const typeOrder = (typeId: number) => (types.data ?? []).findIndex((ty) => ty.id === typeId);
+    const other = allTemplates
+      .filter((t) => t.typeId !== watchedTypeId && typeOrder(t.typeId) >= 0)
+      .sort((a, b) => typeOrder(a.typeId) - typeOrder(b.typeId) || byPosition(a, b));
+    return { current, other };
+  }, [allTemplates, watchedTypeId, types.data]);
+  // 지금 유형의 템플릿 — 유형별 기본 템플릿 자동 채우기가 쓴다.
+  const templates = templateGroups.current;
   const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
   // 직전에 본문 칸에 넣은 템플릿 원문 — 사람이 안 건드린 본문인지 가르는 기준(없으면 null).
   // state 인 이유 — 렌더에서도 읽어 hasContent(템플릿만 들어간 본문은 버릴 입력으로 안 센다)를 가른다.
@@ -228,6 +241,7 @@ export function useIssueCreateForm({
 
   /** 템플릿(없으면 null)을 폼에 채운다. force 면 사람이 쓴 본문·고른 우선순위·라벨도 템플릿 값으로 덮는다(「바꾸기」 확인 뒤). */
   const applyTemplate = (template: IssueTemplateResponse | null, force: boolean) => {
+    // 본문 덮기 판정(plan.applyBody·uploadingRef)은 selectTemplate 의 다른 유형 사전 판정과 같은 규칙이다 — 한쪽을 바꾸면 다른 쪽도 맞춘다.
     const current = form.getValues('body') ?? '';
     const plan = planTemplateFill({
       body: current, lastAppliedBody, priorityTouched: priorityTouched.current, labelsTouched: labelsTouched.current,
@@ -262,14 +276,38 @@ export function useIssueCreateForm({
   };
 
   // 고르기 — id null 이 「템플릿 없음」.
+  // 다른 유형의 템플릿이면 유형까지 그 템플릿의 유형으로 바꾼다(WP-2357).
   const selectTemplate = (id: number | null) => {
+    const picked = id === null ? null : (allTemplates.find((t) => t.id === id) ?? null);
+    if (picked && picked.typeId !== form.getValues('typeId')) {
+      // 주의: 본문을 덮을 수 있는지의 이 사전 판정은 applyTemplate 안의 판정(plan.applyBody·uploadingRef)과 같은 규칙이다 — 한쪽을 바꾸면 다른 쪽도 맞춘다.
+      const current = form.getValues('body') ?? '';
+      const plan = planTemplateFill({
+        body: current, lastAppliedBody, priorityTouched: priorityTouched.current, labelsTouched: labelsTouched.current,
+      });
+      if (uploadingRef.current || !(plan.applyBody || picked.body === current)) {
+        // 본문을 못 덮으면 유형도 그대로 두고 「바꾸기」 안내만 띄운다 — 확인(forceApplyTemplate) 뒤에 유형까지 바꾼다.
+        setSelectedTemplateId(picked.id);
+        setBlockedFlag(true);
+        return;
+      }
+      switchTypeTo(picked.typeId);
+    }
     setSelectedTemplateId(id);
-    applyTemplate(id === null ? null : (templates.find((t) => t.id === id) ?? null), false);
+    applyTemplate(picked, false);
+  };
+  // 템플릿 때문에 유형을 바꿀 때 — 아래 자동 기본 채우기 effect 가 새 유형 기본 템플릿으로 방금 고른 선택을 덮지 않게
+  // 유형을 바꾸기 전에 「이 유형은 이미 적용했다」 표시를 먼저 맞춘다.
+  const switchTypeTo = (typeId: number) => {
+    autoAppliedType.current = typeId;
+    setValue('typeId', typeId);
   };
   // 「바꾸기」 확인 뒤 — 고른 템플릿 값으로 본문·라벨·우선순위를 덮는다.
   const forceApplyTemplate = () => {
-    const picked = templates.find((t) => t.id === selectedTemplateId);
-    if (picked) applyTemplate(picked, true);
+    const picked = allTemplates.find((t) => t.id === selectedTemplateId);
+    if (!picked) return;
+    if (picked.typeId !== form.getValues('typeId')) switchTypeTo(picked.typeId);
+    applyTemplate(picked, true);
   };
   // 우선순위를 사람이 바꿀 때 — 바꿨다는 표시를 남겨 이후 템플릿이 덮지 않게 한다.
   const setPriority = (p: IssuePriority) => {
@@ -304,9 +342,21 @@ export function useIssueCreateForm({
 
   // 안내 노출 — 본문이 비거나 템플릿 원문이 되면 바꿀 것이 없으니 거둔다.
   const bodyNow = watch('body') ?? '';
-  const pickedTemplate = templates.find((t) => t.id === selectedTemplateId);
+  const pickedTemplate = allTemplates.find((t) => t.id === selectedTemplateId);
   // 업로드 중에 막힌 것은 본문이 아직 비어 있어도 보인다(화면이 업로드 중 문구로 가른다). 업로드가 끝나 본문이 차면 아래 판정으로 이어진다.
   const templateBlocked = blockedFlag && !!pickedTemplate && (uploading || !isBodyReplaceable(bodyNow, pickedTemplate.body));
+  // 「바꾸기」 대기 중(다른 유형 템플릿을 골랐지만 유형은 그대로)에 안내가 사라지면(본문을 비움 등) 선택도 거둔다 —
+  // 그대로 두면 선택 표시는 다른 유형 템플릿인데 유형은 그대로라 어긋난다.
+  // 유형이 바뀐 커밋에서는 거두지 않는다 — 그 커밋의 기본 템플릿 effect 가 새 선택을 정했는데, 여기서 옛 pickedTemplate 로 null 을 덮으면 선택이 풀린다.
+  const prevTypeId = useRef<number | null | undefined>(watchedTypeId);
+  useEffect(() => {
+    const typeUnchanged = prevTypeId.current === watchedTypeId;
+    prevTypeId.current = watchedTypeId;
+    if (typeUnchanged && pickedTemplate && watchedTypeId != null && pickedTemplate.typeId !== watchedTypeId && !templateBlocked) {
+      setSelectedTemplateId(null);
+      setBlockedFlag(false);
+    }
+  }, [pickedTemplate, watchedTypeId, templateBlocked]);
 
   // dialog가 열릴 때 폼 상태 초기화 — 닫혀있는 동안 react-hook-form 상태가 유지되므로 재열기 시 reset 필요.
   useEffect(() => {
@@ -515,8 +565,8 @@ export function useIssueCreateForm({
     showComponents, componentList, componentIds, setComponentIds,
     // 라벨(WP-2311) — 프로젝트 라벨 목록·고른 id·사람이 바꿨는가. setLabelIds 는 사람이 바꿀 때 쓴다(touched 표시).
     labelList, labelIds, setLabelIds,
-    // 이슈 템플릿(WP-2311) — 지금 유형의 목록·고른 것·고르기·본문을 못 덮었다는 안내·「바꾸기」. setPriority 는 사람이 우선순위를 바꿀 때 쓴다.
-    templates, selectedTemplateId, selectTemplate, templateBlocked, forceApplyTemplate, setPriority,
+    // 이슈 템플릿(WP-2311) — 지금 유형·프로젝트 유형 목록에 있는 다른 유형의 묶음·고른 것·고르기·본문을 못 덮었다는 안내·「바꾸기」. setPriority 는 사람이 우선순위를 바꿀 때 쓴다.
+    templateGroups, allTemplates, selectedTemplateId, selectTemplate, templateBlocked, forceApplyTemplate, setPriority,
     // 이미지 업로드 중 — 「바꾸기」 잠금에 쓴다(isSubmitting 은 생성 요청까지 섞여 있다).
     uploading,
   };

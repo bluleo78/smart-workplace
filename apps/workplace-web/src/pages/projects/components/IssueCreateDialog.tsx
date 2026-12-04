@@ -147,9 +147,11 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
           <FormField label="제목" htmlFor="issue-title" required error={errors.title?.message}>
             <Input id="issue-title" {...register('title')} />
           </FormField>
-          {/* 이슈 템플릿(WP-2311) — 본문 바로 위. 템플릿이 없는 유형·접수 전용·개인 프로젝트는 그리지 않는다. */}
+          {/* 이슈 템플릿(WP-2311) — 본문 바로 위. 프로젝트에 템플릿이 하나라도 있으면 그린다(지금 유형에 없어도 다른 유형 것을 고른다). 접수 전용·개인 프로젝트는 그리지 않는다. */}
           <CreateTemplateField
-            templates={f.templates}
+            groups={f.templateGroups}
+            types={f.types.data ?? []}
+            currentTypeId={currentTypeId}
             selectedId={f.selectedTemplateId}
             onSelect={f.selectTemplate}
             blocked={f.templateBlocked}

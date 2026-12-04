@@ -126,10 +126,12 @@ export function MobileIssueCreateSheet({ projectKey, open, onOpenChange, persona
                   {errors.title.message}
                 </p>
               )}
-              {/* 템플릿 고르기(WP-2311) — 설명 칸 바로 위. 지금 유형에 템플릿이 없으면 그리지 않는다. */}
+              {/* 템플릿 고르기(WP-2311) — 설명 칸 바로 위. 프로젝트에 템플릿이 하나라도 있으면 그린다(지금 유형에 없어도 다른 유형 것을 고른다). */}
               <CreateTemplateField
                 mobile
-                templates={f.templates}
+                groups={f.templateGroups}
+                types={f.types.data ?? []}
+                currentTypeId={f.form.watch('typeId')}
                 selectedId={f.selectedTemplateId}
                 onSelect={f.selectTemplate}
                 blocked={f.templateBlocked}

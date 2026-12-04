@@ -14,12 +14,43 @@ export interface PickerOption {
   value: string;
   label: string;
   icon?: ReactNode;
+  /** 묶음 머리 — 앞 행과 값이 다르면 이 행 앞에 머리 한 줄을 그린다(같은 값이 이어지면 한 번만, WP-2357). 없으면 머리 없음. */
+  group?: string;
+  /** 이름 아래 한 줄 부제(예: 만든 사람, WP-2357). */
+  sub?: ReactNode;
   /** 오른쪽 보조 정보(개수·진행률 등). */
   hint?: ReactNode;
   /** 이름 글자에 더할 클래스 — 끝난 에픽의 흐림·삭선처럼 행마다 이름 모양이 다를 때(WP-2101). */
   labelClassName?: string;
   /** 행 끝 「›」 보조 버튼(예: 에픽 상세 열기, WP-227) — 행 탭(선택)과 별개로 동작한다. 누르면 시트를 닫고 실행. */
   detail?: { label: string; onOpen: () => void };
+}
+
+/**
+ * 같은 group 이 이어진 행을 role="group" aria-label 로 감싸고 머리 한 줄을 단다(데스크톱 SelectGroup 과 맞춤, WP-2357).
+ * 보이는 행 기준이라 검색으로 걸러져도 머리가 맞게 나온다. group 이 없는 행은 그대로 둔다(기존 사용처 불변).
+ */
+function groupRuns(items: { group?: string; node: ReactNode }[]): ReactNode[] {
+  const out: ReactNode[] = [];
+  let i = 0;
+  while (i < items.length) {
+    const g = items[i].group;
+    let j = i + 1;
+    if (g) while (j < items.length && items[j].group === g) j++;
+    if (!g) out.push(items[i].node);
+    else {
+      out.push(
+        // key 는 묶음 이름 — 앞 묶음이 검색으로 걸러져 위치가 바뀌어도 같은 노드를 재사용한다.
+        // 전제: 같은 묶음 이름은 이어서 한 번만 나온다(옵션이 묶음별로 정렬돼 있다) — 떨어져 두 번 나오면 key 가 겹친다.
+        <div key={`group-${g}`} role="group" aria-label={g}>
+          <div aria-hidden data-testid="picker-group" className="px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground">{g}</div>
+          {items.slice(i, j).map((x) => x.node)}
+        </div>,
+      );
+    }
+    i = j;
+  }
+  return out;
 }
 
 export function MobilePickerSheet({
@@ -83,7 +114,7 @@ export function MobilePickerSheet({
         </div>
       )}
       <div role="listbox" aria-label={title} className="min-h-0 flex-1 overflow-y-auto py-1">
-        {shown.map((o) => {
+        {groupRuns(shown.map((o) => {
           const selected = o.value === value;
           const optionButton = (
             <button
@@ -100,15 +131,24 @@ export function MobilePickerSheet({
               className={cn(MOBILE_SHEET_ROW, wrapLabels && 'py-2', hasDetail && 'min-w-0 flex-1', selected && !hasDetail && SELECTED_ROW_CLASS)}
             >
               {o.icon}
-              <span className={cn('min-w-0 flex-1', wrapLabels ? 'line-clamp-2 wrap-break-word break-keep' : 'truncate', o.labelClassName)}>{o.label}</span>
+              {o.sub ? (
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className={cn(wrapLabels ? 'line-clamp-2 wrap-break-word break-keep' : 'truncate', o.labelClassName)}>{o.label}</span>
+                  <span className="truncate text-xs font-normal text-muted-foreground">{o.sub}</span>
+                </span>
+              ) : (
+                <span className={cn('min-w-0 flex-1', wrapLabels ? 'line-clamp-2 wrap-break-word break-keep' : 'truncate', o.labelClassName)}>{o.label}</span>
+              )}
               {/* hint 는 선택 줄(font-semibold)에서도 보통 굵기 — 굵기가 바뀌면 ch 폭이 달라져 줄마다 위치가 어긋난다. */}
               {o.hint && <span className="shrink-0 text-xs font-normal text-muted-foreground">{o.hint}</span>}
               {selected ? <Check className="text-primary" aria-hidden /> : reserveCheck && <span className="size-5 shrink-0" aria-hidden />}
             </button>
           );
-          if (!hasDetail) return optionButton;
+          // 묶음 머리·role="group" 은 아래 groupRuns 가 이어진 같은 group 행끼리 묶어 단다.
+          if (!hasDetail) return { group: o.group, node: optionButton };
           const { detail } = o;
-          return (
+          return { group: o.group, node: (
+            // 행 key 는 값 — 위치가 바뀌어도 DOM 을 유지한다(Fragment 대신 바깥 div 가 key 를 가진다).
             <div key={o.value} className={cn('flex items-stretch', selected && SELECTED_ROW_CLASS)}>
               {optionButton}
               {detail ? (
@@ -129,8 +169,8 @@ export function MobilePickerSheet({
                 <span className="w-11 shrink-0" aria-hidden />
               )}
             </div>
-          );
-        })}
+          ) };
+        }))}
         {footer}
         {shown.length === 0 && !footer && <p className="px-4 py-6 text-center text-sm text-muted-foreground">결과가 없습니다</p>}
       </div>
