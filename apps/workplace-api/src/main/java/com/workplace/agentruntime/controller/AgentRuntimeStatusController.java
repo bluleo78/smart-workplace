@@ -7,6 +7,7 @@ import com.workplace.agentruntime.dto.AgentRuntimeProjectResponse;
 import com.workplace.agentruntime.dto.AgentStatusReportRequest;
 import com.workplace.agentruntime.dto.AgentStatusReportResponse;
 import com.workplace.agentruntime.dto.AgentWakeSnapshotResponse;
+import com.workplace.agentruntime.dto.HeartbeatRequest;
 import com.workplace.agentruntime.dto.ReportedModelsRequest;
 import com.workplace.agentruntime.service.AgentLoginService;
 import com.workplace.agentruntime.service.AgentPaneReportService;
@@ -15,6 +16,7 @@ import com.workplace.agentruntime.service.AgentStatusReportService;
 import com.workplace.agentruntime.service.AgentWakeSnapshotService;
 import com.workplace.auth.dto.ModelOption;
 import com.workplace.auth.service.AgentReportedModelService;
+import com.workplace.global.ai.AgentHeartbeatSink;
 import com.workplace.global.security.RequireAgent;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -48,6 +50,18 @@ public class AgentRuntimeStatusController {
   private final AgentReportedModelService reportedModels;
   private final AgentLoginService logins;
   private final AgentWakeSnapshotService wakeSnapshots;
+  private final AgentHeartbeatSink heartbeats;
+
+  /**
+   * 하트비트(WP-2352) — 일하는 AI 가 지금 이슈에서 살아 있음을 알린다. 이슈(와 상위 이슈)의 내 작업 중 행에 시각만 찍고(1분 제한) 이력·알림·챗은 건드리지
+   * 않는다. 행이 없거나 이슈가 없어도 204, 키 꼴이 아니면 400.
+   */
+  @PutMapping("/heartbeat")
+  public ResponseEntity<Void> heartbeat(
+      @AuthenticationPrincipal Long userId, @Valid @RequestBody HeartbeatRequest req) {
+    heartbeats.touch(userId, req.issueKey());
+    return ResponseEntity.noContent().build();
+  }
 
   /** 상태 보고 — 실행 설정이 없는 AI(외부 실행)는 저장 없이 RUN. */
   @PutMapping("/status")

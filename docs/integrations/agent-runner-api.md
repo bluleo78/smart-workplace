@@ -358,6 +358,19 @@ work-loop 가 할 일 없이 끝난 회차 뒤, 감시 창(셸)이 모델 없이
 - 내 상태 보고(`PUT /me/status`)는 칸 테이블만 쓰므로 지문을 바꾸지 않는다 — 칸 상태·다음 확인 시각은 지문에 없다.
 - 워크스페이스가 정해지지 않은 호출은 400(`AGENT_WORKSPACE_REQUIRED`), AI 키(`ak_`)가 아닌 인증은 403(`AGENT_ONLY`).
 
+## 하트비트 — `PUT /api/v1/agent-runtime/me/heartbeat` (Pod 안의 AI·실행기가 부름, WP-2352)
+
+일하는 동안 "아직 살아 있다"만 알리는 신호다. 자기 AI 키(`Authorization: Bearer ak_…`)로 부르고, 여러 워크스페이스에 속한 AI 는 `X-On-Behalf-Of-Tenant: <GENIA_WORKS_TENANT>` 를 함께 보낸다(없으면 RLS 때문에 행을 못 찾아 아무 일 없이 204).
+
+```json
+{ "issueKey": "WP-12" }
+```
+
+- 응답: `issueKey` 가 키 꼴(`^[A-Za-z][A-Za-z0-9_]*-\d+$` 류 이슈 키)이 아니면 400, 그 밖은 **항상 204** — 이슈나 행이 없어도(존재 여부를 드러내지 않는다). AI 키가 아닌 인증이면 403(`AGENT_ONLY`).
+- 효과: 그 이슈와 **조상 이슈**에 있는 **내** 작업 중(WORKING)·열린 행의 `heartbeat_at` 만 `now()` 로 찍는다(하위 이슈에서 일하면 부모 행도 산다). 마지막 하트비트가 1분 안이면 건드리지 않는다. `updated_at`·이슈 챗·댓글·알림·이벤트는 바뀌지 않고, WORKING 이 아닌 행(답변 필요·대기 등)과 다른 AI 의 행도 그대로다.
+- 판정 반영: 반응 없음(SILENCE)·stale 의 마지막 소식 = max(`updated_at`, `heartbeat_at`[, 진입]).
+- 권장 호출 간격: **10분**(반응 없음 기준 1시간의 1/6). 이 API 가 없는 옛 서버는 404 이므로 클라이언트는 실패를 삼키고 하던 일을 계속한다.
+
 ## 오류
 
 본문은 다른 API 와 같은 모양(`status`·`message`·`errors`)이다.

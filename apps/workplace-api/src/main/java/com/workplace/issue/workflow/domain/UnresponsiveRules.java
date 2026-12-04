@@ -45,6 +45,7 @@ public final class UnresponsiveRules {
    * @param managed Works 가 띄우는 AI(실행 설정 행이 있음)인지
    * @param issueKeys managed AI 가 보고한 지금 들고 있는 이슈 키(agent_issue_keys, 없으면 빈 목록)
    * @param issueKey 감시하는 이 이슈의 키
+   * @param rowHeartbeatAt 그 행의 마지막 하트비트 시각(WP-2352, AI 가 살아 있다고 알린 시각 — 행 없거나 없으면 null)
    */
   public record AgentFacts(
       long id,
@@ -57,7 +58,8 @@ public final class UnresponsiveRules {
       boolean otherIssueWorking,
       boolean managed,
       List<String> issueKeys,
-      String issueKey) {
+      String issueKey,
+      Instant rowHeartbeatAt) {
     /** 키 목록을 불변으로(null 은 빈 목록). */
     public AgentFacts {
       issueKeys = issueKeys == null ? List.of() : List.copyOf(issueKeys);
@@ -93,8 +95,8 @@ public final class UnresponsiveRules {
    *   <li>그 밖(SCHEDULED·WAITING·INPUT_REQUIRED·BLOCKED·AUTH_REQUIRED 등) → 반응 있음
    * </ul>
    *
-   * 마지막 소식은 행 갱신 시각과 방문에 들어간 시각 중 늦은 것이다 — 앞 방문에서 남은 작업 중 행(내부 AI 는 진입이 행을 다시 쓰지 않는다)이 새 방문을 들어오자마자
-   * 멈추지 않게 한다. 「지났다」는 기준 시각 이상이다(기다림 타이머와 같은 경계).
+   * 마지막 소식은 행 갱신 시각·하트비트 시각(WP-2352)·방문에 들어간 시각 중 가장 늦은 것이다 — 앞 방문에서 남은 작업 중 행(내부 AI 는 진입이 행을 다시 쓰지
+   * 않는다)이 새 방문을 들어오자마자 멈추지 않게 한다. 「지났다」는 기준 시각 이상이다(기다림 타이머와 같은 경계).
    */
   public static Verdict judge(AgentFacts f, Unresponsive u, Instant enteredAt, Instant now) {
     String state = f.rowState();
@@ -136,10 +138,16 @@ public final class UnresponsiveRules {
     return f.issueKeys().stream().filter(k -> !k.equals(f.issueKey())).toList();
   }
 
-  /** 마지막 소식 — 행 갱신 시각과 들어간 시각 중 늦은 것(행 시각이 없으면 들어간 시각). */
+  /**
+   * 마지막 소식 — 행 갱신 시각·하트비트 시각·들어간 시각 중 가장 늦은 것(null 은 제외). 하트비트는 보고 없이도 살아 있음을 알리므로 소식으로
+   * 센다(WP-2352).
+   */
   private static Instant lastNews(AgentFacts f, Instant enteredAt) {
-    Instant row = f.rowUpdatedAt();
-    return row == null || row.isBefore(enteredAt) ? enteredAt : row;
+    Instant latest = enteredAt;
+    for (Instant t : new Instant[] {f.rowUpdatedAt(), f.rowHeartbeatAt()}) {
+      if (t != null && t.isAfter(latest)) latest = t;
+    }
+    return latest;
   }
 
   /**

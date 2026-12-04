@@ -49,6 +49,7 @@ public class AiAgentRepository {
       String note,
       Instant updatedAt,
       Instant stateChangedAt,
+      Instant heartbeatAt,
       boolean stale,
       boolean visible,
       boolean mine) {
@@ -90,6 +91,7 @@ public class AiAgentRepository {
             AGENT_WORK.NOTE,
             AGENT_WORK.UPDATED_AT,
             stateChangedAt,
+            AGENT_WORK.HEARTBEAT_AT,
             stale,
             visible,
             mine)
@@ -117,6 +119,7 @@ public class AiAgentRepository {
                     r.get(AGENT_WORK.NOTE),
                     instant(r.get(AGENT_WORK.UPDATED_AT)),
                     instant(r.get(stateChangedAt)),
+                    instant(r.get(AGENT_WORK.HEARTBEAT_AT)),
                     Boolean.TRUE.equals(r.get(stale)),
                     Boolean.TRUE.equals(r.get(visible)),
                     Boolean.TRUE.equals(r.get(mine))));

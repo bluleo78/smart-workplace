@@ -230,6 +230,20 @@ public class AgentWorkRecord extends UpdatableRecordImpl<AgentWorkRecord> {
         return (OffsetDateTime) get(14);
     }
 
+    /**
+     * Setter for <code>public.agent_work.heartbeat_at</code>.
+     */
+    public void setHeartbeatAt(OffsetDateTime value) {
+        set(15, value);
+    }
+
+    /**
+     * Getter for <code>public.agent_work.heartbeat_at</code>.
+     */
+    public OffsetDateTime getHeartbeatAt() {
+        return (OffsetDateTime) get(15);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -253,7 +267,7 @@ public class AgentWorkRecord extends UpdatableRecordImpl<AgentWorkRecord> {
     /**
      * Create a detached, initialised AgentWorkRecord
      */
-    public AgentWorkRecord(Long id, Long tenantId, Long issueId, Long workerId, String tool, String state, String note, Short progress, Short stepsDone, Short stepsTotal, OffsetDateTime startedAt, OffsetDateTime updatedAt, OffsetDateTime endedAt, OffsetDateTime nextRunAt, OffsetDateTime stateChangedAt) {
+    public AgentWorkRecord(Long id, Long tenantId, Long issueId, Long workerId, String tool, String state, String note, Short progress, Short stepsDone, Short stepsTotal, OffsetDateTime startedAt, OffsetDateTime updatedAt, OffsetDateTime endedAt, OffsetDateTime nextRunAt, OffsetDateTime stateChangedAt, OffsetDateTime heartbeatAt) {
         super(AgentWork.AGENT_WORK);
 
         setId(id);
@@ -271,6 +285,7 @@ public class AgentWorkRecord extends UpdatableRecordImpl<AgentWorkRecord> {
         setEndedAt(endedAt);
         setNextRunAt(nextRunAt);
         setStateChangedAt(stateChangedAt);
+        setHeartbeatAt(heartbeatAt);
         resetTouchedOnNotNull();
     }
 }

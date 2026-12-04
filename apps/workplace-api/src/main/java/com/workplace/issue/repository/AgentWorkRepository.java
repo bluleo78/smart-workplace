@@ -102,7 +102,14 @@ public class AgentWorkRepository {
    * 시계와 맞춘다.
    */
   public static Condition stale() {
-    return AGENT_WORK.STATE.eq(AgentWorkState.WORKING).and(AGENT_WORK.UPDATED_AT.le(staleBefore()));
+    return AGENT_WORK
+        .STATE
+        .eq(AgentWorkState.WORKING)
+        .and(
+            DSL.greatest(
+                    AGENT_WORK.UPDATED_AT,
+                    DSL.coalesce(AGENT_WORK.HEARTBEAT_AT, AGENT_WORK.UPDATED_AT))
+                .le(staleBefore()));
   }
 
   /** 예정 지연(overdue, WP-450) — 다음 회차 대기인데 예정 시각이 지났다. 시각 없는 양보형(next_run_at null)은 대상이 아니다. */
@@ -124,6 +131,28 @@ public class AgentWorkRepository {
   /** DB 시계의 지금에서 {@code age} 를 뺀 시각 — 서버 시계 하나로 「오래된 행」을 가르는 식(서버 AI 도는 실행 표도 쓴다, WP-1986). */
   public static Field<OffsetDateTime> staleBefore(Duration age) {
     return DSL.field("now() - make_interval(secs => {0})", OffsetDateTime.class, age.toSeconds());
+  }
+
+  /**
+   * AI 하트비트(WP-2352) — 이슈와 그 조상 이슈의 호출자 작업 중(WORKING) 진행 행에 heartbeat_at 을 now() 로 찍는다(하위 이슈에서 일하면
+   * 부모 이슈의 행도 살아 있다). 마지막 하트비트가 1분 안이면 건드리지 않아 잦은 호출이 쓰기를 부풀리지 않는다. updated_at 은 올리지 않고 이벤트도 남기지
+   * 않는다 — 하트비트는 상태 보고가 아니라 이력·화면 갱신·무소식 판정(updated_at)과 분리된 신호다. 갱신한 행 수 반환.
+   */
+  public int touchHeartbeat(long agentUserId, long issueId) {
+    return dsl.execute(
+        """
+        -- 조상 사슬은 deleted_at 을 거르지 않는다(삭제된 조상의 열린 WORKING 행도 살려 둠 — 무해). descendantKeys 와 일부러 다르다.
+        WITH RECURSIVE chain(id, parent_issue_id) AS (
+          SELECT id, parent_issue_id FROM issue WHERE id = {0}
+          UNION
+          SELECT i.id, i.parent_issue_id FROM issue i JOIN chain c ON i.id = c.parent_issue_id
+        )
+        UPDATE agent_work SET heartbeat_at = now()
+        WHERE worker_id = {1} AND state = {2} AND ended_at IS NULL
+          AND issue_id IN (SELECT id FROM chain)
+          AND (heartbeat_at IS NULL OR heartbeat_at < now() - interval '1 minute')
+        """,
+        DSL.val(issueId), DSL.val(agentUserId), DSL.val(AgentWorkState.WORKING));
   }
 
   /** (이슈, 작업자)의 진행 중 작업 1건. */

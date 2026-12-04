@@ -32,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -234,7 +235,9 @@ public class WorkflowUnresponsiveService {
 
   /**
    * 담당 AI 마다 판정 사실을 모은다. 접속(agent_connection)·실행 설정 요약·열린 작업 행은 담당 AI id 로 한 번씩 읽는다 — 가용성
-   * 조회(WP-2244 {@code AgentAvailabilityService})와 같은 출처·같은 꺼짐 기준(외부 AI 만, 마지막 접속 15분, DB 시계)이다.
+   * 조회(WP-2244 {@code AgentAvailabilityService})와 같은 출처·같은 꺼짐 기준(외부 AI 만, 마지막 접속 15분, DB 시계)이다. 마지막
+   * 소식 계산용으로 행의 하트비트 시각(WP-2352)도 함께 넘기고, managed AI 가 이 이슈의 하위 키를 들고 있으면 들고 있는 키에 이 이슈 키를 더해 「들고
+   * 있지 않음」으로 몰리지 않게 한다.
    */
   private List<AgentFacts> factsOf(IssueRow issue, List<AssigneeInfo> agents, String issueKey) {
     List<Long> ids = agents.stream().map(AssigneeInfo::id).toList();
@@ -258,6 +261,16 @@ public class WorkflowUnresponsiveService {
           rows.stream()
               .anyMatch(r -> r.issueId() != issue.id() && AgentWorkState.WORKING.equals(r.state()));
       AgentRuntimeSummary summary = summaries.get(a.id());
+      List<String> held = summary == null ? List.of() : summary.issueKeys();
+      // 하위 이슈 키를 들고 있으면 이 이슈 일을 하는 것이다(WP-2352) — rules 는 그대로 두고 이 이슈 키를 더해 넘긴다.
+      if (issueKey != null
+          && !held.isEmpty()
+          && !held.contains(issueKey)
+          && holdsDescendant(issue, held)) {
+        List<String> withThis = new ArrayList<>(held);
+        withThis.add(issueKey);
+        held = withThis;
+      }
       facts.add(
           new AgentFacts(
               a.id(),
@@ -269,10 +282,17 @@ public class WorkflowUnresponsiveService {
               here == null ? null : here.updatedAt(),
               otherWorking,
               summary != null,
-              summary == null ? List.of() : summary.issueKeys(),
-              issueKey));
+              held,
+              issueKey,
+              here == null ? null : here.heartbeatAt()));
     }
     return facts;
+  }
+
+  /** 들고 있는 키 중 이 이슈의 하위(손자 이하 포함) 이슈 키가 있는지 — 하위 키 집합은 DB 재귀 한 번으로 읽는다. */
+  private boolean holdsDescendant(IssueRow issue, List<String> held) {
+    Set<String> descendants = issueRepository.descendantKeys(issue.id());
+    return held.stream().anyMatch(descendants::contains);
   }
 
   /**
