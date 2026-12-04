@@ -567,6 +567,72 @@ describe('유형 전환 시 기본 템플릿 선택 유지(WP-2357 반려)', () 
     expect(screen.getByTestId('create-template-replace')).toBeInTheDocument()
   })
 
+  it('「바꾸기」 대기 중 사람이 유형을 그 템플릿의 유형으로 직접 바꿔도 고른 템플릿이 유지되고 안내도 남는다', async () => {
+    // 기본이 아닌 다른 유형 템플릿(성능 결함)을 본문을 쓴 채 고르면 대기 — 유형을 직접 버그로 바꿔도 기본(기능 결함)으로 바뀌면 안 된다.
+    const { user, body } = await openDesktop()
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('메모')
+    })
+    await chooseTemplate(user, '성능 결함')
+    expect(await screen.findByTestId('create-template-blocked')).toBeInTheDocument()
+    await chooseType(user, '버그')
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('버그'))
+    expect(screen.getByTestId('create-template-select')).toHaveTextContent('성능 결함')
+    expect(screen.getByTestId('create-template-blocked')).toBeInTheDocument()
+    expect(bodyText(body)).toBe('메모')
+    // 확인하면 고른 템플릿(기본이 아닌 성능 결함)으로 바뀐다.
+    await user.click(screen.getByTestId('create-template-replace'))
+    await user.click(await screen.findByTestId('create-template-replace-confirm'))
+    await waitFor(() => expect(bodyText(body)).toBe('성능 결함 본문'))
+  })
+
+  it('「바꾸기」 대기 중 유형을 직접 바꿔 선택을 유지한 뒤 본문을 비우면 고른 템플릿이 들어가고 안내는 다시 뜨지 않는다', async () => {
+    const { user, body } = await openDesktop()
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('메모')
+    })
+    await chooseTemplate(user, '성능 결함')
+    await screen.findByTestId('create-template-blocked')
+    await chooseType(user, '버그')
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('버그'))
+    await act(async () => { editorOf(body()).commands.clearContent(true) })
+    await waitFor(() => expect(screen.queryByTestId('create-template-blocked')).not.toBeInTheDocument())
+    await waitFor(() => expect(bodyText(body)).toBe('성능 결함 본문'))
+    expect(screen.getByTestId('create-template-select')).toHaveTextContent('성능 결함')
+    expect(screen.queryByTestId('create-template-blocked')).not.toBeInTheDocument()
+    // 이어서 글을 더해도 이미 적용한 뒤라 안내가 다시 뜨지 않는다.
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('!')
+    })
+    expect(screen.queryByTestId('create-template-blocked')).not.toBeInTheDocument()
+  })
+
+  it('유지한 상태에서 셋째 유형으로 옮기면 유지는 끝나 본문을 비워도 기본 템플릿이 들어가지 않는다(WP-2357 반려)', async () => {
+    const { user, body } = await openDesktop(200, [templatesOf([FUNC, PERF, STORYT])])
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('메모')
+    })
+    await chooseTemplate(user, '성능 결함')
+    await screen.findByTestId('create-template-blocked')
+    await chooseType(user, '버그') // 유지 상태 진입
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('버그'))
+    await chooseType(user, '스토리') // 셋째 유형 — 기본 템플릿 경로로 유지 해제
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('스토리'))
+    await act(async () => { editorOf(body()).commands.clearContent(true) })
+    await waitFor(() => expect(bodyText(body)).toBe(''))
+  })
+
   it('프로젝트 유형 목록에 없는 유형의 템플릿은 고르기 목록에 나오지 않는다', async () => {
     const GHOST = { ...TASKT, id: 15, typeId: 999, name: '유령 유형 템플릿' } satisfies IssueTemplateResponse
     const { user } = await openDesktop(200, [templatesOf([FUNC, PERF, GHOST])])
