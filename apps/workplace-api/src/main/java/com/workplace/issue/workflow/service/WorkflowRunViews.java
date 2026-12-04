@@ -195,11 +195,15 @@ class WorkflowRunViews {
     for (OutcomeOptions c : choices) {
       Outcome o = c.outcome();
       Options opt = c.options();
+      // 다음 노드의 정의상 이름 — 화면 툴팁에 키(영문) 대신 보이려고 싣는다. 노드·이름이 없으면 null
+      Node toNode = o.to() == null ? null : model.nodes().get(o.to());
+      String toNodeName = toNode == null ? null : toNode.name();
       outcomeViews.add(
           new OutcomeView(
               o.key(),
               WorkflowDisplayNames.outcome(o.key(), o.name()),
               o.to(),
+              toNodeName,
               requiredOutputs(model, node, o),
               choiceOutputs(model, node, o),
               o.requireComment(),

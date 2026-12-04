@@ -466,6 +466,38 @@ export function questionFirstLine(q: string | null): string | null {
   return null
 }
 
+/** 접힌 요약 줄이 이 글자 수를 넘으면 한 줄 자리에서 잘리므로 「자세히」를 둔다(WP-2344). */
+const SUMMARY_FOLD_LENGTH = 80
+
+/**
+ * 「볼 것」 접힌 한 줄 요약(WP-2344) — 의견에서 빈 줄 아닌 첫 줄을 마크다운 기호 없는 평문으로 돌려주고,
+ * 펼칠 내용이 있으면 more 로 알린다(줄이 둘 이상 · 요약이 원문과 다름 · 첫 줄에 링크). 한 줄 자리에 긴 원문이 결정 줄을 묻지 않게 하되,
+ * 한 줄짜리 의견의 마크다운(링크 등)도 펼쳐 볼 수 있게 한다.
+ * 멘션 토큰(<@id>)은 그대로 두며, 이름으로 바꾸는 일은 호출부가 mentionTokensAsNames 로 한다.
+ */
+export function handoffSummaryLine(comment: string): { line: string; more: boolean } {
+  const lines = comment.split(/\r?\n|\r/).filter((l) => l.trim() !== '')
+  // 코드 펜스 줄(```ts)은 요약 후보가 아니다 — 다음 줄을 요약으로 쓴다.
+  const idx = lines.findIndex((l) => !l.trim().startsWith('```'))
+  // 펜스 줄뿐이면 요약할 글이 없다 — 빈 요약에 펼침을 열어 본문은 볼 수 있게 한다.
+  if (idx === -1) return { line: '', more: lines.length > 0 }
+  const original = lines[idx].trim()
+  const line = original
+    .replace(/^(?:#+\s+|[-*]\s+|>\s*|\d+\.\s+)/, '') // 머리·목록·인용 기호
+    // 짝을 이룬 강조·코드만 걷는다 — 단어 안의 _·*(my_file.ts)는 글자이므로 남긴다.
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    // 단어 경계는 한글까지 글자로 본다(\p{L}) — 「값_a_를」의 _ 를 강조로 오해해 지우지 않게.
+    .replace(/(?<![\p{L}\p{N}_*])\*(?!\s)([^*]+?)(?<!\s)\*(?![\p{L}\p{N}_*])/gu, '$1')
+    .replace(/(?<![\p{L}\p{N}_])_(?!\s)([^_]+?)(?<!\s)_(?![\p{L}\p{N}_])/gu, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim()
+  // 펼칠 가치가 있으면 more — 줄이 더 있거나, 요약이 원문과 달라 마크다운 서식을 잃었거나, 링크가 있어 눌러 볼 수 있어야 할 때.
+  // 첫 줄이 길면 화면이 한 줄로 자르므로 펼쳐 볼 수 있어야 한다.
+  const more = lines.length > 1 || line !== original || line.length > SUMMARY_FOLD_LENGTH || /https?:\/\/|\]\(/.test(original)
+  return { line, more }
+}
+
 /**
  * 실행 상세에 실린 사람의 id → 이름(WP-2093) — 시작한 사람·방문 담당·워크플로우가 넣은 담당·행위자. 질문 글의 멘션 토큰을 이름으로 보이는 데 쓴다
  * (상세 응답에 따로 사람 목록이 없어 이미 실린 사람만 안다).

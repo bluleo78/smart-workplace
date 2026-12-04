@@ -116,6 +116,8 @@ class WorkflowNextAssigneeApiTest extends IntegrationTestBase {
     JsonNode view = ok(get(viewPath(issue)), lead);
     JsonNode okOutcome = outcome(view, "ok");
     assertThat(okOutcome.get("assigneeRequired").asBoolean()).isTrue();
+    // 결과가 향하는 노드(dev)의 YAML name 이 toNodeName 으로 실린다(WP-2344)
+    assertThat(okOutcome.get("toNodeName").asString()).isEqualTo("개발 단계");
     assertThat(ids(okOutcome.get("candidateAssignees"))).containsExactlyInAnyOrder(dev1, dev2);
 
     JsonNode body = expect(move(issue, "review", "ok", null, 2, "k3"), lead, 422);
@@ -235,6 +237,7 @@ class WorkflowNextAssigneeApiTest extends IntegrationTestBase {
           ok: { to: dev }
       dev:
         type: agent_task
+        name: 개발 단계
         role: developer
         instructions: 개발
         outcomes:
