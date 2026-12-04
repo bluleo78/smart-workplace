@@ -2171,8 +2171,10 @@ tmuxTest('agentEvents_ensure_revivesDeadWindow', async (t) => {
   const d = aiDir();
   assert.equal(run('agent-events', ['ensure', d], { env: { GW_TMUX: wrapper } }).stdout, 'started\n');
   const [before] = eventWindows(tmux);
+  // pane-died 훅(WP-2330)이 스스로 되살리면 결과가 흔들리므로 이 테스트에서는 훅을 지우고 ensure 가 revived 를 낸다(훅 경로는 따로 시험).
+  tmux('set-hook', '-uw', '-t', before.id, 'pane-died[77]');
   process.kill(Number(before.pid), 'SIGTERM');
-  await until(() => eventWindows(tmux)[0]?.dead);
+  await untilSlow(() => eventWindows(tmux)[0] && eventWindows(tmux)[0].dead);
   assert.equal(run('agent-events', ['ensure', d], { env: { GW_TMUX: wrapper } }).stdout, 'revived\n');
   const [after] = eventWindows(tmux);
   assert.equal(after.id, before.id);
@@ -2327,6 +2329,36 @@ tmuxTest('agentEvents_open_startsPaneForAssignedProjectOnceAndSkipsUnassigned', 
   } finally {
     srv.close();
   }
+});
+
+// WP-2330 — 감시 창이 5분마다 새 프로젝트 칸을 모델 없이 띄운다(projects).
+tmuxTest('agentEvents_projects_addsOnlyMissingPaneOncePerSlotAndLogsResult', async (t) => {
+  const { wrapper, tmux } = tmuxServer(t);
+  const d = aiDir();
+  tmux('new-session', '-d', '-s', 'kodi', '-n', 'WP', 'sleep', '60');
+  const list = join(home, 'fake-projects');
+  writeFileSync(list, '#!/bin/sh\nprintf "WP\\thttp://x/wp.git\\t\\nHR\\thttp://x/hr.git\\tdev\\n"\n');
+  const rec = join(home, 'add-args');
+  const add = join(home, 'fake-add');
+  writeFileSync(add, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${rec}"\nif [ -f "${home}/add-fail" ]; then echo ignored; echo clone-failed; exit 1; fi\nexit 0\n`);
+  chmodSync(list, 0o755);
+  chmodSync(add, 0o755);
+  const env = { GW_TMUX: wrapper, GW_AGENT_PROJECTS: list, GW_AGENT_PROJECT: add };
+  const logFile = join(d, 'state', 'events.log');
+  const read = () => (existsSync(logFile) ? readFileSync(logFile, 'utf8') : '');
+  const r = await runAsync('agent-events', ['projects', d], env);
+  assert.equal(r.status, 0);
+  assert.equal(readFileSync(rec, 'utf8'), `add ${d} HR http://x/hr.git dev\n`);
+  assert.match(read(), /^newproj HR started$/m);
+  // 같은 5분 구간의 두 번째는 아무것도 부르지 않는다.
+  await runAsync('agent-events', ['projects', d], env);
+  assert.equal(readFileSync(rec, 'utf8').split('\n').filter(Boolean).length, 1);
+  // 실패는 마지막 줄을 남긴다(다음 구간 표시를 지워 다시 돌린다).
+  for (const f of readdirSync(join(d, 'state'))) if (f.startsWith('checked-')) rmSync(join(d, 'state', f), { recursive: true });
+  writeFileSync(join(home, 'add-fail'), '');
+  await runAsync('agent-events', ['projects', d], env);
+  assert.match(read(), /^newproj HR failed clone-failed$/m);
+  assert.equal(readdirSync(join(d, 'state')).filter((f) => f === 'projects.lock').length, 0);
 });
 
 test('agentEvents_open_withoutTmuxDoesNothing', async () => {
@@ -2995,6 +3027,141 @@ const markPrint = (d, key) => readFileSync(pokeMark(d, key), 'utf8').trim().spli
 /** 기록(「시각 지문」)의 지문은 그대로 두고 시각만 secs 초 앞으로 당긴 줄 — 같은 화면을 그만큼 오래 본 것처럼. */
 const backdate = (d, key, secs) => `${Math.floor(Date.now() / 1000) - secs} ${readFileSync(idleMark(d, key), 'utf8').trim().split(' ')[1]}\n`;
 
+// ---- WP-2330 하트비트와 넘기기(handoff) — 감시 창이 살아 있을 때만 쉬는 칸의 다음 확인을 넘겨받는다.
+const handoffSetup = async (t, beatAgo) => {
+  const { wrapper, tmux } = tmuxServer(t);
+  const d = aiDir();
+  const sd = join(d, 'state');
+  mkdirSync(sd, { recursive: true });
+  const env = { GW_TMUX: wrapper };
+  // 넘기기는 sweep-served(sweep 이 칸 목록을 읽은 때)의 나이로 정한다 — sweep-beat 는 지킴이 전용.
+  if (beatAgo !== undefined) writeFileSync(join(sd, 'sweep-served'), `${Math.floor(Date.now() / 1000) - beatAgo}\n`);
+  return { wrapper, tmux, d, sd, env };
+};
+
+tmuxTest('handoff: 감시 창이 있고 beat 가 새것이면 handed 와 wake-next', async (t) => {
+  const { d, sd, env } = await handoffSetup(t, 0);
+  // 한 시간 안의 시각이어야 자르지 않는다(최대 지금+3600초).
+  const soon = new Date(Math.floor(Date.now() / 1000) * 1000 + 1800 * 1000).toISOString();
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', soon], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [0, 'handed']);
+  assert.equal(readFileSync(join(sd, 'wake-next-WP'), 'utf8').trim(), String(Date.parse(soon) / 1000));
+});
+
+tmuxTest('handoff: sweep-served 가 낡았으면(기본 기준 max(600, 2×300+60)=660 초과) schedule beat, wake-next 지움', async (t) => {
+  const { d, sd, env } = await handoffSetup(t, 700);
+  writeFileSync(join(sd, 'wake-next-WP'), '123\n');
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', '2026-12-04T10:00:00Z'], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [1, 'schedule beat']);
+  assert.equal(existsSync(join(sd, 'wake-next-WP')), false);
+});
+
+test('handoff: tmux 가 없으면 schedule no-tmux', async () => {
+  const d = aiDir();
+  mkdirSync(join(d, 'state'), { recursive: true });
+  writeFileSync(join(d, 'state', 'wake-next-WP'), '123\n');
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', '2026-12-04T10:00:00Z'], { GW_TMUX: '/nonexistent/tmux' });
+  assert.deepEqual([r.status, r.stdout.trim()], [1, 'schedule no-tmux']);
+  assert.equal(existsSync(join(d, 'state', 'wake-next-WP')), false);
+});
+
+tmuxTest('handoff: ISO 를 못 읽으면 schedule time', async (t) => {
+  const { d, sd, env } = await handoffSetup(t, 0);
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', 'not-a-time'], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [1, 'schedule time']);
+  assert.equal(existsSync(join(sd, 'wake-next-WP')), false);
+});
+
+test('handoff: 키 모양이 틀리면 usage 종료 2', async () => {
+  const d = aiDir();
+  const r = await runAsync('agent-events', ['handoff', d, 'bad key', '2026-12-04T10:00:00Z'], { GW_TMUX: '/nonexistent/tmux' });
+  assert.equal(r.status, 2);
+});
+
+test('sweep: cli 가 claude 가 아니어도 sweep-loop 한 바퀴 뒤 beat 가 생긴다', async (t) => {
+  const d = aiDir();
+  run('agent-home', [d, 'set', 'cli', 'genia']);
+  const beat = join(d, 'state', 'sweep-beat');
+  const p = spawn(join(scripts, 'agent-events'), ['sweep-loop', d], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, GW_IDLE_SWEEP_SEC: '1', GW_TMUX: 'false-tmux-none' }, stdio: 'ignore' });
+  t.after(() => p.kill());
+  await until(() => existsSync(beat));
+  assert.match(readFileSync(beat, 'utf8'), /^\d+\n$/);
+});
+
+// ---- WP-2330 sweep-guard 와 감시 창 되살리기(revive·tmux 훅)
+/** 느린 조건(초 단위 주기)을 기다린다 — until 은 3초뿐이다. */
+const untilSlow = async (cond, ms = 15000) => {
+  for (const end = Date.now() + ms; Date.now() < end && !cond(); ) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(cond());
+};
+const sweepLoopPids = (d) => spawnSync('pgrep', ['-f', `agent-events sweep-loop ${d}`], { encoding: 'utf8' }).stdout.trim();
+const startGuard = (t, d, env) => {
+  mkdirSync(join(d, 'state'), { recursive: true });
+  const p = spawn(join(scripts, 'agent-events'), ['sweep-guard', d], {
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, GW_TMUX: 'false-tmux-none', GW_IDLE_SWEEP_SEC: '100', ...env },
+    stdio: 'ignore',
+  });
+  t.after(() => {
+    p.kill('SIGTERM');
+    for (const pid of sweepLoopPids(d).split('\n').filter(Boolean)) spawnSync('kill', ['-KILL', pid]);
+  });
+  return p;
+};
+
+test('sweep-guard: sweep-loop 를 죽이면 다시 띄우고 sweep revived dead', async (t) => {
+  const d = aiDir();
+  startGuard(t, d, { GW_SWEEP_GUARD_SEC: '1' });
+  await untilSlow(() => sweepLoopPids(d) !== '');
+  const first = sweepLoopPids(d);
+  spawnSync('kill', ['-KILL', first]);
+  await untilSlow(() => sweepLoopPids(d) !== '' && sweepLoopPids(d) !== first);
+  assert.match(readFileSync(join(d, 'state', 'events.log'), 'utf8'), /^sweep revived dead$/m);
+});
+
+test('sweep-guard: beat 가 낡으면(STOP) 끝내고 다시 띄운다', async (t) => {
+  const d = aiDir();
+  // 낡음 기준 = max(STALE, 2×IDLE+여유) — 짧게 보려면 IDLE·여유도 줄인다.
+  startGuard(t, d, { GW_SWEEP_GUARD_SEC: '1', GW_SWEEP_STALE_SEC: '2', GW_IDLE_SWEEP_SEC: '1', GW_SWEEP_MARGIN_SEC: '0' });
+  await untilSlow(() => sweepLoopPids(d) !== '');
+  const first = sweepLoopPids(d);
+  spawnSync('kill', ['-STOP', first]);
+  await untilSlow(() => sweepLoopPids(d) !== '' && sweepLoopPids(d) !== first, 20000);
+  assert.match(readFileSync(join(d, 'state', 'events.log'), 'utf8'), /^sweep revived stale$/m);
+  assert.notEqual(spawnSync('kill', ['-0', first]).status, 0, '낡은 loop 는 남지 않는다');
+});
+
+test('revive: 30초 안에 두 번 불러도 ensure 는 GW_REVIVE_GAP_SEC 만큼 띄어 한다', async () => {
+  const d = aiDir();
+  const env = { GW_TMUX: '/nonexistent/tmux', GW_REVIVE_GAP_SEC: '2' };
+  await runAsync('agent-events', ['revive', d], env);
+  const t0 = Date.now();
+  await runAsync('agent-events', ['revive', d], env);
+  assert.ok(Date.now() - t0 >= 900, // 초 단위 시각이라 첫 기록과 두 번째 사이에 초가 넘어갔으면 쉬는 시간이 1초로 줄 수 있다.
+     `두 번째가 ${Date.now() - t0}ms 만에 끝났다`);
+  assert.equal(readFileSync(join(d, 'state', 'events.log'), 'utf8').match(/^revive no-tmux$/gm).length, 2);
+});
+
+tmuxTest('ensure: 세션 훅 pane-died[77]·window-unlinked[77] 에 revive 를 건다', async (t) => {
+  const { wrapper, tmux } = tmuxServer(t);
+  const d = aiDir();
+  assert.equal(run('agent-events', ['ensure', d], { env: { GW_TMUX: wrapper } }).stdout, 'started\n');
+  const [ev] = eventWindows(tmux);
+  assert.match(tmux('show-hooks', '-w', '-t', ev.id), /pane-died\[77\].*agent-events' revive/);
+  assert.match(tmux('show-hooks', '-t', '=kodi:'), /window-unlinked\[77\].*agent-events' revive/);
+});
+
+tmuxTest('감시 창을 kill-window 하면 곧 다시 뜬다', async (t) => {
+  const { wrapper, tmux } = tmuxServer(t);
+  const d = aiDir();
+  assert.equal(run('agent-events', ['ensure', d], { env: { GW_TMUX: wrapper } }).stdout, 'started\n');
+  tmux('new-window', '-d', '-t', '=kodi:', '-n', 'other', 'cat'); // 세션이 사라지지 않게 다른 창을 둔다.
+  tmux('kill-window', '-t', '=kodi:events');
+  await untilSlow(() => eventWindows(tmux).length === 1 && !eventWindows(tmux)[0].dead);
+  // revive 가 창을 만든 뒤에야 결과 줄을 쓰므로 줄이 생길 때까지 기다린다.
+  const logText = () => (existsSync(join(d, 'state', 'events.log')) ? readFileSync(join(d, 'state', 'events.log'), 'utf8') : '');
+  await untilSlow(() => /^revive started$/m.test(logText()));
+});
+
 // 오래된 안내 기록(notice-<이슈 키>, WP-1459)은 sweep 이 지운다 — GW_NOTICE_SEC(기본 300초)가 지난 것만, 새 것은 둔다.
 test('agentEvents_sweep_removesStaleNoticeMarks', async () => {
   const d = aiDir();
@@ -3470,4 +3637,334 @@ test('gwClearMark_miss_logsResumeMissInPaneMode', () => {
   rmSync(join(d, 'state'), { recursive: true, force: true });
   run('gw-clear-mark', ['miss', 'WP', 'WP-12'], { env: { GENIA_WORKS_AGENT_DIR: d, GENIA_WORKS_WAKE_MODE: 'pane' } });
   assert.equal(readFileSync(join(d, 'state', 'events.log'), 'utf8'), 'clear WP resume-miss WP-12\n');
+});
+
+// ---- WP-2330 판정으로 깨우기 — 넘겨받은 칸(wake-next-<키>)은 시각이 지나면 gw-wake-check 가 판정해 일이 있을 때만 /loop 를 넣는다.
+/** 가짜 판정기·가짜 gw-status 를 만든다. 판정기는 out 을 내고 호출 인자를 wc.calls 에, gw-status 는 환경·인자를 st.calls 에 적는다. */
+const judgeFakes = (d, out, delay = 0) => {
+  const check = join(d, 'fake-check');
+  const status = join(d, 'fake-status');
+  writeFileSync(check, `#!/bin/sh\necho "$@" >> '${join(d, 'check.calls')}'\n${delay ? `sleep ${delay}\n` : ''}echo '${out}'\n`, { mode: 0o755 });
+  writeFileSync(status, `#!/bin/sh\necho "project=$GENIA_WORKS_PROJECT as=$GENIA_WORKS_AS args=$*" >> '${join(d, 'status.calls')}'\necho RUN\n`, { mode: 0o755 });
+  const calls = (n) => (existsSync(join(d, n)) ? readFileSync(join(d, n), 'utf8') : '');
+  return { env: { GW_WAKE_CHECK: check, GW_STATUS: status }, checks: () => calls('check.calls'), statuses: () => calls('status.calls') };
+};
+const wakeNext = (d, key) => join(d, 'state', `wake-next-${key}`);
+const nowSec = () => Math.floor(Date.now() / 1000);
+/** idle 칸 + 가짜 판정기를 갖춘 sweep 준비 — next 는 wake-next 에 쓸 줄(초 단위 에포크 또는 문자열). */
+const judgeSweep = async (t, { out, next, mark = true }) => {
+  const { wrapper, tmux, d, log } = pokeSetup(t);
+  const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  const f = judgeFakes(d, out);
+  const sweep = () => runAsync('agent-events', ['sweep', d], { ...sweepEnv(wrapper), ...f.env });
+  mkdirSync(join(d, 'state'), { recursive: true });
+  if (next !== undefined) writeFileSync(wakeNext(d, 'WP'), `${next}\n`);
+  if (mark) {
+    await sweep(); // 지문을 잡아 둔다 — 이 첫 회차는 wake-next 가 미래여야 판정하지 않는다.
+  }
+  return { wrapper, tmux, d, log, wp, f, sweep };
+};
+
+tmuxTest('sweep: 넘긴 칸이 시각 전이면 판정도 /loop 도 없다', async (t) => {
+  const { d, wp, f, sweep } = await judgeSweep(t, { out: 'work x', next: nowSec() + 1000 });
+  await sweep();
+  await settle();
+  assert.equal(f.checks(), '');
+  assert.equal(wp.typed(), '');
+  assert.ok(existsSync(wakeNext(d, 'WP')));
+});
+
+tmuxTest('sweep: 시각이 지나고 판정 none 이면 /loop 없이 wake-next 를 다음 시각으로, gw-status IDLE 로', async (t) => {
+  const iso = '2026-12-04T10:00:00Z';
+  const { d, wp, f, log, sweep } = await judgeSweep(t, { out: `none same ${iso}`, next: nowSec() + 1000 });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+  await sweep();
+  await settle();
+  assert.equal(wp.typed(), '');
+  assert.match(f.checks(), /^check WP$/m);
+  assert.equal(readFileSync(wakeNext(d, 'WP'), 'utf8').trim(), String(Date.parse(iso) / 1000));
+  assert.match(f.statuses(), new RegExp(`^project=WP as=\\S+ args=IDLE  ${iso}$`, 'm'));
+  assert.match(log(), /^wakecheck WP none same 2026-12-04T10:00:00Z$/m);
+});
+
+tmuxTest('sweep: 판정 work changed 면 /loop 를 넣고 wake-next 를 지운다', async (t) => {
+  const { d, wp, f, log, sweep } = await judgeSweep(t, { out: 'work changed', next: nowSec() + 1000 });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+  await sweep();
+  await until(() => wp.typed() === `${LOOP}\n`);
+  assert.equal(existsSync(wakeNext(d, 'WP')), false);
+  assert.match(log(), /^wakecheck WP work changed$/m);
+  assert.equal(f.checks().trim().split('\n').length, 1, '판정은 한 번 — sweep 이 부른 poke 는 다시 판정하지 않는다');
+});
+
+tmuxTest('sweep: 판정기가 빈 출력이면 unknown 으로 보고 깨운다', async (t) => {
+  const { d, wp, log, sweep } = await judgeSweep(t, { out: '', next: nowSec() + 1000 });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+  await sweep();
+  await until(() => wp.typed() === `${LOOP}\n`);
+  assert.match(log(), /^wakecheck WP unknown/m);
+});
+
+tmuxTest('sweep: 판정 none 에 ISO 가 없으면 wake-next 는 지금+1200초', async (t) => {
+  const { d, sweep } = await judgeSweep(t, { out: 'none same', next: nowSec() + 1000 });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+  await sweep();
+  const v = Number(readFileSync(wakeNext(d, 'WP'), 'utf8').trim());
+  assert.ok(Math.abs(v - (nowSec() + 1200)) <= 5, String(v));
+});
+
+tmuxTest('sweep: 넘긴 칸은 1시간 넘게 쉬어도 판정 none 이면 넣지 않는다', async (t) => {
+  const { d, wp, sweep } = await judgeSweep(t, { out: 'none same 2026-12-04T10:00:00Z', next: nowSec() + 1000 });
+  writeFileSync(idleMark(d, 'WP'), backdate(d, 'WP', 3700));
+  await sweep();
+  await settle();
+  assert.equal(wp.typed(), '');
+});
+
+tmuxTest('sweep: wake-next 가 숫자가 아니면 지우고 기존 1시간 경로', async (t) => {
+  const { d, wp, f, sweep } = await judgeSweep(t, { out: 'none same x' });
+  writeFileSync(wakeNext(d, 'WP'), 'abc\n');
+  writeFileSync(idleMark(d, 'WP'), backdate(d, 'WP', 3700));
+  await sweep();
+  await until(() => wp.typed() === `${LOOP}\n`);
+  assert.equal(existsSync(wakeNext(d, 'WP')), false);
+  assert.equal(f.checks(), '');
+});
+
+tmuxTest('sweep: 일하는 칸은 시각이 지나도 판정하지 않는다', async (t) => {
+  const { wrapper, tmux, d } = pokeSetup(t);
+  const wp = await fakeClaudePane(wrapper, tmux, 'WP', BUSY);
+  const f = judgeFakes(d, 'work x');
+  mkdirSync(join(d, 'state'), { recursive: true });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+  await runAsync('agent-events', ['sweep', d], { ...sweepEnv(wrapper), ...f.env });
+  await settle();
+  assert.equal(f.checks(), '');
+  assert.equal(wp.typed(), '');
+});
+
+tmuxTest('poke(이슈 키 없음): 넘긴 칸 판정 none 이면 poke WP wakecheck-none', async (t) => {
+  const { wrapper, tmux, d, log } = pokeSetup(t);
+  const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  const f = judgeFakes(d, 'none same 2026-12-04T10:00:00Z');
+  mkdirSync(join(d, 'state'), { recursive: true });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+  const r = await runAsync('agent-events', ['poke', d, 'WP'], { ...sweepEnv(wrapper), ...f.env });
+  assert.equal(r.status, 0);
+  await settle();
+  assert.equal(wp.typed(), '');
+  assert.match(log(), /^wakecheck WP none same/m);
+  assert.match(log(), /^poke WP wakecheck-none$/m);
+});
+
+tmuxTest('poke(이슈 키 있음): 판정 없이 넣는다', async (t) => {
+  const { wrapper, tmux, d } = pokeSetup(t);
+  const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  const f = judgeFakes(d, 'none same 2026-12-04T10:00:00Z');
+  mkdirSync(join(d, 'state'), { recursive: true });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() + 1000}\n`);
+  await runAsync('agent-events', ['poke', d, 'WP', 'WP-1', 'assigned'], { ...sweepEnv(wrapper), ...f.env });
+  await until(() => wp.typed() === `${LOOP}\n`);
+  assert.equal(f.checks(), '');
+  assert.equal(existsSync(wakeNext(d, 'WP')), false, '/loop 를 넣었으니 wake-next 는 지운다');
+});
+
+// ---- WP-2330 최종 리뷰 반영
+tmuxTest('poke(이슈 키 없음): 판정이 느려도 그 사이 온 같은 키 알림 poke 는 /loop 를 넣는다', async (t) => {
+  const { wrapper, tmux, d } = pokeSetup(t);
+  const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  const f = judgeFakes(d, 'work x', 6); // 판정이 6초 걸린다 — 잠금 밖이어야 알림 poke 가 3초 재시도에 막히지 않는다.
+  mkdirSync(join(d, 'state'), { recursive: true });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+  const slow = runAsync('agent-events', ['poke', d, 'WP'], { ...sweepEnv(wrapper), ...f.env });
+  await settle(500);
+  await runAsync('agent-events', ['poke', d, 'WP', 'WP-1', 'assigned'], { ...sweepEnv(wrapper), ...f.env });
+  await until(() => wp.typed() === `${LOOP}\n`);
+  await slow;
+  await settle();
+  assert.equal(wp.typed(), `${LOOP}\n`, '판정이 끝난 poke 가 /loop 를 또 넣지 않는다(몰아침 창)');
+});
+
+tmuxTest('handoff: 먼 미래 시각은 지금+3600초로 자른다', async (t) => {
+  const { d, sd, env } = await handoffSetup(t, 0);
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', '2099-01-01T00:00:00Z'], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [0, 'handed']);
+  const v = Number(readFileSync(join(sd, 'wake-next-WP'), 'utf8').trim());
+  assert.ok(Math.abs(v - (nowSec() + 3600)) <= 5, String(v));
+});
+
+test('handoff: 실행기가 claude 가 아니면 schedule cli, wake-next 지움', async () => {
+  const d = aiDir();
+  run('agent-home', [d, 'set', 'cli', 'genia']);
+  mkdirSync(join(d, 'state'), { recursive: true });
+  writeFileSync(join(d, 'state', 'wake-next-WP'), '123\n');
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', '2026-12-04T10:00:00Z'], { GW_TMUX: '/nonexistent/tmux' });
+  assert.deepEqual([r.status, r.stdout.trim()], [1, 'schedule cli']);
+  assert.equal(existsSync(join(d, 'state', 'wake-next-WP')), false);
+});
+
+tmuxTest('revive: 간격 뒤 세션이 없으면 되살리지 않고 revive no-session', async (t) => {
+  const { wrapper, tmux } = tmuxServer(t);
+  const d = aiDir();
+  mkdirSync(join(d, 'state'), { recursive: true });
+  const r = await runAsync('agent-events', ['revive', d], { GW_TMUX: wrapper, GW_REVIVE_GAP_SEC: '0' });
+  assert.equal(r.status, 0);
+  assert.match(readFileSync(join(d, 'state', 'events.log'), 'utf8'), /^revive no-session$/m);
+  assert.equal(spawnSync(wrapper, ['has-session', '-t', '=kodi']).status === 0, false, '세션을 새로 만들지 않는다');
+  void tmux;
+});
+
+tmuxTest('revive: window-unlinked 로 불렀는데 감시 창이 멀쩡하면 기록하지 않고, 인자 없이 부르면 revive exists', async (t) => {
+  const { wrapper } = tmuxServer(t);
+  const d = aiDir();
+  assert.equal(run('agent-events', ['ensure', d], { env: { GW_TMUX: wrapper } }).stdout, 'started\n');
+  const env = { GW_TMUX: wrapper, GW_REVIVE_GAP_SEC: '0' };
+  await runAsync('agent-events', ['revive', d, 'window-unlinked'], env);
+  const logOf = () => readFileSync(join(d, 'state', 'events.log'), 'utf8');
+  assert.ok(!/^revive exists$/m.test(logOf()), logOf());
+  await runAsync('agent-events', ['revive', d], env);
+  assert.match(logOf(), /^revive exists$/m);
+});
+
+tmuxTest('ensure: pane-died 훅이 켜진 채 run 이 죽으면 events.log 에 revive revived', async (t) => {
+  const { wrapper, tmux } = tmuxServer(t);
+  const d = aiDir();
+  assert.equal(run('agent-events', ['ensure', d], { env: { GW_TMUX: wrapper } }).stdout, 'started\n');
+  const [before] = eventWindows(tmux);
+  process.kill(Number(before.pid), 'SIGTERM');
+  await untilSlow(() => /^revive revived$/m.test(existsSync(join(d, 'state', 'events.log')) ? readFileSync(join(d, 'state', 'events.log'), 'utf8') : ''));
+});
+
+tmuxTest('sweep: 판정하는 사이 wake-next 가 지워졌으면 다시 쓰지도 IDLE 을 알리지도 않는다', async (t) => {
+  const { d, f, sweep } = await judgeSweep(t, { out: 'none same 2026-12-04T10:00:00Z', next: nowSec() + 1000 });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+  // 판정기가 도는 동안 칸이 /loop 로 깨어 wake-next 를 지운 것처럼 판정기가 직접 지운다.
+  writeFileSync(join(d, 'fake-check'), `#!/bin/sh\nrm -f '${wakeNext(d, 'WP')}'\necho 'none same 2026-12-04T10:00:00Z'\n`, { mode: 0o755 });
+  await sweep();
+  await settle();
+  assert.equal(existsSync(wakeNext(d, 'WP')), false);
+  assert.equal(f.statuses(), '');
+});
+
+tmuxTest('sweep: 판정이 느려도 판정마다 하트비트를 쓴다', async (t) => {
+  const { wrapper, tmux, d } = pokeSetup(t);
+  await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  await fakeClaudePane(wrapper, tmux, 'HR', IDLE);
+  const f = judgeFakes(d, 'none same 2026-12-04T10:00:00Z', 2); // 칸마다 2초
+  const sd = join(d, 'state');
+  mkdirSync(sd, { recursive: true });
+  for (const k of ['WP', 'HR']) writeFileSync(wakeNext(d, k), `${nowSec() - 5}\n`);
+  const beat = join(sd, 'sweep-beat');
+  const start = nowSec() - 1000;
+  writeFileSync(beat, `${start}\n`);
+  const p = runAsync('agent-events', ['sweep', d], { ...sweepEnv(wrapper), ...f.env });
+  await settle(3000); // 첫 판정(2초)은 끝났고 둘째는 도는 중
+  assert.ok(Number(readFileSync(beat, 'utf8').trim()) > start + 900, '첫 판정 뒤 하트비트가 갱신돼야 한다');
+  await p;
+});
+
+// ---- WP-2330 코드 리뷰 반영
+tmuxTest('handoff: sweep-served 가 없으면(beat 만 새것이어도) schedule beat', async (t) => {
+  const { d, sd, env } = await handoffSetup(t);
+  writeFileSync(join(sd, 'sweep-beat'), `${nowSec()}\n`);
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', '2026-12-04T10:00:00Z'], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [1, 'schedule beat']);
+});
+
+tmuxTest('handoff: sweep-served 가 미래 시각(음수 나이)이면 낡은 것으로 schedule beat', async (t) => {
+  const { d, env } = await handoffSetup(t, -500);
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', '2026-12-04T10:00:00Z'], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [1, 'schedule beat']);
+});
+
+tmuxTest('handoff: 낡음 기준은 sweep 간격에 따라 늘어난다(IDLE 600 이면 1260초까지 새것)', async (t) => {
+  const { d, env } = await handoffSetup(t, 1000);
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', new Date(Date.now() + 1800 * 1000).toISOString()], { ...env, GW_IDLE_SWEEP_SEC: '600' });
+  assert.deepEqual([r.status, r.stdout.trim()], [0, 'handed']);
+});
+
+test('sweep: 칸 목록을 못 읽으면(tmux 실패) sweep-served 를 쓰지 않는다', async () => {
+  const d = aiDir();
+  const r = await runAsync('agent-events', ['sweep', d], { GW_TMUX: '/nonexistent/tmux' });
+  assert.equal(r.status, 0);
+  assert.equal(existsSync(join(d, 'state', 'sweep-served')), false);
+});
+
+tmuxTest('sweep: 칸 목록을 읽으면 sweep-served 를 쓴다', async (t) => {
+  const { d, sweep } = await judgeSweep(t, { out: 'work x', next: nowSec() + 1000 });
+  await sweep();
+  assert.match(readFileSync(join(d, 'state', 'sweep-served'), 'utf8'), /^\d+\n$/);
+});
+
+tmuxTest('sweep: 판정 work 인데 poke 가 못 넣으면(pending) wake-next 가 남는다', async (t) => {
+  const { wrapper, d, log, f, sweep } = await judgeSweep(t, { out: 'work changed', next: nowSec() + 1000 });
+  // 직전 /loop 뒤 10초·화면이 그대로면 poke 는 pending 으로 기다리다(한도 0) 못 넣고 끝난다.
+  const print = readFileSync(idleMark(d, 'WP'), 'utf8').trim().split(' ')[1];
+  writeFileSync(pokeMark(d, 'WP'), ago(10, print));
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+  await sweep();
+  await until(() => /^poke WP pending$/m.test(log()));
+  assert.ok(existsSync(wakeNext(d, 'WP')), '못 넣었으니 wake-next 는 남아 다음 sweep 이 다시 한다');
+  assert.match(log(), /^wakecheck WP work changed$/m);
+  assert.equal(f.checks().trim().split('\n').length, 1);
+});
+
+tmuxTest('poke: 이슈 키 없는 poke 가 일하는 칸이면 판정하지 않고 handed-not-idle', async (t) => {
+  const { wrapper, tmux, d, log } = pokeSetup(t);
+  const wp = await fakeClaudePane(wrapper, tmux, 'WP', BUSY);
+  const f = judgeFakes(d, 'none same 2026-12-04T10:00:00Z');
+  mkdirSync(join(d, 'state'), { recursive: true });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+  const r = await runAsync('agent-events', ['poke', d, 'WP'], { GW_TMUX: wrapper, GW_POKE_RETRY_MAX: '0', GW_POKE_FRESH_SEC: '0', ...f.env });
+  assert.equal(r.status, 0);
+  assert.match(log(), /^poke WP handed-not-idle$/m);
+  assert.equal(f.checks(), '', '일하는 칸이라 판정하지 않는다');
+  assert.equal(f.statuses(), '', 'IDLE 을 알리지 않는다');
+  assert.equal(wp.typed(), '');
+  assert.ok(existsSync(wakeNext(d, 'WP')));
+});
+
+tmuxTest('gwClearMark_seen: 칸에 입력이 들어가면 그 키의 wake-next 도 지운다(키를 모르면 모두)', async (t) => {
+  const { wrapper, tmux, d } = pokeSetup(t);
+  const sd = join(d, 'state');
+  mkdirSync(sd, { recursive: true });
+  await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  const id = panes(tmux, 'kodi').find((p) => p.key === 'WP').id;
+  writeFileSync(join(sd, 'wake-next-WP'), '123\n');
+  writeFileSync(join(sd, 'wake-next-WD'), '123\n');
+  run('gw-clear-mark', ['seen', d, id, 'loop'], { env: { GW_TMUX: wrapper } });
+  assert.equal(existsSync(join(sd, 'wake-next-WP')), false);
+  assert.equal(existsSync(join(sd, 'wake-next-WD')), true, '다른 키는 그대로');
+  run('gw-clear-mark', ['seen', d, '%9', 'notice'], { env: { GW_TMUX: 'false' } });
+  assert.equal(existsSync(join(sd, 'wake-next-WD')), false, '키를 모르면 모두 지운다');
+});
+
+test('sweep-guard: 낡음 기준은 2×GW_IDLE_SWEEP_SEC+60 이상이다(STALE 가 작아도 새 beat 를 낡다고 하지 않는다)', async (t) => {
+  const d = aiDir();
+  // STALE=1 이어도 IDLE=100 이면 기준은 260초 — 가만히 두면(beat 가 1초 넘게 묵어도) 다시 띄우지 않는다.
+  startGuard(t, d, { GW_SWEEP_GUARD_SEC: '1', GW_SWEEP_STALE_SEC: '1' });
+  await untilSlow(() => sweepLoopPids(d) !== '');
+  const first = sweepLoopPids(d);
+  await new Promise((r) => setTimeout(r, 3500));
+  assert.equal(sweepLoopPids(d), first);
+  assert.doesNotMatch(existsSync(join(d, 'state', 'events.log')) ? readFileSync(join(d, 'state', 'events.log'), 'utf8') : '', /sweep revived/);
+});
+
+test('sweep-guard: 부모(run)가 SIGKILL 로 죽으면 지킴이와 sweep-loop 도 끝난다', async (t) => {
+  const d = aiDir();
+  mkdirSync(join(d, 'state'), { recursive: true });
+  const wrapper = spawn('sh', ['-c', '"$0" sweep-guard "$1" </dev/null >/dev/null 2>&1 & echo $!; wait', join(scripts, 'agent-events'), d], {
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, GW_TMUX: 'false-tmux-none', GW_IDLE_SWEEP_SEC: '100', GW_SWEEP_GUARD_SEC: '1' },
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  let guardPid = '';
+  wrapper.stdout.on('data', (b) => (guardPid += b));
+  t.after(() => {
+    wrapper.kill('SIGKILL');
+    if (guardPid.trim()) spawnSync('kill', ['-KILL', guardPid.trim()]);
+    for (const pid of sweepLoopPids(d).split('\n').filter(Boolean)) spawnSync('kill', ['-KILL', pid]);
+  });
+  await untilSlow(() => guardPid.trim() !== '' && sweepLoopPids(d) !== '');
+  wrapper.kill('SIGKILL');
+  await untilSlow(() => spawnSync('kill', ['-0', guardPid.trim()]).status !== 0 && sweepLoopPids(d) === '', 10000);
 });

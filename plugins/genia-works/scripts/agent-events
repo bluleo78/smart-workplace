@@ -36,7 +36,7 @@
 #   같은 키는 /loop 를 넣은 직후 몰아침 창(GW_POKE_BURST_SEC, 기본 5초) 안에서만 한 번으로 묶고(<AI 폴더>/state/poke-<키> 에 「넣은 초 넣기 전 대화 영역 지문」 — 넣었을 때만 표시; WP-2159), 창 밖은 칸 상태(쉬면 /loop, 일하면 안내 뒤 기다림)로 처리하되
 #   직전 /loop 뒤 GW_POKE_CONFIRM_SEC(기본 60초) 안에 대화 영역이 넣은 때와 같으면 아직 그 /loop 를 그리지 않은 것이라 idle 로 읽혀도 기다리며(pending), 동시 poke 는 키마다 잠가(poke-<키>.lock) 하나만 한다 —
 #   기다리는 poke 가 있으면 뒤의 poke 는 아무것도 남기지 않고 끝난다(기다리는 쪽이 맡는다).
-#   결과는 끝에 한 번 events.log 에 「poke <키> <sent|sent-after-wait|busy|typing|unknown|attached|starting|pending|dead|debounced|no-pane|not-claude|failed>」
+#   결과는 끝에 한 번 events.log 에 「poke <키> <sent|sent-after-wait|busy|typing|unknown|attached|starting|pending|dead|debounced|wakecheck-none|handed-not-idle|no-pane|not-claude|failed>」
 #   한 줄로 남긴다(기다렸다 넣었으면 sent-after-wait, 한도까지 못 넣었으면 마지막 이유 — open 과 같은 방식).
 #   안내 한 줄(WP-1459): 이슈 키(대문자로 시작하는 <프로젝트 키>-<숫자>, 예 WP-1451)·종류(대문자로 시작하는 대문자·숫자·_, 예 ISSUE_CHAT_MENTION)를 함께 받았고 칸이 busy(일하는 중 — 입력 상자는 비었다, 사람이 친 글자가 있으면 typing)면
 #   기다리지 않고 바로 「[genia-works 알림] <이슈 키> <종류> — 하던 일 사이에 확인해 주세요」 한 줄을 넣는다(poke 한 번에 한 번). Claude Code 는 일하는 중에 친 입력을 줄 세워
@@ -63,6 +63,20 @@
 #   조금이라도 의심되면 넣지 않는다. 스위치 <AI 폴더>/state/clear-mode = off(표시만 지움) | shadow(로그만) | on(넣음) — 파일 없음 = on, 파일이 있는데 값이 이상하거나 비면 shadow(WP-2338).
 #   결과는 events.log 에 「clear <키> sent|would|failed|skipped-human」 한 줄. 넣었으면 그 칸의 idle 기록을 지금부터 다시 센다(화면이 바뀐다).
 # agent-events sweep-loop <AI 폴더> — run 이 뒤에서 띄우는 주기 점검(따로 된 프로세스). run 이 끝나며 신호를 보내면 자기가 띄운 sweep(과 그 poke)까지 끝낸다.
+#   하트비트(WP-2330): 쉬기 전마다 <AI 폴더>/state/sweep-beat 에 지금 시각(에포크 한 줄)을 쓴다 — sweep 이 실행기가 claude 가 아니라 일찍 끝나도 감시 창이 살아 있음이 남는다.
+#   sweep 도 마지막 기다림 직전과 판정마다 쓴다(칸마다 poke 를 띄운 뒤라, 또는 판정이 느려 한 바퀴가 긴 경우도 살아 있음이 갱신된다).
+#   wake-next 판정 경로(WP-2330): 넘겨받은 칸(state/wake-next-<키>)은 1시간 기록 대신 시각이 지났을 때 judge(gw-wake-check)로 깨울지 정한다 —
+#   none 이면 wake-next 를 다음 시각으로 고치고(그사이 지워졌으면 쓰지 않음) /loop 를 넣지 않으며, 그 밖은 poke 를 부른다(wake-next 는 poke 가 /loop 를 넣을 때 지운다 — 못 넣으면 남아 다음 sweep 이 다시 한다).
+#   이슈 키 없는 poke 도 같은 판정을 키 잠금 앞에서 하되, 칸이 idle 이 아니면 판정 없이 「poke <키> handed-not-idle」로 끝나고 none 이면 「poke <키> wakecheck-none」으로 끝난다.
+# agent-events projects <AI 폴더> — sweep-loop 가 뒤에서 부르는 새 프로젝트 칸 띄우기(WP-2330). 자세한 것은 do_projects 위 설명.
+# agent-events sweep-guard <AI 폴더> — run 이 띄우는 sweep-loop 지킴이(WP-2330). 죽거나 하트비트가 멈추면 다시 띄운다(events.log 「sweep revived dead|stale」). 자세한 것은 do_sweep_guard 위 설명.
+# agent-events revive <AI 폴더> — ensure 가 거는 세션 훅(pane-died[77]·window-unlinked[77])이 부른다. 잠금·간격(GW_REVIVE_GAP_SEC, 기본 30초)을 두고 ensure 로 되살린다(「revive <결과>」 기록). 간격 뒤 세션이 없으면(사람이 끈 것) 되살리지 않고 「revive no-session」만 남기며,
+#   window-unlinked 훅이 불렀는데 감시 창이 멀쩡하면(exists) 기록하지 않는다.
+# agent-events handoff <AI 폴더> <프로젝트 키> <ISO 시각> — 쉬는 칸이 「다음 확인은 이 시각」을 감시 창에 넘긴다(WP-2330). 감시 창이 살아 있어(ensure 결과가
+#   started|exists|revived) sweep-served(sweep 이 칸 목록을 읽은 시각)가 stale_sec(= max(GW_SWEEP_STALE_SEC(기본 600초), 2×GW_IDLE_SWEEP_SEC+60)) 안이면 <AI 폴더>/state/wake-next-<키> 에 그 시각의 에포크를 쓰고 「handed」(종료 0).
+#   시각이 지금+3600초보다 멀면 그만큼으로 자른다.
+#   아니면 wake-next-<키> 를 지우고 「schedule <no-tmux|ensure|beat|time|cli>」(종료 1) — 칸이 스스로 다음 확인을 걸어야 한다(time = ISO 를 못 읽음, cli = 실행기가 claude 아님).
+#   키 모양이 틀리면 usage(종료 2).
 # 키는 gw-events 가 키 파일에서 읽어 표준 입력으로만 쓴다 — 이 스크립트는 키를 읽지도, 인자·로그에 남기지도 않는다.
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/gw-lib.sh"
@@ -71,7 +85,7 @@ tmux=${GW_TMUX:-tmux}
 win=events
 
 usage() {
-  echo "사용: agent-events ensure|run <AI 폴더> · tail <AI 폴더> <프로젝트 키[,키…]> · open <AI 폴더> <프로젝트 키> · poke <AI 폴더> <프로젝트 키|-> [<이슈 키> <종류>] · sweep|sweep-loop <AI 폴더>" >&2
+  echo "사용: agent-events handoff <AI 폴더> <프로젝트 키> <ISO 시각> · ensure|run <AI 폴더> · tail <AI 폴더> <프로젝트 키[,키…]> · open <AI 폴더> <프로젝트 키> · poke <AI 폴더> <프로젝트 키|-> [<이슈 키> <종류>] · sweep|sweep-loop|sweep-guard|projects|revive <AI 폴더>" >&2
   exit 2
 }
 
@@ -81,6 +95,28 @@ aidir=$(gw_ai_dir "${2:-}") || { echo "AI 폴더가 아닙니다: ${2:-}" >&2; e
 name=$(basename "$aidir")
 state="$aidir/state"
 log="$state/events.log"
+
+# set_revive_hooks <세션> <감시 칸 id> — window-unlinked[77](세션 훅)과 pane-died[77](감시 창 훅 — tmux 에서 칸이 죽는 훅은 창 단위라 감시 창에 건다)에
+# revive 를 건다(WP-2330) — 감시 창의 명령이 죽거나 창이 사라지면 곧 되살린다.
+# 훅은 tmux 서버가 돌리므로 새 창과 같은 환경(GW_TMUX_ENV)에 테스트용 GW_TMUX 도 넘긴다. 작은따옴표·큰따옴표·역슬래시·$·# 가 든 값은 tmux 와 셸의 따옴표를 깨므로 훅을 걸지 않는다.
+# 실패는 무시한다(훅이 없어도 다음 ensure 가 되살린다).
+set_revive_hooks() {
+  hk_session=$1
+  hk_pane=$2
+  eval "set -- env $GW_TMUX_ENV \${GW_TMUX:+\"GW_TMUX=\$GW_TMUX\"} \"\$here/agent-events\" revive \"\$aidir\""
+  hk_cmd=
+  hk_n=0
+  for hk_a in "$@"; do
+    case $hk_a in *[\'\"\\\$\#]*) return 0 ;; esac
+    hk_n=$((hk_n + 1))
+    # 끝에서 둘째(revive)는 따옴표 없이 둔다.
+    if [ "$hk_a" = revive ] && [ "$hk_n" -eq $(($# - 1)) ]; then hk_cmd="$hk_cmd revive"; else hk_cmd="$hk_cmd '$hk_a'"; fi
+  done
+  hk_cmd=${hk_cmd# }
+  "$tmux" set-hook -t "=$hk_session:" 'window-unlinked[77]' "run-shell -b \"$hk_cmd 'window-unlinked'\"" >/dev/null 2>&1 || :
+  "$tmux" set-hook -w -t "$hk_pane" 'pane-died[77]' "run-shell -b \"$hk_cmd\"" >/dev/null 2>&1 || :
+  return 0
+}
 
 do_ensure() {
   if ! command -v "$tmux" >/dev/null 2>&1; then
@@ -103,10 +139,12 @@ do_ensure() {
     found=$(printf '%s\n' "$listing" | awk -v w="$win" '$1 == w { print $2, $3; exit }')
     if [ -n "$found" ]; then
       if [ "${found#* }" != 1 ]; then
+        set_revive_hooks "$session" "${found% *}"
         echo exists
         exit 0
       fi
       "$tmux" respawn-pane -k -t "${found% *}" -c "$aidir" "$@" >/dev/null || exit 1
+      set_revive_hooks "$session" "${found% *}"
       echo revived
       exit 0
     fi
@@ -119,6 +157,7 @@ do_ensure() {
   # 감시가 곧바로 죽어도 창이 사라지지 않아 다음 ensure 가 revived 로 다시 띄운다(감시 창만 있는 세션이 통째로 사라지지도 않는다).
   "$tmux" set-option -w -t "$pane" remain-on-exit on >/dev/null &&
     "$tmux" respawn-pane -k -t "$pane" -c "$aidir" "$@" >/dev/null || exit 1
+  set_revive_hooks "$session" "$pane"
   echo started
 }
 
@@ -205,7 +244,8 @@ do_run() {
   show_log
   # 따로 된 프로세스로 띄운다 — 자기 $$ 로 자식(sweep·poke)을 끝낼 수 있게(하위 셸의 $$ 는 run 의 것이라 그 자식을 못 찾는다).
   # 이 프로세스는 run 의 자식이라 감시 창이 끝나면 kill_children_on_exit 이 신호를 보내고, 그러면 sweep-loop 가 자기 자식을 끝낸다.
-  "$here/agent-events" sweep-loop "$aidir" </dev/null >/dev/null 2>&1 &
+  # sweep-guard 가 sweep-loop 를 지켜본다 — 죽거나 하트비트가 멈추면 다시 띄운다(WP-2330).
+  "$here/agent-events" sweep-guard "$aidir" </dev/null >/dev/null 2>&1 &
   backoff=1
   while :; do
     started=$(date +%s)
@@ -519,6 +559,8 @@ do_sweep() {
     fi
   done
   keys=$("$here/agent-window" --pane-keys "$name" 2>/dev/null) || exit 0
+  # 칸 목록을 읽었다 — 「sweep 이 칸을 보고 있음」 표시(state/sweep-served). handoff 가 이 나이로 넘겨받을지 정한다(하트비트와 따로).
+  stamp_now sweep-served
   # 이제 없는 칸의 기록은 지운다 — 같은 키 칸이 나중에 다시 떠도 옛 시각으로 세지 않게.
   for f in "$state"/idle-*; do
     [ -f "$f" ] || continue
@@ -544,6 +586,23 @@ do_sweep() {
       printf '%s \n' "$now" > "$mark"
       continue
     fi
+    # 넘겨받은 칸(wake-next-<키>)은 1시간 기록 대신 판정으로 깨운다(WP-2330) — 시각 전이면 기록만 지금으로 새로 쓰고 넘어가고,
+    # 시각이 지났으면 poke 를 뒤에서 부른다(이슈 키 없이). 판정은 poke 가 키 잠금 앞에서 한 곳에서 한다(none 이면 poke 가 그냥 끝낸다).
+    # 값이 숫자가 아니면 못 믿을 기록이라 지우고 기존 1시간 경로로 간다.
+    wn="$state/wake-next-$k"
+    if [ -f "$wn" ]; then
+      wn_v=
+      read -r wn_v 2>/dev/null < "$wn" || :
+      case $wn_v in
+        '' | *[!0-9]*) rm -f "$wn" ;;
+        *)
+          printf '%s %s\n' "$now" "$print" > "$mark"
+          [ "$now" -ge "$wn_v" ] || continue
+          GW_POKE_CLI=$cli "$here/agent-events" poke "$aidir" "$k" </dev/null >/dev/null 2>&1 &
+          continue
+          ;;
+      esac
+    fi
     # 기록은 「<처음 idle 로 본 시각> <화면 지문>」 한 줄이다.
     since= seen=
     read -r since seen 2>/dev/null < "$mark"
@@ -562,8 +621,114 @@ do_sweep() {
     printf '%s %s\n' "$now" "$print" > "$mark"
     GW_POKE_CLI=$cli "$here/agent-events" poke "$aidir" "$k" </dev/null >/dev/null 2>&1 &
   done
+  # 하트비트 — 칸 고리를 마쳤다(감시 창이 살아 있다). poke 를 기다리기 전에 써야 오래 걸리는 poke 가 하트비트를 막지 않는다.
+  stamp_now sweep-beat
   # 뒤에서 기다려야 신호(TERM)를 바로 받아 poke 를 끝낼 수 있다.
   wait
+}
+
+# stamp_now <파일 이름> — state/<파일 이름>(sweep-served·sweep-beat)에 지금 시각(에포크)을 쓴다. 임시 파일에 쓰고 옮겨 읽는 쪽이 빈 파일을 보지 않게 한다.
+# sweep-served = sweep 이 칸 목록을 읽었다는 표시, sweep-beat = 하트비트. 실패해도 점검은 이어간다.
+stamp_now() {
+  mkdir -p "$state" 2>/dev/null || return 0
+  gw_write_atomic "$state/$1" "$(date +%s)" 2>/dev/null || :
+  return 0
+}
+
+# judge <키> — 넘겨받은 칸을 깨울지 모델 없이 판정한다(WP-2330). gw-wake-check(GW_WAKE_CHECK, 테스트 훅)의 `check <키>` 첫 줄을 읽는다.
+#   none 이면 wake-next-<키> 를 판정기가 알려 준 다음 시각(못 읽으면 지금+1200초)으로 고치고 서버에 IDLE+다음 확인 시각을 알린 뒤 1(깨우지 않음).
+#   그 밖(work·unknown·빈 출력·모르는 낱말)은 판정을 믿지 않고 깨운다 — 0(wake-next 는 그대로 둔다. poke 가 /loop 를 넣으면 그때 지운다). 어느 쪽이든 events.log 에 wakecheck 한 줄을 남긴다.
+judge() {
+  jd_key=$1
+  jd_out=$(GENIA_WORKS_AGENT_DIR="$aidir" GENIA_WORKS_AS="$name" "${GW_WAKE_CHECK:-$here/gw-wake-check}" check "$jd_key" </dev/null 2>/dev/null | head -n 1) || jd_out=
+  jd_first=${jd_out%% *}
+  jd_rest=${jd_out#"$jd_first"}
+  jd_rest=${jd_rest# }
+  case $jd_first in
+    none)
+      jd_iso=${jd_rest#* }
+      [ "$jd_iso" != "$jd_rest" ] || jd_iso=
+      jd_e=$(gw_iso_to_epoch "$jd_iso") || jd_e=$(( $(date +%s) + 1200 ))
+      # 판정하는 사이 칸이 /loop 로 깨어 wake-next 를 지웠으면(없으면) 다시 쓰지도 서버에 알리지도 않는다 — 일하는 칸을 IDLE 로 덮지 않게(최종 리뷰).
+      if [ -f "$state/wake-next-$jd_key" ]; then
+        printf '%s\n' "$jd_e" > "$state/wake-next-$jd_key"
+        GENIA_WORKS_PROJECT="$jd_key" GENIA_WORKS_AS="$name" "${GW_STATUS:-$here/gw-status}" IDLE "" "$jd_iso" </dev/null >/dev/null 2>&1
+      fi
+      note wakecheck "$jd_key" none "$jd_rest"
+      return 1
+      ;;
+    work | unknown) note wakecheck "$jd_key" "$jd_first" "$jd_rest" ;;
+    *) note wakecheck "$jd_key" unknown "$jd_out" ;;
+  esac
+  # wake-next 는 지우지 않는다 — 깨우기(poke)가 /loop 를 실제로 넣었을 때만 지운다. 판정 뒤 poke 가 못 넣어도(사람이 보는 칸·입력 중·일하는 중)
+  # 지난 시각이 남아 있어 다음 sweep 이 다시 판정·poke 한다(1시간 경로로 떨어지지 않는다 — 코드 리뷰).
+  return 0
+}
+
+# do_handoff <키> <ISO> — usage 의 handoff 설명 참고. ISO→에포크는 gw_iso_to_epoch(gw-lib.sh).
+do_handoff() {
+  ho_key=$1
+  ho_iso=$2
+  gw_valid_project_key "$ho_key" || usage
+  mkdir -p "$state" || exit 1
+  ho_file="$state/wake-next-$ho_key"
+  ho_fail() {
+    rm -f "$ho_file"
+    echo "schedule $1"
+    exit 1
+  }
+  # claude 가 아닌 실행기(genia 등)는 감시 창이 깨우지 않는다 — 칸이 스스로 다음 확인을 걸게 한다(wake-next 지움).
+  ho_cli=$("$here/agent-home" "$aidir" get cli 2>/dev/null) || ho_cli=claude
+  [ "$ho_cli" = claude ] || ho_fail cli
+  # ensure 는 EXIT trap·세션 잠금을 쓰므로 하위 프로세스로 부른다. 결과 한 줄만 본다.
+  # no-tmux 는 종료 3 으로 끝나도 결과 줄을 읽어야 하므로 종료 코드는 보지 않는다.
+  ho_res=$("$here/agent-events" ensure "$aidir" </dev/null 2>/dev/null) || :
+  case "$ho_res" in
+    started | exists | revived) ;;
+    no-tmux) ho_fail no-tmux ;;
+    *) ho_fail ensure ;;
+  esac
+  # sweep-served 나이 — sweep 이 칸 목록을 실제로 읽은 때(칸을 보고 있다는 증거). 없거나 읽을 수 없거나 낡았거나 미래 시각(음수 — 시계가 뒤로 감)이면
+  # 칸이 직접 건다. sweep-beat(점검 고리가 도는지)는 지킴이 전용이라 여기서 보지 않는다 — agent-window 가 칸을 못 읽는 중에도 새것인 하트비트를 믿지 않게.
+  ho_age=$(gw_stamp_age "$state/sweep-served") || ho_fail beat
+  ho_now=$(date +%s)
+  { [ "$ho_age" -ge 0 ] && [ "$ho_age" -le "$(stale_sec)" ]; } || ho_fail beat
+  ho_e=$(gw_iso_to_epoch "$ho_iso") || ho_fail time
+  # 먼 미래 시각은 최대 지금+3600초로 자른다 — 잘못 읽은 시각이 칸을 몇 시간씩 재우지 않게(최종 리뷰).
+  [ "$ho_e" -le $((ho_now + 3600)) ] || ho_e=$((ho_now + 3600))
+  printf '%s\n' "$ho_e" > "$ho_file" || exit 1
+  echo handed
+}
+
+# projects — 감시 창이 5분마다(sweep-loop 가 돌 때마다 뒤에서) 새 프로젝트 칸을 모델 없이 띄운다(WP-2330).
+#   잠금(state/projects.lock)을 못 잡으면 다른 쪽이 하는 중이라 끝, agent-home due(5분 구간에 한 번)가 아니면 끝.
+#   맡는 프로젝트(gw-agent-projects --assigned)를 읽어 칸이 없는 키마다 agent-project add — do_open 과 같은 결과 처리(0 started, 6·7 조용히, 그 밖 failed).
+#   실행기(claude 인지 아닌지)와 무관하다. 테스트 훅: GW_AGENT_PROJECTS·GW_AGENT_PROJECT(부를 실행 파일).
+do_projects() {
+  mkdir -p "$state" || exit 1
+  gw_dir_lock "$state/projects.lock" || exit 0
+  "$here/agent-home" "$aidir" due </dev/null >/dev/null 2>&1 || exit 0
+  pj_list=$("${GW_AGENT_PROJECTS:-$here/gw-agent-projects}" --assigned "$name" </dev/null 2>/dev/null) || exit 0
+  tab=$(printf '\t')
+  pj_keys=$(printf '%s\n' "$pj_list" | cut -f1 | grep -v '^$')
+  [ -n "$pj_keys" ] || exit 0
+  # 칸이 없는 키만 받는다(tmux 를 못 읽으면 missing 이 실패 — 지금은 모르니 아무것도 하지 않는다).
+  # shellcheck disable=SC2086
+  pj_missing=$("$here/agent-home" "$aidir" missing $pj_keys </dev/null 2>/dev/null) || exit 0
+  # 목록(키·주소·브랜치, 탭 구분)을 한 번 돌며 칸이 없는 키만 처리한다.
+  while IFS=$tab read -r pj_k pj_url pj_branch; do
+    case " $(echo $pj_missing) " in *" $pj_k "*) ;; *) continue ;; esac
+    pj_out=$("${GW_AGENT_PROJECT:-$here/agent-project}" add "$aidir" "$pj_k" "$pj_url" ${pj_branch:+"$pj_branch"} </dev/null 2>&1)
+    pj_rc=$?
+    case $pj_rc in
+      0) note newproj "$pj_k" started ;;
+      6 | 7) ;; # busy·backoff — agent-project 가 이미 다룬다
+      *) note newproj "$pj_k" "failed $(printf '%s\n' "$pj_out" | tail -n 1)" ;;
+    esac
+  done <<EOF
+$pj_list
+EOF
+  exit 0
 }
 
 # sweep-loop — run 이 띄우는 주기 점검. GW_IDLE_SWEEP_SEC(기본 300초)마다 sweep 을 부른다. 한 번이 끝난 뒤에 쉬므로 겹치지 않는다.
@@ -571,11 +736,112 @@ do_sweep() {
 do_sweep_loop() {
   kill_children_on_exit
   while :; do
+    # 쉬기 전에 하트비트를 쓴다 — sweep 이 일찍 끝나는 실행기(claude 아님)여도 감시 창이 살아 있음이 남는다.
+    stamp_now sweep-beat
     nap "${GW_IDLE_SWEEP_SEC:-300}"
     # 뒤에서 돌리고 기다린다 — 앞에서 돌리면 끝날 때까지 신호를 받지 못한다.
+    # 새 프로젝트 확인도 뒤에서(WP-2330) — kill_children_on_exit 이 함께 끝낸다. 기다리지 않아 sweep 을 막지 않는다.
+    "$here/agent-events" projects "$aidir" </dev/null >/dev/null 2>&1 &
     "$here/agent-events" sweep "$aidir" </dev/null >/dev/null 2>&1 &
     wait $!
   done
+}
+
+# sweep-guard — run 이 띄우는 sweep-loop 지킴이(WP-2330). sweep-loop 를 자식으로 띄우고 GW_SWEEP_GUARD_SEC(기본 60초)마다 살핀다.
+#   자식이 없으면 「sweep revived dead」, 하트비트(state/sweep-beat)가 stale_sec(= max(GW_SWEEP_STALE_SEC(기본 600초), 2×GW_IDLE_SWEEP_SEC+60))보다 오래됐거나(없음·미래 시각 포함 — 시계가 뒤로 간 것)
+#   읽을 수 없으면 멈춘 것으로 보고 자식의 자식·자식을 끝낸 뒤(CONT 후 TERM, 2초 뒤 남았으면 KILL) 「sweep revived stale」.
+#   다시 띄운 뒤에는 하트비트를 지금으로 써서 새 loop 가 첫 쉬는 동안 낡게 보이지 않게 한다. 끝날 때는 kill_children_on_exit 이 자식을 끝낸다.
+start_sweep_loop() {
+  "$here/agent-events" sweep-loop "$aidir" </dev/null >/dev/null 2>&1 &
+  guard_child=$!
+  stamp_now sweep-beat
+}
+
+# 자식이 살아 있으면 0. 끝났어도 wait 전에는 좀비로 남아 kill -0 이 성공하므로 상태(Z)를 함께 본다.
+guard_child_alive() {
+  kill -0 "$guard_child" 2>/dev/null || return 1
+  gc_stat=$(ps -o stat= -p "$guard_child" 2>/dev/null | cut -c1)
+  [ "$gc_stat" != Z ]
+}
+
+# stale_sec — 하트비트·sweep-served 가 낡았다고 볼 나이(초)를 낸다 = max(GW_SWEEP_STALE_SEC(기본 600), 2×GW_IDLE_SWEEP_SEC(기본 300)+여유 60).
+# sweep 간격을 늘려도 정상 loop 가 낡게 읽히지 않게 한다. 여유(GW_SWEEP_MARGIN_SEC)는 테스트가 줄이는 데 쓴다. 지킴이와 넘기기(handoff)가 같은 값을 쓴다.
+stale_sec() {
+  st_a=${GW_SWEEP_STALE_SEC:-600}
+  case $st_a in '' | *[!0-9]*) st_a=600 ;; esac
+  st_i=${GW_IDLE_SWEEP_SEC:-300}
+  case $st_i in '' | *[!0-9]*) st_i=300 ;; esac
+  st_m=${GW_SWEEP_MARGIN_SEC:-60}
+  case $st_m in '' | *[!0-9]*) st_m=60 ;; esac
+  st_b=$((2 * st_i + st_m))
+  if [ "$st_b" -gt "$st_a" ]; then echo "$st_b"; else echo "$st_a"; fi
+}
+
+# 하트비트가 낡았으면 0 — 없거나 숫자가 아니거나 미래 시각(음수 나이)도 낡은 것으로 본다.
+guard_beat_stale() {
+  gb_age=$(gw_stamp_age "$state/sweep-beat") || return 0
+  [ "$gb_age" -lt 0 ] || [ "$gb_age" -gt "$(stale_sec)" ]
+}
+
+do_sweep_guard() {
+  mkdir -p "$state" || exit 1
+  kill_children_on_exit
+  # 시작 때의 부모(run) — run 이 SIGKILL 로 죽어 부모가 사라지면 고아 지킴이가 남지 않게 자식을 정리하고 끝낸다(최종 리뷰).
+  # ps 로 부모가 바뀌었는지 읽는 대신 원래 부모가 살아 있는지(kill -0)를 본다 — ps 가 없거나 달라도(BSD·테스트의 가짜 ps) 같게 동작한다.
+  guard_ppid=$PPID
+  start_sweep_loop
+  while :; do
+    nap "${GW_SWEEP_GUARD_SEC:-60}"
+    kill -0 "$guard_ppid" 2>/dev/null || exit 0
+    why=
+    if ! guard_child_alive; then
+      why=dead
+    elif guard_beat_stale; then
+      why=stale
+      # 순서: CONT(멈춘 자식이 신호를 받게) → 자식 TERM(EXIT trap 이 제 자식을 정리) → 남은 자식의 자식 정리 → 2초 뒤 남았으면 KILL.
+      kill -CONT "$guard_child" 2>/dev/null || :
+      kill -TERM "$guard_child" 2>/dev/null || :
+      pkill -P "$guard_child" 2>/dev/null || :
+      nap 2
+      pkill -KILL -P "$guard_child" 2>/dev/null || :
+      kill -KILL "$guard_child" 2>/dev/null || :
+    fi
+    [ -n "$why" ] || continue
+    # 끝난 자식을 거둔다(좀비 정리) — 이미 끝났으므로 바로 돌아온다.
+    wait "$guard_child" 2>/dev/null || :
+    note sweep revived "$why"
+    start_sweep_loop
+  done
+}
+
+# revive <AI 폴더> — 세션 훅(pane-died·window-unlinked)이 부른다(WP-2330). 감시 창이 사라졌거나 죽었으면 ensure 가 다시 띄운다.
+#   state/revive.lock 을 못 잡으면(이미 되살리는 중) 그냥 끝낸다. 직전 되살리기(state/revive-at)가 GW_REVIVE_GAP_SEC(기본 30초) 안이면 남은 만큼 쉰 뒤 한다 —
+#   ensure 자신이 창을 만들고 닫는 훅을 또 일으켜 쉼 없이 도는 일을 막는다. 결과는 events.log 에 「revive <결과>」.
+do_revive() {
+  mkdir -p "$state" || exit 1
+  gw_dir_lock "$state/revive.lock" || exit 0
+  rv_gap=${GW_REVIVE_GAP_SEC:-30}
+  rv_at=
+  read -r rv_at 2>/dev/null < "$state/revive-at" || :
+  case $rv_at in
+    '' | *[!0-9]*) ;;
+    *)
+      rv_age=$(($(date +%s) - rv_at))
+      if [ "$rv_age" -ge 0 ] && [ "$rv_age" -lt "$rv_gap" ]; then sleep $((rv_gap - rv_age)); fi
+      ;;
+  esac
+  # 간격을 기다리는 사이 세션이 사라졌으면(사람이 일부러 끈 것) 되살리지 않는다 — ensure 가 new-session 으로 죽인 세션을 되살리면 안 된다.
+  # tmux 가 아예 없으면 ensure 가 no-tmux 로 기록한다.
+  if command -v "$tmux" >/dev/null 2>&1 && ! "$tmux" has-session -t "=$(gw_tmux_name "$name")" >/dev/null 2>&1; then
+    printf 'revive no-session\n' >> "$log"
+    exit 0
+  fi
+  # ensure 는 EXIT trap·세션 잠금을 쓰므로 하위 프로세스로 부른다. 결과 첫 줄만 쓴다.
+  rv_res=$("$here/agent-events" ensure "$aidir" </dev/null 2>/dev/null | head -n 1) || :
+  date +%s > "$state/revive-at" 2>/dev/null || :
+  # window-unlinked 훅은 아무 창이나 닫혀도 불리므로 감시 창이 멀쩡하면(exists) 기록하지 않는다(소음).
+  [ "$1" = window-unlinked ] && [ "$rv_res" = exists ] && return 0
+  printf 'revive %s\n' "${rv_res:-failed}" >> "$log"
 }
 
 # send_line <글> — 칸($pane)에 글과 Enter 를 따로 보낸다. 한 번에 몰아 보내면 붙여넣기로 읽혀 Enter 가 줄바꿈이 될 수 있다.
@@ -694,6 +960,21 @@ do_poke() {
   fi
   stamp="$state/poke-$key"
   mkdir -p "$state" || exit 1
+  # WP-2330: 이슈 키 없이 부른 poke(정기 점검·다시 붙음)가 넘겨받은 칸이면 칸을 보기 전에 판정한다 — 바뀐 것이 없으면 깨우지 않는다.
+  # 판정은 ~30초 걸릴 수 있어 키 잠금 앞에서 한다(잠금 안에서 돌면 그 사이 온 같은 키 알림 poke 가 3초 재시도 뒤 조용히 끝나 알림을 잃는다 — 최종 리뷰).
+  # none 이면 잠그지 않고 끝낸다.
+  # 판정 앞에 칸 상태를 본다 — 일하는·입력 중인·사람이 보는 칸이면 판정하지 않는다(일하는 칸에 IDLE 을 알리지 않게). 그 칸은 회차를 끝낼 때 다시 넘기거나
+  # 스스로 ScheduleWakeup 을 건다. 칸이 없거나 tmux 가 없으면(pane_state 실패) 아래 반복이 기존대로 처리한다.
+  if [ "$key" != - ] && [ -z "$issue" ] && [ -f "$state/wake-next-$key" ]; then
+    if pane_state "$key" && [ "$st" != idle ]; then
+      note poke "$key" handed-not-idle
+      exit 0
+    fi
+    if ! judge "$key"; then
+      note poke "$key" wakecheck-none
+      exit 0
+    fi
+  fi
   # 같은 키 알림 여럿이 함께 오면 하나만 — 잡지 못하면 다른 쪽이 넣는 중이다.
   # 잡지 못하면 다른 poke 가 넣는 중이거나 쉬기를 기다리는 중이다 — 그쪽이 맡으므로 남기지 않고 끝낸다.
   # sweep 도 /clear 를 넣는 잠깐(1초 안) 이 잠금을 쥔다(WP-1714) — 그 틈에 온 알림을 버리지 않게 3초(0.1초 × 30)까지 다시 잡아 본다.
@@ -795,6 +1076,8 @@ do_poke() {
     note poke "$key" failed
     exit 0
   fi
+  # /loop 를 넣었으니 넘겨받은 다음 확인 시각은 더 쓸모없다(WP-2330).
+  rm -f "$state/wake-next-$key"
   # WP-2159: 몰아침 창 판정용으로 넣은 초와, 넣기 전 대화 영역 지문(리뷰 후속)을 적는다.
   printf '%s %s\n' "$(date +%s)" "$send_print" > "$stamp"
   if [ "$waited" -gt 0 ]; then note poke "$key" sent-after-wait; else note poke "$key" sent; fi
@@ -807,7 +1090,11 @@ case "$cmd" in
   poke) do_poke "${3:-}" "${4:-}" "${5:-}" ;;
   sweep) do_sweep ;;
   sweep-loop) do_sweep_loop ;;
+  projects) do_projects ;;
+  sweep-guard) do_sweep_guard ;;
+  revive) do_revive "${3:-}" ;;
   run) do_run ;;
   tail) do_tail "${3:-}" ;;
+  handoff) do_handoff "${3:-}" "${4:-}" ;;
   *) usage ;;
 esac

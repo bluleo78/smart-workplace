@@ -11,8 +11,8 @@
 #     를 부른다(WP-2329) — 출력은 버리고 실패해도 종료 0. GW_WAKE_CHECK 는 테스트 전용 훅(부를 실행 파일, 기본 gw-wake-check).
 #   gw-clear-mark seen <AI 폴더> <칸 id> <loop|notice|human>
 #     칸에 입력이 들어갔음을 알린다(mod 가 부른다). 칸 사용자 옵션 @gw_key 로 그 칸의 프로젝트 키를 찾아 clear-ok-<키> 를 지운다 —
-#     새 입력이 있었으니 앞의 「비워도 됨」은 낡았다. human(사람이 친 글)이면 human-<키> 에 지금 초를 써 한동안 비우지 않게 한다.
-#     키를 못 찾으면(빈 값·tmux 실패·키 모양 아님) 어느 칸인지 모르므로 그 AI 의 clear-ok-* 를 모두 지우고, human 이면 human-all 을 쓴다.
+#     새 입력이 있었으니 앞의 「비워도 됨」은 낡았고, 넘겨받은 다음 확인 시각(wake-next-<키>, WP-2330)도 쓸모없다(칸이 이미 깨어났다). human(사람이 친 글)이면 human-<키> 에 지금 초를 써 한동안 비우지 않게 한다.
+#     키를 못 찾으면(빈 값·tmux 실패·키 모양 아님) 어느 칸인지 모르므로 그 AI 의 clear-ok-* 를 와 wake-next-* 를 모두 지우고, human 이면 human-all 을 쓴다.
 #     늘 종료 0, 출력 없음. GW_TMUX 는 테스트 전용 훅(격리한 tmux 서버).
 #   gw-clear-mark miss <프로젝트 키> <이슈 키>
 #     비운 뒤 이어 하기(resume)가 일을 못 찾았음을 <AI 폴더>/state/events.log 에 「clear <키> resume-miss <이슈 키>」 한 줄로 남긴다.
@@ -57,10 +57,10 @@ case "${1:-}" in
     gw_valid_project_key "$key" || key=
     mkdir -p "$state" 2>/dev/null || exit 0
     if [ -n "$key" ]; then
-      rm -f "$state/clear-ok-$key"
+      rm -f "$state/clear-ok-$key" "$state/wake-next-$key"
       [ "$kind" = human ] && date +%s > "$state/human-$key"
     else
-      rm -f "$state"/clear-ok-*
+      rm -f "$state"/clear-ok-* "$state"/wake-next-*
       [ "$kind" = human ] && date +%s > "$state/human-all"
     fi
     ;;

@@ -179,6 +179,16 @@ gw_stamp_age() {
   echo $(($(date +%s) - gw_sa_val))
 }
 
+# ISO-8601 시각 -> 에포크 초. 밀리초·나노초 꼬리는 자른다(jq fromdateiso8601 은 초 단위 Z 꼴만 읽는다). 못 읽거나 빈 인자면 아무것도 내지 않고 1.
+# GNU date -d 가 있으면 그것으로, 실패하면 jq 로 읽는다. 빈 인자는 GNU date -d "" 가 오늘 00:00 을 내므로 먼저 막는다. agent-events·gw-wake-check 가 함께 쓴다.
+gw_iso_to_epoch() {
+  [ -n "$1" ] || return 1
+  gw_ie_clean=$(printf '%s' "$1" | sed 's/\.[0-9]*//')
+  gw_ie_e=$(date -u -d "$gw_ie_clean" +%s 2>/dev/null) || gw_ie_e=$(jq -nr --arg d "$gw_ie_clean" '$d | fromdateiso8601' 2>/dev/null) || return 1
+  case "$gw_ie_e" in '' | *[!0-9]*) return 1 ;; esac
+  printf '%s\n' "$gw_ie_e"
+}
+
 # AI 폴더(start-agent 의 <홈>/<AI 이름>) 검사 — 있는 폴더이고 이름이 AI 이름 규칙(gw_valid_name)을 지키면 절대 경로를 내고 0.
 # 폴더 이름이 그 칸의 신원(GENIA_WORKS_AS)·tmux 세션 이름이 되므로 me·공백 든 이름은 받지 않는다(WP-1053).
 gw_ai_dir() {

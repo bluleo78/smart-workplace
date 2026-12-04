@@ -5,6 +5,11 @@
 #   gw-wake-check record <프로젝트 키> [--queue <라벨>]
 #     지금 입력(서버 스냅샷 + 로컬 PR·ref·백그라운드 작업·양보 메모)의 지문을 <AI 폴더>/state/wake-snap-<키> 에 쓴다.
 #     출력: recorded | skipped <이유>. 조회가 하나라도 실패하면 낡은 스냅샷을 지우고 skipped(다음 check 는 work no-snapshot).
+#   gw-wake-check record <프로젝트 키> --pending [--queue <라벨>]
+#     본 스냅샷은 건드리지 않고 같은 형식의 지문을 <AI 폴더>/state/wake-snap-<키>.pending 에 쓴다(회차 중 마지막 조회 때 미리 잡아 둔다).
+#     출력: recorded pending | skipped <이유>. 실패하면 pending 만 지운다(본 스냅샷은 그대로).
+#     이어서 `record <키>`(--pending 없이)는 pending 이 있고 at 이 지금-2700초 이후면 pending 을 본 스냅샷으로 옮기고(recorded from-pending),
+#     아니면(없음·45분 넘음·깨짐) 지금 지문으로 쓴다(recorded) — 이때 남은 pending 은 지운다.
 #   gw-wake-check check <프로젝트 키> [--queue <라벨>]
 #     출력 한 줄: work <이유> | none same <다음 판정 시각 ISO(UTC)> | unknown <이유>
 #       work    no-snapshot · version(플러그인 버전 다름) · due(서버·로컬 due 가 지남) · force(기록 뒤 6시간) · changed(지문 다름)
@@ -12,7 +17,7 @@
 #       none    다음 판정 시각 = min(지금+20분, due, 기록+6시간)
 #     순서: 신원·폴더 → 스냅샷 없음/깨짐/버전 → 시각(due·force, 조회 없이) → 조회 → 지문 비교.
 #   gw-wake-check clear <프로젝트 키>
-#     스냅샷을 지운다. 출력 없음.
+#     스냅샷·.pending·감시 창 넘기기 표시(state/wake-next-<키>)를 지운다. 출력 없음.
 # 종료 코드: 0(판정이 어떻든) · 2(명령·프로젝트 키 형식이 틀림). 이 도구는 판정만 하고 일을 막지 않는다.
 #
 # 스냅샷 파일 <AI 폴더>/state/wake-snap-<키> (한 줄에 「이름 값」, gw_write_atomic 으로 쓴다):
@@ -34,23 +39,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/gw-lib.sh"
 
 usage() {
-  echo "사용: gw-wake-check record|check <프로젝트 키> [--queue <라벨>] | clear <프로젝트 키>" >&2
+  echo "사용: gw-wake-check record [--pending]|check <프로젝트 키> [--queue <라벨>] | clear <프로젝트 키>" >&2
   exit 2
 }
 
 # 에포크 초 -> UTC ISO-8601(YYYY-MM-DDTHH:MM:SSZ). BSD·GNU date 옵션이 달라 jq 로 만든다.
 iso_of() {
   jq -nr --argjson t "$1" '$t | todate'
-}
-
-# ISO 문자열 -> 에포크 초. 밀리초·나노초 꼬리는 자른다(jq fromdateiso8601 은 초 단위 Z 꼴만 읽는다). 못 읽으면 1.
-# GNU date 가 있으면 그것으로, 없으면 jq 로 읽는다.
-# BSD date 에서 -d 가 실패하거나 엉뚱하게 동작하면 jq 로 떨어진다(안전한 방향).
-epoch_of_iso() {
-  _w_iso=$(printf '%s' "$1" | sed 's/\.[0-9]*//')
-  _w_e=$(date -u -d "$_w_iso" +%s 2>/dev/null) || _w_e=$(jq -nr --arg d "$_w_iso" '$d | fromdateiso8601' 2>/dev/null) || return 1
-  case "$_w_e" in '' | *[!0-9]*) return 1 ;; esac
-  printf '%s' "$_w_e"
 }
 
 # 메모의 「끝날 시각」 값 -> 에포크 초. $1=값 $2=기록 시각(에포크, HH:MM 만 있을 때 날짜를 정하는 기준). 못 읽으면 1.
@@ -119,7 +114,7 @@ fetch_server() {
   is_sha256 "$S_FP" || return 1
   S_DUE=-
   if [ -n "$_w_due" ]; then
-    S_DUE=$(epoch_of_iso "$_w_due") || return 1
+    S_DUE=$(gw_iso_to_epoch "$_w_due") || return 1
   fi
   FAIL=
   return 0
@@ -232,7 +227,7 @@ snap_get() {
 # 실패 결과 내기 — record 는 낡은 스냅샷을 지우고 skipped, check 는 unknown 으로 이유를 내고 끝낸다.
 fail_out() {
   if [ "$cmd" = record ]; then
-    [ -z "$aidir" ] || rm -f "$SNAP"
+    [ -z "$aidir" ] || rm -f "$TARGET"
     echo "skipped $1"
   else
     echo "unknown $1"
@@ -247,6 +242,7 @@ gw_valid_project_key "$PROJECT" || usage
 shift 2
 QUEUE=
 QUEUE_SET=0
+PENDING=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --queue)
@@ -255,6 +251,12 @@ while [ $# -gt 0 ]; do
       QUEUE_SET=1
       shift 2
       ;;
+    --pending)
+      # pending 은 record 에만 허용한다.
+      [ "$cmd" = record ] || usage
+      PENDING=1
+      shift
+      ;;
     *) usage ;;
   esac
 done
@@ -262,6 +264,8 @@ done
 # 강제 깨움(마지막 실제 회차 + 6시간)과 none 일 때 다음 판정까지의 간격(20분) — 초.
 FORCE_AFTER=21600
 NEXT_AFTER=1200
+# pending 이 유효한 시간(45분) — 초.
+PENDING_TTL=2700
 LOOKUP_TIMEOUT=${GW_WAKE_LOOKUP_TIMEOUT:-10}
 case "$LOOKUP_TIMEOUT" in '' | *[!0-9]* | 0) LOOKUP_TIMEOUT=10 ;; esac
 NOW=${GW_WAKE_NOW:-$(date +%s)}
@@ -270,9 +274,14 @@ case "$NOW" in '' | *[!0-9]*) NOW=$(date +%s) ;; esac
 aidir=
 [ -n "${GENIA_WORKS_AGENT_DIR:-}" ] && aidir=$(gw_ai_dir "$GENIA_WORKS_AGENT_DIR")
 SNAP="$aidir/state/wake-snap-$PROJECT"
+PSNAP="$SNAP.pending"
+# 이 값을 쓰는 곳: --pending 이면 pending, 아니면 본 스냅샷.
+TARGET=$SNAP
+[ "$PENDING" = 0 ] || TARGET=$PSNAP
 
 if [ "$cmd" = clear ]; then
-  [ -z "$aidir" ] || rm -f "$SNAP"
+  # 본 스냅샷·pending·감시 창 넘기기 표시(wake-next, agent-events handoff 가 만든다)를 모두 지운다.
+  [ -z "$aidir" ] || rm -f "$SNAP" "$PSNAP" "$aidir/state/wake-next-$PROJECT"
   exit 0
 fi
 
@@ -286,14 +295,35 @@ fi
 FAIL=
 
 if [ "$cmd" = record ]; then
+  # pending 을 넘기는 record — 회차 끝에 지문을 다시 만들지 않고, 마지막 조회 때 잡아 둔 pending 을 본 스냅샷으로 옮긴다.
+  # 유효 = at 이 지금-2700초 이후. 아니면 낡은 것이니 버리고 지금 지문으로 쓴다.
+  if [ "$PENDING" = 0 ] && [ -f "$PSNAP" ]; then
+    p_at=$(sed -n 's/^at //p' "$PSNAP" | head -n 1)
+    case "$p_at" in
+      '' | *[!0-9]*) rm -f "$PSNAP" ;;
+      *)
+        if [ "$p_at" -ge $((NOW - PENDING_TTL)) ] && mv -f "$PSNAP" "$SNAP" 2>/dev/null; then
+          echo recorded from-pending
+          exit 0
+        fi
+        rm -f "$PSNAP"
+        ;;
+    esac
+  fi
   compute_now || fail_out "$FAIL"
   ver=$(gw_plugin_version) || ver=-
   mkdir -p "$aidir/state" 2>/dev/null || fail_out state
-  gw_write_atomic "$SNAP" "fp $N_FP
+  gw_write_atomic "$TARGET" "fp $N_FP
 due $N_DUE
 version $ver
 at $NOW" || fail_out state
-  echo recorded
+  # 지금 지문으로 본 스냅샷을 썼으면 남은 pending 은 의미가 없다.
+  if [ "$PENDING" = 1 ]; then
+    echo "recorded pending"
+  else
+    rm -f "$PSNAP"
+    echo recorded
+  fi
   exit 0
 fi
 
