@@ -269,8 +269,7 @@
    공통 기본 규칙은 모양이 있는 아이콘에만 건다(모양 없는 아이콘이 채운 사각형으로 보이지 않게 — 새 아이콘은 이 선택자 목록에 추가). 아이콘별 규칙은 모양(--wxi-glyph)만 정한다. 모양은 lucide 아이콘(viewBox 24, 선 2, 둥근 끝).
    그리는 아이콘: 트리 토글(menu-right/down), 열 정렬(arrow-up/down), 그리드·차트 분할선 접기 버튼(menu-left/right).
    일부러 빼 둔 아이콘: angle-*(접는 열 머리·선택 셀), close·edit·delete·link·plus(편집기) — 읽기 전용 타임라인 그리드에 나오지 않는다. 그런 기능을 켜면 여기에 모양을 더한다.
-   vertical-align: middle — 아이콘 크기(1em)가 SVAR 가 준 줄 높이(16px)보다 커도 글자 기준선에 붙어 아래로 처지지 않게.
-   position: static — 분할선 버튼은 SVAR 의 막대용 hover ::before(position:absolute; left:-2px)를 같이 받아 hover 때 글리프가 2px 흔들렸다. */
+   vertical-align: middle — 아이콘 크기(1em)가 SVAR 가 준 줄 높이(16px)보다 커도 글자 기준선에 붙어 아래로 처지지 않게. */
 .timeline-gantt-root .wxi-menu-right::before,
 .timeline-gantt-root .wxi-menu-down::before,
 .timeline-gantt-root .wxi-menu-left::before,
@@ -278,7 +277,6 @@
 .timeline-gantt-root .wxi-arrow-down::before {
   content: '';
   display: inline-block;
-  position: static;
   vertical-align: middle;
   width: 1em;
   height: 1em;
@@ -311,6 +309,13 @@
 /* 정렬 내림차순(↓) — lucide arrow-down */
 .timeline-gantt-root .wxi-arrow-down::before {
   --wxi-glyph: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 5v14'/><path d='m19 12-7 7-7-7'/></svg>");
+}
+
+/* 분할선 접기 버튼의 아이콘 상자 — SVAR 는 이 <i>(display:flex·line-height 24px)를 아이콘 폰트 글자가 줄 높이로 채우게 했다.
+   ::before 글리프는 flex 항목이라 줄 높이가 듣지 않아 상자가 20px 로 줄고 글리프가 약 2px 위로 붙었다 → 높이를 줄 높이(1lh)로, 가운데 정렬. */
+.timeline-gantt-root .wx-button-expand-content i {
+  height: 1lh;
+  align-items: center;
 }
 
 /* 분할선 접기 버튼 왼쪽(‹) — lucide chevron-left. 오른쪽(›)은 트리 펼침과 같은 menu-right 를 쓴다 */
