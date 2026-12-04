@@ -25,13 +25,27 @@ const BUG_LABEL = createLabel({ id: 501, name: '버그', colorToken: 'RED' })
 
 const FUNC = {
   id: 11, projectId: 1, typeId: BUG_TYPE, name: '기능 결함', body: '기능 결함 본문', defaultPriority: 'HIGH' as const,
-  isDefault: true, position: 0, labels: [{ id: 501, name: '버그', colorToken: 'RED' }], createdBy: null, viewerCanManage: true,
+  isDefault: true, position: 0, labels: [{ id: 501, name: '버그', colorToken: 'RED' }],
+  createdBy: { username: 'kim', name: '김개발', kind: 'HUMAN' as const }, viewerCanManage: true,
 } satisfies IssueTemplateResponse
 const PERF = {
   id: 12, projectId: 1, typeId: BUG_TYPE, name: '성능 결함', body: '성능 결함 본문', defaultPriority: null,
-  isDefault: false, position: 1, labels: [], createdBy: null, viewerCanManage: true,
+  isDefault: false, position: 1, labels: [], createdBy: { username: 'lee', name: '이성능', kind: 'HUMAN' as const }, viewerCanManage: true,
+} satisfies IssueTemplateResponse
+// 태스크(1) 유형의 기본이 아닌 템플릿 — 만든 사람이 없는(null) 항목과, 지금 유형 묶음을 보는 테스트에 쓴다.
+const TASKT = {
+  id: 13, projectId: 1, typeId: 1, name: '일반 업무', body: '일반 업무 본문', defaultPriority: null,
+  isDefault: false, position: 0, labels: [], createdBy: null, viewerCanManage: true,
 } satisfies IssueTemplateResponse
 
+// 스토리(3) 유형의 기본 템플릿 — 유형을 바꿀 때 그 유형 기본 템플릿이 선택으로 남는지 본다(WP-2357 반려).
+const STORYT = {
+  id: 14, projectId: 1, typeId: 3, name: '사용자 스토리', body: '사용자 스토리 본문', defaultPriority: null,
+  isDefault: true, position: 0, labels: [], createdBy: null, viewerCanManage: true,
+} satisfies IssueTemplateResponse
+/** 템플릿 목록 응답만 바꾸는 핸들러 — openDesktop 의 extra 로 넘긴다. */
+const templatesOf = (list: IssueTemplateResponse[]) =>
+  http.get(`${BASE}/issue-templates`, () => HttpResponse.json(list))
 /** 만들기 창이 부르는 API — 템플릿 조회는 templatesStatus 로 실패도 만든다. */
 function createApi(templatesStatus = 200) {
   const posts: Record<string, unknown>[] = []
@@ -67,12 +81,14 @@ async function openDesktop(templatesStatus = 200, extra: RequestHandler[] = [], 
 type User = Awaited<ReturnType<typeof openDesktop>>['user']
 
 /** Select 를 열어 이름의 항목을 고른다. */
-async function pick(user: User, trigger: HTMLElement, name: string) {
+async function pick(user: User, trigger: HTMLElement, name: string | RegExp) {
   await user.click(trigger)
   await user.click(await screen.findByRole('option', { name }))
 }
 const chooseType = async (user: User, name: string) => pick(user, await screen.findByTestId('create-type-select'), name)
-const chooseTemplate = async (user: User, name: string) => pick(user, await screen.findByTestId('create-template-select'), name)
+// 항목 이름 앞뒤로 유형 배지·만든 사람 이름이 붙을 수 있어 이름이 들어 있는지만 맞춘다.
+const chooseTemplate = async (user: User, name: string) =>
+  pick(user, await screen.findByTestId('create-template-select'), new RegExp(name))
 const bodyText = (body: () => HTMLElement) => body().textContent
 
 describe('데스크톱 만들기 창 이슈 템플릿', () => {
@@ -121,11 +137,124 @@ describe('데스크톱 만들기 창 이슈 템플릿', () => {
     expect(document.getElementById('issue-priority')).toHaveTextContent('낮음')
   })
 
-  it('템플릿이 없는 유형이면 고르기가 없고 본문은 그대로다', async () => {
+  it('지금 유형에 템플릿이 없고 다른 유형에만 있어도 고르기가 보이고 본문은 그대로다', async () => {
     const { body } = await openDesktop()
     await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
-    expect(screen.queryByTestId('create-template-select')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('create-template-select')).toHaveTextContent('템플릿 없음')
     expect(bodyText(body)).toBe('')
+  })
+
+  it('프로젝트에 템플릿이 하나도 없으면 고르기가 없다', async () => {
+    await openDesktop(200, [templatesOf([])])
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
+    expect(screen.queryByTestId('create-template-select')).not.toBeInTheDocument()
+  })
+
+  it('목록에 지금 유형 묶음(머리=유형 이름)과 「다른 유형」 묶음이 함께 보이고 항목에 만든 사람이 붙는다', async () => {
+    const { user } = await openDesktop(200, [templatesOf([TASKT, FUNC, PERF])])
+    await user.click(await screen.findByTestId('create-template-select'))
+    const list = await screen.findByRole('listbox')
+    expect(within(list).getByText('태스크')).toBeInTheDocument()
+    expect(within(list).getByText('다른 유형')).toBeInTheDocument()
+    // 만든 사람이 없으면(null) 이름만, 있으면 이름 뒤에 사람 이름.
+    expect(within(list).getByRole('option', { name: '일반 업무' })).toBeInTheDocument()
+    const func = within(list).getByRole('option', { name: /기능 결함/ })
+    expect(func).toHaveTextContent('김개발')
+    expect(within(func).getByTestId(`issue-type-badge-${BUG_TYPE}`)).toBeInTheDocument()
+    expect(within(list).getByRole('option', { name: /성능 결함/ })).toHaveTextContent('이성능')
+  })
+
+  it('지금 유형에만 템플릿이 있으면 「다른 유형」 머리는 그리지 않는다', async () => {
+    const { user } = await openDesktop(200, [templatesOf([TASKT])])
+    await user.click(await screen.findByTestId('create-template-select'))
+    const list = await screen.findByRole('listbox')
+    expect(within(list).getByRole('option', { name: '일반 업무' })).toBeInTheDocument()
+    expect(within(list).queryByText('다른 유형')).not.toBeInTheDocument()
+  })
+
+  it('다른 유형 템플릿을 고르면 유형이 바뀌고 본문·라벨·우선순위가 채워지며 선택이 유지된다', async () => {
+    const { user, body } = await openDesktop()
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
+    await chooseTemplate(user, '기능 결함')
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('버그'))
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    expect(within(screen.getByTestId('create-labels')).getByText('버그')).toBeInTheDocument()
+    expect(document.getElementById('issue-priority')).toHaveTextContent('높음')
+    // 자동 기본 채우기가 선택을 지우지 않는다 — 기본이 아닌 템플릿을 골라도 그대로.
+    await chooseTemplate(user, '성능 결함')
+    await waitFor(() => expect(bodyText(body)).toBe('성능 결함 본문'))
+    expect(screen.getByTestId('create-template-select')).toHaveTextContent('성능 결함')
+    expect(screen.getByTestId('create-type-select')).toHaveTextContent('버그')
+  })
+
+  it('다른 유형에서 기본이 아닌 템플릿을 바로 고르면 유형이 바뀐 뒤에도 그 선택·본문이 유지된다(기본 템플릿으로 덮이지 않는다)', async () => {
+    const { user, body } = await openDesktop()
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
+    await chooseTemplate(user, '성능 결함') // BUG 의 기본(기능 결함)이 아닌 템플릿
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('버그'))
+    await waitFor(() => expect(bodyText(body)).toBe('성능 결함 본문'))
+    // 유형이 바뀐 뒤 자동 기본 채우기 effect 가 돌 시간을 준 다음에도 선택이 그대로다.
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(screen.getByTestId('create-template-select')).toHaveTextContent('성능 결함')
+    expect(bodyText(body)).toBe('성능 결함 본문')
+  })
+
+  it('다른 유형 템플릿을 골라 두고 본문을 모두 지워 안내가 사라지면 선택도 「템플릿 없음」으로 돌아온다', async () => {
+    const { user, body } = await openDesktop()
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('메모')
+    })
+    await chooseTemplate(user, '기능 결함')
+    expect(await screen.findByTestId('create-template-blocked')).toBeInTheDocument()
+    await act(async () => { editorOf(body()).chain().focus().selectAll().deleteSelection().run() })
+    await waitFor(() => expect(screen.queryByTestId('create-template-blocked')).not.toBeInTheDocument())
+    expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크')
+    expect(screen.getByTestId('create-template-select')).toHaveTextContent('템플릿 없음')
+  })
+
+  it('고른 뒤 버튼에는 템플릿 이름만 보이고 유형 배지·만든 사람 이름은 목록에만 있다', async () => {
+    const { user } = await openDesktop()
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
+    await chooseTemplate(user, '기능 결함')
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('버그'))
+    const trigger = screen.getByTestId('create-template-select')
+    expect(trigger).toHaveTextContent(/^기능 결함$/)
+    expect(within(trigger).queryByTestId(`issue-type-badge-${BUG_TYPE}`)).not.toBeInTheDocument()
+  })
+
+  it('다른 유형 묶음은 프로젝트 유형 목록의 순서를 따른다', async () => {
+    const story = { ...TASKT, id: 14, typeId: 3, name: '스토리 양식' }
+    // 유형 id 순(1 태스크 → 2 버그 → 3 스토리)과 다르게, 현재 유형이 버그일 때 태스크·스토리 순.
+    const { user } = await openDesktop(200, [templatesOf([story, TASKT, FUNC])])
+    await chooseType(user, '버그')
+    await user.click(await screen.findByTestId('create-template-select'))
+    const names = within(await screen.findByRole('listbox')).getAllByRole('option').map((o) => o.textContent ?? '')
+    expect(names.findIndex((n) => n.includes('일반 업무'))).toBeLessThan(names.findIndex((n) => n.includes('스토리 양식')))
+  })
+
+  it('본문을 쓴 뒤 다른 유형 템플릿을 고르면 「바꾸기」 안내가 뜨고 확인 전엔 유형·본문이 그대로, 확인하면 둘 다 바뀐다', async () => {
+    const { user, body } = await openDesktop()
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('메모')
+    })
+    await chooseTemplate(user, '기능 결함')
+    expect(await screen.findByTestId('create-template-blocked')).toBeInTheDocument()
+    expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크')
+    expect(bodyText(body)).toBe('메모')
+    await user.click(screen.getByTestId('create-template-replace'))
+    // 확인 문구는 고른(다른 유형) 템플릿의 우선순위 유무로 가른다.
+    expect(await screen.findByTestId('create-template-replace-dialog')).toHaveTextContent('라벨·우선순위도')
+    await user.click(screen.getByTestId('create-template-replace-confirm'))
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    expect(screen.getByTestId('create-type-select')).toHaveTextContent('버그')
+    expect(screen.getByTestId('create-template-select')).toHaveTextContent('기능 결함')
+    expect(screen.queryByTestId('create-template-blocked')).not.toBeInTheDocument()
   })
 
   it('「템플릿 없음」을 고르면 템플릿 원문은 비워지고, 손댄 본문은 그대로다', async () => {
@@ -262,8 +391,18 @@ describe('데스크톱 만들기 창 이슈 템플릿', () => {
       ed.commands.insertContent('!')
     })
     await chooseType(user, '태스크')
-    await waitFor(() => expect(screen.queryByTestId('create-template-select')).not.toBeInTheDocument())
+    // 사람이 유형을 바꾸면 선택은 그 유형의 기본(없으면 「템플릿 없음」)으로 돌아간다.
+    await waitFor(() => expect(screen.getByTestId('create-template-select')).toHaveTextContent('템플릿 없음'))
     expect(bodyText(body)).toBe('기능 결함 본문!')
+  })
+
+  it('다른 유형 템플릿을 고른 뒤 사람이 유형을 바꾸면 선택이 그 유형 기본(없으면 없음)으로 돌아간다', async () => {
+    const { user } = await openDesktop()
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
+    await chooseTemplate(user, '성능 결함')
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('버그'))
+    await chooseType(user, '스토리')
+    await waitFor(() => expect(screen.getByTestId('create-template-select')).toHaveTextContent('템플릿 없음'))
   })
 
   it('창을 닫았다 다시 열면 우선순위 손댐이 초기화돼 템플릿이 다시 채워진다', async () => {
@@ -396,5 +535,44 @@ describe('데스크톱 만들기 창 이슈 템플릿', () => {
     await waitFor(() => expect(screen.getByTestId('issue-body').textContent).toBe('기능 결함 본문'))
     fireEvent.click(screen.getByText('개인으로')) // 모달이 바깥을 aria-hidden 으로 가려 hidden 포함
     await waitFor(() => expect(screen.getByTestId('issue-body').textContent).toBe(''))
+  })
+})
+
+describe('유형 전환 시 기본 템플릿 선택 유지(WP-2357 반려)', () => {
+  it('버그 기본 템플릿이 선택된 채 스토리로 바꾸면 스토리 기본 템플릿이 채워지고 선택으로 남는다', async () => {
+    const { user, body } = await openDesktop(200, [templatesOf([FUNC, PERF, STORYT])])
+    await chooseType(user, '버그')
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    await chooseType(user, '스토리')
+    await waitFor(() => expect(bodyText(body)).toBe('사용자 스토리 본문'))
+    // 선택이 해제(「템플릿 없음」)로 풀리면 안 된다.
+    await waitFor(() => expect(screen.getByTestId('create-template-select')).toHaveTextContent('사용자 스토리'))
+    expect(screen.getByTestId('create-template-select')).not.toHaveTextContent('템플릿 없음')
+  })
+
+  it('본문을 직접 쓴 뒤 유형을 바꾸면 「바꾸기」 안내가 계속 보인다', async () => {
+    const { user, body } = await openDesktop(200, [templatesOf([FUNC, PERF, STORYT])])
+    await chooseType(user, '버그')
+    await waitFor(() => expect(bodyText(body)).toBe('기능 결함 본문'))
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('!')
+    })
+    await chooseType(user, '스토리')
+    expect(await screen.findByText('본문을 이미 써서 템플릿을 넣지 않았어요')).toBeInTheDocument()
+    expect(bodyText(body)).toBe('기능 결함 본문!')
+    // 한 박자 뒤에도 안내가 남는다.
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(screen.getByTestId('create-template-replace')).toBeInTheDocument()
+  })
+
+  it('프로젝트 유형 목록에 없는 유형의 템플릿은 고르기 목록에 나오지 않는다', async () => {
+    const GHOST = { ...TASKT, id: 15, typeId: 999, name: '유령 유형 템플릿' } satisfies IssueTemplateResponse
+    const { user } = await openDesktop(200, [templatesOf([FUNC, PERF, GHOST])])
+    await chooseType(user, '버그')
+    await user.click(await screen.findByTestId('create-template-select'))
+    await screen.findByRole('option', { name: /기능 결함/ })
+    expect(screen.queryByRole('option', { name: /유령 유형 템플릿/ })).not.toBeInTheDocument()
   })
 })

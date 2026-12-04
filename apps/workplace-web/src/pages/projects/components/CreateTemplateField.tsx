@@ -1,28 +1,40 @@
 // 이슈 만들기 창의 「템플릿」 고르기(WP-2311) — 본문 칸 바로 위. 데스크톱·모바일 공용 표시부.
-// 템플릿이 없는 유형이면 그리지 않는다. 본문을 이미 써서 템플릿을 못 넣었으면 안내 + 「바꾸기」(확인 뒤 템플릿으로 덮는다).
+// 프로젝트에 템플릿이 하나도 없으면 그리지 않는다(지금 유형에 없어도 다른 유형 것이 있으면 그린다, WP-2357). 본문을 이미 써서 템플릿을 못 넣었으면 안내 + 「바꾸기」(확인 뒤 템플릿으로 덮는다).
 
 import { useState } from 'react';
 
+import { IssueTypeBadge } from '@/components/issueTypes/IssueTypeBadge';
 import { MobilePickerSheet } from '@/components/mobile/MobilePickerSheet';
 import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+  Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue,
 } from '@/components/overlay/select';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { getIssueTypeLabel } from '@/lib/issueTypeLabels';
 
 import type { IssueTemplateResponse } from '../../../types/issueTemplate';
+import type { IssueTypeResponse } from '../../../types/issueType';
 
 // 「템플릿 없음」 항목의 Select 값 — 템플릿 id 는 숫자 문자열이라 겹치지 않는다.
 const NONE = 'none';
 
+/** 항목 옆 만든 사람 이름(회색) — 만든 사람이 없으면(null) 그리지 않는다. */
+function Creator({ t }: { t: IssueTemplateResponse }) {
+  return t.createdBy ? <span className="ml-2 text-xs text-muted-foreground">{t.createdBy.name}</span> : null;
+}
+
 export function CreateTemplateField({
-  templates, selectedId, onSelect, blocked, onReplace, mobile = false, replaceDisabled = false,
+  groups, types, currentTypeId, selectedId, onSelect, blocked, onReplace, mobile = false, replaceDisabled = false,
 }: {
-  /** 지금 유형의 템플릿(순서대로). */
-  templates: IssueTemplateResponse[];
+  /** 지금 유형의 템플릿(current)과 다른 유형의 템플릿(other) — 각각 순서대로. */
+  groups: { current: IssueTemplateResponse[]; other: IssueTemplateResponse[] };
+  /** 프로젝트 유형 목록 — 지금 유형 머리 이름과 다른 유형 항목의 배지를 그린다. */
+  types: IssueTypeResponse[];
+  /** 지금 고른 유형 id — 지금 유형 묶음의 머리 이름용. */
+  currentTypeId?: number | null;
   /** 고른 템플릿 id — null 이면 「템플릿 없음」. */
   selectedId: number | null;
   onSelect: (id: number | null) => void;
@@ -37,7 +49,10 @@ export function CreateTemplateField({
 }) {
   const [confirming, setConfirming] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const templates = [...groups.current, ...groups.other];
   if (templates.length === 0) return null;
+  const typeOf = (typeId: number) => types.find((ty) => ty.id === typeId);
+  const currentType = currentTypeId == null ? undefined : typeOf(currentTypeId);
   // 우선순위가 없는 템플릿은 「바꾸기」가 우선순위를 건드리지 않으므로 문구에서 뺀다.
   const replaceNote = templates.find((t) => t.id === selectedId)?.defaultPriority != null ? '라벨·우선순위도' : '라벨도';
   return (
@@ -58,7 +73,21 @@ export function CreateTemplateField({
               onClose={() => setSheetOpen(false)}
               title="템플릿"
               value={selectedId === null ? NONE : String(selectedId)}
-              options={[{ value: NONE, label: '템플릿 없음' }, ...templates.map((t) => ({ value: String(t.id), label: t.name }))]}
+              options={[
+                { value: NONE, label: '템플릿 없음' },
+                // 지금 유형 묶음(머리=유형 이름) → 「다른 유형」 묶음(항목에 유형 배지). 부제=만든 사람. 데스크톱 목록과 같은 순서·머리.
+                ...groups.current.map((t) => ({
+                  value: String(t.id), label: t.name, sub: t.createdBy?.name,
+                  group: currentType ? getIssueTypeLabel(currentType.name) : '이 유형',
+                })),
+                ...groups.other.map((t) => {
+                  const ty = typeOf(t.typeId);
+                  return {
+                    value: String(t.id), label: t.name, sub: t.createdBy?.name, group: '다른 유형',
+                    icon: ty ? <IssueTypeBadge type={ty} size="sm" iconOnly /> : undefined,
+                  };
+                }),
+              ]}
               onSelect={(v) => onSelect(v === NONE ? null : Number(v))}
             />
           </>
@@ -69,13 +98,33 @@ export function CreateTemplateField({
           onValueChange={(v) => { if (v !== '') onSelect(v === NONE ? null : Number(v)); }}
         >
           <SelectTrigger size="sm" aria-labelledby="create-template-label" data-testid="create-template-select" className="w-auto min-w-40">
-            <SelectValue />
+            {/* 항목 자식(배지·만든 사람)이 버튼에 복사되지 않게 선택된 템플릿 이름만 직접 그린다. */}
+            <SelectValue>{templates.find((t) => t.id === selectedId)?.name ?? '템플릿 없음'}</SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={NONE}>템플릿 없음</SelectItem>
-            {templates.map((t) => (
-              <SelectItem key={t.id} value={String(t.id)}>{t.name}</SelectItem>
-            ))}
+            {/* 지금 유형 묶음(머리=유형 이름) 다음에 「다른 유형」 묶음. 빈 묶음은 머리도 그리지 않는다. */}
+            {groups.current.length > 0 && (
+              <SelectGroup>
+                <SelectLabel>{currentType ? getIssueTypeLabel(currentType.name) : '이 유형'}</SelectLabel>
+                {groups.current.map((t) => <SelectItem key={t.id} value={String(t.id)}>{t.name}<Creator t={t} /></SelectItem>)}
+              </SelectGroup>
+            )}
+            {groups.current.length > 0 && groups.other.length > 0 && <SelectSeparator />}
+            {groups.other.length > 0 && (
+              <SelectGroup>
+                <SelectLabel>다른 유형</SelectLabel>
+                {groups.other.map((t) => {
+                  const ty = typeOf(t.typeId);
+                  return (
+                    <SelectItem key={t.id} value={String(t.id)}>
+                      {ty && <IssueTypeBadge type={ty} size="sm" iconOnly />}
+                      {t.name}<Creator t={t} />
+                    </SelectItem>
+                  );
+                })}
+              </SelectGroup>
+            )}
           </SelectContent>
         </Select>
         )}
