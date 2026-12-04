@@ -20,7 +20,14 @@ test('스킬 폴더마다 SKILL.md 의 name 이 폴더 이름과 같고 descript
 
 // WP-376 work-loop — 순서가 바뀌면 사고가 나는 지점을 문구 위치로 고정한다.
 // 없는 문구는 indexOf 가 -1 이라 비교가 거짓으로 통과하므로, 먼저 있는지부터 본다.
-const workLoop = (file) => readFileSync(new URL(`work-loop/${file}`, skillsDir), 'utf8');
+// WP-2333: 상황별 절을 ref-*.md 로 옮겼다 — 'SKILL.md' 를 읽을 때는 SKILL.md 뒤에 ref-*.md(이름순)를 이어 붙여,
+// 문구 검사가 옮긴 절까지 본다(기대 문구는 그대로). 개별 파일 검사는 그 파일 이름을 직접 넘긴다.
+const workLoopRaw = (file) => readFileSync(new URL(`work-loop/${file}`, skillsDir), 'utf8');
+const workLoop = (file) => {
+  if (file !== 'SKILL.md') return workLoopRaw(file);
+  const refs = readdirSync(new URL('work-loop/', skillsDir)).filter((n) => /^ref-.*\.md$/.test(n)).sort();
+  return [workLoopRaw('SKILL.md'), ...refs.map(workLoopRaw)].join('\n');
+};
 const body = (text) => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
 // 자주 쓰는 SKILL.md 본문(앞머리 뺀 것) — 테스트마다 다시 읽지 않는다.
 const skillBody = body(workLoop('SKILL.md'));
@@ -208,7 +215,8 @@ const section = (text, from, to) => {
 
 // 3번(후보 고르기) 본문 — 대기열 가져오기 테스트들이 함께 쓴다.
 const workLoopSkill = workLoop('SKILL.md');
-const s3 = section(workLoopSkill, '\n### 3. 후보 고르기\n', '\n### 4. ');
+// WP-2333: 3번의 세부는 ref-select.md·ref-workflow.md 로 옮겼다 — 3번 본문에 두 ref 를 이어 붙여 같은 문구를 찾게 한다.
+const s3 = section(workLoopSkill, '\n### 3. 후보 고르기\n', '\n### 4. ') + '\n' + workLoopRaw('ref-select.md') + '\n' + workLoopRaw('ref-workflow.md');
 // 4번(이슈를 하나씩 처리) 본문 — 여러 테스트가 함께 쓴다.
 const s4 = section(workLoopSkill, '\n### 4. 이슈를 하나씩 처리\n', '\n### 5. 다음 확인\n');
 // 한 줄을 찾는다 — 없으면 빈 문자열로 넘어가 뒤 단언이 엉뚱하게 실패하지 않게 여기서 바로 알린다.
@@ -617,7 +625,7 @@ test('process-issue.md: 개발자·검토자는 GitHub 계정이 아니라 PR �
 
 test('SKILL.md: AI 담당자가 여럿이면 멘션된 AI 만 반응하고 나머지는 넘긴 글로 적는다', () => {
   // 개발자·검토자가 같은 글을 모두 받아, 기준이 없으면 둘 다 답하거나 둘 다 넘긴다.
-  const line = lineWith(workLoop('SKILL.md'), '누구에게 한 글인가');
+  const line = lineWith(workLoopRaw('ref-select.md'), '- **누구에게 한 글인가**');
   assert.ok(line.includes('멘션된 AI 만 반응하고'));
   assert.ok(line.includes('「답하지 않고 넘긴 글」'));
   // 멘션을 어디서 읽는지 출처를 나눠 적는다 — 댓글 멘션은 get_issue_chat 에 없다(WP-1816 리뷰 후속).
@@ -790,7 +798,7 @@ test('start-agent: 저장소 준비 뒤 브라우저 폴더를 browser-prune 으
 
 // WP-1053 새 프로젝트 확인 — start-agent 칸이 깨어날 때마다(5분에 칸 하나) 소속 프로젝트를 읽어, 칸이 없으면 start-agent 와 같은 스크립트로 스스로 띄운다.
 test('work-loop: 새 프로젝트 확인은 start-agent 칸에서만, 칸 없는 프로젝트를 agent-project 로 스스로 준비해 띄운다 (WP-1053)', () => {
-  const text = readFileSync(new URL('work-loop/SKILL.md', skillsDir), 'utf8');
+  const text = workLoop('SKILL.md'); // 옮긴 절(ref-wake.md)까지 이어 본다(WP-2333)
   assert.ok(text.includes('#### 새 프로젝트 확인'));
   assert.ok(text.includes('`"$GENIA_WORKS_AGENT_DIR"`'));
   assert.ok(text.includes('`agent-home <AI 폴더> due` 가 0 일 때만'));
@@ -1068,7 +1076,7 @@ test('plan-issue.md 넘기기는 부모에 — 부모를 맡은 개발 AI 가 �
   assert.ok(handoff.includes('**넘길 곳은 기본으로 이 이슈다**'));
   assert.ok(handoff.includes('`create_issue({ projectKey, title, body, priority, parent: <이 이슈 키>, assignees })`'));
   assert.ok(!handoff.includes('하위가 있으면 하위마다'));
-  const skill = readFileSync(new URL('work-loop/SKILL.md', skillsDir), 'utf8');
+  const skill = workLoopRaw('ref-select.md'); // 하위·대기열 절은 ref-select.md 로 옮겼다(WP-2333)
   const children = section(skill, '**하위 이슈가 있는 이슈**', '**대기열에서 가져오기**');
   assertBefore(children, '**하위를 차례로 맡는 이슈**', '그 밖에는 처음 고르면 하위를 맡을지');
   assert.ok(children.includes('**하나만**'));
@@ -1113,7 +1121,7 @@ test('질문할 때 선택지를 options 로도 보내고 추천을 첫 번째�
 test('끝난 이슈 정리: 잠금 뒤 부를 때마다 worktree-sweep 으로 DONE·CANCELED 이슈의 워크트리를 지우고, 머지만으로는 지우지 않는다 — 들어간 기차는 머지 뒤 바로 지운다 (WP-1637)', () => {
   const skill = skillBody;
   const pi = workLoop('process-issue.md');
-  const sweep = section(skill, '\n### 2-1. 끝난 이슈 정리\n', '\n### 3. 후보 고르기\n');
+  const sweep = section(skill, '\n### 2-1. 끝난 이슈 정리\n', '\n### 3. 후보 고르기\n') + '\n' + workLoopRaw('ref-sweep.md'); // 절차는 ref-sweep.md 로 옮겼다(WP-2333)
   // 잠금을 잡은 세션만 정리한다 — 다른 work-loop 가 쓰는 워크트리를 지우지 않게.
   assertBefore(skill, '\n### 2. 잠금\n', '\n### 2-1. 끝난 이슈 정리\n');
   // 이 세션의 프로젝트·내 기차만 — 거르기는 스크립트 인자로 한다.
@@ -1252,7 +1260,6 @@ test('SKILL.md 4번: 고른 처리 파일을 Read 로 읽고 notes 에 처리 �
 });
 
 test('SKILL.md: 멘션 조회의 끝난 이슈 중 [반영 안내 보충] 을 맨 위 행으로 처리한다', () => {
-  const s3 = section(workLoopSkill, '\n### 3. 후보 고르기\n', '\n### 4. 이슈를 하나씩 처리\n');
   const pick = lineWith(s3, '**끝난 이슈의 반영 안내 보충**');
   for (const t of ['멘션 조회 결과 중 완료 이슈는', '`closedAt` 이 30일 안', '`[반영 안내 보충]` 으로 시작하는 이슈만 후보', '「답하지 않고 넘긴 글」', '`HOLD` 에서도 고른다', '동시 진행 상한은 세지 않는다']) {
     assert.ok(pick.includes(t), `「${t}」 가 없다`);
@@ -1275,7 +1282,6 @@ test('SKILL.md: 멘션 조회의 끝난 이슈 중 [반영 안내 보충] 을 �
 
 // WP-1832 — 후보 고르기는 조회 셋을 매번 모두 내고 합쳐 고른다(멘션은 상태 없이 하나로 내고 상태별로 처리한다).
 test('SKILL.md 3번: 조회 셋 — 멘션은 상태 없이 하나로 내고 상태별로 처리한다 (WP-1832)', () => {
-  const s3 = section(workLoopSkill, '\n### 3. 후보 고르기\n', '\n### 4. 이슈를 하나씩 처리\n');
   const from = s3.indexOf('조회 셋은 매번 모두 낸다');
   const to = s3.indexOf('**멘션 조회 결과는 이슈 상태로 가려 처리한다.**');
   assert.ok(from > -1 && to > from, '조회 셋 목록이 상태별 처리 문단보다 앞에 있어야 한다');
@@ -1290,8 +1296,9 @@ test('SKILL.md 3번: 조회 셋 — 멘션은 상태 없이 하나로 내고 상
   assert.ok(s3.includes('`get_member` 의 `slots` 를 본 뒤 셋을 한 번에 함께 낸다'));
   assert.ok(!s3.includes('이것이 후보다'));
   assert.ok(lineWith(s3, '후보는 아래 「조회 셋」을 합친 것이다').includes('내 이슈 조회를 `projectKey` 없이 읽어'));
-  assertBefore(s3, '- **누구에게 한 글인가**', '조회 셋은 매번 모두 낸다');
-  assertBefore(s3, '- **답하지 않고 넘긴 글**', '조회 셋은 매번 모두 낸다');
+  // 두 정의는 ref-select.md 로 옮겼다 — 조회 셋보다 앞의 라우팅 줄이 그 절 이름으로 가리키는지 본다(WP-2333).
+  assertBefore(s3, '「누구에게 한 글인가」', '조회 셋은 매번 모두 낸다');
+  assertBefore(s3, '「답하지 않고 넘긴 글」', '조회 셋은 매번 모두 낸다');
   // 목록 모양 — 번호 줄 셋이 이 순서로 있고 넷째 줄은 없다.
   let at = -1;
   for (const t of ['\n1. 내 이슈 조회', '\n2. 새 글 조회', '\n3. 멘션 조회']) {
@@ -1615,14 +1622,15 @@ test('work-loop: 이슈를 쥔 동안 사이 확인·단계 사이에 3번 고�
   assert.ok(intr.includes('3번 조회·살아 있는 양보 판단·아래 「양보한 이슈 다시 보고」는 그대로 한다'));
   assert.ok(intr.includes('YYYY-MM-DDTHH:MM'));
   assert.ok(section(workLoopSkill, '\n### 4. ', '\n### 5. ').includes('그 절 「양보하는 때」 한 곳이다'));
-  // 3차 반려 2: 살아 있는 양보 정의는 처리 파일을 읽기 전인 SKILL.md 3번에 직접 있다(재시작·대화 요약 뒤에도 ⓪-1 적용).
-  const s3live = section(workLoopSkill, '\n### 3. ', '\n### 4. ');
-  assert.ok(s3live.includes('**살아 있는 양보**(⓪-1, WP-1793) — 처리 파일을 읽기 전인 이 고르기에서 쓰는 정의다'));
-  assert.ok(s3live.includes("줄 맨 앞이 `양보:` 인 notes(`grep -l '^양보:'`)의 이슈 중, 위 내 이슈 목록에 있고 내 행이 `WORKING` 인 것"));
-  assert.ok(s3live.includes('죽은 표지라 ⓪-1 로 고르지 않는다') && s3live.includes('`양보:` 줄의 시각이 늦은 것부터 고른다'));
+  // 3차 반려 2: 살아 있는 양보 정의는 처리 파일을 읽기 전인 고르기(3번)에서 쓴다 — 본문은 ref-select.md 로 옮겨졌고(WP-2333),
+  // SKILL.md 3번에는 그 절을 가리키는 「→ 읽기:」 줄이 남는다(재시작·대화 요약 뒤에도 그 줄이 ref 로 이끈다).
+  assert.ok(section(workLoopSkill, '\n### 3. 후보 고르기\n', '\n### 4. ').includes('→ 읽기:'));
+  assert.ok(s3.includes('**살아 있는 양보**(⓪-1, WP-1793) — 처리 파일을 읽기 전인 이 고르기에서 쓰는 정의다'));
+  assert.ok(s3.includes("줄 맨 앞이 `양보:` 인 notes(`grep -l '^양보:'`)의 이슈 중, 위 내 이슈 목록에 있고 내 행이 `WORKING` 인 것"));
+  assert.ok(s3.includes('죽은 표지라 ⓪-1 로 고르지 않는다') && s3.includes('`양보:` 줄의 시각이 늦은 것부터 고른다'));
   // 3차 리뷰: 살아 있는 양보 이슈는 3번 순서에서 ⓪ 바로 다음(① 앞)이라 굶지 않고, 재시작 뒤에도 먼저 돌아온다.
   assert.ok(intr.includes('⓪-1 로 ① 앞에 골라진다'));
-  assert.ok(section(workLoopSkill, '\n### 3. ', '\n### 4. ').includes('⓪-1 살아 있는 양보 이슈'));
+  assert.ok(s3.includes('⓪-1 살아 있는 양보 이슈'));
   // 3차 리뷰: 줄은 하위 에이전트 처리를 정한 뒤에 지운다(작업 id 를 잃지 않게), 상태를 못 보는 실행기는 기다려 결과로 가른다.
   assert.ok(start.includes('하위 에이전트 처리(기다리기·과제 검토·다시 맡기기 중 하나)를 정한 **뒤에** 지운다'));
   assert.ok(start.includes('작업 목록·상태를 볼 수 없는 실행기'));
@@ -1761,7 +1769,7 @@ test('SKILL.md 3번: 선행 대기 차단은 깨어날 때 선행 풀림을 다�
     '누가 건 차단이든 같다', '사람이 건 차단도 (c) 로 풀린다', '`선행 무시:`', '`마지막 완료 단계` 가 없는', '새 작업(⑤⑥)처럼 동시 진행 상한·`HOLD`',
     '판정은 고를 차례', '그 밖의 BLOCKED', '이어 갑니다',
   ], '정의 줄');
-  const block = section(workLoopSkill, '**선행 대기 차단**', '\n순서: ⓪');
+  const block = section(workLoopSkill, '**선행 대기 차단**', '\n## 멘션 조회 결과 처리');
   const proc = lineWith(block, '**시작 절차**');
   includesAll(proc, ["state: 'BLOCKED'", "note: '선행 대기: <키>[, <키>…]'", "message: '선행 <키> 가 아직 풀리지 않아 기다립니다'", '`WORKING` 을 먼저 보고하지 않는다'], '시작 절차');
   assertBefore(proc, '새 글로 골랐으면 새 글을 먼저 읽는다', '선행 확인');
@@ -1792,7 +1800,7 @@ test('SKILL.md 3번: 선행 대기 차단은 깨어날 때 선행 풀림을 다�
 
 // WP-1956 — 선행이 서버 완료됐는데 자리·HOLD 로 고르지 못한 시작 전 BLOCKED 행은 한 번 WAITING 「선행 풀림 — 자리 대기」로 바꾼다.
 test('SKILL.md 3번: 선행이 풀렸는데 자리가 차 못 고른 시작 전 BLOCKED 는 한 번 자리 대기 WAITING 으로 바꾸고 ③-1 이 고른다 (WP-1956)', () => {
-  const block = section(workLoopSkill, '**선행 대기 차단**', '\n순서: ⓪');
+  const block = section(workLoopSkill, '**선행 대기 차단**', '\n## 멘션 조회 결과 처리');
   const rule = lineWith(block, '- **자리 대기로 바꾸기**(WP-1956)');
   includesAll(rule, [
     '`선행 대기:`', '`마지막 완료 단계` 가 없는', '`blocked` 가 false', '자리·`HOLD` 로 고르지 못한', '부르기 **끝**', '5번 다음 확인 예약',
@@ -1824,7 +1832,8 @@ test('process-issue.md·plan-issue.md 1번: 선행 대기는 SKILL.md 「선행 
 });
 
 // WP-1993 워크플로우 이슈 분기 — 활성 실행의 내 노드인 이슈는 노드 지시로 처리하고 md 절차를 읽지 않는다.
-const wfSec = section(skillBody, '\n## 워크플로우 이슈\n', '\n## 한 번 부를 때마다');
+// 워크플로우 절의 본문은 ref-workflow.md 로 옮겼다(WP-2333) — SKILL.md 의 절 뒤에 이어 붙인다.
+const wfSec = section(skillBody, '\n## 워크플로우 이슈\n', '\n## 한 번 부를 때마다') + '\n' + workLoopRaw('ref-workflow.md');
 
 test('work-loop SKILL.md 는 워크플로우 이슈를 get_issue_workflow 로 가르고 move_issue_workflow 로 끝낸다', () => {
   const sec = wfSec;
@@ -1919,7 +1928,7 @@ test('대기 댓글은 add_comment 로 한 번만 남기고 보고를 보내지 
   includesAll(c, ['`add_comment`', '**한 번만**', '`waiting`', '`ended <runId>`', '종류나 `runId` 가 다르면', '`PAUSED` 말고는', '`publishedYaml`', '`draftYaml`', '2-1번 정리'], '대기 댓글');
   // wf-wait 파일을 먼저 읽고, 새로 남길 때만 get_workflow 로 조회한다.
   assertBefore(c, '`wf-wait` 파일을 먼저 읽는 것이다', '새로 남길 때만 조회한다');
-  assert.ok(section(skillBody, '\n### 2-1. 끝난 이슈 정리\n', '\n### 3. ').includes('state/wf-wait/<키>'));
+  assert.ok((section(skillBody, '\n### 2-1. 끝난 이슈 정리\n', '\n### 3. ') + workLoopRaw('ref-sweep.md')).includes('state/wf-wait/<키>'));
 });
 
 test('대기 이슈는 ⑤⑥ 새 작업 후보에서 빠지고 상한·HOLD·요약에 세지 않으며 멈출 지점이다', () => {
