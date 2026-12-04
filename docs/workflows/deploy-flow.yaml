@@ -54,8 +54,8 @@ nodes:
       운영 반영이 실패해 되돌린 뒤 돌아왔으면 반영 의견의 원인을 보고 다시 승인하거나 끝낸다.
     timeout: { after: P1D, then: remind }
     outcomes:
-      approve: { to: deploy }
-      reject:  { to: finish, requireComment: true }
+      approve: { to: deploy, name: 승인 }
+      reject:  { to: finish, requireComment: true, name: 거절 }
 
   unblock:
     type: human_task
@@ -67,8 +67,8 @@ nodes:
       - `cancel`: 이번 배포를 그만둔다 — 의견에 이유.
     timeout: { after: P1D, then: remind }
     outcomes:
-      retry:  { to: prepare }
-      cancel: { to: finish, requireComment: true }
+      retry:  { to: prepare, name: 다시 준비 }
+      cancel: { to: finish, requireComment: true, name: 그만두기 }
 
   deploy:
     type: agent_task

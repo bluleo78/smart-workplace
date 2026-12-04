@@ -531,6 +531,9 @@ public final class WorkflowValidator {
     if (n.roleKey() != null) {
       refRole(n.roleKey(), path("nodes", k, "role"), k);
     }
+    if (kind == Kind.HUMAN) {
+      checkOutcomeNames(k, n);
+    }
     for (Map.Entry<String, WorkflowModel.Outcome> o : n.outcomes().entrySet()) {
       checkAssign(
           o.getValue().assignTo(),
@@ -574,6 +577,27 @@ public final class WorkflowValidator {
     if (kind == Kind.AGENT) {
       checkRequires(k, n);
       checkAskPath(k, n);
+    }
+  }
+
+  /**
+   * 사람 노드의 결과에 표시 이름(name)이 없거나 공백뿐이면 OUTCOME_NAME_MISSING(WARNING) — 화면 버튼이 key 로 대신 보이기 때문이다. 게시를
+   * 막지는 않는다. 예약 결과(ask·answered)는 화면이 자체 문구를 쓰므로 거르고, 에이전트 노드 결과는 사람이 누르지 않아 검사하지 않는다.
+   */
+  private void checkOutcomeNames(String k, WorkflowModel.Node n) {
+    for (Map.Entry<String, WorkflowModel.Outcome> o : n.outcomes().entrySet()) {
+      String key = o.getKey();
+      if (WorkflowDisplayNames.reservedOutcomeName(key) != null) {
+        continue;
+      }
+      String name = o.getValue().name();
+      if (name == null || name.isBlank()) {
+        warning(
+            "OUTCOME_NAME_MISSING",
+            () -> "사람이 고르는 결과 " + q(key) + " 에 이름(name)이 없어 단추에 키가 그대로 보입니다 — 사람이 읽을 이름을 적어 주세요.",
+            path("nodes", k, "outcomes", key),
+            k);
+      }
     }
   }
 

@@ -35,8 +35,8 @@ nodes:
     role: owner
     timeout: { after: P2D, then: remind }                 # 이틀 넘으면 다시 알림
     outcomes:
-      approve: { to: dev,  assignTo: developer }
-      revise:  { to: plan, assignTo: planner, requireComment: true }
+      approve: { to: dev,  assignTo: developer, name: 승인 }
+      revise:  { to: plan, assignTo: planner, requireComment: true, name: 수정 요청 }
 
   dev:
     type: agent_task
@@ -75,8 +75,8 @@ nodes:
     name: 검토
     role: owner
     outcomes:
-      accept: { to: done }
-      rework: { to: dev, assignTo: keep, requireComment: true }
+      accept: { to: done, name: 수락 }
+      rework: { to: dev, assignTo: keep, requireComment: true, name: 재작업 }
 
   done: { type: end }
 

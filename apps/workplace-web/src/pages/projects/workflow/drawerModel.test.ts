@@ -67,7 +67,7 @@ describe('drawerModel', () => {
   it('problemTab_mapsCodesToTabWithTheControl', () => {
     // 결과·되돌림 제한을 고치는 컨트롤은 「결과·경로」 탭에 있다
     const at = (code: string, line = 1) => ({ code, line })
-    for (const c of ['TASK_OUTCOME_MISSING', 'LOOP_WITHOUT_MAX_VISITS']) expect(problemTab(at(c))).toBe('flow')
+    for (const c of ['TASK_OUTCOME_MISSING', 'LOOP_WITHOUT_MAX_VISITS', 'OUTCOME_NAME_MISSING']) expect(problemTab(at(c))).toBe('flow')
     // 사람에게 묻기(질문 경로 추가·묻는 곳)는 「설정」 탭에 있다 — ASK·RETURN 토큰이어도 경로 탭이 아니다
     for (const c of ['ASK_PATH_MISSING', 'RETURN_TO_WITHOUT_ASK']) expect(problemTab(at(c))).toBe('flow')
     for (const c of ['INVALID_NODE', 'NODE_FIELD_NOT_ALLOWED', 'TASK_ROLE_MISSING', 'REF_SHARED_UNKNOWN']) expect(problemTab(at(c))).toBe('settings')
@@ -199,6 +199,8 @@ describe('problemField(WP-2179)', () => {
     expect(problemField(at('REF_SHARED_UNKNOWN')).field).toBe('instructions')
     for (const c of ['TASK_OUTCOME_MISSING', 'NODE_DEAD_END', 'AUTO_LOOP', 'ASK_PATH_MISSING', 'RETURN_TO_WITHOUT_ASK']) expect(problemField(at(c)).field).toBe('outcomes')
     expect(problemField(at('LOOP_WITHOUT_MAX_VISITS')).field).toBe('maxVisits')
+    // WP-2345: 결과 이름 없음 경고는 outcomes.<key> 줄이면 그 결과 행에 붙는다
+    expect(problemField(at('OUTCOME_NAME_MISSING', 8), YAML_F)).toEqual({ field: 'outcomes', outcomeKey: 'ok' })
     for (const c of ['NODE_UNREACHABLE', 'ROLE_UNUSED', 'NODE_TYPE_UNKNOWN', 'DECISION_DEFAULT_MISSING', 'END_MISSING']) expect(problemField(at(c)).field).toBe('header')
   })
 

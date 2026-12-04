@@ -169,9 +169,10 @@ const ROLE_CODES: ReadonlySet<string> = new Set([
 ])
 /** 지시·안내 칸에서 고치는 코드(공유 글·context 참조) */
 const INSTRUCTION_CODES: ReadonlySet<string> = new Set(['REF_SHARED_UNKNOWN'])
-/** 결과 섹션 아래에 붙는 코드 — 결과 없음·막다른 길·자동 되돌기·질문 경로 */
+/** 결과 섹션 아래에 붙는 코드 — 결과 없음·막다른 길·자동 되돌기·질문 경로·결과 이름 없음(WP-2345) */
 const OUTCOME_SECTION_CODES: ReadonlySet<string> = new Set([
   'TASK_OUTCOME_MISSING', 'NODE_DEAD_END', 'AUTO_LOOP', 'ASK_PATH_MISSING', 'RETURN_TO_WITHOUT_ASK',
+  'OUTCOME_NAME_MISSING',
 ])
 /**
  * 도착 노드(to) 검사 코드 — WorkflowValidator.checkEdges 가 모든 선(outcomes·conditions·onError·start)에 같은 코드로 낸다.
@@ -420,16 +421,8 @@ export function swapOpen(open: ReadonlySet<number>, a: number, b: number): Set<n
   return next
 }
 
-/**
- * 새 결과의 기본 이름 「결과 N」 — 다른 결과가 이미 쓰는 「결과 N」을 피한 가장 작은 N(1부터).
- * 결과 수 + 1 로 정하면 줄을 지운 뒤 더할 때 남은 줄과 이름이 겹친다(WP-2179 리뷰).
- */
-export function nextOutcomeName(outcomes: { name?: string }[]): string {
-  const used = new Set(outcomes.map((o) => o.name?.trim()))
-  let n = 1
-  while (used.has(`결과 ${n}`)) n += 1
-  return `결과 ${n}`
-}
+// 새 결과의 기본 이름 「결과 N」 — 캔버스 선 긋기와 같은 규칙을 쓰려고 graphYaml 에 있다(WP-2345)
+export { nextOutcomeName } from './graphYaml'
 
 /** 머문 시간(ms)을 「1분 미만」·「N분」·「N시간」·「N일」로 쓴다 — 분·시간·일은 내림. */
 export function formatStay(ms: number): string {

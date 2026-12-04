@@ -569,9 +569,11 @@ nodes:
       그만두려면 이 실행을 취소한다.
     outcomes:
       approve:
+        name: 승인
         to: handoff
         assignTo: planner
       revise:
+        name: 수정 요청
         to: plan
         assignTo: planner
         requireComment: true
@@ -1026,8 +1028,10 @@ nodes:
       | 돌려보냄(`rework`) | 더 고칠 것이 있다, 또는 `[풀테스트 실패]` | 고칠 것(필수) — 개발자는 이것만 보고 다시 시작한다 | 개발자 — 보고의 PR 을 만든 개발자(PR 본문 `개발:` 줄)를 고르면 그 컴퓨터의 기록을 이어 쓴다 |
     outcomes:
       accept:
+        name: 수락
         to: done
       rework:
+        name: 돌려보냄
         to: develop
         assignTo: developer
         requireComment: true

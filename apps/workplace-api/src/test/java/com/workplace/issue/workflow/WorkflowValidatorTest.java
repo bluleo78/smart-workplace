@@ -37,7 +37,7 @@ class WorkflowValidatorTest {
   private static final String START_NODE = "  start: { type: start }\n";
   private static final String END_NODE = "  end: { type: end }\n";
   private static final String WORK =
-      "  work: { type: human_task, role: owner, outcomes: { done: { to: end } } }\n";
+      "  work: { type: human_task, role: owner, outcomes: { done: { to: end, name: 완료 } } }\n";
   private static final String START_TO_WORK =
       "start:\n  - { when: { assigneeRole: owner }, to: work }\n";
 
@@ -123,6 +123,52 @@ class WorkflowValidatorTest {
       List<ProjectMembers.Member> people,
       WorkflowAssignments assignments,
       boolean publishing) {
+    // 시험 문서 대부분은 사람 노드 결과에 name 을 적지 않으므로(WP-2345) OUTCOME_NAME_MISSING 은 기본으로 뺀다.
+    // 그 경고를 보는 시험은 validateStrict 를 쓴다.
+    return validateRawStrict(yaml, people, assignments, publishing).stream()
+        .filter(p -> !p.code().equals("OUTCOME_NAME_MISSING"))
+        .toList();
+  }
+
+  /** 모델을 직접 검증하되 OUTCOME_NAME_MISSING 은 거른다(위 validateRaw 와 같은 이유). */
+  private static List<WorkflowProblem> lenient(WorkflowModel m, ProjectMembers members) {
+    return dropNameWarnings(WorkflowValidator.validate(m, members));
+  }
+
+  private static List<WorkflowProblem> lenient(
+      WorkflowModel m, ProjectMembers members, SourceMap source) {
+    return dropNameWarnings(WorkflowValidator.validate(m, members, source));
+  }
+
+  private static List<WorkflowProblem> lenient(
+      WorkflowModel m, ProjectMembers members, SourceMap source, ProjectVocabulary vocab) {
+    return dropNameWarnings(WorkflowValidator.validate(m, members, source, vocab));
+  }
+
+  private static List<WorkflowProblem> lenientLabels(
+      WorkflowModel m, ProjectMembers members, SourceMap source, ProjectVocabulary vocab) {
+    return dropNameWarnings(WorkflowValidator.validateResolvedLabels(m, members, source, vocab));
+  }
+
+  private static List<WorkflowProblem> dropNameWarnings(List<WorkflowProblem> ps) {
+    return ps.stream().filter(p -> !p.code().equals("OUTCOME_NAME_MISSING")).toList();
+  }
+
+  /** OUTCOME_NAME_MISSING 을 거르지 않는 검증 — 게시 판정, 문서의 members 를 활성 구성원으로 둔다. */
+  private static List<WorkflowProblem> validateStrict(String yaml) {
+    List<ProjectMembers.Member> people = new ArrayList<>();
+    listedMembers(yaml).values().stream()
+        .flatMap(List::stream)
+        .distinct()
+        .forEach(u -> people.add(new ProjectMembers.Member(u, "USER", null)));
+    return withoutDeprecated(validateRawStrict(yaml, people, assignmentsFrom(yaml), true));
+  }
+
+  private static List<WorkflowProblem> validateRawStrict(
+      String yaml,
+      List<ProjectMembers.Member> people,
+      WorkflowAssignments assignments,
+      boolean publishing) {
     ParseResult r = WorkflowYamlParser.parse(yaml);
     assertThat(r.model()).as("파서 문제: %s", r.problems()).isNotNull();
     return WorkflowValidator.validate(
@@ -190,6 +236,85 @@ class WorkflowValidatorTest {
   private static String spec() throws IOException {
     return Files.readString(
         Path.of("src/test/resources/workflow/spec-example.yaml"), StandardCharsets.UTF_8);
+  }
+
+  @Test
+  @DisplayName("사람 노드 결과에 이름이 없거나 공백뿐이면 OUTCOME_NAME_MISSING 경고, 게시는 막지 않는다")
+  void humanOutcomeNameMissing_warns() {
+    String yaml =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  work:\n"
+                + "    type: human_task\n"
+                + "    role: owner\n"
+                + "    outcomes:\n"
+                + "      approve: { to: end }\n"
+                + "      named: { to: end, name: 승인 }\n"
+                + "      blank: { to: end, name: '   ' }\n"
+                + END_NODE,
+            START_TO_WORK);
+
+    List<WorkflowProblem> ps = validateStrict(yaml);
+
+    assertThat(with(ps, "OUTCOME_NAME_MISSING")).hasSize(2);
+    WorkflowProblem p =
+        expect(ps, "OUTCOME_NAME_MISSING", "WARNING", "work", lineOf(yaml, "approve:"));
+    assertThat(p.message()).contains("approve");
+    // 위치는 nodes.work.outcomes.approve 키 줄·열(들여쓴 6칸 뒤 = 7열)을 가리킨다.
+    assertThat(p.column()).isEqualTo(7);
+    expect(ps, "OUTCOME_NAME_MISSING", "WARNING", "work", lineOf(yaml, "blank:"));
+    assertThat(ps).noneMatch(x -> x.severity().equals("ERROR"));
+  }
+
+  @Test
+  @DisplayName("점이 든 결과 key·80자 넘는 긴 key 도 예외 없이 그 줄에 경고한다")
+  void outcomeNameMissing_dottedAndLongKeys() {
+    String longKey = "k".repeat(100);
+    String yaml =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  work:\n"
+                + "    type: human_task\n"
+                + "    role: owner\n"
+                + "    outcomes:\n"
+                + "      a.b: { to: end }\n"
+                + "      "
+                + longKey
+                + ": { to: end }\n"
+                + END_NODE,
+            START_TO_WORK);
+
+    List<WorkflowProblem> ps = validateStrict(yaml);
+
+    assertThat(with(ps, "OUTCOME_NAME_MISSING")).hasSize(2);
+    expect(ps, "OUTCOME_NAME_MISSING", "WARNING", "work", lineOf(yaml, "a.b:"));
+    expect(ps, "OUTCOME_NAME_MISSING", "WARNING", "work", lineOf(yaml, longKey + ":"));
+  }
+
+  @Test
+  @DisplayName("ask·answered 예약 결과와 에이전트 노드 결과는 이름이 없어도 경고하지 않는다")
+  void outcomeNameMissing_reservedAndAgentExempt() {
+    String yaml =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  work:\n"
+                + "    type: human_task\n"
+                + "    role: owner\n"
+                + "    outcomes:\n"
+                + "      ask: { to: end }\n"
+                + "      answered: { to: end }\n"
+                + "      _recover: { to: end }\n"
+                + "  agent:\n"
+                + "    type: agent_task\n"
+                + "    outcomes:\n"
+                + "      done: { to: end }\n"
+                + END_NODE,
+            START_TO_WORK);
+
+    assertThat(with(validateStrict(yaml), "OUTCOME_NAME_MISSING")).isEmpty();
   }
 
   @Test
@@ -528,7 +653,7 @@ class WorkflowValidatorTest {
     String work =
         "  work: { type: human_task, name: "
             + workName
-            + ", role: owner, outcomes: { done: { to: end } } }\n";
+            + ", role: owner, outcomes: { done: { to: end, name: 완료 } } }\n";
     String answer =
         "  answer:\n    type: human_task\n    role: owner\n    returnTo: work\n"
             + "    outcomes: { done: { to: end } }\n";
@@ -579,7 +704,7 @@ class WorkflowValidatorTest {
     nodes.put("blank", hand("blank", null, null, Map.of()));
     WorkflowModel m =
         new WorkflowModel("genia/workflow@1", "t", Map.of(), Map.of(), nodes, List.of(), Map.of());
-    List<WorkflowProblem> manual = WorkflowValidator.validate(m, ProjectMembers.of(List.of()));
+    List<WorkflowProblem> manual = lenient(m, ProjectMembers.of(List.of()));
     assertThat(with(manual, "NODE_TYPE_UNKNOWN")).hasSize(1);
     assertThat(with(manual, "NODE_TYPE_UNKNOWN").get(0).nodeKey()).isEqualTo("blank");
   }
@@ -856,7 +981,8 @@ class WorkflowValidatorTest {
   @Test
   @DisplayName("상위 설계 예시는 ERROR 0, 경고는 ask 경로 triage·plan·review 와 plan 고리 하나뿐")
   void specExample_onlyExpectedWarnings() throws IOException {
-    List<WorkflowProblem> ps = validate(spec());
+    // 예시 정의의 사람 결과는 모두 이름이 있어 OUTCOME_NAME_MISSING 이 없어야 하므로 거르지 않는 검증을 쓴다.
+    List<WorkflowProblem> ps = validateStrict(spec());
 
     assertThat(ps).noneMatch(p -> p.severity().equals("ERROR"));
     assertThat(warningKeys(ps)).containsExactlyElementsOf(SPEC_WARNINGS);
@@ -886,7 +1012,7 @@ class WorkflowValidatorTest {
     String yaml = String.join("\n", out);
     assertThat(yaml).contains("ask: { role: owner }").doesNotContain("dev_ask:");
 
-    List<WorkflowProblem> ps = validate(yaml);
+    List<WorkflowProblem> ps = validateStrict(yaml);
 
     assertThat(ps).noneMatch(p -> p.severity().equals("ERROR"));
     assertThat(warningKeys(ps)).containsExactlyElementsOf(SPEC_WARNINGS);
@@ -962,8 +1088,7 @@ class WorkflowValidatorTest {
     expect(ps, "REF_ROLE_UNKNOWN", "ERROR", "dev", lineOf(yaml, "ask: { role: ghost }"));
 
     ParseResult r = WorkflowYamlParser.parse(yaml);
-    List<WorkflowProblem> blind =
-        WorkflowValidator.validate(r.model(), everyone(r.model()), SourceMap.empty());
+    List<WorkflowProblem> blind = lenient(r.model(), everyone(r.model()), SourceMap.empty());
     assertThat(with(blind, "REF_ROLE_UNKNOWN"))
         .extracting(WorkflowProblem::nodeKey)
         .containsExactlyInAnyOrder("dev", "dev_ask");
@@ -985,7 +1110,7 @@ class WorkflowValidatorTest {
         wf(
             roles.toString() + "shared:\n  base: hello\n",
             START_NODE
-                + "  work: { type: human_task, role: owner, use: [missing], outcomes: { done: { to: end } } }\n"
+                + "  work: { type: human_task, role: owner, use: [missing], outcomes: { done: { to: end, name: 완료 } } }\n"
                 + END_NODE,
             START_TO_WORK);
 
@@ -1037,8 +1162,7 @@ class WorkflowValidatorTest {
     WorkflowModel m =
         new WorkflowModel("genia/workflow@1", "t", Map.of(), Map.of(), nodes, List.of(), Map.of());
     WorkflowProblem reserved =
-        with(WorkflowValidator.validate(m, ProjectMembers.of(List.of())), "NODE_TYPE_RESERVED")
-            .get(0);
+        with(lenient(m, ProjectMembers.of(List.of())), "NODE_TYPE_RESERVED").get(0);
     assertThat(reserved.nodeKey().length()).isLessThanOrEqualTo(100);
     assertThat(reserved.message().length()).isLessThanOrEqualTo(500);
   }
@@ -1052,9 +1176,9 @@ class WorkflowValidatorTest {
     for (int i = 0; i < count; i++) {
       String next = i == count - 1 ? "end" : "n" + (i + 1);
       Map<String, WorkflowModel.Outcome> outcomes = new LinkedHashMap<>();
-      outcomes.put("next", new WorkflowModel.Outcome("next", next, null, false, null));
+      outcomes.put("next", new WorkflowModel.Outcome("next", next, null, false, "다음"));
       if (i == count - 1) {
-        outcomes.put("again", new WorkflowModel.Outcome("again", "n0", null, false, null));
+        outcomes.put("again", new WorkflowModel.Outcome("again", "n0", null, false, "다시"));
       }
       nodes.put("n" + i, hand("n" + i, "human_task", "owner", outcomes));
     }
@@ -1069,7 +1193,7 @@ class WorkflowValidatorTest {
             List.of(new WorkflowModel.Condition("owner", null, null, null, "n0")),
             Map.of());
 
-    List<WorkflowProblem> ps = WorkflowValidator.validate(m, everyone(m));
+    List<WorkflowProblem> ps = lenient(m, everyone(m));
 
     assertThat(ps).noneMatch(p -> p.severity().equals("ERROR"));
     assertThat(with(ps, "LOOP_WITHOUT_MAX_VISITS")).hasSize(1);
@@ -1171,7 +1295,7 @@ class WorkflowValidatorTest {
             roles.toString(),
             START_NODE
                 + WORK
-                + "  orphan: { type: human_task, role: owner, outcomes: { done: { to: end } } }\n"
+                + "  orphan: { type: human_task, role: owner, outcomes: { done: { to: end, name: 완료 } } }\n"
                 + END_NODE,
             START_TO_WORK);
 
@@ -1459,7 +1583,7 @@ class WorkflowValidatorTest {
           new WorkflowModel(
               "genia/workflow@1", "t", Map.of(), Map.of(), nodes, List.of(), Map.of());
 
-      List<WorkflowProblem> ps = WorkflowValidator.validate(m, ProjectMembers.of(List.of()));
+      List<WorkflowProblem> ps = lenient(m, ProjectMembers.of(List.of()));
 
       assertThat(with(ps, "CONTEXT_TYPE_MISMATCH")).as("%s", type).isEmpty();
       assertThat(with(ps, "REF_CONTEXT_UNKNOWN")).as("%s", type).isEmpty();
@@ -1679,8 +1803,7 @@ class WorkflowValidatorTest {
                 null, "plan.out", WorkflowModel.CompareOp.CONTAINS, 5L, "end"))) {
       WorkflowModel m = withRouteCondition(r.model(), c);
 
-      List<WorkflowProblem> ps =
-          withoutDeprecated(WorkflowValidator.validate(m, everyone(m), r.source()));
+      List<WorkflowProblem> ps = withoutDeprecated(lenient(m, everyone(m), r.source()));
 
       assertThat(ps)
           .as("%s", c)
@@ -2040,7 +2163,7 @@ class WorkflowValidatorTest {
       "지정 없는 역할로 지정 없음 task(활성 전체)에 넘기는 assignTo·시작 조건은 ASSIGNMENT_MISSING(게시 ERROR) — 빈 역할이 전체로 열리지 않게")
   void emptyRoleTowardAnyoneTask_isMissing() {
     String roles = ROLES_OWNER + "  nobody: { members: [] }\n";
-    String anyone = "  anyone: { type: human_task, outcomes: { done: { to: end } } }\n";
+    String anyone = "  anyone: { type: human_task, outcomes: { done: { to: end, name: 완료 } } }\n";
 
     String outcome =
         wf(
@@ -2125,10 +2248,7 @@ class WorkflowValidatorTest {
         validate(yaml), "ASSIGN_DIRECT_WITH_ROLE", "ERROR", "work", lineOf(yaml, "assign: direct"));
 
     ParseResult r = WorkflowYamlParser.parse(yaml);
-    assertThat(
-            with(
-                WorkflowValidator.validate(r.model(), null, r.source()), "ASSIGN_DIRECT_WITH_ROLE"))
-        .hasSize(1);
+    assertThat(with(lenient(r.model(), null, r.source()), "ASSIGN_DIRECT_WITH_ROLE")).hasSize(1);
   }
 
   @Test
@@ -2207,8 +2327,7 @@ class WorkflowValidatorTest {
     assertThat(p.message()).isEqualTo("members 는 더 쓰지 않습니다 — 담당 지정으로 옮겨졌습니다");
 
     ParseResult r = WorkflowYamlParser.parse(yaml);
-    assertThat(with(WorkflowValidator.validate(r.model(), null, r.source()), "MEMBERS_DEPRECATED"))
-        .hasSize(1);
+    assertThat(with(lenient(r.model(), null, r.source()), "MEMBERS_DEPRECATED")).hasSize(1);
   }
 
   @Test
@@ -2218,7 +2337,7 @@ class WorkflowValidatorTest {
         wf("roles:\n  owner: { name: 주인 }\n", START_NODE + WORK + END_NODE, START_TO_WORK);
     ParseResult r = WorkflowYamlParser.parse(yaml);
 
-    List<WorkflowProblem> ps = WorkflowValidator.validate(r.model(), null, r.source());
+    List<WorkflowProblem> ps = lenient(r.model(), null, r.source());
 
     assertThat(ps)
         .extracting(WorkflowProblem::code)
@@ -2484,7 +2603,7 @@ class WorkflowValidatorTest {
     ProjectVocabulary vocab = ProjectVocabulary.of(Set.of("TASK"), Map.of(), Set.of());
 
     List<WorkflowProblem> problems =
-        withoutDeprecated(WorkflowValidator.validate(model, everyone(model), source, vocab));
+        withoutDeprecated(lenient(model, everyone(model), source, vocab));
 
     assertThat(problems)
         .extracting(WorkflowProblem::code)
@@ -2507,8 +2626,7 @@ class WorkflowValidatorTest {
     ProjectVocabulary vocab =
         ProjectVocabulary.of(Set.of(), Map.of("ai queue", List.of(1L)), Set.of());
 
-    assertThat(WorkflowValidator.validate(model, everyone(model), SourceMap.empty(), vocab))
-        .isEmpty();
+    assertThat(lenient(model, everyone(model), SourceMap.empty(), vocab)).isEmpty();
   }
 
   @Test
@@ -2529,8 +2647,7 @@ class WorkflowValidatorTest {
 
     assertThat(draft.start().get(0).issueLabelId()).isEqualTo(5L);
     List<WorkflowProblem> problems =
-        WorkflowValidator.validateResolvedLabels(
-            draft, everyone(draft), SourceMap.empty(), renamed);
+        lenientLabels(draft, everyone(draft), SourceMap.empty(), renamed);
     assertThat(problems)
         .extracting(WorkflowProblem::code)
         .containsExactly("START_ISSUE_LABEL_RENAMED");
@@ -2635,9 +2752,7 @@ class WorkflowValidatorTest {
     WorkflowModel draft = readLabelStart(yaml).withStartLabelIds(deleted, published);
 
     assertThat(draft.start().get(0).issueLabelId()).isNull();
-    assertThat(
-            WorkflowValidator.validateResolvedLabels(
-                draft, everyone(draft), SourceMap.empty(), deleted))
+    assertThat(lenientLabels(draft, everyone(draft), SourceMap.empty(), deleted))
         .extracting(WorkflowProblem::code, WorkflowProblem::severity)
         .containsExactly(org.assertj.core.groups.Tuple.tuple("START_ISSUE_LABEL_UNKNOWN", "ERROR"));
     assertThat(WorkflowValidator.validatePublishedLabelIds(published, SourceMap.empty(), deleted))
@@ -2720,8 +2835,7 @@ class WorkflowValidatorTest {
             Set.of("TASK"), Map.of("Moved", List.of(5L), "Other", List.of(7L)), Set.of());
 
     List<WorkflowProblem> problems =
-        WorkflowValidator.validateResolvedLabels(
-            draft, everyone(draft), SourceMap.empty(), renamed);
+        lenientLabels(draft, everyone(draft), SourceMap.empty(), renamed);
 
     assertThat(problems)
         .extracting(WorkflowProblem::code, WorkflowProblem::severity)
@@ -2747,8 +2861,7 @@ class WorkflowValidatorTest {
     WorkflowModel draft = readLabelStart(yaml).withStartLabelIds(dup, null);
     assertThat(draft.triggers().get(0).labelId()).isNull();
 
-    List<WorkflowProblem> problems =
-        WorkflowValidator.validateResolvedLabels(draft, everyone(draft), SourceMap.empty(), dup);
+    List<WorkflowProblem> problems = lenientLabels(draft, everyone(draft), SourceMap.empty(), dup);
 
     assertThat(problems)
         .extracting(WorkflowProblem::code, WorkflowProblem::severity)
@@ -2792,10 +2905,7 @@ class WorkflowValidatorTest {
         ProjectVocabulary.of(
             Set.of("TASK"), Map.of("Queue", List.of(5L), "Other", List.of(7L)), Set.of());
 
-    assertThat(
-            WorkflowValidator.validateResolvedLabels(
-                draft, everyone(draft), SourceMap.empty(), same))
-        .isEmpty();
+    assertThat(lenientLabels(draft, everyone(draft), SourceMap.empty(), same)).isEmpty();
   }
 
   @Test
