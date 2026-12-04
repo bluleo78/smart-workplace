@@ -39,6 +39,28 @@ describe('AiTaskAssignee', () => {
     expect(screen.getByTestId('cell').querySelector('[data-inactive="true"]')).not.toBeNull()
   })
 
+  // WP-2362 리뷰 후속: 조치 필요 행은 AI 작업 기록이 없고 이슈 담당과 멈춘 노드 담당이 달라도 멈춘 방문의 담당을 보인다.
+  test('조치 필요 행은 작업 기록이 없으면 멈춘 방문의 담당자를 보인다', () => {
+    const issue = createIssue({
+      assignees: [],
+      agentWork: undefined,
+      workflowSuspended: { nodeKey: 'dev', nodeName: '개발', suspendReason: null, suspendedAt: '2026-12-04T00:00:00Z', assignees: [worker, { id: 8, username: 'bot2', name: '봇2', kind: 'AGENT' as const }] },
+    })
+    render(<AiTaskAssignee issue={issue} work={null} testId="cell" />)
+    expect(screen.getByTestId('cell')).toHaveAttribute('title', '봇 (에이전트)')
+    expect(screen.getByTestId('cell')).toHaveTextContent('+1')
+  })
+
+  test('조치 필요 행에 방문 담당이 비면 기존 담당 규칙으로 떨어진다', () => {
+    const issue = createIssue({
+      assignees: [worker],
+      agentWork: undefined,
+      workflowSuspended: { nodeKey: 'dev', nodeName: '개발', suspendReason: null, suspendedAt: '2026-12-04T00:00:00Z', assignees: [] },
+    })
+    render(<AiTaskAssignee issue={issue} work={null} testId="cell" />)
+    expect(screen.getByTestId('cell')).toHaveAttribute('title', '봇 (에이전트)')
+  })
+
   test('활성 담당자면 보통 표기', () => {
     const issue = createIssue({ assignees: [{ ...worker, active: true }] })
     render(<AiTaskAssignee issue={issue} work={work(true)} testId="cell" />)

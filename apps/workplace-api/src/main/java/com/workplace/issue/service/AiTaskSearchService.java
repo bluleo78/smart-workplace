@@ -186,7 +186,8 @@ public class AiTaskSearchService {
 
   /**
    * 조치 필요(WP-2362) — 페이지 이슈들 중 실행이 SUSPENDED 인 이슈의 {@link WorkflowSuspendedView}. 노드 이름이 없으면 key 로
-   * 대신한다. 목록 쿼리의 조치 필요 범위와 같게 — 전체 범위가 아니면 내 이슈이거나 내가 그 방문 담당일 때만 싣는다(범위 밖 멈춤이 새지 않게).
+   * 대신하고, 멈춘 방문의 담당 사용자도 싣는다(담당 칸용). 목록 쿼리의 조치 필요 범위와 같게 — 전체 범위가 아니면 내 이슈이거나 내가 그 방문 담당일 때만 싣는다(범위
+   * 밖 멈춤이 새지 않게).
    */
   private Map<Long, WorkflowSuspendedView> workflowSuspended(
       long callerId, boolean all, List<IssueResponse> items) {
@@ -199,6 +200,12 @@ public class AiTaskSearchService {
           .removeIf(
               e -> !inCallerScope(callerId, byId.get(e.getKey()), e.getValue().assigneeIds()));
     }
+    if (rows.isEmpty()) return Map.of();
+    // 방문 담당 — 사람 차례와 같이 한 번에 읽은 사용자 요약(없는 사용자는 건너뜀).
+    List<Long> userIds =
+        rows.values().stream().flatMap(s -> s.assigneeIds().stream()).distinct().toList();
+    Map<Long, UserSummary> users = new HashMap<>();
+    for (UserResponse u : userRepository.findByIds(userIds)) users.put(u.id(), u.toSummary());
     Map<Long, WorkflowSuspendedView> out = new HashMap<>();
     rows.forEach(
         (issueId, s) ->
@@ -208,7 +215,8 @@ public class AiTaskSearchService {
                     s.nodeKey(),
                     s.nodeName() == null ? s.nodeKey() : s.nodeName(),
                     new IssueWorkflowView.SuspendReason(s.rule(), s.message()),
-                    s.suspendedAt())));
+                    s.suspendedAt(),
+                    s.assigneeIds().stream().map(users::get).filter(Objects::nonNull).toList())));
     return out;
   }
 

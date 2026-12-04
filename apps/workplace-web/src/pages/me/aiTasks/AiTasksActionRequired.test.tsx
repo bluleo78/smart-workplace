@@ -90,6 +90,23 @@ describe('조치 필요 행 렌더', () => {
     expect(screen.getByTestId('ai-row-702-last')).toHaveTextContent('5시간 전')
   })
 
+  // WP-2362 리뷰 후속 — 가족 머리 행이 더 늦은 가족 최근 보고를 가지면(서버가 그 시각으로 정렬) 멈춘 시각이 아니라 그 시각을 보인다.
+  test('가족 머리 행의 마지막 보고는 가족 최근 시각과 맞춘다(표·모바일)', () => {
+    const head = createIssue({
+      id: 703, number: 13, projectKey: 'WP', assignees: [bot], agentWork: undefined, workflowSuspended: suspended(),
+      aiGroup: { epicNumber: null, size: 2, epicChildCount: 0, epicChildDoneCount: 0, family: { headNumber: 13, lastReportAt: new Date(Date.now() - 1 * 3600_000).toISOString(), stale: false } },
+    })
+    render(
+      <MemoryRouter>
+        <AiTasksTable items={[head]} />
+        <AiTasksMobileList items={[head]} />
+      </MemoryRouter>,
+    )
+    const lasts = screen.getAllByTestId('ai-row-703-last')
+    expect(lasts).toHaveLength(2)
+    for (const l of lasts) expect(l).toHaveTextContent('1시간 전')
+  })
+
   test('좁은 폭 합친 배지 — 살아 있는 AI 작업의 진행률(3/5)을 붙이지 않고 「조치 필요」만 보인다', () => {
     render(
       <MemoryRouter>

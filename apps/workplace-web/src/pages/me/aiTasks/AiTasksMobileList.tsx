@@ -24,7 +24,7 @@ import { splitByProject } from '@/lib/projectRuns'
 import { cn } from '@/lib/utils'
 import type { IssueResponse } from '@/types/issue'
 
-import { type AiTaskEntry, familyLastReport, groupAiTasks } from './aiTaskGroups'
+import { type AiTaskEntry, familyLastReport, familyReportAt, groupAiTasks } from './aiTaskGroups'
 import { AiTaskAssignee } from './AiTasksTable'
 import { EpicHeadTitle, NoEpicHeadTitle } from './EpicHeadTitle'
 
@@ -37,7 +37,9 @@ function MobileRow({ it, depth = 1, showParent = false }: { it: IssueResponse; d
   const w = primaryWork(it.agentWork)
   const state = displayState(it)
   // 최근 보고 줄·마지막 보고 — 조치 필요(WP-2362)는 멈춘 까닭·시각이(AI 작업이 있어도), 사람 차례만 있는 행(WP-2265)은 workflowTurn 이 채운다.
-  const { note, lastAt } = reportLine(it)
+  const { note, lastAt: ownAt } = reportLine(it)
+  // 가족 머리 행은 하위까지 본 가장 최근 시각 기준 — 서버 정렬과 표시를 맞춘다(WP-2362 리뷰 후속).
+  const lastAt = familyReportAt(it, ownAt)
   const tid = `ai-row-${it.id}`
   return (
     <li className={cn('border-b px-1 py-2.5', depth === 2 && 'pl-10')} data-testid={tid}>

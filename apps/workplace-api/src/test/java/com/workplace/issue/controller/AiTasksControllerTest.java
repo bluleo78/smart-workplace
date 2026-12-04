@@ -273,6 +273,9 @@ class AiTasksControllerTest extends IntegrationTestBase {
         assertThat(s.get("nodeName").asString()).isEqualTo("승인");
         assertThat(s.get("suspendReason").get("rule").asString()).isEqualTo("BLOCKED");
         assertThat(s.get("suspendReason").get("message").asString()).isEqualTo("배포 승인 대기 불가");
+        // 담당 칸용 — 멈춘 방문의 담당 사용자가 실린다(AI 작업 기록이 없어도).
+        assertThat(s.get("assignees")).hasSize(1);
+        assertThat(s.get("assignees").get(0).get("id").asLong()).isEqualTo(me);
         // 멈춘 시각은 멈춤 이벤트 시각(약 1시간 전)이지 방문 진입 시각(약 3시간 전)이 아니다.
         long mins =
             Duration.between(Instant.parse(s.get("suspendedAt").asString()), Instant.now())
@@ -281,6 +284,7 @@ class AiTasksControllerTest extends IntegrationTestBase {
       } else {
         assertThat(s.get("nodeName").asString()).isEqualTo("개발");
         assertThat(s.get("suspendReason").get("rule").asString()).isEqualTo("FAILED");
+        assertThat(s.get("assignees").get(0).get("id").asLong()).isEqualTo(agent);
       }
     }
   }
