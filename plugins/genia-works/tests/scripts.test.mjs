@@ -2943,6 +2943,16 @@ tmuxTest('agentEvents_poke_clearsBeforeLoopWhenMarked', async (t) => {
   assert.match(log(), /^clear WP sent$[\s\S]*^poke WP sent/m);
 });
 
+// 스위치 파일이 없으면 on(WP-2338) — 새로 만든·옮긴 칸도 따로 켜지 않아도 /loop 앞에 /clear 를 넣는다.
+tmuxTest('agentEvents_poke_clearsBeforeLoopWhenSwitchFileMissing', async (t) => {
+  const { wrapper, tmux, d, log, poke } = pokeSetup(t, { env: clearPokeEnv });
+  const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  clearMark(d, 'WP', 60); // clearMode 를 쓰지 않는다 = 스위치 파일 없음
+  assert.equal((await poke('WP')).status, 0);
+  await until(() => wp.typed() === `/clear\n${LOOP}\n`);
+  assert.match(log(), /^clear WP sent$/m);
+});
+
 tmuxTest('agentEvents_poke_unmarkedPaneOnlyGetsLoop', async (t) => {
   const { wrapper, tmux, d, log, poke } = pokeSetup(t, { env: clearPokeEnv });
   const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
@@ -2955,7 +2965,8 @@ tmuxTest('agentEvents_poke_unmarkedPaneOnlyGetsLoop', async (t) => {
 tmuxTest('agentEvents_poke_shadowDoesNotClear', async (t) => {
   const { wrapper, tmux, d, log, poke } = pokeSetup(t, { env: clearPokeEnv });
   const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
-  clearMark(d, 'WP', 60); // 스위치 파일 없음 = shadow
+  clearMode(d, 'shadow');
+  clearMark(d, 'WP', 60);
   assert.equal((await poke('WP')).status, 0);
   await until(() => wp.typed() === `${LOOP}\n`);
   assert.match(log(), /^clear WP would$/m);
@@ -3168,7 +3179,8 @@ tmuxTest('agentEvents_sweep_clearsIdlePaneWithOldMarkWhenOn', async (t) => {
 tmuxTest('agentEvents_sweep_shadowLogsWouldOnceAndTypesNothing', async (t) => {
   const { wrapper, tmux, d, log } = pokeSetup(t);
   const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
-  clearMark(d, 'WP', 60); // 스위치 파일 없음 = shadow
+  clearMode(d, 'shadow');
+  clearMark(d, 'WP', 60);
   const sweep = () => runAsync('agent-events', ['sweep', d], clearEnv(wrapper));
   await sweep();
   await sweep();
@@ -3177,6 +3189,43 @@ tmuxTest('agentEvents_sweep_shadowLogsWouldOnceAndTypesNothing', async (t) => {
   assert.equal((log().match(/^clear WP would$/gm) || []).length, 1, log());
   assert.ok(!existsSync(clearOk(d, 'WP')));
 });
+
+// 스위치 파일이 없으면 on(WP-2338).
+tmuxTest('agentEvents_sweep_clearsIdlePaneWhenSwitchFileMissing', async (t) => {
+  const { wrapper, tmux, d, log } = pokeSetup(t);
+  const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  clearMark(d, 'WP', 60); // clearMode 를 쓰지 않는다 = 스위치 파일 없음
+  assert.equal((await runAsync('agent-events', ['sweep', d], clearEnv(wrapper))).status, 0);
+  await until(() => wp.typed() === '/clear\n');
+  assert.ok(!existsSync(clearOk(d, 'WP')));
+  assert.match(log(), /^clear WP sent$/m);
+});
+
+// 기본이 on 이어도 사람이 최근 말을 건 칸은 비우지 않는다.
+tmuxTest('agentEvents_sweep_missingSwitchStillHonorsHumanHold', async (t) => {
+  const { wrapper, tmux, d, log } = pokeSetup(t);
+  const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  clearMark(d, 'WP', 60);
+  writeFileSync(join(d, 'state', 'human-WP'), ago(3600));
+  await runAsync('agent-events', ['sweep', d], clearEnv(wrapper));
+  await settle();
+  assert.equal(wp.typed(), '');
+  assert.match(log(), /^clear WP skipped-human$/m);
+});
+
+// 파일이 있는데 값이 비었거나 모르는 값이면 의도를 모르므로 shadow(넣지 않고 로그만).
+for (const [label, value] of [['empty', ''], ['unknown', 'onn']]) {
+  tmuxTest(`agentEvents_sweep_emptyOrUnknownModeStaysShadow_${label}`, async (t) => {
+    const { wrapper, tmux, d, log } = pokeSetup(t);
+    const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+    clearMode(d, value);
+    clearMark(d, 'WP', 60);
+    await runAsync('agent-events', ['sweep', d], clearEnv(wrapper));
+    await settle();
+    assert.equal(wp.typed(), '');
+    assert.match(log(), /^clear WP would$/m);
+  });
+}
 
 tmuxTest('agentEvents_sweep_offDropsMarkSilently', async (t) => {
   const { wrapper, tmux, d, log } = pokeSetup(t);

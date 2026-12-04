@@ -60,7 +60,7 @@
 #   비우기(WP-1714): 같은 칸 고리에서 idle 칸마다 idle 기록 처리 전에 try_clear 를 부른다. work-loop 이 부르기를 마치며 남긴 「비워도 됨」 표시
 #   (<AI 폴더>/state/clear-ok-<키> = 「<초> <까닭>」)가 있고, 칸이 idle 이고, 표시를 쓴 지 GW_CLEAR_MIN_AGE_SEC(기본 20초)가 지났고, 사람이 그 칸에
 #   GW_CLEAR_HUMAN_HOLD_SEC(기본 7200초) 안에 말을 걸지 않았을 때(human-<키>·human-all — 모드가 씀)만 「/clear」를 넣는다. 일을 놓치는 것이 실패라서
-#   조금이라도 의심되면 넣지 않는다. 스위치 <AI 폴더>/state/clear-mode = off(표시만 지움) | shadow(로그만 — 파일 없음·이상한 값 포함) | on(넣음).
+#   조금이라도 의심되면 넣지 않는다. 스위치 <AI 폴더>/state/clear-mode = off(표시만 지움) | shadow(로그만) | on(넣음) — 파일 없음 = on, 파일이 있는데 값이 이상하거나 비면 shadow(WP-2338).
 #   결과는 events.log 에 「clear <키> sent|would|failed|skipped-human」 한 줄. 넣었으면 그 칸의 idle 기록을 지금부터 다시 센다(화면이 바뀐다).
 # agent-events sweep-loop <AI 폴더> — run 이 뒤에서 띄우는 주기 점검(따로 된 프로세스). run 이 끝나며 신호를 보내면 자기가 띄운 sweep(과 그 poke)까지 끝낸다.
 # 키는 gw-events 가 키 파일에서 읽어 표준 입력으로만 쓴다 — 이 스크립트는 키를 읽지도, 인자·로그에 남기지도 않는다.
@@ -586,9 +586,15 @@ send_line() {
   "$tmux" send-keys -t "$pane" Enter || return 1
 }
 
-# clear_mode — 비우기 스위치(<AI 폴더>/state/clear-mode 한 줄)를 읽어 off·shadow·on 중 하나를 낸다. 파일이 없거나 값이 이상하면 shadow
-# (넣지 않고 로그만 — 안전한 쪽). 판정 때마다 읽으므로 감시 창을 다시 띄우지 않고 바꿀 수 있다.
+# clear_mode — 비우기 스위치(<AI 폴더>/state/clear-mode 한 줄)를 읽어 off·shadow·on 중 하나를 낸다(WP-2338).
+# 파일이 없으면 on — 새로 만든·옮긴 칸이 따로 켜지 않아도 회차마다 비워져, 빈 깨어남이 한 대화에 쌓여 토큰을 낭비하지 않게 한다.
+# 파일이 있는데 값이 비었거나 이상하면 shadow — 쓴 사람의 뜻을 몰라 넣지 않고 로그만 남긴다(안전한 쪽).
+# 판정 때마다 읽으므로 감시 창을 다시 띄우지 않고 바꿀 수 있다.
 clear_mode() {
+  [ -f "$state/clear-mode" ] || {
+    echo on
+    return 0
+  }
   cm=
   read -r cm 2>/dev/null < "$state/clear-mode"
   case $cm in off | shadow | on) echo "$cm" ;; *) echo shadow ;; esac
