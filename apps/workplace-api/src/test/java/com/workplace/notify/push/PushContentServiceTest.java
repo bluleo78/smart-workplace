@@ -224,17 +224,24 @@ class PushContentServiceTest extends IntegrationTestBase {
     assertThat(m.category()).isEqualTo(PushCategory.MENTION);
   }
 
-  /** 한 보고의 여러 노드 알림이 기기에서 서로 덮지 않게 tag 가 본문(노드)마다 다르다(WP-2361). */
+  /**
+   * tag 는 묶음 키(위치·노드·종류)로 만든다(WP-2361) — 다른 노드·종류는 서로 덮지 않고, 같은 노드의 되풀이 알림은 사용률 본문이 달라도 같은 tag 라
+   * 기기에서 앞 알림을 덮는다.
+   */
   @Test
-  void forInbox_agentNodeDisk_tagDiffersPerNode() {
-    PushMessage n1 = content.forInbox(nodeDiskEvent("노드 n1 디스크 91%"));
-    PushMessage n2 = content.forInbox(nodeDiskEvent("노드 n2 디스크 부족으로 Pod 가 쫓겨났습니다"));
-    assertThat(n1.tag()).startsWith("agent-node-disk-");
-    assertThat(n1.tag()).isNotEqualTo(n2.tag());
-    assertThat(content.forInbox(nodeDiskEvent("노드 n1 디스크 91%")).tag()).isEqualTo(n1.tag());
+  void forInbox_agentNodeDisk_tagByLocationNodeKind() {
+    PushMessage n1 = content.forInbox(nodeDiskEvent("노드 n1 디스크 91%", "1-n1-over"));
+    PushMessage n1Again = content.forInbox(nodeDiskEvent("노드 n1 디스크 93%", "1-n1-over"));
+    PushMessage n1Pressure =
+        content.forInbox(nodeDiskEvent("노드 n1 디스크 부족으로 Pod 가 쫓겨났습니다", "1-n1-pressure"));
+    PushMessage n2 = content.forInbox(nodeDiskEvent("노드 n2 디스크 91%", "1-n2-over"));
+    assertThat(n1.tag()).isEqualTo("agent-node-disk-1-n1-over");
+    assertThat(n1Again.tag()).isEqualTo(n1.tag());
+    assertThat(n1Pressure.tag()).isNotEqualTo(n1.tag());
+    assertThat(n2.tag()).isNotEqualTo(n1.tag());
   }
 
-  private static InboxPushRequestedEvent nodeDiskEvent(String message) {
+  private static InboxPushRequestedEvent nodeDiskEvent(String message, String pushKey) {
     return new InboxPushRequestedEvent(
         1L,
         NotificationType.AGENT_NODE_DISK,
@@ -245,7 +252,7 @@ class PushContentServiceTest extends IntegrationTestBase {
         null,
         null,
         message,
-        null);
+        pushKey);
   }
 
   /** message 가 없으면 기본 문구. */

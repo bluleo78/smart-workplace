@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import type { V1Pod } from '@kubernetes/client-node';
-import { blockedOnlyByDiskPressure, duCommand, parseDf, parseDuKb, pressureSignals, probePath, probePods, topAgents } from './nodeDisk.js';
+import { blockedOnlyByDiskPressure, duCommand, parseDf, parseDuKb, pressureSignals, probePaths, probePods, topAgents } from './nodeDisk.js';
 
 const HEADER = 'Filesystem 1024-blocks Used Available Capacity Mounted on\n';
 
@@ -21,7 +21,7 @@ function pod(id: number, o: { node?: string; phase?: string; deleting?: boolean;
         { name: 'agent', volumeMounts: [] },
         { name: 'dind-gc', volumeMounts: o.dind ? [{ name: 'dind-storage', mountPath: '/dind-storage' }] : [] },
       ],
-      // 작업 볼륨 — 실제 Pod 처럼 hostPath 면 노드 폴더, pvc 면 PVC(probePath 가 이것으로 잴 곳을 고른다)
+      // 작업 볼륨 — 실제 Pod 처럼 hostPath 면 노드 폴더, pvc 면 PVC(probePaths 가 이것으로 잴 곳을 고른다)
       ...(o.work
         ? { volumes: [o.work === 'hostPath' ? { name: 'work', hostPath: { path: `/var/lib/genia-agents/agent-${id}` } } : { name: 'work', persistentVolumeClaim: { claimName: `agent-${id}` } }] }
         : {}),
@@ -55,12 +55,18 @@ describe('parseDuKb', () => {
   it('returnsNullOnEmpty', () => expect(parseDuKb('')).toBeNull());
 });
 
-describe('probePath', () => {
-  it('hostPath', () => expect(probePath(pod(1, { work: 'hostPath', dind: true }))).toEqual({ container: 'agent', path: '/work' }));
-  it('pvcWithDindGcMount', () => expect(probePath(pod(1, { work: 'pvc', dind: true }))).toEqual({ container: 'dind-gc', path: '/dind-storage' }));
-  it('pvcWithoutMount', () => expect(probePath(pod(1, { work: 'pvc' }))).toBeNull());
-  // 설정은 hostPath 여도 pvc 로 설치된 AI 는 Pod 의 work 볼륨이 PVC 다 — 그 /work 를 재면 PVC 사용률이 나오므로 dind 저장소(노드)를 잰다
-  it('pvcPodRegardlessOfGlobalSetting', () => expect(probePath(pod(1, { work: 'pvc', dind: true }))).toEqual({ container: 'dind-gc', path: '/dind-storage' }));
+describe('probePaths', () => {
+  // hostPath 는 /work(작업 디스크)와 dind 저장소(kubelet 루트 디스크)를 둘 다 잰다 — 두 디스크가 다르면 어느 쪽이 차도 잡히게(리뷰 후속)
+  it('hostPathMeasuresWorkAndDindStorage', () =>
+    expect(probePaths(pod(1, { work: 'hostPath', dind: true }))).toEqual([
+      { container: 'agent', path: '/work' },
+      { container: 'dind-gc', path: '/dind-storage' },
+    ]));
+  it('hostPathWithoutDindMount', () => expect(probePaths(pod(1, { work: 'hostPath' }))).toEqual([{ container: 'agent', path: '/work' }]));
+  it('pvcWithDindGcMount', () => expect(probePaths(pod(1, { work: 'pvc', dind: true }))).toEqual([{ container: 'dind-gc', path: '/dind-storage' }]));
+  it('pvcWithoutMount', () => expect(probePaths(pod(1, { work: 'pvc' }))).toEqual([]));
+  // 설정은 hostPath 여도 pvc 로 설치된 AI 는 Pod 의 work 볼륨이 PVC 다 — 그 /work 를 재면 PVC 사용률이 나오므로 dind 저장소(노드)만 잰다
+  it('pvcPodRegardlessOfGlobalSetting', () => expect(probePaths(pod(1, { work: 'pvc', dind: true }))).toEqual([{ container: 'dind-gc', path: '/dind-storage' }]));
 });
 
 describe('probePods', () => {

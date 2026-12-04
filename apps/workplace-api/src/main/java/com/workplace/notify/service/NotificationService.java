@@ -706,10 +706,12 @@ public class NotificationService {
   /**
    * AI 실행 환경 노드 디스크 압박 알림(WP-2361) — 관리자 수신자마다 1건. 관리자 전용 설정 줄(AGENT_NODE_DISK)과 AI 앱 스위치로 먼저 거르고,
    * 모두 걸러지면 insert·SSE·푸시 모두 하지 않는다. 행위자 없는 시스템 알림이라 message(서버가 만든 본문)만 싣는다. insert 후 SSE
-   * fan-out·푸시(본문을 이벤트의 eventTitle 칸으로 넘긴다).
+   * fan-out·푸시(본문을 이벤트의 eventTitle 칸, 기기 알림 묶음 키 pushKey 를 statusName 칸으로 넘긴다 — AI 사용 한도 알림이 scope
+   * 를 그 칸에 싣는 것과 같은 방식).
    */
   @Transactional
-  public void createAgentNodeDiskAndFanOut(List<Long> allRecipientIds, String message) {
+  public void createAgentNodeDiskAndFanOut(
+      List<Long> allRecipientIds, String message, String pushKey) {
     if (allRecipientIds == null || allRecipientIds.isEmpty()) return;
     List<Long> recipientIds =
         settings.filterRecipients(allRecipientIds, NotificationSettingItem.AGENT_NODE_DISK, null);
@@ -733,7 +735,7 @@ public class NotificationService {
             null,
             null,
             message,
-            null));
+            pushKey));
   }
 
   /**

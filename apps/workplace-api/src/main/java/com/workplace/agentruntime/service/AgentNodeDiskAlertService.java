@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -90,12 +91,21 @@ public class AgentNodeDiskAlertService {
     Map<Long, String> names = agentNames(toNotify);
     for (RunnerNodeDisk d : toNotify) {
       publisher.publishEvent(
-          new AgentNodeDiskNoticeEvent(tenantId, recipients, message(locationName, d, names)));
+          new AgentNodeDiskNoticeEvent(
+              tenantId, recipients, message(locationName, d, names), pushKey(locationId, d)));
     }
   }
 
   /** 한 항목 반영 결과 — 저장할 상태와 알릴지 여부. */
   private record Decision(State after, boolean alert) {}
+
+  /**
+   * 기기 알림을 묶는 키 — 실행 위치·노드·종류(OVER·PRESSURE). 같은 노드의 되풀이 알림은 기기에서 앞 알림을 덮어 쌓이지 않고, 한 보고의 다른 노드·종류
+   * 알림은 서로 덮지 않는다(본문 해시로 묶으면 사용률 숫자가 바뀔 때마다 새 알림이 쌓인다).
+   */
+  static String pushKey(long locationId, RunnerNodeDisk d) {
+    return locationId + "-" + d.node() + "-" + d.state().toLowerCase(Locale.ROOT);
+  }
 
   /** 상태 머신 — 항목 종류(OK·OVER·PRESSURE)별로 저장할 칸과 알림 여부를 정한다. */
   private static Decision decide(State s, RunnerNodeDisk d, OffsetDateTime now) {

@@ -79,7 +79,7 @@ class AgentNodeDiskNotificationTest extends IntegrationTestBase {
     long a = admin();
     long b = admin();
 
-    service.createAgentNodeDiskAndFanOut(List.of(a, b), "노드 n1 디스크 91%");
+    service.createAgentNodeDiskAndFanOut(List.of(a, b), "노드 n1 디스크 91%", "1-n1-over");
 
     for (long r : List.of(a, b)) {
       var rows =
@@ -101,7 +101,7 @@ class AgentNodeDiskNotificationTest extends IntegrationTestBase {
     settingRepo.upsertCell(
         a, NotificationSettingItem.AGENT_NODE_DISK, NotificationActor.HUMAN, false);
 
-    service.createAgentNodeDiskAndFanOut(List.of(a, b), "노드 n1 디스크 91%");
+    service.createAgentNodeDiskAndFanOut(List.of(a, b), "노드 n1 디스크 91%", "1-n1-over");
 
     assertThat(count(a)).isEqualTo(0);
     assertThat(count(b)).isEqualTo(1);
@@ -113,7 +113,7 @@ class AgentNodeDiskNotificationTest extends IntegrationTestBase {
     long a = admin();
     settingRepo.upsertApp(a, NotificationApp.AI, false);
 
-    service.createAgentNodeDiskAndFanOut(List.of(a), "x");
+    service.createAgentNodeDiskAndFanOut(List.of(a), "x", "1-n1-over");
 
     assertThat(count(a)).isEqualTo(0);
   }

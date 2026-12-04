@@ -8,5 +8,8 @@ import java.util.List;
  *
  * @param recipientIds 알림 받는 사람들(워크스페이스 관리자)
  * @param message 알림 본문(서버가 노드·사용률까지 만든 문구)
+ * @param pushKey 기기 알림을 묶는 키 — 실행 위치·노드·종류(OVER·PRESSURE). 같은 노드의 되풀이 알림은 기기에서 앞 알림을 덮고, 다른 노드·종류는
+ *     따로 남게 한다(푸시 tag 로 쓰인다)
  */
-public record AgentNodeDiskNoticeEvent(long tenantId, List<Long> recipientIds, String message) {}
+public record AgentNodeDiskNoticeEvent(
+    long tenantId, List<Long> recipientIds, String message, String pushKey) {}

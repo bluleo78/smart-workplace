@@ -50,7 +50,7 @@ import {
   parseDf,
   parseDuKb,
   pressureSignals,
-  probePath,
+  probePaths,
   probePods,
   topAgents,
   type DfResult,
@@ -1095,8 +1095,10 @@ export class Reconciler {
   /**
    * 관찰 보고(60초마다) — desired 의 모든 AI + 지우는 중인 AI. 변화가 없어도, AI 가 하나도 없어도 보낸다
    * (위치의 「연결됨」이 이 호출로 정해진다). metrics.k8s.io 가 없으면 사용량은 비우고 metricsAvailable=false 를 함께 보낸다.
+   *
+   * @param signal 끊기면(멈춘 보고를 skipWhileRunning 이 버림) 더 보내지 않는다 — 묶음마다 보내기 전에 확인하고 fetch 에도 넘긴다(WP-2361)
    */
-  async reportObserved(): Promise<void> {
+  async reportObserved(signal?: AbortSignal): Promise<void> {
     const desired = this.lastDesired;
     if (!desired) return;
     const { resources, actual } = await this.observeCluster(desired.locationId);
@@ -1172,9 +1174,14 @@ export class Reconciler {
       if (disks.measurement && this.pendingNodeDisks?.entries === disks.measurement) this.pendingNodeDisks = undefined;
     };
 
-    // nodeDisks 가 없으면 4번째 인자를 아예 넘기지 않는다(옛 호출 모양 유지)
-    const send = (batch: RunnerObservedAgent[], q: ObservedQuota | undefined, nd: ObservedNodeDisk[] | undefined) =>
-      nd ? this.works.reportObserved(batch, metricsAvailable, q, nd) : this.works.reportObserved(batch, metricsAvailable, q);
+    // signal 이 없으면 nodeDisks 가 없을 때 4번째 인자를 아예 넘기지 않는다(옛 호출 모양 유지). signal 이 있으면(main.ts 의 60초 보고)
+    // 5번째 자리에 넘겨야 해 nodeDisks 자리는 undefined 로 채운다 — 본문 JSON 은 같다(undefined 필드는 빠진다)
+    // 끊긴 보고(버린 옛 보고)는 보내지 않고 던진다 — 뒤늦게 도착해 새 보고의 상태를 되돌리지 않게. 축출 기록·측정도 지우지 않는다
+    const send = (batch: RunnerObservedAgent[], q: ObservedQuota | undefined, nd: ObservedNodeDisk[] | undefined) => {
+      signal?.throwIfAborted();
+      if (signal) return this.works.reportObserved(batch, metricsAvailable, q, nd, signal);
+      return nd ? this.works.reportObserved(batch, metricsAvailable, q, nd) : this.works.reportObserved(batch, metricsAvailable, q);
+    };
     // quota·nodeDisks 는 위치 단위 값이라 첫 묶음에만 싣는다(AI 가 없으면 빈 묶음 하나)
     if (agents.length === 0) {
       await send([], quota, nodeDisks);
@@ -1305,14 +1312,11 @@ export class Reconciler {
     threshold: number,
   ): Promise<ObservedNodeDisk[]> {
     const nodes = [...probePods(pods)].flatMap(([node, nodePods]) => {
-      const probes = nodePods.flatMap((pod) => {
-        const target = probePath(pod);
-        return target ? [{ pod, target }] : [];
-      });
+      const probes = nodePods.flatMap((pod) => probePaths(pod).map((target) => ({ pod, target })));
       return probes.length > 0 ? [{ node, probes }] : [];
     });
 
-    // ① df — 한 노드에 경로가 다른 Pod(hostPath 의 /work, pvc 의 /dind-storage)가 섞이면 둘은 다른 파일 시스템일 수 있다.
+    // ① df — 한 노드에 경로가 다른 측정 곳(hostPath 의 /work, 모든 Pod 의 /dind-storage)이 있으면 둘은 다른 파일 시스템일 수 있다.
     // 그래서 경로별로 묶어 묶음마다 Pod 를 차례로 시도해 처음 읽힌 값을 쓰고(한 Pod 의 exec 실패로 놓치지 않게), 사용률이 가장 높은 묶음을
     // 그 노드의 값으로 삼는다 — du 도 그 묶음의 Pod 만 재서 사용률과 상위 AI 가 같은 디스크를 말하게 한다. 모든 묶음이 실패한 노드만 뺀다.
     const dfs = await mapLimit(nodes, CONCURRENCY, async ({ node, probes }) => {
@@ -1434,26 +1438,42 @@ async function firstDf(exec: PodCommand, group: { pod: V1Pod; target: { containe
  * 단 앞 호출이 maxRunMs 넘게 끝나지 않았으면 멈춘 것으로 보고(예: k8s 호출이 연결이 반쯤 열린 채 응답 없이 멈춤 — 클라이언트에 제한 시간이 없다)
  * onStale 로 알린 뒤 더 기다리지 않고 새로 부른다. 그러지 않으면 이후 보고가 로그 없이 영영 건너뛰어져 실행 환경이 「끊김」이 되고 압박 알림도 멈춘다.
  * 버린 호출이 나중에 끝나도 새 호출의 「도는 중」 표시를 지우지 않는다(호출마다 표식을 따로 둔다).
+ * 버릴 때는 그 호출에 넘긴 AbortSignal 을 끊는다 — 멈췄던 옛 보고가 뒤늦게 풀려 새 보고 뒤에 도착하면 옛 상태로 되돌리므로,
+ * fn 은 보내기 전에 신호를 확인하고 fetch 에도 넘겨 끊긴 호출을 보내지 않는다(리뷰 후속).
  */
 export function skipWhileRunning(
-  fn: () => Promise<void>,
+  fn: (signal: AbortSignal) => Promise<void>,
   opts: { maxRunMs: number; now?: () => number; onStale?: (ageMs: number) => void },
 ): () => Promise<void> | undefined {
   const now = opts.now ?? Date.now;
   // 지금 도는 호출의 시작 시각(없으면 도는 호출이 없다)과 호출 번호 — 버린 호출이 늦게 끝나도 새 호출의 표시를 지우지 않게 번호로 가른다
   let startedAt: number | undefined;
   let seq = 0;
+  // 지금 도는 호출의 끊개 — 멈춘 것으로 보고 버릴 때 끊는다
+  let running: AbortController | undefined;
   return () => {
     const t = now();
     if (startedAt !== undefined) {
       const age = t - startedAt;
       if (age < opts.maxRunMs) return undefined;
       opts.onStale?.(age);
+      running?.abort(new Error('멈춘 관찰 보고를 버렸습니다'));
     }
     const id = ++seq;
     startedAt = t;
-    return fn().finally(() => {
-      if (seq === id) startedAt = undefined;
+    const controller = new AbortController();
+    running = controller;
+    // 버린 호출이 뒤늦게 끊김으로 끝나면 그 실패는 삼킨다 — onStale 로 이미 알렸고 잃은 보고도 없어, 「관찰 보고 실패」로 다시 남기면 오해를 산다
+    const call = fn(controller.signal).catch((e: unknown) => {
+      // 끊김 사유 그 자체일 때만 삼킨다 — 끊긴 뒤라도 다른 실패는 그대로 올린다
+      if (controller.signal.aborted && e === controller.signal.reason) return;
+      throw e;
+    });
+    return call.finally(() => {
+      if (seq === id) {
+        startedAt = undefined;
+        running = undefined;
+      }
     });
   };
 }

@@ -42,15 +42,20 @@ export interface ProbeTarget {
 }
 
 /**
- * 디스크를 재 볼 곳 — 그 Pod 의 실제 작업 볼륨(`work`)으로 고른다. 전역 설정(workDiskType)이 아니라 Pod 를 보는 까닭은 설정이 hostPath 여도
+ * 디스크를 재 볼 곳들 — 그 Pod 의 실제 작업 볼륨(`work`)으로 고른다. 전역 설정(workDiskType)이 아니라 Pod 를 보는 까닭은 설정이 hostPath 여도
  * pvc 로 설치된 AI 를 pvc 로 이어 가기 때문이다(manifest 의 workDisk) — 그 Pod 의 /work 를 재면 노드가 아니라 PVC 사용률이 나온다.
- * work 가 hostPath 면 agent 컨테이너의 작업 폴더(/work — 노드 디스크), 아니면 dind 저장소(/dind-storage — 노드의 EmptyDir)가 마운트된
- * 첫 컨테이너(실제로는 dind-gc — agent 에는 그 마운트가 없다). 측정할 곳이 없으면 null.
+ * - dind 저장소(/dind-storage — 노드의 EmptyDir, kubelet 루트 디스크)가 마운트된 첫 컨테이너(실제로는 dind-gc — agent 에는 그 마운트가 없다)는
+ *   작업 볼륨과 상관없이 늘 잰다.
+ * - work 가 hostPath 면 agent 컨테이너의 작업 폴더(/work — 노드 디스크)도 앞에 더한다. /work 와 kubelet 루트가 다른 디스크면 /work 만 재서는
+ *   dind 저장소 쪽이 차도 OK 로 보고되기 때문이다(리뷰 후속) — measureNodes 가 경로별로 재고 가장 찬 쪽을 그 노드의 값으로 삼는다.
+ * 측정할 곳이 없으면 빈 배열.
  */
-export function probePath(pod: V1Pod): ProbeTarget | null {
-  if (pod.spec?.volumes?.some((v) => v.name === 'work' && v.hostPath)) return { container: 'agent', path: '/work' };
+export function probePaths(pod: V1Pod): ProbeTarget[] {
+  const targets: ProbeTarget[] = [];
+  if (pod.spec?.volumes?.some((v) => v.name === 'work' && v.hostPath)) targets.push({ container: 'agent', path: '/work' });
   const holder = pod.spec?.containers?.find((c) => c.volumeMounts?.some((m) => m.mountPath === '/dind-storage'));
-  return holder ? { container: holder.name, path: '/dind-storage' } : null;
+  if (holder) targets.push({ container: holder.name, path: '/dind-storage' });
+  return targets;
 }
 
 /** Pod 의 AI id 라벨(숫자) — 없거나 숫자가 아니면 null. */
@@ -117,7 +122,7 @@ export function isDiskEviction(pod: V1Pod): boolean {
  * capture 가 던진다(가장 많이 쓰는 AI 가 빠진다). 그래서 sh 로 감싸 오류 줄을 버리고 늘 0 으로 끝낸다.
  * 또 Pod 안에서 `timeout` 으로 limitSeconds 뒤 du 를 끝낸다 — capture 시간 초과는 웹소켓만 닫고 Pod 안의 du 는 남으므로, 꽉 찬 노드에서
  * 측정 간격마다 du 가 쌓여 디스크 IO 를 더 조이지 않게(timeout 이 없는 이미지면 그냥 du — 그때는 쌓일 수 있다).
- * path 는 probePath 가 고른 고정 상수(/work·/dind-storage)라 사용자 입력이 셸에 들어가지 않는다.
+ * path 는 probePaths 가 고른 고정 상수(/work·/dind-storage)라 사용자 입력이 셸에 들어가지 않는다.
  */
 export function duCommand(path: string, limitSeconds: number): string[] {
   return ['sh', '-c', `T=; command -v timeout >/dev/null 2>&1 && T="timeout ${limitSeconds}"; $T du -sk ${path} 2>/dev/null; true`];
