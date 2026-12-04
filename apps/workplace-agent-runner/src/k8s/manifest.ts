@@ -160,6 +160,7 @@ const SIDECAR_DEFAULT_REQUESTS = { cpu: '100m', memory: '128Mi' };
  * hostPath 에는 적용되지 않아, agent(1001)가 쓸 수 있게 폴더 자체만 넘긴다(안의 파일은 agent 가 만든 것이라 이미 1001).
  * 이어서 폴더에 소유한 위치 id 를 `.genia-location` 파일로 적는다(Pod 가 뜰 때마다 덮어쓴다) — 위치가 다른 runner 가 같은 노드·같은 hostPath 를
  * 나눠 쓸 때, 옛 위치의 정리 Pod 가 AI 가 옮겨 가 지금 쓰는 폴더를 지우지 않도록 정리 Pod 가 이 표시와 견준다(leftover.ts SWEEP_SCRIPT).
+ * 표시는 안전망이라 못 적어도 init 이 실패하면 안 된다 — 같은 이름의 디렉터리 등이 있으면 먼저 지우고, 그래도 쓰기에 실패하면 무시한다(표시가 없으면 정리 Pod 가 지금까지처럼 지운다).
  * 위치 id 는 셸 문자열에 끼워 넣지 않고 인자($1)로 넘긴다. 작업 공간 이미지를 그대로 써서 허용 이미지 밖의 것을 띄우지 않는다.
  */
 function workOwnerContainer(image: string, locationId: number): V1Container {
@@ -167,7 +168,7 @@ function workOwnerContainer(image: string, locationId: number): V1Container {
   return {
     name: 'work-owner',
     image,
-    command: ['sh', '-c', `chown ${AGENT_UID}:${AGENT_UID} /work && printf %s "$1" > /work/.genia-location`, 'work-owner', String(locationId)],
+    command: ['sh', '-c', `chown ${AGENT_UID}:${AGENT_UID} /work && { rm -rf -- /work/.genia-location; printf %s "$1" > /work/.genia-location || true; }`, 'work-owner', String(locationId)],
     securityContext: { runAsUser: 0, runAsGroup: 0, runAsNonRoot: false },
     resources: { requests: { ...SIDECAR_DEFAULT_REQUESTS } },
     volumeMounts: [{ name: 'work', mountPath: '/work' }],

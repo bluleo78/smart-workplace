@@ -217,6 +217,8 @@ export type LeftoverAction =
 /**
  * 기록마다 할 일 하나. 판정 순서(앞이 이긴다):
  * 1. desired 에 돌아옴 → cancel — 되살아난 AI 의 작업 폴더는 절대 지우지 않는다(가장 위험한 실수라 가장 먼저 본다).
+ *    다만 정리 Pod 가 이미 Running(rm -rf 중)이면 지우지 않고 wait — Pod 를 중간에 끊으면 반쯤 지운 폴더(.git 등이 빠진)가 남아 다시 뜬 AI 가 깨진 폴더를 쓴다.
+ *    끝날 때까지 기다려 폴더를 다 비운 뒤(그동안 reconciler 가 그 AI 를 조정하지 않는다) 다음 회차에 cancel 로 Pod·기록을 지우고 AI 를 만든다.
  * 2. runner 리소스(Pod·Secret 등)가 남음 → wait — 아직 끄는 중이라 폴더를 쓸 수 있다.
  * 3. 정리 Pod 가 지우는 중 → wait — 상태가 곧 사라지므로 판단을 미룬다.
  * 4. 정리 Pod 가 있음 → 끝났으면 finish(기록 정리), 실패면 간격 뒤 retry, 도는 중이면 wait.
@@ -234,7 +236,11 @@ export function planLeftovers(input: {
   const { leftovers, sweeps, desiredIds, actualIds, now, graceMs } = input;
   const actions = leftovers.map((l): LeftoverAction => {
     const id = l.agentUserId;
-    if (desiredIds.has(id)) return { kind: 'cancel', agentUserId: id };
+    if (desiredIds.has(id)) {
+      const running = sweeps.get(id);
+      if (running?.phase === 'running' && !running.deleting) return { kind: 'wait', agentUserId: id, reason: 'sweep pod running, cancel after it finishes' };
+      return { kind: 'cancel', agentUserId: id };
+    }
     if (actualIds.has(id)) return { kind: 'wait', agentUserId: id, reason: 'agent resources still present' };
     const sweep = sweeps.get(id);
     if (sweep) {

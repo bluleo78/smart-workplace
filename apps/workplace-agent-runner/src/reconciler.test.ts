@@ -2307,26 +2307,50 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
   });
 
-  it('정리 Pod 가 이미 돌고 있을 때 AI 가 돌아오면 정리 Pod 와 기록을 모두 지운다', async () => {
+  it('정리 Pod 가 시작 전(Pending)일 때 AI 가 돌아오면 정리 Pod 와 기록을 모두 지운다', async () => {
     const cluster = new FakeCluster();
     cluster.instantPodDelete = true;
     const agent = desiredAgent();
     seedRunningAgent(cluster, agent);
     seedRecord(cluster, 42, 'n1', NOW);
-    seedSweep(cluster, 42, 'n1', { phase: 'Running' });
+    seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
     const { reconciler, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
     await reconciler.reconcileOnce();
-    // 돌아온 AI 의 작업 폴더를 정리 Pod 가 계속 지우게 두면 안 된다
+    // 아직 폴더를 건드리지 않았으니 지우고 돌아온 AI 를 살린다
     expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
     expect(recordOf(cluster)).toBeUndefined();
     expect(logs).toContainEqual(['info', '작업 폴더 정리를 취소했습니다', { agentUserId: 42 }]);
+  });
+
+  it('정리 Pod 가 이미 Running(폴더 삭제 중)일 때 AI 가 돌아오면 끊지 않고 끝나기를 기다린 뒤 취소한다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    const agent = desiredAgent();
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', { phase: 'Running' });
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+
+    // Pod 를 끊으면 반쯤 지운 폴더가 남는다 — 지우지 않고, 그 AI 는 만들지 않고, 끝남을 곧 다시 보러 온다
+    const first = await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual([]);
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeDefined();
+    expect(recordOf(cluster)).toBeDefined();
+    expect(first.retry).toBe('soon');
+
+    // 폴더를 다 비우고 끝나면 정리 Pod·기록을 지우고, 그다음 회차에 AI 를 만든다
+    cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.status = succeeded('2048');
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42', 'delete ConfigMap/agent-42-leftover']);
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toContain('apply Pod/agent-42');
   });
 
   it('돌아온 AI 는 정리 Pod 가 완전히 사라진 뒤 회차에야 만든다', async () => {
     const cluster = new FakeCluster(); // Pod 삭제는 「지우는 중」으로만 바뀐다 — 종료 유예 동안 정리 Pod 가 폴더를 계속 비울 수 있다
     const agent = desiredAgent();
     seedRecord(cluster, 42, 'n1', NOW);
-    seedSweep(cluster, 42, 'n1', { phase: 'Running' });
+    seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
     const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([agent])));
     advance(clock, 8 * DAY);
 
@@ -2364,7 +2388,7 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     const cluster = new FakeCluster();
     const agent = desiredAgent();
     seedRecord(cluster, 42, 'n1', NOW);
-    seedSweep(cluster, 42, 'n1', { phase: 'Running' });
+    seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
     let failDelete = true;
     const original = cluster.delete.bind(cluster);
     cluster.delete = async (kind, name) => {
@@ -2464,8 +2488,51 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
       },
     ]);
 
-    // 6 시간이 지나면 더 싣지 않는다
-    advance(clock, 8 * DAY + RESTART_NOTICE_MS + 60_000);
+    // 받아들여졌으니 다음 보고에는 되풀이하지 않는다(다른 위치로 옮긴 AI 의 STOPPING 보고와 번갈아 보이지 않게)
+    advance(clock, 60_000);
+    await reconciler.reportObserved();
+    expect(works.reportObserved.mock.calls.at(-1)?.[0]).toEqual([]);
+  });
+
+  it('보내기가 실패하면 알림을 남겨 다음 보고에 다시 싣고, 받아들여지지 못한 채 6 시간이 지나면 버린다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', succeeded('2048'));
+    const works = new FakeWorks(desired([]));
+    const { reconciler, clock } = makeSweeper(cluster, works);
+    advance(clock, 8 * DAY);
+    await reconciler.reconcileOnce();
+
+    works.reportObserved.mockRejectedValueOnce(new Error('503'));
+    await expect(reconciler.reportObserved()).rejects.toThrow('503');
+    await reconciler.reportObserved();
+    expect(works.reportObserved.mock.calls.at(-1)?.[0]?.[0]).toMatchObject({ agentUserId: 42, message: '작업 폴더를 정리했습니다 — n1 2.0 MiB' });
+
+    // 계속 못 보낸 알림은 6 시간 뒤 버린다
+    const cluster2 = new FakeCluster();
+    cluster2.instantPodDelete = true;
+    seedRecord(cluster2, 42, 'n1', NOW);
+    seedSweep(cluster2, 42, 'n1', succeeded('2048'));
+    const works2 = new FakeWorks(desired([]));
+    const second = makeSweeper(cluster2, works2);
+    advance(second.clock, 8 * DAY);
+    await second.reconciler.reconcileOnce();
+    advance(second.clock, 8 * DAY + RESTART_NOTICE_MS + 60_000);
+    await second.reconciler.reportObserved();
+    expect(works2.reportObserved.mock.calls.at(-1)?.[0]).toEqual([]);
+  });
+
+  it('폴더가 이미 없어 해방한 용량이 0 이면 알림을 싣지 않는다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', succeeded('0'));
+    const works = new FakeWorks(desired([]));
+    const { reconciler, logs } = makeSweeper(cluster, works);
+    await reconciler.reconcileOnce();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(logs).toContainEqual(['info', '지울 작업 폴더가 이미 없었습니다', { agentUserId: 42, node: 'n1' }]);
     await reconciler.reportObserved();
     expect(works.reportObserved.mock.calls.at(-1)?.[0]).toEqual([]);
   });

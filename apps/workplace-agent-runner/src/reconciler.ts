@@ -137,7 +137,8 @@ interface FinishNotice {
 
 /**
  * 작업 폴더를 지운 알림(WP-2358) — at: 지운 때(ms), node: 폴더가 있던 노드, freedKib: 해방한 용량(모르면 undefined).
- * AI 가 desired 에도 클러스터에도 없어 관찰 보고에 실릴 곳이 없으므로, 6시간({@link RESTART_NOTICE_MS}) 동안 STOPPED 로 한 번 더 알린다.
+ * AI 가 desired 에도 클러스터에도 없어 관찰 보고에 실릴 곳이 없으므로 STOPPED 로 한 번 싣는다. 실린 묶음이 받아들여지면 버리고(매 보고에 되풀이하면
+ * 다른 위치로 옮긴 AI 의 그 위치 STOPPING 보고와 번갈아 보인다), 보내지 못하면 다음 보고에 다시 싣는다 — 받아들여지지 못한 채 {@link RESTART_NOTICE_MS}(6시간)이 지나면 버린다.
  */
 interface SweepNotice {
   at: number;
@@ -889,7 +890,7 @@ export class Reconciler {
       const sweep = sweeps.get(id);
       switch (action.kind) {
         case 'cancel':
-          // 돌아온 AI 의 폴더는 지우면 안 된다 — 정리 Pod 가 이미 돌고 있다면 그것부터 지운다(폴더를 계속 비우므로)
+          // 돌아온 AI 의 폴더는 지우면 안 된다 — 시작 전·끝난 정리 Pod 가 남았으면 그것부터 지운다(Running 인 정리 Pod 는 planLeftovers 가 wait 로 돌려 여기 오지 않는다 — 끊으면 반쯤 지운 폴더가 남는다)
           addTask(id, action.kind, async () => {
             if (sweep && !sweep.deleting) await this.cluster.delete('Pod', sweepPodName(id));
             await this.cluster.delete('ConfigMap', leftoverName(id));
@@ -911,6 +912,9 @@ export class Reconciler {
             if (action.skipped) {
               // 폴더에 적힌 소유 위치가 이 위치가 아니다 — AI 가 다른 위치로 옮겨 가 지금 쓰는 폴더라 지우지 않았다. 지웠다는 알림은 싣지 않는다
               this.log.warn('작업 폴더가 다른 위치의 것이라 지우지 않았습니다', { agentUserId: id, node: action.node });
+            } else if (action.freedKib === 0) {
+              // 폴더가 이미 없었다 — 해방한 것이 없으니 「정리했습니다 — 0 KiB」 알림은 싣지 않는다
+              this.log.info('지울 작업 폴더가 이미 없었습니다', { agentUserId: id, node: action.node });
             } else {
               this.sweepNotices.set(id, { at: this.now().getTime(), node: action.node, freedKib: action.freedKib });
               this.log.info('작업 폴더를 지웠습니다', { agentUserId: id, node: action.node, freedKiB: action.freedKib });
@@ -1162,6 +1166,11 @@ export class Reconciler {
       ...actual.filter((a) => !desiredIds.has(a.agentUserId)).map((a) => report(a.agentUserId, true)),
       ...this.sweptReports(desiredIds, new Set(actual.map((a) => a.agentUserId))),
     ];
+    // 작업 폴더 정리 알림은 실린 묶음이 받아들여진 뒤에만 지운다(보내기가 던지면 남아 다음 보고에 다시 싣는다)
+    const sweptIds = new Set(this.sweepNotices.keys());
+    const dropSwept = (batch: RunnerObservedAgent[]) => {
+      for (const a of batch) if (sweptIds.has(a.agentUserId) && !desiredIds.has(a.agentUserId)) this.sweepNotices.delete(a.agentUserId);
+    };
 
     // 노드 디스크(WP-2361) — 압박 신호와 마지막으로 끝난(아직 못 보낸) 측정만 싣는다. 측정(df·du)은 뒤에서 따로 돌아 보고를 늦추지 않는다
     const disks = this.observeNodeDisks(resources.pods);
@@ -1189,13 +1198,16 @@ export class Reconciler {
       return;
     }
     for (let i = 0; i < agents.length; i += OBSERVED_BATCH) {
-      await send(agents.slice(i, i + OBSERVED_BATCH), i === 0 ? quota : undefined, i === 0 ? nodeDisks : undefined);
+      const batch = agents.slice(i, i + OBSERVED_BATCH);
+      await send(batch, i === 0 ? quota : undefined, i === 0 ? nodeDisks : undefined);
+      dropSwept(batch);
       if (i === 0) markSent();
     }
   }
 
   /**
-   * 작업 폴더를 지운 AI 의 STOPPED 보고(WP-2358) — 지운 지 {@link RESTART_NOTICE_MS} 안이고 desired·클러스터 어디에도 없는 AI 만.
+   * 작업 폴더를 지운 AI 의 STOPPED 보고(WP-2358) — 아직 받아들여지지 않았고 지운 지 {@link RESTART_NOTICE_MS} 안이며 desired·클러스터 어디에도 없는 AI 만.
+   * 받아들여진 알림은 reportObserved 가 묶음을 보낸 뒤 지운다.
    * 문구는 `작업 폴더를 정리했습니다 — <노드> <크기>`(크기를 모르면 생략). 6시간이 지난 알림은 여기서 버린다.
    */
   private sweptReports(desiredIds: Set<number>, actualIds: Set<number>): RunnerObservedAgent[] {
