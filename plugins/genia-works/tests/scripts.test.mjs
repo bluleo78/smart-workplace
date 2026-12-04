@@ -3417,6 +3417,27 @@ test('gwClearMark_set_writesMarkOnlyInPaneMode', () => {
   assert.match(readFileSync(mark, 'utf8'), / idle\n$/);
 });
 
+test('gwClearMark_set_recordsOrClearsWakeSnapshot', () => {
+  // idle 이면 gw-wake-check record 를, timeout·error 면 clear 를 부른다(WP-2329). pane 이 아니면 아무것도 부르지 않는다.
+  const d = aiDir();
+  const log = join(d, 'fake-calls');
+  const fake = join(d, 'fake-wake-check');
+  writeFileSync(fake, '#!/bin/sh\necho "$*" >> "$FAKE_LOG"\necho noisy\n');
+  chmodSync(fake, 0o755);
+  const env = { GENIA_WORKS_AGENT_DIR: d, GENIA_WORKS_WAKE_MODE: 'pane', GW_WAKE_CHECK: fake, FAKE_LOG: log };
+  mkdirSync(join(d, 'state'), { recursive: true });
+  const idle = run('gw-clear-mark', ['set', 'WP', 'idle'], { env });
+  assert.equal(idle.status, 0); assert.equal(idle.stdout, '');
+  assert.equal(readFileSync(log, 'utf8'), 'record WP\n');
+  const to = run('gw-clear-mark', ['set', 'WP', 'timeout'], { env });
+  assert.equal(to.status, 0); assert.equal(to.stdout, '');
+  run('gw-clear-mark', ['set', 'WP', 'error'], { env });
+  assert.equal(readFileSync(log, 'utf8'), 'record WP\nclear WP\nclear WP\n');
+  // pane 이 아니면 부르지 않는다.
+  run('gw-clear-mark', ['set', 'WP', 'idle'], { env: { ...env, GENIA_WORKS_WAKE_MODE: 'self' } });
+  assert.equal(readFileSync(log, 'utf8'), 'record WP\nclear WP\nclear WP\n');
+});
+
 test('gwClearMark_seen_withoutTmuxDropsAllMarks', () => {
   // tmux 를 못 읽으면 그 AI 의 표시를 모두 지우고, 사람 글이면 human-all 을 쓴다.
   const d = aiDir();

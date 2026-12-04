@@ -7,6 +7,8 @@
 #   gw-clear-mark set <프로젝트 키> <idle|timeout|error>
 #     <AI 폴더>/state/clear-ok-<키> 에 「<지금 초> <까닭>」 한 줄을 쓴다. 깨우는 방식(gw-wake-mode)이 pane 이고 GENIA_WORKS_AGENT_DIR 가
 #     AI 폴더일 때만 한다 — 사람이 띄운 칸·실행기 칸은 비우지 않는다. 까닭이 세 값이 아니면 idle. 늘 종료 0, 출력 없음.
+#     표시를 쓰기 전에 까닭이 idle 이면 gw-wake-check record <키>(깨우기 스냅샷을 남김), timeout·error 면 gw-wake-check clear <키>(스냅샷을 지움)
+#     를 부른다(WP-2329) — 출력은 버리고 실패해도 종료 0. GW_WAKE_CHECK 는 테스트 전용 훅(부를 실행 파일, 기본 gw-wake-check).
 #   gw-clear-mark seen <AI 폴더> <칸 id> <loop|notice|human>
 #     칸에 입력이 들어갔음을 알린다(mod 가 부른다). 칸 사용자 옵션 @gw_key 로 그 칸의 프로젝트 키를 찾아 clear-ok-<키> 를 지운다 —
 #     새 입력이 있었으니 앞의 「비워도 됨」은 낡았다. human(사람이 친 글)이면 human-<키> 에 지금 초를 써 한동안 비우지 않게 한다.
@@ -32,6 +34,14 @@ case "${1:-}" in
   set)
     gw_valid_project_key "${2:-}" && state=$(clear_state_dir) || exit 0
     case "${3:-}" in idle | timeout | error) why=$3 ;; *) why=idle ;; esac
+    # 깨우기 스냅샷을 먼저 맞춘다(WP-2329) — idle 이면 남기고(record), timeout·error 면 지운다(clear).
+    # 표시를 나중에 써야 감시자가 record 가 끝나기 전에 표시만 보고 움직이지 않는다. 실패해도 출력 없이 종료 0.
+    wake_check=${GW_WAKE_CHECK:-$here/gw-wake-check}
+    if [ "$why" = idle ]; then
+      "$wake_check" record "$2" > /dev/null 2>&1
+    else
+      "$wake_check" clear "$2" > /dev/null 2>&1
+    fi
     mkdir -p "$state" 2>/dev/null && printf '%s %s\n' "$(date +%s)" "$why" > "$state/clear-ok-$2" 2>/dev/null
     ;;
   seen)

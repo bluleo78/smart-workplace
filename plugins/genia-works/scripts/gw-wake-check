@@ -1,0 +1,324 @@
+#!/bin/sh
+# gw-wake-check — 「할 일 없음」으로 끝난 회차의 입력 지문을 남기고(record), 다음 주기에 같은 지문을 다시 만들어 모델을 깨울지 판정한다(WP-2329).
+# 틀리는 방향은 늘 깨우는 쪽(work·unknown)이다. 감시 창·runner 가 모델 없이 이 스크립트만 불러 「그대로면 안 깨움」을 정한다.
+#
+#   gw-wake-check record <프로젝트 키> [--queue <라벨>]
+#     지금 입력(서버 스냅샷 + 로컬 PR·ref·백그라운드 작업·양보 메모)의 지문을 <AI 폴더>/state/wake-snap-<키> 에 쓴다.
+#     출력: recorded | skipped <이유>. 조회가 하나라도 실패하면 낡은 스냅샷을 지우고 skipped(다음 check 는 work no-snapshot).
+#   gw-wake-check check <프로젝트 키> [--queue <라벨>]
+#     출력 한 줄: work <이유> | none same <다음 판정 시각 ISO(UTC)> | unknown <이유>
+#       work    no-snapshot · version(플러그인 버전 다름) · due(서버·로컬 due 가 지남) · force(기록 뒤 6시간) · changed(지문 다름)
+#       unknown no-agent-dir · no-key · broken(스냅샷 파일 깨짐) · api(서버 조회 실패) · repo(gw-repo 실패) · git(ls-remote 실패·MAIN 없음) · hash(sha256sum·shasum 없음)
+#       none    다음 판정 시각 = min(지금+20분, due, 기록+6시간)
+#     순서: 신원·폴더 → 스냅샷 없음/깨짐/버전 → 시각(due·force, 조회 없이) → 조회 → 지문 비교.
+#   gw-wake-check clear <프로젝트 키>
+#     스냅샷을 지운다. 출력 없음.
+# 종료 코드: 0(판정이 어떻든) · 2(명령·프로젝트 키 형식이 틀림). 이 도구는 판정만 하고 일을 막지 않는다.
+#
+# 스냅샷 파일 <AI 폴더>/state/wake-snap-<키> (한 줄에 「이름 값」, gw_write_atomic 으로 쓴다):
+#   fp <64 hex>       지문(sha256)
+#   due <에포크|->    깨울 시각 — 서버 dueAt 과 로컬 「끝날 시각」 중 이른 것, 없으면 -
+#   version <값|->    기록할 때의 플러그인 버전(gw_plugin_version), 못 읽으면 -
+#   at <에포크>       기록한 시각
+# 지문 = sha256( 「server|<서버 fingerprint>」 줄 + LC_ALL=C 로 정렬한 로컬 줄들 ). 로컬 줄:
+#   pr|<번호>|<headRefOid>|<checks>|<mergeable>|<reviewDecision>   gw-repo pr-list(MAIN 에서)
+#   ref|<sha>|<ref>                                                 git ls-remote origin main·green
+#   job|<이슈 키>|<상태>                                            MAIN/.work-loop/state/jobs/*.pid|*.exit 마다 bg-job status 첫 낱말
+#   yield|<이슈 키>                                                 MAIN/.work-loop/state/notes/*.md 에 「양보:」 줄이 있는 것
+# 로컬 due: notes 중 「마지막 완료 단계: 백그라운드:」 인 파일의 「끝날 시각:」 — YYYY-MM-DD HH:MM·ISO 면 KST(+09:00, 오프셋이 있으면 그것),
+#   HH:MM 만이면 기록 시각의 KST 날짜에 붙인다. 못 읽으면 기록 시각(다음 판정에서 바로 깨운다).
+# 로컬 조회(gw-repo pr-list·git ls-remote)는 각각 10초 안에 끝나야 한다 — 넘으면 repo·git 실패. record 의 상태 파일 쓰기 실패는 skipped state.
+# 테스트 훅(운영에서 쓰지 않는다): GW_WAKE_REPO(gw-repo 대신 부를 명령) · GW_WAKE_NOW(지금 에포크) · GW_WAKE_LOOKUP_TIMEOUT(조회 제한 초, 기본 10).
+# 키는 gw_identity_key → gw_api_request(curl 설정 표준 입력)로만 쓰고 인자·출력·파일에 남기지 않는다.
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/gw-lib.sh"
+
+usage() {
+  echo "사용: gw-wake-check record|check <프로젝트 키> [--queue <라벨>] | clear <프로젝트 키>" >&2
+  exit 2
+}
+
+# 에포크 초 -> UTC ISO-8601(YYYY-MM-DDTHH:MM:SSZ). BSD·GNU date 옵션이 달라 jq 로 만든다.
+iso_of() {
+  jq -nr --argjson t "$1" '$t | todate'
+}
+
+# ISO 문자열 -> 에포크 초. 밀리초·나노초 꼬리는 자른다(jq fromdateiso8601 은 초 단위 Z 꼴만 읽는다). 못 읽으면 1.
+# GNU date 가 있으면 그것으로, 없으면 jq 로 읽는다.
+# BSD date 에서 -d 가 실패하거나 엉뚱하게 동작하면 jq 로 떨어진다(안전한 방향).
+epoch_of_iso() {
+  _w_iso=$(printf '%s' "$1" | sed 's/\.[0-9]*//')
+  _w_e=$(date -u -d "$_w_iso" +%s 2>/dev/null) || _w_e=$(jq -nr --arg d "$_w_iso" '$d | fromdateiso8601' 2>/dev/null) || return 1
+  case "$_w_e" in '' | *[!0-9]*) return 1 ;; esac
+  printf '%s' "$_w_e"
+}
+
+# 메모의 「끝날 시각」 값 -> 에포크 초. $1=값 $2=기록 시각(에포크, HH:MM 만 있을 때 날짜를 정하는 기준). 못 읽으면 1.
+# KST(+09:00)로 본다 — 오프셋(Z·+HH:MM)이 붙어 있으면 그것을 따른다. 초가 있으면 무시한다(분 단위로 본다).
+# HH:MM 만 있고 기록 시각보다 12시간 넘게 앞서면 다음 날로 본다 — 23:50 에 적은 「00:20」 을 지난 시각으로 읽어 매 판정마다 깨우지 않게.
+parse_end_time() {
+  _w_v=$(printf '%s' "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  _w_hm=
+  case "$_w_v" in
+    [0-9][0-9]:[0-9][0-9]) _w_hm=1; _w_v="$(jq -nr --argjson t "$(($2 + 32400))" '$t | strftime("%Y-%m-%d")') $_w_v" ;;
+  esac
+  _w_d=$(printf '%s' "$_w_v" | sed -n 's/^\([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\)[ T]\([0-9]\{2\}:[0-9]\{2\}\).*$/\1T\2:00Z/p')
+  [ -n "$_w_d" ] || return 1
+  _w_e=$(jq -nr --arg d "$_w_d" '$d | fromdateiso8601' 2>/dev/null) || return 1
+  case "$_w_e" in '' | *[!0-9]*) return 1 ;; esac
+  # 오프셋 — 값 끝의 Z·+HH:MM·-HH:MM. 없으면 KST.
+  _w_off=32400
+  case "$_w_v" in
+    *[0-9]Z) _w_off=0 ;;
+    *)
+      _w_o=$(printf '%s' "$_w_v" | sed -n 's/.*\([+-]\)\([0-9][0-9]\):\([0-9][0-9]\)$/\1 \2 \3/p')
+      if [ -n "$_w_o" ]; then
+        set -- $_w_o
+        _w_off=$((${2#0} * 3600 + ${3#0} * 60))
+        [ "$1" = - ] && _w_off=$((0 - _w_off))
+      fi
+      ;;
+  esac
+  _w_e=$((_w_e - _w_off))
+  # 날짜 없는 HH:MM 이 기록 시각보다 12시간 넘게 앞서면 자정을 넘긴 다음 날 시각이다.
+  if [ -n "$_w_hm" ] && [ "$_w_e" -lt $(($2 - 43200)) ]; then
+    _w_e=$((_w_e + 86400))
+  fi
+  printf '%s' "$_w_e"
+}
+
+# 64자 소문자 hex(SHA-256)인지 — 서버 응답과 스냅샷 파일이 같은 기준을 쓴다.
+is_sha256() {
+  [ "${#1}" -eq 64 ] || return 1
+  case "$1" in *[!0-9a-f]*) return 1 ;; esac
+  return 0
+}
+
+# 두 due(에포크 또는 「없음」 -) 중 이른 것을 낸다 — 한쪽이 - 면 다른 쪽.
+min_due() {
+  if [ "$1" = - ]; then printf '%s' "$2"
+  elif [ "$2" = - ] || [ "$1" -le "$2" ]; then printf '%s' "$1"
+  else printf '%s' "$2"; fi
+}
+
+# 서버 스냅샷 조회 — 성공하면 S_FP(64 hex)·S_DUE(에포크 또는 -)를 두고 0, 실패면 FAIL=api 로 1.
+# 대기열 라벨은 URL 인코딩해 붙인다(없으면 queue 파라미터를 붙이지 않는다). 10초 안에 응답이 없으면 실패다.
+fetch_server() {
+  FAIL=api
+  _w_url="$(gw_api_url)/agent-runtime/me/wake-snapshot?project=$PROJECT"
+  if [ -n "$QUEUE" ]; then
+    _w_q=$(jq -nr --arg q "$QUEUE" '$q | @uri') || return 1
+    _w_url="$_w_url&queue=$_w_q"
+  fi
+  gw_api_request "$KEY" 5 10 "$_w_url"
+  [ "$GW_CODE" = 200 ] || return 1
+  # 지문·dueAt 을 jq 한 번으로 읽는다(탭으로 나눔 — 없으면 빈 칸).
+  _w_two=$(printf '%s' "$GW_BODY" | jq -r '[.fingerprint // "", .dueAt // ""] | @tsv' 2>/dev/null) || return 1
+  S_FP=${_w_two%%	*}
+  _w_due=${_w_two#*	}
+  is_sha256 "$S_FP" || return 1
+  S_DUE=-
+  if [ -n "$_w_due" ]; then
+    S_DUE=$(epoch_of_iso "$_w_due") || return 1
+  fi
+  FAIL=
+  return 0
+}
+
+# 시간 제한을 두고 명령 실행 — limited <초> <작업 폴더> <명령> [인자…]. 표준 출력은 LIM_OUT 에 두고, 실패·시간 초과면 0 이 아닌 값을 낸다.
+# 로컬 조회(gw-repo pr-list·git ls-remote)가 네트워크에서 멈추면 판정이 영영 안 나와 아무도 깨지 못하므로(안 깨우는 쪽으로 틀림) 늘 시간을 묶는다.
+# GNU timeout 이 있으면 그것을, 없으면 백그라운드 실행 + 시간 뒤 kill 하는 감시 프로세스를 쓴다. 출력은 파이프가 아니라 파일로 받아
+# 시간 초과로 죽인 뒤에 남은 손자 프로세스가 파이프를 쥐고 있어도 기다리지 않게 한다.
+limited() {
+  _l_t=$1
+  _l_dir=$2
+  shift 2
+  _l_f=$(mktemp) || return 1
+  if command -v timeout >/dev/null 2>&1; then
+    (cd "$_l_dir" 2>/dev/null && exec timeout "$_l_t" "$@") > "$_l_f" 2>/dev/null
+    _l_rc=$?
+  else
+    (cd "$_l_dir" 2>/dev/null && exec "$@") > "$_l_f" 2>/dev/null &
+    _l_pid=$!
+    (sleep "$_l_t"; kill "$_l_pid" 2>/dev/null) > /dev/null 2>&1 &
+    _l_wd=$!
+    wait "$_l_pid" 2>/dev/null
+    _l_rc=$?
+    kill "$_l_wd" 2>/dev/null
+  fi
+  LIM_OUT=$(cat "$_l_f")
+  rm -f "$_l_f"
+  return "$_l_rc"
+}
+
+# 로컬 입력 모으기 — 성공하면 L_LINES(줄들)·L_DUE(에포크 또는 -)를 두고 0, 실패면 FAIL=repo|git 으로 1.
+# MAIN 이 없으면 git 이다(저장소를 못 읽는 것). 정렬은 부르는 쪽(지문 만들기)이 한다.
+collect_local() {
+  L_LINES=
+  L_DUE=-
+  [ -d "$MAIN" ] || { FAIL=git; return 1; }
+  _w_repo=${GW_WAKE_REPO:-$here/gw-repo}
+  limited "$LOOKUP_TIMEOUT" "$MAIN" "$_w_repo" pr-list || { FAIL=repo; return 1; }
+  _w_prs=$LIM_OUT
+  # 빈 응답은 읽지 못한 것이다(정상이면 빈 배열 [] 이 온다).
+  [ -n "$_w_prs" ] || { FAIL=repo; return 1; }
+  _w_pl=$(printf '%s' "$_w_prs" | jq -r '.[] | "pr|\(.number)|\(.headRefOid)|\(.checks)|\(.mergeable)|\(.reviewDecision)"' 2>/dev/null) || { FAIL=repo; return 1; }
+  # 느린 연결도 끊는다 — 10초 동안 초당 1000바이트 아래면 git 이 스스로 중단(http), 그 밖의 멈춤은 limited 가 끊는다.
+  GIT_TERMINAL_PROMPT=0 limited "$LOOKUP_TIMEOUT" "$MAIN" git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=10 ls-remote origin refs/heads/main refs/heads/green || { FAIL=git; return 1; }
+  _w_refs=$LIM_OUT
+  _w_rl=$(printf '%s\n' "$_w_refs" | awk 'NF >= 2 { print "ref|" $1 "|" $2 }')
+  # 백그라운드 작업 — *.pid·*.exit 파일 이름에서 이슈 키를 모아 상태를 묻는다.
+  _w_jl=
+  _w_jobs="$MAIN/.work-loop/state/jobs"
+  _w_keys=$(for _w_f in "$_w_jobs"/*.pid "$_w_jobs"/*.exit; do
+    [ -f "$_w_f" ] || continue
+    _w_b=$(basename "$_w_f")
+    printf '%s\n' "${_w_b%.*}"
+  done | LC_ALL=C sort -u)
+  for _w_k in $_w_keys; do
+    _w_st=$("$here/bg-job" status "$MAIN" "$_w_k" 2>/dev/null | head -n 1)
+    _w_st=${_w_st%% *}
+    [ -n "$_w_st" ] || _w_st=unknown
+    _w_jl="$_w_jl
+job|$_w_k|$_w_st"
+  done
+  # 메모 — 양보 줄이 있는 것, 백그라운드 대기 중인 것의 끝날 시각.
+  _w_yl=
+  for _w_f in "$MAIN/.work-loop/state/notes"/*.md; do
+    [ -f "$_w_f" ] || continue
+    _w_b=$(basename "$_w_f" .md)
+    if grep -q '^양보:' "$_w_f" 2>/dev/null; then
+      _w_yl="$_w_yl
+yield|$_w_b"
+    fi
+    if grep -q '^마지막 완료 단계: 백그라운드:' "$_w_f" 2>/dev/null; then
+      _w_end=$(sed -n 's/^끝날 시각:[[:space:]]*//p' "$_w_f" | head -n 1)
+      _w_e=$(parse_end_time "$_w_end" "$NOW") || _w_e=$NOW
+      L_DUE=$(min_due "$L_DUE" "$_w_e")
+    fi
+  done
+  L_LINES=$(printf '%s\n%s\n%s\n%s\n' "$_w_pl" "$_w_rl" "$_w_jl" "$_w_yl" | sed '/^$/d')
+  return 0
+}
+
+# sha256 — sha256sum 이 없으면 shasum -a 256(macOS).
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | awk '{print $1}'
+  else
+    shasum -a 256 | awk '{print $1}'
+  fi
+}
+
+# 지금 입력의 지문을 만든다 — 성공하면 N_FP·N_DUE 를 두고 0, 실패면 FAIL 에 이유를 두고 1.
+# due = 서버 due 와 로컬 due 중 이른 것(둘 다 없으면 -).
+compute_now() {
+  fetch_server || return 1
+  collect_local || return 1
+  N_FP=$({
+    printf '%s\n' "server|$S_FP"
+    [ -z "$L_LINES" ] || printf '%s\n' "$L_LINES" | LC_ALL=C sort
+  } | sha256_of)
+  [ "${#N_FP}" -eq 64 ] || { FAIL=hash; return 1; }
+  N_DUE=$(min_due "$S_DUE" "$L_DUE")
+  return 0
+}
+
+# 스냅샷 파일에서 한 값을 읽는다 — 「이름 값」 줄의 값.
+snap_get() {
+  sed -n "s/^$1 //p" "$SNAP" | head -n 1
+}
+
+# 실패 결과 내기 — record 는 낡은 스냅샷을 지우고 skipped, check 는 unknown 으로 이유를 내고 끝낸다.
+fail_out() {
+  if [ "$cmd" = record ]; then
+    [ -z "$aidir" ] || rm -f "$SNAP"
+    echo "skipped $1"
+  else
+    echo "unknown $1"
+  fi
+  exit 0
+}
+
+cmd=${1:-}
+PROJECT=${2:-}
+case "$cmd" in record | check | clear) ;; *) usage ;; esac
+gw_valid_project_key "$PROJECT" || usage
+shift 2
+QUEUE=
+QUEUE_SET=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --queue)
+      [ "$cmd" != clear ] && [ $# -ge 2 ] || usage
+      QUEUE=$2
+      QUEUE_SET=1
+      shift 2
+      ;;
+    *) usage ;;
+  esac
+done
+
+# 강제 깨움(마지막 실제 회차 + 6시간)과 none 일 때 다음 판정까지의 간격(20분) — 초.
+FORCE_AFTER=21600
+NEXT_AFTER=1200
+LOOKUP_TIMEOUT=${GW_WAKE_LOOKUP_TIMEOUT:-10}
+case "$LOOKUP_TIMEOUT" in '' | *[!0-9]* | 0) LOOKUP_TIMEOUT=10 ;; esac
+NOW=${GW_WAKE_NOW:-$(date +%s)}
+case "$NOW" in '' | *[!0-9]*) NOW=$(date +%s) ;; esac
+
+aidir=
+[ -n "${GENIA_WORKS_AGENT_DIR:-}" ] && aidir=$(gw_ai_dir "$GENIA_WORKS_AGENT_DIR")
+SNAP="$aidir/state/wake-snap-$PROJECT"
+
+if [ "$cmd" = clear ]; then
+  [ -z "$aidir" ] || rm -f "$SNAP"
+  exit 0
+fi
+
+[ -n "$aidir" ] || fail_out no-agent-dir
+KEY=$(gw_identity_key) || KEY=
+[ -n "$KEY" ] || fail_out no-key
+MAIN="$aidir/repos/$PROJECT"
+if [ "$QUEUE_SET" = 0 ]; then
+  QUEUE=$("$here/agent-home" "$aidir" get queue 2>/dev/null) || QUEUE=
+fi
+FAIL=
+
+if [ "$cmd" = record ]; then
+  compute_now || fail_out "$FAIL"
+  ver=$(gw_plugin_version) || ver=-
+  mkdir -p "$aidir/state" 2>/dev/null || fail_out state
+  gw_write_atomic "$SNAP" "fp $N_FP
+due $N_DUE
+version $ver
+at $NOW" || fail_out state
+  echo recorded
+  exit 0
+fi
+
+# check — 스냅샷 읽기(없음·깨짐·버전).
+[ -f "$SNAP" ] || { echo "work no-snapshot"; exit 0; }
+o_fp=$(snap_get fp)
+o_due=$(snap_get due)
+o_ver=$(snap_get version)
+o_at=$(snap_get at)
+is_sha256 "$o_fp" || { echo "unknown broken"; exit 0; }
+case "$o_at" in '' | *[!0-9]*) echo "unknown broken"; exit 0 ;; esac
+case "$o_due" in -) ;; '' | *[!0-9]*) echo "unknown broken"; exit 0 ;; esac
+[ -n "$o_ver" ] || { echo "unknown broken"; exit 0; }
+ver=$(gw_plugin_version) || ver=-
+[ "$o_ver" = "$ver" ] || { echo "work version"; exit 0; }
+# 시각 판정 — 조회 없이 바로 깨운다.
+if [ "$o_due" != - ] && [ "$o_due" -le "$NOW" ]; then echo "work due"; exit 0; fi
+force_at=$((o_at + FORCE_AFTER))
+[ "$force_at" -gt "$NOW" ] || { echo "work force"; exit 0; }
+# 조회 후 지문 비교.
+compute_now || fail_out "$FAIL"
+[ "$N_FP" = "$o_fp" ] || { echo "work changed"; exit 0; }
+# 조회로 서버 due 가 앞당겨졌을 수 있다 — 저장된 due 와 새 due 중 이른 것이 지났으면 깨운다.
+due=$(min_due "$o_due" "$N_DUE")
+if [ "$due" != - ] && [ "$due" -le "$NOW" ]; then echo "work due"; exit 0; fi
+next=$(min_due "$(min_due $((NOW + NEXT_AFTER)) "$force_at")" "$due")
+echo "none same $(iso_of "$next")"
+exit 0
