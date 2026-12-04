@@ -1,6 +1,8 @@
 // 타임라인 에픽 계층 트리 E2E (#649) — CSS 로 숨기는 막대(에픽 없음 요약·미정 하위 막대)의 실제 보임 여부만 남긴다(@layout).
 // 그리드 행 구성·접기/펼치기·localStorage 복원·그룹 행 클릭 이동·미정 하위의 자리·#656 크래시·상태색 주입(접미사 충돌)은
 // 페이지 테스트 src/pages/projects/timelineEpicTree.test.tsx 가 지킨다(WP-971, WP-980).
+// SVAR 아이콘 글리프(펼침 ▶/▼·정렬 ↑/↓)가 실제로 그려지는지도 여기서 본다(WP-2305) — timeline-gantt.css 가 ::before 를
+// SVG mask 로 그리는데, jsdom 은 CSS 의사 요소를 계산하지 않아 vitest 로는 빈칸 회귀를 잡을 수 없다(@layout).
 import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
@@ -144,4 +146,56 @@ test('에픽 아래 미정 하위 행은 차트 막대를 숨기고 날짜 있�
   await expect(page.locator(".timeline-gantt-root .wx-bar[data-task-id*='undated-13']")).toBeHidden();
   // 날짜 자식(11)의 막대는 보인다.
   await expect(page.locator('.timeline-gantt-root .wx-bar[data-task-id="11"]')).toBeVisible();
+});
+
+// SVAR 아이콘(<i class="wxi-…">)의 ::before 가 계산된 모양 — 크기·mask·배경색과, 비교 기준이 될 아이콘 칸 폭(SVAR 가 준 width).
+// 브라우저 안(evaluate)에서 돈다.
+function readGlyph(el: Element) {
+  const s = getComputedStyle(el, '::before');
+  return {
+    cls: el.className,
+    w: parseFloat(s.width),
+    mask: s.maskImage || s.webkitMaskImage,
+    bg: s.backgroundColor,
+    boxW: parseFloat(getComputedStyle(el).width),
+  };
+}
+
+// 아이콘 폰트를 끈 채(fonts={false}) 펼침 화살표가 빈칸이던 회귀(WP-2305) — ::before 가 크기·mask·색을 갖고,
+// 펼치면 다른 모양(▶ → ▼)으로 바뀌는지 본다.
+test('에픽 행의 펼침 화살표가 실제로 그려지고 펼치면 모양이 바뀐다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await setupEpicWithUndatedStubs(page);
+  await page.goto(`/projects/${KEY}/timeline?period=all`);
+  const toggle = page.locator('.timeline-gantt-root .wx-grid .wx-row', { hasText: '온보딩 개편' }).locator('.wx-toggle-icon').first();
+  await expect(toggle).toBeVisible();
+  const closed = await toggle.evaluate(readGlyph);
+  expect(closed.w).toBeGreaterThan(8);
+  // 글리프가 SVAR 가 잡은 아이콘 칸보다 커져 제목을 밀지 않는다(테마 아이콘 크기가 바뀌어도 그 칸 기준).
+  expect(closed.w).toBeLessThanOrEqual(closed.boxW);
+  expect(closed.mask).toContain('data:image/svg+xml');
+  expect(closed.bg).not.toBe('rgba(0, 0, 0, 0)');
+  await toggle.click();
+  await expect(page.locator('.timeline-gantt-root .wx-grid')).toContainText('백엔드 설계');
+  const open = await page.locator('.timeline-gantt-root .wx-grid .wx-row', { hasText: '온보딩 개편' }).locator('.wx-toggle-icon').first().evaluate(readGlyph);
+  expect(open.mask).toContain('data:image/svg+xml');
+  expect(open.mask).not.toBe(closed.mask);
+});
+
+// 정렬 표시(↑/↓)도 같은 아이콘 폰트라 빈칸이었다(WP-2305) — 정렬하면 화살표가 그려지고, 다시 누르면 방향이 바뀐다.
+test('열 머리를 눌러 정렬하면 정렬 화살표가 그려진다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await setupEpicWithUndatedStubs(page);
+  await page.goto(`/projects/${KEY}/timeline?period=all`);
+  const header = page.locator('.timeline-gantt-root .wx-grid .wx-header .wx-cell', { hasText: '이슈' }).first();
+  const arrow = header.locator("[class*='wxi-arrow-']");
+  await header.click();
+  await expect(arrow).toBeVisible();
+  const first = await arrow.evaluate(readGlyph);
+  expect(first.w).toBeGreaterThan(6);
+  expect(first.mask).toContain('data:image/svg+xml');
+  await header.click();
+  await expect(arrow).toBeVisible();
+  const second = await arrow.evaluate(readGlyph);
+  expect(second.cls).not.toBe(first.cls);
+  expect(second.mask).toContain('data:image/svg+xml');
+  expect(second.mask).not.toBe(first.mask);
 });
