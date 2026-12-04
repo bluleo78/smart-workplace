@@ -7,6 +7,7 @@
 //     GW-NEXT-CHECK 로 다음 확인을 잡는다. none 이면 checkStop 으로 신원·상태(gw-status)를 확인해 멈출 까닭(신원 아님·DRAIN·RESTART)일 때만
 //     멈추고, 그 밖(RUN·확인 실패)이면 잘못 쓴 none 으로 보고 20분 뒤 다시 본다(WP-1425).
 //   - 깨우기: 알림 감시(agent-events tail·gw-events)를 자식으로 띄워 wake 줄마다 부른다 — 부르는 중이면 끝난 뒤 한 번.
+//     타이머가 깨울 때는 gw-wake-check 로 일이 있는지 먼저 판정해, 빈 주기에는 부르지 않는다(WP-2331).
 //   - 신원·키: 이 칸 신원(GENIA_WORKS_AS)의 AI 키를 gw-lib 로 읽어 codex 프로세스의 환경 변수로만 넘긴다(명령줄·셸 도구에는 없다).
 //     키 저장소·헤더 스크립트에 닿는 도구 호출은 PreToolUse hook(guard.mjs)이 막는다.
 // 환경: GENIA_WORKS_MCP_URL(없으면 운영), GENIA_WORKS_TENANT, GENIA_WORKS_AGENT_DIR(start-agent 칸), GW_CODEX(테스트용 codex 경로).

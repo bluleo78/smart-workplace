@@ -3,6 +3,8 @@
 // genia 쪽 연결(이벤트·명령·MCP 등록)은 index.ts 에 두고, 판단은 모두 여기서 한다. Claude Code 의 mod(hooks/register.js)와 lib.js 의 나눔과 같다.
 // 알림 감시(watchEvents)는 자식 프로세스를 띄운다 — spawn·kill·타이머는 주입할 수 있게 두어 테스트가 가짜로 돌린다.
 import { spawn as nodeSpawn } from 'node:child_process'
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { createInterface } from 'node:readline'
 import { isKeyPath, isHeaderScriptCall, toolTargets, containsSecretKey, HEADER_SCRIPT_DENY, KEY_PATH_DENY } from '../hooks/lib.js'
 
@@ -77,10 +79,18 @@ export function noneBackoffDelay(streak) {
  * 간격을 두 배씩 늘린다(noneBackoffDelay) — none 이 아닌 답(at·missing)이나 start() 에서 횟수를 0 으로 되돌린다.
  * 확인은 비동기라 그 사이 start·stop·settled 가 오면 세대 번호(gen)를 올려 늦게 온 결과를 버린다. 쉬는 중 확인 중에 온 wake() 는
  * 진짜 알림(일이 생김)이므로 확인을 버리고 바로 부른다.
+ *
+ * 판정(WP-2331): wakeCheck() 를 주입하면 타이머가 울릴 때 모델을 부르기 전에 그것으로 일이 있는지 먼저 본다(Promise<{ action: 'none', delayMs }
+ * | { action: 'work' }>). none 이면 모델을 부르지 않고 delayMs(60초~1시간으로 자름) 뒤로 타이머만 다시 걸고, work 면 지금처럼 부른다.
+ * reject 는 work 로 본다 — 판정 실패로 일을 놓치는 것보다 한 번 더 부르는 편이 낫다. 같은 세대 번호(gen)로 늦게 온 결과를 버린다
+ * (그 사이 wake·start·stop·settled 가 오면 그쪽이 더 새롭다). 판정 중 일이 시작되면(busy) work 는 끝난 뒤 한 번(pendingWake), none 은 무시한다.
+ * onWakeCheck(결과 + decided: 'timer'|'run'|'pending'|'busy') 는 버려지지 않은 판정마다 한 번 불러 로그용으로 쓴다.
+ * 판정 Promise 는 this.checking 에 둔다(테스트가 끝나기를 기다림). wakeCheck 가 없으면 예전처럼 바로 부른다.
  */
 export class LoopDriver {
-  constructor({ run, setTimer, clearTimer, now = () => Date.now(), checkStop, onDecision }) {
-    this.deps = { run, setTimer, clearTimer, now, checkStop, onDecision }
+  constructor({ run, setTimer, clearTimer, now = () => Date.now(), checkStop, onDecision, wakeCheck, onWakeCheck }) {
+    this.deps = { run, setTimer, clearTimer, now, checkStop, onDecision, wakeCheck, onWakeCheck }
+    this.checking = undefined // 타이머 판정(wakeCheck)이 진행 중이면 그 Promise — 판정이 없으면 undefined
     this.args = undefined // 반복 중인 work-loop 인자(없으면 반복하지 않음)
     this.running = false // genia 가 지금 일하는 중(우리가 부른 것이든 사람이 넣은 것이든)
     this.pendingWake = false
@@ -170,7 +180,14 @@ export class LoopDriver {
       // 타이머가 걸린 뒤 반복을 그만뒀으면(none 포함) 부르지 않는다(지우지 못한 타이머가 남았을 때 대비).
       if (!this.args) return
       if (this.running) this.pendingWake = true
-      else this.#invoke()
+      else if (!this.deps.wakeCheck) this.#invoke()
+      else {
+        // 끝나면 비운다 — 진행 중일 때만 값이 있게(늦게 끝난 앞 판정이 새 판정을 지우지 않게 같은 Promise 일 때만).
+        const p = this.#checkWake().finally(() => {
+          if (this.checking === p) this.checking = undefined
+        })
+        this.checking = p
+      }
     }, delayMs)
     return { action: 'timer', delayMs }
   }
@@ -209,6 +226,32 @@ export class LoopDriver {
     return decision
   }
 
+  /**
+   * 타이머가 울렸을 때 모델을 부르기 전에 wakeCheck 로 판정한다. 그 사이 start·stop·wake·settled 가 오면 세대 번호가 바뀌어 결과를 버린다.
+   * reject 는 work(reason 'error')로 본다. 일하는 중(busy)이면 work 는 pendingWake, none 은 아무것도 하지 않는다.
+   */
+  #checkWake() {
+    const gen = ++this.gen
+    const apply = (r) => {
+      if (gen !== this.gen) return
+      const none = r.action === 'none'
+      let decided = 'run'
+      if (none) decided = this.running ? 'busy' : 'timer'
+      else if (this.running) decided = 'pending'
+      // 판정 결과를 먼저 알린 뒤 움직인다 — 부르기 로그보다 판정 로그가 앞에 오게.
+      this.deps.onWakeCheck?.({ ...r, decided })
+      if (decided === 'timer') this.#schedule(clampDelay(Number.isFinite(r.delayMs) ? r.delayMs : DEFAULT_DELAY_MS))
+      else if (decided === 'pending') this.pendingWake = true
+      else if (decided === 'run') this.#invoke()
+    }
+    return Promise.resolve()
+      .then(() => this.deps.wakeCheck())
+      .then(
+        (r) => apply(r?.action === 'none' ? r : { ...r, action: 'work' }),
+        () => apply({ action: 'work', reason: 'error' }),
+      )
+  }
+
   #invoke() {
     this.running = true
     this.deps.run(this.args)
@@ -221,7 +264,7 @@ export class LoopDriver {
 }
 
 /** 확인 명령 하나의 결과 — 종료 코드(시간 초과·실행 실패면 null)와 표준 출력(조금만). 시간 초과면 그룹째 끝낸다. */
-function execCommand(cmd, args, { timeoutMs }) {
+function execCommand(cmd, args, { timeoutMs, env }) {
   return new Promise((resolve) => {
     let out = ''
     let done = false
@@ -235,7 +278,7 @@ function execCommand(cmd, args, { timeoutMs }) {
     let c
     try {
       // 자기 프로세스 그룹으로 띄워 시간 초과 때 그룹째(gw-status 가 부른 curl 까지) 끝낸다. 표준 오류는 버린다(보이지 않는다).
-      c = nodeSpawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'], detached: true })
+      c = nodeSpawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'], detached: true, env: { ...process.env, ...env } })
     } catch {
       return end(null)
     }
@@ -253,6 +296,15 @@ function execCommand(cmd, args, { timeoutMs }) {
       end(null)
     }, timeoutMs)
   })
+}
+
+/**
+ * gw-status 출력의 첫 줄이 멈출 상태(DRAIN·RESTART)면 그 값, 아니면 undefined — checkStop 과 wakeCheck 가 같은 규칙을 쓴다.
+ * HOLD(새 작업만 받지 않음, WP-1514)는 하던 일을 계속하므로 RUN 처럼 멈추지 않는다.
+ */
+export function stopState(stdout) {
+  const desired = String(stdout ?? '').split(/\r?\n/)[0].trim()
+  return desired === 'DRAIN' || desired === 'RESTART' ? desired : undefined
 }
 
 /**
@@ -281,13 +333,91 @@ export async function checkStop({ scriptsDir, nextCheckAt, identity = 'session',
     if (id.code !== 0) return { stop: true, reason: 'identity' }
     const st = await exec(scriptsDir + '/gw-status', nextCheckAt ? ['IDLE', '', nextCheckAt] : ['IDLE'], { timeoutMs: left() })
     if (st.code === null) return failed()
-    const desired = String(st.stdout ?? '').split(/\r?\n/)[0].trim()
-    // HOLD(새 작업만 받지 않음, WP-1514)는 하던 일을 계속하므로 RUN 처럼 멈추지 않는다.
-    if (desired === 'DRAIN' || desired === 'RESTART') return { stop: true, reason: desired }
+    const desired = stopState(st.stdout)
+    if (desired) return { stop: true, reason: desired }
     return { stop: false, reason: 'RUN' }
   } catch {
     return { stop: false, reason: 'error' }
   }
+}
+
+/** 깨우기 판정 스크립트(gw-wake-check)의 제한 시간 — 판정 + 다음 시각 보고를 이 안에 끝낸다. */
+export const WAKE_CHECK_TIMEOUT_MS = 45 * 1000
+
+/** events.log 에 한 줄 덧붙인다 — 폴더가 없으면 만든다. 기록 실패는 판정을 막지 않으므로 삼킨다. */
+function defaultAppend(path, line) {
+  mkdirSync(dirname(path), { recursive: true })
+  appendFileSync(path, line)
+}
+
+/**
+ * 타이머가 울릴 때 모델을 부르기 전에 일이 있는지 본다(WP-2331) — LoopDriver 의 wakeCheck 로 넘긴다.
+ * gw-wake-check check <키> 의 첫 줄을 읽는다: "none same <ISO>" 면 그 시각까지(60초~1시간으로 자름) 부르지 않고(none) 다음 시각을 gw-status IDLE 로 보고,
+ * "work …"·"unknown …"·빈 출력·모르는 낱말·시간 초과·실행 실패·throw 는 모두 믿지 않고 깨운다(work) — 일을 놓치는 것이 헛도는 것보다 나쁘다.
+ * agentDir(AI 폴더)이 없으면 판정할 수 없어 스크립트를 부르지 않고 work. 결과는 감시 창과 같은 형식(wakecheck <키> <결과> <나머지>)으로 events.log 에 남긴다.
+ * queue: 반복 인자의 --queue 라벨(없으면 undefined). 판정기·기록(gw-clear-mark·record --pending)은 AI 폴더에 저장한 라벨(agent-home get queue)로
+ *   지문을 만드므로, 인자 라벨이 그것과 다르면 지문이 대기열 이슈를 보지 못한다 — 그때는 판정을 믿지 않고 work(queue-mismatch).
+ * none 이어도 gw-status 가 DRAIN·RESTART 를 돌려주면 work 로 바꾼다 — 모델이 깨어나 GW-NEXT-CHECK none 으로 끝내야 구동기가 멈춘다
+ *   (안 깨우면 강제 깨움 6시간 뒤까지 꺼지지 않는다).
+ * exec(cmd, args, { timeoutMs, env }) → Promise<{ code, stdout }>, appendLog(path, line) 은 테스트용 주입 자리다.
+ */
+export async function wakeCheck({ scriptsDir, agentDir, projectKey, queue, exec = execCommand, timeoutMs = WAKE_CHECK_TIMEOUT_MS, now = () => Date.now(), appendLog = defaultAppend }) {
+  if (!agentDir) return { action: 'work', reason: 'no-agent-dir' }
+  const deadline = now() + timeoutMs
+  const left = () => Math.max(1, deadline - now())
+  // 기록 한 줄 — 나머지가 비면 끝 공백 없이(감시 창의 note 와 같다).
+  const log = (word, rest) => {
+    try {
+      appendLog(agentDir + '/state/events.log', 'wakecheck ' + projectKey + ' ' + word + (rest ? ' ' + rest : '') + '\n')
+    } catch {
+      // 기록은 덤이다.
+    }
+  }
+  const work = (reason, word, rest) => {
+    log(word, rest)
+    return { action: 'work', reason }
+  }
+  try {
+    const r = await exec(scriptsDir + '/gw-wake-check', ['check', projectKey], { timeoutMs: left(), env: { GENIA_WORKS_AGENT_DIR: agentDir } })
+    // 실행 실패도 null 이지만 구분하지 않는다 — 어느 쪽이든 판정을 못 얻었다.
+    if (r.code === null) return work('timeout', 'unknown', 'timeout')
+    const line = String(r.stdout ?? '').split(/\r?\n/)[0].trim()
+    const words = line.split(/\s+/)
+    if (words[0] === 'none') {
+      const at = Date.parse(words[2] ?? '')
+      const delayMs = Number.isNaN(at) ? DEFAULT_DELAY_MS : clampDelay(at - now())
+      const nextCheckAt = new Date(now() + delayMs).toISOString()
+      // 대기열 라벨 비교는 none 일 때만 한다 — work 면 어차피 부른다(빈 주기마다 프로세스 하나를 아낀다).
+      if (queue !== undefined) {
+        const q = await exec(scriptsDir + '/agent-home', [agentDir, 'get', 'queue'], { timeoutMs: left() })
+        // 저장한 적이 없으면(종료 1) 판정기도 빈 라벨로 본다 — 같은 기준으로 비교한다.
+        const saved = q.code === 0 ? String(q.stdout ?? '').split(/\r?\n/)[0] : ''
+        if (q.code === null || saved !== queue) return work('queue-mismatch', 'unknown', 'queue-mismatch')
+      }
+      // 다음 확인 시각을 서버에 알린다. 보고가 실패·throw 해도 판정은 none 을 유지한다(로그도 한 줄).
+      // 다만 서버가 DRAIN·RESTART 를 돌려주면 모델을 깨워 멈추게 한다(위 설명).
+      let desired = ''
+      try {
+        const st = await exec(scriptsDir + '/gw-status', ['IDLE', '', nextCheckAt], { timeoutMs: left() })
+        desired = stopState(st?.stdout)
+      } catch {
+        // 보고는 덤이다.
+      }
+      if (desired) return work('status ' + desired, 'work', 'status-' + desired)
+      log('none', words.slice(1).join(' '))
+      return { action: 'none', delayMs, reason: 'same', nextCheckAt }
+    }
+    if (words[0] === 'work' || words[0] === 'unknown') return work(line, words[0], words.slice(1).join(' '))
+    return work('unknown-output', 'unknown', line)
+  } catch {
+    return work('error', 'unknown', 'error')
+  }
+}
+
+/** 판정 결과(LoopDriver onWakeCheck)를 사람에게 보일 한 줄로 — 키 값은 담지 않는다. */
+export function wakeCheckMessage(result) {
+  if (result.action === 'none') return '바뀐 것이 없어 부르지 않습니다 — ' + Math.round(result.delayMs / 60000) + '분 뒤 다시 판정'
+  return '깨우기 판정 ' + (result.reason ?? '') + ' — work-loop 를 부릅니다'
 }
 
 /** none 확인 결정(LoopDriver onDecision)을 사람에게 보일 한 줄로 — genia 알림·Codex 구동기 로그가 같은 문구를 쓴다. 키 값은 담지 않는다. */
@@ -392,6 +522,21 @@ export function watchEvents({
       child = undefined
     },
   }
+}
+
+/** work-loop 인자의 --queue 라벨 — 「--queue "AI 개발팀"」·「--queue 라벨」. 없으면 undefined(판정의 대기열 비교에 쓴다, WP-2331). */
+export function queueOf(args) {
+  const m = /(?:^|\s)--queue\s+(?:"([^"]*)"|(\S+))/.exec(String(args ?? ''))
+  return m ? (m[1] ?? m[2]) : undefined
+}
+
+/**
+ * 프로세스 인자(argv 배열)의 --queue 라벨 — 바깥 구동기는 셸이 따옴표를 풀어 넘긴 「AI 개발팀」을 한 원소로 받는데, 이어 붙인 문자열에서는
+ * 경계가 사라져 queueOf 가 「AI」만 읽는다. 원소로 --queue 가 있으면 다음 원소, 없으면(인자 전체를 한 문자열로 받음) 이어 붙인 문자열을 queueOf 로 읽는다.
+ */
+export function queueOfArgv(argv) {
+  const i = argv.indexOf('--queue')
+  return i >= 0 ? (argv[i + 1] ?? '') : queueOf(argv.join(' '))
 }
 
 /** /gw-loop 인자의 첫 단어(프로젝트 키) — 알림 감시가 그 프로젝트만 보게. 키 형식이 아니면 undefined. */

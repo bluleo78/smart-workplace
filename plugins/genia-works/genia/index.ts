@@ -22,6 +22,9 @@ import {
   mcpConfig,
   projectKeyOf,
   promptHasSecret,
+  queueOf,
+  wakeCheck,
+  wakeCheckMessage,
   toolBlockReason,
   watchEvents,
 } from './loop.js'
@@ -101,6 +104,8 @@ export default function (genia: any) {
 
   // ---- 반복·깨우기
   let lastText = ''
+  // 판정(WP-2331)은 AI 폴더가 있을 때만 — 판정기가 그 폴더의 스냅샷을 본다.
+  const agentDir = process.env.GENIA_WORKS_AGENT_DIR
   const driver = new LoopDriver({
     run: (args: string) => {
       // 쉬는 세션에 실행을 넣는다 — /skill:work-loop 은 스킬 펼치기가 필요해 expandPromptTemplates 를 켠다.
@@ -115,6 +120,18 @@ export default function (genia: any) {
       if (shuttingDown) return
       ctxRef?.ui?.notify?.(noneDecisionMessage(d), d.action === 'none' ? 'warning' : 'info')
     },
+    // 타이머가 깨울 때 일이 있는지 먼저 판정한다(WP-2331) — 빈 주기에 work-loop 를 부르지 않는다. AI 폴더가 없으면 판정 없이 예전처럼 부른다.
+    // 프로젝트 키는 타이머 시점의 인자에서 읽는다.
+    wakeCheck: agentDir
+      ? () => wakeCheck({ scriptsDir: scripts, agentDir, projectKey: projectKeyOf(driver.args), queue: queueOf(driver.args) })
+      : undefined,
+    // work 는 곧 부르므로 알리지 않고, none(빈 주기)일 때만 알린다.
+    onWakeCheck: agentDir
+      ? (r: { action: string }) => {
+          if (shuttingDown || r.action !== 'none') return
+          ctxRef?.ui?.notify?.(wakeCheckMessage(r as Parameters<typeof wakeCheckMessage>[0]), 'info')
+        }
+      : undefined,
   })
 
   // 알림 감시(loop.js watchEvents) — 띄우기·줄 나누기·재시작·그룹째 끝내기는 Codex 구동기와 같은 것을 쓴다.
