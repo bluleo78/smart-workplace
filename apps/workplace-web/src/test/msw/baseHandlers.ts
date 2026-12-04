@@ -8,6 +8,7 @@ import type { TokenResponse, UserResponse } from '@/types/auth'
 import type { RoleResponse } from '@/types/role'
 
 import { createTokenResponse, createUser } from '../../../e2e/factories/auth.factory'
+import { NOT_CONNECTED_DEVELOPMENT } from '../../../e2e/factories/issueDevelopment.factory'
 import { defaultRelationTypes } from '../../../e2e/factories/issueRelation.factory'
 import { createMailSettings } from '../../../e2e/factories/mailSettings.factory'
 import { createMailSignature } from '../../../e2e/factories/mailSignature.factory'
@@ -166,6 +167,8 @@ export const shellHandlers = [
   http.get(`${API}/projects/:key/issues/:n/recurrence/agents`, () => HttpResponse.json([])),
   // 이슈 상세 「시간」 절의 작업 기록(WP-2306) — 레일이 늘 부른다. 기본은 기록 없음.
   http.get(`${API}/projects/:key/issues/:n/worklogs`, () => HttpResponse.json([])),
+  // 이슈 상세 「개발」 탭의 GitLab 개발 정보(WP-2341) — 활동 섹션이 늘 부른다. 기본은 연결 안 됨(탭 없음).
+  http.get(`${API}/projects/:key/issues/:n/development`, () => HttpResponse.json(NOT_CONNECTED_DEVELOPMENT)),
   http.get(`${API}/mail/accounts/:id/folders`, () => HttpResponse.json([])),
   http.get(`${API}/me/dashboard`, () => HttpResponse.json({ widgets: [], version: 0 })),
   http.get(`${API}/me/mail-summary`, () => HttpResponse.json({ unreadCount: 0, recent: [] })),

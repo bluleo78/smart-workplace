@@ -1,6 +1,7 @@
 // 활동 섹션 — 코멘트(기록)와 이력(변경 이력)을 탭으로 묶는다.
-// 무엇을: "활동" 섹션 레이블 + shadcn Tabs [코멘트|이력] 전환, 기본 코멘트. 장식 이모지 미사용(디자인 시스템 §7.3).
+// 무엇을: "활동" 섹션 레이블 + shadcn Tabs [코멘트|이력|개발] 전환, 기본 코멘트. 장식 이모지 미사용(디자인 시스템 §7.3).
 // 왜: 활동 로그를 사이드바에서 본문 탭으로 이동(업계 표준), 속성 접근 방해 제거(#343).
+// WP-2341: 「개발」 탭 — 프로젝트가 GitLab 과 연결돼 있을 때만 보이고, 이슈 키가 든 MR·브랜치·커밋을 건수와 함께 보인다.
 // WP-1016: 탭 오른쪽 「오래된 순 / 최신순」 — 두 탭에 같이 적용되고 앱 전체 설정으로 기억한다. 지금 순서가 늘 글자로 보이게 두 버튼을 다 드러낸다.
 
 import { useState } from 'react';
@@ -10,10 +11,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { ActivityOrder } from '@/lib/activityOrder';
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles';
 
+import { useIssueDevelopment } from '../../../hooks/queries/useIssueDevelopment';
 import type { IssueCommentResponse, IssueHistoryEntry, IssueScheduleSource } from '../../../types/issue';
 import { useActivityOrder } from '../hooks/useActivityOrder';
 import { IssueActivityTimeline } from './IssueActivityTimeline';
 import { IssueCommentList } from './IssueCommentList';
+import { developmentCount } from './issueDevelopmentLabels';
+import { IssueDevelopmentTab } from './IssueDevelopmentTab';
 
 const ORDER_OPTIONS: { value: ActivityOrder; label: string }[] = [
   { value: 'oldest', label: '오래된 순' },
@@ -66,15 +70,22 @@ export function IssueBodyTabs({
   // linkedCommentId 는 목록이 처리하면 부모가 비우므로, 남아 있는 동안만 렌더 중에 탭을 맞춘다.
   const [tab, setTab] = useState('comments');
   if (linkedCommentId != null && tab !== 'comments') setTab('comments');
+  // 개발 정보 — 조회 중·오류·미연결이면 data 가 없거나 connected 가 false 라 탭을 그리지 않는다(다른 탭엔 영향 없음).
+  const { data: development } = useIssueDevelopment(projectKey, issueNumber);
+  const devData = development?.connected ? development : null;
+  const devCount = devData ? developmentCount(devData) : 0;
+  // 개발 탭을 보던 중 연결이 끊기거나 응답이 사라지면 코멘트 탭으로 보인다 — 숨은 탭의 내용을 가리키지 않게 보이는 탭 값만 파생한다(상태는 그대로 두고, 다시 연결되면 개발 탭으로 돌아온다).
+  const activeTab = tab === 'development' && !devData ? 'comments' : tab;
   return (
     // 활동 섹션 — 코멘트/이력 탭을 감싸는 레이블(본문·하위 태스크와 동일 heading-group 토큰).
     <section aria-label="활동" className="space-y-2">
       <h2 className="text-base leading-6 font-medium">활동</h2>
-      <Tabs value={tab} onValueChange={setTab} className="w-full">
+      <Tabs value={activeTab} onValueChange={setTab} className="w-full">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <TabsList>
             <TabsTrigger value="comments">코멘트</TabsTrigger>
             <TabsTrigger value="activity">이력</TabsTrigger>
+            {devData && <TabsTrigger value="development">개발{devCount > 0 ? ` ${devCount}` : ''}</TabsTrigger>}
           </TabsList>
           {/* 정렬 선택 — 타임라인 줌(일·주·월)과 같은 눌림 버튼 묶음. */}
           <div className="flex items-center gap-1" role="group" aria-label="활동 정렬" data-testid="activity-order">
@@ -122,6 +133,11 @@ export function IssueBodyTabs({
             createdAt={createdAt}
           />
         </TabsContent>
+        {devData && (
+          <TabsContent value="development" className="pt-4">
+            <IssueDevelopmentTab data={devData} order={order} />
+          </TabsContent>
+        )}
       </Tabs>
     </section>
   );
