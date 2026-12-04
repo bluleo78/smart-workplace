@@ -9,6 +9,7 @@ import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
+import static com.workplace.jooq.Tables.WORKFLOW_RUN_EVENT;
 import static com.workplace.jooq.Tables.WORKFLOW_VERSION;
 import static org.jooq.impl.DSL.coalesce;
 import static org.jooq.impl.DSL.count;
@@ -29,8 +30,11 @@ import com.workplace.issue.dto.AiTaskCounts;
 import com.workplace.issue.dto.AiTaskCursor;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.repository.KeysetSeek.SeekKey;
+import com.workplace.issue.workflow.domain.RunState;
+import com.workplace.issue.workflow.repository.WorkflowRunRepository;
 import com.workplace.jooq.tables.NodeRun;
 import com.workplace.jooq.tables.WorkflowRun;
+import com.workplace.jooq.tables.WorkflowRunEvent;
 import com.workplace.jooq.tables.WorkflowVersion;
 import com.workplace.user.dto.UserKind;
 import java.time.Instant;
@@ -48,6 +52,7 @@ import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record1;
+import org.jooq.Select;
 import org.jooq.SelectConditionStep;
 import org.jooq.SelectField;
 import org.jooq.SortField;
@@ -148,6 +153,12 @@ public class AiTaskRepository {
     }
   }
 
+  /**
+   * agentState 필터 값 「조치 필요」(WP-2362) — 작업 상태가 아니라 멈춘 워크플로우 실행(SUSPENDED)에서 판정하므로 {@link
+   * AgentWorkState} 에 없고, 목록 필터·서비스 파라미터 거름이 이 값을 따로 통과시킨다.
+   */
+  public static final String ACTION_REQUIRED = "ACTION_REQUIRED";
+
   /** 에픽 유형 이름 — 묶음 키 판정에 쓴다(ISSUE_TYPE_DEF.NAME). */
   private static final String EPIC = "EPIC";
 
@@ -223,6 +234,16 @@ public class AiTaskRepository {
      */
     final Condition turnOnly;
 
+    /**
+     * 조치 필요(WP-2362) — 활성 실행이 SUSPENDED(멈춤)이고 이 범위에서 보이는 이슈의 멈춘 시각(없으면 NULL). 멈춘 시각 = 지금 노드 가장 최근
+     * 방문의 멈춤 이벤트 시각(없으면 방문 진입 시각). 사람 차례와 같은 이유로 agent_work 행이 없어도 목록·건수에 싣도록 실행 위치로 계산하고, 범위 판정을
+     * 서브쿼리 안에 두어 open·done·정렬이 같은 값을 쓴다.
+     */
+    final Field<OffsetDateTime> suspAt;
+
+    /** 조치 필요가 이 범위에서 보이는지 — suspAt 이 있으면 참. 살아 있는 AI 작업·사람 차례보다 우선해 모든 상태 칩에서 빠진다. */
+    final Condition liveSusp;
+
     /** 진행 중 상태 묶음 키 → 그 상태들 중 하나인 진행 중 작업이 있는지. */
     final Map<String, Field<Boolean>> liveIn = new LinkedHashMap<>();
 
@@ -267,6 +288,8 @@ public class AiTaskRepository {
               ? DSL.trueCondition()
               : issueMine(callerId).or(DSL.val(callerId).eq(DSL.any(HT_NODE.ASSIGNEE_IDS)));
       cols.add(humanTurn(HT_NODE.ENTERED_AT, turnScope).asField("w_turn_at"));
+      // 조치 필요(WP-2362) — 멈춘 실행도 같은 범위로 한 번만 계산한다.
+      cols.add(suspendedAt(turnScope).asField("w_susp_at"));
       addDone(cols, "all", ended, withDoneIds);
       addDone(cols, "human", ended.and(human), withDoneIds);
       if (!all) addDone(cols, "my", ended.and(mine), withDoneIds);
@@ -292,7 +315,9 @@ public class AiTaskRepository {
                           inner
                               .field("w_cnt", Integer.class)
                               .gt(0)
-                              .or(inner.field("w_turn_at", OffsetDateTime.class).isNotNull())))
+                              .or(inner.field("w_turn_at", OffsetDateTime.class).isNotNull())
+                              // 멈춘 실행(조치 필요)도 작업 기록 없이 행을 남긴다(WP-2362).
+                              .or(inner.field("w_susp_at", OffsetDateTime.class).isNotNull())))
               .as("aw");
       Condition agentAssignedCol = DSL.condition(table.field("w_agent_assigned", Boolean.class));
       issueMine =
@@ -306,6 +331,8 @@ public class AiTaskRepository {
       turnAt = table.field("w_turn_at", OffsetDateTime.class);
       liveTurn = turnAt.isNotNull();
       turnOnly = liveTurn.and(hasLiveCol.isDistinctFrom(true));
+      suspAt = table.field("w_susp_at", OffsetDateTime.class);
+      liveSusp = suspAt.isNotNull();
       liveStale = withLiveStale ? table.field("w_live_stale", Boolean.class) : null;
       allDoneAt = table.field("w_all_done_at", OffsetDateTime.class);
       humanDoneAt = table.field("w_human_done_at", OffsetDateTime.class);
@@ -320,7 +347,9 @@ public class AiTaskRepository {
                 Field<Boolean> col = table.field("w_live_" + key, Boolean.class);
                 // 「답변 필요」 묶음에는 사람 차례도 든다 — AI 행 INPUT_REQUIRED 와 겹쳐도 이슈 단위 불리언이라 한 번만 센다.
                 boolean withTurn = liveStateSets.get(key).contains(AgentWorkState.INPUT_REQUIRED);
-                liveIn.put(key, withTurn ? field(DSL.condition(col).or(turnOnly)) : col);
+                // 조치 필요 이슈는 어느 상태 칩에도 들지 않는다 — 「조치 필요」 칩 하나로만 센다(WP-2362).
+                Condition inChip = withTurn ? DSL.condition(col).or(turnOnly) : DSL.condition(col);
+                liveIn.put(key, field(inChip.and(DSL.not(liveSusp))));
               });
     }
 
@@ -352,7 +381,7 @@ public class AiTaskRepository {
     /** 미완료 보기 — 살아 있는 작업이 있고, AI 담당이거나 / 내 이슈에서 사람 작업이 진행 중이거나 / 내 사람 작업이 진행 중. */
     Condition open() {
       Condition c = delegated.or(issueMine.and(DSL.condition(humanLive)));
-      return hasLive().and(all ? c : c.or(DSL.condition(myLive))).or(liveTurn);
+      return hasLive().and(all ? c : c.or(DSL.condition(myLive))).or(liveTurn).or(liveSusp);
     }
 
     /** 완료 보기 — 살아 있는 작업이 없고(미완료와 배타), 근거별 후보 안에 요청한 종료 상태의 종료 작업이 있음. */
@@ -360,18 +389,20 @@ public class AiTaskRepository {
       // 사람 차례인 이슈는 아직 끝난 게 아니므로 완료 보기에서 뺀다(WP-2265).
       return DSL.not(hasLive())
           .and(DSL.not(liveTurn))
+          // 멈춘 실행도 아직 끝난 게 아니다(WP-2362).
+          .and(DSL.not(liveSusp))
           .and(tier(allDoneAt, humanDoneAt, myDoneAt).isNotNull());
     }
 
     /** 대표 종료 작업 id — 살아 있는 작업이 없을 때만(완료 보기 행), 그 밖은 NULL. */
     Field<Long> endedWorkId() {
-      return when(hasLive().or(liveTurn), inline((Long) null, Long.class))
+      return when(hasLive().or(liveTurn).or(liveSusp), inline((Long) null, Long.class))
           .otherwise(tier(allDoneId, humanDoneId, myDoneId));
     }
 
     /** 가족 최근 보고 재료 — 살아 있는 작업의 마지막 보고 시각, 없고 사람 차례만 있으면 그 방문 진입 시각(sortAt 과 같은 기준). */
     Field<OffsetDateTime> liveOrTurnAt() {
-      return when(hasLive(), liveAt).when(turnOnly, turnAt);
+      return when(liveSusp, suspAt).when(hasLive(), liveAt).when(turnOnly, turnAt);
     }
 
     /** 정렬 키 1 — 살아 있는 작업 중 가장 급한 상태의 순위, 없거나 모르는 상태뿐이면 맨 뒤(NO_WORK_RANK). */
@@ -379,15 +410,19 @@ public class AiTaskRepository {
       Field<Integer> last = inline(AgentWorkState.NO_WORK_RANK);
       Field<Integer> base = coalesce(when(hasLive(), liveRank), last);
       // 사람 차례는 「답변 필요」 순위로 끌어올린다(AI 행이 더 급하면 그대로) — 사람이 할 일이 먼저 보이게.
-      return when(
-              turnOnly, DSL.least(base, inline(AgentWorkState.rank(AgentWorkState.INPUT_REQUIRED))))
-          .otherwise(base);
+      // 조치 필요(멈춘 실행)도 같은 순위로 끌어올린다(WP-2362) — 사람이 풀어 줘야 하는 일이라 답변 필요와 같은 급이다. 살아 있는 AI 작업이 있어도
+      // 적용한다.
+      Field<Integer> asked =
+          DSL.least(base, inline(AgentWorkState.rank(AgentWorkState.INPUT_REQUIRED)));
+      return when(liveSusp.or(turnOnly), asked).otherwise(base);
     }
 
     /** 정렬 키 2 — 살아 있는 작업의 마지막 보고 시각, 없으면(완료 보기) 대표 종료 작업의 종료 시각, 그것도 없으면 이슈 수정 시각. */
     Field<OffsetDateTime> sortAt() {
       // AI 작업 없이 사람 차례면 그 방문에 들어온 시각이 마지막 보고 시각이다(AI 행이 있으면 그 보고 시각 — 화면 배지와 같은 쪽).
-      return when(turnOnly, turnAt)
+      // 조치 필요는 멈춘 시각이 최우선(WP-2362) — 살아 있는 AI 작업 보고보다 앞선다.
+      return when(liveSusp, suspAt)
+          .when(turnOnly, turnAt)
           .otherwise(
               coalesce(
                   when(hasLive(), liveAt),
@@ -426,6 +461,50 @@ public class AiTaskRepository {
                 "exists (select 1 from jsonb_array_elements({0} -> 'nodes') as nd(v)"
                     + " where nd.v ->> 'key' = {1} and nd.v ->> 'type' = 'human_task')",
                 HT_VER.MODEL, HT_RUN.CURRENT_NODE));
+  }
+
+  private static final WorkflowRunEvent HT_EV = WORKFLOW_RUN_EVENT.as("ht_ev");
+
+  /** 지금 노드의 가장 최근 방문 번호를 고르는 서브쿼리용 별칭(WP-2362). */
+  private static final NodeRun HT_LATEST = NODE_RUN.as("ht_latest");
+
+  /**
+   * 조치 필요(WP-2362) 서브쿼리 — 바깥 이슈의 실행이 SUSPENDED 이고 이슈가 열려 있으면, 지금 노드의 가장 최근 방문(visit_no 큰 쪽)의 멈춘 시각을
+   * 읽는다: 그 방문에 묶인 멈춤 이벤트(NODE_UNRESPONSIVE·NODE_BLOCKED·NODE_FAILED)의 최근 시각, 없으면(연쇄 한도로 멈춤) 방문 진입
+   * 시각. 활성 실행은 이슈당 하나라 최대 한 행이다. 범위({@code scope})는 사람 차례와 같다. 판정을 SQL 안에 두어 복합 커서·건수가 같은 정의를 쓴다.
+   */
+  private static SelectConditionStep<Record1<OffsetDateTime>> suspendedAtQuery(Condition scope) {
+    Field<OffsetDateTime> lastEventAt =
+        DSL.field(
+            select(max(HT_EV.AT))
+                .from(HT_EV)
+                .where(HT_EV.RUN_ID.eq(HT_RUN.ID))
+                .and(HT_EV.TYPE.in(WorkflowRunRepository.SUSPEND_RULES.keySet()))
+                .and(
+                    DSL.field("{0}->>'nodeRunId'", String.class, HT_EV.PAYLOAD)
+                        .eq(HT_NODE.ID.cast(String.class))));
+    return select(coalesce(lastEventAt, HT_NODE.ENTERED_AT))
+        .from(HT_RUN)
+        .join(HT_NODE)
+        .on(HT_NODE.RUN_ID.eq(HT_RUN.ID))
+        .where(HT_RUN.ISSUE_ID.eq(ISSUE.ID))
+        .and(HT_RUN.STATUS.eq(RunState.SUSPENDED))
+        .and(HT_NODE.NODE_KEY.eq(HT_RUN.CURRENT_NODE))
+        // 가장 최근 방문을 먼저 고른 뒤 그 방문에 범위를 건다 — 범위를 먼저 걸면 내가 옛 방문의 담당이었다는 이유로 범위 밖 멈춤이 새고, 서비스(최근 방문 기준
+        // inCallerScope)와 어긋난다.
+        .and(
+            HT_NODE.VISIT_NO.eq(
+                select(max(HT_LATEST.VISIT_NO))
+                    .from(HT_LATEST)
+                    .where(HT_LATEST.RUN_ID.eq(HT_RUN.ID))
+                    .and(HT_LATEST.NODE_KEY.eq(HT_RUN.CURRENT_NODE))))
+        .and(AgentWorkRepository.issueOpen())
+        .and(scope);
+  }
+
+  /** 멈춘 실행의 최근 방문 한 건만 읽도록 방문 번호 큰 순으로 한 행 — {@link #suspendedAtQuery} 를 스칼라 서브쿼리로 감싼다. */
+  private static Select<Record1<OffsetDateTime>> suspendedAt(Condition scope) {
+    return suspendedAtQuery(scope).orderBy(HT_NODE.VISIT_NO.desc(), HT_NODE.ID.desc()).limit(1);
   }
 
   /** AI 구성원이 담당자인 이슈(바깥 ISSUE). */
@@ -481,7 +560,9 @@ public class AiTaskRepository {
             active.isEmpty() ? Map.of() : Map.of(FILTER, active),
             !terminal.isEmpty(),
             true);
-    Condition where = facetCondition(callerId, q).and(viewCondition(w, active, terminal));
+    boolean actionRequired = q.agentStates() != null && q.agentStates().contains(ACTION_REQUIRED);
+    Condition where =
+        facetCondition(callerId, q).and(viewCondition(w, active, terminal, actionRequired));
 
     var selfType = ISSUE_TYPE_DEF.as("ai_self_type");
     var parent = ISSUE.as("ai_parent");
@@ -819,6 +900,8 @@ public class AiTaskRepository {
     var r =
         dsl.select(
                 count().filterWhere(open),
+                // 조치 필요(WP-2362) — 멈춘 실행. 어느 상태 칩에도 들지 않는다.
+                count().filterWhere(open.and(w.liveSusp)),
                 count().filterWhere(open.and(DSL.condition(w.liveIn.get("input_required")))),
                 count().filterWhere(open.and(DSL.condition(w.liveIn.get("review")))),
                 count().filterWhere(open.and(DSL.condition(w.liveIn.get("blocked")))),
@@ -838,7 +921,8 @@ public class AiTaskRepository {
         r.value5(),
         r.value6(),
         r.value7(),
-        r.value8());
+        r.value8(),
+        r.value9());
   }
 
   /** agentState 중 진행 상태. */
@@ -853,13 +937,15 @@ public class AiTaskRepository {
 
   /**
    * 보기 조건(WP-396). 상태 필터가 없으면 미완료 기본 보기. 진행 상태는 그 상태의 진행 중 작업이 있는 미완료 행(w.liveIn[FILTER]), 종료 상태는
-   * 완료 보기이며 둘이 섞이면 OR. 작업 기록이 하나도 없는 이슈는 어느 보기에도 걸리지 않아 목록 밖이다 — AI 작업 범위(DELEGATED·ASSISTED)도 이 보기
-   * 조건 안에 있다.
+   * 완료 보기이며 둘이 섞이면 OR. 조치 필요(ACTION_REQUIRED, WP-2362)는 멈춘 실행이 있는 미완료 행이고 역시 OR 로 더해진다. 작업 기록이 하나도
+   * 없는 이슈는 어느 보기에도 걸리지 않아 목록 밖이다 — AI 작업 범위(DELEGATED·ASSISTED)도 이 보기 조건 안에 있다.
    */
   private static Condition viewCondition(
-      WorkSummary w, List<String> active, List<String> terminal) {
-    if (active.isEmpty() && terminal.isEmpty()) return w.open();
+      WorkSummary w, List<String> active, List<String> terminal, boolean actionRequired) {
+    // 조치 필요만 요청해도(진행·종료 상태 없음) 기본 보기로 떨어지지 않는다(WP-2362).
+    if (active.isEmpty() && terminal.isEmpty() && !actionRequired) return w.open();
     Condition c = DSL.falseCondition();
+    if (actionRequired) c = c.or(w.open().and(w.liveSusp));
     if (!active.isEmpty()) c = c.or(w.open().and(DSL.condition(w.liveIn.get(FILTER))));
     if (!terminal.isEmpty()) c = c.or(w.done());
     return c;

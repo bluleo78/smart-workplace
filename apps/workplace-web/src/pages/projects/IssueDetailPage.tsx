@@ -33,6 +33,7 @@ import { focusRow } from '@/hooks/useListFocusRescue';
 import { appUrl, issuePath } from '@/lib/appUrl';
 import { hasIssueChatParam, ISSUE_CHAT_OPEN, ISSUE_CHAT_PARAM } from '@/lib/issueChatParam';
 import { commentIdFromHash } from '@/lib/issueCommentLink';
+import { isClosedStatus } from '@/lib/issueGrouping';
 import { projectIssuesPath } from '@/lib/projectTabPaths';
 import type { ShareTarget } from '@/lib/shareTarget';
 import { cn } from '@/lib/utils';
@@ -78,6 +79,7 @@ import { CommentLockedNotice } from './components/IssueCommentList';
 import { IssuePropertyRail } from './components/IssuePropertyRail';
 import { IssueReporterField } from './components/IssueReporterField';
 import { IssueWorkflowBanner } from './components/IssueWorkflowBanner';
+import { IssueWorkflowSuspendedBanner } from './components/IssueWorkflowSuspendedBanner';
 import { IssueMobilePropertyChips } from './components/mobile/IssueMobilePropertyChips';
 import { PersonCardAssignHost } from './components/PersonCardAssignHost';
 import { SaveAsTemplateDialog } from './components/SaveAsTemplateDialog';
@@ -658,6 +660,14 @@ export default function IssueDetailPage() {
                   onLeave={focusTitle}
                 />
               )}
+              {/* 워크플로우 조치 필요 배너(WP-2362) — 실행이 멈췄을 때만. 사람 차례 배너와 상태가 배타라 겹치지 않는다. 권한·닫힘 규칙은 AI 작업 단계 카드와 같다. */}
+              <IssueWorkflowSuspendedBanner
+                issueId={summary.id}
+                projectKey={key}
+                canEdit={canEditWorkflow}
+                isManager={canManageWorkflow}
+                closed={isClosedStatus(summary.status)}
+              />
               {/* AI 진행(WP-1079) — 제목 아래·AI 현황 요약 위. 진행 중 작업이 없으면 스스로 숨고, 비서 가용성과 무관(작업은 구성원이 보고했다).
                   답변 필요 배지가 이슈 채팅을 연다(옛 질문 카드 대체). 모바일은 좁은 폭에 맞춰 작업자마다 여러 줄로 쌓는다. */}
               <AgentWorkCard list={summary.agentWork} onOpenChat={openChat} stacked={isMobile} />

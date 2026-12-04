@@ -1,12 +1,14 @@
 // AI 작업 진행 표시 부품(WP-377) — 상태 배지·도구 칩·진행률·마지막 보고. 계산은 lib/agentWork.ts 에 있다.
 import { AlertTriangle, Clock } from 'lucide-react'
+import { Link } from 'react-router-dom'
 
 import { AiSignalBadge } from '@/components/ai/AiSignalBadge'
 import { relTime } from '@/components/ai/relTime'
 import { Badge } from '@/components/ui/badge'
-import { AGENT_STATE_LABEL, agentStateTone, agentToolLabel, nextRunLabel, OVERDUE_TOOLTIP, progressView, STALE_TOOLTIP } from '@/lib/agentWork'
+import { ACTION_REQUIRED_LABEL, AGENT_STATE_LABEL, type AgentDisplayState, agentStateTone, agentToolLabel, nextRunLabel, OVERDUE_TOOLTIP, progressView, STALE_TOOLTIP } from '@/lib/agentWork'
 import { cn } from '@/lib/utils'
-import type { AgentWorkState, AgentWorkView } from '@/types/issue'
+import { RUN_STATUS_TONE } from '@/lib/workflow'
+import type { AgentWorkView } from '@/types/issue'
 
 /** AI 진행 배지 — 톤은 agentStateTone: 사람이 할 일은 AI 판단신호 action(채움), 작업 중 info, 차단됨 경고, 완료 성공·실패 위험(WP-396), 그 외(일시 중지·시작 전·취소·반려)는 흐린 윤곽. */
 export function AgentStateBadge({
@@ -17,7 +19,7 @@ export function AgentStateBadge({
   suffix,
   'data-testid': testId,
 }: {
-  state: AgentWorkState | 'NOT_STARTED'
+  state: AgentDisplayState
   /** 주면 칩이 그 경로로 가는 링크가 된다 — 어느 상태에 줄지는 호출부가 정한다(예: 「답변 필요」만 이슈 챗 딥링크). */
   to?: string
   /** 주면 칩이 버튼이 된다 — 같은 화면 안에서 여는 동작(이슈 상세 AI 진행 칸의 「답변 필요」 → 채팅 드로워, WP-1079). AI 신호 톤(action·info)만. */
@@ -28,6 +30,17 @@ export function AgentStateBadge({
   suffix?: string
   'data-testid'?: string
 }) {
+  // 조치 필요(WP-2362) — AI 작업 상태가 아니라 멈춘 워크플로우 실행이라 AGENT_STATE_LABEL·톤 표에 없고, 실행 상태 SUSPENDED 와 같은 빨간 톤으로 직접 그린다.
+  if (state === 'ACTION_REQUIRED') {
+    const text = suffix ? `${ACTION_REQUIRED_LABEL} ${suffix}` : ACTION_REQUIRED_LABEL
+    const cls = cn('hover:opacity-90', RUN_STATUS_TONE.SUSPENDED)
+    return (
+      // asChild — 링크가 있을 때만 Badge 가 Link 로 그려진다(title·testid 는 Slot 이 Link 에 넘긴다).
+      <Badge variant="outline" className={cls} title={hint} data-testid={testId} asChild={!!to}>
+        {to ? <Link to={to}>{text}</Link> : text}
+      </Badge>
+    )
+  }
   const label = suffix ? `${AGENT_STATE_LABEL[state]} ${suffix}` : AGENT_STATE_LABEL[state]
   const tone = agentStateTone(state)
   if (tone === 'action' || tone === 'info') return <AiSignalBadge variant={tone} to={to} onClick={onClick} reason={hint} data-testid={testId}>{label}</AiSignalBadge>

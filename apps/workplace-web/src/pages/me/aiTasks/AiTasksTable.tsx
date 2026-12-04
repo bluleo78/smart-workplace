@@ -22,7 +22,7 @@ import { IssueStatusIcon } from '@/components/issues/IssueStatusIcon'
 import { ParentChip } from '@/components/issues/ParentChip'
 import { IssueTypeBadge } from '@/components/issueTypes/IssueTypeBadge'
 import { AssigneeAvatar } from '@/components/users/UserAvatar'
-import { agentToolLabel, displayState, humanTurnNote, humanTurnOnly, primaryWork, progressView, stateLinkPath } from '@/lib/agentWork'
+import { agentToolLabel, displayState, humanTurnOnly, primaryWork, progressView, reportLine, stateLinkPath } from '@/lib/agentWork'
 import { LIST_HEAD_CELL_CLASS } from '@/lib/listStyles'
 import { splitByProject } from '@/lib/projectRuns'
 import { isInactiveUser, withInactiveSuffix } from '@/lib/userStatus'
@@ -82,13 +82,14 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
   const w = primaryWork(it.agentWork)
   const state = displayState(it)
   const to = stateLinkPath(it, state)
-  // 사람 차례만 있는 행(WP-2265) — 최근 보고·마지막 보고를 workflowTurn 으로 채운다(진행률·에이전트 유형은 비움).
-  const turn = humanTurnOnly(it)
-  const note = turn ? humanTurnNote(turn) : w?.note
+  // 최근 보고·마지막 보고 — 조치 필요 행(WP-2362)은 멈춘 까닭·시각, 사람 차례만 있는 행(WP-2265)은 workflowTurn(진행률·에이전트 유형은 비움).
+  // 살아 있는 AI 작업이 있어도 조치 필요가 우선이며 진행률·에이전트 유형 칸은 그 작업 그대로다.
+  const { note, lastAt } = reportLine(it)
   return (
     <>
       <td>
-        {/* 배지 두 벌 — 진행률 칸이 보이는 폭은 상태만, 진행률 칸이 숨는 좁은 폭은 「작업 중 64%」처럼 진행률을 합친 배지(WP-917). */}
+        {/* 배지 두 벌 — 진행률 칸이 보이는 폭은 상태만, 진행률 칸이 숨는 좁은 폭은 「작업 중 64%」처럼 진행률을 합친 배지(WP-917).
+            조치 필요는 AI 작업 진행률과 무관한 멈춤이라 진행률을 붙이지 않는다(WP-2362). */}
         {state ? (
           <>
             <span className="hidden @min-[53.25rem]/ai:inline-flex">
@@ -98,7 +99,7 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
               <AgentStateBadge
                 state={state}
                 to={to}
-                suffix={w ? progressView(w)?.text : undefined}
+                suffix={w && state !== 'ACTION_REQUIRED' ? progressView(w)?.text : undefined}
                 data-testid={`${tid}-state-compact`}
               />
             </span>
@@ -122,9 +123,9 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
       <td className={TOOL_COL_CLASS}>{w?.tool ? <AgentToolChip tool={w.tool} className="max-w-full" data-testid={`${tid}-tool`} /> : DASH}</td>
       {/* 가족 머리 행은 하위까지 본 가장 최근 보고 시각·정체 여부로 보인다(WP-1800). */}
       <td>
-        {turn ? (
-          <span className="text-xs text-muted-foreground" title={`마지막 보고 ${relTime(turn.enteredAt)}`} data-testid={`${tid}-last`}>
-            {relTime(turn.enteredAt)}
+        {lastAt ? (
+          <span className="text-xs text-muted-foreground" title={`마지막 보고 ${relTime(lastAt)}`} data-testid={`${tid}-last`}>
+            {relTime(lastAt)}
           </span>
         ) : w && w.state !== 'SUBMITTED' ? <AgentLastReport w={familyLastReport(it, w)} data-testid={`${tid}-last`} /> : DASH}
       </td>

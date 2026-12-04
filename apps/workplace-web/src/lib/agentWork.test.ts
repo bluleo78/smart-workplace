@@ -64,6 +64,15 @@ describe('displayState', () => {
     expect(displayState({ assignees: [agent], status: 'TODO', agentWork: [w('SUBMITTED', { tool: null })] })).toBe('SUBMITTED'))
   it('종료 작업이 대표면(완료 보기) 그 종료 상태', () =>
     expect(displayState({ assignees: [agent], status: 'DONE', agentWork: [w('COMPLETED')] })).toBe('COMPLETED'))
+  it('멈춘 실행(workflowSuspended)이 있으면 대표 작업보다 먼저 조치 필요(WP-2362)', () =>
+    expect(
+      displayState({
+        assignees: [agent],
+        status: 'TODO',
+        agentWork: [w('WORKING')],
+        workflowSuspended: { nodeKey: 'n', nodeName: '구현', suspendReason: null, suspendedAt: '2026-12-04T00:00:00Z' },
+      }),
+    ).toBe('ACTION_REQUIRED'))
   it('작업 있으면 대표 상태', () => expect(displayState({ assignees: [agent], status: 'TODO', agentWork: [w('BLOCKED')] })).toBe('BLOCKED'))
 })
 describe('isAgentQuestion', () => {

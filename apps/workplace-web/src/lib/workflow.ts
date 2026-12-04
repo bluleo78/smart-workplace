@@ -8,7 +8,11 @@ import { issueKeys } from '@/hooks/queries/useIssues'
 import { workflowRunKeys } from '@/hooks/queries/workflowRunKeys'
 import { extractApiError, extractApiErrorCode } from '@/lib/api-error'
 
+import type { SuspendReason } from './suspendReason'
 import { useProjectWorkflows, type WorkflowSummary } from './workflows'
+
+// 멈춘 까닭 타입·문구는 의존성 없는 lib/suspendReason 에 있다 — 기존 import 경로가 그대로 되도록 다시 내보낸다(WP-2362).
+export { type SuspendReason, suspendReasonText, UNRESPONSIVE_LABEL } from './suspendReason'
 
 export type RunStatus = 'RUNNING' | 'WAITING' | 'SUSPENDED' | 'COMPLETED' | 'CANCELED'
 
@@ -52,24 +56,6 @@ export interface WorkflowHandoffView {
   comment: string
   /** 의견·질문 본문의 <@id> 를 이름으로 풀 멘션 — 옛 서버 응답엔 없을 수 있다 */
   mentions?: { id: number; name: string; kind: 'HUMAN' | 'AGENT' }[]
-}
-
-/** 멈춘 까닭 — rule 은 어떤 감시·실패가 멈췄는지, message 는 사람에게 보일 설명(없을 수 있다). */
-export interface SuspendReason {
-  rule: 'UNRESPONSIVE' | 'BLOCKED' | 'FAILED' | 'VISIT_LIMIT'
-  message: string | null
-}
-
-/** 담당 AI 반응 없음으로 멈췄을 때 까닭 앞에 붙이는 말머리(까닭 줄·이동 기록 줄 공통). */
-export const UNRESPONSIVE_LABEL = '담당 AI 반응 없음'
-
-/**
- * 멈춘 까닭 줄 문구(WP-2246) — UNRESPONSIVE 면 「담당 AI 반응 없음 — {message}」, 그 밖은 message 그대로.
- * message 가 비면 줄을 그리지 않도록 null 을 돌려준다.
- */
-export function suspendReasonText(reason: SuspendReason | null | undefined): string | null {
-  if (!reason?.message) return null
-  return reason.rule === 'UNRESPONSIVE' ? `${UNRESPONSIVE_LABEL} — ${reason.message}` : reason.message
 }
 
 export interface WorkflowOutcomeView {
@@ -244,6 +230,8 @@ function useIssueWorkflowRefresh(issueId: number, projectKey: string) {
     // 실행 목록·상세·집계와 내 차례도 새로 읽는다(배너·조치로 옮긴 뒤 다른 화면이 낡지 않게).
     qc.invalidateQueries({ queryKey: workflowRunKeys.all })
     qc.invalidateQueries({ queryKey: workflowRunKeys.myTurns() })
+    // AI 위임 작업 목록·건수의 「조치 필요」·「답변 필요」 행도 실행 상태에서 계산하므로 조치·이동 뒤 낡지 않게 함께 새로 읽는다(WP-2362).
+    qc.invalidateQueries({ queryKey: ['ai-tasks'] })
     // 워크플로우 탭의 「진행 중인 실행 N개」·탭 수는 버전 요약(activeRuns)의 합계라 실행이 끝나거나 옮겨지면 같이 낡는다.
     // 이슈 화면은 워크플로우 id 를 모를 수 있어 workflowKeys.versions 모양(['workflows','detail',<id>,'versions'], 길이 4)만 고른다.
     // 길이 5 인 버전 본문(workflowKeys.version)과 정의 상세는 불변·무관해 다시 읽지 않는다.

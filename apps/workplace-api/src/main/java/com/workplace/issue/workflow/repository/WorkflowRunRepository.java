@@ -845,6 +845,102 @@ public class WorkflowRunRepository {
   }
 
   /**
+   * 방문을 멈추는 이벤트 종류(WorkflowRunWriter 의 NODE_UNRESPONSIVE·NODE_BLOCKED·NODE_FAILED 와 같은 문자열,
+   * WP-2362) — 멈춘 까닭(rule)이 이 종류에서 정해지고, AI 위임 작업 목록(AiTaskRepository)의 「조치 필요」 시각도 이 이벤트 시각을 쓴다.
+   */
+  public static final Map<String, String> SUSPEND_RULES =
+      Map.of(
+          "NODE_UNRESPONSIVE", "UNRESPONSIVE",
+          "NODE_BLOCKED", "BLOCKED",
+          "NODE_FAILED", "FAILED");
+
+  /** 멈춘 실행에 멈춤 이벤트가 없을 때(연쇄 방문 한도로 멈춤)의 rule — WorkflowRunViews.suspendReason 도 이 값을 쓴다. */
+  public static final String VISIT_LIMIT_RULE = "VISIT_LIMIT";
+
+  /**
+   * 이슈들의 멈춘 실행(WP-2362) — 실행이 SUSPENDED 이고 이슈가 종료되지 않은 것의 지금 노드 가장 최근 방문을 이슈 id 로 모아 읽는다. 이슈당 활성
+   * 실행은 하나(부분 유일 색인)라 이슈마다 최대 한 건이다. 멈춘 까닭(rule)은 그 방문의 가장 최근 멈춤 이벤트 종류(없으면 VISIT_LIMIT — {@code
+   * WorkflowRunViews.suspendReason} 과 같은 규칙), 멈춘 시각은 그 이벤트 시각(없으면 방문 진입 시각)이다. 목록
+   * 쿼리(AiTaskRepository)의 조치 필요 판정과 같은 정의이며, 이벤트는 페이지 단위로 한 번에 읽는다. 노드 이름은 게시본 모델의 노드에서 읽고(없으면
+   * null) message 는 방문 error 다.
+   */
+  public Map<Long, SuspendedRunRow> findSuspendedByIssueIds(Collection<Long> issueIds) {
+    Map<Long, SuspendedRunRow> out = new LinkedHashMap<>();
+    if (issueIds == null || issueIds.isEmpty()) return out;
+    // 모델의 지금 노드 이름 — 노드가 없거나 이름이 문자열이 아니면 NULL.
+    Field<String> nodeName =
+        DSL.field(
+            "(select nd.v ->> 'name' from jsonb_array_elements({0} -> 'nodes') as nd(v)"
+                + " where nd.v ->> 'key' = {1} limit 1)",
+            String.class, WORKFLOW_VERSION.MODEL, WORKFLOW_RUN.CURRENT_NODE);
+    // 지금 노드의 가장 최근 방문만 읽도록 방문 번호 최댓값을 구하는 서브쿼리용 별칭 — 방문이 많아도 방문·이벤트를 다 읽지 않는다.
+    var latest = NODE_RUN.as("latest_visit");
+    var rows =
+        dsl.select(
+                WORKFLOW_RUN.ISSUE_ID,
+                WORKFLOW_RUN.ID,
+                NODE_RUN.ID,
+                NODE_RUN.NODE_KEY,
+                NODE_RUN.ASSIGNEE_IDS,
+                NODE_RUN.ENTERED_AT,
+                NODE_RUN.ERROR,
+                nodeName)
+            .from(WORKFLOW_RUN)
+            .join(NODE_RUN)
+            .on(NODE_RUN.RUN_ID.eq(WORKFLOW_RUN.ID))
+            .join(WORKFLOW_VERSION)
+            .on(WORKFLOW_VERSION.ID.eq(WORKFLOW_RUN.WORKFLOW_VERSION_ID))
+            .join(ISSUE)
+            .on(ISSUE.ID.eq(WORKFLOW_RUN.ISSUE_ID))
+            .where(WORKFLOW_RUN.ISSUE_ID.in(issueIds))
+            .and(WORKFLOW_RUN.STATUS.eq(RunState.SUSPENDED))
+            .and(NODE_RUN.NODE_KEY.eq(WORKFLOW_RUN.CURRENT_NODE))
+            // 지금 노드의 가장 최근 방문 — AiTaskRepository.suspendedAtQuery 와 같은 조건. (run, node, visit_no) 가
+            // 유일해 이슈당 한 행이다.
+            .and(
+                NODE_RUN.VISIT_NO.eq(
+                    select(max(latest.VISIT_NO))
+                        .from(latest)
+                        .where(latest.RUN_ID.eq(WORKFLOW_RUN.ID))
+                        .and(latest.NODE_KEY.eq(WORKFLOW_RUN.CURRENT_NODE))))
+            .and(ISSUE.STATUS.notIn(IssueStatuses.CLOSED))
+            .fetch();
+    if (rows.isEmpty()) return out;
+    // 방문별 멈춤 이벤트를 한 번에 — id 순으로 읽어 마지막 것이 가장 최근(rule), 시각은 가장 늦은 것.
+    List<Long> runIds = rows.map(x -> x.value2());
+    List<String> visitIds = rows.map(x -> Long.toString(x.value3()));
+    Map<String, String> ruleByVisit = new LinkedHashMap<>();
+    Map<String, OffsetDateTime> atByVisit = new LinkedHashMap<>();
+    dsl.select(payloadNodeRunId(), WORKFLOW_RUN_EVENT.TYPE, WORKFLOW_RUN_EVENT.AT)
+        .from(WORKFLOW_RUN_EVENT)
+        .where(WORKFLOW_RUN_EVENT.RUN_ID.in(runIds))
+        .and(WORKFLOW_RUN_EVENT.TYPE.in(SUSPEND_RULES.keySet()))
+        .and(payloadNodeRunId().in(visitIds))
+        .orderBy(WORKFLOW_RUN_EVENT.ID)
+        .forEach(
+            e -> {
+              ruleByVisit.put(e.value1(), SUSPEND_RULES.get(e.value2()));
+              atByVisit.merge(e.value1(), e.value3(), (a, b) -> a.isAfter(b) ? a : b);
+            });
+    for (var x : rows) {
+      long issueId = x.value1();
+      String visit = Long.toString(x.value3());
+      OffsetDateTime at = atByVisit.getOrDefault(visit, x.value6());
+      out.put(
+          issueId,
+          new SuspendedRunRow(
+              issueId,
+              x.value4(),
+              x.value8(),
+              ruleByVisit.getOrDefault(visit, VISIT_LIMIT_RULE),
+              x.value7(),
+              at.toInstant(),
+              Arrays.asList(x.value5())));
+    }
+    return out;
+  }
+
+  /**
    * 정의의 노드별 활성(RUNNING·WAITING·SUSPENDED) 실행 수(노드 키 → 수, WP-1991). 게시(활성) 버전의 실행만 센다 — 옛 버전 실행은 같은
    * 노드 키여도 다른 모델의 노드라 현재 그래프의 배지로 섞으면 안 된다. 삭제된 이슈의 실행은 세지 않고, 지금 노드가 없는 실행·0 인 노드는 담지 않는다. 목록을 끝까지
    * 읽지 않고 DB 에서 센다.

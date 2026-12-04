@@ -59,13 +59,6 @@ class WorkflowRunViews {
   private final UserRepository userRepository;
   private final WorkflowRunRepository runRepository;
 
-  /** 멈춤 이벤트 종류 → 멈춘 까닭 rule(view suspendReason). */
-  private static final Map<String, String> SUSPEND_RULES =
-      Map.of(
-          WorkflowRunWriter.NODE_UNRESPONSIVE, "UNRESPONSIVE",
-          WorkflowRunWriter.NODE_BLOCKED, "BLOCKED",
-          WorkflowRunWriter.NODE_FAILED, "FAILED");
-
   private final IssueCommentRepository commentRepository;
   // 의견 댓글의 멘션 사용자를 싣는다(WP-2266) — 코멘트 응답과 같은 규칙(워크스페이스 구성원만).
   private final IssueCommentMentionService commentMentionService;
@@ -253,8 +246,8 @@ class WorkflowRunViews {
     String rule =
         runRepository
             .findLatestVisitEvent(s.runId(), WorkflowRunWriter.SUSPEND_EVENTS, current.id())
-            .map(e -> SUSPEND_RULES.get(e.type()))
-            .orElse("VISIT_LIMIT");
+            .map(e -> WorkflowRunRepository.SUSPEND_RULES.get(e.type()))
+            .orElse(WorkflowRunRepository.VISIT_LIMIT_RULE);
     return new SuspendReason(rule, current.error());
   }
 

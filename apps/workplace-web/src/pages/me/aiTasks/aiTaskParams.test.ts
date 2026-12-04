@@ -43,8 +43,18 @@ describe('aiTaskParams', () => {
     expect(aiTaskParams(new URLSearchParams('')).doneView).toBe(false)
   })
 
-  it('칩 순서는 미완료 다음 답변·검토·차단됨·작업 중·대기 중·다음 회차 대기, 마지막이 완료 — 칩 라벨·건수 키', () => {
-    expect(QUICK_STATES).toEqual(['INPUT_REQUIRED', 'REVIEW', 'BLOCKED', 'WORKING', 'WAITING', 'SCHEDULED', 'DONE'])
+  it('조치 필요 칩(state=ACTION_REQUIRED)은 agentState=ACTION_REQUIRED 로 목록을 거르고 건수 요청엔 싣지 않는다(WP-2362)', () => {
+    const out = aiTaskParams(new URLSearchParams('state=ACTION_REQUIRED&scope=all'))
+    expect(out.state).toBe('ACTION_REQUIRED')
+    expect(out.list).toEqual({ scope: 'ALL', agentState: 'ACTION_REQUIRED' })
+    expect(out.counts).toEqual({ scope: 'ALL' })
+    expect(out.filtered).toBe(true)
+    expect(out.doneView).toBe(false)
+    expect(QUICK_STATE_META.ACTION_REQUIRED).toMatchObject({ countKey: 'actionRequired', label: '조치 필요', agentState: 'ACTION_REQUIRED' })
+  })
+
+  it('칩 순서는 미완료 다음 조치 필요·답변·검토·차단됨·작업 중·대기 중·다음 회차 대기, 마지막이 완료 — 칩 라벨·건수 키', () => {
+    expect(QUICK_STATES).toEqual(['ACTION_REQUIRED', 'INPUT_REQUIRED', 'REVIEW', 'BLOCKED', 'WORKING', 'WAITING', 'SCHEDULED', 'DONE'])
     // WP-1024: 대기 중은 다른 사람·AI 의 차례 — 「답변 필요」와 섞이지 않는 라벨.
     expect(QUICK_STATE_META.WAITING).toMatchObject({ countKey: 'waiting', label: '대기 중', agentState: 'WAITING' })
     expect(QUICK_STATE_META.SCHEDULED).toMatchObject({ countKey: 'scheduled', label: '다음 회차 대기', agentState: 'SCHEDULED' })

@@ -14,7 +14,7 @@ import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { invalidateRunListAndCounts, useWorkflowRun } from '@/hooks/queries/useWorkflowRuns'
 import { focusRow } from '@/hooks/useListFocusRescue'
 import { useResetOnChange } from '@/hooks/useResetOnChange'
-import { issueChatPath } from '@/lib/agentWork'
+import { actionRequiredTitle, issueChatPath } from '@/lib/agentWork'
 import { isNotFoundError } from '@/lib/api-error'
 import { issuePath } from '@/lib/appUrl'
 import { formatDateTimeMinute } from '@/lib/formatters'
@@ -370,7 +370,7 @@ function RunBanner({ detail, visit, projectKey, canRecover, meId, onLeave, onPic
     const reason = unresponsiveText ? `${UNRESPONSIVE_LABEL} — ${unresponsiveText}` : (visit?.error ?? visit?.waitingReason ?? '멈춘 이유가 기록되지 않았습니다')
     return (
       <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm" data-testid="run-suspended-banner">
-        <div className="font-medium text-destructive">{`${node?.name ?? run.currentNode} — 조치 필요`}</div>
+        <div className="font-medium text-destructive">{actionRequiredTitle(node?.name ?? run.currentNode)}</div>
         <p>{reason}</p>
         {canRecover && <Button size="sm" variant="outline" onClick={onPickRecover}>조치 고르기</Button>}
       </div>

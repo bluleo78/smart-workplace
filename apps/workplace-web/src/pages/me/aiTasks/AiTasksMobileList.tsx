@@ -19,7 +19,7 @@ import { ProjectRunHead } from '@/components/issue/ProjectRunHead'
 import { RecurrenceMarker } from '@/components/issue/recurrence/RecurrenceMarker'
 import { IssueStatusIcon } from '@/components/issues/IssueStatusIcon'
 import { ParentChip } from '@/components/issues/ParentChip'
-import { displayState, humanTurnNote, humanTurnOnly, primaryWork, stateLinkPath } from '@/lib/agentWork'
+import { displayState, primaryWork, reportLine, stateLinkPath } from '@/lib/agentWork'
 import { splitByProject } from '@/lib/projectRuns'
 import { cn } from '@/lib/utils'
 import type { IssueResponse } from '@/types/issue'
@@ -36,9 +36,8 @@ import { EpicHeadTitle, NoEpicHeadTitle } from './EpicHeadTitle'
 function MobileRow({ it, depth = 1, showParent = false }: { it: IssueResponse; depth?: 1 | 2; showParent?: boolean }) {
   const w = primaryWork(it.agentWork)
   const state = displayState(it)
-  // 사람 차례만 있는 행(WP-2265) — 최근 보고 줄·마지막 보고를 workflowTurn 으로 채운다.
-  const turn = humanTurnOnly(it)
-  const note = turn ? humanTurnNote(turn) : w?.note
+  // 최근 보고 줄·마지막 보고 — 조치 필요(WP-2362)는 멈춘 까닭·시각이(AI 작업이 있어도), 사람 차례만 있는 행(WP-2265)은 workflowTurn 이 채운다.
+  const { note, lastAt } = reportLine(it)
   const tid = `ai-row-${it.id}`
   return (
     <li className={cn('border-b px-1 py-2.5', depth === 2 && 'pl-10')} data-testid={tid}>
@@ -76,10 +75,10 @@ function MobileRow({ it, depth = 1, showParent = false }: { it: IssueResponse; d
               {w && <AgentToolChip tool={w.tool} data-testid={`${tid}-tool`} />}
               {w && <AgentProgress w={w} variant="text" hideEmpty className="shrink-0" data-testid={`${tid}-progress`} />}
               {/* 가족 머리는 하위까지 본 최근 보고 기준(WP-1800). */}
-              {w && <AgentLastReport w={familyLastReport(it, w)} className="shrink-0" endedLabel data-testid={`${tid}-last`} />}
-              {turn && (
-                <span className="shrink-0 text-xs text-muted-foreground" title={`마지막 보고 ${relTime(turn.enteredAt)}`} data-testid={`${tid}-last`}>
-                  {relTime(turn.enteredAt)}
+              {w && !it.workflowSuspended && <AgentLastReport w={familyLastReport(it, w)} className="shrink-0" endedLabel data-testid={`${tid}-last`} />}
+              {lastAt && (
+                <span className="shrink-0 text-xs text-muted-foreground" title={`마지막 보고 ${relTime(lastAt)}`} data-testid={`${tid}-last`}>
+                  {relTime(lastAt)}
                 </span>
               )}
             </div>
@@ -101,9 +100,8 @@ function MobileRow({ it, depth = 1, showParent = false }: { it: IssueResponse; d
 function MobileGroupHead({ tid, head, children }: { tid: string; head: IssueResponse | null; children: ReactNode }) {
   const w = head ? primaryWork(head.agentWork) : null
   const state = head ? displayState(head) : null
-  // 사람 차례만 있는 머리(WP-2265) — 최근 보고 글·마지막 보고 시각을 workflowTurn 으로 채운다.
-  const turn = head ? humanTurnOnly(head) : null
-  const note = turn ? humanTurnNote(turn) : w?.note
+  // 최근 보고 글·마지막 보고 시각 — 조치 필요(WP-2362)·사람 차례만 있는 머리(WP-2265)는 멈춤·workflowTurn 이 채운다.
+  const { note, lastAt } = head ? reportLine(head) : { note: undefined, lastAt: undefined }
   return (
     <li className="border-b bg-muted/40 px-1 py-2" data-testid={tid}>
       <div className="flex min-h-7 min-w-0 items-center gap-1.5">{children}</div>
@@ -112,7 +110,7 @@ function MobileGroupHead({ tid, head, children }: { tid: string; head: IssueResp
           <AgentStateBadge state={state} to={stateLinkPath(head, state)} />
           {w && <AgentNextRun w={w} className="shrink-0" data-testid={`${tid}-next-run`} />}
           {note && <span className="min-w-0 truncate" title={note}>{note}</span>}
-          {turn && <span className="shrink-0" title={`마지막 보고 ${relTime(turn.enteredAt)}`}>{relTime(turn.enteredAt)}</span>}
+          {lastAt && <span className="shrink-0" title={`마지막 보고 ${relTime(lastAt)}`}>{relTime(lastAt)}</span>}
         </div>
       )}
     </li>

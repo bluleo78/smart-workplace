@@ -91,9 +91,14 @@ public record IssueResponse(
     // WP-2342 MR 대표 상태 — OPENED > MERGED > CLOSED 중 하나. MR 이 없거나 싣지 않는 경로는 JSON 에서 생략.
     @JsonInclude(JsonInclude.Include.NON_NULL) String mrState,
     // WP-2342 대표 말고 연결된 MR 수(전체 − 1). mrState 가 있을 때만 있다.
-    @JsonInclude(JsonInclude.Include.NON_NULL) Integer mrExtra) {
+    @JsonInclude(JsonInclude.Include.NON_NULL) Integer mrExtra,
+    // WP-2362 조치 필요 — 활성 실행이 SUSPENDED(멈춤)일 때 그 멈춘 지점·까닭(/me/ai-tasks 만 채운다). 없으면 JSON 에서 생략.
+    @JsonInclude(JsonInclude.Include.NON_NULL) WorkflowSuspendedView workflowSuspended) {
 
-  /** MR 대표 칸(mrState·mrExtra)이 없던 45-인자 호환 생성자 — 기존 호출부용(둘 다 null → JSON 생략). */
+  /**
+   * MR 대표 칸(mrState·mrExtra, WP-2342)과 조치 필요(workflowSuspended, WP-2362)가 없던 45-인자 호환 생성자 — 기존
+   * 호출부·from* 팩토리용(셋 다 null → JSON 생략). with* 사본 메서드는 이 생성자를 쓰지 않고 값을 그대로 넘긴다(사본이 칸을 잃지 않게).
+   */
   public IssueResponse(
       Long id,
       String projectKey,
@@ -186,6 +191,7 @@ public record IssueResponse(
         estimateMinutes,
         remainingMinutes,
         spentMinutes,
+        null,
         null,
         null);
   }
@@ -842,7 +848,8 @@ public record IssueResponse(
         remainingMinutes,
         spentMinutes,
         mrState,
-        mrExtra);
+        mrExtra,
+        workflowSuspended);
   }
 
   /**
@@ -897,7 +904,8 @@ public record IssueResponse(
         displayRemaining(row.estimateMinutes(), row.remainingMinutes(), spent),
         spent,
         mrState,
-        mrExtra);
+        mrExtra,
+        workflowSuspended);
   }
 
   /**
@@ -952,7 +960,8 @@ public record IssueResponse(
         remainingMinutes,
         spentMinutes,
         summary == null ? null : summary.state(),
-        summary == null ? null : summary.extra());
+        summary == null ? null : summary.extra(),
+        workflowSuspended);
   }
 
   /**
@@ -1027,7 +1036,61 @@ public record IssueResponse(
         remainingMinutes,
         spentMinutes,
         mrState,
-        mrExtra);
+        mrExtra,
+        workflowSuspended);
+  }
+
+  /** 조치 필요(멈춘 실행)를 채운 사본(WP-2362 — /me/ai-tasks 조립 단계). */
+  public IssueResponse withWorkflowSuspended(WorkflowSuspendedView v) {
+    return new IssueResponse(
+        id,
+        projectKey,
+        number,
+        title,
+        status,
+        statusId,
+        statusName,
+        statusColor,
+        priority,
+        dueDate,
+        startDate,
+        milestoneId,
+        milestoneName,
+        reporterId,
+        createdAt,
+        updatedAt,
+        closedAt,
+        labels,
+        attachmentCount,
+        type,
+        assignees,
+        parent,
+        childCount,
+        childDoneCount,
+        blockedBy,
+        blocks,
+        blocked,
+        customFields,
+        version,
+        agentWork,
+        aiGroup,
+        aiProject,
+        projectGroup,
+        reporter,
+        cycles,
+        components,
+        fixVersions,
+        affectsVersions,
+        epicColor,
+        recurrence,
+        sourceKey,
+        workflowTurn,
+        estimateMinutes,
+        remainingMinutes,
+        spentMinutes,
+        mrState,
+        mrExtra,
+        v);
   }
 
   /** 반복 AI 작업 요약을 채운 사본(WP-989 — /me/ai-tasks 조립 단계). */
@@ -1079,7 +1142,8 @@ public record IssueResponse(
         remainingMinutes,
         spentMinutes,
         mrState,
-        mrExtra);
+        mrExtra,
+        workflowSuspended);
   }
 
   /**
