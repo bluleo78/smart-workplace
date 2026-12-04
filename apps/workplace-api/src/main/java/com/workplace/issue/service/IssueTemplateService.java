@@ -102,8 +102,9 @@ public class IssueTemplateService {
   }
 
   /**
-   * 템플릿 고치기(OWNER·ADMIN 또는 만든 사람) — 유형은 옮기지 않는다. 구성원은 기본 표시 값을 바꾸는 요청이면 403(생략·같은 값은 통과). 기본 표시는
-   * 켜기만 의미가 있다: 끄면 그 유형에 기본이 없어질 수 있어, 켜져 있던 것을 끄는 요청은 기본을 그대로 둔다(다른 템플릿을 기본으로 정하면 그때 내려간다).
+   * 템플릿 고치기(OWNER·ADMIN 또는 만든 사람) — 유형은 옮기지 않는다. 구성원이 기본이 아닌 행을 기본으로 올리는 요청(false→true)만 403 — 끄는
+   * 요청(true→false)은 무시하고 생략·같은 값도 통과(창을 연 사이 기본이 넘어온 경우 이름만 고쳐도 403 이 되지 않게). 기본 표시는 켜기만 의미가 있다: 끄면
+   * 그 유형에 기본이 없어질 수 있어, 켜져 있던 것을 끄는 요청은 기본을 그대로 둔다(다른 템플릿을 기본으로 정하면 그때 내려간다).
    */
   public IssueTemplateResponse update(
       Long callerId, String projectKey, Long id, SaveIssueTemplateRequest req) {
@@ -114,7 +115,7 @@ public class IssueTemplateService {
     typeRepo.lockById(stale.typeId());
     // 잠금을 잡기 전에 읽은 행은 낡았을 수 있다(동시 삭제·기본 변경) — 잠근 뒤 다시 읽어 판단한다.
     var row = owned(project.id(), id);
-    if (!isManager(role) && req.isDefault() != null && req.isDefault() != row.isDefault()) {
+    if (!isManager(role) && Boolean.TRUE.equals(req.isDefault()) && !row.isDefault()) {
       throw new ProjectAccessDeniedException("기본 템플릿은 OWNER·ADMIN 만 정할 수 있습니다");
     }
     String name = req.name().trim();
