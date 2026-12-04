@@ -3,7 +3,8 @@
 // 보일 조건(WAITING · human_task · 내가 담당)이 아니면 아무것도 그리지 않는다.
 // 결과가 answered 뿐인 질문 경로 노드(returnTo 있음)는 그리지 않는다(WP-2093) — 질문이 이슈 챗에 와 있고 챗 답 글이 실행을 움직이므로 결과 단추가 필요 없다.
 // 질문 노드에 다른 결과도 있으면 배너는 보이되 answered 단추만 뺀다(답은 챗으로).
-import { memo, useEffect, useRef, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { memo, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { MarkdownMessage } from '@/components/ai/MarkdownMessage'
@@ -12,6 +13,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Textarea } from '@/components/ui/textarea'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { focusRow } from '@/hooks/useListFocusRescue'
 // 초점을 잃었을 때만 옮긴다 — 넘긴 뒤 재조회가 오기 전에 사용자가 다른 곳(코멘트 편집기 등)으로 옮겼으면 그 자리를 뺏지 않는다(WP-2055).
 import { focusLostOrDetached as focusIsLost } from '@/hooks/useRestoreFocusOnExit'
@@ -91,17 +93,53 @@ function readOutput(o: RequiredOutput, raw: string | boolean | undefined): { val
 }
 
 /**
- * 결과를 고른 뒤 스크린리더에 읽힐 안내 — 고른 결과와 아래 폼에서 할 일.
+ * 이 결과가 펼침 칸(담당 고르기·필수 출력·후보 없음 안내)을 거쳐야 하는지(WP-2344) — 아니면 단추 한 번이 곧 확정이다.
+ * 후보가 정확히 1명이면 펼치지 않는다(웹이 그 id 를 보낸다). 후보 0명이면 넘길 수 없다는 안내만 펼쳐 보인다.
+ */
+function needsExpand(o: WorkflowOutcomeView): boolean {
+  return o.requiredOutputs.length > 0 || needsAssigneePick(o) || (o.assigneeRequired === true && o.candidateAssignees.length === 0)
+}
+
+/**
+ * 담당을 직접 골라야 하는 결과인지 — 후보가 둘 이상이고 자동 배정이 아닐 때(assigneeRequired 가 false 가 아님).
+ * 왜 null 도 포함: decision 을 지나는 결과는 서버가 목적을 미리 몰라 required 를 null 로 주는데, 실제 이동은 후보가 여럿이면 고르라고 거절(422)한다.
+ */
+function needsAssigneePick(o: WorkflowOutcomeView): boolean {
+  return o.assigneeRequired !== false && o.candidateAssignees.length >= 2
+}
+
+/**
+ * 사람이 고르지 않아도 웹이 보내야 하는 단일 후보 — 후보가 1명이고 자동 배정이 아닐 때.
+ * 왜: 서버는 keep 결과(필수 담당)에서는 후보가 한 명이어도 자동 배정하지 않아 assigneeIds 가 없으면 422 다.
+ */
+function soleCandidateId(o: WorkflowOutcomeView): number | null {
+  return o.assigneeRequired !== false && o.candidateAssignees.length === 1 ? o.candidateAssignees[0].id : null
+}
+
+/**
+ * 결과 단추 툴팁 글(WP-2344) — 「<다음 노드 이름> · <담당>」. 노드 이름을 모르는 옛 응답은 노드 키로 보인다.
+ * 담당: 후보 1명이면 그 이름, 여럿이면 고르기 필요 시 「담당 고르기」·아니면 「자동 배정」, 0명이면 담당 부분을 뺀다.
+ */
+function outcomeTooltip(o: WorkflowOutcomeView): string {
+  const node = o.toNodeName ?? o.toNode
+  const n = o.candidateAssignees.length
+  if (n === 0) return node
+  if (n === 1) return `${node} · ${o.candidateAssignees[0].name}`
+  return `${node} · ${needsAssigneePick(o) ? '담당 고르기' : '자동 배정'}`
+}
+
+/**
+ * 펼침 칸을 열 때 스크린리더에 읽힐 안내 — 아래에서 할 일.
  * 넘기기 단추를 막는 조건(필수 출력·필수 담당·후보 없음)도 함께 알린다 — 안내대로 했는데 단추가 막혀 이유를 모르는 일이 없게.
+ * 펼치지 않은 결과(단추 한 번에 이동)는 안내할 것이 없다.
  */
 function announceText(outcome: WorkflowOutcomeView | undefined, noCandidate: boolean): string {
   if (!outcome) return ''
-  const head = `「${outcomeDisplayName(outcome.key, outcome.name)}」 결과를 골랐어요.`
+  const head = `「${outcomeDisplayName(outcome.key, outcome.name)}」 —`
   if (noCandidate) return `${head} 넘길 수 있는 담당 후보가 없어 넘길 수 없어요.`
-  const required = [...outcome.requiredOutputs.map((o) => outputDisplayName(o.key, o.name)), ...(outcome.assigneeRequired ? ['다음 담당'] : [])]
-  const fields = required.length > 0 ? `필수 항목(${required.join('·')})을 채우고 ` : ''
-  const comment = outcome.requireComment ? '의견(필수)' : '의견'
-  return `${head} 아래에서 ${fields}${comment}을 적고 넘기기를 누르세요.`
+  const required = [...outcome.requiredOutputs.map((o) => outputDisplayName(o.key, o.name)), ...(needsAssigneePick(outcome) ? ['다음 담당'] : [])]
+  if (required.length === 0) return ''
+  return `${head} 아래에서 ${required.join('·')} 칸을 채우고 넘기세요.`
 }
 
 export function IssueWorkflowBanner({ issueId, projectKey, meId, issueNumber, posted, onPostedBodyUsed, onLeave, hideQuestionAndChatLink }: Props) {
@@ -242,8 +280,12 @@ function BannerBody({
   takeMoved: () => boolean
 }) {
   const move = useMoveIssueWorkflow(issueId, projectKey)
-  const [picked, setPicked] = useState<string | null>(null)
+  // 펼쳐 둔 결과 key — 펼침 칸(담당·필수 출력)이 열린 결과. 없으면 null.
+  const [expanded, setExpanded] = useState<string | null>(null)
   const [comment, setComment] = useState('')
+  // 필수 의견이 비어 넘기지 못했을 때의 오류 문구 — 의견을 고치면 지운다.
+  const [commentError, setCommentError] = useState<string | null>(null)
+  const commentRef = useRef<HTMLTextAreaElement>(null)
   const [outputs, setOutputs] = useState<Record<string, string | boolean>>({})
   const [assigneeId, setAssigneeId] = useState<number | null>(null)
   // 빠른 두 번 클릭 방어 — 상태 갱신 전에 들어오는 두 번째 클릭을 막는다.
@@ -261,13 +303,16 @@ function BannerBody({
   const visitKey = `${cur.key}:${cur.enteredAt ?? ''}`
   // 고를 수 있는 결과 — 질문 노드의 answered 는 이슈 챗 답으로만 고른다(WP-2093).
   const outcomes = bannerOutcomes(cur.returnTo, run.outcomes)
-  const outcome: WorkflowOutcomeView | undefined = outcomes.find((o) => o.key === picked)
+  // 펼침 칸이 열린 결과
+  const outcome: WorkflowOutcomeView | undefined = outcomes.find((o) => o.key === expanded)
 
-  // 결과 값이 갖춰졌는지 — 필수 의견·필수 출력·필수 담당.
+  // 펼침 칸의 확인 조건 — 필수 출력·필수 담당(후보 2명 이상일 때 직접 고름). 의견은 누를 때 검사한다.
   const outputsOk = (outcome?.requiredOutputs ?? []).every((o) => readOutput(o, outputs[o.key]).valid)
-  const commentOk = !outcome?.requireComment || comment.trim() !== ''
-  const assigneeOk = !outcome?.assigneeRequired || assigneeId != null
-  const canSubmit = outcome != null && outputsOk && commentOk && assigneeOk && !move.isPending
+  const assigneeOk = !outcome || !needsAssigneePick(outcome) || assigneeId != null
+  const canConfirm = outcome != null && outputsOk && assigneeOk && !move.isPending
+  // 의견 칸 안내 — 의견이 필수인 결과 이름을 알려 준다.
+  const requireNames = outcomes.filter((o) => o.requireComment).map((o) => outcomeDisplayName(o.key, o.name))
+  const commentPlaceholder = requireNames.length > 0 ? `의견 (${requireNames.join('·')} 할 땐 필수)` : '의견 (선택)'
 
   // 이 노드에 들어온 뒤에 쓴 글만 답 후보 — 몇 시간 전 글이 「방금 쓴 글」로 뜨지 않게 한다.
   // 글 시각은 브라우저 시계, enteredAt 은 서버 시계라 차이가 날 수 있어 1분 여유를 둔다(늦은 시계에서 버튼이 숨는 것을 막는다).
@@ -277,43 +322,67 @@ function BannerBody({
   // 필수 담당인데 고를 후보가 없으면 넘길 수 없다 — 이유를 보인다.
   const noCandidate = outcome?.assigneeRequired === true && outcome.candidateAssignees.length === 0
 
-  // 스크린리더용 안내 — 고른 결과와 아래에 폼이 붙었음을 알린다(보이는 모양은 그대로, 초점도 옮기지 않는다).
-  // 왜: 폼은 단추 뒤에 조용히 붙어 스크린리더 사용자가 알 수 없었다. status 는 고르기 전에도 있어야 변경이 낭독된다.
+  // 스크린리더용 안내 — 펼침 칸이 열렸음을 알린다(보이는 모양은 그대로, 초점도 옮기지 않는다).
+  // 왜: 칸은 단추 뒤에 조용히 붙어 스크린리더 사용자가 알 수 없었다. status 는 열기 전에도 있어야 변경이 낭독된다.
   const announce = announceText(outcome, noCandidate)
   // 고른 결과의 표시 이름 — 입력 묶음 aria 에 쓴다.
   const outcomeLabel = outcome ? outcomeDisplayName(outcome.key, outcome.name) : ''
+  // 고른 담당 이름 — 확인 단추 문구에 쓴다. 후보 밖 id 는 무시한다.
+  const pickedName = outcome?.candidateAssignees.find((u) => u.id === assigneeId)?.name
+  // 오류 문단·「다음 담당」 제목 id — 한 화면에 배너가 둘일 수 있어 useId 로 만든다.
+  const uid = useId()
+  const commentErrorId = `${uid}-comment-error`
+  const assigneeTitleId = `${uid}-assignee`
 
-  // 결과를 바꾸면 이전 결과에서 채운 담당·출력은 비운다 — 다른 결과의 후보 밖 사람이 그대로 실려 가지 않게.
-  function pick(key: string) {
-    if (key !== picked) {
-      setAssigneeId(null)
-      setOutputs({})
+  // 결과 단추 — 펼침이 필요한 결과면 펼침 칸을 열고 닫고, 아니면 의견을 검사한 뒤 바로 넘긴다(WP-2344).
+  // 다른 결과를 펼치면 이전 결과에서 채운 담당·출력은 비운다 — 다른 결과의 후보 밖 사람이 그대로 실려 가지 않게.
+  function onOutcomeClick(o: WorkflowOutcomeView) {
+    if (needsExpand(o)) {
+      if (expanded !== o.key) {
+        setAssigneeId(null)
+        setOutputs({})
+      }
+      setExpanded((prev) => (prev === o.key ? null : o.key))
+      return
     }
-    setPicked(key)
+    void submit(o)
+  }
+
+  // 필수 의견이 비었으면 넘기지 않고 의견 칸에 초점 + 오류를 보인다.
+  function checkComment(o: WorkflowOutcomeView): boolean {
+    if (!o.requireComment || comment.trim() !== '') return true
+    setCommentError(`${outcomeDisplayName(o.key, o.name)} 하려면 의견을 적어 주세요`)
+    commentRef.current?.focus()
+    return false
   }
 
   // 방금 쓴 글을 의견 칸에 담는다(훅이 아니라 이벤트 처리 함수).
   function applyPostedBody() {
     if (postedBody == null) return
-    // 결과가 하나뿐이면 자동 선택 — 넘기기는 사람이 직접 누른다.
-    if (outcomes.length === 1) pick(outcomes[0].key)
+    // 의견 칸에 담기만 한다 — 어느 결과로 보낼지는 사람이 단추로 정한다.
     setComment(postedBody)
+    setCommentError(null)
     onPostedBodyUsed?.()
   }
 
-  async function submit() {
-    if (!outcome || sending.current) return
+  // 넘기기의 단일 관문 — 필수 의견 검사도 여기서 해 결과 단추·확인 단추가 같은 규칙을 탄다.
+  async function submit(target: WorkflowOutcomeView) {
+    if (sending.current || !checkComment(target)) return
     sending.current = true
     try {
       // 요청 전에 표지를 세운다 — 성공 처리(재조회)가 mutateAsync 보다 먼저 끝나 새 본문이 마운트돼도 초점을 잇는다.
       onMoving()
-      const typed = Object.fromEntries(outcome.requiredOutputs.map((o) => [o.key, readOutput(o, outputs[o.key]).value]))
+      // 펼친 칸의 입력(담당·출력)은 그 결과에만 쓴다 — 다른 결과를 펼쳐 고른 사람이 한 번 누르기 결과에 실려 가지 않게.
+      const own = target.key === expanded
+      // 고른 담당(그 결과의 후보일 때만, 방어) → 없으면 단일 후보 자동 지정 → 없으면 보내지 않음.
+      const pickedId = own && assigneeId != null && target.candidateAssignees.some((u) => u.id === assigneeId) ? assigneeId : soleCandidateId(target)
+      const typed = Object.fromEntries(target.requiredOutputs.map((o) => [o.key, readOutput(o, own ? outputs[o.key] : undefined).value]))
       await move.mutateAsync({
         fromNode: cur.key,
-        outcome: outcome.key,
-        outputs: outcome.requiredOutputs.length > 0 ? typed : undefined,
-        // 고른 결과의 후보에 있는 사람만 보낸다(방어).
-        assigneeIds: assigneeId != null && outcome.candidateAssignees.some((u) => u.id === assigneeId) ? [assigneeId] : undefined,
+        outcome: target.key,
+        outputs: target.requiredOutputs.length > 0 ? typed : undefined,
+        // 고른 결과의 후보에 있는 사람만 보낸다(방어). 고르지 않았어도 단일 후보면 그 id 를 보낸다.
+        assigneeIds: pickedId != null ? [pickedId] : undefined,
         comment: comment.trim() !== '' ? comment.trim() : undefined,
         expectedRevision: run.revision,
         runId,
@@ -355,18 +424,62 @@ function BannerBody({
       {cur.instructions && <Instructions key={visitKey} text={cur.instructions} />}
       {/* 질문 노드(WP-2093) — 질문에 대한 답은 결과 단추가 아니라 이슈 챗 글로 한다. */}
       {cur.returnTo && <p className="text-xs text-muted-foreground">질문에 대한 답은 이슈 챗에 쓰면 돼요.</p>}
-      <div className="flex flex-wrap gap-2">
-        {outcomes.map((o) => (
-          <Button key={o.key} type="button" size="sm" variant={picked === o.key ? 'default' : 'outline'} aria-pressed={picked === o.key} onClick={() => pick(o.key)}>
-            {outcomeDisplayName(o.key, o.name)}
-          </Button>
-        ))}
-      </div>
       {postedBody != null && postedBody.trim() !== '' && (
         <Button type="button" size="sm" variant="outline" onClick={applyPostedBody}>
           방금 쓴 글을 답으로 보내기
         </Button>
       )}
+      {/* 의견 칸은 늘 보인다(WP-2344) — 결과 단추가 곧 확정이라 고르기 전에도 적을 수 있어야 한다. */}
+      <div className="space-y-1">
+        <Textarea
+          ref={commentRef}
+          aria-label="의견"
+          placeholder={commentPlaceholder}
+          value={comment}
+          aria-invalid={commentError != null}
+          aria-describedby={commentError != null ? commentErrorId : undefined}
+          onChange={(e) => {
+            setComment(e.target.value)
+            setCommentError(null)
+          }}
+          rows={3}
+        />
+        {commentError != null && (
+          <p id={commentErrorId} role="alert" className="text-xs text-destructive">
+            {commentError}
+          </p>
+        )}
+      </div>
+      {/* 첫 결과(주 흐름)가 오른쪽 끝의 주 단추 — 역순으로 늘어놓고 오른쪽 정렬한다. */}
+      {/* 앱 전역 Provider 가 없는 화면(이슈 상세·실행 상세)에서도 뜨도록 단추 줄이 자기 Provider 를 가진다. */}
+      <TooltipProvider>
+        <div className="flex flex-wrap justify-end gap-2">
+          {[...outcomes].reverse().map((o) => {
+            const expandable = needsExpand(o)
+            return (
+              <Tooltip key={o.key}>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={o.key === outcomes[0].key ? 'default' : 'outline'}
+                    aria-disabled={move.isPending || undefined}
+                    aria-expanded={expandable ? expanded === o.key : undefined}
+                    onClick={() => {
+                      // 넘기는 중에는 누름을 무시한다 — disabled 를 쓰면 툴팁(다음 단계·담당)이 열리지 않아 aria-disabled 로 막는다.
+                      if (!move.isPending) onOutcomeClick(o)
+                    }}
+                  >
+                    {outcomeDisplayName(o.key, o.name)}
+                    {expandable && <ChevronDown aria-hidden="true" className="size-3.5" />}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{outcomeTooltip(o)}</TooltipContent>
+              </Tooltip>
+            )
+          })}
+        </div>
+      </TooltipProvider>
       {outcome && (
         <div role="group" aria-label={`「${outcomeLabel}」 결과 입력`} className="space-y-2">
           {outcome.requiredOutputs.map((o) => {
@@ -402,32 +515,37 @@ function BannerBody({
               </label>
             )
           })}
-          {outcome.candidateAssignees.length > 0 && (
-            <RadioGroup
-              aria-label="다음 담당"
-              value={assigneeId != null ? String(assigneeId) : ''}
-              onValueChange={(v) => setAssigneeId(Number(v))}
-              className="space-y-1"
-            >
-              {outcome.candidateAssignees.map((u) => (
-                <label key={u.id} className="flex cursor-pointer items-center gap-2">
-                  <RadioGroupItem value={String(u.id)} aria-label={u.name} />
-                  {u.name}
-                </label>
-              ))}
-            </RadioGroup>
+          {needsAssigneePick(outcome) && (
+            <div className="space-y-1">
+              <div id={assigneeTitleId} className="text-xs text-muted-foreground">다음 담당</div>
+              <RadioGroup
+                aria-labelledby={assigneeTitleId}
+                value={assigneeId != null ? String(assigneeId) : ''}
+                onValueChange={(v) => setAssigneeId(Number(v))}
+                className="space-y-1"
+              >
+                {outcome.candidateAssignees.map((u) => (
+                  <label key={u.id} className="flex cursor-pointer items-center gap-2">
+                    <RadioGroupItem value={String(u.id)} aria-label={u.name} />
+                    {u.name}
+                  </label>
+                ))}
+              </RadioGroup>
+            </div>
           )}
           {noCandidate && <p className="text-xs text-muted-foreground">넘길 수 있는 담당 후보가 없어요. 프로젝트 관리자에게 알려 주세요.</p>}
-          <Textarea
-            aria-label="의견"
-            placeholder={outcome.requireComment ? '의견을 꼭 적어 주세요' : '의견(선택)'}
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            rows={3}
-          />
-          <Button type="button" size="sm" disabled={!canSubmit} onClick={submit}>
-            넘기기
-          </Button>
+          {!noCandidate && (
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                size="sm"
+                disabled={!canConfirm}
+                onClick={() => void submit(outcome)}
+              >
+                {pickedName ? `${pickedName}에게 넘기기` : '넘기기'}
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

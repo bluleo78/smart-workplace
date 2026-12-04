@@ -63,6 +63,8 @@ export interface WorkflowOutcomeView {
   /** 표시 이름(WP-2158) — 서버가 name → 기본 이름 → key 로 풀어 준다. 옛 서버 응답엔 없을 수 있어 화면은 outcomeDisplayName 으로 읽는다. */
   name?: string | null
   toNode: string
+  /** 다음 노드의 표시 이름(WP-2344) — 정의에 이름이 없으면 null, 옛 응답엔 없다. 화면은 toNodeName ?? toNode 로 읽는다. */
+  toNodeName?: string | null
   /**
    * name: 출력 표시 이름(WP-2158) — 옛 서버 응답엔 없을 수 있어 화면은 outputDisplayName 으로 읽는다.
    * options: 유형 「선택」(choice)의 항목(WP-2181) — 그 밖의 유형·옛 서버 응답엔 없다.

@@ -80,7 +80,6 @@ describe('워크플로우 사람 차례 배너', () => {
     expect(screen.getByText('질문에 대한 답은 이슈 챗에 쓰면 돼요.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'answered' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'giveUp' }))
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
     await waitFor(() => expect(moves).toHaveLength(1))
     expect(moves[0]).toMatchObject({ fromNode: 'dev_ask', outcome: 'giveUp' })
   })
@@ -93,18 +92,107 @@ describe('워크플로우 사람 차례 배너', () => {
     expect(screen.queryByTestId('issue-workflow-banner')).not.toBeInTheDocument()
   })
 
-  test('requireComment_blocksSubmitUntilFilled', async () => {
+  test('requireComment_emptyBlocks_thenTypedMoves', async () => {
     const moves: Record<string, unknown>[] = []
-    setup(run({ outcomes: [outcome({ requireComment: true })] }), moves)
+    setup(run({ outcomes: [outcome({ key: 'approve', name: '확정' }), outcome({ key: 'revise', name: '수정 요청', requireComment: true })] }), moves)
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'answered' }))
-    expect(screen.getByRole('button', { name: '넘기기' })).toBeDisabled()
-    await user.type(screen.getByRole('textbox', { name: '의견' }), '25MB')
-    expect(screen.getByRole('button', { name: '넘기기' })).toBeEnabled()
+    await user.click(await screen.findByRole('button', { name: '수정 요청' }))
+    expect(moves).toHaveLength(0)
+    const box = screen.getByRole('textbox', { name: '의견' })
+    expect(box).toHaveFocus()
+    expect(box).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('수정 요청 하려면 의견을 적어 주세요')).toBeInTheDocument()
+    expect(box).toHaveAccessibleDescription('수정 요청 하려면 의견을 적어 주세요')
+    await user.type(box, '범위를 줄여 주세요')
+    await user.click(screen.getByRole('button', { name: '수정 요청' }))
+    await waitFor(() => expect(moves).toHaveLength(1))
+    expect(moves[0]).toMatchObject({ fromNode: 'dev_ask', outcome: 'revise', comment: '범위를 줄여 주세요', expectedRevision: 4, runId: 11 })
+  })
+
+  test('requireComment_errorClearsWhenTyped', async () => {
+    setup(run({ outcomes: [outcome({ key: 'revise', name: '수정 요청', requireComment: true })] }))
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '수정 요청' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('수정 요청 하려면 의견을 적어 주세요')
+    await user.type(screen.getByRole('textbox', { name: '의견' }), '가')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: '의견' })).toHaveAttribute('aria-invalid', 'false')
+  })
+
+  test('confirm_oneClickMoves', async () => {
+    const moves: Record<string, unknown>[] = []
+    setup(run({ outcomes: [outcome({ key: 'approve', name: '확정' }), outcome({ key: 'revise', name: '수정 요청', requireComment: true })] }), moves)
+    const user = userEvent.setup()
+    const buttons = within(await screen.findByTestId('issue-workflow-banner')).getAllByRole('button')
+    // 역순 배치 — 주 단추 「확정」 이 오른쪽 끝(DOM 마지막), 「수정 요청」 이 그 앞.
+    const names = buttons.map((b) => b.textContent)
+    expect(names.indexOf('수정 요청')).toBeLessThan(names.indexOf('확정'))
+    await user.click(screen.getByRole('button', { name: '확정' }))
+    await waitFor(() => expect(moves).toHaveLength(1))
+    expect(moves[0]).toMatchObject({ fromNode: 'dev_ask', outcome: 'approve', expectedRevision: 4, runId: 11 })
+    expect(moves[0].comment).toBeUndefined()
+    expect(moves[0].assigneeIds).toBeUndefined()
+    expect(moves[0].outputs).toBeUndefined()
+  })
+
+  test('commentBox_alwaysVisible_placeholderNamesRequired', async () => {
+    setup(run({ outcomes: [outcome({ key: 'approve', name: '확정' }), outcome({ key: 'revise', name: '수정 요청', requireComment: true })] }))
+    expect(await screen.findByRole('textbox', { name: '의견' })).toHaveAttribute('placeholder', '의견 (수정 요청 할 땐 필수)')
+  })
+
+  test('commentBox_noRequired_placeholderOptional', async () => {
+    setup(run())
+    expect(await screen.findByRole('textbox', { name: '의견' })).toHaveAttribute('placeholder', '의견 (선택)')
+  })
+
+  test('singleCandidate_noRadio_tooltipShowsNodeAndAssignee', async () => {
+    const moves: Record<string, unknown>[] = []
+    const planner = { ...me, id: 5, name: 'AI 기획자', kind: 'AI' }
+    setup(run({ outcomes: [outcome({ key: 'approve', name: '확정', toNode: 'handoff', toNodeName: '개발 대기열로 넘기기', candidateAssignees: [planner], assigneeRequired: false })] }), moves)
+    const user = userEvent.setup()
+    const btn = await screen.findByRole('button', { name: '확정' })
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument()
+    await user.hover(btn)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('개발 대기열로 넘기기 · AI 기획자')
+    await user.click(btn)
+    await waitFor(() => expect(moves).toHaveLength(1))
+    expect(moves[0].assigneeIds).toBeUndefined()
+  })
+
+  test('tooltip_fallsBackToNodeKey', async () => {
+    const planner = { ...me, id: 5, name: 'AI 기획자', kind: 'AI' }
+    setup(run({ outcomes: [outcome({ key: 'a', name: '가', toNode: 'handoff', candidateAssignees: [planner] })] }))
+    const user = userEvent.setup()
+    await user.hover(await screen.findByRole('button', { name: '가' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('handoff · AI 기획자')
+  })
+
+  test('tooltip_noCandidate_nodeOnly', async () => {
+    setup(run({ outcomes: [outcome({ key: 'b', name: '나', toNode: 'done' })] }))
+    const user = userEvent.setup()
+    await user.hover(await screen.findByRole('button', { name: '나' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^done$/)
+  })
+
+  test('expandable_requireComment_blocksOnConfirm', async () => {
+    const moves: Record<string, unknown>[] = []
+    setup(run({ outcomes: [outcome({ key: 'revise', name: '수정 요청', requireComment: true, requiredOutputs: [{ key: 'memo', type: 'string', name: '메모' }] })] }), moves)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '수정 요청' }))
+    await user.type(screen.getByLabelText('메모'), 'x')
     await user.click(screen.getByRole('button', { name: '넘기기' }))
-    await waitFor(() =>
-      expect(moves).toEqual([{ fromNode: 'dev_ask', outcome: 'answered', comment: '25MB', expectedRevision: 4, runId: 11, idempotencyKey: 'web:7:dev_ask:4:answered' }]),
-    )
+    expect(moves).toHaveLength(0)
+    expect(screen.getByRole('alert')).toHaveTextContent('수정 요청 하려면 의견을 적어 주세요')
+    expect(screen.getByRole('textbox', { name: '의견' })).toHaveFocus()
+  })
+
+  test('moveFailed_keepsComment', async () => {
+    setup(run(), [], {}, 500)
+    const user = userEvent.setup()
+    await user.type(await screen.findByRole('textbox', { name: '의견' }), '남길 글')
+    await user.click(screen.getByRole('button', { name: 'answered' }))
+    await screen.findByText('다음 단계로 넘기지 못했어요.')
+    expect(screen.getByRole('textbox', { name: '의견' })).toHaveValue('남길 글')
   })
 
   test('requiredOutputs_sentTyped', async () => {
@@ -138,22 +226,22 @@ describe('워크플로우 사람 차례 배너', () => {
   })
 
   test('changeOutcome_clearsAssigneeAndOutputs', async () => {
-    const moves: Record<string, unknown>[] = []
     const cand = { id: 5, username: 'c', name: '후보', kind: 'HUMAN' }
     setup(run({ outcomes: [
-      outcome({ key: 'a', candidateAssignees: [cand], assigneeRequired: true, requiredOutputs: [{ key: 'memo', type: 'string', name: 'memo' }] }),
-      outcome({ key: 'b', candidateAssignees: [{ ...cand, id: 6, name: '다른후보' }], assigneeRequired: false }),
-    ] }), moves)
+      outcome({ key: 'a', candidateAssignees: [cand, { ...cand, id: 6, name: '다른후보' }], assigneeRequired: true, requiredOutputs: [{ key: 'memo', type: 'string', name: 'memo' }] }),
+      outcome({ key: 'b', requiredOutputs: [{ key: 'other', type: 'string', name: 'other' }] }),
+    ] }))
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'a' }))
+    expect(screen.getByRole('button', { name: 'a' })).toHaveAttribute('aria-expanded', 'true')
     await user.click(screen.getByRole('radio', { name: '후보' }))
     await user.type(screen.getByLabelText('memo'), 'x')
+    // 다른 결과를 펼쳤다가 돌아오면 a 에서 고른 담당·출력은 비워져 있다.
     await user.click(screen.getByRole('button', { name: 'b' }))
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
-    await waitFor(() => expect(moves).toHaveLength(1))
-    // b 로 바꾸면 a 에서 고른 담당·출력은 실리지 않는다.
-    expect(moves[0].assigneeIds).toBeUndefined()
-    expect(moves[0].outputs).toBeUndefined()
+    expect(screen.getByRole('button', { name: 'a' })).toHaveAttribute('aria-expanded', 'false')
+    await user.click(screen.getByRole('button', { name: 'a' }))
+    expect(screen.getByLabelText('memo')).toHaveValue('')
+    expect(screen.getByRole('radio', { name: '후보' })).not.toBeChecked()
   })
 
   test('urlOutput_requiresParsableUrl', async () => {
@@ -193,9 +281,7 @@ describe('워크플로우 사람 차례 배너', () => {
   test('move_doubleClick_sendsOnceWithSameKey', async () => {
     const moves: Record<string, unknown>[] = []
     setup(run(), moves)
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'answered' }))
-    const btn = screen.getByRole('button', { name: '넘기기' })
+    const btn = await screen.findByRole('button', { name: 'answered' })
     // 같은 틱에 두 번 — disabled 가 아니라 ref 방어가 막는지 본다.
     act(() => {
       btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -213,19 +299,17 @@ describe('워크플로우 사람 차례 배너', () => {
     setup((gets) => (gets <= 1 ? run() : next), [], {}, 409, counter)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'answered' }))
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
     expect(await screen.findByText('그사이 단계가 바뀌었어요. 새로 불러왔어요.')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByTestId('issue-workflow-banner')).not.toBeInTheDocument())
     expect(screen.getByText('그사이 단계가 바뀌었어요. 새로 불러왔어요.')).toBeInTheDocument()
   })
 
-  test('answerNodeActive_humanChatPost_offersSendAsAnswer_noAutoMove', async () => {
+  test('sendAsAnswer_fillsCommentOnly', async () => {
     const moves: Record<string, unknown>[] = []
     setup(run(), moves, { posted: { body: '25MB 로 해 주세요', at: Date.now() + 1000 } })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: '방금 쓴 글을 답으로 보내기' }))
     expect(await screen.findByDisplayValue('25MB 로 해 주세요')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '넘기기' })).toBeEnabled()
     expect(moves).toHaveLength(0)
   })
 
@@ -241,12 +325,12 @@ describe('워크플로우 사람 차례 배너', () => {
     expect(await screen.findByRole('button', { name: '방금 쓴 글을 답으로 보내기' })).toBeInTheDocument()
   })
 
-  test('assigneeRequired_noCandidates_showsReason', async () => {
+  test('noCandidateRequired_expandShowsReason_noConfirm', async () => {
     setup(run({ outcomes: [outcome({ assigneeRequired: true })] }))
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'answered' }))
     expect(screen.getByText('넘길 수 있는 담당 후보가 없어요. 프로젝트 관리자에게 알려 주세요.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '넘기기' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /넘기기/ })).not.toBeInTheDocument()
   })
 
   test('assigneeRequired_pickCandidate_sendsAssigneeIds', async () => {
@@ -257,9 +341,47 @@ describe('워크플로우 사람 차례 배너', () => {
     await user.click(await screen.findByRole('button', { name: 'answered' }))
     expect(screen.getByRole('button', { name: '넘기기' })).toBeDisabled()
     await user.click(within(screen.getByRole('radiogroup', { name: '다음 담당' })).getByRole('radio', { name: '개발자' }))
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
+    await user.click(screen.getByRole('button', { name: '개발자에게 넘기기' }))
     await waitFor(() => expect(moves).toHaveLength(1))
     expect(moves[0].assigneeIds).toEqual([5])
+  })
+
+  test('assigneeRequiredTrue_singleCandidate_sendsThatId_withoutRadio', async () => {
+    const moves: Record<string, unknown>[] = []
+    const dev = { id: 5, username: 'dev', name: '개발자', kind: 'HUMAN' }
+    setup(run({ outcomes: [outcome({ assigneeRequired: true, candidateAssignees: [dev] })] }), moves)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'answered' }))
+    await waitFor(() => expect(moves).toHaveLength(1))
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument()
+    expect(moves[0].assigneeIds).toEqual([5])
+  })
+
+  test('assigneeRequiredNull_manyCandidates_expandsAndPicks_tooltipPick', async () => {
+    const moves: Record<string, unknown>[] = []
+    const dev = { id: 5, username: 'dev', name: '개발자', kind: 'HUMAN' }
+    setup(run({ outcomes: [outcome({ toNodeName: '판정 앞', assigneeRequired: null, candidateAssignees: [dev, { ...dev, id: 6, name: '다른이' }] })] }), moves)
+    const user = userEvent.setup()
+    const btn = await screen.findByRole('button', { name: 'answered' })
+    expect(btn).toHaveAttribute('aria-expanded', 'false')
+    await user.hover(btn)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('판정 앞 · 담당 고르기')
+    await user.click(btn)
+    expect(screen.getByRole('button', { name: '넘기기' })).toBeDisabled()
+    await user.click(within(screen.getByRole('radiogroup', { name: '다음 담당' })).getByRole('radio', { name: '다른이' }))
+    await user.click(screen.getByRole('button', { name: '다른이에게 넘기기' }))
+    await waitFor(() => expect(moves).toHaveLength(1))
+    expect(moves[0].assigneeIds).toEqual([6])
+  })
+
+  test('assigneeRequiredFalse_manyCandidates_tooltipAuto_noExpand', async () => {
+    const dev = { id: 5, username: 'dev', name: '개발자', kind: 'HUMAN' }
+    setup(run({ outcomes: [outcome({ toNodeName: '다음', assigneeRequired: false, candidateAssignees: [dev, { ...dev, id: 6, name: '다른이' }] })] }))
+    const user = userEvent.setup()
+    const btn = await screen.findByRole('button', { name: 'answered' })
+    expect(btn).not.toHaveAttribute('aria-expanded')
+    await user.hover(btn)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('다음 · 자동 배정')
   })
 
   // WP-2055 — 넘긴 뒤 초점. 눌렀던 단추가 사라져도 초점이 body 로 떨어지지 않아야 한다.
@@ -269,7 +391,6 @@ describe('워크플로우 사람 차례 배너', () => {
     setup((gets) => (gets <= 1 ? run() : next), [], {}, 200, counter)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'answered' }))
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
     await waitFor(() => expect(screen.getByTestId('issue-workflow-banner-title')).toHaveFocus())
     expect(screen.getByTestId('issue-workflow-banner-title')).toHaveTextContent(/^QA 확인 — 내 차례/)
   })
@@ -282,7 +403,6 @@ describe('워크플로우 사람 차례 배너', () => {
     const { queryClient } = setup((gets) => (gets <= 1 ? run() : away), [], { onLeave }, 500, counter)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'answered' }))
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
     await screen.findByText('다음 단계로 넘기지 못했어요.')
     await act(() => queryClient.invalidateQueries())
     await waitFor(() => expect(screen.queryByTestId('issue-workflow-banner')).not.toBeInTheDocument())
@@ -315,7 +435,6 @@ describe('워크플로우 사람 차례 배너', () => {
     })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'answered' }))
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
     // 요청이 걸린 동안 같은 자리에서 다른 이슈(8)로 바뀐다.
     // 초점을 잃은 상태(body)에서 바꾼다 — fireEvent 는 초점을 옮기지 않는다(바뀐 이슈의 상태 변화를 내 떠남으로 오해하면 onLeave 가 불린다).
     ;(document.activeElement as HTMLElement | null)?.blur()
@@ -333,7 +452,6 @@ describe('워크플로우 사람 차례 배너', () => {
     setup((gets) => (gets <= 1 ? run() : next), [], { onLeave }, 200, counter)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'answered' }))
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
     await waitFor(() => expect(onLeave).toHaveBeenCalledTimes(1))
     expect(screen.queryByTestId('issue-workflow-banner')).not.toBeInTheDocument()
   })
@@ -360,7 +478,6 @@ describe('워크플로우 사람 차례 배너', () => {
     const { queryClient } = setup((gets) => (gets <= 2 ? run() : away), [], { onLeave }, 200, counter)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'answered' }))
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
     await waitFor(() => expect(counter.gets).toBe(2))
     await act(() => new Promise((r) => setTimeout(r, 20)))
     await act(() => queryClient.invalidateQueries())
@@ -377,7 +494,6 @@ describe('워크플로우 사람 차례 배너', () => {
     setup((gets) => (gets <= 1 ? run() : next), moves, { onLeave }, 200, counter)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'answered' }))
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
     await waitFor(() => expect(moves).toHaveLength(1))
     const input = screen.getByRole('textbox', { name: '바깥 입력' })
     input.focus()
@@ -394,7 +510,6 @@ describe('워크플로우 사람 차례 배너', () => {
     setup((gets) => (gets <= 1 ? run() : next), moves, {}, 200, counter)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'answered' }))
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
     await waitFor(() => expect(moves).toHaveLength(1))
     const input = screen.getByRole('textbox', { name: '바깥 입력' })
     input.focus()
@@ -410,42 +525,40 @@ describe('워크플로우 사람 차례 배너', () => {
     setup((gets) => (gets <= 1 ? run() : next), [], {}, 409, counter)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'answered' }))
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
     expect(await screen.findByText('그사이 단계가 바뀌었어요. 새로 불러왔어요.')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('issue-workflow-banner-title')).toHaveTextContent(/^QA 확인/))
     await waitFor(() => expect(screen.getByTestId('issue-workflow-banner-title')).toHaveFocus())
   })
 
   // WP-2060 — 결과를 고르면 스크린리더가 고른 결과·아래 폼을 듣는다(aria-pressed·status·group).
-  test('outcome_pick_announcesFormAndPressedState', async () => {
-    setup(run({ outcomes: [outcome({ key: 'a', requireComment: true }), outcome({ key: 'b' })] }))
+  test('expand_announcesFormAndExpandedState', async () => {
+    const cand = { id: 5, username: 'dev', name: '개발자', kind: 'HUMAN' }
+    setup(run({ outcomes: [outcome({ key: 'a', requiredOutputs: [{ key: 'link', type: 'url', name: 'link' }] }), outcome({ key: 'b', assigneeRequired: true, candidateAssignees: [cand, { ...cand, id: 6, name: '다른이' }] }), outcome({ key: 'c' })] }))
     const user = userEvent.setup()
     const banner = await screen.findByTestId('issue-workflow-banner')
     const status = within(banner).getByRole('status')
     expect(status).toHaveTextContent(/^$/)
-    expect(screen.getByRole('button', { name: 'a' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'a' })).toHaveAttribute('aria-expanded', 'false')
+    // 펼치지 않는 결과 c 는 aria-expanded 자체가 없다.
+    expect(screen.getByRole('button', { name: 'c' })).not.toHaveAttribute('aria-expanded')
     await user.click(screen.getByRole('button', { name: 'a' }))
-    expect(screen.getByRole('button', { name: 'a' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: 'b' })).toHaveAttribute('aria-pressed', 'false')
-    expect(status).toHaveTextContent('「a」 결과를 골랐어요. 아래에서 의견(필수)을 적고 넘기기를 누르세요.')
+    expect(screen.getByRole('button', { name: 'a' })).toHaveAttribute('aria-expanded', 'true')
+    expect(status).toHaveTextContent('「a」 — 아래에서 link 칸을 채우고 넘기세요.')
     expect(screen.getByRole('group', { name: '「a」 결과 입력' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'b' }))
-    expect(status).toHaveTextContent('「b」 결과를 골랐어요. 아래에서 의견을 적고 넘기기를 누르세요.')
-    expect(screen.getByRole('group', { name: '「b」 결과 입력' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'a' })).toHaveAttribute('aria-expanded', 'false')
+    expect(status).toHaveTextContent('「b」 — 아래에서 다음 담당 칸을 채우고 넘기세요.')
+    // 한 번 더 누르면 접힌다.
+    await user.click(screen.getByRole('button', { name: 'b' }))
+    expect(screen.queryByRole('group', { name: '「b」 결과 입력' })).not.toBeInTheDocument()
   })
 
-  test('outcome_pick_announcesRequiredFieldsAndNoCandidate', async () => {
-    const cand = { id: 5, username: 'dev', name: '개발자', kind: 'HUMAN' }
-    setup(run({ outcomes: [
-      outcome({ key: 'a', requiredOutputs: [{ key: 'link', type: 'url', name: 'link' }], assigneeRequired: true, candidateAssignees: [cand] }),
-      outcome({ key: 'b', assigneeRequired: true }),
-    ] }))
+  test('expand_announcesNoCandidate', async () => {
+    setup(run({ outcomes: [outcome({ key: 'b', assigneeRequired: true })] }))
     const user = userEvent.setup()
     const status = within(await screen.findByTestId('issue-workflow-banner')).getByRole('status')
-    await user.click(screen.getByRole('button', { name: 'a' }))
-    expect(status).toHaveTextContent('「a」 결과를 골랐어요. 아래에서 필수 항목(link·다음 담당)을 채우고 의견을 적고 넘기기를 누르세요.')
     await user.click(screen.getByRole('button', { name: 'b' }))
-    expect(status).toHaveTextContent('「b」 결과를 골랐어요. 넘길 수 있는 담당 후보가 없어 넘길 수 없어요.')
+    expect(status).toHaveTextContent('「b」 — 넘길 수 있는 담당 후보가 없어 넘길 수 없어요.')
   })
 
   // WP-2158 — 단추·안내·입력 칸에 키 대신 표시 이름을 쓴다(키는 그대로 서버로 간다).
@@ -461,7 +574,7 @@ describe('워크플로우 사람 차례 배너', () => {
     expect(screen.getByRole('button', { name: 'reject' })).toBeInTheDocument()
     expect(screen.queryByText('approve')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '승인' }))
-    expect(status).toHaveTextContent('「승인」 결과를 골랐어요')
+    expect(status).toHaveTextContent('「승인」 —')
     expect(screen.getByRole('group', { name: '「승인」 결과 입력' })).toBeInTheDocument()
     await user.type(screen.getByLabelText('태그'), 'v1')
     await user.click(screen.getByRole('button', { name: '넘기기' }))
@@ -480,8 +593,7 @@ describe('워크플로우 사람 차례 배너', () => {
     expect(screen.getByRole('button', { name: '질문' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'approve' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '질문' }))
-    expect(status).toHaveTextContent('「질문」 결과를 골랐어요')
-    expect(status).toHaveTextContent('필수 항목(memo)')
+    expect(status).toHaveTextContent('「질문」 — 아래에서 memo 칸을 채우고 넘기세요.')
     expect(screen.getByRole('group', { name: '「질문」 결과 입력' })).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'memo' })).toBeInTheDocument()
   })
@@ -500,7 +612,6 @@ describe('워크플로우 사람 차례 배너', () => {
     expect(screen.getByText('짧은 지시')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '지시 접기' })).toHaveAttribute('aria-expanded', 'true')
     await user.click(screen.getByRole('button', { name: 'answered' }))
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
     await waitFor(() => expect(screen.getByTestId('issue-workflow-banner-title')).toHaveTextContent(/^QA 확인/))
     expect(screen.getByRole('button', { name: '지시 보기' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText('다음 지시')).not.toBeInTheDocument()
@@ -531,48 +642,73 @@ describe('워크플로우 사람 차례 배너', () => {
   })
 
   // WP-2183: 서버가 다음 담당을 자동으로 정한 결과(후보 1명·필수 아님) — 필수 표시 없이 고르지 않고 바로 넘기고, 담당은 서버가 정하므로 assigneeIds 를 보내지 않는다.
-  test('nextAssignee_singleCandidateNotRequired_movesWithoutPick', async () => {
-    const moves: Record<string, unknown>[] = []
-    const p = { ...me, id: 5, name: '개발자', kind: 'HUMAN' }
-    setup(run({ outcomes: [outcome({ candidateAssignees: [p], assigneeRequired: false })] }), moves)
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'answered' }))
-    // 「다음 담당」 이 필수 항목 안내에 없다.
-    expect(screen.queryByText(/필수 항목\(.*다음 담당/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '넘기기' })).toBeEnabled()
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
-    await waitFor(() => expect(moves).toHaveLength(1))
-    expect(moves[0].assigneeIds).toBeUndefined()
-  })
 
   // WP-2183: 근거 없이 후보가 여럿이고 필수 — 고르기 전엔 넘기기가 막히고, 고른 후보 id 만 보낸다. 화면에 규칙 영어 키가 새지 않는다.
-  test('nextAssignee_manyCandidatesRequired_blocksUntilPicked', async () => {
+  test('manyCandidatesRequired_expand_pickThenConfirm', async () => {
     const moves: Record<string, unknown>[] = []
     const d1 = { ...me, id: 5, name: '개발자1', kind: 'HUMAN' }
     const d2 = { ...me, id: 6, name: '개발자2', kind: 'HUMAN' }
     setup(run({ outcomes: [outcome({ candidateAssignees: [d1, d2], assigneeRequired: true })] }), moves)
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'answered' }))
+    const btn = await screen.findByRole('button', { name: 'answered' })
+    expect(btn).toHaveAttribute('aria-expanded', 'false')
+    await user.click(btn)
+    expect(moves).toHaveLength(0)
+    expect(screen.getByText('다음 담당')).toBeInTheDocument()
+    expect(screen.getByRole('radiogroup', { name: '다음 담당' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '넘기기' })).toBeDisabled()
     expect(screen.queryByText(/assignTo|keep/)).not.toBeInTheDocument()
     await user.click(within(screen.getByRole('radiogroup', { name: '다음 담당' })).getByRole('radio', { name: '개발자2' }))
-    expect(screen.getByRole('button', { name: '넘기기' })).toBeEnabled()
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
+    expect(screen.getByRole('button', { name: '개발자2에게 넘기기' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '개발자2에게 넘기기' }))
     await waitFor(() => expect(moves).toHaveLength(1))
     expect(moves[0].assigneeIds).toEqual([6])
-    expect(screen.queryByText(/assignTo|keep/)).not.toBeInTheDocument()
+  })
+
+  // /code-review 지적 — 다른 결과를 펼쳐 고른 담당이 한 번 누르기 결과에 실려 가지 않는다.
+  test('pickedForOtherOutcome_notSentWithOneClickOutcome', async () => {
+    const moves: Record<string, unknown>[] = []
+    const d1 = { ...me, id: 5, name: '개발자1', kind: 'HUMAN' }
+    const d2 = { ...me, id: 6, name: '개발자2', kind: 'HUMAN' }
+    setup(run({ outcomes: [
+      outcome({ key: 'approve', name: '확정', candidateAssignees: [d1, d2], assigneeRequired: false }),
+      outcome({ key: 'rework', name: '다시', candidateAssignees: [d1, d2], assigneeRequired: true }),
+    ] }), moves)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: '다시' }))
+    await user.click(within(screen.getByRole('radiogroup', { name: '다음 담당' })).getByRole('radio', { name: '개발자1' }))
+    await user.click(screen.getByRole('button', { name: '확정' }))
+    await waitFor(() => expect(moves).toHaveLength(1))
+    expect(moves[0].outcome).toBe('approve')
+    expect(moves[0].assigneeIds).toBeUndefined()
+  })
+
+  test('requiredOutputs_expand_fillThenConfirm', async () => {
+    const moves: Record<string, unknown>[] = []
+    setup(run({ outcomes: [outcome({ requiredOutputs: [{ key: 'prUrl', type: 'url', name: 'PR 주소' }] })] }), moves)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'answered' }))
+    expect(moves).toHaveLength(0)
+    expect(screen.getByRole('button', { name: '넘기기' })).toBeDisabled()
+    await user.type(screen.getByLabelText('PR 주소'), 'https://x.y/1')
+    await user.click(screen.getByRole('button', { name: '넘기기' }))
+    await waitFor(() => expect(moves).toHaveLength(1))
+    expect(moves[0].outputs).toEqual({ prUrl: 'https://x.y/1' })
   })
   // WP-2266 — 「볼 것」 상자.
   const handoff = (comment: string, over: object = {}) => ({ fromNodeKey: 'review', fromNodeName: '검토 대기 보고', by: { id: 2, username: 'kim', name: '김개발', kind: 'HUMAN' }, at: new Date().toISOString(), commentId: 77, comment, ...over })
   const withHandoff = (h: object | null, over: object = {}) => run({ currentNode: { ...(run().currentNode as object), handoff: h }, context: {}, ...over })
 
-  test('handoff_shownWithHeadAndMarkdown', async () => {
+  test('handoff_collapsedSummary_thenExpandsHeadAndMarkdown', async () => {
     setup(withHandoff(handoff('### 결과\n\n- 하나\n- 둘')))
-    expect(await screen.findByTestId('workflow-handoff-head')).toHaveTextContent('볼 것 · 검토 대기 보고 · 김개발 · 방금 전')
-    const box = screen.getByTestId('workflow-handoff-box')
+    const user = userEvent.setup()
+    const box = await screen.findByTestId('workflow-handoff-box')
+    expect(within(box).getByTestId('workflow-handoff-summary')).toHaveTextContent('김개발: 결과')
+    expect(within(box).queryByRole('listitem')).not.toBeInTheDocument()
+    await user.click(within(box).getByRole('button', { name: '자세히' }))
+    expect(screen.getByTestId('workflow-handoff-head')).toHaveTextContent('볼 것 · 검토 대기 보고 · 김개발 · 방금 전')
     expect(within(box).getByRole('heading', { name: '결과' })).toBeInTheDocument()
     expect(within(box).getAllByRole('listitem')).toHaveLength(2)
-    expect(within(box).queryByRole('button', { name: '전체 보기' })).not.toBeInTheDocument()
   })
 
   test('handoff_null_noBox_outcomeButtonKeepsName', async () => {
@@ -581,27 +717,27 @@ describe('워크플로우 사람 차례 배너', () => {
     expect(screen.queryByTestId('workflow-handoff-box')).not.toBeInTheDocument()
   })
 
-  test('handoff_longByLines_collapsedThenExpands', async () => {
+  test('handoff_longComment_collapsedToOneLine_noOldCollapseThreshold', async () => {
     const long = Array.from({ length: 11 }, (_, i) => `줄 ${i + 1}`).join('\n\n')
     setup(withHandoff(handoff(long)))
-    const user = userEvent.setup()
-    const toggle = await screen.findByRole('button', { name: '전체 보기' })
-    expect(screen.getByTestId('workflow-handoff-body')).toHaveClass('max-h-40')
-    await user.click(toggle)
-    expect(screen.getByTestId('workflow-handoff-body')).not.toHaveClass('max-h-40')
-    expect(screen.getByRole('button', { name: '접기' })).toHaveAttribute('aria-expanded', 'true')
+    const box = await screen.findByTestId('workflow-handoff-box')
+    expect(within(box).getByTestId('workflow-handoff-summary')).toHaveTextContent('김개발: 줄 1')
+    expect(within(box).queryByText('줄 11')).not.toBeInTheDocument()
+    expect(within(box).queryByRole('button', { name: '전체 보기' })).not.toBeInTheDocument()
+    expect(within(box).getByRole('button', { name: '자세히' })).toHaveAttribute('aria-expanded', 'false')
   })
 
-  test('handoff_longByChars_collapsed', async () => {
-    setup(withHandoff(handoff('가'.repeat(801))))
-    expect(await screen.findByRole('button', { name: '전체 보기' })).toBeInTheDocument()
+  test('handoff_shortSingleLine_noDetailButton', async () => {
+    setup(withHandoff(handoff('짧은 한 줄 의견')))
+    const box = await screen.findByTestId('workflow-handoff-box')
+    expect(within(box).queryByRole('button', { name: '자세히' })).not.toBeInTheDocument()
   })
 
-  test('handoff_tenNonBlankLines_notCollapsed', async () => {
-    const ten = Array.from({ length: 10 }, (_, i) => `줄 ${i + 1}`).join('\n\n')
-    setup(withHandoff(handoff(ten)))
-    await screen.findByTestId('workflow-handoff-box')
-    expect(screen.queryByRole('button', { name: '전체 보기' })).not.toBeInTheDocument()
+  test('handoff_longSingleLine_clampedWithDetailButton', async () => {
+    // 한 줄이라도 길면 접힌 줄은 잘리므로 「자세히」로 전문을 펼친다(WP-2344 자체 리뷰).
+    setup(withHandoff(handoff('가'.repeat(900))))
+    const box = await screen.findByTestId('workflow-handoff-box')
+    expect(within(box).getByRole('button', { name: '자세히' })).toHaveAttribute('aria-expanded', 'false')
   })
 
   test('question_aboveHandoff_withChatLink', async () => {
@@ -609,7 +745,7 @@ describe('워크플로우 사람 차례 배너', () => {
     const q = await screen.findByTestId('workflow-handoff-question')
     expect(q).toHaveTextContent('「크기는?」')
     const box = screen.getByTestId('workflow-handoff-box')
-    expect(q.compareDocumentPosition(within(box).getByText('보고 본문')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(q.compareDocumentPosition(within(box).getByTestId('workflow-handoff-summary')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
 })

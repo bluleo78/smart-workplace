@@ -187,9 +187,9 @@ describe('실행 상세', () => {
 
   it('waitingBanner_answerMovesRun', async () => {
     const { user, posts, gets } = setup(detail('WAITING'), { meId: 4 })
-    await user.click(await screen.findByRole('button', { name: 'approve' }))
+    const approve = await screen.findByRole('button', { name: 'approve' })
     const before = gets.detail
-    await user.click(screen.getByRole('button', { name: '넘기기' }))
+    await user.click(approve)
     await waitFor(() => expect(posts).toHaveLength(1))
     expect(posts[0].body).toMatchObject({ fromNode: 'b', outcome: 'approve', expectedRevision: 3 })
     await waitFor(() => expect(gets.detail).toBeGreaterThan(before))
@@ -214,7 +214,6 @@ describe('실행 상세', () => {
       ],
     })
     await r.user.click(await screen.findByRole('button', { name: 'approve' }))
-    await r.user.click(screen.getByRole('button', { name: '넘기기' }))
     await waitFor(() => expect(screen.queryByTestId('issue-workflow-banner')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'WP-70 로그인 개선' })).toHaveFocus())
   })

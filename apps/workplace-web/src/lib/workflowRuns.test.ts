@@ -6,6 +6,7 @@ import {
   collapsedDurations,
   collapsedRunPaint,
   elapsedTickMs,
+  handoffSummaryLine,
   latestUnresponsiveForVisit,
   liveNodeKey,
   mentionTokensAsNames,
@@ -427,5 +428,47 @@ describe('runLogEvents', () => {
   })
   it('unresponsiveWithoutMessage_andOtherTypes_dropped', () => {
     expect(runLogEvents([ev(4, 'NODE_UNRESPONSIVE', {}), ev(5, 'MOVED', { node: 'b' })])).toEqual([])
+  })
+})
+
+// WP-2344 — 「볼 것」 한 줄 요약
+describe('handoffSummaryLine', () => {
+  it('첫 줄이 80자를 넘으면 한 줄 자리에서 잘리므로 펼침을 둔다(WP-2344)', () => {
+    const long = '가'.repeat(81)
+    expect(handoffSummaryLine(long)).toEqual({ line: long, more: true })
+    expect(handoffSummaryLine('가'.repeat(80))).toEqual({ line: '가'.repeat(80), more: false })
+  })
+  it('머리 기호를 걷고 나머지 줄이 있으면 more', () => {
+    expect(handoffSummaryLine('### 결과\n\n- 하나')).toEqual({ line: '결과', more: true })
+  })
+  it('굵게 표시를 걷으면 요약이 원문과 달라 more(마크다운으로 볼 수 있게)', () => {
+    expect(handoffSummaryLine('승인 — **하위 작업** 4개로 나눠 개발')).toEqual({ line: '승인 — 하위 작업 4개로 나눠 개발', more: true })
+  })
+  it('앞 빈 줄·목록 기호·코드 표시·공백을 걷는다', () => {
+    expect(handoffSummaryLine('\n\n  - 첫 `코드`  \n')).toEqual({ line: '첫 코드', more: true })
+  })
+  it('한 줄 평문은 more 아님', () => {
+    expect(handoffSummaryLine('승인 — 개발 시작')).toEqual({ line: '승인 — 개발 시작', more: false })
+  })
+  it('한 줄이어도 링크가 있으면 more(펼쳐 마크다운 링크로 본다)', () => {
+    expect(handoffSummaryLine('[PR](https://x.y/1)').more).toBe(true)
+    expect(handoffSummaryLine('PR: https://x.y/1').more).toBe(true)
+  })
+  it('단어 안의 _·* 는 지우지 않는다', () => {
+    expect(handoffSummaryLine('my_file.ts 를 고쳤다')).toEqual({ line: 'my_file.ts 를 고쳤다', more: false })
+    expect(handoffSummaryLine('a*b*c 계산')).toEqual({ line: 'a*b*c 계산', more: false })
+  })
+  it('한글에 붙은 _·* 도 강조로 오해하지 않는다', () => {
+    expect(handoffSummaryLine('값_a_를 바꿈')).toEqual({ line: '값_a_를 바꿈', more: false })
+    expect(handoffSummaryLine('파일*중요*메모')).toEqual({ line: '파일*중요*메모', more: false })
+  })
+  it('펜스 줄뿐이면 빈 요약이어도 펼칠 수 있다', () => {
+    expect(handoffSummaryLine('```\n```')).toEqual({ line: '', more: true })
+  })
+  it('짝을 이룬 강조는 걷는다', () => {
+    expect(handoffSummaryLine('_기울임_ 과 *강조* 와 __굵게__').line).toBe('기울임 과 강조 와 굵게')
+  })
+  it('첫 줄이 코드 펜스면 건너뛴다', () => {
+    expect(handoffSummaryLine('```ts\nconst a = 1')).toEqual({ line: 'const a = 1', more: true })
   })
 })

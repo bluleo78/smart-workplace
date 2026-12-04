@@ -98,7 +98,6 @@ describe('워크플로우 배너 넘긴 뒤 초점 (WP-2055)', () => {
     })
     const banner = await screen.findByTestId('issue-workflow-banner')
     await user.click(within(banner).getByRole('button', { name: 'done' }))
-    await user.click(within(banner).getByRole('button', { name: '넘기기' }))
     await waitFor(() => expect(screen.queryByTestId('issue-workflow-banner')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
   })

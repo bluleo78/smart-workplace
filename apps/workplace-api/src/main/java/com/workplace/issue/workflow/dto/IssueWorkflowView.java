@@ -106,6 +106,7 @@ public record IssueWorkflowView(
    * 고를 수 있는 결과 하나.
    *
    * @param name 결과의 표시 이름(name 없으면 key, ask 줄임은 질문·답변)
+   * @param toNodeName 결과가 향하는 노드의 YAML 표시 이름(노드가 없거나 name 이 없으면 null — 화면은 toNode 키로 대신 보인다)
    * @param requiredOutputs 꼭 내놓아야 할 값(질문 결과는 빈 목록)
    * @param choiceOutputs 필수가 아닌 선택 출력과 그 선택 항목 — 낸다면 이 중 하나여야 한다(질문 결과는 빈 목록, WP-2181)
    * @param candidateAssignees 다음 담당 후보
@@ -115,6 +116,7 @@ public record IssueWorkflowView(
       String key,
       String name,
       String toNode,
+      String toNodeName,
       List<RequiredOutput> requiredOutputs,
       List<ChoiceOutput> choiceOutputs,
       boolean requireComment,
