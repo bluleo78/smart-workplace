@@ -170,9 +170,9 @@ export default function IssueDetailPage() {
     lastEditor === 'title' ? (titleControls ?? bodyControls) : (bodyControls ?? titleControls);
   // 모바일 「＋ 속성」 시트 open 상태 — 칩 줄의 「＋ 속성」 버튼이 열고, 아래 MobileSheetShell(issue-more-props-sheet)이 이 값으로 열림/닫힘을 제어한다.
   const [moreOpen, setMoreOpen] = useState(false);
-  // 시트 안 링크(의존성·상위 배지)로 다른 이슈로 이동하면 같은 라우트라 페이지 인스턴스가 재사용된다 — 이슈가 바뀌면 시트를 닫는다(렌더 중 상태 조정).
   // 「템플릿으로 저장」 창 열림(WP-2356) — 아래 이슈 키 변경 블록이 닫으므로 그보다 먼저 선언한다.
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
+  // 시트 안 링크(의존성·상위 배지)로 다른 이슈로 이동하면 같은 라우트라 페이지 인스턴스가 재사용된다 — 이슈가 바뀌면 시트를 닫는다(렌더 중 상태 조정).
   const [prevIssueKey, setPrevIssueKey] = useState(`${key}/${issueNumber}`);
   if (prevIssueKey !== `${key}/${issueNumber}`) {
     setPrevIssueKey(`${key}/${issueNumber}`);
@@ -185,7 +185,8 @@ export default function IssueDetailPage() {
   const watcherCount = watchers.data?.length ?? 0;
   const mobileWatchLabel = isWatching ? `구독 중 · ${watcherCount}명` : '구독하기';
   // 삭제 확인 다이얼로그 open 상태 — shadcn AlertDialog 제어형.
-  const [deletePending, setDeletePending] = useState(false);  // 채팅 드로워 open 상태 — URL ?chat=1 (시스템 뒤로가기가 드로워부터 닫도록, H2). 헤더 채팅 버튼으로 연다.
+  const [deletePending, setDeletePending] = useState(false);
+  // 채팅 드로워 open 상태 — URL ?chat=1 (시스템 뒤로가기가 드로워부터 닫도록, H2). 헤더 채팅 버튼으로 연다.
   // 팀 이슈 상세를 그릴 준비가 됐는지 — 이슈를 받았고, 없는 이슈가 아니며, 팀 프로젝트로 확정됐다(개인이면 패널로 리다이렉트).
   // 채팅 서랍 펴기(WP-1414)와 ESC 복귀(#885)가 같은 조건을 쓴다.
   const teamIssueReady = !!data && !isNotFoundError(error) && project.data != null && project.data.type !== 'PERSONAL';

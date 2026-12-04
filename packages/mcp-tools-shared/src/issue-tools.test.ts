@@ -1604,6 +1604,28 @@ describe('buildSharedIssueTools', () => {
     expect(c.createIssueTemplate).toHaveBeenCalledWith('WP', expect.objectContaining({ name: '가'.repeat(60), body: null }));
   });
 
+  it('create_issue_template: name 을 trim 하고, 제목을 자를 때 서로게이트 쌍을 끊지 않는다', async () => {
+    const c = mockClient();
+    // 59자 + 이모지(UTF-16 2칸) = 61 — 60 에서 자르면 이모지를 통째로 버려야 한다.
+    vi.mocked(c.getIssueDetail).mockResolvedValue({ ...TEMPLATE_SOURCE, summary: { ...TEMPLATE_SOURCE.summary, title: '  ' + '가'.repeat(59) + '😀뒤' }, body: null });
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'create_issue_template')!;
+    await t.handler({ issueKey: 'WP-9' });
+    expect(c.createIssueTemplate).toHaveBeenLastCalledWith('WP', expect.objectContaining({ name: '가'.repeat(59) }));
+    await t.handler({ issueKey: 'WP-9', name: '  직접 준 이름  ' });
+    expect(c.createIssueTemplate).toHaveBeenLastCalledWith('WP', expect.objectContaining({ name: '직접 준 이름' }));
+  });
+
+  it('create_issue_template: 빈 이름이거나 본문이 20000자를 넘으면 서버 호출 없이 알기 쉬운 오류를 낸다', async () => {
+    const c = mockClient();
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'create_issue_template')!;
+    vi.mocked(c.getIssueDetail).mockResolvedValue({ ...TEMPLATE_SOURCE, summary: { ...TEMPLATE_SOURCE.summary, title: '   ' } });
+    await expect(t.handler({ issueKey: 'WP-9' })).rejects.toThrow('템플릿 이름이 비어 있습니다');
+    await expect(t.handler({ issueKey: 'WP-9', name: '   ' })).rejects.toThrow('템플릿 이름이 비어 있습니다');
+    vi.mocked(c.getIssueDetail).mockResolvedValue({ ...TEMPLATE_SOURCE, body: 'a'.repeat(20001) });
+    await expect(t.handler({ issueKey: 'WP-9', name: 'N' })).rejects.toThrow('20000자를 넘어');
+    expect(c.createIssueTemplate).not.toHaveBeenCalled();
+  });
+
   it('create_issue_template: 잘못된 입력은 서버 호출 없이 거절하고 서버 오류는 그대로 던진다', async () => {
     const c = mockClient();
     vi.mocked(c.getIssueDetail).mockResolvedValue(TEMPLATE_SOURCE);
