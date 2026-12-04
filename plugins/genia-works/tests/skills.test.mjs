@@ -2154,10 +2154,9 @@ test('fulltest-green.md: green.md 는 현재 상태 두 줄만 두고 덧붙이�
     '`git rev-parse origin/green` 의 sha 와 같은 줄',
     '짧은 sha(예: `042ff45cf`)여도 rev-parse 한 40자 sha 의 앞부분이면 같은 것으로 본다',
     '맨 아래(가장 최근) 한 줄만 둔다',
-    // `none` 일 때만 낡은 줄 — `lost` 는 풀테스트가 죽은 것이라 머지 멈춤을 풀면 안 된다.
-    '`none`(작업 파일이 아예 없음)이면 낡은 줄이므로 지워',
-    '`running`·`passed`·`failed`(실패해 고치는 중)·`lost`',
-    '`lost` 를 낡은 줄로 보아 지우면',
+    // 정리는 `풀테스트:` 줄을 status 로 지우지 않는다 — 줄은 머지 멈춤 표시라 검증 없이 풀지 않는다.
+    '이 정리는 `풀테스트:` 줄을 status 로 지우지 않는다',
+    '`none`·`lost`·`failed`·`running` 어느 때든 검증 없이 풀지 않는다',
     '` lost <n>회` 가 붙는다',
     '승인한 순서는 각 이슈에 남긴 `[머지 대기]` 글의 시각이 정한다',
     '`green:` 이 첫 줄, `풀테스트:` 가 둘째 줄',
@@ -2165,16 +2164,18 @@ test('fulltest-green.md: green.md 는 현재 상태 두 줄만 두고 덧붙이�
   const step1 = section(g, '\n1. **언제**', '\n2. **띄우기**');
   // 1번은 fetch 뒤 status 를 먼저 읽고 그 결과로 정리한다 — status 읽기가 정리보다 앞에 온다.
   assert.ok(step1.includes('먼저 `bg-job status "<MAIN>" green` 을 읽고'), '1번은 status 를 먼저 읽는다');
-  assert.ok(step1.includes('그 결과로 정리한다(정리가 `origin/green` 과 이 status 를 읽는다)'), '1번은 status 결과로 정리한다');
-  assertBefore(step1, '먼저 `bg-job status "<MAIN>" green` 을 읽고', '그 결과로 정리한다');
+  assert.ok(step1.includes('벗어났으면 정리한다(정리가 `origin/green` 을 읽는다)'), '1번은 형식을 벗어난 파일을 정리한다');
+  assertBefore(step1, '먼저 `bg-job status "<MAIN>" green` 을 읽고', '벗어났으면 정리한다');
+  // none — 줄이 있는데 status 가 none 이면 매 회차 지우지 않고 지금 origin/main 으로 다시 띄운다(멈춤 유지·재검증).
+  includesAll(step1, ['`풀테스트:` 줄이 있는데 status 가 `none`', '**매 회차**(정리가 도는 때와 상관없이) 줄을 지우지 않고 2번으로 지금 `origin/main` 을 다시 띄운다', '줄을 지우면 검증 안 된 main 에서 머지 멈춤이 풀린다'], '1번 none');
   // lost — 줄을 지우지 않고(머지 멈춤 유지) 횟수를 줄에 세며, 두 번 잇달아면 그 자리에서 돌린다.
   assert.ok(step1.includes('`running`·`lost` 도 아니고 끝난 결과도 없고 `origin/main` 이 `origin/green` 과 같으면 할 것이 없다'));
   includesAll(step1, ['`lost` 면 `풀테스트:` 줄을 지우지 않고(머지 멈춤 유지)', '` lost 1회` 를 더하고 2번으로 다시 띄운다', '이미 ` lost 1회` 가 있으면(두 번 잇달아) 이번에는 백그라운드로 넘기지 않고 그 자리에서 기다리며 돌린다'], '1번 lost');
   // 띄우기·통과 단계는 줄을 바꿔 적는다(덧붙이지 않는다).
   const step2 = section(g, '\n2. **띄우기**', '\n3. **통과**');
   assert.ok(step2.includes('줄을 바꿔 적는다'), '2번은 풀테스트 줄을 바꿔 적는다');
-  assert.ok(step2.includes('줄 끝의 ` lost <n>회` 는 그대로 두고, 그 밖의 이유'), '2번은 lost 로 다시 띄울 때만 횟수를 지우지 않는다');
-  assert.ok(step2.includes('(4번 실패를 고친 뒤·새 `origin/main` 으로 다시 띄움)면 지운다'), '2번은 실패 뒤 다시 띄울 때 lost 횟수를 지운다');
+  // lost 횟수는 다시 띄우는 sha 가 줄의 sha 와 같을 때만 남긴다 — main 이 움직였으면 다른 커밋의 lost 라 지운다.
+  includesAll(step2, ['다시 띄우는 sha(지금 `origin/main`)가 줄의 `<sha>` 와 같을 때만 줄 끝의 ` lost <n>회` 를 그대로 두고', 'sha 가 다름', '4번 실패를 고친 뒤', '`none` 으로 다시 띄움)이면 지운다'], '2번 lost 횟수');
   const step3 = section(g, '\n3. **통과**', '\n4. **실패**');
   assert.ok(step3.includes('줄을 바꿔 적고(덧붙이지 않는다)'), '3번은 green 줄을 바꿔 적는다');
   // 머지 멈춤이 보는 `풀테스트:` 줄과 승인 순서 머지는 그대로다.
