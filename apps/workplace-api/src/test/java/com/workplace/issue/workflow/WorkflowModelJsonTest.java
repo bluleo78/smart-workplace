@@ -492,4 +492,23 @@ class WorkflowModelJsonTest {
     assertThat(old.nodes().get("w").unresponsive()).isNull();
     assertThat(old.nodes().get("w").irreversible()).isFalse();
   }
+
+  @Test
+  @DisplayName("결과의 review 는 JSON 으로 왕복하고, 없으면 JSON 에 칸이 없다(WP-2364)")
+  void outcomeReview_roundTrip() {
+    String yaml =
+        "schema: genia/workflow@1\nroles:\n  owner: {}\nnodes:\n  start: { type: start }\n"
+            + "  end: { type: end }\n  w:\n    type: agent_task\n"
+            + "    outcomes:\n      accept: { to: end, review: 머지됨 }\n"
+            + "start:\n  - { when: { assigneeRole: owner }, to: w }\n";
+    WorkflowModel model = WorkflowYamlParser.parse(yaml).model();
+    String json = WorkflowModelJson.write(model);
+    assertThat(json).contains("\"review\":\"머지됨\"");
+    assertThat(WorkflowModelJson.read(json)).isEqualTo(model);
+
+    String without =
+        WorkflowModelJson.write(
+            WorkflowYamlParser.parse(yaml.replace(", review: 머지됨", "")).model());
+    assertThat(without).doesNotContain("review");
+  }
 }

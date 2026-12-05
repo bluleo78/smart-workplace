@@ -65,7 +65,7 @@ export interface NodeDetail {
   /** name 은 사람에게 보이는 표시 이름(WP-2158) — 없으면 key 를 보인다 */
   /** options 는 출력 유형 「선택」(choice)의 항목(WP-2181) — 칸이 있을 때만 있다 */
   outputs: { key: string; type: string; required: boolean; name?: string; options?: string[] }[]
-  outcomes: { key: string; to: string; assignTo?: string; requireComment: boolean; name?: string }[]
+  outcomes: { key: string; to: string; assignTo?: string; requireComment: boolean; name?: string; review?: string }[]
   maxVisits?: number
   /** 오류가 났을 때 가는 곳(WP-2091) — 서랍이 도착 노드를 고르고 assignTo 는 읽기만 한다 */
   onError?: { to: string; assignTo?: string }
@@ -409,12 +409,15 @@ export function readNodeDetail(yaml: string, key: string): NodeDetail | null {
     }),
     outcomes: ordered('outcomes').map(([k, o]) => {
       const name = isPlain(o) ? str(o.name) : undefined
+      // review(WP-2364) — 이 결과로 옮길 때 AI 작업을 REVIEW 로 남기는 안내 문구. 편집 UI 는 없고 저장 때 지우지 않게만 읽어 둔다
+      const review = isPlain(o) ? str(o.review) : undefined
       return {
         key: k,
         to: isPlain(o) ? (str(o.to) ?? '') : '',
         ...(isPlain(o) && str(o.assignTo) ? { assignTo: str(o.assignTo) } : {}),
         requireComment: isPlain(o) && o.requireComment === true,
         ...(name ? { name } : {}),
+        ...(review ? { review } : {}),
       }
     }),
     maxVisits: typeof n.maxVisits === 'number' ? n.maxVisits : undefined,
@@ -890,6 +893,8 @@ function applyOutcomes(doc: Document, key: string, outcomes: NodeDetail['outcome
     // 표시 이름은 입력 그대로 쓰고 공백뿐이면 칸을 지운다(주석·다른 칸은 그대로)
     setCell(existing, 'name', o.name, hasName(o.name))
     setCell(existing, 'requireComment', true, o.requireComment)
+    // review(WP-2364)는 모델이 값을 실어 올 때만 쓴다 — 없으면 yaml 의 기존 칸을 건드리지 않는다
+    if (o.review) existing.set('review', o.review)
     return pair
   })
   return true
@@ -902,6 +907,8 @@ function outcomeValue(doc: Document, o: NodeDetail['outcomes'][number]): YAMLMap
     ...(o.assignTo ? { assignTo: o.assignTo } : {}),
     ...(o.requireComment ? { requireComment: true } : {}),
     ...(hasName(o.name) ? { name: o.name } : {}),
+    // review 는 있을 때만 쓴다(WP-2364) — 읽은 결과를 새 쌍·맵이 아닌 값 자리에 다시 쓸 때도 잃지 않게
+    ...(o.review ? { review: o.review } : {}),
   })
 }
 

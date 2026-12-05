@@ -1338,4 +1338,18 @@ class WorkflowYamlParserTest {
 
     assertThat(codes(r)).contains("DURATION_INVALID");
   }
+
+  @Test
+  @DisplayName("결과의 review 칸을 읽고, 칸이 없으면 null 이다(WP-2364)")
+  void outcomeReview_readsOrNull() {
+    String yaml =
+        "schema: genia/workflow@1\nroles:\n  owner: {}\nnodes:\n  start: { type: start }\n"
+            + "  end: { type: end }\n  w:\n    type: agent_task\n"
+            + "    outcomes:\n      accept: { to: end, review: 머지됨 }\n      other: { to: end }\n"
+            + "start:\n  - { when: { assigneeRole: owner }, to: w }\n";
+    WorkflowModel m = WorkflowYamlParser.parse(yaml).model();
+    assertThat(m).isNotNull();
+    assertThat(m.nodes().get("w").outcomes().get("accept").review()).isEqualTo("머지됨");
+    assertThat(m.nodes().get("w").outcomes().get("other").review()).isNull();
+  }
 }

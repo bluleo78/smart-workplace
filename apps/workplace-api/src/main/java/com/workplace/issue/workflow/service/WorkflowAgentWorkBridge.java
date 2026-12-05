@@ -200,7 +200,10 @@ public class WorkflowAgentWorkBridge {
         continue;
       }
       // 읽은 진행 중 행을 그대로 넘겨 markState 가 다시 읽지 않게 한다.
-      if (active != null) {
+      if (active != null && AgentWorkState.REVIEW.equals(active.state())) {
+        // review 칸으로 REVIEW 에 남은 행(WP-2364) — 옛 review note 를 지우고 시작 전으로.
+        agentWorkService.reenter(issue.id(), active);
+      } else if (active != null) {
         agentWorkService.markState(issue.id(), active, AgentWorkState.SUBMITTED);
       } else {
         agentWorkService.submitForAssignees(issue.id(), issue.status(), List.of(agent));
@@ -225,10 +228,17 @@ public class WorkflowAgentWorkBridge {
    * 되므로 그대로 둔다. 행이 없거나 작업 중 등이면 그대로 둔다(내부 AI 는 SUBMITTED 를 새로 만들지 않는다 — 지금 규칙).
    */
   private void resetInternalInterrupt(long issueId, long agentId) {
-    agentWorkRepository
-        .findActive(issueId, agentId)
-        .filter(row -> AgentWorkState.holdsClearableNote(row.state(), row.note()))
-        .ifPresent(row -> agentWorkService.markState(issueId, row, AgentWorkState.SUBMITTED));
+    // 한 번만 읽어 가른다 — REVIEW 는 지울 note 를 든 상태가 아니라 두 갈래가 겹치지 않는다.
+    AgentWorkRow row = agentWorkRepository.findActive(issueId, agentId).orElse(null);
+    if (row == null) {
+      return;
+    }
+    if (AgentWorkState.REVIEW.equals(row.state())) {
+      // review 칸으로 남은 REVIEW 행(WP-2364)도 재진입이면 옛 라벨을 지우고 되돌린다.
+      agentWorkService.reenter(issueId, row);
+    } else if (AgentWorkState.holdsClearableNote(row.state(), row.note())) {
+      agentWorkService.markState(issueId, row, AgentWorkState.SUBMITTED);
+    }
   }
 
   /**
@@ -237,12 +247,24 @@ public class WorkflowAgentWorkBridge {
    * CANCELED 가 아니다. 질문으로 떠나면(asked) 닫지 않고 INPUT_REQUIRED 로 둔다(사람 목록에 「답변 필요」가 보이게). 진행 중 행이 없으면
    * 아무것도 하지 않는다(내부 AI 가 아직 보고하지 않음 등).
    *
+   * <p>결과의 review 칸(WP-2364)이 있고 질문이 아니면 그 AI 들의 진행 중 행을 COMPLETED 로 닫지 않고 REVIEW(note=review)로 남긴다
+   * — 사람 목록의 검토 대기에 한 줄 라벨이 보이게. 질문(asked)은 review 가 있어도 INPUT_REQUIRED 가 우선이다. 이슈가 DONE 으로 닫히면 기존
+   * 닫힘 경로가 REVIEW 행도 COMPLETED 로 닫는다. 알림은 내지 않는다.
+   *
    * @param nodeAssigneeIds 떠난 방문의 담당 — 그중 AI 만 본다
    * @param asked 대상 노드의 returnTo 가 떠난 노드인 질문 이동인지
+   * @param review 결과의 review 라벨(없으면 null)
    */
-  public void onNodeLeft(long issueId, List<Long> nodeAssigneeIds, boolean asked) {
+  public void onNodeLeft(long issueId, List<Long> nodeAssigneeIds, boolean asked, String review) {
     // 떠난 노드에서 미룬 실패는 다음 노드의 실행 끝이 따르지 않게 비운다(같은 AI 가 다음 노드를 맡아도).
     serverRunRepository.discardPendingFailures(issueId, nodeAssigneeIds);
+    if (review != null && !asked) {
+      // agentsOf 가 null·빈 목록을 빈 목록으로 돌려주므로 따로 거르지 않는다.
+      for (AssigneeInfo agent : agentsOf(nodeAssigneeIds)) {
+        agentWorkService.markReview(issueId, agent.id(), review);
+      }
+      return;
+    }
     markAgents(
         issueId, nodeAssigneeIds, asked ? AgentWorkState.INPUT_REQUIRED : AgentWorkState.COMPLETED);
   }
@@ -819,9 +841,11 @@ public class WorkflowAgentWorkBridge {
    *       ServerRunSuccess#OWNED} — 이미 다른 사람 차례·멈춤이 보이니 손대지 않는다. 앞선 끝이 남긴 「이동 없이 끝나 쉬는 중」(WAITING)도
    *       이미 쉬는 중이라 그대로 두면 된다(새 실행이면 STARTED 가 먼저 작업 중으로 올린다)
    *   <li>이미 노드를 떠난 AI 면 {@link ServerRunSuccess#OWNED} — 떠날 때 {@link #onNodeLeft} 가 행을 COMPLETED 로
-   *       닫았는데, 실행 끝 보고가 그 뒤에 오면 진행 중 행이 없어 새 「검토 대기」 행이 생겨 끝낸 일을 다시 검토 대기로 되돌린다. 판정: 진행 중 행이 없고, 이
-   *       이슈의 지금 실행(활성, 없으면 가장 최근 — end 로 옮겨 끝난 실행 포함)에서 떠난 방문의 담당이었다
-   *   <li>그 밖(워크플로우 없음·손으로 넣은 담당 등)은 {@link ServerRunSuccess#NOT_OWNED} — 지금처럼 검토 대기를 쓴다
+   *       닫았는데, 실행 끝 보고가 그 뒤에 오면 진행 중 행이 없어 새 「검토 대기」 행이 생겨 끝낸 일을 다시 검토 대기로 되돌린다. 판정: 진행 중 행이 없거나
+   *       (WP-2364) review 칸 이동이 남긴 REVIEW 행이고, 이 이슈의 지금 실행(활성, 없으면 가장 최근 — end 로 옮겨 끝난 실행 포함)에서 떠난
+   *       방문의 담당이었다 — REVIEW 행의 note(「머지됨」 등)를 「처리를 마쳤습니다」 로 덮어쓰지 않게 OWNED 로 둔다
+   *   <li>그 밖(진행 중 행이 REVIEW 가 아닌 채 떠난 방문이 없는 경우·워크플로우 없음·손으로 넣은 담당 등)은 {@link
+   *       ServerRunSuccess#NOT_OWNED} — 지금처럼 검토 대기를 쓴다
    * </ul>
    *
    * 노드 담당 판정은 {@link #onAgentReport} 에 상태 없이(진행만 알리는 보고처럼) 물어 같은 기준·같은 잠금을 쓴다 — 상태가 없으니 아무것도 바꾸지
@@ -837,7 +861,11 @@ public class WorkflowAgentWorkBridge {
           ? ServerRunSuccess.FINISHED_WITHOUT_MOVE
           : ServerRunSuccess.OWNED;
     }
-    if (agentWorkRepository.findActive(issueId, agentId).isPresent()) {
+    String activeState =
+        agentWorkRepository.findActive(issueId, agentId).map(AgentWorkRow::state).orElse(null);
+    // 진행 중 행이 있는데 REVIEW 가 아니면 손으로 넣은 담당 등 — 지금처럼 검토 대기를 쓴다.
+    // REVIEW 면 review 칸 이동(markReview)이 남긴 행일 수 있어 아래 「떠난 방문」 판정으로 넘긴다.
+    if (activeState != null && !AgentWorkState.REVIEW.equals(activeState)) {
       return ServerRunSuccess.NOT_OWNED;
     }
     RunRow run = runRepository.findCurrentByIssue(issueId).orElse(null);

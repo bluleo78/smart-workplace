@@ -45,6 +45,7 @@ public class IssueVersionService {
   private final ProjectAccessGuard accessGuard;
   private final IssueHistoryRecorder historyRecorder;
   private final IssueChangeNotifier changeNotifier;
+  private final AgentWorkService agentWorkService;
 
   /**
    * 버전 집합 교체. 보낸 종류만 바꾸고(빠진 키는 유지), 이 프로젝트에 없는 id 는 400 VERSION_NOT_FOUND, 보관된 버전을 새로 붙이면 400
@@ -226,6 +227,10 @@ public class IssueVersionService {
     for (VersionSummary s : removed) issueVersionRepository.remove(issueId, s.id(), kind);
     historyRecorder.recordVersionsChanged(
         actor, issueId, kind, toAdd.stream().map(VersionRow::toSummary).toList(), removed);
+    // 수정 버전이 붙으면 검토 대기(REVIEW) 보고의 note 를 「<버전> 반영 대기」 로 — 여럿이면 목록 순서의 마지막(WP-2364).
+    if (VersionKind.FIX.equals(kind) && !toAdd.isEmpty()) {
+      agentWorkService.refreshReviewNote(issueId, toAdd.getLast().name() + " 반영 대기");
+    }
   }
 
   private IssueRow findIssue(long issueId) {
