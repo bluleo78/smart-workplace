@@ -3,8 +3,9 @@
 #
 #   loop-lock acquire <MAIN>   # 잡으면 "ok", 다른 work-loop 가 쥐고 있으면 "held <pid>"
 #   loop-lock release <MAIN>   # 내 잠금이면 지운다(남의 잠금은 그대로) — "ok"
+#   loop-lock status <MAIN>    # 읽기 전용 — 살아 있는 work-loop 가 쥐고 있으면 "held <pid>", 아니면 "free"(WP-2398)
 #
-# 종료 코드: 0 = ok · 1 = held(다른 살아 있는 세션이 쥠) · 2 = 사용법 오류·내 세션을 못 읽음·파일을 못 씀
+# 종료 코드: 0 = ok·free·held(status) · 1 = held(acquire — 다른 살아 있는 세션이 쥠) · 2 = 사용법 오류·내 세션을 못 읽음·파일을 못 씀
 #
 # 잠금 파일 MAIN/.work-loop/state/loop.lock 한 줄 = 쥔 세션의 키 "<pid>-<시작 시각>"(gw_proc_key).
 # - pid 는 이 명령을 부른 실행기 세션(가장 가까운 실행기(claude·genia·codex·opencode) 조상) — Bash 도구의 셸은 호출마다 끝나서 쓰지 않는다.
@@ -17,36 +18,38 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/gw-lib.sh"
 
 usage() {
-  echo "사용법: loop-lock acquire|release <MAIN>" >&2
+  echo "사용법: loop-lock acquire|release|status <MAIN>" >&2
   exit 2
 }
 
 [ $# -eq 2 ] && [ -n "$2" ] || usage
 _ll_lock="$2/.work-loop/state/loop.lock"
 
-# 내 세션 — 조상에서 못 찾으면 부른 셸의 부모(예전 스킬이 쓰던 Bash 셸의 $PPID 와 같은 프로세스)로 대신한다.
-_ll_me=$(gw_cli_pid) || _ll_me=$(ps -o ppid= -p "${GW_START_PID:-$PPID}" 2>/dev/null | tr -d ' ')
-_ll_mykey=$(gw_proc_key "$_ll_me" 2>/dev/null) || { echo "이 세션(실행기)의 시작 시각을 읽지 못했습니다" >&2; exit 2; }
-
 # 잠금 파일의 첫 줄(없으면 빈 값)
 _ll_held=""
 [ -f "$_ll_lock" ] && { IFS= read -r _ll_held < "$_ll_lock" || true; }
 
+# status — 내 세션과 무관하게 잠금 파일만 본다(내 세션을 못 찾는 호출에서도 동작해야 하므로 내 키 계산보다 먼저 처리한다).
+# 「살아 있는 세션이 쥐었는가」는 acquire 의 넘겨받기 판정과 같은 함수 gw_lock_holder_alive 로 가른다.
+if [ "$1" = status ]; then
+  if gw_lock_holder_alive "$_ll_held"; then
+    echo "held ${_ll_held%%-*}"
+  else
+    echo free
+  fi
+  exit 0
+fi
+
+# 내 세션 — 조상에서 못 찾으면 부른 셸의 부모(예전 스킬이 쓰던 Bash 셸의 $PPID 와 같은 프로세스)로 대신한다.
+_ll_me=$(gw_cli_pid) || _ll_me=$(ps -o ppid= -p "${GW_START_PID:-$PPID}" 2>/dev/null | tr -d ' ')
+_ll_mykey=$(gw_proc_key "$_ll_me" 2>/dev/null) || { echo "이 세션(실행기)의 시작 시각을 읽지 못했습니다" >&2; exit 2; }
+
 case "$1" in
   acquire)
-    if [ -n "$_ll_held" ] && [ "$_ll_held" != "$_ll_mykey" ]; then
-      _ll_pid=${_ll_held%%-*}
-      # 다른 살아 있는 세션이고 시작 시각도 맞으면 그 세션의 잠금이다.
-      case "$_ll_pid" in
-        '' | *[!0-9]*) ;;
-        *)
-          if gw_pid_alive "$_ll_pid" && gw_is_cli_proc "$_ll_pid" \
-            && [ "$(gw_proc_key "$_ll_pid" 2>/dev/null)" = "$_ll_held" ]; then
-            echo "held $_ll_pid"
-            exit 1
-          fi
-          ;;
-      esac
+    # 다른 살아 있는 세션이고 시작 시각도 맞으면 그 세션의 잠금이다.
+    if [ -n "$_ll_held" ] && [ "$_ll_held" != "$_ll_mykey" ] && gw_lock_holder_alive "$_ll_held"; then
+      echo "held ${_ll_held%%-*}"
+      exit 1
     fi
     if [ "$_ll_held" != "$_ll_mykey" ]; then
       mkdir -p "$(dirname "$_ll_lock")" && gw_write_atomic "$_ll_lock" "$_ll_mykey" \

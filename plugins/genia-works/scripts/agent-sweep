@@ -1,5 +1,5 @@
 #!/bin/sh
-# agent-sweep <AI 폴더> — 그 AI 의 모든 저장소(<AI 폴더>/repos/<프로젝트 키>)에서 끝난 이슈의 워크트리·브랜치·실행 상태 파일을 지운다(WP-1683).
+# agent-sweep [--skip-active] <AI 폴더> — 그 AI 의 모든 저장소(<AI 폴더>/repos/<프로젝트 키>)에서 끝난 이슈의 워크트리·브랜치·실행 상태 파일을 지운다(WP-1683).
 # AI 작업 공간 이미지가 Pod 가 뜰 때(칸을 띄우기 전) 한 번 부른다. 칸이 없는 프로젝트(소속에서 빠진 것 포함)의 저장소도 본다 —
 # work-loop 의 정리(2-1)는 칸이 도는 프로젝트만 보므로, 그 밖의 저장소에 쌓인 워크트리는 여기서만 정리된다.
 #
@@ -10,23 +10,36 @@
 #      그 밖의 실패는 남긴다(지우지 않는 쪽으로). 서버에 닿지 못하거나 키·jq 가 없어(모든 이슈에 같다) 한 번 실패하면 그 뒤로는 묻지 않고
 #      남긴다 — 부팅이 서버 시간 제한 × 이슈 수만큼 늘지 않게.
 #   4. 기차 키(integ-<AI 이름>-<n>)는 list 가 「main 에 들어갔다」고 판정한 것만 내므로 묻지 않고 지운다.
+# --skip-active(WP-2398): 칸(work-loop)이 도는 저장소 — `loop-lock status <저장소>` 가 held 인 곳 — 는 worktree-sweep list 도 부르지 않고 통째로 건너뛴다.
+#   칸이 도는 저장소의 워크트리는 칸의 work-loop 2-1 이 정리하는데, 같은 저장소를 여기서 함께 지우면 칸이 쓰는 워크트리·브랜치와 겹치기 때문이다.
+#   「칸이 도는가」는 loop-lock 의 넘겨받기 판정과 같은 식이다(loop-lock status 를 그대로 부른다 — 여기서 다시 판정하지 않는다).
+#   옵션이 없으면 칸이 쥔 저장소도 지금처럼 정리한다 — 칸을 띄우기 전인 부팅 정리가 그렇다. 감독 회차의 디스크 정리가 옵션을 켠다.
 # 이슈 챗 알림은 하지 않는다(MCP 가 없다) — 남긴 이슈는 칸의 work-loop 2-1 이 맡아 알린다. 정리 보류 기록(state/sweep/<키>)은 쓰지 않는다.
 #
 # stdout 한 줄씩 `<프로젝트 키>\t<결과>` — 결과는 worktree-sweep remove 의 출력(removed …·kept …) 그대로이거나:
+#   skip 칸이 도는 저장소 — 건너뜀(--skip-active 이고 loop-lock status 가 held) ·
 #   kept <이슈 키>: <상태>(list 의 ok 아닌 상태, 또는 서버의 끝나지 않은 상태) · kept <이슈 키>: 상태 확인 실패(<gw-issue-status 종료 코드>) ·
 #   kept <이슈 키>: 서버에 닿지 못함 · kept <키>: 지우기 실패(<종료 코드>) · skip fetch-failed(list 가 fetch 에 실패) · skip list-failed(<종료 코드>)
-# 실패한 조회·지우기의 이유 한 줄은 stderr 로 그대로 흘린다. 종료 코드: 0(남긴 것이 있어도) · 2 사용법(AI 폴더가 아님).
+# 실패한 조회·지우기의 이유 한 줄은 stderr 로 그대로 흘린다. 종료 코드: 0(남긴 것이 있어도) · 2 사용법(AI 폴더가 아님·알 수 없는 옵션·인자 수 오류).
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/gw-lib.sh"
 
+# 옵션은 맨 앞에서만 읽는다 — 그 밖의 옵션 모양 인자는 AI 폴더가 아니므로 아래 사용법 오류가 된다.
+_as_skip_active=""
+if [ "${1:-}" = "--skip-active" ]; then
+  _as_skip_active=1
+  shift
+fi
 if [ $# -ne 1 ] || ! _as_ai=$(gw_ai_dir "$1" 2>/dev/null); then
-  echo "사용법: agent-sweep <AI 폴더> — 이름이 AI 이름인 폴더여야 합니다" >&2
+  echo "사용법: agent-sweep [--skip-active] <AI 폴더> — 이름이 AI 이름인 폴더여야 합니다" >&2
   exit 2
 fi
 _as_name=$(basename "$_as_ai")
 _as_tab=$(printf '\t')
 # 모든 이슈에 같은 이유로 실패했으면(서버 불통·키 없음 등) 그 이유 — 이것이 있으면 더 묻지 않는다.
 _as_down=""
+# 이 저장소에서 worktree-sweep remove 가 「다른 정리가 도는 중」으로 남겼으면 1 — 저장소마다 as_repo 가 비운다(아래 as_remove 참고).
+_as_busy=""
 
 # 한 줄 내기 — as_out <프로젝트 키> <결과>.
 as_out() {
@@ -35,6 +48,12 @@ as_out() {
 
 # 지우기 — as_remove <저장소> <프로젝트 키> <워크트리 경로 또는 -> <키>. worktree-sweep remove 의 출력 줄마다 프로젝트 키를 붙인다.
 as_remove() {
+  # 같은 저장소의 앞선 remove 가 잠금을 못 잡았으면 나머지도 같은 잠금을 기다리다 남기므로(이슈당 약 30초) 부르지 않고 같은 줄로 남긴다 —
+  # 이슈 수 × 30초가 디스크 정리 단계 시한(300초)을 다 먹는 것을 막는다.
+  if [ -n "$_as_busy" ]; then
+    as_out "$2" "kept $4: 다른 정리가 도는 중"
+    return 0
+  fi
   _as_ro=$("$here/worktree-sweep" remove "$1" "$3" "$4" </dev/null)
   _as_rc=$?
   if [ -z "$_as_ro" ]; then
@@ -43,6 +62,7 @@ as_remove() {
   fi
   while IFS= read -r _as_rl; do
     [ -n "$_as_rl" ] && as_out "$2" "$_as_rl"
+    case $_as_rl in *": 다른 정리가 도는 중") _as_busy=1 ;; esac
   done <<REMOVE_EOF
 $_as_ro
 REMOVE_EOF
@@ -80,6 +100,16 @@ as_issue() {
 
 # 저장소 하나 — as_repo <저장소> <프로젝트 키>.
 as_repo() {
+  _as_busy=""
+  # --skip-active 이고 칸이 도는 저장소면 list 도 부르지 않고 건너뛴다. status 는 읽기 전용이고 늘 exit 0 이다(held <pid> | free).
+  if [ -n "$_as_skip_active" ]; then
+    case $("$here/loop-lock" status "$1" </dev/null 2>/dev/null) in
+      held*)
+        as_out "$2" "skip 칸이 도는 저장소 — 건너뜀"
+        return 0
+        ;;
+    esac
+  fi
   _as_list=$("$here/worktree-sweep" list "$1" "$2" "$_as_name" </dev/null)
   _as_lc=$?
   case $_as_lc in

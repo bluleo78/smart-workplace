@@ -2,7 +2,7 @@
 // list 가 정리 후보와 상태를 바르게 내는지, remove 가 지울 것만 지우고 남길 때는 이유와 종료 코드를 내는지 본다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, readFileSync, symlinkSync, realpathSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -865,4 +865,114 @@ test('worktree-sweep remove: 부른 곳 기준 상대 경로·끝 /·..·심볼�
   const c = sweep(['remove', main, join(link, '.claude', 'worktrees', 'WP-3'), 'WP-3']);
   assert.equal(c.status, 0, c.stderr + c.stdout);
   assert.doesNotMatch(git(main, 'worktree', 'list', '--porcelain'), /WP-3/);
+});
+
+/** 프로세스 pid 의 세션 키 "<pid>-<시작 시각>" — gw-lib 의 gw_proc_key 와 같은 모양(UTC·C 로캘, 공백·콜론은 _)이다. */
+function procKey(pid) {
+  const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { PATH: process.env.PATH, TZ: 'UTC0', LC_ALL: 'C' } });
+  assert.equal(r.status, 0, r.stderr);
+  return `${pid}-${r.stdout.trim().replace(/[ :]+/g, '_')}`;
+}
+
+/** 저장소 잠금(state/sweep.lock) 폴더를 주인 키 owner 로 미리 만들어 쥔다. */
+function holdSweepLock(main, owner) {
+  put(state(main, 'sweep.lock', 'owner'), `${owner}\n`);
+}
+
+test('worktree-sweep remove: 살아 있는 주인이 쥔 저장소 잠금을 못 잡으면 아무것도 지우지 않고 kept <경로>: 다른 정리가 도는 중 exit 3 (WP-2398)', (t) => {
+  const main = repo(t);
+  const w = addWorktree(main, 'WP-1', 'fix/wp-1');
+  // 시험 프로세스 자신이 주인 — 살아 있어 넘겨받을 수 없다.
+  holdSweepLock(main, procKey(process.pid));
+  const r = sweep(['remove', main, w, 'WP-1'], { GW_SWEEP_LOCK_TRIES: '2' });
+  assert.equal(r.status, 3, r.stderr);
+  assert.equal(r.stdout, `kept ${w}: 다른 정리가 도는 중\n`);
+  assert.equal(existsSync(w), true);
+  assert.equal(branchExists(main, 'fix/wp-1'), true);
+  assert.equal(existsSync(state(main, 'notes', 'WP-1.md')), true);
+  // 못 잡은 쪽은 남의 잠금을 지우지 않는다.
+  assert.equal(existsSync(state(main, 'sweep.lock', 'owner')), true);
+});
+
+test('worktree-sweep remove -: notes-only 대상도 같은 잠금 문구로 남기고 notes 를 지우지 않는다 (WP-2398)', (t) => {
+  const main = repo(t);
+  put(state(main, 'notes', 'WP-8.md'));
+  holdSweepLock(main, procKey(process.pid));
+  const r = sweep(['remove', main, '-', 'WP-8,WP-9'], { GW_SWEEP_LOCK_TRIES: '2' });
+  assert.equal(r.status, 3, r.stderr);
+  assert.equal(r.stdout, 'kept - WP-8,WP-9: 다른 정리가 도는 중\n');
+  assert.equal(existsSync(state(main, 'notes', 'WP-8.md')), true);
+});
+
+test('worktree-sweep remove: GW_SWEEP_LOCK_TRIES 가 숫자가 아니거나 비어도 기본값처럼 동작한다 — 잠금이 비어 있으면 잡음 없이 removed (WP-2398)', (t) => {
+  const main = repo(t);
+  const w = addWorktree(main, 'WP-1', 'fix/wp-1');
+  const r = sweep(['remove', main, w, 'WP-1'], { GW_SWEEP_LOCK_TRIES: 'abc' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `removed ${w}\n`);
+  assert.equal(r.stderr, '');
+  const w2 = addWorktree(main, 'WP-2', 'fix/wp-2');
+  const e = sweep(['remove', main, w2, 'WP-2'], { GW_SWEEP_LOCK_TRIES: '' });
+  assert.equal(e.status, 0, e.stderr);
+  assert.equal(e.stdout, `removed ${w2}\n`);
+  assert.equal(e.stderr, '');
+});
+
+test('worktree-sweep remove: 주인이 죽은 잠금은 넘겨받아 지우고, 끝난 뒤 sweep.lock 폴더를 남기지 않는다 (WP-2398)', (t) => {
+  const main = repo(t);
+  const w = addWorktree(main, 'WP-1', 'fix/wp-1');
+  // 없는 pid(pid_max 보다 큰 값)가 주인 — 죽은 주인의 잠금이다.
+  holdSweepLock(main, '4194999-Mon_Jan__1_00_00_00_2001');
+  const r = sweep(['remove', main, w, 'WP-1'], { GW_SWEEP_LOCK_TRIES: '2' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `removed ${w}\n`);
+  assert.equal(existsSync(w), false);
+  assert.equal(existsSync(state(main, 'sweep.lock')), false);
+  // 남길 때(exit 3)도 자기가 잡은 잠금은 풀어 둔다 — 로컬 브랜치에 올리지 않은 커밋이 있는 notes-only.
+  branchWithCommit(main, 'fix/wp-5', 'a.txt', 'fix: a (WP-5)');
+  put(state(main, 'notes', 'WP-5.md'));
+  const k = sweep(['remove', main, '-', 'WP-5']);
+  assert.equal(k.status, 3, k.stderr);
+  assert.equal(existsSync(state(main, 'sweep.lock')), false);
+});
+
+test('worktree-sweep remove: 같은 저장소에 remove 둘을 동시에 띄우면 잠금이 풀릴 때까지 기다렸다 차례로 모두 removed 로 끝난다 (WP-2398)', async (t) => {
+  const main = repo(t);
+  const w1 = addWorktree(main, 'WP-1', 'fix/wp-1');
+  const w2 = addWorktree(main, 'WP-2', 'fix/wp-2');
+  // 잠금을 시험이 먼저 쥔다 — 살아 있는 주인(sleep)이 끝나면 풀린 것으로 본다.
+  const sleeper = spawn('sleep', ['60']);
+  t.after(() => sleeper.kill());
+  await new Promise((ok) => sleeper.once('spawn', ok));
+  holdSweepLock(main, procKey(sleeper.pid));
+  const run = (w, key) => new Promise((ok) => {
+    const p = spawn(join(scripts, 'worktree-sweep'), ['remove', main, w, key], { env: env({ GW_SWEEP_LOCK_TRIES: '200' }) });
+    let out = '';
+    let err = '';
+    p.stdout.on('data', (d) => { out += d; });
+    p.stderr.on('data', (d) => { err += d; });
+    p.on('close', (code) => ok({ code, out, err }));
+  });
+  let done = 0;
+  const runs = [run(w1, 'WP-1'), run(w2, 'WP-2')].map((p) => p.then((r) => { done += 1; return r; }));
+  // 잠금이 쥐어져 있는 동안은 둘 다 기다린다.
+  await new Promise((ok) => setTimeout(ok, 700));
+  assert.equal(done, 0);
+  assert.equal(existsSync(w1) && existsSync(w2), true);
+  sleeper.kill();
+  const [a, b] = await Promise.all(runs);
+  assert.equal(a.code, 0, a.err);
+  assert.equal(b.code, 0, b.err);
+  assert.equal(a.out, `removed ${w1}\n`);
+  assert.equal(b.out, `removed ${w2}\n`);
+  assert.equal(existsSync(w1) || existsSync(w2), false);
+  assert.equal(existsSync(state(main, 'sweep.lock')), false);
+});
+
+test('worktree-sweep list: 저장소 잠금을 쓰지 않는다 — 다른 정리가 잠금을 쥐고 있어도 후보를 낸다 (WP-2398)', (t) => {
+  const main = repo(t);
+  addWorktree(main, 'WP-1', 'fix/wp-1');
+  holdSweepLock(main, procKey(process.pid));
+  assert.deepEqual(rows(main), [['WP-1', 'WP-1', 'fix/wp-1', 'ok']]);
+  assert.equal(existsSync(state(main, 'sweep.lock', 'owner')), true);
 });

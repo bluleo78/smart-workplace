@@ -1199,6 +1199,9 @@ test('끝난 이슈 정리: 잠금 뒤 부를 때마다 worktree-sweep 으로 DO
   assert.ok(sweep.includes('그 목록에 없는 이슈 키만 `get_issue_detail`'));
   // remove 가 「백그라운드 작업 도는 중」으로 남기면 running 과 같다 — 알리지 않고 보류 기록도 남기지 않는다.
   assert.ok(sweep.includes('\n     - `kept …: 백그라운드 작업 도는 중`(list 뒤에 작업이 떴다): 아래 `running` 과 같다'));
+  // 저장소 잠금을 못 잡아 「다른 정리가 도는 중」으로 남겨도 running 과 같다 — 알리지 않고 다음 부르기에 다시 시도한다(WP-2398).
+  assert.ok(sweep.includes('\n     - `kept …: 다른 정리가 도는 중`(저장소 잠금 `sweep.lock` 을 못 잡았다'));
+  assert.ok(sweep.includes('다음 부르기에 다시 시도한다.'));
   assert.ok(sweep.includes('\n     - `removed …`: 끝.'));
   assert.ok(sweep.includes('\n     - 그 밖의 `kept <경로>: <이유>`: 아래 「남길 때」대로 한다.'));
   assert.ok(sweep.includes('알리지 않고 `state/sweep/<키>` 에도 적지 않는다'));

@@ -30,6 +30,11 @@
 #   `kept - <키들>: 올리지 않은 커밋 n개(<브랜치>)` exit 3(ws_key_branches, WP-1643). 기차 notes-only 는 그 기차가 들어갔는지
 #   (ws_train_merged) 다시 보고, 아니면 아무것도 지우지 않고 `kept - <키들>: 기차가 아직 main 에 들어가지 않았다` exit 3.
 #
+# remove 는 저장소 잠금(MAIN/.work-loop/state/sweep.lock, gw_dir_lock)을 쥐고 일한다(WP-2398) — 같은 저장소의 정리(다른 AI 칸의 remove 나
+# 에이전트 쪽 정리)가 한꺼번에 워크트리·브랜치·상태 파일을 지우며 엉키지 않게 한다. GW_SWEEP_LOCK_TRIES(기본 300 — 0.1초 단위, 약 30초)
+# 동안 기다려도 못 잡으면 아무것도 지우지 않고 `kept <대상>: 다른 정리가 도는 중`(- 면 `kept - <키들>: …`) exit 3. 잠금의 주인이 죽었으면
+# 넘겨받고, 끝나면(남길 때도) 잠금 폴더를 지운다. list 는 지우지 않아 잠금을 쓰지 않는다.
+#
 # 종료 코드: 0 = 성공 · 2 = 사용법 오류·fetch 실패·등록 안 된 워크트리·git 이 지우기를 거절함 · 3 = 남김(list 의 ok 가 아닌 이유가 생김)
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/gw-lib.sh"
@@ -55,8 +60,9 @@ _ws_nl='
 '
 # origin/main 의 첫 부모 줄(SHA 목록) — ws_train_merged 가 처음 쓸 때 한 번만 구한다.
 _ws_fp=""
-# origin/main 이력을 담을 임시 파일(ws_load_main 이 처음 필요할 때 채운다). 이 스크립트의 trap 은 이것뿐이다(gw-lib 의 trap 은
-# gw_dir_lock 안에만 있고 여기서는 부르지 않는다). 만들지 못하면 빈 값 — 그때 patch 바뀐 커밋은 모두 올리지 않은 것으로 센다.
+# origin/main 이력을 담을 임시 파일(ws_load_main 이 처음 필요할 때 채운다). 이 스크립트의 EXIT trap 은 이것뿐이다(remove 는
+# 저장소 잠금을 잡으면 gw_dir_lock 이 trap 을 덮으므로 임시 파일과 잠금을 함께 지우는 trap 으로 다시 건다).
+# 만들지 못하면 빈 값 — 그때 patch 바뀐 커밋은 모두 올리지 않은 것으로 센다.
 _ws_mlf=$(mktemp 2>/dev/null) || _ws_mlf=""
 trap 'rm -f "$_ws_mlf"' EXIT
 trap 'exit 2' HUP INT TERM
@@ -465,6 +471,19 @@ cmd_remove() {
   for _ws_k in $_ws_keys; do
     gw_valid_name "$_ws_k" || usage
   done
+
+  # 저장소 잠금 — 다른 정리가 돌고 있으면 끝날 때까지 기다린다(WP-2398). 판정(ws_find_base 이하)이 잠금 안에서 돌아야 앞선 정리가
+  # 지운 워크트리·브랜치를 이 정리가 낡은 목록으로 보지 않는다. 못 잡으면 아무것도 건드리지 않고 남긴다.
+  mkdir -p "$_ws_state" || exit 2
+  # GW_SWEEP_LOCK_TRIES 가 숫자가 아니면 기본 300 으로 되돌린다(비어 있어도 :- 가 300 이 된다). 숫자 검사는 gw_dir_lock 이 한다.
+  _ws_lockdir="$_ws_state/sweep.lock"
+  case ${GW_SWEEP_LOCK_TRIES:-300} in *[!0-9]*) GW_SWEEP_LOCK_TRIES=300 ;; esac
+  gw_dir_lock "$_ws_lockdir" "${GW_SWEEP_LOCK_TRIES:-300}" || {
+    if [ "$_ws_target" = - ]; then echo "kept - $2: 다른 정리가 도는 중"; else echo "kept $_ws_target: 다른 정리가 도는 중"; fi
+    exit 3
+  }
+  # gw_dir_lock 이 EXIT trap 을 잠금 폴더 삭제로 덮어썼다 — 시작 때 만든 임시 파일(_ws_mlf)도 같이 지우도록 다시 건다.
+  trap 'rm -f "$_ws_mlf"; rm -rf "$_ws_lockdir"' EXIT
 
   ws_find_base
   _ws_path="" _ws_branch=- _ws_lock=- _ws_rd=""

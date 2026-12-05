@@ -14,6 +14,7 @@
    - `ok`·`notes-only`: `"<이 스킬 폴더>/../../scripts/worktree-sweep" remove "<MAIN>" <워크트리 경로(notes-only 면 ->)> <키>` 의 결과로 가른다.
      - `removed …`: 끝.
      - `kept …: 백그라운드 작업 도는 중`(list 뒤에 작업이 떴다): 아래 `running` 과 같다 — 알리지 않고 `state/sweep/<키>` 에도 적지 않는다.
+     - `kept …: 다른 정리가 도는 중`(저장소 잠금 `sweep.lock` 을 못 잡았다 — 같은 저장소의 다른 정리 — 감독의 디스크 정리나 다른 `remove` — 가 돌고 있다): 아래 `running` 과 같다 — 알리지 않고 `state/sweep/<키>` 에도 적지 않는다. 다음 부르기에 다시 시도한다.
      - `kept …: 통합 PR 리뷰 중`: 아래 `in-review` 와 같다 — 알리지 않고 `state/sweep/<키>` 에도 적지 않는다.
      - `kept - <키>: 워크트리가 있다(…)`(list 뒤에 같은 이슈를 다시 시작): 알리지 않고 넘어간다 — 다음 list 가 워크트리 줄로 낸다.
      - 그 밖의 `kept <경로>: <이유>`: 아래 「남길 때」대로 한다.

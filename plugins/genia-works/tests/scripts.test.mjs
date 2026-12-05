@@ -397,6 +397,62 @@ test('loop-lock: 인자가 모자라거나 모르는 명령이면 exit 2', () =>
   assert.equal(run('loop-lock', ['steal', '/x']).status, 2);
 });
 
+// WP-2398 loop-lock status — 살아 있는 work-loop 가 쥔 저장소인지 본다(넘겨받기 판정과 같은 함수 gw_lock_holder_alive).
+const OTHER_KEY = '300-Wed_Oct_14_09_00_00_2026';
+const statusTable = [
+  ['500', '400', 'Thu Oct 15 06:40:01 2026', 'sh loop-lock'],
+  ['400', '1', 'Thu Oct 15 06:00:00 2026', 'claude --plugin-dir x'],
+  ['300', '1', 'Wed Oct 14 09:00:00 2026', 'node /opt/homebrew/bin/claude'],
+];
+
+test('loop-lock status: 잠금 파일이 없으면 free, exit 0', () => {
+  setTable(statusTable);
+  const r = lock('status', lockMain().main);
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout.trim(), 'free');
+});
+
+test('loop-lock status: 살아 있는 실행기가 시작 시각도 맞게 쥐고 있으면 held <pid>, 파일은 그대로', () => {
+  setTable(statusTable);
+  const { main, read } = lockMain(OTHER_KEY);
+  const r = lock('status', main);
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout.trim(), 'held 300');
+  assert.equal(read(), OTHER_KEY);
+});
+
+test('loop-lock status: 죽은 pid·pid 재사용(시작 시각 다름)·실행기 아닌 pid·빈 파일·예전 모양 줄은 free 이고 파일을 쓰지 않는다', () => {
+  setTable([...statusTable, ['301', '1', 'Wed Oct 14 09:00:00 2026', 'vim notes.md']]);
+  for (const line of [
+    '999-Wed_Oct_14_09_00_00_2026', // 죽음
+    '300-Tue_Oct_13_09_00_00_2026', // 살아 있는 실행기지만 시작 시각이 다름(pid 재사용)
+    '301-Wed_Oct_14_09_00_00_2026', // 시작 시각은 맞지만 실행기가 아님
+    '', // 빈 파일
+    '300 2026-10-14T09:00:00Z', // 예전 「<pid> <ISO 시각>」 줄
+  ]) {
+    const { main, read } = lockMain(line);
+    const r = lock('status', main);
+    assert.equal(r.status, 0, line);
+    assert.equal(r.stdout.trim(), 'free', line);
+    assert.equal(read(), line, line); // status 는 읽기 전용
+  }
+});
+
+test('loop-lock status: 내 세션(실행기 조상)을 못 찾는 호출에서도 같은 결과를 낸다', () => {
+  // 500 의 조상에 실행기가 없다 — acquire 는 내 키를 못 만들어 exit 2 지만 status 는 내 키가 필요 없다.
+  setTable([
+    ['500', '1', 'Thu Oct 15 06:40:01 2026', 'sh loop-lock'],
+    ['300', '1', 'Wed Oct 14 09:00:00 2026', 'claude'],
+  ]);
+  assert.equal(lock('status', lockMain(OTHER_KEY).main).stdout.trim(), 'held 300');
+  assert.equal(lock('status', lockMain().main).stdout.trim(), 'free');
+  assert.equal(lock('status', lockMain('999-Wed_Oct_14_09_00_00_2026').main).stdout.trim(), 'free');
+});
+
+test('loop-lock status: 인자가 모자라면 exit 2', () => {
+  assert.equal(run('loop-lock', ['status']).status, 2);
+});
+
 // WP-994 work-loop 백그라운드 작업(bg-job) — 진짜 ps 로 띄운 프로세스를 본다(가짜 ps 표를 쓰지 않는다).
 function job(args) {
   return spawnSync(join(scripts, 'bg-job'), args, { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } });
