@@ -100,6 +100,40 @@ export type Retry = 'soon' | 'wait' | 'later';
 export const RETRY_MS: Record<Retry, number> = { soon: 5_000, wait: 15_000, later: 30_000 };
 /** desired·목록 조회 자체가 실패했을 때 다음 회차까지. */
 export const RETRY_ON_ERROR_MS = 30_000;
+/**
+ * 조정 회차의 클러스터 목록 읽기 제한 시간(WP-2384) — 쿠버네티스 목록 호출이 영영 답하지 않으면 회차가 끝나지 않아
+ * {@link ReconcileLoop} 가 running 에 걸린 채 이후 트리거를 모두 합쳐 버리고 다음 예약도 못 한다. 이 시간이 지나면 끊고 회차를 오류로 끝내
+ * 루프가 {@link RETRY_ON_ERROR_MS} 뒤 다시 시도하게 한다.
+ */
+export const CLUSTER_READ_TIMEOUT_MS = 60_000;
+
+/**
+ * fn 에 제한 시간 신호(AbortSignal)를 넘겨 돌리고, ms 안에 끝나지 않으면 한국어 사유의 Error 를 reason 으로 abort 한다(WP-2384).
+ * fn 이 signal 에 반응하면(이미 끊겼으면 즉시) 그 reason 으로 reject 한다. 끝나면 타이머를 지운다. 진짜 오류는 그대로 던진다.
+ * signal 에 반응하지 않는 단계(요청을 보내기 전의 인증 플러그인 등 — 끊개는 요청 미들웨어에서야 걸린다)에서 멈춰도 부르는 쪽은
+ * ms 뒤 같은 사유로 제어를 돌려받게 abort 와 경주시킨다(코드 리뷰 지적) — 늦게 끝난 fn 의 결과·오류는 버린다.
+ * 문구의 초는 올림한다 — 1초 미만 제한 시간이 「0초」로 보이지 않게.
+ */
+export async function withReadTimeout<T>(ms: number, what: string, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const reason = new Error(`쿠버네티스 ${what} 조회가 ${Math.ceil(ms / 1000)}초 안에 답하지 않았습니다`);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // 제한 시간이 지나면 끊개를 끊고, signal 을 무시하는 fn 이어도 같은 사유로 reject 하는 쪽
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort(reason);
+      reject(reason);
+    }, ms);
+  });
+  const call = fn(controller.signal);
+  // 경주에서 진 fn 이 뒤늦게 실패해도 처리되지 않은 거부로 남지 않게 삼킨다(경주 결과는 아래 race 가 낸다)
+  call.catch(() => {});
+  try {
+    return await Promise.race([call, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * 끝나 버린 Pod 를 다시 만들기 전 기다릴 간격(WP-1501) — 연속으로 다시 만든 횟수(앞서 끝나 다시 만든 수)로 고르고 마지막 값에서 멈춘다.
@@ -177,6 +211,8 @@ export interface ReconcilerDeps {
   log: Logger;
   /** Pod 에서 df·du 를 돌리는 실행기(WP-2361) — 없으면 노드 디스크 사용률은 재지 않고 압박 신호만 보고한다. */
   podCommand?: PodCommand;
+  /** 조정 회차의 클러스터 목록 읽기 제한 시간(ms, WP-2384) — 기본 {@link CLUSTER_READ_TIMEOUT_MS}. */
+  clusterReadTimeoutMs?: number;
 }
 
 /**
@@ -314,8 +350,11 @@ export class Reconciler {
   private readonly diskEvictions = new Map<string, { node: string; agentUserId: number }>();
   /** 마지막으로 조정이 끝까지 돈 시각(/healthz). */
   lastSuccessAt: Date | undefined;
+  /** 조정 회차의 목록 읽기 제한 시간(WP-2384). */
+  private readonly clusterReadTimeoutMs: number;
 
   constructor(deps: ReconcilerDeps) {
+    this.clusterReadTimeoutMs = deps.clusterReadTimeoutMs ?? CLUSTER_READ_TIMEOUT_MS;
     this.cluster = deps.cluster;
     this.works = deps.works;
     this.cfg = deps.cfg;
@@ -327,11 +366,13 @@ export class Reconciler {
   /**
    * 조정 한 회차. desired·목록 조회가 실패하면 던진다(부르는 쪽이 다시 시도). AI 하나의 실패는 다른 AI 를 막지 않는다.
    * AI 별 조정은 동시에 {@link CONCURRENCY} 명까지 돌고, STOPPED 는 회차 끝에 모아 보낸다.
+   * 클러스터 목록 읽기는 {@link CLUSTER_READ_TIMEOUT_MS} 안에 답하지 않으면 끊고 던진다(WP-2384).
    */
   async reconcileOnce(): Promise<ReconcileResult> {
     const desired = await this.works.getDesired();
     this.lastDesired = desired;
-    const { resources, actual } = await this.observeCluster(desired.locationId);
+    // 멈춘 목록 조회가 회차를 영영 붙들지 않게 제한 시간을 둔다(WP-2384) — 끊기면 한국어 사유로 던져 ReconcileLoop 가 재시도한다
+    const { resources, actual } = await this.observeClusterTimed(desired.locationId);
     const desiredById = new Map(desired.agents.map((a) => [a.agentUserId, a]));
     const round: Round = {
       actualById: new Map(actual.map((a) => [a.agentUserId, a])),
@@ -372,9 +413,14 @@ export class Reconciler {
 
   /** 내 위치의 runner 리소스와 그것을 AI 별로 묶은 것 — 다른 위치 runner 리소스는 「내 것」이 아니라 지우지도 보고하지도 않는다. */
   private async observeCluster(locationId: number, signal?: AbortSignal): Promise<{ resources: ManagedResources; actual: ActualAgent[] }> {
-    // signal 은 관찰 보고만 넘긴다(WP-2368) — 버려진 보고의 멈춘 목록 조회를 끊개로 거두려고 listManaged 에 전한다
+    // signal 은 관찰 보고(WP-2368, 버려진 보고)·조정 회차·작업 화면(WP-2384, 제한 시간)이 넘긴다 — 멈춘 목록 조회를 끊개로 거두려고 listManaged 에 전한다
     const resources = ownedByLocation(await this.cluster.listManaged(signal), locationId);
     return { resources, actual: collectActual(resources) };
+  }
+
+  /** {@link observeCluster} 를 목록 읽기 제한 시간({@link withReadTimeout}, WP-2384) 안에서 — 조정 회차·작업 화면이 같이 쓴다. */
+  private observeClusterTimed(locationId: number): Promise<{ resources: ManagedResources; actual: ActualAgent[] }> {
+    return withReadTimeout(this.clusterReadTimeoutMs, '관리 리소스 목록', (signal) => this.observeCluster(locationId, signal));
   }
 
   /** AI 한 명의 할 일. 던지지 않는다 — 실패는 재시도 간격으로 바꿔 돌려준다. */
@@ -1067,11 +1113,15 @@ export class Reconciler {
    * 끝난 Pod 를 간격을 두고 다시 만드는 중({@link FINISH_BACKOFF_MS})이면 간격이 지날 때까지, 클러스터가 Pod 만들기를 거절한 AI({@link failures} 의 rejectedGeneration)도
    * 거절이 이어지는 동안은 깨우지 않는다(재시도는 30초 'later'). 그 밖의 실패는 깨운다.
    * desired 를 아직 못 받았으면 false — 조정 루프가 30초 재시도로 받고 있다.
+   * Pod 목록 읽기는 {@link CLUSTER_READ_TIMEOUT_MS}(60초) 안에 답하지 않으면 오류로 끝난다(WP-2384) — ClusterCheck 가 경고 뒤 다음 간격에 다시 본다.
    */
   async clusterNeedsReconcile(): Promise<boolean> {
     const desired = this.lastDesired;
     if (!desired) return false;
-    const pods = ownedByLocation({ pods: await this.cluster.listManagedPods(), pvcs: [], secrets: [], configMaps: [] }, desired.locationId);
+    // WP-2384: Pod 목록이 영영 답하지 않으면 ClusterCheck.tick 이 끝나지 않아 다음 예약도 못 하므로(30초 다시 보기가 영구히 멈춤) 제한 시간을 둔다.
+    // 시간이 지나면 한국어 사유 오류로 끝나 ClusterCheck 가 경고만 남기고 다음 간격에 다시 본다.
+    const listed = await withReadTimeout(this.clusterReadTimeoutMs, 'Pod 목록', (signal) => this.cluster.listManagedPods(signal));
+    const pods = ownedByLocation({ pods: listed, pvcs: [], secrets: [], configMaps: [] }, desired.locationId);
     const actual = collectActual(pods);
     this.trackFinishLoops(desired.agents, actual);
     // Pod 만 넣었으니 desired 에 없는 AI 의 delete·reportStopped 도 나올 수 있으나 create·recreate 만 본다
@@ -1091,7 +1141,8 @@ export class Reconciler {
   async findRunningAgentPod(agentUserId: number): Promise<string | null> {
     const desired = this.lastDesired;
     if (!desired) return null;
-    const { resources } = await this.observeCluster(desired.locationId);
+    // 조정 회차와 같은 목록 읽기 제한 시간(WP-2384) — 응답 없는 k8s 에 작업 화면 요청이 영영 쌓이지 않게
+    const { resources } = await this.observeClusterTimed(desired.locationId);
     const name = podName(agentUserId);
     const pod = resources.pods.find((p) => p.metadata?.name === name);
     return pod && !pod.metadata?.deletionTimestamp && pod.status?.phase === 'Running' ? name : null;
@@ -1594,6 +1645,7 @@ export class ReconcileLoop {
  * Pod watch 대신 짧은 주기 조회를 고른 까닭: Pod 목록 조회(listManagedPods)·ReconcileLoop(트리거 합치기)를 그대로 쓰고, watch 의 끊김·재연결·
  * 410 Gone(resourceVersion 만료)·디바운스를 따로 다루지 않아도 된다. 지워짐과 끝남을 한 길로 잡고, 1분 안 회복에는 30초 주기로 충분하다.
  * 한 번에 하나만 돈다 — 앞 조회가 늦어져도 겹쳐 쌓이지 않게 끝난 뒤 다음을 예약한다. 실패는 경고만 남기고 다음 간격에 다시 본다.
+ * Pod 목록 읽기에는 60초 제한 시간이 있고(WP-2384) 시간이 지나도 같은 길(경고만 남기고 다음 간격에 다시 본다)을 탄다.
  */
 export class ClusterCheck {
   private readonly timer: SingleTimer;
