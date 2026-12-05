@@ -54,6 +54,12 @@ function setCsvParam(p: URLSearchParams, key: string, values: string[]) {
   else p.delete(key)
 }
 
+/** 두 프로젝트 키 목록이 같은 집합인가(대소문자·순서 무시) — 프로젝트 칩을 사용자가 바꿨는지 가른다. */
+function sameKeys(a: string[], b: string[]): boolean {
+  const norm = (keys: string[]) => [...new Set(keys.map((k) => k.toUpperCase()))].sort().join(',')
+  return norm(a) === norm(b)
+}
+
 /** 상태 이름 칩의 facet 키 — 주소 statusName. 예전 「상태 범주」 칩(status)은 뺐지만 주소 status 는 계속 동작한다. */
 const STATUS_NAME_FACET_KEY = 'statusName'
 
@@ -204,8 +210,15 @@ export default function AllIssuesPage() {
   // 주소의 status(상태 범주)는 칩이 없어도 그대로 둔다 — 손으로 쓴 주소·딥링크가 계속 동작하게. 이름 토큰은 withNameFilters 가 쓴다(label·type 의 숫자 id 토큰은 보존).
   function onFilterChange(next: FilterValue) {
     writeLive((live) => {
-      // 볼 수 없는 키는 칩에 없어 next 에 안 담긴다 — 주소는 고치지 않는다는 규칙대로 뒤에 그대로 붙여 보존한다.
-      const withProject = withProjectKeys(live, [...(next[PROJECT_FACET_KEY] ?? []).map(String), ...hiddenKeys])
+      // 볼 수 없는 키는 칩에 없어 next 에 안 담긴다 — 다른 칩만 바꿀 때는 주소를 고치지 않는다는 규칙대로 뒤에 붙여 보존한다.
+      // 사용자가 프로젝트 칩을 바꾸거나 칩을 모두 비우면 그 선택이 프로젝트 조건 전체다 — 숨긴 키를 버린다(WP-2318 리뷰 후속:
+      // 그러지 않으면 ?project=CLA,SECRET 에서 CLA 를 지울 때 ?project=SECRET 이 남아 빈 목록에 갇힌다).
+      const nextKeys = (next[PROJECT_FACET_KEY] ?? []).map(String)
+      const cleared = Object.values(next).every((v) => !v || v.length === 0)
+      // 렌더 때 값이 아니라 지금 주소(live)로 가른다 — 칩 대화상자가 열린 사이 뷰를 바꿔도 새 주소의 숨긴 키를 기준으로 한다.
+      const current = splitVisibleProjectKeys(parseProjectKeys(live), visibleKeys)
+      const keepHidden = !cleared && sameKeys(nextKeys, current.visible)
+      const withProject = withProjectKeys(live, keepHidden ? [...nextKeys, ...current.hidden] : nextKeys)
       const p = withNameFilters(withProject, {
         labels: (next.label ?? []).map(String),
         types: (next.type ?? []).map(String),
@@ -218,7 +231,7 @@ export default function AllIssuesPage() {
       const { assigneeIds, includeUnassigned } = assigneeFilterFromFacet(next.assignee)
       setCsvParam(p, 'assignee', [...assigneeIds.map(String), ...(includeUnassigned ? ['null'] : [])])
       // 칩을 모두 비우면(「필터 지우기」) 칩이 없는 옛 상태 범주(status)도 함께 지운다 — 보이지 않는 조건이 목록을 계속 거르지 않게.
-      if (Object.values(next).every((v) => !v || v.length === 0)) p.delete('status')
+      if (cleared) p.delete('status')
       return p
     })
   }

@@ -193,10 +193,11 @@ const RULES: Record<string, Rule> = {
     return [...own, ...MY_ISSUE_TARGETS.filter((t) => !seen.has(JSON.stringify(t.queryKey)))];
   },
   // attrs.scope=all-issues 면 「모든 이슈」 뷰 이벤트(WP-2318) — 예약 키 __all__ 목록을 다시 읽는다. 그 밖에는 프로젝트 뷰.
-  'saved-view': (p) => [
-    { queryKey: p.scope === 'all-issues' ? ALL_ISSUES_VIEWS_KEY : ['savedViews', p.projectKey] },
-    { queryKey: ['pinnedViews'] },
-  ],
+  // projectKey 도 scope 도 없는 이벤트는 목록 무효화를 건너뛴다 — ['savedViews', undefined] 를 만들지 않게(WP-2318 리뷰 후속).
+  'saved-view': (p) => {
+    const list = p.scope === 'all-issues' ? ALL_ISSUES_VIEWS_KEY : p.projectKey ? ['savedViews', p.projectKey] : null;
+    return [...(list ? [{ queryKey: list }] : []), { queryKey: ['pinnedViews'] }];
+  },
   // 범위 목록·상세(['calendar','events',…]·['calendar','event',id])·캘린더 목록·홈 위젯이 모두 ['calendar'] 아래에 있다.
   'calendar-event': (p) => [{ queryKey: calendarKeys.all }, ...notificationsOnDelete(p)],
   // 캘린더 변경(동기화로 읽기 전용·연결 해제 등)은 실효 기본 캘린더를 바꿀 수 있어 설정(all 접두 밖, WP-2169)도 다시 읽는다.
