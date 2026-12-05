@@ -2275,6 +2275,8 @@ function shimFixture(t) {
   const shim = join(shimDir, 'pnpm');
   copyFileSync(shimSrc, shim);
   chmodSync(shim, 0o755);
+  copyFileSync(join(appDir, 'bin', 'shim', 'pnpx'), join(shimDir, 'pnpx'));
+  chmodSync(join(shimDir, 'pnpx'), 0o755);
   exe(
     join(realDir, 'pnpm'),
     `#!/bin/sh
@@ -2316,6 +2318,17 @@ exit "\${FAKE_PNPM_RC:-0}"
     env,
     run: (args, extra = {}, opts = {}) => spawnSync(shim, args, { env: env(extra), encoding: 'utf8', timeout: 20000, ...opts }),
     spawnBg: (args, extra = {}) => bg(shim, args, env(extra)),
+    /**
+     * 같은 잠금을 기다려야 하는 명령들을 한꺼번에 띄우고 ms 뒤에도 모두 살아 있는지 본다(하나씩 시간제한을 기다리면 합만큼 걸린다).
+     * jobs 는 [실행 파일 이름, 인자, 추가 환경] 목록. 확인 뒤 모두 끈다. 돌려주는 값: 이미 끝난 명령 설명들(비어 있어야 통과).
+     */
+    async stillWaiting(jobs, ms = 1200) {
+      const running = jobs.map(([cmd, args, extra = {}]) => ({ desc: `${cmd} ${args.join(' ')}`, ...bg(join(shimDir, cmd), args, env(extra)) }));
+      await sleep(ms);
+      const ended = running.filter((j) => j.child.exitCode !== null || j.child.signalCode !== null).map((j) => j.desc);
+      for (const j of running) j.child.kill('SIGKILL');
+      return ended;
+    },
     /** 순번을 뗀 events 줄들 — 예: ['start store prune', 'end store prune']. */
     events: () => readFileSync(join(out, 'events'), 'utf8').split('\n').filter(Boolean).map((l) => l.replace(/^\d+ /, '')),
     argc: () => readFileSync(join(out, 'argc'), 'utf8').trim(),
@@ -2368,13 +2381,14 @@ test('pnpm 감싸개: 대기 초가 숫자가 아니면 기본값으로 기다�
 
 test('pnpm 감싸개: install 끼리는 서로 기다리지 않는다', async (t) => {
   const x = shimFixture(t);
-  const a1 = x.spawnBg(['install'], { FAKE_HOLD: '1' });
-  const a2 = x.spawnBg(['install', '--frozen-lockfile'], { FAKE_HOLD: '1' });
+  // 둘 다 5초 쥔다 — 두 번째가 첫 번째의 end 전에 start 하는지로 가르므로, 두 번째가 몇 초 늦게 떠도(느린 CI) 결과가 같다.
+  const a1 = x.spawnBg(['install'], { FAKE_HOLD: '5' });
+  const a2 = x.spawnBg(['install', '--frozen-lockfile'], { FAKE_HOLD: '5' });
+  await until(() => x.events().filter((l) => l.startsWith('start')).length === 2, '두 install 이 모두 시작', 10000);
+  // 배타로 기다렸다면 두 번째 start 는 첫 번째 end 뒤에 나와 이 시점에 end 가 이미 있다.
+  assert.equal(x.events().filter((l) => l.startsWith('end')).length, 0, '공유 잠금이라 둘 다 시작한 뒤에야 끝나야 합니다');
   await Promise.all([a1.exited, a2.exited]);
-  // 공유 잠금이라 둘 다 시작한 뒤에야 끝난다(기다렸다면 start·end 가 번갈아 나온다).
-  const ev = x.events();
-  assert.equal(ev.filter((l) => l.startsWith('start')).length, 2);
-  assert.deepEqual(ev.map((l) => l.split(' ')[0]), ['start', 'start', 'end', 'end']);
+  assert.deepEqual(x.events().map((l) => l.split(' ')[0]), ['start', 'start', 'end', 'end']);
 });
 
 test('pnpm 감싸개: store 를 쓰지 않는 명령은 잠금을 기다리지 않는다', async (t) => {
@@ -2400,13 +2414,51 @@ test('pnpm 감싸개: 값을 받는 옵션 뒤의 install 도 잠금 대상이�
   assert.equal(await job.exited, 0);
 });
 
-test('pnpm 감싸개: GENIA_PNPM_STORE_LOCKED 가 있으면 잠금 없이 통과한다', async (t) => {
+test('pnpm 감싸개: --registry·--prefix 같은 값 옵션이 하위 명령 앞에 와도 잠금 대상이다', async (t) => {
   const x = shimFixture(t);
   const holder = await x.holdLock(8);
-  const r = x.run(['install'], { GENIA_PNPM_STORE_LOCKED: '1' }, { timeout: 4000 });
+  // 잠금을 무시했다면 곧바로 끝난다 — 배타 잠금이 잡혀 있으니 모두 기다리고 있어야 한다.
+  const jobs = [['--registry', 'http://r.example', 'install'], ['--prefix', 'p', 'add', 'x'], ['--lockfile-dir', 'l', 'store', 'add']].map((a) => ['pnpm', a]);
+  assert.deepEqual(await x.stillWaiting(jobs), [], '값 옵션이 앞에 와도 잠금을 기다려야 합니다');
+  assert.deepEqual(x.events(), []);
+  assert.equal(holder.child.exitCode, null);
+});
+
+test('pnpm 감싸개: deploy·patch-commit·link·prune 도 잠금 대상이고 pnpx 는 pnpm dlx 로 같은 잠금을 받는다', async (t) => {
+  const x = shimFixture(t);
+  const holder = await x.holdLock(8);
+  const jobs = [['deploy', 'out'], ['patch-commit', 'p'], ['link', '../x'], ['prune']].map((a) => ['pnpm', a]);
+  jobs.push(['pnpx', ['cowsay']]);
+  assert.deepEqual(await x.stillWaiting(jobs), [], '모두 잠금을 기다려야 합니다');
+  assert.deepEqual(x.events(), []);
+  holder.child.kill('SIGKILL');
+  await holder.exited;
+  const ok = spawnSync(join(x.shimDir, 'pnpx'), ['cowsay', 'hi'], { env: x.env(), encoding: 'utf8', timeout: 10000 });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.deepEqual(x.events(), ['start dlx cowsay hi', 'end dlx cowsay hi']);
+});
+
+test('pnpm 감싸개: GENIA_PNPM_STORE_LOCKED 의 pid 가 조상이면 잠금 없이 통과한다', async (t) => {
+  const x = shimFixture(t);
+  const holder = await x.holdLock(8);
+  // sh 가 자기 pid($$)를 잠금 주인으로 적고 감싸개를 자식으로 띄운다 — 그 pid 는 감싸개의 조상이다.
+  const r = spawnSync('sh', ['-c', `GENIA_PNPM_STORE_LOCKED=$$ "${join(x.shimDir, 'pnpm')}" install; exit $?`], {
+    env: x.env(),
+    encoding: 'utf8',
+    timeout: 4000,
+  });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(x.events(), ['start install', 'end install']);
   assert.equal(holder.child.exitCode, null);
+});
+
+test('pnpm 감싸개: GENIA_PNPM_STORE_LOCKED 의 pid 가 조상이 아니면(떨어져 나온 자손) 잠금을 기다린다', async (t) => {
+  const x = shimFixture(t);
+  const holder = await x.holdLock(8);
+  // 값이 숫자가 아니거나, 조상이 아닌 살아 있는 pid(잠금을 쥔 flock 자신)이거나, pid 1 이면 통과시키지 않는다 — 잠금이 잡힌 동안 막혀 시간제한(2초)에 걸린다.
+  const stale = ['1', String(holder.child.pid), 'abc'].map((v) => ['pnpm', ['install'], { GENIA_PNPM_STORE_LOCKED: v }]);
+  assert.deepEqual(await x.stillWaiting(stale), [], 'GENIA_PNPM_STORE_LOCKED 가 조상이 아닌 값이면 통과하면 안 됩니다');
+  assert.deepEqual(x.events(), [], '잠금을 기다리는 동안 원래 pnpm 에 닿지 않아야 합니다');
 });
 
 test('pnpm 감싸개: store 폴더를 만들 수 없으면 잠금 없이 원래 pnpm 을 실행한다', (t) => {
@@ -2441,9 +2493,19 @@ test('pnpm 감싸개: 잠금 대상 하위 명령 목록이 lib.sh disk_jobs_run
   assert.deepEqual([...new Set(fromShim[1].split('|'))].sort(), [...new Set(fromLib[1].split(' '))].sort());
 });
 
+test('pnpm 감싸개: 값을 받는 옵션 목록이 lib.sh disk_jobs_running 과 같다', () => {
+  // 감싸개: 「--filter|-F|…)」 case 패턴 줄, lib.sh: awk 의 `$j ~ /^(--filter|-F|…)$/`.
+  const fromShim = readFileSync(shimSrc, 'utf8').match(/^\s*(--filter\|[-a-zA-Z|]+)\)\s*$/m);
+  assert.ok(fromShim, '감싸개에서 값 옵션 case 줄을 찾지 못했습니다');
+  const fromLib = readFileSync(lib, 'utf8').match(/\$j ~ \/\^\((--filter\|[-a-zA-Z|]+)\)\$\//);
+  assert.ok(fromLib, 'lib.sh 에서 값 옵션 정규식을 찾지 못했습니다');
+  assert.deepEqual([...new Set(fromShim[1].split('|'))].sort(), [...new Set(fromLib[1].split('|'))].sort());
+});
+
 test('Dockerfile: 감싸개를 실행 가능하게 두고 PATH 맨 앞에 둔다', () => {
   const df = readFileSync(join(appDir, 'Dockerfile'), 'utf8');
-  assert.match(df, /^RUN chmod 755 [^\n]*\/opt\/genia\/bin\/shim\/pnpm/m);
+  assert.match(df, /^RUN chmod 755 [^\n]*\/opt\/genia\/bin\/shim\/pnpm /m);
+  assert.match(df, /^RUN chmod 755 [^\n]*\/opt\/genia\/bin\/shim\/pnpx/m);
   assert.match(df, /^ENV PATH=\/opt\/genia\/bin\/shim:/m);
 });
 
@@ -2475,6 +2537,27 @@ test('디스크 정리: pnpm — 설치가 잠금을 쥐고 있으면 prune 은 
   assert.match(r.stderr, /디스크 정리: pnpm — 건너뜀 — 도는 작업/);
   assert.doesNotMatch(r.stderr, /store prune 실패/);
   assert.ok(!x.events().some((l) => l.includes('store prune')), '잠금을 못 잡았으니 원래 pnpm 의 store prune 은 돌지 않아야 합니다');
+});
+
+test('디스크 정리: pnpm — 남은 시한이 잠금 대기 기본값(60초)보다 짧아도 끊음이 아니라 건너뜀으로 남긴다', async (t) => {
+  // GENIA_PNPM_PRUNE_LOCK_WAIT 를 주지 않아 감싸개 기본 대기가 60초다 — lib 가 남은 시한(3초)보다 짧게(left-1) 넘기지 않으면 시한이 먼저 끊는다.
+  const { x, env } = shimLibFixture(t);
+  await x.holdLock(10, 's');
+  const r = await callLibAsync(env, 'check_required && GENIA_DISK_SWEEP_PNPM_TIMEOUT=3 prune_pnpm_store');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /디스크 정리: pnpm — 건너뜀 — 도는 작업/);
+  assert.doesNotMatch(r.stderr, /시한 안에 끝나지 않아 끊음/);
+  assert.ok(!x.events().some((l) => l.includes('store prune')));
+});
+
+test('디스크 정리: pnpm — 원래 pnpm 이 우연히 75 로 끝난 것은 건너뜀이 아니라 실패로 남긴다', (t) => {
+  // 잠금은 비어 있어 감싸개가 잠금을 잡고 prune 을 돌렸고, 가짜 원래 pnpm 이 75 로 끝났다 — 감싸개의 「잠금 못 잡음」 표시가 없으므로 실패다.
+  const { x, env } = shimLibFixture(t, { FAKE_PNPM_RC: '75' });
+  const r = callLib(env, 'check_required && prune_pnpm_store');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /store prune 실패\(75\)/);
+  assert.doesNotMatch(r.stderr, /건너뜀 — 도는 작업/);
+  assert.deepEqual(x.events(), ['start store prune', 'end store prune']);
 });
 
 test('디스크 정리: pnpm — prune 이 끝난 뒤에는 바로 설치할 수 있다', (t) => {
