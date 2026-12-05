@@ -392,9 +392,9 @@ export function useIssueCreateForm({
     // 「바꾸기」 대기 중 유형을 그 템플릿의 유형으로 직접 바꿔 선택을 유지한 경우 — 안내가 사라지면(본문을 비움 등) 고른 템플릿을 적용하고
     // 대기를 끝낸다. 그대로 두면 선택은 보이는데 값이 안 들어가고, 나중에 본문을 쓸 때 안내가 다시 뜬다.
     if (typeUnchanged && keptPendingTemplate.current && pickedTemplate && pickedTemplate.typeId === watchedTypeId && !templateBlocked) {
-      setKeptPending(false);
       setBlockedFlag(false);
-      applyTemplate(pickedTemplate, false);
+      // 적용이 다시 막혔으면(이론상 이 effect 는 안내가 사라진 때만 돌아 닿지 않지만 규칙을 selectTemplate 과 맞춘다) 대기를 유지한다.
+      setKeptPending(applyTemplate(pickedTemplate, false));
       return;
     }
     if (typeUnchanged && pickedTemplate && watchedTypeId != null && pickedTemplate.typeId !== watchedTypeId && !templateBlocked) {

@@ -668,8 +668,8 @@ describe('같은 유형 템플릿 「바꾸기」 대기 중 본문 비우기(WP
     await clearBody(body)
     await waitFor(() => expect(bodyText(body)).toBe('보안 결함 본문'))
     expect(screen.queryByTestId('create-template-blocked')).not.toBeInTheDocument()
-    expect(within(screen.getByTestId('create-labels')).queryByText('버그')).not.toBeInTheDocument()
-    expect(document.getElementById('issue-priority')).toHaveTextContent('낮음')
+    // 라벨·우선순위는 고르는 순간(본문이 막혀도) 이미 템플릿 값으로 바뀌어 비운 뒤 단언해도 고침을 가르지 못해 두지 않는다 —
+    // 고침을 가르는 것은 본문 채움과 안내 사라짐이다(우선순위 유지는 아래 시험).
   })
 
   it('대기 중 다른 템플릿을 고르면 비웠을 때 마지막에 고른 템플릿이 들어간다', async () => {
