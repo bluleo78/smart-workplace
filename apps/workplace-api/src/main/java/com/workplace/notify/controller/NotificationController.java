@@ -1,12 +1,17 @@
 package com.workplace.notify.controller;
 
+import com.workplace.global.time.CursorInstants;
+import com.workplace.notify.dto.NotificationCursor;
 import com.workplace.notify.dto.NotificationResponse;
 import com.workplace.notify.dto.UnarchiveNotificationsRequest;
 import com.workplace.notify.service.NotificationService;
 import jakarta.validation.Valid;
+import java.time.DateTimeException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * 알림 인박스 REST + SSE. 모든 엔드포인트는 본인(callerId) 스코프 — @RequirePermission 대신 recipientId=callerId 격리로 타
@@ -28,23 +34,59 @@ public class NotificationController {
 
   private final NotificationService service;
 
-  /** 최신 알림 목록(평면). limit 1~100 클램프. offset(#610) — 무한스크롤 다음 페이지 조회용, 음수는 0으로 클램프. */
+  /**
+   * 최신 알림 목록(평면). limit 1~100 클램프. 다음 쪽은 두 가지 — offset(#610, 음수는 0 으로 클램프)은 앞 쪽이 그대로일 때만 경계가 맞고, 커서
+   * cursorAt·cursorId(WP-2373, 앞 쪽 마지막 행의 createdAt·id)는 앞 쪽의 행이 빠져도 경계 행을 건너뛰지 않는다. 커서가 오면 offset
+   * 은 무시한다.
+   */
   @GetMapping
   public ResponseEntity<List<NotificationResponse>> list(
       @AuthenticationPrincipal Long callerId,
       @RequestParam(name = "limit", defaultValue = "20") int limit,
-      @RequestParam(name = "offset", defaultValue = "0") long offset) {
-    return ResponseEntity.ok(service.listRecent(callerId, clampLimit(limit), clampOffset(offset)));
+      @RequestParam(name = "offset", defaultValue = "0") long offset,
+      @RequestParam(name = "cursorAt", required = false) String cursorAt,
+      @RequestParam(name = "cursorId", required = false) Long cursorId) {
+    return ResponseEntity.ok(
+        service.listRecent(
+            callerId, clampLimit(limit), clampOffset(offset), parseCursor(cursorAt, cursorId)));
   }
 
-  /** 보관함(WP-1690) — 보관한 내 알림을 최근 보관순으로. 응답 모양·limit(1~100)·offset(음수 0) 클램프는 목록과 같다. */
+  /**
+   * 보관함(WP-1690) — 보관한 내 알림을 최근 보관순으로. 응답 모양·limit(1~100)·offset(음수 0) 클램프는 목록과 같다. 커서(WP-2373)의
+   * 시각은 보관 시각 archivedAt 이다.
+   */
   @GetMapping("/archived")
   public ResponseEntity<List<NotificationResponse>> archived(
       @AuthenticationPrincipal Long callerId,
       @RequestParam(name = "limit", defaultValue = "20") int limit,
-      @RequestParam(name = "offset", defaultValue = "0") long offset) {
+      @RequestParam(name = "offset", defaultValue = "0") long offset,
+      @RequestParam(name = "cursorAt", required = false) String cursorAt,
+      @RequestParam(name = "cursorId", required = false) Long cursorId) {
     return ResponseEntity.ok(
-        service.listArchived(callerId, clampLimit(limit), clampOffset(offset)));
+        service.listArchived(
+            callerId, clampLimit(limit), clampOffset(offset), parseCursor(cursorAt, cursorId)));
+  }
+
+  /**
+   * 목록·보관함 공용 커서 해석(WP-2373) — 둘 다 없으면 null(offset 방식), 하나만 있거나 시각을 ISO-8601 로 읽지 못하면 400. 반쪽 커서를
+   * 조용히 offset 으로 받으면 웹 버그가 경계 중복·누락으로 숨어 버려 거절한다.
+   */
+  private static NotificationCursor parseCursor(String cursorAt, Long cursorId) {
+    if (cursorAt == null && cursorId == null) {
+      return null;
+    }
+    if (cursorAt == null || cursorId == null) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "cursorAt 과 cursorId 는 함께 보내야 합니다.");
+    }
+    try {
+      // 앱 공통 키셋 시각 범위 검사(CursorInstants) — 파싱은 되지만 DB 변환에서 500 이 되는 극단 시각을 거른다.
+      return new NotificationCursor(CursorInstants.checked(Instant.parse(cursorAt)), cursorId);
+    } catch (DateTimeException | IllegalArgumentException e) {
+      // 형식 오류(DateTimeParseException)와 범위 초과(IllegalArgumentException)를 함께 400 으로 돌린다.
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "cursorAt 은 지원 범위의 ISO-8601 시각이어야 합니다.");
+    }
   }
 
   /** 목록·보관함 공용 limit 클램프 — 1~100. */

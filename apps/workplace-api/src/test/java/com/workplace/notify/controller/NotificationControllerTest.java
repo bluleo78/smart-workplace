@@ -2,6 +2,7 @@ package com.workplace.notify.controller;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -91,8 +92,9 @@ class NotificationControllerTest extends WebMvcSliceTestBase {
             4242L,
             true,
             false,
-            Instant.now());
-    when(service.listRecent(eq(1L), eq(20), eq(0L))).thenReturn(List.of(n));
+            Instant.now(),
+            null);
+    when(service.listRecent(eq(1L), eq(20), eq(0L), isNull())).thenReturn(List.of(n));
 
     mockMvc
         .perform(get("/api/v1/notifications").header("Authorization", "Bearer v"))
@@ -105,19 +107,19 @@ class NotificationControllerTest extends WebMvcSliceTestBase {
         .andExpect(jsonPath("$[0].agentWorkState").value("REVIEW"))
         .andExpect(jsonPath("$[0].mailDraftId").value(4242))
         .andExpect(jsonPath("$[0].mailSendUnknown").value(true));
-    verify(service).listRecent(eq(1L), eq(20), eq(0L));
+    verify(service).listRecent(eq(1L), eq(20), eq(0L), isNull());
   }
 
   /** #610 — 무한스크롤 다음 페이지 요청 시 offset 이 서비스로 그대로 전달된다. */
   @Test
   void list_passesOffsetParam() throws Exception {
-    when(service.listRecent(eq(1L), eq(20), eq(20L))).thenReturn(List.of());
+    when(service.listRecent(eq(1L), eq(20), eq(20L), isNull())).thenReturn(List.of());
 
     mockMvc
         .perform(
             get("/api/v1/notifications").param("offset", "20").header("Authorization", "Bearer v"))
         .andExpect(status().isOk());
-    verify(service).listRecent(eq(1L), eq(20), eq(20L));
+    verify(service).listRecent(eq(1L), eq(20), eq(20L), isNull());
   }
 
   @Test
@@ -252,27 +254,28 @@ class NotificationControllerTest extends WebMvcSliceTestBase {
             null,
             false,
             true,
-            Instant.now());
-    when(service.listArchived(eq(1L), eq(20), eq(0L))).thenReturn(List.of(n));
+            Instant.now(),
+            null);
+    when(service.listArchived(eq(1L), eq(20), eq(0L), isNull())).thenReturn(List.of(n));
 
     mockMvc
         .perform(get("/api/v1/notifications/archived").header("Authorization", "Bearer v"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[0].id").value(8))
         .andExpect(jsonPath("$[0].read").value(true));
-    verify(service).listArchived(eq(1L), eq(20), eq(0L));
+    verify(service).listArchived(eq(1L), eq(20), eq(0L), isNull());
   }
 
   /** WP-1690: limit 은 1~100 으로, 음수 offset 은 0 으로 클램프한다. */
   @Test
   void archived_clampsLimit() throws Exception {
-    when(service.listArchived(eq(1L), eq(100), eq(0L))).thenReturn(List.of());
+    when(service.listArchived(eq(1L), eq(100), eq(0L), isNull())).thenReturn(List.of());
 
     mockMvc
         .perform(
             get("/api/v1/notifications/archived?limit=500&offset=-5")
                 .header("Authorization", "Bearer v"))
         .andExpect(status().isOk());
-    verify(service).listArchived(eq(1L), eq(100), eq(0L));
+    verify(service).listArchived(eq(1L), eq(100), eq(0L), isNull());
   }
 }

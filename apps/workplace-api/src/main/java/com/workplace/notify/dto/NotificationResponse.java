@@ -25,6 +25,7 @@ import java.time.Instant;
  * @param mailSendUnknown 메일 발송 실패 알림의 변형 — true 면 발송 중 멈춰 결과를 모르는 「보냈는지 확인하지 못함 — 보낸편지함을 확인해 주세요」,
  *     false 면 「메일을 보내지 못함」. 다른 유형은 늘 false
  * @param read read_at 존재 여부(읽음)
+ * @param archivedAt 보관한 시각(WP-2373) — 보관함 목록의 keyset 커서가 쓰는 정렬 시각. 보관하지 않은 알림은 null
  */
 public record NotificationResponse(
     Long id,
@@ -48,4 +49,5 @@ public record NotificationResponse(
     Long mailDraftId,
     boolean mailSendUnknown,
     boolean read,
-    Instant createdAt) {}
+    Instant createdAt,
+    Instant archivedAt) {}
