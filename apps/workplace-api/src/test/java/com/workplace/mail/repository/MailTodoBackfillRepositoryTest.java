@@ -67,6 +67,39 @@ class MailTodoBackfillRepositoryTest extends IntegrationTestBase {
     assertThat(messageRepo.markTodoExtracted(id)).isFalse();
   }
 
+  /** WP-2393 리뷰 후속 — 키셋 쪽은 앞 쪽 마지막 후보 뒤(더 오래된 쪽)부터 이어 가고, 받은 시각이 같으면 id 내림차순으로 빠짐없이 넘어간다. */
+  @Test
+  void listTodoBackfillCandidates_pagesAfterCursorWithTies() {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    OffsetDateTime now = OffsetDateTime.now();
+    OffsetDateTime tie = now.minusDays(1);
+    long newest = msgIn(box, box.folderId());
+    MailAnalysisFixtures.markSeen(dsl, newest);
+    receivedAt(newest, now.minusHours(1));
+    long tieA = msgIn(box, box.folderId());
+    long tieB = msgIn(box, box.folderId()); // tieA 보다 id 가 크다 — 같은 시각이면 먼저 나온다
+    long oldest = msgIn(box, box.folderId());
+    for (long id : List.of(tieA, tieB)) {
+      MailAnalysisFixtures.markSeen(dsl, id);
+      receivedAt(id, tie);
+    }
+    MailAnalysisFixtures.markSeen(dsl, oldest);
+    receivedAt(oldest, now.minusDays(3));
+    OffsetDateTime since = now.minusDays(14);
+
+    List<EmailMessageRepository.TodoBackfillCandidate> first =
+        messageRepo.listTodoBackfillCandidates(box.userId(), since, null, 2);
+    List<EmailMessageRepository.TodoBackfillCandidate> second =
+        messageRepo.listTodoBackfillCandidates(box.userId(), since, first.get(1), 2);
+
+    assertThat(first)
+        .extracting(EmailMessageRepository.TodoBackfillCandidate::id)
+        .containsExactly(newest, tieB);
+    assertThat(second)
+        .extracting(EmailMessageRepository.TodoBackfillCandidate::id)
+        .containsExactly(tieA, oldest);
+  }
+
   @Test
   void listTodoBackfillIds_filters() {
     Box box = MailAnalysisFixtures.mailbox(dsl, true);

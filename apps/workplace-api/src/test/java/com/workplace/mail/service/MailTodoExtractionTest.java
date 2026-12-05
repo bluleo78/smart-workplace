@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.workplace.auth.service.AssistantResolver;
 import com.workplace.auth.service.AssistantSpec;
 import com.workplace.global.ai.AiMemoryReader;
+import com.workplace.mail.dto.MailTodoExtracted;
 import com.workplace.mail.outbound.AiAgentMailClient;
 import com.workplace.mail.outbound.MailAiMessages.AnalyzePersonalRequest;
 import com.workplace.mail.outbound.MailAiMessages.AnalyzePersonalResult;
@@ -28,8 +29,10 @@ import com.workplace.support.ExternalClientMockedTestBase;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -289,6 +292,69 @@ class MailTodoExtractionTest extends ExternalClientMockedTestBase {
     assertThat(suggestions(box)).hasSize(1);
   }
 
+  /** WP-2393 리뷰 후속 — 보낸 메일의 다른 받는 사람이 숨은 참조(BCC)뿐이어도 회신 대기 추출 대상이다. 나에게만 보낸 메일은 여전히 아니다. */
+  @Test
+  void sentTodoEligible는_BCC_받는_사람도_센다() {
+    Set<String> me = Set.of("me@acme.com");
+    assertThat(MailAnalysisService.sentTodoEligible(sentCtx("me@acme.com", "boss@acme.com"), me))
+        .isTrue();
+    assertThat(MailAnalysisService.sentTodoEligible(sentCtx("me@acme.com", null), me)).isFalse();
+    assertThat(MailAnalysisService.sentTodoEligible(sentCtx("me@acme.com", "ME@acme.com"), me))
+        .isFalse();
+  }
+
+  /** 나 → to 로 오늘 보낸 메일(bcc 는 숨은 참조 헤더). */
+  private static AnalysisContext sentCtx(String to, String bcc) {
+    return new AnalysisContext(
+        1L,
+        1L,
+        1L,
+        true,
+        "Sent",
+        true,
+        true,
+        null,
+        "me@acme.com",
+        null,
+        to,
+        null,
+        null,
+        null,
+        null,
+        false,
+        null,
+        null,
+        false,
+        false,
+        false,
+        null,
+        false,
+        false,
+        OffsetDateTime.now(),
+        null,
+        false,
+        null,
+        true,
+        null,
+        false,
+        bcc);
+  }
+
+  /** WP-2393 리뷰 후속 — 회신 대기만 남길 때는 종류를 먼저 거른 뒤 5건 상한을 센다(MY_TASK 5건 뒤의 회신 대기가 버려지지 않는다). */
+  @Test
+  void toExtracted는_종류를_먼저_거르고_상한을_센다() {
+    List<TodoItem> items = new ArrayList<>();
+    for (int i = 0; i < 5; i++) {
+      items.add(new TodoItem("MY_TASK", "할 일 " + i, null, null));
+    }
+    items.add(new TodoItem("AWAITING_REPLY", "회신 기다리기", null, null));
+
+    assertThat(MailAnalysisService.toExtracted(items, MailAnalysisService.SENT_TODO_KINDS))
+        .extracting(MailTodoExtracted::kind)
+        .containsExactly("AWAITING_REPLY");
+    assertThat(MailAnalysisService.toExtracted(items)).hasSize(5);
+  }
+
   /** 받은 시각은 UTC 를 Asia/Seoul 로 바꿔 「yyyy-MM-dd(요일) HH:mm」 로 표기한다. */
   @Test
   void receivedAtWire는_서울_시각과_요일로_표기한다() {
@@ -297,7 +363,7 @@ class MailTodoExtractionTest extends ExternalClientMockedTestBase {
         new AnalysisContext(
             1L, 1L, 1L, true, "INBOX", true, false, null, null, null, null, null, null, null, null,
             false, null, null, false, false, false, null, false, false, at, null, false, null,
-            false, null, false);
+            false, null, false, null);
 
     assertThat(MailAnalysisService.receivedAtWire(ctx)).isEqualTo("2026-12-05(토) 00:30");
   }

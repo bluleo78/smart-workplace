@@ -194,6 +194,8 @@ export interface MailTodo {
   evidence: string | null;
 }
 const TODO_KINDS: readonly string[] = ['MY_TASK', 'AWAITING_REPLY'];
+/** WP-2393 보낸 메일(mailDirection=SENT)에서 남기는 종류 — 내가 보낸 메일에서 「내가 할 일」은 뽑지 않는다. */
+const SENT_TODO_KINDS: readonly string[] = ['AWAITING_REPLY'];
 const TODO_MAX_COUNT = 5;
 const TODO_ACTION_MAX = 120; // DB title VARCHAR(200) 안쪽
 const TODO_EVIDENCE_MAX = 300;
@@ -217,16 +219,18 @@ function headCodePoints(s: string, max: number): string {
 
 /**
  * todos 배열을 걸러 돌려준다 — 허용 kind 만, action 이 비지 않은 것만(120자 자름), evidence 300자 자름, dueDate 는 날짜 형식만, 최대 5건.
+ * kinds 를 주면 그 종류만 남긴다(WP-2393 보낸 메일은 회신 대기만) — 종류를 먼저 거르고 5건 상한을 세어, 버릴 종류가 앞에 많아도 남길 항목이 밀려나지 않게 한다.
  * 형식이 틀려도 throw 하지 않고 [] — 할 일 제안 때문에 needsReply 저장이 막히면 안 된다.
  */
-function pickTodos(v: unknown): MailTodo[] {
+function pickTodos(v: unknown, kinds: readonly string[] = TODO_KINDS): MailTodo[] {
   if (!Array.isArray(v)) return [];
   const out: MailTodo[] = [];
   for (const raw of v as unknown[]) {
     if (out.length >= TODO_MAX_COUNT) break;
     if (!raw || typeof raw !== 'object') continue;
     const t = raw as Record<string, unknown>;
-    if (typeof t.kind !== 'string' || !TODO_KINDS.includes(t.kind)) continue;
+    // kinds 는 TODO_KINDS 의 부분집합이다(기본값 TODO_KINDS) — 허용 종류 거르기를 겸한다
+    if (typeof t.kind !== 'string' || !kinds.includes(t.kind)) continue;
     const action = typeof t.action === 'string' ? t.action.trim() : '';
     if (!action) continue;
     const evidence = typeof t.evidence === 'string' ? t.evidence.trim() : '';
@@ -281,8 +285,8 @@ export function parsePersonalAnalysisJson(
     category: flags.includeCategory ? pickCategory(obj.category) : null,
     // WP-1341: 개인 분류도 같은 허용 목록·근접어 규칙. 맞출 수 없으면 null(API 는 공용 분류를 그대로 쓴다).
     personalCategory: flags.includePersonalCategory ? pickCategory(obj.personalCategory) : null,
-    // WP-2393: 보낸 메일(mailDirection=SENT)은 모델이 MY_TASK 를 섞어 내도 회신 대기만 남긴다.
-    todos: flags.includeTodos ? pickTodos(obj.todos).filter((t) => flags.mailDirection !== 'SENT' || t.kind === 'AWAITING_REPLY') : null,
+    // WP-2393: 보낸 메일(mailDirection=SENT)은 모델이 MY_TASK 를 섞어 내도 회신 대기만 남긴다(종류를 먼저 걸러 5건 상한에 밀리지 않게).
+    todos: flags.includeTodos ? pickTodos(obj.todos, flags.mailDirection === 'SENT' ? SENT_TODO_KINDS : TODO_KINDS) : null,
   };
 }
 

@@ -27,6 +27,7 @@ import com.workplace.mail.repository.EmailContentRepository;
 import com.workplace.mail.repository.EmailMessageRepository;
 import com.workplace.mail.repository.EmailMessageRepository.AnalysisContext;
 import com.workplace.mail.repository.MailTodoSuggestionRepository;
+import com.workplace.mail.util.MailAddresses;
 import com.workplace.mail.util.MailCategoryRules;
 import com.workplace.mail.util.NeedsReplyRules;
 import com.workplace.mail.util.NewContentExtractor;
@@ -100,6 +101,12 @@ public class MailAnalysisService {
 
   /** WP-2393 회신 대기 할 일 종류 — 보낸 메일에서 저장하는 유일한 종류. */
   static final String KIND_AWAITING_REPLY = "AWAITING_REPLY";
+
+  /** WP-2391 할 일 제안의 허용 종류 — 내가 할 일·회신 대기. */
+  static final Set<String> TODO_KINDS = Set.of("MY_TASK", KIND_AWAITING_REPLY);
+
+  /** WP-2393 보낸 메일에서 남기는 종류 — 내가 보낸 메일에서 「내가 할 일」은 뽑지 않는다. */
+  static final Set<String> SENT_TODO_KINDS = Set.of(KIND_AWAITING_REPLY);
 
   /**
    * 다른 스레드가 같은 메일을 분석 중일 때 기다리는 상한에 더하는 여유 — 리더의 최악(분석 호출 읽기 상한)에 이만큼 더 기다려, 기다리는 쪽이 리더보다 먼저 포기하지
@@ -717,12 +724,9 @@ public class MailAnalysisService {
                                 null,
                                 true,
                                 timeouts))));
-    List<MailTodoExtracted> extracted = toExtracted(r.todos());
-    // 보낸 메일에서 「내가 할 일」은 뽑지 않는다 — ai-agent 가 거르지만 API 에서도 한 번 더 거른다
-    List<MailTodoExtracted> todos =
-        sent
-            ? extracted.stream().filter(t -> KIND_AWAITING_REPLY.equals(t.kind())).toList()
-            : extracted;
+    // 보낸 메일에서 「내가 할 일」은 뽑지 않는다 — ai-agent 가 거르지만 API 에서도 한 번 더 거른다. 종류를 먼저 거른 뒤 5건 상한을
+    // 적용해야 모델이 MY_TASK 를 앞에 많이 내도 회신 대기가 버려지지 않는다(리뷰 후속)
+    List<MailTodoExtracted> todos = toExtracted(r.todos(), sent ? SENT_TODO_KINDS : TODO_KINDS);
     txTemplate.executeWithoutResult(
         status -> {
           // 표시를 찍은 쪽만 제안을 넣는다 — ④·다른 인스턴스와 겹쳐도 제안은 한 벌
@@ -781,15 +785,17 @@ public class MailAnalysisService {
   }
 
   /**
-   * WP-2393 보낸 메일의 회신 대기 추출 대상 — 보낸 지 {@link #TODO_RECENT_DAYS}일 이내이고, 받는 사람(To+CC)에 내 주소가 아닌 사람이
-   * 있을 때만. 나에게만 보낸 메일(메모용)은 기다릴 회신이 없다. 보낸 시각이 없으면 제외한다.
+   * WP-2393 보낸 메일의 회신 대기 추출 대상 — 보낸 지 {@link #TODO_RECENT_DAYS}일 이내이고, 받는 사람(To+CC+BCC)에 내 주소가 아닌
+   * 사람이 있을 때만. 나에게만 보낸 메일(메모용)은 기다릴 회신이 없다. 보낸 메일은 내가 넣은 숨은 참조(BCC)도 저장돼 있으므로, 다른 받는 사람이 BCC 뿐인 메일도
+   * 대상에 넣는다(리뷰 후속). 보낸 시각이 없으면 제외한다.
    */
   static boolean sentTodoEligible(AnalysisContext ctx, Set<String> myAddresses) {
     if (!withinTodoRecentDays(ctx)) {
       return false;
     }
     NeedsReplyRules.Input rules = ruleInput(ctx, myAddresses);
-    return Stream.concat(rules.to().stream(), rules.cc().stream())
+    return Stream.of(rules.to(), rules.cc(), MailAddresses.parseList(ctx.bccAddresses()))
+        .flatMap(List::stream)
         .anyMatch(a -> !rules.myAddresses().contains(a));
   }
 
@@ -996,6 +1002,14 @@ public class MailAnalysisService {
    * 받고(파싱 실패면 null) 최대 5건만 남긴다. null·빈 목록이면 빈 목록(제안 없음).
    */
   static List<MailTodoExtracted> toExtracted(List<TodoItem> items) {
+    return toExtracted(items, TODO_KINDS);
+  }
+
+  /**
+   * WP-2393 {@link #toExtracted(List)} 에 남길 종류를 정한 것 — 보낸 메일은 {@link #SENT_TODO_KINDS}(회신 대기만). 종류를
+   * 거른 뒤에 5건 상한을 세므로, 버릴 종류가 앞에 많아도 남길 항목이 상한에 밀려 버려지지 않는다(리뷰 후속, ai-agent pickTodos 와 같은 규칙).
+   */
+  static List<MailTodoExtracted> toExtracted(List<TodoItem> items, Set<String> kinds) {
     List<MailTodoExtracted> out = new ArrayList<>();
     if (items == null) {
       return out;
@@ -1004,9 +1018,7 @@ public class MailAnalysisService {
       if (out.size() >= TODO_MAX) {
         break;
       }
-      if (it == null
-          || !("MY_TASK".equals(it.kind()) || "AWAITING_REPLY".equals(it.kind()))
-          || !StringUtils.hasText(it.action())) {
+      if (it == null || !kinds.contains(it.kind()) || !StringUtils.hasText(it.action())) {
         continue;
       }
       String evidence = StringUtils.hasText(it.evidence()) ? it.evidence().trim() : null;

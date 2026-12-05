@@ -193,6 +193,12 @@ describe('parsePersonalAnalysisJson', () => {
     const kept = parsePersonalAnalysisJson(mixed, { ...withTodos, mailDirection: 'SENT' }).todos;
     expect(kept?.map((t) => t.kind)).toEqual(['AWAITING_REPLY']);
     expect(parsePersonalAnalysisJson(mixed, withTodos).todos).toHaveLength(2);
+    // WP-2393 리뷰 후속: 보낸 메일은 종류를 먼저 거른 뒤 5건 상한을 센다 — MY_TASK 5건 뒤의 회신 대기도 남는다
+    const crowded = JSON.stringify({ needsReply: false, todos: [
+      ...Array.from({ length: 5 }, (_, i) => ({ kind: 'MY_TASK', action: `일 ${i}` })),
+      { kind: 'AWAITING_REPLY', action: '회신 기다리기' },
+    ] });
+    expect(parsePersonalAnalysisJson(crowded, { ...withTodos, mailDirection: 'SENT' }).todos?.map((t) => t.action)).toEqual(['회신 기다리기']);
     });
   });
   it('needsReply 누락이면 throw', () => {
