@@ -13,8 +13,26 @@ const PAGE_SIZE = 100;
 /** unreadOnly 로 넘겨 읽을 최대 페이지 — 오래된 알림이 매우 많아도 요청이 끝없이 늘지 않게 막는다. */
 const MAX_PAGES = 10;
 
-/** 커서 문자열 형식 `<시각>|<id>|<다음 offset>` — 시각은 서버가 준 문자열 그대로라 '|' 만 없으면 된다. */
-const CURSOR_PATTERN = /^[^|]+\|\d+\|\d+$/;
+/**
+ * 커서 문자열 형식 `<목록 표지>|<시각>|<id>|<다음 offset>` — 표지는 인박스 i·보관함 a, 시각은 서버가 준 문자열 그대로라 '|' 만 없으면 된다.
+ * 표지는 두 목록의 시각 열(createdAt ↔ archivedAt)이 달라 커서를 다른 목록에 넘기면 조용히 엉뚱한 구간이 오는 것을 막으려는 것이다(WP-2390 후속).
+ */
+const CURSOR_PATTERN = /^([ia])\|([^|]+)\|(\d+)\|(\d+)$/;
+
+/** 목록 표지 — 인박스(i)·보관함(a). unreadOnly 는 인박스만 읽는다. */
+function listMarker(archived: boolean | undefined): 'i' | 'a' {
+  return archived ? 'a' : 'i';
+}
+
+/**
+ * 커서 문자열 형식 검사 — 4칸 형식에 더해 시각 자리가 날짜로 읽히는지 본다.
+ * 시각이 날짜가 아닌 커서(예: i|t|1|1)가 스키마를 지나 서버 400 이 되면 AI 가 원인을 알기 어려워, 도구가 먼저 안내한다(WP-2390 후속).
+ * 서버가 주는 시각은 ISO-8601 이라 Date.parse 로 충분하다.
+ */
+function isValidCursor(s: string): boolean {
+  const m = CURSOR_PATTERN.exec(s);
+  return m != null && !Number.isNaN(Date.parse(m[2]));
+}
 
 export const listNotificationsInput = z
   .object({
@@ -23,16 +41,21 @@ export const listNotificationsInput = z
     archived: z.boolean().optional(),
     limit: z.number().int().min(1).max(PAGE_SIZE).default(20),
     // WP-352: 서버 GET /notifications 의 offset(NotificationController). nextCursor 를 못 준 폴백 응답의 nextOffset 을 그대로 넘긴다. cursor 가 있으면 무시.
-    offset: z.number().int().min(0).default(0),
-    // WP-2390: 이전 호출이 돌려준 nextCursor(<시각>|<id>|<다음 offset>)를 그대로 넘긴다 — 앞 쪽 알림이 읽음·보관으로 빠져도 경계를 건너뛰지 않는다.
+    // WP-2390 후속: 설명을 되살렸다 — 폴백 경로에서 모델이 offset+limit 을 스스로 계산하지 않게(WP-352 안내).
+    offset: z.number().int().min(0).default(0).describe('nextOffset only, no math'),
+    // WP-2390: 이전 호출이 돌려준 nextCursor(<표지>|<시각>|<id>|<다음 offset>)를 그대로 넘긴다 — 앞 쪽 알림이 읽음·보관으로 빠져도 경계를 건너뛰지 않는다.
     // 형식 검사는 regex 가 아니라 refine 으로 한다 — regex 는 JSON 스키마의 pattern 으로 나가 도구 정의 토큰(상한 있음)만 늘린다.
     cursor: z
       .string()
-      .refine((s) => CURSOR_PATTERN.test(s), 'nextCursor 값을 그대로 넘겨 주세요.')
+      .refine(isValidCursor, 'nextCursor 값을 그대로 넘겨 주세요.')
       .optional()
       .describe('nextCursor'),
   })
   .superRefine((v, ctx) => {
+    // 커서의 목록 표지가 이번 호출의 목록(인박스·보관함)과 다르면 거절한다 — 다른 시각 열과 비교돼 엉뚱한 구간이 오는 것을 막는다.
+    if (v.cursor && !v.cursor.startsWith(`${listMarker(v.archived)}|`)) {
+      ctx.addIssue({ code: 'custom', message: 'cursor 는 같은 archived 값으로 받은 nextCursor 여야 합니다.' });
+    }
     // 보관함은 전부 읽은 알림이라 unreadOnly 와 함께면 항상 빈 결과 — 조용히 비우지 않고 거절한다.
     if (v.archived && v.unreadOnly) {
       ctx.addIssue({ code: 'custom', message: 'archived 와 unreadOnly 는 함께 쓸 수 없습니다.' });
@@ -71,19 +94,19 @@ export function toNotificationView({
 }
 
 /**
- * 마지막 행으로 이어 읽을 커서 문자열 `<시각>|<id>|<다음 offset>` 을 만든다(WP-2390).
+ * 마지막 행으로 이어 읽을 커서 문자열 `<목록 표지>|<시각>|<id>|<다음 offset>` 을 만든다(WP-2390).
  * 시각은 서버가 정렬에 쓴 필드를 문자열 그대로 쓴다 — 인박스는 createdAt, 보관함은 archivedAt(Instant 를 다시 포맷하면 정밀도가 달라져 경계가 어긋난다).
  * 시각 필드가 없거나 비었으면(옛 서버의 보관함 행 등) undefined — 호출부가 nextOffset 으로 폴백한다.
  */
 export function encodeCursor(row: NotificationRow, archived: boolean, nextOffset: number): string | undefined {
   const at = archived ? row.archivedAt : row.createdAt;
   if (typeof at !== 'string' || at === '' || at.includes('|')) return undefined;
-  return `${at}|${row.id}|${nextOffset}`;
+  return `${listMarker(archived)}|${at}|${row.id}|${nextOffset}`;
 }
 
-/** encodeCursor 의 역 — 스키마가 형식을 이미 검사했다. 시각에는 '|' 가 없어 끝에서 두 개를 떼어 낸다. */
+/** encodeCursor 의 역 — 스키마가 형식을 이미 검사했다. 시각에는 '|' 가 없어 '|' 로 나눈 둘째 칸부터가 시각·id·offset 이다(첫 칸은 목록 표지). */
 export function decodeCursor(s: string): { cursor: NotificationPageCursor; offset: number } {
-  const [at, id, offset] = s.split('|');
+  const [, at, id, offset] = s.split('|');
   return { cursor: { at, id: Number(id) }, offset: Number(offset) };
 }
 
@@ -150,7 +173,7 @@ export function buildNotifyTools(client: NotificationToolClient): SharedTool[] {
       inputSchema: listNotificationsInput,
       async handler(args) {
         const { unreadOnly, archived, limit, offset: offsetInput, cursor: cursorInput } = listNotificationsInput.parse(args);
-        // WP-2390: cursor 는 `<시각>|<id>|<offset>` 이라 풀어 {at,id} 와 offset 을 함께 보낸다 — offset 입력은 무시.
+        // WP-2390: cursor 는 `<표지>|<시각>|<id>|<offset>` 이라 풀어 {at,id} 와 offset 을 함께 보낸다 — offset 입력은 무시.
         const decoded = cursorInput ? decodeCursor(cursorInput) : undefined;
         const offset = decoded ? decoded.offset : offsetInput;
         const cursor = decoded?.cursor;

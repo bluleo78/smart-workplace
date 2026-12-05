@@ -106,7 +106,7 @@ describe('buildNotifyTools', () => {
     expect(c.listNotifications).toHaveBeenCalledTimes(1);
     expect(out.items).toHaveLength(2);
     // 안 읽음이 limit 보다 더 남았으니 마지막으로 담은 행(서버 목록 2번째) 바로 뒤에서 이어 읽게 한다 — 커서는 그 행의 createdAt|id|다음 offset.
-    expect(out).toMatchObject({ hasMore: true, nextCursor: '2026-09-24T01:00:00Z|99|2' });
+    expect(out).toMatchObject({ hasMore: true, nextCursor: 'i|2026-09-24T01:00:00Z|99|2' });
     expect(out).not.toHaveProperty('nextOffset');
 
     const empty = mockClient();
@@ -120,7 +120,7 @@ describe('buildNotifyTools', () => {
     vi.mocked(c.listNotifications).mockResolvedValue([issueRow(3, false), issueRow(2, true)]);
     const full = JSON.parse(resultText(await tool(c, 'list_notifications').handler({ limit: 2, offset: 10 })));
     expect(c.listNotifications).toHaveBeenCalledWith({ limit: 2, offset: 10 });
-    expect(full).toMatchObject({ hasMore: true, nextCursor: '2026-09-24T01:00:00Z|2|12' });
+    expect(full).toMatchObject({ hasMore: true, nextCursor: 'i|2026-09-24T01:00:00Z|2|12' });
     expect(full).not.toHaveProperty('nextOffset');
 
     const partial = JSON.parse(resultText(await tool(c, 'list_notifications').handler({ limit: 3, offset: 10 })));
@@ -140,7 +140,7 @@ describe('buildNotifyTools', () => {
     expect(c.listNotifications).toHaveBeenCalledWith({ limit: 100, offset: 30 });
     expect(out.items.map((i: { notificationId: number }) => i.notificationId)).toEqual([8, 6]);
     // 서버 목록 기준 30 + 3(index) + 1 = 34 — 페이지 끝(130)으로 잡으면 5번 이후 안 읽음이 건너뛰어진다.
-    expect(out).toMatchObject({ hasMore: true, nextCursor: '2026-09-24T01:00:00Z|6|34' });
+    expect(out).toMatchObject({ hasMore: true, nextCursor: 'i|2026-09-24T01:00:00Z|6|34' });
   });
 
   it('WP-352: unreadOnly + offset > 0 → 끝까지 훑어도 limit 을 못 채우면 hasMore 를 싣지 않는다(unreadCount 로 조기 종료하지 않음)', async () => {
@@ -160,7 +160,7 @@ describe('buildNotifyTools', () => {
     const out = JSON.parse(resultText(await tool(c, 'list_notifications').handler({ unreadOnly: true, limit: 5 })));
     expect(c.listNotifications).toHaveBeenCalledTimes(10);
     // 마지막으로 훑은 행(서버 목록 1000번째 = id 99) 뒤에서 이어 읽는다.
-    expect(out).toMatchObject({ items: [], hasMore: true, nextCursor: '2026-09-24T01:00:00Z|99|1000' });
+    expect(out).toMatchObject({ items: [], hasMore: true, nextCursor: 'i|2026-09-24T01:00:00Z|99|1000' });
   });
 
   it('mark_notification_read → client.markNotificationRead(notificationId)', async () => {
@@ -209,7 +209,7 @@ describe('buildNotifyTools', () => {
     const out = JSON.parse(resultText(await tool(c, 'list_notifications').handler({ archived: true, limit: 2, offset: 4 })));
     expect(out.hasMore).toBe(true);
     // 보관함은 보관 시각 순이라 createdAt 이 아니라 archivedAt 이 커서 시각이다.
-    expect(out.nextCursor).toBe('2026-11-30T00:00:00Z|6|6');
+    expect(out.nextCursor).toBe('a|2026-11-30T00:00:00Z|6|6');
     expect(out).not.toHaveProperty('nextOffset');
   });
 
@@ -225,16 +225,16 @@ describe('buildNotifyTools', () => {
     const c = mockClient();
     vi.mocked(c.listNotifications).mockResolvedValue([stampedRow(11, false), stampedRow(10, true)]);
     const out = JSON.parse(resultText(await tool(c, 'list_notifications').handler({ limit: 2 })));
-    expect(out.nextCursor).toBe('2026-09-24T01:00:10Z|10|2');
+    expect(out.nextCursor).toBe('i|2026-09-24T01:00:10Z|10|2');
     expect(out).not.toHaveProperty('nextOffset');
   });
 
   it('cursor 입력은 클라이언트에 {at,id}·offset 으로 풀려 전달되고 offset 입력보다 우선한다(WP-2390)', async () => {
     const c = mockClient();
-    await tool(c, 'list_notifications').handler({ limit: 5, offset: 99, cursor: '2026-12-05T01:02:03.123456Z|7|40' });
+    await tool(c, 'list_notifications').handler({ limit: 5, offset: 99, cursor: 'i|2026-12-05T01:02:03.123456Z|7|40' });
     expect(c.listNotifications).toHaveBeenCalledWith({ limit: 5, offset: 40, cursor: { at: '2026-12-05T01:02:03.123456Z', id: 7 } });
 
-    await tool(c, 'list_notifications').handler({ archived: true, limit: 5, offset: 99, cursor: '2026-12-05T01:02:03Z|8|41' });
+    await tool(c, 'list_notifications').handler({ archived: true, limit: 5, offset: 99, cursor: 'a|2026-12-05T01:02:03Z|8|41' });
     expect(c.listArchivedNotifications).toHaveBeenCalledWith({ limit: 5, offset: 41, cursor: { at: '2026-12-05T01:02:03Z', id: 8 } });
   });
 
@@ -257,7 +257,7 @@ describe('buildNotifyTools', () => {
     expect(c.listNotifications).toHaveBeenNthCalledWith(2, { limit: 100, offset: 100, cursor: { at: first[99].createdAt, id: 901 } });
     expect(out.items.map((i: { notificationId: number }) => i.notificationId)).toEqual([898, 896]);
     // 마지막으로 담은 896(두 번째 쪽 index 4) 바로 뒤 — 895 이후 안읽음을 건너뛰지 않는다.
-    expect(out.nextCursor).toBe(`${second[4].createdAt}|896|105`);
+    expect(out.nextCursor).toBe(`i|${second[4].createdAt}|896|105`);
     expect(out).not.toHaveProperty('nextOffset');
   });
 
@@ -291,7 +291,7 @@ describe('buildNotifyTools', () => {
     const c = mockClient();
     vi.mocked(c.countUnreadNotifications).mockResolvedValue(30);
     vi.mocked(c.listNotifications).mockResolvedValue([stampedRow(5, false), stampedRow(4, false)]);
-    const out = JSON.parse(resultText(await tool(c, 'list_notifications').handler({ unreadOnly: true, limit: 5, cursor: '2026-12-05T00:00:00Z|9|20' })));
+    const out = JSON.parse(resultText(await tool(c, 'list_notifications').handler({ unreadOnly: true, limit: 5, cursor: 'i|2026-12-05T00:00:00Z|9|20' })));
     expect(c.listNotifications).toHaveBeenCalledWith({ limit: 100, offset: 20, cursor: { at: '2026-12-05T00:00:00Z', id: 9 } });
     expect(out.items).toHaveLength(2);
     expect(out).not.toHaveProperty('hasMore');
@@ -299,10 +299,31 @@ describe('buildNotifyTools', () => {
 
   it('잘못된 cursor 는 스키마가 거절한다(WP-2390)', async () => {
     const c = mockClient();
-    for (const bad of ['abc', 't|x|1', 't|1|-1', '|1|1', 't|1|1|1']) {
+    // 표지 없는 옛 형식·시각 자리가 빈 값·id/offset 이 숫자가 아님 등
+    for (const bad of ['abc', 'i|t|x|1', 'i|2026-12-05T00:00:00Z|1|-1', 'i||1|1', 'i|2026-12-05T00:00:00Z|1|1|1', '2026-12-05T00:00:00Z|1|1', 'x|2026-12-05T00:00:00Z|1|1']) {
       await expect(tool(c, 'list_notifications').handler({ cursor: bad })).rejects.toThrow();
     }
     expect(c.listNotifications).not.toHaveBeenCalled();
+  });
+
+  it('시각 자리가 ISO-8601 이 아닌 cursor 는 서버 400 이 아니라 도구 스키마가 거절한다(WP-2390 후속)', async () => {
+    const c = mockClient();
+    // 형식(표지|시각|id|offset)은 맞지만 시각이 날짜가 아니다.
+    for (const bad of ['i|t|1|1', 'a|not-a-date|1|1', 'i|2026-13-45T99:99:99Z|1|1']) {
+      await expect(tool(c, 'list_notifications').handler({ archived: bad.startsWith('a'), cursor: bad })).rejects.toThrow('nextCursor');
+    }
+    expect(c.listNotifications).not.toHaveBeenCalled();
+    expect(c.listArchivedNotifications).not.toHaveBeenCalled();
+  });
+
+  it('인박스 cursor 를 archived:true 와, 보관함 cursor 를 인박스와 섞어 넘기면 거절한다(WP-2390 후속)', async () => {
+    const c = mockClient();
+    // 다른 시각 열(createdAt ↔ archivedAt)과 비교돼 엉뚱한 구간이 오는 것을 막는다.
+    await expect(tool(c, 'list_notifications').handler({ archived: true, cursor: 'i|2026-12-05T00:00:00Z|9|20' })).rejects.toThrow();
+    await expect(tool(c, 'list_notifications').handler({ cursor: 'a|2026-12-05T00:00:00Z|9|20' })).rejects.toThrow();
+    await expect(tool(c, 'list_notifications').handler({ unreadOnly: true, cursor: 'a|2026-12-05T00:00:00Z|9|20' })).rejects.toThrow();
+    expect(c.listNotifications).not.toHaveBeenCalled();
+    expect(c.listArchivedNotifications).not.toHaveBeenCalled();
   });
 
   it('list_notifications archived 와 unreadOnly 를 함께 주면 거절한다(WP-1690)', async () => {

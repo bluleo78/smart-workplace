@@ -2496,6 +2496,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
         },
         "offset": {
           "default": 0,
+          "description": "nextOffset only, no math",
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer",
