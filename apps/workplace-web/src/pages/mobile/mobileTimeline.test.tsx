@@ -119,6 +119,28 @@ describe('모바일 타임라인 — 행', () => {
     await waitFor(() => expect(location()).toBe(`/projects/${KEY}/issues/42`))
   })
 
+  // WP-251 — 에픽은 기본 접힘, 펼침 버튼은 상세로 이동하지 않고 데스크톱 간트와 같은 저장소 키·그룹 키로 기억해 다시 열어도 펼친 채다.
+  test('에픽은 기본 접힘 — 펼침 버튼으로 하위를 펼치고 접으며, 펼침이 저장돼 다시 열어도 유지된다', async () => {
+    const first = await open()
+    const toggle = screen.getByTestId('agenda-toggle-40')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByTestId('agenda-row-41')).not.toBeInTheDocument()
+    await first.user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByTestId('agenda-row-41')).toBeInTheDocument()
+    // 펼침 버튼은 상세로 이동하지 않는다(행 본문 탭만 이동).
+    expect(first.location()).toBe(`/projects/${KEY}/timeline?period=all`)
+    expect(window.localStorage.getItem(`timeline-expanded:${KEY}`)).toBe('["epic-40"]')
+    // 화면을 닫았다 다시 열면(새로고침 대용) 저장된 펼침이 복원된다.
+    first.unmount()
+    const second = await open()
+    expect(await screen.findByTestId('agenda-row-41')).toBeInTheDocument()
+    await second.user.click(screen.getByTestId('agenda-toggle-40'))
+    await waitFor(() => expect(screen.queryByTestId('agenda-row-41')).not.toBeInTheDocument())
+    // 하위가 없는 행에는 펼침 버튼이 없다.
+    expect(screen.queryByTestId('agenda-toggle-10')).not.toBeInTheDocument()
+  })
+
   // WP-1039 — 다른 프로젝트 에픽 PLAN-40 의 하위는 이 프로젝트 에픽 #40 과 따로 「PLAN-40 …」 머리 행 아래 묶이고,
   // 머리 행을 누르면 그 프로젝트 에픽으로, 펼침도 따로 움직인다.
   test('다른 프로젝트 에픽 하위는 키가 붙은 머리 행 아래 따로 묶이고, 머리 행은 그 프로젝트 에픽으로 간다', async () => {
@@ -336,6 +358,28 @@ describe('모바일 타임라인 — 기간(WP-247)', () => {
     await open({ cycles, period: 'cycle-1', issues })
     expect(await screen.findByTestId('agenda-row-11')).toBeInTheDocument()
     expect(screen.queryByTestId('timeline-agenda-empty')).not.toBeInTheDocument()
+  })
+
+  // 기간 빈 상태 — 일정 있는 이슈가 모두 기간 밖이면 미정 섹션 위에 안내가 서고, 「전체 기간 보기」가 period=all 로 되돌린다.
+  // (44px 터치 크기는 jsdom 에 레이아웃이 없어 min-h-11 클래스로만 본다.)
+  test('기간에 걸친 일정 있는 이슈가 없으면 미정 섹션 위에 기간 빈 상태, 「전체 기간 보기」로 월 섹션 복귀', async () => {
+    // 모든 일정 있는 이슈와 먼 직접 지정 기간 — 일정 미정 이슈(11·12)는 기간과 무관하게 남는다.
+    // 시작일만 있는 13 은 마감일이 없어 기간과 무관하게 남고, 모바일에선 시작 월(11월) 섹션에 보이므로 뺀다.
+    const { user, location } = await open({ period: 'range:2030-01-01~2030-01-31', issues: ISSUES.filter((i) => i.number !== 13) })
+    const empty = await screen.findByTestId('timeline-agenda-empty')
+    expect(empty).toHaveTextContent('이 기간에 걸친 이슈가 없어요')
+    expect(empty).toHaveTextContent('기간을 「전체」로 바꿔 보세요')
+    const undated = screen.getByTestId('agenda-undated')
+    expect(within(undated).getByTestId('agenda-row-11')).toBeInTheDocument()
+    expect(document.querySelectorAll('[data-testid^="agenda-month-"]')).toHaveLength(0)
+    // 안내가 미정 섹션보다 위.
+    expect(empty.compareDocumentPosition(undated) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const showAll = screen.getByTestId('timeline-period-show-all')
+    expect(showAll).toHaveClass('min-h-11')
+    await user.click(showAll)
+    await waitFor(() => expect(location()).toMatch(/period=all/))
+    await waitFor(() => expect(screen.queryByTestId('timeline-agenda-empty')).not.toBeInTheDocument())
+    expect(await screen.findByTestId('agenda-month-2026-10')).toBeInTheDocument()
   })
 
   // 응답 0건이면 기본(활성) 기간이어도 원인은 필터 — 기간 문구가 아닌 필터 빈 상태.

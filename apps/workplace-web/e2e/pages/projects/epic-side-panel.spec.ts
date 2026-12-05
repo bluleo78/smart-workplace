@@ -294,9 +294,25 @@ test.describe('선택·켜짐 표시 (WP-368)', () => {
     await page.goto(`/projects/${PROJECT_KEY}`);
   }
 
-  test('선택된 에픽 행은 bg-selected·selection-bar 를 갖고 배경색이 비선택 행과 다르다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  // 선택 행·패널 토글 두 판정이 같은 setup(에픽 2건 목록)을 쓰므로 한 번 로드해 이어서 본다(WP-2430).
+  // 토글 판정이 패널을 처음 켜는 동작이라 먼저 보고, 그 뒤 열린 패널에서 선택 행을 본다.
+  test('패널·완료 토글은 꺼짐엔 켜짐 표시가 없고 켜면 TOGGLE_ON 이 붙으며, 선택된 에픽 행은 bg-selected·selection-bar 를 갖고 배경색이 비선택 행과 다르다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await setup(page);
-    await openEpicPanel(page);
+    // 「에픽」(outline)·「완료 모두 보기」(ghost) 토글: 꺼짐엔 켜짐 표시가 없고 켜면 TOGGLE_ON. 폭은 ghost 만 꺼짐에도 투명 테두리로 고정된다.
+    for (const { testId, ghost } of [
+      { testId: 'epic-panel-toggle', ghost: false },
+      { testId: 'show-all-closed-toggle', ghost: true },
+    ]) {
+      const toggle = page.getByTestId(testId);
+      await expectToggle(toggle, false);
+      const before = await measureBox(toggle);
+      await toggle.click();
+      await expectToggle(toggle, true);
+      if (ghost) expect((await measureBox(toggle)).width).toBeCloseTo(before.width, 1);
+    }
+
+    // 위에서 패널이 이미 켜졌다 — 에픽 행을 골라 선택 표시를 본다.
+    await expect(page.getByTestId('epic-side-panel')).toBeVisible();
     const selected = page.getByTestId('epic-filter-10');
     const other = page.getByTestId('epic-filter-11');
 
@@ -312,22 +328,6 @@ test.describe('선택·켜짐 표시 (WP-368)', () => {
     // 「전체 이슈」 로 돌아가면 선택 표시가 그쪽으로 옮겨 간다.
     await page.getByTestId('epic-filter-all').click();
     await expectSelectedRow(page.getByTestId('epic-filter-all'), selected);
-  });
-
-  // 「에픽」(outline)·「완료 모두 보기」(ghost) 토글: 꺼짐엔 켜짐 표시가 없고 켜면 TOGGLE_ON. 폭은 ghost 만 꺼짐에도 투명 테두리로 고정된다.
-  test('패널·완료 토글 — 꺼짐엔 켜짐 표시가 없고, 켜면 TOGGLE_ON 이 붙는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await setup(page);
-    for (const { testId, ghost } of [
-      { testId: 'epic-panel-toggle', ghost: false },
-      { testId: 'show-all-closed-toggle', ghost: true },
-    ]) {
-      const toggle = page.getByTestId(testId);
-      await expectToggle(toggle, false);
-      const before = await measureBox(toggle);
-      await toggle.click();
-      await expectToggle(toggle, true);
-      if (ghost) expect((await measureBox(toggle)).width).toBeCloseTo(before.width, 1);
-    }
   });
 });
 

@@ -6,7 +6,7 @@ import type { Locator, Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
 import { trackRequests } from '../../fixtures/requests';
-import { afterScroll, gotoTimeline, openTimelineGantt, reloadTimeline, TIMELINE_FIRST_LOAD_TIMEOUT, TIMELINE_SPEC_TIMEOUT } from '../../fixtures/timeline';
+import { afterScroll, gotoTimeline, openTimelineGantt, TIMELINE_FIRST_LOAD_TIMEOUT, TIMELINE_SPEC_TIMEOUT } from '../../fixtures/timeline';
 import { expectStays } from '../../fixtures/wait';
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory';
 import { makeEpicType } from '../../factories/issueType.factory';
@@ -145,60 +145,6 @@ test('이슈 막대·사이클 밴드·오늘선 렌더', { tag: '@wiring' }, as
   await expect(page.getByTestId('timeline-today-line')).toBeVisible();
 });
 
-test('이슈 막대가 상태별로 다른 색으로 렌더된다 (#639)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await page.route(`**/api/v1/projects/${KEY}`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createProject({ key: KEY })) }),
-  );
-  await page.route(`**/api/v1/projects/${KEY}/members`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
-  );
-  await page.route(`**/api/v1/projects/${KEY}/labels`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
-  );
-  await page.route(`**/api/v1/projects/${KEY}/cycles`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
-  );
-  await page.route(`**/api/v1/projects/${KEY}/milestones`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
-  );
-  await page.route(`**/api/v1/projects/${KEY}/issue-dependencies`, (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
-  );
-  await page.route(`**/api/v1/projects/${KEY}/issues?*`, (route) => {
-    const issues = [
-      createIssue({ number: 1, title: '할일 이슈', status: 'TODO', startDate: '2026-07-01', dueDate: '2026-07-05' }),
-      createIssue({
-        number: 2,
-        title: '진행중 이슈',
-        status: 'IN_PROGRESS',
-        startDate: '2026-07-06',
-        dueDate: '2026-07-10',
-      }),
-      createIssue({ number: 3, title: '완료 이슈', status: 'DONE', startDate: '2026-07-11', dueDate: '2026-07-15' }),
-    ];
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(createIssueSearchResponse(issues)),
-    });
-  });
-
-  // 사이클이 없으면 기본 기간이 rolling(오늘−3개월~)이라 7월 고정 날짜 막대가 날짜가 지나며 빠진다 — 전체 기간으로 본다(WP-247).
-  await openTimelineGantt(page, `/projects/${KEY}/timeline?period=all`);
-  await expandNoEpicGroup(page);
-
-  const bg = async (issueNumber: number) =>
-    page
-      .locator(`.wx-bar[data-task-id$="${issueNumber}"]`)
-      .evaluate((el) => getComputedStyle(el).backgroundColor);
-
-  await expect.poll(() => bg(1)).not.toBe('');
-  const [todoBg, progressBg, doneBg] = await Promise.all([bg(1), bg(2), bg(3)]);
-  expect(todoBg).not.toBe(progressBg);
-  expect(progressBg).not.toBe(doneBg);
-  expect(todoBg).not.toBe(doneBg);
-});
-
 test('막대 드래그 이동 시 startDate+dueDate PATCH', { tag: '@input' }, async ({ authenticatedPage: page }) => {
   await setupTimelineStubs(page);
   const patches = trackRequests(page, 'PATCH', `/api/v1/projects/${KEY}/issues/1`);
@@ -273,37 +219,7 @@ test('PATCH 실패 시 토스트 노출 + 서버 상태 복원', { tag: '@input'
   await issueSearches.waitFor(initialRefetchCount + 1);
 });
 
-test('비멤버는 드래그 비활성', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await setupTimelineStubs(page);
-  // setupTimelineStubs 이후 등록한 라우트가 우선 매칭되므로, viewerIsMember:false 오버라이드가 적용된다.
-  await page.route(`**/api/v1/projects/${KEY}`, (route) => {
-    if (route.request().method() !== 'GET') return route.fallback();
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(createProject({ key: KEY, viewerIsMember: false })),
-    });
-  });
-  const patches = trackRequests(page, 'PATCH', `/api/v1/projects/${KEY}/issues/1`);
-  await page.route(`**/api/v1/projects/${KEY}/issues/1`, (route) => {
-    if (route.request().method() === 'PATCH') {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
-    }
-    return route.fallback();
-  });
-  await gotoTimeline(page, `/projects/${KEY}/timeline`);
-  await expandNoEpicGroup(page);
-  const bar = page.locator('[data-task-id="1"]');
-  await expect(bar).toBeVisible();
-  const box = (await bar.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + 200, box.y + box.height / 2, { steps: 8 });
-  await page.mouse.up();
-  await expectStays(page, patches.count, 0);
-});
-
-test('의존 화살표 렌더 (표시 전용)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+test('의존 화살표 렌더 (표시 전용) — 비멤버는 링크 연결점·막대 드래그 PATCH 가 없다', { tag: ['@layout', '@input'] }, async ({ authenticatedPage: page }) => {
   await setupTimelineStubs(page);
   // 기간 이슈(1)→마감일만 이슈(2) 엣지 — 양끝 모두 막대가 있어 렌더 대상.
   await page.route(`**/api/v1/projects/${KEY}/issue-dependencies`, (route) => {
@@ -354,6 +270,12 @@ test('의존 화살표 렌더 (표시 전용)', { tag: '@layout' }, async ({ aut
       body: JSON.stringify(createProject({ key: KEY, viewerIsMember: false })),
     });
   });
+  // 비멤버 막대 끌기는 PATCH 를 보내지 않는다(드래그 비활성) — 재방문 한 번에 링크 핸들 부재와 같이 본다.
+  const patches = trackRequests(page, 'PATCH', `/api/v1/projects/${KEY}/issues/1`);
+  await page.route(`**/api/v1/projects/${KEY}/issues/1`, (route) => {
+    if (route.request().method() === 'PATCH') return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    return route.fallback();
+  });
   // 재방문(reload) — 앞서 펼친 "에픽 없음" 그룹 상태가 localStorage 로 복원되므로
   // 여기서 다시 펼치면 오히려 접힌다. 복원된 펼침 상태 그대로 막대가 보여야 한다.
   await openTimelineGantt(page, `/projects/${KEY}/timeline`);
@@ -361,6 +283,12 @@ test('의존 화살표 렌더 (표시 전용)', { tag: '@layout' }, async ({ aut
   await expect(bar).toBeVisible();
   await bar.hover();
   await expect(bar.locator('.wx-link')).toHaveCount(0);
+  const box = (await bar.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 200, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expectStays(page, patches.count, 0);
 });
 
 // #669 — 의존성 순서와 실제 일정이 모순되는 링크(후행 마감일 < 선행 마감일)는 destructive 톤으로
@@ -424,7 +352,7 @@ test('일정 모순 의존성 링크가 destructive 색으로 강조된다', { t
 
 // WP-486 — 1024 폭에서는 차트가 좁아 처음 열면 이른 이슈 쪽(차트 시작)만 보이고 오늘선·사이클 구간이 화면 밖이었다.
 // 처음 열 때 조회 기간 시작(기본은 활성 사이클)으로 스크롤해 오늘선과 사이클 구간이 차트 안에 보인다.
-// 기본 기간과 전체 기간은 테스트를 나눴다 — 한 테스트에서 goto 를 두 번 하며 부하 속 첫 로드가 한도를 넘었다(WP-1650).
+// (전체 기간 쪽은 「기간이 아주 긴 이슈」·「오늘 다시 누르기」 테스트가 같은 계약을 지킨다.)
 // 1024 폭·고정 시계·이른 이슈(1월) route 를 깔고, 오늘선이 차트 안에 있는지 재는 함수를 돌려준다.
 async function setupEarlyIssueTimeline(page: Page) {
   await page.setViewportSize({ width: 1024, height: 768 });
@@ -453,14 +381,6 @@ test('1024 폭에서 처음 열면 조회 기간(활성 사이클)으로 스크�
   const todayInChart = await setupEarlyIssueTimeline(page);
   // 기본(활성 사이클) 기간 — 사이클 시작으로 스크롤.
   await openTimelineGantt(page, `/projects/${KEY}/timeline`);
-  // 첫 진입 스크롤 대기는 첫 로드 단계라 같은 한도(WP-1854).
-  await expect.poll(todayInChart, { timeout: TIMELINE_FIRST_LOAD_TIMEOUT }).toBe(true);
-});
-
-test('1024 폭에서 처음 열면 조회 기간(활성 사이클)으로 스크롤돼 오늘선이 차트 안에 보인다 — 전체 기간', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  const todayInChart = await setupEarlyIssueTimeline(page);
-  // 전체 기간 — 차트는 1월 이슈부터 시작하지만 처음 열 때 오늘 근처로 스크롤.
-  await openTimelineGantt(page, `/projects/${KEY}/timeline?period=all`);
   // 첫 진입 스크롤 대기는 첫 로드 단계라 같은 한도(WP-1854).
   await expect.poll(todayInChart, { timeout: TIMELINE_FIRST_LOAD_TIMEOUT }).toBe(true);
 });
@@ -802,8 +722,8 @@ test('주 보기 — 축이 길어도 오늘선 위 월 칸이 실제 달이고 
   for (const l of inRange) expect(bounds.weeks.some((w) => Math.abs(w - l) <= 1)).toBe(true);
 });
 
-// WP-889 — 「일」 보기: 위 행은 달·아래 행은 날짜·요일, 주말 음영, 막대 끌기는 하루 단위, 고른 보기 단위는 다시 열어도 남는다.
-test('일 보기 — 날짜·요일 칸과 주말 음영, 하루 단위 막대 끌기, 보기 단위 기억', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+// WP-889 — 「일」 보기: 위 행은 달·아래 행은 날짜·요일, 주말 음영, 막대 끌기는 하루 단위(보기 단위 기억은 timeline.test.tsx).
+test('일 보기 — 날짜·요일 칸과 주말 음영, 하루 단위 막대 끌기', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.clock.setFixedTime(new Date('2026-07-08T03:00:00Z')); // 오늘 = 7/8(수)
   await setupTimelineStubs(page);
   const patches = trackRequests(page, 'PATCH', `/api/v1/projects/${KEY}/issues/1`);
@@ -862,10 +782,6 @@ test('일 보기 — 날짜·요일 칸과 주말 음영, 하루 단위 막대 �
   await page.mouse.move(box.x + box.width / 2 + cellWidth * 3, box.y + box.height / 2, { steps: 8 });
   await page.mouse.up();
   await expect.poll(() => patches.lastBody()).toEqual({ startDate: '2026-07-04', dueDate: '2026-07-08' });
-
-  // 다시 열어도 일 보기로 시작한다.
-  await reloadTimeline(page);
-  await expectToggle(page.getByRole('button', { name: '일', exact: true }), true);
 });
 
 // WP-938 — 상태 목록 관문(받기 전 로딩·실패 다시 시도)의 동작은 timeline.test.tsx, 여기선 그 화면의 세로 위치만 본다.
@@ -944,14 +860,15 @@ test('보기 단위를 바꿔도 차트 가운데 보던 날짜가 가운데에 
   }
 });
 
-// WP-2201 — 막대 가독성: 오늘선(파랑)이 막대 아래 층, 좁은 막대 라벨은 바깥, 40px 행 줄무늬, 범례 6항목, 진행률 채움 변수, 지연 테두리.
+// WP-2201 — 막대 가독성: 오늘선(파랑)이 막대 아래 층, 좁은 막대 라벨은 바깥, 40px 행 줄무늬, 진행률 채움 그라데이션, 지연 테두리.
+// 같은 openReadabilityTimeline 로드를 쓰는 판정은 한 테스트로 묶어 첫 로드(수 초)를 줄였다(WP-2430).
 // 층 순서·글자 폭·배경 줄무늬·바깥 라벨 위치는 jsdom 이 잴 수 없어 E2E 로 지킨다(대비·문구는 vitest).
 test.describe('막대 가독성 (WP-2201)', { tag: '@layout' }, () => {
   const EPIC_TYPE = makeEpicType();
   const epic = (number: number, title: string, color: string, startDate: string, dueDate: string, total: number, done: number) =>
     createIssue({ number, title, type: EPIC_TYPE, epicColor: color, startDate, dueDate, childCount: total, childDoneCount: done });
 
-  async function openReadabilityTimeline(page: Page) {
+  async function openReadabilityTimeline(page: Page, extraIssues: ReturnType<typeof createIssue>[] = []) {
     // 오늘 = 7/8 — 진행 에픽(7/1~7/20)이 오늘선과 겹치고, 지연 에픽(~7/3)은 마감이 지났다.
     await page.clock.setFixedTime(new Date('2026-07-08T03:00:00Z'));
     await setupTimelineStubs(page);
@@ -962,6 +879,7 @@ test.describe('막대 가독성 (WP-2201)', { tag: '@layout' }, () => {
         epic(50, '시작 전 에픽', 'GRAY', '2026-07-01', '2026-07-20', 3, 0),
         epic(60, '하루짜리 에픽 제목', 'PURPLE', '2026-07-09', '2026-07-09', 1, 0),
         epic(70, '지연 에픽', 'ORANGE', '2026-06-24', '2026-07-03', 3, 1),
+        ...extraIssues,
       ];
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createIssueSearchResponse(issues)) });
     });
@@ -969,7 +887,7 @@ test.describe('막대 가독성 (WP-2201)', { tag: '@layout' }, () => {
   }
   const summary = (page: Page, n: number) => page.locator(`.timeline-gantt-root .wx-bar.wx-summary[data-task-id$="group-epic-${n}"]`);
 
-  test('오늘선은 primary 2px 이고 막대 아래 층이다', async ({ authenticatedPage: page }) => {
+  test('오늘선 — primary 2px·막대 아래 층, 빈 칸에서도 라이트·다크 모두 그려지고, 스크롤해도 라벨 폭 측정이 다시 돌지 않는다', async ({ authenticatedPage: page }, testInfo) => {
     await openReadabilityTimeline(page);
     const todayLine = page.getByTestId('timeline-today-line');
     await expect(todayLine).toBeVisible();
@@ -996,10 +914,6 @@ test.describe('막대 가독성 (WP-2201)', { tag: '@layout' }, () => {
       return { inside, isBar: !!hit && hit.closest('.wx-bar') === epicBar };
     });
     expect(topIsBar).toEqual({ inside: true, isBar: true });
-  });
-
-  test('오늘선은 막대 없는 빈 칸에서도 라이트·다크 모두 화면에 그려진다(불투명 층에 가려지지 않는다)', async ({ authenticatedPage: page }, testInfo) => {
-    await openReadabilityTimeline(page);
     await expect(summary(page, 70)).toBeVisible();
     for (const theme of ['light', 'dark'] as const) {
       await page.evaluate((t) => document.documentElement.classList.toggle('dark', t === 'dark'), theme);
@@ -1017,31 +931,8 @@ test.describe('막대 가독성 (WP-2201)', { tag: '@layout' }, () => {
       expect(withLine.equals(withoutLine), `${theme}: 오늘선이 그려지지 않았다(가려짐)`).toBe(false);
       await page.locator('.timeline-gantt-root').screenshot({ path: testInfo.outputPath(`today-line-${theme}.png`) });
     }
-  });
-
-  test('색 없는 에픽은 전역 --epic(보라)을 쓰고 요약 진행률 오버레이는 숨겨져 있다', async ({ authenticatedPage: page }) => {
-    await openReadabilityTimeline(page);
-    // 색 토큰이 없는 에픽을 하나 더 — epicColor null.
-    await page.route(`**/api/v1/projects/${KEY}/issues?*`, (route) => {
-      if (route.request().method() !== 'GET') return route.fallback();
-      const issues = [createIssue({ number: 80, title: '색 없는 에픽', type: { ...EPIC_TYPE, colorToken: undefined as unknown as string }, epicColor: null, startDate: '2026-07-01', dueDate: '2026-07-20', childCount: 4, childDoneCount: 2 })];
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createIssueSearchResponse(issues)) });
-    });
-    await page.reload();
-    const bar = summary(page, 80);
-    await expect(bar).toBeVisible();
-    const globalEpic = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--epic').trim());
-    const own = await bar.evaluate((el) => getComputedStyle(el).getPropertyValue('--epic').trim());
-    expect(own).toBe(globalEpic);
-    const primary = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--primary').trim());
-    expect(own).not.toBe(primary);
-    // SVAR 진행률 오버레이는 그려져도 보이지 않는다(채움은 --epic-progress 그라데이션이 한다).
-    const overlay = bar.locator('.wx-progress-wrapper');
-    if ((await overlay.count()) > 0) await expect(overlay.first()).toBeHidden();
-  });
-
-  test('스크롤해도 막대 라벨 폭 측정이 다시 돌지 않는다(오늘선 style 변경은 건너뜀)', async ({ authenticatedPage: page }) => {
-    await openReadabilityTimeline(page);
+    // 다크로 끝난 테마를 라이트로 되돌린다 — 아래 라벨 폭 측정이 앞 반복의 테마에 기대지 않게.
+    await page.evaluate(() => document.documentElement.classList.remove('dark'));
     await expect(summary(page, 40)).toBeVisible();
     await page.evaluate(() => {
       const w = window as unknown as { __rangeCalls: number };
@@ -1060,32 +951,24 @@ test.describe('막대 가독성 (WP-2201)', { tag: '@layout' }, () => {
     expect(await page.evaluate(() => (window as unknown as { __rangeCalls: number }).__rangeCalls)).toBe(0);
   });
 
-  test('하루짜리 에픽 라벨은 막대 오른쪽 바깥에 잘리지 않고 놓인다', async ({ authenticatedPage: page }) => {
-    await openReadabilityTimeline(page);
-    await afterScroll(page, () => page.getByRole('button', { name: '일', exact: true }).click());
-    const bar = summary(page, 60);
-    await expect(bar).toHaveAttribute('data-label-outside', 'true');
-    // 넓은 막대는 라벨이 안에 남는다.
-    await expect(summary(page, 40)).not.toHaveAttribute('data-label-outside');
-    const geo = await bar.evaluate((el) => {
-      const label = el.querySelector<HTMLElement>('.wx-content')!;
-      const range = document.createRange();
-      range.selectNodeContents(label);
-      const chart = document.querySelector('.timeline-gantt-root .wx-chart')!.getBoundingClientRect();
-      return {
-        bar: el.getBoundingClientRect().toJSON(),
-        label: label.getBoundingClientRect().toJSON(),
-        text: range.getBoundingClientRect().width,
-        chartRight: chart.right,
-      };
-    });
-    expect(geo.label.left).toBeGreaterThanOrEqual(geo.bar.right);
-    // 글자 전체가 라벨 상자 안에 있고(말줄임 없음) 차트 안에 보인다.
-    expect(geo.label.width).toBeGreaterThanOrEqual(geo.text - 0.5);
-    expect(geo.label.left + geo.text).toBeLessThanOrEqual(geo.chartRight);
+  test('색 없는 에픽은 전역 --epic(보라)을 쓰고 요약 진행률 오버레이는 숨겨져 있다', async ({ authenticatedPage: page }) => {
+    // 색 토큰이 없는 에픽(epicColor null)을 처음부터 목록에 넣어 한 번만 연다.
+    await openReadabilityTimeline(page, [
+      createIssue({ number: 80, title: '색 없는 에픽', type: { ...EPIC_TYPE, colorToken: undefined as unknown as string }, epicColor: null, startDate: '2026-07-01', dueDate: '2026-07-20', childCount: 4, childDoneCount: 2 }),
+    ]);
+    const bar = summary(page, 80);
+    await expect(bar).toBeVisible();
+    const globalEpic = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--epic').trim());
+    const own = await bar.evaluate((el) => getComputedStyle(el).getPropertyValue('--epic').trim());
+    expect(own).toBe(globalEpic);
+    const primary = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--primary').trim());
+    expect(own).not.toBe(primary);
+    // SVAR 진행률 오버레이는 그려져도 보이지 않는다(채움은 --epic-progress 그라데이션이 한다).
+    const overlay = bar.locator('.wx-progress-wrapper');
+    if ((await overlay.count()) > 0) await expect(overlay.first()).toBeHidden();
   });
 
-  test('차트 본문에 40px 행 줄무늬가 행과 맞춰 깔린다', async ({ authenticatedPage: page }) => {
+  test('차트 본문에 40px 행 줄무늬가 행과 맞춰 깔리고, 하루짜리 에픽 라벨은 막대 오른쪽 바깥에 잘리지 않고 놓인다', async ({ authenticatedPage: page }) => {
     await openReadabilityTimeline(page);
     await expect(summary(page, 40)).toBeVisible();
     const stripes = await page.evaluate(() => {
@@ -1109,20 +992,36 @@ test.describe('막대 가독성 (WP-2201)', { tag: '@layout' }, () => {
     expect(Math.abs(stripes.layerTop - stripes.areaTop)).toBeLessThan(1);
     expect(Math.abs(stripes.layerTop - stripes.rowTop)).toBeLessThan(1.5);
     expect(stripes.barTop - stripes.layerTop).toBeLessThan(40);
+    await afterScroll(page, () => page.getByRole('button', { name: '일', exact: true }).click());
+    const bar = summary(page, 60);
+    await expect(bar).toHaveAttribute('data-label-outside', 'true');
+    // 넓은 막대는 라벨이 안에 남는다.
+    await expect(summary(page, 40)).not.toHaveAttribute('data-label-outside');
+    const geo = await bar.evaluate((el) => {
+      const label = el.querySelector<HTMLElement>('.wx-content')!;
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const chart = document.querySelector('.timeline-gantt-root .wx-chart')!.getBoundingClientRect();
+      return {
+        bar: el.getBoundingClientRect().toJSON(),
+        label: label.getBoundingClientRect().toJSON(),
+        text: range.getBoundingClientRect().width,
+        chartRight: chart.right,
+      };
+    });
+    expect(geo.label.left).toBeGreaterThanOrEqual(geo.bar.right);
+    // 글자 전체가 라벨 상자 안에 있고(말줄임 없음) 차트 안에 보인다.
+    expect(geo.label.width).toBeGreaterThanOrEqual(geo.text - 0.5);
+    expect(geo.label.left + geo.text).toBeLessThanOrEqual(geo.chartRight);
   });
 
-  test('범례 6항목이 보이고 진행률 채움·지연 테두리가 막대에 걸린다', async ({ authenticatedPage: page }) => {
+  // --epic-progress 30%/0%·data-epic-delayed 주입과 범례 6항목은 vitest(timelineEpicTree.test.tsx·TimelineLegend.test.tsx)가 지킨다.
+  // 여기엔 CSS 가 풀어야 하는 계산값(채움 그라데이션·지연 outline)만 남는다.
+  test('진행률 채움 그라데이션이 30% 에서 끊기고 지연 에픽만 2px destructive 테두리가 걸린다', async ({ authenticatedPage: page }) => {
     await openReadabilityTimeline(page);
-    const legend = page.getByTestId('timeline-legend');
-    for (const kind of ['progress', 'rollup', 'overdue', 'delayed', 'today', 'milestone']) {
-      await expect(legend.getByTestId(`timeline-legend-${kind}`)).toBeVisible();
-    }
-    // 완료 3/10 → 30%, 0/3 → 0% — 채움 그라데이션이 그 위치에서 끊긴다.
-    const fill = (n: number) =>
-      summary(page, n).evaluate((el) => ({ progress: el.style.getPropertyValue('--epic-progress'), image: getComputedStyle(el).backgroundImage }));
-    await expect.poll(async () => (await fill(40)).progress).toBe('30%');
-    expect((await fill(40)).image).toMatch(/linear-gradient\(90deg, .+ 30%, rgba\(0, 0, 0, 0\) 30%\)/);
-    await expect.poll(async () => (await fill(50)).progress).toBe('0%');
+    // 완료 3/10 → 30% — 채움 그라데이션이 그 위치에서 끊긴다(변수 주입 자체는 vitest).
+    const image = (n: number) => summary(page, n).evaluate((el) => getComputedStyle(el).backgroundImage);
+    await expect.poll(() => image(40)).toMatch(/linear-gradient\(90deg, .+ 30%, rgba\(0, 0, 0, 0\) 30%\)/);
     // 지연 에픽만 2px destructive 테두리(outline — 막대 크기는 그대로).
     // 테마 색이라 막대와 무관하게 한 번만 읽는다(읽는 사이 막대가 다시 그려져 값이 흔들리지 않게).
     const destructive = await resolveCssColor(page.locator('body'), 'var(--destructive)');

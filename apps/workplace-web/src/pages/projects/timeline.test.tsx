@@ -4,9 +4,9 @@
 // 간트 막대 기하·끌기·스크롤·오늘선 위치는 E2E(@layout·@input)에 남는다.
 // 타임라인 화면(TimelinePage)만 renderScreen 으로 띄운다 — 앱 셸·인증 부팅은 건너뛴다(WP-1002).
 // 프로젝트 홈 헤더 링크로 타임라인 화면에 들어가는 1건만 라우트 트리가 필요해 renderPage 로 남긴다.
-import { screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
-import { beforeEach, describe, expect, test } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { delay, http, HttpResponse } from 'msw'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import TimelinePage from '@/pages/projects/timeline/TimelinePage'
 import { atRoute } from '@/test/kits/projects/atRoute'
@@ -91,6 +91,22 @@ describe('타임라인 — 줌', () => {
     await user.click(month)
     expectToggle(month, true)
     expectToggle(week, false)
+  })
+
+  // 고른 보기 단위는 사용자·워크스페이스별 localStorage(timeline.zoom:…)에 담기고(WP-889), 다시 열면 그 보기로 시작한다 —
+  // E2E 는 reload 로 보던 것을 페이지 테스트가 저장값 단언과 다시 띄우기로 지킨다.
+  test('고른 보기 단위는 저장되고 다시 열면 그 보기로 시작한다', async () => {
+    const { user, unmount } = await openTimeline()
+    const zoomKey = () => Object.keys(window.localStorage).find((k) => k.startsWith('timeline.zoom:'))
+    expect(zoomKey()).toBeUndefined()
+    await user.click(screen.getByRole('button', { name: '일' }))
+    expectToggle(screen.getByRole('button', { name: '일' }), true)
+    expect(window.localStorage.getItem(zoomKey()!)).toBe('day')
+
+    unmount()
+    await openTimeline()
+    expectToggle(screen.getByRole('button', { name: '일' }), true)
+    expectToggle(screen.getByRole('button', { name: '주' }), false)
   })
 })
 
@@ -235,6 +251,146 @@ describe('타임라인 — 사이클 소속 거름 (WP-1330)', () => {
   })
 })
 
+describe('타임라인 — 조회 기간 (WP-247)', () => {
+  // 「이번 분기」는 오늘 날짜로 정해지므로 오늘을 사이클 7 기간(7/1~7/14) 안으로 고정한다. 타이머는 건드리지 않고 Date 만 가짜로 한다.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-07-08T03:00:00Z') })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const PAST = [{ id: 6, name: '사이클 6', status: 'COMPLETED' }]
+  const periodIssues = () => [
+    createIssue({ number: 40, title: '이번 막대', startDate: '2026-07-02', dueDate: '2026-07-06', cycles: IN_CYCLE_7 }),
+    createIssue({ number: 50, title: '지난 막대', startDate: '2026-06-02', dueDate: '2026-06-09', cycles: PAST }),
+  ]
+  const periodCycles = () => [
+    cycle({ id: 6, name: '사이클 6', status: 'COMPLETED', startDate: '2026-06-01', endDate: '2026-06-14' }),
+    cycle({}),
+  ]
+  const gantt = () => screen.getByTestId('timeline-gantt')
+  const trigger = () => screen.getByTestId('timeline-period-trigger')
+  // 「에픽 없음」 묶음은 접혀 시작하므로 펼친 채 열어 막대 제목이 그리드에 보이게 한다.
+  beforeEach(() => window.localStorage.setItem(`timeline-expanded:${KEY}`, JSON.stringify(['no-epic'])))
+
+  // 사이클 응답 전에는 기간을 모르므로 거르지 않은 목록을 비추지 않는다 — 로딩 표시만 보이고 간트는 그리지 않는다.
+  test('사이클 응답 전에는 로딩만 보이고 간트(거르지 않은 목록)를 그리지 않는다', async () => {
+    const api = defaultApi({ issues: periodIssues(), cycles: periodCycles() })
+    const slowCycles = http.get(`${API}/cycles`, async () => {
+      await delay(300)
+      return HttpResponse.json(periodCycles())
+    })
+    renderTimeline(`/projects/${KEY}/timeline`, [slowCycles, ...api.handlers])
+    expect(await screen.findByTestId('timeline-period-loading')).toBeInTheDocument()
+    expect(screen.queryByTestId('timeline-gantt')).not.toBeInTheDocument()
+    await screen.findByTestId('timeline-gantt')
+    expect(screen.queryByTestId('timeline-period-loading')).not.toBeInTheDocument()
+    await waitFor(() => expect(gantt()).toHaveTextContent('이번 막대'))
+    expect(gantt()).not.toHaveTextContent('지난 막대')
+  })
+
+  // 드롭다운 — 트리거 라벨·켜짐 모양, 선택지의 완료됨 표기·선택 행 표시(클래스), 사이클·이번 분기·전체·기본 되돌리기가 주소·목록·라벨에 반영된다.
+  // 선택 행의 계산된 배경색(popover 위 구분)은 jsdom 이 못 풀어 E2E(timeline-period.spec.ts @layout)에 남는다.
+  test('드롭다운 — 라벨이 늘 보이고, 사이클·이번 분기·전체·기본 되돌리기가 주소·목록·라벨을 바꾼다', async () => {
+    const { user, location } = await openTimeline(`/projects/${KEY}/timeline`, defaultApi({ issues: periodIssues(), cycles: periodCycles() }))
+    expect(trigger()).toHaveTextContent('사이클 7 · 7/1–7/14')
+    // WP-368 — 조회 기간 트리거는 항상 켜진 필터라 TOGGLE_ON 모양(aria-pressed 없음).
+    expectToggleLook(trigger(), true)
+    await waitFor(() => expect(gantt()).toHaveTextContent('이번 막대'))
+    expect(gantt()).not.toHaveTextContent('지난 막대')
+
+    await user.click(trigger())
+    const pop = await screen.findByTestId('timeline-period-popover')
+    const active = within(pop).getByTestId('timeline-period-option-active')
+    const done = within(pop).getByTestId('timeline-period-option-cycle-6')
+    expect(active).toHaveAttribute('aria-pressed', 'true')
+    expect(done).toHaveAttribute('aria-pressed', 'false')
+    expect(done).toHaveTextContent('완료됨')
+    // WP-368 — 현재 기간 행만 선택 전용 표시(막대 + bg-selected).
+    expect(active).toHaveClass('bg-selected', 'selection-bar')
+    expect(done).not.toHaveClass('bg-selected')
+    expect(done).not.toHaveClass('selection-bar')
+    await user.click(done)
+    await waitFor(() => expect(location()).toMatch(/period=cycle-6/))
+    await waitFor(() => expect(gantt()).toHaveTextContent('지난 막대'))
+    expect(gantt()).not.toHaveTextContent('이번 막대')
+    expect(trigger()).toHaveTextContent('사이클 6')
+
+    // 이번 분기(오늘 7/8 → 3분기) — 6월 막대는 빠지고 7월 막대는 보인다.
+    await user.click(trigger())
+    await user.click(await screen.findByTestId('timeline-period-option-quarter'))
+    await waitFor(() => expect(location()).toMatch(/period=quarter/))
+    await waitFor(() => expect(trigger()).toHaveTextContent('이번 분기 · 7/1–9/30'))
+    await waitFor(() => expect(gantt()).toHaveTextContent('이번 막대'))
+    expect(gantt()).not.toHaveTextContent('지난 막대')
+
+    await user.click(trigger())
+    await user.click(await screen.findByTestId('timeline-period-option-all'))
+    await waitFor(() => expect(location()).toMatch(/period=all/))
+    await waitFor(() => expect(gantt()).toHaveTextContent('지난 막대'))
+    expect(gantt()).toHaveTextContent('이번 막대')
+    expect(trigger()).toHaveTextContent('전체')
+
+    // 「활성 사이클」을 다시 고르면 기본 기간이라 period 가 주소에서 빠진다.
+    await user.click(trigger())
+    await user.click(await screen.findByTestId('timeline-period-option-active'))
+    await waitFor(() => expect(location()).not.toMatch(/period=/))
+    await waitFor(() => expect(gantt()).not.toHaveTextContent('지난 막대'))
+    expect(trigger()).toHaveTextContent('사이클 7')
+  })
+
+  // 직접 지정 — 시작 > 종료면 오류와 비활성, 고치면 오류가 비고 적용하면 period=range:… 로 저장된다.
+  test('직접 지정 — 시작 > 종료면 적용할 수 없고, 적용하면 range 로 저장된다', async () => {
+    const { user, location } = await openTimeline(`/projects/${KEY}/timeline`, defaultApi({ issues: periodIssues(), cycles: periodCycles() }))
+    await user.click(trigger())
+    fireEvent.change(await screen.findByTestId('period-range-from'), { target: { value: '2026-06-01' } })
+    fireEvent.change(screen.getByTestId('period-range-to'), { target: { value: '2026-05-20' } })
+    expect(screen.getByTestId('period-range-apply')).toBeDisabled()
+    expect(screen.getByTestId('period-range-error')).toHaveTextContent('시작일이 종료일보다 늦어요')
+    fireEvent.change(screen.getByTestId('period-range-to'), { target: { value: '2026-06-30' } })
+    // 안내 리전은 polite 안내가 읽히도록 늘 두고 글자만 비운다(WP-1934).
+    expect(screen.getByTestId('period-range-error')).toBeEmptyDOMElement()
+    expect(screen.getByTestId('period-range-apply')).toBeEnabled()
+    await user.click(screen.getByTestId('period-range-apply'))
+    await waitFor(() => expect(decodeURIComponent(location())).toMatch(/period=range:2026-06-01~2026-06-30/))
+    expect(trigger()).toHaveTextContent('6/1–6/30')
+    await waitFor(() => expect(gantt()).toHaveTextContent('지난 막대'))
+    expect(gantt()).not.toHaveTextContent('이번 막대')
+  })
+
+  // 활성 사이클이 없으면 가장 가까운 예정 사이클로 보고, 이유를 트리거 title·팝오버 맨 위에 알린다.
+  test('활성 사이클이 없으면 대체 기간 라벨과 안내 툴팁', async () => {
+    const note = '활성 사이클이 없어 가장 가까운 예정 사이클로 봅니다'
+    const api = defaultApi({ cycles: [cycle({ id: 3, name: '사이클 3', status: 'PLANNED', startDate: '2026-07-15', endDate: '2026-07-28' })] })
+    const { user } = await openTimeline(`/projects/${KEY}/timeline`, api)
+    expect(trigger()).toHaveTextContent('사이클 3 (예정)')
+    expect(trigger()).toHaveAttribute('title', note)
+    await user.click(trigger())
+    expect(await screen.findByTestId('timeline-period-fallback-note')).toHaveTextContent(note)
+    expect(screen.getByTestId('timeline-period-option-cycle-3')).toHaveTextContent('사이클 3 (예정)')
+  })
+
+  // 응답이 0건이면(필터·새 프로젝트) 기간이 원인이 아니므로 기본 기간이어도 기간 빈 상태를 띄우지 않는다.
+  test('응답이 0건이면 기본 기간이어도 기간 빈 상태를 띄우지 않는다', async () => {
+    await openTimeline(`/projects/${KEY}/timeline`, defaultApi({ issues: [] }))
+    expect(trigger()).toHaveTextContent('사이클 7')
+    expect(screen.queryByTestId('timeline-period-empty')).not.toBeInTheDocument()
+  })
+
+  // 기간에 걸친 이슈가 없으면 빈 상태 문구, 「전체 기간 보기」는 period=all 로 바꿔 이슈를 다시 보인다.
+  test('기간에 걸친 이슈가 없으면 빈 상태 문구, 「전체 기간 보기」는 period=all', async () => {
+    const { user, location } = await openTimeline(`/projects/${KEY}/timeline?period=range:2025-01-01~2025-01-31`, defaultApi({ issues: periodIssues(), cycles: periodCycles() }))
+    const empty = await screen.findByTestId('timeline-period-empty')
+    expect(empty).toHaveTextContent('이 기간에 걸친 이슈가 없어요')
+    expect(empty).toHaveTextContent('기간을 「전체」로 바꿔 보세요')
+    await user.click(screen.getByTestId('timeline-period-show-all'))
+    await waitFor(() => expect(location()).toMatch(/period=all/))
+    await waitFor(() => expect(screen.queryByTestId('timeline-period-empty')).not.toBeInTheDocument())
+    await waitFor(() => expect(gantt()).toHaveTextContent('이번 막대'))
+  })
+})
+
 describe('타임라인 — 필터', () => {
   // 담당자는 아바타 스택으로 대체돼 facet 목록에 없고(#647), 라벨·마일스톤은 facet 으로 남는다(#638).
   test('담당자는 아바타 스택, 라벨·마일스톤은 facet', async () => {
@@ -278,9 +434,12 @@ describe('타임라인 — 필터', () => {
       createMember({ userId: i + 2, name, username: `u${i + 2}@example.com` }),
     )
     const api = defaultApi({ members: six })
-    const { user, location } = await openTimeline(`/projects/${KEY}/timeline?period=all`, api)
+    const { user, location } = await openTimeline(`/projects/${KEY}/timeline?period=cycle-7`, api)
     await user.click(await screen.findByTestId('assignee-avatar-2'))
     await waitFor(() => expect(location()).toMatch(/assignee/))
+    // 필터를 바꿔도 조회 기간(period)은 주소에 남는다 — 쓰기 경로(useTimelineFilterControls.write)가 period 를 지우지 않는다.
+    // 기본값(all)이 아닌 사이클 기간으로 열어야 「지워졌다가 기본값으로 돌아온」 경우와 구별된다.
+    expect(location()).toMatch(/period=cycle-7/)
     await waitFor(() => expect(api.searches.some((u) => /assignee[^&]*=2/.test(decodeURIComponent(u.search)))).toBe(true))
     expect(screen.getByTestId('assignee-avatar-2')).toHaveAttribute('aria-pressed', 'true')
     await user.click(screen.getByTestId('assignee-avatar-2'))

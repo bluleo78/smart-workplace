@@ -1,6 +1,6 @@
 // 타임라인 에픽 기간 E2E — 에픽 막대가 에픽에 설정한 기간으로 그려지고(WP-248),
 // 그 아래 얇은 막대로 하위 이슈 실제 범위·에픽 기간 초과 구간이 보이는지(WP-249) 검증한다.
-// 막대 위치·폭·::after 계산 스타일(@layout)과 막대 드래그 저장(@input)이라 전부 E2E 에 남는다.
+// 막대 위치·폭·::after 계산 스타일(@layout)과 막대 드래그 저장(@input)만 E2E 에 남는다 — 얇은 막대 변수(--rollup-*) 주입·갱신·제거는 timelineEpicTree.test.tsx(WP-2430).
 import type { Locator, Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
@@ -80,35 +80,40 @@ function thinBar(bar: Locator) {
   });
 }
 
-test('에픽 막대·그리드 시작일이 에픽에 설정한 기간으로 표시된다 (WP-248)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await setupStubs(page);
-  await openTimeline(page);
-  // 그리드 시작일 = 에픽 시작일(하위 최소 시작 07-06 이 아님). 표기는 다른 목록과 같은 연-월-일(WP-633 — 예전 일-월-연 「01-07-2026」)
-  const epicRow = page.locator('.timeline-gantt-root .wx-grid .wx-row', { hasText: '기간 에픽' })
-  await expect(epicRow).toContainText('2026-07-01');
-  // 기간은 단위와 함께 — 숫자만 보이면 며칠인지 알기 어려웠다(WP-633)
-  await expect(epicRow.locator('.wx-cell').nth(2)).toHaveText('31일');
-  await expandGroup(page, '기간 에픽');
-  const { box: child, perDay } = await pxPerDay(page);
-  const epic = (await summaryBar(page, 40).boundingBox())!;
-  // 에픽 막대: 07-01 시작(하위 41 보다 5일 앞) ~ 31일 폭
-  expectDays(child.x - epic.x, 5, perDay);
-  expectDays(epic.width, 31, perDay);
-});
-
-test('에픽 막대 아래 얇은 막대가 하위 실제 범위를 그리고 넘친 구간만 빨강이다 (WP-249)', { tag: '@layout' }, async ({
+// 한 번 열어 세 계약을 함께 본다(WP-2430 — 로드 3회 → 1회): 에픽 막대·그리드 시작일이 에픽 기간(WP-248),
+// 얇은 막대(::after)가 하위 범위를 그리고 넘친 구간만 빨강(WP-249), 에픽 자체 기간이 없으면 롤업 막대에 얇은 막대가 없다.
+// --rollup-* 변수 값(86.66% 등)은 timelineEpicTree.test.tsx 가 보고, 여기선 그 변수로 그려진 ::after 의 위치·폭·색만 본다.
+test('에픽 막대는 에픽 기간으로, 얇은 막대는 하위 범위(넘친 구간만 빨강)로 그려지고 기간 없는 에픽엔 얇은 막대가 없다 (WP-248·249)', { tag: '@layout' }, async ({
   authenticatedPage: page,
 }) => {
   await setupStubs(page);
   await openTimeline(page);
+  // 그리드 시작일 = 에픽 시작일(하위 최소 시작 07-06 이 아님). 표기는 다른 목록과 같은 연-월-일(WP-633 — 예전 일-월-연 「01-07-2026」)
+  const epicRow = page.locator('.timeline-gantt-root .wx-grid .wx-row', { hasText: '기간 에픽' });
+  await expect(epicRow).toContainText('2026-07-01');
+  // 기간은 단위와 함께 — 숫자만 보이면 며칠인지 알기 어려웠다(WP-633)
+  await expect(epicRow.locator('.wx-cell').nth(2)).toHaveText('31일');
+  // 기간 없는 에픽은 하위 롤업 날짜로 그려지고 얇은 막대는 그리지 않는다.
+  await expect(page.locator('.timeline-gantt-root .wx-grid .wx-row', { hasText: '기간 없는 에픽' })).toContainText('2026-07-14');
+  const rollupBar = summaryBar(page, 60);
+  await expect(rollupBar).toBeVisible();
+
   await expandGroup(page, '기간 에픽');
-  const { perDay } = await pxPerDay(page);
+  const { box: child, perDay } = await pxPerDay(page);
   const bar = summaryBar(page, 40);
-  // 주입된 변수: 얇은 막대 30일(07-06~08-04) 중 앞 26일(~07-31)이 에픽 기간 안쪽
+  // 롤업 변수 주입 effect 가 끝날 때까지 기다린 뒤 ::after 를 읽는다 — 주입 전에 읽으면 얇은 막대가 아직 없어 「없음」 판정이 거짓으로 통과한다.
+  // 얇은 막대 30일(07-06~08-04) 중 앞 26일(~07-31)이 에픽 기간 안쪽 → 86.66%
   await expect.poll(() => bar.evaluate((el) => el.style.getPropertyValue('--rollup-in-end'))).toMatch(/^86\.66/);
+  // 같은 effect 가 돈 뒤에도 기간 없는 에픽 막대는 변수가 없고 ::after 가 없다
+  expect(await rollupBar.evaluate((el) => el.style.getPropertyValue('--rollup-in-end'))).toBe('');
+  expect((await thinBar(rollupBar)).content).toBe('none');
+  const epic = (await bar.boundingBox())!;
+  // 에픽 막대: 07-01 시작(하위 41 보다 5일 앞) ~ 31일 폭
+  expectDays(child.x - epic.x, 5, perDay);
+  expectDays(epic.width, 31, perDay);
+  // 얇은 막대: 에픽 시작 기준 +5일(07-06) ~ 30일 폭(07-06~08-04)
   const thin = await thinBar(bar);
   expect(thin.content).not.toBe('none');
-  // 얇은 막대: 에픽 시작 기준 +5일(07-06) ~ 30일 폭(07-06~08-04)
   expectDays(thin.left, 5, perDay);
   expectDays(thin.width, 30, perDay);
   // 그라데이션에 destructive 색이 들어 있다(초과 구간)
@@ -121,18 +126,6 @@ test('에픽 막대 아래 얇은 막대가 하위 실제 범위를 그리고 �
     return c;
   });
   expect(thin.background).toContain(destructive);
-});
-
-test('에픽 자체 기간이 없으면 막대는 하위 롤업이고 얇은 막대는 그리지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await setupStubs(page);
-  await openTimeline(page);
-  await expect(page.locator('.timeline-gantt-root .wx-grid .wx-row', { hasText: '기간 없는 에픽' })).toContainText(
-    '2026-07-14',
-  );
-  const bar = summaryBar(page, 60);
-  await expect(bar).toBeVisible();
-  expect(await bar.evaluate((el) => el.style.getPropertyValue('--rollup-left'))).toBe('');
-  expect((await thinBar(bar)).content).toBe('none');
 });
 
 test('하위 막대를 드래그해 저장해도 에픽 막대는 에픽 기간을 유지한다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
@@ -167,7 +160,7 @@ test('하위 막대를 드래그해 저장해도 에픽 막대는 에픽 기간�
 });
 
 
-// 코드 리뷰 지적 — 에픽 막대 자체가 그대로면 SVAR 가 style 을 다시 쓰지 않으므로, 얇은 막대 변수는 직접 갱신·제거해야 한다.
+// 하위 41 막대를 오른쪽으로 days 일 끌어 놓는다.
 async function dragChild41(page: Page, days: number) {
   const { box, perDay } = await pxPerDay(page);
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -175,43 +168,6 @@ async function dragChild41(page: Page, days: number) {
   await page.mouse.move(box.x + box.width / 2 + days * perDay, box.y + box.height / 2, { steps: 8 });
   await page.mouse.up();
 }
-
-test('하위 마감일만 바뀌어 얇은 막대 시작이 그대로여도 폭·초과 구간이 갱신된다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  const list = issues();
-  await setupStubs(page, list);
-  // 42(07-27~08-04) 의 끝 리사이즈 대신, 41 을 08-10 까지 늘린 것처럼 재조회 응답을 바꾼다 — 시작(07-06)은 그대로.
-  await page.route(`**/api/v1/projects/${KEY}/issues/41`, (route) => {
-    if (route.request().method() !== 'PATCH') return route.fallback();
-    const child = list.find((i) => i.number === 41)!;
-    Object.assign(child, { startDate: '2026-07-06', dueDate: '2026-08-10' });
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(child) });
-  });
-  await openTimeline(page);
-  await expandGroup(page, '기간 에픽');
-  const bar = summaryBar(page, 40);
-  await expect.poll(() => bar.evaluate((el) => el.style.getPropertyValue('--rollup-in-end'))).toMatch(/^86\.66/);
-  await dragChild41(page, 3);
-  // 07-06~08-10 = 36일 중 26일이 안쪽 → 72.2%
-  await expect.poll(() => bar.evaluate((el) => el.style.getPropertyValue('--rollup-in-end'))).toMatch(/^72\.2/);
-});
-
-test('날짜 있는 하위가 없어지면 얇은 막대가 사라진다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  const list = issues();
-  await setupStubs(page, list);
-  await page.route(`**/api/v1/projects/${KEY}/issues/41`, (route) => {
-    if (route.request().method() !== 'PATCH') return route.fallback();
-    // 저장과 함께 두 하위의 날짜가 모두 비워진 상태를 재조회에 반영(다른 사용자가 지운 상황과 같다).
-    for (const n of [41, 42]) Object.assign(list.find((i) => i.number === n)!, { startDate: null, dueDate: null });
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(list[1]) });
-  });
-  await openTimeline(page);
-  await expandGroup(page, '기간 에픽');
-  const bar = summaryBar(page, 40);
-  await expect.poll(() => bar.evaluate((el) => el.style.getPropertyValue('--rollup-left'))).not.toBe('');
-  await dragChild41(page, 3);
-  await expect.poll(() => bar.evaluate((el) => el.style.getPropertyValue('--rollup-left'))).toBe('');
-  expect((await thinBar(bar)).content).toBe('none');
-});
 
 test('하위 막대 저장이 실패해도 하위·에픽 막대가 원래 자리로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
   await setupStubs(page);
