@@ -57,13 +57,16 @@ const OWNER_MANAGED = '이 AI 는 주인이 관리해요.';
  */
 export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
   const rename = useRenameAgent();
+  const qc = useQueryClient();
   const avatarUrl = useAvatarUrl(agent.id);
   const refreshAvatars = useAfterAvatarChange();
-  const [name, setName] = useState(agent.name);
-  const [username, setUsername] = useState(agent.username);
+  // 이름·아이디는 고친 값만 따로 든다(WP-2377) — 처음 연 값을 상태로 붙들면 화면을 연 뒤 다른 관리자가 바꾼 이름·아이디가
+  // 입력에 보이지 않아, 저장하면 옛 값으로 되돌린다. 손대지 않은 칸은 다시 받은 상세(agent) 값을 따른다(「맡은 일과 지시」와 같은 초안 훅).
+  const name = useTextDraft(agent.name);
+  const username = useTextDraft(agent.username);
   const personal = agent.type === 'PERSONAL';
-  const dirty = name.trim() !== agent.name || username.trim() !== agent.username;
-  const valid = name.trim() !== '' && username.trim() !== '';
+  const dirty = name.changed || username.changed;
+  const valid = name.value.trim() !== '' && username.value.trim() !== '';
 
   return (
     <SettingsSection
@@ -103,17 +106,17 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
           />
           <div className={cn('space-y-1.5', settingsFieldClass)}>
             <Label htmlFor="agent-name-input">이름</Label>
-            <Input id="agent-name-input" data-testid="agent-name-input" value={name} maxLength={50} onChange={(e) => setName(e.target.value)} />
+            <Input id="agent-name-input" data-testid="agent-name-input" value={name.value} maxLength={50} onChange={(e) => name.set(e.target.value)} />
           </div>
           <div className={cn('space-y-1.5', settingsFieldClass)}>
             <Label htmlFor="agent-username-input">아이디</Label>
             <Input
               id="agent-username-input"
               data-testid="agent-username-input"
-              value={username}
+              value={username.value}
               maxLength={50}
               aria-describedby="agent-username-help"
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={(e) => username.set(e.target.value)}
             />
             {/* 칸 바로 옆에서 알아야 하는 주의라 매뉴얼 도움말로 옮기지 않는다. */}
             <p id="agent-username-help" className="text-xs text-muted-foreground">
@@ -123,14 +126,29 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
           <Button
             disabled={!dirty || !valid || rename.isPending}
             data-testid="agent-identity-save"
-            onClick={() =>
+            onClick={() => {
+              // 보낸 칸의 draft 만 기억한다 — 저장 뒤에는 이 칸만 놓고, 보내지 않은 칸·저장 중에 더 고친 칸은 남긴다(WP-2377).
+              const sentUsername = username.sent;
+              const sentName = name.sent;
               // WP-2381: 바뀐 칸(아이디·이름)만 보낸다 — 맡은 일은 이 절의 몫이 아니라 싣지 않는다(옛 값으로 덮어쓰지 않게).
-              rename.mutate({
-                userId: agent.id,
-                ...(username.trim() !== agent.username ? { username: username.trim() } : {}),
-                ...(name.trim() !== agent.name ? { name: name.trim() } : {}),
-              })
-            }
+              const savedPatch: Pick<Partial<AgentResponse>, 'username' | 'name'> = {
+                ...(sentUsername ? { username: sentUsername.text.trim() } : {}),
+                ...(sentName ? { name: sentName.text.trim() } : {}),
+              };
+              rename.mutate(
+                { userId: agent.id, ...savedPatch },
+                {
+                  // 저장한 값을 상세 캐시에 먼저 써 둔 뒤 보낸 칸만 놓는다(「맡은 일과 지시」와 같은 방식, WP-2279) — 다시 받기를 기다리지 않아도,
+                  // 다시 받기가 실패해도 칸이 옛 값으로 돌아가 저장한 것을 잃은 것처럼 보이지 않는다(WP-2377). 실패 때는 위 안내 줄이 낡았을 수 있다고 알리고,
+                  // 다시 받으면 서버 값(다듬은 값 포함)이 이 값을 바꿔 쓴다. 저장이 실패하면 아무것도 놓지 않아 다시 누를 수 있다.
+                  onSuccess: () => {
+                    qc.setQueryData<AgentResponse>(agentKeys.detail(agent.id), (old) => (old ? { ...old, ...savedPatch } : old));
+                    username.release(sentUsername);
+                    name.release(sentName);
+                  },
+                },
+              );
+            }}
           >
             저장
           </Button>
@@ -187,11 +205,23 @@ type DifficultyChoice = 'DEFAULT' | AgentDifficulty;
  * 그사이 다시 받은 저장 값이 바뀌었으면 그 값을 따른다(리뷰: 고쳤다 되돌린 칸이 옛 글을 붙들어 남의 수정을 덮어쓰지 않게).
  * base 가 그대로면 고친 글을 그대로 보인다 — 치는 중인 앞뒤 공백을 지우지 않는다.
  * changed 는 실제로 고쳤고 앞뒤 공백을 걷어도 지금 저장 값과 다를 때만 참이다.
+ * 「기본 정보」의 이름·아이디도 같은 훅을 쓴다(WP-2377).
  */
 type TextDraft = { text: string; base: string };
 
 function useTextDraft(saved: string) {
   const [draft, setDraft] = useState<TextDraft | null>(null);
+  // 고친 뒤 다시 받은 저장 값이 고친 글과 (앞뒤 공백을 걷어) 같아졌으면 놓는다(WP-2377) — 다른 관리자가 같은 값으로 저장했거나
+  // 서버가 다듬어 같아진 것이라 더 들 까닭이 없고, 붙들면 그 뒤 또 바뀐 저장 값을 옛 고친 글로 덮어쓴다.
+  // 저장 값이 바뀐 렌더에서만 본다 — 치는 중인 끝 띄어쓰기를 지우지 않고, 저장 뒤 base 를 보낸 값으로 옮긴 draft 를 캐시가 바뀌기 전 렌더에서
+  // 놓아 버리지 않게(release 와 캐시 쓰기는 따로 그려질 수 있다). 렌더 중 상태 맞추기(이전 렌더 정보로 상태 조정 — React 권장 방식).
+  const [seenSaved, setSeenSaved] = useState(saved);
+  if (saved !== seenSaved) {
+    setSeenSaved(saved);
+    // base 가 이미 새 저장 값이면(저장 성공 뒤 release 가 base 를 보낸 값으로 옮긴 draft) 저장이 도는 동안 더 친 글이라 놓지 않는다 —
+    // 놓으면 그 사이 친 끝 띄어쓰기가 사라진다(WP-2377 자체 리뷰).
+    if (draft !== null && draft.text.trim() === saved && draft.base !== saved) setDraft(null);
+  }
   const live = draft !== null && (draft.text.trim() !== draft.base || draft.base === saved);
   return {
     value: live ? draft.text : saved,
@@ -199,9 +229,19 @@ function useTextDraft(saved: string) {
     /** 저장할 때 보낼 draft — 바뀌지 않은 칸은 null(보내지도 놓지도 않는다). */
     sent: live && draft.text.trim() !== saved ? draft : null,
     set: (text: string) => setDraft({ text, base: saved }),
-    /** 저장 성공 뒤 — 보낸 그 draft 만 놓는다. 저장이 도는 동안 더 친 글자는 남긴다. */
+    /**
+     * 저장 성공 뒤 — 보낸 그 draft 만 놓는다. 저장이 도는 동안 더 친 글자는 남긴다.
+     * 저장이 도는 동안 고친 draft 는 저장 전 값을 base 로 들었으니 보낸 값으로 base 를 옮긴다(WP-2377 리뷰 후속) — 그대로 두면
+     * 저장 중에 옛 값으로 되돌려 친 칸이 「손대지 않은 칸」으로 읽혀, 캐시에 쓴 보낸 값이 되돌린 값을 말없이 대신한다.
+     */
     release: (sent: TextDraft | null) => {
-      if (sent) setDraft((cur) => (cur === sent ? null : cur));
+      if (!sent) return;
+      const sentText = sent.text.trim();
+      setDraft((cur) => {
+        if (cur === sent) return null;
+        if (cur !== null && cur.base === sent.base) return { text: cur.text, base: sentText };
+        return cur;
+      });
     },
   };
 }
