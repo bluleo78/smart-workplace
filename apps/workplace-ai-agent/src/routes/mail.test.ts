@@ -183,18 +183,18 @@ describe('POST /mail/analyze-personal', () => {
     assistantAgentId: 7, model: 'm', maxTurns: 1, timeoutMs: 60000,
   };
   it('정상 200 + 결과', async () => {
-    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: true, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null });
+    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: true, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null, todos: null });
     const res = await request(app()).post('/mail/analyze-personal').send(valid);
     expect(res.status).toBe(200);
     expect(res.body.needsReply).toBe(true);
   });
   it('모르는 키는 무시하고 200', async () => {
-    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: false, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null });
+    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: false, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null, todos: null });
     const res = await request(app()).post('/mail/analyze-personal').send({ ...valid, futureField: 1 });
     expect(res.status).toBe(200);
   });
   it('WP-150 보강 블록을 받아 러너에 넘긴다', async () => {
-    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: true, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null });
+    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: true, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null, todos: null });
     const res = await request(app())
       .post('/mail/analyze-personal')
       .send({
@@ -216,7 +216,7 @@ describe('POST /mail/analyze-personal', () => {
     expect(input.attachments).toEqual(['a.pdf']);
   });
   it('보강 블록이 null 이어도 200(api 가 조회 실패 블록을 비워 보냄)', async () => {
-    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: false, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null });
+    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: false, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null, todos: null });
     const res = await request(app())
       .post('/mail/analyze-personal')
       .send({
@@ -230,7 +230,7 @@ describe('POST /mail/analyze-personal', () => {
     expect(res.status).toBe(200);
   });
   it('이전 메일 6건·첨부 21개는 버리지 않고 5건·20개로 자른다', async () => {
-    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: false, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null });
+    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: false, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null, todos: null });
     const thread = Array.from({ length: 6 }, (_, i) => ({ fromMe: false, from: 'a', date: 'd', body: `b${i}` }));
     const attachments = Array.from({ length: 21 }, (_, i) => `f${i}.pdf`);
     const res = await request(app()).post('/mail/analyze-personal').send({ ...valid, thread, attachments });
@@ -241,7 +241,7 @@ describe('POST /mail/analyze-personal', () => {
     expect(input.attachments).toHaveLength(20);
   });
   it('형식이 틀린 보강 블록은 그 블록만 버리고 200', async () => {
-    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: false, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null });
+    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: false, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null, todos: null });
     const res = await request(app())
       .post('/mail/analyze-personal')
       .send({ ...valid, sender: { relation: 'BOSS' }, thread: [{ from: 'x' }], attachments: ['a.pdf'] });
@@ -252,7 +252,7 @@ describe('POST /mail/analyze-personal', () => {
     expect(input.attachments).toEqual(['a.pdf']);
   });
   it('WP-1341: includePersonalCategory 만 요청해도 200, memories 는 모양 틀린 항목만 버리고 러너에 넘긴다', async () => {
-    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: null, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: '업무' });
+    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: null, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: '업무', todos: null });
     const res = await request(app())
       .post('/mail/analyze-personal')
       .send({
@@ -266,6 +266,17 @@ describe('POST /mail/analyze-personal', () => {
     const input = vi.mocked(runMailAnalyzePersonal).mock.calls[0][0];
     expect(input.includePersonalCategory).toBe(true);
     expect(input.memories).toEqual([{ id: 3, kind: 'PREFERENCE', content: '원티드 메일은 프로모션으로 분류', scope: 'MAIL' }]);
+  });
+  it('WP-2391: includeTodos 만 true 여도 200 이고 includeTodos·receivedAt 을 러너에 넘긴다', async () => {
+    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: null, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null, todos: [] });
+    const res = await request(app())
+      .post('/mail/analyze-personal')
+      .send({ ...valid, includeNeedsReply: false, includePersonalSummary: false, includeCategory: false, includeTodos: true, receivedAt: '2026-12-02(수) 10:15' });
+    expect(res.status).toBe(200);
+    expect(res.body.todos).toEqual([]);
+    const input = vi.mocked(runMailAnalyzePersonal).mock.calls[0][0];
+    expect(input.includeTodos).toBe(true);
+    expect(input.receivedAt).toBe('2026-12-02(수) 10:15');
   });
   it('myRole 이 정의 밖이면 400', async () => {
     const res = await request(app()).post('/mail/analyze-personal').send({ ...valid, recipient: { myRole: 'BCC', toCount: 0, ccCount: 0 } });

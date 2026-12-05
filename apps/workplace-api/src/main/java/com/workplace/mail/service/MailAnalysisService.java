@@ -11,6 +11,7 @@ import com.workplace.auth.service.AssistantSpec;
 import com.workplace.global.ai.AiMemoryLine;
 import com.workplace.global.ai.AiMemoryReader;
 import com.workplace.global.util.Texts;
+import com.workplace.mail.dto.MailTodoExtracted;
 import com.workplace.mail.dto.UserMailProfile;
 import com.workplace.mail.exception.MailAiException;
 import com.workplace.mail.outbound.AiAgentMailClient;
@@ -20,16 +21,25 @@ import com.workplace.mail.outbound.MailAiMessages.AnalyzePersonalRequest;
 import com.workplace.mail.outbound.MailAiMessages.AnalyzePersonalResult;
 import com.workplace.mail.outbound.MailAiMessages.Me;
 import com.workplace.mail.outbound.MailAiMessages.Recipient;
+import com.workplace.mail.outbound.MailAiMessages.TodoItem;
 import com.workplace.mail.outbound.MailChangeNotifier;
 import com.workplace.mail.repository.EmailContentRepository;
 import com.workplace.mail.repository.EmailMessageRepository;
 import com.workplace.mail.repository.EmailMessageRepository.AnalysisContext;
+import com.workplace.mail.repository.MailTodoSuggestionRepository;
 import com.workplace.mail.util.MailCategoryRules;
 import com.workplace.mail.util.NeedsReplyRules;
 import com.workplace.mail.util.NewContentExtractor;
 import com.workplace.mail.util.SingleFlight;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -56,6 +66,31 @@ public class MailAnalysisService {
   /** 단발 호출이라 turn 1 고정. */
   private static final int MAX_TURNS = 1;
 
+  /** WP-2391 받은 시각 표기 형식 — 「yyyy-MM-dd(요일) HH:mm」. */
+  private static final DateTimeFormatter RECEIVED_AT_FORMAT =
+      DateTimeFormatter.ofPattern("yyyy-MM-dd(E) HH:mm", Locale.KOREAN);
+
+  /** WP-2391 받은 시각을 표기하는 기준 시간대. */
+  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
+  /** WP-2391 한 메일에서 저장할 할 일 제안 최대 건수. */
+  private static final int TODO_MAX = 5;
+
+  /** WP-2391 할 일 제목 최대 길이. */
+  private static final int TODO_TITLE_MAX = 120;
+
+  /** WP-2391 할 일 근거 인용 최대 길이. */
+  private static final int TODO_EVIDENCE_MAX = 300;
+
+  /** WP-2391 스레드 키 최대 길이. */
+  private static final int THREAD_KEY_MAX = 512;
+
+  /**
+   * WP-2391 할 일 제안을 뽑는 범위 — 받은 지 이만큼(일) 이내인 메일만. 기획 「뽑는 범위 최근 14일」: 오래된 메일에서 지금 의미 없는 제안이 쏟아지지 않게
+   * 한다.
+   */
+  static final int TODO_RECENT_DAYS = 14;
+
   /**
    * 다른 스레드가 같은 메일을 분석 중일 때 기다리는 상한에 더하는 여유 — 리더의 최악(분석 호출 읽기 상한)에 이만큼 더 기다려, 기다리는 쪽이 리더보다 먼저 포기하지
    * 않게 한다(WP-2111 — 예전 고정 150초는 상한을 덮어쓰면 리더보다 짧아졌다).
@@ -65,6 +100,7 @@ public class MailAnalysisService {
   private final AiAgentMailClient mailClient;
   private final EmailMessageRepository messageRepo;
   private final EmailContentRepository contentRepo;
+  private final MailTodoSuggestionRepository todoRepo;
   private final UserMailProfileBuilder profileBuilder;
   private final PersonalContextLoader contextLoader;
   private final AssistantResolver assistantResolver;
@@ -91,6 +127,7 @@ public class MailAnalysisService {
       AiAgentMailClient mailClient,
       EmailMessageRepository messageRepo,
       EmailContentRepository contentRepo,
+      MailTodoSuggestionRepository todoRepo,
       UserMailProfileBuilder profileBuilder,
       PersonalContextLoader contextLoader,
       AssistantResolver assistantResolver,
@@ -106,6 +143,7 @@ public class MailAnalysisService {
     this.mailClient = mailClient;
     this.messageRepo = messageRepo;
     this.contentRepo = contentRepo;
+    this.todoRepo = todoRepo;
     this.profileBuilder = profileBuilder;
     this.contextLoader = contextLoader;
     this.assistantResolver = assistantResolver;
@@ -482,6 +520,8 @@ public class MailAnalysisService {
     // 부르지 않고 raw=false 로 기록한다. 분류 규칙은 생략 근거가 아니다 — 분류는 사용자가 나중에 바꿀 수 있어, 생략해 raw=false 로
     // 저장하면 업무로 바꿔도 회신 필요가 되지 못한다.
     boolean blocked = NeedsReplyRules.blockedByRules(rules);
+    // WP-2391: 할 일 제안 대상(받은편지함·남이 보낸·최근) 여부 — 요청에도, 응답 저장에도 같은 값을 쓴다
+    boolean includeTodos = todoEligible(ctx, rules);
     boolean callAgent = wantPersonal || wantCategory || memories != null || !blocked;
     AnalyzePersonalResult r =
         callAgent
@@ -503,8 +543,11 @@ public class MailAnalysisService {
                                     wantCategory,
                                     spec,
                                     memories,
+                                    includeTodos,
                                     timeouts))))
             : RULE_SKIPPED_RESULT;
+    // WP-2391: 같은 ④ 응답에 실려 온 할 일 제안 — 저장 트랜잭션 안에서 넣는다(분석 저장이 밀리면 제안도 넣지 않는다)
+    List<MailTodoExtracted> todos = includeTodos ? toExtracted(r.todos()) : List.of();
     if (r.needsReply() == null) {
       throw new IllegalStateException("개인 분석 응답에 needsReply 가 없음 (messageId=" + messageId + ")");
     }
@@ -528,6 +571,9 @@ public class MailAnalysisService {
               if (!messageRepo.savePersonalAnalysis(
                   messageId, r.needsReply(), writePersonal, r.personalSummary(), markSkipped)) {
                 return false; // 다른 실행이 먼저 기록
+              }
+              if (!todos.isEmpty()) {
+                todoRepo.insertExtracted(userId, messageId, threadKey(ctx), todos);
               }
               // 직접 바꾼 분류(user_category)는 건드리지 않는다 — 유효 분류에서 늘 먼저라 저장해도 화면은 그대로다(Review Focus 2)
               if (personalCategory != null) {
@@ -632,6 +678,7 @@ public class MailAnalysisService {
                                 false,
                                 spec,
                                 null,
+                                false,
                                 timeouts))));
     String summary = r.personalSummaryValid() ? r.personalSummary() : null;
     txTemplate.executeWithoutResult(status -> messageRepo.savePersonalSummary(messageId, summary));
@@ -685,6 +732,7 @@ public class MailAnalysisService {
       boolean includeCategory,
       AssistantSpec spec,
       List<AiMemoryLine> memories,
+      boolean includeTodos,
       AiCallTimeouts timeouts) {
     return new AnalyzePersonalRequest(
         nz(ctx.subject()),
@@ -707,7 +755,80 @@ public class MailAnalysisService {
         MAX_TURNS,
         timeouts.timeoutMs(AiCall.MAIL_ANALYZE_PERSONAL),
         memories != null ? Boolean.TRUE : null,
-        memories);
+        memories,
+        includeTodos ? Boolean.TRUE : null,
+        includeTodos ? receivedAtWire(ctx) : null);
+  }
+
+  /**
+   * WP-2391 받은 시각을 Asia/Seoul 「yyyy-MM-dd(요일) HH:mm」 로 — 모델이 「내일」 같은 표현을 날짜로 바꿀 기준. 시각이 없으면 null.
+   */
+  static String receivedAtWire(AnalysisContext ctx) {
+    return ctx.receivedAt() == null
+        ? null
+        : RECEIVED_AT_FORMAT.format(ctx.receivedAt().atZoneSameInstant(SEOUL));
+  }
+
+  /**
+   * WP-2391 할 일 제안을 요청할지 — 받은편지함(INBOX) 메일이고, 내가 보낸 메일이 아니고, 받은 지 {@link #TODO_RECENT_DAYS}일 이내일
+   * 때만. 열람 경로(백그라운드 아님)도 ④ 를 타므로 보낸편지함·내가 보낸 메일·오래된 메일에서 제안이 생기지 않게 여기서 막는다. 받은 시각이 없으면 제외한다.
+   */
+  static boolean todoEligible(AnalysisContext ctx, NeedsReplyRules.Input rules) {
+    if (!"INBOX".equals(ctx.folderName()) || NeedsReplyRules.isSelf(rules)) {
+      return false;
+    }
+    OffsetDateTime at = ctx.receivedAt();
+    return at != null && !at.isBefore(OffsetDateTime.now().minusDays(TODO_RECENT_DAYS));
+  }
+
+  /** WP-2391 스레드 키 — thread_id(상한 512 로 자름), 없으면 msg:<id>. */
+  static String threadKey(AnalysisContext ctx) {
+    String id = ctx.threadId();
+    if (!StringUtils.hasText(id)) {
+      return "msg:" + ctx.messageId();
+    }
+    return Texts.headCodePoints(id, THREAD_KEY_MAX);
+  }
+
+  /**
+   * WP-2391 응답 todos → 저장 값. 종류가 허용 값이 아니거나 제목이 빈 항목은 버리고, 제목 120자·근거 300자로 자르며, 마감일은 YYYY-MM-DD 만
+   * 받고(파싱 실패면 null) 최대 5건만 남긴다. null·빈 목록이면 빈 목록(제안 없음).
+   */
+  static List<MailTodoExtracted> toExtracted(List<TodoItem> items) {
+    List<MailTodoExtracted> out = new ArrayList<>();
+    if (items == null) {
+      return out;
+    }
+    for (TodoItem it : items) {
+      if (out.size() >= TODO_MAX) {
+        break;
+      }
+      if (it == null
+          || !("MY_TASK".equals(it.kind()) || "AWAITING_REPLY".equals(it.kind()))
+          || !StringUtils.hasText(it.action())) {
+        continue;
+      }
+      String evidence = StringUtils.hasText(it.evidence()) ? it.evidence().trim() : null;
+      out.add(
+          new MailTodoExtracted(
+              it.kind(),
+              Texts.headCodePoints(it.action().trim(), TODO_TITLE_MAX),
+              parseDueOrNull(it.dueDate()),
+              evidence == null ? null : Texts.headCodePoints(evidence, TODO_EVIDENCE_MAX)));
+    }
+    return out;
+  }
+
+  /** 마감일 문자열(YYYY-MM-DD) → 날짜. null·형식 불량이면 null. */
+  private static LocalDate parseDueOrNull(String s) {
+    if (s == null) {
+      return null;
+    }
+    try {
+      return LocalDate.parse(s.trim());
+    } catch (DateTimeParseException e) {
+      return null;
+    }
   }
 
   /** "나" 프로필 → 와이어 [나] 블록. */

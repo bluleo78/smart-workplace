@@ -15,6 +15,7 @@ import com.workplace.jooq.tables.IssueFieldDef.IssueFieldDefPath;
 import com.workplace.jooq.tables.IssueTemplate.IssueTemplatePath;
 import com.workplace.jooq.tables.IssueTypeDef.IssueTypeDefPath;
 import com.workplace.jooq.tables.Label.LabelPath;
+import com.workplace.jooq.tables.MailUserSetting.MailUserSettingPath;
 import com.workplace.jooq.tables.Milestone.MilestonePath;
 import com.workplace.jooq.tables.ProjectComponent.ProjectComponentPath;
 import com.workplace.jooq.tables.ProjectDevSync.ProjectDevSyncPath;
@@ -378,6 +379,19 @@ public class Project extends TableImpl<ProjectRecord> {
             _label = new LabelPath(this, null, Keys.LABEL__LABEL_PROJECT_ID_FKEY.getInverseKey());
 
         return _label;
+    }
+
+    private transient MailUserSettingPath _mailUserSetting;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.mail_user_setting</code> table
+     */
+    public MailUserSettingPath mailUserSetting() {
+        if (_mailUserSetting == null)
+            _mailUserSetting = new MailUserSettingPath(this, null, Keys.MAIL_USER_SETTING__MAIL_USER_SETTING_TODO_PROJECT_ID_FKEY.getInverseKey());
+
+        return _mailUserSetting;
     }
 
     private transient MilestonePath _milestone;

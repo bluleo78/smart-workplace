@@ -108,7 +108,7 @@ public final class NeedsReplyRules {
   }
 
   /** 보낸 사람이 나 자신. */
-  private static boolean isSelf(Input in) {
+  public static boolean isSelf(Input in) {
     return in.fromAddress() != null && in.myAddresses().contains(in.fromAddress());
   }
 

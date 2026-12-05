@@ -104,6 +104,20 @@ public class MailUserSettingRecord extends UpdatableRecordImpl<MailUserSettingRe
         return (OffsetDateTime) get(5);
     }
 
+    /**
+     * Setter for <code>public.mail_user_setting.todo_project_id</code>.
+     */
+    public void setTodoProjectId(Long value) {
+        set(6, value);
+    }
+
+    /**
+     * Getter for <code>public.mail_user_setting.todo_project_id</code>.
+     */
+    public Long getTodoProjectId() {
+        return (Long) get(6);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -127,7 +141,7 @@ public class MailUserSettingRecord extends UpdatableRecordImpl<MailUserSettingRe
     /**
      * Create a detached, initialised MailUserSettingRecord
      */
-    public MailUserSettingRecord(Long id, Long tenantId, Long userId, String composeMode, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+    public MailUserSettingRecord(Long id, Long tenantId, Long userId, String composeMode, OffsetDateTime createdAt, OffsetDateTime updatedAt, Long todoProjectId) {
         super(MailUserSetting.MAIL_USER_SETTING);
 
         setId(id);
@@ -136,6 +150,7 @@ public class MailUserSettingRecord extends UpdatableRecordImpl<MailUserSettingRe
         setComposeMode(composeMode);
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
+        setTodoProjectId(todoProjectId);
         resetTouchedOnNotNull();
     }
 }

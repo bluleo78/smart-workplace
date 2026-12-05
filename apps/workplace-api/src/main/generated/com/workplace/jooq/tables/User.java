@@ -78,6 +78,7 @@ import com.workplace.jooq.tables.Label.LabelPath;
 import com.workplace.jooq.tables.MailDraft.MailDraftPath;
 import com.workplace.jooq.tables.MailSignature.MailSignaturePath;
 import com.workplace.jooq.tables.MailSignatureImage.MailSignatureImagePath;
+import com.workplace.jooq.tables.MailTodoSuggestion.MailTodoSuggestionPath;
 import com.workplace.jooq.tables.MailUserSetting.MailUserSettingPath;
 import com.workplace.jooq.tables.Membership.MembershipPath;
 import com.workplace.jooq.tables.Message.MessagePath;
@@ -1460,6 +1461,19 @@ public class User extends TableImpl<UserRecord> {
             _mailSignature = new MailSignaturePath(this, null, Keys.MAIL_SIGNATURE__MAIL_SIGNATURE_USER_ID_FKEY.getInverseKey());
 
         return _mailSignature;
+    }
+
+    private transient MailTodoSuggestionPath _mailTodoSuggestion;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.mail_todo_suggestion</code> table
+     */
+    public MailTodoSuggestionPath mailTodoSuggestion() {
+        if (_mailTodoSuggestion == null)
+            _mailTodoSuggestion = new MailTodoSuggestionPath(this, null, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_USER_ID_FKEY.getInverseKey());
+
+        return _mailTodoSuggestion;
     }
 
     private transient MailUserSettingPath _mailUserSetting;

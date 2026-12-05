@@ -207,9 +207,16 @@ public final class MailAiMessages {
       /** WP-1341 개인 비서 분류 요청(개인 비서일 때만 true — null 이면 JSON 에서 빠져 구 ai-agent 와 같은 모양). */
       @JsonInclude(JsonInclude.Include.NON_NULL) Boolean includePersonalCategory,
       /** WP-1341 공통 + 메일 범위 기억(읽기 전용 블록) — 개인 비서일 때만 싣는다. */
-      @JsonInclude(JsonInclude.Include.NON_NULL) List<AiMemoryLine> memories) {
+      @JsonInclude(JsonInclude.Include.NON_NULL) List<AiMemoryLine> memories,
+      /** WP-2391 할 일 제안 추출 요청(요청할 때만 true — null 이면 JSON 에서 빠져 구 ai-agent 와 같은 모양). */
+      @JsonInclude(JsonInclude.Include.NON_NULL) Boolean includeTodos,
+      /**
+       * WP-2391 메일 받은 시각(Asia/Seoul, yyyy-MM-dd(요일) HH:mm) — 상대 날짜 표현을 마감일로 바꾸는 기준. includeTodos 일
+       * 때만 싣는다.
+       */
+      @JsonInclude(JsonInclude.Include.NON_NULL) String receivedAt) {
 
-    /** 개인 분류·기억 없이 만든 요청(기존 호출부 호환). */
+    /** 개인 분류·기억·할 일 제안 없이 만든 요청(기존 호출부 호환). */
     public AnalyzePersonalRequest(
         String subject,
         String fromAddress,
@@ -248,6 +255,8 @@ public final class MailAiMessages {
           model,
           maxTurns,
           timeoutMs,
+          null,
+          null,
           null,
           null);
     }
@@ -301,14 +310,32 @@ public final class MailAiMessages {
       boolean personalSummaryValid,
       String category,
       /** WP-1341 개인 비서 분류(요청하지 않았거나 형식이 틀리면 null). */
-      String personalCategory) {
+      String personalCategory,
+      /** WP-2391 할 일 제안(구 ai-agent·요청하지 않았으면 null — 제안 없음). */
+      List<TodoItem> todos) {
 
     /** 개인 분류 없는 응답(구 ai-agent·기존 호출부 호환). */
     public AnalyzePersonalResult(
         Boolean needsReply, String personalSummary, boolean personalSummaryValid, String category) {
-      this(needsReply, personalSummary, personalSummaryValid, category, null);
+      this(needsReply, personalSummary, personalSummaryValid, category, null, null);
+    }
+
+    /** 할 일 제안 없는 응답(기존 호출부 호환). */
+    public AnalyzePersonalResult(
+        Boolean needsReply,
+        String personalSummary,
+        boolean personalSummaryValid,
+        String category,
+        String personalCategory) {
+      this(needsReply, personalSummary, personalSummaryValid, category, personalCategory, null);
     }
   }
+
+  /**
+   * WP-2391 ④ 응답의 할 일 제안 한 건. kind 는 MY_TASK|AWAITING_REPLY, dueDate 는 YYYY-MM-DD 또는 null(검증은 저장
+   * 변환이 한다).
+   */
+  public record TodoItem(String kind, String action, String dueDate, String evidence) {}
 
   /**
    * WP-1341 분류 교정 학습 요청(POST /mail/learn-category) — 사용자가 메일 분류를 바꾼 이유를 메일 기억 한 줄로 만들게 한다. 메일은
