@@ -30,8 +30,11 @@ import { SPEC } from './specFixture'
 
 const yaml = readFileSync(new URL('../../../../../../docs/workflows/ai-dev-flow.yaml', import.meta.url), 'utf8')
 
-/** 되돌림 결과 키(수정 요청·돌려보냄·다음 하위)로 끝나는 간선 id — 표시 라벨이 아니라 키로 본다(WP-2375) */
-const BACK_OUTCOME = /:outcome:(revise|changes|rework|next)$/
+/**
+ * 되돌림 결과 키(수정 요청·돌려보냄·다음 하위·절차 다시·rebase·후속 수정)로 끝나는 간선 id — 표시 라벨이 아니라 키로 본다(WP-2375).
+ * 리뷰·검토에서 개발로 돌아가는 결과를 모두 넣어야 새 되돌림 결과가 실선으로 그려져도 놓치지 않는다.
+ */
+const BACK_OUTCOME = /:outcome:(revise|changes|rework|next|redo_procedure|rebase|followup)$/
 
 function aiDevGraph(): WorkflowGraph {
   const r = parseWorkflowGraph(yaml)
