@@ -69,15 +69,28 @@ class AdminAgentDescriptionControllerTest extends IntegrationTestBase {
 
   /** username·name 은 그대로 두고 나머지 필드만 body 로 보낸다 — description 을 빼는 옛 화면 요청도 재현한다. */
   private ResultActions putIdentity(Map<String, Object> body) throws Exception {
-    // 요청 필터 체인이 끝나면 TenantContext 가 비워지므로 호출마다 tenant#1 로 다시 맞춘다.
-    TenantContext.set(1L);
     body.put("username", agentUsername);
     body.put("name", "리뷰봇");
+    return putRaw(body);
+  }
+
+  /** WP-2381: username·name 을 덧붙이지 않고 body 를 그대로 PUT 한다. */
+  private ResultActions putRaw(Map<String, Object> body) throws Exception {
+    // 요청 필터 체인이 끝나면 TenantContext 가 비워지므로 호출마다 tenant#1 로 다시 맞춘다.
+    TenantContext.set(1L);
     return mvc.perform(
         put("/api/v1/admin/agents/" + agent)
             .with(authentication(adminAuth()))
             .contentType(MediaType.APPLICATION_JSON)
             .content(objectMapper.writeValueAsString(body)));
+  }
+
+  private String nameOf() {
+    return dsl.select(USER.NAME).from(USER).where(USER.ID.eq(agent)).fetchOne(USER.NAME);
+  }
+
+  private String usernameOf() {
+    return dsl.select(USER.USERNAME).from(USER).where(USER.ID.eq(agent)).fetchOne(USER.USERNAME);
   }
 
   private UsernamePasswordAuthenticationToken adminAuth() {
@@ -115,6 +128,42 @@ class AdminAgentDescriptionControllerTest extends IntegrationTestBase {
     putIdentity("코드 리뷰를 맡습니다.").andExpect(status().isNoContent());
     putIdentity(new HashMap<>()).andExpect(status().isNoContent());
     assertThat(descriptionOf()).isEqualTo("코드 리뷰를 맡습니다.");
+  }
+
+  /** WP-2381: 아이디·이름이 둘 다 빠진 요청은 둘 다 그대로 두고 설명만 바꾼다. */
+  @Test
+  void 아이디와_이름이_빠진_요청은_둘_다_그대로_둔다() throws Exception {
+    putIdentity(new HashMap<>()).andExpect(status().isNoContent()); // name = 리뷰봇 으로 맞춤
+    putRaw(Map.of("description", "새 설명")).andExpect(status().isNoContent());
+    assertThat(usernameOf()).isEqualTo(agentUsername);
+    assertThat(nameOf()).isEqualTo("리뷰봇");
+    assertThat(descriptionOf()).isEqualTo("새 설명");
+  }
+
+  @Test
+  void 이름만_보내면_아이디와_설명은_그대로() throws Exception {
+    putIdentity("옛 설명").andExpect(status().isNoContent());
+    putRaw(Map.of("name", "새이름")).andExpect(status().isNoContent());
+    assertThat(usernameOf()).isEqualTo(agentUsername);
+    assertThat(nameOf()).isEqualTo("새이름");
+    assertThat(descriptionOf()).isEqualTo("옛 설명");
+  }
+
+  @Test
+  void 이름이_공백뿐이면_400() throws Exception {
+    putRaw(Map.of("name", "   ")).andExpect(status().isBadRequest());
+    putRaw(Map.of("name", "")).andExpect(status().isBadRequest());
+    // 전각 공백·NBSP 만 있는 이름도 같은 검증 오류로 거른다(WP-2381 — 패턴의 (?U)).
+    putRaw(Map.of("name", "\u3000\u00A0"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors.name").value("이름을 입력하세요"));
+    // 아이디가 공백뿐이어도 400(ASCII 패턴이 공백을 거른다).
+    putRaw(Map.of("username", "   ")).andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void 아이디가_빈_문자열이면_400() throws Exception {
+    putRaw(Map.of("username", "")).andExpect(status().isBadRequest());
   }
 
   @Test

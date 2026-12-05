@@ -485,6 +485,9 @@ public class UserService {
    * Phase 5a — ADMIN 의 AGENT 이름/식별자/설명(역할, WP-455) 변경. 공통 비서·일반 AGENT 만 대상이며, 개인 비서는 거부(403)한다(소유자만
    * 프로필에서 변경). email 은 변경하지 않는다. 설명은 앞뒤 공백을 걷고, 비었으면 지운다(null).
    *
+   * <p>username·name 이 빠지면(null) 저장된 값을 그대로 둔다(WP-2381) — 화면의 각 절이 자기가 고친 칸만 보내, 화면을 연 뒤 다른 곳에서 바뀐
+   * 아이디·이름을 옛 값으로 되돌리지 않게. 빠진 username 은 형식·중복 검사를, 빠진 name 은 정규화를 건너뛴다.
+   *
    * <p>가드 순서: 존재 → AGENT 종류 → 개인 비서 거부 → 예약 접두어(__assistant_u) 차단 → username 중복(자신 제외).
    */
   @Transactional
@@ -502,7 +505,8 @@ public class UserService {
           "개인 비서는 관리자가 변경할 수 없습니다. 소유자가 프로필에서 변경할 수 있어요.");
     }
     // username 을 바꿀 때만 형식·중복을 본다 — 이름만 바꾸는 경우 기존 아이디는 그대로 통과(옛 규칙으로 만든 아이디 포함).
-    String username = req.username().strip();
+    // WP-2381: username 이 빠지면(null) 그대로 두고 형식·중복 검사도 건너뛴다.
+    String username = req.username() == null ? user.username() : req.username().strip();
     if (!username.equals(user.username())) {
       username = normalizeAgentUsername(username);
       // 예약 접두어로 username 을 바꾸면 목록에서 사라지고(개인 비서로 오인) 이후 rename 도 막히므로 차단.
@@ -523,7 +527,8 @@ public class UserService {
     // 맡을 수 있는 난이도(WP-2245): 빠지면 그대로, 빈 문자열이면 지움(기본으로), 대문자 HIGH|MID|LOW 만 저장 — 그 밖은 400.
     String maxDifficulty = resolveMaxDifficulty(old.maxDifficulty(), req.maxDifficulty());
     // 표시 이름은 만들 때와 같은 사람 이름 규칙(WP-671).
-    String name = PersonNames.normalize(req.name());
+    // WP-2381: name 이 빠지면(null) 옛 값을 정규화 없이 그대로 둔다.
+    String name = req.name() == null ? user.name() : PersonNames.normalize(req.name());
     userRepository.renameAgentIdentity(
         userId, username, name, description, instructions, maxDifficulty);
     // 감사 로그 — AGENT_RENAMED (이전/이후 username·name 메타).
