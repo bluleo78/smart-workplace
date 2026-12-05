@@ -90,7 +90,7 @@ class SlotLimitGuardMigrationIntegrationTest extends IntegrationTestBase {
         BASE_TABLE.replace(
             "slot_limit SMALLINT NULL);",
             "slot_limit SMALLINT NULL, max_slot_limit SMALLINT CHECK (max_slot_limit > 0));"));
-    Flyway full = migrateWithSetupFirst(dir);
+    migrateWithSetupFirst(dir);
 
     assertThat(slotLimitChecks()).hasSize(1);
     assertThat(countChecks("position('max_slot_limit' in pg_get_constraintdef(oid)) > 0"))
@@ -143,7 +143,7 @@ class SlotLimitGuardMigrationIntegrationTest extends IntegrationTestBase {
     List<String> publicBefore = publicChecks();
     writeLocation(dir, BASE_TABLE + stateSql);
 
-    Flyway full = migrateWithSetupFirst(dir);
+    migrateWithSetupFirst(dir);
 
     List<String> checks = slotLimitChecks();
     assertThat(checks).hasSize(1);
@@ -228,10 +228,15 @@ class SlotLimitGuardMigrationIntegrationTest extends IntegrationTestBase {
     return checks(TEST_SCHEMA);
   }
 
+  /** public 스키마의 slot_limit 체크 제약 — 격리 스키마 시험이 실제 스키마를 건드리지 않았는지 앞뒤로 비교하려고 읽는다. */
   private List<String> publicChecks() throws Exception {
     return checks("public");
   }
 
+  /**
+   * 그 스키마 agent_runtime_setting 에서 slot_limit 한 컬럼만 다루는 체크 제약을 이름순 "이름: 정의" 로 읽는다 — 가드와 같은 conkey
+   * 기준으로 고른다.
+   */
   private List<String> checks(String schema) throws Exception {
     List<String> out = new ArrayList<>();
     try (Connection c = ownerDs().getConnection();
@@ -251,6 +256,7 @@ class SlotLimitGuardMigrationIntegrationTest extends IntegrationTestBase {
     return out;
   }
 
+  /** 테스트 Flyway 의 데이터소스(스키마 소유자 권한) — 제약을 바꾸고 카탈로그를 읽는 데 쓴다. */
   private DataSource ownerDs() {
     return flyway.getConfiguration().getDataSource();
   }
