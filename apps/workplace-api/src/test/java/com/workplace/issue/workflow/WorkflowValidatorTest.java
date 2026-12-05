@@ -3010,4 +3010,53 @@ class WorkflowValidatorTest {
         .doesNotContain(
             "UNRESPONSIVE_TOO_SHORT", "UNRESPONSIVE_NOT_AGENT_TASK", "IRREVERSIBLE_NOT_TASK");
   }
+
+  @Test
+  @DisplayName("review 는 에이전트 노드 결과에만 쓸 수 있고 1~40자여야 한다(WP-2364)")
+  void outcomeReview_rules() {
+    String human =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  work: { type: human_task, role: owner, outcomes: { done: { to: end, name: 완료, review: 머지됨 } } }\n"
+                + END_NODE,
+            START_TO_WORK);
+    List<WorkflowProblem> ps = validate(human);
+    expect(ps, "OUTCOME_REVIEW_NOT_ALLOWED", "ERROR", "work", lineOf(human, "work:"));
+    assertThat(
+            ps.stream()
+                .filter(p -> p.code().equals("OUTCOME_REVIEW_NOT_ALLOWED"))
+                .findFirst()
+                .get()
+                .message())
+        .contains("에이전트");
+
+    String agent = agent("머지됨");
+    assertThat(with(validate(agent), "OUTCOME_REVIEW_NOT_ALLOWED")).isEmpty();
+    assertThat(with(validate(agent), "OUTCOME_REVIEW_LENGTH")).isEmpty();
+    assertThat(with(validate(agent("x".repeat(40))), "OUTCOME_REVIEW_LENGTH")).isEmpty();
+    // 스키마(yaml 경로)가 먼저 거르므로, 길이 검사는 저장본 JSON 을 고쳐 읽은 모델로 확인한다.
+    assertThat(with(validateReviewJson("x".repeat(41)), "OUTCOME_REVIEW_LENGTH")).hasSize(1);
+    assertThat(with(validateReviewJson(""), "OUTCOME_REVIEW_LENGTH")).hasSize(1);
+  }
+
+  private static List<WorkflowProblem> validateReviewJson(String review) {
+    WorkflowModel base = WorkflowYamlParser.parse(agent("머지됨")).model();
+    WorkflowModel m =
+        WorkflowModelJson.read(
+            WorkflowModelJson.write(base)
+                .replace("\"review\":\"머지됨\"", "\"review\":\"" + review + "\""));
+    return WorkflowValidator.validate(m, ProjectMembers.of(List.of()));
+  }
+
+  private static String agent(String review) {
+    return wf(
+        ROLES_OWNER,
+        START_NODE
+            + "  work: { type: agent_task, outcomes: { done: { to: end, review: "
+            + review
+            + " } } }\n"
+            + END_NODE,
+        START_TO_WORK);
+  }
 }

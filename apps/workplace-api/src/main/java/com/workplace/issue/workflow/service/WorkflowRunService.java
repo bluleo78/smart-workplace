@@ -806,7 +806,10 @@ public class WorkflowRunService {
     agentWorkBridge.retireRemovedAgents(issue.id(), remove);
     if (NodeTypes.AGENT_TASK.equals(from.type())) {
       agentWorkBridge.onNodeLeft(
-          issue.id(), leaving.assigneeIds(), OutputRules.isQuestion(model, from, outcome));
+          issue.id(),
+          leaving.assigneeIds(),
+          OutputRules.isQuestion(model, from, outcome),
+          outcome.review());
     }
     writer.enter(
         new WorkflowRunWriter.Entry(

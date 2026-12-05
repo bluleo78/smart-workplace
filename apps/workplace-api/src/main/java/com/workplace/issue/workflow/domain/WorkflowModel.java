@@ -334,7 +334,16 @@ public record WorkflowModel(
    * 본다(WP-2242). 세부 규칙은 {@code AssigneeResolution}.
    */
   public record Outcome(
-      String key, String to, String assignTo, boolean requireComment, String name) {}
+      String key, String to, String assignTo, boolean requireComment, String name, String review) {
+
+    /**
+     * review 칸 없이 만드는 꼴 — 기존 호출부 호환. review 는 에이전트 노드 결과가 "검토 대기 보고"에서 보여 줄 한 줄 라벨이고(WP-2364), null
+     * 이면 칸이 없다.
+     */
+    public Outcome(String key, String to, String assignTo, boolean requireComment, String name) {
+      this(key, to, assignTo, requireComment, name, null);
+    }
+  }
 
   /**
    * decision·start 조건. 역할, 시작 전용 유형·라벨, 분기 출력값 비교 중 한 가지를 담는다. 비교 조건의 equalsValue 는 이미 저장된 JSON 키와

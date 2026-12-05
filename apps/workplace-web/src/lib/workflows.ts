@@ -84,7 +84,7 @@ export interface WorkflowModelNode {
   requires: string[]
   /** options 는 유형 「선택」(choice)의 항목(WP-2181) — 적지 않았으면 null */
   outputs: { key: string; type: string; required: boolean; name?: string; options?: string[] | null }[]
-  outcomes: { key: string; name?: string; to: string; assignTo?: string; requireComment: boolean }[]
+  outcomes: { key: string; name?: string; to: string; assignTo?: string; requireComment: boolean; review?: string }[]
   conditions: WorkflowCondition[]
   defaultTo?: string
   maxVisits?: number

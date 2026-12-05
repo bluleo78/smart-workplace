@@ -2052,3 +2052,66 @@ describe('graphYaml 직접 지정·역할 구성원 칸(WP-2231)', () => {
     expect(r.yaml).not.toContain('role_1: { name: 새 역할, members')
   })
 })
+
+// WP-2364 — review 칸(결과로 이동할 때 AI 작업을 REVIEW 로 남기는 안내 문구)은 웹 편집기가 지우지 않는다
+describe('review 칸 보존(WP-2364)', () => {
+  const WITH_REVIEW = FIXTURE.replace(
+    '      revise: { to: triage, assignTo: planner, requireComment: true }',
+    '      revise: { to: triage, assignTo: planner, requireComment: true }\n      merged: { to: done, review: 머지됨 }',
+  )
+
+  it('readNodeDetail_readsReview', () => {
+    const o = readNodeDetail(WITH_REVIEW, 'plan_ok')!.outcomes.find((x) => x.key === 'merged')
+    expect(o?.review).toBe('머지됨')
+  })
+
+  it('updateNode_roundTripOutcomes_keepsReview', () => {
+    const detail = readNodeDetail(WITH_REVIEW, 'plan_ok')!
+    const out = updateNode(WITH_REVIEW, 'plan_ok', { outcomes: detail.outcomes })
+    expect(doc(out).nodes.plan_ok.outcomes.merged.review).toBe('머지됨')
+  })
+
+  it('updateNode_editOtherCells_keepsReview', () => {
+    const detail = readNodeDetail(WITH_REVIEW, 'plan_ok')!
+    const outcomes = detail.outcomes.map((o) =>
+      o.key === 'merged' ? { ...o, assignTo: 'owner', requireComment: true, name: '머지' } : { ...o, requireComment: !o.requireComment },
+    )
+    const out = doc(updateNode(WITH_REVIEW, 'plan_ok', { outcomes })).nodes.plan_ok.outcomes
+    expect(out.merged.review).toBe('머지됨')
+    expect(out.merged.requireComment).toBe(true)
+  })
+
+  it('updateNode_renameAndReorderAndAdd_keepsReview', () => {
+    const detail = readNodeDetail(WITH_REVIEW, 'plan_ok')!
+    const extra = { key: 'extra', to: 'done', requireComment: false }
+    // 자리에서 키만 바꾸고(이름 바꾸기) 새 결과를 뒤에 붙인다
+    const renamed = detail.outcomes.map((o) => (o.key === 'merged' ? { ...o, key: 'merged2' } : o))
+    const out = doc(updateNode(WITH_REVIEW, 'plan_ok', { outcomes: [...renamed, extra] })).nodes.plan_ok.outcomes
+    expect(out.merged2.review).toBe('머지됨')
+    expect(out.extra.review).toBeUndefined()
+    // 순서만 바꿔도(키는 그대로) 남는다
+    const reordered = doc(updateNode(WITH_REVIEW, 'plan_ok', { outcomes: [...detail.outcomes].reverse() })).nodes.plan_ok.outcomes
+    expect(Object.keys(reordered)[0]).toBe('merged')
+    expect(reordered.merged.review).toBe('머지됨')
+  })
+
+  it('updateNode_newOutcomeWithReview_writesReview', () => {
+    const out = doc(
+      updateNode(FIXTURE, 'triage', { outcomes: [{ key: 'r', to: 'done', requireComment: false, review: '검토' }] }),
+    ).nodes.triage.outcomes
+    expect(out.r.review).toBe('검토')
+  })
+
+  it('connectOutcome_existingOutcome_keepsReview', () => {
+    const out = connectOutcome(WITH_REVIEW, 'plan_ok', 'merged', 'dev')
+    expect(doc(out).nodes.plan_ok.outcomes.merged).toEqual({ to: 'dev', review: '머지됨' })
+  })
+
+  it('updateNode_otherOutcomeRemoved_keepsReview', () => {
+    const detail = readNodeDetail(WITH_REVIEW, 'plan_ok')!
+    const outcomes = detail.outcomes.filter((o) => o.key !== 'approve')
+    const out = doc(updateNode(WITH_REVIEW, 'plan_ok', { outcomes })).nodes.plan_ok.outcomes
+    expect(out.merged.review).toBe('머지됨')
+    expect(out.approve).toBeUndefined()
+  })
+})

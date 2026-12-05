@@ -255,6 +255,56 @@ public class AgentWorkService {
   }
 
   /**
+   * 노드 재진입 — 진행 중 행을 SUBMITTED 로 되돌리며 note 를 지운다(WP-2364). 결과의 review 칸으로 REVIEW 에 남은 행을 같은 AI 가 다음
+   * 노드에서 다시 맡을 때 옛 review 라벨이 시작 전 행에 남지 않게 한다. {@link #markState} 의 note 규칙은 다른 호출부가 REVIEW note 를
+   * 기대하므로 건드리지 않는다.
+   */
+  public boolean reenter(long issueId, AgentWorkRepository.AgentWorkRow row) {
+    if (row == null || AgentWorkState.SUBMITTED.equals(row.state())) return false;
+    var patch = new AgentWorkPatch(null, AgentWorkState.SUBMITTED, null, true, null, null, null);
+    return patchAndNotify(issueId, row.id(), patch);
+  }
+
+  /**
+   * 진행 중 행을 검토 대기(REVIEW)로 두고 note 를 함께 쓴다(WP-2364) — 워크플로우 결과의 review 칸으로 이동할 때 「무엇을 검토해야 하는지」 한
+   * 줄을 사람 목록에 보이게 한다. 보고 경로({@link #startOrUpdateTracked})를 타지 않아 검토 요청 알림(AgentWorkNoticeEvent)·챗
+   * 글을 내지 않는다 (이동 의견 댓글·다음 노드 진입이 알린다). 진행 중 행이 없으면 아무것도 하지 않는다.
+   *
+   * @return 바꿨으면 true
+   */
+  public boolean markReview(long issueId, long workerId, String note) {
+    var row = repository.findActive(issueId, workerId).orElse(null);
+    if (row == null) return false;
+    // 기존 COMPLETED 닫기처럼 어떤 진행 상태에서든 덮어쓴다(상태 가드 없음).
+    var patch = new AgentWorkPatch(null, AgentWorkState.REVIEW, note, false, null, null, null);
+    return patchAndNotify(issueId, row.id(), patch);
+  }
+
+  /**
+   * 이슈의 REVIEW 인 진행 중 행들의 note 만 바꾼다(WP-2364) — 수정 버전이 붙으면 「<버전> 반영 대기」 로 보여 준다. 상태·알림·챗 글은 건드리지
+   * 않고(markReview 와 같은 직접 갱신), 같은 note 면 저장소가 이력을 남기지 않는다. REVIEW 가 아닌 행(작업 중 등)은 그대로 둔다.
+   *
+   * @return 바꾼 행 수
+   */
+  public int refreshReviewNote(long issueId, String note) {
+    int changed = 0;
+    for (var row : repository.findActiveReview(issueId)) {
+      if (note.equals(row.note())) continue;
+      var patch = new AgentWorkPatch(null, null, note, false, null, null, null);
+      if (repository.update(row.id(), patch) > 0) changed++;
+    }
+    if (changed > 0) notifyChanged(issueId, null);
+    return changed;
+  }
+
+  /** 행 하나를 직접 갱신하고 바뀌었으면 목록 갱신만 알린다(AgentWorkNoticeEvent 는 내지 않음). 바뀐 행이 없으면 false. */
+  private boolean patchAndNotify(long issueId, long rowId, AgentWorkPatch patch) {
+    if (repository.update(rowId, patch) == 0) return false;
+    notifyChanged(issueId, null);
+    return true;
+  }
+
+  /**
    * {@link #markState(long, long, String)} 와 같되 이미 읽은 진행 중 행을 받는다 — 부르는 쪽(워크플로우 노드 진입)이 방금 읽은 행을 다시
    * 읽지 않게 한다. 끝 상태면 행의 작업자로 {@link #end} 에 넘긴다.
    *

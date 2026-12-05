@@ -267,6 +267,8 @@ public final class WorkflowModelJson {
               putIfPresent(oo, "assignTo", oc.assignTo());
               oo.put("requireComment", oc.requireComment());
               putIfPresent(oo, "name", oc.name());
+              // 검토 라벨(WP-2364) — 없으면 키를 쓰지 않아 옛 게시본과 같은 꼴을 지킨다.
+              putIfPresent(oo, "review", oc.review());
             });
     ArrayNode conditions = o.putArray("conditions");
     n.conditions().forEach(c -> conditions.add(writeCondition(c)));
@@ -320,7 +322,8 @@ public final class WorkflowModelJson {
               text(oc, "to"),
               text(oc, "assignTo"),
               oc.path("requireComment").asBoolean(false),
-              text(oc, "name")));
+              text(oc, "name"),
+              text(oc, "review")));
     }
     List<WorkflowModel.Condition> conditions = new ArrayList<>();
     for (JsonNode c : o.path("conditions")) {

@@ -165,6 +165,16 @@ public class AgentWorkRepository {
         .map(AgentWorkRepository::toRow);
   }
 
+  /** 이슈의 진행 중 행 중 REVIEW 인 것들(WP-2364) — 수정 버전이 붙을 때 「반영 대기」 note 를 갱신할 대상. */
+  public List<AgentWorkRow> findActiveReview(long issueId) {
+    return dsl.selectFrom(AGENT_WORK)
+        .where(AGENT_WORK.ISSUE_ID.eq(issueId))
+        .and(AGENT_WORK.STATE.eq(AgentWorkState.REVIEW))
+        .and(AGENT_WORK.ENDED_AT.isNull())
+        .fetch()
+        .map(AgentWorkRepository::toRow);
+  }
+
   /**
    * 삽입 시도 결과 — 진행 중 행과 "이번 호출이 그 행을 실제로 넣었는가". inserted 가 true 면 행에는 이미 호출자가 준 값이 들어 있어 같은 값으로 다시
    * 갱신할 필요가 없고, false 면 먼저 있던(또는 경합에서 다른 트랜잭션이 만든) 행이라 호출자가 자기 값을 덮어 써야 한다.

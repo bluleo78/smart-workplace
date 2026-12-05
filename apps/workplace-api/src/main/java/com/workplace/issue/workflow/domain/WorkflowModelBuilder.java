@@ -222,7 +222,8 @@ final class WorkflowModelBuilder {
                       str(o.get("to")),
                       str(o.get("assignTo")),
                       bool(o.get("requireComment")),
-                      str(o.get("name"))));
+                      str(o.get("name")),
+                      str(o.get("review"))));
             });
 
     String askRole = null;

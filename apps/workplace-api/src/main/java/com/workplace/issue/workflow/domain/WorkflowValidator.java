@@ -534,6 +534,7 @@ public final class WorkflowValidator {
     if (kind == Kind.HUMAN) {
       checkOutcomeNames(k, n);
     }
+    checkOutcomeReviews(k, kind, n);
     for (Map.Entry<String, WorkflowModel.Outcome> o : n.outcomes().entrySet()) {
       checkAssign(
           o.getValue().assignTo(),
@@ -577,6 +578,29 @@ public final class WorkflowValidator {
     if (kind == Kind.AGENT) {
       checkRequires(k, n);
       checkAskPath(k, n);
+    }
+  }
+
+  /**
+   * 결과의 review(검토 대기 보고 라벨, WP-2364)를 검사한다. 에이전트 노드 결과에만 쓸 수 있고(사람이 누르는 결과에는 의미가 없다) 1~40자여야 한다. 왜:
+   * 스키마는 yaml 문서만 거르므로 모델을 직접 받는 경로(저장본·API)에서도 같은 계약을 지키려고 여기서도 본다.
+   */
+  private void checkOutcomeReviews(String k, Kind kind, WorkflowModel.Node n) {
+    for (Map.Entry<String, WorkflowModel.Outcome> o : n.outcomes().entrySet()) {
+      String review = o.getValue().review();
+      if (review == null) {
+        continue;
+      }
+      List<String> at = path("nodes", k, "outcomes", o.getKey(), "review");
+      if (kind != Kind.AGENT) {
+        error(
+            "OUTCOME_REVIEW_NOT_ALLOWED",
+            () -> "review 는 에이전트 노드(agent_task)의 결과에만 쓸 수 있습니다.",
+            at,
+            k);
+      } else if (review.isBlank() || review.length() > 40) {
+        error("OUTCOME_REVIEW_LENGTH", () -> "review 는 1자 이상 40자 이하여야 합니다.", at, k);
+      }
     }
   }
 
