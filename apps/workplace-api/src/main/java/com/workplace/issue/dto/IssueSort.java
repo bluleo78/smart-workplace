@@ -38,7 +38,9 @@ public record IssueSort(List<Key> keys, boolean closedLast) {
     ESTIMATE("estimate"),
     REMAINING("remaining"),
     // WP-2316 프로젝트 키 — 「모든 이슈」 프로젝트 묶음이 쪽을 넘어서도 이어지게 맨 앞 키로 쓴다(키 → 프로젝트 id).
-    PROJECT("project");
+    PROJECT("project"),
+    // WP-2317 상태 이름 — 같은 이름 상태(프로젝트마다 id 가 다르다)를 쪽을 넘어 연속으로 묶는다(범주 순 → 소문자 이름 → id).
+    STATUS_NAME("statusName");
 
     private final String param;
 

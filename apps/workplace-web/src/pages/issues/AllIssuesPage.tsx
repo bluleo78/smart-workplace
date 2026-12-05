@@ -1,5 +1,6 @@
 // 모든 이슈(/issues, WP-2316) — 내가 멤버인 모든 프로젝트의 이슈를 한 목록으로 본다.
-// 주소가 단일 source of truth: project(CSV 키)·status·priority·assignee·closed·sort·direction·group(none)·cols.
+// 주소가 단일 source of truth: project(CSV 키)·status·statusName·priority·assignee·label·type·closedIn·closed·sort·direction·group·cols.
+// 라벨(AND)·유형(OR)·상태는 프로젝트마다 id 가 달라 이름으로 거른다(WP-2317) — 선택지는 /me/issue-filter-options, 그룹 머리 총계는 서버(group-counts).
 // 목록 본체는 프로젝트 이슈 목록(IssueListView)에 scope={kind:'all'} 만 주어 그대로 쓴다(데이터 훅만 /me/issues 용으로 바뀐다).
 import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -8,23 +9,31 @@ import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAi
 import { type FacetDef, type FilterValue, QuickFilterBar } from '@/components/filter'
 import { FilterLine } from '@/components/filter/FilterLine'
 import { ShowAllClosedToggle } from '@/components/issue/ShowAllClosedToggle'
+import { IssueTypeBadge } from '@/components/issueTypes/IssueTypeBadge'
+import { LabelChip } from '@/components/labels/LabelChip'
 import { Page, pageGutterClass } from '@/components/layout/Page'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/overlay/select'
 import { FilterInput } from '@/components/ui/filter-input'
-import { useAllMembers } from '@/hooks/queries/useMembers'
+import { useIssueFilterOptions } from '@/hooks/queries/useAllIssues'
 import { useAllProjects } from '@/hooks/queries/useProjects'
 import { useAuth } from '@/hooks/useAuth'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useSearchDraft } from '@/hooks/useSearchDraft'
 import { buildAllIssuesContext } from '@/lib/aiScreenContext/builders/allIssues'
-import { listScopeProjects, parseProjectKeys, withProjectKeys } from '@/lib/allIssuesParams'
+import { listScopeProjects, needsFilterOptions, parseNameFilters, parseProjectKeys, withNameFilters, withProjectKeys } from '@/lib/allIssuesParams'
+import { CLOSED_PRESETS, closedRangeLabel } from '@/lib/closedRange'
+import { kstDateKey } from '@/lib/formatters'
 import { isCustomColumnKey } from '@/lib/issueListColumns'
 
 import { overridesClosedHiding, parseFilters } from '../../lib/issueFilters'
-import { ISSUE_PRIORITY_OPTIONS, ISSUE_STATUS_OPTIONS } from '../../lib/issueGrouping'
+import { ISSUE_PRIORITY_OPTIONS } from '../../lib/issueGrouping'
 import { sortOf } from '../../lib/issueSort'
 import type { IssueListGroupBy } from '../../types/issue'
+import type { IconName } from '../../types/issueType'
+import type { ColorToken } from '../../types/label'
 import { meFacetParams } from '../me/meFacetParams'
+import { ClosedRangeExtra } from '../projects/components/ClosedRangeExtra'
 import { IssueColumnPicker } from '../projects/components/IssueColumnPicker'
 import { IssueListView } from '../projects/components/IssueListView'
 import { IssueSortMenu } from '../projects/components/IssueSortMenu'
@@ -43,18 +52,26 @@ function setCsvParam(p: URLSearchParams, key: string, values: string[]) {
   else p.delete(key)
 }
 
-/** 칩으로 바로 보일 facet — 프로젝트가 맨 앞. */
-const QUICK_CHIPS: readonly string[] = [PROJECT_FACET_KEY, 'status', 'priority', 'assignee']
+/** 상태 이름 칩의 facet 키 — 주소 statusName. 예전 「상태 범주」 칩(status)은 뺐지만 주소 status 는 계속 동작한다. */
+const STATUS_NAME_FACET_KEY = 'statusName'
 
-/** 그룹 선택지 — 이번 범위는 프로젝트·없음 둘뿐(기본 프로젝트). */
+/** 칩으로 바로 보일 facet — 프로젝트 · 상태 · 우선순위 · 담당자 · 라벨 · 유형 · 완료일(WP-2317). */
+const QUICK_CHIPS: readonly string[] = [PROJECT_FACET_KEY, STATUS_NAME_FACET_KEY, 'priority', 'assignee', 'label', 'type', 'closedIn']
+
+/** 그룹 선택지 — 프로젝트(기본)·상태·담당자·우선순위·없음. 서버가 총계를 내는 기준만(WP-2317). */
 const GROUP_OPTIONS = [
   { value: 'project', label: '프로젝트' },
+  { value: 'status', label: '상태' },
+  { value: 'assignee', label: '담당자' },
+  { value: 'priority', label: '우선순위' },
   { value: 'none', label: '없음' },
 ]
 
-/** 주소 group 값 → 실제 그룹. 없음만 group=none 으로 남기고, 그 밖(없거나 다른 화면의 값)은 모두 프로젝트(기본). */
+/** 주소 group 값 → 실제 그룹. 없음만 group=none, 상태·담당자·우선순위는 그대로, 그 밖(없거나 다른 화면의 값)은 프로젝트(기본). */
 function groupOf(params: URLSearchParams): IssueListGroupBy | null {
-  return params.get('group') === 'none' ? null : 'project'
+  const g = params.get('group')
+  if (g === 'none') return null
+  return g === 'status' || g === 'assignee' || g === 'priority' ? g : 'project'
 }
 
 export default function AllIssuesPage() {
@@ -63,6 +80,8 @@ export default function AllIssuesPage() {
   // params 가 바뀔 때만 새 객체 — 목록 쿼리 키·화면 컨텍스트가 매 렌더 다시 계산되지 않게.
   const filters = useMemo(() => parseFilters(params), [params])
   const projectKeys = useMemo(() => parseProjectKeys(params), [params])
+  // 이름 필터(라벨·유형·상태 이름) — 주소에서 읽는다. 선택지가 와야 서버 파라미터를 만들 수 있다.
+  const names = useMemo(() => parseNameFilters(params), [params])
   const groupBy = groupOf(params)
   const writeLive = useWriteLiveParams()
   const setSort = useSetIssueSort()
@@ -74,8 +93,14 @@ export default function AllIssuesPage() {
   const projectNames = useMemo(() => new Map(projectList.map((p) => [p.key, p.name] as const)), [projectList])
   // 프로젝트 칩 선택지 — 목록 범위(내가 멤버인 프로젝트)와 같은 프로젝트만. 이름 표(projectNames)는 범위 밖 이슈(OPEN 에 올린 것)에도 쓰므로 전체를 둔다.
   const projectOptions = useMemo(() => listScopeProjects(projectList, projectKeys), [projectList, projectKeys])
-  // 담당자 칩 선택지 — 워크스페이스 구성원 전부(여러 프로젝트를 걸치므로 한 프로젝트의 멤버가 아니다). 첫 100명만 받으면 그 뒤는 못 고른다.
-  const members = useAllMembers('ALL')
+  // 이름 필터 선택지(WP-2317) — 고른 프로젝트 범위의 라벨·상태·유형·담당자(서버가 같은 이름은 하나로 합쳐 준다).
+  const filterOptions = useIssueFilterOptions(projectKeys)
+  const options = filterOptions.data
+  // 이름 필터가 주소에 있는데 선택지를 못 받으면 목록 조회가 영영 대기한다 — 빈 목록 대신 오류와 다시 시도를 보인다.
+  const optionsFailed = needsFilterOptions(names) && filterOptions.isError && options == null
+  // 완료일 프리셋의 날짜 범위 표기 기준(KST 정오) — 프로젝트 목록과 같다.
+  const todayKey = kstDateKey(new Date())
+  const todayNoon = useMemo(() => new Date(`${todayKey}T12:00:00+09:00`), [todayKey])
 
   // 선택 열 — 커스텀 필드 열은 프로젝트별 정의라 이 화면엔 없다(목록이 거르지 않으므로 여기서 뺀다).
   const columnState = useIssueListColumns(ALL_COLUMNS_KEY, filters.closedIn != null)
@@ -91,32 +116,80 @@ export default function AllIssuesPage() {
   )
   const facets = useMemo(() => meFacetParams(params), [params])
   const screenContext = useMemo(
-    () => buildAllIssuesContext({ projectKeys, facets, count: loaded?.count, hasMore: loaded?.hasMore }),
-    [projectKeys, facets, loaded],
+    () => buildAllIssuesContext({ projectKeys, facets, names, closedIn: filters.closedIn, count: loaded?.count, hasMore: loaded?.hasMore }),
+    [projectKeys, facets, names, filters.closedIn, loaded],
   )
   useRegisterAiScreenContext(screenContext)
 
-  const facetDefs: FacetDef[] = [
-    buildProjectFacet(projectOptions),
-    { key: 'status', label: '상태 범주', options: ISSUE_STATUS_OPTIONS },
-    { key: 'priority', label: '우선순위', options: ISSUE_PRIORITY_OPTIONS },
-    buildAssigneeFacet(members.data ?? [], user?.id),
-  ]
+  // facet 정의 — 칩 순서는 QUICK_CHIPS 가 정한다. 라벨·유형·상태는 값이 id 가 아니라 이름(WP-2317).
+  const userId = user?.id
+  const facetDefs: FacetDef[] = useMemo(
+    () => [
+      buildProjectFacet(projectOptions),
+      { key: STATUS_NAME_FACET_KEY, label: '상태', options: (options?.statuses ?? []).map((s) => ({ value: s.name, label: s.name })) },
+      { key: 'priority', label: '우선순위', options: ISSUE_PRIORITY_OPTIONS },
+      buildAssigneeFacet(options?.members ?? [], userId),
+      {
+        key: 'label',
+        label: '라벨',
+        // 서버가 고른 라벨을 AND 로 건다(모두 가진 이슈만) — 다른 칩(OR)과 구분 표시.
+        combineMode: 'and',
+        options: (options?.labels ?? []).map((l) => ({
+          value: l.name,
+          label: l.name,
+          render: <LabelChip label={{ id: 0, name: l.name, colorToken: (l.colorToken ?? 'GRAY') as ColorToken }} size="sm" />,
+        })),
+      },
+      {
+        key: 'type',
+        label: '유형',
+        options: (options?.types ?? []).map((t) => ({
+          value: t.name,
+          label: t.name,
+          render: <IssueTypeBadge type={{ id: 0, name: t.name, colorToken: (t.colorToken ?? 'GRAY') as ColorToken, icon: (t.icon ?? 'Circle') as IconName }} size="sm" />,
+        })),
+      },
+      // 완료일 — 프로젝트 목록과 같은 단일 선택(프리셋 또는 기간 직접 지정).
+      {
+        key: 'closedIn',
+        label: '완료일',
+        single: true,
+        options: CLOSED_PRESETS.map((p) => ({ value: p.value, label: closedRangeLabel(p.value, todayNoon) })),
+        valueLabel: (v) => closedRangeLabel(String(v), todayNoon) || undefined,
+        renderExtra: (args) => <ClosedRangeExtra {...args} />,
+      },
+  
+    ],
+    [projectOptions, options, userId, todayNoon],
+  )
   const filterValue: FilterValue = {
     [PROJECT_FACET_KEY]: projectKeys,
-    status: filters.statuses,
+    [STATUS_NAME_FACET_KEY]: names.statuses,
     priority: filters.priorities,
     assignee: assigneeFacetValue(filters.assigneeIds, filters.includeUnassigned),
+    label: names.labels,
+    type: names.types,
+    closedIn: filters.closedIn ? [filters.closedIn] : [],
   }
 
   // facet 값 → 주소. 다른 키(정렬·그룹·열)는 보존하고, 비면 그 키를 지운다(project 는 withProjectKeys 가 지운다).
+  // 주소의 status(상태 범주)는 칩이 없어도 그대로 둔다 — 손으로 쓴 주소·딥링크가 계속 동작하게. 이름 토큰은 withNameFilters 가 쓴다(label·type 의 숫자 id 토큰은 보존).
   function onFilterChange(next: FilterValue) {
     writeLive((live) => {
-      const p = withProjectKeys(live, (next[PROJECT_FACET_KEY] ?? []).map(String))
-      setCsvParam(p, 'status', (next.status ?? []).map(String))
+      const withProject = withProjectKeys(live, (next[PROJECT_FACET_KEY] ?? []).map(String))
+      const p = withNameFilters(withProject, {
+        labels: (next.label ?? []).map(String),
+        types: (next.type ?? []).map(String),
+        statuses: (next[STATUS_NAME_FACET_KEY] ?? []).map(String),
+      })
+      const closedIn = next.closedIn?.[0]
+      if (closedIn != null) p.set('closedIn', String(closedIn))
+      else p.delete('closedIn')
       setCsvParam(p, 'priority', (next.priority ?? []).map(String))
       const { assigneeIds, includeUnassigned } = assigneeFilterFromFacet(next.assignee)
       setCsvParam(p, 'assignee', [...assigneeIds.map(String), ...(includeUnassigned ? ['null'] : [])])
+      // 칩을 모두 비우면(「필터 지우기」) 칩이 없는 옛 상태 범주(status)도 함께 지운다 — 보이지 않는 조건이 목록을 계속 거르지 않게.
+      if (Object.values(next).every((v) => !v || v.length === 0)) p.delete('status')
       return p
     })
   }
@@ -134,8 +207,8 @@ export default function AllIssuesPage() {
   function setGroup(v: string) {
     writeLive((live) => {
       const p = new URLSearchParams(live)
-      if (v === 'none') p.set('group', 'none')
-      else p.delete('group')
+      if (v === 'project') p.delete('group')
+      else p.set('group', v)
       return p
     })
   }
@@ -153,7 +226,7 @@ export default function AllIssuesPage() {
     <Page>
       <Page.Header title="모든 이슈" mobile="hidden" />
       <Page.Body padded={false} className={`flex-col ${pageGutterClass}`}>
-        {/* 필터 줄 — 맨 앞 「프로젝트」 칩 + 상태 범주·우선순위·담당자, 오른쪽 끝에 완료 모두 보기·그룹·정렬·열. 모바일은 기존 칩 줄·목록의 모바일 동작을 그대로 쓴다. */}
+        {/* 필터 줄 — 맨 앞 「프로젝트」 칩 + 상태·우선순위·담당자·라벨·유형·완료일, 오른쪽 끝에 완료 모두 보기·그룹·정렬·열. 모바일은 기존 칩 줄·목록의 모바일 동작을 그대로 쓴다. */}
         <FilterLine
           className="py-2"
           data-testid="all-issues-filter"
@@ -189,14 +262,18 @@ export default function AllIssuesPage() {
           }
         />
         <div className="min-h-0 flex-1 overflow-auto">
-          <IssueListView
-            projectKey=""
-            scope={{ kind: 'all', projectKeys, projectNames }}
-            filters={filters}
-            columns={columns}
-            groupBy={groupBy}
-            onLoadedChange={onLoadedChange}
-          />
+          {optionsFailed ? (
+            <LoadErrorState title="필터 선택지를 불러오지 못했어요" queries={[filterOptions]} testId="all-issues-options-error" />
+          ) : (
+            <IssueListView
+              projectKey=""
+              scope={{ kind: 'all', projectKeys, projectNames, names, options }}
+              filters={filters}
+              columns={columns}
+              groupBy={groupBy}
+              onLoadedChange={onLoadedChange}
+            />
+          )}
         </div>
       </Page.Body>
     </Page>

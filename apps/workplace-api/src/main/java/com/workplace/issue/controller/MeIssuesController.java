@@ -1,7 +1,9 @@
 package com.workplace.issue.controller;
 
+import com.workplace.issue.dto.IssueFilterOptionsResponse;
 import com.workplace.issue.dto.IssueGroupCountsResponse;
 import com.workplace.issue.dto.IssueSearchResponse;
+import com.workplace.issue.service.IssueFilterOptionsService;
 import com.workplace.issue.service.IssueSearchService;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class MeIssuesController {
 
   private final IssueSearchService issueSearchService;
+  private final IssueFilterOptionsService filterOptionsService;
 
   /**
    * GET /api/v1/me/issues — params 는 per-project 검색과 동일(assignee=me 권장,
@@ -38,5 +41,15 @@ public class MeIssuesController {
       Authentication auth, @RequestParam Map<String, String> params) {
     return ResponseEntity.ok(
         issueSearchService.groupCountsMine((Long) auth.getPrincipal(), params));
+  }
+
+  /**
+   * GET /api/v1/me/issue-filter-options?project=K1,K2 — 「모든 이슈」 이름 칩의 선택지 합집합(WP-2317). 라벨·상태·유형은
+   * 이름, 멤버는 userId 로 중복을 없앤 목록이며 범위는 /me/issues 가 볼 수 있는 프로젝트(project 가 있으면 그 키와의 교집합)다.
+   */
+  @GetMapping("/api/v1/me/issue-filter-options")
+  public ResponseEntity<IssueFilterOptionsResponse> filterOptions(
+      Authentication auth, @RequestParam(value = "project", required = false) String project) {
+    return ResponseEntity.ok(filterOptionsService.options((Long) auth.getPrincipal(), project));
   }
 }

@@ -45,6 +45,12 @@ public final class IssueStatuses {
 
   private IssueStatuses() {}
 
+  /** 범주의 {@link #CATEGORY_ORDER} 순번 — 모르는 값(null 포함)은 {@code CATEGORY_ORDER.size()}(맨 뒤). */
+  public static int categoryIndex(String category) {
+    int i = CATEGORY_ORDER.indexOf(category);
+    return i < 0 ? CATEGORY_ORDER.size() : i;
+  }
+
   /** 이 범주가 종료(완료·취소)인가. null 은 종료가 아니다. */
   public static boolean isClosed(String category) {
     return category != null && CLOSED.contains(category);

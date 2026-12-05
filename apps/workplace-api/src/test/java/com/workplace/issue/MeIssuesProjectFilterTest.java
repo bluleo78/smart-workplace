@@ -3,6 +3,7 @@ package com.workplace.issue;
 import static com.workplace.jooq.Tables.CYCLE;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
+import static com.workplace.jooq.Tables.PROJECT_STATUS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
@@ -129,13 +130,71 @@ class MeIssuesProjectFilterTest extends IntegrationTestBase {
   @Test
   void groupCounts_unknownGroupBy_400() throws Exception {
     long me = fx.loginUser("pf");
-    assertThat(perform(me, "/api/v1/me/issues/group-counts?groupBy=status").getStatus())
+    // WP-2317: status·priority·assignee 는 지원한다 — 지원 밖은 reporter 같은 값.
+    assertThat(perform(me, "/api/v1/me/issues/group-counts?groupBy=reporter").getStatus())
         .isEqualTo(400);
     assertThat(perform(me, "/api/v1/me/issues/group-counts").getStatus()).isEqualTo(400);
     // WP-2316 리뷰 — 커서 오류가 아니라 groupBy 파라미터 오류(errors.groupBy)로 알린다.
-    var res = perform(me, "/api/v1/me/issues/group-counts?groupBy=status");
+    var res = perform(me, "/api/v1/me/issues/group-counts?groupBy=reporter");
     JsonNode body = om.readTree(res.getContentAsString(StandardCharsets.UTF_8));
     assertThat(body.get("errors").get("groupBy").asString()).contains("project");
+  }
+
+  /** WP-2317 — 두 프로젝트의 같은 이름 사용자 정의 상태는 한 그룹으로 합쳐 센다(대소문자만 달라도). */
+  @Test
+  void groupCounts_byStatus_merges_same_name_across_projects() throws Exception {
+    long me = fx.loginUser("gs");
+    ProjectRef a = fx.project(me, "A");
+    ProjectRef b = fx.project(me, "B");
+    for (int i = 0; i < 2; i++) {
+      long id = fx.issue(a, "a" + i, me, me, null, null, T0);
+      moveTo(id, a, "리뷰대기");
+    }
+    for (int i = 0; i < 3; i++) {
+      long id = fx.issue(b, "b" + i, me, me, null, null, T0);
+      moveTo(id, b, "리뷰대기");
+    }
+    var counts = countsBy(me, "/api/v1/me/issues/group-counts?groupBy=status", "status");
+    assertThat(counts).containsEntry("리뷰대기", 5);
+  }
+
+  /** WP-2317 — 담당자(미지정 null 키 포함)·우선순위 총계. */
+  @Test
+  void groupCounts_byAssignee_and_priority() throws Exception {
+    long me = fx.loginUser("ga");
+    ProjectRef a = fx.project(me, "A");
+    ProjectRef b = fx.project(me, "B");
+    long a1 = fx.issue(a, "a1", me, me, null, null, T0);
+    fx.issue(a, "a2", me, null, null, null, T0);
+    fx.issue(b, "b1", me, me, null, null, T0);
+    dsl.update(ISSUE).set(ISSUE.PRIORITY, "HIGH").where(ISSUE.ID.eq(a1)).execute();
+
+    var byAssignee = countsBy(me, "/api/v1/me/issues/group-counts?groupBy=assignee", "assignee");
+    assertThat(byAssignee).containsEntry(String.valueOf(me), 2).containsEntry(null, 1);
+    var byPriority = countsBy(me, "/api/v1/me/issues/group-counts?groupBy=priority", "priority");
+    assertThat(byPriority).containsEntry("HIGH", 1).containsEntry("MID", 2);
+  }
+
+  /** WP-2317 — statusName 정렬은 프로젝트가 달라도 같은 이름 상태를 쪽을 넘어 이웃하게 둔다. */
+  @Test
+  void sort_statusName_keeps_same_name_contiguous_across_pages() {
+    long me = fx.loginUser("sn");
+    ProjectRef a = fx.project(me, "A");
+    ProjectRef b = fx.project(me, "B");
+    for (int i = 0; i < 3; i++) {
+      long x = fx.issue(a, "a" + i, me, me, null, null, T0.plusSeconds(i * 2L));
+      moveTo(x, a, i % 2 == 0 ? "가나" : "다라");
+      long y = fx.issue(b, "b" + i, me, me, null, null, T0.plusSeconds(i * 2L + 1));
+      moveTo(y, b, i % 2 == 0 ? "가나" : "다라");
+    }
+    var items = readAllPages(me, Map.of("sort", "statusName", "direction", "asc", "size", "2"));
+    assertThat(items).hasSize(6);
+    List<String> runs = new ArrayList<>();
+    for (var it : items) {
+      String n = it.statusName();
+      if (runs.isEmpty() || !runs.get(runs.size() - 1).equals(n)) runs.add(n);
+    }
+    assertThat(runs).containsExactly("가나", "다라");
   }
 
   /** 정렬 경로로 모든 쪽을 이어 읽는다 — 다음 커서를 따라가며 쪽마다 size 건씩 받는다. */
@@ -331,5 +390,40 @@ class MeIssuesProjectFilterTest extends IntegrationTestBase {
     Map<String, Integer> out = new LinkedHashMap<>();
     json.get("groups").forEach(g -> out.put(g.get("key").asString(), g.get("count").asInt()));
     return out;
+  }
+
+  /** WP-2317 — 지정한 groupBy 의 총계를 key → count 맵으로 읽는다(null 키 허용). */
+  private Map<String, Integer> countsBy(long user, String url, String groupBy) throws Exception {
+    var res = perform(user, url);
+    String body = res.getContentAsString(StandardCharsets.UTF_8);
+    assertThat(res.getStatus()).as(body).isEqualTo(200);
+    JsonNode json = om.readTree(body);
+    assertThat(json.get("groupBy").asString()).isEqualTo(groupBy);
+    Map<String, Integer> out = new LinkedHashMap<>();
+    json.get("groups")
+        .forEach(
+            g ->
+                out.put(
+                    g.get("key").isNull() ? null : g.get("key").asString(),
+                    g.get("count").asInt()));
+    return out;
+  }
+
+  /** WP-2317 — 프로젝트의 사용자 정의 상태(없으면 만든다)로 이슈를 옮긴다. 같은 이름 상태는 프로젝트당 하나라 이슈마다 새로 만들지 않는다. */
+  private void moveTo(long issueId, ProjectRef p, String statusName) {
+    Long sid =
+        dsl.select(PROJECT_STATUS.ID)
+            .from(PROJECT_STATUS)
+            .where(PROJECT_STATUS.PROJECT_ID.eq(p.id()).and(PROJECT_STATUS.NAME.eq(statusName)))
+            .fetchOne(PROJECT_STATUS.ID);
+    if (sid == null) {
+      fx.moveToCustomStatus(issueId, p, statusName, "IN_PROGRESS", "gray");
+      return;
+    }
+    dsl.update(ISSUE)
+        .set(ISSUE.STATUS_ID, sid)
+        .set(ISSUE.STATUS, "IN_PROGRESS")
+        .where(ISSUE.ID.eq(issueId))
+        .execute();
   }
 }

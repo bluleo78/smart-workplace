@@ -3,6 +3,7 @@ package com.workplace.label.repository;
 import static com.workplace.jooq.Tables.LABEL;
 
 import com.workplace.global.share.ProjectMembership;
+import com.workplace.global.share.ProjectVisibility;
 import com.workplace.label.dto.LabelRow;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -58,6 +59,17 @@ public class LabelRepository {
             LABEL.PROJECT_ID.in(
                 // 직접 멤버 + 멤버로 둔 조직도 부서로 들어온 프로젝트(WP-1057)
                 ProjectMembership.projectIdsOf(DSL.val(userId))))
+        .orderBy(LABEL.NAME.asc())
+        .fetch(this::mapToRow);
+  }
+
+  /**
+   * 「/me/issues 에서 볼 수 있는 프로젝트」({@link ProjectVisibility} — 멤버 + OPEN 프로젝트에 내가 올린 이슈가 있는 프로젝트)의 라벨
+   * (name asc). 「모든 이슈」 이름 필터 해석 후보 — 이름 선택지와 같은 범위라 선택지의 이름은 항상 풀린다(WP-2317).
+   */
+  public List<LabelRow> findByVisibleProjects(Long userId) {
+    return dsl.selectFrom(LABEL)
+        .where(LABEL.PROJECT_ID.in(ProjectVisibility.visibleProjectIds(userId, null)))
         .orderBy(LABEL.NAME.asc())
         .fetch(this::mapToRow);
   }

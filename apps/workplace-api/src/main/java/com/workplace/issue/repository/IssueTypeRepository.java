@@ -4,7 +4,7 @@ import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static org.jooq.impl.DSL.count;
 
-import com.workplace.global.share.ProjectMembership;
+import com.workplace.global.share.ProjectVisibility;
 import com.workplace.issue.dto.IssueTypeRow;
 import com.workplace.issue.dto.IssueTypeSummary;
 import java.time.OffsetDateTime;
@@ -15,7 +15,6 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
 import org.jooq.Record;
-import org.jooq.impl.DSL;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Repository;
 
@@ -80,15 +79,12 @@ public class IssueTypeRepository {
   }
 
   /**
-   * 사용자가 멤버인 모든 프로젝트의 유형. 프로젝트 횡단 이슈 검색에서 유형 이름 필터를 id 로 해석할 때 쓴다(#841). 스코프를 멤버 프로젝트로 제한해 해석 실패
-   * 메시지에 비멤버 프로젝트 유형명이 새지 않게 한다.
+   * 「/me/issues 에서 볼 수 있는 프로젝트」({@link ProjectVisibility})의 유형 — 「모든 이슈」 이름 필터 해석 후보. 이름 선택지와 같은
+   * 범위라 선택지의 이름은 항상 풀린다(WP-2317).
    */
-  public List<IssueTypeRow> findByMemberProjects(Long userId) {
+  public List<IssueTypeRow> findByVisibleProjects(Long userId) {
     return dsl.selectFrom(ISSUE_TYPE_DEF)
-        .where(
-            ISSUE_TYPE_DEF.PROJECT_ID.in(
-                // 직접 멤버 + 멤버로 둔 조직도 부서로 들어온 프로젝트(WP-1057)
-                ProjectMembership.projectIdsOf(DSL.val(userId))))
+        .where(ISSUE_TYPE_DEF.PROJECT_ID.in(ProjectVisibility.visibleProjectIds(userId, null)))
         .orderBy(ISSUE_TYPE_DEF.POSITION.asc(), ISSUE_TYPE_DEF.ID.asc())
         .fetch(this::mapToRow);
   }
