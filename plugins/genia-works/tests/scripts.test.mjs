@@ -1842,7 +1842,7 @@ function fullTestMain() {
   return main;
 }
 
-test('gw-status: 풀테스트(bg-job green)가 running 이면 IDLE 을 WORKING(이슈 키·다음 확인 시각 없이)으로 보고한다 (WP-2412)', async () => {
+test('gw-status: 풀테스트(bg-job green)가 running 이면 IDLE 을 WORKING(이슈 키 없이, 다음 확인 시각은 유지)으로 보고한다 (WP-2412)', async () => {
   run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
   const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
   const main = fullTestMain();
@@ -1851,8 +1851,65 @@ test('gw-status: 풀테스트(bg-job green)가 running 이면 IDLE 을 WORKING(�
     assert.equal(job(['start', main, 'green', main, '--', 'sleep', '30']).status, 0);
     const r = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], env);
     assert.deepEqual([r.status, r.stdout], [0, 'RUN\n']);
-    assert.deepEqual(statusBody(srv.reqs[0].body), { state: 'WORKING', generation: 7 });
+    assert.deepEqual(statusBody(srv.reqs[0].body), { state: 'WORKING', generation: 7, nextCheckAt: '2026-11-01T12:00:00+09:00' });
     assert.match(r.stderr, /풀테스트가 도는 중/);
+  } finally {
+    job(['stop', main, 'green']);
+    srv.close();
+  }
+});
+
+test('gw-status: 바꿔 보낸 WORKING 에 서버가 DRAIN·RESTART 로 답하면 HOLD 로 바꿔 낸다 (WP-2412)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const main = fullTestMain();
+  try {
+    assert.equal(job(['start', main, 'green', main, '--', 'sleep', '30']).status, 0);
+    for (const desired of ['DRAIN', 'RESTART']) {
+      const srv = await fakeStatusServer({ body: `{"desired":"${desired}"}` });
+      try {
+        const env = { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', GW_STATUS_MAIN: main, PATH: process.env.PATH };
+        const r = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], env);
+        assert.deepEqual([r.status, r.stdout], [0, 'HOLD\n']);
+        assert.equal(statusBody(srv.reqs[0].body).state, 'WORKING');
+        assert.match(r.stderr, new RegExp(desired));
+      } finally {
+        srv.close();
+      }
+    }
+    // 바꾸지 않은 IDLE(풀테스트 없음)에는 서버의 DRAIN 이 그대로 나간다.
+    const srv2 = await fakeStatusServer({ body: '{"desired":"DRAIN"}' });
+    try {
+      const none = fullTestMain();
+      const env = { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv2.url, GENIA_AGENT_GENERATION: '7', GW_STATUS_MAIN: none, PATH: process.env.PATH };
+      const r = await runAsync('gw-status', ['IDLE'], env);
+      assert.equal(r.stdout, 'DRAIN\n');
+    } finally {
+      srv2.close();
+    }
+  } finally {
+    job(['stop', main, 'green']);
+  }
+});
+
+test('gw-status: 풀테스트가 상한(GW_STATUS_FULLTEST_MAX_MIN, 기본 180분)을 넘게 running 이면 바꾸지 않고 IDLE 그대로 (WP-2412)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const main = fullTestMain();
+  const env = { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', GW_STATUS_MAIN: main, PATH: process.env.PATH };
+  try {
+    assert.equal(job(['start', main, 'green', main, '--', 'sleep', '30']).status, 0);
+    const pid = join(main, '.work-loop', 'state', 'jobs', 'green.pid');
+    // 시작 시각을 4시간 전으로 돌린다 — 프로세스는 살아 있어 status 는 running.
+    const old = new Date(Date.now() - 4 * 3600 * 1000);
+    utimesSync(pid, old, old);
+    assert.equal(job(['status', main, 'green']).stdout.trim(), 'running');
+    const r = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], env);
+    assert.equal(r.stdout, 'RUN\n');
+    assert.deepEqual(statusBody(srv.reqs[0].body), { state: 'IDLE', generation: 7, nextCheckAt: '2026-11-01T12:00:00+09:00' });
+    assert.match(r.stderr, /넘게 running/);
+    // 상한을 늘리면(5시간) 다시 WORKING 으로 바꾼다.
+    await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], { ...env, GW_STATUS_FULLTEST_MAX_MIN: '300' });
+    assert.equal(statusBody(srv.reqs[1].body).state, 'WORKING');
   } finally {
     job(['stop', main, 'green']);
     srv.close();
@@ -1874,7 +1931,8 @@ test('gw-status: 풀테스트가 없거나 끝났거나 lost 면 IDLE 그대로 
     // passed — 끝날 때까지 기다린다
     const done = fullTestMain();
     assert.equal(job(['start', done, 'green', done, '--', 'true']).status, 0);
-    for (let i = 0; i < 50 && job(['status', done, 'green']).stdout.trim() === 'running'; i++) await new Promise((r) => setTimeout(r, 100));
+    // 바쁜 CI 에서도 흔들리지 않게 넉넉히(최대 60초) 기다린다.
+    for (let i = 0; i < 600 && job(['status', done, 'green']).stdout.trim() === 'running'; i++) await new Promise((r) => setTimeout(r, 100));
     assert.equal(job(['status', done, 'green']).stdout.trim(), 'passed');
     await runAsync('gw-status', ['IDLE', '', next], mk(done));
     assert.deepEqual(statusBody(srv.reqs[1].body), idle);
