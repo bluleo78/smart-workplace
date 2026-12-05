@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { useWorkflowRun } from '@/hooks/queries/useWorkflowRuns'
 import { issueChatPath } from '@/lib/agentWork'
 import { buildWorkflowStepRows, type WorkflowStepRow, type WorkflowStepState } from '@/lib/issueWorkflowSteps'
+import { useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
 import { cn } from '@/lib/utils'
 import {
   canCancelRunningStatus,
@@ -206,6 +207,17 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
   const editable = canEdit && !closed
   // 이 이슈의 실행 취소 요청이 도는 중인지 — 실행 취소 창을 요청이 끝날 때까지 내리지 않는다(WP-2408). 다른 조치 요청은 세지 않는다.
   const recoverPending = useRecoverRequestPending(issueId, 'cancel')
+  // 조치 창 유지 상태(WP-2439) — 조기 반환 전에 불러 닫힌 이슈에서도 보낸 창을 RecoverActions 와 함께 남긴다.
+  const hold = useRecoverDialogHold()
+  // 부모가 RecoverActions 에 넘기는 canAct 와 같은 식 — 아래 닫기 효과와 그리는 쪽이 같은 값을 보게 한다.
+  const canAct = editable && run?.status === 'SUSPENDED'
+  const { openRevision, held, close } = hold
+  // WP-2439 리뷰: 보내지 않은 창이 열린 채 이슈가 닫히면 RecoverActions 가 내려가 창이 언마운트로 사라지는데 close() 가 안 불려
+  // openRevision 이 남는다. 이슈가 다시 열렸을 때 누르지 않았는데 옛 revision 으로 창이 저절로 뜨므로, 부모가 닫기를 맡는다.
+  // 조기 반환(`if (!run) return null`) 전에 둔다(훅 규칙). RecoverActions 안의 같은 효과는 둘째 안전망으로 둔다.
+  useEffect(() => {
+    if (openRevision !== null && !held && !canAct) close()
+  }, [openRevision, held, canAct, close])
   const workflowId = run?.workflowId ?? null
   const versionNo = run?.versionNo ?? null
   // 실행이 고정한 버전(run.versionNo)의 모델 — 단계 타임라인 행 계산과 「조치」 창의 노드 이름에 쓴다. 못 읽으면 undefined(남은 단계는 키로).
@@ -269,8 +281,9 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {/* 요청 중·실패 뒤에도 창을 남기려 멈춤이 아니어도 그린다 — 단추·창 노출은 suspended 로 RecoverActions 가 가린다(WP-2437). */}
-          {editable && (
+          {/* 요청 중·실패 뒤에도 창을 남기려 멈춤이 아니어도 그린다 — 단추·창 노출은 canAct 로 RecoverActions 가 가린다(WP-2437).
+              WP-2439: 이슈가 닫혀 editable 이 풀려도 보낸 창(hold.retained)이 있으면 남긴다. */}
+          {(editable || hold.retained) && (
             <RecoverActions
               issueId={issueId}
               projectKey={projectKey}
@@ -278,7 +291,8 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
               isManager={isManager}
               model={version.data?.model}
               variant="icon"
-              suspended={status === 'SUSPENDED'}
+              canAct={canAct}
+              hold={hold}
             />
           )}
           {/* 요청 중에는 재조회로 상태가 바뀌어도 단추·창을 내리지 않는다 — 결과·오류를 창과 함께 보이게(WP-2408 리뷰). */}
