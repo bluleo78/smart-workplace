@@ -12,10 +12,21 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { groupMailTodos, sameMailCounts } from '@/lib/mailTodo'
 import type { MailTodoSuggestion } from '@/types/mailTodo'
 
-import { useDismissingMailTodoIds, useDismissMailTodo, useMailTodos, useUndoingMailTodoIds, useUndoMailTodoComplete } from '../../hooks/queries/useMailTodos'
+import {
+  useConfirmingMailTodoIds,
+  useConfirmMailTodoDone,
+  useDismissingMailTodoIds,
+  useDismissMailTodo,
+  useKeepingMailTodoIds,
+  useKeepMailTodoOpen,
+  useMailTodos,
+  useUndoingMailTodoIds,
+  useUndoMailTodoComplete,
+} from '../../hooks/queries/useMailTodos'
 import { MailTodoAcceptDialog } from './MailTodoAcceptDialog'
 import { MailTodoCard } from './MailTodoCard'
 import { MailTodoDoneCard } from './MailTodoDoneCard'
+import { MailTodoLikelyDoneCard } from './MailTodoLikelyDoneCard'
 
 /** 할 일 제안 — 제목·부제·탭 + 가운데 칼럼 목록(제안 목록은 내 전체 계정 기준이라 계정 prop 이 없다). */
 type MailTodoTab = 'suggested' | 'accepted' | 'done'
@@ -36,6 +47,10 @@ export function MailTodoPage() {
   const doneQuery = useMailTodos('DONE', { enabled: tab === 'done' })
   const undo = useUndoMailTodoComplete()
   const undoingIds = useUndoingMailTodoIds()
+  const confirmDone = useConfirmMailTodoDone()
+  const confirmingIds = useConfirmingMailTodoIds()
+  const keepOpen = useKeepMailTodoOpen()
+  const keepingIds = useKeepingMailTodoIds()
   const dismiss = useDismissMailTodo()
   // 「할 일 아님」 진행 중인 카드 id 집합 — 여러 카드를 동시에 눌러도 각각 연타를 막는다.
   const dismissingIds = useDismissingMailTodoIds()
@@ -100,9 +115,21 @@ export function MailTodoPage() {
           <h2 data-testid="mail-todo-done-head" className="text-sm font-semibold">
             확인할 것 {items.length}
           </h2>
-          {items.map((i) => (
-            <MailTodoDoneCard key={i.id} item={i} undoing={undoingIds.has(i.id)} onUndo={() => undo.mutate(i.id)} />
-          ))}
+          {/* 서버 정렬 그대로 — 「완료된 듯」 판정이 있으면 확인 카드, 아니면 자동 완료 카드 */}
+          {items.map((i) =>
+            i.likelyDoneKind ? (
+              <MailTodoLikelyDoneCard
+                key={i.id}
+                item={i}
+                kind={i.likelyDoneKind}
+                busy={confirmingIds.has(i.id) || keepingIds.has(i.id)}
+                onConfirm={() => confirmDone.mutate(i.id)}
+                onKeep={() => keepOpen.mutate(i.id)}
+              />
+            ) : (
+              <MailTodoDoneCard key={i.id} item={i} undoing={undoingIds.has(i.id)} onUndo={() => undo.mutate(i.id)} />
+            ),
+          )}
         </section>
       ),
     },

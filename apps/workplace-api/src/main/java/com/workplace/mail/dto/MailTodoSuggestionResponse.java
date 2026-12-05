@@ -19,6 +19,10 @@ import java.time.OffsetDateTime;
  * @param replyExcerpt 자동 완료 근거 답장 인용(없으면 null)
  * @param replyMailUrl 근거 답장을 여는 앱 내부 경로(없으면 null)
  * @param undoable 자동 완료를 되돌릴 수 있는가
+ * @param likelyDoneKind 「완료된 듯」 종류 DONE·CANCELED·DONE_BY_OTHER(표시 없거나 이슈가 닫혔으면 null, WP-2395)
+ * @param likelyDoneAt 「완료된 듯」 표시 시각(없으면 null)
+ * @param likelyDoneExcerpt 「완료된 듯」 근거 인용(없으면 null)
+ * @param likelyDoneMailUrl 근거 메일을 여는 앱 내부 경로(없으면 null)
  */
 public record MailTodoSuggestionResponse(
     long id,
@@ -40,4 +44,8 @@ public record MailTodoSuggestionResponse(
     OffsetDateTime autoCompletedAt,
     String replyExcerpt,
     String replyMailUrl,
-    boolean undoable) {}
+    boolean undoable,
+    String likelyDoneKind,
+    OffsetDateTime likelyDoneAt,
+    String likelyDoneExcerpt,
+    String likelyDoneMailUrl) {}

@@ -489,6 +489,20 @@ public class EmailMessage extends TableImpl<EmailMessageRecord> {
         return _mailTodoSuggestionEmailMessageIdFkey;
     }
 
+    private transient MailTodoSuggestionPath _mailTodoSuggestionLikelyDoneMessageIdFkey;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.mail_todo_suggestion</code> table, via the
+     * <code>mail_todo_suggestion_likely_done_message_id_fkey</code> key
+     */
+    public MailTodoSuggestionPath mailTodoSuggestionLikelyDoneMessageIdFkey() {
+        if (_mailTodoSuggestionLikelyDoneMessageIdFkey == null)
+            _mailTodoSuggestionLikelyDoneMessageIdFkey = new MailTodoSuggestionPath(this, null, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_LIKELY_DONE_MESSAGE_ID_FKEY.getInverseKey());
+
+        return _mailTodoSuggestionLikelyDoneMessageIdFkey;
+    }
+
     @Override
     public EmailMessage as(String alias) {
         return new EmailMessage(DSL.name(alias), this);

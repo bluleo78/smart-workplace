@@ -1,14 +1,12 @@
 // 메일 할 일 「완료」 카드 한 장(WP-2394) — 답장이 와서 자동 완료된 회신 대기 건.
 // 제목·자동 완료 배지, 근거 답장 인용·완료 시각·이슈 키 줄, 되돌릴 수 있을 때만 「되돌리기」.
 import { Check, Undo2 } from 'lucide-react'
-import { Fragment, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 
 import { AiSignalBadge } from '@/components/ai/AiSignalBadge'
 import { Button } from '@/components/ui/button'
-import { formatListTime } from '@/lib/formatters'
-import { issueKeyPath } from '@/lib/mailTodo'
 import type { MailTodoSuggestion } from '@/types/mailTodo'
+
+import { MailTodoMetaLine } from './MailTodoMetaLine'
 
 export function MailTodoDoneCard({
   item,
@@ -20,36 +18,6 @@ export function MailTodoDoneCard({
   undoing?: boolean
   onUndo: () => void
 }) {
-  const issueHref = item.issueKey ? issueKeyPath(item.issueKey) : null
-  // 한 줄의 조각 — 받은 답장 인용(없으면 생략)·완료 시각·이슈 키를 「 · 」로 잇는다. 인용은 답장 메일 경로가 있으면 그 메일 링크로 만든다.
-  const parts: ReactNode[] = []
-  if (item.replyExcerpt) {
-    const quote = `「${item.replyExcerpt}」`
-    parts.push(
-      <>
-        받은 답장:{' '}
-        {item.replyMailUrl ? (
-          <Link to={item.replyMailUrl} data-testid={`mail-todo-reply-link-${item.id}`} className="rounded hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring">
-            {quote}
-          </Link>
-        ) : (
-          quote
-        )}
-      </>,
-    )
-  }
-  if (item.autoCompletedAt) parts.push(formatListTime(item.autoCompletedAt))
-  if (item.issueKey) {
-    parts.push(
-      issueHref ? (
-        <Link to={issueHref} className="font-medium text-primary hover:underline">
-          {item.issueKey}
-        </Link>
-      ) : (
-        item.issueKey
-      ),
-    )
-  }
   return (
     <div data-testid={`mail-todo-done-card-${item.id}`} className="rounded-lg border border-border bg-card p-3 text-card-foreground">
       <div className="flex items-start gap-2">
@@ -62,14 +30,14 @@ export function MailTodoDoneCard({
           </AiSignalBadge>
         </div>
       </div>
-      <p className="mt-1.5 pl-6 text-xs text-muted-foreground break-words">
-        {parts.map((part, i) => (
-          <Fragment key={i}>
-            {i > 0 && ' · '}
-            {part}
-          </Fragment>
-        ))}
-      </p>
+      <MailTodoMetaLine
+        quoteLabel="받은 답장:"
+        excerpt={item.replyExcerpt}
+        mailUrl={item.replyMailUrl}
+        mailLinkTestId={`mail-todo-reply-link-${item.id}`}
+        at={item.autoCompletedAt}
+        issueKey={item.issueKey}
+      />
 
       {item.undoable && (
         <div className="mt-2 flex justify-end">

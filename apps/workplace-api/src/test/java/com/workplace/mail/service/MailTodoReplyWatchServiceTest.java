@@ -314,8 +314,8 @@ class MailTodoReplyWatchServiceTest extends ExternalClientMockedTestBase {
   }
 
   /**
-   * 판정이 계속 실패하는 답장은 {@link MailTodoReplyWatchService#MAX_REPLY_CHECK_FAILURES}번째에 포기하고 커서를 넘긴다 — 뒤
-   * 답장의 판정과 지연 판정을 영영 막지 않는다(WP-2394 리뷰 후속).
+   * 판정이 계속 실패하는 답장은 {@link MailTodoWatchGate#MAX_CHECK_FAILURES}번째에 포기하고 커서를 넘긴다 — 뒤 답장의 판정과 지연 판정을
+   * 영영 막지 않는다(WP-2394 리뷰 후속).
    */
   @Test
   void repeatedly_failing_reply_is_given_up_after_max_failures() {
@@ -333,7 +333,7 @@ class MailTodoReplyWatchServiceTest extends ExternalClientMockedTestBase {
             });
 
     // 회차마다 차단기를 새로 만든다(실패한 답장 30분 건너뜀을 넘긴 것과 같다)
-    for (int i = 1; i < MailTodoReplyWatchService.MAX_REPLY_CHECK_FAILURES; i++) {
+    for (int i = 1; i < MailTodoWatchGate.MAX_CHECK_FAILURES; i++) {
       runSoon();
       MailTodoSuggestionRecord r = suggestion(s.suggestionId());
       assertThat(r.getReplyCheckedMessageId()).isNull();
@@ -392,7 +392,7 @@ class MailTodoReplyWatchServiceTest extends ExternalClientMockedTestBase {
         .thenReturn(new ReplyCheckResult("ANSWERED", null, "견적서 보냅니다"));
     OffsetDateTime later = MONDAY_10.plusDays(7);
 
-    for (int i = 1; i < MailTodoReplyWatchService.MAX_REPLY_CHECK_FAILURES; i++) {
+    for (int i = 1; i < MailTodoWatchGate.MAX_CHECK_FAILURES; i++) {
       service(later).runForCurrentTenant(RoundDeadline.unlimited());
       assertThat(suggestion(s.suggestionId()).getReplyCheckFailures()).isEqualTo(i);
       assertThat(suggestion(s.suggestionId()).getDelayedAt()).isNull(); // 답이 와 있다 — 지연 아님
@@ -413,7 +413,7 @@ class MailTodoReplyWatchServiceTest extends ExternalClientMockedTestBase {
     reply(s);
     when(mailClient.replyCheck(any())).thenThrow(new IllegalStateException("연결 거부"));
 
-    for (int i = 0; i < MailTodoReplyWatchService.MAX_REPLY_CHECK_FAILURES + 1; i++) {
+    for (int i = 0; i < MailTodoWatchGate.MAX_CHECK_FAILURES + 1; i++) {
       runSoon();
     }
 
@@ -719,7 +719,7 @@ class MailTodoReplyWatchServiceTest extends ExternalClientMockedTestBase {
             });
 
     // 회차를 여러 번 돌려도 A 를 기다린다 — B 를 먼저 판정하지 않고, 기다림은 실패 횟수에 세지 않는다
-    for (int i = 0; i < MailTodoReplyWatchService.MAX_REPLY_CHECK_FAILURES + 1; i++) {
+    for (int i = 0; i < MailTodoWatchGate.MAX_CHECK_FAILURES + 1; i++) {
       runSoon();
     }
     verify(mailClient, never()).replyCheck(any());
@@ -768,7 +768,7 @@ class MailTodoReplyWatchServiceTest extends ExternalClientMockedTestBase {
         .thenReturn(new ReplyCheckResult("ANSWERED", null, "견적서 첨부드립니다"));
     OffsetDateTime later = MONDAY_10.plusDays(7); // A 는 서버 저장 후 3일을 넘겼다
 
-    for (int i = 1; i < MailTodoReplyWatchService.MAX_REPLY_CHECK_FAILURES; i++) {
+    for (int i = 1; i < MailTodoWatchGate.MAX_CHECK_FAILURES; i++) {
       service(later).runForCurrentTenant(RoundDeadline.unlimited());
       assertThat(suggestion(s.suggestionId()).getReplyCheckFailures()).isEqualTo(i);
       assertThat(suggestion(s.suggestionId()).getReplyCheckedMessageId()).isNull();

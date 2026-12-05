@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.core.ClockProvider;
 import net.javacrumbs.shedlock.core.DefaultLockingTaskExecutor;
@@ -24,7 +26,10 @@ import org.springframework.stereotype.Component;
 
 /**
  * WP-2394 회신 대기 감시 스케줄러 — 5분마다 활성 테넌트마다 {@link MailTodoReplyWatchService#runForCurrentTenant} 를 한
- * 번씩 돌린다(답장 판정·자동 완료·중간 답·지연 알림). 지연 알림은 최대 5분 늦는다.
+ * 번씩 돌린다(답장 판정·자동 완료·중간 답·지연 알림). 지연 알림은 최대 5분 늦는다. 같은 테넌트 범위에서 이어서 WP-2395 내가 할 일 감시({@link
+ * MailTodoTaskWatchService#runForCurrentTenant} — 「완료된 듯」 표시)도 돌린다. 두 감시는 같은 회차 마감·잠금을 나눠 쓰고, 한쪽이
+ * 실패해도 다른 쪽은 돈다. 두 감시가 한 {@link RoundDeadline} 을 나눠 쓰므로 늘 같은 쪽이 먼저 돌면 앞 감시가 마감을 다 쓸 때 뒤 감시(특히 AI
+ * 판정)가 매 회차 굶는다 — 그래서 회차마다 두 감시의 순서를 번갈아 돈다.
  *
  * <ul>
  *   <li>tick 은 전용 단일 스레드 실행기(mailTodoReplyWatchExecutor)에 넘기기만 한다 — 판정이 LLM 을 부르므로 스프링 스케줄러 공용 스레드를
@@ -56,6 +61,10 @@ public class MailTodoReplyWatchScheduler {
 
   private final TenantScopedRunner tenantRunner;
   private final MailTodoReplyWatchService service;
+
+  /** WP-2395 내가 할 일 스레드 감시 — 회신 대기 감시 뒤에 같은 테넌트 범위에서 돈다. */
+  private final MailTodoTaskWatchService taskService;
+
   private final Executor executor;
 
   /** 파드 간 잠금 — LockProvider 빈이 없으면(잠금 꺼짐) null 이고 잠금 없이 실행한다. */
@@ -64,6 +73,9 @@ public class MailTodoReplyWatchScheduler {
   /** 회차 마감의 기준 시계. */
   private final Clock clock;
 
+  /** 이번 회차에 회신 대기 감시를 먼저 돌지 — 회차마다 뒤집어 두 감시가 마감을 번갈아 먼저 쓰게 한다. */
+  private final AtomicInteger round = new AtomicInteger();
+
   /** 실행 중 표시 — 이전 실행이 끝나기 전에 다음 tick 이 겹쳐 들어가지 않게 한다. */
   private final AtomicBoolean running = new AtomicBoolean(false);
 
@@ -71,11 +83,13 @@ public class MailTodoReplyWatchScheduler {
   public MailTodoReplyWatchScheduler(
       TenantScopedRunner tenantRunner,
       MailTodoReplyWatchService service,
+      MailTodoTaskWatchService taskService,
       @Qualifier("mailTodoReplyWatchExecutor") Executor executor,
       ObjectProvider<LockProvider> lockProvider) {
     this(
         tenantRunner,
         service,
+        taskService,
         executor,
         lockProvider.stream().findFirst().map(DefaultLockingTaskExecutor::new).orElse(null),
         Clock.systemUTC());
@@ -85,11 +99,13 @@ public class MailTodoReplyWatchScheduler {
   MailTodoReplyWatchScheduler(
       TenantScopedRunner tenantRunner,
       MailTodoReplyWatchService service,
+      MailTodoTaskWatchService taskService,
       Executor executor,
       LockingTaskExecutor lockingExecutor,
       Clock clock) {
     this.tenantRunner = tenantRunner;
     this.service = service;
+    this.taskService = taskService;
     this.executor = executor;
     this.lockingExecutor = lockingExecutor;
     this.clock = clock;
@@ -131,18 +147,35 @@ public class MailTodoReplyWatchScheduler {
         new LockConfiguration(ClockProvider.now(), LOCK_NAME, LOCK_AT_MOST, LOCK_AT_LEAST));
   }
 
-  /** 동기 본체(잠금 없음) — 테스트는 이 메서드를 직접 호출한다. 테넌트별 실패는 삼키고 다음 테넌트로. */
+  /**
+   * 동기 본체(잠금 없음) — 테스트는 이 메서드를 직접 호출한다. 테넌트마다 두 감시를 도는데 회차마다 순서가 번갈아 바뀐다(첫 회차는 회신 대기 먼저). 각 감시의 실패는
+   * 따로 삼킨다 — 한쪽 실패가 다른 쪽이나 다음 테넌트를 막지 않게.
+   */
   public void runNow() {
     // 회차 마감은 회차 시작(잠금을 잡은 직후)부터 센다
     RoundDeadline deadline = RoundDeadline.underLock(clock, LOCK_AT_MOST);
     List<Long> tenantIds = new ArrayList<>();
     tenantRunner.forEachActiveTenant(tenantIds::add);
+    // 회차 안에서는 모든 테넌트가 같은 순서, 다음 회차는 반대 순서
+    List<Watch> watches =
+        List.of(
+            new Watch("회신 대기", service::runForCurrentTenant),
+            new Watch("내가 할 일", taskService::runForCurrentTenant));
+    if (round.getAndIncrement() % 2 != 0) {
+      watches = watches.reversed();
+    }
     for (Long tenantId : tenantIds) {
-      try {
-        tenantRunner.runInSchedulerScope(tenantId, () -> service.runForCurrentTenant(deadline));
-      } catch (RuntimeException e) {
-        log.warn("회신 대기 감시 실패 tenant={}", tenantId, e);
+      for (Watch watch : watches) {
+        // 실패는 로그만 남기고 삼킨다 — 한쪽 실패가 다른 감시를 막지 않는다
+        try {
+          tenantRunner.runInSchedulerScope(tenantId, () -> watch.run().accept(deadline));
+        } catch (RuntimeException e) {
+          log.warn("{} 감시 실패 tenant={}", watch.label(), tenantId, e);
+        }
       }
     }
   }
+
+  /** 감시 하나 — 로그 이름과 현재 테넌트에서 한 회차를 도는 함수. */
+  private record Watch(String label, Consumer<RoundDeadline> run) {}
 }

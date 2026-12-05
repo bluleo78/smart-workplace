@@ -12,13 +12,14 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class MailAiConfig {
 
-  /** 메일 클라이언트가 나르는 AI 호출 종류 — read 상한은 이 중 가장 긴 실행 상한을 덮어야 한다. 메일 호출 지점 9개 전부(WP-2111). */
+  /** 메일 클라이언트가 나르는 AI 호출 종류 — read 상한은 이 중 가장 긴 실행 상한을 덮어야 한다. 메일 호출 지점 10개 전부(WP-2111). */
   static final AiCall[] CALLS = {
     AiCall.MAIL_ANALYZE_CONTENT,
     AiCall.MAIL_CLASSIFY_BATCH,
     AiCall.MAIL_ANALYZE_PERSONAL,
     AiCall.MAIL_LEARN_CATEGORY,
     AiCall.MAIL_REPLY_CHECK,
+    AiCall.MAIL_TASK_CHECK,
     AiCall.MAIL_REPLY_DRAFT,
     AiCall.MAIL_COMPOSE_DRAFT,
     AiCall.MAIL_DRAFT_COACHING,

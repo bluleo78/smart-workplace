@@ -367,6 +367,80 @@ public class MailTodoSuggestionRecord extends UpdatableRecordImpl<MailTodoSugges
         return (Integer) get(23);
     }
 
+    /**
+     * Setter for <code>public.mail_todo_suggestion.likely_done_kind</code>.
+     */
+    public void setLikelyDoneKind(String value) {
+        set(24, value);
+    }
+
+    /**
+     * Getter for <code>public.mail_todo_suggestion.likely_done_kind</code>.
+     */
+    public String getLikelyDoneKind() {
+        return (String) get(24);
+    }
+
+    /**
+     * Setter for <code>public.mail_todo_suggestion.likely_done_at</code>.
+     */
+    public void setLikelyDoneAt(OffsetDateTime value) {
+        set(25, value);
+    }
+
+    /**
+     * Getter for <code>public.mail_todo_suggestion.likely_done_at</code>.
+     */
+    public OffsetDateTime getLikelyDoneAt() {
+        return (OffsetDateTime) get(25);
+    }
+
+    /**
+     * Setter for
+     * <code>public.mail_todo_suggestion.likely_done_message_id</code>.
+     */
+    public void setLikelyDoneMessageId(Long value) {
+        set(26, value);
+    }
+
+    /**
+     * Getter for
+     * <code>public.mail_todo_suggestion.likely_done_message_id</code>.
+     */
+    public Long getLikelyDoneMessageId() {
+        return (Long) get(26);
+    }
+
+    /**
+     * Setter for <code>public.mail_todo_suggestion.likely_done_excerpt</code>.
+     */
+    public void setLikelyDoneExcerpt(String value) {
+        set(27, value);
+    }
+
+    /**
+     * Getter for <code>public.mail_todo_suggestion.likely_done_excerpt</code>.
+     */
+    public String getLikelyDoneExcerpt() {
+        return (String) get(27);
+    }
+
+    /**
+     * Setter for
+     * <code>public.mail_todo_suggestion.mine_checked_message_id</code>.
+     */
+    public void setMineCheckedMessageId(Long value) {
+        set(28, value);
+    }
+
+    /**
+     * Getter for
+     * <code>public.mail_todo_suggestion.mine_checked_message_id</code>.
+     */
+    public Long getMineCheckedMessageId() {
+        return (Long) get(28);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -390,7 +464,7 @@ public class MailTodoSuggestionRecord extends UpdatableRecordImpl<MailTodoSugges
     /**
      * Create a detached, initialised MailTodoSuggestionRecord
      */
-    public MailTodoSuggestionRecord(Long id, Long tenantId, Long userId, Long emailMessageId, String threadKey, String kind, String status, String title, LocalDate dueDate, String evidence, Long issueId, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime decidedAt, Long replyCheckedMessageId, OffsetDateTime waitSince, OffsetDateTime delayedAt, OffsetDateTime autoCompletedAt, Long autoCompleteMessageId, String autoCompleteExcerpt, Long autoClosePrevStatusId, Long autoCloseDoneStatusId, OffsetDateTime answeredAt, Integer replyCheckFailures) {
+    public MailTodoSuggestionRecord(Long id, Long tenantId, Long userId, Long emailMessageId, String threadKey, String kind, String status, String title, LocalDate dueDate, String evidence, Long issueId, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime decidedAt, Long replyCheckedMessageId, OffsetDateTime waitSince, OffsetDateTime delayedAt, OffsetDateTime autoCompletedAt, Long autoCompleteMessageId, String autoCompleteExcerpt, Long autoClosePrevStatusId, Long autoCloseDoneStatusId, OffsetDateTime answeredAt, Integer replyCheckFailures, String likelyDoneKind, OffsetDateTime likelyDoneAt, Long likelyDoneMessageId, String likelyDoneExcerpt, Long mineCheckedMessageId) {
         super(MailTodoSuggestion.MAIL_TODO_SUGGESTION);
 
         setId(id);
@@ -417,6 +491,11 @@ public class MailTodoSuggestionRecord extends UpdatableRecordImpl<MailTodoSugges
         setAutoCloseDoneStatusId(autoCloseDoneStatusId);
         setAnsweredAt(answeredAt);
         setReplyCheckFailures(replyCheckFailures);
+        setLikelyDoneKind(likelyDoneKind);
+        setLikelyDoneAt(likelyDoneAt);
+        setLikelyDoneMessageId(likelyDoneMessageId);
+        setLikelyDoneExcerpt(likelyDoneExcerpt);
+        setMineCheckedMessageId(mineCheckedMessageId);
         resetTouchedOnNotNull();
     }
 }

@@ -3,7 +3,14 @@
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import { acceptMailTodo, dismissMailTodo, listMailTodos, undoMailTodoComplete } from '../../api/mailTodos';
+import {
+  acceptMailTodo,
+  confirmMailTodoDone,
+  dismissMailTodo,
+  keepMailTodoOpen,
+  listMailTodos,
+  undoMailTodoComplete,
+} from '../../api/mailTodos';
 import { handleApiError, isConflictError, isNotFoundError } from '../../lib/api-error';
 import type { MailTodoAcceptRequest, MailTodoListStatus } from '../../types/mailTodo';
 import { issueKeys } from './useIssues';
@@ -15,6 +22,8 @@ export const mailTodoKeys = {
   dismiss: ['mailTodos', 'dismiss'] as const,
   accept: ['mailTodos', 'accept'] as const,
   undo: ['mailTodos', 'undo'] as const,
+  confirm: ['mailTodos', 'confirm'] as const,
+  keep: ['mailTodos', 'keep'] as const,
 };
 
 /**
@@ -28,6 +37,24 @@ export function useMailTodos(status: MailTodoListStatus, options?: { enabled?: b
     refetchInterval: status === 'SUGGESTED' ? 60_000 : false,
     enabled: options?.enabled ?? true,
   });
+}
+
+/**
+ * 진행 중(pending) mutation 의 제안 id 집합 — 훅 다섯 개가 같은 꼴이라 한 곳에 둔다. mutate() 에 넘긴 콜백은 마지막 호출에만 불려서(TanStack Query v5)
+ * 여러 카드를 연달아 누르면 앞 카드의 진행 표시가 풀리지 않는다 — 진행 중 mutation 상태에서 바로 읽는다. 대화상자 밖(뮤테이션 캐시)에서 읽으므로 닫았다
+ * 다시 연 폼도 진행 중으로 보인다(WP-2392 리뷰 후속).
+ *
+ * @param variablesToId mutate 변수에서 제안 id 를 뽑는다
+ */
+function usePendingIds(
+  mutationKey: readonly unknown[],
+  variablesToId: (variables: unknown) => number,
+): ReadonlySet<number> {
+  const ids = useMutationState({
+    filters: { mutationKey, status: 'pending' },
+    select: (m) => variablesToId(m.state.variables),
+  });
+  return new Set(ids);
 }
 
 /** 이미 처리됐거나(409) 없는(404) 제안에 대한 실패인가 — 그러면 화면의 목록이 낡은 것이다. */
@@ -73,11 +100,52 @@ export function useUndoMailTodoComplete() {
 
 /** 되돌리기를 보내는 중인 제안 id 집합 — 카드별 연타 방지. */
 export function useUndoingMailTodoIds(): ReadonlySet<number> {
-  const ids = useMutationState({
-    filters: { mutationKey: mailTodoKeys.undo, status: 'pending' },
-    select: (m) => m.state.variables as number,
+  return usePendingIds(mailTodoKeys.undo, (v) => v as number);
+}
+
+/** 「완료된 듯」 확정 — 이슈를 닫고 목록·이슈 캐시를 갱신한다(WP-2395). 이미 바뀐 건(409/404)은 목록을 갱신한다. */
+export function useConfirmMailTodoDone() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: mailTodoKeys.confirm,
+    mutationFn: (id: number) => confirmMailTodoDone(id),
+    onSuccess: ({ closed }) => {
+      qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+      qc.invalidateQueries({ queryKey: issueKeys.all });
+      toast.success(closed ? '이슈를 닫았습니다' : '이미 닫힌 이슈라 표시만 지웠습니다');
+    },
+    onError: (e) => {
+      handleApiError(e, '완료로 확정하지 못했습니다');
+      if (isStaleMailTodoError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+    },
   });
-  return new Set(ids);
+}
+
+/** 「아직 남음」 — 판정을 걷고 담은 할 일로 돌려놓는다(WP-2395). 이슈는 바꾸지 않으므로 이슈 캐시는 두고 목록만 다시 받는다. */
+export function useKeepMailTodoOpen() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: mailTodoKeys.keep,
+    mutationFn: (id: number) => keepMailTodoOpen(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+      toast.success('담은 할 일로 돌려놓았습니다');
+    },
+    onError: (e) => {
+      handleApiError(e, '되돌리지 못했습니다');
+      if (isStaleMailTodoError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+    },
+  });
+}
+
+/** 확정을 보내는 중인 제안 id 집합 — 카드별 연타 방지. */
+export function useConfirmingMailTodoIds(): ReadonlySet<number> {
+  return usePendingIds(mailTodoKeys.confirm, (v) => v as number);
+}
+
+/** 「아직 남음」을 보내는 중인 제안 id 집합. */
+export function useKeepingMailTodoIds(): ReadonlySet<number> {
+  return usePendingIds(mailTodoKeys.keep, (v) => v as number);
 }
 
 /** 「할 일 아님」 — 목록에서 빠지고 토스트로 알린다. */
@@ -98,13 +166,7 @@ export function useDismissMailTodo() {
 }
 
 export function useAcceptingMailTodoIds(): ReadonlySet<number> {
-  // 「담기」를 보내는 중인 제안 id 집합(WP-2392 리뷰 후속) — 요청 중 대화상자를 닫고 같은 제안을 다시 열면 새 폼의 훅은 처음 상태라, 앞 요청이
-  // 도는 것을 모르고 다시 담아 409 토스트가 성공 토스트 뒤에 붙었다. 대화상자 밖(뮤테이션 캐시)에서 읽어 다시 연 폼도 진행 중으로 보이게 한다.
-  const ids = useMutationState({
-    filters: { mutationKey: mailTodoKeys.accept, status: 'pending' },
-    select: (m) => (m.state.variables as { id: number }).id,
-  });
-  return new Set(ids);
+  return usePendingIds(mailTodoKeys.accept, (v) => (v as { id: number }).id);
 }
 
 /**
@@ -112,9 +174,5 @@ export function useAcceptingMailTodoIds(): ReadonlySet<number> {
  * 여러 카드를 연달아 누르면 앞 카드의 진행 표시가 풀리지 않는다. 진행 중 mutation 상태에서 바로 읽는다.
  */
 export function useDismissingMailTodoIds(): ReadonlySet<number> {
-  const ids = useMutationState({
-    filters: { mutationKey: mailTodoKeys.dismiss, status: 'pending' },
-    select: (m) => m.state.variables as number,
-  });
-  return new Set(ids);
+  return usePendingIds(mailTodoKeys.dismiss, (v) => v as number);
 }

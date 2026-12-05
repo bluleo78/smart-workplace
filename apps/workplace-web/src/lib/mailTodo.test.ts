@@ -2,13 +2,13 @@
 import { describe, expect, it } from 'vitest';
 
 import type { MailTodoKind, MailTodoSuggestion } from '../types/mailTodo';
-import { groupMailTodos, mailTodoDue, sameMailCounts } from './mailTodo';
+import { groupMailTodos, likelyDoneEvidenceHead, likelyDoneLabel, mailTodoDue, sameMailCounts } from './mailTodo';
 
 // 2026-12-05 12:00 KST
 const NOW = new Date('2026-12-05T03:00:00Z');
 
 function todo(id: number, kind: MailTodoKind, messageId: number): MailTodoSuggestion {
-  return { id, kind, status: 'SUGGESTED', title: `t${id}`, dueDate: null, evidence: null, messageId, accountId: 1, subject: null, fromName: null, fromAddress: null, receivedAt: null, mailUrl: '/mail', issueKey: null, createdAt: '2026-12-05T00:00:00Z', delayed: false, autoCompletedAt: null, replyExcerpt: null, replyMailUrl: null, undoable: false };
+  return { id, kind, status: 'SUGGESTED', title: `t${id}`, dueDate: null, evidence: null, messageId, accountId: 1, subject: null, fromName: null, fromAddress: null, receivedAt: null, mailUrl: '/mail', issueKey: null, createdAt: '2026-12-05T00:00:00Z', delayed: false, autoCompletedAt: null, replyExcerpt: null, replyMailUrl: null, undoable: false, likelyDoneKind: null, likelyDoneAt: null, likelyDoneExcerpt: null, likelyDoneMailUrl: null };
 }
 
 describe('mailTodoDue', () => {
@@ -45,5 +45,18 @@ describe('sameMailCounts', () => {
     const m = sameMailCounts([todo(1, 'MY_TASK', 7), todo(2, 'AWAITING_REPLY', 7), todo(3, 'MY_TASK', 8)]);
     expect(m.get(7)).toBe(2);
     expect(m.get(8)).toBe(1);
+  });
+});
+
+describe('likelyDone 문구', () => {
+  it('종류별 배지 문구', () => {
+    expect(likelyDoneLabel('DONE')).toBe('완료된 듯');
+    expect(likelyDoneLabel('CANCELED')).toBe('취소된 듯');
+    expect(likelyDoneLabel('DONE_BY_OTHER')).toBe('완료된 듯(동료 처리)');
+  });
+  it('근거 머리 — 보낸 회신(DONE)·받은 메일(그 밖)', () => {
+    expect(likelyDoneEvidenceHead('DONE')).toBe('보낸 회신:');
+    expect(likelyDoneEvidenceHead('CANCELED')).toBe('받은 메일:');
+    expect(likelyDoneEvidenceHead('DONE_BY_OTHER')).toBe('받은 메일:');
   });
 });

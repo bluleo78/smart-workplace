@@ -20,6 +20,8 @@ import com.workplace.mail.outbound.MailAiMessages.ReplyCheckRequest;
 import com.workplace.mail.outbound.MailAiMessages.ReplyCheckResult;
 import com.workplace.mail.outbound.MailAiMessages.ReplyDraftRequest;
 import com.workplace.mail.outbound.MailAiMessages.ReplyDraftResult;
+import com.workplace.mail.outbound.MailAiMessages.TaskCheckRequest;
+import com.workplace.mail.outbound.MailAiMessages.TaskCheckResult;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.HttpStatusCodeException;
@@ -123,5 +125,13 @@ public class AiAgentMailClient {
    */
   public ReplyCheckResult replyCheck(ReplyCheckRequest req) {
     return post("/mail/reply-check", req, ReplyCheckResult.class);
+  }
+
+  /**
+   * WP-2395 내가 할 일 스레드 판정 → CANCELED·DONE_BY_OTHER·NONE + 근거 인용. 실패는 다른 호출과 같은 예외(503 →
+   * MailAiUnavailableException, 그 외 MailAiException).
+   */
+  public TaskCheckResult taskCheck(TaskCheckRequest req) {
+    return post("/mail/task-check", req, TaskCheckResult.class);
   }
 }

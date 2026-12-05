@@ -25,12 +25,16 @@ import com.workplace.mail.outbound.MailAiMessages.ReplyCheckMail;
 import com.workplace.mail.outbound.MailAiMessages.ReplyCheckRequest;
 import com.workplace.mail.outbound.MailAiMessages.ReplyCheckResult;
 import com.workplace.mail.outbound.MailAiMessages.ReplyCheckTarget;
+import com.workplace.mail.outbound.MailAiMessages.TaskCheckRequest;
+import com.workplace.mail.outbound.MailAiMessages.TaskCheckResult;
+import com.workplace.mail.outbound.MailAiMessages.TaskCheckTarget;
 import com.workplace.mail.outbound.MailAiMessages.TodoItem;
 import com.workplace.mail.outbound.MailChangeNotifier;
 import com.workplace.mail.repository.EmailContentRepository;
 import com.workplace.mail.repository.EmailMessageRepository;
 import com.workplace.mail.repository.EmailMessageRepository.AnalysisContext;
 import com.workplace.mail.repository.MailTodoSuggestionRepository;
+import com.workplace.mail.service.MailTodoWatchGate.Check;
 import com.workplace.mail.util.MailAddresses;
 import com.workplace.mail.util.MailCategoryRules;
 import com.workplace.mail.util.NeedsReplyRules;
@@ -46,6 +50,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -760,49 +766,122 @@ public class MailAnalysisService {
    *     NO_ASSISTANT 는 비서가 없거나 한도 대기라 그 사용자의 남은 판정도 못 하는 것(호출자는 그 사용자의 회차를 끝낸다)
    * @throws RuntimeException LLM·파싱 실패(빈 응답 포함)는 그대로 던진다 — 호출자는 판정 커서를 옮기지 않아 다음 회차가 다시 시도한다
    */
-  public ReplyCheck checkReply(long userId, long messageId, String action, String evidence) {
+  public Check<ReplyCheckResult> checkReply(
+      long userId, long messageId, String action, String evidence) {
+    return check(
+        userId,
+        messageId,
+        AiRunKinds.MAIL_REPLY_CHECK,
+        (ctx, spec) ->
+            new ReplyCheckRequest(
+                new ReplyCheckTarget(action, StringUtils.hasText(evidence) ? evidence : null),
+                checkMail(ctx),
+                spec.agentUserId(),
+                spec.model(),
+                MAX_TURNS,
+                timeouts.timeoutMs(AiCall.MAIL_REPLY_CHECK)),
+        mailClient::replyCheck,
+        ReplyCheckResult::verdict,
+        "답장 판정 응답이 비었습니다");
+  }
+
+  /**
+   * WP-2395 내가 할 일 스레드 판정 — 내 할 일(action·evidence)이 스레드의 새 메일 한 통(messageId)으로 이미 끝났는지·취소됐는지
+   * (CANCELED·DONE_BY_OTHER·NONE) ai-agent 에 묻는다. 준비 조건·비서 해석·한도 대기·본문 상한·빈 응답 예외는 {@link
+   * #checkReply} 와 같다.
+   *
+   * @return 판정 결과 — CHECKED 면 result 가 있다. NOT_READY·NO_ASSISTANT 는 AI 를 부르지 않았다
+   * @throws RuntimeException LLM·파싱 실패(빈 응답 포함)는 그대로 던진다
+   */
+  public Check<TaskCheckResult> checkTask(
+      long userId, long messageId, String action, String evidence) {
+    return check(
+        userId,
+        messageId,
+        AiRunKinds.MAIL_TASK_CHECK,
+        (ctx, spec) ->
+            new TaskCheckRequest(
+                new TaskCheckTarget(action, StringUtils.hasText(evidence) ? evidence : null),
+                checkMail(ctx),
+                spec.agentUserId(),
+                spec.model(),
+                MAX_TURNS,
+                timeouts.timeoutMs(AiCall.MAIL_TASK_CHECK)),
+        mailClient::taskCheck,
+        TaskCheckResult::verdict,
+        "할 일 판정 응답이 비었습니다");
+  }
+
+  /**
+   * 판정 호출 공통 본문 — 준비 조건·비서를 보고(못 하면 AI 를 부르지 않는 Check), 요청을 만들어 한도 대기 보호 안에서 호출한다. 판정 값이 빈 응답은 예외로
+   * 던져 호출자가 판정 커서를 옮기지 않게 한다.
+   *
+   * @param buildReq 맥락·비서로 ai-agent 요청을 만든다
+   * @param send ai-agent 호출
+   * @param verdictOf 결과의 판정 값 — null 이면 빈 응답으로 본다
+   * @param emptyMessage 빈 응답 예외 문구
+   */
+  private <Q, R> Check<R> check(
+      long userId,
+      long messageId,
+      String kind,
+      BiFunction<AnalysisContext, AssistantSpec, Q> buildReq,
+      Function<Q, R> send,
+      Function<R, String> verdictOf,
+      String emptyMessage) {
+    CheckPrep prep = prepareCheck(userId, messageId, kind);
+    if (prep.status() != ReplyCheckStatus.CHECKED) {
+      return new Check<>(prep.status(), null);
+    }
+    AnalysisContext ctx = prep.ctx();
+    AssistantSpec spec = prep.spec();
+    Q req = buildReq.apply(ctx, spec);
+    R r =
+        limitGuard.call(
+            spec,
+            () -> AiRunScope.call(runContext(ctx, Started.BACKGROUND), () -> send.apply(req)));
+    if (r == null || verdictOf.apply(r) == null) {
+      throw new MailAiException(emptyMessage, null);
+    }
+    return new Check<>(ReplyCheckStatus.CHECKED, r);
+  }
+
+  /** 판정 호출 준비 결과 — status 가 CHECKED 면 ctx·spec 이 있고, 아니면 부르지 않는다. */
+  private record CheckPrep(ReplyCheckStatus status, AnalysisContext ctx, AssistantSpec spec) {}
+
+  /**
+   * 판정 호출 공통 준비 — 메일 맥락을 읽고 준비 조건(사본·본문·계정 AI)과 비서(개인→공통, 한도 대기면 기록하고 건너뜀)를 본다. 준비 조건을 비서 해석보다 먼저
+   * 본다 — AI 를 끈 계정은 비서가 없거나 한도 대기여도 그 사용자 전체를 멈추지 않는다.
+   */
+  private CheckPrep prepareCheck(long userId, long messageId, String kind) {
     AnalysisContext ctx = readContext(userId, messageId);
-    // 준비 조건을 비서 해석보다 먼저 본다 — AI 를 끈 계정은 비서가 없거나 한도 대기여도 그 사용자 전체를 멈추지 않는다
     if (!todoExtractReady(ctx)) {
-      return ReplyCheck.NOT_READY;
+      return new CheckPrep(ReplyCheckStatus.NOT_READY, ctx, null);
     }
     AssistantSpec spec =
         limitGuard
             .specOrSkip(
-                assistantResolver.resolution(userId),
-                AiRunKinds.MAIL_REPLY_CHECK,
-                runContext(ctx, Started.BACKGROUND))
+                assistantResolver.resolution(userId), kind, runContext(ctx, Started.BACKGROUND))
             .orElse(null);
     if (spec == null) {
-      return ReplyCheck.NO_ASSISTANT; // 비서 미설정 또는 한도 대기 — 커서를 옮기지 않고 다음 회차로
+      // 비서 미설정 또는 한도 대기 — 커서를 옮기지 않고 다음 회차로
+      return new CheckPrep(ReplyCheckStatus.NO_ASSISTANT, ctx, null);
     }
+    return new CheckPrep(ReplyCheckStatus.CHECKED, ctx, spec);
+  }
+
+  /**
+   * 판정에 싣는 메일 — 새로 쓴 본문 앞 {@link #REPLY_CHECK_BODY_MAX}자. ai-agent 는 발신 주소를 비울 수 없게 받아, 주소 없는 메일도
+   * 판정이 늘 400 으로 막혀 같은 메일에서 멈추지 않게 자리표시를 넣는다.
+   */
+  private ReplyCheckMail checkMail(AnalysisContext ctx) {
     String body = nz(newBody(ctx));
-    // ai-agent 는 발신 주소를 비울 수 없게 받는다 — 주소 없는 메일도 판정이 늘 400 으로 막혀 같은 답장에서 멈추지 않게 자리표시를 넣는다
     String from = StringUtils.hasText(ctx.fromAddress()) ? ctx.fromAddress() : "(알 수 없음)";
-    ReplyCheckRequest req =
-        new ReplyCheckRequest(
-            new ReplyCheckTarget(action, StringUtils.hasText(evidence) ? evidence : null),
-            new ReplyCheckMail(
-                ctx.fromName(),
-                from,
-                ctx.subject(),
-                body.length() > REPLY_CHECK_BODY_MAX
-                    ? Texts.headUtf16(body, REPLY_CHECK_BODY_MAX)
-                    : body),
-            spec.agentUserId(),
-            spec.model(),
-            MAX_TURNS,
-            timeouts.timeoutMs(AiCall.MAIL_REPLY_CHECK));
-    ReplyCheckResult r =
-        limitGuard.call(
-            spec,
-            () ->
-                AiRunScope.call(
-                    runContext(ctx, Started.BACKGROUND), () -> mailClient.replyCheck(req)));
-    if (r == null || r.verdict() == null) {
-      throw new MailAiException("답장 판정 응답이 비었습니다", null);
-    }
-    return new ReplyCheck(ReplyCheckStatus.CHECKED, r);
+    return new ReplyCheckMail(
+        ctx.fromName(),
+        from,
+        ctx.subject(),
+        body.length() > REPLY_CHECK_BODY_MAX ? Texts.headUtf16(body, REPLY_CHECK_BODY_MAX) : body);
   }
 
   /** WP-2394 {@link #checkReply} 결과 종류. */
@@ -813,17 +892,6 @@ public class MailAnalysisService {
     NOT_READY,
     /** 사용자 쪽 사정(비서 없음·한도 대기)으로 지금은 판정하지 못한다 — 부르지 않았다. */
     NO_ASSISTANT
-  }
-
-  /**
-   * WP-2394 {@link #checkReply} 결과 — 판정했으면(CHECKED) result 가 있고, 아니면 null.
-   *
-   * @param status 결과 종류
-   * @param result ai-agent 판정(CHECKED 일 때만)
-   */
-  public record ReplyCheck(ReplyCheckStatus status, ReplyCheckResult result) {
-    static final ReplyCheck NOT_READY = new ReplyCheck(ReplyCheckStatus.NOT_READY, null);
-    static final ReplyCheck NO_ASSISTANT = new ReplyCheck(ReplyCheckStatus.NO_ASSISTANT, null);
   }
 
   /** WP-2393 본문 적재 직후 훅이 집는 보낸 메일의 범위(일) — 그보다 오래된 보낸 메일은 백필이 맡는다. */

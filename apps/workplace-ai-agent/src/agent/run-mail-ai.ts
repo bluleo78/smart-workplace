@@ -16,6 +16,8 @@ import {
   parsePersonalAnalysisJson,
   parseReplyCheck,
   type ReplyCheckResult,
+  parseTaskCheck,
+  type TaskCheckResult,
   type MailTodo,
   type LearnCategoryResult,
 } from './mail-parser.js';
@@ -28,6 +30,7 @@ import {
   MAIL_ISSUE_DRAFT_PROMPT,
   MAIL_LEARN_CATEGORY_PROMPT,
   MAIL_REPLY_CHECK_PROMPT,
+  MAIL_TASK_CHECK_PROMPT,
   MAIL_REPLY_DRAFT_PROMPT,
 } from './mail-system-prompt.js';
 import { DEFAULT_MODEL } from './model-defaults.js';
@@ -545,4 +548,31 @@ export function buildReplyCheckUserMessage(input: ReplyCheckInput): string {
 export async function runMailReplyCheck(input: ReplyCheckInput, deps: RunAgentDeps): Promise<ReplyCheckResult> {
   const text = await runText(MAIL_REPLY_CHECK_PROMPT, buildReplyCheckUserMessage(input), input, deps, 'mail-reply-check');
   return parseReplyCheck(text);
+}
+
+// ───────────────────────────── WP-2395 내가 할 일 스레드 새 메일 판정 ─────────────────────────────
+
+/** 할 일 판정 입력 — 담은 할 일(action·근거)과 같은 스레드에 새로 온 메일. 본문은 앞 4000자만 쓴다(라우트 zod 도 자른다). */
+export interface TaskCheckInput extends BaseConfig {
+  task: { action: string; evidence?: string | null };
+  mail: { fromName?: string | null; fromAddress: string; subject?: string | null; body: string };
+}
+
+/** 판정 user message — [할 일]·([할 일 근거])·[새 메일 보낸 사람]·([새 메일 제목])·[새 메일 본문]. 한 줄 값은 접어 가짜 블록 줄을 막는다. */
+export function buildTaskCheckUserMessage(input: TaskCheckInput): string {
+  const lines = [`[할 일] ${oneLine(input.task.action)}`];
+  const evidence = oneLine(input.task.evidence);
+  if (evidence) lines.push(`[할 일 근거] ${evidence}`);
+  const name = oneLine(input.mail.fromName);
+  lines.push(`[새 메일 보낸 사람] ${name ? `${name} <${oneLine(input.mail.fromAddress)}>` : oneLine(input.mail.fromAddress)}`);
+  const subject = oneLine(input.mail.subject);
+  if (subject) lines.push(`[새 메일 제목] ${subject}`);
+  lines.push('[새 메일 본문]', input.mail.body);
+  return lines.join('\n');
+}
+
+/** 내가 할 일 스레드 새 메일 판정 — 도구 없이 1회 실행. */
+export async function runMailTaskCheck(input: TaskCheckInput, deps: RunAgentDeps): Promise<TaskCheckResult> {
+  const text = await runText(MAIL_TASK_CHECK_PROMPT, buildTaskCheckUserMessage(input), input, deps, 'mail-task-check');
+  return parseTaskCheck(text);
 }

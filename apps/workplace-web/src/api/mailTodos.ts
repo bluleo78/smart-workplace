@@ -1,5 +1,5 @@
 // 메일 할 일 제안(WP-2392) API. baseURL '/api/v1' 가 client 에 포함.
-import type { MailTodoAcceptRequest, MailTodoList, MailTodoListStatus } from '../types/mailTodo';
+import type { MailTodoAcceptRequest, MailTodoConfirmDoneResponse, MailTodoList, MailTodoListStatus } from '../types/mailTodo';
 import { client } from './client';
 
 /** 내 제안 목록 — status 별. */
@@ -17,6 +17,17 @@ export async function acceptMailTodo(id: number, body: MailTodoAcceptRequest): P
 /** 자동 완료를 되돌려 이슈를 다시 연다(204, 이미 상태가 바뀌었으면 409). */
 export async function undoMailTodoComplete(id: number): Promise<void> {
   await client.post(`/mail/todo-suggestions/${id}/undo-complete`);
+}
+
+/** 「완료된 듯」 판정을 사람이 확정해 이슈를 닫는다(200 {closed} — 이미 닫혀 있었으면 false, 이미 상태가 바뀌었으면 409). */
+export async function confirmMailTodoDone(id: number): Promise<MailTodoConfirmDoneResponse> {
+  const { data } = await client.post<MailTodoConfirmDoneResponse>(`/mail/todo-suggestions/${id}/confirm-done`);
+  return data;
+}
+
+/** 「완료된 듯」 판정을 걷고 담은 할 일로 돌려놓는다(204). */
+export async function keepMailTodoOpen(id: number): Promise<void> {
+  await client.post(`/mail/todo-suggestions/${id}/keep-open`);
 }
 
 /** 「할 일 아님」 처리(204). */

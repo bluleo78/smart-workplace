@@ -79,6 +79,9 @@ public enum AiCall {
   /** 메일 회신 대기 답장 판정(백그라운드 감시, WP-2394). */
   MAIL_REPLY_CHECK("MAIL_REPLY_CHECK", Duration.ofSeconds(60)),
 
+  /** 메일 내가 할 일 스레드 판정 — 이미 끝났거나 취소됐는지(백그라운드 감시, WP-2395). */
+  MAIL_TASK_CHECK("MAIL_TASK_CHECK", Duration.ofSeconds(60)),
+
   /** 메일 → 이슈 초안. */
   MAIL_ISSUE_DRAFT("MAIL_ISSUE_DRAFT", Duration.ofSeconds(60)),
 
