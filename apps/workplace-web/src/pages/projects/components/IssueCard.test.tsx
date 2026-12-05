@@ -56,8 +56,9 @@ it('SUBTASK 카드는 키 옆에 └ 부모 키를 보이고 부모 칩은 따�
   expect(screen.queryByTestId('issue-card-12-epic')).not.toBeInTheDocument();
 });
 
-// #234(E2E 에서 이관) — 우선순위 막대는 이름(우선순위 높음)을 가진 그림이고, 카드 전면 링크(상세 보기)가 담당자 자리까지 덮는다.
-it('우선순위 막대는 「우선순위 높음」 이름을 갖고, 담당자 영역이 전면 상세 링크 아래에 있다', () => {
+// #234(E2E 에서 이관) — 우선순위 막대는 이름(우선순위 높음)을 가진 그림이고, 카드 전면 링크(상세 보기)는 이슈 상세 주소를 가리킨다.
+// 덮개가 담당자 자리까지 덮는지(좌표 클릭)는 jsdom 이 잴 수 없어 여기서 보지 않는다.
+it('우선순위 막대는 「우선순위 높음」 이름을 갖고, 카드 전면 상세 링크가 이슈 상세 주소를 가리킨다', () => {
   const issue = createIssue({ number: 7, title: '로그인 버그', status: 'IN_PROGRESS', priority: 'HIGH' });
 
   renderWithProviders(<IssueCard projectKey="WP" issue={issue} />);

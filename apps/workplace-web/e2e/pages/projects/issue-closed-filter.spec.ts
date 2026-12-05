@@ -101,9 +101,10 @@ test.describe('이슈 목록 — 완료일 기간 필터', () => {
   // 왜: 「초기화」 가 막대 맨 끝(뷰 전환 뒤)에 있어, 1280 폭에서 완료일 칩만 걸어도 줄이 넘쳐 그것만 아랫줄 왼쪽으로 떨어졌다(WP-931).
   //     빠른 필터 칩(WP-1020)은 기본 칩이 다섯 개라 좁은 폭에선 넘친다 — 꺾지 않고 칩 묶음만 가로 스크롤하며(WP-1355),
   //     「필터 지우기」 는 칩 스크롤 밖(clear 슬롯)에 고정돼 늘 보이고, 넘친 칩은 오른쪽 페이드가 알린다.
-  //     같은 폭의 더 약한 조합(1280·1024 의 「지난 주」 칩 하나)은 가장 긴 조합이 같은 단언으로 더 엄격하게 지켜 뺐다(WP-2431).
+  //     같은 폭의 더 약한 조합(1280 의 「지난 주」 칩 하나)은 가장 긴 조합이 같은 단언으로 더 엄격하게 지켜 뺐다(WP-2431).
   //     폭마다 goto 하면 부하 속 커밋 훅에서 30초 한도를 넘었다(WP-1648) — 조합마다 goto 한 번에 폭은 setViewportSize 로 바꿔 본다.
-  async function expectClearInsideFilterLine(page: import('@playwright/test').Page) {
+  //     넘치지 않으면 페이드가 없는 갈래는 「지난 주」 칩 하나 조합을 1024 로 줄여 expectOverflow=false 로 못박아 본다(WP-2431 리뷰 후속).
+  async function expectClearInsideFilterLine(page: import('@playwright/test').Page, expectOverflow?: boolean) {
     const main = page.getByTestId('issue-filter-main');
     // 폭을 바꾼 직후 레이아웃(ResizeObserver 로 정하는 페이드 포함)이 안정될 때까지 같은 판정을 다시 한다.
     await expect(async () => {
@@ -120,15 +121,20 @@ test.describe('이슈 목록 — 완료일 기간 필터', () => {
         const sc = el.parentElement!;
         return sc.scrollWidth > sc.clientWidth + 1;
       });
-      await expect(main.getByTestId('filter-line-chips-fade')).toHaveCount(overflow ? 1 : 0);
+      if (expectOverflow !== undefined) expect(overflow).toBe(expectOverflow);
+      // 안쪽 단언은 짧게(500ms) 기다린다 — 기본 대기(5초)면 바깥 toPass 의 5초를 한 번에 다 써 overflow 를 다시 재지 못한다.
+      await expect(main.getByTestId('filter-line-chips-fade')).toHaveCount(overflow ? 1 : 0, { timeout: 500 });
     }).toPass({ timeout: 5_000 });
   }
-  test('필터 줄 — 긴 칩·키워드를 걸어도 「필터 지우기」 는 줄 안에 보이고 칩 묶음은 한 줄이다(1440 · 지난 주 + 키워드)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  test('필터 줄 — 긴 칩·키워드를 걸어도 「필터 지우기」 는 줄 안에 보이고 칩 묶음은 한 줄이다(1440 → 1024 · 지난 주 + 키워드)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await setup(page);
     await page.setViewportSize({ width: 1440, height: 800 });
     await page.goto(`/projects/${KEY}?closedIn=last-week&q=abc`);
     await expect(page.getByTestId('issue-row-7')).toBeVisible(FIRST_LOAD);
     await expectClearInsideFilterLine(page);
+    // 좁은 폭에서도 칩 하나는 넘치지 않는다 — 페이드 없는 갈래를 1024 에서 본다.
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await expectClearInsideFilterLine(page, false);
   });
   test('필터 줄 — 가장 긴 조합(우선순위 + 완료일 범위 + 키워드)에서도 「필터 지우기」 는 줄 안에 보이고 칩 묶음은 한 줄이다(1280 → 1024)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await setup(page);
@@ -157,7 +163,7 @@ test.describe('이슈 목록 — 완료일 기간 필터', () => {
         }).length;
       });
       expect(hidden).toBe(0);
-      await expect(main.getByTestId('filter-line-chips-fade')).toHaveCount(0);
+      await expect(main.getByTestId('filter-line-chips-fade')).toHaveCount(0, { timeout: 500 });
       // 「더 보기」 가 실제로 그 자리의 맨 위 요소다(흐림·다른 요소에 덮이지 않는다)
       const covered = await main.getByTestId('quick-filter-more').evaluate((el) => {
         const r = el.getBoundingClientRect();
