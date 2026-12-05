@@ -3,7 +3,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { cpSync, mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, statSync, existsSync, readdirSync, chmodSync, symlinkSync, utimesSync, rmSync, realpathSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, statSync, existsSync, readdirSync, chmodSync, symlinkSync, utimesSync, lutimesSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -4237,4 +4237,254 @@ test('gw-heartbeat-turn: 숫자 아닌 인자·파일 없음·이슈 키 형식 
   // ps 표에 없는 세션(죽음)의 파일은 건너뛴다.
   putHb(777, 'WP-5\n0\n');
   assert.deepEqual(runTurn(['777']), { status: 0, calls: [] });
+});
+
+// WP-2421: gw_dir_lock 넘겨받기 — 낡은 판단으로 산 잠금을 지우지 않고 한 번에 한 대기자만 잡는다.
+function dirLockSh(script, args, extra = {}, shell = 'sh') {
+  return spawnSync(shell, ['-c', `. "$1/gw-lib.sh"; ${script}`, shell, scripts, ...args], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: home },
+    ...extra,
+  });
+}
+
+function dirLockFixture(owner) {
+  const dir = mkdtempSync(join(tmpdir(), 'gw-dirlock-'));
+  const lock = join(dir, 'L');
+  mkdirSync(lock);
+  if (owner !== undefined) writeFileSync(join(lock, 'owner'), `${owner}\n`);
+  return { dir, lock };
+}
+
+// 이미 끝난 자식 프로세스의 pid — 「죽은 주인」을 999999 같은 짐작 대신 쓰기 직전에 실제로 죽은 pid 로 만든다(kill -0 이 실패하는지 확인)
+function deadPid() {
+  for (;;) {
+    const { pid } = spawnSync('true');
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return String(pid);
+    }
+  }
+}
+
+// 넘겨받기 표지(<잠금>.tk-<주인 값>)가 하나도 남지 않았는지
+function markersLeft(lock) {
+  return readdirSync(dirname(lock)).filter((n) => n.startsWith(`${basename(lock)}.tk-`));
+}
+
+// 마지막으로 바뀐 시각을 2분 전으로 — 「1분 넘음」 판정을 태운다
+// 링크면 링크 자신의 시각을 바꾼다(lutimes — 일반 파일·폴더에는 utimes 와 같다)
+function backdateTwoMinutes(path) {
+  const old = new Date(Date.now() - 120_000);
+  lutimesSync(path, old, old);
+}
+
+// 여러 프로세스가 동시에 gw_dir_lock 을 잡게 하고 잡은 동안의 기록(+ 잡음, - 풂)을 돌려준다 — 겹치면 ++ 가 나온다
+async function runLockers(lock, dir, n = 8) {
+  const log = join(dir, 'log');
+  writeFileSync(log, '');
+  const script = '. "$1/gw-lib.sh"; gw_dir_lock "$2" 100 && { printf + >> "$3"; sleep 0.1; printf - >> "$3"; }';
+  await Promise.all(Array.from({ length: n }, () =>
+    new Promise((resolve) => {
+      spawn('sh', ['-c', script, 'sh', scripts, lock, log], { env: { PATH: process.env.PATH, HOME: home } }).on('close', resolve);
+    }),
+  ));
+  return readFileSync(log, 'utf8');
+}
+
+test('dirLock_takeoverKeepsALiveLockSeenAsDead: 처음 본 값과 owner 가 달라졌으면 지우지 않는다', () => {
+  const dead = deadPid();
+  const { lock } = dirLockFixture(process.pid);
+  const r = dirLockSh('gw_dir_lock_takeover "$2" "$3"', [lock, dead]);
+  assert.equal(r.status, 1);
+  assert.equal(readFileSync(join(lock, 'owner'), 'utf8').trim(), String(process.pid));
+  assert.deepEqual(markersLeft(lock), []);
+});
+
+test('dirLock_takeoverRemovesTheSameDeadLock: 같은 값이면 지우고 넘겨받기 표지도 푼다', () => {
+  const dead = deadPid();
+  const { lock } = dirLockFixture(dead);
+  const r = dirLockSh('gw_dir_lock_takeover "$2" "$3"', [lock, dead]);
+  assert.equal(r.status, 0);
+  assert.equal(existsSync(lock), false);
+  assert.deepEqual(markersLeft(lock), []);
+});
+
+test('dirLock_staleTakeoverIsCleared: 키 없이 1분 넘은 넘겨받기 표지는 치우고, 방금 것이면 물러난다', () => {
+  const dead = deadPid();
+  const stale = dirLockFixture(dead);
+  mkdirSync(`${stale.lock}.tk-${dead}`);
+  backdateTwoMinutes(`${stale.lock}.tk-${dead}`);
+  assert.equal(dirLockSh('gw_dir_lock_takeover "$2" "$3"', [stale.lock, dead]).status, 0);
+  assert.equal(existsSync(stale.lock), false);
+  const fresh = dirLockFixture(dead);
+  mkdirSync(`${fresh.lock}.tk-${dead}`);
+  assert.equal(dirLockSh('gw_dir_lock_takeover "$2" "$3"', [fresh.lock, dead]).status, 1);
+  assert.equal(existsSync(fresh.lock), true);
+});
+
+test('dirLock_concurrentTakeoverOnlyOneHolds: 죽은 주인 잠금을 여럿이 동시에 넘겨받아도 겹쳐 잡지 않는다', async () => {
+  const dead = deadPid();
+  const { dir, lock } = dirLockFixture(dead);
+  const text = await runLockers(lock, dir);
+  assert.match(text, /^(\+-)+$/);
+  assert.equal(text.length, 16);
+});
+
+test('dirLock_takeoverOwnerlessRespectsOneMinute: 주인 없는 잠금은 1분 넘게 그대로일 때만 넘겨받는다', () => {
+  const { lock } = dirLockFixture();
+  assert.equal(dirLockSh('gw_dir_lock_takeover "$2" ""', [lock]).status, 1);
+  assert.equal(existsSync(lock), true);
+  backdateTwoMinutes(lock);
+  assert.equal(dirLockSh('gw_dir_lock_takeover "$2" ""', [lock]).status, 0);
+  assert.equal(existsSync(lock), false);
+  assert.deepEqual(markersLeft(lock), []);
+});
+
+test('dirLock_leadingZeroTriesWaitsWithoutArithmeticError: 앞자리 0 횟수를 10진수로 읽고 숫자 아님은 0 으로 본다', () => {
+  for (const shell of ['sh', 'bash']) {
+    const { lock } = dirLockFixture(process.pid);
+    const run = (tries) => {
+      const t0 = Date.now();
+      const r = dirLockSh(`gw_dir_lock "$2" ${tries}`, [lock], { timeout: 10000 }, shell);
+      return { r, ms: Date.now() - t0 };
+    };
+    const zero = run('08');
+    assert.equal(zero.r.status, 1, shell);
+    assert.equal(zero.r.stderr, '', shell);
+    assert.ok(zero.ms >= 700, `${shell} ${zero.ms}ms`);
+    const abc = run('abc');
+    assert.equal(abc.r.status, 1, shell);
+    assert.equal(abc.r.stderr, '', shell);
+  }
+});
+
+test('dirLock_takeoverOfAlreadyRemovedLockReturnsZero: 이미 풀려 없는 잠금은 바쁨이 아니라 0 으로 돌려준다', () => {
+  const dead = deadPid();
+  const dir = mkdtempSync(join(tmpdir(), 'gw-dirlock-'));
+  const lock = join(dir, 'L');
+  const r = dirLockSh('gw_dir_lock_takeover "$2" "$3"', [lock, dead]);
+  assert.equal(r.status, 0);
+  assert.equal(existsSync(lock), false);
+  assert.deepEqual(markersLeft(lock), []);
+});
+
+test('dirLock_staleNonDirectoryLockPathIsTakenOverWithoutSpinning: 잠금 자리에 1분 넘은 일반 파일이 있으면 헛돌지 않고 지운 뒤 잡는다', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gw-dirlock-'));
+  const lock = join(dir, 'L');
+  writeFileSync(lock, '');
+  backdateTwoMinutes(lock);
+  // 옛 판정(폴더 없음 = 이미 풀림)이면 mkdir 실패 → 넘겨받기 0 → 다시 mkdir 실패로 끝없이 돈다 — 제한 시간으로 잡아낸다
+  const r = dirLockSh('gw_dir_lock "$2" && [ -d "$2" ]', [lock], { timeout: 5_000 });
+  assert.equal(r.error, undefined);
+  assert.equal(r.status, 0);
+  assert.deepEqual(markersLeft(lock), []);
+});
+
+test('dirLock_takeoverMarkerOfDeadHolderIsClearedAtOnce: 넘겨받기 표지를 쥔 쪽이 죽었으면 1분을 기다리지 않고 바로 치운다', () => {
+  const dead = deadPid();
+  const { lock } = dirLockFixture(dead);
+  mkdirSync(`${lock}.tk-${dead}`);
+  writeFileSync(join(`${lock}.tk-${dead}`, 'owner'), `${dead}\n`);
+  assert.equal(dirLockSh('gw_dir_lock_takeover "$2" "$3"', [lock, dead]).status, 0);
+  assert.equal(existsSync(lock), false);
+  assert.deepEqual(markersLeft(lock), []);
+});
+
+test('dirLock_takeoverMarkerOfLiveHolderIsKeptEvenWhenOld: 넘겨받기 표지를 쥔 쪽이 살아 있으면 오래돼도(멈춤·잠자기) 치우지 않는다', () => {
+  const dead = deadPid();
+  const { lock } = dirLockFixture(dead);
+  mkdirSync(`${lock}.tk-${dead}`);
+  writeFileSync(join(`${lock}.tk-${dead}`, 'owner'), `${process.pid}\n`);
+  backdateTwoMinutes(`${lock}.tk-${dead}`);
+  assert.equal(dirLockSh('gw_dir_lock_takeover "$2" "$3"', [lock, dead]).status, 1);
+  assert.equal(existsSync(lock), true);
+  assert.equal(readFileSync(join(`${lock}.tk-${dead}`, 'owner'), 'utf8').trim(), String(process.pid));
+});
+
+test('dirLock_takeoverRechecksTheOwnerIsStillDead: 죽었다고 본 주인이 넘겨받기 안에서 다시 보니 살아 있으면 지우지 않는다', () => {
+  const { lock } = dirLockFixture(process.pid);
+  assert.equal(dirLockSh('gw_dir_lock_takeover "$2" "$3"', [lock, String(process.pid)]).status, 1);
+  assert.equal(readFileSync(join(lock, 'owner'), 'utf8').trim(), String(process.pid));
+  assert.deepEqual(markersLeft(lock), []);
+});
+
+test('dirLock_staleBrokenSymlinkLockPathIsTakenOver: 잠금 자리에 1분 넘은 끊어진 링크가 있으면 지운 뒤 잡는다', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gw-dirlock-'));
+  const lock = join(dir, 'L');
+  symlinkSync(join(dir, 'nowhere'), lock);
+  backdateTwoMinutes(lock);
+  const r = dirLockSh('gw_dir_lock "$2" && [ -d "$2" ]', [lock], { timeout: 5_000 });
+  assert.equal(r.error, undefined);
+  assert.equal(r.status, 0);
+});
+
+test('dirLock_triesWithSurroundingSpacesStillWait: 횟수 앞뒤 공백은 떼고 그만큼 기다린다', () => {
+  const { lock } = dirLockFixture(process.pid);
+  const t0 = Date.now();
+  const r = dirLockSh('gw_dir_lock "$2" " 3 "', [lock]);
+  assert.equal(r.status, 1);
+  assert.equal(r.stderr, '');
+  assert.ok(Date.now() - t0 >= 250, `${Date.now() - t0}ms`);
+});
+
+test('dirLock_concurrentTakeoverWithDeadMarkerHolderOnlyOneHolds: 넘겨받기 표지를 쥔 쪽이 죽은 채 남아도 여럿 중 한쪽씩만 잡는다', async () => {
+  const dead = deadPid();
+  const holder = deadPid();
+  const { dir, lock } = dirLockFixture(dead);
+  mkdirSync(`${lock}.tk-${dead}`);
+  writeFileSync(join(`${lock}.tk-${dead}`, 'owner'), `${holder}\n`);
+  const text = await runLockers(lock, dir);
+  assert.match(text, /^(\+-)+$/);
+  assert.equal(text.length, 16);
+});
+
+test('dirLock_selfKeyStaysAliveAfterReturn: gw_self_key 가 담은 키는 부른 셸이 살아 있는 동안 산 것으로 보인다', () => {
+  const r = dirLockSh('gw_self_key; sleep 0.3; if gw_owner_alive "$_gw_self_key"; then echo alive; else echo dead; fi', [], {
+    timeout: 10000,
+  });
+  assert.equal(r.stdout.trim(), 'alive');
+  const sub = dirLockSh('( gw_self_key; sleep 0.3; if gw_owner_alive "$_gw_self_key"; then echo alive; else echo dead; fi )', [], {
+    timeout: 10000,
+  });
+  assert.equal(sub.stdout.trim(), 'alive');
+});
+
+test('dirLock_takeoverMarkerKeyIsAliveWhileHeld: 넘겨받기 함수가 표지에 적은 키는 쥔 동안 산 것이라 둘째 대기자가 빼앗지 않는다', () => {
+  const dead = deadPid();
+  const { lock } = dirLockFixture(dead);
+  // 표지 안의 재확인(gw_owner_stale 잠금 경로) 때, 첫째가 표지를 쥔 채로 따로 띄운 sh(둘째 대기자)가 같은 잠금을 넘겨받으려 한다 —
+  // 표지 키가 산 것이면 둘째는 바쁨(1)으로 물러나야 한다.
+  const script = [
+    'gw_owner_stale() {',
+    '  if [ "$1" = "$L" ]; then',
+    '    k=$(cat "$L.tk-$2/owner")',
+    '    if gw_owner_alive "$k"; then echo marker-alive; else echo marker-dead; fi',
+    '    if sh -c \'. "$1/gw-lib.sh"; gw_dir_lock_takeover "$2" "$3"\' sh "$LIB" "$L" "$2"; then echo second-took; else echo second-backed-off; fi',
+    '    ! gw_owner_alive "$2"',
+    // 표지 쪽 판정은 원래 gw_owner_stale 과 같게 — 둘째 대기자가 표지 주인을 보는 길
+    '  elif [ -n "$2" ]; then',
+    '    ! gw_owner_alive "$2"',
+    '  else',
+    '    gw_older_than_1min "$1"',
+    '  fi',
+    '}',
+    'LIB="$1"',
+    'L="$2"',
+    'gw_dir_lock_takeover "$L" "$3"; echo "rc=$?"',
+  ].join('\n');
+  const r = dirLockSh(script, [lock, dead], { timeout: 10000 });
+  assert.equal(r.stdout.trim().split('\n').join(' '), 'marker-alive second-backed-off rc=0');
+  assert.equal(existsSync(lock), false);
+  assert.deepEqual(markersLeft(lock), []);
+});
+
+test('dirLock_selfPidIsTheSubshellsOwn: 하위 셸 안의 넘겨받기 표지 주인은 바깥 셸이 아닌 그 하위 셸이다', () => {
+  const r = dirLockSh('( echo "$(gw_self_pid) $$" ); true', []);
+  const [self, outer] = r.stdout.trim().split(' ');
+  assert.notEqual(self, outer);
+  const top = dirLockSh('echo "$(gw_self_pid) $$"', []);
+  const [a, b] = top.stdout.trim().split(' ');
+  assert.equal(a, b);
 });
