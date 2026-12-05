@@ -742,14 +742,18 @@ test('workflowGraph_dragBottomToTopHandle_offset0And8_addsEdge', { tag: '@input'
   const topOf = (name: string) => page.locator('.react-flow__node').filter({ hasText: name }).locator('[data-handleid="s-top"]')
   const handles = [bottomOf('review'), topOf('other'), bottomOf('second'), topOf('third')]
   await expect(handles[0]).toBeVisible()
-  // 처음 맞춤(애니메이션)이 끝나 손잡이 좌표가 가라앉은 뒤에 잰다 — 이동 도중 좌표로 끌면 가끔 빗나간다
-  let previous = ''
-  await expect.poll(async () => {
-    const now = JSON.stringify(await Promise.all(handles.map((handle) => handle.boundingBox())))
-    const settled = now === previous
-    previous = now
-    return settled
-  }, { intervals: [200] }).toBe(true)
+  // 손잡이 좌표가 가라앉을 때까지(연달아 잰 두 값이 같을 때까지) 기다린다 — 이동 도중 좌표로 끌면 가끔 빗나간다
+  const waitHandlesSettled = async () => {
+    let previous = ''
+    await expect.poll(async () => {
+      const now = JSON.stringify(await Promise.all(handles.map((handle) => handle.boundingBox())))
+      const settled = now === previous
+      previous = now
+      return settled
+    }, { intervals: [200] }).toBe(true)
+  }
+  // 처음 맞춤(애니메이션)이 끝난 뒤에 첫 쌍을 끈다
+  await waitHandlesSettled()
   const drag = async (from: Locator, to: Locator, offset: number) => {
     const a = (await from.boundingBox())!
     const b = (await to.boundingBox())!
@@ -759,6 +763,8 @@ test('workflowGraph_dragBottomToTopHandle_offset0And8_addsEdge', { tag: '@input'
     await page.mouse.up()
   }
   await drag(handles[0], handles[1], 0)
+  // 첫 간선 뒤 다시 그리기·시야 조정으로 손잡이가 움직일 수 있다 — 다시 가라앉은 뒤 재야 오프셋 8 이 connectionRadius 안에 놓인다
+  await waitHandlesSettled()
   await drag(handles[2], handles[3], 8)
   await page.getByRole('tab', { name: 'YAML' }).click()
   const yamlBox = page.getByRole('textbox', { name: '워크플로우 YAML' })
