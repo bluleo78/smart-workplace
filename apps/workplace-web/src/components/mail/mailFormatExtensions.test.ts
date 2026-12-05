@@ -343,3 +343,137 @@ describe('표 여러 칸 골라 서식 되돌리기 (WP-2324)', () => {
     expect(되돌린.match(/<span(?![^>]*style)/g) ?? []).toHaveLength(0)
   })
 })
+
+// WP-2387 — 표 여러 칸(CellSelection)을 골라 들여쓰기·내어쓰기하면 고른 모든 칸의 목록 항목이 바뀐다.
+describe('표 여러 칸 선택의 목록 들여쓰기·내어쓰기 (WP-2387)', () => {
+  /** 두 칸(첫·마지막)을 고르는 도우미 — 위 selectAllCells 와 같다(칸이 둘일 때). */
+  const pickCells = (ed: Editor) => {
+    const cells: number[] = []
+    ed.state.doc.descendants((n, pos) => {
+      if (n.type.name === 'tableCell') cells.push(pos)
+    })
+    ed.view.dispatch(ed.state.tr.setSelection(new CellSelection(ed.state.doc.resolve(cells[0]), ed.state.doc.resolve(cells[cells.length - 1]))))
+  }
+
+  it('중첩 목록이 든 칸은 부모가 하위를 데리고 한 단만 내려간다', () => {
+    const ed = open(
+      '<table><tbody><tr><td><ul><li><p>a1</p></li><li><p>a2</p><ul><li><p>b1</p></li><li><p>b2</p></li></ul></li></ul></td><td><p>x</p></td></tr></tbody></table>',
+      MAIL_TABLE_EXTENSIONS,
+    )
+    pickCells(ed)
+    expect(ed.commands.indentMail()).toBe(true)
+    expect(ed.getHTML()).toContain('<li><p>a1</p><ul><li><p>a2</p><ul><li><p>b1</p></li><li><p>b2</p></li></ul></li></ul></li>')
+  })
+
+  it('목록 칸과 문단 칸을 함께 고르면 문단 칸도 들여써진다', () => {
+    const ed = open('<table><tbody><tr><td><ul><li><p>a1</p></li><li><p>a2</p></li></ul></td><td><p>나</p></td></tr></tbody></table>', MAIL_TABLE_EXTENSIONS)
+    pickCells(ed)
+    expect(ed.commands.indentMail()).toBe(true)
+    const html = ed.getHTML()
+    expect(html).toContain('<li><p>a1</p><ul><li><p>a2</p></li></ul></li>')
+    expect(html).toMatch(/<p style="margin-left: [^"]+">나<\/p>/)
+  })
+
+  it('항목이 하나뿐인 목록 칸만 고르면 아무것도 하지 않고 false 다', () => {
+    const ed = open('<table><tbody><tr><td><ul><li><p>a1</p></li></ul></td><td><ul><li><p>b1</p></li></ul></td></tr></tbody></table>', MAIL_TABLE_EXTENSIONS)
+    pickCells(ed)
+    const before = ed.getHTML()
+    expect(ed.commands.indentMail()).toBe(false)
+    expect(ed.getHTML()).toBe(before)
+  })
+
+  it('can() 로 물으면 문서를 바꾸지 않고 움직일 수 있는지만 답한다', () => {
+    const ed = open('<table><tbody><tr><td><ul><li><p>a1</p></li><li><p>a2</p></li></ul></td><td><p>x</p></td></tr></tbody></table>', MAIL_TABLE_EXTENSIONS)
+    pickCells(ed)
+    const before = ed.getHTML()
+    expect(ed.can().indentMail()).toBe(true)
+    expect(ed.getHTML()).toBe(before)
+  })
+
+  it('항목이 셋이면 둘째·셋째가 모두 첫 항목의 하위가 된다(겹쳐 들어가지 않는다)', () => {
+    const ed = open('<table><tbody><tr><td><ul><li><p>a1</p></li><li><p>a2</p></li><li><p>a3</p></li></ul></td><td><p>x</p></td></tr></tbody></table>', MAIL_TABLE_EXTENSIONS)
+    const cells: number[] = []
+    ed.state.doc.descendants((n, pos) => {
+      if (n.type.name === 'tableCell') cells.push(pos)
+    })
+    ed.view.dispatch(ed.state.tr.setSelection(new CellSelection(ed.state.doc.resolve(cells[0]), ed.state.doc.resolve(cells[1]))))
+    expect(ed.commands.indentMail()).toBe(true)
+    expect(ed.getHTML()).toContain('<li><p>a1</p><ul><li><p>a2</p></li><li><p>a3</p></li></ul></li>')
+  })
+
+  const CELL_HTML =
+    '<table><tbody><tr>' +
+    '<td><ul><li><p>가1</p></li><li><p>가2</p></li></ul></td>' +
+    '<td><ul><li><p>나1</p></li><li><p>나2</p></li></ul></td>' +
+    '</tr></tbody></table>'
+
+  /** 표의 두 칸을 모두 고른다. */
+  function selectAllCells(ed: Editor) {
+    const cells: number[] = []
+    ed.state.doc.descendants((n, pos) => {
+      if (n.type.name === 'tableCell' || n.type.name === 'tableHeader') cells.push(pos)
+    })
+    ed.view.dispatch(ed.state.tr.setSelection(new CellSelection(ed.state.doc.resolve(cells[0]), ed.state.doc.resolve(cells[cells.length - 1]))))
+  }
+
+  it('들여쓰기: 고른 모든 칸의 둘째 항목이 첫 항목의 하위 목록이 된다', () => {
+    const ed = open(CELL_HTML, MAIL_TABLE_EXTENSIONS)
+    selectAllCells(ed)
+    expect(ed.commands.indentMail()).toBe(true)
+    const html = ed.getHTML()
+    expect(html).toContain('<li><p>가1</p><ul><li><p>가2</p></li></ul></li>')
+    expect(html).toContain('<li><p>나1</p><ul><li><p>나2</p></li></ul></li>')
+    // 선택은 여전히 여러 칸이다.
+    expect(ed.state.selection).toBeInstanceOf(CellSelection)
+  })
+
+  it('내어쓰기: 하위 목록이던 항목이 모든 칸에서 한 단 올라온다', () => {
+    const ed = open(
+      '<table><tbody><tr>' +
+        '<td><ul><li><p>가1</p><ul><li><p>가2</p></li></ul></li></ul></td>' +
+        '<td><ul><li><p>나1</p><ul><li><p>나2</p></li></ul></li></ul></td>' +
+        '</tr></tbody></table>',
+      MAIL_TABLE_EXTENSIONS,
+    )
+    selectAllCells(ed)
+    expect(ed.commands.outdentMail()).toBe(true)
+    // 항목마다 한 단씩 올라온다(첫 칸·둘째 칸이 같은 결과) — 하위였던 항목은 최상위 항목이 되고 최상위였던 항목은 목록을 벗어난다.
+    const html = ed.getHTML()
+    expect(html).toContain('<p>가1</p><ul><li><p>가2</p></li></ul>')
+    expect(html).toContain('<p>나1</p><ul><li><p>나2</p></li></ul>')
+    expect(ed.state.selection).toBeInstanceOf(CellSelection)
+  })
+  it('ol 이 든 칸도 항목마다 들여쓴다', () => {
+    const ed = open(
+      '<table><tbody><tr>' +
+        '<td><ol><li><p>가1</p></li><li><p>가2</p></li></ol></td>' +
+        '<td><ol><li><p>나1</p></li><li><p>나2</p></li></ol></td>' +
+        '</tr></tbody></table>',
+      MAIL_TABLE_EXTENSIONS,
+    )
+    selectAllCells(ed)
+    expect(ed.commands.indentMail()).toBe(true)
+    const html = ed.getHTML()
+    // 둘째 항목이 첫 항목 안의 하위 <ol> 이 된다(두 칸 모두).
+    expect(html).toContain('<li><p>가1</p><ol><li><p>가2</p></li></ol></li>')
+    expect(html).toContain('<li><p>나1</p><ol><li><p>나2</p></li></ol></li>')
+  })
+
+  it('목록 없는 칸만 고르면 문단 들여쓰기 경로다', () => {
+    const ed = open('<table><tbody><tr><td><p>가</p></td><td><p>나</p></td></tr></tbody></table>', MAIL_TABLE_EXTENSIONS)
+    selectAllCells(ed)
+    expect(ed.commands.indentMail()).toBe(true)
+    // 목록이 생기거나 바뀌지 않는다.
+    expect(ed.getHTML()).not.toMatch(/<[uo]l>/)
+  })
+
+  it('칸 하나 안의 일반 선택은 기존대로', () => {
+    const ed = open(CELL_HTML, MAIL_TABLE_EXTENSIONS)
+    select(ed, '가2')
+    expect(ed.commands.indentMail()).toBe(true)
+    const html = ed.getHTML()
+    // 고른 항목만 하위가 되고 다른 칸은 그대로다.
+    expect(html).toContain('<li><p>가1</p><ul><li><p>가2</p></li></ul></li>')
+    expect(html).toContain('<li><p>나1</p></li><li><p>나2</p></li>')
+  })
+})

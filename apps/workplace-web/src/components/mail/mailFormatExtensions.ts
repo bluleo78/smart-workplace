@@ -8,10 +8,12 @@
  * parseHTML 에서 lib/mailFormat 의 정규화를 거쳐 목록 밖 값이 버려지고, 내보낼 때는 목록의 CSS 로 다시 쓰므로
  * 「저장 → 다시 열기」의 HTML 이 글자 하나 다르지 않다.
  */
-import { type Editor, Extension, type Extensions, mergeAttributes } from '@tiptap/core'
+import { type CommandProps, type Editor, Extension, type Extensions, mergeAttributes } from '@tiptap/core'
 import TextAlign from '@tiptap/extension-text-align'
 import TextStyle from '@tiptap/extension-text-style'
 import Underline from '@tiptap/extension-underline'
+import { liftListItem, sinkListItem } from '@tiptap/pm/schema-list'
+import { EditorState, TextSelection } from '@tiptap/pm/state'
 
 import {
   MAIL_FONT_SIZES,
@@ -52,6 +54,66 @@ declare module '@tiptap/core' {
       clearMailFormat: () => ReturnType
     }
   }
+}
+
+/** 표 여러 칸(CellSelection)을 골랐는가 — 표 확장이 다른 사본의 prosemirror-tables 를 쓸 수 있어 instanceof 대신 선택 종류로 가른다. */
+function isCellSelection(props: CommandProps): boolean {
+  return props.state.selection.toJSON().type === 'cell'
+}
+
+/**
+ * 표 여러 칸(CellSelection)을 골랐을 때 칸 안 목록 항목마다 sink/lift 를 적용한다(WP-2387).
+ * 범위째 적용하면 첫 항목처럼 내릴 수 없는 항목 때문에 전부 막히므로, 항목마다 커서를 두고 되는 것만 바꾼다(항목마다 Tab 을 누른 것과 같다).
+ * 위치가 밀리지 않게 들여쓰기는 앞 항목부터(밀린 위치는 쌓인 단계로 옮김), 내어쓰기는 뒤 항목부터 한다. 칸 선택은 그대로 남는다.
+ * 들여쓰기는 조상 항목도 대상이면 중첩 항목을 건너뛴다(부모가 하위를 데리고 한 단만 내려가게).
+ * 목록 항목이 하나도 없거나 CellSelection 이 아니면 null(호출 쪽이 기존 경로로 간다).
+ * 목록 밖 문단은 호출 쪽(indentMail/outdentMail)이 changeIndent 로 함께 바꾼다.
+ */
+function applyListToCells(props: CommandProps, command: 'sinkListItem' | 'liftListItem'): boolean | null {
+  const { selection } = props.state
+  if (!isCellSelection(props)) return null
+  const cells = selection as unknown as { forEachCell: (f: (node: unknown, pos: number) => void) => void }
+  const cursors: number[] = []
+  cells.forEachCell((_cell, cellPos) => {
+    const cellNode = props.state.doc.nodeAt(cellPos)
+    cellNode?.descendants((n, pos) => {
+      if (n.type.name !== 'listItem') return true
+      // 항목의 첫 문단 글자 시작 — 항목 안 첫 자식이 문단일 때만 커서를 둘 수 있다.
+      if (n.firstChild?.type.name !== 'paragraph') return true
+      // 들여쓰기는 조상 항목도 대상이면 그 항목과 함께 움직이므로 중첩 항목은 건너뛴다(둘 다 내리면 하위 항목이 두 단 내려간다).
+      if (command === 'sinkListItem') {
+        const $item = props.state.doc.resolve(cellPos + 1 + pos)
+        const cellDepth = props.state.doc.resolve(cellPos + 1).depth
+        for (let d = $item.depth; d > cellDepth; d--) if ($item.node(d).type.name === 'listItem') return true
+      }
+      cursors.push(cellPos + 1 + pos + 2)
+      return true
+    })
+  })
+  if (cursors.length === 0) return null
+  const { tr } = props
+  const listItem = props.state.schema.nodes.listItem
+  const run = command === 'sinkListItem' ? sinkListItem : liftListItem
+  let changed = false
+  // 들여쓰기는 앞 항목부터(뒤 항목을 먼저 내리면 앞 항목이 내려갈 때 딸려 들어가 한 단 더 깊어진다), 내어쓰기는 뒤 항목부터 한다.
+  // 앞에서부터 할 때는 앞 단계로 밀린 위치를 이 함수가 쌓은 단계만큼 옮겨 쓴다.
+  const firstStep = tr.steps.length
+  const ordered = command === 'sinkListItem' ? cursors.sort((a, b) => a - b) : cursors.sort((a, b) => b - a)
+  for (const original of ordered) {
+    const at = tr.mapping.slice(firstStep).map(original)
+    // 선택을 옮기지 않고 그 항목에 커서를 둔 임시 상태로 명령을 돌려, 나온 단계만 이 트랜잭션에 얹는다(칸 선택이 그대로 남는다).
+    const probe = EditorState.create({ doc: tr.doc, selection: TextSelection.create(tr.doc, at) })
+    // dispatch 가 없는 호출(can() 로 툴바 상태만 계산)은 움직일 수 있는 항목을 찾는 즉시 true 로 끝내고 tr 은 바꾸지 않는다.
+    if (!props.dispatch) {
+      if (run(listItem)(probe)) return true
+      continue
+    }
+    run(listItem)(probe, (t) => {
+      for (const step of t.steps) tr.step(step)
+      changed = true
+    })
+  }
+  return changed
 }
 
 /** 문단 서식을 받는 노드(표 칸 안 문단도 paragraph 다). */
@@ -261,6 +323,14 @@ export const MailBlockFormat = Extension.create({
       indentMail:
         () =>
         (props) => {
+          // 표 여러 칸을 골랐으면 칸마다 목록 명령을 적용한다(WP-2387) — 목록 명령은 selection.$from 의 목록만 다루기 때문이다.
+          // 목록 밖 문단은 기존 changeIndent 가 맡는다(목록 안 문단은 건너뛴다) — 목록 칸과 문단 칸이 섞여도 둘 다 바뀐다.
+          // changeIndent 는 문단 속성만 바꿔 위치가 밀리지 않으므로 먼저 하고, 위치가 밀리는 목록 단계를 나중에 한다.
+          if (isCellSelection(props)) {
+            const paraChanged = changeIndent(1)(props)
+            const cellResult = applyListToCells(props, 'sinkListItem')
+            return paraChanged || cellResult === true
+          }
           // 목록 항목 안이면 목록 단계로만 다룬다(첫 항목처럼 내릴 수 없으면 아무것도 하지 않는다).
           if (props.editor.isActive('listItem')) return props.commands.sinkListItem('listItem')
           return changeIndent(1)(props)
@@ -268,6 +338,11 @@ export const MailBlockFormat = Extension.create({
       outdentMail:
         () =>
         (props) => {
+          if (isCellSelection(props)) {
+            const paraChanged = changeIndent(-1)(props)
+            const cellResult = applyListToCells(props, 'liftListItem')
+            return paraChanged || cellResult === true
+          }
           if (props.editor.isActive('listItem')) return props.commands.liftListItem('listItem')
           return changeIndent(-1)(props)
         },
