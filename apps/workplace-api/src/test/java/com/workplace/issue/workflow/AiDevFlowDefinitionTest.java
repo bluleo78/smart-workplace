@@ -292,12 +292,38 @@ class AiDevFlowDefinitionTest {
   }
 
   /**
-   * review 는 하위 작업마다 PR 을 받아 결과 next 로 개발에 돌려보내므로 한 실행에서 여러 번 들어온다 — 운영 v17 의 상한 10 을 따른다(WP-2375).
+   * review 는 하위 작업마다 PR 을 받아 결과 next 로 개발에 돌려보내므로 한 실행에서 여러 번 들어온다 — 방문 상한은 30 이다(운영 v17 의 10 에서
+   * WP-2385 가 올렸다, WP-2375).
    */
   @Test
-  @DisplayName("review 는 하위 작업마다 다시 들어오므로 10번째 들어오면 사람에게 알린다(maxVisits 10, WP-2375)")
-  void reviewMaxVisitsIsTen() {
-    assertThat(node("review").maxVisits()).isEqualTo(10);
+  @DisplayName("review 는 폭주 안전망으로 maxVisits 30 을 둔다(반려 상한 3회가 먼저 끊는다, WP-2385)")
+  void reviewMaxVisitsIsThirty() {
+    assertThat(node("review").maxVisits()).isEqualTo(30);
+  }
+
+  @Test
+  @DisplayName("develop 은 rework 하위를 notes 로 고정하고 review 는 같은 PR 반려를 3번으로 끊는다(WP-2385)")
+  void reworkSubtaskPinAndRejectLimit() {
+    String dev = node("develop").instructions();
+    assertThat(dev).contains("이번 하위: ").contains("(rework)").contains("줄을 지우는 것은 `next` 로 들어올 때다");
+    // 이 줄을 모든 재진입이 먼저 쓴다는 문단에 재진입 이름이 모두 들어 있어야 한다
+    String para =
+        java.util.Arrays.stream(dev.split("\n\n"))
+            .filter(p -> p.contains("모든 재진입"))
+            .findFirst()
+            .orElse("");
+    for (String name : List.of("changes", "rebase", "redo_procedure", "answered", "followup")) {
+      assertThat(para).as("모든 재진입 문단의 %s", name).contains(name);
+    }
+    String review = node("review").instructions();
+    assertThat(review).contains("반려: ").contains("반려: <PR> 3");
+    // 되돌리면 실패해야 하는 핵심 문구들(WP-2385 검토 지적)
+    assertThat(dev).contains("줄이 있으면 그 키를 쓰고 아래 고르기는 하지 않는다");
+    assertThat(dev).contains("`followup` 은 머지 뒤 들어와도 이 줄을 쓴다");
+    assertThat(dev).contains("기존 `이번 하위:` 줄을 먼저 지운 뒤");
+    assertThat(review).contains("`승인한 HEAD:`·`반려:` 를 지우고");
+    assertThat(review).contains("같은 PR 의 반려가 세 번째(`반려: <PR> 3`)");
+    assertThat(review).contains("n 이 3 이면 요청을 올리지 말고 결과 `ask`");
   }
 
   @Test
@@ -356,8 +382,8 @@ class AiDevFlowDefinitionTest {
     assertThat(n.outcomes().keySet()).containsExactlyInAnyOrder("submitted", "ask");
     assertThat(n.outcomes().get("submitted").to()).isEqualTo("review");
     assertThat(n.outcomes().get("submitted").assignTo()).isEqualTo("lead");
-    // 하위 작업마다 다시 들어오므로 운영 v17 의 상한 16 을 따른다(WP-2375)
-    assertThat(n.maxVisits()).isEqualTo(16);
+    // 하위 작업·재작업마다 다시 들어오므로 폭주 안전망을 40 으로 둔다(WP-2385)
+    assertThat(n.maxVisits()).isEqualTo(40);
     for (String outcome : List.of("changes", "redo_procedure", "rebase", "followup", "next")) {
       assertThat(node("review").outcomes().get(outcome).to())
           .as("review.%s", outcome)
@@ -670,5 +696,99 @@ class AiDevFlowDefinitionTest {
     model
         .shared()
         .forEach((name, text) -> assertThat(text).as("shared %s", name).startsWith("## "));
+  }
+
+  /**
+   * 차단 풀기는 「머지 뒤 이동」 한 곳에서 하고(승인 머지·호스트 머지 모두), 푼 쌍을 이동 의견에 남겨 풀테스트 되돌림 때 다시 건다(WP-2385 요청 1·8).
+   */
+  @Test
+  @DisplayName("review 의 차단 풀기는 「머지 뒤 이동」 한 곳이고 되돌릴 때 복원한다(WP-2385)")
+  void reviewUnblockInPostMergeMove() {
+    String text = node("review").instructions();
+
+    assertThat(text.split("### 머지 뒤 이동", -1)).as("머지 뒤 이동 소제목").hasSize(2);
+    String section = text.substring(text.indexOf("### 머지 뒤 이동"));
+    assertContainsAll(
+        "머지 뒤 이동",
+        section,
+        List.of("같은 상위", "같은 에픽", "linked: false", "차단 풀기: <막던 키> → <풀린 키 목록>"));
+    assertThat(text.split("linked: false", -1)).as("차단 풀기 지시는 한 곳").hasSize(2);
+    assertThat(text)
+        .contains("PR `MERGED` 이고 `승인한 HEAD:` 가 그 PR 의 `headRefOid`")
+        .contains("PR `MERGED` 인데 내가 승인하지 않음");
+    for (String row : List.of("PR `MERGED` 이고 `승인한 HEAD:`", "PR `MERGED` 인데 내가 승인하지 않음")) {
+      String line = lineWith(text, row);
+      assertThat(line).as(row).contains("「머지 뒤 이동」");
+    }
+    String rollback = text.substring(text.indexOf("#### 풀테스트 실패로 되돌린 이슈"));
+    assertContainsAll(
+        "풀테스트 되돌림",
+        rollback,
+        List.of("linked: true", "차단 풀기: ", "되돌린 PR", "줄만", "실행 이슈(부모)", "되살리지 않는다"));
+    assertContainsAll(
+        "notes 먼저",
+        section,
+        List.of("풀 쌍으로 정한다", "지우기 전에 notes", "먼저 적는다", "덮어쓰지 말고", "notes 줄도 없을 때만"));
+  }
+
+  /**
+   * pr-list --search 결과는 제목 접두 또는 브랜치 이름이 정확히 같은 것만 쓴다 — WP-12 검색의 WP-123 을 거른다(WP-2385 요청 2·6).
+   */
+  @Test
+  @DisplayName("pr-list 검색 결과는 정확히 같은 규칙으로만 쓴다(WP-2385)")
+  void prListUsesExactMatchRule() {
+    String rule = "브랜치(`headRefName`)가 `<타입>/<소문자 키>`·`<타입>/<소문자 키>-<n>` 와 정확히 같은";
+    int seen = 0;
+    for (var entry : (Iterable<Map.Entry<String, String>>) allTexts()::iterator) {
+      for (String line : entry.getValue().split("\n")) {
+        if (line.contains("gw-repo pr-list")) {
+          seen++;
+          assertThat(line).as("%s: %s", entry.getKey(), line).contains(rule);
+        }
+      }
+    }
+    assertThat(seen).as("pr-list 줄 수").isGreaterThanOrEqualTo(5);
+    assertThat(node("review").instructions()).contains("정확히 같음");
+  }
+
+  /** handoff 의 먼저: 차단은 link_issues 로 걸고, 이미 걸린 쌍은 blockedBy 로 건너뛴다(WP-2385 요청 7). */
+  @Test
+  @DisplayName("handoff 는 먼저: 차단을 link_issues 로 걸고 이미 걸린 쌍은 건너뛴다(WP-2385)")
+  void handoffBlocksWithLinkIssues() {
+    String text = node("handoff").instructions();
+
+    assertContainsAll(
+        "handoff 차단",
+        text,
+        List.of(
+            "link_issues",
+            "issueKey: <먼저 끝날 하위>",
+            "otherIssueKey: <이 하위>",
+            "direction: blocks",
+            "linked: true",
+            "blockedBy"));
+    assertThat(text).as("옛 차단 도구").doesNotContain("add_issue_relation");
+  }
+
+  /** 하위 키를 검색한 곳은 제목 검사도 그 키로 한다 — 하위 PR 이 제목으로 잡히게(WP-2385). */
+  @Test
+  @DisplayName("하위 키로 검색한 PR 은 제목도 하위 키로 검사한다(WP-2385)")
+  void subtaskPrTitleUsesSearchedKey() {
+    String develop = node("develop").instructions();
+    assertThat(lineWith(develop, "**끝난 하위**"))
+        .contains("제목이 `<하위 키> ` 로 시작")
+        .doesNotContain("<이슈 키> ` 로 시작");
+    String report = node("report").instructions();
+    assertThat(lineWith(report, "하위 키마다 `gw-repo pr-list"))
+        .contains("제목이 `<하위 키> ` 로 시작")
+        .doesNotContain("<이슈 키> ` 로 시작");
+    assertThat(lineWith(report, "이 이슈와 하위 작업의 머지된 PR("))
+        .contains("제목이 `<키> ` 로 시작")
+        .doesNotContain("<이슈 키> ` 로 시작");
+  }
+
+  /** text 에서 needle 이 든 첫 줄을 낸다. */
+  private static String lineWith(String text, String needle) {
+    return text.lines().filter(l -> l.contains(needle)).findFirst().orElseThrow();
   }
 }
