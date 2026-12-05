@@ -642,6 +642,105 @@ test('bg-job: 이상한 이슈 키·없는 작업 폴더·-- 빠짐·모르는 �
   assert.equal(job(['kill', main, 'WP-4']).status, 2);
 });
 
+// WP-2414 — bg-job 의 명령은 gw-test-lock 아래서 돈다. env 는 PATH·HOME 에 AI 폴더(잠금 범위)만 더한다.
+function jobEnv(ai) {
+  return { PATH: process.env.PATH, HOME: home, GENIA_WORKS_AGENT_DIR: ai };
+}
+function jobIn(ai, args) {
+  return spawnSync(join(scripts, 'bg-job'), args, { encoding: 'utf8', env: jobEnv(ai) });
+}
+function sleepSync(ms) {
+  spawnSync('sleep', [String(ms / 1000)]);
+}
+function pollUntil(cond, ms = 8000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (cond()) return true;
+    sleepSync(50);
+  }
+  return cond();
+}
+function readOr(file) {
+  return existsSync(file) ? readFileSync(file, 'utf8') : '';
+}
+
+test('bg-job start: 같은 AI 폴더의 두 작업은 겹치지 않는다 (WP-2414)', () => {
+  const ai = mkdtempSync(join(tmpdir(), 'gw-ai-'));
+  const main1 = mkdtempSync(join(tmpdir(), 'gw-main-'));
+  const main2 = mkdtempSync(join(tmpdir(), 'gw-main-'));
+  const work1 = mkdtempSync(join(tmpdir(), 'gw-work-'));
+  const work2 = mkdtempSync(join(tmpdir(), 'gw-work-'));
+  try {
+    // 첫 작업을 3초 자게 해 아래 running 단언이 시간에 민감하지 않게 한다.
+    const a = jobIn(ai, ['start', main1, 'WP-21', work1, '--', 'sh', '-c', `touch "${ai}/a.start"; sleep 3; touch "${ai}/a.end"`]);
+    assert.match(a.stdout, /^started \d+$/m, a.stderr);
+    assert.ok(pollUntil(() => existsSync(join(ai, 'a.start'))), '첫 작업이 잠금을 잡고 시작해야 한다');
+    const b = jobIn(ai, ['start', main2, 'WP-22', work2, '--', 'sh', '-c', `test -e "${ai}/a.end" && echo after || echo overlap`]);
+    assert.match(b.stdout, /^started \d+$/m, b.stderr);
+    // 둘째는 첫 작업이 끝나기 전엔 잠금을 기다리며 running 이다.
+    assert.equal(jobIn(ai, ['status', main2, 'WP-22']).stdout.trim(), 'running');
+    assert.ok(pollUntil(() => jobIn(ai, ['status', main2, 'WP-22']).stdout.trim() !== 'running'), '둘째가 끝나야 한다');
+    const log = readOr(join(main2, '.work-loop', 'state', 'jobs', 'WP-22.log'));
+    assert.match(log, /after/);
+    assert.doesNotMatch(log, /overlap/);
+    assert.match(log, /대기합니다/);
+    assert.match(log, /락 획득/);
+    assert.equal(jobIn(ai, ['status', main2, 'WP-22']).stdout.trim(), 'passed');
+    assert.ok(pollUntil(() => jobIn(ai, ['status', main1, 'WP-21']).stdout.trim() !== 'running'));
+    assert.equal(jobIn(ai, ['status', main1, 'WP-21']).stdout.trim(), 'passed');
+  } finally {
+    jobIn(ai, ['stop', main1, 'WP-21']);
+    jobIn(ai, ['stop', main2, 'WP-22']);
+  }
+});
+
+test('bg-job stop: 잠금을 기다리는 작업도 끝내고 잠금을 쥔 쪽은 그대로 (WP-2414)', async () => {
+  const ai = mkdtempSync(join(tmpdir(), 'gw-ai-'));
+  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
+  const work = mkdtempSync(join(tmpdir(), 'gw-work-'));
+  // 바깥에서 gw-test-lock 으로 잠금을 쥔다 — 획득 줄을 볼 때까지 기다린다.
+  const holder = spawn(join(scripts, 'gw-test-lock'), ['sleep', '20'], { env: jobEnv(ai), stdio: ['ignore', 'pipe', 'pipe'] });
+  let held = '';
+  holder.stdout.on('data', (c) => { held += c; });
+  try {
+    // 표준 출력 이벤트는 이벤트 루프가 돌아야 들어오므로 여기만 비동기로 기다린다.
+    for (let i = 0; i < 200 && !/락 획득/.test(held); i++) await new Promise((res) => setTimeout(res, 50));
+    assert.match(held, /락 획득/, '바깥이 잠금을 쥐어야 한다');
+    const s = jobIn(ai, ['start', main, 'WP-23', work, '--', 'sh', '-c', `touch "${work}/ran"`]);
+    // 출력 형식이 어긋나면 TypeError 로 원인이 가려지지 않게 한 번 잡아 단언한다.
+    const started = s.stdout.match(/^started (\d+)$/m);
+    assert.ok(started, s.stdout + s.stderr);
+    const pid = started[1];
+    const logFile = join(main, '.work-loop', 'state', 'jobs', 'WP-23.log');
+    assert.ok(pollUntil(() => /대기합니다/.test(readOr(logFile))), '대기 줄이 로그에 생겨야 한다');
+    assert.equal(jobIn(ai, ['status', main, 'WP-23']).stdout.trim(), 'running');
+    // stop 은 그룹이 끝난 뒤에야 ok 를 내므로 따로 기다리지 않는다.
+    assert.equal(jobIn(ai, ['stop', main, 'WP-23']).stdout.trim(), 'ok');
+    assert.equal(existsSync(join(work, 'ran')), false, '끝낸 작업의 명령이 돌았다');
+    assert.equal(pidAlive(holder.pid), true, '잠금을 쥔 쪽이 살아 있어야 한다');
+    assert.equal(groupAlive(pid), false, '대기하던 그룹이 남아 있다');
+  } finally {
+    holder.kill('SIGKILL');
+  }
+});
+
+// WP-2414 — 잠금 안에서 부른 start 도 재진입 표시를 물려주지 않는다: 작업은 스스로 잠금을 잡아야 한다.
+test('bg-job start: 재진입 표시가 env 에 있어도 작업은 잠금을 잡는다 (WP-2414)', () => {
+  const ai = mkdtempSync(join(tmpdir(), 'gw-ai-'));
+  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
+  const work = mkdtempSync(join(tmpdir(), 'gw-work-'));
+  const lockPath = join(realpathSync(ai), '.test-gate.lock');
+  const env = { ...jobEnv(ai), TEST_GATE_LOCK_HELD: '1', TEST_GATE_LOCK_HELD_PATH: lockPath };
+  try {
+    const s = spawnSync(join(scripts, 'bg-job'), ['start', main, 'WP-24', work, '--', 'true'], { encoding: 'utf8', env });
+    assert.match(s.stdout, /started (\d+)/, s.stderr);
+    const logFile = join(main, '.work-loop', 'state', 'jobs', 'WP-24.log');
+    assert.ok(pollUntil(() => /락 획득/.test(readOr(logFile))), '작업이 잠금을 잡아야 한다: ' + readOr(logFile));
+  } finally {
+    jobIn(ai, ['stop', main, 'WP-24']);
+  }
+});
+
 // ---------------------------------------------------------------- gw-events (WP-720)
 
 /**
