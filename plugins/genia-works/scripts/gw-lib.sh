@@ -275,9 +275,13 @@ gw_dir_lock() {
     sleep 0.1
   done
   # ps 가 시작 시각을 못 읽으면 pid 만 적는다(그때는 살아 있는지로만 본다).
-  { gw_proc_key $$ || echo $$; } > "$1/owner" 2>/dev/null
+  _gw_lock_key=$({ gw_proc_key $$ || echo $$; } 2>/dev/null)
+  printf '%s\n' "$_gw_lock_key" > "$1/owner" 2>/dev/null
   _gw_lock_dir=$1
-  trap 'rm -rf "$_gw_lock_dir"' EXIT
+  # 끝날 때 owner 가 아직 내 키일 때만 푼다 — 오래 걸려 다른 프로세스가 넘겨받았다면 그 새 주인의 잠금을 지우지 않는다(WP-2425).
+  # WP-2425: 끝날 때 owner 가 다른 프로세스의 키로 바뀌었으면(잠금이 잘못 넘겨받혀 새 주인이 생김) 옛 주인이 그 잠금을 지우지 않는다. owner 가 비었으면(쓰기 실패) 내 잠금으로 보고 푼다.
+  # if 로 써서 trap의 마지막 명령이 실패해도 스크립트 종료 코드가 바뀌지 않는다.
+  trap 'gw_lock_owner_now=$(cat "$_gw_lock_dir/owner" 2>/dev/null); if [ -z "$gw_lock_owner_now" ] || [ "$gw_lock_owner_now" = "$_gw_lock_key" ]; then rm -rf "$_gw_lock_dir"; fi' EXIT
 }
 
 # tmux 세션·창 이름 — tmux 는 이름의 . 과 : 를 _ 로 바꿔 저장한다. 미리 바꿔 두어야 다시 부를 때 세션·칸 찾기가 맞는다.
