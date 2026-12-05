@@ -2,7 +2,16 @@
 import { describe, expect, it } from 'vitest';
 
 import type { MailTodoKind, MailTodoSuggestion } from '../types/mailTodo';
-import { groupMailTodos, likelyDoneEvidenceHead, likelyDoneLabel, mailTodoDue, sameMailCounts } from './mailTodo';
+import {
+  groupMailTodos,
+  likelyDoneConfirmedToast,
+  likelyDoneConfirmFailed,
+  likelyDoneConfirmLabel,
+  likelyDoneEvidenceHead,
+  likelyDoneLabel,
+  mailTodoDue,
+  sameMailCounts,
+} from './mailTodo';
 
 // 2026-12-05 12:00 KST
 const NOW = new Date('2026-12-05T03:00:00Z');
@@ -58,5 +67,20 @@ describe('likelyDone 문구', () => {
     expect(likelyDoneEvidenceHead('DONE')).toBe('보낸 회신:');
     expect(likelyDoneEvidenceHead('CANCELED')).toBe('받은 메일:');
     expect(likelyDoneEvidenceHead('DONE_BY_OTHER')).toBe('받은 메일:');
+  });
+  it('확정 단추 — 취소된 듯만 「취소로 닫기」, 나머지는 「완료 확정」', () => {
+    expect(likelyDoneConfirmLabel('CANCELED')).toBe('취소로 닫기');
+    expect(likelyDoneConfirmLabel('DONE')).toBe('완료 확정');
+    expect(likelyDoneConfirmLabel('DONE_BY_OTHER')).toBe('완료 확정');
+  });
+  it('확정 토스트 — 닫은 범주대로, 이미 닫혀 있었으면 표시만 지움', () => {
+    expect(likelyDoneConfirmedToast('CANCELED', true)).toBe('이슈를 취소로 닫았습니다');
+    expect(likelyDoneConfirmedToast('DONE', true)).toBe('이슈를 닫았습니다');
+    expect(likelyDoneConfirmedToast('DONE_BY_OTHER', true)).toBe('이슈를 닫았습니다');
+    expect(likelyDoneConfirmedToast('CANCELED', false)).toBe('이미 닫힌 이슈라 표시만 지웠습니다');
+  });
+  it('확정 실패 기본 문구', () => {
+    expect(likelyDoneConfirmFailed('CANCELED')).toBe('취소로 닫지 못했습니다');
+    expect(likelyDoneConfirmFailed('DONE')).toBe('완료로 확정하지 못했습니다');
   });
 });

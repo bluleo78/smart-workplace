@@ -37,14 +37,36 @@ public interface IssueIntegrationStatusPort {
    */
   Optional<Closed> closeIfOpen(long projectId, long issueId, String actorLabel, Instant at);
 
+  /** {@link #closeIfOpenByUser} 결과 — 닫았는지, 경합으로 못 닫았는지, 닫을 범주 상태가 프로젝트에 없는지. */
+  enum CloseResult {
+    /** 닫았다. */
+    CLOSED,
+    /** 이미 닫혔거나 그 사이 상태가 바뀌어 닫지 않았다(경합). */
+    CHANGED,
+    /** 옮겨 갈 범주의 기본 상태가 프로젝트에 없어 닫지 못했다 — 프로젝트 상태 설정 문제. */
+    NO_TARGET_STATUS
+  }
+
+  /** 사람이 닫을 때 옮겨 갈 범주 — 완료로 닫을지, 취소로 닫을지(WP-2395 리뷰 후속). */
+  enum CloseAs {
+    /** 프로젝트 기본 완료(DONE 범주) 상태로 닫는다. */
+    DONE,
+    /** 프로젝트 기본 취소(CANCELED 범주) 상태로 닫는다 — 취소된 일이 완료로 집계되지 않게. */
+    CANCELED
+  }
+
   /**
-   * 사람이 「완료된 듯」 제안을 확정해 이슈를 닫는다(WP-2395). {@link #closeIfOpen} 과 같은 조건(열림일 때만, 완료 범주 상태 필요, 경합이면
-   * 아무것도 안 함)이되 이력·이벤트 행위자가 라벨이 아니라 사람이다. 닫았으면 true.
+   * 사람이 「완료된 듯」 제안을 확정해 이슈를 닫는다(WP-2395). {@link #closeIfOpen} 과 같은 조건(열림일 때만, 닫을 범주의 기본 상태 필요,
+   * 경합이면 아무것도 안 함)이되 이력·이벤트 행위자가 라벨이 아니라 사람이다. 닫을 범주(완료·취소)는 closeAs 로 고른다 — 그 범주 상태가 프로젝트에 없으면 닫지
+   * 않고 {@link CloseResult#NO_TARGET_STATUS}, 그 사이 이슈 상태가 바뀌어 못 닫았으면 {@link CloseResult#CHANGED}(경합과
+   * 설정 문제를 호출자가 가르도록).
    *
+   * @param closeAs 옮겨 갈 범주(완료·취소)
    * @param actorUserId 확정한 사람
    * @param at 닫은 시각(closed_at·이력 시각)
    */
-  boolean closeIfOpenByUser(long projectId, long issueId, long actorUserId, Instant at);
+  CloseResult closeIfOpenByUser(
+      long projectId, long issueId, CloseAs closeAs, long actorUserId, Instant at);
 
   /**
    * 자동으로 닫은 이슈를 사람이 되돌린다 — 아직 닫은 상태 그대로이고 닫은 뒤 상태 변경 이력이 없을 때만 이전 상태(프로젝트에 없으면 기본 할 일)로 열어 true.

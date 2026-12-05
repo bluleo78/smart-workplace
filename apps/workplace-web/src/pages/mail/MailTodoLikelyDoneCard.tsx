@@ -1,11 +1,11 @@
 // 메일 할 일 「완료된 듯」 확인 카드 한 장(WP-2395) — AI 가 스레드의 새 메일을 보고 완료·취소·동료 처리로 짐작한 건.
-// 제목·판정 배지, 근거 인용·시각·이슈 키 줄, 사람이 정하는 「아직 남음」·「완료 확정」.
+// 제목·판정 배지, 근거 인용·시각·이슈 키 줄, 사람이 정하는 「아직 남음」·「완료 확정」(취소된 듯이면 「취소로 닫기」).
 import { Check } from 'lucide-react'
 
 import { AiSignalBadge } from '@/components/ai/AiSignalBadge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { likelyDoneEvidenceHead, likelyDoneLabel } from '@/lib/mailTodo'
+import { likelyDoneConfirmLabel, likelyDoneEvidenceHead, likelyDoneLabel } from '@/lib/mailTodo'
 import type { MailTodoLikelyDoneKind, MailTodoSuggestion } from '@/types/mailTodo'
 
 import { MailTodoMetaLine } from './MailTodoMetaLine'
@@ -55,8 +55,9 @@ export function MailTodoLikelyDoneCard({
         <Button variant="ghost" size="sm" data-testid={`mail-todo-keep-${item.id}`} disabled={busy} onClick={onKeep}>
           아직 남음
         </Button>
+        {/* 확정 단추 이름은 닫는 범주를 따른다 — 취소된 듯은 취소 상태로 닫는다 */}
         <Button size="sm" data-testid={`mail-todo-confirm-${item.id}`} disabled={busy} onClick={onConfirm}>
-          완료 확정
+          {likelyDoneConfirmLabel(kind)}
         </Button>
       </div>
     </div>

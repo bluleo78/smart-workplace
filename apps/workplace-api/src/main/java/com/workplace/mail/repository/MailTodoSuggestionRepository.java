@@ -107,8 +107,11 @@ public class MailTodoSuggestionRepository {
       OffsetDateTime receivedAt,
       BodyState bodyState) {}
 
-  /** 「완료된 듯」 표시된 제안(사람이 확정해 닫기용) — 이슈가 아직 열려 있는지 함께 싣는다. */
-  public record LikelyDone(long id, long issueId, long projectId, boolean issueOpen) {}
+  /**
+   * 「완료된 듯」 표시된 제안(사람이 확정해 닫기용) — 이슈가 아직 열려 있는지와 판정 종류(DONE·CANCELED·DONE_BY_OTHER — 확정 때 완료로 닫을지
+   * 취소로 닫을지 가른다)를 함께 싣는다.
+   */
+  public record LikelyDone(long id, long issueId, long projectId, boolean issueOpen, String kind) {}
 
   /** 답장 감시 후보 — 답을 기다리는 일(AWAITING_REPLY)을 이슈로 담았고 아직 열려 있는 제안. */
   public record WatchCandidate(
@@ -161,8 +164,9 @@ public class MailTodoSuggestionRepository {
   private static final EmailMessage LIKELY_DONE_MSG = EMAIL_MESSAGE.as("ld_msg");
 
   /**
-   * 「완료된 듯」 표시가 살아 있는가(WP-2395) — 표시가 있고 이슈(삭제 안 됨)가 아직 열려 있을 때. 이슈를 닫으면 표시는 보이지 않고 담은 할 일로 돌아간다.
-   * ISSUE 는 left join 이라 이슈가 없으면 false(NULL 이 아니게 ISSUE.ID 를 먼저 본다).
+   * 「완료된 듯」 표시가 살아 있는가(WP-2395) — 표시가 있고 이슈(삭제 안 됨)가 아직 열려 있을 때. 이슈를 닫으면 표시는 보이지 않고, 닫힌 담은 일이라 담은 할
+   * 일에도 보이지 않는다({@link #ACCEPTED_LISTED}). ISSUE 는 left join 이라 이슈가 없으면 false(NULL 이 아니게 ISSUE.ID 를
+   * 먼저 본다).
    */
   private static final Condition LIKELY_OPEN =
       MAIL_TODO_SUGGESTION
@@ -198,6 +202,18 @@ public class MailTodoSuggestionRepository {
             .and(ISSUE_HISTORY.CREATED_AT.gt(MAIL_TODO_SUGGESTION.LIKELY_DONE_AT))
             .and(closedTarget));
   }
+
+  /**
+   * 「담은 할 일」 탭에 보일 담은 제안(목록·건수 공통) — 자동 완료되지 않았고, 「완료된 듯」 확인 대기가 아니며, 이슈가 닫히지(완료·취소) 않은 것. 닫힌 이슈를
+   * 빼는 것은 WP-2395 리뷰 후속이다 — 「완료 확정」으로 닫은 항목이 닫힌 이슈로 담은 할 일에 돌아와 되돌린 것처럼 보였다. 사람이 이슈 화면에서 직접 닫은 담은
+   * 일도 같은 이유(끝난 일)로 빠진다. 이슈가 지워진(left join 이 비는) 항목은 닫혔는지 알 수 없어 그대로 둔다.
+   */
+  private static final Condition ACCEPTED_LISTED =
+      MAIL_TODO_SUGGESTION
+          .AUTO_COMPLETED_AT
+          .isNull()
+          .and(DSL.not(LIKELY_OPEN))
+          .and(ISSUE.STATUS.isNull().or(ISSUE.STATUS.notIn("DONE", "CANCELED")));
 
   /** 표시가 낡지 않았는가를 행마다 읽는 필드 — toRow 가 낡은 표시의 「완료된 듯」 값을 비우는 데 쓴다. */
   private static final Field<Boolean> LIKELY_FRESH =
@@ -308,7 +324,8 @@ public class MailTodoSuggestionRepository {
   /**
    * 내 제안 목록(상태별). 마감 있는 것 마감 오름차순 먼저, 그다음 최근 생성순. status 가 DONE 이면 자동 완료된 담은 제안(ACCEPTED ∧
    * auto_completed_at 있음)을 자동 완료 시각 최신순으로, ACCEPTED 는 자동 완료분을 뺀 것만 준다(WP-2394). WP-2395: DONE 에는
-   * 「완료된 듯」(표시 ∧ 이슈 열림)도 들어가 맨 앞(표시 시각 최신순)에 오고, ACCEPTED 는 그것도 뺀다.
+   * 「완료된 듯」(표시 ∧ 이슈 열림)도 들어가 맨 앞(표시 시각 최신순)에 오고, ACCEPTED 는 그것도 뺀다. ACCEPTED 는 이슈가 닫힌 것도 뺀다(리뷰 후속 —
+   * {@link #ACCEPTED_LISTED}).
    */
   public List<SuggestionRow> list(long userId, String status) {
     boolean done = "DONE".equals(status);
@@ -326,7 +343,7 @@ public class MailTodoSuggestionRepository {
           .fetch(MailTodoSuggestionRepository::toRow);
     }
     if ("ACCEPTED".equals(status)) {
-      q = q.and(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT.isNull()).and(DSL.not(LIKELY_OPEN));
+      q = q.and(ACCEPTED_LISTED);
     }
     return q.orderBy(
             MAIL_TODO_SUGGESTION.DUE_DATE.asc().nullsLast(), MAIL_TODO_SUGGESTION.CREATED_AT.desc())
@@ -430,8 +447,8 @@ public class MailTodoSuggestionRepository {
 
   /**
    * 후보 원본 메일 스레드의 다음 한 통(WP-2395). 같은 계정·원본 아님·원본과 담은 시각 중 늦은 쪽보다 뒤·같은 스레드이거나 머리글이 원본을 가리키는 메일 중,
-   * 내가 보낸 회신(보낸 메일 폴더 ∧ 발신이 내 주소)이거나 남의 받은 메일(INBOX ∧ 발신이 내 주소 아님 ∧ 계정 AI 켜짐)이다. 내 회신은 AI 를 끈 계정에서도
-   * 고른다(판정은 호출자 몫이지만 내 회신은 고르기가 계정 단위로 막히지 않게).
+   * 내가 보낸 회신(보낸 메일 폴더 ∧ 발신이 내 주소 ∧ 제목이 전달 머리말로 시작하지 않음 — 리뷰 후속)이거나 남의 받은 메일(INBOX ∧ 발신이 내 주소 아님 ∧
+   * 계정 AI 켜짐)이다. 내 회신은 AI 를 끈 계정에서도 고른다(판정은 호출자 몫이지만 내 회신은 고르기가 계정 단위로 막히지 않게).
    *
    * <p>커서가 둘이다 — 내 회신은 mine_checked_message_id 뒤, 남의 메일은 reply_checked_message_id 뒤만 본다. 커서 뒤에 내
    * 회신이 있으면 id 가 더 작은 남의 메일보다 먼저 고른다 — 남의 메일은 비서 없음·회로 열림·마감·본문 대기로 판정이 미뤄져 커서를 막을 수 있는데, 내 회신은
@@ -453,11 +470,13 @@ public class MailTodoSuggestionRepository {
     EmailMessage orig = EMAIL_MESSAGE.as("orig");
     List<String> mine = myAddresses.stream().map(a -> a.toLowerCase(Locale.ROOT)).toList();
     Field<String> from = DSL.lower(DSL.coalesce(m.FROM_ADDRESS, DSL.inline("")));
-    // 내 회신 — 내 회신 커서 뒤만
+    // 내 회신 — 내 회신 커서 뒤만. 내가 보낸 전달(제목이 전달 머리말로 시작)은 회신이 아니라 빼고, 어느 쪽 후보도 아니게 둔다 — 고르지 않으니
+    // 커서를 막지도 않는다
     Condition myReply =
         EmailFolderRepository.sentFolderCondition()
             .and(from.in(mine))
-            .and(m.ID.gt(cursorOf(c.mineCheckedMessageId())));
+            .and(m.ID.gt(cursorOf(c.mineCheckedMessageId())))
+            .and(DSL.not(isForwardSubject(EMAIL_CONTENT.SUBJECT)));
     // 남의 메일 — 남의 메일 커서 뒤만
     Condition othersMail =
         EMAIL_FOLDER
@@ -608,6 +627,22 @@ public class MailTodoSuggestionRepository {
       return BodyState.READY;
     }
     return Boolean.TRUE.equals(pending) ? BodyState.PENDING : BodyState.MISSING;
+  }
+
+  /**
+   * 전달 제목 머리말 — 맨 앞(앞 공백 무시)이 Fwd:·FW:·Fw:·전달:(대소문자 무시, 콜론 앞 공백·전각 콜론 허용)이면 전달이다. 다른 언어의 흔한 전달
+   * 머리말(WG 독일어·TR 프랑스어·RV 스페인어·转发·轉寄 중국어·転送 일본어)도 같은 규칙으로 본다 — 「AW:」(독일어 답장)·「RE:」는 답장이라 넣지 않는다. 맨
+   * 앞 머리말만 본다 — 「Fwd: Re: …」는 전달, 「Re: Fwd: …」는 전달된 메일에 단 답장이라 회신이다.
+   */
+  static final String FORWARD_SUBJECT_REGEX = "^\\s*(fwd?|전달|wg|tr|rv|转发|轉寄|転送)\\s*[:：]";
+
+  /**
+   * 제목이 전달 머리말로 시작하는가(WP-2395 리뷰 후속) — 같은 스레드로 내가 보낸 전달(동료에게 넘기기)을 「내 회신」으로 보지 않으려 쓴다. 제목이 없으면 거짓.
+   * In-Reply-To 로는 가르지 않는다 — Graph 동기화 메일은 In-Reply-To 를 싣지 않아(GraphMessageMapper) 그걸 조건으로 삼으면 진짜
+   * 회신까지 빠진다.
+   */
+  private static Condition isForwardSubject(Field<String> subject) {
+    return DSL.condition("coalesce({0}, '') ~* {1}", subject, DSL.inline(FORWARD_SUBJECT_REGEX));
   }
 
   /** 커서(마지막으로 본 메일 id)의 비교값 — 아직 없으면 0 으로 처음부터 본다. */
@@ -865,7 +900,12 @@ public class MailTodoSuggestionRepository {
 
   /** 「완료된 듯」 표시된 내 제안 한 건을 잠그고 읽는다(확정·해제 동시 호출 방지). 남의 것·표시 없음·이슈 없음은 empty. */
   public Optional<LikelyDone> lockLikelyDone(long userId, long id) {
-    return dsl.select(MAIL_TODO_SUGGESTION.ID, ISSUE.ID, ISSUE.PROJECT_ID, ISSUE.STATUS)
+    return dsl.select(
+            MAIL_TODO_SUGGESTION.ID,
+            ISSUE.ID,
+            ISSUE.PROJECT_ID,
+            ISSUE.STATUS,
+            MAIL_TODO_SUGGESTION.LIKELY_DONE_KIND)
         .from(MAIL_TODO_SUGGESTION)
         .join(ISSUE)
         .on(ISSUE.ID.eq(MAIL_TODO_SUGGESTION.ISSUE_ID).and(ISSUE.DELETED_AT.isNull()))
@@ -882,8 +922,8 @@ public class MailTodoSuggestionRepository {
                     r.get(MAIL_TODO_SUGGESTION.ID),
                     r.get(ISSUE.ID),
                     r.get(ISSUE.PROJECT_ID),
-                    "TODO".equals(r.get(ISSUE.STATUS))
-                        || "IN_PROGRESS".equals(r.get(ISSUE.STATUS))));
+                    "TODO".equals(r.get(ISSUE.STATUS)) || "IN_PROGRESS".equals(r.get(ISSUE.STATUS)),
+                    r.get(MAIL_TODO_SUGGESTION.LIKELY_DONE_KIND)));
   }
 
   /** 자동 완료된 내 제안 한 건을 잠그고 읽는다(되돌리기 동시 호출 방지). 남의 것·자동 완료 아님·이슈 없음은 empty. */
@@ -931,10 +971,9 @@ public class MailTodoSuggestionRepository {
         .execute();
   }
 
-  /** 담은(ACCEPTED) 제안 중 자동 완료되지 않은 건수 — 「담은 할 일」 탭 숫자. 목록과 같은 조건이다. */
+  /** 「담은 할 일」 탭에 보이는 건수 — 탭 숫자. 목록과 같은 조건({@link #ACCEPTED_LISTED})이다. */
   public int countAccepted(long userId) {
-    return countAcceptedWhere(
-        userId, MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT.isNull().and(DSL.not(LIKELY_OPEN)));
+    return countAcceptedWhere(userId, ACCEPTED_LISTED);
   }
 
   /** 담은(ACCEPTED) 제안 중 조건을 만족하는 건수 — 「완료된 듯」 판정에 이슈 상태가 필요해 이슈를 left join 한다(삭제된 이슈는 조인되지 않음). */
@@ -1061,7 +1100,7 @@ public class MailTodoSuggestionRepository {
         issueOpen
             && r.get(MAIL_TODO_SUGGESTION.LIKELY_DONE_AT) != null
             && Boolean.TRUE.equals(r.get(LIKELY_FRESH)); // 표시 뒤 상태가 바뀌었으면 낡은 표시
-    // 「완료된 듯」 값은 이슈가 열려 있는 동안만 내보낸다 — 닫으면 담은 할 일로 돌아가 표시가 남지 않게 비운다
+    // 「완료된 듯」 값은 이슈가 열려 있는 동안만 내보낸다 — 닫힌 뒤 어느 목록(lockOwned 등)에서도 표시가 남지 않게 비운다
     String ldKind = null;
     OffsetDateTime ldAt = null;
     Long ldMessageId = null;

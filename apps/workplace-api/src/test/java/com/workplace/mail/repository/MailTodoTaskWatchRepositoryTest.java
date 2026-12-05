@@ -1,6 +1,8 @@
 package com.workplace.mail.repository;
 
 import static com.workplace.jooq.Tables.EMAIL_ACCOUNT;
+import static com.workplace.jooq.Tables.EMAIL_CONTENT;
+import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_HISTORY;
 import static com.workplace.jooq.Tables.MAIL_TODO_SUGGESTION;
@@ -152,6 +154,80 @@ class MailTodoTaskWatchRepositoryTest extends IntegrationTestBase {
         repo.findNextThreadMessage(candidate(s.suggestionId()), mine, NOW);
     assertThat(next).map(ThreadMessage::messageId).contains(mineId);
     assertThat(next.get().mine()).isTrue();
+  }
+
+  /** 메일의 제목(공유 content)을 바꾼다. */
+  private void subject(long messageId, String subject) {
+    dsl.update(EMAIL_CONTENT)
+        .set(EMAIL_CONTENT.SUBJECT, subject)
+        .where(
+            EMAIL_CONTENT.ID.eq(
+                dsl.select(EMAIL_MESSAGE.CONTENT_ID)
+                    .from(EMAIL_MESSAGE)
+                    .where(EMAIL_MESSAGE.ID.eq(messageId))))
+        .execute();
+  }
+
+  /**
+   * 같은 스레드로 내가 보낸 전달(Fwd·FW·전달, 대소문자·앞 공백·겹친 머리말 무관)은 내 회신이 아니다 — 동료에게 넘긴 메일로 「완료된 듯」이 뜨지 않게(리뷰
+   * 후속). 전달은 건너뛰어 그 뒤의 진짜 회신을 고르고, 맨 앞 머리말이 Re: 인 것(전달에 단 답장)은 회신이다.
+   */
+  @Test
+  void nextThreadMessage_myForward_notMyReply() {
+    Seed s = seed("MY_TASK");
+    long sent = PersonalContextFixtures.folder(dsl, s.box().accountId(), "SENT");
+    Set<String> mine = Set.of(s.box().address());
+    String[] forwards = {"Fwd: 견적", "FW: 견적", "fw : 견적", "  전달: 견적", "FWD: Re: 견적", "Fwd：견적"};
+    // 다른 언어 전달 머리말 — 독일어 WG·프랑스어 TR·스페인어 RV·중국어 转发·轉寄·일본어 転送
+    String[] foreignForwards = {
+      "WG: Angebot", "TR: Devis", "rv: Presupuesto", "转发：报价", "轉寄: 報價", "転送：見積"
+    };
+    for (int i = 0; i < foreignForwards.length; i++) {
+      subject(mail(s.box(), sent, s.thread(), 40 + i, s.box().address()), foreignForwards[i]);
+    }
+    for (int i = 0; i < forwards.length; i++) {
+      subject(mail(s.box(), sent, s.thread(), 2 + i, s.box().address()), forwards[i]);
+    }
+    assertThat(repo.findNextThreadMessage(candidate(s.suggestionId()), mine, NOW)).isEmpty();
+
+    long reply = mail(s.box(), sent, s.thread(), 20, s.box().address());
+    subject(reply, "Re: Fwd: 견적");
+    assertThat(repo.findNextThreadMessage(candidate(s.suggestionId()), mine, NOW))
+        .map(ThreadMessage::messageId)
+        .contains(reply);
+  }
+
+  /** 독일어 답장 「AW:」는 전달이 아니라 답장이라 내 회신으로 본다(다른 언어 전달 머리말 추가의 반대편). */
+  @Test
+  void nextThreadMessage_germanReplyAw_isMyReply() {
+    Seed s = seed("MY_TASK");
+    long sent = PersonalContextFixtures.folder(dsl, s.box().accountId(), "SENT");
+    long m = mail(s.box(), sent, s.thread(), 2, s.box().address());
+    subject(m, "AW: Angebot");
+
+    assertThat(
+            repo.findNextThreadMessage(candidate(s.suggestionId()), Set.of(s.box().address()), NOW))
+        .map(ThreadMessage::messageId)
+        .contains(m);
+  }
+
+  /** 제목에 전달 머리말이 가운데 있을 뿐(맨 앞이 아님)이거나 제목이 없는 내 메일은 회신으로 본다. */
+  @Test
+  void nextThreadMessage_subjectNotStartingWithForward_isMyReply() {
+    Seed s = seed("MY_TASK");
+    long sent = PersonalContextFixtures.folder(dsl, s.box().accountId(), "SENT");
+    long m = mail(s.box(), sent, s.thread(), 2, s.box().address());
+    subject(m, "견적 전달: 내일까지");
+
+    assertThat(
+            repo.findNextThreadMessage(candidate(s.suggestionId()), Set.of(s.box().address()), NOW))
+        .map(ThreadMessage::messageId)
+        .contains(m);
+    subject(m, null);
+    assertThat(
+            repo.findNextThreadMessage(candidate(s.suggestionId()), Set.of(s.box().address()), NOW))
+        .map(ThreadMessage::messageId)
+        .contains(m);
   }
 
   /** 남의 메일끼리는 id 가 작은 것부터. */
@@ -496,8 +572,12 @@ class MailTodoTaskWatchRepositoryTest extends IntegrationTestBase {
         .contains(s.suggestionId());
   }
 
+  /**
+   * 표시 뒤 이슈가 닫히면(「완료 확정」 포함) 완료 탭의 확인 카드에서도, 담은 할 일에서도 빠진다 — 확정한 항목이 닫힌 이슈로 담은 할 일에 돌아와 되돌린 것처럼 보이지
+   * 않게(리뷰 후속).
+   */
   @Test
-  void list_likelyDoneClosedIssue_movesBackToAccepted() {
+  void list_likelyDoneClosedIssue_leavesDoneAndAccepted() {
     Seed s = seed("MY_TASK");
     long userId = s.box().userId();
     long m = mail(s.box(), s.box().folderId(), s.thread(), 2, "b@x.com");
@@ -507,18 +587,45 @@ class MailTodoTaskWatchRepositoryTest extends IntegrationTestBase {
     assertThat(repo.list(userId, "DONE"))
         .extracting(SuggestionRow::id)
         .doesNotContain(s.suggestionId());
-    SuggestionRow row =
-        repo.list(userId, "ACCEPTED").stream()
-            .filter(r -> r.id() == s.suggestionId())
-            .findFirst()
-            .orElseThrow();
-    assertThat(row.likelyDoneKind()).isNull();
-    assertThat(row.likelyDoneAt()).isNull();
-    assertThat(row.likelyDoneMessageId()).isNull();
-    assertThat(row.likelyDoneAccountId()).isNull();
-    assertThat(row.likelyDoneExcerpt()).isNull();
+    assertThat(repo.list(userId, "ACCEPTED"))
+        .extracting(SuggestionRow::id)
+        .doesNotContain(s.suggestionId());
     assertThat(repo.countDone(userId)).isZero();
-    assertThat(repo.countAccepted(userId)).isEqualTo(1);
+    assertThat(repo.countAccepted(userId)).isZero();
+  }
+
+  /**
+   * 담은 할 일 목록·건수는 이슈가 열린(할 일·진행 중) 항목만 — 사람이 직접 완료·취소로 닫은 담은 이슈도 빠진다. 이슈가 지워진 항목은 닫혔는지 알 수 없어 그대로
+   * 남는다(이슈 키 없이 보인다 — 지금 동작 유지).
+   */
+  @Test
+  void list_accepted_excludesClosedIssues() {
+    Seed open = seed("MY_TASK");
+    long userId = open.box().userId();
+    Seed done = seed("MY_TASK");
+    Seed canceled = seed("AWAITING_REPLY");
+    Seed deleted = seed("MY_TASK");
+    for (Seed s : List.of(done, canceled, deleted)) {
+      dsl.update(MAIL_TODO_SUGGESTION)
+          .set(MAIL_TODO_SUGGESTION.USER_ID, userId)
+          .where(MAIL_TODO_SUGGESTION.ID.eq(s.suggestionId()))
+          .execute();
+    }
+    closeIssue(done.issue().issueId());
+    dsl.update(ISSUE)
+        .set(ISSUE.STATUS, "CANCELED")
+        .set(ISSUE.STATUS_ID, TestFixtures.defaultStatusId(ISSUE.PROJECT_ID, "CANCELED"))
+        .where(ISSUE.ID.eq(canceled.issue().issueId()))
+        .execute();
+    dsl.update(ISSUE)
+        .set(ISSUE.DELETED_AT, OffsetDateTime.now())
+        .where(ISSUE.ID.eq(deleted.issue().issueId()))
+        .execute();
+
+    assertThat(repo.list(userId, "ACCEPTED"))
+        .extracting(SuggestionRow::id)
+        .containsExactlyInAnyOrder(open.suggestionId(), deleted.suggestionId());
+    assertThat(repo.countAccepted(userId)).isEqualTo(2);
   }
 
   @Test
