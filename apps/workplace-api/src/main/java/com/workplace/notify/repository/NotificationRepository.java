@@ -18,6 +18,7 @@ import com.workplace.global.dto.UserSummary;
 import com.workplace.global.share.ProjectMembership;
 import com.workplace.global.share.WikiShareTargets;
 import com.workplace.global.share.WikiSpaceMembership;
+import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.global.util.SingleLineTitles;
 import com.workplace.notify.dto.NotificationResponse;
@@ -163,6 +164,26 @@ public class NotificationRepository {
         .set(NOTIFICATION.TYPE, type.name())
         .set(NOTIFICATION.EVENT_ID, eventId)
         .execute();
+  }
+
+  /**
+   * 일정 알림 한 키(수신자·종류·응답자·일정)의 합침·insert 를 한 줄로 세우는 트랜잭션 advisory 락(WP-2372 리뷰 후속). 부분 유니크 인덱스는 롤링
+   * 배포 중 구 파드의 insert 를 깨므로 쓰지 않고, 갱신 전에 이 락을 잡아 거의 동시에 온 두 변경이 서로 갱신 0건을 보고 둘 다 insert 하는 것을 막는다.
+   * 락은 트랜잭션 종료 때 풀린다 — 호출자(@Transactional)가 갱신·insert 와 같은 트랜잭션에서 불러야 한다.
+   */
+  public void lockEventNotificationKey(
+      long recipientId, NotificationType type, long actorId, long eventId) {
+    dsl.execute(
+        "SELECT pg_advisory_xact_lock(hashtext('notify-event'), hashtext(?))",
+        TenantContext.require()
+            + ":"
+            + recipientId
+            + ":"
+            + type.name()
+            + ":"
+            + actorId
+            + ":"
+            + eventId);
   }
 
   /**
