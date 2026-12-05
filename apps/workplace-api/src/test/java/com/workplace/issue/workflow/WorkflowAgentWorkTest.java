@@ -1036,7 +1036,8 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
 
     // 시스템·백그라운드 스레드처럼 테넌트 문맥이 없는 상태에서 닫힘 경로를 부른다.
     // 같은 트랜잭션을 유지한다: 이 클래스는 @Transactional 이라 새 트랜잭션(REQUIRES_NEW)에서는 아직
-    // 커밋되지 않은 시험 데이터(이슈·실행·행)가 보이지 않아 재현할 수 없다.
+    // 커밋되지 않은 시험 데이터(이슈·실행·행)가 보이지 않아 재현할 수 없다. 테넌트 없이 시작한 트랜잭션은 RLS 로 행이 아예 안 보여 아무 일도
+    // 하지 않으므로, NPE 가 날 수 있는 경로는 이 시험처럼 트랜잭션 도중 문맥만 비는 경우다.
     Long prev = TenantContext.get();
     TenantContext.clear();
     try {
@@ -1050,8 +1051,7 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
     assertThat(activeStates(issue, bot)).isEmpty();
     assertThat(allStates(issue, bot)).containsExactly("CANCELED");
     // 테넌트를 모르면 실행 종료 이벤트만 건너뛴다 — 닫기 트랜잭션은 NPE 로 되돌아가지 않는다.
-    assertThat(events.stream(com.workplace.issue.outbound.WorkflowRunEvents.WorkflowRunEnded.class))
-        .isEmpty();
+    assertThat(events.stream(WorkflowRunEnded.class)).isEmpty();
   }
 
   @Test

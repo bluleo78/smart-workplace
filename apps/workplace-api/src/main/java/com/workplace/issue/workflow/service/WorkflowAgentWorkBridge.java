@@ -703,7 +703,7 @@ public class WorkflowAgentWorkBridge {
    * 닫고, 실행마다 이벤트 {@code RUN_CANCELED} 를 쌓고 {@link WorkflowRunEnded}(CANCELED) 를 발행한다. 활성 실행이 없으면
    * 아무것도 하지 않는다.
    *
-   * <p>agent_work 는 건드리지 않는다 — 닫힘 경로가 곁에서 부르는 기존 종료({@code endAllOnIssueDone}·{@code
+   * <p>(질문 대기 행 외의) agent_work 는 건드리지 않는다 — 닫힘 경로가 곁에서 부르는 기존 종료({@code endAllOnIssueDone}·{@code
    * cancelAllForIssues})가 지금 규칙대로 닫는다. 다시 열어도 되살리지 않는다(옛 실행은 CANCELED 로 남고 새로 시작한다). 닫기는 아무도 깨우지
    * 않는다.
    *
