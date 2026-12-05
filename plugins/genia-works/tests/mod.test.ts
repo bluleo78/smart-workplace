@@ -1212,9 +1212,9 @@ test('start-agent: AI 를 고르고 실행기를 읽는 사이 패널을 닫으�
 // 세션 하트비트(WP-2353) — 상태 파일(fs.read)과 스크립트(process.run)를 가로채 tool.call 훅의 동작만 본다.
 // stubToolCall=false 면 tool.call 에서 결과를 대신 내지 않아 호출이 tool.run 까지 간다(긴 도구 시나리오용 — 아래 slowTools 가 tool.run 을 붙잡는다).
 // stateful=true 면 gw-heartbeat-stamp 호출이 이어지는 fs.read 의 상태 파일 시각을 갱신한다(실제 스크립트처럼) — 주기 로직(10분 간격)을 볼 때 쓴다. 기본은 늘 같은 옛 상태.
-function heartbeatWorld(on: any, state: string | undefined, failHeartbeat = false, reads = { n: 0 }, stubToolCall = true, stateful = false) {
+function heartbeatWorld(on: any, state: string | undefined, failHeartbeat = false, reads = { n: 0 }, stubToolCall = true, stateful = false, keyOut = '123-Mon Dec  4 00:00:00 2026\n') {
   hbClock = mock.clock(on, { now: Date.now() }) // 시각 판정이 $.clock.now() 를 쓰므로 모의 시계도 실제 시각에서 시작한다
-  const calls = stubScripts(on, { 'gw-session-key': { exitCode: 0, stdout: '123-Mon Dec  4 00:00:00 2026\n' } })
+  const calls = stubScripts(on, { 'gw-session-key': { exitCode: 0, stdout: keyOut } })
   on('process.run', { argv: /gw-heartbeat$/ } as any, () => {
     if (failHeartbeat) throw new Error('heartbeat boom')
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
@@ -1307,10 +1307,10 @@ test('tool.call 하트비트: 키 저장소 읽기 거부는 그대로이고 하
 // 시각 판정은 $.clock.now() 를 쓰므로(모의 시계가 타이머와 함께 움직인다) 모의 시계를 실제 시각에서 시작해 상태 파일의 시각과 맞춘다 — 플러그인 코드는 테스트와 다른 영역에서 돌아 전역 Date 를 바꿔도 닿지 않는다.
 // 처음 tool.call 의 판정은 아직 10분이 안 지나 안 보내므로, 하트비트를 띄운 쪽은 타이머 경로(tick)뿐이다.
 type OpenTool = { done: () => void; fail: () => void }
-function longWorld(on: any, ageSec: number | undefined, failHeartbeat = false, reads = { n: 0 }, stateful = false) {
+function longWorld(on: any, ageSec: number | undefined, failHeartbeat = false, reads = { n: 0 }, stateful = false, keyOut?: string) {
   // 상태 파일의 마지막 하트비트 시각은 시작 시각 기준 ageSec 초 전(음수면 그만큼 뒤) — 모의 시계 시작과 같은 시각을 쓴다.
   const state = ageSec === undefined ? undefined : 'WP-9\n' + (nowSec() - ageSec) + '\n'
-  const calls = heartbeatWorld(on, state, failHeartbeat, reads, false, stateful)
+  const calls = heartbeatWorld(on, state, failHeartbeat, reads, false, stateful, keyOut)
   const open: OpenTool[] = []
   on('tool.run', () => new Promise((resolve, reject) => {
     open.push({ done: () => resolve({ result: 'done' }), fail: () => reject(new Error('tool boom')) })
@@ -1318,8 +1318,8 @@ function longWorld(on: any, ageSec: number | undefined, failHeartbeat = false, r
   return { calls, open, reads }
 }
 // 도구를 하나 걸어 두고 tool.run 에 닿을 때까지 비켜 준다. 반환한 done 은 호출 Promise(오류는 삼켜 둔다) — Promise 를 바로 돌려주면 async 함수가 기다려 버려 객체로 싼다.
-async function startTool($: any) {
-  const p = $.tool.call({ tool: 'Bash', command: 'sleep 999' } as any)
+async function startTool($: any, toolUseId?: string) {
+  const p = $.tool.call({ tool: 'Bash', command: 'sleep 999', ...(toolUseId === undefined ? {} : { tool_use_id: toolUseId }) } as any)
   p.catch(() => {})
   await settle()
   return { done: p }
@@ -1467,7 +1467,7 @@ test('tool.run 하트비트: 마지막 하트비트가 8분 20초 전이면 타�
 })
 
 test('tool.run 하트비트: 겹친 도구 — A 시작, 2시간 뒤 B 시작, A 끝, B 계속이면 B 시작 기준 3시간 뒤에 멈춘다', async ($, on) => {
-  const w = longWorld(on, 100)
+  const w = longWorld(on, 100, false, { n: 0 }, true)
   await startSession($, on)
   const { done: pa } = await startTool($)
   await tickOnce(12) // 2시간(7200초) 뒤
@@ -1484,6 +1484,125 @@ test('tool.run 하트비트: 겹친 도구 — A 시작, 2시간 뒤 B 시작, A
   expect(beatCount(w.calls)).toBe(31)
   w.open[1].done()
   await pb
+})
+
+// WP-2369 리뷰 후속 ① — 중단(Esc)으로 next(e) 가 끝나지 않고 버려진 도구가 도는 것으로 남지 않게 메인 턴 끝에서 센 수를 비운다.
+test('tool.run 하트비트: 메인 턴이 끝나면(중단 포함) 버려진 도구가 남긴 도구 수를 비워 쉬는 세션에 하트비트를 보내지 않는다', async ($, on) => {
+  const w = longWorld(on, 100)
+  on('turn.complete', (_$: any, e: any) => ({ text: e.answer }))
+  await startSession($, on)
+  const { done } = await startTool($) // 끝내지 않는다 — 중단으로 버려진 도구
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: true, turnId: 't1', reason: 'aborted' } as any)
+  await settle()
+  await tickOnce(3)
+  expect(beatCount(w.calls)).toBe(0)
+  w.open[0].done()
+  await done
+})
+
+// 리뷰 후속 — 턴 끝이 비운 뒤 늦게 끝난 옛 도구의 finally 가 그새 시작한 새 도구의 기록을 깎으면 새 도구 동안 하트비트가 멈춘다.
+test('tool.run 하트비트: 비운 뒤 늦게 끝난 옛 도구가 새 도구의 기록을 지우지 않는다', async ($, on) => {
+  const w = longWorld(on, 100)
+  on('turn.complete', (_$: any, e: any) => ({ text: e.answer }))
+  await startSession($, on)
+  const { done: oldDone } = await startTool($) // 중단으로 버려진 도구
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: true, turnId: 't1', reason: 'aborted' } as any)
+  await settle()
+  const { done: newDone } = await startTool($) // 새 턴의 긴 도구
+  w.open[0].done() // 옛 도구의 finally 가 뒤늦게 온다
+  await oldDone
+  await tickOnce(1)
+  expect(beatCount(w.calls)).toBe(1) // 새 도구는 아직 도는 것으로 센다
+  await finishTool(w, 1, newDone)
+})
+
+// WP-2369 리뷰 후속(수정 요청) — tool_use_id 가 없어 시작 순번으로 기록한 도구는 session.end·start 가 순번을 되돌리면 리셋 뒤 새 도구와 id 가 겹친다.
+// 옛 도구(seq-1)의 finally 가 새 도구(같은 seq-1)의 기록을 지워 tick 이 하트비트를 보내지 않으면 1시간 뒤 반응 없음으로 멈춘다.
+test('tool.run 하트비트: 세션 리셋 뒤 id 없는 새 도구가 옛 도구와 같은 기록 id 를 쓰지 않는다', async ($, on) => {
+  const w = longWorld(on, 100)
+  on('session.end', (_$: any, e: any) => ({ sessionId: e.sessionId }))
+  await startSession($, on)
+  const { done: oldDone } = await startTool($, '') // id 없는 옛 도구 — 대체 id 는 시작 순번(시험 도구는 id 를 붙여 주므로 빈 문자열로 지운다)
+  await $.session.end({ reason: 'clear', sessionId: 's', resume: { id: 's' } })
+  await $.session.start({ cwd: '/tmp', surface: null, isInteractive: false }) // /clear 뒤 새 세션 — 기록·타이머를 다시 만든다(훅은 이미 등록돼 있다)
+  const { done: newDone } = await startTool($, '') // 같은 순번이 다시 나오면 안 된다
+  w.open[0].done() // 옛 도구의 finally 가 뒤늦게 온다
+  await oldDone
+  await tickOnce(1)
+  expect(beatCount(w.calls)).toBe(1) // 새 도구는 아직 도는 것으로 센다
+  await finishTool(w, 1, newDone)
+})
+
+// 리뷰 후속 — 백그라운드 하위 에이전트의 긴 도구는 메인 턴이 끝나도 도는 것으로 센다.
+test('tool.run 하트비트: 메인 턴 끝은 하위 에이전트가 부른 도구의 기록을 남긴다', async ($, on) => {
+  const w = longWorld(on, 100)
+  on('turn.complete', (_$: any, e: any) => ({ text: e.answer }))
+  await startSession($, on)
+  const p = $.tool.call({ tool: 'Bash', command: 'sleep 999', agentId: 'sub-1' } as any)
+  p.catch(() => {})
+  await settle()
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  await settle()
+  await tickOnce(1)
+  expect(beatCount(w.calls)).toBe(1)
+  w.open[0].done()
+  await p
+})
+
+test('tool.run 하트비트: 하위 에이전트의 턴 끝은 도는 도구 수를 건드리지 않는다', async ($, on) => {
+  const w = longWorld(on, 100)
+  on('turn.complete', (_$: any, e: any) => ({ text: e.answer }))
+  await startSession($, on)
+  const { done } = await startTool($)
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't2', agentId: 'sub-1', reason: 'answer' } as any)
+  await settle()
+  await tickOnce(1)
+  expect(beatCount(w.calls)).toBe(1) // 도구는 아직 돌고 있다
+  await finishTool(w, 0, done)
+})
+
+// WP-2369 리뷰 후속 ② — session.end 가 공용 타이머를 거둔다(끝난 세션의 옛 $ 로 타이머가 남지 않게).
+test('tool.run 하트비트: session.end 뒤에는 타이머가 울려도 하트비트를 보내지 않는다', async ($, on) => {
+  const w = longWorld(on, 100)
+  on('session.end', (_$: any, e: any) => ({ sessionId: e.sessionId }))
+  await startSession($, on)
+  const { done } = await startTool($)
+  await $.session.end({ reason: 'clear', sessionId: 's', resume: { id: 's' } })
+  await settle()
+  await tickOnce(3)
+  expect(beatCount(w.calls)).toBe(0)
+  w.open[0].done()
+  await done
+})
+
+// WP-2369 리뷰 후속 ③ — 판정 창은 $.clock.now() 하나로 센다(예전엔 tool.call 이 Date.now 로 따로 세어 모의·실제 시계가 어긋났다).
+test('tool.call 하트비트: 판정 창은 $.clock.now 로 센다 — 시계가 10분 넘게 가면 다시 판정하고 그 안이면 건너뛴다', async ($, on) => {
+  const calls = heartbeatWorld(on, 'WP-9\n' + (nowSec() - 700) + '\n', false, { n: 0 }, true, true)
+  await startSession($, on)
+  await $.tool.call({ tool: 'Bash', command: 'ls' } as any)
+  await settle()
+  expect(beatCount(calls)).toBe(1)
+  await advanceSec(300)
+  await $.tool.call({ tool: 'Bash', command: 'ls' } as any)
+  await settle()
+  expect(beatCount(calls)).toBe(1) // 300초 뒤 — 창 안
+  await advanceSec(400)
+  await $.tool.call({ tool: 'Bash', command: 'ls' } as any)
+  await settle()
+  expect(beatCount(calls)).toBe(2) // 마지막 판정 700초 뒤
+})
+
+// WP-2369 리뷰 후속 ④ — 세션 키를 못 찾는 세션(SDK·IDE)에서 tool.call 경로와 타이머 경로가 10분에 두 번 ps 를 훑지 않는다.
+test('tool.run 하트비트: 세션 키를 못 찾으면 tool.call 경로가 훑은 직후의 첫 tick 은 다시 훑지 않는다', async ($, on) => {
+  const w = longWorld(on, 100, false, { n: 0 }, false, '')
+  await startSession($, on)
+  await advanceSec(100)
+  const { done } = await startTool($) // tool.call 경로가 100초에 한 번 훑는다
+  const scans = () => names(w.calls).filter((n) => n === 'gw-session-key').length
+  expect(scans()).toBe(1)
+  await tickOnce(1) // 600초 — 훑은 지 500초(< 540)라 건너뛴다
+  expect(scans()).toBe(1)
+  await finishTool(w, 0, done)
 })
 
 test('tool.run 하트비트: 도는 도구가 있을 때 tick 이 600초 간격으로 울리면 하트비트는 주기마다 정확히 한 번이다', async ($, on) => {
