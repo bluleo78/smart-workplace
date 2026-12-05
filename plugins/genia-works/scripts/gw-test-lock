@@ -22,6 +22,9 @@ usage() {
 # 락 경로를 만든다 — 심볼릭 링크를 푼 실제 경로(cd -P·pwd -P)로. CDPATH 를 비워 cd 가 다른 폴더로 가거나 경로를 찍지 않게 한다.
 lock_path() {
   if [ -n "${GENIA_WORKS_AGENT_DIR:-}" ]; then
+    # 폴더를 먼저 만든다 — 없으면 cd -P 가 실패해 날 철자(끝 /·상대 경로·링크)로 경로가 나오고, 그 뒤 생긴 폴더를 안쪽 호출은
+    # 푼 경로로 얻어 재진입 표시와 어긋나 자기 락을 기다리며 멈춘다(WP-2414 리뷰 후속).
+    mkdir -p "$GENIA_WORKS_AGENT_DIR" 2>/dev/null || true
     printf '%s/.test-gate.lock' "$(CDPATH='' cd -P "$GENIA_WORKS_AGENT_DIR" 2>/dev/null && pwd -P || printf '%s' "$GENIA_WORKS_AGENT_DIR")"
   elif _gd=$(git rev-parse --git-common-dir 2>/dev/null); then
     printf '%s/workplace-test-gate.lock' "$(CDPATH='' cd -P "$_gd" && pwd -P)"
@@ -68,6 +71,8 @@ run_perl() {
 [ "$#" -ge 1 ] || usage
 
 lock=$(lock_path)
+# 잠금 파일을 만들 폴더를 마련한다 — $HOME 이 아직 없는 환경(컨테이너·CI)에서도 잠금 파일을 열 수 있게(WP-2414 리뷰 후속 2).
+mkdir -p "${lock%/*}" 2>/dev/null || true
 
 # 재진입 — 이미 이 락 안이면 바로 실행한다.
 if [ -n "${TEST_GATE_LOCK_HELD_PATH:-}" ]; then
@@ -77,8 +82,6 @@ if [ -n "${TEST_GATE_LOCK_HELD_PATH:-}" ]; then
 elif [ "${TEST_GATE_LOCK_HELD:-}" = 1 ]; then
   exec "$@"
 fi
-
-mkdir -p "${lock%/*}" 2>/dev/null || true
 
 wait_msg="[test-lock] 다른 세션이 테스트 게이트 실행 중 — 대기합니다 (락: $lock)"
 got_msg="[test-lock] 락 획득 — 게이트 실행"

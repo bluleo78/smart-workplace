@@ -1,8 +1,8 @@
 // WP-2414 gw-test-lock — 진짜 flock·perl 로 잡아 상호 배제·재진입·인자 보존·신호 전달을 본다.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, existsSync, readFileSync, realpathSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,10 +10,27 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const lockBin = join(here, '..', 'scripts', 'gw-test-lock');
 const hasFlock = spawnSync('sh', ['-c', 'command -v flock']).status === 0;
-const tmpHome = mkdtempSync(join(tmpdir(), 'gw-lock-home-'));
+// 시험이 만든 임시 폴더(AI 폴더·HOME·저장소·워크트리) — 돌릴 때마다 /tmp 에 쌓이지 않게 끝에 지운다(WP-2414 리뷰 후속).
+const made = [];
+function tmp(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
+// 앞 시험이 남긴 손자 프로세스가 아직 파일을 쓰는 중이면 지우기가 ENOTEMPTY 로 실패할 수 있다 — 다시 시도하고, 그래도 안 되면 넘긴다(정리가 시험을 실패시키지 않게).
+after(() => {
+  for (const dir of made) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+    } catch {
+      // 지우지 못한 임시 폴더는 OS 가 정리한다.
+    }
+  }
+});
+const tmpHome = tmp('gw-lock-home-');
 
 function newAi() {
-  return mkdtempSync(join(tmpdir(), 'gw-lock-ai-'));
+  return tmp('gw-lock-ai-');
 }
 function baseEnv(ai, impl, extra) {
   const env = { PATH: process.env.PATH, HOME: tmpHome, ...extra };
@@ -147,8 +164,8 @@ test('물려받은 HUP 무시를 자식이 지킨다 (perl)', async () => {
 });
 
 test('GENIA_WORKS_AGENT_DIR 없고 git 밖이면 $HOME/.genia-works-test-gate.lock', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'gw-lock-h2-'));
-  const cwd = mkdtempSync(join(tmpdir(), 'gw-lock-nogit-'));
+  const home = tmp('gw-lock-h2-');
+  const cwd = tmp('gw-lock-nogit-');
   const env = { PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: dirname(cwd) };
   const a = lockSpawn(['sh', '-c', `touch "${cwd}/a.start"; sleep 1.5`], env, { cwd });
   assert.ok(waitFor(() => existsSync(join(cwd, 'a.start'))));
@@ -156,6 +173,21 @@ test('GENIA_WORKS_AGENT_DIR 없고 git 밖이면 $HOME/.genia-works-test-gate.lo
   await exited(a);
   assert.ok(r.stdout.includes(`(락: ${realpathSync(home)}/.genia-works-test-gate.lock)`) || r.stdout.includes(`(락: ${home}/.genia-works-test-gate.lock)`), r.stdout);
 });
+
+// WP-2414 리뷰 후속 2 회귀: AI 폴더 없이 git 밖이고 $HOME 이 아직 없는 환경(컨테이너·CI)에서도 잠금 폴더를 만들고 잡는다.
+for (const impl of [null, 'perl']) {
+  const opt = impl === null && !hasFlock ? { skip: 'flock 없음' } : {};
+  test(`AI 폴더 없고 git 밖에 $HOME 이 없어도 잡고 실행한다 (${impl ?? 'flock'})`, opt, () => {
+    const home = join(tmp('gw-lock-h3-'), 'not-yet');
+    const cwd = tmp('gw-lock-nogit2-');
+    const env = { PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: dirname(cwd) };
+    if (impl === 'perl') env.GW_TEST_LOCK_IMPL = 'perl';
+    const r = lockRun(['echo', '없는HOME실행'], env, { cwd });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(r.stdout.includes('없는HOME실행'), r.stdout);
+    assert.ok(existsSync(join(home, '.genia-works-test-gate.lock')));
+  });
+}
 
 // ---- WP-2414 교차: 저장소의 run-locked.sh 와 플러그인 gw-test-lock 이 같은 락을 쓰며 서로 재진입한다 ----
 const repoRoot = join(here, '..', '..', '..');
@@ -166,7 +198,7 @@ const gitEnv = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 
 // 임시 git 저장소(main 체크아웃)와 그 워크트리를 만든다 — 커밋이 하나 있어야 워크트리를 더할 수 있다.
 function makeRepos() {
-  const main = realpathSync(mkdtempSync(join(tmpdir(), 'gw-lock-repo-')));
+  const main = realpathSync(tmp('gw-lock-repo-'));
   const env = { PATH: process.env.PATH, HOME: tmpHome, ...gitEnv };
   const git = (args, cwd) => {
     const r = spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, env, encoding: 'utf8' });
@@ -176,6 +208,7 @@ function makeRepos() {
   git(['commit', '-q', '--allow-empty', '-m', 'init'], main);
   const wt = join(main, '..', `${main.split('/').pop()}-wt`);
   git(['worktree', 'add', '-q', wt, '-b', 'wt'], main);
+  made.push(wt);
   return { main, wt: realpathSync(wt) };
 }
 const repos = makeRepos();
@@ -220,3 +253,15 @@ test('AGENT_DIR 있으면 run-locked 와 서로 막는다 (gw-test-lock 이 먼�
   await exited(a);
   assert.match(b.stdout, /after/, b.stdout);
 });
+
+// WP-2414 리뷰 후속 회귀: 아직 없는 AI 폴더를 날 철자(끝 /·링크 낀 임시 경로)로 줘도 안쪽 호출이 자기 락을 기다리지 않는다.
+for (const impl of [null, 'perl']) {
+  const opt = impl === null ? (hasFlock ? {} : { skip: 'flock 없음' }) : {};
+  test(`없는 AI 폴더를 끝 / 로 줘도 안에서 다시 부르면 멈추지 않는다 (${impl ?? 'flock'})`, opt, () => {
+    const ai = `${join(tmp('gw-lock-new-'), 'ai')}/`;
+    const r = spawnSync(lockBin, [lockBin, 'echo', '안쪽실행'], { env: baseEnv(ai, impl), encoding: 'utf8', timeout: 10_000 });
+    assert.equal(r.status, 0, `status=${r.status} signal=${r.signal} out=${r.stdout} err=${r.stderr}`);
+    assert.ok(r.stdout.includes('안쪽실행'), r.stdout);
+    assert.ok(!r.stdout.includes('대기합니다'), r.stdout);
+  });
+}
