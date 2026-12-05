@@ -177,6 +177,9 @@ public class WorkflowTimerService {
       // WP-2427: 테넌트가 없는 스레드면 알림 이벤트만 건너뛴다 — null 을 풀다 NPE 가 나면 이미 남긴 표시 이벤트까지 되돌아가므로.
       TenantEvents.publishIfTenant(
           publisher,
+          WorkflowTurnRemind.class,
+          "runId",
+          run.id(),
           tenantId ->
               new WorkflowTurnRemind(
                   tenantId, run.id(), run.issueId(), visit.nodeKey(), visit.assigneeIds()));
@@ -189,6 +192,9 @@ public class WorkflowTimerService {
     // WP-2427: 테넌트가 없는 스레드면 알림 이벤트만 건너뛴다(표시 이벤트는 이미 남김).
     TenantEvents.publishIfTenant(
         publisher,
+        WorkflowTurnEscalate.class,
+        "runId",
+        run.id(),
         tenantId -> new WorkflowTurnEscalate(tenantId, run.id(), run.issueId(), visit.nodeKey()));
   }
 

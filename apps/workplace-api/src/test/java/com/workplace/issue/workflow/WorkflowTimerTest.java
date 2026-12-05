@@ -17,6 +17,10 @@ import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.outbound.WorkflowRunChangeNotifier;
@@ -43,6 +47,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -64,6 +69,10 @@ import tools.jackson.databind.ObjectMapper;
 class WorkflowTimerTest extends IntegrationTestBase {
 
   private static final String API = "/api/v1";
+
+  /** TenantEvents 가 패키지 비공개라 클래스 리터럴을 못 쓰는 시험이 로거를 찾는 이름(이동·개명 때 한 곳만 고친다). */
+  private static final String TENANT_EVENTS_LOGGER =
+      "com.workplace.issue.workflow.service.TenantEvents";
 
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper om;
@@ -396,16 +405,20 @@ class WorkflowTimerTest extends IntegrationTestBase {
   void remind_withoutTenantContext_keepsMarkAndSkipsNotification() {
     long issue = startWork(humanYaml(null));
     Instant entered = enteredAt(issue, "work");
-    clearTenantAfterMark();
+    long run = runIdOf(issue);
+    clearTenantAfterMark(run);
+    var logs = captureTenantEventLogs();
 
     try {
       assertThat(runDue(entered.plus(Duration.ofDays(2)))).isGreaterThanOrEqualTo(1);
     } finally {
       TenantContext.set(1L);
+      detachTenantEventLogs(logs);
     }
 
     assertTimerEvents(issue, "TIMER_REMIND");
     assertThat(recipients(issue, "WORKFLOW_TURN_REMIND")).isEmpty();
+    assertSkippedWarning(logs, "WorkflowTurnRemind", run);
   }
 
   @Test
@@ -413,29 +426,69 @@ class WorkflowTimerTest extends IntegrationTestBase {
   void escalate_withoutTenantContext_keepsMarkAndSkipsNotification() {
     long issue = startWork(humanYaml("timeout: { after: PT3H, then: escalate }"));
     Instant entered = enteredAt(issue, "work");
-    clearTenantAfterMark();
+    long run = runIdOf(issue);
+    clearTenantAfterMark(run);
+    var logs = captureTenantEventLogs();
 
     try {
       assertThat(runDue(entered.plus(Duration.ofHours(3)))).isGreaterThanOrEqualTo(1);
     } finally {
       TenantContext.set(1L);
+      detachTenantEventLogs(logs);
     }
 
     assertTimerEvents(issue, "TIMER_ESCALATE");
     assertThat(recipients(issue, "WORKFLOW_TURN_ESCALATE")).isEmpty();
+    assertSkippedWarning(logs, "WorkflowTurnEscalate", run);
   }
 
   // ───────────────────────── 시험 도우미 ─────────────────────────
 
+  /** 테넌트 없이 건너뛴 이벤트의 경고 로그(TenantEvents)를 모은다 — 끝나면 {@link #detachTenantEventLogs} 로 떼야 한다. */
+  private ListAppender<ILoggingEvent> captureTenantEventLogs() {
+    var appender = new ListAppender<ILoggingEvent>();
+    appender.start();
+    ((Logger) LoggerFactory.getLogger(TENANT_EVENTS_LOGGER)).addAppender(appender);
+    return appender;
+  }
+
+  private void detachTenantEventLogs(ListAppender<ILoggingEvent> appender) {
+    ((Logger) LoggerFactory.getLogger(TENANT_EVENTS_LOGGER)).detachAppender(appender);
+  }
+
+  /** 건너뛴 이벤트 종류와 대상 실행 id 가 경고 로그에 남았는지 단언한다. */
+  private void assertSkippedWarning(
+      ListAppender<ILoggingEvent> logs, String eventName, long runId) {
+    assertThat(logs.list)
+        .anySatisfy(
+            e -> {
+              assertThat(e.getLevel()).isEqualTo(Level.WARN);
+              assertThat(e.getFormattedMessage()).contains(eventName).contains("runId=" + runId);
+            });
+  }
+
+  /** 이슈의 실행 id. */
+  private long runIdOf(long issue) {
+    return dsl.select(WORKFLOW_RUN.ID)
+        .from(WORKFLOW_RUN)
+        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+        .fetchSingle()
+        .value1();
+  }
+
   /**
-   * 실행 변경 알림(표시 이벤트 직후 호출)을 실제로 부른 뒤 테넌트 문맥을 비우게 한다 — 트랜잭션은 이미 테넌트 GUC 를 넣어 열려 있으므로 쓰기·읽기는 그대로 되고,
-   * 그 뒤 {@code TenantContext.get()} 만 null 인 「테넌트 없는 스레드」가 된다. 부르는 시험이 finally 에서 문맥을 되돌려야 한다.
+   * 대상 실행({@code runId})의 변경 알림(표시 이벤트 직후 호출)을 실제로 부른 뒤 테넌트 문맥을 비우게 한다 — 트랜잭션은 이미 테넌트 GUC 를 넣어 열려
+   * 있으므로 쓰기·읽기는 그대로 되고, 그 뒤 {@code TenantContext.get()} 만 null 인 「테넌트 없는 스레드」가 된다. 같은 runDue 에서 앞선
+   * 시험이 남긴 다른 실행의 기한 지난 방문이 먼저 처리돼도 그 실행에서는 비우지 않는다(대상 방문이 테넌트 없이 RLS 로 안 보이는 순서 의존 실패 방지). 부르는 시험이
+   * finally 에서 문맥을 되돌려야 한다.
    */
-  private void clearTenantAfterMark() {
+  private void clearTenantAfterMark(long runId) {
     doAnswer(
             inv -> {
               Object result = inv.callRealMethod();
-              TenantContext.clear();
+              if (runId == (Long) inv.getArgument(0)) {
+                TenantContext.clear();
+              }
               return result;
             })
         .when(runChangeNotifier)
