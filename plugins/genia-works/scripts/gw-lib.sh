@@ -251,24 +251,125 @@ gw_real_dir() {
   (CDPATH='' cd -- "$1" && pwd -P)
 }
 
+# 경로가 있고(끊어진 심볼릭 링크도 있는 것으로 본다) 마지막으로 바뀐 지 1분이 넘었으면 0 — 잠금의 「주인 없이 1분」 판정이 같은 기준을 쓰게 한 곳에 둔다.
+# 없는 경로는 find 를 띄우지 않고 1. find 는 링크를 따라가지 않으므로 링크 자신의 시각을 본다.
+gw_older_than_1min() {
+  { [ -e "$1" ] || [ -L "$1" ]; } || return 1
+  [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]
+}
+
+# 잠금 주인 값(gw_proc_key 의 「pid-시작 시각」, ps 가 시각을 못 읽었으면 pid 만)이 아직 살아 있으면 0.
+# 키는 pid 가 다른 프로세스에 다시 쓰여도 시작 시각이 달라 맞지 않는다 — 다시 쓰인 pid 를 산 것으로 보지 않는다.
+# ps 자체가 실패해(fork 한도 등) 키를 못 만들면 죽었다고 단정하지 않고 pid 가 있는지(kill -0)로 본다 — 산 잠금을 지우는 것보다 기다리는 편이 안전하다.
+gw_owner_alive() {
+  _gw_oa_pid=${1%%-*}
+  case "$1" in
+    *-*)
+      _gw_oa_key=$(gw_proc_key "$_gw_oa_pid") || { gw_pid_alive "$_gw_oa_pid"; return; }
+      [ "$_gw_oa_key" = "$1" ]
+      ;;
+    *) gw_pid_alive "$1" ;;
+  esac
+}
+
+# 잠금(또는 넘겨받기 표지) 폴더를 넘겨받아도 되면 0 — 주인 값이 있으면 그 주인이 죽었을 때, 없으면(주인을 적기 전에 죽음) 폴더가 1분 넘었을 때.
+# 사용: gw_owner_stale <폴더> <주인 값>. 잠금·표지·표지 안 다시 확인이 같은 기준을 쓰게 한 곳에 둔다.
+gw_owner_stale() {
+  if [ -n "$2" ]; then
+    ! gw_owner_alive "$2"
+  else
+    gw_older_than_1min "$1"
+  fi
+}
+
+# 지금 이 셸 프로세스의 pid — ( … ) 하위 셸 안에서도 그 하위 셸의 것. $$ 는 하위 셸에서 바깥 셸 pid 라,
+# 하위 셸이 죽어도 바깥이 살아 있으면 산 것으로 보여 넘겨받기 표지를 영영 못 치운다.
+# 명령 치환 안에서 exec 한 sh 의 부모가 곧 이 셸이다(exec 이라 사이에 낀 프로세스가 없다).
+gw_self_pid() {
+  exec sh -c 'echo "$PPID"'
+}
+
+# 지금 이 셸 프로세스의 키(gw_proc_key — ps 가 시작 시각을 못 읽으면 pid 만)를 전역 _gw_self_key 에 담는다. 넘겨받기 표지의 주인으로 적는다.
+# 출력으로 돌려주지 않는 까닭: $(gw_self_key) 로 받으면 그 명령 치환 하위 셸(곧 끝남)의 키가 나와, 표지 주인이 처음부터 죽은 것으로 보인다.
+gw_self_key() {
+  _gw_sk_pid=$(gw_self_pid)
+  # fork 가 막혀 pid 를 못 얻으면 빈 키 대신 $$ — 빈 주인은 「주인 없음」으로 읽혀 산 표지가 1분 동안 막힌다.
+  [ -n "$_gw_sk_pid" ] || _gw_sk_pid=$$
+  _gw_self_key=$(gw_proc_key "$_gw_sk_pid") || _gw_self_key=$_gw_sk_pid
+}
+
+# 넘겨받기 표지 경로 — <폴더>.tk-<넘겨받을 주인 값>. 주인 값을 파일 이름에 쓸 수 있는 글자로 바꾼다(키는 원래 영숫자·_·- 뿐).
+gw_takeover_path() {
+  _gw_tp_v=$2
+  case "$_gw_tp_v" in
+    *[!A-Za-z0-9_-]*) _gw_tp_v=$(printf '%s' "$_gw_tp_v" | tr -c 'A-Za-z0-9_-' '_') ;;
+  esac
+  printf '%s.tk-%s\n' "$1" "$_gw_tp_v"
+}
+
+# 죽은(또는 주인 없는) 잠금 폴더 넘겨받기 — 사용: gw_dir_lock_takeover <폴더> <처음 본 owner 값 — 주인 없음이면 빈 문자열> [<깊이>].
+# 지웠거나 이미 없으면 0, 넘겨받기 표지를 못 잡았거나 그 사이 상태가 달라져 지우지 않았으면 1. 끝나면 늘 내 표지를 푼다.
+# 왜 표지 안에서 다시 읽나: "죽었다"는 판단과 rm -rf 사이에 다른 대기자가 먼저 넘겨받아 새 잠금을 잡았을 수 있다. 낡은 판단으로 rm -rf 하면
+# 방금 산 남의 잠금을 지워 둘이 함께 잡게 되므로, 표지 안에서 owner 가 처음 본 값과 같고 그 주인이 여전히 죽었을 때만 지운다
+# (ps 가 한 번 실패해 산 주인을 죽었다고 본 판단도 여기서 거른다). 주인 없음은 여전히 주인 없이 1분 넘었을 때만.
+# 왜 표지 이름에 주인 값을 넣나: 주인 키(pid·시작 시각)는 다시 나오지 않으므로 그 표지는 같은 죽은 주인을 본 대기자끼리만 다툰다.
+# 먼저 끝낸 쪽 뒤에 늦게 표지를 잡은 쪽은 다시 읽은 owner 가 새 주인이라 지우지 않는다 — 표지를 되돌려 놓을 일이 없다.
+# 표지를 쥔 쪽이 죽었으면(표지에 적힌 키가 죽음) 같은 방법으로 표지를 한 단계 아래에서 넘겨받는다. 깊이는 3까지.
+# 남은 틈: 표지 mkdir 과 키 적기 사이에 죽은 표지는 1분 뒤에야 치운다(그동안 기다릴 횟수 0 인 호출은 바쁨).
+gw_dir_lock_takeover() {
+  [ "${3:-0}" -lt 3 ] || return 1
+  _gw_tk=$(gw_takeover_path "$1" "$2")
+  if ! mkdir "$_gw_tk" 2>/dev/null; then
+    # 다른 대기자가 표지를 쥐었다 — 살아 있으면 곧 넘겨받아 잡는다(바쁨이 맞다). 죽었으면 표지를 넘겨받는다.
+    _gw_tk_held=$(cat "$_gw_tk/owner" 2>/dev/null)
+    gw_owner_stale "$_gw_tk" "$_gw_tk_held" || return 1
+    gw_dir_lock_takeover "$_gw_tk" "$_gw_tk_held" $((${3:-0} + 1)) || return 1
+    # 안쪽 호출이 _gw_tk 같은 전역을 덮었다(POSIX sh 에는 local 이 없다) — 인자에서 다시 만든다.
+    _gw_tk=$(gw_takeover_path "$1" "$2")
+    mkdir "$_gw_tk" 2>/dev/null || return 1
+  fi
+  gw_self_key
+  _gw_tk_me=$_gw_self_key
+  echo "$_gw_tk_me" > "$_gw_tk/owner"
+  _gw_tk_rc=1
+  if [ ! -e "$1" ] && [ ! -L "$1" ]; then
+    # 잠금 자리가 이미 비었다 — 주인이 막 풀고 나간 것. 지울 것이 없고 바쁨도 아니므로 0 으로 돌려 호출부가 mkdir 을 다시 시도하게 한다.
+    # (폴더가 아닌 것 — 일반 파일·링크 — 이 남아 있으면 비지 않은 것으로 보고 아래 주인 없음 판정으로 지운다. 빈 것으로 보면 mkdir 실패와 함께 끝없이 돈다)
+    _gw_tk_rc=0
+  elif [ "$(cat "$1/owner" 2>/dev/null)" = "$2" ]; then
+    if gw_owner_stale "$1" "$2"; then
+      # 지우지 못했으면(권한 등) 1 로 남겨 호출부가 일반 대기(횟수·sleep)로 가게 한다 — 0 이면 무한히 돈다.
+      rm -rf "$1" && _gw_tk_rc=0
+    fi
+  fi
+  # 내 표지일 때만 푼다(표지 안의 일은 몇 ms 라 대개 내 것이다).
+  if [ "$(cat "$_gw_tk/owner" 2>/dev/null)" = "$_gw_tk_me" ]; then
+    rm -rf "$_gw_tk"
+  fi
+  return $_gw_tk_rc
+}
+
 # 폴더 잠금 — mkdir(한 쪽만 성공)로 잡고 안에 잡은 프로세스(gw_proc_key — pid 와 시작 시각)를 적는다(WP-1053).
 # 사용: gw_dir_lock <폴더> [<기다릴 횟수 — 0.1초씩>] — 잡으면 0(스크립트가 끝날 때 저절로 푼다), 못 잡으면 1.
 # 횟수가 없거나 숫자가 아니면 0(기다리지 않음)이다.
 # 잡은 프로세스가 끝났거나 pid 가 다른 프로세스에 다시 쓰였으면 넘겨받는다 — 나이로 짐작하지 않아 오래 걸리는 clone 의 잠금을 뺏지 않는다.
 # 적기 전에 죽어 주인이 없는 잠금은 1분이 지나면 넘겨받는다. 한 스크립트에 잠금은 하나다.
 gw_dir_lock() {
+  # 기다릴 횟수 정규화 — 산술 확장 $((...)) 은 앞자리 0 을 8진수로 읽어 "08" 에서 오류가 나고 잠금을 못 잡은 채 죽는다.
+  # 그래서 숫자만이 아니면 0 으로 보고, 앞자리 0 은 매개변수 확장으로 떼어 10진수로 만든다(프로세스를 띄우지 않는다).
+  # 앞뒤 공백·탭·줄바꿈(" 5")은 떼고 읽는다 — 호출부가 변수를 따옴표로 넘기며 붙는 공백 때문에 기다리지 않고 바로 포기하지 않게.
   _gw_tries=${2:-0}
-  case $_gw_tries in *[!0-9]*) _gw_tries=0 ;; esac
+  _gw_tries=${_gw_tries#"${_gw_tries%%[![:space:]]*}"}
+  _gw_tries=${_gw_tries%"${_gw_tries##*[![:space:]]}"}
+  case "$_gw_tries" in
+    *[!0-9]*) _gw_tries=0 ;;
+  esac
+  _gw_tries=${_gw_tries#"${_gw_tries%%[!0]*}"}
+  _gw_tries=${_gw_tries:-0}
   while ! mkdir "$1" 2>/dev/null; do
     _gw_owner=$(cat "$1/owner" 2>/dev/null)
-    if [ -n "$_gw_owner" ]; then
-      case "$_gw_owner" in
-        *-*) [ "$(gw_proc_key "${_gw_owner%%-*}")" = "$_gw_owner" ] ;;
-        *) kill -0 "$_gw_owner" 2>/dev/null ;;
-      esac || { rm -rf "$1"; continue; }
-    elif [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
-      rm -rf "$1"
-      continue
+    if gw_owner_stale "$1" "$_gw_owner"; then
+      gw_dir_lock_takeover "$1" "$_gw_owner" && continue
     fi
     [ "$_gw_tries" -gt 0 ] || return 1
     _gw_tries=$((_gw_tries - 1))
