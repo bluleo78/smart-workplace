@@ -802,6 +802,119 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     assertThat(ev.get(WORKFLOW_RUN_EVENT.ACTOR_ID)).isEqualTo(lead);
   }
 
+  @Test
+  @DisplayName("WP-2408 CANCEL — 진행 중(RUNNING) 실행을 관리자가 취소: 실행·방문·AI 작업 종료, 이슈 상태 그대로")
+  void cancel_running_byManager_endsRunKeepsIssueStatus() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(bot, true);
+    events.clear();
+    String statusBefore = issueStatus(issue);
+
+    JsonNode v = ok(recover(issue, "CANCEL", null, "방향 바뀜", 0), pm);
+
+    assertThat(v.get("status").asString()).isEqualTo("CANCELED");
+    assertThat(runStatus(issue)).isEqualTo("CANCELED");
+    Record visit = nodeRuns(issue, "work").getFirst();
+    assertThat(visit.get(NODE_RUN.STATUS)).isEqualTo("CANCELED");
+    assertThat(visit.get(NODE_RUN.LEFT_AT)).isNotNull();
+    assertThat(activeStates(issue, bot)).isEmpty();
+    assertThat(allStates(issue, bot)).contains("CANCELED");
+    assertThat(wakes()).isEmpty();
+    assertThat(lastEventOfType(issue, "RUN_CANCELED").get(WORKFLOW_RUN_EVENT.ACTOR_ID))
+        .isEqualTo(pm);
+    assertThat(issueStatus(issue)).isEqualTo(statusBefore);
+  }
+
+  @Test
+  @DisplayName("WP-2408 CANCEL — 지금 노드·방문을 찾을 수 없는 진행 중 실행도 관리자가 취소할 수 있다(다른 조치는 409 NOT_ACTIVE)")
+  void cancel_running_withoutCurrentVisit_endsRun() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(bot, true);
+    // 저장 상태가 깨져 지금 노드 키가 정의에도 방문에도 없는 실행을 만든다.
+    dsl.update(WORKFLOW_RUN)
+        .set(WORKFLOW_RUN.CURRENT_NODE, "gone")
+        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+        .execute();
+
+    JsonNode v = ok(recover(issue, "CANCEL", null, null, 0), pm);
+
+    assertThat(v.get("status").asString()).isEqualTo("CANCELED");
+    assertThat(runStatus(issue)).isEqualTo("CANCELED");
+    assertThat(nodeRuns(issue, "work").getFirst().get(NODE_RUN.STATUS)).isEqualTo("CANCELED");
+    // 지금 방문을 못 찾아도 마지막 방문 담당 AI 의 작업은 닫는다.
+    assertThat(activeStates(issue, bot)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("WP-2408 CANCEL — 진행 중 실행을 일반 구성원이 하면 403 이고 아무것도 바뀌지 않는다")
+  void cancel_running_byNonManager_403() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(bot, true);
+
+    JsonNode body = expect(recover(issue, "CANCEL", null, null, 0), lead, 403);
+
+    assertThat(code(body)).isEqualTo("WORKFLOW_NOT_MANAGER");
+    assertThat(body.get("message").asString()).isEqualTo("진행 중인 실행 취소는 프로젝트 관리자만 할 수 있습니다.");
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(nodeRuns(issue, "work")).hasSize(1);
+    assertThat(nodeRuns(issue, "work").getFirst().get(NODE_RUN.LEFT_AT)).isNull();
+  }
+
+  @Test
+  @DisplayName("WP-2408 CANCEL — 진행 중 실행의 revision 이 다르면 409 WORKFLOW_STALE")
+  void cancel_running_staleRevision_409() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(bot, true);
+
+    JsonNode body = expect(recover(issue, "CANCEL", null, null, 5), pm, 409);
+
+    assertThat(code(body)).isEqualTo("WORKFLOW_STALE");
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+  }
+
+  @Test
+  @DisplayName("WP-2408 RETRY — 진행 중 실행은 관리자라도 409 WORKFLOW_NOT_SUSPENDED")
+  void retry_running_byManager_stillNotSuspended_409() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(bot, true);
+
+    JsonNode body = expect(recover(issue, "RETRY", null, null, 0), pm, 409);
+
+    assertThat(code(body)).isEqualTo("WORKFLOW_NOT_SUSPENDED");
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+  }
+
+  @Test
+  @DisplayName("WP-2408 CANCEL — 취소한 이슈에 워크플로우를 다시 시작하면 새 실행이 RUNNING")
+  void cancel_running_thenRestart_opensNewRun() {
+    long bot = agent("EXTERNAL");
+    long wf = publish(yaml(bot, true));
+    long issue = issue(lead);
+    ok(
+        post(API + "/issues/" + issue + "/workflow/start")
+            .content(json("workflowId", wf, "dryRun", false)),
+        pm);
+    ok(recover(issue, "CANCEL", null, null, 0), pm);
+
+    ok(
+        post(API + "/issues/" + issue + "/workflow/start")
+            .content(json("workflowId", wf, "dryRun", false)),
+        pm);
+
+    // 실행이 둘(옛 CANCELED·새 RUNNING)이라 runStatus 대신 상태 목록으로 확인한다.
+    assertThat(
+            dsl.select(WORKFLOW_RUN.STATUS)
+                .from(WORKFLOW_RUN)
+                .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+                .fetch(WORKFLOW_RUN.STATUS))
+        .containsExactlyInAnyOrder("CANCELED", "RUNNING");
+  }
+
+  /** 이슈 행의 status 를 다시 읽는다(WP-2408 — 취소가 이슈 상태를 바꾸지 않는지 비교). */
+  private String issueStatus(long issue) {
+    return dsl.select(ISSUE.STATUS).from(ISSUE).where(ISSUE.ID.eq(issue)).fetchSingle(ISSUE.STATUS);
+  }
+
   // ───────────────────────── 공통 거절 ─────────────────────────
 
   @Test

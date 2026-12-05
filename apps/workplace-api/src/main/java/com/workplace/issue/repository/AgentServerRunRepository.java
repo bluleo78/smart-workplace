@@ -72,6 +72,29 @@ public class AgentServerRunRepository {
         .execute();
   }
 
+  /** 그 실행이 이미 끝남으로 표시됐는지 — 같은 끝 보고의 반복이나 실행 취소(WP-2408)로 먼저 끝낸 실행의 늦은 끝을 가른다. 행이 없으면 false. */
+  public boolean isFinished(long issueId, long agentId, UUID runId) {
+    return dsl.fetchExists(
+        AGENT_SERVER_RUN,
+        runOf(issueId, agentId, runId).and(AGENT_SERVER_RUN.FINISHED_AT.isNotNull()));
+  }
+
+  /**
+   * (이슈, AI 들) 의 도는 실행을 지금 끝난 것으로 표시하고 미룬 실패 사유를 비운다 — 진행 중 실행 취소(WP-2408) 때. 행을 지우지 않고 끝남만 표시해, 그
+   * 실행의 늦은 STARTED 는 {@link #insertStarted} 가, 늦은 FINISHED 는 {@link #isFinished} 로 부르는 쪽이 버리게 한다
+   * (지우면 늦은 끝이 묘비를 새로 넣어 지금 방문의 실행으로 읽힌다).
+   */
+  public void finishLiveRuns(long issueId, Collection<Long> agentIds) {
+    if (agentIds == null || agentIds.isEmpty()) return;
+    dsl.update(AGENT_SERVER_RUN)
+        .set(AGENT_SERVER_RUN.FINISHED_AT, DSL.currentOffsetDateTime())
+        .where(AGENT_SERVER_RUN.ISSUE_ID.eq(issueId))
+        .and(AGENT_SERVER_RUN.AGENT_ID.in(agentIds))
+        .and(AGENT_SERVER_RUN.FINISHED_AT.isNull())
+        .execute();
+    clearFailedNotes(issueId, agentIds);
+  }
+
   /** 다른 실행이 아직 돌아 미룬 실패 사유를 끝난 그 실행의 행에 남긴다. */
   public void deferFailure(long issueId, long agentId, UUID runId, String note) {
     dsl.update(AGENT_SERVER_RUN)

@@ -627,7 +627,7 @@ describe('도구 메타', () => {
       get_issue_workflow: ['issue', 'read', null],
       start_issue_workflow: ['issue', 'write', { destructive: false, idempotent: false }],
       move_issue_workflow: ['issue', 'write', { destructive: false, idempotent: true }],
-      recover_issue_workflow: ['issue', 'write', { destructive: false, idempotent: false }],
+      recover_issue_workflow: ['issue', 'write', { destructive: true, idempotent: false }], // WP-2408
       reassign_issue_workflow: ['issue', 'write', { destructive: false, idempotent: false }],
       list_my_workflow_turns: ['issue', 'read', null],
       get_workflow: ['project', 'read', null],

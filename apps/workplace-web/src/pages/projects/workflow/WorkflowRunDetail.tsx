@@ -18,7 +18,7 @@ import { actionRequiredTitle, issueChatPath } from '@/lib/agentWork'
 import { isNotFoundError } from '@/lib/api-error'
 import { issuePath } from '@/lib/appUrl'
 import { formatDateTimeMinute } from '@/lib/formatters'
-import { canReassignStatus, isAskWaitingState, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT, UNRESPONSIVE_LABEL, useIssueWorkflow } from '@/lib/workflow'
+import { canCancelRunningStatus, canReassignStatus, isAskWaitingState, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT, UNRESPONSIVE_LABEL, useIssueWorkflow, useRecoverPending } from '@/lib/workflow'
 import {
   isRunActive,
   latestUnresponsiveForVisit,
@@ -39,6 +39,7 @@ import { useWorkflowVersion } from '@/lib/workflows'
 import { IssueWorkflowBanner } from '@/pages/projects/components/IssueWorkflowBanner'
 
 import { assigneeLine } from './assigneeLabel'
+import { CancelRunDialog } from './CancelRunDialog'
 import { ReassignDialog } from './ReassignDialog'
 import { RecoverDialog } from './RecoverDialog'
 import { type CanvasRun, WorkflowCanvas } from './WorkflowCanvas'
@@ -121,6 +122,8 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   }, [detail, rows])
   // 담당 바꾸기 창 — 조치 창과 같이 연 순간의 revision 을 고정한다(null 이면 닫힘).
   const [reassignRevision, setReassignRevision] = useState<number | null>(null)
+  // 실행 취소 확인 창(WP-2408) — 같은 방식으로 연 순간의 revision 을 고정한다(null 이면 닫힘).
+  const [cancelRevision, setCancelRevision] = useState<number | null>(null)
   // 조치 창 — 창을 열 때의 revision 을 고정한다(열린 동안 상세가 새로 고쳐져도 이 값으로 보냄). null 이면 닫힘. 배너 단추와 ⋯ 메뉴가 같은 창을 연다.
   const [openRevision, setOpenRevision] = useState<number | null>(null)
   // 되돌릴 수 없는 단계 경고 대상 — 실행 상세 응답엔 없어 이슈 workflow 응답에서 읽는다(조치할 수 있는 멈춘 실행에서만 묻는다, WP-2246).
@@ -133,19 +136,27 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   const canAct = detail != null && detail.run.status === 'SUSPENDED' && canRecover
   const canReassign = detail != null && canManage && canReassignStatus(detail.run.status)
     && detail.model.nodes.find((n) => n.key === detail.run.currentNode)?.roleKey != null
+  // 실행 취소 — 관리자만, 진행 중(RUNNING·WAITING) 실행에서만(WP-2408). 멈춘 실행은 조치 창이 맡는다.
+  const canCancel = detail != null && canManage && canCancelRunningStatus(detail.run.status)
+  // 이 실행 이슈의 조치·취소 요청이 도는 중이면 창을 저절로 닫지 않는다 — 결과 알림·오류가 사라지지 않게(WP-2408 리뷰).
+  const recoverPending = useRecoverPending(detail?.run.issueId)
   useEffect(() => {
+    if (recoverPending) return
     // 실행이 움직였나(열 때 고정한 revision 이 지금과 다름) — 움직였거나 더는 할 수 없으면 창을 닫는다
     const openMoved = openRevision !== null && openRevision !== runRevision
     const reassignMoved = reassignRevision !== null && reassignRevision !== runRevision
     const staleOpen = openRevision !== null && (!canAct || openMoved)
     const staleReassign = reassignRevision !== null && (!canReassign || reassignMoved)
-    if (!staleOpen && !staleReassign) return
+    const cancelMoved = cancelRevision !== null && cancelRevision !== runRevision
+    const staleCancel = cancelRevision !== null && (!canCancel || cancelMoved)
+    if (!staleOpen && !staleReassign && !staleCancel) return
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 바깥(서버 재조회)에서 바뀐 실행에 맞춰 열린 창을 닫는 동기화다
     if (staleOpen) setOpenRevision(null)
     if (staleReassign) setReassignRevision(null)
+    if (staleCancel) setCancelRevision(null)
     // 실행이 움직였을 때(revision 바뀜)만 알린다 — 보는 사람의 권한만 바뀐 것은 실행이 진행된 게 아니라 조용히 닫는다(리뷰 후속).
-    if (openMoved || reassignMoved) toast.info('실행이 다른 곳에서 진행돼 창을 닫았습니다')
-  }, [openRevision, reassignRevision, runRevision, canAct, canReassign])
+    if (openMoved || reassignMoved || cancelMoved) toast.info('실행이 다른 곳에서 진행돼 창을 닫았습니다')
+  }, [openRevision, reassignRevision, cancelRevision, runRevision, canAct, canReassign, canCancel, recoverPending])
 
   // 오류 화면은 보여 줄 상세가 없거나 실행이 없어졌을(404) 때만 — 이미 보이는 상세는 30초 배경 재조회 한 번이 실패해도
   // 그대로 둔다(열린 조치 창·입력을 잃지 않게, WP-2286).
@@ -201,7 +212,7 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
           </div>
           {/* 앱 안으로 이어지는 링크는 ↗ 대신 › 표기 — 새 창으로 여는 외부 링크와 구분한다(WP-2160, 이슈 6번). */}
           <Link className="shrink-0 text-xs text-primary hover:underline" to={issuePath(projectKey, run.issueNumber)}>이슈 열기 ›</Link>
-          {(canAct || canReassign) && (
+          {(canAct || canReassign || canCancel) && (
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label="실행 메뉴"><MoreHorizontal className="size-4" /></Button>
@@ -209,6 +220,7 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
               <DropdownMenuContent align="end">
                 {canAct && <DropdownMenuItem onSelect={() => setOpenRevision(run.revision)}>조치 고르기</DropdownMenuItem>}
                 {canReassign && <DropdownMenuItem onSelect={() => setReassignRevision(run.revision)}>담당 바꾸기</DropdownMenuItem>}
+                {canCancel && <DropdownMenuItem onSelect={() => setCancelRevision(run.revision)}>실행 취소</DropdownMenuItem>}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -231,6 +243,16 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
             open={reassignRevision !== null} onOpenChange={(o) => { if (!o) setReassignRevision(null) }}
             issueId={run.issueId} projectKey={projectKey} revision={reassignRevision ?? run.revision}
             node={node} model={detail.model} currentAssignees={visit?.assignees ?? []} onDone={() => {
+              void query.refetch()
+              void invalidateRunListAndCounts(queryClient, workflowId)
+            }}
+          />
+        )}
+        {/* 요청 중에는 재조회로 상태가 바뀌어도 창을 내리지 않는다 — 결과·오류를 창과 함께 보이게(WP-2408 리뷰). */}
+        {(canCancel || recoverPending) && (
+          <CancelRunDialog
+            open={cancelRevision !== null} onOpenChange={(o) => { if (!o) setCancelRevision(null) }}
+            issueId={run.issueId} projectKey={projectKey} revision={cancelRevision ?? run.revision} onDone={() => {
               void query.refetch()
               void invalidateRunListAndCounts(queryClient, workflowId)
             }}

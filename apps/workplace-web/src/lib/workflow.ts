@@ -1,6 +1,6 @@
 // 이슈의 워크플로우 실행 API — 「AI 작업 단계」 카드·시작 창·이동 창이 함께 쓰는 조회·시작·이동·조치 훅(WP-1989).
 // 정의(편집·게시)는 lib/workflows.ts, 여기는 이슈 하나에 걸린 실행이다. 응답 모양은 서버 IssueWorkflowView 와 같다.
-import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { skipToken, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { client } from '@/api/client'
 import { issueWorkflowKeys } from '@/hooks/queries/issueWorkflowKeys'
@@ -335,10 +335,22 @@ export function useMoveIssueWorkflow(issueId: number, projectKey: string) {
   })
 }
 
-/** 멈춘 실행의 조치 — 다시 시도·onError·관리자 옮기기·취소. */
+/** 이슈 조치 요청의 mutation 키 — 창을 연 부모가 요청 중인지 읽는다({@link useRecoverPending}, WP-2408). */
+const recoverMutationKey = (issueId: number) => ['issue-workflow-recover', issueId] as const
+
+/**
+ * 이 이슈의 조치(취소 포함) 요청이 도는 중인지(WP-2408) — 확인 창을 연 부모가 재조회로 실행이 움직여도 요청 중에는 창을 저절로 닫지 않게 한다
+ * (닫으면 결과 알림·오류가 사라진다).
+ */
+export function useRecoverPending(issueId: number | undefined): boolean {
+  return useIsMutating({ mutationKey: recoverMutationKey(issueId ?? -1) }) > 0
+}
+
+/** 멈춘 실행의 조치 — 다시 시도·onError·관리자 옮기기·취소. 진행 중(RUNNING·WAITING) 실행의 취소도 이 훅으로 보낸다(관리자만, WP-2408). */
 export function useRecoverIssueWorkflow(issueId: number, projectKey: string) {
   const { refresh, refreshIfStale, qc } = useIssueWorkflowRefresh(issueId, projectKey)
   return useMutation({
+    mutationKey: recoverMutationKey(issueId),
     mutationFn: (v: { action: RecoverAction; toNode?: string; comment?: string; expectedRevision: number; confirmIrreversible?: boolean }) =>
       client.post<IssueWorkflowView>(`/issues/${issueId}/workflow/recover`, v).then((r) => r.data),
     onSuccess: refresh,
@@ -368,6 +380,11 @@ export function useReassignIssueWorkflow(issueId: number, projectKey: string) {
 /** 담당 바꾸기를 할 수 있는 실행 상태 — 진행 중(RUNNING·WAITING·SUSPENDED)만. 끝난 실행은 서버가 WORKFLOW_NOT_ACTIVE 로 거절한다. */
 export function canReassignStatus(status: RunStatus | null | undefined): boolean {
   return status === 'RUNNING' || status === 'WAITING' || status === 'SUSPENDED'
+}
+
+/** 진행 중(멈추지 않은) 실행 취소를 할 수 있는 상태 — RUNNING·WAITING 만(WP-2408). 멈춘 실행의 취소는 기존 조치 창이 맡는다. */
+export function canCancelRunningStatus(status: RunStatus | null | undefined): boolean {
+  return status === 'RUNNING' || status === 'WAITING'
 }
 
 /** 이슈 이력 탭에 섞는 한 줄 — 워크플로우 단계 이동 기록(WP-1989). 이력 줄(IssueHistoryEntry)과 `kind` 로 가른다. */

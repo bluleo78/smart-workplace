@@ -125,6 +125,18 @@ public class WorkflowException extends RuntimeException {
   }
 
   /**
+   * 진행 중(RUNNING·WAITING) 실행 취소는 프로젝트 관리자만 한다(WP-2408) — 코드·상태는 {@link #notManager()} 와 같고 문구만 취소에
+   * 맞춘다 ("옮기기" 안내가 나가지 않게). 문구를 이 클래스에 두어 같은 코드 아래 임의 문구가 섞이지 않게 한다.
+   */
+  public static WorkflowException notManagerToCancelRunning() {
+    return new WorkflowException(
+        HttpStatus.FORBIDDEN,
+        "WORKFLOW_NOT_MANAGER",
+        "진행 중인 실행 취소는 프로젝트 관리자만 할 수 있습니다.",
+        List.of());
+  }
+
+  /**
    * 옮기기 조치의 대상이 잘못됐다(WP-1986) — 빠졌거나, 이 실행의 정의에 없거나, start 다. 사유마다 문구만 다르고 code 는 하나다(계약). 받은 값은
    * 되비추지 않는다.
    *

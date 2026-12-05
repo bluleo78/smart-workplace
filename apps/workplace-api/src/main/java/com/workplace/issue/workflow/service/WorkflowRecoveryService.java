@@ -69,8 +69,9 @@ public class WorkflowRecoveryService {
 
   /**
    * 조치 하나를 한다. 공통 거절: 활성 실행 없음·이슈 닫힘 409 NOT_ACTIVE, revision 다름 409 STALE(지금 revision 을 싣는다), 멈추지
-   * 않음 409 NOT_SUSPENDED, MOVE_TO 를 관리자가 아닌 사람이 하면 403 NOT_MANAGER. 권한은 이동과 같은 이슈 쓰기(프로젝트 구성원)이고
-   * MOVE_TO 만 관리자(OWNER·ADMIN + project:manage)다.
+   * 않음 409 NOT_SUSPENDED(CANCEL 은 예외 — 진행 중 실행도 관리자가 취소할 수 있고 관리자가 아니면 403 NOT_MANAGER, WP-2408),
+   * MOVE_TO 를 관리자가 아닌 사람이 하면 403 NOT_MANAGER. 권한은 이동과 같은 이슈 쓰기(프로젝트 구성원)이고 MOVE_TO 만
+   * 관리자(OWNER·ADMIN + project:manage)다.
    *
    * @return 조치 뒤 실행 view
    */
@@ -95,15 +96,23 @@ public class WorkflowRecoveryService {
     Snapshot before = runService.snapshot(project, issue, run);
     RunState state = WorkflowRunViews.stateOf(before);
     if (!state.isSuspended()) {
-      throw WorkflowException.notSuspended();
+      // WP-2408: 멈추지 않은(RUNNING·WAITING) 실행은 CANCEL 만 받는다 — 방향이 바뀐 실행을 끝내는 길.
+      // 멈춘 실행과 달리 되돌릴 수 없는 종료라 관리자만 하고, 그 밖의 조치는 그대로 409 로 막는다.
+      if (req.action() != Action.CANCEL) {
+        throw WorkflowException.notSuspended();
+      }
+      if (!runService.isManager(project, actorId)) {
+        throw WorkflowException.notManagerToCancelRunning();
+      }
     }
     if (req.action() == Action.MOVE_TO && !runService.isManager(project, actorId)) {
       throw WorkflowException.notManager();
     }
     NodeRunRow visit = WorkflowRunViews.currentVisit(before);
     Node node = before.model().nodes().get(run.currentNode());
-    if (visit == null || node == null) {
-      // 멈춘 실행에는 지금 방문이 늘 있다 — 없으면 저장 상태가 깨진 것이라 조치하지 않는다.
+    if ((visit == null || node == null) && req.action() != Action.CANCEL) {
+      // 멈춘 실행에는 지금 방문이 늘 있다 — 없으면 저장 상태가 깨진 것이라 조치하지 않는다. 취소는 방문 없이도 실행을 끝낸다(WP-2408 —
+      // 진행 중 실행은 방문이 없을 수도 있고, 깨진 실행을 끝낼 길도 취소뿐이다).
       throw WorkflowException.fromViolation(MoveViolation.notActive());
     }
 
@@ -119,7 +128,7 @@ public class WorkflowRecoveryService {
         runService.snapshot(issue, runRepository.findRun(run.id()).orElseThrow(), before));
   }
 
-  /** 한 조치 요청에서 읽은 것 — 조치마다 같은 인자를 길게 넘기지 않게 묶는다. */
+  /** 한 조치 요청에서 읽은 것 — 조치마다 같은 인자를 길게 넘기지 않게 묶는다. visit·node 는 CANCEL 에서만 null 일 수 있다(WP-2408). */
   private record Context(
       ProjectRow project,
       IssueRow issue,
@@ -293,7 +302,8 @@ public class WorkflowRecoveryService {
   /**
    * CANCEL — 실행 CANCELED(revision 비교 갱신), 열린 방문 CANCELED, 이벤트 RUN_CANCELED·{@code
    * WorkflowRunEnded}(CANCELED) 는 이슈 닫힘과 같은 모양({@link WorkflowAgentWorkBridge#recordRunCanceled}),
-   * 지금 노드 담당 AI 의 작업 CANCELED. 아무도 깨우지 않는다.
+   * 지금 노드 담당 AI 의 작업 CANCELED. 아무도 깨우지 않는다. 멈춘 실행뿐 아니라 진행 중(RUNNING·WAITING) 실행도 같은 경로로 끝낸다(진행 중은
+   * 관리자만, WP-2408) — 이슈 상태는 건드리지 않는다.
    */
   private void cancel(Context c, String comment) {
     Instant now = WorkflowRunService.now();
@@ -303,9 +313,11 @@ public class WorkflowRecoveryService {
       throw runService.staleNow(c.run());
     }
     runRepository.cancelOpenNodeRuns(List.of(c.run().id()), now);
+    // 방문·노드가 없는 실행(위 recover 의 취소 예외)은 실행의 지금 노드 키로 남기고, AI 작업은 마지막 방문 담당으로 거둔다.
     agentWorkBridge.recordRunCanceled(
-        c.run().id(), c.issue().id(), c.node().key(), CANCEL_REASON, c.actorId(), now);
-    agentWorkBridge.cancelNodeAgents(c.issue().id(), c.visit().assigneeIds());
+        c.run().id(), c.issue().id(), c.run().currentNode(), CANCEL_REASON, c.actorId(), now);
+    agentWorkBridge.cancelRunAgents(
+        c.issue().id(), c.run().id(), c.visit() == null ? null : c.visit().assigneeIds());
   }
 
   // ───────────────────────── 공통 ─────────────────────────

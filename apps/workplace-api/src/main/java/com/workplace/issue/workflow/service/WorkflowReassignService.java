@@ -146,8 +146,8 @@ public class WorkflowReassignService {
     List<Long> added = next.stream().filter(id -> !previous.contains(id)).toList();
     boolean agentNode = NodeTypes.AGENT_TASK.equals(node.type());
     if (agentNode) {
-      // 빠진 AI 의 작업은 넘겨준 것이라 CANCELED.
-      agentWorkBridge.cancelReassignedAgents(issue.id(), removed);
+      // 빠진 AI 의 작업은 넘겨준 것이라 CANCELED — 미룬 실패도 비운다(조치의 담당 넘기기와 같은 일).
+      agentWorkBridge.handOffNodeAgents(issue.id(), removed);
     }
     // 멈춘(SUSPENDED) 실행의 AI 노드는 이동이 막혀 깨워도 헛돈다 — 깨우기는 건너뛰고 관리자 조치(다시 시도)가 깨우게 둔다.
     boolean suspendedAgent = agentNode && "SUSPENDED".equals(run.status());

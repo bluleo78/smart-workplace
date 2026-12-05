@@ -4,8 +4,9 @@
 // 계산 회귀는 그 모듈의 vitest 로, 화면 결과는 이 파일의 vitest 로 잡는다.
 // 워크플로우를 켜지 않은 프로젝트(실행도 없음)면 아무것도 그리지 않아 이슈 상세가 예전과 같다.
 import { Bot, Check } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { useWorkflowRun } from '@/hooks/queries/useWorkflowRuns'
@@ -13,6 +14,7 @@ import { issueChatPath } from '@/lib/agentWork'
 import { buildWorkflowStepRows, type WorkflowStepRow, type WorkflowStepState } from '@/lib/issueWorkflowSteps'
 import { cn } from '@/lib/utils'
 import {
+  canCancelRunningStatus,
   canReassignStatus,
   hasAssignedStartWorkflow,
   isAskWaiting,
@@ -27,9 +29,11 @@ import {
   useAssignPreview,
   useIssueWorkflow,
   useIssueWorkflowCardVisible,
+  useRecoverPending,
 } from '@/lib/workflow'
 import { useProjectWorkflows, useWorkflowVersion, type WorkflowModel } from '@/lib/workflows'
 
+import { CancelRunDialog } from '../workflow/CancelRunDialog'
 import { ReassignDialog } from '../workflow/ReassignDialog'
 import { IssuePropertyGroup } from './IssuePropertyGroup'
 import { RecoverActions } from './RecoverActions'
@@ -120,6 +124,38 @@ function ReassignAction({ issueId, projectKey, run, model }: { issueId: number; 
 }
 
 /**
+ * 머리 줄의 「실행 취소」 글자 단추와 확인 창(WP-2408) — 진행 중(RUNNING·WAITING) 실행을 관리자가 끝낸다.
+ * 왜: 멈춘 실행은 RecoverActions 가 맡고, 멈추지 않은 실행의 중도 취소는 이 단추가 맡는다(둘은 상태로 배타적).
+ * 창을 열 때의 revision 을 고정해 보낸다(ReassignAction 과 같은 방식).
+ */
+function CancelRunAction({ issueId, projectKey, run, pending }: { issueId: number; projectKey: string; run: IssueWorkflowView; pending: boolean }) {
+  const [openRevision, setOpenRevision] = useState<number | null>(null)
+  // WP-2408: 열 때 고정한 revision 이 지금과 다르거나 더는 취소할 수 없는 상태면 창을 닫는다(실행 상세와 같은 규칙).
+  // revision 이 움직인 경우에만 알린다 — 상태만 바뀐 것은 조용히 닫는다.
+  const cancellable = canCancelRunningStatus(run.status)
+  // 요청 중(pending — 부모가 읽어 넘긴다)에는 저절로 닫지 않는다 — 결과 알림·오류가 사라지지 않게(WP-2408 리뷰).
+  useEffect(() => {
+    if (openRevision === null || pending) return
+    const moved = openRevision !== run.revision
+    if (cancellable && !moved) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 바깥(서버 재조회)에서 바뀐 실행에 맞춰 열린 창을 닫는 동기화다
+    setOpenRevision(null)
+    if (moved) toast.info('실행이 다른 곳에서 진행돼 창을 닫았습니다')
+  }, [openRevision, run.revision, cancellable, pending])
+  return (
+    <>
+      <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setOpenRevision(run.revision)}>
+        실행 취소
+      </Button>
+      <CancelRunDialog
+        open={openRevision !== null} onOpenChange={(o) => { if (!o) setOpenRevision(null) }}
+        issueId={issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
+      />
+    </>
+  )
+}
+
+/**
  * 단계 행의 점(WP-2160) — 지나온 단계는 ✓, 남은 단계는 흐린 테두리 원, 지금 단계는 실행 상태 색 원
  * (사람 차례=경고, 조치 필요=오류, 그 밖의 지금 상태=AI 강조). 시맨틱 토큰만 쓴다.
  */
@@ -165,6 +201,8 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
   const run = view.data
   // 시작·조치를 그릴 수 있는가 — 닫힌 이슈는 서버가 둘 다 409 로 거절한다.
   const editable = canEdit && !closed
+  // 이 이슈의 조치·취소 요청이 도는 중인지 — 실행 취소 창을 요청이 끝날 때까지 내리지 않는다(WP-2408).
+  const recoverPending = useRecoverPending(issueId)
   const workflowId = run?.workflowId ?? null
   const versionNo = run?.versionNo ?? null
   // 실행이 고정한 버전(run.versionNo)의 모델 — 단계 타임라인 행 계산과 「조치」 창의 노드 이름에 쓴다. 못 읽으면 undefined(남은 단계는 키로).
@@ -237,6 +275,10 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
               model={version.data?.model}
               variant="icon"
             />
+          )}
+          {/* 요청 중에는 재조회로 상태가 바뀌어도 단추·창을 내리지 않는다 — 결과·오류를 창과 함께 보이게(WP-2408 리뷰). */}
+          {editable && isManager && (canCancelRunningStatus(status) || recoverPending) && (
+            <CancelRunAction issueId={issueId} projectKey={projectKey} run={run} pending={recoverPending} />
           )}
           {/* 실행 상세 링크 — 정의 id 를 아직 못 받았으면 주소에 `workflow=null` 을 남기지 않는다(리뷰 후속 ③ null 가드).
               run id 만으로 실행 상세는 열리므로 링크 자체는 그대로 둔다(워크플로우 탭은 정의가 없을 때 첫 정의를 고른다). */}

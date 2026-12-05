@@ -78,7 +78,7 @@ public class IssueWorkflowController {
     return ResponseEntity.ok(runService.move(issueId, req, callerId(auth)));
   }
 
-  /** 멈춘 실행의 조치 — 다시 시도·onError·관리자 옮기기·취소(WP-1986). */
+  /** 멈춘 실행의 조치 — 다시 시도·onError·관리자 옮기기·취소(WP-1986). 진행 중 실행은 관리자의 취소만(WP-2408). */
   @PostMapping("/recover")
   @RequirePermission("issue:write")
   public ResponseEntity<IssueWorkflowView> recover(
