@@ -25,7 +25,7 @@ export const MOBILE_TABS: Record<MobileTabId, MobileTabDef> = {
   chat: { id: 'chat', label: '채팅', icon: MessageSquare, path: '/chat', match: under('/chat') },
   mail: { id: 'mail', label: '메일', icon: Mail, path: '/mail', match: under('/mail') },
   calendar: { id: 'calendar', label: '캘린더', icon: CalendarDays, path: '/calendar', match: under('/calendar') },
-  tasks: { id: 'tasks', label: '작업', icon: LayoutList, path: '/tasks', match: under('/tasks', '/projects', '/me') },
+  tasks: { id: 'tasks', label: '작업', icon: LayoutList, path: '/tasks', match: under('/tasks', '/projects', '/me', '/issues') },
   drive: { id: 'drive', label: '드라이브', icon: HardDrive, path: '/drive', match: under('/drive') },
   wiki: { id: 'wiki', label: '노트', icon: BookOpen, path: '/wiki', match: under('/wiki') },
   contacts: { id: 'contacts', label: '연락처', icon: Users, path: '/contacts', match: under('/contacts') },

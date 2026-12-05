@@ -11,18 +11,11 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 
 import { CLOSED_PRESETS, closedRangeLabel } from '../../lib/closedRange';
 import { parseFilters } from '../../lib/issueFilters';
-import { ISSUE_PRIORITY_OPTIONS } from '../../lib/issueGrouping';
+import { ISSUE_PRIORITY_OPTIONS, ISSUE_STATUS_OPTIONS } from '../../lib/issueGrouping';
 import { IssueExportButton } from '../projects/components/IssueExportDialog';
 import { myTasksExportSource, overridesMyTasksClosedHiding } from './myTasksQuery';
 
 // 상태 옵션 — 백엔드 IssueStatus enum 과 일치. IssueFilterBar 와 동일 라벨 유지.
-const STATUS_OPTIONS = [
-  { value: 'TODO', label: '할 일' },
-  { value: 'IN_PROGRESS', label: '진행 중' },
-  { value: 'DONE', label: '완료' },
-  { value: 'CANCELED', label: '취소' },
-];
-
 // 빠른 필터 칩(WP-1020) — 이 화면의 facet 은 둘뿐이라 둘 다 칩으로 바로 보이고 「더 보기」·칩 고정 메뉴는 없다.
 const ME_QUICK_CHIPS: readonly string[] = ['status', 'priority'];
 
@@ -52,7 +45,7 @@ export function MeTaskFilterBar({
 
   const facets: FacetDef[] = [
     // 범주 facet — 프로젝트 화면 필터 바와 같은 이름(「상태 범주」, WP-808). 여러 프로젝트를 걸치므로 개별 상태 facet 은 없다.
-    { key: 'status', label: '상태 범주', options: STATUS_OPTIONS },
+    { key: 'status', label: '상태 범주', options: ISSUE_STATUS_OPTIONS },
     // 우선순위는 공용 5단계 선택지(매우 높음→매우 낮음, WP-886) — 프로젝트 화면 필터와 같은 순서·문구.
     { key: 'priority', label: '우선순위', options: ISSUE_PRIORITY_OPTIONS },
     // 「완료일」 — 개요 탭 「완료한 이슈」·추이 막대가 건 기간(closedIn, WP-1484)이 화면에 보이고 풀 수 있게, 값이 걸렸을 때만 칩으로 둔다.

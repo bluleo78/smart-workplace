@@ -3,6 +3,7 @@ package com.workplace.issue.repository;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_WORKLOG;
+import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.PROJECT_STATUS;
 import static com.workplace.jooq.Tables.USER;
 import static org.jooq.impl.DSL.coalesce;
@@ -25,6 +26,7 @@ import com.workplace.issue.dto.IssueSortCursor;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.exception.InvalidCursorException;
 import com.workplace.issue.repository.KeysetSeek.SeekKey;
+import com.workplace.jooq.tables.Project;
 import com.workplace.jooq.tables.User;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -87,6 +89,12 @@ public class IssueSortedRepository {
    * 이슈)도 행이 빠지지 않고 이름이 NULL 로 남는다.
    */
   private static final User REPORTER_USER = USER.as("sk_rp");
+
+  /**
+   * 이슈의 프로젝트(WP-2316) — 프로젝트 정렬일 때만 붙여 키를 읽는다. 범위 조건(memberScopeCondition 등)이 project 를 서브쿼리로 쓰므로
+   * 별칭으로 갈라 둔다. 이슈마다 프로젝트는 하나(project_id NOT NULL)라 행이 늘거나 빠지지 않는다.
+   */
+  private static final Project SORT_PROJECT = PROJECT.as("sk_pj");
 
   /**
    * 쓴 시간(작업 기록 분 합) LATERAL — 남은 정렬(WP-2307)일 때만 붙인다. 남은 표시값이 「저장 남은 ?? max(예상 − 쓴, 0)」이라 저장 칸만으로는
@@ -153,6 +161,8 @@ public class IssueSortedRepository {
    *   <li>estimate(WP-2307): 예상 분. 예상 없음은 방향과 무관하게 맨 뒤.
    *   <li>remaining(WP-2307): 남은 표시값 분({@link #remainingMinutes}) — 저장 남은 ?? max(예상 − 쓴, 0). 둘 다
    *       없으면 맨 뒤. 쓴 시간 LATERAL 은 이 정렬일 때만 붙는다.
+   *   <li>project(WP-2316): 프로젝트 키 → 프로젝트 id. 「모든 이슈」 프로젝트 묶음이 맨 앞 키로 써서 한 프로젝트 행이 쪽을 넘어서도 연속으로 나오게
+   *       한다(브라우저가 받은 행만 묶으면 다음 쪽에서 앞 묶음 사이로 행이 끼어든다). 키·id 모두 NOT NULL 이라 플래그가 없다.
    * </ul>
    *
    * @param cursor 이전 페이지 마지막 행의 커서, 첫 페이지면 null — 같은 정렬에서 나온 것이어야 한다({@link IssueSortCursor#fits})
@@ -202,6 +212,9 @@ public class IssueSortedRepository {
     }
     if (sort.has(IssueSort.Field.REMAINING)) {
       from = from.leftJoin(SPENT).on(trueCondition());
+    }
+    if (sort.has(IssueSort.Field.PROJECT)) {
+      from = from.join(SORT_PROJECT).on(SORT_PROJECT.ID.eq(ISSUE.PROJECT_ID));
     }
     Result<Record> result =
         dsl.select(fields).from(from).where(base.and(seek)).orderBy(orderBy).limit(size).fetch();
@@ -257,6 +270,8 @@ public class IssueSortedRepository {
         case ESTIMATE -> nullsLast(parts, a, ISSUE.ESTIMATE_MINUTES, 0, d, INT);
         // WP-2307 남은(분) — 화면 표시값과 같은 식. 예상·저장 남은 둘 다 없으면 NULL → 맨 뒤.
         case REMAINING -> nullsLast(parts, a, remainingMinutes(), 0, d, INT);
+        // WP-2316 프로젝트 — 키로 묶는다. 키는 테넌트 안에서 유일하고 NOT NULL 이라 따로 가르는 열이 필요 없다(마지막 id 가 행 순서를 확정).
+        case PROJECT -> parts.add(new Part<>(a + "key", SORT_PROJECT.KEY, d, TEXT));
       }
     }
     if (!sort.has(IssueSort.Field.UPDATED_AT)) {

@@ -112,19 +112,40 @@ public class IssueSearchService {
 
   /**
    * 목록 그룹별 총계(WP-472) — 검색과 같은 params(cursor·size 무시)로 거른 이슈를 groupBy 기준으로 센다. 권한도 검색과
-   * 같다(assertReadable).
+   * 같다(assertReadable). groupBy 오류는 파라미터 오류({@link InvalidIssueFilterException}, errors.groupBy)다 —
+   * 횡단판 {@link #groupCountsMine} 과 같은 예외(WP-2316, 예전엔 커서 오류 예외였다).
    */
   public IssueGroupCountsResponse groupCounts(
       Long callerId, String projectKey, Map<String, String> params) {
     String groupBy = params.get("groupBy");
     if (groupBy == null || !COUNTABLE_GROUPS.contains(groupBy)) {
-      throw new InvalidCursorException(
-          "groupBy 는 status·statusId·priority·assignee·reporter 중 하나여야 합니다");
+      throw new InvalidIssueFilterException(
+          "groupBy", "groupBy 는 status·statusId·priority·assignee·reporter 중 하나여야 합니다");
     }
     var project = accessGuard.assertReadable(projectKey, callerId);
     IssueSearchQuery query = parse(callerId, project.id(), params);
     var groups =
         issueRepository.countGrouped(project.id(), query, groupBy).entrySet().stream()
+            .map(e -> new IssueGroupCountsResponse.GroupCount(e.getKey(), e.getValue()))
+            .toList();
+    return new IssueGroupCountsResponse(groupBy, groups);
+  }
+
+  /**
+   * 프로젝트 횡단 「내 이슈」 그룹별 총계(WP-2316) — /me/issues 와 같은 범위·필터(cursor·size 무시)로 거른 이슈를 프로젝트 키별로 센다. 「모든
+   * 이슈」 화면의 프로젝트 묶음 머리 건수용이라 groupBy 는 project 만 받고, 건수 0인 프로젝트는 응답에 넣지 않는다. 키 오름차순.
+   *
+   * <p>groupBy 오류는 다른 검색 파라미터 오류(sort·group 등)와 같은 {@link InvalidIssueFilterException}(400,
+   * errors.groupBy)이다 — 커서 오류 예외로 내면 어떤 파라미터가 틀렸는지 응답에 드러나지 않는다.
+   */
+  public IssueGroupCountsResponse groupCountsMine(Long callerId, Map<String, String> params) {
+    String groupBy = params.get("groupBy");
+    if (!"project".equals(groupBy)) {
+      throw new InvalidIssueFilterException("groupBy", "groupBy 는 project 여야 합니다");
+    }
+    IssueSearchQuery query = parse(callerId, null, params);
+    var groups =
+        issueRepository.countMemberOfByProject(callerId, query).entrySet().stream()
             .map(e -> new IssueGroupCountsResponse.GroupCount(e.getKey(), e.getValue()))
             .toList();
     return new IssueGroupCountsResponse(groupBy, groups);
@@ -816,7 +837,22 @@ public class IssueSearchService {
         staleCutoff,
         waiting,
         parentDescendants,
-        mrStates);
+        mrStates,
+        projectKeys(p.get("project")));
+  }
+
+  /**
+   * 프로젝트 키 필터(WP-2316) 파싱 — 쉼표로 나눠 공백 제거·대문자·빈 값 제거·중복 제거(입력 순서 유지). 남은 키가 없으면 null(필터 없음). 형식 검증은
+   * 하지 않는다 — 없는 키·볼 수 없는 키는 접근 범위 조건과 AND 라 조용히 0건이 된다.
+   */
+  static List<String> projectKeys(String raw) {
+    List<String> keys =
+        csv(raw).stream()
+            .map(t -> t.trim().toUpperCase(java.util.Locale.ROOT))
+            .filter(t -> !t.isEmpty())
+            .distinct()
+            .toList();
+    return keys.isEmpty() ? null : keys;
   }
 
   /** 날짜 필터 값을 LocalDate 로 읽는다. 비었으면 null(필터 없음), 형식이 틀리거나 지원 범위 밖이면 InvalidCursorException(400). */

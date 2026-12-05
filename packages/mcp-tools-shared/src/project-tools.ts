@@ -308,7 +308,7 @@ export type IssueListFilterArgs = Omit<z.infer<typeof listIssuesInput>, 'fields'
  * size 는 넣지 않는다(목록 전용).
  */
 export async function resolveIssueListQuery(client: ProjectToolClient, args: IssueListFilterArgs): Promise<IssueListQuery> {
-  const { priority, cycle: cycleCsv, milestone: milestoneCsv, fixVersion: fixVersionCsv, affectsVersion: affectsVersionCsv, parent, field, watching, pendingForMe, mentionsMe, ...p } = args;
+  const { priority, cycle: cycleCsv, milestone: milestoneCsv, fixVersion: fixVersionCsv, affectsVersion: affectsVersionCsv, parent, field, watching, pendingForMe, mentionsMe, projectKeys, ...p } = args;
   // WP-356: 부모는 이슈 키로 받는다 — 서버 parent 는 프로젝트 안의 번호라 키의 프로젝트로 범위를 고정한다(없으면 모든 프로젝트의 같은 번호가 걸린다).
   let projectKey = p.projectKey;
   let parentNumber: number | undefined;
@@ -356,6 +356,9 @@ export async function resolveIssueListQuery(client: ProjectToolClient, args: Iss
     }).filter((e): e is [string, string | number | boolean] => e[1] !== undefined),
   );
   if (priority?.length) query.priority = priority.join(',');
+  // WP-2316: 여러 프로젝트 키는 서버 project CSV 로 보낸다(서버가 대문자화·멤버 범위 밖은 0건 처리).
+  // projectKey 가 함께 오면 서버 규칙과 같이 projectKey 가 이기므로 project 는 보내지 않는다.
+  if (projectKeys?.length && !projectKey) query.project = projectKeys.join(',');
   return query;
 }
 

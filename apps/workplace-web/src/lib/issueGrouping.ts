@@ -3,9 +3,9 @@
 
 import {
   ISSUE_PRIORITIES,
-  type IssueClientGroupBy,
   type IssueGroupBy,
   type IssueGroupCountsResponse,
+  type IssueListGroupBy,
   type IssuePriority,
   type IssueResponse,
   type IssueStatus,
@@ -30,6 +30,14 @@ export const ISSUE_STATUS_LABEL: Record<IssueStatus, string> = {
   DONE: '완료',
   CANCELED: '취소',
 };
+
+/** 상태 범주 선택지(할 일→진행 중→완료→취소) — 필터 facet 이 공용으로 쓴다(내 작업·모든 이슈). */
+export const ISSUE_STATUS_OPTIONS: { value: IssueStatus; label: string }[] = [
+  { value: 'TODO', label: ISSUE_STATUS_LABEL.TODO },
+  { value: 'IN_PROGRESS', label: ISSUE_STATUS_LABEL.IN_PROGRESS },
+  { value: 'DONE', label: ISSUE_STATUS_LABEL.DONE },
+  { value: 'CANCELED', label: ISSUE_STATUS_LABEL.CANCELED },
+];
 
 /**
  * 이슈 우선순위 → 표시 라벨. 키 순서 = 표시 순서(매우 높음→높음→보통→낮음→매우 낮음, WP-886) — 그룹 버킷 순서가 이 키 순서를 따른다.
@@ -126,9 +134,12 @@ export function isDirectEpicParent(issue: IssueResponse): boolean {
  */
 export function groupIssues(
   issues: IssueResponse[],
-  groupBy: IssueClientGroupBy,
+  groupBy: IssueListGroupBy,
   statuses?: readonly ProjectStatus[],
+  // 프로젝트 키 → 이름(「모든 이슈」의 project 그룹 머리용, WP-2316) — 다른 그룹 기준에서는 쓰지 않는다.
+  projectNames?: ReadonlyMap<string, string>,
 ): IssueGroup[] {
+  if (groupBy === 'project') return groupByProject(issues, projectNames);
   if (groupBy === 'status' && statuses) return groupByProjectStatus(issues, statuses);
   if (groupBy === 'status') {
     return STATUS_ORDER.map((s) => ({
@@ -225,6 +236,26 @@ export function groupIssues(
     groups.push({ key: USER_GROUP_KEYS.assignee.none, label: '미지정', issues: unassigned });
   }
   return groups;
+}
+
+/**
+ * 프로젝트별 버킷(WP-2316 「모든 이슈」) — 불러온 행이 있는 프로젝트만 묶음이 생기고(빈 묶음 없음) 키 오름차순이다.
+ * 서버도 이 그룹에서 프로젝트 키 순으로 준다(allIssuesServerParams) — 다음 쪽 행은 마지막 묶음에 이어지거나 뒤에 새 묶음을 붙일 뿐
+ * 앞 묶음 순서를 바꾸지 않는다.
+ * 묶음 key = 프로젝트 키(서버 group-counts 의 key 와 같다), 머리 = 「<이름> <키>」 — 이름을 모르면(목록 조회 실패·보관 프로젝트) 키만.
+ */
+function groupByProject(issues: IssueResponse[], projectNames?: ReadonlyMap<string, string>): IssueGroup[] {
+  const buckets = new Map<string, IssueGroup>();
+  for (const it of issues) {
+    let g = buckets.get(it.projectKey);
+    if (!g) {
+      const name = projectNames?.get(it.projectKey);
+      g = { key: it.projectKey, label: name ? `${name} ${it.projectKey}` : it.projectKey, issues: [] };
+      buckets.set(it.projectKey, g);
+    }
+    g.issues.push(it);
+  }
+  return [...buckets.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
 /**

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { getIssueGroupCounts } from '../../api/issues';
 import { withoutViewOrder } from '../../lib/issueFilters';
-import type { IssueClientGroupBy, IssueCountableGroupBy, IssueFilters, IssueGroupCountsBy } from '../../types/issue';
+import type { IssueClientGroupBy, IssueCountableGroupBy, IssueFilters, IssueGroupCountsBy, IssueListGroupBy } from '../../types/issue';
 import { keepPreviousInProject } from './useIssueSearch';
 
 const COUNTABLE: ReadonlySet<IssueClientGroupBy> = new Set<IssueCountableGroupBy>(['status', 'priority', 'assignee', 'reporter']);
@@ -13,8 +13,10 @@ const COUNTABLE: ReadonlySet<IssueClientGroupBy> = new Set<IssueCountableGroupBy
  * 상태 그룹은 프로젝트 상태(statusId)별 버킷이라 총계도 statusId 로 센다(WP-808) — 키가 버킷 key(statusId 문자열)와 같다.
  * 목록은 상태 목록을 받은 뒤에만 그려(ProjectStatusesGate, WP-870) 범주 버킷으로 묶는 때가 없다.
  */
-export function groupCountsBy(groupBy: IssueClientGroupBy | null): IssueGroupCountsBy | null {
+export function groupCountsBy(groupBy: IssueListGroupBy | null): IssueGroupCountsBy | null {
   if (groupBy === 'status') return 'statusId';
+  // 프로젝트 그룹(「모든 이슈」, WP-2316)은 /me/issues/group-counts 가 센다 — 프로젝트 화면에서는 쓰이지 않는다.
+  if (groupBy === 'project') return 'project';
   return groupBy != null && COUNTABLE.has(groupBy) ? (groupBy as IssueCountableGroupBy) : null;
 }
 
@@ -25,7 +27,7 @@ export function groupCountsBy(groupBy: IssueClientGroupBy | null): IssueGroupCou
 export function useIssueGroupCounts(
   projectKey: string,
   filters: IssueFilters,
-  groupBy: IssueClientGroupBy | null,
+  groupBy: IssueListGroupBy | null,
 ) {
   const serverGroupBy = groupCountsBy(groupBy);
   return useQuery({

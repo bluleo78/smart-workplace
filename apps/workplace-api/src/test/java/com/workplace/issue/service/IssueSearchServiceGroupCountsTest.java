@@ -10,7 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.workplace.issue.dto.IssueGroupCountsResponse.GroupCount;
-import com.workplace.issue.exception.InvalidCursorException;
+import com.workplace.issue.exception.InvalidIssueFilterException;
 import com.workplace.issue.repository.IssueAssigneeRepository;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.support.IssueSeeds;
@@ -147,7 +147,9 @@ class IssueSearchServiceGroupCountsTest extends IntegrationTestBase {
     ProjectResponse p = newProject(owner, "GC4");
     for (var g : List.of("epic", "cycle", "")) {
       assertThatThrownBy(() -> searchService.groupCounts(owner, p.key(), Map.of("groupBy", g)))
-          .isInstanceOf(InvalidCursorException.class);
+          .isInstanceOf(InvalidIssueFilterException.class)
+          .extracting("field")
+          .isEqualTo("groupBy");
     }
   }
 }

@@ -57,6 +57,7 @@ const [IssueDetailPage, loadIssueDetailPage] = preloadableLazy(() => import('./p
 const MyTasksPage = lazy(() => import('./pages/me/MyTasksPage'))
 const MyTasksIndexRedirect = lazy(() => import('./pages/me/MyTasksIndexRedirect'))
 const AiDelegatedTasksPage = lazy(() => import('./pages/me/AiDelegatedTasksPage'))
+const AllIssuesPage = lazy(() => import('./pages/issues/AllIssuesPage'))
 const [ChatModuleLayout, loadChatLayout] = preloadableLazy(
   () => import('./components/chat/ChatModuleLayout'),
   'ChatModuleLayout',
@@ -337,6 +338,9 @@ export default function App() {
 
                   {/* AI 위임 작업 — 내가 만든 이슈 중 AI 담당 */}
                   <Route path="me/ai-tasks" element={<AiDelegatedTasksPage />} />
+
+                  {/* 모든 이슈 — 내가 멤버인 모든 프로젝트의 이슈를 한 목록으로(WP-2316) */}
+                  <Route path="issues" element={<AllIssuesPage />} />
                 </Route>
 
                 {/* 채팅 모듈 — 2차 사이드바(채널 목록) 가 감싼다 */}

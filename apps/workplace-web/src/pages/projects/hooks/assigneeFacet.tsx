@@ -7,6 +7,9 @@ import type { FacetDef, FacetOption, FacetValue } from '@/components/filter';
 import { UserAvatar } from '../../../components/users/UserAvatar';
 import type { MemberResponse } from '../../../types/project';
 
+/** 담당자 facet 이 읽는 멤버 필드만 — 프로젝트 멤버(MemberResponse)와 구성원 요약(MemberSummary)이 모두 맞는다. */
+export type FacetMember = Pick<MemberResponse, 'userId' | 'username' | 'name'>;
+
 /** 「미지정」 facet 값 — 담당자 id(숫자)와 겹치지 않는 글자. */
 export const ASSIGNEE_NONE = 'none';
 
@@ -25,7 +28,7 @@ function withAvatar(m: Pick<MemberResponse, 'userId' | 'username' | 'name'>, lab
  * @param members 프로젝트 멤버(서버 순서)
  * @param meId 로그인 사용자 id(없으면 「나」 없음)
  */
-export function buildAssigneeFacet(members: readonly MemberResponse[], meId: number | null | undefined): FacetDef {
+export function buildAssigneeFacet(members: readonly FacetMember[], meId: number | null | undefined): FacetDef {
   const { me, others } = memberFacetOptions(members, meId);
   return {
     key: 'assignee',
@@ -55,7 +58,7 @@ export function buildAssigneeFacet(members: readonly MemberResponse[], meId: num
  * 「나」는 아래 목록에서 뺀다 — 같은 값이 두 줄이면 안 된다.
  */
 export function memberFacetOptions(
-  members: readonly MemberResponse[],
+  members: readonly FacetMember[],
   meId: number | null | undefined,
 ): { me: FacetOption[]; others: FacetOption[] } {
   const me = meId == null ? undefined : members.find((m) => m.userId === meId);

@@ -48,6 +48,7 @@ export const IssueRow = memo(function IssueRow({
   selectionMode = false,
   hideEpic = false,
   columns,
+  selectable = true,
 }: {
   issue: IssueResponse;
   projectKey: string;
@@ -74,9 +75,13 @@ export const IssueRow = memo(function IssueRow({
    * (메모된 값이라 memo 행이 매번 다시 그려지지 않고, 행마다 열을 다시 거르지 않는다).
    */
   columns: ColumnDefs;
+  /** 일괄 선택 체크박스를 둘지 — 「모든 이슈」(여러 프로젝트, WP-2316)는 끈다(일괄 작업이 프로젝트 단위라). 칸은 비워 열 정렬을 지킨다. */
+  selectable?: boolean;
 }) {
   const navigate = useNavigate();
-  const to = `/projects/${projectKey}/issues/${it.number}`;
+  // 링크·키 글자는 이슈의 프로젝트 키를 쓴다(WP-2316) — 프로젝트 화면에서는 projectKey 와 같은 값이라 달라지지 않고, 여러 프로젝트 목록에서는 각 행이 자기 프로젝트로 간다.
+  const rowProjectKey = it.projectKey ?? projectKey;
+  const to = `/projects/${rowProjectKey}/issues/${it.number}`;
   // 행에 그릴 소속 칩 — 에픽 그룹·에픽 필터 안에선 에픽이 중복이라 숨긴다(상위 이슈는 그대로).
   const shownParent = it.parent && !(hideEpic && isDirectEpicParent(it)) ? it.parent : null;
   const isMobile = useIsMobile();
@@ -137,7 +142,7 @@ export const IssueRow = memo(function IssueRow({
       {isMobile ? (
         <IssueRowMobileCell
           issue={it}
-          projectKey={projectKey}
+          projectKey={rowProjectKey}
           to={to}
           selected={selected}
           menuOpen={menuOpen}
@@ -148,22 +153,24 @@ export const IssueRow = memo(function IssueRow({
       ) : (
         <>
           <td className="py-2" onClick={(e) => e.stopPropagation()}>
-            <input
-              type="checkbox"
-              checked={selected}
-              onChange={() => onToggleSelect(it.number)}
-              // 체크박스에서 시작한 포인터가 행 드래그로 이어지지 않게 한다.
-              onPointerDown={(e) => e.stopPropagation()}
-              aria-label={`${it.title} 선택`}
-              data-testid={`select-issue-${it.number}`}
-              className="h-4 w-4"
-            />
+            {selectable && (
+              <input
+                type="checkbox"
+                checked={selected}
+                onChange={() => onToggleSelect(it.number)}
+                // 체크박스에서 시작한 포인터가 행 드래그로 이어지지 않게 한다.
+                onPointerDown={(e) => e.stopPropagation()}
+                aria-label={`${it.title} 선택`}
+                data-testid={`select-issue-${it.number}`}
+                className="h-4 w-4"
+              />
+            )}
           </td>
           <RowSelectedContext value={selected}>
             <IssueRowCells
               issue={it}
               to={to}
-              projectKey={projectKey}
+              projectKey={rowProjectKey}
               columns={columns}
               menuOpen={menuOpen}
               onOpenMenu={onOpenMenu}

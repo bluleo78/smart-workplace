@@ -75,10 +75,15 @@ export function applySort(f: IssueFilters, s: IssueSortValue | null): IssueFilte
  * group 은 URL 원값(parseGroupParam)을 그대로 보존한다 — 명시한 「없음」이 기본 그룹으로 되돌지 않게.
  */
 export function withSortParams(prev: URLSearchParams, s: IssueSortValue | null): URLSearchParams {
-  return carryViewOptions(
+  const next = carryViewOptions(
     filtersToParams(applySort(parseFilters(prev), s), parseView(prev), parseGroupParam(prev)),
     prev,
   );
+  // 「모든 이슈」의 프로젝트 칩(project)은 IssueFilters 밖이라 filtersToParams 가 버린다 — 정렬만 바꿀 때는 그대로 이어 간다(WP-2316).
+  // 프로젝트 화면 주소에는 project 가 없어 영향이 없다.
+  const project = prev.get('project');
+  if (project !== null) next.set('project', project);
+  return next;
 }
 
 /**

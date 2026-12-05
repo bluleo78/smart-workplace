@@ -17,6 +17,7 @@ export function useUpdateEpicColor(projectKey: string, number: number) {
       qc.invalidateQueries({ queryKey: ['issues', projectKey, 'detail'] });
       qc.invalidateQueries({ queryKey: ['ai-tasks'] });
       qc.invalidateQueries({ queryKey: ['me-issues'] });
+      qc.invalidateQueries({ queryKey: ['all-issues'] });
     },
     onError: (e) => handleApiError(e, '에픽 색을 바꾸지 못했습니다'),
   });

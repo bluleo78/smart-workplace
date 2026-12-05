@@ -814,6 +814,34 @@ public class IssueRepository {
   }
 
   /**
+   * excludeSubtasks·excludeEpics 필터가 켜졌을 때 뺄 이슈 유형 이름 목록(SUBTASK·EPIC) — 단일 프로젝트 경로와 횡단(WP-2316)
+   * 경로가 같은 정의를 쓰게 한 곳에 둔다. 둘 다 꺼져 있으면 빈 목록이다.
+   */
+  private static List<String> excludedTypeNames(IssueSearchQuery query) {
+    List<String> names = new ArrayList<>(2);
+    if (Boolean.TRUE.equals(query.excludeSubtasks())) names.add("SUBTASK");
+    if (Boolean.TRUE.equals(query.excludeEpics())) names.add("EPIC");
+    return names;
+  }
+
+  /**
+   * #876 — 종료(DONE·CANCELED) 이슈는 ACTIVE 사이클에 연결된 경우에만 남긴다. 미종료 이슈는 그대로 통과. 사이클은 프로젝트 스코프라 이슈에 연결된
+   * 사이클은 모두 같은 프로젝트 소속 — 프로젝트 조건이 필요 없어 단일 프로젝트·횡단(WP-2316) 경로가 이 조건 하나를 함께 쓴다.
+   */
+  private Condition hideInactiveClosedCondition() {
+    return ISSUE
+        .STATUS
+        .notIn(IssueStatuses.CLOSED)
+        .or(
+            exists(
+                dsl.selectOne()
+                    .from(ISSUE_CYCLE)
+                    .join(CYCLE)
+                    .on(CYCLE.ID.eq(ISSUE_CYCLE.CYCLE_ID))
+                    .where(ISSUE_CYCLE.ISSUE_ID.eq(ISSUE.ID).and(CYCLE.STATUS.eq("ACTIVE")))));
+  }
+
+  /**
    * 단일 프로젝트 검색 필터 조건(cursor 제외) — 목록(search)·그룹 총계(countGrouped, WP-472)·체크리스트 정렬(searchChecklist,
    * WP-918)·사용자 지정 정렬({@link IssueSortedRepository}, WP-1238)이 같은 조건을 쓰게 한 곳에 둔다. 따로 만들면 필터 하나만
    * 바뀌어도 헤더 수와 목록이 어긋난다.
@@ -833,24 +861,7 @@ public class IssueRepository {
       where = where.and(ISSUE.STATUS_ID.in(query.statusIds()));
     }
     if (Boolean.TRUE.equals(query.hideInactiveClosed())) {
-      // #876 — 종료(DONE·CANCELED) 이슈는 ACTIVE 사이클에 연결된 경우에만 남긴다. 미종료 이슈는 그대로 통과.
-      // 사이클은 프로젝트 스코프라 이슈에 연결된 사이클은 모두 같은 프로젝트 소속 — 프로젝트 조건 불필요.
-      where =
-          where.and(
-              ISSUE
-                  .STATUS
-                  .notIn(IssueStatuses.CLOSED)
-                  .or(
-                      exists(
-                          dsl.selectOne()
-                              .from(ISSUE_CYCLE)
-                              .join(CYCLE)
-                              .on(CYCLE.ID.eq(ISSUE_CYCLE.CYCLE_ID))
-                              .where(
-                                  ISSUE_CYCLE
-                                      .ISSUE_ID
-                                      .eq(ISSUE.ID)
-                                      .and(CYCLE.STATUS.eq("ACTIVE"))))));
+      where = where.and(hideInactiveClosedCondition());
     }
     if (query.priorities() != null && !query.priorities().isEmpty()) {
       where = where.and(ISSUE.PRIORITY.in(query.priorities()));
@@ -954,9 +965,7 @@ public class IssueRepository {
       // 유형 이름 기준 제외 — SUBTASK 는 부모 해제된 고아(parent_issue_id IS NULL)까지 함께 차단되고(에픽 직속
       // 자식 등 비SUBTASK 는 유지), EPIC 은 보드·목록 기본 뷰에서 숨긴다(에픽 패널·타임라인이 담당).
       // 프로젝트에 해당 유형이 없으면(PERSONAL) 서브쿼리가 비어 NOT IN 이 전체 참 → 아무것도 제외 안 함.
-      List<String> excludedTypeNames = new ArrayList<>(2);
-      if (Boolean.TRUE.equals(query.excludeSubtasks())) excludedTypeNames.add("SUBTASK");
-      if (Boolean.TRUE.equals(query.excludeEpics())) excludedTypeNames.add("EPIC");
+      List<String> excludedTypeNames = excludedTypeNames(query);
       if (!excludedTypeNames.isEmpty()) {
         // 개요 작업 범위(IssueAttentionConditions.workScope)와 같은 유형 제외 모양 하나를 쓴다(WP-1478).
         where = where.and(IssueAttentionConditions.excludeTypeNames(projectId, excludedTypeNames));
@@ -1500,6 +1509,23 @@ public class IssueRepository {
   }
 
   /**
+   * 프로젝트 횡단 검색과 같은 범위·필터({@link #memberOfFilterCondition})로 거른 이슈를 프로젝트 키별로 센다(WP-2316). 건수 0인
+   * 프로젝트는 나오지 않고, 키 오름차순이다. 「모든 이슈」 화면의 프로젝트 묶음 머리 건수용.
+   */
+  public Map<String, Integer> countMemberOfByProject(Long memberUserId, IssueSearchQuery query) {
+    Map<String, Integer> out = new LinkedHashMap<>();
+    dsl.select(PROJECT.KEY, DSL.count())
+        .from(ISSUE)
+        .join(PROJECT)
+        .on(PROJECT.ID.eq(ISSUE.PROJECT_ID))
+        .where(memberOfFilterCondition(memberUserId, query))
+        .groupBy(PROJECT.KEY)
+        .orderBy(PROJECT.KEY.asc())
+        .forEach(r -> out.put(r.value1(), r.value2()));
+    return out;
+  }
+
+  /**
    * 프로젝트 횡단 검색의 WHERE — 접근 범위({@link #memberScopeCondition}) AND 검색 필터. 커서 조건은 넣지 않는다: 기본
    * (updated_at, id) 커서는 {@link #searchMemberOf} 가, 프로젝트 묶음 정렬(WP-915)의 복합 커서는 {@link
    * MeIssueGroupedRepository} 가 각자 붙인다 — 두 경로가 같은 범위·필터를 쓰도록 한 곳에 둔다.
@@ -1508,6 +1534,13 @@ public class IssueRepository {
       Long memberUserId, com.workplace.issue.dto.IssueSearchQuery query) {
     org.jooq.Condition where = memberScopeCondition(memberUserId);
 
+    // WP-2316 프로젝트 키 필터 — 접근 범위와 AND 라 볼 수 없는 프로젝트 키는 0건. 키는 서비스가 대문자로 정규화해 넘긴다.
+    if (query.projectKeys() != null && !query.projectKeys().isEmpty()) {
+      where =
+          where.and(
+              ISSUE.PROJECT_ID.in(
+                  dsl.select(PROJECT.ID).from(PROJECT).where(PROJECT.KEY.in(query.projectKeys()))));
+    }
     if (query.q() != null && !query.q().isBlank()) {
       where = where.and(searchTextCondition(query.q()));
     }
@@ -1517,6 +1550,10 @@ public class IssueRepository {
     // WP-807 개별 상태 — 범주(statuses)와 AND, 상태 id 끼리는 OR.
     if (query.statusIds() != null && !query.statusIds().isEmpty()) {
       where = where.and(ISSUE.STATUS_ID.in(query.statusIds()));
+    }
+    // WP-2316 — 「모든 이슈」가 프로젝트 목록과 같은 기본 범위(완료 숨김)를 보내므로 횡단 경로도 같은 조건을 건다. 예전엔 조용히 무시됐다.
+    if (Boolean.TRUE.equals(query.hideInactiveClosed())) {
+      where = where.and(hideInactiveClosedCondition());
     }
     if (query.priorities() != null && !query.priorities().isEmpty()) {
       where = where.and(ISSUE.PRIORITY.in(query.priorities()));
@@ -1576,9 +1613,16 @@ public class IssueRepository {
     if (query.typeIds() != null && !query.typeIds().isEmpty()) {
       where = where.and(ISSUE.TYPE_ID.in(query.typeIds()));
     }
-    // 횡단 경로에서는 parentNumber 로 프로젝트를 특정할 수 없어 지원하지 않는다(무시). topLevel 만 지원.
+    // 횡단 경로에서는 parentNumber 로 프로젝트를 특정할 수 없어 지원하지 않는다(무시) — 그래서 프로젝트 경로의 「parentNumber 면
+    // 아래를 모두 무시」 분기가 없고 topLevel·유형 제외가 항상 적용된다.
     if (Boolean.TRUE.equals(query.topLevel())) {
       where = where.and(topLevelCondition());
+    }
+    // WP-2316 — excludeSubtasks·excludeEpics 를 프로젝트 경로와 같은 뜻(유형 이름 기준 제외)으로 적용한다. 프로젝트 id 가 없으므로 이슈
+    // 자신의 프로젝트에서 그 이름의 유형을 찾는다(상관 서브쿼리) — 프로젝트마다 유형 id 가 달라도 같은 결과다.
+    List<String> excludedTypeNames = excludedTypeNames(query);
+    if (!excludedTypeNames.isEmpty()) {
+      where = where.and(IssueAttentionConditions.excludeTypeNamesOwnProject(excludedTypeNames));
     }
     where = attentionFilters(where, query);
     // custom field 단일 동등 비교 필터 (fieldId+fieldValue 동시 지정 시). JSONB 를 텍스트로 캐스트하여 비교.

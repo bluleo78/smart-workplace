@@ -2,7 +2,9 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
 import { membersApi } from '../../api/members'
-import { nextOffsetPage } from '../../lib/offsetPaging'
+import { fetchAllPages, nextOffsetPage } from '../../lib/offsetPaging'
+import type { PageResponse } from '../../types/common'
+import type { MemberSummary } from '../../types/member'
 
 export const memberKeys = {
   /** 구성원 한 명의 프로필(사람 카드, WP-1767) — 'members' 접두라 구성원 변경 무효화를 함께 받는다. */
@@ -16,6 +18,30 @@ export const memberKeys = {
    * 'members' 접두는 유지해 구성원 변경 무효화는 함께 받는다.
    */
   pickerInfinite: ['members', 'picker-infinite'] as const,
+  /** 전부 받기(WP-2316 「모든 이슈」 담당자 칩) — 'members' 접두라 구성원 변경 무효화를 함께 받는다. */
+  all: (kind: 'HUMAN' | 'AGENT' | 'ALL') => ['members', 'all', kind] as const,
+}
+
+// 전부 받기의 페이지 크기(서버 상한 100) — 페이지 수 상한은 fetchAllPages 가 건다.
+const MEMBER_PAGE_MAX = 100
+
+/**
+ * 구성원을 모든 페이지 받아 한 목록으로 합친다(WP-2316) — fetchAllProjects(WP-863)와 같은 방식.
+ * 첫 페이지의 totalPages 로 나머지를 한꺼번에 요청하고, 받는 사이 순서가 바뀌어 두 페이지에 걸친 사람은 userId 로 한 번만 남긴다.
+ * 필터 칩처럼 선택지를 화면에서 거르는 곳은 첫 100명만 받으면 101번째부터 고를 수 없다.
+ */
+export async function fetchAllMembers(
+  fetchPage: (page: number, size: number) => Promise<PageResponse<MemberSummary>>,
+): Promise<MemberSummary[]> {
+  return fetchAllPages(fetchPage, (m) => m.userId, MEMBER_PAGE_MAX)
+}
+
+/** 활성 구성원 전부(WP-2316) — 워크스페이스 전체 담당자 칩처럼 선택지를 모두 가져야 하는 곳용. */
+export function useAllMembers(kind: 'HUMAN' | 'AGENT' | 'ALL' = 'ALL') {
+  return useQuery({
+    queryKey: memberKeys.all(kind),
+    queryFn: () => fetchAllMembers((page, size) => membersApi.getMembers({ kind, page, size }).then((r) => r.data)),
+  })
 }
 
 /** 구성원 목록 — 설정 > 구성원 화면, 감사 로그의 id→이름 조회 등. */

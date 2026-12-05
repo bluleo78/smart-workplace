@@ -27,7 +27,7 @@ export function FacetValueList({
   // 상자 밖에 두고 옵션도 그대로 두면 팝오버가 화면 높이를 넘었다. 팝오버가 닫히면 이 컴포넌트가 내려가 접힘이 풀린다.
   const [extraExpanded, setExtraExpanded] = useState(false);
   const keyword = query.trim().toLowerCase();
-  const options = keyword ? facet.options.filter((o) => o.label.toLowerCase().includes(keyword)) : facet.options;
+  const options = keyword ? facet.options.filter((o) => `${o.label} ${o.searchText ?? ''}`.toLowerCase().includes(keyword)) : facet.options;
   const sheet = variant === 'sheet';
   return (
     <div className="space-y-1">

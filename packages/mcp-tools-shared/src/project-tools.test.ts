@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ISSUE_LIST_FIELDS, buildProjectTools, toIssueListItem } from './project-tools.js';
 import type { MemberToolClient, ProjectToolClient } from './tool-client.js';
 import { resultText } from './mcp-content.js';
+import { exportIssuesInput } from './schemas.js';
 
 type Client = ProjectToolClient & Pick<MemberToolClient, 'searchMembers'>;
 
@@ -384,6 +385,47 @@ describe('list_issues cycles (WP-1456)', () => {
     const d = tool(mockClient(), 'list_issues').description;
     expect(d).toContain('cycles');
     expect(d).toContain('cycles (absent = none)');
+  });
+});
+
+describe('list_issues projectKeys (WP-2316)', () => {
+  it('list_issues sends projectKeys as CSV project', async () => {
+    const c = mockClient();
+    await tool(c, 'list_issues').handler({ projectKeys: ['CLA', 'IMS'], label: '버그' });
+    const q = issueQuery(c);
+    expect(q.project).toBe('CLA,IMS');
+    expect(q.label).toBe('버그');
+    expect('projectKey' in q).toBe(false);
+    // WP-2316 리뷰 — 두 프로젝트의 이슈를 묻는 조회라 담당자 기본값(me)을 붙이지 않는다.
+    expect('assignee' in q).toBe(false);
+  });
+
+  it('projectKeys 와 assignee 를 함께 주면 그 담당자로 거른다', async () => {
+    const c = mockClient();
+    await tool(c, 'list_issues').handler({ projectKeys: ['CLA', 'IMS'], assignee: 'me' });
+    const q = issueQuery(c);
+    expect(q.project).toBe('CLA,IMS');
+    expect(q.assignee).toBe('me');
+  });
+
+  it('projectKey 가 함께 오면 projectKey 가 이기고 project 는 보내지 않는다', async () => {
+    const c = mockClient();
+    await tool(c, 'list_issues').handler({ projectKey: 'CLA', projectKeys: ['IMS'] });
+    const q = issueQuery(c);
+    expect(q.projectKey).toBe('CLA');
+    expect('project' in q).toBe(false);
+  });
+
+  it('parent 가 함께 오면 부모 키의 projectKey 로 고정되고 project 는 보내지 않는다', async () => {
+    const c = mockClient();
+    await tool(c, 'list_issues').handler({ parent: 'CLA-12', projectKeys: ['IMS'] });
+    const q = issueQuery(c);
+    expect(q.projectKey).toBe('CLA');
+    expect('project' in q).toBe(false);
+  });
+
+  it('export_issues schema has no projectKeys', () => {
+    expect('projectKeys' in exportIssuesInput.shape).toBe(false);
   });
 });
 

@@ -1,5 +1,6 @@
 package com.workplace.issue.controller;
 
+import com.workplace.issue.dto.IssueGroupCountsResponse;
 import com.workplace.issue.dto.IssueSearchResponse;
 import com.workplace.issue.service.IssueSearchService;
 import java.util.Map;
@@ -26,5 +27,16 @@ public class MeIssuesController {
   public ResponseEntity<IssueSearchResponse> mine(
       Authentication auth, @RequestParam Map<String, String> params) {
     return ResponseEntity.ok(issueSearchService.searchMine((Long) auth.getPrincipal(), params));
+  }
+
+  /**
+   * GET /api/v1/me/issues/group-counts?groupBy=project — 「모든 이슈」 프로젝트 묶음 머리의 서버 총계(WP-2316). 필터
+   * params 는 /me/issues 와 같고 cursor·size 는 무시한다.
+   */
+  @GetMapping("/api/v1/me/issues/group-counts")
+  public ResponseEntity<IssueGroupCountsResponse> groupCounts(
+      Authentication auth, @RequestParam Map<String, String> params) {
+    return ResponseEntity.ok(
+        issueSearchService.groupCountsMine((Long) auth.getPrincipal(), params));
   }
 }
