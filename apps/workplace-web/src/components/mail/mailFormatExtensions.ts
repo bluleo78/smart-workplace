@@ -110,13 +110,16 @@ const MailTextStyle = TextStyle.extend({
         }
         // 부모 구현은 목록·표 칸 같은 감싸는 노드를 「빈 textStyle」로 보아 그 범위 전체의 서식을 지운다(WP-2322) —
         // 그래서 인라인 노드(글자·줄바꿈·인라인 이미지)만 보고 속성이 모두 빈 마크만 걷어 낸다. 감싸는 블록은 더 내려간다.
-        const { from, to } = tr.selection
-        tr.doc.nodesBetween(from, to, (node, pos) => {
-          if (!node.isInline) return true
-          const mark = node.marks.find((m) => m.type === this.type)
-          if (mark && isEmptyTextStyle(mark.attrs)) tr.removeMark(pos, pos + node.nodeSize, this.type)
-          return false
-        })
+        // CellSelection 은 selection.from..to 가 첫 범위만 담아 나머지 칸이 빠진다(WP-2324) —
+        // 고른 모든 범위를 각각 훑어 빈 textStyle 마크를 걷어 낸다.
+        for (const range of tr.selection.ranges) {
+          tr.doc.nodesBetween(range.$from.pos, range.$to.pos, (node, pos) => {
+            if (!node.isInline) return true
+            const mark = node.marks.find((m) => m.type === this.type)
+            if (mark && isEmptyTextStyle(mark.attrs)) tr.removeMark(pos, pos + node.nodeSize, this.type)
+            return false
+          })
+        }
         return true
       },
     }

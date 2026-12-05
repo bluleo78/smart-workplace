@@ -3,6 +3,7 @@
 // 문단 style 로 나가는지, 붙여 넣은 목록 밖 서식은 버리는지, 저장 HTML 을 다시 열어도 같은지를 편집기 HTML 로 본다.
 import { Editor, type Extensions } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
+import { CellSelection } from '@tiptap/pm/tables'
 import StarterKit from '@tiptap/starter-kit'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -23,8 +24,8 @@ const open = (content: string, extra: Extensions = []) => {
   return editor
 }
 
-/** 문서에서 글자 text 의 범위를 고른다(첫 등장 — 글자 블록 단위로 찾는다). */
-function select(ed: Editor, text: string) {
+/** 문서에서 글자 text 가 시작하는 텍스트 위치를 돌려준다(첫 등장 — 글자 블록 단위로 찾는다). */
+function textPos(ed: Editor, text: string) {
   let from = -1
   ed.state.doc.descendants((n, pos) => {
     if (from >= 0) return false
@@ -34,6 +35,12 @@ function select(ed: Editor, text: string) {
     return false
   })
   if (from < 0) throw new Error(`no text ${text}`)
+  return from
+}
+
+/** 문서에서 글자 text 의 범위를 고른다(첫 등장). */
+function select(ed: Editor, text: string) {
+  const from = textPos(ed, text)
   ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, from, from + text.length)))
 }
 
@@ -268,5 +275,38 @@ describe('목록·표 칸 안 글자 서식 (WP-2322)', () => {
     ed.commands.setMailFontSize('large')
     ed.commands.setMailColor('#dc2626')
     expect(ed.getHTML()).toContain('<span style="font-size: 18px; color: #dc2626">')
+  })
+})
+
+describe('표 여러 칸 골라 서식 되돌리기 (WP-2324)', () => {
+  /** 글자 위치에서 그 글자가 든 칸 바로 앞(행 안) 위치를 찾는다 — CellSelection 은 칸을 이렇게 받는다. */
+  const cellAnchor = (ed: Editor, text: string) => {
+    const $ = ed.state.doc.resolve(textPos(ed, text))
+    // 글자 위치를 그대로 넣으면 CellSelection 이 표를 찾는 자리에 칸이 놓여 RangeError(Not a table node) 가 난다 —
+    // 글자 위치의 부모는 문단, 그 부모가 칸. 칸 바로 앞(행 안) 위치를 쓴다.
+    return $.before($.depth - 1)
+  }
+
+  it('표 여러 칸을 골라 글자 크기를 되돌리면 빈 <span> 이 남지 않는다', () => {
+    const ed = open(
+      '<table><tbody><tr><td><p>가</p></td><td><p>나</p></td></tr><tr><td><p>다</p></td><td><p>라</p></td></tr></tbody></table>',
+      MAIL_TABLE_EXTENSIONS,
+    )
+    // 네 칸을 끌어 고른다(CellSelection — selection.from..to 는 첫 범위만 잡는다)
+    const $ = (pos: number) => ed.state.doc.resolve(pos)
+    ed.view.dispatch(
+      ed.state.tr.setSelection(new CellSelection($(cellAnchor(ed, '가')), $(cellAnchor(ed, '라')))),
+    )
+    ed.commands.setMailFontSize('large')
+    // 걸은 칸 모두(네 칸) 에 실제로 크기가 걸렸는지 먼저 본다 — 되돌리기 단언만으로는 마크가 한 번도 안 붙어도 통과하고,
+    // toContain 은 첫 칸 하나만 걸려도 통과해 주석(「걸은 칸 모두」)과 달라 개수를 센다
+    expect(mailComposerHtml(ed).match(/<span style="font-size: 18px">/g)?.length ?? 0).toBe(4)
+    ed.commands.setMailFontSize('normal')
+    const 되돌린 = mailComposerHtml(ed)
+    // 크기가 실제로 되돌아갔는지 — 빈 마크 정리와 별개인 setMark 단계가 no-op 로 끝나면 18px 채로 남는다
+    expect(되돌린).not.toContain('font-size: 18px')
+    // 보내는 본문에 style 없는 여는 <span 태그가 하나도 없어야 한다 —
+    // 다른 마크를 감싼 빈 span(<span><strong>가</strong></span>) 까지 잡는다(세부 패턴 단언은 이를 포함하므로 두지 않는다)
+    expect(되돌린.match(/<span(?![^>]*style)/g) ?? []).toHaveLength(0)
   })
 })
