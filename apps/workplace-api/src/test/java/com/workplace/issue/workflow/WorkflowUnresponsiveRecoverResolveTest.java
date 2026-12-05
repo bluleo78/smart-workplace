@@ -129,7 +129,7 @@ class WorkflowUnresponsiveRecoverResolveTest extends IntegrationTestBase {
 
     ok(recover(issue, "ON_ERROR", null, null, runRevision(issue)), lead);
 
-    oneResumed(issue);
+    assertThat(oneResumed(issue).nodeKey()).isEqualTo("work_ask");
     runResolveListener(issue);
     assertThat(unreadUnresponsive(issue)).isZero();
   }
@@ -144,7 +144,8 @@ class WorkflowUnresponsiveRecoverResolveTest extends IntegrationTestBase {
 
     ok(recover(issue, "MOVE_TO", "work_ask", null, runRevision(issue)), pm);
 
-    oneResumed(issue);
+    // 재개 이벤트의 노드는 떠난 노드(work)가 아니라 옮겨 간 노드다(WP-2405 리뷰 후속).
+    assertThat(oneResumed(issue).nodeKey()).isEqualTo("work_ask");
     runResolveListener(issue);
     assertThat(unreadUnresponsive(issue)).isZero();
   }
@@ -186,19 +187,24 @@ class WorkflowUnresponsiveRecoverResolveTest extends IntegrationTestBase {
 
   @ParameterizedTest
   @ValueSource(strings = {"BLOCKED", "FAILED"})
-  @DisplayName("차단·실패 보고로 멈춘 실행을 RETRY 해도 반응 없음 밖의 알림은 안 읽음 그대로다")
+  @DisplayName("차단·실패 보고로 멈춘 실행을 RETRY 하면 반응 없음 알림만 읽음 처리하고 다른 종류 알림은 안 읽음 그대로다")
   void blockedOrFailedSuspend_recover_keepsOtherNotifications(String state) {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot));
     report(issue, bot, state, "멈춤", 200);
+    // 정리가 실제로 돌게 반응 없음 알림도 심는다 — 없으면 정리 요청이 나지 않아 다른 종류를 건드려도 이 테스트가 실패하지 못한다(WP-2405 리뷰 후속).
+    notificationService.createWorkflowUnresponsiveAndFanOut(issue);
     notificationService.createWorkflowVisitLimitAndFanOut(issue, lead);
+    assertThat(unreadUnresponsive(issue)).isPositive();
     int otherBefore = unreadOfType(issue, "WORKFLOW_VISIT_LIMIT");
     assertThat(otherBefore).isPositive();
     events.clear();
 
     ok(recover(issue, "RETRY", null, null, runRevision(issue)), lead);
 
-    resolveRequests(issue).forEach(this::runResolve);
+    oneResumed(issue);
+    runResolveListener(issue);
+    assertThat(unreadUnresponsive(issue)).isZero();
     assertThat(unreadOfType(issue, "WORKFLOW_VISIT_LIMIT")).isEqualTo(otherBefore);
   }
 
