@@ -703,10 +703,11 @@ function renderAgentPane($, e) {
 // 그래서 상태 파일이 없는 세션(사람 세션·쉬는 AI)도 10분에 한 번만 읽고, 세션 키를 못 찾은 세션(SDK·IDE 등 실행기 조상 없음)도 10분에 한 번만 ps 를 훑는다.
 // 일을 막 잡은 AI 의 첫 하트비트는 최대 10분 늦을 수 있다 — 하트비트 주기와 같고, 무응답 판정 기준보다 훨씬 짧아 문제가 없다.
 // 상태는 register() 가 만든 hb 객체에 둔다(세션 하나당 하나 — 모듈 전역이 아니라 테스트마다 새로 시작한다).
-// running: 지금 도는 도구 수, runSeq: 도구가 시작된 횟수(둘 다 tool.run 훅이 동기로만 만진다 — 시각을 읽느라 도구 실행을 늦추지 않는다),
+// tools: 지금 도는 도구(tool_use_id → 그 도구를 부른 에이전트 id, 메인이면 undefined), runSeq: 도구가 시작된 횟수(둘 다 tool.run 훅이 동기로만 만진다 — 시각을 읽느라 도구 실행을 늦추지 않는다),
 // seenSeq·seenSec: 타이머(tick)가 마지막으로 「새 도구 시작」을 본 때의 runSeq 와 그 tick 의 시각(3시간 상한의 기준), timer: 공용 타이머(session.start 가 만든다).
+// 시계는 하나다 — 모든 시각 판정(checkedSec·keyMissSec 포함)은 $.clock.now() 로 읽는다(WP-2369 리뷰 후속). keyMissSec: 세션 키를 못 찾은 마지막 시각.
 function newHeartbeatState() {
-  return { checkedSec: -Infinity, beating: false, sessionKey: '', running: 0, runSeq: 0, seenSeq: 0, seenSec: 0, timer: null }
+  return { checkedSec: -Infinity, keyMissSec: -Infinity, beating: false, sessionKey: '', tools: new Map(), runSeq: 0, seenSeq: 0, seenSec: 0, timer: null }
 }
 // 지금 시각(에포크 초) — $.clock.now() 로 읽는다(실제로는 벽시계와 같다). 타이머와 같은 시계를 보게 해 타이머 경로·도구 시작 시각 판정이 서로 어긋나지 않게 하고, 시계를 읽지 못하면 Date.now 로 대신한다.
 async function nowSecOf($) {
@@ -716,20 +717,44 @@ async function nowSecOf($) {
     return Math.floor(Date.now() / 1000)
   }
 }
-// 지금 하트비트를 판정해 볼 때인지 — 동기로, I/O 없이 가른다(tool.call 마다 불리므로). 맞으면 판정 중 표시를 바로 잡아 병렬로 온 호출이 중복으로 판정하지 않게 한다.
+// 판정 중 표시를 동기로 잡는다(tool.call 마다 불리므로 이 함수는 I/O 없이 끝난다) — 이미 판정 중이면 false. 병렬로 온 호출이 같은 하트비트를 여러 번 판정하지 않게 한다.
+// 10분이 지났는지는 maybeHeartbeat 가 $.clock.now() 로 읽어 가른다(시계를 하나로) — 도구 호출은 기다리지 않는 비동기 시계 읽기 한 번을 더 치르고, 지나지 않았으면 파일·프로세스는 건드리지 않고 끝난다.
 function claimHeartbeatCheck(hb) {
-  const nowSec = Math.floor(Date.now() / 1000)
-  if (hb.beating || nowSec - hb.checkedSec < HEARTBEAT_INTERVAL_SEC) return false
-  hb.checkedSec = nowSec
+  if (hb.beating) return false
   hb.beating = true
   return true
 }
+// 공용 타이머를 거두고 도는 도구 기록·판정 기억을 비운다(WP-2369 리뷰 후속) — session.end 와 session.start 가 부른다.
+// /clear·resume 처럼 한 세션 안에서 시작이 다시 와도 옛 $ 를 잡은 타이머·옛 도구 기록·옛 세션 키·판정 창이 남지 않게 한다.
+function resetHeartbeatTimer(hb) {
+  try {
+    hb.timer?.cancel()
+  } catch {}
+  hb.timer = null
+  hb.tools.clear()
+  // runSeq 는 되돌리지 않는다 — tool_use_id 가 없는 도구의 대체 id(`seq-<runSeq>`)가 리셋 뒤 새 도구와 겹쳐, 비우기 전에 시작한 옛 도구의 finally 가 새 도구의 기록을 지우지 않게 한다. seenSeq 만 맞춰 둔다.
+  hb.seenSeq = hb.runSeq
+  hb.seenSec = 0
+  hb.sessionKey = ''
+  hb.checkedSec = -Infinity
+  hb.keyMissSec = -Infinity
+}
 // slackSec: 타이머 경로가 넘기는 여유(HEARTBEAT_TICK_SLACK_SEC) — 타이머가 조금 일찍 울려도 한 주기를 건너뛰지 않게 판정 간격을 그만큼 줄인다.
-async function maybeHeartbeat($, hb, slackSec = 0) {
+// gateWindow: tool.call 경로만 true(기본) — 타이머 경로는 false 로 부른다(위 설명).
+async function maybeHeartbeat($, hb, slackSec = 0, gateWindow = true) {
   try {
     const nowSec = await nowSecOf($)
+    // tool.call 경로(gateWindow)는 한 주기 안에는 다시 판정하지 않는다 — 판정 결과(보냄·파일 없음·세션 키 없음)와 상관없이 창을 먼저 잡아 상태 파일을 10분에 한 번만 읽는다.
+    // 타이머 경로는 이 창을 쓰지 않는다 — tool.call 이 도구를 건 직후(상태 파일이 아직 신선할 때) 잡은 창이 한 주기 뒤의 타이머를 막으면 하트비트가 두 주기 건너뛴다. 보낼 때인지는 상태 파일의 시각이 가른다.
+    if (gateWindow) {
+      if (nowSec - hb.checkedSec < HEARTBEAT_INTERVAL_SEC) return
+      hb.checkedSec = nowSec
+    }
     if (!hb.sessionKey) {
+      // 세션 키를 못 찾은 세션(SDK·IDE)은 실패한 조회를 시각과 함께 기억해, 두 경로가 10분에 두 번 ps 를 훑지 않게 한 주기(타이머 여유 포함) 안에는 다시 찾지 않는다.
+      if (nowSec - hb.keyMissSec < HEARTBEAT_INTERVAL_SEC - slackSec) return
       hb.sessionKey = (await script($, 'gw-session-key', [])).stdout.trim()
+      if (!hb.sessionKey) hb.keyMissSec = nowSec
     }
     const home = await $.env.get('HOME')
     if (!hb.sessionKey || !home) return
@@ -750,19 +775,19 @@ async function maybeHeartbeat($, hb, slackSec = 0) {
 // 도는 도구가 없으면 파일·스크립트를 건드리지 않는다: 도구가 안 도는 동안은 tool.call 경로가 맡는다.
 // 3시간 상한은 「마지막으로 새 도구가 시작된 것을 본 tick」 기준이다 — 지난 tick 뒤에 도구가 새로 시작됐으면(runSeq 가 달라짐) 기준을 지금으로 옮긴다.
 // 그래서 겹쳐 도는 도구(A 시작 → B 시작 → A 끝 → B 계속)에서도 B 의 시작 기준으로 센다. 시작을 tick 에서야 보므로 10분 단위로 세어진다(최대 10분 늦게 시작한 것으로 본다).
-// hb.checkedSec 는 건드리지 않는다 — tool.call 경로(Date.now 기준)의 판정 시각이라 시계 기준이 다른 값을 넣으면 그 경로가 막힐 수 있다.
+// 이 tick 은 tool.call 경로의 10분 창(hb.checkedSec)을 쓰지 않는다 — 보낼 때인지는 상태 파일의 시각(shouldHeartbeat)이 가른다. 시계는 둘 다 $.clock.now 하나다.
 async function tick($, hb) {
   if (hb.beating) return
   const nowSec = await nowSecOf($)
   if (hb.beating) return // 시계를 읽는 사이 다른 판정이 시작됐을 수 있다
-  if (hb.running === 0) return
+  if (hb.tools.size === 0) return
   if (hb.runSeq !== hb.seenSeq) {
     hb.seenSeq = hb.runSeq
     hb.seenSec = nowSec
   }
   if (!toolBeatDue({ runningSinceSec: hb.seenSec, nowSec })) return
   hb.beating = true
-  maybeHeartbeat($, hb, HEARTBEAT_TICK_SLACK_SEC).catch(() => {})
+  maybeHeartbeat($, hb, HEARTBEAT_TICK_SLACK_SEC, false).catch(() => {})
 }
 
 export function register(on, options) {
@@ -772,7 +797,9 @@ export function register(on, options) {
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
     // 하트비트 공용 타이머(WP-2369) — 훅 밖에서 돌려 훅 예산과 얽히지 않게 한다. session.start 가 다시 와도 하나만 둔다.
-    if (!hb.timer) hb.timer = $.clock.every(HEARTBEAT_INTERVAL_SEC * 1000, () => tick($, hb).catch(() => {}))
+    // /clear·resume 로 시작이 다시 오면 옛 $ 를 잡은 타이머를 거두고 지금 $ 로 다시 만든다(WP-2369 리뷰 후속).
+    resetHeartbeatTimer(hb)
+    hb.timer = $.clock.every(HEARTBEAT_INTERVAL_SEC * 1000, () => tick($, hb).catch(() => {}))
     // 상태 줄은 시작을 막지 않게 타이머로 미룬다(신원을 못 읽으면 refreshStatus 가 줄을 지운다).
     $.clock.after(0, () => refreshStatus($))
     // 수동 등록 정리 — 시작을 막지 않게 타이머로 미루고, 실패는 삼킨다. 세션 시작마다 한 번 다시 허용한다.
@@ -837,6 +864,8 @@ export function register(on, options) {
 
   // 세션 끝 — 종료·로그아웃일 때만 선택을 지운다. 예산 1.5초라 파일 하나만 지운다.
   on('session.end', async ($, e, next) => {
+    // 하트비트 공용 타이머를 거두고 도는 도구 기록을 비운다(WP-2369 리뷰 후속) — 끝난 세션의 타이머가 옛 $ 로 남지 않게. 동기라 종료를 늦추지 않는다.
+    resetHeartbeatTimer(hb)
     // 정리 스크립트가 실패해도 종료 흐름(next)은 반드시 이어 간다 — 남은 파일은 헤더 스크립트의 정리가 치운다.
     try {
       if (END_CLEARS.has(e.reason)) await script($, 'gw-session', ['clear'])
@@ -844,16 +873,27 @@ export function register(on, options) {
     return next(e)
   })
 
-  // 도는 도구 수를 센다(WP-2369) — 도구가 끝났는지 알려 주는 건 next(e) 가 끝나는 때뿐이라 여기서 올리고 내리기만 하고, 하트비트 판정은 타이머(tick)가 한다.
-  // 시각을 읽지 않고 await 도 없이 동기로만 센다(도구 실행을 조금도 늦추지 않는다). 시작 횟수(runSeq)만 올려 두면 tick 이 새 도구가 시작됐는지 안다.
-  // 오류로 끝나도 finally 가 내린다.
+  // 메인 턴이 끝났다 — 끝났거나 중단(Esc)된 턴에는 도는 도구가 없다(WP-2369 리뷰 후속). 중단으로 next(e) 가 끝나지 않고 버려진 tool.run 이 남긴 도구 수를 여기서 비워,
+  // 쉬는 세션이 3시간 상한까지 하트비트를 보내지 않게 한다. 하위 에이전트의 턴 끝(agentId 있음)은 건드리지 않고, 메인 턴 끝에도 하위 에이전트가 부른 도구(agentId 있음 —
+  // 백그라운드 하위 에이전트의 긴 도구)는 남긴다. 도구는 id 로 기록해 사라진 도구의 finally 가 뒤늦게 와도 그 id 만 지운다(그새 시작한 새 도구의 기록을 깎지 않는다).
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      for (const [id, agent] of hb.tools) if (agent === undefined) hb.tools.delete(id)
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // 도는 도구를 기록한다(WP-2369) — 도구가 끝났는지 알려 주는 건 next(e) 가 끝나는 때뿐이라 여기서 기록하고 지우기만 하고, 하트비트 판정은 타이머(tick)가 한다.
+  // 시각을 읽지 않고 await 도 없이 동기로만 만진다(도구 실행을 조금도 늦추지 않는다). 시작 횟수(runSeq)만 올려 두면 tick 이 새 도구가 시작됐는지 안다.
+  // 도구는 tool_use_id(없으면 시작 순번)로 기록한다 — 턴 끝·세션 끝이 기록을 비운 뒤 늦게 끝난 도구의 finally 는 자기 id 만 지워 새 도구의 기록을 깎지 않는다. 오류로 끝나도 finally 가 지운다.
   on('tool.run', async ($, e, next) => {
-    hb.running++
     hb.runSeq++
+    const id = e.tool_use_id || 'seq-' + hb.runSeq
+    hb.tools.set(id, e.agentId)
     try {
       return await next(e)
     } finally {
-      hb.running = Math.max(0, hb.running - 1)
+      hb.tools.delete(id)
     }
   })
 
