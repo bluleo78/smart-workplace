@@ -373,4 +373,28 @@ public final class MailAiMessages {
    * CREATE·UPDATE 면 content 는 1~120자 규칙 한 줄, NONE 이면 memoryId·content 가 null.
    */
   public record LearnCategoryResult(String action, Long memoryId, String content) {}
+
+  /**
+   * WP-2394 회신 대기 답장 판정 요청(POST /mail/reply-check) — 내가 상대에게 요청한 일(request)에 대해 도착한 답장(reply)이 그
+   * 요청을 충족했는지 묻는다. 비서 설정 필드는 다른 메일 요청처럼 최상위에 둔다.
+   */
+  public record ReplyCheckRequest(
+      ReplyCheckTarget request,
+      ReplyCheckMail reply,
+      long assistantAgentId,
+      String model,
+      int maxTurns,
+      int timeoutMs) {}
+
+  /** 판정 대상 요청 — action 은 기다리는 다음 행동, evidence 는 원본 메일의 근거 문장(없으면 null). */
+  public record ReplyCheckTarget(String action, String evidence) {}
+
+  /** 판정할 답장 — body 는 앞부분만 보낸다(ai-agent 도 4000자로 자른다). fromName·subject 는 없으면 null. */
+  public record ReplyCheckMail(String fromName, String fromAddress, String subject, String body) {}
+
+  /**
+   * WP-2394 답장 판정 응답 — verdict 는 ANSWERED|INTERIM|UNRELATED. nextAction 은 INTERIM 일 때만, evidence 는
+   * 답장 인용 한 문장(없으면 null).
+   */
+  public record ReplyCheckResult(String verdict, String nextAction, String evidence) {}
 }

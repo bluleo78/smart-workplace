@@ -118,9 +118,11 @@ public enum NotificationSettingItem {
       // 새 앱 연결(WP-1686)도 모르는 연결을 알아채게 하는 계정 알림이라 같은 이유로 줄이 없다.
       // 메일 발송 실패(WP-1786)도 내 메일이 안 나간 것을 알리는 계정 알림이라 줄이 없다.
       // 개인 비서 Gen:iA 로그인 만료 7일 전·만료(WP-2175)도 내 비서 로그인을 알리는 계정 알림이라 줄이 없다.
+      // 회신 대기 지연(WP-2394)도 내가 담은 일의 놓침을 한 번 알리는 계정 알림이라 줄이 없다.
       case PERSONAL_ASSISTANT_REVOKED,
           OAUTH_APP_CONNECTED,
           MAIL_SEND_FAILED,
+          MAIL_TODO_DELAYED,
           PERSONAL_ASSISTANT_LOGIN_EXPIRING,
           PERSONAL_ASSISTANT_LOGIN_EXPIRED ->
           throw new IllegalArgumentException(type + " 는 알림 설정 없이 늘 보낸다");

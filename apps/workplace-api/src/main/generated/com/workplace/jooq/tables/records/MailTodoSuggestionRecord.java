@@ -217,6 +217,128 @@ public class MailTodoSuggestionRecord extends UpdatableRecordImpl<MailTodoSugges
         return (OffsetDateTime) get(13);
     }
 
+    /**
+     * Setter for
+     * <code>public.mail_todo_suggestion.reply_checked_message_id</code>.
+     */
+    public void setReplyCheckedMessageId(Long value) {
+        set(14, value);
+    }
+
+    /**
+     * Getter for
+     * <code>public.mail_todo_suggestion.reply_checked_message_id</code>.
+     */
+    public Long getReplyCheckedMessageId() {
+        return (Long) get(14);
+    }
+
+    /**
+     * Setter for <code>public.mail_todo_suggestion.wait_since</code>.
+     */
+    public void setWaitSince(OffsetDateTime value) {
+        set(15, value);
+    }
+
+    /**
+     * Getter for <code>public.mail_todo_suggestion.wait_since</code>.
+     */
+    public OffsetDateTime getWaitSince() {
+        return (OffsetDateTime) get(15);
+    }
+
+    /**
+     * Setter for <code>public.mail_todo_suggestion.delayed_at</code>.
+     */
+    public void setDelayedAt(OffsetDateTime value) {
+        set(16, value);
+    }
+
+    /**
+     * Getter for <code>public.mail_todo_suggestion.delayed_at</code>.
+     */
+    public OffsetDateTime getDelayedAt() {
+        return (OffsetDateTime) get(16);
+    }
+
+    /**
+     * Setter for <code>public.mail_todo_suggestion.auto_completed_at</code>.
+     */
+    public void setAutoCompletedAt(OffsetDateTime value) {
+        set(17, value);
+    }
+
+    /**
+     * Getter for <code>public.mail_todo_suggestion.auto_completed_at</code>.
+     */
+    public OffsetDateTime getAutoCompletedAt() {
+        return (OffsetDateTime) get(17);
+    }
+
+    /**
+     * Setter for
+     * <code>public.mail_todo_suggestion.auto_complete_message_id</code>.
+     */
+    public void setAutoCompleteMessageId(Long value) {
+        set(18, value);
+    }
+
+    /**
+     * Getter for
+     * <code>public.mail_todo_suggestion.auto_complete_message_id</code>.
+     */
+    public Long getAutoCompleteMessageId() {
+        return (Long) get(18);
+    }
+
+    /**
+     * Setter for
+     * <code>public.mail_todo_suggestion.auto_complete_excerpt</code>.
+     */
+    public void setAutoCompleteExcerpt(String value) {
+        set(19, value);
+    }
+
+    /**
+     * Getter for
+     * <code>public.mail_todo_suggestion.auto_complete_excerpt</code>.
+     */
+    public String getAutoCompleteExcerpt() {
+        return (String) get(19);
+    }
+
+    /**
+     * Setter for
+     * <code>public.mail_todo_suggestion.auto_close_prev_status_id</code>.
+     */
+    public void setAutoClosePrevStatusId(Long value) {
+        set(20, value);
+    }
+
+    /**
+     * Getter for
+     * <code>public.mail_todo_suggestion.auto_close_prev_status_id</code>.
+     */
+    public Long getAutoClosePrevStatusId() {
+        return (Long) get(20);
+    }
+
+    /**
+     * Setter for
+     * <code>public.mail_todo_suggestion.auto_close_done_status_id</code>.
+     */
+    public void setAutoCloseDoneStatusId(Long value) {
+        set(21, value);
+    }
+
+    /**
+     * Getter for
+     * <code>public.mail_todo_suggestion.auto_close_done_status_id</code>.
+     */
+    public Long getAutoCloseDoneStatusId() {
+        return (Long) get(21);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -240,7 +362,7 @@ public class MailTodoSuggestionRecord extends UpdatableRecordImpl<MailTodoSugges
     /**
      * Create a detached, initialised MailTodoSuggestionRecord
      */
-    public MailTodoSuggestionRecord(Long id, Long tenantId, Long userId, Long emailMessageId, String threadKey, String kind, String status, String title, LocalDate dueDate, String evidence, Long issueId, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime decidedAt) {
+    public MailTodoSuggestionRecord(Long id, Long tenantId, Long userId, Long emailMessageId, String threadKey, String kind, String status, String title, LocalDate dueDate, String evidence, Long issueId, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime decidedAt, Long replyCheckedMessageId, OffsetDateTime waitSince, OffsetDateTime delayedAt, OffsetDateTime autoCompletedAt, Long autoCompleteMessageId, String autoCompleteExcerpt, Long autoClosePrevStatusId, Long autoCloseDoneStatusId) {
         super(MailTodoSuggestion.MAIL_TODO_SUGGESTION);
 
         setId(id);
@@ -257,6 +379,14 @@ public class MailTodoSuggestionRecord extends UpdatableRecordImpl<MailTodoSugges
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
         setDecidedAt(decidedAt);
+        setReplyCheckedMessageId(replyCheckedMessageId);
+        setWaitSince(waitSince);
+        setDelayedAt(delayedAt);
+        setAutoCompletedAt(autoCompletedAt);
+        setAutoCompleteMessageId(autoCompleteMessageId);
+        setAutoCompleteExcerpt(autoCompleteExcerpt);
+        setAutoClosePrevStatusId(autoClosePrevStatusId);
+        setAutoCloseDoneStatusId(autoCloseDoneStatusId);
         resetTouchedOnNotNull();
     }
 }

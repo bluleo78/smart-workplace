@@ -29,6 +29,7 @@ import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowTurnEscalate;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowTurnRemind;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowVisitLimitReached;
 import com.workplace.mail.outbound.MailSendFailedEvent;
+import com.workplace.mail.outbound.MailTodoDelayedEvent;
 import com.workplace.notify.dto.NotificationType;
 import com.workplace.notify.service.NotificationService;
 import com.workplace.wiki.outbound.WikiShareNotifyEvents.WikiShareAccessApprovedEvent;
@@ -608,6 +609,16 @@ public class NotificationDispatcher {
   @EventListener
   public void onMailSendFailed(MailSendFailedEvent e) {
     service.createMailSendFailedAndFanOut(e.userId(), e.draftId(), e.subject(), e.unknown());
+  }
+
+  /**
+   * 회신 대기 지연(WP-2394) → 할 일 주인에게 MAIL_TODO_DELAYED. {@link #onMailSendFailed} 처럼 <b>동기
+   * {@code @EventListener}</b> 로 발행한 트랜잭션(제안에 지연 표시를 찍은 트랜잭션)에 합류한다 — 지연 표시는 한 번만 찍히므로 알림이 커밋 뒤 따로
+   * 실패하면 영영 빠진다. 예외를 삼키지 않아 알림이 실패하면 표시도 롤백되고 다음 감시 회차가 다시 시도한다. 발행한 스레드가 이미 테넌트 문맥·트랜잭션을 세워 두었다.
+   */
+  @EventListener
+  public void onMailTodoDelayed(MailTodoDelayedEvent e) {
+    service.createMailTodoDelayedAndFanOut(e.userId(), e.title());
   }
 
   /**

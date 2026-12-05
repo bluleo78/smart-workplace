@@ -1,8 +1,10 @@
 // 메일 할 일 제안(WP-2392) 순수 함수 — 마감 표시·종류별 묶음·같은 메일 건수.
 
 import type { MailTodoKind, MailTodoSuggestion } from '../types/mailTodo';
+import { issuePath } from './appUrl';
 import { daysBetween } from './closedRange';
 import { formatDateOnlyMonthDay, kstDateKey, kstWeekday } from './formatters';
+import { parseIssueKeyQuery } from './sendToChat';
 
 export type MailTodoDue = { tone: 'overdue' | 'soon' | 'normal'; label: string };
 
@@ -39,4 +41,10 @@ export function sameMailCounts(items: MailTodoSuggestion[]): Map<number, number>
   const counts = new Map<number, number>();
   for (const i of items) counts.set(i.messageId, (counts.get(i.messageId) ?? 0) + 1);
   return counts;
+}
+
+/** 이슈 키(WP-12) → 이슈 상세 경로 — 키 해석은 공용 parseIssueKeyQuery 를 쓴다. 해석할 수 없으면 null. */
+export function issueKeyPath(issueKey: string): string | null {
+  const k = parseIssueKeyQuery(issueKey);
+  return k ? issuePath(k.projectKey, k.number) : null;
 }

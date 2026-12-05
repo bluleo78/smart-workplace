@@ -1,7 +1,7 @@
 // 메일 할 일 제안 화면(WP-2392) — 최근 14일 메일에서 뽑은 할 일을 종류별로 묶어 보이고, 「할 일 아님」으로 걸러내거나 담는다.
-// 탭은 URL tab 파라미터(없음 = 제안, accepted = 담은 할 일). 「담기」는 대화상자(MailTodoAcceptDialog)로 연다.
+// 탭은 URL tab 파라미터(없음 = 제안, accepted = 담은 할 일, done = 답장으로 자동 완료된 「완료」). 「담기」는 대화상자(MailTodoAcceptDialog)로 연다.
 import { ListTodo } from 'lucide-react'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { EmptyState } from '@/components/layout/EmptyState'
@@ -12,33 +12,103 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { groupMailTodos, sameMailCounts } from '@/lib/mailTodo'
 import type { MailTodoSuggestion } from '@/types/mailTodo'
 
-import { useDismissingMailTodoIds, useDismissMailTodo, useMailTodos } from '../../hooks/queries/useMailTodos'
+import { useDismissingMailTodoIds, useDismissMailTodo, useMailTodos, useUndoingMailTodoIds, useUndoMailTodoComplete } from '../../hooks/queries/useMailTodos'
 import { MailTodoAcceptDialog } from './MailTodoAcceptDialog'
 import { MailTodoCard } from './MailTodoCard'
+import { MailTodoDoneCard } from './MailTodoDoneCard'
+
+/** 할 일 제안 — 제목·부제·탭 + 가운데 칼럼 목록(제안 목록은 내 전체 계정 기준이라 계정 prop 이 없다). */
+type MailTodoTab = 'suggested' | 'accepted' | 'done'
+
+/** URL tab 파라미터 → 탭 값(없거나 모르는 값 = 제안). */
+function parseTab(raw: string | null): MailTodoTab {
+  return raw === 'accepted' || raw === 'done' ? raw : 'suggested'
+}
 
 /** 할 일 제안 — 제목·부제·탭 + 가운데 칼럼 목록(제안 목록은 내 전체 계정 기준이라 계정 prop 이 없다). */
 export function MailTodoPage() {
   const [params, setParams] = useSearchParams()
-  const accepted = params.get('tab') === 'accepted'
+  const tab = parseTab(params.get('tab'))
+  // 제안 목록은 탭과 무관하게 받는다 — 세 탭 숫자(응답의 건수)와 담기 기본 프로젝트가 여기서 온다.
+  // 담은·완료 목록은 그 탭을 볼 때만 받는다(WP-2394).
   const suggestedQuery = useMailTodos('SUGGESTED')
-  // 담은 목록은 그 탭을 볼 때만 받는다(탭 숫자도 받은 뒤에 보인다).
-  const acceptedQuery = useMailTodos('ACCEPTED', { enabled: accepted })
-  const query = accepted ? acceptedQuery : suggestedQuery
+  const acceptedQuery = useMailTodos('ACCEPTED', { enabled: tab === 'accepted' })
+  const doneQuery = useMailTodos('DONE', { enabled: tab === 'done' })
+  const undo = useUndoMailTodoComplete()
+  const undoingIds = useUndoingMailTodoIds()
   const dismiss = useDismissMailTodo()
   // 「할 일 아님」 진행 중인 카드 id 집합 — 여러 카드를 동시에 눌러도 각각 연타를 막는다.
   const dismissingIds = useDismissingMailTodoIds()
   // 담기 대상 — 있으면 담기 대화상자가 열려 있다.
   const [acceptTarget, setAcceptTarget] = useState<MailTodoSuggestion | null>(null)
 
-  const setTab = (tab: string) => {
-    const next = new URLSearchParams(params)
-    if (tab === 'accepted') next.set('tab', 'accepted')
-    else next.delete('tab')
-    setParams(next)
+  const setTab = (next: string) => {
+    const nextParams = new URLSearchParams(params)
+    const value = parseTab(next)
+    if (value === 'suggested') nextParams.delete('tab')
+    else nextParams.set('tab', value)
+    setParams(nextParams)
   }
 
   const suggestedItems = suggestedQuery.data?.items ?? []
   const counts = sameMailCounts(suggestedItems)
+
+  /** 탭별 설정 — 조회, 빈 상태 문구, 목록 그리기. */
+  const tabs: Record<MailTodoTab, { query: typeof suggestedQuery; emptyTitle: string; emptyDescription?: string; render: (items: MailTodoSuggestion[]) => ReactNode }> = {
+    suggested: {
+      query: suggestedQuery,
+      emptyTitle: '새 할 일 제안 없음',
+      emptyDescription: '최근 14일 메일 기준',
+      render: (items) => (
+        <div className="space-y-6">
+          {groupMailTodos(items).map((g) => (
+            <section key={g.kind} className="space-y-3">
+              <h2 data-testid={`mail-todo-group-${g.kind}`} className="text-sm font-semibold">
+                {g.label} {g.items.length}
+              </h2>
+              {g.items.map((i) => (
+                <MailTodoCard
+                  key={i.id}
+                  item={i}
+                  sameMailCount={counts.get(i.messageId) ?? 1}
+                  dismissing={dismissingIds.has(i.id)}
+                  onDismiss={() => dismiss.mutate(i.id)}
+                  onAccept={() => setAcceptTarget(i)}
+                />
+              ))}
+            </section>
+          ))}
+        </div>
+      ),
+    },
+    accepted: {
+      query: acceptedQuery,
+      emptyTitle: '담은 할 일 없음',
+      render: (items) => (
+        <div className="space-y-3">
+          {items.map((i) => (
+            <MailTodoCard key={i.id} item={i} />
+          ))}
+        </div>
+      ),
+    },
+    done: {
+      query: doneQuery,
+      emptyTitle: '완료된 할 일 없음',
+      render: (items) => (
+        <section className="space-y-3">
+          <h2 data-testid="mail-todo-done-head" className="text-sm font-semibold">
+            확인할 것 {items.length}
+          </h2>
+          {items.map((i) => (
+            <MailTodoDoneCard key={i.id} item={i} undoing={undoingIds.has(i.id)} onUndo={() => undo.mutate(i.id)} />
+          ))}
+        </section>
+      ),
+    },
+  }
+  const cfg = tabs[tab]
+  const query = cfg.query
   const items = query.data?.items ?? []
 
   let body
@@ -54,43 +124,11 @@ export function MailTodoPage() {
   } else if (items.length === 0) {
     body = (
       <div data-testid="mail-todo-empty">
-        <EmptyState
-          icon={ListTodo}
-          title={accepted ? '담은 할 일 없음' : '새 할 일 제안 없음'}
-          description={accepted ? undefined : '최근 14일 메일 기준'}
-        />
-      </div>
-    )
-  } else if (accepted) {
-    body = (
-      <div className="space-y-3">
-        {items.map((i) => (
-          <MailTodoCard key={i.id} item={i} />
-        ))}
+        <EmptyState icon={ListTodo} title={cfg.emptyTitle} description={cfg.emptyDescription} />
       </div>
     )
   } else {
-    body = (
-      <div className="space-y-6">
-        {groupMailTodos(items).map((g) => (
-          <section key={g.kind} className="space-y-3">
-            <h2 data-testid={`mail-todo-group-${g.kind}`} className="text-sm font-semibold">
-              {g.label} {g.items.length}
-            </h2>
-            {g.items.map((i) => (
-              <MailTodoCard
-                key={i.id}
-                item={i}
-                sameMailCount={counts.get(i.messageId) ?? 1}
-                dismissing={dismissingIds.has(i.id)}
-                onDismiss={() => dismiss.mutate(i.id)}
-                onAccept={() => setAcceptTarget(i)}
-              />
-            ))}
-          </section>
-        ))}
-      </div>
-    )
+    body = cfg.render(items)
   }
 
   return (
@@ -98,10 +136,11 @@ export function MailTodoPage() {
       <Page.Header title="할 일 제안" meta={<span className="text-xs text-muted-foreground">최근 14일 받은·보낸 메일</span>} />
       <Page.Body inset>
         <div className="mx-auto w-full max-w-2xl space-y-4">
-          <Tabs value={accepted ? 'accepted' : 'suggested'} onValueChange={setTab}>
+          <Tabs value={tab} onValueChange={setTab}>
             <TabsList>
               <TabsTrigger value="suggested">제안 {suggestedQuery.data?.suggestedCount ?? ''}</TabsTrigger>
-              <TabsTrigger value="accepted">담은 할 일 {acceptedQuery.data ? acceptedQuery.data.items.length : ''}</TabsTrigger>
+              <TabsTrigger value="accepted">담은 할 일 {suggestedQuery.data?.acceptedCount ?? ''}</TabsTrigger>
+              <TabsTrigger value="done">완료 {suggestedQuery.data?.doneCount ?? ''}</TabsTrigger>
             </TabsList>
           </Tabs>
           {body}

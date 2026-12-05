@@ -3,6 +3,9 @@ import type { NotificationResponse } from '@/types/notification';
 
 import { directionParticle } from './utils';
 
+/** 회신 대기 지연 알림의 행 제목(WP-2394) — 서버 푸시 제목과 같은 문구. 알림 행 제목(notifTarget)과 동작 문구가 함께 쓴다. */
+export const MAIL_TODO_DELAYED_LABEL = '회신 대기 지연';
+
 // 알림 종류별 동작 문구(액터명 뒤에 붙는다).
 export const ACTION_LABEL: Record<NotificationResponse['type'], string> = {
   ASSIGNED: '님이 회원님을 배정했습니다',
@@ -43,6 +46,8 @@ export const ACTION_LABEL: Record<NotificationResponse['type'], string> = {
   OAUTH_APP_CONNECTED: '새 앱 연결',
   // WP-1786 메일 보내기 실패 — 행위자 없는 알림. 결과를 모르는 변형은 notificationAction 이 MAIL_SEND_UNKNOWN 으로 바꾼다. 메일 제목은 InboxList 가 아래 줄에.
   MAIL_SEND_FAILED: '메일을 보내지 못함',
+  // WP-2394 회신 대기 지연 — 행위자 없는 알림. InboxList 가 이 문구와 아래 줄에 제안 제목(message)을 그린다. 서버 푸시 제목과 같은 문구.
+  MAIL_TODO_DELAYED: MAIL_TODO_DELAYED_LABEL,
   // WP-1985 워크플로우 되돌림 한도 — 행위자는 그 노드로 다시 넘긴 사람. 노드 종류를 알림에 싣지 않아 모든 노드에 맞는 한 문구. 서버 푸시(PushContentService)와 같은 문구.
   WORKFLOW_VISIT_LIMIT: '님이 넘긴 워크플로우 단계가 되돌림 한도에 이르렀습니다',
   // WP-2267 사람 노드에 들어감 — 서버 푸시(PushContentService)와 같은 문구.

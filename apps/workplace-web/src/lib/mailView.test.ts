@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { MailServerFolder } from '@/types/mailFolder'
 import type { MailUnreadCounts } from '@/types/mailMessage'
 
-import { mailBreadcrumbItems, mailBreadcrumbText, mailClassificationActive, mailViewHref, resolveMailView, unreadCountForView } from './mailView'
+import { mailBreadcrumbItems, mailBreadcrumbText, mailClassificationActive, mailRootRedirect, mailViewHref, resolveMailView, unreadCountForView } from './mailView'
 
 const p = (q: string) => new URLSearchParams(q)
 /** 서버 메일함 한 개(기본: 열 수 있는 USER 최상위). */
@@ -228,5 +228,17 @@ describe('mailClassificationActive (WP-1674)', () => {
     expect(mailClassificationActive(undefined, {})).toBe(true)
     expect(mailClassificationActive(undefined, null)).toBe(true)
     expect(mailClassificationActive(undefined, undefined)).toBe(true)
+  })
+})
+
+describe('mailRootRedirect', () => {
+  it('할 일 화면(?folder=todos)은 첫 계정 아래 같은 탭으로 옮긴다(WP-2394 회신 대기 지연 알림)', () => {
+    expect(mailRootRedirect(7, p('folder=todos&tab=accepted'))).toBe('/mail/7?folder=todos&tab=accepted')
+    expect(mailRootRedirect(7, p('folder=todos'))).toBe('/mail/7?folder=todos')
+  })
+
+  it('그 밖에는 쿼리 없이 첫 계정 받은편지함으로 간다', () => {
+    expect(mailRootRedirect(7, p(''))).toBe('/mail/7')
+    expect(mailRootRedirect(7, p('folder=sent&draftId=3'))).toBe('/mail/7')
   })
 })

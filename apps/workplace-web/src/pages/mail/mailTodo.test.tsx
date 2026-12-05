@@ -31,11 +31,16 @@ function todo(overrides: Partial<MailTodoSuggestion> = {}): MailTodoSuggestion {
     mailUrl: '/mail/1?messageId=11',
     issueKey: null,
     createdAt: '2026-12-01T00:00:00Z',
+    delayed: false,
+    autoCompletedAt: null,
+    replyExcerpt: null,
+    replyMailUrl: null,
+    undoable: false,
     ...overrides,
   }
 }
 
-const list = (items: MailTodoSuggestion[], suggestedCount = items.length): MailTodoList => ({ items, suggestedCount, defaultProjectKey: 'WP' })
+const list = (items: MailTodoSuggestion[], suggestedCount = items.length, acceptedCount = 0, doneCount = 0): MailTodoList => ({ items, suggestedCount, acceptedCount, doneCount, defaultProjectKey: 'WP' })
 
 const THREE = [
   todo({ id: 1, dueDate: '2020-01-02' }),
@@ -153,7 +158,7 @@ test('「담은 할 일」 탭 — tab=accepted 로 ACCEPTED 를 받아 이슈 �
   expect(within(card).getByRole('link', { name: 'WP-12' })).toHaveAttribute('href', '/projects/WP/issues/12')
   expect(screen.queryByTestId('mail-todo-accept-5')).not.toBeInTheDocument()
   expect(screen.queryByTestId('mail-todo-dismiss-5')).not.toBeInTheDocument()
-  // 탭 숫자 — 제안은 suggestedCount, 담은 목록은 길이.
+  // 탭 숫자 — 제안 응답의 suggestedCount.
   expect(screen.getByRole('tab', { name: /제안/ })).toHaveTextContent('2')
 })
 
@@ -437,4 +442,134 @@ test('담기 — viewerRole 이 없는 옛 응답은 viewerIsMember 로 거른�
   await user.click(within(dialog).getByTestId('mail-todo-accept-project'))
   expect(await screen.findByRole('option', { name: 'SALES 팀 (SALES)' })).toBeInTheDocument()
   expect(screen.queryByRole('option', { name: 'ADM 팀 (ADM)' })).not.toBeInTheDocument()
+})
+
+// ---- 완료 탭·지연 배지(WP-2394) ----
+
+/** 자동 완료된 회신 대기 한 건. */
+const autoDone = (overrides: Partial<MailTodoSuggestion> = {}) =>
+  todo({
+    id: 7, kind: 'AWAITING_REPLY', status: 'ACCEPTED', title: '견적 회신 받기', issueKey: 'WP-12',
+    autoCompletedAt: '2026-12-03T05:00:00Z', replyExcerpt: '검토 후 회신드립니다', replyMailUrl: '/mail/1?messageId=99', undoable: true,
+    ...overrides,
+  })
+
+test('완료 탭은 자동 완료 카드와 근거를 보인다', async () => {
+  const statuses: string[] = []
+  const { user, location } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, ({ request }) => {
+        const status = new URL(request.url).searchParams.get('status') ?? ''
+        statuses.push(status)
+        return HttpResponse.json(status === 'DONE' ? list([autoDone()], 0, 0, 1) : list([], 0, 0, 1))
+      }),
+    ],
+  })
+  await user.click(await screen.findByRole('tab', { name: /완료/ }))
+  const card = await screen.findByTestId('mail-todo-done-card-7')
+  expect(location()).toContain('tab=done')
+  expect(statuses).toContain('DONE')
+  expect(screen.getByTestId('mail-todo-done-head')).toHaveTextContent('확인할 것 1')
+  expect(card).toHaveTextContent('견적 회신 받기')
+  // 자동 완료는 AI 판정 — AI 판단 신호 배지(스크린리더용 「AI」 표식 포함)로 보인다
+  expect(within(card).getByTestId('mail-todo-auto-badge-7')).toHaveTextContent('AI 자동 완료')
+  expect(card).toHaveTextContent('받은 답장: 「검토 후 회신드립니다」')
+  expect(within(card).getByTestId('mail-todo-reply-link-7')).toHaveAttribute('href', '/mail/1?messageId=99')
+  expect(within(card).getByRole('link', { name: 'WP-12' })).toHaveAttribute('href', '/projects/WP/issues/12')
+  expect(screen.getByRole('tab', { name: /완료/ })).toHaveTextContent('1')
+})
+
+test('되돌리기를 누르면 undo-complete 를 부르고 토스트가 뜬다', async () => {
+  let undone = 0
+  let items = [autoDone()]
+  const { user } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=done',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json(list(items))),
+      http.post(`${API}/mail/todo-suggestions/:id/undo-complete`, ({ params }) => {
+        expect(params.id).toBe('7')
+        undone += 1
+        items = []
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ],
+  })
+  await user.click(await screen.findByTestId('mail-todo-undo-7'))
+  expect(await screen.findByText('이슈를 다시 열었습니다')).toBeInTheDocument()
+  expect(undone).toBe(1)
+  await waitFor(() => expect(screen.queryByTestId('mail-todo-done-card-7')).not.toBeInTheDocument())
+})
+
+test('되돌리기 409 — 서버 문구 토스트', async () => {
+  const message = '이미 상태가 바뀌어 되돌릴 수 없습니다'
+  const { user } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=done',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json(list([autoDone()]))),
+      http.post(`${API}/mail/todo-suggestions/:id/undo-complete`, () => HttpResponse.json({ message }, { status: 409 })),
+    ],
+  })
+  await user.click(await screen.findByTestId('mail-todo-undo-7'))
+  expect(await screen.findByText(message)).toBeInTheDocument()
+})
+
+test('undoable 이 false 면 되돌리기가 없다', async () => {
+  renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=done',
+    handlers: [http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json(list([autoDone({ undoable: false })])))],
+  })
+  await screen.findByTestId('mail-todo-done-card-7')
+  expect(screen.queryByTestId('mail-todo-undo-7')).not.toBeInTheDocument()
+})
+
+test('지연된 회신 대기 카드에 지연 배지', async () => {
+  renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=accepted',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, () =>
+        HttpResponse.json(list([todo({ id: 8, kind: 'AWAITING_REPLY', status: 'ACCEPTED', issueKey: 'WP-13', delayed: true }), todo({ id: 9, status: 'ACCEPTED', issueKey: 'WP-14' })])),
+      ),
+    ],
+  })
+  expect(await screen.findByTestId('mail-todo-delayed-8')).toHaveTextContent('지연')
+  expect(screen.queryByTestId('mail-todo-delayed-9')).not.toBeInTheDocument()
+})
+
+test('완료 탭 빈 상태', async () => {
+  renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=done',
+    handlers: [http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json(list([])))],
+  })
+  expect(await screen.findByText('완료된 할 일 없음')).toBeInTheDocument()
+})
+
+test('세 탭의 건수가 탭을 열기 전부터 보이고 다른 탭 목록은 열기 전에 받지 않는다', async () => {
+  const statuses: (string | null)[] = []
+  renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, ({ request }) => {
+        const status = new URL(request.url).searchParams.get('status')
+        // 건수는 제안 응답(suggestedCount·acceptedCount·doneCount)에서 오고, 다른 탭 목록은 그 탭을 열 때만 받는다.
+        statuses.push(status)
+        return HttpResponse.json(list(THREE, 3, 3, 2))
+      }),
+    ],
+  })
+  await screen.findByTestId('mail-todo-card-1')
+  await waitFor(() => expect(screen.getByRole('tab', { name: /완료/ })).toHaveTextContent('완료 2'))
+  expect(screen.getByRole('tab', { name: /담은 할 일/ })).toHaveTextContent('담은 할 일 3')
+  expect(screen.getByRole('tab', { name: /제안/ })).toHaveTextContent('제안 3')
+  expect(statuses).toEqual(['SUGGESTED'])
+})
+
+test('근거 답장 인용이 없으면 「받은 답장:」 없이 시각과 이슈 키만 보인다', async () => {
+  renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=done',
+    handlers: [http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json(list([autoDone({ replyExcerpt: null, replyMailUrl: null })])))],
+  })
+  const card = await screen.findByTestId('mail-todo-done-card-7')
+  expect(card).not.toHaveTextContent('받은 답장')
+  expect(card).toHaveTextContent('WP-12')
 })

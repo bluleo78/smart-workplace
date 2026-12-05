@@ -18,7 +18,7 @@ export async function stubDraftsDefault(page: Page) {
   await mockApi(page, 'GET', '/api/v1/mail/drafts/count', { count: 0 })
   await mockApi(page, 'GET', '/api/v1/mail/drafts', [])
   // WP-2392 사이드바 「할 일 제안」 개수 — 모든 메일 화면이 부른다.
-  await mockApi(page, 'GET', '/api/v1/mail/todo-suggestions', { items: [], suggestedCount: 0, defaultProjectKey: null })
+  await mockApi(page, 'GET', '/api/v1/mail/todo-suggestions', { items: [], suggestedCount: 0, acceptedCount: 0, doneCount: 0, defaultProjectKey: null })
   let e2eDraftSeq = 9000
   await page.route(
     (url) => /^\/api\/v1\/mail\/drafts(\/\d+)?$/.test(url.pathname),

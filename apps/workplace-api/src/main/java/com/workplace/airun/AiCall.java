@@ -76,6 +76,9 @@ public enum AiCall {
   /** 메일 초안 코칭. */
   MAIL_DRAFT_COACHING("MAIL_DRAFT_COACHING", Duration.ofSeconds(60)),
 
+  /** 메일 회신 대기 답장 판정(백그라운드 감시, WP-2394). */
+  MAIL_REPLY_CHECK("MAIL_REPLY_CHECK", Duration.ofSeconds(60)),
+
   /** 메일 → 이슈 초안. */
   MAIL_ISSUE_DRAFT("MAIL_ISSUE_DRAFT", Duration.ofSeconds(60)),
 

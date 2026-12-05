@@ -9,6 +9,7 @@ import {
   parseIssueDraftJson,
   parseLearnCategoryJson,
   parsePersonalAnalysisJson,
+  parseReplyCheck,
 } from './mail-parser.js';
 
 describe('parseDraftCoachingJson', () => {
@@ -392,5 +393,29 @@ describe('parseLearnCategoryJson', () => {
   });
   it('action 이 화이트리스트 밖이면 throw', () => {
     expect(() => parseLearnCategoryJson('{"action":"DELETE","memoryId":7}', [7])).toThrow();
+  });
+});
+
+// WP-2394 회신 대기 답장 판정 파서.
+describe('parseReplyCheck', () => {
+  it('ANSWERED 는 그대로, nextAction 은 null 로 버리고 evidence 는 남긴다', () => {
+    const out = parseReplyCheck('{"verdict":"ANSWERED","nextAction":"무시돼야 함","evidence":"자료 첨부했습니다."}');
+    expect(out).toEqual({ verdict: 'ANSWERED', nextAction: null, evidence: '자료 첨부했습니다.' });
+  });
+  it('INTERIM 은 nextAction 을 200자로 자르고 evidence 는 300자로 자른다', () => {
+    const out = parseReplyCheck(JSON.stringify({ verdict: 'INTERIM', nextAction: 'a'.repeat(250), evidence: 'b'.repeat(400) }));
+    expect(out.verdict).toBe('INTERIM');
+    expect(out.nextAction).toHaveLength(200);
+    expect(out.evidence).toHaveLength(300);
+  });
+  it('INTERIM 인데 nextAction 이 비면 null', () => {
+    expect(parseReplyCheck('{"verdict":"INTERIM","nextAction":"  ","evidence":null}')).toEqual({ verdict: 'INTERIM', nextAction: null, evidence: null });
+  });
+  it('알 수 없는 verdict 는 UNRELATED', () => {
+    expect(parseReplyCheck('{"verdict":"MAYBE","nextAction":"x","evidence":"y"}').verdict).toBe('UNRELATED');
+    expect(parseReplyCheck('{"nextAction":"x"}')).toEqual({ verdict: 'UNRELATED', nextAction: null, evidence: null });
+  });
+  it('JSON 이 없으면 throw (→ 502, 호출 측이 다음 회차에 재시도)', () => {
+    expect(() => parseReplyCheck('판단 불가')).toThrow(ModelOutputError);
   });
 });

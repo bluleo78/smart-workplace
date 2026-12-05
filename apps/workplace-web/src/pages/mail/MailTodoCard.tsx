@@ -3,11 +3,10 @@
 import { CalendarDays, Check, ChevronRight, Clock, ListTodo, Mail } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { issuePath } from '@/lib/appUrl'
 import { formatListTime } from '@/lib/formatters'
-import { mailTodoDue } from '@/lib/mailTodo'
-import { parseIssueKeyQuery } from '@/lib/sendToChat'
+import { issueKeyPath, mailTodoDue } from '@/lib/mailTodo'
 import { cn } from '@/lib/utils'
 import type { MailTodoSuggestion } from '@/types/mailTodo'
 
@@ -17,12 +16,6 @@ const DUE_TONE_CLASS = {
   soon: 'border-warning/20 bg-warning/10 text-warning-text',
   normal: 'border-border text-muted-foreground',
 } as const
-
-/** 이슈 키(WP-12) → 이슈 상세 경로 — 키 해석은 공용 parseIssueKeyQuery 를 쓴다. 해석할 수 없으면 null. */
-function issueKeyPath(issueKey: string): string | null {
-  const k = parseIssueKeyQuery(issueKey)
-  return k ? issuePath(k.projectKey, k.number) : null
-}
 
 export function MailTodoCard({
   item,
@@ -49,6 +42,11 @@ export function MailTodoCard({
         <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-sm font-medium break-words">{item.title}</span>
+          {item.delayed && (
+            <Badge variant="outline" data-testid={`mail-todo-delayed-${item.id}`} className="border-destructive/30 bg-destructive/10 text-destructive">
+              지연
+            </Badge>
+          )}
           {sameMailCount >= 2 && <span className="text-xs text-muted-foreground">같은 메일에서 {sameMailCount}건</span>}
           {due && (
             <span

@@ -119,6 +119,22 @@ public class PushContentService {
           "normal",
           INBOX_TTL);
     }
+    // 회신 대기 지연(WP-2394) — 행위자·이슈 없는 계정 알림. 제안 제목은 eventTitle 칸으로 온다. 할 일 화면의 「담은 할 일」 탭으로 보낸다 —
+    // 웹 MAIL_TODO_DELAYED_PATH(apps/workplace-web/src/components/home/notifTarget.ts)와 같은 글자여야 한다.
+    // 제안마다 따로 쌓이지 않게 태그는 하나로 묶는다(여러 건이 한꺼번에 지연되면 기기에는 최신 하나만 남는다).
+    if (e.type() == NotificationType.MAIL_TODO_DELAYED) {
+      return new PushMessage(
+          e.tenantId(),
+          category,
+          "회신 대기 지연",
+          e.eventTitle() == null
+              ? "3영업일 동안 회신이 없어요"
+              : Texts.truncateCodePoints(e.eventTitle(), 120) + " — 3영업일 동안 회신이 없어요",
+          "/mail?folder=todos&tab=accepted",
+          "mail-todo-delayed",
+          "normal",
+          INBOX_TTL);
+    }
     if (PushCategory.of(e.type()) != PushCategory.CALENDAR) {
       if (e.issueId() == null) return null;
       return repo.findIssue(e.issueId())
@@ -301,6 +317,8 @@ public class PushContentService {
       case OAUTH_APP_CONNECTED -> "새 앱이 연결됐어요";
       // 메일 발송 실패(WP-1786)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
       case MAIL_SEND_FAILED -> "메일을 보내지 못했어요";
+      // 회신 대기 지연(WP-2394)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
+      case MAIL_TODO_DELAYED -> "회신 대기 지연";
       // AI 사용 한도 대기(WP-2108)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
       case AI_ASSISTANT_LIMIT_WAIT -> "AI 가 사용 한도에 걸렸어요";
       // AI 실행 환경 디스크 압박(WP-2361)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.

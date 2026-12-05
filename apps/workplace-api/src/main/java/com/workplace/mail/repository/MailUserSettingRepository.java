@@ -55,6 +55,18 @@ public class MailUserSettingRepository {
             .and(aliveMemberProject(userId)));
   }
 
+  /**
+   * {@link #isMemberProject} 의 프로젝트 id 판(WP-2394 리뷰) — 자동 완료 되돌리기가 이슈의 프로젝트에 내가 아직 멤버인지(직접·부서, 삭제 안
+   * 됨) 본다. 멤버에서 빠진 사람이 제 제안을 통해 그 프로젝트 이슈 상태를 바꾸지 못하게 한다.
+   */
+  public boolean isMemberProjectId(long userId, long projectId) {
+    return dsl.fetchExists(
+        dsl.selectOne()
+            .from(PROJECT)
+            .where(PROJECT.ID.eq(projectId))
+            .and(aliveMemberProject(userId)));
+  }
+
   /** 할 일을 담을 수 있는 프로젝트 조건 — 삭제되지 않았고 내가 멤버(직접·부서)다. 기본값 조회와 담기 검사가 같은 규칙을 쓰게 한 곳에 둔다. */
   private static Condition aliveMemberProject(long userId) {
     return PROJECT.DELETED_AT.isNull().and(ProjectMembership.isMemberOf(PROJECT.ID, userId));

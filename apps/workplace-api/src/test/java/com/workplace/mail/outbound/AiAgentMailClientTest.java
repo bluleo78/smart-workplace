@@ -21,6 +21,10 @@ import com.workplace.mail.outbound.MailAiMessages.IssueRef;
 import com.workplace.mail.outbound.MailAiMessages.Me;
 import com.workplace.mail.outbound.MailAiMessages.PriorMail;
 import com.workplace.mail.outbound.MailAiMessages.Recipient;
+import com.workplace.mail.outbound.MailAiMessages.ReplyCheckMail;
+import com.workplace.mail.outbound.MailAiMessages.ReplyCheckRequest;
+import com.workplace.mail.outbound.MailAiMessages.ReplyCheckResult;
+import com.workplace.mail.outbound.MailAiMessages.ReplyCheckTarget;
 import com.workplace.mail.outbound.MailAiMessages.Sender;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -231,5 +235,50 @@ class AiAgentMailClientTest {
             1,
             60000));
     server.verify();
+  }
+
+  /** WP-2394 답장 판정 — 경로·인증 헤더·요청 모양을 싣고 응답을 결과 record 로 읽는다. */
+  @Test
+  void 답장판정_요청을_보내고_결과를_읽는다() {
+    server
+        .expect(requestTo("http://ai-agent.test/mail/reply-check"))
+        .andExpect(method(HttpMethod.POST))
+        .andExpect(header(HttpHeaders.AUTHORIZATION, "Internal tok-123"))
+        .andExpect(jsonPath("$.request.action").value("견적서 받기"))
+        .andExpect(jsonPath("$.reply.fromAddress").value("kim@x.com"))
+        .andExpect(jsonPath("$.assistantAgentId").value(5))
+        .andRespond(
+            withSuccess(
+                "{\"verdict\":\"INTERIM\",\"nextAction\":\"회신 기다리기\",\"evidence\":\"확인 후 드릴게요\"}",
+                MediaType.APPLICATION_JSON));
+    ReplyCheckResult r =
+        client.replyCheck(
+            new ReplyCheckRequest(
+                new ReplyCheckTarget("견적서 받기", null),
+                new ReplyCheckMail(null, "kim@x.com", "Re: 견적", "확인 후 드릴게요"),
+                5L,
+                "m",
+                1,
+                60000));
+    assertThat(r).isEqualTo(new ReplyCheckResult("INTERIM", "회신 기다리기", "확인 후 드릴게요"));
+    server.verify();
+  }
+
+  @Test
+  void 답장판정_503은_MailAiUnavailableException() {
+    server
+        .expect(requestTo("http://ai-agent.test/mail/reply-check"))
+        .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+    assertThatThrownBy(
+            () ->
+                client.replyCheck(
+                    new ReplyCheckRequest(
+                        new ReplyCheckTarget("a", null),
+                        new ReplyCheckMail(null, "k@x.com", null, "b"),
+                        5L,
+                        "m",
+                        1,
+                        60000)))
+        .isInstanceOf(MailAiUnavailableException.class);
   }
 }

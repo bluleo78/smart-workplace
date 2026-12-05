@@ -103,6 +103,17 @@ public class IssueHistoryRepository {
     insert.execute();
   }
 
+  /** 기준 시각보다 뒤에 남은 STATUS_CHANGED 이력이 있는가 — 자동 완료 뒤 사람이 상태를 만졌는지 가린다(WP-2394). */
+  public boolean existsStatusChangedAfter(Long issueId, OffsetDateTime after) {
+    return dsl.fetchExists(
+        ISSUE_HISTORY,
+        ISSUE_HISTORY
+            .ISSUE_ID
+            .eq(issueId)
+            .and(ISSUE_HISTORY.EVENT_TYPE.eq("STATUS_CHANGED"))
+            .and(ISSUE_HISTORY.CREATED_AT.gt(after)));
+  }
+
   /** 히스토리 한 건 INSERT(시각은 DB 기본값) — 일반 변경 기록용 편의 오버로드. */
   public void insert(
       Long issueId, Long actorId, String eventType, String fromValue, String toValue) {

@@ -7,7 +7,7 @@ import com.workplace.airun.AiCallTimeouts;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 
-/** 메일 AI 클라이언트의 read 상한이 메일 호출 8개의 실행 상한 표 값을 항상 넘는지 검증한다(WP-2111). */
+/** 메일 AI 클라이언트의 read 상한이 메일 호출 9개의 실행 상한 표 값을 항상 넘는지 검증한다(WP-2111). */
 class MailAiReadTimeoutTest {
 
   @Test
@@ -19,7 +19,7 @@ class MailAiReadTimeoutTest {
   @Test
   void 메일_호출_전부를_덮는다() {
     AiCallTimeouts t = AiCallTimeouts.defaults();
-    assertThat(MailAiConfig.CALLS).hasSize(8);
+    assertThat(MailAiConfig.CALLS).hasSize(9);
     for (AiCall c : MailAiConfig.CALLS) {
       assertThat(MailAiConfig.readTimeout(t)).isGreaterThan(t.timeout(c));
     }

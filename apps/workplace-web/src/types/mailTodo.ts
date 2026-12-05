@@ -6,6 +6,9 @@ export type MailTodoKind = 'MY_TASK' | 'AWAITING_REPLY';
 /** 제안 상태 — 대기·이슈로 담음·할 일 아님. */
 export type MailTodoStatus = 'SUGGESTED' | 'ACCEPTED' | 'DISMISSED';
 
+/** 목록 조회 상태 — 저장 상태 + 「완료」(답장으로 자동 완료된 건, WP-2394). */
+export type MailTodoListStatus = MailTodoStatus | 'DONE';
+
 /** 제안 한 건. dueDate 는 날짜 전용 YYYY-MM-DD, receivedAt·createdAt 은 ISO 시각. */
 export interface MailTodoSuggestion {
   id: number;
@@ -24,12 +27,24 @@ export interface MailTodoSuggestion {
   mailUrl: string;
   issueKey: string | null;
   createdAt: string;
+  /** 답장 기다리는 일이 기한을 넘겨 지연으로 표시됐는가(WP-2394). */
+  delayed: boolean;
+  /** 답장으로 자동 완료된 시각(아니면 null). */
+  autoCompletedAt: string | null;
+  /** 자동 완료 근거 답장 인용. */
+  replyExcerpt: string | null;
+  /** 근거 답장을 여는 앱 내부 경로. */
+  replyMailUrl: string | null;
+  /** 자동 완료를 되돌릴 수 있는가. */
+  undoable: boolean;
 }
 
-/** 목록 응답 — suggestedCount 는 조회한 상태와 무관한 대기 건수(배지용). */
+/** 목록 응답 — suggested·accepted·doneCount 는 조회한 상태와 무관한 건수(배지·탭 숫자용). */
 export interface MailTodoList {
   items: MailTodoSuggestion[];
   suggestedCount: number;
+  acceptedCount: number;
+  doneCount: number;
   defaultProjectKey: string | null;
 }
 

@@ -1986,6 +1986,48 @@ public class IssueRepository {
   }
 
   /**
+   * 열린(할 일·진행 중) 이슈를 완료 상태로 조건부 닫는다(WP-2394). WHERE 에 열림 범주와 읽은 status_id 를 걸어 그 사이 사람이 바꾼 이슈를 덮어쓰지
+   * 않는다. closed_at 은 호출자가 준 시각.
+   *
+   * @return 닫았으면 true, 조건이 안 맞으면(동시 변경) false
+   */
+  public boolean closeIfOpen(
+      long issueId, long expectedStatusId, long doneStatusId, OffsetDateTime closedAt) {
+    return dsl.update(ISSUE)
+            .set(ISSUE.STATUS, IssueStatuses.DONE)
+            .set(ISSUE.STATUS_ID, doneStatusId)
+            .set(ISSUE.CLOSED_AT, closedAt)
+            .set(ISSUE.UPDATED_AT, DSL.currentOffsetDateTime())
+            .set(ISSUE.VERSION, ISSUE.VERSION.plus(1))
+            .where(
+                ISSUE
+                    .ID
+                    .eq(issueId)
+                    .and(ISSUE.STATUS.in(IssueStatuses.OPEN))
+                    .and(ISSUE.STATUS_ID.eq(expectedStatusId)))
+            .execute()
+        > 0;
+  }
+
+  /**
+   * 자동으로 닫힌 이슈를 이전 상태로 조건부 되돌린다(WP-2394) — 아직 doneStatusId 인 행만. closed_at 을 비운다.
+   *
+   * @return 되돌렸으면 true, 이미 다른 상태면 false
+   */
+  public boolean reopenIfStatus(
+      long issueId, long doneStatusId, long prevStatusId, String prevCategory) {
+    return dsl.update(ISSUE)
+            .set(ISSUE.STATUS, prevCategory)
+            .set(ISSUE.STATUS_ID, prevStatusId)
+            .set(ISSUE.CLOSED_AT, (OffsetDateTime) null)
+            .set(ISSUE.UPDATED_AT, DSL.currentOffsetDateTime())
+            .set(ISSUE.VERSION, ISSUE.VERSION.plus(1))
+            .where(ISSUE.ID.eq(issueId).and(ISSUE.STATUS_ID.eq(doneStatusId)))
+            .execute()
+        > 0;
+  }
+
+  /**
    * N+1 회피 — 자식 id 집합 → 부모 요약. self-alias 로 부모 row(번호·제목·상태)와 부모 type·프로젝트 키를 함께 fetch. 부모가 없는 id 는
    * 결과 맵에서 제외된다. 조회자 권한은 보지 않는다 — 다른 프로젝트 부모의 가림은 호출부가 {@code ParentRefReader} 로 한다(WP-1038).
    */

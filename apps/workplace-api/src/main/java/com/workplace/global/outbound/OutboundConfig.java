@@ -126,13 +126,31 @@ public class OutboundConfig {
    */
   @Bean(name = "mailTodoBackfillExecutor")
   public Executor mailTodoBackfillExecutor() {
+    return singleThreadExecutor("mail-todo-backfill-");
+  }
+
+  /** 코어·최대 1, 대기열 1 인 단일 스레드 실행기 — LLM 동시 호출이 없는 백그라운드 회차용(스레드 이름 접두사만 다르다). */
+  private static Executor singleThreadExecutor(String threadNamePrefix) {
     ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
     executor.setCorePoolSize(1);
     executor.setMaxPoolSize(1);
     executor.setQueueCapacity(1);
-    executor.setThreadNamePrefix("mail-todo-backfill-");
+    executor.setThreadNamePrefix(threadNamePrefix);
     executor.initialize();
     return executor;
+  }
+
+  /**
+   * 회신 대기 감시(WP-2394 MailTodoReplyWatchScheduler) 전용 단일 스레드 실행기 — mailTodoBackfillExecutor 와 같은
+   * 이유·크기.
+   *
+   * <p>한 회차가 답장이 온 회신 대기마다 판정 LLM 을 순서대로 부르므로 스프링 스케줄러 공용 스레드에서 돌리지 않는다. 할 일 백필과 실행기를 나눠 서로의 회차가 상대
+   * tick 을 거절(큐 1)시키지 않게 한다. core/max 1 이라 LLM 동시 호출이 없고, 겹침은 스케줄러의 running 플래그가 막는다. TenantContext
+   * 는 스케줄러가 테넌트별로 직접 세우므로 데코레이터를 두지 않는다.
+   */
+  @Bean(name = "mailTodoReplyWatchExecutor")
+  public Executor mailTodoReplyWatchExecutor() {
+    return singleThreadExecutor("mail-todo-reply-watch-");
   }
 
   /**

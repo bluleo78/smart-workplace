@@ -12,6 +12,7 @@ vi.mock('../agent/run-mail-ai.js', () => ({
   runMailAnalyzePersonal: vi.fn(),
   runMailClassifyBatch: vi.fn(),
   runMailLearnCategory: vi.fn(),
+  runMailReplyCheck: vi.fn(),
 }));
 
 import { aiRunScopeMiddleware } from '../middleware/ai-run-scope.js';
@@ -27,6 +28,7 @@ import {
   runMailReplyDraft,
   runMailDraftCoaching,
   runMailLearnCategory,
+  runMailReplyCheck,
 } from '../agent/run-mail-ai.js';
 
 function app() {
@@ -456,5 +458,44 @@ describe('POST /mail/learn-category', () => {
     const res = await request(app()).post('/mail/learn-category').send(valid);
     expect(res.status).toBe(502);
     expect(res.body).toEqual({ error: 'mail-learn-category_failed' });
+  });
+});
+
+// WP-2394 회신 대기 답장 판정 라우트.
+describe('POST /mail/reply-check', () => {
+  const valid = {
+    request: { action: '견적서 보내주기', evidence: '견적서 부탁드립니다' },
+    reply: { fromName: '김대리', fromAddress: 'kim@x.com', subject: 'Re: 견적', body: '첨부합니다.' },
+    assistantAgentId: 7, model: 'm', maxTurns: 1, timeoutMs: 60000,
+  };
+  it('정상 200 + 결과, 러너에 검증된 입력을 넘긴다', async () => {
+    vi.mocked(runMailReplyCheck).mockResolvedValue({ verdict: 'ANSWERED', nextAction: null, evidence: '첨부합니다.' });
+    const res = await request(app()).post('/mail/reply-check').send(valid);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ verdict: 'ANSWERED', nextAction: null, evidence: '첨부합니다.' });
+    expect(vi.mocked(runMailReplyCheck).mock.calls[0][0]).toMatchObject({ request: { action: '견적서 보내주기' }, reply: { fromAddress: 'kim@x.com' } });
+  });
+  it('선택 필드(evidence·fromName·subject)는 생략·null 도 200', async () => {
+    vi.mocked(runMailReplyCheck).mockResolvedValue({ verdict: 'UNRELATED', nextAction: null, evidence: null });
+    const res = await request(app()).post('/mail/reply-check').send({
+      ...valid, request: { action: 'a', evidence: null }, reply: { fromAddress: 'kim@x.com', body: 'b' },
+    });
+    expect(res.status).toBe(200);
+  });
+  it('필수(request.action·reply.body·assistantAgentId) 누락이면 400', async () => {
+    const noAction = await request(app()).post('/mail/reply-check').send({ ...valid, request: {} });
+    expect(noAction.status).toBe(400);
+    const noBody = await request(app()).post('/mail/reply-check').send({ ...valid, reply: { fromAddress: 'a@b' } });
+    expect(noBody.status).toBe(400);
+    const { assistantAgentId: _a, ...rest } = valid;
+    const noAssistant = await request(app()).post('/mail/reply-check').send(rest);
+    expect(noAssistant.status).toBe(400);
+    expect(runMailReplyCheck).not.toHaveBeenCalled();
+  });
+  it('러너 실패 502', async () => {
+    vi.mocked(runMailReplyCheck).mockRejectedValue(new Error('boom'));
+    const res = await request(app()).post('/mail/reply-check').send(valid);
+    expect(res.status).toBe(502);
+    expect(res.body).toEqual({ error: 'mail-reply-check_failed' });
   });
 });
