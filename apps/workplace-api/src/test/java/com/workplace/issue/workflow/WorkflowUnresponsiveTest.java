@@ -423,6 +423,98 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     assertThat(Instant.parse(agent.get("heartbeatAt").asString())).isEqualTo(beat);
   }
 
+  @Test
+  @DisplayName("다른 이슈 행이 WAITING(리뷰·CI 대기)이면 바쁨 — 31분엔 그대로, 3시간 1분에 「다른 일(키)」 문구로 멈춘다 (WP-2404)")
+  void otherIssueWaiting_busy_notSuspendedAt31min_suspendedAfter3h() {
+    assertBusyUntil3h("WAITING");
+  }
+
+  @Test
+  @DisplayName("다른 이슈 행이 SCHEDULED(예약)여도 WAITING 과 같이 바쁨으로 본다 (WP-2404)")
+  void otherIssueScheduled_sameAsWaiting() {
+    assertBusyUntil3h("SCHEDULED");
+  }
+
+  @Test
+  @DisplayName(
+      "다른 이슈 행이 SUBMITTED·INPUT_REQUIRED 면 바쁨이 아니다 — 30분 기준 그대로 31분에 멈추고 문구에 「다른 일」이 없다 (WP-2404)")
+  void otherIssueSubmittedOrInputRequired_notBusy() {
+    for (String state : List.of("SUBMITTED", "INPUT_REQUIRED")) {
+      long bot = agent("INTERNAL");
+      long issue = started(agentYaml(bot, "", ""));
+      long other = createIssue();
+      insertOtherWork(bot, other, state);
+
+      runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(31)));
+
+      assertThat(runStatus(issue)).as("다른 이슈 행 %s", state).isEqualTo("SUSPENDED");
+      JsonNode p = events(issue).getFirst();
+      assertThat(p.get("rule").asString()).as("다른 이슈 행 %s", state).isEqualTo("PICKUP");
+      assertThat(p.get("thresholdMinutes").asLong()).isEqualTo(30);
+      assertThat(p.get("message").asString()).doesNotContain("다른 일");
+      assertThat(p.get("agents").get(0).get("busyKeys")).isEmpty();
+    }
+  }
+
+  @Test
+  @DisplayName("하위 이슈(손자 포함)의 WAITING 행은 이 이슈 일의 일부라 바쁨이 아니다 — 31분에 PICKUP 으로 멈춘다 (WP-2404)")
+  void descendantIssueWaiting_notBusy() {
+    long bot = agent("INTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    long child = createIssue();
+    long grandChild = createIssue();
+    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, issue).where(ISSUE.ID.eq(child)).execute();
+    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, child).where(ISSUE.ID.eq(grandChild)).execute();
+    insertOtherWork(bot, child, "WAITING");
+    insertOtherWork(bot, grandChild, "SCHEDULED");
+
+    runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(31)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    JsonNode p = events(issue).getFirst();
+    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
+    assertThat(p.get("message").asString()).doesNotContain("다른 일");
+    assertThat(p.get("agents").get(0).get("busyKeys")).isEmpty();
+  }
+
+  /**
+   * 담당 AI(내부 — 접속 창과 무관하게 접속 중으로 본다)가 다른 이슈에 state 진행 행을 가지면 바쁨 — 이 이슈를 깨운 뒤 31분엔 멈추지 않고(pickup 30분
+   * 기준이 아니라 바쁨 기준 3시간) 3시간 1분에 PICKUP_BUSY 로 멈추며 문구·이벤트에 다른 이슈 키가 실린다.
+   */
+  private void assertBusyUntil3h(String state) {
+    long bot = agent("INTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    long other = createIssue();
+    String otherKey = issueKeyOf(other);
+    insertOtherWork(bot, other, state);
+    Instant entered = enteredAt(issue, "work");
+
+    runDue(entered.plus(Duration.ofMinutes(31)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(events(issue)).isEmpty();
+
+    runDue(entered.plus(Duration.ofHours(3)).plus(Duration.ofMinutes(1)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(visit(issue, "work").getError())
+        .contains("다른 일(" + otherKey + ") 중이라")
+        .contains("3시간 1분째");
+    JsonNode p = events(issue).getFirst();
+    assertThat(p.get("rule").asString()).isEqualTo("PICKUP_BUSY");
+    JsonNode busyKeys = p.get("agents").get(0).get("busyKeys");
+    assertThat(busyKeys).hasSize(1);
+    assertThat(busyKeys.get(0).asString()).isEqualTo(otherKey);
+  }
+
+  /** bot 에게 다른 이슈(other)의 진행 행을 state 로 만든다(진행 상태라 ended_at 은 비워 둔다). */
+  private void insertOtherWork(long bot, long other, String state) {
+    dsl.insertInto(AGENT_WORK)
+        .set(AGENT_WORK.ISSUE_ID, other)
+        .set(AGENT_WORK.WORKER_ID, bot)
+        .set(AGENT_WORK.STATE, state)
+        .execute();
+  }
+
   /** bot 을 managed(실행 설정 행 + 들고 있는 키)·이 이슈 WORKING(갱신 시각 = entered)으로 만든다. */
   private void holdKeys(long bot, long issue, Instant entered, String heldKey) {
     dsl.insertInto(AGENT_RUNTIME_SETTING)

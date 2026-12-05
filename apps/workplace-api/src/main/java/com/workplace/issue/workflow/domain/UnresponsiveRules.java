@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * 담당 AI 반응 없음 순수 판정(WP-2249, 설계 「감시」) — 워크플로우 agent_task 방문에서 담당 AI 한 명이 「시작 안 함」·「소식 없음」인지와 멈춘 까닭
@@ -48,7 +49,8 @@ public final class UnresponsiveRules {
    * @param lastSeenAt 마지막 접속 시각(기록 없으면 null) — 문구에만 쓴다
    * @param rowState 이 이슈의 진행 중 agent_work 상태(행 없으면 null)
    * @param rowUpdatedAt 그 행의 마지막 갱신 시각(행 없으면 null)
-   * @param otherIssueWorking 다른 이슈에 작업 중(WORKING) 진행 행이 있는지
+   * @param otherBusyKeys 다른 이슈에 WORKING·WAITING·SCHEDULED 진행 행이 있는 그 이슈 키들 — 비어 있지 않으면 다른 일
+   *     중(WP-2404, null 은 빈 목록)
    * @param managed Works 가 띄우는 AI(실행 설정 행이 있음)인지
    * @param issueKeys managed AI 가 보고한 지금 들고 있는 이슈 키(agent_issue_keys, 없으면 빈 목록)
    * @param issueKey 감시하는 이 이슈의 키
@@ -63,7 +65,7 @@ public final class UnresponsiveRules {
       Instant lastSeenAt,
       String rowState,
       Instant rowUpdatedAt,
-      boolean otherIssueWorking,
+      List<String> otherBusyKeys,
       boolean managed,
       List<String> issueKeys,
       String issueKey,
@@ -71,6 +73,7 @@ public final class UnresponsiveRules {
       AgentAccountLimit limit) {
     /** 키 목록을 불변으로(null 은 빈 목록). */
     public AgentFacts {
+      otherBusyKeys = otherBusyKeys == null ? List.of() : List.copyOf(otherBusyKeys);
       issueKeys = issueKeys == null ? List.of() : List.copyOf(issueKeys);
     }
   }
@@ -80,7 +83,8 @@ public final class UnresponsiveRules {
    *
    * @param rule PICKUP·PICKUP_BUSY·SILENCE·LIMIT_WAIT(반응 있음이면 null)
    * @param threshold 적용한 기준 시간(반응 있음이면 null)
-   * @param busyKeys 바쁨일 때 그 AI 가 들고 있는 다른 이슈 키(문구·이벤트용)
+   * @param busyKeys 바쁨일 때 다른 일로 센 이슈 키 — 다른 이슈 진행 행(WORKING·WAITING·SCHEDULED)의 키와 그 AI 가 들고 있는 다른
+   *     이슈 키(문구·이벤트용)
    */
   public record Verdict(
       boolean unresponsive, String rule, Duration threshold, List<String> busyKeys) {
@@ -109,7 +113,8 @@ public final class UnresponsiveRules {
    * 담당 AI 한 명을 판정한다.
    *
    * <ul>
-   *   <li>행 없음·SUBMITTED → 시작 안 함 후보: 바쁘면 들어간 시각 + pickupBusy, 아니면 + pickup 이 지났으면 반응 없음
+   *   <li>행 없음·SUBMITTED → 시작 안 함 후보: 바쁘면(다른 이슈 진행 행이 WORKING·WAITING·SCHEDULED 이거나 managed 가 다른 이슈
+   *       키를 들고 있음 — {@link #isBusy}) 들어간 시각 + pickupBusy, 아니면 + pickup 이 지났으면 반응 없음
    *   <li>WORKING → 소식 없음 후보: 마지막 소식 + silence 가 지났고 (외부 AI 가 꺼짐 || managed 인데 이 이슈 키를 들고 있지 않음)
    *   <li>그 밖(SCHEDULED·WAITING·INPUT_REQUIRED·BLOCKED·AUTH_REQUIRED 등) → 반응 있음
    * </ul>
@@ -154,17 +159,26 @@ public final class UnresponsiveRules {
   }
 
   /**
-   * 바쁨 = 접속 중(내부 AI 는 늘) && (다른 이슈 작업 중 || managed 이고 이 이슈 말고 다른 이슈 키를 들고 있음). 이 이슈 키만 들고 있으면 바쁘지
-   * 않다(최종 리뷰 반영 — 이 이슈를 들고도 시작 안 한 것이지 다른 일 중이 아니다).
+   * 바쁨 = 접속 중(내부 AI 는 늘) && (다른 이슈에 WORKING·WAITING·SCHEDULED 진행 행이 있음 || managed 이고 이 이슈 말고 다른 이슈
+   * 키를 들고 있음). 이 이슈 키만 들고 있으면 바쁘지 않다(최종 리뷰 반영 — 이 이슈를 들고도 시작 안 한 것이지 다른 일 중이 아니다). 리뷰·CI 를 기다리는
+   * (WAITING)·예약된(SCHEDULED) 행도 그 AI 가 다른 일을 맡고 있다는 뜻이라 바쁨으로 본다(WP-2404).
    */
   private static boolean isBusy(AgentFacts f) {
     boolean online = !f.external() || f.online();
-    return online && (f.otherIssueWorking() || (f.managed() && !busyKeys(f).isEmpty()));
+    return online && (!f.otherBusyKeys().isEmpty() || (f.managed() && !managedKeys(f).isEmpty()));
   }
 
-  /** 바쁨 문구에 적을 키 — 들고 있는 키 중 이 이슈가 아닌 것. */
-  private static List<String> busyKeys(AgentFacts f) {
+  /** managed AI 가 들고 있는 키 중 이 이슈가 아닌 것. */
+  private static List<String> managedKeys(AgentFacts f) {
     return f.issueKeys().stream().filter(k -> !k.equals(f.issueKey())).toList();
+  }
+
+  /**
+   * 바쁨 문구에 적을 키 — 다른 이슈의 바쁜 진행 행 키(otherBusyKeys) 뒤에 들고 있는 키 중 이 이슈가 아닌 것을 이어, 중복 없이 처음 나온 순서로
+   * 돌려준다.
+   */
+  private static List<String> busyKeys(AgentFacts f) {
+    return Stream.concat(f.otherBusyKeys().stream(), managedKeys(f).stream()).distinct().toList();
   }
 
   /**
