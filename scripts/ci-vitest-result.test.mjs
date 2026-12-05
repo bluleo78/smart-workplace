@@ -122,12 +122,32 @@ test('WAIT 가 숫자가 아니면 0 으로 보고 기다리지 않고 2', () =>
 })
 
 test('POLL 이 0·음수·숫자가 아니면 30 으로 되돌려 쉰다', () => {
-  for (const poll of ['0', '-1', 'abc', '']) {
-    const r = run(['in_progress '], { CI_VITEST_WAIT_SECONDS: '1', CI_VITEST_POLL_SECONDS: poll })
+  for (const poll of ['0', '-1', 'abc', '', '000']) {
+    const r = run(['in_progress '], { CI_VITEST_WAIT_SECONDS: '60', CI_VITEST_POLL_SECONDS: poll })
     assert.equal(r.status, 2, 'poll=' + poll)
-    assert.deepEqual(r.sleeps, ['30'], 'poll=' + poll)
-    assert.equal(r.calls, 2, 'poll=' + poll)
+    assert.deepEqual(r.sleeps, ['30', '30'], 'poll=' + poll)
+    assert.equal(r.calls, 3, 'poll=' + poll)
   }
+})
+
+test('마지막 쉼은 남은 시간만큼으로 줄여 WAIT 를 넘지 않는다', () => {
+  const short = run(['in_progress '], { CI_VITEST_WAIT_SECONDS: '1', CI_VITEST_POLL_SECONDS: '30' })
+  assert.equal(short.status, 2)
+  assert.deepEqual(short.sleeps, ['1'])
+  const uneven = run(['in_progress '], { CI_VITEST_WAIT_SECONDS: '70', CI_VITEST_POLL_SECONDS: '30' })
+  assert.deepEqual(uneven.sleeps, ['30', '30', '10'])
+  assert.equal(uneven.calls, 4)
+})
+
+test('앞자리 0 이 붙은 값(08·09)도 10진수로 읽어 오류 없이 돈다', () => {
+  const r = run(['in_progress ', 'completed success'], { CI_VITEST_WAIT_SECONDS: '009', CI_VITEST_POLL_SECONDS: '08' })
+  assert.equal(r.status, 0)
+  assert.deepEqual(r.sleeps, ['8'])
+  assert.equal(r.calls, 2)
+  const t = run(['in_progress '], { CI_VITEST_WAIT_SECONDS: '09', CI_VITEST_POLL_SECONDS: '08' })
+  assert.equal(t.status, 2)
+  assert.match(t.stdout, /9초 기다려도/)
+  assert.deepEqual(t.sleeps, ['8', '1'])
 })
 
 test('셸 산술을 넘는 큰 값은 기본값으로 되돌려 끝없이 돌지 않는다', () => {
