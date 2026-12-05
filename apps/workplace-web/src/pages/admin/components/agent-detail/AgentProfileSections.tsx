@@ -41,12 +41,32 @@ import { usersApi } from '../../../../api/users';
 import { useAgentRuntimeProjects } from '../../../../hooks/queries/useAgentRuntime';
 import { agentKeys, useDeleteAgent, useRenameAgent } from '../../../../hooks/queries/useAgents';
 import { cn, objectParticle } from '../../../../lib/utils';
+import { trimInvisible } from '../../../../lib/visibleText';
 import type { AgentResponse } from '../../../../types/agent';
 import { UserRolesSection } from '../UserAccessSections';
 
 // 설명(맡은 일)·지시 최대 길이 — 서버 RenameAgentRequest 의 @Size 와 같다.
 const AGENT_DESCRIPTION_MAX = 500;
 const AGENT_INSTRUCTIONS_MAX = 4000;
+
+/**
+ * 아이디 앞뒤에서 뗄 공백 — 서버 `String.strip()` 범위(`Character.isWhitespace`: U+001C–U+001F 구분자 포함)와 JS `trim()` 범위(`\s`: U+00A0·U+FEFF 포함)를 합친 것.
+ * strip() 범위만 떼면 예전처럼 붙여 넣은 U+00A0 이 서버 형식 검사에 걸리고, trim() 만 떼면 서버가 떼는 U+001C 가 남는다(WP-2377 리뷰 후속).
+ */
+// 서버 strip() 이 떼는 U+001C–U+001F 구분자를 같은 범위로 떼려고 제어 문자를 일부러 넣는다.
+// eslint-disable-next-line no-control-regex
+const USERNAME_EDGE_START = /^[\s\x1C-\x1F]+/;
+// eslint-disable-next-line no-control-regex
+const USERNAME_EDGE_END = /[\s\x1C-\x1F]+$/;
+
+/**
+ * 서버가 저장할 아이디 — 서버 UserService.normalizeAgentUsername(앞뒤 `strip()`)이 저장할 값과 같게 다듬는다(WP-2377 리뷰 후속).
+ * 저장 성공 뒤 이 값을 상세 캐시에 먼저 쓰므로, `trim()` 만으로 다듬으면 다시 받기가 실패했을 때 서버에 없는 아이디가 머리글·입력에 남는다.
+ * 서버 형식 검사(글자·숫자와 . _ @ + -)에 걸리는 값은 저장이 실패해 캐시에 쓰지 않으니 검사까지 옮길 필요는 없다.
+ */
+function normalizeAgentUsername(raw: string): string {
+  return raw.replace(USERNAME_EDGE_START, '').replace(USERNAME_EDGE_END, '');
+}
 
 /** 개인 비서 안내 — 관리자는 보기만 한다. */
 const OWNER_MANAGED = '이 AI 는 주인이 관리해요.';
@@ -62,11 +82,12 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
   const refreshAvatars = useAfterAvatarChange();
   // 이름·아이디는 고친 값만 따로 든다(WP-2377) — 처음 연 값을 상태로 붙들면 화면을 연 뒤 다른 관리자가 바꾼 이름·아이디가
   // 입력에 보이지 않아, 저장하면 옛 값으로 되돌린다. 손대지 않은 칸은 다시 받은 상세(agent) 값을 따른다(「맡은 일과 지시」와 같은 초안 훅).
-  const name = useTextDraft(agent.name);
-  const username = useTextDraft(agent.username);
+  const name = useTextDraft(agent.name, trimInvisible);
+  const username = useTextDraft(agent.username, normalizeAgentUsername);
   const personal = agent.type === 'PERSONAL';
   const dirty = name.changed || username.changed;
-  const valid = name.value.trim() !== '' && username.value.trim() !== '';
+  // 보낼 모양으로 다듬어 비지 않았는지 본다 — 제로폭 공백뿐인 이름처럼 trim() 으로는 남지만 서버가 비우는 값을 막는다.
+  const valid = trimInvisible(name.value) !== '' && normalizeAgentUsername(username.value) !== '';
 
   return (
     <SettingsSection
@@ -131,9 +152,11 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
               const sentUsername = username.sent;
               const sentName = name.sent;
               // WP-2381: 바뀐 칸(아이디·이름)만 보낸다 — 맡은 일은 이 절의 몫이 아니라 싣지 않는다(옛 값으로 덮어쓰지 않게).
+              // 보내고 캐시에 쓸 값은 서버가 저장할 모양으로 다듬는다(WP-2377 리뷰 후속) — 아이디는 서버 strip() 과 같게,
+              // 이름은 서버 PersonNames.normalize(NFC·앞뒤 보이지 않는 글자 지움)와 같은 trimInvisible 로.
               const savedPatch: Pick<Partial<AgentResponse>, 'username' | 'name'> = {
-                ...(sentUsername ? { username: sentUsername.text.trim() } : {}),
-                ...(sentName ? { name: sentName.text.trim() } : {}),
+                ...(sentUsername ? { username: normalizeAgentUsername(sentUsername.text) } : {}),
+                ...(sentName ? { name: trimInvisible(sentName.text) } : {}),
               };
               rename.mutate(
                 { userId: agent.id, ...savedPatch },
@@ -248,10 +271,14 @@ function useChoiceDraft<T extends string>(saved: T) {
  * base 가 그대로면 고친 글을 그대로 보인다 — 치는 중인 앞뒤 공백을 지우지 않는다.
  * changed 는 실제로 고쳤고 앞뒤 공백을 걷어도 지금 저장 값과 다를 때만 참이다.
  * 「기본 정보」의 이름·아이디도 같은 훅을 쓴다(WP-2377).
+ * normalize 는 서버가 저장할 모양으로 다듬는 함수다(기본 trim) — 저장 때 보내고 캐시에 쓰는 값과 같은 함수를 줘야 base·저장 값 비교가 어긋나지 않는다(WP-2377 리뷰 후속).
  */
 type TextDraft = { text: string; base: string };
 
-function useTextDraft(saved: string) {
+/** useTextDraft 의 기본 다듬기 — 맡은 일·지시. */
+const trimText = (text: string) => text.trim();
+
+function useTextDraft(saved: string, normalize: (text: string) => string = trimText) {
   const [draft, setDraft] = useState<TextDraft | null>(null);
   // 고친 뒤 다시 받은 저장 값이 고친 글과 (앞뒤 공백을 걷어) 같아졌으면 놓는다(WP-2377) — 다른 관리자가 같은 값으로 저장했거나
   // 서버가 다듬어 같아진 것이라 더 들 까닭이 없고, 붙들면 그 뒤 또 바뀐 저장 값을 옛 고친 글로 덮어쓴다.
@@ -262,14 +289,17 @@ function useTextDraft(saved: string) {
     setSeenSaved(saved);
     // base 가 이미 새 저장 값이면(저장 성공 뒤 release 가 base 를 보낸 값으로 옮긴 draft) 저장이 도는 동안 더 친 글이라 놓지 않는다 —
     // 놓으면 그 사이 친 끝 띄어쓰기가 사라진다(WP-2377 자체 리뷰).
-    if (draft !== null && draft.text.trim() === saved && draft.base !== saved) setDraft(null);
+    if (draft !== null && normalize(draft.text) === saved && draft.base !== saved) setDraft(null);
   }
-  const live = draft !== null && (draft.text.trim() !== draft.base || draft.base === saved);
+  // 렌더마다 다듬기는 한 번만 한다.
+  const normalized = draft === null ? null : normalize(draft.text);
+  const live = draft !== null && (normalized !== draft.base || draft.base === saved);
+  const changed = live && normalized !== saved;
   return {
     value: live ? draft.text : saved,
-    changed: live && draft.text.trim() !== saved,
+    changed,
     /** 저장할 때 보낼 draft — 바뀌지 않은 칸은 null(보내지도 놓지도 않는다). */
-    sent: live && draft.text.trim() !== saved ? draft : null,
+    sent: changed ? draft : null,
     set: (text: string) => setDraft({ text, base: saved }),
     /**
      * 저장 성공 뒤 — 보낸 그 draft 만 놓는다. 저장이 도는 동안 더 친 글자는 남긴다.
@@ -278,7 +308,7 @@ function useTextDraft(saved: string) {
      */
     release: (sent: TextDraft | null) => {
       if (!sent) return;
-      const sentText = sent.text.trim();
+      const sentText = normalize(sent.text);
       setDraft((cur) => {
         if (cur === sent) return null;
         if (cur !== null && cur.base === sent.base) return { text: cur.text, base: sentText };
