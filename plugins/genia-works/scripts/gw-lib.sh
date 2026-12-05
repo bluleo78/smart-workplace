@@ -366,6 +366,9 @@ gw_dir_lock() {
   esac
   _gw_tries=${_gw_tries#"${_gw_tries%%[!0]*}"}
   _gw_tries=${_gw_tries:-0}
+  # 내 키는 mkdir 앞에서 만든다 — mkdir 로 잡은 뒤 ps 를 부르는 사이(수십 ms)에 owner 가 비어 있으면, 그때 끝난 옛 주인의 EXIT trap 이 새 주인의 폴더를 지운다.
+  # ps 가 시작 시각을 못 읽으면 pid 만 적는다(그때는 살아 있는지로만 본다).
+  _gw_lock_key=$({ gw_proc_key $$ || echo $$; } 2>/dev/null)
   while ! mkdir "$1" 2>/dev/null; do
     _gw_owner=$(cat "$1/owner" 2>/dev/null)
     if gw_owner_stale "$1" "$_gw_owner"; then
@@ -375,14 +378,11 @@ gw_dir_lock() {
     _gw_tries=$((_gw_tries - 1))
     sleep 0.1
   done
-  # ps 가 시작 시각을 못 읽으면 pid 만 적는다(그때는 살아 있는지로만 본다).
-  _gw_lock_key=$({ gw_proc_key $$ || echo $$; } 2>/dev/null)
   printf '%s\n' "$_gw_lock_key" > "$1/owner" 2>/dev/null
   _gw_lock_dir=$1
-  # 끝날 때 owner 가 아직 내 키일 때만 푼다 — 오래 걸려 다른 프로세스가 넘겨받았다면 그 새 주인의 잠금을 지우지 않는다(WP-2425).
-  # WP-2425: 끝날 때 owner 가 다른 프로세스의 키로 바뀌었으면(잠금이 잘못 넘겨받혀 새 주인이 생김) 옛 주인이 그 잠금을 지우지 않는다. owner 가 비었으면(쓰기 실패) 내 잠금으로 보고 푼다.
-  # if 로 써서 trap의 마지막 명령이 실패해도 스크립트 종료 코드가 바뀌지 않는다.
-  trap 'gw_lock_owner_now=$(cat "$_gw_lock_dir/owner" 2>/dev/null); if [ -z "$gw_lock_owner_now" ] || [ "$gw_lock_owner_now" = "$_gw_lock_key" ]; then rm -rf "$_gw_lock_dir"; fi' EXIT
+  # 끝날 때 owner 가 다른 프로세스의 키로 바뀌었으면(오래 걸려 잠금을 넘겨받혔다) 그 새 주인의 잠금을 지우지 않는다(WP-2425). owner 가 비었으면(쓰기 실패) 내 잠금으로 보고 푼다.
+  # if 로 써서 set -e 아래에서도 trap 이 중간에 끊기지 않는다.
+  trap '_gw_lock_now=$(cat "$_gw_lock_dir/owner" 2>/dev/null); if [ -z "$_gw_lock_now" ] || [ "$_gw_lock_now" = "$_gw_lock_key" ]; then rm -rf "$_gw_lock_dir"; fi' EXIT
 }
 
 # tmux 세션·창 이름 — tmux 는 이름의 . 과 : 를 _ 로 바꿔 저장한다. 미리 바꿔 두어야 다시 부를 때 세션·칸 찾기가 맞는다.
