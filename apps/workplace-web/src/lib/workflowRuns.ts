@@ -446,6 +446,8 @@ export interface ReassignRow {
   previous: { id: number; name: string | null }[]
   next: { id: number; name: string | null }[]
   actorName: string | null
+  /** 이벤트 payload.reason — ISSUE_ASSIGNEE_REMOVED(WP-2407)면 이슈 담당에서 뺀 AI 가 자동으로 빠진 것. 없으면 null */
+  reason: string | null
   at: string
 }
 
@@ -462,7 +464,7 @@ export function runTimelineRows(detail: WorkflowRunDetail): (RunMoveRow | Reassi
   const toNames = (v: unknown) => (Array.isArray(v) ? v.map((id) => ({ id: Number(id), name: names.get(Number(id)) ?? null })) : [])
   const changes: ReassignRow[] = []
   for (const e of detail.events) {
-    const ev = e as { id?: number; type?: string; payload?: { node?: string; previous?: unknown; assignees?: unknown } | null; actor?: WorkflowUser | null; at?: string }
+    const ev = e as { id?: number; type?: string; payload?: { node?: string; previous?: unknown; assignees?: unknown; reason?: unknown } | null; actor?: WorkflowUser | null; at?: string }
     if (ev.type !== 'NODE_ASSIGNEES_CHANGED' || !ev.payload || !ev.at) continue
     changes.push({
       kind: 'reassign',
@@ -471,6 +473,7 @@ export function runTimelineRows(detail: WorkflowRunDetail): (RunMoveRow | Reassi
       previous: toNames(ev.payload.previous),
       next: toNames(ev.payload.assignees),
       actorName: ev.actor?.name ?? null,
+      reason: typeof ev.payload.reason === 'string' ? ev.payload.reason : null,
       at: ev.at,
     })
   }

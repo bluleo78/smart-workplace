@@ -36,12 +36,14 @@ import com.workplace.user.repository.UserRepository;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
@@ -258,6 +260,73 @@ public class WorkflowAgentWorkBridge {
     }
     List<Long> agentIds = agentsOf(removedIds).stream().map(AssigneeInfo::id).toList();
     agentWorkService.retireRecurrence(issueId, agentIds);
+  }
+
+  /**
+   * 이슈 담당에서 AI 가 빠졌을 때(WP-2407) 활성 실행의 지금 방문(node_run) 담당에서도 그 AI 를 뺀다. 화면의 이슈 담당과 실제로 일하는(이동 권한을
+   * 가진) AI 가 어긋나지 않게 하려는 것이다 — 이슈 담당에서 AI 를 뺐는데 방문 담당에 남으면 빠진 AI 가 계속 이동·보고를 할 수 있고 단계 화면에도 남는다.
+   *
+   * <p>사람은 건드리지 않는다 — 사람 노드 담당은 이슈 담당과 따로 움직이는 값이라(WP-2242 담당 바꾸기 규칙) 이슈 담당에서 빠져도 그대로 둔다({@link
+   * #agentsOf} 가 사람을 이미 거른다). 활성 실행이나 열린 방문이 없거나, 빠진 AI 가 방문 담당이 아니면 아무것도 쓰지 않는다. 방문 담당이 바뀌면 다른 담당은
+   * 순서를 지킨 채 남기고, 실행 revision 만 올려(상태·노드·context 불변) 낡은 expectedRevision 의 이동이 바뀐 담당 위에 겹치지 않게 막고,
+   * 이벤트 {@code NODE_ASSIGNEES_CHANGED}(reason {@code ISSUE_ASSIGNEE_REMOVED})를 쌓고 실행 화면을 갱신한다.
+   * agent_work 는 건드리지 않는다.
+   *
+   * <p>잠금: 부르는 쪽이 이슈 행을 먼저 잠근 트랜잭션 안에서 부른다 — 그래서 revision 올리기가 실패하는 일은 없어야 하고, 실패하면 반쯤 반영하지 않게
+   * {@link IllegalStateException} 으로 전체를 되돌린다.
+   *
+   * @param removedIds 이번 변경으로 이슈 담당에서 빠진 사람 — 그중 AI 만 본다
+   * @param actorId 담당을 바꾼 사람(시스템이면 null)
+   */
+  public void onIssueAssigneesRemoved(long issueId, Collection<Long> removedIds, Long actorId) {
+    if (removedIds == null || removedIds.isEmpty()) {
+      return;
+    }
+    RunRow run = runRepository.findActiveByIssue(issueId).orElse(null);
+    if (run == null) {
+      return;
+    }
+    NodeRunRow visit = currentVisit(run);
+    if (visit == null || visit.leftAt() != null) {
+      return;
+    }
+    List<Long> previous = visit.assigneeIds();
+    // 사용자 조회 전에 빠진 사람이 방문 담당인지부터 본다 — 아니면(흔한 경우) 조회 없이 끝낸다.
+    Set<Long> hit = new HashSet<>(previous);
+    hit.retainAll(removedIds);
+    if (hit.isEmpty()) {
+      return;
+    }
+    Set<Long> removedAgents =
+        agentsOf(hit).stream().map(AssigneeInfo::id).collect(Collectors.toSet());
+    // 빠진 AI 중 방문 담당인 것만 뺀다 — 순서는 그대로 둔다.
+    List<Long> next = previous.stream().filter(id -> !removedAgents.contains(id)).toList();
+    if (next.size() == previous.size()) {
+      return;
+    }
+    Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    // revision 만 올린다(상태·노드·context 는 그대로) — 이슈 행을 잠근 뒤라 실패하지 않아야 한다.
+    if (!runRepository.compareAndAdvance(
+        run.id(), run.revision(), run.status(), run.currentNode(), run.contextJson(), null)) {
+      throw new IllegalStateException("이슈 행을 잠근 뒤인데 실행 revision 이 바뀌었다: run=" + run.id());
+    }
+    if (!runRepository.replaceNodeRunAssignees(visit.id(), next)) {
+      throw new IllegalStateException("이슈 행을 잠근 뒤인데 방문 담당을 바꾸지 못했다: nodeRun=" + visit.id());
+    }
+    runRepository.insertEvent(
+        run.id(),
+        WorkflowRunWriter.NODE_ASSIGNEES_CHANGED,
+        objectMapper.writeValueAsString(
+            WorkflowRunWriter.map(
+                "node", run.currentNode(),
+                "nodeRunId", visit.id(),
+                "previous", List.copyOf(previous),
+                "assignees", List.copyOf(next),
+                "actor", actorId,
+                "reason", WorkflowRunWriter.REASON_ISSUE_ASSIGNEE_REMOVED)),
+        actorId,
+        now);
+    runChangeNotifier.changed(run.id());
   }
 
   /**

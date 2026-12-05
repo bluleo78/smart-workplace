@@ -138,7 +138,8 @@ public class WorkflowRecoveryService {
    * 행) 다시 깨운다. 실행 상태는 노드 종류대로(RUNNING·WAITING)다.
    *
    * <p>담당: 멈춘 방문의 담당 ∩ (지금 이슈 담당 ∪ 담당 바꾸기로 들어온 사람)으로 다시 들어간다 — 멈춘 동안 이슈에서 빠진 사람은 다시 넣지도 깨우지도 않는다.
-   * 남는 사람이 없으면 422 {@code WORKFLOW_ASSIGNEE_REQUIRED}(아무것도 쓰지 않는다).
+   * 이슈 담당에서 빼 방문 담당에서 자동으로 빠진 AI(WP-2407)도 후보라, 다시 이슈 담당에 넣었으면 다시 맡는다. 남는 사람이 없으면 422 {@code
+   * WORKFLOW_ASSIGNEE_REQUIRED}(아무것도 쓰지 않는다).
    *
    * <p>방문 수: 다시 시도는 되돌림이 아니라 maxVisits 에 세지 않는다(설계 §5-5) — 진입에 다시 시도 표시(Entry.retry)를 켜 이번 방문을 빼고,
    * 다음 진입부터는 이벤트 RETRIED 의 nodeRunId(닫은 멈춘 방문)로 그 뒤 방문을 다시 시도로 알아본다({@link
@@ -168,16 +169,22 @@ public class WorkflowRecoveryService {
     Set<Long> current = new HashSet<>(c.before().issueAssignees());
     // 단 관리자가 담당 바꾸기로 이 방문에 넣은 사람은 이슈 담당이 아니어도 지킨다(WP-2242) — 뺀 것이 아니라 일부러 맡긴 노드 담당이다.
     current.addAll(writer.reassignedAssignees(c.run().id(), c.visit().id()));
-    List<Long> stay = retainCurrent(c.visit().assigneeIds(), current);
+    // 이슈 담당에서 뺀 AI 는 방문 담당에서도 자동으로 빠지므로(WP-2407) 방문 담당이 비었다고 처음부터 빈 노드는 아니다 — 담당 제거 이벤트로 빠진 AI 를
+    // 후보에 되살려 가른다. 빼고 나서 이슈 담당에 다시 넣었다면 지금도 담당이라 아래 거르기를 통과해 예전처럼 다시 맡고, 아직 빠져 있으면 거른다.
+    List<Long> candidates =
+        c.visit().assigneeIds().isEmpty()
+            ? List.copyOf(writer.removedFromIssue(c.run().id(), c.visit().id()))
+            : c.visit().assigneeIds();
+    List<Long> stay = retainCurrent(candidates, current);
     List<Long> stayWorkflowAssigned = retainCurrent(c.visit().workflowAssignedIds(), current);
-    if (stay.isEmpty() && !c.visit().assigneeIds().isEmpty()) {
+    if (stay.isEmpty() && !candidates.isEmpty()) {
       // 맡을 사람이 모두 빠졌다 — 역할에서 다시 고르면 대개 방금 뺀 그 사람이라 고르지 않는다. 쓰기 전에 거절해 아무것도 바뀌지 않고, ON_ERROR·
       // 관리자 옮기기·취소로 조치하거나 담당을 다시 넣은 뒤 다시 시도한다.
       throw WorkflowException.fromViolation(
           MoveViolation.assigneeRequired(
               AssigneeResolution.roleLabel(c.node()),
               "",
-              "멈춘 단계의 담당이 모두 이슈에서 빠져 다시 시도할 사람이 없습니다. 담당을 다시 넣거나 다른 조치를 골라 주세요."));
+              "멈춘 단계의 담당이 모두 이슈에서 빠져 다시 시도할 사람이 없습니다. 「담당 바꾸기」로 새 담당을 정한 뒤 다시 시도하거나 다른 조치를 골라 주세요."));
     }
     Instant now = WorkflowRunService.now();
     // 이슈 담당은 바꾸지 않는다(남은 사람은 이미 담당이다) — 바뀌는 것이 없어도 단계 화면을 새로 그리게 갱신 알림을 낸다.

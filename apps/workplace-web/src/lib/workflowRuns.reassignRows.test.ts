@@ -24,6 +24,20 @@ describe('runTimelineRows', () => {
     expect(rows).toHaveLength(2)
   })
 
+  test('issueAssigneeRemovedEvent_carriesReasonAndEmptyNext', () => {
+    const rows = runTimelineRows(detail([
+      { id: 9, type: 'NODE_ASSIGNEES_CHANGED', payload: { node: 'impl', previous: [3], assignees: [], reason: 'ISSUE_ASSIGNEE_REMOVED' }, actor: u(1, '관리자'), at: '2026-11-20T02:00:00Z' },
+    ]))
+    expect(rows[0]).toMatchObject({ kind: 'reassign', reason: 'ISSUE_ASSIGNEE_REMOVED', previous: [{ id: 3, name: '새담당' }], next: [] })
+  })
+
+  test('eventWithoutReason_reasonNull', () => {
+    const rows = runTimelineRows(detail([
+      { id: 9, type: 'NODE_ASSIGNEES_CHANGED', payload: { node: 'impl', previous: [8], assignees: [3] }, actor: u(1, '관리자'), at: '2026-11-20T02:00:00Z' },
+    ]))
+    expect(rows[0]).toMatchObject({ kind: 'reassign', reason: null })
+  })
+
   test('otherEvents_ignored', () => {
     expect(runTimelineRows(detail([{ id: 1, type: 'RUN_STARTED', payload: {}, actor: null, at: '2026-11-20T02:00:00Z' }]))).toHaveLength(1)
   })

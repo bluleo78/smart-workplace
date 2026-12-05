@@ -98,6 +98,12 @@ public class IssueAssigneeService {
 
     writeDiff(callerId, project, issue, toAdd, toRemove, wakeAgent, true);
 
+    // WP-2407 이슈 담당에서 뺀 AI 는 워크플로우 지금 방문(node_run) 담당에서도 뺀다 — 이슈 행을 잠근 이 트랜잭션 안에서 불러야 실행 revision 을
+    // 올릴 때 다른 이동과 겹치지 않는다. 깨우지 않는 교체(wakeAgent=false)도 같은 규칙이라 조건을 달지 않는다.
+    if (!toRemove.isEmpty()) {
+      workflowBridge.onIssueAssigneesRemoved(issue.id(), toRemove, callerId);
+    }
+
     // WP-2120 담당 지정 = 워크플로우 시작 — 깨우는 교체(REST·MCP·claim)에서 새로 넣은 사람이 있으면 동기 이벤트로 워크플로우 모듈에 알린다. 리스너가
     // 시작 조건이 맞는 정의를 같은 트랜잭션에서 시작한다(실패하면 이 교체도 롤백). 반복 AI 작업 저장처럼 깨우지 않는 교체(wakeAgent=false)는
     // 시작하라는 뜻이 아니라서 내지 않는다.

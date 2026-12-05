@@ -304,7 +304,8 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     assertThat(allStates(issue, bot2)).containsExactly("CANCELED");
     events.clear();
 
-    ok(recover(issue, "RETRY", null, null, 2), lead);
+    // 담당 제거가 방문 담당에서 bot2 를 빼며 실행 revision 을 올린다(WP-2407) — 2(막힘 보고) → 3.
+    ok(recover(issue, "RETRY", null, null, 3), lead);
 
     // 빠진 bot2 는 새 SUBMITTED 도 깨우기도 없고, 이슈 담당으로 돌아오지 않는다.
     assertThat(allStates(issue, bot2)).containsExactly("CANCELED");
@@ -326,15 +327,38 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     ok(assign(issue, lead), pm);
     events.clear();
 
-    JsonNode body = expect(recover(issue, "RETRY", null, null, 1), lead, 422);
+    // 이슈 담당 제거가 방문 담당을 비우고 실행 revision 을 올린다(WP-2407) — 1(막힘 보고) → 2. 방문 담당이 비어도 담당 제거 이벤트로 「모두
+    // 빠짐」을 알아본다.
+    JsonNode body = expect(recover(issue, "RETRY", null, null, 2), lead, 422);
 
     assertThat(code(body)).isEqualTo("WORKFLOW_ASSIGNEE_REQUIRED");
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
-    assertThat(runRevision(issue)).isEqualTo(1);
+    assertThat(runRevision(issue)).isEqualTo(2);
     assertThat(nodeRuns(issue, "work")).hasSize(1);
     assertThat(allStates(issue, bot)).containsExactly("CANCELED");
     assertThat(issueAssignees(issue)).doesNotContain(bot);
     assertThat(wakes()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("멈춘 동안 이슈 담당에서 뺀 AI 를 다시 넣으면 RETRY 가 그 AI 를 다시 맡겨 깨운다(WP-2407)")
+  void retry_agentRemovedThenReadded_resumes() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(bot, true);
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    ok(assign(issue, lead), pm); // 빼면 방문 담당이 빈다
+    ok(assign(issue, lead, bot), pm); // 다시 넣는다 — 멈춘 실행이라 노드는 채우지 않는다
+    events.clear();
+
+    ok(recover(issue, "RETRY", null, null, runRevision(issue)), lead);
+
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    List<Record> visits = nodeRuns(issue, "work");
+    assertThat(visits).hasSize(2);
+    assertThat(visits.get(1).get(NODE_RUN.STATUS)).isEqualTo("ACTIVE");
+    assertThat(wakes()).hasSize(1);
+    assertThat(wakes().getFirst().agentIds()).containsExactly(bot);
+    assertThat(activeStates(issue, bot)).containsExactly("SUBMITTED");
   }
 
   // ───────────────────────── 앞 담당 행 정리·새 담당 깨우기 (WP-2251) ─────────────────────────
