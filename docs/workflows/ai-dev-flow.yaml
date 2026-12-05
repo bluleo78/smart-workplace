@@ -181,7 +181,7 @@ shared:
     - 하위 에이전트 브리프에는 「저장소 규칙 › 제약」의 셸 한 줄 규칙과 "설계·계획·원장 파일은 커밋하지 않는다(`git add -f` 금지)"를 넣는다 — 하위 에이전트의 확인 창도 이 세션을 멈춘다.
 
     실행기마다:
-    - Claude Code: `Agent` 도구를 `run_in_background: true` 로 띄우고 차례를 끝낸다. 완료 알림이 세션을 깨운다. `sleep`·출력 파일 폴링으로 막지 않는다.
+    - Claude Code(깨우는 방식이 `pane`·`self` 일 때): `Agent` 도구를 `run_in_background: true` 로 띄우고 차례를 끝낸다. 완료 알림이 세션을 깨운다. `sleep`·출력 파일 폴링으로 막지 않는다. 다만 깨우는 방식이 `runner`(구동기가 부른 `claude -p`)면 차례가 끝날 때 프로세스가 끝나 완료 알림을 받을 세션이 없으니 `run_in_background` 없이 전경으로 띄워 그 자리에서 기다린다(WP-2416). 이때 사이 확인(새 글 읽기·진행 질문 답·읽음 처리)과 `WORKING` 재보고는 Task 사이(하위 에이전트가 돌아온 뒤 다음을 띄우기 전)에 하고, 사람의 질문은 Task 경계에서 답한다. 하위 에이전트가 도는 동안의 생존은 구동기 하트비트(10분마다)가 알려 무소식으로 보이지 않는다.
     - Gen:iA Code: `Subagent action="wait"` 에 제한 시간(10분 이하)을 준다. 모든 `Subagent start` 의 task 끝에 이 문구를 붙인다 — "마지막에는 결과를 글로 보고한 뒤 반드시 `agent_report` 도구를 불러 같은 내용을 status·summary 로 넘겨야 끝난다. 부르지 않으면 보고가 버려진다." 결과가 `Agent ended without agent_report` 면 실패로 보지 않고, 결과의 `sessionFile` 끝부분(`tail -n 80` 부터)에서 마지막 assistant 답을 찾아 보고로 쓴다. 구현자면 그 답이 말한 커밋이 `git log` 에 있는지 본다 — 없거나 답이 보고가 아니면 그 Task 를 다시 맡긴다.
     - Codex·OpenCode: 기다림에 제한 시간을 두는 것은 같고, `agent_report` 문구는 쓰지 않는다.
 

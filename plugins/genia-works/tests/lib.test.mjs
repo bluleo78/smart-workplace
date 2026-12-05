@@ -337,6 +337,7 @@ test('isShellSafetyAsk: Bash 의 출처 필드(rule·hook·plugin·setting) 없�
 
 test('promptKind: work-loop 반복은 loop, 백그라운드 완료 알림은 notice, 그 밖은 human', () => {
   assert.equal(promptKind('/loop /genia-works:work-loop WP --queue "AI 개발팀"'), 'loop');
+  assert.equal(promptKind('/genia-works:work-loop WP --queue "AI 개발팀"'), 'loop');
   assert.equal(promptKind('<task-notification>\n<task-id>b1</task-id>'), 'notice');
   assert.equal(promptKind('[genia-works 알림] WP-1 ISSUE_CHAT_MENTION — 하던 일 사이에 확인해 주세요'), 'notice');
   assert.equal(promptKind('/loop 5m 다른 일'), 'human');

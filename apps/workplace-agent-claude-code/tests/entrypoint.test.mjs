@@ -58,8 +58,7 @@ function fixture(t, { projects, pluginVersions = {}, knownUrl = 'http://127.0.0.
   writeFileSync(d('run', 'repo-tokens', 'github', 'github.com'), 'ghp_secrettoken\n');
   writeFileSync(d('home/.claude/plugins/known_marketplaces.json'), JSON.stringify({ 'genia-works': { source: { source: 'url', url: knownUrl } } }));
 
-  // 가짜 claude — plugin 하위 명령은 기록하고 목록을 내며, 그 밖(칸의 work-loop)은 받은 환경·인자를 남기고 기다린다.
-  // OAuth 토큰은 값 대신 있는지만 남긴다(테스트 출력에도 원문을 두지 않는다).
+  // 가짜 claude — plugin 하위 명령은 기록하고 목록을 내며, 그 밖은 기다린다(칸의 work-loop 기록은 아래 가짜 node 가 한다).
   exe(d('bin', 'claude'), `#!/bin/sh
 case "$1" in
   plugin)
@@ -69,6 +68,17 @@ case "$1" in
     exit 0 ;;
   --version) echo "2.1.330 (Claude Code)"; exit 0 ;;
 esac
+exec sleep 300
+`);
+  // 가짜 node(WP-2416) — 칸은 claude 를 직접 띄우지 않고 gw-claude-loop 이 `node <플러그인>/claude/driver.mjs <인자>` 로 구동기를 부른다.
+  // 구동기 호출(첫 인자가 …/claude/driver.mjs)은 받은 환경·인자를 남기고 기다리고, 그 밖의 node 호출은 진짜 node 로 넘긴다.
+  // OAuth 토큰은 값 대신 있는지만 남긴다(테스트 출력에도 원문을 두지 않는다).
+  exe(d('bin', 'node'), `#!/bin/sh
+case "$1" in
+  */claude/driver.mjs) ;;
+  *) exec ${process.execPath} "$@" ;;
+esac
+shift
 k=$(basename "$PWD")
 { env | grep -E '^GENIA_' | sort; [ -n "\${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && echo CLAUDE_CODE_OAUTH_TOKEN=set; for a in "$@"; do printf 'arg %s\\n' "$a"; done; } > "$FAKE_OUT/pane-$k.tmp"
 mv "$FAKE_OUT/pane-$k.tmp" "$FAKE_OUT/pane-$k.env"
@@ -866,8 +876,9 @@ tmuxTest('panesReceiveTenantAndGenerationEnv', async (t) => {
     `GENIA_WORKS_AGENT_DIR=${aiDir}`,
     'GENIA_WORKS_API_URL=http://127.0.0.1:9/api/v1',
     'CLAUDE_CODE_OAUTH_TOKEN=set',
-    'arg bypassPermissions',
-    'arg /loop /genia-works:work-loop WP --queue "AI 개발팀"',
+    // 칸은 구동기(gw-claude-loop)로 뜬다(WP-2416) — 깨우기 방식 runner 와 구동기 인자(프로젝트 키·대기열 라벨)를 본다.
+    'GENIA_WORKS_WAKE_MODE=runner',
+    'arg WP --queue "AI 개발팀"',
   ]) {
     assert.ok(lines.includes(want), `${want} 가 없습니다:\n${lines.join('\n')}`);
   }
@@ -895,7 +906,7 @@ tmuxTest('bootOverwritesLeftoverCliWithClaude', async (t) => {
   const conf = readFileSync(join(aiDir, 'agent.conf'), 'utf8');
   assert.match(conf, /^cli=claude$/m);
   assert.doesNotMatch(conf, /opencode/);
-  assert.ok(f.read('out', 'pane-WP.env').split('\n').includes('arg /loop /genia-works:work-loop WP --queue "AI 개발팀"'));
+  assert.ok(f.read('out', 'pane-WP.env').split('\n').includes('arg WP --queue "AI 개발팀"'));
   e.child.kill('SIGTERM');
   assert.equal((await e.exited).code, 0);
 });

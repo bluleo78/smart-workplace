@@ -5,14 +5,14 @@ description: Use when the user runs /genia-works:work-loop <프로젝트 키> (u
 
 # genia-works 할당 이슈 자동 처리
 
-인자: `<프로젝트 키> [--queue "<라벨>"]`(예: `WP`). 이 프로젝트에서 나(이 AI)에게 할당된 이슈를 **하나씩** 멈출 지점까지 처리하고 쉬지 않고 다음을 고른다. 할 일이 없거나 부르기를 시작한 지 30분이 넘으면 끝난다(4번). 상주는 `/loop /genia-works:work-loop <프로젝트 키>`. `--queue` 라벨은 할 일이 없을 때 그 라벨 이슈를 하나 가져간다(3번 끝) — 없으면 가져가지 않는다. 예: `/loop /genia-works:work-loop WP --queue "AI 개발팀"`. 도구는 모두 genia-works MCP 서버의 것이다. 사람이 지켜보지 않는 세션이다.
+인자: `<프로젝트 키> [--queue "<라벨>"]`(예: `WP`). 이 프로젝트에서 나(이 AI)에게 할당된 이슈를 **하나씩** 멈출 지점까지 처리하고 쉬지 않고 다음을 고른다. 할 일이 없거나 부르기를 시작한 지 30분이 넘으면 끝난다(4번). 상주는 사람이 직접 띄울 때 `/loop /genia-works:work-loop <프로젝트 키>`(start-agent·Pod 칸은 구동기가 차례마다 부른다). `--queue` 라벨은 할 일이 없을 때 그 라벨 이슈를 하나 가져간다(3번 끝) — 없으면 가져가지 않는다. 예: `/loop /genia-works:work-loop WP --queue "AI 개발팀"`. 도구는 모두 genia-works MCP 서버의 것이다. 사람이 지켜보지 않는 세션이다.
 
 **깨우는 방식(WP-1293·1403·1427)** — 1번 신원 확인 때 셸로 `"<이 스킬 폴더>/../../scripts/gw-wake-mode"` 를 불러 **그 결과 한 단어만**(`runner`·`pane`·`self`) 본다. 환경변수를 직접 읽지 않는다 — 못 부르거나 결과가 셋이 아니면 `self`. 이 방식을 부르기 내내 쓴다.
 
 | 방식 | 알림 감시 | 다음 확인 |
 |---|---|---|
 | `runner` | 걸지 않는다 | 마지막 줄 `GW-NEXT-CHECK <시각>` (잡지 않을 때만 `none`) |
-| `pane` | 걸지 않는다 | `ScheduleWakeup`(5번) — 「할 일 없음」으로 끝나 감시 창에 넘기면 잡지 않는다 |
+| `pane`(WP-2416 전의 예전 `/loop` 칸) | 걸지 않는다 | `ScheduleWakeup`(5번) — 「할 일 없음」으로 끝나 감시 창에 넘기면 잡지 않는다 |
 | `self` | 5번대로 건다 | `ScheduleWakeup`(5번) |
 
 다음 확인을 잡은 뒤에는 스스로 확인한다(`pane` 이 넘겼으면 handoff 출력 `handed` 를 받았는지 — 빠지면 이 칸은 멈춘다).

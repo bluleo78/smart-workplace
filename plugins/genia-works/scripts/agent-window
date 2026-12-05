@@ -16,12 +16,14 @@
 # agent-window --paths <tmux 세션> — 칸마다 그 칸이 지금 있는 폴더 한 줄(agent-project locate 가 예전에 띄운 AI 의 홈을 찾는 데 쓴다). 세션이 없으면 3.
 # agent-window --states <tmux 세션> — 칸마다 「<--keys 와 같은 키> <죽었으면 1, 돌면 0>」 한 줄. 엔트리포인트 감독이 tmux 를 한 번만 읽고
 #   죽었거나 빠진 칸만 골라 띄우는 데 쓴다(WP-1252). 세션이 없으면 3.
-# agent-window --pane <tmux 세션> <프로젝트 키> — 그 키 칸 하나를 「<칸 id> <죽었으면 1, 돌면 0> <사람이 보고 있으면 1, 아니면 0> <띄운 지 몇 초> <입력 없은 지 몇 초> <모드 중이면 1, 아니면 0>」
+# agent-window --pane <tmux 세션> <프로젝트 키> — 그 키 칸 하나를 「<칸 id> <죽었으면 1, 돌면 0> <사람이 보고 있으면 1, 아니면 0> <띄운 지 몇 초> <입력 없은 지 몇 초> <모드 중이면 1, 아니면 0> <깨우기 방식 — 칸 옵션 @gw_wake, 없으면 ->」
 #   한 줄로 낸다(띄운 시각은 이 스크립트가 띄울 때 다는 칸 옵션 @gw_started — 그 전 판이 띄운 칸은 모르므로 -1).
 #   사람이 보고 있다 = 세션에 붙은 화면이 있고 그 칸이 활성 창의 활성 칸이다. 감시 창이 쉬는 칸에 /loop 를 넣을 때(agent-events poke, WP-1403)
 #   넣을 칸을 찾는 데 쓴다. 입력 없은 지 몇 초(WP-1459)는 보고 있을 때만 — 그 세션에 붙은 화면들이
 #   마지막으로 키를 받은 시각(client_activity) 중 가장 늦은 것부터 지금까지. 보고 있지 않거나 읽지 못하면 -1.
 #   모드 중(WP-1459)은 칸의 #{pane_in_mode} — copy-mode 처럼 사람이 스크롤해 읽는 모드면 1(붙은 화면이 없어도). poke 가 그런 칸에 키를 넣지 않게 한다.
+#   깨우기 방식(WP-2416)은 칸 명령 인자의 GENIA_WORKS_WAKE_MODE=<값> — 띄울 때 run_in 이 @gw_wake 로 단다. runner 면 바깥 구동기가 스스로 깨우므로
+#   감시 창(agent-events poke)이 /loop 를 넣지 않는다.
 #   키가 달린 칸만 찾는다(예전 구성의 창·감시 창은 아니다). 그 칸이 없으면 1, 세션이 없으면 3.
 # agent-window --pane-keys <tmux 세션> — 키(@gw_key)가 달린 칸의 키만 한 줄씩(--keys 와 달리 키 없는 창의 이름은 내지 않는다). 세션이 없으면 3.
 # 명령은 셸을 거치지 않고 인자 그대로 넘긴다(tmux 3.0+) — 대기열 라벨처럼 공백·한글이 든 인자도 따옴표 없이 그대로 간다.
@@ -58,16 +60,17 @@ if [ "${1:-}" = --pane ]; then
   sess=$(gw_tmux_name "$2")
   # 띄운 시각(@gw_started)이 없는 칸은 tmux 가 -1 을 낸다 — 낱말이 밀리지 않게 늘 다섯 낱말이다.
   out=$("$tmux" list-panes -s -t "=$sess" \
-    -F '#{@gw_key}|#{pane_id} #{pane_dead} #{?session_attached,#{?window_active,#{?pane_active,1,0},0},0} #{?@gw_started,#{@gw_started},-1} #{pane_in_mode}' 2>/dev/null) || exit 3
+    -F '#{@gw_key}|#{pane_id} #{pane_dead} #{?session_attached,#{?window_active,#{?pane_active,1,0},0},0} #{?@gw_started,#{@gw_started},-1} #{pane_in_mode} #{?@gw_wake,#{@gw_wake},-}' 2>/dev/null) || exit 3
   line=$(printf '%s\n' "$out" | awk -F '|' -v k="$key" '$1 == k { print $2; exit }')
   [ -n "$line" ] || exit 1
-  # shellcheck disable=SC2086 # 「<칸 id> <죽음> <보고 있음> <띄운 시각> <모드 중>」 낱말로 나눈다.
+  # shellcheck disable=SC2086 # 「<칸 id> <죽음> <보고 있음> <띄운 시각> <모드 중> <깨우기 방식>」 낱말로 나눈다.
   set -- $line
   pane_id=$1
   dead=$2
   watched=$3
   started=$4
   in_mode=$5
+  wake_mode=$6
   now=$(date +%s)
   case "$started" in
     '' | -1 | *[!0-9]*) since=-1 ;;
@@ -90,7 +93,7 @@ if [ "${1:-}" = --pane ]; then
   if [ "$in_mode" != 1 ]; then
     in_mode=0
   fi
-  printf '%s %s %s %s %s %s\n' "$pane_id" "$dead" "$watched" "$since" "$idle" "$in_mode"
+  printf '%s %s %s %s %s %s %s\n' "$pane_id" "$dead" "$watched" "$since" "$idle" "$in_mode" "${wake_mode:--}"
   exit 0
 fi
 
@@ -142,12 +145,25 @@ new_pane() {
   setup "$pane"
 }
 # run_in <칸> — 그 칸에 키를 달고 안의 명령을 끝내고 진짜 명령으로 다시 띄운다(-k).
+# 깨우기 방식(@gw_wake, WP-2416)도 단다 — 명령 인자 중 GENIA_WORKS_WAKE_MODE=<값> 의 값. 없으면 옛 값이 남지 않게 지운다.
 # 띄운 시각(@gw_started)도 단다 — 감시 창이 막 뜬 칸(첫 /loop 가 아직 제출되지 않았을 수 있다)에 /loop 를 겹쳐 넣지 않게(WP-1403, --pane).
 run_in() {
   pane=$1
   shift
+  wake=
+  for arg in "$@"; do
+    case "$arg" in
+      GENIA_WORKS_WAKE_MODE=?*) wake=${arg#GENIA_WORKS_WAKE_MODE=} ;;
+    esac
+  done
   "$tmux" set-option -p -t "$pane" @gw_key "$key" && "$tmux" set-option -p -t "$pane" @gw_started "$(date +%s)" &&
     "$tmux" respawn-pane -k -t "$pane" -c "$dir" "$@" || exit 1
+  # 깨우기 방식은 respawn 이 성공한 뒤에 단다 — 실패하면 옛 프로세스에 새 표시가 붙지 않게.
+  if [ -n "$wake" ]; then
+    "$tmux" set-option -p -t "$pane" @gw_wake "$wake" || exit 1
+  else
+    "$tmux" set-option -p -u -t "$pane" @gw_wake || exit 1
+  fi
 }
 
 # 그 프로젝트 칸 찾기 — 세션의 모든 창에서(사람이 칸을 다른 창으로 옮겼거나, 자리가 모자라 따로 창을 띄웠어도 찾게). 실패하면 세션이 없다.

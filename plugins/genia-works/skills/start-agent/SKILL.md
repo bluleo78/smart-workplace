@@ -1,6 +1,6 @@
 ---
 name: start-agent
-description: Use when the user runs /genia-works:start-agent [AI 이름] in a folder they made for agents (the home, e.g. ~/agents) — picks one AI whose key is registered on this computer, checks tmux·git and, per repository host, gh (GitHub) or glab (GitLab) and its login (guides, never installs), clones each project that AI belongs to with a connected repository into <AI>/repos/<project key>, and runs /loop /genia-works:work-loop as that AI in one tmux window split into a pane per project (queue label asked once and remembered).
+description: Use when the user runs /genia-works:start-agent [AI 이름] in a folder they made for agents (the home, e.g. ~/agents) — picks one AI whose key is registered on this computer, checks tmux·git and, per repository host, gh (GitHub) or glab (GitLab) and its login (guides, never installs), clones each project that AI belongs to with a connected repository into <AI>/repos/<project key>, and runs the work-loop as that AI in one tmux window split into a pane per project (the claude pane runs the gw-claude-loop driver, which calls `claude -p` each turn) (queue label asked once and remembered).
 ---
 
 # AI 띄우기 — 고른 AI 의 맡은 프로젝트마다 work-loop 세션
@@ -47,6 +47,7 @@ tmux 는 AI 하나에 세션 하나, 그 안에 창(`work`) 하나를 두고 프
 
 설치·로그인은 하지 않는다 — 빠진 것과 사람이 칠 명령만 한꺼번에 알리고, 다 했다고 하면 다시 확인해 이어 간다. 명령 앞에 `!` 를 붙여 치면 이 세션에서 돌아 결과가 대화에 남는다고 함께 적는다.
 - 아래 확인은 한 번의 명령으로 함께 돌린다. `command -v git tmux` 로 없는 것을 찾는다. 설치 명령은 `uname -s` 로 고른다 — Darwin 이면 `! brew install <없는 것>`, Linux 면 배포판 패키지(예: `! sudo apt install <없는 것>`).
+- claude 실행기는 `node` 가 있으면 바깥 구동기로, 없으면 예전 `/loop` 칸으로 뜬다(경고 한 줄) — 구동기를 쓰려면 node 설치를 함께 안내한다.
 - 저장소 CLI·로그인은 4번에서 맡을 프로젝트를 읽은 뒤 저장소 호스트마다 본다(호스트를 그때 안다).
 
 ### 저장소 호스트마다(4번 뒤)
@@ -93,7 +94,7 @@ tmux 는 AI 하나에 세션 하나, 그 안에 창(`work`) 하나를 두고 프
 
 ## 6. 띄우기 — 프로젝트마다
 
-5번에서 준비한 프로젝트마다 `agent-project start "<홈>/<AI 이름>" "<키>"` 를 하나씩 차례로 부른다(같은 tmux 창을 나누므로 한꺼번에 부르지 않는다). 그 AI 신원으로 `/loop /genia-works:work-loop <키>`(저장한 대기열 라벨이 있으면 `--queue "<라벨>"`)를 도는 실행기를 칸으로 띄운다(genia 는 `/gw-loop <키>`, codex·opencode 는 구동기 — 같은 work-loop 스킬을 부른다) — 칸에 넘기는 환경(신원·AI 폴더·실행기별 값·이 세션의 `GENIA_WORKS_API_URL`·claude 의 모델 로그인)은 스크립트가 정한다.
+5번에서 준비한 프로젝트마다 `agent-project start "<홈>/<AI 이름>" "<키>"` 를 하나씩 차례로 부른다(같은 tmux 창을 나누므로 한꺼번에 부르지 않는다). 그 AI 신원으로 work-loop(저장한 대기열 라벨이 있으면 `--queue "<라벨>"`)를 도는 실행기를 칸으로 띄운다(genia 는 `/gw-loop <키>`, claude·codex·opencode 는 구동기 — claude 는 `gw-claude-loop` 가 차례마다 `claude -p` 로 같은 work-loop 스킬을 부른다. WP-2416 전의 예전 `/loop` 칸은 `--restart` 로 구동기 칸이 된다) — 칸에 넘기는 환경(신원·AI 폴더·실행기별 값·이 세션의 `GENIA_WORKS_API_URL`·claude 의 모델 로그인)은 스크립트가 정한다.
 - 모델 로그인(claude): 사람이 `/genia-works:start-agent` 를 치면 플러그인 패널이 먼저 떠(그 AI 의 실행기가 claude 가 아니면 — 이번 `--cli` 또는 저장값 — 로그인은 묻지 않고 바로 이 스킬로 온다) AI 와 그 AI 칸의 로그인(기억한 setup-token·새 setup-token·이 컴퓨터의 claude 로그인)을 고르게 하고, setup-token 은 패널의 가린 칸으로 받아 그 AI 의 토큰 파일(사용자 데이터 폴더, 권한 600)에 바로 적는다 — 이 세션은 토큰을 보지도 받지도 않는다. 패널이 고른 AI 이름으로 이 스킬을 다시 부르고, 로그인이 바뀌었으면 `--restart` 를 붙인다. 토큰은 대화로 받지 않는다 — 사람이 대화에 붙이려 하면 막고 패널(`/genia-works:start-agent`)로 넣으라고 알린다. 칸은 토큰 파일이 있으면 그 setup-token, 없으면 이 컴퓨터의 claude 로그인으로 뜬다(칸 명령·tmux 서버 환경에는 토큰이 남지 않는다). 띄운 뒤 `agent-project login "<홈>/<AI 이름>"` 으로 칸이 쓸 로그인(`setup-token`·`local`)을 확인한다. 패널이 없는 비대화형(-p) 세션에서 로컬 로그인으로 돌리려면 사람이 `"<이 스킬 폴더>/../../scripts/gw-claude-token" clear <AI 이름>` 을 친 뒤 `--restart` 한다(토큰 없는 `--restart` 만으로는 지우지 않는다).
 - `--restart` 를 받았으면 `agent-project start --restart …` 로 부른다 — 그 칸이 있으면 안의 claude 를 끝내고 그 자리에서 다시 띄운다(하던 일은 새 세션의 work-loop 가 이어 받는다).
 - `started <세션>` — 새 칸을 띄웠다. `exists <세션>` — 그 칸이 돌고 있어 건드리지 않았다. `revived <세션>` — 멈춰 있던 칸(반복이 끝났거나 claude 가 죽음)을 다시 띄웠다. `restarted <세션>` — 돌던 칸을 다시 띄웠다. `<세션>` 은 tmux 가 실제로 쓰는 세션 이름이다(AI 이름의 `.`·`:` 는 `_`).

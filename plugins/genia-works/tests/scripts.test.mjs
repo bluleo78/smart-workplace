@@ -1313,6 +1313,8 @@ tmuxTest('agent-project add: 새 프로젝트를 clone 해 칸으로 띄우고, 
   const url = remoteRepo();
   writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexec sleep 60\n');
   chmodSync(join(bin, 'claude'), 0o755);
+  writeFileSync(join(bin, 'node'), '#!/bin/sh\nexec sleep 60\n'); // 구동기 대신 가짜 node — 실제 구동기가 돌지 않게
+  chmodSync(join(bin, 'node'), 0o755);
   const add = (...a) => run('agent-project', ['add', d, ...a], { env: { GW_TMUX: wrapper } });
 
   const bad = add('HR', join(home, 'nope.git'));
@@ -1374,14 +1376,14 @@ tmuxTest('agent-project locate: 기억이 없으면(0.1.22 이하로 띄움) 돌
   assert.deepEqual(r.stdout.split('\n').filter(Boolean), ['ambiguous', ...[realpathSync(first), realpathSync(second)].sort()]);
 });
 
-tmuxTest('agent-project start: 그 AI 신원·AI 폴더·자동 압축 40%·저장한 대기열 라벨·이 셸의 setup-token 으로 work-loop 를 칸에 띄운다', async (t) => {
+tmuxTest('agent-project start: 그 AI 신원·AI 폴더·저장한 대기열 라벨·이 셸의 setup-token 으로 claude 구동기(gw-claude-loop)를 칸에 띄운다', async (t) => {
   const { wrapper, tmux } = tmuxServer(t);
   const d = aiDir();
   mkdirSync(join(d, 'repos', 'WP'), { recursive: true });
   run('agent-home', [d, 'set', 'queue', 'AI 개발팀']);
-  // claude 대신 받은 환경·인자를 적는 가짜 — PATH 앞에 둔다.
-  writeFileSync(join(bin, 'claude'), '#!/bin/sh\n{ pwd; env | grep -E "^(GENIA_WORKS_|CLAUDE_)" | sort; printf "%s\\n" "$@"; } > "$HOME/claude-args"\nexec sleep 60\n');
-  chmodSync(join(bin, 'claude'), 0o755);
+  // 칸은 gw-claude-run → gw-claude-loop → `node …/claude/driver.mjs <인자>` 로 구동기를 부른다(WP-2416) — node 대신 받은 환경·인자를 적는 가짜를 PATH 앞에 둔다.
+  writeFileSync(join(bin, 'node'), '#!/bin/sh\n{ pwd; env | grep -E "^(GENIA_WORKS_|CLAUDE_)" | sort; printf "%s\\n" "$@"; } > "$HOME/claude-args"\nexec sleep 60\n');
+  chmodSync(join(bin, 'node'), 0o755);
   // 셸에 CLAUDE_CODE_OAUTH_TOKEN 이 있으면(Pod — Secret 에서 받는다) 칸에도 그 토큰이 간다(WP-1334). tmux 서버는 이 호출이 처음 띄운다 — 서버 환경으로 새면
   // 사람의 다른 tmux 창과 토큰 없이 다시 띄운 칸에도 토큰이 남으므로, 아래에서 서버 환경·칸 명령에 원문이 없는지도 본다.
   const r = run('agent-project', ['start', d, 'WP'], {
@@ -1389,23 +1391,29 @@ tmuxTest('agent-project start: 그 AI 신원·AI 폴더·자동 압축 40%·저�
   });
   assert.deepEqual([r.status, r.stdout], [0, 'started kodi\n']);
   const out = join(home, 'claude-args');
-  await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('/loop'));
-  assert.equal(readFileSync(out, 'utf8'), [
+  await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('--queue'));
+  // 첫 인자는 구동기 경로(체크아웃 위치에 따라 달라진다) — 끝 이름만 보고 자리표시자로 바꿔 비교한다.
+  const driverPath = /^(.*[\\/]claude[\\/]driver\.mjs)$/m.exec(readFileSync(out, 'utf8'));
+  assert.ok(driverPath, readFileSync(out, 'utf8'));
+  assert.equal(readFileSync(out, 'utf8').replace(driverPath[1], '<driver>'), [
     join(realpathSync(d), 'repos', 'WP'),
     'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40',
     'CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-test',
     `GENIA_WORKS_AGENT_DIR=${realpathSync(d)}`,
     'GENIA_WORKS_API_URL=http://127.0.0.1:6160/api/v1',
     'GENIA_WORKS_AS=kodi',
-    'GENIA_WORKS_PANE_WAKES=1',
     'GENIA_WORKS_PROJECT=WP',
+    'GENIA_WORKS_RUNNER_WAKES=1',
     'GENIA_WORKS_UNATTENDED=1',
-    'GENIA_WORKS_WAKE_MODE=pane',
-    '--permission-mode',
-    'bypassPermissions',
-    '/loop /genia-works:work-loop WP --queue "AI 개발팀"',
+    'GENIA_WORKS_WAKE_MODE=runner',
+    '<driver>',
+    'WP --queue "AI 개발팀"',
     '',
   ].join('\n'));
+  // 구동기 칸 표시 — 칸 옵션 @gw_wake 와 agent-window --pane 의 일곱째 낱말이 runner 다(감시 창이 /loop 를 넣지 않는 근거).
+  const wpPane = panes(tmux, 'kodi').find((p) => p.key === 'WP');
+  assert.equal(tmux('show-options', '-p', '-t', wpPane.id, '-v', '@gw_wake').trim(), 'runner');
+  assert.equal(run('agent-window', ['--pane', 'kodi', 'WP'], { env: { GW_TMUX: wrapper } }).stdout.trim().split(' ')[6], 'runner');
   // 토큰은 홈 아래 권한 600 파일로만 건넨다 — tmux 서버 환경·칸 시작 명령에는 원문이 없다.
   const tokfile = join(home, '.genia-works', 'agents', 'kodi', 'claude-token');
   assert.equal(readFileSync(tokfile, 'utf8'), 'sk-ant-oat01-test\n');
@@ -1421,26 +1429,26 @@ tmuxTest('agent-project start: 그 AI 신원·AI 폴더·자동 압축 40%·저�
   mkdirSync(join(d, 'repos', 'HR'), { recursive: true });
   rmSync(out);
   assert.equal(run('agent-project', ['start', d, 'HR'], { env: { GW_TMUX: wrapper } }).stdout, 'started kodi\n');
-  await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('/loop'));
+  await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('--queue'));
   assert.ok(readFileSync(out, 'utf8').includes('CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-test\n'));
   assert.equal(readFileSync(tokfile, 'utf8'), 'sk-ant-oat01-test\n');
   // 토큰 없는 셸의 --restart 도 기억한 토큰을 지우지 않는다 — 사람의 홈 claude 안에서는 늘 토큰 없이 불리므로(claude 가 넘기지 않는다)
   // 지우면 패널로 넣은 토큰이 사라진다. 지우는 것은 gw-claude-token clear(패널의 「이 컴퓨터 로그인」)뿐이다.
   rmSync(out);
   assert.equal(run('agent-project', ['start', '--restart', d, 'WP'], { env: { GW_TMUX: wrapper } }).stdout, 'restarted kodi\n');
-  await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('/loop'));
+  await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('--queue'));
   assert.ok(readFileSync(out, 'utf8').includes('CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-test\n'));
   assert.equal(run('gw-claude-token', ['clear', 'kodi']).status, 0);
   assert.equal(run('agent-project', ['login', d]).stdout, 'local\n');
   rmSync(out);
   assert.equal(run('agent-project', ['start', '--restart', d, 'WP'], { env: { GW_TMUX: wrapper } }).stdout, 'restarted kodi\n');
-  await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('/loop'));
+  await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('--queue'));
   assert.ok(!readFileSync(out, 'utf8').includes('CLAUDE_CODE_OAUTH_TOKEN'));
   // 패널(gw-claude-token set)로 넣은 토큰을 토큰 없는 셸의 --restart 가 칸에 넣는다.
   assert.equal(run('gw-claude-token', ['set', 'kodi'], { input: 'sk-ant-oat01-panelPPPPPPPPPPPPPPPPPP\n' }).status, 0);
   rmSync(out);
   assert.equal(run('agent-project', ['start', '--restart', d, 'WP'], { env: { GW_TMUX: wrapper } }).stdout, 'restarted kodi\n');
-  await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('/loop'));
+  await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('--queue'));
   assert.ok(readFileSync(out, 'utf8').includes('CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-panelPPPPPPPPPPPPPPPPPP\n'));
   assert.equal(run('agent-project', ['start', d, 'QA'], { env: { GW_TMUX: wrapper } }).status, 2); // 저장소 폴더가 없다
 });
@@ -2298,6 +2306,8 @@ tmuxTest('agentEvents_open_startsPaneForAssignedProjectOnceAndSkipsUnassigned', 
   run('gw-keys', ['add', 'kodi'], { input: 'ak_FAKE_KODI\n' });
   writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexec sleep 60\n');
   chmodSync(join(bin, 'claude'), 0o755);
+  writeFileSync(join(bin, 'node'), '#!/bin/sh\nexec sleep 60\n'); // 구동기 대신 가짜 node — 실제 구동기가 돌지 않게
+  chmodSync(join(bin, 'node'), 0o755);
   // open 은 감시 창(events — 그 AI 의 tmux 세션)에서 불린다 — 세션이 있어야 칸이 없는지 안다.
   tmux('new-session', '-d', '-s', 'kodi', '-n', 'events', 'sleep', '60');
   const srv = await fakeProjectServer({ body: JSON.stringify([{ projectKey: 'WP', repositoryUrl: url }]) });
@@ -2502,6 +2512,63 @@ tmuxTest('agentWindow_paneReportsInputIdleSeconds', async (t) => {
   assert.equal(r.stdout.trim().split(' ')[4], '-1');
   // 여섯째 낱말 — 모드(copy-mode 등) 중이면 1 (WP-1459).
   assert.equal(r.stdout.trim().split(' ')[5], '0');
+  // 일곱째 낱말 — 칸 옵션 @gw_wake(구동기 칸 표시, WP-2416). 달지 않은 칸은 -.
+  assert.equal(r.stdout.trim().split(' ')[6], '-');
+});
+
+// 구동기 칸(WP-2416) — 칸 명령 인자의 GENIA_WORKS_WAKE_MODE=runner 를 @gw_wake 로 달고 --pane 일곱째 낱말로 낸다. 다시 띄울 때 옛 값이 남지 않는다.
+tmuxTest('agentWindow_paneReportsWakeModeAndClearsOnRespawn', (t) => {
+  const { wrapper, tmux } = tmuxServer(t);
+  const r1 = agentWindow(wrapper, ['kodi', 'WP', home, 'env', 'GENIA_WORKS_WAKE_MODE=runner', 'sleep', '60']);
+  assert.equal(r1.status, 0, r1.stderr);
+  const pane = () => run('agent-window', ['--pane', 'kodi', 'WP'], { env: { GW_TMUX: wrapper } }).stdout.trim().split(' ');
+  assert.equal(pane()[6], 'runner');
+  const r2 = agentWindow(wrapper, ['--restart', 'kodi', 'WP', home, 'sleep', '60']);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.equal(pane()[6], '-');
+  assert.equal(tmux('show-options', '-p', '-t', pane()[0], '@gw_wake').trim(), '');
+});
+
+// node 없는 컴퓨터(WP-2416) — 구동기는 node 가 필요하므로 예전 /loop 칸(깨우기 방식 pane)으로 띄우고 경고를 낸다.
+tmuxTest('agentProject_start_withoutNode_fallsBackToLoopPane', (t) => {
+  const { wrapper, tmux } = tmuxServer(t);
+  const d = aiDir();
+  mkdirSync(join(d, 'repos', 'WP'), { recursive: true });
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexec sleep 60\n');
+  chmodSync(join(bin, 'claude'), 0o755);
+  // node 만 빠진 PATH — 시스템 도구 폴더의 실행 파일을 모두 링크하되 node 는 뺀다.
+  const nonode = join(home, 'nonode-bin');
+  mkdirSync(nonode, { recursive: true });
+  for (const dir of ['/usr/bin', '/bin']) {
+    for (const f of existsSync(dir) ? readdirSync(dir) : []) {
+      if (f === 'node' || existsSync(join(nonode, f))) continue;
+      try { symlinkSync(join(dir, f), join(nonode, f)); } catch {}
+    }
+  }
+  const r = spawnSync(join(scripts, 'agent-project'), ['start', d, 'WP'], {
+    encoding: 'utf8',
+    env: { PATH: `${bin}:${nonode}`, HOME: home, GW_TMUX: wrapper },
+  });
+  assert.equal(r.stdout, 'started kodi\n', r.stderr);
+  assert.match(r.stderr, /구동기는 node 가 필요해 예전 \/loop 칸으로 띄웠습니다/);
+  const wpPane = panes(tmux, 'kodi').find((p) => p.key === 'WP');
+  const cmd = tmux('list-panes', '-a', '-F', '#{pane_id} #{pane_start_command}');
+  assert.match(cmd, /GENIA_WORKS_WAKE_MODE=pane/);
+  assert.match(cmd, /\/loop \/genia-works:work-loop WP/);
+  assert.doesNotMatch(cmd, /gw-claude-loop/);
+  assert.equal(tmux('show-options', '-p', '-t', wpPane.id, '-v', '@gw_wake').trim(), 'pane');
+});
+
+// 구동기 칸(WP-2416) — 구동기(gw-claude-loop)가 스스로 깨우므로 감시 창은 /loop 도 안내도 넣지 않고 runner 로만 남긴다.
+tmuxTest('agentEvents_poke_runnerPaneGetsNothing', async (t) => {
+  const { wrapper, tmux, log, poke } = pokeSetup(t);
+  const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  const id = panes(tmux, 'kodi').find((p) => p.key === 'WP').id;
+  tmux('set-option', '-p', '-t', id, '@gw_wake', 'runner');
+  assert.equal((await poke('WP', 'WP-1', 'ISSUE_CHAT_MENTION')).status, 0);
+  await settle();
+  assert.equal(wp.typed(), '');
+  assert.equal(log(), 'poke WP runner\n');
 });
 
 // copy-mode 칸(WP-1459) — 사람이 스크롤해 읽는 중이라 붙은 화면이 없어도 attached 로 막고 아무것도 넣지 않는다.
@@ -3542,6 +3609,8 @@ tmuxTest('agentProject_start_ensuresEventsWindow', (t) => {
   mkdirSync(join(d, 'repos', 'WP'), { recursive: true });
   writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexec sleep 60\n');
   chmodSync(join(bin, 'claude'), 0o755);
+  writeFileSync(join(bin, 'node'), '#!/bin/sh\nexec sleep 60\n'); // 구동기 대신 가짜 node — 실제 구동기가 돌지 않게
+  chmodSync(join(bin, 'node'), 0o755);
   // 결과 줄은 그대로 agent-window 의 것이다(감시 창 결과는 내지 않는다).
   assert.equal(run('agent-project', ['start', d, 'WP'], { env: { GW_TMUX: wrapper } }).stdout, 'started kodi\n');
   assert.equal(eventWindows(tmux).length, 1);

@@ -1,4 +1,4 @@
-// 바깥 구동기(gw-codex-loop·gw-opencode-loop)의 공용 뼈대(WP-1410) — 두 구동기는 「한 회차를 어떻게 부르는가」(setup 이 돌려주는 run)만 다르고 나머지는 같다:
+// 바깥 구동기(gw-codex-loop·gw-opencode-loop·gw-claude-loop)의 공용 뼈대(WP-1410) — 구동기들은 「한 회차를 어떻게 부르는가」(setup 이 돌려주는 run)만 다르고 나머지는 같다:
 //   - 인자 검사(프로젝트 키가 없으면 사용법을 알리고 2 로 끝남)·플러그인 버전·로그 형식,
 //   - 이 칸 신원의 AI 키 읽기(gw-lib 의 gw_identity_key — 값은 메모리에만 두고 출력하지 않는다),
 //   - 반복 상태 기계(loop.js 의 LoopDriver)·none 확인(checkStop)·알림 감시(watchEvents)·종료 신호 처리.
@@ -13,7 +13,7 @@ const DEFAULT_URL = 'https://genia-works.iacloud.kr/mcp'
 
 /**
  * 바깥 구동기를 띄운다 — process.argv 의 work-loop 인자로 반복을 시작하고 종료 신호까지 돈다.
- *   name:    로그에 쓰는 프로그램 이름(「<name> 를 띄우지 못했습니다」·「<name> 가 <code> 로 끝났습니다」) — codex·opencode.
+ *   name:    로그에 쓰는 프로그램 이름(「<name> 를 띄우지 못했습니다」·「<name> 가 <code> 로 끝났습니다」) — codex·opencode·claude.
  *   command: 사용법 안내에 쓰는 칸 명령 이름(gw-codex-loop 등).
  *   setup(ctx): 인자 검사를 통과한 뒤 한 번 불린다. { run, shutdown? } 를 돌려준다.
  *     ctx: { root(플러그인 폴더), log, version(플러그인 버전), mcpUrl, tenant, prompt(loopArgs) → work-loop 프롬프트,

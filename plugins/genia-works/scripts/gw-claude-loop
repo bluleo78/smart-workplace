@@ -1,0 +1,5 @@
+#!/bin/sh
+# gw-claude-loop <프로젝트 키> [--queue "<라벨>"] — Claude 로 work-loop 를 반복하는 구동기(WP-2416). 실행기가 claude 인 칸(agent-project start)이 띄운다.
+# 본체는 ../claude/driver.mjs(node) — 부르기·다음 확인·알림 깨우기·키 보호는 그 파일 머리 주석.
+here=$(cd "$(dirname "$0")" && pwd)
+exec node "$here/../claude/driver.mjs" "$@"

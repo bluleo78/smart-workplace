@@ -770,7 +770,7 @@ test('start-agent: 저장소 밖 홈에서 AI 를 고르고, 도구는 안내만
   assert.ok(text.includes('set queue "<라벨>"'));
   assert.ok(text.includes('get queue` — 저장한 값이 있으면(빈 값 포함) 묻지 않고'));
   assert.ok(text.includes('「대기열 라벨」 절 표에 적힌 라벨'));
-  assert.ok(text.includes('/loop /genia-works:work-loop <키>'));
+  assert.ok(text.includes('work-loop(저장한 대기열 라벨이 있으면 `--queue "<라벨>"`)'));
   // 반복은 7일 뒤 끝난다 — --restart 로 돌던 창도 닫고 새로 띄운다(WP-1046).
   assert.ok(text.includes('`agent-project start --restart …` 로 부른다'));
   assert.ok(text.includes('`/genia-works:start-agent <AI 이름> --restart`'));
@@ -1723,7 +1723,7 @@ test('process-issue.md: Gen:iA Code 하위 에이전트 task 에 agent_report �
   // 문구·회수는 Gen:iA Code 항목에만 있다 — 공통 1~3번·Claude Code 항목에 새면 없는 도구를 부르라고 시킨다.
   for (const [label, part] of [
     ['공통 1~3번', section(wait, '\n1. **제한 시간을 두고 기다린다**', '\n실행기별:')],
-    ['Claude Code', section(wait, '- **Claude Code**:', '\n- **Gen:iA Code**:')],
+    ['Claude Code', section(wait, '- **Claude Code**', '\n- **Gen:iA Code**:')],
   ]) {
     assert.ok(!part.includes('agent_report'), `${label} 에 agent_report 가 새면 안 된다`);
   }
@@ -2183,4 +2183,22 @@ test('fulltest-green.md: green.md 는 현재 상태 두 줄만 두고 덧붙이�
   assert.ok(step3.includes('승인한 순서대로 하나씩 머지한다'));
   // 승인 순서의 근거 — 이슈 notes 에 시각이 없어 `[머지 대기]` 글 시각으로 정하고, 없으면 PR 번호 순.
   includesAll(step3, ['`[머지 대기]` 글', '작성 시각이 이른 순', '글을 찾지 못하면 PR 번호가 작은 순'], '3번 승인 순서');
+});
+
+// WP-2416 — claude 칸은 구동기(gw-claude-loop)가 `claude -p` 를 부른다: 차례가 끝나면 프로세스가 끝나므로 하위 에이전트를 백그라운드로 띄우지 않는다.
+test('claude 구동기 칸 안내 — 하위 에이전트 대기·깨우는 방식·이행 (WP-2416)', () => {
+  const waitDoc = workLoopRaw('subagent-wait.md');
+  const yaml = readFileSync(new URL('../../../docs/workflows/ai-dev-flow.yaml', import.meta.url), 'utf8');
+  for (const [name, text] of [['subagent-wait.md', waitDoc], ['ai-dev-flow.yaml', yaml]]) {
+    assert.ok(text.includes('run_in_background: true'), name + ' 에 run_in_background: true 가 남아야 한다');
+    assert.ok(text.includes('구동기가 부른 `claude -p`'), name + ' 에 구동기 예외가 없다');
+    assert.ok(text.includes('WP-2416'), name + ' 에 WP-2416 이 없다');
+  }
+  const rw = workLoopRaw('ref-wake.md');
+  assert.ok(rw.includes('claude 구동기(gw-claude-loop)'), 'ref-wake runner 행');
+  assert.ok(rw.includes('WP-2416 전에 띄운 예전 Claude Code `/loop` 칸(--restart·Pod 재시작 전까지'), 'ref-wake pane 행');
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  assert.ok(readme.includes('gw-claude-loop'), 'README 구동기 서술');
+  const start = readFileSync(new URL('../skills/start-agent/SKILL.md', import.meta.url), 'utf8');
+  assert.ok(start.includes('gw-claude-loop'), 'start-agent 구동기 서술');
 });
