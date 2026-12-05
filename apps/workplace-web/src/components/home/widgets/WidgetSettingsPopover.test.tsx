@@ -1,9 +1,10 @@
 // 위젯 설정 팝오버(role=dialog) 접근 가능한 이름(WP-2067).
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 
+import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
@@ -127,5 +128,33 @@ describe('WidgetSettingsPopover', () => {
     const { user } = renderIssueList({ assignee: 'me', savedViewId: 7 }, null, slow)
     await user.click(screen.getByRole('button', { name: '설정 열기' }))
     expect(await screen.findByTestId('widget-settings-field-savedViewId')).toHaveTextContent('불러오는 중…')
+  })
+
+  it('뷰 목록이 오기 전에는 저장한 뷰 칸을 고를 수 없고, 오면 고를 수 있다', async () => {
+    // 응답을 우리가 풀 때까지 붙잡는다 — 대기 중 비활성인지, 풀린 뒤 활성인지 본다.
+    const { promise: listGate, release } = gate()
+    const gated = http.get('/api/v1/me/saved-views/accessible', async () => {
+      await listGate
+      return HttpResponse.json(views)
+    })
+    const { user } = renderIssueList({ assignee: 'me' }, null, gated)
+    await user.click(screen.getByRole('button', { name: '설정 열기' }))
+    const trigger = await screen.findByTestId('widget-settings-field-savedViewId')
+    expect(trigger).toBeDisabled()
+    release()
+    await waitFor(() => expect(trigger).toBeEnabled())
+  })
+
+  it('뷰 목록을 받지 못하면 칸을 막지 않아 「없음 — 내 이슈」로 되돌릴 수 있다', async () => {
+    // 목록 조회가 실패해도 뷰 모드에서 빠져나올 수 있어야 한다(막힌 채 「불러오는 중…」으로 남지 않게).
+    const failing = http.get('/api/v1/me/saved-views/accessible', () => HttpResponse.json({}, { status: 500 }))
+    const { user } = renderIssueList({ assignee: 'me', savedViewId: 7 }, null, failing)
+    await user.click(screen.getByRole('button', { name: '설정 열기' }))
+    const trigger = await screen.findByTestId('widget-settings-field-savedViewId')
+    await waitFor(() => expect(trigger).toBeEnabled())
+    expect(trigger).toHaveTextContent('목록을 불러오지 못함')
+    await user.click(trigger)
+    await user.click(await screen.findByRole('option', { name: '없음 — 내 이슈' }))
+    expect(trigger).toHaveTextContent('없음 — 내 이슈')
   })
 })

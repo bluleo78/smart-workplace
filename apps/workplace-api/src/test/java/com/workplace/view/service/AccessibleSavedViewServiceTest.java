@@ -153,4 +153,22 @@ class AccessibleSavedViewServiceTest extends IntegrationTestBase {
     // 모든 이슈(이름 대소문자 무시) → Alpha 프로젝트(뷰 이름) → bravo 프로젝트.
     assertThat(ordered).containsExactly(all1.id(), all2.id(), a1.id(), a2.id(), b1.id());
   }
+
+  @Test
+  void keepsViewsContiguous_whenTwoProjectsShareTheSameName() {
+    Long me = createUser("ac5m");
+    // 이름이 같은 두 프로젝트 — 뷰 이름이 알파벳으로 번갈아 놓여도(a,c / b,d) 프로젝트별로 묶여야 한다.
+    var p1 = newProject(me, "acs", "같은 이름");
+    var p2 = newProject(me, "act", "같은 이름");
+    var v1a = projectViewService.create(me, p1.key(), req("a", "a=1", "PRIVATE"));
+    var v1c = projectViewService.create(me, p1.key(), req("c", "a=1", "PRIVATE"));
+    var v2b = projectViewService.create(me, p2.key(), req("b", "a=1", "PRIVATE"));
+    var v2d = projectViewService.create(me, p2.key(), req("d", "a=1", "PRIVATE"));
+
+    var mineIds = List.of(v1a.id(), v1c.id(), v2b.id(), v2d.id());
+    var ordered = ids(service.list(me)).stream().filter(mineIds::contains).toList();
+
+    // 프로젝트 id 순(p1 먼저)으로 각 프로젝트의 뷰가 이어져야 한다 — 이름만 보면 a,b,c,d 로 섞인다.
+    assertThat(ordered).containsExactly(v1a.id(), v1c.id(), v2b.id(), v2d.id());
+  }
 }
