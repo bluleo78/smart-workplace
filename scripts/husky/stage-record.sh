@@ -16,7 +16,11 @@ STAGES_FILE="${FULL_REGRESSION_STAGES_FILE:-$(cd "$(git rev-parse --git-common-d
 stage_record() {
   _sr_tmp=$(mktemp "$STAGES_FILE.XXXXXX")
   { cat "$STAGES_FILE" 2>/dev/null || true; echo "$1 $2 $3"; } | tail -n 500 > "$_sr_tmp"
-  mv "$_sr_tmp" "$STAGES_FILE"
+  # mv 가 실패하면(권한·디스크) 임시 파일이 git common dir 에 쌓이지 않게 지우고 실패를 그대로 돌려준다(WP-2417 리뷰 후속).
+  mv "$_sr_tmp" "$STAGES_FILE" || {
+    rm -f "$_sr_tmp"
+    return 1
+  }
 }
 
 # stage_last <단계> — 그 단계의 마지막 줄을 「<상태> <커밋>」 으로 출력한다. 기록이 없으면 빈 출력.
@@ -25,17 +29,34 @@ stage_last() {
   awk -v k="$1" '$2 == k { s = $1 " " $3 } END { if (s != "") print s }' "$STAGES_FILE"
 }
 
+# stage_last_ancestor <단계> <HEAD 커밋> — 그 단계 기록 가운데 HEAD 의 조상(또는 HEAD 자신)인 커밋의 가장 최근 줄을 「<상태> <커밋>」 으로 출력한다.
+# 조상이 아닌 커밋의 기록은 건너뛴다 — 같은 저장소의 다른 워크트리가 다른 가지로 그 단계를 돌아 마지막 줄을 덮어도, 이 가지의 실패·통과 기록이
+# 가려지지 않게 한다(WP-2417 리뷰 후속). 조상 기록이 하나도 없으면 빈 출력.
+stage_last_ancestor() {
+  [ -f "$STAGES_FILE" ] || return 0
+  # 그 단계의 줄을 최근 것부터(awk 로 뒤집는다 — tac 은 어디에나 있지 않다).
+  _sr_recs=$(awk -v k="$1" '$2 == k { l[++n] = $1 " " $3 } END { for (i = n; i >= 1; i--) print l[i] }' "$STAGES_FILE")
+  while read -r _sr_st _sr_cm; do
+    [ -n "$_sr_cm" ] || continue
+    if git merge-base --is-ancestor "$_sr_cm" "$2" 2>/dev/null; then
+      echo "$_sr_st $_sr_cm"
+      return 0
+    fi
+  done <<EOF
+$_sr_recs
+EOF
+}
+
 # stage_needed <단계> <HEAD 커밋> — 그 단계가 돌아야 하면 0, 건너뛸 수 있으면 1(건너뛸 때 기준 커밋을 STAGE_SKIP_BASE 에).
-# 돌아야 하는 경우: 기록 없음 · 마지막 줄이 fail · 통과 커밋이 HEAD 의 조상이 아님 · 그 뒤 바뀐 코드 파일이 그 단계의 입력에 듦.
+# 돌아야 하는 경우: 조상 기록 없음 · 조상 기록의 가장 최근 줄이 fail · 그 뒤 바뀐 코드 파일이 그 단계의 입력에 듦.
 # 입력 규칙은 gate-scope.sh 와 같은 결이다 — api 테스트(apps/workplace-api/src/test/)는 api-gradle 의 입력일 뿐 나머지 단계는 읽지 않는다.
 stage_needed() {
   STAGE_SKIP_BASE=
-  _sr_last=$(stage_last "$1")
+  # 다른 가지에서 통과한 기록은 지금 코드를 검증한 것이 아니다 — HEAD 의 조상인 커밋의 가장 최근 기록만 본다(없으면 돈다).
+  _sr_last=$(stage_last_ancestor "$1" "$2")
   [ -n "$_sr_last" ] || return 0
   [ "${_sr_last%% *}" = pass ] || return 0
   _sr_base=${_sr_last#* }
-  # 다른 가지에서 통과한 기록은 지금 코드를 검증한 것이 아니다 — 조상일 때만 믿는다(커밋이 없어도 돈다).
-  git merge-base --is-ancestor "$_sr_base" "$2" 2>/dev/null || return 0
   # 통과 뒤 바뀐 코드 파일. web 앱만의 입력(앱 폴더 밖)은 web 파일로 바꿔 센다.
   _sr_files=$(code_files "$(git -c core.quotePath=false diff --name-only --no-renames "$_sr_base" "$2")")
   _sr_files=$(printf '%s\n' "$_sr_files" | sed -E "s#${GATE_SCOPE_WEB_EXTRA_RE}.*#apps/workplace-web/(web-extra)#")
