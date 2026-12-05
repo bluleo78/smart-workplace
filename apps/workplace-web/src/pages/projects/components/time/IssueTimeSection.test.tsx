@@ -133,8 +133,42 @@ describe('이슈 상세 「시간」 절 (WP-2306)', () => {
     expect(cell('estimate')).toHaveTextContent('8시간')
     expect(cell('spent')).toHaveTextContent('5시간 30분')
     expect(cell('remaining')).toHaveTextContent('2시간 30분')
-    expect(bar).toHaveAttribute('aria-valuenow', '69')
-    expect(screen.getByTestId('issue-time-percent')).toHaveTextContent('69%')
+    expect(bar).toHaveAttribute('aria-valuenow', '68')
+    expect(screen.getByTestId('issue-time-percent')).toHaveTextContent('68%')
+  })
+
+  test('예상을 조금 넘기면(1004/1000) 101% 경고색이다', async () => {
+    const api = timeApi({ time: { estimateMinutes: 1000, spentMinutes: 1004, remainingMinutes: 0 } })
+    renderTime(api)
+
+    const bar = await screen.findByRole('progressbar', { name: '쓴 시간 진행률' })
+    expect(bar).toHaveAttribute('aria-valuenow', '101')
+    expect(bar).toHaveAttribute('aria-valuemax', '100')
+    expect(bar).toHaveAttribute('aria-valuetext', '101%')
+    const fill = within(bar).getByTestId('issue-time-bar-fill')
+    expect(fill).toHaveStyle({ width: '100%' })
+    expect(fill).toHaveClass('bg-warning')
+    const label = screen.getByTestId('issue-time-percent')
+    expect(label).toHaveTextContent('101%')
+    expect(label).toHaveClass('text-warning')
+  })
+
+  test('예상에 조금 못 미치면(996/1000) 99% 기본색이다', async () => {
+    const api = timeApi({ time: { estimateMinutes: 1000, spentMinutes: 996, remainingMinutes: 4 } })
+    renderTime(api)
+
+    const bar = await screen.findByRole('progressbar', { name: '쓴 시간 진행률' })
+    expect(screen.getByTestId('issue-time-percent')).toHaveTextContent('99%')
+    expect(within(bar).getByTestId('issue-time-bar-fill')).toHaveClass('bg-primary')
+  })
+
+  test('예상에 딱 맞으면(1000/1000) 100% 기본색이다', async () => {
+    const api = timeApi({ time: { estimateMinutes: 1000, spentMinutes: 1000, remainingMinutes: 0 } })
+    renderTime(api)
+
+    const bar = await screen.findByRole('progressbar', { name: '쓴 시간 진행률' })
+    expect(screen.getByTestId('issue-time-percent')).toHaveTextContent('100%')
+    expect(within(bar).getByTestId('issue-time-bar-fill')).toHaveClass('bg-primary')
   })
 
   test('쓴 시간이 예상을 넘으면 막대는 가득 차 경고색이고 라벨은 실제 % 그대로다', async () => {

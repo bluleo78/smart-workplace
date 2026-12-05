@@ -6,7 +6,6 @@ import {
   overflowAwarePercent,
   parseDuration,
   parseRemainingDuration,
-  progressPercent,
 } from './timeTracking';
 
 // 파서 사례표 전체는 mcp-tools-shared duration.test.ts — 여기는 다시 내보낸 것이 이어졌는지만 본다.
@@ -29,14 +28,6 @@ describe('formatMinutes', () => {
     expect(formatMinutesShort(330)).toBe('5h 30m');
     expect(formatMinutesShort(480)).toBe('8h');
     expect(formatMinutesShort(30)).toBe('30m');
-  });
-});
-
-describe('progressPercent', () => {
-  it('반올림·상한 없음·예상 없음', () => {
-    expect(progressPercent(330, 480)).toBe(69);
-    expect(progressPercent(600, 480)).toBe(125);
-    expect(progressPercent(10, null)).toBeNull();
   });
 });
 
