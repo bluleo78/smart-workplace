@@ -10,6 +10,8 @@ import {
   Mail,
 } from 'lucide-react'
 
+import { savedViewIdOf } from '@/lib/savedViewPath'
+
 import {
   ActivitySummary,
   CalendarSummary,
@@ -30,11 +32,16 @@ import type { MobileWidgetDef } from './mobile/types'
 // 키는 chatWidgetRegistry 의 WidgetType, 백엔드 DashboardService.CATALOG_WIDGETS 와 일치해야 한다.
 // ---------------------------------------------------------------------------
 
-/** 설정 폼 필드 하나 — select/text/boolean 세 종류만 지원(YAGNI, 엔티티 피커는 범위 밖). */
-export type CatalogFieldDef =
+/**
+ * 설정 폼 필드 하나 — select/text/boolean 에 저장한 뷰 고르기(savedView, WP-2319)만 지원(그 밖 엔티티 피커는 범위 밖).
+ * hideWhenSet: 그 params 키에 값이 있으면 이 필드를 숨긴다(저장한 뷰를 고르면 개별 조건 필드가 의미 없어지는 경우).
+ */
+export type CatalogFieldDef = { hideWhenSet?: string } & (
   | { key: string; label: string; kind: 'select'; options: { value: string; label: string }[] }
   | { key: string; label: string; kind: 'text'; placeholder?: string }
   | { key: string; label: string; kind: 'boolean' }
+  | { key: string; label: string; kind: 'savedView' }
+)
 
 export interface CatalogWidget {
   type: string
@@ -98,22 +105,28 @@ const catalogRegistry: Record<string, CatalogWidget> = {
     size: '1×1',
     defaultParams: { assignee: 'me' },
     fields: [
+      // 저장한 뷰(WP-2319) — 고르면 그 뷰의 조건·결과를 쓰므로 아래 개별 조건 필드는 숨긴다.
+      { key: 'savedViewId', label: '저장한 뷰', kind: 'savedView' },
       {
         key: 'assignee',
         label: '담당자',
         kind: 'select',
+        hideWhenSet: 'savedViewId',
         options: [
           { value: 'me', label: '나' },
           { value: 'all', label: '전체' },
         ],
       },
       // 플레이스홀더는 앱 이슈 상태 enum(TODO/IN_PROGRESS/DONE/CANCELED)과 일치해야 딥링크 대상 화면이 인식한다.
-      { key: 'status', label: '상태', kind: 'text', placeholder: '예: TODO,IN_PROGRESS' },
-      { key: 'priority', label: '우선순위', kind: 'text', placeholder: '예: HIGH' },
+      { key: 'status', label: '상태', kind: 'text', hideWhenSet: 'savedViewId', placeholder: '예: TODO,IN_PROGRESS' },
+      { key: 'priority', label: '우선순위', kind: 'text', hideWhenSet: 'savedViewId', placeholder: '예: HIGH' },
     ],
     // assignee=me → 내 작업(할당) 탭. status/priority 는 CSV 그대로 전달(대상 화면 parseFilters 가 미지원 토큰을
     // 걸러낸다). assignee=all 은 전역 이슈 목록 화면이 없어 /projects 로 폴백(필터 폐기).
     deepLink: (params) => {
+      // 저장한 뷰를 고른 위젯은 그 뷰를 여는 중계 주소로 — 뷰가 프로젝트 뷰인지 모든 이슈 뷰인지는 /saved-views/:id 가 판단한다(WP-2319).
+      const viewId = savedViewIdOf(params)
+      if (viewId !== undefined) return `/saved-views/${viewId}`
       if (str(params, 'assignee') === 'all') return '/projects'
       return `/me/tasks/assigned${qs({
         status: str(params, 'status'),

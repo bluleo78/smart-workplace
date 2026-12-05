@@ -58,6 +58,7 @@ const MyTasksPage = lazy(() => import('./pages/me/MyTasksPage'))
 const MyTasksIndexRedirect = lazy(() => import('./pages/me/MyTasksIndexRedirect'))
 const AiDelegatedTasksPage = lazy(() => import('./pages/me/AiDelegatedTasksPage'))
 const AllIssuesPage = lazy(() => import('./pages/issues/AllIssuesPage'))
+const SavedViewOpenPage = lazy(() => import('./pages/views/SavedViewOpenPage'))
 const [ChatModuleLayout, loadChatLayout] = preloadableLazy(
   () => import('./components/chat/ChatModuleLayout'),
   'ChatModuleLayout',
@@ -341,6 +342,9 @@ export default function App() {
 
                   {/* 모든 이슈 — 내가 멤버인 모든 프로젝트의 이슈를 한 목록으로(WP-2316) */}
                   <Route path="issues" element={<AllIssuesPage />} />
+
+                  {/* 저장 뷰 열기 — id 만으로 프로젝트 뷰·모든 이슈 뷰의 실제 주소로 보낸다(홈 위젯 링크, WP-2319) */}
+                  <Route path="saved-views/:id" element={<SavedViewOpenPage />} />
                 </Route>
 
                 {/* 채팅 모듈 — 2차 사이드바(채널 목록) 가 감싼다 */}

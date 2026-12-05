@@ -1,9 +1,11 @@
 package com.workplace.view.controller;
 
 import com.workplace.global.security.RequirePermission;
+import com.workplace.view.dto.AccessibleSavedViewResponse;
 import com.workplace.view.dto.PinRequest;
 import com.workplace.view.dto.SaveViewRequest;
 import com.workplace.view.dto.SavedViewResponse;
+import com.workplace.view.service.AccessibleSavedViewService;
 import com.workplace.view.service.AllIssuesSavedViewService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -27,11 +29,18 @@ import org.springframework.web.bind.annotation.RestController;
 public class MeSavedViewController {
 
   private final AllIssuesSavedViewService service;
+  private final AccessibleSavedViewService accessibleService;
 
   /** 목록 — 내 뷰 + 남이 공유한 뷰 중 내가 볼 수 있는 것. 로그인만 요구. */
   @GetMapping
   public ResponseEntity<List<SavedViewResponse>> list(Authentication auth) {
     return ResponseEntity.ok(service.list((Long) auth.getPrincipal()));
+  }
+
+  /** 볼 수 있는 모든 저장 뷰(프로젝트 뷰 + 모든 이슈 뷰, WP-2319) — 홈 위젯의 뷰 선택용. 로그인만 요구. */
+  @GetMapping("/accessible")
+  public ResponseEntity<List<AccessibleSavedViewResponse>> accessible(Authentication auth) {
+    return ResponseEntity.ok(accessibleService.list((Long) auth.getPrincipal()));
   }
 
   /** 생성 — 자기 뷰. */

@@ -81,6 +81,8 @@ function home(initial: DashboardLayout, data: Data = {}) {
     }),
     http.get(`${API}/me/issues`, () => HttpResponse.json(issues)),
     http.get(`${API}/me/watched-issues`, () => HttpResponse.json(issues)),
+    // 「이슈 목록」 위젯 설정 팝오버가 저장한 뷰 선택지를 위해 부른다(WP-2319).
+    http.get(`${API}/me/saved-views/accessible`, () => HttpResponse.json([])),
     http.get(`${API}/me/overview/today`, () => HttpResponse.json(createMeDaySummary())),
     // 홈 오늘 일정이 캘린더 표시 설정으로 거르려 목록을 함께 조회한다(WP-2199)
     http.get(`${API}/calendars`, () => HttpResponse.json(data.calendars ?? [calendar({ id: 1 })])),

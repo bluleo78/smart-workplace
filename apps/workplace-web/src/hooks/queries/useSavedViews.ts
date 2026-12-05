@@ -8,6 +8,7 @@ import {
   createSavedView,
   deleteAllIssuesView,
   deleteSavedView,
+  listAccessibleSavedViews,
   listAllIssuesViews,
   listMyPinnedViews,
   listSavedViews,
@@ -18,7 +19,7 @@ import {
 } from '../../api/savedViews';
 import { handleApiError } from '../../lib/api-error';
 import type { SavedViewResponse, SaveViewRequest } from '../../types/savedView';
-import { ALL_ISSUES_VIEWS_KEY } from './savedViewKeys';
+import { ACCESSIBLE_VIEWS_KEY, ALL_ISSUES_VIEWS_KEY } from './savedViewKeys';
 
 // 프로젝트의 저장된 뷰 목록. enabled=false 면 요청하지 않는다(서버가 멤버 전용이라 비멤버는 403 — WP-741).
 export function useSavedViews(projectKey: string, enabled = true) {
@@ -40,7 +41,7 @@ export function useCreateSavedView(projectKey: string) {
       qc.setQueryData<SavedViewResponse[]>(['savedViews', projectKey], (old) =>
         old ? [...old.filter((v) => v.id !== created.id), created] : old,
       );
-      qc.invalidateQueries({ queryKey: ['savedViews', projectKey] });
+      invalidateProjectSavedViews(qc, projectKey);
       toast.success('뷰를 저장했습니다');
     },
     onError: (e) => handleApiError(e, '뷰 저장에 실패했습니다'),
@@ -54,7 +55,7 @@ export function useUpdateSavedView(projectKey: string) {
     mutationFn: (v: { id: number; body: SaveViewRequest }) =>
       updateSavedView(projectKey, v.id, v.body),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['savedViews', projectKey] });
+      invalidateProjectSavedViews(qc, projectKey);
       toast.success('뷰를 수정했습니다');
     },
     onError: (e) => handleApiError(e, '뷰 수정에 실패했습니다'),
@@ -67,10 +68,8 @@ export function useDeleteSavedView(projectKey: string) {
   return useMutation({
     mutationFn: (id: number) => deleteSavedView(projectKey, id),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['savedViews', projectKey] });
-      // 고정된 뷰가 삭제된 경우 사이드바(useMyPinnedViews)도 갱신되어야 함(#614).
-      // 고정 여부와 무관하게 항상 무효화(비용 낮음, usePinSavedView 와 동일 패턴).
-      qc.invalidateQueries({ queryKey: ['pinnedViews'] });
+      invalidateProjectSavedViews(qc, projectKey);
+      // 고정된 뷰가 삭제된 경우 사이드바(useMyPinnedViews)도 갱신되어야 함(#614) — 위 공통 무효화가 고정 여부와 무관하게 pinnedViews 도 무효화한다.
       toast.success('뷰를 삭제했습니다');
     },
     onError: (e) => handleApiError(e, '뷰 삭제에 실패했습니다'),
@@ -92,8 +91,7 @@ export function usePinSavedView(projectKey: string) {
     mutationFn: (v: { id: number; pinned: boolean }) =>
       pinSavedView(projectKey, v.id, v.pinned),
     onSuccess: (_d, v) => {
-      qc.invalidateQueries({ queryKey: ['savedViews', projectKey] });
-      qc.invalidateQueries({ queryKey: ['pinnedViews'] });
+      invalidateProjectSavedViews(qc, projectKey);
       toast.success(v.pinned ? '사이드바에 고정했습니다' : '고정을 해제했습니다');
     },
     onError: (e) => handleApiError(e, '고정 변경에 실패했습니다'),
@@ -110,9 +108,17 @@ export function useAllIssuesSavedViews() {
   });
 }
 
+// 프로젝트 뷰 변경 뒤 공통 무효화(WP-2319) — 프로젝트 목록·볼 수 있는 뷰 목록(홈 위젯)·사이드바 고정 뷰를 함께 다시 읽는다.
+function invalidateProjectSavedViews(qc: ReturnType<typeof useQueryClient>, projectKey: string) {
+  qc.invalidateQueries({ queryKey: ['savedViews', projectKey] });
+  qc.invalidateQueries({ queryKey: ACCESSIBLE_VIEWS_KEY });
+  qc.invalidateQueries({ queryKey: ['pinnedViews'] });
+}
+
 // 모든 이슈 뷰 변경 뒤 공통 무효화 — 목록과 사이드바 고정 뷰(삭제·고정·이름 변경이 모두 반영돼야 한다).
 function invalidateAllIssuesViews(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ALL_ISSUES_VIEWS_KEY });
+  qc.invalidateQueries({ queryKey: ACCESSIBLE_VIEWS_KEY });
   qc.invalidateQueries({ queryKey: ['pinnedViews'] });
 }
 
@@ -128,6 +134,7 @@ export function useCreateAllIssuesView() {
       );
       // 새 뷰는 고정 상태가 아니라 사이드바 고정 뷰(pinnedViews)는 그대로 — 목록만 다시 읽는다.
       qc.invalidateQueries({ queryKey: ALL_ISSUES_VIEWS_KEY });
+      qc.invalidateQueries({ queryKey: ACCESSIBLE_VIEWS_KEY });
       toast.success('뷰를 저장했습니다');
     },
     onError: (e) => handleApiError(e, '뷰 저장에 실패했습니다'),
@@ -170,5 +177,14 @@ export function useDeleteAllIssuesView() {
       toast.success('뷰를 삭제했습니다');
     },
     onError: (e) => handleApiError(e, '뷰 삭제에 실패했습니다'),
+  });
+}
+
+/** 볼 수 있는 저장 뷰 목록(WP-2319) — 홈 위젯 선택지와 /saved-views/:id 가 쓴다. enabled=false 면 요청하지 않는다. */
+export function useAccessibleSavedViews(enabled = true) {
+  return useQuery({
+    queryKey: ACCESSIBLE_VIEWS_KEY,
+    queryFn: listAccessibleSavedViews,
+    enabled,
   });
 }
