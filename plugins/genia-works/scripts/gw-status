@@ -73,6 +73,8 @@ _gs_converted=0
 # 멈춘 채 프로세스만 살아 있는 작업 때문에 쉬는 중 보고가 끝없이 막혀 RESTART·계정 교체가 밀리지 않게 한다(WP-2412 리뷰).
 _gs_max_min=${GW_STATUS_FULLTEST_MAX_MIN:-180}
 case "$_gs_max_min" in '' | *[!0-9]*) _gs_max_min=180 ;; esac
+# 0 은 find -mmin +0 이 1분 뒤부터 늘 맞아 바꾸기가 꺼지므로 0 이하도 기본값으로 돌린다(WP-2412 리뷰 후속).
+[ "$_gs_max_min" -gt 0 ] 2>/dev/null || _gs_max_min=180
 if [ "${1:-}" = IDLE ]; then
   _gs_main=$(gw_status_main) || _gs_main=""
   if [ -n "$_gs_main" ]; then
@@ -85,7 +87,8 @@ if [ "${1:-}" = IDLE ]; then
         if [ -n "$_gs_old" ]; then
           echo "gw-status: 풀테스트가 ${_gs_max_min}분을 넘게 running 이라 멈춘 것으로 보고 쉬는 중으로 보고합니다" >&2
         else
-          # 다음 확인 시각(셋째 인자)은 그대로 둔다 — 감시 창 judge·loop.js wakeCheck 경로의 서버 nextCheckAt 이 비지 않게.
+          # 다음 확인 시각(셋째 인자)은 그대로 넘긴다. 다만 서버는 WORKING 칸의 nextCheckAt 을 쓰지 않아(IDLE 칸에서만 읽는다 —
+          # AgentSlotAggregate.of) 이 값으로 바뀌는 것은 없다. 인자를 버리지 않는 것은 호출 모양을 IDLE 과 같게 두려는 것뿐이다(WP-2412 리뷰 후속).
           set -- WORKING "" "${3:-}"
           _gs_converted=1
           echo "gw-status: 풀테스트가 도는 중이라 쉬는 중 대신 일하는 중으로 보고합니다" >&2
