@@ -84,6 +84,9 @@ function visibleHeaders(scope: Element) {
     .filter((th) => !th.querySelector('.sr-only') && (th.textContent ?? '').trim() !== '')
     .map((th) => (th.textContent ?? '').trim())
 }
+/** localStorage 에 남은 개인 열 저장 키 — 새로고침 뒤 유지가 저장소로 이어지는지 직접 본다. */
+const storedColumnKeys = () =>
+  Object.keys(window.localStorage).filter((k) => k.includes('issue-list-columns'))
 const thead = () => document.querySelector('thead')!
 const params = (location: string) => new URL(location, 'http://x').searchParams
 
@@ -193,7 +196,7 @@ const headersEq = (expected: string[]) => waitFor(() => expect(visibleHeaders(th
 
 describe('열 고르기 메뉴·완료일 자동 열 (WP-270)', () => {
   test('「열」 메뉴 — 체크 상태·커스텀 필드 후보, 고른 뒤에도 열림, URL 엔 cols 없음, 필터를 바꿔도 유지, 「기본 열로 되돌리기」', async () => {
-    const { user, location } = open(`/projects/${KEY}?group=none`)
+    const { user, location, unmount } = open(`/projects/${KEY}?group=none`)
     await screen.findByTestId('issue-row-1')
     await user.click(screen.getByTestId('issue-column-picker'))
     expect(await screen.findByTestId('issue-column-menu')).toHaveTextContent('표시할 열')
@@ -208,11 +211,27 @@ describe('열 고르기 메뉴·완료일 자동 열 (WP-270)', () => {
     expect(screen.getByTestId('issue-row-1-reporter')).toHaveTextContent('이진우')
     expect(params(location()).has('cols')).toBe(false)
 
-    await addFilter(user, 'priority', 'HIGH')
-    await waitFor(() => expect(location()).toMatch(/priority=HIGH/))
+    // 새로고침 — 화면을 내렸다 다시 띄워도 개인 저장값(localStorage)으로 같은 열이고 URL 엔 cols 가 없다.
+    unmount()
+    // 개인 저장값은 실제로 localStorage 에 쓰였다 — 모듈 안 메모리만으로 되살아난 것이 아니다.
+    expect(storedColumnKeys()).toHaveLength(1)
+    const reloaded = open(`/projects/${KEY}?group=none`)
+    await screen.findByTestId('issue-row-1')
     await headersEq(['ID', '제목', '담당자', '마감', '보고자'])
-    await user.click(screen.getByTestId('issue-column-picker'))
-    await user.click(await screen.findByTestId('issue-column-reset'))
+    expect(params(reloaded.location()).has('cols')).toBe(false)
+
+    await addFilter(reloaded.user, 'priority', 'HIGH')
+    await waitFor(() => expect(reloaded.location()).toMatch(/priority=HIGH/))
+    await headersEq(['ID', '제목', '담당자', '마감', '보고자'])
+    await reloaded.user.click(screen.getByTestId('issue-column-picker'))
+    await reloaded.user.click(await screen.findByTestId('issue-column-reset'))
+    await headersEq(['ID', '제목', '담당자', '마감'])
+
+    // 되돌린 뒤 새로고침 — 기본 열이 유지된다(개인 저장값이 지워졌다).
+    reloaded.unmount()
+    expect(storedColumnKeys()).toHaveLength(0)
+    open(`/projects/${KEY}?group=none`)
+    await screen.findByTestId('issue-row-1')
     await headersEq(['ID', '제목', '담당자', '마감'])
   })
 

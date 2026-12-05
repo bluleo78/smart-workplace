@@ -1,8 +1,9 @@
-// 이슈 상세 "이전 화면으로 돌아가기" E2E — 헤더 ← 버튼과 ESC 로 상세 진입 직전 화면에 복귀(#885).
-// 복귀 지점은 브라우저 history.state 의 위치(idx)로 되감아 찾는다(useIssueOrigin) — MemoryRouter 에는 없어 E2E 에 남긴다(@platform).
-// 목록 → 상세 → ← 의 배선(@wiring), 편집 종료 뒤 포커스 복원·오버레이/작성창이 있을 때의 ESC(@input), 넓은 화면 헤더 정렬(@layout)도 여기서 본다.
-// 제목 편집 ESC 가 편집만 취소하고 상세에 머무는 것은 src/pages/projects/issueDetailEdit.test.tsx 가 지킨다(WP-971).
+// 이슈 상세 "이전 화면으로 돌아가기" E2E — 헤더 ← 버튼으로 상세 진입 직전 화면에 복귀하는 대표 흐름(#885).
+// 상위 이슈로 건너간 뒤·브라우저 뒤로/앞으로 뒤·직접 진입(replace)·ESC·쓰다 만 코멘트·채팅 드로워 ESC 레이어링의 복귀 지점 계산(history.state 의 idx 로 되감기, useIssueOrigin)은
+// jsdom 세션 히스토리에서 판정되므로 src/pages/projects/issueChatDeepLinkOrigin.test.tsx 가 지킨다(WP-2431).
+// 제목·본문 편집 뒤 포커스 복원은 src/pages/projects/issueDetailEdit.test.tsx, 제목 편집 ESC 가 편집만 취소하는 것도 같은 파일(WP-971).
 // 되감기 거리 계산(backDeltaToOrigin)은 src/lib/issueOrigin.test.ts 가 본다.
+// 여기 남는 것: 목록 → 상세 → ← 의 배선(@wiring), 앱 셸 AI 패널이 열린 채의 ESC 레이어링(@input), 넓은 화면 헤더 정렬(@layout).
 import { expect, test } from '../../fixtures/auth.fixture';
 import { createChatThread } from '../../factories/chat.factory';
 import { createIssue, createIssueDetail, createIssueSearchResponse } from '../../factories/issue.factory';
@@ -79,94 +80,6 @@ test.describe('이슈 상세 — 이전 화면으로 돌아가기', () => {
     await expect(page).toHaveURL(DETAIL_URL(8));
   });
 
-  test('상세에서 상위 이슈로 건너간 뒤에도 ← 한 번에 출발한 목록으로 복귀한다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    await openDetailFromFilteredList(page);
-    await page.getByTestId('breadcrumb-parent-7').click();
-    await expect(page).toHaveURL(DETAIL_URL(7));
-
-    await page.getByTestId('issue-back').click();
-    await expect(page).toHaveURL(FILTERED_LIST_URL);
-  });
-
-  test('브라우저 뒤로·앞으로 이동 후에도 ← 는 출발한 목록으로 복귀한다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    await openDetailFromFilteredList(page);
-    await page.goBack();
-    await expect(page).toHaveURL(FILTERED_LIST_URL);
-    await page.goForward();
-    await expect(page).toHaveURL(DETAIL_URL(8));
-
-    await page.getByTestId('issue-back').click();
-    await expect(page).toHaveURL(FILTERED_LIST_URL);
-  });
-
-  test('직접 진입(출발 화면 없음) → ← 는 상세를 교체해 이슈 목록(/projects/KEY/issues)으로 간다(뒤로가기로 상세에 돌아오지 않음)', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    await page.goto(`/projects/${KEY}/issues/8`);
-    const lengthBefore = await page.evaluate(() => history.length);
-
-    await page.getByTestId('issue-back').click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${KEY}/issues$`));
-    // replace 이동이라 히스토리가 늘지 않는다 — push 였다면 뒤로가기가 방금 떠난 상세로 되돌아간다.
-    expect(await page.evaluate(() => history.length)).toBe(lengthBefore);
-  });
-
-  test('ESC → 목록으로 복귀한다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    await openDetailFromFilteredList(page);
-
-    await page.keyboard.press('Escape');
-    await expect(page).toHaveURL(FILTERED_LIST_URL);
-  });
-
-  // WP-813: 인라인 편집을 끝내면 포커스가 body 로 빠지지 않고 편집을 시작한 컨트롤로 돌아온다 — 다음 Tab 이 화면 처음부터 시작하지 않게.
-  test('제목 편집을 Esc 로 취소하면 포커스가 「제목 편집」 버튼으로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await openDetailFromFilteredList(page);
-    await page.getByTestId('issue-title-edit').focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByTestId('issue-title-input')).toBeFocused();
-
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('issue-title-input')).toHaveCount(0);
-    await expect(page.getByTestId('issue-title-edit')).toBeFocused();
-  });
-
-  test('제목을 Enter 로 저장해도 포커스가 「제목 편집」 버튼으로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await openDetailFromFilteredList(page);
-    await page.route(`**/api/v1/projects/${KEY}/issues/8`, (route) =>
-      route.request().method() === 'PATCH'
-        ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createIssue({ id: 2, number: 8, projectKey: KEY, title: '새 제목' })) })
-        : route.fallback(),
-    );
-    await page.getByTestId('issue-title-edit').focus();
-    await page.keyboard.press('Enter');
-    await page.keyboard.type(' 수정');
-    await page.keyboard.press('Enter');
-    await expect(page.getByTestId('issue-title-input')).toHaveCount(0);
-    await expect(page.getByTestId('issue-title-edit')).toBeFocused();
-  });
-
-  test('본문 편집을 Esc 로 취소하면 포커스가 본문 영역으로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await openDetailFromFilteredList(page);
-    const view = page.getByRole('button', { name: '본문 편집' });
-    await view.focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('button', { name: '본문 편집' })).toHaveCount(0);
-    // 본문 편집칸(RichInput)의 자동 포커스는 마운트 뒤 비동기로 온다 — 포커스가 오기 전 Esc 는 편집칸이 받지 못한다(빌드본에서 재현, WP-1656 뒤).
-    await expect(page.getByRole('textbox', { name: '본문' })).toBeFocused();
-
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: '본문 편집' })).toBeFocused();
-    await expect(page).toHaveURL(DETAIL_URL(8));
-  });
-
-  test('쓰다 만 코멘트가 있으면 포커스가 밖에 있어도 ESC 로 이탈하지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await openDetailFromFilteredList(page);
-    await page.getByTestId('issue-comment-input').fill('작성 중인 코멘트');
-    await page.getByTestId('breadcrumb-current').click(); // 작성창 밖으로 포커스 이동
-
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('issue-comment-input')).toHaveText('작성 중인 코멘트');
-    await expect(page).toHaveURL(DETAIL_URL(8));
-  });
-
   test('AI 패널이 열려 있으면 ESC 는 패널만 닫고, 다음 ESC 가 목록으로 복귀시킨다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await openDetailFromFilteredList(page);
     await page.keyboard.press('ControlOrMeta+k');
@@ -175,19 +88,6 @@ test.describe('이슈 상세 — 이전 화면으로 돌아가기', () => {
 
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('ai-side-panel')).toHaveCount(0);
-    await expect(page).toHaveURL(DETAIL_URL(8));
-
-    await page.keyboard.press('Escape');
-    await expect(page).toHaveURL(FILTERED_LIST_URL);
-  });
-
-  test('채팅 드로워가 열려 있으면 ESC 는 드로워만 닫고, 다음 ESC 가 목록으로 복귀시킨다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await openDetailFromFilteredList(page);
-    await page.getByTestId('issue-chat-open').click();
-    await expect(page.getByTestId('issue-chat-drawer')).toBeVisible();
-
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('issue-chat-drawer')).toHaveCount(0);
     await expect(page).toHaveURL(DETAIL_URL(8));
 
     await page.keyboard.press('Escape');

@@ -2,7 +2,9 @@
 // 편집 → PATCH payload·취소·빈 값 차단·길이 상한 안내, 본문 초안 정리·사용자별 초안 키, 삭제 확인창 문구와 DELETE,
 // 상태 변경 뒤 목록 검색 캐시 무효화는 브라우저 없이 판정되므로
 // e2e/pages/projects/{issue-title-body-edit,issue-delete,issue-update-cache-invalidation}.spec.ts 에서 옮겼다.
-// IME 조합(@input)·포커스 복원(@input)·실제 마우스 드래그 선택 뒤 click(@input, WP-1412)·긴 제목 줄바꿈(@layout)·버튼 대비(@layout)·history 위치로 출발 목록에 되감기(@platform)는 E2E 에 남는다.
+// 편집을 끝낸 뒤 포커스가 편집을 연 컨트롤로 돌아오는 것(WP-813)도 jsdom 포커스로 판정돼 여기서 지킨다(WP-2431).
+// E2E 에 남는 것: 한글 IME 조합 Enter/Esc·저장 실패 뒤 포커스·실제 마우스 드래그 선택(WP-1412)(@input, e2e/pages/projects/issue-title-body-edit.spec.ts),
+// 긴 제목 줄바꿈·편집 버튼 계산 opacity·본문 입력칸 높이(@layout)·삭제 확인 버튼 글자 대비(@layout, issue-delete.spec.ts), SPA 이탈 뒤 뒤로가기 초안 복구(@platform).
 // 화면 테스트(WP-1002) — 이슈 상세 판정은 상세 화면만 renderIssueDetailScreen 으로 띄운다(App·인증 부팅·앱 셸 없이).
 // 목록 → 상세 → 목록을 넘나드는 캐시 무효화(#175) 한 건만 여러 화면이라 renderPage 로 남는다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -138,6 +140,46 @@ describe('제목 인라인 수정 (#117)', () => {
     await settle()
     expect(patches).toEqual([])
     expect(within(screen.getByTestId('issue-title-heading')).getByText('원본 제목')).toBeInTheDocument()
+    expect(location()).toBe(`/projects/${KEY}/issues/1`)
+  })
+})
+
+// WP-813: 인라인 편집을 끝내면 포커스가 body 로 빠지지 않고 편집을 시작한 컨트롤로 돌아온다 — 다음 Tab 이 화면 처음부터 시작하지 않게.
+describe('제목·본문 편집을 끝낸 뒤 포커스 복원 (WP-813)', () => {
+  test('제목 편집을 Esc 로 취소하면 포커스가 「제목 편집」 버튼으로 돌아온다', async () => {
+    const { user } = await openEditable()
+    screen.getByTestId('issue-title-edit').focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByTestId('issue-title-input')).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('issue-title-input')).not.toBeInTheDocument())
+    expect(screen.getByTestId('issue-title-edit')).toHaveFocus()
+  })
+
+  test('제목을 Enter 로 저장해도 포커스가 「제목 편집」 버튼으로 돌아온다', async () => {
+    const { user, patches } = await openEditable()
+    screen.getByTestId('issue-title-edit').focus()
+    await user.keyboard('{Enter}')
+    const input = await screen.findByTestId('issue-title-input')
+    fireEvent.change(input, { target: { value: '새 제목' } })
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(patches).toEqual([{ title: '새 제목' }]))
+    await waitFor(() => expect(screen.queryByTestId('issue-title-input')).not.toBeInTheDocument())
+    expect(screen.getByTestId('issue-title-edit')).toHaveFocus()
+  })
+
+  test('본문 편집을 Esc 로 취소하면 포커스가 본문 영역으로 돌아오고 상세에 머문다', async () => {
+    const { user, location } = await openEditable()
+    const view = await screen.findByRole('button', { name: '본문 편집' })
+    view.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByRole('button', { name: '본문 편집' })).not.toBeInTheDocument())
+    // 편집칸(RichInput)의 자동 포커스는 마운트 뒤 비동기로 온다 — 포커스가 오기 전 Esc 는 편집칸이 받지 못한다(WP-1656).
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '본문' })).toHaveFocus())
+
+    await user.keyboard('{Escape}')
+    expect(await screen.findByRole('button', { name: '본문 편집' })).toHaveFocus()
     expect(location()).toBe(`/projects/${KEY}/issues/1`)
   })
 })

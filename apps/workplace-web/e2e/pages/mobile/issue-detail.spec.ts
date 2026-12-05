@@ -1,8 +1,8 @@
 // 모바일 이슈 상세(WP-196) — 제목 아래 속성 칩 · 「＋ 속성」 시트 · 첨부/하위 태스크 · 하단 코멘트 입력/편집 바.
 // 브라우저가 있어야 판정되는 것만 남긴다 — 칩 줄 위치·넘침·말줄임·팝오버 위치·키보드 위 하단 바(@layout),
-// 포커스 유지·IME·파일 선택(@input), 상태 칩 → PATCH 대표 배선(@wiring).
-// 칩 문구·조건부 렌더·시트 payload·비멤버 안내·＋ 속성 시트 구성·편집 바 저장/취소는
-// 페이지 테스트 src/pages/mobile/mobileIssueDetail.test.tsx 가 지킨다(WP-981).
+// 파일 선택·시트 포커스(@input), 상태 칩 → PATCH 대표 배선(@wiring).
+// 칩 문구·조건부 렌더·시트 payload·비멤버 안내·＋ 속성 시트 구성·편집 바 저장/취소와, 하위 태스크 추가 칸의 포커스 유지·
+// 유형 먼저 고르기, 제목 편집의 한글 IME Enter(WP-331)는 페이지 테스트 src/pages/mobile/mobileIssueDetail.test.tsx 가 지킨다(WP-981·WP-2431).
 import type { Page } from '@playwright/test';
 
 import type { IssueDetailResponse, IssueResponse } from '../../../src/types/issue';
@@ -11,11 +11,9 @@ import { createIssue, createIssueDetail, createIssueSearchResponse } from '../..
 import { makeEpicType, makeTaskType, systemTypes } from '../../factories/issueType.factory';
 import { createProject } from '../../factories/project.factory';
 import { statusFieldsOf } from '../../factories/projectStatus.factory';
-import { pressMacChromeImeEnter } from '../../fixtures/ime';
 import { installFakeViewport, setKeyboard } from '../../fixtures/keyboard';
 import { expect, expectNoHorizontalOverflow, stubChat, test } from '../../fixtures/mobile.fixture';
 import { bodyOf, trackRequests } from '../../fixtures/requests';
-import { expectStays } from '../../fixtures/wait';
 
 const KEY = 'WP';
 const BASE = `/api/v1/projects/${KEY}/issues/7`;
@@ -261,7 +259,7 @@ test.describe('＋ 속성 시트', () => {
   });
 });
 
-test.describe('첨부·하위 태스크', () => {
+test.describe('첨부', () => {
   test('첨부 버튼은 「＋ 첨부」 하나 → 파일/드라이브 액션 시트', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     const calls = await mockDetail(page);
     await openDetail(page);
@@ -279,56 +277,6 @@ test.describe('첨부·하위 태스크', () => {
     await add.click();
     await page.getByTestId('mobile-action-drive').click();
     await expect(page.getByText('링크할 파일 선택').first()).toBeVisible();
-  });
-
-  test('「＋ 하위 태스크 추가」 탭 → 입력칸 펼침, Enter 로 추가해도 칸·포커스 유지', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    const calls = await mockDetail(page);
-    await openDetail(page);
-    await expect(page.getByTestId('child-add-input')).toHaveCount(0);
-    await page.getByTestId('child-add-open').click();
-    const input = page.getByTestId('child-add-input');
-    await expect(input).toBeFocused();
-    await input.fill('첫 하위');
-    await input.press('Enter');
-    await expect.poll(() => calls().filter((c) => c.method === 'POST' && c.path.endsWith('/issues')).length).toBe(1);
-    await expect(input).toHaveValue('');
-    await expect(input).toBeFocused();
-    // 「추가」 버튼 탭도 입력칸 포커스를 뺏지 않는다(iOS 키보드 유지).
-    await input.fill('둘째 하위');
-    await page.getByTestId('child-add-form').getByRole('button', { name: '추가' }).click();
-    await expect.poll(() => calls().filter((c) => c.method === 'POST' && c.path.endsWith('/issues')).length).toBe(2);
-    await expect(input).toHaveValue('');
-    await expect(input).toBeFocused();
-    // 비운 채로 포커스를 잃으면 다시 접힌다.
-    await input.blur();
-    await expect(page.getByTestId('child-add-open')).toBeVisible();
-  });
-
-  // WP-653 — 제목을 쓰기 전에 유형부터 누르면 입력칸 blur(relatedTarget 없음)로 폼 전체가 접혀 유형을 고를 수 없었다.
-  test('에픽 「＋ 하위 이슈 추가」 — 제목 전에 유형부터 골라도 칸이 유지되고, 고르면 제목칸으로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    const calls = await mockDetail(page, { type: makeEpicType() });
-    await openDetail(page);
-    await page.getByTestId('child-add-open').click();
-    const input = page.getByTestId('child-add-input');
-    await expect(input).toBeFocused();
-    const typeSelect = page.getByTestId('epic-child-type-select');
-    // iOS Safari(WebKit)는 버튼을 탭해도 포커스를 주지 않아 입력칸이 relatedTarget 없이 blur 된다 — Chromium 에서 같은 순서를 재현.
-    await typeSelect.evaluate((el) => el.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      (document.activeElement as HTMLElement | null)?.blur();
-    }, { capture: true, once: true }));
-    await typeSelect.tap();
-    await page.getByRole('option', { name: '버그' }).click();
-    await expect(typeSelect).toHaveText('버그');
-    // 유형을 고른 다음은 제목 — 키보드가 바로 다시 올라오게 제목칸에 포커스.
-    await expect(input).toBeFocused();
-    await input.fill('결제 승인 실패 시 재시도');
-    await input.press('Enter');
-    await expect.poll(() => calls().filter((c) => c.method === 'POST' && c.path.endsWith('/issues')).length).toBe(1);
-    expect(calls().find((c) => c.method === 'POST')!.body).toMatchObject({ title: '결제 승인 실패 시 재시도', typeId: 2, parentNumber: 7 });
-    // 비운 채로 폼 밖을 누르면 지금처럼 접힌다.
-    await input.blur();
-    await expect(page.getByTestId('child-add-open')).toBeVisible();
   });
 });
 
@@ -395,22 +343,6 @@ test.describe('하단 코멘트 입력·편집 바', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('mobile-edit-bar')).toHaveCount(0);
     await expect.poll(() => calls().find((c) => c.method === 'PATCH')?.body).toMatchObject({ title: '짧은 제목' });
-  });
-
-  test('한글 IME — 조합 Enter 와 확정 직후 꼬리 Enter 로는 저장하지 않고, 다음 Enter 에 저장(WP-331)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    const calls = await mockDetail(page);
-    await openDetail(page);
-    await page.getByTestId('issue-title-edit').click();
-    const input = page.getByTestId('issue-title-input');
-    await input.fill('새 제목');
-    await pressMacChromeImeEnter(input, '목');
-    // 마지막 글자 확정만 — 편집 바가 그대로이고 PATCH 도 없다. 꼬리 Enter 로 개행이 들어가지도 않는다.
-    await expect(page.getByTestId('mobile-edit-bar')).toBeVisible();
-    await expect(input).toHaveValue('새 제목');
-    await expectStays(page, () => calls().filter((c) => c.method === 'PATCH').length, 0);
-    await input.press('Enter');
-    await expect(page.getByTestId('mobile-edit-bar')).toHaveCount(0);
-    await expect.poll(() => calls().find((c) => c.method === 'PATCH')?.body).toMatchObject({ title: '새 제목' });
   });
 
   test('편집 바로 바뀌어도 쓰던 코멘트 초안은 남는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {

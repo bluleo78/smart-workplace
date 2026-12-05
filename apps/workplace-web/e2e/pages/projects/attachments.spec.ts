@@ -1,17 +1,15 @@
 // 이슈 첨부 E2E — 브라우저가 있어야 판정되는 것만 남긴다.
-// 남는 것: 다운로드·PDF/이미지 렌더·실시간 재조회(SSE)·닫기로 ?preview 지우기(history)(@platform), ‹ › 키보드 넘기기·포커스 복귀(@input),
-//          드라이브 하위 폴더로 여는 두 화면 흐름(@flow).
+// 남는 것: 다운로드·PDF/이미지 렌더·영상 blob 재생(@platform), ‹ › 키보드 넘기기·포커스 복귀(@input), 드라이브 하위 폴더로 여는 두 화면 흐름(@flow).
 // 업로드·삭제·25MB/20개 한도·스피너·버튼 이름·권한별 삭제, HWP 미지원·휴지통·삭제된 링크·요약 403·요약 패널·⋯·드라이브에 저장,
-// 없는 첨부 딥링크 안내는 페이지 테스트 src/pages/projects/attachments.test.tsx 가 지킨다(WP-980).
+// 없는 첨부 딥링크 안내(닫으면 ?preview 지움), 미리 볼 수 없는 형식 안내·10MB 넘는 첨부 크기 확인, 실시간 재조회 뒤 뷰어 유지·배율 유지는
+// 페이지 테스트 src/pages/projects/attachments.test.tsx 가 지킨다(WP-980, WP-2431).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { expect, test } from '../../fixtures/auth.fixture';
-import { mockGatedEvents, resourceChangedFrame } from '../../fixtures/gatedEvents';
 import { SAMPLE_WEBM } from '../../fixtures/samples';
 import { trackRequests } from '../../fixtures/requests';
-import { expectStays } from '../../fixtures/wait';
 import { createAttachment } from '../../factories/attachment.factory';
 import { createFile, createFolder, createSpace } from '../../factories/drive.factory';
 import { createIssue, createIssueDetail } from '../../factories/issue.factory';
@@ -189,54 +187,6 @@ test.describe('이슈 첨부 프리뷰 (WP-203)', () => {
     await expect(body.locator('iframe')).toHaveCount(0);
   });
 
-  test('미리 볼 수 없는 형식은 안내와 함께 모달에서 다운로드할 수 있다', { tag: '@platform' }, async ({
-    authenticatedPage: page,
-  }) => {
-    const requested = await stubAttachments(
-      page,
-      [createAttachment({ fileId: 7301, originalName: 'build.zip', mimeType: 'application/zip' })],
-      { 7301: { contentType: 'application/zip', body: Buffer.from('PK') } },
-    );
-    await page.goto(`/projects/${PROJECT_KEY}/issues/1`);
-
-    await page.getByRole('button', { name: 'build.zip 미리보기' }).click();
-    await expect(page.getByTestId('preview-body')).toContainText('이 형식은 미리 볼 수 없어요');
-    // 미지원 형식은 프리뷰용 콘텐츠를 받지 않는다.
-    expect(requested[7301]).toBeUndefined();
-
-    const download = page.waitForEvent('download');
-    // 뷰어는 헤더와 안내 화면에 다운로드가 각각 있다 — 안내 화면의 버튼을 쓴다.
-    await page.getByTestId('preview-body').getByRole('button', { name: '다운로드' }).click();
-    expect((await download).suggestedFilename()).toBe('build.zip');
-  });
-
-  test('10MB 를 넘는 첨부는 크기를 보여주고, 미리보기를 누를 때만 내려받는다', { tag: '@platform' }, async ({
-    authenticatedPage: page,
-  }) => {
-    const size = 12 * 1024 * 1024;
-    const requested = await stubAttachments(
-      page,
-      [createAttachment({ fileId: 7402, originalName: 'huge.log', mimeType: 'text/plain', sizeBytes: size })],
-      { 7402: { contentType: 'text/plain', body: Buffer.concat([Buffer.from('HEAD-LINE\n'), Buffer.alloc(size, 0x61)]) } },
-    );
-    await page.goto(`/projects/${PROJECT_KEY}/issues/1`);
-
-    await page.getByRole('button', { name: 'huge.log 미리보기' }).click();
-    const confirm = page.getByTestId('preview-size-confirm');
-    await expect(confirm).toContainText('12.0 MB');
-    // 묻는 동안에는 콘텐츠를 받지 않는다.
-    expect(requested[7402]).toBeUndefined();
-
-    // 확인 화면의 다운로드도 동작한다.
-    const download = page.waitForEvent('download');
-    await confirm.getByRole('button', { name: '다운로드' }).click();
-    expect((await download).suggestedFilename()).toBe('huge.log');
-
-    await confirm.getByRole('button', { name: '미리보기' }).click();
-    await expect(page.getByTestId('preview-body').locator('pre')).toContainText('HEAD-LINE');
-    await expect(confirm).toHaveCount(0);
-  });
-
   // WP-1532: 드라이브 파일 영상은 서명 재생 주소로 바로 재생하지만, 이슈 첨부 영상은 지금처럼 원본을 받아 blob 으로 재생한다.
   // 실제 디코드·재생과 닫을 때 blob URL 해제는 브라우저가 있어야 판정된다(드라이브 미디어 spec 에서 옮김).
   test('이슈 첨부 영상은 원본을 받아 blob 으로 재생하고, 닫으면 blob URL 을 해제한다', { tag: '@platform' }, async ({
@@ -352,18 +302,18 @@ test.describe('이슈 첨부 뷰어 묶음 (WP-277)', () => {
     }
   }
 
-  test('이미지·PDF·드라이브 링크 3건을 → 로 넘긴다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  test('이미지·텍스트·드라이브 링크 3건을 → 로 넘긴다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await stubBundle(
       page,
       [
         createAttachment({ fileId: 7601, originalName: 'shot.png', mimeType: 'image/png' }),
-        createAttachment({ fileId: 7602, originalName: 'doc.pdf', mimeType: 'application/pdf' }),
+        createAttachment({ fileId: 7602, originalName: 'doc.txt', mimeType: 'text/plain' }),
       ],
       [driveLink(601)],
     );
     for (const [id, contentType, body] of [
       [7601, 'image/png', PNG],
-      [7602, 'application/pdf', SAMPLE_PDF],
+      [7602, 'text/plain', Buffer.from('DOC-BODY')],
     ] as const) {
       await page.route(
         (url) => url.pathname === `/api/v1/projects/${PROJECT_KEY}/issues/1/attachments/${id}/content`,
@@ -378,7 +328,7 @@ test.describe('이슈 첨부 뷰어 묶음 (WP-277)', () => {
     await expect(page).toHaveURL(/preview=file(%3A|:)7601/);
 
     await page.keyboard.press('ArrowRight');
-    await expectPdfPageVisible(page);
+    await expect(page.getByTestId('preview-body')).toContainText('DOC-BODY');
     await expect(page.getByTestId('preview-meta')).toContainText('2 / 3');
 
     await page.keyboard.press('ArrowRight');
@@ -429,91 +379,6 @@ test.describe('이슈 첨부 뷰어 묶음 (WP-277)', () => {
     // 뷰어는 열리지 않는다.
     await expect(page.getByTestId('preview-body')).toHaveCount(0);
     await expect(page.getByTestId('preview-not-found')).toHaveCount(0);
-  });
-
-  test('열린 첨부가 실시간 재조회로 목록에서 빠져도 뷰어는 그 파일을 1건으로 유지한다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    const a = createAttachment({ fileId: 7801, originalName: 'keep.txt', mimeType: 'text/plain' });
-    const b = createAttachment({ fileId: 7802, originalName: 'other.txt', mimeType: 'text/plain' });
-    await stubBundle(page, [a, b], []);
-    // 가변 목록 — 재조회 시 열린 첨부까지 모두 빠진다(마지막 첨부 삭제 = 목록 컴포넌트의 빈 분기).
-    let list: IssueAttachment[] = [a, b];
-    const listCalls = trackRequests(page, 'GET', `/api/v1/projects/${PROJECT_KEY}/issues/1/attachments`);
-    await page.route(
-      (url) => url.pathname === `/api/v1/projects/${PROJECT_KEY}/issues/1/attachments`,
-      (route) =>
-        route.request().method() === 'GET'
-          ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(list) })
-          : route.fallback(),
-    );
-    await page.route(
-      (url) => url.pathname === `/api/v1/projects/${PROJECT_KEY}/issues/1/attachments/7801/content`,
-      (route) => route.fulfill({ status: 200, contentType: 'text/plain', body: 'KEEP-BODY' }),
-    );
-    const events = await mockGatedEvents(page);
-    await page.goto(`/projects/${PROJECT_KEY}/issues/1`);
-    await page.getByRole('button', { name: 'keep.txt 미리보기' }).click();
-    await expect(page.getByTestId('preview-body')).toContainText('KEEP-BODY');
-    await expect(page.getByTestId('preview-meta')).toContainText('1 / 2');
-    const before = listCalls.count();
-
-    list = [];
-    events.deliver(
-      resourceChangedFrame({ resource: 'issue', op: 'updated', scopeType: 'PROJECT', scopeId: 1, ids: [1], actorId: 99, projectKey: PROJECT_KEY, issueNumber: 1 }),
-    );
-    await expect.poll(() => listCalls.count()).toBeGreaterThan(before);
-    // 스냅숏 1건 묶음 — 파일은 그대로, 순번·‹ › 는 없다. 찾을 수 없음 안내도 뜨지 않는다.
-    await expect(page.getByTestId('preview-meta')).not.toContainText('/ 2');
-    await expect(page.getByTestId('preview-body')).toContainText('KEEP-BODY');
-    await expect(page.getByRole('button', { name: '다음 파일' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '이전 파일' })).toHaveCount(0);
-    await expect(page.getByTestId('preview-not-found')).toHaveCount(0);
-    await expect(page).toHaveURL(/preview=file(%3A|:)7801/);
-  });
-
-  test('목록이 비는 재조회 뒤에도 뷰어가 다시 마운트되지 않아 확대 배율이 유지된다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    const img = createAttachment({ fileId: 7811, originalName: 'zoom.png', mimeType: 'image/png' });
-    await stubBundle(page, [img], []);
-    let list: IssueAttachment[] = [img];
-    const listCalls = trackRequests(page, 'GET', `/api/v1/projects/${PROJECT_KEY}/issues/1/attachments`);
-    await page.route(
-      (url) => url.pathname === `/api/v1/projects/${PROJECT_KEY}/issues/1/attachments`,
-      (route) =>
-        route.request().method() === 'GET'
-          ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(list) })
-          : route.fallback(),
-    );
-    await page.route(
-      (url) => url.pathname === `/api/v1/projects/${PROJECT_KEY}/issues/1/attachments/7811/content`,
-      (route) => route.fulfill({ status: 200, contentType: 'image/png', body: PNG }),
-    );
-    const events = await mockGatedEvents(page);
-    await page.goto(`/projects/${PROJECT_KEY}/issues/1`);
-    await page.getByRole('button', { name: 'zoom.png 미리보기' }).click();
-    await expect(page.getByTestId('preview-body').locator('img')).toBeVisible();
-    await page.getByRole('button', { name: '확대' }).click();
-    await page.getByRole('button', { name: '확대' }).click();
-    await expect(page.getByRole('button', { name: '맞춤' })).toHaveText('150%');
-    const before = listCalls.count();
-
-    // 마지막 첨부가 빠지는 재조회 — 목록 컴포넌트가 빈 분기로 바뀌어도 뷰어는 같은 자리에 남아야 한다.
-    list = [];
-    events.deliver(
-      resourceChangedFrame({ resource: 'issue', op: 'updated', scopeType: 'PROJECT', scopeId: 1, ids: [1], actorId: 99, projectKey: PROJECT_KEY, issueNumber: 1 }),
-    );
-    await expect.poll(() => listCalls.count()).toBeGreaterThan(before);
-    await expect(page.getByTestId('attachment-list')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '맞춤' })).toHaveText('150%');
-  });
-
-  // 안내 표시는 페이지 테스트가, 닫기(Esc)로 ?preview 를 지우는 것은 브라우저 history(useHistoryParam)라 여기서 본다.
-  test('삭제된 첨부 딥링크는 찾을 수 없음 안내를 보이고 닫으면 ?preview 가 지워진다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    await stubBundle(page, [createAttachment({ fileId: 7901, originalName: 'live.txt', mimeType: 'text/plain' })], []);
-    await page.goto(`/projects/${PROJECT_KEY}/issues/1?preview=file:999`);
-    await expect(page.getByTestId('preview-not-found')).toBeVisible();
-    await expect(page.getByTestId('attachment-viewer')).toHaveCount(0);
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('preview-not-found')).toHaveCount(0);
-    await expect(page).not.toHaveURL(/preview=/);
   });
 
   test('뷰어를 닫으면 연 첨부 버튼으로 포커스가 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {

@@ -1,8 +1,11 @@
 // WP-1868 회귀 테스트 — 이슈 챗 입력창은 전송이 끝나면 "보낸 첨부만" 초안에서 빼야 한다.
 // 전송이 대기 중인 동안 붙인 첨부까지 reset() 으로 지워지던 결함을 고정한다.
+// WP-2431: 빈/공백 입력 비활성(#197)·전송 직후 비움(#197 stale)·전송 실패 시 입력 보존·재시도(#123)·입력 중 onTyping 호출도 여기서 본다 —
+// E2E(chat.spec)에서 옮겼다. TipTap 입력은 jsdom 에서도 user.type 으로 된다(아래 기존 테스트가 이미 그렇게 쓴다).
 // 업로드(chatApi.uploadAttachments)는 모듈 mock 으로 대체하고, 개인 스페이스 조회 훅은 네트워크 없이 빈 결과로 끊는다.
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ComponentProps } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { chatApi } from '@/api/chat'
@@ -89,5 +92,84 @@ describe('ChatComposer 첨부 초안 정리', () => {
 
     await act(async () => { resolveSubmit() })
     expect(screen.getByLabelText('a.txt 첨부 제거')).toBeTruthy()
+  })
+})
+
+describe('ChatComposer 입력·전송 상태 (WP-2431, E2E 에서 이관)', () => {
+  const input = () => screen.getByTestId('chat-composer-input')
+  const submit = () => screen.getByTestId('chat-composer-submit')
+  /** 작성기를 띄우고 userEvent 를 돌려준다 — props 를 덮어 쓸 수 있다. */
+  function setup(props: Partial<ComponentProps<typeof ChatComposer>> = {}) {
+    renderWithProviders(<ChatComposer threadId={1} members={[]} onSubmit={vi.fn()} {...props} />)
+    return userEvent.setup()
+  }
+
+  // 회귀(#197) — 빈/공백 입력에서 보내기가 비활성이어야 하고, 눌러도 전송이 나가지 않는다.
+  it('빈·공백 입력이면 보내기가 비활성이고 눌러도 전송하지 않으며, 글자를 넣으면 활성이 된다', async () => {
+    const onSubmit = vi.fn(() => Promise.resolve())
+    const user = setup({ onSubmit })
+
+    expect(input()).toHaveAccessibleName('채팅 메시지 작성')
+    expect(submit()).toBeDisabled()
+
+    await user.type(input(), '   ')
+    expect(submit()).toBeDisabled()
+    await user.click(submit())
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    await user.type(input(), '안녕')
+    expect(submit()).toBeEnabled()
+    await user.click(submit())
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    // 앞 공백은 trim 되어 본문만 나간다.
+    expect(onSubmit).toHaveBeenCalledWith('안녕', [], [])
+  })
+
+  // 회귀(#197 재발) — clearContent(false) 면 isEmpty 가 직전 false 로 stale 이라 전송 뒤 빈 입력인데 보내기가 활성으로 남는다.
+  it('전송이 끝나면 입력이 비고 보내기가 다시 비활성이며, 다시 입력하면 활성이 된다', async () => {
+    const onSubmit = vi.fn(() => Promise.resolve())
+    const user = setup({ onSubmit })
+
+    await user.type(input(), '첫 메시지')
+    expect(submit()).toBeEnabled()
+    await user.click(submit())
+
+    await waitFor(() => expect(input()).toHaveTextContent(''))
+    await waitFor(() => expect(submit()).toBeDisabled())
+    // 비활성 버튼을 눌러도 추가 전송이 없다.
+    await user.click(submit())
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+
+    await user.type(input(), '두 번째')
+    expect(submit()).toBeEnabled()
+  })
+
+  // 회귀(#123) — 전송 실패면 입력이 비워지지 않고 그대로 다시 보낼 수 있어야 한다.
+  it('전송이 실패하면 입력 텍스트를 보존하고, 다시 보내 성공하면 비운다', async () => {
+    const onSubmit = vi.fn<(body: string) => Promise<void>>()
+      .mockRejectedValueOnce(new Error('서버 오류'))
+      .mockResolvedValue(undefined)
+    const user = setup({ onSubmit })
+
+    await user.type(input(), '전송실패될메시지XYZ')
+    await user.click(submit())
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    // 거절이 처리될 마이크로태스크를 비운 뒤에도 입력이 남고 보내기가 다시 활성이다.
+    await act(async () => {})
+    expect(input()).toHaveTextContent('전송실패될메시지XYZ')
+    await waitFor(() => expect(submit()).toBeEnabled())
+
+    await user.click(submit())
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2))
+    expect(onSubmit.mock.calls.map((c) => c[0])).toEqual(['전송실패될메시지XYZ', '전송실패될메시지XYZ'])
+    await waitFor(() => expect(input()).toHaveTextContent(''))
+  })
+
+  it('글자를 입력하면 onTyping 이 호출된다(typing 송신의 출발점)', async () => {
+    const onTyping = vi.fn()
+    const user = setup({ onTyping })
+    expect(onTyping).not.toHaveBeenCalled()
+    await user.type(input(), '타이핑')
+    expect(onTyping).toHaveBeenCalled()
   })
 })

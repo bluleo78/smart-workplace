@@ -1,6 +1,6 @@
 // 이슈 보드·목록의 검색·필터·카드 표시·빈 열·종료 이슈 숨김 — 페이지 테스트(WP-980).
 // 쿼리 파라미터·URL 동기화·배지/라벨 문구·조건부 렌더·생성 payload 는 브라우저 없이 판정되므로
-// e2e/pages/projects/board.spec.ts 에서 옮겼다. 드래그·호버·키보드 놓기 포커스(@input), 폭·스크롤·무한 스크롤(@layout),
+// e2e/pages/projects/board.spec.ts 에서 옮겼다(뷰 전환 버튼 호버 툴팁 포함). 드래그·카드 호버 스타일·키보드 놓기 포커스(@input), 폭·스크롤·무한 스크롤(@layout),
 // 보드 대표 진입(@wiring)은 E2E 에 남는다.
 // 화면 테스트(WP-1002) — 필터 바·뷰 전환·보드·만들기 대화상자가 한 화면이라 프로젝트 상세 화면만 renderProjectScreen 으로 띄운다(App·앱 셸 없이).
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -83,9 +83,13 @@ describe('목록 검색·필터·뷰 전환', () => {
     const { user, location } = open(`/projects/${KEY}`)
     await searchBox()
     const group = screen.getByRole('group', { name: '뷰 전환' })
-    // native title 대신 shadcn Tooltip — 툴팁 표시(호버)는 E2E(@input).
-    expect(within(group).getByRole('button', { name: '리스트' })).not.toHaveAttribute('title')
+    // native title 대신 shadcn Tooltip — 호버하면 TooltipContent 가 뜬다(리스트 버튼 대표).
+    const listButton = within(group).getByRole('button', { name: '리스트' })
+    expect(listButton).not.toHaveAttribute('title')
     expect(within(group).getByRole('button', { name: '보드' })).not.toHaveAttribute('title')
+    await user.hover(listButton)
+    expect(await screen.findByRole('tooltip', { name: '리스트' })).toBeInTheDocument()
+    await user.unhover(listButton)
 
     await user.click(within(group).getByRole('button', { name: '보드' }))
     await waitFor(() => expect(location()).toMatch(/view=board/))

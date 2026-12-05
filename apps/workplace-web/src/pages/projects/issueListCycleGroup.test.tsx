@@ -1,7 +1,8 @@
 // 이슈 목록 「사이클」 그룹(#878) — 화면 테스트(WP-980, WP-1002 에서 목록 화면(ProjectDetailPage)만 띄우게 바꿈).
 // 구간별 요청 파라미터, 접힘/펼침 지연 요청, 그룹 전환·저장 뷰 하위호환, M:N 중복 표시와 선택 공유·일괄 작업, 로딩·빈 구간 문구는
 // 브라우저 없이 판정되므로 e2e/pages/projects/issue-list-cycle-group.spec.ts 에서 옮겼다.
-// 기본 사이클 그룹 진입(@wiring)·스크롤해 체크해도 일괄 바가 보임(@layout)·구간 끝 자동 로드(@layout)는 E2E 에 남는다.
+// 기본 사이클 그룹 진입(@wiring — 구간 순서·행 표시)·스크롤해 체크해도 일괄 바가 보임(@layout)·구간 끝 자동 로드(@layout)는 E2E 에 남는다.
+// 구간 배지·D-N·기간·목표·진행률·건수·접힘 속성·그룹 메뉴 문구는 문구·속성이라 여기서 지킨다(WP-2431).
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -127,6 +128,40 @@ async function chooseGroup(user: ScreenUser, value: string) {
 }
 
 describe('이슈 목록 사이클 그룹 (#878)', () => {
+  test('구간 머리 — 진행 중 강조·배지·D-N(지난 사이클은 초과 경고색)·기간·목표·진행률·건수, 접힘 속성(aria-controls)·그룹 메뉴 문구', async () => {
+    await open()
+
+    // 완료 사이클 구간은 없고, 진행 중만 강조한다.
+    expect(screen.queryByTestId('list-cycle-section-cycle-5')).not.toBeInTheDocument()
+    expect(section('cycle-1')).toHaveAttribute('data-active', 'true')
+    expect(section('cycle-3')).not.toHaveAttribute('data-active', 'true')
+    expect(screen.getByTestId('list-cycle-badge-cycle-1')).toHaveTextContent(/^진행 중$/)
+    expect(screen.getByTestId('list-cycle-badge-cycle-3')).toHaveTextContent(/^예정$/)
+    // D-N(오늘 2026-09-30 기준 3일 남음) / 지난 사이클은 「N일 초과」 경고색 + 진행 중 D-N 은 스크린리더용 문장을 함께 준다.
+    expect(screen.getByTestId('list-cycle-remaining-cycle-1')).toHaveTextContent(/^D-3$/)
+    expect(screen.getByTestId('list-cycle-remaining-cycle-1')).toHaveAttribute('aria-label', '종료까지 3일')
+    expect(screen.getByTestId('list-cycle-remaining-cycle-2')).toHaveTextContent(/^2일 초과$/)
+    expect(screen.getByTestId('list-cycle-remaining-cycle-2')).toHaveClass('text-destructive')
+    expect(screen.getByTestId('list-cycle-period-cycle-1')).toHaveTextContent(/^2026-09-21 ~ 2026-10-03$/)
+    expect(screen.getByTestId('list-cycle-goal-cycle-1')).toHaveTextContent(/^결제 개편$/)
+    // 사이클 구간은 진행률, 백로그는 건수.
+    expect(within(section('cycle-1')).getByTestId('cycle-progress-1')).toHaveTextContent('1/3 완료')
+    expect(screen.getByTestId('list-cycle-count-backlog')).toHaveTextContent(/^1건$/)
+
+    // 진행 중·백로그는 펼침, 예정은 접힘 — 펼친 구간만 실재하는 본문 id 를 aria-controls 로 가리키고 접힌 구간은 아무것도 가리키지 않는다.
+    expect(within(section('cycle-1')).getByTestId('issue-row-12')).toBeInTheDocument()
+    expect(within(section('backlog')).getByTestId('issue-row-41')).toBeInTheDocument()
+    const toggle1 = screen.getByTestId('list-cycle-toggle-cycle-1')
+    expect(toggle1).toHaveAttribute('aria-expanded', 'true')
+    const controls = toggle1.getAttribute('aria-controls')
+    expect(controls).toBeTruthy()
+    expect(document.getElementById(controls!)).toHaveAttribute('data-testid', 'list-cycle-body-cycle-1')
+    expect(screen.getByTestId('list-cycle-toggle-cycle-3')).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByTestId('list-cycle-toggle-cycle-3')).not.toHaveAttribute('aria-controls')
+    // 그룹 메뉴 표시도 사이클.
+    expect(screen.getByTestId('group-by-trigger')).toHaveTextContent('사이클')
+  })
+
   test('구간별 요청 파라미터 — 사이클 구간은 종료 이슈 포함, 백로그는 cycle=null + 미종료 스코프', async () => {
     // WP-1929 — 사이클 응답을 게이트로 묶어 두고, 판정 전에 평면 프리페치가 이미 나가는지 먼저 고정한다.
     // 게이트 해제 전 단언이 없으면 「목록이 필터 메타데이터를 기다렸다가 발사하는」 회귀(바로잡은 그 버그)가 통과해 버린다.

@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { renderWithProviders } from '@/test/renderWithProviders';
@@ -54,4 +54,16 @@ it('SUBTASK 카드는 키 옆에 └ 부모 키를 보이고 부모 칩은 따�
   expect(screen.getByTestId('issue-card-12-parent')).toHaveTextContent('└ WP-7');
   // 부모 칩(에픽 배지)은 비SUBTASK 카드만 — SUBTASK 는 └ 키로 부모를 알린다.
   expect(screen.queryByTestId('issue-card-12-epic')).not.toBeInTheDocument();
+});
+
+// #234(E2E 에서 이관) — 우선순위 막대는 이름(우선순위 높음)을 가진 그림이고, 카드 전면 링크(상세 보기)가 담당자 자리까지 덮는다.
+it('우선순위 막대는 「우선순위 높음」 이름을 갖고, 담당자 영역이 전면 상세 링크 아래에 있다', () => {
+  const issue = createIssue({ number: 7, title: '로그인 버그', status: 'IN_PROGRESS', priority: 'HIGH' });
+
+  renderWithProviders(<IssueCard projectKey="WP" issue={issue} />);
+
+  const card = screen.getByTestId('issue-card-7');
+  expect(within(card).getByLabelText('우선순위 높음')).toBeInTheDocument();
+  // 담당자 자리를 눌러도 상세로 가는 것은 덮개 링크 덕이다 — 링크가 상세 주소를 가리킨다(좌표 클릭은 E2E 의 에픽 배지 케이스가 본다).
+  expect(within(card).getByRole('link', { name: /상세 보기/ })).toHaveAttribute('href', '/projects/WP/issues/7');
 });

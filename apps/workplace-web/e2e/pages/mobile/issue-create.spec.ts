@@ -1,15 +1,15 @@
 // 모바일 이슈 생성(WP-196) — 전체 화면 시트, 헤더 [취소·새 이슈·생성], 제목 → 설명(자동 확장), 칩 줄은 키보드 바로 위, 작성 중 닫기 확인.
-// 브라우저가 있어야 판정되는 것만 남긴다 — 시트 크기·자라는 입력칸·칩 줄 스크롤(@layout), IME·포커스 복귀·스와이프(@input),
-// 시스템 back·히스토리 표식(@platform), 대표 생성 흐름 1건(@wiring). 설명 상한 오류·버림 확인·칩 속성 payload·하위 태스크 전환·
-// ✦ AI 제안·개인 프로젝트 칩 구성은 페이지 테스트 src/pages/mobile/issueCreate.test.tsx 가 지킨다(WP-981).
+// 브라우저가 있어야 판정되는 것만 남긴다 — 시트 크기·자라는 입력칸·칩 줄 스크롤(@layout), 칩 시트 포커스 복귀·확인창 퇴장 중 포커스·스와이프(@input),
+// 대표 생성 흐름 1건(@wiring). 설명 상한 오류·버림 확인·칩 속성 payload·하위 태스크 전환·✦ AI 제안·개인 프로젝트 칩 구성,
+// 제목 Enter 의 한글 IME(WP-331)·시스템 back 으로 닫기·히스토리 표식(WP-222)·키보드로 연 시트의 포커스 복귀(WP-1432)·⋯ 시트 포커스 복귀는
+// 페이지 테스트 src/pages/mobile/issueCreate.test.tsx 가 지킨다(WP-981·WP-2431).
 import type { Page } from '@playwright/test';
 
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory';
 import { makeEpicType, systemTypes } from '../../factories/issueType.factory';
 import { createProject } from '../../factories/project.factory';
-import { pressEnterAfterComposition, pressMacChromeImeEnter } from '../../fixtures/ime';
 import { installFakeViewport, setKeyboard } from '../../fixtures/keyboard';
-import { expect, expectNoHorizontalOverflow, historyMarks, stubChat, test } from '../../fixtures/mobile.fixture';
+import { expect, expectNoHorizontalOverflow, stubChat, test } from '../../fixtures/mobile.fixture';
 import { expectScheduleChipGrid } from '../../fixtures/layout';
 import { solidPng } from '../../fixtures/png';
 import { trackRequests } from '../../fixtures/requests';
@@ -114,94 +114,6 @@ test.describe('생성 시트', () => {
     expect(await title.inputValue()).not.toContain('\n');
   });
 
-  test('한글 IME — 조합 Enter 와 확정 직후 꼬리 Enter 로는 설명으로 넘어가지 않고, 다음 Enter 에 이동(WP-331)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await mockCreate(page);
-    await openSheet(page);
-    const title = page.getByTestId('issue-create-title');
-    await title.fill('결제 오류');
-    await pressMacChromeImeEnter(title, '류');
-    // 마지막 글자 확정만 — 제목 칸에 머물고 개행도 들어가지 않는다.
-    await expect(title).toBeFocused();
-    await expect(title).toHaveValue('결제 오류');
-    await page.keyboard.press('Enter');
-    await expect(page.getByTestId('issue-create-body')).toBeFocused();
-  });
-
-  test('모바일 키보드처럼 조합을 끝내며 Enter 를 한 번만 보내면 바로 설명으로 이동(WP-331 회귀 방지)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await mockCreate(page);
-    await openSheet(page);
-    const title = page.getByTestId('issue-create-title');
-    await title.fill('결제 오류');
-    await pressEnterAfterComposition(title, '류');
-    await expect(page.getByTestId('issue-create-body')).toBeFocused();
-    await expect(title).toHaveValue('결제 오류');
-  });
-
-  test('빈 시트에서 시스템 back 하면 시트만 닫히고 페이지는 그대로(WP-222)', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    await mockCreate(page);
-    const sheet = await openSheet(page);
-    await page.goBack();
-    await expect(sheet).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`/projects/${KEY}/issues$`));
-    await expect(page.getByTestId('mobile-new-issue')).toBeVisible();
-  });
-
-  test('내용이 있으면 back 은 버림 확인 — 계속 작성 후 다시 back, 버리기로 닫힘(WP-222)', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    await mockCreate(page);
-    const sheet = await openSheet(page);
-    const title = page.getByTestId('issue-create-title');
-    await title.fill('작성 중');
-    await page.goBack();
-    const dlg = page.getByTestId('issue-create-discard-dialog');
-    await expect(dlg).toBeVisible();
-    await expect(sheet).toBeVisible();
-    await page.getByTestId('issue-create-discard-keep').click();
-    await expect(dlg).toBeHidden();
-    await expect(sheet).toBeVisible();
-    await expect(title).toHaveValue('작성 중');
-    await page.goBack();
-    await expect(dlg).toBeVisible();
-    await page.getByTestId('issue-create-discard-confirm').click();
-    await expect(dlg).toBeHidden();
-    await expect(sheet).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`/projects/${KEY}/issues$`));
-  });
-
-  test('취소로 닫은 뒤엔 표식이 남지 않아 back 한 번에 이전 페이지로 간다(WP-222)', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    await mockCreate(page);
-    await page.goto('/');
-    const sheet = await openSheet(page);
-    // 시트가 열린 동안엔 표식이 있어야 아래 「남지 않음」 단언이 의미가 있다.
-    await expect.poll(() => historyMarks(page)).toContain('issueCreate');
-    await page.getByTestId('issue-create-cancel').click();
-    await expect(sheet).toHaveCount(0);
-    await expect.poll(() => historyMarks(page)).not.toContain('issueCreate');
-    await page.goBack();
-    await expect(page).not.toHaveURL(new RegExp(`/projects/${KEY}`));
-  });
-
-  // WP-1432 — 헤더 「새 이슈」는 상태로 시트를 열어(DialogTrigger 없음) Radix 가 닫을 때 돌려줄 곳을 몰라 포커스가 body 로 빠졌다.
-  test('375px 에서 키보드로 연 빈 시트를 Esc·뒤로 가기로 닫으면 포커스가 「새 이슈」로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await page.setViewportSize({ width: 375, height: 812 });
-    await mockCreate(page);
-    await page.goto(`/projects/${KEY}`);
-    const button = page.getByTestId('mobile-new-issue');
-    const sheet = page.getByTestId('issue-create-sheet');
-
-    await button.focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByTestId('issue-create-title')).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(sheet).toHaveCount(0);
-    await expect(button).toBeFocused();
-
-    await page.keyboard.press('Enter');
-    await expect(page.getByTestId('issue-create-title')).toBeFocused();
-    await page.goBack();
-    await expect(sheet).toHaveCount(0);
-    await expect(button).toBeFocused();
-  });
-
   // 내용이 있으면 Esc 는 버림 확인을 거친다 — 확인창(퇴장 애니메이션 200ms)의 「버리기」가 포커스를 쥔 채 시트가 닫혀도 「새 이슈」로 돌아와야 한다.
   test('375px 에서 제목을 쓰고 Esc → 「버리기」로 닫아도 포커스가 「새 이슈」로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
@@ -285,7 +197,7 @@ test.describe('생성 칩 줄', () => {
   });
 
   test('칩 탭 → 키보드 내림(포커스 해제) → 시트 → 선택 후 제목 칸 포커스 복귀', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    const posts = await mockCreate(page);
+    await mockCreate(page);
     await openSheet(page);
     const title = page.getByTestId('issue-create-title');
     await title.fill('우선순위 높은 이슈');
@@ -297,23 +209,6 @@ test.describe('생성 칩 줄', () => {
     await expect(page.getByTestId('create-priority-sheet')).toHaveCount(0);
     await expect(title).toBeFocused();
     await expect(page.getByTestId('create-chip-priority')).toContainText('높음');
-    await page.getByTestId('issue-create-submit').click();
-    await expect.poll(posts.count).toBe(1);
-    expect(posts.bodies<Record<string, unknown>>()[0]).toMatchObject({ priority: 'HIGH' });
-  });
-
-  test('⋯ 시트를 액션 없이 닫으면 제목 칸으로 포커스 복귀', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await mockCreate(page);
-    await openSheet(page);
-    const title = page.getByTestId('issue-create-title');
-    await title.fill('제목');
-    await page.getByTestId('create-chip-more').click();
-    await expect(page.getByTestId('create-more-sheet')).toBeVisible();
-    await expect(title).not.toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('create-more-sheet')).toHaveCount(0);
-    await expect(title).toBeFocused();
-    await expect(page.getByTestId('issue-create-sheet')).toBeVisible();
   });
 
   test('칩 위에서 시작한 가로 스와이프는 제목 포커스를 빼앗지 않고, 이후 칩 탭은 정상 복귀', { tag: '@input' }, async ({ authenticatedPage: page }) => {
