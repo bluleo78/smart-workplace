@@ -19,6 +19,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAccessibleSavedViews } from '@/hooks/queries/useSavedViews'
+import { showsLoadError } from '@/lib/queryFailure'
 import type { DashboardWidgetConfig } from '@/types/dashboard'
 import type { AccessibleSavedView } from '@/types/savedView'
 
@@ -68,7 +69,12 @@ export function WidgetSettingsPopover({
   // 저장한 뷰 필드가 있는 위젯만, 설정을 여는 동안에만 볼 수 있는 뷰 목록을 받는다(기본 모드 위젯은 대시보드 로드 때 요청 없음).
   // 표시 이름 자동 채움(apply·handleViewChange)은 열려 있는 동안에만 일어나므로 닫힌 때 목록이 없어도 된다.
   const hasSavedViewField = catalogDef.fields.some((f) => f.kind === 'savedView')
-  const savedViews = useAccessibleSavedViews(hasSavedViewField && open).data
+  const savedViewsQuery = useAccessibleSavedViews(hasSavedViewField && open)
+  const savedViews = savedViewsQuery.data
+  // 목록을 받는 중에만 고르기를 막는다 — 실패하면 막지 않아 「없음 — 내 이슈」로 되돌릴 수 있게 한다.
+  const savedViewsLoading = savedViewsQuery.isPending && !showsLoadError(savedViewsQuery)
+  // 목록이 없을 때 현재 값 자리에 보일 문구(받는 중 / 실패).
+  const noListLabel = savedViewsLoading ? '불러오는 중…' : '목록을 불러오지 못함'
   // 볼 수 있는 뷰 중 id 로 찾고, 표시 이름 자동 채움에 쓰는 라벨(상한 40자)을 만든다.
   const findView = (id: unknown) => savedViews?.find((v) => String(v.id) === String(id))
   const viewLabel = (v: AccessibleSavedView) => v.name.slice(0, WIDGET_LABEL_MAX_LENGTH)
@@ -139,6 +145,9 @@ export function WidgetSettingsPopover({
                   <Select
                     value={values[field.key] ? String(values[field.key]) : NO_VIEW}
                     onValueChange={(v) => handleViewChange(field.key, v)}
+                    // 목록이 오기 전에는 고를 수 없게 한다 — 이전 뷰를 못 찾으면 자동으로 채운 라벨인지 가를 수 없어
+                    // 옛 뷰 이름이 라벨로 남는다(WP-2319 리뷰 후속).
+                    disabled={savedViewsLoading}
                   >
                     <SelectTrigger
                       id={`widget-field-${cfg.id}-${field.key}`}
@@ -156,7 +165,7 @@ export function WidgetSettingsPopover({
                       {/* 저장된 뷰가 지워졌거나 공유가 풀려 목록에 없으면 현재 값을 보이게만 둔다. */}
                       {values[field.key] != null && (!savedViews || !findView(values[field.key])) && (
                         <SelectItem value={String(values[field.key])} disabled>
-                          {savedViews ? '뷰를 찾을 수 없음' : '불러오는 중…'}
+                          {savedViews ? '뷰를 찾을 수 없음' : noListLabel}
                         </SelectItem>
                       )}
                     </SelectContent>

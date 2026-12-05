@@ -65,12 +65,15 @@ export function useSavedViewIssues(view: AccessibleSavedView | undefined, size =
   const allHidden = projectKeys.length === 0 && hiddenKeys.length > 0
   const needsOptions = needsFilterOptions(names)
   const filterOptions = useIssueFilterOptions(projectKeys, isAllView && !allHidden && needsOptions && projects.data != null)
+  // 선택지 쿼리도 keepPreviousData 라, 다른 「모든 이슈」 뷰로 바꾸면 새 프로젝트 선택지가 오기 전까지 이전 뷰의 선택지를 준다.
+  // 그것으로 이름을 풀면 잘못된(또는 빈) 검색이 돌므로 자리표시 데이터는 아직 없는 것으로 본다(WP-2319 리뷰 후속).
+  const optionsData = filterOptions.isPlaceholderData ? undefined : filterOptions.data
   const allSearch = useAllIssuesSearchKeepingPrevious(
     projectKeys,
     filters,
     null,
     names,
-    filterOptions.data,
+    optionsData,
     size,
     isAllView && !allHidden && projects.data != null,
   )
@@ -93,7 +96,7 @@ export function useSavedViewIssues(view: AccessibleSavedView | undefined, size =
 
   const failedQueries = [projects, ...(needsOptions ? [filterOptions] : []), allSearch].filter((q) => showsLoadError(q))
   // 프로젝트 목록·선택지를 기다리는 동안에도 로딩으로 본다 — 검색이 enabled 가 아니면 isLoading 이 거짓이라 빈 상태가 번쩍인다.
-  const waiting = projects.data == null || (needsOptions && filterOptions.data == null)
+  const waiting = projects.data == null || (needsOptions && optionsData == null)
   return {
     items: allSearch.data?.pages[0]?.items,
     hasMore: allSearch.data?.pages[0]?.hasMore === true,

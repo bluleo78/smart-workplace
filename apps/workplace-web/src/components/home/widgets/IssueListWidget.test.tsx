@@ -1,9 +1,11 @@
 // 홈 「이슈」 위젯 — 끝난 이슈 제목의 흐림·삭선 표시(WP-2101). previewData 로 그려 조회 없이 클래스만 본다.
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
 import { expect, test } from 'vitest'
 
+import { gate } from '@/test/loadErrorRetry'
+import { nextFrames } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 import type { IssueSearchResponse } from '@/types/issue'
 import type { AccessibleSavedView } from '@/types/savedView'
@@ -212,4 +214,59 @@ test('모든 이슈 뷰를 바꾸면 이전 뷰의 행을 새 뷰 결과로 보�
   // 새 결과가 오기 전에는 이전 뷰의 행이 남지 않는다.
   expect(screen.queryByText('첫째 뷰 이슈')).not.toBeInTheDocument()
   expect(await screen.findByText('둘째 뷰 이슈')).toBeInTheDocument()
+})
+
+test('모든 이슈 뷰를 바꾸면 새 뷰의 선택지가 오기 전에는 이전 뷰의 선택지로 이름을 풀어 검색하지 않는다', async () => {
+  const views = [
+    view({ id: 7, name: '첫째', query: 'project=CLA&label=bug' }),
+    view({ id: 8, name: '둘째', query: 'project=XYZ&label=defect' }),
+  ]
+  // XYZ 선택지 응답을 우리가 풀 때까지 붙잡는다.
+  const { promise: optionsGate, release } = gate()
+  let released = false
+  let xyzOptionsAsked = false
+  const xyzSearches: { url: URL; afterRelease: boolean }[] = []
+  const handlers = [
+    http.get(`${API}/me/saved-views/accessible`, () => HttpResponse.json(views)),
+    http.get(`${API}/projects`, () => HttpResponse.json(projectsPage(['CLA', 'XYZ']))),
+    http.get(`${API}/me/issue-filter-options`, async ({ request }) => {
+      if (new URL(request.url).searchParams.get('project') === 'XYZ') {
+        xyzOptionsAsked = true
+        await optionsGate
+        return HttpResponse.json({ labels: [{ name: 'Defect', colorToken: null }], statuses: [], types: [], members: [] })
+      }
+      return HttpResponse.json({ labels: [{ name: 'Bug', colorToken: null }], statuses: [], types: [], members: [] })
+    }),
+    http.get(`${API}/me/issues`, ({ request }) => {
+      const url = new URL(request.url)
+      if (url.searchParams.get('project') === 'XYZ') {
+        xyzSearches.push({ url, afterRelease: released })
+        return HttpResponse.json({ ...one, items: [{ ...one.items[0], title: '둘째 뷰 이슈' }] })
+      }
+      return HttpResponse.json({ ...one, items: [{ ...one.items[0], title: '첫째 뷰 이슈' }] })
+    }),
+  ]
+  function Harness() {
+    const [id, setId] = useState(7)
+    return (
+      <>
+        <button type="button" onClick={() => setId(8)}>뷰 바꾸기</button>
+        <IssueListWidget params={{ savedViewId: id }} />
+      </>
+    )
+  }
+  const { user } = renderScreen(<Harness />, { handlers })
+  expect(await screen.findByText('첫째 뷰 이슈')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '뷰 바꾸기' }))
+  // XYZ 선택지 요청이 실제로 나간 뒤(새 뷰로 넘어간 뒤)에도 검색이 없어야 한다 — 고정 대기 대신 이 신호를 기다린다.
+  // 이전 선택지(Bug)로 풀린 검색은 선택지 요청과 같은 렌더에서 나가므로 여기서 잡힌다.
+  await waitFor(() => expect(xyzOptionsAsked).toBe(true))
+  await nextFrames()
+  expect(xyzSearches).toHaveLength(0)
+  released = true
+  release()
+  expect(await screen.findByText('둘째 뷰 이슈')).toBeInTheDocument()
+  // 새 선택지가 온 뒤의 검색만 나가고, 이름은 새 선택지 표기(Defect)로 풀린다.
+  expect(xyzSearches.every((s) => s.afterRelease)).toBe(true)
+  expect(xyzSearches.every((s) => s.url.searchParams.get('label') === 'Defect')).toBe(true)
 })
