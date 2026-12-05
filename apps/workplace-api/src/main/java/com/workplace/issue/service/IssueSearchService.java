@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -106,6 +107,10 @@ public class IssueSearchService {
   /** 오래 멈춤 기준 시각(지금 − 7일)을 정하는 시계 — 개요와 같은 「지금」 기준(WP-1478). */
   private final Clock clock = Clock.systemUTC();
 
+  /** 횡단 그룹 총계가 받는 groupBy(WP-2317) — Set.of 는 contains(null) 이 NPE 라 호출부가 null 을 먼저 거른다. */
+  private static final Set<String> MINE_COUNTABLE_GROUPS =
+      Set.of("project", "status", "priority", "assignee");
+
   /** 그룹별 총계를 낼 수 있는 기준(WP-472) — 에픽·사이클 그룹은 구간별로 따로 불러오거나 필터가 없어 대상이 아니다. */
   private static final java.util.Set<String> COUNTABLE_GROUPS =
       java.util.Set.of("status", "statusId", "priority", "assignee", "reporter");
@@ -140,12 +145,18 @@ public class IssueSearchService {
    */
   public IssueGroupCountsResponse groupCountsMine(Long callerId, Map<String, String> params) {
     String groupBy = params.get("groupBy");
-    if (!"project".equals(groupBy)) {
-      throw new InvalidIssueFilterException("groupBy", "groupBy 는 project 여야 합니다");
+    // WP-2317: project(WP-2316)에 더해 status(이름으로 합침)·priority·assignee 를 센다. 그 밖은 400.
+    if (groupBy == null || !MINE_COUNTABLE_GROUPS.contains(groupBy)) {
+      throw new InvalidIssueFilterException(
+          "groupBy", "groupBy 는 project·status·priority·assignee 중 하나여야 합니다");
     }
     IssueSearchQuery query = parse(callerId, null, params);
+    var counts =
+        "project".equals(groupBy)
+            ? issueRepository.countMemberOfByProject(callerId, query)
+            : issueRepository.countMemberOfGrouped(callerId, query, groupBy);
     var groups =
-        issueRepository.countMemberOfByProject(callerId, query).entrySet().stream()
+        counts.entrySet().stream()
             .map(e -> new IssueGroupCountsResponse.GroupCount(e.getKey(), e.getValue()))
             .toList();
     return new IssueGroupCountsResponse(groupBy, groups);

@@ -386,3 +386,32 @@ describe('groupIssues - project (모든 이슈, WP-2316)', () => {
     expect(groups.map((g) => g.label)).toEqual(['알파 AAA', 'CCC']);
   });
 });
+
+// WP-2317 — 「모든 이슈」 상태 묶음은 상태 이름으로(프로젝트마다 id 가 다른 같은 이름 상태가 한 묶음).
+describe('groupIssues - status 이름 묶음 (모든 이슈, WP-2317)', () => {
+  const st = (id: number, statusId: number, statusName: string) => mk({ id, number: id, statusId, statusName });
+  const shape = (issues: IssueResponse[]) => groupIssues(issues, 'status', [], undefined, true).map((g) => [g.key, g.label, g.issues.map((i) => i.id)]);
+
+  it('다른 프로젝트의 같은 이름(대소문자 무시) 상태를 한 묶음으로 묶고 머리 key 는 이름 키다', () => {
+    expect(shape([st(1, 10, 'In Progress'), st(2, 20, 'in progress'), st(3, 21, '완료')])).toEqual([
+      ['in progress', 'In Progress', [1, 2]],
+      ['완료', '완료', [3]],
+    ]);
+  });
+
+  it('다음 쪽 행이 붙어도 앞 묶음 순서가 그대로다', () => {
+    const page1 = [st(1, 10, 'Todo'), st(2, 11, 'Doing')];
+    const page2 = [st(3, 20, 'Doing'), st(4, 21, 'Done')];
+    const before = shape(page1).map(([k]) => k);
+    const after = shape([...page1, ...page2]);
+    expect(after.map(([k]) => k).slice(0, before.length)).toEqual(before);
+    expect(after[1][2]).toEqual([2, 3]);
+  });
+
+  it('group-counts(키 = 이름)가 묶음 key 와 맞는다', () => {
+    const counts = groupCountsByKey({ groupBy: 'status', groups: [{ key: 'In Progress', count: 7 }] }, true);
+    expect(counts.get('in progress')).toBe(7);
+    // 프로젝트 화면(범주 키)은 그대로다.
+    expect(groupCountsByKey({ groupBy: 'status', groups: [{ key: 'TODO', count: 1 }] }).get('TODO')).toBe(1);
+  });
+});

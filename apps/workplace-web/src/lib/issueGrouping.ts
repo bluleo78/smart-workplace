@@ -138,8 +138,11 @@ export function groupIssues(
   statuses?: readonly ProjectStatus[],
   // 프로젝트 키 → 이름(「모든 이슈」의 project 그룹 머리용, WP-2316) — 다른 그룹 기준에서는 쓰지 않는다.
   projectNames?: ReadonlyMap<string, string>,
+  // 「모든 이슈」(WP-2317) — 상태 그룹을 프로젝트 상태 id 가 아니라 상태 이름으로 묶는다(프로젝트마다 id 가 다른 같은 이름 상태를 한 묶음으로).
+  statusByName = false,
 ): IssueGroup[] {
   if (groupBy === 'project') return groupByProject(issues, projectNames);
+  if (groupBy === 'status' && statusByName) return groupByStatusName(issues);
   if (groupBy === 'status' && statuses) return groupByProjectStatus(issues, statuses);
   if (groupBy === 'status') {
     return STATUS_ORDER.map((s) => ({
@@ -259,6 +262,34 @@ function groupByProject(issues: IssueResponse[], projectNames?: ReadonlyMap<stri
 }
 
 /**
+ * 상태 이름 버킷 비교 키(WP-2317) — 서버 statusNameKey(공백 정리 후 소문자)와 같은 규칙. group-counts 의 키와 묶음 key 가 이 값으로 맞는다.
+ */
+export function statusNameKey(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * 상태 이름별 버킷(WP-2317 「모든 이슈」) — 같은 이름(대소문자 무시) 상태는 프로젝트가 달라도 한 묶음. 불러온 행이 있는 이름만 묶음이 생기고
+ * 순서는 행이 처음 나온 순서다 — 서버가 statusName 정렬(범주 → 소문자 이름)로 주므로 다음 쪽 행은 마지막 묶음에 이어지거나 뒤에 새 묶음을 붙일 뿐
+ * 앞 묶음 순서를 바꾸지 않는다. 머리 표기는 서버 총계의 대표 표기와 같게 문자열 순으로 가장 앞선 표기를 쓴다.
+ */
+function groupByStatusName(issues: IssueResponse[]): IssueGroup[] {
+  const buckets = new Map<string, IssueGroup>();
+  for (const it of issues) {
+    const key = statusNameKey(it.statusName);
+    let g = buckets.get(key);
+    if (!g) {
+      g = { key, label: it.statusName, issues: [] };
+      buckets.set(key, g);
+    } else if (it.statusName < g.label) {
+      g.label = it.statusName;
+    }
+    g.issues.push(it);
+  }
+  return [...buckets.values()];
+}
+
+/**
  * 프로젝트 상태별 버킷(WP-808) — 받은 상태 목록 순서(서버 표시 순서: 범주 → position)대로 빈 버킷까지 만든다.
  * 목록에 없는 statusId(방금 추가돼 상태 목록 캐시가 아직 옛것 등)는 행을 잃지 않게 이슈의 statusName 으로 버킷을 뒤에 덧붙인다.
  */
@@ -290,13 +321,14 @@ const USER_GROUP_KEYS = {
  * 서버 그룹 총계(WP-472)를 groupIssues 의 그룹 key 로 옮긴 맵 — 헤더가 「불러온 행 수」 대신 정확한 수를 쓴다.
  * 상태(범주 또는 statusId, WP-808)·우선순위는 값 그대로, 담당자는 `u-{id}`, 담당자 없음(null)은 `unassigned`, 보고자는 `r-{id}`, 보고자 없음(null)은 `system`.
  */
-export function groupCountsByKey(res: IssueGroupCountsResponse | undefined): ReadonlyMap<string, number> {
+export function groupCountsByKey(res: IssueGroupCountsResponse | undefined, statusByName = false): ReadonlyMap<string, number> {
   const out = new Map<string, number>();
   for (const g of res?.groups ?? []) {
     const by = res!.groupBy;
     const userKeys = by === 'assignee' || by === 'reporter' ? USER_GROUP_KEYS[by] : undefined;
     const key = userKeys ? (g.key == null ? userKeys.none : `${userKeys.prefix}${g.key}`) : (g.key ?? '');
-    out.set(key, g.count);
+    // 모든 이슈의 상태 총계(WP-2317)는 키가 상태 이름(대표 표기)이라 묶음 key(statusNameKey)로 옮긴다.
+    out.set(statusByName && by === 'status' ? statusNameKey(key) : key, g.count);
   }
   return out;
 }

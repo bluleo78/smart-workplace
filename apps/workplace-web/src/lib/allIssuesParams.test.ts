@@ -2,8 +2,17 @@
 import { describe, expect, test } from 'vitest'
 
 import { issueFilterParams } from '../api/issues'
+import type { IssueFilterOptions } from '../types/issue'
 import type { ProjectResponse } from '../types/project'
-import { allIssuesServerParams, listScopeProjects, parseProjectKeys, withProjectKeys } from './allIssuesParams'
+import {
+  allIssuesServerParams,
+  listScopeProjects,
+  needsFilterOptions,
+  parseNameFilters,
+  parseProjectKeys,
+  withNameFilters,
+  withProjectKeys,
+} from './allIssuesParams'
 import { parseFilters, withDefaultIssueScope } from './issueFilters'
 
 describe('parseProjectKeys', () => {
@@ -82,5 +91,110 @@ describe('listScopeProjects', () => {
   test('구버전 서버(viewerRole 없음)는 viewerIsMember 로 판정한다', () => {
     const list = [mk('A', {}), mk('B', { viewerIsMember: false })]
     expect(listScopeProjects(list, []).map((p) => p.key)).toEqual(['A'])
+  })
+})
+
+// WP-2317 — 이름 필터 주소 왕복·서버 파라미터.
+describe('parseNameFilters / withNameFilters (WP-2317)', () => {
+  test('CSV·반복 파라미터를 trim·빈 값·중복 제거로 읽고 대소문자는 보존한다', () => {
+    const f = parseNameFilters(new URLSearchParams('label=Bug, ,Bug&label=UX&type=Task,Epic,Task&statusName=진행 중,'))
+    expect(f).toEqual({ labels: ['Bug', 'UX'], types: ['Task', 'Epic'], statuses: ['진행 중'] })
+  })
+  test('왕복 — label 은 이름마다 파라미터, 빈 목록이면 지운다', () => {
+    const base = new URLSearchParams('label=old&type=x&statusName=y&priority=HIGH')
+    const next = withNameFilters(base, { labels: ['a', 'b'], types: [], statuses: ['진행 중'] })
+    expect(next.getAll('label')).toEqual(['a', 'b'])
+    expect(next.has('type')).toBe(false)
+    expect(next.get('statusName')).toBe('진행 중')
+    expect(next.get('priority')).toBe('HIGH')
+    expect(parseNameFilters(next)).toEqual({ labels: ['a', 'b'], types: [], statuses: ['진행 중'] })
+    expect(base.get('type')).toBe('x')
+  })
+  test('숫자만인 label·type 토큰(id 필터)은 이름으로 읽지 않는다', () => {
+    const f = parseNameFilters(new URLSearchParams('label=12,버그&type=7'))
+    expect(f).toEqual({ labels: ['버그'], types: [], statuses: [] })
+    expect(needsFilterOptions(parseNameFilters(new URLSearchParams('label=12&type=3,4')))).toBe(false)
+  })
+  test('withNameFilters 는 기존 id 토큰을 지키며 이름만 바꾼다', () => {
+    const next = withNameFilters(new URLSearchParams('label=12&type=7'), { labels: ['버그'], types: ['Task'], statuses: [] })
+    expect(next.getAll('label')).toEqual(['12', '버그'])
+    expect(next.get('type')).toBe('7,Task')
+    const cleared = withNameFilters(next, { labels: [], types: [], statuses: [] })
+    expect(cleared.getAll('label')).toEqual(['12'])
+    expect(cleared.get('type')).toBe('7')
+  })
+  test('needsFilterOptions', () => {
+    expect(needsFilterOptions({ labels: [], types: [], statuses: [] })).toBe(false)
+    expect(needsFilterOptions({ labels: [], types: ['Task'], statuses: [] })).toBe(true)
+  })
+})
+
+describe('allIssuesServerParams - 이름 필터·그룹 접두 (WP-2317)', () => {
+  const filters = parseFilters(new URLSearchParams(''))
+  const none = { labels: [], types: [], statuses: [] }
+  const options: IssueFilterOptions = {
+    labels: [{ name: 'Bug', colorToken: null }, { name: 'UX', colorToken: null }],
+    statuses: [{ name: 'In Progress', category: 'IN_PROGRESS' }],
+    types: [{ name: 'Task', icon: null, colorToken: null, system: true }],
+    members: [],
+  }
+  test('선택지에 없는 이름은 빠지고 대소문자 다른 이름은 선택지 표기로 보낸다', () => {
+    const p = allIssuesServerParams([], filters, null, { labels: ['bug', 'ghost'], types: ['TASK', 'nope'], statuses: ['in progress'] }, options)
+    expect(p.getAll('label')).toEqual(['Bug'])
+    expect(p.get('type')).toBe('Task')
+    expect(p.get('statusName')).toBe('In Progress')
+  })
+  test('숫자만인 이름·쉼표 든 이름은 보내지 않는다', () => {
+    const opts = { ...options, labels: [...options.labels, { name: '123', colorToken: null }, { name: 'a,b', colorToken: null }] }
+    const p = allIssuesServerParams([], filters, null, { labels: ['123', 'a,b'], types: [], statuses: [] }, opts)
+    expect(p.has('label')).toBe(false)
+  })
+  test('라벨 둘이면 label 파라미터 하나에 CSV(AND)', () => {
+    const p = allIssuesServerParams([], filters, null, { labels: ['Bug', 'UX'], types: [], statuses: [] }, options)
+    expect(p.getAll('label')).toEqual(['Bug,UX'])
+  })
+  test('주소의 id 토큰과 이름 라벨을 한 label 값으로 합친다', () => {
+    const p = allIssuesServerParams([], { ...filters, labelIds: [12] }, null, { labels: ['Bug'], types: [], statuses: [] }, options)
+    expect(p.getAll('label')).toEqual(['12,Bug'])
+  })
+  test('유형 이름을 고르면 에픽 기본 제외를 푼다 — 「에픽」을 골라도 0건이 되지 않게', () => {
+    const opts = { ...options, types: [...options.types, { name: '에픽', icon: null, colorToken: null, system: true }] }
+    expect(allIssuesServerParams([], filters, null, none, opts).get('excludeEpics')).toBe('true')
+    const p = allIssuesServerParams([], filters, null, { ...none, types: ['에픽'] }, opts)
+    expect(p.get('type')).toBe('에픽')
+    expect(p.get('excludeEpics')).not.toBe('true')
+  })
+  test('상태 이름을 고르면 종료 이슈 숨김을 푼다 — 「완료」를 고르면 지난 완료분도 보이게', () => {
+    const opts = { ...options, statuses: [...options.statuses, { name: '완료', category: 'DONE' as const }] }
+    expect(allIssuesServerParams([], filters, null, none, opts).get('hideInactiveClosed')).toBe('true')
+    const p = allIssuesServerParams([], filters, null, { ...none, statuses: ['완료'] }, opts)
+    expect(p.get('statusName')).toBe('완료')
+    expect(p.get('hideInactiveClosed')).not.toBe('true')
+  })
+  test('선택지에 없는 유형·상태 이름은 기본 범위를 풀지 않는다', () => {
+    const p = allIssuesServerParams([], filters, null, { ...none, types: ['nope'], statuses: ['nope'] }, options)
+    expect(p.get('excludeEpics')).toBe('true')
+    expect(p.get('hideInactiveClosed')).toBe('true')
+  })
+  test('선택지가 아직 없으면 이름은 보내지 않는다', () => {
+    const p = allIssuesServerParams([], filters, null, { labels: ['Bug'], types: [], statuses: [] }, undefined)
+    expect(p.has('label')).toBe(false)
+  })
+  test('그룹 상태면 sort=statusName,<고른 정렬>·direction=asc,<방향>', () => {
+    const sorted = parseFilters(new URLSearchParams('sort=dueDate&direction=desc'))
+    const p = allIssuesServerParams([], sorted, 'status', none, options)
+    expect(p.get('sort')).toBe('statusName,dueDate')
+    expect(p.get('direction')).toBe('asc,desc')
+    expect(allIssuesServerParams([], filters, 'status', none, options).get('sort')).toBe('statusName')
+  })
+  test('그룹 우선순위면 priority(asc — 매우 높음 먼저)를 앞에 붙이고 같은 키 정렬은 중복하지 않는다', () => {
+    const sorted = parseFilters(new URLSearchParams('sort=priority&direction=desc'))
+    const p = allIssuesServerParams([], sorted, 'priority', none, options)
+    expect(p.get('sort')).toBe('priority')
+    expect(p.get('direction')).toBe('asc')
+  })
+  test('그룹 담당자면 접두를 붙이지 않는다', () => {
+    const p = allIssuesServerParams([], filters, 'assignee', none, options)
+    expect(p.has('sort')).toBe(false)
   })
 })

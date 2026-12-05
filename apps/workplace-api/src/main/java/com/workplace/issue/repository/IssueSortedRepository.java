@@ -10,6 +10,7 @@ import static org.jooq.impl.DSL.coalesce;
 import static org.jooq.impl.DSL.greatest;
 import static org.jooq.impl.DSL.inline;
 import static org.jooq.impl.DSL.lateral;
+import static org.jooq.impl.DSL.lower;
 import static org.jooq.impl.DSL.min;
 import static org.jooq.impl.DSL.noCondition;
 import static org.jooq.impl.DSL.select;
@@ -271,6 +272,16 @@ public class IssueSortedRepository {
         // WP-2307 남은(분) — 화면 표시값과 같은 식. 예상·저장 남은 둘 다 없으면 NULL → 맨 뒤.
         case REMAINING -> nullsLast(parts, a, remainingMinutes(), 0, d, INT);
         // WP-2316 프로젝트 — 키로 묶는다. 키는 테넌트 안에서 유일하고 NOT NULL 이라 따로 가르는 열이 필요 없다(마지막 id 가 행 순서를 확정).
+        // WP-2317 상태 이름 — 범주 순 → 소문자 이름 → 상태 id. 같은 범주·같은 이름이면 프로젝트가 달라도 이웃해 묶음이 쪽을 넘어 이어진다.
+        // 알려진 한계: 범주가 먼저라 같은 이름이 서로 다른 범주(예: 프로젝트마다 「검토」가 진행 중/완료)에 있으면 두 덩어리로 갈라져 쪽을 가를 수 있는데
+        // 클라이언트는 이름으로 합쳐 묶는다. 드문 경우이고, 프로젝트 목록의 범주 순 상태 정렬과 같게 두려고 정렬은 바꾸지 않는다.
+        case STATUS_NAME -> {
+          parts.add(
+              new Part<>(a + "cat", ProjectStatusRepository.categoryRank(ISSUE.STATUS), d, INT));
+          parts.add(
+              new Part<>(a + "name", lower(coalesce(PROJECT_STATUS.NAME, inline(""))), d, TEXT));
+          parts.add(new Part<>(a + "sid", ISSUE.STATUS_ID, d, LONG));
+        }
         case PROJECT -> parts.add(new Part<>(a + "key", SORT_PROJECT.KEY, d, TEXT));
       }
     }

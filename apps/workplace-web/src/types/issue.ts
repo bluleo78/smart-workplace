@@ -678,5 +678,13 @@ export interface IssueGroupCountsResponse {
   groups: { key: string | null; count: number }[];
 }
 
+// 「모든 이슈」 이름 필터 선택지(WP-2317) — GET /me/issue-filter-options?project=. 이름 오름차순·대소문자 무시 중복 제거(서버).
+export interface IssueFilterOptions {
+  labels: { name: string; colorToken: string | null }[];
+  statuses: { name: string; category: IssueStatus }[];
+  types: { name: string; icon: string | null; colorToken: string | null; system: boolean }[];
+  members: { userId: number; username: string; name: string; kind: 'HUMAN' | 'AGENT'; active: boolean }[];
+}
+
 // URL group 파라미터 원값 — 'none' 은 "그룹 없음" 명시(#878). 부재(null)는 화면별 기본값에 맡긴다.
 export type IssueGroupParam = IssueGroupBy | 'none';

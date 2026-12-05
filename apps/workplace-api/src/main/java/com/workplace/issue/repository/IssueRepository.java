@@ -1002,8 +1002,16 @@ public class IssueRepository {
    */
   public java.util.Map<String, Integer> countGrouped(
       Long projectId, com.workplace.issue.dto.IssueSearchQuery query, String groupBy) {
-    org.jooq.Condition where = projectFilterCondition(projectId, query);
-    java.util.Map<String, Integer> out = new java.util.LinkedHashMap<>();
+    return countGroupedBy(projectFilterCondition(projectId, query), groupBy);
+  }
+
+  /**
+   * where 로 거른 이슈를 groupBy(status·priority·statusId·assignee·reporter)별로 센다 — 프로젝트 검색({@link
+   * #countGrouped})과 횡단 검색({@link #countMemberOfGrouped})이 WHERE 만 달리하고 이 집계를 함께 쓴다. 모르는 groupBy 는
+   * IllegalArgumentException.
+   */
+  private Map<String, Integer> countGroupedBy(Condition where, String groupBy) {
+    Map<String, Integer> out = new LinkedHashMap<>();
     switch (groupBy) {
       case "status", "priority" -> {
         var field = "status".equals(groupBy) ? ISSUE.STATUS : ISSUE.PRIORITY;
@@ -1522,6 +1530,42 @@ public class IssueRepository {
         .groupBy(PROJECT.KEY)
         .orderBy(PROJECT.KEY.asc())
         .forEach(r -> out.put(r.value1(), r.value2()));
+    return out;
+  }
+
+  /**
+   * 횡단 검색과 같은 범위·필터({@link #memberOfFilterCondition})로 거른 이슈를 status·priority·assignee 별로
+   * 센다(WP-2317) — 프로젝트 쪽 {@link #countGrouped} 의 갈래를 횡단 WHERE 로 옮긴 것. status 는 프로젝트마다 id 가 다른 같은 이름
+   * 상태를 {@link IssueStatuses#statusNameKey} 로 합쳐 세고(키 = 이름 오름차순 첫 표기), assignee 는 담당자 user id
+   * 문자열(담당자가 여럿이면 각자에 한 번씩)과 담당자 없음 null 키, priority 는 HIGHEST 같은 값이다. 0건인 그룹은 돌려주지 않는다.
+   */
+  public Map<String, Integer> countMemberOfGrouped(
+      Long memberUserId, IssueSearchQuery query, String groupBy) {
+    Condition where = memberOfFilterCondition(memberUserId, query);
+    // status 외(priority·assignee)는 프로젝트 검색과 같은 집계(countGroupedBy)를 쓴다.
+    if (!"status".equals(groupBy)) {
+      return countGroupedBy(where, groupBy);
+    }
+    Map<String, Integer> out = new LinkedHashMap<>();
+    // 이름 오름차순으로 읽어 같은 이름 키의 첫 표기를 대표로 쓴다. status_id 는 NOT NULL(V204)이라 상태 행이 항상 있어 INNER JOIN
+    // 으로 충분하다(범주 값 폴백 없음).
+    Map<String, String> display = new LinkedHashMap<>();
+    Map<String, Integer> byKey = new LinkedHashMap<>();
+    dsl.select(PROJECT_STATUS.NAME, DSL.count())
+        .from(ISSUE)
+        .join(PROJECT_STATUS)
+        .on(PROJECT_STATUS.ID.eq(ISSUE.STATUS_ID))
+        .where(where)
+        .groupBy(PROJECT_STATUS.NAME)
+        .orderBy(PROJECT_STATUS.NAME.asc())
+        .forEach(
+            r -> {
+              String key = IssueStatuses.statusNameKey(r.value1());
+              // 대표 표기는 문자열 순으로 가장 앞선 것 — DB 정렬 규칙(로케일)과 무관하다.
+              display.merge(key, r.value1(), (x, y) -> x.compareTo(y) <= 0 ? x : y);
+              byKey.merge(key, r.value2(), Integer::sum);
+            });
+    byKey.forEach((k, v) -> out.put(display.get(k), v));
     return out;
   }
 

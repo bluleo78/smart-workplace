@@ -7,6 +7,7 @@ import { Route, Routes } from 'react-router-dom'
 import { describe, expect, test } from 'vitest'
 
 import { IssueSidebar } from '@/components/issue/IssueSidebar'
+import { buildAllIssuesContext } from '@/lib/aiScreenContext/builders/allIssues'
 import { projectFavoriteHandlers } from '@/test/kits/projects/projectFavorites'
 import { openQuickFacet } from '@/test/kits/projects/quickFilter'
 import { renderScreen } from '@/test/renderScreen'
@@ -19,9 +20,24 @@ const CLA = createProject({ id: 1, key: 'CLA', name: '고객 지원' })
 const IMS = createProject({ id: 2, key: 'IMS', name: '재고 관리' })
 const projectsPage = { content: [CLA, IMS], page: 0, size: 100, totalElements: 2, totalPages: 1 }
 
+/** 이름 필터 선택지 기본 응답(WP-2317) — 두 프로젝트의 같은 이름은 서버가 하나로 합쳐 준 모양. */
+const OPTIONS = {
+  labels: [
+    { name: '개선', colorToken: 'BLUE' },
+    { name: '버그', colorToken: 'RED' },
+  ],
+  statuses: [
+    { name: '진행 중', category: 'IN_PROGRESS' },
+    { name: '할 일', category: 'TODO' },
+  ],
+  types: [{ name: '작업', icon: 'Circle', colorToken: 'GRAY', system: true }],
+  members: [{ userId: 5, username: 'kim', name: '김담당', kind: 'HUMAN', active: true }],
+}
+
 /** /me/issues 요청 파라미터를 모아 두고 CLA·IMS 이슈 한 건씩을 준다. */
 function renderAllIssues(path: string, extra: HttpHandler[] = []) {
   const seen: URLSearchParams[] = []
+  const seenCounts: URLSearchParams[] = []
   const view = renderScreen(
     <Routes>
       <Route path="/issues" element={<AllIssuesPage />} />
@@ -33,10 +49,13 @@ function renderAllIssues(path: string, extra: HttpHandler[] = []) {
         // 앞에 둔 핸들러가 이긴다 — 테스트가 프로젝트·구성원 응답을 바꿔 끼운다.
         ...extra,
         http.get('/api/v1/projects', () => HttpResponse.json(projectsPage)),
-        http.get('/api/v1/members', () => HttpResponse.json({ content: [], page: 0, size: 100, totalElements: 0, totalPages: 0 })),
-        http.get('/api/v1/me/issues/group-counts', () =>
-          HttpResponse.json({ groupBy: 'project', groups: [{ key: 'CLA', count: 1 }, { key: 'IMS', count: 1 }] }),
-        ),
+        http.get('/api/v1/me/issue-filter-options', () => HttpResponse.json(OPTIONS)),
+        http.get('/api/v1/me/issues/group-counts', ({ request }) => {
+          const by = new URL(request.url).searchParams.get('groupBy')
+          seenCounts.push(new URL(request.url).searchParams)
+          if (by === 'status') return HttpResponse.json({ groupBy: 'status', groups: [{ key: '진행 중', count: 42 }, { key: '할 일', count: 7 }] })
+          return HttpResponse.json({ groupBy: 'project', groups: [{ key: 'CLA', count: 1 }, { key: 'IMS', count: 1 }] })
+        }),
         http.get('/api/v1/me/issues', ({ request }) => {
           const sp = new URL(request.url).searchParams
           seen.push(sp)
@@ -51,7 +70,7 @@ function renderAllIssues(path: string, extra: HttpHandler[] = []) {
       ],
     },
   )
-  return { ...view, seen }
+  return { ...view, seen, seenCounts }
 }
 
 const search = (location: string) => new URL(location, 'http://x').searchParams
@@ -97,17 +116,15 @@ describe('모든 이슈 화면', () => {
     expect(seen[0].get('direction')).toBe('asc,desc')
   })
 
-  // 리뷰 반영 — 프로젝트 칩은 목록 범위(멤버 프로젝트)만, 담당자 칩은 구성원 전부(100명 넘게 페이지를 이어 받는다).
-  test('프로젝트 칩은 멤버가 아닌(ADMIN 으로만 보이는) 프로젝트를 빼고, 담당자 칩은 둘째 페이지 구성원까지 보인다', async () => {
+  // 리뷰 반영 — 프로젝트 칩은 목록 범위(멤버 프로젝트)만, 담당자 칩은 이름 선택지(options.members) 전부(WP-2317).
+  test('프로젝트 칩은 멤버가 아닌(ADMIN 으로만 보이는) 프로젝트를 빼고, 담당자 칩은 선택지(options.members)의 101번째 구성원까지 보인다', async () => {
     const ADM = createProject({ id: 3, key: 'ADM', name: '관리만 보임', viewerRole: null })
     const person = (n: number) => ({ userId: n, username: `u${n}`, name: `사람${n}`, kind: 'HUMAN', active: true })
     const { user } = renderAllIssues('/issues', [
       http.get('/api/v1/projects', () => HttpResponse.json({ ...projectsPage, content: [CLA, IMS, ADM], totalElements: 3 })),
-      http.get('/api/v1/members', ({ request }) => {
-        const page = Number(new URL(request.url).searchParams.get('page') ?? 0)
-        const content = page === 0 ? Array.from({ length: 100 }, (_, i) => person(i + 1)) : [person(101)]
-        return HttpResponse.json({ content, page, size: 100, totalElements: 101, totalPages: 2 })
-      }),
+      http.get('/api/v1/me/issue-filter-options', () =>
+        HttpResponse.json({ ...OPTIONS, members: Array.from({ length: 101 }, (_, i) => person(i + 1)) }),
+      ),
     ])
     await screen.findByTestId('list-group-CLA')
     await openQuickFacet(user, 'project')
@@ -141,6 +158,85 @@ describe('모든 이슈 화면', () => {
     await waitFor(() => expect(screen.queryByTestId('list-group-CLA')).not.toBeInTheDocument())
     expect(screen.getByTestId("issue-row-1")).toBeInTheDocument()
     expect(screen.getByTestId("issue-row-7")).toBeInTheDocument()
+  })
+})
+
+describe('모든 이슈 화면 — 이름 필터·그룹(WP-2317)', () => {
+  test('라벨 칩에서 버그를 고르면 주소와 목록 요청에 label=버그 가 실린다', async () => {
+    const { user, seen, location } = renderAllIssues('/issues')
+    await screen.findByTestId('list-group-CLA')
+    await openQuickFacet(user, 'label')
+    await user.click(await screen.findByLabelText('버그'))
+    await waitFor(() => expect(search(location()).getAll('label')).toEqual(['버그']))
+    await waitFor(() => expect(seen.at(-1)?.getAll('label')).toEqual(['버그']))
+  })
+
+  // 자체 리뷰 반영 — 칩이 없는 옛 상태 범주(status)가 마지막 칩을 해제한 뒤에도 남아 목록을 거르지 않게.
+  test('주소의 옛 status 는 마지막 칩을 해제하면 함께 지워진다', async () => {
+    const { user, location } = renderAllIssues('/issues?status=TODO&label=버그')
+    await screen.findByTestId('list-group-CLA')
+    await openQuickFacet(user, 'label')
+    await user.click(await screen.findByLabelText('버그'))
+    await waitFor(() => expect(search(location()).has('label')).toBe(false))
+    expect(search(location()).has('status')).toBe(false)
+  })
+
+  test('상태 칩 선택지에는 같은 이름 「진행 중」이 한 번만 있고 고르면 statusName 으로 간다', async () => {
+    const { user, seen, location } = renderAllIssues('/issues')
+    await screen.findByTestId('list-group-CLA')
+    await openQuickFacet(user, 'statusName')
+    expect(await screen.findAllByLabelText('진행 중')).toHaveLength(1)
+    await user.click(screen.getByLabelText('진행 중'))
+    await waitFor(() => expect(search(location()).get('statusName')).toBe('진행 중'))
+    await waitFor(() => expect(seen.at(-1)?.get('statusName')).toBe('진행 중'))
+  })
+
+  test('그룹을 상태로 바꾸면 group-counts 가 groupBy=status 로 오고 머리 개수가 서버 총계다', async () => {
+    const { user, seenCounts, location } = renderAllIssues('/issues', [
+      http.get('/api/v1/me/issues', () =>
+        HttpResponse.json(createIssueSearchResponse([createIssue({ id: 11, projectKey: 'CLA', number: 1, statusName: '진행 중' })])),
+      ),
+    ])
+    await screen.findByTestId('list-group-CLA')
+    await user.click(screen.getByTestId('group-by-trigger'))
+    await user.click(await screen.findByTestId('group-by-status'))
+    await waitFor(() => expect(search(location()).get('group')).toBe('status'))
+    await waitFor(() => expect(seenCounts.some((sp) => sp.get('groupBy') === 'status')).toBe(true))
+    await waitFor(() => expect(screen.getByTestId('list-group-count-진행 중')).toHaveTextContent('42'))
+  })
+
+  test('주소에 선택지에 없는 라벨 이름이 있으면 목록 요청에 그 이름이 실리지 않는다', async () => {
+    const { seen } = renderAllIssues('/issues?label=없는라벨')
+    await waitFor(() => expect(seen.length).toBeGreaterThan(0))
+    expect(seen.every((sp) => !sp.has('label'))).toBe(true)
+  })
+
+  // 진행 중 처리 — 이름 필터가 있는데 선택지 요청이 실패하면 목록이 영영 대기하지 않고 오류와 다시 시도를 보인다.
+  test('선택지 요청이 실패하면 오류와 다시 시도를 보이고, 다시 시도가 성공하면 label=버그 로 목록을 부른다', async () => {
+    let fail = true
+    const { user, seen } = renderAllIssues('/issues?label=버그', [
+      http.get('/api/v1/me/issue-filter-options', () => (fail ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json(OPTIONS))),
+    ])
+    expect(await screen.findByText('필터 선택지를 불러오지 못했어요')).toBeInTheDocument()
+    expect(seen).toHaveLength(0)
+    fail = false
+    await user.click(screen.getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(seen.at(-1)?.getAll('label')).toEqual(['버그']))
+    expect(screen.queryByText('필터 선택지를 불러오지 못했어요')).not.toBeInTheDocument()
+  })
+
+  test('AI 맥락 builder 는 라벨·유형·상태 이름과 완료일을 싣는다', () => {
+    const ctx = buildAllIssuesContext({
+      projectKeys: [],
+      facets: { status: 'TODO' },
+      names: { labels: ['버그', '개선'], types: ['작업'], statuses: ['진행 중'] },
+      closedIn: 'this-week',
+    })
+    const facts = Object.fromEntries((ctx.scope?.facts ?? []).map((f) => [f.label, f.value]))
+    expect(facts['라벨']).toBe('버그, 개선')
+    expect(facts['유형']).toBe('작업')
+    expect(facts['상태']).toContain('진행 중')
+    expect(facts['완료일']).toBeTruthy()
   })
 })
 

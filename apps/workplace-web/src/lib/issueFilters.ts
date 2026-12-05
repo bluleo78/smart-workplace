@@ -233,15 +233,19 @@ export function parseFilters(params: URLSearchParams): IssueFilters {
 // - 유형 필터를 명시하면 그 선택이 우선한다(EPIC·SUBTASK 유형을 직접 고르면 해당 이슈도 조회 가능).
 // - topLevel=true(에픽 미할당)는 "부모 없는 비에픽" 의미라 유형 필터와 무관하게 에픽을 제외하고,
 //   루트만 보므로 SUBTASK 제외는 URL 값 그대로 둔다. 하위 태스크 숨김 토글(subtasksOff)과도 무관하다.
+// - named(「모든 이슈」 이름 필터, WP-2317)는 id 필터(typeIds·statusIds)만 「명시」로 보는 이 판정에 이름 선택을 더한다:
+//   유형 이름을 고르면 유형을 명시한 것과 같다 — 에픽·하위 태스크 기본 제외를 풀어 「에픽」을 골라도 0건이 되지 않게.
+//   상태 이름을 고르면 개별 상태 선택과 같다 — 종료 이슈 숨김(hideInactiveClosed)을 풀어 「완료」를 고르면 지난 완료분도 보이게.
+//   프로젝트 화면은 named 를 넘기지 않는다.
 // 타임라인은 에픽이 그룹 행이라 이 헬퍼를 쓰지 않는다.
-export function withDefaultIssueScope(f: IssueFilters): IssueFilters {
-  const explicitTypes = f.typeIds.length > 0;
+export function withDefaultIssueScope(f: IssueFilters, named?: { types?: boolean; statuses?: boolean }): IssueFilters {
+  const explicitTypes = f.typeIds.length > 0 || !!named?.types;
   return {
     ...f,
     excludeSubtasks: f.topLevel || explicitTypes ? f.excludeSubtasks : !!f.subtasksOff,
     excludeEpics: f.topLevel || !explicitTypes,
     // 종료(완료·취소) 이슈는 활성 사이클 소속만 남긴다(#876). 「완료 모두 보기」를 켜거나 묶음 필터를 명시하면 해제.
-    hideInactiveClosed: !f.showAllClosed && !overridesClosedHiding(f),
+    hideInactiveClosed: !f.showAllClosed && !overridesClosedHiding(f) && !named?.statuses,
   };
 }
 

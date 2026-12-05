@@ -107,7 +107,7 @@ class IssueFilterResolver {
         () ->
             projectId != null
                 ? labelRepository.findByProject(projectId)
-                : labelRepository.findByMemberProjects(callerId);
+                : labelRepository.findByVisibleProjects(callerId);
     return resolveByName("label", "라벨", tokens, candidates, LabelRow::name, LabelRow::id);
   }
 
@@ -117,7 +117,7 @@ class IssueFilterResolver {
         () ->
             projectId != null
                 ? typeRepository.findByProject(projectId)
-                : typeRepository.findByMemberProjects(callerId);
+                : typeRepository.findByVisibleProjects(callerId);
     return flatten(
         resolveByName(
             "type",
@@ -219,8 +219,8 @@ class IssueFilterResolver {
    * 개별 상태 필터(WP-807) → 프로젝트 상태 id 합집합. statusId 토큰은 숫자만 받고(아니면 400, 없는 id 는 빈 결과), statusName 토큰은
    * 범위 안 상태 중 이름이 서버 이름 규칙({@link IssueStatuses#statusNameKey}: 저장과 같은 정규화 + 대소문자 무시)으로 같은 것을 모두
    * 고른다 — CSV 파싱의 trim 이 못 지우는 전각 공백도 무시하고, 중복 판정과 같은 규칙이라 「같은 이름」의 뜻이 어긋나지 않는다. 횡단 검색이면 여러 프로젝트의
-   * 같은 이름 상태가 함께 풀린다. 이름 하나라도 못 찾으면 범위 안 상태 이름을 담아 400. 범위는 단일 프로젝트 검색이면 그 프로젝트, 횡단 검색이면 호출자가 멤버인
-   * 프로젝트 전체이고, 후보는 한 번만 읽는다.
+   * 같은 이름 상태가 함께 풀린다. 이름 하나라도 못 찾으면 범위 안 상태 이름을 담아 400. 범위는 단일 프로젝트 검색이면 그 프로젝트, 횡단 검색이면 /me/issues
+   * 에서 볼 수 있는 프로젝트 전체(멤버 + OPEN 에 올린 이슈가 있는 프로젝트, WP-2317)이고, 후보는 한 번만 읽는다.
    */
   List<Long> resolveStatusIds(
       List<String> idTokens, List<String> nameTokens, Long projectId, Long callerId) {
@@ -237,7 +237,7 @@ class IssueFilterResolver {
         () ->
             projectId != null
                 ? projectStatusRepository.findByProject(projectId)
-                : projectStatusRepository.findByMemberProjects(callerId);
+                : projectStatusRepository.findByVisibleProjects(callerId);
     // 이름 토큰은 숫자여도 이름으로 본다(「2025」 같은 상태 이름) — id 는 statusId 로만 받는다.
     ids.addAll(
         flatten(

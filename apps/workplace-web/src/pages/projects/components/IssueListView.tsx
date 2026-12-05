@@ -21,12 +21,13 @@ import { ListLoadingSkeleton } from '../../../components/issue/ListLoadingSkelet
 import { RefreshingResults } from '../../../components/RefreshingResults';
 import { Button } from '../../../components/ui/button';
 import { LoadMoreFooter } from '../../../components/ui/load-more-footer';
-import { useAllIssueGroupCounts, useAllIssuesSearchKeepingPrevious } from '../../../hooks/queries/useAllIssues';
+import { allGroupCountsBy, useAllIssueGroupCounts, useAllIssuesSearchKeepingPrevious } from '../../../hooks/queries/useAllIssues';
 import { groupCountsBy, useIssueGroupCounts } from '../../../hooks/queries/useIssueGroupCounts';
 import { useIssueSearchKeepingPrevious } from '../../../hooks/queries/useIssueSearch';
 import { useProjectStatusList } from '../../../hooks/queries/useProjectStatuses';
 import { useIssueSelection } from '../../../hooks/useIssueSelection';
 import { useScrollTopWhenSettled } from '../../../hooks/useScrollTopWhenSettled';
+import { type AllIssueNameFilters, EMPTY_NAME_FILTERS, needsFilterOptions } from '../../../lib/allIssuesParams';
 import { CLOSED_HIDDEN_NOTE } from '../../../lib/closedHiding';
 import { issueEpicOf } from '../../../lib/epicGroup';
 import { filterOnlyKey, filtersToParams, withDefaultIssueScope, withListOrder } from '../../../lib/issueFilters';
@@ -35,7 +36,7 @@ import { DEFAULT_COLUMNS, type IssueListColumnKey } from '../../../lib/issueList
 import { sortOf } from '../../../lib/issueSort';
 import { labelFg } from '../../../lib/labelColors';
 import { failedWithoutData } from '../../../lib/queryFailure';
-import type { IssueFilters, IssueListGroupBy, IssueResponse } from '../../../types/issue';
+import type { IssueFilterOptions, IssueFilters, IssueListGroupBy, IssueResponse } from '../../../types/issue';
 import { useClosedHidingNotice } from '../hooks/useClosedHidingNotice';
 import { useIssueRowActions } from '../hooks/useIssueRowActions';
 import { useSetIssueSort } from '../hooks/useIssueSortParam';
@@ -56,7 +57,15 @@ import { SortableTh } from './IssueSortHeader';
  */
 export type IssueListScope =
   | { kind: 'project'; projectKey: string }
-  | { kind: 'all'; projectKeys: string[]; projectNames: ReadonlyMap<string, string> };
+  | {
+      kind: 'all';
+      projectKeys: string[];
+      projectNames: ReadonlyMap<string, string>;
+      /** 이름 필터(라벨·유형·상태, WP-2317) — 주소에서 읽은 값. */
+      names?: AllIssueNameFilters;
+      /** 이름 필터 선택지 — 이름을 서버 파라미터로 바꾸는 데 쓴다(없으면 이름 필터가 있을 때 조회를 미룬다). */
+      options?: IssueFilterOptions;
+    };
 
 /** 모든 이슈가 아닐 때 모든 이슈 훅에 넘기는 빈 키 목록(안정 참조). */
 const NO_PROJECT_KEYS: string[] = [];
@@ -106,6 +115,9 @@ export function IssueListView({
   // 범위 판정 — 훅은 조건부로 부를 수 없어 두 데이터 경로를 모두 부르고 enabled(키 없음 = 꺼짐)로 한쪽만 켠다.
   const allScope = scope?.kind === 'all' ? scope : null;
   const isAll = allScope != null;
+  // 모든 이슈의 이름 필터·선택지(WP-2317) — 프로젝트 범위에서는 쓰지 않는다.
+  const allNames = allScope?.names ?? EMPTY_NAME_FILTERS;
+  const allOptions = allScope?.options;
   const listProjectKey = scope?.kind === 'project' ? scope.projectKey : allScope ? '' : projectKey;
   const allProjectKeys = allScope?.projectKeys ?? NO_PROJECT_KEYS;
   // 선택 열 정의 — 커스텀 필드 열이 있을 때만 필드 정의를 불러온다(기본 열 화면은 요청이 늘지 않게).
@@ -121,7 +133,7 @@ export function IssueListView({
   // 저장한 뷰·필터를 바꾸면 새 결과가 올 때까지 이전 목록을 흐리게 둔다(WP-1049) — 스켈레톤은 처음 열 때만.
   const projectSearch = useIssueSearchKeepingPrevious(listProjectKey, scopedFilters);
   // 모든 이슈 범위 — 서버 파라미터는 훅이 같은 규칙(기본 범위·정렬)으로 만든다(원본 filters 와 groupBy 를 넘긴다).
-  const allSearch = useAllIssuesSearchKeepingPrevious(allProjectKeys, filters, groupBy, 30, isAll);
+  const allSearch = useAllIssuesSearchKeepingPrevious(allProjectKeys, filters, groupBy, allNames, allOptions, 30, isAll);
   const searchQuery = isAll ? allSearch : projectSearch;
   // 이전 조건의 결과로 자리를 채우는 중 — 흐림(RefreshingResults)·건수 보고 보류·스크롤 맨 위로의 기준.
   const refreshing = searchQuery.isPlaceholderData;
@@ -130,9 +142,9 @@ export function IssueListView({
   // 그룹 헤더 수는 서버 총계(WP-472) — 30개씩 불러오므로 화면이 센 수는 불러온 행 수일 뿐이다.
   // 모든 이슈 범위는 프로젝트별 총계(/me/issues/group-counts) — 프로젝트 범위의 총계 훅은 그룹 없음(null)으로 꺼 둔다.
   const projectGroupCounts = useIssueGroupCounts(listProjectKey, scopedFilters, isAll ? null : groupBy);
-  const allGroupCounts = useAllIssueGroupCounts(allProjectKeys, filters, groupBy, isAll);
+  const allGroupCounts = useAllIssueGroupCounts(allProjectKeys, filters, groupBy, allNames, allOptions, isAll);
   const groupCounts = isAll ? allGroupCounts : projectGroupCounts;
-  const countByKey = useMemo(() => groupCountsByKey(groupCounts.data), [groupCounts.data]);
+  const countByKey = useMemo(() => groupCountsByKey(groupCounts.data, isAll), [groupCounts.data, isAll]);
   // headerCount 에 넘길 판정들 — 판정 규칙 전체와 근거는 components/issueListHeaderCount.ts 주석이 지킨다
   // (괄호 안 번호는 WP-1929 리뷰 회차).
   //  · countsLoading: 총계를 기다리는 동안에만 수를 비운다(리뷰 1·2). status=error 는 isPending 이 아니므로
@@ -148,7 +160,8 @@ export function IssueListView({
   //    총계를 신뢰하지 않아 맵과 임시 갈래가 함께 꺼진다 — 헤더가 온라인 될 때까지 계속 비던 일도(3차 2) 이전 필터
   //    총계가 새 필터 행 위에 뜨는 일도 없다(4차). 둘 다 issueListHeaderCount.countsJudgments 가 정한다.
   //  · rowsUpdated: 자리채움이 끝나 행이 새 결과로 바뀌었는지 — 임시 총계와 어긋나 보이는 순간인지 알린다(3차 nit 1).
-  const countsBy = groupCountsBy(groupBy);
+  // 모든 이슈는 서버가 요청한 기준 그대로 돌려준다(상태도 statusId 가 아니라 이름 — WP-2317).
+  const countsBy = isAll ? allGroupCountsBy(groupBy) : groupCountsBy(groupBy);
   const countsOffline = groupCounts.fetchStatus === 'paused';
   const countsStaleBy = groupCounts.data != null && countsBy != null && groupCounts.data.groupBy !== countsBy;
   const countsAwaiting = (groupCounts.data === undefined && !groupCounts.isError) || countsStaleBy;
@@ -188,8 +201,8 @@ export function IssueListView({
     [data],
   );
   const groups = useMemo(
-    () => (groupBy ? groupIssues(items, groupBy, statuses, allScope?.projectNames).filter((g) => g.issues.length > 0) : null),
-    [items, groupBy, statuses, allScope?.projectNames],
+    () => (groupBy ? groupIssues(items, groupBy, statuses, allScope?.projectNames, isAll).filter((g) => g.issues.length > 0) : null),
+    [items, groupBy, statuses, allScope?.projectNames, isAll],
   );
   // 그룹 모드에서 모든 그룹이 접혀 행이 하나도 안 그려지면 sentinel 이 화면에 들어와 다음 페이지를 연쇄 로드한다 →
   // 이 경우엔 LoadMoreFooter 의 observer 를 달지 않는다(sentinel 은 그대로 마운트, 펼치면 정상 재개).
@@ -202,6 +215,7 @@ export function IssueListView({
     filtersToParams(filters, 'list', groupBy === 'project' ? null : groupBy).toString(),
     groupBy === 'project' && 'project',
     isAll && allProjectKeys.length > 0 && `p=${allProjectKeys.join(',')}`,
+    isAll && needsFilterOptions(allNames) && `n=${JSON.stringify(allNames)}`,
   ]
     .filter(Boolean)
     .join('|');
@@ -352,7 +366,7 @@ export function IssueListView({
   // toString() === '' 이면 실질 필터가 없는 초기 상태임.
   // 정렬(WP-1238)은 필터가 아니라 뺀다 — 정렬만 고른 빈 목록에 「필터 결과 없음」이 뜨지 않게.
   // 모든 이슈의 프로젝트 칩(scope)도 필터다 — 프로젝트만 좁혀 비었을 때 첫 사용 안내 대신 「필터 결과 없음」을 보인다.
-  const hasActiveFilters = filterOnlyKey(filters) !== '' || (isAll && allProjectKeys.length > 0);
+  const hasActiveFilters = filterOnlyKey(filters) !== '' || (isAll && (allProjectKeys.length > 0 || needsFilterOptions(allNames)));
 
   if (items.length === 0) {
     if (hasActiveFilters) {

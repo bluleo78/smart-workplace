@@ -2,7 +2,7 @@ package com.workplace.issue.repository;
 
 import static com.workplace.jooq.Tables.PROJECT_STATUS;
 
-import com.workplace.global.share.ProjectMembership;
+import com.workplace.global.share.ProjectVisibility;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.dto.ProjectStatusRow;
 import com.workplace.issue.exception.StatusNotFoundException;
@@ -98,14 +98,12 @@ public class ProjectStatusRepository {
   }
 
   /**
-   * 사용자가 멤버인 프로젝트의 상태 전부 — 프로젝트 횡단 이슈 검색의 상태 이름 필터 해석 후보(유형·라벨의 findByMemberProjects 와 같은 서브쿼리 패턴).
+   * 「/me/issues 에서 볼 수 있는 프로젝트」({@link ProjectVisibility})의 상태 전부 — 「모든 이슈」 상태 이름 필터 해석 후보. 이름 선택지와
+   * 같은 범위라 선택지의 이름은 항상 풀린다(WP-2317).
    */
-  public List<ProjectStatusRow> findByMemberProjects(Long userId) {
+  public List<ProjectStatusRow> findByVisibleProjects(Long userId) {
     return dsl.selectFrom(PROJECT_STATUS)
-        .where(
-            PROJECT_STATUS.PROJECT_ID.in(
-                // 직접 멤버 + 멤버로 둔 조직도 부서로 들어온 프로젝트(WP-1057)
-                ProjectMembership.projectIdsOf(DSL.val(userId))))
+        .where(PROJECT_STATUS.PROJECT_ID.in(ProjectVisibility.visibleProjectIds(userId, null)))
         .orderBy(DISPLAY_ORDER)
         .fetch(this::mapToRow);
   }
