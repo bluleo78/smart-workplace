@@ -19,8 +19,15 @@ wait=${CI_VITEST_WAIT_SECONDS:-0}
 poll=${CI_VITEST_POLL_SECONDS:-30}
 # 잘못된 값(비숫자·음수·0·셸 산술을 넘는 큰 수)으로 풀테스트가 끝없이 멈추지 않게 기본값으로 되돌린다.
 # 여섯 자리 이상(27시간 넘게)은 셸 정수 범위를 넘을 수 있어 [ -ge ] 가 오류(거짓)가 되면 루프가 끝나지 않는다.
-case $wait in ''|*[!0-9]*|??????*) wait=0 ;; esac
-case $poll in ''|*[!0-9]*|??????*) poll=30 ;; esac
+# 앞자리 0 은 떼고 본다 — 그대로 두면 dash 산술이 08·09 를 8진수로 읽다 오류로 멈춘다(WP-2418 리뷰 후속).
+# seconds <값> <기본값> — 숫자만인 값의 앞자리 0 을 뗀 10진수, 아니면(비숫자·여섯 자리 이상) 기본값. 다 0 이면 0.
+seconds() {
+  case $1 in ''|*[!0-9]*) echo "$2"; return ;; esac
+  _s=${1#"${1%%[!0]*}"}
+  case $_s in '') echo 0 ;; ??????*) echo "$2" ;; *) echo "$_s" ;; esac
+}
+wait=$(seconds "$wait" 0)
+poll=$(seconds "$poll" 30)
 [ "$poll" -ge 1 ] || poll=30
 waited=0
 
@@ -49,7 +56,10 @@ while :; do
     fi
     exit 2
   fi
-  echo "[ci-vitest] CI 가 아직 끝나지 않았다($out) — ${poll}초 뒤 다시 본다(${waited}/${wait}초)"
-  sleep "$poll"
-  waited=$((waited + poll))
+  # 마지막 쉼은 남은 시간만큼으로 줄인다 — 그렇지 않으면 WAIT=1·POLL=30 이 30초를 쉬어 정한 기다림을 넘는다(WP-2418 리뷰 후속).
+  nap=$poll
+  [ "$nap" -le $((wait - waited)) ] || nap=$((wait - waited))
+  echo "[ci-vitest] CI 가 아직 끝나지 않았다($out) — ${nap}초 뒤 다시 본다(${waited}/${wait}초)"
+  sleep "$nap"
+  waited=$((waited + nap))
 done

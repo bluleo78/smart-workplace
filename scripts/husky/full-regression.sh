@@ -15,8 +15,8 @@
 #                           이 값을 주었는데 그 뒤 바뀐 코드 파일이 없으면(문서만) 아무 단계도 돌지 않고 통과한다.
 #   FULL_REGRESSION_STAGES_FILE — 단계별 통과 기록 파일(기본: git common dir 의 workplace-fullregression-stages, WP-2417). 테스트 전용 경로 지정용.
 #                           단계 키는 typecheck·web-vitest·web-e2e·admin-e2e·api-gradle — 통과한 단계는 입력이 안 바뀌면 다음 회차에 건너뛴다(stage-record.sh).
-#   FULL_REGRESSION_CI_VITEST — 1 이면 web vitest 를 돌리지 않고 지금 커밋의 main push CI(`ci.yml` — 웹 vitest 를 돈다) 결과로
-#                           대신한다(WP-2003). web E2E 가 끝난 뒤에 본다(E2E 약 17분 동안 CI 가 끝날 시간을 번다, WP-2418) —
+#   FULL_REGRESSION_CI_VITEST — 1 이면 web vitest 를 돌리지 않고 시작 커밋의 main push CI(`ci.yml` — 웹 vitest 를 돈다) 결과로
+#                           대신한다(WP-2003). 시작 뒤 HEAD·작업 트리가 바뀌었으면 CI 결과를 쓰지 않고 직접 돈다. web E2E 가 끝난 뒤에 본다(E2E 약 17분 동안 CI 가 끝날 시간을 번다, WP-2418) —
 #                           이미 통과면 건너뛰고, 실패·결과 없음·기다린 끝에도 진행 중이면 vitest 를 직접 돈다
 #                           (실패도 CI 흔들림일 수 있어 직접 돌아 판정한다).
 #   FULL_REGRESSION_CI_VITEST_WAIT — CI 가 아직 진행 중일 때 E2E 뒤에 더 기다리는 최대 초(기본 600, 0 이면 기다리지 않고 한 번만 본다).
@@ -173,8 +173,15 @@ else
       # 통과가 아니면(실패·없음·시간 초과) 예전처럼 직접 돈다. stage_web_vitest 가 CI 모드에서 뺀 vitest 를 이 단계가 맡는다.
       # 기다리는 동안도 게이트 락을 잡고 있다 — 락을 풀었다 다시 잡으면 그 사이 끼어든 다른 게이트(수십 분)만큼 이 풀테스트가 늘어나므로,
       # 최대 FULL_REGRESSION_CI_VITEST_WAIT 초의 빈 기다림을 감수한다(그래도 vitest 직접 실행 15분 안팎보다 짧다).
+      # CI 결과는 시작 커밋(HEAD_AT_START)의 것만, 지금 트리가 그 커밋 그대로일 때만(same_tree) 믿는다 — E2E 도중 HEAD 가 바뀌었거나
+      # 커밋 안 한 변경이 있으면 CI 가 그 코드를 돈 적이 없으니 vitest 를 직접 돈다(WP-2418 리뷰 후속).
       if [ "$FULL_REGRESSION_CI_VITEST" = 1 ]; then
-        ci=0; CI_VITEST_WAIT_SECONDS="$FULL_REGRESSION_CI_VITEST_WAIT" sh scripts/husky/ci-vitest-result.sh "$(git rev-parse HEAD)" || ci=$?
+        ci=2
+        if same_tree; then
+          ci=0; CI_VITEST_WAIT_SECONDS="$FULL_REGRESSION_CI_VITEST_WAIT" sh scripts/husky/ci-vitest-result.sh "$HEAD_AT_START" || ci=$?
+        else
+          echo "[full-regression] 시작 뒤 HEAD·작업 트리가 바뀌어 CI 결과를 쓰지 않고 web vitest 를 직접 돈다"
+        fi
         [ "$ci" = 0 ] || (cd apps/workplace-web && pnpm test) || return $?
       fi
       return 0
