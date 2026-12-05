@@ -49,6 +49,7 @@ export const IssueRow = memo(function IssueRow({
   hideEpic = false,
   columns,
   selectable = true,
+  ariaRowIndex,
 }: {
   issue: IssueResponse;
   projectKey: string;
@@ -77,6 +78,8 @@ export const IssueRow = memo(function IssueRow({
   columns: ColumnDefs;
   /** 일괄 선택 체크박스를 둘지 — 「모든 이슈」(여러 프로젝트, WP-2316)는 끈다(일괄 작업이 프로젝트 단위라). 칸은 비워 열 정렬을 지킨다. */
   selectable?: boolean;
+  /** 창 렌더링 중 이 행의 표 안 순번(1부터, 머리 행 포함) — 그리지 않은 행이 있어도 화면 읽기 도구가 전체 표 안의 위치를 안내하게 한다(WP-2241 리뷰 후속). 없으면 붙이지 않는다. */
+  ariaRowIndex?: number;
 }) {
   const navigate = useNavigate();
   // 링크·키 글자는 이슈의 프로젝트 키를 쓴다(WP-2316) — 프로젝트 화면에서는 projectKey 와 같은 값이라 달라지지 않고, 여러 프로젝트 목록에서는 각 행이 자기 프로젝트로 간다.
@@ -137,6 +140,7 @@ export const IssueRow = memo(function IssueRow({
         selected && MULTI_SELECTED_ROW_CLASS,
       )}
       aria-selected={isMobile && selectionMode ? selected : undefined}
+      aria-rowindex={ariaRowIndex}
       data-testid={`issue-row-${it.number}`}
     >
       {isMobile ? (

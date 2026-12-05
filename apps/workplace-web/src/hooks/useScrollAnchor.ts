@@ -13,6 +13,7 @@ const SCROLL_EPSILON_PX = 1
  * keys·offsets 가 바뀌면 같은 키의 항목이 같은 위치에 오도록 scrollTop 을 맞춘다.
  * - keys[i] 는 i 번째 항목을 유일하게 가리키는 키(항목 배열과 offsets 의 길이는 keys.length+1). 항목이 앞쪽에 끼어도 키로 다시 찾는다.
  * - enabled 가 false 이거나 scrollEl 이 없으면 아무것도 하지 않고 옛 앵커도 버린다. 키가 없으면(필터·접힘으로 사라짐) 보정하지 않는다.
+ * - resetKey(선택) 가 바뀌면(맨 위로 올라가는 커밋) 옛 앵커를 버리고 맨 위부터 다시 기록한다. 맨 위로 올리는 효과(useScrollTopWhenSettled)를 이 훅보다 먼저 선언해야 한다.
  * - 같은 커밋의 다른 레이아웃 effect(useRowWindow)가 보정된 scrollTop 으로 범위를 계산하도록 useRowWindow 보다 먼저 호출해야 한다.
  */
 export function useScrollAnchor(
@@ -21,8 +22,11 @@ export function useScrollAnchor(
   keys: readonly string[],
   offsets: readonly number[],
   headOffset: number,
+  resetKey = '',
 ): void {
   const anchorRef = useRef<{ key: string; delta: number } | null>(null)
+  // 마지막으로 처리한 resetKey — 바뀐 커밋이면 옛 앵커를 버린다.
+  const resetKeyRef = useRef(resetKey)
 
   useLayoutEffect(() => {
     if (!enabled || !scrollEl) {
@@ -30,6 +34,13 @@ export function useScrollAnchor(
       return
     }
     const el = scrollEl
+
+    // 0) resetKey 가 바뀐 커밋(필터·묶음이 바뀌어 새 목록이 맨 위로 올라가는 때)은 옛 앵커를 버린다 — 새 목록에서 옛 앵커 행을 찾아 스크롤했다가
+    //    곧바로 맨 위로 가면 scroll 이벤트 전까지 맨 위에 빈 spacer 가 보일 수 있다(WP-2241 리뷰 후속).
+    if (resetKeyRef.current !== resetKey) {
+      resetKeyRef.current = resetKey
+      anchorRef.current = null
+    }
 
     // 1) 이전 앵커를 새 좌표에서 찾아 같은 자리에 오게 맞춘다(레이아웃이 없는 hidden 영역은 건너뛴다).
     const prev = anchorRef.current
@@ -51,5 +62,5 @@ export function useScrollAnchor(
     record()
     el.addEventListener('scroll', record, { passive: true })
     return () => el.removeEventListener('scroll', record)
-  }, [scrollEl, enabled, keys, offsets, headOffset])
+  }, [scrollEl, enabled, keys, offsets, headOffset, resetKey])
 }
