@@ -4,6 +4,7 @@
 // 응답 → 화면, 입력 → payload 라 브라우저 없이 판정되므로 e2e 에서 옮겼다. AI 아바타 바꾸기·되돌리기(WP-1222)도 여기서 본다.
 // 상세 페이지는 라우트(:id)가 필요해 목록·상세 두 라우트를 Routes 로 묶어 renderScreen 으로 띄운다(앱 셸·가드는 거치지 않는다).
 // 런모드별(기본·작업 공간·외부) 섹션 구성·도움말 문맥(data-help)과 시작 막힘 사유는 agentDetailPage.test.tsx 가 본다.
+import type { QueryClient } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
@@ -914,7 +915,8 @@ describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
 
   // WP-2411: 저장 중에 저장 전 값으로 되돌려 고르면 저장 뒤에도 그 선택이 남아야 한다 — 저장 값과 같다며 초안을 지우면 사라졌다.
   // 서버를 흉내 내 PUT 이 끝나면 상세 응답의 등급도 바뀐다.
-  function slowDifficultyPut(initial: Record<string, unknown>) {
+  // beforeRespond: 서버가 저장한 뒤 응답 직전에 할 일(리뷰 후속 — 응답 전에 캐시에 다른 값이 들어오는 틈을 만든다).
+  function slowDifficultyPut(initial: Record<string, unknown>, beforeRespond?: () => void) {
     const { detail, setDetail: setDifficulty } = mutableDetail(initial)
     const held = gate()
     const sent: Record<string, unknown>[] = []
@@ -925,6 +927,7 @@ describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
       if (sent.length === 1) {
         await held.promise
         setDifficulty({ ...initial, maxDifficulty: body.maxDifficulty, maxDifficultySource: 'SET' })
+        beforeRespond?.()
       }
       return new HttpResponse(null, { status: 204 })
     })
@@ -1110,6 +1113,51 @@ describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
     expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('중'))
     expect(screen.getByTestId('agent-duty-save')).toBeDisabled()
+  })
+
+  // WP-2411 리뷰 후속: 다시 받은 값이 캐시에 들어온 바로 그 틈(아직 다시 그리기 전)에 저장이 끝나도, 가려진 초안을 되살리지 않는다 —
+  // 저장 성공 때 캐시의 지금 저장 값을 읽어 판단한다(렌더 뒤 effect 로 갱신하던 ref 는 이 틈에 옛 값이었다).
+  test('다시 받은 값이 그려지기 전에 저장이 끝나도 가려진 등급을 되살리지 않는다 (WP-2411 리뷰 후속)', async () => {
+    // 핸들러는 렌더 전에 만들어지므로 렌더가 돌려준 QueryClient 를 담아 둘 자리.
+    const ref: { client?: QueryClient } = {}
+    // 다른 관리자의 「하」가 캐시에 들어온 바로 뒤 저장 응답이 온다 — 화면이 「하」를 그리기 전에 저장 성공 처리가 돈다.
+    const { handlers, sent, release } = slowDifficultyPut(SET_HIGH, () => {
+      ref.client?.setQueryData<Record<string, unknown>>(['agents', 'detail', 100], (old) => (old ? { ...old, maxDifficulty: 'LOW' } : old))
+    })
+    const { user, queryClient } = await renderDetail(100, {}, handlers)
+    ref.client = queryClient
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    // 저장 중 저장 전 값 「상」으로 되돌려 고른다 — 「하」가 들어오면 손대지 않은 것과 같아 가려진다.
+    await user.click(screen.getByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '상' }))
+    release()
+
+    expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('중'))
+    expect(screen.getByTestId('agent-duty-save')).toBeDisabled()
+  })
+
+  // 리뷰 후속(코드 리뷰): 저장 중 다른 까닭의 다시 받기가 이 저장의 결과(보낸 값)를 먼저 가져왔으면, 저장 중 고른 값을 남의 변경에 가려진 것으로 보고 버리지 않는다.
+  test('저장 중 다시 받은 값이 이 저장의 결과면 저장 중 고른 등급을 버리지 않는다 (WP-2411 리뷰 후속)', async () => {
+    const { handlers, sent, release, setDifficulty } = slowDifficultyPut(SET_HIGH)
+    const { user, queryClient } = await renderDetail(100, {}, handlers)
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    await user.click(screen.getByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '상' }))
+    // 서버는 이미 「중」을 저장했고, 창 포커스 같은 다시 받기가 응답보다 먼저 그 값을 가져온다.
+    setDifficulty({ ...SET_HIGH, maxDifficulty: 'MID' })
+    await queryClient.invalidateQueries({ queryKey: ['agents', 'detail', 100] })
+    release()
+
+    expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('상'))
+    expect(screen.getByTestId('agent-duty-save')).toBeEnabled()
   })
 
   test('저장이 실패하면 고른 등급이 남고 다시 저장할 수 있다 (WP-2411)', async () => {

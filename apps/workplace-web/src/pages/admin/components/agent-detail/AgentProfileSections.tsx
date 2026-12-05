@@ -3,7 +3,7 @@
 // 개인 비서(PERSONAL)는 주인 전용이라(WP-1163) 기본 정보·맡은 일은 보기만, 역할·위험 구역은 그리지 않는다(부모가 판정).
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { settingsFieldClass, SettingsSection } from '@/components/layout/SettingsSection';
@@ -224,6 +224,11 @@ type DifficultyChoice = 'DEFAULT' | AgentDifficulty;
 
 type ChoiceDraft<T extends string> = { value: T; base: T };
 
+/** 저장된 난이도의 고르기 값 — 출처가 SET 일 때만 등급, 아니면 DEFAULT(도구 기본). */
+function difficultyChoiceOf(agent: AgentResponse): DifficultyChoice {
+  return agent.maxDifficultySource === 'SET' && agent.maxDifficulty ? agent.maxDifficulty : 'DEFAULT';
+}
+
 /** 고른 값을 base(고를 때의 저장 값)로 되돌렸는데 그사이 저장 값이 바뀌었으면 손대지 않은 것과 같아 저장 값을 따른다. */
 function isLiveDraft<T extends string>(draft: ChoiceDraft<T> | null, saved: T): draft is ChoiceDraft<T> {
   return draft !== null && (draft.value !== draft.base || draft.base === saved);
@@ -233,14 +238,11 @@ function isLiveDraft<T extends string>(draft: ChoiceDraft<T> | null, saved: T): 
  * 저장된 값 위에 고른 값만 따로 드는 고르기 초안(WP-2411) — useTextDraft 의 고르기 판이다.
  * 저장 값과 같은 값을 골라도 초안을 지우지 않고 base 와 함께 든다 — 지우면 저장 중에 저장 전 값으로 되돌려 고른 선택이
  * 저장이 끝나 저장 값이 바뀌는 순간 말없이 사라졌다. release 는 저장 성공 뒤 보낸 초안은 놓고, 저장 중에 고른 초안은 base 를 보낸 값으로 옮긴다.
+ * release 의 savedNow 는 부르는 쪽이 저장 성공 순간 캐시에서 읽은 지금 저장 값이다(WP-2411 리뷰 후속) — 렌더 뒤 effect 로 갱신하는 ref 는
+ * 저장 중 다시 받은 값이 아직 그려지기 전이면 옛 값이라, 다시 받은 값에 가려진 초안을 살려 남의 변경을 덮어쓸 틈이 있었다.
  */
 function useChoiceDraft<T extends string>(saved: T) {
   const [draft, setDraft] = useState<ChoiceDraft<T> | null>(null);
-  // 마지막으로 그린 저장 값 — release 는 저장을 누른 렌더의 함수라 저장 중 다시 받은 값을 이것으로 본다.
-  const savedRef = useRef(saved);
-  useEffect(() => {
-    savedRef.current = saved;
-  }, [saved]);
   const live = isLiveDraft(draft, saved);
   const changed = live && draft.value !== saved;
   return {
@@ -249,14 +251,13 @@ function useChoiceDraft<T extends string>(saved: T) {
     /** 저장할 때 보낼 초안 — 바뀌지 않았으면 null(놓지도 않는다). */
     sent: changed ? draft : null,
     set: (value: T) => setDraft({ value, base: saved }),
-    release: (sent: ChoiceDraft<T> | null) => {
+    release: (sent: ChoiceDraft<T> | null, savedNow: T) => {
       if (!sent) return;
-      // 부른 그때의 저장 값을 잡아 둔다 — 갱신 함수가 늦게 돌아도 판단이 바뀌지 않게.
-      const savedNow = savedRef.current;
       setDraft((cur) => {
-        if (cur === sent) return null;
+        if (cur === null || cur === sent) return null;
         // 다시 받은 저장 값에 이미 가려진 초안은 놓는다 — 살리면 사라진 선택이 되살아나 남의 변경을 덮어쓴다.
-        if (!isLiveDraft(cur, savedNow)) return null;
+        // 다만 지금 저장 값이 보낸 값이면 그건 이 저장의 결과를 먼저 다시 받은 것이라 남의 변경이 아니다 — 저장 중 고른 값을 버리지 않는다(리뷰 후속).
+        if (savedNow !== sent.value && !isLiveDraft(cur, savedNow)) return null;
         // 남은 초안은 저장 중에 고른 것이다 — 보낸 값이 새 저장 값이 되므로 base 를 옮겨 그 선택을 남긴다.
         return { value: cur.value, base: sent.value };
       });
@@ -332,7 +333,7 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
   const description = useTextDraft(savedDescription);
   const instructions = useTextDraft(savedInstructions);
   // 맡을 수 있는 난이도(WP-2245) — 고르기 값은 DEFAULT(도구 기본)|HIGH|MID|LOW. 저장된 값은 출처가 SET 일 때만 등급, 아니면 DEFAULT.
-  const savedDifficulty: DifficultyChoice = agent.maxDifficultySource === 'SET' && agent.maxDifficulty ? agent.maxDifficulty : 'DEFAULT';
+  const savedDifficulty = difficultyChoiceOf(agent);
   // 고르고 아직 저장하지 않은 등급만 초안으로 들고, 없으면 저장된 값을 보인다(WP-2245 리뷰 후속·WP-2411).
   // 처음 연 값을 상태로 붙들면 다른 관리자가 바꾼 뒤 맡은 일만 고쳐 저장할 때 옛 등급이 새 등급을 덮어쓴다.
   const difficultyDraft = useChoiceDraft<DifficultyChoice>(savedDifficulty);
@@ -442,8 +443,12 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
               // 저장한 값을 상세 캐시에 먼저 써 둔 뒤 놓는다 — 다시 받기를 기다리지 않아도, 다시 받기가 실패해도
               // 칸이 옛 글로 돌아가 저장한 것을 잃은 것처럼 보이지 않는다(리뷰 후속). 다시 받으면 서버 값이 이 값을 바꿔 쓴다.
               onSuccess: () => {
+                // 저장 중 다시 받은 값까지 담긴 캐시의 지금 저장 값 — 보낸 값을 쓰기 전에 읽는다(WP-2411 리뷰 후속).
+                const cached = qc.getQueryData<AgentResponse>(agentKeys.detail(agent.id));
+                // 캐시가 없으면(저장 중 지워짐) 견줄 다시 받은 값도 없으니 보낸 값을 지금 저장 값으로 본다 — 클릭 때의 옛 값으로 판단하지 않는다.
+                const difficultyNow = cached ? difficultyChoiceOf(cached) : (sentDifficulty?.value ?? savedDifficulty);
                 qc.setQueryData<AgentResponse>(agentKeys.detail(agent.id), (old) => (old ? { ...old, ...savedPatch } : old));
-                difficultyDraft.release(sentDifficulty);
+                difficultyDraft.release(sentDifficulty, difficultyNow);
                 description.release(sentDescription);
                 instructions.release(sentInstructions);
               },
