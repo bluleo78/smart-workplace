@@ -388,6 +388,24 @@ describe('recover_issue_workflow', () => {
     const v = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7' }));
     expect(v.currentNode.suspendReason).toEqual({ rule: 'UNRESPONSIVE', message: '반응 없음' });
   });
+
+  it('toIssueWorkflowView passes limitWait through', async () => {
+    const c = mockClient();
+    const node = {
+      key: 'dev', name: '개발', type: 'agent_task', roleKey: null, assignees: [], enteredAt: '2026-12-02T00:00:00Z', nodeRunStatus: 'ACTIVE',
+      instructions: null,
+    };
+    c.getIssueWorkflow.mockResolvedValue({
+      ...runningView, runId: 5,
+      currentNode: { ...node, limitWait: { agentNames: ['봇'], resetsAt: '2026-12-05T05:00:00Z' } },
+    });
+    const v = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7' }));
+    expect(v.currentNode.limitWait).toEqual({ agentNames: ['봇'], resetsAt: '2026-12-05T05:00:00Z' });
+
+    c.getIssueWorkflow.mockResolvedValue({ ...runningView, runId: 5, currentNode: { ...node, limitWait: null } });
+    const w = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7' }));
+    expect('limitWait' in w.currentNode).toBe(false);
+  });
 });
 
 describe('move_issue_workflow', () => {

@@ -239,6 +239,8 @@ export function toIssueWorkflowView(v: IssueWorkflowViewRow) {
       instructions: n.instructions,
       // 멈춘 까닭(WP-2246) — 멈춘 방문일 때만 있다.
       ...(n.suspendReason && { suspendReason: n.suspendReason }),
+      // 담당 AI 계정 사용 한도 대기(WP-2401) — 있을 때만 싣는다.
+      ...(n.limitWait && { limitWait: n.limitWait }),
       // WP-2266: 이 노드로 넘겨받은 의견 — 넘긴 사람은 {username, name} 으로만(숫자 id 는 뺀다). 없으면 null.
       handoff: n.handoff
         ? {
@@ -568,7 +570,7 @@ export function buildWorkflowTools(
       kind: 'read',
       description:
         "Issue's workflow run: current node (instructions, assignees: empty until role assigned, handoff: prior move's comment), outcomes (key for move_issue_workflow, name; required outputs, comment, assignee candidates), " +
-        'path, remaining, revision.',
+        'path, remaining, revision, limitWait.',
       inputSchema: issueWorkflowInput,
       async handler(args) {
         const { issueKey } = issueWorkflowInput.parse(args);

@@ -37,6 +37,7 @@ import com.workplace.user.repository.UserRepository;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -125,9 +126,73 @@ public class WorkflowAgentWorkBridge {
     if (issue == null) {
       return;
     }
+    wake(
+        e.tenantId(),
+        issue,
+        e.runId(),
+        e.nodeKey(),
+        agents,
+        false,
+        e.alreadyNotifiedIds(),
+        e.actorId());
+  }
+
+  /**
+   * 한도 대기가 풀린 방문의 담당 AI 를 다시 깨운다(WP-2401) — 노드 진입({@link #onNodeEntered})과 같은 깨우기(외부 AI 작업 행
+   * SUBMITTED, 깨우는 내부 AI 의 멈춤 풀기, {@link WorkflowNodeWakeEvent} 발행)를 그 AI 들에게만 한다. 방문을 새로 열지 않는다.
+   *
+   * <p>작업 행이 WORKING 인 AI 는 행 상태를 바꾸지 않는다(시작 전으로 되돌리지 않음). 다만 깨우기 이벤트에는 싣는다 — 한도 풀림 다시 깨우기는 「반응
+   * 없음」으로 판정된 뒤에야 닿으므로 그 WORKING 행은 낡은 것이고(한도에 걸려 작업 도중 멈춘 흔한 경우), 깨우지 않으면 그 AI 가 나중에 멈춤으로 넘어간다. 깨울
+   * AI 가 없으면 아무것도 내지 않는다. 부르는 쪽이 이슈 행을 먼저 잠근다.
+   *
+   * @param agentIds 깨울 AI id(AI 가 아닌 id 는 무시)
+   */
+  public void rewake(RunRow run, NodeRunRow visit, List<Long> agentIds) {
+    if (agentIds == null || agentIds.isEmpty()) {
+      return;
+    }
+    List<AssigneeInfo> agents = agentsOf(agentIds);
+    if (agents.isEmpty()) {
+      return;
+    }
+    IssueRow issue = issueRepository.findById(run.issueId()).orElse(null);
+    if (issue == null) {
+      return;
+    }
+    wake(TenantContext.get(), issue, run.id(), visit.nodeKey(), agents, true, Set.of(), null);
+  }
+
+  /**
+   * 깨우기 본체 — 노드 진입과 한도 풀림 다시 깨우기가 같이 쓴다.
+   *
+   * @param keepWorkingState 작업 행이 WORKING 인 AI 의 행 상태를 그대로 두는지(다시 깨우기만 true — 깨우기 이벤트에는 그대로 싣는다. 노드
+   *     진입은 false 라 지금처럼 모두 되돌린다)
+   */
+  private void wake(
+      long tenantId,
+      IssueRow issue,
+      long runId,
+      String nodeKey,
+      List<AssigneeInfo> candidates,
+      boolean keepWorkingState,
+      Set<Long> alreadyNotifiedIds,
+      Long actorId) {
+    // 진행 중 작업 행은 외부 AI 만 상태 처리 대상이다 — 내부 AI 는 조회하지 않아 노드 진입 때의 쿼리 수를 이전과 같게 둔다.
+    Map<Long, AgentWorkRow> actives = new HashMap<>();
+    for (AssigneeInfo agent : candidates) {
+      if (!agent.isExternalAgent()) continue;
+      agentWorkRepository
+          .findActive(issue.id(), agent.id())
+          .ifPresent(row -> actives.put(agent.id(), row));
+    }
     // 깨우는 내부 AI 하나 — 발사 쪽과 같은 규칙으로 골라 막힘 풀기와 깨우기가 어긋나지 않게 한다.
-    Long woken = WorkflowWakeContextReader.wokenInternalAgentId(agents).orElse(null);
-    for (AssigneeInfo agent : agents) {
+    Long woken = WorkflowWakeContextReader.wokenInternalAgentId(candidates).orElse(null);
+    for (AssigneeInfo agent : candidates) {
+      AgentWorkRow active = actives.get(agent.id());
+      // 다시 깨우기에서는 WORKING 행을 되돌리지 않되 깨우기 대상에는 남긴다.
+      if (keepWorkingState && active != null && AgentWorkState.WORKING.equals(active.state())) {
+        continue;
+      }
       if (!agent.isExternalAgent()) {
         if (agent.id().equals(woken)) {
           resetInternalInterrupt(issue.id(), agent.id());
@@ -135,7 +200,6 @@ public class WorkflowAgentWorkBridge {
         continue;
       }
       // 읽은 진행 중 행을 그대로 넘겨 markState 가 다시 읽지 않게 한다.
-      AgentWorkRow active = agentWorkRepository.findActive(issue.id(), agent.id()).orElse(null);
       if (active != null) {
         agentWorkService.markState(issue.id(), active, AgentWorkState.SUBMITTED);
       } else {
@@ -144,13 +208,13 @@ public class WorkflowAgentWorkBridge {
     }
     publisher.publishEvent(
         new WorkflowNodeWakeEvent(
-            e.tenantId(),
+            tenantId,
             issue.id(),
-            e.runId(),
-            e.nodeKey(),
-            agents.stream().map(AssigneeInfo::id).toList(),
-            e.alreadyNotifiedIds(),
-            e.actorId()));
+            runId,
+            nodeKey,
+            candidates.stream().map(AssigneeInfo::id).toList(),
+            alreadyNotifiedIds,
+            actorId));
   }
 
   /**

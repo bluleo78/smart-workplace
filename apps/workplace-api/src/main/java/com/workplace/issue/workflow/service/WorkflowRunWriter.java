@@ -23,6 +23,7 @@ import com.workplace.issue.workflow.repository.RunEventRow;
 import com.workplace.issue.workflow.repository.WorkflowRunRepository;
 import com.workplace.project.dto.ProjectRow;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -86,6 +87,57 @@ class WorkflowRunWriter {
    * node·nodeRunId·reason·via(REPORT|MOVE), 행위자는 그 AI. 쓰는 곳은 {@link WorkflowAgentWorkBridge}.
    */
   static final String NODE_RESUMED = "NODE_RESUMED";
+
+  /**
+   * 반응 없는 담당 AI 의 Claude 계정이 사용 한도에 닿아 멈추지 않고 한도 대기로 기록함(WP-2401) — payload
+   * node·nodeRunId·agents:[{id,name,accountLabel,resetsAt}]·resetsAt(가장 이른 값, 모르면 null). 실행·방문 상태는
+   * 그대로다. 쓰는 곳은 {@code WorkflowUnresponsiveService}.
+   */
+  static final String NODE_LIMIT_WAIT = "NODE_LIMIT_WAIT";
+
+  /**
+   * 한도 대기가 끝남(WP-2401) — payload node·nodeRunId·agents(WAIT payload 의 agents 그대로)·via(reset = 계정 풀림
+   * 뒤 다시 깨움, alive = 담당이 일을 시작해 깨우지 않음). 이 이벤트 시각부터 시작 안 함·소식 없음을 다시 센다.
+   */
+  static final String NODE_LIMIT_CLEARED = "NODE_LIMIT_CLEARED";
+
+  /** WAIT payload 의 대기 AI 한 명 — id 는 숫자가 아니거나 없으면 null. */
+  record WaitAgent(Long id, String name) {}
+
+  /**
+   * NODE_LIMIT_WAIT payload 를 읽은 결과(WP-2401) — agents 는 배열일 때만 항목을 싣고(아니면 빈 목록), agentsNode 는
+   * CLEARED payload 에 그대로 싣는 원본 배열(배열이 아니면 빈 배열), resetsAt 은 없거나 읽을 수 없으면 null.
+   */
+  record LimitWaitRecord(List<WaitAgent> agents, JsonNode agentsNode, Instant resetsAt) {}
+
+  /**
+   * WAIT payload 를 너그럽게 읽는 유일한 곳 — 감시 서비스(풀림 판정)와 실행 화면(대기 표시)이 같이 쓴다. 항목이 깨져도(id 없음·숫자 아님,
+   * resetsAt 파싱 불가) 죽지 않고 해당 값만 null 로 둔다. payload 가 JSON 이 아니면 파싱 예외가 그대로 나가므로 호출하는 쪽이 로그·건너뛰기를
+   * 정한다.
+   */
+  static LimitWaitRecord limitWaitOf(ObjectMapper objectMapper, RunEventRow ev) {
+    JsonNode payload = objectMapper.readTree(ev.payloadJson());
+    JsonNode raw = payload.path("agents");
+    JsonNode agentsNode = raw.isArray() ? raw : objectMapper.createArrayNode();
+    List<WaitAgent> agents = new ArrayList<>();
+    for (JsonNode a : agentsNode) {
+      JsonNode id = a.path("id");
+      agents.add(new WaitAgent(id.isNumber() ? id.asLong() : null, a.path("name").asString()));
+    }
+    Instant resetsAt = null;
+    JsonNode r = payload.path("resetsAt");
+    if (r.isString()) {
+      try {
+        resetsAt = Instant.parse(r.asString());
+      } catch (java.time.format.DateTimeParseException ignored) {
+        // 읽을 수 없는 시각은 모르는 것으로 둔다.
+      }
+    }
+    return new LimitWaitRecord(List.copyOf(agents), agentsNode, resetsAt);
+  }
+
+  /** 한도 대기 이벤트 종류 — 방문이 대기 중인지 가릴 때 이 둘 중 가장 최근 것을 본다. 멈춤 이벤트(SUSPEND_EVENTS)가 아니다. */
+  static final List<String> LIMIT_EVENTS = List.of(NODE_LIMIT_WAIT, NODE_LIMIT_CLEARED);
 
   /** 이슈 닫기·삭제(WP-1986)나 조치 CANCEL 로 실행이 취소됨. 쓰는 곳은 {@link WorkflowAgentWorkBridge}. */
   static final String RUN_CANCELED = "RUN_CANCELED";

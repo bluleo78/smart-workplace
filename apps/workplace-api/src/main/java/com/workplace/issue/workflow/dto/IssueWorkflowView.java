@@ -59,6 +59,7 @@ public record IssueWorkflowView(
    * @param handoff 이 노드에 들어오게 한 마지막 일반 이동이 남긴 의견(없거나 댓글이 지워졌으면 null, WP-2266)
    * @param questionMentions 지금 노드의 대기 질문 속 멘션 — 질문 노드는 handoff 가 없어 질문 줄의 <@id&gt; 를 이름으로 풀 때
    *     쓴다(없으면 빈 목록)
+   * @param limitWait 지금 방문이 담당 AI 계정 사용 한도를 기다리는 중이면 그 내용, 아니면 null(WP-2401)
    */
   public record NodeView(
       String key,
@@ -72,7 +73,16 @@ public record IssueWorkflowView(
       String returnTo,
       SuspendReason suspendReason,
       HandoffView handoff,
-      List<MentionResponse> questionMentions) {}
+      List<MentionResponse> questionMentions,
+      LimitWait limitWait) {}
+
+  /**
+   * 담당 AI 계정 사용 한도 대기(WP-2401) — 지금 방문이 한도 때문에 멈추지 않고 기다리는 중임을 보인다.
+   *
+   * @param agentNames 한도에 걸린 담당 AI 이름
+   * @param resetsAt 가장 이른 초기화 시각(모르면 null)
+   */
+  public record LimitWait(List<String> agentNames, Instant resetsAt) {}
 
   /**
    * 실행이 멈춘 까닭(WP-2246) — 조치 화면·도구가 「왜 멈췄는지」를 바로 보이게 한다.
