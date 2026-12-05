@@ -8,6 +8,7 @@ import static com.workplace.jooq.Tables.MAIL_TODO_SUGGESTION;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.mail.dto.MailTodoExtracted;
+import com.workplace.mail.repository.MailTodoSuggestionRepository.BodyState;
 import com.workplace.mail.repository.MailTodoSuggestionRepository.ReplyMessage;
 import com.workplace.mail.repository.MailTodoSuggestionRepository.SuggestionRow;
 import com.workplace.mail.repository.MailTodoSuggestionRepository.WatchCandidate;
@@ -31,6 +32,9 @@ import org.springframework.transaction.annotation.Transactional;
 class MailTodoReplyWatchRepositoryTest extends IntegrationTestBase {
 
   private static final OffsetDateTime T0 = OffsetDateTime.parse("2026-12-01T00:00:00Z");
+
+  /** 판정 시각 — 이 클래스의 메일은 모두 T0 기준 하루 안에 받았으므로 미적재 답장도 대기 기간(3일) 안이다. */
+  private static final OffsetDateTime NOW = T0.plusDays(1);
 
   @Autowired DSLContext dsl;
   @Autowired EmailContentRepository contentRepo;
@@ -134,41 +138,111 @@ class MailTodoReplyWatchRepositoryTest extends IntegrationTestBase {
     mail(s.box(), s.thread(), -1, "a@x.com"); // 원본 이전
     mail(s.box(), s.thread(), 2, s.box().address().toUpperCase()); // 내 주소(대소문자 무시)
     WatchCandidate c = candidate(s.suggestionId());
-    assertThat(repo.findNextUnjudgedReply(c, mine)).isEmpty();
+    assertThat(repo.findNextUnjudgedReply(c, mine, NOW)).isEmpty();
 
     long first = mail(s.box(), s.thread(), 3, "a@x.com");
     long second = mail(s.box(), s.thread(), 4, "b@x.com");
     // 판정하지 않은 답장 중 가장 오래된 것부터 — 커서가 앞선 답을 건너뛰지 않게
-    Optional<ReplyMessage> next = repo.findNextUnjudgedReply(c, mine);
+    Optional<ReplyMessage> next = repo.findNextUnjudgedReply(c, mine, NOW);
     assertThat(next).map(ReplyMessage::messageId).contains(first);
     assertThat(next.get().fromAddress()).isEqualTo("a@x.com");
     repo.markReplyChecked(s.suggestionId(), first);
-    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine))
+    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine, NOW))
         .map(ReplyMessage::messageId)
         .contains(second);
-    assertThat(repo.hasReplyAfter(c, mine, T0.plusHours(3))).isTrue();
-    assertThat(repo.hasReplyAfter(c, mine, T0.plusHours(4))).isFalse();
+    assertThat(repo.hasReplyAfter(c, mine, T0.plusHours(3), NOW)).isTrue();
+    assertThat(repo.hasReplyAfter(c, mine, T0.plusHours(4), NOW)).isFalse();
 
     // 커서가 둘째까지 옮겨지면 더 볼 것이 없다 — 판정한 답장은 hasReplyAfter 에서도 빠진다
     repo.markReplyChecked(s.suggestionId(), second);
     WatchCandidate moved = candidate(s.suggestionId());
     assertThat(moved.replyCheckedMessageId()).isEqualTo(second);
-    assertThat(repo.findNextUnjudgedReply(moved, mine)).isEmpty();
-    assertThat(repo.hasReplyAfter(moved, mine, T0.plusHours(2))).isFalse();
+    assertThat(repo.findNextUnjudgedReply(moved, mine, NOW)).isEmpty();
+    assertThat(repo.hasReplyAfter(moved, mine, T0.plusHours(2), NOW)).isFalse();
     // 커서를 첫째에만 두면 판정 안 한 둘째가 남아 있다
     repo.markReplyChecked(s.suggestionId(), first);
-    assertThat(repo.hasReplyAfter(candidate(s.suggestionId()), mine, T0.plusHours(2))).isTrue();
+    assertThat(repo.hasReplyAfter(candidate(s.suggestionId()), mine, T0.plusHours(2), NOW))
+        .isTrue();
     assertThat(first).isLessThan(second);
   }
 
+  /**
+   * 본문 미적재 답장도 판정 대상으로 고르고 본문 상태로 가른다 — 적재됨(READY)·곧 받을 대상이고 대기 안(PENDING)·받을 가망 없음(MISSING: 보충 대상
+   * 밖이거나 서버가 봉투를 저장한 지 3일 넘음). 대기는 수신 시각이 아니라 서버 저장 시각으로 잰다.
+   */
   @Test
-  void findNextUnjudgedReply_skips_unfetched_body() {
-    Seed s = seed("AWAITING_REPLY");
-    long reply = mail(s.box(), s.thread(), 3, "a@x.com");
-    PersonalContextFixtures.markUnfetched(dsl, reply);
+  void findNextUnjudgedReply_classifies_body_state() {
+    Seed ready = seed("AWAITING_REPLY");
+    mail(ready.box(), ready.thread(), 3, "a@x.com");
+    Seed pending = seed("AWAITING_REPLY");
+    long p = mail(pending.box(), pending.thread(), 3, "a@x.com");
+    PersonalContextFixtures.markUnfetchedLoadable(dsl, p, NOW.minusHours(5));
+    Seed expired = seed("AWAITING_REPLY");
+    long e = mail(expired.box(), expired.thread(), 3, "a@x.com");
+    PersonalContextFixtures.markUnfetchedLoadable(dsl, e, NOW.minusDays(4));
+    Seed unloadable = seed("AWAITING_REPLY");
+    long u = mail(unloadable.box(), unloadable.thread(), 3, "a@x.com");
+    PersonalContextFixtures.markUnfetched(dsl, u); // 서버 식별자 없음 — 보충 대상 밖
+    Seed lateEnvelope = seed("AWAITING_REPLY");
+    long l = mail(lateEnvelope.box(), lateEnvelope.thread(), 3, "a@x.com");
+    // 메일은 오래전에 받았지만 서버가 봉투를 저장한 건 방금이다(늦은 동기화) — 수신 시각으로 재면 처음부터 대기 밖이 된다
+    PersonalContextFixtures.markUnfetchedLoadable(dsl, l, NOW.minusMinutes(5));
 
-    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), Set.of(s.box().address())))
-        .isEmpty();
+    assertThat(bodyState(ready)).isEqualTo(BodyState.READY);
+    assertThat(bodyState(pending)).isEqualTo(BodyState.PENDING);
+    assertThat(bodyState(expired)).isEqualTo(BodyState.MISSING);
+    assertThat(bodyState(unloadable)).isEqualTo(BodyState.MISSING);
+    assertThat(bodyState(lateEnvelope)).isEqualTo(BodyState.PENDING);
+  }
+
+  private BodyState bodyState(Seed s) {
+    return repo.findNextUnjudgedReply(candidate(s.suggestionId()), Set.of(s.box().address()), NOW)
+        .map(ReplyMessage::bodyState)
+        .orElseThrow();
+  }
+
+  /** 본문을 늦게 받은 앞선 답장(A)이 뒤 답장(B)보다 먼저 골라져야 커서가 건너뛰지 않는다. */
+  @Test
+  void findNextUnjudgedReply_unfetched_earlier_reply_comes_before_later_fetched_one() {
+    Seed s = seed("AWAITING_REPLY");
+    Set<String> mine = Set.of(s.box().address());
+    long a = mail(s.box(), s.thread(), 3, "a@x.com");
+    PersonalContextFixtures.markUnfetchedLoadable(dsl, a, NOW.minusHours(1));
+    long b = mail(s.box(), s.thread(), 4, "b@x.com");
+
+    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine, NOW))
+        .map(ReplyMessage::messageId)
+        .isEqualTo(Optional.of(a));
+    repo.markReplyChecked(s.suggestionId(), a);
+    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine, NOW))
+        .map(ReplyMessage::messageId)
+        .isEqualTo(Optional.of(b));
+  }
+
+  /**
+   * hasReplyAfter 는 본문이 적재됐거나 곧 적재될(PENDING) 답장만 센다 — 받을 가망 없는 미적재 답장(수신 확인·자동 응답일 수도 있다)은 지연 알림을
+   * 늦추지 않는다.
+   */
+  @Test
+  void hasReplyAfter_counts_only_fetched_or_pending_replies() {
+    Seed pending = seed("AWAITING_REPLY");
+    long p = mail(pending.box(), pending.thread(), 3, "a@x.com");
+    PersonalContextFixtures.markUnfetchedLoadable(dsl, p, NOW.minusHours(1));
+    Seed expired = seed("AWAITING_REPLY");
+    long e = mail(expired.box(), expired.thread(), 3, "a@x.com");
+    PersonalContextFixtures.markUnfetchedLoadable(dsl, e, NOW.minusDays(4));
+    Seed unloadable = seed("AWAITING_REPLY");
+    long u = mail(unloadable.box(), unloadable.thread(), 3, "a@x.com");
+    PersonalContextFixtures.markUnfetched(dsl, u);
+
+    assertThat(hasReplyAfter(pending)).isTrue();
+    assertThat(hasReplyAfter(expired)).isFalse();
+    assertThat(hasReplyAfter(unloadable)).isFalse();
+  }
+
+  private boolean hasReplyAfter(Seed s) {
+    return repo.hasReplyAfter(
+        candidate(s.suggestionId()), Set.of(s.box().address()), T0.plusHours(1), NOW);
   }
 
   @Test
@@ -194,15 +268,15 @@ class MailTodoReplyWatchRepositoryTest extends IntegrationTestBase {
     Set<String> mine = Set.of(s.box().address());
     WatchCandidate c = candidate(s.suggestionId());
 
-    assertThat(repo.findNextUnjudgedReply(c, mine))
+    assertThat(repo.findNextUnjudgedReply(c, mine, NOW))
         .map(ReplyMessage::messageId)
         .contains(byReplyTo);
     repo.markReplyChecked(s.suggestionId(), byReplyTo);
-    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine))
+    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine, NOW))
         .map(ReplyMessage::messageId)
         .contains(byRefs);
     repo.markReplyChecked(s.suggestionId(), byRefs);
-    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine)).isEmpty();
+    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine, NOW)).isEmpty();
   }
 
   /** 원본 Message-ID 를 바꾼다. */
@@ -233,9 +307,9 @@ class MailTodoReplyWatchRepositoryTest extends IntegrationTestBase {
     headerMail(s, 3, "<>", "<>");
 
     setMessageId(s.sourceId(), "");
-    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine)).isEmpty();
+    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine, NOW)).isEmpty();
     setMessageId(s.sourceId(), "<>");
-    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine)).isEmpty();
+    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine, NOW)).isEmpty();
   }
 
   /**
@@ -248,10 +322,10 @@ class MailTodoReplyWatchRepositoryTest extends IntegrationTestBase {
     setMessageId(s.sourceId(), "<abc@x.com>");
     headerMail(s, 2, null, "<root@x> <zabc@x.com>"); // 부분 문자열 — 아니다
     headerMail(s, 3, "<xabc@x.com>", null); // In-Reply-To 부분 일치 — 아니다
-    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine)).isEmpty();
+    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine, NOW)).isEmpty();
 
     long bare = headerMail(s, 4, null, "root@x,abc@x.com"); // 꺾쇠 없이 쉼표로 이은 토큰
-    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine))
+    assertThat(repo.findNextUnjudgedReply(candidate(s.suggestionId()), mine, NOW))
         .map(ReplyMessage::messageId)
         .contains(bare);
   }
@@ -461,16 +535,16 @@ class MailTodoReplyWatchRepositoryTest extends IntegrationTestBase {
         .where(EMAIL_MESSAGE.ID.eq(noContent))
         .execute();
     WatchCandidate c = candidate(s.suggestionId());
-    assertThat(repo.findNextUnjudgedReply(c, mine))
+    assertThat(repo.findNextUnjudgedReply(c, mine, NOW))
         .map(ReplyMessage::messageId)
         .contains(noContent);
-    assertThat(repo.hasReplyAfter(c, mine, T0)).isTrue();
+    assertThat(repo.hasReplyAfter(c, mine, T0, NOW)).isTrue();
 
     dsl.update(EMAIL_ACCOUNT)
         .set(EMAIL_ACCOUNT.AI_ENABLED, false)
         .where(EMAIL_ACCOUNT.ID.eq(s.box().accountId()))
         .execute();
-    assertThat(repo.findNextUnjudgedReply(c, mine)).isEmpty();
-    assertThat(repo.hasReplyAfter(c, mine, T0)).isTrue();
+    assertThat(repo.findNextUnjudgedReply(c, mine, NOW)).isEmpty();
+    assertThat(repo.hasReplyAfter(c, mine, T0, NOW)).isTrue();
   }
 }

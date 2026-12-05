@@ -68,6 +68,20 @@ public final class PersonalContextFixtures {
         .execute();
   }
 
+  /**
+   * 본문 미적재 사본이되 백그라운드 본문 보충이 받을 대상(서버 식별자 있음)으로 만들고 서버가 봉투를 저장한 시각을 정한다 — 회신 대기 감시가 곧 적재될 답장으로
+   * 기다리는지(WP-2441) 검증용. {@link #markUnfetched} 만 쓰면 보충 대상이 아닌 미적재 사본이다.
+   */
+  public static void markUnfetchedLoadable(
+      DSLContext dsl, long envelopeId, OffsetDateTime createdAt) {
+    dsl.update(EMAIL_MESSAGE)
+        .setNull(EMAIL_MESSAGE.FETCHED_AT)
+        .set(EMAIL_MESSAGE.IMAP_UID, envelopeId)
+        .set(EMAIL_MESSAGE.CREATED_AT, createdAt)
+        .where(EMAIL_MESSAGE.ID.eq(envelopeId))
+        .execute();
+  }
+
   /** 사본에 첨부 1건(content 매니페스트 + 사본 행). */
   public static void attachment(
       DSLContext dsl,

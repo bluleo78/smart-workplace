@@ -697,4 +697,105 @@ class MailTodoReplyWatchServiceTest extends ExternalClientMockedTestBase {
     assertThat(suggestion(noReply.suggestionId()).getDelayedAt()).isNotNull();
     assertThat(delayedNotices(withReply.box().userId())).isEqualTo(1);
   }
+
+  /**
+   * 본문이 늦게 적재된 앞선 답장(WP-2441) — 나중 답장만 먼저 판정해 커서가 앞선 답장을 건너뛰면 안 된다. 앞선 답장(A)이 적재되기 전(곧 받을 대상)에는 실패로
+   * 세지 않고 기다리고(커서·실패 횟수 그대로), 적재된 뒤 다음 회차에 A 가 판정돼 이슈가 완료돼야 한다.
+   */
+  @Test
+  void late_fetched_earlier_reply_is_judged_before_later_reply() {
+    Seed s = seed();
+    // A 가 B 보다 먼저 받은 답장이고, A 만 본문이 아직 없다(백그라운드 적재 대상)
+    long a = mail(s.box(), s.thread(), MONDAY_10.plusHours(5), "a@x.com");
+    PersonalContextFixtures.markUnfetchedLoadable(dsl, a, MONDAY_10.plusHours(6));
+    mail(s.box(), s.thread(), MONDAY_10.plusHours(6), "b@x.com");
+    when(mailClient.replyCheck(any()))
+        .thenAnswer(
+            inv -> {
+              ReplyCheckRequest req = inv.getArgument(0);
+              return "a@x.com".equals(req.reply().fromAddress())
+                  ? new ReplyCheckResult("ANSWERED", null, "견적서 첨부드립니다")
+                  : new ReplyCheckResult("UNRELATED", null, null);
+            });
+
+    // 회차를 여러 번 돌려도 A 를 기다린다 — B 를 먼저 판정하지 않고, 기다림은 실패 횟수에 세지 않는다
+    for (int i = 0; i < MailTodoReplyWatchService.MAX_REPLY_CHECK_FAILURES + 1; i++) {
+      runSoon();
+    }
+    verify(mailClient, never()).replyCheck(any());
+    assertThat(suggestion(s.suggestionId()).getReplyCheckedMessageId()).isNull();
+    assertThat(suggestion(s.suggestionId()).getReplyCheckFailures()).isZero();
+    assertThat(issueStatus(s)).isEqualTo("TODO");
+
+    // A 본문이 적재된 뒤 회차: A 가 먼저 판정돼 ANSWERED 로 완료
+    dsl.update(EMAIL_MESSAGE)
+        .set(EMAIL_MESSAGE.FETCHED_AT, OffsetDateTime.now())
+        .where(EMAIL_MESSAGE.ID.eq(a))
+        .execute();
+    runSoon();
+
+    assertThat(issueStatus(s)).isEqualTo("DONE");
+    assertThat(suggestion(s.suggestionId()).getAutoCompleteMessageId()).isEqualTo(a);
+  }
+
+  /** 곧 적재될 미적재 답장이 있으면 3영업일이 지나도 지연 알림을 내지 않는다 — 답은 받았고 본문이 오면 판정할 것이다. */
+  @Test
+  void pending_unfetched_reply_blocks_delay_notice() {
+    Seed s = seed();
+    long a = reply(s);
+    PersonalContextFixtures.markUnfetchedLoadable(dsl, a, MONDAY_10.plusHours(6));
+
+    // 월 10:00 + 3일 — 3영업일이 막 지났고 A 는 서버 저장 후 3일이 안 됐다
+    service(MONDAY_10.plusDays(3)).runForCurrentTenant(RoundDeadline.unlimited());
+
+    verify(mailClient, never()).replyCheck(any());
+    assertThat(delayedNotices(s.box().userId())).isZero();
+    assertThat(suggestion(s.suggestionId()).getDelayedAt()).isNull();
+    assertThat(suggestion(s.suggestionId()).getReplyCheckFailures()).isZero();
+  }
+
+  /**
+   * 대기 기간(3일)을 넘기고도 적재되지 않은 앞선 답장(A)은 실패로 세어 상한 뒤 포기한다 — 뒤 답장(B) 판정을 영영 막지 않는다. 포기 전까지는 커서가 A 에
+   * 머문다.
+   */
+  @Test
+  void unfetched_reply_past_wait_is_counted_then_given_up() {
+    Seed s = seed();
+    long a = mail(s.box(), s.thread(), MONDAY_10.plusHours(5), "a@x.com");
+    PersonalContextFixtures.markUnfetchedLoadable(dsl, a, MONDAY_10.plusHours(6));
+    long b = mail(s.box(), s.thread(), MONDAY_10.plusHours(6), "b@x.com");
+    when(mailClient.replyCheck(any()))
+        .thenReturn(new ReplyCheckResult("ANSWERED", null, "견적서 첨부드립니다"));
+    OffsetDateTime later = MONDAY_10.plusDays(7); // A 는 서버 저장 후 3일을 넘겼다
+
+    for (int i = 1; i < MailTodoReplyWatchService.MAX_REPLY_CHECK_FAILURES; i++) {
+      service(later).runForCurrentTenant(RoundDeadline.unlimited());
+      assertThat(suggestion(s.suggestionId()).getReplyCheckFailures()).isEqualTo(i);
+      assertThat(suggestion(s.suggestionId()).getReplyCheckedMessageId()).isNull();
+    }
+    service(later).runForCurrentTenant(RoundDeadline.unlimited()); // 상한째 — 포기하고 커서를 넘긴다
+    assertThat(suggestion(s.suggestionId()).getReplyCheckedMessageId()).isEqualTo(a);
+    verify(mailClient, never()).replyCheck(any());
+
+    service(later).runForCurrentTenant(RoundDeadline.unlimited()); // 뒤 답장 판정
+    assertThat(issueStatus(s)).isEqualTo("DONE");
+    assertThat(suggestion(s.suggestionId()).getAutoCompleteMessageId()).isEqualTo(b);
+  }
+
+  /**
+   * 백그라운드 본문 보충 대상 밖인(서버 식별자 없음) 미적재 답장은 기다리지 않는다 — 처음부터 실패로 세고, 내용을 확인할 수 없는 그 답장이 지연 알림을 늦추지도
+   * 않는다.
+   */
+  @Test
+  void unloadable_unfetched_reply_is_not_waited_and_does_not_block_delay() {
+    Seed s = seed();
+    long a = reply(s);
+    PersonalContextFixtures.markUnfetched(dsl, a);
+
+    service(MONDAY_10.plusDays(3)).runForCurrentTenant(RoundDeadline.unlimited());
+
+    verify(mailClient, never()).replyCheck(any());
+    assertThat(suggestion(s.suggestionId()).getReplyCheckFailures()).isEqualTo(1);
+    assertThat(delayedNotices(s.box().userId())).isEqualTo(1);
+  }
 }
