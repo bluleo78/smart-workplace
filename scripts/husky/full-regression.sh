@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# 전체 회귀(이미지 입력 타입 검사 → web vitest → web E2E 전체 → admin E2E → api gradle test) — pre-push 가 부르고, 워크트리에서 머지 전에 직접 돌려도 된다(`pnpm test:full`).
+# 전체 회귀(이미지 입력 타입 검사 → web vitest → web E2E 전체 → admin E2E → api gradle test — FULL_REGRESSION_CI_VITEST=1 이면 web vitest 는 web E2E 뒤) — pre-push 가 부르고, 워크트리에서 머지 전에 직접 돌려도 된다(`pnpm test:full`).
 # 바뀐 곳(origin/main 기준)에 따라 단계를 줄인다(gate-scope.sh, WP-1208): web 만 → 타입 검사·web vitest·web E2E,
 #   admin 만 → 타입 검사·admin E2E, web+admin → gradle 만 건너뜀, 그 밖은 전체.
 # 끝까지 통과하면 지금 커밋의 트리 해시를 「검증 완료 트리」로 그 범위와 함께 기록한다 (WP-446).
@@ -16,10 +16,16 @@
 #   FULL_REGRESSION_STAGES_FILE — 단계별 통과 기록 파일(기본: git common dir 의 workplace-fullregression-stages, WP-2417). 테스트 전용 경로 지정용.
 #                           단계 키는 typecheck·web-vitest·web-e2e·admin-e2e·api-gradle — 통과한 단계는 입력이 안 바뀌면 다음 회차에 건너뛴다(stage-record.sh).
 #   FULL_REGRESSION_CI_VITEST — 1 이면 web vitest 를 돌리지 않고 지금 커밋의 main push CI(`ci.yml` — 웹 vitest 를 돈다) 결과로
-#                           대신한다(WP-2003). 기다리지 않고 한 번만 본다 — 이미 통과면 건너뛰고, 진행 중·실패·결과 없음이면
-#                           예전처럼 vitest 를 직접 돈다(실패도 CI 흔들림일 수 있어 직접 돌아 판정한다).
+#                           대신한다(WP-2003). web E2E 가 끝난 뒤에 본다(E2E 약 17분 동안 CI 가 끝날 시간을 번다, WP-2418) —
+#                           이미 통과면 건너뛰고, 실패·결과 없음·기다린 끝에도 진행 중이면 vitest 를 직접 돈다
+#                           (실패도 CI 흔들림일 수 있어 직접 돌아 판정한다).
+#   FULL_REGRESSION_CI_VITEST_WAIT — CI 가 아직 진행 중일 때 E2E 뒤에 더 기다리는 최대 초(기본 600, 0 이면 기다리지 않고 한 번만 본다).
 
 set -e
+
+# CI 결과를 E2E 뒤에 더 기다리는 최대 초 — 안쪽 sh -c 가 쓰도록 export 한다.
+FULL_REGRESSION_CI_VITEST_WAIT=${FULL_REGRESSION_CI_VITEST_WAIT:-600}
+export FULL_REGRESSION_CI_VITEST_WAIT
 
 HOOK_DIR=$(dirname "$0")
 . "$HOOK_DIR/noncode.sh"
@@ -65,7 +71,7 @@ case "$GATE_SCOPE" in
   *) echo "[full-regression] 알 수 없는 범위 '$GATE_SCOPE' — full|web|admin|web+admin" >&2; exit 1 ;;
 esac
 export GATE_SCOPE
-if [ "$FULL_REGRESSION_CI_VITEST" = 1 ]; then STAGES="$STAGES — web vitest 는 main CI 결과로 대신"; fi
+if [ "$FULL_REGRESSION_CI_VITEST" = 1 ]; then STAGES="$STAGES — web vitest 는 web E2E 뒤 main CI 결과로 대신(최대 ${FULL_REGRESSION_CI_VITEST_WAIT}초 기다림)"; fi
 export FULL_REGRESSION_CI_VITEST
 echo "[full-regression] 범위: $GATE_SCOPE (기준 $BASE_REF) — $STAGES"
 
@@ -147,11 +153,8 @@ else
       (cd apps/workplace-web && pnpm typecheck:e2e) || return $?
       # web 단위·페이지 테스트(vitest 전체, 3분 안팎) — E2E 보다 먼저 돌려 순수 로직 회귀를 빠르게 실패시킨다 (WP-79).
       # 페이지 테스트는 pre-commit 이 빼고 돌므로 여기가 유일한 게이트다 (WP-995)
-      # 풀테스트(FULL_REGRESSION_CI_VITEST=1)는 main push CI 가 같은 커밋에서 돈 웹 vitest 결과로 대신한다 — 통과가 아니면(진행 중·실패·없음) 직접 돈다.
-      if [ "$FULL_REGRESSION_CI_VITEST" = 1 ]; then
-        ci=0; sh scripts/husky/ci-vitest-result.sh "$(git rev-parse HEAD)" || ci=$?
-        [ "$ci" = 0 ] || (cd apps/workplace-web && pnpm test) || return $?
-      else
+      # 풀테스트(FULL_REGRESSION_CI_VITEST=1)는 vitest 를 여기서 빼고 E2E 뒤에 main push CI 결과로 대신한다(아래) — 그래야 E2E 시간만큼 CI 가 끝날 시간을 번다(WP-2418).
+      if [ "$FULL_REGRESSION_CI_VITEST" != 1 ]; then
         (cd apps/workplace-web && pnpm test) || return $?
       fi
     }
@@ -165,7 +168,16 @@ else
       e2e_status=0
       (cd apps/workplace-web && PLAYWRIGHT_JSON_OUTPUT_FILE="$REPORT_JSON" E2E_SERVER=preview pnpm test:e2e --reporter=html,json) || e2e_status=$?
       node scripts/e2e-flaky-record.mjs "$REPORT_JSON" "$FLAKY_LOG" || true
-      return "$e2e_status"
+      [ "$e2e_status" -eq 0 ] || return "$e2e_status"
+      # E2E 뒤에 같은 커밋의 main CI 웹 vitest 결과를 본다 — 진행 중이면 정한 초까지 기다리고, 통과면 vitest 를 건너뛴다(WP-2418).
+      # 통과가 아니면(실패·없음·시간 초과) 예전처럼 직접 돈다. stage_web_vitest 가 CI 모드에서 뺀 vitest 를 이 단계가 맡는다.
+      # 기다리는 동안도 게이트 락을 잡고 있다 — 락을 풀었다 다시 잡으면 그 사이 끼어든 다른 게이트(수십 분)만큼 이 풀테스트가 늘어나므로,
+      # 최대 FULL_REGRESSION_CI_VITEST_WAIT 초의 빈 기다림을 감수한다(그래도 vitest 직접 실행 15분 안팎보다 짧다).
+      if [ "$FULL_REGRESSION_CI_VITEST" = 1 ]; then
+        ci=0; CI_VITEST_WAIT_SECONDS="$FULL_REGRESSION_CI_VITEST_WAIT" sh scripts/husky/ci-vitest-result.sh "$(git rev-parse HEAD)" || ci=$?
+        [ "$ci" = 0 ] || (cd apps/workplace-web && pnpm test) || return $?
+      fi
+      return 0
     }
     stage_admin_e2e() {
       (cd apps/workplace-admin && pnpm test:e2e) || return $?
