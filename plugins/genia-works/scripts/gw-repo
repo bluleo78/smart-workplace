@@ -97,7 +97,12 @@ glab_api() {
     return 143
   fi
   if [ -r "$tokens/gitlab/$host" ]; then
-    GITLAB_TOKEN=$(cat "$tokens/gitlab/$host") GLAB_SEND_TELEMETRY=false GLAB_CHECK_UPDATE=false GLAB_NO_PROMPT=1 glab api --hostname "$host" "$@"
+    gltok=$(cat "$tokens/gitlab/$host")
+    # 토큰을 읽는 동안 정리가 시작됐을 수 있다 — glab 을 띄우기 직전에 한 번 더 본다(WP-2380 리뷰 후속).
+    if [ -e "$tmpd/stopping" ]; then
+      return 143
+    fi
+    GITLAB_TOKEN=$gltok GLAB_SEND_TELEMETRY=false GLAB_CHECK_UPDATE=false GLAB_NO_PROMPT=1 glab api --hostname "$host" "$@"
   else
     GLAB_SEND_TELEMETRY=false GLAB_CHECK_UPDATE=false GLAB_NO_PROMPT=1 glab api --hostname "$host" "$@"
   fi
@@ -129,38 +134,46 @@ tmpd=$(mktemp -d "${TMPDIR:-/tmp}/gw-repo.XXXXXX") || exit 2
 trap 'rm -rf "$tmpd"' EXIT
 req="$tmpd/req.json"
 
-# 프로세스 표(tree)에서 이 셸($$)의 자손 pid 를 재귀로 모아 victims 에 둔다 — 자손 수에 비례해 awk 를 부르므로 자손이 많을수록 한 바퀴가 느리다.
+# 프로세스 표를 awk 한 번으로 읽어 이 셸($$)의 자손을 모은다(WP-2380 리뷰 후속) — 자손 수와 무관하게 바퀴당 ps·awk 한 번이다.
+# 결과: alive = 살아 있는 자손 pid 목록, leaves = 그 가운데 자식이 없는 잎 pid 목록.
 collect_descendants() {
-  tree=$(ps -A -o pid= -o ppid= 2> /dev/null)
-  todo=$$
-  victims=''
-  while [ -n "$todo" ]; do
-    next=''
-    for parent in $todo; do
-      kids=$(printf '%s\n' "$tree" | awk -v p="$parent" '$2 == p { print $1 }')
-      next="$next $kids"
-      victims="$victims $kids"
-    done
-    todo=$(echo $next)
-  done
-  # 표를 찍은 뒤 이미 끝난 자손은 뺀다.
+  table=$(ps -A -o pid= -o ppid= 2> /dev/null | awk -v root="$$" '
+    { kid[$2] = kid[$2] " " $1; n[$2]++ }
+    END {
+      todo[1] = root; head = 1; tail = 1
+      while (head <= tail) {
+        m = split(kid[todo[head]], a, " "); head++
+        for (i = 1; i <= m; i++) {
+          if (a[i] in seen) continue
+          seen[a[i]] = 1; tail++; todo[tail] = a[i]
+          print a[i] ":" (n[a[i]] > 0 ? 0 : 1)
+        }
+      }
+    }' | tr '\n' ' ')
   alive=''
-  for victim in $victims; do
-    if kill -0 "$victim" 2> /dev/null; then
-      alive="$alive $victim"
+  leaves=''
+  for item in $table; do
+    pid=${item%%:*}
+    # 표를 찍은 뒤 이미 끝난 자손은 뺀다.
+    if kill -0 "$pid" 2> /dev/null; then
+      alive="$alive $pid"
+      case "$item" in *:1) leaves="$leaves $pid" ;; esac
     fi
   done
 }
-# 이 셸($$)의 자손(조회 서브셸·glab)을 정리한다 — 살아 있는 자손이 없어질 때까지(최대 40바퀴, 바퀴 사이 0.05초) 바퀴마다 프로세스 표를 찍어 되풀이한다.
-# 바퀴마다 표 스냅샷에서 「자식이 없는 잎」 자손에게만 TERM 을 보내고 중간 서브셸은 살려 둔다 — 중간 서브셸을 먼저 죽이면, 그 서브셸이 막 띄운 glab 이
-#   init 에 입양돼 다음 바퀴의 $$ 자손 훑기에 안 잡히기 때문이다. 살려 둔 서브셸은 glab 이 죽으면 glab_api 의 stopping 확인(143)으로 새 glab 을 띄우지 않고 끝난다.
-#   그 서브셸이 나중에 띄운 glab 은 다음 바퀴에 그 서브셸의 자식(잎)으로 보여 죽는다.
+# 이 pid 가 지금 자식을 갖는지 — 신호 직전에 한 번 더 본다(낡은 표로 막 자식을 띄운 서브셸을 죽이면 그 자식이 init 에 입양돼 남는다).
+has_child() {
+  ps -A -o pid= -o ppid= 2> /dev/null | awk -v p="$1" '$2 == p { found = 1 } END { exit !found }'
+}
+# 이 셸($$)의 자손(조회 서브셸·glab)을 정리한다 — 살아 있는 자손이 없어질 때까지(최대 40바퀴, 바퀴 사이 0.05초) 바퀴마다 프로세스 표를 한 번 읽어 되풀이한다.
+# 바퀴마다 「자식이 없는 잎」 자손에게만 TERM 을 보내고 중간 서브셸은 살려 둔다 — 중간 서브셸을 먼저 죽이면, 그 서브셸이 막 띄운 glab 이
+#   init 에 입양돼 다음 바퀴의 $$ 자손 훑기에 안 잡히기 때문이다. 신호 직전에 그 잎이 아직 자식이 없는지 다시 확인한다(has_child).
+#   살려 둔 서브셸은 glab 이 죽으면 glab_api 의 stopping 확인(143)으로 새 glab 을 띄우지 않고 끝난다.
 # 바퀴 안에서 막히는 wait 는 쓰지 않는다 — 짧은 sleep 뒤 다시 훑는다.
-# 마무리: 40바퀴가 지나도 자손이 남아 있으면(TERM 을 무시하는 프로세스 등) 남은 자손 전부(중간 서브셸 포함)에게 KILL 을 보낸다 — KILL 은 무시할 수 없어 뒤따르는 wait 가 곧 끝난다.
+# 마무리: 40바퀴가 지나도 자손이 남아 있으면(TERM 을 무시하는 프로세스 등) 남은 자손 전부(중간 서브셸 포함)에게 KILL 을 보내고,
+#   빈 표가 나올 때까지(최대 20번) 되풀이한다 — 한 번의 표 뒤에 KILL 이 닿기 전에 막 뜬 자손도 다음 표에서 잡는다.
 #   wait 를 하는 까닭: 자식이 끝나기 전에 임시 폴더를 지우면 조회가 지워진 폴더에 쓴다. KILL 로 막 죽인 자손은 wait 로 거둔다.
-# 시간: 정상 정리는 약 125ms. 포기(KILL) 경로는 바퀴당 awk 비용이 자손 수에 비례해 자손 19개에서 약 4.6초다.
-# 보장과 틈: stopping 표시 뒤에는 glab_api 가 새 glab 을 띄우지 않는다. 표시 확인을 통과한 서브셸이 glab 을 exec 하는 사이의 창은 다음 바퀴가 메우고,
-#   KILL 마무리 뒤에 또 띄워지는 자손은 없다(그 서브셸도 함께 죽였다).
+# 시간: 정상 정리는 약 125ms. 바퀴당 ps·awk 는 자손 수와 무관하게 한 번이다.
 # 프로세스 그룹(kill 0)은 쓰지 않는다 — limited 대체 경로에서 호출한 gw-wake-check 까지 죽는다.
 cleanup_children() {
   round=0
@@ -170,17 +183,23 @@ cleanup_children() {
     if [ -z "$alive" ]; then
       break
     fi
-    # 자식이 하나도 없는 잎에만 TERM — 중간 서브셸은 살려 둔다.
-    for victim in $alive; do
-      if ! printf '%s\n' "$tree" | awk -v p="$victim" '$2 == p { found = 1 } END { exit !found }'; then
+    for victim in $leaves; do
+      if ! has_child "$victim"; then
         kill -TERM "$victim" 2> /dev/null
       fi
     done
     sleep 0.05
   done
-  collect_descendants
-  for victim in $alive; do
-    kill -KILL "$victim" 2> /dev/null
+  kills=0
+  while [ "$kills" -lt 20 ]; do
+    kills=$((kills + 1))
+    collect_descendants
+    if [ -z "$alive" ]; then
+      break
+    fi
+    for victim in $alive; do
+      kill -KILL "$victim" 2> /dev/null
+    done
   done
   wait
 }
