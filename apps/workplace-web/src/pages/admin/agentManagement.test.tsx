@@ -4,7 +4,7 @@
 // 응답 → 화면, 입력 → payload 라 브라우저 없이 판정되므로 e2e 에서 옮겼다. AI 아바타 바꾸기·되돌리기(WP-1222)도 여기서 본다.
 // 상세 페이지는 라우트(:id)가 필요해 목록·상세 두 라우트를 Routes 로 묶어 renderScreen 으로 띄운다(앱 셸·가드는 거치지 않는다).
 // 런모드별(기본·작업 공간·외부) 섹션 구성·도움말 문맥(data-help)과 시작 막힘 사유는 agentDetailPage.test.tsx 가 본다.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, test } from 'vitest'
@@ -189,6 +189,11 @@ async function renderAgents(opts: Parameters<typeof agentApi>[0] = {}) {
   const view = renderScreen(<AgentManagementPage />, { path: '/settings/agents', handlers: api.handlers })
   await screen.findByTestId('agent-row-100')
   return { ...view, calls: api.calls }
+}
+
+/** 막아 둔·걸어 둔 다시 받기가 모두 끝날 때까지 기다린다 — 테스트 정리 뒤에 풀린 요청이 다음 테스트로 새지 않게(WP-2377 리뷰). */
+async function settle(queryClient: { isFetching: () => number }) {
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
 }
 
 /**
@@ -500,6 +505,136 @@ test('맡은 일과 지시 — 저장 본문에 이름·아이디가 없다 (WP-
   expect(calls.puts[0]).not.toHaveProperty('name')
 })
 
+// 상세 응답의 칸(이름·아이디·난이도 등)을 테스트 도중 바꿀 수 있는 핸들러 — 다른 관리자가 바꾼 뒤 다시 받는 상황을 흉내 낸다.
+function mutableDetail(initial: Record<string, unknown>) {
+  let current = initial
+  const detail = http.get('/api/v1/admin/agents/:id', ({ params }) =>
+    HttpResponse.json({ ...makeAgents().find((a) => a.id === Number(params.id)), ...current }),
+  )
+  return { detail, setDetail: (next: Record<string, unknown>) => { current = next } }
+}
+
+test('기본 정보 — 화면을 연 뒤 다른 관리자가 바꾼 이름·아이디를 다시 받으면 입력도 새 값을 보이고 저장이 꺼진다 (WP-2377)', async () => {
+  const { detail, setDetail } = mutableDetail({ name: '봇1', username: 'bot-1' })
+  const { queryClient } = await renderDetail(100, {}, [detail])
+  expect(await screen.findByTestId('agent-name-input')).toHaveValue('봇1')
+
+  setDetail({ name: '봇2', username: 'bot-2' })
+  await queryClient.invalidateQueries()
+  // 손대지 않은 칸은 다시 받은 값을 따르니 입력이 새 값이고, 저장 값과 같으니 저장은 꺼져 있다.
+  await waitFor(() => expect(screen.getByTestId('agent-name-input')).toHaveValue('봇2'))
+  expect(screen.getByTestId('agent-username-input')).toHaveValue('bot-2')
+  expect(screen.getByTestId('agent-identity-save')).toBeDisabled()
+})
+
+test('기본 정보 — 이름만 고친 뒤 다른 관리자가 아이디를 바꾸면 고친 이름은 남고 저장할 때 새 아이디를 싣는다 (WP-2377)', async () => {
+  const { detail, setDetail } = mutableDetail({ name: '봇1', username: 'bot-1' })
+  const { user, calls, queryClient } = await renderDetail(100, {}, [detail])
+  const name = await screen.findByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('내 이름')
+
+  // 다른 관리자가 이름·아이디를 바꾼 뒤 다시 받아도, 고친 칸(이름)은 남고 손대지 않은 칸(아이디)만 새 값을 따른다.
+  setDetail({ name: '다른 이름', username: 'bot-2' })
+  await queryClient.invalidateQueries()
+  await waitFor(() => expect(screen.getByTestId('agent-username-input')).toHaveValue('bot-2'))
+  expect(screen.getByTestId('agent-name-input')).toHaveValue('내 이름')
+
+  await user.click(screen.getByTestId('agent-identity-save'))
+  await waitFor(() => expect(calls.puts).toHaveLength(1))
+  // 바뀐 칸(이름)만 보낸다 — 다시 받은 아이디는 저장 값과 같으니 싣지 않는다(WP-2381).
+  expect(calls.puts[0]).toEqual({ name: '내 이름' })
+})
+
+test('기본 정보 — 저장하면 고친 값을 놓고 다시 받은 저장 값을 따른다 (WP-2377)', async () => {
+  const { detail, setDetail } = mutableDetail({ name: '봇1', username: 'bot-1' })
+  // 서버가 저장하며 이름을 바꿔 돌려주는 상황(예: 앞뒤 공백 걷음) — PUT 뒤 상세가 '서버 이름' 이 된다.
+  const put = http.put('/api/v1/admin/agents/:id', () => {
+    setDetail({ name: '서버 이름', username: 'bot-1' })
+    return HttpResponse.json({})
+  })
+  const { user } = await renderDetail(100, {}, [detail, put])
+  const name = await screen.findByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('내 이름')
+  await user.click(screen.getByTestId('agent-identity-save'))
+
+  await waitFor(() => expect(screen.getByTestId('agent-name-input')).toHaveValue('서버 이름'))
+  expect(screen.getByTestId('agent-identity-save')).toBeDisabled()
+})
+
+test('기본 정보 — 저장 뒤 다시 받는 동안에는 고친 값을 그대로 두고, 받은 뒤에 저장 값을 보인다 (WP-2377)', async () => {
+  let current = { name: '봇1', username: 'bot-1' }
+  // 저장(PUT) 뒤의 상세 조회는 release 를 부를 때까지 붙잡아 「다시 받는 중」을 만든다.
+  let gate: Promise<void> | null = null
+  let release: () => void = () => {}
+  let detailGets = 0
+  const detail = http.get('/api/v1/admin/agents/:id', async ({ params }) => {
+    detailGets += 1
+    if (gate) await gate
+    return HttpResponse.json({ ...makeAgents().find((a) => a.id === Number(params.id)), ...current })
+  })
+  const put = http.put('/api/v1/admin/agents/:id', () => {
+    current = { name: '서버 이름', username: 'bot-1' }
+    gate = new Promise<void>((resolve) => { release = resolve })
+    return HttpResponse.json({})
+  })
+  const { user } = await renderDetail(100, {}, [detail, put])
+  const name = await screen.findByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('내 이름')
+  const before = detailGets
+  await user.click(screen.getByTestId('agent-identity-save'))
+
+  // PUT 이 끝나 다시 받기가 시작됐지만 응답은 아직 — 이때 입력이 옛 이름(봇1)으로 되돌아가면 안 된다.
+  await waitFor(() => expect(detailGets).toBeGreaterThan(before))
+  await new Promise((r) => setTimeout(r, 50))
+  expect(screen.getByTestId('agent-name-input')).toHaveValue('내 이름')
+
+  release()
+  await waitFor(() => expect(screen.getByTestId('agent-name-input')).toHaveValue('서버 이름'))
+})
+
+// 옮겨 갈 AI(101)의 상세를 먼저 열어 캐시에 둔다 — 캐시가 없으면 로딩 동안 섹션이 다시 그려져 key 가 없어도 통과한다.
+// 캐시된 AI 로 옮기면 로딩 없이 같은 자리에 그려지므로, AI 마다 새로 그리는 key(AgentDetailPage 의 AgentDetail key)가
+// 없으면 앞 AI 의 고친 이름이 남는다 — 그 key 를 빼면 이 테스트가 실패하는 것을 확인했다.
+test('기본 정보 — 상세가 이미 캐시된 다른 AI 로 옮겨도 고친 이름이 남지 않고 저장도 꺼져 있다 (WP-2377)', async () => {
+  const { user } = await renderDetail(101)
+  await waitFor(() => expect(screen.getByTestId('agent-name-input')).toHaveValue('외부봇'))
+  const go = (id: number) =>
+    act(() => {
+      window.history.pushState({}, '', `/settings/agents/${id}`)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+
+  go(100)
+  await waitFor(() => expect(screen.getByTestId('agent-name-input')).toHaveValue('내부봇'))
+  const name = screen.getByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('고친 이름')
+
+  // 101 은 앞서 열어 캐시에 있다 — 로딩 화면 없이 바로 그 AI 의 저장 값이 보여야 한다.
+  go(101)
+  await waitFor(() => expect(screen.getByTestId('agent-username-input')).toHaveValue('ext_bot'))
+  expect(screen.getByTestId('agent-name-input')).toHaveValue('외부봇')
+  expect(screen.getByTestId('agent-identity-save')).toBeDisabled()
+})
+
+test('기본 정보 — 고쳤다 저장 값으로 되돌린 칸은 다시 받은 값을 따른다 (WP-2377)', async () => {
+  const { detail, setDetail } = mutableDetail({ name: '봇1', username: 'bot-1' })
+  const { user, queryClient } = await renderDetail(100, {}, [detail])
+  const name = await screen.findByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('임시')
+  await user.clear(name)
+  await user.paste('봇1')
+
+  setDetail({ name: '봇3', username: 'bot-1' })
+  await queryClient.invalidateQueries()
+  await waitFor(() => expect(screen.getByTestId('agent-name-input')).toHaveValue('봇3'))
+  expect(screen.getByTestId('agent-identity-save')).toBeDisabled()
+})
+
 test('맡은 일과 지시 — 기본(서버 실행) AI 도 지시 칸이 열려 있고, 맡은 일·지시 앞뒤 공백을 걷어 PUT 한다 (WP-455, WP-1077, WP-1368)', async () => {
   const { user, calls } = await renderDetail(100)
   const duty = await screen.findByLabelText('맡은 일')
@@ -590,15 +725,6 @@ function detailWithDifficulty(difficulty: Record<string, unknown>) {
   )
 }
 
-// 상세 응답의 난이도 칸을 테스트 도중 바꿀 수 있는 핸들러 — 다른 관리자가 바꾼 뒤 다시 받는 상황을 흉내 낸다.
-function mutableDetail(initial: Record<string, unknown>) {
-  let current = initial
-  const detail = http.get('/api/v1/admin/agents/:id', ({ params }) =>
-    HttpResponse.json({ ...makeAgents().find((a) => a.id === Number(params.id)), ...current }),
-  )
-  return { detail, setDifficulty: (next: Record<string, unknown>) => { current = next } }
-}
-
 describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
   test('고른 등급 「상」·기본 「기본 — 하 (opencode)」·도구 없음 「기본 — 중 (모름)」을 보이고 안내 문구가 있다', async () => {
     const { unmount } = await renderDetail(100, {}, [
@@ -660,12 +786,12 @@ describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
   // 리뷰 후속(PR #2042): 화면을 연 뒤 다른 관리자가 등급을 바꾸면, 다시 받은 상세의 등급으로 고르기가 맞춰져야
   // 맡은 일만 고쳐 저장할 때 처음 본 옛 등급(상)이 새 등급(하)을 덮어쓰지 않는다.
   test('다시 받은 상세의 등급이 바뀌면 고르기가 그 값으로 맞춰지고, 맡은 일만 저장할 때 옛 등급을 보내지 않는다', async () => {
-    const { detail, setDifficulty } = mutableDetail(SET_HIGH)
+    const { detail, setDetail } = mutableDetail(SET_HIGH)
     const { user, calls } = await renderDetail(100, {}, [detail])
     expect(await screen.findByTestId('agent-difficulty-select')).toHaveTextContent('상')
 
     // 다른 관리자가 「하」로 바꿨다 — 내 저장 뒤 상세를 다시 받으면 그 값이 온다.
-    setDifficulty({ ...SET_HIGH, maxDifficulty: 'LOW' })
+    setDetail({ ...SET_HIGH, maxDifficulty: 'LOW' })
     await user.click(screen.getByLabelText('맡은 일'))
     await user.paste('설명')
     await user.click(screen.getByTestId('agent-duty-save'))
@@ -681,16 +807,154 @@ describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
 
   // 리뷰 후속 리뷰: 고르고 아직 저장하지 않은 값은 다시 받은 저장 값이 말없이 덮지 않는다.
   test('고르고 저장하지 않은 등급은 다시 받은 상세의 등급이 바뀌어도 그대로 남는다', async () => {
-    const { detail, setDifficulty } = mutableDetail(SET_HIGH)
+    const { detail, setDetail } = mutableDetail(SET_HIGH)
     const { user, queryClient } = await renderDetail(100, {}, [detail])
     await user.click(await screen.findByTestId('agent-difficulty-select'))
     await user.click(await screen.findByRole('option', { name: '중' }))
 
-    setDifficulty({ ...SET_HIGH, maxDifficulty: 'LOW' })
+    setDetail({ ...SET_HIGH, maxDifficulty: 'LOW' })
     await queryClient.invalidateQueries()
     // 다시 받은 뒤에도 고른 「중」이 남고, 저장할 수 있다.
     await waitFor(() => expect(screen.getByTestId('agent-duty-save')).toBeEnabled())
     expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('중')
+  })
+
+  // WP-2377 리뷰: 저장 뒤 상세를 다시 받는 동안 새로 고른 등급은 보낸 값과 다르니 받은 뒤에도 남는다.
+  test('저장 뒤 다시 받는 동안 새로 고른 등급은 받은 뒤에도 남는다 (WP-2377 리뷰)', async () => {
+    let current: Record<string, unknown> = SET_HIGH
+    let gate: Promise<void> | null = null
+    let release: () => void = () => {}
+    const detail = http.get('/api/v1/admin/agents/:id', async ({ params }) => {
+      if (gate) await gate
+      return HttpResponse.json({ ...makeAgents().find((a) => a.id === Number(params.id)), ...current })
+    })
+    let putBody: Record<string, unknown> = {}
+    const put = http.put('/api/v1/admin/agents/:id', async ({ request }) => {
+      putBody = (await request.json()) as Record<string, unknown>
+      current = { ...SET_HIGH, maxDifficulty: 'MID' }
+      gate = new Promise<void>((resolve) => { release = resolve })
+      return HttpResponse.json({})
+    })
+    const { user, queryClient } = await renderDetail(100, {}, [detail, put])
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(gate).not.toBeNull())
+    // 저장 요청에는 처음 고른 「중」이 실렸다(WP-2377 리뷰).
+    expect(putBody.maxDifficulty).toBe('MID')
+
+    // 다시 받는 중에 「하」를 새로 고른다.
+    await user.click(screen.getByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '하' }))
+    release()
+
+    // 상세가 「중」으로 와도 새로 고른 「하」가 남고 저장할 수 있다 — 다시 받기가 끝까지 끝난 뒤에 본다(WP-2377 리뷰).
+    await settle(queryClient)
+    await waitFor(() => expect(screen.getByTestId('agent-duty-save')).toBeEnabled())
+    expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('하')
+  })
+
+  // WP-2377 리뷰(회차3) 후속 2: 저장 뒤 다시 받기가 실패해도 고른 등급이 영영 붙들리지 않아(저장 값을 캐시에 먼저 쓰고 놓는다, WP-2279) 그 뒤 바뀐 등급을 따른다.
+  test('저장 뒤 다시 받기가 실패해도 고른 등급이 붙들리지 않고, 그 뒤 다른 관리자가 바꾼 등급을 덮어쓰지 않는다 (WP-2377 리뷰)', async () => {
+    const { detail, setDetail } = mutableDetail(SET_HIGH)
+    const { user, calls, queryClient } = await renderDetail(100, {}, [detail])
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+    // 저장은 성공하지만 그 직후 상세 다시 받기만 500 으로 실패한다.
+    server.use(http.get('/api/v1/admin/agents/:id', () => HttpResponse.json({ message: '오류' }, { status: 500 }), { once: true }))
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(calls.puts).toHaveLength(1))
+    await waitFor(() => expect(queryClient.getQueryState(['agents', 'detail', 100])?.status).toBe('error'))
+    expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('중')
+
+    // 다시 받기가 성공해 저장 값이 「중」으로 오면 고른 값이 놓인다(저장 꺼짐).
+    setDetail({ ...SET_HIGH, maxDifficulty: 'MID' })
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.getByTestId('agent-duty-save')).toBeDisabled())
+
+    // 다른 관리자가 「하」로 바꾸면 고르기가 따라가고, 맡은 일만 고친 저장은 등급을 싣지 않는다.
+    setDetail({ ...SET_HIGH, maxDifficulty: 'LOW' })
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('하'))
+    await user.click(screen.getByLabelText('맡은 일'))
+    await user.paste('설명')
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(calls.puts).toHaveLength(2))
+    expect(calls.puts[1]).not.toHaveProperty('maxDifficulty')
+    await settle(queryClient)
+  })
+
+  // WP-2377 리뷰(회차3): 평소 다시 받는 동안(창 포커스 등) 저장 값과 같은 등급을 다시 골라도 붙들지 않는다 — 붙들면 뒤에 바뀐 등급을 덮어쓴다.
+  test('평소 다시 받는 동안 저장 값과 같은 등급을 다시 골라도 그 뒤 다른 관리자가 바꾼 등급을 따른다 (WP-2377 리뷰)', async () => {
+    let current: Record<string, unknown> = SET_HIGH
+    // 다시 받기를 게이트로 막아 「다시 받는 중」에 고르게 한다 — 막지 않으면 고르기 전에 받기가 끝나 그 경우를 지나칠 수 있다(WP-2377 리뷰 후속).
+    let gate: Promise<void> | null = null
+    let release: () => void = () => {}
+    let reads = 0
+    const detail = http.get('/api/v1/admin/agents/:id', async ({ params }) => {
+      reads += 1
+      if (gate) await gate
+      return HttpResponse.json({ ...makeAgents().find((a) => a.id === Number(params.id)), ...current })
+    })
+    const { user, queryClient, calls } = await renderDetail(100, {}, [detail])
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+    // 다시 받기를 걸어 둔 채(응답은 막힘) 저장 값 「상」으로 되돌려 고른 뒤 푼다.
+    gate = new Promise<void>((resolve) => { release = resolve })
+    const before = reads
+    void queryClient.invalidateQueries({ queryKey: ['agents', 'detail', 100] })
+    await waitFor(() => expect(reads).toBeGreaterThan(before))
+    expect(queryClient.getQueryState(['agents', 'detail', 100])?.fetchStatus).toBe('fetching')
+    await user.click(screen.getByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '상' }))
+    gate = null
+    release()
+    await settle(queryClient)
+    expect(screen.getByTestId('agent-duty-save')).toBeDisabled()
+    const setDetail = (next: Record<string, unknown>) => { current = next }
+
+    // 다른 관리자가 「하」로 바꾸면 따라가고, 맡은 일만 고친 저장은 등급을 싣지 않는다.
+    setDetail({ ...SET_HIGH, maxDifficulty: 'LOW' })
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('하'))
+    await user.click(screen.getByLabelText('맡은 일'))
+    await user.paste('설명')
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(calls.puts).toHaveLength(1))
+    expect(calls.puts[0]).not.toHaveProperty('maxDifficulty')
+    await settle(queryClient)
+  })
+
+  // WP-2377 리뷰(회차3): 저장 뒤 다시 받는 동안 옛 저장 값과 같은 등급을 다시 고르면, 다시 받은 값(보낸 값)이 그것을 대신하지 않는다.
+  test('저장 뒤 다시 받는 동안 옛 저장 값과 같은 등급을 다시 고르면 받은 뒤에도 그 등급이 남는다 (WP-2377 리뷰)', async () => {
+    let current: Record<string, unknown> = SET_HIGH
+    let gate: Promise<void> | null = null
+    let release: () => void = () => {}
+    const detail = http.get('/api/v1/admin/agents/:id', async ({ params }) => {
+      if (gate) await gate
+      return HttpResponse.json({ ...makeAgents().find((a) => a.id === Number(params.id)), ...current })
+    })
+    const put = http.put('/api/v1/admin/agents/:id', () => {
+      current = { ...SET_HIGH, maxDifficulty: 'MID' }
+      gate = new Promise<void>((resolve) => { release = resolve })
+      return HttpResponse.json({})
+    })
+    const { user, queryClient } = await renderDetail(100, {}, [detail, put])
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(gate).not.toBeNull())
+
+    // 다시 받는 중에 옛 저장 값 「상」을 다시 고른다 — 고른 값으로 보여야 한다.
+    await user.click(screen.getByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '상' }))
+    expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('상')
+    release()
+
+    // 다시 받기가 끝까지 끝난 뒤에도(상세 「중」) 고른 「상」이 남고 저장할 수 있다.
+    await settle(queryClient)
+    await waitFor(() => expect(screen.getByTestId('agent-duty-save')).toBeEnabled())
+    expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('상')
   })
 
   test('개인 비서 — 고르기가 막힌다', async () => {
@@ -704,7 +968,7 @@ describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
 // WP-2279 리뷰: 손대지 않은 맡은 일·지시는 다시 받은 상세를 따라가고 보내지 않는다 — 처음 연 값을 붙들면 창 포커스 등으로
 // 다시 받은 뒤 「바뀜」이 되어 다른 칸만 고쳐 저장해도 옛 값이 실린다(방안 A 를 버린 까닭).
 test('맡은 일과 지시 — 다시 받은 상세의 맡은 일·지시를 손대지 않은 칸이 따라가고, 지시만 고쳐 저장하면 맡은 일은 보내지 않는다 (WP-2279)', async () => {
-  const { detail, setDifficulty: setDetail } = mutableDetail({ description: '옛 설명', instructions: '옛 지시' })
+  const { detail, setDetail } = mutableDetail({ description: '옛 설명', instructions: '옛 지시' })
   const { user, calls, queryClient } = await renderDetail(100, {}, [detail])
   expect(await screen.findByLabelText('맡은 일')).toHaveValue('옛 설명')
 
@@ -753,7 +1017,7 @@ test('맡은 일과 지시 — 저장 중에 맡은 일을 더 고치면 저장�
 
 // WP-2279 리뷰 반려: 고쳤다 원래대로 되돌린 칸은 손대지 않은 칸과 같다 — 그 뒤 다시 받은 새 맡은 일을 따르고 보내지 않는다.
 test('맡은 일과 지시 — 맡은 일을 고쳤다 되돌린 뒤 상세를 다시 받으면 새 맡은 일을 보이고, 지시만 저장할 때 맡은 일은 보내지 않는다 (WP-2279)', async () => {
-  const { detail, setDifficulty: setDetail } = mutableDetail({ description: '옛 설명' })
+  const { detail, setDetail } = mutableDetail({ description: '옛 설명' })
   const { user, calls, queryClient } = await renderDetail(100, {}, [detail])
   const duty = await screen.findByLabelText('맡은 일')
   expect(duty).toHaveValue('옛 설명')
@@ -1101,7 +1365,6 @@ function agentAvatarApi(initial: AvatarEntry[], listFailsAfterWrite = false) {
   return { handlers, writes, listReads: () => listReads }
 }
 
-
 /** 목록·상세를 아바타 제공자로 감싸 상세로 바로 띄운다. */
 async function renderWithAvatars(
   path: string,
@@ -1186,3 +1449,213 @@ test('개인 비서는 주인 전용이라 아바타 바꾸기가 없고 이름�
   expect(section).toHaveTextContent('홍길동의 비서')
   expect(section).toHaveTextContent('__assistant_u7')
 })
+
+// WP-2377 코드 리뷰: 저장 뒤 다시 받기를 기다리는 동안 새로 고친 칸은, 받은 뒤 보낸 값과 다르니 지우지 않는다.
+test('기본 정보 — 저장 뒤 다시 받는 동안 새로 고친 아이디는 받은 뒤에도 남는다 (WP-2377)', async () => {
+  let current = { name: '봇1', username: 'bot-1' }
+  let gate: Promise<void> | null = null
+  let release: () => void = () => {}
+  const detail = http.get('/api/v1/admin/agents/:id', async ({ params }) => {
+    if (gate) await gate
+    return HttpResponse.json({ ...makeAgents().find((a) => a.id === Number(params.id)), ...current })
+  })
+  const put = http.put('/api/v1/admin/agents/:id', () => {
+    current = { name: '서버 이름', username: 'bot-1' }
+    gate = new Promise<void>((resolve) => { release = resolve })
+    return HttpResponse.json({})
+  })
+  const { user, queryClient } = await renderDetail(100, {}, [detail, put])
+  const name = await screen.findByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('내 이름')
+  await user.click(screen.getByTestId('agent-identity-save'))
+
+  // 다시 받는 중에 아이디를 고친다.
+  await waitFor(() => expect(gate).not.toBeNull())
+  const username = screen.getByTestId('agent-username-input')
+  await user.clear(username)
+  await user.paste('bot-x')
+  release()
+  // 다시 받기가 끝까지 끝난 뒤에 본다 — 막아 둔 GET 이 테스트 정리 뒤에 풀리지 않게(WP-2377 리뷰).
+  await settle(queryClient)
+
+  // 보낸 이름은 놓여 서버 값을 따르고, 보내지 않은 아이디 고침은 남는다.
+  await waitFor(() => expect(screen.getByTestId('agent-name-input')).toHaveValue('서버 이름'))
+  expect(screen.getByTestId('agent-username-input')).toHaveValue('bot-x')
+  expect(screen.getByTestId('agent-identity-save')).toBeEnabled()
+})
+
+// WP-2377 코드 리뷰: 다시 받은 값이 고친 값과 같아지면 그 뒤의 변경도 따라간다(옛 고친 값으로 덮어쓰지 않게).
+test('기본 정보 — 다른 관리자가 고친 값과 같은 이름으로 저장한 뒤 또 바꾸면 입력이 새 이름을 따른다 (WP-2377)', async () => {
+  const { detail, setDetail } = mutableDetail({ name: '봇1', username: 'bot-1' })
+  const { user, queryClient } = await renderDetail(100, {}, [detail])
+  const name = await screen.findByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('X')
+
+  setDetail({ name: 'X', username: 'bot-1' })
+  await queryClient.invalidateQueries()
+  await waitFor(() => expect(screen.getByTestId('agent-identity-save')).toBeDisabled())
+
+  setDetail({ name: 'Y', username: 'bot-1' })
+  await queryClient.invalidateQueries()
+  await waitFor(() => expect(screen.getByTestId('agent-name-input')).toHaveValue('Y'))
+  expect(screen.getByTestId('agent-identity-save')).toBeDisabled()
+})
+
+// WP-2377 리뷰 후속: 렌더 중 놓기 비교는 trim 한 값으로 한다 — 앞뒤 공백만 더한 고친 값이 다시 받은 값과 같아지면 놓아야 한다.
+test('기본 정보 — 앞뒤 공백만 더한 이름이 다시 받은 값과 같아지면 놓고, 그 뒤 다른 관리자가 바꾼 이름을 따른다 (WP-2377 리뷰)', async () => {
+  const { detail, setDetail } = mutableDetail({ name: '봇1', username: 'bot-1' })
+  const { user, queryClient } = await renderDetail(100, {}, [detail])
+  const name = await screen.findByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('봇2 ')
+
+  setDetail({ name: '봇2', username: 'bot-1' })
+  await queryClient.invalidateQueries()
+  await waitFor(() => expect(screen.getByTestId('agent-identity-save')).toBeDisabled())
+
+  setDetail({ name: '봇3', username: 'bot-1' })
+  await queryClient.invalidateQueries()
+  await waitFor(() => expect(screen.getByTestId('agent-name-input')).toHaveValue('봇3'))
+  expect(screen.getByTestId('agent-identity-save')).toBeDisabled()
+})
+
+test('기본 정보 — 저장 뒤 상세 다시 받기가 실패하면 고친 이름이 입력에 남고, 다시 받으면 서버 값을 따른다 (WP-2377 리뷰)', async () => {
+  const { user, queryClient } = await renderDetail(100)
+  const name = await screen.findByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('새이름')
+  // PUT 은 성공하지만 그 뒤 상세 GET 은 500 — 다시 받기가 실패한다.
+  server.use(
+    http.put('/api/v1/admin/agents/:id', () => new HttpResponse(null, { status: 204 })),
+    http.get('/api/v1/admin/agents/:id', () => HttpResponse.json({ message: '오류' }, { status: 500 })),
+  )
+  await user.click(screen.getByTestId('agent-identity-save'))
+
+  // 저장 성공 토스트와 상세 다시 받기 실패(error 상태)가 모두 정해진 뒤에 값을 본다(WP-2377 리뷰).
+  await screen.findByText('에이전트를 변경했습니다')
+  await waitFor(() => expect(queryClient.getQueryState(['agents', 'detail', 100])?.status).toBe('error'))
+  // 저장한 값을 상세 캐시에 먼저 써 두므로 보낸 이름이 남고 저장은 꺼진다 — 위에 낡은 값 안내(WP-2279)가 뜬다.
+  expect(screen.getByTestId('agent-name-input')).toHaveValue('새이름')
+  expect(screen.getByTestId('agent-identity-save')).toBeDisabled()
+  const stale = await screen.findByTestId('agent-detail-stale')
+
+  // 서버가 저장하며 다듬은 값이 다시 시도로 오면 입력이 그 값을 따르고 고친 이름이 남지 않는다(WP-2377 리뷰 후속 4).
+  server.use(http.get('/api/v1/admin/agents/:id', ({ params }) =>
+    HttpResponse.json({ ...makeAgents().find((a) => a.id === Number(params.id)), name: '서버가 다듬은 이름' }),
+  ))
+  await user.click(within(stale).getByRole('button', { name: '다시 시도' }))
+  await waitFor(() => expect(screen.getByTestId('agent-name-input')).toHaveValue('서버가 다듬은 이름'))
+  expect(screen.getByTestId('agent-identity-save')).toBeDisabled()
+  expect(screen.queryByTestId('agent-detail-stale')).not.toBeInTheDocument()
+  await settle(queryClient)
+})
+
+// WP-2377 리뷰 후속 1: 저장이 도는 동안 옛 이름으로 되돌려 치면, 저장이 끝난 뒤 보낸 이름이 되돌린 값을 말없이 대신하지 않는다.
+test('기본 정보 — 저장 중에 옛 이름으로 되돌려 치면 저장 뒤에도 되돌린 이름이 남고 다시 저장할 수 있다 (WP-2377 리뷰)', async () => {
+  const { detail, setDetail } = mutableDetail({ name: '봇1', username: 'bot-1' })
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const sent: unknown[] = []
+  const put = http.put('/api/v1/admin/agents/:id', async ({ request }) => {
+    sent.push(await request.json())
+    await gate
+    setDetail({ name: '새이름', username: 'bot-1' })
+    return new HttpResponse(null, { status: 204 })
+  })
+  const { user, queryClient } = await renderDetail(100, {}, [detail, put])
+  const name = await screen.findByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('새이름')
+  await user.click(screen.getByTestId('agent-identity-save'))
+  await waitFor(() => expect(sent).toHaveLength(1))
+
+  // 저장 요청이 도는 중에 옛 이름으로 되돌린다.
+  await user.clear(name)
+  await user.paste('봇1')
+  release()
+
+  expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+  await settle(queryClient)
+  expect(sent[0]).toEqual({ name: '새이름' })
+  expect(screen.getByTestId('agent-name-input')).toHaveValue('봇1')
+  expect(screen.getByTestId('agent-identity-save')).toBeEnabled()
+})
+
+test('맡은 일과 지시 — 저장 뒤 상세 다시 받기가 실패하면 고른 등급이 남는다 (WP-2377 리뷰)', async () => {
+  const { user, queryClient } = await renderDetail(100, {}, [mutableDetail(SET_HIGH).detail])
+  await user.click(await screen.findByTestId('agent-difficulty-select'))
+  await user.click(await screen.findByRole('option', { name: '중' }))
+  server.use(
+    http.put('/api/v1/admin/agents/:id', () => new HttpResponse(null, { status: 204 })),
+    http.get('/api/v1/admin/agents/:id', () => HttpResponse.json({ message: '오류' }, { status: 500 })),
+  )
+  await user.click(screen.getByTestId('agent-duty-save'))
+  await screen.findByText('에이전트를 변경했습니다')
+  await waitFor(() => expect(queryClient.getQueryState(['agents', 'detail', 100])?.status).toBe('error'))
+  // 저장한 등급을 상세 캐시에 먼저 써 두므로(WP-2279) 다시 받기가 실패해도 옛 등급(상)으로 돌아가지 않는다.
+  expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('중')
+})
+
+// WP-2377 리뷰(회차3): 받아 둔 상세 위에서 다시 받기만 실패하면 섹션은 두고 위에 안내·다시 시도를 띄운다 — 낡은 값 위에서 모르고 저장하지 않게.
+test('상세 — 다시 받기가 실패하면 고치던 이름은 두고 낡은 값 안내(WP-2279)가 뜨고, 다시 시도로 받으면 사라진다 (WP-2377 리뷰)', async () => {
+  const { user, queryClient } = await renderDetail(100)
+  const name = await screen.findByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('고치던 이름')
+  expect(screen.queryByTestId('agent-detail-stale')).not.toBeInTheDocument()
+
+  // 다시 받기만 500 — 화면을 지우지 않고 안내를 띄운다.
+  server.use(http.get('/api/v1/admin/agents/:id', () => HttpResponse.json({ message: '오류' }, { status: 500 }), { once: true }))
+  await queryClient.invalidateQueries({ queryKey: ['agents', 'detail', 100] })
+  expect(await screen.findByTestId('agent-detail-stale')).toHaveTextContent('최신 내용을 불러오지 못했어요 — 보이는 값이 낡았을 수 있어요.')
+  expect(screen.getByTestId('agent-name-input')).toHaveValue('고치던 이름')
+
+  // 다시 시도해 받으면 안내가 사라지고 고치던 값은 그대로다.
+  await user.click(screen.getByTestId('agent-detail-stale-retry'))
+  await waitFor(() => expect(screen.queryByTestId('agent-detail-stale')).not.toBeInTheDocument())
+  expect(screen.getByTestId('agent-name-input')).toHaveValue('고치던 이름')
+  await settle(queryClient)
+})
+
+// WP-2377 리뷰: 렌더마다 공백 무시 비교로 놓으면 끝 띄어쓰기를 칠 수 없었다 — 키 하나씩 쳐서 공백이 남는지 본다.
+test('기본 정보 — 이름 끝에 띄어쓰기를 치면 공백이 입력에 남는다 (WP-2377 리뷰)', async () => {
+  const { user } = await renderDetail(100)
+  const name = await screen.findByTestId('agent-name-input')
+  const saved = (name as HTMLInputElement).value
+  await user.click(name)
+  await user.keyboard('{End}')
+  await user.type(name, ' v2')
+  expect(name).toHaveValue(saved + ' v2')
+})
+
+test('기본 정보 — 저장이 도는 동안 이름 끝에 친 띄어쓰기는 저장이 끝난 뒤에도 남는다 (WP-2377 자체 리뷰)', async () => {
+  let current = { name: '봇1', username: 'bot-1' }
+  // PUT 응답을 release 를 부를 때까지 붙잡아 「저장 중」을 만든다.
+  let release: () => void = () => {}
+  const detail = http.get('/api/v1/admin/agents/:id', ({ params }) =>
+    HttpResponse.json({ ...makeAgents().find((a) => a.id === Number(params.id)), ...current }),
+  )
+  const put = http.put('/api/v1/admin/agents/:id', async () => {
+    await new Promise<void>((resolve) => { release = resolve })
+    current = { name: '새이름', username: 'bot-1' }
+    return HttpResponse.json({})
+  })
+  const { user } = await renderDetail(100, {}, [detail, put])
+  const name = await screen.findByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('새이름')
+  await user.click(screen.getByTestId('agent-identity-save'))
+  await user.type(name, ' ')
+  expect(name).toHaveValue('새이름 ')
+
+  // 저장이 끝나 캐시가 보낸 값(새이름)이 돼도, 그사이 친 끝 띄어쓰기는 지우지 않는다.
+  release()
+  expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('agent-identity-save')).toBeDisabled())
+  expect(screen.getByTestId('agent-name-input')).toHaveValue('새이름 ')
+  await user.type(screen.getByTestId('agent-name-input'), 'v2')
+  expect(screen.getByTestId('agent-name-input')).toHaveValue('새이름 v2')
+})
+

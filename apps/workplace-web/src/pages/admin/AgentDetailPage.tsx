@@ -121,7 +121,8 @@ export default function AgentDetailPage() {
       testId="agent-detail-stale"
     />
   ) : null;
-  // key — 다른 AI 로 바뀌면(목록 → 다른 상세) 섹션의 입력 초안을 새로 채운다.
+  // key — 다른 AI 로 바뀌면(목록 → 다른 상세, 캐시된 상세로 바로 옮김 포함) 모든 섹션의 입력 초안을 새로 채운다.
+  // 섹션마다 key 를 따로 달지 않는다 — 형제 섹션에 같은 key(agent.id)를 달면 React 가 중복 key 로 섹션을 겹쳐 그린다(WP-2377).
   return <AgentDetail key={agent.data.id} agent={agent.data} backButton={backButton} staleNotice={staleNotice} />;
 }
 
@@ -222,8 +223,7 @@ function AgentDetailView({
       <AgentStatusSection agent={agent} worksRun={worksRun} />
       <AgentBasicInfoSection agent={agent} />
       {!personal && <AgentRolesSection agent={agent} />}
-      {/* 다른 AI 상세로 바로 옮겨도 앞 AI 의 입력값이 남지 않게 AI 마다 새로 그린다(WP-2245 리뷰 후속). */}
-      <AgentDutySection key={agent.id} agent={agent} />
+      <AgentDutySection agent={agent} />
       <AgentRunSection agent={agent} templates={templates} worksRun={worksRun} savedTemplateName={saved?.templateName ?? null} savedLocationId={saved?.locationId ?? null} />
       {agent.runMode !== 'SERVER' && !personal && <AgentRepoSection agent={agent} />}
       {!personal && <AgentDangerSection agent={agent} />}
