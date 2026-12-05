@@ -475,6 +475,9 @@ class WorkflowRunWriter {
       event(e, RUN_COMPLETED, map("node", stop), null);
       TenantEvents.publishIfTenant(
           publisher,
+          WorkflowRunEnded.class,
+          "runId",
+          e.runId(),
           tenantId -> new WorkflowRunEnded(tenantId, e.runId(), e.issueId(), RunState.COMPLETED));
       return;
     }
@@ -510,6 +513,9 @@ class WorkflowRunWriter {
   void assigneesChanged(long issueId, List<Long> recipientIds, Long actorId) {
     TenantEvents.publishIfTenant(
         publisher,
+        WorkflowAssigneesChanged.class,
+        "issueId",
+        issueId,
         tenantId -> new WorkflowAssigneesChanged(tenantId, issueId, recipientIds, actorId));
   }
 
@@ -534,6 +540,9 @@ class WorkflowRunWriter {
       boolean actorMoved) {
     TenantEvents.publishIfTenant(
         publisher,
+        WorkflowNodeEntered.class,
+        "runId",
+        runId,
         tenantId ->
             new WorkflowNodeEntered(
                 tenantId,
@@ -678,6 +687,9 @@ class WorkflowRunWriter {
         eventActorId);
     TenantEvents.publishIfTenant(
         publisher,
+        WorkflowVisitLimitReached.class,
+        "runId",
+        e.runId(),
         tenantId ->
             new WorkflowVisitLimitReached(
                 tenantId, e.runId(), e.issueId(), node.key(), count, e.actorId()));

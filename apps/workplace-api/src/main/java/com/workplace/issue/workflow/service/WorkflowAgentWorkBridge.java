@@ -158,6 +158,8 @@ public class WorkflowAgentWorkBridge {
     // 타이머는 테넌트별로 돌고 테넌트 없이는 RLS 로 방문이 보이지 않아 실제로는 닿지 않는 방어 경로다.
     Long tenantId = TenantContext.get();
     if (tenantId == null) {
+      // 한도 풀림 표시가 이미 써진 뒤라 이 깨우기를 놓치므로 흔적을 남긴다(WP-2427 리뷰 후속).
+      TenantEvents.warnSkipped("한도 풀림 다시 깨우기", "runId", run.id());
       return;
     }
     List<AssigneeInfo> agents = agentsOf(agentIds);
@@ -608,7 +610,11 @@ public class WorkflowAgentWorkBridge {
    */
   void publishNodeResumed(long runId, long issueId, String nodeKey) {
     TenantEvents.publishIfTenant(
-        publisher, tenantId -> new WorkflowNodeResumed(tenantId, runId, issueId, nodeKey));
+        publisher,
+        WorkflowNodeResumed.class,
+        "runId",
+        runId,
+        tenantId -> new WorkflowNodeResumed(tenantId, runId, issueId, nodeKey));
   }
 
   /**
@@ -895,6 +901,7 @@ public class WorkflowAgentWorkBridge {
     // (정상 경로는 이벤트를 발행해 리스너가 한 번만 부른다 — 이중 호출 방지)
     Long tenantId = TenantContext.get();
     if (tenantId == null) {
+      TenantEvents.warnSkipped(WorkflowRunEnded.class.getSimpleName(), "runId", runId);
       onRunEnded(issueId, runId, true);
       return;
     }
