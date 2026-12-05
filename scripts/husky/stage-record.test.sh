@@ -123,7 +123,34 @@ commit_file docs/o.md 'o'
 git checkout -q t
 stage_record pass api-gradle "$(git rev-parse other)"
 out=$(run_fr)
-check "조상이 아닌 통과 커밋 → 돈다(나머지는 건너뜀)" "$out" "RUN typecheck=0 web-vitest=0 web-e2e=0 admin-e2e=0 api-gradle=1"
+check "조상이 아닌 가지의 기록은 무시한다 — 앞선 조상 pass 가 살아 있어 모두 건너뜀(WP-2417 리뷰 후속)" "$out" "RUN typecheck=0 web-vitest=0 web-e2e=0 admin-e2e=0 api-gradle=0"
+
+# 9-1) 조상 기록이 아예 없고 다른 가지 기록만 있으면 돈다
+rm -f "$FULL_REGRESSION_STAGES_FILE"
+stage_record pass api-gradle "$(git rev-parse other)"
+out=$(run_fr)
+check "조상 기록 없음(다른 가지 pass 만) → api-gradle 돔" "$out" "api-gradle=1"
+
+# 9-2) 조상의 fail 뒤에 다른 가지가 같은 단계를 통과로 덮어도 fail 이 보인다 → 돈다
+rm -f "$FULL_REGRESSION_STAGES_FILE"
+mark_all pass
+commit_file docs/f.md 'f'
+stage_record fail web-e2e "$(git rev-parse HEAD)"
+stage_record pass web-e2e "$(git rev-parse other)"
+out=$(run_fr)
+check "조상 fail 뒤 다른 가지 pass 가 덮어도 web-e2e 는 돈다(나머지는 건너뜀)" "$out" "RUN typecheck=0 web-vitest=0 web-e2e=1 admin-e2e=0 api-gradle=0"
+
+# 9-3) mv 가 실패하면 임시 파일을 남기지 않는다
+rm -f "$FULL_REGRESSION_STAGES_FILE"
+mv() { return 1; }
+rc=0
+stage_record pass typecheck zzz999 || rc=$?
+unset -f mv
+check "mv 실패 → stage_record 도 실패" "$rc" "1"
+check "mv 실패 → 임시 파일이 남지 않는다" "$(ls "$FULL_REGRESSION_STAGES_FILE".* 2>/dev/null | wc -l | tr -d ' ')" "0"
+rm -f "$FULL_REGRESSION_STAGES_FILE"
+git reset -q --hard HEAD~1
+mark_all pass
 
 # ---- 10) 범위 강제는 기록을 보지 않는다 ----
 mark_all pass
