@@ -112,7 +112,7 @@ describe('AI 위임 작업 표', () => {
     expect(screen.getByTestId('ai-row-415-state')).toHaveTextContent('검토 필요')
     expect(screen.getByTestId('ai-row-377-state')).toHaveTextContent('작업 중')
     expect(screen.getByTestId('ai-row-418-state')).toHaveTextContent('시작 전')
-    expect(screen.getByTestId('ai-row-420-state')).toHaveTextContent(/^시작 전$/)
+    expect(screen.getByTestId('ai-row-420-state')).toHaveTextContent(/^접수됨$/)
 
     // 최근 보고 — 전체 문구는 title. 보고가 없으면 —.
     const note = screen.getByTestId('ai-row-412-note')
@@ -133,7 +133,7 @@ describe('AI 위임 작업 표', () => {
     const startCells = startRow.querySelectorAll('td')
     expect(startCells[8]).toHaveTextContent(/^—$/)
     expect(startRow).not.toHaveTextContent('null')
-    // 시작 전은 마지막 보고도 —(10번째 칸).
+    // 접수됨은 마지막 보고도 —(10번째 칸).
     expect(screen.queryByTestId('ai-row-420-last')).not.toBeInTheDocument()
     expect(startCells[9]).toHaveTextContent(/^—$/)
 
