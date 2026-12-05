@@ -230,7 +230,9 @@ export function useIssueCreateForm({
   const [templateVersion, setTemplateVersion] = useState(0);
   // 유형별 기본 템플릿을 한 번만 넣기 위한 표시 — 마지막으로 기본값을 적용한 유형 id(열 때·프로젝트 전환 때 비운다).
   const autoAppliedType = useRef<number | null>(null);
-  // 「바꾸기」 대기 중 사람이 유형을 그 템플릿의 유형으로 바꿔 선택을 유지한 상태인가 — 안내가 사라질 때 템플릿을 적용하는 데 쓴다.
+  // 사람이 고른 템플릿이 「바꾸기」 대기 중인가 — (1) 같은 유형 템플릿을 골랐으나 본문을 못 덮은 경우(selectTemplate),
+  // (2) 대기 중 유형을 그 템플릿의 유형으로 직접 바꾼 경우. 안내가 사라질 때(본문 비움 등) 고른 템플릿을 적용하는 데 쓴다.
+  // 기본 템플릿 자동 적용이 막힌 경우는 세우지 않는다(나중에 본문을 비워도 기본 템플릿은 안 들어간다).
   const keptPendingTemplate = useRef(false);
   // keepApplied 면 직전 템플릿 원문 기록은 남긴다(프로젝트 전환 — 손대지 않은 템플릿 본문이 새 프로젝트 템플릿으로 바뀌게).
   const resetTemplateState = (keepApplied = false) => {
@@ -243,8 +245,12 @@ export function useIssueCreateForm({
     autoAppliedType.current = null;
   };
 
-  /** 템플릿(없으면 null)을 폼에 채운다. force 면 사람이 쓴 본문·고른 우선순위·라벨도 템플릿 값으로 덮는다(「바꾸기」 확인 뒤). */
-  const applyTemplate = (template: IssueTemplateResponse | null, force: boolean) => {
+  /**
+   * 템플릿(없으면 null)을 폼에 채운다. force 면 사람이 쓴 본문·고른 우선순위·라벨도 템플릿 값으로 덮는다(「바꾸기」 확인 뒤).
+   * 반환: 본문을 못 덮어 「바꾸기」 안내를 세웠으면 true, 아니면 false — 호출부가 대기 상태를 세울지 정한다.
+   */
+  const applyTemplate = (template: IssueTemplateResponse | null, force: boolean): boolean => {
+    let blocked = false;
     // 본문 덮기 판정(plan.applyBody·uploadingRef)은 selectTemplate 의 다른 유형 사전 판정과 같은 규칙이다 — 한쪽을 바꾸면 다른 쪽도 맞춘다.
     const current = form.getValues('body') ?? '';
     const plan = planTemplateFill({
@@ -263,7 +269,8 @@ export function useIssueCreateForm({
       setLastAppliedBody(template ? nextBody : null);
       setBlockedFlag(false);
     } else {
-      setBlockedFlag(template !== null && nextBody !== current);
+      blocked = template !== null && nextBody !== current;
+      setBlockedFlag(blocked);
     }
     // 손대지 않은 칸은 템플릿 값으로, 템플릿에 값이 없거나 「템플릿 없음」이면 기본값(MID·라벨 없음)으로 되돌린다 — 앞 템플릿 값이 남지 않게.
     // 「바꾸기」(force) 에서 우선순위 없는 템플릿이면 사람이 고른 우선순위를 그대로 둔다(확인 창 문구와 같게).
@@ -277,6 +284,7 @@ export function useIssueCreateForm({
       // 지워졌거나 보관된 라벨은 칩에 안 보이고(CreateLabelsField 가 목록에 있는 것만 그림) 보낼 때 sendableLabelIds 가 거른다.
       setLabelIdsState(template?.labels.map((l) => l.id) ?? []);
     }
+    return blocked;
   };
 
   // 고르기 — id null 이 「템플릿 없음」.
@@ -299,7 +307,8 @@ export function useIssueCreateForm({
       switchTypeTo(picked.typeId);
     }
     setSelectedTemplateId(id);
-    applyTemplate(picked, false);
+    // 같은 유형 템플릿을 골랐는데 본문을 못 덮었으면 대기로 둔다 — 안 그러면 나중에 본문을 비워도 안내만 사라지고 템플릿이 안 채워진다(WP-2366).
+    keptPendingTemplate.current = applyTemplate(picked, false);
   };
   // 템플릿 때문에 유형을 바꿀 때 — 아래 자동 기본 채우기 effect 가 새 유형 기본 템플릿으로 방금 고른 선택을 덮지 않게
   // 유형을 바꾸기 전에 「이 유형은 이미 적용했다」 표시를 먼저 맞춘다.
