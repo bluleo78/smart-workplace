@@ -181,4 +181,20 @@ describe('조치 창 — 닫힘 뒤 알리기', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     await waitFor(() => expect(closed).toBe(1))
   })
+
+  // WP-2438 리뷰 후속: 닫힘이 끝나기 전에 창이 통째로 언마운트되면(호출자의 조기 반환 등) onCloseAutoFocus 가 오지 않는다 —
+  // 그래도 「보낸 창」 표시가 남지 않게 언마운트 때 한 번 알린다.
+  it('unmountBeforeClosingFinished_notifiesClosedOnce', async () => {
+    let closed = 0
+    const { unmount } = renderScreen(
+      <RecoverDialog open onOpenChange={() => {}} onClosed={() => { closed += 1 }}
+        issueId={70} projectKey="WP" revision={3} currentNode={model.nodes[4]} model={model}
+        irreversibleGuardNodes={[]} passedNodeKeys={[]} canManage onDone={() => {}} />,
+      { handlers: [] },
+    )
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    expect(closed).toBe(0)
+    unmount()
+    expect(closed).toBe(1)
+  })
 })

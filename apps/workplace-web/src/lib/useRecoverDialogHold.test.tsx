@@ -48,6 +48,24 @@ describe('useRecoverDialogHold', () => {
     act(() => result.current.markSent())
     expect(result.current.openRevision).toBeNull()
     expect(result.current.held).toBe(false)
+    // 아무도 release 하지 않으므로 retained 로 남으면 안 된다.
+    expect(result.current.retained).toBe(false)
+  })
+
+  it('hold_markSentAfterClose_staysCleared', () => {
+    const { result } = renderHook(() => useRecoverDialogHold())
+    act(() => result.current.open(3))
+    act(() => result.current.close())
+    // 보내지 않고 닫은 뒤 늦게 도착한 신호도 무시한다.
+    act(() => result.current.markSent())
+    expect(result.current.retained).toBe(false)
+  })
+
+  it('hold_closeWithoutSend_isNotRetained', () => {
+    const { result } = renderHook(() => useRecoverDialogHold())
+    act(() => result.current.open(3))
+    act(() => result.current.close())
+    expect(result.current.retained).toBe(false)
   })
 
   it('hold_functions_areStableAcrossRenders', () => {

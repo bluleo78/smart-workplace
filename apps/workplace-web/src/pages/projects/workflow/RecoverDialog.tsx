@@ -1,6 +1,6 @@
 // 멈춘(조치 필요) 워크플로우 실행의 조치 창(WP-1991) — 실행 상세와 이슈 카드가 함께 쓴다.
 // 왜: 기계가 저절로 옮기지 않는다. 다시 시도·오류 경로·옮기기·취소 중 무엇을 할지 사람이 고르고, 남길 말과 함께 한 번 확인한다.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
@@ -56,6 +56,11 @@ interface Props {
 
 /** 조치 창 — 닫히면 안의 입력(고른 조치·남길 말)이 함께 사라지도록 본문을 따로 둔다. */
 export function RecoverDialog({ open, onOpenChange, onClosed, ...rest }: Props) {
+  // 닫힘이 끝나기 전에 창이 통째로 언마운트되면(호출자의 조기 반환 등) onCloseAutoFocus 가 오지 않아 「보낸 창」 표시가 남는다 —
+  // 언마운트 때도 한 번 알려 호출자가 표시를 비우게 한다(WP-2438 리뷰 후속). 최신 콜백을 ref 로 읽어 콜백이 바뀔 때마다 불리지 않게 한다.
+  const onClosedRef = useRef(onClosed)
+  useEffect(() => { onClosedRef.current = onClosed })
+  useEffect(() => () => onClosedRef.current?.(), [])
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* onCloseAutoFocus 는 퇴장이 모두 끝난 뒤에 불린다(라디스가 콘텐츠를 거둔 뒤) — 그 때까지 「보낸 창」 표시를 남겨 둔다. */}
