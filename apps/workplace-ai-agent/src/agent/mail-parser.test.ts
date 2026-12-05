@@ -185,6 +185,14 @@ describe('parsePersonalAnalysisJson', () => {
       expect(parse('없음')).toMatchObject({ needsReply: true, todos: [] });
       expect(parsePersonalAnalysisJson('{"needsReply":false}', withTodos)).toMatchObject({ needsReply: false, todos: [] });
       expect(parsePersonalAnalysisJson('{"needsReply":false,"todos":[]}', all).todos).toBeNull();
+    // WP-2393: mailDirection=SENT 면 AWAITING_REPLY 만 남는다
+    const mixed = JSON.stringify({ needsReply: false, todos: [
+      { kind: 'MY_TASK', action: '자료 보내기', dueDate: null, evidence: 'a' },
+      { kind: 'AWAITING_REPLY', action: '회신 기다리기', dueDate: null, evidence: 'b' },
+    ] });
+    const kept = parsePersonalAnalysisJson(mixed, { ...withTodos, mailDirection: 'SENT' }).todos;
+    expect(kept?.map((t) => t.kind)).toEqual(['AWAITING_REPLY']);
+    expect(parsePersonalAnalysisJson(mixed, withTodos).todos).toHaveLength(2);
     });
   });
   it('needsReply 누락이면 throw', () => {

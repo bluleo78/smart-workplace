@@ -35,6 +35,7 @@ import com.workplace.mail.repository.EmailMessageRepository;
 import com.workplace.mail.service.GraphTokenService;
 import com.workplace.mail.service.MailAttachmentService.GraphAttachment;
 import com.workplace.mail.service.MailComposeService;
+import com.workplace.mail.service.MailSentTodoHook;
 import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.TestFixtures;
 import jakarta.mail.Part;
@@ -54,6 +55,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
 /** MailComposeService 통합 — 발송 성공 시 로컬 SENT 행 저장, 답장 스레드 상속, 검증/소유 격리. */
@@ -76,6 +78,9 @@ class MailComposeServiceTest extends ExternalClientMockedTestBase {
   // Graph 발송 경로 검증용 Mockito 빈 — SMTP 경로는 실제 GreenMail 서버를 사용한다.
   @Autowired GraphApiClient graphApiClient;
   @Autowired GraphTokenService graphTokenService;
+
+  /** WP-2393 발송 직후 회신 대기 추출 훅 — 목으로 바꿔 발송이 로컬 기록 id 로 부르는지만 본다(실제 추출은 MailSentTodoHookTest). */
+  @MockitoBean MailSentTodoHook sentTodoHook;
 
   private long account(long user) {
     EmailAccountRequest req =
@@ -110,6 +115,20 @@ class MailComposeServiceTest extends ExternalClientMockedTestBase {
     assertThat(greenMail.getReceivedMessages()).hasSize(1);
     List<EmailMessageSummary> sent = messageRepo.listByAccount(accountId, "SENT", null, 50);
     assertThat(sent).extracting(EmailMessageSummary::subject).containsExactly("안녕");
+  }
+
+  /** WP-2393 발송이 로컬 보낸 기록을 남긴 뒤 그 id 로 회신 대기 추출 훅을 한 번 부른다. */
+  @Test
+  void send_callsSentTodoHookWithLocalSentId() {
+    long user = TestFixtures.createHuman(dsl);
+    long accountId = account(user);
+    MailSendRequest req =
+        new MailSendRequest(
+            List.of("rcpt@test.local"), List.of(), List.of(), "회신 부탁", "<p>본문</p>", "본문", null);
+
+    SendResult result = composeService.send(user, accountId, req);
+
+    verify(sentTodoHook, times(1)).afterSend(user, result.localMessageId());
   }
 
   @Test

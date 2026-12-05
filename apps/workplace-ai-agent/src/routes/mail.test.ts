@@ -278,6 +278,14 @@ describe('POST /mail/analyze-personal', () => {
     expect(input.includeTodos).toBe(true);
     expect(input.receivedAt).toBe('2026-12-02(수) 10:15');
   });
+  it('WP-2393: mailDirection SENT 를 러너에 넘기고 이상한 값은 무시한다', async () => {
+    vi.mocked(runMailAnalyzePersonal).mockResolvedValue({ needsReply: null, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null, todos: [] });
+    const body = { ...valid, includeNeedsReply: false, includePersonalSummary: false, includeCategory: false, includeTodos: true };
+    expect((await request(app()).post('/mail/analyze-personal').send({ ...body, mailDirection: 'SENT' })).status).toBe(200);
+    expect(vi.mocked(runMailAnalyzePersonal).mock.calls.at(-1)![0].mailDirection).toBe('SENT');
+    expect((await request(app()).post('/mail/analyze-personal').send({ ...body, mailDirection: 'WEIRD' })).status).toBe(200);
+    expect(vi.mocked(runMailAnalyzePersonal).mock.calls.at(-1)![0].mailDirection).toBeUndefined();
+  });
   it('myRole 이 정의 밖이면 400', async () => {
     const res = await request(app()).post('/mail/analyze-personal').send({ ...valid, recipient: { myRole: 'BCC', toCount: 0, ccCount: 0 } });
     expect(res.status).toBe(400);

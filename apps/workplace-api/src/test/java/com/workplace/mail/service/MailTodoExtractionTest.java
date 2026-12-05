@@ -296,7 +296,8 @@ class MailTodoExtractionTest extends ExternalClientMockedTestBase {
     AnalysisContext ctx =
         new AnalysisContext(
             1L, 1L, 1L, true, "INBOX", true, false, null, null, null, null, null, null, null, null,
-            false, null, null, false, false, false, null, false, false, at, null, false, null);
+            false, null, null, false, false, false, null, false, false, at, null, false, null,
+            false, null, false);
 
     assertThat(MailAnalysisService.receivedAtWire(ctx)).isEqualTo("2026-12-05(토) 00:30");
   }

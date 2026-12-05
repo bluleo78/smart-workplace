@@ -329,7 +329,7 @@ class GraphBodyLoaderTest extends IntegrationTestBase {
     long userId = TestFixtures.createHuman(dsl);
     long accountId = seedGraphAccount(userId, "TEST_AT");
     // providerMessageId 없이 직접 BodyTarget 생성(contentId=0 → contentId 없음 가드 + providerMessageId=null)
-    BodyTarget target = new BodyTarget(9999L, accountId, 0L, "INBOX", null, null, 0L);
+    BodyTarget target = new BodyTarget(9999L, accountId, 0L, "INBOX", null, null, 0L, false);
 
     // 예외 없이 반환돼야 함
     graphBodyLoader.loadBody(userId, target, accountOf(accountId));

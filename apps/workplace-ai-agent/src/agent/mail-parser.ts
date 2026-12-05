@@ -247,7 +247,7 @@ function pickTodos(v: unknown): MailTodo[] {
  */
 export function parsePersonalAnalysisJson(
   text: string,
-  flags: { includeNeedsReply: boolean; includePersonalSummary: boolean; includeCategory: boolean; includePersonalCategory?: boolean; includeTodos?: boolean },
+  flags: { includeNeedsReply: boolean; includePersonalSummary: boolean; includeCategory: boolean; includePersonalCategory?: boolean; includeTodos?: boolean; mailDirection?: 'RECEIVED' | 'SENT' },
 ): {
   needsReply: boolean | null;
   personalSummary: string | null;
@@ -281,7 +281,8 @@ export function parsePersonalAnalysisJson(
     category: flags.includeCategory ? pickCategory(obj.category) : null,
     // WP-1341: 개인 분류도 같은 허용 목록·근접어 규칙. 맞출 수 없으면 null(API 는 공용 분류를 그대로 쓴다).
     personalCategory: flags.includePersonalCategory ? pickCategory(obj.personalCategory) : null,
-    todos: flags.includeTodos ? pickTodos(obj.todos) : null,
+    // WP-2393: 보낸 메일(mailDirection=SENT)은 모델이 MY_TASK 를 섞어 내도 회신 대기만 남긴다.
+    todos: flags.includeTodos ? pickTodos(obj.todos).filter((t) => flags.mailDirection !== 'SENT' || t.kind === 'AWAITING_REPLY') : null,
   };
 }
 

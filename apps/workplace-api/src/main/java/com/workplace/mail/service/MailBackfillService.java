@@ -2,6 +2,7 @@ package com.workplace.mail.service;
 
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.mail.dto.BodyTarget;
+import com.workplace.mail.repository.EmailFolderRepository;
 import com.workplace.mail.repository.EmailMessageRepository;
 import com.workplace.mail.service.MailAnalysisBreaker.Admission;
 import com.workplace.mail.service.MailAnalysisService.AfterLoadOutcome;
@@ -139,6 +140,8 @@ public class MailBackfillService {
    */
   public void backfillNow(long userId, long accountId, NewMailPush push, MailJobRun run) {
     List<Long> loaded = new ArrayList<>();
+    List<Long> loadedSent =
+        new ArrayList<>(); // WP-2393 적재된 보낸 메일(앱 발송 기록·서버 보낸편지함) — 보낸 메일 추출 훅 후보
     try {
       // 대상 목록 조회(RLS 테이블) — 짧은 트랜잭션으로 GUC 주입.
       List<BodyTarget> targets =
@@ -151,6 +154,10 @@ public class MailBackfillService {
         // 받은편지함 메일만 모은다.
         if (Boolean.TRUE.equals(ok) && "INBOX".equals(t.folderName())) {
           loaded.add(t.messageId());
+        } else if (Boolean.TRUE.equals(ok)
+            && EmailFolderRepository.isSentFolder(t.folderName(), t.serverSent())) {
+          // WP-2393 보낸 메일 폴더만 — 사용자 폴더·스팸 같은 다른 폴더의 메일은 회신 대기 추출 대상이 아니다
+          loadedSent.add(t.messageId());
         }
       }
     } catch (Exception e) {
@@ -165,13 +172,20 @@ public class MailBackfillService {
     // 메일이다.
     // WP-1812 리뷰 후속: 분석(LLM)은 분석 실행기로 넘기고 이 본문 보충 스레드는 바로 끝낸다 — 다른 계정의 본문 보충이 분석 뒤에 줄 서지 않고,
     // 메일 LLM 동시 실행이 분석 풀 크기(2)로 묶인다. 분석 실행기가 가득 차 거절되면 건너뛴다(요약 백필 패스·열람 시 요약이 맡는다).
-    if (loaded.isEmpty()) {
+    if (loaded.isEmpty() && loadedSent.isEmpty()) {
       return;
     }
     List<Long> toAnalyze =
         new ArrayList<>(loaded.subList(0, Math.min(loaded.size(), ANALYZE_AFTER_LOAD_LIMIT)));
+    List<Long> toExtractSent =
+        new ArrayList<>(
+            loadedSent.subList(0, Math.min(loadedSent.size(), ANALYZE_AFTER_LOAD_LIMIT)));
     try {
-      analysisExecutor.execute(() -> analyzeLoaded(userId, toAnalyze));
+      analysisExecutor.execute(
+          () -> {
+            analyzeLoaded(userId, toAnalyze);
+            extractLoadedSent(userId, toExtractSent);
+          });
     } catch (RejectedExecutionException e) {
       log.warn("적재 후 분석 건너뜀 — 분석 실행기 가득 참(요약 백필이 이어 맡음) accountId={}", accountId);
     }
@@ -201,6 +215,27 @@ public class MailBackfillService {
       } catch (RuntimeException e) {
         breaker.onError(id, e);
         log.warn("적재 후 분석 실패 (messageId={}): {}", id, e.toString());
+      }
+    }
+  }
+
+  /**
+   * WP-2393 적재된 보낸 메일(최근 2일)에서 회신 대기 할 일을 뽑는다(분석 실행기 스레드, best-effort). 보낸 메일이 아니거나 범위 밖이면 분석 서비스가
+   * 건너뛴다. 메시지마다 예외를 삼키고 회로가 열려 있으면 멈춘다 — 표시가 안 남은 메일은 백필이 다시 집는다. 적재 후 분석과 같은 차단기({@link
+   * MailAnalysisBreaker})에 성공·모델 실패를 알려, 모델이 멈췄을 때 보낸 메일 추출도 함께 쉰다.
+   */
+  private void extractLoadedSent(long userId, List<Long> ids) {
+    if (ids.isEmpty()) {
+      return;
+    }
+    UserMailProfileCache profiles = analysis.newProfileCache(); // 이 배치 동안 "나" 프로필 1회 조회(WP-2393)
+    BreakerGuardedExtraction guarded = new BreakerGuardedExtraction(breaker);
+    for (Long id : ids) {
+      BreakerGuardedExtraction.Result r =
+          guarded.run(
+              id, "보낸 메일 할 일 추출", () -> analysis.extractSentAfterLoad(userId, id, profiles));
+      if (r.status() == BreakerGuardedExtraction.Status.OPEN) {
+        break; // 회로가 열렸다 — 남은 보낸 메일은 할 일 백필이 다시 집는다
       }
     }
   }

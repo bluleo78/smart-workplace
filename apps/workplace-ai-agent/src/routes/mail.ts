@@ -165,6 +165,8 @@ export const analyzePersonalSchema = z
     // WP-2391: 받은 메일에서 할 일 제안(todos)도 뽑는다 + 마감 해석 기준인 받은 시각(KST "YYYY-MM-DD(요일) HH:mm"). 구 API 는 생략.
     includeTodos: z.boolean().optional(),
     receivedAt: z.string().nullish().catch(undefined),
+    // WP-2393: 보낸 메일이면 SENT(회신 대기만 뽑음). 모르는 값은 무시(받은 메일로 취급).
+    mailDirection: z.enum(['RECEIVED', 'SENT']).optional().catch(undefined),
     memories: readOnlyMemoriesField,
     ...baseConfig,
   })

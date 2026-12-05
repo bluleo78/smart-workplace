@@ -214,7 +214,12 @@ public final class MailAiMessages {
        * WP-2391 메일 받은 시각(Asia/Seoul, yyyy-MM-dd(요일) HH:mm) — 상대 날짜 표현을 마감일로 바꾸는 기준. includeTodos 일
        * 때만 싣는다.
        */
-      @JsonInclude(JsonInclude.Include.NON_NULL) String receivedAt) {
+      @JsonInclude(JsonInclude.Include.NON_NULL) String receivedAt,
+      /**
+       * WP-2393 메일 방향 — 보낸 메일에서 할 일만 뽑을 때 "SENT"(ai-agent 가 회신 대기만 돌려준다). 받은 메일은 null — JSON 에서 빠져
+       * 구 ai-agent 와 같은 모양이고, ai-agent 는 없으면 받은 메일로 본다.
+       */
+      @JsonInclude(JsonInclude.Include.NON_NULL) String mailDirection) {
 
     /** 개인 분류·기억·할 일 제안 없이 만든 요청(기존 호출부 호환). */
     public AnalyzePersonalRequest(
@@ -255,6 +260,7 @@ public final class MailAiMessages {
           model,
           maxTurns,
           timeoutMs,
+          null,
           null,
           null,
           null,

@@ -580,6 +580,34 @@ public class EmailMessageRecord extends UpdatableRecordImpl<EmailMessageRecord> 
         return (OffsetDateTime) get(38);
     }
 
+    /**
+     * Setter for <code>public.email_message.todo_extracted_at</code>.
+     */
+    public void setTodoExtractedAt(OffsetDateTime value) {
+        set(39, value);
+    }
+
+    /**
+     * Getter for <code>public.email_message.todo_extracted_at</code>.
+     */
+    public OffsetDateTime getTodoExtractedAt() {
+        return (OffsetDateTime) get(39);
+    }
+
+    /**
+     * Setter for <code>public.email_message.todo_extract_failures</code>.
+     */
+    public void setTodoExtractFailures(Short value) {
+        set(40, value);
+    }
+
+    /**
+     * Getter for <code>public.email_message.todo_extract_failures</code>.
+     */
+    public Short getTodoExtractFailures() {
+        return (Short) get(40);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -603,7 +631,7 @@ public class EmailMessageRecord extends UpdatableRecordImpl<EmailMessageRecord> 
     /**
      * Create a detached, initialised EmailMessageRecord
      */
-    public EmailMessageRecord(Long id, Long accountId, Long folderId, Long imapUid, String messageId, String threadId, String inReplyTo, String mailReferences, String fromAddress, String fromName, String toAddresses, String ccAddresses, OffsetDateTime sentAt, OffsetDateTime receivedAt, Boolean seen, Boolean hasAttachment, OffsetDateTime createdAt, String bccAddresses, Boolean aiNeedsReply, Long tenantId, OffsetDateTime needsReplyDoneAt, String providerMessageId, Long contentId, OffsetDateTime fetchedAt, String aiPersonalSummary, OffsetDateTime aiPersonalSummarizedAt, Boolean seenPushPending, Boolean aiNeedsReplyRaw, OffsetDateTime aiAnalyzedAt, Boolean aiPersonalSummarySkipped, Integer seenPushAttempts, OffsetDateTime seenPushNextAt, String userCategory, String aiPersonalCategory, Long originalFolderId, Boolean flagged, Boolean flaggedPushPending, Integer flaggedPushAttempts, OffsetDateTime flaggedPushNextAt) {
+    public EmailMessageRecord(Long id, Long accountId, Long folderId, Long imapUid, String messageId, String threadId, String inReplyTo, String mailReferences, String fromAddress, String fromName, String toAddresses, String ccAddresses, OffsetDateTime sentAt, OffsetDateTime receivedAt, Boolean seen, Boolean hasAttachment, OffsetDateTime createdAt, String bccAddresses, Boolean aiNeedsReply, Long tenantId, OffsetDateTime needsReplyDoneAt, String providerMessageId, Long contentId, OffsetDateTime fetchedAt, String aiPersonalSummary, OffsetDateTime aiPersonalSummarizedAt, Boolean seenPushPending, Boolean aiNeedsReplyRaw, OffsetDateTime aiAnalyzedAt, Boolean aiPersonalSummarySkipped, Integer seenPushAttempts, OffsetDateTime seenPushNextAt, String userCategory, String aiPersonalCategory, Long originalFolderId, Boolean flagged, Boolean flaggedPushPending, Integer flaggedPushAttempts, OffsetDateTime flaggedPushNextAt, OffsetDateTime todoExtractedAt, Short todoExtractFailures) {
         super(EmailMessage.EMAIL_MESSAGE);
 
         setId(id);
@@ -645,6 +673,8 @@ public class EmailMessageRecord extends UpdatableRecordImpl<EmailMessageRecord> 
         setFlaggedPushPending(flaggedPushPending);
         setFlaggedPushAttempts(flaggedPushAttempts);
         setFlaggedPushNextAt(flaggedPushNextAt);
+        setTodoExtractedAt(todoExtractedAt);
+        setTodoExtractFailures(todoExtractFailures);
         resetTouchedOnNotNull();
     }
 }

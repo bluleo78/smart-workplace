@@ -54,7 +54,7 @@ class MailBackfillBreakerLoopTest {
     MailBodyFetcher fetcher = mock(MailBodyFetcher.class);
     BodyTarget[] targets = new BodyTarget[ids.length];
     for (int i = 0; i < ids.length; i++) {
-      targets[i] = new BodyTarget(ids[i], ACCOUNT, 5L, "INBOX", null, null, 100L);
+      targets[i] = new BodyTarget(ids[i], ACCOUNT, 5L, "INBOX", null, null, 100L, false);
       when(fetcher.fetchBody(USER, targets[i])).thenReturn(true);
     }
     when(repo.listMissingBody(ACCOUNT, MailBackfillService.BATCH_LIMIT))

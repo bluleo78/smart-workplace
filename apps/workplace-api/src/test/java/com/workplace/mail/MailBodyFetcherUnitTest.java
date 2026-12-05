@@ -63,7 +63,7 @@ class MailBodyFetcherUnitTest {
     when(loader.loadBody(anyLong(), any(BodyTarget.class), any(EmailAccountResponse.class)))
         .thenReturn(false);
 
-    assertThat(fetcher.fetchBody(1L, new BodyTarget(10L, 1L, 0L, "INBOX", null, null, 0L)))
+    assertThat(fetcher.fetchBody(1L, new BodyTarget(10L, 1L, 0L, "INBOX", null, null, 0L, false)))
         .isFalse();
   }
 
@@ -72,13 +72,13 @@ class MailBodyFetcherUnitTest {
     when(loader.loadBody(anyLong(), any(BodyTarget.class), any(EmailAccountResponse.class)))
         .thenReturn(true);
 
-    assertThat(fetcher.fetchBody(1L, new BodyTarget(10L, 1L, 3L, "INBOX", null, null, 7L)))
+    assertThat(fetcher.fetchBody(1L, new BodyTarget(10L, 1L, 3L, "INBOX", null, null, 7L, false)))
         .isTrue();
   }
 
   @Test
   void alreadyFetched_returnsFalse_withoutLoading() {
-    BodyTarget fetched = new BodyTarget(10L, 1L, 3L, "INBOX", Instant.now(), null, 7L);
+    BodyTarget fetched = new BodyTarget(10L, 1L, 3L, "INBOX", Instant.now(), null, 7L, false);
 
     assertThat(fetcher.fetchBody(1L, fetched)).isFalse();
     verify(loader, never()).loadBody(anyLong(), any(), any());

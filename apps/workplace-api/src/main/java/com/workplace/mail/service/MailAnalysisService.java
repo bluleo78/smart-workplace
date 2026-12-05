@@ -41,6 +41,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -70,8 +71,8 @@ public class MailAnalysisService {
   private static final DateTimeFormatter RECEIVED_AT_FORMAT =
       DateTimeFormatter.ofPattern("yyyy-MM-dd(E) HH:mm", Locale.KOREAN);
 
-  /** WP-2391 받은 시각을 표기하는 기준 시간대. */
-  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+  /** 사용자가 사는 시간대(KST) — 받은 시각 표기·메일 할 일 백필 하루 상한의 날짜 기준(WP-2393). */
+  static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
   /** WP-2391 한 메일에서 저장할 할 일 제안 최대 건수. */
   private static final int TODO_MAX = 5;
@@ -90,6 +91,15 @@ public class MailAnalysisService {
    * 한다.
    */
   static final int TODO_RECENT_DAYS = 14;
+
+  /**
+   * WP-2393 보낸 메일 방향 값 — ai-agent 가 회신 대기 할 일만 돌려준다. ai-agent 의 mailDirection('SENT') 값과 반드시 같아야
+   * 한다(한쪽만 바꾸면 방향이 무시된다).
+   */
+  static final String DIRECTION_SENT = "SENT";
+
+  /** WP-2393 회신 대기 할 일 종류 — 보낸 메일에서 저장하는 유일한 종류. */
+  static final String KIND_AWAITING_REPLY = "AWAITING_REPLY";
 
   /**
    * 다른 스레드가 같은 메일을 분석 중일 때 기다리는 상한에 더하는 여유 — 리더의 최악(분석 호출 읽기 상한)에 이만큼 더 기다려, 기다리는 쪽이 리더보다 먼저 포기하지
@@ -520,8 +530,9 @@ public class MailAnalysisService {
     // 부르지 않고 raw=false 로 기록한다. 분류 규칙은 생략 근거가 아니다 — 분류는 사용자가 나중에 바꿀 수 있어, 생략해 raw=false 로
     // 저장하면 업무로 바꿔도 회신 필요가 되지 못한다.
     boolean blocked = NeedsReplyRules.blockedByRules(rules);
-    // WP-2391: 할 일 제안 대상 여부 — 요청에도, 응답 저장에도 같은 값을 쓴다
-    boolean includeTodos = todoEligible(ctx, rules);
+    // WP-2391: 할 일 제안 대상 여부 — 요청에도, 응답 저장에도 같은 값을 쓴다.
+    // WP-2393: 추출 전용 호출(백필)이 이미 뽑은 메일은 다시 요청하지 않는다(제안 한 벌).
+    boolean includeTodos = todoEligible(ctx, rules) && !ctx.todoExtracted();
     boolean callAgent = wantPersonal || wantCategory || memories != null || !blocked;
     AnalyzePersonalResult r =
         callAgent
@@ -572,7 +583,9 @@ public class MailAnalysisService {
                   messageId, r.needsReply(), writePersonal, r.personalSummary(), markSkipped)) {
                 return false; // 다른 실행이 먼저 기록
               }
-              if (!todos.isEmpty()) {
+              // WP-2393: 할 일을 요청했으면 추출 표시를 찍는다 — 조건부 UPDATE 라 추출 전용 호출과 겹쳐도 한쪽만 성공하고, 성공한 쪽만
+              // 제안을 넣어 같은 메일의 제안이 두 벌 생기지 않는다.
+              if (includeTodos && messageRepo.markTodoExtracted(messageId) && !todos.isEmpty()) {
                 todoRepo.insertExtracted(userId, messageId, threadKey(ctx), todos);
               }
               // 직접 바꾼 분류(user_category)는 건드리지 않는다 — 유효 분류에서 늘 먼저라 저장해도 화면은 그대로다(Review Focus 2)
@@ -601,6 +614,183 @@ public class MailAnalysisService {
           notifier.mailChanged(userId, ctx.accountId(), messageId, null);
         });
     return callAgent; // LLM 을 건너뛴 저장이면 false — 호출부(백필 회로)는 모델 응답으로 세지 않는다
+  }
+
+  /** WP-2393 {@link #extractTodosOnly} 의 결과 — 백필이 하루 상한을 세고(CALLED 만) 다음 회차 재시도 여부를 정하는 근거. */
+  public enum TodoExtractOutcome {
+    /** ai-agent 를 불러 응답받았다(상한 셈 대상). 추출 표시도 찍혔다(다른 실행이 먼저 찍었으면 제안만 넣지 않았다). */
+    CALLED,
+    /** 대상이 아니거나 이미 뽑은 메일이라 부르지 않고 추출 표시만 찍었다(또는 이미 찍혀 있었다). */
+    MARKED_WITHOUT_CALL,
+    /** 메일 쪽 사정(본문 미적재·계정 AI 꺼짐·메일 없음)으로 지금은 못 한다 — 찍지 않는다(나중에 가능해질 수 있다). 적재됐는데 본문이 빈 메일은 찍는다. */
+    SKIPPED_NOT_READY,
+    /** 사용자 쪽 사정(비서 없음·한도 대기)으로 지금은 못 한다 — 찍지 않는다. */
+    SKIPPED_NO_ASSISTANT
+  }
+
+  /**
+   * WP-2393 할 일만 뽑는 추출 전용 호출(백그라운드) — ④ 를 거치지 않는 보낸 메일·읽은 받은 메일에서 할 일 제안을 뽑는다. 회신필요·개인 요약·분류는 요청하지
+   * 않고 ④ 결과 컬럼(ai_analyzed_at·ai_needs_reply_raw·요약·분류)도 바꾸지 않는다. 받은 메일은 ④ 와 같은 대상 판정({@link
+   * #todoEligible}), 보낸 메일은 {@link #sentTodoEligible} 을 따르고 보낸 메일 응답은 회신 대기만 남긴다. 대상이 아니면 부르지 않고 추출
+   * 표시만 찍어 백필이 다시 고르지 않게 한다. 비서 사양은 ④ 와 같게 개인→공통 순으로 해석한다.
+   *
+   * <p>LLM·파싱 실패는 예외를 그대로 던진다 — 표시가 남지 않아 다음 회차가 다시 시도한다.
+   *
+   * @param profiles 이 배치 동안 공유하는 "나" 프로필 캐시
+   */
+  public TodoExtractOutcome extractTodosOnly(
+      long userId, long messageId, UserMailProfileCache profiles) {
+    AnalysisContext pre = readContext(userId, messageId);
+    if (!todoExtractReady(pre)) {
+      return TodoExtractOutcome.SKIPPED_NOT_READY;
+    }
+    if (pre.todoExtracted()) {
+      return TodoExtractOutcome.MARKED_WITHOUT_CALL; // 이미 뽑았다(④ 또는 앞 회차) — 다시 부르지 않는다
+    }
+    // 대상 판정을 비서 해석보다 먼저 — 대상 아닌 메일은 비서가 없거나 한도 대기여도 표시만 찍어 후보에서 뺀다(한도 대기 기록도 남기지 않는다)
+    UserMailProfile me = profiles.get(userId);
+    if (!todoExtractEligible(pre, me)) {
+      txTemplate.executeWithoutResult(status -> messageRepo.markTodoExtracted(messageId));
+      return TodoExtractOutcome.MARKED_WITHOUT_CALL;
+    }
+    AssistantSpec spec =
+        limitGuard
+            .specOrSkip(
+                assistantResolver.resolution(userId),
+                AiRunKinds.MAIL_ANALYZE_PERSONAL,
+                runContext(pre, Started.BACKGROUND))
+            .orElse(null);
+    if (spec == null) {
+      return TodoExtractOutcome.SKIPPED_NO_ASSISTANT; // 비서 미설정 또는 한도 대기 — 찍지 않고 다음 회차로
+    }
+    TodoExtractOutcome[] outcome = {null};
+    // ④ 와 다른 키 — ④ 와 겹쳐도 추출 표시의 조건부 UPDATE 가 제안 중복을 막는다
+    boolean ran =
+        singleFlight.run(
+            todoKey(messageId), () -> outcome[0] = runTodoExtraction(userId, messageId, spec, me));
+    if (ran && outcome[0] != null) {
+      return outcome[0];
+    }
+    // 다른 실행을 기다렸다 — 그 실행이 찍었으면 끝난 것, 아니면(실패 등) 다음 회차가 다시 시도한다
+    AnalysisContext after = readContext(userId, messageId);
+    return after != null && after.todoExtracted()
+        ? TodoExtractOutcome.MARKED_WITHOUT_CALL
+        : TodoExtractOutcome.SKIPPED_NOT_READY;
+  }
+
+  /** WP-2393 추출 전용 호출 본체 — 단일 실행 안에서 컨텍스트를 다시 읽어(기다린 사이 다른 실행 결과 반영) 부르고 한 트랜잭션에 저장한다. */
+  private TodoExtractOutcome runTodoExtraction(
+      long userId, long messageId, AssistantSpec spec, UserMailProfile me) {
+    AnalysisContext ctx = readContext(userId, messageId);
+    if (!todoExtractReady(ctx)) {
+      return TodoExtractOutcome.SKIPPED_NOT_READY;
+    }
+    if (ctx.todoExtracted()) {
+      return TodoExtractOutcome.MARKED_WITHOUT_CALL;
+    }
+    String newBody = newBody(ctx);
+    if (!StringUtils.hasText(newBody)) {
+      // 적재는 끝났는데 새 본문이 비었다 — 앞으로도 뽑을 것이 없다. 찍지 않으면 최신순 백필 후보 창(WP-2393)을 계속 차지하므로 찍고 끝낸다.
+      txTemplate.executeWithoutResult(status -> messageRepo.markTodoExtracted(messageId));
+      return TodoExtractOutcome.MARKED_WITHOUT_CALL;
+    }
+    NeedsReplyRules.Input rules = ruleInput(ctx, me.addressSet());
+    boolean sent = ctx.sent();
+    AnalyzePersonalResult r =
+        limitGuard.call(
+            spec,
+            () ->
+                AiRunScope.call(
+                    runContext(ctx, Started.BACKGROUND),
+                    () ->
+                        mailClient.analyzePersonal(
+                            personalRequest(
+                                ctx,
+                                bodyInput(ctx, newBody),
+                                me,
+                                rules,
+                                contextLoader.load(userId, ctx, me),
+                                false,
+                                false,
+                                false,
+                                spec,
+                                null,
+                                true,
+                                timeouts))));
+    List<MailTodoExtracted> extracted = toExtracted(r.todos());
+    // 보낸 메일에서 「내가 할 일」은 뽑지 않는다 — ai-agent 가 거르지만 API 에서도 한 번 더 거른다
+    List<MailTodoExtracted> todos =
+        sent
+            ? extracted.stream().filter(t -> KIND_AWAITING_REPLY.equals(t.kind())).toList()
+            : extracted;
+    txTemplate.executeWithoutResult(
+        status -> {
+          // 표시를 찍은 쪽만 제안을 넣는다 — ④·다른 인스턴스와 겹쳐도 제안은 한 벌
+          if (messageRepo.markTodoExtracted(messageId) && !todos.isEmpty()) {
+            todoRepo.insertExtracted(userId, messageId, threadKey(ctx), todos);
+            // 제안이 생겼으니 소유자 화면을 무효화한다 — AFTER_COMMIT 리스너라 트랜잭션 안에서 발행해야 커밋 뒤 나간다
+            notifier.mailChanged(userId, ctx.accountId(), messageId, null);
+          }
+        });
+    return TodoExtractOutcome.CALLED;
+  }
+
+  /** WP-2393 본문 적재 직후 훅이 집는 보낸 메일의 범위(일) — 그보다 오래된 보낸 메일은 백필이 맡는다. */
+  static final int SENT_LOAD_HOOK_DAYS = 2;
+
+  /** WP-2393 보낸 메일이고 받은(보낸) 지 {@link #SENT_LOAD_HOOK_DAYS}일 이내인지 — 적재 직후 훅의 대상 판정. */
+  static boolean isRecentSent(AnalysisContext ctx, OffsetDateTime now) {
+    return ctx != null
+        && ctx.sent()
+        && ctx.receivedAt() != null
+        && !ctx.receivedAt().isBefore(now.minusDays(SENT_LOAD_HOOK_DAYS));
+  }
+
+  /**
+   * WP-2393 서버 보낸편지함 본문 적재 직후 호출 — 최근 보낸 메일만 {@link #extractTodosOnly} 로 넘긴다. 대상이 아니면 아무것도 하지
+   * 않고(표시도 안 찍는다) null 을 돌려준다.
+   */
+  public TodoExtractOutcome extractSentAfterLoad(
+      long userId, long messageId, UserMailProfileCache profiles) {
+    if (!isRecentSent(readContext(userId, messageId), OffsetDateTime.now())) {
+      return null;
+    }
+    return extractTodosOnly(userId, messageId, profiles);
+  }
+
+  /** WP-2393 추출 전용 호출을 지금 할 수 있는 메일인지 — 적재·검증된 사본 + content 연결 + 계정 AI 사용. */
+  private static boolean todoExtractReady(AnalysisContext ctx) {
+    return ctx != null && ctx.fetched() && ctx.contentId() != null && ctx.aiEnabled();
+  }
+
+  /**
+   * WP-2393 추출 대상 판정 — 보낸 메일은 {@link #sentTodoEligible}·서버 사본 아님, 받은 메일은 ④ 와 같은 {@link
+   * #todoEligible}.
+   */
+  private boolean todoExtractEligible(AnalysisContext ctx, UserMailProfile me) {
+    if (ctx.sent()) {
+      if (!sentTodoEligible(ctx, me.addressSet())) {
+        return false;
+      }
+      // 앱이 보낸 메일의 서버 사본은 앱 발송 기록 쪽에서 뽑는다 — 같은 메일을 두 번 뽑지 않는다
+      Boolean copy =
+          txTemplate.execute(status -> messageRepo.isServerCopyOfAppSent(ctx.messageId()));
+      return !Boolean.TRUE.equals(copy);
+    }
+    return todoEligible(ctx, ruleInput(ctx, me.addressSet()));
+  }
+
+  /**
+   * WP-2393 보낸 메일의 회신 대기 추출 대상 — 보낸 지 {@link #TODO_RECENT_DAYS}일 이내이고, 받는 사람(To+CC)에 내 주소가 아닌 사람이
+   * 있을 때만. 나에게만 보낸 메일(메모용)은 기다릴 회신이 없다. 보낸 시각이 없으면 제외한다.
+   */
+  static boolean sentTodoEligible(AnalysisContext ctx, Set<String> myAddresses) {
+    if (!withinTodoRecentDays(ctx)) {
+      return false;
+    }
+    NeedsReplyRules.Input rules = ruleInput(ctx, myAddresses);
+    return Stream.concat(rules.to().stream(), rules.cc().stream())
+        .anyMatch(a -> !rules.myAddresses().contains(a));
   }
 
   /**
@@ -757,7 +947,9 @@ public class MailAnalysisService {
         memories != null ? Boolean.TRUE : null,
         memories,
         includeTodos ? Boolean.TRUE : null,
-        includeTodos ? receivedAtWire(ctx) : null);
+        includeTodos ? receivedAtWire(ctx) : null,
+        // WP-2393 보낸 메일이면 방향 SENT(받은 메일은 null → JSON 에서 빠진다)
+        ctx.sent() ? DIRECTION_SENT : null);
   }
 
   /**
@@ -778,6 +970,14 @@ public class MailAnalysisService {
     if (!"INBOX".equals(ctx.folderName()) || NeedsReplyRules.blockedByRules(rules)) {
       return false;
     }
+    return withinTodoRecentDays(ctx);
+  }
+
+  /**
+   * WP-2393 받은(보낸) 지 {@link #TODO_RECENT_DAYS}일 이내인지 — 받은 메일({@link #todoEligible})·보낸 메일({@link
+   * #sentTodoEligible}) 판정이 같은 기준을 쓰도록 한곳에 둔다. 시각이 없으면 범위 밖으로 본다.
+   */
+  private static boolean withinTodoRecentDays(AnalysisContext ctx) {
     OffsetDateTime at = ctx.receivedAt();
     return at != null && !at.isBefore(OffsetDateTime.now().minusDays(TODO_RECENT_DAYS));
   }
@@ -912,6 +1112,11 @@ public class MailAnalysisService {
 
   static String personalKey(long messageId) {
     return "personal:" + messageId;
+  }
+
+  /** WP-2393 추출 전용 호출의 단일 실행 키 — ④({@link #personalKey})와 다르게 둔다. */
+  static String todoKey(long messageId) {
+    return "todo:" + messageId;
   }
 
   static String nz(String s) {

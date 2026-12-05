@@ -118,6 +118,24 @@ public class OutboundConfig {
   }
 
   /**
+   * 메일 할 일 백필(WP-2393 MailTodoBackfillScheduler) 전용 단일 스레드 실행기 — mailReanalysisExecutor 와 같은 이유·크기.
+   *
+   * <p>한 회차가 사용자마다 LLM 을 최대 20회 순서대로 부르므로 수 분간 스레드를 점유한다. 스프링 스케줄러 공용 스레드에서 돌리지 않도록 분리한다. core/max
+   * 1 이라 LLM 동시 호출이 없고, 겹침은 스케줄러의 running 플래그가 막으므로 queue 1 이면 충분하다. TenantContext 는 스케줄러가 사용자별로 직접
+   * 세우므로 데코레이터를 두지 않는다.
+   */
+  @Bean(name = "mailTodoBackfillExecutor")
+  public Executor mailTodoBackfillExecutor() {
+    ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+    executor.setCorePoolSize(1);
+    executor.setMaxPoolSize(1);
+    executor.setQueueCapacity(1);
+    executor.setThreadNamePrefix("mail-todo-backfill-");
+    executor.initialize();
+    return executor;
+  }
+
+  /**
    * 메일 서명 저장(WP-1517)의 이미지 받기를 나란히 돌리는 실행기. 붙여 넣은 서명의 외부 이미지(최대 10개, 건당 가져오기 타임아웃)를 순서대로 받으면 저장 요청이
    * 이미지 수만큼 길어지므로 나눠 받는다. DB 를 쓰지 않는 순수 HTTP·디코드라 테넌트 전파가 필요 없다. 풀이 작아(4) 한 사람의 저장이 서버 스레드를 많이 차지하지
    * 않고, 큐가 차면 요청 스레드가 직접 받는다(CallerRuns) — 버리지 않고 순차로 물러날 뿐이라 이미지가 빠지지 않는다.

@@ -6,6 +6,8 @@ import static com.workplace.jooq.Tables.EMAIL_ATTACHMENT;
 import static com.workplace.jooq.Tables.EMAIL_CONTENT;
 import static com.workplace.jooq.Tables.EMAIL_FOLDER;
 import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
+import static com.workplace.jooq.Tables.MAIL_TODO_BACKFILL_USAGE;
+import static com.workplace.jooq.Tables.MAIL_TODO_SUGGESTION;
 
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.LikePatternUtils;
@@ -32,6 +34,7 @@ import com.workplace.mail.util.MailBodyText;
 import com.workplace.mail.util.MessageIds;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -2210,7 +2213,8 @@ public class EmailMessageRepository {
             EMAIL_FOLDER.NAME,
             EMAIL_MESSAGE.FETCHED_AT, // V97: per-envelope 마커로 전환
             EMAIL_MESSAGE.PROVIDER_MESSAGE_ID,
-            EMAIL_MESSAGE.CONTENT_ID)
+            EMAIL_MESSAGE.CONTENT_ID,
+            EMAIL_FOLDER.SERVER_SENT) // WP-2393: 적재 직후 보낸 메일 할 일 추출 대상 판정
         .from(EMAIL_MESSAGE)
         .join(EMAIL_FOLDER)
         .on(EMAIL_FOLDER.ID.eq(EMAIL_MESSAGE.FOLDER_ID))
@@ -2265,7 +2269,8 @@ public class EmailMessageRepository {
             EMAIL_FOLDER.NAME,
             EMAIL_MESSAGE.FETCHED_AT, // V97: per-envelope 마커
             EMAIL_MESSAGE.PROVIDER_MESSAGE_ID,
-            EMAIL_MESSAGE.CONTENT_ID)
+            EMAIL_MESSAGE.CONTENT_ID,
+            EMAIL_FOLDER.SERVER_SENT) // WP-2393: 적재 직후 보낸 메일 할 일 추출 대상 판정
         .from(EMAIL_MESSAGE)
         .join(EMAIL_FOLDER)
         .on(EMAIL_FOLDER.ID.eq(EMAIL_MESSAGE.FOLDER_ID))
@@ -2290,7 +2295,8 @@ public class EmailMessageRepository {
             EMAIL_FOLDER.NAME,
             EMAIL_MESSAGE.FETCHED_AT, // V97: per-envelope 마커
             EMAIL_MESSAGE.PROVIDER_MESSAGE_ID,
-            EMAIL_MESSAGE.CONTENT_ID)
+            EMAIL_MESSAGE.CONTENT_ID,
+            EMAIL_FOLDER.SERVER_SENT) // WP-2393: 적재 직후 보낸 메일 할 일 추출 대상 판정
         .from(EMAIL_MESSAGE)
         .join(EMAIL_FOLDER)
         .on(EMAIL_FOLDER.ID.eq(EMAIL_MESSAGE.FOLDER_ID))
@@ -2326,7 +2332,8 @@ public class EmailMessageRepository {
         r.get(EMAIL_FOLDER.NAME),
         fetched == null ? null : fetched.toInstant(),
         r.get(EMAIL_MESSAGE.PROVIDER_MESSAGE_ID),
-        contentId == null ? 0L : contentId);
+        contentId == null ? 0L : contentId,
+        Boolean.TRUE.equals(r.get(EMAIL_FOLDER.SERVER_SENT))); // WP-2393
   }
 
   /**
@@ -2573,6 +2580,9 @@ public class EmailMessageRepository {
             EMAIL_MESSAGE.AI_PERSONAL_SUMMARY_SKIPPED,
             EMAIL_MESSAGE.RECEIVED_AT,
             EMAIL_MESSAGE.THREAD_ID, // WP-2391: 할 일 제안의 스레드 키
+            EMAIL_FOLDER.SERVER_SENT, // WP-2393: 보낸 메일 판정(폴더 이름과 함께)
+            EMAIL_MESSAGE.MESSAGE_ID, // WP-2393: Message-ID 헤더 — 서버 사본 중복 판정용
+            EMAIL_MESSAGE.TODO_EXTRACTED_AT, // WP-2393: 할 일 추출 표시 — 이미 뽑았으면 다시 부르지 않는다
             effectiveCategoryField(), // WP-1341: ⑤ 규칙·개인 요약 생략이 읽는 유효 분류
             // WP-1346: 사내 발신 판정을 같은 조회에서 — 분석마다 판정용 트랜잭션을 따로 열지 않는다
             MailPeopleRepository.senderIsMemberField(EMAIL_MESSAGE.FROM_ADDRESS, requireTenantId())
@@ -2617,7 +2627,139 @@ public class EmailMessageRepository {
                     r.get(EMAIL_MESSAGE.RECEIVED_AT),
                     r.get(EFFECTIVE_CATEGORY, String.class),
                     Boolean.TRUE.equals(r.get(SENDER_IS_MEMBER, Boolean.class)),
-                    r.get(EMAIL_MESSAGE.THREAD_ID)));
+                    r.get(EMAIL_MESSAGE.THREAD_ID),
+                    EmailFolderRepository.isSentFolder(
+                        r.get(EMAIL_FOLDER.NAME),
+                        Boolean.TRUE.equals(r.get(EMAIL_FOLDER.SERVER_SENT))),
+                    r.get(EMAIL_MESSAGE.MESSAGE_ID),
+                    r.get(EMAIL_MESSAGE.TODO_EXTRACTED_AT) != null));
+  }
+
+  /**
+   * WP-2393 할 일 추출을 마쳤다고 표시한다. 아직 표시가 없을 때만 쓰는 조건부 UPDATE 라 동시·다중 인스턴스에서도 한 번만 성공한다. ④ 결과
+   * 컬럼(ai_analyzed_at 등)은 건드리지 않는다.
+   *
+   * @return 이번 호출이 표시했으면 true
+   */
+  public boolean markTodoExtracted(long messageId) {
+    return dsl.update(EMAIL_MESSAGE)
+            .set(EMAIL_MESSAGE.TODO_EXTRACTED_AT, OffsetDateTime.now())
+            .where(EMAIL_MESSAGE.ID.eq(messageId))
+            .and(EMAIL_MESSAGE.TODO_EXTRACTED_AT.isNull())
+            .execute()
+        > 0;
+  }
+
+  /**
+   * WP-2393 할 일 추출의 모델 실패를 한 번 센다. 실패 수가 maxFailures 에 닿으면 추출 표시(todo_extracted_at)도 함께 찍어 백필 후보에서
+   * 뺀다 — 늘 실패하는 메일(본문이 모델을 깨뜨리는 등)이 14일 동안 매 회차 호출·하루 상한을 깎지 않게. 이미 표시된 메일은 건드리지 않는다.
+   *
+   * @return 이번 호출로 표시까지 찍었으면 true
+   */
+  public boolean recordTodoExtractFailure(long messageId, int maxFailures) {
+    Field<Short> next = EMAIL_MESSAGE.TODO_EXTRACT_FAILURES.plus((short) 1);
+    Record1<OffsetDateTime> row =
+        dsl.update(EMAIL_MESSAGE)
+            .set(EMAIL_MESSAGE.TODO_EXTRACT_FAILURES, next)
+            .set(
+                EMAIL_MESSAGE.TODO_EXTRACTED_AT,
+                DSL.when(next.ge((short) maxFailures), DSL.currentOffsetDateTime())
+                    .otherwise(EMAIL_MESSAGE.TODO_EXTRACTED_AT))
+            .where(EMAIL_MESSAGE.ID.eq(messageId))
+            .and(EMAIL_MESSAGE.TODO_EXTRACTED_AT.isNull())
+            .returningResult(EMAIL_MESSAGE.TODO_EXTRACTED_AT)
+            .fetchOne();
+    return row != null && row.value1() != null;
+  }
+
+  /**
+   * WP-2393 이 행이 「앱이 보낸 메일의 서버 사본」인지 — server_sent 폴더 행이고 같은 계정의 앱 발송 기록(LOCAL_SENT)에 같은 Message-ID
+   * 가 있으면 true. 같은 메일을 두 번 뽑지 않으려고 백필이 사본을 건너뛰는 데 쓴다(비교식은 {@link #notAppSentCopy()} 와 같다).
+   */
+  public boolean isServerCopyOfAppSent(long messageId) {
+    return dsl.fetchExists(
+        dsl.selectOne()
+            .from(EMAIL_MESSAGE)
+            .join(EMAIL_FOLDER)
+            .on(EMAIL_FOLDER.ID.eq(EMAIL_MESSAGE.FOLDER_ID))
+            .where(EMAIL_MESSAGE.ID.eq(messageId))
+            .and(EMAIL_FOLDER.SERVER_SENT.isTrue())
+            .and(notAppSentCopy().not()));
+  }
+
+  /**
+   * WP-2393 백필 후보 공통 조건 — AI 켠 계정, 적재 완료, 추출 전, since 이후, 받은편지함 또는 보낸 메일. 단 ④ 개인 분석이 곧 뽑을 받은 메일(안
+   * 읽음·아직 미분석·최근 {@link #NEEDS_REPLY_WINDOW} 안 INBOX)은 뺀다 — 백필이 ④ 와 같은 메일을 두고 경쟁해 호출을 한 번 더 쓰지 않게.
+   * 읽거나 창을 벗어나도 ④ 가 못 뽑았으면 그때 후보로 돌아온다. 할 일 제안 행이 이미 있는 메일도 뺀다 — todo_extracted_at 이 생기기 전(WP-2391)
+   * ④ 가 이미 뽑은 메일을 다시 부르지 않게(WP-2393).
+   */
+  private static Condition todoBackfillCandidate(OffsetDateTime since) {
+    Condition awaitingPersonalAnalysis =
+        EMAIL_FOLDER
+            .NAME
+            .eq("INBOX")
+            .and(EMAIL_FOLDER.SERVER_SENT.isFalse())
+            .and(EMAIL_MESSAGE.SEEN.isFalse())
+            .and(EMAIL_MESSAGE.AI_ANALYZED_AT.isNull())
+            .and(EMAIL_MESSAGE.RECEIVED_AT.ge(OffsetDateTime.now().minus(NEEDS_REPLY_WINDOW)));
+    return EMAIL_ACCOUNT
+        .AI_ENABLED
+        .isTrue()
+        .and(EMAIL_ACCOUNT.DISABLED_AT.isNull())
+        .and(EMAIL_MESSAGE.TODO_EXTRACTED_AT.isNull())
+        .and(EMAIL_MESSAGE.FETCHED_AT.isNotNull())
+        .and(EMAIL_MESSAGE.RECEIVED_AT.ge(since))
+        .and(
+            EMAIL_FOLDER
+                .NAME
+                .eq("INBOX")
+                .and(EMAIL_FOLDER.SERVER_SENT.isFalse())
+                .or(EmailFolderRepository.sentFolderCondition()))
+        .andNot(awaitingPersonalAnalysis)
+        .andNotExists(
+            DSL.selectOne()
+                .from(MAIL_TODO_SUGGESTION)
+                .where(MAIL_TODO_SUGGESTION.EMAIL_MESSAGE_ID.eq(EMAIL_MESSAGE.ID)));
+  }
+
+  /** WP-2393 그 사용자의 백필 후보 메일 id — 최신 수신순, 최대 limit 건. */
+  public List<Long> listTodoBackfillIds(long userId, OffsetDateTime since, int limit) {
+    return dsl.select(EMAIL_MESSAGE.ID)
+        .from(EMAIL_MESSAGE)
+        .join(EMAIL_ACCOUNT)
+        .on(EMAIL_ACCOUNT.ID.eq(EMAIL_MESSAGE.ACCOUNT_ID))
+        .join(EMAIL_FOLDER)
+        .on(EMAIL_FOLDER.ID.eq(EMAIL_MESSAGE.FOLDER_ID))
+        .where(EMAIL_ACCOUNT.USER_ID.eq(userId))
+        .and(todoBackfillCandidate(since))
+        .orderBy(EMAIL_MESSAGE.RECEIVED_AT.desc(), EMAIL_MESSAGE.ID.desc())
+        .limit(limit)
+        .fetch(EMAIL_MESSAGE.ID);
+  }
+
+  /**
+   * WP-2393 현재 테넌트에서 since 이후 백필 후보가 하나라도 있는 사용자 id — since 는 호출부(스케줄러)가 최근 14일로 정한다. 오늘(KST) 호출 수가
+   * 하루 상한 이상인 사용자는 뺀다 — 후보가 남아 있어도 서비스가 바로 0 을 돌려줄 사용자가 회차 슬롯을 차지하지 않게.
+   *
+   * @param today 하루 상한의 날짜(KST)
+   * @param dailyCap 사용자당 하루 호출 상한
+   */
+  public List<Long> listTodoBackfillUserIds(OffsetDateTime since, LocalDate today, int dailyCap) {
+    return dsl.selectDistinct(EMAIL_ACCOUNT.USER_ID)
+        .from(EMAIL_MESSAGE)
+        .join(EMAIL_ACCOUNT)
+        .on(EMAIL_ACCOUNT.ID.eq(EMAIL_MESSAGE.ACCOUNT_ID))
+        .join(EMAIL_FOLDER)
+        .on(EMAIL_FOLDER.ID.eq(EMAIL_MESSAGE.FOLDER_ID))
+        .where(todoBackfillCandidate(since))
+        .andNotExists(
+            DSL.selectOne()
+                .from(MAIL_TODO_BACKFILL_USAGE)
+                .where(MAIL_TODO_BACKFILL_USAGE.USER_ID.eq(EMAIL_ACCOUNT.USER_ID))
+                .and(MAIL_TODO_BACKFILL_USAGE.DAY.eq(today))
+                .and(MAIL_TODO_BACKFILL_USAGE.CALLS.ge(dailyCap)))
+        .orderBy(EMAIL_ACCOUNT.USER_ID)
+        .fetch(EMAIL_ACCOUNT.USER_ID);
   }
 
   /**
@@ -2735,6 +2877,9 @@ public class EmailMessageRepository {
    * @param personalAttempted 개인 요약 시도 여부(ai_personal_summarized_at)
    * @param contentCategory 검증된 공용 분류(원본) — ③·④ 보충이 "원본 분류가 비었는지" 볼 때
    * @param category 유효 분류(WP-1341 — 직접 &gt; 개인 비서 &gt; 공용) — ⑤ 규칙·개인 요약 생략 판정 입력
+   * @param sent 보낸 메일 여부(WP-2393 — 앱 발송 기록 폴더(SENT)이거나 server_sent 폴더)
+   * @param messageIdHeader Message-ID 헤더(WP-2393 — 앱 발송본의 서버 사본 중복 판정용)
+   * @param todoExtracted 할 일 추출을 마쳤는지(WP-2393 — todo_extracted_at 이 있음, 다시 부르지 않는다)
    * @param senderIsMember 보낸 사람이 이 테넌트 사내 구성원인지(WP-1342 분류 신호·보정 — 같은 조회에서 EXISTS 로 판정, WP-1346)
    */
   public record AnalysisContext(
@@ -2765,7 +2910,10 @@ public class EmailMessageRepository {
       OffsetDateTime receivedAt,
       String category,
       boolean senderIsMember,
-      String threadId) {}
+      String threadId,
+      boolean sent,
+      String messageIdHeader,
+      boolean todoExtracted) {}
 
   /** WP-149 ⑤ 규칙 입력 행. raw 가 null 이면 ④ 미분석(또는 배포 전 분류) — 재계산하지 않는다. */
   public record RuleRow(
