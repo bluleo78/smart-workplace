@@ -62,26 +62,6 @@ test.describe('모바일 노트 접속자', { tag: '@platform' }, () => {
     await expect(sheet).toHaveCount(0)
     await expect(presence(a)).toBeFocused()
   })
-
-  test('시트를 연 채 접속자가 모두 나가면 시트가 닫히고, 다른 사람이 다시 들어와도 저절로 열리지 않는다', async ({
-    authenticatedPage: a,
-    collabNs,
-  }) => {
-    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: 37, title: '회의록', body: '첫 문단' })
-    await openWikiEditor(a, { spaceId: SPACE_ID, pageId: 37 })
-    await expect(syncStatus(a)).toHaveAttribute('data-status', 'live')
-    const park = await connectCollabPeer(collabNs, 37, { id: 3, name: '박민수' })
-    await presence(a).tap()
-    const sheet = a.getByTestId('wiki-presence-sheet')
-    await expect(sheet).toBeVisible()
-
-    park.leave()
-    await expect(presence(a)).toHaveCount(0)
-    await connectCollabPeer(collabNs, 37, { id: 4, name: '최수진' })
-    await expect(presence(a).getByTestId('wiki-presence-avatar-4')).toBeVisible()
-    // 열림 상태가 남아 있으면 새 접속자가 오는 순간 누르지도 않은 시트가 열린다.
-    await expectStays(a, () => sheet.count(), 0)
-  })
 })
 
 test.describe('모바일 원격 커서', { tag: '@platform' }, () => {

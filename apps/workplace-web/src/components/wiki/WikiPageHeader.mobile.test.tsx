@@ -1,8 +1,9 @@
 // 휴대폰 노트 머리 「AI 작성」 표지(WP-1483) — 좁은 폭에서 제목을 밀지 않게 칩에는 짧은 글만, 이름·시각이 붙은 전체 문구는 title·스크린리더 글로.
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { MobileDetailCtx } from '@/components/mobile/MobileDetailContext'
+import type { SyncStatus } from '@/lib/collab/collabStatus'
 import { wikiStarHandlers } from '@/test/msw/baseHandlers'
 import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
@@ -14,14 +15,14 @@ vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => true }))
 // 병합 헤더의 ✦ 단추는 AI 비서 컨텍스트가 필요하다 — 이 테스트는 제목 옆 표지만 보므로 빈 단추로 바꾼다.
 vi.mock('@/components/mobile/DetailAiButton', () => ({ DetailAiButton: () => null }))
 
-function renderMobileHeader(aiLabel: string | null) {
+function renderMobileHeader(aiLabel: string | null, syncStatus: SyncStatus = 'live') {
   // 머리줄 즐겨찾기 별(WP-1765)이 id 집합을 부른다 — 기본 응답(즐겨찾기 없음).
   server.use(...wikiStarHandlers)
   return renderWithProviders(
     <MobileDetailCtx.Provider value={{ title: '노트', register: () => () => {} }}>
       <WikiPageHeader
         crumbs={[{ id: 1, title: '11월 3주차 주간 리포트' }]}
-        syncStatus="live"
+        syncStatus={syncStatus}
         aiState="ready"
         aiBusy={false}
         aiAttributed
@@ -55,5 +56,31 @@ describe('WikiPageHeader 휴대폰 「AI 작성」 표지', () => {
   it('리포트가 아니면 지금처럼 「AI 생성」', () => {
     renderMobileHeader(null)
     expect(screen.getByTestId('wiki-page-ai-attribution-badge')).toHaveTextContent('AI 생성')
+  })
+})
+
+// 휴대폰 동기화 칩(WP-2429, 옛 mobile/wiki-collab E2E 에서 이관) — 정상은 보이는 글자 없이 점 하나, 문제 상태는 짧은 글자 칩.
+describe('WikiPageHeader 휴대폰 동기화 칩', () => {
+  it('정상 연결은 점 하나 — 스크린리더용 문구만 sr-only 로 있고 보이는 글자는 없다', () => {
+    renderMobileHeader(null, 'live')
+    const chip = screen.getByTestId('wiki-sync-status')
+    expect(chip).toHaveAttribute('data-status', 'live')
+    expect(chip).toHaveTextContent('실시간 동기화 중')
+    expect(within(chip).getByText('실시간 동기화 중')).toHaveClass('sr-only')
+    // 보이는 글자가 따로 없다 — 칩 글자 전체가 sr-only 문구 하나뿐.
+    expect(chip.textContent).toBe('실시간 동기화 중')
+  })
+
+  it('보기 권한은 「읽기 전용」 글자 칩이고 sr-only 점 칩이 아니다', () => {
+    renderMobileHeader(null, 'readonly')
+    const chip = screen.getByTestId('wiki-sync-status')
+    expect(chip).toHaveAttribute('data-status', 'readonly')
+    expect(chip).toHaveTextContent(/^읽기 전용$/)
+    expect(chip.querySelector('.sr-only')).toBeNull()
+  })
+
+  it('새 버전 칩은 모바일에서 짧은 「새로고침」', () => {
+    renderMobileHeader(null, 'outdated')
+    expect(screen.getByTestId('wiki-sync-status')).toHaveTextContent(/^새로고침$/)
   })
 })

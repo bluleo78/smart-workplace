@@ -178,7 +178,7 @@ test('위키 /ai — 슬래시 메뉴 → AI 이어쓰기 → /events 스트림�
   await expect(page.locator('.ProseMirror')).toContainText('이어서: 핵심 내용')
 })
 
-test('위키 /ai 슬래시 메뉴 — 매칭 없는 검색어 입력 시 팝오버 유지 + 빈 상태 안내 (#670)', { tag: '@input' }, async ({
+test('위키 /ai 슬래시 메뉴 — 매칭 없는 검색어 입력 시 팝오버 유지 + 빈 상태 안내 (#670)', { tag: ['@input', '@layout'] }, async ({
   authenticatedPage: page,
 }) => {
   await setupWikiMocks(page, 'EDITOR')
@@ -192,6 +192,10 @@ test('위키 /ai 슬래시 메뉴 — 매칭 없는 검색어 입력 시 팝오�
   await expect(popover).toBeVisible()
   await expect(page.getByTestId('wiki-slash-empty')).toContainText('일치하는 명령이 없습니다')
   await expect(page.getByTestId('wiki-slash-option-continue')).toHaveCount(0)
+
+  // 팝오버 max-height(240px) — 항목이 많아도 뷰포트를 넘치지 않게 한다(#250). 팝오버를 여는 이 테스트에 합쳤다.
+  const maxHeight = await popover.evaluate((el) => parseFloat(window.getComputedStyle(el).maxHeight))
+  expect(maxHeight).toBeLessThanOrEqual(240)
 })
 
 test('위키 /ai — AI 초안: 토픽 다이얼로그 입력 후 draft payload(prompt 포함) 전송', { tag: '@input' }, async ({
@@ -280,24 +284,6 @@ test('위키 /ai — 진행 중 생성이 있으면 새 액션이 이전 생성�
   await expect(page.locator('.ProseMirror')).not.toContainText('첫 이어쓰기')
 })
 
-// ── 팝업 max-height 회귀 (#250) ─────────────────────────────────────────────
-test('위키 /ai 슬래시 메뉴 — max-height(240px) 클래스 적용으로 뷰포트 넘침 방지', { tag: '@layout' }, async ({
-  authenticatedPage: page,
-}) => {
-  await setupWikiMocks(page, 'EDITOR')
-  await mockWikiAiGeneration(page, { deltas: [] })
-
-  await open(page)
-
-  await page.locator('.ProseMirror').click()
-  await page.keyboard.type('/')
-  const popover = page.getByTestId('wiki-slash-popover')
-  await expect(popover).toBeVisible()
-
-  const maxHeight = await popover.evaluate((el) => parseFloat(window.getComputedStyle(el).maxHeight))
-  expect(maxHeight).toBeLessThanOrEqual(240)
-})
-
 // ── 변형 툴바 (#541) ───────────────────────────────────────────────────────
 async function typeAndSelectAll(page: Page, text: string) {
   await page.locator('.ProseMirror').click()
@@ -331,39 +317,6 @@ test('위키 변형 — 선택 후 다듬기: polish payload + 선택영역 교�
   await expect(page.locator('.ProseMirror')).not.toContainText('원본 문장')
 })
 
-test('위키 변형 — 톤 드롭다운: rewrite_tone payload(prompt=격식체)', { tag: '@input' }, async ({
-  authenticatedPage: page,
-}) => {
-  await setupWikiMocks(page, 'EDITOR')
-  const aiStarts = await mockWikiAiGeneration(page, { deltas: ['다듬어진 ', '문장'] })
-
-  await open(page)
-  await typeAndSelectAll(page, '원본 문장')
-
-  await runAiMenu(page, 'rewrite_tone', '격식체')
-
-  await expect.poll(() => aiStarts.lastBody<AiStartBody>()?.action).toBe('rewrite_tone')
-  expect(aiStarts.lastBody<AiStartBody>()?.prompt).toBe('격식체')
-})
-
-test('위키 변형 — VIEWER 는 변형 툴바가 노출되지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await setupWikiMocks(page, 'VIEWER')
-  const aiCalls = trackRequests(page, 'ANY', AI_START_PATH)
-  await page.route('**/api/v1/wiki/pages/*/ai', (route) => {
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ correlationId: 'unused' }),
-    })
-  })
-
-  await open(page, { readOnly: true })
-  await typeAndSelectAll(page, '원본 문장')
-
-  await expectStays(page, () => page.getByTestId('wiki-ai-toolbar').count(), 0)
-  expect(aiCalls.count()).toBe(0)
-})
-
 test('위키 변형 — 단일 undo 로 변형 전 원본으로 복원된다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
   await setupWikiMocks(page, 'EDITOR')
   await mockWikiAiGeneration(page, { deltas: ['다듬어진 ', '문장'] })
@@ -387,25 +340,21 @@ test('위키 변형 — 단일 undo 로 변형 전 원본으로 복원된다', {
   await expect(page.locator('.ProseMirror')).not.toContainText('다듬어진 문장')
 })
 
-test('위키 /ai — VIEWER 는 슬래시 AI 메뉴가 노출되지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await setupWikiMocks(page, 'VIEWER')
+// 톤 값이 API 요청의 prompt 로 이어지는지는 WikiEditor(onAction → useWikiAiStream) 배선이라 여기서 지킨다 —
+// 툴바가 onAction('rewrite_tone', '격식체') 를 부르는 것은 WikiAiBubbleToolbar.test.tsx 가 본다(리뷰 PR #2262 4번).
+test('위키 변형 — 톤 드롭다운: rewrite_tone payload(prompt=격식체)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await setupWikiMocks(page, 'EDITOR')
+  const aiStarts = await mockWikiAiGeneration(page, { deltas: ['다듬어진 ', '문장'] })
 
-  const aiCalls = trackRequests(page, 'ANY', AI_START_PATH)
-  await page.route('**/api/v1/wiki/pages/*/ai', (route) => {
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ correlationId: 'unused' }),
-    })
-  })
+  await open(page)
+  await typeAndSelectAll(page, '원본 문장')
 
-  await open(page, { readOnly: true })
+  await runAiMenu(page, 'rewrite_tone', '격식체')
 
-  await page.locator('.ProseMirror').click()
-  await page.keyboard.type('/')
-
-  await expectStays(page, () => page.getByTestId('wiki-slash-popover').count(), 0)
-  expect(aiCalls.count()).toBe(0)
+  await expect.poll(() => aiStarts.lastBody<AiStartBody>()?.action).toBe('rewrite_tone')
+  expect(aiStarts.lastBody<AiStartBody>()?.prompt).toBe('격식체')
 })
 
 // ── AI 진입점 상시 노출 + 툴바 위치 회귀 (#733) ──────────────────────────────
@@ -478,35 +427,6 @@ test('위키 AI 노출 — 헤더 AI 초안: 토픽 다이얼로그를 열고 dr
   expect(aiStarts.lastBody<AiStartBody>()?.prompt).toBe('주간 회고')
 })
 
-test('위키 AI 노출 — VIEWER 는 버튼이 숨지 않고 비활성 + 사유가 노출된다 (#733)', { tag: '@platform' }, async ({
-  authenticatedPage: page,
-}) => {
-  await setupWikiMocks(page, 'VIEWER')
-  const aiCalls = trackRequests(page, 'ANY', AI_START_PATH)
-  await page.route('**/api/v1/wiki/pages/*/ai', (route) => {
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ correlationId: 'unused' }),
-    })
-  })
-
-  await open(page, { readOnly: true })
-
-  // "기능 없음"이 아니라 "권한 없음"임을 알 수 있어야 한다 — 버튼은 보이고 사유가 텍스트로 뜬다.
-  const aiButton = page.getByTestId('wiki-ai-header-button')
-  await expect(aiButton).toBeVisible()
-  await expect(aiButton).toHaveAttribute('aria-disabled', 'true')
-
-  await aiButton.hover()
-  await expect(page.getByTestId('wiki-ai-header-reason')).toContainText('읽기 전용')
-
-  // 비활성이므로 클릭해도 생성이 시작되지 않는다.
-  // eslint-disable-next-line playwright/no-force-option -- aria-disabled 버튼은 Playwright 가 비활성으로 보고 클릭을 거부하므로, 눌러도 무반응인지 확인하려면 강제 클릭이 필요
-  await aiButton.click({ force: true })
-  await expectStays(page, aiCalls.count, 0)
-})
-
 test('위키 AI 노출 — 빈 본문에 placeholder 힌트와 초안 CTA 가 뜨고, 내용이 있으면 사라진다 (#733)', { tag: '@platform' }, async ({
   authenticatedPage: page,
 }) => {
@@ -538,6 +458,23 @@ test('위키 AI 노출 — VIEWER 는 빈 본문 CTA 가 노출되지 않는다 
   await setupWikiMocks(page, 'VIEWER')
   await open(page, { readOnly: true })
   await expect(page.getByTestId('wiki-ai-empty-cta')).toHaveCount(0)
+
+  // 페이지 단 매핑(VIEWER 역할 → aiState 'denied')도 여기서 지킨다 — 헤더 AI 버튼은 숨지 않고 비활성 + 사유가 뜬다(#733).
+  // 버튼 자체의 비활성 표시는 WikiPageHeader vitest 가 aiState 를 직접 넣어 보므로, 역할이 그 상태로 이어지는지만 본다.
+  const aiButton = page.getByTestId('wiki-ai-header-button')
+  await expect(aiButton).toHaveAttribute('aria-disabled', 'true')
+  await aiButton.hover()
+  await expect(page.getByTestId('wiki-ai-header-reason')).toContainText('읽기 전용')
+
+  // 변형(버블) 툴바·서식 버튼의 역할 게이트도 여기서 지킨다.
+  // (슬래시 메뉴 게이트는 읽기 전용 에디터에선 '/' 입력 자체가 안 들어가 E2E 로 못 가려 wikiSlashSuggestion.test.ts 가 지킨다.)
+  const aiCalls = trackRequests(page, 'ANY', AI_START_PATH)
+
+  // 본문을 선택해도 변형 툴바·서식 버튼이 뜨지 않고 AI 호출도 없다.
+  await typeAndSelectAll(page, '원본 문장')
+  await expectStays(page, () => page.getByTestId('wiki-ai-toolbar').count(), 0)
+  await expect(page.getByTestId('wiki-format-tb-bold')).toHaveCount(0)
+  expect(aiCalls.count()).toBe(0)
 })
 
 test('위키 변형 툴바 — 좌측 상단이 아니라 선택영역 바로 위에 렌더된다 (#733 회귀)', { tag: '@layout' }, async ({
@@ -753,37 +690,6 @@ const IMAGE_PNG = Buffer.from(
   'base64',
 )
 
-test('위키 변형 — 이미지 노드 선택(NodeSelection)에서는 툴바가 뜨지 않는다 (#772)', { tag: '@input' }, async ({
-  authenticatedPage: page,
-}) => {
-  await setupWikiMocks(page, 'EDITOR', `본문 텍스트\n\n![대체텍스트](${IMAGE_CONTENT_PATH})`)
-  await page.route(IMAGE_CONTENT_PATH, (route) =>
-    route.fulfill({ status: 200, contentType: 'image/png', body: IMAGE_PNG }),
-  )
-  const aiCalls = trackRequests(page, 'ANY', AI_START_PATH)
-  await page.route('**/api/v1/wiki/pages/*/ai', (route) => {
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ correlationId: 'unused' }),
-    })
-  })
-
-  await open(page)
-
-  const img = page.getByTestId('wiki-image')
-  await expect(img).toBeVisible()
-  await img.click()
-
-  // 클릭이 실제로 이미지 노드를 선택했는지 확인 — tiptap 은 NodeSelection 시 노드뷰 루트 요소에
-  // ProseMirror-selectednode 클래스를 붙인다(내부 img 가 아니라 래퍼에 붙는다). 이게 실패하면
-  // 아래 toolbar 부재 단언이 공허해진다(애초에 선택이 없어서 안 뜬 것일 수 있다).
-  await expect(page.locator('.ProseMirror .ProseMirror-selectednode')).toHaveCount(1)
-
-  await expectStays(page, () => page.getByTestId('wiki-ai-toolbar').count(), 0)
-  expect(aiCalls.count()).toBe(0)
-})
-
 test('위키 변형 — 텍스트 선택은 이미지가 함께 있는 페이지에서도 정상적으로 툴바가 뜬다 (#772 회귀 방지)', { tag: '@input' }, async ({
   authenticatedPage: page,
 }) => {
@@ -878,16 +784,6 @@ test('위키 서식 — 크기·밑줄·글자색·배경색·정렬을 이어�
     )
 })
 
-test('위키 서식 — VIEWER 는 서식 버튼도 노출되지 않는다 (#687)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await setupWikiMocks(page, 'VIEWER')
-
-  await open(page, { readOnly: true })
-  await typeAndSelectAll(page, '원본 문장')
-
-  await expectStays(page, () => page.getByTestId('wiki-ai-toolbar').count(), 0)
-  await expect(page.getByTestId('wiki-format-tb-bold')).toHaveCount(0)
-})
-
 // WP-225 — BubbleMenu 는 shouldShow 를 마운트 때 한 번만 등록한다. 스페이스 목록(권한)이 에디터보다
 // 늦게 오면 disabled=true 로 굳어 편집 가능해진 뒤에도 툴바가 영영 안 떴다(좁은 화면 스펙의 간헐 실패 원인).
 test('위키 서식 — 스페이스 권한이 에디터보다 늦게 와도 선택하면 툴바가 뜬다 (WP-225)', { tag: '@input' }, async ({
@@ -971,33 +867,6 @@ test('위키 서식 — 좁은 화면에서는 툴바가 줄바꿈되고 버튼�
   }
 })
 
-test('위키 /ai 슬래시 메뉴 — 블록 타입 6종이 서식 섹션에 노출되고 AI 3종과 구분된다 (#687)', { tag: '@input' }, async ({
-  authenticatedPage: page,
-}) => {
-  await setupWikiMocks(page, 'EDITOR')
-
-  await open(page)
-
-  await page.locator('.ProseMirror').click()
-  await page.keyboard.type('/')
-  await expect(page.getByTestId('wiki-slash-popover')).toBeVisible()
-
-  for (const key of [
-    'heading1',
-    'heading2',
-    'bulletList',
-    'orderedList',
-    'blockquote',
-    'horizontalRule',
-  ]) {
-    await expect(page.getByTestId(`wiki-slash-option-${key}`)).toBeVisible()
-  }
-
-  // 블록 섹션 헤더("서식")와 AI 섹션 헤더("AI")로 두 그룹이 시각적으로 구분된다.
-  await expect(page.getByText('서식', { exact: true })).toBeVisible()
-  await expect(page.getByTestId('wiki-slash-option-continue')).toBeVisible()
-})
-
 test('위키 /ai 슬래시 메뉴 — 제목1 삽입 시 블록 타입이 heading 으로 바뀐다 (#687)', { tag: ['@input', '@smoke'] }, async ({
   authenticatedPage: page,
 }) => {
@@ -1051,19 +920,6 @@ test('위키 /ai 슬래시 메뉴 — 화살표 키로 블록 그룹까지 내�
 
   await page.keyboard.type('키보드로 만든 인용문')
   await expect(page.locator('.ProseMirror blockquote')).toContainText('키보드로 만든 인용문')
-})
-
-test('위키 /ai 슬래시 메뉴 — 구분선 삽입 시 hr 이 생성된다 (#687)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await setupWikiMocks(page, 'EDITOR')
-
-  await open(page)
-
-  await page.locator('.ProseMirror').click()
-  await page.keyboard.type('/구분선')
-  await expect(page.getByTestId('wiki-slash-option-horizontalRule')).toBeVisible()
-  await page.getByTestId('wiki-slash-option-horizontalRule').click()
-
-  await expect(page.locator('.ProseMirror hr')).toHaveCount(1)
 })
 
 // ── AI 적용 직전 판 ✦ 알림 (WP-323) ─────────────────────────────────────────
@@ -1136,15 +992,31 @@ test('위키 AI 적용 — 서버 ack 가 오지 않아도 3초 상한 뒤 넣�
   const watch = await watchCollabAiApply(page, { ack: 'drop' })
   await mockWikiAiGeneration(page, { deltas: ['응답 없어도 ', '들어간 결과'] })
 
+  // 3초 상한은 앱 타이머라 가상 시계로 넘긴다(실시간 3초 대기 제거 — 위 단일 undo 테스트와 같은 패턴).
+  // 보내기 전에 시계를 멈춰 두고 이 뒤로는 fastForward 로만 흐르게 한다 — 보낸 시각이 가상 시계에 고정돼
+  // 러너·페이지 사이 왕복이나 프레임 지연이 「상한 직전」 확인에 끼어들지 않는다(실시간으로 흐르게 두면 부하 속에서 깜빡인다).
+  // 페이지 로드는 앱 타이머를 쓰므로 연 뒤에 멈춘다. 멈춘 시계에서도 동기화 연결·AI 생성 흐름은 버틴다(타이머가 아닌 이벤트로 돈다).
+  await page.clock.install()
   await open(page)
   const editor = page.locator('.ProseMirror')
+  // 멈출 시각은 페이지 시계의 지금보다 넉넉히 뒤로 잡는다 — 명령이 닿는 사이에 시계가 흘러 「과거로는 못 넘긴다」 오류가 나지 않게.
+  // 아직 보내기 전이라 그만큼 앞당겨도 상한 타이머와 무관하다.
+  const PAUSE_AHEAD_MS = 2000
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + PAUSE_AHEAD_MS)
   await openSlashContinue(page)
 
-  await expect(editor).toContainText('응답 없어도 들어간 결과', { timeout: 8000 })
-  // 실제로 상한만큼 기다렸다(보낸 시각부터 3초 — 측정 여유로 2.5초).
-  const sentAt = watch.firstSentAt()
-  expect(sentAt).not.toBeNull()
-  expect(Date.now() - sentAt!).toBeGreaterThanOrEqual(2500)
+  // ack 요청을 보냈지만 답이 없으니 아직 넣지 않았다.
+  await expect.poll(() => watch.sent().length).toBe(1)
+  // 상한(3초) 300ms 전까지 넘겨도 본문에 없다 — 앱이 실제로 기다렸다는 증거(보내자마자의 부재 확인은 기다림을 증명하지 못한다).
+  // 시계가 멈춰 있어 머무는 동안 상한이 차지 않는다.
+  await page.clock.fastForward(2700)
+  await expectNotInserted(page, '응답 없어도 들어간 결과', 300)
+  expect(watch.sent()).toHaveLength(1)
+  // 남은 시간을 넘기면 상한이 차서 넣는다. 넣는 뒤처리(다음 틱 타이머 등)가 돌게 시계를 다시 흐르게 한다.
+  await page.clock.fastForward(400)
+  await page.clock.resume()
+
+  await expect(editor).toContainText('응답 없어도 들어간 결과')
   // ack 없이 넣었으니 서버가 늦게 달았을 태그를 같은 요청으로 지운다 — 이 삽입과 무관한 다음 사람 저장에 거짓 ✦ 가 붙지 않게.
   const requestId = watch.sent()[0].requestId
   await expect

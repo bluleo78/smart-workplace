@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { wikiSchemaExtensions } from '@smart-workplace/wiki-editor-schema'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { Editor } from '@tiptap/core'
-import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { afterEach, describe, expect, it } from 'vitest'
 
-import { applyBlockCommand, filterSlashItems } from './wikiSlashSuggestion'
+import { WikiSlashMenu } from './WikiSlashMenu'
+import { applyBlockCommand, createWikiSlashExtension, filterSlashItems } from './wikiSlashSuggestion'
 
 // 슬래시 메뉴 항목 거르기 — 공유 링크 화면(WP-579)은 AI 항목 없이 서식·삽입만.
 describe('filterSlashItems', () => {
@@ -80,5 +83,67 @@ describe('체크리스트 슬래시 항목 (WP-1546)', () => {
       content: [{ type: 'taskItem', attrs: { checked: false }, content: [{ type: 'paragraph', content: [{ type: 'text', text: '할 일' }] }] }],
     })
     editor.destroy()
+  })
+})
+
+// 「/」 메뉴의 서식 그룹(#687) — 블록 타입 6종이 「서식」 머리 아래에 놓이고 AI 3종과 다른 그룹이다. 옮기기 전엔 wiki-ai E2E 가 지켰다.
+describe('슬래시 메뉴 서식 그룹 (#687)', () => {
+  // node 프로젝트의 jsdom 파일은 RTL 자동 정리가 없어 직접 비운다.
+  afterEach(() => cleanup())
+  const BLOCK_KEYS = ['heading1', 'heading2', 'bulletList', 'orderedList', 'blockquote', 'horizontalRule']
+
+  it('빈 검색어면 블록 6종이 block 종류로 있고 AI 항목(continue)은 block 이 아니다', () => {
+    const items = filterSlashItems('', { inTable: false, aiEnabled: true })
+    for (const key of BLOCK_KEYS) expect(items.find((i) => i.key === key)).toMatchObject({ kind: 'block' })
+    expect(items.find((i) => i.key === 'continue')).toMatchObject({ kind: 'ai' })
+  })
+
+  it('메뉴에 블록 6종이 「서식」 그룹으로, AI 항목은 다른 그룹으로 그려진다', () => {
+    const items = filterSlashItems('', { inTable: false, aiEnabled: true })
+    render(createElement(WikiSlashMenu, { items, command: () => {} }))
+    const blockGroup = screen.getByText('서식', { exact: true }).closest('[role="group"]') as HTMLElement
+    for (const key of BLOCK_KEYS) expect(within(blockGroup).queryByTestId(`wiki-slash-option-${key}`)).not.toBeNull()
+    // AI 항목은 서식 그룹 밖 — 두 그룹이 섞이지 않는다.
+    expect(within(blockGroup).queryByTestId('wiki-slash-option-continue')).toBeNull()
+    expect(screen.queryByTestId('wiki-slash-option-continue')).not.toBeNull()
+  })
+
+  it('「구분선」으로 찾으면 구분선 항목 하나가 남고, 고르면 지금 자리에 hr 이 생긴다', () => {
+    expect(filterSlashItems('구분선', { inTable: false, aiEnabled: true }).map((i) => i.key)).toEqual(['horizontalRule'])
+    const editor = new Editor({ extensions: wikiSchemaExtensions(), content: '<p>앞</p>' })
+    editor.commands.setTextSelection(2)
+    applyBlockCommand(editor.chain(), 'horizontalRule')
+    expect(editor.getJSON().content?.some((n) => n.type === 'horizontalRule')).toBe(true)
+    editor.destroy()
+  })
+})
+
+// 슬래시 메뉴 역할 게이트(allow) — VIEWER 는 읽기 전용 에디터라 E2E 에서 '/' 를 쳐도 입력 자체가 안 들어가 게이트가 없어도 통과한다(거짓 통과).
+// 그래서 편집 가능한 에디터에 canEditRef 만 바꿔 '/' 를 넣고 메뉴 활성 여부를 직접 본다.
+describe('슬래시 메뉴 역할 게이트', () => {
+  /** '/' 를 넣은 뒤 슬래시 Suggestion 플러그인이 활성(메뉴 열림 상태)인지 돌려준다. */
+  function slashActiveAfterTyping(canEdit: boolean): boolean {
+    const noop = { current: () => {} }
+    const editor = new Editor({
+      extensions: [
+        ...wikiSchemaExtensions(),
+        createWikiSlashExtension({ canEditRef: { current: canEdit }, onActionRef: noop, onImageInsertRef: noop }),
+      ],
+      content: '<p></p>',
+    })
+    editor.commands.focus('end')
+    editor.commands.insertContent('/')
+    const plugin = editor.state.plugins.find((p) => (p as unknown as { key: string }).key.startsWith('wikiSlashAi'))
+    const active = Boolean((plugin?.getState(editor.state) as { active?: boolean } | undefined)?.active)
+    editor.destroy()
+    return active
+  }
+
+  it('편집 가능(OWNER|EDITOR)이면 "/" 로 메뉴가 열린다', () => {
+    expect(slashActiveAfterTyping(true)).toBe(true)
+  })
+
+  it('편집 불가(VIEWER)면 "/" 를 쳐도 메뉴가 열리지 않는다', () => {
+    expect(slashActiveAfterTyping(false)).toBe(false)
   })
 })

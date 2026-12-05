@@ -255,15 +255,12 @@ export async function watchCollabAiApply(
   { ack = 'pass' }: { ack?: 'pass' | 'hold' | 'drop' } = {},
 ): Promise<{
   sent: () => CollabAiApplyMessage[]
-  /** 첫 ai-apply 가 지나간 시각(Date.now) — 시간 초과 경로가 실제로 ack 상한만큼 기다렸는지 잴 때 쓴다. */
-  firstSentAt: () => number | null
   acks: () => CollabAiApplyMessage[]
   /** 브라우저로 넘긴 ack 수 — 늦은 ack 가 실제로 브라우저에 닿은 뒤를 기다릴 때 쓴다. */
   deliveredAcks: () => number
   releaseAck: () => void
 }> {
   const sent: CollabAiApplyMessage[] = []
-  let firstSentAt: number | null = null
   const acks: CollabAiApplyMessage[] = []
   let delivered = 0
   const held: Array<() => void> = []
@@ -272,7 +269,6 @@ export async function watchCollabAiApply(
     onSend: (m) => {
       const msg = aiApplyMessageIn(m)
       if (!msg) return
-      firstSentAt ??= Date.now()
       sent.push(msg)
     },
     onReceive: (m, deliver) => {
@@ -293,7 +289,6 @@ export async function watchCollabAiApply(
   })
   return {
     sent: () => [...sent],
-    firstSentAt: () => firstSentAt,
     acks: () => [...acks],
     deliveredAcks: () => delivered,
     releaseAck: () => {
@@ -498,4 +493,15 @@ export async function envShot(page: Page, envVar: string, file: string): Promise
 /** 노트 접속자 시각 검증(WP-173) — PRESENCE_SHOTS 아래 `<프로젝트>-<name>.png`. */
 export function presenceShot(page: Page, name: string): Promise<void> {
   return envShot(page, 'PRESENCE_SHOTS', `${test.info().project.name}-${name}`)
+}
+
+/**
+ * 첫 연결 실패 시나리오가 오프라인 기준(운영 5초)을 실시간으로 기다리지 않게 줄인다 — goto 전에 호출한다.
+ * 웹의 offlineAfterMs() 가 __E2E__ 빌드에서만 이 localStorage 키를 읽는다(page.clock 은 웹소켓 타이머까지 건드려 쓰지 않는다).
+ */
+// collabStatus.ts 의 OFFLINE_AFTER_STORAGE_KEY 와 같은 값(collabStatus.test.ts 가 값을 지킨다) — e2e 타입 검사는 src 의 __E2E__ 선언을 보지 못해 값을 가져오지 않는다.
+const OFFLINE_AFTER_STORAGE_KEY = 'e2e:offlineAfterMs'
+
+export async function shortenOfflineThreshold(page: Page, ms: number): Promise<void> {
+  await page.addInitScript(([key, value]) => window.localStorage.setItem(key, value), [OFFLINE_AFTER_STORAGE_KEY, String(ms)] as const)
 }

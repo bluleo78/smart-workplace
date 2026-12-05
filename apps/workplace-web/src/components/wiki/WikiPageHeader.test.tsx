@@ -10,7 +10,7 @@ import { renderWithProviders } from '@/test/renderWithProviders'
 import type { SyncStatus } from '../../lib/collab/collabStatus'
 import { closeSendToChat, sendToChatTarget } from '../../lib/sendToChat'
 import type { ShareTarget } from '../../lib/shareTarget'
-import { WikiPageHeader } from './WikiPageHeader'
+import { type WikiAiState, WikiPageHeader } from './WikiPageHeader'
 
 // 휴대폰 헤더는 레이아웃 상세 바 컨텍스트가 있어야 그려진다 — 데스크톱 헤더만 본다(휴대폰 숨김은 같은 조건식의 !isMobile).
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: () => false }))
@@ -25,6 +25,8 @@ function renderHeader(
     shareTarget?: ShareTarget
     aiAttributed?: boolean
     aiLabel?: string | null
+    aiState?: WikiAiState
+    onAiAction?: (key: string) => void
   } = {},
 ) {
   // 머리줄 즐겨찾기 별(WP-1765)이 id 집합을 부른다 — 기본 응답(즐겨찾기 없음).
@@ -33,12 +35,12 @@ function renderHeader(
     <WikiPageHeader
       crumbs={[{ id: 1, title: '2026-10-22' }]}
       syncStatus={props.syncStatus ?? 'live'}
-      aiState="ready"
+      aiState={props.aiState ?? 'ready'}
       aiBusy={false}
       aiAttributed={props.aiAttributed ?? false}
       aiLabel={props.aiLabel}
       pagePath={(id: number) => `/wiki/spaces/1/pages/${id}`}
-      onAiAction={() => {}}
+      onAiAction={props.onAiAction ?? (() => {})}
       onDelete={() => {}}
       canDelete
       onViewSource={() => {}}
@@ -149,5 +151,35 @@ describe('WikiPageHeader 「AI 작성」 표지(WP-1483)', () => {
     const badge = screen.getByTestId('wiki-page-ai-attribution-badge')
     expect(badge).toHaveTextContent('생성 포함')
     expect(badge).not.toHaveTextContent('AI 작성')
+  })
+})
+
+// 헤더 AI 버튼(#733) — 읽기 전용(VIEWER)이어도 버튼은 숨지 않고 비활성 + 사유를 글자로 알린다. 옮기기 전엔 wiki-ai E2E 가 지켰다.
+describe('WikiPageHeader AI 버튼 비활성(#733)', () => {
+  it('읽기 전용이면 버튼이 보이되 aria-disabled 이고, 포커스하면 사유(읽기 전용)가 뜨며, 눌러도 생성을 시작하지 않는다', async () => {
+    const onAiAction = vi.fn()
+    renderHeader({ aiState: 'denied', onAiAction })
+    const button = screen.getByTestId('wiki-ai-header-button')
+    expect(button).toBeVisible()
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+
+    // aria-disabled 는 포커스를 받으므로 키보드·호버 어느 쪽이든 사유 툴팁이 열린다.
+    act(() => button.focus())
+    expect((await screen.findAllByText(/읽기 전용 권한이라 AI 작성을 사용할 수 없습니다/))[0]).toBeInTheDocument()
+
+    // 비활성이면 드롭다운(생성 메뉴)이 달리지 않아 눌러도 액션 항목이 없다.
+    await userEvent.click(button)
+    expect(screen.queryByTestId('wiki-ai-header-continue')).toBeNull()
+    expect(onAiAction).not.toHaveBeenCalled()
+  })
+
+  it('쓸 수 있으면 비활성 표시 없이 누르면 생성 메뉴가 열린다', async () => {
+    const onAiAction = vi.fn()
+    renderHeader({ aiState: 'ready', onAiAction })
+    const button = screen.getByTestId('wiki-ai-header-button')
+    expect(button).toHaveAttribute('aria-disabled', 'false')
+    await userEvent.click(button)
+    await userEvent.click(await screen.findByTestId('wiki-ai-header-continue'))
+    await waitFor(() => expect(onAiAction).toHaveBeenCalledWith('continue'))
   })
 })

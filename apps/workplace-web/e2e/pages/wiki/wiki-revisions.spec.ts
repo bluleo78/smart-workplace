@@ -1,15 +1,17 @@
 // 목록(날짜 묶음·현재 버전·✦·선택 표시·닫기)과 뒤로 가기(미리보기 → 목록 → 노트)는 src/pages/wiki/wikiPage.test.tsx 가 지킨다(WP-983).
-// 여기 남은 것은 라이브 문서(동기화 서버)와 비교·복원하는 시나리오(@platform)다.
+// 복원 거절(403)·복원 버튼 유무(canRestore)·AI 작성 중 판 고르기 막힘·wiki.page.updated 목록 갱신·변경 표시(토글·표 셀·멘션 라벨)는
+// src/components/wiki/WikiRevisionLayer.test.tsx · WikiRevisionPreview.test.tsx 가 지킨다(WP-2429).
+// 여기 남은 것은 라이브 문서(동기화 서버)·실제 에디터 상태와 이어지는 시나리오(@platform)와 기하(@wiring)다 —
+// 에디터 상태 → 버전 기록 배선(편집 가능 → 복원 버튼, AI 작성 중 → 판 고르기 막힘, 미리보기 → 에디터 inert·헤더 AI 버튼)도 여기서 본다.
 import type { Page } from '@playwright/test'
 
 import { AWAY_TOAST_MS } from '../../../src/lib/collab/collabResume'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { applyCollabMarkdown, changeCollabRole, leaveAllCollabPeers, readCollabMarkdown, setPageVisibility, typeAtEnd } from '../../fixtures/collab'
 import { KIM } from '../../fixtures/presence'
-import { mockGatedEvents } from '../../fixtures/gatedEvents'
 import { expectStays } from '../../fixtures/wait'
-import { mockWikiMentions, mockWikiPageEditor, mockWikiRevisions } from '../../fixtures/wiki-mock'
-import { CHOI, REVISION_DETAILS as DETAILS, REVISION_LIST as LIST, REVISION_LIVE as LIVE, REVISION_NOW as NOW, REVISION_PAGE_ID as PAGE_ID, REVISION_SPACE_ID as SPACE_ID, REVISION_TITLE as TITLE, openRevisionHistory as openHistory, revisionItem as revItem, revisionRow as revRow, revisionPagePath as pagePath, revisionPreview as preview, revisionShot as shot } from '../../fixtures/wiki-revisions'
+import { mockWikiPageEditor, mockWikiRevisions } from '../../fixtures/wiki-mock'
+import { REVISION_DETAILS as DETAILS, REVISION_LIST as LIST, REVISION_LIVE as LIVE, REVISION_NOW as NOW, REVISION_PAGE_ID as PAGE_ID, REVISION_SPACE_ID as SPACE_ID, REVISION_TITLE as TITLE, openRevisionHistory as openHistory, revisionItem as revItem, revisionRow as revRow, revisionPagePath as pagePath, revisionPreview as preview, revisionShot as shot } from '../../fixtures/wiki-revisions'
 
 // 노트 버전 기록(WP-282) 데스크톱 — 헤더 ⋯ → 버전 기록 패널, 판 미리보기(변경 표시), 복원, 복귀 토스트 "변경 보기".
 // 버전 기록 API 는 route 목(mockWikiRevisions), 본문 동기화는 테스트 모드 동기화 서버(실서버)다. 데이터는 fixtures/wiki-revisions(모바일 spec 과 공용).
@@ -59,33 +61,7 @@ test.describe('노트 버전 기록 — 사람 카드', { tag: '@wiring' }, () =
 
 test.describe('노트 버전 기록', { tag: '@platform' }, () => {
 
-  test('목록을 연 채 다른 사람이 고치거나 복원하면(wiki.page.updated) 새 판이 생기고 현재 버전이 바뀐다', async ({ authenticatedPage: a }) => {
-    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: PAGE_ID, title: TITLE, body: LIVE })
-    const { setList } = await mockWikiRevisions(a, { pageId: PAGE_ID, list: LIST, details: DETAILS })
-    const events = await mockGatedEvents(a)
-    await a.clock.install({ time: NOW })
-    await a.goto(pagePath)
-    await openHistory(a)
-    await expect(revRow(a, 'current')).toContainText('김철수 외 2명 · 편집 중')
-    await expect(revItem(a, 7)).toHaveCount(0)
-
-    // 서버 쪽 새 판을 흉내 낸다 — 다른 사람의 복원으로 지금 판(v7)이 스냅샷이 되고 현재 버전은 최수진의 v8.
-    setList({
-      current: { version: 8, editedAt: new Date('2026-10-07T14:58:00+09:00').toISOString(), editors: [CHOI] },
-      items: [
-        { version: 7, title: TITLE, editedAt: LIST.current.editedAt, createdAt: LIST.current.editedAt, reason: 'RESTORE', editors: LIST.current.editors, aiActor: null },
-        ...LIST.items,
-      ],
-    })
-    const refetch = a.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/wiki/pages/${PAGE_ID}/revisions` && r.request().method() === 'GET')
-    events.deliver(`event: wiki.page.updated\ndata: ${JSON.stringify({ spaceId: SPACE_ID, pageId: PAGE_ID, title: TITLE, actorId: CHOI.id })}\n\n`)
-    await refetch
-    // 새로고침·재오픈 없이 열린 목록에 새 판이 생기고 현재 버전(편집자)이 바뀐다.
-    await expect(revRow(a, 7)).toContainText('14:50')
-    await expect(revRow(a, 'current')).toContainText('최수진')
-  })
-
-  test('판을 고르면 읽기 전용 미리보기와 다음 판 대비 변경 표시가 보이고, 토글로 끄고 현재 버전으로 돌아간다', async ({ authenticatedPage: a }) => {
+  test('판을 고르면 읽기 전용 미리보기가 에디터를 가리고 헤더 AI 작성을 막으며, 좁은 폭에서도 바 문구가 잘리지 않고, 현재 버전으로 돌아간다', async ({ authenticatedPage: a }) => {
     await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: PAGE_ID, title: TITLE, body: LIVE })
     await mockWikiRevisions(a, { pageId: PAGE_ID, list: LIST, details: DETAILS })
     await a.clock.install({ time: NOW })
@@ -110,13 +86,8 @@ test.describe('노트 버전 기록', { tag: '@platform' }, () => {
     await a.keyboard.press('Escape')
     await expect(a.getByTestId('wiki-ai-header-reason')).toHaveCount(0)
 
-    // 변경 표시(기본 켬) — v5 에만 있던 글자는 삭제(취소선), v6 에만 있는 글자·문단은 추가.
-    const toggle = a.getByTestId('wiki-revision-diff-toggle')
-    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+    // 변경 표시의 내용(삭제·추가 글자·토글)은 WikiRevisionLayer.test.tsx 가 본다 — 여기선 실제 CSS 로 칠해졌는지(스크린샷용)만 확인한다.
     await expect(preview(a).locator('.wiki-diff-removed').first()).toBeVisible()
-    await expect.poll(() => preview(a).locator('.wiki-diff-removed').allTextContents().then((t) => t.join(''))).toContain('CRDT 없이 병합으로')
-    await expect.poll(() => preview(a).locator('.wiki-diff-added').allTextContents().then((t) => t.join(''))).toContain('Yjs')
-    await expect(preview(a).locator('.wiki-diff-added', { hasText: '배포 체크리스트에 인그레스 타임아웃을 추가한다.' })).toBeVisible()
     await shot(a, 'desktop-preview-diff-light')
     await a.emulateMedia({ colorScheme: 'dark' })
     await shot(a, 'desktop-preview-diff-dark')
@@ -130,13 +101,6 @@ test.describe('노트 버전 기록', { tag: '@platform' }, () => {
     await shot(a, 'desktop-preview-diff-1024')
     await a.setViewportSize({ width: 1280, height: 720 })
 
-    // 끄면 표시가 사라지고 그 판 본문만 남는다(다음 판에만 있는 문단도 빠진다).
-    await toggle.click()
-    await expect(toggle).toHaveAttribute('aria-checked', 'false')
-    await expect(preview(a).locator('.wiki-diff-added, .wiki-diff-removed')).toHaveCount(0)
-    await expect(preview(a)).toContainText('노트 동시 편집은 CRDT 없이 병합으로 간다.')
-    await expect(preview(a)).not.toContainText('배포 체크리스트')
-
     // 현재 버전 → 미리보기 해제, 패널은 남는다.
     await revItem(a, 'current').click()
     await expect(bar(a)).toHaveCount(0)
@@ -145,57 +109,6 @@ test.describe('노트 버전 기록', { tag: '@platform' }, () => {
     await expect(a.getByTestId('wiki-editor-scroll')).not.toHaveAttribute('inert', /.*/)
     await expect(a.getByTestId('wiki-ai-header-button')).toHaveAttribute('aria-disabled', 'false')
     await expect(a.locator('.ProseMirror')).toContainText('배포 체크리스트에 인그레스 타임아웃을 추가한다.')
-  })
-
-  test('표 셀 하나만 바뀐 판은 그 셀 안만 강조하고 표 통째 지움·추가는 없다(WP-324)', async ({ authenticatedPage: a }) => {
-    // v5 → v6(라이브): 둘째 행 "상태" 칸의 낱말만 바뀌었다. 다른 셀·행·열은 그대로.
-    const table = (status: string) =>
-      [
-        '## 일정',
-        '| 단계 | 담당 | 상태 |',
-        '| --- | --- | --- |',
-        '| 서버 스냅샷 정책 정리 | 박민수 | 완료 |',
-        `| 데스크톱 버전 기록 패널 | 이영희 | ${status} |`,
-      ].join('\n')
-    const live = table('디자이너 리뷰 진행 중')
-    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: PAGE_ID, title: TITLE, body: live })
-    await mockWikiRevisions(a, { pageId: PAGE_ID, list: LIST, details: { ...DETAILS, 6: live, 5: table('디자이너 리뷰 예정') } })
-    await a.clock.install({ time: NOW })
-    await a.goto(pagePath)
-    await openHistory(a)
-    await revItem(a, 5).click()
-
-    const p = preview(a)
-    await expect(p.locator('table')).toHaveCount(1)
-    // 지운 낱말·새 낱말은 그 셀(td) 안에만 있다.
-    const cell = p.locator('tr').nth(2).locator('td').nth(2)
-    await expect(cell.locator('.wiki-diff-removed')).toHaveText('예정')
-    await expect(cell.locator('.wiki-diff-added')).toHaveText('진행 중')
-    await expect(p.locator('.wiki-diff-removed, .wiki-diff-added')).toHaveCount(2)
-    // 표·행 통째 표시는 없다(예전엔 표 전체 취소선 + 새 표가 나란히 보였다).
-    await expect(p.locator('table.wiki-diff-removed, table.wiki-diff-added, tr.wiki-diff-removed, tr.wiki-diff-added')).toHaveCount(0)
-    await expect(p.locator('tr').nth(1)).toHaveText('서버 스냅샷 정책 정리박민수완료')
-  })
-
-  test('대상만 바뀐 멘션은 새 멘션을 칩과 같은 라벨로 보이고, 모르는 대상은 칩과 같은 대체 라벨이다(WP-324)', async ({
-    authenticatedPage: a,
-  }) => {
-    // v5 → 라이브: 첫 문단 멘션은 라벨을 아는 사람(7)으로, 둘째 문단 멘션은 라벨 목록에 없는 사람(99)으로 바뀌었다.
-    const live = '담당 <@7> 이 정리했다.\n\n검토 <@99> 이 확인했다.'
-    const v5 = '담당 <@11> 이 정리했다.\n\n검토 <@7> 이 확인했다.'
-    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: PAGE_ID, title: TITLE, body: live })
-    await mockWikiRevisions(a, { pageId: PAGE_ID, list: LIST, details: { ...DETAILS, 6: live, 5: v5 } })
-    await mockWikiMentions(a, PAGE_ID, [{ type: 'USER', id: 7, label: '앨리스 (제품기획)', spaceId: null, projectKey: null, number: null, inaccessible: false }])
-    await a.clock.install({ time: NOW })
-    await a.goto(pagePath)
-    await openHistory(a)
-    await revItem(a, 5).click()
-
-    const p = preview(a)
-    // 추가 글자 위젯 — 예전엔 멘션이 "@" 한 글자로만 보였다. 라벨 조회가 늦게 와도 실제 라벨로 다시 그린다.
-    await expect(p.locator('span.wiki-diff-added')).toHaveText(['@앨리스 (제품기획)', '@사용자 99'])
-    // 지운 멘션은 보는 판의 칩 그대로(취소선) — 칩도 같은 라벨 규칙이다.
-    await expect(p.locator('[data-mtype].wiki-diff-removed, .wiki-diff-removed [data-mtype]')).toHaveText(['@사용자 11', '@앨리스 (제품기획)'])
   })
 
   test('복원하면 토스트 후 미리보기가 닫히고, 같은 노트를 연 다른 화면에도 복원 본문이 바로 보인다', async ({
@@ -266,7 +179,7 @@ test.describe('노트 버전 기록', { tag: '@platform' }, () => {
     await expect(a.getByTestId('wiki-editor-scroll').locator('.ProseMirror')).not.toContainText('xyz')
   })
 
-  test('AI 작성 중엔 이전 버전을 고를 수 없고, 현재 버전만 누를 수 있다', async ({ authenticatedPage: a }) => {
+  test('에디터가 AI 작성 중이면 버전 기록의 이전 버전이 막힌다', async ({ authenticatedPage: a }) => {
     await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: PAGE_ID, title: TITLE, body: LIVE })
     await mockWikiRevisions(a, { pageId: PAGE_ID, list: LIST, details: DETAILS })
     // /ai 시작 → correlationId. 결과 스트림(/events)은 끝까지 보내지 않아 생성 중인 채로 둔다.
@@ -282,39 +195,24 @@ test.describe('노트 버전 기록', { tag: '@platform' }, () => {
 
     await openHistory(a)
     await expect(a.getByTestId('wiki-revision-blocked')).toHaveText('AI 작성 중에는 이전 버전을 볼 수 없습니다')
+    // 막힘의 세부(aria-description·눌러도 rev 주소 없음)는 WikiRevisionLayer.test.tsx — 여기선 에디터의 AI 작성 중 상태가 막힘으로 이어지는 배선만 본다.
     await expect(revItem(a, 5)).toBeDisabled()
-    await expect(revItem(a, 5)).toHaveAttribute('aria-description', 'AI 작성 중에는 이전 버전을 볼 수 없습니다')
     await expect(revItem(a, 'current')).toBeEnabled()
-    // 비활성 버튼은 눌리지 않는다 — 미리보기·rev 주소가 생기지 않는다.
-    await revItem(a, 5).dispatchEvent('click')
-    await expect(bar(a)).toHaveCount(0)
-    await expect(a).not.toHaveURL(/rev=/)
   })
 
-  test('복원이 거절되면 오류 토스트만 뜨고 미리보기는 그대로 남는다', async ({ authenticatedPage: a }) => {
-    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: PAGE_ID, title: TITLE, body: LIVE })
-    const { restores } = await mockWikiRevisions(a, { pageId: PAGE_ID, list: LIST, details: DETAILS, status: 403 })
-    await a.clock.install({ time: NOW })
-    await a.goto(pagePath)
-    await openHistory(a)
-    await revItem(a, 4).click()
-    await a.getByTestId('wiki-revision-restore').click()
-    await restores.waitFor(1)
-    // 서버 사유(message)를 그대로 보인다(handleApiError).
-    await expect(a.getByText('권한이 없습니다')).toBeVisible()
-    await expect(a.getByText(/버전으로 복원했어요/)).toHaveCount(0)
-    await expect(bar(a)).toBeVisible()
-    await expect(revItem(a, 4)).toHaveAttribute('aria-current', 'true')
-    await expect(a.getByTestId('wiki-editor-scroll').locator('.ProseMirror')).toContainText('Yjs 로 간다')
-  })
-
-  test('미리보기 중 접근을 잃으면 패널·미리보기가 닫히고 ⋯ 에 버전 기록이 없다', async ({ authenticatedPage: a, collabNs }) => {
+  test('미리보기 중 뷰어가 되면 복원 버튼이 사라지고, 접근을 잃으면 패널·미리보기가 닫히고 ⋯ 에 버전 기록이 없다', async ({ authenticatedPage: a, collabNs }) => {
     await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: PAGE_ID, title: TITLE, body: LIVE })
     await mockWikiRevisions(a, { pageId: PAGE_ID, list: LIST, details: DETAILS })
     await a.clock.install({ time: NOW })
     await a.goto(pagePath)
     await openHistory(a)
     await revItem(a, 5).click()
+    await expect(bar(a)).toBeVisible()
+    // 편집 권한이 있으면 복원 버튼이 보이고, 뷰어로 바뀌면 사라진다(미리보기·닫기는 남는다) — 역할 → canRestore 배선.
+    await expect(a.getByTestId('wiki-revision-restore')).toBeVisible()
+    await changeCollabRole(collabNs, PAGE_ID, 'VIEWER')
+    await expect(a.getByTestId('wiki-revision-restore')).toHaveCount(0)
+    await expect(a.getByTestId('wiki-revision-close')).toBeVisible()
     await expect(bar(a)).toBeVisible()
 
     await changeCollabRole(collabNs, PAGE_ID, 'NONE')
@@ -325,19 +223,6 @@ test.describe('노트 버전 기록', { tag: '@platform' }, () => {
     await a.getByTestId('wiki-page-header').getByRole('button', { name: '페이지 메뉴' }).click()
     await expect(a.getByTestId('wiki-menu-source')).toBeVisible()
     await expect(a.getByTestId('wiki-menu-history')).toHaveCount(0)
-  })
-
-  test('뷰어는 미리보기는 보지만 복원 버튼이 없다', async ({ authenticatedPage: a }) => {
-    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: PAGE_ID, title: TITLE, body: LIVE, role: 'VIEWER' })
-    await mockWikiRevisions(a, { pageId: PAGE_ID, list: LIST, details: DETAILS })
-    await a.clock.install({ time: NOW })
-    await a.goto(pagePath)
-    await openHistory(a)
-    await revItem(a, 5).click()
-    await expect(bar(a)).toContainText('14:05 버전 미리보기')
-    await expect(preview(a)).toContainText('CRDT 없이 병합으')
-    await expect(a.getByTestId('wiki-revision-close')).toBeVisible()
-    await expect(a.getByTestId('wiki-revision-restore')).toHaveCount(0)
   })
 
   test('미리보기 중 다른 사람이 고쳐도 미리보기는 그대로이고, 닫으면 에디터에 그 수정이 보인다(연결 유지)', async ({
