@@ -8,6 +8,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { fireEnterAfterImeWindow, fireImeTrailingEnter } from '@/test/imeEvents'
 import { renderMobileRoute } from '@/test/kits/mobile/mobileScreen'
 import { emptyChildrenHandler } from '@/test/kits/projects/children'
 import { setRichBody } from '@/test/kits/projects/issueDetailRef'
@@ -563,16 +564,16 @@ describe('제목 편집 — 한글 IME Enter', () => {
     const input = await screen.findByTestId('issue-title-input')
     fireEvent.change(input, { target: { value: '새 제목' } })
     // macOS Chrome: 조합 Enter(isComposing, 229) → compositionend → 조합 아닌 Enter(13, 꼬리).
-    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229, isComposing: true })
-    fireEvent.compositionEnd(input, { data: '목' })
-    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+    // 세 이벤트의 timeStamp 를 고정한다(1000/1010/1020 — 꼬리 Enter 무시 창 100ms 안) — 부하 큰 CI 에서 실제 시각이 창을 넘어 흔들리지 않게.
+    fireImeTrailingEnter(input, '목')
     // 마지막 글자 확정만 — 편집 바가 그대로이고 PATCH 도 없다. 꼬리 Enter 로 개행이 들어가지도 않는다.
     // 요청이 비동기라 잠깐 기다린 뒤에도 없는지 본다(부재 확인).
     await settleAbsence()
     expect(screen.getByTestId('mobile-edit-bar')).toBeInTheDocument()
     expect(input).toHaveValue('새 제목')
     expect(patches()).toHaveLength(0)
-    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+    // 무시 창을 지난 진짜 Enter(5000)는 저장한다.
+    fireEnterAfterImeWindow(input)
     await waitFor(() => expect(screen.queryByTestId('mobile-edit-bar')).not.toBeInTheDocument())
     await waitFor(() => expect(patches()[0]?.body).toMatchObject({ title: '새 제목' }))
   })

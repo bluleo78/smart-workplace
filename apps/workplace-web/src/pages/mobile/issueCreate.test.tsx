@@ -10,6 +10,7 @@ import { describe, expect, test } from 'vitest'
 
 import { hasLiveStateMark } from '@/lib/historyParam'
 import { settleHistory } from '@/test/history'
+import { fireEnterAfterImeWindow, fireImeTrailingEnter } from '@/test/imeEvents'
 import { renderMobileRoute } from '@/test/kits/mobile/mobileScreen'
 import { ProjectIssuesTab } from '@/test/kits/projects/projectTabs'
 import { editorOf } from '@/test/kits/richEditor'
@@ -316,14 +317,14 @@ describe('모바일 이슈 생성 시트 — 제목 Enter(한글 IME)', () => {
     fireEvent.change(title, { target: { value: '결제 오류' } })
     title.focus()
     // macOS Chrome: 조합 Enter(isComposing, 229) → compositionend → 조합 아닌 Enter(13, 꼬리).
-    fireEvent.keyDown(title, { key: 'Enter', keyCode: 229, isComposing: true })
-    fireEvent.compositionEnd(title, { data: '류' })
-    fireEvent.keyDown(title, { key: 'Enter', keyCode: 13 })
+    // 세 이벤트의 timeStamp 를 고정한다(1000/1010/1020 — 꼬리 Enter 무시 창 100ms 안) — 부하 큰 CI 에서 실제 시각이 창을 넘어 흔들리지 않게.
+    fireImeTrailingEnter(title, '류')
     // 마지막 글자 확정만 — 제목 칸에 머물고 개행도 들어가지 않는다. 설명 칸 포커스 이동은 한 박자 늦게 일어나므로(편집기 focus) 잠깐 기다린 뒤에도 그대로인지 본다(부재 확인).
     await settleAbsence()
     expect(title).toHaveFocus()
     expect(title).toHaveValue('결제 오류')
-    fireEvent.keyDown(title, { key: 'Enter', keyCode: 13 })
+    // 무시 창을 지난 진짜 Enter(5000)는 설명으로 넘어간다.
+    fireEnterAfterImeWindow(title)
     await waitFor(() => expect(screen.getByTestId('issue-create-body')).toHaveFocus())
   })
 

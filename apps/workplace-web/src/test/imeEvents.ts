@@ -11,3 +11,18 @@ export function fireAtTimeStamp(node: Element, event: Event, timeStamp: number) 
     node.dispatchEvent(event)
   })
 }
+
+/**
+ * macOS Chrome 의 한글 마지막 글자 확정 순서 — 조합 Enter(229, isComposing) → compositionend → 조합 아닌 꼬리 Enter(13)를
+ * 고정 시각 1000/1010/1020 으로 넣는다(꼬리 Enter 무시 창 안). 훅은 이 꼬리 Enter 를 무시해야 한다.
+ */
+export function fireImeTrailingEnter(node: Element, data: string) {
+  fireAtTimeStamp(node, new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229, bubbles: true, cancelable: true }), 1000)
+  fireAtTimeStamp(node, new CompositionEvent('compositionend', { data, bubbles: true }), 1010)
+  fireAtTimeStamp(node, new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }), 1020)
+}
+
+/** 무시 창을 한참 지난 시각(5000)의 진짜 Enter — fireImeTrailingEnter 뒤에 넣어 이벤트가 실제로 닿는지 가르는 반증으로 쓴다. */
+export function fireEnterAfterImeWindow(node: Element) {
+  fireAtTimeStamp(node, new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }), 5000)
+}
