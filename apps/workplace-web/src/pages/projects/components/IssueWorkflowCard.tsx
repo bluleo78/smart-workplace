@@ -47,7 +47,14 @@ export function IssueWorkflowGroup(props: IssueWorkflowCardProps) {
   // 조치 창 유지 상태를 그룹에서 쥔다(WP-2439 리뷰 후속) — 실행이 없어지고 켜진 워크플로우도 없어 그룹이 숨을 조건이 돼도,
   // 보낸 창(실패 오류가 남은 창)이 있으면 그룹·카드를 내리지 않아 창과 오류가 사라지지 않게.
   const hold = useRecoverDialogHold()
-  if (!visible && !hold.retained) return null
+  const hidden = !visible && !hold.retained
+  const { openRevision, close } = hold
+  // WP-2442: 보내지 않은 창이 열린 채 그룹이 숨으면 카드가 내려가 카드의 닫기 효과가 돌지 않는다.
+  // 그대로 두면 openRevision 이 남아, 그룹이 멈춘 실행으로 다시 보일 때 창이 옛 revision 으로 저절로 뜬다 — 숨을 때 여기서 닫는다.
+  useEffect(() => {
+    if (hidden && openRevision !== null) close()
+  }, [hidden, openRevision, close])
+  if (hidden) return null
   return (
     <IssuePropertyGroup
       title="AI 작업 단계"

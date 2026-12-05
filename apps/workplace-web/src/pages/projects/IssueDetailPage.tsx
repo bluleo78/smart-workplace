@@ -666,7 +666,9 @@ export default function IssueDetailPage() {
               {/* 사용 한도 대기 배너(WP-2402) — 담당 AI 한도로 기다리는 동안만. 멈춤이 아니라 조치 배너와 상태가 배타다. */}
               <IssueWorkflowLimitWaitBanner issueId={summary.id} />
               {/* 워크플로우 조치 필요 배너(WP-2362) — 실행이 멈췄을 때만. 사람 차례 배너와 상태가 배타라 겹치지 않는다. 권한·닫힘 규칙은 AI 작업 단계 카드와 같다. */}
+              {/* key=이슈 id(WP-2442) — 라우트에 key 가 없어 캐시된 다른 이슈로 옮겨도 이 배너가 다시 마운트되지 않는다. 그러면 조치 창 유지 상태(보낸 창)가 새 이슈로 넘어가므로 이슈마다 새로 시작한다. */}
               <IssueWorkflowSuspendedBanner
+                key={summary.id}
                 issueId={summary.id}
                 projectKey={key}
                 canEdit={canEditWorkflow}
