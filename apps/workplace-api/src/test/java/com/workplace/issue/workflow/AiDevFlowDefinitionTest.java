@@ -42,6 +42,9 @@ class AiDevFlowDefinitionTest {
   private static final String DEFINITION = "docs/workflows/ai-dev-flow.yaml";
 
   /** 이슈 난이도 선택 항목 — 등급은 대문자 셋뿐이다(WP-2245). */
+  /** 운영 v17 의 시작 규칙·트리거가 보는 대기열 라벨(WP-2375). */
+  private static final String AI_TEAM_LABEL = "AI 개발팀";
+
   private static final List<String> DIFFICULTY_OPTIONS = List.of("HIGH", "MID", "LOW");
 
   /** 노드 키 → 그 노드의 펼친 지시(use 한 공통 글 포함)에 꼭 있어야 하는 문구. 공통 글 자체의 문구는 {@link #COMMON_MARKERS} 가 맡는다. */
@@ -288,10 +291,13 @@ class AiDevFlowDefinitionTest {
     }
   }
 
+  /**
+   * review 는 하위 작업마다 PR 을 받아 결과 next 로 개발에 돌려보내므로 한 실행에서 여러 번 들어온다 — 운영 v17 의 상한 10 을 따른다(WP-2375).
+   */
   @Test
-  @DisplayName("review 는 같은 실행에서 3번째 들어오면 사람에게 알린다(maxVisits 3)")
-  void reviewMaxVisitsIsThree() {
-    assertThat(node("review").maxVisits()).isEqualTo(3);
+  @DisplayName("review 는 하위 작업마다 다시 들어오므로 10번째 들어오면 사람에게 알린다(maxVisits 10, WP-2375)")
+  void reviewMaxVisitsIsTen() {
+    assertThat(node("review").maxVisits()).isEqualTo(10);
   }
 
   @Test
@@ -314,10 +320,15 @@ class AiDevFlowDefinitionTest {
   }
 
   private static void assertOutput(String node, String name, String type) {
+    assertOutput(node, name, type, true);
+  }
+
+  /** 출력 하나의 형식과 꼭 냄 여부를 본다 — 선택 출력(subtaskKey 등)도 같은 검사로 본다(WP-2375). */
+  private static void assertOutput(String node, String name, String type, boolean required) {
     WorkflowModel.OutputSpec spec = node(node).outputs().get(name);
     assertThat(spec).as("%s.%s", node, name).isNotNull();
     assertThat(spec.type()).isEqualTo(type);
-    assertThat(spec.required()).isTrue();
+    assertThat(spec.required()).isEqualTo(required);
   }
 
   /**
@@ -345,8 +356,9 @@ class AiDevFlowDefinitionTest {
     assertThat(n.outcomes().keySet()).containsExactlyInAnyOrder("submitted", "ask");
     assertThat(n.outcomes().get("submitted").to()).isEqualTo("review");
     assertThat(n.outcomes().get("submitted").assignTo()).isEqualTo("lead");
-    assertThat(n.maxVisits()).isEqualTo(8);
-    for (String outcome : List.of("changes", "redo_procedure", "rebase", "followup")) {
+    // 하위 작업마다 다시 들어오므로 운영 v17 의 상한 16 을 따른다(WP-2375)
+    assertThat(n.maxVisits()).isEqualTo(16);
+    for (String outcome : List.of("changes", "redo_procedure", "rebase", "followup", "next")) {
       assertThat(node("review").outcomes().get(outcome).to())
           .as("review.%s", outcome)
           .isEqualTo("develop");
@@ -376,6 +388,58 @@ class AiDevFlowDefinitionTest {
     // 챗 답으로 끝내거나 돌려보낼 때도 사람이 읽을 이동 의견은 꼭 남긴다
     assertThat(n.outcomes().get("accept").requireComment()).isTrue();
     assertThat(n.outcomes().get("rework").requireComment()).isTrue();
+  }
+
+  /**
+   * 개발은 하위 작업의 PR 을 올릴 때 그 하위 키를 선택 출력 subtaskKey 로 남긴다 — 리뷰가 이번 PR 의 완료 기준을 그 하위에서 읽는다. 하위 작업이 아닌
+   * 이슈는 내지 않으므로 꼭 냄이 아니다(WP-2375, 운영 v17).
+   */
+  @Test
+  @DisplayName("develop 는 선택 출력 subtaskKey(string, 꼭 냄 아님)를 가진다(WP-2375)")
+  void developSubtaskKeyOutput() {
+    assertOutput("develop", "subtaskKey", "string", false);
+  }
+
+  /**
+   * 하위 작업의 PR 을 머지했는데 남은 하위가 있으면 review 는 결과 next 로 같은 개발자에게 다음 하위를 돌려보낸다. 왜 developer·의견 필수: 처음
+   * 방문처럼 keep 이 비지 않게 하고, 남은 하위 목록을 이동 의견으로 남긴다(WP-2375, 운영 v17).
+   */
+  @Test
+  @DisplayName("review 의 next 결과는 develop 으로 developer 에게, 의견 필수로 간다(WP-2375)")
+  void reviewNextGoesBackToDeveloper() {
+    WorkflowModel.Outcome next = node("review").outcomes().get("next");
+
+    assertThat(next).as("review.next").isNotNull();
+    assertThat(next.to()).isEqualTo("develop");
+    assertThat(next.assignTo()).isEqualTo("developer");
+    assertThat(next.requireComment()).isTrue();
+  }
+
+  /** 「AI 개발팀」 라벨로 시작한 이슈는 바로 개발이 아니라 분류부터 간다 — 누가·무엇을 할지 분류가 정한다(WP-2375, 운영 v17). */
+  @Test
+  @DisplayName("시작 규칙의 「AI 개발팀」 라벨 조건은 triage 로 간다(WP-2375)")
+  void startLabelGoesToTriage() {
+    WorkflowModel.Condition label =
+        model.start().stream()
+            .filter(c -> AI_TEAM_LABEL.equals(c.issueLabel()))
+            .findFirst()
+            .orElse(null);
+
+    assertThat(label).as("start 의 issueLabel AI 개발팀").isNotNull();
+    assertThat(label.to()).isEqualTo("triage");
+  }
+
+  /** 「AI 개발팀」 라벨을 달거나 그 라벨로 이슈를 만들면 실행이 시작된다 — 운영 v17 의 트리거를 저장소 정의도 가진다(WP-2375). */
+  @Test
+  @DisplayName("트리거에 「AI 개발팀」 라벨의 labelAdded·issueCreated 가 있다(WP-2375)")
+  void triggersIncludeAiTeamLabel() {
+    assertThat(model.triggers()).as("triggers").isNotNull();
+    for (WorkflowModel.TriggerKind kind :
+        List.of(WorkflowModel.TriggerKind.LABEL_ADDED, WorkflowModel.TriggerKind.ISSUE_CREATED)) {
+      assertThat(model.triggers())
+          .as("%s 트리거(라벨 AI 개발팀)", kind)
+          .anyMatch(t -> t.kind() == kind && AI_TEAM_LABEL.equals(t.label()));
+    }
   }
 
   /** 합쳐서 없어진 개발자 노드 키. 지시·공통 글이 이 키를 가리키면 펼친 지시가 끊긴 참조가 된다. */
