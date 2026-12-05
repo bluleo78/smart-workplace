@@ -1,7 +1,8 @@
 // 워크플로우 조치 필요 배너(WP-2362) — 멈춘(SUSPENDED) 실행에만 빨간 배너, 멈춘 까닭, 「조치」 단추와 조치 창.
 // 사람 차례 배너(WAITING)와 상태가 배타인지, 권한·닫힌 이슈에서 단추가 빠지고 안내만 남는지, 카드의 아이콘 단추가 그대로인지 본다.
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { useState } from 'react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { client } from '@/api/client'
@@ -39,6 +40,19 @@ function banner(props: { canEdit?: boolean; isManager?: boolean; closed?: boolea
   return (
     <IssueWorkflowSuspendedBanner issueId={7} projectKey="WP" canEdit={props.canEdit ?? true} isManager={props.isManager ?? false} closed={props.closed ?? false} />
   )
+}
+/**
+ * closed 를 밖에서 바꿀 수 있는 배너 틀(WP-2439) — renderScreen 의 rerender 는 공급자(QueryClient 등)까지 걷어 내므로,
+ * 상태를 가진 감싸개를 그려 setClosed 로 prop 만 바꾼다.
+ */
+function closableBanner() {
+  const control: { setClosed: (c: boolean) => void } = { setClosed: () => {} }
+  function Harness() {
+    const [closed, setClosed] = useState(false)
+    control.setClosed = setClosed
+    return banner({ closed })
+  }
+  return { ui: <Harness />, close: () => act(() => control.setClosed(true)), reopen: () => act(() => control.setClosed(false)) }
 }
 const handlers = (view: object) => [
   http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
@@ -232,6 +246,121 @@ describe('워크플로우 조치 필요 배너', () => {
       observer.disconnect()
     }
     expect(sawMissingModel).toBe(false)
+  })
+
+  // WP-2439: 요청 중 이슈가 닫히고(closed) 실행도 멈춤이 풀려도 보낸 창은 남아 실패 문구를 보이고, Esc 로 닫으면 배너·단추가 없다.
+  test('banner_issueClosedDuringRequest_keepsDialogShowsError', async () => {
+    let view: object = suspended
+    let release = () => {}
+    const hold = new Promise<void>((r) => { release = r })
+    const closable = closableBanner()
+    const { user, queryClient } = renderScreen(closable.ui, {
+      handlers: [
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+        http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(version)),
+        http.post(`${API}/issues/7/workflow/recover`, async () => {
+          await hold
+          return HttpResponse.json({ code: 'INTERNAL', message: '조치에 실패했습니다' }, { status: 500 })
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '조치' }))
+    await user.click(await screen.findByRole('radio', { name: '다시 시도' }))
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    view = { ...suspended, status: 'COMPLETED' }
+    await queryClient.invalidateQueries()
+    closable.close()
+    await waitFor(() => expect(screen.queryByTestId('issue-workflow-suspended-banner')).not.toBeInTheDocument())
+    expect(screen.getByRole('dialog')).toBeVisible()
+    release()
+    expect(await screen.findByRole('alert')).toHaveTextContent('조치에 실패했습니다')
+    expect(screen.getByRole('dialog')).toBeVisible()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: '조치' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('issue-workflow-suspended-banner')).not.toBeInTheDocument()
+  })
+
+  // WP-2439: 보내지 않고 연 창은 이슈가 닫히면(여전히 SUSPENDED) 닫히고, 단추 대신 안내만 남는다.
+  test('banner_issueClosed_unsentDialogCloses', async () => {
+    const closable = closableBanner()
+    const { user } = renderScreen(closable.ui, { handlers: handlers(suspended) })
+    await user.click(await screen.findByRole('button', { name: '조치' }))
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    closable.close()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: '조치' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('issue-workflow-suspended-guide')).toHaveTextContent('닫힌 이슈라 조치할 수 없어요.')
+    // WP-2439 리뷰: 이슈가 다시 열려도(여전히 SUSPENDED) 누르지 않았으니 옛 창이 저절로 열리지 않는다.
+    closable.reopen()
+    expect(await screen.findByRole('button', { name: '조치' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  // WP-2439: 보낸 창은 실패 뒤 실행이 움직이면(RUNNING·revision 5) 확인을 막고 안내를 보인다.
+  test('banner_sentDialog_runMovedAfterFailure_blocksConfirm', async () => {
+    let view: object = suspended
+    const { user, queryClient } = renderScreen(banner(), {
+      handlers: [
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+        http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(version)),
+        http.post(`${API}/issues/7/workflow/recover`, () => HttpResponse.json({ code: 'INTERNAL', message: '조치에 실패했습니다' }, { status: 500 })),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '조치' }))
+    await user.click(await screen.findByRole('radio', { name: '다시 시도' }))
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('조치에 실패했습니다')
+    view = { ...suspended, status: 'RUNNING', revision: 5 }
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.getByTestId('recover-moved-away')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+    expect(screen.getByRole('dialog')).toBeVisible()
+  })
+
+  // WP-2439: 모델이 실행이 멈춤을 벗어난 뒤에 도착해도(조회가 SUSPENDED 일 때만 돌던 것을 고쳐) 보낸 창의 선택지를 채운다.
+  test('banner_modelArrivesAfterRunLeftSuspended_fillsChoices', async () => {
+    let view: object = suspended
+    let releaseVersion = () => {}
+    const versionGate = new Promise<void>((r) => { releaseVersion = r })
+    let releaseRecover = () => {}
+    const recoverGate = new Promise<void>((r) => { releaseRecover = r })
+    const withOnError = {
+      ...version,
+      model: {
+        ...version.model,
+        nodes: [
+          { ...version.model.nodes[0], onError: { to: 'fix' } },
+          { key: 'fix', name: '수정', type: 'task', use: [], requires: [], outputs: [], outcomes: [], conditions: [] },
+        ],
+      },
+    }
+    const { user, queryClient } = renderScreen(banner({ isManager: true }), {
+      handlers: [
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+        http.get(`${API}/workflows/3/versions/2`, async () => {
+          await versionGate
+          return HttpResponse.json(withOnError)
+        }),
+        http.post(`${API}/issues/7/workflow/recover`, async () => {
+          await recoverGate
+          return HttpResponse.json({ code: 'INTERNAL', message: '조치에 실패했습니다' }, { status: 500 })
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '조치' }))
+    await user.click(await screen.findByRole('radio', { name: '다시 시도' }))
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    view = { ...suspended, status: 'RUNNING' }
+    // 버전 조회가 gate 에 붙잡혀 있으니 invalidate 의 완료를 기다리지 않는다(기다리면 gate 가 풀리기 전엔 끝나지 않는다).
+    void queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.queryByTestId('issue-workflow-suspended-banner')).not.toBeInTheDocument())
+    releaseVersion()
+    releaseRecover()
+    expect(await screen.findByRole('alert')).toHaveTextContent('조치에 실패했습니다')
+    expect(await screen.findByRole('radio', { name: /오류 경로로 보내기/ })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: '다른 노드로 옮기기' })).toBeInTheDocument()
+    expect(screen.queryByText('단계 목록을 불러오지 못했어요')).not.toBeInTheDocument()
   })
 
   test('noEditPermission_guideOnly_noButton', async () => {

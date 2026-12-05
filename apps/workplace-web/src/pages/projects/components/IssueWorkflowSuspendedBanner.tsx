@@ -1,9 +1,13 @@
 // 워크플로우 조치 필요 배너(WP-2362) — 실행이 멈춰(SUSPENDED) 사람이 풀어 주어야 할 때 이슈 상세 위쪽에 빨갛게 보인다.
 // 왜: 멈춘 실행은 조치 칩이 레일 카드에만 있어 이슈를 열어도 눈에 띄지 않았다. 사람 차례 배너(IssueWorkflowBanner, WAITING)와
 // 상태가 배타라 둘이 동시에 뜨지 않는다. 멈춘 까닭(suspendReasonText)과 「조치」 단추(RecoverDialog)를 함께 둔다.
+// WP-2439: 보낸 조치 창(hold.retained)은 이슈가 닫히거나 멈춤이 풀려도 남기고, 그동안 버전 모델도 계속 묻는다 — 늦게 온 모델로 선택지를 채우기 위해서다.
 // 권한은 카드와 같다 — 이슈를 고칠 수 있고 닫히지 않은 이슈에만 단추를 그리고, 아니면 안내 문구만 보인다.
+import { useEffect } from 'react'
+
 import { actionRequiredTitle } from '@/lib/agentWork'
 import { formatRelativeTime } from '@/lib/formatters'
+import { useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
 import { suspendReasonText, useIssueWorkflow } from '@/lib/workflow'
 import { useWorkflowVersion } from '@/lib/workflows'
 
@@ -23,15 +27,26 @@ interface Props {
 export function IssueWorkflowSuspendedBanner({ issueId, projectKey, canEdit, isManager, closed }: Props) {
   const view = useIssueWorkflow(issueId)
   const run = view.data
-  // 실행이 고정한 버전의 모델 — 조치 창의 오류 경로·옮기기 후보에 쓴다. 실행이 없거나 멈추지 않았으면(배너를 그리지 않으니) 묻지 않는다.
+  // 조치 창 유지 상태(WP-2439) — 조기 반환 전에 불러 RecoverActions 에 넘긴다. 그리는 조건과 모델 조회 조건에도 쓴다.
+  const hold = useRecoverDialogHold()
+  // 부모가 RecoverActions 에 넘기는 canAct 와 같은 식 — 아래 닫기 효과와 그리는 쪽이 같은 값을 보게 한다.
+  const canAct = canEdit && !closed && run?.status === 'SUSPENDED'
+  const { openRevision, held, close } = hold
+  // WP-2439 리뷰: 보내지 않은 창이 열린 채 이슈가 닫히면 RecoverActions 가 내려가 창이 언마운트로 사라지는데 close() 가 안 불려
+  // openRevision 이 남는다. 이슈가 다시 열렸을 때 누르지 않았는데 옛 revision 으로 창이 저절로 뜨므로, 부모가 닫기를 맡는다.
+  // 조기 반환 전에 둔다(훅 규칙). RecoverActions 안의 같은 효과는 둘째 안전망으로 둔다.
+  useEffect(() => {
+    if (openRevision !== null && !held && !canAct) close()
+  }, [openRevision, held, canAct, close])
+  // 실행이 고정한 버전의 모델 — 조치 창의 오류 경로·옮기기 후보에 쓴다. 실행이 없거나 멈추지 않았고 붙잡은 창도 없으면(배너를 그리지 않으니) 묻지 않는다.
   const version = useWorkflowVersion(
     run?.workflowId ?? 0,
-    run?.status === 'SUSPENDED' && run.workflowId != null ? (run.versionNo ?? null) : null,
+    (run?.status === 'SUSPENDED' || hold.retained) && run?.workflowId != null ? (run.versionNo ?? null) : null,
   )
-  if (!run || run.runId == null) return null
+  if (!run || (run.runId == null && !hold.retained)) return null
   const editable = canEdit && !closed
   const isSuspended = run.status === 'SUSPENDED'
-  if (!isSuspended && !editable) return null
+  if (!isSuspended && !editable && !hold.retained) return null
   const cur = run.currentNode
   const reason = suspendReasonText(cur?.suspendReason)
   // WP-2437: 멈춤이 풀려도(다른 사람의 조치로 RUNNING 등) 조치 요청이 도는 중이거나 실패한 창은 남겨야 한다. RecoverActions 가
@@ -54,9 +69,9 @@ export function IssueWorkflowSuspendedBanner({ issueId, projectKey, canEdit, isM
             )}
           </div>
         ) : null}
-        {editable && (
+        {(editable || hold.retained) && (
           <div className={isSuspended ? 'shrink-0' : 'contents'}>
-            <RecoverActions issueId={issueId} projectKey={projectKey} run={run} isManager={isManager} model={version.data?.model} variant="button" suspended={isSuspended} />
+            <RecoverActions issueId={issueId} projectKey={projectKey} run={run} isManager={isManager} model={version.data?.model} variant="button" canAct={canAct} hold={hold} />
           </div>
         )}
       </div>
