@@ -21,6 +21,7 @@ import com.workplace.issue.outbound.IssueDomainEvents.IssueReporterChangedEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssueStatusChangedEvent;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowAssigneesChanged;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeEntered;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeResumed;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeUnresponsive;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeWakeEvent;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowTurnEscalate;
@@ -416,6 +417,21 @@ public class NotificationDispatcher {
   @EventListener
   public void onWorkflowNodeUnresponsive(WorkflowNodeUnresponsive e) {
     service.createWorkflowUnresponsiveAndFanOut(e.issueId());
+  }
+
+  /**
+   * 반응 없음 멈춤이 담당 AI 보고·이동으로 재개됨(WP-2351) → 그 이슈의 안 읽은 WORKFLOW_UNRESPONSIVE 를 읽음으로 정리한다. 커밋 뒤 비동기라
+   * 정리 실패가 재개를 되돌리지 않는다(알림이 남을 뿐). 이벤트에 실린 테넌트를 다시 세워 RLS 가 통하게 한다.
+   */
+  @Async("notifyEventExecutor")
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+  public void onWorkflowNodeResumed(WorkflowNodeResumed e) {
+    try {
+      TenantContext.runAs(
+          e.tenantId(), () -> service.resolveWorkflowUnresponsive(e.issueId(), e.resumedAt()));
+    } catch (Exception ex) {
+      log.warn("[notify] 반응 없음 알림 정리 실패 issueId={}: {}", e.issueId(), ex.getMessage());
+    }
   }
 
   /**

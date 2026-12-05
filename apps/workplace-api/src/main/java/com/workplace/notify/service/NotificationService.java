@@ -19,10 +19,12 @@ import com.workplace.notify.repository.NotificationRepository;
 import com.workplace.user.dto.UserKind;
 import com.workplace.user.repository.UserRepository;
 import com.workplace.watcher.repository.IssueWatcherRepository;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -313,6 +315,27 @@ public class NotificationService {
         List.copyOf(recipients),
         false,
         true);
+  }
+
+  /**
+   * 반응 없음 멈춤이 풀렸을 때(WP-2351) 그 이슈의 안 읽은 WORKFLOW_UNRESPONSIVE 알림을 모두 읽음으로 정리한다 — 멈춤이 이미 해소됐는데 「조치
+   * 필요」가 남아 있지 않게. 받는 사람마다 한 번씩 resource.changed 를 보내 다른 탭·기기 알림 창을 갱신한다.
+   *
+   * @param resumedAt 재개 시각 — 이 시각까지 만든 알림만 정리한다(그 뒤 다시 멈춰 간 새 알림은 남긴다)
+   * @return 읽음으로 바꾼 알림 수
+   */
+  @Transactional
+  public int resolveWorkflowUnresponsive(long issueId, Instant resumedAt) {
+    var rows =
+        repo.markReadByIssueAndType(
+            issueId, NotificationType.WORKFLOW_UNRESPONSIVE.name(), resumedAt);
+    // 받는 사람별로 id 를 묶는다(등장 순서 유지).
+    Map<Long, List<Long>> byRecipient = new LinkedHashMap<>();
+    for (var row : rows) {
+      byRecipient.computeIfAbsent(row.value1(), k -> new ArrayList<>()).add(row.value2());
+    }
+    byRecipient.forEach(changeNotifier::read);
+    return rows.size();
   }
 
   /**

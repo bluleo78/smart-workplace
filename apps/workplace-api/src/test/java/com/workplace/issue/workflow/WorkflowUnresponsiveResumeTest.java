@@ -3,6 +3,7 @@ package com.workplace.issue.workflow;
 import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.NODE_RUN;
+import static com.workplace.jooq.Tables.NOTIFICATION;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN_EVENT;
@@ -19,6 +20,7 @@ import com.workplace.auth.service.AgentApiKeyService;
 import com.workplace.global.security.AgentToolContext;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeResumed;
 import com.workplace.issue.service.IssueClock;
 import com.workplace.issue.workflow.dto.MoveRequest;
 import com.workplace.issue.workflow.exception.WorkflowException;
@@ -26,6 +28,7 @@ import com.workplace.issue.workflow.service.WorkflowAgentWorkBridge;
 import com.workplace.issue.workflow.service.WorkflowRunService;
 import com.workplace.issue.workflow.service.WorkflowUnresponsiveService;
 import com.workplace.jooq.tables.records.NodeRunRecord;
+import com.workplace.notify.outbound.NotificationDispatcher;
 import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.CreateProjectRequest;
 import com.workplace.project.repository.ProjectMemberRepository;
@@ -48,6 +51,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
+import org.springframework.test.util.AopTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -63,6 +69,7 @@ import tools.jackson.databind.ObjectMapper;
  * WorkflowUnresponsiveService#runDue} 로 만든다.
  */
 @Transactional
+@RecordApplicationEvents
 class WorkflowUnresponsiveResumeTest extends IntegrationTestBase {
 
   private static final String API = "/api/v1";
@@ -79,6 +86,8 @@ class WorkflowUnresponsiveResumeTest extends IntegrationTestBase {
   @Autowired WorkflowRunService runService;
   @Autowired WorkflowAgentWorkBridge bridge;
   @Autowired PlatformTransactionManager txManager;
+  @Autowired ApplicationEvents events;
+  @Autowired NotificationDispatcher dispatcher;
 
   private long pm;
   private long lead;
@@ -366,7 +375,86 @@ class WorkflowUnresponsiveResumeTest extends IntegrationTestBase {
     assertThat(eventCount(issue, "NODE_FAILED")).isEqualTo(1);
   }
 
+  @Test
+  @DisplayName("보고로 재개하면 WorkflowNodeResumed 1건을 발행하고, 리스너가 멈출 때 보낸 반응 없음 알림을 읽음으로 정리한다(WP-2351)")
+  void report_resume_publishesResumedAndResolvesNotice() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot));
+    suspendUnresponsive(issue);
+    assertThat(unreadUnresponsive(issue)).isPositive();
+
+    report(issue, bot, "WORKING", "하는 중", 200);
+
+    WorkflowNodeResumed resumed = oneResumed(issue);
+    assertThat(resumed.nodeKey()).isEqualTo("work");
+    runResumeListener(resumed);
+    assertThat(unreadUnresponsive(issue)).isZero();
+    assertThat(
+            dsl.fetchCount(
+                NOTIFICATION,
+                NOTIFICATION.ISSUE_ID.eq(issue).and(NOTIFICATION.TYPE.eq("WORKFLOW_UNRESPONSIVE"))))
+        .isPositive();
+  }
+
+  @Test
+  @DisplayName("이동으로 재개해도 WorkflowNodeResumed 1건을 발행한다")
+  void move_resume_publishesResumed() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot));
+    suspendUnresponsive(issue);
+
+    agentMove(issue, bot, "ask", "질문입니다", runRevision(issue), "k1");
+
+    runResumeListener(oneResumed(issue));
+    assertThat(unreadUnresponsive(issue)).isZero();
+  }
+
+  @Test
+  @DisplayName("차단 보고로 멈춘 실행은 이동이 409 라 재개 이벤트를 발행하지 않는다")
+  void blockedSuspend_noResumedEvent() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot));
+    report(issue, bot, "BLOCKED", "막힘", 200);
+    int revision = runRevision(issue);
+
+    assertThatThrownBy(() -> agentMove(issue, bot, "ask", "질문", revision, "k1"))
+        .isInstanceOf(WorkflowException.class);
+
+    assertThat(resumedEvents(issue)).isEmpty();
+  }
+
   // ───────────────────────── 시험 도우미 ─────────────────────────
+
+  /** 그 이슈로 발행된 WorkflowNodeResumed 이벤트. */
+  private List<WorkflowNodeResumed> resumedEvents(long issue) {
+    return events.stream(WorkflowNodeResumed.class).filter(e -> e.issueId() == issue).toList();
+  }
+
+  /** 그 이슈로 발행된 WorkflowNodeResumed 가 정확히 1건임을 확인하고 돌려준다. */
+  private WorkflowNodeResumed oneResumed(long issue) {
+    List<WorkflowNodeResumed> published = resumedEvents(issue);
+    assertThat(published).hasSize(1);
+    return published.getFirst();
+  }
+
+  /**
+   * 재개 리스너 본문을 직접 부른다 — 시험 트랜잭션은 커밋되지 않아 AFTER_COMMIT 리스너가 돌지 않고, 프록시로 부르면 @Async 라 다른 스레드에서 돌아 커밋
+   * 안 된 행이 안 보이므로 실제 객체를 부른다.
+   */
+  private void runResumeListener(WorkflowNodeResumed e) {
+    AopTestUtils.<NotificationDispatcher>getTargetObject(dispatcher).onWorkflowNodeResumed(e);
+  }
+
+  /** 그 이슈의 안 읽은 WORKFLOW_UNRESPONSIVE 알림 수. */
+  private int unreadUnresponsive(long issue) {
+    return dsl.fetchCount(
+        NOTIFICATION,
+        NOTIFICATION
+            .ISSUE_ID
+            .eq(issue)
+            .and(NOTIFICATION.TYPE.eq("WORKFLOW_UNRESPONSIVE"))
+            .and(NOTIFICATION.READ_AT.isNull()));
+  }
 
   /**
    * 보고 서비스와 같은 순서(재개 다리 → 실행 규칙)로 다리를 직접 부른다 — 이동 전용 상태 보고가 거절될 때 그 전에 쓴 것이 되돌려지게 세이브포인트(NESTED)로
