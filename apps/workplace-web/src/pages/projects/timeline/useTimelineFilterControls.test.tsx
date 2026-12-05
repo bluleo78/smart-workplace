@@ -5,7 +5,9 @@ import type { ReactNode } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
-import { useTimelineFilterControls } from './useTimelineFilterControls';
+import type { MemberResponse } from '@/types/project';
+
+import { unknownAssigneeIds, useTimelineFilterControls } from './useTimelineFilterControls';
 
 vi.mock('../../../hooks/queries/useLabels', () => ({ useLabels: () => ({ data: [] }) }));
 vi.mock('../../../hooks/queries/useMilestones', () => ({ useMilestones: () => ({ data: [] }) }));
@@ -80,5 +82,18 @@ describe('useTimelineFilterControls 담당자 facet', () => {
     const { hook } = setup('?assignee=2');
     expect(hook.result.current.facets.some((f) => f.key === 'assignee')).toBe(false);
     expect(hook.result.current.filterValue.assignee).toBeUndefined();
+  });
+});
+
+// WP-2403 — 구성원이 아닌 담당자 id 판정. 구성원 목록을 모르면(undefined) 판정하지 않아 칩·정리가 로딩 중에 일어나지 않는다.
+describe('unknownAssigneeIds', () => {
+  const members = [{ userId: 2 }, { userId: 3 }] as MemberResponse[];
+
+  it('구성원에 없는 id 만 돌려준다', () => {
+    expect(unknownAssigneeIds([2, 99, 3, 100], members)).toEqual([99, 100]);
+  });
+
+  it('구성원 목록을 못 받았으면 빈 배열이다', () => {
+    expect(unknownAssigneeIds([99], undefined)).toEqual([]);
   });
 });
