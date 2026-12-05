@@ -1029,17 +1029,26 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
     long wf = publish(yaml(bot, agent("EXTERNAL")));
     long issue = issue(lead);
     ok(startReq(issue, wf), pm);
+    // 질문으로 떠난 AI 의 행은 INPUT_REQUIRED 로 남는다 — 실행 종료 리스너가 닫아 줘야 하는 행이다.
+    ok(move(issue, "work", "ask", "어느 쪽으로 할까요?", 0, "k1"), pm);
+    assertThat(activeStates(issue, bot)).containsExactly("INPUT_REQUIRED");
     events.clear();
 
     // 시스템·백그라운드 스레드처럼 테넌트 문맥이 없는 상태에서 닫힘 경로를 부른다.
+    // 같은 트랜잭션을 유지한다: 이 클래스는 @Transactional 이라 새 트랜잭션(REQUIRES_NEW)에서는 아직
+    // 커밋되지 않은 시험 데이터(이슈·실행·행)가 보이지 않아 재현할 수 없다.
+    Long prev = TenantContext.get();
     TenantContext.clear();
     try {
       bridge.onIssuesClosed(List.of(issue));
     } finally {
-      TenantContext.set(1L);
+      TenantContext.set(prev);
     }
 
     assertThat(runStatus(issue)).isEqualTo("CANCELED");
+    // 바깥 이벤트를 못 내도 브리지가 직접 질문 대기 행을 닫는다.
+    assertThat(activeStates(issue, bot)).isEmpty();
+    assertThat(allStates(issue, bot)).containsExactly("CANCELED");
     // 테넌트를 모르면 실행 종료 이벤트만 건너뛴다 — 닫기 트랜잭션은 NPE 로 되돌아가지 않는다.
     assertThat(events.stream(com.workplace.issue.outbound.WorkflowRunEvents.WorkflowRunEnded.class))
         .isEmpty();
