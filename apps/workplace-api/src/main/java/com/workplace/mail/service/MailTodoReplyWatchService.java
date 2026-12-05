@@ -9,6 +9,7 @@ import com.workplace.mail.outbound.MailAiConfig;
 import com.workplace.mail.outbound.MailAiMessages.ReplyCheckResult;
 import com.workplace.mail.outbound.MailTodoDelayedEvent;
 import com.workplace.mail.repository.MailTodoSuggestionRepository;
+import com.workplace.mail.repository.MailTodoSuggestionRepository.BodyState;
 import com.workplace.mail.repository.MailTodoSuggestionRepository.ReplyMessage;
 import com.workplace.mail.repository.MailTodoSuggestionRepository.WatchCandidate;
 import com.workplace.mail.service.MailAnalysisBreaker.Admission;
@@ -44,6 +45,9 @@ import org.springframework.util.StringUtils;
  *       #MAX_REPLY_CHECK_FAILURES}번 실패하면 그 답장을 포기하고 커서를 넘긴다 — 답장 하나가 뒤 답장·지연 판정을 영영 막지 않게(WP-2394
  *       리뷰 후속). 판정은 받았는데 기록이 실패하면 같은 답장을 LLM 에 끝없이 다시 보내지 않게 그 답장을 포기하고 별도 트랜잭션으로 커서만 옮긴다. 비서 없음·한도
  *       대기는 사용자 쪽 사정이라 그 사용자의 남은 후보는 이번 회차에서 판정만 건너뛰고 지연 판정은 계속한다.
+ *   <li>본문이 아직 적재되지 않은 답장도 고른다(WP-2441) — 안 그러면 본문을 늦게 받은 앞선 답장이 있는 채로 뒤 답장 판정이 커서를 넘겨 그 답장을 영영
+ *       건너뛴다. 백그라운드 본문 보충이 곧 받을 답장({@link MailTodoSuggestionRepository.BodyState#PENDING})은 실패로 세지
+ *       않고 기다려 본문이 들어오면 뒤 답장보다 먼저 판정하고, 받을 가망이 없는 답장(MISSING)은 AI 를 부르지 않고 실패로 세어 상한 뒤 포기한다.
  *   <li>모델이 멈췄을 때 후보마다 시간 초과를 기다리지 않게 백필과 같은 회로 차단기({@link MailAnalysisBreaker})를 거친다. 회로가 열리거나 회차
  *       마감({@link RoundDeadline})에 닿으면 이번 회차의 판정만 멈추고, AI 가 필요 없는 지연 판정은 계속한다.
  *   <li>지연: 답을 받았지만 이슈를 닫지 못한 일(answered_at)은 보지 않는다. 판정을 기다리는 답장이 없고(이미 판정한 무관한 답장은 막지 않는다) 기준(마지막
@@ -222,14 +226,16 @@ public class MailTodoReplyWatchService {
       boolean judging,
       RoundDeadline deadline,
       Duration perCall) {
+    // 이 후보를 보는 시각 — 답장 조회와 지연 판정이 같은 미적재 대기 경계를 보게 한 번만 구한다
+    OffsetDateTime now = OffsetDateTime.now(clock);
     ReplyMessage reply =
-        txTemplate.execute(status -> todoRepo.findNextUnjudgedReply(c, mine).orElse(null));
+        txTemplate.execute(status -> todoRepo.findNextUnjudgedReply(c, mine, now).orElse(null));
     Outcome outcome =
         reply == null ? Outcome.NOT_JUDGED : judge(c, reply, judging, deadline, perCall);
     if (outcome != Outcome.JUDGED) {
       // 판정만 못 했다 — 답장이 온 일은 hasReplyAfter 가 막고, 답이 없는 일은 지연을 알린다.
       // 판정할 답장이 없어도(reply == null) 계정 AI 를 끈 메일함의 답장은 판정 대상에서 빠졌을 뿐 답이 온 것이라 hasReplyAfter 로 다시 본다.
-      checkDelay(c, mine);
+      checkDelay(c, mine, now);
     }
     return outcome;
   }
@@ -241,6 +247,17 @@ public class MailTodoReplyWatchService {
       boolean judging,
       RoundDeadline deadline,
       Duration perCall) {
+    if (reply.bodyState() == BodyState.PENDING) {
+      // 본문을 아직 못 받았지만 백그라운드 본문 보충이 곧 받는다 — 회차 마감·차단기와 상관없이 실패로 세지 않고 기다린다.
+      // 커서를 옮기지 않아, 본문이 들어오면 뒤 답장보다 먼저 판정된다(WP-2441). 지연 알림은 hasReplyAfter 가 기다리는 동안 미룬다.
+      return Outcome.NOT_JUDGED;
+    }
+    if (reply.bodyState() == BodyState.MISSING) {
+      // 본문이 오지 않을 답장(보충 대상 밖·대기 기간 경과) — AI 를 부르지 않고 실패로 세어, 상한 회차 뒤 포기하고 커서를 넘긴다.
+      // 영영 오지 않는 본문이 뒤 답장 판정·지연을 막지 않게 하는 main 의 포기 규칙과 같다. 포기하면 경고 로그가 남는다.
+      countFailure(c, reply, "본문 미적재");
+      return Outcome.NOT_JUDGED;
+    }
     if (!judging) {
       return Outcome.NOT_JUDGED;
     }
@@ -268,7 +285,7 @@ public class MailTodoReplyWatchService {
       if (MailAnalysisBreaker.countsAsModelFailure(e)) {
         // 모델 실패만 센다 — 차단기가 그 답장을 30분씩 건너뛰어 실패 사이가 벌어진다. DB·연결 같은 일시 오류는 5분 회차마다 나므로
         // 세면 짧은 장애에도 실제 답을 포기한다.
-        countFailure(c, reply);
+        countFailure(c, reply, "판정 실패");
       }
       return Outcome.NOT_JUDGED;
     }
@@ -278,7 +295,7 @@ public class MailTodoReplyWatchService {
     if (check.status() == ReplyCheckStatus.NOT_READY) {
       // content 미연결(또는 고른 뒤 계정 AI 꺼짐) — AI 를 부르지 않았다. 준비되면 다음 회차가 판정하되,
       // 상한 회차(5분 주기로 약 25분) 동안 준비되지 않으면 실패처럼 세어 포기한다 — 맨 앞에서 뒤 답장·지연 판정을 막지 않게.
-      countFailure(c, reply);
+      countFailure(c, reply, "판정 준비 안 됨");
       return Outcome.NOT_JUDGED;
     }
     breaker.recordSuccess();
@@ -302,7 +319,7 @@ public class MailTodoReplyWatchService {
    * 판정하지 못한 답장의 실패를 센다 — {@link #MAX_REPLY_CHECK_FAILURES}번째면 그 답장을 포기하고 커서를 넘긴다(다음 회차는 뒤 답장을 판정하고,
    * 뒤 답장이 없으면 지연을 본다). 세기가 실패하면 로그만 남긴다(다음 실패 때 다시 센다).
    */
-  private void countFailure(WatchCandidate c, ReplyMessage reply) {
+  private void countFailure(WatchCandidate c, ReplyMessage reply, String cause) {
     int failures;
     try {
       failures =
@@ -313,11 +330,12 @@ public class MailTodoReplyWatchService {
     }
     if (failures >= MAX_REPLY_CHECK_FAILURES) {
       log.warn(
-          "회신 대기 답장 판정이 {}번 실패 — 이 답장은 포기하고 커서를 넘긴다 suggestionId={} messageId={}",
+          "회신 대기 답장 판정이 {}번 실패({}) — 이 답장은 포기하고 커서를 넘긴다 suggestionId={} messageId={}",
           failures,
+          cause,
           c.suggestionId(),
           reply.messageId());
-      giveUp(c, reply, "판정 실패 " + failures + "회");
+      giveUp(c, reply, cause + " " + failures + "회");
     }
   }
 
@@ -384,7 +402,7 @@ public class MailTodoReplyWatchService {
    * 지연 판정 — 아직 지연 표시가 없고, 답을 받았지만 닫지 못한 일(answered_at)이 아니며, 기준에서 KST 3영업일이 지났고, 기준 뒤에 아직 판정하지 않은
    * 상대 답장이 없으면 지연 표시를 한 번 찍고 알림 이벤트를 낸다. 표시와 알림(동기 리스너)이 한 트랜잭션이라 알림이 실패하면 표시도 롤백돼 다음 회차가 다시 시도한다.
    */
-  private void checkDelay(WatchCandidate c, Set<String> mine) {
+  private void checkDelay(WatchCandidate c, Set<String> mine, OffsetDateTime now) {
     if (c.delayedAt() != null || c.answeredAt() != null) {
       return;
     }
@@ -392,14 +410,13 @@ public class MailTodoReplyWatchService {
     if (base == null) {
       return;
     }
-    OffsetDateTime now = OffsetDateTime.now(clock);
     if (!BusinessDays.isPast(base, DELAY_BUSINESS_DAYS, now, SEOUL)) {
       return;
     }
     txTemplate.executeWithoutResult(
         status -> {
           // 기준 뒤에 아직 판정하지 않은 답장이 있으면 답을 받아 판정을 기다리는 중이다 — 지연이 아니다
-          if (todoRepo.hasReplyAfter(c, mine, base)) {
+          if (todoRepo.hasReplyAfter(c, mine, base, now)) {
             return;
           }
           if (todoRepo.markDelayed(c.suggestionId(), now)) {

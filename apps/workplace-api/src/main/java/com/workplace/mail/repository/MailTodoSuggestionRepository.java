@@ -12,8 +12,10 @@ import static com.workplace.jooq.Tables.PROJECT;
 import com.workplace.global.util.Texts;
 import com.workplace.jooq.tables.EmailMessage;
 import com.workplace.mail.dto.MailTodoExtracted;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -26,6 +28,7 @@ import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
 import org.jooq.SelectConditionStep;
+import org.jooq.SelectFieldOrAsterisk;
 import org.jooq.SelectOnConditionStep;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
@@ -37,6 +40,12 @@ import org.springframework.stereotype.Repository;
 @Repository
 @RequiredArgsConstructor
 public class MailTodoSuggestionRepository {
+
+  /**
+   * 본문이 아직 적재되지 않은 답장의 적재를 기다려 주는 기간(서버가 봉투를 저장한 시각 기준). 이 안의 미적재 답장은 판정·지연 알림을 막고, 지나면 영영 오지 않는
+   * 답장으로 보아 호출자가 실패 세기로 포기한다.
+   */
+  private static final Duration UNFETCHED_REPLY_WAIT = Duration.ofDays(3);
 
   private final DSLContext dsl;
 
@@ -79,13 +88,24 @@ public class MailTodoSuggestionRepository {
       OffsetDateTime delayedAt,
       OffsetDateTime answeredAt) {}
 
-  /** 판정 대상 답장 메일 한 통(발신자·제목·수신 시각). 본문은 호출자가 따로 읽는다. */
+  /** 판정 대상 답장 메일 한 통(발신자·제목·수신 시각·본문 상태). 본문은 호출자가 따로 읽는다. */
   public record ReplyMessage(
       long messageId,
       String fromName,
       String fromAddress,
       String subject,
-      OffsetDateTime receivedAt) {}
+      OffsetDateTime receivedAt,
+      BodyState bodyState) {}
+
+  /** 답장 본문의 적재 상태 — 판정을 지금 할지, 기다릴지, 포기 쪽으로 셀지 가른다. */
+  public enum BodyState {
+    /** 본문이 적재·검증됐다(fetched_at 있음) — 바로 판정한다. */
+    READY,
+    /** 아직 적재되지 않았지만 백그라운드 본문 보충이 받을 대상이고 대기 기간 안이다 — 실패로 세지 않고 기다린다. */
+    PENDING,
+    /** 적재되지 않았고 곧 받을 것도 아니다(보충 대상 밖 폴더·식별자 없음·대기 기간 경과) — 호출자가 실패로 세어 포기한다. */
+    MISSING
+  }
 
   /** 자동 완료된 제안(되돌리기용) — 닫기 전·닫을 때 상태와 완료 시각. */
   public record AutoCompleted(
@@ -278,12 +298,17 @@ public class MailTodoSuggestionRepository {
    *
    * <p>계정 AI 를 끈 메일함의 답장은 고르지 않는다(판정 호출이 AI 를 부르지 않고 NOT_READY 로 돌아와 커서를 막는다). 계정 단위 조건이라 그 계정의 답장은
    * 모두 빠져 커서가 앞선 답장을 건너뛰지 않는다. 그런 답장은 판정하지 않지만 {@link #hasReplyAfter} 는 계속 보아 답이 온 일을 지연이라 알리지 않는다.
-   * content 가 아직 연결되지 않은 답장은 고른다 — 빼면 뒤 답장 판정이 커서를 그 id 너머로 옮겨 영영 건너뛴다. 끝내 준비되지 않으면 호출자가 실패로 세어
-   * 포기한다.
+   * 본문이 아직 적재되지 않은(fetched_at 없음) 답장도 고른다 — 빼면 본문을 늦게 받은 앞선 답장이 있는 채로 뒤 답장 판정이 커서를 그 id 너머로 옮겨 그
+   * 답장을 영영 건너뛴다(WP-2441). 고른 답장의 본문 상태는 {@link BodyState} 로 알려, 호출자가 적재를 기다리거나(PENDING) 실패로 세어
+   * 포기하게(MISSING) 한다.
+   *
+   * @param now 판정 시각 — 본문 미적재 답장의 대기 기간을 재는 기준(호출자 시계)
    */
-  public Optional<ReplyMessage> findNextUnjudgedReply(WatchCandidate c, Set<String> myAddresses) {
+  public Optional<ReplyMessage> findNextUnjudgedReply(
+      WatchCandidate c, Set<String> myAddresses, OffsetDateTime now) {
     EmailMessage m = EMAIL_MESSAGE.as("m");
-    return replySelect(c, myAddresses, m)
+    Field<Boolean> pending = DSL.field(bodyPending(m, now)).as("body_pending");
+    return replySelect(c, myAddresses, m, pending, m.FETCHED_AT)
         .and(
             DSL.exists(
                 DSL.selectOne()
@@ -299,25 +324,55 @@ public class MailTodoSuggestionRepository {
                     r.get(m.FROM_NAME),
                     r.get(m.FROM_ADDRESS),
                     r.get(EMAIL_CONTENT.SUBJECT),
-                    r.get(m.RECEIVED_AT)));
+                    r.get(m.RECEIVED_AT),
+                    r.get(m.FETCHED_AT) != null
+                        ? BodyState.READY
+                        : Boolean.TRUE.equals(r.get(pending))
+                            ? BodyState.PENDING
+                            : BodyState.MISSING));
   }
 
   /**
    * after 뒤에 받은, 아직 판정하지 않은(커서보다 뒤) 답장이 하나라도 있는지 — 지연 판정에서 「답이 와서 판정을 기다리는 중」인지 본다. 이미 판정한 답장(무관한
    * 자동 응답 등)은 지연을 막지 않는다(WP-2394 리뷰).
+   *
+   * <p>본문이 적재됐거나 적재를 기다리는 중(PENDING)인 답장만 센다 — 적재 대상 밖이거나 기다림이 끝난 미적재 답장(수신 확인·자동 응답일 수도 있다)은 내용을
+   * 확인할 수 없어 지연 알림을 늦추지 않는다. 기다리는 동안(최대 {@link #UNFETCHED_REPLY_WAIT})은 답이 왔을 수 있어 알림을 미룬다 — 본문이
+   * 들어오면 판정이 정한다.
+   *
+   * @param now 판정 시각 — 본문 미적재 답장의 대기 기간을 재는 기준(호출자 시계)
    */
-  public boolean hasReplyAfter(WatchCandidate c, Set<String> myAddresses, OffsetDateTime after) {
+  public boolean hasReplyAfter(
+      WatchCandidate c, Set<String> myAddresses, OffsetDateTime after, OffsetDateTime now) {
     EmailMessage m = EMAIL_MESSAGE.as("m");
-    return dsl.fetchExists(replySelect(c, myAddresses, m).and(m.RECEIVED_AT.gt(after)));
+    return dsl.fetchExists(
+        replySelect(c, myAddresses, m)
+            .and(m.RECEIVED_AT.gt(after))
+            .and(m.FETCHED_AT.isNotNull().or(bodyPending(m, now))));
   }
 
   /**
-   * 판정 대상 답장 조회의 공통 뼈대. 같은 계정 INBOX 의 메일 중 원본이 아니고, 원본보다 뒤에 받았고, 발신 주소(소문자)가 내 주소가 아니며, 본문이 적재·검증된
-   * (fetched_at) 것으로, 원본과 같은 스레드이거나 In-Reply-To·References 가 원본 Message-ID 를 가리키는 것. 이미 판정한 답장은 빼려고
-   * 커서(reply_checked_message_id)보다 뒤 메일만 본다.
+   * 본문이 아직 적재되지 않았지만 곧 받을 답장 — 백그라운드 본문 보충({@code listMissingBody})이 받을 대상(식별자가 있고 role 없는 폴더)이고,
+   * 서버가 봉투를 저장한 뒤 {@link #UNFETCHED_REPLY_WAIT} 안이다. 수신 시각(received_at)이 아니라 저장 시각(created_at)으로
+   * 재어, 봉투가 늦게 동기화된 답장이 처음부터 대기 밖이 되지 않게 한다. 적재된 답장에는 거짓이다.
+   */
+  private static Condition bodyPending(EmailMessage m, OffsetDateTime now) {
+    return m.FETCHED_AT
+        .isNull()
+        .and(m.IMAP_UID.isNotNull().or(m.PROVIDER_MESSAGE_ID.isNotNull()))
+        .and(EMAIL_FOLDER.ROLE.isNull())
+        .and(m.CREATED_AT.gt(now.minus(UNFETCHED_REPLY_WAIT)));
+  }
+
+  /**
+   * 판정 대상 답장 조회의 공통 뼈대. 같은 계정 INBOX 의 메일 중 원본이 아니고, 원본보다 뒤에 받았고, 발신 주소(소문자)가 내 주소가 아니며, 원본과 같은
+   * 스레드이거나 In-Reply-To·References 가 원본 Message-ID 를 가리키는 것. 본문 적재 여부는 묻지 않는다(WP-2441 — 호출자가 {@link
+   * BodyState} 로 가른다). 이미 판정한 답장은 빼려고 커서(reply_checked_message_id)보다 뒤 메일만 본다.
+   *
+   * @param extra 기본 열 뒤에 더 고를 열(본문 상태 계산용)
    */
   private SelectConditionStep<? extends Record> replySelect(
-      WatchCandidate c, Set<String> myAddresses, EmailMessage m) {
+      WatchCandidate c, Set<String> myAddresses, EmailMessage m, SelectFieldOrAsterisk... extra) {
     EmailMessage orig = EMAIL_MESSAGE.as("orig");
     // 원본 Message-ID 는 꺾쇠 유무가 저장처마다 달라 꺾쇠·공백을 벗겨서 비교한다
     Field<String> bare = DSL.field("btrim({0}, '<> ')", String.class, orig.MESSAGE_ID);
@@ -336,7 +391,11 @@ public class MailTodoSuggestionRepository {
                             "exists (select 1 from regexp_split_to_table({0}, '[\\s,<>]+') as"
                                 + " ref_tok(t) where ref_tok.t = {1})",
                             m.MAIL_REFERENCES, bare)));
-    return dsl.select(m.ID, m.FROM_NAME, m.FROM_ADDRESS, EMAIL_CONTENT.SUBJECT, m.RECEIVED_AT)
+    List<SelectFieldOrAsterisk> cols =
+        new ArrayList<>(
+            List.of(m.ID, m.FROM_NAME, m.FROM_ADDRESS, EMAIL_CONTENT.SUBJECT, m.RECEIVED_AT));
+    cols.addAll(List.of(extra));
+    return dsl.select(cols)
         .from(m)
         .join(orig)
         .on(orig.ID.eq(c.sourceMessageId()))
@@ -348,7 +407,6 @@ public class MailTodoSuggestionRepository {
         .and(EMAIL_FOLDER.NAME.eq("INBOX"))
         .and(m.ID.ne(orig.ID))
         .and(m.RECEIVED_AT.gt(orig.RECEIVED_AT))
-        .and(m.FETCHED_AT.isNotNull())
         .and(
             DSL.lower(DSL.coalesce(m.FROM_ADDRESS, DSL.inline("")))
                 .notIn(myAddresses.stream().map(a -> a.toLowerCase(Locale.ROOT)).toList()))
