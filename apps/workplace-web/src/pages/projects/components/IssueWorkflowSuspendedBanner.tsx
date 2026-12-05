@@ -34,7 +34,7 @@ export function IssueWorkflowSuspendedBanner({ issueId, projectKey, canEdit, isM
   const { openRevision, held, close } = hold
   // WP-2439 리뷰: 보내지 않은 창이 열린 채 이슈가 닫히면 RecoverActions 가 내려가 창이 언마운트로 사라지는데 close() 가 안 불려
   // openRevision 이 남는다. 이슈가 다시 열렸을 때 누르지 않았는데 옛 revision 으로 창이 저절로 뜨므로, 부모가 닫기를 맡는다.
-  // 조기 반환 전에 둔다(훅 규칙). RecoverActions 안의 같은 효과는 둘째 안전망으로 둔다.
+  // 조기 반환 전에 둔다(훅 규칙). 보내지 않은 창은 부모의 이 효과만 닫는다(RecoverActions 안에는 같은 효과가 없다).
   useEffect(() => {
     if (openRevision !== null && !held && !canAct) close()
   }, [openRevision, held, canAct, close])
