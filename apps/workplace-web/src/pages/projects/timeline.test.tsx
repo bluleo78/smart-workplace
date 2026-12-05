@@ -265,7 +265,8 @@ describe('타임라인 — 필터', () => {
     await openTimeline(`/projects/${KEY}/timeline?period=all`, defaultApi({ members: six }))
     const stack = await screen.findByTestId('assignee-avatar-stack')
     const avatars = [...stack.querySelectorAll('[data-testid^="assignee-avatar-"]')].filter(
-      (el) => el.getAttribute('data-testid') !== 'assignee-avatar-overflow',
+      // 멤버 아바타만 센다 — +N 과 「미지정」 원(WP-2376)은 제외.
+      (el) => !['assignee-avatar-overflow', 'assignee-avatar-unassigned'].includes(el.getAttribute('data-testid') ?? ''),
     )
     expect(avatars).toHaveLength(5)
     expect(screen.getByTestId('assignee-avatar-overflow')).toHaveTextContent('+1')
@@ -285,6 +286,21 @@ describe('타임라인 — 필터', () => {
     await user.click(screen.getByTestId('assignee-avatar-2'))
     await waitFor(() => expect(screen.getByTestId('assignee-avatar-2')).toHaveAttribute('aria-pressed', 'false'))
     expect(location()).not.toMatch(/assignee/)
+  })
+
+  // WP-2376 — 주소의 assignee=null 이 미지정 원을 켜고, 원 클릭이 주소에 null 토큰을 싣거나 뺀다.
+  test('미지정 원 — 주소의 assignee=null 로 켜지고 클릭으로 풀리며, 담당자와 함께 켠다', async () => {
+    const { user, location } = await openTimeline(`/projects/${KEY}/timeline?period=all&assignee=null`)
+    const circle = await screen.findByTestId('assignee-avatar-unassigned')
+    expect(circle).toHaveAttribute('aria-pressed', 'true')
+    await user.click(circle)
+    await waitFor(() => expect(screen.getByTestId('assignee-avatar-unassigned')).toHaveAttribute('aria-pressed', 'false'))
+    expect(location()).not.toMatch(/assignee/)
+    // 담당자를 먼저 고른 뒤 미지정을 더하면 둘 다 주소에 실린다.
+    await user.click(screen.getByTestId('assignee-avatar-2'))
+    await user.click(screen.getByTestId('assignee-avatar-unassigned'))
+    await waitFor(() => expect(decodeURIComponent(location())).toMatch(/assignee=2,null/))
+    expect(screen.getByTestId('assignee-avatar-unassigned')).toHaveAttribute('aria-pressed', 'true')
   })
 
   // WP-2320 리뷰 후속 — 이슈 목록 주소에서 걸려 온 보고자 조건이 타임라인에도 칩으로 보이고, 칩 ×로 풀린다.

@@ -15,13 +15,25 @@ export interface AssigneeAvatarStackProps {
   members: MemberResponse[];
   selectedIds: number[];
   onToggle: (userId: number) => void;
+  /** 「미지정」 필터가 켜져 있는가 (WP-2376). */
+  unassignedSelected: boolean;
+  /** 「미지정」 원 토글. */
+  onToggleUnassigned: () => void;
 }
 
-export function AssigneeAvatarStack({ members, selectedIds, onToggle }: AssigneeAvatarStackProps) {
-  if (members.length === 0) return null;
+export function AssigneeAvatarStack({
+  members,
+  selectedIds,
+  onToggle,
+  unassignedSelected,
+  onToggleUnassigned,
+}: AssigneeAvatarStackProps) {
+  // 멤버가 없어도 「미지정」 원은 남긴다(WP-2376) — 미지정 필터는 멤버 수와 무관하다.
   const visible = members.slice(0, MAX_VISIBLE);
   const overflow = members.slice(MAX_VISIBLE);
   const isSelected = (id: number) => selectedIds.includes(id);
+  // 담당자든 미지정이든 하나라도 켜져 있으면 활성 필터가 있는 것 — 비선택 원을 흐리게 하는 기준.
+  const hasActiveFilter = selectedIds.length > 0 || unassignedSelected;
 
   return (
     <div className="flex items-center" data-testid="assignee-avatar-stack" role="group" aria-label="담당자 필터">
@@ -41,7 +53,7 @@ export function AssigneeAvatarStack({ members, selectedIds, onToggle }: Assignee
             i > 0 && '-ml-2',
             isSelected(m.userId) && 'ring-2 ring-primary',
             // 하나라도 선택되면 비선택 아바타는 흐리게 — 활성 필터를 시각적으로 강조.
-            selectedIds.length > 0 && !isSelected(m.userId) && 'opacity-50',
+            hasActiveFilter && !isSelected(m.userId) && 'opacity-50',
           )}
           style={presenceStyle(m.userId)}
         >
@@ -95,6 +107,25 @@ export function AssigneeAvatarStack({ members, selectedIds, onToggle }: Assignee
           </PopoverContent>
         </Popover>
       )}
+      {/* 담당자가 없는 이슈만 보는 필터 — 담당자 원과 같은 크기의 중립색 원(WP-2376). */}
+      <button
+        type="button"
+        data-testid="assignee-avatar-unassigned"
+        aria-pressed={unassignedSelected}
+        aria-label="담당자 미지정 필터"
+        title="미지정"
+        onClick={onToggleUnassigned}
+        className={cn(
+          'flex size-7 items-center justify-center rounded-full border-2 border-background bg-muted text-xs font-medium text-muted-foreground transition-opacity',
+          // 앞에 다른 원이 있을 때만 간격을 둔다 — 겹치지 않아야 마지막 아바타의 선택 링이 가려지지 않는다.
+          members.length > 0 && 'ml-1.5',
+          unassignedSelected && 'ring-2 ring-primary',
+          // 멤버 원과 같이 — 다른 필터만 켜져 있으면 흐리게.
+          hasActiveFilter && !unassignedSelected && 'opacity-50',
+        )}
+      >
+        –
+      </button>
     </div>
   );
 }

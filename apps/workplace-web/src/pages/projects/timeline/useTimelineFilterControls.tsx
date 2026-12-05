@@ -15,7 +15,7 @@ import { filtersToParams, parseFilters } from '../../../lib/issueFilters';
 import type { IssueFilters } from '../../../types/issue';
 import type { MrFilterState } from '../../../types/issueDevelopment';
 import type { MobileFilterControls } from '../components/mobile/MobileFilterSheet';
-import { assigneeFacetValue } from '../hooks/assigneeFacet';
+import { assigneeFacetValue, assigneeFilterFromFacet, buildAssigneeFacet } from '../hooks/assigneeFacet';
 import { buildMrStateFacet } from '../hooks/mrStateFacet';
 import { buildReporterFacet } from '../hooks/reporterFacet';
 import { buildStatusFacets } from '../hooks/statusFacets';
@@ -25,10 +25,13 @@ export interface TimelineFilterControls extends MobileFilterControls {
   members: MemberResponse[];
   /** 아바타 스택 클릭 = 담당자 필터 토글(데스크톱). */
   toggleAssignee: (userId: number) => void;
+  /** 「미지정」 토글(WP-2376) — 담당자 없는 이슈만(또는 함께) 보이게 하는 includeUnassigned 를 뒤집는다. 켜진 담당자 선택은 그대로 둔다. */
+  toggleUnassigned: () => void;
 }
 
 // 활성 필터 수 — 모바일 칩 「필터 N」. 보고자(WP-2320)·MR 상태(WP-2342)는 목록 주소에서 걸려 올 수 있어 함께 센다.
-// 담당자 미지정(includeUnassigned, WP-2323)만 걸려도 담당자 조건 1 개로 센다 — 담당자 facet 값(assigneeFacetValue)과 같은 기준이라 facet 과 어긋나지 않는다.
+// 담당자 미지정(includeUnassigned, WP-2323)만 걸려도 담당자 조건 1 개로 센다 — 모바일 담당자 facet 도 같은 assigneeFacetValue 로 「미지정」을 값에 담아(WP-2376) 칩 개수와 facet 선택이 어긋나지 않는다.
+// 데스크톱은 facet 이 없지만 아바타 묶음의 「미지정」 토글이 같은 필터를 켜고 끈다.
 export function timelineActiveFilterCount(filters: IssueFilters): number {
   return [
     filters.statusIds.length > 0,
@@ -96,9 +99,8 @@ export function useTimelineFilterControls(
       label: '마일스톤',
       options: (milestones.data ?? []).map((m) => ({ value: m.id, label: m.name })),
     },
-    ...(includeAssignee
-      ? [{ key: 'assignee', label: '담당자', options: (members.data ?? []).map((m) => ({ value: m.userId, label: m.name })) } satisfies FacetDef]
-      : []),
+    // 모바일 담당자 facet — 목록 화면과 같은 헬퍼라 「나」·「미지정」·아바타가 같고, 「미지정」은 값 'none' 으로 담긴다(WP-2376).
+    ...(includeAssignee ? [buildAssigneeFacet(members.data ?? [], user?.id)] : []),
     ...(reporterFilterActive ? [buildReporterFacet(members.data ?? [], user?.id)] : []),
     ...(mrStateFilterActive ? [buildMrStateFacet()] : []),
   ];
@@ -108,7 +110,7 @@ export function useTimelineFilterControls(
     status: filters.statuses,
     label: filters.labelIds,
     milestone: filters.milestoneIds,
-    ...(includeAssignee ? { assignee: filters.assigneeIds } : {}),
+    ...(includeAssignee ? { assignee: assigneeFacetValue(filters.assigneeIds, filters.includeUnassigned) } : {}),
     ...(reporterFilterActive ? { reporter: filters.reporterIds ?? [] } : {}),
     ...(mrStateFilterActive ? { mrState: filters.mrStates ?? [] } : {}),
   };
@@ -120,8 +122,8 @@ export function useTimelineFilterControls(
       statusIds: (next.statusId ?? []) as number[],
       labelIds: (next.label ?? []) as number[],
       milestoneIds: (next.milestone ?? []) as number[],
-      // 데스크톱은 담당자 facet 이 없으므로 기존 값을 그대로 유지한다(아바타 스택이 유일한 쓰기 경로).
-      assigneeIds: includeAssignee ? ((next.assignee ?? []) as number[]) : filters.assigneeIds,
+      // 모바일은 facet 값에서 담당자 id 와 「미지정」(includeUnassigned)을 함께 쓴다. 데스크톱은 facet 이 없으므로 기존 값을 그대로 유지한다(아바타 묶음이 쓰기 경로).
+      ...(includeAssignee ? assigneeFilterFromFacet(next.assignee) : {}),
       // 보고자 facet 이 없을 때(조건 없음)는 값을 그대로 둔다.
       reporterIds: reporterFilterActive ? ((next.reporter ?? []) as number[]) : filters.reporterIds,
       // MR 상태 facet 도 조건이 있을 때만 있으므로 같은 방식. 비면 필드를 두지 않는다(parseFilters 와 같게).
@@ -141,5 +143,8 @@ export function useTimelineFilterControls(
     write({ ...filters, assigneeIds: cur.includes(userId) ? cur.filter((id) => id !== userId) : [...cur, userId] });
   };
 
-  return { filters, facets, filterValue, onFilterChange, activeFilterCount, clearFacets, members: members.data ?? [], toggleAssignee };
+  // 「미지정」 토글(WP-2376) — 담당자 id 선택·나머지 필터는 유지한 채 미지정만 뒤집는다.
+  const toggleUnassigned = () => write({ ...filters, includeUnassigned: !filters.includeUnassigned });
+
+  return { filters, facets, filterValue, onFilterChange, activeFilterCount, clearFacets, members: members.data ?? [], toggleAssignee, toggleUnassigned };
 }

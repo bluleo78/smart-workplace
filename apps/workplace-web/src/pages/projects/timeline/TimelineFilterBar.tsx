@@ -14,7 +14,13 @@ export function TimelineFilterBar({ projectKey, leading }: { projectKey: string;
     <div className="flex items-center gap-3 py-2">
       {leading}
       {leading && <div className="h-5 w-px bg-border" aria-hidden="true" />}
-      <AssigneeAvatarStack members={t.members} selectedIds={t.filters.assigneeIds} onToggle={t.toggleAssignee} />
+      <AssigneeAvatarStack
+        members={t.members}
+        selectedIds={t.filters.assigneeIds}
+        onToggle={t.toggleAssignee}
+        unassignedSelected={t.filters.includeUnassigned}
+        onToggleUnassigned={t.toggleUnassigned}
+      />
       <div className="h-5 w-px bg-border" aria-hidden="true" />
       <FacetFilter facets={t.facets} value={t.filterValue} onChange={t.onFilterChange} />
     </div>
