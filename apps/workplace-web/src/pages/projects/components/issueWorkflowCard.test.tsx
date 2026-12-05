@@ -3,7 +3,7 @@
 // 카드와 레일 그룹(IssueWorkflowGroup)만 renderScreen 으로 띄운다 — 이슈 상세 전체는 필요 없다.
 import { screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse, type RequestHandler } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { useIssueWorkflow } from '@/lib/workflow'
 import { useProjectWorkflows } from '@/lib/workflows'
@@ -934,5 +934,41 @@ describe('AI 작업 단계 카드 — 실행 취소 단추', () => {
     open(running, { isManager: true, closed: true })
     await screen.findByText('구현 질문 답변')
     expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
+  })
+})
+
+// WP-2402: 사용 한도 대기 — 지금 단계 줄 아래 주황 줄 하나, 상태 칩은 그대로.
+describe('사용 한도 대기 줄', () => {
+  // Date 만 고정 — 초기화 시각 표기가 「오늘」에 따라 달라서(MSW·react-query 타이머는 그대로 돈다)
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-05T03:00:00Z'))
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  const limited = {
+    ...runningView,
+    status: 'RUNNING',
+    currentNode: { ...runningView.currentNode, limitWait: { agentNames: ['김에이'], resetsAt: '2026-12-05T06:30:00Z' } },
+  }
+
+  test('limitWait_showsLine_chipUnchanged', async () => {
+    renderScreen(card(), { path: '/projects/WP/issues/1', handlers: handlers(limited) })
+    const line = await screen.findByTestId('workflow-limit-wait')
+    expect(line).toHaveTextContent('사용 한도 대기 — 김에이 계정 · 15:30 초기화 뒤 다시 깨움')
+    expect(screen.getByText('AI 작업 중')).toBeInTheDocument()
+  })
+
+  test('noLimitWait_noLine', async () => {
+    renderScreen(card(), { path: '/projects/WP/issues/1', handlers: handlers({ ...limited, currentNode: runningView.currentNode }) })
+    await screen.findByText('구현 질문 답변')
+    expect(screen.queryByTestId('workflow-limit-wait')).not.toBeInTheDocument()
+  })
+
+  // 멈춤(SUSPENDED)은 조치 필요 몫이라 한도 줄을 겹쳐 그리지 않는다 — 단계 이름이 보인 뒤(데이터 렌더 확인)에 부재를 단언.
+  test('suspendedWithLimitWait_noLine', async () => {
+    renderScreen(card(), { path: '/projects/WP/issues/1', handlers: handlers({ ...limited, status: 'SUSPENDED' }) })
+    await screen.findByText('구현 질문 답변')
+    expect(screen.queryByTestId('workflow-limit-wait')).not.toBeInTheDocument()
   })
 })

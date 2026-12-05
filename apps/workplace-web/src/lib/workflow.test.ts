@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
-import { canCancelRunningStatus, isQuestionPathNode } from './workflow'
+import {
+  canCancelRunningStatus,
+  isLimitWaitStatus,
+  isQuestionPathNode,
+  LIMIT_WAIT_LABEL,
+  limitWaitAgentLabel,
+  limitWaitCardText,
+  limitWaitReasonText,
+  limitWaitResumeText,
+  limitWaitTitle,
+} from './workflow'
 
 // 질문 단계 판정(WP-2157) — 표준 질문 경로 모양(human_task + returnTo + 결과 answered 뿐)만 true.
 describe('isQuestionPathNode', () => {
@@ -23,5 +33,55 @@ describe('canCancelRunningStatus', () => {
     expect(canCancelRunningStatus('CANCELED')).toBe(false)
     expect(canCancelRunningStatus(null)).toBe(false)
     expect(canCancelRunningStatus(undefined)).toBe(false)
+  })
+})
+
+// WP-2402 — 사용 한도 대기 문구
+describe('limitWait 문구', () => {
+  const reset = '2026-12-05T06:30:00Z'
+  // 「오늘」을 고정 — 초기화 시각이 같은 날이면 HH:mm 만, 다른 날이면 날짜가 붙는다(시험은 Asia/Seoul).
+  const now = new Date('2026-12-05T03:00:00Z')
+  it('label', () => {
+    expect(LIMIT_WAIT_LABEL).toBe('사용 한도 대기')
+  })
+  it('limitWaitAgentLabel_byCount', () => {
+    expect(limitWaitAgentLabel([])).toBe('')
+    expect(limitWaitAgentLabel(['김에이'])).toBe('김에이')
+    expect(limitWaitAgentLabel(['김에이', '이비', '박씨'])).toBe('김에이 외 2명')
+  })
+  it('limitWaitResumeText_readableOrFallback', () => {
+    expect(limitWaitResumeText(reset, now)).toBe('15:30 초기화 뒤 다시 깨움')
+    // 다른 날이면 날짜가 붙는다(주간 한도)
+    expect(limitWaitResumeText('2026-12-08T06:30:00Z', now)).toBe('12월 8일 15:30 초기화 뒤 다시 깨움')
+    // 자정 직후도 「24:05」가 아니라 「00:05」
+    expect(limitWaitResumeText('2026-12-05T15:05:00Z', new Date('2026-12-06T03:00:00Z'))).toBe('00:05 초기화 뒤 다시 깨움')
+    expect(limitWaitResumeText(null)).toBe('풀리면 다시 깨움')
+    expect(limitWaitResumeText(undefined)).toBe('풀리면 다시 깨움')
+    expect(limitWaitResumeText('nope')).toBe('풀리면 다시 깨움')
+  })
+  it('limitWaitTitle', () => {
+    expect(limitWaitTitle('개발')).toBe('개발 — 사용 한도 대기')
+  })
+  it('limitWaitReasonText', () => {
+    expect(limitWaitReasonText({ agentNames: ['김에이'], resetsAt: reset }, now)).toBe('담당 AI 김에이 계정 사용 한도 도달 · 15:30 초기화 뒤 다시 깨움')
+    expect(limitWaitReasonText({ agentNames: [], resetsAt: null })).toBe('담당 AI 계정 사용 한도 도달 · 풀리면 다시 깨움')
+  })
+  it('limitWaitCardText', () => {
+    expect(limitWaitCardText({ agentNames: ['김에이'], resetsAt: reset }, now)).toBe('사용 한도 대기 — 김에이 계정 · 15:30 초기화 뒤 다시 깨움')
+    expect(limitWaitCardText({ agentNames: [], resetsAt: reset }, now)).toBe('사용 한도 대기 — 15:30 초기화 뒤 다시 깨움')
+    expect(limitWaitCardText({ agentNames: ['김에이', '이비'], resetsAt: null })).toBe('사용 한도 대기 — 김에이 외 1명 계정 · 풀리면 다시 깨움')
+  })
+})
+
+// 한도 대기를 보이는 실행 상태(WP-2402) — 실행 중·사람 차례만 true, 멈춤·끝남·모름은 false.
+describe('isLimitWaitStatus', () => {
+  it('RUNNING·WAITING 만 true', () => {
+    expect(isLimitWaitStatus('RUNNING')).toBe(true)
+    expect(isLimitWaitStatus('WAITING')).toBe(true)
+    expect(isLimitWaitStatus('SUSPENDED')).toBe(false)
+    expect(isLimitWaitStatus('COMPLETED')).toBe(false)
+    expect(isLimitWaitStatus('CANCELED')).toBe(false)
+    expect(isLimitWaitStatus(null)).toBe(false)
+    expect(isLimitWaitStatus(undefined)).toBe(false)
   })
 })

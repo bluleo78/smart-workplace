@@ -80,6 +80,7 @@ import { CommentLockedNotice } from './components/IssueCommentList';
 import { IssuePropertyRail } from './components/IssuePropertyRail';
 import { IssueReporterField } from './components/IssueReporterField';
 import { IssueWorkflowBanner } from './components/IssueWorkflowBanner';
+import { IssueWorkflowLimitWaitBanner } from './components/IssueWorkflowLimitWaitBanner';
 import { IssueWorkflowSuspendedBanner } from './components/IssueWorkflowSuspendedBanner';
 import { IssueMobilePropertyChips } from './components/mobile/IssueMobilePropertyChips';
 import { PersonCardAssignHost } from './components/PersonCardAssignHost';
@@ -662,6 +663,8 @@ export default function IssueDetailPage() {
                   onLeave={focusTitle}
                 />
               )}
+              {/* 사용 한도 대기 배너(WP-2402) — 담당 AI 한도로 기다리는 동안만. 멈춤이 아니라 조치 배너와 상태가 배타다. */}
+              <IssueWorkflowLimitWaitBanner issueId={summary.id} />
               {/* 워크플로우 조치 필요 배너(WP-2362) — 실행이 멈췄을 때만. 사람 차례 배너와 상태가 배타라 겹치지 않는다. 권한·닫힘 규칙은 AI 작업 단계 카드와 같다. */}
               <IssueWorkflowSuspendedBanner
                 issueId={summary.id}

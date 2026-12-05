@@ -18,9 +18,10 @@ import { actionRequiredTitle, issueChatPath } from '@/lib/agentWork'
 import { isNotFoundError } from '@/lib/api-error'
 import { issuePath } from '@/lib/appUrl'
 import { formatDateTimeMinute } from '@/lib/formatters'
-import { canCancelRunningStatus, canReassignStatus, isAskWaitingState, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT, UNRESPONSIVE_LABEL, useIssueWorkflow, useRecoverPending } from '@/lib/workflow'
+import { canCancelRunningStatus, canReassignStatus, isAskWaitingState, isLimitWaitStatus, limitWaitReasonText, limitWaitTitle, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT, UNRESPONSIVE_LABEL, useIssueWorkflow, useRecoverPending } from '@/lib/workflow'
 import {
   isRunActive,
+  latestLimitWaitForVisit,
   latestUnresponsiveForVisit,
   liveNodeKey,
   mentionTokensAsNames,
@@ -60,10 +61,15 @@ interface Props {
   onBack: () => void
 }
 
-/** 이동 기록 이벤트 줄의 종류별 모양 — 반응 없음은 경고색, 자동 재개(WP-2347)는 중립색. */
+/** 중립색 이벤트 줄 모양 — 자동 재개·한도 대기·풀림이 함께 쓴다. */
+const NEUTRAL_RUN_LOG_STYLE = { dot: 'bg-muted-foreground/60', text: '' }
+
+/** 이동 기록 이벤트 줄의 종류별 모양 — 반응 없음은 경고색, 자동 재개(WP-2347)·한도 대기·풀림(WP-2402)은 중립색. */
 const RUN_LOG_EVENT_STYLE: Record<RunLogEvent['kind'], { testId: string; dot: string; text: string }> = {
   unresponsive: { testId: 'run-move-unresponsive', dot: 'bg-destructive', text: 'text-destructive' },
-  resumed: { testId: 'run-move-resumed', dot: 'bg-muted-foreground/60', text: '' },
+  resumed: { testId: 'run-move-resumed', ...NEUTRAL_RUN_LOG_STYLE },
+  limitWait: { testId: 'run-move-limit-wait', ...NEUTRAL_RUN_LOG_STYLE },
+  limitCleared: { testId: 'run-move-limit-cleared', ...NEUTRAL_RUN_LOG_STYLE },
 }
 
 /** 가운데 칸 공통 모양 — 넓은 폭에서 칸 안에서 스크롤하고 왼쪽 경계선을 긋는다(세 칸 보기, WP-2237). */
@@ -356,6 +362,18 @@ function RunBanner({ detail, visit, projectKey, canRecover, meId, onLeave, onPic
 }) {
   const { run, model } = detail
   const node = model.nodes.find((n) => n.key === run.currentNode)
+
+  // 사용 한도 대기(WP-2402) — 지금 방문에 묶인 가장 최근 한도 이벤트가 아직 안 풀렸으면 주황 배너. 기다리는 중이라 단추는 없다.
+  // RUNNING 뿐 아니라 사람 차례(WAITING)에도 보인다 — 다른 분기보다 앞에 둔다.
+  const limitWait = isLimitWaitStatus(run.status) && visit?.status === 'ACTIVE' ? latestLimitWaitForVisit(detail.events, visit.id) : null
+  if (limitWait) {
+    return (
+      <div className="space-y-1 rounded-md border border-warning/40 bg-warning-subtle p-3 text-sm" data-testid="run-limit-wait-banner">
+        <div className="font-medium text-warning-text">{limitWaitTitle(node?.name ?? visit?.nodeName ?? run.currentNode)}</div>
+        <p className="text-xs text-warning-text">{limitWaitReasonText(limitWait)}</p>
+      </div>
+    )
+  }
 
   if (run.status === 'WAITING' && node?.type === 'human_task') {
     const assignees = visit?.assignees ?? []

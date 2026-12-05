@@ -18,9 +18,11 @@ import {
   canReassignStatus,
   hasAssignedStartWorkflow,
   isAskWaiting,
+  isLimitWaitStatus,
   isRunEnded,
   type IssueWorkflowView,
   isWorkflowEnabledProject,
+  limitWaitCardText,
   RUN_STATUS_LABEL,
   RUN_STATUS_TONE,
   type RunStatus,
@@ -322,6 +324,10 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
                 {/* 멈춘 까닭 — 조치 필요일 때 지금 단계 줄 아래(담당 AI 반응 없음·막힘·실패 공통, WP-2246). */}
                 {row.state === 'current' && status === 'SUSPENDED' && reasonText && (
                   <div className="text-xs text-destructive" data-testid="workflow-suspend-reason">{reasonText}</div>
+                )}
+                {/* 사용 한도 대기(WP-2402) — 담당 AI 계정이 한도에 걸려 풀리길 기다리는 중. 멈춤이 아니라 상태 칩은 그대로 두고 줄만 보탠다. RUNNING·WAITING 에서만 그린다. */}
+                {row.state === 'current' && isLimitWaitStatus(status) && run.currentNode?.limitWait && (
+                  <div className="text-xs text-warning-text" data-testid="workflow-limit-wait">{limitWaitCardText(run.currentNode.limitWait)}</div>
                 )}
                 {/* 답한 질문 수 — 0 이면 줄을 그리지 않는다. */}
                 {row.questionAnswered > 0 && (
