@@ -30,6 +30,9 @@ import { SPEC } from './specFixture'
 
 const yaml = readFileSync(new URL('../../../../../../docs/workflows/ai-dev-flow.yaml', import.meta.url), 'utf8')
 
+/** 되돌림 결과 키(수정 요청·돌려보냄·다음 하위)로 끝나는 간선 id — 표시 라벨이 아니라 키로 본다(WP-2375) */
+const BACK_OUTCOME = /:outcome:(revise|changes|rework|next)$/
+
 function aiDevGraph(): WorkflowGraph {
   const r = parseWorkflowGraph(yaml)
   if ('error' in r) throw new Error(r.error)
@@ -272,7 +275,8 @@ describe('graphLayout', () => {
 
   it.each([false, true])('layout_backEdges_dashedAndMarked (showAsk=%s)', (showAsk) => {
     const layout = computeGraphLayout(visibleGraph(aiDevGraph(), { showAsk }))
-    const backs = layout.edges.filter((e) => /revise|changes|rework/.test(e.label))
+    // 결과 이름(name:)이 붙으면 라벨은 「수정 요청」 같은 표시 이름이라 결과 키가 든 간선 id 로 되돌림 선을 고른다(WP-2375 — v17 에 결과 이름이 생김)
+    const backs = layout.edges.filter((e) => BACK_OUTCOME.test(e.id))
     expect(backs.length).toBeGreaterThan(0)
     for (const e of backs) {
       expect(e.back).toBe(true)
@@ -308,7 +312,7 @@ describe('graphLayout', () => {
   it.each([false, true])('routedPoints_aiDevFlow_noEdgeCrossesItsEndpoints (showAsk=%s)', (showAsk) => {
     const g = aiDevGraph()
     const layout = computeGraphLayout(visibleGraph(g, { showAsk }))
-    expect(layout.edges.some((e) => e.back && /revise|changes|rework/.test(e.label))).toBe(true)
+    expect(layout.edges.some((e) => e.back && BACK_OUTCOME.test(e.id))).toBe(true)
     expect(findCrossingEdges(g, showAsk)).toEqual([])
   })
 
