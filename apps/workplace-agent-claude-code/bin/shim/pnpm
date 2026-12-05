@@ -75,6 +75,18 @@ if store_lock_inherited; then
   exec "$real" "$@"
 fi
 
+# /proc/<pid>/stat 에서 상태(pstate)와 시작 시각(pstart, 22번째 칸)을 읽는다 — 못 읽으면 둘 다 빈 값. 이름 칸 comm 은 공백·괄호가 들어 있을 수 있어
+# 마지막 「) 」 뒤를 자른다(그 뒤 첫 칸이 상태, 20번째 칸이 시작 시각). 외부 명령 없이 읽는다. 보조 프로세스의 생존 확인이 쓴다.
+proc_stat() {
+  pstate=""
+  pstart=""
+  read -r stat_line 2>/dev/null < "/proc/$1/stat" || return 0
+  stat_rest=${stat_line##*) }
+  read -r pstate _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pstart _ <<EOF
+$stat_rest
+EOF
+}
+
 # 인자에서 하위 명령(첫 비옵션 낱말)과 그 다음 낱말을 읽어 잠금 종류를 정한다 — none·shared·exclusive 중 하나를 내보낸다.
 # 값을 받는 옵션(--filter 등)은 값까지 건너뛴다: `pnpm --filter web install` 의 하위 명령은 web 이 아니라 install 이다.
 # 하위 명령 목록·값 옵션 목록은 lib.sh disk_jobs_running 의 awk 목록과 같아야 한다(테스트가 두 파일을 맞춰 본다).
@@ -155,7 +167,11 @@ if [ "$kind" = exclusive ]; then
   fi
 else
   # 공유 잠금 — 다른 설치와는 서로 기다리지 않고 prune 만 기다리게 한다. 잠금을 못 잡는 오류면 pnpm 을 막지 않고 잠금 없이 넘긴다.
-  flock -s 9 || exec 9>&-
+  if flock -s 9; then
+    shared_locked=1
+  else
+    exec 9>&-
+  fi
 fi
 unset GENIA_PNPM_LOCK_SKIP_FILE
 GENIA_PNPM_STORE_LOCKED=$$
@@ -168,22 +184,25 @@ fi
 # 왜: fd 를 pnpm 이 쥐면 pnpm 이 띄운 데몬(nx·turbo·gradle 데몬 등)이 물려받아 살아 있는 동안 잠금이 남아 디스크 정리의 배타 잠금이 늘 건너뛰어진다.
 #     감싸개가 자식으로 pnpm 을 돌리면(`&` + trap) 자식이 SIGINT·SIGQUIT 무시를 물려받고 stdin 이 /dev/null 이 되는 등 동작이 달라진다.
 # 보조 프로세스는 1초마다 pnpm 이 살았는지 보므로 pnpm 이 SIGKILL·OOM 으로 죽어도 잠금이 1초 안에 풀린다(잠금이 영구히 남지 않음).
-# 입출력은 닫아 둔다 — 호출자가 파이프로 출력을 받는 중이면 보조 프로세스가 EOF 를 붙들지 않게.
-holder_pid=$$
-# 좀비(끝났지만 부모가 아직 거두지 않음)는 kill -0 에 살아 있다고 나오므로 /proc 의 State 도 본다 — 못 읽으면 kill -0 만 본다.
-(
-  while kill -0 "$holder_pid" 2>/dev/null; do
-    state=""
-    while read -r key val; do
-      if [ "$key" = "State:" ]; then
-        state=$val
+# 살았는지는 kill -0 에 더해 /proc/<pid>/stat 의 상태(Z 좀비 — 끝났지만 부모가 아직 안 거둠)와 시작 시각(같은 pid 가 다른 프로세스에 다시 쓰인 경우)으로 본다.
+#   /proc 을 못 읽으면 kill -0 만 본다. 보조 프로세스는 TERM·HUP 를 무시한다 — pnpm 이 신호를 처리하며 더 도는 동안 잠금이 먼저 풀리지 않게(끝나면 어차피 푼다).
+# 입출력은 닫아 둔다 — 호출자가 파이프로 출력을 받는 중이면 보조 프로세스가 EOF 를 붙들지 않게. 잠금을 잡지 못했으면(flock 오류) 보조 프로세스는 띄우지 않는다.
+if [ -n "$shared_locked" ]; then
+  holder_pid=$$
+  proc_stat "$holder_pid"
+  holder_start=$pstart
+  (
+    trap '' TERM HUP
+    while kill -0 "$holder_pid" 2>/dev/null; do
+      proc_stat "$holder_pid"
+      case "$pstate" in
+        Z*) break ;;
+      esac
+      if [ -n "$holder_start" ] && [ "$pstart" != "$holder_start" ]; then
         break
       fi
-    done 2>/dev/null < "/proc/$holder_pid/status"
-    case "$state" in
-      Z*) break ;;
-    esac
-    sleep 1
-  done
-) 0</dev/null 1>/dev/null 2>&1 &
+      sleep 1
+    done
+  ) 0</dev/null 1>/dev/null 2>&1 &
+fi
 exec "$real" "$@" 9>&-
