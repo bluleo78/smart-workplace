@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ISSUE_PRIORITIES, type IssueResponse } from '../types/issue';
 import type { ProjectStatus } from '../types/projectStatus';
 import {
-  groupCountsByKey, groupIssues, ISSUE_PRIORITY_LABEL, ISSUE_PRIORITY_OPTIONS, priorityLabel, priorityRank, statusLabel, toIssuePriority,
+  groupCountsByKey, groupIssues, ISSUE_PRIORITY_LABEL, ISSUE_PRIORITY_OPTIONS, priorityLabel, priorityRank, statusLabel, statusNameKey, toIssuePriority,
 } from './issueGrouping';
 
 // 필수 필드가 많은 IssueResponse 를 최소 오버라이드로 생성하는 테스트 팩토리.
@@ -413,5 +413,19 @@ describe('groupIssues - status 이름 묶음 (모든 이슈, WP-2317)', () => {
     expect(counts.get('in progress')).toBe(7);
     // 프로젝트 화면(범주 키)은 그대로다.
     expect(groupCountsByKey({ groupBy: 'status', groups: [{ key: 'TODO', count: 1 }] }).get('TODO')).toBe(1);
+  });
+});
+
+// WP-2317 리뷰 후속 — 서버 IssueStatuses.statusNameKey(SingleLineTitles.normalize → 소문자)와 같은 키.
+describe('statusNameKey', () => {
+  it('대소문자·앞뒤 공백은 무시한다', () => {
+    expect(statusNameKey('  In Progress ')).toBe('in progress');
+  });
+  it('안쪽 공백은 합치지 않는다 — 서버가 다른 이름으로 세므로', () => {
+    expect(statusNameKey('In  Progress')).not.toBe(statusNameKey('In Progress'));
+  });
+  it('줄바꿈은 공백 하나로, NFD 는 NFC 로 맞춘다', () => {
+    expect(statusNameKey('검토\n중')).toBe('검토 중');
+    expect(statusNameKey('검토'.normalize('NFD'))).toBe('검토');
   });
 });

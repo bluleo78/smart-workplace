@@ -21,7 +21,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useSearchDraft } from '@/hooks/useSearchDraft'
 import { buildAllIssuesContext } from '@/lib/aiScreenContext/builders/allIssues'
-import { listScopeProjects, needsFilterOptions, parseNameFilters, parseProjectKeys, withNameFilters, withProjectKeys } from '@/lib/allIssuesParams'
+import { isFilterableName, isFilterableStatusName, listScopeProjects, needsFilterOptions, parseNameFilters, parseProjectKeys, withNameFilters, withProjectKeys } from '@/lib/allIssuesParams'
 import { CLOSED_PRESETS, closedRangeLabel } from '@/lib/closedRange'
 import { kstDateKey } from '@/lib/formatters'
 import { isCustomColumnKey } from '@/lib/issueListColumns'
@@ -126,7 +126,7 @@ export default function AllIssuesPage() {
   const facetDefs: FacetDef[] = useMemo(
     () => [
       buildProjectFacet(projectOptions),
-      { key: STATUS_NAME_FACET_KEY, label: '상태', options: (options?.statuses ?? []).map((s) => ({ value: s.name, label: s.name })) },
+      { key: STATUS_NAME_FACET_KEY, label: '상태', options: (options?.statuses ?? []).filter((s) => isFilterableStatusName(s.name)).map((s) => ({ value: s.name, label: s.name })) },
       { key: 'priority', label: '우선순위', options: ISSUE_PRIORITY_OPTIONS },
       buildAssigneeFacet(options?.members ?? [], userId),
       {
@@ -134,7 +134,8 @@ export default function AllIssuesPage() {
         label: '라벨',
         // 서버가 고른 라벨을 AND 로 건다(모두 가진 이슈만) — 다른 칩(OR)과 구분 표시.
         combineMode: 'and',
-        options: (options?.labels ?? []).map((l) => ({
+        // 숫자만·쉼표 든 이름은 주소에서 다른 뜻으로 읽혀 고를 수 없게 뺀다(WP-2317).
+        options: (options?.labels ?? []).filter((l) => isFilterableName(l.name)).map((l) => ({
           value: l.name,
           label: l.name,
           render: <LabelChip label={{ id: 0, name: l.name, colorToken: (l.colorToken ?? 'GRAY') as ColorToken }} size="sm" />,
@@ -143,7 +144,7 @@ export default function AllIssuesPage() {
       {
         key: 'type',
         label: '유형',
-        options: (options?.types ?? []).map((t) => ({
+        options: (options?.types ?? []).filter((t) => isFilterableName(t.name)).map((t) => ({
           value: t.name,
           label: t.name,
           render: <IssueTypeBadge type={{ id: 0, name: t.name, colorToken: (t.colorToken ?? 'GRAY') as ColorToken, icon: (t.icon ?? 'Circle') as IconName }} size="sm" />,

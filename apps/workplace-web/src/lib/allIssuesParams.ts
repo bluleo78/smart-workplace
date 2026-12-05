@@ -4,6 +4,7 @@ import { applyListOrderParams, issueFilterParams } from '../api/issues'
 import type { IssueFilterOptions, IssueFilters } from '../types/issue'
 import type { ProjectResponse } from '../types/project'
 import { csv, withDefaultIssueScope, withListOrder } from './issueFilters'
+import { statusNameKey } from './issueGrouping'
 
 /** 주소의 project(CSV)를 프로젝트 키 목록으로 — trim·대문자·빈 값·중복 제거(서버 정규화와 같은 규칙, 순서 유지). */
 export function parseProjectKeys(sp: URLSearchParams): string[] {
@@ -24,31 +25,34 @@ export type AllIssueNameFilters = { labels: string[]; types: string[]; statuses:
 /** 이름 필터가 비었는지. */
 export const EMPTY_NAME_FILTERS: AllIssueNameFilters = { labels: [], types: [], statuses: [] }
 
-// 숫자만인 토큰은 id 필터(parseFilters 의 labelIds·typeIds 소유) — 이름 필터가 읽거나 지우지 않는다(WP-2317).
-const isIdToken = (t: string) => /^\d+$/.test(t)
+// 서버가 id 로 읽는 토큰(label·type) — 이름 필터가 읽거나 지우지 않는다(WP-2317). 서버 IssueFilterResolver 는 Long.parseLong 으로
+// 가르므로 부호(+/-)와 비ASCII 숫자(전각·아랍 숫자)도 id 로 읽는다 — 같은 기준이어야 그런 이름이 칩에 남아 다른 id 로 걸리지 않는다.
+const isIdToken = (t: string) => /^[+-]?\p{Nd}+$/u.test(t)
 
 // 파라미터 값들 → CSV 토큰(trim·빈 값·중복 제거, 대소문자 보존: 표기 맞춤은 서버로 보낼 때 선택지로 한다).
 const tokens = (raw: string[]): string[] => [...new Set(raw.flatMap((v) => csv(v)))]
 
-// 이름 목록 — 숫자만인 토큰(id)은 뺀다.
+// 이름 목록 — id 토큰은 뺀다(label·type 만 — 서버는 statusName 을 숫자여도 이름으로 읽는다).
 const nameList = (raw: string[]): string[] => tokens(raw).filter((t) => !isIdToken(t))
 
 /**
  * 주소의 label·type·statusName 을 이름 목록으로(WP-2317). label 은 이름 하나가 한 AND 토큰이라 파라미터가 여럿일 수 있어 모두 읽는다.
  * 각 값은 CSV 로도 받는다(손으로 쓴 주소 호환). label·type 의 숫자 토큰은 id 필터라 이름으로 읽지 않는다(선택지를 기다릴 까닭이 없다).
+ * statusName 은 서버가 숫자여도 이름으로 읽으므로(「2025」 같은 상태) 숫자 토큰도 이름으로 읽는다.
  */
 export function parseNameFilters(sp: URLSearchParams): AllIssueNameFilters {
   return {
     labels: nameList(sp.getAll('label')),
     types: nameList(sp.getAll('type')),
-    statuses: nameList(sp.getAll('statusName')),
+    statuses: tokens(sp.getAll('statusName')),
   }
 }
 
 /**
  * 주소 파라미터에 이름 필터를 싣는다(원본은 건드리지 않는다, WP-2317) — 이름이 빈 목록이면 이름 토큰만 지운다.
  * label·type 에 이미 있는 숫자 토큰(id 필터)은 그대로 남긴다 — id 는 parseFilters 가 소유한다.
- * label 은 이름마다 파라미터 하나(AND — 이름에 쉼표가 있어도 깨지지 않는다), type·statusName 은 CSV.
+ * label 은 이름마다 파라미터 하나(AND), type·statusName 은 CSV. 읽을 때는 모든 값을 CSV 로 가르므로 쉼표 든 이름은 둘로 읽힌다 —
+ * 그래서 쉼표 든 이름은 칩 선택지에서 뺀다(isFilterableName·isFilterableStatusName).
  */
 export function withNameFilters(params: URLSearchParams, f: AllIssueNameFilters): URLSearchParams {
   const next = new URLSearchParams(params)
@@ -69,19 +73,38 @@ export function needsFilterOptions(names: AllIssueNameFilters): boolean {
   return names.labels.length + names.types.length + names.statuses.length > 0
 }
 
-// 이름 비교 키 — 서버 선택지 중복 제거와 같이 대소문자·앞뒤 공백을 무시한다.
+/**
+ * 라벨·유형 이름 필터로 고를 수 있는 이름인지(WP-2317) — 서버가 id 로 읽는 이름(숫자·부호 숫자)은 주소에서 id 토큰으로 읽히고,
+ * 쉼표 든 이름은 CSV 로 갈라져 둘로 읽힌다. 둘 다 서버로도 보내지 않으므로(resolveNames) 칩 선택지에서도 뺀다.
+ */
+export function isFilterableName(name: string): boolean {
+  return isFilterableStatusName(name) && !isIdToken(name.trim())
+}
+
+/** 상태 이름 필터로 고를 수 있는 이름인지(WP-2317) — 서버가 statusName 은 숫자여도 이름으로 읽으므로 쉼표 든 이름만 뺀다. */
+export function isFilterableStatusName(name: string): boolean {
+  return !name.includes(',')
+}
+
+// 라벨·유형 이름 비교 키 — 서버 선택지 중복 제거와 같이 대소문자·앞뒤 공백을 무시한다.
 const nameKey = (n: string) => n.trim().toLowerCase()
 
 /**
  * 고른 이름을 선택지 표기로 맞춰 보낼 목록으로 — 선택지에 없는 이름(권한 밖·사라진 라벨·오래된 주소)은 뺀다.
- * 숫자만인 이름은 서버가 id 로 읽고, 쉼표 든 이름은 CSV 로 갈라져 다른 뜻이 되므로 보내지 않는다(WP-2317).
+ * 고를 수 없는 이름(filterable 거짓 — 서버가 id 로 읽거나 CSV 로 갈라지는 이름)은 보내지 않는다(WP-2317).
+ * 비교 키는 종류마다 서버와 같게 넘긴다 — 상태는 statusNameKey(NFC·줄바꿈 정리), 라벨·유형은 nameKey.
  */
-function resolveNames(picked: string[], known: readonly string[]): string[] {
-  const byKey = new Map(known.map((k) => [nameKey(k), k]))
+function resolveNames(
+  picked: string[],
+  known: readonly string[],
+  filterable: (n: string) => boolean = isFilterableName,
+  key: (n: string) => string = nameKey,
+): string[] {
+  const byKey = new Map(known.map((k) => [key(k), k]))
   const out: string[] = []
   for (const n of picked) {
-    if (isIdToken(n.trim()) || n.includes(',')) continue
-    const hit = byKey.get(nameKey(n))
+    if (!filterable(n)) continue
+    const hit = byKey.get(key(n))
     if (hit && !out.includes(hit)) out.push(hit)
   }
   return out
@@ -114,7 +137,7 @@ export function allIssuesServerParams(
   // 이름 필터는 선택지에 있는 것만 보낸다 — 기본 범위 판정에도 쓰므로 먼저 푼다.
   const labels = options ? resolveNames(names.labels, options.labels.map((x) => x.name)) : []
   const types = options ? resolveNames(names.types, options.types.map((x) => x.name)) : []
-  const statuses = options ? resolveNames(names.statuses, options.statuses.map((x) => x.name)) : []
+  const statuses = options ? resolveNames(names.statuses, options.statuses.map((x) => x.name), isFilterableStatusName, statusNameKey) : []
   const scoped = withListOrder(withDefaultIssueScope(filters, { types: types.length > 0, statuses: statuses.length > 0 }), groupBy)
   const params = issueFilterParams(scoped)
   applyListOrderParams(params, scoped, false)
