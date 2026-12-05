@@ -7,7 +7,8 @@
 #
 # - 락 경로는 저장소의 scripts/husky/test-lock.sh 와 글자까지 같은 규칙이다 — 같은 파일이 다른 철자로 나오면
 #   재진입 판정이 어긋나 자기 락을 기다리며 멈춘다. 그쪽 규칙을 바꾸면 여기도 함께 바꾼다.
-#   (GENIA_WORKS_AGENT_DIR 가 있으면 AI 폴더의 .test-gate.lock, 없으면 git common dir, git 밖이면 $HOME)
+#   (GENIA_WORKS_AGENT_DIR 가 있으면 AI 폴더의 .test-gate.lock, 없으면 git common dir, git 밖이면 쓸 수 있는 HOME 의 .genia-works-test-gate.lock,
+#    HOME 을 못 쓰면 TMPDIR(없으면 /tmp)의 .genia-works-test-gate-<uid>.lock — WP-2426)
 # - 이미 이 락 안에서 도는 중이면(TEST_GATE_LOCK_HELD_PATH 가 같은 경로, 또는 경로 없이 TEST_GATE_LOCK_HELD=1)
 #   다시 잡지 않고 바로 실행한다 — 같은 파일을 새 fd 로 다시 잡으면 바깥 락이 풀리지 않아 영영 기다린다.
 # - flock(1) 이 있으면 그것으로, 없거나 GW_TEST_LOCK_IMPL=perl(테스트용)이면 perl 로 잡는다.
@@ -26,7 +27,24 @@ lock_path() {
   elif _gd=$(git rev-parse --git-common-dir 2>/dev/null); then
     printf '%s/workplace-test-gate.lock' "$(CDPATH='' cd -P "$_gd" && pwd -P)"
   else
-    printf '%s/.genia-works-test-gate.lock' "$HOME"
+    # git 밖이고 AI 폴더도 없을 때(WP-2426) — HOME 이 비면 "/.genia-works-test-gate.lock" 같은 엉뚱한 곳에 놓이던 것을 막는다.
+    # test-lock.sh 와 같은 규칙: HOME(비어 있지 않고 실제 폴더이며 쓸 수 있을 때 — HOME=/ 처럼 못 쓰는 곳은 건너뛴다)
+    # → 아니면 TMPDIR(없으면 /tmp) → 그것도 못 풀면 /tmp.
+    # TMPDIR·/tmp 는 모든 사용자가 같이 쓰는 곳이라, 다른 사용자가 만든 파일은 fs.protected_regular=2 에서 열 수 없다 —
+    # 그래서 HOME 이 아닌 곳에 놓일 때만 이름에 사용자 id 를 넣는다(.genia-works-test-gate-<uid>.lock, id -u 실패 시 nouid).
+    # 두 스크립트가 같은 파일을 쥐어야 서로 직렬화되고 재진입 판정(경로 비교)도 맞는다 — 경로·이름 규칙을 바꾸면 그쪽도 함께 바꾼다.
+    _base=""
+    _name=".genia-works-test-gate.lock"
+    if [ -n "${HOME:-}" ]; then
+      _base=$(CDPATH='' cd -P "$HOME" 2>/dev/null && pwd -P) || _base=""
+      [ -n "$_base" ] && [ -w "$_base" ] || _base=""
+    fi
+    if [ -z "$_base" ]; then
+      _uid=$(id -u 2>/dev/null) || :
+      _name=".genia-works-test-gate-${_uid:-nouid}.lock"
+      _base=$(CDPATH='' cd -P "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || _base=/tmp
+    fi
+    printf '%s/%s' "$_base" "$_name"
   fi
 }
 

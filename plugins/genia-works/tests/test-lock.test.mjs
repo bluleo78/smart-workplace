@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, existsSync, readFileSync, realpathSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync, realpathSync, mkdirSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -220,3 +220,96 @@ test('AGENT_DIR 있으면 run-locked 와 서로 막는다 (gw-test-lock 이 먼�
   await exited(a);
   assert.match(b.stdout, /after/, b.stdout);
 });
+
+// ---- WP-2426 git 밖·AI 폴더 없음 폴백: HOME 이 비었거나 없는·쓸 수 없는 폴더면 TMPDIR(없으면 /tmp)에 사용자 id 가 든 이름으로 잡고 test-lock.sh 와 같은 파일을 쓴다 ----
+const repoLockSh = join(here, '..', '..', '..', 'scripts', 'husky', 'test-lock.sh');
+const UID_N = process.getuid();
+const LOCK_NAME = '.genia-works-test-gate.lock'; // HOME 에 놓일 때의 이름
+const TMP_LOCK_NAME = `.genia-works-test-gate-${UID_N}.lock`; // TMPDIR·/tmp(공용 폴더)에 놓일 때는 사용자 id 가 들어간다
+
+// git 밖 cwd 를 만든다 — mkdtemp 폴더 아래이고 GIT_CEILING_DIRECTORIES 로 위쪽 저장소 탐색을 막아, 이 테스트가 저장소 안에서 돌아도 git 이 실패한다.
+function nonGitEnv(extra) {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'gw-lock-nogit2-')));
+  const env = { PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: dirname(cwd), ...extra };
+  return { cwd, env };
+}
+// 저장소의 test-lock.sh 를 같은 환경·cwd 에서 source 해 낸 TEST_GATE_LOCK 을 돌려준다.
+function repoLockPath(env, cwd) {
+  const r = spawnSync('sh', ['-c', '. "$1"; echo "$TEST_GATE_LOCK"', 'sh', repoLockSh], { encoding: 'utf8', env, cwd });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+}
+
+for (const impl of ['flock', 'perl']) {
+  const opt = impl === 'flock' && !hasFlock ? { skip: 'flock 없음' } : {};
+
+  test(`git 밖·AI 폴더 없음·HOME 이 비면 TMPDIR 에 락을 잡고 명령이 돈다 (${impl})`, opt, () => {
+    const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'gw-lock-tmpdir-')));
+    const { cwd, env } = nonGitEnv({ HOME: '', TMPDIR: tmp });
+    if (impl === 'perl') env.GW_TEST_LOCK_IMPL = 'perl';
+    const r = lockRun(['sh', '-c', 'echo ok'], env, { cwd, timeout: 5000 });
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /ok/);
+    assert.ok(existsSync(join(tmp, TMP_LOCK_NAME)), 'TMPDIR 아래에 락 파일이 생겨야 한다');
+    assert.ok(!existsSync(join(cwd, LOCK_NAME)) && !existsSync(join(cwd, TMP_LOCK_NAME)) && !existsSync('/' + LOCK_NAME) && !existsSync('/' + TMP_LOCK_NAME), 'cwd·루트에 락이 놓이면 안 된다');
+  });
+
+  test(`git 밖·AI 폴더 없음·HOME 이 없는 폴더여도 TMPDIR 에 잡는다 (${impl})`, opt, () => {
+    const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'gw-lock-tmpdir-')));
+    const { cwd, env } = nonGitEnv({ HOME: join(tmp, 'no-such-home'), TMPDIR: tmp });
+    if (impl === 'perl') env.GW_TEST_LOCK_IMPL = 'perl';
+    const r = lockRun(['sh', '-c', 'echo ok'], env, { cwd, timeout: 5000 });
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /ok/);
+    assert.ok(existsSync(join(tmp, TMP_LOCK_NAME)), 'TMPDIR 아래에 락 파일이 생겨야 한다');
+  });
+
+  // 쓸 수 없는 HOME(읽기 전용 폴더)은 건너뛰고 TMPDIR 로 간다 — HOME=/ 처럼 못 쓰는 HOME 이 "//.genia…" 로 새지 않게. root 는 쓸 수 있어 건너뛴다.
+  test(`git 밖·AI 폴더 없음·HOME 을 쓸 수 없으면 TMPDIR 에 잡는다 (${impl})`, impl === 'flock' && !hasFlock ? { skip: 'flock 없음' } : UID_N === 0 ? { skip: 'root 는 읽기 전용 폴더에도 쓸 수 있다' } : {}, (t) => {
+    const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'gw-lock-tmpdir-')));
+    const roHome = join(tmp, 'ro-home');
+    mkdirSync(roHome);
+    chmodSync(roHome, 0o555);
+    t.after(() => chmodSync(roHome, 0o755));
+    const { cwd, env } = nonGitEnv({ HOME: roHome, TMPDIR: tmp });
+    if (impl === 'perl') env.GW_TEST_LOCK_IMPL = 'perl';
+    const expected = repoLockPath(env, cwd);
+    assert.equal(expected, join(tmp, TMP_LOCK_NAME), '두 스크립트 모두 TMPDIR 로 가야 한다');
+    const r = lockRun(['sh', '-c', 'echo "$TEST_GATE_LOCK_HELD_PATH"'], env, { cwd, timeout: 5000 });
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    assert.ok(r.stdout.includes(expected), `gw=${r.stdout} repo=${expected}`);
+    assert.ok(existsSync(expected) && !existsSync(join(roHome, LOCK_NAME)), 'TMPDIR 에 락이 생기고 HOME 에는 없어야 한다');
+  });
+
+  // 교차 — test-lock.sh 가 낸 경로와 gw-test-lock 이 실제로 만든 락 파일이 같아야 둘이 서로를 직렬화한다.
+  for (const kind of ['HOME 정상', 'HOME 비어 있음', 'HOME 없는 폴더', 'HOME·TMPDIR 모두 없는 폴더']) {
+    test(`교차: git 밖 폴백 경로가 test-lock.sh 와 같다 — ${kind} (${impl})`, opt, (t) => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'gw-lock-x-')));
+      const home = join(dir, 'home');
+      const tmp = join(dir, 'tmp');
+      mkdirSync(home, { recursive: true });
+      mkdirSync(tmp, { recursive: true });
+      const envs = {
+        'HOME 정상': { HOME: home, TMPDIR: tmp },
+        'HOME 비어 있음': { HOME: '', TMPDIR: tmp },
+        'HOME 없는 폴더': { HOME: join(dir, 'nope'), TMPDIR: tmp },
+        'HOME·TMPDIR 모두 없는 폴더': { HOME: join(dir, 'nope'), TMPDIR: join(dir, 'nope2') },
+      };
+      const { cwd, env } = nonGitEnv(envs[kind]);
+      if (impl === 'perl') env.GW_TEST_LOCK_IMPL = 'perl';
+      const expected = repoLockPath(env, cwd);
+      // HOME 이 쓸 수 있으면 HOME 의 이름, 아니면 TMPDIR·/tmp 의 사용자 id 이름이다.
+      const name = kind === 'HOME 정상' ? LOCK_NAME : TMP_LOCK_NAME;
+      assert.ok(expected.endsWith('/' + name), expected);
+      // 마지막 경우는 실제 /tmp 에 락 파일이 생긴다 — 이 테스트 전에 없던 파일이면 끝나고 지운다.
+      const realTmpLock = join('/tmp', TMP_LOCK_NAME);
+      const existedBefore = existsSync(realTmpLock);
+      t.after(() => { if (!existedBefore && kind === 'HOME·TMPDIR 모두 없는 폴더') rmSync(realTmpLock, { force: true }); });
+      const r = lockRun(['sh', '-c', 'echo "$TEST_GATE_LOCK_HELD_PATH"'], env, { cwd, timeout: 5000 });
+      assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+      // 락 안 명령이 보는 TEST_GATE_LOCK_HELD_PATH 가 gw-test-lock 이 잡은 경로다.
+      assert.ok(r.stdout.includes(expected), `gw=${r.stdout} repo=${expected}`);
+      assert.ok(existsSync(expected), 'gw-test-lock 이 그 경로에 락 파일을 만들어야 한다');
+    });
+  }
+}
