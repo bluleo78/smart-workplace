@@ -367,4 +367,28 @@ describe('KubeCluster', () => {
       expect(seen).toEqual([]);
     });
   });
+
+  // 쓰기·exists 호출도 끊개를 받는다 — 응답 없는 k8s 호출이 조정 회차를 영영 붙들지 않게(WP-2409)
+  describe('abortedWriteSurfacesReason', () => {
+    const reason = new Error('회차 끊김');
+    const secret = { apiVersion: 'v1', kind: 'Secret', metadata: { name: 'agent-7' } };
+
+    it.each<[string, string, (signal: AbortSignal) => Promise<unknown>]>([
+      ['apply', '/secrets/agent-7', (signal) => cluster.apply(secret, signal)],
+      ['delete', '/secrets/agent-7', (signal) => cluster.delete('Secret', 'agent-7', signal)],
+      ['exists', '/secrets/agent-7', (signal) => cluster.exists('Secret', 'agent-7', signal)],
+    ])('%s 는 서버가 멈춘 채 signal 이 끊기면 reason 그대로 reject 한다', async (_name, hangPath, call) => {
+      hangOn.add(hangPath);
+      const controller = new AbortController();
+      const outcome = call(controller.signal).then(
+        () => 'resolved',
+        (e: unknown) => e,
+      );
+      await vi.waitFor(() => expect(seen.some((s) => s.path.includes(hangPath))).toBe(true));
+      controller.abort(reason);
+      const err = await outcome;
+      expect(err).toBe(reason);
+      expect(err).not.toBeInstanceOf(ClusterError);
+    });
+  });
 });

@@ -59,7 +59,7 @@ async function main() {
   // 작업 화면 보기(WP-1277)와 노드 디스크 측정(WP-2361)이 같은 exec 구현을 쓴다
   const podExec = new KubePodExec(kc, cfg.namespace);
   const reconciler = new Reconciler({ cluster, works, cfg, log, podCommand: podExec });
-  const loop = new ReconcileLoop(() => reconciler.reconcileOnce(), log);
+  const loop = new ReconcileLoop((signal) => reconciler.reconcileOnce(signal), log);
   const abort = new AbortController();
 
   const health = startHealthServer(() => reconciler.lastSuccessAt, cfg.healthPort);

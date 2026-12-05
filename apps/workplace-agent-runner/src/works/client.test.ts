@@ -33,3 +33,30 @@ describe('HttpWorksClient.reportObserved', () => {
     expect(inits[0]!.signal!.aborted).toBe(false);
   });
 });
+
+// 읽기 호출도 호출자 signal 을 fetch 로 넘긴다 — 끊긴 회차의 Works 호출이 남지 않게(WP-2409)
+describe('HttpWorksClient passesTheSignalToFetch', () => {
+  it('getDesired 와 issueAgentKey 가 받은 signal 을 fetch 에 묶는다', async () => {
+    const { impl, inits } = fakeFetch();
+    const client = new HttpWorksClient('http://works', 'token', impl);
+    const controller = new AbortController();
+    await client.getDesired(controller.signal);
+    await client.issueAgentKey(1, controller.signal);
+    expect(inits[0]!.signal!.aborted).toBe(false);
+    expect(inits[1]!.signal!.aborted).toBe(false);
+    controller.abort();
+    expect(inits[0]!.signal!.aborted).toBe(true);
+    expect(inits[1]!.signal!.aborted).toBe(true);
+  });
+
+  it('비밀 받기 세 호출도 signal 을 묶는다', async () => {
+    const { impl, inits } = fakeFetch();
+    const client = new HttpWorksClient('http://works', 'token', impl);
+    const controller = new AbortController();
+    await client.getClaudeSecret(1, controller.signal);
+    await client.getLoginSecret(1, controller.signal);
+    await client.getRepoSecrets(1, controller.signal);
+    controller.abort();
+    expect(inits.map((i) => i.signal!.aborted)).toEqual([true, true, true]);
+  });
+});

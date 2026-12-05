@@ -100,6 +100,44 @@ export type Retry = 'soon' | 'wait' | 'later';
 export const RETRY_MS: Record<Retry, number> = { soon: 5_000, wait: 15_000, later: 30_000 };
 /** desired·목록 조회 자체가 실패했을 때 다음 회차까지. */
 export const RETRY_ON_ERROR_MS = 30_000;
+
+/** 조정 한 회차의 제한 시간(WP-2409) — 멈춘 Works·k8s 호출이 있어도 회차가 이 안에 끝나, 루프가 얼지 않고 {@link RETRY_ON_ERROR_MS} 뒤 다시 돈다. */
+export const ROUND_TIMEOUT_MS = 300_000;
+
+/** 받은 AI 키를 적는 Secret 쓰기가 회차가 끊긴 뒤 더 기다리는 시간(ms, WP-2409) — 끊기지 않은 회차에서는 끊지 않는다({@link abortLater}). */
+const SECRET_WRITE_TIMEOUT_MS = 10_000;
+/**
+ * 끊긴 회차가 끝나기를 기다리는 최대 시간(WP-2409). 끊긴 뒤에도 마저 끝내는 일의 최악 — 회차 끊개를 받지 않는 키 발급 요청(Works HTTP 10초)
+ * 뒤 받은 키 쓰기({@link SECRET_WRITE_TIMEOUT_MS}, {@link abortLater} 로 끊긴 때부터 다시 잰다) — 보다 길게 둬, 다음 회차가 키를 또 회전시키지 않게.
+ */
+export const ABANDON_GRACE_MS = 25_000;
+
+/**
+ * signal 이 끊긴 뒤 ms 가 지나서야 끊기는 signal(WP-2409) — 받은 AI 키 쓰기처럼 회차가 끊겨도 마저 끝내야 하는 짧은 일에 쓴다.
+ * signal 이 끊기지 않으면 끊기지 않는다(정상 경로 그대로). 다 쓰면 dispose 로 리스너·타이머를 거둔다.
+ */
+export function abortLater(signal: AbortSignal, ms: number): { signal: AbortSignal; dispose: () => void } {
+  const controller = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const onAbort = () => {
+    timer = setTimeout(() => controller.abort(signal.reason), ms);
+  };
+  if (signal.aborted) onAbort();
+  else signal.addEventListener('abort', onAbort, { once: true });
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      signal.removeEventListener('abort', onAbort);
+      clearTimeout(timer);
+    },
+  };
+}
+
+/** 회차 제한 시간 초과 사유 — 60000 의 배수면 분, 아니면 초(테스트가 주입하는 짧은 값). */
+export function roundTimeoutMessage(ms: number): string {
+  const span = ms % 60_000 === 0 ? `${ms / 60_000}분` : `${Math.ceil(ms / 1000)}초`;
+  return `조정 회차가 ${span} 안에 끝나지 않았습니다`;
+}
 /**
  * 조정 회차의 클러스터 목록 읽기 제한 시간(WP-2384) — 쿠버네티스 목록 호출이 영영 답하지 않으면 회차가 끝나지 않아
  * {@link ReconcileLoop} 가 running 에 걸린 채 이후 트리거를 모두 합쳐 버리고 다음 예약도 못 한다. 이 시간이 지나면 끊고 회차를 오류로 끝내
@@ -273,6 +311,8 @@ interface Round {
   secretsByName: Map<string, V1Secret>;
   ctx: AgentContext;
   stops: ActualAgent[];
+  /** 회차 끊개(WP-2409) — 제한 시간이 지나면 끊겨, AI 별 할 일이 멈춘 외부 호출을 거두고 새 일을 시작하지 않는다. */
+  signal?: AbortSignal;
 }
 
 const sameRecord = (a: Record<string, string>, b: Record<string, string>) => {
@@ -385,11 +425,12 @@ export class Reconciler {
    * AI 별 조정은 동시에 {@link CONCURRENCY} 명까지 돌고, STOPPED 는 회차 끝에 모아 보낸다.
    * 클러스터 목록 읽기는 {@link CLUSTER_READ_TIMEOUT_MS} 안에 답하지 않으면 끊고 던진다(WP-2384).
    */
-  async reconcileOnce(): Promise<ReconcileResult> {
-    const desired = await this.works.getDesired();
+  async reconcileOnce(signal?: AbortSignal): Promise<ReconcileResult> {
+    // signal(WP-2409): ReconcileLoop 의 회차 제한 시간 끊개 — getDesired 와 AI 별 할 일의 Works·k8s 호출에 넘겨 멈춘 호출을 거둔다
+    const desired = await this.works.getDesired(signal);
     this.lastDesired = desired;
     // 멈춘 목록 조회가 회차를 영영 붙들지 않게 제한 시간을 둔다(WP-2384) — 끊기면 한국어 사유로 던져 ReconcileLoop 가 재시도한다
-    const { resources, actual } = await this.observeClusterTimed(desired.locationId);
+    const { resources, actual } = await this.observeClusterTimed(desired.locationId, signal);
     const desiredById = new Map(desired.agents.map((a) => [a.agentUserId, a]));
     const round: Round = {
       actualById: new Map(actual.map((a) => [a.agentUserId, a])),
@@ -397,6 +438,7 @@ export class Reconciler {
       secretsByName: new Map(resources.secrets.map((s) => [s.metadata?.name ?? '', s])),
       ctx: { locationId: desired.locationId, apiUrl: desired.apiUrl, mcpUrl: desired.mcpUrl },
       stops: [],
+      signal,
     };
 
     // desired 에서 빠진 AI 의 실패 기록은 버린다
@@ -418,12 +460,17 @@ export class Reconciler {
     // runner 리소스가 하나라도 있는 AI 는 wait 다. 다만 정리 Pod 를 지워도 종료 유예(셸이 SIGTERM 을 무시하면 몇 초) 동안 폴더를 계속 비울 수 있어,
     // 그 AI 의 정리 Pod 가 목록에 있었거나 이번 회차에 지웠거나 지우지 못했다면(held) 이번 회차에는 그 AI 를 조정하지 않는다 — Pod 가 사라진 뒤 회차에 만든다.
     const actualIds = new Set(round.actualById.keys());
-    const sweep = await this.sweepLeftovers(desired.locationId, resources, new Set(desiredById.keys()), actualIds);
+    // 끊긴 회차는 새 일(정리·AI 별 할 일·STOPPED 보고)을 시작하지 않는다(WP-2409)
+    signal?.throwIfAborted();
+    const sweep = await this.sweepLeftovers(desired.locationId, resources, new Set(desiredById.keys()), actualIds, signal);
     const runnable = actions.filter((a) => !sweep.held.has(a.agentUserId));
     const retries = await mapLimit(runnable, CONCURRENCY, (action) => this.runAction(action, round));
-    const afterStopped = sooner(retries.reduce(sooner, undefined), await this.reportStopped(round.stops));
+    signal?.throwIfAborted();
+    const afterStopped = sooner(retries.reduce(sooner, undefined), await this.reportStopped(round.stops, signal));
     const retry = sooner(afterStopped, sweep.retry);
 
+    // 마지막 STOPPED 보고 조각에서 끊긴 회차는 성공이 아니다 — /healthz 가 쓰는 성공 시각을 남기지 않는다(WP-2409)
+    signal?.throwIfAborted();
     this.lastSuccessAt = this.now();
     return { retry, pollIntervalSeconds: desired.pollIntervalSeconds };
   }
@@ -436,8 +483,14 @@ export class Reconciler {
   }
 
   /** {@link observeCluster} 를 목록 읽기 제한 시간({@link withReadTimeout}, WP-2384) 안에서 — 조정 회차·작업 화면이 같이 쓴다. */
-  private observeClusterTimed(locationId: number): Promise<{ resources: ManagedResources; actual: ActualAgent[] }> {
-    return this.timedRead('관리 리소스 목록', (signal) => this.observeCluster(locationId, signal));
+  private observeClusterTimed(
+    locationId: number,
+    roundSignal?: AbortSignal,
+  ): Promise<{ resources: ManagedResources; actual: ActualAgent[] }> {
+    // 조정 회차의 끊개(WP-2409)도 함께 넘긴다 — 끊긴 회차의 목록 읽기가 60초 제한까지 살아 다음 회차와 겹치지 않게
+    return this.timedRead('관리 리소스 목록', (signal) =>
+      this.observeCluster(locationId, roundSignal ? AbortSignal.any([signal, roundSignal]) : signal),
+    );
   }
 
   /**
@@ -466,6 +519,8 @@ export class Reconciler {
     const id = action.agentUserId;
     const current = round.actualById.get(id) ?? emptyActual(id);
     try {
+      // 끊긴 회차의 남은 AI 는 시작하지 않는다 — 던진 끊김은 아래 catch 의 actionFailed 가 실패로 치지 않고 넘긴다(WP-2409)
+      round.signal?.throwIfAborted();
       switch (action.kind) {
         case 'create':
         case 'recreate':
@@ -476,13 +531,14 @@ export class Reconciler {
             current,
             round.secretsByName.get(secretName(id)),
             round.ctx,
+            round.signal,
           );
         case 'delete':
-          await this.deleteAgent(current, round.ctx.locationId);
+          await this.deleteAgent(current, round.ctx.locationId, round.signal);
           return 'wait';
         case 'reportStopped': {
           // 남은 PVC·Secret 을 지우고, STOPPED 를 보낼 일이 있으면 회차 끝 묶음에 넣는다(결과는 reportStopped 가 정한다)
-          const issued = await this.deleteLeftovers(current, round.ctx.locationId);
+          const issued = await this.deleteLeftovers(current, round.ctx.locationId, round.signal);
           // ConfigMap 이 이미 없고(= STOPPED 가 받아들여짐) 남은 것이 모두 지워지는 중이면 아무것도 다시 보내지 않는다 —
           // 남은 PVC 가 사라지는 것은 클러스터 몫이라 곧 다시 볼 필요도 없다(주기 조회가 확인)
           if (current.configMap || issued) round.stops.push(current);
@@ -493,7 +549,7 @@ export class Reconciler {
       const desiredAgent = round.desiredById.get(id);
       // 미뤄 둔 generation 에서 난 실패는 failedGeneration 을 싣지 않는다(null) — reconcileDesired 와 같은 판정(WP-2019)
       const failedGeneration = desiredAgent ? failedGenerationOf(desiredAgent, current) : null;
-      return this.actionFailed(id, action.kind, e, desiredAgent?.generation, failedGeneration);
+      return this.actionFailed(id, action.kind, e, desiredAgent?.generation, failedGeneration, round.signal);
     }
   }
 
@@ -504,6 +560,7 @@ export class Reconciler {
    * 쿼터 초과면 사유를 사람이 읽는 문구로 다듬고, create 중 Secret 이 아닌 거절(Pod·PVC)이면 그 generation 을 실패 기록에 남겨
    * 클러스터 다시 보기가 헛 조정을 깨우지 않게 한다(recreate·delete 중 거절은 Pod 가 안 비니 깨움을 막지 않는다).
    * generation: 이 AI 의 desired generation — undefined 면 desired 에 없는 AI.
+   * signal: 회차 끊개(WP-2409) — 끊긴 뒤의 오류는 실패 기록 없이 'soon' 으로 넘긴다.
    * failedGeneration: 관찰 보고에 새 설정 실패로 실을 generation(WP-2019). 미뤄 둔 generation 의 실패면 null — 그 실패는 WP-2000 의
    *   「쉴 때로 미룬 실패」가 이미 FAILED 로 보이고, 실으면 API 「켜기」가 일하는 Pod 를 끊는다({@link isGenerationPending}).
    */
@@ -513,7 +570,10 @@ export class Reconciler {
     e: unknown,
     generation: number | undefined,
     failedGeneration: number | null,
+    signal?: AbortSignal,
   ): Retry {
+    // 회차가 끊겨 난 오류는 AI 의 실패가 아니다(WP-2409) — 실패 기록·error 로그 없이 넘긴다(회차는 이미 ReconcileLoop 가 오류로 끝냈다)
+    if (signal?.aborted) return 'soon';
     if (e instanceof ClusterError && e.rejected) {
       if (generation !== undefined) {
         const podless = action === 'create' && e.kind !== 'Secret';
@@ -533,6 +593,7 @@ export class Reconciler {
     current: ActualAgent,
     existingSecret: V1Secret | undefined,
     ctx: AgentContext,
+    signal?: AbortSignal,
   ): Promise<Retry | undefined> {
     const id = agent.agentUserId;
     // 이미지 검사는 Pod 를 지우거나 만들기 직전에 쓴다. create·recreate 는 키를 받기 전에 본다 — 띄우지 못할 AI 의 키를 받으면
@@ -562,7 +623,7 @@ export class Reconciler {
       return 'wait';
     }
     if (kind === 'create') {
-      const foreign = await this.findForeign(current, id);
+      const foreign = await this.findForeign(current, id, signal);
       if (foreign) {
         this.fail(id, foreign, { blocking: true, generation: failedGeneration });
         return undefined;
@@ -570,7 +631,7 @@ export class Reconciler {
     }
 
     // 키 교체·모델 연결 변경은 Pod 를 두고도 Secret 에 반영한다(keep 포함 — agent-key 는 파일로 마운트돼 떠 있는 Pod 도 새 키를 본다)
-    const secret = await this.ensureSecret(kind, agent, current, existingSecret, ctx);
+    const secret = await this.ensureSecret(kind, agent, current, existingSecret, ctx, signal);
     if (!secret.ok) {
       // 바뀌지 않을 실패(provider·이름 충돌)는 주기 조회에 맡기고, 키를 아직 못 받았으면 곧 다시
       // 이름 충돌·모델 연결 종류 — 둘 다 Works(또는 사람이 남의 리소스를 치움)가 바뀌어야 낫는다
@@ -604,7 +665,7 @@ export class Reconciler {
       return undefined;
     }
     // 실패 기록은 이 AI 의 할 일이 끝까지 된 뒤에 지운다 — 중간(Pod apply 거절 등)에 관찰 보고가 끼어들어도 사유가 사라지지 않게
-    const done = await this.convergePod(kind, agent, current, swapPod, secret, ctx);
+    const done = await this.convergePod(kind, agent, current, swapPod, secret, ctx, signal);
     this.clearFailure(id);
     return done ? undefined : 'wait';
   }
@@ -620,6 +681,7 @@ export class Reconciler {
     swapPod: boolean,
     secret: SecretState,
     ctx: AgentContext,
+    signal?: AbortSignal,
   ): Promise<boolean> {
     const id = agent.agentUserId;
 
@@ -634,7 +696,7 @@ export class Reconciler {
       // 로그인 정보(Gen:iA·ChatGPT)도 같다 — 이미지가 Pod 시작 때 파일을 시딩한다.
       // ServiceAccount 허용 목록(WP-2135)이 바뀐 때도 같은 길 — 붙은 계정은 Pod 를 만들 때만 정해진다.
       this.log.info('모델 연결·로그인 정보·저장소 토큰·ServiceAccount 가 바뀌어 Pod 를 다시 만듭니다', { agentUserId: id });
-      await this.cluster.delete('Pod', podName(id));
+      await this.cluster.delete('Pod', podName(id), signal);
       return false;
     }
 
@@ -670,7 +732,7 @@ export class Reconciler {
       } else {
         this.log.info('generation 이 바뀌어 Pod 를 다시 만듭니다', { agentUserId: id, generation: agent.generation });
       }
-      await this.cluster.delete('Pod', podName(id));
+      await this.cluster.delete('Pod', podName(id), signal);
       return false;
     }
 
@@ -685,9 +747,9 @@ export class Reconciler {
       repos: secret.repos,
       workDisk: this.diskFor(current),
     });
-    if (pvc && !current.pvc) await this.cluster.apply(pvc);
-    await this.cluster.apply(configMap);
-    await this.cluster.apply(pod);
+    if (pvc && !current.pvc) await this.cluster.apply(pvc, signal);
+    await this.cluster.apply(configMap, signal);
+    await this.cluster.apply(pod, signal);
     this.log.info('Pod 를 만들었습니다', { agentUserId: id, generation: agent.generation });
     return true;
   }
@@ -701,7 +763,7 @@ export class Reconciler {
   }
 
   /** runner 라벨이 없는데 이름이 같은 리소스 — 덮어쓰면 남의 것을 가져가게 되니 찾아서 사유를 돌려준다(없으면 null). */
-  private async findForeign(current: ActualAgent, id: number): Promise<string | null> {
+  private async findForeign(current: ActualAgent, id: number, signal?: AbortSignal): Promise<string | null> {
     // hostPath 방식은 PVC 를 만들지 않으니 이름 겹침도 보지 않는다(diskFor 가 정한 방식 기준)
     const checks: [ManagedKind, string, boolean][] = [
       ['Secret', secretName(id), current.secret],
@@ -713,7 +775,7 @@ export class Reconciler {
     const found = await Promise.all(
       checks
         .filter(([, , managed]) => !managed)
-        .map(async ([kind, name]) => ((await this.cluster.exists(kind, name)) ? foreignMessage(kind, name) : null)),
+        .map(async ([kind, name]) => ((await this.cluster.exists(kind, name, signal)) ? foreignMessage(kind, name) : null)),
     );
     return found.find((m) => m !== null) ?? null;
   }
@@ -728,10 +790,11 @@ export class Reconciler {
     current: ActualAgent,
     existing: V1Secret | undefined,
     ctx: AgentContext,
+    signal?: AbortSignal,
   ): Promise<SecretOutcome> {
     const id = agent.agentUserId;
     // create 는 findForeign 이 방금 같은 이름을 봤다 — 한 번만 묻는다
-    if (kind !== 'create' && !current.secret && (await this.cluster.exists('Secret', secretName(id)))) {
+    if (kind !== 'create' && !current.secret && (await this.cluster.exists('Secret', secretName(id), signal))) {
       return { ok: false, message: foreignMessage('Secret', secretName(id)) };
     }
     const oldAnn = { ...(existing?.metadata?.annotations ?? {}) };
@@ -742,14 +805,22 @@ export class Reconciler {
 
     // 원문을 받다 실패함 — 이미 떠 있는 Pod 는 옛 값으로 두고, 새 Pod 는 다 받은 뒤에 만든다
     let fetchError: unknown;
+    // 이 호출에서 AI 키를 이미 받았나 — 키 발급은 회전(generation+1, Pod 재생성)이라 받았으면 회차가 끊겨도 Secret 에 적어야 한다(WP-2409)
+    let keyIssued = false;
     if (fetches.agentKey) {
       try {
+        // 키 발급은 서버의 회전(상태 변경)이다 — 끊긴 회차는 부르기 전에 멈추고, 요청에는 회차 끊개를 넘기지 않는다.
+        // 요청 중에 끊겨도 서버는 이미 회전했으니 응답을 받아 Secret 에 적어야 다음 회차가 또 회전하지 않는다(Works HTTP 10초 제한은 그대로)
+        signal?.throwIfAborted();
         const key = await this.works.issueAgentKey(id);
+        keyIssued = true;
         data[SECRET_AGENT_KEY] = key.plaintext;
         ann[ANN_AGENT_KEY_ID] = String(key.keyId);
         ann[ANN_AGENT_KEY_ROTATE_AFTER] = new Date(key.rotateAfter).toISOString();
         this.log.info('AI 키를 받았습니다', { agentUserId: id, keyId: key.keyId });
       } catch (e) {
+        // 끊긴 회차의 받기 실패는 옛 값으로 두는 처리가 아니라 회차 중단이다(WP-2409)
+        if (signal?.aborted) throw e;
         fetchError = e;
         this.log.warn('AI 키를 받지 못했습니다', { agentUserId: id, error: errMessage(e) });
         // 쓸 키가 하나도 없으면 아무것도 쓰지 않고 다음 회차에 다시 받는다
@@ -765,9 +836,10 @@ export class Reconciler {
     if (fetches.claude === 'clear') {
       // 연결 없음 — 남은 토큰을 지운다
       clearClaude();
-    } else if (fetches.claude === 'fetch') {
+    } else if (fetches.claude === 'fetch' && !signal?.aborted) {
+      // 이미 끊긴 회차(받은 키만 적으러 내려온 경우)면 남은 받기는 하지 않는다 — 시도하지도 않은 받기 실패 경고를 남기지 않게(WP-2409)
       try {
-        const s = await this.works.getClaudeSecret(id);
+        const s = await this.works.getClaudeSecret(id, signal);
         if (!s) {
           clearClaude();
         } else if (s.provider !== 'anthropic') {
@@ -778,6 +850,8 @@ export class Reconciler {
         }
       } catch (e) {
         // 모델 연결을 못 받아도 받은 AI 키는 아래에서 꼭 적는다
+        // 끊긴 회차의 받기 실패는 옛 값으로 두는 처리가 아니라 회차 중단이다(WP-2409)
+        if (signal?.aborted && !keyIssued) throw e;
         this.log.warn('모델 연결을 받지 못했습니다', { agentUserId: id, error: errMessage(e) });
         fetchError = fetchError ?? e;
       }
@@ -792,13 +866,13 @@ export class Reconciler {
     };
     if (fetches.login === 'clear') {
       clearLogin();
-    } else if (fetches.login === 'fetch') {
+    } else if (fetches.login === 'fetch' && !signal?.aborted) {
       // version 은 그대로이고 revision 만 올라 다시 받는 경우(WP-1450 서버 갱신) — 계정 자체는 바뀌지 않았다
       const desiredLoginVersion = refVersion(agent.secrets, 'login');
       const revisionOnly =
         desiredLoginVersion !== undefined && oldAnn[ANN_LOGIN_VERSION] === desiredLoginVersion && !!oldData[SECRET_LOGIN_INFO];
       try {
-        const s = await this.works.getLoginSecret(id);
+        const s = await this.works.getLoginSecret(id, signal);
         if (!s && revisionOnly) {
           // 갱신본만 받으러 갔는데 404(복호화 실패·일시적 템플릿 불일치) — 지우면 Pod 가 로그인 없이 다시 만들어진다(목표의 반대).
           // 옛 login-info·version 을 그대로 두고 revision 기록도 올리지 않아 다음 회차에 다시 받으러 간다.
@@ -822,6 +896,8 @@ export class Reconciler {
         }
       } catch (e) {
         // 못 받아도 받은 AI 키는 아래에서 꼭 적는다(옛 값은 그대로)
+        // 끊긴 회차의 받기 실패는 옛 값으로 두는 처리가 아니라 회차 중단이다(WP-2409)
+        if (signal?.aborted && !keyIssued) throw e;
         this.log.warn('로그인 정보를 받지 못했습니다', { agentUserId: id, error: errMessage(e) });
         fetchError = fetchError ?? e;
       }
@@ -835,9 +911,9 @@ export class Reconciler {
     if (fetches.repos === 'clear') {
       // 등록 없음·템플릿이 요구하지 않음 — 남은 토큰을 지운다
       clearRepos();
-    } else if (fetches.repos === 'fetch') {
+    } else if (fetches.repos === 'fetch' && !signal?.aborted) {
       try {
-        const r = await this.works.getRepoSecrets(id);
+        const r = await this.works.getRepoSecrets(id, signal);
         // 기존 repo-* 키를 모두 바꿔 넣는다 — 빠진 호스트의 키는 남기지 않는다. 원문은 로그에 남기지 않는다.
         clearRepos();
         if (r.version !== null) {
@@ -852,6 +928,8 @@ export class Reconciler {
           if (desired !== undefined) ann[ANN_REPOS_VERSION] = desired;
         }
       } catch (e) {
+        // 끊긴 회차의 받기 실패는 옛 값으로 두는 처리가 아니라 회차 중단이다(WP-2409)
+        if (signal?.aborted && !keyIssued) throw e;
         this.log.warn('저장소 토큰을 받지 못했습니다', { agentUserId: id, error: errMessage(e) });
         fetchError = fetchError ?? e;
       }
@@ -864,9 +942,25 @@ export class Reconciler {
       this.log.info('작업 디스크 노드를 기록했습니다', { agentUserId: id, node: current.pod.nodeName });
     }
 
+    // 키를 받지 않은 채 끊긴 회차는 쓰지 않고 멈춘다
+    if (!keyIssued) signal?.throwIfAborted();
     if (!sameRecord(data, oldData) || !sameRecord(ann, oldAnn)) {
-      await this.cluster.apply(buildAgentSecret(id, ctx.locationId, this.cfg.namespace, data, ann));
+      // 키를 이미 받았으면 회차가 끊겨도 받은 키 원문은 마저 적어 다음 회차의 불필요한 회전을 막는다(아래 abortLater)
+      const secret = buildAgentSecret(id, ctx.locationId, this.cfg.namespace, data, ann);
+      if (keyIssued && signal) {
+        // 받은 키 쓰기는 회차가 끊긴 뒤에도 SECRET_WRITE_TIMEOUT_MS 더 기다렸다 끊는다 — 정상 회차의 느린 apply 는 끊지 않는다
+        const write = abortLater(signal, SECRET_WRITE_TIMEOUT_MS);
+        try {
+          await this.cluster.apply(secret, write.signal);
+        } finally {
+          write.dispose();
+        }
+      } else {
+        await this.cluster.apply(secret, signal);
+      }
     }
+    // 쓰고 난 뒤에는 끊긴 회차를 중단으로 알린다(받은 키는 위에서 적었다)
+    signal?.throwIfAborted();
 
     if (failure) return { ok: false, message: failure };
     if (!data[SECRET_AGENT_KEY]) return { ok: false };
@@ -885,30 +979,30 @@ export class Reconciler {
    * PVC·Secret 중 아직 지우지 않은 것을 지운다. 이미 deletionTimestamp 가 있으면(파이널라이저 — PVC 는 Pod 가 남아 있는 동안
    * pvc-protection 으로 Terminating 에 머문다) 삭제를 다시 내지 않는다. 하나라도 냈으면 true.
    */
-  private async deleteLeftovers(a: ActualAgent, locationId: number): Promise<boolean> {
+  private async deleteLeftovers(a: ActualAgent, locationId: number, signal?: AbortSignal): Promise<boolean> {
     const id = a.agentUserId;
     // Secret 을 지우기 전에 노드 폴더를 정리 대상으로 기록한다(WP-2358)
-    await this.recordLeftover(a, locationId);
+    await this.recordLeftover(a, locationId, signal);
     let issued = false;
     if (a.pvc && !a.pvcDeleting) {
-      await this.cluster.delete('PersistentVolumeClaim', pvcName(id));
+      await this.cluster.delete('PersistentVolumeClaim', pvcName(id), signal);
       issued = true;
     }
     if (a.secret && !a.secretDeleting) {
-      await this.cluster.delete('Secret', secretName(id));
+      await this.cluster.delete('Secret', secretName(id), signal);
       issued = true;
     }
     return issued;
   }
 
   /** desired 에서 빠진 AI — Pod·PVC·Secret 을 지운다. ConfigMap 은 STOPPED 보고 뒤까지 남긴다. */
-  private async deleteAgent(a: ActualAgent, locationId: number): Promise<void> {
+  private async deleteAgent(a: ActualAgent, locationId: number, signal?: AbortSignal): Promise<void> {
     const id = a.agentUserId;
     if (a.pod && !a.pod.deleting) {
       this.log.info('desired 에서 빠져 Pod 를 지웁니다', { agentUserId: id });
-      await this.cluster.delete('Pod', podName(id));
+      await this.cluster.delete('Pod', podName(id), signal);
     }
-    await this.deleteLeftovers(a, locationId);
+    await this.deleteLeftovers(a, locationId, signal);
   }
 
   /** 떠난 AI 의 노드 폴더를 정리하는 기능이 켜져 있는지 — hostPath 방식이고 유예 일수가 0 보다 클 때만. */
@@ -922,13 +1016,13 @@ export class Reconciler {
    * 기록을 못 쓰면 던져서 Secret 을 지우지 않고 다음 회차에 다시 한다. 이미 있으면 건드리지 않는다 — 떠난 시각(left-at)이 유예 기간의 시작점이라 바꾸면 안 된다.
    * 노드는 Secret 어노테이션, 없으면 Pod 가 배치된 노드. 둘 다 모르면(한 번도 뜬 적 없음) 지울 폴더도 없으니 기록하지 않는다.
    */
-  private async recordLeftover(a: ActualAgent, locationId: number): Promise<void> {
+  private async recordLeftover(a: ActualAgent, locationId: number, signal?: AbortSignal): Promise<void> {
     if (!this.sweepEnabled()) return;
     const node = a.workNode ?? a.pod?.nodeName;
     if (!node) return;
     const id = a.agentUserId;
-    if (await this.cluster.exists('ConfigMap', leftoverName(id))) return;
-    await this.cluster.apply(buildLeftoverConfigMap(id, locationId, this.cfg.namespace, node, this.now()));
+    if (await this.cluster.exists('ConfigMap', leftoverName(id), signal)) return;
+    await this.cluster.apply(buildLeftoverConfigMap(id, locationId, this.cfg.namespace, node, this.now()), signal);
     this.log.info('작업 폴더 정리 대상으로 기록했습니다', { agentUserId: id, node, graceDays: this.cfg.workSweepGraceDays });
   }
 
@@ -947,6 +1041,7 @@ export class Reconciler {
     resources: ManagedResources,
     desiredIds: Set<number>,
     actualIds: Set<number>,
+    signal?: AbortSignal,
   ): Promise<{ retry: Retry | undefined; held: Set<number> }> {
     const held = new Set<number>();
     if (!this.sweepEnabled()) return { retry: undefined, held };
@@ -977,15 +1072,15 @@ export class Reconciler {
         case 'cancel':
           // 돌아온 AI 의 폴더는 지우면 안 된다 — 시작 전·끝난 정리 Pod 가 남았으면 그것부터 지운다(Running 인 정리 Pod 는 planLeftovers 가 wait 로 돌려 여기 오지 않는다 — 끊으면 반쯤 지운 폴더가 남는다)
           addTask(id, action.kind, async () => {
-            if (sweep && !sweep.deleting) await this.cluster.delete('Pod', sweepPodName(id));
-            await this.cluster.delete('ConfigMap', leftoverName(id));
+            if (sweep && !sweep.deleting) await this.cluster.delete('Pod', sweepPodName(id), signal);
+            await this.cluster.delete('ConfigMap', leftoverName(id), signal);
             this.log.info('작업 폴더 정리를 취소했습니다', { agentUserId: id });
             return undefined;
           });
           break;
         case 'sweep':
           addTask(id, action.kind, async () => {
-            await this.cluster.apply(buildSweepPod(id, locationId, this.cfg, action.node));
+            await this.cluster.apply(buildSweepPod(id, locationId, this.cfg, action.node), signal);
             this.log.info('작업 폴더 정리 Pod 를 만들었습니다', { agentUserId: id, node: action.node });
             return undefined;
           });
@@ -993,7 +1088,7 @@ export class Reconciler {
         case 'finish':
           // 기록을 먼저 지운다 — 정리 Pod 지우기가 실패해도 기록 없는 정리 Pod 로 다음 회차에 치워지고, 반대면 이미 끝난 정리를 처음부터 다시 돌린다
           addTask(id, action.kind, async () => {
-            await this.cluster.delete('ConfigMap', leftoverName(id));
+            await this.cluster.delete('ConfigMap', leftoverName(id), signal);
             if (action.skipped) {
               // 폴더에 적힌 소유 위치가 이 위치가 아니다 — AI 가 다른 위치로 옮겨 가 지금 쓰는 폴더라 지우지 않았다. 지웠다는 알림은 싣지 않는다
               this.log.warn('작업 폴더가 다른 위치의 것이라 지우지 않았습니다', { agentUserId: id, node: action.node });
@@ -1004,14 +1099,14 @@ export class Reconciler {
               this.sweepNotices.set(id, { at: this.now().getTime(), node: action.node, freedKib: action.freedKib });
               this.log.info('작업 폴더를 지웠습니다', { agentUserId: id, node: action.node, freedKiB: action.freedKib });
             }
-            await this.cluster.delete('Pod', sweepPodName(id));
+            await this.cluster.delete('Pod', sweepPodName(id), signal);
             return undefined;
           });
           break;
         case 'retry':
           // 실패한 정리 Pod 만 지운다 — 기록이 남아 있어 사라진 뒤 다음 회차에 새로 만든다
           addTask(id, action.kind, async () => {
-            await this.cluster.delete('Pod', sweepPodName(id));
+            await this.cluster.delete('Pod', sweepPodName(id), signal);
             this.log.info('실패한 작업 폴더 정리 Pod 를 지웁니다 — 다시 만듭니다', { agentUserId: id });
             return undefined;
           });
@@ -1029,15 +1124,19 @@ export class Reconciler {
       const id = sweep.agentUserId;
       addTask(id, 'orphan', async () => {
         this.log.warn('기록 없는 정리 Pod 를 지웁니다', { agentUserId: id });
-        await this.cluster.delete('Pod', sweepPodName(id));
+        await this.cluster.delete('Pod', sweepPodName(id), signal);
         return undefined;
       });
     }
 
     const results = await mapLimit(tasks, CONCURRENCY, async (task): Promise<Retry | undefined> => {
       try {
+        // 끊긴 회차는 남은 정리 일을 시작하지 않는다(WP-2409)
+        signal?.throwIfAborted();
         return await task.run();
       } catch (e) {
+        // 끊김은 정리 실패가 아니다 — held·경고 없이 넘기고, 회차는 ReconcileLoop 가 이미 오류로 끝냈다(WP-2409)
+        if (signal?.aborted) return undefined;
         // 취소·고아 정리 Pod 삭제가 실패하면 그 AI 는 이번 회차에 만들지 않는다(정리 Pod 가 아직 돌 수 있다). 재시도 힌트는 아래 held 한 곳에서만 낸다
         if ((task.kind === 'cancel' || task.kind === 'orphan') && desiredIds.has(task.id)) held.add(task.id);
         this.log.warn('작업 폴더 정리 실패 — 다음 조정 때 다시 합니다', { agentUserId: task.id, action: task.kind, error: errMessage(e) });
@@ -1051,16 +1150,21 @@ export class Reconciler {
    * Pod 가 사라진 AI 들의 STOPPED 를 모아 {@link OBSERVED_BATCH} 명씩 보내고, 받아들여진 묶음의 ConfigMap 을 지운다.
    * 2xx 면 updated 든 ignored(다른 위치로 옮김·AI 삭제)든 더 보낼 곳이 없다. 보내지 못한 묶음은 ConfigMap 을 남겨 곧 다시 보낸다.
    */
-  private async reportStopped(stops: ActualAgent[]): Promise<Retry | undefined> {
+  private async reportStopped(stops: ActualAgent[], signal?: AbortSignal): Promise<Retry | undefined> {
     const sorted = [...stops].sort((a, b) => a.agentUserId - b.agentUserId);
     let retry: Retry | undefined;
     for (let i = 0; i < sorted.length; i += OBSERVED_BATCH) {
+      // 끊긴 회차는 다음 묶음을 보내지 않는다(WP-2409)
+      signal?.throwIfAborted();
       const chunk = sorted.slice(i, i + OBSERVED_BATCH);
       try {
-        await this.works.reportObserved(
-          chunk.map((a) => ({ agentUserId: a.agentUserId, ...toObserved(undefined, true), failedGeneration: null, cpuMillicores: null, memoryBytes: null })),
-        );
+        const observed = chunk.map((a) => ({ agentUserId: a.agentUserId, ...toObserved(undefined, true), failedGeneration: null, cpuMillicores: null, memoryBytes: null }));
+        // signal 이 있을 때만 5번째 인자까지 넘긴다(WP-2409) — 없으면 옛 호출 모양 그대로
+        if (signal) await this.works.reportObserved(observed, undefined, undefined, undefined, signal);
+        else await this.works.reportObserved(observed);
       } catch (e) {
+        // 끊긴 회차의 보고 실패는 재시도 대상이 아니라 회차 중단이다(WP-2409)
+        if (signal?.aborted) throw e;
         this.log.warn('STOPPED 보고 실패 — 다시 보냅니다', { agentUserIds: chunk.map((a) => a.agentUserId), error: errMessage(e) });
         retry = sooner(retry, 'soon');
         continue;
@@ -1068,9 +1172,9 @@ export class Reconciler {
       const results = await mapLimit(chunk, CONCURRENCY, async (a): Promise<Retry | undefined> => {
         const id = a.agentUserId;
         try {
-          if (a.configMap) await this.cluster.delete('ConfigMap', configMapName(id));
+          if (a.configMap) await this.cluster.delete('ConfigMap', configMapName(id), signal);
         } catch (e) {
-          return this.actionFailed(id, 'reportStopped', e, undefined, null);
+          return this.actionFailed(id, 'reportStopped', e, undefined, null, signal);
         }
         this.log.info('STOPPED 를 보내고 정리를 끝냈습니다', { agentUserId: id });
         // 남은 PVC·Secret 은 방금 삭제를 냈거나 지워지는 중 — 사라지기만 기다린다
@@ -1173,12 +1277,14 @@ export class Reconciler {
   }
 
   /**
-   * 작업 화면 보기(WP-1277) — 그 AI 의 Pod 가 내 위치에서 떠 있으면(Running, 지우는 중 아님) Pod 이름. desired 를 아직 못 받았으면 null.
+   * 작업 화면 보기(WP-1277) — 그 AI 의 Pod 가 내 위치에서 떠 있으면(Running, 지우는 중 아님) Pod 이름, 아니면 null. desired 를 아직 못 받았으면 던진다.
    * 위치 라벨로 거르므로 같은 네임스페이스의 다른 runner 가 띄운 AI 에는 붙지 않는다.
    */
   async findRunningAgentPod(agentUserId: number): Promise<string | null> {
     const desired = this.lastDesired;
-    if (!desired) return null;
+    // desired 를 아직 못 받았으면(시작 직후·desired 조회가 계속 실패) Pod 가 떠 있는지 모른다 — null(떠 있지 않음)이 아니라
+    // 조회 실패로 던져 작업 화면이 「상태를 확인하지 못했어요」로 안내하게 한다(WP-2409)
+    if (!desired) throw new Error('아직 desired 를 받지 못해 Pod 를 찾을 수 없습니다');
     // 조정 회차와 같은 목록 읽기 제한 시간(WP-2384) — 응답 없는 k8s 에 작업 화면 요청이 영영 쌓이지 않게
     const { resources } = await this.observeClusterTimed(desired.locationId);
     const name = podName(agentUserId);
@@ -1638,12 +1744,17 @@ export class ReconcileLoop {
   private running = false;
   private pending = false;
   private readonly timer: SingleTimer;
+  private readonly roundTimeoutMs: number;
+  private readonly abandonGraceMs: number;
 
   constructor(
-    private readonly run: () => Promise<ReconcileResult>,
+    private readonly run: (signal: AbortSignal) => Promise<ReconcileResult>,
     private readonly log: Logger,
     timers: LoopTimers = realTimers,
+    opts: { roundTimeoutMs?: number; abandonGraceMs?: number } = {},
   ) {
+    this.roundTimeoutMs = opts.roundTimeoutMs ?? ROUND_TIMEOUT_MS;
+    this.abandonGraceMs = opts.abandonGraceMs ?? ABANDON_GRACE_MS;
     this.timer = new SingleTimer(timers);
   }
 
@@ -1660,7 +1771,7 @@ export class ReconcileLoop {
       do {
         this.pending = false;
         try {
-          const r = await this.run();
+          const r = await this.runWithDeadline();
           nextMs = r.retry ? RETRY_MS[r.retry] : Math.max(1, r.pollIntervalSeconds) * 1000;
         } catch (e) {
           nextMs = RETRY_ON_ERROR_MS;
@@ -1671,6 +1782,43 @@ export class ReconcileLoop {
       this.running = false;
     }
     this.timer.schedule(() => void this.trigger(), nextMs);
+  }
+
+  /**
+   * 한 회차를 제한 시간(WP-2409) 안에 돌린다 — 지나면 끊개를 끊고 같은 사유로 회차를 오류로 끝내 trigger 가 재시도를 예약하게 한다.
+   * run 이 끊개를 무시하는 곳에서 멈춰도 경주로 제어를 되찾고, 경주에서 진 run 의 늦은 거부는 삼킨다(처리되지 않은 거부 방지).
+   * 타이머는 주입된 LoopTimers 가 아닌 전역 setTimeout 을 쓴다 — 테스트의 기록용 타이머는 예약만 모으고 불리지 않는다.
+   */
+  private async runWithDeadline(): Promise<ReconcileResult> {
+    const controller = new AbortController();
+    const reason = new Error(roundTimeoutMessage(this.roundTimeoutMs));
+    let timer: NodeJS.Timeout | undefined;
+    let grace: NodeJS.Timeout | undefined;
+    try {
+      // run 은 타이머를 걸기 전에 부른다 — 동기로 던지면 타이머가 아예 생기지 않는다(WP-2409)
+      const call = this.run(controller.signal);
+      // 끝나기만 기다리는 promise — 경주에서 진 run 의 늦은 거부도 여기서 삼킨다(처리되지 않은 거부 방지)
+      const settled = call.then(
+        () => {},
+        () => {},
+      );
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort(reason);
+          // 끊은 뒤 버려진 회차가 끝나기를 잠깐(ABANDON_GRACE_MS) 기다렸다 끝낸다 — 받은 AI 키를 적는 짧은 쓰기(최대 10초)가
+          // 다음 회차(쌓인 트리거면 곧바로 돈다)와 겹치면 다음 회차가 키가 안 적힌 Secret 을 보고 키를 또 회전시킨다.
+          // 끊개를 무시하는 곳에서 영영 멈춘 회차는 기다리지 않는다(이 시간 뒤 끝낸다).
+          const graceOver = new Promise<void>((res) => {
+            grace = setTimeout(res, this.abandonGraceMs);
+          });
+          void Promise.race([settled, graceOver]).then(() => reject(reason));
+        }, this.roundTimeoutMs);
+      });
+      return await Promise.race([call, deadline]);
+    } finally {
+      clearTimeout(timer);
+      clearTimeout(grace);
+    }
   }
 
   stop() {

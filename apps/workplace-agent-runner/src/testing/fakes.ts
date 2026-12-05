@@ -40,7 +40,7 @@ export class FakeCluster implements ClusterApi {
   /** resourceQuota 호출 기록(이름) — 쿼터 이름이 없을 때 부르지 않았는지 단언한다. */
   readonly quotaCalls: string[] = [];
   /** 멈춰 둘 읽기 종류 — 들어 있는 읽기는 signal 이 끊길 때까지(signal 이 없으면 영영) 끝나지 않는다(WP-2368). */
-  readonly hang = new Set<'managed' | 'pods' | 'metrics' | 'quota'>();
+  readonly hang = new Set<'managed' | 'pods' | 'metrics' | 'quota' | 'exists' | 'apply' | 'delete'>();
   /** 멈춘 채 signal 을 받은 호출 수 — 보고가 끊개를 k8s 읽기에 실제로 넘겼는지 단언한다. */
   hungWithSignal = 0;
 
@@ -48,7 +48,7 @@ export class FakeCluster implements ClusterApi {
    * hang 에 든 읽기를 멈춘다 — 실제 클러스터 호출처럼 signal 이 끊기면(이미 끊겼으면 즉시) signal.reason 으로 reject 한다.
    * 멈춘 호출이 끊개에 반응하는지 시험하려는 것이라, signal 이 없으면 끝내지 않는다.
    */
-  private async maybeHang(op: 'managed' | 'pods' | 'metrics' | 'quota', signal?: AbortSignal): Promise<void> {
+  private async maybeHang(op: 'managed' | 'pods' | 'metrics' | 'quota' | 'exists' | 'apply' | 'delete', signal?: AbortSignal): Promise<void> {
     if (!this.hang.has(op)) return;
     if (!signal) return new Promise<void>(() => {});
     this.hungWithSignal += 1;
@@ -102,18 +102,21 @@ export class FakeCluster implements ClusterApi {
     };
   }
 
-  async exists(kind: ManagedKind, name: string): Promise<boolean> {
+  async exists(kind: ManagedKind, name: string, signal?: AbortSignal): Promise<boolean> {
+    await this.maybeHang('exists', signal); // WP-2409
     return this.objects.has(this.key(kind, name));
   }
 
-  async apply(obj: KubernetesObject): Promise<void> {
+  async apply(obj: KubernetesObject, signal?: AbortSignal): Promise<void> {
+    await this.maybeHang('apply', signal); // WP-2409
     this.calls.push(`apply ${obj.kind}/${obj.metadata?.name}`);
     const rejection = this.rejectApply?.(obj);
     if (rejection) throw rejection;
     this.objects.set(this.key(obj.kind ?? '', obj.metadata?.name ?? ''), structuredClone(obj));
   }
 
-  async delete(kind: ManagedKind, name: string): Promise<void> {
+  async delete(kind: ManagedKind, name: string, signal?: AbortSignal): Promise<void> {
+    await this.maybeHang('delete', signal); // WP-2409
     this.calls.push(`delete ${kind}/${name}`);
     const k = this.key(kind, name);
     const obj = this.objects.get(k);
@@ -143,21 +146,21 @@ export class FakeCluster implements ClusterApi {
 /** 가짜 Works — desired 는 칸을 바꿔 가며 쓰고, 나머지 호출은 vi.fn 으로 센다. */
 export class FakeWorks implements WorksClient {
   desired: RunnerDesired;
-  issueAgentKey = vi.fn(async (agentUserId: number): Promise<AgentKeyResponse> => ({
+  issueAgentKey = vi.fn(async (agentUserId: number, _signal?: AbortSignal): Promise<AgentKeyResponse> => ({
     keyId: 900 + agentUserId,
     plaintext: `ak_plain_${agentUserId}`,
     expiresAt: '2026-12-01T01:00:00Z',
     rotateAfter: '2026-11-24T01:00:00Z',
   }));
-  getClaudeSecret = vi.fn(async (_agentUserId: number): Promise<SecretPayloadResponse | null> => ({
+  getClaudeSecret = vi.fn(async (_agentUserId: number, _signal?: AbortSignal): Promise<SecretPayloadResponse | null> => ({
     version: 57,
     provider: 'anthropic',
     payload: 'sk-ant-plain',
   }));
   /** 기본: 로그인 정보 없음(404) — 켜 보려면 mockImplementation. 값은 가짜. */
-  getLoginSecret = vi.fn(async (_agentUserId: number): Promise<SecretPayloadResponse | null> => null);
+  getLoginSecret = vi.fn(async (_agentUserId: number, _signal?: AbortSignal): Promise<SecretPayloadResponse | null> => null);
   /** 기본: 모든 AI 가 GitHub 토큰 하나 — AI 별로 다르게 하려면 mockImplementation. */
-  getRepoSecrets = vi.fn(async (agentUserId: number): Promise<RepoSecretsResponse> => ({
+  getRepoSecrets = vi.fn(async (agentUserId: number, _signal?: AbortSignal): Promise<RepoSecretsResponse> => ({
     version: 1730505600000,
     tokens: [{ kind: 'GITHUB', host: 'github.com', token: `ghp_plain_${agentUserId}` }],
   }));
@@ -170,7 +173,17 @@ export class FakeWorks implements WorksClient {
     this.desired = desired;
   }
 
-  async getDesired(): Promise<RunnerDesired> {
+  /** true 면 getDesired 가 signal 이 끊길 때까지(signal 없으면 영영) 끝나지 않는다 — 회차 끊기 시험용(WP-2409). */
+  hangDesired = false;
+
+  async getDesired(signal?: AbortSignal): Promise<RunnerDesired> {
+    if (this.hangDesired) {
+      if (!signal) return new Promise<RunnerDesired>(() => {});
+      await new Promise<void>((_, reject) => {
+        if (signal.aborted) return reject(signal.reason);
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    }
     return structuredClone(this.desired);
   }
 }

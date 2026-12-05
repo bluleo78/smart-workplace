@@ -238,6 +238,31 @@ describe('openScreen', () => {
     expect(openScreenCount()).toBe(0);
   });
 
+  // WP-2409: Pod 조회가 던지면 「떠 있지 않다」고 하지 않고 경고 로그와 다른 안내로 끝낸다.
+  it('lookupFailureLogsAndShowsADifferentMessage', async () => {
+    log.warn.mockClear();
+    const exec = new FakeExec();
+    const socket = new FakeSocket();
+    const msg = '쿠버네티스 관리 리소스 목록 조회가 60초 안에 답하지 않았습니다';
+    await openScreen(
+      {
+        connect: async () => socket,
+        exec,
+        findAgentPod: async () => {
+          throw new Error(msg);
+        },
+        log,
+        allowInput: false,
+      },
+      { sessionId: 's-1', agentUserId: 7 },
+    );
+    expect(socket.json()).toEqual([{ type: 'status', state: 'ended', reason: 'AI 작업 공간 상태를 확인하지 못했어요 — 잠시 뒤 다시 열어 주세요' }]);
+    expect(socket.closed).toEqual({ code: 1000, reason: 'ended' });
+    expect(log.warn.mock.calls).toEqual([['작업 화면용 Pod 조회 실패', { agentUserId: 7, error: msg }]]);
+    expect(exec.runs).toEqual([]);
+    expect(openScreenCount()).toBe(0);
+  });
+
   it('explainsMissingExecPermissionFromOldChart', async () => {
     const exec = new FakeExec();
     exec.failAttach = new Error('Unexpected server response: 403');
