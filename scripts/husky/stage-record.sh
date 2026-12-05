@@ -1,0 +1,58 @@
+#!/usr/bin/env sh
+# 풀테스트 단계별 통과 기록·재개 판정 (WP-2417) — full-regression.sh 가 source 한다.
+# 풀테스트가 실패해 고친 뒤 다시 돌 때, 이미 통과한 단계(web vitest·web E2E 등)를 입력이 안 바뀌었으면 건너뛰게 한다.
+# 기록 파일은 git common dir 에 둬 모든 워크트리가 공유한다. FULL_REGRESSION_STAGES_FILE 로 바꿀 수 있다(테스트용).
+# 한 줄 = 「<pass|fail> <단계> <커밋>」. 단계별 마지막 줄이 그 단계의 현재 상태다.
+# 단계 키: typecheck · web-vitest · web-e2e · admin-e2e · api-gradle.
+# noncode.sh·gate-scope.sh 를 먼저 source 해야 한다(code_files, GATE_SCOPE_WEB_EXTRA_RE).
+# 내부 변수는 호출하는 쪽을 덮지 않게 _sr_ 로 시작한다(sh 에는 local 이 없다).
+
+STAGES_FILE="${FULL_REGRESSION_STAGES_FILE:-$(cd "$(git rev-parse --git-common-dir)" && pwd)/workplace-fullregression-stages}"
+
+# stage_record <pass|fail> <단계> <커밋> — 기록에 한 줄 덧붙인다(최근 500줄만 유지).
+# 임시 파일은 매번 새로 만들고 mv 로 바꿔 쓰다 만 파일이 남지 않게 한다. 읽기→덧붙이기→바꾸기는 한 번에 하는 연산이 아니라
+# 동시에 쓰면 한 줄이 사라질 수 있다 — 풀테스트·pre-push 는 저장소 전역 락 안에서만 쓰므로 실제로는 겹치지 않고, 줄이 사라져도
+# (더 오래된 pass 가 남을 뿐이라) 입력이 안 바뀐 단계를 다시 도는 쪽으로만 기운다.
+stage_record() {
+  _sr_tmp=$(mktemp "$STAGES_FILE.XXXXXX")
+  { cat "$STAGES_FILE" 2>/dev/null || true; echo "$1 $2 $3"; } | tail -n 500 > "$_sr_tmp"
+  mv "$_sr_tmp" "$STAGES_FILE"
+}
+
+# stage_last <단계> — 그 단계의 마지막 줄을 「<상태> <커밋>」 으로 출력한다. 기록이 없으면 빈 출력.
+stage_last() {
+  [ -f "$STAGES_FILE" ] || return 0
+  awk -v k="$1" '$2 == k { s = $1 " " $3 } END { if (s != "") print s }' "$STAGES_FILE"
+}
+
+# stage_needed <단계> <HEAD 커밋> — 그 단계가 돌아야 하면 0, 건너뛸 수 있으면 1(건너뛸 때 기준 커밋을 STAGE_SKIP_BASE 에).
+# 돌아야 하는 경우: 기록 없음 · 마지막 줄이 fail · 통과 커밋이 HEAD 의 조상이 아님 · 그 뒤 바뀐 코드 파일이 그 단계의 입력에 듦.
+# 입력 규칙은 gate-scope.sh 와 같은 결이다 — api 테스트(apps/workplace-api/src/test/)는 api-gradle 의 입력일 뿐 나머지 단계는 읽지 않는다.
+stage_needed() {
+  STAGE_SKIP_BASE=
+  _sr_last=$(stage_last "$1")
+  [ -n "$_sr_last" ] || return 0
+  [ "${_sr_last%% *}" = pass ] || return 0
+  _sr_base=${_sr_last#* }
+  # 다른 가지에서 통과한 기록은 지금 코드를 검증한 것이 아니다 — 조상일 때만 믿는다(커밋이 없어도 돈다).
+  git merge-base --is-ancestor "$_sr_base" "$2" 2>/dev/null || return 0
+  # 통과 뒤 바뀐 코드 파일. web 앱만의 입력(앱 폴더 밖)은 web 파일로 바꿔 센다.
+  _sr_files=$(code_files "$(git -c core.quotePath=false diff --name-only --no-renames "$_sr_base" "$2")")
+  _sr_files=$(printf '%s\n' "$_sr_files" | sed -E "s#${GATE_SCOPE_WEB_EXTRA_RE}.*#apps/workplace-web/(web-extra)#")
+  # api 테스트를 뺀 입력 — api-gradle 외 단계가 본다.
+  _sr_nonapi=$(printf '%s\n' "$_sr_files" | sed '/^$/d' | grep -vE '^apps/workplace-api/src/test/' || true)
+  _sr_hit=0
+  case "$1" in
+    typecheck) [ -z "$_sr_nonapi" ] || _sr_hit=1 ;;
+    web-vitest|web-e2e) printf '%s\n' "$_sr_nonapi" | grep -qvE '^(apps/workplace-admin/|$)' && _sr_hit=1 ;;
+    admin-e2e) printf '%s\n' "$_sr_nonapi" | grep -qvE '^(apps/workplace-web/|$)' && _sr_hit=1 ;;
+    api-gradle)
+      printf '%s\n' "$_sr_files" | grep -qvE '^(apps/workplace-(web|admin)/|$)' && _sr_hit=1
+      printf '%s\n' "$_sr_files" | grep -qE "$GATE_SCOPE_SHARED_RE" && _sr_hit=1
+      ;;
+    *) _sr_hit=1 ;;
+  esac
+  [ "$_sr_hit" -eq 0 ] || return 0
+  STAGE_SKIP_BASE=$_sr_base
+  return 1
+}
