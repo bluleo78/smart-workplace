@@ -1008,12 +1008,22 @@ export interface NotificationRow {
   [key: string]: unknown;
 }
 
+/**
+ * 알림 목록의 keyset 커서(WP-2390) — 직전 페이지 마지막 행의 (정렬 시각, id) — 인박스는 createdAt, 보관함은 archivedAt.
+ * 서버가 이 값 뒤부터 읽어, 페이지 사이에 새 알림이 끼어도 같은 행을 다시 주거나 건너뛰지 않는다.
+ * at 은 서버가 준 마이크로초 문자열을 그대로 되돌려 보낸다(밀리초로 자르면 같은 행이 다시 걸린다).
+ */
+export interface NotificationPageCursor {
+  at: string;
+  id: number;
+}
+
 /** 알림 도구 — 호출자 본인의 알림만 다룬다(서버가 recipientId=callerId 로 격리). */
 export interface NotificationToolClient {
-  /** 최신순 페이지. offset 으로 이어 읽는다(서버에 안 읽음 필터가 없어 unreadOnly 는 핸들러가 넘겨 가며 모은다). */
-  listNotifications(params: { limit: number; offset: number }): Promise<NotificationRow[]>;
+  /** 최신순 페이지. cursor(필요하면 offset 병기)로 이어 읽는다(서버에 안 읽음 필터가 없어 unreadOnly 는 핸들러가 넘겨 가며 모은다). */
+  listNotifications(params: { limit: number; offset: number; cursor?: NotificationPageCursor }): Promise<NotificationRow[]>;
   /** 보관함 목록(WP-1690) — 최근 보관순. 행 모양은 listNotifications 와 같다. */
-  listArchivedNotifications(params: { limit: number; offset: number }): Promise<NotificationRow[]>;
+  listArchivedNotifications(params: { limit: number; offset: number; cursor?: NotificationPageCursor }): Promise<NotificationRow[]>;
   countUnreadNotifications(): Promise<number>;
   /** 멱등 — 이미 읽었거나 남의 알림이면 서버가 0행 처리한다. */
   markNotificationRead(notificationId: number): Promise<void>;

@@ -486,6 +486,31 @@ describe('createSharedToolClient 경로 매핑', () => {
     expect(http.post).toHaveBeenCalledWith('/notifications/issues/77/read');
   });
 
+  // WP-2390: 서버 keyset 커서 — 커서가 있을 때만 cursorAt·cursorId 를 offset 과 함께 보낸다.
+  it('listNotifications: 커서가 있으면 cursorAt·cursorId 를 offset 과 함께 보낸다', async () => {
+    const { http, client } = mockHttp();
+    await client.listNotifications({ limit: 20, offset: 40, cursor: { at: '2026-12-05T01:02:03.123456Z', id: 7 } });
+    expect(http.get).toHaveBeenCalledWith('/notifications', {
+      params: { limit: 20, offset: 40, cursorAt: '2026-12-05T01:02:03.123456Z', cursorId: 7 },
+    });
+  });
+
+  it('listNotifications: 커서가 없으면 cursorAt·cursorId 를 보내지 않는다', async () => {
+    const { http, client } = mockHttp();
+    await client.listNotifications({ limit: 20, offset: 40 });
+    expect(http.get).toHaveBeenCalledWith('/notifications', { params: { limit: 20, offset: 40 } });
+  });
+
+  it('listArchivedNotifications 도 같다: 커서가 있을 때만 cursorAt·cursorId 를 보낸다', async () => {
+    const { http, client } = mockHttp();
+    await client.listArchivedNotifications({ limit: 20, offset: 40, cursor: { at: '2026-12-05T01:02:03.123456Z', id: 7 } });
+    expect(http.get).toHaveBeenCalledWith('/notifications/archived', {
+      params: { limit: 20, offset: 40, cursorAt: '2026-12-05T01:02:03.123456Z', cursorId: 7 },
+    });
+    await client.listArchivedNotifications({ limit: 20, offset: 40 });
+    expect(http.get).toHaveBeenLastCalledWith('/notifications/archived', { params: { limit: 20, offset: 40 } });
+  });
+
   it('WP-356 이슈·프로젝트 보강 경로: 워처·드라이브 링크·커스텀 필드·프로젝트 메타', async () => {
     const { http, client } = mockHttp();
     expect(await client.getIssueWatchers('WP-3')).toEqual([]);
