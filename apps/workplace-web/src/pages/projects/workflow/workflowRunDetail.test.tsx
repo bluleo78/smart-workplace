@@ -634,6 +634,50 @@ describe('실행 상세', () => {
 })
 
 // 담당 바꾸기(WP-2242) — 실행 메뉴 항목·이동 기록의 담당 변경 줄.
+// WP-2408 리뷰 후속 5: 실행 취소 요청이 도는 동안에도 조치 창은 낡은 revision 이면 닫는다 — 붙드는 것은 취소 창뿐이다.
+describe('실행 상세 — 취소 요청 중 다른 창', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('recoverDialog_closesOnRevisionChange_evenWhileCancelPending', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let body: object = detail('SUSPENDED', { status: 'BLOCKED', error: 'x' })
+    const { user, gets, queryClient } = setup(() => body)
+    await user.click(await screen.findByRole('button', { name: '조치 고르기' }))
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    // 같은 이슈의 실행 취소 요청이 끝나지 않고 도는 중
+    void queryClient
+      .getMutationCache()
+      .build(queryClient, { mutationKey: ['issue-workflow-recover', 70, 'cancel'], mutationFn: () => new Promise(() => {}) })
+      .execute(undefined)
+    await waitFor(() => expect(queryClient.isMutating()).toBe(1))
+    body = detail('SUSPENDED', { status: 'BLOCKED', error: 'x' }, { revision: 4 })
+    const before = gets.detail
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(gets.detail).toBeGreaterThan(before))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('recoverDialog_staysOpenWhileItsOwnRequestPending', async () => {
+    // 리뷰 후속 반영 리뷰: 조치 창 자신의 요청이 도는 동안에는 실행이 움직여도 그 창을 닫지 않는다(결과 알림·오류가 사라지지 않게).
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let body: object = detail('SUSPENDED', { status: 'BLOCKED', error: 'x' })
+    const { user, gets, queryClient } = setup(() => body)
+    await user.click(await screen.findByRole('button', { name: '조치 고르기' }))
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    void queryClient
+      .getMutationCache()
+      .build(queryClient, { mutationKey: ['issue-workflow-recover', 70, 'recover'], mutationFn: () => new Promise(() => {}) })
+      .execute(undefined)
+    await waitFor(() => expect(queryClient.isMutating()).toBe(1))
+    body = detail('SUSPENDED', { status: 'BLOCKED', error: 'x' }, { revision: 4 })
+    const before = gets.detail
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(gets.detail).toBeGreaterThan(before))
+    await new Promise((r) => setTimeout(r, 300))
+    expect(screen.getByRole('dialog')).toBeVisible()
+  })
+})
+
 describe('실행 상세 — 담당 바꾸기', () => {
   const roleModel = () => { const m = mkModel(); return { ...m, nodes: m.nodes.map((n) => (n.key === 'b' ? { ...n, roleKey: 'dev' } : n)) } }
   const withRole = (status: string, events: unknown[] = []) => ({ ...detail(status), events, model: roleModel() })

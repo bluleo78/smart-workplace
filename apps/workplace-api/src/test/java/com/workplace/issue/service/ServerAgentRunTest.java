@@ -141,6 +141,36 @@ class ServerAgentRunTest extends IntegrationTestBase {
     assertThat(activeWork().get(AGENT_WORK.STATE)).isEqualTo("WORKING");
   }
 
+  // WP-2408 리뷰 후속: 노드 깨우기 표지(workflowRunId)는 JSON 으로 받아 실행 행에 남긴다 — 없는(취소되지 않은) 실행 id 면 보고를 그대로
+  // 받는다.
+  @Test
+  void 워크플로우_실행_id를_받아_실행_행에_남기고_취소되지_않았으면_그대로_받는다() throws Exception {
+    String runId = UUID.randomUUID().toString();
+    Map<String, Object> body = new HashMap<>();
+    body.put("phase", "STARTED");
+    body.put("ok", true);
+    body.put("runId", runId);
+    body.put("workflowRunId", 987654321L);
+    mvc.perform(
+            post(path())
+                .header("Authorization", "Internal " + INTERNAL_TOKEN)
+                .header("X-On-Behalf-Of", String.valueOf(agent))
+                .header("X-On-Behalf-Of-Tenant", "1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(om.writeValueAsString(body)))
+        .andExpect(status().isNoContent());
+    TenantContext.set(1L);
+
+    assertThat(serverRunRows()).isEqualTo(1);
+    assertThat(
+            dsl.select(AGENT_SERVER_RUN.WORKFLOW_RUN_ID)
+                .from(AGENT_SERVER_RUN)
+                .where(AGENT_SERVER_RUN.RUN_ID.eq(UUID.fromString(runId)))
+                .fetchSingle(AGENT_SERVER_RUN.WORKFLOW_RUN_ID))
+        .isEqualTo(987654321L);
+    assertThat(activeWork().get(AGENT_WORK.STATE)).isEqualTo("WORKING");
+  }
+
   /** 이슈의 도는(끝남 표시가 없는) 실행 행 수 — 끝난 실행은 늦은 STARTED 를 막으려고 끝남을 표시해 남긴다. */
   private int serverRunRows() {
     return dsl.fetchCount(

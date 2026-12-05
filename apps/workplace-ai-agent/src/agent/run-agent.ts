@@ -53,10 +53,16 @@ export async function runAgent(
   // WP-1986: 이 실행의 id — 시작·끝 보고 모두에 실어, API 가 같은 AI 의 다른 실행(다음 노드의 새 실행·이슈 댓글로 깨어난 실행)이 아직 도는 동안 이 실행의 끝으로
   // 작업을 「이동 없이 끝남」으로 내리지 않게 한다. 이슈 이벤트 실행은 줄 세우지 않아 같은 AI 의 실행이 겹칠 수 있다.
   const runId = randomUUID();
+  // WP-2408: 워크플로우 노드 깨우기면 깨운 워크플로우 실행 id 를 함께 싣는다 — 실행이 취소되면 API 가 이 실행의 늦은 보고를 버린다.
+  const workflowRunId = isWorkflowNodeWake(envelope) ? envelope.payload.workflow.runId : undefined;
   const report = async (body: RunReport) => {
     if (!tracked) return;
     try {
-      await deps.client.reportAgentRun(agentId, issueId, { ...body, runId });
+      await deps.client.reportAgentRun(agentId, issueId, {
+        ...body,
+        runId,
+        ...(workflowRunId !== undefined ? { workflowRunId } : {}),
+      });
     } catch (e) {
       console.error('[run-agent] 실행 보고 실패', {
         issueKey,

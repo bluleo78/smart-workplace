@@ -1030,8 +1030,9 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
     long wf = publish(yaml(bot, agent("INTERNAL")));
     long issue = issue(lead);
     ok(startReq(issue, wf), pm);
+    long wfRun = latestRunId(issue);
     String old = newRun();
-    serverRun(bot, issue, "STARTED", true, null, old);
+    serverRun(bot, issue, "STARTED", true, null, old, wfRun);
     assertThat(activeStates(issue, bot)).containsExactly("WORKING");
 
     ok(
@@ -1042,13 +1043,13 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
     assertThat(allStates(issue, bot)).containsExactly("CANCELED");
 
     // 취소 전에 돌던 실행이 뒤늦게 실패로 끝나도 차단 행을 새로 만들지 않는다(취소가 그 실행을 이미 끝냈다).
-    serverRun(bot, issue, "FINISHED", false, "취소 전 실행의 실패", old);
+    serverRun(bot, issue, "FINISHED", false, "취소 전 실행의 실패", old, wfRun);
     assertThat(activeStates(issue, bot)).isEmpty();
     assertThat(allStates(issue, bot)).containsExactly("CANCELED");
 
     // 다시 시작한 실행은 그 실패로 멈추지 않는다 — 같은 실행의 끝이 또 와도 버린다.
     ok(startReq(issue, wf), pm);
-    serverRun(bot, issue, "FINISHED", false, "취소 전 실행의 실패", old);
+    serverRun(bot, issue, "FINISHED", false, "취소 전 실행의 실패", old, wfRun);
     assertThat(
             dsl.select(WORKFLOW_RUN.STATUS)
                 .from(WORKFLOW_RUN)
@@ -1066,8 +1067,9 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
     long wf = publish(yaml(bot, agent("INTERNAL")));
     long issue = issue(lead);
     ok(startReq(issue, wf), pm);
+    long wfRun = latestRunId(issue);
     String old = newRun();
-    serverRun(bot, issue, "STARTED", true, null, old);
+    serverRun(bot, issue, "STARTED", true, null, old, wfRun);
     ok(move(issue, "work", "ask", "어느 쪽으로 할까요?", 0, "k-wait"), pm);
     assertThat(runStatus(issue)).isEqualTo("WAITING");
 
@@ -1077,9 +1079,75 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
         pm);
     assertThat(runStatus(issue)).isEqualTo("CANCELED");
 
-    serverRun(bot, issue, "FINISHED", false, "취소 전 실행의 실패", old);
+    serverRun(bot, issue, "FINISHED", false, "취소 전 실행의 실패", old, wfRun);
     assertThat(activeStates(issue, bot)).isEmpty();
     assertThat(allStates(issue, bot)).doesNotContain("BLOCKED");
+  }
+
+  @Test
+  @DisplayName(
+      "깨운 뒤 STARTED 가 오기 전에 실행을 취소하면 늦게 온 STARTED·실패 끝이 작업 중·차단 행을 만들지 않는다 (WP-2408 리뷰 후속 1)")
+  void cancelRunningRun_dropsStartedThatArrivesAfterCancel() {
+    long bot = agent("INTERNAL");
+    long wf = publish(yaml(bot, agent("INTERNAL")));
+    long issue = issue(lead);
+    ok(startReq(issue, wf), pm);
+    long wfRun = latestRunId(issue);
+
+    ok(
+        post(API + "/issues/" + issue + "/workflow/recover")
+            .content(json("action", "CANCEL", "expectedRevision", runRevision(issue))),
+        pm);
+    assertThat(runStatus(issue)).isEqualTo("CANCELED");
+
+    // 취소 전에 깨운 실행의 STARTED·FINISHED 가 취소 뒤에야 도착한다.
+    String late = newRun();
+    serverRun(bot, issue, "STARTED", true, null, late, wfRun);
+    assertThat(activeStates(issue, bot)).isEmpty();
+    serverRun(bot, issue, "FINISHED", false, "취소 전에 깨운 실행의 실패", late, wfRun);
+    assertThat(activeStates(issue, bot)).isEmpty();
+    assertThat(allStates(issue, bot)).doesNotContain("BLOCKED", "WORKING");
+  }
+
+  @Test
+  @DisplayName("실행 취소는 그 워크플로우 실행이 깨운 서버 실행만 끝내고 댓글·챗으로 깨운 실행은 그대로 둔다 (WP-2408 리뷰 후속 2)")
+  void cancelRunningRun_keepsServerRunsNotWokenByTheRun() {
+    long bot = agent("INTERNAL");
+    long wf = publish(yaml(bot, agent("INTERNAL")));
+    long issue = issue(lead);
+    ok(startReq(issue, wf), pm);
+    long wfRun = latestRunId(issue);
+    String nodeRun = newRun();
+    String commentRun = newRun();
+    serverRun(bot, issue, "STARTED", true, null, nodeRun, wfRun);
+    serverRun(bot, issue, "STARTED", true, null, commentRun);
+
+    ok(
+        post(API + "/issues/" + issue + "/workflow/recover")
+            .content(json("action", "CANCEL", "expectedRevision", runRevision(issue))),
+        pm);
+
+    assertThat(serverRunFinished(issue, bot, nodeRun)).isTrue();
+    assertThat(serverRunFinished(issue, bot, commentRun)).isFalse();
+  }
+
+  @Test
+  @DisplayName("다른 이슈의 취소된 실행 id 가 실린 보고는 버리지 않는다 (WP-2408 리뷰 후속)")
+  void canceledRunOfAnotherIssue_doesNotDropReport() {
+    long bot = agent("INTERNAL");
+    long wf = publish(yaml(bot, agent("INTERNAL")));
+    long other = issue(lead);
+    ok(startReq(other, wf), pm);
+    long otherRun = latestRunId(other);
+    ok(
+        post(API + "/issues/" + other + "/workflow/recover")
+            .content(json("action", "CANCEL", "expectedRevision", runRevision(other))),
+        pm);
+    long issue = issue(lead);
+    ok(startReq(issue, wf), pm);
+
+    serverRun(bot, issue, "STARTED", true, null, newRun(), otherRun);
+    assertThat(activeStates(issue, bot)).containsExactly("WORKING");
   }
 
   @Test
@@ -2101,11 +2169,46 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
     serverRun(agentId, issue, phase, ok, note, null);
   }
 
-  /** 실행 id 를 실은 실행 보고(WP-1986 — 지금 ai-agent 의 모양). */
+  /** 실행 id 를 실은 실행 보고(WP-1986 — 댓글·챗으로 깨운 실행의 모양). */
   private void serverRun(
       long agentId, long issue, String phase, boolean ok, String note, String runId) {
-    serverAgentRunService.report(agentId, issue, new ServerAgentRunReport(phase, ok, note, runId));
+    serverRun(agentId, issue, phase, ok, note, runId, null);
+  }
+
+  /** 워크플로우 노드 깨우기 표지(깨운 실행 id)까지 실은 실행 보고(WP-2408 — 노드 깨우기 실행의 모양). */
+  private void serverRun(
+      long agentId,
+      long issue,
+      String phase,
+      boolean ok,
+      String note,
+      String runId,
+      Long workflowRunId) {
+    serverAgentRunService.report(
+        agentId, issue, new ServerAgentRunReport(phase, ok, note, runId, workflowRunId));
     TenantContext.set(1L);
+  }
+
+  /** 그 이슈의 가장 최근 워크플로우 실행 id. */
+  private long latestRunId(long issue) {
+    return dsl.select(WORKFLOW_RUN.ID)
+        .from(WORKFLOW_RUN)
+        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+        .orderBy(WORKFLOW_RUN.ID.desc())
+        .limit(1)
+        .fetchSingle(WORKFLOW_RUN.ID);
+  }
+
+  /** 서버 실행 행이 끝남으로 표시됐는지. */
+  private boolean serverRunFinished(long issue, long agentId, String runId) {
+    return dsl.fetchExists(
+        AGENT_SERVER_RUN,
+        AGENT_SERVER_RUN
+            .ISSUE_ID
+            .eq(issue)
+            .and(AGENT_SERVER_RUN.AGENT_ID.eq(agentId))
+            .and(AGENT_SERVER_RUN.RUN_ID.eq(UUID.fromString(runId)))
+            .and(AGENT_SERVER_RUN.FINISHED_AT.isNotNull()));
   }
 
   /** 실행 id 하나(ai-agent 가 실행마다 만드는 UUID 문자열). */

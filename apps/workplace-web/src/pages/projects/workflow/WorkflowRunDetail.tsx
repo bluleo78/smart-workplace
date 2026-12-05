@@ -18,7 +18,7 @@ import { actionRequiredTitle, issueChatPath } from '@/lib/agentWork'
 import { isNotFoundError } from '@/lib/api-error'
 import { issuePath } from '@/lib/appUrl'
 import { formatDateTimeMinute } from '@/lib/formatters'
-import { canCancelRunningStatus, canReassignStatus, isAskWaitingState, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT, UNRESPONSIVE_LABEL, useIssueWorkflow, useRecoverPending } from '@/lib/workflow'
+import { canCancelRunningStatus, canReassignStatus, isAskWaitingState, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT, UNRESPONSIVE_LABEL, useIssueWorkflow, useRecoverRequestPending } from '@/lib/workflow'
 import {
   isRunActive,
   latestUnresponsiveForVisit,
@@ -138,17 +138,17 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
     && detail.model.nodes.find((n) => n.key === detail.run.currentNode)?.roleKey != null
   // 실행 취소 — 관리자만, 진행 중(RUNNING·WAITING) 실행에서만(WP-2408). 멈춘 실행은 조치 창이 맡는다.
   const canCancel = detail != null && canManage && canCancelRunningStatus(detail.run.status)
-  // 이 실행 이슈의 조치·취소 요청이 도는 중이면 창을 저절로 닫지 않는다 — 결과 알림·오류가 사라지지 않게(WP-2408 리뷰).
-  const recoverPending = useRecoverPending(detail?.run.issueId)
+  // 창마다 자기 요청이 도는 동안에는 그 창만 저절로 닫지 않는다 — 결과 알림·오류가 사라지지 않게(WP-2408 리뷰). 다른 창의 요청은 붙들지 않는다(리뷰 후속 5).
+  const cancelPending = useRecoverRequestPending(detail?.run.issueId, 'cancel')
+  const recoverDialogPending = useRecoverRequestPending(detail?.run.issueId, 'recover')
   useEffect(() => {
-    if (recoverPending) return
     // 실행이 움직였나(열 때 고정한 revision 이 지금과 다름) — 움직였거나 더는 할 수 없으면 창을 닫는다
-    const openMoved = openRevision !== null && openRevision !== runRevision
+    const openMoved = !recoverDialogPending && openRevision !== null && openRevision !== runRevision
     const reassignMoved = reassignRevision !== null && reassignRevision !== runRevision
-    const staleOpen = openRevision !== null && (!canAct || openMoved)
+    const staleOpen = !recoverDialogPending && openRevision !== null && (!canAct || openMoved)
     const staleReassign = reassignRevision !== null && (!canReassign || reassignMoved)
-    const cancelMoved = cancelRevision !== null && cancelRevision !== runRevision
-    const staleCancel = cancelRevision !== null && (!canCancel || cancelMoved)
+    const cancelMoved = !cancelPending && cancelRevision !== null && cancelRevision !== runRevision
+    const staleCancel = !cancelPending && cancelRevision !== null && (!canCancel || cancelMoved)
     if (!staleOpen && !staleReassign && !staleCancel) return
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 바깥(서버 재조회)에서 바뀐 실행에 맞춰 열린 창을 닫는 동기화다
     if (staleOpen) setOpenRevision(null)
@@ -156,7 +156,7 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
     if (staleCancel) setCancelRevision(null)
     // 실행이 움직였을 때(revision 바뀜)만 알린다 — 보는 사람의 권한만 바뀐 것은 실행이 진행된 게 아니라 조용히 닫는다(리뷰 후속).
     if (openMoved || reassignMoved || cancelMoved) toast.info('실행이 다른 곳에서 진행돼 창을 닫았습니다')
-  }, [openRevision, reassignRevision, cancelRevision, runRevision, canAct, canReassign, canCancel, recoverPending])
+  }, [openRevision, reassignRevision, cancelRevision, runRevision, canAct, canReassign, canCancel, cancelPending, recoverDialogPending])
 
   // 오류 화면은 보여 줄 상세가 없거나 실행이 없어졌을(404) 때만 — 이미 보이는 상세는 30초 배경 재조회 한 번이 실패해도
   // 그대로 둔다(열린 조치 창·입력을 잃지 않게, WP-2286).
@@ -249,7 +249,7 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
           />
         )}
         {/* 요청 중에는 재조회로 상태가 바뀌어도 창을 내리지 않는다 — 결과·오류를 창과 함께 보이게(WP-2408 리뷰). */}
-        {(canCancel || recoverPending) && (
+        {(canCancel || cancelPending) && (
           <CancelRunDialog
             open={cancelRevision !== null} onOpenChange={(o) => { if (!o) setCancelRevision(null) }}
             issueId={run.issueId} projectKey={projectKey} revision={cancelRevision ?? run.revision} onDone={() => {

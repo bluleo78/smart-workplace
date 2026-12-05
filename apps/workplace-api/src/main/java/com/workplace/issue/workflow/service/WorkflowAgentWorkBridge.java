@@ -885,8 +885,8 @@ public class WorkflowAgentWorkBridge {
   }
 
   /**
-   * 조치 CANCEL 로 끝난 실행의 AI 작업을 거둔다(설계 §5-5). 진행 중 실행 취소(WP-2408)는 AI 가 아직 일하는 중일 수 있어, 그 실행을 거친 모든
-   * AI (질문하고 사람 단계를 기다리는 AI 포함)의 도는 서버 실행을 끝난 것으로 표시한다 — 그 실행의 늦은 끝(실패 포함)은 {@link
+   * 조치 CANCEL 로 끝난 실행의 AI 작업을 거둔다(설계 §5-5). 진행 중 실행 취소(WP-2408)는 AI 가 아직 일하는 중일 수 있어, 이 실행이 깨운 서버
+   * 실행(질문하고 사람 단계를 기다리는 AI 의 것 포함)을 끝난 것으로 표시한다 — 그 실행의 늦은 끝(실패 포함)은 {@link
    * com.workplace.issue.service.ServerAgentRunService} 가 버려, 취소 뒤 다시 시작한 실행의 노드를 멈추거나 미룬 실패로 남지
    * 않는다. 지금 노드 담당 AI 의 진행 행은 {@link #handOffNodeAgents} 로 미룬 실패를 비우고 CANCELED 로 닫는다 — 지금 방문을 찾지 못한
    * 실행은 마지막 방문의 담당으로 본다. 질문 대기(INPUT_REQUIRED) 행은 실행 종료 이벤트({@link #onRunEnded})가 닫는다. 이슈 닫힘과 달리
@@ -896,17 +896,25 @@ public class WorkflowAgentWorkBridge {
    */
   void cancelRunAgents(long issueId, long runId, List<Long> nodeAssigneeIds) {
     List<NodeRunRow> visits = runRepository.findNodeRuns(runId);
-    Set<Long> visitors = new LinkedHashSet<>();
-    for (NodeRunRow visit : visits) {
-      visitors.addAll(visit.assigneeIds());
-    }
-    // 사람의 실행 행은 없으므로 방문 담당 전부를 그대로 넘긴다.
-    serverRunRepository.finishLiveRuns(issueId, visitors);
+    // 이 워크플로우 실행이 깨운 서버 실행만 끝내고 그 몫의 미룬 실패를 비운다 — 댓글·챗으로 깨운 실행의 끝 보고·미룬 실패는 그대로 둔다.
+    serverRunRepository.finishLiveRuns(issueId, runId);
     List<Long> current =
         nodeAssigneeIds != null
             ? nodeAssigneeIds
             : visits.isEmpty() ? List.of() : visits.getLast().assigneeIds();
     handOffNodeAgents(issueId, current);
+  }
+
+  /**
+   * 그 워크플로우 실행이 취소됐는지(WP-2408) — 서버 AI 실행 보고가 실은 노드 깨우기 표지로, 취소된 실행이 깨운 실행의 늦은 STARTED·FINISHED 를
+   * 버리는 데 쓴다. 없는 실행(다른 테넌트·지워짐)이나 다른 이슈의 실행(잘못 실린 표지)은 false — 남의 취소로 이 이슈의 보고를 버리지 않게.
+   */
+  public boolean isRunCanceled(long workflowRunId, long issueId) {
+    return runRepository
+        .findRun(workflowRunId)
+        .filter(r -> r.issueId() == issueId)
+        .map(r -> RunState.CANCELED.equals(r.status()))
+        .orElse(false);
   }
 
   /** 담당 중 AI 의 진행 중 작업을 모두 지정 상태로 바꾼다(노드 떠남·조치 취소가 같이 쓴다). 담당이 없으면 아무것도 하지 않는다. */

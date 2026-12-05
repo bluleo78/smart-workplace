@@ -138,6 +138,24 @@ public class AgentServerRunRecord extends UpdatableRecordImpl<AgentServerRunReco
         return (String) get(6);
     }
 
+    /**
+     * Setter for <code>public.agent_server_run.workflow_run_id</code>. 이 서버 실행을
+     * 깨운 워크플로우 실행 id(노드 깨우기 표지) — 댓글·챗·일반 담당 지정으로 깨운 실행과 옛 ai-agent 의 보고는 null.
+     * 진행 중 실행 취소가 이 값으로 그 실행 몫만 끝낸다
+     */
+    public void setWorkflowRunId(Long value) {
+        set(7, value);
+    }
+
+    /**
+     * Getter for <code>public.agent_server_run.workflow_run_id</code>. 이 서버 실행을
+     * 깨운 워크플로우 실행 id(노드 깨우기 표지) — 댓글·챗·일반 담당 지정으로 깨운 실행과 옛 ai-agent 의 보고는 null.
+     * 진행 중 실행 취소가 이 값으로 그 실행 몫만 끝낸다
+     */
+    public Long getWorkflowRunId() {
+        return (Long) get(7);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -161,7 +179,7 @@ public class AgentServerRunRecord extends UpdatableRecordImpl<AgentServerRunReco
     /**
      * Create a detached, initialised AgentServerRunRecord
      */
-    public AgentServerRunRecord(Long tenantId, Long issueId, Long agentId, UUID runId, OffsetDateTime startedAt, OffsetDateTime finishedAt, String failedNote) {
+    public AgentServerRunRecord(Long tenantId, Long issueId, Long agentId, UUID runId, OffsetDateTime startedAt, OffsetDateTime finishedAt, String failedNote, Long workflowRunId) {
         super(AgentServerRun.AGENT_SERVER_RUN);
 
         setTenantId(tenantId);
@@ -171,6 +189,7 @@ public class AgentServerRunRecord extends UpdatableRecordImpl<AgentServerRunReco
         setStartedAt(startedAt);
         setFinishedAt(finishedAt);
         setFailedNote(failedNote);
+        setWorkflowRunId(workflowRunId);
         resetTouchedOnNotNull();
     }
 }

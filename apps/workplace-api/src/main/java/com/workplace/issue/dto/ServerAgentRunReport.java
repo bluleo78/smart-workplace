@@ -11,8 +11,11 @@ import java.util.UUID;
  * @param note FINISHED 이고 ok 가 아닐 때의 실패 사유(짧은 한 줄, 길면 서버가 자른다)
  * @param runId ai-agent 가 실행마다 만든 id(UUID 문자열, WP-1986) — STARTED·FINISHED 에 같은 값이 실려, 끝 보고가 어느 실행의
  *     것인지 가른다. 옛 ai-agent 는 보내지 않으므로 없어도(null) 받는다. 형식이 틀리면 없는 것으로 본다({@link #runUuid()})
+ * @param workflowRunId 이 실행을 깨운 워크플로우 실행 id(노드 깨우기 표지, WP-2408) — 워크플로우 노드 깨우기에서만 싣는다. 서버는 이것으로 취소된
+ *     워크플로우 실행의 늦은 보고를 버리고, 실행 취소 때 그 실행 몫의 서버 실행만 끝낸다. 댓글·챗 깨우기와 옛 ai-agent 는 null
  */
-public record ServerAgentRunReport(String phase, boolean ok, String note, String runId) {
+public record ServerAgentRunReport(
+    String phase, boolean ok, String note, String runId, Long workflowRunId) {
 
   public static final String STARTED = "STARTED";
   public static final String FINISHED = "FINISHED";
