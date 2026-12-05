@@ -383,6 +383,86 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("managed AI 가 이 이슈의 하위 키만 들고 있으면 다른 일로 세지 않아 PICKUP 으로 멈춘다 (WP-2410)")
+  void managedHoldsOnlyDescendantKey_notBusy() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    long child = createIssue();
+    long grandChild = createIssue();
+    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, issue).where(ISSUE.ID.eq(child)).execute();
+    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, child).where(ISSUE.ID.eq(grandChild)).execute();
+    agentConnectionRepository.touch(List.of(bot));
+    manage(bot, issueKeyOf(grandChild));
+
+    runDue(entered.plus(Duration.ofMinutes(31)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    JsonNode p = events(issue).getFirst();
+    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
+    assertThat(p.get("thresholdMinutes").asLong()).isEqualTo(30);
+    assertThat(p.get("message").asString())
+        .doesNotContain("다른 일")
+        .doesNotContain(issueKeyOf(grandChild));
+    assertThat(p.get("agents").get(0).get("busyKeys").size()).isZero();
+  }
+
+  @Test
+  @DisplayName("managed AI 가 이 이슈 키와 하위 키를 함께 들고 있어도 하위 키를 다른 일로 세지 않는다 (WP-2410)")
+  void managedHoldsThisAndDescendantKey_notBusy() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    long child = createIssue();
+    long grandChild = createIssue();
+    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, issue).where(ISSUE.ID.eq(child)).execute();
+    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, child).where(ISSUE.ID.eq(grandChild)).execute();
+    agentConnectionRepository.touch(List.of(bot));
+    manage(bot, issueKeyOf(issue), issueKeyOf(child), issueKeyOf(grandChild));
+
+    runDue(entered.plus(Duration.ofMinutes(31)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    JsonNode p = events(issue).getFirst();
+    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
+    assertThat(p.get("thresholdMinutes").asLong()).isEqualTo(30);
+    assertThat(p.get("message").asString())
+        .doesNotContain("다른 일")
+        .doesNotContain(issueKeyOf(child))
+        .doesNotContain(issueKeyOf(grandChild));
+    assertThat(p.get("agents").get(0).get("busyKeys").size()).isZero();
+  }
+
+  @Test
+  @DisplayName("managed AI 가 하위 키와 무관한 키를 함께 들고 있으면 무관한 키만 다른 일로 센다 (WP-2410)")
+  void managedHoldsDescendantAndUnrelatedKey_busyByUnrelatedOnly() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    long child = createIssue();
+    long unrelated = createIssue();
+    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, issue).where(ISSUE.ID.eq(child)).execute();
+    agentConnectionRepository.touch(List.of(bot));
+    manage(bot, issueKeyOf(child), issueKeyOf(unrelated));
+
+    // 다른 일을 들고 있어 30분에는 멈추지 않는다.
+    runDue(entered.plus(Duration.ofMinutes(31)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(events(issue)).isEmpty();
+
+    runDue(entered.plus(Duration.ofHours(3).plusMinutes(1)));
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    JsonNode p = events(issue).getFirst();
+    assertThat(p.get("rule").asString()).isEqualTo("PICKUP_BUSY");
+    assertThat(visit(issue, "work").getError())
+        .contains("다른 일(" + issueKeyOf(unrelated) + ") 중이라")
+        .doesNotContain(issueKeyOf(child));
+    JsonNode busy = p.get("agents").get(0).get("busyKeys");
+    assertThat(busy.size()).isEqualTo(1);
+    assertThat(busy.get(0).asString()).isEqualTo(issueKeyOf(unrelated));
+  }
+
+  @Test
   @DisplayName("행의 heartbeat_at 이 최근이면 마지막 소식으로 세어 SILENCE 로 멈추지 않는다 (WP-2352)")
   void heartbeat_countsAsNews() {
     long bot = agent("EXTERNAL");
@@ -515,16 +595,24 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
         .execute();
   }
 
-  /** bot 을 managed(실행 설정 행 + 들고 있는 키)·이 이슈 WORKING(갱신 시각 = entered)으로 만든다. */
-  private void holdKeys(long bot, long issue, Instant entered, String heldKey) {
+  /**
+   * bot 을 managed 로 만든다(실행 설정 행, 첫 키 = AGENT_ISSUE_KEY, 전부 = AGENT_ISSUE_KEYS) — agent_work 행은 건드리지
+   * 않는다.
+   */
+  private void manage(long bot, String... heldKeys) {
     dsl.insertInto(AGENT_RUNTIME_SETTING)
         .set(AGENT_RUNTIME_SETTING.AGENT_USER_ID, bot)
         .set(AGENT_RUNTIME_SETTING.TEMPLATE_NAME, "claude-code")
         .set(AGENT_RUNTIME_SETTING.TEMPLATE_VERSION, "1")
         // 단일 키 칸과 첫 키가 같아야 배열을 믿는다(visibleIssueKeys 규칙).
-        .set(AGENT_RUNTIME_SETTING.AGENT_ISSUE_KEY, heldKey)
-        .set(AGENT_RUNTIME_SETTING.AGENT_ISSUE_KEYS, new String[] {heldKey})
+        .set(AGENT_RUNTIME_SETTING.AGENT_ISSUE_KEY, heldKeys[0])
+        .set(AGENT_RUNTIME_SETTING.AGENT_ISSUE_KEYS, heldKeys)
         .execute();
+  }
+
+  /** bot 을 managed(실행 설정 행 + 들고 있는 키)·이 이슈 WORKING(갱신 시각 = entered)으로 만든다. */
+  private void holdKeys(long bot, long issue, Instant entered, String heldKey) {
+    manage(bot, heldKey);
     dsl.update(AGENT_WORK)
         .set(AGENT_WORK.STATE, "WORKING")
         .set(AGENT_WORK.UPDATED_AT, entered.atOffset(ZoneOffset.UTC))
