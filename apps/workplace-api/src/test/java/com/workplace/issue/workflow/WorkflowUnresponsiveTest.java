@@ -22,6 +22,7 @@ import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.service.IssueClock;
+import com.workplace.issue.workflow.service.WorkflowAgentWorkBridge;
 import com.workplace.issue.workflow.service.WorkflowTimerService;
 import com.workplace.issue.workflow.service.WorkflowUnresponsiveService;
 import com.workplace.jooq.tables.records.NodeRunRecord;
@@ -81,6 +82,9 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
 
   /** 잠근 뒤 다시 읽기 전에 방문을 옮기는 시험용 스파이. */
   @MockitoSpyBean IssueRepository issueRepository;
+
+  /** 멈춤 쓰기를 끝낸 직후(알림 이벤트 발행 직전)에 테넌트 문맥을 비우는 시험용 스파이(WP-2427). */
+  @MockitoSpyBean WorkflowAgentWorkBridge bridge;
 
   /** 프로젝트 OWNER(관리자). */
   private long pm;
@@ -715,6 +719,34 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   private int runDue(Instant now) {
     doReturn(now).when(issueClock).now();
     return unresponsiveService.runDue(now);
+  }
+
+  @Test
+  @DisplayName("테넌트 없는 스레드에서도 반응 없음 멈춤은 남고 알림 이벤트만 건너뛴다(WP-2427)")
+  void suspend_withoutTenantContext_keepsSuspensionAndSkipsNotification() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    // 멈춤 쓰기(실제 호출)가 끝난 뒤 테넌트 문맥만 비운다 — 트랜잭션은 이미 테넌트 GUC 를 넣어 열려 있다.
+    doAnswer(
+            inv -> {
+              Object result = inv.callRealMethod();
+              TenantContext.clear();
+              return result;
+            })
+        .when(bridge)
+        .suspendVisit(any(), any(), any(), any(), any(), any(), any());
+
+    try {
+      assertThat(runDue(entered.plus(Duration.ofMinutes(31)))).isGreaterThanOrEqualTo(1);
+    } finally {
+      TenantContext.set(1L);
+    }
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(visit(issue, "work").getStatus()).isEqualTo("FAILED");
+    assertThat(events(issue)).hasSize(1);
+    assertThat(recipients(issue)).isEmpty();
   }
 
   /** 실행(상태는 사람 노드면 WAITING)·방문·이벤트·알림이 그대로인지. */

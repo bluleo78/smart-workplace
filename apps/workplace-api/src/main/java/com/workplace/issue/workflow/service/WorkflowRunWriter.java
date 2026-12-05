@@ -1,6 +1,5 @@
 package com.workplace.issue.workflow.service;
 
-import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.PersonNames;
 import com.workplace.issue.dto.CreateCommentRequest;
 import com.workplace.issue.dto.IssueRow;
@@ -440,8 +439,6 @@ class WorkflowRunWriter {
         forward.merge(r.nodeKey(), 1, Integer::sum);
       }
     }
-    long tenantId = TenantContext.get();
-
     if (e.startKey() != null) {
       passAuto(e, e.startKey(), visits, forward, false);
     }
@@ -476,8 +473,9 @@ class WorkflowRunWriter {
       runRepository.insertClosedNodeRun(
           e.runId(), stop, visitNo, NODE_COMPLETED, List.of(), List.of(), viaReturn, null, e.now());
       event(e, RUN_COMPLETED, map("node", stop), null);
-      publisher.publishEvent(
-          new WorkflowRunEnded(tenantId, e.runId(), e.issueId(), RunState.COMPLETED));
+      TenantEvents.publishIfTenant(
+          publisher,
+          tenantId -> new WorkflowRunEnded(tenantId, e.runId(), e.issueId(), RunState.COMPLETED));
       return;
     }
     runRepository.insertNodeRun(
@@ -510,8 +508,9 @@ class WorkflowRunWriter {
 
   /** 담당 바꾸기로 새로 들어온 사람 노드 담당에게 ASSIGNED 알림을 커밋 뒤에 내도록 도메인 이벤트를 낸다(WP-2242). */
   void assigneesChanged(long issueId, List<Long> recipientIds, Long actorId) {
-    publisher.publishEvent(
-        new WorkflowAssigneesChanged(TenantContext.get(), issueId, recipientIds, actorId));
+    TenantEvents.publishIfTenant(
+        publisher,
+        tenantId -> new WorkflowAssigneesChanged(tenantId, issueId, recipientIds, actorId));
   }
 
   /**
@@ -533,18 +532,20 @@ class WorkflowRunWriter {
       Set<Long> notifiedIds,
       boolean turnNotice,
       boolean actorMoved) {
-    publisher.publishEvent(
-        new WorkflowNodeEntered(
-            TenantContext.get(),
-            runId,
-            issueId,
-            nodeKey,
-            nodeType,
-            assigneeIds,
-            actorId,
-            notifiedIds,
-            turnNotice,
-            actorMoved));
+    TenantEvents.publishIfTenant(
+        publisher,
+        tenantId ->
+            new WorkflowNodeEntered(
+                tenantId,
+                runId,
+                issueId,
+                nodeKey,
+                nodeType,
+                assigneeIds,
+                actorId,
+                notifiedIds,
+                turnNotice,
+                actorMoved));
   }
 
   /** 머물지 않는 자동 노드(start·decision) 방문 — COMPLETED 로 들어가고 바로 나온다. */
@@ -675,9 +676,11 @@ class WorkflowRunWriter {
         VISIT_LIMIT,
         map("node", node.key(), "visits", count, "maxVisits", node.maxVisits()),
         eventActorId);
-    publisher.publishEvent(
-        new WorkflowVisitLimitReached(
-            TenantContext.get(), e.runId(), e.issueId(), node.key(), count, e.actorId()));
+    TenantEvents.publishIfTenant(
+        publisher,
+        tenantId ->
+            new WorkflowVisitLimitReached(
+                tenantId, e.runId(), e.issueId(), node.key(), count, e.actorId()));
   }
 
   /** 실행 이벤트 한 줄. */

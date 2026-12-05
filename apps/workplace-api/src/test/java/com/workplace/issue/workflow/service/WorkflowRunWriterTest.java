@@ -5,12 +5,17 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.outbound.IssueChangeNotifier;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowAssigneesChanged;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeEntered;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowRunEnded;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowVisitLimitReached;
 import com.workplace.issue.service.IssueAssigneeService;
 import com.workplace.issue.service.IssueCommentService;
@@ -23,6 +28,7 @@ import com.workplace.issue.workflow.repository.WorkflowRunRepository;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -146,5 +152,99 @@ class WorkflowRunWriterTest {
         .insertEvent(eq(RUN), eq(WorkflowRunWriter.VISIT_LIMIT), anyString(), eq(ACTOR), any());
     verify(runRepository, org.mockito.Mockito.never())
         .insertEvent(anyLong(), eq(WorkflowRunWriter.VISIT_LIMIT), anyString(), isNull(), any());
+  }
+
+  /** end 노드로 곧장 닿는 입장 구성(테넌트 문맥 유무만 바꿔 재사용). */
+  private WorkflowRunWriter.Entry endEntry(Instant now) {
+    LinkedHashMap<String, Node> nodes = new LinkedHashMap<>();
+    nodes.put("end", node("end", "end", null, null, null));
+    WorkflowModel model = new WorkflowModel(null, null, null, null, nodes, null, null);
+    return new WorkflowRunWriter.Entry(
+        RUN,
+        ISSUE,
+        model,
+        List.of(),
+        null,
+        null,
+        new Route(List.of(), "end", false),
+        List.of(),
+        List.of(),
+        List.of(),
+        List.of(),
+        ACTOR,
+        now);
+  }
+
+  @Test
+  @DisplayName("테넌트 문맥이 없으면 assigneesChanged·nodeEntered 는 예외 없이 이벤트를 건너뛴다(WP-2427)")
+  void withoutTenant_assigneesChangedAndNodeEntered_skipEvents() {
+    TenantContext.clear();
+
+    writer.assigneesChanged(ISSUE, List.of(1L), ACTOR);
+    writer.nodeEntered(RUN, ISSUE, "t", "human_task", List.of(1L), ACTOR, Set.of(), true, true);
+
+    verifyNoInteractions(publisher);
+  }
+
+  @Test
+  @DisplayName("테넌트 문맥이 있으면 assigneesChanged·nodeEntered 는 이벤트를 각 1회 발행한다(WP-2427)")
+  void withTenant_assigneesChangedAndNodeEntered_publish() {
+    writer.assigneesChanged(ISSUE, List.of(1L), ACTOR);
+    writer.nodeEntered(RUN, ISSUE, "t", "human_task", List.of(1L), ACTOR, Set.of(), true, true);
+
+    verify(publisher).publishEvent(isA(WorkflowAssigneesChanged.class));
+    verify(publisher).publishEvent(isA(WorkflowNodeEntered.class));
+  }
+
+  @Test
+  @DisplayName("테넌트 문맥이 없어도 end 노드 입장은 DB 쓰기를 마치고 RunEnded 만 건너뛴다(WP-2427)")
+  void withoutTenant_enterEnd_writesButNoEvent() {
+    TenantContext.clear();
+    Instant now = Instant.parse("2026-11-23T00:00:00Z");
+
+    writer.enter(endEntry(now));
+
+    verify(runRepository)
+        .insertEvent(eq(RUN), eq(WorkflowRunWriter.RUN_COMPLETED), anyString(), any(), eq(now));
+    verifyNoInteractions(publisher);
+  }
+
+  @Test
+  @DisplayName("테넌트 문맥이 있으면 end 노드 입장은 RunEnded 를 1회 발행한다(WP-2427)")
+  void withTenant_enterEnd_publishesRunEnded() {
+    writer.enter(endEntry(Instant.parse("2026-11-23T00:00:00Z")));
+
+    verify(publisher).publishEvent(isA(WorkflowRunEnded.class));
+  }
+
+  @Test
+  @DisplayName("테넌트 문맥이 없어도 방문 한도 도달은 VISIT_LIMIT 기록만 하고 이벤트는 건너뛴다(WP-2427)")
+  void withoutTenant_visitLimit_recordsButNoEvent() {
+    TenantContext.clear();
+    LinkedHashMap<String, Node> nodes = new LinkedHashMap<>();
+    nodes.put("t", node("t", "human_task", "r", null, 1));
+    nodes.put("end", node("end", "end", null, null, null));
+    WorkflowModel model = new WorkflowModel(null, null, null, null, nodes, null, null);
+    Instant now = Instant.parse("2026-11-23T00:00:00Z");
+
+    writer.enter(
+        new WorkflowRunWriter.Entry(
+            RUN,
+            ISSUE,
+            model,
+            List.of(),
+            null,
+            null,
+            new Route(List.of(), "t", false),
+            List.of(ACTOR),
+            List.of(),
+            List.of(),
+            List.of(),
+            ACTOR,
+            now));
+
+    verify(runRepository)
+        .insertEvent(eq(RUN), eq(WorkflowRunWriter.VISIT_LIMIT), anyString(), eq(ACTOR), any());
+    verifyNoInteractions(publisher);
   }
 }

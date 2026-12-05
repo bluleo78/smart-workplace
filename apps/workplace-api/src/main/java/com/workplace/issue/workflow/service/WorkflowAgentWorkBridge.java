@@ -153,6 +153,13 @@ public class WorkflowAgentWorkBridge {
     if (agentIds == null || agentIds.isEmpty()) {
       return;
     }
+    // WP-2427: 테넌트가 없는 스레드면 깨우기(이벤트·작업 행 쓰기)를 하지 않는다 — 깨우기 이벤트는 테넌트 ID 가 필수이고,
+    // null 을 풀다 NPE 가 나면 부르는 쪽의 한도 풀림 처리까지 되돌아가므로. 부르는 쪽이 이미 쓴 한도 풀림 표시는 남아 이번 깨우기는 놓친다 —
+    // 타이머는 테넌트별로 돌고 테넌트 없이는 RLS 로 방문이 보이지 않아 실제로는 닿지 않는 방어 경로다.
+    Long tenantId = TenantContext.get();
+    if (tenantId == null) {
+      return;
+    }
     List<AssigneeInfo> agents = agentsOf(agentIds);
     if (agents.isEmpty()) {
       return;
@@ -161,7 +168,7 @@ public class WorkflowAgentWorkBridge {
     if (issue == null) {
       return;
     }
-    wake(TenantContext.get(), issue, run.id(), visit.nodeKey(), agents, true, Set.of(), null);
+    wake(tenantId, issue, run.id(), visit.nodeKey(), agents, true, Set.of(), null);
   }
 
   /**
@@ -596,14 +603,12 @@ public class WorkflowAgentWorkBridge {
   /**
    * 멈춘 실행이 다시 움직였음을 알림 모듈에 알린다(재개 트랜잭션 안에서 정리할 알림을 잡고 커밋 뒤 정리) — 멈출 때 보낸 반응
    * 없음(WORKFLOW_UNRESPONSIVE) 알림을 읽음으로 정리하게 한다. 담당 AI 자동 재개(WP-2351)와 사람 조치(RETRY·ON_ERROR·MOVE_TO
-   * — WP-2405)가 같이 쓴다. 정리는 그 종류만 하고 멱등이라 멈춤 까닭과 상관없이 내도 안전하다. 테넌트가 없는 스레드면 알림 정리만 건너뛴다 — null 을 풀다
-   * 예외가 나면 이미 쓴 재개까지 되돌아가므로.
+   * — WP-2405)가 같이 쓴다. 정리는 그 종류만 하고 멱등이라 멈춤 까닭과 상관없이 내도 안전하다. 테넌트가 없는 스레드면 알림 정리만 건너뛴다(WP-2427 헬퍼)
+   * — null 을 풀다 예외가 나면 이미 쓴 재개까지 되돌아가므로.
    */
   void publishNodeResumed(long runId, long issueId, String nodeKey) {
-    Long tenantId = TenantContext.get();
-    if (tenantId != null) {
-      publisher.publishEvent(new WorkflowNodeResumed(tenantId, runId, issueId, nodeKey));
-    }
+    TenantEvents.publishIfTenant(
+        publisher, tenantId -> new WorkflowNodeResumed(tenantId, runId, issueId, nodeKey));
   }
 
   /**

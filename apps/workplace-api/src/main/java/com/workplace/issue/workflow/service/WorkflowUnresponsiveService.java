@@ -459,9 +459,12 @@ public class WorkflowUnresponsiveService {
         now)) {
       return false;
     }
-    publisher.publishEvent(
-        new WorkflowNodeUnresponsive(
-            TenantContext.get(), run.id(), run.issueId(), visit.nodeKey(), message));
+    // WP-2427: 테넌트가 없는 스레드면 알림 이벤트만 건너뛴다 — 이미 쓴 멈춤이 NPE 로 되돌아가지 않게.
+    TenantEvents.publishIfTenant(
+        publisher,
+        tenantId ->
+            new WorkflowNodeUnresponsive(
+                tenantId, run.id(), run.issueId(), visit.nodeKey(), message));
     return true;
   }
 

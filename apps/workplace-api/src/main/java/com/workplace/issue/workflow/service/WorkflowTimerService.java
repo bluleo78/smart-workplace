@@ -174,17 +174,22 @@ public class WorkflowTimerService {
   private void remind(RunRow run, NodeRunRow visit, Instant now) {
     mark(run, visit, WorkflowRunWriter.TIMER_REMIND, now);
     if (!visit.assigneeIds().isEmpty()) {
-      publisher.publishEvent(
-          new WorkflowTurnRemind(
-              TenantContext.get(), run.id(), run.issueId(), visit.nodeKey(), visit.assigneeIds()));
+      // WP-2427: 테넌트가 없는 스레드면 알림 이벤트만 건너뛴다 — null 을 풀다 NPE 가 나면 이미 남긴 표시 이벤트까지 되돌아가므로.
+      TenantEvents.publishIfTenant(
+          publisher,
+          tenantId ->
+              new WorkflowTurnRemind(
+                  tenantId, run.id(), run.issueId(), visit.nodeKey(), visit.assigneeIds()));
     }
   }
 
   /** 프로젝트 관리자에게 알린다 — 이벤트를 먼저 남기고, 받는 사람(관리자)은 알림 쪽이 정한다(비면 알림만 생략). 모듈 경계상 알림 모듈은 이벤트로만 부른다. */
   private void escalate(RunRow run, NodeRunRow visit, Instant now) {
     mark(run, visit, WorkflowRunWriter.TIMER_ESCALATE, now);
-    publisher.publishEvent(
-        new WorkflowTurnEscalate(TenantContext.get(), run.id(), run.issueId(), visit.nodeKey()));
+    // WP-2427: 테넌트가 없는 스레드면 알림 이벤트만 건너뛴다(표시 이벤트는 이미 남김).
+    TenantEvents.publishIfTenant(
+        publisher,
+        tenantId -> new WorkflowTurnEscalate(tenantId, run.id(), run.issueId(), visit.nodeKey()));
   }
 
   /** 표시 이벤트를 쌓는다 — payload {nodeRunId, node}, 행위자 없음. */
