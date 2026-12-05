@@ -142,7 +142,7 @@ describe('이슈 상세 「시간」 절 (WP-2306)', () => {
     renderTime(api)
 
     const bar = await screen.findByRole('progressbar', { name: '쓴 시간 진행률' })
-    expect(bar).toHaveAttribute('aria-valuenow', '101')
+    expect(bar).toHaveAttribute('aria-valuenow', '100')
     expect(bar).toHaveAttribute('aria-valuemax', '100')
     expect(bar).toHaveAttribute('aria-valuetext', '101%')
     const fill = within(bar).getByTestId('issue-time-bar-fill')
@@ -176,7 +176,8 @@ describe('이슈 상세 「시간」 절 (WP-2306)', () => {
     renderTime(api)
 
     const bar = await screen.findByRole('progressbar', { name: '쓴 시간 진행률' })
-    expect(bar).toHaveAttribute('aria-valuenow', '125')
+    expect(bar).toHaveAttribute('aria-valuenow', '100')
+    expect(bar).toHaveAttribute('aria-valuetext', '125%')
     const fill = within(bar).getByTestId('issue-time-bar-fill')
     expect(fill).toHaveStyle({ width: '100%' })
     expect(fill).toHaveClass('bg-warning')

@@ -111,13 +111,14 @@ export function IssueTimeSection({ issue, projectKey, number, canEdit, canLog }:
 
       {percent !== null && (
         <div className="mt-2 flex items-center gap-2">
-          {/* 막대 폭은 100% 에서 멈추고, 넘으면 경고색으로 넘침을 알린다. 라벨·aria-valuenow 는 실제 % 그대로.
-              최댓값 100 을 밝히고 aria-valuetext 로 실제 % 를 읽혀, 100 을 넘는 값이 화면 읽기에서도 넘침으로 들리게 한다. */}
+          {/* 막대 폭은 100% 에서 멈추고, 넘으면 경고색으로 넘침을 알린다. 라벨은 실제 % 그대로.
+              aria-valuenow 는 최댓값(100)을 넘지 않게 묶고(ARIA 규칙 — 넘으면 보조 기술이 값을 잘못 읽는다),
+              실제 % 는 aria-valuetext 로 읽혀 100 을 넘는 값이 화면 읽기에서도 넘침으로 들리게 한다. */}
           <div
             role="progressbar"
             aria-label="쓴 시간 진행률"
             aria-valuemin={0}
-            aria-valuenow={percent}
+            aria-valuenow={Math.min(percent, 100)}
             aria-valuemax={100}
             aria-valuetext={`${percent}%`}
             className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
