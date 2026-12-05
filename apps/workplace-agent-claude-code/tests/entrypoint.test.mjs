@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as h from './harness.mjs';
-import { exe, sleep, tmuxTest, until } from './harness.mjs';
+import { exe, pidAlive, sleep, sleepPids, tmuxTest, until, waitSync } from './harness.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appDir = join(here, '..');
@@ -1033,6 +1033,41 @@ tmuxTest('sigtermDuringParallelBootExitsZeroWithoutWaiting', async (t) => {
   assert.deepEqual(readdirSync(f.d('work', 'tmp')).filter((n) => n.startsWith('boot.')), []);
 });
 
+tmuxTest('sigtermDuringDiskSweepKillsSweepAndSupervisorKeepsRevivingPanes', async (t) => {
+  // 디스크 정리는 감독 회차 밖 백그라운드로 돈다(WP-2397) — ① 정리가 도는 동안에도 감독이 죽은 칸을 되살리고 ② SIGTERM 은 도는 정리와 자손을 끄고 0 으로 끝낸다.
+  // 도장을 옛날로 두고 간격·최소 간격을 줄여 부팅 뒤 첫 회차에 정리가 돈다. 가짜 agent-sweep 은 잠금이 있을 때(=디스크 정리, 부팅 정리가 아니라)만 오래 잔다.
+  const secs = 851 + (process.pid % 40);
+  const f = fixture(t, { env: { GENIA_DISK_SWEEP_EVERY: '3600', GENIA_DISK_SWEEP_MIN_GAP: '0' } });
+  writeFileSync(f.d('out', 'projects.json'), JSON.stringify(oneProject(bareRepo(f.d('git')))));
+  rmSync(f.d('plugin', 'scripts', 'agent-sweep'), { force: true });
+  exe(f.d('plugin', 'scripts', 'agent-sweep'), `#!/bin/sh
+if [ -e "$1/state/disk-sweep.lock" ]; then
+  exec sleep ${secs}
+fi
+exit 0
+`);
+  const state = f.d('work', 'agents', 'kodi', 'state');
+  mkdirSync(state, { recursive: true });
+  writeFileSync(join(state, 'disk-swept'), `${Math.floor(Date.now() / 1000) - 200000}\n`);
+  const e = startEntrypoint(t, f.env);
+  await until(() => existsSync(f.d('out', 'pane-WP.env')), 'WP 칸의 claude', 30000, e.log);
+  await until(() => sleepPids(secs).length > 0, '디스크 정리의 agent-sweep(sleep)이 뜸', 30000, e.log);
+  // 정리가 도는 중에 칸의 claude 가 죽는다 → 감독이 그 자리에서 다시 띄운다(회차가 정리에 막히지 않는다)
+  for (let round = 0; round < 2; round++) {
+    rmSync(f.d('out', 'pane-WP.env'));
+    const wp = panes(f.tmux).find((p) => p.key === 'WP');
+    process.kill(wp.pid, 'SIGKILL');
+    await until(() => existsSync(f.d('out', 'pane-WP.env')), `정리 중 되살린 WP 칸(${round + 1}번째)`, 15000, e.log);
+    assert.ok(sleepPids(secs).length > 0, '정리가 아직 돌고 있어야 합니다');
+  }
+  const t0 = Date.now();
+  e.child.kill('SIGTERM');
+  assert.equal((await e.exited).code, 0);
+  assert.ok(Date.now() - t0 < 15000, 'SIGTERM 이 도는 정리를 기다렸습니다');
+  assert.deepEqual(sleepPids(secs), [], 'SIGTERM 뒤에도 정리의 agent-sweep(sleep)이 남았습니다');
+  assert.ok(!existsSync(join(state, 'disk-sweep.lock')), '잠금이 남았습니다');
+});
+
 /**
  * AA(1.60.0)·BB(1.61.0) 로 한 번 부팅해 칸이 뜨면 끈다 — 재부팅 테스트의 첫 부팅. playwright-cli 의 core(rev 1700)를 이미지처럼 두고
  * (GENIA_PLAYWRIGHT_CLI_CORE — seed_browsers 가 설치 기록에 올린다) 그 chromium 은 PVC 에 진짜 폴더로 둔다(호스트에서 받은 모양).
@@ -1341,7 +1376,7 @@ test('bgWaitTimeout_killsCommandAndWatchdogOnAbortBoot', async (t) => {
   // 종료 신호(abort_boot)에 명령뿐 아니라 지킴이(sleep 뒤 kill_tree)도 끈다 — 지킴이가 남으면 나중에 같은 pid 를 물려받은 다른 프로세스를 끌 수 있다.
   const f = fixture(t);
   const secs = 250 + (process.pid % 40); // 이 테스트만의 sleep 길이 — 다른 sleep 과 섞이지 않게
-  const alive = (n) => spawnSync('pgrep', ['-f', `^sleep ${n}$`]).status === 0;
+  const alive = (n) => sleepPids(n).length > 0;
   const sh = spawn('bash', ['-c', `. "${lib}" && trap 'abort_boot; exit 0' TERM && bg_wait_timeout ${secs} sleep ${secs + 1}`], { env: f.env, stdio: 'ignore' });
   t.after(() => sh.kill('SIGKILL'));
   await until(() => alive(secs) && alive(secs + 1), '명령과 지킴이');
@@ -1669,16 +1704,41 @@ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/x 10000
   mkdirSync(join(aiDir, 'state'), { recursive: true });
   const stamp = join(aiDir, 'state', 'disk-swept');
   if (stampAge !== null) writeFileSync(stamp, `${Math.floor(Date.now() / 1000) - stampAge}\n`);
-  const due = () => callLib(f.env, `check_required && adopt_plugin_scripts "${f.d('plugin', 'scripts')}" && GW_SCRIPTS="${f.d('fake-scripts')}" && sweep_disk_due`);
+  // 디스크 정리는 백그라운드로 돈다(WP-2397) — 정리가 잡고 있는 파이프를 spawnSync 가 끝까지 기다리지 않게 stdout 은 버리고 stderr(정리 로그·경고)는
+  // out/due.err 파일로 받는다. 호출에만 거는 리다이렉트(sweep_disk_due >/dev/null)는 bash 가 원래 fd 를 10·11 로 옮겨 두고 서브셸이 그것을 물려받아
+  // 파이프가 안 닫히므로, exec 로 이 셸의 stdout·stderr 자체를 바꾼다. 정리 서브셸은 그것을 물려받아 감독 로그 자리에 그 파일에 쓴다.
+  // tail 은 sweep_disk_due 뒤에 같은 셸에서 이어 돌 셸 코드(종료 정리 시험이 kill_disk_sweep 을 부르는 데 쓴다).
+  const dueScript = (tail) =>
+    `check_required && adopt_plugin_scripts "${f.d('plugin', 'scripts')}" && GW_SCRIPTS="${f.d('fake-scripts')}" && exec >/dev/null 2>"$FAKE_OUT/due.err" && sweep_disk_due\n${tail}`;
+  const due = (tail = '') => callLib(f.env, dueScript(tail));
+  const dueAsync = (tail) => callLibAsync(f.env, dueScript(tail));
   const calls = () => outFile(f, 'calls');
   const stampValue = () => (existsSync(stamp) ? Number(readFileSync(stamp, 'utf8').trim()) : null);
-  return { f, due, calls, stampValue };
+  const lock = join(aiDir, 'state', 'disk-sweep.lock');
+  // 정리 서브셸이 쓴 로그(due.err) 내용.
+  const dueErr = () => outFile(f, 'due.err');
+  // 도는 중 잠금이 없어질 때까지(정리 서브셸이 끝날 때까지) 동기로 기다린다 — 시간이 지나면 실패.
+  const waitDone = () => waitSync(() => !existsSync(lock), '디스크 정리가 끝남(잠금이 없어짐)', 20000, dueErr);
+  // 정리가 끝나 도장이 start(초) 이후로 갱신될 때까지 — 잠금을 못 쓰는 시험처럼 잠금으로 끝을 알 수 없을 때 쓴다.
+  const waitStamp = (start) => waitSync(() => stampValue() >= start, '디스크 정리가 끝나 도장이 갱신됨', 20000, dueErr);
+  // 정리를 붙들어 둔 go 파일을 써서 푼다(HOLD_UNTIL_GO).
+  const release = () => writeFileSync(f.d('out', 'go'), '');
+  // due() 를 부르고 정리가 끝나길 기다린 뒤, stderr 에 정리 로그(due.err)를 합쳐 돌려준다 — 정리가 동기이던 때의 시험을 그대로 쓰게 한다.
+  const dueAndWait = () => {
+    const r = due();
+    waitDone();
+    return { ...r, stderr: r.stderr + dueErr() };
+  };
+  return { f, due, dueAsync, calls, stampValue, lock, dueErr, waitDone, waitStamp, release, dueAndWait };
 }
+
+/** 가짜 agent-sweep 이 go 파일이 생길 때까지 붙들려 있게 하는 sweepBody(out 폴더가 지워져도 빠져나온다) — 시험이 도는 중 상태를 확인한 뒤 go 를 쓴다. */
+const HOLD_UNTIL_GO = 'until [ -e "$FAKE_OUT/go" ] || [ ! -d "$FAKE_OUT" ]; do sleep 0.05; done';
 
 test('sweepDiskDueRunsAllStepsWhenStampOlderThanADay', (t) => {
   const start = Math.floor(Date.now() / 1000);
   const x = diskSweepFixture(t, { stampAge: 90000 });
-  const r = x.due();
+  const r = x.dueAndWait();
   assert.equal(r.status, 0, r.stderr);
   assert.equal(x.calls(), 'agent-sweep\nbrowser-prune\n');
   assert.match(pnpmLog(x.f), /^store prune$/m);
@@ -1692,7 +1752,7 @@ test('sweepDiskDueRunsAllStepsWhenStampOlderThanADay', (t) => {
 test('sweepDiskDueSkipsWithinADayBelowThreshold', (t) => {
   const x = diskSweepFixture(t, { stampAge: 3700, df: '500000:50' });
   const before = x.stampValue();
-  const r = x.due();
+  const r = x.dueAndWait();
   assert.equal(r.status, 0, r.stderr);
   assert.equal(x.calls(), '');
   assert.equal(x.stampValue(), before);
@@ -1700,17 +1760,17 @@ test('sweepDiskDueSkipsWithinADayBelowThreshold', (t) => {
 
 test('sweepDiskDueRunsAboveThresholdAfterMinGap', (t) => {
   const x = diskSweepFixture(t, { stampAge: 3700, df: '850000:85' });
-  assert.equal(x.due().status, 0);
+  assert.equal(x.dueAndWait().status, 0);
   assert.equal(x.calls(), 'agent-sweep\nbrowser-prune\n');
   // 같은 사용률이어도 최소 간격(1시간)이 안 지났으면 돌지 않는다.
   const y = diskSweepFixture(t, { stampAge: 600, df: '850000:85' });
-  assert.equal(y.due().status, 0);
+  assert.equal(y.dueAndWait().status, 0);
   assert.equal(y.calls(), '');
 });
 
 test('sweepDiskDueWritesStampOnlyOnFirstTick', (t) => {
   const x = diskSweepFixture(t, { stampAge: null, df: '950000:95' });
-  const r = x.due();
+  const r = x.dueAndWait();
   assert.equal(r.status, 0, r.stderr);
   assert.equal(x.calls(), '');
   assert.ok(x.stampValue() > 0, '도장이 생기지 않았습니다');
@@ -1718,14 +1778,14 @@ test('sweepDiskDueWritesStampOnlyOnFirstTick', (t) => {
 
 test('sweepDiskDueIgnoresBrokenDf', (t) => {
   const x = diskSweepFixture(t, { stampAge: 3700, df: 'fail' });
-  const r = x.due();
+  const r = x.dueAndWait();
   assert.equal(r.status, 0, r.stderr);
   assert.equal(x.calls(), '');
 });
 
 test('sweepDiskContinuesAfterStepFailure', (t) => {
   const x = diskSweepFixture(t, { stampAge: 90000, sweepBody: 'exit 1', pruneBody: 'exit 1' });
-  const r = x.due();
+  const r = x.dueAndWait();
   assert.equal(r.status, 0, r.stderr);
   assert.equal(x.calls(), 'agent-sweep\nbrowser-prune\n');
   assert.match(pnpmLog(x.f), /^store prune$/m);
@@ -1735,7 +1795,7 @@ test('sweepDiskContinuesAfterStepFailure', (t) => {
 
 test('sweepDiskTreatsBrowserPruneExit3AsSkipNotWarning', (t) => {
   const x = diskSweepFixture(t, { stampAge: 90000, pruneBody: 'exit 3' });
-  const r = x.due();
+  const r = x.dueAndWait();
   assert.equal(r.status, 0, r.stderr);
   assert.doesNotMatch(r.stderr, /browser-prune 실패/);
 });
@@ -1747,7 +1807,7 @@ test('sweepDiskSkipsBrowserPruneWhileBgJobRuns', (t) => {
   mkdirSync(jobs, { recursive: true });
   writeFileSync(join(jobs, 'WP-1.pid'), '1\n');
   exe(x.f.d('fake-scripts', 'bg-job'), '#!/bin/sh\necho running\n');
-  const r = x.due();
+  const r = x.dueAndWait();
   assert.equal(r.status, 0, r.stderr);
   assert.equal(x.calls(), 'agent-sweep\n');
   assert.match(r.stderr, /디스크 정리: 브라우저 — 건너뜀 — 도는 작업/);
@@ -1757,7 +1817,7 @@ test('sweepDiskSkipsBrowserPruneWhileBgJobRuns', (t) => {
 test('sweepDiskSkipsBrowserPruneWhilePlaywrightTestRuns', (t) => {
   const x = diskSweepFixture(t, { stampAge: 90000 });
   writeFileSync(x.f.d('out', 'cmdlines'), 'node /w/node_modules/.bin/playwright test --project=chromium\n');
-  const r = x.due();
+  const r = x.dueAndWait();
   assert.equal(r.status, 0, r.stderr);
   assert.equal(x.calls(), 'agent-sweep\n');
   assert.match(r.stderr, /디스크 정리: 브라우저 — 건너뜀 — 도는 작업/);
@@ -1765,7 +1825,7 @@ test('sweepDiskSkipsBrowserPruneWhilePlaywrightTestRuns', (t) => {
 
 test('sweepDiskCallsBrowserPruneWhenNothingRuns', (t) => {
   const x = diskSweepFixture(t, { stampAge: 90000 });
-  const r = x.due();
+  const r = x.dueAndWait();
   assert.equal(r.status, 0, r.stderr);
   assert.equal(x.calls(), 'agent-sweep\nbrowser-prune\n');
   assert.doesNotMatch(r.stderr, /브라우저 — 건너뜀/);
@@ -1782,12 +1842,12 @@ test('stampDiskSweptWithStaleStampSchedulesSweepAboutMinGapAfterBoot', (t) => {
   assert.ok(Math.abs(age - (86400 - 3600)) <= 5, `도장 나이 ${age}`);
   const boot = Number(readFileSync(join(state, 'disk-boot'), 'utf8').trim());
   assert.ok(Math.abs(now() - boot) <= 5, `부팅 시각 ${boot}`);
-  assert.equal(x.due().status, 0);
+  assert.equal(x.dueAndWait().status, 0);
   assert.equal(x.calls(), '');
   // 부팅·도장을 옛날로 돌린다 — 도장은 하루 넘게, 부팅은 MIN_GAP 넘게.
   writeFileSync(join(state, 'disk-swept'), `${now() - 86400 - 1}\n`);
   writeFileSync(join(state, 'disk-boot'), `${now() - 3601}\n`);
-  assert.equal(x.due().status, 0);
+  assert.equal(x.dueAndWait().status, 0);
   assert.match(x.calls(), /agent-sweep/);
 });
 
@@ -1795,7 +1855,7 @@ test('sweepDiskDueSkipsDuringBootQuietPeriodEvenWhenStampDue', (t) => {
   // 도장이 하루 넘게 옛날(돌 때)이어도 부팅 직후(조용한 시간)에 사용률 80% 이면 안 돈다. 조용한 시간 검사를 지우면 이 시험이 깨져야 한다.
   const x = diskSweepFixture(t, { stampAge: 90000, df: '800000:80' });
   writeFileSync(join(x.f.d('work', 'agents', 'kodi', 'state'), 'disk-boot'), `${Math.floor(Date.now() / 1000)}\n`);
-  assert.equal(x.due().status, 0);
+  assert.equal(x.dueAndWait().status, 0);
   assert.equal(x.calls(), '');
 });
 
@@ -1803,11 +1863,11 @@ test('sweepDiskDueRunsDuringBootQuietPeriodWhenUsageUrgent', (t) => {
   // 부팅 직후라도 사용률 95%(>= 90) 이고 도장이 MIN_GAP 보다 옛날이면 돈다. 80% 면 안 돈다.
   const x = diskSweepFixture(t, { stampAge: 3700, df: '950000:95' });
   writeFileSync(join(x.f.d('work', 'agents', 'kodi', 'state'), 'disk-boot'), `${Math.floor(Date.now() / 1000)}\n`);
-  assert.equal(x.due().status, 0);
+  assert.equal(x.dueAndWait().status, 0);
   assert.equal(x.calls(), 'agent-sweep\nbrowser-prune\n');
   const y = diskSweepFixture(t, { stampAge: 3700, df: '800000:80' });
   writeFileSync(join(y.f.d('work', 'agents', 'kodi', 'state'), 'disk-boot'), `${Math.floor(Date.now() / 1000)}\n`);
-  assert.equal(y.due().status, 0);
+  assert.equal(y.dueAndWait().status, 0);
   assert.equal(y.calls(), '');
 });
 
@@ -1815,12 +1875,12 @@ test('sweepDiskDueRunsUrgentInQuietPeriodEvenWithoutStamp', (t) => {
   // 부팅 정리가 계속 실패해 도장이 없어도, 조용한 시간에 사용률 95% 면 돈다. 80% 면 돌지도 도장을 쓰지도 않는다.
   const x = diskSweepFixture(t, { df: '950000:95' });
   writeFileSync(join(x.f.d('work', 'agents', 'kodi', 'state'), 'disk-boot'), `${Math.floor(Date.now() / 1000)}\n`);
-  assert.equal(x.due().status, 0);
+  assert.equal(x.dueAndWait().status, 0);
   assert.equal(x.calls(), 'agent-sweep\nbrowser-prune\n');
   assert.notEqual(x.stampValue(), null);
   const y = diskSweepFixture(t, { df: '800000:80' });
   writeFileSync(join(y.f.d('work', 'agents', 'kodi', 'state'), 'disk-boot'), `${Math.floor(Date.now() / 1000)}\n`);
-  assert.equal(y.due().status, 0);
+  assert.equal(y.dueAndWait().status, 0);
   assert.equal(y.calls(), '');
   assert.equal(y.stampValue(), null);
 });
@@ -1830,11 +1890,11 @@ test('sweepDiskDueIgnoresFutureBootStampAndSweepsFutureDiskStamp', (t) => {
   const now = Math.floor(Date.now() / 1000);
   const x = diskSweepFixture(t, { stampAge: 90000, df: '500000:50' });
   writeFileSync(join(x.f.d('work', 'agents', 'kodi', 'state'), 'disk-boot'), `${now + 5000}\n`);
-  assert.equal(x.due().status, 0);
+  assert.equal(x.dueAndWait().status, 0);
   assert.match(x.calls(), /agent-sweep/);
   // 도장이 미래 → 돌 때가 된 것으로 본다.
   const y = diskSweepFixture(t, { stampAge: -5000, df: '500000:50' });
-  assert.equal(y.due().status, 0);
+  assert.equal(y.dueAndWait().status, 0);
   assert.match(y.calls(), /agent-sweep/);
 });
 
@@ -1880,21 +1940,140 @@ test('stampDiskSweptRunsOnlyOncePerPod', (t) => {
 });
 
 test('sweepDiskDueCutsOffAtTimeout', (t) => {
-  const x = diskSweepFixture(t, { stampAge: 90000, env: { GENIA_DISK_SWEEP_TIMEOUT: '1' }, sweepBody: 'exec sleep 30' });
+  // 시한(1초)을 넘기면 정리와 자손(agent-sweep 의 sleep)을 끄고 경고 한 줄을 남기며 도장을 갱신하고 잠금을 지운다.
+  const x = diskSweepFixture(t, { stampAge: 90000, env: { GENIA_DISK_SWEEP_TIMEOUT: '1' }, sweepBody: 'exec sleep 37' });
+  const t0 = Date.now();
+  const start = Math.floor(t0 / 1000);
+  const r = x.dueAndWait();
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(Date.now() - t0 < 15000, '제한 시간에 끊지 못했습니다');
+  assert.match(r.stderr, /디스크 정리가 1초 안에 끝나지 않아 끊었습니다/);
+  assert.equal(x.dueErr().match(/디스크 정리가 1초 안에 끝나지 않아 끊었습니다/g).length, 1, '경고는 정확히 한 번이어야 합니다');
+  assert.ok(x.stampValue() >= start);
+  assert.deepEqual(sleepPids(37), [], 'agent-sweep 의 sleep 이 남았습니다');
+});
+
+test('sweepDiskDueReturnsBeforeSweepFinishes', (t) => {
+  // 정리(agent-sweep 이 go 파일이 생길 때까지 붙들림)는 백그라운드로 돈다 — due() 는 정리가 끝나길 기다리지 않고 바로 돌아오고, 그때 정리는 이미 떴거나 잠금이 있다.
+  const x = diskSweepFixture(t, { stampAge: 90000, sweepBody: HOLD_UNTIL_GO });
   const t0 = Date.now();
   const start = Math.floor(t0 / 1000);
   const r = x.due();
+  const took = Date.now() - t0;
   assert.equal(r.status, 0, r.stderr);
-  assert.ok(Date.now() - t0 < 15000, '제한 시간에 끊지 못했습니다');
-  assert.match(r.stderr, /끝나지 않아 끊었습니다/);
-  assert.ok(x.stampValue() >= start);
+  assert.ok(took < 2000, `due() 가 정리를 기다렸습니다: ${took}ms`);
+  assert.ok(existsSync(x.lock), 'due() 가 돌아온 직후 도는 중 잠금이 있어야 합니다');
+  x.release();
+  x.waitDone();
+  assert.ok(x.stampValue() >= start, '정리가 끝난 뒤 도장이 갱신되지 않았습니다');
+  assert.equal(x.calls(), 'agent-sweep\nbrowser-prune\n');
+});
+
+test('sweepDiskDueDoesNotStartSecondSweepWhileRunning', (t) => {
+  // 정리가 도는 중(잠금의 주인이 살아 있음)에는 다음 회차가 새 정리를 띄우지 않는다.
+  const x = diskSweepFixture(t, { stampAge: 90000, sweepBody: HOLD_UNTIL_GO });
+  assert.equal(x.due().status, 0);
+  assert.equal(x.due().status, 0);
+  x.release();
+  x.waitDone();
+  assert.equal(x.calls().split('\n').filter((l) => l === 'agent-sweep').length, 1, x.calls());
+});
+
+test('sweepDiskDueIgnoresStaleLock', (t) => {
+  // 주인이 죽은 낡은 잠금(없는 pid)은 막지 않는다 — 덮어쓰고 정리를 돈다.
+  const x = diskSweepFixture(t, { stampAge: 90000 });
+  writeFileSync(x.lock, '999999-Thu_Jan_1_00_00_00_1970\n');
+  assert.equal(x.due().status, 0);
+  x.waitDone();
+  assert.equal(x.calls().split('\n').filter((l) => l === 'agent-sweep').length, 1, x.calls());
+});
+
+test('sweepDiskDueIgnoresLockWithLivePidButWrongStartTime', (t) => {
+  // pid 가 다른 프로세스에 다시 쓰여(살아 있지만 시작 시각이 다름) 낡은 잠금이 산 것처럼 보여도 막지 않는다 — 이 시험 프로세스의 pid 에 가짜 시작 시각을 붙인다.
+  const x = diskSweepFixture(t, { stampAge: 90000 });
+  writeFileSync(x.lock, `${process.pid}-bogus\n`);
+  assert.equal(x.due().status, 0);
+  x.waitDone();
+  assert.equal(x.calls().split('\n').filter((l) => l === 'agent-sweep').length, 1, x.calls());
+});
+
+test('killDiskSweepStopsSweepAndDescendantsAfterStartProjectsClearedBgPids', async (t) => {
+  // 종료 신호 때 도는 정리 서브셸과 자손(agent-sweep 의 sleep)을 끈다 — start_projects 가 BG_PIDS 를 비운 뒤에도(DISK_SWEEP_PID 로 찾는다) 잠금까지 지운다.
+  const secs = 701 + (process.pid % 40);
+  const x = diskSweepFixture(t, { stampAge: 90000, sweepBody: `exec sleep ${secs}` });
+  const go = x.f.d('out', 'go');
+  const run = x.dueAsync(`until [ -e "$FAKE_OUT/go" ]; do sleep 0.1; done\nBG_PIDS=""\nkill_disk_sweep\necho "after=[$DISK_SWEEP_PID]" > "$FAKE_OUT/after"`);
+  await until(() => sleepPids(secs).length > 0 && existsSync(x.lock), '정리의 agent-sweep(sleep)이 뜸', 15000, x.dueErr);
+  const sub = Number(readFileSync(x.lock, 'utf8').split('-')[0]);
+  assert.ok(pidAlive(sub), '정리 서브셸이 떠 있어야 합니다');
+  writeFileSync(go, '');
+  const r = await run;
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(sleepPids(secs), [], 'agent-sweep 의 sleep 이 남았습니다');
+  assert.ok(!pidAlive(sub), '정리 서브셸이 남았습니다');
+  assert.ok(!existsSync(x.lock), '잠금이 남았습니다');
+  assert.equal(x.f.read('out', 'after').trim(), 'after=[]');
+});
+
+test('killDiskSweepUsesLockOwnerWhenGlobalEmpty', async (t) => {
+  // 전역 DISK_SWEEP_PID 가 비어 있어도(다른 셸이 띄운 정리 등) 잠금의 주인이 살아 있으면 그 pid 의 정리를 자손까지 끈다.
+  const secs = 751 + (process.pid % 40);
+  const x = diskSweepFixture(t, { stampAge: 90000, sweepBody: `exec sleep ${secs}` });
+  const go = x.f.d('out', 'go');
+  const run = x.dueAsync(`until [ -e "$FAKE_OUT/go" ]; do sleep 0.1; done\nDISK_SWEEP_PID=""\nkill_disk_sweep`);
+  await until(() => sleepPids(secs).length > 0 && existsSync(x.lock), '정리의 agent-sweep(sleep)이 뜸', 15000, x.dueErr);
+  const sub = Number(readFileSync(x.lock, 'utf8').split('-')[0]);
+  writeFileSync(go, '');
+  const r = await run;
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(sleepPids(secs), [], 'agent-sweep 의 sleep 이 남았습니다');
+  assert.ok(!pidAlive(sub), '정리 서브셸이 남았습니다');
+  assert.ok(!existsSync(x.lock), '잠금이 남았습니다');
+});
+
+test('killDiskSweepLeavesUnrelatedProcessWhenLockIsStale', (t) => {
+  // 낡은 잠금(pid 는 살아 있지만 시작 시각이 다름)과 빈 전역으로는 아무 프로세스도 끄지 않는다 — 잠금만 지운다.
+  const x = diskSweepFixture(t);
+  const victim = spawn('sleep', [String(801 + (process.pid % 40))], { stdio: 'ignore' });
+  t.after(() => victim.kill('SIGKILL'));
+  writeFileSync(x.lock, `${victim.pid}-bogus\n`);
+  const r = callLib(x.f.env, `check_required && kill_disk_sweep && echo ok`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^ok$/m);
+  assert.ok(pidAlive(victim.pid), '상관없는 프로세스를 껐습니다');
+  assert.ok(!existsSync(x.lock));
+});
+
+test('sweepDiskDueDoesNotStartSecondSweepWhenLockUnwritable', (t) => {
+  // 잠금 파일을 못 써도(디스크가 꽉 찬 급한 때 — 여기서는 잠금 자리에 디렉터리를 둔다) 같은 감독 프로세스의 다음 회차는 메모리에 둔 주인 키로 도는 정리를 알아보고
+  // 새 정리를 띄우지 않는다 — sweep_disk_due 를 한 셸에서 두 번 부른다(같은 감독 프로세스).
+  const x = diskSweepFixture(t, { stampAge: 90000, sweepBody: HOLD_UNTIL_GO });
+  mkdirSync(x.lock);
+  const start = Math.floor(Date.now() / 1000);
+  const r = x.due('sweep_disk_due');
+  assert.equal(r.status, 0, r.stderr);
+  // 정리가 붙들려 있는 동안 두 번째 due 까지 불렀으니 이제 풀고 끝나길 기다린다.
+  x.release();
+  x.waitStamp(start);
+  assert.equal(x.calls().split('\n').filter((l) => l === 'agent-sweep').length, 1, x.calls());
+});
+
+test('killDiskSweepLeavesUnrelatedProcessWhenGlobalPidIsReused', (t) => {
+  // 전역 DISK_SWEEP_PID 가 정리가 끝난 뒤 다른 프로세스에 다시 쓰인 pid 여도(메모리 키와 시작 시각이 다름) 그 프로세스를 끄지 않는다.
+  const x = diskSweepFixture(t);
+  const victim = spawn('sleep', [String(851 + (process.pid % 40))], { stdio: 'ignore' });
+  t.after(() => victim.kill('SIGKILL'));
+  const r = callLib(x.f.env, `check_required && DISK_SWEEP_PID=${victim.pid} && DISK_SWEEP_KEY=${victim.pid}-bogus && kill_disk_sweep && echo ok`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^ok$/m);
+  assert.ok(pidAlive(victim.pid), '상관없는 프로세스를 껐습니다');
 });
 
 test('sweepDiskStepTimeoutDoesNotStarveLaterSteps', (t) => {
   // agent-sweep 이 멈춰도 자기 시한(GENIA_SWEEP_TIMEOUT)에 끊기고 browser-prune·pnpm·gradle 단계는 그대로 돈다.
   const x = diskSweepFixture(t, { stampAge: 90000, env: { GENIA_SWEEP_TIMEOUT: '1' }, sweepBody: 'exec sleep 30' });
   const t0 = Date.now();
-  const r = x.due();
+  const r = x.dueAndWait();
   assert.equal(r.status, 0, r.stderr);
   assert.ok(Date.now() - t0 < 15000, '단계 시한에 끊지 못했습니다');
   assert.match(r.stderr, /agent-sweep 이 시한 안에 끝나지 않아/);
@@ -1913,14 +2092,14 @@ test('sweepDiskDueFallsBackToDefaultOnNonNumericTimeout', (t) => {
 
 test('sweepDiskLogsUsageBeforeAfter', (t) => {
   const x = diskSweepFixture(t, { stampAge: 90000, df: '800000:80,700000:70' });
-  const r = x.due();
+  const r = x.dueAndWait();
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /디스크 정리: \/work 사용 80% → 70% \(확보 97\.7MiB\)/);
 });
 
 test('sweepDiskLogsUnknownUsageWhenDfBroken', (t) => {
   const x = diskSweepFixture(t, { stampAge: 90000, df: 'fail' });
-  const r = x.due();
+  const r = x.dueAndWait();
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /디스크 정리: \/work 사용 \?% → \?% \(확보 \?\)/);
 });
@@ -1937,6 +2116,7 @@ test('superviseTickCallsSweepDiskDue', (t) => {
   exe(join(x.f.d('fake-scripts'), 'agent-window'), '#!/bin/sh\nexit 0\n');
   const r = callLib(x.f.env, `check_required && adopt_plugin_scripts "${x.f.d('plugin', 'scripts')}" && GW_SCRIPTS="${x.f.d('fake-scripts')}" && PROJECTS_READY=1 && EVENTS_WARNED=1 && sweep_tmp_due() { :; } && can_launch() { return 1; } && tick`);
   assert.equal(r.status, 0, r.stderr);
+  x.waitDone();
   assert.match(x.calls(), /^agent-sweep$/m);
   const src = readFileSync(lib, 'utf8');
   assert.equal([...src.matchAll(/^\s*sweep_tmp_due\n\s*sweep_disk_due$/gm)].length, 2, 'tick 끝과 boot 루프 둘 다 sweep_tmp_due 뒤에 sweep_disk_due 가 있어야 합니다');

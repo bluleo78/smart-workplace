@@ -15,6 +15,7 @@
 #   agent-sweep·browser-prune 에 있고 여기서는 부르기만 한다.
 #   하루 한 번(PVC 사용률이 높으면 더 자주)은 sweep_disk_due 가 sweep_disk 를 돌린다(WP-2360) — agent-sweep·browser-prune 에 prune_pnpm_store·
 #   prune_gradle 을 더해 끝난 워크트리·브라우저·pnpm store·안 쓰는 gradle 버전을 치운다. tick 회차 끝·boot 루프에서 sweep_tmp_due 뒤에 부른다.
+#   정리는 백그라운드로 돌고(launch_disk_sweep — 감독 회차를 막지 않는다, WP-2397) 도는 중이면(state/disk-sweep.lock) 새로 띄우지 않는다.
 #   Claude Code 엔트리포인트는 tick 을 쓰지 않는다(run_supervisor boot — 부팅 때 start_projects 를 한 번 부르고 회차마다 supervise_once 를 부른다).
 #   Claude Code 전용(다른 이미지는 부르지 않는다): update_plugins·resolve_plugin_scripts·write_settings·mark_trust·install_plugins·verify_plugin_lock.
 
@@ -368,6 +369,82 @@ stamp_disk_swept() {
   return 0
 }
 
+# 도는 디스크 정리의 주인(정리 서브셸) pid 를 출력하고 0 — 없으면 아무것도 안 내고 1. launch_disk_sweep(겹쳐 띄우지 않기)과 kill_disk_sweep(끄기)이 함께 쓴다.
+# 먼저 메모리의 주인(DISK_SWEEP_PID + 그 세션 키 DISK_SWEEP_KEY)을 본다 — 디스크가 꽉 차 잠금 파일을 못 써도 알아본다. 키가 pid 의 지금 키(gw_proc_key,
+# "<pid>-<시작 시각>")와 같아야 살아 있는 것이라 끝난 정리의 pid 가 다른 프로세스에 다시 쓰여도 속지 않는다(키를 못 얻은 정리는 kill -0 으로만 본다).
+# 메모리에 없으면 $AI_DIR/state/disk-sweep.lock 에 적힌 키로 본다(다른 셸이 띄운 정리) — 파일이 없거나 비었거나 주인이 죽었거나 pid 가 다른 프로세스에
+# 다시 쓰여 시작 시각이 다르면 낡은 잠금이라 주인이 없다.
+disk_sweep_owner() {
+  local key=""
+  if [ -n "${DISK_SWEEP_PID:-}" ]; then
+    if [ -n "${DISK_SWEEP_KEY:-}" ]; then
+      if [ "$(gw_proc_key "$DISK_SWEEP_PID" 2>/dev/null)" = "$DISK_SWEEP_KEY" ]; then
+        echo "$DISK_SWEEP_PID"
+        return 0
+      fi
+    elif kill -0 "$DISK_SWEEP_PID" 2>/dev/null; then
+      echo "$DISK_SWEEP_PID"
+      return 0
+    fi
+  fi
+  read -r key 2>/dev/null < "$AI_DIR/state/disk-sweep.lock" || true
+  [ -n "$key" ] || return 1
+  [ "$(gw_proc_key "${key%%-*}" 2>/dev/null)" = "$key" ] || return 1
+  echo "${key%%-*}"
+}
+
+# 디스크 정리 서브셸의 본문 — 부모(launch_disk_sweep)가 잠금에 이 서브셸의 키를 적을 때까지 잠깐 기다린 뒤(정리가 너무 빨리 끝나 잠금을 못 지우고
+# 낡은 잠금이 남는 일을 막는다) sweep_disk 를 GENIA_DISK_SWEEP_TIMEOUT 안에서 돌린다. 시한을 넘겨 끊으면(128 이상) 경고를 남기고, 늘 도장을 갱신하며,
+# 잠금이 아직 자기 것일 때만 지운다(종료 정리가 이미 지웠거나 다른 정리가 덮어썼으면 건드리지 않는다).
+# 이 서브셸의 pid 는 BASHPID(bash 4 이상 — 맥 기본 bash 3.2 에는 없다) 대신 sh -c 'echo $PPID' 로 얻는다: 파이프·명령 치환 없이 파일로 리다이렉트해야
+# sh 가 이 서브셸의 직접 자식이 되어 PPID 가 이 서브셸의 pid 다($(…) 안에서는 치환용 서브셸이 끼어 pid 가 달라질 수 있다).
+disk_sweep_job() {
+  local lock="$AI_DIR/state/disk-sweep.lock" pidfile mypid="" me="" cur="" rc=0 n=50
+  # pid 를 받는 임시 파일은 정리마다 따로 만든다(mktemp) — 감독 pid($$)만 붙이면 겹쳐 도는 정리끼리 같은 파일을 덮어써 pid 가 섞인다.
+  pidfile=$(mktemp "$AI_DIR/state/disk-sweep.pid.XXXXXX" 2>/dev/null) || pidfile=""
+  if [ -n "$pidfile" ]; then
+    sh -c 'echo $PPID' > "$pidfile" 2>/dev/null
+    mypid=$(cat "$pidfile" 2>/dev/null)
+    rm -f "$pidfile"
+  fi
+  [ -z "$mypid" ] || me=$(gw_proc_key "$mypid" 2>/dev/null)
+  # 잠금을 cat 대신 read 로 읽는다 — 0.1초마다 도는 확인이 프로세스를 띄우지 않게.
+  while [ -n "$me" ] && [ "$n" -gt 0 ]; do
+    cur=""
+    read -r cur 2>/dev/null < "$lock" || true
+    [ "$cur" != "$me" ] || break
+    sleep 0.1
+    n=$((n - 1))
+  done
+  bg_wait_timeout "$GENIA_DISK_SWEEP_TIMEOUT" sweep_disk || rc=$?
+  if [ "$rc" -ge 128 ]; then
+    log "경고: 디스크 정리가 ${GENIA_DISK_SWEEP_TIMEOUT}초 안에 끝나지 않아 끊었습니다"
+  fi
+  date +%s > "$AI_DIR/state/disk-swept" 2>/dev/null
+  if [ -n "$me" ] && [ "$(cat "$lock" 2>/dev/null)" = "$me" ]; then
+    rm -f "$lock"
+  fi
+  return 0
+}
+
+# 디스크 정리를 백그라운드 서브셸로 띄우고 바로 돌아온다 — 정리가 길어도 감독 회차(죽은 칸 재기동·supervise-ticks)가 멈추지 않게 한다(WP-2397).
+# 이미 도는 정리가 있으면(disk_sweep_owner — 메모리의 주인, 그다음 잠금 파일) 아무것도 하지 않는다(한 번에 하나, 조용히 넘김). 서브셸은 stdin 만 닫고 stdout·stderr 는 감독 것을
+# 그대로 물려받는다(컨테이너 로그에 정리 로그가 남는다). 띄운 pid 와 키는 DISK_SWEEP_PID·DISK_SWEEP_KEY 에 두고(종료 때 끄는 데 쓴다 — BG_PIDS 는
+# start_projects·bg_wait 가 비우거나 덮어써 쓰지 않는다) 잠금에도 그 키를 적는다. 감독은 한 프로세스라 잠금 쓰기에 경합이 없다. 늘 0.
+launch_disk_sweep() {
+  local key
+  disk_sweep_owner >/dev/null && return 0
+  mkdir -p "$AI_DIR/state" 2>/dev/null
+  ( disk_sweep_job ) </dev/null &
+  DISK_SWEEP_PID=$!
+  DISK_SWEEP_KEY=""
+  if key=$(gw_proc_key "$DISK_SWEEP_PID" 2>/dev/null); then
+    DISK_SWEEP_KEY=$key
+    printf '%s\n' "$key" > "$AI_DIR/state/disk-sweep.lock" 2>/dev/null
+  fi
+  return 0
+}
+
 # 감독 회차의 디스크 정리 — 먼저 부팅 조용한 시간을 본다: 감독 시작 시각($AI_DIR/state/disk-boot, mark_disk_boot 가 적음)이 있고 그 뒤
 # GENIA_DISK_SWEEP_MIN_GAP(1시간)이 안 지났으면 날마다 분기는 돌지 않고(부팅 정리·칸들의 첫 pnpm install 과 겹치지 않게), 사용률이
 # GENIA_DISK_SWEEP_URGENT_PERCENT(90%) 이상일 때만 도장 나이가 MIN_GAP 이상이면 돈다(디스크가 꽉 차 부팅이 멈춘 Pod 를 못 구하는 일을 막는다).
@@ -375,10 +452,11 @@ stamp_disk_swept() {
 # 그다음 도장($AI_DIR/state/disk-swept, 에포크 초)의 나이로 가른다. 도장이 없으면 지금 시각만 적고 돌지 않는다(조용한 시간 중에는 적지도 않는다).
 # 나이가 GENIA_DISK_SWEEP_EVERY(1일) 이상이면 돈다. 아니어도 나이가 MIN_GAP 이상이고 /work 사용률이 GENIA_DISK_SWEEP_PERCENT 를 넘으면
 # 서둘러 돈다 — PVC 가 차 가는 Pod 를 하루 기다리게 하지 않되 매 회차 돌지는 않는다. (부팅 때의 도장은 stamp_disk_swept 가 써 둔다.)
-# 사용량을 못 재면 서두르지 않는다. 돌 때는 GENIA_DISK_SWEEP_TIMEOUT 에 끊고(끊으면 경고) 돈 뒤 늘 도장을 갱신한다. 늘 0.
+# 사용량을 못 재면 서두르지 않는다. 돌 때는 launch_disk_sweep 이 정리를 백그라운드로 띄우고 바로 돌아온다(WP-2397) — 정리는 감독 회차를
+# 막지 않고, 도는 중이면 새로 띄우지 않으며, GENIA_DISK_SWEEP_TIMEOUT 에 끊고(끊으면 경고) 돈 뒤 늘 도장을 갱신한다(disk_sweep_job). 늘 0.
 # sweep_tmp_due 와 같은 자리(tick 회차 끝·boot 루프)에서 부른다. gw_stamp_age 는 gw-lib 가 준다.
 sweep_disk_due() {
-  local stamp="$AI_DIR/state/disk-swept" age boot_age usage pct rc=0 run=0 quiet=0
+  local stamp="$AI_DIR/state/disk-swept" age boot_age usage pct run=0 quiet=0
   if boot_age=$(gw_stamp_age "$AI_DIR/state/disk-boot" 2>/dev/null) && [ "$boot_age" -ge 0 ] && [ "$boot_age" -lt "$GENIA_DISK_SWEEP_MIN_GAP" ]; then
     quiet=1
   fi
@@ -405,11 +483,7 @@ sweep_disk_due() {
     [ "$pct" -gt "$GENIA_DISK_SWEEP_PERCENT" ] && run=1
   fi
   [ "$run" = 1 ] || return 0
-  bg_wait_timeout "$GENIA_DISK_SWEEP_TIMEOUT" sweep_disk || rc=$?
-  if [ "$rc" -ge 128 ]; then
-    log "경고: 디스크 정리가 ${GENIA_DISK_SWEEP_TIMEOUT}초 안에 끝나지 않아 끊었습니다"
-  fi
-  date +%s > "$stamp" 2>/dev/null
+  launch_disk_sweep
   return 0
 }
 
@@ -905,6 +979,19 @@ abort_boot() {
   BOOT_DIR=""
 }
 
+# 도는 디스크 정리(launch_disk_sweep)가 있으면 서브셸과 자손(agent-sweep·pnpm 등)을 끄고 잠금을 지운다 — 종료 신호(on_term)가 부른다.
+# 정리는 BG_PIDS 에 넣지 않으므로(start_projects 가 BG_PIDS 를 비워 abort_boot 가 못 끈다) disk_sweep_owner 가 찾은 주인(메모리 pid·키, 없으면 잠금)을
+# 끈다 — 끝난 정리의 pid 가 다른 프로세스에 다시 쓰였으면 시작 시각이 달라 걸러진다. 아무것도 안 돌면 잠금 파일만 지운다. 전역 둘은 늘 비운다. 늘 0.
+kill_disk_sweep() {
+  local owner
+  owner=$(disk_sweep_owner) || owner=""
+  [ -z "$owner" ] || kill_tree "$owner"
+  [ -z "${AI_DIR:-}" ] || rm -f "$AI_DIR/state/disk-sweep.lock"
+  DISK_SWEEP_PID=""
+  DISK_SWEEP_KEY=""
+  return 0
+}
+
 # 뒤에서 명령 하나를 돌리고 기다린다 — 오래 걸리는 받기를 앞에서 돌리면 끝날 때까지 SIGTERM trap 이 미뤄져 grace(60초) 안에 정리하지 못하고
 # kubelet 이 SIGKILL 한다. wait 중에는 trap 이 바로 돈다. 자기 pid 만 BG_PIDS 에 더했다가 끝나면 자기 것만 뺀다(abort_boot 가 BG_PIDS 의 일을
 # 자손까지 끈다 — 다른 뒤의 일과 섞여도 서로 지우지 않게). 명령 치환($(…)) 안에서 부르면 이 효과가 없다(치환을 기다리는 동안 trap 이 미뤄진다).
@@ -1207,12 +1294,14 @@ tick() {
 # SIGTERM·SIGINT 처리(모든 엔트리포인트 공용) — 칸들을 정리하고 0 으로 끝낸다. 0 이 아니면 kubelet 이 실패로 본다.
 # 감독의 sleep 을 먼저 끄고(SLEEP_PID — supervise_nap 이 적는다), start_projects 가 저장소·브라우저를 받는 중이었거나(Codex: 모델 목록을
 # 묻는 중이었거나) 하면 그 일들을 자손(git·npm 등)까지 끄고 임시 폴더를 치운다(abort_boot) — 남기면 정리 뒤에도 clone 이 이어진다.
+# 도는 디스크 정리(백그라운드 서브셸 — BG_PIDS 에 없다)도 kill_disk_sweep 이 자손까지 끈다(WP-2397).
 # 끝에서 exit 하므로 trap 이 끊은 wait 로 감독 루프가 돌아가지 않는다.
 SLEEP_PID=""
 on_term() {
   trap - TERM INT
   [ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null
   abort_boot
+  kill_disk_sweep
   log "종료 신호 — 칸들을 정리합니다"
   stop_all
   exit 0
