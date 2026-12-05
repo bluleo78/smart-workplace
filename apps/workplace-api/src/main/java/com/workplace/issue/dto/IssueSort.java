@@ -36,7 +36,9 @@ public record IssueSort(List<Key> keys, boolean closedLast) {
     REPORTER("reporter"),
     // WP-2307 예상(분)·남은(표시값, 분) — 값이 없으면 방향과 무관하게 맨 뒤.
     ESTIMATE("estimate"),
-    REMAINING("remaining");
+    REMAINING("remaining"),
+    // WP-2316 프로젝트 키 — 「모든 이슈」 프로젝트 묶음이 쪽을 넘어서도 이어지게 맨 앞 키로 쓴다(키 → 프로젝트 id).
+    PROJECT("project");
 
     private final String param;
 

@@ -517,6 +517,8 @@ export function defaultListAssignee(p: {
   mentionsMe?: boolean;
   sourceKey?: string;
   mrState?: string;
+  projectKey?: string;
+  projectKeys?: string[];
 }): string | undefined {
   // WP-176: "any" 는 담당자 조건 없음 — 기본값 "me" 를 끄고 프로젝트 전체 이슈를 대상으로 한다.
   if (isAnyAssignee(p.assignee)) return undefined;
@@ -524,5 +526,8 @@ export function defaultListAssignee(p: {
   // WP-719: 나를 멘션한 이슈도 담당이 아닌 이슈에서 받은 지시를 찾는 조회라 같다.
   // WP-1239: 원본 키로 찾기도 담당과 무관하다 — 가져온 이슈를 원래 키로 찾는 조회. 빈 키는 서버가 거르지 않으므로 기본 "me" 를 그대로 둔다.
   // WP-2342: MR 상태로 거르는 조회(예: 머지된 이슈)도 담당과 무관하다 — sourceKey 와 같이 빈 값은 서버가 거르지 않으므로 기본 "me" 를 둔다.
-  return p.assignee ?? (p.reporter || p.watching || p.parent || p.mentionsMe || p.sourceKey?.trim() || p.mrState?.trim() ? undefined : 'me');
+  // WP-2316: 여러 프로젝트(projectKeys)를 고른 조회는 「그 프로젝트들의 이슈」를 묻는 것이라 기본 "me" 를 끈다 — 붙이면 내 담당분만 남는다.
+  // projectKey 가 함께 오면 projectKeys 는 무시되므로(projectKey 우선) 기본값도 projectKey 만 준 조회와 같게 둔다.
+  const multiProject = !p.projectKey && (p.projectKeys?.length ?? 0) > 0;
+  return p.assignee ?? (p.reporter || p.watching || p.parent || p.mentionsMe || p.sourceKey?.trim() || p.mrState?.trim() || multiProject ? undefined : 'me');
 }

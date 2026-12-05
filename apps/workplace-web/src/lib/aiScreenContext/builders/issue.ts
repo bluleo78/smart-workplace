@@ -16,9 +16,9 @@ import { agentWorkEvidence } from './agentRun';
 
 
 // enum 밖 값(facet CSV 의 오타 등)은 원문 그대로 표시한다.
-const joinMapped = (vals: string[], map: Readonly<Record<string, string>>) =>
+export const joinMapped = (vals: string[], map: Readonly<Record<string, string>>) =>
   vals.map((v) => ownLookup(map, v) ?? v).join(', ');
-const csv = (s: string | undefined) => (s ? s.split(',').filter(Boolean) : []);
+export const csv = (s: string | undefined) => (s ? s.split(',').filter(Boolean) : []);
 
 /** 마감 범위 표시 — 'from ~ to' / '~ to' / 'from ~'. */
 function dueRange(from: string | null | undefined, to: string | null | undefined): string | null {

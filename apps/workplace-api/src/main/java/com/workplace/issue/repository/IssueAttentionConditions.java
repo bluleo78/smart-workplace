@@ -69,6 +69,25 @@ public final class IssueAttentionConditions {
             .and(ISSUE_TYPE_DEF.NAME.in(typeNames)));
   }
 
+  /**
+   * {@link #excludeTypeNames} 의 프로젝트 횡단판(WP-2316) — 이슈 자신의 프로젝트에 있는 그 이름 유형이 이슈의 유형({@code
+   * issue.type_id})이면 뺀다(NOT EXISTS 상관 서브쿼리). 프로젝트 쪽은 {@code type_id NOT IN (그 프로젝트의 그 이름 유형 id)}
+   * 이다.
+   *
+   * <p>두 모양이 같은 행을 남기는 근거: {@code issue.type_id} 는 NOT NULL(V10)이라 NOT IN 이 NULL 로 빠지는 행이 없고, 서브쿼리를
+   * 이슈 자신의 프로젝트({@code issue_type_def.project_id = issue.project_id})로 좁혀 프로젝트 쪽이 보는 유형 집합과 같다. 그래서
+   * 프로젝트별로 보면 {@code excludeTypeNames(그 프로젝트, typeNames)} 와 결과가 같고, /me/issues 가 프로젝트 목록과 같은 기본 범위를
+   * 쓴다. 그 유형이 없는 프로젝트(PERSONAL 등)는 두 쪽 모두 아무것도 빼지 않는다.
+   */
+  public static Condition excludeTypeNamesOwnProject(Collection<String> typeNames) {
+    return DSL.notExists(
+        DSL.selectOne()
+            .from(ISSUE_TYPE_DEF)
+            .where(ISSUE_TYPE_DEF.ID.eq(ISSUE.TYPE_ID))
+            .and(ISSUE_TYPE_DEF.PROJECT_ID.eq(ISSUE.PROJECT_ID))
+            .and(ISSUE_TYPE_DEF.NAME.in(typeNames)));
+  }
+
   /** 기한 지남 — 열린 이슈 중 마감일이 오늘(서울)보다 이르다. 이슈 탭에서는 {@code status=TODO,IN_PROGRESS&dueTo=<어제>} 와 같다. */
   public static Condition overdue(LocalDate today) {
     return open().and(ISSUE.DUE_DATE.lt(today));

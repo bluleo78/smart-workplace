@@ -1201,7 +1201,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       "additionalProperties": false,
       "properties": {
         "affectsVersion": {
-          "description": "Names CSV; "none"",
+          "description": "Names CSV; "none" = no version",
           "type": "string",
         },
         "assignee": {
@@ -1226,7 +1226,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "component": {
-          "description": "Names CSV; any matches; "none" = no component",
+          "description": "Names CSV; any; "none" = no component",
           "type": "string",
         },
         "createdFrom": {
@@ -1236,7 +1236,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "cycle": {
-          "description": "CSV, any match: cycle (사이클) names, active, none, backlog (no active/planned); names/active need projectKey",
+          "description": "CSV, any: cycle names, active, none, backlog; names/active need projectKey",
           "type": "string",
         },
         "direction": {
@@ -1250,11 +1250,11 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "field": {
-          "description": ""name=value" custom field match (not MULTI_SELECT); needs projectKey",
+          "description": ""name=value" custom field (not MULTI_SELECT); needs projectKey",
           "type": "string",
         },
         "fixVersion": {
-          "description": "Names CSV; "none"",
+          "description": "Names CSV; "none" = no version",
           "type": "string",
         },
         "format": {
@@ -1265,11 +1265,11 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "label": {
-          "description": "Names CSV; all must match",
+          "description": "Names CSV; all match",
           "type": "string",
         },
         "milestone": {
-          "description": "Milestone names CSV, any match; needs projectKey",
+          "description": "Names CSV, any; needs projectKey",
           "type": "string",
         },
         "mrState": {
@@ -1320,7 +1320,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "status": {
-          "description": "CSV: TODO,IN_PROGRESS,DONE,CANCELED or status names, not both",
+          "description": "CSV: TODO,IN_PROGRESS,DONE,CANCELED or names, not both",
           "type": "string",
         },
         "topLevel": {
@@ -1328,7 +1328,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "boolean",
         },
         "type": {
-          "description": "Names CSV; any matches",
+          "description": "Names CSV; any",
           "type": "string",
         },
         "updatedFrom": {
@@ -2143,11 +2143,11 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       "additionalProperties": false,
       "properties": {
         "affectsVersion": {
-          "description": "Names CSV; "none"",
+          "description": "Names CSV; "none" = no version",
           "type": "string",
         },
         "assignee": {
-          "description": "CSV: me, null (unassigned), any, usernames; default me unless reporter/watching/parent/mentionsMe/sourceKey/mrState",
+          "description": "CSV: me, null (unassigned), any, usernames; default me unless reporter/watching/parent/mentionsMe/sourceKey/mrState/projectKeys",
           "type": "string",
         },
         "blocked": {
@@ -2161,7 +2161,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "component": {
-          "description": "Names CSV; any matches; "none" = no component",
+          "description": "Names CSV; any; "none" = no component",
           "type": "string",
         },
         "createdFrom": {
@@ -2174,7 +2174,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "cycle": {
-          "description": "CSV, any match: cycle (사이클) names, active, none, backlog (no active/planned); names/active need projectKey",
+          "description": "CSV, any: cycle names, active, none, backlog; names/active need projectKey",
           "type": "string",
         },
         "direction": {
@@ -2188,26 +2188,26 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "field": {
-          "description": ""name=value" custom field match (not MULTI_SELECT); needs projectKey",
+          "description": ""name=value" custom field (not MULTI_SELECT); needs projectKey",
           "type": "string",
         },
         "fields": {
           "type": "string",
         },
         "fixVersion": {
-          "description": "Names CSV; "none"",
+          "description": "Names CSV; "none" = no version",
           "type": "string",
         },
         "label": {
-          "description": "Names CSV; all must match",
+          "description": "Names CSV; all match",
           "type": "string",
         },
         "mentionsMe": {
-          "description": "Others @mentioned me since my last post",
+          "description": "Others @mentioned me after my last post",
           "type": "boolean",
         },
         "milestone": {
-          "description": "Milestone names CSV, any match; needs projectKey",
+          "description": "Names CSV, any; needs projectKey",
           "type": "string",
         },
         "mrState": {
@@ -2219,7 +2219,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "pendingForMe": {
-          "description": "Others posted/commented since my last post",
+          "description": "Others posted after my post",
           "type": "boolean",
         },
         "priority": {
@@ -2236,8 +2236,18 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "array",
         },
         "projectKey": {
-          "description": "Omit for all my projects",
+          "description": "Omit = all my projects/projectKeys",
           "type": "string",
+        },
+        "projectKeys": {
+          "description": "Several projects (OR); projectKey wins",
+          "items": {
+            "minLength": 1,
+            "type": "string",
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array",
         },
         "q": {
           "description": "Title/body substring",
@@ -2267,7 +2277,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "status": {
-          "description": "CSV: TODO,IN_PROGRESS,DONE,CANCELED or status names, not both",
+          "description": "CSV: TODO,IN_PROGRESS,DONE,CANCELED or names, not both",
           "type": "string",
         },
         "topLevel": {
@@ -2275,7 +2285,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "boolean",
         },
         "type": {
-          "description": "Names CSV; any matches",
+          "description": "Names CSV; any",
           "type": "string",
         },
         "updatedFrom": {

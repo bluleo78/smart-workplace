@@ -359,3 +359,30 @@ describe('groupCountsByKey (WP-472)', () => {
     expect(groupCountsByKey(undefined).size).toBe(0);
   });
 });
+
+// WP-2316 리뷰 — 「모든 이슈」 프로젝트 묶음. 서버는 이 그룹에서 프로젝트 키 순(sort=project,…)으로 준다(allIssuesParams.test 가 지킨다).
+describe('groupIssues - project (모든 이슈, WP-2316)', () => {
+  const at = (id: number, projectKey: string) => mk({ id, number: id, projectKey });
+  const names = new Map([['AAA', '알파'], ['BBB', '베타']]);
+  const shape = (issues: IssueResponse[]) =>
+    groupIssues(issues, 'project', undefined, names).map((g) => [g.key, g.issues.map((i) => i.id)]);
+
+  it('다음 쪽을 받아도 앞 묶음 순서가 안 바뀐다 — 쪽 경계의 같은 프로젝트는 이어지고 새 묶음은 뒤에만 붙는다', () => {
+    // 서버 프로젝트 키 순 두 쪽 — 1쪽 끝과 2쪽 앞이 같은 프로젝트(BBB).
+    const page1 = [at(1, 'AAA'), at(2, 'AAA'), at(3, 'BBB')];
+    const page2 = [at(4, 'BBB'), at(5, 'BBB'), at(6, 'CCC')];
+
+    const before = shape(page1);
+    const after = shape([...page1, ...page2]);
+
+    expect(before).toEqual([['AAA', [1, 2]], ['BBB', [3]]]);
+    expect(after).toEqual([['AAA', [1, 2]], ['BBB', [3, 4, 5]], ['CCC', [6]]]);
+    // 앞 묶음들은 그대로 앞에 있다(접두가 같다).
+    expect(after.slice(0, before.length).map(([k]) => k)).toEqual(before.map(([k]) => k));
+  });
+
+  it('머리는 「이름 키」, 이름을 모르면 키만', () => {
+    const groups = groupIssues([at(1, 'AAA'), at(2, 'CCC')], 'project', undefined, names);
+    expect(groups.map((g) => g.label)).toEqual(['알파 AAA', 'CCC']);
+  });
+});

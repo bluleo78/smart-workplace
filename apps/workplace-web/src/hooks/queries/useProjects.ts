@@ -3,6 +3,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { projectsApi } from '../../api/projects';
+import { fetchAllPages } from '../../lib/offsetPaging';
 import type { PageResponse } from '../../types/common';
 import type { CreateProjectRequest, ProjectResponse, UpdateProjectRequest } from '../../types/project';
 
@@ -24,9 +25,6 @@ export function useProjects(page = 0, size = 20, options?: { enabled?: boolean }
 // 전부 받을 때 한 번에 요청하는 크기 — 서버 상한(WP-644).
 export const PROJECT_PAGE_MAX = 100;
 
-// 전부 받기의 페이지 수 상한 — 응답이 이상해도(page 를 무시하는 등) 끝없이 요청하지 않게. 100×100 = 1만 개.
-const MAX_PAGES = 100;
-
 /**
  * 모든 페이지를 받아 한 페이지 모양으로 합친다(WP-863). 첫 페이지의 totalPages 로 나머지를 한꺼번에 요청하고,
  * 받는 사이 순서가 바뀌어 두 페이지에 걸친 프로젝트는 key(워크스페이스 안에서 유일)로 한 번만 남긴다(서버 정렬은 updated_at·id).
@@ -34,13 +32,7 @@ const MAX_PAGES = 100;
 export async function fetchAllProjects(
   fetchPage: (page: number, size: number) => Promise<PageResponse<ProjectResponse>>,
 ): Promise<PageResponse<ProjectResponse>> {
-  const first = await fetchPage(0, PROJECT_PAGE_MAX);
-  const pageCount = Math.min(first.totalPages ?? 1, MAX_PAGES);
-  const rest = await Promise.all(Array.from({ length: Math.max(pageCount - 1, 0) }, (_, i) => fetchPage(i + 1, PROJECT_PAGE_MAX)));
-  const seen = new Set<string>();
-  const content = [first, ...rest]
-    .flatMap((p) => p.content)
-    .filter((p) => !seen.has(p.key) && seen.add(p.key));
+  const content = await fetchAllPages(fetchPage, (p) => p.key, PROJECT_PAGE_MAX);
   return { content, page: 0, size: content.length, totalElements: content.length, totalPages: 1 };
 }
 

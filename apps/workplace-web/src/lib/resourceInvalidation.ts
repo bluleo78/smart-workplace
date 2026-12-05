@@ -62,6 +62,8 @@ export function issueTargets(pk: string, ids?: number[]): InvalidationTarget[] {
     { queryKey: ['issues', 'search', pk] }, // 목록·보드·타임라인·하위 이슈
     { queryKey: ['issues', pk] }, // 상세(detail) 전체
     { queryKey: ['me-issues'] },
+    // 「모든 이슈」 목록·묶음 건수(WP-2316) — 그 프로젝트 목록 캐시가 없어도(바로 /issues 진입) 다른 사람 변경이 반영되게 직접 무효화한다.
+    { queryKey: ['all-issues'] },
     // 본문 이슈 키 링크의 상태 캐시(WP-2102) — 완료·취소로 바뀌면 삭선이 따라가야 한다. 쿼리 키가 [.., pk, 키] 꼴이라 그 프로젝트 것만 무효화한다.
     { queryKey: issueKeyStatusKeys.project(pk) },
     { queryKey: ['ai-tasks'] }, // AI 작업 목록·건수(WP-377)
@@ -93,6 +95,7 @@ function issueValueTargets(pk: string): InvalidationTarget[] {
     { queryKey: ['issues', 'search', pk] },
     { queryKey: ['issues', pk] },
     { queryKey: ['me-issues'] },
+    { queryKey: ['all-issues'] }, // 「모든 이슈」 목록(WP-2316)
     { queryKey: ['watched-issues'] },
   ];
 }
@@ -109,6 +112,7 @@ const configRule =
 // 내 이슈·홈 계열 — 프로젝트 삭제 시 다른 프로젝트 화면의 내 이슈 목록에서도 빠져야 한다.
 const MY_ISSUE_TARGETS: InvalidationTarget[] = [
   { queryKey: ['me-issues'] },
+  { queryKey: ['all-issues'] }, // 「모든 이슈」 목록에서도 빠져야 한다(WP-2316)
   { queryKey: ['ai-tasks'] }, // 삭제된 프로젝트 이슈는 AI 작업 목록·건수에서도 빠진다(WP-377)
   { queryKey: ['watched-issues'] },
   { queryKey: ['my-issue-dues'] },

@@ -18,6 +18,7 @@ import { ListLoadingSkeleton } from '../../../components/issue/ListLoadingSkelet
 import { RefreshingResults } from '../../../components/RefreshingResults';
 import { Button } from '../../../components/ui/button';
 import { LoadMoreFooter } from '../../../components/ui/load-more-footer';
+import { useAllIssueGroupCounts, useAllIssuesSearchKeepingPrevious } from '../../../hooks/queries/useAllIssues';
 import { groupCountsBy, useIssueGroupCounts } from '../../../hooks/queries/useIssueGroupCounts';
 import { useIssueSearchKeepingPrevious } from '../../../hooks/queries/useIssueSearch';
 import { useProjectStatusList } from '../../../hooks/queries/useProjectStatuses';
@@ -31,7 +32,7 @@ import { DEFAULT_COLUMNS, type IssueListColumnKey } from '../../../lib/issueList
 import { sortOf } from '../../../lib/issueSort';
 import { labelFg } from '../../../lib/labelColors';
 import { failedWithoutData } from '../../../lib/queryFailure';
-import type { IssueClientGroupBy, IssueFilters, IssueResponse } from '../../../types/issue';
+import type { IssueFilters, IssueListGroupBy, IssueResponse } from '../../../types/issue';
 import { useClosedHidingNotice } from '../hooks/useClosedHidingNotice';
 import { useIssueRowActions } from '../hooks/useIssueRowActions';
 import { useSetIssueSort } from '../hooks/useIssueSortParam';
@@ -43,6 +44,17 @@ import { countsJudgments, headerCount } from './issueListHeaderCount';
 import { ISSUE_LIST_COLUMN_COUNT_MOBILE, IssueRow } from './IssueListRow';
 import { IssueLoadErrorState } from './IssueLoadErrorState';
 import { SortableTh } from './IssueSortHeader';
+
+/**
+ * 목록의 데이터 범위(WP-2316) — project: 한 프로젝트(기존 동작), all: 여러 프로젝트를 /me/issues 로 읽는 「모든 이슈」.
+ * all 은 상태 목록·커스텀 필드 열이 없고 일괄 작업·끌기·행 편집·새 이슈 CTA 가 꺼진다. projectNames 는 묶음 머리의 이름(없으면 키만).
+ */
+export type IssueListScope =
+  | { kind: 'project'; projectKey: string }
+  | { kind: 'all'; projectKeys: string[]; projectNames: ReadonlyMap<string, string> };
+
+/** 모든 이슈가 아닐 때 모든 이슈 훅에 넘기는 빈 키 목록(안정 참조). */
+const NO_PROJECT_KEYS: string[] = [];
 
 /** 신뢰할 수 없는 총계(그룹 기준 불일치·요청 실패·오프라인 자리채움)를 대체해 넘기는 빈 맵 — headerCount 는 총계를 기다리지 않는 이 경우에만 행 수 폴백으로 내려간다. */
 const EMPTY_GROUP_COUNTS: ReadonlyMap<string, number> = new Map();
@@ -61,10 +73,13 @@ export function IssueListView({
   canDrag = false,
   canEdit = canDrag,
   columns = DEFAULT_COLUMNS,
+  scope,
 }: {
   projectKey: string;
+  /** 데이터 범위 — 없으면 projectKey 한 프로젝트(기존 호출부 그대로). all 이면 projectKey 는 쓰지 않는다. */
+  scope?: IssueListScope;
   filters: IssueFilters;
-  groupBy: IssueClientGroupBy | null;
+  groupBy: IssueListGroupBy | null;
   /** 보일 선택 열 키(표시 순서, WP-270) — 미지정이면 기본 열(우선순위·담당자·마감). 참조가 바뀌면 행이 다시 그려지니 안정된 배열을 넘긴다. */
   columns?: IssueListColumnKey[];
   /** 초기 빈 상태 CTA — "새 이슈 만들기" 버튼에 연결 */
@@ -78,8 +93,13 @@ export function IssueListView({
 }) {
   // 보드와 같은 기본 범위 — 에픽 행 제외, 에픽 하위 이슈 노출, SUBTASK(하위 태스크)는 보임(「하위 태스크 표시」를 끌 때만 숨김, withDefaultIssueScope).
   const isMobile = useIsMobile();
+  // 범위 판정 — 훅은 조건부로 부를 수 없어 두 데이터 경로를 모두 부르고 enabled(키 없음 = 꺼짐)로 한쪽만 켠다.
+  const allScope = scope?.kind === 'all' ? scope : null;
+  const isAll = allScope != null;
+  const listProjectKey = scope?.kind === 'project' ? scope.projectKey : allScope ? '' : projectKey;
+  const allProjectKeys = allScope?.projectKeys ?? NO_PROJECT_KEYS;
   // 선택 열 정의 — 커스텀 필드 열이 있을 때만 필드 정의를 불러온다(기본 열 화면은 요청이 늘지 않게).
-  const columnDefs = useColumnDefs(projectKey, columns);
+  const columnDefs = useColumnDefs(listProjectKey, columns);
   // 표 최소 폭 — 기본 밖의 열을 켰을 때만(없으면 null, 제목이 남은 폭에 맞춰 줄어든다).
   const minWidthRem = issueListMinWidthRem(columnDefs.defs);
   const scopedFilters = useMemo(() => withListOrder(withDefaultIssueScope(filters), groupBy), [filters, groupBy]);
@@ -89,13 +109,19 @@ export function IssueListView({
   // 정렬 두 값만 의존한다 — 다른 필터가 바뀌어도 머리 칸이 다시 그려지지 않게.
   const headSort = useMemo(() => ({ sort: sortOf({ sort: sortKey, direction: sortDirection }), onSort: setSort }), [sortKey, sortDirection, setSort]);
   // 저장한 뷰·필터를 바꾸면 새 결과가 올 때까지 이전 목록을 흐리게 둔다(WP-1049) — 스켈레톤은 처음 열 때만.
-  const searchQuery = useIssueSearchKeepingPrevious(projectKey, scopedFilters);
+  const projectSearch = useIssueSearchKeepingPrevious(listProjectKey, scopedFilters);
+  // 모든 이슈 범위 — 서버 파라미터는 훅이 같은 규칙(기본 범위·정렬)으로 만든다(원본 filters 와 groupBy 를 넘긴다).
+  const allSearch = useAllIssuesSearchKeepingPrevious(allProjectKeys, filters, groupBy, 30, isAll);
+  const searchQuery = isAll ? allSearch : projectSearch;
   // 이전 조건의 결과로 자리를 채우는 중 — 흐림(RefreshingResults)·건수 보고 보류·스크롤 맨 위로의 기준.
   const refreshing = searchQuery.isPlaceholderData;
   // 프로젝트 상태 목록(WP-808) — 상태 그룹 버킷(statusId)과 행 메뉴 선택지. 호출부가 ProjectStatusesGate 로 목록을 받은 뒤에 그린다(WP-870).
-  const statuses = useProjectStatusList(projectKey);
+  const statuses = useProjectStatusList(listProjectKey);
   // 그룹 헤더 수는 서버 총계(WP-472) — 30개씩 불러오므로 화면이 센 수는 불러온 행 수일 뿐이다.
-  const groupCounts = useIssueGroupCounts(projectKey, scopedFilters, groupBy);
+  // 모든 이슈 범위는 프로젝트별 총계(/me/issues/group-counts) — 프로젝트 범위의 총계 훅은 그룹 없음(null)으로 꺼 둔다.
+  const projectGroupCounts = useIssueGroupCounts(listProjectKey, scopedFilters, isAll ? null : groupBy);
+  const allGroupCounts = useAllIssueGroupCounts(allProjectKeys, filters, groupBy, isAll);
+  const groupCounts = isAll ? allGroupCounts : projectGroupCounts;
   const countByKey = useMemo(() => groupCountsByKey(groupCounts.data), [groupCounts.data]);
   // headerCount 에 넘길 판정들 — 판정 규칙 전체와 근거는 components/issueListHeaderCount.ts 주석이 지킨다
   // (괄호 안 번호는 WP-1929 리뷰 회차).
@@ -152,15 +178,23 @@ export function IssueListView({
     [data],
   );
   const groups = useMemo(
-    () => (groupBy ? groupIssues(items, groupBy, statuses).filter((g) => g.issues.length > 0) : null),
-    [items, groupBy, statuses],
+    () => (groupBy ? groupIssues(items, groupBy, statuses, allScope?.projectNames).filter((g) => g.issues.length > 0) : null),
+    [items, groupBy, statuses, allScope?.projectNames],
   );
   // 그룹 모드에서 모든 그룹이 접혀 행이 하나도 안 그려지면 sentinel 이 화면에 들어와 다음 페이지를 연쇄 로드한다 →
   // 이 경우엔 LoadMoreFooter 의 observer 를 달지 않는다(sentinel 은 그대로 마운트, 펼치면 정상 재개).
   const allGroupsCollapsed = groups != null && groups.length > 0 && groups.every((g) => collapsed.has(g.key));
 
   // 목록 조건(필터·그룹 직렬화) — 선택 초기화와 스크롤 맨 위로의 기준.
-  const listKey = filtersToParams(filters, 'list', groupBy).toString();
+  // 프로젝트 묶음(모든 이슈 전용)은 주소 group 값이 아니라 직렬화에 구분자만 더한다.
+  // 모든 이슈의 프로젝트 칩은 filters 밖(scope)이라 따로 붙인다 — 프로젝트를 바꿔도 맨 위로·선택 초기화가 되게.
+  const listKey = [
+    filtersToParams(filters, 'list', groupBy === 'project' ? null : groupBy).toString(),
+    groupBy === 'project' && 'project',
+    isAll && allProjectKeys.length > 0 && `p=${allProjectKeys.join(',')}`,
+  ]
+    .filter(Boolean)
+    .join('|');
   // 새 조건의 결과가 실제로 들어오면 스크롤을 맨 위로(WP-1049) — 자리채움 동안 스크롤 컨테이너가 남아 옛 위치에 새 목록이 보이지 않게.
   useScrollTopWhenSettled(scrollEl, listKey, refreshing);
 
@@ -179,9 +213,16 @@ export function IssueListView({
   // 「하위 태스크 표시」를 끈(subtasks=off) 채로 비었을 때 빈 상태가 다시 켜는 쓰기(WP-2346 리뷰 후속).
   const showSubtasks = useShowSubtasks();
   const rowActions = useIssueRowActions({
-    projectKey, canEdit, statuses, onSelect: (i) => toggleSelected(i.number), isSelected: (i) => selected.has(i.number),
+    projectKey: listProjectKey, canEdit: canEdit && !isAll, statuses, onSelect: (i) => toggleSelected(i.number), isSelected: (i) => selected.has(i.number),
     selected, onBulkSettled: settleBulk, closedHiding,
   });
+  // 모든 이슈(isAll)는 읽기 전용 — 드래그·길게 누르기·행 메뉴·선택을 끄는 행 속성을 그룹 행·평면 행이 함께 쓰도록 한 번만 만든다.
+  const rowScopeProps = {
+    canDrag: canDrag && !isAll,
+    onLongPress: isAll ? undefined : rowActions.open,
+    onOpenMenu: isAll ? undefined : rowActions.openMenu,
+    selectable: !isAll,
+  };
   // 체크한 줄이 하나면 ⇧⌘,·⌘. 가 그 이슈의 링크·키를 복사한다(WP-1236) — 목록 화면에는 다른 대상이 없어 selection 층으로 둔다.
   const selectedOne = selected.size === 1 ? items.find((i) => selected.has(i.number)) : undefined;
   const selectionTarget = useMemo<ShareTarget | null>(
@@ -217,7 +258,8 @@ export function IssueListView({
   // filtersToParams 는 기본값(빈 배열, 빈 문자열, topLevel=false 등)을 URL 에서 생략하므로
   // toString() === '' 이면 실질 필터가 없는 초기 상태임.
   // 정렬(WP-1238)은 필터가 아니라 뺀다 — 정렬만 고른 빈 목록에 「필터 결과 없음」이 뜨지 않게.
-  const hasActiveFilters = filterOnlyKey(filters) !== '';
+  // 모든 이슈의 프로젝트 칩(scope)도 필터다 — 프로젝트만 좁혀 비었을 때 첫 사용 안내 대신 「필터 결과 없음」을 보인다.
+  const hasActiveFilters = filterOnlyKey(filters) !== '' || (isAll && allProjectKeys.length > 0);
 
   if (items.length === 0) {
     if (hasActiveFilters) {
@@ -237,7 +279,9 @@ export function IssueListView({
           <p className="text-xs text-muted-foreground">
             {filters.subtasksOff
               ? '「하위 태스크 표시」가 꺼져 있습니다. 켜면 하위 태스크가 함께 보입니다.'
-              : '새 이슈를 만들어 프로젝트를 시작하세요.'}
+              : isAll
+                ? '프로젝트에서 이슈를 만들면 여기에 모입니다.'
+                : '새 이슈를 만들어 프로젝트를 시작하세요.'}
           </p>
           {/* 기본 범위가 종료 이슈를 숨겨 비었을 수 있다 — 숨겼다고 알리고 「완료 모두 보기」를 준다(WP-606). */}
           {closedHiding && <p className="text-xs text-muted-foreground">{CLOSED_HIDDEN_NOTE}</p>}
@@ -254,7 +298,7 @@ export function IssueListView({
             하위 태스크 표시 켜기
           </Button>
         )}
-        {onOpenCreate && (
+        {onOpenCreate && !isAll && (
           <Button size="sm" onClick={() => onOpenCreate()} data-testid="empty-create-issue">
             새 이슈 만들기
           </Button>
@@ -282,7 +326,8 @@ export function IssueListView({
     // 높이를 안 주는 부모에서는 h-full 이 무시돼 기존처럼 콘텐츠 높이대로 늘어난다.
     <div className="flex h-full flex-col">
       {/* #606: 선택된 항목이 있을 때만 노출되는 벌크 액션 툴바(+삭제 확인) — 사이클 구간 목록과 공유. */}
-      <IssueBulkActions projectKey={projectKey} filters={scopedFilters} columns={columns} selected={selected} orderedNumbers={screenOrder} onClear={clearSelected} onSettled={settleBulk} closedHiding={closedHiding} />
+      {/* 모든 이슈 범위는 일괄 작업이 없다(프로젝트 단위 작업이라). */}
+      {!isAll && <IssueBulkActions projectKey={listProjectKey} filters={scopedFilters} columns={columns} selected={selected} orderedNumbers={screenOrder} onClear={clearSelected} onSettled={settleBulk} closedHiding={closedHiding} />}
       {/* 테이블 스크롤 영역 — thead 가 이 컨테이너 기준 sticky 로 붙는다(래퍼가 overflow-x 만 가지면 sticky 가 무력화됨).
           border-collapse 표에서 sticky 행은 테두리가 사라지므로 하단 구분선은 tr border 대신 inset shadow 로 그린다. */}
       <RefreshingResults refreshing={refreshing} className="min-h-0 flex-1">
@@ -303,14 +348,16 @@ export function IssueListView({
                 {/* 열 머리 모양은 공용 LIST_HEAD_CELL_CLASS — 사이클 구간 목록 헤더·내 작업과 같다(WP-919). */}
                 <tr>
                   <th className={cn(LIST_HEAD_CELL_CLASS, 'w-9')}>
-                    <SelectAllCheckbox
-                      checked={allSelected}
-                      indeterminate={someSelected}
-                      onChange={toggleSelectAll}
-                      aria-label="전체선택"
-                      data-testid="issue-select-all"
-                      className="h-4 w-4"
-                    />
+                    {!isAll && (
+                      <SelectAllCheckbox
+                        checked={allSelected}
+                        indeterminate={someSelected}
+                        onChange={toggleSelectAll}
+                        aria-label="전체선택"
+                        data-testid="issue-select-all"
+                        className="h-4 w-4"
+                      />
+                    )}
                   </th>
                   {/* 상태·우선순위는 아이콘 컬럼 — 헤더 라벨은 sr-only, 정렬 단추는 화살표만 보인다(WP-1238). */}
                   <SortableTh className={cn(LIST_HEAD_CELL_CLASS, 'w-9')} head={headSort} sortKey="status" label="상태" srOnlyLabel>
@@ -369,14 +416,12 @@ export function IssueListView({
                       <IssueRow
                         key={it.id}
                         issue={it}
-                        projectKey={projectKey}
+                        projectKey={listProjectKey}
                         selected={selected.has(it.number)}
                         onToggleSelect={toggleSelected}
-                        canDrag={canDrag}
+                        {...rowScopeProps}
                         // 다중 담당자 이슈는 여러 그룹에 보이므로 그룹별로 드래그 id 를 구분한다.
                         dragScope={g.key}
-                        onLongPress={rowActions.open}
-                        onOpenMenu={rowActions.openMenu}
                         menuOpen={rowActions.menuIssueNumber === it.number}
                         selectionMode={isMobile && selected.size > 0}
                         hideEpic={hideEpic}
@@ -392,12 +437,10 @@ export function IssueListView({
                   <IssueRow
                     key={it.id}
                     issue={it}
-                    projectKey={projectKey}
+                    projectKey={listProjectKey}
                     selected={selected.has(it.number)}
                     onToggleSelect={toggleSelected}
-                    canDrag={canDrag}
-                    onLongPress={rowActions.open}
-                    onOpenMenu={rowActions.openMenu}
+                    {...rowScopeProps}
                     menuOpen={rowActions.menuIssueNumber === it.number}
                     selectionMode={isMobile && selected.size > 0}
                     hideEpic={hideEpic}

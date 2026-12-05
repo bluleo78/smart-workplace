@@ -299,13 +299,22 @@ export const listIssuesInput = z.object({
   // WP-352: 이전 호출이 돌려준 nextCursor 를 그대로 넘기면 다음 페이지다. 웹이 params 를 서버에 직접 넘기는 show_issue_list 의 shape 에는 넣지 않는다.
   // 쓰는 법(같은 필터로 nextCursor 를 넘김)은 도구 설명에 있어 여기서 되풀이하지 않는다(WP-356 크기 정리).
   cursor: z.string().optional(),
+  // WP-2316: 여러 프로젝트를 한 번에(OR) — 핸들러가 서버 project CSV 로 바꿔 보낸다. 공유 필터(show_issue_list)에는 넣지 않는다.
+  projectKeys: z.array(z.string().min(1)).min(1).max(50).optional().describe('Several projects (OR); projectKey wins'),
   // WP-356 크기 정리: 날짜 범위(…From/…To, yyyy-MM-dd·양끝 포함·종료/생성은 KST)는 list_issues 도구 설명에 한 번만 적고 파라미터 설명은 뺀다.
   // 공유 필터(show_issue_list)의 설명은 그대로 두고 여기서만 덮어쓴다 — 그쪽은 크기 상한 대상이 아니다.
   // WP-807: 상태 설명도 크기 상한 때문에 영어 짧은 문구로 덮는다(뜻은 공유 필터의 한국어 설명과 같다 — 범주는 그 범주 전체, 그 밖은 상태 이름).
   status: z
     .string()
     .optional()
-    .describe('CSV: TODO,IN_PROGRESS,DONE,CANCELED or status names, not both'),
+    .describe('CSV: TODO,IN_PROGRESS,DONE,CANCELED or names, not both'),
+  // WP-2316 크기 정리: projectKeys 를 들이려고 list_issues 쪽 필터 설명 몇 개를 같은 뜻의 더 짧은 말로 덮는다(공유 필터 설명은 그대로).
+  label: z.string().optional().describe('Names CSV; all match'),
+  component: z.string().optional().describe('Names CSV; any; "none" = no component'),
+  fixVersion: z.string().optional().describe('Names CSV; "none" = no version'),
+  affectsVersion: z.string().optional().describe('Names CSV; "none" = no version'),
+  type: z.string().optional().describe('Names CSV; any'),
+  projectKey: z.string().optional().describe('Omit = all my projects/projectKeys'),
   dueFrom: z.string().optional(),
   closedFrom: z.string().optional(),
   createdFrom: z.string().optional(),
@@ -321,23 +330,23 @@ export const listIssuesInput = z.object({
     .string()
     .optional()
     .describe(
-      'CSV: me, null (unassigned), any, usernames; default me unless reporter/watching/parent/mentionsMe/sourceKey/mrState',
+      'CSV: me, null (unassigned), any, usernames; default me unless reporter/watching/parent/mentionsMe/sourceKey/mrState/projectKeys',
     ),
   cycle: z
     .string()
     .optional()
     .describe(
-      'CSV, any match: cycle (사이클) names, active, none, backlog (no active/planned); names/active need projectKey',
+      'CSV, any: cycle names, active, none, backlog; names/active need projectKey',
     ),
   // WP-356: 아래 넷은 핸들러가 서버 쿼리로 바꾼다(마일스톤 이름→id, 부모 키→번호+projectKey, 필드 이름→fieldId+JSON 값, 워치=호출자).
-  milestone: z.string().optional().describe('Milestone names CSV, any match; needs projectKey'),
+  milestone: z.string().optional().describe('Names CSV, any; needs projectKey'),
   parent: z.string().optional().describe('Children of this issue key'),
-  field: z.string().optional().describe('"name=value" custom field match (not MULTI_SELECT); needs projectKey'),
+  field: z.string().optional().describe('"name=value" custom field (not MULTI_SELECT); needs projectKey'),
   watching: z.boolean().optional().describe('Issues I watch'),
   // WP-373·WP-719: 서버 pendingForMe 필터로 바꿔 보낸다 — 내 마지막 글(이슈 챗 글·댓글) 뒤에 남의 글·댓글이 온 이슈.
-  pendingForMe: z.boolean().optional().describe('Others posted/commented since my last post'),
+  pendingForMe: z.boolean().optional().describe('Others posted after my post'),
   // WP-719: 담당과 무관하게 내 마지막 글 뒤에 나를 멘션한 남의 글이 있는 이슈 — 담당이 아닌 이슈에서 받은 지시를 찾는다.
-  mentionsMe: z.boolean().optional().describe('Others @mentioned me since my last post'),
+  mentionsMe: z.boolean().optional().describe('Others @mentioned me after my last post'),
   // WP-1239: 가져올 때 받은 원본 키(예: Jira INFRA-123)와 정확히 같은 이슈 — 서버 sourceKey 필터로 그대로 보낸다. 담당과 무관한 조회라 기본 "me" 를 끈다.
   sourceKey: z.string().optional().describe('Exact import key'),
   // WP-2342: 이슈에 연결된 MR 의 대표 상태 CSV(NONE|OPENED|MERGED|CLOSED, 쉼표 OR) — 서버 mrState 필터로 그대로 보낸다. 담당과 무관한 조회라 기본 "me" 를 끈다.
@@ -352,7 +361,7 @@ export const listIssuesInput = z.object({
  */
 export const exportIssuesInput = listIssuesInput
   // 목록 전용(페이지·항목 선택·내 상태 필터)은 뺀다 — 나머지 필터는 list_issues 와 같은 이름·같은 해석이다(zod 는 모르는 키를 버리므로 빠뜨리면 조용히 전체가 내보내진다).
-  .omit({ size: true, cursor: true, fields: true, pendingForMe: true, mentionsMe: true, watching: true })
+  .omit({ size: true, cursor: true, fields: true, pendingForMe: true, mentionsMe: true, watching: true, projectKeys: true })
   .extend({
     projectKey: z.string().min(1),
     // 내보내기는 담당자 기본값(me)이 없다 — 덮어 쓴 list_issues 설명(default me)을 바꾼다.

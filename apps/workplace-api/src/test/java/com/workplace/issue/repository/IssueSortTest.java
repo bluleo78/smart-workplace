@@ -215,7 +215,8 @@ class IssueSortTest extends IntegrationTestBase {
   void groupCountsInvalidGroupByMentionsReporter() {
     assertThatThrownBy(
             () -> issueSearchService.groupCounts(me, p.key(), Map.of("groupBy", "label")))
-        .isInstanceOf(InvalidCursorException.class)
+        // WP-2316 리뷰 — groupBy 오류는 커서 오류가 아니라 파라미터 오류(errors.groupBy)다.
+        .isInstanceOf(InvalidIssueFilterException.class)
         .hasMessageContaining("reporter");
   }
 

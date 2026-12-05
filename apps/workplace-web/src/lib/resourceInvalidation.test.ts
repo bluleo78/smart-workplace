@@ -64,6 +64,7 @@ describe('invalidationTargets', () => {
         ['issues', 'search', 'EX'],
         ['issues', 'EX'],
         ['me-issues'],
+        ['all-issues'], // 「모든 이슈」 목록(WP-2316) — 그 프로젝트 목록 캐시가 없어도 다시 받는다
         ['ai-tasks'],
         ['watched-issues'],
         ['my-issue-dues'],
@@ -179,6 +180,7 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
       ['issues', 'search', 'EX'],
       ['issues', 'EX'],
       ['me-issues'],
+      ['all-issues'],
       ['watched-issues'],
     ]);
     expect(keysOf('milestone', 'deleted')).not.toContainEqual(['home', 'activity']);
@@ -230,6 +232,7 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
       ['issues', 'search', 'EX'],
       ['issues', 'EX'],
       ['me-issues'],
+      ['all-issues'],
       ['watched-issues'],
     ]);
     expect(keysOf('cycle', 'created')).toEqual([['cycles', 'EX'], ['cycleProgress', 'EX'], ['issueCycles', 'EX']]);

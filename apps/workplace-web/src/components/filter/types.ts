@@ -10,6 +10,8 @@ export interface FacetOption {
   value: FacetValue;
   label: string;
   render?: ReactNode;
+  // 검색칸이 label 말고 더 맞출 글자(예: 프로젝트 키) — 생략하면 label 만 맞춘다.
+  searchText?: string;
   // 묶음 머리글(예: 구성요소의 「보관됨」) — 앞 옵션과 group 이 달라지는 자리에 작은 머리글을 그린다. 생략 = 묶음 없음.
   group?: string;
 }

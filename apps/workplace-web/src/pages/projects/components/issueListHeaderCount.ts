@@ -1,6 +1,6 @@
 // 그룹 헤더에 쓸 수(WP-472·WP-1929) — 서버 총계·임시(이전 필터) 총계·행 수 폴백의 판정을 한 함수로 모아
 // 화면과 떨어져 단위 테스트로 지킨다(IssueListView 는 컴포넌트만 내보내야 fast-refresh 가 돈다).
-import type { IssueClientGroupBy } from '../../../types/issue';
+import type { IssueListGroupBy } from '../../../types/issue';
 
 /**
  * 그룹 헤더에 쓸 수 — 서버 총계가 있는 그룹은 총계가 **로딩 중일 때만** 수를 두지 않는다.
@@ -19,7 +19,7 @@ import type { IssueClientGroupBy } from '../../../types/issue';
  * @param rowsUpdated 행은 이미 새 결과로 바뀌었는가(이전 결과 자리를 메우는 중이 아님)
  */
 export function headerCount(
-  groupBy: IssueClientGroupBy | null,
+  groupBy: IssueListGroupBy | null,
   key: string,
   rowCount: number,
   counts: ReadonlyMap<string, number>,

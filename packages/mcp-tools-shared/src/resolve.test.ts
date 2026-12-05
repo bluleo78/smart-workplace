@@ -183,6 +183,12 @@ describe('defaultListAssignee', () => {
     expect(defaultListAssignee({ watching: false })).toBe('me');
     expect(defaultListAssignee({ watching: true, assignee: 'me' })).toBe('me');
   });
+  it('WP-2316: projectKeys 를 주면 담당자 기본값을 붙이지 않는다(projectKey 가 함께 오면 projectKey 만 준 조회와 같다)', () => {
+    expect(defaultListAssignee({ projectKeys: ['CLA', 'IMS'] })).toBeUndefined();
+    expect(defaultListAssignee({ projectKeys: ['CLA'], assignee: 'me' })).toBe('me');
+    expect(defaultListAssignee({ projectKeys: [] })).toBe('me');
+    expect(defaultListAssignee({ projectKeys: ['CLA'], projectKey: 'WP' })).toBe('me');
+  });
 });
 
 describe('커스텀 필드 값 (WP-356)', () => {

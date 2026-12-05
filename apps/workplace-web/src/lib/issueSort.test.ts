@@ -84,6 +84,14 @@ describe('withSortParams — 정렬 쓰기의 단일 경로', () => {
     expect(next.toString()).toBe('view=board&group=none&priority=HIGH&sort=status&direction=desc&boardTab=3&cols=due');
   });
 
+  it('「모든 이슈」 프로젝트 칩(project)은 정렬을 바꿔도 남는다(WP-2316 라이브 검증)', () => {
+    const prev = new URLSearchParams('project=CLA,IMS&priority=HIGH');
+    const next = withSortParams(prev, { key: 'priority', direction: 'asc' });
+    expect(next.get('project')).toBe('CLA,IMS');
+    expect(next.get('sort')).toBe('priority');
+    expect(withSortParams(new URLSearchParams('priority=HIGH'), null).has('project')).toBe(false);
+  });
+
   it('null·기본과 같은 정렬이면 sort·direction 이 사라진다', () => {
     const prev = new URLSearchParams('priority=HIGH&sort=dueDate&direction=asc');
     expect(withSortParams(prev, null).toString()).toBe('priority=HIGH');

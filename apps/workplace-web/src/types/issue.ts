@@ -662,11 +662,15 @@ export type IssueGroupBy = 'status' | 'assignee' | 'reporter' | 'priority' | 'cy
 // 클라이언트에서 받은 이슈를 묶는 그룹 기준 — 보드·개인 체크리스트·평탄 목록 그룹이 쓴다(cycle 제외).
 export type IssueClientGroupBy = Exclude<IssueGroupBy, 'cycle'>;
 
+// 이슈 목록(IssueListView)이 묶는 기준 — 클라이언트 그룹 + 「모든 이슈」(WP-2316) 전용 'project'(여러 프로젝트의 행을 프로젝트별로 묶는다).
+// 주소 group 값·그룹 메뉴 라벨(IssueGroupBy)은 늘리지 않아 프로젝트·보드 화면의 타입은 그대로다.
+export type IssueListGroupBy = IssueClientGroupBy | 'project';
+
 // 서버가 그룹별 총계를 내는 기준(WP-472) — 에픽 그룹은 「에픽 없음」 필터가 없어 대상이 아니다.
 export type IssueCountableGroupBy = Exclude<IssueClientGroupBy, 'epic'>;
 
 // 서버 group-counts 의 groupBy 값 — 프로젝트 목록의 상태 그룹은 statusId 별로 센다(WP-808, 키 = statusId 문자열).
-export type IssueGroupCountsBy = IssueCountableGroupBy | 'statusId';
+export type IssueGroupCountsBy = IssueCountableGroupBy | 'statusId' | 'project';
 
 // 목록 그룹별 총계 응답(WP-472). key 는 상태(범주)·statusId·우선순위 값, assignee 면 담당자 user id 문자열(담당자 없음은 null). 0건 그룹은 없다.
 export interface IssueGroupCountsResponse {

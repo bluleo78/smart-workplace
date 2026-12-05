@@ -105,7 +105,10 @@ public record IssueSearchQuery(
     // MR 대표 상태 필터(WP-2342) — NONE|OPENED|MERGED|CLOSED 중 하나라도 맞는 이슈(OR, 대문자). 대표 = OPENED > MERGED
     // > CLOSED 한 개,
     // NONE 은 MR 이 하나도 없는 이슈. 정의는 IssueDevLinkConditions.mrStates. null·빈 목록이면 미적용.
-    List<String> mrStates) {
+    List<String> mrStates,
+    // 프로젝트 키 필터(WP-2316) — /me/issues 전용. 지정한 키(대문자·중복 제거) 중 하나의 프로젝트 이슈만(OR). 접근 범위와는 AND 라 볼 수 없는
+    // 프로젝트 키는 조용히 0건이다. 단일 프로젝트 검색에는 쓰지 않는다. null·빈 목록이면 미적용.
+    List<String> projectKeys) {
 
   /** 에픽 하위 포함 필터 없는 45-인자 호환 생성자 — descendants 를 쓰지 않는 호출부용(WP-1692 이전 모양). */
   public IssueSearchQuery(
@@ -201,6 +204,7 @@ public record IssueSearchQuery(
         staleCutoff,
         waiting,
         null,
+        null,
         null);
   }
 
@@ -293,6 +297,7 @@ public record IssueSearchQuery(
         updatedTo,
         startFrom,
         startTo,
+        null,
         null,
         null,
         null,

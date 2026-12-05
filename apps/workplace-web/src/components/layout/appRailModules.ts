@@ -34,7 +34,7 @@ export const RAIL_MODULES: RailItem[] = [
   { label: '대화', href: '/chat', icon: MessageSquare, badge: 'chat' },
   { label: '메일', href: '/mail', icon: Mail, badge: 'mail' },
   { label: '캘린더', href: '/calendar', icon: CalendarDays },
-  { label: '작업 관리', href: '/projects', icon: LayoutList, match: ['/projects', '/me'] },
+  { label: '작업 관리', href: '/projects', icon: LayoutList, match: ['/projects', '/me', '/issues'] },
   { label: '드라이브', href: '/drive', icon: HardDrive },
   { label: '노트', href: '/wiki', icon: BookOpen },
   { label: '연락처', href: '/contacts', icon: Users },
