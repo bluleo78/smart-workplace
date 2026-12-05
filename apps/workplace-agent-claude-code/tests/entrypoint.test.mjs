@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -2252,4 +2252,236 @@ test('superviseTickCallsSweepDiskDue', (t) => {
   assert.match(x.calls(), /^agent-sweep$/m);
   const src = readFileSync(lib, 'utf8');
   assert.equal([...src.matchAll(/^\s*sweep_tmp_due\n\s*sweep_disk_due$/gm)].length, 2, 'tick 끝과 boot 루프 둘 다 sweep_tmp_due 뒤에 sweep_disk_due 가 있어야 합니다');
+});
+
+// ---------------------------------------------------------------- pnpm store 잠금(WP-2399)
+// bin/shim/pnpm 감싸개 — store 를 쓰는 명령(install 등)은 공유 잠금, `pnpm store prune` 은 배타 잠금으로 겹치지 않게 한다.
+// 원래 pnpm 은 가짜(인자를 events 에 「<순번> start <인자>」·「<순번> end <인자>」로 한 줄씩 남기고, install·store prune 이면 FAKE_HOLD 초 잔다)로 바꾼다.
+// 시간 재기는 피하고 events 의 줄 순서와 「느린 쪽이 끝나기 전에 도는가」로 단언한다.
+
+const shimSrc = join(appDir, 'bin', 'shim', 'pnpm');
+
+/** 감싸개 복사본·가짜 원래 pnpm·store 폴더를 임시 폴더에 둔다. 돌려주는 도구: run(동기)·spawnBg(뒤에서)·events·holdLock(남이 쥔 잠금). */
+function shimFixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'pnpm-shim-'));
+  const shimDir = join(root, 'shim');
+  const realDir = join(root, 'real');
+  const out = join(root, 'out');
+  const store = join(root, 'store');
+  const lock = join(store, '.genia-store.lock');
+  for (const p of [shimDir, realDir, out, store]) mkdirSync(p, { recursive: true });
+  writeFileSync(join(out, 'events'), '');
+  writeFileSync(lock, '');
+  const shim = join(shimDir, 'pnpm');
+  copyFileSync(shimSrc, shim);
+  chmodSync(shim, 0o755);
+  exe(
+    join(realDir, 'pnpm'),
+    `#!/bin/sh
+n=$(( $(wc -l < "$FAKE_OUT/events") + 1 ))
+printf '%s start %s\\n' "$n" "$*" >> "$FAKE_OUT/events"
+echo "$#" > "$FAKE_OUT/argc"
+case "$*" in
+  *"store prune"*|*install*) sleep "\${FAKE_HOLD:-0}" ;;
+esac
+n=$(( $(wc -l < "$FAKE_OUT/events") + 1 ))
+printf '%s end %s\\n' "$n" "$*" >> "$FAKE_OUT/events"
+exit "\${FAKE_PNPM_RC:-0}"
+`,
+  );
+  /** 시험 환경 — 감싸개 → 가짜 원래 pnpm → 기존 PATH 순. GENIA_PNPM_STORE_LOCKED 같은 값은 시험이 넘길 때만 있다. */
+  const env = (extra = {}) => ({
+    PATH: `${shimDir}:${realDir}:${process.env.PATH}`,
+    HOME: root,
+    FAKE_OUT: out,
+    npm_config_store_dir: store,
+    ...extra,
+  });
+  const children = [];
+  t.after(() => {
+    for (const c of children) if (c.exitCode === null && c.signalCode === null) c.kill('SIGKILL');
+    rmSync(root, { recursive: true, force: true });
+  });
+  const bg = (cmd, args, e) => {
+    const child = spawn(cmd, args, { env: e, stdio: 'ignore' });
+    children.push(child);
+    return { child, exited: new Promise((r) => child.on('exit', (code) => r(code))) };
+  };
+  const x = {
+    root,
+    shimDir,
+    out,
+    store,
+    lock,
+    env,
+    run: (args, extra = {}, opts = {}) => spawnSync(shim, args, { env: env(extra), encoding: 'utf8', timeout: 20000, ...opts }),
+    spawnBg: (args, extra = {}) => bg(shim, args, env(extra)),
+    /** 순번을 뗀 events 줄들 — 예: ['start store prune', 'end store prune']. */
+    events: () => readFileSync(join(out, 'events'), 'utf8').split('\n').filter(Boolean).map((l) => l.replace(/^\d+ /, '')),
+    argc: () => readFileSync(join(out, 'argc'), 'utf8').trim(),
+    /**
+     * 남이 잠금을 secs 초 쥐게 하고, 실제로 쥘 때까지 기다린다. mode 'x'(배타, 기본)는 공유 시도가, 's'(공유 — 설치가 쥔 것과 같다)는
+     * 배타 시도가 막히면 쥔 것이다.
+     */
+    async holdLock(secs, mode = 'x') {
+      const holder = bg('flock', [`-${mode}`, lock, 'sleep', String(secs)], env());
+      const probe = mode === 'x' ? '-s' : '-x';
+      await until(() => spawnSync('flock', ['-n', probe, lock, 'true']).status === 1, '잠금 쥠', 10000);
+      return holder;
+    },
+  };
+  return x;
+}
+
+test('pnpm 감싸개: prune 이 도는 동안 시작한 install 은 prune 이 끝난 뒤에 돈다', async (t) => {
+  const x = shimFixture(t);
+  const prune = x.spawnBg(['store', 'prune'], { FAKE_HOLD: '1' });
+  await until(() => x.events().includes('start store prune'), 'prune 시작', 10000);
+  const r = x.run(['install']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(x.events(), ['start store prune', 'end store prune', 'start install', 'end install']);
+  await prune.exited;
+});
+
+test('pnpm 감싸개: install 이 도는 동안 prune 은 시작하지 않고 75 로 끝난다', async (t) => {
+  const x = shimFixture(t);
+  const install = x.spawnBg(['install'], { FAKE_HOLD: '2' });
+  await until(() => x.events().includes('start install'), 'install 시작', 10000);
+  const r = x.run(['store', 'prune'], { GENIA_PNPM_PRUNE_LOCK_WAIT: '1' });
+  assert.equal(r.status, 75, r.stderr);
+  // 아직 install 이 도는 중이다 — prune 은 가짜 pnpm 에 닿지도 못했다.
+  assert.deepEqual(x.events(), ['start install']);
+  await install.exited;
+  assert.deepEqual(x.events(), ['start install', 'end install']);
+});
+
+test('pnpm 감싸개: 대기 초가 숫자가 아니면 기본값으로 기다렸다가 prune 이 돈다', async (t) => {
+  const x = shimFixture(t);
+  const install = x.spawnBg(['install'], { FAKE_HOLD: '2' });
+  await until(() => x.events().includes('start install'), 'install 시작', 10000);
+  // flock -w abc 였다면 바로 64 로 끝난다 — 기본값(60초)으로 install 이 끝나길 기다린 뒤 prune 이 돌아야 한다.
+  const r = x.run(['store', 'prune'], { GENIA_PNPM_PRUNE_LOCK_WAIT: 'abc' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(x.events(), ['start install', 'end install', 'start store prune', 'end store prune']);
+  await install.exited;
+});
+
+test('pnpm 감싸개: install 끼리는 서로 기다리지 않는다', async (t) => {
+  const x = shimFixture(t);
+  const a1 = x.spawnBg(['install'], { FAKE_HOLD: '1' });
+  const a2 = x.spawnBg(['install', '--frozen-lockfile'], { FAKE_HOLD: '1' });
+  await Promise.all([a1.exited, a2.exited]);
+  // 공유 잠금이라 둘 다 시작한 뒤에야 끝난다(기다렸다면 start·end 가 번갈아 나온다).
+  const ev = x.events();
+  assert.equal(ev.filter((l) => l.startsWith('start')).length, 2);
+  assert.deepEqual(ev.map((l) => l.split(' ')[0]), ['start', 'start', 'end', 'end']);
+});
+
+test('pnpm 감싸개: store 를 쓰지 않는 명령은 잠금을 기다리지 않는다', async (t) => {
+  const x = shimFixture(t);
+  const holder = await x.holdLock(8);
+  const cmds = [['exec', 'vite'], ['test'], ['run', 'build'], ['--version'], ['store', 'path'], ['store', 'status'], []];
+  for (const args of cmds) {
+    // 잠금을 기다렸다면 시간제한(4초)에 걸려 status 가 null 이 된다.
+    const r = x.run(args, {}, { timeout: 4000 });
+    assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
+  }
+  assert.equal(x.events().filter((l) => l.startsWith('start')).length, cmds.length);
+  assert.equal(holder.child.exitCode, null, '잠금을 쥔 쪽이 아직 살아 있어야 합니다(명령들이 그 전에 끝났다는 뜻)');
+});
+
+test('pnpm 감싸개: 값을 받는 옵션 뒤의 install 도 잠금 대상이다', async (t) => {
+  const x = shimFixture(t);
+  await x.holdLock(3);
+  const job = x.spawnBg(['--filter', 'web', 'install']);
+  await sleep(700);
+  assert.deepEqual(x.events(), [], '배타 잠금이 잡힌 동안은 원래 pnpm 에 닿지 않아야 합니다');
+  await until(() => x.events().includes('start --filter web install'), '잠금이 풀린 뒤 install 시작', 15000);
+  assert.equal(await job.exited, 0);
+});
+
+test('pnpm 감싸개: GENIA_PNPM_STORE_LOCKED 가 있으면 잠금 없이 통과한다', async (t) => {
+  const x = shimFixture(t);
+  const holder = await x.holdLock(8);
+  const r = x.run(['install'], { GENIA_PNPM_STORE_LOCKED: '1' }, { timeout: 4000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(x.events(), ['start install', 'end install']);
+  assert.equal(holder.child.exitCode, null);
+});
+
+test('pnpm 감싸개: store 폴더를 만들 수 없으면 잠금 없이 원래 pnpm 을 실행한다', (t) => {
+  const x = shimFixture(t);
+  const r = x.run(['install'], { npm_config_store_dir: '/proc/genia-nope/store' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(x.events(), ['start install', 'end install']);
+});
+
+test('pnpm 감싸개: 종료 코드·인자를 그대로 넘기고, 원래 pnpm 이 없으면 127', (t) => {
+  const x = shimFixture(t);
+  // 잠금을 거치는 명령(install)과 거치지 않는 명령(run) 모두 종료 코드·인자 개수를 보존한다.
+  const locked = x.run(['install', '--frozen-lockfile'], { FAKE_PNPM_RC: '3' });
+  assert.equal(locked.status, 3, locked.stderr);
+  assert.equal(x.argc(), '2');
+  const plain = x.run(['run', 'x y', '--flag=1'], { FAKE_PNPM_RC: '4' });
+  assert.equal(plain.status, 4, plain.stderr);
+  assert.equal(x.argc(), '3', '공백이 든 인자가 쪼개지면 안 됩니다');
+  // 원래 pnpm 이 PATH 에 없다(감싸개 폴더만 있다) — 외부 명령 없이도 127.
+  const none = spawnSync(join(x.shimDir, 'pnpm'), ['install'], { env: { PATH: x.shimDir, HOME: x.root }, encoding: 'utf8' });
+  assert.equal(none.status, 127, none.stderr);
+  assert.match(none.stderr, /pnpm/);
+});
+
+test('pnpm 감싸개: 잠금 대상 하위 명령 목록이 lib.sh disk_jobs_running 과 같다', () => {
+  const shimText = readFileSync(shimSrc, 'utf8');
+  // 감싸개: case 패턴 줄 「install|i|add|…)」, lib.sh: awk 의 split("install i add …", w, " ").
+  const fromShim = shimText.match(/^\s*(install\|[a-z|-]+)\)\s*$/m);
+  assert.ok(fromShim, '감싸개에서 하위 명령 case 줄을 찾지 못했습니다');
+  const fromLib = readFileSync(lib, 'utf8').match(/split\("(install [a-z -]+)", w, " "\)/);
+  assert.ok(fromLib, 'lib.sh 에서 split 목록을 찾지 못했습니다');
+  assert.deepEqual([...new Set(fromShim[1].split('|'))].sort(), [...new Set(fromLib[1].split(' '))].sort());
+});
+
+test('Dockerfile: 감싸개를 실행 가능하게 두고 PATH 맨 앞에 둔다', () => {
+  const df = readFileSync(join(appDir, 'Dockerfile'), 'utf8');
+  assert.match(df, /^RUN chmod 755 [^\n]*\/opt\/genia\/bin\/shim\/pnpm/m);
+  assert.match(df, /^ENV PATH=\/opt\/genia\/bin\/shim:/m);
+});
+
+// ---- prune 이 잠금을 못 잡으면 실패가 아니라 건너뜀(WP-2399) — 감싸개(종료 코드 75)를 PATH 에 두고 lib.sh 의 prune_pnpm_store 를 돌린다.
+
+/**
+ * 감싸개 경유 prune_pnpm_store 시험 환경 — fixture() 의 lib 환경 위에 shimFixture() 의 PATH(감싸개 → 가짜 원래 pnpm)·store 를 얹는다.
+ * pgrep 은 fakePnpmPgrep 의 빈 목록이라 disk_jobs_running 이 걸리지 않고, 원래 pnpm 의 호출은 x.events() 에 남는다.
+ */
+function shimLibFixture(t, extra = {}) {
+  const f = fixture(t);
+  fakePnpmPgrep(f);
+  const x = shimFixture(t);
+  // fakePnpmPgrep 의 pgrep 은 $FAKE_OUT/cmdlines 를 읽는다 — FAKE_OUT 을 감싸개 쪽 out 으로 맞췄으니 빈 목록을 거기에 둔다.
+  writeFileSync(join(x.out, 'cmdlines'), '');
+  // fakePnpmPgrep 가 둔 가짜 pnpm 은 지운다(감싸개가 부를 원래 pnpm 은 shimFixture 의 것). PATH 는 감싸개 → 가짜 원래 pnpm → fixture 의 PATH(가짜 pgrep 이 진짜보다 앞) 순이다.
+  rmSync(f.d('bin', 'pnpm'));
+  const [shimDir, realDir] = x.env().PATH.split(':');
+  const env = { ...f.env, ...x.env(extra), HOME: f.env.HOME, PATH: `${shimDir}:${realDir}:${f.env.PATH}` };
+  return { f, x, env };
+}
+
+test('디스크 정리: pnpm — 설치가 잠금을 쥐고 있으면 prune 은 실패가 아니라 건너뜀으로 남긴다', async (t) => {
+  const { x, env } = shimLibFixture(t, { GENIA_PNPM_PRUNE_LOCK_WAIT: '1' });
+  // 설치가 쥔 것과 같은 공유 잠금을 남이 3초 쥔다 — 배타 잠금을 1초 안에 못 잡아 감싸개가 75 로 끝난다.
+  await x.holdLock(3, 's');
+  const r = await callLibAsync(env, 'check_required && prune_pnpm_store');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /디스크 정리: pnpm — 건너뜀 — 도는 작업/);
+  assert.doesNotMatch(r.stderr, /store prune 실패/);
+  assert.ok(!x.events().some((l) => l.includes('store prune')), '잠금을 못 잡았으니 원래 pnpm 의 store prune 은 돌지 않아야 합니다');
+});
+
+test('디스크 정리: pnpm — prune 이 끝난 뒤에는 바로 설치할 수 있다', (t) => {
+  const { x, env } = shimLibFixture(t);
+  // prune 이 쥔 배타 잠금이 새지 않았다면 뒤이은 install(공유 잠금)이 막혀 시간제한에 걸린다. 순서는 events 로 확인한다.
+  const r = callLib(env, 'check_required && prune_pnpm_store && pnpm install');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /디스크 정리: pnpm — store prune 완료/);
+  assert.deepEqual(x.events(), ['start store prune', 'end store prune', 'start install', 'end install']);
 });

@@ -149,7 +149,7 @@ ENV JAVA_TOOL_OPTIONS=-XX:-UseBASE64Intrinsics
 
 COPY bin/ /opt/genia/bin/
 COPY plugins.lock /opt/genia/plugins.lock
-RUN chmod 755 /opt/genia/bin/entrypoint /opt/genia/bin/agent-screen
+RUN chmod 755 /opt/genia/bin/entrypoint /opt/genia/bin/agent-screen /opt/genia/bin/shim/pnpm
 
 # 플러그인 8개를 빌드 때 홈에 굳힌다 — 버전이 plugins.lock 과 다르면 빌드를 실패시킨다(마켓플레이스가 버전 지정을 받지 않는다).
 USER 1001
@@ -178,6 +178,10 @@ RUN set -eux; \
 
 # 디스크 배치(계약) — 다시 받기 비싼 것은 /work(PVC)로. 빌드 RUN 이 끝난 뒤에 둔다(/work/tmp 가 없으면 빌드 중 dpkg·npm 이 실패한다).
 # 브라우저 폴더를 PVC 로 옮기므로 베이스의 /ms-playwright 는 엔트리포인트가 링크해 둔다(같은 버전이면 받지 않는다).
+# pnpm 감싸개(WP-2399) — corepack 이 깐 pnpm(/usr/bin/pnpm 등)보다 앞에 둔다. install 등 store 를 쓰는 명령은 공유 잠금, 디스크 정리의
+# `pnpm store prune` 은 배타 잠금(같은 파일)이라 prune 이 도는 동안 칸의 설치가 깨지지 않는다. 규칙은 bin/shim/pnpm 머리 주석.
+ENV PATH=/opt/genia/bin/shim:${PATH}
+
 ENV TMPDIR=/work/tmp \
     XDG_CACHE_HOME=/work/.cache \
     PLAYWRIGHT_BROWSERS_PATH=/work/.cache/ms-playwright \
