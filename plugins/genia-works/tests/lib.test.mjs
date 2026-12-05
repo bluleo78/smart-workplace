@@ -1,7 +1,11 @@
 // mod 순수 함수 테스트 — $ 없이 node --test 로 돈다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, sameServer, isHeadless, isHeaderScriptCall, isAiKeyRegistration, mentionsHost, KEY_PATH_DENY, containsSecretKey, isRealAsk, isUnattendedLaunch, unattendedAskDeny, isShellSafetyAsk, isAiLaunch, UNATTENDED_SHELL_DENY, UNATTENDED_PERSON_DENY, promptKind, shouldHeartbeat, toolBeatDue, HEARTBEAT_TOOL_MAX_SEC, HEARTBEAT_TICK_SLACK_SEC } from '../hooks/lib.js';
+import { parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, sameServer, isHeadless, isHeaderScriptCall, isAiKeyRegistration, mentionsHost, KEY_PATH_DENY, containsSecretKey, isRealAsk, isUnattendedLaunch, unattendedAskDeny, isShellSafetyAsk, isAiLaunch, UNATTENDED_SHELL_DENY, UNATTENDED_PERSON_DENY, promptKind, shouldHeartbeat, toolBeatDue, HEARTBEAT_TOOL_MAX_SEC, HEARTBEAT_TICK_SLACK_SEC, heavyTestCommand, wrapWithTestLock, parseTestLockConfig, splitCdPrefix, compileTestPatterns, EXTRA_PATTERN_MAX_LEN } from '../hooks/lib.js';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 test('parseKeyList: 탭 구분 줄을 이름·등록일로', () => {
   assert.deepEqual(parseKeyList('ai-dev\t10-14\nai-review\t10-12\n'), [
@@ -378,4 +382,159 @@ test('toolBeatDue: 도는 도구가 있고 3시간 안일 때만 참', () => {
   assert.equal(toolBeatDue({ runningSinceSec: 1000, nowSec: NaN }), false);
   // 상한 지정
   assert.equal(toolBeatDue({ runningSinceSec: 1000, nowSec: 1500, maxSec: 100 }), false);
+});
+
+test('heavyTestCommand: 무거운 테스트 명령', () => {
+  for (const c of [
+    'pnpm test', 'pnpm test:plugin', 'npm test', 'yarn test', 'pnpm run test:e2e e2e/a.spec.ts',
+    'cd apps/workplace-web && pnpm test', 'pnpm --filter @smart-workplace/workplace-web test',
+    'pnpm -C apps/workplace-web test:e2e', 'pnpm test:full', 'npx vitest run src/a.test.ts',
+    'pnpm exec vitest run', 'pnpm vitest', 'node_modules/.bin/vitest run', 'npx playwright test',
+    './gradlew test', './gradlew test --tests "com.x.*"', 'cd apps/workplace-api && ./gradlew check',
+    './gradlew :app:test', 'CI=1 pnpm test', 'env FOO=1 pnpm test', 'pnpm lint; pnpm test',
+  ]) assert.equal(heavyTestCommand(c), true, c);
+});
+test('heavyTestCommand: 오판하지 않는 명령', () => {
+  for (const c of [
+    'git commit -m "test: pnpm test 고침"', "echo 'vitest'", 'grep -rn test src', 'cat foo.test.ts',
+    'pnpm typecheck', 'pnpm lint', './gradlew spotlessApply', './gradlew generateJooq', 'node --test x.test.mjs',
+    'ls tests', 'pnpm install', 'git log --grep test', '',
+  ]) assert.equal(heavyTestCommand(c), false, c);
+});
+test('heavyTestCommand: 이미 잠근 명령은 건너뛴다', () => {
+  for (const c of [
+    "scripts/husky/run-locked.sh sh -c 'cd apps/workplace-web && pnpm test'",
+    '"/p/scripts/gw-test-lock" sh -c \'pnpm test\'', 'gw-test-lock pnpm test',
+    '"$S/bg-job" start /m WP-1 /w -- pnpm test',
+  ]) assert.equal(heavyTestCommand(c), false, c);
+  // 지금 감싸는 모양(작은따옴표 경로·bash, 앞쪽 cd 유지)을 다시 내도 두 번 감싸지 않는다
+  assert.equal(heavyTestCommand(wrapWithTestLock('pnpm test', '/p r', 'bash')), false);
+  assert.equal(heavyTestCommand(wrapWithTestLock('cd apps/web && pnpm test', '/p', 'bash')), false);
+});
+test('heavyTestCommand: 저장소 추가 패턴', () => {
+  assert.equal(heavyTestCommand('pnpm manual:check', ['^pnpm manual:check$']), true);
+  assert.equal(heavyTestCommand('cd x && uv run pytest -q', ['^uv run pytest']), true);
+  assert.equal(heavyTestCommand('pnpm manual:check', []), false);
+});
+test('wrapWithTestLock: 경로·명령을 작은따옴표로 이스케이프하고 셸 기본값은 sh', () => {
+  assert.equal(wrapWithTestLock("pnpm test -t 'a b'", '/p r'), `'/p r/scripts/gw-test-lock' sh -c 'pnpm test -t '\\''a b'\\'''`);
+  assert.equal(wrapWithTestLock('pnpm test', '/p r', 'bash'), `'/p r/scripts/gw-test-lock' bash -c 'pnpm test'`);
+  // 경로의 " $ ` ' 도 글 그대로 — 큰따옴표 안에 두면 깨지던 것들
+  assert.equal(wrapWithTestLock('pnpm test', `/a"$b\`c'd`, 'bash'), `'/a"$b\`c'\\''d/scripts/gw-test-lock' bash -c 'pnpm test'`);
+  // 셸 자리에 이상한 글이 오면 sh 로
+  assert.equal(wrapWithTestLock('pnpm test', '/p', 'bash; rm -rf x'), `'/p/scripts/gw-test-lock' sh -c 'pnpm test'`);
+});
+test('wrapWithTestLock: 앞쪽 cd <낱말> && 는 감싸기 밖에 둔다(다음 Bash 호출의 작업 폴더 유지)', () => {
+  assert.equal(wrapWithTestLock('cd apps/web && pnpm test', '/p', 'bash'), `cd apps/web && '/p/scripts/gw-test-lock' bash -c 'pnpm test'`);
+  assert.equal(wrapWithTestLock('cd a && cd "b c" && pnpm test -- x', '/p', 'bash'), `cd a && cd "b c" && '/p/scripts/gw-test-lock' bash -c 'pnpm test -- x'`);
+  assert.equal(wrapWithTestLock('cd a&&pnpm test', '/p', 'bash'), `cd a&& '/p/scripts/gw-test-lock' bash -c 'pnpm test'`);
+  // 남은 명령이 저장소 패턴으로만 무거우면 그 패턴을 넘겨야 뗀다
+  assert.equal(wrapWithTestLock('cd a && uv run pytest', '/p', 'bash', ['^uv run pytest']), `cd a && '/p/scripts/gw-test-lock' bash -c 'uv run pytest'`);
+  // cd 가 아닌 앞 조각·옵션 붙은 cd·; 로 이은 cd·괄호는 통째로 감싼다
+  for (const c of ['cd -P a && pnpm test', 'cd a; pnpm test', '(cd a && pnpm test)', 'echo x && pnpm test', 'cd a || pnpm test'])
+    assert.equal(wrapWithTestLock(c, '/p', 'bash'), `'/p/scripts/gw-test-lock' bash -c '${c}'`, c);
+  // 패턴을 넘기지 않아 남은 명령이 무겁지 않다고 보면 떼지 않고 통째로 감싼다
+  assert.equal(wrapWithTestLock('cd a && uv run pytest', '/p', 'bash'), `'/p/scripts/gw-test-lock' bash -c 'cd a && uv run pytest'`);
+});
+test('splitCdPrefix: 앞쪽 cd 조각만 뗀다', () => {
+  assert.deepEqual(splitCdPrefix('cd x && cd y && pnpm test'), { prefix: 'cd x && cd y &&', rest: ' pnpm test' });
+  assert.deepEqual(splitCdPrefix('pnpm test && cd x'), { prefix: '', rest: 'pnpm test && cd x' });
+  assert.deepEqual(splitCdPrefix(''), { prefix: '', rest: '' });
+});
+test('heavyTestCommand: 리다이렉션의 & 는 백그라운드가 아니다 — 한 조각으로 무겁다', () => {
+  for (const c of ['pnpm test 2>&1 | tail', 'pnpm test &> out.log', 'pnpm test >& out.log', 'pnpm test |& tail', 'cd a&&pnpm test', 'pnpm lint&&pnpm test'])
+    assert.equal(heavyTestCommand(c), true, c);
+  assert.equal(wrapWithTestLock('pnpm test &> out.log', '/p', 'bash'), `'/p/scripts/gw-test-lock' bash -c 'pnpm test &> out.log'`);
+  assert.equal(wrapWithTestLock('pnpm test 2>&1 | tail', '/p', 'bash'), `'/p/scripts/gw-test-lock' bash -c 'pnpm test 2>&1 | tail'`);
+});
+test('heavyTestCommand: 따옴표 밖 백그라운드 & 가 어디든 있으면 감싸지 않는다', () => {
+  for (const c of ['pnpm test &', 'pnpm test > out.log 2>&1 &', 'pnpm test & echo started', '(pnpm test) &', 'sleep 1 & pnpm test'])
+    assert.equal(heavyTestCommand(c), false, c);
+  // 파이프·그룹째 백그라운드로 보낸 것도 — 감싼 셸이 바로 끝나 잠금이 곧바로 풀린다
+  assert.equal(heavyTestCommand('pnpm test | tee log &'), false);
+  assert.equal(heavyTestCommand('{ pnpm test; } &'), false);
+  // 따옴표 안의 & 는 백그라운드가 아니다
+  assert.equal(heavyTestCommand('pnpm test -t "a & b"'), true);
+});
+test('heavyTestCommand: 따옴표 밖 heredoc·here-string 이 있으면 감싸지 않는다', () => {
+  assert.equal(heavyTestCommand('cat > run.sh <<EOF\npnpm test\nEOF'), false);
+  assert.equal(heavyTestCommand("cat <<'X'\npnpm test\nX"), false);
+  assert.equal(heavyTestCommand('pnpm test <<< input'), false);
+  // 따옴표 안의 << 는 heredoc 이 아니다
+  assert.equal(heavyTestCommand('pnpm test -t "a << b"'), true);
+});
+test('heavyTestCommand: gradle build 는 test·check 를 빼지 않으면 무겁다', () => {
+  for (const c of ['./gradlew build', './gradlew :app:build', 'gradle clean build', './gradlew build -x spotlessCheck', './gradlew build -x test test'])
+    assert.equal(heavyTestCommand(c), true, c);
+  for (const c of ['./gradlew build -x check', './gradlew build -x :app:test', './gradlew :app:build --exclude-task check', './gradlew assemble'])
+    assert.equal(heavyTestCommand(c), false, c);
+});
+test('heavyTestCommand: 여러 명령 모양(앞 낱말·t 줄임·turbo·yarn workspace·npm -w)', () => {
+  for (const c of [
+    'while pnpm test; do :; done', 'until pnpm test; do :; done', 'if pnpm test; then echo ok; fi', '! pnpm test',
+    'nohup pnpm test', 'exec pnpm test', 'command pnpm test',
+    'pnpm t', 'npm t', 'yarn t', 'bun t',
+    'turbo run test', 'turbo test:e2e', 'turbo run build test --filter web', 'pnpm turbo run test', 'npx turbo test', 'yarn turbo test',
+    'yarn workspace web test', 'yarn workspace web run test:e2e',
+    'npm --workspace web test', 'npm -w web test', 'pnpm -w test',
+  ]) assert.equal(heavyTestCommand(c), true, c);
+  for (const c of ['turbo run build', 'pnpm turbo lint', 'yarn workspace web lint', 'npm -w test lint', 'sudo pnpm test'])
+    assert.equal(heavyTestCommand(c), false, c);
+});
+test('heavyTestCommand: 셸 키워드·nice·timeout 뒤의 테스트도 잡는다', () => {
+  for (const c of [
+    'for f in a; do pnpm test; done', 'if true; then pnpm test; fi', 'if false; then :; else pnpm test; fi',
+    'timeout 600 pnpm test', 'timeout -s KILL 10m pnpm test', 'timeout --signal=TERM -k 5 600 ./gradlew test',
+    'timeout --preserve-status 600 pnpm test', 'nice pnpm test', 'nice -n 10 pnpm test', 'nice -5 pnpm test',
+  ]) assert.equal(heavyTestCommand(c), true, c);
+  for (const c of ['timeout 600 pnpm lint', 'nice -n 10 ls', 'for f in test; do echo $f; done'])
+    assert.equal(heavyTestCommand(c), false, c);
+});
+test('heavyTestCommand: 미리 컴파일한 RegExp 도 받고, 긴 조각에는 저장소 패턴을 맞추지 않는다', () => {
+  assert.equal(heavyTestCommand('pnpm manual:check', [/^pnpm manual:check$/]), true);
+  assert.deepEqual(compileTestPatterns(['^a', '(', 3, /b/]).map(String), ['/^a/', '/b/']);
+  const long = 'mycheck ' + 'x'.repeat(EXTRA_PATTERN_MAX_LEN);
+  assert.equal(heavyTestCommand(long, [/^mycheck/]), false);
+  assert.equal(heavyTestCommand('mycheck x', [/^mycheck/]), true);
+  // 상한은 512자 — 600자 조각은 맞추지 않고 512자 이하는 맞춘다
+  assert.equal(EXTRA_PATTERN_MAX_LEN, 512);
+  assert.equal(heavyTestCommand('mycheck ' + 'x'.repeat(590), [/^mycheck/]), false);
+  assert.equal(heavyTestCommand('mycheck ' + 'x'.repeat(500), [/^mycheck/]), true);
+  // 기본 판정은 길이와 상관없다
+  assert.equal(heavyTestCommand('pnpm test ' + 'x'.repeat(EXTRA_PATTERN_MAX_LEN)), true);
+});
+// 감싼 명령을 실제 bash 로 돌려 본다 — 가짜 gw-test-lock(exec "$@")으로 종료 코드와 따옴표 인자가 그대로 지나는지.
+test('wrapWithTestLock: 감싼 명령을 돌리면 종료 코드·작은따옴표 인자가 그대로다', () => {
+  const root = mkdtempSync(join(tmpdir(), "gw lock'root-"));
+  try {
+    mkdirSync(join(root, 'scripts'));
+    writeFileSync(join(root, 'scripts', 'gw-test-lock'), '#!/bin/sh\nexec "$@"\n');
+    chmodSync(join(root, 'scripts', 'gw-test-lock'), 0o755);
+    const cmd = `printf '%s\\n' "it's" 'a b'; exit 3`;
+    const r = spawnSync('bash', ['-c', wrapWithTestLock(cmd, root, 'bash')], { encoding: 'utf8' });
+    assert.equal(r.status, 3, r.stderr);
+    assert.equal(r.stdout, "it's\na b\n");
+    // 앞쪽 cd 는 감싼 셸 밖에서 돌아 뒤 명령이 그 폴더에서 돈다
+    const r2 = spawnSync('bash', ['-c', wrapWithTestLock('cd scripts && true', root, 'bash', ['^true$']) + '; pwd'], { encoding: 'utf8', cwd: root });
+    assert.equal(r2.status, 0, r2.stderr);
+    assert.match(r2.stdout, /\/scripts\n$/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+test('parseTestLockConfig: 문자열 항목만(정규식 검사는 compileTestPatterns), 깨지면 빈 목록', () => {
+  assert.deepEqual(parseTestLockConfig('{"heavyTestPatterns":["^a","(",3]}'), ['^a', '(']);
+  assert.deepEqual(compileTestPatterns(parseTestLockConfig('{"heavyTestPatterns":["^a","(",3]}')).map(String), ['/^a/']);
+  assert.deepEqual(parseTestLockConfig('nope'), []);
+  assert.deepEqual(parseTestLockConfig(undefined), []);
+});
+
+test('heavyTestCommand: gradle -x/--exclude-task 의 값은 실행 대상이 아니다', () => {
+  for (const c of ['./gradlew build -x test', './gradlew spotlessApply -x test', './gradlew build --exclude-task test', './gradlew build --exclude-task=test'])
+    assert.equal(heavyTestCommand(c), false, c);
+  assert.equal(heavyTestCommand('./gradlew -x spotlessCheck test'), true);
+});
+test('heavyTestCommand: 서브셸·그룹 괄호 안 명령도 잡는다', () => {
+  assert.equal(heavyTestCommand('(cd x && pnpm test)'), true);
+  assert.equal(heavyTestCommand('{ pnpm test; }'), true);
 });

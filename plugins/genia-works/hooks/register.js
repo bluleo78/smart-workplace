@@ -1,7 +1,7 @@
 // genia-works mod — 세션별 접속 신원 선택(로그인 패널·전환·로그아웃), 신원 상태 줄, 키 파일 읽기 차단,
 // 기존 수동 등록 정리. 토큰 주입은 하지 않는다(헤더 스크립트 담당 — 플러그인 MCP 가 mod 보다 먼저 연결된다).
 // 규칙: $ 를 쓰는 코드는 모두 이 파일 안에 둔다(다른 파일 함수에 $ 를 넘기면 검증이 실패). lib.js 는 순수 함수만.
-import { COMMANDS, parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, isAiKeyRegistration, isHeaderScriptCall, HEADER_SCRIPT_DENY, KEY_PATH_DENY, mentionsHost, sameServer, isHeadless, HEADLESS_SWITCH, HEADLESS_LOGIN, containsSecretKey, validClaudeToken, splitAgentArgs, agentRunArgs, isRealAsk, isUnattendedLaunch, unattendedAskDeny, promptKind, shouldHeartbeat, HEARTBEAT_INTERVAL_SEC, HEARTBEAT_TICK_SLACK_SEC, toolBeatDue } from './lib.js'
+import { COMMANDS, parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, isAiKeyRegistration, isHeaderScriptCall, HEADER_SCRIPT_DENY, KEY_PATH_DENY, mentionsHost, sameServer, isHeadless, HEADLESS_SWITCH, HEADLESS_LOGIN, containsSecretKey, validClaudeToken, splitAgentArgs, agentRunArgs, isRealAsk, isUnattendedLaunch, unattendedAskDeny, promptKind, shouldHeartbeat, HEARTBEAT_INTERVAL_SEC, HEARTBEAT_TICK_SLACK_SEC, toolBeatDue, isAiLaunch, heavyTestCommand, wrapWithTestLock, parseTestLockConfig, compileTestPatterns } from './lib.js'
 
 const SERVER = 'plugin:genia-works:genia-works'
 let opts = {}
@@ -790,9 +790,42 @@ async function tick($, hb) {
   maybeHeartbeat($, hb, HEARTBEAT_TICK_SLACK_SEC, false).catch(() => {})
 }
 
+// 무거운 테스트 감싸기(WP-2415)의 세션 캐시 — Bash 호출마다 환경·파일·셸을 다시 보지 않게 한 번만 읽어 Promise 로 둔다(동시 호출도 같은 Promise 를 기다린다).
+// 상태는 register() 가 만든 객체에 둔다(hb 와 같은 까닭 — 테스트마다 새로 시작). ai: AI 신원 세션인가, root: 세션 루트, patterns: 루트별 컴파일한 저장소 패턴, shell: 감쌀 셸.
+function newTestLockState() {
+  return { ai: undefined, root: undefined, patterns: new Map(), shell: undefined }
+}
+// AI 신원 세션인가(GENIA_WORKS_AS 가 AI 이름이거나 GENIA_WORKS_AGENT_DIR 가 있음) — 환경 변수는 세션 동안 안 바뀐다. 사람 세션의 Bash 호출 비용은 이 캐시 확인 하나뿐이다.
+function isAiSession($, st) {
+  st.ai ??= Promise.all([$.env.get('GENIA_WORKS_AS'), $.env.get('GENIA_WORKS_AGENT_DIR')])
+    .then(([as, dir]) => isAiLaunch(as) || Boolean(dir)).catch(() => false)
+  return st.ai
+}
+// 저장소 패턴(<세션 루트>/.genia/test-lock.json 의 heavyTestPatterns) — 루트는 세션에 한 번, 파일은 루트마다 한 번 읽고 파싱·컴파일까지 해 둔다.
+// 루트를 못 얻거나 파일이 없거나 깨졌으면 [] — 기본 판정만 한다.
+async function repoTestPatterns($, st) {
+  st.root ??= $.session.root().catch(() => undefined)
+  const root = await st.root
+  if (!root) return []
+  if (!st.patterns.has(root)) {
+    st.patterns.set(root, $.fs.read(root + '/.genia/test-lock.json')
+      .then((text) => compileTestPatterns(parseTestLockConfig(text))).catch(() => []))
+  }
+  return st.patterns.get(root)
+}
+// 감싼 Bash 명령의 시간 제한(ms) — Bash 도구가 받는 최댓값(10분). 잠금 대기까지 이 안에 든다.
+const TEST_LOCK_TIMEOUT_MS = 600000
+// 감싼 명령을 돌릴 셸 — bash 가 있으면 bash, 없거나 확인이 실패하면 sh. Pod 의 sh 는 dash 라 `&>`(백그라운드로 풀림)·`set -o pipefail` 이 깨진다.
+function testShell($, st) {
+  st.shell ??= $.process.run(['sh', '-c', 'command -v bash'])
+    .then((r) => (r && r.exitCode === 0 && String(r.stdout ?? '').trim() ? 'bash' : 'sh')).catch(() => 'sh')
+  return st.shell
+}
+
 export function register(on, options) {
   opts = options ?? {}
   const hb = newHeartbeatState()
+  const testLock = newTestLockState()
 
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
@@ -906,7 +939,25 @@ export function register(on, options) {
     if (isHeaderScriptCall(e)) return { deny: HEADER_SCRIPT_DENY }
     // 기다리지 않는다 — 도구 호출을 늦추지 않으려고 띄워만 두고 바로 next 한다(prompt.submit 의 gw-clear-mark 와 같은 방식). 판정 중 표시는 동기로 잡는다.
     if (claimHeartbeatCheck(hb)) maybeHeartbeat($, hb).catch(() => {})
-    return next(e)
+    // Bash 로 친 무거운 테스트(WP-2415)는 scripts/gw-test-lock 으로 감싸 넘긴다 — 병렬 AI 세션의 테스트가 겹쳐 메모리가 바닥나지 않게 한다.
+    // AI 신원 세션(GENIA_WORKS_AS·GENIA_WORKS_AGENT_DIR)에서만 한다 — 권한 규칙(tool.check)이 감싼 명령을 보게 되어 사람 세션의 허용 규칙(Bash(pnpm test:*) 등)이 안 맞게 되므로 사람 세션은 건드리지 않는다.
+    // 거절 검사는 위에서 원래 명령으로 끝났다. 판정·읽기가 실패하면 감싸지 않고 원래 명령을 넘긴다(테스트가 막히는 것보다 겹쳐 도는 편이 낫다).
+    // 새 명령은 try 안에서 셈만 하고 next 는 밖에서 한 번만 부른다 — next 뒤에 난 오류로 next 를 두 번 부르지 않게.
+    let wrapped
+    if (e.tool === 'Bash' && typeof e.command === 'string' && await isAiSession($, testLock)) {
+      try {
+        // 저장소 패턴과 셸 고르기는 서로 무관하니 함께 기다린다.
+        const [patterns, shell] = await Promise.all([repoTestPatterns($, testLock), testShell($, testLock)])
+        if (heavyTestCommand(e.command, patterns)) wrapped = wrapWithTestLock(e.command, $.plugin.root, shell, patterns)
+      } catch {
+        // 위 설명대로 원래 명령으로 넘어간다.
+      }
+    }
+    if (wrapped === undefined) return next(e)
+    // 감싼 명령은 잠금을 기다리는 시간도 Bash 도구 시간 제한(기본 120초)에 들어가 테스트가 시작도 못 하고 끊길 수 있다 —
+    // 제한을 최대(600000ms)로 올린다. 이미 더 크면 그대로 두고, 백그라운드 실행(run_in_background)은 제한이 없으니 건드리지 않는다.
+    const timeout = e.run_in_background === true ? e.timeout : Math.max(TEST_LOCK_TIMEOUT_MS, typeof e.timeout === 'number' ? e.timeout : 0)
+    return next(timeout === undefined ? { ...e, command: wrapped } : { ...e, command: wrapped, timeout })
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'genia-works 키 저장소 검사에 실패해 이 도구 호출을 막았습니다' }))
 
   // 무인 AI 세션의 확인 창(ask)을 창 대신 거절로 바꾼다 — 배경·조건·사유는 lib.js 「무인 AI 세션의 확인 창(WP-1398)」.

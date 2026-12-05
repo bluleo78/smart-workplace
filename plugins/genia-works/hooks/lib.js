@@ -318,3 +318,295 @@ export function promptKind(text) {
   if (t.startsWith('<task-notification>') || t.startsWith('[genia-works 알림]')) return 'notice';
   return 'human';
 }
+
+// ───── 무거운 테스트 명령 판정·감싸기 (WP-2415) ─────
+// 세션이 직접 돌리는 pnpm test·vitest·gradlew test 등은 여러 세션이 겹치면 컴퓨터를 먹통으로 만든다.
+// 이런 명령을 gw-test-lock 으로 감싸 한 번에 하나씩 돌게 하려고 가르는 순수 함수들이다(노드 API 없음).
+
+// 명령을 따옴표 밖의 && || ; | |& & 줄바꿈으로 조각낸다 — 따옴표 안 글은 조각을 가르지 않는다.
+// 리다이렉션의 &(2>&1, &>)는 구분자가 아니다. 따옴표는 그대로 남겨 다음 단계(낱말 나누기)가 벗긴다.
+// 조각마다 { text, sep, end } 를 준다 — sep 은 조각 뒤 구분자('&&'·'&' 등, 끝이면 ''), end 는 구분자 바로 뒤 위치.
+// sep 으로 백그라운드 &(감싸지 않음)와 앞쪽 `cd x &&`(감싸기 밖에 둠)를 가린다.
+// 같은 훑기에서 따옴표 밖 << (heredoc·here-string <<<)도 찾아 heredoc 로 함께 준다 — heredoc 본문은 줄바꿈으로 조각나
+// 「명령」처럼 보이므로(`cat > run.sh <<EOF` 의 본문 pnpm test) 아예 감싸지 않으려고 쓴다. 명령을 한 번만 훑으려고 합쳤다.
+function scanSegments(command) {
+  const segs = [];
+  let heredoc = false;
+  let cur = '';
+  let q = '';
+  const s = String(command ?? '');
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) {
+      cur += ch;
+      if (ch === '\\' && q === '"' && i + 1 < s.length) cur += s[++i];
+      else if (ch === q) q = '';
+      continue;
+    }
+    if (ch === '\\' && i + 1 < s.length) { cur += ch + s[++i]; continue; }
+    if (ch === "'" || ch === '"') { q = ch; cur += ch; continue; }
+    if (ch === '<' && s[i + 1] === '<') heredoc = true;
+    const isSep = ch === ';' || ch === '|' || ch === '\n'
+      || (ch === '&' && s[i - 1] !== '>' && s[i - 1] !== '<' && s[i + 1] !== '>');
+    if (isSep) {
+      let sep = ch;
+      // && · || 는 한 구분자, |& 는 「stderr 까지 잇는 파이프」라 백그라운드 & 가 아니다.
+      if ((ch === '&' || ch === '|') && s[i + 1] === ch) { sep = ch + ch; i++; }
+      else if (ch === '|' && s[i + 1] === '&') { sep = '|&'; i++; }
+      segs.push({ text: cur, sep, end: i + 1 });
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  segs.push({ text: cur, sep: '', end: s.length });
+  return { segs, heredoc };
+}
+
+// 조각 배열만 필요한 호출자용 — scanSegments 의 segs.
+function splitSegments(command) {
+  return scanSegments(command).segs;
+}
+
+// 한 조각을 따옴표를 존중해 낱말로 나눈다 — 따옴표 안 글은 따옴표를 벗겨 한 낱말로 둔다.
+function splitWords(segment) {
+  const words = [];
+  let cur = '';
+  let has = false;
+  let q = '';
+  const s = segment;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) {
+      if (ch === q) q = '';
+      else if (ch === '\\' && q === '"' && i + 1 < s.length) cur += s[++i];
+      else cur += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { q = ch; has = true; continue; }
+    if (ch === '\\' && i + 1 < s.length) { cur += s[++i]; has = true; continue; }
+    if (/\s/.test(ch)) {
+      if (has) { words.push(cur); cur = ''; has = false; }
+      continue;
+    }
+    cur += ch;
+    has = true;
+  }
+  if (has) words.push(cur);
+  return words;
+}
+
+function baseName(w) {
+  return String(w ?? '').replace(/\/+$/, '').split('/').pop();
+}
+
+// 앞의 VAR=값·env(와 그 VAR=값)·time·셸 키워드(do·then·else·if·while·until·!)·nohup·exec·command·nice·timeout 은 건너뛰고 실제 명령 낱말부터 돌려준다.
+// for/if 몸통(`for f in a; do pnpm test; done`)·조건(`if pnpm test; then`)과 `timeout 600 pnpm test` 처럼 앞에 붙은 낱말 뒤의 테스트도 잡으려는 것.
+// sudo 는 넣지 않는다 — 다른 사용자로 도는 명령은 잠금 파일·환경이 달라 감싸도 뜻이 맞지 않는다.
+const PLAIN_PREFIX = new Set(['env', 'time', 'do', 'then', 'else', 'if', 'while', 'until', '!', 'nohup', 'exec', 'command']);
+// timeout 의 옵션 중 값을 따로 받는 것(-s SIG, -k 시간) — 값까지 건너뛴다.
+const TIMEOUT_VALUE_OPTS = new Set(['-s', '--signal', '-k', '--kill-after']);
+function stripPrefixWords(words) {
+  let i = 0;
+  while (i < words.length) {
+    const w = words[i];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || PLAIN_PREFIX.has(w)) { i++; continue; }
+    if (w === 'nice') {
+      // nice [-n N | -nN | -N | --adjustment=N] 명령
+      i++;
+      while (i < words.length && words[i].startsWith('-')) i += words[i] === '-n' || words[i] === '--adjustment' ? 2 : 1;
+      continue;
+    }
+    if (w === 'timeout') {
+      // timeout [옵션…] 시간 명령 — 옵션 다음 첫 낱말이 시간(600·10m 등)이라 그것까지 건너뛴다.
+      i++;
+      while (i < words.length && words[i].startsWith('-')) i += TIMEOUT_VALUE_OPTS.has(words[i]) ? 2 : 1;
+      i++;
+      continue;
+    }
+    break;
+  }
+  return words.slice(i);
+}
+
+// 패키지 매니저 옵션 중 값을 따로 받는 것 — 값까지 건너뛴다(`npm --workspace web test`·`npm -w web test` 의 web 은 스크립트가 아니다).
+const PM_VALUE_OPTS = new Set(['--filter', '-F', '-C', '--dir', '--prefix', '--workspace', '-w']);
+// pnpm 의 -w 는 --workspace-root(값 없는 깃발)라 값을 건너뛰면 `pnpm -w test` 의 test 를 놓친다 — pnpm 에서만 -w 를 깃발로 본다.
+const PNPM_FLAG_OPTS = new Set(['-w']);
+
+// 옵션을 건너뛴 첫 위치 인자의 위치(없으면 -1). cmd 가 pnpm 이면 -w 는 값을 받지 않는다.
+function firstPositional(args, cmd = '') {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (PM_VALUE_OPTS.has(a) && !(cmd === 'pnpm' && PNPM_FLAG_OPTS.has(a))) { i++; continue; }
+    if (a.startsWith('-')) continue;
+    return i;
+  }
+  return -1;
+}
+
+function isTestScript(name) {
+  return name === 'test' || String(name).startsWith('test:');
+}
+
+// gradle 작업 이름 — test·check(와 :app:test 같은 하위 프로젝트 작업)는 테스트를 돌린다. build 는 check 를 거쳐 test 를 돌린다.
+function isGradleTestTask(w) {
+  return w === 'test' || w === 'check' || w.endsWith(':test') || w.endsWith(':check');
+}
+function isGradleBuildTask(w) {
+  return w === 'build' || w.endsWith(':build');
+}
+
+// gradle 낱말 — -x·--exclude-task(·--exclude-task=값) 의 값은 「뺄 작업」, 나머지 옵션 아닌 낱말은 실행할 작업.
+// 명시한 test·check 는 늘 무겁고, build 는 test·check 를 빼지 않았을 때만 무겁다(`build -x test`·`build -x check` 는 테스트를 돌리지 않는다).
+function heavyGradle(args) {
+  const tasks = [];
+  const excluded = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '-x' || a === '--exclude-task') { if (i + 1 < args.length) excluded.push(args[++i]); continue; }
+    if (a.startsWith('--exclude-task=')) { excluded.push(a.slice('--exclude-task='.length)); continue; }
+    if (a.startsWith('-')) continue;
+    tasks.push(a);
+  }
+  if (tasks.some(isGradleTestTask)) return true;
+  return tasks.some(isGradleBuildTask) && !excluded.some(isGradleTestTask);
+}
+
+// turbo [run] <작업…> — 작업 이름 중 test 로 시작하는 것이 있으면 무겁다(turbo run test·turbo test:e2e·turbo run build test).
+function heavyTurbo(args) {
+  const tasks = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (PM_VALUE_OPTS.has(a)) { i++; continue; }
+    if (a.startsWith('-')) continue;
+    tasks.push(a);
+  }
+  const list = tasks[0] === 'run' ? tasks.slice(1) : tasks;
+  return list.some((t) => t.startsWith('test'));
+}
+
+// 실제 명령 낱말(접두어를 뗀 것)이 무거운 테스트인지.
+function heavyWords(words) {
+  if (!words.length) return false;
+  const cmd = baseName(words[0]);
+  const rest = words.slice(1);
+  if (cmd === 'vitest') return true;
+  if (cmd === 'playwright') {
+    const i = firstPositional(rest);
+    return i >= 0 && rest[i] === 'test';
+  }
+  if (cmd === 'gradlew' || cmd === 'gradle') return heavyGradle(rest);
+  if (cmd === 'turbo') return heavyTurbo(rest);
+  if (cmd === 'npx' || cmd === 'pnpx' || cmd === 'bunx') {
+    const i = firstPositional(rest);
+    return i >= 0 && heavyWords(rest.slice(i));
+  }
+  if (cmd === 'pnpm' || cmd === 'npm' || cmd === 'yarn' || cmd === 'bun') {
+    const i = firstPositional(rest, cmd);
+    if (i < 0) return false;
+    const p = rest[i];
+    const after = rest.slice(i + 1);
+    // t 는 test 의 줄임(pnpm t·npm t 등).
+    if (isTestScript(p) || p === 't') return true;
+    if (p === 'run') return after.length > 0 && isTestScript(after[0]);
+    if (p === 'exec' || p === 'dlx') return heavyWords(after);
+    // yarn workspace <이름> <명령…> — 이름 뒤를 yarn 명령으로 다시 본다(yarn workspace web test).
+    if (cmd === 'yarn' && p === 'workspace') return after.length > 1 && heavyWords(['yarn', ...after.slice(1)]);
+    if (p === 'turbo') return heavyWords(rest.slice(i));
+    return p === 'vitest' || (p === 'playwright' && heavyWords(rest.slice(i)));
+  }
+  return false;
+}
+
+// 이미 잠근 조각인가 — run-locked.sh·gw-test-lock 이 첫 낱말이거나 bg-job start.
+function alreadyLocked(words) {
+  if (!words.length) return false;
+  const cmd = baseName(words[0]);
+  if (cmd === 'run-locked.sh' || cmd === 'gw-test-lock') return true;
+  return cmd === 'bg-job' && words[1] === 'start';
+}
+
+// 저장소 추가 패턴은 이 길이(글자 수) 이하의 조각에만 맞춘다 — 저장소가 넣은 정규식이 긴 글에서 폭주(ReDoS)해 도구 호출을 붙잡지 않게.
+// 512 — 앵커 없는 중첩 반복 패턴도 이 길이면 도구 호출을 눈에 띄게 붙잡지 않는다(저장소에는 ^ 로 시작하는 단순한 패턴을 권한다).
+export const EXTRA_PATTERN_MAX_LEN = 512;
+
+// 서브셸·그룹 괄호( (cd x && pnpm test) , { pnpm test; } )는 낱말에서 떼고 판정한다.
+function unwrap(ws) {
+  return ws.map((w) => w.replace(/^[({]+/, '').replace(/[)};]+$/, '')).filter((w) => w !== '');
+}
+
+// 문자열·RegExp 가 섞인 패턴 목록을 RegExp 로 — 깨진 문자열은 버린다. 훅은 세션마다 한 번 컴파일해 RegExp 로 넘긴다.
+export function compileTestPatterns(patterns) {
+  const regs = [];
+  for (const p of patterns ?? []) {
+    if (p instanceof RegExp) { regs.push(p); continue; }
+    if (typeof p !== 'string') continue;
+    try { regs.push(new RegExp(p)); } catch { /* 깨진 패턴은 무시 */ }
+  }
+  return regs;
+}
+
+// 무거운 테스트 명령이면 true. 이미 잠근 명령(어느 조각이든)은 false — 두 번 감싸지 않는다.
+// 따옴표 밖 백그라운드 & 가 어디든 하나라도 있으면 false — `pnpm test | tee log &`·`{ pnpm test; } &` 처럼 파이프·그룹째 백그라운드로 보내면
+// 감싼 셸이 곧바로 끝나 잠금이 바로 풀린다. 어느 조각이 백그라운드인지 가리기보다 통째로 넘기는 편이 안전하다(리다이렉션 &>·>&·2>&1 과 |& 는 백그라운드가 아니다).
+// 따옴표 밖 << (heredoc·here-string)가 있으면 false — heredoc 본문 줄이 명령 조각으로 잘못 읽혀(`cat > run.sh <<EOF` 본문의 pnpm test) 엉뚱한 명령을 감싼다.
+// extraPatterns 는 저장소가 더하는 정규식(문자열 또는 RegExp) — 조각의 낱말을 공백으로 이은 글에 맞춘다(EXTRA_PATTERN_MAX_LEN 이하 조각만).
+export function heavyTestCommand(command, extraPatterns = []) {
+  // 명령을 한 번만 훑어 heredoc·백그라운드 판정과 낱말 나누기에 같이 쓴다.
+  const { segs: raw, heredoc } = scanSegments(command);
+  if (heredoc) return false;
+  // 빈 조각(`{ pnpm test; } &` 의 `}`)도 구분자는 봐야 하므로 걸러 내기 전의 조각으로 본다.
+  if (raw.some((s) => s.sep === '&')) return false;
+  const segs = raw.map((s) => ({ words: stripPrefixWords(unwrap(splitWords(s.text))) })).filter((s) => s.words.length);
+  if (segs.some((s) => alreadyLocked(s.words))) return false;
+  const regs = compileTestPatterns(extraPatterns);
+  const heavy = (words) => {
+    if (heavyWords(words)) return true;
+    const text = words.join(' ');
+    return text.length <= EXTRA_PATTERN_MAX_LEN && regs.some((r) => r.test(text));
+  };
+  return segs.some((s) => heavy(s.words));
+}
+
+// 셸 낱말을 작은따옴표로 감싼다 — 안의 ' 는 '\'' 로 끊어 잇는다. 경로·명령 어디에 $·`·" 가 있어도 글 그대로 간다.
+function shellQuote(text) {
+  return `'${String(text).replace(/'/g, `'\\''`)}'`;
+}
+
+// 명령 앞쪽의 `cd <낱말> &&` 조각들을 떼어 낸다 — { prefix, rest }. 없으면 prefix ''.
+// 낱말이 정확히 cd 와 하나뿐이고 && 로 이어진 조각만 뗀다(cd -P x·cd x; 등은 그대로 둔다).
+export function splitCdPrefix(command) {
+  const s = String(command ?? '');
+  let end = 0;
+  for (const seg of splitSegments(s)) {
+    const words = splitWords(seg.text);
+    if (seg.sep !== '&&' || words.length !== 2 || words[0] !== 'cd') break;
+    end = seg.end;
+  }
+  return { prefix: s.slice(0, end), rest: s.slice(end) };
+}
+
+// 명령을 테스트 잠금 스크립트로 감싼다 — `'<root>/scripts/gw-test-lock' <shell> -c '<명령>'`. 경로·명령 모두 작은따옴표로 이스케이프한다.
+// shell 은 훅이 세션마다 고른다(bash 가 있으면 bash, 없으면 sh) — Pod 의 sh 는 dash 라 `&>`·`set -o pipefail` 이 깨진다.
+// 앞쪽 `cd x &&` 는 감싸기 밖에 둔다 — 안에 넣으면 셸이 끝나며 cd 가 사라져 다음 Bash 호출의 작업 폴더가 바뀌지 않는다.
+// 단 떼고 남은 명령이 여전히 무거울 때만 뗀다(extraPatterns 는 판정 때와 같은 것을 넘긴다). 아니면 통째로 감싼다.
+export function wrapWithTestLock(command, pluginRoot, shell = 'sh', extraPatterns = []) {
+  const sh = /^[A-Za-z0-9_./-]+$/.test(String(shell)) ? shell : 'sh';
+  const lock = shellQuote(`${pluginRoot}/scripts/gw-test-lock`);
+  const wrap = (cmd) => `${lock} ${sh} -c ${shellQuote(cmd)}`;
+  const { prefix, rest } = splitCdPrefix(command);
+  if (prefix && heavyTestCommand(rest, extraPatterns)) return `${prefix.trimEnd()} ${wrap(rest.trim())}`;
+  return wrap(command);
+}
+
+// .genia/test-lock.json 글에서 저장소 추가 패턴을 뽑는다 — 문자열 항목만, 그 밖은 [].
+// 정규식 검사는 하지 않는다 — 깨진 패턴은 compileTestPatterns 가 한 곳에서 버린다.
+export function parseTestLockConfig(text) {
+  if (typeof text !== 'string') return [];
+  let data;
+  try { data = JSON.parse(text); } catch { return []; }
+  const list = data && data.heavyTestPatterns;
+  if (!Array.isArray(list)) return [];
+  return list.filter((p) => typeof p === 'string');
+}

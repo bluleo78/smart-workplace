@@ -1631,3 +1631,129 @@ test('tool.run 하트비트: 방금 tool.call 이 보낸 직후의 첫 tick(540�
   expect(beatCount(w.calls)).toBe(2)
   await finishTool(w, 0, done)
 })
+
+// 무거운 테스트 잠금 감싸기(WP-2415) — tool.call 이 AI 신원 세션의 Bash 무거운 테스트 명령을 scripts/gw-test-lock 으로 감싸 넘기는지 본다.
+// 셸 확인(sh -c 'command -v bash')은 process.run 으로 가로챈다 — bash 가 있으면 bash, 없거나 실패하면 sh.
+const AI_ENV = { GENIA_WORKS_AS: 'ai-dev' }
+function lockWorld(on: any, env: Record<string, string> = AI_ENV, bash: 'yes' | 'no' | 'fail' = 'yes') {
+  mock.env(on, env)
+  const shellChecks: string[][] = []
+  on('process.run', (_$: any, e: any) => {
+    const argv: string[] = e.argv
+    if (argv[0] === 'sh' && argv[1] === '-c') {
+      shellChecks.push(argv)
+      if (bash === 'fail') throw new Error('spawn boom')
+      return { value: bash === 'yes' ? { exitCode: 0, stdout: '/bin/bash\n', stderr: '' } : { exitCode: 1, stdout: '', stderr: '' } }
+    }
+    return { value: { exitCode: 0, stdout: '', stderr: '' } }
+  })
+  const seen: any[] = []
+  on('tool.call', (_$: any, e: any) => { seen.push(e); return { result: 'ran' } })
+  return { seen, shellChecks }
+}
+test('AI 세션의 무거운 테스트 Bash 명령은 gw-test-lock 으로 감싸고 앞쪽 cd 는 밖에 둔다', async ($, on) => {
+  const { seen } = lockWorld(on)
+  await $.tool.call({ tool: 'Bash', command: 'cd apps/workplace-web && pnpm test' } as any)
+  expect(seen[0].command).toMatch(/^cd apps\/workplace-web && '[^']*\/scripts\/gw-test-lock' bash -c 'pnpm test'$/)
+})
+test('셸 확인은 세션에 한 번 — bash 가 없으면 sh 로 감싼다', async ($, on) => {
+  const { seen, shellChecks } = lockWorld(on, AI_ENV, 'no')
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test' } as any)
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test:e2e' } as any)
+  expect(seen[0].command).toMatch(/gw-test-lock' sh -c 'pnpm test'$/)
+  expect(seen[1].command).toMatch(/gw-test-lock' sh -c 'pnpm test:e2e'$/)
+  expect(shellChecks.length).toBe(1)
+})
+test('셸 확인 실행이 실패하면 sh 로 감싼다', async ($, on) => {
+  const { seen } = lockWorld(on, AI_ENV, 'fail')
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test' } as any)
+  expect(seen[0].command).toMatch(/gw-test-lock' sh -c 'pnpm test'$/)
+})
+test('GENIA_WORKS_AGENT_DIR 만 있는 세션도 AI 세션으로 감싼다', async ($, on) => {
+  const { seen } = lockWorld(on, { GENIA_WORKS_AGENT_DIR: '/agents/ai-dev' })
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test' } as any)
+  expect(seen[0].command).toMatch(/gw-test-lock' bash -c 'pnpm test'$/)
+})
+test('사람 세션(AI 환경 변수 없음)은 무거운 테스트도 감싸지 않는다', async ($, on) => {
+  const { seen, shellChecks } = lockWorld(on, {})
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test' } as any)
+  expect(seen[0].command).toBe('pnpm test')
+  expect(shellChecks.length).toBe(0)
+})
+test('Bash 가 아닌 도구는 건드리지 않는다', async ($, on) => {
+  const { seen } = lockWorld(on)
+  // command 칸에 무거운 테스트 글이 있어도 Bash 가 아니면 감싸지 않는다.
+  await $.tool.call({ tool: 'PowerShell', command: 'pnpm test' } as any)
+  expect(seen[0].tool).toBe('PowerShell')
+  expect(seen[0].command).toBe('pnpm test')
+})
+test('키 경로 거절이 감싸기보다 먼저다 — 거절하고 감싼 명령은 넘기지 않는다', async ($, on) => {
+  const { seen } = lockWorld(on)
+  // 키 경로 글은 나눠 이어 쓴다(이 파일을 다루는 도구 호출이 같은 거절 훅에 막히지 않게).
+  const r: any = await $.tool.call({ tool: 'Bash', command: 'cat $HOME/.genia' + '-works/keys/a && pnpm test' } as any)
+  expect(r.deny).toBeTruthy()
+  expect(seen.length).toBe(0)
+})
+test('무거운 테스트가 아닌 명령·이미 잠근 명령·백그라운드 테스트는 그대로 넘긴다', async ($, on) => {
+  const { seen } = lockWorld(on)
+  const cmds = ['git commit -m "pnpm test"', "scripts/husky/run-locked.sh sh -c 'pnpm test'", 'pnpm test > out.log &']
+  for (const command of cmds) await $.tool.call({ tool: 'Bash', command } as any)
+  expect(seen.map((e) => e.command)).toEqual(cmds)
+})
+// 저장소 패턴(.genia/test-lock.json 의 heavyTestPatterns)이 더해진 명령도 감싼다. 파일은 루트마다 한 번만 읽는다. 없거나 깨졌으면 조용히 무시한다.
+test('저장소의 .genia/test-lock.json 패턴에 맞는 명령도 감싸고 파일은 한 번만 읽는다', async ($, on) => {
+  const { seen } = lockWorld(on)
+  let reads = 0
+  on('session.root', () => ({ value: '/repo' }))
+  on('fs.read', (_$: any, e: any) => {
+    if (e.path !== '/repo/.genia/test-lock.json') throw new Error('ENOENT')
+    reads++
+    return { value: JSON.stringify({ heavyTestPatterns: ['^pnpm manual:check$'] }) }
+  })
+  await $.tool.call({ tool: 'Bash', command: 'pnpm manual:check' } as any)
+  await $.tool.call({ tool: 'Bash', command: 'pnpm manual:check' } as any)
+  expect(seen[0].command).toMatch(/\/scripts\/gw-test-lock' bash -c 'pnpm manual:check'$/)
+  expect(seen[1].command).toBe(seen[0].command)
+  expect(reads).toBe(1)
+})
+test('저장소 패턴 파일이 없으면 기본 판정만 한다', async ($, on) => {
+  const { seen } = lockWorld(on)
+  on('session.root', () => ({ value: '/repo' }))
+  on('fs.read', () => { throw new Error('ENOENT') })
+  await $.tool.call({ tool: 'Bash', command: 'pnpm manual:check' } as any)
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test' } as any)
+  expect(seen[0].command).toBe('pnpm manual:check')
+  expect(seen[1].command).toMatch(/gw-test-lock' bash -c 'pnpm test'$/)
+})
+test('저장소 패턴 파일이 깨진 JSON 이면 무시하고 기본 판정만 한다', async ($, on) => {
+  const { seen } = lockWorld(on)
+  on('session.root', () => ({ value: '/repo' }))
+  on('fs.read', () => ({ value: '{"heavyTestPatterns": ["^pnpm manual:check$"' }))
+  await $.tool.call({ tool: 'Bash', command: 'pnpm manual:check' } as any)
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test' } as any)
+  expect(seen[0].command).toBe('pnpm manual:check')
+  expect(seen[1].command).toMatch(/gw-test-lock' bash -c 'pnpm test'$/)
+})
+test('세션 루트를 못 얻어도 기본 무거운 명령은 감싼다', async ($, on) => {
+  const { seen } = lockWorld(on)
+  on('session.root', () => { throw new Error('no root') })
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test' } as any)
+  expect(seen[0].command).toMatch(/gw-test-lock' bash -c 'pnpm test'$/)
+})
+// 감싼 명령은 잠금 대기도 Bash 시간 제한에 들어가므로 제한을 최대(600000ms)로 올린다 — 더 큰 값은 두고, 백그라운드 실행·감싸지 않은 명령은 건드리지 않는다.
+test('감싼 명령은 Bash 시간 제한을 600000 으로 올리고 백그라운드·감싸지 않은 명령은 그대로 둔다', async ($, on) => {
+  const { seen } = lockWorld(on)
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test' } as any)
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test', timeout: 120000 } as any)
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test', timeout: 700000 } as any)
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test', run_in_background: true } as any)
+  await $.tool.call({ tool: 'Bash', command: 'pnpm lint', timeout: 120000 } as any)
+  expect(seen.map((e) => e.timeout)).toEqual([600000, 600000, 700000, undefined, 120000])
+  expect(seen[3].command).toMatch(/gw-test-lock' bash -c 'pnpm test'$/)
+})
+test('파이프·그룹째 백그라운드로 보낸 테스트와 heredoc 은 감싸지 않는다', async ($, on) => {
+  const { seen } = lockWorld(on)
+  const cmds = ['pnpm test | tee log &', '{ pnpm test; } &', 'cat > run.sh <<EOF\npnpm test\nEOF']
+  for (const command of cmds) await $.tool.call({ tool: 'Bash', command } as any)
+  expect(seen.map((e) => e.command)).toEqual(cmds)
+})
