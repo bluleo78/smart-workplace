@@ -17,6 +17,7 @@ import com.workplace.support.TestFixtures;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -43,7 +44,8 @@ class AgentAccountLimitsImplTest extends IntegrationTestBase {
 
   private long account;
   private long agent;
-  private final Instant now = Instant.now();
+  // DB(timestamptz)는 마이크로초까지만 저장하므로 비교 기준도 마이크로초로 자른다 — 나노초가 남으면 resetsAt 비교가 어긋난다.
+  private final Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
 
   /** 워크스페이스 1 에 계정 하나와 묶인 AI 하나, 그리고 100% 로 거절된 5시간 창(2시간 뒤 풀림)을 시드한다. */
   @BeforeEach
