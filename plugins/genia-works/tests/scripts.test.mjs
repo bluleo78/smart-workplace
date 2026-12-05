@@ -2065,6 +2065,11 @@ test('gw-status: 풀테스트가 상한(GW_STATUS_FULLTEST_MAX_MIN, 기본 180�
     // 상한을 늘리면(5시간) 다시 WORKING 으로 바꾼다.
     await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], { ...env, GW_STATUS_FULLTEST_MAX_MIN: '300' });
     assert.equal(statusBody(srv.reqs[1].body).state, 'WORKING');
+    // 0 은 상한으로 쓰지 않는다 — find -mmin +0 이 늘 맞아 바꾸기가 꺼지는 것을 막는다(기본 180분으로 돌림). 10분 전 시작이면 WORKING.
+    const recent = new Date(Date.now() - 10 * 60 * 1000);
+    utimesSync(pid, recent, recent);
+    await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], { ...env, GW_STATUS_FULLTEST_MAX_MIN: '0' });
+    assert.equal(statusBody(srv.reqs.at(-1).body).state, 'WORKING');
   } finally {
     job(['stop', main, 'green']);
     srv.close();
