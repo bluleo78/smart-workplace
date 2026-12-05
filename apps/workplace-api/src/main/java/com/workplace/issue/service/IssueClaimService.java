@@ -73,8 +73,8 @@ public class IssueClaimService {
    * 대기열 이슈를 호출자(AI)의 담당으로 가져온다.
    *
    * <p>순서: 프로젝트 멤버 확인(비멤버는 기존 권한 오류) → 호출자가 외부 실행 AI 인지 → 「새 작업 받기」 꺼짐이면 NEW_WORK_PAUSED → 이슈 행 잠금
-   * → 닫힘 판정 → 활성 워크플로우 실행(WORKFLOW_ACTIVE) → 라벨 유무 → 대기열 라벨이 켜진 워크플로우의 시작 트리거 라벨(WORKFLOW_ACTIVE) →
-   * AI 담당 유무 판정 → 담당자 추가 → 라벨 제거.
+   * → 닫힘 판정 → 라벨 유무(NOT_IN_QUEUE) → 활성 워크플로우 실행(WORKFLOW_ACTIVE) → 대기열 라벨이 켜진 워크플로우의 시작 트리거
+   * 라벨(WORKFLOW_ACTIVE) → AI 담당 유무 판정 → 담당자 추가 → 라벨 제거.
    *
    * @throws IssueClaimRejectedException 조건 불충족(409, errors.code 가 사유)
    */
@@ -109,12 +109,6 @@ public class IssueClaimService {
           IssueClaimRejectedException.ISSUE_CLOSED, "이미 닫힌 이슈는 가져갈 수 없습니다");
     }
 
-    // 워크플로우가 이미 맡은 이슈는 AI 가 가져가지 못한다(WP-2386) — 활성 실행이 있으면 거절.
-    if (workflowRunRepository.findActiveByIssue(issue.id()).isPresent()) {
-      throw new IssueClaimRejectedException(
-          IssueClaimRejectedException.WORKFLOW_ACTIVE, "워크플로우가 진행 중인 이슈는 가져갈 수 없습니다");
-    }
-
     // 대기열 라벨 = 이 이슈 라벨 중 이름이 같은 것(대소문자 무시·앞뒤 공백 제거 — 목록 필터와 같은 규칙). 대소문자만 다른 것이 여럿이면 전부 뗀다.
     String name = queueLabel.trim();
     var labels = issueLabelRepository.findLabelsByIssue(issue.id());
@@ -126,6 +120,13 @@ public class IssueClaimService {
     if (queueLabelIds.isEmpty()) {
       throw new IssueClaimRejectedException(
           IssueClaimRejectedException.NOT_IN_QUEUE, "대기열 라벨이 붙어 있지 않습니다 (이미 다른 AI 가 가져갔을 수 있습니다)");
+    }
+
+    // 워크플로우가 이미 맡은 이슈는 AI 가 가져가지 못한다(WP-2386) — 활성 실행이 있으면 거절. 대기열 라벨 유무(NOT_IN_QUEUE)를
+    // 먼저 가려, 라벨이 없는 이슈에는 실행 중 여부와 상관없이 같은 사유가 나가게 한다(실행 중임을 라벨 없는 호출로 알아내지 못하게).
+    if (workflowRunRepository.findActiveByIssue(issue.id()).isPresent()) {
+      throw new IssueClaimRejectedException(
+          IssueClaimRejectedException.WORKFLOW_ACTIVE, "워크플로우가 진행 중인 이슈는 가져갈 수 없습니다");
     }
 
     // 대기열 라벨이 켜진 워크플로우의 시작 트리거(라벨 추가·이슈 생성)면 워크플로우가 맡을 이슈다 — 거절.

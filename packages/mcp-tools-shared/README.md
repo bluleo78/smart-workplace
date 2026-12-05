@@ -255,7 +255,7 @@ AI Chat 에는 라벨·마일스톤·사이클 생성·수정 확인 카드가 �
 AI 가 스스로 일을 집어 가게 하는 쓰기 도구 `claim_issue({issueKey, queueLabel})` 하나(`POST /projects/{key}/issues/{n}/claim`, body `{queueLabel}`). 이슈에 `queueLabel` 라벨이 있고 AI 담당자가 없으면 서버가 한 트랜잭션에서 호출 AI 를 담당자에 **추가**(사람 담당자 유지)하고 그 라벨만 뗀다. `queueLabel` 은 호출자가 넘기는 이름이다(1~40자, 서버 라벨 이름 컬럼 길이) — 코드에 이름을 박지 않는다.
 
 - **결과**: `{"assignees":[username…],"labels":[이름…]}` — 숫자 id·색은 빼고 사람을 username 으로만 가리킨다(#833).
-- **거절**: 409 + `errors.code` — `NOT_IN_QUEUE`(라벨 없음)·`AI_ALREADY_ASSIGNED`(다른 AI 가 먼저)·`ISSUE_CLOSED`·`CLAIM_AGENT_ONLY`(호출자가 외부 실행 AI 가 아님 — 사람·내부 실행 AI). `describeApiError` 가 `code: NOT_IN_QUEUE` 꼴로 문구에 싣는다(`parse.test.ts`). 프로젝트 구성원이 아닌 호출자(워크스페이스 ADMIN 포함)는 가드의 접근 오류로 거절된다 — 볼 수 없는 프로젝트면 404, 볼 수 있는(OPEN) 프로젝트면 403.
+- **거절**: 409 + `errors.code` — `NOT_IN_QUEUE`(라벨 없음)·`WORKFLOW_ACTIVE`(워크플로우가 맡은 이슈 — 활성 실행이 있거나 대기열 라벨이 켜진 워크플로우의 시작 트리거 라벨, WP-2386)·`AI_ALREADY_ASSIGNED`(다른 AI 가 먼저)·`ISSUE_CLOSED`·`CLAIM_AGENT_ONLY`(호출자가 외부 실행 AI 가 아님 — 사람·내부 실행 AI). `describeApiError` 가 `code: NOT_IN_QUEUE` 꼴로 문구에 싣는다(`parse.test.ts`). 프로젝트 구성원이 아닌 호출자(워크스페이스 ADMIN 포함)는 가드의 접근 오류로 거절된다 — 볼 수 없는 프로젝트면 404, 볼 수 있는(OPEN) 프로젝트면 403.
 - **힌트**: write, `destructive:false`·`idempotent:false` — 되풀이하면 라벨이 이미 없어 거절되므로 멱등이 아니다.
 - **서버 AI 에는 싣지 않는다**: ai-agent `AI_AGENT_EXCLUDED_SHARED_TOOLS` 에 들어 있다(외부 AI 전용).
 - **크기**: 정의 15,984 → 16,153 토큰(+169, 90개)이라 상한을 16,000 → 16,500, 앱당 15 → 16개로 올렸다(2026-10-22 사용자 승인). issue 앱은 16개다.
