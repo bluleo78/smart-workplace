@@ -128,6 +128,7 @@ import { MailListActions, MailSyncControls } from './MailInboxFilterControls'
 import { MailListFrame } from './MailListFrame'
 import { MailMobileDetail, MailMobileDetailBar, MailMobileSummaryButton } from './MailMobileDetail'
 import { MailScheduledPage } from './MailScheduledPage'
+import { MailTodoPage } from './MailTodoPage'
 import { MailToIssueDialog } from './MailToIssueDialog'
 import { useMailAttachmentViewer } from './useMailAttachmentViewer'
 import { useMailScreenContext } from './useMailScreenContext'
@@ -1295,6 +1296,7 @@ export function MailInboxPage() {
   }
   if (accountId && params.get('folder') === 'drafts') return <MailDraftsPage accountId={Number(accountId)} />
   if (accountId && params.get('folder') === 'scheduled') return <MailScheduledPage accountId={Number(accountId)} />
+  if (accountId && params.get('folder') === 'todos') return <MailTodoPage />
   return <MailInbox />
 }
 

@@ -1,0 +1,80 @@
+// 메일 할 일 제안(WP-2392) 목록 조회 + 담기·할 일 아님 mutation.
+
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+
+import { acceptMailTodo, dismissMailTodo, listMailTodos } from '../../api/mailTodos';
+import { handleApiError, isConflictError, isNotFoundError } from '../../lib/api-error';
+import type { MailTodoAcceptRequest, MailTodoStatus } from '../../types/mailTodo';
+import { issueKeys } from './useIssues';
+
+/** 쿼리 키 — all 로 목록·배지를 한 번에 무효화한다. */
+export const mailTodoKeys = {
+  all: ['mailTodos'] as const,
+  list: (s: MailTodoStatus) => ['mailTodos', 'list', s] as const,
+  dismiss: ['mailTodos', 'dismiss'] as const,
+};
+
+/**
+ * 상태별 제안 목록. 새 메일 분석이 제안을 더하는 것은 SUGGESTED 뿐이라 그것만 안 읽은 수와 같은 주기(1분)로 다시 받는다.
+ * enabled=false 면 받지 않는다(담은 목록은 그 탭을 볼 때만).
+ */
+export function useMailTodos(status: MailTodoStatus, options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: mailTodoKeys.list(status),
+    queryFn: () => listMailTodos(status),
+    refetchInterval: status === 'SUGGESTED' ? 60_000 : false,
+    enabled: options?.enabled ?? true,
+  });
+}
+
+/** 이미 처리됐거나(409) 없는(404) 제안에 대한 실패인가 — 그러면 화면의 목록이 낡은 것이다. */
+export function isStaleMailTodoError(e: unknown): boolean {
+  return isConflictError(e) || isNotFoundError(e);
+}
+
+/** 제안 담기 — 성공 토스트는 대화상자가 띄운다(여기서는 무효화·실패 토스트만). */
+export function useAcceptMailTodo() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: number; body: MailTodoAcceptRequest }) => acceptMailTodo(id, body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+      // 담으면 이슈가 새로 생기므로 이슈 쪽 캐시도 낡는다(WP-2392).
+      qc.invalidateQueries({ queryKey: issueKeys.all });
+    },
+    onError: (e) => {
+      handleApiError(e, '할 일을 담지 못했어요');
+      if (isStaleMailTodoError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+    },
+  });
+}
+
+/** 「할 일 아님」 — 목록에서 빠지고 토스트로 알린다. */
+export function useDismissMailTodo() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: mailTodoKeys.dismiss,
+    mutationFn: (id: number) => dismissMailTodo(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+      toast.success('할 일 아님으로 옮겼어요');
+    },
+    onError: (e) => {
+      handleApiError(e, '할 일 아님으로 옮기지 못했어요');
+      if (isStaleMailTodoError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+    },
+  });
+}
+
+/**
+ * 「할 일 아님」을 보내는 중인 제안 id 집합 — mutate() 에 넘긴 콜백은 마지막 호출에만 불려서(TanStack Query v5)
+ * 여러 카드를 연달아 누르면 앞 카드의 진행 표시가 풀리지 않는다. 진행 중 mutation 상태에서 바로 읽는다.
+ */
+export function useDismissingMailTodoIds(): ReadonlySet<number> {
+  const ids = useMutationState({
+    filters: { mutationKey: mailTodoKeys.dismiss, status: 'pending' },
+    select: (m) => m.state.variables as number,
+  });
+  return new Set(ids);
+}

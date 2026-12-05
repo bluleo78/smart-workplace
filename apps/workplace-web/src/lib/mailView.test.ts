@@ -77,6 +77,12 @@ describe('resolveMailView', () => {
       kind: 'scheduled', apiCategory: '', activeCategory: null, unreadOnly: false, unreadToggleVisible: false, title: '예약됨', breadcrumb: [{ label: '예약됨' }], key: 'scheduled',
     })
   })
+  // WP-2392 할 일 제안 — 앱 서버 목록. 분류·토글 없음.
+  it('할 일 제안 — 분류·토글 없음, 제목 할 일 제안', () => {
+    expect(resolveMailView(p('folder=todos&category=개인&unread=true'), true)).toMatchObject({
+      kind: 'todos', apiCategory: '', activeCategory: null, unreadOnly: false, unreadToggleVisible: false, title: '할 일 제안', breadcrumb: [{ label: '할 일 제안' }], key: 'todos',
+    })
+  })
   it('unread=true 는 key 를 바꾼다', () => {
     expect(resolveMailView(p('unread=true'), true).key).not.toBe(resolveMailView(p(''), true).key)
   })
@@ -111,6 +117,7 @@ describe('unreadCountForView', () => {
   it('sent = 0', () => expect(unreadCountForView(view('folder=sent'), counts)).toBe(0))
   it('drafts = 0', () => expect(unreadCountForView(view('folder=drafts'), counts)).toBe(0))
   it('scheduled = 0', () => expect(unreadCountForView(view('folder=scheduled'), counts)).toBe(0))
+  it('todos = 0', () => expect(unreadCountForView(view('folder=todos'), counts)).toBe(0))
 })
 
 // WP-961 서버 메일함 보기(?box=<id>) — 보관·내 메일함.
