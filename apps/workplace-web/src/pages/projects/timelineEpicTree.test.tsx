@@ -4,13 +4,13 @@
 // e2e/pages/projects/timeline-epic-tree.spec.ts 에서 옮겼다. CSS 로 숨기는 막대(요약·미정 막대)의 보임 여부는 E2E(@layout)에 남는다.
 // 타임라인 화면(TimelinePage)만 renderScreen 으로 띄운다 — 앱 셸·인증 부팅은 건너뛴다(WP-1002). 상세 이동은 주소(location())로만 본다.
 import { fireEvent, screen, waitFor } from '@testing-library/react'
-import type { RequestHandler } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { http, HttpResponse, type RequestHandler } from 'msw'
+import { describe, expect, test, vi } from 'vitest'
 
 import TimelinePage from '@/pages/projects/timeline/TimelinePage'
 import { atRoute } from '@/test/kits/projects/atRoute'
 import { InProjectTabs } from '@/test/kits/projects/projectTabs'
-import { KEY, stubCanvas, timelineApi } from '@/test/kits/projects/timeline'
+import { API, KEY, stubCanvas, timelineApi } from '@/test/kits/projects/timeline'
 import { shellHandlers } from '@/test/msw/baseHandlers'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -122,6 +122,7 @@ describe('타임라인 에픽 트리', () => {
       createIssue({ number: 10, title: '인증 에픽', type: EPIC, childCount: 1, childDoneCount: 1 }),
       createIssue({ number: 25, title: '완료 하위', status: 'DONE', startDate: '2026-07-06', dueDate: '2026-07-10', parent: under(10, '인증 에픽') }),
       createIssue({ number: 5, title: '진행중 루트', status: 'IN_PROGRESS', startDate: '2026-06-10', dueDate: '2026-06-18' }),
+      createIssue({ number: 7, title: '할일 루트', status: 'TODO', startDate: '2026-06-20', dueDate: '2026-06-25' }),
     ])
     await waitFor(() => expect(grid()).toHaveTextContent('인증 에픽'))
     toggleGroup('인증 에픽')
@@ -130,6 +131,36 @@ describe('타임라인 에픽 트리', () => {
       document.querySelector<HTMLElement>(`.timeline-gantt-root .wx-bar[data-task-id="${n}"]`)?.style.getPropertyValue('--wx-gantt-task-color')
     await waitFor(() => expect(color(25)).toBe('var(--success)'))
     await waitFor(() => expect(color(5)).toBe('var(--primary)'))
+    // 상태마다 다른 색(#639) — 할 일·진행 중·완료가 서로 다른 토큰이다(E2E 의 「막대가 상태별로 다른 색」을 옮겨 왔다).
+    await waitFor(() => expect(color(7)).toBe('var(--muted-foreground)'))
+  })
+
+  // WP-2201 — 요약(에픽) 막대의 진행률 변수·지연 표시를 TimelineGantt 효과가 막대 DOM 에 주입한다. 오늘 = 2026-07-08 로 고정해
+  // 마감(~7/3)이 지난 미완료 에픽만 지연이 된다. 그라데이션·outline 의 계산값(CSS)은 jsdom 이 못 풀어 E2E(@layout)에 남는다.
+  // 범례(TimelineLegend)는 화면에 실제로 붙어 있는지만 본다 — 항목 순서·문구는 TimelineLegend.test.tsx.
+  test('에픽 막대에 진행률 변수(30%/0%)와 지연 표시가 주입되고 화면에 범례가 붙는다', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-07-08T03:00:00Z') })
+    const epic = (number: number, title: string, color: string, startDate: string, dueDate: string, total: number, done: number) =>
+      createIssue({ number, title, type: EPIC, epicColor: color, startDate, dueDate, childCount: total, childDoneCount: done })
+    try {
+      await open([
+        epic(40, '진행 에픽', 'BLUE', '2026-07-01', '2026-07-20', 10, 3),
+        epic(50, '시작 전 에픽', 'GRAY', '2026-07-01', '2026-07-20', 3, 0),
+        epic(70, '지연 에픽', 'ORANGE', '2026-06-24', '2026-07-03', 3, 1),
+      ])
+      expect(screen.getByTestId('timeline-legend')).toBeInTheDocument()
+      const summary = (n: number) =>
+        document.querySelector<HTMLElement>(`.timeline-gantt-root .wx-bar.wx-summary[data-task-id$="group-epic-${n}"]`)
+      // 완료 3/10 → 30%, 0/3 → 0%.
+      await waitFor(() => expect(summary(40)?.style.getPropertyValue('--epic-progress')).toBe('30%'))
+      await waitFor(() => expect(summary(50)?.style.getPropertyValue('--epic-progress')).toBe('0%'))
+      // 지연 에픽만 data-epic-delayed.
+      await waitFor(() => expect(summary(70)).toHaveAttribute('data-epic-delayed', 'true'))
+      expect(summary(40)).not.toHaveAttribute('data-epic-delayed')
+      expect(summary(50)).not.toHaveAttribute('data-epic-delayed')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // 에픽 아래 미정 하위 행은 시작일 칸이 「미정」, 시작일만 있으면 그 날짜(WP-484). 에픽 없는 시작일만 이슈는 일정 미정 섹션에 「M월 D일 ~」.
@@ -156,5 +187,64 @@ describe('타임라인 에픽 트리', () => {
     toggleGroup('온보딩 개편')
     await waitFor(() => expect(grid()).not.toHaveTextContent('백엔드 설계'))
     expect(grid()).not.toHaveTextContent('가입 플로우')
+  })
+
+  // WP-249 — 에픽 막대 아래 얇은 막대의 CSS 변수(--rollup-*)는 하위 실제 범위로 TimelineGantt 효과가 막대 DOM 에 주입한다.
+  // 값은 날짜에서 나오는 %(폭·좌표 계산 아님)라 jsdom 이 읽는다. ::after 로 실제 그려진 위치·폭·색은 E2E(timeline-epic-period.spec.ts @layout).
+  // 에픽 40: 기간 07-01~07-31, 하위 41(07-06~07-12)·42(07-27~08-04, 에픽 끝을 넘김). 에픽 60: 자체 기간 없음(하위 롤업만).
+  const ROLLUP_ISSUES = () => [
+    createIssue({ number: 40, title: '기간 에픽', type: EPIC, startDate: '2026-07-01', dueDate: '2026-07-31', childCount: 2 }),
+    createIssue({ number: 41, title: '안쪽 하위', parent: under(40, '기간 에픽'), startDate: '2026-07-06', dueDate: '2026-07-12' }),
+    createIssue({ number: 42, title: '넘친 하위', parent: under(40, '기간 에픽'), startDate: '2026-07-27', dueDate: '2026-08-04' }),
+    createIssue({ number: 60, title: '기간 없는 에픽', type: EPIC, childCount: 1 }),
+    createIssue({ number: 61, title: '롤업 하위', parent: under(60, '기간 없는 에픽'), startDate: '2026-07-14', dueDate: '2026-07-20' }),
+    // 일정 미정 섹션의 「배치」 버튼으로 PATCH 를 일으켜 이슈 목록을 다시 받게 한다(E2E 의 막대 드래그 저장과 같은 재조회 경로).
+    createIssue({ number: 9, title: '재조회 트리거' }),
+  ]
+  const rollupVar = (n: number, name: string) =>
+    document.querySelector<HTMLElement>(`.timeline-gantt-root .wx-bar.wx-summary[data-task-id$="group-epic-${n}"]`)?.style.getPropertyValue(name)
+
+  test('얇은 막대 변수 — 기간 있는 에픽엔 하위 범위·초과 비율이, 기간 없는 에픽엔 주입되지 않는다', async () => {
+    await open(ROLLUP_ISSUES())
+    // 얇은 막대 30일(07-06~08-04) 중 앞 26일(~07-31)이 에픽 기간 안쪽 → 86.66%.
+    await waitFor(() => expect(rollupVar(40, '--rollup-in-end')).toMatch(/^86\.66/))
+    expect(rollupVar(40, '--rollup-left')).not.toBe('')
+    expect(rollupVar(40, '--rollup-width')).not.toBe('')
+    // 에픽 자체 기간이 없으면 막대는 하위 롤업이고 얇은 막대 변수는 없다.
+    await waitFor(() => expect(document.querySelector('.timeline-gantt-root .wx-bar.wx-summary[data-task-id$="group-epic-60"]')).toBeTruthy())
+    expect(rollupVar(60, '--rollup-left')).toBe('')
+  })
+
+  // 에픽 막대 자체가 그대로면 SVAR 가 style 을 다시 쓰지 않으므로, 얇은 막대 변수는 효과가 직접 갱신·제거해야 한다(코드 리뷰 지적).
+  test('하위 마감일만 바뀌어 얇은 막대 시작이 그대로여도 재조회 뒤 초과 비율이 갱신된다', async () => {
+    const list = ROLLUP_ISSUES()
+    await open(list, [
+      http.patch(`${API}/issues/:n`, () => {
+        // 41 을 08-10 까지 늘린 재조회 응답 — 시작(07-06)은 그대로.
+        Object.assign(list.find((i) => i.number === 41)!, { dueDate: '2026-08-10' })
+        return HttpResponse.json(createIssue({ number: 9 }))
+      }),
+    ])
+    await waitFor(() => expect(rollupVar(40, '--rollup-in-end')).toMatch(/^86\.66/))
+    const view = screen.getByTestId('unscheduled-section')
+    fireEvent.click(view.querySelector('summary')!)
+    fireEvent.click(screen.getByTestId('unscheduled-schedule-9'))
+    // 07-06~08-10 = 36일 중 26일이 안쪽 → 72.2%.
+    await waitFor(() => expect(rollupVar(40, '--rollup-in-end')).toMatch(/^72\.2/))
+  })
+
+  test('날짜 있는 하위가 모두 없어지면 재조회 뒤 얇은 막대 변수가 제거된다', async () => {
+    const list = ROLLUP_ISSUES()
+    await open(list, [
+      http.patch(`${API}/issues/:n`, () => {
+        // 두 하위의 날짜가 모두 비워진 상태를 재조회에 반영(다른 사용자가 지운 상황과 같다).
+        for (const n of [41, 42]) Object.assign(list.find((i) => i.number === n)!, { startDate: null, dueDate: null })
+        return HttpResponse.json(createIssue({ number: 9 }))
+      }),
+    ])
+    await waitFor(() => expect(rollupVar(40, '--rollup-left')).not.toBe(''))
+    fireEvent.click(screen.getByTestId('unscheduled-section').querySelector('summary')!)
+    fireEvent.click(screen.getByTestId('unscheduled-schedule-9'))
+    await waitFor(() => expect(rollupVar(40, '--rollup-left')).toBe(''))
   })
 })

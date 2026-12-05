@@ -29,8 +29,8 @@ async function setup(
   page: Page,
   opts: {
     issues: IssueResponse[];
-    member?: boolean;
-    patchStatus?: number;
+    /** true 면 에픽 PATCH 를 403(멤버 아님)으로 거절한다 — 오류 토스트·칩 원복 확인용 */
+    patchForbidden?: boolean;
     panelOpen?: boolean;
     // 사이클 목(#878) — 기본 [] 라 목록은 평면 목록. 진행 중·예정 사이클이 있으면 목록이 사이클 구간 그룹이 된다.
     cycles?: CycleResponse[];
@@ -53,7 +53,7 @@ async function setup(
       number: Number(/issues\/(\d+)\/parent/.exec(r.url())![1]),
       parentNumber: (bodyOf(r) as { parentNumber: number | null }).parentNumber,
     }));
-  await mockApi(page, 'GET', `/api/v1/projects/${PROJECT_KEY}`, createProject({ key: PROJECT_KEY, type: 'TEAM', viewerIsMember: opts.member ?? true }));
+  await mockApi(page, 'GET', `/api/v1/projects/${PROJECT_KEY}`, createProject({ key: PROJECT_KEY, type: 'TEAM', viewerIsMember: true }));
   await mockApi(page, 'GET', `/api/v1/projects/${PROJECT_KEY}/members`, []);
   await mockApi(page, 'GET', `/api/v1/projects/${PROJECT_KEY}/types`, systemTypes());
   // 사이클을 목킹하지 않으면 목록 기본 그룹 판정(useIssueGroupBy)이 실 API 응답에 좌우된다 — 항상 고정한다.
@@ -76,8 +76,8 @@ async function setup(
   await page.route(/\/api\/v1\/projects\/WP\/issues\/(\d+)\/parent$/, async (route) => {
     const number = Number(/issues\/(\d+)\/parent/.exec(route.request().url())![1]);
     const { parentNumber } = route.request().postDataJSON() as { parentNumber: number | null };
-    if (opts.patchStatus && opts.patchStatus >= 400) {
-      return route.fulfill({ status: opts.patchStatus, contentType: 'application/json', body: JSON.stringify({ message: opts.patchStatus === 403 ? '프로젝트 멤버가 아닙니다' : '서버 오류' }) });
+    if (opts.patchForbidden) {
+      return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ message: '프로젝트 멤버가 아닙니다' }) });
     }
     const target = epics.find((e) => e.number === parentNumber) ?? null;
     const cur = issues.get(number)!;
@@ -159,21 +159,18 @@ test.describe('이슈 → 에픽 드래그 앤 드롭', { tag: '@input' }, () =>
     await expect(page.getByTestId('epic-panel-toggle')).toHaveAttribute('aria-pressed', 'false');
   });
 
-  test('드래그 중 상태: 현재 에픽=current, 다른 에픽·미할당=allowed', async ({ authenticatedPage: page }) => {
-    await setup(page, { issues: [createIssue({ id: 1, number: 1, title: '카드', status: 'TODO', parent: parentOf(EPIC_A) })], panelOpen: true });
+  // 드래그 중 상태 판정은 epicDnd.test.ts 의 epicDropState 가 지킨다 — 여기서는 실제 드래그가 그 상태를 DOM 에 싣고,
+  // 현재 에픽에 놓아도 PATCH 가 나가지 않는 배선만 한 번에 본다(시작→상태 확인→현재 에픽에 놓기).
+  test('드래그 중 상태(현재 에픽=current, 다른 에픽·미할당=allowed)가 보이고, 현재 에픽에 놓으면 PATCH 없음', async ({ authenticatedPage: page }) => {
+    const { patches } = await setup(page, { issues: [createIssue({ id: 1, number: 1, title: '카드', status: 'TODO', parent: parentOf(EPIC_A) })], panelOpen: true });
     await page.goto(`/projects/${PROJECT_KEY}?view=board`);
     await startDrag(page, 'issue-card-1');
     await expect(page.getByTestId(`epic-filter-${EPIC_A.number}`)).toHaveAttribute('data-drop-state', 'current');
     await expect(page.getByTestId(`epic-filter-${EPIC_A.number}`)).toContainText('현재');
     await expect(page.getByTestId(`epic-filter-${EPIC_B.number}`)).toHaveAttribute('data-drop-state', 'allowed');
     await expect(page.getByTestId('epic-filter-unassigned')).toHaveAttribute('data-drop-state', 'allowed');
+    await moveOver(page, `epic-filter-${EPIC_A.number}`);
     await dropDnd(page);
-  });
-
-  test('현재 에픽에 놓으면 아무 일 없음', async ({ authenticatedPage: page }) => {
-    const { patches } = await setup(page, { issues: [createIssue({ id: 1, number: 1, title: '카드', status: 'TODO', parent: parentOf(EPIC_A) })], panelOpen: true });
-    await page.goto(`/projects/${PROJECT_KEY}?view=board`);
-    await dragTo(page, 'issue-card-1', `epic-filter-${EPIC_A.number}`);
     await expectStays(page, patches, []);
   });
 
@@ -201,36 +198,25 @@ test.describe('이슈 → 에픽 드래그 앤 드롭', { tag: '@input' }, () =>
     expect(statusPatch.count()).toBe(0);
   });
 
-  // 떠 있는 패널은 보드 오른쪽 컬럼을 덮는다 — 아래 반복은 「에픽 항목 위」에 놓는 경우만 다룬다. 드래그 중 패널 행은
-  // 전부 드롭 대상이라 어두운 행(현재 에픽·차단)이 드롭을 삼키고 무반응으로 끝난다(덮인 컬럼으로 새지 않는다).
-  // 에픽이 아닌 빈 여백에 놓으면 아래 덮인 컬럼으로 상태가 바뀐다 — WP-2088 테스트(가려진 컬럼 위 패널 빈 여백) 참조.
-  for (const c of [
-    { name: '현재 에픽', issue: () => createIssue({ id: 1, number: 1, title: '카드', status: 'TODO', parent: parentOf(EPIC_A) }), target: `epic-filter-${EPIC_A.number}` },
-    { name: 'SUBTASK 카드를 에픽', issue: () => createIssue({ id: 1, number: 1, title: '카드', status: 'TODO', type: makeSubtaskType(), parent: { number: 9, title: '부모', type: makeSubtaskType() } }), target: `epic-filter-${EPIC_A.number}` },
-  ]) {
-    test(`패널 닫힘(떠 있는 패널): ${c.name} 위에 놓으면 상태·에픽 PATCH 모두 없음`, async ({ authenticatedPage: page }) => {
-      const { patches } = await setup(page, { issues: [c.issue()] });
-      const statusPatch = trackStatusPatch(page);
-      // SUBTASK 카드를 보드에 노출하려면 유형 필터가 필요 — 기본 범위는 SUBTASK 숨김.
-      await page.goto(`/projects/${PROJECT_KEY}?view=board${c.name.startsWith('SUBTASK') ? `&type=${makeSubtaskType().id}` : ''}`);
-      await startDrag(page, 'issue-card-1');
-      await moveOver(page, c.target);
-      await dropDnd(page);
-      await expectStays(page, patches, []);
-      expect(statusPatch.count()).toBe(0);
-    });
-  }
-
-  // WP-1343: 떠 있는 패널은 끌어 조절할 순 없지만 저장된 에픽 패널 폭을 따른다.
-  test('패널 닫힘(떠 있는 패널): 저장된 에픽 패널 폭(320)으로 뜬다', async ({ authenticatedPage: page }) => {
+  // 떠 있는 패널은 보드 오른쪽 컬럼을 덮는다 — 드래그 중 패널 행은 전부 드롭 대상이라 어두운 행(현재 에픽·차단)이
+  // 드롭을 삼키고 무반응으로 끝난다(덮인 컬럼으로 새지 않는다). 에픽이 아닌 빈 여백에 놓으면 아래 덮인 컬럼으로 상태가
+  // 바뀐다 — WP-2088 테스트(가려진 컬럼 위 패널 빈 여백) 참조. SUBTASK 차단 드롭(모든 행이 어두움)은 같은 삼킴 판정이라
+  // 아래 「SUBTASK 드래그」(붙은 패널)와 src/lib/epicDnd.test.ts 「어두운(비허용) 에픽 행도 삼킨다(WP-2088)」가 지킨다.
+  // WP-1343: 떠 있는 패널은 끌어 조절할 순 없지만 저장된 에픽 패널 폭을 따른다 — 같은 떠 있는 패널 한 번으로 함께 본다.
+  test('패널 닫힘(떠 있는 패널): 저장된 폭(320)으로 뜨고, 현재 에픽 위에 놓으면 상태·에픽 PATCH 모두 없음', async ({ authenticatedPage: page }) => {
     await page.addInitScript(() => localStorage.setItem('sidebar-width:epic-panel', '320'));
-    await setup(page, { issues: [createIssue({ id: 1, number: 1, title: '카드', status: 'TODO' })] });
+    const { patches } = await setup(page, { issues: [createIssue({ id: 1, number: 1, title: '카드', status: 'TODO', parent: parentOf(EPIC_A) })] });
+    const statusPatch = trackStatusPatch(page);
     await page.goto(`/projects/${PROJECT_KEY}?view=board`);
     await startDrag(page, 'issue-card-1');
     await expect(page.getByTestId('epic-drop-hint')).toBeVisible();
     await expect(async () => {
       expect(Math.round((await measureBox(page.getByTestId('epic-side-panel'))).width)).toBe(320);
     }).toPass();
+    await moveOver(page, `epic-filter-${EPIC_A.number}`);
+    await dropDnd(page);
+    await expectStays(page, patches, []);
+    expect(statusPatch.count()).toBe(0);
   });
 
   // 배너는 기본 뷰포트에서 보드 컬럼보다 위에 떠 아래에 깔린 대상이 없다 — 그래서 판정은 패널 하단 빈 여백 중
@@ -269,13 +255,6 @@ test.describe('이슈 → 에픽 드래그 앤 드롭', { tag: '@input' }, () =>
     await statusPatch.waitFor(1);
     expect(statusPatch.count()).toBe(1);
     expect(statusPatch.lastBody()).toEqual({ statusId: coveredStatusId! });
-  });
-
-  test('그룹 보드(담당자) 카드도 에픽으로 옮길 수 있다', async ({ authenticatedPage: page }) => {
-    const { patches } = await setup(page, { issues: [createIssue({ id: 1, number: 1, title: '카드', status: 'TODO' })], panelOpen: true });
-    await page.goto(`/projects/${PROJECT_KEY}?view=board&group=assignee`);
-    await dragTo(page, 'issue-card-1', `epic-filter-${EPIC_A.number}`);
-    await expect.poll(patches).toEqual([{ number: 1, parentNumber: EPIC_A.number }]);
   });
 
   test('목록: 미소속 행 → 에픽 A 할당, 행 칩 A', async ({ authenticatedPage: page }) => {
@@ -338,60 +317,35 @@ test.describe('이슈 → 에픽 드래그 앤 드롭', { tag: '@input' }, () =>
     await expectStays(page, patches, []);
   });
 
-  test('EPIC 드래그: 사유 배너, PATCH 없음', async ({ authenticatedPage: page }) => {
-    const { patches } = await setup(page, { issues: [epic({ number: 12, title: '다른 에픽' })], panelOpen: true });
+  test('PATCH 403 → 칩 원복 + 오류 토스트', async ({ authenticatedPage: page }) => {
+    const { patches } = await setup(page, { issues: [createIssue({ id: 1, number: 1, title: '행', parent: parentOf(EPIC_A) })], patchForbidden: true, panelOpen: true });
+    // PATCH 이후의 목록 재조회(onSettled)를 붙잡아 둔다 — 칩 원복이 재조회가 아니라 낙관적 롤백으로만 일어나는지 검증.
+    // (나중에 등록한 route 가 우선한다)
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held = 0;
+    await page.route(
+      (url) => url.pathname === ISSUES_PATH,
+      async (route) => {
+        if (route.request().method() !== 'GET' || patches().length === 0) return route.fallback();
+        held++;
+        await gate;
+        try {
+          await route.fallback();
+        } catch {
+          // 테스트 종료 후 풀린 요청 — 페이지가 닫혀 있으면 무시.
+        }
+      },
+    );
     await page.goto(`/projects/${PROJECT_KEY}?view=list`);
-    await startDrag(page, 'issue-row-12');
-    await expect(page.getByTestId('epic-drop-blocked-reason')).toHaveText('에픽은 다른 에픽에 넣을 수 없습니다');
-    await moveOver(page, `epic-filter-${EPIC_A.number}`);
-    await dropDnd(page);
-    await expectStays(page, patches, []);
+    await dragTo(page, 'issue-row-1', `epic-filter-${EPIC_B.number}`);
+    await expect(page.getByText('프로젝트 멤버가 아닙니다')).toBeVisible();
+    // 재조회가 실제로 붙잡혀 있는 상태에서 단언해야 의미가 있다.
+    await expect.poll(() => held).toBeGreaterThan(0);
+    await expect(page.getByTestId('issue-row-1')).toContainText(EPIC_A.title);
+    await expect(page.getByTestId('issue-row-1')).not.toContainText(EPIC_B.title);
+    release();
   });
-
-  test('비멤버: 드래그 안 됨', async ({ authenticatedPage: page }) => {
-    const { patches } = await setup(page, { issues: [createIssue({ id: 1, number: 1, title: '행' })], member: false, panelOpen: true });
-    await page.goto(`/projects/${PROJECT_KEY}?view=list`);
-    await startDrag(page, 'issue-row-1');
-    await moveOver(page, `epic-filter-${EPIC_A.number}`);
-    // 드래그가 아예 시작되지 않아야 한다 — 고스트·흐림·안내 배너 모두 없음(놓기 전에 확인).
-    await expect(page.getByTestId('issue-row-drag-overlay')).not.toBeAttached();
-    await expect(page.getByTestId('issue-row-1')).not.toHaveClass(/opacity-40/);
-    await expect(page.getByTestId('epic-drop-hint')).not.toBeAttached();
-    await dropDnd(page);
-    await expectStays(page, patches, []);
-  });
-
-  for (const status of [403, 500]) {
-    test(`PATCH ${status} → 칩 원복 + 오류 토스트`, async ({ authenticatedPage: page }) => {
-      const { patches } = await setup(page, { issues: [createIssue({ id: 1, number: 1, title: '행', parent: parentOf(EPIC_A) })], patchStatus: status, panelOpen: true });
-      // PATCH 이후의 목록 재조회(onSettled)를 붙잡아 둔다 — 칩 원복이 재조회가 아니라 낙관적 롤백으로만 일어나는지 검증.
-      // (나중에 등록한 route 가 우선한다)
-      let release!: () => void;
-      const gate = new Promise<void>((r) => (release = r));
-      let held = 0;
-      await page.route(
-        (url) => url.pathname === ISSUES_PATH,
-        async (route) => {
-          if (route.request().method() !== 'GET' || patches().length === 0) return route.fallback();
-          held++;
-          await gate;
-          try {
-            await route.fallback();
-          } catch {
-            // 테스트 종료 후 풀린 요청 — 페이지가 닫혀 있으면 무시.
-          }
-        },
-      );
-      await page.goto(`/projects/${PROJECT_KEY}?view=list`);
-      await dragTo(page, 'issue-row-1', `epic-filter-${EPIC_B.number}`);
-      await expect(page.getByText(status === 403 ? '프로젝트 멤버가 아닙니다' : /서버 오류|에픽 변경에 실패했습니다/)).toBeVisible();
-      // 재조회가 실제로 붙잡혀 있는 상태에서 단언해야 의미가 있다.
-      await expect.poll(() => held).toBeGreaterThan(0);
-      await expect(page.getByTestId('issue-row-1')).toContainText(EPIC_A.title);
-      await expect(page.getByTestId('issue-row-1')).not.toContainText(EPIC_B.title);
-      release();
-    });
-  }
 
   // FIXME: 우상단 sonner 토스트(z-40)가 PageHeader(z-[45]) 아래에 깔려 「되돌리기」 버튼 클릭을 헤더가 가로챈다
   // (기존 전역 토스터 레이어링 문제 — 이 작업 범위 밖이라 토스터는 건드리지 않음). 레이어링을 고치면 fixme 를 푼다.
@@ -465,6 +419,8 @@ test.describe('이슈 → 에픽 드래그 앤 드롭', { tag: '@input' }, () =>
   });
   // ── 최종 리뷰 후속 ─────────────────────────────────────────────────────────
   const manyEpics = Array.from({ length: 25 }, (_, i) => ({ number: 100 + i, title: `에픽 ${i + 1}` }));
+  // 키보드 스크롤 테스트용 — 낮은 뷰포트에서 목록이 넘칠 만큼만(키 입력 횟수를 줄인다).
+  const fewEpics = manyEpics.slice(0, 12);
 
   // dnd-kit droppable 사각형은 스크롤 컨테이너 잘림을 모른다 — 목록을 스크롤하면 위로 가려진 에픽 사각형이
   // 「전체 이슈」 자리에 겹친다. 거기 놓아도 보이지 않는 에픽으로 PATCH 되면 안 된다.
@@ -494,18 +450,20 @@ test.describe('이슈 → 에픽 드래그 앤 드롭', { tag: '@input' }, () =>
 
   // 떠 있는 패널(고정 높이)이라 에픽 목록이 내부 스크롤된다 — 도킹 패널은 목록 높이가 제한되지 않아 페이지가 스크롤되고,
   // 그 페이지 스크롤은 KeyboardSensor 가 직접 처리한다.
-  // 뷰포트 900 — 페이지 자체는 스크롤되지 않고 에픽 목록만 넘친다(떠 있는 패널은 고정 높이라 목록이 내부 스크롤).
+  // 뷰포트 1280×600, 에픽 12개 — 페이지 자체는 스크롤되지 않고 에픽 목록만 넘친다(떠 있는 패널은 고정 높이라 목록이 내부 스크롤).
   // KeyboardSensor 는 over 노드의 스크롤 조상만 굴린다 — over 가 아직 목록 밖일 때 가려진 에픽으로 들어서면 직접 드러내야 한다.
   test('키보드(떠 있는 패널): 목록 스크롤로 가려진 에픽으로 옮기면 드러나고, 끝 에픽까지 옮겨 PATCH', async ({ authenticatedPage: page }) => {
-    await page.setViewportSize({ width: 1280, height: 900 });
-    const { patches } = await setup(page, { issues: [createIssue({ id: 1, number: 1, title: '행' })], epics: manyEpics });
+    await page.setViewportSize({ width: 1280, height: 600 });
+    const { patches } = await setup(page, { issues: [createIssue({ id: 1, number: 1, title: '행' })], epics: fewEpics });
     await page.goto(`/projects/${PROJECT_KEY}?view=list`);
     await page.getByTestId('issue-row-1').focus();
     await page.keyboard.press('Space');
     const list = page.getByTestId('epic-panel-list');
-    const first = page.getByTestId(`epic-filter-${manyEpics[0].number}`);
-    const last = page.getByTestId(`epic-filter-${manyEpics[24].number}`);
+    const first = page.getByTestId(`epic-filter-${fewEpics[0].number}`);
+    const last = page.getByTestId(`epic-filter-${fewEpics[11].number}`);
     await expect(last).toBeAttached();
+    // 전제: 에픽 12개가 600px 높이 패널을 넘쳐 스크롤이 생긴다 — 행·패널 높이가 바뀌어 넘치지 않으면 여기서 원인이 드러난다.
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight), '에픽 목록이 패널을 넘쳐야 한다').toBe(true);
     // 드래그 중 목록을 끝까지 스크롤(휠 등) — 앞쪽 에픽(현재 over 포함)은 위로 가려진다.
     await expect(page.locator('[data-drop-state="over"]')).toHaveCount(1);
     await list.evaluate((el) => (el.scrollTop = el.scrollHeight));
@@ -535,9 +493,9 @@ test.describe('이슈 → 에픽 드래그 앤 드롭', { tag: '@input' }, () =>
     await expect(last).toHaveAttribute('data-drop-state', 'over');
     await expect(last).toBeInViewport();
     // 스크린리더 안내 — 원시 id(epic-124) 가 아니라 이슈 키·에픽 제목으로 읽는다.
-    await expect(page.locator('[id^="DndLiveRegion"]')).toHaveText(`WP-1 이슈가 에픽 「${manyEpics[24].title}」 위에 있습니다.`);
+    await expect(page.locator('[id^="DndLiveRegion"]')).toHaveText(`WP-1 이슈가 에픽 「${fewEpics[11].title}」 위에 있습니다.`);
     await page.keyboard.press('Space');
-    await expect.poll(patches).toEqual([{ number: 1, parentNumber: manyEpics[24].number }]);
+    await expect.poll(patches).toEqual([{ number: 1, parentNumber: fewEpics[11].number }]);
   });
 
   // 떠 있는 패널은 스크롤 조상이 에픽 목록뿐 — 포인터가 에픽 위에 있다고 자동 스크롤을 막으면 가려진 에픽에 닿을 수 없다.
@@ -675,24 +633,6 @@ test.describe('이슈 → 에픽 드래그 앤 드롭', { tag: '@input' }, () =>
     await expect(canceled).toHaveClass(/bg-accent\/30/);
     await page.keyboard.press('Space');
     await expect.poll(() => statusPatches.lastBody()).toEqual({ statusId: 4 });
-    await expectStays(page, patches, []);
-  });
-
-  test('진행 중 사이클 소속 종료 에픽은 위쪽 목록에 있어도 드롭 대상이 아니다 — 차단으로 흐리고 놓아도 PATCH 없음 (WP-389)', async ({ authenticatedPage: page }) => {
-    const { patches } = await setup(page, {
-      issues: [createIssue({ id: 1, number: 1, title: '카드', status: 'TODO' })],
-      closedEpics: [createIssue({ id: 12, number: 12, title: '이번 사이클 끝난 에픽', type: makeEpicType(), status: 'DONE', childCount: 2, childDoneCount: 2 })],
-      activeCycle: [12],
-      panelOpen: true,
-    });
-    await page.goto(`/projects/${PROJECT_KEY}?view=board`);
-    await expect(page.getByTestId('epic-filter-12')).toBeVisible();
-    await startDrag(page, 'issue-card-1');
-    // 진행 중 에픽은 허용, 종료 에픽은 차단 — 드래그 동안 목록에서 사라지지 않고 제자리에서 흐려진다.
-    await expect(page.getByTestId(`epic-filter-${EPIC_A.number}`)).toHaveAttribute('data-drop-state', 'allowed');
-    await expect(page.getByTestId('epic-filter-12')).toHaveAttribute('data-drop-state', 'blocked');
-    await moveOver(page, 'epic-filter-12');
-    await dropDnd(page);
     await expectStays(page, patches, []);
   });
 

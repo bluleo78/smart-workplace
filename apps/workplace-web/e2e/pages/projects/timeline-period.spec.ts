@@ -1,4 +1,5 @@
-// 타임라인 조회 기간 E2E(WP-247) — 기본 활성 사이클로 거름, 필터를 바꿔도 기간 유지, 사이클 로딩 중 깜빡임 없음.
+// 타임라인 조회 기간 E2E(WP-247) — 기본 활성 사이클로 거름(@wiring), 드롭다운 선택 행의 계산된 배경(@layout).
+// 필터를 바꿔도 기간 유지·사이클 로딩·드롭다운·직접 지정·대체 기간·빈 상태는 timeline.test.tsx 로 옮겼다(WP-2430).
 import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
@@ -7,7 +8,7 @@ import { makeEpicType } from '../../factories/issueType.factory';
 import { createMember, createProject } from '../../factories/project.factory';
 import type { CycleResponse } from '../../../src/types/cycle';
 import type { IssueResponse, IssueStatus } from '../../../src/types/issue';
-import { expectSelectedRow, expectToggleLook } from '../../fixtures/selection';
+import { expectSelectedRow } from '../../fixtures/selection';
 
 const KEY = 'WP';
 const EPIC_TYPE = makeEpicType();
@@ -38,25 +39,17 @@ function issues(): IssueResponse[] {
   ];
 }
 
-/** issueList: 이슈 응답 대체(0건 등), cyclesStatus: 사이클 응답 상태 코드(조회 실패 검증용). */
-async function setupStubs(
-  page: Page,
-  { cycles = CYCLES, cycleDelayMs = 0, issueList }: { cycles?: CycleResponse[]; cycleDelayMs?: number; issueList?: IssueResponse[] } = {},
-) {
+async function setupStubs(page: Page) {
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  const get = (url: string, body: () => unknown, delay = 0) =>
-    page.route(url, async (route) => {
-      if (route.request().method() !== 'GET') return route.fallback();
-      if (delay) await new Promise((r) => setTimeout(r, delay));
-      return route.fulfill(json(body()));
-    });
+  const get = (url: string, body: () => unknown) =>
+    page.route(url, (route) => (route.request().method() === 'GET' ? route.fulfill(json(body())) : route.fallback()));
   await page.clock.setFixedTime(new Date('2026-10-05T10:00:00+09:00'));
   await Promise.all([
     get(`**/api/v1/projects/${KEY}/members`, () => [createMember({ userId: 2, name: '김개발', username: 'kim@example.com' })]),
     get(`**/api/v1/projects/${KEY}/labels`, () => []),
     get(`**/api/v1/projects/${KEY}`, () => createProject({ key: KEY })),
-    get(`**/api/v1/projects/${KEY}/issues?*`, () => createIssueSearchResponse(issueList ?? issues())),
-    get(`**/api/v1/projects/${KEY}/cycles`, () => cycles, cycleDelayMs),
+    get(`**/api/v1/projects/${KEY}/issues?*`, () => createIssueSearchResponse(issues())),
+    get(`**/api/v1/projects/${KEY}/cycles`, () => CYCLES),
     get(`**/api/v1/projects/${KEY}/milestones`, () => []),
     get(`**/api/v1/projects/${KEY}/issue-dependencies`, () => []),
   ]);
@@ -64,8 +57,7 @@ async function setupStubs(
 
 const gridRow = (page: Page, text: string) => page.locator('.timeline-gantt-root .wx-grid .wx-row', { hasText: text });
 
-// 데스크톱 타임라인은 SVAR 간트가 실제 레이아웃으로 그려야 뜬다(jsdom 에서는 간트가 렌더 중 예외로 깨져 기간 선택기·필터 바까지 볼 수 없다) —
-// 그래서 간트 위의 기간 선택·빈 상태도 E2E 에 남긴다(@layout). 기간 해석·거르기 규칙은 timelineData.test.ts(resolvePeriod 등)가 본다.
+// 화면 배선 1건과 선택 행의 계산된 배경색만 E2E 에 남긴다. 기간 해석·거르기 규칙은 timelineData.test.ts(resolvePeriod 등)가 본다.
 test.describe('타임라인 조회 기간 (WP-247)', () => {
   // 타임라인 화면 배선 — 라우트 → 이슈·사이클 API → 간트 행.
   test('기본은 활성 사이클 — 그 사이클 소속 에픽·이슈만 보이고 소속 일정 미정은 남는다', { tag: '@wiring' }, async ({ authenticatedPage: page }) => {
@@ -78,122 +70,14 @@ test.describe('타임라인 조회 기간 (WP-247)', () => {
     await expect(page.getByTestId('unscheduled-section')).toContainText('미정 단독');
   });
 
-  test('상태 필터를 바꿔도 period 가 URL 에 남는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await setupStubs(page);
-    await page.goto(`/projects/${KEY}/timeline?period=cycle-1`);
-    await expect(gridRow(page, '지난 에픽')).toBeVisible();
-    await expect(gridRow(page, '이번 에픽')).toHaveCount(0);
-    // 아바타 스택으로 담당자 필터 토글(쓰기 경로 = useTimelineFilterControls.write)
-    await page.getByTestId('assignee-avatar-2').click();
-    await expect(page).toHaveURL(/period=cycle-1/);
-  });
-
-  test('사이클 응답 전에는 거르지 않은 목록을 비추지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await setupStubs(page, { cycleDelayMs: 1500 });
-    await page.goto(`/projects/${KEY}/timeline`);
-    await expect(page.getByTestId('timeline-period-loading')).toBeVisible();
-    // 로딩 중에는 간트 자체를 그리지 않는다(거르지 않은 목록이 비칠 자리가 없음).
-    await expect(page.getByTestId('timeline-gantt')).toHaveCount(0);
-    await expect(gridRow(page, '이번 에픽')).toBeVisible();
-    await expect(gridRow(page, '지난 에픽')).toHaveCount(0);
-  });
-
-  test('드롭다운 — 라벨이 늘 보이고, 다른 사이클·이번 분기·전체를 고르면 URL·목록이 바뀐다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await setupStubs(page);
-    await page.goto(`/projects/${KEY}/timeline`);
-    const trigger = page.getByTestId('timeline-period-trigger');
-    await expect(trigger).toContainText('GW-2 · 10/1–10/14');
-    // WP-368 — 조회 기간 트리거는 항상 켜진 필터라 TOGGLE_ON 모양(aria-pressed 없음).
-    await expectToggleLook(trigger, true);
-    await trigger.click();
-    const pop = page.getByTestId('timeline-period-popover');
-    await expect(pop.getByTestId('timeline-period-option-active')).toHaveAttribute('aria-pressed', 'true');
-    await expect(pop.getByTestId('timeline-period-option-cycle-1')).toContainText('완료됨');
-    // WP-368 — 현재 기간 행만 선택 전용 표시(막대 + bg-selected). popover 위에서도 배경이 구분된다.
-    await expectSelectedRow(pop.getByTestId('timeline-period-option-active'), pop.getByTestId('timeline-period-option-cycle-1'));
-    await pop.getByTestId('timeline-period-option-cycle-1').click();
-    await expect(page).toHaveURL(/period=cycle-1/);
-    await expect(gridRow(page, '지난 에픽')).toBeVisible();
-    await expect(trigger).toContainText('GW-1');
-
-    // 이번 분기(오늘 10/5 → 4분기) — GW-1(9월) 에픽은 빠지고 이번 에픽은 보인다.
-    await trigger.click();
-    await page.getByTestId('timeline-period-option-quarter').click();
-    await expect(page).toHaveURL(/period=quarter/);
-    await expect(trigger).toContainText('이번 분기 · 10/1–12/31');
-    await expect(gridRow(page, '이번 에픽')).toBeVisible();
-    await expect(gridRow(page, '지난 에픽')).toHaveCount(0);
-
-    await trigger.click();
-    await page.getByTestId('timeline-period-option-all').click();
-    await expect(page).toHaveURL(/period=all/);
-    await expect(gridRow(page, '지난 에픽')).toBeVisible();
-    await expect(gridRow(page, '이번 에픽')).toBeVisible();
-    await expect(trigger).toContainText('전체');
-
-    await trigger.click();
-    await page.getByTestId('timeline-period-option-active').click();
-    await expect(page).not.toHaveURL(/period=/);
-
-    // 「사이클 없음」(WP-1330) — 사이클 묶음 맨 아래. 사이클 없는 이슈만 남고 트리거 라벨도 「사이클 없음」.
-    await trigger.click();
-    await page.getByTestId('timeline-period-option-no-cycle').click();
-    await expect(page).toHaveURL(/period=no-cycle/);
-    await expect(trigger).toContainText('사이클 없음');
-    await expect(gridRow(page, '에픽 없음')).toContainText('에픽 없음 (1)');
-    await expect(gridRow(page, '이번 에픽')).toHaveCount(0);
-    await expect(gridRow(page, '지난 에픽')).toHaveCount(0);
-  });
-
-  test('직접 지정 — 시작 > 종료면 적용할 수 없고, 적용하면 range 로 저장된다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  // 조회 기간 드롭다운의 선택 행 표시(WP-368) — 현재 기간 행만 막대 + bg-selected 로, popover 위에서도 계산된 배경이 비선택 행과 구분된다.
+  // 선택지·주소·목록·라벨·직접 지정·빈 상태·로딩·대체 기간 안내는 timeline.test.tsx(조회 기간 describe)가 본다 — 계산된 배경색만 jsdom 이 못 풀어 남긴다.
+  test('드롭다운 — 현재 기간 행만 계산된 배경이 달라 선택 표시가 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await setupStubs(page);
     await page.goto(`/projects/${KEY}/timeline`);
     await page.getByTestId('timeline-period-trigger').click();
-    await page.getByTestId('period-range-from').fill('2026-09-20');
-    await page.getByTestId('period-range-to').fill('2026-09-10');
-    await expect(page.getByTestId('period-range-apply')).toBeDisabled();
-    await expect(page.getByTestId('period-range-error')).toHaveText('시작일이 종료일보다 늦어요');
-    await page.getByTestId('period-range-to').fill('2026-09-30');
-    // 안내 리전은 polite 안내가 읽히도록 늘 두고 글자만 비운다(WP-1934).
-    await expect(page.getByTestId('period-range-error')).toBeEmpty();
-    await page.getByTestId('period-range-apply').click();
-    await expect(page).toHaveURL(/period=range%3A2026-09-20%7E2026-09-30|period=range:2026-09-20~2026-09-30/);
-    await expect(page.getByTestId('timeline-period-trigger')).toContainText('9/20–9/30');
-    await expect(gridRow(page, '지난 에픽')).toBeVisible();
-  });
-
-  test('활성 사이클이 없으면 대체 기간 라벨과 안내 툴팁', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await setupStubs(page, {
-      cycles: [cycle({ id: 3, name: 'GW-3', status: 'PLANNED', startDate: '2026-10-15', endDate: '2026-10-28' })],
-    });
-    await page.goto(`/projects/${KEY}/timeline`);
-    const trigger = page.getByTestId('timeline-period-trigger');
-    await expect(trigger).toContainText('GW-3 (예정)');
-    await expect(trigger).toHaveAttribute('title', '활성 사이클이 없어 가장 가까운 예정 사이클로 봅니다');
-    // 팝오버 맨 위에도 같은 안내, 선택지 용어는 「예정」.
-    await trigger.click();
-    await expect(page.getByTestId('timeline-period-fallback-note')).toHaveText('활성 사이클이 없어 가장 가까운 예정 사이클로 봅니다');
-    await expect(page.getByTestId('timeline-period-option-cycle-3')).toContainText('GW-3 (예정)');
-  });
-
-  test('응답이 0건이면(필터·새 프로젝트) 기본 기간이어도 기간 빈 상태를 띄우지 않는다 — 기간이 원인이 아님', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await setupStubs(page, { issueList: [] });
-    await page.goto(`/projects/${KEY}/timeline`);
-    await expect(page.getByTestId('timeline-period-trigger')).toContainText('GW-2');
-    await expect(page.locator('.timeline-gantt-root')).toBeVisible();
-    await expect(page.getByTestId('timeline-period-empty')).toHaveCount(0);
-  });
-
-  test('기간에 걸친 이슈가 없으면 빈 상태 문구', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await setupStubs(page);
-    await page.goto(`/projects/${KEY}/timeline?period=range:2025-01-01~2025-01-31`);
-    await expect(page.getByTestId('timeline-period-empty')).toContainText('이 기간에 걸친 이슈가 없어요');
-    await expect(page.getByTestId('timeline-period-empty')).toContainText('기간을 「전체」로 바꿔 보세요');
-    // 「전체 기간 보기」 → period=all, 간트에 이슈가 다시 보인다.
-    await page.getByTestId('timeline-period-show-all').click();
-    await expect(page).toHaveURL(/period=all/);
-    await expect(page.getByTestId('timeline-period-empty')).toHaveCount(0);
-    await expect(gridRow(page, '이번 에픽')).toBeVisible();
+    const pop = page.getByTestId('timeline-period-popover');
+    await expectSelectedRow(pop.getByTestId('timeline-period-option-active'), pop.getByTestId('timeline-period-option-cycle-1'));
   });
 });
 

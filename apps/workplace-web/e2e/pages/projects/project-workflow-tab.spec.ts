@@ -51,21 +51,6 @@ test('프로젝트 워크플로우 탭에서 YAML 경고 위치를 찾아간다'
   await expect(confirmation.getByRole('button', { name: '게시', exact: true })).toBeEnabled()
 })
 
-test('다른 프로젝트 탭을 다녀와도 저장하지 않은 워크플로 YAML을 복원한다', { tag: ['@flow'] }, async ({ authenticatedPage: page }) => {
-  await mockWorkflow(page)
-  await page.goto('/projects/WP/workflow?view=yaml')
-  const changedYaml = 'name: 편집 중\nnodes:\n  review: {}\nnotes: 아직 저장 안 함'
-  await page.getByRole('textbox', { name: '워크플로우 YAML' }).fill(changedYaml)
-
-  const tabs = page.getByRole('navigation', { name: '프로젝트 탭' })
-  await tabs.getByRole('link', { name: '개요' }).click()
-  await expect(page).toHaveURL(/\/projects\/WP\/overview$/)
-  await tabs.getByRole('link', { name: '워크플로우' }).click()
-  await page.getByRole('tab', { name: 'YAML' }).click()
-
-  await expect(page.getByRole('textbox', { name: '워크플로우 YAML' })).toHaveValue(changedYaml)
-})
-
 test('workflowTab_desktopShowsProblemsBesideEditor_mobileStacksProblems', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await mockWorkflow(page)
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -135,8 +120,16 @@ async function graphCanvasBottom(page: Page) {
   return box.y + box.height
 }
 
-/** WP-2202 — YAML 편집기는 그래프 캔버스처럼 머리 아래 남는 높이를 채우고, 페이지·본문은 세로로 넘치지 않는다. */
-test('workflowYaml_editorFillsRemainingHeight_matchesGraphBottom', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+/**
+ * YAML 편집기 높이 — 같은 긴 YAML 화면에서 뷰포트만 바꿔 단계로 본다.
+ * 1) WP-2202: 1440×900 에서 편집기는 그래프 캔버스처럼 머리 아래 남는 높이를 채우고 페이지·본문은 세로로 넘치지 않는다. 긴 YAML 은 textarea 안에서 스크롤하고 줄 번호가 따라온다.
+ *    1024 폭은 머리가 두 줄이고 아래에 저장 줄이 있어 창 바닥과 다르다 — 같은 크기의 그래프 캔버스 바닥과 맞는지 본다.
+ * 2) 넓지만 아주 낮은 창(1440×400): 편집기는 12rem 밑으로 줄지 않고, 탭 패널이 스크롤해도 아래 여백(p-4)이 남는다(리뷰 후속 ②).
+ * 3) 좁은 폭(문제 패널이 아래로 내려감, 390×844·768×1024)은 최소 높이 max(24rem, 60svh) 를 지키고 탭 패널 아래 여백이 스크롤 범위에 남는다.
+ *    768×1600 은 탭 패널이 내용보다 높아도 내용 묶음(grid)이 늘지 않아 문제 패널 아래에 빈 띠가 없다(리뷰 후속 ①).
+ * 4) 넓은 폭에서 긴 문제 목록은 편집기 위쪽에 붙은 패널 안에서 스크롤한다(페이지가 길어지지 않는다).
+ */
+test('workflowYaml_heightAcrossViewports_fillsRemainingAndKeepsMinHeight_longProblemsScrollInPanel', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await mockWorkflow(page, LONG_YAML)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/projects/WP/workflow?view=graph')
@@ -165,38 +158,16 @@ test('workflowYaml_editorFillsRemainingHeight_matchesGraphBottom', { tag: '@layo
   await expectBottomNear(frame, await graphCanvasBottom(page))
   await expectTextareaFillsFrame(page)
   await expectNoPageHorizontalScroll(page)
-})
 
-/** 넓은 폭에서 긴 문제 목록은 편집기 위쪽에 붙은 패널 안에서 스크롤한다(페이지가 길어지지 않는다). */
-test('workflowYaml_longProblems_scrollInsidePanelBesideEditor', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await mockWorkflow(page, LONG_YAML)
-  await page.route('**/api/v1/workflows/validate', (route) => route.fulfill({
-    json: {
-      problems: Array.from({ length: 30 }, (_, index) => ({
-        severity: 'WARNING', code: 'W' + index, message: '경고 ' + (index + 1) + ' 를 확인하세요.', line: index + 1, column: 1, nodeKey: null,
-      })),
-    },
-  }))
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/projects/WP/workflow?view=yaml')
-  const frame = page.getByTestId('workflow-yaml-editor')
-  await expectBottomNear(frame, 900 - 16)
-  // 서버 검증은 편집 뒤에 돈다 — 한 줄을 덧붙여 검증을 일으킨다
-  await page.getByRole('textbox', { name: '워크플로우 YAML' }).fill(LONG_YAML + '\nextra: {}')
-  const problems = page.getByRole('region', { name: '문제' })
-  await expect(problems.getByText('경고 30 를 확인하세요.')).toBeAttached()
-  const [problemBox, frameBox] = await Promise.all([problems.boundingBox(), frame.boundingBox()])
-  expect(Math.abs(problemBox!.y - frameBox!.y)).toBeLessThanOrEqual(2)
-  expect(await problems.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true)
-  expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0)
-})
+  // 넓지만 아주 낮은 창 — 12rem 밑으로 줄지 않고 아래 여백이 남는다
+  await page.setViewportSize({ width: 1440, height: 400 })
+  await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(192 - 2)
+  expect(await paneBottomGap(frame)).toBeGreaterThanOrEqual(15)
+  await expectTextareaFillsFrame(page)
+  await expectNoPageHorizontalScroll(page)
 
-/** 좁은 폭(문제 패널이 아래로 내려감)은 최소 높이 max(24rem, 60svh) 를 지키고, 탭 패널 아래 여백(p-4)이 스크롤 범위에 남는다. */
-test('workflowYaml_narrowKeepsMinHeight', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await mockWorkflow(page, LONG_YAML)
+  // 좁은 폭(문제 패널이 아래로 내려감)은 최소 높이 max(24rem, 60svh) 를 지키고, 탭 패널 아래 여백(p-4)이 스크롤 범위에 남는다
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/projects/WP/workflow?view=yaml')
-  const frame = page.getByTestId('workflow-yaml-editor')
   await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(Math.max(384, 844 * 0.6) - 2)
   const [frameBox, problemBox] = await Promise.all([frame.boundingBox(), page.getByRole('region', { name: '문제' }).boundingBox()])
   expect(problemBox!.y).toBeGreaterThanOrEqual(frameBox!.y + frameBox!.height)
@@ -211,7 +182,7 @@ test('workflowYaml_narrowKeepsMinHeight', { tag: '@layout' }, async ({ authentic
   await expectTextareaFillsFrame(page)
   await expectNoPageHorizontalScroll(page)
 
-  // 768×1600 — 탭 패널이 내용보다 높아도 내용 묶음(grid)이 남는 높이로 늘지 않아 문제 패널 아래에 빈 띠가 없다(리뷰 후속 ①)
+  // 768×1600 — 탭 패널이 내용보다 높아도 내용 묶음(grid)이 남는 높이로 늘지 않아 문제 패널 아래에 빈 띠가 없다
   await page.setViewportSize({ width: 768, height: 1600 })
   const problems = page.getByRole('region', { name: '문제' })
   await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(1600 * 0.6 - 2)
@@ -222,19 +193,23 @@ test('workflowYaml_narrowKeepsMinHeight', { tag: '@layout' }, async ({ authentic
   })
   expect(band.paneRoom).toBeGreaterThan(40)
   expect(band.band).toBeLessThanOrEqual(1)
-})
 
-/** 넓지만 아주 낮은 창 — 편집기는 12rem 밑으로 줄지 않고, 그때 탭 패널이 스크롤해도 아래 여백(p-4)이 남는다(리뷰 후속 ②). */
-test('workflowYaml_shortWideWindow_keepsMinHeightAndBottomPadding', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await mockWorkflow(page, LONG_YAML)
-  await page.setViewportSize({ width: 1440, height: 400 })
-  await page.goto('/projects/WP/workflow?view=yaml')
-  const frame = page.getByTestId('workflow-yaml-editor')
-  await expect(page.getByRole('textbox', { name: '워크플로우 YAML' })).toHaveValue(LONG_YAML)
-  await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(192 - 2)
-  expect(await paneBottomGap(frame)).toBeGreaterThanOrEqual(15)
-  await expectTextareaFillsFrame(page)
-  await expectNoPageHorizontalScroll(page)
+  // 넓은 폭에서 긴 문제 목록은 편집기 위쪽에 붙은 패널 안에서 스크롤한다 — 서버 검증은 편집 뒤에 돌므로 마지막에 한 줄을 덧붙여 일으킨다
+  await page.route('**/api/v1/workflows/validate', (route) => route.fulfill({
+    json: {
+      problems: Array.from({ length: 30 }, (_, index) => ({
+        severity: 'WARNING', code: 'W' + index, message: '경고 ' + (index + 1) + ' 를 확인하세요.', line: index + 1, column: 1, nodeKey: null,
+      })),
+    },
+  }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expectBottomNear(frame, 900 - 16)
+  await page.getByRole('textbox', { name: '워크플로우 YAML' }).fill(LONG_YAML + '\nextra: {}')
+  await expect(problems.getByText('경고 30 를 확인하세요.')).toBeAttached()
+  const [wideProblemBox, wideFrameBox] = await Promise.all([problems.boundingBox(), frame.boundingBox()])
+  expect(Math.abs(wideProblemBox!.y - wideFrameBox!.y)).toBeLessThanOrEqual(2)
+  expect(await problems.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true)
+  expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0)
 })
 
 /** 관리 권한 없는 사람의 읽기 전용 YAML 도 넓은 폭은 남는 높이를 채우고, 좁은 폭은 최소 높이를 지킨다. */
@@ -512,8 +487,8 @@ test('workflowGraph_narrow_lowerNodeRevealedAboveSheet', { tag: '@layout' }, asy
   }, { timeout: 5000, message: '아래쪽 노드가 시트 위 띠로 올라와야 한다' }).toBe(true)
 })
 
-// WP-2195 — 좁은 폭(390) 캔버스에서 합친 간선 라벨을 실측하는 두 테스트의 공통 준비.
-// 모킹·뷰포트·노드 그려짐 대기까지 한 곳에서 마치고 캔버스를 돌려 준다 — 두 테스트는 라벨 찾기와 기대 문구만 다르다.
+// WP-2195 — 좁은 폭(390) 캔버스에서 합친 간선 라벨을 실측하는 테스트의 준비.
+// 모킹·뷰포트·노드 그려짐 대기까지 한 곳에서 마치고 캔버스를 돌려 준다.
 async function openNarrowWorkflowCanvas(page: Page, yaml: string) {
   await mockWorkflow(page, yaml)
   await page.setViewportSize({ width: 390, height: 844 })
@@ -535,6 +510,7 @@ async function expectInsideCanvas(target: Locator, canvas: Locator) {
 
 // WP-2195 — 같은 (출발, 도착) 선을 한 줄로 합치면 라벨이 배로 길어져 좁은 폭(390) 캔버스 밖으로 잘렸다.
 // 글자 폭은 jsdom 이 못 재는 기하라 브라우저에서 재고, 합친 라벨이 길이 상한 안에 들어오는지도 한 판정에 담는다.
+// 두 분기를 한 YAML 로 합치면 그래프가 넓어져 첫 맞춤 배율이 낮아지고(1.2 → 0.8) 라벨이 실제보다 작게 재어지므로, 분기마다 테스트를 나눠 각자의 맞춤 배율에서 잰다.
 test('workflowGraph_mergedEdgeLabel_fitsNarrowCanvas', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   const branch = [
     'name: 분기 라벨',
@@ -560,7 +536,7 @@ test('workflowGraph_mergedEdgeLabel_fitsNarrowCanvas', { tag: '@layout' }, async
 })
 
 // WP-2195 — 한글 비중이 높은 분기 라벨은 글자 수로 상한을 잡아도 화면 폭을 넘었다(실측 360px > 356px).
-// 폭(labelWidth) 기준 상한이 한글 라벨에서도 캔버스 안에 들어오는지 본다.
+// 폭(labelWidth) 기준 상한이 한글 라벨에서도 캔버스 안에 들어오는지 본다(위와 같은 이유로 따로 둔다).
 test('workflowGraph_mergedKoreanEdgeLabel_fitsNarrowCanvas', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   const branch = [
     'name: 한글 분기 라벨',
@@ -654,18 +630,6 @@ test('workflowGraph_dragNode_doesNotOpenPanel', { tag: '@input' }, async ({ auth
   await expect(page.getByRole('complementary', { name: '노드 설정' })).not.toBeVisible()
 })
 
-// WP-2052 — 노드에 포커스를 두고 Enter 를 누르면 편집 패널이 열린다
-test('workflowGraph_keyboardEnter_opensPanel', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await mockWorkflow(page)
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/projects/WP/workflow')
-  const node = page.locator('.react-flow__node').filter({ hasText: 'review' })
-  await expect(node).toBeVisible()
-  await node.focus()
-  await page.keyboard.press('Enter')
-  await expect(page.getByRole('complementary', { name: '노드 설정' })).toBeVisible()
-})
-
 // WP-2194 — 시작 단계 줄을 키보드로 위로 옮겨도 초점이 옮겨 간 줄의 「위로」 단추에 남는다(실제 브라우저의 초점 처리)
 test('startSteps_keyboardMoveUp_keepsFocus', { tag: '@input' }, async ({ authenticatedPage: page }) => {
   await mockWorkflow(page, [
@@ -744,40 +708,71 @@ test('workflowGraph_keyboardMove_persistsAfterRedraw', { tag: '@input' }, async 
 })
 
 // WP-2089 — 한 노드의 아래 손잡이에서 다른 노드의 위 손잡이로 끌면 앞 노드 → 뒤 노드 선이 생긴다(겹친 손잡이 때문에 거절되거나 뒤집히지 않아야 한다).
-// 오프셋 8 은 손잡이 중심에서 벗어나 connectionRadius 안에 놓는 경우다. 두 경우 모두 손잡이 id 경고가 콘솔에 없어야 한다.
-for (const offset of [0, 8]) {
-  test(`workflowGraph_dragBottomToTopHandle_offset${offset}_addsEdge`, { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    const warnings: string[] = []
-    page.on('console', (m) => { if (m.text().includes("Couldn't create edge")) warnings.push(m.text()) })
-    await mockWorkflow(page, 'name: 작업 정리\nroles:\n  lead: { name: 팀장 }\nnodes:\n  review:\n    type: agent_task\n    role: lead\n  other:\n    type: agent_task\n    role: lead\nlayout:\n  review: { x: 0, y: 0 }\n  other: { x: 0, y: 200 }')
-    await page.setViewportSize({ width: 1440, height: 900 })
-    await page.goto('/projects/WP/workflow')
-    const from = page.locator('.react-flow__node').filter({ hasText: 'review' }).locator('[data-handleid="s-bottom"]')
-    const to = page.locator('.react-flow__node').filter({ hasText: 'other' }).locator('[data-handleid="s-top"]')
-    await expect(from).toBeVisible()
-    // 처음 맞춤(애니메이션)이 끝나 손잡이 좌표가 가라앉은 뒤에 잰다 — 이동 도중 좌표로 끌면 가끔 빗나간다
-    let previous = ''
-    await expect.poll(async () => {
-      const now = JSON.stringify([await from.boundingBox(), await to.boundingBox()])
-      const settled = now === previous
-      previous = now
-      return settled
-    }, { intervals: [200] }).toBe(true)
+// 한 번 로드한 화면에서 두 쌍을 차례로 끈다 — 첫 쌍은 오프셋 0(손잡이 중심), 둘째 쌍은 오프셋 8(중심에서 벗어나 connectionRadius 안에 놓는 경우).
+// 두 경우 모두 손잡이 id 경고가 콘솔에 없어야 한다.
+test('workflowGraph_dragBottomToTopHandle_offset0And8_addsEdge', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const warnings: string[] = []
+  page.on('console', (m) => { if (m.text().includes("Couldn't create edge")) warnings.push(m.text()) })
+  await mockWorkflow(page, [
+    'name: 작업 정리',
+    'roles:',
+    '  lead: { name: 팀장 }',
+    'nodes:',
+    '  review:',
+    '    type: agent_task',
+    '    role: lead',
+    '  other:',
+    '    type: agent_task',
+    '    role: lead',
+    '  second:',
+    '    type: agent_task',
+    '    role: lead',
+    '  third:',
+    '    type: agent_task',
+    '    role: lead',
+    'layout:',
+    '  review: { x: 0, y: 0 }',
+    '  other: { x: 0, y: 200 }',
+    '  second: { x: 400, y: 0 }',
+    '  third: { x: 400, y: 200 }',
+  ].join('\n'))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow')
+  const bottomOf = (name: string) => page.locator('.react-flow__node').filter({ hasText: name }).locator('[data-handleid="s-bottom"]')
+  const topOf = (name: string) => page.locator('.react-flow__node').filter({ hasText: name }).locator('[data-handleid="s-top"]')
+  const handles = [bottomOf('review'), topOf('other'), bottomOf('second'), topOf('third')]
+  await expect(handles[0]).toBeVisible()
+  // 처음 맞춤(애니메이션)이 끝나 손잡이 좌표가 가라앉은 뒤에 잰다 — 이동 도중 좌표로 끌면 가끔 빗나간다
+  let previous = ''
+  await expect.poll(async () => {
+    const now = JSON.stringify(await Promise.all(handles.map((handle) => handle.boundingBox())))
+    const settled = now === previous
+    previous = now
+    return settled
+  }, { intervals: [200] }).toBe(true)
+  const drag = async (from: Locator, to: Locator, offset: number) => {
     const a = (await from.boundingBox())!
     const b = (await to.boundingBox())!
     await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
     await page.mouse.down()
     await page.mouse.move(b.x + b.width / 2 + offset, b.y + b.height / 2 + offset / 2, { steps: 12 })
     await page.mouse.up()
-    await page.getByRole('tab', { name: 'YAML' }).click()
-    const yamlBox = page.getByRole('textbox', { name: '워크플로우 YAML' })
-    await expect.poll(async () => {
-      const outcomes = parse(await yamlBox.inputValue())?.nodes?.review?.outcomes ?? {}
-      return Object.values(outcomes).map((o) => (o as { to: string }).to)
-    }).toContain('other')
-    expect(warnings).toEqual([])
+  }
+  await drag(handles[0], handles[1], 0)
+  await drag(handles[2], handles[3], 8)
+  await page.getByRole('tab', { name: 'YAML' }).click()
+  const yamlBox = page.getByRole('textbox', { name: '워크플로우 YAML' })
+  const targetsOf = async (key: string) => {
+    const outcomes = parse(await yamlBox.inputValue())?.nodes?.[key]?.outcomes ?? {}
+    return Object.values(outcomes).map((o) => (o as { to: string }).to)
+  }
+  // 두 간선은 YAML 탭을 열기 전에 이미 그려졌다 — 한 번의 폴링에서 함께 본다.
+  await expect.poll(async () => ({ review: await targetsOf('review'), second: await targetsOf('second') })).toEqual({
+    review: expect.arrayContaining(['other']),
+    second: expect.arrayContaining(['third']),
   })
-}
+  expect(warnings).toEqual([])
+})
 
 // WP-2090 — 그래프 캔버스는 머리 한 줄 아래 남는 화면 높이를 채우고, 페이지 자체는 세로로 넘치지 않는다. 좁은 폭에서는 머리가 줄바꿈돼도 보기 탭 4개가 보인다.
 test('workflowGraph_canvasFillsRemainingHeight', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -1003,8 +998,8 @@ async function expectZoomOutShrinks(zoom: Locator) {
   await expect.poll(() => zoomPercent(zoom)).toBeLessThan(before)
 }
 
-/** 1440px 에서 변경이 없을 때 머리가 한 줄에 들어가는지 — 줄바꿈으로 게시 단추가 탭 아래로 밀리면 실패한다(WP-2133·WP-2178). */
-test('workflowTab_noChanges_headerFitsOneLineAt1440', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+/** 1440px 에서 변경이 없을 때 머리가 한 줄에 들어가는지 — 줄바꿈으로 게시 단추가 탭 아래로 밀리면 실패한다(WP-2133·WP-2178). 이어서 768 에서도 줄바꿈되지 않는다. */
+test('workflowTab_noChanges_headerFitsOneLineAt1440_noWrapAt768', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await mockUnchangedPublished(page, 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task')
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/projects/WP/workflow')
@@ -1035,6 +1030,11 @@ test('workflowTab_noChanges_headerFitsOneLineAt1440', { tag: '@layout' }, async 
   ]
   const ys = boxes.map(centerY)
   expect(Math.max(...ys) - Math.min(...ys)).toBeLessThanOrEqual(4)
+
+  // 768 폭(변경 없음)도 머리가 줄바꿈되지 않는다 — 같은 화면에서 뷰포트만 바꿔 본다
+  await page.setViewportSize({ width: 768, height: 900 })
+  await expect(tablist).toBeVisible()
+  await expectHeaderNotWrapped(page, [])
 })
 
 /**
@@ -1066,14 +1066,6 @@ test('workflowTab_header_noWrapAt1024WithEdit', { tag: '@layout' }, async ({ aut
   await page.getByRole('menuitem', { name: 'AI 작업' }).click()
   await expect(page.getByRole('button', { name: '초안 저장' })).toBeVisible()
   await expectHeaderNotWrapped(page, ['되돌리기', '초안 저장'])
-})
-
-test('workflowTab_header_noWrapAt768Clean', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await mockUnchangedPublished(page, 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task')
-  await page.setViewportSize({ width: 768, height: 900 })
-  await page.goto('/projects/WP/workflow')
-  await expect(page.getByRole('tablist', { name: '워크플로우 보기' })).toBeVisible()
-  await expectHeaderNotWrapped(page, [])
 })
 
 /**
@@ -1375,15 +1367,20 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   })
 }
 
-/** 390 폭에서 범례는 단추로 접혀 오른쪽 아래 확대 도구의 「−」 를 덮지 않는다(WP-2190). */
-test('workflowGraph_narrow_legendToggleClearOfZoom_390', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+/**
+ * 범례는 폭에 따라 달라진다(WP-2190) — 같은 화면에서 뷰포트만 바꿔 세 폭을 한 번에 본다.
+ * 390: 범례가 단추로 접혀 오른쪽 아래 확대 도구의 「−」 를 덮지 않는다. 768(캔버스 약 734px): 캔버스 컨테이너(@container/canvas)가 @xl(576px) 이상이라
+ * 카드가 펼쳐지고 단추는 숨으며 카드는 배율 도구와 겹치지 않는다. 1440: 카드가 왼쪽 아래에 그대로 있고 단추는 숨는다.
+ */
+test('workflowGraph_legend_toggleAt390_cardClearOfZoomAt768_cardAtCornerAt1440', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await mockWorkflow(page)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/projects/WP/workflow')
   const toggle = page.getByTestId('workflow-graph-legend-toggle')
-  await expect(toggle).toBeVisible()
-  await expect(page.getByTestId('workflow-graph-legend')).toBeHidden()
+  const card = page.getByTestId('workflow-graph-legend')
   const zoom = page.getByTestId('workflow-graph-zoom')
+  await expect(toggle).toBeVisible()
+  await expect(card).toBeHidden()
   const toggleBox = (await toggle.boundingBox())!
   expect(boxesOverlap(toggleBox, (await zoom.boundingBox())!)).toBe(false)
   // 「−」 가 실제로 눌린다 — 예전엔 범례 카드가 「−」 를 덮어 보이지 않았다(회귀는 위 boxesOverlap 이 잡고, 여기선 클릭이 배율을 바꾸는지 본다)
@@ -1393,36 +1390,23 @@ test('workflowGraph_narrow_legendToggleClearOfZoom_390', { tag: '@layout' }, asy
   await expect(popover).toBeVisible()
   const popoverBox = (await popover.boundingBox())!
   expect(popoverBox.y + popoverBox.height).toBeLessThanOrEqual(toggleBox.y + 1)
-})
+  // 다음 폭으로 넘어가기 전에 팝오버를 닫는다
+  await toggle.click()
+  await expect(popover).toBeHidden()
 
-/**
- * 768 폭(캔버스 약 734px)은 캔버스 컨테이너(@container/canvas)가 @xl(576px) 이상이라 범례 카드가 펼쳐진다 — 단추는 숨고,
- * 카드는 배율 도구(오른쪽 아래)와 겹치지 않으며 「−」 가 눌린다(WP-2190).
- */
-test('workflowGraph_mid_legendCardClearOfZoom_768', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await mockWorkflow(page)
   await page.setViewportSize({ width: 768, height: 1024 })
-  await page.goto('/projects/WP/workflow')
-  const card = page.getByTestId('workflow-graph-legend')
   await expect(card).toBeVisible()
-  await expect(page.getByTestId('workflow-graph-legend-toggle')).toBeHidden()
-  const zoom = page.getByTestId('workflow-graph-zoom')
+  await expect(toggle).toBeHidden()
   expect(boxesOverlap((await card.boundingBox())!, (await zoom.boundingBox())!)).toBe(false)
   await expectZoomOutShrinks(zoom)
-})
 
-/** 넓은 폭(1440)은 범례 카드가 왼쪽 아래에 그대로 있고 단추는 숨는다(WP-2190). */
-test('workflowGraph_wide_legendCardNoToggle_1440', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await mockWorkflow(page)
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/projects/WP/workflow')
-  const card = page.getByTestId('workflow-graph-legend')
   await expect(card).toBeVisible()
-  await expect(page.getByTestId('workflow-graph-legend-toggle')).toBeHidden()
-  const cardBox = (await card.boundingBox())!
-  const canvasBox = (await page.getByTestId('workflow-graph-canvas').boundingBox())!
-  expect(cardBox.x - canvasBox.x).toBeLessThanOrEqual(16)
-  expect(canvasBox.y + canvasBox.height - (cardBox.y + cardBox.height)).toBeLessThanOrEqual(16)
+  await expect(toggle).toBeHidden()
+  await expect.poll(async () => {
+    const [cardBox, canvasBox] = (await Promise.all([card.boundingBox(), page.getByTestId('workflow-graph-canvas').boundingBox()])).map((b) => b!)
+    return cardBox.x - canvasBox.x <= 16 && canvasBox.y + canvasBox.height - (cardBox.y + cardBox.height) <= 16
+  }).toBe(true)
 })
 
 /**

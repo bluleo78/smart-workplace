@@ -1,10 +1,10 @@
 // 모바일 타임라인(WP-197) — 간트 대신 월별 아젠다: 섹션 순서, 에픽 하위 들여쓰기, 미니 막대·오늘 선, 칩(필터·마일스톤·일정 미정).
 // WP-251 — 에픽 기본 접힘·펼침 유지(데스크톱과 같은 저장소 키), 진행률 배지, 에픽 기간 vs 하위 실제 범위 얇은 막대.
 // WP-247 — 기간 칩·시트와 완료·취소 에픽 상태 표시.
-// 여기엔 화면 배선(@wiring)·기하(들여쓰기·막대·오늘 선·스크롤·가운데 정렬, @layout)·새로고침 뒤 펼침 유지(@platform)만 남긴다.
-// 행 탭 이동·차단 표시·칩/시트 문구·연도 표기·멤버 권한·합성 에픽 진행률·기간/빈 상태 분기·완료·취소 에픽·상태 목록 관문은
+// 여기엔 화면 배선(@wiring)·기하(들여쓰기·막대·오늘 선·스크롤, @layout)만 남긴다.
+// 행 탭 이동·차단 표시·칩/시트 문구·연도 표기·멤버 권한·합성 에픽 진행률·에픽 기본 접힘·펼침 저장·기간/빈 상태 분기·완료·취소 에픽·상태 목록 관문은
 // 페이지 테스트 src/pages/mobile/mobileTimeline.test.tsx 가 지킨다(WP-981).
-import type { Locator, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 import type { CycleResponse } from '../../../src/types/cycle';
 import type { IssueResponse } from '../../../src/types/issue';
@@ -43,8 +43,7 @@ const MILESTONES: MilestoneResponse[] = [
 ];
 
 /** period: 기본 'all'(기간 거름 없이 기존 검증 유지), null 이면 period 없이 진입해 기본(활성 사이클) 기간을 쓴다. */
-/** waitAgenda: 기본 true — 진입 뒤 아젠다가 보일 때까지 기다린다. 상태 목록 관문(WP-938)을 검증할 땐 false. */
-async function setup(page: Page, opts: { member?: boolean; query?: string; cycles?: CycleResponse[]; period?: string | null; issues?: IssueResponse[]; milestones?: MilestoneResponse[]; waitAgenda?: boolean } = {}) {
+async function setup(page: Page, opts: { member?: boolean; query?: string; cycles?: CycleResponse[]; period?: string | null; issues?: IssueResponse[]; milestones?: MilestoneResponse[] } = {}) {
   await page.clock.setFixedTime(new Date('2026-10-15T03:00:00Z')); // 오늘 = 2026-10-15(KST)
   await stubChat(page);
   await page.route(`**/api/v1/projects/${KEY}`, (r) => r.fulfill(json(createProject({ key: KEY, viewerIsMember: opts.member ?? true }))));
@@ -64,7 +63,7 @@ async function setup(page: Page, opts: { member?: boolean; query?: string; cycle
   if (period) params.set('period', period);
   const qs = params.toString();
   await page.goto(`/projects/${KEY}/timeline${qs ? `?${qs}` : ''}`);
-  if (opts.waitAgenda ?? true) await expect(page.getByTestId('timeline-agenda')).toBeVisible();
+  await expect(page.getByTestId('timeline-agenda')).toBeVisible();
 }
 
 test('간트 대신 아젠다 — 월 섹션 오름차순 + 일정 미정 맨 아래, 행 날짜 문구, 넘침 없음', { tag: '@wiring' }, async ({ authenticatedPage: page }) => {
@@ -86,7 +85,8 @@ async function expandEpic(page: Page, epicNumber: number) {
   await page.getByTestId(`agenda-toggle-${epicNumber}`).tap();
 }
 
-test('에픽 머리 행 아래 하위가 들여쓰기로 묶이고(월이 달라도), 월 밖 하위 막대도 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+// 한 번 로드한 아젠다에서 에픽 하위 묶음·진행률 배지·얇은 막대·일정 미정 칩 스크롤을 차례로 본다(같은 setup 을 세 번 돌리던 것을 합침, WP-2430).
+test('에픽 하위 들여쓰기·오늘 선 정렬, 진행률 배지·얇은 막대 초과 구간, 「일정 미정 N」 칩 스크롤', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await setup(page);
   await expandEpic(page, 40);
   const oct = page.getByTestId('agenda-month-2026-10');
@@ -109,38 +109,8 @@ test('에픽 머리 행 아래 하위가 들여쓰기로 묶이고(월이 달라
   // 오늘 선은 오늘이 속한 10월 섹션에만.
   await expect(oct.getByTestId('agenda-today').first()).toBeVisible();
   await expect(page.getByTestId('agenda-month-2026-09').getByTestId('agenda-today')).toHaveCount(0);
-});
 
-test('「일정 미정 N」 칩 → 미정 섹션으로 스크롤', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await setup(page);
-  const undated = page.getByTestId('agenda-undated');
-  await expect(undated).not.toBeInViewport();
-  await page.getByTestId('agenda-chip-undated').tap();
-  await expect(undated).toBeInViewport();
-});
-
-test('에픽은 기본 접힘 — 펼침 버튼으로 하위를 펼치고 접으며, 새로고침 후에도 펼침이 유지된다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await setup(page);
-  const toggle = page.getByTestId('agenda-toggle-40');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByTestId('agenda-row-41')).toHaveCount(0);
-  await toggle.tap();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByTestId('agenda-row-41')).toBeVisible();
-  // 펼침 버튼은 상세로 이동하지 않는다(행 본문 탭만 이동).
-  await expect(page).toHaveURL(new RegExp(`/projects/${KEY}/timeline`));
-  // 데스크톱 간트와 같은 저장소 키·그룹 키로 기억 → 새로고침해도 펼친 채.
-  expect(await page.evaluate((k) => localStorage.getItem(`timeline-expanded:${k}`), KEY)).toBe('["epic-40"]');
-  await page.reload();
-  await expect(page.getByTestId('agenda-row-41')).toBeVisible();
-  await page.getByTestId('agenda-toggle-40').tap();
-  await expect(page.getByTestId('agenda-row-41')).toHaveCount(0);
-  // 하위가 없는 행·에픽 없는 이슈에는 펼침 버튼이 없다.
-  await expect(page.getByTestId('agenda-toggle-10')).toHaveCount(0);
-});
-
-test('에픽 행 — 제목 옆 진행률 배지, 하위 실제 범위 얇은 막대와 에픽 기간 밖 초과 구간', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await setup(page);
+  // 진행률 배지 — 에픽 30(하위 2개 중 1개 완료)
   const epic = page.getByTestId('agenda-row-30');
   await expect(epic.getByTestId('agenda-progress').locator('[aria-hidden="true"]')).toHaveText('1/2');
   await expect(epic.getByTestId('agenda-progress')).toContainText('하위 2개 중 1개 완료'); // 스크린리더 문구(sr-only)
@@ -148,11 +118,11 @@ test('에픽 행 — 제목 옆 진행률 배지, 하위 실제 범위 얇은 �
   await expect(page.getByTestId('agenda-toggle-30')).toHaveAccessibleName('넘친 에픽 하위 이슈 펼치기');
   // 에픽 막대 = 10/1~10/10, 얇은 막대 = 하위 10/5~10/14, 그중 10/5~10/10 이 안쪽(나머지는 빨강 초과).
   const box = async (id: string) => (await epic.getByTestId(id).boundingBox())!;
-  const [bar, rollup, inside] = [await box('agenda-bar'), await box('agenda-rollup'), await box('agenda-rollup-inside')];
-  const day = bar.width / 10;
-  expect(Math.abs(rollup.x - (bar.x + 4 * day))).toBeLessThan(day / 2);
+  const [epicBar, rollup, inside] = [await box('agenda-bar'), await box('agenda-rollup'), await box('agenda-rollup-inside')];
+  const day = epicBar.width / 10;
+  expect(Math.abs(rollup.x - (epicBar.x + 4 * day))).toBeLessThan(day / 2);
   expect(Math.abs(rollup.width - 10 * day)).toBeLessThan(day / 2);
-  expect(Math.abs(inside.x + inside.width - (bar.x + bar.width))).toBeLessThan(day / 2); // 안쪽은 에픽 끝에서 멈춘다
+  expect(Math.abs(inside.x + inside.width - (epicBar.x + epicBar.width))).toBeLessThan(day / 2); // 안쪽은 에픽 끝에서 멈춘다
   expect(rollup.x + rollup.width).toBeGreaterThan(inside.x + inside.width + 3 * day); // 4일 초과 구간
   // 하위가 모두 기간 안인 에픽(40)은 얇은 막대가 전부 안쪽이다.
   const e40 = page.getByTestId('agenda-row-40');
@@ -160,56 +130,10 @@ test('에픽 행 — 제목 옆 진행률 배지, 하위 실제 범위 얇은 �
   expect(Math.round(i40.width)).toBe(Math.round(r40.width));
   await expect(e40).not.toContainText('에픽 기간 초과');
   await expectNoHorizontalOverflow(page);
-});
 
-test('기간에 걸친 일정 있는 이슈가 없으면 미정 섹션 위에 기간 빈 상태 — 데스크톱과 같은 조건 (WP-247)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  // 모든 일정 있는 이슈와 먼 직접 지정 기간 — 일정 미정 이슈(11·12)는 기간과 무관하게 남는다.
-  // 시작일만 있는 13 은 마감일이 없어 기간과 무관하게 남고, 모바일에선 시작 월(11월) 섹션에 보이므로 이 검증에서 뺀다.
-  await setup(page, { period: 'range:2030-01-01~2030-01-31', issues: ISSUES.filter((i) => i.number !== 13) });
-  const empty = page.getByTestId('timeline-agenda-empty');
-  await expect(empty).toContainText('이 기간에 걸친 이슈가 없어요');
-  await expect(empty).toContainText('기간을 「전체」로 바꿔 보세요');
-  await expect(page.getByTestId('agenda-undated')).toBeVisible();
-  await expect(page.getByTestId('agenda-row-11')).toBeVisible();
-  await expect(page.locator('[data-testid^="agenda-month-"]')).toHaveCount(0);
-  // 안내가 미정 섹션보다 위.
-  const [e, u] = [(await empty.boundingBox())!, (await page.getByTestId('agenda-undated').boundingBox())!];
-  expect(e.y).toBeLessThan(u.y);
-  // 「전체 기간 보기」(44px) → period=all, 월 섹션이 다시 보인다.
-  const showAll = page.getByTestId('timeline-period-show-all');
-  expect((await showAll.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  await showAll.tap();
-  await expect(page).toHaveURL(/period=all/);
-  await expect(page.getByTestId('timeline-agenda-empty')).toHaveCount(0);
-  await expect(page.getByTestId('agenda-month-2026-10')).toBeVisible();
-});
-
-// 관문 로딩 문구와 실패 화면 덩어리(아이콘 위 ~ 「다시 시도」 아래)가 본문 자리(timeline-body)의 세로 가운데에서 벗어난 px.
-async function offsetFromBodyCenter(page: Page, top: Locator, bottom: Locator = top) {
-  const slot = (await page.getByTestId('timeline-body').boundingBox())!;
-  const a = (await top.boundingBox())!;
-  const b = (await bottom.boundingBox())!;
-  return Math.abs((a.y + b.y + b.height) / 2 - (slot.y + slot.height / 2));
-}
-
-// WP-938 디자이너 리뷰 — 로딩 문구에서 실패 화면으로 바뀔 때 덩어리가 위로 튀지 않는다(데스크톱 timeline.spec 과 같은 확인, 모바일 폭).
-test('상태 목록 로딩 문구와 실패 화면이 본문 자리의 같은 세로 가운데에 놓인다 (WP-938)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
-  await page.route(`**/api/v1/projects/${KEY}/statuses`, async (route) => {
-    if (route.request().method() !== 'GET') return route.fallback();
-    await held;
-    return route.fulfill({ status: 500, json: { status: 500, message: '서버 오류' } });
-  });
-  await setup(page, { waitAgenda: false });
-
-  const loading = page.getByTestId('timeline-body').getByText('로딩 중…');
-  await expect(loading).toBeVisible();
-  expect(await offsetFromBodyCenter(page, loading)).toBeLessThan(4);
-
-  release();
-  const error = page.getByTestId('project-statuses-error');
-  await expect(error).toBeVisible();
-  expect(await offsetFromBodyCenter(page, error.locator('svg').first(), error.getByRole('button', { name: '다시 시도' }))).toBeLessThan(4);
-  await expectNoHorizontalOverflow(page);
+  // 「일정 미정 N」 칩 → 미정 섹션으로 스크롤(스크롤은 위 측정이 끝난 뒤 마지막에).
+  const undated = page.getByTestId('agenda-undated');
+  await expect(undated).not.toBeInViewport();
+  await page.getByTestId('agenda-chip-undated').tap();
+  await expect(undated).toBeInViewport();
 });
