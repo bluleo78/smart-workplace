@@ -261,7 +261,7 @@ gw_dir_lock() {
   done
   # ps 가 시작 시각을 못 읽으면 pid 만 적는다(그때는 살아 있는지로만 본다).
   _gw_lock_key=$({ gw_proc_key $$ || echo $$; } 2>/dev/null)
-  printf '%s\n' "$_gw_lock_key" > "$1/owner"
+  printf '%s\n' "$_gw_lock_key" > "$1/owner" 2>/dev/null
   _gw_lock_dir=$1
   # 끝날 때 owner 가 아직 내 키일 때만 푼다 — 오래 걸려 다른 프로세스가 넘겨받았다면 그 새 주인의 잠금을 지우지 않는다(WP-2425).
   # 작은따옴표라 변수는 trap 이 실행될 때 펼쳐진다.
