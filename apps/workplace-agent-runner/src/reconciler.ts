@@ -113,22 +113,34 @@ export const CLUSTER_READ_TIMEOUT_MS = 60_000;
  * signal 에 반응하지 않는 단계(요청을 보내기 전의 인증 플러그인 등 — 끊개는 요청 미들웨어에서야 걸린다)에서 멈춰도 부르는 쪽은
  * ms 뒤 같은 사유로 제어를 돌려받게 abort 와 경주시킨다(코드 리뷰 지적) — 늦게 끝난 fn 의 결과·오류는 버린다.
  * 문구의 초는 올림한다 — 1초 미만 제한 시간이 「0초」로 보이지 않게.
+ * fn 이 동기로 던져도 finally 가 타이머를 지운다(리뷰 후속) — fn 호출을 try 안에서 한다.
+ *
+ * @param onAbandon 제한 시간으로 경주에서 진 fn 의 약속(아직 안 끝남)을 받는다 — 부르는 쪽이 버려진 읽기가 쌓이는지 센다(리뷰 후속).
  */
-export async function withReadTimeout<T>(ms: number, what: string, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+export async function withReadTimeout<T>(
+  ms: number,
+  what: string,
+  fn: (signal: AbortSignal) => Promise<T>,
+  onAbandon?: (late: Promise<T>) => void,
+): Promise<T> {
   const controller = new AbortController();
   const reason = new Error(`쿠버네티스 ${what} 조회가 ${Math.ceil(ms / 1000)}초 안에 답하지 않았습니다`);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let call: Promise<T> | undefined;
   // 제한 시간이 지나면 끊개를 끊고, signal 을 무시하는 fn 이어도 같은 사유로 reject 하는 쪽
   const timedOut = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort(reason);
+      // 부르는 쪽 콜백이 던져도 제어를 돌려받게 reject 를 먼저 한다
       reject(reason);
+      if (call) onAbandon?.(call);
     }, ms);
   });
-  const call = fn(controller.signal);
-  // 경주에서 진 fn 이 뒤늦게 실패해도 처리되지 않은 거부로 남지 않게 삼킨다(경주 결과는 아래 race 가 낸다)
-  call.catch(() => {});
   try {
+    // fn 이 동기로 던지면 여기서 finally 로 가 타이머가 지워진다 — timedOut 은 영영 거부되지 않아 처리되지 않은 거부도 없다
+    call = fn(controller.signal);
+    // 경주에서 진 fn 이 뒤늦게 실패해도 처리되지 않은 거부로 남지 않게 삼킨다(경주 결과는 아래 race 가 낸다)
+    call.catch(() => {});
     return await Promise.race([call, timedOut]);
   } finally {
     clearTimeout(timer);
@@ -352,6 +364,11 @@ export class Reconciler {
   lastSuccessAt: Date | undefined;
   /** 조정 회차의 목록 읽기 제한 시간(WP-2384). */
   private readonly clusterReadTimeoutMs: number;
+  /**
+   * 제한 시간에 끊겼는데 아직 끝나지 않은 k8s 읽기 수(리뷰 후속) — signal 을 무시하는 단계에서 멈춘 읽기는 경주에서 져도 남아,
+   * k8s 가 계속 멈춰 있으면 다시 보기(30초)·회차마다 쌓인다. 새로 버려질 때 앞서 버려진 것이 아직 남아 있으면(쌓임) 경고를 남긴다.
+   */
+  private abandonedReads = 0;
 
   constructor(deps: ReconcilerDeps) {
     this.clusterReadTimeoutMs = deps.clusterReadTimeoutMs ?? CLUSTER_READ_TIMEOUT_MS;
@@ -420,7 +437,28 @@ export class Reconciler {
 
   /** {@link observeCluster} 를 목록 읽기 제한 시간({@link withReadTimeout}, WP-2384) 안에서 — 조정 회차·작업 화면이 같이 쓴다. */
   private observeClusterTimed(locationId: number): Promise<{ resources: ManagedResources; actual: ActualAgent[] }> {
-    return withReadTimeout(this.clusterReadTimeoutMs, '관리 리소스 목록', (signal) => this.observeCluster(locationId, signal));
+    return this.timedRead('관리 리소스 목록', (signal) => this.observeCluster(locationId, signal));
+  }
+
+  /**
+   * k8s 읽기를 제한 시간({@link withReadTimeout}) 안에서 하고, 끊겨 버려진 읽기가 아직 남았는지 센다(리뷰 후속).
+   * 새 읽기를 막지 않고, 버려진 읽기가 둘 이상으로 쌓이는 순간에만 경고한다 — 막으면 영영 끝나지 않는 버려진 호출 하나가 k8s 가 나은 뒤에도
+   * 회차를 막고, 새 읽기마다 경고하면 그런 호출 하나 때문에 k8s 가 나은 뒤에도 로그가 끝없이 남는다(코드 리뷰).
+   */
+  private timedRead<T>(what: string, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    return withReadTimeout(this.clusterReadTimeoutMs, what, fn, (late) => {
+      this.abandonedReads += 1;
+      if (this.abandonedReads > 1) {
+        this.log.warn('제한 시간에 끊긴 쿠버네티스 읽기가 끝나지 않은 채 쌓입니다 — 쿠버네티스가 계속 멈춰 있습니다', {
+          what,
+          abandoned: this.abandonedReads,
+        });
+      }
+      const settled = () => {
+        this.abandonedReads -= 1;
+      };
+      late.then(settled, settled);
+    });
   }
 
   /** AI 한 명의 할 일. 던지지 않는다 — 실패는 재시도 간격으로 바꿔 돌려준다. */
@@ -1120,7 +1158,7 @@ export class Reconciler {
     if (!desired) return false;
     // WP-2384: Pod 목록이 영영 답하지 않으면 ClusterCheck.tick 이 끝나지 않아 다음 예약도 못 하므로(30초 다시 보기가 영구히 멈춤) 제한 시간을 둔다.
     // 시간이 지나면 한국어 사유 오류로 끝나 ClusterCheck 가 경고만 남기고 다음 간격에 다시 본다.
-    const listed = await withReadTimeout(this.clusterReadTimeoutMs, 'Pod 목록', (signal) => this.cluster.listManagedPods(signal));
+    const listed = await this.timedRead('Pod 목록', (signal) => this.cluster.listManagedPods(signal));
     const pods = ownedByLocation({ pods: listed, pvcs: [], secrets: [], configMaps: [] }, desired.locationId);
     const actual = collectActual(pods);
     this.trackFinishLoops(desired.agents, actual);

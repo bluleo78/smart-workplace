@@ -3360,6 +3360,67 @@ describe('withReadTimeout (WP-2384)', () => {
   it('roundsSecondsUpInTheReason', async () => {
     await expect(withReadTimeout(1_500, 'Pod 목록', () => new Promise<never>(() => {}))).rejects.toThrow('2초 안에');
   });
+
+  // 리뷰 후속: fn 이 동기로 던져도 타이머가 지워지고 제한 시간 사유가 처리되지 않은 거부로 남지 않는다
+  it('clearsTheTimerWhenFnThrowsSynchronously', async () => {
+    vi.useFakeTimers();
+    try {
+      const outcome = withReadTimeout(20, 'Pod 목록', () => {
+        throw new Error('sync boom');
+      });
+      await expect(outcome).rejects.toThrow('sync boom');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('handsTheAbandonedCallToOnAbandonOnlyOnTimeout', async () => {
+    const abandoned: Promise<unknown>[] = [];
+    await withReadTimeout(1_000, 'Pod 목록', async () => 7, (late) => abandoned.push(late));
+    expect(abandoned).toHaveLength(0);
+    await expect(withReadTimeout(20, 'Pod 목록', () => new Promise<never>(() => {}), (late) => abandoned.push(late))).rejects.toThrow('1초 안에');
+    expect(abandoned).toHaveLength(1);
+  });
+});
+
+// 리뷰 후속: signal 을 무시하는 단계에서 멈춘 읽기는 경주에서 진 뒤에도 남는다 — 남은 채 새 읽기를 띄우면 경고하고, 끝나면 세지 않는다
+describe('버려진 k8s 읽기가 쌓이면 (WP-2384 리뷰 후속)', () => {
+  it('warnsOnlyWhenAbandonedReadsPileUpAndForgetsSettledOnes', async () => {
+    const cluster = new FakeCluster();
+    const warns: { msg: string; fields: unknown }[] = [];
+    const log = {
+      ...silent,
+      warn: (...args: unknown[]) => {
+        warns.push({ msg: String(args[0]), fields: args[1] });
+      },
+    };
+    const piled = () => warns.filter((w) => w.msg.includes('끊긴 쿠버네티스 읽기'));
+    const r = make(cluster, new FakeWorks(desired([desiredAgent()])), log);
+    await r.reconcileOnce();
+    // signal 을 무시하고 멈추는 Pod 목록 읽기 — releases 로 뒤늦게 끝낸다
+    const releases: (() => void)[] = [];
+    const late: Promise<unknown>[] = [];
+    vi.spyOn(cluster, 'listManagedPods').mockImplementation(() => {
+      const p = new Promise<[]>((resolve) => releases.push(() => resolve([])));
+      late.push(p);
+      return p;
+    });
+    // 버려진 읽기 하나는 경고하지 않는다
+    await expect(r.clusterNeedsReconcile()).rejects.toThrow('Pod 목록 조회가 1초 안에');
+    expect(piled()).toHaveLength(0);
+    // 앞 읽기가 아직 멈춘 채 또 버려지면 쌓임 경고(남은 수 2)
+    await expect(r.clusterNeedsReconcile()).rejects.toThrow('Pod 목록 조회가 1초 안에');
+    expect(piled()).toHaveLength(1);
+    expect(piled()[0]!.fields).toEqual({ what: 'Pod 목록', abandoned: 2 });
+    // 버려진 읽기들이 뒤늦게 끝나면 세지 않는다 — 다음에 하나가 버려져도 쌓임이 아니다
+    for (const release of releases) release();
+    await Promise.allSettled(late);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    warns.length = 0;
+    await expect(r.clusterNeedsReconcile()).rejects.toThrow('Pod 목록 조회가 1초 안에');
+    expect(piled()).toHaveLength(0);
+  });
 });
 
 describe('작업 화면 조회의 목록 읽기가 멈추면 (WP-2384)', () => {
