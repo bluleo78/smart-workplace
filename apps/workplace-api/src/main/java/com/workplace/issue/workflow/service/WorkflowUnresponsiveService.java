@@ -310,6 +310,41 @@ public class WorkflowUnresponsiveService {
     return new Decision(action, judged, base, null, List.of());
   }
 
+  /**
+   * WAIT payload 를 읽는다(WP-2401). 읽지 못하면 경고만 남기고 지금 담당 AI 를 대기 AI 로 본다({@link #assigneesAsWaiting})
+   * — 예외를 그대로 던지면 그 방문이 회차마다 같은 실패로 남아 영영 대기에 묶였다. 깨진 기록은 풀릴 때까지 회차마다 다시 읽히므로 스택 없이 남긴다.
+   */
+  private WorkflowRunWriter.LimitWaitRecord readLimitWait(
+      NodeRunRow visit, RunEventRow wait, Judged judged) {
+    try {
+      return WorkflowRunWriter.limitWaitOf(objectMapper, wait);
+    } catch (RuntimeException ex) {
+      log.warn(
+          "한도 대기 payload 를 읽지 못해 지금 담당 AI 를 대기 AI 로 봅니다: nodeRunId={}, eventId={}, cause={}: {}",
+          visit.id(),
+          wait.id(),
+          ex.getClass().getSimpleName(),
+          ex.getMessage());
+      return assigneesAsWaiting(judged);
+    }
+  }
+
+  /**
+   * 깨진 WAIT 기록 대신 쓸 대기 기록 — 방금 판정한 담당 AI 전부를 대기 AI 로 본다. 대기 AI 를 비우면 아직 한도인데도 바로 풀리고(대기·풀림이 되풀이됨),
+   * 한도가 정말 풀렸을 때 아무도 깨우지 않아 반응 없음으로 멈춘다. 담당 AI 가 없으면(judged null) 빈 기록 — 풀린 것으로 처리된다.
+   */
+  private WorkflowRunWriter.LimitWaitRecord assigneesAsWaiting(Judged judged) {
+    List<WorkflowRunWriter.WaitAgent> agents = new ArrayList<>();
+    var node = objectMapper.createArrayNode();
+    if (judged != null) {
+      for (AgentFacts f : judged.facts()) {
+        agents.add(new WorkflowRunWriter.WaitAgent(f.id(), f.name()));
+        node.addObject().put("id", f.id()).put("name", f.name());
+      }
+    }
+    return new WorkflowRunWriter.LimitWaitRecord(agents, node, null);
+  }
+
   /** 대기 중인 방문의 판정 — {@link #decide} 참고. */
   private Decision decideWaiting(
       IssueRow issue,
@@ -319,10 +354,10 @@ public class WorkflowUnresponsiveService {
       Map<Long, Optional<String>> projectKeys,
       RunEventRow wait,
       Instant base) {
-    // 기록이 깨졌어도(agents 가 없거나 배열이 아님) 풀림 판정이 죽지 않게 빈 배열로 본다 — 대기 AI 가 없으면 풀린 것으로 처리된다.
-    WorkflowRunWriter.LimitWaitRecord w = WorkflowRunWriter.limitWaitOf(objectMapper, wait);
-    JsonNode waitAgents = w.agentsNode();
+    // 기록 일부가 깨졌으면 빈 배열로 읽고, 기록 전체를 읽지 못하면 지금 담당 AI 를 대기 AI 로 본다.
     Judged judged = judgeAll(issue, visit, rule, base, now, projectKeys);
+    WorkflowRunWriter.LimitWaitRecord w = readLimitWait(visit, wait, judged);
+    JsonNode waitAgents = w.agentsNode();
     if (judged != null && judged.anyAlive()) {
       return new Decision(Action.CLEAR_ALIVE, judged, base, waitAgents, List.of());
     }
