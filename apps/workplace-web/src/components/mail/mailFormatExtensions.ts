@@ -65,7 +65,8 @@ function isCellSelection(props: CommandProps): boolean {
  * 표 여러 칸(CellSelection)을 골랐을 때 칸 안 목록 항목마다 sink/lift 를 적용한다(WP-2387).
  * 범위째 적용하면 첫 항목처럼 내릴 수 없는 항목 때문에 전부 막히므로, 항목마다 커서를 두고 되는 것만 바꾼다(항목마다 Tab 을 누른 것과 같다).
  * 위치가 밀리지 않게 들여쓰기는 앞 항목부터(밀린 위치는 쌓인 단계로 옮김), 내어쓰기는 뒤 항목부터 한다. 칸 선택은 그대로 남는다.
- * 들여쓰기는 조상 항목도 대상이면 중첩 항목을 건너뛴다(부모가 하위를 데리고 한 단만 내려가게).
+ * 들여쓰기는 조상 항목이 실제로 내려가면(sink 가 성공하면) 중첩 항목을 건너뛴다(부모가 하위를 데리고 한 단만 내려가게).
+ * 조상이 칸의 첫 항목처럼 내려갈 수 없으면 건너뛰지 않는다 — 그러면 아무도 움직이지 않으므로 하위 항목이 각자 움직인다.
  * 목록 항목이 하나도 없거나 CellSelection 이 아니면 null(호출 쪽이 기존 경로로 간다).
  * 목록 밖 문단은 호출 쪽(indentMail/outdentMail)이 changeIndent 로 함께 바꾼다.
  */
@@ -74,17 +75,25 @@ function applyListToCells(props: CommandProps, command: 'sinkListItem' | 'liftLi
   if (!isCellSelection(props)) return null
   const cells = selection as unknown as { forEachCell: (f: (node: unknown, pos: number) => void) => void }
   const cursors: number[] = []
+  // 그 위치(항목 첫 문단 글자 시작)의 항목이 지금 문서에서 한 단 내려갈 수 있는가 — dispatch 없이 probe 만 돌린다.
+  const canSinkAt = (at: number) =>
+    sinkListItem(props.state.schema.nodes.listItem)(EditorState.create({ doc: props.state.doc, selection: TextSelection.create(props.state.doc, at) }))
   cells.forEachCell((_cell, cellPos) => {
     const cellNode = props.state.doc.nodeAt(cellPos)
     cellNode?.descendants((n, pos) => {
       if (n.type.name !== 'listItem') return true
       // 항목의 첫 문단 글자 시작 — 항목 안 첫 자식이 문단일 때만 커서를 둘 수 있다.
       if (n.firstChild?.type.name !== 'paragraph') return true
-      // 들여쓰기는 조상 항목도 대상이면 그 항목과 함께 움직이므로 중첩 항목은 건너뛴다(둘 다 내리면 하위 항목이 두 단 내려간다).
+      // 들여쓰기는 조상 항목이 실제로 내려가면 그 항목과 함께 움직이므로 중첩 항목은 건너뛴다(둘 다 내리면 하위 항목이 두 단 내려간다).
+      // 조상이 내려갈 수 없으면(칸의 첫 항목) 건너뛰지 않는다 — 건너뛰면 하위 항목까지 아무것도 움직이지 않는다.
       if (command === 'sinkListItem') {
         const $item = props.state.doc.resolve(cellPos + 1 + pos)
         const cellDepth = props.state.doc.resolve(cellPos + 1).depth
-        for (let d = $item.depth; d > cellDepth; d--) if ($item.node(d).type.name === 'listItem') return true
+        for (let d = $item.depth; d > cellDepth; d--) {
+          const ancestor = $item.node(d)
+          if (ancestor.type.name !== 'listItem' || ancestor.firstChild?.type.name !== 'paragraph') continue
+          if (canSinkAt($item.before(d) + 2)) return true
+        }
       }
       cursors.push(cellPos + 1 + pos + 2)
       return true
