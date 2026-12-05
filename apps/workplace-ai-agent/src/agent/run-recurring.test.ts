@@ -496,10 +496,11 @@ describe('runRecurring — 테스트 실행', () => {
   });
 
   // WP-2291: 직접 실행(FREQ=MANUAL) 일정의 「지금 실행」은 정기 회차처럼 — 쓰기를 멈추지 않는 recurring 프로필·정기 프롬프트.
-  it('직접 실행 일정의 「지금 실행」은 recurring 프로필·정기 프롬프트로, 멈춤 경로 없이 돈다', async () => {
+  // WP-2293: 맡긴 사람이 직접 누른 것(runByOwner true)일 때만 그렇다 — 아니면 아래 gated 테스트들.
+  it('직접 실행 + runByOwner true 는 recurring 프로필·브리지 없음·정기 프롬프트로, 멈춤 경로 없이 돈다', async () => {
     runWithPaused('## 정리\n- 3건', []);
     const c = client();
-    const manual = { ...testRun, recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' } };
+    const manual = { ...testRun, runByOwner: true, recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' } };
     await runRecurring(manual, { client: c }, { test: true });
     const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls[0][0];
     expect(mcp.profile).toBe('recurring');
@@ -509,6 +510,38 @@ describe('runRecurring — 테스트 실행', () => {
     expect(input.systemPrompt).toBe(RECURRING_RUN_SYSTEM_PROMPT);
     expect(input.userMessage).toContain('[이벤트: issue.recurring_test_run]');
     expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, { runId: '3-t1790000000123', ok: true, message: '## 정리\n- 3건' });
+  });
+
+  // WP-2293: runByOwner 가 없으면(옛 API) 맡긴 사람인지 알 수 없다 — fail-closed 로 막는다.
+  it('직접 실행 + runByOwner 없음(옛 API)은 recurring-test 로 막힌다', async () => {
+    runWithPaused('ok', []);
+    const manual = { ...testRun, recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' } };
+    await runRecurring(manual, { client: client() }, { test: true });
+    const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls[0][0];
+    expect(mcp.profile).toBe('recurring-test');
+    expect(mcp.hostBridge).toBeDefined();
+    expect(vi.mocked(runSdkCollect).mock.calls[0][0].systemPrompt).toBe(RECURRING_TEST_RUN_SYSTEM_PROMPT);
+  });
+
+  // WP-2293: 맡긴 사람이 아닌 구성원의 「지금 실행」 — 막히고, 지시문이 gated 머리말·테스트 규칙을 쓰며, 멈춘 쓰기를 질문으로 보고한다.
+  it('직접 실행 + runByOwner false 는 recurring-test·브리지·테스트 규칙이고, 멈춘 쓰기를 pausedActions 로 보고한다', async () => {
+    const mail = { to: 'a@b.c', subject: '주간 보고' };
+    runWithPaused('[확인 필요] 주간 보고 메일을 보낼까요?', [{ tool: 'send_mail', args: mail }]);
+    const c = client();
+    const manual = { ...testRun, runByOwner: false, recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' } };
+    await runRecurring(manual, { client: c }, { test: true });
+    const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls[0][0];
+    expect(mcp.profile).toBe('recurring-test');
+    expect(mcp.hostBridge).toBeDefined();
+    const input = vi.mocked(runSdkCollect).mock.calls[0][0];
+    expect(input.systemPrompt).toBe(RECURRING_TEST_RUN_SYSTEM_PROMPT);
+    expect(input.userMessage).toContain('맡긴 사람이 아닌 구성원');
+    expect(input.userMessage).toContain('되돌릴 수 없는 쓰기(');
+    expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(
+      201,
+      3,
+      expect.objectContaining({ ok: true, question: true, pausedActions: [{ tool: 'send_mail', args: mail }] }),
+    );
   });
 
   // 리뷰(WP-2291): 이어 처리의 rrule 은 답할 때의 일정 — 일정 있는 「지금 실행」의 멈춤 질문 뒤 직접 실행으로 바꿔 답해도 막힘을 유지한다.
@@ -532,19 +565,50 @@ describe('runRecurring — 테스트 실행', () => {
     expect(vi.mocked(runSdkCollect).mock.calls[0][0].systemPrompt).toBe(RECURRING_TEST_RUN_SYSTEM_PROMPT);
   });
 
+  // WP-2293: 이어 처리에도 runByOwner 가 실린다 — 맡긴 사람이 자기 테스트 질문에 답했다면(true) 허락 목록이 없거나 비어도 다시 막지 않는다.
   it.each([
-    ['이어 처리 없음', undefined],
     ['허락 목록 없음', { question: 'q', answer: 'a' }],
     ['허락 목록 비어 있음', { question: 'q', answer: 'a', permittedActions: [] }],
-  ])('직접 실행 — %s 이면 recurring 프로필로 돈다', async (_name, followUp) => {
+  ])('직접 실행 이어 처리 + runByOwner true — %s 이면 recurring 프로필·브리지 없음', async (_name, followUp) => {
     runWithPaused('ok', []);
     const c = client();
-    const run = { ...testRun, recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' }, ...(followUp ? { runId: '3-f79', followUp } : {}) };
+    const run = { ...testRun, runByOwner: true, recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' }, runId: '3-f79', followUp };
     await runRecurring(run, { client: c }, { test: true });
     const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls[0][0];
     expect(mcp.profile).toBe('recurring');
     expect(mcp.hostBridge).toBeUndefined();
     expect(vi.mocked(runSdkCollect).mock.calls[0][0].systemPrompt).toBe(RECURRING_RUN_SYSTEM_PROMPT);
+  });
+
+  // 허락 목록이 하나라도 남은 이어 처리는 맡긴 사람이어도 막는다(WP-2291 보호 유지).
+  it('직접 실행 이어 처리 + runByOwner true 라도 허락 목록이 있으면 recurring-test 로 막힌다', async () => {
+    runWithPaused('ok', []);
+    const followUp = { question: 'q', answer: 'a', permittedActions: [{ tool: 'send_mail', args: {} }] };
+    const run = { ...testRun, runByOwner: true, recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' }, runId: '3-f79', followUp };
+    await runRecurring(run, { client: client() }, { test: true });
+    const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls[0][0];
+    expect(mcp.profile).toBe('recurring-test');
+    expect(mcp.hostBridge).toBeDefined();
+  });
+
+  // runByOwner 가 없거나 false(다른 구성원·정기 회차 이어 처리·옛 API)인 직접 실행 이어 처리는 막힌다.
+  it.each([[undefined], [false]])('직접 실행 이어 처리 + runByOwner %s 이면 recurring-test 로 막힌다', async (owner) => {
+    runWithPaused('ok', []);
+    const followUp = { question: 'q', answer: 'a', permittedActions: [] };
+    const run = { ...testRun, runByOwner: owner, recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' }, runId: '3-f79', followUp };
+    await runRecurring(run, { client: client() }, { test: true });
+    const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls[0][0];
+    expect(mcp.profile).toBe('recurring-test');
+    expect(mcp.hostBridge).toBeDefined();
+  });
+
+  it('직접 실행 + runByOwner true 이어 처리 없음은 recurring 프로필로 돈다', async () => {
+    runWithPaused('ok', []);
+    const run = { ...testRun, runByOwner: true, recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' } };
+    await runRecurring(run, { client: client() }, { test: true });
+    const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls[0][0];
+    expect(mcp.profile).toBe('recurring');
+    expect(mcp.hostBridge).toBeUndefined();
   });
 
   it('정기 회차는 호스트 브리지·허락 없이 recurring 프로필로 돈다', async () => {

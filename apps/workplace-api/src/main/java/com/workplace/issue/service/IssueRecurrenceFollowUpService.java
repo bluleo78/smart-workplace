@@ -197,7 +197,10 @@ public class IssueRecurrenceFollowUpService implements RecurringQuestionAnswers 
             // WP-1375: 이어 처리는 lastRunAt 을 바꾸지 않는다 — 기준은 마지막 정기 회차를 보낸 시각이다.
             // 방금 저장한 답 글도 사람 글로 함께 실린다. 같은 답이 followUp.answer 에도 있지만 내용이 같아 지시문이
             // 모순되지 않는다.
-            recentChat.read(row)));
+            recentChat.read(row),
+            // WP-2293: 테스트 이어 처리는 답한 사람(=「지금 실행」을 누른 사람)이 맡긴 사람인지를 runByOwner 로 싣는다 — 맡긴 사람이
+            // 자기 질문에 답한 이어 처리를 다시 묻지 않게 한다. 정기 회차의 질문 이어 처리는 싣지 않는다(null).
+            test ? (Boolean) (actorId == row.createdBy()) : null));
     log.info("[recurrence] 질문의 답으로 이어 처리를 보낸다 issueId={} runId={}", issueId, runId);
     return agentId;
   }

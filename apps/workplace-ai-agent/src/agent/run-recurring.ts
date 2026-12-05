@@ -13,7 +13,7 @@
 import axios from 'axios';
 import { RECURRING_QUESTION_MARKER, RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT } from './system-prompt.js';
 import { hasDecisionSection } from './decision-section.js';
-import { buildRecurringRunMessage, isManualRule, TEST_GATED_LABELS } from './user-message.js';
+import { buildRecurringRunMessage, isGatedRecurringRun, TEST_GATED_LABELS } from './user-message.js';
 import { defaultSleep } from './sleep.js';
 import { withSharedMemory } from './shared-memory-block.js';
 import { fetchAgentInstructions, withAgentInstructions } from './agent-instructions.js';
@@ -101,7 +101,8 @@ export async function runRecurring(
   // 단, followUp.rrule 은 답할 때의 일정이다 — 일정 있는 「지금 실행」이 멈추고 물은 뒤(permittedActions 가 남음) 일정을 직접 실행으로 바꾸고 답하면
   // 멈춘 쓰기 외의 쓰기까지 막힘 없이 돌게 된다. 그래서 멈춤 질문에서 이어진 실행(허락 목록이 하나 이상)은 규칙과 상관없이 계속 막는다.
   // 반대(직접 실행 질문 뒤 일정 있는 것으로 바꿈)는 막히는 쪽이라 안전해 그대로 둔다.
-  const gated = test && (!isManualRule(p.recurrence.rrule) || (p.followUp?.permittedActions?.length ?? 0) > 0);
+  // WP-2293: 직접 실행이라도 맡긴 사람이 아닌 구성원이 누른 「지금 실행」은 막는다 — 판정식·fail-closed 설명은 isGatedRecurringRun(지시문과 같은 식).
+  const gated = isGatedRecurringRun(p, test);
   const agentId = p.actingAgentId;
   const ownerId = p.ownerUserId;
   const logTag = `agent:issue.recurring_${test ? 'test_' : ''}run${p.followUp ? ':follow_up' : ''}:${p.issueKey}:${agentId}`;

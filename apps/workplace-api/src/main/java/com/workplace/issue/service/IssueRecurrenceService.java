@@ -420,7 +420,9 @@ public class IssueRecurrenceService {
             null,
             callerId,
             true,
-            chat));
+            chat,
+            // WP-2293: 누른 사람이 반복을 맡긴 사람인지 — 아니면 ai-agent 가 되돌릴 수 없는 쓰기를 멈춘다.
+            callerId == row.createdBy()));
   }
 
   /**
@@ -679,7 +681,9 @@ public class IssueRecurrenceService {
             null,
             row.createdBy(),
             false,
-            chat));
+            chat,
+            // 정기 회차는 맡긴 사람 권한 그대로 도니 runByOwner 를 싣지 않는다.
+            null));
     return true;
   }
 
@@ -699,6 +703,7 @@ public class IssueRecurrenceService {
    * @param test 테스트 실행이거나 테스트 질문의 이어 처리인지(WP-1313) — issue.recurring_test_run 으로 나간다
    * @param recentChat 최근 사람 글·담당 AI 의 마지막 글(WP-1375, {@link IssueRecurrenceRecentChat#read}). 없으면
    *     null
+   * @param runByOwner 「지금 실행」을 누른 사람이 반복을 맡긴 사람인지(WP-2293). 지금 실행이 아니면 null
    */
   static IssueRecurringRunEvent runEvent(
       UserRepository users,
@@ -714,7 +719,8 @@ public class IssueRecurrenceService {
       IssueRecurringRunEvent.FollowUp followUp,
       long actorId,
       boolean test,
-      IssueRecurringRunEvent.RecentChat recentChat) {
+      IssueRecurringRunEvent.RecentChat recentChat,
+      Boolean runByOwner) {
     UserSummary owner = users.findById(actorId).map(UserResponse::toSummary).orElse(null);
     return new IssueRecurringRunEvent(
         issue.id(),
@@ -734,7 +740,8 @@ public class IssueRecurrenceService {
         now,
         followUp,
         test,
-        recentChat);
+        recentChat,
+        runByOwner);
   }
 
   // ───────────────────────────── 결과 보고(ai-agent) ─────────────────────────────

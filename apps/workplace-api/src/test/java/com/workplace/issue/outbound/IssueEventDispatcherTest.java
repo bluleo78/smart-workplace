@@ -668,6 +668,7 @@ class IssueEventDispatcherTest {
             base.occurredAt(),
             new IssueRecurringRunEvent.FollowUp("초안을 채널에 올릴까요?", "올려 줘"),
             false,
+            null,
             null);
     dispatcher.onIssueRecurringRun(base);
     dispatcher.onIssueRecurringRun(followUp);
@@ -721,6 +722,7 @@ class IssueEventDispatcherTest {
             b.occurredAt(),
             null,
             true,
+            null,
             null);
     var testFollowUp =
         new IssueRecurringRunEvent(
@@ -746,6 +748,7 @@ class IssueEventDispatcherTest {
                     new com.workplace.issue.dto.RecurringPausedAction(
                         "send_mail", java.util.Map.of("subject", "주간 보고")))),
             true,
+            null,
             null);
     dispatcher.onIssueRecurringRun(b);
     dispatcher.onIssueRecurringRun(testRun);
@@ -765,6 +768,25 @@ class IssueEventDispatcherTest {
     assertThat(permitted).hasSize(1);
     assertThat(permitted.get(0)).containsEntry("tool", "send_mail");
     assertThat(permitted.get(0).get("args")).isEqualTo(java.util.Map.of("subject", "주간 보고"));
+  }
+
+  /**
+   * WP-2293: 「직접 실행」 「지금 실행」 이벤트의 runByOwner 는 페이로드에 그대로 실린다(false 도 싣는다). 값이 없는 정기 회차·이어 처리에는 키를
+   * 싣지 않는다 — ai-agent 의 optional 스키마는 null 을 받지 않는다.
+   */
+  @Test
+  void runByOwner_는_값이_있을_때만_페이로드에_싣는다() {
+    dispatcher = build(true);
+    dispatcher.onIssueRecurringRun(withRunByOwner(recurringRun(), Boolean.FALSE));
+    dispatcher.onIssueRecurringRun(withRunByOwner(recurringRun(), Boolean.TRUE));
+    dispatcher.onIssueRecurringRun(withRunByOwner(recurringRun(), null));
+
+    var captor = ArgumentCaptor.forClass(EventEnvelope.class);
+    verify(client, times(3)).publish(captor.capture());
+    var all = captor.getAllValues();
+    assertThat(all.get(0).payload()).containsEntry("runByOwner", false);
+    assertThat(all.get(1).payload()).containsEntry("runByOwner", true);
+    assertThat(all.get(2).payload()).doesNotContainKey("runByOwner");
   }
 
   /** WP-989: ai-agent 연동이 꺼져 있으면 반복 회차도 발사하지 않는다. */
@@ -794,7 +816,33 @@ class IssueEventDispatcherTest {
         Instant.now(),
         null,
         false,
+        null,
         null);
+  }
+
+  /** recurringRun() 에 runByOwner 만 바꿔 끼운 이벤트(WP-2293). */
+  private static IssueRecurringRunEvent withRunByOwner(
+      IssueRecurringRunEvent b, Boolean runByOwner) {
+    return new IssueRecurringRunEvent(
+        b.issueId(),
+        b.projectKey(),
+        b.issueKey(),
+        b.title(),
+        b.actor(),
+        b.assignees(),
+        b.actingAgentId(),
+        b.ownerUserId(),
+        b.runId(),
+        b.runAt(),
+        b.round(),
+        b.rrule(),
+        b.time(),
+        b.issueBody(),
+        b.occurredAt(),
+        b.followUp(),
+        b.test(),
+        b.recentChat(),
+        runByOwner);
   }
 
   /** recurringRun() 에 이슈 챗 맥락만 바꿔 끼운 이벤트(WP-1375). */
@@ -818,7 +866,8 @@ class IssueEventDispatcherTest {
         b.occurredAt(),
         b.followUp(),
         b.test(),
-        chat);
+        chat,
+        null);
   }
 
   /**
