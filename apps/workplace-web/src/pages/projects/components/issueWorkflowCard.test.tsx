@@ -930,6 +930,18 @@ describe('AI 작업 단계 카드 — 실행 취소 단추', () => {
     expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
   })
 
+  test('suspended_otherRecoverPending_noTextButton', async () => {
+    // WP-2408 리뷰 후속 4: 멈춘 실행에 다른 조치(다시 시도 등) 요청이 도는 동안에도 「실행 취소」 글자 단추는 나오지 않는다 — 취소 요청만 센다.
+    const { queryClient } = open({ ...runningView, status: 'SUSPENDED' }, { isManager: true })
+    await screen.findByText('구현 질문 답변')
+    void queryClient
+      .getMutationCache()
+      .build(queryClient, { mutationKey: ['issue-workflow-recover', 7, 'recover'], mutationFn: () => new Promise(() => {}) })
+      .execute(undefined)
+    await waitFor(() => expect(queryClient.isMutating()).toBe(1))
+    expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
+  })
+
   test('closedIssue_noButton', async () => {
     open(running, { isManager: true, closed: true })
     await screen.findByText('구현 질문 답변')

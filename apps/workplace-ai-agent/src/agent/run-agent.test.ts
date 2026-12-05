@@ -251,6 +251,21 @@ describe('runAgent (인-프로세스 SDK)', () => {
       ]);
     });
 
+    // WP-2408: 워크플로우 노드 깨우기면 깨운 워크플로우 실행 id 를 시작·끝 보고에 함께 싣는다 — 그 밖의 깨우기는 싣지 않는다.
+    it('노드 깨우기면 workflowRunId 를 시작·끝 보고에 싣고, 아니면 싣지 않는다', async () => {
+      vi.mocked(runSdkCollect).mockResolvedValue(okEvents as never);
+      const c = client('tk-X');
+      const wfEnv = {
+        type: 'issue.assigned',
+        payload: { ...baseCommon, assignees: [{ id: 201, username: 'ai', kind: 'AGENT' }], added: [], removed: [], workflow: { runId: 7, nodeKey: 'dev' } },
+      } as unknown as IssueEventEnvelope;
+      await runAgent(wfEnv, { client: c });
+      await runAgent(envWithAgent(), { client: c });
+      const bodies = vi.mocked(c.reportAgentRun).mock.calls.map((call) => call[2]);
+      expect(bodies.map((b) => b.workflowRunId)).toEqual([7, 7, undefined, undefined]);
+      expect('workflowRunId' in bodies[2]).toBe(false);
+    });
+
     // WP-1986: API 가 끝 보고가 어느 실행의 것인지 가리게 시작·끝에 같은 실행 id(UUID)를 싣고, 실행마다 새 id 를 만든다.
     it('시작·끝 보고에 같은 실행 id(UUID)를 싣고 실행마다 다른 id 를 쓴다', async () => {
       vi.mocked(runSdkCollect).mockResolvedValue(okEvents as never);

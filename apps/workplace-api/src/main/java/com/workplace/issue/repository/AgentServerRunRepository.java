@@ -14,6 +14,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
+import org.jooq.Field;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
@@ -34,9 +35,11 @@ public class AgentServerRunRepository {
   /**
    * 실행 시작을 넣고(이미 있으면 그대로) 그 (이슈, AI) 의 오래된 행을 지운다.
    *
+   * @param workflowRunId 이 실행을 깨운 워크플로우 실행(노드 깨우기 표지, WP-2408) — 없으면 null
    * @return 이 실행이 도는 실행이면 true, 이미 끝난 실행(묘비 포함)의 늦은 STARTED 면 false
    */
-  public boolean insertStarted(long issueId, long agentId, UUID runId, Duration staleAfter) {
+  public boolean insertStarted(
+      long issueId, long agentId, UUID runId, Long workflowRunId, Duration staleAfter) {
     purgeStale(issueId, agentId, runId, staleAfter);
     // 충돌해도 행을 돌려받으려고 같은 값으로 고친다 — 끝남 표시로 도는 실행인지 가른다.
     return dsl.insertInto(AGENT_SERVER_RUN)
@@ -44,10 +47,12 @@ public class AgentServerRunRepository {
             .set(AGENT_SERVER_RUN.AGENT_ID, agentId)
             .set(AGENT_SERVER_RUN.RUN_ID, runId)
             .set(AGENT_SERVER_RUN.STARTED_AT, appNow())
+            .set(AGENT_SERVER_RUN.WORKFLOW_RUN_ID, workflowRunId)
             .onConflict(
                 AGENT_SERVER_RUN.ISSUE_ID, AGENT_SERVER_RUN.AGENT_ID, AGENT_SERVER_RUN.RUN_ID)
             .doUpdate()
-            .set(AGENT_SERVER_RUN.RUN_ID, DSL.excluded(AGENT_SERVER_RUN.RUN_ID))
+            // 표지 없는 보고가 먼저 행을 넣었어도 나중에 온 표지를 채운다 — 실행 취소가 그 행을 놓치지 않게(WP-2408).
+            .set(AGENT_SERVER_RUN.WORKFLOW_RUN_ID, keepOrFillWorkflowRunId())
             .returningResult(AGENT_SERVER_RUN.FINISHED_AT)
             .fetchOne()
             .value1()
@@ -55,7 +60,8 @@ public class AgentServerRunRepository {
   }
 
   /** 실행 끝을 표시하고(행이 없으면 묘비를 넣는다) 그 (이슈, AI) 의 오래된 행을 지운다 — STARTED 가 오지 않는 경로에서도 묘비가 쌓이지 않게. */
-  public void markFinished(long issueId, long agentId, UUID runId, Duration staleAfter) {
+  public void markFinished(
+      long issueId, long agentId, UUID runId, Long workflowRunId, Duration staleAfter) {
     purgeStale(issueId, agentId, runId, staleAfter);
     dsl.insertInto(AGENT_SERVER_RUN)
         .set(AGENT_SERVER_RUN.ISSUE_ID, issueId)
@@ -64,35 +70,45 @@ public class AgentServerRunRepository {
         // STARTED 를 잃은 실행의 묘비는 시작 시각이 지금이라 지금 방문의 실행으로 본다(충돌 갈래는 시작 시각을 건드리지 않는다).
         .set(AGENT_SERVER_RUN.STARTED_AT, appNow())
         .set(AGENT_SERVER_RUN.FINISHED_AT, DSL.currentOffsetDateTime())
+        .set(AGENT_SERVER_RUN.WORKFLOW_RUN_ID, workflowRunId)
         .onConflict(AGENT_SERVER_RUN.ISSUE_ID, AGENT_SERVER_RUN.AGENT_ID, AGENT_SERVER_RUN.RUN_ID)
         .doUpdate()
         .set(
             AGENT_SERVER_RUN.FINISHED_AT,
             DSL.coalesce(AGENT_SERVER_RUN.FINISHED_AT, DSL.currentOffsetDateTime()))
+        .set(AGENT_SERVER_RUN.WORKFLOW_RUN_ID, keepOrFillWorkflowRunId())
         .execute();
   }
 
-  /** 그 실행이 이미 끝남으로 표시됐는지 — 같은 끝 보고의 반복이나 실행 취소(WP-2408)로 먼저 끝낸 실행의 늦은 끝을 가른다. 행이 없으면 false. */
-  public boolean isFinished(long issueId, long agentId, UUID runId) {
-    return dsl.fetchExists(
-        AGENT_SERVER_RUN,
-        runOf(issueId, agentId, runId).and(AGENT_SERVER_RUN.FINISHED_AT.isNotNull()));
+  /** upsert 충돌 갈래의 표지 값 — 이미 있는 표지는 두고, 없으면 이번 보고의 표지로 채운다(WP-2408). */
+  private static Field<Long> keepOrFillWorkflowRunId() {
+    return DSL.coalesce(
+        AGENT_SERVER_RUN.WORKFLOW_RUN_ID, DSL.excluded(AGENT_SERVER_RUN.WORKFLOW_RUN_ID));
   }
 
   /**
-   * (이슈, AI 들) 의 도는 실행을 지금 끝난 것으로 표시하고 미룬 실패 사유를 비운다 — 진행 중 실행 취소(WP-2408) 때. 행을 지우지 않고 끝남만 표시해, 그
-   * 실행의 늦은 STARTED 는 {@link #insertStarted} 가, 늦은 FINISHED 는 {@link #isFinished} 로 부르는 쪽이 버리게 한다
-   * (지우면 늦은 끝이 묘비를 새로 넣어 지금 방문의 실행으로 읽힌다).
+   * 진행 중 실행 취소(WP-2408) 때 그 워크플로우 실행이 깨운 도는 서버 실행을 지금 끝난 것으로 표시하고, 그 실행 몫의 미룬 실패 사유를 비운다. 댓글·챗으로 깨운
+   * 실행(workflow_run_id 없음·다른 실행)은 끝남도 미룬 실패도 건드리지 않는다 — 그 끝 보고(검토 대기·실패)는 취소와 상관없이 받아야 한다. 행을 지우지
+   * 않고 끝남만 표시해 그 실행의 늦은 STARTED 를 {@link #insertStarted} 가 막는다(지우면 늦은 끝이 묘비를 새로 넣어 지금 방문의 실행으로
+   * 읽힌다). 늦은 FINISHED 는 부르는 쪽이 워크플로우 실행이 취소됐는지로 버린다.
+   *
+   * <p>지금 노드 담당 AI 의 미룬 실패는 부르는 쪽이 노드를 떠날 때처럼({@code handOffNodeAgents}) 모두 비운다 — 미룬 실패는 노드를 멈추려고
+   * 남긴 것이라 실행이 끝나면 쓸 곳이 없다.
+   *
+   * <p>남은 틈: 이 칸이 생기기 전(배포 순간)부터 돌던 노드 깨우기 실행은 표지가 없어 여기서 끝나지 않는다 — ai-agent 와 api 는 같은 릴리스로 함께
+   * 나가므로 배포 순간에 돌던 실행만의 짧은 창이라 받아들인다.
    */
-  public void finishLiveRuns(long issueId, Collection<Long> agentIds) {
-    if (agentIds == null || agentIds.isEmpty()) return;
+  public void finishLiveRuns(long issueId, long workflowRunId) {
+    // 끝남 표시와 미룬 실패 비우기를 한 문장으로 — 이미 끝난 행은 끝난 시각을 그대로 둔다.
     dsl.update(AGENT_SERVER_RUN)
-        .set(AGENT_SERVER_RUN.FINISHED_AT, DSL.currentOffsetDateTime())
+        .set(
+            AGENT_SERVER_RUN.FINISHED_AT,
+            DSL.coalesce(AGENT_SERVER_RUN.FINISHED_AT, DSL.currentOffsetDateTime()))
+        .setNull(AGENT_SERVER_RUN.FAILED_NOTE)
         .where(AGENT_SERVER_RUN.ISSUE_ID.eq(issueId))
-        .and(AGENT_SERVER_RUN.AGENT_ID.in(agentIds))
-        .and(AGENT_SERVER_RUN.FINISHED_AT.isNull())
+        .and(AGENT_SERVER_RUN.WORKFLOW_RUN_ID.eq(workflowRunId))
+        .and(AGENT_SERVER_RUN.FINISHED_AT.isNull().or(AGENT_SERVER_RUN.FAILED_NOTE.isNotNull()))
         .execute();
-    clearFailedNotes(issueId, agentIds);
   }
 
   /** 다른 실행이 아직 돌아 미룬 실패 사유를 끝난 그 실행의 행에 남긴다. */

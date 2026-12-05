@@ -32,7 +32,7 @@ interface Props {
 /** 확인 창 — 닫히면 입력한 사유가 함께 사라지도록 본문은 열림 여부로 마운트하고, 요청 훅은 바깥에 둔다. */
 export function CancelRunDialog({ open, onOpenChange, issueId, projectKey, ...rest }: Props) {
   // WP-2408: 훅을 바깥에 두어 본문이 사라져도 요청 상태를 읽는다 — 진행 중이면 바깥 클릭·Escape·닫기로 닫지 않는다(알림·오류·onDone 이 건너뛰어지지 않게).
-  const recover = useRecoverIssueWorkflow(issueId, projectKey)
+  const recover = useRecoverIssueWorkflow(issueId, projectKey, 'cancel')
   return (
     <AlertDialog open={open} onOpenChange={(o) => { if (!o && recover.isPending) return; onOpenChange(o) }}>
       <AlertDialogContent>

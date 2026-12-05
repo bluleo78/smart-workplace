@@ -29,7 +29,7 @@ import {
   useAssignPreview,
   useIssueWorkflow,
   useIssueWorkflowCardVisible,
-  useRecoverPending,
+  useRecoverRequestPending,
 } from '@/lib/workflow'
 import { useProjectWorkflows, useWorkflowVersion, type WorkflowModel } from '@/lib/workflows'
 
@@ -201,8 +201,8 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
   const run = view.data
   // 시작·조치를 그릴 수 있는가 — 닫힌 이슈는 서버가 둘 다 409 로 거절한다.
   const editable = canEdit && !closed
-  // 이 이슈의 조치·취소 요청이 도는 중인지 — 실행 취소 창을 요청이 끝날 때까지 내리지 않는다(WP-2408).
-  const recoverPending = useRecoverPending(issueId)
+  // 이 이슈의 실행 취소 요청이 도는 중인지 — 실행 취소 창을 요청이 끝날 때까지 내리지 않는다(WP-2408). 다른 조치 요청은 세지 않는다.
+  const recoverPending = useRecoverRequestPending(issueId, 'cancel')
   const workflowId = run?.workflowId ?? null
   const versionNo = run?.versionNo ?? null
   // 실행이 고정한 버전(run.versionNo)의 모델 — 단계 타임라인 행 계산과 「조치」 창의 노드 이름에 쓴다. 못 읽으면 undefined(남은 단계는 키로).

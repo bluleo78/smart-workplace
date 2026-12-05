@@ -91,13 +91,20 @@ public class ServerAgentRunService {
     IssueRow issue = issueRepository.findActiveByIdForNoKeyUpdate(issueId).orElse(null);
     if (issue == null) return;
     boolean finished = ServerAgentRunReport.FINISHED.equals(report.phase());
+    Long workflowRunId = report.workflowRunId();
+    // 취소된 워크플로우 실행이 깨운 실행(WP-2408)의 보고는 버린다 — 깨운 뒤 STARTED 가 아직 오지 않은 채 취소돼도 늦은 STARTED 가 작업 중을
+    // 되살리거나
+    // 늦은 실패 끝이 차단 행·미룬 실패를 만들지 않게. 끝남(묘비)으로 표시해 두면 같은 실행의 늦은 STARTED 도 도는 실행이 되지 않는다.
+    if (runId != null
+        && workflowRunId != null
+        && workflowBridge.isRunCanceled(workflowRunId, issueId)) {
+      serverRunRepository.markFinished(issueId, agentId, runId, workflowRunId, RUN_STALE_AFTER);
+      return;
+    }
     // 끝남은 이른 return(담당 아님·반복이 맡음) 전에 표시한다 — 도는 행으로 남거나 늦은 STARTED 가 되살리지 않게.
+    // 취소와 상관없는 같은 끝 보고의 반복은 버리지 않고 예전처럼 다시 처리한다(WP-2408 리뷰 후속 3 — 버리는 것은 취소된 실행이 깨운 실행의 보고뿐).
     if (runId != null && finished) {
-      // 이미 끝난 실행(같은 끝 보고의 반복, 또는 진행 중 실행 취소가 먼저 끝낸 실행 — WP-2408)의 늦은 끝은 버린다 — 취소된 실행의 실패가
-      // 미룬 실패로 남거나 다시 시작한 실행의 노드를 멈추지 않게.
-      boolean alreadyFinished = serverRunRepository.isFinished(issueId, agentId, runId);
-      serverRunRepository.markFinished(issueId, agentId, runId, RUN_STALE_AFTER);
-      if (alreadyFinished) return;
+      serverRunRepository.markFinished(issueId, agentId, runId, workflowRunId, RUN_STALE_AFTER);
     }
     if (!agentWorkService.isLiveFor(issue, agentId)) return;
     // 그 AI 의 반복이 이 이슈에 있으면 반복이 기록을 맡는다 — 코멘트 실행이 「다음 회차 대기」를 덮지 않게. 지운 반복(묘비)은 맡지 않는다.
@@ -110,7 +117,8 @@ public class ServerAgentRunService {
     // 이미 끝난 실행의 늦은 STARTED 는 지금 상태를 작업 중으로 덮지 않는다.
     if (runId != null
         && ServerAgentRunReport.STARTED.equals(report.phase())
-        && !serverRunRepository.insertStarted(issueId, agentId, runId, RUN_STALE_AFTER)) {
+        && !serverRunRepository.insertStarted(
+            issueId, agentId, runId, workflowRunId, RUN_STALE_AFTER)) {
       return;
     }
     if (finished) {

@@ -108,6 +108,13 @@ public class AgentServerRun extends TableImpl<AgentServerRunRecord> {
      */
     public final TableField<AgentServerRunRecord, String> FAILED_NOTE = createField(DSL.name("failed_note"), SQLDataType.CLOB, this, "미뤄 둔 실패 사유 — 워크플로우 이슈에서 같은 AI 의 다른 실행이 돌아 실패 끝이 노드를 멈추지 않았을 때 남긴다. 마지막 실행이 노드에 머문 채 끝나면(정상 끝이어도) 이 사유로 노드를 멈추고, 처리·담당 해제·노드를 떠난 끝에서 비운다");
 
+    /**
+     * The column <code>public.agent_server_run.workflow_run_id</code>. 이 서버 실행을
+     * 깨운 워크플로우 실행 id(노드 깨우기 표지) — 댓글·챗·일반 담당 지정으로 깨운 실행과 옛 ai-agent 의 보고는 null.
+     * 진행 중 실행 취소가 이 값으로 그 실행 몫만 끝낸다
+     */
+    public final TableField<AgentServerRunRecord, Long> WORKFLOW_RUN_ID = createField(DSL.name("workflow_run_id"), SQLDataType.BIGINT, this, "이 서버 실행을 깨운 워크플로우 실행 id(노드 깨우기 표지) — 댓글·챗·일반 담당 지정으로 깨운 실행과 옛 ai-agent 의 보고는 null. 진행 중 실행 취소가 이 값으로 그 실행 몫만 끝낸다");
+
     private AgentServerRun(Name alias, Table<AgentServerRunRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

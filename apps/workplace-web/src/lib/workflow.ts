@@ -335,22 +335,31 @@ export function useMoveIssueWorkflow(issueId: number, projectKey: string) {
   })
 }
 
-/** 이슈 조치 요청의 mutation 키 — 창을 연 부모가 요청 중인지 읽는다({@link useRecoverPending}, WP-2408). */
-const recoverMutationKey = (issueId: number) => ['issue-workflow-recover', issueId] as const
+/**
+ * 이슈 조치 요청을 어느 창이 보냈는지 — 실행 취소 창(cancel)과 멈춘 실행 조치 창(recover)이 같은 엔드포인트를 쓰지만 mutation 키를 나눠,
+ * 다른 조치가 도는 동안 「실행 취소」 단추가 보이거나 취소 창이 아닌 창까지 붙들리지 않게 한다(WP-2408 리뷰 후속).
+ */
+export type RecoverPurpose = 'cancel' | 'recover'
+
+/** 이슈 조치 요청의 mutation 키 — 창을 연 부모가 그 창의 요청이 도는 중인지 읽는다({@link useRecoverRequestPending}, WP-2408). */
+const recoverMutationKey = (issueId: number, purpose: RecoverPurpose) => ['issue-workflow-recover', issueId, purpose] as const
 
 /**
- * 이 이슈의 조치(취소 포함) 요청이 도는 중인지(WP-2408) — 확인 창을 연 부모가 재조회로 실행이 움직여도 요청 중에는 창을 저절로 닫지 않게 한다
- * (닫으면 결과 알림·오류가 사라진다).
+ * 이 이슈에서 그 창(purpose)이 보낸 조치 요청이 도는 중인지(WP-2408) — 창을 연 부모가 재조회로 실행이 움직여도 요청 중에는 그 창만 저절로
+ * 닫지 않게 한다(닫으면 결과 알림·오류가 사라진다). 다른 창의 요청은 세지 않는다.
  */
-export function useRecoverPending(issueId: number | undefined): boolean {
-  return useIsMutating({ mutationKey: recoverMutationKey(issueId ?? -1) }) > 0
+export function useRecoverRequestPending(issueId: number | undefined, purpose: RecoverPurpose): boolean {
+  return useIsMutating({ mutationKey: recoverMutationKey(issueId ?? -1, purpose) }) > 0
 }
 
-/** 멈춘 실행의 조치 — 다시 시도·onError·관리자 옮기기·취소. 진행 중(RUNNING·WAITING) 실행의 취소도 이 훅으로 보낸다(관리자만, WP-2408). */
-export function useRecoverIssueWorkflow(issueId: number, projectKey: string) {
+/**
+ * 멈춘 실행의 조치 — 다시 시도·onError·관리자 옮기기·취소. 진행 중(RUNNING·WAITING) 실행의 취소도 이 훅으로 보낸다(관리자만, WP-2408).
+ * purpose 는 보낸 창 — 실행 취소 창은 'cancel', 조치 창은 'recover' 로 불러 {@link useRecoverRequestPending} 이 창마다 따로 세게 한다.
+ */
+export function useRecoverIssueWorkflow(issueId: number, projectKey: string, purpose: RecoverPurpose = 'recover') {
   const { refresh, refreshIfStale, qc } = useIssueWorkflowRefresh(issueId, projectKey)
   return useMutation({
-    mutationKey: recoverMutationKey(issueId),
+    mutationKey: recoverMutationKey(issueId, purpose),
     mutationFn: (v: { action: RecoverAction; toNode?: string; comment?: string; expectedRevision: number; confirmIrreversible?: boolean }) =>
       client.post<IssueWorkflowView>(`/issues/${issueId}/workflow/recover`, v).then((r) => r.data),
     onSuccess: refresh,
