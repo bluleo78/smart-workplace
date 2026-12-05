@@ -9,6 +9,10 @@ import static org.awaitility.Awaitility.await;
 import com.workplace.calendar.dto.CalendarEventRequest;
 import com.workplace.calendar.service.CalendarEventService;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.notify.dto.NotificationType;
+import com.workplace.notify.push.InboxPushRequestedEvent;
+import com.workplace.notify.repository.NotificationRepository;
+import com.workplace.notify.service.NotificationService;
 import com.workplace.support.AsyncPools;
 import com.workplace.support.IntegrationTestBase;
 import java.time.Duration;
@@ -17,6 +21,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,16 +31,26 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 참석자 초대 및 RSVP 변경 시 알림이 생성되는지 통합 검증. AFTER_COMMIT 이벤트를 경유하므로 @Transactional 미사용 — 외부 트랜잭션 내에서는
  * AFTER_COMMIT 이 발화하지 않아 검증이 무력화된다.
  */
 @DisplayName("캘린더 초대/RSVP 알림 통합")
+@RecordApplicationEvents
 class CalendarAttendeeNotifyTest extends IntegrationTestBase {
 
   @Autowired DSLContext dsl;
   @Autowired CalendarEventService service;
+  @Autowired NotificationService notificationService;
+  @Autowired NotificationRepository notificationRepository;
+  @Autowired PlatformTransactionManager txManager;
+  // 테스트 스레드에서 직접 부른 알림 서비스가 낸 푸시 이벤트를 본다(비동기 풀에서 나간 이벤트는 기록되지 않는다).
+  @Autowired ApplicationEvents events;
 
   // 알림은 커밋 뒤 이 풀에서 만들어진다 — 「알림 없음」은 풀이 빈 뒤 센다(고정 500ms 대기 대신, WP-1028).
   @Autowired
@@ -363,5 +380,107 @@ class CalendarAttendeeNotifyTest extends IntegrationTestBase {
         .atMost(Duration.ofSeconds(3))
         .untilAsserted(
             () -> assertThat(notifCount(org, eventId, "CALENDAR_RSVP_CHANGED")).isEqualTo(2));
+  }
+
+  @Test
+  @DisplayName("WP-2372 리뷰 후속: 알림을 합쳐도 푸시는 보낸다 — 실제 응답 변경을 주최자가 모바일로 알 수 있어야 한다")
+  void rsvp_mergedNotification_stillPushes() {
+    long org = seedUser("org");
+    long guest = seedUser("g");
+    long eventId = service.create(org, newReq("미팅", NOW, NOW.plusHours(1), List.of(guest))).id();
+    createdEventIds.add(eventId);
+    AsyncPools.awaitIdle(notifyEventExecutor);
+
+    // 첫 응답은 insert, 두 번째 응답 변경은 합침 — 목록은 한 줄이지만 푸시는 두 번 나간다.
+    notificationService.createEventNotificationAndFanOut(
+        org, NotificationType.CALENDAR_RSVP_CHANGED, guest, eventId);
+    notificationService.createEventNotificationAndFanOut(
+        org, NotificationType.CALENDAR_RSVP_CHANGED, guest, eventId);
+
+    assertThat(notifCount(org, eventId, "CALENDAR_RSVP_CHANGED")).isEqualTo(1);
+    assertThat(
+            events.stream(InboxPushRequestedEvent.class)
+                .filter(e -> e.type() == NotificationType.CALENDAR_RSVP_CHANGED)
+                .filter(e -> e.eventId() != null && e.eventId() == eventId)
+                .count())
+        .isEqualTo(2);
+  }
+
+  @Test
+  @DisplayName("WP-2372 리뷰 후속: 같은 키의 락을 쥔 트랜잭션이 있으면 합침·insert 는 그 트랜잭션이 끝날 때까지 기다린다")
+  void rsvp_mergeWaitsForKeyLock() throws Exception {
+    long org = seedUser("org");
+    long guest = seedUser("g");
+    long eventId = service.create(org, newReq("미팅", NOW, NOW.plusHours(1), List.of(guest))).id();
+    createdEventIds.add(eventId);
+    AsyncPools.awaitIdle(notifyEventExecutor);
+
+    // 결정적 확인: 한 트랜잭션이 키 락을 쥔 채 다른 스레드가 같은 응답자의 알림을 만들게 하면, 락이 풀리기 전에는 행이 생기지 않아야 한다.
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      Future<?> other =
+          new TransactionTemplate(txManager)
+              .execute(
+                  status -> {
+                    notificationRepository.lockEventNotificationKey(
+                        org, NotificationType.CALENDAR_RSVP_CHANGED, guest, eventId);
+                    Future<?> f =
+                        pool.submit(
+                            () -> {
+                              TenantContext.set(1L);
+                              try {
+                                notificationService.createEventNotificationAndFanOut(
+                                    org, NotificationType.CALENDAR_RSVP_CHANGED, guest, eventId);
+                              } finally {
+                                TenantContext.clear();
+                              }
+                            });
+                    // 다른 스레드가 이 키의 advisory 락을 기다리는 것이 보일 때까지 기다린다(고정 대기 대신 pg_locks 로 확인) — 락이
+                    // 막고 있음을 직접 본다.
+                    // DB 전체의 대기 락이 아니라 이 키(classid=hashtext('notify-event'), objid=hashtext(키))의
+                    // 대기만 센다 — 같은 DB 의
+                    // 다른 비동기 일(mail-schedule·drive 트리 등)이나 다른 포크의 advisory 락 대기와 섞여 세지 않게(키에 일정 id
+                    // 가 있어 테스트마다 다르다).
+                    // 키 문자열은 NotificationRepository.lockEventNotificationKey 와 같은 모양이다.
+                    String lockKey =
+                        TenantContext.require()
+                            + ":"
+                            + org
+                            + ":"
+                            + NotificationType.CALENDAR_RSVP_CHANGED.name()
+                            + ":"
+                            + guest
+                            + ":"
+                            + eventId;
+                    // 이 스레드의 테넌트·트랜잭션 연결로 읽어야 하므로 Awaitility(다른 스레드)가 아니라 직접 돈다.
+                    long waiting = 0;
+                    for (int i = 0; i < 200 && waiting < 1; i++) {
+                      waiting =
+                          dsl.fetchOne(
+                                  "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+                                      + " AND classid = hashtext('notify-event')::oid"
+                                      + " AND objid = hashtext(?)::oid",
+                                  lockKey)
+                              .get(0, Long.class);
+                      if (waiting < 1) {
+                        try {
+                          Thread.sleep(50);
+                        } catch (InterruptedException e) {
+                          Thread.currentThread().interrupt();
+                          break;
+                        }
+                      }
+                    }
+                    assertThat(waiting).as("다른 스레드가 이 키의 advisory 락을 기다린다").isEqualTo(1L);
+                    assertThat(f.isDone()).as("락을 쥔 동안 다른 변경은 끝나지 않는다").isFalse();
+                    assertThat(notifCount(org, eventId, "CALENDAR_RSVP_CHANGED")).isEqualTo(0);
+                    return f;
+                  });
+      other.get(10, java.util.concurrent.TimeUnit.SECONDS);
+    } finally {
+      pool.shutdownNow();
+    }
+
+    assertThat(notifCount(org, eventId, "CALENDAR_RSVP_CHANGED")).isEqualTo(1);
   }
 }

@@ -596,16 +596,18 @@ public class NotificationService {
     if (actorId == recipientId) return;
     if (!allowedOne(recipientId, type, actorId)) return;
     // RSVP 응답 알림은 안 읽은 같은 응답자·같은 일정 알림이 있으면 새로 만들지 않고 그 알림을 맨 위로 올린다(WP-2372) — 응답을 여러 번 바꿔도
-    // 한 줄. 푸시는 이미 보낸 알림이라 다시 보내지 않고, 화면은 SSE 로 목록을 새로 읽게 한다.
-    boolean merged =
-        type == NotificationType.CALENDAR_RSVP_CHANGED
-            && repo.refreshUnreadEventNotification(recipientId, type, actorId, eventId) > 0;
+    // 목록은 한 줄. 합쳐도 푸시는 보낸다: 여기 오는 합침은 늘 실제 응답 변경(거절→수락 등)이라 주최자가 모바일에서도 바뀐 응답을 알아야 한다(WP-2372 리뷰
+    // 후속).
+    boolean merged = false;
+    if (type == NotificationType.CALENDAR_RSVP_CHANGED) {
+      // 같은 (수신자·응답자·일정) 의 거의 동시 변경이 서로의 갱신 0건을 보고 둘 다 insert 하지 않게 이 키로 줄 세운다 — 트랜잭션이 끝나면 풀린다.
+      repo.lockEventNotificationKey(recipientId, type, actorId, eventId);
+      merged = repo.refreshUnreadEventNotification(recipientId, type, actorId, eventId) > 0;
+    }
     if (!merged) repo.insertEventNotification(recipientId, type, actorId, eventId);
     registry.fanOut(
         List.of(recipientId), "notify.created", Map.of("type", type.name(), "eventId", eventId));
-    if (!merged) {
-      publishPush(type, PushCategory.of(type), List.of(recipientId), actorId, eventId, null);
-    }
+    publishPush(type, PushCategory.of(type), List.of(recipientId), actorId, eventId, null);
   }
 
   /**
