@@ -12,7 +12,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.workplace.notify.dto.NotificationType;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
-import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -109,7 +108,10 @@ class WorkflowUnresponsiveResolveTest extends IntegrationTestBase {
     int expected = 2;
     assertThat(count(a, un, true)).isEqualTo(expected);
 
-    assertThat(service.resolveWorkflowUnresponsive(a, Instant.now())).isEqualTo(expected);
+    // 재개 트랜잭션처럼 정리 대상을 먼저 잡는다 — 그 이슈의 반응 없음 알림만 든다.
+    List<Long> ids = service.unresolvedWorkflowUnresponsiveIds(a);
+    assertThat(ids).hasSize(expected);
+    assertThat(service.resolveWorkflowUnresponsive(ids)).isEqualTo(expected);
 
     assertThat(count(a, un, true)).isZero();
     assertThat(count(a, un, false)).isEqualTo(expected);
@@ -117,21 +119,51 @@ class WorkflowUnresponsiveResolveTest extends IntegrationTestBase {
     assertThat(count(b, un, true)).isGreaterThanOrEqualTo(1);
   }
 
-  /** 재개 시각 뒤에 만든 알림(재개 뒤 다시 멈춰 간 새 「조치 필요」)은 남긴다 — 늦게 도는 비동기 정리가 새 알림을 덮지 않게. */
+  /**
+   * 정리 대상을 잡은 뒤에 만든 알림(재개 뒤 다시 멈춰 간 새 「조치 필요」, 또는 재개 전에 시작해 재개 뒤 커밋한 감시 회차의 알림)은 남긴다 — 만든 시각과 상관없이
+   * 잡아 둔 알림만 정리한다(WP-2351 리뷰 후속).
+   */
   @Test
-  void resolve_createdAfterResume_isKept() {
+  void resolve_createdAfterCapture_isKept() {
     long author = TestFixtures.createHuman(dsl);
     long h1 = human();
     long a = seedIssue(author);
     assign(a, h1, author);
     service.createWorkflowUnresponsiveAndFanOut(a);
     String un = NotificationType.WORKFLOW_UNRESPONSIVE.name();
-    int before = count(a, un, true);
+    List<Long> captured = service.unresolvedWorkflowUnresponsiveIds(a);
+    assertThat(captured).isNotEmpty();
 
-    // 알림을 만든 시각보다 앞선 재개 시각으로 정리하면 아무것도 바꾸지 않는다.
-    assertThat(service.resolveWorkflowUnresponsive(a, Instant.parse("2000-01-01T00:00:00Z")))
-        .isZero();
-    assertThat(count(a, un, true)).isEqualTo(before).isPositive();
+    // 잡은 뒤 새로 멈춰 간 알림 — created_at 을 잡기 전 시각으로 당겨도(트랜잭션 시작 시각이 앞선 경우) 정리되지 않아야 한다.
+    service.createWorkflowUnresponsiveAndFanOut(a);
+    List<Long> late =
+        dsl.select(NOTIFICATION.ID)
+            .from(NOTIFICATION)
+            .where(NOTIFICATION.ISSUE_ID.eq(a))
+            .and(NOTIFICATION.TYPE.eq(un))
+            .and(NOTIFICATION.ID.notIn(captured))
+            .fetch(NOTIFICATION.ID);
+    assertThat(late).isNotEmpty();
+    dsl.update(NOTIFICATION)
+        .set(NOTIFICATION.CREATED_AT, OffsetDateTime.parse("2000-01-01T00:00:00Z"))
+        .where(NOTIFICATION.ID.in(late))
+        .execute();
+
+    assertThat(service.resolveWorkflowUnresponsive(captured)).isEqualTo(captured.size());
+    assertThat(count(a, un, true)).isEqualTo(late.size());
+    assertThat(
+            dsl.fetchCount(
+                NOTIFICATION, NOTIFICATION.ID.in(late).and(NOTIFICATION.READ_AT.isNull())))
+        .isEqualTo(late.size());
+  }
+
+  /** 잡아 둘 알림이 없으면 빈 목록 — 정리도 아무것도 바꾸지 않는다. */
+  @Test
+  void resolve_emptyIds_returnsZero() {
+    long author = TestFixtures.createHuman(dsl);
+    long a = seedIssue(author);
+    assertThat(service.unresolvedWorkflowUnresponsiveIds(a)).isEmpty();
+    assertThat(service.resolveWorkflowUnresponsive(List.of())).isZero();
   }
 
   @Test
@@ -141,8 +173,11 @@ class WorkflowUnresponsiveResolveTest extends IntegrationTestBase {
     long a = seedIssue(author);
     assign(a, h1, author);
     service.createWorkflowUnresponsiveAndFanOut(a);
-    assertThat(service.resolveWorkflowUnresponsive(a, Instant.now())).isPositive();
-    assertThat(service.resolveWorkflowUnresponsive(a, Instant.now())).isZero();
+    List<Long> ids = service.unresolvedWorkflowUnresponsiveIds(a);
+    assertThat(service.resolveWorkflowUnresponsive(ids)).isPositive();
+    // 같은 알림을 다시 정리하면(그사이 읽힘) 바꾸지 않는다.
+    assertThat(service.resolveWorkflowUnresponsive(ids)).isZero();
+    assertThat(service.unresolvedWorkflowUnresponsiveIds(a)).isEmpty();
   }
 
   @Test
@@ -158,7 +193,8 @@ class WorkflowUnresponsiveResolveTest extends IntegrationTestBase {
         .where(NOTIFICATION.ISSUE_ID.eq(a))
         .execute();
 
-    assertThat(service.resolveWorkflowUnresponsive(a, Instant.now())).isPositive();
+    List<Long> ids = service.unresolvedWorkflowUnresponsiveIds(a);
+    assertThat(service.resolveWorkflowUnresponsive(ids)).isPositive();
 
     assertThat(count(a, NotificationType.WORKFLOW_UNRESPONSIVE.name(), true)).isZero();
     // 읽음으로 바꿔도 보관 시각은 원래 값 그대로여야 한다(보관함에서 사라지지 않음).

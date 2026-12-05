@@ -29,6 +29,7 @@ import com.workplace.issue.workflow.service.WorkflowRunService;
 import com.workplace.issue.workflow.service.WorkflowUnresponsiveService;
 import com.workplace.jooq.tables.records.NodeRunRecord;
 import com.workplace.notify.outbound.NotificationDispatcher;
+import com.workplace.notify.outbound.UnresponsiveNoticesResolve;
 import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.CreateProjectRequest;
 import com.workplace.project.repository.ProjectMemberRepository;
@@ -387,7 +388,7 @@ class WorkflowUnresponsiveResumeTest extends IntegrationTestBase {
 
     WorkflowNodeResumed resumed = oneResumed(issue);
     assertThat(resumed.nodeKey()).isEqualTo("work");
-    runResumeListener(resumed);
+    runResolveListener(issue);
     assertThat(unreadUnresponsive(issue)).isZero();
     assertThat(
             dsl.fetchCount(
@@ -405,8 +406,33 @@ class WorkflowUnresponsiveResumeTest extends IntegrationTestBase {
 
     agentMove(issue, bot, "ask", "질문입니다", runRevision(issue), "k1");
 
-    runResumeListener(oneResumed(issue));
+    oneResumed(issue);
+    runResolveListener(issue);
     assertThat(unreadUnresponsive(issue)).isZero();
+  }
+
+  @Test
+  @DisplayName("재개 뒤 정리가 돌기 전에 다시 멈춰 간 새 반응 없음 알림은 남긴다 — 재개 때 잡아 둔 알림만 정리한다(WP-2351 리뷰 후속)")
+  void resumeThenSuspendAgain_beforeResolve_keepsNewNotice() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot));
+    suspendUnresponsive(issue);
+    int first = unreadUnresponsive(issue);
+    assertThat(first).isPositive();
+
+    Instant reportAt = Instant.now();
+    report(issue, bot, "WORKING", "하는 중", 200);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    // 비동기 정리가 돌기 전에 감시가 다시 멈춘다 — 새 「조치 필요」가 간다.
+    runDue(reportAt.plus(Duration.ofMinutes(90)));
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    int all = unreadUnresponsive(issue);
+    assertThat(all).isGreaterThan(first);
+
+    runResolveListener(issue);
+
+    // 앞 멈춤의 알림만 읽음이 되고, 새 멈춤의 알림은 그대로 안 읽음이다.
+    assertThat(unreadUnresponsive(issue)).isEqualTo(all - first);
   }
 
   @Test
@@ -438,11 +464,15 @@ class WorkflowUnresponsiveResumeTest extends IntegrationTestBase {
   }
 
   /**
-   * 재개 리스너 본문을 직접 부른다 — 시험 트랜잭션은 커밋되지 않아 AFTER_COMMIT 리스너가 돌지 않고, 프록시로 부르면 @Async 라 다른 스레드에서 돌아 커밋
-   * 안 된 행이 안 보이므로 실제 객체를 부른다.
+   * 재개 때 동기 리스너가 잡아 발행한 정리 요청(그 이슈 것 1건)을 정리 리스너 본문으로 직접 돌린다 — 시험 트랜잭션은 커밋되지 않아 AFTER_COMMIT 리스너가
+   * 돌지 않고, 프록시로 부르면 @Async 라 다른 스레드에서 돌아 커밋 안 된 행이 안 보이므로 실제 객체를 부른다.
    */
-  private void runResumeListener(WorkflowNodeResumed e) {
-    AopTestUtils.<NotificationDispatcher>getTargetObject(dispatcher).onWorkflowNodeResumed(e);
+  private void runResolveListener(long issue) {
+    List<UnresponsiveNoticesResolve> requests =
+        events.stream(UnresponsiveNoticesResolve.class).filter(e -> e.issueId() == issue).toList();
+    assertThat(requests).hasSize(1);
+    AopTestUtils.<NotificationDispatcher>getTargetObject(dispatcher)
+        .onUnresponsiveNoticesResolve(requests.getFirst());
   }
 
   /** 그 이슈의 안 읽은 WORKFLOW_UNRESPONSIVE 알림 수. */

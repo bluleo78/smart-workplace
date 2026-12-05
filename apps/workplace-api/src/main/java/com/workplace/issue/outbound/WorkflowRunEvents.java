@@ -1,6 +1,5 @@
 package com.workplace.issue.outbound;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 
@@ -137,11 +136,8 @@ public final class WorkflowRunEvents {
 
   /**
    * 반응 없음으로 멈춘 실행이 담당 AI 의 보고·이동으로 자동 재개됐다(WP-2351) — 멈출 때 보낸 「조치 필요」(WORKFLOW_UNRESPONSIVE) 알림은 더
-   * 이상 조치할 것이 없어, 알림 모듈이 그 이슈의 안 읽은 알림을 읽음으로 정리한다. 처리 방식: 재개 트랜잭션 커밋 뒤 비동기 — 정리가 실패해도 재개는 그대로
-   * 남는다(알림이 안 읽힌 채 남을 뿐).
-   *
-   * @param resumedAt 재개 시각 — 정리는 이 시각까지 만든 알림만 한다. 비동기 정리가 늦는 사이 다시 멈춰 새로 간 알림까지 읽음으로 덮지 않게
+   * 이상 조치할 것이 없어, 알림 모듈이 그 알림을 읽음으로 정리한다. 재개 트랜잭션 안에서 발행한다 — 알림 모듈이 그 안에서 정리할 알림을 잡고 커밋 뒤 정리하며, 정리가
+   * 실패해도 재개는 그대로 남는다(방식은 알림 모듈 {@code NotificationDispatcher#onWorkflowNodeResumed}).
    */
-  public record WorkflowNodeResumed(
-      long tenantId, long runId, long issueId, String nodeKey, Instant resumedAt) {}
+  public record WorkflowNodeResumed(long tenantId, long runId, long issueId, String nodeKey) {}
 }
