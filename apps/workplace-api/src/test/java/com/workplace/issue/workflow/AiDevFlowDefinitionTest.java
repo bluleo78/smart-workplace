@@ -363,6 +363,21 @@ class AiDevFlowDefinitionTest {
     assertThat(node("confirm").outcomes().get("rework").to()).isEqualTo("develop");
   }
 
+  /** 검토 대기 보고는 사람이 이슈 챗에서 끝내자·돌려보내자고 답하면 accept·rework 로 넘길 수 있다(WP-2280). */
+  @Test
+  @DisplayName("report 는 ask·accept·rework 결과를 가지고 accept 는 done, rework 는 develop 으로 간다")
+  void reportAcceptsAndReworksFromChatAnswer() {
+    WorkflowModel.Node n = node("report");
+
+    assertThat(n.outcomes().keySet()).containsExactlyInAnyOrder("ask", "accept", "rework");
+    assertThat(n.outcomes().get("accept").to()).isEqualTo("done");
+    assertThat(n.outcomes().get("rework").to()).isEqualTo("develop");
+    assertThat(n.outcomes().get("rework").assignTo()).isEqualTo("keep");
+    // 챗 답으로 끝내거나 돌려보낼 때도 사람이 읽을 이동 의견은 꼭 남긴다
+    assertThat(n.outcomes().get("accept").requireComment()).isTrue();
+    assertThat(n.outcomes().get("rework").requireComment()).isTrue();
+  }
+
   /** 합쳐서 없어진 개발자 노드 키. 지시·공통 글이 이 키를 가리키면 펼친 지시가 끊긴 참조가 된다. */
   private static final List<String> REMOVED_NODES =
       List.of(
