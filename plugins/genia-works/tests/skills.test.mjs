@@ -2184,3 +2184,11 @@ test('fulltest-green.md: green.md 는 현재 상태 두 줄만 두고 덧붙이�
   // 승인 순서의 근거 — 이슈 notes 에 시각이 없어 `[머지 대기]` 글 시각으로 정하고, 없으면 PR 번호 순.
   includesAll(step3, ['`[머지 대기]` 글', '작성 시각이 이른 순', '글을 찾지 못하면 PR 번호가 작은 순'], '3번 승인 순서');
 });
+
+// WP-2412 — 풀테스트가 도는 동안 gw-status IDLE 은 스크립트가 WORKING 으로 바꿔 보고한다는 안내.
+test('fulltest-green: 풀테스트가 도는 동안 IDLE 이 WORKING 으로 바뀐다는 안내가 있다 (WP-2412)', () => {
+  const g = workLoopRaw('fulltest-green.md');
+  // 안내는 2번 「띄우기」 절 안에 있어야 한다 — 다른 곳의 WORKING 언급으로 통과하지 않게 절을 좁힌다.
+  const step2 = section(g, '\n2. **띄우기**', '\n3. **통과**');
+  assert.ok(step2.includes('WP-2412') && step2.includes('gw-status IDLE') && step2.includes('WORKING'));
+});

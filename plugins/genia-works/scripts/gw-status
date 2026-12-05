@@ -48,6 +48,39 @@ if [ -z "$gen" ]; then
 fi
 case "$gen" in *[!0-9]*) fallback "GENIA_AGENT_GENERATION 이 숫자가 아닙니다" ;; esac
 
+# 풀테스트가 도는 동안의 IDLE 은 WORKING 으로 바꿔 보고한다(WP-2412) — 풀테스트는 세션 밖 백그라운드 작업(bg-job green)이라
+# 세션은 쉬는 중으로 보이지만 일은 하는 중이다. IDLE 로 보고하면 서버가 RESTART 를 내려 도는 풀테스트가 죽는다.
+# MAIN 은 GW_STATUS_MAIN 우선, 다음은 $GENIA_WORKS_AGENT_DIR/repos/$GENIA_WORKS_PROJECT(agent-project 가 저장소를 두는 자리), 없으면 git common dir 의 부모.
+# AI 폴더 배치를 git 보다 먼저 보는 이유 — 감시 창(agent-events judge)과 genia/codex 드라이버(loop.js checkStop·wakeCheck)는 cwd 가 저장소가 아니라서,
+# AI 폴더가 git 저장소이거나 다른 프로젝트의 워크트리면 git 이 엉뚱한 MAIN 을 내 풀테스트를 못 찾고 IDLE 이 나간다(WP-2412 코드 리뷰).
+# 어떤 실패도 IDLE 을 그대로 두고 RUN 약속을 지킨다.
+gw_status_main() {
+  if [ -n "${GW_STATUS_MAIN:-}" ]; then
+    printf %s "$GW_STATUS_MAIN"
+    return 0
+  fi
+  if [ -n "${GENIA_WORKS_AGENT_DIR:-}" ] && [ -n "${GENIA_WORKS_PROJECT:-}" ] && [ -d "$GENIA_WORKS_AGENT_DIR/repos/$GENIA_WORKS_PROJECT" ]; then
+    printf %s "$GENIA_WORKS_AGENT_DIR/repos/$GENIA_WORKS_PROJECT"
+    return 0
+  fi
+  _gs_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || _gs_common=""
+  [ -n "$_gs_common" ] || return 1
+  dirname "$_gs_common"
+}
+if [ "${1:-}" = IDLE ]; then
+  _gs_main=$(gw_status_main) || _gs_main=""
+  if [ -n "$_gs_main" ]; then
+    # 파이프의 종료 코드는 head 의 것이라 실패하지 않는다 — 읽지 못하면 빈 값이고 아래 case 에 걸리지 않아 IDLE 그대로다.
+    _gs_job=$("$here/bg-job" status "$_gs_main" green 2>/dev/null | head -n 1)
+    case "${_gs_job%% *}" in
+      running)
+        set -- WORKING "" ""
+        echo "gw-status: 풀테스트가 도는 중이라 쉬는 중 대신 일하는 중으로 보고합니다" >&2
+        ;;
+    esac
+  fi
+fi
+
 state=${1:-}
 case "$state" in IDLE | WORKING | BLOCKED) ;; *) fallback "상태는 IDLE·WORKING·BLOCKED 중 하나여야 합니다: $state" ;; esac
 issue=${2:-}
