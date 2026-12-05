@@ -182,6 +182,61 @@ describe('Reconciler', () => {
     expect(cluster.objects.size).toBe(0);
   });
 
+  // WP-2368: 버려진(skipWhileRunning 이 끊은) 관찰 보고가 멈춘 k8s 읽기를 끊개로 거두고, 그 끊김을 오류·경고로 삼키지 않는다
+  describe.each([
+    ['listManaged', 'managed'],
+    ['podMetrics', 'metrics'],
+    ['resourceQuota', 'quota'],
+  ] as const)('관찰 보고의 %s 가 멈추면', (_name, op) => {
+    it('abortsTheHungCallAndEndsWithoutReporting', async () => {
+      const cluster = new FakeCluster();
+      const works = new FakeWorks(desired([desiredAgent()]));
+      const r = makeReconciler(cluster, works, [], { ...runnerConfig(), quotaName: 'agent-runner' });
+      await r.reconcileOnce();
+      cluster.hang.add(op);
+      const controller = new AbortController();
+      const reason = new Error('멈춘 관찰 보고를 버렸습니다');
+      const outcome = r.reportObserved(controller.signal).then(() => 'resolved' as unknown, (e: unknown) => e);
+      await vi.waitFor(() => expect(cluster.hungWithSignal).toBe(1));
+      controller.abort(reason);
+      expect(await outcome).toBe(reason);
+      expect(works.reportObserved).not.toHaveBeenCalled();
+    });
+  });
+
+  // WP-2368 후속: signal 이 끊긴 것으로 보여도 그 끊김 사유가 아닌 오류(진짜 k8s 오류)는 삼키지 않고 평소 경로로 처리한다
+  describe('끊긴 signal 에서 끊김과 무관한 오류가 나면', () => {
+    /** aborted 만 늘 true 로 보이는 signal — 진짜 abort 가 아니라 fetch·throwIfAborted 는 그대로 통과한다. */
+    const looksAborted = () => {
+      const signal = new AbortController().signal;
+      Object.defineProperty(signal, 'aborted', { get: () => true });
+      Object.defineProperty(signal, 'reason', { get: () => new Error('버렸습니다') });
+      return signal;
+    };
+
+    it('treatsPodMetricsErrorAsUnknownUsageAndStillReports', async () => {
+      const cluster = new FakeCluster();
+      cluster.failMetrics = true; // 일반 Error('metrics.k8s.io unavailable')
+      const works = new FakeWorks(desired([desiredAgent()]));
+      const r = makeReconciler(cluster, works);
+      await r.reconcileOnce();
+      await r.reportObserved(looksAborted());
+      expect(works.reportObserved).toHaveBeenCalled();
+      expect(works.reportObserved.mock.calls.at(-1)?.[1]).toBeUndefined();
+    });
+
+    it('omitsQuotaWhenQuotaReadFailsForOtherReason', async () => {
+      const cluster = new FakeCluster();
+      cluster.quotaError = new Error('ECONNRESET');
+      const works = new FakeWorks(desired([desiredAgent()]));
+      const r = makeReconciler(cluster, works, [], { ...runnerConfig(), quotaName: 'agent-runner' });
+      await r.reconcileOnce();
+      await r.reportObserved(looksAborted());
+      expect(works.reportObserved).toHaveBeenCalled();
+      expect(works.reportObserved.mock.calls.at(-1)?.[2]).toBeUndefined();
+    });
+  });
+
   it('refusesDisallowedImageAndReportsFailed', async () => {
     const cluster = new FakeCluster();
     const works = new FakeWorks(desired([desiredAgent({ image: 'ghcr.io/evil/miner:1' })]));

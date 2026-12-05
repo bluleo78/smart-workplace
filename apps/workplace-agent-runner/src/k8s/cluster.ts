@@ -3,15 +3,18 @@
 import {
   ApiException,
   CoreV1Api,
+  CustomObjectsApi,
   KubeConfig,
   KubernetesObjectApi,
-  Metrics,
+  Observable,
   PatchStrategy,
+  type PodMetricsList,
   type KubernetesObject,
   type V1ConfigMap,
   type V1PersistentVolumeClaim,
   type V1Pod,
   type V1Secret,
+  type ObservableMiddleware,
 } from '@kubernetes/client-node';
 import { MANAGED_SELECTOR } from './manifest.js';
 import { parseCpuMillicores, parseMemoryBytes } from '../observe.js';
@@ -32,11 +35,15 @@ export interface PodUsage {
   memoryBytes?: number;
 }
 
+/**
+ * 읽기 호출 4개(listManaged·listManagedPods·podMetrics·resourceQuota)는 AbortSignal 을 받는다 — 응답 없는 k8s 호출이
+ * 관찰 보고를 영영 붙들지 않게 버려진 보고가 끊는다. 끊기면 signal.reason 으로 끝나며 ClusterError 로 감싸지 않는다(WP-2368).
+ */
 export interface ClusterApi {
   /** runner 라벨(managed-by=genia-agent-runner)로 고른 리소스만 돌려준다. */
-  listManaged(): Promise<ManagedResources>;
+  listManaged(signal?: AbortSignal): Promise<ManagedResources>;
   /** runner 라벨이 붙은 Pod 만 — 클러스터 다시 보기(WP-1501)가 30초마다 Secret·ConfigMap·PVC 까지 나열하지 않게. */
-  listManagedPods(): Promise<V1Pod[]>;
+  listManagedPods(signal?: AbortSignal): Promise<V1Pod[]>;
   /** 같은 이름의 리소스가 있는지 — 라벨 없는 남의 리소스를 덮어쓰지 않으려고 만들기 전에 본다. */
   exists(kind: ManagedKind, name: string): Promise<boolean>;
   /** server-side apply(fieldManager genia-agent-runner). */
@@ -44,9 +51,9 @@ export interface ClusterApi {
   /** 없으면(404) 조용히 넘어간다. 부르는 쪽은 listManaged 로 찾은 이름만 넘긴다. */
   delete(kind: ManagedKind, name: string): Promise<void>;
   /** Pod 이름 → 사용량. metrics.k8s.io 가 없으면 실패한다(부르는 쪽이 무시). */
-  podMetrics(): Promise<Map<string, PodUsage>>;
+  podMetrics(signal?: AbortSignal): Promise<Map<string, PodUsage>>;
   /** 네임스페이스 ResourceQuota 의 hard(상한)·used(사용량, 아직 없으면 빈 객체) — 그 이름의 쿼터가 없으면(404) null, 그 밖의 오류는 ClusterError(WP-1819). */
-  resourceQuota(name: string): Promise<{ hard: Record<string, string>; used: Record<string, string> } | null>;
+  resourceQuota(name: string, signal?: AbortSignal): Promise<{ hard: Record<string, string>; used: Record<string, string> } | null>;
 }
 
 export const FIELD_MANAGER = 'genia-agent-runner';
@@ -87,8 +94,12 @@ export class ClusterError extends Error {
   }
 }
 
-/** ApiException 본문에서 k8s Status 의 reason·message 만 꺼낸다(본문은 문자열 JSON 이거나 이미 풀린 객체). */
-function statusOf(body: unknown): { reason?: string; message?: string } {
+/**
+ * ApiException 본문에서 k8s Status 의 reason·message·code 를 꺼낸다(본문은 문자열 JSON 이거나 이미 풀린 객체).
+ * code 는 본문이 v1 Status(kind === 'Status')이고 숫자일 때만 — HTTP 상태와 다른 code 를 싣는 응답(404 를 실은 500)을
+ * podMetrics 가 가르려고 쓴다.
+ */
+function statusOf(body: unknown): { reason?: string; message?: string; code?: number } {
   let obj: unknown = body;
   if (typeof body === 'string') {
     try {
@@ -98,10 +109,11 @@ function statusOf(body: unknown): { reason?: string; message?: string } {
     }
   }
   if (typeof obj !== 'object' || obj === null) return {};
-  const { reason, message } = obj as { reason?: unknown; message?: unknown };
+  const { kind, code, reason, message } = obj as { kind?: unknown; code?: unknown; reason?: unknown; message?: unknown };
   return {
     reason: typeof reason === 'string' ? reason : undefined,
     message: typeof message === 'string' ? message : undefined,
+    code: kind === 'Status' && typeof code === 'number' ? code : undefined,
   };
 }
 
@@ -115,13 +127,54 @@ function wrap(e: unknown, op: string, kind: string, name: string): ClusterError 
 /** 이름으로 한 개를 다루는 호출의 인자. */
 type NameQuery = { name: string; namespace: string };
 
+/**
+ * 생성 API 호출에 signal 을 싣는 옵션 — 요청을 보내기 전 단계(pre)에서 RequestContext 에 signal 을 걸어 fetch 가 끊기게 한다.
+ * signal 이 없으면 undefined(기존 호출과 같다).
+ */
+function callOptions(signal?: AbortSignal): { middleware: ObservableMiddleware[]; middlewareMergeStrategy: 'append' } | undefined {
+  if (!signal) return undefined;
+  return {
+    middleware: [
+      {
+        pre: (ctx) => {
+          ctx.setSignal(signal);
+          return new Observable(Promise.resolve(ctx));
+        },
+        post: (res) => new Observable(Promise.resolve(res)),
+      },
+    ],
+    middlewareMergeStrategy: 'append',
+  };
+}
+
+/**
+ * 이 오류가 signal 이 끊겨서 난 것인지 — signal 이 끊겼고(`signal.aborted`) 오류가 `signal.reason` 과 같거나 `name === 'AbortError'` 이거나
+ * `cause` 가 그 둘 중 하나일 때만 true. signal 이 없거나 끊기지 않았으면 false.
+ * signal 이 끊겼다는 사실만으로는 부족하다 — 끊기기 직전에 난 진짜 오류(연결 끊김 등)까지 끊김으로 보면 그 오류가 가려진다.
+ */
+export function isAbortCause(e: unknown, signal: AbortSignal | undefined): boolean {
+  if (!signal?.aborted) return false;
+  const isCause = (x: unknown): boolean => x === signal.reason || (x instanceof Error && x.name === 'AbortError');
+  return isCause(e) || (e instanceof Error && isCause(e.cause));
+}
+
+/**
+ * 읽기 호출 실패를 던질 값으로 — 끊김 사유로 난 오류({@link isAbortCause}, 서버 응답 오류가 아님)는 signal.reason 그대로,
+ * 그 밖에는 {@link ClusterError}. 끊김은 클러스터 오류가 아니라 부르는 쪽의 결정이라 감싸지 않는다.
+ */
+function fail(e: unknown, signal: AbortSignal | undefined, op: string, kind: string, name: string): unknown {
+  if (!(e instanceof ApiException) && isAbortCause(e, signal)) return signal?.reason;
+  return wrap(e, op, kind, name);
+}
+
 const isNotFound = (e: unknown) => e instanceof ApiException && e.code === 404;
 
 /** @kubernetes/client-node 2.x 로 만든 실제 구현. */
 export class KubeCluster implements ClusterApi {
   private readonly core: CoreV1Api;
   private readonly objects: KubernetesObjectApi;
-  private readonly metrics: Metrics;
+  /** metrics.k8s.io 읽기용 — Metrics 클래스는 signal 을 못 받아 CustomObjectsApi 로 읽는다. */
+  private readonly custom: CustomObjectsApi;
 
   constructor(
     kc: KubeConfig,
@@ -129,7 +182,7 @@ export class KubeCluster implements ClusterApi {
   ) {
     this.core = kc.makeApiClient(CoreV1Api);
     this.objects = KubernetesObjectApi.makeApiClient(kc);
-    this.metrics = new Metrics(kc);
+    this.custom = kc.makeApiClient(CustomObjectsApi);
   }
 
   /**
@@ -146,27 +199,33 @@ export class KubeCluster implements ClusterApi {
     ConfigMap: { read: (q) => this.core.readNamespacedConfigMap(q), remove: (q) => this.core.deleteNamespacedConfigMap(q) },
   };
 
-  async listManaged(): Promise<ManagedResources> {
+  async listManaged(signal?: AbortSignal): Promise<ManagedResources> {
+    signal?.throwIfAborted();
     const q = { namespace: this.namespace, labelSelector: MANAGED_SELECTOR };
+    const opts = callOptions(signal);
     try {
       const [pods, pvcs, secrets, configMaps] = await Promise.all([
-        this.core.listNamespacedPod(q),
-        this.core.listNamespacedPersistentVolumeClaim(q),
-        this.core.listNamespacedSecret(q),
-        this.core.listNamespacedConfigMap(q),
+        this.core.listNamespacedPod(q, opts),
+        this.core.listNamespacedPersistentVolumeClaim(q, opts),
+        this.core.listNamespacedSecret(q, opts),
+        this.core.listNamespacedConfigMap(q, opts),
       ]);
       return { pods: pods.items, pvcs: pvcs.items, secrets: secrets.items, configMaps: configMaps.items };
     } catch (e) {
-      throw wrap(e, 'list', 'managed', MANAGED_SELECTOR);
+      throw fail(e, signal, 'list', 'managed', MANAGED_SELECTOR);
     }
   }
 
-  async listManagedPods(): Promise<V1Pod[]> {
+  async listManagedPods(signal?: AbortSignal): Promise<V1Pod[]> {
+    signal?.throwIfAborted();
     try {
-      const pods = await this.core.listNamespacedPod({ namespace: this.namespace, labelSelector: MANAGED_SELECTOR });
+      const pods = await this.core.listNamespacedPod(
+        { namespace: this.namespace, labelSelector: MANAGED_SELECTOR },
+        callOptions(signal),
+      );
       return pods.items;
     } catch (e) {
-      throw wrap(e, 'list', 'Pod', MANAGED_SELECTOR);
+      throw fail(e, signal, 'list', 'Pod', MANAGED_SELECTOR);
     }
   }
 
@@ -199,26 +258,41 @@ export class KubeCluster implements ClusterApi {
     }
   }
 
-  async resourceQuota(name: string): Promise<{ hard: Record<string, string>; used: Record<string, string> } | null> {
+  async resourceQuota(
+    name: string,
+    signal?: AbortSignal,
+  ): Promise<{ hard: Record<string, string>; used: Record<string, string> } | null> {
+    signal?.throwIfAborted();
     try {
-      const q = await this.core.readNamespacedResourceQuota({ name, namespace: this.namespace });
+      const q = await this.core.readNamespacedResourceQuota({ name, namespace: this.namespace }, callOptions(signal));
       // status.hard 는 컨트롤러가 채운 실제 적용값 — 아직 없으면 spec.hard
       // used 는 컨트롤러가 채우는 status.used — AI 가 아닌 Pod 의 몫을 가려내는 데 쓴다
       return { hard: q.status?.hard ?? q.spec?.hard ?? {}, used: q.status?.used ?? {} };
     } catch (e) {
       if (isNotFound(e)) return null;
-      throw wrap(e, 'get', 'ResourceQuota', name);
+      throw fail(e, signal, 'get', 'ResourceQuota', name);
     }
   }
 
-  async podMetrics(): Promise<Map<string, PodUsage>> {
+  async podMetrics(signal?: AbortSignal): Promise<Map<string, PodUsage>> {
+    signal?.throwIfAborted();
     // 네임스페이스를 꼭 넘긴다 — 빼면 클러스터 전체 조회라 네임스페이스 Role 이 막는다
     // 실패는 ClusterError 로 — 부르는 쪽이 HTTP 상태로 「API 없음(404)」과 일시 오류를 가른다(WP-1280)
-    let list: Awaited<ReturnType<Metrics['getPodMetrics']>>;
+    // Metrics 클래스는 signal 을 못 받아 같은 경로(/apis/metrics.k8s.io/v1beta1/namespaces/<ns>/pods)를 CustomObjectsApi 로 읽는다
+    let list: PodMetricsList;
     try {
-      list = await this.metrics.getPodMetrics(this.namespace);
+      list = (await this.custom.listNamespacedCustomObject(
+        { group: 'metrics.k8s.io', version: 'v1beta1', namespace: this.namespace, plural: 'pods' },
+        callOptions(signal),
+      )) as PodMetricsList;
     } catch (e) {
-      throw wrap(e, 'list', 'PodMetrics', this.namespace);
+      // 예전 Metrics.metricsApiRequest 와 같게 — 404 를 실은 500 이 사용량 없음으로 분류되게:
+      // 본문이 Status 이고 code 가 있으면 HTTP 상태 대신 그 code 를 쓴다(다른 호출의 분류는 그대로)
+      if (e instanceof ApiException) {
+        const s = statusOf(e.body);
+        throw new ClusterError('list', 'PodMetrics', this.namespace, s.code ?? e.code, s.reason, s.message);
+      }
+      throw fail(e, signal, 'list', 'PodMetrics', this.namespace);
     }
     const out = new Map<string, PodUsage>();
     for (const item of list.items) {
