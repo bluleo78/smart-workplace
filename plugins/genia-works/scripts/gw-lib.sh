@@ -121,6 +121,19 @@ gw_pid_alive() {
   [ -n "$(ps -o pid= -p "$1" 2>/dev/null | tr -d ' ')" ]
 }
 
+# work-loop 잠금 값(<pid>-<시작 시각>)을 쥔 세션이 지금도 살아 있는지 — 살아 있으면 0, 아니면 1(WP-2398).
+# work-loop 잠금 홀더 확인 — loop-lock 의 넘겨받기 판정(acquire)과 「칸이 도는가」 판정(status·정리 스크립트)이 함께 쓴다.
+# pid 가 살아 있고 실행기이고 그 pid 의 지금 시작 시각이 값과 같아야 산 잠금이다 — pid 는 재사용되므로 시작 시각까지 본다.
+# 값이 비었거나 pid 부분이 숫자가 아니면(예전 모양의 줄 포함) 산 잠금이 아니다.
+gw_lock_holder_alive() {
+  _gw_lh_pid=${1%%-*}
+  case "$_gw_lh_pid" in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  gw_pid_alive "$_gw_lh_pid" && gw_is_cli_proc "$_gw_lh_pid" \
+    && [ "$(gw_proc_key "$_gw_lh_pid" 2>/dev/null)" = "$1" ]
+}
+
 # 끝난 세션의 선택 파일 정리 — 비정상 종료하면 mod 의 session.end 가 돌지 않으므로 헤더 스크립트가 접속 때마다 치운다.
 # 프로세스가 끝났거나(pid 없음) 재사용됐을 때(시작 시각을 읽었고 다름)만 지운다.
 # 시작 시각을 읽지 못하면(ps 일시 실패) pid 가 살아 있는 한 둔다 — 살아 있는 세션의 선택을 지우면 신원이 조용히 내 토큰으로 뒤집힌다.
@@ -240,10 +253,12 @@ gw_real_dir() {
 
 # 폴더 잠금 — mkdir(한 쪽만 성공)로 잡고 안에 잡은 프로세스(gw_proc_key — pid 와 시작 시각)를 적는다(WP-1053).
 # 사용: gw_dir_lock <폴더> [<기다릴 횟수 — 0.1초씩>] — 잡으면 0(스크립트가 끝날 때 저절로 푼다), 못 잡으면 1.
+# 횟수가 없거나 숫자가 아니면 0(기다리지 않음)이다.
 # 잡은 프로세스가 끝났거나 pid 가 다른 프로세스에 다시 쓰였으면 넘겨받는다 — 나이로 짐작하지 않아 오래 걸리는 clone 의 잠금을 뺏지 않는다.
 # 적기 전에 죽어 주인이 없는 잠금은 1분이 지나면 넘겨받는다. 한 스크립트에 잠금은 하나다.
 gw_dir_lock() {
   _gw_tries=${2:-0}
+  case $_gw_tries in *[!0-9]*) _gw_tries=0 ;; esac
   while ! mkdir "$1" 2>/dev/null; do
     _gw_owner=$(cat "$1/owner" 2>/dev/null)
     if [ -n "$_gw_owner" ]; then

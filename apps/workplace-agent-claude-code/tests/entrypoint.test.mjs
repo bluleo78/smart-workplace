@@ -1041,7 +1041,9 @@ tmuxTest('sigtermDuringDiskSweepKillsSweepAndSupervisorKeepsRevivingPanes', asyn
   writeFileSync(f.d('out', 'projects.json'), JSON.stringify(oneProject(bareRepo(f.d('git')))));
   rmSync(f.d('plugin', 'scripts', 'agent-sweep'), { force: true });
   exe(f.d('plugin', 'scripts', 'agent-sweep'), `#!/bin/sh
-if [ -e "$1/state/disk-sweep.lock" ]; then
+# 디스크 정리는 --skip-active <AI 폴더> 로 부르므로 AI 폴더는 마지막 인자다(WP-2398).
+for last; do :; done
+if [ -e "$last/state/disk-sweep.lock" ]; then
   exec sleep ${secs}
 fi
 exit 0
@@ -1186,11 +1188,12 @@ tmuxTest('bootSweepsFinishedIssueWorktreesBeforePanes', async (t) => {
 
 test('sweepWorktreesRunsOncePerPod', (t) => {
   // 한 Pod 에 한 번만 — 서버에 닿지 못해 남긴 것은 칸의 work-loop(2-1)가 맡는다. 플러그인에 agent-sweep 이 없으면 경고만.
+  // 부팅 정리는 칸을 띄우기 전이라 인자가 AI 폴더 하나뿐이다(--skip-active 없음 — WP-2398). calls() 가 받은 인자 전체를 본다.
   const f = fixture(t);
   const fake = f.d('fake-scripts');
   mkdirSync(fake);
   exe(join(fake, 'agent-sweep'), `#!/bin/sh
-printf '%s\\n' "$1" >> "$FAKE_OUT/agent-sweep.log"
+printf '%s\\n' "$*" >> "$FAKE_OUT/agent-sweep.log"
 printf 'WP\\tremoved /x/WP-1\\n'
 `);
   mkdirSync(f.d('work', 'agents', 'kodi', 'state'), { recursive: true });
@@ -1770,7 +1773,7 @@ pct=\${pick##*:}
 printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/x 1000000 %s 0 %s%% /work\\n' "$used" "$pct"
 `);
   mkdirSync(f.d('fake-scripts'), { recursive: true });
-  exe(f.d('fake-scripts', 'agent-sweep'), `#!/bin/sh\necho agent-sweep >> "$FAKE_OUT/calls"\necho 지운 워크트리 없음\n${sweepBody}\n`);
+  exe(f.d('fake-scripts', 'agent-sweep'), `#!/bin/sh\necho agent-sweep >> "$FAKE_OUT/calls"\nprintf '%s\\n' "$*" >> "$FAKE_OUT/sweep-args"\necho 지운 워크트리 없음\n${sweepBody}\n`);
   exe(f.d('fake-scripts', 'browser-prune'), `#!/bin/sh\necho browser-prune >> "$FAKE_OUT/calls"\necho 브라우저 그대로\n${pruneBody}\n`);
   exe(f.d('fake-scripts', 'bg-job'), '#!/bin/sh\necho idle\n');
   mkdirSync(f.d('work', '.gradle'), { recursive: true });
@@ -1787,6 +1790,8 @@ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/x 10000
   const due = (tail = '') => callLib(f.env, dueScript(tail));
   const dueAsync = (tail) => callLibAsync(f.env, dueScript(tail));
   const calls = () => outFile(f, 'calls');
+  // 가짜 agent-sweep 이 받은 인자 전체(호출마다 한 줄) — 디스크 정리는 --skip-active 를 켠다(WP-2398).
+  const sweepArgs = () => outFile(f, 'sweep-args');
   const stampValue = () => (existsSync(stamp) ? Number(readFileSync(stamp, 'utf8').trim()) : null);
   const lock = join(aiDir, 'state', 'disk-sweep.lock');
   // 정리 서브셸이 쓴 로그(due.err) 내용.
@@ -1803,7 +1808,7 @@ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/x 10000
     waitDone();
     return { ...r, stderr: r.stderr + dueErr() };
   };
-  return { f, due, dueAsync, calls, stampValue, lock, dueErr, waitDone, waitStamp, release, dueAndWait };
+  return { f, due, dueAsync, calls, sweepArgs, stampValue, lock, dueErr, waitDone, waitStamp, release, dueAndWait };
 }
 
 /** 가짜 agent-sweep 이 go 파일이 생길 때까지 붙들려 있게 하는 sweepBody(out 폴더가 지워져도 빠져나온다) — 시험이 도는 중 상태를 확인한 뒤 go 를 쓴다. */
@@ -1821,6 +1826,14 @@ test('sweepDiskDueRunsAllStepsWhenStampOlderThanADay', (t) => {
   assert.ok(at.every((i) => i >= 0), r.stderr);
   assert.deepEqual([...at].sort((a, b) => a - b), at);
   assert.ok(x.stampValue() >= start, '도장이 새로 써지지 않았습니다');
+});
+
+test('sweepDiskPassesSkipActiveToAgentSweep', (t) => {
+  // 감독 회차의 디스크 정리는 칸이 도는 저장소의 워크트리를 건너뛴다(칸의 work-loop 2-1 이 정리) — agent-sweep 에 --skip-active 를 켠다(WP-2398).
+  const x = diskSweepFixture(t, { stampAge: 90000 });
+  const r = x.dueAndWait();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(x.sweepArgs(), `--skip-active ${x.f.d('work', 'agents', 'kodi')}\n`);
 });
 
 test('sweepDiskDueSkipsWithinADayBelowThreshold', (t) => {

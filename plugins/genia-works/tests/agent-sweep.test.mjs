@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -242,6 +242,135 @@ test('agent-sweep: 더는 소속이 아닌 프로젝트(이슈 조회 403·404)�
     assert.equal(existsSync(join(old, '.claude', 'worktrees', 'OLD-2')), true);
   } finally {
     srv.close();
+  }
+});
+
+// WP-2398 --skip-active — 칸(work-loop)이 쥔 저장소는 감독 회차의 정리가 건드리지 않는다. 「칸이 도는가」는 loop-lock status 가 가르므로
+// loop-lock 시험과 같이 가짜 ps 표(fake-ps)와 GW_PRUNE_PS_ONLY 로 살아 있는 실행기를 흉내 낸다.
+const ACTIVE_KEY = '300-Wed_Oct_14_09_00_00_2026';
+
+/** 가짜 ps 폴더를 PATH 앞에 둔 env 조각 — 표에는 살아 있는 실행기(pid 300) 한 줄만 있다. */
+function fakePs(f) {
+  const bin = join(f.root, 'bin');
+  mkdirSync(bin);
+  symlinkSync(join(here, 'fake-ps'), join(bin, 'ps'));
+  const table = join(f.root, 'ps-table');
+  writeFileSync(table, '300|1|Wed Oct 14 09:00:00 2026|node /opt/homebrew/bin/claude\n');
+  return { PATH: `${bin}:${process.env.PATH}`, FAKE_PS_TABLE: table, GW_PRUNE_PS_ONLY: '1' };
+}
+
+/** MAIN 의 loop.lock 에 쥔 세션의 키를 쓴다. */
+function holdLoopLock(main, key) {
+  mkdirSync(join(main, '.work-loop', 'state'), { recursive: true });
+  writeFileSync(join(main, '.work-loop', 'state', 'loop.lock'), key + '\n');
+}
+
+test('agent-sweep --skip-active: 살아 있는 칸이 쥔 저장소는 list 도 부르지 않고 건너뜀 한 줄만 낸다 (WP-2398)', async (t) => {
+  const f = fixture(t);
+  const wp = f.repo('WP');
+  f.worktree(wp, 'WP-1', 'fix/wp-1');
+  const ops = f.repo('OPS');
+  f.worktree(ops, 'OPS-7', 'fix/ops-7');
+  holdLoopLock(wp, ACTIVE_KEY);
+  const srv = await fakeServer({ 'WP-1': 'DONE', 'OPS-7': 'DONE' });
+  try {
+    const r = await runAsync(f, 'agent-sweep', ['--skip-active', f.aiDir], { GENIA_WORKS_API_URL: srv.url, ...fakePs(f) });
+    assert.equal(r.status, 0, r.stderr);
+    // WP 는 칸이 돌아 건너뛰고, 칸이 없는 OPS 는 지금처럼 지운다.
+    assert.deepEqual(lines(r.stdout), [
+      ['OPS', 'removed OPS-7'],
+      ['WP', 'skip 칸이 도는 저장소 — 건너뜀'],
+    ]);
+    assert.equal(existsSync(join(wp, '.claude', 'worktrees', 'WP-1')), true);
+    assert.equal(branchExists(wp, 'fix/wp-1'), true);
+    assert.deepEqual(srv.reqs.map((q) => q.url), ['/api/v1/projects/OPS/issues/7']); // WP 의 이슈는 묻지도 않았다
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep --skip-active: 칸이 없는(잠금 없음·죽은 pid) 저장소는 지금처럼 지운다 (WP-2398)', async (t) => {
+  const f = fixture(t);
+  const wp = f.repo('WP');
+  f.worktree(wp, 'WP-1', 'fix/wp-1');
+  const ops = f.repo('OPS');
+  f.worktree(ops, 'OPS-7', 'fix/ops-7');
+  holdLoopLock(ops, '999-Wed_Oct_14_09_00_00_2026'); // 죽은 pid — 넘겨받을 수 있는 잠금
+  const srv = await fakeServer({ 'WP-1': 'DONE', 'OPS-7': 'DONE' });
+  try {
+    const r = await runAsync(f, 'agent-sweep', ['--skip-active', f.aiDir], { GENIA_WORKS_API_URL: srv.url, ...fakePs(f) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [
+      ['OPS', 'removed OPS-7'],
+      ['WP', 'removed WP-1'],
+    ]);
+    assert.equal(existsSync(join(wp, '.claude', 'worktrees', 'WP-1')), false);
+    assert.equal(existsSync(join(ops, '.claude', 'worktrees', 'OPS-7')), false);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep: 옵션 없이는 칸이 쥔 저장소도 지금처럼 지운다 — 부팅 정리 그대로 (WP-2398)', async (t) => {
+  const f = fixture(t);
+  const wp = f.repo('WP');
+  f.worktree(wp, 'WP-1', 'fix/wp-1');
+  holdLoopLock(wp, ACTIVE_KEY);
+  const srv = await fakeServer({ 'WP-1': 'DONE' });
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url, ...fakePs(f) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['WP', 'removed WP-1']]);
+    assert.equal(existsSync(join(wp, '.claude', 'worktrees', 'WP-1')), false);
+  } finally {
+    srv.close();
+  }
+});
+
+/** 프로세스 pid 의 세션 키 "<pid>-<시작 시각>" — gw-lib 의 gw_proc_key 와 같은 모양(UTC·C 로캘, 공백·콜론은 _)이다. */
+function procKey(pid) {
+  const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { PATH: process.env.PATH, TZ: 'UTC0', LC_ALL: 'C' } });
+  assert.equal(r.status, 0, r.stderr);
+  return `${pid}-${r.stdout.trim().replace(/[ :]+/g, '_')}`;
+}
+
+test('agent-sweep: 한 저장소에서 remove 가 잠금 때문에 남기면 그 저장소의 나머지 이슈는 잠금을 다시 기다리지 않고 같은 줄로 남긴다 (WP-2398)', async (t) => {
+  const f = fixture(t);
+  const wp = f.repo('WP');
+  const w1 = f.worktree(wp, 'WP-1', 'fix/wp-1');
+  const w2 = f.worktree(wp, 'WP-2', 'fix/wp-2');
+  // 저장소 잠금(state/sweep.lock)을 살아 있는 주인(sleep)이 쥔다 — worktree-sweep remove 는 기다리다 못 잡고 남긴다.
+  const sleeper = spawn('sleep', ['60']);
+  t.after(() => sleeper.kill());
+  await new Promise((ok) => sleeper.once('spawn', ok));
+  mkdirSync(join(wp, '.work-loop', 'state', 'sweep.lock'), { recursive: true });
+  writeFileSync(join(wp, '.work-loop', 'state', 'sweep.lock', 'owner'), procKey(sleeper.pid) + '\n');
+  const srv = await fakeServer({ 'WP-1': 'DONE', 'WP-2': 'DONE' });
+  try {
+    // 기다림 한 번은 25 × 0.1초(2.5초 이상) — remove 를 둘 다 불렀다면 5초가 넘는다.
+    const t0 = Date.now();
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url, GW_SWEEP_LOCK_TRIES: '40' });
+    const elapsed = Date.now() - t0;
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [
+      ['WP', 'kept WP-1: 다른 정리가 도는 중'], // 경로는 lines() 가 마지막 폴더 이름으로 줄인다
+      ['WP', 'kept WP-2: 다른 정리가 도는 중'],
+    ]);
+    assert.equal(existsSync(w1), true);
+    assert.equal(existsSync(w2), true);
+    assert.ok(elapsed >= 3800 && elapsed < 7000, `잠금 기다림은 한 번만 — ${elapsed}ms`);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep: 알 수 없는 옵션·인자 수 오류는 사용법 + exit 2 (WP-2398)', async (t) => {
+  const f = fixture(t);
+  for (const args of [['--bogus', f.aiDir], ['--skip-active'], ['--skip-active', f.aiDir, 'x'], [f.aiDir, '--skip-active']]) {
+    const r = await runAsync(f, 'agent-sweep', args, { GENIA_WORKS_API_URL: DOWN });
+    assert.equal(r.status, 2, args.join(' '));
+    assert.match(r.stderr, /사용법: agent-sweep/);
+    assert.equal(r.stdout, '');
   }
 });
 

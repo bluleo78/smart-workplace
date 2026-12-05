@@ -343,11 +343,14 @@ sweep_disk() {
     rc=0
     # 단계마다 따로 시한을 둔다(GENIA_DISK_SWEEP_*_TIMEOUT) — 합이 전체 시한보다 넉넉히 작아,
     # 멈춘 한 단계가 전체 시한을 다 먹어 뒤 단계(pnpm·gradle)가 못 도는 것을 막는다.
-    run_logged_script "$GENIA_DISK_SWEEP_STEP_TIMEOUT" "$AI_DIR/state/disk-sweep.log" "디스크 정리: 워크트리 — " "$GW_SCRIPTS/agent-sweep" "$AI_DIR" || rc=$?
+    # --skip-active(WP-2398): 칸이 도는 저장소의 워크트리는 칸의 work-loop 2-1 이 정리하므로 감독 회차는 건드리지 않는다
+    # (칸이 쓰는 워크트리·브랜치와 겹치지 않게). 칸을 띄우기 전인 부팅 정리(sweep_worktrees)는 옵션 없이 전부 본다.
+    run_logged_script "$GENIA_DISK_SWEEP_STEP_TIMEOUT" "$AI_DIR/state/disk-sweep.log" "디스크 정리: 워크트리 — " "$GW_SCRIPTS/agent-sweep" --skip-active "$AI_DIR" || rc=$?
     if [ "$rc" -ge 128 ]; then
       log "경고: 디스크 정리: 워크트리 — agent-sweep 이 시한 안에 끝나지 않아 끊고 다음 단계로 갑니다($rc)"
     elif [ "$rc" != 0 ]; then
-      log "경고: 디스크 정리: 워크트리 — agent-sweep 실패($rc)"
+      # 종료 2 는 agent-sweep 의 사용법 오류다 — 옛 플러그인이 --skip-active 를 모를 때도 그렇게 끝나므로 힌트를 한 줄에 함께 남긴다.
+      log "경고: 디스크 정리: 워크트리 — agent-sweep 실패($rc) — 종료 2(사용법 오류)면 플러그인이 --skip-active 를 모르는 옛 버전일 수 있습니다"
     fi
   else
     log "경고: 디스크 정리: 워크트리 — agent-sweep 을 찾지 못해 건너뜀"
