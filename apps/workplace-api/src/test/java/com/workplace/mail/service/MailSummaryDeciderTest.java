@@ -50,7 +50,8 @@ class MailSummaryDeciderTest {
         "thread-1",
         false,
         "<m@x>",
-        false);
+        false,
+        null);
   }
 
   private static AnalysisContext common(

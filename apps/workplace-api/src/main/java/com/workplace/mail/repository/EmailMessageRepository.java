@@ -2583,6 +2583,7 @@ public class EmailMessageRepository {
             EMAIL_FOLDER.SERVER_SENT, // WP-2393: 보낸 메일 판정(폴더 이름과 함께)
             EMAIL_MESSAGE.MESSAGE_ID, // WP-2393: Message-ID 헤더 — 서버 사본 중복 판정용
             EMAIL_MESSAGE.TODO_EXTRACTED_AT, // WP-2393: 할 일 추출 표시 — 이미 뽑았으면 다시 부르지 않는다
+            EMAIL_MESSAGE.BCC_ADDRESSES, // WP-2393 리뷰 후속: 보낸 메일의 「나 말고 받는 사람」 판정에 숨은 참조도 넣는다
             effectiveCategoryField(), // WP-1341: ⑤ 규칙·개인 요약 생략이 읽는 유효 분류
             // WP-1346: 사내 발신 판정을 같은 조회에서 — 분석마다 판정용 트랜잭션을 따로 열지 않는다
             MailPeopleRepository.senderIsMemberField(EMAIL_MESSAGE.FROM_ADDRESS, requireTenantId())
@@ -2632,7 +2633,8 @@ public class EmailMessageRepository {
                         r.get(EMAIL_FOLDER.NAME),
                         Boolean.TRUE.equals(r.get(EMAIL_FOLDER.SERVER_SENT))),
                     r.get(EMAIL_MESSAGE.MESSAGE_ID),
-                    r.get(EMAIL_MESSAGE.TODO_EXTRACTED_AT) != null));
+                    r.get(EMAIL_MESSAGE.TODO_EXTRACTED_AT) != null,
+                    r.get(EMAIL_MESSAGE.BCC_ADDRESSES)));
   }
 
   /**
@@ -2724,7 +2726,25 @@ public class EmailMessageRepository {
 
   /** WP-2393 그 사용자의 백필 후보 메일 id — 최신 수신순, 최대 limit 건. */
   public List<Long> listTodoBackfillIds(long userId, OffsetDateTime since, int limit) {
-    return dsl.select(EMAIL_MESSAGE.ID)
+    return listTodoBackfillCandidates(userId, since, null, limit).stream()
+        .map(TodoBackfillCandidate::id)
+        .toList();
+  }
+
+  /**
+   * WP-2393 백필 후보 한 쪽(page) — 최신순(받은 시각·id 내림차순)으로, after 가 있으면 그 후보 뒤(더 오래된 쪽)부터 가져온다. 한 회차 안에서
+   * 건너뛴 후보(본문 대기·차단기 건너뜀 등)가 앞자리를 계속 차지해도 더 오래된 메일까지 넘어가게 하려는 키셋 페이지다(리뷰 후속).
+   *
+   * @param after 앞 쪽의 마지막 후보(처음이면 null)
+   */
+  public List<TodoBackfillCandidate> listTodoBackfillCandidates(
+      long userId, OffsetDateTime since, TodoBackfillCandidate after, int limit) {
+    Condition page =
+        after == null
+            ? DSL.noCondition()
+            : DSL.row(EMAIL_MESSAGE.RECEIVED_AT, EMAIL_MESSAGE.ID)
+                .lt(after.receivedAt(), after.id());
+    return dsl.select(EMAIL_MESSAGE.ID, EMAIL_MESSAGE.RECEIVED_AT)
         .from(EMAIL_MESSAGE)
         .join(EMAIL_ACCOUNT)
         .on(EMAIL_ACCOUNT.ID.eq(EMAIL_MESSAGE.ACCOUNT_ID))
@@ -2732,10 +2752,14 @@ public class EmailMessageRepository {
         .on(EMAIL_FOLDER.ID.eq(EMAIL_MESSAGE.FOLDER_ID))
         .where(EMAIL_ACCOUNT.USER_ID.eq(userId))
         .and(todoBackfillCandidate(since))
+        .and(page)
         .orderBy(EMAIL_MESSAGE.RECEIVED_AT.desc(), EMAIL_MESSAGE.ID.desc())
         .limit(limit)
-        .fetch(EMAIL_MESSAGE.ID);
+        .fetch(r -> new TodoBackfillCandidate(r.value1(), r.value2()));
   }
+
+  /** WP-2393 백필 후보 하나 — id 와 키셋 페이지 기준인 받은 시각(후보 조건이 since 이후라 null 이 아니다). */
+  public record TodoBackfillCandidate(long id, OffsetDateTime receivedAt) {}
 
   /**
    * WP-2393 현재 테넌트에서 since 이후 백필 후보가 하나라도 있는 사용자 id — since 는 호출부(스케줄러)가 최근 14일로 정한다. 오늘(KST) 호출 수가
@@ -2913,7 +2937,8 @@ public class EmailMessageRepository {
       String threadId,
       boolean sent,
       String messageIdHeader,
-      boolean todoExtracted) {}
+      boolean todoExtracted,
+      String bccAddresses) {}
 
   /** WP-149 ⑤ 규칙 입력 행. raw 가 null 이면 ④ 미분석(또는 배포 전 분류) — 재계산하지 않는다. */
   public record RuleRow(

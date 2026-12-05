@@ -256,6 +256,59 @@ class MailTodoBackfillServiceTest extends ExternalClientMockedTestBase {
     verify(mailClient, times(1)).analyzePersonal(any());
   }
 
+  /**
+   * WP-2393 리뷰 후속 — 최신 후보가 부르지 않고 넘어가도(모델과 무관한 예외) 더 오래된 메일까지 처리한다. 예전에는 maxCalls=1 이면 창이 2통이라 실패한
+   * 최신 두 통이 창을 다 차지해 오래된 메일에 닿지 못했다. 모델과 무관한 예외는 실패 수에 넣지 않는다. 쪽 넘김 조건은 저장소 테스트가 본다.
+   */
+  @Test
+  void skippedNewestCandidates_doNotBlockOlder() {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long older = readInbox(box);
+    MailAnalysisFixtures.receivedDaysAgo(dsl, older, 1);
+    long newest1 = readInbox(box);
+    long newest2 = readInbox(box);
+    when(mailClient.analyzePersonal(any()))
+        .thenThrow(new IllegalStateException("본문 적재 실패"))
+        .thenThrow(new IllegalStateException("본문 적재 실패"))
+        .thenReturn(new AnalyzePersonalResult(null, null, false, null, null, BOTH));
+
+    assertThat(service.backfillUserNow(box.userId(), clock, 1)).isEqualTo(1);
+
+    verify(mailClient, times(3)).analyzePersonal(any());
+    assertThat(extractedAt(older)).isNotNull();
+    assertThat(extractedAt(newest1)).isNull();
+    assertThat(extractedAt(newest2)).isNull();
+    assertThat(failures(newest1)).isZero(); // 일시 장애일 수 있는 예외는 쌓지 않는다
+    assertThat(usageRepo.callsOn(box.userId(), today(clock))).isEqualTo(1);
+  }
+
+  /**
+   * WP-2393 리뷰 후속 — 모델과 무관한 예외가 {@link MailTodoBackfillService#MAX_ERRORS_IN_ROW}번 잇달아 나면 장애로 보고
+   * 회차를 끝낸다.
+   */
+  @Test
+  void errorsInRow_stopUserRound() {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long older = readInbox(box);
+    MailAnalysisFixtures.receivedDaysAgo(dsl, older, 1);
+    for (int i = 0; i < MailTodoBackfillService.MAX_ERRORS_IN_ROW; i++) {
+      readInbox(box);
+    }
+    when(mailClient.analyzePersonal(any())).thenThrow(new IllegalStateException("본문 적재 실패"));
+
+    assertThat(service.backfillUserNow(box.userId(), clock, 1)).isZero();
+
+    verify(mailClient, times(MailTodoBackfillService.MAX_ERRORS_IN_ROW)).analyzePersonal(any());
+    assertThat(extractedAt(older)).isNull();
+  }
+
+  private int failures(long id) {
+    return dsl.select(EMAIL_MESSAGE.TODO_EXTRACT_FAILURES)
+        .from(EMAIL_MESSAGE)
+        .where(EMAIL_MESSAGE.ID.eq(id))
+        .fetchOne(EMAIL_MESSAGE.TODO_EXTRACT_FAILURES);
+  }
+
   /** 차단기 상태를 새로 둔 서비스 — 실패한 메일의 건너뜀 시간이 지난 다음 회차를 흉내 낸다. */
   private MailTodoBackfillService freshService() {
     return new MailTodoBackfillService(
