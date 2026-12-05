@@ -13,6 +13,7 @@ export const mailTodoKeys = {
   all: ['mailTodos'] as const,
   list: (s: MailTodoStatus) => ['mailTodos', 'list', s] as const,
   dismiss: ['mailTodos', 'dismiss'] as const,
+  accept: ['mailTodos', 'accept'] as const,
 };
 
 /**
@@ -37,6 +38,7 @@ export function isStaleMailTodoError(e: unknown): boolean {
 export function useAcceptMailTodo() {
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: mailTodoKeys.accept,
     mutationFn: ({ id, body }: { id: number; body: MailTodoAcceptRequest }) => acceptMailTodo(id, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: mailTodoKeys.all });
@@ -65,6 +67,16 @@ export function useDismissMailTodo() {
       if (isStaleMailTodoError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
     },
   });
+}
+
+export function useAcceptingMailTodoIds(): ReadonlySet<number> {
+  // 「담기」를 보내는 중인 제안 id 집합(WP-2392 리뷰 후속) — 요청 중 대화상자를 닫고 같은 제안을 다시 열면 새 폼의 훅은 처음 상태라, 앞 요청이
+  // 도는 것을 모르고 다시 담아 409 토스트가 성공 토스트 뒤에 붙었다. 대화상자 밖(뮤테이션 캐시)에서 읽어 다시 연 폼도 진행 중으로 보이게 한다.
+  const ids = useMutationState({
+    filters: { mutationKey: mailTodoKeys.accept, status: 'pending' },
+    select: (m) => (m.state.variables as { id: number }).id,
+  });
+  return new Set(ids);
 }
 
 /**

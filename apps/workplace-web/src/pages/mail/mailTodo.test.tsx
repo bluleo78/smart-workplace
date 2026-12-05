@@ -1,4 +1,4 @@
-// 메일 할 일 제안 화면(WP-2392) — 담기 대화상자, 묶음·카드 셀·같은 메일 건수·마감 배지, 「할 일 아님」, 빈 상태, 「담은 할 일」 탭, 조회 실패.
+// 메일 할 일 제안 화면(WP-2392) — 담기 대화상자(멤버 프로젝트만·앞 요청이 새 대화상자를 닫지 않음 — 리뷰 후속), 묶음·카드 셀·같은 메일 건수·마감 배지, 「할 일 아님」, 빈 상태, 「담은 할 일」 탭, 조회 실패.
 // 사이드바·라우팅은 Task 5 의 e2e 가 본다. 여기서는 MailTodoPage 만 renderScreen 으로 띄운다.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
@@ -181,9 +181,11 @@ test('목록 조회 500 — 오류 상태와 다시 시도', async () => {
 
 // ---- 담기 대화상자 ----
 
-/** 프로젝트 목록 응답 — 대화상자는 key·name 만 쓴다. */
-function projectsPage(keys: string[]): PageResponse<ProjectResponse> {
-  const content = keys.map((key, i) => ({ id: i + 1, key, name: `${key} 팀` }) as ProjectResponse)
+/** 프로젝트 목록 응답 — 대화상자는 key·name·viewerRole 만 쓴다. nonMember 키는 viewerRole null(ADMIN 이라 목록에만 보이는 비멤버 프로젝트). */
+function projectsPage(keys: string[], nonMember: string[] = []): PageResponse<ProjectResponse> {
+  const content = keys.map(
+    (key, i) => ({ id: i + 1, key, name: `${key} 팀`, viewerRole: nonMember.includes(key) ? null : 'MEMBER' }) as ProjectResponse,
+  )
   return { content, page: 0, size: 100, totalElements: content.length, totalPages: 1 }
 }
 
@@ -339,4 +341,100 @@ test('담기 — 프로젝트 목록 조회 실패 시 안내와 다시 시도',
   await user.click(within(dialog).getByRole('button', { name: '다시 시도' }))
   await waitFor(() => expect(within(dialog).getByTestId('mail-todo-accept-project')).toHaveTextContent('SALES 팀 (SALES)'))
   expect(within(dialog).queryByTestId('mail-todo-accept-projects-error')).not.toBeInTheDocument()
+})
+
+test('담기 — 내가 멤버가 아닌 프로젝트(ADMIN 에게만 보이는)는 프로젝트 목록에 없다', async () => {
+  const { user } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json({ ...list([todo({ id: 1 })]), defaultProjectKey: 'ADM' })),
+      http.get(`${API}/projects`, () => HttpResponse.json(projectsPage(['ADM', 'SALES', 'OPS'], ['ADM']))),
+    ],
+  })
+  const dialog = await openAccept(user)
+  // 기본 프로젝트가 비멤버면 고르지 않고 첫 멤버 프로젝트가 선택된다.
+  await waitFor(() => expect(within(dialog).getByTestId('mail-todo-accept-project')).toHaveTextContent('SALES 팀 (SALES)'))
+  await user.click(within(dialog).getByTestId('mail-todo-accept-project'))
+  expect(await screen.findByRole('option', { name: 'OPS 팀 (OPS)' })).toBeInTheDocument()
+  expect(screen.queryByRole('option', { name: 'ADM 팀 (ADM)' })).not.toBeInTheDocument()
+})
+
+test('담기 요청 중 취소하고 다른 제안을 열면, 앞 요청이 끝나도 새 대화상자는 열린 채다', async () => {
+  let releaseFirst: () => void = () => {}
+  const firstGate = new Promise<void>((r) => { releaseFirst = r })
+  const { user } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json(list([todo({ id: 1 }), todo({ id: 2, title: '계약서 검토', messageId: 12 })]))),
+      http.get(`${API}/projects`, () => HttpResponse.json(projectsPage(['SALES']))),
+      http.post(`${API}/mail/todo-suggestions/:id/accept`, async () => {
+        await firstGate
+        return HttpResponse.json({ issueKey: 'SALES-9' })
+      }),
+    ],
+  })
+  const first = await openAccept(user)
+  await waitFor(() => expect(within(first).getByTestId('mail-todo-accept-submit')).toBeEnabled())
+  await user.click(within(first).getByTestId('mail-todo-accept-submit'))
+  await waitFor(() => expect(within(first).getByTestId('mail-todo-accept-submit')).toHaveTextContent('담는 중…'))
+  await user.click(within(first).getByRole('button', { name: '취소' }))
+  await waitFor(() => expect(screen.queryByTestId('mail-todo-accept-dialog')).not.toBeInTheDocument())
+
+  await user.click(screen.getByTestId('mail-todo-accept-2'))
+  const second = await screen.findByTestId('mail-todo-accept-dialog')
+  expect(within(second).getByTestId('mail-todo-accept-title')).toHaveValue('계약서 검토')
+  releaseFirst()
+  expect(await screen.findByText('SALES-9 에 담았어요')).toBeInTheDocument()
+  // 앞 제안(1)의 요청이 끝났어도 지금 열린 제안(2)의 대화상자는 닫히지 않는다.
+  expect(screen.getByTestId('mail-todo-accept-dialog')).toBeInTheDocument()
+  expect(screen.getByTestId('mail-todo-accept-title')).toHaveValue('계약서 검토')
+})
+
+test('담기 요청 중 취소하고 같은 제안을 다시 열면 담기는 「담는 중…」으로 막혀 있다', async () => {
+  let releaseFirst: () => void = () => {}
+  const firstGate = new Promise<void>((r) => { releaseFirst = r })
+  let calls = 0
+  const { user } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json(list([todo({ id: 1 })]))),
+      http.get(`${API}/projects`, () => HttpResponse.json(projectsPage(['SALES']))),
+      http.post(`${API}/mail/todo-suggestions/:id/accept`, async () => {
+        calls += 1
+        await firstGate
+        return HttpResponse.json({ issueKey: 'SALES-9' })
+      }),
+    ],
+  })
+  const first = await openAccept(user)
+  await waitFor(() => expect(within(first).getByTestId('mail-todo-accept-submit')).toBeEnabled())
+  await user.click(within(first).getByTestId('mail-todo-accept-submit'))
+  await user.click(within(first).getByRole('button', { name: '취소' }))
+  await waitFor(() => expect(screen.queryByTestId('mail-todo-accept-dialog')).not.toBeInTheDocument())
+  const again = await openAccept(user)
+  const submit = within(again).getByTestId('mail-todo-accept-submit')
+  expect(submit).toBeDisabled()
+  expect(submit).toHaveTextContent('담는 중…')
+  releaseFirst()
+  expect(await screen.findByText('SALES-9 에 담았어요')).toBeInTheDocument()
+  expect(calls).toBe(1)
+})
+
+test('담기 — viewerRole 이 없는 옛 응답은 viewerIsMember 로 거른다', async () => {
+  const content = [
+    { id: 1, key: 'ADM', name: 'ADM 팀', viewerIsMember: false },
+    { id: 2, key: 'SALES', name: 'SALES 팀', viewerIsMember: true },
+  ] as ProjectResponse[]
+  const { user } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json({ ...list([todo({ id: 1 })]), defaultProjectKey: 'ADM' })),
+      http.get(`${API}/projects`, () => HttpResponse.json({ content, page: 0, size: 100, totalElements: 2, totalPages: 1 })),
+    ],
+  })
+  const dialog = await openAccept(user)
+  await waitFor(() => expect(within(dialog).getByTestId('mail-todo-accept-project')).toHaveTextContent('SALES 팀 (SALES)'))
+  await user.click(within(dialog).getByTestId('mail-todo-accept-project'))
+  expect(await screen.findByRole('option', { name: 'SALES 팀 (SALES)' })).toBeInTheDocument()
+  expect(screen.queryByRole('option', { name: 'ADM 팀 (ADM)' })).not.toBeInTheDocument()
 })
