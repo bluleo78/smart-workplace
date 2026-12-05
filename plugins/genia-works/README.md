@@ -165,6 +165,7 @@ GENIA_WORKS_AS=<AI 이름> GENIA_WORKS_UNATTENDED=1 claude --permission-mode byp
 - 담당자 없는 하위 이슈가 있으면 맡을지 먼저 묻고, 맡은 하위를 하나씩 처리합니다. 하위가 모두 검토 대기가 되면 부모를 검토 대기로 올립니다.
 - 멈추게 하려면 그 이슈의 이슈 챗에 멈추라고(또는 그만두라고) 남깁니다. AI 가 다음 확인 때 읽고 작업을 「일시 중지」로 바꿉니다. work-loop 는 작업을 끝냄(취소·반려·실패)으로 닫지 않습니다 — 할 수 없거나 실패한 일은 「차단됨」으로 이유와 함께 남깁니다.
 - 이슈의 워크트리·로컬 브랜치·작업 메모는 머지 뒤에도 남겨 두었다가(배포 뒤 추가 요청에 이어 하게), 이슈가 완료(DONE)·취소(CANCELED)가 되면 다음 확인 때 지웁니다(`scripts/worktree-sweep` — 원격 브랜치는 남깁니다). 기차(통합 브랜치)의 워크트리는 머지되면 바로 지웁니다. 백그라운드 작업이 돌고 있으면 끝날 때까지 기다리고(끄지 않습니다), 올리지 않은 커밋·커밋 안 한 변경·잠금이 있으면 지우지 않고 이유를 이슈 챗에 남깁니다(같은 이유는 한 번만).
+- 백그라운드 작업(`scripts/bg-job start`)의 명령은 테스트 잠금 `scripts/gw-test-lock` 아래서 돕니다. 같은 AI 폴더(`GENIA_WORKS_AGENT_DIR`)의 무거운 테스트·게이트가 겹쳐 돌지 않고 줄을 서며, 기다리는 동안에도 상태는 `running` 이고 로그에 대기 줄이 남습니다. AI 폴더가 없으면 저장소(git common dir)별, git 밖이면 `$HOME/.genia-works-test-gate.lock` 을 씁니다. `flock` 이 없으면(macOS 기본) perl 로 잡습니다 (WP-2414).
 - start-agent 로 띄운 칸은 확인할 때마다 저장소 폴더를 origin 의 최신으로 앞당깁니다(`scripts/agent-project sync`). 그래서 main 에 넣은 `.work-loop/project.md`(역할·검증 방법)가 다시 띄우지 않아도 돌고 있는 AI 에게 닿습니다. 저장소 폴더에 바뀐 파일이 있거나 origin 과 갈라졌으면 건드리지 않습니다.
 - Works 가 띄운 AI 는 Pod 가 뜰 때 모든 저장소(칸이 없는 프로젝트 포함)의 끝난 이슈 워크트리를 서버의 이슈 상태로 정리하고(`scripts/agent-sweep`), 안 쓰는 Playwright 브라우저를 지웁니다. start-agent 는 띄울 때 이 컴퓨터의 Playwright 브라우저 폴더에서 깨진 설치 기록·옛 표시를 치웁니다(`scripts/browser-prune --host`) (WP-1683).
 - 다시 하게 하려면 그 이슈의 이슈 챗에 다시 해 달라고 남깁니다. 다음 확인 때 읽고 이어 합니다. 차단됨·답변 필요 이슈도 이슈 챗에 글을 남기면 다음 확인 때 읽고 이어 합니다.

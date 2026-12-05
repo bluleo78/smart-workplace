@@ -118,7 +118,7 @@ work-loop 는 아래 명령을 기다리지 않고 이슈 워크트리에서 백
 
 - **push 게이트 미리 돌리기(9번 — 검토자가 없을 때만, WP-2003 뒤 이 저장소에서는 쓰지 않는다)**: 커밋한 상태에서 `pnpm test:full` 을 띄운다. 통과하면 그 트리가 기록돼 뒤의 `git push` 가 회귀를 다시 돌지 않는다. 지금 HEAD 트리가 이미 기록돼 있는지는 워크트리에서 `sh -c '. scripts/husky/noncode.sh && . scripts/husky/gate-scope.sh && . scripts/husky/verified-trees.sh && is_verified_head'` 로 본다(성공이면 기록됨 — 다시 돌리지 않는다. HEAD 에 필요한 범위를 origin/main 기준으로 구해 pre-push 와 같게 판정한다). 기차는 기차 워크트리에서 이렇게 돌린다(위 「기차」).
 - 한 번에 `test:full` 하나만 돈다(전역 락). 다른 이슈의 게이트를 띄우면 락을 기다리느라 그만큼 늦게 끝난다.
-- 무거운 테스트(api `./gradlew test`·web vitest 전체·E2E)를 게이트 밖에서 직접 돌릴 때는 `scripts/husky/run-locked.sh <명령>` 로 감싸고 `-PtestForks` 를 2 넘게 주지 않는다 — AI Pod 에서는 이 락이 저장소를 넘어 하나라 다른 저장소 게이트와 겹치지 않는다(WP-1811). 게이트(`pnpm test:full`·커밋·push)는 스스로 이 락을 잡으므로 감쌀 필요가 없다(감싸도 안쪽은 다시 잡지 않아 멈추지 않는다).
+- 무거운 테스트(api `./gradlew test`·web vitest 전체·E2E)를 게이트 밖에서 직접 돌릴 때는 `scripts/husky/run-locked.sh <명령>` 로 감싸고 `-PtestForks` 를 2 넘게 주지 않는다 — AI 폴더(`GENIA_WORKS_AGENT_DIR`)가 있으면 Pod 안팎 구분 없이 이 락이 저장소를 넘어 하나라 다른 저장소 게이트·플러그인 bg-job(`gw-test-lock`)과 겹치지 않는다(WP-1811·WP-2414). 게이트(`pnpm test:full`·커밋·push)는 스스로 이 락을 잡으므로 감쌀 필요가 없다(감싸도 안쪽은 다시 잡지 않아 멈추지 않는다).
 
 ## 4. 격리 라이브 스택 (`process-issue.md` 8·10번)
 

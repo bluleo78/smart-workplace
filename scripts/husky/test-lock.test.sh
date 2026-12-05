@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
-# 테스트 게이트 락 경로·run-locked.sh 검증 (WP-1811) — AI Pod 에서는 락이 저장소를 넘어 AI 폴더 하나이고,
-# Pod 가 아니면 저장소별(git common dir) 그대로임을, run-locked.sh 가 종료 코드·인자를 보존함을 단언한다.
-# 이 테스트는 환경변수를 케이스마다 명시해(env -u / env VAR=) 돌리는 곳이 Pod 인지에 기대지 않고, 물려받은 재진입 표시(TEST_GATE_LOCK_HELD)는 맨 앞에서 지운다.
+# 테스트 게이트 락 경로·run-locked.sh 검증 (WP-1811) — AI 폴더(GENIA_WORKS_AGENT_DIR)가 있으면 락이 저장소를 넘어 AI 폴더 하나이고,
+# AI 폴더가 없으면 저장소별(git common dir) 그대로임을, run-locked.sh 가 종료 코드·인자를 보존함을 단언한다.
+# 이 테스트는 환경변수를 케이스마다 명시해(env -u / env VAR=) 돌리는 곳의 환경에 기대지 않고, 물려받은 재진입 표시(TEST_GATE_LOCK_HELD)는 맨 앞에서 지운다.
 #
 # 사용: 리포지토리 루트에서 `sh scripts/husky/test-lock.test.sh`
 
@@ -24,7 +24,7 @@ lock_path() {
 }
 
 check "Pod 면 AI 폴더" "$(lock_path GENIA_WORKS_AGENT_DIR="$TMP/ai" KUBERNETES_SERVICE_HOST=10.0.0.1)" "$TMP/ai/.test-gate.lock"
-check "AGENT_DIR 만 있으면 저장소별" "$(lock_path -u KUBERNETES_SERVICE_HOST GENIA_WORKS_AGENT_DIR="$TMP/ai")" "workplace-test-gate.lock" "$TMP/ai"
+check "AGENT_DIR 만 있어도 AI 폴더" "$(lock_path -u KUBERNETES_SERVICE_HOST GENIA_WORKS_AGENT_DIR="$TMP/ai")" "$TMP/ai/.test-gate.lock"
 check "K8S 변수만 있으면 저장소별" "$(lock_path -u GENIA_WORKS_AGENT_DIR KUBERNETES_SERVICE_HOST=10.0.0.1)" "workplace-test-gate.lock" "$TMP/ai"
 check "둘 다 없으면 저장소별" "$(lock_path -u GENIA_WORKS_AGENT_DIR -u KUBERNETES_SERVICE_HOST)" "workplace-test-gate.lock" "$TMP/ai"
 
@@ -39,9 +39,9 @@ check "run-locked 종료 코드 보존" "$code" "종료코드7"
 out=$(env GENIA_WORKS_AGENT_DIR="$TMP/ai" KUBERNETES_SERVICE_HOST=10.0.0.1 sh "$HOOKS/run-locked.sh" printf '%s|' 'a b' c)
 check "run-locked 인자 보존" "$out" "a b|c|"
 
-# Pod 환경에서 잡은 락 파일이 AI 폴더에 생긴다
+# AI 폴더 환경에서 잡은 락 파일이 AI 폴더에 생긴다
 if [ -f "$TMP/ai/.test-gate.lock" ]; then lockfile=있음; else lockfile=없음; fi
-check "Pod 락 파일이 AI 폴더에 생김" "$lockfile" "있음"
+check "AI 폴더 락 파일이 AI 폴더에 생김" "$lockfile" "있음"
 
 # 감싼 명령 안에서 다시 run-locked 를 불러도 멈추지 않는다(같은 락 재진입, WP-1811) — 멈추면 timeout 이 끊는다
 # macOS 기본에는 timeout 이 없어 있을 때만 쓴다.
@@ -75,6 +75,10 @@ fi
 # 경로 표시도 함께 실린다(WP-1811 리뷰 후속).
 out=$(env GENIA_WORKS_AGENT_DIR="$TMP/ai" KUBERNETES_SERVICE_HOST=10.0.0.1 sh "$HOOKS/run-locked.sh" sh -c 'echo "held=$TEST_GATE_LOCK_HELD path=$TEST_GATE_LOCK_HELD_PATH"')
 check "물려주는 표시는 1 과 경로" "$out" "held=1 path=$(cd -P "$TMP/ai" && pwd -P)/.test-gate.lock"
+
+# AI 폴더가 아직 없어도 게이트가 실패하지 않는다 — 잠금 폴더를 만들고 잡는다(WP-2414).
+out=$(env -u KUBERNETES_SERVICE_HOST GENIA_WORKS_AGENT_DIR="$TMP/new-ai" sh "$HOOKS/run-locked.sh" echo 새폴더실행 2>&1) || true
+check "AI 폴더가 없어도 만들고 실행" "$out" "새폴더실행"
 
 # 인자 없으면 사용법 + 종료 2
 rc=0
