@@ -83,6 +83,20 @@ class WorkflowRunWriter {
   }
 
   /**
+   * 이벤트가 그 방문의 담당 변경 중 「이슈 담당에서 뺀 AI 의 자동 제거」({@link #REASON_ISSUE_ASSIGNEE_REMOVED})인지(WP-2407).
+   */
+  static boolean isIssueAssigneeRemoval(ObjectMapper objectMapper, RunEventRow ev, long visitId) {
+    if (!NODE_ASSIGNEES_CHANGED.equals(ev.type())) {
+      return false;
+    }
+    Long visit = visitIdOf(objectMapper, ev);
+    return visit != null
+        && visit == visitId
+        && REASON_ISSUE_ASSIGNEE_REMOVED.equals(
+            objectMapper.readTree(ev.payloadJson()).path("reason").asString(null));
+  }
+
+  /**
    * 반응 없음으로 멈춘 방문의 담당 AI 가 보고·이동해 서버가 멈춤을 스스로 풂(WP-2347) — payload
    * node·nodeRunId·reason·via(REPORT|MOVE), 행위자는 그 AI. 쓰는 곳은 {@link WorkflowAgentWorkBridge}.
    */

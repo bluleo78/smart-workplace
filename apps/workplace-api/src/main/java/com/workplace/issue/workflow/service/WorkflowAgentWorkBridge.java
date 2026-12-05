@@ -630,6 +630,22 @@ public class WorkflowAgentWorkBridge {
     return unresponsive && !agentsOf(List.of(agentId)).isEmpty();
   }
 
+  /** 반응 없음 판정이 건너뛰는 뒤따르는 담당 제거 이벤트의 상한(WP-2407) — 노드 담당이 이만큼보다 많이 연달아 빠지는 일은 없다. */
+  private static final int MAX_TRAILING_REMOVALS = 8;
+
+  /**
+   * 최신순 이벤트 목록 맨 앞에서부터 이어지는, 이 방문의 「이슈 담당 제거로 노드 담당에서 자동으로 빠짐」 이벤트 수(WP-2407). 그 쓰기는 상태·노드를 건드리지 않고
+   * revision 만 올려서, 반응 없음 자동 재개 판정이 revision 창과 마지막 이벤트를 볼 때 건너뛰어야 한다.
+   */
+  private int trailingRemovals(List<RunEventRow> latestFirst, long visitId) {
+    int n = 0;
+    while (n < latestFirst.size()
+        && WorkflowRunWriter.isIssueAssigneeRemoval(objectMapper, latestFirst.get(n), visitId)) {
+      n++;
+    }
+    return n;
+  }
+
   /**
    * 이동 요청이 반응 없음 자동 재개와 얽히는지 보고 이어 갈 revision 을 돌려준다(WP-2347) — 요청을 그대로 두면 되는 경우 null(이동 판정이 지금처럼
    * 판단한다). 부르는 쪽(WorkflowRunService.move)이 이슈 행을 잠근 뒤, 실행이 SUSPENDED 이거나 RUNNING 이면서 요청 revision 이
@@ -661,16 +677,26 @@ public class WorkflowAgentWorkBridge {
     long visitId = at.visit().id();
     if (suspended) {
       boolean current = expectedRevision == run.revision();
+      boolean afterRemovals = false;
       boolean preSuspend = false;
-      if (expectedRevision == run.revision() - 1) {
-        preSuspend =
-            runRepository.findLatestEvents(run.id(), 1).stream()
-                .findFirst()
-                .filter(e -> WorkflowRunWriter.NODE_UNRESPONSIVE.equals(e.type()))
-                .map(e -> Objects.equals(WorkflowRunWriter.visitIdOf(objectMapper, e), visitId))
-                .orElse(false);
+      if (!current && expectedRevision >= run.revision() - 1 - MAX_TRAILING_REMOVALS) {
+        // WP-2407: 멈춘 뒤 이슈 담당에서 공동 담당이 빠져 revision 이 올랐으면(뒤따르는 제거 이벤트 skipped 개) 일하던 AI 가 든 값은 그만큼
+        // 낡아 있다 — 제거 이벤트를 건너뛰고 원래 규칙(멈춘 뒤 값 R, 멈추기 전 값 R-1)으로 본다.
+        List<RunEventRow> latest =
+            runRepository.findLatestEvents(run.id(), MAX_TRAILING_REMOVALS + 1);
+        int skipped = trailingRemovals(latest, visitId);
+        afterRemovals = skipped > 0 && expectedRevision == run.revision() - skipped;
+        if (expectedRevision == run.revision() - skipped - 1) {
+          preSuspend =
+              latest.stream()
+                  .skip(skipped)
+                  .findFirst()
+                  .filter(e -> WorkflowRunWriter.NODE_UNRESPONSIVE.equals(e.type()))
+                  .map(e -> Objects.equals(WorkflowRunWriter.visitIdOf(objectMapper, e), visitId))
+                  .orElse(false);
+        }
       }
-      if (!current && !preSuspend) {
+      if (!current && !afterRemovals && !preSuspend) {
         return null;
       }
       Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
@@ -679,10 +705,18 @@ public class WorkflowAgentWorkBridge {
       }
       return run.revision() + 1;
     }
-    if (expectedRevision != run.revision() - 1 && expectedRevision != run.revision() - 2) {
+    // WP-2407: 재개 뒤 이슈 담당에서 공동 담당이 빠져 revision 이 올랐으면(제거 이벤트 skipped 개) 허용 창을 그만큼 넓히고, 제거 이벤트는 건너뛰고
+    // 마지막 두 이벤트를 본다 — 제거는 노드 담당만 바꾸는 쓰기라 일하던 AI 의 낡은 revision 을 받는 판정을 깨뜨리면 안 된다.
+    if (expectedRevision < run.revision() - 2 - MAX_TRAILING_REMOVALS) {
       return null;
     }
-    List<RunEventRow> last = runRepository.findLatestEvents(run.id(), 2);
+    List<RunEventRow> latest = runRepository.findLatestEvents(run.id(), MAX_TRAILING_REMOVALS + 2);
+    int skipped = trailingRemovals(latest, visitId);
+    if (expectedRevision != run.revision() - 1 - skipped
+        && expectedRevision != run.revision() - 2 - skipped) {
+      return null;
+    }
+    List<RunEventRow> last = latest.subList(skipped, Math.min(latest.size(), skipped + 2));
     if (last.size() != 2
         || !WorkflowRunWriter.NODE_RESUMED.equals(last.get(0).type())
         || !WorkflowRunWriter.NODE_UNRESPONSIVE.equals(last.get(1).type())) {
