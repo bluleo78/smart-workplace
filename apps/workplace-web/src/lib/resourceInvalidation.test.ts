@@ -250,6 +250,12 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
     );
   });
 
+  // 리뷰 후속(WP-2318) — projectKey 도 scope 도 없으면 ['savedViews', undefined] 를 만들지 않고 고정 뷰만 다시 읽는다.
+  it('saved-view(projectKey·scope 없음) → pinnedViews 만', () => {
+    const keys = invalidationTargets({ resource: 'saved-view', op: 'updated' }).map((t) => t.queryKey);
+    expect(keys).toEqual([['pinnedViews']]);
+  });
+
   it('project deleted → projects, pinnedViews, me-issues', () => {
     expect(keysOf('project', 'deleted')).toEqual(
       expect.arrayContaining([['projects'], ['pinnedViews'], ['me-issues'], ['ai-tasks']]),

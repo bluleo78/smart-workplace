@@ -76,4 +76,22 @@ class SavedViewQueriesTest {
     assertThat(SavedViewQueries.emptiesStatusFilter("boardTab=12", 12)).isFalse();
     assertThat(SavedViewQueries.emptiesStatusFilter("statusId=13", 12)).isFalse();
   }
+
+  @Test
+  void projectKeys_decodesNameAndValue() {
+    // 인코딩된 이름(proj%65ct)·값(%2C, 퍼센트 인코딩 키)도 브라우저처럼 project 로 읽는다 — 공유 뷰 노출 판정이 우회되지 않게(WP-2318 리뷰
+    // 후속)
+    assertThat(SavedViewQueries.projectKeys("proj%65ct=SECRET")).containsExactly("SECRET");
+    assertThat(SavedViewQueries.projectKeys("project=cla%2Csec%2cCLA"))
+        .containsExactly("CLA", "SEC");
+    assertThat(SavedViewQueries.projectKeys("project=%43LA")).containsExactly("CLA");
+    // 깨진 인코딩은 원문 그대로 비교한다
+    assertThat(SavedViewQueries.projectKeys("project=A%ZZ")).containsExactly("A%ZZ");
+    // 깨진 이스케이프만 글자 그대로 두고 나머지는 브라우저처럼 푼다 — 판정이 클라이언트가 실제로 거르는 키와 같게
+    assertThat(SavedViewQueries.projectKeys("project=%ZZ%2CSECRET"))
+        .containsExactly("%ZZ", "SECRET");
+    assertThat(SavedViewQueries.projectKeys("project=%53ECRET%ZZ")).containsExactly("SECRET%ZZ");
+    assertThat(SavedViewQueries.projectKeys("project=SEC%2")).containsExactly("SEC%2");
+    assertThat(SavedViewQueries.projectKeys("projects=A&q=1")).isEmpty();
+  }
 }

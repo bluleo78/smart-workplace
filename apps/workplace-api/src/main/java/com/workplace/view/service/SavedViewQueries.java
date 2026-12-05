@@ -1,5 +1,7 @@
 package com.workplace.view.service;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -105,13 +107,44 @@ public final class SavedViewQueries {
     var keys = new LinkedHashSet<String>();
     if (query == null || query.isEmpty()) return List.of();
     for (String part : query.split("&", -1)) {
-      if (!"project".equals(keyOf(part))) continue;
-      for (String token : SEPARATOR.split(valueOf(part))) {
+      // 이름·값을 디코드해 비교한다 — 브라우저는 proj%65ct=SECRET 도 project 로 읽으므로, 원문 비교면 조건 없는 뷰로 보여 테넌트 전체에
+      // 노출된다(WP-2318 리뷰 후속).
+      if (!"project".equals(decode(keyOf(part)))) continue;
+      for (String token : decode(valueOf(part)).split(",")) {
         String key = token.strip().toUpperCase(Locale.ROOT);
         if (!key.isEmpty()) keys.add(key);
       }
     }
     return List.copyOf(keys);
+  }
+
+  /**
+   * 쿼리 조각을 URLSearchParams 와 같은 규칙으로 디코드한다 — 「+」는 공백, 올바른 %XX 는 바이트로, 깨진 % 는 글자 그대로 두고 UTF-8 로 읽는다.
+   * URLDecoder 는 깨진 이스케이프 하나에 전체를 거부해, 브라우저가 읽는 키(project=%ZZ%2CSECRET → SECRET)와 판정이 갈라진다.
+   */
+  static String decode(String raw) {
+    // 대부분의 쿼리 조각은 이스케이프가 없다 — 그대로 돌려준다.
+    if (raw.indexOf('%') < 0 && raw.indexOf('+') < 0) return raw;
+    var out = new ByteArrayOutputStream(raw.length());
+    for (int i = 0; i < raw.length(); i++) {
+      char c = raw.charAt(i);
+      int hi = c == '%' && i + 2 < raw.length() ? hex(raw.charAt(i + 1)) : -1;
+      int lo = hi >= 0 ? hex(raw.charAt(i + 2)) : -1;
+      if (c == '+') {
+        out.write(' ');
+      } else if (lo >= 0) {
+        out.write(hi * 16 + lo);
+        i += 2;
+      } else {
+        out.writeBytes(String.valueOf(c).getBytes(StandardCharsets.UTF_8));
+      }
+    }
+    return out.toString(StandardCharsets.UTF_8);
+  }
+
+  /** 16진 글자 값(아니면 -1). */
+  private static int hex(char c) {
+    return Character.digit(c, 16);
   }
 
   /** "k=v" 의 k(= 가 없으면 전체). */

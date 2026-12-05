@@ -360,6 +360,16 @@ describe('모든 이슈 저장 뷰', () => {
     expect(screen.getByTestId('all-issues-hidden-projects')).toHaveTextContent('ZZZ')
   })
 
+  // 리뷰 후속(WP-2318) — 프로젝트 칩을 바꾸면 그 선택이 프로젝트 조건 전체다. 숨긴 키를 다시 붙이면 CLA 를 지울 때 project=ZZZ 가 남아 빈 목록에 갇힌다.
+  test('볼 수 없는 키가 있을 때 프로젝트 칩을 바꾸면 숨긴 키도 주소에서 빠진다', async () => {
+    const { user, location } = renderAllIssues('/issues?project=CLA,ZZZ')
+    await screen.findByTestId('all-issues-hidden-projects')
+    await openQuickFacet(user, 'project')
+    await user.click(await screen.findByLabelText('고객 지원'))
+    await waitFor(() => expect(search(location()).get('project')).toBeNull())
+    expect(screen.queryByTestId('all-issues-hidden-projects')).not.toBeInTheDocument()
+  })
+
   test('전부 볼 수 없는 상태에서는 필터 선택지를 부르지 않고 AI 컨텍스트가 전체 범위가 아니다', async () => {
     const optionCalls: URLSearchParams[] = []
     renderAllIssues('/issues?project=ZZZ', [
