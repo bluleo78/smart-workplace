@@ -19,9 +19,11 @@ import com.workplace.global.share.WikiShareTargets;
 import com.workplace.global.share.WikiSpaceMembership;
 import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.global.util.SingleLineTitles;
+import com.workplace.notify.dto.NotificationCursor;
 import com.workplace.notify.dto.NotificationResponse;
 import com.workplace.notify.dto.NotificationType;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -272,11 +274,12 @@ public class NotificationRepository {
    * 최신순 알림 — issue·project(LEFT, 이슈 알림용), calendar_event(LEFT, REMINDER 용), wiki_page(LEFT, 노트 공유
    * 알림의 제목), user(actor, LEFT) 조인으로 표시 필드 합성. 이슈/리마인더가 섞여 있으므로 issue 는 INNER 가 아닌 LEFT JOIN. 이슈가
    * 소프트삭제되면(#618) notification 행은 CASCADE 없이 남지만 issue_id 가 가리키는 이슈는 죽은 링크이므로 목록에서 제외한다 (issue_id 가
-   * null 인 리마인더/캘린더 알림은 LEFT JOIN 매치가 없어 이 조건에 영향받지 않는다). offset 은 무한스크롤 페이지네이션(#610)용 — 정렬
-   * 기준(created_at desc, id desc)이 고정이라 페이지 경계에서 안정적이다.
+   * null 인 리마인더/캘린더 알림은 LEFT JOIN 매치가 없어 이 조건에 영향받지 않는다). 무한스크롤 다음 쪽(#610)은 두 가지로 받는다 — offset 은 정렬
+   * 기준(created_at desc, id desc)이 고정이라 앞 쪽이 그대로일 때만 경계가 맞고, 앞 쪽의 행이 빠지면(보관 등) 뒤 행이 당겨져 경계 행을 건너뛴다.
+   * 그래서 커서(WP-2373, 마지막 행의 created_at·id)가 있으면 그것을 쓰고 offset 은 무시한다.
    */
   public List<NotificationResponse> listRecent(long recipientId, int limit, long offset) {
-    return listRecent(recipientId, false, limit, offset);
+    return listRecent(recipientId, false, limit, offset, null);
   }
 
   /**
@@ -285,6 +288,19 @@ public class NotificationRepository {
    */
   public List<NotificationResponse> listRecent(
       long recipientId, boolean recipientIsAdmin, int limit, long offset) {
+    return listRecent(recipientId, recipientIsAdmin, limit, offset, null);
+  }
+
+  /**
+   * 목록의 keyset 쪽(WP-2373) — cursor 가 있으면 (created_at, id) 가 커서보다 뒤인 행만 받고 offset 은 무시한다. cursor 가
+   * null 이면 offset 방식 그대로.
+   */
+  public List<NotificationResponse> listRecent(
+      long recipientId,
+      boolean recipientIsAdmin,
+      int limit,
+      long offset,
+      NotificationCursor cursor) {
     // 보관한 알림은 목록에서 뺀다(WP-1689) — 보관함은 따로 본다.
     return listVisible(
         recipientId,
@@ -292,6 +308,8 @@ public class NotificationRepository {
         NOTIFICATION.ARCHIVED_AT.isNull(),
         limit,
         offset,
+        NOTIFICATION.CREATED_AT,
+        cursor,
         NOTIFICATION.CREATED_AT.desc(),
         NOTIFICATION.ID.desc());
   }
@@ -302,24 +320,48 @@ public class NotificationRepository {
    */
   public List<NotificationResponse> listArchived(
       long recipientId, boolean recipientIsAdmin, int limit, long offset) {
+    return listArchived(recipientId, recipientIsAdmin, limit, offset, null);
+  }
+
+  /** 보관함의 keyset 쪽(WP-2373) — cursor 가 있으면 (archived_at, id) 가 커서보다 뒤인 행만 받고 offset 은 무시한다. */
+  public List<NotificationResponse> listArchived(
+      long recipientId,
+      boolean recipientIsAdmin,
+      int limit,
+      long offset,
+      NotificationCursor cursor) {
     return listVisible(
         recipientId,
         recipientIsAdmin,
         NOTIFICATION.ARCHIVED_AT.isNotNull(),
         limit,
         offset,
+        NOTIFICATION.ARCHIVED_AT,
+        cursor,
         NOTIFICATION.ARCHIVED_AT.desc(),
         NOTIFICATION.ID.desc());
   }
 
-  /** 목록·보관함 공용 조회 — 보관 여부 조건과 정렬만 호출측이 정하고, 나머지(조인·보이기 조건·매핑)는 한 곳에 둔다. */
+  /**
+   * 목록·보관함 공용 조회 — 보관 여부 조건·정렬·커서의 정렬 시각 칼럼만 호출측이 정하고, 나머지(조인·보이기 조건·매핑)는 한 곳에 둔다. cursor 가 있으면
+   * (sortField, id) &lt; (cursor.at, cursor.id) 인 행만 받고 offset 은 0 으로 둔다(정렬이 둘 다 내림차순이라 row 비교가 곧
+   * 「뒤」다).
+   */
   private List<NotificationResponse> listVisible(
       long recipientId,
       boolean recipientIsAdmin,
       Condition archivedCondition,
       int limit,
       long offset,
+      Field<OffsetDateTime> cursorSortField,
+      NotificationCursor cursor,
       OrderField<?>... order) {
+    // 커서 조건 — 시각은 timestamptz 와 비교하므로 UTC OffsetDateTime 으로 바꿔 넘긴다
+    Condition afterCursor =
+        cursor == null
+            ? DSL.trueCondition()
+            : DSL.row(cursorSortField, NOTIFICATION.ID)
+                .lt(DSL.row(OffsetDateTime.ofInstant(cursor.at(), ZoneOffset.UTC), cursor.id()));
     return dsl.select(
             NOTIFICATION.ID,
             NOTIFICATION.TYPE,
@@ -342,7 +384,8 @@ public class NotificationRepository {
             NOTIFICATION.MAIL_DRAFT_ID,
             NOTIFICATION.MAIL_SEND_UNKNOWN,
             NOTIFICATION.READ_AT,
-            NOTIFICATION.CREATED_AT)
+            NOTIFICATION.CREATED_AT,
+            NOTIFICATION.ARCHIVED_AT)
         .from(NOTIFICATION)
         .leftJoin(ISSUE)
         .on(ISSUE.ID.eq(NOTIFICATION.ISSUE_ID))
@@ -359,14 +402,16 @@ public class NotificationRepository {
                 .RECIPIENT_ID
                 .eq(recipientId)
                 .and(archivedCondition)
+                .and(afterCursor)
                 .and(ISSUE.DELETED_AT.isNull())
                 .and(readableByRecipient(recipientId, recipientIsAdmin)))
         .orderBy(order)
         .limit(limit)
-        .offset(offset)
+        .offset(cursor == null ? offset : 0)
         .fetch(
             r -> {
               OffsetDateTime created = r.get(NOTIFICATION.CREATED_AT);
+              OffsetDateTime archived = r.get(NOTIFICATION.ARCHIVED_AT);
               OffsetDateTime eventStart = r.get(EVENT_STARTS_AT);
               return new NotificationResponse(
                   r.get(NOTIFICATION.ID),
@@ -393,7 +438,8 @@ public class NotificationRepository {
                   r.get(NOTIFICATION.MAIL_DRAFT_ID),
                   Boolean.TRUE.equals(r.get(NOTIFICATION.MAIL_SEND_UNKNOWN)),
                   r.get(NOTIFICATION.READ_AT) != null,
-                  created == null ? null : created.toInstant());
+                  created == null ? null : created.toInstant(),
+                  archived == null ? null : archived.toInstant());
             });
   }
 

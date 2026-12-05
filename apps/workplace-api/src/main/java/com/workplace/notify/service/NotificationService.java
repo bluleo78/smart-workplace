@@ -7,6 +7,7 @@ import com.workplace.global.service.UserMentionHydrator;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.AfterCommit;
 import com.workplace.issue.outbound.AgentWorkNoticeEvent;
+import com.workplace.notify.dto.NotificationCursor;
 import com.workplace.notify.dto.NotificationResponse;
 import com.workplace.notify.dto.NotificationSettingItem;
 import com.workplace.notify.dto.NotificationType;
@@ -858,14 +859,28 @@ public class NotificationService {
 
   @Transactional(readOnly = true)
   public List<NotificationResponse> listRecent(long recipientId, int limit, long offset) {
-    // 지금 볼 수 없는 프로젝트의 이슈 알림은 빼고 준다(WP-491) — 프로젝트에서 빠진 뒤에도 예전 알림이 바뀐 제목을 보여 주던 문제.
-    return repo.listRecent(recipientId, isAdmin(recipientId), limit, offset);
+    return listRecent(recipientId, limit, offset, null);
   }
 
-  /** 보관함(WP-1690) — 목록과 같은 보이기 조건(ADMIN 갈래 포함)으로 보관한 알림을 최근 보관순으로 준다. */
+  /**
+   * 목록의 keyset 쪽(WP-2373) — cursor(마지막 행의 created_at·id)가 있으면 그보다 뒤인 행만 주고 offset 은 무시한다. null 이면
+   * offset.
+   */
   @Transactional(readOnly = true)
-  public List<NotificationResponse> listArchived(long recipientId, int limit, long offset) {
-    return repo.listArchived(recipientId, isAdmin(recipientId), limit, offset);
+  public List<NotificationResponse> listRecent(
+      long recipientId, int limit, long offset, NotificationCursor cursor) {
+    // 지금 볼 수 없는 프로젝트의 이슈 알림은 빼고 준다(WP-491) — 프로젝트에서 빠진 뒤에도 예전 알림이 바뀐 제목을 보여 주던 문제.
+    return repo.listRecent(recipientId, isAdmin(recipientId), limit, offset, cursor);
+  }
+
+  /**
+   * 보관함(WP-1690) — 목록과 같은 보이기 조건(ADMIN 갈래 포함)으로 보관한 알림을 최근 보관순으로 준다. keyset 쪽(WP-2373): cursor(마지막
+   * 행의 archived_at·id)가 있으면 그보다 뒤인 행만 주고 offset 은 무시한다.
+   */
+  @Transactional(readOnly = true)
+  public List<NotificationResponse> listArchived(
+      long recipientId, int limit, long offset, NotificationCursor cursor) {
+    return repo.listArchived(recipientId, isAdmin(recipientId), limit, offset, cursor);
   }
 
   @Transactional(readOnly = true)

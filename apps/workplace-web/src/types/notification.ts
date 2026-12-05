@@ -87,4 +87,7 @@ export interface NotificationResponse {
   mailSendUnknown?: boolean;
   read: boolean;
   createdAt: string;
+  // WP-2373: 보관함 행의 보관 시각(ISO-8601) — 보관함 다음 쪽 커서의 시각으로 쓴다. 보관 안 된 목록 행·구 서버(롤링 배포 중)면 없다
+  // (그러면 보관함도 커서 없이 offset 으로만 다음 쪽을 받는다). 서버가 준 문자열을 Date 로 바꾸지 않고 그대로 되돌려 보낸다.
+  archivedAt?: string | null;
 }
