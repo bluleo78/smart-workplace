@@ -268,7 +268,8 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {editable && status === 'SUSPENDED' && (
+          {/* 요청 중·실패 뒤에도 창을 남기려 멈춤이 아니어도 그린다 — 단추·창 노출은 suspended 로 RecoverActions 가 가린다(WP-2437). */}
+          {editable && (
             <RecoverActions
               issueId={issueId}
               projectKey={projectKey}
@@ -276,6 +277,7 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
               isManager={isManager}
               model={version.data?.model}
               variant="icon"
+              suspended={status === 'SUSPENDED'}
             />
           )}
           {/* 요청 중에는 재조회로 상태가 바뀌어도 단추·창을 내리지 않는다 — 결과·오류를 창과 함께 보이게(WP-2408 리뷰). */}
