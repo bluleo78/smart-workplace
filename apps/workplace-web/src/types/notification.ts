@@ -61,7 +61,7 @@ export interface NotificationResponse {
     | "WORKFLOW_UNRESPONSIVE";
   actorId: number | null;
   actorName: string | null;
-  actorKind: string | null; // 'HUMAN' | 'AGENT' | null
+  actorKind: string | null; // 'HUMAN' | 'AGENT' | 'SYSTEM'(연동이 바꾼 알림, WP-2367) | null
   issueId: number;
   projectKey: string;
   issueNumber: number;

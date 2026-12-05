@@ -130,7 +130,9 @@ public class PushContentService {
                       Texts.truncateCodePoints(
                           i.projectKey() + "-" + i.number() + " " + i.title(), 120),
                       // 타이머 알림(WP-1987)·반응 없음 멈춤(WP-2249)은 행위자가 없어 「시스템」 접두를 붙이지 않는다.
-                      e.type().isActorlessWorkflow() ? label(e.type()) : actor + issueLabel(e),
+                      e.type().isActorlessWorkflow()
+                          ? label(e.type())
+                          : actor + afterActor(e, issueLabel(e)),
                       issueUrl(i.projectKey(), i.number(), e.type()),
                       "issue-" + e.issueId(),
                       "normal",
@@ -226,6 +228,13 @@ public class PushContentService {
    * 문구 — 웹 notifText 의 notificationAction 과 같은 문구라 인박스와 푸시가 같은 말을 한다. 그 외(이름·상태가 없는 예전 알림, 이슈 챗
    * 질문으로 생긴 AI_QUESTION 등)는 {@link #label} 그대로.
    */
+  private static String afterActor(InboxPushRequestedEvent e, String text) {
+    // 행위자가 사람이 아니라 연동 라벨(「GitLab 연동」, WP-2367)이면 「님」을 뺀다 — 「GitLab 연동이 상태를 …」. 웹 notificationAction
+    // 과 같은 규칙.
+    boolean labelActor = e.actorId() == null && e.actorLabel() != null;
+    return labelActor && text.startsWith("님") ? text.substring(1) : text;
+  }
+
   private static String issueLabel(InboxPushRequestedEvent e) {
     if (e.type() == NotificationType.STATUS_CHANGED && e.statusName() != null)
       return "님이 상태를 '"

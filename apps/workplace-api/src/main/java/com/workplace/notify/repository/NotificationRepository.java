@@ -14,6 +14,7 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
 import static com.workplace.jooq.Tables.WIKI_PAGE;
 
+import com.workplace.global.dto.UserSummary;
 import com.workplace.global.share.ProjectMembership;
 import com.workplace.global.share.WikiShareTargets;
 import com.workplace.global.share.WikiSpaceMembership;
@@ -380,7 +381,10 @@ public class NotificationRepository {
                   r.get(NOTIFICATION.ACTOR_ID) == null && r.get(NOTIFICATION.ACTOR_LABEL) != null
                       ? r.get(NOTIFICATION.ACTOR_LABEL)
                       : r.get(USER.NAME),
-                  r.get(USER.KIND),
+                  // 연동 라벨 알림은 이력·홈 활동처럼 SYSTEM 종류로 낸다(웹이 사람 이름 템플릿 대신 행위자 없는 문구를 쓴다)
+                  r.get(NOTIFICATION.ACTOR_ID) == null && r.get(NOTIFICATION.ACTOR_LABEL) != null
+                      ? UserSummary.SYSTEM_KIND
+                      : r.get(USER.KIND),
                   r.get(NOTIFICATION.ISSUE_ID),
                   r.get(PROJECT.KEY),
                   r.get(ISSUE.NUMBER),

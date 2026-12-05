@@ -86,6 +86,14 @@ const STATE_LABEL_ALLOWED: Partial<Record<NotificationResponse['type'], readonly
  * 같은 알림이 화면마다 다르게 읽히지 않는다.
  */
 export function notificationAction(n: NotificationResponse): string {
+  const action = notificationActionWithNim(n);
+  // 연동(GitLab 등)이 바꾼 알림(WP-2367)은 행위자가 사람이 아니라 actorKind=SYSTEM 이다 — 「GitLab 연동님이」가 아니라
+  // 「GitLab 연동이」로 읽히게 맨 앞의 「님」을 뺀다. 서버 푸시(PushContentService)와 같은 규칙.
+  return n.actorKind === 'SYSTEM' ? action.replace(/^님/, '') : action;
+}
+
+/** 행위자 이름 뒤에 붙는 문구(「님이 …」 꼴) — 행위자 종류에 따른 「님」 처리는 notificationAction 이 한다. */
+function notificationActionWithNim(n: NotificationResponse): string {
   // WP-1786: 메일 보내기 실패는 변형(mailSendUnknown)으로 문구를 고른다 — 서버 푸시(PushContentService)와 같은 뜻.
   if (n.type === 'MAIL_SEND_FAILED' && n.mailSendUnknown) return MAIL_SEND_UNKNOWN;
   if (n.type === 'STATUS_CHANGED' && n.statusName) {
