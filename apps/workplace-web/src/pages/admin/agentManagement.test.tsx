@@ -18,6 +18,7 @@ import { withAppProviders } from '@/test/kits/appProviders'
 import { expectHelpTarget } from '@/test/kits/help/expectHelpTarget'
 import { helpBundleHandlers } from '@/test/kits/help/helpBundleKit'
 import { HelpPanelHost } from '@/test/kits/help/HelpPanelHost'
+import { gate } from '@/test/loadErrorRetry'
 import { shellHandlers } from '@/test/msw/baseHandlers'
 import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
@@ -854,6 +855,62 @@ describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
     expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('하')
   })
 
+  // WP-2411: 저장 중에 저장 전 값으로 되돌려 고르면 저장 뒤에도 그 선택이 남아야 한다 — 저장 값과 같다며 초안을 지우면 사라졌다.
+  // 서버를 흉내 내 PUT 이 끝나면 상세 응답의 등급도 바뀐다.
+  function slowDifficultyPut(initial: Record<string, unknown>) {
+    const { detail, setDetail: setDifficulty } = mutableDetail(initial)
+    const held = gate()
+    const sent: Record<string, unknown>[] = []
+    const put = http.put('/api/v1/admin/agents/:id', async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>
+      sent.push(body)
+      // 첫 저장만 붙든다 — 두 번째 저장은 바로 끝낸다.
+      if (sent.length === 1) {
+        await held.promise
+        setDifficulty({ ...initial, maxDifficulty: body.maxDifficulty, maxDifficultySource: 'SET' })
+      }
+      return new HttpResponse(null, { status: 204 })
+    })
+    return { handlers: [put, detail], sent, release: held.release, setDifficulty }
+  }
+
+  test('저장 중에 난이도를 저장 전 값으로 다시 고르면 저장 뒤에도 그 값이 남고 다시 저장할 수 있다 (WP-2411)', async () => {
+    const { handlers, sent, release } = slowDifficultyPut(SET_HIGH)
+    const { user } = await renderDetail(100, {}, handlers)
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatchObject({ maxDifficulty: 'MID' })
+    // 저장이 붙든 동안 저장 전 값 「상」으로 되돌려 고른다.
+    await user.click(screen.getByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '상' }))
+    release()
+
+    expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('agent-duty-save')).toBeEnabled())
+    expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('상')
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]).toMatchObject({ maxDifficulty: 'HIGH' })
+  })
+
+  test('저장 중에 다른 등급을 고르면 저장 뒤 그 등급이 남는다 (WP-2411)', async () => {
+    const { handlers, sent, release } = slowDifficultyPut(SET_HIGH)
+    const { user } = await renderDetail(100, {}, handlers)
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    await user.click(screen.getByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '하' }))
+    release()
+
+    expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('agent-duty-save')).toBeEnabled())
+    expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('하')
+  })
+
   // WP-2377 리뷰(회차3) 후속 2: 저장 뒤 다시 받기가 실패해도 고른 등급이 영영 붙들리지 않아(저장 값을 캐시에 먼저 쓰고 놓는다, WP-2279) 그 뒤 바뀐 등급을 따른다.
   test('저장 뒤 다시 받기가 실패해도 고른 등급이 붙들리지 않고, 그 뒤 다른 관리자가 바꾼 등급을 덮어쓰지 않는다 (WP-2377 리뷰)', async () => {
     const { detail, setDetail } = mutableDetail(SET_HIGH)
@@ -955,6 +1012,59 @@ describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
     await settle(queryClient)
     await waitFor(() => expect(screen.getByTestId('agent-duty-save')).toBeEnabled())
     expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('상')
+  })
+
+  test('저장 중에 다른 관리자가 바꾼 등급을 다시 받은 뒤 그 등급을 고르면 저장 뒤에도 그 등급이 남는다 (WP-2411)', async () => {
+    const { handlers, sent, release, setDifficulty } = slowDifficultyPut(SET_HIGH)
+    const { user, queryClient } = await renderDetail(100, {}, handlers)
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    // 저장이 붙든 동안 다른 관리자가 「하」로 바꿨고, 화면이 그 값을 다시 받는다.
+    setDifficulty({ ...SET_HIGH, maxDifficulty: 'LOW' })
+    await queryClient.invalidateQueries()
+    await user.click(screen.getByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '하' }))
+    release()
+
+    expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('agent-duty-save')).toBeEnabled())
+    expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('하')
+  })
+
+  // WP-2411 자체 리뷰: 저장 중 저장 전 값으로 되돌려 고른 뒤 다른 관리자의 변경을 다시 받아 그 선택이 화면에서 사라졌으면,
+  // 저장이 끝나도 되살아나지 않는다 — 되살리면 저장 단추가 켜져 한 번 더 누를 때 남의 변경을 덮어쓴다.
+  test('저장 중에 되돌려 고른 등급이 다시 받은 값에 가려졌으면 저장 뒤 되살아나지 않는다 (WP-2411)', async () => {
+    const { handlers, sent, release, setDifficulty } = slowDifficultyPut(SET_HIGH)
+    const { user, queryClient } = await renderDetail(100, {}, handlers)
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    await user.click(screen.getByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '상' }))
+    // 다른 관리자가 「하」로 바꿨고 화면이 다시 받았다 — 되돌려 고른 「상」은 손대지 않은 것과 같아 「하」를 따른다.
+    setDifficulty({ ...SET_HIGH, maxDifficulty: 'LOW' })
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('하'))
+    release()
+
+    expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('중'))
+    expect(screen.getByTestId('agent-duty-save')).toBeDisabled()
+  })
+
+  test('저장이 실패하면 고른 등급이 남고 다시 저장할 수 있다 (WP-2411)', async () => {
+    const { user } = await renderDetail(100, {}, [
+      detailWithDifficulty(SET_HIGH),
+      http.put('/api/v1/admin/agents/:id', () => new HttpResponse(null, { status: 500 })),
+    ])
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(screen.getByTestId('agent-duty-save')).toBeEnabled())
+    expect(screen.getByTestId('agent-difficulty-select')).toHaveTextContent('중')
   })
 
   test('개인 비서 — 고르기가 막힌다', async () => {

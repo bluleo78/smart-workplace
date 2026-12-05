@@ -3,7 +3,7 @@
 // 개인 비서(PERSONAL)는 주인 전용이라(WP-1163) 기본 정보·맡은 일은 보기만, 역할·위험 구역은 그리지 않는다(부모가 판정).
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { settingsFieldClass, SettingsSection } from '@/components/layout/SettingsSection';
@@ -199,6 +199,48 @@ export function AgentRolesSection({ agent }: { agent: AgentResponse }) {
 /** 난이도 고르기 값 — DEFAULT=도구 기본값(저장 값 없음). */
 type DifficultyChoice = 'DEFAULT' | AgentDifficulty;
 
+type ChoiceDraft<T extends string> = { value: T; base: T };
+
+/** 고른 값을 base(고를 때의 저장 값)로 되돌렸는데 그사이 저장 값이 바뀌었으면 손대지 않은 것과 같아 저장 값을 따른다. */
+function isLiveDraft<T extends string>(draft: ChoiceDraft<T> | null, saved: T): draft is ChoiceDraft<T> {
+  return draft !== null && (draft.value !== draft.base || draft.base === saved);
+}
+
+/**
+ * 저장된 값 위에 고른 값만 따로 드는 고르기 초안(WP-2411) — useTextDraft 의 고르기 판이다.
+ * 저장 값과 같은 값을 골라도 초안을 지우지 않고 base 와 함께 든다 — 지우면 저장 중에 저장 전 값으로 되돌려 고른 선택이
+ * 저장이 끝나 저장 값이 바뀌는 순간 말없이 사라졌다. release 는 저장 성공 뒤 보낸 초안은 놓고, 저장 중에 고른 초안은 base 를 보낸 값으로 옮긴다.
+ */
+function useChoiceDraft<T extends string>(saved: T) {
+  const [draft, setDraft] = useState<ChoiceDraft<T> | null>(null);
+  // 마지막으로 그린 저장 값 — release 는 저장을 누른 렌더의 함수라 저장 중 다시 받은 값을 이것으로 본다.
+  const savedRef = useRef(saved);
+  useEffect(() => {
+    savedRef.current = saved;
+  }, [saved]);
+  const live = isLiveDraft(draft, saved);
+  const changed = live && draft.value !== saved;
+  return {
+    value: live ? draft.value : saved,
+    changed,
+    /** 저장할 때 보낼 초안 — 바뀌지 않았으면 null(놓지도 않는다). */
+    sent: changed ? draft : null,
+    set: (value: T) => setDraft({ value, base: saved }),
+    release: (sent: ChoiceDraft<T> | null) => {
+      if (!sent) return;
+      // 부른 그때의 저장 값을 잡아 둔다 — 갱신 함수가 늦게 돌아도 판단이 바뀌지 않게.
+      const savedNow = savedRef.current;
+      setDraft((cur) => {
+        if (cur === sent) return null;
+        // 다시 받은 저장 값에 이미 가려진 초안은 놓는다 — 살리면 사라진 선택이 되살아나 남의 변경을 덮어쓴다.
+        if (!isLiveDraft(cur, savedNow)) return null;
+        // 남은 초안은 저장 중에 고른 것이다 — 보낸 값이 새 저장 값이 되므로 base 를 옮겨 그 선택을 남긴다.
+        return { value: cur.value, base: sent.value };
+      });
+    },
+  };
+}
+
 /**
  * 저장된 값 위에 고친 값만 따로 드는 글 칸(WP-2279) — draft null 은 손대지 않음이라 보이는 값은 다시 받은 저장 값을 따른다.
  * draft 는 고친 글과 고칠 때의 저장 값(base)을 함께 든다. 고친 글이 base 와 (앞뒤 공백을 걷어) 같으면 실제로 고친 게 없는 칸이라,
@@ -261,14 +303,13 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
   const instructions = useTextDraft(savedInstructions);
   // 맡을 수 있는 난이도(WP-2245) — 고르기 값은 DEFAULT(도구 기본)|HIGH|MID|LOW. 저장된 값은 출처가 SET 일 때만 등급, 아니면 DEFAULT.
   const savedDifficulty: DifficultyChoice = agent.maxDifficultySource === 'SET' && agent.maxDifficulty ? agent.maxDifficulty : 'DEFAULT';
-  // 관리자가 고르고 아직 저장하지 않은 등급만 따로 들고, 없으면 저장된 값을 보인다(WP-2245 리뷰 후속).
-  // 처음 연 값을 상태로 붙들면 다른 관리자가 바꾼 뒤 맡은 일만 고쳐 저장할 때 옛 등급이 새 등급을 덮어쓴다 —
-  // 저장된 값에서 바로 파생하면 다시 받은 상세를 따라가고, 고른 값은 말없이 바뀌지 않는다.
-  const [pickedDifficulty, setPickedDifficulty] = useState<DifficultyChoice | null>(null);
-  const difficulty = pickedDifficulty ?? savedDifficulty;
+  // 고르고 아직 저장하지 않은 등급만 초안으로 들고, 없으면 저장된 값을 보인다(WP-2245 리뷰 후속·WP-2411).
+  // 처음 연 값을 상태로 붙들면 다른 관리자가 바꾼 뒤 맡은 일만 고쳐 저장할 때 옛 등급이 새 등급을 덮어쓴다.
+  const difficultyDraft = useChoiceDraft<DifficultyChoice>(savedDifficulty);
+  const difficulty = difficultyDraft.value;
   const personal = agent.type === 'PERSONAL';
   // 맡은 일이나 지시·난이도 중 하나라도 저장된 값과 다르면 저장할 수 있다(지시는 실행 방식과 상관없이 따른다, WP-1368).
-  const difficultyChanged = difficulty !== savedDifficulty;
+  const difficultyChanged = difficultyDraft.changed;
   const dirty = description.changed || instructions.changed || difficultyChanged;
 
   return (
@@ -320,7 +361,7 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
       {agent.defaultMaxDifficulty && (
         <div className="space-y-1.5">
           <Label htmlFor="agent-difficulty-select">맡을 수 있는 난이도</Label>
-          <Select value={difficulty} disabled={personal} onValueChange={(v) => setPickedDifficulty(v === savedDifficulty ? null : (v as DifficultyChoice))}>
+          <Select value={difficulty} disabled={personal} onValueChange={(v) => difficultyDraft.set(v as DifficultyChoice)}>
             <SelectTrigger id="agent-difficulty-select" data-testid="agent-difficulty-select" className={settingsFieldClass}>
               <SelectValue />
             </SelectTrigger>
@@ -344,6 +385,7 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
             // 보낸 칸의 draft 만 기억한다 — 보내지 않은 칸(앞뒤 공백만 더함 등)은 저장 뒤에도 놓지 않는다(리뷰 후속).
             const sentDescription = description.sent;
             const sentInstructions = instructions.sent;
+            const sentDifficulty = difficultyDraft.sent;
             // 저장에 성공하면 상세 캐시에 바로 쓸 값 — 서버가 저장한 것과 같다.
             const savedPatch: Partial<AgentResponse> = {
               ...(sentDescription ? { description: sentDescription.text.trim() } : {}),
@@ -371,7 +413,7 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
               // 칸이 옛 글로 돌아가 저장한 것을 잃은 것처럼 보이지 않는다(리뷰 후속). 다시 받으면 서버 값이 이 값을 바꿔 쓴다.
               onSuccess: () => {
                 qc.setQueryData<AgentResponse>(agentKeys.detail(agent.id), (old) => (old ? { ...old, ...savedPatch } : old));
-                setPickedDifficulty((cur) => (cur === pickedDifficulty ? null : cur));
+                difficultyDraft.release(sentDifficulty);
                 description.release(sentDescription);
                 instructions.release(sentInstructions);
               },
