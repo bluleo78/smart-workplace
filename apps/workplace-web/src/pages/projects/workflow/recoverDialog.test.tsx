@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { useIssueWorkflow } from '@/lib/workflow'
 import type { WorkflowModel } from '@/lib/workflows'
@@ -133,6 +133,23 @@ describe('조치 창 — 되돌릴 수 없는 단계 경고', () => {
     await user.click(screen.getByRole('button', { name: '확인' }))
     await screen.findByRole('alert')
     await waitFor(() => expect(gets).toBe(2))
+  })
+
+  // WP-2438: 창이 제출을 직접 알린다 — 요청이 나가기 전에 한 번, 실패해도 마찬가지(실패면 창 안에 alert).
+  it('onSubmitted_calledBeforeRequest_andOnFailure', async () => {
+    const order: string[] = []
+    const onSubmitted = vi.fn(() => { order.push('submitted') })
+    const { user } = renderScreen(
+      <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={model.nodes[4]} model={model}
+        passedNodeKeys={[]} canManage onSubmitted={onSubmitted} onDone={() => {}} />,
+      {
+        handlers: [http.post(base + '/issues/70/workflow/recover', () => { order.push('request'); return HttpResponse.json({ errors: { code: 'X' }, message: 'x' }, { status: 500 }) })],
+      },
+    )
+    await user.click(await screen.findByRole('button', { name: '확인' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(onSubmitted).toHaveBeenCalledTimes(1)
+    expect(order).toEqual(['submitted', 'request'])
   })
 
   it('noGuardList_noWarning', async () => {

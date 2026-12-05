@@ -4,6 +4,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { client } from '@/api/client'
 import { mkAskModel, mkModel } from '@/test/kits/projects/workflowRunFixtures'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -118,7 +119,7 @@ function setup(body: object | (() => object), opts: { canManage?: boolean; canRe
 }
 
 describe('실행 상세', () => {
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
   it('runDetail_paintsPassedCurrentUnvisited', async () => {
     setup(detail('WAITING'))
@@ -715,6 +716,25 @@ describe('실행 상세', () => {
     expect(screen.getByRole('dialog')).toBeVisible()
   })
 
+  // WP-2438: 요청이 즉시 실패해도(진행 중 표시가 잠깐도 보이지 않아도) 창은 자기 제출을 기록했으므로 폴링으로 RUNNING 이 돼도 남아 오류를 보인다.
+  it('recover_immediateFailure_keepsDialogShowsError', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let body: object = detail('SUSPENDED', { status: 'BLOCKED', error: 'x' })
+    vi.spyOn(client, 'post').mockRejectedValueOnce(new Error('즉시 실패'))
+    const { user, gets } = setup(() => body)
+    await user.click(await screen.findByRole('button', { name: '조치 고르기' }))
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('조치를 하지 못했습니다.')
+    // 요청은 이미 실패로 끝났다 — 이후 30초 폴링으로 실행이 RUNNING(조치 불가)이 돼도 창과 오류가 남는다.
+    body = detail('RUNNING')
+    const before = gets.detail
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(gets.detail).toBeGreaterThan(before))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '실행 메뉴' })).not.toBeInTheDocument())
+    expect(screen.getByRole('dialog')).toBeVisible()
+    expect(screen.getByRole('alert')).toHaveTextContent('조치를 하지 못했습니다.')
+  })
+
   // WP-2286 리뷰 후속: 열린 동안 revision 만 바뀌어도(여전히 멈춤) 고정한 revision 이 낡았으니 창을 닫고 알린다.
   it('recoverDialog_revisionChangedElsewhere_closes', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
@@ -813,14 +833,13 @@ describe('실행 상세 — 취소 요청 중 다른 창', () => {
     // 리뷰 후속 반영 리뷰: 조치 창 자신의 요청이 도는 동안에는 실행이 움직여도 그 창을 닫지 않는다(결과 알림·오류가 사라지지 않게).
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let body: object = detail('SUSPENDED', { status: 'BLOCKED', error: 'x' })
-    const { user, gets, queryClient } = setup(() => body)
+    // 조치 창이 확인을 눌러 직접 보낸 요청이 끝나지 않고 도는 중(WP-2438: 「보낸 창」은 창이 알리는 신호로 판정한다)
+    const { user, gets } = setup(() => body)
+    const { server } = await import('@/test/msw/server')
+    server.use(http.post(base + '/issues/70/workflow/recover', () => new Promise<never>(() => {})))
     await user.click(await screen.findByRole('button', { name: '조치 고르기' }))
     expect(await screen.findByRole('dialog')).toBeVisible()
-    void queryClient
-      .getMutationCache()
-      .build(queryClient, { mutationKey: ['issue-workflow-recover', 70, 'recover'], mutationFn: () => new Promise(() => {}) })
-      .execute(undefined)
-    await waitFor(() => expect(queryClient.isMutating()).toBe(1))
+    await user.click(screen.getByRole('button', { name: '확인' }))
     body = detail('SUSPENDED', { status: 'BLOCKED', error: 'x' }, { revision: 4 })
     const before = gets.detail
     await vi.advanceTimersByTimeAsync(30_000)

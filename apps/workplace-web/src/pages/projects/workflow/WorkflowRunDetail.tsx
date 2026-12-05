@@ -18,6 +18,7 @@ import { actionRequiredTitle, issueChatPath } from '@/lib/agentWork'
 import { isNotFoundError } from '@/lib/api-error'
 import { issuePath } from '@/lib/appUrl'
 import { formatDateTimeMinute } from '@/lib/formatters'
+import { useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
 import { canCancelRunningStatus, canReassignStatus, isAskWaitingState, isLimitWaitStatus, limitWaitReasonText, limitWaitTitle, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT, UNRESPONSIVE_LABEL, useIssueWorkflow, useRecoverRequestPending } from '@/lib/workflow'
 import {
   isRunActive,
@@ -130,10 +131,10 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   const [reassignRevision, setReassignRevision] = useState<number | null>(null)
   // 실행 취소 확인 창(WP-2408) — 같은 방식으로 연 순간의 revision 을 고정한다(null 이면 닫힘).
   const [cancelRevision, setCancelRevision] = useState<number | null>(null)
-  // 조치 창 — 창을 열 때의 revision 을 고정한다(열린 동안 상세가 새로 고쳐져도 이 값으로 보냄). null 이면 닫힘. 배너 단추와 ⋯ 메뉴가 같은 창을 연다.
-  const [openRevision, setOpenRevision] = useState<number | null>(null)
-  // 조치 요청을 보낸 창 — 실패해도 사용자가 닫을 때까지 남겨 오류를 창 안에서 보여 준다(WP-2428). 성공·STALE 은 onClose 로 닫히며 함께 리셋한다.
-  const [recoverSent, setRecoverSent] = useState(false)
+  // 조치 창 — 창을 열 때의 revision(openRevision, 열린 동안 상세가 새로 고쳐져도 이 값으로 보냄, null 이면 닫힘)과 보낸 창 판정(held)을 공용 훅이 맡는다.
+  // 배너 단추와 ⋯ 메뉴가 같은 창을 연다. 창이 확인을 눌러 markSent 로 직접 알린 뒤에는 실패해도 닫을 때까지 남겨 오류를 창 안에서 보여 준다(WP-2428·2438).
+  // 이슈 단위 요청 수를 효과에서 짐작하지 않으므로 다른 창의 요청을 자기 것으로 세지 않고, 즉시 실패한 요청도 놓치지 않는다.
+  const { openRevision, held, retained, open: openRecover, close: closeRecover, release: releaseRecover, markSent } = useRecoverDialogHold()
   // 되돌릴 수 없는 단계 경고 대상 — 실행 상세 응답엔 없어 이슈 workflow 응답에서 읽는다(조치할 수 있는 멈춘 실행에서만 묻는다, WP-2246).
   const guardIssueId = detail && detail.run.status === 'SUSPENDED' && canRecover ? detail.run.issueId : undefined
   const guardView = useIssueWorkflow(guardIssueId)
@@ -146,42 +147,30 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
     && detail.model.nodes.find((n) => n.key === detail.run.currentNode)?.roleKey != null
   // 실행 취소 — 관리자만, 진행 중(RUNNING·WAITING) 실행에서만(WP-2408). 멈춘 실행은 조치 창이 맡는다.
   const canCancel = detail != null && canManage && canCancelRunningStatus(detail.run.status)
-  // 창마다 자기 요청이 도는 동안에는 그 창만 저절로 닫지 않는다 — 결과 알림·오류가 사라지지 않게(WP-2408 리뷰). 다른 창의 요청은 붙들지 않는다(리뷰 후속 5).
+  // 실행 취소 창은 자기 요청이 도는 동안 저절로 닫지 않는다 — 결과 알림·오류가 사라지지 않게(WP-2408 리뷰). 다른 창의 요청은 붙들지 않는다(리뷰 후속 5).
+  // 조치 창은 위 훅의 held 가 같은 일을 한다.
   const cancelPending = useRecoverRequestPending(detail?.run.issueId, 'cancel')
-  const recoverDialogPending = useRecoverRequestPending(detail?.run.issueId, 'recover')
   useEffect(() => {
-    // 조치 요청이 도는 동안 조치 창이 열려 있으면 「보낸 창」으로 표시한다 — 요청이 실패해도 창을 남겨 오류를 창 안에서 보여 준다(WP-2428).
-    // 조치 창 전용 요청 상태(recoverDialogPending)만 보므로 취소 요청에는 영향이 없다(WP-2408 리뷰 후속 5).
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 바깥(서버 재조회)에서 받은 요청 상태를 동기화하는 창 유지다(WP-2428)
-    if (recoverDialogPending && openRevision !== null) setRecoverSent(true)
-    // 실행이 움직였나(열 때 고정한 revision 이 지금과 다름) — 움직였거나 더는 할 수 없으면 창을 닫는다
-    const openMoved = !recoverDialogPending && openRevision !== null && openRevision !== runRevision
+    // 실행이 움직였나(열 때 고정한 revision 이 지금과 다름) — 움직였거나 더는 할 수 없으면 창을 닫는다(보낸 창은 붙잡는다)
+    const openMoved = !held && openRevision !== null && openRevision !== runRevision
     const reassignMoved = reassignRevision !== null && reassignRevision !== runRevision
-    const staleOpen = !recoverDialogPending && openRevision !== null && !recoverSent && (!canAct || openMoved)
+    const staleOpen = !held && openRevision !== null && (!canAct || openMoved)
     const staleReassign = reassignRevision !== null && (!canReassign || reassignMoved)
     const cancelMoved = !cancelPending && cancelRevision !== null && cancelRevision !== runRevision
     const staleCancel = !cancelPending && cancelRevision !== null && (!canCancel || cancelMoved)
     if (!staleOpen && !staleReassign && !staleCancel) return
-    // 바깥(서버 재조회)에서 바뀐 실행에 맞춰 열린 창을 닫는 동기화다 — 첫 setState(위)가 eslint disable 을 받는다.
-    if (staleOpen) {
-      setOpenRevision(null)
-      setRecoverSent(false)
-    }
+    // 바깥(서버 재조회)에서 바뀐 실행에 맞춰 열린 창을 닫는 동기화다.
+    if (staleOpen) closeRecover()
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 바깥(서버 재조회)에서 바뀐 실행에 맞춰 창을 닫는 동기화다(WP-2286)
     if (staleReassign) setReassignRevision(null)
     if (staleCancel) setCancelRevision(null)
     // 실행이 움직였을 때(revision 바뀜)만 알린다 — 보는 사람의 권한만 바뀐 것은 실행이 진행된 게 아니라 조용히 닫는다(리뷰 후속).
     if (openMoved || reassignMoved || cancelMoved) toast.info('실행이 다른 곳에서 진행돼 창을 닫았습니다')
-  }, [openRevision, reassignRevision, cancelRevision, runRevision, canAct, canReassign, canCancel, cancelPending, recoverDialogPending, recoverSent])
+  }, [openRevision, held, closeRecover, reassignRevision, cancelRevision, runRevision, canAct, canReassign, canCancel, cancelPending])
 
-  // 리뷰 후속 1: 조치 요청이 끝난 뒤(보낸 창) 실행이 다른 곳에서 움직였거나 더는 조치할 수 없으면 — 위의 닫힘 동기화는
-  // 「보낸 창」을 남기므로(위) 그대로 두고, 대신 확인을 막고 창 안에서 닫으라고 안내한다. 낡은 revision 으로 다시 보내는 것을 막는다.
-  const recoverMovedAway = recoverSent && !recoverDialogPending && openRevision !== null
-    && (openRevision !== runRevision || !canAct)
-  // 조치 창 열기 — 「보낸 창」 표시는 이번 열림의 것이 아니므로 함께 비운다(닫힘이 끝나기 전에 다시 열어도 남지 않게).
-  const openRecover = (revision: number) => {
-    setRecoverSent(false)
-    setOpenRevision(revision)
-  }
+  // WP-2428 리뷰 후속 1: 요청을 보낸 창(held)인데 실행이 다른 곳에서 움직였거나 더는 조치할 수 없으면 — 위의 닫힘 동기화는 보낸 창을 남기므로
+  // 그대로 두고, 대신 확인을 막고 창 안에서 닫으라고 안내한다. 낡은 revision 으로 다시 보내는 것을 막는다(요청이 도는 중의 안내는 창이 숨긴다).
+  const recoverMovedAway = held && (openRevision !== runRevision || !canAct)
 
   // 오류 화면은 보여 줄 상세가 없거나 실행이 없어졌을(404) 때만 — 이미 보이는 상세는 30초 배경 재조회 한 번이 실패해도
   // 그대로 둔다(열린 조치 창·입력을 잃지 않게, WP-2286).
@@ -252,12 +241,13 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
         </div>
         <RunBanner detail={detail} visit={visit} projectKey={projectKey} canRecover={canRecover} meId={meId} onLeave={focusHeading} onPickRecover={() => openRecover(run.revision)} />
         {/* 요청 중·요청 실패 후에도 창을 남긴다(canAct 이 깨져도) — 오류를 창 안에서 보여 주고 닫을 수 있게(WP-2428).
-            「보낸 창」 표시(recoverSent)는 닫힘이 끝난 뒤에(onClosed) 비운다 — 지금 비우면 창이 즉시 언마운트돼 퇴장 애니메이션이 끊긴다(리뷰 후속 2). */}
-        {(canAct || recoverDialogPending || recoverSent) && (
+            「보낸 창」 표시는 닫힘이 끝난 뒤에(onClosed) 비운다 — 지금 비우면 창이 즉시 언마운트돼 퇴장 애니메이션이 끊긴다(WP-2428 리뷰 후속 2). */}
+        {(canAct || retained) && (
           <RecoverDialog
             open={openRevision !== null}
-            onOpenChange={(o) => { if (!o) setOpenRevision(null) }}
-            onClosed={() => setRecoverSent(false)}
+            onOpenChange={(o) => { if (!o) closeRecover() }}
+            onSubmitted={markSent}
+            onClosed={releaseRecover}
             movedAway={recoverMovedAway}
             issueId={run.issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
             currentNode={node} model={detail.model} irreversibleGuardNodes={guardView.data?.irreversibleGuardNodes}

@@ -2,8 +2,10 @@
 // 사람 차례 배너(WAITING)와 상태가 배타인지, 권한·닫힌 이슈에서 단추가 빠지고 안내만 남는지, 카드의 아이콘 단추가 그대로인지 본다.
 import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { client } from '@/api/client'
+import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 
 import { IssueWorkflowBanner } from './IssueWorkflowBanner'
@@ -44,6 +46,8 @@ const handlers = (view: object) => [
 ]
 
 describe('워크플로우 조치 필요 배너', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
   test('suspended_showsTitleReasonAndRecoverButton', async () => {
     renderScreen(banner(), { handlers: handlers(suspended) })
     const box = await screen.findByTestId('issue-workflow-suspended-banner')
@@ -152,6 +156,82 @@ describe('워크플로우 조치 필요 배너', () => {
     release()
     expect(await screen.findByRole('alert')).toHaveTextContent('조치에 실패했습니다')
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  })
+
+  // WP-2438: 닫은(Esc) 창의 요청이 아직 도는 중에 다른 창을 열어도, 그 창은 자기가 제출하지 않았으니 붙잡지 않는다.
+  // 예전에는 이슈 단위 요청 수를 두 번째 창이 자기 것으로 세어 RUNNING 이 돼도 내려가지 않았다.
+  test('twoInstances_escapedWindowDoesNotMakeOtherWindowHeld', async () => {
+    let view: object = suspended
+    let release = () => {}
+    const hold = new Promise<void>((r) => { release = r })
+    const { user, queryClient } = renderScreen(<>{banner()}{banner()}</>, {
+      handlers: [
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+        http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(version)),
+        http.post(`${API}/issues/7/workflow/recover`, async () => {
+          await hold
+          return HttpResponse.json({ code: 'INTERNAL', message: '조치에 실패했습니다' }, { status: 500 })
+        }),
+      ],
+    })
+    const first = await screen.findAllByRole('button', { name: '조치' })
+    await user.click(first[0])
+    await user.click(await screen.findByRole('radio', { name: '다시 시도' }))
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    // 첫 창의 요청은 아직 도는 중 — 두 번째 배너의 「조치」로 새 창을 연다.
+    const second = await screen.findAllByRole('button', { name: '조치' })
+    await user.click(second[1])
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    view = { ...suspended, status: 'RUNNING' }
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    // 풀어 둔 첫 요청은 파일 끝의 대기(waitForPendingRequests)가 마무리한다.
+    release()
+  })
+
+  // WP-2438: 요청이 즉시 실패해도(진행 중 표시가 잠깐도 보이지 않아도) 창은 자기 제출을 기록했으므로 RUNNING 이 돼도 남아 오류를 보인다.
+  test('recover_immediateFailure_keepsDialogAfterRunBecomesRunning', async () => {
+    let view: object = suspended
+    vi.spyOn(client, 'post').mockRejectedValueOnce(new Error('즉시 실패'))
+    const { user, queryClient } = renderScreen(banner(), { handlers: handlers(view) })
+    await user.click(await screen.findByRole('button', { name: '조치' }))
+    await user.click(await screen.findByRole('radio', { name: '다시 시도' }))
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('조치를 하지 못했습니다.')
+    view = { ...suspended, status: 'RUNNING' }
+    server.use(http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)))
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.queryByTestId('issue-workflow-suspended-banner')).not.toBeInTheDocument())
+    expect(screen.getByRole('dialog')).toBeVisible()
+    expect(screen.getByRole('alert')).toHaveTextContent('조치를 하지 못했습니다.')
+  })
+
+  // WP-2438: 보내지 않고 연 창은 RUNNING 이 되면 닫히고, 닫히면서 모델 없는 본문(「단계 목록을 불러오지 못했어요」)을 DOM 에 남기지 않는다(회귀 방지 — 이전 코드에서도 통과한다).
+  test('unsentDialog_closesWithoutLeavingMissingModelText', async () => {
+    let view: object = suspended
+    const { user, queryClient } = renderScreen(banner({ isManager: true }), { handlers: handlers(view) })
+    await user.click(await screen.findByRole('button', { name: '조치' }))
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    expect(screen.queryByText('단계 목록을 불러오지 못했어요')).not.toBeInTheDocument()
+    // 다시 읽은 시점부터 창이 사라질 때까지 DOM 에 더해진 노드 중 그 문구가 있었는지 기록한다 — 더해졌다 곧 지워진 노드도 기록(addedNodes)에는 남는다
+    // (waitFor 폴링은 한 프레임을 놓친다). 다만 jsdom 에서는 React 가 한 번의 flush 안에서 더하고 지우는지를 구분해 주지 않으므로 이 시험은 회귀 방지용이다.
+    let sawMissingModel = false
+    const observer = new MutationObserver((records) => {
+      if (records.some((r) => [...r.addedNodes].some((n) => n.textContent?.includes('단계 목록을 불러오지 못했어요')))) sawMissingModel = true
+    })
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+    view = { ...suspended, status: 'RUNNING' }
+    server.use(http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)))
+    try {
+      await queryClient.invalidateQueries()
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      await new Promise((r) => setTimeout(r, 0))
+    } finally {
+      observer.disconnect()
+    }
+    expect(sawMissingModel).toBe(false)
   })
 
   test('noEditPermission_guideOnly_noButton', async () => {
