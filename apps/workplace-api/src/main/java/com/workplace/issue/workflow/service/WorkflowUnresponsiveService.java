@@ -237,8 +237,8 @@ public class WorkflowUnresponsiveService {
   /**
    * 담당 AI 마다 판정 사실을 모은다. 접속(agent_connection)·실행 설정 요약·열린 작업 행은 담당 AI id 로 한 번씩 읽는다 — 가용성
    * 조회(WP-2244 {@code AgentAvailabilityService})와 같은 출처·같은 꺼짐 기준(외부 AI 만, 마지막 접속 15분, DB 시계)이다. 마지막
-   * 소식 계산용으로 행의 하트비트 시각(WP-2352)도 함께 넘기고, managed AI 가 이 이슈의 하위 키를 들고 있으면 들고 있는 키에 이 이슈 키를 더해 「들고
-   * 있지 않음」으로 몰리지 않게 한다.
+   * 소식 계산용으로 행의 하트비트 시각(WP-2352)도 함께 넘기고, managed AI 가 이 이슈의 하위 키를 들고 있으면 그 키는 빼고 이 이슈 키를 더해 「들고 있지
+   * 않음」으로도 「다른 일 중」으로도 몰리지 않게 한다.
    */
   private List<AgentFacts> factsOf(IssueRow issue, List<AssigneeInfo> agents, String issueKey) {
     List<Long> ids = agents.stream().map(AssigneeInfo::id).toList();
@@ -265,14 +265,9 @@ public class WorkflowUnresponsiveService {
               .anyMatch(r -> r.issueId() != issue.id() && AgentWorkState.WORKING.equals(r.state()));
       AgentRuntimeSummary summary = summaries.get(a.id());
       List<String> held = summary == null ? List.of() : summary.issueKeys();
-      // 하위 이슈 키를 들고 있으면 이 이슈 일을 하는 것이다(WP-2352) — rules 는 그대로 두고 이 이슈 키를 더해 넘긴다.
-      if (issueKey != null
-          && !held.isEmpty()
-          && !held.contains(issueKey)
-          && holdsDescendant(descendants.get(), held)) {
-        List<String> withThis = new ArrayList<>(held);
-        withThis.add(issueKey);
-        held = withThis;
+      // 하위 이슈 키 = 이 이슈 일(WP-2352), 그리고 하위 키는 「다른 일」이 아니다(WP-2410) — rules 는 그대로 두고 넘기는 키만 다듬는다.
+      if (!held.isEmpty()) {
+        held = heldWithoutDescendants(descendants.get(), held, issueKey);
       }
       facts.add(
           new AgentFacts(
@@ -292,9 +287,23 @@ public class WorkflowUnresponsiveService {
     return facts;
   }
 
-  /** 들고 있는 키 중 이 이슈의 하위(손자 이하 포함) 이슈 키가 있는지 — 하위 키 집합은 이슈마다 DB 재귀 한 번으로 읽어 넘긴다. */
-  private static boolean holdsDescendant(Set<String> descendants, List<String> held) {
-    return held.stream().anyMatch(descendants::contains);
+  /**
+   * managed AI 가 들고 있는 키에서 이 이슈의 하위(손자 이하 포함) 이슈 키를 걷어낸다. 하위 키를 들고 있다는 것은 이 이슈 일을 하는 것이라 「들고 있지
+   * 않음」으로 몰리면 안 되고(WP-2352), 그렇다고 「다른 일 중」으로 세어서도 안 된다(WP-2410) — 그래서 하위 키는 빼고 이 이슈 키를 대신 넣는다. 하위
+   * 키가 하나도 없으면 들고 있는 목록을 그대로 돌려준다. 이슈 키를 못 구했으면(null) 하위 키만 빼고 이 이슈 키는 더하지 않는다(그 판정은 이슈 키를 모르면 어차피
+   * 「들고 있지 않음」 검사를 건너뛴다). 하위 키 집합은 이슈마다 DB 재귀 한 번으로 읽어 넘긴다.
+   */
+  private static List<String> heldWithoutDescendants(
+      Set<String> descendants, List<String> held, String issueKey) {
+    List<String> others = held.stream().filter(k -> !descendants.contains(k)).toList();
+    if (others.size() == held.size()) {
+      return held;
+    }
+    List<String> result = new ArrayList<>(others);
+    if (issueKey != null && !result.contains(issueKey)) {
+      result.add(issueKey);
+    }
+    return result;
   }
 
   /** 처음 부를 때 한 번만 계산해 두는 공급자 — 하위 키 집합을 담당 AI 수만큼 다시 읽지 않으려는 것(스레드 하나에서만 쓴다). */
