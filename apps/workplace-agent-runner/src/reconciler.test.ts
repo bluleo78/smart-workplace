@@ -1,7 +1,7 @@
 // Reconciler — 가짜 클러스터·Works 로 조정 한 회차씩 돌려 Review Focus(키 재발급 폭주·applyNow·STOPPED)를 단언한다.
 import { describe, expect, it, vi } from 'vitest';
 import type { V1ConfigMap, V1PersistentVolumeClaim, V1Pod, V1Secret } from '@kubernetes/client-node';
-import { ClusterCheck, ReconcileLoop, RETRY_ON_ERROR_MS, Reconciler, skipWhileRunning, withReadTimeout, type ReconcileResult } from './reconciler.js';
+import { abortLater, ClusterCheck, ReconcileLoop, RETRY_ON_ERROR_MS, Reconciler, roundTimeoutMessage, skipWhileRunning, withReadTimeout, type ReconcileResult } from './reconciler.js';
 import { ClusterError } from './k8s/cluster.js';
 import { buildAgentResources, buildAgentSecret } from './k8s/manifest.js';
 import { duCommand } from './k8s/nodeDisk.js';
@@ -85,7 +85,8 @@ describe('Reconciler', () => {
     seedRunningAgent(cluster, mine);
     seedRunningAgent(cluster, other, ctx.locationId + 1);
     const reconciler = makeReconciler(cluster, new FakeWorks(desired([mine])));
-    expect(await reconciler.findRunningAgentPod(7)).toBeNull(); // desired 를 받기 전
+    // desired 를 받기 전에는 떠 있는지 모른다 — null 이 아니라 조회 실패(작업 화면이 「확인하지 못했어요」로 안내)
+    await expect(reconciler.findRunningAgentPod(7)).rejects.toThrow('아직 desired 를 받지 못해');
     await reconciler.reconcileOnce();
     const pod = cluster.get<V1Pod>('Pod', 'agent-7')!;
     pod.status = { phase: 'Running' };
@@ -1038,7 +1039,7 @@ describe('Reconciler', () => {
       withLoginSecret(works);
       await makeReconciler(cluster, works, logs).reconcileOnce();
 
-      expect(works.getLoginSecret).toHaveBeenCalledWith(42);
+      expect(works.getLoginSecret).toHaveBeenCalledWith(42, undefined);
       // claude 참조가 없으니 모델 연결은 건드리지 않는다(provider 검사도 없다)
       expect(works.getClaudeSecret).not.toHaveBeenCalled();
       expect(decodeSecret(cluster, 'agent-42')['login-info']).toBe(LOGIN_PAYLOAD);
@@ -1114,7 +1115,7 @@ describe('Reconciler', () => {
       withLoginSecret(works, 88);
       await makeReconciler(cluster, works, logs).reconcileOnce();
 
-      expect(works.getLoginSecret).toHaveBeenCalledWith(42);
+      expect(works.getLoginSecret).toHaveBeenCalledWith(42, undefined);
       expect(cluster.calls).toEqual(['apply Secret/agent-42']);
       expect(cluster.calls).not.toContain('delete Pod/agent-42');
       expect(decodeSecret(cluster, 'agent-42')['login-info']).toBe(LOGIN_PAYLOAD);
@@ -1156,7 +1157,7 @@ describe('Reconciler', () => {
       withLoginSecret(works, 88);
       works.getLoginSecret.mockClear();
       await makeReconciler(cluster, works, logs).reconcileOnce();
-      expect(works.getLoginSecret).toHaveBeenCalledWith(42);
+      expect(works.getLoginSecret).toHaveBeenCalledWith(42, undefined);
       expect(decodeSecret(cluster, 'agent-42')['login-info']).toBe(LOGIN_PAYLOAD);
       expect(cluster.get<V1Secret>('Secret', 'agent-42')?.metadata?.annotations?.['genia.works/login-revision']).toBe('4');
       expect(cluster.calls).not.toContain('delete Pod/agent-42');
@@ -3370,5 +3371,255 @@ describe('작업 화면 조회의 목록 읽기가 멈추면 (WP-2384)', () => {
     cluster.hang.add('managed');
     await expect(r.findRunningAgentPod(42)).rejects.toThrow('쿠버네티스 관리 리소스 목록 조회가 1초 안에 답하지 않았습니다');
     expect(cluster.hungWithSignal).toBe(1);
+  });
+});
+
+// WP-2409: 조정 회차 전체에 제한 시간을 두고 끊개를 모든 외부 호출에 넘겨, 멈춘 Works·k8s 호출이 루프를 얼리지 못하게 한다
+describe('조정 회차 제한 시간 (WP-2409)', () => {
+  const TIMEOUT_REASON = '조정 회차가 1초 안에 끝나지 않았습니다';
+  const roundLoop = (r: Reconciler, errors: unknown[][], timers: ReturnType<typeof recordingTimers>['timers']) =>
+    new ReconcileLoop((s) => r.reconcileOnce(s), { ...silent, error: (...a: unknown[]) => errors.push(a) }, timers, { roundTimeoutMs: 20, abandonGraceMs: 20 });
+
+  it('hungGetDesiredEndsTheRoundAndRetries', async () => {
+    const works = new FakeWorks(desired([desiredAgent()]));
+    works.hangDesired = true;
+    const r = make(new FakeCluster(), works);
+    const errors: unknown[][] = [];
+    const { timers, scheduled } = recordingTimers();
+    await roundLoop(r, errors, timers).trigger();
+    expect(errors[0]?.[0]).toBe('조정 실패 — 다시 시도합니다');
+    expect(JSON.stringify(errors[0]?.[1])).toContain(TIMEOUT_REASON);
+    expect(scheduled.at(-1)).toBe(RETRY_ON_ERROR_MS);
+  });
+
+  it('hungWriteEndsTheRoundAndRetries', async () => {
+    const cluster = new FakeCluster();
+    cluster.hang.add('apply');
+    const r = make(cluster, new FakeWorks(desired([desiredAgent()])));
+    const errors: unknown[][] = [];
+    const { timers, scheduled } = recordingTimers();
+    await roundLoop(r, errors, timers).trigger();
+    expect(JSON.stringify(errors[0]?.[1])).toContain(TIMEOUT_REASON);
+    expect(scheduled.at(-1)).toBe(RETRY_ON_ERROR_MS);
+    expect(cluster.hungWithSignal).toBeGreaterThanOrEqual(1);
+  });
+
+  it('abortedRoundRecordsNoFailure', async () => {
+    const cluster = new FakeCluster();
+    cluster.hang.add('apply');
+    const works = new FakeWorks(desired([desiredAgent()]));
+    const { timers } = recordingTimers();
+    const actionErrors: unknown[][] = [];
+    const r = make(cluster, works, { ...silent, error: (...a: unknown[]) => actionErrors.push(a) });
+    await roundLoop(r, [], timers).trigger();
+    // 끊긴 회차의 AI 별 오류는 「AI 조정 실패」 error 로그도 남기지 않는다
+    expect(actionErrors.some((a) => a[0] === 'AI 조정 실패')).toBe(false);
+    // 같은 Reconciler 의 관찰 보고에 실패(FAILED)가 실리지 않는다 — 끊김은 AI 의 실패가 아니다
+    cluster.hang.clear();
+    works.reportObserved.mockClear();
+    await r.reportObserved();
+    const reported = works.reportObserved.mock.calls.flatMap((c) => c[0]);
+    expect(reported.some((a) => a.phase === 'FAILED')).toBe(false);
+  });
+
+  it('abandonedRoundStartsNoNewWork', async () => {
+    const cluster = new FakeCluster();
+    cluster.hang.add('apply');
+    // CONCURRENCY(4)보다 많은 AI — 5번째 이후는 앞 할 일이 끝나길 기다리다 runAction 의 throwIfAborted 로 시작하지 않아야 한다
+    const works = new FakeWorks(desired([42, 43, 44, 45, 46, 47].map((agentUserId) => desiredAgent({ agentUserId }))));
+    const r = make(cluster, works);
+    const { timers } = recordingTimers();
+    await roundLoop(r, [], timers).trigger();
+    const before = cluster.calls.length;
+    await new Promise((res) => setTimeout(res, 0));
+    expect(cluster.calls.length).toBe(before);
+    expect(works.reportObserved).not.toHaveBeenCalled();
+  });
+
+  it('keepsIssuedAgentKeyWhenRoundAbortsDuringKeyRequest', async () => {
+    const cluster = new FakeCluster();
+    const works = new FakeWorks(desired([desiredAgent()]));
+    const controller = new AbortController();
+    // 키 발급 요청 중에 회차가 끊긴다 — 서버는 이미 회전했으니 응답을 버리지 않고 Secret 에 적어야 한다
+    works.issueAgentKey.mockImplementationOnce(async (agentUserId: number) => {
+      controller.abort(new Error('끊김'));
+      return { keyId: 900 + agentUserId, plaintext: `ak_plain_${agentUserId}`, expiresAt: '2026-12-01T01:00:00Z', rotateAfter: '2026-11-24T01:00:00Z' };
+    });
+    const r = new Reconciler({ cluster, works, cfg: runnerConfig(), now: () => NOW, log: silent });
+    await r.reconcileOnce(controller.signal).catch(() => {});
+    // 상태를 바꾸는 POST 에는 회차 끊개를 넘기지 않는다
+    expect(works.issueAgentKey).toHaveBeenCalledWith(42);
+    expect(decodeSecret(cluster, 'agent-42')['agent-key']).toBe('ak_plain_42');
+  });
+
+  it('abandonedRoundsClusterListIsCutByTheRoundSignal', async () => {
+    const cluster = new FakeCluster();
+    cluster.hang.add('managed');
+    // 목록 읽기 제한은 길고(10초) 유예도 길어(5초) — 회차 끊개가 목록 읽기를 끊어야 곧바로 끝난다
+    const r = new Reconciler({ cluster, works: new FakeWorks(desired([desiredAgent()])), cfg: runnerConfig(), now: () => NOW, log: silent, clusterReadTimeoutMs: 10_000 });
+    const { timers } = recordingTimers();
+    const loop = new ReconcileLoop((s) => r.reconcileOnce(s), silent, timers, { roundTimeoutMs: 20, abandonGraceMs: 5_000 });
+    const started = Date.now();
+    await loop.trigger();
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it('keepsIssuedAgentKeyWhenRoundAbortsDuringModelFetch', async () => {
+    const cluster = new FakeCluster();
+    const works = new FakeWorks(desired([desiredAgent()]));
+    // 모델 연결 받기가 멈춰 있다가 회차 끊김으로 거부된다
+    works.getClaudeSecret.mockImplementation(
+      (_id: number, signal?: AbortSignal) =>
+        new Promise((_, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+    );
+    const r = make(cluster, works);
+    const { timers } = recordingTimers();
+    await roundLoop(r, [], timers).trigger();
+    // 키는 이미 받았다(회전) — 끊겨도 Secret 에 새 키 원문이 적혀 있어야 다음 회차가 또 회전하지 않는다
+    await new Promise((res) => setTimeout(res, 0));
+    expect(works.issueAgentKey).toHaveBeenCalledTimes(1);
+    expect(decodeSecret(cluster, 'agent-42')['agent-key']).toBe('ak_plain_42');
+  });
+
+  it('abortAtLastStepDoesNotUpdateLastSuccessAt', async () => {
+    const cluster = new FakeCluster();
+    seedRunningAgent(cluster, desiredAgent());
+    const works = new FakeWorks(desired([]));
+    const r = make(cluster, works);
+    // 1회차 — Pod 를 지운다(지우는 중). Pod 가 사라진 뒤 2회차가 마지막 조각(STOPPED 보고)을 보낸다
+    await r.reconcileOnce();
+    cluster.finishPodDeletion('agent-42');
+    const controller = new AbortController();
+    // 마지막 STOPPED 보고가 풀린 직후 끊긴다 — 조각을 다 보냈어도 끊긴 회차는 성공 시각을 남기지 않는다
+    works.reportObserved.mockImplementationOnce(async () => {
+      controller.abort(new Error('끊김'));
+      return { updated: 1, ignored: [] as number[] };
+    });
+    const before = r.lastSuccessAt;
+    await expect(r.reconcileOnce(controller.signal)).rejects.toThrow('끊김');
+    expect(r.lastSuccessAt).toBe(before);
+  });
+
+  it('syncThrowingRunLeavesNoTimerAndRetries', async () => {
+    vi.useFakeTimers();
+    try {
+      const errors: unknown[][] = [];
+      const { timers, scheduled } = recordingTimers();
+      const loop = new ReconcileLoop(
+        () => {
+          throw new Error('동기 오류');
+        },
+        { ...silent, error: (...a: unknown[]) => errors.push(a) },
+        timers,
+      );
+      await loop.trigger();
+      expect(errors[0]?.[0]).toBe('조정 실패 — 다시 시도합니다');
+      expect(scheduled.at(-1)).toBe(RETRY_ON_ERROR_MS);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waitsForTheAbandonedRoundBeforeTheNextOne', async () => {
+    // 끊개를 무시하고 잠시 뒤 끝나는 회차(받은 키를 독립 제한 시간으로 적는 쓰기처럼) — 끝날 때까지 다음 회차로 넘어가지 않는다
+    let finished = false;
+    const { timers } = recordingTimers();
+    const loop = new ReconcileLoop(
+      () =>
+        new Promise<ReconcileResult>((_, reject) => {
+          setTimeout(() => {
+            finished = true;
+            reject(new Error('늦은 끝'));
+          }, 40);
+        }),
+      silent,
+      timers,
+      { roundTimeoutMs: 5, abandonGraceMs: 1_000 },
+    );
+    await loop.trigger();
+    expect(finished).toBe(true);
+  });
+
+  it('stopsWaitingForANeverEndingRoundAfterTheGrace', async () => {
+    const errors: unknown[][] = [];
+    const { timers, scheduled } = recordingTimers();
+    const loop = new ReconcileLoop(
+      () => new Promise<ReconcileResult>(() => {}),
+      { ...silent, error: (...a: unknown[]) => errors.push(a) },
+      timers,
+      { roundTimeoutMs: 5, abandonGraceMs: 10 },
+    );
+    await loop.trigger();
+    expect(JSON.stringify(errors[0]?.[1])).toContain('조정 회차가 1초 안에 끝나지 않았습니다');
+    expect(scheduled.at(-1)).toBe(RETRY_ON_ERROR_MS);
+  });
+
+  it('timeoutReasonUsesMinutesForWholeMinutes', () => {
+    expect(roundTimeoutMessage(300_000)).toBe('조정 회차가 5분 안에 끝나지 않았습니다');
+    expect(roundTimeoutMessage(20)).toBe('조정 회차가 1초 안에 끝나지 않았습니다');
+  });
+
+  it('normalRoundKeepsScheduleAndClearsDeadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const r = make(new FakeCluster(), new FakeWorks(desired([desiredAgent()])));
+      const { timers, scheduled } = recordingTimers();
+      await new ReconcileLoop((s) => r.reconcileOnce(s), silent, timers).trigger();
+      expect(scheduled.length).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// WP-2409 리뷰: 받은 키 쓰기용 signal — 회차가 끊기지 않으면 끊기지 않고(정상 회차의 느린 apply 를 끊지 않음), 끊긴 뒤 ms 가 지나야 끊긴다
+describe('abortLater (WP-2409)', () => {
+  it('neverAbortsWhileTheSourceIsNotAborted', () => {
+    vi.useFakeTimers();
+    try {
+      const source = new AbortController();
+      const later = abortLater(source.signal, 10_000);
+      vi.advanceTimersByTime(60_000);
+      expect(later.signal.aborted).toBe(false);
+      later.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('abortsMsAfterTheSourceAbortsWithItsReason', () => {
+    vi.useFakeTimers();
+    try {
+      const source = new AbortController();
+      const later = abortLater(source.signal, 10_000);
+      const reason = new Error('끊김');
+      source.abort(reason);
+      vi.advanceTimersByTime(9_999);
+      expect(later.signal.aborted).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(later.signal.reason).toBe(reason);
+      later.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('disposeStopsAPendingAbort', () => {
+    vi.useFakeTimers();
+    try {
+      const source = new AbortController();
+      source.abort(new Error('끊김'));
+      const later = abortLater(source.signal, 10_000);
+      later.dispose();
+      vi.advanceTimersByTime(20_000);
+      expect(later.signal.aborted).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

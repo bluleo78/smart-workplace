@@ -45,11 +45,11 @@ export interface ClusterApi {
   /** runner 라벨이 붙은 Pod 만 — 클러스터 다시 보기(WP-1501)가 30초마다 Secret·ConfigMap·PVC 까지 나열하지 않게. */
   listManagedPods(signal?: AbortSignal): Promise<V1Pod[]>;
   /** 같은 이름의 리소스가 있는지 — 라벨 없는 남의 리소스를 덮어쓰지 않으려고 만들기 전에 본다. */
-  exists(kind: ManagedKind, name: string): Promise<boolean>;
-  /** server-side apply(fieldManager genia-agent-runner). */
-  apply(obj: KubernetesObject): Promise<void>;
+  exists(kind: ManagedKind, name: string, signal?: AbortSignal): Promise<boolean>;
+  /** server-side apply(fieldManager genia-agent-runner). signal 이 끊기면 signal.reason 으로 끝난다(WP-2409 — exists·delete 도 같다). */
+  apply(obj: KubernetesObject, signal?: AbortSignal): Promise<void>;
   /** 없으면(404) 조용히 넘어간다. 부르는 쪽은 listManaged 로 찾은 이름만 넘긴다. */
-  delete(kind: ManagedKind, name: string): Promise<void>;
+  delete(kind: ManagedKind, name: string, signal?: AbortSignal): Promise<void>;
   /** Pod 이름 → 사용량. metrics.k8s.io 가 없으면 실패한다(부르는 쪽이 무시). */
   podMetrics(signal?: AbortSignal): Promise<Map<string, PodUsage>>;
   /** 네임스페이스 ResourceQuota 의 hard(상한)·used(사용량, 아직 없으면 빈 객체) — 그 이름의 쿼터가 없으면(404) null, 그 밖의 오류는 ClusterError(WP-1819). */
@@ -127,11 +127,14 @@ function wrap(e: unknown, op: string, kind: string, name: string): ClusterError 
 /** 이름으로 한 개를 다루는 호출의 인자. */
 type NameQuery = { name: string; namespace: string };
 
+/** 생성 API 호출의 마지막 options 인자 모양 — byKind 표가 읽기·삭제에도 signal 을 싣게 한다(WP-2409). */
+type CallOptions = { middleware: ObservableMiddleware[]; middlewareMergeStrategy: 'append' };
+
 /**
  * 생성 API 호출에 signal 을 싣는 옵션 — 요청을 보내기 전 단계(pre)에서 RequestContext 에 signal 을 걸어 fetch 가 끊기게 한다.
  * signal 이 없으면 undefined(기존 호출과 같다).
  */
-function callOptions(signal?: AbortSignal): { middleware: ObservableMiddleware[]; middlewareMergeStrategy: 'append' } | undefined {
+function callOptions(signal?: AbortSignal): CallOptions | undefined {
   if (!signal) return undefined;
   return {
     middleware: [
@@ -189,15 +192,32 @@ export class KubeCluster implements ClusterApi {
    * 종류별 이름 조회·삭제 — 표 하나로 두어 종류를 더하면 타입(Record<ManagedKind, …>)이 빠진 칸을 잡는다.
    * Pod 삭제 유예 시간은 Pod 의 terminationGracePeriodSeconds 를 따른다.
    */
-  private readonly byKind: Record<ManagedKind, { read(q: NameQuery): Promise<unknown>; remove(q: NameQuery): Promise<unknown> }> = {
-    Pod: { read: (q) => this.core.readNamespacedPod(q), remove: (q) => this.core.deleteNamespacedPod(q) },
+  private readonly byKind: Record<
+    ManagedKind,
+    { read(q: NameQuery, o?: CallOptions): Promise<unknown>; remove(q: NameQuery, o?: CallOptions): Promise<unknown> }
+  > = {
+    Pod: { read: (q, o) => this.core.readNamespacedPod(q, o), remove: (q, o) => this.core.deleteNamespacedPod(q, o) },
     PersistentVolumeClaim: {
-      read: (q) => this.core.readNamespacedPersistentVolumeClaim(q),
-      remove: (q) => this.core.deleteNamespacedPersistentVolumeClaim(q),
+      read: (q, o) => this.core.readNamespacedPersistentVolumeClaim(q, o),
+      remove: (q, o) => this.core.deleteNamespacedPersistentVolumeClaim(q, o),
     },
-    Secret: { read: (q) => this.core.readNamespacedSecret(q), remove: (q) => this.core.deleteNamespacedSecret(q) },
-    ConfigMap: { read: (q) => this.core.readNamespacedConfigMap(q), remove: (q) => this.core.deleteNamespacedConfigMap(q) },
+    Secret: { read: (q, o) => this.core.readNamespacedSecret(q, o), remove: (q, o) => this.core.deleteNamespacedSecret(q, o) },
+    ConfigMap: { read: (q, o) => this.core.readNamespacedConfigMap(q, o), remove: (q, o) => this.core.deleteNamespacedConfigMap(q, o) },
   };
+
+  /**
+   * signal 을 실은 KubernetesObjectApi — WP-2409. KubernetesObjectApi 는 options 인자로 중간자(middleware)를 못 받고(받으면 서버·인증까지 통째로 바꿈)
+   * 늘 자기 configuration.middleware 만 쓰므로, 호출마다 중간자에 signal 을 더한 configuration 으로 덮은 사본을 만든다.
+   * Object.create 로 원본을 prototype 에 두어 리소스 발견 캐시·기본 네임스페이스는 그대로 함께 쓴다(발견 요청도 같은 signal 로 끊긴다).
+   */
+  private objectsFor(signal?: AbortSignal): KubernetesObjectApi {
+    const opts = callOptions(signal);
+    if (!opts) return this.objects;
+    const cfg = (this.objects as unknown as { configuration: { middleware: ObservableMiddleware[] } }).configuration;
+    return Object.create(this.objects, {
+      configuration: { value: { ...cfg, middleware: [...cfg.middleware, ...opts.middleware] } },
+    }) as KubernetesObjectApi;
+  }
 
   async listManaged(signal?: AbortSignal): Promise<ManagedResources> {
     signal?.throwIfAborted();
@@ -229,32 +249,36 @@ export class KubeCluster implements ClusterApi {
     }
   }
 
-  async exists(kind: ManagedKind, name: string): Promise<boolean> {
+  async exists(kind: ManagedKind, name: string, signal?: AbortSignal): Promise<boolean> {
+    // WP-2409: 이미 끊긴 signal 이면 요청을 보내지 않는다
+    signal?.throwIfAborted();
     try {
-      await this.byKind[kind].read({ name, namespace: this.namespace });
+      await this.byKind[kind].read({ name, namespace: this.namespace }, callOptions(signal));
       return true;
     } catch (e) {
       if (isNotFound(e)) return false;
-      throw wrap(e, 'read', kind, name);
+      throw fail(e, signal, 'read', kind, name);
     }
   }
 
-  async apply(obj: KubernetesObject): Promise<void> {
+  async apply(obj: KubernetesObject, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     // 네임스페이스를 늘 우리 것으로 — 빠지면 kubeconfig 기본 네임스페이스로 가 버린다
     const spec = { ...obj, metadata: { ...obj.metadata, namespace: this.namespace } };
     try {
-      await this.objects.patch(spec, undefined, undefined, FIELD_MANAGER, true, PatchStrategy.ServerSideApply);
+      await this.objectsFor(signal).patch(spec, undefined, undefined, FIELD_MANAGER, true, PatchStrategy.ServerSideApply);
     } catch (e) {
-      throw wrap(e, 'apply', obj.kind ?? '?', obj.metadata?.name ?? '?');
+      throw fail(e, signal, 'apply', obj.kind ?? '?', obj.metadata?.name ?? '?');
     }
   }
 
-  async delete(kind: ManagedKind, name: string): Promise<void> {
+  async delete(kind: ManagedKind, name: string, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     try {
-      await this.byKind[kind].remove({ name, namespace: this.namespace });
+      await this.byKind[kind].remove({ name, namespace: this.namespace }, callOptions(signal));
     } catch (e) {
       if (isNotFound(e)) return;
-      throw wrap(e, 'delete', kind, name);
+      throw fail(e, signal, 'delete', kind, name);
     }
   }
 

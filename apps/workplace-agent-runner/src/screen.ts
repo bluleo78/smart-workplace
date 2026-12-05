@@ -160,8 +160,19 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
   // Pod 를 찾는 동안 Works 가 닫아도 놓치지 않게 바로 단다.
   socket.onClose(() => finish());
 
-  const pod = await deps.findAgentPod(req.agentUserId).catch(() => null);
+  // WP-2409: 조회가 던진 것(60초 제한 시간 등)을 「Pod 없음(null)」과 구별한다 — 작업 공간이 살아 있는데
+  // 「떠 있지 않아요」로 단정하지 않게, 경고 로그를 남기고 다른 안내로 끝낸다. 오류 메시지만 남긴다(키·토큰 원문 없음).
+  let lookupFailed = false;
+  const pod = await deps.findAgentPod(req.agentUserId).catch((e: unknown) => {
+    lookupFailed = true;
+    deps.log.warn('작업 화면용 Pod 조회 실패', { agentUserId: req.agentUserId, error: e instanceof Error ? e.message : String(e) });
+    return null;
+  });
   if (closed) return;
+  if (lookupFailed) {
+    finish('AI 작업 공간 상태를 확인하지 못했어요 — 잠시 뒤 다시 열어 주세요');
+    return;
+  }
   if (!pod) {
     finish('AI 작업 공간이 떠 있지 않아요');
     return;

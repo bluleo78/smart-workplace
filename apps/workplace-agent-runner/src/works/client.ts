@@ -106,17 +106,17 @@ export interface ObservedResponse {
   ignored: number[];
 }
 
-/** runner 가 Works 에 하는 호출 전부. */
+/** runner 가 Works 에 하는 호출 전부. signal 을 받는 호출은 끊기면 그 요청도 끊는다(WP-2409 — 조정 회차 제한 시간). */
 export interface WorksClient {
-  getDesired(): Promise<RunnerDesired>;
+  getDesired(signal?: AbortSignal): Promise<RunnerDesired>;
   /** 부르면 곧 키 교체(generation+1)다 — 필요할 때만(secretFetches). */
-  issueAgentKey(agentUserId: number): Promise<AgentKeyResponse>;
+  issueAgentKey(agentUserId: number, signal?: AbortSignal): Promise<AgentKeyResponse>;
   /** 등록된 연결이 없으면(404 RUNNER_SECRET_NOT_FOUND) null. */
-  getClaudeSecret(agentUserId: number): Promise<SecretPayloadResponse | null>;
+  getClaudeSecret(agentUserId: number, signal?: AbortSignal): Promise<SecretPayloadResponse | null>;
   /** 로그인 정보(WP-1296) — 켜져 있지 않음·활성 연결 없음·템플릿 계정과 다른 종류면 404 라 null(=지운다). */
-  getLoginSecret(agentUserId: number): Promise<SecretPayloadResponse | null>;
+  getLoginSecret(agentUserId: number, signal?: AbortSignal): Promise<SecretPayloadResponse | null>;
   /** 저장소 토큰(WP-1268) — 원문이 들어 있으니 로그에 남기지 않는다. */
-  getRepoSecrets(agentUserId: number): Promise<RepoSecretsResponse>;
+  getRepoSecrets(agentUserId: number, signal?: AbortSignal): Promise<RepoSecretsResponse>;
   /**
    * metricsAvailable — 사용량 API 가 있는지(WP-1280). 모르면(일시 오류) undefined 라 보내지 않는다.
    * quota — 네임스페이스 쿼터로 띄울 수 있는 AI 수(WP-1819). 설정이 없거나 읽지 못하면 undefined 라 보내지 않고, 쿼터가 없으면 capacity null.
@@ -196,34 +196,34 @@ export class HttpWorksClient implements WorksClient {
     return (await res.json()) as T;
   }
 
-  getDesired(): Promise<RunnerDesired> {
-    return this.call('GET', '/desired');
+  getDesired(signal?: AbortSignal): Promise<RunnerDesired> {
+    return this.call('GET', '/desired', undefined, signal);
   }
 
-  issueAgentKey(agentUserId: number): Promise<AgentKeyResponse> {
-    return this.call('POST', `/agents/${agentUserId}/agent-key`);
+  issueAgentKey(agentUserId: number, signal?: AbortSignal): Promise<AgentKeyResponse> {
+    return this.call('POST', `/agents/${agentUserId}/agent-key`, undefined, signal);
   }
 
-  getClaudeSecret(agentUserId: number): Promise<SecretPayloadResponse | null> {
-    return this.getSecretOrNull(agentUserId, 'claude');
+  getClaudeSecret(agentUserId: number, signal?: AbortSignal): Promise<SecretPayloadResponse | null> {
+    return this.getSecretOrNull(agentUserId, 'claude', signal);
   }
 
-  getLoginSecret(agentUserId: number): Promise<SecretPayloadResponse | null> {
-    return this.getSecretOrNull(agentUserId, 'login');
+  getLoginSecret(agentUserId: number, signal?: AbortSignal): Promise<SecretPayloadResponse | null> {
+    return this.getSecretOrNull(agentUserId, 'login', signal);
   }
 
   /** `…/secrets/<name>` 를 받는다 — 등록된 연결이 없으면(404 RUNNER_SECRET_NOT_FOUND) null. 그 밖의 오류는 던진다. */
-  private async getSecretOrNull(agentUserId: number, name: 'claude' | 'login'): Promise<SecretPayloadResponse | null> {
+  private async getSecretOrNull(agentUserId: number, name: 'claude' | 'login', signal?: AbortSignal): Promise<SecretPayloadResponse | null> {
     try {
-      return await this.call<SecretPayloadResponse>('GET', `/agents/${agentUserId}/secrets/${name}`);
+      return await this.call<SecretPayloadResponse>('GET', `/agents/${agentUserId}/secrets/${name}`, undefined, signal);
     } catch (e) {
       if (e instanceof WorksHttpError && e.status === 404 && e.code === 'RUNNER_SECRET_NOT_FOUND') return null;
       throw e;
     }
   }
 
-  getRepoSecrets(agentUserId: number): Promise<RepoSecretsResponse> {
-    return this.call('GET', `/agents/${agentUserId}/secrets/repos`);
+  getRepoSecrets(agentUserId: number, signal?: AbortSignal): Promise<RepoSecretsResponse> {
+    return this.call('GET', `/agents/${agentUserId}/secrets/repos`, undefined, signal);
   }
 
   reportObserved(
