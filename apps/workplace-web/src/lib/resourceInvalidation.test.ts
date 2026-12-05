@@ -159,8 +159,8 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
   });
 
   it('project-member created/updated → projects 만 (담당자 해제가 없어 이슈 대상 불필요)', () => {
-    expect(keysOf('project-member', 'created')).toEqual([['projects']]);
-    expect(keysOf('project-member', 'updated')).toEqual([['projects']]);
+    expect(keysOf('project-member', 'created')).toEqual([['projects'], ['savedViews', '__accessible__']]);
+    expect(keysOf('project-member', 'updated')).toEqual([['projects'], ['savedViews', '__accessible__']]);
   });
 
   it('이슈 갱신은 워크플로우 단계(issue-workflow)도 다시 읽게 한다 (WP-1989)', () => {
@@ -169,7 +169,7 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
 
   it('project-member-group → projects 만 (부서 목록·멤버 후보 목록이 그 아래, 담당 해제는 project-member/deleted 가 맡는다)', () => {
     for (const op of ['created', 'updated', 'deleted'] as const) {
-      expect(keysOf('project-member-group', op)).toEqual([['projects']]);
+      expect(keysOf('project-member-group', op)).toEqual([['projects'], ['savedViews', '__accessible__']]);
     }
   });
 
@@ -205,6 +205,11 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
     expect(new Set(keys.map((k) => JSON.stringify(k))).size).toBe(keys.length);
     // 새 상태(생성)는 아직 쓰는 이슈가 없어 상태 목록만
     expect(keysOf('project-status', 'created')).toEqual([['projectStatuses', 'EX']]);
+  });
+
+  it('project-status 삭제는 볼 수 있는 저장 뷰 목록도 다시 받게 한다(서버가 뷰 쿼리를 다시 쓴다, WP-2319)', () => {
+    expect(keysOf('project-status', 'deleted')).toContainEqual(['savedViews', '__accessible__']);
+    expect(keysOf('project-status', 'updated')).not.toContainEqual(['savedViews', '__accessible__']);
   });
 
   it('project-status 삭제 → 이슈 검색·상세 + 다시 써진 저장된 뷰·고정 뷰(WP-809)', () => {
@@ -250,10 +255,30 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
     );
   });
 
-  // 리뷰 후속(WP-2318) — projectKey 도 scope 도 없으면 ['savedViews', undefined] 를 만들지 않고 고정 뷰만 다시 읽는다.
-  it('saved-view(projectKey·scope 없음) → pinnedViews 만', () => {
+  // 리뷰 후속(WP-2318) — projectKey 도 scope 도 없으면 ['savedViews', undefined] 를 만들지 않고 고정 뷰와 볼 수 있는 뷰 목록(WP-2319)만 다시 읽는다.
+  it('saved-view(projectKey·scope 없음) → pinnedViews·accessible 만', () => {
     const keys = invalidationTargets({ resource: 'saved-view', op: 'updated' }).map((t) => t.queryKey);
-    expect(keys).toEqual([['pinnedViews']]);
+    expect(keys).toEqual([['pinnedViews'], ['savedViews', '__accessible__']]);
+  });
+
+  // 홈 위젯의 볼 수 있는 저장 뷰 목록(WP-2319) — 프로젝트·모든 이슈·키 없음 어느 이벤트든 함께 다시 읽는다.
+  it('saved-view → 볼 수 있는 뷰 목록(accessible) 항상 포함', () => {
+    for (const payload of [
+      { resource: 'saved-view', op: 'updated', projectKey: 'EX' },
+      { resource: 'saved-view', op: 'updated', scope: 'all-issues' },
+      { resource: 'saved-view', op: 'updated' },
+    ] as const) {
+      const keys = invalidationTargets(payload).map((t) => t.queryKey)
+      expect(keys).toContainEqual(['savedViews', '__accessible__'])
+    }
+  });
+
+  it('프로젝트·멤버·멤버 부서 변경은 볼 수 있는 저장 뷰 목록도 다시 받게 한다(WP-2319)', () => {
+    for (const op of ['created', 'updated', 'deleted'] as const) {
+      for (const resource of ['project', 'project-member', 'project-member-group']) {
+        expect(keysOf(resource, op)).toContainEqual(['savedViews', '__accessible__']);
+      }
+    }
   });
 
   it('project deleted → projects, pinnedViews, me-issues', () => {

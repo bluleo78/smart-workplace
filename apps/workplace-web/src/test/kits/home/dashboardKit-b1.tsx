@@ -124,6 +124,8 @@ const emptyMessaging: MessagingSummary = { unreadConversationCount: 0, needsRepl
 export const widgetHandlers = (): RequestHandler[] => [
   http.get('/api/v1/me/issues', () => HttpResponse.json(issues())),
   http.get('/api/v1/me/watched-issues', () => HttpResponse.json(issues())),
+  // 「이슈 목록」 위젯 설정 팝오버가 저장한 뷰 선택지를 위해 부른다(WP-2319).
+  http.get('/api/v1/me/saved-views/accessible', () => HttpResponse.json([])),
   http.get('/api/v1/calendar/events', () => HttpResponse.json([event])),
   http.get('/api/v1/notifications', () => HttpResponse.json([notification()])),
   http.get('/api/v1/notifications/unread-count', () => HttpResponse.json({ count: 1 })),

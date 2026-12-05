@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.SAVED_VIEW;
 
 import com.workplace.global.share.ProjectMembership;
+import com.workplace.view.dto.AccessibleSavedViewResponse;
 import com.workplace.view.dto.PinnedSavedViewResponse;
 import com.workplace.view.dto.SavedViewRow;
 import java.time.OffsetDateTime;
@@ -61,6 +62,40 @@ public class SavedViewRepository {
         .where(visibleTo(SAVED_VIEW.PROJECT_ID.isNull(), userId))
         .orderBy(SAVED_VIEW.NAME.asc())
         .fetch(this::mapToRow);
+  }
+
+  /**
+   * 호출자가 볼 수 있는 프로젝트 뷰(project_id NOT NULL, WP-2319) — 삭제되지 않은 프로젝트 ∧ 호출자가 멤버(직접 + 조직도 부서, WP-1057)
+   * ∧ (내 소유 ∨ SHARED). 프로젝트 정보를 조인해 한 번에 읽는다(행마다 조회하지 않는다). 정렬은 서비스가 「모든 이슈」 뷰와 합친 뒤 한다.
+   */
+  public List<AccessibleSavedViewResponse> findAccessibleProjectViews(Long userId) {
+    return dsl.select(
+            SAVED_VIEW.ID,
+            SAVED_VIEW.NAME,
+            SAVED_VIEW.QUERY,
+            SAVED_VIEW.VISIBILITY,
+            SAVED_VIEW.OWNER_ID,
+            PROJECT.ID,
+            PROJECT.KEY,
+            PROJECT.NAME)
+        .from(SAVED_VIEW)
+        .join(PROJECT)
+        .on(SAVED_VIEW.PROJECT_ID.eq(PROJECT.ID))
+        .where(
+            visibleTo(SAVED_VIEW.PROJECT_ID.isNotNull(), userId)
+                .and(PROJECT.DELETED_AT.isNull())
+                .and(ProjectMembership.isMemberOf(SAVED_VIEW.PROJECT_ID, userId)))
+        .fetch(
+            r ->
+                new AccessibleSavedViewResponse(
+                    r.get(SAVED_VIEW.ID),
+                    r.get(SAVED_VIEW.NAME),
+                    r.get(SAVED_VIEW.QUERY),
+                    r.get(SAVED_VIEW.VISIBILITY),
+                    userId.equals(r.get(SAVED_VIEW.OWNER_ID)),
+                    r.get(PROJECT.ID),
+                    r.get(PROJECT.KEY),
+                    r.get(PROJECT.NAME)));
   }
 
   /**

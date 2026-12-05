@@ -18,12 +18,22 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useAccessibleSavedViews } from '@/hooks/queries/useSavedViews'
 import type { DashboardWidgetConfig } from '@/types/dashboard'
+import type { AccessibleSavedView } from '@/types/savedView'
 
 import type { CatalogWidget } from './catalogRegistry'
 
 /** 위젯 표시 이름 최대 길이 — 서버 DashboardService.MAX_LABEL_LENGTH 와 맞춘다(WP-519). */
 const WIDGET_LABEL_MAX_LENGTH = 40
+
+/** 저장한 뷰 선택지에서 「뷰 없음」을 나타내는 값 — Radix Select 는 빈 문자열 항목을 허용하지 않아 자리표시 값을 쓴다. */
+const NO_VIEW = '__none__'
+
+/** 저장한 뷰 선택지 한 줄 — 「뷰 이름 · 프로젝트 이름」, 프로젝트가 없는(모든 이슈) 뷰는 「모든 이슈」. */
+function savedViewOptionLabel(v: AccessibleSavedView): string {
+  return `${v.name} · ${v.projectName ?? '모든 이슈'}`
+}
 
 export function WidgetSettingsPopover({
   catalogDef,
@@ -55,8 +65,38 @@ export function WidgetSettingsPopover({
     setOpen(next)
   }
 
+  // 저장한 뷰 필드가 있는 위젯만, 설정을 여는 동안에만 볼 수 있는 뷰 목록을 받는다(기본 모드 위젯은 대시보드 로드 때 요청 없음).
+  // 표시 이름 자동 채움(apply·handleViewChange)은 열려 있는 동안에만 일어나므로 닫힌 때 목록이 없어도 된다.
+  const hasSavedViewField = catalogDef.fields.some((f) => f.kind === 'savedView')
+  const savedViews = useAccessibleSavedViews(hasSavedViewField && open).data
+  // 볼 수 있는 뷰 중 id 로 찾고, 표시 이름 자동 채움에 쓰는 라벨(상한 40자)을 만든다.
+  const findView = (id: unknown) => savedViews?.find((v) => String(v.id) === String(id))
+  const viewLabel = (v: AccessibleSavedView) => v.name.slice(0, WIDGET_LABEL_MAX_LENGTH)
+
+  // 저장한 뷰 선택 변경 — 표시 이름이 앞서 고른 뷰 이름(자동 채움)과 같으면 새 뷰 이름으로 바꾸고, 「없음」이면 비운다. 직접 쓴 이름은 건드리지 않는다.
+  function handleViewChange(key: string, v: string) {
+    const prevView = findView(values[key])
+    if (prevView && label === viewLabel(prevView)) {
+      const nextView = findView(v)
+      setLabel(nextView ? viewLabel(nextView) : '')
+    }
+    setValues((prev) => {
+      // 「없음」은 키를 지운다 — 저장된 params 에 빈 값이 남지 않게.
+      const next = { ...prev }
+      if (v === NO_VIEW) delete next[key]
+      else next[key] = Number(v)
+      return next
+    })
+  }
+
   function apply() {
-    onApply({ params: values, label: label.trim() ? label.trim() : null })
+    let nextLabel = label.trim()
+    // 뷰를 골랐는데 표시 이름이 비어 있으면 뷰 이름으로 채운다 — 상한(40자)을 넘으면 자른다(저장 400 방지).
+    if (!nextLabel) {
+      const picked = findView(values.savedViewId)
+      if (picked) nextLabel = viewLabel(picked)
+    }
+    onApply({ params: values, label: nextLabel ? nextLabel : null })
     setOpen(false)
   }
 
@@ -75,7 +115,10 @@ export function WidgetSettingsPopover({
             onChange={(e) => setLabel(e.target.value)}
           />
         </div>
-        {catalogDef.fields.map((field) => (
+        {catalogDef.fields
+          // 다른 값(저장한 뷰)이 정해지면 의미 없는 필드는 숨긴다 — 값은 지우지 않아 「없음」으로 되돌리면 그대로 돌아온다.
+          .filter((field) => !(field.hideWhenSet && values[field.hideWhenSet]))
+          .map((field) => (
           <div key={field.key} className="space-y-1">
             {field.kind === 'boolean' ? (
               <div className="flex items-center gap-2">
@@ -92,7 +135,33 @@ export function WidgetSettingsPopover({
             ) : (
               <>
                 <Label htmlFor={`widget-field-${cfg.id}-${field.key}`}>{field.label}</Label>
-                {field.kind === 'select' ? (
+                {field.kind === 'savedView' ? (
+                  <Select
+                    value={values[field.key] ? String(values[field.key]) : NO_VIEW}
+                    onValueChange={(v) => handleViewChange(field.key, v)}
+                  >
+                    <SelectTrigger
+                      id={`widget-field-${cfg.id}-${field.key}`}
+                      data-testid={`widget-settings-field-${field.key}`}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_VIEW}>없음 — 내 이슈</SelectItem>
+                      {(savedViews ?? []).map((v) => (
+                        <SelectItem key={v.id} value={String(v.id)}>
+                          {savedViewOptionLabel(v)}
+                        </SelectItem>
+                      ))}
+                      {/* 저장된 뷰가 지워졌거나 공유가 풀려 목록에 없으면 현재 값을 보이게만 둔다. */}
+                      {values[field.key] != null && (!savedViews || !findView(values[field.key])) && (
+                        <SelectItem value={String(values[field.key])} disabled>
+                          {savedViews ? '뷰를 찾을 수 없음' : '불러오는 중…'}
+                        </SelectItem>
+                      )}
+                    </SelectContent>
+                  </Select>
+                ) : field.kind === 'select' ? (
                   <Select
                     value={String(values[field.key] ?? '')}
                     onValueChange={(v) => setValues((prev) => ({ ...prev, [field.key]: v }))}
@@ -125,7 +194,7 @@ export function WidgetSettingsPopover({
               </>
             )}
           </div>
-        ))}
+          ))}
         <Button
           type="button"
           size="sm"

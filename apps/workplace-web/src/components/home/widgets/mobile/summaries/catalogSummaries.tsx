@@ -12,6 +12,7 @@ import { useMailMessagesHead } from '@/hooks/queries/useMailMessages'
 import { useMessagingSummary } from '@/hooks/queries/useMessagingSummary'
 import { useMyChannels } from '@/hooks/queries/useMyChannels'
 import { useProjects } from '@/hooks/queries/useProjects'
+import { useWidgetSavedView } from '@/hooks/queries/useWidgetSavedView'
 import { useWikiSpaces } from '@/hooks/queries/useWikiSpaces'
 import { mailDisplaySubject } from '@/lib/mailConfidentialSubject'
 import type { ContactTypeFilter } from '@/types/contact'
@@ -25,7 +26,41 @@ import { eventTimeLabel, joinNames, MAX_NAMES, pickBusiestChannel, totalUnread }
 
 /** 이슈 목록 — 건수 + 최상위 1건(키·제목). IssueListWidget 과 같은 params 기본값. */
 export function IssueListSummary({ params, render }: MobileSummaryProps) {
-  const q = useMyIssues(params ?? { assignee: 'me' })
+  // 저장한 뷰 모드(WP-2319) — 데스크톱 본문(IssueListWidget)과 같은 판정·같은 데이터 훅. 뷰를 고른 위젯은 어디서도 「내 이슈」를 보이지 않는다.
+  const saved = useWidgetSavedView(params)
+  const q = useMyIssues(params ?? { assignee: 'me' }, { enabled: !saved.viewMode })
+
+  if (saved.viewMode) {
+    // 로딩·오류 판정은 데스크톱과 같다 — 뷰 목록을 받는 중이거나 결과를 기다리는 중이면 로딩, 어느 조회든 실패면 오류.
+    if (saved.status === 'error') return render({ status: 'error' })
+    if (saved.status === 'loading') return render({ status: 'loading' })
+    if (saved.status === 'missing') {
+      return render({
+        status: 'ready',
+        text: (
+          <>
+            <Muted>뷰를 찾을 수 없음</Muted> <Muted>설정에서 다른 뷰를 고르세요</Muted>
+          </>
+        ),
+      })
+    }
+    const items = saved.items ?? []
+    const top = items[0]
+    if (!top) return render({ status: 'ready', text: <Muted>이슈 없음</Muted> })
+    return render({
+      status: 'ready',
+      count: items.length,
+      // 뷰 결과는 첫 쪽만 받는다 — 서버가 더 있다고 하면 「N+」(데스크톱 본문과 같은 기준).
+      countMore: saved.hasMore,
+      prefix: (
+        <span className="text-xs text-muted-foreground">
+          {top.projectKey}-{top.number}
+        </span>
+      ),
+      text: top.title,
+    })
+  }
+
   return summarize(render, [q], () => {
     const items = q.data?.items ?? []
     const top = items[0]

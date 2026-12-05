@@ -29,3 +29,16 @@ export interface SaveViewRequest {
   query: string;
   visibility: Visibility;
 }
+
+// 볼 수 있는 저장 뷰(WP-2319) — 홈 「이슈 목록」 위젯이 고르는 단위. 내 뷰 + 공유받은 뷰, 프로젝트 뷰와 「모든 이슈」 뷰가 섞여 온다.
+export interface AccessibleSavedView {
+  id: number;
+  name: string;
+  query: string;
+  visibility: Visibility;
+  mine: boolean;
+  // 「모든 이슈」 뷰는 프로젝트에 속하지 않아 셋 다 null.
+  projectId: number | null;
+  projectKey: string | null;
+  projectName: string | null;
+}

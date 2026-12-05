@@ -12,9 +12,9 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { useAllProjects } from '@/hooks/queries/useProjects'
 import { useMyPinnedViews } from '@/hooks/queries/useSavedViews'
 import { useProjectFavorites } from '@/hooks/useProjectFavorites'
-import { allIssuesQueryKey, allIssuesViewPath } from '@/lib/allIssuesViewQuery'
-import { projectIssuesPath } from '@/lib/projectTabPaths'
-import { queriesEqualIgnoringView, type SavedViewLinkState, savedViewQueryToParams } from '@/lib/savedViewQuery'
+import { allIssuesQueryKey } from '@/lib/allIssuesViewQuery'
+import { savedViewOpenPath } from '@/lib/savedViewPath'
+import { queriesEqualIgnoringView, type SavedViewLinkState } from '@/lib/savedViewQuery'
 import { cn } from '@/lib/utils'
 import { tabFromPath } from '@/pages/projects/tabs/projectTabs'
 import type { PinnedSavedViewResponse } from '@/types/savedView'
@@ -35,7 +35,7 @@ function pinnedViewTarget(
   if (v.projectKey == null) {
     return {
       // 프로젝트 없는 「모든 이슈」 뷰는 /issues 로 — 쿼리를 그대로 붙인다.
-      to: allIssuesViewPath(v.query),
+      to: savedViewOpenPath(v),
       // /issues 경로에서 필터가 뷰와 같을 때만 활성.
       active: location.pathname === '/issues' && allKeys.get(v.id) === currentKey,
       scopeLabel: '모든 이슈',
@@ -43,7 +43,7 @@ function pinnedViewTarget(
   }
   return {
     // group 없는 (사이클 그룹 도입 전) 저장 뷰는 group=none 을 붙여 예전처럼 평면 목록으로 연다(#878). 이슈 목록 고정 주소(WP-2085)
-    to: projectIssuesPath(v.projectKey, savedViewQueryToParams(v.query).toString()),
+    to: savedViewOpenPath(v),
     // 홈(/projects/KEY)과 이슈 탭 정식 주소(/projects/KEY/issues, WP-2085) 둘 다 이슈 목록이다.
     active:
       tabFromPath(location.pathname, v.projectKey) === 'issues' && queriesEqualIgnoringView(location.search, v.query),

@@ -15,7 +15,7 @@ import { issueWorkflowKeys } from '../hooks/queries/issueWorkflowKeys';
 import { mailMessageKeys } from '../hooks/queries/mailMessageKeys';
 import { messagingKeys } from '../hooks/queries/messagingKeys';
 import { notificationKeys } from '../hooks/queries/notificationKeys';
-import { ALL_ISSUES_VIEWS_KEY } from '../hooks/queries/savedViewKeys';
+import { ACCESSIBLE_VIEWS_KEY, ALL_ISSUES_VIEWS_KEY } from '../hooks/queries/savedViewKeys';
 import { projectStatusesKey } from '../hooks/queries/useProjectStatuses';
 import { wikiKeys } from '../hooks/queries/wikiKeys';
 import { workflowRunKeys } from '../hooks/queries/workflowRunKeys';
@@ -151,17 +151,20 @@ const RULES: Record<string, Rule> = {
   project: (p) => [
     { queryKey: ['projects'] }, // 목록·상세·멤버(['projects','detail',pk,'members'])
     { queryKey: ['pinnedViews'] },
+    // 이름 변경·삭제로 볼 수 있는 저장 뷰 목록(프로젝트 이름·존재)이 달라진다 — 홈 위젯이 낡은 뷰에 매이지 않게(WP-2319).
+    { queryKey: ACCESSIBLE_VIEWS_KEY },
     ...(p.op === 'deleted' ? MY_ISSUE_TARGETS : []),
   ],
   // 멤버 추가·역할 변경은 사이드바 프로젝트 목록(본인 추가)과 담당자 선택기(['projects',…] 아래)만 바꾼다.
   // 제거만 담당자 해제로 이슈 값을 바꾸므로 그때만 이슈 대상을 더한다.
   'project-member': (p) =>
+    // 멤버를 잃으면 그 프로젝트의 뷰가 볼 수 있는 뷰 목록에서 빠진다(WP-2319).
     p.op === 'deleted' && p.projectKey
-      ? [{ queryKey: ['projects'] }, ...issueTargets(p.projectKey)]
-      : [{ queryKey: ['projects'] }],
+      ? [{ queryKey: ['projects'] }, { queryKey: ACCESSIBLE_VIEWS_KEY }, ...issueTargets(p.projectKey)]
+      : [{ queryKey: ['projects'] }, { queryKey: ACCESSIBLE_VIEWS_KEY }],
   // 멤버로 둔 조직도 부서 행(WP-1057) — 부서 추가·제거·조직도 변경(부서 삭제·이동·구성원 감소·증가 — 증가는 새로 들어온 사람의 프로젝트 목록을 띄운다, WP-1166). 부서 목록(['projects','detail',pk,'member-groups'])과
   // 부서로 들어오는 사람이 바뀐 멤버(후보) 목록이 모두 ['projects'] 아래다. 빠진 사람의 담당 해제는 같이 오는 project-member/deleted 가 이슈 대상을 맡는다.
-  'project-member-group': () => [{ queryKey: ['projects'] }],
+  'project-member-group': () => [{ queryKey: ['projects'] }, { queryKey: ACCESSIBLE_VIEWS_KEY }],
   // 라벨 삭제는 템플릿의 기본 라벨 연결도 지우므로(CASCADE) 템플릿 목록도 다시 받는다(WP-2310).
   label: configRule((pk) => [{ queryKey: ['labels', pk] }, { queryKey: ['issueTemplates', pk] }]),
   milestone: configRule((pk) => [{ queryKey: ['milestones', pk] }]),
@@ -186,7 +189,7 @@ const RULES: Record<string, Rule> = {
   'project-status': (p) => {
     const own = configRule((pk) => [
       { queryKey: projectStatusesKey(pk) },
-      ...(p.op === 'deleted' ? [{ queryKey: ['savedViews', pk] }, { queryKey: ['pinnedViews'] }] : []),
+      ...(p.op === 'deleted' ? [{ queryKey: ['savedViews', pk] }, { queryKey: ['pinnedViews'] }, { queryKey: ACCESSIBLE_VIEWS_KEY }] : []),
     ])(p);
     if (p.op === 'created' || !p.projectKey) return own;
     const seen = new Set(own.map((t) => JSON.stringify(t.queryKey)));
@@ -194,9 +197,10 @@ const RULES: Record<string, Rule> = {
   },
   // attrs.scope=all-issues 면 「모든 이슈」 뷰 이벤트(WP-2318) — 예약 키 __all__ 목록을 다시 읽는다. 그 밖에는 프로젝트 뷰.
   // projectKey 도 scope 도 없는 이벤트는 목록 무효화를 건너뛴다 — ['savedViews', undefined] 를 만들지 않게(WP-2318 리뷰 후속).
+  // 볼 수 있는 뷰 목록(WP-2319, 홈 위젯) — 어느 범위 이벤트든 이름·공개범위 변경이 반영돼야 해 항상 다시 읽는다.
   'saved-view': (p) => {
     const list = p.scope === 'all-issues' ? ALL_ISSUES_VIEWS_KEY : p.projectKey ? ['savedViews', p.projectKey] : null;
-    return [...(list ? [{ queryKey: list }] : []), { queryKey: ['pinnedViews'] }];
+    return [...(list ? [{ queryKey: list }] : []), { queryKey: ['pinnedViews'] }, { queryKey: ACCESSIBLE_VIEWS_KEY }];
   },
   // 범위 목록·상세(['calendar','events',…]·['calendar','event',id])·캘린더 목록·홈 위젯이 모두 ['calendar'] 아래에 있다.
   'calendar-event': (p) => [{ queryKey: calendarKeys.all }, ...notificationsOnDelete(p)],
