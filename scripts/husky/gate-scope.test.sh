@@ -171,7 +171,7 @@ out=$(FULL_REGRESSION_CMD='echo "scope=$GATE_SCOPE"' sh "$HOOKS/full-regression.
 check "기준을 주지 않으면 예전처럼(origin/main 없음 → 전체 — 문서만이어도 생략하지 않는다)" "$out" "scope=full" "범위: 없음"
 out=$(FULL_REGRESSION_CI_VITEST=1 FULL_REGRESSION_CMD='echo "ci=$FULL_REGRESSION_CI_VITEST"' sh "$HOOKS/full-regression.sh" 2>&1)
 check "CI vitest 대신 표시가 회귀로 넘어간다" "$out" "ci=1"
-check "단계 안내에 vitest 대신이 나온다" "$out" "web vitest 는 main CI 결과로 대신"
+check "단계 안내에 vitest 대신이 나온다" "$out" "web vitest 는 web E2E 뒤 main CI 결과로 대신(최대 600초 기다림)"
 git checkout -q main
 
 # ci-vitest-result.sh — 가짜 gh 로 CI 상태별 종료 코드를 본다(0 통과 · 2 그 밖 → 직접 vitest).

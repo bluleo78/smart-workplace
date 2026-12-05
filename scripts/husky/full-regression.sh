@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# 전체 회귀(이미지 입력 타입 검사 → web vitest → web E2E 전체 → admin E2E → api gradle test) — pre-push 가 부르고, 워크트리에서 머지 전에 직접 돌려도 된다(`pnpm test:full`).
+# 전체 회귀(이미지 입력 타입 검사 → web vitest → web E2E 전체 → admin E2E → api gradle test — FULL_REGRESSION_CI_VITEST=1 이면 web vitest 는 web E2E 뒤) — pre-push 가 부르고, 워크트리에서 머지 전에 직접 돌려도 된다(`pnpm test:full`).
 # 바뀐 곳(origin/main 기준)에 따라 단계를 줄인다(gate-scope.sh, WP-1208): web 만 → 타입 검사·web vitest·web E2E,
 #   admin 만 → 타입 검사·admin E2E, web+admin → gradle 만 건너뜀, 그 밖은 전체.
 # 끝까지 통과하면 지금 커밋의 트리 해시를 「검증 완료 트리」로 그 범위와 함께 기록한다 (WP-446).
@@ -14,10 +14,16 @@
 #                           origin/green 을 준다 — green 은 이미 전체 검사를 통과한 커밋이라 그 뒤 바뀐 앱만 돌면 된다(WP-2003).
 #                           이 값을 주었는데 그 뒤 바뀐 코드 파일이 없으면(문서만) 아무 단계도 돌지 않고 통과한다.
 #   FULL_REGRESSION_CI_VITEST — 1 이면 web vitest 를 돌리지 않고 지금 커밋의 main push CI(`ci.yml` — 웹 vitest 를 돈다) 결과로
-#                           대신한다(WP-2003). 기다리지 않고 한 번만 본다 — 이미 통과면 건너뛰고, 진행 중·실패·결과 없음이면
-#                           예전처럼 vitest 를 직접 돈다(실패도 CI 흔들림일 수 있어 직접 돌아 판정한다).
+#                           대신한다(WP-2003). web E2E 가 끝난 뒤에 본다(E2E 약 17분 동안 CI 가 끝날 시간을 번다, WP-2418) —
+#                           이미 통과면 건너뛰고, 실패·결과 없음·기다린 끝에도 진행 중이면 vitest 를 직접 돈다
+#                           (실패도 CI 흔들림일 수 있어 직접 돌아 판정한다).
+#   FULL_REGRESSION_CI_VITEST_WAIT — CI 가 아직 진행 중일 때 E2E 뒤에 더 기다리는 최대 초(기본 600, 0 이면 기다리지 않고 한 번만 본다).
 
 set -e
+
+# CI 결과를 E2E 뒤에 더 기다리는 최대 초 — 안쪽 sh -c 가 쓰도록 export 한다.
+FULL_REGRESSION_CI_VITEST_WAIT=${FULL_REGRESSION_CI_VITEST_WAIT:-600}
+export FULL_REGRESSION_CI_VITEST_WAIT
 
 HOOK_DIR=$(dirname "$0")
 . "$HOOK_DIR/noncode.sh"
@@ -62,7 +68,7 @@ case "$GATE_SCOPE" in
   *) echo "[full-regression] 알 수 없는 범위 '$GATE_SCOPE' — full|web|admin|web+admin" >&2; exit 1 ;;
 esac
 export GATE_SCOPE
-if [ "$FULL_REGRESSION_CI_VITEST" = 1 ]; then STAGES="$STAGES — web vitest 는 main CI 결과로 대신"; fi
+if [ "$FULL_REGRESSION_CI_VITEST" = 1 ]; then STAGES="$STAGES — web vitest 는 web E2E 뒤 main CI 결과로 대신(최대 ${FULL_REGRESSION_CI_VITEST_WAIT}초 기다림)"; fi
 export FULL_REGRESSION_CI_VITEST
 echo "[full-regression] 범위: $GATE_SCOPE (기준 $BASE_REF) — $STAGES"
 
@@ -84,11 +90,8 @@ else
       (cd apps/workplace-web && pnpm typecheck:e2e)
       # web 단위·페이지 테스트(vitest 전체, 3분 안팎) — E2E 보다 먼저 돌려 순수 로직 회귀를 빠르게 실패시킨다 (WP-79).
       # 페이지 테스트는 pre-commit 이 빼고 돌므로 여기가 유일한 게이트다 (WP-995)
-      # 풀테스트(FULL_REGRESSION_CI_VITEST=1)는 main push CI 가 같은 커밋에서 돈 웹 vitest 결과로 대신한다 — 통과가 아니면(진행 중·실패·없음) 직접 돈다.
-      if [ "$FULL_REGRESSION_CI_VITEST" = 1 ]; then
-        ci=0; sh scripts/husky/ci-vitest-result.sh "$(git rev-parse HEAD)" || ci=$?
-        [ "$ci" = 0 ] || (cd apps/workplace-web && pnpm test)
-      else
+      # 풀테스트(FULL_REGRESSION_CI_VITEST=1)는 vitest 를 여기서 빼고 E2E 뒤에 main push CI 결과로 대신한다(아래) — 그래야 E2E 시간만큼 CI 가 끝날 시간을 번다(WP-2418).
+      if [ "$FULL_REGRESSION_CI_VITEST" != 1 ]; then
         (cd apps/workplace-web && pnpm test)
       fi
       # web 전체 E2E 는 preview 서버(빌드 결과물 서빙)로 실행 — 워커 4 기준 dev 13.3분 → 7.9분 (WP-76)
@@ -101,6 +104,14 @@ else
       (cd apps/workplace-web && PLAYWRIGHT_JSON_OUTPUT_FILE="$REPORT_JSON" E2E_SERVER=preview pnpm test:e2e --reporter=html,json) || e2e_status=$?
       node scripts/e2e-flaky-record.mjs "$REPORT_JSON" "$FLAKY_LOG" || true
       [ "$e2e_status" -eq 0 ] || exit "$e2e_status"
+      # E2E 뒤에 같은 커밋의 main CI 웹 vitest 결과를 본다 — 진행 중이면 정한 초까지 기다리고, 통과면 vitest 를 건너뛴다.
+      # 통과가 아니면(실패·없음·시간 초과) 예전처럼 직접 돈다.
+      # 기다리는 동안도 게이트 락을 잡고 있다 — 락을 풀었다 다시 잡으면 그 사이 끼어든 다른 게이트(수십 분)만큼 이 풀테스트가 늘어나므로,
+      # 최대 FULL_REGRESSION_CI_VITEST_WAIT 초의 빈 기다림을 감수한다(그래도 vitest 직접 실행 15분 안팎보다 짧다).
+      if [ "$FULL_REGRESSION_CI_VITEST" = 1 ]; then
+        ci=0; CI_VITEST_WAIT_SECONDS="$FULL_REGRESSION_CI_VITEST_WAIT" sh scripts/husky/ci-vitest-result.sh "$(git rev-parse HEAD)" || ci=$?
+        [ "$ci" = 0 ] || (cd apps/workplace-web && pnpm test)
+      fi
     fi
     if want admin; then (cd apps/workplace-admin && pnpm test:e2e); fi
     # api gradle 은 전체 범위에서만 — web·admin 만 바꾼 변경은 api 동작을 바꾸지 않는다.
