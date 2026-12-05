@@ -3,11 +3,12 @@
 // 카드와 레일 그룹(IssueWorkflowGroup)만 renderScreen 으로 띄운다 — 이슈 상세 전체는 필요 없다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse, type RequestHandler } from 'msw'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
 import { useIssueWorkflow } from '@/lib/workflow'
-import { useProjectWorkflows } from '@/lib/workflows'
+import { useProjectWorkflows, workflowKeys } from '@/lib/workflows'
 import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -149,9 +150,15 @@ const collectingPreview = (bodies: unknown[]) =>
     return HttpResponse.json({ start: null, blocked: null, active: false, startRoles: ['developer', 'reviewer'] })
   })
 
-const card = (props: { canEdit?: boolean; isManager?: boolean; closed?: boolean; assigneeIds?: number[] } = {}) => (
-  <IssueWorkflowCard issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={props.canEdit ?? true} isManager={props.isManager ?? false} closed={props.closed} assigneeIds={props.assigneeIds ?? [4]} />
-)
+type CardProps = { canEdit?: boolean; isManager?: boolean; closed?: boolean; assigneeIds?: number[] }
+/** 카드만 띄운다 — 조치 창 유지 상태는 원래 그룹이 쥐고 넘기므로 여기서 대신 쥔다(WP-2439 리뷰 후속). */
+function CardOnly(props: CardProps) {
+  const hold = useRecoverDialogHold()
+  return (
+    <IssueWorkflowCard issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={props.canEdit ?? true} isManager={props.isManager ?? false} closed={props.closed} assigneeIds={props.assigneeIds ?? [4]} hold={hold} />
+  )
+}
+const card = (props: CardProps = {}) => <CardOnly {...props} />
 
 describe('AI 작업 단계 카드', () => {
   test('closedIssue_noRun_hidesStartButton', async () => {
@@ -617,7 +624,7 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
     const control: { setClosed: (c: boolean) => void } = { setClosed: () => {} }
     function Harness() {
       const [closed, setClosed] = useState(false)
-      control.setClosed = setClosed
+      useEffect(() => { control.setClosed = setClosed }, [])
       return card({ closed })
     }
     const { user } = renderScreen(<Harness />, {
@@ -756,12 +763,17 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
   // WP-2439: 보낸 창이 즉시 실패한 뒤 실행이 움직이면(RUNNING 으로 풀림 또는 revision 만 변경) 낡은 revision 으로 다시 보내지 못하게 확인을 막고 안내한다.
   describe('보낸 창 — 실패 뒤 실행이 움직임(WP-2439)', () => {
     /** 즉시 500 으로 실패하는 recover 와 바꿀 수 있는 view 를 가진 카드를 띄워, 실패 alert 까지 확인한 상태로 돌려준다. */
-    async function sentAndFailed() {
+    async function sentAndFailed(asGroup = false) {
       let view: object = suspended
-      const rendered = renderScreen(card(), {
+      let list: object = enabledList
+      const ui = asGroup
+        ? <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} assigneeIds={[4]} />
+        : card()
+      const rendered = renderScreen(ui, {
         handlers: [
           http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
-          ...handlers(view, enabledList, http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(modelWith(true)))).slice(1),
+          http.get(`${API}/projects/9/workflows`, () => HttpResponse.json(list)),
+          ...handlers(view, enabledList, http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(modelWith(true)))).slice(2),
           http.post(`${API}/issues/7/workflow/recover`, () => HttpResponse.json({ code: 'INTERNAL', message: '조치에 실패했습니다' }, { status: 500 })),
         ],
       })
@@ -770,7 +782,7 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       await user.click(screen.getByRole('radio', { name: '다시 시도' }))
       await user.click(screen.getByRole('button', { name: '확인' }))
       expect(await screen.findByRole('alert')).toHaveTextContent('조치에 실패했습니다')
-      return { ...rendered, setView: (v: object) => { view = v } }
+      return { ...rendered, setView: (v: object) => { view = v }, setList: (l: object) => { list = l } }
     }
     const expectBlocked = () => {
       expect(screen.getByTestId('recover-moved-away')).toHaveTextContent('실행이 다른 곳에서 진행됐습니다')
@@ -783,6 +795,27 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       setView({ ...suspended, status: 'RUNNING', revision: 5 })
       await queryClient.invalidateQueries()
       await waitFor(() => expect(screen.getByTestId('recover-moved-away')).toBeInTheDocument())
+      expectBlocked()
+    })
+
+    // WP-2439 리뷰 후속: 보낸 창이 실패해 남은 채 실행 자체가 없어져도(runId null) 카드가 창·오류를 내리지 않고, 확인은 막는다.
+    test('card_sentDialog_runDisappearedAfterFailure_keepsDialogAndError', async () => {
+      const { queryClient, setView } = await sentAndFailed()
+      setView(noRun)
+      await queryClient.invalidateQueries()
+      await waitFor(() => expect(screen.getByText('아직 워크플로우가 없어요.')).toBeInTheDocument())
+      expect(screen.getByRole('alert')).toHaveTextContent('조치에 실패했습니다')
+      expectBlocked()
+    })
+
+    // WP-2439 리뷰 후속: 실행이 없어지고 켜진 워크플로우도 없어져(그룹이 숨을 조건) 보낸 창이 있는 동안은 그룹이 카드·창을 내리지 않는다.
+    test('group_sentDialog_runGoneAndWorkflowDisabled_keepsDialogAndError', async () => {
+      const { queryClient, setView, setList } = await sentAndFailed(true)
+      setView(noRun)
+      setList([])
+      await queryClient.invalidateQueries()
+      await waitFor(() => expect(screen.getByText('아직 워크플로우가 없어요.')).toBeInTheDocument())
+      expect(screen.getByRole('alert')).toHaveTextContent('조치에 실패했습니다')
       expectBlocked()
     })
 
@@ -839,10 +872,16 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       // 다른 실행(runId 6·버전 3)으로 바뀌고 그 버전의 모델이 온다 — 굳힌 창은 채우지 않는다.
       setView({ ...suspended, runId: 6, versionNo: 3 })
       await queryClient.invalidateQueries()
+      // 버전 3 응답이 캐시에 들어온 뒤(고정 대기 대신) 그 렌더를 흘려보내고 단언한다 — 느린 CI 에서도 「모델이 왔는데 채우지 않음」을 본다(WP-2439 리뷰 후속).
       await waitFor(() => expect(v3.called).toBe(true))
-      await new Promise((r) => setTimeout(r, 50))
+      await waitFor(() => expect(queryClient.getQueryData(workflowKeys.version(3, 3))).toBeDefined())
+      // 새 실행이 화면에 반영된 것(머리 줄 링크가 run=6)을 본 뒤 단언한다 — 그 렌더에서 카드는 버전 3 모델을 RecoverActions 에 넘긴다.
+      await waitFor(() => expect(screen.getByRole('link', { name: /자세히/, hidden: true })).toHaveAttribute('href', expect.stringContaining('run=6')))
       expect(screen.getByText('단계 목록을 불러오지 못했어요')).toBeInTheDocument()
       expect(screen.queryByRole('radio', { name: '다른 노드로 옮기기' })).not.toBeInTheDocument()
+      // 같은 revision·멈춤이어도 굳힌 때와 다른 실행이면 확인을 막는다(옛 실행의 선택지로 새 실행에 보내지 않게).
+      expect(screen.getByTestId('recover-moved-away')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
       g.release()
     })
   })

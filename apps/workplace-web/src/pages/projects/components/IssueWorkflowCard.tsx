@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { useWorkflowRun } from '@/hooks/queries/useWorkflowRuns'
 import { issueChatPath } from '@/lib/agentWork'
 import { buildWorkflowStepRows, type WorkflowStepRow, type WorkflowStepState } from '@/lib/issueWorkflowSteps'
-import { useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
+import { type RecoverDialogHold, useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
 import { cn } from '@/lib/utils'
 import {
   canCancelRunningStatus,
@@ -44,7 +44,10 @@ import { RecoverActions } from './RecoverActions'
 /** 레일의 「AI 작업 단계」 그룹 — 카드를 보일 때만 그룹 머리째 그린다(숨길 때 레일은 예전과 한 줄도 다르지 않다). */
 export function IssueWorkflowGroup(props: IssueWorkflowCardProps) {
   const visible = useIssueWorkflowCardVisible(props.issueId, props.projectId)
-  if (!visible) return null
+  // 조치 창 유지 상태를 그룹에서 쥔다(WP-2439 리뷰 후속) — 실행이 없어지고 켜진 워크플로우도 없어 그룹이 숨을 조건이 돼도,
+  // 보낸 창(실패 오류가 남은 창)이 있으면 그룹·카드를 내리지 않아 창과 오류가 사라지지 않게.
+  const hold = useRecoverDialogHold()
+  if (!visible && !hold.retained) return null
   return (
     <IssuePropertyGroup
       title="AI 작업 단계"
@@ -52,7 +55,7 @@ export function IssueWorkflowGroup(props: IssueWorkflowCardProps) {
       defaultOpen={true}
       testId="property-group-workflow"
     >
-      <IssueWorkflowCard {...props} />
+      <IssueWorkflowCard {...props} hold={hold} />
     </IssuePropertyGroup>
   )
 }
@@ -71,6 +74,11 @@ interface IssueWorkflowCardProps {
   closed?: boolean
   /** 지금 담당자 id — 실행이 없거나 끝났을 때 「이 담당으로 시작되는가」를 서버에 묻는 데 쓴다(WP-2120). */
   assigneeIds: number[]
+}
+
+/** 카드 속성 — 조치 창 유지 상태는 그룹이 쥐고 넘긴다(그룹이 보낸 창 동안 숨지 않게, WP-2439 리뷰 후속). */
+interface IssueWorkflowCardOwnProps extends IssueWorkflowCardProps {
+  hold: RecoverDialogHold
 }
 
 /**
@@ -199,7 +207,7 @@ function rowMetaText(row: WorkflowStepRow): string | null {
   return parts.filter((p): p is string => p != null).join(' · ') || null
 }
 
-export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber, canEdit, isManager, closed = false, assigneeIds }: IssueWorkflowCardProps) {
+export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber, canEdit, isManager, closed = false, assigneeIds, hold }: IssueWorkflowCardOwnProps) {
   const view = useIssueWorkflow(issueId)
   const list = useProjectWorkflows(projectId)
   const run = view.data
@@ -207,14 +215,13 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
   const editable = canEdit && !closed
   // 이 이슈의 실행 취소 요청이 도는 중인지 — 실행 취소 창을 요청이 끝날 때까지 내리지 않는다(WP-2408). 다른 조치 요청은 세지 않는다.
   const recoverPending = useRecoverRequestPending(issueId, 'cancel')
-  // 조치 창 유지 상태(WP-2439) — 조기 반환 전에 불러 닫힌 이슈에서도 보낸 창을 RecoverActions 와 함께 남긴다.
-  const hold = useRecoverDialogHold()
+  // 조치 창 유지 상태(WP-2439)는 그룹이 넘긴 hold — 닫힌 이슈·실행이 없어져도 보낸 창을 RecoverActions 와 함께 남긴다.
   // 부모가 RecoverActions 에 넘기는 canAct 와 같은 식 — 아래 닫기 효과와 그리는 쪽이 같은 값을 보게 한다.
   const canAct = editable && run?.status === 'SUSPENDED'
   const { openRevision, held, close } = hold
   // WP-2439 리뷰: 보내지 않은 창이 열린 채 이슈가 닫히면 RecoverActions 가 내려가 창이 언마운트로 사라지는데 close() 가 안 불려
   // openRevision 이 남는다. 이슈가 다시 열렸을 때 누르지 않았는데 옛 revision 으로 창이 저절로 뜨므로, 부모가 닫기를 맡는다.
-  // 조기 반환(`if (!run) return null`) 전에 둔다(훅 규칙). RecoverActions 안의 같은 효과는 둘째 안전망으로 둔다.
+  // 조기 반환(`if (!run) return null`) 전에 둔다(훅 규칙). 보내지 않은 창은 부모의 이 효과만 닫는다(RecoverActions 안에는 같은 효과가 없다).
   useEffect(() => {
     if (openRevision !== null && !held && !canAct) close()
   }, [openRevision, held, canAct, close])
@@ -253,10 +260,34 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
   // 카드는 IssueWorkflowGroup 안에서만 그려진다 — 그룹이 이미 「실행 있음 || 켜진 프로젝트」일 때만 보이므로 여기서 다시 거르지 않는다.
   if (!run) return null
   const enabled = isWorkflowEnabledProject(list.data)
+  // 조치 단추·창 — 실행 없음 분기와 본 카드가 같은 요소를 같은 트리 자리에 그린다(아래 runId null 분기 주석).
+  const recoverActions = (
+    <RecoverActions
+      issueId={issueId}
+      projectKey={projectKey}
+      run={run}
+      isManager={isManager}
+      model={version.data?.model}
+      variant="icon"
+      canAct={canAct}
+      hold={hold}
+    />
+  )
 
   if (run.runId == null) {
     return (
       <div className="space-y-2" data-testid="issue-workflow-card">
+        {/* WP-2439 리뷰 후속: 보낸 창이 있는 동안 실행이 없어져도(runId null) 창과 실패 오류를 남긴다(배너는 !hold.retained 로 같은 일을 한다).
+            RecoverActions 는 아래 본 카드와 같은 트리 자리(머리 줄 › 오른쪽 묶음의 첫 칸)에 둔다 — 자리가 바뀌면 다시 마운트되고,
+            RecoverDialog 의 언마운트 정리(onClosed → release)가 보낸 표시를 풀어 창이 사라진다. canAct 는 멈춤이 아니라 false — 확인은 movedAway 로 막힌다. */}
+        {hold.retained && (
+          <div className="contents">
+            <div className="contents" />
+            <div className="contents">
+              {recoverActions}
+            </div>
+          </div>
+        )}
         <p className="text-sm text-muted-foreground">아직 워크플로우가 없어요.</p>
         <StartConditionNote projectKey={projectKey} issueId={issueId} assigneeIds={assigneeIds} isManager={isManager} show={askStartNote} />
       </div>
@@ -283,18 +314,7 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
         <div className="flex shrink-0 items-center gap-1">
           {/* 요청 중·실패 뒤에도 창을 남기려 멈춤이 아니어도 그린다 — 단추·창 노출은 canAct 로 RecoverActions 가 가린다(WP-2437).
               WP-2439: 이슈가 닫혀 editable 이 풀려도 보낸 창(hold.retained)이 있으면 남긴다. */}
-          {(editable || hold.retained) && (
-            <RecoverActions
-              issueId={issueId}
-              projectKey={projectKey}
-              run={run}
-              isManager={isManager}
-              model={version.data?.model}
-              variant="icon"
-              canAct={canAct}
-              hold={hold}
-            />
-          )}
+          {(editable || hold.retained) && recoverActions}
           {/* 요청 중에는 재조회로 상태가 바뀌어도 단추·창을 내리지 않는다 — 결과·오류를 창과 함께 보이게(WP-2408 리뷰). */}
           {editable && isManager && (canCancelRunningStatus(status) || recoverPending) && (
             <CancelRunAction issueId={issueId} projectKey={projectKey} run={run} pending={recoverPending} />
