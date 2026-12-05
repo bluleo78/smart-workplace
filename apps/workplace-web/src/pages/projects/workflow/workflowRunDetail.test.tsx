@@ -709,6 +709,10 @@ describe('실행 상세', () => {
     expect(await screen.findByRole('alert')).toBeVisible()
     expect(screen.getByRole('alert')).toHaveTextContent('조치에 실패했습니다')
     expect(screen.getByRole('dialog')).toBeVisible()
+    // 실패 뒤에도 실행은 조치 불가 — 창을 남기되 확인을 막고 닫으라고 안내한다(리뷰 후속 1)
+    expect(await screen.findByTestId('recover-moved-away')).toHaveTextContent('실행이 다른 곳에서 진행됐습니다 — 창을 닫아 주세요')
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+    expect(screen.getByRole('dialog')).toBeVisible()
   })
 
   // WP-2286 리뷰 후속: 열린 동안 revision 만 바뀌어도(여전히 멈춤) 고정한 revision 이 낡았으니 창을 닫고 알린다.
@@ -722,6 +726,60 @@ describe('실행 상세', () => {
     const before = gets.detail
     await vi.advanceTimersByTimeAsync(30_000)
     await waitFor(() => expect(gets.detail).toBeGreaterThan(before))
+    expect(await screen.findByText('실행이 다른 곳에서 진행돼 창을 닫았습니다')).toBeVisible()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  // WP-2428 리뷰 후속 3: 조치 요청 성공 갈래(/recover 200)를 실제로 밟는다 — 실행이 움직인 뒤의 성공도 창을 닫고,
+  // 「보낸 창」 표시는 닫힘 뒤에 비워져, 다시 연 창은 그 뒤 실행이 움직이면 스스로 닫힌다.
+  it('recover_successAfterRunMoved_closesDialogAndClearsSentFlag', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let status: 'SUSPENDED' | 'WAITING' = 'SUSPENDED'
+    let revision = 3
+    let releaseRecover = () => {}
+    const hold = new Promise<void>((r) => { releaseRecover = r })
+    let gets = 0
+    const { user } = renderScreen(<WorkflowRunDetail runId={7} workflowId={42} projectKey="WP" canManage={false} canRecover meId={1} onBack={() => {}} />, {
+      path: '/projects/WP/workflow?view=runs&run=7',
+      handlers: [
+        versionHandler([]),
+        http.get(base + '/workflow-runs/7', () => {
+          gets += 1
+          return HttpResponse.json(status === 'SUSPENDED'
+            ? detail('SUSPENDED', { status: 'BLOCKED', error: 'x' }, { revision })
+            : detail('WAITING', {}, { revision }))
+        }),
+        http.get(base + '/issues/70/workflow', () => HttpResponse.json(issueView())),
+        http.post(base + '/issues/70/workflow/recover', async () => { await hold; return HttpResponse.json(issueView(4)) }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '조치 고르기' }))
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    // 요청이 도는 동안 실행이 다른 곳에서 움직인다
+    status = 'WAITING'
+    revision = 4
+    const moved = gets
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(gets).toBeGreaterThan(moved))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    releaseRecover()
+    // 성공 — 「조치했어요.」 와 함께 창이 닫힌다
+    expect(await screen.findByText('조치했어요.')).toBeVisible()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    // 「보낸 창」 표시가 닫힘 뒤에 비워져야 다음 열림이 다시 정상으로 닫힌다
+    await vi.advanceTimersByTimeAsync(50)
+    status = 'SUSPENDED'
+    revision = 5
+    const resumed = gets
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(gets).toBeGreaterThan(resumed))
+    await user.click(await screen.findByRole('button', { name: '조치 고르기' }))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    status = 'WAITING'
+    revision = 6
+    const again = gets
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(gets).toBeGreaterThan(again))
     expect(await screen.findByText('실행이 다른 곳에서 진행돼 창을 닫았습니다')).toBeVisible()
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })

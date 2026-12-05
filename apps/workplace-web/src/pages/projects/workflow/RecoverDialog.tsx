@@ -38,15 +38,23 @@ interface Props {
   passedNodeKeys?: string[]
   /** 프로젝트 관리 권한 — 「다른 노드로 옮기기」는 관리자만. */
   canManage: boolean
+  /**
+   * 조치 요청이 끝난 뒤(보낸 창) 실행이 다른 곳에서 움직였거나 더는 조치할 수 없을 때 — 창은 남기되 확인을 막고 닫으라고 안내한다(WP-2428 리뷰 후속 1).
+   * 낡은 revision 으로 다시 보내는 것을 막기 위함이다(서버는 STALE 로 막지만 화면이 그 사실을 알려 주지 않았다).
+   */
+  movedAway?: boolean
+  /** 닫힘이 끝난 뒤(퇴장 애니메이션·포커스 복원이 끝나) 호출한다 — 「보낸 창」 표시를 그 때 비운다(리뷰 후속 2). */
+  onClosed?: () => void
   /** 조치 성공 또는 낡은 화면(STALE) — 호출자가 상세·목록을 새로 읽는다. */
   onDone: () => void
 }
 
 /** 조치 창 — 닫히면 안의 입력(고른 조치·남길 말)이 함께 사라지도록 본문을 따로 둔다. */
-export function RecoverDialog({ open, onOpenChange, ...rest }: Props) {
+export function RecoverDialog({ open, onOpenChange, onClosed, ...rest }: Props) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      {/* onCloseAutoFocus 는 퇴장이 모두 끝난 뒤에 불린다(라디스가 콘텐츠를 거둔 뒤) — 그 때까지 「보낸 창」 표시를 남겨 둔다. */}
+      <DialogContent onCloseAutoFocus={() => onClosed?.()}>
         <DialogHeader>
           <DialogTitle>조치 고르기</DialogTitle>
         </DialogHeader>
@@ -57,8 +65,8 @@ export function RecoverDialog({ open, onOpenChange, ...rest }: Props) {
 }
 
 function RecoverBody({
-  issueId, projectKey, revision, currentNode, model, irreversibleGuardNodes, guardState = 'ready', onReloadGuard, passedNodeKeys, canManage, onDone, onClose,
-}: Omit<Props, 'open' | 'onOpenChange'> & { onClose: () => void }) {
+  issueId, projectKey, revision, currentNode, model, irreversibleGuardNodes, guardState = 'ready', onReloadGuard, passedNodeKeys, canManage, movedAway = false, onDone, onClose,
+}: Omit<Props, 'open' | 'onOpenChange' | 'onClosed'> & { onClose: () => void }) {
   const recover = useRecoverIssueWorkflow(issueId, projectKey)
   // 모델·지금 노드를 모르면 오류 경로의 대상 노드를 알 수 없어 그 경로는 내놓지 않는다.
   const onError = model && currentNode ? currentNode.onError : undefined
@@ -83,6 +91,8 @@ function RecoverBody({
   const guardMissing = action === 'MOVE_TO' && guardState !== 'ready'
 
   async function submit() {
+    // 실행이 이미 다른 곳에서 움직인 뒤에는 낡은 revision 으로 되돌려 보낸다 — 확인을 막았어도 키 경로는 막는다(리뷰 후속 1).
+    if (movedAway) return
     setError(null)
     try {
       await recover.mutateAsync({
@@ -153,11 +163,16 @@ function RecoverBody({
           </p>
         )}
         <Textarea aria-label="남길 말(선택)" placeholder="남길 말(선택)" rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
+        {movedAway && (
+          <p role="status" className="text-sm text-muted-foreground" data-testid="recover-moved-away">
+            실행이 다른 곳에서 진행됐습니다 — 창을 닫아 주세요
+          </p>
+        )}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>취소</Button>
-        <Button type="button" disabled={recover.isPending || (action === 'MOVE_TO' && toNode === '') || guardMissing || (needsConfirm && !confirmed)} onClick={() => void submit()}>
+        <Button type="button" disabled={recover.isPending || movedAway || (action === 'MOVE_TO' && toNode === '') || guardMissing || (needsConfirm && !confirmed)} onClick={() => void submit()}>
           확인
         </Button>
       </DialogFooter>

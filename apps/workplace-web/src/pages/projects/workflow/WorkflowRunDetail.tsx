@@ -173,6 +173,16 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
     if (openMoved || reassignMoved || cancelMoved) toast.info('실행이 다른 곳에서 진행돼 창을 닫았습니다')
   }, [openRevision, reassignRevision, cancelRevision, runRevision, canAct, canReassign, canCancel, cancelPending, recoverDialogPending, recoverSent])
 
+  // 리뷰 후속 1: 조치 요청이 끝난 뒤(보낸 창) 실행이 다른 곳에서 움직였거나 더는 조치할 수 없으면 — 위의 닫힘 동기화는
+  // 「보낸 창」을 남기므로(위) 그대로 두고, 대신 확인을 막고 창 안에서 닫으라고 안내한다. 낡은 revision 으로 다시 보내는 것을 막는다.
+  const recoverMovedAway = recoverSent && !recoverDialogPending && openRevision !== null
+    && (openRevision !== runRevision || !canAct)
+  // 조치 창 열기 — 「보낸 창」 표시는 이번 열림의 것이 아니므로 함께 비운다(닫힘이 끝나기 전에 다시 열어도 남지 않게).
+  const openRecover = (revision: number) => {
+    setRecoverSent(false)
+    setOpenRevision(revision)
+  }
+
   // 오류 화면은 보여 줄 상세가 없거나 실행이 없어졌을(404) 때만 — 이미 보이는 상세는 30초 배경 재조회 한 번이 실패해도
   // 그대로 둔다(열린 조치 창·입력을 잃지 않게, WP-2286).
   if (query.isError && (!detail || isNotFoundError(query.error))) {
@@ -233,18 +243,22 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
                 <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label="실행 메뉴"><MoreHorizontal className="size-4" /></Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {canAct && <DropdownMenuItem onSelect={() => setOpenRevision(run.revision)}>조치 고르기</DropdownMenuItem>}
+                {canAct && <DropdownMenuItem onSelect={() => openRecover(run.revision)}>조치 고르기</DropdownMenuItem>}
                 {canReassign && <DropdownMenuItem onSelect={() => setReassignRevision(run.revision)}>담당 바꾸기</DropdownMenuItem>}
                 {canCancel && <DropdownMenuItem onSelect={() => setCancelRevision(run.revision)}>실행 취소</DropdownMenuItem>}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
         </div>
-        <RunBanner detail={detail} visit={visit} projectKey={projectKey} canRecover={canRecover} meId={meId} onLeave={focusHeading} onPickRecover={() => setOpenRevision(run.revision)} />
-        {/* 요청 중·요청 실패 후에도 창을 남긴다(canAct 이 깨져도) — 오류를 창 안에서 보여 주고 닫을 수 있게(WP-2428). */}
+        <RunBanner detail={detail} visit={visit} projectKey={projectKey} canRecover={canRecover} meId={meId} onLeave={focusHeading} onPickRecover={() => openRecover(run.revision)} />
+        {/* 요청 중·요청 실패 후에도 창을 남긴다(canAct 이 깨져도) — 오류를 창 안에서 보여 주고 닫을 수 있게(WP-2428).
+            「보낸 창」 표시(recoverSent)는 닫힘이 끝난 뒤에(onClosed) 비운다 — 지금 비우면 창이 즉시 언마운트돼 퇴장 애니메이션이 끊긴다(리뷰 후속 2). */}
         {(canAct || recoverDialogPending || recoverSent) && (
           <RecoverDialog
-            open={openRevision !== null} onOpenChange={(o) => { if (!o) { setOpenRevision(null); setRecoverSent(false) } }}
+            open={openRevision !== null}
+            onOpenChange={(o) => { if (!o) setOpenRevision(null) }}
+            onClosed={() => setRecoverSent(false)}
+            movedAway={recoverMovedAway}
             issueId={run.issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
             currentNode={node} model={detail.model} irreversibleGuardNodes={guardView.data?.irreversibleGuardNodes}
             guardState={guardView.data ? 'ready' : guardView.isError ? 'error' : 'loading'} onReloadGuard={() => void guardView.refetch()} passedNodeKeys={guardView.data?.path.filter((p) => p.leftAt != null).map((p) => p.key)} canManage={canManage} onDone={() => {
