@@ -19,6 +19,11 @@ export interface AssigneeAvatarStackProps {
   unassignedSelected: boolean;
   /** 「미지정」 원 토글. */
   onToggleUnassigned: () => void;
+  /**
+   * 구성원 목록을 받는 중인가 — 참이면 원을 그리지 않고 같은 크기 자리표시만 둔다.
+   * 목록이 오기 전에 「미지정」 원만 혼자 보였다가 아바타가 앞에 끼어들며 자리가 밀리는 것을 막는다(WP-2376 리뷰 후속).
+   */
+  membersLoading?: boolean;
 }
 
 export function AssigneeAvatarStack({
@@ -27,13 +32,23 @@ export function AssigneeAvatarStack({
   onToggle,
   unassignedSelected,
   onToggleUnassigned,
+  membersLoading = false,
 }: AssigneeAvatarStackProps) {
+  // 구성원 조회 중에는 묶음 대신 원 하나 크기의 자리표시 — 조회가 끝나면 구성원이 0명이어도 「미지정」 원 하나는 보인다.
+  if (membersLoading) {
+    return (
+      <div className="flex items-center" data-testid="assignee-avatar-stack-loading" aria-hidden="true">
+        <span className="size-7 animate-pulse rounded-full bg-muted" />
+      </div>
+    );
+  }
   // 멤버가 없어도 「미지정」 원은 남긴다(WP-2376) — 미지정 필터는 멤버 수와 무관하다.
   const visible = members.slice(0, MAX_VISIBLE);
   const overflow = members.slice(MAX_VISIBLE);
   const isSelected = (id: number) => selectedIds.includes(id);
   // 담당자든 미지정이든 하나라도 켜져 있으면 활성 필터가 있는 것 — 비선택 원을 흐리게 하는 기준.
-  const hasActiveFilter = selectedIds.length > 0 || unassignedSelected;
+  // 주소의 담당자 id 가 구성원 목록에 없으면(프로젝트를 나간 구성원) 그 id 는 세지 않는다 — 눌러서 풀 원이 없어 모든 원이 영영 흐려지는 것을 막는다(WP-2376 리뷰 후속).
+  const hasActiveFilter = selectedIds.some((id) => members.some((m) => m.userId === id)) || unassignedSelected;
 
   return (
     <div className="flex items-center" data-testid="assignee-avatar-stack" role="group" aria-label="담당자 필터">

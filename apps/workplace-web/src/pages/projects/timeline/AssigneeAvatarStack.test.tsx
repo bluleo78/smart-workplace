@@ -98,4 +98,51 @@ describe('AssigneeAvatarStack 미지정 원', () => {
     );
     expect(screen.getByTestId('assignee-avatar-unassigned')).toBeInTheDocument();
   });
+
+  // WP-2376 리뷰 후속 (1) — 구성원 조회 중에는 「미지정」 원만 혼자 보이지 않는다.
+  it('구성원 조회 중에는 원을 그리지 않고 자리표시만 보인다', () => {
+    renderWithProviders(
+      <AssigneeAvatarStack members={[]} selectedIds={[]} onToggle={vi.fn()} unassignedSelected={false} onToggleUnassigned={vi.fn()} membersLoading />,
+    );
+    expect(screen.queryByTestId('assignee-avatar-unassigned')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('assignee-avatar-stack')).not.toBeInTheDocument();
+    expect(screen.getByTestId('assignee-avatar-stack-loading')).toBeInTheDocument();
+  });
+
+  it('조회가 끝나면(membersLoading 해제) 구성원이 0명이어도 미지정 원이 보인다', () => {
+    const { rerender } = renderWithProviders(
+      <AssigneeAvatarStack members={[]} selectedIds={[]} onToggle={vi.fn()} unassignedSelected={false} onToggleUnassigned={vi.fn()} membersLoading />,
+    );
+    rerender(
+      <AssigneeAvatarStack members={[]} selectedIds={[]} onToggle={vi.fn()} unassignedSelected={false} onToggleUnassigned={vi.fn()} membersLoading={false} />,
+    );
+    expect(screen.getByTestId('assignee-avatar-unassigned')).toBeInTheDocument();
+    expect(screen.queryByTestId('assignee-avatar-stack-loading')).not.toBeInTheDocument();
+  });
+
+  // WP-2376 리뷰 후속 (2) — 구성원 목록에 없는 담당자 id(나간 구성원)는 활성 필터로 세지 않는다.
+  it('주소의 담당자 id 가 구성원 목록에 없으면 원들이 흐려지지 않는다', () => {
+    renderWithProviders(
+      <AssigneeAvatarStack members={members} selectedIds={[99]} onToggle={vi.fn()} unassignedSelected={false} onToggleUnassigned={vi.fn()} />,
+    );
+    expect(screen.getByTestId('assignee-avatar-1')).not.toHaveClass('opacity-50');
+    expect(screen.getByTestId('assignee-avatar-unassigned')).not.toHaveClass('opacity-50');
+  });
+
+  it('없는 id 와 함께 구성원 1명을 골랐으면 그 구성원 기준으로 나머지가 흐려진다', () => {
+    renderWithProviders(
+      <AssigneeAvatarStack members={members} selectedIds={[99, 1]} onToggle={vi.fn()} unassignedSelected={false} onToggleUnassigned={vi.fn()} />,
+    );
+    expect(screen.getByTestId('assignee-avatar-1')).not.toHaveClass('opacity-50');
+    expect(screen.getByTestId('assignee-avatar-2')).toHaveClass('opacity-50');
+    expect(screen.getByTestId('assignee-avatar-unassigned')).toHaveClass('opacity-50');
+  });
+
+  it('없는 id 만 있어도 미지정이 켜져 있으면 구성원 원은 흐려진다', () => {
+    renderWithProviders(
+      <AssigneeAvatarStack members={members} selectedIds={[99]} onToggle={vi.fn()} unassignedSelected onToggleUnassigned={vi.fn()} />,
+    );
+    expect(screen.getByTestId('assignee-avatar-1')).toHaveClass('opacity-50');
+    expect(screen.getByTestId('assignee-avatar-unassigned')).not.toHaveClass('opacity-50');
+  });
 });
