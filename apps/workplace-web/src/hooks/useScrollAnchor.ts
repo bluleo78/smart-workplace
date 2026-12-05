@@ -1,0 +1,55 @@
+// useScrollAnchor — 창 렌더링 중 앞쪽 항목이 늘거나 높이가 바뀌어도 보던 항목을 같은 자리에 두는 훅 (WP-2241).
+// 창 렌더링 중에는 spacer 높이 변화에 브라우저 스크롤 앵커링(overflow-anchor)을 꺼 두므로, 위치 보정은 여기서 직접 한다.
+// 계산은 lib/rowWindow 의 순수 함수(firstVisibleEntry·anchorScrollTop)가 맡고, 이 훅은 기록·적용 연결만 한다.
+import { useLayoutEffect, useRef } from 'react'
+
+import { anchorScrollTop, firstVisibleEntry } from '@/lib/rowWindow'
+
+/** 보정이 무시하는 오차(px) — 소수 픽셀 반올림 차이로 scroll 이 되먹임되지 않게 한다. */
+const SCROLL_EPSILON_PX = 1
+
+/**
+ * 스크롤 영역(scrollEl)에서 화면 맨 위 첫 항목의 키와 위치(화면 맨 위에서 떨어진 거리)를 scroll 마다 기록하고,
+ * keys·offsets 가 바뀌면 같은 키의 항목이 같은 위치에 오도록 scrollTop 을 맞춘다.
+ * - keys[i] 는 i 번째 항목을 유일하게 가리키는 키(항목 배열과 offsets 의 길이는 keys.length+1). 항목이 앞쪽에 끼어도 키로 다시 찾는다.
+ * - enabled 가 false 이거나 scrollEl 이 없으면 아무것도 하지 않고 옛 앵커도 버린다. 키가 없으면(필터·접힘으로 사라짐) 보정하지 않는다.
+ * - 같은 커밋의 다른 레이아웃 effect(useRowWindow)가 보정된 scrollTop 으로 범위를 계산하도록 useRowWindow 보다 먼저 호출해야 한다.
+ */
+export function useScrollAnchor(
+  scrollEl: HTMLElement | null,
+  enabled: boolean,
+  keys: readonly string[],
+  offsets: readonly number[],
+  headOffset: number,
+): void {
+  const anchorRef = useRef<{ key: string; delta: number } | null>(null)
+
+  useLayoutEffect(() => {
+    if (!enabled || !scrollEl) {
+      anchorRef.current = null
+      return
+    }
+    const el = scrollEl
+
+    // 1) 이전 앵커를 새 좌표에서 찾아 같은 자리에 오게 맞춘다(레이아웃이 없는 hidden 영역은 건너뛴다).
+    const prev = anchorRef.current
+    if (prev && el.clientHeight > 0) {
+      const idx = keys.indexOf(prev.key)
+      const target = idx >= 0 ? anchorScrollTop(offsets, idx, prev.delta, headOffset) : null
+      // scrollTop 대입 대신 scrollTo — 훅이 받은 요소를 직접 바꾸지 않는 React Compiler 규칙(react-hooks/immutability)과 useScrollTopWhenSettled 와 같은 방식.
+      // behavior 를 instant 로 못박아 CSS scroll-behavior 가 smooth 여도 보정이 애니메이션되지 않게 한다.
+      if (target !== null && Math.abs(target - el.scrollTop) > SCROLL_EPSILON_PX) el.scrollTo({ top: target, behavior: 'instant' })
+    }
+
+    // 2) 지금 위치의 앵커를 기록한다 — 보정 직후에도 불러 새 좌표계로 갱신하고, 이후 scroll 마다 갱신한다.
+    const record = () => {
+      // 맨 위(scrollTop≈0)에선 앵커를 두지 않는다 — 브라우저 스크롤 앵커링도 맨 위에선 일하지 않는다.
+      // 앵커를 두면 새로고침·새 이슈로 앞쪽에 항목이 끼어들 때 맨 위에 있던 사용자가 아래로 밀려난다.
+      const a = el.scrollTop <= SCROLL_EPSILON_PX ? null : firstVisibleEntry(offsets, el.scrollTop, headOffset)
+      anchorRef.current = a ? { key: keys[a.index], delta: a.delta } : null
+    }
+    record()
+    el.addEventListener('scroll', record, { passive: true })
+    return () => el.removeEventListener('scroll', record)
+  }, [scrollEl, enabled, keys, offsets, headOffset])
+}

@@ -1,0 +1,96 @@
+// issueListWindow — 이슈 목록 창 렌더링(WP-2241)이 쓰는 항목 배열과 높이.
+// 그룹 머리·이슈 행을 한 줄로 늘어놓은 "항목" 단위로 행 범위를 계산해야 접힌 그룹·머리 행까지 같은 오프셋 표에 담긴다.
+// 이 파일은 DOM 을 모르는 순수 함수만 둔다(범위 계산은 lib/rowWindow, 구독은 hooks/useRowWindow).
+import type { RowWindowSegment } from '@/lib/rowWindow'
+import type { IssueResponse } from '@/types/issue'
+
+/** 목록의 한 줄 — 그룹 머리, 또는 이슈 행(groupKey 는 그룹 모드에서 속한 그룹, 평면이면 null). */
+export type ListEntry =
+  | { kind: 'head'; groupKey: string }
+  | { kind: 'row'; number: number; groupKey: string | null }
+
+/**
+ * 화면에 그려지는 순서대로 항목을 만든다.
+ * - 평면(groups 가 null): items 의 행만.
+ * - 그룹: 그룹마다 [머리, (접히지 않았으면) 행들]. 접힌 그룹은 머리만 남는다.
+ */
+export function buildListEntries(
+  items: IssueResponse[],
+  groups: { key: string; issues: IssueResponse[] }[] | null,
+  collapsed: ReadonlySet<string>,
+): ListEntry[] {
+  if (!groups) return items.map((it) => ({ kind: 'row', number: it.number, groupKey: null }))
+  const entries: ListEntry[] = []
+  for (const g of groups) {
+    entries.push({ kind: 'head', groupKey: g.key })
+    if (collapsed.has(g.key)) continue
+    for (const it of g.issues) entries.push({ kind: 'row', number: it.number, groupKey: g.key })
+  }
+  return entries
+}
+
+/** 항목별 높이(px) — 머리는 headH, 행은 rowH. prefixOffsets 의 입력이다. */
+export function entryHeights(entries: readonly ListEntry[], rowH: number, headH: number): number[] {
+  return entries.map((e) => (e.kind === 'head' ? headH : rowH))
+}
+
+/** clipSegments 의 조각 — 그릴 항목 하나, 또는 생략 구간(from 포함·to 미포함, 구간 안으로 잘린 값). */
+export type ClippedPart =
+  | { kind: 'entry'; index: number }
+  | { kind: 'spacer'; from: number; to: number }
+
+/**
+ * 전체 목록의 창 조각(windowedSegments)을 항목 구간 [start, end) 안으로 잘라 돌려준다. 그룹마다 tbody 가 따로라
+ * 한 조각(생략 구간)이 그룹 경계를 넘을 수 있어, 각 그룹은 자기 구간과 겹치는 부분만 그린다.
+ * segments 가 null(창 렌더링을 쓰지 않음)이면 구간의 모든 항목을 그대로 돌려준다.
+ */
+export function clipSegments(segments: readonly RowWindowSegment[] | null, start: number, end: number): ClippedPart[] {
+  if (!segments) return Array.from({ length: Math.max(0, end - start) }, (_, k) => ({ kind: 'entry', index: start + k }))
+  const parts: ClippedPart[] = []
+  for (const seg of segments) {
+    if (seg.kind === 'row') {
+      if (seg.index >= start && seg.index < end) parts.push({ kind: 'entry', index: seg.index })
+    } else {
+      const from = Math.max(seg.from, start)
+      const to = Math.min(seg.to, end)
+      if (from < to) parts.push({ kind: 'spacer', from, to })
+    }
+  }
+  return parts
+}
+
+/**
+ * 항목을 유일하게 가리키는 키 — 행은 `row:<번호>@<그룹 키|flat>`(같은 이슈가 여러 그룹에 보여도 구분), 그룹 머리는 `head:<그룹 키>`.
+ * 다음 쪽이 붙어 항목 인덱스가 밀려도 보던 항목(스크롤 앵커)을 다시 찾는 데 쓴다.
+ */
+export function entryKey(entry: ListEntry): string {
+  return entry.kind === 'head' ? `head:${entry.groupKey}` : `row:${entry.number}@${entry.groupKey ?? 'flat'}`
+}
+
+
+/** 범위 밖이어도 늘 그려야 하는 항목을 고르는 조건 — 초점 행·초점 그룹 머리·행 메뉴가 열린 행(없으면 null). */
+export interface PinnedTargets {
+  rowNumber: number | null
+  headKey: string | null
+  menuNumber: number | null
+  /** 끌기 중인 이슈 번호 — 끌다가 목록이 자동 스크롤돼도 원본 행(useDraggable)이 사라져 놓기가 무시되지 않게 고정한다. */
+  dragNumber?: number | null
+}
+
+/**
+ * 늘 그릴(pin) 항목 인덱스 집합. 같은 번호의 이슈가 여러 그룹에 보이면 모두 고정하고,
+ * 초점이 그룹 머리 토글에 있으면 그 머리 항목도 고정한다(창 밖으로 나가 DOM 에서 사라지면 키보드 초점이 body 로 떨어진다).
+ */
+export function pinnedEntryIndices(entries: readonly ListEntry[], targets: PinnedTargets): Set<number> {
+  const pinned = new Set<number>()
+  // 고정할 대상이 하나도 없으면(대부분의 렌더) 항목을 훑지 않는다.
+  if (targets.rowNumber == null && targets.headKey == null && targets.menuNumber == null && targets.dragNumber == null) return pinned
+  entries.forEach((e, i) => {
+    if (e.kind === 'row') {
+      if (e.number === targets.rowNumber || e.number === targets.menuNumber || e.number === targets.dragNumber) pinned.add(i)
+    } else if (e.groupKey === targets.headKey) {
+      pinned.add(i)
+    }
+  })
+  return pinned
+}
