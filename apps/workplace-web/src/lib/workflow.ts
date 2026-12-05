@@ -406,12 +406,13 @@ export function useMoveIssueWorkflow(issueId: number, projectKey: string) {
  */
 export type RecoverPurpose = 'cancel' | 'recover'
 
-/** 이슈 조치 요청의 mutation 키 — 창을 연 부모가 그 창의 요청이 도는 중인지 읽는다({@link useRecoverRequestPending}, WP-2408). */
+/** 이슈 조치 요청의 mutation 키 — 실행 취소 창을 연 부모가 그 창의 요청이 도는 중인지 읽는다({@link useRecoverRequestPending}, WP-2408). 'recover' 값은 조치 창 mutation 의 키로만 남는다(WP-2438). */
 const recoverMutationKey = (issueId: number, purpose: RecoverPurpose) => ['issue-workflow-recover', issueId, purpose] as const
 
 /**
- * 이 이슈에서 그 창(purpose)이 보낸 조치 요청이 도는 중인지(WP-2408) — 창을 연 부모가 재조회로 실행이 움직여도 요청 중에는 그 창만 저절로
- * 닫지 않게 한다(닫으면 결과 알림·오류가 사라진다). 다른 창의 요청은 세지 않는다.
+ * 이 이슈에서 그 창(purpose)이 보낸 조치 요청이 도는 중인지(WP-2408) — 지금은 실행 취소 창('cancel')이 쓴다. 부모가 재조회로 실행이 움직여도
+ * 요청 중에는 그 창만 저절로 닫지 않게 한다(닫으면 결과 알림·오류가 사라진다). 다른 창의 요청은 세지 않는다.
+ * 조치 창은 이슈 단위 요청 수를 짐작하지 않고 창이 직접 알리는 신호(useRecoverDialogHold)로 「보낸 창」을 판정한다(WP-2438).
  */
 export function useRecoverRequestPending(issueId: number | undefined, purpose: RecoverPurpose): boolean {
   return useIsMutating({ mutationKey: recoverMutationKey(issueId ?? -1, purpose) }) > 0
@@ -419,7 +420,7 @@ export function useRecoverRequestPending(issueId: number | undefined, purpose: R
 
 /**
  * 멈춘 실행의 조치 — 다시 시도·onError·관리자 옮기기·취소. 진행 중(RUNNING·WAITING) 실행의 취소도 이 훅으로 보낸다(관리자만, WP-2408).
- * purpose 는 보낸 창 — 실행 취소 창은 'cancel', 조치 창은 'recover' 로 불러 {@link useRecoverRequestPending} 이 창마다 따로 세게 한다.
+ * purpose 는 보낸 창 — 실행 취소 창은 'cancel' 로 불러 {@link useRecoverRequestPending} 이 세게 하고, 조치 창은 기본값 'recover'(mutation 키로만 남는다, WP-2438).
  */
 export function useRecoverIssueWorkflow(issueId: number, projectKey: string, purpose: RecoverPurpose = 'recover') {
   const { refresh, refreshIfStale, qc } = useIssueWorkflowRefresh(issueId, projectKey)

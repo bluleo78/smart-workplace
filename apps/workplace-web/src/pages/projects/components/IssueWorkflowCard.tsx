@@ -127,7 +127,8 @@ function ReassignAction({ issueId, projectKey, run, model }: { issueId: number; 
 
 /**
  * 머리 줄의 「실행 취소」 글자 단추와 확인 창(WP-2408) — 진행 중(RUNNING·WAITING) 실행을 관리자가 끝낸다.
- * 왜: 멈춘 실행은 RecoverActions 가 맡고, 멈추지 않은 실행의 중도 취소는 이 단추가 맡는다(둘은 상태로 배타적).
+ * 왜: 멈춘 실행의 「조치」 단추는 RecoverActions 가, 멈추지 않은 실행의 중도 취소 단추는 이 단추가 맡는다(단추는 상태로 배타적).
+ * RecoverActions 는 모든 상태에서 붙으므로, 붙잡은(보낸) 조치 창은 실행이 멈춤에서 풀려도 이 취소 단추 옆에 남을 수 있다(WP-2438).
  * 창을 열 때의 revision 을 고정해 보낸다(ReassignAction 과 같은 방식).
  */
 function CancelRunAction({ issueId, projectKey, run, pending }: { issueId: number; projectKey: string; run: IssueWorkflowView; pending: boolean }) {

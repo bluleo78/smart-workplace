@@ -45,6 +45,11 @@ interface Props {
   movedAway?: boolean
   /** 닫힘이 끝난 뒤(퇴장 애니메이션·포커스 복원이 끝나) 호출한다 — 「보낸 창」 표시를 그 때 비운다(리뷰 후속 2). */
   onClosed?: () => void
+  /**
+   * 확인을 눌러 제출이 시작될 때(요청 직전) 한 번 부른다 — 성공·실패와 무관.
+   * 왜: 창이 자기 제출을 직접 알려, 호출자가 이슈 단위 요청 수를 효과에서 지켜보며 짐작하지 않게 한다(WP-2438).
+   */
+  onSubmitted?: () => void
   /** 조치 성공 또는 낡은 화면(STALE) — 호출자가 상세·목록을 새로 읽는다. */
   onDone: () => void
 }
@@ -65,7 +70,7 @@ export function RecoverDialog({ open, onOpenChange, onClosed, ...rest }: Props) 
 }
 
 function RecoverBody({
-  issueId, projectKey, revision, currentNode, model, irreversibleGuardNodes, guardState = 'ready', onReloadGuard, passedNodeKeys, canManage, movedAway = false, onDone, onClose,
+  issueId, projectKey, revision, currentNode, model, irreversibleGuardNodes, guardState = 'ready', onReloadGuard, passedNodeKeys, canManage, movedAway = false, onSubmitted, onDone, onClose,
 }: Omit<Props, 'open' | 'onOpenChange' | 'onClosed'> & { onClose: () => void }) {
   const recover = useRecoverIssueWorkflow(issueId, projectKey)
   // 모델·지금 노드를 모르면 오류 경로의 대상 노드를 알 수 없어 그 경로는 내놓지 않는다.
@@ -94,6 +99,8 @@ function RecoverBody({
     // 실행이 이미 다른 곳에서 움직인 뒤에는 낡은 revision 으로 되돌려 보낸다 — 확인을 막았어도 키 경로는 막는다(리뷰 후속 1).
     if (movedAway) return
     setError(null)
+    // 요청 직전에 제출을 알린다 — 실패해도 이미 보낸 것으로 본다.
+    onSubmitted?.()
     try {
       await recover.mutateAsync({
         action,
@@ -163,7 +170,7 @@ function RecoverBody({
           </p>
         )}
         <Textarea aria-label="남길 말(선택)" placeholder="남길 말(선택)" rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
-        {movedAway && (
+        {movedAway && !recover.isPending && (
           <p role="status" className="text-sm text-muted-foreground" data-testid="recover-moved-away">
             실행이 다른 곳에서 진행됐습니다 — 창을 닫아 주세요
           </p>
