@@ -53,6 +53,12 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class AgentWorkService {
 
+  /** 수정 버전이 붙은 검토 대기 보고의 note 꼬리(WP-2364) — 「&lt;버전&gt; 반영 대기」. */
+  public static final String REVIEW_WAIT_SUFFIX = " 반영 대기";
+
+  /** 수정 버전이 모두 떨어졌을 때 반영 대기 note 를 되돌리는 기본 문구(WP-2364 리뷰 후속). */
+  public static final String REVIEW_DEFAULT_NOTE = "검토 필요";
+
   /** 대표 순서 — 급한 상태 먼저, 같으면 최근 보고가 먼저. */
   private static final Comparator<AgentWorkView> URGENCY_ORDER =
       Comparator.comparingInt((AgentWorkView v) -> AgentWorkState.rank(v.state()))
@@ -287,9 +293,25 @@ public class AgentWorkService {
    * @return 바꾼 행 수
    */
   public int refreshReviewNote(long issueId, String note) {
+    return updateReviewNotes(issueId, note, false);
+  }
+
+  /**
+   * 수정 버전을 뗐을 때(WP-2364 리뷰 후속) 이미 「&lt;버전&gt; 반영 대기」 인 REVIEW 행의 note 만 바꾼다 — 남은 수정 버전 기준으로 다시 쓰거나,
+   * 하나도 안 남았으면 {@link #REVIEW_DEFAULT_NOTE} 로 되돌린다. 반영 대기 문구가 아닌 행(검토 요청 원문 등)은 건드리지 않는다.
+   *
+   * @return 바꾼 행 수
+   */
+  public int refreshWaitingNote(long issueId, String note) {
+    return updateReviewNotes(issueId, note, true);
+  }
+
+  /** REVIEW 행 note 갱신 공통 본체 — onlyWaiting 이면 note 가 「… 반영 대기」 로 끝나는 행만 바꾼다. */
+  private int updateReviewNotes(long issueId, String note, boolean onlyWaiting) {
     int changed = 0;
     for (var row : repository.findActiveReview(issueId)) {
       if (note.equals(row.note())) continue;
+      if (onlyWaiting && (row.note() == null || !row.note().endsWith(REVIEW_WAIT_SUFFIX))) continue;
       var patch = new AgentWorkPatch(null, null, note, false, null, null, null);
       if (repository.update(row.id(), patch) > 0) changed++;
     }

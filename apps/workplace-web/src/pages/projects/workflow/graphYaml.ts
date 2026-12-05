@@ -870,6 +870,8 @@ function applyOutcomes(doc: Document, key: string, outcomes: NodeDetail['outcome
   if (!cur) return false
   const old = [...cur.items] as Pair[]
   const wanted = new Set(outcomes.map((o) => o.key))
+  // review 칸은 agent_task 결과에만 둘 수 있다(WP-2364 리뷰 후속) — 다른 종류 노드면 저장할 때 칸을 뺀다(남기면 게시가 OUTCOME_REVIEW_NOT_ALLOWED 로 막힌다)
+  const allowReview = doc.getIn(['nodes', key, 'type']) === 'agent_task'
   cur.items = outcomes.map((o, i) => {
     let pair = old.find((x) => pairKey(x) === o.key)
     // 자리에 있던 결과가 이름만 바뀐 것 — 키 글자만 갈아 끼우고 병합 측에 자리 대응 힌트를 남긴다
@@ -882,9 +884,9 @@ function applyOutcomes(doc: Document, key: string, outcomes: NodeDetail['outcome
       else pair.key = doc.createNode(o.key)
     }
     // 맵이 아닌 값(`done: ~` 등)이 있던 결과는 그 쌍의 값만 바꿔 자리·키를 지킨다
-    if (!pair) return doc.createPair(o.key, outcomeValue(doc, o))
+    if (!pair) return doc.createPair(o.key, outcomeValue(doc, o, allowReview))
     if (!isMap(pair.value)) {
-      pair.value = outcomeValue(doc, o)
+      pair.value = outcomeValue(doc, o, allowReview)
       return pair
     }
     const existing = pair.value
@@ -894,21 +896,22 @@ function applyOutcomes(doc: Document, key: string, outcomes: NodeDetail['outcome
     setCell(existing, 'name', o.name, hasName(o.name))
     setCell(existing, 'requireComment', true, o.requireComment)
     // review(WP-2364)는 모델이 값을 실어 올 때만 쓴다 — 없으면 yaml 의 기존 칸을 건드리지 않는다
-    if (o.review) existing.set('review', o.review)
+    if (!allowReview) existing.delete('review')
+    else if (o.review) existing.set('review', o.review)
     return pair
   })
   return true
 }
 
 /** 결과 하나의 값 한 줄(흐름 표기) — 새로 만드는 자리·값이 맵이 아닌 자리를 갈아 끼운다. */
-function outcomeValue(doc: Document, o: NodeDetail['outcomes'][number]): YAMLMap {
+function outcomeValue(doc: Document, o: NodeDetail['outcomes'][number], allowReview: boolean): YAMLMap {
   return flowMap(doc, {
     to: o.to,
     ...(o.assignTo ? { assignTo: o.assignTo } : {}),
     ...(o.requireComment ? { requireComment: true } : {}),
     ...(hasName(o.name) ? { name: o.name } : {}),
     // review 는 있을 때만 쓴다(WP-2364) — 읽은 결과를 새 쌍·맵이 아닌 값 자리에 다시 쓸 때도 잃지 않게
-    ...(o.review ? { review: o.review } : {}),
+    ...(allowReview && o.review ? { review: o.review } : {}),
   })
 }
 

@@ -3040,6 +3040,13 @@ class WorkflowValidatorTest {
     assertThat(with(validateReviewJson(""), "OUTCOME_REVIEW_LENGTH")).hasSize(1);
   }
 
+  @Test
+  @DisplayName("review 40자는 UTF-16 길이가 아니라 코드 포인트로 센다 — 이모지 40개는 통과, 41개는 거절(WP-2364 리뷰 후속)")
+  void outcomeReview_lengthCountsCodePoints() {
+    assertThat(with(validateReviewJson("😀".repeat(40)), "OUTCOME_REVIEW_LENGTH")).isEmpty();
+    assertThat(with(validateReviewJson("😀".repeat(41)), "OUTCOME_REVIEW_LENGTH")).hasSize(1);
+  }
+
   private static List<WorkflowProblem> validateReviewJson(String review) {
     WorkflowModel base = WorkflowYamlParser.parse(agent("머지됨")).model();
     WorkflowModel m =
