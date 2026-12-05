@@ -11,6 +11,7 @@ import type { AuthContextValue } from '@/hooks/auth-context-value'
 import { buildAllIssuesContext } from '@/lib/aiScreenContext/builders/allIssues'
 import { projectFavoriteHandlers } from '@/test/kits/projects/projectFavorites'
 import { openQuickFacet } from '@/test/kits/projects/quickFilter'
+import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 
 import { createIssue, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
@@ -227,6 +228,59 @@ describe('모든 이슈 화면 — 이름 필터·그룹(WP-2317)', () => {
     await user.click(screen.getByRole('button', { name: '다시 시도' }))
     await waitFor(() => expect(seen.at(-1)?.getAll('label')).toEqual(['버그']))
     expect(screen.queryByText('필터 선택지를 불러오지 못했어요')).not.toBeInTheDocument()
+  })
+
+  // WP-2440 — 프로젝트 키에 IMS 가 든 선택지 요청만 gate 로 붙잡아 두는 핸들러(CLA 만 있는 첫 요청은 즉시 응답).
+  // 프로젝트를 바꾼 직후 「새 선택지가 아직 안 온」 구간을 만든다 — 선택지는 keepPreviousData 라 그 구간엔 이전 프로젝트 선택지(placeholder)가 남는다.
+  function delayedImsOptions() {
+    const ims = gate()
+    let requested = false
+    const handler = http.get('/api/v1/me/issue-filter-options', async ({ request }) => {
+      const keys = new URL(request.url).searchParams.get('project')?.split(',') ?? []
+      if (keys.includes('IMS')) {
+        requested = true
+        await ims.promise
+      }
+      return HttpResponse.json(OPTIONS)
+    })
+    return { handler, release: ims.release, requested: () => requested }
+  }
+
+  // 그 선택지로 푼 이름 필터로 새 프로젝트를 검색하면 잘못된 요청이므로, 새 선택지가 올 때까지 목록·그룹 총계를 부르지 않는다.
+  test('프로젝트를 바꾼 직후 새 선택지가 오기 전에는 이전 선택지로 푼 이름 필터로 검색하지 않는다', async () => {
+    const ims = delayedImsOptions()
+    const { user, seen, seenCounts } = renderAllIssues('/issues?project=CLA&label=버그', [ims.handler])
+    // 첫 화면 — CLA 선택지로 label=버그 목록이 나간다.
+    await waitFor(() => expect(seen.at(-1)?.getAll('label')).toEqual(['버그']))
+    await screen.findByTestId('list-group-CLA')
+    const before = seen.length
+    const beforeCounts = seenCounts.length
+
+    // 프로젝트 칩에서 IMS 를 더 고른다 → project=CLA,IMS, 선택지는 새 키로 다시 받는다(응답은 지연 중).
+    await openQuickFacet(user, 'project')
+    await user.click(await screen.findByLabelText('재고 관리'))
+    await waitFor(() => expect(ims.requested()).toBe(true))
+    // 지연 중에는 새 프로젝트로 목록·그룹 총계 요청이 나가지 않는다(일어나지 않음을 보는 부재 확인이라 고정 시간을 기다린다).
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(seen.slice(before).some((sp) => sp.get('project')?.includes('IMS'))).toBe(false)
+    expect(seenCounts.slice(beforeCounts).some((sp) => sp.get('project')?.includes('IMS'))).toBe(false)
+
+    // 새 선택지가 오면 IMS 범위로 label=버그 검색이 나간다.
+    ims.release()
+    await waitFor(() => expect(seen.at(-1)?.get('project')).toBe('CLA,IMS'))
+    expect(seen.at(-1)?.getAll('label')).toEqual(['버그'])
+  })
+
+  // WP-2440 자체 리뷰 반영 — 이름 필터가 없으면 선택지가 검색 파라미터에 영향이 없으므로, 새 선택지를 기다리지 않고 바로 검색한다(과잉 차단 방지).
+  test('이름 필터가 없으면 프로젝트를 바꿔도 새 선택지를 기다리지 않고 바로 검색한다', async () => {
+    const ims = delayedImsOptions()
+    const { user, seen } = renderAllIssues('/issues?project=CLA', [ims.handler])
+    await screen.findByTestId('list-group-CLA')
+    await openQuickFacet(user, 'project')
+    await user.click(await screen.findByLabelText('재고 관리'))
+    // 선택지 응답은 아직 지연 중인데도 project=CLA,IMS 목록 요청이 나간다.
+    await waitFor(() => expect(seen.some((sp) => sp.get('project') === 'CLA,IMS')).toBe(true))
+    ims.release()
   })
 
   test('AI 맥락 builder 는 라벨·유형·상태 이름과 완료일을 싣는다', () => {
