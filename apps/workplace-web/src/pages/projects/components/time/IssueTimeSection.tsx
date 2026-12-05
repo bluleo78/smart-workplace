@@ -15,8 +15,8 @@ import {
   formatMinutes,
   formatMinutesShort,
   MAX_ESTIMATE_MINUTES,
+  overflowAwarePercent,
   parseDuration,
-  progressPercent,
 } from '@/lib/timeTracking';
 import { cn } from '@/lib/utils';
 import type { IssueDetailResponse } from '@/types/issue';
@@ -47,7 +47,8 @@ export function IssueTimeSection({ issue, projectKey, number, canEdit, canLog }:
   const estimate = summary.estimateMinutes ?? null;
   const spent = summary.spentMinutes ?? 0;
   const remaining = summary.remainingMinutes ?? null;
-  const percent = progressPercent(spent, estimate);
+  // 넘침이 숨지 않는 비율(반올림 아님 — 개요 카드와 같은 값). 예상이 없거나 0 이하면 null(막대 없음).
+  const percent = estimate != null ? overflowAwarePercent(spent, estimate) : null;
   // 하위 포함 합계(WP-2307) — 읽을 수 있는 하위가 없거나 구버전 서버면 없음(줄을 그리지 않는다).
   const rollup = issue.timeRollup;
   /** 합계 줄 값 — 없음(null)은 「—」. */
@@ -110,12 +111,15 @@ export function IssueTimeSection({ issue, projectKey, number, canEdit, canLog }:
 
       {percent !== null && (
         <div className="mt-2 flex items-center gap-2">
-          {/* 막대 폭은 100% 에서 멈추고, 넘으면 경고색으로 넘침을 알린다. 라벨·aria-valuenow 는 실제 % 그대로. */}
+          {/* 막대 폭은 100% 에서 멈추고, 넘으면 경고색으로 넘침을 알린다. 라벨·aria-valuenow 는 실제 % 그대로.
+              최댓값 100 을 밝히고 aria-valuetext 로 실제 % 를 읽혀, 100 을 넘는 값이 화면 읽기에서도 넘침으로 들리게 한다. */}
           <div
             role="progressbar"
             aria-label="쓴 시간 진행률"
             aria-valuemin={0}
             aria-valuenow={percent}
+            aria-valuemax={100}
+            aria-valuetext={`${percent}%`}
             className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
           >
             <div
