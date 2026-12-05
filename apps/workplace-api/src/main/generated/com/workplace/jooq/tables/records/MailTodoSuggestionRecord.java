@@ -339,6 +339,34 @@ public class MailTodoSuggestionRecord extends UpdatableRecordImpl<MailTodoSugges
         return (Long) get(21);
     }
 
+    /**
+     * Setter for <code>public.mail_todo_suggestion.answered_at</code>.
+     */
+    public void setAnsweredAt(OffsetDateTime value) {
+        set(22, value);
+    }
+
+    /**
+     * Getter for <code>public.mail_todo_suggestion.answered_at</code>.
+     */
+    public OffsetDateTime getAnsweredAt() {
+        return (OffsetDateTime) get(22);
+    }
+
+    /**
+     * Setter for <code>public.mail_todo_suggestion.reply_check_failures</code>.
+     */
+    public void setReplyCheckFailures(Integer value) {
+        set(23, value);
+    }
+
+    /**
+     * Getter for <code>public.mail_todo_suggestion.reply_check_failures</code>.
+     */
+    public Integer getReplyCheckFailures() {
+        return (Integer) get(23);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -362,7 +390,7 @@ public class MailTodoSuggestionRecord extends UpdatableRecordImpl<MailTodoSugges
     /**
      * Create a detached, initialised MailTodoSuggestionRecord
      */
-    public MailTodoSuggestionRecord(Long id, Long tenantId, Long userId, Long emailMessageId, String threadKey, String kind, String status, String title, LocalDate dueDate, String evidence, Long issueId, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime decidedAt, Long replyCheckedMessageId, OffsetDateTime waitSince, OffsetDateTime delayedAt, OffsetDateTime autoCompletedAt, Long autoCompleteMessageId, String autoCompleteExcerpt, Long autoClosePrevStatusId, Long autoCloseDoneStatusId) {
+    public MailTodoSuggestionRecord(Long id, Long tenantId, Long userId, Long emailMessageId, String threadKey, String kind, String status, String title, LocalDate dueDate, String evidence, Long issueId, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime decidedAt, Long replyCheckedMessageId, OffsetDateTime waitSince, OffsetDateTime delayedAt, OffsetDateTime autoCompletedAt, Long autoCompleteMessageId, String autoCompleteExcerpt, Long autoClosePrevStatusId, Long autoCloseDoneStatusId, OffsetDateTime answeredAt, Integer replyCheckFailures) {
         super(MailTodoSuggestion.MAIL_TODO_SUGGESTION);
 
         setId(id);
@@ -387,6 +415,8 @@ public class MailTodoSuggestionRecord extends UpdatableRecordImpl<MailTodoSugges
         setAutoCompleteExcerpt(autoCompleteExcerpt);
         setAutoClosePrevStatusId(autoClosePrevStatusId);
         setAutoCloseDoneStatusId(autoCloseDoneStatusId);
+        setAnsweredAt(answeredAt);
+        setReplyCheckFailures(replyCheckFailures);
         resetTouchedOnNotNull();
     }
 }

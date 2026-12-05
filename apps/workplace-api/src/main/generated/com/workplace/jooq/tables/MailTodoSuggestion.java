@@ -181,6 +181,16 @@ public class MailTodoSuggestion extends TableImpl<MailTodoSuggestionRecord> {
      */
     public final TableField<MailTodoSuggestionRecord, Long> AUTO_CLOSE_DONE_STATUS_ID = createField(DSL.name("auto_close_done_status_id"), SQLDataType.BIGINT, this, "");
 
+    /**
+     * The column <code>public.mail_todo_suggestion.answered_at</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, OffsetDateTime> ANSWERED_AT = createField(DSL.name("answered_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
+
+    /**
+     * The column <code>public.mail_todo_suggestion.reply_check_failures</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, Integer> REPLY_CHECK_FAILURES = createField(DSL.name("reply_check_failures"), SQLDataType.INTEGER.nullable(false).defaultValue(DSL.field(DSL.raw("0"), SQLDataType.INTEGER)), this, "");
+
     private MailTodoSuggestion(Name alias, Table<MailTodoSuggestionRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

@@ -76,7 +76,8 @@ public class MailTodoSuggestionRepository {
       OffsetDateTime sourceAt,
       OffsetDateTime waitSince,
       Long replyCheckedMessageId,
-      OffsetDateTime delayedAt) {}
+      OffsetDateTime delayedAt,
+      OffsetDateTime answeredAt) {}
 
   /** 판정 대상 답장 메일 한 통(발신자·제목·수신 시각). 본문은 호출자가 따로 읽는다. */
   public record ReplyMessage(
@@ -238,7 +239,8 @@ public class MailTodoSuggestionRepository {
             EMAIL_MESSAGE.RECEIVED_AT,
             MAIL_TODO_SUGGESTION.WAIT_SINCE,
             MAIL_TODO_SUGGESTION.REPLY_CHECKED_MESSAGE_ID,
-            MAIL_TODO_SUGGESTION.DELAYED_AT)
+            MAIL_TODO_SUGGESTION.DELAYED_AT,
+            MAIL_TODO_SUGGESTION.ANSWERED_AT)
         .from(MAIL_TODO_SUGGESTION)
         .join(EMAIL_MESSAGE)
         .on(EMAIL_MESSAGE.ID.eq(MAIL_TODO_SUGGESTION.EMAIL_MESSAGE_ID))
@@ -265,18 +267,30 @@ public class MailTodoSuggestionRepository {
                     r.get(EMAIL_MESSAGE.RECEIVED_AT),
                     r.get(MAIL_TODO_SUGGESTION.WAIT_SINCE),
                     r.get(MAIL_TODO_SUGGESTION.REPLY_CHECKED_MESSAGE_ID),
-                    r.get(MAIL_TODO_SUGGESTION.DELAYED_AT)));
+                    r.get(MAIL_TODO_SUGGESTION.DELAYED_AT),
+                    r.get(MAIL_TODO_SUGGESTION.ANSWERED_AT)));
   }
 
   /**
-   * 후보의 원본 메일에 대한 아직 판정하지 않은 답장 중 가장 오래된 한 통. 답장 조건은 {@link #replySelect} 참고 — 커서(reply_checked)보다
-   * 뒤 메일만 본다. 오래된 것부터 한 통씩 판정해야 커서가 아직 판정하지 않은 앞선 실제 답을 건너뛰지 않는다(최신부터 보면 무관한 새 메일 판정이 커서를 그 뒤로 옮겨
-   * 먼저 온 답이 영영 판정되지 않는다).
+   * 후보의 원본 메일에 대한 아직 판정하지 않은 답장 중 커서 바로 뒤의 한 통. 답장 조건은 {@link #replySelect} 참고 —
+   * 커서(reply_checked)보다 뒤 메일만 본다. 고르기와 커서를 같은 열쇠(메일 id)로 맞춘다 — 받은 시각 순으로 고르면 늦게 동기화·백필돼 id 가 큰 옛
+   * 답장을 판정한 뒤 커서가 그 id 로 옮겨, id 는 작지만 더 늦게 받은 실제 답을 영영 건너뛴다(WP-2394 리뷰 후속).
+   *
+   * <p>계정 AI 를 끈 메일함의 답장은 고르지 않는다(판정 호출이 AI 를 부르지 않고 NOT_READY 로 돌아와 커서를 막는다). 계정 단위 조건이라 그 계정의 답장은
+   * 모두 빠져 커서가 앞선 답장을 건너뛰지 않는다. 그런 답장은 판정하지 않지만 {@link #hasReplyAfter} 는 계속 보아 답이 온 일을 지연이라 알리지 않는다.
+   * content 가 아직 연결되지 않은 답장은 고른다 — 빼면 뒤 답장 판정이 커서를 그 id 너머로 옮겨 영영 건너뛴다. 끝내 준비되지 않으면 호출자가 실패로 세어
+   * 포기한다.
    */
   public Optional<ReplyMessage> findNextUnjudgedReply(WatchCandidate c, Set<String> myAddresses) {
     EmailMessage m = EMAIL_MESSAGE.as("m");
     return replySelect(c, myAddresses, m)
-        .orderBy(m.RECEIVED_AT.asc(), m.ID.asc())
+        .and(
+            DSL.exists(
+                DSL.selectOne()
+                    .from(EMAIL_ACCOUNT)
+                    .where(EMAIL_ACCOUNT.ID.eq(m.ACCOUNT_ID))
+                    .and(EMAIL_ACCOUNT.AI_ENABLED.isTrue())))
+        .orderBy(m.ID.asc())
         .limit(1)
         .fetchOptional(
             r ->
@@ -342,10 +356,11 @@ public class MailTodoSuggestionRepository {
         .and(m.ID.gt(DSL.coalesce(DSL.val(c.replyCheckedMessageId()), DSL.val(0L))));
   }
 
-  /** 판정만 하고 끝난 답장 — 같은 메일을 다시 판정하지 않게 커서만 옮긴다. */
+  /** 판정만 하고 끝난(또는 포기한) 답장 — 같은 메일을 다시 판정하지 않게 커서만 옮기고, 다음 답장의 실패 횟수를 0 에서 다시 센다. */
   public void markReplyChecked(long id, long messageId) {
     dsl.update(MAIL_TODO_SUGGESTION)
         .set(MAIL_TODO_SUGGESTION.REPLY_CHECKED_MESSAGE_ID, messageId)
+        .set(MAIL_TODO_SUGGESTION.REPLY_CHECK_FAILURES, 0)
         .set(MAIL_TODO_SUGGESTION.UPDATED_AT, DSL.currentOffsetDateTime())
         .where(MAIL_TODO_SUGGESTION.ID.eq(id))
         .execute();
@@ -354,7 +369,7 @@ public class MailTodoSuggestionRepository {
   /**
    * 중간 답(INTERIM) — 커서를 옮기고, 지연 기준(wait_since)을 답장 시각으로 당긴다. 지연 기준은 앞으로만 간다 — 지금 기준보다 오래된 답장(늦게 적재된
    * 메일 등)이면 기준·제목·지연 표시를 그대로 두고 커서만 옮긴다(더 새 중간 답의 다음 행동을 옛 답이 덮어쓰지 않게). 새 답이면 지연 표시를 지우고, 새 다음 행동이
-   * 있으면 제목을 바꾼다(200자 — 서로게이트 쌍을 가르지 않게 자른다).
+   * 있으면 제목을 바꾼다(200자 — 서로게이트 쌍을 가르지 않게 자른다). 새 중간 답은 다시 기다리는 일이라 「답 받음」 표시(answered_at)도 지운다.
    */
   public void markInterim(
       long id, long messageId, String nextActionOrNull, OffsetDateTime waitSince) {
@@ -364,13 +379,12 @@ public class MailTodoSuggestionRepository {
     var u =
         dsl.update(MAIL_TODO_SUGGESTION)
             .set(MAIL_TODO_SUGGESTION.REPLY_CHECKED_MESSAGE_ID, messageId)
+            .set(MAIL_TODO_SUGGESTION.REPLY_CHECK_FAILURES, 0)
             .set(
-                MAIL_TODO_SUGGESTION.WAIT_SINCE,
-                DSL.greatest(
-                    DSL.coalesce(
-                        MAIL_TODO_SUGGESTION.WAIT_SINCE,
-                        DSL.field("'-infinity'::timestamptz", OffsetDateTime.class)),
-                    DSL.val(waitSince)))
+                MAIL_TODO_SUGGESTION.ANSWERED_AT,
+                DSL.when(newer, DSL.castNull(OffsetDateTime.class))
+                    .otherwise(MAIL_TODO_SUGGESTION.ANSWERED_AT))
+            .set(MAIL_TODO_SUGGESTION.WAIT_SINCE, waitSinceForward(waitSince))
             .set(
                 MAIL_TODO_SUGGESTION.DELAYED_AT,
                 DSL.when(newer, DSL.castNull(OffsetDateTime.class))
@@ -387,11 +401,48 @@ public class MailTodoSuggestionRepository {
   }
 
   /**
-   * 답장은 ANSWERED 로 판정됐지만 이슈를 닫지 못한 경우(사람이 먼저 닫았거나 경합) — 이슈·제목은 건드리지 않고 커서를 옮기며, 지연 기준을 답장 시각으로 당기고
-   * 지연 표시를 지운다. 답을 받은 일에 「회신 대기 지연」 알림이 나가지 않게 한다.
+   * 답장은 ANSWERED 로 판정됐지만 이슈를 닫지 못한 경우(사람이 먼저 닫았거나 완료 상태 없음·경합) — 이슈·제목은 건드리지 않고 커서를 옮기며, 「답 받음」
+   * 표시(answered_at = 답장 시각)를 찍고 지연 표시를 지운다. 지연 기준만 옮기면 3영업일 뒤 답을 받은 일에 「회신 대기 지연」 알림이 가므로(WP-2394
+   * 리뷰 후속), 지연 판정은 이 표시가 있으면 건너뛴다. 지연 기준(wait_since)도 답장 시각으로 앞당겨 — 앞으로만 간다 — 이 답보다 먼저 받은 중간 답이 늦게
+   * 판정돼도 {@link #markInterim} 이 「더 새 답」으로 보지 않아 표시를 지우지 않게 한다. 이미 표시가 있으면 처음 시각을 둔다.
    */
   public void markAnsweredNotClosed(long id, long messageId, OffsetDateTime receivedAt) {
-    markInterim(id, messageId, null, receivedAt);
+    dsl.update(MAIL_TODO_SUGGESTION)
+        .set(MAIL_TODO_SUGGESTION.REPLY_CHECKED_MESSAGE_ID, messageId)
+        .set(MAIL_TODO_SUGGESTION.REPLY_CHECK_FAILURES, 0)
+        .set(
+            MAIL_TODO_SUGGESTION.ANSWERED_AT,
+            DSL.coalesce(MAIL_TODO_SUGGESTION.ANSWERED_AT, DSL.val(receivedAt)))
+        .set(MAIL_TODO_SUGGESTION.WAIT_SINCE, waitSinceForward(receivedAt))
+        .setNull(MAIL_TODO_SUGGESTION.DELAYED_AT)
+        .set(MAIL_TODO_SUGGESTION.UPDATED_AT, DSL.currentOffsetDateTime())
+        .where(MAIL_TODO_SUGGESTION.ID.eq(id))
+        .execute();
+  }
+
+  /** 지연 기준을 at 으로 앞당기는 값 — 앞으로만 간다(지금 기준이 더 새 것이면 그대로, 기준이 없으면 at). */
+  private static Field<OffsetDateTime> waitSinceForward(OffsetDateTime at) {
+    return DSL.greatest(
+        DSL.coalesce(
+            MAIL_TODO_SUGGESTION.WAIT_SINCE,
+            DSL.field("'-infinity'::timestamptz", OffsetDateTime.class)),
+        DSL.val(at));
+  }
+
+  /**
+   * 커서 바로 뒤 답장의 판정 실패를 한 번 센다(호출 예외·판정 준비 안 됨). 커서가 옮겨지면 0 으로 되돌아간다. 상한을 넘었는지는 호출자가 정한다.
+   *
+   * @return 센 뒤의 실패 횟수(행이 없으면 0)
+   */
+  public int incrementReplyCheckFailures(long id) {
+    return dsl.update(MAIL_TODO_SUGGESTION)
+        .set(
+            MAIL_TODO_SUGGESTION.REPLY_CHECK_FAILURES,
+            MAIL_TODO_SUGGESTION.REPLY_CHECK_FAILURES.plus(1))
+        .where(MAIL_TODO_SUGGESTION.ID.eq(id))
+        .returningResult(MAIL_TODO_SUGGESTION.REPLY_CHECK_FAILURES)
+        .fetchOptional(MAIL_TODO_SUGGESTION.REPLY_CHECK_FAILURES)
+        .orElse(0);
   }
 
   /** 자동 완료 기록 — 근거 답장·인용·닫기 전후 상태를 남기고 커서도 그 답장으로 옮긴다. */
@@ -404,6 +455,8 @@ public class MailTodoSuggestionRepository {
       long doneStatusId) {
     dsl.update(MAIL_TODO_SUGGESTION)
         .set(MAIL_TODO_SUGGESTION.REPLY_CHECKED_MESSAGE_ID, messageId)
+        .set(MAIL_TODO_SUGGESTION.REPLY_CHECK_FAILURES, 0)
+        .setNull(MAIL_TODO_SUGGESTION.ANSWERED_AT) // 닫았으니 「답 받음」 표시는 자동 완료 기록이 대신한다(되돌리면 다시 기다린다)
         .set(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT, at)
         .set(MAIL_TODO_SUGGESTION.AUTO_COMPLETE_MESSAGE_ID, messageId)
         .set(MAIL_TODO_SUGGESTION.AUTO_COMPLETE_EXCERPT, excerpt)
@@ -464,6 +517,7 @@ public class MailTodoSuggestionRepository {
         .setNull(MAIL_TODO_SUGGESTION.AUTO_CLOSE_DONE_STATUS_ID)
         .set(MAIL_TODO_SUGGESTION.WAIT_SINCE, DSL.currentOffsetDateTime())
         .setNull(MAIL_TODO_SUGGESTION.DELAYED_AT)
+        .setNull(MAIL_TODO_SUGGESTION.ANSWERED_AT) // 다시 기다리는 일이다 — 지연 판정이 다시 돈다
         .set(MAIL_TODO_SUGGESTION.UPDATED_AT, DSL.currentOffsetDateTime())
         .where(MAIL_TODO_SUGGESTION.ID.eq(id))
         .execute();
