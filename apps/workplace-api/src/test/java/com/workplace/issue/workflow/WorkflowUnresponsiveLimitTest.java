@@ -46,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.jooq.DSLContext;
+import org.jooq.JSONB;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -218,6 +219,55 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
     assertThat(events(issue, "NODE_LIMIT_CLEARED").getFirst().get("via").asString())
         .isEqualTo("reset");
     assertThat(wakes(issue)).hasSize(1);
+  }
+
+  @Test
+  @DisplayName("한도 대기 기록이 깨져 읽을 수 없으면 지금 담당 AI 를 대기 AI 로 보고, 한도인 동안 기다렸다 풀리면 깨운다(WP-2401 리뷰 후속)")
+  void brokenWaitPayloadTreatsAssigneesAsWaiting() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot));
+    Instant entered = enteredAt(issue);
+    Instant resetsAt = entered.plus(Duration.ofHours(2));
+    bindLimited(bot, "한도계정K", resetsAt);
+    runDue(entered.plus(Duration.ofMinutes(31)));
+    assertThat(events(issue, "NODE_LIMIT_WAIT")).hasSize(1);
+    appEvents.clear();
+
+    // 원래 기록(nodeRunId 등)은 두고 읽기 한도(중첩 깊이)를 넘게 겹친 배열을 덧붙인다 — DB(JSONB)에는 들어가지만
+    // 읽는 쪽(limitWaitOf)이 파싱하다 예외를 낸다.
+    var waitEvent =
+        WORKFLOW_RUN_EVENT
+            .TYPE
+            .eq("NODE_LIMIT_WAIT")
+            .and(WORKFLOW_RUN_EVENT.RUN_ID.eq(runIdOf(issue)));
+    String original =
+        dsl.select(WORKFLOW_RUN_EVENT.PAYLOAD)
+            .from(WORKFLOW_RUN_EVENT)
+            .where(waitEvent)
+            .fetchSingle()
+            .value1()
+            .data();
+    String deep = "[".repeat(3000) + "]".repeat(3000);
+    String broken = original.substring(0, original.lastIndexOf('}')) + ",\"pad\":" + deep + "}";
+    dsl.update(WORKFLOW_RUN_EVENT)
+        .set(WORKFLOW_RUN_EVENT.PAYLOAD, JSONB.valueOf(broken))
+        .where(waitEvent)
+        .execute();
+
+    // 아직 한도 — 회차가 실패로 남지 않고(예외 없이) 대기를 이어 간다.
+    runDue(entered.plus(Duration.ofMinutes(33)));
+    assertThat(events(issue, "NODE_LIMIT_CLEARED")).isEmpty();
+    assertThat(wakes(issue)).isEmpty();
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+
+    // 한도가 풀리면 담당 AI 를 깨운다.
+    runDue(resetsAt.plus(Duration.ofMinutes(1)));
+    List<JsonNode> clears = events(issue, "NODE_LIMIT_CLEARED");
+    assertThat(clears).hasSize(1);
+    assertThat(clears.getFirst().get("via").asString()).isEqualTo("reset");
+    assertThat(clears.getFirst().get("agents").get(0).get("id").asLong()).isEqualTo(bot);
+    assertThat(wakes(issue)).hasSize(1);
+    assertThat(wakes(issue).getFirst().agentIds()).containsExactly(bot);
   }
 
   @Test
