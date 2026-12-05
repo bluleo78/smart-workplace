@@ -21,6 +21,10 @@ import com.workplace.mail.outbound.MailAiMessages.AnalyzePersonalRequest;
 import com.workplace.mail.outbound.MailAiMessages.AnalyzePersonalResult;
 import com.workplace.mail.outbound.MailAiMessages.Me;
 import com.workplace.mail.outbound.MailAiMessages.Recipient;
+import com.workplace.mail.outbound.MailAiMessages.ReplyCheckMail;
+import com.workplace.mail.outbound.MailAiMessages.ReplyCheckRequest;
+import com.workplace.mail.outbound.MailAiMessages.ReplyCheckResult;
+import com.workplace.mail.outbound.MailAiMessages.ReplyCheckTarget;
 import com.workplace.mail.outbound.MailAiMessages.TodoItem;
 import com.workplace.mail.outbound.MailChangeNotifier;
 import com.workplace.mail.repository.EmailContentRepository;
@@ -733,6 +737,89 @@ public class MailAnalysisService {
           }
         });
     return TodoExtractOutcome.CALLED;
+  }
+
+  /** WP-2394 답장 판정에 싣는 답장 본문 상한(자) — ai-agent 도 같은 길이로 자른다. */
+  static final int REPLY_CHECK_BODY_MAX = 4000;
+
+  /**
+   * WP-2394 회신 대기 답장 판정 — 내가 기다리는 일(action·evidence)에 대해 도착한 답장 한 통(messageId)이 그 요청에
+   * 답했는지(ANSWERED), 중간 답인지(INTERIM), 무관한지(UNRELATED) ai-agent 에 묻는다. 답장은 새로 쓴 부분(인용·서명 제거)의 앞
+   * {@link #REPLY_CHECK_BODY_MAX}자만 싣는다. 비서 해석·한도 대기는 {@link #extractTodosOnly} 와 같다(개인→공통, 한도 대기면
+   * 기록하고 건너뜀).
+   *
+   * <p>답장 사본을 지금 판정할 수 없으면(사본 없음·본문 미적재·content 없음·계정 AI 꺼짐 — {@link #extractTodosOnly} 의 준비 조건과
+   * 같다) AI 를 부르지 않고 {@link ReplyCheckStatus#NOT_READY} 를 돌려준다. 계정 AI 를 끈 사용자의 메일 본문을 판정 모델에 보내지
+   * 않으려는 것이다.
+   *
+   * @return 판정 결과 — CHECKED 면 result 가 있다. NOT_READY 는 그 답장만 이번에 못 한 것(호출자는 커서를 두고 다음 후보로),
+   *     NO_ASSISTANT 는 비서가 없거나 한도 대기라 그 사용자의 남은 판정도 못 하는 것(호출자는 그 사용자의 회차를 끝낸다)
+   * @throws RuntimeException LLM·파싱 실패(빈 응답 포함)는 그대로 던진다 — 호출자는 판정 커서를 옮기지 않아 다음 회차가 다시 시도한다
+   */
+  public ReplyCheck checkReply(long userId, long messageId, String action, String evidence) {
+    AnalysisContext ctx = readContext(userId, messageId);
+    // 준비 조건을 비서 해석보다 먼저 본다 — AI 를 끈 계정은 비서가 없거나 한도 대기여도 그 사용자 전체를 멈추지 않는다
+    if (!todoExtractReady(ctx)) {
+      return ReplyCheck.NOT_READY;
+    }
+    AssistantSpec spec =
+        limitGuard
+            .specOrSkip(
+                assistantResolver.resolution(userId),
+                AiRunKinds.MAIL_REPLY_CHECK,
+                runContext(ctx, Started.BACKGROUND))
+            .orElse(null);
+    if (spec == null) {
+      return ReplyCheck.NO_ASSISTANT; // 비서 미설정 또는 한도 대기 — 커서를 옮기지 않고 다음 회차로
+    }
+    String body = nz(newBody(ctx));
+    // ai-agent 는 발신 주소를 비울 수 없게 받는다 — 주소 없는 메일도 판정이 늘 400 으로 막혀 같은 답장에서 멈추지 않게 자리표시를 넣는다
+    String from = StringUtils.hasText(ctx.fromAddress()) ? ctx.fromAddress() : "(알 수 없음)";
+    ReplyCheckRequest req =
+        new ReplyCheckRequest(
+            new ReplyCheckTarget(action, StringUtils.hasText(evidence) ? evidence : null),
+            new ReplyCheckMail(
+                ctx.fromName(),
+                from,
+                ctx.subject(),
+                body.length() > REPLY_CHECK_BODY_MAX
+                    ? Texts.headUtf16(body, REPLY_CHECK_BODY_MAX)
+                    : body),
+            spec.agentUserId(),
+            spec.model(),
+            MAX_TURNS,
+            timeouts.timeoutMs(AiCall.MAIL_REPLY_CHECK));
+    ReplyCheckResult r =
+        limitGuard.call(
+            spec,
+            () ->
+                AiRunScope.call(
+                    runContext(ctx, Started.BACKGROUND), () -> mailClient.replyCheck(req)));
+    if (r == null || r.verdict() == null) {
+      throw new MailAiException("답장 판정 응답이 비었습니다", null);
+    }
+    return new ReplyCheck(ReplyCheckStatus.CHECKED, r);
+  }
+
+  /** WP-2394 {@link #checkReply} 결과 종류. */
+  public enum ReplyCheckStatus {
+    /** ai-agent 가 판정했다(result 있음). */
+    CHECKED,
+    /** 답장 메일 쪽 사정(사본 없음·본문 미적재·계정 AI 꺼짐)으로 지금은 판정하지 않는다 — 부르지 않았다. */
+    NOT_READY,
+    /** 사용자 쪽 사정(비서 없음·한도 대기)으로 지금은 판정하지 못한다 — 부르지 않았다. */
+    NO_ASSISTANT
+  }
+
+  /**
+   * WP-2394 {@link #checkReply} 결과 — 판정했으면(CHECKED) result 가 있고, 아니면 null.
+   *
+   * @param status 결과 종류
+   * @param result ai-agent 판정(CHECKED 일 때만)
+   */
+  public record ReplyCheck(ReplyCheckStatus status, ReplyCheckResult result) {
+    static final ReplyCheck NOT_READY = new ReplyCheck(ReplyCheckStatus.NOT_READY, null);
+    static final ReplyCheck NO_ASSISTANT = new ReplyCheck(ReplyCheckStatus.NO_ASSISTANT, null);
   }
 
   /** WP-2393 본문 적재 직후 훅이 집는 보낸 메일의 범위(일) — 그보다 오래된 보낸 메일은 백필이 맡는다. */

@@ -41,6 +41,9 @@ public final class AiRunKinds {
   /** 처리 종류 — 경로 표와 같은 값. 건너뜀·한도 대기 기록이 표와 갈라지지 않게 상수로 공개한다(WP-2108). */
   public static final String MAIL_ANALYZE_PERSONAL = "MAIL_ANALYZE_PERSONAL";
 
+  /** 처리 종류 — 경로 표와 같은 값. 회신 대기 답장 판정(WP-2394). */
+  public static final String MAIL_REPLY_CHECK = "MAIL_REPLY_CHECK";
+
   /** 처리 종류 — 경로 표와 같은 값. 건너뜀·한도 대기 기록이 표와 갈라지지 않게 상수로 공개한다(WP-2108). */
   public static final String MESSAGING_CLASSIFY = "MESSAGING_CLASSIFY";
 
@@ -81,6 +84,7 @@ public final class AiRunKinds {
           entry("/mail/classify-batch", MAIL_CLASSIFY_BATCH),
           entry("/mail/analyze-personal", MAIL_ANALYZE_PERSONAL),
           entry("/mail/learn-category", "MAIL_LEARN_CATEGORY"),
+          entry("/mail/reply-check", MAIL_REPLY_CHECK),
           entry("/mail/reply-draft", "MAIL_REPLY_DRAFT"),
           entry("/mail/compose-draft", "MAIL_COMPOSE_DRAFT"),
           entry("/mail/draft-coaching", "MAIL_DRAFT_COACHING"),

@@ -18,6 +18,7 @@ import {
   isAssistantLoginExpiryType,
   isCalendarType,
   isMailSendFailedType,
+  isMailTodoDelayedType,
   isOAuthAppConnectedType,
   isPersonalAssistantRevokedType,
   isWikiShareType,
@@ -521,6 +522,22 @@ export function InboxList({
                           <span className="mt-0.5 block truncate text-xs text-muted-foreground">
                             {mailSendFailedLabel(n)}
                           </span>
+                        </>
+                      ) : isMailTodoDelayedType(n) ? (
+                        // 회신 대기 지연(WP-2394) — 행위자·이슈 줄 없이 「회신 대기 지연」과 기다리는 할 일 제목(message)만.
+                        // 누르면 할 일 화면의 「담은 할 일」 탭으로 간다(notifTarget).
+                        <>
+                          <span
+                            data-testid="inbox-mail-todo-delayed"
+                            className="font-medium"
+                          >
+                            {notificationAction(n)}
+                          </span>
+                          {n.message && (
+                            <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                              {n.message}
+                            </span>
+                          )}
                         </>
                       ) : isWikiShareType(n) ? (
                         // 노트 공유 알림(WP-579) — 문구에 노트 제목이 들어간다. 공유받음은 보낸 사람의 메시지를 한 줄 더 보인다.

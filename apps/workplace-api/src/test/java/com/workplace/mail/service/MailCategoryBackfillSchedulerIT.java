@@ -205,7 +205,7 @@ class MailCategoryBackfillSchedulerIT extends IntegrationTestBase {
             new AiCallTimeouts(
                 "MAIL_CLASSIFY_BATCH=30s,MAIL_ANALYZE_CONTENT=30s,MAIL_ANALYZE_PERSONAL=30s,"
                     + "MAIL_LEARN_CATEGORY=30s,MAIL_REPLY_DRAFT=30s,MAIL_COMPOSE_DRAFT=30s,"
-                    + "MAIL_DRAFT_COACHING=30s,MAIL_ISSUE_DRAFT=30s"),
+                    + "MAIL_DRAFT_COACHING=30s,MAIL_ISSUE_DRAFT=30s,MAIL_REPLY_CHECK=30s"),
             Clock.systemUTC());
 
     countBound.runOnceNow();

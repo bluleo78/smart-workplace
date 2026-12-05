@@ -27,6 +27,7 @@ export const AI_RUN_ROUTE_KINDS: Readonly<Record<string, string>> = Object.freez
     'classify-batch': 'MAIL_CLASSIFY_BATCH',
     'analyze-personal': 'MAIL_ANALYZE_PERSONAL',
     'learn-category': 'MAIL_LEARN_CATEGORY',
+    'reply-check': 'MAIL_REPLY_CHECK',
     'reply-draft': 'MAIL_REPLY_DRAFT',
     'compose-draft': 'MAIL_COMPOSE_DRAFT',
     'draft-coaching': 'MAIL_DRAFT_COACHING',

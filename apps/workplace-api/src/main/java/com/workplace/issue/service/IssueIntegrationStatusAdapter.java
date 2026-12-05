@@ -1,8 +1,10 @@
 package com.workplace.issue.service;
 
+import com.workplace.global.dto.UserSummary;
 import com.workplace.global.share.IssueIntegrationStatusPort;
 import com.workplace.issue.domain.IssueKeys;
 import com.workplace.issue.dto.IssueHistoryEventType;
+import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.outbound.IssueChangeNotifier;
 import com.workplace.issue.outbound.IssueDomainEvents.IssueStatusChangedEvent;
@@ -10,10 +12,13 @@ import com.workplace.issue.repository.IssueAssigneeRepository;
 import com.workplace.issue.repository.IssueHistoryRepository;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.repository.ProjectStatusRepository;
+import com.workplace.project.dto.ProjectRow;
 import com.workplace.project.repository.ProjectRepository;
+import com.workplace.user.repository.UserRepository;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -38,6 +43,7 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
   private final IssueHistoryRepository historyRepository;
   private final IssueAssigneeRepository assigneeRepository;
   private final ProjectRepository projectRepository;
+  private final UserRepository userRepository;
   private final IssueChangeNotifier changeNotifier;
   private final ApplicationEventPublisher publisher;
 
@@ -90,5 +96,119 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
     // 화면 갱신 — AI 작업 터치 없는 갱신 알림.
     changeNotifier.updatedWithoutTouch(project, issue.number(), issueId, null);
     return true;
+  }
+
+  /**
+   * 열린 이슈를 프로젝트 기본 완료 상태로 닫는다(WP-2394). 조건부 UPDATE(열림 범주 AND 읽은 status_id)라 동시 변경은 덮어쓰지 않고 empty.
+   * 완료 범주 상태가 없거나 프로젝트 행이 없어도 아무것도 쓰지 않는다. 이력·이벤트·화면 갱신은 {@link #startIfTodo} 와 같은 모양이다.
+   */
+  @Override
+  public Optional<Closed> closeIfOpen(long projectId, long issueId, String actorLabel, Instant at) {
+    var issue = issueRepository.findById(issueId).orElse(null);
+    // statusId 가 비었으면(상태 미지정 이슈) 조건부 UPDATE 의 기준이 없어 닫지 않는다
+    if (issue == null || issue.statusId() == null || IssueStatuses.isClosed(issue.status())) {
+      return Optional.empty();
+    }
+    var project = projectRepository.findById(projectId).orElse(null);
+    if (project == null) {
+      log.warn("연동 상태 변경 건너뜀 — 프로젝트 행이 없음: projectId={}", projectId);
+      return Optional.empty();
+    }
+    var done = statusRepository.findDefault(projectId, IssueStatuses.DONE).orElse(null);
+    if (done == null) {
+      log.warn("자동 완료 건너뜀 — 완료 범주 상태가 없음: projectId={}", projectId);
+      return Optional.empty();
+    }
+    var closedAt = OffsetDateTime.ofInstant(at, ZoneOffset.UTC);
+    if (!issueRepository.closeIfOpen(issueId, issue.statusId(), done.id(), closedAt)) {
+      return Optional.empty(); // 그 사이 바뀜
+    }
+    historyRepository.insert(
+        issueId,
+        null,
+        actorLabel,
+        IssueHistoryEventType.STATUS_CHANGED.name(),
+        issue.statusName(),
+        done.name(),
+        closedAt);
+    publishStatusChanged(
+        project, issue, null, issue.status(), IssueStatuses.DONE, done.name(), at, actorLabel);
+    changeNotifier.updatedWithoutTouch(project, issue.number(), issueId, null);
+    return Optional.of(new Closed(issue.statusId(), done.id()));
+  }
+
+  /**
+   * 자동 완료를 사람이 되돌린다(WP-2394). 이슈가 아직 닫은 상태(doneStatusId)이고 닫은 시각 뒤에 STATUS_CHANGED 이력이 없을 때만 이전 상태로
+   * 연다 — 이전 상태가 프로젝트에서 사라졌으면 기본 할 일 상태로. 이력·이벤트는 사람 행위자로 남긴다.
+   */
+  @Override
+  public boolean reopenIfUnchanged(
+      long projectId,
+      long issueId,
+      long prevStatusId,
+      long doneStatusId,
+      Instant closedAt,
+      long actorUserId,
+      Instant at) {
+    var issue = issueRepository.findById(issueId).orElse(null);
+    if (issue == null || issue.statusId() == null || issue.statusId() != doneStatusId) return false;
+    var project = projectRepository.findById(projectId).orElse(null);
+    if (project == null) return false;
+    if (historyRepository.existsStatusChangedAfter(
+        issueId, OffsetDateTime.ofInstant(closedAt, ZoneOffset.UTC))) {
+      return false; // 닫은 뒤 사람이 이미 상태를 바꿈
+    }
+    var prev =
+        statusRepository
+            .findById(prevStatusId)
+            .filter(s -> s.projectId() == projectId)
+            .or(() -> statusRepository.findDefault(projectId, IssueStatuses.TODO))
+            .orElse(null);
+    if (prev == null) return false;
+    if (!issueRepository.reopenIfStatus(issueId, doneStatusId, prev.id(), prev.category())) {
+      return false;
+    }
+    historyRepository.insert(
+        issueId,
+        actorUserId,
+        IssueHistoryEventType.STATUS_CHANGED.name(),
+        issue.statusName(),
+        prev.name(),
+        OffsetDateTime.ofInstant(at, ZoneOffset.UTC));
+    var actor =
+        userRepository
+            .findById(actorUserId)
+            .map(u -> new UserSummary(u.id(), u.username(), u.name(), u.kind()))
+            .orElse(null);
+    publishStatusChanged(
+        project, issue, actor, issue.status(), prev.category(), prev.name(), at, null);
+    changeNotifier.updatedWithoutTouch(project, issue.number(), issueId, actorUserId);
+    return true;
+  }
+
+  /** 상태 변경 이벤트 발행 공통부 — 이전 상태는 읽어 둔 이슈 값, 새 상태는 인자. */
+  private void publishStatusChanged(
+      ProjectRow project,
+      IssueRow issue,
+      UserSummary actor,
+      String previousCategory,
+      String newCategory,
+      String newStatusName,
+      Instant at,
+      String actorLabel) {
+    publisher.publishEvent(
+        new IssueStatusChangedEvent(
+            issue.id(),
+            project.key(),
+            IssueKeys.format(project.key(), issue.number()),
+            issue.title(),
+            actor,
+            assigneeRepository.findByIssue(issue.id()),
+            previousCategory,
+            newCategory,
+            issue.statusName(),
+            newStatusName,
+            at,
+            actorLabel));
   }
 }

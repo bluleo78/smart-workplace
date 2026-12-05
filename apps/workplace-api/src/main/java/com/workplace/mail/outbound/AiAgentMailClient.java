@@ -16,6 +16,8 @@ import com.workplace.mail.outbound.MailAiMessages.IssueDraftRequest;
 import com.workplace.mail.outbound.MailAiMessages.IssueDraftResult;
 import com.workplace.mail.outbound.MailAiMessages.LearnCategoryRequest;
 import com.workplace.mail.outbound.MailAiMessages.LearnCategoryResult;
+import com.workplace.mail.outbound.MailAiMessages.ReplyCheckRequest;
+import com.workplace.mail.outbound.MailAiMessages.ReplyCheckResult;
 import com.workplace.mail.outbound.MailAiMessages.ReplyDraftRequest;
 import com.workplace.mail.outbound.MailAiMessages.ReplyDraftResult;
 import lombok.extern.slf4j.Slf4j;
@@ -113,5 +115,13 @@ public class AiAgentMailClient {
    */
   public LearnCategoryResult learnCategory(LearnCategoryRequest req) {
     return post("/mail/learn-category", req, LearnCategoryResult.class);
+  }
+
+  /**
+   * WP-2394 회신 대기 답장 판정 → ANSWERED·INTERIM·UNRELATED + 근거 인용. 실패는 다른 호출과 같은 예외(503 →
+   * MailAiUnavailableException, 그 외 MailAiException) — 호출자가 커서를 옮기지 않고 다음 회차에 재시도한다.
+   */
+  public ReplyCheckResult replyCheck(ReplyCheckRequest req) {
+    return post("/mail/reply-check", req, ReplyCheckResult.class);
   }
 }

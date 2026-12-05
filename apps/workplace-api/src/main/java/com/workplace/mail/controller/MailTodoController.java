@@ -28,7 +28,7 @@ public class MailTodoController {
 
   private final MailTodoService service;
 
-  /** 내 제안 목록 — status 기본 SUGGESTED, 세 값이 아니면 400. */
+  /** 내 제안 목록 — status 기본 SUGGESTED, 네 값(DONE=자동 완료)이 아니면 400. */
   @GetMapping
   public MailTodoListResponse list(
       @AuthenticationPrincipal Long callerId,
@@ -43,6 +43,13 @@ public class MailTodoController {
       @PathVariable long id,
       @RequestBody @Valid MailTodoAcceptRequest req) {
     return service.accept(callerId, id, req);
+  }
+
+  /** 답장으로 자동 완료된 이슈를 되돌린다(WP-2394) — 이슈를 다시 열고 담은 목록으로 돌려보낸다. */
+  @PostMapping("/{id}/undo-complete")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void undoComplete(@AuthenticationPrincipal Long callerId, @PathVariable long id) {
+    service.undoComplete(callerId, id);
   }
 
   /** 「할 일 아님」 처리. */

@@ -9,11 +9,13 @@ import {
   isAssistantLoginExpiryType,
   isCalendarType,
   isMailSendFailedType,
+  isMailTodoDelayedType,
   isMentionLike,
   isOAuthAppConnectedType,
   isPersonalAssistantRevokedType,
   isWikiShareType,
   isWorkflowTurnType,
+  MAIL_TODO_DELAYED_LABEL,
   mailSendFailedLabel,
   notifLabel,
   notifTarget,
@@ -72,6 +74,7 @@ export function notifSection(n: NotificationResponse): NotifSection {
     isAgentNodeDiskType(n) || // WP-2361 디스크가 찬 AI 실행 환경 — 관리자가 정리해야 함
     isOAuthAppConnectedType(n) || // WP-1686
     isMailSendFailedType(n) || // WP-1786
+    isMailTodoDelayedType(n) || // WP-2394 답이 늦은 일 — 다시 연락해야 함
     isMentionLike(n)
     ? "mine"
     : "updates";
@@ -93,6 +96,8 @@ function groupKey(n: NotificationResponse): string {
   // 메일 보내기 실패(WP-1786)는 임시보관마다 한 줄 — 같은 메일이 다시 실패하면 그 줄에 쌓이고, 다른 메일은 따로 보인다(푸시 태그와 같은 단위).
   if (isMailSendFailedType(n))
     return n.mailDraftId != null ? `mail-draft:${n.mailDraftId}` : `id:${n.id}`;
+  // 회신 대기 지연(WP-2394)은 이슈 키가 없어 한 줄로 묶는다 — 여러 할 일이 지연돼도 「회신 대기 지연 N건」 한 행(누르면 담은 할 일 목록).
+  if (isMailTodoDelayedType(n)) return "mail-todo-delayed";
   // 노트 공유 알림(WP-579)은 같은 노트라도 유형별로 따로 둔다 — 접근 요청(행동 필요·공유 창을 여는 딥링크)이 공유받음과 한 줄로 섞이지 않게.
   if (isWikiShareType(n))
     return n.wikiPageId != null
@@ -113,6 +118,7 @@ function repTitle(n: NotificationResponse): string {
   if (isAgentNodeDiskType(n)) return AGENT_NODE_DISK_LABEL; // WP-2361
   if (isOAuthAppConnectedType(n)) return OAUTH_APP_LABEL; // WP-1686
   if (isMailSendFailedType(n)) return mailSendFailedLabel(n); // WP-1786
+  if (isMailTodoDelayedType(n)) return MAIL_TODO_DELAYED_LABEL; // WP-2394
   if (isWikiShareType(n)) return n.wikiPageTitle ?? "노트";
   if (isCalendarType(n)) return n.eventTitle ?? "일정 알림";
   return `${n.projectKey}-${n.issueNumber} · ${n.issueTitle}`;
@@ -148,6 +154,7 @@ const TYPE_ORDER: NotificationResponse["type"][] = [
   "AGENT_NODE_DISK", // WP-2361
   "OAUTH_APP_CONNECTED", // WP-1686
   "MAIL_SEND_FAILED", // WP-1786
+  "MAIL_TODO_DELAYED", // WP-2394
   "PERSONAL_ASSISTANT_LOGIN_EXPIRING", // WP-2175
   "PERSONAL_ASSISTANT_LOGIN_EXPIRED", // WP-2175
 ];
@@ -217,7 +224,9 @@ function deltaSummary(group: NotificationResponse[]): string {
             ? `보냈는지 확인 필요 ${mailUnknown}건`
             : "보냈는지 확인 필요",
         );
-    } else if (t === "PERSONAL_ASSISTANT_LOGIN_EXPIRING")
+    } else if (t === "MAIL_TODO_DELAYED")
+      parts.push(c > 1 ? `회신 대기 지연 ${c}건` : "회신 대기 지연"); // WP-2394
+    else if (t === "PERSONAL_ASSISTANT_LOGIN_EXPIRING")
       // WP-2175 — 같은 종류가 쌓이면 「 n건」(예정과 만료는 groupKey 가 이미 다른 줄이라 섞이지 않는다).
       parts.push(
         c > 1 ? `개인 비서 로그인 만료 예정 ${c}건` : "개인 비서 로그인 만료 예정",

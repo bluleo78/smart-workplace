@@ -878,6 +878,25 @@ public class NotificationService {
   }
 
   /**
+   * 회신 대기 지연 알림(WP-2394) — 이슈로 담은 회신 대기 할 일이 3영업일 동안 답을 받지 못했을 때 그 주인에게. 내가 담은 일의 놓침을 한 번 알리는 계정
+   * 알림이라 알림 설정과 무관하게 늘 보낸다(설정 줄이 없다). 행위자·이슈 id 는 없고 message=제안 제목(비었으면 「(제목 없음)」) — 웹은 이 유형을 할 일
+   * 화면 「담은 할 일」 탭으로 연다. insert 후 SSE fan-out·푸시(제목을 eventTitle 칸에 싣는다).
+   *
+   * <p>{@link #createMailSendFailedAndFanOut} 처럼 동기 리스너가 메일 감시의 지연 표시 트랜잭션 안에서 부른다 — 그래서 SSE 는
+   * {@link AfterCommit} 으로 커밋 뒤에 보낸다. 푸시 이벤트는 받는 쪽(PushDispatcher)이 이미 AFTER_COMMIT 이다.
+   */
+  @Transactional
+  public void createMailTodoDelayedAndFanOut(long userId, String title) {
+    NotificationType type = NotificationType.MAIL_TODO_DELAYED;
+    String message = title == null || title.isBlank() ? "(제목 없음)" : title;
+    repo.insertAccountNotice(userId, type, null, message);
+    AfterCommit.run(
+        () -> registry.fanOut(List.of(userId), "notify.created", Map.of("type", type.name())));
+    // 테넌트 없으면 푸시를 건너뛴다(어느 워크스페이스로 보낼지 모른다 — 다른 이슈 밖 알림과 같은 이유).
+    publishPush(type, PushCategory.of(type), List.of(userId), null, null, null, message);
+  }
+
+  /**
    * 일정 변경·취소 알림(WP-712) — 주최자가 시간·장소를 바꿨거나 일정을 지웠을 때 참석자에게. 알림 행에 그때의 제목·시작 시각을 남긴다(취소는 가리킬 일정이 없어
    * eventId=null). 행위자 본인은 받지 않는다. insert 후 SSE fan-out·푸시.
    */

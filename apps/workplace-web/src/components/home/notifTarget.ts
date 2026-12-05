@@ -3,6 +3,7 @@
 import { issueChatPath } from '@/lib/agentWork'
 import { CONNECTED_APPS_PATH } from '@/lib/connectedApps'
 import { mailDraftPath } from '@/lib/mailDraftLink'
+import { MAIL_TODO_DELAYED_LABEL } from '@/lib/notifText'
 import type { NotificationResponse } from '@/types/notification'
 
 /**
@@ -123,6 +124,22 @@ export function isMailSendFailedType(n: NotificationResponse): boolean {
 }
 
 /**
+ * 회신 대기 지연 알림 판별(WP-2394) — 이슈로 담은 회신 대기 할 일이 3영업일 동안 답을 받지 못했다. 행위자·이슈·일정·노트 id 없이 제안 제목(message)만 온다.
+ */
+export function isMailTodoDelayedType(n: NotificationResponse): boolean {
+  return n.type === 'MAIL_TODO_DELAYED'
+}
+
+/** 회신 대기 지연 알림의 행 제목(WP-2394) — 대상 객체가 할 일 목록이라 고정값을 쓴다. 서버 푸시 제목과 같은 문구. */
+export { MAIL_TODO_DELAYED_LABEL }
+
+/**
+ * 회신 대기 지연 알림의 이동 주소(WP-2394) — 할 일 화면(메일 계정 경로 아래 ?folder=todos)의 「담은 할 일」 탭. 알림에는 메일 계정 id 가 없어
+ * 계정 없는 /mail 로 보내고, 메일 화면이 첫 계정으로 옮기며 folder=todos·tab 을 이어 붙인다(MailInboxPage). 서버 푸시 url(PushContentService)과 같은 글자.
+ */
+export const MAIL_TODO_DELAYED_PATH = '/mail?folder=todos&tab=accepted'
+
+/**
  * 워크플로우 차례 알림 판별(WP-2267) — 진입(WORKFLOW_TURN)·타이머 재촉(REMIND)·에스컬레이션(ESCALATE, WP-1987) 셋을 하나로 본다.
  * 서버 NotificationType.isWorkflowTurn() 과 같은 묶음이라 호출처가 세 종류를 나열하지 않게 한다.
  */
@@ -161,6 +178,7 @@ export function mailSendFailedLabel(n: NotificationResponse): string {
  * 새 앱 연결 알림(WP-1686)은 연결을 끊을 수 있는 설정 › API 토큰의 「연결된 앱」 절(`/settings/tokens#connected-apps`, WP-1687)로 간다.
  * 메일 보내기 실패 알림(WP-1786)은 그 임시보관을 메인 창 쓰기 창으로 여는 `/mail?draftId=N`(MailDraftDeepLink 가 받는다)으로,
  * id 가 없으면 메일 첫 화면으로 간다.
+ * 회신 대기 지연 알림(WP-2394)은 할 일 화면의 「담은 할 일」 탭(MAIL_TODO_DELAYED_PATH)으로 간다.
  */
 export function notifTarget(n: NotificationResponse): string {
   if (isPersonalAssistantRevokedType(n)) return PERSONAL_ASSISTANT_SETTINGS_PATH
@@ -174,6 +192,8 @@ export function notifTarget(n: NotificationResponse): string {
   if (isOAuthAppConnectedType(n)) return CONNECTED_APPS_PATH
   // WP-1786: 이슈 분기보다 먼저 — 계정 알림이라 이슈 키가 없다.
   if (isMailSendFailedType(n)) return n.mailDraftId != null ? mailDraftPath(n.mailDraftId) : '/mail'
+  // WP-2394: 이슈 분기보다 먼저 — 계정 알림이라 이슈 키가 없다.
+  if (isMailTodoDelayedType(n)) return MAIL_TODO_DELAYED_PATH
   if (isWikiShareType(n)) {
     if (n.wikiPageId == null) return '/me/tasks/assigned'
     const base = `/wiki/open/${n.wikiPageId}`
@@ -196,6 +216,7 @@ export function notifLabel(n: NotificationResponse): string {
   if (isAgentNodeDiskType(n)) return AGENT_NODE_DISK_LABEL // WP-2361
   if (isOAuthAppConnectedType(n)) return OAUTH_APP_LABEL // WP-1686
   if (isMailSendFailedType(n)) return mailSendFailedLabel(n) // WP-1786
+  if (isMailTodoDelayedType(n)) return MAIL_TODO_DELAYED_LABEL // WP-2394
   if (isWikiShareType(n)) return n.wikiPageTitle ?? '노트'
   return isCalendarType(n) ? (n.eventTitle ?? '일정 알림') : n.issueTitle
 }

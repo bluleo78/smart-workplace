@@ -27,6 +27,11 @@ function todo(overrides: Partial<MailTodoSuggestion> = {}): MailTodoSuggestion {
     mailUrl: '/mail/1?messageId=5',
     issueKey: null,
     createdAt: '2026-12-01T01:00:00Z',
+    delayed: false,
+    autoCompletedAt: null,
+    replyExcerpt: null,
+    replyMailUrl: null,
+    undoable: false,
     ...overrides,
   }
 }
@@ -50,7 +55,7 @@ async function mockMailTodos(page: Page, items: MailTodoSuggestion[]) {
     (route) => {
       const status = new URL(route.request().url()).searchParams.get('status')
       const list = status === 'ACCEPTED' ? [] : items
-      return route.fulfill({ json: { items: list, suggestedCount: items.length, defaultProjectKey: 'WP' } })
+      return route.fulfill({ json: { items: list, suggestedCount: items.length, acceptedCount: 0, doneCount: 0, defaultProjectKey: 'WP' } })
     },
   )
 }

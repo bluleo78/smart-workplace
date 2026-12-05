@@ -62,7 +62,7 @@ export function mailBaseHandlers({
     http.post(`${API}/mail/accounts/:id/messages/older`, () =>
       HttpResponse.json({ running: false, fetched: 0, saved: 0, syncedSince: null, hasMore: false }),
     ),
-    http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json({ items: [], suggestedCount: 0, defaultProjectKey: null })),
+    http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json({ items: [], suggestedCount: 0, acceptedCount: 0, doneCount: 0, defaultProjectKey: null })),
     http.get(`${API}/mail/drafts/count`, () => HttpResponse.json({ count: 0 })),
     http.get(`${API}/mail/drafts`, () => HttpResponse.json([])),
     // 메일 서명(WP-1517) — 작성창이 열기 전에 기다리는 조회. 기본은 서명 없음.

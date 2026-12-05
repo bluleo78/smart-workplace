@@ -3,24 +3,25 @@
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import { acceptMailTodo, dismissMailTodo, listMailTodos } from '../../api/mailTodos';
+import { acceptMailTodo, dismissMailTodo, listMailTodos, undoMailTodoComplete } from '../../api/mailTodos';
 import { handleApiError, isConflictError, isNotFoundError } from '../../lib/api-error';
-import type { MailTodoAcceptRequest, MailTodoStatus } from '../../types/mailTodo';
+import type { MailTodoAcceptRequest, MailTodoListStatus } from '../../types/mailTodo';
 import { issueKeys } from './useIssues';
 
 /** 쿼리 키 — all 로 목록·배지를 한 번에 무효화한다. */
 export const mailTodoKeys = {
   all: ['mailTodos'] as const,
-  list: (s: MailTodoStatus) => ['mailTodos', 'list', s] as const,
+  list: (s: MailTodoListStatus) => ['mailTodos', 'list', s] as const,
   dismiss: ['mailTodos', 'dismiss'] as const,
   accept: ['mailTodos', 'accept'] as const,
+  undo: ['mailTodos', 'undo'] as const,
 };
 
 /**
  * 상태별 제안 목록. 새 메일 분석이 제안을 더하는 것은 SUGGESTED 뿐이라 그것만 안 읽은 수와 같은 주기(1분)로 다시 받는다.
  * enabled=false 면 받지 않는다(담은 목록은 그 탭을 볼 때만).
  */
-export function useMailTodos(status: MailTodoStatus, options?: { enabled?: boolean }) {
+export function useMailTodos(status: MailTodoListStatus, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: mailTodoKeys.list(status),
     queryFn: () => listMailTodos(status),
@@ -50,6 +51,33 @@ export function useAcceptMailTodo() {
       if (isStaleMailTodoError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
     },
   });
+}
+
+/** 자동 완료 되돌리기 — 이슈를 다시 열고 목록을 다시 받는다(이슈 캐시도 낡는다). 이미 바뀐 건(409)은 목록을 갱신한다. */
+export function useUndoMailTodoComplete() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: mailTodoKeys.undo,
+    mutationFn: (id: number) => undoMailTodoComplete(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+      qc.invalidateQueries({ queryKey: issueKeys.all });
+      toast.success('이슈를 다시 열었습니다');
+    },
+    onError: (e) => {
+      handleApiError(e, '되돌리지 못했습니다');
+      if (isStaleMailTodoError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+    },
+  });
+}
+
+/** 되돌리기를 보내는 중인 제안 id 집합 — 카드별 연타 방지. */
+export function useUndoingMailTodoIds(): ReadonlySet<number> {
+  const ids = useMutationState({
+    filters: { mutationKey: mailTodoKeys.undo, status: 'pending' },
+    select: (m) => m.state.variables as number,
+  });
+  return new Set(ids);
 }
 
 /** 「할 일 아님」 — 목록에서 빠지고 토스트로 알린다. */

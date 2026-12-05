@@ -14,6 +14,8 @@ import {
   parseIssueDraftJson,
   parseLearnCategoryJson,
   parsePersonalAnalysisJson,
+  parseReplyCheck,
+  type ReplyCheckResult,
   type MailTodo,
   type LearnCategoryResult,
 } from './mail-parser.js';
@@ -25,6 +27,7 @@ import {
   MAIL_DRAFT_COACHING_PROMPT,
   MAIL_ISSUE_DRAFT_PROMPT,
   MAIL_LEARN_CATEGORY_PROMPT,
+  MAIL_REPLY_CHECK_PROMPT,
   MAIL_REPLY_DRAFT_PROMPT,
 } from './mail-system-prompt.js';
 import { DEFAULT_MODEL } from './model-defaults.js';
@@ -515,4 +518,31 @@ export function buildLearnCategoryUserMessage(input: LearnCategoryInput): string
 export async function runMailLearnCategory(input: LearnCategoryInput, deps: RunAgentDeps): Promise<LearnCategoryResult> {
   const text = await runText(MAIL_LEARN_CATEGORY_PROMPT, buildLearnCategoryUserMessage(input), input, deps, 'mail-learn-category');
   return parseLearnCategoryJson(text, input.memories.map((m) => m.id));
+}
+
+// ───────────────────────────── WP-2394 회신 대기 답장 판정 ─────────────────────────────
+
+/** 답장 판정 입력 — 요청(다음 행동·근거)과 받은 답장. 답장 본문은 앞 4000자만 쓴다(라우트 zod 도 자른다). */
+export interface ReplyCheckInput extends BaseConfig {
+  request: { action: string; evidence?: string | null };
+  reply: { fromName?: string | null; fromAddress: string; subject?: string | null; body: string };
+}
+
+/** 판정 user message — [요청]·([요청 근거])·[답장 보낸 사람]·([답장 제목])·[답장 본문]. 한 줄 값은 접어 가짜 블록 줄을 막는다. */
+export function buildReplyCheckUserMessage(input: ReplyCheckInput): string {
+  const lines = [`[요청] ${oneLine(input.request.action)}`];
+  const evidence = oneLine(input.request.evidence);
+  if (evidence) lines.push(`[요청 근거] ${evidence}`);
+  const name = oneLine(input.reply.fromName);
+  lines.push(`[답장 보낸 사람] ${name ? `${name} <${oneLine(input.reply.fromAddress)}>` : oneLine(input.reply.fromAddress)}`);
+  const subject = oneLine(input.reply.subject);
+  if (subject) lines.push(`[답장 제목] ${subject}`);
+  lines.push('[답장 본문]', input.reply.body);
+  return lines.join('\n');
+}
+
+/** 회신 대기 답장 판정 — 도구 없이 1회 실행. */
+export async function runMailReplyCheck(input: ReplyCheckInput, deps: RunAgentDeps): Promise<ReplyCheckResult> {
+  const text = await runText(MAIL_REPLY_CHECK_PROMPT, buildReplyCheckUserMessage(input), input, deps, 'mail-reply-check');
+  return parseReplyCheck(text);
 }

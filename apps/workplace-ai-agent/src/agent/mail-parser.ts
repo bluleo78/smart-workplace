@@ -388,3 +388,32 @@ export function parseComposeDraft(
   subject = wantSubject ? subject.trim() : '';
   return { subject: subject || null, body };
 }
+
+// ───────────────────────────── WP-2394 회신 대기 답장 판정 ─────────────────────────────
+
+/** 답장 판정 — 요청을 충족(ANSWERED)·나중에 답하겠다는 중간 답(INTERIM)·무관(UNRELATED). */
+export type ReplyVerdict = 'ANSWERED' | 'INTERIM' | 'UNRELATED';
+export interface ReplyCheckResult {
+  verdict: ReplyVerdict;
+  nextAction: string | null;
+  evidence: string | null;
+}
+const REPLY_VERDICTS: readonly string[] = ['ANSWERED', 'INTERIM', 'UNRELATED'];
+const REPLY_NEXT_ACTION_MAX = 200; // 제안 제목(DB title VARCHAR(200)) 안쪽
+const REPLY_EVIDENCE_MAX = 300;
+
+/**
+ * 답장 판정 응답 파싱 — verdict 가 셋 밖이면 UNRELATED(자동 완료를 하지 않는 안전한 쪽), nextAction 은 INTERIM 일 때만(200자),
+ * evidence 는 300자까지. JSON 이 없으면 extractJsonObject 가 throw → 502 → 호출 측이 커서를 옮기지 않고 다음 회차에 재시도한다.
+ */
+export function parseReplyCheck(text: string): ReplyCheckResult {
+  const obj = extractJsonObject(text);
+  const verdict = typeof obj.verdict === 'string' && REPLY_VERDICTS.includes(obj.verdict) ? (obj.verdict as ReplyVerdict) : 'UNRELATED';
+  const next = typeof obj.nextAction === 'string' ? obj.nextAction.trim() : '';
+  const evidence = typeof obj.evidence === 'string' ? obj.evidence.trim() : '';
+  return {
+    verdict,
+    nextAction: verdict === 'INTERIM' && next ? headCodePoints(next, REPLY_NEXT_ACTION_MAX) : null,
+    evidence: evidence ? headCodePoints(evidence, REPLY_EVIDENCE_MAX) : null,
+  };
+}

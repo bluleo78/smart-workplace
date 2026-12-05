@@ -461,17 +461,32 @@ public class EmailMessage extends TableImpl<EmailMessageRecord> {
         return _emailCalendarInvite;
     }
 
-    private transient MailTodoSuggestionPath _mailTodoSuggestion;
+    private transient MailTodoSuggestionPath _mailTodoSuggestionAutoCompleteMessageIdFkey;
 
     /**
      * Get the implicit to-many join path to the
-     * <code>public.mail_todo_suggestion</code> table
+     * <code>public.mail_todo_suggestion</code> table, via the
+     * <code>mail_todo_suggestion_auto_complete_message_id_fkey</code> key
      */
-    public MailTodoSuggestionPath mailTodoSuggestion() {
-        if (_mailTodoSuggestion == null)
-            _mailTodoSuggestion = new MailTodoSuggestionPath(this, null, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_EMAIL_MESSAGE_ID_FKEY.getInverseKey());
+    public MailTodoSuggestionPath mailTodoSuggestionAutoCompleteMessageIdFkey() {
+        if (_mailTodoSuggestionAutoCompleteMessageIdFkey == null)
+            _mailTodoSuggestionAutoCompleteMessageIdFkey = new MailTodoSuggestionPath(this, null, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_AUTO_COMPLETE_MESSAGE_ID_FKEY.getInverseKey());
 
-        return _mailTodoSuggestion;
+        return _mailTodoSuggestionAutoCompleteMessageIdFkey;
+    }
+
+    private transient MailTodoSuggestionPath _mailTodoSuggestionEmailMessageIdFkey;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.mail_todo_suggestion</code> table, via the
+     * <code>mail_todo_suggestion_email_message_id_fkey</code> key
+     */
+    public MailTodoSuggestionPath mailTodoSuggestionEmailMessageIdFkey() {
+        if (_mailTodoSuggestionEmailMessageIdFkey == null)
+            _mailTodoSuggestionEmailMessageIdFkey = new MailTodoSuggestionPath(this, null, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_EMAIL_MESSAGE_ID_FKEY.getInverseKey());
+
+        return _mailTodoSuggestionEmailMessageIdFkey;
     }
 
     @Override

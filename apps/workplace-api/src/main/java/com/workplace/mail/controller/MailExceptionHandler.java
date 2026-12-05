@@ -13,6 +13,7 @@ import com.workplace.mail.exception.MailInviteNotRespondableException;
 import com.workplace.mail.exception.MailSignatureImageNotFoundException;
 import com.workplace.mail.exception.MailTodoAlreadyDecidedException;
 import com.workplace.mail.exception.MailTodoNotFoundException;
+import com.workplace.mail.exception.MailTodoUndoNotAllowedException;
 import com.workplace.mail.exception.MailTrashException;
 import com.workplace.mail.exception.MailValidationException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -156,6 +157,17 @@ public class MailExceptionHandler {
         HttpStatus.CONFLICT,
         e.getMessage(),
         Map.of("code", MailTodoAlreadyDecidedException.CODE),
+        request);
+  }
+
+  /** 자동 완료를 되돌릴 수 없음(WP-2394) → 409 + errors.code=TODO_UNDO_NOT_ALLOWED. */
+  @ExceptionHandler(MailTodoUndoNotAllowedException.class)
+  public ResponseEntity<ErrorResponse> handleTodoUndoNotAllowed(
+      MailTodoUndoNotAllowedException e, HttpServletRequest request) {
+    return error(
+        HttpStatus.CONFLICT,
+        e.getMessage(),
+        Map.of("code", MailTodoUndoNotAllowedException.CODE),
         request);
   }
 

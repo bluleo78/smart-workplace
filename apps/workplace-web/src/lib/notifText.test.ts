@@ -118,6 +118,13 @@ describe('메일 보내기 실패 문구 (WP-1786)', () => {
   });
 });
 
+// WP-2394 — 회신 대기 지연: 행위자 없는 알림이라 종류 라벨만 있으면 된다(할 일 제목은 InboxList 가 message 로 아래 줄에).
+describe('회신 대기 지연 문구 (WP-2394)', () => {
+  it('종류 라벨은 「회신 대기 지연」', () => {
+    expect(notificationAction(n({ type: 'MAIL_TODO_DELAYED' }))).toBe('회신 대기 지연');
+  });
+});
+
 // WP-2361 — AI 실행 환경 노드 디스크: 종류 라벨만 있으면 된다(본문은 서버 message).
 describe('AI 실행 환경 디스크 문구 (WP-2361)', () => {
   it('종류 라벨은 「AI 실행 환경 디스크」', () => {

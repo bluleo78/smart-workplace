@@ -18,6 +18,7 @@ import {
   runMailDraftCoaching,
   runMailIssueDraft,
   runMailLearnCategory,
+  runMailReplyCheck,
   runMailReplyDraft,
 } from '../agent/run-mail-ai.js';
 
@@ -192,6 +193,21 @@ export const learnCategorySchema = z.object({
   ...baseConfig,
 });
 
+/**
+ * WP-2394 회신 대기 답장 판정 — 요청(action 필수)과 답장(fromAddress·body 필수)을 받아 {verdict, nextAction, evidence} 를 낸다.
+ * 답장 본문은 앞 4000자만 쓴다(넘으면 자르고 400 을 내지 않는다). 비서 설정은 다른 메일 라우트처럼 본문 최상위 baseConfig.
+ */
+export const replyCheckSchema = z.object({
+  request: z.object({ action: z.string().trim().min(1), evidence: z.string().nullish() }),
+  reply: z.object({
+    fromName: z.string().nullish(),
+    fromAddress: z.string().min(1),
+    subject: z.string().nullish(),
+    body: z.string().transform((s) => s.slice(0, 4000)),
+  }),
+  ...baseConfig,
+});
+
 // 공통 핸들러 팩토리 — zod 검증 → 러너 호출 → 400/200/503/502 응답.
 // 제공자 장애로 판정되면 일반 실패(502)와 구분해 503 + reason 을 내려, 호출 측이 재시도·안내를 달리할 수 있게 한다(WP-1347). drive 등 타 라우터에서도 재사용.
 export function handler<T>(
@@ -234,6 +250,9 @@ export function createMailRouter(deps: RunAgentDeps): Router {
 
   // WP-1341 분류 교정 학습: {action: CREATE|UPDATE|NONE, memoryId, content}.
   router.post('/mail/learn-category', handler(learnCategorySchema, runMailLearnCategory, deps, 'mail-learn-category'));
+
+  // WP-2394 회신 대기 답장 판정: {verdict: ANSWERED|INTERIM|UNRELATED, nextAction, evidence}.
+  router.post('/mail/reply-check', handler(replyCheckSchema, runMailReplyCheck, deps, 'mail-reply-check'));
 
   // 답장 초안 생성: draft 텍스트 반환.
   router.post('/mail/reply-draft', handler(replyDraftSchema, runMailReplyDraft, deps, 'mail-reply-draft'));

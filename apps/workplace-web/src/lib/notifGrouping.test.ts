@@ -108,6 +108,7 @@ const ALL_TYPES = Object.keys({
   AGENT_NODE_DISK: true, // WP-2361
   OAUTH_APP_CONNECTED: true,
   MAIL_SEND_FAILED: true,
+  MAIL_TODO_DELAYED: true, // WP-2394
   WORKFLOW_VISIT_LIMIT: true,
   WORKFLOW_TURN: true, // WP-2267
   WORKFLOW_TURN_REMIND: true,
@@ -129,6 +130,7 @@ describe('멘션 판정과 받은편지함 구역 (WP-1141)', () => {
         'ISSUE_CHAT_MENTION',
         'ISSUE_COMMENT_MENTION',
         'MAIL_SEND_FAILED',
+        'MAIL_TODO_DELAYED', // WP-2394
         'OAUTH_APP_CONNECTED',
         'PERSONAL_ASSISTANT_LOGIN_EXPIRED', // WP-2175
         'PERSONAL_ASSISTANT_LOGIN_EXPIRING', // WP-2175
@@ -500,5 +502,30 @@ describe('groupNotifications', () => {
     expect(mine[1].target).toBe('/mail?draftId=42')
     expect(mine[1].deltaSummary).toBe('보내지 못함 · 보냈는지 확인 필요')
     expect(mine[1].repType).toBe('MAIL_SEND_FAILED')
+  })
+
+  it('회신 대기 지연은 내 차례로 한 줄에 묶고 「회신 대기 지연 N건」, 담은 할 일 탭으로 간다 (WP-2394)', () => {
+    const delayed = (over: Partial<NotificationResponse>) =>
+      notif({
+        type: 'MAIL_TODO_DELAYED',
+        actorId: null,
+        actorName: null,
+        actorKind: null,
+        projectKey: '',
+        issueNumber: 0,
+        issueTitle: '',
+        message: '견적 회신 받기',
+        ...over,
+      })
+    const { mine, updates } = groupNotifications([
+      delayed({ id: 1, createdAt: '2026-06-16T01:00:00Z' }),
+      delayed({ id: 2, message: '계약서 회신 받기', createdAt: '2026-06-16T02:00:00Z' }),
+    ])
+    expect(updates).toHaveLength(0)
+    expect(mine).toHaveLength(1)
+    expect(mine[0].title).toBe('회신 대기 지연')
+    expect(mine[0].target).toBe('/mail?folder=todos&tab=accepted')
+    expect(mine[0].deltaSummary).toBe('회신 대기 지연 2건')
+    expect(mine[0].repType).toBe('MAIL_TODO_DELAYED')
   })
 })

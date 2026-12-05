@@ -14,6 +14,11 @@ import java.time.OffsetDateTime;
  * @param subject 원본 메일 제목(없을 수 있다)
  * @param mailUrl 원본 메일을 여는 앱 내부 경로
  * @param issueKey 담은 이슈 키(담기 전이거나 이슈가 지워졌으면 null)
+ * @param delayed 답장 기다리는 일이 기한을 넘겨 지연으로 표시됐는가(WP-2394)
+ * @param autoCompletedAt 답장으로 자동 완료된 시각(아니면 null)
+ * @param replyExcerpt 자동 완료 근거 답장 인용(없으면 null)
+ * @param replyMailUrl 근거 답장을 여는 앱 내부 경로(없으면 null)
+ * @param undoable 자동 완료를 되돌릴 수 있는가
  */
 public record MailTodoSuggestionResponse(
     long id,
@@ -30,4 +35,9 @@ public record MailTodoSuggestionResponse(
     OffsetDateTime receivedAt,
     String mailUrl,
     String issueKey,
-    OffsetDateTime createdAt) {}
+    OffsetDateTime createdAt,
+    boolean delayed,
+    OffsetDateTime autoCompletedAt,
+    String replyExcerpt,
+    String replyMailUrl,
+    boolean undoable) {}

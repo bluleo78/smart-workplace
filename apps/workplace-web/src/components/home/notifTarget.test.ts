@@ -8,6 +8,7 @@ import {
   isAiLimitWaitType,
   isAssistantLoginExpiryType,
   isMailSendFailedType,
+  isMailTodoDelayedType,
   isMentionLike,
   isOAuthAppConnectedType,
   isPersonalAssistantRevokedType,
@@ -194,6 +195,33 @@ describe('메일 보내기 실패 알림', () => {
     expect(notifLabel(failed({ message: '' }))).toBe('(제목 없음)')
     expect(isMailSendFailedType(failed())).toBe(true)
     expect(isMailSendFailedType(notif({ type: 'OAUTH_APP_CONNECTED' }))).toBe(false)
+  })
+})
+
+// WP-2394 — 회신 대기 지연: 행위자·이슈 없이 제안 제목(message)만 온다. 할 일 화면의 「담은 할 일」 탭으로 연다.
+describe('회신 대기 지연 알림', () => {
+  const delayed = (over: Partial<NotificationResponse> = {}) =>
+    notif({
+      type: 'MAIL_TODO_DELAYED',
+      actorId: null,
+      actorName: null,
+      actorKind: null,
+      projectKey: '',
+      issueNumber: 0,
+      issueTitle: '',
+      message: '견적 회신 받기',
+      ...over,
+    })
+
+  it('담은 할 일 탭(/mail?folder=todos&tab=accepted)으로 연다, 이슈 키가 남아 있어도 이슈 상세로 새지 않는다', () => {
+    expect(notifTarget(delayed())).toBe('/mail?folder=todos&tab=accepted')
+    expect(notifTarget(delayed({ projectKey: 'WP', issueNumber: 3 }))).toBe('/mail?folder=todos&tab=accepted')
+  })
+
+  it('제목 라벨은 「회신 대기 지연」, 종류 판정은 이 종류만 true', () => {
+    expect(notifLabel(delayed())).toBe('회신 대기 지연')
+    expect(isMailTodoDelayedType(delayed())).toBe(true)
+    expect(isMailTodoDelayedType(notif({ type: 'MAIL_SEND_FAILED' }))).toBe(false)
   })
 })
 

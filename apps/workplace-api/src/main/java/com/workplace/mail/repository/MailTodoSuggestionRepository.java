@@ -2,11 +2,15 @@ package com.workplace.mail.repository;
 
 import static com.workplace.jooq.Tables.EMAIL_ACCOUNT;
 import static com.workplace.jooq.Tables.EMAIL_CONTENT;
+import static com.workplace.jooq.Tables.EMAIL_FOLDER;
 import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 import static com.workplace.jooq.Tables.ISSUE;
+import static com.workplace.jooq.Tables.ISSUE_HISTORY;
 import static com.workplace.jooq.Tables.MAIL_TODO_SUGGESTION;
 import static com.workplace.jooq.Tables.PROJECT;
 
+import com.workplace.global.util.Texts;
+import com.workplace.jooq.tables.EmailMessage;
 import com.workplace.mail.dto.MailTodoExtracted;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -17,8 +21,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
+import org.jooq.Condition;
 import org.jooq.DSLContext;
+import org.jooq.Field;
 import org.jooq.Record;
+import org.jooq.SelectConditionStep;
 import org.jooq.SelectOnConditionStep;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
@@ -48,7 +55,73 @@ public class MailTodoSuggestionRepository {
       String fromAddress,
       OffsetDateTime receivedAt,
       String issueKey,
-      OffsetDateTime createdAt) {}
+      OffsetDateTime createdAt,
+      OffsetDateTime delayedAt,
+      OffsetDateTime autoCompletedAt,
+      Long autoCompleteMessageId,
+      Long autoCompleteAccountId,
+      String autoCompleteExcerpt,
+      boolean undoable) {}
+
+  /** 답장 감시 후보 — 답을 기다리는 일(AWAITING_REPLY)을 이슈로 담았고 아직 열려 있는 제안. */
+  public record WatchCandidate(
+      long suggestionId,
+      long userId,
+      long accountId,
+      long issueId,
+      long projectId,
+      String title,
+      String evidence,
+      long sourceMessageId,
+      OffsetDateTime sourceAt,
+      OffsetDateTime waitSince,
+      Long replyCheckedMessageId,
+      OffsetDateTime delayedAt) {}
+
+  /** 판정 대상 답장 메일 한 통(발신자·제목·수신 시각). 본문은 호출자가 따로 읽는다. */
+  public record ReplyMessage(
+      long messageId,
+      String fromName,
+      String fromAddress,
+      String subject,
+      OffsetDateTime receivedAt) {}
+
+  /** 자동 완료된 제안(되돌리기용) — 닫기 전·닫을 때 상태와 완료 시각. */
+  public record AutoCompleted(
+      long id,
+      long issueId,
+      long projectId,
+      long prevStatusId,
+      long doneStatusId,
+      OffsetDateTime autoCompletedAt) {}
+
+  /** 자동 완료 근거 답장 메일 — 답장 열기 링크용 계정 id 를 얻으려 조인한다. */
+  private static final EmailMessage AUTO_COMPLETE_MSG = EMAIL_MESSAGE.as("ac_msg");
+
+  /** 되돌릴 수 없는 목록용 자리표시 — 상관 서브쿼리 없이 false 를 고른다. */
+  private static final Field<Boolean> NOT_UNDOABLE = DSL.inline(false).as("undoable");
+
+  /** 되돌릴 수 있는가 — 자동 완료분이고, 이슈가 아직 닫을 때의 완료 상태이며, 자동 완료 뒤 사람이 상태를 바꾼 이력(STATUS_CHANGED)이 없을 때만 참. */
+  private static final Field<Boolean> UNDOABLE =
+      DSL.field(
+              MAIL_TODO_SUGGESTION
+                  .AUTO_COMPLETED_AT
+                  .isNotNull()
+                  .and(ISSUE.ID.isNotNull())
+                  .and(ISSUE.STATUS_ID.eq(MAIL_TODO_SUGGESTION.AUTO_CLOSE_DONE_STATUS_ID))
+                  .and(
+                      DSL.notExists(
+                          DSL.selectOne()
+                              .from(ISSUE_HISTORY)
+                              .where(ISSUE_HISTORY.ISSUE_ID.eq(ISSUE.ID))
+                              .and(ISSUE_HISTORY.EVENT_TYPE.eq("STATUS_CHANGED"))
+                              .and(
+                                  ISSUE_HISTORY.CREATED_AT.gt(
+                                      MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT)))))
+          .as("undoable");
+
+  /** 제목 상한(제안 title 컬럼 길이). */
+  private static final int TITLE_MAX = 200;
 
   /** 연속 공백 매칭 — normalize 가 매번 컴파일하지 않게 상수로 둔다. */
   private static final Pattern WHITESPACE = Pattern.compile("\\s+");
@@ -124,14 +197,298 @@ public class MailTodoSuggestionRepository {
     return inserted;
   }
 
-  /** 내 제안 목록(상태별). 마감 있는 것 마감 오름차순 먼저, 그다음 최근 생성순. */
+  /**
+   * 내 제안 목록(상태별). 마감 있는 것 마감 오름차순 먼저, 그다음 최근 생성순. status 가 DONE 이면 자동 완료된 담은 제안(ACCEPTED ∧
+   * auto_completed_at 있음)을 자동 완료 시각 최신순으로, ACCEPTED 는 자동 완료분을 뺀 것만 준다(WP-2394).
+   */
   public List<SuggestionRow> list(long userId, String status) {
-    return baseSelect()
-        .where(MAIL_TODO_SUGGESTION.USER_ID.eq(userId))
-        .and(MAIL_TODO_SUGGESTION.STATUS.eq(status))
-        .orderBy(
+    boolean done = "DONE".equals(status);
+    var q =
+        baseSelect(done)
+            .where(MAIL_TODO_SUGGESTION.USER_ID.eq(userId))
+            .and(MAIL_TODO_SUGGESTION.STATUS.eq(done ? "ACCEPTED" : status));
+    if (done) {
+      return q.and(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT.isNotNull())
+          .orderBy(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT.desc(), MAIL_TODO_SUGGESTION.ID.desc())
+          .fetch(MailTodoSuggestionRepository::toRow);
+    }
+    if ("ACCEPTED".equals(status)) {
+      q = q.and(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT.isNull());
+    }
+    return q.orderBy(
             MAIL_TODO_SUGGESTION.DUE_DATE.asc().nullsLast(), MAIL_TODO_SUGGESTION.CREATED_AT.desc())
         .fetch(MailTodoSuggestionRepository::toRow);
+  }
+
+  /**
+   * 감시 후보 — 이슈로 담았고(ACCEPTED) 자동 완료 안 됐으며 이슈가 열림(TODO·IN_PROGRESS)인 회신 대기 제안. 현재 테넌트(RLS) 범위, id 순.
+   * 키셋 페이지 — afterId 보다 큰 id 를 limit 건까지 준다. 호출자가 마지막 id 를 넘겨 다음 페이지를 읽는다(앞쪽 후보만 계속 보느라 뒤 후보가 굶지
+   * 않게).
+   */
+  public List<WatchCandidate> listWatchCandidates(long afterId, int limit) {
+    return dsl.select(
+            MAIL_TODO_SUGGESTION.ID,
+            MAIL_TODO_SUGGESTION.USER_ID,
+            EMAIL_MESSAGE.ACCOUNT_ID,
+            ISSUE.ID,
+            ISSUE.PROJECT_ID,
+            MAIL_TODO_SUGGESTION.TITLE,
+            MAIL_TODO_SUGGESTION.EVIDENCE,
+            MAIL_TODO_SUGGESTION.EMAIL_MESSAGE_ID,
+            EMAIL_MESSAGE.RECEIVED_AT,
+            MAIL_TODO_SUGGESTION.WAIT_SINCE,
+            MAIL_TODO_SUGGESTION.REPLY_CHECKED_MESSAGE_ID,
+            MAIL_TODO_SUGGESTION.DELAYED_AT)
+        .from(MAIL_TODO_SUGGESTION)
+        .join(EMAIL_MESSAGE)
+        .on(EMAIL_MESSAGE.ID.eq(MAIL_TODO_SUGGESTION.EMAIL_MESSAGE_ID))
+        .join(ISSUE)
+        .on(ISSUE.ID.eq(MAIL_TODO_SUGGESTION.ISSUE_ID).and(ISSUE.DELETED_AT.isNull()))
+        .where(MAIL_TODO_SUGGESTION.KIND.eq("AWAITING_REPLY"))
+        .and(MAIL_TODO_SUGGESTION.STATUS.eq("ACCEPTED"))
+        .and(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT.isNull())
+        .and(ISSUE.STATUS.in("TODO", "IN_PROGRESS"))
+        .and(MAIL_TODO_SUGGESTION.ID.gt(afterId))
+        .orderBy(MAIL_TODO_SUGGESTION.ID.asc())
+        .limit(limit)
+        .fetch(
+            r ->
+                new WatchCandidate(
+                    r.get(MAIL_TODO_SUGGESTION.ID),
+                    r.get(MAIL_TODO_SUGGESTION.USER_ID),
+                    r.get(EMAIL_MESSAGE.ACCOUNT_ID),
+                    r.get(ISSUE.ID),
+                    r.get(ISSUE.PROJECT_ID),
+                    r.get(MAIL_TODO_SUGGESTION.TITLE),
+                    r.get(MAIL_TODO_SUGGESTION.EVIDENCE),
+                    r.get(MAIL_TODO_SUGGESTION.EMAIL_MESSAGE_ID),
+                    r.get(EMAIL_MESSAGE.RECEIVED_AT),
+                    r.get(MAIL_TODO_SUGGESTION.WAIT_SINCE),
+                    r.get(MAIL_TODO_SUGGESTION.REPLY_CHECKED_MESSAGE_ID),
+                    r.get(MAIL_TODO_SUGGESTION.DELAYED_AT)));
+  }
+
+  /**
+   * 후보의 원본 메일에 대한 아직 판정하지 않은 답장 중 가장 오래된 한 통. 답장 조건은 {@link #replySelect} 참고 — 커서(reply_checked)보다
+   * 뒤 메일만 본다. 오래된 것부터 한 통씩 판정해야 커서가 아직 판정하지 않은 앞선 실제 답을 건너뛰지 않는다(최신부터 보면 무관한 새 메일 판정이 커서를 그 뒤로 옮겨
+   * 먼저 온 답이 영영 판정되지 않는다).
+   */
+  public Optional<ReplyMessage> findNextUnjudgedReply(WatchCandidate c, Set<String> myAddresses) {
+    EmailMessage m = EMAIL_MESSAGE.as("m");
+    return replySelect(c, myAddresses, m)
+        .orderBy(m.RECEIVED_AT.asc(), m.ID.asc())
+        .limit(1)
+        .fetchOptional(
+            r ->
+                new ReplyMessage(
+                    r.get(m.ID),
+                    r.get(m.FROM_NAME),
+                    r.get(m.FROM_ADDRESS),
+                    r.get(EMAIL_CONTENT.SUBJECT),
+                    r.get(m.RECEIVED_AT)));
+  }
+
+  /**
+   * after 뒤에 받은, 아직 판정하지 않은(커서보다 뒤) 답장이 하나라도 있는지 — 지연 판정에서 「답이 와서 판정을 기다리는 중」인지 본다. 이미 판정한 답장(무관한
+   * 자동 응답 등)은 지연을 막지 않는다(WP-2394 리뷰).
+   */
+  public boolean hasReplyAfter(WatchCandidate c, Set<String> myAddresses, OffsetDateTime after) {
+    EmailMessage m = EMAIL_MESSAGE.as("m");
+    return dsl.fetchExists(replySelect(c, myAddresses, m).and(m.RECEIVED_AT.gt(after)));
+  }
+
+  /**
+   * 판정 대상 답장 조회의 공통 뼈대. 같은 계정 INBOX 의 메일 중 원본이 아니고, 원본보다 뒤에 받았고, 발신 주소(소문자)가 내 주소가 아니며, 본문이 적재·검증된
+   * (fetched_at) 것으로, 원본과 같은 스레드이거나 In-Reply-To·References 가 원본 Message-ID 를 가리키는 것. 이미 판정한 답장은 빼려고
+   * 커서(reply_checked_message_id)보다 뒤 메일만 본다.
+   */
+  private SelectConditionStep<? extends Record> replySelect(
+      WatchCandidate c, Set<String> myAddresses, EmailMessage m) {
+    EmailMessage orig = EMAIL_MESSAGE.as("orig");
+    // 원본 Message-ID 는 꺾쇠 유무가 저장처마다 달라 꺾쇠·공백을 벗겨서 비교한다
+    Field<String> bare = DSL.field("btrim({0}, '<> ')", String.class, orig.MESSAGE_ID);
+    // 빈 Message-ID('' · '<>')는 아무 메일이나 가리키게 되므로 머리글 일치에 쓰지 않는다.
+    // In-Reply-To 는 꺾쇠를 벗겨 정확히 같아야 하고, References 는 공백·쉼표·꺾쇠로 나눈 토큰 중 하나가 정확히 같아야 한다
+    // (부분 문자열 일치로 다른 id 안에 든 짧은 id 를 잘못 잡지 않게). Message-ID 에는 공백·꺾쇠가 들어가지 않는다(RFC 5322).
+    Condition byHeader =
+        orig.MESSAGE_ID
+            .isNotNull()
+            .and(bare.ne(DSL.inline("")))
+            .and(
+                DSL.field("btrim({0}, '<> ')", String.class, m.IN_REPLY_TO)
+                    .eq(bare)
+                    .or(
+                        DSL.condition(
+                            "exists (select 1 from regexp_split_to_table({0}, '[\\s,<>]+') as"
+                                + " ref_tok(t) where ref_tok.t = {1})",
+                            m.MAIL_REFERENCES, bare)));
+    return dsl.select(m.ID, m.FROM_NAME, m.FROM_ADDRESS, EMAIL_CONTENT.SUBJECT, m.RECEIVED_AT)
+        .from(m)
+        .join(orig)
+        .on(orig.ID.eq(c.sourceMessageId()))
+        .join(EMAIL_FOLDER)
+        .on(EMAIL_FOLDER.ID.eq(m.FOLDER_ID))
+        .leftJoin(EMAIL_CONTENT)
+        .on(EMAIL_CONTENT.ID.eq(m.CONTENT_ID))
+        .where(m.ACCOUNT_ID.eq(c.accountId()))
+        .and(EMAIL_FOLDER.NAME.eq("INBOX"))
+        .and(m.ID.ne(orig.ID))
+        .and(m.RECEIVED_AT.gt(orig.RECEIVED_AT))
+        .and(m.FETCHED_AT.isNotNull())
+        .and(
+            DSL.lower(DSL.coalesce(m.FROM_ADDRESS, DSL.inline("")))
+                .notIn(myAddresses.stream().map(a -> a.toLowerCase(Locale.ROOT)).toList()))
+        .and(m.THREAD_ID.eq(orig.THREAD_ID).or(byHeader))
+        .and(m.ID.gt(DSL.coalesce(DSL.val(c.replyCheckedMessageId()), DSL.val(0L))));
+  }
+
+  /** 판정만 하고 끝난 답장 — 같은 메일을 다시 판정하지 않게 커서만 옮긴다. */
+  public void markReplyChecked(long id, long messageId) {
+    dsl.update(MAIL_TODO_SUGGESTION)
+        .set(MAIL_TODO_SUGGESTION.REPLY_CHECKED_MESSAGE_ID, messageId)
+        .set(MAIL_TODO_SUGGESTION.UPDATED_AT, DSL.currentOffsetDateTime())
+        .where(MAIL_TODO_SUGGESTION.ID.eq(id))
+        .execute();
+  }
+
+  /**
+   * 중간 답(INTERIM) — 커서를 옮기고, 지연 기준(wait_since)을 답장 시각으로 당긴다. 지연 기준은 앞으로만 간다 — 지금 기준보다 오래된 답장(늦게 적재된
+   * 메일 등)이면 기준·제목·지연 표시를 그대로 두고 커서만 옮긴다(더 새 중간 답의 다음 행동을 옛 답이 덮어쓰지 않게). 새 답이면 지연 표시를 지우고, 새 다음 행동이
+   * 있으면 제목을 바꾼다(200자 — 서로게이트 쌍을 가르지 않게 자른다).
+   */
+  public void markInterim(
+      long id, long messageId, String nextActionOrNull, OffsetDateTime waitSince) {
+    // 이 답장이 지금 기준과 같거나 더 새 것인가 — 기준이 없으면 언제나 참
+    Condition newer =
+        MAIL_TODO_SUGGESTION.WAIT_SINCE.isNull().or(MAIL_TODO_SUGGESTION.WAIT_SINCE.le(waitSince));
+    var u =
+        dsl.update(MAIL_TODO_SUGGESTION)
+            .set(MAIL_TODO_SUGGESTION.REPLY_CHECKED_MESSAGE_ID, messageId)
+            .set(
+                MAIL_TODO_SUGGESTION.WAIT_SINCE,
+                DSL.greatest(
+                    DSL.coalesce(
+                        MAIL_TODO_SUGGESTION.WAIT_SINCE,
+                        DSL.field("'-infinity'::timestamptz", OffsetDateTime.class)),
+                    DSL.val(waitSince)))
+            .set(
+                MAIL_TODO_SUGGESTION.DELAYED_AT,
+                DSL.when(newer, DSL.castNull(OffsetDateTime.class))
+                    .otherwise(MAIL_TODO_SUGGESTION.DELAYED_AT))
+            .set(MAIL_TODO_SUGGESTION.UPDATED_AT, DSL.currentOffsetDateTime());
+    if (nextActionOrNull != null && !nextActionOrNull.isBlank()) {
+      String t = Texts.headUtf16(nextActionOrNull.trim(), TITLE_MAX);
+      u =
+          u.set(
+              MAIL_TODO_SUGGESTION.TITLE,
+              DSL.when(newer, DSL.val(t)).otherwise(MAIL_TODO_SUGGESTION.TITLE));
+    }
+    u.where(MAIL_TODO_SUGGESTION.ID.eq(id)).execute();
+  }
+
+  /**
+   * 답장은 ANSWERED 로 판정됐지만 이슈를 닫지 못한 경우(사람이 먼저 닫았거나 경합) — 이슈·제목은 건드리지 않고 커서를 옮기며, 지연 기준을 답장 시각으로 당기고
+   * 지연 표시를 지운다. 답을 받은 일에 「회신 대기 지연」 알림이 나가지 않게 한다.
+   */
+  public void markAnsweredNotClosed(long id, long messageId, OffsetDateTime receivedAt) {
+    markInterim(id, messageId, null, receivedAt);
+  }
+
+  /** 자동 완료 기록 — 근거 답장·인용·닫기 전후 상태를 남기고 커서도 그 답장으로 옮긴다. */
+  public void markAutoCompleted(
+      long id,
+      long messageId,
+      String excerpt,
+      OffsetDateTime at,
+      long prevStatusId,
+      long doneStatusId) {
+    dsl.update(MAIL_TODO_SUGGESTION)
+        .set(MAIL_TODO_SUGGESTION.REPLY_CHECKED_MESSAGE_ID, messageId)
+        .set(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT, at)
+        .set(MAIL_TODO_SUGGESTION.AUTO_COMPLETE_MESSAGE_ID, messageId)
+        .set(MAIL_TODO_SUGGESTION.AUTO_COMPLETE_EXCERPT, excerpt)
+        .set(MAIL_TODO_SUGGESTION.AUTO_CLOSE_PREV_STATUS_ID, prevStatusId)
+        .set(MAIL_TODO_SUGGESTION.AUTO_CLOSE_DONE_STATUS_ID, doneStatusId)
+        .set(MAIL_TODO_SUGGESTION.UPDATED_AT, DSL.currentOffsetDateTime())
+        .where(MAIL_TODO_SUGGESTION.ID.eq(id))
+        .execute();
+  }
+
+  /** 지연 표시 — delayed_at 이 비어 있을 때만 찍는다(알림은 한 번). 바꿨으면 true. */
+  public boolean markDelayed(long id, OffsetDateTime at) {
+    return dsl.update(MAIL_TODO_SUGGESTION)
+            .set(MAIL_TODO_SUGGESTION.DELAYED_AT, at)
+            .set(MAIL_TODO_SUGGESTION.UPDATED_AT, DSL.currentOffsetDateTime())
+            .where(MAIL_TODO_SUGGESTION.ID.eq(id))
+            .and(MAIL_TODO_SUGGESTION.DELAYED_AT.isNull())
+            .execute()
+        > 0;
+  }
+
+  /** 자동 완료된 내 제안 한 건을 잠그고 읽는다(되돌리기 동시 호출 방지). 남의 것·자동 완료 아님·이슈 없음은 empty. */
+  public Optional<AutoCompleted> lockAutoCompleted(long userId, long id) {
+    return dsl.select(
+            MAIL_TODO_SUGGESTION.ID,
+            ISSUE.ID,
+            ISSUE.PROJECT_ID,
+            MAIL_TODO_SUGGESTION.AUTO_CLOSE_PREV_STATUS_ID,
+            MAIL_TODO_SUGGESTION.AUTO_CLOSE_DONE_STATUS_ID,
+            MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT)
+        .from(MAIL_TODO_SUGGESTION)
+        .join(ISSUE)
+        .on(ISSUE.ID.eq(MAIL_TODO_SUGGESTION.ISSUE_ID).and(ISSUE.DELETED_AT.isNull()))
+        .where(MAIL_TODO_SUGGESTION.USER_ID.eq(userId).and(MAIL_TODO_SUGGESTION.ID.eq(id)))
+        .and(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT.isNotNull())
+        .and(MAIL_TODO_SUGGESTION.AUTO_CLOSE_PREV_STATUS_ID.isNotNull())
+        .and(MAIL_TODO_SUGGESTION.AUTO_CLOSE_DONE_STATUS_ID.isNotNull())
+        .forUpdate()
+        .of(MAIL_TODO_SUGGESTION)
+        .fetchOptional(
+            r ->
+                new AutoCompleted(
+                    r.get(MAIL_TODO_SUGGESTION.ID),
+                    r.get(ISSUE.ID),
+                    r.get(ISSUE.PROJECT_ID),
+                    r.get(MAIL_TODO_SUGGESTION.AUTO_CLOSE_PREV_STATUS_ID),
+                    r.get(MAIL_TODO_SUGGESTION.AUTO_CLOSE_DONE_STATUS_ID),
+                    r.get(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT)));
+  }
+
+  /** 자동 완료 취소 — 완료 기록을 비우고 지연 기준을 지금으로 되돌린다. 커서는 유지해 같은 답장으로 다시 닫지 않는다. */
+  public void clearAutoCompleted(long id) {
+    dsl.update(MAIL_TODO_SUGGESTION)
+        .setNull(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT)
+        .setNull(MAIL_TODO_SUGGESTION.AUTO_COMPLETE_MESSAGE_ID)
+        .setNull(MAIL_TODO_SUGGESTION.AUTO_COMPLETE_EXCERPT)
+        .setNull(MAIL_TODO_SUGGESTION.AUTO_CLOSE_PREV_STATUS_ID)
+        .setNull(MAIL_TODO_SUGGESTION.AUTO_CLOSE_DONE_STATUS_ID)
+        .set(MAIL_TODO_SUGGESTION.WAIT_SINCE, DSL.currentOffsetDateTime())
+        .setNull(MAIL_TODO_SUGGESTION.DELAYED_AT)
+        .set(MAIL_TODO_SUGGESTION.UPDATED_AT, DSL.currentOffsetDateTime())
+        .where(MAIL_TODO_SUGGESTION.ID.eq(id))
+        .execute();
+  }
+
+  /** 담은(ACCEPTED) 제안 중 자동 완료되지 않은 건수 — 「담은 할 일」 탭 숫자. 목록과 같은 조건이다. */
+  public int countAccepted(long userId) {
+    return dsl.fetchCount(
+        MAIL_TODO_SUGGESTION,
+        MAIL_TODO_SUGGESTION
+            .USER_ID
+            .eq(userId)
+            .and(MAIL_TODO_SUGGESTION.STATUS.eq("ACCEPTED"))
+            .and(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT.isNull()));
+  }
+
+  /** 답장으로 자동 완료된 담은 제안 건수 — 「완료」 탭 숫자. 목록과 같은 조건이다. */
+  public int countDone(long userId) {
+    return dsl.fetchCount(
+        MAIL_TODO_SUGGESTION,
+        MAIL_TODO_SUGGESTION
+            .USER_ID
+            .eq(userId)
+            .and(MAIL_TODO_SUGGESTION.STATUS.eq("ACCEPTED"))
+            .and(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT.isNotNull()));
   }
 
   /** 대기 중(SUGGESTED) 제안 건수 — 배지 표시용. */
@@ -146,7 +503,7 @@ public class MailTodoSuggestionRepository {
    * 남의 것·없는 id 는 empty.
    */
   public Optional<SuggestionRow> lockOwned(long userId, long id) {
-    return baseSelect()
+    return baseSelect(false)
         .where(MAIL_TODO_SUGGESTION.USER_ID.eq(userId).and(MAIL_TODO_SUGGESTION.ID.eq(id)))
         .forUpdate()
         .of(MAIL_TODO_SUGGESTION)
@@ -174,8 +531,12 @@ public class MailTodoSuggestionRepository {
         .execute();
   }
 
-  /** 제안 + 메일(제목은 공유 content 에서)·계정·이슈(삭제 안 된 것만) 조인. */
-  private SelectOnConditionStep<? extends Record> baseSelect() {
+  /**
+   * 제안 + 메일(제목은 공유 content 에서)·계정·이슈(삭제 안 된 것만) 조인.
+   *
+   * @param withUndoable true 면 되돌리기 가능 여부를 계산한다(완료 목록만 쓴다). false 면 상관 서브쿼리를 피해 항상 false.
+   */
+  private SelectOnConditionStep<? extends Record> baseSelect(boolean withUndoable) {
     return dsl.select(
             MAIL_TODO_SUGGESTION.ID,
             MAIL_TODO_SUGGESTION.KIND,
@@ -191,7 +552,14 @@ public class MailTodoSuggestionRepository {
             EMAIL_MESSAGE.RECEIVED_AT,
             PROJECT.KEY,
             ISSUE.NUMBER,
-            MAIL_TODO_SUGGESTION.CREATED_AT)
+            MAIL_TODO_SUGGESTION.CREATED_AT,
+            MAIL_TODO_SUGGESTION.DELAYED_AT,
+            ISSUE.STATUS,
+            MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT,
+            MAIL_TODO_SUGGESTION.AUTO_COMPLETE_MESSAGE_ID,
+            AUTO_COMPLETE_MSG.ACCOUNT_ID,
+            MAIL_TODO_SUGGESTION.AUTO_COMPLETE_EXCERPT,
+            withUndoable ? UNDOABLE : NOT_UNDOABLE)
         .from(MAIL_TODO_SUGGESTION)
         .join(EMAIL_MESSAGE)
         .on(EMAIL_MESSAGE.ID.eq(MAIL_TODO_SUGGESTION.EMAIL_MESSAGE_ID))
@@ -202,13 +570,17 @@ public class MailTodoSuggestionRepository {
         .leftJoin(ISSUE)
         .on(ISSUE.ID.eq(MAIL_TODO_SUGGESTION.ISSUE_ID).and(ISSUE.DELETED_AT.isNull()))
         .leftJoin(PROJECT)
-        .on(PROJECT.ID.eq(ISSUE.PROJECT_ID));
+        .on(PROJECT.ID.eq(ISSUE.PROJECT_ID))
+        .leftJoin(AUTO_COMPLETE_MSG)
+        .on(AUTO_COMPLETE_MSG.ID.eq(MAIL_TODO_SUGGESTION.AUTO_COMPLETE_MESSAGE_ID));
   }
 
   /** 조인 결과 한 행 → SuggestionRow. 이슈가 없거나 지워졌으면 issueKey 는 null. */
   private static SuggestionRow toRow(Record r) {
     Integer number = r.get(ISSUE.NUMBER);
     String issueKey = number == null ? null : r.get(PROJECT.KEY) + "-" + number;
+    String issueStatus = r.get(ISSUE.STATUS);
+    boolean issueOpen = "TODO".equals(issueStatus) || "IN_PROGRESS".equals(issueStatus);
     return new SuggestionRow(
         r.get(MAIL_TODO_SUGGESTION.ID),
         r.get(MAIL_TODO_SUGGESTION.KIND),
@@ -223,6 +595,13 @@ public class MailTodoSuggestionRepository {
         r.get(EMAIL_MESSAGE.FROM_ADDRESS),
         r.get(EMAIL_MESSAGE.RECEIVED_AT),
         issueKey,
-        r.get(MAIL_TODO_SUGGESTION.CREATED_AT));
+        r.get(MAIL_TODO_SUGGESTION.CREATED_AT),
+        // 지연은 이슈가 열려 있는 동안만 보인다 — 사람이 직접 닫은 일에 지연 표시가 남지 않게 닫힌 이슈는 비운다
+        issueOpen ? r.get(MAIL_TODO_SUGGESTION.DELAYED_AT) : null,
+        r.get(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT),
+        r.get(MAIL_TODO_SUGGESTION.AUTO_COMPLETE_MESSAGE_ID),
+        r.get(AUTO_COMPLETE_MSG.ACCOUNT_ID),
+        r.get(MAIL_TODO_SUGGESTION.AUTO_COMPLETE_EXCERPT),
+        Boolean.TRUE.equals(r.get(UNDOABLE)));
   }
 }

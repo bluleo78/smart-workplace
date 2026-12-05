@@ -136,6 +136,51 @@ public class MailTodoSuggestion extends TableImpl<MailTodoSuggestionRecord> {
      */
     public final TableField<MailTodoSuggestionRecord, OffsetDateTime> DECIDED_AT = createField(DSL.name("decided_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
 
+    /**
+     * The column
+     * <code>public.mail_todo_suggestion.reply_checked_message_id</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, Long> REPLY_CHECKED_MESSAGE_ID = createField(DSL.name("reply_checked_message_id"), SQLDataType.BIGINT, this, "");
+
+    /**
+     * The column <code>public.mail_todo_suggestion.wait_since</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, OffsetDateTime> WAIT_SINCE = createField(DSL.name("wait_since"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
+
+    /**
+     * The column <code>public.mail_todo_suggestion.delayed_at</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, OffsetDateTime> DELAYED_AT = createField(DSL.name("delayed_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
+
+    /**
+     * The column <code>public.mail_todo_suggestion.auto_completed_at</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, OffsetDateTime> AUTO_COMPLETED_AT = createField(DSL.name("auto_completed_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
+
+    /**
+     * The column
+     * <code>public.mail_todo_suggestion.auto_complete_message_id</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, Long> AUTO_COMPLETE_MESSAGE_ID = createField(DSL.name("auto_complete_message_id"), SQLDataType.BIGINT, this, "");
+
+    /**
+     * The column
+     * <code>public.mail_todo_suggestion.auto_complete_excerpt</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, String> AUTO_COMPLETE_EXCERPT = createField(DSL.name("auto_complete_excerpt"), SQLDataType.CLOB, this, "");
+
+    /**
+     * The column
+     * <code>public.mail_todo_suggestion.auto_close_prev_status_id</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, Long> AUTO_CLOSE_PREV_STATUS_ID = createField(DSL.name("auto_close_prev_status_id"), SQLDataType.BIGINT, this, "");
+
+    /**
+     * The column
+     * <code>public.mail_todo_suggestion.auto_close_done_status_id</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, Long> AUTO_CLOSE_DONE_STATUS_ID = createField(DSL.name("auto_close_done_status_id"), SQLDataType.BIGINT, this, "");
+
     private MailTodoSuggestion(Name alias, Table<MailTodoSuggestionRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -207,7 +252,7 @@ public class MailTodoSuggestion extends TableImpl<MailTodoSuggestionRecord> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.IDX_MAIL_TODO_SUGGESTION_MESSAGE, Indexes.IDX_MAIL_TODO_SUGGESTION_USER_STATUS, Indexes.IDX_MAIL_TODO_SUGGESTION_USER_THREAD);
+        return Arrays.asList(Indexes.IDX_MAIL_TODO_SUGGESTION_MESSAGE, Indexes.IDX_MAIL_TODO_SUGGESTION_USER_STATUS, Indexes.IDX_MAIL_TODO_SUGGESTION_USER_THREAD, Indexes.IDX_MAIL_TODO_SUGGESTION_WATCH);
     }
 
     @Override
@@ -222,7 +267,7 @@ public class MailTodoSuggestion extends TableImpl<MailTodoSuggestionRecord> {
 
     @Override
     public List<ForeignKey<MailTodoSuggestionRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.MAIL_TODO_SUGGESTION__FK_MAIL_TODO_SUGGESTION_TENANT, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_EMAIL_MESSAGE_ID_FKEY, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_ISSUE_ID_FKEY, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_USER_ID_FKEY);
+        return Arrays.asList(Keys.MAIL_TODO_SUGGESTION__FK_MAIL_TODO_SUGGESTION_TENANT, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_AUTO_COMPLETE_MESSAGE_ID_FKEY, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_EMAIL_MESSAGE_ID_FKEY, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_ISSUE_ID_FKEY, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_USER_ID_FKEY);
     }
 
     private transient TenantPath _tenant;
@@ -237,17 +282,32 @@ public class MailTodoSuggestion extends TableImpl<MailTodoSuggestionRecord> {
         return _tenant;
     }
 
-    private transient EmailMessagePath _emailMessage;
+    private transient EmailMessagePath _mailTodoSuggestionAutoCompleteMessageIdFkey;
 
     /**
      * Get the implicit join path to the <code>public.email_message</code>
-     * table.
+     * table, via the
+     * <code>mail_todo_suggestion_auto_complete_message_id_fkey</code> key.
      */
-    public EmailMessagePath emailMessage() {
-        if (_emailMessage == null)
-            _emailMessage = new EmailMessagePath(this, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_EMAIL_MESSAGE_ID_FKEY, null);
+    public EmailMessagePath mailTodoSuggestionAutoCompleteMessageIdFkey() {
+        if (_mailTodoSuggestionAutoCompleteMessageIdFkey == null)
+            _mailTodoSuggestionAutoCompleteMessageIdFkey = new EmailMessagePath(this, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_AUTO_COMPLETE_MESSAGE_ID_FKEY, null);
 
-        return _emailMessage;
+        return _mailTodoSuggestionAutoCompleteMessageIdFkey;
+    }
+
+    private transient EmailMessagePath _mailTodoSuggestionEmailMessageIdFkey;
+
+    /**
+     * Get the implicit join path to the <code>public.email_message</code>
+     * table, via the <code>mail_todo_suggestion_email_message_id_fkey</code>
+     * key.
+     */
+    public EmailMessagePath mailTodoSuggestionEmailMessageIdFkey() {
+        if (_mailTodoSuggestionEmailMessageIdFkey == null)
+            _mailTodoSuggestionEmailMessageIdFkey = new EmailMessagePath(this, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_EMAIL_MESSAGE_ID_FKEY, null);
+
+        return _mailTodoSuggestionEmailMessageIdFkey;
     }
 
     private transient IssuePath _issue;

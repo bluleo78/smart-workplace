@@ -3,12 +3,12 @@ import { AI_RUN_EVENT_KINDS, AI_RUN_ROUTE_KINDS, kindForEvent, kindForPath } fro
 
 // 종류 코드 표 검증 (WP-1828)
 describe('종류 코드 표', () => {
-  it('경로 28개·이벤트 8개, 값은 대문자 SNAKE, 고유 값 33개', () => {
-    expect(Object.keys(AI_RUN_ROUTE_KINDS)).toHaveLength(28);
+  it('경로 29개·이벤트 8개, 값은 대문자 SNAKE, 고유 값 34개', () => {
+    expect(Object.keys(AI_RUN_ROUTE_KINDS)).toHaveLength(29);
     expect(Object.keys(AI_RUN_EVENT_KINDS)).toHaveLength(8);
     const values = [...Object.values(AI_RUN_ROUTE_KINDS), ...Object.values(AI_RUN_EVENT_KINDS)];
     for (const v of values) expect(v).toMatch(/^[A-Z][A-Z0-9_]{0,47}$/);
-    expect(new Set(values).size).toBe(33);
+    expect(new Set(values).size).toBe(34);
   });
 
   it('경로 표·이벤트 표가 설계 표와 정확히 같다', () => {
@@ -24,6 +24,7 @@ describe('종류 코드 표', () => {
       '/mail/classify-batch': 'MAIL_CLASSIFY_BATCH',
       '/mail/analyze-personal': 'MAIL_ANALYZE_PERSONAL',
       '/mail/learn-category': 'MAIL_LEARN_CATEGORY',
+      '/mail/reply-check': 'MAIL_REPLY_CHECK',
       '/mail/reply-draft': 'MAIL_REPLY_DRAFT',
       '/mail/compose-draft': 'MAIL_COMPOSE_DRAFT',
       '/mail/draft-coaching': 'MAIL_DRAFT_COACHING',

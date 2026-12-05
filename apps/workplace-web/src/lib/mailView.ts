@@ -210,3 +210,15 @@ export function unreadCountForView(
       return null
   }
 }
+
+/**
+ * 계정 없는 /mail 이 첫 계정으로 옮길 주소(WP-2394). 할 일 화면(?folder=todos, 회신 대기 지연 알림의 이동 주소)은 계정과 무관한 화면이라 folder·tab
+ * 을 이어 붙여 그 화면 그대로 연다. 다른 쿼리는 넘기지 않는다 — 예전처럼 첫 계정 받은편지함으로 간다(임시보관 딥링크 draftId 는 셸이 따로 받는다).
+ */
+export function mailRootRedirect(accountId: number, params: URLSearchParams): string {
+  if (params.get('folder') !== 'todos') return `/mail/${accountId}`
+  const next = new URLSearchParams({ folder: 'todos' })
+  const tab = params.get('tab')
+  if (tab) next.set('tab', tab)
+  return `/mail/${accountId}?${next.toString()}`
+}

@@ -10,6 +10,7 @@ import {
   Clock,
   FileText,
   HardDrive,
+  MailWarning,
   MailX,
   MessageCircleQuestion,
   MessageSquare,
@@ -53,6 +54,7 @@ const TYPE_ICON: Record<NotificationResponse["type"], typeof UserPlus> = {
   AGENT_NODE_DISK: HardDrive, // AI 실행 환경 노드 디스크 기준 초과(WP-2361)
   OAUTH_APP_CONNECTED: Plug, // 새 앱 연결(WP-1686)
   MAIL_SEND_FAILED: MailX, // 메일 보내기 실패(WP-1786)
+  MAIL_TODO_DELAYED: MailWarning, // 회신 대기 지연(WP-2394)
   WORKFLOW_VISIT_LIMIT: RotateCcw, // 워크플로우 되돌림 한도(WP-1985)
   WORKFLOW_TURN: UserPlus, // 워크플로우 차례가 내게 옴 — 담당 지정과 같은 아이콘(WP-2267)
   WORKFLOW_TURN_REMIND: Clock, // 워크플로우 차례가 오래 기다림(WP-1987)

@@ -1094,7 +1094,7 @@ test('사이드바·메일함 nav 에 이름이 있고 회신필요가 있으면
 // ── WP-2392 할 일 제안 항목 ─────────────────────────────────────────────────────────
 
 const todoList = (suggestedCount: number) =>
-  http.get('/api/v1/mail/todo-suggestions', () => HttpResponse.json({ items: [], suggestedCount, defaultProjectKey: null }))
+  http.get('/api/v1/mail/todo-suggestions', () => HttpResponse.json({ items: [], suggestedCount, acceptedCount: 0, doneCount: 0, defaultProjectKey: null }))
 
 test('할 일 제안 항목 — 제안 개수가 숫자로 붙고 0 이면 숫자 없이 항목만 보인다', async () => {
   renderMail('/mail/1', { handlers: [todoList(6)] })

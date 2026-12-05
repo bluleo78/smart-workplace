@@ -3,6 +3,7 @@ package com.workplace.mail.controller;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.PROJECT;
+import static com.workplace.jooq.Tables.PROJECT_MEMBER;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -17,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.workplace.auth.service.AssistantResolver;
 import com.workplace.global.security.JwtTokenProvider;
+import com.workplace.global.share.IssueIntegrationStatusPort;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.mail.dto.MailTodoExtracted;
 import com.workplace.mail.repository.EmailContentRepository;
@@ -51,6 +53,7 @@ class MailTodoControllerTest extends ExternalClientMockedTestBase {
   @Autowired MailTodoSuggestionRepository repo;
   @Autowired ProjectService projectService;
   @Autowired AssistantResolver assistantResolver;
+  @Autowired IssueIntegrationStatusPort issueStatusPort;
 
   @BeforeEach
   void noAssistant() {
@@ -385,7 +388,170 @@ class MailTodoControllerTest extends ExternalClientMockedTestBase {
   @Test
   void 잘못된_status는_400() throws Exception {
     Box box = MailAnalysisFixtures.mailbox(dsl, true);
-    mvc.perform(get(BASE).param("status", "DONE").header("Authorization", token(box.userId())))
+    mvc.perform(get(BASE).param("status", "BOGUS").header("Authorization", token(box.userId())))
         .andExpect(status().isBadRequest());
+  }
+
+  /** 회신 대기 제안을 담아 이슈를 만들고 자동 완료(닫기+기록)까지 해 둔다. 반환: [제안 id, 이슈 id]. */
+  private long[] autoCompleted(Box box) throws Exception {
+    long sourceMsg = mail(box, new MailTodoExtracted("AWAITING_REPLY", "답장 기다리기", null, "회신 부탁"));
+    long id = firstSuggestionId(box.userId());
+    String key = projectOf(box.userId());
+    mvc.perform(
+            post(BASE + "/{id}/accept", id)
+                .header("Authorization", token(box.userId()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(acceptBody(key, null, null)))
+        .andExpect(status().isOk());
+    long projectId =
+        dsl.select(PROJECT.ID).from(PROJECT).where(PROJECT.KEY.eq(key)).fetchOne(PROJECT.ID);
+    long issueId =
+        dsl.select(ISSUE.ID).from(ISSUE).where(ISSUE.PROJECT_ID.eq(projectId)).fetchOne(ISSUE.ID);
+    java.time.Instant closedAt = java.time.Instant.now().minusSeconds(60);
+    var closed = issueStatusPort.closeIfOpen(projectId, issueId, "메일 답장", closedAt).orElseThrow();
+    repo.markAutoCompleted(
+        id,
+        sourceMsg,
+        "확인했습니다",
+        java.time.OffsetDateTime.ofInstant(closedAt, java.time.ZoneOffset.UTC),
+        closed.prevStatusId(),
+        closed.doneStatusId());
+    return new long[] {id, issueId};
+  }
+
+  @Test
+  void list_DONE_returns_auto_completed_with_reply_fields() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = autoCompleted(box);
+
+    mvc.perform(get(BASE).param("status", "DONE").header("Authorization", token(box.userId())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].id").value(ids[0]))
+        .andExpect(jsonPath("$.items[0].replyExcerpt").value("확인했습니다"))
+        .andExpect(jsonPath("$.items[0].replyMailUrl").value(containsString("/mail/")))
+        .andExpect(jsonPath("$.items[0].autoCompletedAt").isNotEmpty())
+        .andExpect(jsonPath("$.items[0].undoable").value(true))
+        .andExpect(jsonPath("$.items[0].delayed").value(false));
+    mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(0)));
+  }
+
+  /** 지연 표시는 이슈가 열려 있는 동안만 — 사람이 직접 닫으면 카드의 지연이 사라진다. */
+  @Test
+  void delayed_flag_is_hidden_once_issue_is_closed() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(box, new MailTodoExtracted("AWAITING_REPLY", "답장 기다리기", null, "회신 부탁"));
+    long id = firstSuggestionId(box.userId());
+    String key = projectOf(box.userId());
+    mvc.perform(
+            post(BASE + "/{id}/accept", id)
+                .header("Authorization", token(box.userId()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(acceptBody(key, null, null)))
+        .andExpect(status().isOk());
+    repo.markDelayed(id, java.time.OffsetDateTime.now());
+    mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items[0].delayed").value(true));
+
+    long projectId =
+        dsl.select(PROJECT.ID).from(PROJECT).where(PROJECT.KEY.eq(key)).fetchOne(PROJECT.ID);
+    long issueId =
+        dsl.select(ISSUE.ID).from(ISSUE).where(ISSUE.PROJECT_ID.eq(projectId)).fetchOne(ISSUE.ID);
+    issueStatusPort.closeIfOpen(projectId, issueId, "사람", java.time.Instant.now()).orElseThrow();
+
+    mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items[0].delayed").value(false));
+  }
+
+  @Test
+  void list_rejects_unknown_status_400() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mvc.perform(get(BASE).param("status", "NOPE").header("Authorization", token(box.userId())))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value(containsString("DONE")));
+  }
+
+  @Test
+  void undo_reopens_issue_and_moves_back_to_ACCEPTED() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = autoCompleted(box);
+
+    mvc.perform(
+            post(BASE + "/{id}/undo-complete", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isNoContent());
+
+    mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].autoCompletedAt").value(nullValue()));
+    mvc.perform(get(BASE).param("status", "DONE").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(0)));
+    assertThat(
+            dsl.select(ISSUE.CLOSED_AT)
+                .from(ISSUE)
+                .where(ISSUE.ID.eq(ids[1]))
+                .fetchOne(ISSUE.CLOSED_AT))
+        .isNull();
+  }
+
+  @Test
+  void undo_409_when_status_changed() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = autoCompleted(box);
+    // 사람이 닫은 뒤 상태를 바꾼 이력이 있으면 되돌릴 수 없다.
+    dsl.insertInto(com.workplace.jooq.Tables.ISSUE_HISTORY)
+        .set(com.workplace.jooq.Tables.ISSUE_HISTORY.ISSUE_ID, ids[1])
+        .set(com.workplace.jooq.Tables.ISSUE_HISTORY.ACTOR_ID, box.userId())
+        .set(com.workplace.jooq.Tables.ISSUE_HISTORY.EVENT_TYPE, "STATUS_CHANGED")
+        .set(com.workplace.jooq.Tables.ISSUE_HISTORY.FROM_VALUE, "a")
+        .set(com.workplace.jooq.Tables.ISSUE_HISTORY.TO_VALUE, "b")
+        .set(
+            com.workplace.jooq.Tables.ISSUE_HISTORY.CREATED_AT,
+            java.time.OffsetDateTime.now().plusSeconds(5))
+        .execute();
+
+    mvc.perform(
+            post(BASE + "/{id}/undo-complete", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.message").value("이미 상태가 바뀌어 되돌릴 수 없습니다"));
+  }
+
+  @Test
+  void undo_404_for_other_users() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    Box other = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = autoCompleted(box);
+
+    mvc.perform(
+            post(BASE + "/{id}/undo-complete", ids[0])
+                .header("Authorization", token(other.userId())))
+        .andExpect(status().isNotFound());
+  }
+
+  /** 이슈의 프로젝트에서 멤버가 빠졌으면 되돌릴 수 없다 — 다른 없음 경로처럼 404, 이슈는 닫힌 채로 둔다. */
+  @Test
+  void undo_404_when_no_longer_project_member() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = autoCompleted(box);
+    long projectId =
+        dsl.select(ISSUE.PROJECT_ID)
+            .from(ISSUE)
+            .where(ISSUE.ID.eq(ids[1]))
+            .fetchOne(ISSUE.PROJECT_ID);
+    dsl.deleteFrom(PROJECT_MEMBER)
+        .where(PROJECT_MEMBER.PROJECT_ID.eq(projectId))
+        .and(PROJECT_MEMBER.USER_ID.eq(box.userId()))
+        .execute();
+
+    mvc.perform(
+            post(BASE + "/{id}/undo-complete", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isNotFound());
+    assertThat(
+            dsl.select(ISSUE.CLOSED_AT)
+                .from(ISSUE)
+                .where(ISSUE.ID.eq(ids[1]))
+                .fetchOne(ISSUE.CLOSED_AT))
+        .isNotNull();
+    assertThat(repo.list(box.userId(), "DONE")).extracting(r -> r.id()).containsExactly(ids[0]);
   }
 }

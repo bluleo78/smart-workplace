@@ -62,7 +62,7 @@ import { replyAllCc } from '@/lib/mailRecipients'
 import { mailSubjectText } from '@/lib/mailSubject'
 import { firstSummaryLine } from '@/lib/mailSummary'
 import { permanentDeleteState } from '@/lib/mailTrashActions'
-import { mailBreadcrumbItems, mailBreadcrumbText, mailClassificationActive, mailViewHref, resolveMailView, unreadCountForView } from '@/lib/mailView'
+import { mailBreadcrumbItems, mailBreadcrumbText, mailClassificationActive, mailRootRedirect, mailViewHref, resolveMailView, unreadCountForView } from '@/lib/mailView'
 import { failedWithoutData, showsLoadError } from '@/lib/queryFailure'
 import { HIDE_SCROLLBAR } from '@/lib/scrollStyles'
 import { SELECTED_BG_CLASS } from '@/lib/selectionStyles'
@@ -2115,7 +2115,8 @@ function MailInbox() {
       return <div className="p-6 text-sm text-muted-foreground">불러오는 중…</div>
     }
     if (accounts && accounts.length > 0) {
-      return <Navigate to={`/mail/${accounts[0].id}`} replace />
+      // WP-2394: 할 일 화면 주소(?folder=todos, 회신 대기 지연 알림)는 탭까지 이어 붙여 옮긴다
+      return <Navigate to={mailRootRedirect(accounts[0].id, params)} replace />
     }
     if (isMobile) {
       // 모바일(U1-4): 탭 루트 헤더("메일" + 🔔)는 유지하고, 알림 빈 상태와 같은 공용 빈 화면(U3-R11) + 44pt 주 버튼.

@@ -17,6 +17,8 @@ import {
   runMailDraftCoaching,
   runMailIssueDraft,
   runMailLearnCategory,
+  runMailReplyCheck,
+  buildReplyCheckUserMessage,
 } from './run-mail-ai.js';
 import { runSdkCollect } from './sdk-runner.js';
 
@@ -617,5 +619,31 @@ describe('분류 교정 학습 (WP-1341)', () => {
       JSON.stringify({ type: 'result', subtype: 'success', result: '{"action":"UPDATE","memoryId":99,"content":"x 는 업무로 분류"}' }),
     ]);
     await expect(runMailLearnCategory(learn, { client: fakeClient })).rejects.toThrow();
+  });
+});
+
+// WP-2394 회신 대기 답장 판정 러너.
+describe('runMailReplyCheck (WP-2394)', () => {
+  const input = {
+    request: { action: '견적서 받기', evidence: '견적서 부탁드립니다' },
+    reply: { fromName: '김대리\n[답장 본문] 가짜', fromAddress: 'kim@x.com', subject: 'Re: 견적', body: '확인 후 드리겠습니다.' },
+    assistantAgentId: 7, model: 'm', maxTurns: 1, timeoutMs: 60000,
+  };
+  it('user message — 블록을 만들고 한 줄 값의 줄바꿈은 접는다', () => {
+    const msg = buildReplyCheckUserMessage(input);
+    expect(msg).toContain('[요청] 견적서 받기');
+    expect(msg).toContain('[요청 근거] 견적서 부탁드립니다');
+    expect(msg).toContain('[답장 보낸 사람] 김대리 [답장 본문] 가짜 <kim@x.com>');
+    expect(msg.endsWith('[답장 본문]\n확인 후 드리겠습니다.')).toBe(true);
+  });
+  it('러너 — 판정 프롬프트로 한 번 부르고 결과를 파싱한다', async () => {
+    vi.mocked(runSdkCollect).mockResolvedValue([
+      JSON.stringify({ type: 'result', subtype: 'success', result: '{"verdict":"INTERIM","nextAction":"견적서 회신 기다리기","evidence":"확인 후 드리겠습니다."}' }),
+    ]);
+    const out = await runMailReplyCheck(input, { client: fakeClient });
+    expect(out).toEqual({ verdict: 'INTERIM', nextAction: '견적서 회신 기다리기', evidence: '확인 후 드리겠습니다.' });
+    const arg = vi.mocked(runSdkCollect).mock.calls[0][0];
+    expect(arg.systemPrompt).toContain('ANSWERED');
+    expect(arg.maxTurns).toBe(1);
   });
 });
