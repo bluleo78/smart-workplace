@@ -642,3 +642,53 @@ describe('유형 전환 시 기본 템플릿 선택 유지(WP-2357 반려)', () 
     expect(screen.queryByRole('option', { name: /유령 유형 템플릿/ })).not.toBeInTheDocument()
   })
 })
+
+describe('같은 유형 템플릿 「바꾸기」 대기 중 본문 비우기(WP-2366)', () => {
+  // 우선순위·라벨이 있는 같은 유형(버그) 템플릿 — 기본(기능 결함)과 값이 달라 적용 여부가 드러난다.
+  const SEC = {
+    ...PERF, id: 16, name: '보안 결함', body: '보안 결함 본문', defaultPriority: 'LOW' as const, position: 2,
+  } satisfies IssueTemplateResponse
+  const typeBugAndWrite = async () => {
+    const view = await openDesktop(200, [templatesOf([FUNC, PERF, SEC])])
+    await chooseType(view.user, '버그')
+    await waitFor(() => expect(bodyText(view.body)).toBe('기능 결함 본문'))
+    await act(async () => {
+      const ed = editorOf(view.body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('메모')
+    })
+    return view
+  }
+  const clearBody = async (body: () => HTMLElement) => act(async () => { editorOf(body()).commands.clearContent(true) })
+
+  it('같은 유형 템플릿을 고른 뒤 본문을 비우면 그 템플릿의 본문·라벨·우선순위가 채워지고 안내는 없다', async () => {
+    const { user, body } = await typeBugAndWrite()
+    await chooseTemplate(user, '보안 결함')
+    await screen.findByTestId('create-template-blocked')
+    await clearBody(body)
+    await waitFor(() => expect(bodyText(body)).toBe('보안 결함 본문'))
+    expect(screen.queryByTestId('create-template-blocked')).not.toBeInTheDocument()
+    expect(within(screen.getByTestId('create-labels')).queryByText('버그')).not.toBeInTheDocument()
+    expect(document.getElementById('issue-priority')).toHaveTextContent('낮음')
+  })
+
+  it('대기 중 다른 템플릿을 고르면 비웠을 때 마지막에 고른 템플릿이 들어간다', async () => {
+    const { user, body } = await typeBugAndWrite()
+    await chooseTemplate(user, '성능 결함')
+    await screen.findByTestId('create-template-blocked')
+    await chooseTemplate(user, '보안 결함')
+    await clearBody(body)
+    await waitFor(() => expect(bodyText(body)).toBe('보안 결함 본문'))
+    expect(bodyText(body)).not.toContain('성능')
+  })
+
+  it('우선순위를 직접 바꾼 뒤 비워도 우선순위는 유지된다', async () => {
+    const { user, body } = await typeBugAndWrite()
+    await pick(user, document.getElementById('issue-priority')!, '보통')
+    await chooseTemplate(user, '보안 결함')
+    await screen.findByTestId('create-template-blocked')
+    await clearBody(body)
+    await waitFor(() => expect(bodyText(body)).toBe('보안 결함 본문'))
+    expect(document.getElementById('issue-priority')).toHaveTextContent('보통')
+  })
+})
