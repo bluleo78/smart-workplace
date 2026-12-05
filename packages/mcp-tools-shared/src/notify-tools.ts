@@ -6,12 +6,15 @@ import { z } from 'zod';
 import { dropEmpty } from './compact.js';
 import type { SharedTool } from './mcp-tool.js';
 import { formatIssueKey } from './parse.js';
-import type { NotificationRow, NotificationToolClient } from './tool-client.js';
+import type { NotificationPageCursor, NotificationRow, NotificationToolClient } from './tool-client.js';
 
 /** 서버 목록 한 페이지 상한(GET /notifications limit 최대값). */
 const PAGE_SIZE = 100;
 /** unreadOnly 로 넘겨 읽을 최대 페이지 — 오래된 알림이 매우 많아도 요청이 끝없이 늘지 않게 막는다. */
 const MAX_PAGES = 10;
+
+/** 커서 문자열 형식 `<시각>|<id>|<다음 offset>` — 시각은 서버가 준 문자열 그대로라 '|' 만 없으면 된다. */
+const CURSOR_PATTERN = /^[^|]+\|\d+\|\d+$/;
 
 export const listNotificationsInput = z
   .object({
@@ -19,8 +22,15 @@ export const listNotificationsInput = z
     // WP-1690: true 면 보관함(자동·수동 보관한 알림)을 최근 보관순으로 본다. 보관함 알림은 모두 읽은 것이라 unreadOnly 와 뜻이 겹쳐 함께 못 준다.
     archived: z.boolean().optional(),
     limit: z.number().int().min(1).max(PAGE_SIZE).default(20),
-    // WP-352: 서버 GET /notifications 의 offset(NotificationController). 이전 호출이 돌려준 nextOffset 을 그대로 넘긴다.
-    offset: z.number().int().min(0).default(0).describe('nextOffset; do not compute it'),
+    // WP-352: 서버 GET /notifications 의 offset(NotificationController). nextCursor 를 못 준 폴백 응답의 nextOffset 을 그대로 넘긴다. cursor 가 있으면 무시.
+    offset: z.number().int().min(0).default(0),
+    // WP-2390: 이전 호출이 돌려준 nextCursor(<시각>|<id>|<다음 offset>)를 그대로 넘긴다 — 앞 쪽 알림이 읽음·보관으로 빠져도 경계를 건너뛰지 않는다.
+    // 형식 검사는 regex 가 아니라 refine 으로 한다 — regex 는 JSON 스키마의 pattern 으로 나가 도구 정의 토큰(상한 있음)만 늘린다.
+    cursor: z
+      .string()
+      .refine((s) => CURSOR_PATTERN.test(s), 'nextCursor 값을 그대로 넘겨 주세요.')
+      .optional()
+      .describe('nextCursor'),
   })
   .superRefine((v, ctx) => {
     // 보관함은 전부 읽은 알림이라 unreadOnly 와 함께면 항상 빈 결과 — 조용히 비우지 않고 거절한다.
@@ -61,33 +71,69 @@ export function toNotificationView({
 }
 
 /**
+ * 마지막 행으로 이어 읽을 커서 문자열 `<시각>|<id>|<다음 offset>` 을 만든다(WP-2390).
+ * 시각은 서버가 정렬에 쓴 필드를 문자열 그대로 쓴다 — 인박스는 createdAt, 보관함은 archivedAt(Instant 를 다시 포맷하면 정밀도가 달라져 경계가 어긋난다).
+ * 시각 필드가 없거나 비었으면(옛 서버의 보관함 행 등) undefined — 호출부가 nextOffset 으로 폴백한다.
+ */
+export function encodeCursor(row: NotificationRow, archived: boolean, nextOffset: number): string | undefined {
+  const at = archived ? row.archivedAt : row.createdAt;
+  if (typeof at !== 'string' || at === '' || at.includes('|')) return undefined;
+  return `${at}|${row.id}|${nextOffset}`;
+}
+
+/** encodeCursor 의 역 — 스키마가 형식을 이미 검사했다. 시각에는 '|' 가 없어 끝에서 두 개를 떼어 낸다. */
+export function decodeCursor(s: string): { cursor: NotificationPageCursor; offset: number } {
+  const [at, id, offset] = s.split('|');
+  return { cursor: { at, id: Number(id) }, offset: Number(offset) };
+}
+
+/** 서버 목록 행에서 이어 읽을 커서({at,id}) — 인박스 행의 createdAt. 시각 필드가 없으면 undefined(offset 만으로 이어 읽는다). */
+function inboxCursorOf(row: NotificationRow): NotificationPageCursor | undefined {
+  const at = row.createdAt;
+  return typeof at === 'string' && at !== '' ? { at, id: row.id } : undefined;
+}
+
+/**
  * 안 읽은 알림을 최신순으로 limit 건까지 모은다. 서버에 안 읽음 필터가 없어 offset 에서부터 페이지를 넘겨 가며 거른다.
  * 처음부터(offset 0) 읽을 때는 전체 안 읽음 수(unreadCount)만큼 모였거나 마지막 페이지면 멈춘다 — 대부분 첫 페이지에서 끝난다.
  * offset > 0 이면 앞쪽 안 읽음이 몇 건인지 몰라 unreadCount 로 목표를 줄일 수 없어 끝이나 limit 까지 읽는다.
  *
- * nextOffset 은 **서버 목록 기준** 이어 읽을 위치다(WP-352) — 마지막으로 담은 행 바로 뒤. 페이지 끝으로 잡으면 그 사이의 안 읽음이 빠진다.
+ * 이어 읽을 위치 next 는 **서버 목록 기준**이다(WP-352) — 마지막으로 담은 행(row) 바로 뒤(offset). 페이지 끝으로 잡으면 그 사이의 안 읽음이 빠진다.
  * 더 읽을 게 없으면 undefined. limit 을 채운 경우는 뒤에 안 읽음이 더 남았는지 확실하지 않을 수 있어(offset > 0) 빈 페이지가 올 수 있다.
+ *
+ * WP-2390: 서버 쪽마다 그 쪽 마지막 행으로 커서를 갱신해 이어 읽는다 — 순회 도중 앞 행이 읽음·보관으로 빠져도 offset 만 쓸 때처럼 밀려 건너뛰지 않는다.
+ * 첫 호출은 입력 cursor(있으면)와 offset 에서 시작한다. 커서를 못 만드는 행(시각 필드 없음)이면 그 쪽은 offset 만으로 읽는다.
  */
-async function collectUnread(client: NotificationToolClient, limit: number, unreadCount: number, offset: number) {
-  const target = offset === 0 ? Math.min(limit, unreadCount) : limit;
+async function collectUnread(
+  client: NotificationToolClient,
+  limit: number,
+  unreadCount: number,
+  offset: number,
+  startCursor?: NotificationPageCursor,
+) {
+  const target = offset === 0 && !startCursor ? Math.min(limit, unreadCount) : limit;
   const items: NotificationRow[] = [];
-  if (target === 0) return { items, nextOffset: undefined };
+  if (target === 0) return { items, next: undefined };
   let pos = offset;
+  let cursor = startCursor;
+  let last: NotificationRow | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {
-    const rows = await client.listNotifications({ limit: PAGE_SIZE, offset: pos });
+    const rows = await client.listNotifications({ limit: PAGE_SIZE, offset: pos, ...(cursor && { cursor }) });
     for (const [i, row] of rows.entries()) {
       if (row.read) continue;
       items.push(row);
       if (items.length === target) {
-        const more = offset > 0 || unreadCount > items.length;
-        return { items, nextOffset: more ? pos + i + 1 : undefined };
+        const more = offset > 0 || startCursor != null || unreadCount > items.length;
+        return { items, next: more ? { row, offset: pos + i + 1 } : undefined };
       }
     }
     pos += rows.length;
-    if (rows.length < PAGE_SIZE) return { items, nextOffset: undefined };
+    if (rows.length < PAGE_SIZE) return { items, next: undefined };
+    last = rows[rows.length - 1];
+    cursor = inboxCursorOf(last);
   }
-  // 최대 페이지만큼 훑고도 목표를 못 채웠다 — 오래된 쪽에 더 있을 수 있어 여기서부터 이어 읽게 한다.
-  return { items, nextOffset: pos };
+  // 최대 페이지만큼 훑고도 목표를 못 채웠다 — 오래된 쪽에 더 있을 수 있어 마지막으로 훑은 행 뒤에서 이어 읽게 한다.
+  return { items, next: { row: last, offset: pos } };
 }
 
 /** 알림 도구(list_notifications/mark_notification_read/mark_all_notifications_read/archive_read_notifications). */
@@ -98,35 +144,42 @@ export function buildNotifyTools(client: NotificationToolClient): SharedTool[] {
       app: 'notify',
       kind: 'read',
       description:
-        'Lists my inbox (인박스) newest first: {unreadCount (total), items, hasMore?, nextOffset?}; items carry issueKey or eventId. ' +
+        'Lists my inbox (인박스) newest first: {unreadCount (total), items, hasMore?, nextCursor?}; items have issueKey or eventId. ' +
         'archived=true: archive (보관함) by archive time; auto-archived 7d after read, deleted 90d later. ' +
-        'If hasMore, pass nextOffset as offset with the same archived/unreadOnly/limit, or say partial.',
+        'If hasMore, pass nextCursor as cursor (or nextOffset as offset) same args, or say partial.',
       inputSchema: listNotificationsInput,
       async handler(args) {
-        const { unreadOnly, archived, limit, offset } = listNotificationsInput.parse(args);
+        const { unreadOnly, archived, limit, offset: offsetInput, cursor: cursorInput } = listNotificationsInput.parse(args);
+        // WP-2390: cursor 는 `<시각>|<id>|<offset>` 이라 풀어 {at,id} 와 offset 을 함께 보낸다 — offset 입력은 무시.
+        const decoded = cursorInput ? decodeCursor(cursorInput) : undefined;
+        const offset = decoded ? decoded.offset : offsetInput;
+        const cursor = decoded?.cursor;
         // unreadOnly 는 모을 목표치(unreadCount)가 먼저 필요하고, 아니면 두 조회가 독립이라 병렬로 부른다.
         let unreadCount: number;
         let rows: NotificationRow[];
-        let nextOffset: number | undefined;
+        // 이어 읽을 위치 — 마지막으로 담은 행과 그 뒤 offset. 행이 없으면(옛 서버 등) 커서를 못 만든다.
+        let next: { row?: NotificationRow; offset: number } | undefined;
         if (unreadOnly) {
           unreadCount = await client.countUnreadNotifications();
-          ({ items: rows, nextOffset } = await collectUnread(client, limit, unreadCount, offset));
+          ({ items: rows, next } = await collectUnread(client, limit, unreadCount, offset, cursor));
         } else {
           // 인박스·보관함(WP-1690)은 가져오는 함수만 다르다 — 보관함은 서버가 최근 보관순으로 한 페이지를 준다.
           // 안 읽은 수는 어느 쪽이든 인박스 기준으로 함께 돌려준다(archived 와 unreadOnly 동시 입력은 스키마가 거절).
           [unreadCount, rows] = await Promise.all([
             client.countUnreadNotifications(),
             archived
-              ? client.listArchivedNotifications({ limit, offset })
-              : client.listNotifications({ limit, offset }),
+              ? client.listArchivedNotifications({ limit, offset, ...(cursor && { cursor }) })
+              : client.listNotifications({ limit, offset, ...(cursor && { cursor }) }),
           ]);
           // 서버는 총 개수·마지막 페이지 여부를 주지 않는다 — 한 페이지가 꽉 찼으면 더 있을 수 있다고 본다.
-          if (rows.length >= limit) nextOffset = offset + rows.length;
+          if (rows.length >= limit) next = { row: rows[rows.length - 1], offset: offset + rows.length };
         }
+        // 평소엔 nextCursor 만 낸다(AI 가 cursor·offset 중 무엇을 넘길지 헷갈리지 않게). 시각 필드가 없어 커서를 못 만들 때만 nextOffset 으로 폴백.
+        const nextCursor = next?.row && encodeCursor(next.row, archived === true, next.offset);
         return JSON.stringify({
           unreadCount,
           items: rows.map(toNotificationView),
-          ...(nextOffset !== undefined && { hasMore: true, nextOffset }),
+          ...(next && { hasMore: true, ...(nextCursor ? { nextCursor } : { nextOffset: next.offset }) }),
         });
       },
     },

@@ -6,7 +6,7 @@
 import { FileTooLargeError, IMAGE_MAX_BYTES } from './attachment-read.js';
 import { describeApiError, parseIssueKey } from './parse.js';
 import type { SharedToolClient } from './shared-tools.js';
-import type { FileBytes, PageResult, ProjectMetaKind, TextRange } from './tool-client.js';
+import type { FileBytes, NotificationPageCursor, PageResult, ProjectMetaKind, TextRange } from './tool-client.js';
 
 /** 요청 설정 — 쿼리 파라미터·DELETE 본문·바이너리 응답만 쓴다(인증 헤더는 HTTP 인스턴스가 붙인다). */
 export interface HttpRequestConfig {
@@ -110,6 +110,10 @@ export async function getBytes(http: Pick<HttpLike, 'get'>, url: string): Promis
 
 /** /view 경로 — page 는 PDF 쪽(1부터)이고 줄 때만 쿼리로 붙인다(이미지 변환본은 page 없이). */
 export const viewUrl = (base: string, page?: number) => `${base}/view${page !== undefined ? `?page=${page}` : ''}`;
+
+/** 알림 목록 쿼리 — 커서가 있을 때만 cursorAt·cursorId 를 함께 붙인다(WP-2390, 한쪽만 보내면 서버가 거절). */
+const withNotificationCursor = <P extends object>(params: P, cursor?: NotificationPageCursor) =>
+  cursor ? { ...params, cursorAt: cursor.at, cursorId: cursor.id } : params;
 
 /** 외부 연락처 force 쿼리 — 서버 기본값이 false 라 true 일 때만 붙인다(미지정과 같은 요청이 되도록). */
 const forceParams = (force?: boolean) => (force ? { params: { force } } : undefined);
@@ -885,12 +889,14 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     },
 
     // ── 알림 ── 서버가 호출자 본인 알림으로 격리한다(recipientId=callerId).
-    async listNotifications(params) {
-      return (await http.get('/notifications', { params })).data ?? [];
+    // WP-2390: cursor 가 있을 때만 cursorAt·cursorId 를 항상 함께 보낸다. 서버는 커서가 있으면 offset 을 무시하고,
+    // offset 은 커서를 모르는 옛 서버만 읽는다(옛 서버 호환 — 그래서 커서와 함께 계속 보낸다).
+    async listNotifications({ cursor, ...params }) {
+      return (await http.get('/notifications', { params: withNotificationCursor(params, cursor) })).data ?? [];
     },
     // 보관함 목록(WP-1690) — GET /notifications/archived, 최근 보관순.
-    async listArchivedNotifications(params) {
-      return (await http.get('/notifications/archived', { params })).data ?? [];
+    async listArchivedNotifications({ cursor, ...params }) {
+      return (await http.get('/notifications/archived', { params: withNotificationCursor(params, cursor) })).data ?? [];
     },
     async countUnreadNotifications() {
       return (await http.get('/notifications/unread-count')).data?.count ?? 0;
