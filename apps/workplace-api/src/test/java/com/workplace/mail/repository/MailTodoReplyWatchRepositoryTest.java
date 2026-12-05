@@ -1,5 +1,6 @@
 package com.workplace.mail.repository;
 
+import static com.workplace.jooq.Tables.EMAIL_ACCOUNT;
 import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_HISTORY;
@@ -422,5 +423,54 @@ class MailTodoReplyWatchRepositoryTest extends IntegrationTestBase {
     // 자동 완료가 아닌 제안은 항상 false
     Seed plain = seed("AWAITING_REPLY");
     assertThat(row(plain.box().userId(), "ACCEPTED", plain.suggestionId()).undoable()).isFalse();
+  }
+
+  /** 판정 실패 횟수는 커서가 옮겨지면 0 으로 돌아가고, 「답 받음」 표시는 후보에 실려 처음 시각을 지킨다(WP-2394 리뷰 후속). */
+  @Test
+  void replyCheckFailures_reset_on_cursor_move_and_answeredAt_keeps_first_time() {
+    Seed s = seed("AWAITING_REPLY");
+    long reply = mail(s.box(), s.thread(), 3, "a@x.com");
+
+    assertThat(repo.incrementReplyCheckFailures(s.suggestionId())).isEqualTo(1);
+    assertThat(repo.incrementReplyCheckFailures(s.suggestionId())).isEqualTo(2);
+    repo.markReplyChecked(s.suggestionId(), reply);
+    assertThat(repo.incrementReplyCheckFailures(s.suggestionId())).isEqualTo(1);
+
+    repo.markDelayed(s.suggestionId(), T0.plusDays(4));
+    repo.markAnsweredNotClosed(s.suggestionId(), reply, T0.plusHours(5));
+    repo.markAnsweredNotClosed(s.suggestionId(), reply, T0.plusHours(9));
+    WatchCandidate c = candidate(s.suggestionId());
+    assertThat(c.answeredAt().toInstant()).isEqualTo(T0.plusHours(5).toInstant());
+    assertThat(c.waitSince().toInstant()).isEqualTo(T0.plusHours(9).toInstant()); // 기준은 앞으로만
+    assertThat(c.delayedAt()).isNull();
+    assertThat(c.replyCheckedMessageId()).isEqualTo(reply);
+    assertThat(repo.incrementReplyCheckFailures(s.suggestionId())).isEqualTo(1);
+  }
+
+  /**
+   * content 가 없는 답장도 판정 대상으로 고른다(빼면 뒤 답장 판정이 커서를 그 너머로 옮긴다). 계정 AI 를 끈 메일함의 답장은 고르지 않지만 지연 판정에서는
+   * 여전히 답장으로 본다.
+   */
+  @Test
+  void findNextUnjudgedReply_keeps_no_content_reply_and_skips_ai_off_account() {
+    Seed s = seed("AWAITING_REPLY");
+    Set<String> mine = Set.of(s.box().address());
+    long noContent = mail(s.box(), s.thread(), 3, "a@x.com");
+    dsl.update(EMAIL_MESSAGE)
+        .setNull(EMAIL_MESSAGE.CONTENT_ID)
+        .where(EMAIL_MESSAGE.ID.eq(noContent))
+        .execute();
+    WatchCandidate c = candidate(s.suggestionId());
+    assertThat(repo.findNextUnjudgedReply(c, mine))
+        .map(ReplyMessage::messageId)
+        .contains(noContent);
+    assertThat(repo.hasReplyAfter(c, mine, T0)).isTrue();
+
+    dsl.update(EMAIL_ACCOUNT)
+        .set(EMAIL_ACCOUNT.AI_ENABLED, false)
+        .where(EMAIL_ACCOUNT.ID.eq(s.box().accountId()))
+        .execute();
+    assertThat(repo.findNextUnjudgedReply(c, mine)).isEmpty();
+    assertThat(repo.hasReplyAfter(c, mine, T0)).isTrue();
   }
 }

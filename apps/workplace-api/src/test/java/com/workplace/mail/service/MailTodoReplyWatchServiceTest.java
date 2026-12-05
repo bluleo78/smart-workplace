@@ -1,6 +1,7 @@
 package com.workplace.mail.service;
 
 import static com.workplace.jooq.Tables.EMAIL_ACCOUNT;
+import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_HISTORY;
 import static com.workplace.jooq.Tables.MAIL_TODO_SUGGESTION;
@@ -260,9 +261,12 @@ class MailTodoReplyWatchServiceTest extends ExternalClientMockedTestBase {
     assertThat(r.getAutoCompletedAt()).isNull();
   }
 
-  /** 닫을 수 없는데(완료 상태 없음) 이슈가 열려 있으면 답은 받았으니 지연 기준을 답장 시각으로 옮기고 지연 표시를 지운다. */
+  /**
+   * 닫을 수 없는데(완료 상태 없음) 이슈가 열려 있으면 답은 받았으니 「답 받음」 표시를 남기고 지연 표시를 지운다 — 3영업일이 지나도 「회신 대기 지연」 알림이 가지
+   * 않는다(WP-2394 리뷰 후속).
+   */
   @Test
-  void answered_but_not_closable_restarts_delay_clock_from_reply() {
+  void answered_but_not_closable_marks_answered_and_never_delays() {
     Seed s = seed();
     long reply = reply(s);
     todoRepo.markDelayed(s.suggestionId(), MONDAY_10.plusDays(1));
@@ -283,8 +287,162 @@ class MailTodoReplyWatchServiceTest extends ExternalClientMockedTestBase {
     assertThat(r.getReplyCheckedMessageId()).isEqualTo(reply);
     assertThat(r.getAutoCompletedAt()).isNull();
     assertThat(r.getDelayedAt()).isNull();
-    assertThat(r.getWaitSince()).isNotNull();
+    assertThat(r.getAnsweredAt()).isNotNull();
     assertThat(issueStatus(s)).isEqualTo("TODO");
+
+    // 답장 뒤 3영업일이 훨씬 지나도 지연이 아니다
+    service(MONDAY_10.plusDays(14)).runForCurrentTenant(RoundDeadline.unlimited());
+    assertThat(suggestion(s.suggestionId()).getDelayedAt()).isNull();
+    assertThat(delayedNotices(s.box().userId())).isZero();
+  }
+
+  /** 「답 받음」 뒤에 새 중간 답이 오면 다시 기다리는 일이다 — 표시를 지워 지연 판정이 다시 돈다. */
+  @Test
+  void interim_after_answered_clears_answered_mark() {
+    Seed s = seed();
+    reply(s);
+    todoRepo.markAnsweredNotClosed(
+        s.suggestionId(), suggestion(s.suggestionId()).getEmailMessageId(), MONDAY_10.plusHours(4));
+    when(mailClient.replyCheck(any()))
+        .thenReturn(new ReplyCheckResult("INTERIM", "금요일까지 견적 받기", "확인 후 드리겠습니다"));
+
+    runSoon();
+
+    MailTodoSuggestionRecord r = suggestion(s.suggestionId());
+    assertThat(r.getAnsweredAt()).isNull();
+    assertThat(r.getTitle()).isEqualTo("금요일까지 견적 받기");
+  }
+
+  /**
+   * 판정이 계속 실패하는 답장은 {@link MailTodoReplyWatchService#MAX_REPLY_CHECK_FAILURES}번째에 포기하고 커서를 넘긴다 — 뒤
+   * 답장의 판정과 지연 판정을 영영 막지 않는다(WP-2394 리뷰 후속).
+   */
+  @Test
+  void repeatedly_failing_reply_is_given_up_after_max_failures() {
+    Seed s = seed();
+    long bad = mail(s.box(), s.thread(), MONDAY_10.plusHours(5), "bad@x.com");
+    long answer = mail(s.box(), s.thread(), MONDAY_10.plusHours(6), "a@x.com");
+    when(mailClient.replyCheck(any()))
+        .thenAnswer(
+            inv -> {
+              ReplyCheckRequest r = inv.getArgument(0);
+              if ("bad@x.com".equals(r.reply().fromAddress())) {
+                throw new MailAiException("모델 실패", null);
+              }
+              return new ReplyCheckResult("ANSWERED", null, "견적서 보냅니다");
+            });
+
+    // 회차마다 차단기를 새로 만든다(실패한 답장 30분 건너뜀을 넘긴 것과 같다)
+    for (int i = 1; i < MailTodoReplyWatchService.MAX_REPLY_CHECK_FAILURES; i++) {
+      runSoon();
+      MailTodoSuggestionRecord r = suggestion(s.suggestionId());
+      assertThat(r.getReplyCheckedMessageId()).isNull();
+      assertThat(r.getReplyCheckFailures()).isEqualTo(i);
+    }
+    runSoon(); // 상한째 실패 — 포기하고 커서를 넘긴다
+    MailTodoSuggestionRecord given = suggestion(s.suggestionId());
+    assertThat(given.getReplyCheckedMessageId()).isEqualTo(bad);
+    assertThat(given.getReplyCheckFailures()).isZero();
+
+    runSoon(); // 뒤 답장이 판정된다
+    assertThat(issueStatus(s)).isEqualTo("DONE");
+    assertThat(suggestion(s.suggestionId()).getAutoCompleteMessageId()).isEqualTo(answer);
+  }
+
+  /**
+   * 고르기와 커서가 같은 열쇠(메일 id)다 — 늦게 동기화·백필돼 id 는 크지만 먼저 받은 답장이 있어도, id 가 작은 실제 답을 건너뛰지 않는다(WP-2394 리뷰
+   * 후속).
+   */
+  @Test
+  void backfilled_older_reply_does_not_skip_real_answer() {
+    Seed s = seed();
+    long answer = mail(s.box(), s.thread(), MONDAY_10.plusHours(6), "a@x.com");
+    // 나중에 동기화된(id 가 더 큰) 메일이지만 받은 시각은 더 이르다
+    mail(s.box(), s.thread(), MONDAY_10.plusHours(5), "b@x.com");
+    when(mailClient.replyCheck(any()))
+        .thenAnswer(
+            inv -> {
+              ReplyCheckRequest r = inv.getArgument(0);
+              return "a@x.com".equals(r.reply().fromAddress())
+                  ? new ReplyCheckResult("ANSWERED", null, "견적서 보냅니다")
+                  : new ReplyCheckResult("UNRELATED", null, null);
+            });
+
+    runSoon();
+    runSoon();
+
+    assertThat(issueStatus(s)).isEqualTo("DONE");
+    assertThat(suggestion(s.suggestionId()).getAutoCompleteMessageId()).isEqualTo(answer);
+  }
+
+  /**
+   * content 가 연결되지 않은(판정 준비 안 된) 답장은 그동안 지연을 막고(답이 왔다), 상한 회차 동안 준비되지 않으면 포기해 커서 맨 앞을 영영 막지 않는다 — 뒤
+   * 답장이 판정된다(WP-2394 리뷰 후속).
+   */
+  @Test
+  void not_ready_reply_blocks_delay_then_is_given_up() {
+    Seed s = seed();
+    long notReady = reply(s);
+    dsl.update(EMAIL_MESSAGE)
+        .setNull(EMAIL_MESSAGE.CONTENT_ID)
+        .where(EMAIL_MESSAGE.ID.eq(notReady))
+        .execute();
+    long answer = mail(s.box(), s.thread(), MONDAY_10.plusHours(6), "b@x.com");
+    when(mailClient.replyCheck(any()))
+        .thenReturn(new ReplyCheckResult("ANSWERED", null, "견적서 보냅니다"));
+    OffsetDateTime later = MONDAY_10.plusDays(7);
+
+    for (int i = 1; i < MailTodoReplyWatchService.MAX_REPLY_CHECK_FAILURES; i++) {
+      service(later).runForCurrentTenant(RoundDeadline.unlimited());
+      assertThat(suggestion(s.suggestionId()).getReplyCheckFailures()).isEqualTo(i);
+      assertThat(suggestion(s.suggestionId()).getDelayedAt()).isNull(); // 답이 와 있다 — 지연 아님
+    }
+    service(later).runForCurrentTenant(RoundDeadline.unlimited()); // 상한째 — 포기
+    assertThat(suggestion(s.suggestionId()).getReplyCheckedMessageId()).isEqualTo(notReady);
+    verify(mailClient, never()).replyCheck(any());
+
+    service(later).runForCurrentTenant(RoundDeadline.unlimited()); // 뒤 답장 판정
+    assertThat(issueStatus(s)).isEqualTo("DONE");
+    assertThat(suggestion(s.suggestionId()).getAutoCompleteMessageId()).isEqualTo(answer);
+  }
+
+  /** DB·연결 같은 모델 밖 오류는 판정 실패로 세지 않는다 — 짧은 장애에 실제 답을 포기하지 않게(WP-2394 리뷰 후속). */
+  @Test
+  void non_model_failure_is_not_counted() {
+    Seed s = seed();
+    reply(s);
+    when(mailClient.replyCheck(any())).thenThrow(new IllegalStateException("연결 거부"));
+
+    for (int i = 0; i < MailTodoReplyWatchService.MAX_REPLY_CHECK_FAILURES + 1; i++) {
+      runSoon();
+    }
+
+    MailTodoSuggestionRecord r = suggestion(s.suggestionId());
+    assertThat(r.getReplyCheckFailures()).isZero();
+    assertThat(r.getReplyCheckedMessageId()).isNull();
+  }
+
+  /**
+   * 「답 받음」 뒤에, 그 답보다 먼저 받았지만 늦게 동기화된 중간 답이 판정돼도 표시를 지우지 않는다 — 답을 받은 일에 지연 알림이 가지 않는다(WP-2394 리뷰
+   * 후속).
+   */
+  @Test
+  void older_interim_after_answered_keeps_answered_mark() {
+    Seed s = seed();
+    long answered = mail(s.box(), s.thread(), MONDAY_10.plusHours(6), "a@x.com");
+    todoRepo.markAnsweredNotClosed(s.suggestionId(), answered, MONDAY_10.plusHours(6));
+    mail(s.box(), s.thread(), MONDAY_10.plusHours(5), "b@x.com"); // 늦게 동기화된 옛 중간 답
+    when(mailClient.replyCheck(any()))
+        .thenReturn(new ReplyCheckResult("INTERIM", "금요일까지 견적 받기", "확인 후 드리겠습니다"));
+
+    runSoon();
+    service(MONDAY_10.plusDays(14)).runForCurrentTenant(RoundDeadline.unlimited());
+
+    MailTodoSuggestionRecord r = suggestion(s.suggestionId());
+    assertThat(r.getAnsweredAt()).isNotNull();
+    assertThat(r.getTitle()).isEqualTo(TITLE);
+    assertThat(r.getDelayedAt()).isNull();
+    assertThat(delayedNotices(s.box().userId())).isZero();
   }
 
   /** 판정하는 사이 사람이 먼저 닫았으면 자동 완료로 덮어쓰지 않고 커서만 옮긴다. */
@@ -321,13 +479,13 @@ class MailTodoReplyWatchServiceTest extends ExternalClientMockedTestBase {
     Seed ok = seed();
     long okReply = reply(ok);
     // 실패하는 사용자의 답장은 b@x.com 이 보낸 것으로 바꿔 요청으로 가른다
-    dsl.update(com.workplace.jooq.Tables.EMAIL_MESSAGE)
-        .set(com.workplace.jooq.Tables.EMAIL_MESSAGE.FROM_ADDRESS, "b@x.com")
+    dsl.update(EMAIL_MESSAGE)
+        .set(EMAIL_MESSAGE.FROM_ADDRESS, "b@x.com")
         .where(
-            com.workplace.jooq.Tables.EMAIL_MESSAGE
+            EMAIL_MESSAGE
                 .ACCOUNT_ID
                 .eq(failing.box().accountId())
-                .and(com.workplace.jooq.Tables.EMAIL_MESSAGE.FROM_ADDRESS.eq("a@x.com")))
+                .and(EMAIL_MESSAGE.FROM_ADDRESS.eq("a@x.com")))
         .execute();
     when(mailClient.replyCheck(any()))
         .thenAnswer(
