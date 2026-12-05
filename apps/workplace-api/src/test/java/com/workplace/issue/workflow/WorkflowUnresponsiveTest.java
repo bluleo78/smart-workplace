@@ -557,6 +557,38 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     assertThat(p.get("agents").get(0).get("busyKeys")).isEmpty();
   }
 
+  @Test
+  @DisplayName(
+      "다른 이슈 행이 WORKING 이어도 마지막 소식이 오래돼 무소식(stale)이면 버려진 일이라 바쁨이 아니다 — 31분에 PICKUP 으로 멈춘다 (WP-2404 후속)")
+  void otherIssueStaleWorking_notBusy() {
+    long bot = agent("INTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    long other = createIssue();
+    insertOtherWork(bot, other, "WORKING");
+    // 마지막 보고를 3시간 전으로 돌린다 — 무소식 기준(2시간)을 DB 시계로 넘긴다. 하트비트는 비워 둔다.
+    dsl.update(AGENT_WORK)
+        .set(
+            AGENT_WORK.UPDATED_AT,
+            Instant.now().minus(Duration.ofHours(3)).atOffset(ZoneOffset.UTC))
+        .where(AGENT_WORK.ISSUE_ID.eq(other).and(AGENT_WORK.WORKER_ID.eq(bot)))
+        .execute();
+
+    runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(31)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    JsonNode p = events(issue).getFirst();
+    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
+    assertThat(p.get("thresholdMinutes").asLong()).isEqualTo(30);
+    assertThat(p.get("message").asString()).doesNotContain("다른 일");
+    assertThat(p.get("agents").get(0).get("busyKeys")).isEmpty();
+  }
+
+  @Test
+  @DisplayName("다른 이슈 행이 방금 보고한 WORKING 이면 바쁨이다 — stale 제외가 살아 있는 일까지 빼지 않는다 (WP-2404 후속)")
+  void otherIssueFreshWorking_busy() {
+    assertBusyUntil3h("WORKING");
+  }
+
   /**
    * 담당 AI(내부 — 접속 창과 무관하게 접속 중으로 본다)가 다른 이슈에 state 진행 행을 가지면 바쁨 — 이 이슈를 깨운 뒤 31분엔 멈추지 않고(pickup 30분
    * 기준이 아니라 바쁨 기준 3시간) 3시간 1분에 PICKUP_BUSY 로 멈추며 문구·이벤트에 다른 이슈 키가 실린다.
