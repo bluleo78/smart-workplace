@@ -669,6 +669,48 @@ describe('실행 상세', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  // WP-2428: 조치 요청 중 실행이 다른 사람의 조치로 조치 불가(RUNNING)가 되어도 창이 남고, 요청이 실패하면 창 안에 오류가 보인다.
+  it('recover_runBecameRunningDuringRequest_keepsDialogShowsError', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let moved = false // 다른 사람이 먼저 조치함 → 상세가 RUNNING
+    let releaseRecover = () => {}
+    const hold = new Promise<void>((r) => { releaseRecover = r })
+    let recoverFailed = false
+    let gets = 0
+    const { user } = renderScreen(<WorkflowRunDetail runId={7} workflowId={42} projectKey="WP" canManage={false} canRecover meId={1} onBack={() => {}} />, {
+      path: '/projects/WP/workflow?view=runs&run=7',
+      handlers: [
+        versionHandler([]),
+        http.get(base + '/workflow-runs/7', () => {
+          gets += 1
+          return HttpResponse.json(moved ? detail('RUNNING') : detail('SUSPENDED', { status: 'BLOCKED', error: 'x' }))
+        }),
+        http.get(base + '/issues/70/workflow', () => HttpResponse.json(issueView())),
+        http.post(base + '/issues/70/workflow/recover', async () => {
+          await hold
+          return recoverFailed
+            ? HttpResponse.json({ code: 'INTERNAL', message: '조치에 실패했습니다' }, { status: 500 })
+            : HttpResponse.json(issueView(4))
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '조치 고르기' }))
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    // 요청이 도는 동안 30초 폴링으로 실행이 RUNNING — canAct false
+    moved = true
+    const before = gets
+    await vi.advanceTimersByTimeAsync(30_000)
+    await waitFor(() => expect(gets).toBeGreaterThan(before))
+    // 창이 남아 있다
+    expect(screen.getByRole('dialog')).toBeVisible()
+    recoverFailed = true
+    releaseRecover()
+    // 실패가 창 안에 보인다
+    expect(await screen.findByRole('alert')).toBeVisible()
+    expect(screen.getByRole('alert')).toHaveTextContent('조치에 실패했습니다')
+    expect(screen.getByRole('dialog')).toBeVisible()
+  })
+
   // WP-2286 리뷰 후속: 열린 동안 revision 만 바뀌어도(여전히 멈춤) 고정한 revision 이 낡았으니 창을 닫고 알린다.
   it('recoverDialog_revisionChangedElsewhere_closes', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
