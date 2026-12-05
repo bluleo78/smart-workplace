@@ -535,7 +535,12 @@ public class WorkflowUnresponsiveService {
       List<WorkRow> rows = works.getOrDefault(a.id(), List.of());
       WorkRow here = rows.stream().filter(r -> r.issueId() == issue.id()).findFirst().orElse(null);
       // 다른 이슈에서 바쁜 진행 행의 이슈 키들 — 비어 있지 않으면 이 AI 는 다른 일 중이다(WP-2404).
-      List<String> otherBusyKeys = otherBusyKeys(rows, issue.id(), descendants);
+      // 바쁨은 이 이슈 행이 없거나 SUBMITTED 일 때(시작 안 함 판정)만 쓰이므로, WORKING·WAITING 등 다른 상태에서는 계산하지 않는다 —
+      // 하위 키 재귀 쿼리가 쓰이지 않는데도 나가는 것을 막는다(WP-2404 후속).
+      List<String> otherBusyKeys =
+          here == null || AgentWorkState.SUBMITTED.equals(here.state())
+              ? otherBusyKeys(rows, issue.id(), descendants)
+              : List.of();
       AgentRuntimeSummary summary = summaries.get(a.id());
       List<String> held = summary == null ? List.of() : summary.issueKeys();
       // 하위 이슈 키 = 이 이슈 일(WP-2352), 그리고 하위 키는 「다른 일」이 아니다(WP-2410) — rules 는 그대로 두고 넘기는 키만 다듬는다.
@@ -563,15 +568,17 @@ public class WorkflowUnresponsiveService {
 
   /**
    * 다른 이슈에서 바쁜(BUSY_STATES) 진행 행의 이슈 키들(중복 없이, 행 순서). 이 이슈 자신의 행과 이 이슈의 하위(손자 이하 포함) 이슈 행은 뺀다 — 하위의
-   * 리뷰·CI 를 기다리는 것은 이 이슈 일의 일부라 「다른 일」이 아니다(managed AI 의 하위 키 보유와 같은 이유, WP-2352). 하위 키 집합은 후보 키가
-   * 있을 때만 읽는다.
+   * 리뷰·CI 를 기다리는 것은 이 이슈 일의 일부라 「다른 일」이 아니다(managed AI 의 하위 키 보유와 같은 이유, WP-2352). 무소식(stale — 마지막
+   * 소식이 오래된 WORKING)으로 버려진 행도 뺀다 — 이미 멈춘 일이 이 AI 를 계속 바쁨(3시간)으로 보이게 하면 안 된다(WP-2404 후속). 하위 키 집합은
+   * 후보 키가 있을 때만 읽는다.
    */
   private static List<String> otherBusyKeys(
       List<WorkRow> rows, long issueId, Supplier<Set<String>> descendants) {
     List<String> keys =
         rows.stream()
-            .filter(r -> r.issueId() != issueId && BUSY_STATES.contains(r.state()))
+            .filter(r -> r.issueId() != issueId && BUSY_STATES.contains(r.state()) && !r.stale())
             .map(WorkRow::issueKey)
+            .distinct()
             .toList();
     if (keys.isEmpty()) return keys;
     Set<String> own = descendants.get();
