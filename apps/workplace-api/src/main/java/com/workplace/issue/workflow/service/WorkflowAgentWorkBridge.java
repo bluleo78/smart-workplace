@@ -6,6 +6,7 @@ import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.outbound.WorkflowRunChangeNotifier;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeEntered;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeResumed;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeWakeEvent;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowRunEnded;
 import com.workplace.issue.outbound.WorkflowWakeContextReader;
@@ -433,6 +434,13 @@ public class WorkflowAgentWorkBridge {
         agentId,
         now);
     runChangeNotifier.changed(run.id()); // WP-2289: 실행 화면 실시간 갱신
+    // WP-2351: 멈출 때 보낸 반응 없음 알림을 정리하도록 알림 모듈에 알린다(커밋 뒤 비동기 처리). 테넌트가 없는 스레드면
+    // 알림 정리만 건너뛴다 — null 을 풀다 예외가 나면 이미 쓴 재개까지 되돌아가므로.
+    Long tenantId = TenantContext.get();
+    if (tenantId != null) {
+      publisher.publishEvent(
+          new WorkflowNodeResumed(tenantId, run.id(), run.issueId(), run.currentNode(), now));
+    }
     return true;
   }
 

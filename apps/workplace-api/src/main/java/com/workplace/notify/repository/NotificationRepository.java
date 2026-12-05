@@ -21,7 +21,9 @@ import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.global.util.SingleLineTitles;
 import com.workplace.notify.dto.NotificationResponse;
 import com.workplace.notify.dto.NotificationType;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -33,11 +35,16 @@ import org.jooq.Field;
 import org.jooq.OrderField;
 import org.jooq.Query;
 import org.jooq.Record1;
+import org.jooq.Record2;
 import org.jooq.Select;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
-/** notification jOOQ 리포지토리. 모든 조회/변경은 recipientId 스코프로 격리한다. */
+/**
+ * notification jOOQ 리포지토리. 모든 조회/변경은 recipientId 스코프로 격리한다.
+ *
+ * <p>예외: {@link #markReadByIssueAndType} 는 시스템 수준·이슈 단위 변경이다 — 재개 때 그 이슈의 모든 받은 사람 알림을 정리한다.
+ */
 @Repository
 @RequiredArgsConstructor
 public class NotificationRepository {
@@ -615,6 +622,28 @@ public class NotificationRepository {
                 .and(NOTIFICATION.ARCHIVED_AT.isNull()))
         .returning(NOTIFICATION.ID)
         .fetch(NOTIFICATION.ID);
+  }
+
+  /**
+   * 한 이슈의 특정 종류 알림 중 안 읽은 것을 모든 받는 사람에 대해 읽음으로(WP-2351) — 반응 없음 멈춤이 풀렸을 때 「조치 필요」 알림을 정리한다. 보관된 알림도
+   * 읽음으로 바꾼다(archived_at 은 그대로 — 보관함에서 안 읽음으로 남지 않게). createdBefore 뒤에 만든 알림은 건드리지 않는다(재개 뒤 다시 멈춰 간
+   * 새 알림을 남기려고). 바뀐 (recipientId, id) 쌍을 돌려준다.
+   */
+  public List<Record2<Long, Long>> markReadByIssueAndType(
+      long issueId, String type, Instant createdBefore) {
+    return dsl.update(NOTIFICATION)
+        .set(NOTIFICATION.READ_AT, OffsetDateTime.now())
+        .where(
+            NOTIFICATION
+                .ISSUE_ID
+                .eq(issueId)
+                .and(NOTIFICATION.TYPE.eq(type))
+                .and(NOTIFICATION.READ_AT.isNull())
+                .and(
+                    NOTIFICATION.CREATED_AT.le(
+                        OffsetDateTime.ofInstant(createdBefore, ZoneOffset.UTC))))
+        .returningResult(NOTIFICATION.RECIPIENT_ID, NOTIFICATION.ID)
+        .fetch();
   }
 
   /** 본인 안읽음 전체 읽음 — 보관된 알림(목록에 없는 것)은 건드리지 않는다(WP-1689). 영향 행 수 반환. */
