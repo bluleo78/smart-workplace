@@ -174,6 +174,13 @@ describe('parsePersonalAnalysisJson', () => {
       const many = Array.from({ length: 7 }, (_, i) => ({ kind: 'MY_TASK', action: `일 ${i}` }));
       expect(parse(many).todos).toHaveLength(5);
     });
+    it('자를 때 이모지(서로게이트 쌍)를 반쪽으로 남기지 않는다 — 코드 포인트 기준', () => {
+      const emoji = '😀';
+      const cut = parse([{ kind: 'MY_TASK', action: 'a'.repeat(119) + emoji + 'b', evidence: 'e'.repeat(299) + emoji + 'f' }]).todos![0];
+      expect(cut.action).toBe('a'.repeat(119) + emoji);
+      expect(cut.evidence).toBe('e'.repeat(299) + emoji);
+      expect(Array.from(cut.action)).toHaveLength(120);
+    });
     it('todos 가 문자열이거나 없으면 []·needsReply 는 정상, 미요청이면 null', () => {
       expect(parse('없음')).toMatchObject({ needsReply: true, todos: [] });
       expect(parsePersonalAnalysisJson('{"needsReply":false}', withTodos)).toMatchObject({ needsReply: false, todos: [] });

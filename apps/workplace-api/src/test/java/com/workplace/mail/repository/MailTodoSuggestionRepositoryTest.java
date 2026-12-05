@@ -1,6 +1,7 @@
 package com.workplace.mail.repository;
 
 import static com.workplace.jooq.Tables.PROJECT;
+import static com.workplace.jooq.Tables.PROJECT_MEMBER;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.mail.dto.MailTodoExtracted;
@@ -159,7 +160,14 @@ class MailTodoSuggestionRepositoryTest extends IntegrationTestBase {
     assertThat(settingRepo.findTodoProjectKey(userId)).isEmpty();
 
     settingRepo.upsertTodoProjectId(userId, projectId);
+    // 리뷰 후속: 멤버가 아닌 프로젝트는 기본값으로 내주지 않는다
+    assertThat(settingRepo.findTodoProjectKey(userId)).isEmpty();
 
+    dsl.insertInto(PROJECT_MEMBER)
+        .set(PROJECT_MEMBER.PROJECT_ID, projectId)
+        .set(PROJECT_MEMBER.USER_ID, userId)
+        .set(PROJECT_MEMBER.ROLE, "OWNER")
+        .execute();
     assertThat(settingRepo.findTodoProjectKey(userId)).isPresent();
     assertThat(settingRepo.findComposeMode(userId)).contains("DOCK");
   }

@@ -24,7 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 메일 할 일 제안(WP-2391) 목록·담기·「할 일 아님」. 모든 동작은 본인 제안만 다룬다(남의 것·없는 id 는 404). 담기는 issue 모듈을 직접 부르지 않고
- * global 포트로 이슈를 만든다 — 같은 트랜잭션이라 이슈 생성이 실패(비멤버 프로젝트 등)하면 제안은 SUGGESTED 로 남는다.
+ * global 포트로 이슈를 만든다 — 같은 트랜잭션이라 이슈 생성이 실패하면 제안은 SUGGESTED 로 남는다. 담는 곳은 내가 멤버인 프로젝트로만 한정한다(비멤버 OPEN
+ * 프로젝트는 담당 = 나·마감 지정이 막혀 실패하므로 먼저 400 과 안내 문구로 거른다).
  */
 @Service
 public class MailTodoService {
@@ -76,6 +77,12 @@ public class MailTodoService {
   @Transactional
   public MailTodoAccepted accept(long userId, long id, MailTodoAcceptRequest req) {
     SuggestionRow row = lockSuggested(userId, id);
+    String projectKey = req.projectKey().trim();
+    // 담당 = 나·마감을 늘 실으므로 내가 멤버인 프로젝트여야 한다 — 없는 키·비멤버(OPEN 포함)를 같은 문구로 거른다(프로젝트 존재 여부를 흘리지 않게).
+    if (!settingRepo.isMemberProject(userId, projectKey)) {
+      throw new MailValidationException(
+          "내가 멤버인 프로젝트에만 할 일을 담을 수 있습니다. 다른 프로젝트를 골라 주세요: " + projectKey);
+    }
     String title = req.title() == null || req.title().isBlank() ? row.title() : req.title().trim();
     // clearDueDate=true 면 마감을 비운다. 아니면 요청 마감, 없으면 제안 마감.
     LocalDate dueDate =
@@ -83,8 +90,7 @@ public class MailTodoService {
             ? null
             : (req.dueDate() != null ? req.dueDate() : row.dueDate());
     CreatedIssue created =
-        issueCreation.create(
-            userId, req.projectKey().trim(), title, body(row), dueDate, List.of(userId));
+        issueCreation.create(userId, projectKey, title, body(row), dueDate, List.of(userId));
     repo.markAccepted(id, created.id());
     settingRepo.upsertTodoProjectId(userId, created.projectId());
     return new MailTodoAccepted(created.issueKey());
