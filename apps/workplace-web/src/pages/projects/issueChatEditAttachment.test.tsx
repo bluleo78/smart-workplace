@@ -1,6 +1,7 @@
 // 이슈 챗 메시지 수정 — 첨부 칩(×)으로 붙인 파일 빼기(WP-1680) 페이지 테스트.
 // 칩 표시·× 후 저장 payload({body, keepFileIds})·취소·모두 비면 저장 비활성·SSE 로 첨부가 줄 때의 일관성·400 처리는
 // 브라우저 없이 판정되므로 여기서 본다. 칩의 줄바꿈·넘침(기하)은 jsdom 이 못 재서 e2e/pages/mobile/uiux-u4.spec.ts(@layout)가 맡는다.
+// WP-2431: 수정 편집기 4000자 상한(카운터·저장 막힘, WP-683)과 수정 실패(500) 뒤 내용 보존·재시도 성공(#123)도 E2E 에서 옮겨 여기서 본다.
 // 준비는 chatQuestionOptions.test.tsx 와 같다(renderIssueDetailScreen + controllableEvents, 스레드 100, 나 = 1).
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
@@ -11,6 +12,7 @@ import { setRichText } from '@/test/kits/projects/issueDetailRef'
 import { renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
 import { issueDetailHandlers } from '@/test/kits/projects/issueDetailStubs'
 import { appEventStream, SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
+import { settleAbsence } from '@/test/nextFrames'
 import type { ChatMessageResponse } from '@/types/chat'
 import type { MessageAttachment } from '@/types/messaging'
 
@@ -212,5 +214,59 @@ describe('이슈 챗 메시지 수정 — 첨부 빼기 (WP-1680)', () => {
     expect(screen.getByTestId('chat-message-editor')).toBeInTheDocument()
     expect(removeButtons()).toHaveLength(1)
     expect(chips().queryByTitle('b.txt')).not.toBeInTheDocument()
+  })
+})
+
+describe('이슈 챗 메시지 수정 — 4000자 상한·실패 재시도 (WP-2431, E2E 에서 이관)', () => {
+  // WP-683: 작성 입력창처럼 4000자를 넘으면 카운터가 보이고 저장이 막힌다(서버 400 영문 토스트 대신).
+  test('4000자를 넘기면 카운터가 뜨고 저장 단추·Enter 모두 막혀 PATCH 가 나가지 않는다', async () => {
+    const { handlers, patched } = setup(own({ attachments: [] }), () => ok(own()))
+    const { user } = await openChat(handlers)
+    await openEditor(user)
+
+    const input = screen.getByTestId('chat-message-editor-input')
+    setRichText(input, '가'.repeat(4001))
+    expect(within(screen.getByTestId('chat-message-editor-input-wrap')).getByTestId('char-count')).toHaveTextContent('4001 / 4000')
+    expect(screen.getByTestId('chat-message-editor-save')).toBeDisabled()
+
+    // Enter 경로도 막혀 있다.
+    await user.click(input)
+    await user.keyboard('{Enter}')
+    // 늦게 나가는 PATCH 가 없는지 잠시 더 본다(부재 확인).
+    await settleAbsence(300)
+    expect(patched).toHaveLength(0)
+    expect(screen.getByTestId('chat-message-editor')).toBeInTheDocument()
+
+    // 한도 안으로 줄이면 다시 저장할 수 있다.
+    setRichText(input, '가'.repeat(4000))
+    expect(screen.getByTestId('chat-message-editor-save')).toBeEnabled()
+  })
+
+  // #123 — 수정 실패(PATCH 500)에도 에디터가 닫히지 않고 입력한 내용이 남아 그대로 다시 저장할 수 있다.
+  test('저장이 500 이면 토스트·에디터·수정 내용을 유지하고, 재시도하면 저장되어 에디터가 닫힌다', async () => {
+    let failNext = true
+    const { handlers, patched } = setup(own({ attachments: [] }), (body) => {
+      if (failNext) {
+        failNext = false
+        return HttpResponse.json({ message: '수정 서버 오류' }, { status: 500 })
+      }
+      return ok(own({ body: body.body as string, attachments: [], editedAt: EDITED_AT }))
+    })
+    const { user } = await openChat(handlers)
+    await openEditor(user)
+
+    const input = screen.getByTestId('chat-message-editor-input')
+    setRichText(input, '원본메시지테스트_수정중인내용')
+    await user.click(screen.getByTestId('chat-message-editor-save'))
+
+    expect(await screen.findByText('수정 서버 오류')).toBeInTheDocument()
+    expect(screen.getByTestId('chat-message-editor')).toBeInTheDocument()
+    expect(input).toHaveTextContent('원본메시지테스트_수정중인내용')
+    expect(patched).toEqual([{ body: '원본메시지테스트_수정중인내용' }])
+
+    await user.click(screen.getByTestId('chat-message-editor-save'))
+    await waitFor(() => expect(screen.queryByTestId('chat-message-editor')).not.toBeInTheDocument())
+    expect(patched).toEqual([{ body: '원본메시지테스트_수정중인내용' }, { body: '원본메시지테스트_수정중인내용' }])
+    expect(screen.getByTestId(`chat-message-body-${MSG_ID}`)).toHaveTextContent('원본메시지테스트_수정중인내용')
   })
 })

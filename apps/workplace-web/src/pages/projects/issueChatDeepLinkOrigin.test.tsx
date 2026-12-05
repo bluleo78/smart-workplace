@@ -1,4 +1,4 @@
-// 채팅 딥링크를 편 뒤의 출발 화면 복귀(WP-1416) — 화면 테스트(jsdom 실제 세션 히스토리).
+// 이슈 상세의 출발 화면 복귀 — 채팅 딥링크를 편 뒤(WP-1416)와 ← 버튼·ESC·브라우저 뒤로·앞으로(#885, WP-2431) — 화면 테스트(jsdom 실제 세션 히스토리).
 // 앱 셸(AppLayout)처럼 화면의 부모에서 위치를 기록하는 useIssueOriginTracker 를 두고, 이슈 상세를 그 아래 라우트로 띄운다.
 // 1. 이슈·프로젝트가 캐시에 있으면 첫 렌더부터 서랍을 편다(replace → push) — 부모의 기록이 자식의 펴기보다 늦으면 편 아래 항목(이슈)이
 //    기록되지 않았다. 서랍을 닫으면 그 항목으로 돌아와 다시 기록되지만, 서랍이 열린 채 복귀하면(AI 옆 패널이 열려 서랍이 non-modal 이라
@@ -13,16 +13,20 @@ import { AIAssistantProvider, useAssistant } from '@/components/ai/AIAssistantCo
 import { resetIssueOriginForTest, useIssueOriginTracker } from '@/hooks/useIssueOrigin'
 import IssueDetailPage from '@/pages/projects/IssueDetailPage'
 import { settleHistory } from '@/test/history'
-import { issueChatHandlers, issueDetailHandlers } from '@/test/kits/projects/issueDetailStubs'
+import { setRichText } from '@/test/kits/projects/issueDetailRef'
+import { issueChatHandlers, issueDetailHandlers, issueDetailSubHandlers } from '@/test/kits/projects/issueDetailStubs'
 import { pageAuth, SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
 import { shellHandlers } from '@/test/msw/baseHandlers'
 import { renderScreen, type ScreenUser } from '@/test/renderScreen'
 
 import { createChatThread } from '../../../e2e/factories/chat.factory'
 import { createIssue, createIssueDetail } from '../../../e2e/factories/issue.factory'
+import { makeTaskType } from '../../../e2e/factories/issueType.factory'
 
 const ISSUE_PATH = '/projects/WP/issues/1'
 const CHAT_LINK = `${ISSUE_PATH}?chat=1`
+const FILTERED_LIST = '/projects/WP?priority=HIGH'
+const CHILD_PATH = '/projects/WP/issues/8'
 
 /** 이슈 상세 + 빈 채팅 스레드. */
 function handlers() {
@@ -43,6 +47,8 @@ function Shell() {
       <Link to="/inbox" data-testid="go-inbox">인박스</Link>
       <Link to={ISSUE_PATH} data-testid="go-issue">이슈</Link>
       <Link to={CHAT_LINK} data-testid="go-chat">알림</Link>
+      <Link to={FILTERED_LIST} data-testid="go-list">필터 목록</Link>
+      <Link to={CHILD_PATH} data-testid="go-child">하위 이슈</Link>
       <button type="button" data-testid="open-ai-side" onClick={() => assistant.open('side')}>AI</button>
       <Outlet />
     </>
@@ -127,5 +133,127 @@ describe('채팅 딥링크를 편 뒤 출발 화면 복귀 (WP-1416)', () => {
     await settleHistory()
     await waitFor(() => expect(location()).toBe('/inbox'))
     expect(historyIdx()).toBe(2)
+  })
+})
+
+// ── 출발 화면 복귀: ← 버튼·ESC·브라우저 뒤로·앞으로(#885) ──────────────────────────────────────────────
+// 출발 화면은 목록 같은 다른 화면이라 셸의 "*" 라우트(아무것도 그리지 않음)로 두고 location() 으로 본다.
+// 복귀 지점은 history.state.idx 로 되감아 찾는다(useIssueOrigin) — jsdom 의 BrowserRouter 도 같은 idx 를 심어 브라우저처럼 되감긴다(WP-995).
+
+/** 이슈 8(7 의 하위) 상세 + 7 상세 + 두 이슈의 빈 채팅 스레드. 8 의 브레드크럼에 상위 이슈(7) 크럼이 생긴다. */
+function originHandlers() {
+  const parent = createIssue({ id: 1, number: 7, projectKey: 'WP', title: '로그인 개편' })
+  const child = createIssue({
+    id: 2,
+    number: 8,
+    projectKey: 'WP',
+    title: '비밀번호 재설정 메일',
+    parent: { number: 7, title: '로그인 개편', type: makeTaskType() },
+  })
+  return [
+    ...issueDetailHandlers({ number: 8, detail: createIssueDetail({ summary: child }) }),
+    ...issueDetailSubHandlers({ number: 7, detail: createIssueDetail({ summary: parent }) }),
+    ...issueChatHandlers({ number: 8, thread: createChatThread({ threadId: 998, issueId: 2, recentMessages: [] }) }),
+    ...issueChatHandlers({ number: 7, thread: createChatThread({ threadId: 999, issueId: 1, recentMessages: [] }) }),
+    ...shellHandlers,
+  ]
+}
+
+/** originHandlers 로 path 에서 셸 + 이슈 상세를 띄운다. */
+function renderOriginShell(path: string) {
+  return renderScreen(
+    <AIAssistantProvider hotkeysEnabled={false}>
+      <Routes>
+        <Route element={<Shell />}>
+          <Route path="/projects/:key/issues/:number" element={<IssueDetailPage />} />
+          <Route path="*" element={null} />
+        </Route>
+      </Routes>
+    </AIAssistantProvider>,
+    { path, handlers: originHandlers(), auth: pageAuth },
+  )
+}
+
+/** 필터된 목록에서 출발해 이슈 8 상세에 들어간다. */
+async function openChildFromFilteredList() {
+  const view = renderOriginShell(FILTERED_LIST)
+  await go(view.user, 'go-child')
+  await screen.findByTestId('issue-back', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+  return view
+}
+
+describe('이슈 상세 이전 화면으로 돌아가기 (#885)', () => {
+  beforeEach(() => resetIssueOriginForTest())
+
+  test('상세에서 상위 이슈로 건너간 뒤에도 ← 한 번에 출발한 목록으로 복귀한다', async () => {
+    const { user, location } = await openChildFromFilteredList()
+    await user.click(screen.getByTestId('breadcrumb-parent-7'))
+    await settleHistory()
+    await waitFor(() => expect(location()).toBe('/projects/WP/issues/7'))
+    await screen.findByTestId('issue-back')
+
+    await user.click(screen.getByTestId('issue-back'))
+    await settleHistory()
+    await waitFor(() => expect(location()).toBe(FILTERED_LIST))
+  })
+
+  test('브라우저 뒤로·앞으로 이동 후에도 ← 는 출발한 목록으로 복귀한다', async () => {
+    const { user, location } = await openChildFromFilteredList()
+    window.history.back()
+    await settleHistory()
+    await waitFor(() => expect(location()).toBe(FILTERED_LIST))
+    window.history.forward()
+    await settleHistory()
+    await waitFor(() => expect(location()).toBe(CHILD_PATH))
+    await screen.findByTestId('issue-back', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+
+    await user.click(screen.getByTestId('issue-back'))
+    await settleHistory()
+    await waitFor(() => expect(location()).toBe(FILTERED_LIST))
+  })
+
+  test('직접 진입(출발 화면 없음) → ← 는 상세를 교체해 이슈 목록으로 간다(히스토리를 늘리지 않는다)', async () => {
+    const { user, location } = renderOriginShell(CHILD_PATH)
+    await screen.findByTestId('issue-back', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+    const lengthBefore = window.history.length
+
+    await user.click(screen.getByTestId('issue-back'))
+    await settleHistory()
+    await waitFor(() => expect(location()).toBe('/projects/WP/issues'))
+    // replace 이동이라 히스토리가 늘지 않는다 — push 였다면 뒤로가기가 방금 떠난 상세로 되돌아간다.
+    expect(window.history.length).toBe(lengthBefore)
+  })
+
+  test('ESC → 목록으로 복귀한다', async () => {
+    const { user, location } = await openChildFromFilteredList()
+    await user.keyboard('{Escape}')
+    await settleHistory()
+    await waitFor(() => expect(location()).toBe(FILTERED_LIST))
+  })
+
+  test('쓰다 만 코멘트가 있으면 포커스가 밖에 있어도 ESC 로 이탈하지 않는다', async () => {
+    const { user, location } = await openChildFromFilteredList()
+    setRichText(screen.getByTestId('issue-comment-input'), '작성 중인 코멘트')
+    await user.click(screen.getByTestId('breadcrumb-current')) // 작성창 밖으로 포커스 이동
+
+    await user.keyboard('{Escape}')
+    await settleHistory()
+    expect(screen.getByTestId('issue-comment-input')).toHaveTextContent('작성 중인 코멘트')
+    expect(location()).toBe(CHILD_PATH)
+  })
+
+  test('채팅 드로워가 열려 있으면 ESC 는 드로워만 닫고, 다음 ESC 가 목록으로 복귀시킨다', async () => {
+    const { user, location } = await openChildFromFilteredList()
+    await user.click(screen.getByTestId('issue-chat-open'))
+    await screen.findByTestId('issue-chat-drawer', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+
+    await user.keyboard('{Escape}')
+    await settleHistory()
+    await waitFor(() => expect(screen.queryByTestId('issue-chat-drawer')).not.toBeInTheDocument())
+    expect(location()).toBe(CHILD_PATH)
+
+    await user.keyboard('{Escape}')
+    await settleHistory()
+    await waitFor(() => expect(location()).toBe(FILTERED_LIST))
   })
 })

@@ -1,8 +1,8 @@
 // 이슈 목록 열 고르기 E2E(WP-270) — 브라우저가 있어야 판정되는 것만 남긴다.
-// 남는 것: 열을 많이 켰을 때 제목 하한·가로 스크롤·칸 정렬, 좁은 폭의 sticky 헤더 메타·일괄 작업 바, 지난해 완료일 말줄임(@layout),
-//          「열」 메뉴로 고른 개인 열이 새로고침 뒤에도 남는지(@platform).
+// 남는 것: 열을 많이 켰을 때 제목 하한·가로 스크롤·칸 정렬, 좁은 폭의 sticky 헤더 메타·일괄 작업 바, 지난해 완료일 말줄임, sticky 머리글 아래 키보드 초점(@layout).
 // URL cols 헤더·셀 렌더, 빈 cols·기본 열, 그룹 colSpan, 완료일 자동 열, 저장된 뷰와 열(POST·PATCH·수정됨·URL cols), 보드의 「열」 없음은
-// 페이지 테스트 src/pages/projects/issueListColumns.test.tsx 가 지킨다(WP-980).
+// 페이지 테스트 src/pages/projects/issueListColumns.test.tsx 가 지킨다(WP-980). 「열」 메뉴로 고른 개인 열의 새로고침 뒤 유지도 거기서 화면을
+// 내렸다 다시 띄워 지킨다(localStorage 만 쓰고 실 브라우저 기능이 없다, WP-2431).
 // 날짜는 같은 해면 연도를 생략하므로(스펙 4.6) 현재 시각을 2026-10-23(서울)로 고정한다.
 import type { Page } from '@playwright/test';
 
@@ -285,82 +285,24 @@ test.describe('이슈 목록 열 폭·스크롤 (WP-270)', { tag: '@layout' }, (
 
 });
 
-// ── 열 메뉴·개인 저장·저장된 뷰·완료일 자동 열(WP-270 Task 9) ──
-// 무엇을: 「▦ 열」 메뉴로 고른 열이 표에 반영되고 개인 저장값으로 새로고침 뒤에도 남는지(URL 은 그대로),
-//        완료일 필터가 걸리면 완료일 열이 자동으로 보이고 메뉴가 「필터로 켜짐」을 보이는지,
-//        저장된 뷰는 「현재 열 구성도 함께 저장」을 켰을 때만 cols 를 담고(사용자 결정, 스펙 4.7), 담은 뷰만 열까지 비교하는지.
-// 왜: 열 구성은 URL·개인 저장값·저장된 뷰 세 곳에 걸쳐 있어, 한 곳이 어긋나면 예전 뷰가 「수정됨」으로 보이거나 고른 열이 사라진다.
-
-test.describe('이슈 목록 열 고르기 — 개인 저장 (WP-270)', { tag: '@platform' }, () => {
-  test('「열」에서 보고자를 켜면 표에 보이고, 새로고침 뒤에도 남으며 URL 엔 cols 가 없다 — 「기본 열로 되돌리기」로 원래대로', async ({
-    authenticatedPage: page,
-  }) => {
-    // 개인 저장값이 새로고침 뒤에도 남는지 이어서 봐야 해 나눌 수 없는 한 흐름이다(로드 3번) — 부하 속 커밋 훅에서 30초 한도를 넘어(WP-1648)
-    // 한도를 늘린다.
-    test.slow();
-    await setup(page);
-    await page.goto(`/projects/${KEY}?group=none`);
-    await expect(page.getByTestId('issue-row-1')).toBeVisible(FIRST_LOAD);
-
-    // 메뉴 — 제목·기본 켜짐 항목 체크 상태.
-    await page.getByTestId('issue-column-picker').click();
-    await expect(page.getByTestId('issue-column-menu')).toContainText('표시할 열');
-    await expect(page.getByTestId('issue-column-option-assignee')).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByTestId('issue-column-option-reporter')).toHaveAttribute('aria-checked', 'false');
-    // 메뉴를 연 뒤 커스텀 필드 정의를 불러와 후보로 보인다.
-    await expect(page.getByTestId('issue-column-option-cf7')).toHaveText('고객사');
-    await page.getByTestId('issue-column-option-reporter').click();
-    // 고른 뒤에도 메뉴는 열려 있다(여러 열을 연달아 고르게).
-    await expect(page.getByTestId('issue-column-option-reporter')).toHaveAttribute('aria-checked', 'true');
-    await page.keyboard.press('Escape');
-
-    await expect.poll(() => visibleHeaders(page, 'thead')).toEqual(['ID', '제목', '담당자', '마감', '보고자']);
-    await expect(page.getByTestId('issue-row-1-reporter')).toContainText('이진우');
-    expect(new URL(page.url()).searchParams.has('cols')).toBe(false);
-
-    // 개인 저장값 — 새로고침 뒤에도 같은 열.
-    await page.reload();
-    await expect(page.getByTestId('issue-row-1')).toBeVisible();
-    await expect.poll(() => visibleHeaders(page, 'thead')).toEqual(['ID', '제목', '담당자', '마감', '보고자']);
-    expect(new URL(page.url()).searchParams.has('cols')).toBe(false);
-
-    // 필터를 바꿔도 열은 그대로.
-    await page.getByTestId('quick-filter-priority-trigger').click();
-    await page.getByTestId('facet-value-priority-HIGH').click();
-    await page.keyboard.press('Escape');
-    await expect(page).toHaveURL(/priority=HIGH/);
-    await expect.poll(() => visibleHeaders(page, 'thead')).toEqual(['ID', '제목', '담당자', '마감', '보고자']);
-
-    // 기본 열로 되돌리기.
-    await page.getByTestId('issue-column-picker').click();
-    await page.getByTestId('issue-column-reset').click();
-    await expect.poll(() => visibleHeaders(page, 'thead')).toEqual(['ID', '제목', '담당자', '마감']);
-    await page.reload();
-    await expect(page.getByTestId('issue-row-1')).toBeVisible();
-    await expect.poll(() => visibleHeaders(page, 'thead')).toEqual(['ID', '제목', '담당자', '마감']);
-  });
-});
-
 test.describe('이슈 목록 키보드 초점과 sticky 머리글 (WP-2068)', () => {
   test('키보드로 위로 이동해도 초점이 sticky 머리글에 가려지지 않는다(WP-2068)', { tag: ['@layout', '@input'] }, async ({
     authenticatedPage: page,
   }) => {
-    // 표를 벗어날 때까지(40행이면 170번 안팎) 키를 누르며 매번 재므로 부하 속 커밋 훅에서도 시간이 모자라지 않게 한도를 늘린다.
-    test.setTimeout(120_000);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    // 이슈 40개 — 표 본문이 세로로 스크롤되는 길이.
-    const issues = Array.from({ length: 40 }, (_, i) =>
+    // 낮은 뷰포트(높이 500) + 이슈 14개 — 표 본문이 세로로 스크롤되는 최소 길이. 행이 많을수록 키 입력마다 page.evaluate 왕복이 늘어 느려진다(WP-2431).
+    await page.setViewportSize({ width: 1440, height: 500 });
+    const issues = Array.from({ length: 14 }, (_, i) =>
       createIssue({ id: i + 1, number: i + 1, title: `키보드 이동 이슈 ${i + 1}` }),
     );
     await setup(page, { issues });
     await page.goto(`/projects/${KEY}?group=none`);
-    const last = page.getByTestId('issue-row-40');
+    const last = page.getByTestId('issue-row-14');
     await expect(last).toBeVisible(FIRST_LOAD);
     await last.getByRole('link').first().focus();
 
     // Shift+Tab 으로 위로 거슬러 오르며, 표 안 초점의 위쪽(초점 링 2px 포함)이 머리글에 덮이는지 매번 잰다(완전 가림도 위쪽 덮임에 든다).
     // 표 본문은 tbody 가 여럿일 수 있어 첫 tbody 가 아니라 초점이 든 tbody 로 판정하고, 첫 행까지 실제로 닿았는지도 본다.
-    // 행마다 탭 정지가 넷(행·선택 칸·제목 링크·작업 메뉴)이라 40행 전체를 오르도록 넉넉히 누르고, 초점이 표를 벗어나면 멈춘다.
+    // 행마다 탭 정지가 넷(행·선택 칸·제목 링크·작업 메뉴)이라 14행 전체를 오르도록 넉넉히 누르고, 초점이 표를 벗어나면 멈춘다.
     let inTable = 0;
     let reachedFirst = false;
     const covered: string[] = [];

@@ -1,8 +1,8 @@
 // 데스크톱 보드 — 프로젝트 상태 목록 컬럼·statusId DnD·범주 띠 ＋·헤더 ⋯ (WP-808).
 // 백엔드 없이 page.route 로 모킹 — 상태 목록은 POST·PATCH 를 반영하는 상태 있는 목으로 둔다(추가·이름 변경 뒤 재조회).
-// 브라우저가 있어야 판정되는 것만 남긴다 — 컬럼 배선(@wiring)·띠 폭/＋ 위치·편집 중 헤더 높이(@layout)·포커스 복원·IME·카드 끌기(@input)·
+// 브라우저가 있어야 판정되는 것만 남긴다 — 컬럼 배선(@wiring)·띠 폭/＋ 위치·편집 중 헤더 높이(@layout)·마우스로 연 메뉴의 포커스 복원·카드 끌기(@input)·
 // 설정 상태 섹션으로 넘어가기(@flow). 상태 색 클래스·＋/⋯ 추가 payload·상태 필터 조회·상태 목록 오류와 다시 시도·20개 상한·
-// 409/30자 오류·컬럼에서 이슈 추가 중 상태 삭제(WP-936)·역할/개인 프로젝트별 진입점·「완료 모두 보기」는
+// 409/30자 오류·헤더 ⋯ 이름 변경 PATCH·키보드로 연 편집기·메뉴의 Esc 포커스 복원·한글 조합 Enter(합성 이벤트)·컬럼에서 이슈 추가 중 상태 삭제(WP-936)·역할/개인 프로젝트별 진입점·「완료 모두 보기」는
 // 페이지 테스트 src/pages/projects/boardCustomStatus.test.tsx 가 지킨다(WP-971).
 
 import type { Page } from '@playwright/test';
@@ -14,7 +14,6 @@ import { mockApi } from '../../fixtures/api-mock';
 import { mockProjectSettings } from '../../fixtures/project-settings-mocks';
 import { expect, test } from '../../fixtures/auth.fixture';
 import { trackRequests } from '../../fixtures/requests';
-import { pressMacChromeImeEnter } from '../../fixtures/ime';
 import { dropDnd, expectStays } from '../../fixtures/wait';
 import type { IssueResponse } from '../../../src/types/issue';
 import type { ProjectStatus } from '../../../src/types/projectStatus';
@@ -142,69 +141,6 @@ test.describe('보드 — 프로젝트 상태 컬럼(WP-808)', () => {
     await expect(page.getByTestId('status-row-12')).toContainText('리뷰 대기');
   });
 
-  test('헤더 ⋯ 이름 변경은 인라인 편집으로 PATCH 하고 포커스가 ⋯ 로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubBoard(page);
-    const patches = trackRequests(page, 'PATCH', `${STATUSES_PATH}/2`);
-    await page.goto(`/projects/${KEY}?view=board`);
-
-    await page.getByTestId('board-col-menu-2').click();
-    await page.getByRole('menuitem', { name: '이름 변경' }).click();
-    const input = page.getByTestId('board-col-2').getByTestId('status-name-input');
-    // 헤더 자리에서 현재 이름으로 시작한다.
-    await expect(input).toHaveValue('진행 중');
-    await input.fill('작업 중');
-    await input.press('Enter');
-
-    await expect.poll(() => patches.lastBody()).toEqual({ name: '작업 중' });
-    await expect(page.getByTestId('board-col-2').locator('header')).toContainText('작업 중');
-    await expect(page.getByTestId('status-name-input')).toHaveCount(0);
-    // Enter 로 끝내면 포커스는 그 컬럼의 ⋯ 로 돌아온다(body 로 떨어지지 않는다).
-    await expect(page.getByTestId('board-col-menu-2')).toBeFocused();
-  });
-
-  test('키보드로 연 편집기를 Esc 로 닫으면 포커스가 연 버튼(⋯·＋)으로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubBoard(page);
-    await page.goto(`/projects/${KEY}?view=board`);
-    const menu = page.getByTestId('board-col-menu-2');
-
-    // 인라인 이름 변경 → Esc.
-    await menu.click();
-    await page.getByRole('menuitem', { name: '이름 변경' }).click();
-    await expect(page.getByTestId('status-name-input')).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('status-name-input')).toHaveCount(0);
-    await expect(menu).toBeFocused();
-
-    // 「이 뒤에 상태 추가」 팝오버 → Esc.
-    await menu.click();
-    await page.getByRole('menuitem', { name: '이 뒤에 상태 추가' }).click();
-    await expect(page.getByTestId('status-name-input')).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('status-name-input')).toHaveCount(0);
-    await expect(menu).toBeFocused();
-
-    // 범주 띠 ＋ 팝오버 → Esc.
-    const plus = page.getByTestId('board-band-add-IN_PROGRESS');
-    await plus.click();
-    await expect(page.getByTestId('status-name-input')).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('status-name-input')).toHaveCount(0);
-    await expect(plus).toBeFocused();
-  });
-
-  // WP-1778 — 메뉴만 열고 Esc 로 닫으면 초점이 body 로 사라지던 결함.
-  test('키보드로 연 컬럼 ⋯ 메뉴를 Esc 로 닫으면 초점이 ⋯ 로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubBoard(page);
-    await page.goto(`/projects/${KEY}?view=board`);
-    const btn = page.getByTestId('board-col-menu-2');
-    await btn.focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('menu')).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('menu')).toBeHidden();
-    await expect(btn).toBeFocused();
-  });
-
   // WP-1778 — Radix 트리거가 pointerdown 을 막아 마우스 클릭은 ⋯ 에 초점을 주지 않는다. 열 때 초점이 있던 다른 곳으로 가면 안 된다.
   test('마우스로 연 컬럼 ⋯ 메뉴를 Esc 로 닫아도 초점이 ⋯ 로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await stubBoard(page);
@@ -239,45 +175,16 @@ test.describe('보드 — 프로젝트 상태 컬럼(WP-808)', () => {
     expect(patches.count()).toBe(0);
   });
 
-  test('한글 조합 중 Enter 는 저장하지 않고, 확정 뒤 Enter 로 저장한다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubBoard(page);
-    const posts = trackRequests(page, 'POST', STATUSES_PATH);
-    await page.goto(`/projects/${KEY}?view=board`);
-
-    await page.getByTestId('board-band-add-IN_PROGRESS').click();
-    const input = page.getByTestId('status-name-input');
-    await input.fill('검토');
-    // 조합 Enter(isComposing)·꼬리 Enter 는 글자 확정용 — 설정 추가 폼과 같이 저장으로 보지 않는다(WP-937).
-    await pressMacChromeImeEnter(input, '토');
-    await expectStays(page, posts.count, 0);
-    await expect(input).toHaveValue('검토');
-    await input.press('Enter');
-    await expect.poll(() => posts.lastBody()).toEqual({ name: '검토', category: 'IN_PROGRESS' });
-  });
-
   // 끄는 동안 오른쪽에 떠오르는 에픽 패널(드롭 대상 아님)이 4번째 컬럼을 가리지 않도록 넓은 화면에서 끈다.
   test.describe('카드 끌어 놓기', { tag: '@input' }, () => {
     test.use({ viewport: { width: 1920, height: 1000 } });
 
-    test('카드를 새 컬럼으로 끌면 statusId 로 PATCH 한다', async ({ authenticatedPage: page }) => {
-      const issues = await stubIssuesWithPatch(page);
-      const patches = trackRequests(page, 'PATCH', `${ISSUES_PATH}/1/status`);
-      await page.goto(`/projects/${KEY}?view=board`);
-      await expect(page.getByTestId('board-col-1').getByTestId('issue-card-1')).toBeVisible();
-
-      await dragCardTo(page, 'issue-card-1', 'board-col-12');
-
-      await expect.poll(() => patches.lastBody()).toEqual({ statusId: 12 });
-      await expect(page.getByTestId('board-col-12').getByTestId('issue-card-1')).toBeVisible();
-      // 서버 반영 뒤 재조회해도 새 컬럼에 남는다.
-      await expect.poll(() => issues[0].statusId).toBe(12);
-      await expectStays(page, () => page.getByTestId('board-col-12').getByTestId('issue-card-1').count(), 1);
-    });
-
-    test('PATCH 응답이 늦어도 카드는 새 컬럼에 바로 있다', async ({ authenticatedPage: page }) => {
+    test('카드를 새 컬럼으로 끌면 응답을 기다리지 않고 바로 옮기고 statusId 로 PATCH 하며, 서버 반영 뒤 재조회해도 새 컬럼에 남는다', async ({ authenticatedPage: page }) => {
+      // PATCH 응답을 붙잡아 「응답이 늦어도 낙관적으로 먼저 옮긴다」를 같은 끌기 한 번에서 본다.
       let release!: () => void;
       const held = new Promise<void>((r) => (release = r));
-      await stubIssuesWithPatch(page, held);
+      const issues = await stubIssuesWithPatch(page, held);
+      const patches = trackRequests(page, 'PATCH', `${ISSUES_PATH}/1/status`);
       await page.goto(`/projects/${KEY}?view=board`);
       await expect(page.getByTestId('board-col-1').getByTestId('issue-card-1')).toBeVisible();
 
@@ -286,14 +193,17 @@ test.describe('보드 — 프로젝트 상태 컬럼(WP-808)', () => {
       // 응답을 붙잡아 둔 동안에도 낙관적 갱신(statusId 패치)으로 이미 새 컬럼에 있다.
       await expect(page.getByTestId('board-col-12').getByTestId('issue-card-1')).toBeVisible();
       await expect(page.getByTestId('board-col-1').getByTestId('issue-card-1')).toHaveCount(0);
+      await expect.poll(() => patches.lastBody()).toEqual({ statusId: 12 });
       release();
+      // 서버 반영 뒤 재조회해도 새 컬럼에 남는다.
+      await expect.poll(() => issues[0].statusId).toBe(12);
+      await expectStays(page, () => page.getByTestId('board-col-12').getByTestId('issue-card-1').count(), 1);
     });
 
-    // 409 STATUS_DELETED: 서버 확인 뒤 삭제가 커밋된 경합. 400 STATUS_NOT_FOUND: 요청 전에 이미 삭제돼 보드의 상태 목록이 낡은 경우.
-    // 둘 다 서버 문구를 띄우고 상태 목록을 다시 받아 그 컬럼을 지운다(WP-936).
+    // 409 STATUS_DELETED: 서버 확인 뒤 삭제가 커밋된 경합 — 서버 문구를 띄우고 상태 목록을 다시 받아 그 컬럼을 지운다(WP-936).
+    // 400 STATUS_NOT_FOUND(요청 전에 이미 삭제) 변형은 코드 분기를 훅 테스트(useProjectStatuses·useIssue)가 지킨다.
     for (const gone of [
       { status: 409, code: 'STATUS_DELETED', message: '상태가 방금 삭제됐어요. 다른 상태를 골라 주세요.' },
-      { status: 400, code: 'STATUS_NOT_FOUND', message: '상태를 찾을 수 없어요. 다른 상태를 골라 주세요.' },
     ]) {
       test(`옮긴 상태가 없어졌으면(${gone.status} ${gone.code}) 서버 안내를 보이고 상태 목록을 다시 받아 그 컬럼을 지운다`, async ({ authenticatedPage: page }) => {
         const issues = [createIssue({ id: 1, number: 1, title: '옮길 카드', status: 'TODO' })];

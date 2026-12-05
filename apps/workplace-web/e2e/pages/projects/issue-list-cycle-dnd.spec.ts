@@ -181,13 +181,18 @@ async function clickUndo(page: Page, moves: () => MoveBody[]) {
 
 test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input' }, () => {
   test(
-    '진행 중 → 접힌 예정 구간 헤더 — 이동 요청·즉시 반영·되돌리기',
+    '같은 구간에 놓으면 요청 없음 — 진행 중 → 접힌 예정 구간 헤더 이동 요청·즉시 반영·되돌리기',
     { tag: '@smoke' },
     async ({ authenticatedPage: page }) => {
       const { moves } = await setup(page);
       await page.goto(`/projects/${KEY}`);
       await expect(row(page, 'cycle-1', 12)).toBeVisible();
       await expect(page.getByTestId('list-cycle-toggle-cycle-3')).toHaveAttribute('aria-expanded', 'false');
+
+      // 같은 구간에 먼저 놓아 본다 — 요청이 나가지 않고 행도 그대로다(같은 setup·goto 로 이어 본다, WP-2431).
+      await dragRowTo(page, row(page, 'cycle-1', 12), 'cycle-1');
+      await expectStays(page, moves, []);
+      await expect(row(page, 'cycle-1', 12)).toBeVisible();
 
       await dragRowTo(page, row(page, 'cycle-1', 12), 'cycle-3', async () => {
         // 드래그 중 — 대상 구간 전체 강조 + 안내, 출발 구간은 반응 없음.
@@ -258,16 +263,6 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
     await expect(row(page, 'cycle-1', 11)).toHaveCount(0);
     await expect(row(page, 'cycle-2', 11)).toBeVisible();
     await expect(row(page, 'backlog', 11)).toHaveCount(0);
-  });
-
-  test('같은 구간에 놓으면 요청 없음', async ({ authenticatedPage: page }) => {
-    const { moves } = await setup(page);
-    await page.goto(`/projects/${KEY}`);
-    await expect(row(page, 'cycle-1', 12)).toBeVisible();
-
-    await dragRowTo(page, row(page, 'cycle-1', 12), 'cycle-1');
-    await expectStays(page, moves, []);
-    await expect(row(page, 'cycle-1', 12)).toBeVisible();
   });
 
   test('사이클 필터로 보이는 완료 구간에는 놓을 수 없다 — 드래그 중 차단 표시', async ({ authenticatedPage: page }) => {

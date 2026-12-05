@@ -1,9 +1,10 @@
 // 「AI 에게 맡기기」 칸의 「지금 실행」(WP-1313) — 일정이 있으면 버튼이 보이고, 누르면 test-runs 를 POST 하고 「결과는 채팅에 남는다」 토스트와
 // 함께 「실행 중…」으로 잠긴다. 남의 개인 비서 일정·읽기 전용 이슈는 잠그고 이유를 보이며, 서버 409 문구는 토스트로 보인다.
-import { screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { TEST_RUN_POLL_MS } from '@/hooks/queries/useIssueRecurrence'
 import { renderScreen } from '@/test/renderScreen'
 import type { IssueRecurrence } from '@/types/issueRecurrence'
 
@@ -99,6 +100,35 @@ describe('TaskRecurrenceField 「지금 실행」(WP-1313)', () => {
     await waitFor(() => expect(screen.getByTestId('task-recurrence-run-now')).toHaveTextContent('지금 실행'))
     expect(screen.getByTestId('task-recurrence-run-now')).toBe(button)
     expect(button).toHaveFocus()
+  })
+
+  // WP-1852(E2E 에서 이관): 실행 중 반복은 10초(TEST_RUN_POLL_MS)마다 스스로 다시 읽힌다 — 가짜 시계로 그 한 번을 즉시 지나
+  // 서버가 실행을 마친 뒤의 폴링만으로 버튼이 풀리고 초점이 같은 버튼으로 돌아오는지 본다(무효화를 손으로 부르는 위 테스트와 달리 폴링 경로).
+  describe('폴링으로 끝난 것을 알아챈다', () => {
+    afterEach(() => vi.useRealTimers())
+
+    it('실행 중 10초 뒤 다시 읽어 끝났으면 버튼이 풀리고 초점이 돌아온다(WP-1852)', async () => {
+      // 시계만 가짜 — MSW·Promise 는 그대로 흐른다. 시계는 직접 앞으로 돌린다(shouldAdvanceTime 을 쓰지 않아 결정적).
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+      const { state } = setup(recurrence())
+      // 가짜 시계 아래에서 RTL 의 findBy·waitFor 는 멈춘다 — 시계를 조금씩 흘리며 재는 vi.waitFor 로 기다린다.
+      await vi.waitFor(() => expect(screen.getByTestId('task-recurrence-run-now')).toBeEnabled())
+      const button = screen.getByTestId('task-recurrence-run-now')
+      button.focus()
+      fireEvent.click(button)
+      await vi.waitFor(() => expect(screen.getByTestId('task-recurrence-run-now')).toHaveTextContent('실행 중…'))
+      expect(screen.getByTestId('task-recurrence-run-now-reason')).toHaveFocus()
+
+      // 서버가 실행을 마쳤다 — 폴링 간격이 지나면 반복을 다시 받는다.
+      state.r = { ...state.r!, testRunning: false }
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(TEST_RUN_POLL_MS + 100)
+      })
+
+      await vi.waitFor(() => expect(screen.getByTestId('task-recurrence-run-now')).toHaveTextContent('지금 실행'))
+      expect(screen.getByTestId('task-recurrence-run-now')).toBe(button)
+      expect(button).toHaveFocus()
+    })
   })
 
   it('잠기면 오른쪽 끝 자리(ml-auto)는 이유 툴팁 감싸개에 단다(WP-1809)', async () => {

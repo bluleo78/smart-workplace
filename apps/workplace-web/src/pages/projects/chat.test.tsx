@@ -1,18 +1,22 @@
 // 이슈 채팅 드로워(Phase 6d·#208·#289·#338·WP-213·WP-365) — 페이지 테스트(WP-980).
 // AGENT 메시지 표식, 이전 메시지 더 보기(커서 요청), 변경 없는 저장의 PATCH 생략, 날짜 구분선(KST), canPost=false 안내는
 // 브라우저 없이 판정되므로 e2e/pages/projects/chat.spec.ts 에서 옮겼다.
-// 그 spec 에는 작성 흐름 배선(@wiring)·에디터 입력·포커스(@input)·말풍선 배치·스크롤(@layout)·실시간 typing·브라우저 시간대(@platform)가 남는다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+// WP-2431: 입력 중 typing 송신(3초 throttle)·전송 실패(500) 토스트·입력 보존·재시도도 여기로 옮겼다.
+// WP-1492: 멘션 후보에 대화에 없는 프로젝트 AI 를 넣는 배선도 여기서 지킨다(남의 비서·비참여 사람은 빠진다).
+// 그 spec 에는 작성 흐름 배선(@wiring)·에디터 입력·멘션·포커스·수정 저장(@input)·말풍선 배치·스크롤(@layout)이 남는다.
+import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 import { issueChatHandlers, recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { openIssueDetail } from '@/test/kits/projects/openIssueDetail'
+import { settleAbsence } from '@/test/nextFrames'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import type { ChatMessageResponse, ChatThreadResponse } from '@/types/chat'
 
 import { createChatMember, createChatMessage, createChatThread } from '../../../e2e/factories/chat.factory'
 import { createIssue, createIssueDetail } from '../../../e2e/factories/issue.factory'
+import { createAgentMember, createMember } from '../../../e2e/factories/project.factory'
 
 const THREAD_ID = 100
 const ME_ID = 1
@@ -123,7 +127,7 @@ describe('수정·권한', () => {
     await waitFor(() => expect(screen.queryByTestId('chat-message-editor')).not.toBeInTheDocument())
     expect(screen.getByTestId('chat-message-body-800')).toHaveTextContent('원본')
     // 늦게 나가는 PATCH 가 없는지 잠시 더 본다(부재 확인).
-    await act(() => new Promise((r) => setTimeout(r, 300)))
+    await settleAbsence(300)
     expect(requests.count('PATCH', /\/api\/v1\/chat\/messages\/\d+$/)).toBe(0)
   })
 
@@ -136,5 +140,106 @@ describe('수정·권한', () => {
       '이 대화는 프로젝트 멤버와 이슈를 등록한 사람만 쓸 수 있습니다.',
     )
     expect(screen.queryByTestId('chat-composer')).not.toBeInTheDocument()
+  })
+})
+
+describe('입력 송신·전송 실패 (WP-2431, E2E 에서 이관)', () => {
+  // #37 — 입력 중 typing 송신: 본문이 바뀌면 POST /typing, 3초 안에는 다시 보내지 않는다(throttle).
+  // throttle 은 Date.now 차이로 판정하므로 Date.now 만 오프셋으로 앞당긴다(실시간 3초를 기다리지 않고 결정적으로).
+  test('입력하면 typing 을 한 번 보내고, 3초 안에 더 입력해도 보내지 않으며, 3초가 지난 뒤 입력하면 다시 보낸다', async () => {
+    const requests = recordRequests()
+    const { user } = await openChat(thread())
+    const input = screen.getByTestId('chat-composer-input')
+    const typingPath = `/api/v1/chat/threads/${THREAD_ID}/typing`
+    const realNow = Date.now.bind(Date)
+    let offset = 0
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset)
+    try {
+      await user.type(input, '타이핑')
+      await waitFor(() => expect(requests.count('POST', typingPath)).toBe(1))
+      offset = 2900 // 아직 3초 안
+      await user.type(input, ' 계속')
+      // typing POST 는 MSW 로 비동기로 나가므로, 잘못 나간 두 번째 요청이 기록될 틈을 준 뒤 부재를 본다.
+      await settleAbsence()
+      expect(requests.count('POST', typingPath)).toBe(1)
+      offset = 3100 // 3초 경과
+      await user.type(input, '!')
+      await waitFor(() => expect(requests.count('POST', typingPath)).toBe(2))
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  // #123 — 전송 실패(POST 500)면 서버 문구 토스트가 뜨고 컴포저 입력은 보존되어 그대로 재시도할 수 있다.
+  test('전송이 500 이면 토스트를 띄우고 입력을 보존하며, 재시도하면 같은 본문이 다시 나가 성공한다', async () => {
+    const sent: unknown[] = []
+    let failNext = true
+    const { user } = await openChat(thread(), {
+      handlers: [
+        http.post(`/api/v1/chat/threads/${THREAD_ID}/messages`, async ({ request }) => {
+          const payload = (await request.json()) as { body: string }
+          sent.push(payload.body)
+          if (failNext) {
+            failNext = false
+            return HttpResponse.json({ message: '서버 오류' }, { status: 500 })
+          }
+          return HttpResponse.json(
+            createChatMessage({ id: 1001, threadId: THREAD_ID, authorId: ME_ID, authorName: '테스트 사용자', body: payload.body }),
+            { status: 201 },
+          )
+        }),
+      ],
+    })
+    const input = screen.getByTestId('chat-composer-input')
+    await user.type(input, '전송실패될메시지XYZ')
+    await user.click(screen.getByTestId('chat-composer-submit'))
+
+    expect(await screen.findByText('서버 오류')).toBeInTheDocument()
+    expect(input).toHaveTextContent('전송실패될메시지XYZ')
+    expect(sent).toEqual(['전송실패될메시지XYZ'])
+
+    await user.click(screen.getByTestId('chat-composer-submit'))
+    await waitFor(() => expect(sent).toEqual(['전송실패될메시지XYZ', '전송실패될메시지XYZ']))
+    expect(await screen.findByTestId('chat-message-1001')).toBeInTheDocument()
+    await waitFor(() => expect(input).toHaveTextContent(''))
+  })
+})
+
+describe('멘션 후보 배선 (WP-1492)', () => {
+  // IssueChatSection 이 프로젝트 멤버를 후보 합치기에 넘기는지 — 대화에 없는 프로젝트 AI 는 고를 수 있고, 남의 개인 비서·비참여 사람은 없다.
+  // (후보 합치기 규칙 자체는 순수 함수 테스트가 지킨다. 여기는 화면이 그 입력을 실제로 넘기는 배선만 본다.)
+  test('@ 를 치면 대화에 없는 프로젝트 AI 는 후보에 있고(고르면 <@50> 으로 나간다), 남의 개인 비서·비참여 사람은 없다', async () => {
+    const projectMembers = [
+      createAgentMember({ userId: 50, username: 'project-bot', name: '프로젝트 AI' }),
+      createAgentMember({ userId: 51, username: '__assistant_u7', name: '남의 비서' }),
+      createMember({ userId: 2, username: 'outsider', name: '비참여 사람' }),
+    ]
+    const sent: string[] = []
+    const { user } = await openChat(thread(), {
+      handlers: [
+        http.get('/api/v1/projects/WP/members', () => HttpResponse.json(projectMembers)),
+        // 고른 프로젝트 AI 가 대화 멤버가 아니어도 <@id> 로 나가는지 본다(후보만 보이고 엉뚱한 값이 나가는 회귀 방지).
+        http.post(`/api/v1/chat/threads/${THREAD_ID}/messages`, async ({ request }) => {
+          const payload = (await request.json()) as { body: string }
+          sent.push(payload.body)
+          return HttpResponse.json(
+            createChatMessage({ id: 1002, threadId: THREAD_ID, authorId: ME_ID, authorName: '테스트 사용자', body: payload.body }),
+            { status: 201 },
+          )
+        }),
+      ],
+    })
+    await user.type(screen.getByTestId('chat-composer-input'), '@')
+
+    expect(await screen.findByTestId('chat-mention-option-50')).toBeInTheDocument()
+    // 스레드 참여 AI 는 그대로 후보다.
+    expect(screen.getByTestId('chat-mention-option-99')).toBeInTheDocument()
+    expect(screen.queryByTestId('chat-mention-option-51')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('chat-mention-option-2')).not.toBeInTheDocument()
+
+    await user.click(screen.getByTestId('chat-mention-option-50'))
+    await user.click(screen.getByTestId('chat-composer-submit'))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toContain('<@50>')
   })
 })

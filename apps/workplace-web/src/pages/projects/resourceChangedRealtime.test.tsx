@@ -3,12 +3,10 @@
 // 실제 서버 없이 프레임 → 캐시 무효화 → 재조회 → 행 변화만 보므로 e2e/pages/projects/resource-changed-realtime.spec.ts 에서 옮겼다(그 spec 은 지웠다).
 import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
-import { setAccessToken } from '@/api/client'
-import { useEventStream } from '@/hooks/useEventStream'
 import { emptyChildrenHandler } from '@/test/kits/projects/children'
-import { controllableEvents, resourceChangedFrame } from '@/test/kits/projects/issueDetailEvents'
+import { controllableEvents, EventStream, installStreamAccessToken, resourceChangedFrame } from '@/test/kits/projects/issueDetailEvents'
 import { renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
 import { renderProjectScreen } from '@/test/kits/projects/projectDetailScreen'
 import type { IssueResponse } from '@/types/issue'
@@ -18,15 +16,7 @@ import { createProject } from '../../../e2e/factories/project.factory'
 
 const KEY = 'WP'
 
-/** 통합 SSE 구독 — 앱 셸(AppLayout)이 로그인 사용자로 거는 것과 같다. 화면만 띄우므로 따로 마운트한다. */
-function EventStream() {
-  useEventStream(1)
-  return null
-}
-
-// 스트림은 액세스 토큰이 있어야 연결한다 — renderPage 에선 인증 부팅(refresh)이 넣던 값을 테스트가 넣는다.
-beforeEach(() => setAccessToken('test-access-token'))
-afterEach(() => setAccessToken(null))
+installStreamAccessToken()
 
 /** 목록·상세 목 + 열린 SSE. release() 가 서버 상태를 바꾸고 resource.changed 를 보낸다(ids 는 이슈 DB id). */
 function setup(initial: IssueResponse[]) {

@@ -1,15 +1,17 @@
 // 모바일 이슈 상세(WP-196) — 페이지 테스트(WP-981).
 // 속성 칩의 문구·접근 이름·조건부 렌더, 칩 시트에서 고른 값의 PATCH/PUT payload, ＋ 속성 시트 구성·권한 안내,
 // 제목·본문 편집 바의 저장/취소 요청 횟수는 브라우저 없이 판정되므로 e2e/pages/mobile/issue-detail.spec.ts 에서 옮겼다.
-// 칩 줄 위치·넘침·말줄임·팝오버 위치·키보드 위 하단 바(@layout), 포커스 유지·IME·파일 선택(@input)은 E2E 에 남는다.
+// 하위 태스크·에픽 하위 이슈 추가 칸의 포커스 유지·유형 먼저 고르기, 한글 IME 꼬리 Enter 저장(WP-331)도 jsdom 으로 옮겼다(WP-2431).
+// 칩 줄 위치·넘침·말줄임·팝오버 위치·키보드 위 하단 바(@layout), ＋ 속성 시트 초점 가두기·첨부 시트·전송 중 포커스 유지·편집 바 전환 때 코멘트 초안(@input)은 E2E 에 남는다.
 // 앱 셸을 보지 않으므로 이슈 상세 화면만 renderScreen 으로 띄운다(WP-1002).
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { renderMobileRoute } from '@/test/kits/mobile/mobileScreen'
 import { emptyChildrenHandler } from '@/test/kits/projects/children'
 import { setRichBody } from '@/test/kits/projects/issueDetailRef'
+import { settleAbsence } from '@/test/nextFrames'
 import { mockViewport } from '@/test/viewport'
 import type { IssueDetailResponse, IssueResponse } from '@/types/issue'
 
@@ -499,4 +501,79 @@ describe('하단 편집 바 — 저장·취소 요청', () => {
       expect(screen.getByTestId('issue-comment-input')).toBeVisible()
     })
   }
+})
+
+// 하위 태스크·하위 이슈 추가 칸(모바일) — 포커스 유지·유형 먼저 고르기는 e2e/pages/mobile/issue-detail.spec.ts 에서 옮겼다.
+// jsdom 은 iOS WebKit 의 「탭해도 포커스 안 줌」을 만들지 못하므로, 그 순서(누름 → 입력칸 blur(relatedTarget 없음))를 이벤트로 직접 보낸다.
+describe('하위 태스크·하위 이슈 추가 칸', () => {
+  const childPosts = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && c.path.endsWith('/issues'))
+
+  test('「＋ 하위 태스크 추가」 탭 → 입력칸 펼침, Enter·「추가」 로 추가해도 칸·포커스 유지, 비운 채 포커스를 잃으면 접힘', async () => {
+    const { user, calls } = await open()
+    expect(screen.queryByTestId('child-add-input')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('child-add-open'))
+    const input = await screen.findByTestId('child-add-input')
+    expect(input).toHaveFocus()
+    await user.type(input, '첫 하위{Enter}')
+    await waitFor(() => expect(childPosts(calls)).toHaveLength(1))
+    await waitFor(() => expect(input).toHaveValue(''))
+    expect(input).toHaveFocus()
+    // 「추가」 버튼 탭도 입력칸 포커스를 뺏지 않는다(iOS 키보드 유지).
+    await user.type(input, '둘째 하위')
+    await user.click(within(screen.getByTestId('child-add-form')).getByRole('button', { name: '추가' }))
+    await waitFor(() => expect(childPosts(calls)).toHaveLength(2))
+    await waitFor(() => expect(input).toHaveValue(''))
+    expect(input).toHaveFocus()
+    // 비운 채로 포커스를 잃으면 다시 접힌다.
+    act(() => input.blur())
+    expect(await screen.findByTestId('child-add-open')).toBeInTheDocument()
+  })
+
+  // WP-653 — 제목을 쓰기 전에 유형부터 누르면 입력칸 blur(relatedTarget 없음)로 폼 전체가 접혀 유형을 고를 수 없었다.
+  test('에픽 「＋ 하위 이슈 추가」 — 제목 전에 유형부터 골라도 칸이 유지되고, 고르면 제목칸으로 돌아온다', async () => {
+    const { user, calls } = await open({ over: { type: makeEpicType() } })
+    await user.click(screen.getByTestId('child-add-open'))
+    const input = await screen.findByTestId('child-add-input')
+    expect(input).toHaveFocus()
+    const typeSelect = screen.getByTestId('epic-child-type-select')
+    // iOS Safari(WebKit)는 버튼을 눌러도 포커스를 주지 않아 입력칸이 relatedTarget 없이 blur 된다 — 같은 순서를 이벤트로.
+    fireEvent.pointerDown(typeSelect, { pointerType: 'touch' })
+    act(() => input.blur())
+    expect(screen.getByTestId('child-add-input')).toBeInTheDocument()
+    await user.click(typeSelect)
+    await user.click(await screen.findByRole('option', { name: '버그' }))
+    await waitFor(() => expect(typeSelect).toHaveTextContent('버그'))
+    // 유형을 고른 다음은 제목 — 키보드가 바로 다시 올라오게 제목칸에 포커스.
+    await waitFor(() => expect(input).toHaveFocus())
+    await user.type(input, '결제 승인 실패 시 재시도{Enter}')
+    await waitFor(() => expect(childPosts(calls)).toHaveLength(1))
+    expect(childPosts(calls)[0].body).toMatchObject({ title: '결제 승인 실패 시 재시도', typeId: 2, parentNumber: 7 })
+    // 비운 채로 폼 밖을 누르면 지금처럼 접힌다.
+    act(() => input.blur())
+    expect(await screen.findByTestId('child-add-open')).toBeInTheDocument()
+  })
+})
+
+// 한글 IME(WP-331) — Playwright 는 실제 조합을 못 만들어 E2E 도 브라우저 이벤트 순서를 dispatch 할 뿐이라 jsdom 에서 같은 순서를 보낸다.
+// e2e/pages/mobile/issue-detail.spec.ts 에서 옮겼다.
+describe('제목 편집 — 한글 IME Enter', () => {
+  test('조합 Enter 와 확정 직후 꼬리 Enter 로는 저장하지 않고, 다음 Enter 에 저장한다', async () => {
+    const { user, patches } = await open()
+    await user.click(screen.getByTestId('issue-title-edit'))
+    const input = await screen.findByTestId('issue-title-input')
+    fireEvent.change(input, { target: { value: '새 제목' } })
+    // macOS Chrome: 조합 Enter(isComposing, 229) → compositionend → 조합 아닌 Enter(13, 꼬리).
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229, isComposing: true })
+    fireEvent.compositionEnd(input, { data: '목' })
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+    // 마지막 글자 확정만 — 편집 바가 그대로이고 PATCH 도 없다. 꼬리 Enter 로 개행이 들어가지도 않는다.
+    // 요청이 비동기라 잠깐 기다린 뒤에도 없는지 본다(부재 확인).
+    await settleAbsence()
+    expect(screen.getByTestId('mobile-edit-bar')).toBeInTheDocument()
+    expect(input).toHaveValue('새 제목')
+    expect(patches()).toHaveLength(0)
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+    await waitFor(() => expect(screen.queryByTestId('mobile-edit-bar')).not.toBeInTheDocument())
+    await waitFor(() => expect(patches()[0]?.body).toMatchObject({ title: '새 제목' }))
+  })
 })

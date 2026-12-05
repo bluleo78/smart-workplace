@@ -11,7 +11,6 @@ import type { SavedViewResponse } from '../../../src/types/savedView';
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory';
 import { createMember, createProject } from '../../factories/project.factory';
 import { expect, test } from '../../fixtures/auth.fixture';
-import { boxOf } from '../../fixtures/layout';
 import { trackRequests } from '../../fixtures/requests';
 import { expectStays } from '../../fixtures/wait';
 
@@ -170,14 +169,17 @@ async function mockPagedSections(page: Page) {
   );
 }
 
+// 좁은 데스크톱 시나리오의 목록 컨테이너 폭(px) — 에픽 패널 최대 폭 + AI 패널을 연 1024px 화면의 목록 폭 근처.
+const NARROW_LIST_WIDTH = 400;
+
 const section = (page: Page, key: string) => page.getByTestId(`list-cycle-section-${key}`);
 
 test.describe('이슈 목록 사이클 그룹 (#878)', () => {
   test(
-    '사이클이 있는 프로젝트는 기본 사이클 그룹 — 진행 중(시작일순) → 예정 → 백로그, 완료 제외, 진행 중 강조·D-N',
+    '사이클이 있는 프로젝트는 기본 사이클 그룹 — 진행 중(시작일순) → 예정 → 백로그, 완료 제외',
     { tag: ['@wiring', '@smoke'] },
     async ({ authenticatedPage: page }) => {
-      const requests = await setup(page);
+      await setup(page);
       await page.goto(`/projects/${KEY}`);
 
       await expect(section(page, 'backlog')).toBeVisible();
@@ -193,47 +195,11 @@ test.describe('이슈 목록 사이클 그룹 (#878)', () => {
       ]);
       // 완료 사이클 미표시.
       await expect(section(page, 'cycle-5')).toHaveCount(0);
-
-      // 진행 중 강조 + 배지 + D-N(오늘 기준 3일 남음) / 지난 사이클은 "N일 초과" 경고색.
-      await expect(section(page, 'cycle-1')).toHaveAttribute('data-active', 'true');
-      await expect(section(page, 'cycle-3')).not.toHaveAttribute('data-active', 'true');
-      await expect(page.getByTestId('list-cycle-badge-cycle-1')).toHaveText('진행 중');
-      await expect(page.getByTestId('list-cycle-badge-cycle-3')).toHaveText('예정');
-      await expect(page.getByTestId('list-cycle-remaining-cycle-1')).toHaveText('D-3');
-      await expect(page.getByTestId('list-cycle-remaining-cycle-2')).toHaveText('2일 초과');
-      await expect(page.getByTestId('list-cycle-remaining-cycle-2')).toHaveClass(/text-destructive/);
-      await expect(page.getByTestId('list-cycle-period-cycle-1')).toHaveText('2026-09-21 ~ 2026-10-03');
-      await expect(page.getByTestId('list-cycle-goal-cycle-1')).toHaveText('결제 개편');
-      // 사이클 구간은 진행률, 백로그는 건수.
-      await expect(section(page, 'cycle-1').getByTestId('cycle-progress-1')).toContainText('1/3 완료');
-      await expect(page.getByTestId('list-cycle-count-backlog')).toHaveText('1건');
-
-      // 진행 중·백로그 펼침(행 노출), 예정 접힘.
+      // 진행 중·백로그 펼침(행 노출), 예정 접힘 — 배지·D-N·기간·진행률·aria 속성·그룹 메뉴 문구와 평면 요청 수(WP-1929)는
+      // issueListCycleGroup.test.tsx 가 지킨다(WP-2431).
       await expect(section(page, 'cycle-1').getByTestId('issue-row-12')).toBeVisible();
       await expect(section(page, 'backlog').getByTestId('issue-row-41')).toBeVisible();
       await expect(page.getByTestId('list-cycle-toggle-cycle-3')).toHaveAttribute('aria-expanded', 'false');
-      const toggle1 = page.getByTestId('list-cycle-toggle-cycle-1');
-      await expect(toggle1).toHaveAttribute('aria-expanded', 'true');
-      // aria-controls — 펼친 구간은 실재하는 본문 id 를, 접힌 구간은 아무것도 가리키지 않는다.
-      // 값이 채워질 때까지 web-first 단언으로 기다린 뒤 그 id 를 읽는다(WP-225).
-      await expect(toggle1).toHaveAttribute('aria-controls', /.+/);
-      const controls = await toggle1.getAttribute('aria-controls');
-      await expect(page.locator(`[id="${controls}"]`)).toHaveAttribute('data-testid', 'list-cycle-body-cycle-1');
-      await expect(page.getByTestId('list-cycle-toggle-cycle-3')).not.toHaveAttribute('aria-controls', /.+/);
-      // 진행 중 D-N 은 스크린리더용 문장을 함께 준다.
-      await expect(page.getByTestId('list-cycle-remaining-cycle-1')).toHaveAttribute('aria-label', '종료까지 3일');
-
-      // WP-1929 — 평면 목록은 판정 전에 한 번만 나가고(중복 금지), 레이아웃이 사이클을 앞에서 미리 받아
-      // 판정이 첫 렌더에 끝나면 평면 요청은 아예 없다(0건 — 그럴 때는 cycle 파라미터로만 요청한다).
-      // 옛 불변식 « 평면 목록 요청은 아예 나가지 않는다 » 는 「게이트 위 즉시 발사」 와 양립하지 않아 0~1 건으로 본다
-      // (vitest 동생 테스트는 사이클 응답을 묶어 두어 판정을 늦추므로 항상 1건이다).
-      // 「0~1 건」만으로는 아무 요청도 안 하는 것으로도 통과하므로, 사이클 파라미터 요청은 반드시 나갔는지도 함께 단언한다
-      // (WP-1929 리뷰 3차 nit — 단언 약화 되돌리기).
-      const flat = requests().filter((p) => !p.has('cycle'));
-      expect(flat.length).toBeLessThanOrEqual(1);
-      expect(requests().some((p) => p.has('cycle'))).toBe(true);
-      // 그룹 메뉴 표시도 사이클.
-      await expect(page.getByTestId('group-by-trigger')).toHaveText('사이클');
     },
   );
 
@@ -252,57 +218,59 @@ test.describe('이슈 목록 사이클 그룹 (#878)', () => {
     await expect(bar).toBeInViewport()
   })
 
-  test('위 사이클 구간은 「더 보기」를 눌러야 다음 페이지를 불러오고, 마지막(백로그) 구간만 자동 로드한다 (WP-876)', { tag: '@layout' }, async ({
-    authenticatedPage: page,
-  }) => {
-    const requests = await setup(page);
-    await mockPagedSections(page);
-    await page.goto(`/projects/${KEY}`);
-    const cycleMore = page.getByTestId('list-cycle-more-cycle-1');
-    await expect(section(page, 'cycle-1').getByTestId('issue-row-229')).toBeVisible();
+  // 한 테스트에서 이어 본다 — 같은 페이지 목(mockPagedSections)과 첫 로드를 공유해 setup·goto 를 한 번 줄인다. 둘째 계약은 사이클 구간 둘째 페이지가
+  // 아직 안 불린 상태가 전제라 새로고침(라우트 목은 유지)으로 처음 상태로 되돌린다(WP-2431).
+  test(
+    '위 사이클 구간은 「더 보기」를 눌러야 다음 페이지를 불러오고 마지막(백로그) 구간만 자동 로드한다 — 아래 구간이 모두 접히면 펼친 마지막 사이클 구간이 자동 로드한다 (WP-876)',
+    { tag: '@layout' },
+    async ({ authenticatedPage: page }) => {
+      const requests = await setup(page);
+      await mockPagedSections(page);
+      await page.goto(`/projects/${KEY}`);
+      const cycleMore = page.getByTestId('list-cycle-more-cycle-1');
+      await expect(section(page, 'cycle-1').getByTestId('issue-row-229')).toBeVisible();
 
-    // 사이클 구간 끝이 화면에 들어와도 자동으로 불러오지 않는다 — 버튼을 보인다.
-    await cycleMore.scrollIntoViewIfNeeded();
-    const moreButton = cycleMore.getByRole('button', { name: '더 보기' });
-    await expect(moreButton).toBeVisible();
-    // 부재 확인 — 끝이 보인 뒤 observer 가 돌 시간을 주고도 둘째 페이지 요청이 없어야 한다.
-    await expectStays(page, () => requests().some((p) => p.get('cycle') === '1' && p.has('cursor')), false);
+      // 사이클 구간 끝이 화면에 들어와도 자동으로 불러오지 않는다 — 버튼을 보인다.
+      await cycleMore.scrollIntoViewIfNeeded();
+      const moreButton = cycleMore.getByRole('button', { name: '더 보기' });
+      await expect(moreButton).toBeVisible();
+      // 부재 확인 — 끝이 보인 뒤 observer 가 돌 시간을 주고도 둘째 페이지 요청이 없어야 한다.
+      await expectStays(page, () => requests().some((p) => p.get('cycle') === '1' && p.has('cursor')), false);
 
-    // 눌러야 둘째 페이지 — 사이클 구간 안(백로그 앞)에 붙고 버튼은 사라진다.
-    await moreButton.click();
-    await expect(section(page, 'cycle-1').getByTestId('issue-row-109')).toBeVisible();
-    await expect(cycleMore).toHaveCount(0);
-    expect(requests().find((p) => p.get('cycle') === '1' && p.has('cursor'))?.get('cursor')).toBe('next');
+      // 눌러야 둘째 페이지 — 사이클 구간 안(백로그 앞)에 붙고 버튼은 사라진다.
+      await moreButton.click();
+      await expect(section(page, 'cycle-1').getByTestId('issue-row-109')).toBeVisible();
+      await expect(cycleMore).toHaveCount(0);
+      expect(requests().find((p) => p.get('cycle') === '1' && p.has('cursor'))?.get('cursor')).toBe('next');
 
-    // 마지막(백로그) 구간은 끝에 닿으면 자동으로 불러온다 — 버튼 없음.
-    await expect(section(page, 'backlog').getByTestId('issue-row-529')).toBeVisible();
-    await expect(page.getByTestId('list-cycle-more-backlog').getByRole('button', { name: '더 보기' })).toHaveCount(0);
-    await section(page, 'backlog').getByTestId('issue-row-529').scrollIntoViewIfNeeded();
-    await expect(section(page, 'backlog').getByTestId('issue-row-409')).toBeVisible();
-  });
+      // 마지막(백로그) 구간은 끝에 닿으면 자동으로 불러온다 — 버튼 없음.
+      await expect(section(page, 'backlog').getByTestId('issue-row-529')).toBeVisible();
+      await expect(page.getByTestId('list-cycle-more-backlog').getByRole('button', { name: '더 보기' })).toHaveCount(0);
+      await section(page, 'backlog').getByTestId('issue-row-529').scrollIntoViewIfNeeded();
+      await expect(section(page, 'backlog').getByTestId('issue-row-409')).toBeVisible();
 
-  test('아래 구간이 모두 접혀 있으면 펼친 마지막 사이클 구간이 자동 로드한다 (WP-876)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await setup(page);
-    await mockPagedSections(page);
-    await page.goto(`/projects/${KEY}`);
-    await expect(section(page, 'backlog').getByTestId('issue-row-500')).toBeVisible();
-    await page.getByTestId('list-cycle-toggle-backlog').click();
-    await section(page, 'cycle-1').getByTestId('issue-row-229').scrollIntoViewIfNeeded();
-    await expect(section(page, 'cycle-1').getByTestId('issue-row-109')).toBeVisible();
-    await expect(page.getByTestId('list-cycle-more-cycle-1')).toHaveCount(0);
-  });
+      // 처음 상태로 — 아래 구간(백로그)을 접으면 펼친 마지막 사이클 구간이 끝에 닿는 대로 자동 로드한다.
+      await page.reload();
+      await expect(section(page, 'backlog').getByTestId('issue-row-500')).toBeVisible();
+      await expect(section(page, 'cycle-1').getByTestId('issue-row-109')).toHaveCount(0);
+      await page.getByTestId('list-cycle-toggle-backlog').click();
+      await section(page, 'cycle-1').getByTestId('issue-row-229').scrollIntoViewIfNeeded();
+      await expect(section(page, 'cycle-1').getByTestId('issue-row-109')).toBeVisible();
+      await expect(page.getByTestId('list-cycle-more-cycle-1')).toHaveCount(0);
+    },
+  );
   // WP-2070 — 사이클 그룹 목록에서 일괄 작업 바(sticky top-0)가 떠 있을 때 Shift+Tab 으로 위로 오르면 초점이 바 밑에 가려졌다.
   // 슬롯의 scroll-padding-top(바 높이만큼)이 브라우저의 초점 자동 스크롤 여백이 되어 가림을 막는다 — 기하라 jsdom 으로 못 잰다.
   test(
     '키보드로 위로 이동해도 초점이 사이클 목록의 일괄 작업 바에 가려지지 않는다(WP-2070)',
     { tag: ['@layout', '@input'] },
     async ({ authenticatedPage: page }) => {
-      // 사이클 구간 35행(행마다 탭 정지 여럿)을 Shift+Tab 으로 오르며 매번 재므로 부하 속에서도 시간이 모자라지 않게 한도를 늘린다.
-      test.setTimeout(120_000);
-      await page.setViewportSize({ width: 1440, height: 900 });
+      // 낮은 뷰포트(높이 500) + 사이클 구간 14행 — 목록 슬롯이 세로로 스크롤되는 최소 길이다. 행이 많을수록 Shift+Tab 마다 page.evaluate 왕복이
+      // 늘어 느려진다(WP-2431). 바(44px)가 가리는 건 맨 위 몇 행뿐이라 14행이면 첫 행까지 올라가며 충분히 잰다.
+      await page.setViewportSize({ width: 1440, height: 500 });
       await setup(page);
-      // 스프린트 12(cycle=1)만 35건으로 덮어쓴다 — 나중에 등록한 라우트가 먼저 적용된다. 다음 페이지는 없다.
-      const cycleIssues = Array.from({ length: 35 }, (_, i) =>
+      // 스프린트 12(cycle=1)만 14건으로 덮어쓴다 — 나중에 등록한 라우트가 먼저 적용된다. 다음 페이지는 없다.
+      const cycleIssues = Array.from({ length: 14 }, (_, i) =>
         createIssue({ id: 100 + i, number: 100 + i, title: `키보드 이동 이슈 ${i}` }),
       );
       await page.route(
@@ -318,7 +286,7 @@ test.describe('이슈 목록 사이클 그룹 (#878)', () => {
       );
       await page.goto(`/projects/${KEY}`);
       const first = section(page, 'cycle-1').getByTestId('select-issue-100');
-      const last = section(page, 'cycle-1').getByTestId('select-issue-134');
+      const last = section(page, 'cycle-1').getByTestId('select-issue-113');
       await expect(last).toBeVisible();
 
       // 열 머리는 sticky 가 아니라 따로 여백이 필요 없다 — 이 전제가 깨지면 여백 계산을 다시 해야 한다.
@@ -330,6 +298,13 @@ test.describe('이슈 목록 사이클 그룹 (#878)', () => {
       await expect(page.locator('[data-sticky-bulk-bar]')).toHaveCount(1);
 
       await last.focus();
+      // 전제 — 마지막 행에 초점이 가면서 슬롯이 실제로 내려가 있다(스크롤이 없으면 바 아래 가림이 일어나지 않아 아무것도 지키지 않는다).
+      const slotScrolled = await last.evaluate((el) => {
+        let p = el.parentElement;
+        while (p && !/(auto|scroll)/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+        return p ? p.scrollTop : -1;
+      });
+      expect(slotScrolled, '목록 슬롯이 아래로 내려가 있다(전제)').toBeGreaterThan(0);
       let steps = 0;
       let reachedFirst = false;
       const covered: string[] = [];
@@ -360,8 +335,8 @@ test.describe('이슈 목록 사이클 그룹 (#878)', () => {
   );
 
 
-  // WP-2070 — 좁은 데스크톱(1024px + 에픽 패널 최대 폭 + AI 패널)에서 바보다 단추 글자가 넓을 때.
-  // WP-2153 — 글자 폭은 글꼴마다 달라(macOS 가 더 좁다) 넘침은 실제 UI 로 좁힌 뒤 단추 최소 폭을 주입해 일부러 만든다.
+  // WP-2070 — 좁은 데스크톱(목록 컨테이너 폭을 고정해 에픽 패널 최대 폭 + AI 패널 때와 같은 좁은 목록을 만든다)에서 바보다 단추 글자가 넓을 때.
+  // WP-2153 — 글자 폭은 글꼴마다 달라(macOS 가 더 좁다) 넘침은 목록 폭을 좁힌 뒤 단추 최소 폭을 주입해 일부러 만든다.
   // 주입한 최소 폭이 단추를 넓혀 실제 줄바꿈을 가리므로(높이로 못 잡는다), 바 안 글자가 한 줄로 묶이는지(white-space)를 따로 본다.
   // 사이클 목록의 바 감싸개는 sticky left-0 w-[100cqw] 라 슬롯을 가로로 밀어도 넘친 단추에 닿지 못하고, 넘친 글자가 바 밖으로 나가 행과 겹쳤다.
   // 바 안 가로 스크롤(스크롤바 숨김)로 담아 높이 38px 을 지키고 Tab 으로 닿은 단추가 바 안에 보여야 한다 — 기하·포커스 스크롤이라 jsdom 으로 못 잰다.
@@ -399,40 +374,20 @@ test.describe('이슈 목록 사이클 그룹 (#878)', () => {
       // 맨 위 구간(핫픽스 주간)의 #11 — 여기서 Shift+Tab 몇 번이면 바에 닿는다.
       const checkbox = section(page, 'cycle-2').getByTestId('select-issue-11');
       await expect(checkbox).toBeVisible();
-      // 좁히기 전 목록 폭 — 아래 좁히기가 실제로 먹었는지 견줄 기준(바는 이 목록 컨테이너 폭(100cqw)을 따른다).
+      // 목록 폭을 직접 좁힌다(WP-2431) — 에픽 패널 끌기·AI 패널 열기(앱 레이아웃 조작)는 목록 컨테이너를 좁히는 수단일 뿐이라
+      // 컨테이너 폭을 스타일로 고정한다. 바는 이 컨테이너 폭(100cqw)을 따른다. 좁히기 전 폭과 견줘 실제로 먹었는지 본다.
       const list = page.getByTestId('issue-cycle-grouped-list');
       const listBefore = await list.evaluate((el) => el.clientWidth);
-
-      // 실제 UI 로 목록을 좁힌다 — 에픽 패널을 열어 경계선을 끝까지 끌고(상한까지), AI 패널을 연다.
-      const epicPanel = page.getByTestId('epic-side-panel');
-      // 에픽 패널 경계선을 dx 만큼 오른쪽으로 끈다.
-      const dragEpicHandle = async (dx: number) => {
-        const handle = (await page.getByTestId('epic-panel-resize-handle').boundingBox())!;
-        await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(handle.x + dx, handle.y + handle.height / 2, { steps: 5 });
-        await page.mouse.up();
-      };
-      await page.getByTestId('epic-panel-toggle').click();
-      await expect(epicPanel).toBeVisible();
-      await dragEpicHandle(400);
-      const aiPanel = page.getByTestId('ai-side-panel');
-      await page.getByTestId('chat-launcher').click();
-      // 에픽 패널 상한은 앱 영역 폭의 비율이라 AI 패널을 열면 다시 줄어든다 — 연 뒤의 폭이 최대 폭인지 「더 끌어도 늘지 않음」으로 본다.
-      // AI 패널이 뜬 뒤에 에픽 패널을 잰다(함께 재면 줄어들기 전 폭을 읽는다).
-      const { width: aiWidth } = await boxOf(aiPanel);
-      const { width: epicWidth } = await boxOf(epicPanel);
-      await dragEpicHandle(200);
-      // 표시 폭은 CSS 비율(소수)이고 끌기 상한은 내림한 정수라 1px 안쪽으로 줄 수는 있다 — 늘지 않는지만 본다.
-      expect((await boxOf(epicPanel)).width, '에픽 패널이 최대 폭이다(더 끌어도 늘지 않는다)').toBeLessThanOrEqual(epicWidth + 0.5);
+      await page.addStyleTag({ content: `[data-testid="issue-cycle-grouped-list"] { max-width: ${NARROW_LIST_WIDTH}px }` });
+      await expect.poll(() => list.evaluate((el) => el.clientWidth)).toBeLessThanOrEqual(NARROW_LIST_WIDTH);
 
       await checkbox.check();
       const bar = page.getByTestId('issue-bulk-toolbar');
       await expect(bar).toContainText('선택 1개');
       // 좁히기 확인(WP-2153 리뷰 후속) — 아래 최소 폭 주입이 넘침을 만들어 내므로, 좁히기 단계가 깨져도 넘침 전제는 선다.
-      // 그래서 주입 전에 바가 에픽 패널(최대 폭)과 AI 패널만큼 실제로 좁아졌는지 따로 본다.
+      // 그래서 주입 전에 바가 좁혀진 목록 폭 안으로 실제로 줄었는지 따로 본다.
       const barWidth = await bar.evaluate((el) => el.clientWidth);
-      expect(barWidth, `바 폭 ${barWidth}px — 좁히기 전 목록 ${listBefore}px 에서 에픽 패널 ${epicWidth}px·AI 패널 ${aiWidth}px 만큼 줄었다`).toBeLessThanOrEqual(listBefore - epicWidth - aiWidth + 1);
+      expect(barWidth, `바 폭 ${barWidth}px — 좁히기 전 목록 ${listBefore}px 에서 ${NARROW_LIST_WIDTH}px 이하로 줄었다`).toBeLessThanOrEqual(NARROW_LIST_WIDTH);
       // 넘침 주입(WP-2153) — 바 자식(선택 개수·단추 다섯)마다 바 폭의 1/3 을 최소 폭으로 주면 합이 바보다 항상 커서 어떤 글꼴에서도 넘친다.
       await page.addStyleTag({
         content: `[data-testid="issue-bulk-toolbar"] > * { min-width: ${Math.ceil(barWidth / 3)}px }`,

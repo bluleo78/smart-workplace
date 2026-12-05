@@ -101,20 +101,12 @@ test.describe('이슈 목록 — 완료일 기간 필터', () => {
   // 왜: 「초기화」 가 막대 맨 끝(뷰 전환 뒤)에 있어, 1280 폭에서 완료일 칩만 걸어도 줄이 넘쳐 그것만 아랫줄 왼쪽으로 떨어졌다(WP-931).
   //     빠른 필터 칩(WP-1020)은 기본 칩이 다섯 개라 좁은 폭에선 넘친다 — 꺾지 않고 칩 묶음만 가로 스크롤하며(WP-1355),
   //     「필터 지우기」 는 칩 스크롤 밖(clear 슬롯)에 고정돼 늘 보이고, 넘친 칩은 오른쪽 페이드가 알린다.
-  //     경우마다 테스트 하나 — 한 테스트에서 다섯 번 goto 하면 부하 속 커밋 훅에서 30초 한도를 넘었다(WP-1648).
-  for (const [width, query] of [
-    [1440, 'closedIn=last-week&q=abc'],
-    [1280, 'closedIn=last-week'],
-    [1280, 'priority=HIGH&closedIn=2026-10-01~2026-10-23&q=abc'],
-    [1024, 'closedIn=last-week'],
-    [1024, 'priority=HIGH&closedIn=2026-10-01~2026-10-23&q=abc'],
-  ] as const) {
-    test(`필터 줄 — 긴 칩·키워드를 걸어도 「필터 지우기」 는 줄 안에 보이고 칩 묶음은 한 줄이다(${width} · ${query})`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-      await setup(page);
-      const main = page.getByTestId('issue-filter-main');
-      await page.setViewportSize({ width, height: 800 });
-      await page.goto(`/projects/${KEY}?${query}`);
-      await expect(page.getByTestId('issue-row-7')).toBeVisible(FIRST_LOAD);
+  //     같은 폭의 더 약한 조합(1280·1024 의 「지난 주」 칩 하나)은 가장 긴 조합이 같은 단언으로 더 엄격하게 지켜 뺐다(WP-2431).
+  //     폭마다 goto 하면 부하 속 커밋 훅에서 30초 한도를 넘었다(WP-1648) — 조합마다 goto 한 번에 폭은 setViewportSize 로 바꿔 본다.
+  async function expectClearInsideFilterLine(page: import('@playwright/test').Page) {
+    const main = page.getByTestId('issue-filter-main');
+    // 폭을 바꾼 직후 레이아웃(ResizeObserver 로 정하는 페이드 포함)이 안정될 때까지 같은 판정을 다시 한다.
+    await expect(async () => {
       const r = await main.getByTestId('quick-filter-clear-all').boundingBox();
       const line = await main.boundingBox();
       // 「필터 지우기」 는 줄 폭 안에 완전히 들어온다(스크롤에 잘리지 않는다)
@@ -129,21 +121,34 @@ test.describe('이슈 목록 — 완료일 기간 필터', () => {
         return sc.scrollWidth > sc.clientWidth + 1;
       });
       await expect(main.getByTestId('filter-line-chips-fade')).toHaveCount(overflow ? 1 : 0);
-    });
+    }).toPass({ timeout: 5_000 });
   }
+  test('필터 줄 — 긴 칩·키워드를 걸어도 「필터 지우기」 는 줄 안에 보이고 칩 묶음은 한 줄이다(1440 · 지난 주 + 키워드)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await setup(page);
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.goto(`/projects/${KEY}?closedIn=last-week&q=abc`);
+    await expect(page.getByTestId('issue-row-7')).toBeVisible(FIRST_LOAD);
+    await expectClearInsideFilterLine(page);
+  });
+  test('필터 줄 — 가장 긴 조합(우선순위 + 완료일 범위 + 키워드)에서도 「필터 지우기」 는 줄 안에 보이고 칩 묶음은 한 줄이다(1280 → 1024)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await setup(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/projects/${KEY}?priority=HIGH&closedIn=2026-10-01~2026-10-23&q=abc`);
+    await expect(page.getByTestId('issue-row-7')).toBeVisible(FIRST_LOAD);
+    await expectClearInsideFilterLine(page);
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await expectClearInsideFilterLine(page);
+  });
   // 무엇을: 줄이 모자라도 칩은 늘 다 보이고, 끝 묶음만 둘째 줄 오른쪽으로 내려가는지 — 1440·1024 는 내려가고 1920 은 한 줄(WP-1355 결정).
   // 왜: 끝 묶음(완료 모두 보기·그룹·정렬·열·보기)이 넓어 칩 스크롤 영역이 짓눌려 「우선순위」·「더 보기」가 흐림 뒤로 숨었다.
-  //     폭마다 테스트 하나(WP-1648 — 위와 같은 이유).
-  for (const width of [1440, 1024, 1920] as const) {
-    test(`필터 줄 — 칩은 늘 다 보이고 줄이 모자라면 끝 묶음만 둘째 줄 오른쪽으로 내려간다(${width})`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-      await setup(page);
-      const main = page.getByTestId('issue-filter-main');
-      await page.setViewportSize({ width, height: 800 });
-      await page.goto(`/projects/${KEY}?q=abc`);
-      await expect(page.getByTestId('issue-row-7')).toBeVisible(FIRST_LOAD);
-      // 칩 묶음의 모든 칩(「더 보기」 포함)이 칩 스크롤 영역의 보이는 사각형 안에 있다
-      const bar = main.getByTestId('quick-filter-bar');
-      await expect(main.getByTestId('quick-filter-more')).toBeVisible();
+  //     폭은 goto 없이 setViewportSize 로 바꿔 한 테스트에서 본다(WP-1648 — 위와 같은 이유, WP-2431).
+  async function expectFilterChipsAllVisible(page: import('@playwright/test').Page, width: number) {
+    const main = page.getByTestId('issue-filter-main');
+    // 칩 묶음의 모든 칩(「더 보기」 포함)이 칩 스크롤 영역의 보이는 사각형 안에 있다
+    const bar = main.getByTestId('quick-filter-bar');
+    await expect(main.getByTestId('quick-filter-more')).toBeVisible();
+    // 폭을 바꾼 직후 레이아웃이 안정될 때까지 같은 판정을 다시 한다.
+    await expect(async () => {
       const hidden = await bar.evaluate((el) => {
         const sc = el.parentElement!.getBoundingClientRect();
         return Array.from(el.querySelectorAll('button')).filter((b) => {
@@ -168,6 +173,16 @@ test.describe('이슈 목록 — 완료일 기간 필터', () => {
       if (width === 1920) expect(wrapped).toBe(false);
       else expect(clear!.x + clear!.width).toBeGreaterThan(line!.x + line!.width - 40);
       if (wrapped) expect(clear!.x + clear!.width).toBeGreaterThan(line!.x + line!.width - 40);
-    });
+    }).toPass({ timeout: 5_000 });
   }
+  test('필터 줄 — 칩은 늘 다 보이고 줄이 모자라면 끝 묶음만 둘째 줄 오른쪽으로 내려간다(1440 → 1024 → 1920)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await setup(page);
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.goto(`/projects/${KEY}?q=abc`);
+    await expect(page.getByTestId('issue-row-7')).toBeVisible(FIRST_LOAD);
+    for (const width of [1440, 1024, 1920] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await expectFilterChipsAllVisible(page, width);
+    }
+  });
 });

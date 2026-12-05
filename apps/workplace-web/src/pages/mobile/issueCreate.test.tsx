@@ -1,15 +1,19 @@
 // 모바일 이슈 생성 시트(WP-196) — 페이지 테스트(WP-971, WP-981).
 // 유효성 오류·버림 확인·칩으로 고른 속성의 POST payload·하위 태스크 전환·✦ AI 제안·개인 프로젝트 칩 구성은
 // 브라우저 없이 판정되므로 e2e/pages/mobile/issue-create.spec.ts 에서 옮겼다.
-// 전체 화면 크기·자라는 입력칸·칩 줄 스크롤(@layout), IME·포커스 복귀·스와이프(@input), 시스템 back(@platform)은 E2E 에 남는다.
+// 한글 IME 꼬리 Enter(WP-331)·시스템 back 으로 닫기·버림 확인·history 표식(WP-222)·키보드로 연 시트와 ⋯ 시트의 포커스 복귀(WP-1432)도 jsdom 으로 옮겼다(WP-2431).
+// 전체 화면 크기·자라는 입력칸·칩 줄 스크롤·키보드 위 칩 줄(@layout), 제목 Enter 이동·375px 버림 뒤 포커스 복귀·칩 탭 뒤 포커스 복귀·가로 스와이프(@input)는 E2E 에 남는다.
 // 앱 셸을 보지 않으므로 이슈 목록 화면(ProjectDetailPage)만 renderScreen 으로 띄운다(WP-1002).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { hasLiveStateMark } from '@/lib/historyParam'
+import { settleHistory } from '@/test/history'
 import { renderMobileRoute } from '@/test/kits/mobile/mobileScreen'
 import { ProjectIssuesTab } from '@/test/kits/projects/projectTabs'
 import { editorOf } from '@/test/kits/richEditor'
+import { settleAbsence } from '@/test/nextFrames'
 import { mockViewport } from '@/test/viewport'
 
 import { createIssue, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
@@ -304,3 +308,123 @@ describe('모바일 이슈 생성 시트 — AI 에게 맡기기(WP-1315)', () =
   })
 })
 
+// e2e/pages/mobile/issue-create.spec.ts 에서 옮긴 판정(WP-2431) — 브라우저 없이 jsdom(세션 히스토리·합성 키 이벤트)으로 판정된다.
+describe('모바일 이슈 생성 시트 — 제목 Enter(한글 IME)', () => {
+  test('조합 Enter 와 확정 직후 꼬리 Enter 로는 설명으로 넘어가지 않고, 다음 Enter 에 이동한다 (WP-331)', async () => {
+    await openSheet()
+    const title = screen.getByTestId('issue-create-title')
+    fireEvent.change(title, { target: { value: '결제 오류' } })
+    title.focus()
+    // macOS Chrome: 조합 Enter(isComposing, 229) → compositionend → 조합 아닌 Enter(13, 꼬리).
+    fireEvent.keyDown(title, { key: 'Enter', keyCode: 229, isComposing: true })
+    fireEvent.compositionEnd(title, { data: '류' })
+    fireEvent.keyDown(title, { key: 'Enter', keyCode: 13 })
+    // 마지막 글자 확정만 — 제목 칸에 머물고 개행도 들어가지 않는다. 설명 칸 포커스 이동은 한 박자 늦게 일어나므로(편집기 focus) 잠깐 기다린 뒤에도 그대로인지 본다(부재 확인).
+    await settleAbsence()
+    expect(title).toHaveFocus()
+    expect(title).toHaveValue('결제 오류')
+    fireEvent.keyDown(title, { key: 'Enter', keyCode: 13 })
+    await waitFor(() => expect(screen.getByTestId('issue-create-body')).toHaveFocus())
+  })
+
+  test('모바일 키보드처럼 조합을 끝내며 Enter 를 한 번만 보내면 바로 설명으로 이동한다 (WP-331 회귀 방지)', async () => {
+    await openSheet()
+    const title = screen.getByTestId('issue-create-title')
+    fireEvent.change(title, { target: { value: '결제 오류' } })
+    title.focus()
+    fireEvent.compositionEnd(title, { data: '류' })
+    fireEvent.keyDown(title, { key: 'Enter', keyCode: 13 })
+    await waitFor(() => expect(screen.getByTestId('issue-create-body')).toHaveFocus())
+    expect(title).toHaveValue('결제 오류')
+  })
+})
+
+// WP-222 — 시트 열림은 history 항목(표식 issueCreate) 하나에 묶여 시스템 back 이 시트를 닫는다(jsdom 세션 히스토리, WP-995).
+describe('모바일 이슈 생성 시트 — 시스템 back', () => {
+  const back = async () => {
+    await settleHistory()
+    act(() => window.history.back())
+    await settleHistory()
+  }
+
+  test('빈 시트에서 시스템 back 하면 시트만 닫히고 페이지는 그대로다', async () => {
+    const { location } = await openSheet()
+    const path = location()
+    await waitFor(() => expect(hasLiveStateMark('issueCreate')).toBe(true))
+    await back()
+    await waitFor(() => expect(screen.queryByTestId('issue-create-sheet')).not.toBeInTheDocument())
+    expect(location()).toBe(path)
+    expect(screen.getByTestId('mobile-new-issue')).toBeInTheDocument()
+  })
+
+  test('내용이 있으면 back 은 버림 확인 — 계속 작성 후 다시 back, 버리기로 닫힌다', async () => {
+    const { user, location } = await openSheet()
+    const path = location()
+    await waitFor(() => expect(hasLiveStateMark('issueCreate')).toBe(true))
+    const title = screen.getByTestId('issue-create-title')
+    fireEvent.change(title, { target: { value: '작성 중' } })
+    await back()
+    const dlg = await screen.findByTestId('issue-create-discard-dialog')
+    expect(screen.getByTestId('issue-create-sheet')).toBeInTheDocument()
+    await user.click(screen.getByTestId('issue-create-discard-keep'))
+    await waitFor(() => expect(dlg).not.toBeInTheDocument())
+    expect(screen.getByTestId('issue-create-sheet')).toBeInTheDocument()
+    expect(screen.getByTestId('issue-create-title')).toHaveValue('작성 중')
+    // 확인창에서 계속 작성해도 표식은 다시 심겨 있어 다음 back 도 시트를 지킨다.
+    await waitFor(() => expect(hasLiveStateMark('issueCreate')).toBe(true))
+    await back()
+    expect(await screen.findByTestId('issue-create-discard-dialog')).toBeInTheDocument()
+    await user.click(screen.getByTestId('issue-create-discard-confirm'))
+    await waitFor(() => expect(screen.queryByTestId('issue-create-discard-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByTestId('issue-create-sheet')).not.toBeInTheDocument())
+    expect(location()).toBe(path)
+  })
+
+  test('취소로 닫은 뒤엔 표식이 남지 않아 back 한 번에 이전 페이지로 간다', async () => {
+    const { user } = await openSheet()
+    // 시트가 열린 동안엔 표식이 있어야 아래 「남지 않음」 단언이 의미가 있다. 표식 = 시트용 history 항목 하나(idx 1).
+    await waitFor(() => expect(hasLiveStateMark('issueCreate')).toBe(true))
+    expect(window.history.state.idx).toBe(1)
+    await user.click(screen.getByTestId('issue-create-cancel'))
+    await waitFor(() => expect(screen.queryByTestId('issue-create-sheet')).not.toBeInTheDocument())
+    // 표식 항목이 걷혀 처음 항목(idx 0)으로 돌아왔다 — 항목이 남았다면 첫 back 이 헛돌아 이전 페이지로 못 간다.
+    await waitFor(() => expect(hasLiveStateMark('issueCreate')).toBe(false))
+    await settleHistory()
+    expect(window.history.state.idx).toBe(0)
+  })
+})
+
+// WP-1432 — 헤더 「새 이슈」는 상태로 시트를 열어(DialogTrigger 없음) Radix 가 닫을 때 돌려줄 곳을 몰라 포커스가 body 로 빠졌다.
+test('키보드로 연 빈 시트를 Esc·뒤로 가기로 닫으면 포커스가 「새 이슈」로 돌아온다', async () => {
+  const { user } = renderMobileRoute('/projects/:key', <ProjectIssuesTab />, { path: `/projects/${KEY}`, handlers: projectApi().handlers })
+  const button = await screen.findByTestId('mobile-new-issue')
+  act(() => button.focus())
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.getByTestId('issue-create-title')).toHaveFocus())
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByTestId('issue-create-sheet')).not.toBeInTheDocument())
+  await waitFor(() => expect(button).toHaveFocus())
+
+  await settleHistory()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.getByTestId('issue-create-title')).toHaveFocus())
+  await waitFor(() => expect(hasLiveStateMark('issueCreate')).toBe(true))
+  await settleHistory()
+  act(() => window.history.back())
+  await waitFor(() => expect(screen.queryByTestId('issue-create-sheet')).not.toBeInTheDocument())
+  await waitFor(() => expect(button).toHaveFocus())
+})
+
+test('⋯ 시트를 액션 없이 닫으면 제목 칸으로 포커스가 돌아온다', async () => {
+  const { user } = await openSheet()
+  const title = screen.getByTestId('issue-create-title')
+  fireEvent.change(title, { target: { value: '제목' } })
+  title.focus()
+  await user.click(screen.getByTestId('create-chip-more'))
+  expect(await screen.findByTestId('create-more-sheet')).toBeInTheDocument()
+  expect(title).not.toHaveFocus()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByTestId('create-more-sheet')).not.toBeInTheDocument())
+  await waitFor(() => expect(title).toHaveFocus())
+  expect(screen.getByTestId('issue-create-sheet')).toBeInTheDocument()
+})

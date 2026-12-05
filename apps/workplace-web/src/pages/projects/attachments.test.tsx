@@ -1,19 +1,30 @@
 // 이슈 첨부(업로드·삭제·검증·스피너·버튼 이름)와 첨부 뷰어 묶음의 조건부 표시(WP-203·WP-277·WP-431·#782·#783) — 페이지 테스트(WP-980).
 // 파일 선택 → POST·토스트·목록 갱신, 25MB·20개 한도 사전 검증, 업로드 중 스피너, 권한별 삭제 버튼, 문서(HWP) 변환 경로·휴지통·삭제된 링크,
-// 요약 403·요약 패널·⋯ 메뉴, 드라이브에 저장 POST·위치 토스트, 없는 첨부 딥링크 안내는 브라우저 없이 판정되므로
-// e2e/pages/projects/attachments.spec.ts 에서 옮겼다. 그 spec 에는 다운로드·PDF·이미지 렌더·실시간 재조회(@platform),
+// 요약 403·요약 패널·⋯ 메뉴, 드라이브에 저장 POST·위치 토스트, 없는 첨부 딥링크 안내(닫으면 ?preview 지움 포함),
+// 미리 볼 수 없는 형식 안내·10MB 넘는 첨부의 크기 확인, 실시간 재조회 뒤 뷰어 유지(WP-2431)는 브라우저 없이 판정되므로
+// e2e/pages/projects/attachments.spec.ts 에서 옮겼다. 그 spec 에는 다운로드·PDF·이미지 렌더(@platform),
 // ‹ › 키보드 넘기기·포커스 복귀(@input), 드라이브 폴더로 여는 흐름(@flow)이 남는다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
-import { recordRequests } from '@/test/kits/projects/issueDetailStubs'
+import { controllableEvents, EventStream, installStreamAccessToken, resourceChangedFrame } from '@/test/kits/projects/issueDetailEvents'
+import { renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
+import { issueDetailHandlers, recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { openIssueDetail } from '@/test/kits/projects/openIssueDetail'
+import { SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
+import { settleAbsence } from '@/test/nextFrames'
+import { settleHistory } from '@/test/renderPage'
 import type { IssueAttachment } from '@/types/attachment'
 
 import { createAttachment } from '../../../e2e/factories/attachment.factory'
 import { createFile, createFolder, personalSpace } from '../../../e2e/factories/drive.factory'
 import { createIssue, createIssueDetail } from '../../../e2e/factories/issue.factory'
+
+// 브라우저 저장(a[download] 클릭)은 jsdom 이 못 한다 — 클릭하면 문서가 이동해 뒤 테스트가 깨지므로 호출만 가로챈다.
+// 실제 저장은 E2E(@platform)가 본다.
+const downloadBlobMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/download', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/download')>()), downloadBlob: downloadBlobMock }))
 
 const KEY = 'WP'
 const BASE = `/api/v1/projects/${KEY}/issues/1`
@@ -83,7 +94,7 @@ describe('이슈 첨부 업로드·삭제', () => {
     await screen.findByTestId('attachment-dropzone')
     await user.upload(fileInput(), new File([new Uint8Array(26 * 1024 * 1024)], 'huge.bin', { type: 'application/octet-stream' }))
     expect(await screen.findByText('huge.bin는 25MB 한도를 초과합니다')).toBeInTheDocument()
-    await act(() => new Promise((r) => setTimeout(r, 200)))
+    await settleAbsence(200)
     expect(requests.count('POST', ATT)).toBe(0)
   })
 
@@ -101,7 +112,7 @@ describe('이슈 첨부 업로드·삭제', () => {
     ])
     expect(await screen.findByText('첨부 1개 · 제외 1개 — 이슈당 최대 20개')).toBeInTheDocument()
     await waitFor(() => expect(requests.count('POST', ATT)).toBe(1))
-    await act(() => new Promise((r) => setTimeout(r, 200)))
+    await settleAbsence(200)
     expect(requests.count('POST', ATT)).toBe(1)
   })
 
@@ -177,6 +188,68 @@ describe('첨부 뷰어 — 조건부 표시', () => {
     expect(requests.count('GET', `${ATT}/7302/content`)).toBe(0)
   })
 
+  test('미리 볼 수 없는 형식은 안내와 다운로드 버튼을 보이고 콘텐츠를 받지 않는다', async () => {
+    const requests = recordRequests()
+    const { user } = await openIssueDetail({
+      detail: detail(1),
+      attachments: [createAttachment({ fileId: 7301, originalName: 'build.zip', mimeType: 'application/zip' })],
+      // 다운로드 버튼을 눌렀을 때만 원본을 받는다 — 응답이 있어야 받기가 끝난다.
+      handlers: [http.get(`${ATT}/7301/content`, () => new HttpResponse('zip-bytes', { headers: { 'Content-Type': 'application/zip' } }))],
+    })
+    await user.click(await screen.findByRole('button', { name: 'build.zip 미리보기' }))
+    const body = await screen.findByTestId('preview-body')
+    expect(body).toHaveTextContent('이 형식은 미리 볼 수 없어요')
+    // 뷰어는 헤더와 안내 화면에 다운로드가 각각 있다 — 안내 화면의 버튼. 브라우저 저장 자체는 E2E(@platform)가 본다.
+    const download = within(body).getByRole('button', { name: '다운로드' })
+    // 미지원 형식은 프리뷰용 콘텐츠를 받지 않는다.
+    expect(requests.count('GET', `${ATT}/7301/content`)).toBe(0)
+    // 안내 화면의 다운로드 버튼을 누르면 그제서야 원본을 받는 요청이 나간다(버튼이 아무 일도 하지 않는 회귀 방지).
+    await user.click(download)
+    await waitFor(() => expect(downloadBlobMock).toHaveBeenCalledWith('build.zip', expect.any(Blob)))
+    expect(requests.count('GET', `${ATT}/7301/content`)).toBe(1)
+  })
+
+  test('10MB 를 넘는 첨부는 크기를 보여주고, 미리보기를 누를 때만 내려받는다', async () => {
+    const requests = recordRequests()
+    // 확인 화면은 메타데이터 sizeBytes 로 정해진다 — 본문은 짧아도 된다.
+    const { user } = await openIssueDetail({
+      detail: detail(1),
+      attachments: [createAttachment({ fileId: 7402, originalName: 'huge.log', mimeType: 'text/plain', sizeBytes: 12 * 1024 * 1024 })],
+      handlers: [http.get(`${ATT}/7402/content`, () => new HttpResponse('HEAD-LINE\n', { headers: { 'Content-Type': 'text/plain' } }))],
+    })
+    await user.click(await screen.findByRole('button', { name: 'huge.log 미리보기' }))
+    const confirm = await screen.findByTestId('preview-size-confirm')
+    expect(confirm).toHaveTextContent('12.0 MB')
+    expect(within(confirm).getByRole('button', { name: '다운로드' })).toBeInTheDocument()
+    // 묻는 동안에는 콘텐츠를 받지 않는다.
+    await settleAbsence(200)
+    expect(requests.count('GET', `${ATT}/7402/content`)).toBe(0)
+
+    await user.click(within(confirm).getByRole('button', { name: '미리보기' }))
+    await waitFor(() => expect(within(screen.getByTestId('preview-body')).getByText(/HEAD-LINE/)).toBeInTheDocument())
+    expect(screen.queryByTestId('preview-size-confirm')).not.toBeInTheDocument()
+    expect(requests.count('GET', `${ATT}/7402/content`)).toBe(1)
+  })
+
+  // 10MB 확인 화면의 다운로드 버튼 — 미리보기 없이 바로 원본을 받는다(위 테스트와 달리 미리보기를 누르지 않는다).
+  test('10MB 확인 화면에서 다운로드를 누르면 미리보기 없이 원본을 받는 요청이 나간다', async () => {
+    const requests = recordRequests()
+    const { user } = await openIssueDetail({
+      detail: detail(1),
+      attachments: [createAttachment({ fileId: 7403, originalName: 'big.log', mimeType: 'text/plain', sizeBytes: 12 * 1024 * 1024 })],
+      handlers: [http.get(`${ATT}/7403/content`, () => new HttpResponse('HEAD-LINE\n', { headers: { 'Content-Type': 'text/plain' } }))],
+    })
+    await user.click(await screen.findByRole('button', { name: 'big.log 미리보기' }))
+    const confirm = await screen.findByTestId('preview-size-confirm')
+    expect(requests.count('GET', `${ATT}/7403/content`)).toBe(0)
+
+    await user.click(within(confirm).getByRole('button', { name: '다운로드' }))
+    await waitFor(() => expect(downloadBlobMock).toHaveBeenCalledWith('big.log', expect.any(Blob)))
+    expect(requests.count('GET', `${ATT}/7403/content`)).toBe(1)
+    // 받았어도 미리보기로 넘어가지 않는다 — 확인 화면 그대로.
+    expect(screen.getByTestId('preview-size-confirm')).toBeInTheDocument()
+  })
+
   test('드라이브 링크 원본이 휴지통이면 사용할 수 없음 안내만 보이고 다운로드는 없다', async () => {
     const { user } = await openIssueDetail({ detail: detail(0), driveLinks: [driveLink(602, { name: 'gone.txt', availability: 'TRASHED' })] })
     await user.click(await screen.findByRole('button', { name: 'gone.txt 미리보기' }))
@@ -199,7 +272,7 @@ describe('첨부 뷰어 — 조건부 표시', () => {
     })
     await user.click(await screen.findByRole('button', { name: 'linked-603.txt 미리보기' }))
     await waitFor(() => expect(screen.getByTestId('preview-body')).toHaveTextContent('LINKED-BODY'))
-    await act(() => new Promise((r) => setTimeout(r, 100)))
+    await settleAbsence()
     expect(screen.queryByRole('button', { name: 'AI 요약' })).not.toBeInTheDocument()
   })
 
@@ -399,14 +472,19 @@ describe('첨부 뷰어 — 조건부 표시', () => {
     await waitFor(() => expect(location()).toBe('/drive/spaces/1?folderId=31&preview=555'))
   })
 
-  test('삭제된 첨부 딥링크(?preview=file:999)는 찾을 수 없음 안내를 보이고 뷰어는 열지 않는다', async () => {
-    await openIssueDetail({
+  test('삭제된 첨부 딥링크(?preview=file:999)는 찾을 수 없음 안내를 보이고 뷰어는 열지 않으며, 닫으면(Esc) ?preview 가 지워진다', async () => {
+    const { user, location } = await openIssueDetail({
       path: `/projects/${KEY}/issues/1?preview=file:999`,
       detail: detail(1),
       attachments: [createAttachment({ fileId: 7901, originalName: 'live.txt', mimeType: 'text/plain' })],
     })
     expect(await screen.findByTestId('preview-not-found')).toBeInTheDocument()
     expect(screen.queryByTestId('attachment-viewer')).not.toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    await settleHistory()
+    await waitFor(() => expect(screen.queryByTestId('preview-not-found')).not.toBeInTheDocument())
+    expect(location()).not.toContain('preview=')
   })
 
   test('드라이브 링크 조회가 403 이어도 없는 첨부 딥링크(?preview=drive:999)는 찾을 수 없음 안내로 끝난다', async () => {
@@ -419,5 +497,74 @@ describe('첨부 뷰어 — 조건부 표시', () => {
       })],
     })
     expect(await screen.findByTestId('preview-not-found')).toBeInTheDocument()
+  })
+})
+
+// 열린 첨부 뷰어는 목록이 실시간 재조회로 바뀌어도 같은 자리(같은 인스턴스)에 남는다 — 목록 컴포넌트가 빈 분기로 바뀌는 순간에도.
+// 통합 SSE(/api/v1/events)는 fetch 스트림이라 MSW 로 열린 스트림을 주고 resource.changed 프레임을 밀어 넣는다(e2e 의 mockGatedEvents 자리).
+describe('첨부 뷰어 — 실시간 재조회 뒤 유지 (WP-2431)', () => {
+  installStreamAccessToken()
+
+  /** 첨부 목록이 가변인 이슈 1 상세 + 열린 SSE. emptyList() 가 목록을 비우고 이슈 변경 프레임을 보내 재조회를 일으킨다. */
+  async function openWithLiveList(initial: IssueAttachment[], contentHandler: ReturnType<typeof http.get>) {
+    let list = initial
+    const events = controllableEvents()
+    const requests = recordRequests()
+    const view = renderIssueDetailScreen(`/projects/${KEY}/issues/1`, {
+      handlers: [
+        events.handler,
+        contentHandler,
+        ...issueDetailHandlers({ detail: detail(initial.length), attachments: () => list }),
+      ],
+      extra: <EventStream />,
+    })
+    await screen.findByTestId('issue-title-heading', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+    const emptyList = async () => {
+      const before = requests.count('GET', ATT)
+      list = []
+      await events.push(
+        resourceChangedFrame({ resource: 'issue', op: 'updated', scopeType: 'PROJECT', scopeId: 1, ids: [1], actorId: 99, projectKey: KEY, issueNumber: 1 }),
+      )
+      await waitFor(() => expect(requests.count('GET', ATT)).toBeGreaterThan(before))
+    }
+    return { ...view, emptyList }
+  }
+
+  test('열린 첨부가 실시간 재조회로 목록에서 빠져도 뷰어는 그 파일을 1건으로 유지한다', async () => {
+    const a = createAttachment({ fileId: 7801, originalName: 'keep.txt', mimeType: 'text/plain' })
+    const b = createAttachment({ fileId: 7802, originalName: 'other.txt', mimeType: 'text/plain' })
+    const { user, location, emptyList } = await openWithLiveList(
+      [a, b],
+      http.get(`${ATT}/7801/content`, () => new HttpResponse('KEEP-BODY', { headers: { 'Content-Type': 'text/plain' } })),
+    )
+    await user.click(await screen.findByRole('button', { name: 'keep.txt 미리보기' }))
+    expect(await screen.findByText(/KEEP-BODY/)).toBeInTheDocument()
+    expect(screen.getByTestId('preview-meta')).toHaveTextContent('1 / 2')
+
+    await emptyList()
+    // 스냅숏 1건 묶음 — 파일은 그대로, 순번·‹ › 는 없다. 찾을 수 없음 안내도 뜨지 않는다.
+    await waitFor(() => expect(screen.getByTestId('preview-meta')).not.toHaveTextContent('/ 2'))
+    expect(screen.getByTestId('preview-body')).toHaveTextContent('KEEP-BODY')
+    expect(screen.queryByRole('button', { name: '다음 파일' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '이전 파일' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('preview-not-found')).not.toBeInTheDocument()
+    expect(location()).toMatch(/preview=file(%3A|:)7801/)
+  })
+
+  test('목록이 비는 재조회 뒤에도 뷰어가 다시 마운트되지 않아 확대 배율이 유지된다', async () => {
+    const img = createAttachment({ fileId: 7811, originalName: 'zoom.png', mimeType: 'image/png' })
+    const { user, emptyList } = await openWithLiveList(
+      [img],
+      http.get(`${ATT}/7811/content`, () => new HttpResponse(Uint8Array.from([137, 80, 78, 71]), { headers: { 'Content-Type': 'image/png' } })),
+    )
+    await user.click(await screen.findByRole('button', { name: 'zoom.png 미리보기' }))
+    await user.click(await screen.findByRole('button', { name: '확대' }))
+    await user.click(screen.getByRole('button', { name: '확대' }))
+    expect(screen.getByRole('button', { name: '맞춤' })).toHaveTextContent('150%')
+
+    // 마지막 첨부가 빠지는 재조회 — 목록 컴포넌트가 빈 분기로 바뀌어도 뷰어는 같은 자리에 남아야 한다.
+    await emptyList()
+    await waitFor(() => expect(screen.queryByTestId('attachment-list')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: '맞춤' })).toHaveTextContent('150%')
   })
 })

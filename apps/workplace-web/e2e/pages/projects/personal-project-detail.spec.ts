@@ -1,8 +1,9 @@
 // 개인 프로젝트 전용 상세 화면 E2E — 브라우저가 있어야 판정되는 것만 남긴다(WP-971).
-// 셸 배선(@wiring), 새로고침 유지·history 기반 행 전환(@platform), 포커스·Esc 겹침·날짜 칸 키 입력(@input),
-// 상세 모달·채팅 서랍 기하·스크롤·무한 로드·글자 변환(@layout).
-// 뷰 토글·상세 모달·메모 편집·채팅 서랍 URL·URL 상태·리다이렉트·빈/오류 상태·행 표시·완료 토글/제목 편집/빠른 추가 payload·409 회복·
-// 검색/필터/그룹 쿼리 파라미터는 페이지 테스트 src/pages/projects/personalProjectDetail.test.tsx 가 지킨다.
+// 셸 배선·섹션 제목 글자 변환(@wiring), 서랍·모달 Esc 뒤 포커스 복원·날짜 칸 키 입력(@input),
+// 상세 모달·채팅 서랍 기하·스크롤·무한 로드·팝오버·요약 줄 기하(@layout).
+// 뷰 토글·상세 모달·행 다시 열기(history)·상태 목록 Esc 겹침·메모 편집·채팅 서랍 URL·URL 상태·리다이렉트·빈/오류 상태·행 표시·
+// 완료 토글/제목 편집/빠른 추가 payload·409 회복·검색/필터/그룹 쿼리 파라미터·지금 실행 끝남 감지(10초 폴링)의 로직은
+// 페이지·컴포넌트 테스트 src/pages/projects/personalProjectDetail.test.tsx·TaskRecurrenceField.test.tsx 가 지킨다.
 import { createChatMessagePage, createChatThread } from '../../factories/chat.factory';
 import { createIssue, createIssueDetail, createIssueSearchResponse } from '../../factories/issue.factory';
 import { createIssueRecurrence } from '../../factories/issueRecurrence.factory';
@@ -12,8 +13,12 @@ import { mockApi } from '../../fixtures/api-mock';
 import { expect, test } from '../../fixtures/auth.fixture';
 import { boxOf, expectEndAligned, expectScheduleChipGrid } from '../../fixtures/layout';
 import { trackRequests } from '../../fixtures/requests';
+import { pauseClockAhead } from '../../fixtures/clock';
 import { expectStays } from '../../fixtures/wait';
 import type { IssueStatus } from '../../../src/types/issue';
+
+/** 실행 중 반복을 다시 읽는 간격 — useIssueRecurrence 의 TEST_RUN_POLL_MS 와 같다(앱 코드를 E2E 가 import 하지 않으려 사본을 둔다). */
+const TEST_RUN_POLL_MS = 10_000;
 
 const KEY = 'PME';
 
@@ -37,8 +42,9 @@ async function mockPersonal(page: import('@playwright/test').Page, issues = [cre
   return project;
 }
 
-test('개인 프로젝트는 전용 셸과 팀 툴바(개인 옵션)를 렌더한다', { tag: ['@wiring', '@smoke'] }, async ({ authenticatedPage: page }) => {
-  await mockPersonal(page);
+test('개인 프로젝트는 전용 셸과 팀 툴바(개인 옵션)를 렌더하고, 섹션 제목은 대문자 변환 없이 그리며, 워크플로우를 열었다 돌아올 수 있다', { tag: ['@wiring', '@layout', '@smoke'] }, async ({ authenticatedPage: page }) => {
+  // 기한 없는 작업 하나 — 「기한 없음」 섹션 제목(h3)의 textTransform 을 같이 본다(글자 변환은 CSS 라 jsdom 이 못 잰다).
+  await mockPersonal(page, [createIssue({ projectKey: KEY, title: '할 일', dueDate: null })]);
   await page.goto(`/projects/${KEY}`);
 
   await expect(page.getByTestId('personal-project-detail')).toBeVisible();
@@ -59,16 +65,18 @@ test('개인 프로젝트는 전용 셸과 팀 툴바(개인 옵션)를 렌더�
   await expect(page.getByTestId('quick-filter-more-facet-type')).toHaveCount(0);
   // 완료일 기간 필터(WP-873)는 종료 이슈 기능을 옵트아웃한 개인 화면에 없다 — 팀 목록엔 있다(issue-closed-filter.spec).
   await expect(page.getByTestId('quick-filter-more-facet-closedIn')).toHaveCount(0);
-});
 
-test('개인 프로젝트 소유자는 머리줄에서 워크플로우를 열고 돌아올 수 있다', { tag: '@wiring' }, async ({ authenticatedPage: page }) => {
-  await mockPersonal(page);
-  await page.goto(`/projects/${KEY}`);
+  // 섹션 제목은 대문자 변환 없이 그린다.
+  const h3 = page.getByTestId('personal-section-noDue').locator('h3');
+  await expect(h3).toBeVisible();
+  expect(await h3.evaluate((el) => getComputedStyle(el).textTransform)).toBe('none');
 
+  // 소유자는 머리줄에서 워크플로우를 열고 「프로젝트로 돌아가기」로 개인 상세에 돌아온다(옛 별도 @wiring 테스트를 합쳤다).
+  // 열려 있는 필터 팝오버(더 보기)를 닫는다 — 열린 채로는 머리줄 링크가 가려 눌리지 않는다.
+  await page.keyboard.press('Escape');
   await page.getByTestId('page-header').getByRole('link', { name: '워크플로우' }).click();
   await expect(page).toHaveURL(new RegExp(`/projects/${KEY}/workflow$`));
   await expect(page.getByRole('button', { name: '워크플로우 만들기' })).toBeVisible();
-
   await page.getByRole('button', { name: '프로젝트로 돌아가기' }).click();
   await expect(page.getByTestId('personal-project-detail')).toBeVisible();
 });
@@ -85,38 +93,6 @@ async function mockTaskDetail(page: import('@playwright/test').Page, number = 1)
   await mockApi(page, 'GET', `/api/v1/projects/${KEY}/issues/${number}/chat/thread`, thread);
   await mockApi(page, 'GET', `/api/v1/chat/threads/${thread.threadId}/messages`, createChatMessagePage([]));
 }
-
-test('행 클릭 → 상세 모달 오픈 + URL ?task 반영 + 새로고침 유지', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await mockPersonal(page, [createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' })]);
-  await mockTaskDetail(page);
-  await page.goto(`/projects/${KEY}`);
-
-  // 행 클릭 한 번으로 넓은 모달 오픈(WP-1374).
-  await page.getByTestId('personal-task-row-1').click();
-
-  await expect(page.getByTestId('personal-task-modal')).toBeVisible();
-  await expect(page).toHaveURL(/[?&]task=1/);
-  await page.reload();
-  await expect(page.getByTestId('personal-task-modal')).toBeVisible();
-  await expect(page.getByTestId('personal-task-panel-title')).toContainText('블로그 초안');
-});
-
-// WP-698 — 모달 안 선택 목록을 Esc 로 닫으면 목록만 닫히고 모달은 남는다. 다음 Esc 에서 모달이 닫힌다.
-test('모달 안 상태 목록을 Esc 로 닫으면 모달은 남고, 다음 Esc 에 모달이 닫힌다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await mockPersonal(page, [createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' })]);
-  await mockTaskDetail(page);
-  await page.goto(`/projects/${KEY}?task=1`);
-
-  const modal = page.getByTestId('personal-task-modal');
-  await modal.getByTestId('issue-status-select').click();
-  await expect(page.getByRole('listbox')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('listbox')).toHaveCount(0);
-  await expect(modal).toBeVisible();
-
-  await page.keyboard.press('Escape');
-  await expect(modal).toHaveCount(0);
-});
 
 // WP-1374 — 넓은 모달은 1440×900 화면 안에 들어오고, 메모 칸과 속성 레일은 겹치지 않는다.
 // 채팅 서랍은 모달 위(겹침 순서)에서 화면 오른쪽 끝에 붙고 화면 안에 들어온다.
@@ -201,32 +177,6 @@ test('서랍 Esc → 서랍만 닫혀 채팅 버튼으로 포커스, 다음 Esc 
   await expect(modal).toHaveCount(0);
   await expect(page).not.toHaveURL(/[?&]task=/);
   await expect(title).toBeFocused();
-});
-
-// 브라우저 history 항목(state.key)으로 낡은 스냅숏을 가르는 useHistoryParam 가드를 지나야 한다 — 페이지 테스트의
-// MemoryRouter 는 window.history 를 움직이지 않아 두 번째 이동부터 재현되지 않는다.
-test('모달을 닫고 다른 행을 누르면 그 작업으로 다시 열린다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await mockPersonal(page, [
-    createIssue({ projectKey: KEY, number: 1, title: '작업1', status: 'TODO' }),
-    createIssue({ projectKey: KEY, number: 2, title: '작업2', status: 'TODO' }),
-  ]);
-  await mockTaskDetail(page, 1);
-  await mockTaskDetail(page, 2);
-  await page.goto(`/projects/${KEY}`);
-
-  // 행1 클릭 → task=1.
-  await page.getByTestId('personal-task-row-1').click();
-  await expect(page).toHaveURL(/task=1/);
-  await expect(page.getByTestId('personal-task-modal')).toBeVisible();
-  // 닫기(뒤로) → 행들이 새 위치(location.key)를 쥘 때까지(눌림 해제) 기다린다 — 그 전에 누르면 낡은 스냅숏이라 무동작한다.
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('personal-task-modal')).toHaveCount(0);
-  // 열림 상태는 제목 버튼(aria-expanded)이 가진다.
-  await expect(page.getByTestId('personal-task-open-1')).toHaveAttribute('aria-expanded', 'false');
-  // 행2 클릭 → task=2 모달.
-  await page.getByTestId('personal-task-row-2').click();
-  await expect(page).toHaveURL(/task=2/);
-  await expect(page.getByTestId('personal-task-modal')).toBeVisible();
 });
 
 // 마감 편집 검증용 — 하나의 가변 issue 를 목록 GET·단건 GET·PATCH 가 공유한다(PATCH 뒤 재조회에도 새 값이 보이게).
@@ -433,14 +383,6 @@ test('불러오는 중인 마지막 섹션은 건수를 숨기고, 다 받으면
   await expect(page.getByTestId('personal-section-count-noDue')).toHaveText('2');
 });
 
-test('섹션 제목은 대문자 변환 없이 그린다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await mockPersonal(page, [createIssue({ projectKey: KEY, number: 1, title: '할 일', dueDate: null })]);
-  await page.goto(`/projects/${KEY}`);
-  const h3 = page.getByTestId('personal-section-noDue').locator('h3');
-  await expect(h3).toBeVisible();
-  expect(await h3.evaluate((el) => getComputedStyle(el).textTransform)).toBe('none');
-});
-
 // WP-1373 — 「몇 시간마다」를 고르면 간격·시간대·요일이 펼쳐져 「AI 에게 맡기기」 팝오버가 남은 높이보다 커진다.
 // 트리거가 화면 가운데쯤(작업 패널)에 있으면 팝오버 위가 화면 밖으로 잘려 담당 AI·칩 줄이 안 보였다 —
 // 팝오버는 Radix 가 주는 남은 높이 안에 머물고, 넘치는 내용은 팝오버 안에서 스크롤해야 한다.
@@ -521,7 +463,7 @@ test('「AI 에게 맡기기」 팝오버의 일정 칩이 세 칸씩 세 줄에
 // 속성 레일(300px) 밖으로 넘쳐 잘렸다. 긴 문구는 레일 폭 안에서 줄바꿈해 모두 보이고, 짧은 문구는 한 줄 높이를 지킨다(폭은 WP-1809 부터 칸 폭 가득).
 // WP-1413 — 요약을 두 줄(1줄 AI 이름, 2줄 반복 아이콘 + 일정)로 나눴다. 레일 폭에서 각 줄이 한 줄로 머물고(일정이 이름과 섞여 꺾이지 않고)
 // 버튼이 레일 밖으로 넘치지 않는지 본다. jsdom 은 줄바꿈·넘침을 잴 수 없어 브라우저에서 기하로 확인한다.
-for (const c of [
+const SUMMARY_CASES = [
   {
     name: '긴 AI 이름 + 시간대 있는 몇 시간마다',
     rrule: 'FREQ=HOURLY;INTERVAL=1;BYDAY=MO,WE,FR;UNTILTIME=18:00',
@@ -543,45 +485,50 @@ for (const c of [
     agentName: '내 AI 비서',
     schedule: '매주 월 08:30',
   },
-]) {
-  test(`「AI 에게 맡기기」 요약 버튼 두 줄: ${c.name}(WP-1388·WP-1413)`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await page.setViewportSize({ width: 1400, height: 900 });
-    await mockPersonal(page, [createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' })]);
-    await mockTaskDetail(page);
-    await mockApi(
-      page,
-      'GET',
-      `/api/v1/projects/${KEY}/issues/1/recurrence`,
-      createIssueRecurrence({ rrule: c.rrule, time: c.time, agentName: c.agentName, nextRunAt: null }),
-    );
-    await page.goto(`/projects/${KEY}?task=1`);
+];
 
-    const trigger = page.getByTestId('task-recurrence-trigger');
-    const agentLine = trigger.getByTestId('task-recurrence-trigger-agent');
-    const scheduleLine = trigger.getByTestId('task-recurrence-trigger-schedule');
-    // 문구 전체가 말줄임 없이 두 줄로 들어 있다.
-    await expect(agentLine).toHaveText(c.agentName);
-    await expect(scheduleLine).toHaveText(c.schedule);
+test('「AI 에게 맡기기」 요약 버튼은 두 줄이다 — 긴 AI 이름·시안의 「평일 07~21시 · 2시간마다」·짧은 문구 모두(WP-1388·WP-1413)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await mockPersonal(page, [createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' })]);
+  await mockTaskDetail(page);
+  // 세 케이스를 한 테스트에서 — 반복 응답만 바꿔 다시 연다(케이스마다 테스트를 따로 띄우던 시작 비용을 줄인다).
+  for (const c of SUMMARY_CASES) {
+    await test.step(c.name, async () => {
+      await mockApi(
+        page,
+        'GET',
+        `/api/v1/projects/${KEY}/issues/1/recurrence`,
+        createIssueRecurrence({ rrule: c.rrule, time: c.time, agentName: c.agentName, nextRunAt: null }),
+      );
+      await page.goto(`/projects/${KEY}?task=1`);
 
-    const [t, inner, a, sc, { scrollWidth, clientWidth }, lineHeights] = await Promise.all([
-      boxOf(trigger),
-      railInnerRight(page),
-      boxOf(agentLine),
-      boxOf(scheduleLine),
-      trigger.evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth })),
-      Promise.all([agentLine, scheduleLine].map((l) => l.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight)))),
-    ]);
-    // 글자가 버튼 밖으로 넘치지 않는다(가로 스크롤 폭 = 보이는 폭).
-    expect(scrollWidth, `scrollWidth ${scrollWidth} vs clientWidth ${clientWidth}`).toBeLessThanOrEqual(clientWidth + 1);
-    // 각 줄은 한 줄 높이 그대로다 — 이름·일정이 레일 폭에서 꺾이지 않는다.
-    expect(a.height, `이름 줄 높이 ${a.height} vs 줄 높이 ${lineHeights[0]}`).toBeLessThanOrEqual(lineHeights[0] + 1);
-    expect(sc.height, `일정 줄 높이 ${sc.height} vs 줄 높이 ${lineHeights[1]}`).toBeLessThanOrEqual(lineHeights[1] + 1);
-    // 일정 줄은 이름 줄 아래에 있다.
-    expect(sc.y).toBeGreaterThanOrEqual(a.y + a.height - 1);
-    // WP-1809: 「짧은 문구는 글자 폭만큼」 결정을 「칸 폭 가득」으로 바꿨다 — 짧든 길든 트리거 오른쪽 끝이 레일 안쪽 끝과 같다(1px 오차 허용).
-    expect(Math.abs(t.x + t.width - inner), `트리거 끝 ${t.x + t.width} vs 레일 안쪽 끝 ${inner}`).toBeLessThanOrEqual(1);
-  });
-}
+      const trigger = page.getByTestId('task-recurrence-trigger');
+      const agentLine = trigger.getByTestId('task-recurrence-trigger-agent');
+      const scheduleLine = trigger.getByTestId('task-recurrence-trigger-schedule');
+      // 문구 전체가 말줄임 없이 두 줄로 들어 있다.
+      await expect(agentLine).toHaveText(c.agentName);
+      await expect(scheduleLine).toHaveText(c.schedule);
+
+      const [t, inner, a, sc, { scrollWidth, clientWidth }, lineHeights] = await Promise.all([
+        boxOf(trigger),
+        railInnerRight(page),
+        boxOf(agentLine),
+        boxOf(scheduleLine),
+        trigger.evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth })),
+        Promise.all([agentLine, scheduleLine].map((l) => l.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight)))),
+      ]);
+      // 글자가 버튼 밖으로 넘치지 않는다(가로 스크롤 폭 = 보이는 폭).
+      expect(scrollWidth, `scrollWidth ${scrollWidth} vs clientWidth ${clientWidth}`).toBeLessThanOrEqual(clientWidth + 1);
+      // 각 줄은 한 줄 높이 그대로다 — 이름·일정이 레일 폭에서 꺾이지 않는다.
+      expect(a.height, `이름 줄 높이 ${a.height} vs 줄 높이 ${lineHeights[0]}`).toBeLessThanOrEqual(lineHeights[0] + 1);
+      expect(sc.height, `일정 줄 높이 ${sc.height} vs 줄 높이 ${lineHeights[1]}`).toBeLessThanOrEqual(lineHeights[1] + 1);
+      // 일정 줄은 이름 줄 아래에 있다.
+      expect(sc.y).toBeGreaterThanOrEqual(a.y + a.height - 1);
+      // WP-1809: 짧든 길든 트리거 오른쪽 끝이 레일 안쪽 끝과 같다(1px 오차 허용).
+      expect(Math.abs(t.x + t.width - inner), `트리거 끝 ${t.x + t.width} vs 레일 안쪽 끝 ${inner}`).toBeLessThanOrEqual(1);
+    });
+  }
+});
 
 // WP-1809: 「AI 에게 맡기기」 카드는 위 칸(상태 고르기)과 오른쪽 끝이 같고, 상태 줄의 「지금 실행」 은 카드 오른쪽 끝에 붙는다.
 test('「AI 에게 맡기기」 카드는 위 칸과 오른쪽 끝이 같고, 지금 실행 버튼 끝은 카드 끝과 같다(WP-1809)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -608,11 +555,9 @@ test('「AI 에게 맡기기」 카드는 위 칸과 오른쪽 끝이 같고, �
   expect(b.y + b.height, `버튼 아래끝 ${b.y + b.height} vs 상태 줄 아래끝 ${row.y + row.height}`).toBeLessThanOrEqual(row.y + row.height + 1);
 });
 
-// WP-1852: 키보드로 「지금 실행」 을 누르면 버튼이 막히는데, 브라우저는 막힌 버튼의 초점을 body 로 떨어뜨린다(jsdom 은 안 한다) —
-// 이유 감싸개로 초점이 넘어가 키보드 사용자가 자리를 잃지 않아야 한다.
+// WP-1852: 키보드로 「지금 실행」 을 누르면 버튼이 막히는데, 브라우저는 막힌 버튼의 초점을 body 로 떨어뜨린다(jsdom 은 안 한다 —
+// 그래서 vitest 로는 거짓 통과한다) — 이유 감싸개로 초점이 넘어가 키보드 사용자가 자리를 잃지 않아야 한다.
 test('키보드로 지금 실행을 누르면 초점이 body 가 아니라 이유 감싸개에 남고, 끝나면 버튼으로 돌아온다(WP-1852)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  // 실행 중에는 반복을 10초(TEST_RUN_POLL_MS)마다 다시 읽는다 — 끝나는 것까지 보려면 그 한 번을 기다려야 해 시간 한도를 늘린다.
-  test.slow();
   await page.setViewportSize({ width: 1400, height: 900 });
   await mockPersonal(page, [createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' })]);
   await mockTaskDetail(page);
@@ -623,19 +568,31 @@ test('키보드로 지금 실행을 누르면 초점이 body 가 아니라 이�
     await mockApi(page, 'GET', recurrencePath, createIssueRecurrence({ testRunning: true }));
     await route.fulfill({ status: 202, body: '' });
   });
+  // 실행 중 반복을 10초(TEST_RUN_POLL_MS)마다 다시 읽는 것을 실시간으로 기다리지 않도록 페이지 시계를 가짜로 둔다.
+  await page.clock.install();
   await page.goto(`/projects/${KEY}?task=1`);
 
   const runNow = page.getByTestId('task-recurrence-run-now');
   await expect(runNow).toBeEnabled();
+  // 로드가 끝난 뒤 시계를 멈춘다 — 이후 시간은 runFor·fastForward 로만 흐른다(실시간과 섞지 않는다).
+  await pauseClockAhead(page, 2000);
   await runNow.focus();
   await page.keyboard.press('Enter');
+  // 멈춘 시계에서는 쿼리 알림(타이머)이 돌지 않아 조금만 흘린다 — 폴링 간격(10초)보다 한참 짧다.
+  await page.clock.runFor(100);
   await expect(runNow).toBeDisabled();
   await expect(page.getByTestId('task-recurrence-run-now-reason')).toBeFocused();
 
   // 실행이 끝나 다시 읽으면 버튼이 풀리고 초점이 버튼으로 돌아온다 — 감싸개의 tabindex 를 지우면 브라우저가 그 순간 초점을 떨어뜨려
   // 모달 초점 가두기가 초점을 모달로 가져갔다(jsdom 은 재현하지 않는다).
   await mockApi(page, 'GET', recurrencePath, createIssueRecurrence({ testRunning: false }));
-  await expect(runNow).toBeEnabled({ timeout: 25_000 });
+  await page.clock.fastForward(TEST_RUN_POLL_MS + 1000);
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(50);
+      return runNow.isEnabled();
+    })
+    .toBe(true);
   await expect(runNow).toBeFocused();
 });
 

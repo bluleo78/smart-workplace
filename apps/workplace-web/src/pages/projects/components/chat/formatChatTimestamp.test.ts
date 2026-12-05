@@ -1,5 +1,5 @@
-// 이슈 채팅 메시지 시각(WP-833) — 오늘·어제 판정과 시각이 Asia/Seoul 기준인지. 시간대가 다른 브라우저 재현은 E2E(chat.spec, timezoneId UTC)가 맡는다.
-import { describe, expect, it } from 'vitest';
+// 이슈 채팅 메시지 시각(WP-833) — 오늘·어제 판정과 시각이 Asia/Seoul 기준인지. 시간대가 다른 브라우저 재현은 아래 「브라우저가 UTC 시간대일 때」 케이스가 TZ=UTC 로 재현한다(WP-2431, E2E 에서 이관).
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { formatChatTimestamp } from './formatChatTimestamp';
 
@@ -25,5 +25,23 @@ describe('formatChatTimestamp', () => {
 
   it('무효 입력이면 빈 문자열', () => {
     expect(formatChatTimestamp('nope', NOW)).toBe('');
+  });
+});
+
+// WP-833(E2E timezoneId UTC 에서 이관, WP-2431) — 브라우저 시간대가 한국 밖(UTC)이어도 시각은 KST 로 나온다.
+// 브라우저 로컬 시각을 쓰면 16:28 이 나와 날짜 구분선(KST)과 다른 날을 가리키던 결함이다.
+describe('formatChatTimestamp — 브라우저가 UTC 시간대일 때', () => {
+  const originalTz = process.env.TZ;
+  beforeEach(() => {
+    process.env.TZ = 'UTC';
+  });
+  afterEach(() => {
+    if (originalTz === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTz;
+  });
+
+  it('UTC 16:28Z 는 브라우저 로컬(16:28)이 아니라 KST 01:28 이다', () => {
+    expect(new Date('2026-10-22T16:28:00Z').getHours()).toBe(16); // 전제: 로컬 시간대가 실제로 UTC 다
+    expect(formatChatTimestamp('2026-10-22T16:28:00Z', NOW)).toBe('01:28');
   });
 });

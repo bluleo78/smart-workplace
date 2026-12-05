@@ -1,8 +1,8 @@
 // 이슈 보드 + 검색 + 필터 + 무한 스크롤 E2E.
 // 백엔드 없이 `page.route()` 로 모킹 — 컨트랙트는 IssueResponse / IssueSearchResponse / IssueDetailResponse.
 // 브라우저가 있어야 판정되는 것만 남긴다 — 드래그·호버·키보드 놓기 포커스(@input), 폭·스크롤·무한 스크롤·겹친 링크 클릭(@layout),
-// 보드 대표 진입(@wiring, 종료 이슈 숨김 토글). 검색·상태 필터 쿼리·URL, 필터 칩 접근성 이름, 뷰 전환 URL, 마감 지남·AI 담당자 표시,
-// 빈 열 안내·열 상태로 만들기, 제외 열 미요청, 그룹 보드 전체 로드, 종료 이슈 숨김 안내는
+// 보드 대표 진입(@wiring, 종료 이슈 숨김 토글). 검색·상태 필터 쿼리·URL, 필터 칩 접근성 이름, 뷰 전환 URL·호버 툴팁, 마감 지남·AI 담당자 표시,
+// 우선순위 막대 이름·카드 덮개 링크, 빈 열 안내·열 상태로 만들기, 제외 열 미요청, 그룹 보드 전체 로드, 종료 이슈 숨김 안내는
 // 페이지 테스트 src/pages/projects/boardSearchFilter.test.tsx 가 지킨다(WP-980).
 
 import type { Route } from '@playwright/test';
@@ -222,33 +222,6 @@ test.describe('이슈 보드/검색', () => {
     expect(box!.height).toBeGreaterThanOrEqual(24);
   });
 
-  test('뷰 전환 버튼 — title 속성 없고 호버 시 shadcn Tooltip 표시 (#269 회귀)', { tag: '@input' }, async ({
-    authenticatedPage: page,
-  }) => {
-    await stubProjectMeta(page);
-    await routeIssueSearch(page, (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(createIssueSearchResponse([])),
-      }),
-    );
-
-    await page.goto(`/projects/${PROJECT_KEY}`);
-
-    const viewGroup = page.getByRole('group', { name: '뷰 전환' });
-    const listBtn = viewGroup.getByRole('button', { name: '리스트' });
-    const boardBtn = viewGroup.getByRole('button', { name: '보드' });
-
-    // native title 속성 미사용 확인 — shadcn Tooltip 으로 대체됨
-    expect(await listBtn.getAttribute('title')).toBeNull();
-    expect(await boardBtn.getAttribute('title')).toBeNull();
-
-    // 호버 시 shadcn TooltipContent 표시 확인 (리스트 버튼 대표 검증)
-    await listBtn.hover();
-    await expect(page.getByRole('tooltip', { name: '리스트' })).toBeVisible();
-  });
-
   test('DnD PATCH 실패 → 카드 원위치 + 실패 토스트', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await stubProjectMeta(page);
 
@@ -344,32 +317,6 @@ test.describe('이슈 보드/검색', () => {
     // locator.click 의 대상 검사가 그 링크를 「가로챔」으로 보므로, 사용자가 누르는 그대로 마우스로 누른다.
     await page.mouse.click(badgeBox.x + badgeBox.width / 2, badgeBox.y + badgeBox.height / 2);
     await expect(page).toHaveURL(/\/projects\/WP\/issues\/8$/);
-  });
-
-  test('카드: 우선순위 막대 렌더 + 카드 전체(담당자 영역) 클릭으로 상세 이동 (#234)', { tag: '@layout' }, async ({
-    authenticatedPage: page,
-  }) => {
-    await stubProjectMeta(page);
-    const issue = createIssue({ id: 1, number: 7, title: '로그인 버그', status: 'IN_PROGRESS', priority: 'HIGH' });
-    await routeIssueSearch(page, (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(createIssueSearchResponse([issue])),
-      }),
-    );
-
-    await page.goto(`/projects/WP?view=board`);
-    const card = page.getByTestId('issue-card-7');
-    await expect(card).toBeVisible();
-    // 우선순위 막대 렌더 확인
-    await expect(card.getByLabel('우선순위 높음')).toBeVisible();
-    // 카드 전체(담당자 영역) 클릭 → 상세 이동
-    // 담당자 자리를 좌표로 누른다 — 실제로는 위를 덮은 전면 링크가 클릭을 받는다(WP-1547: role=group 카드에서는
-    // locator.click 의 대상 검사가 그 링크를 「가로챔」으로 보므로 사용자가 누르는 그대로 마우스로 누른다).
-    const assigneesBox = (await card.getByTestId('issue-card-7-assignees').boundingBox())!;
-    await page.mouse.click(assigneesBox.x + assigneesBox.width / 2, assigneesBox.y + assigneesBox.height / 2);
-    await expect(page).toHaveURL(/\/projects\/WP\/issues\/7$/);
   });
 
   test('카드: 5px 이상 드래그는 상세를 열지 않는다(클릭/드래그 구분) (#234)', { tag: '@input' }, async ({

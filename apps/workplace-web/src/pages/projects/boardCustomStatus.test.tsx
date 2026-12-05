@@ -1,7 +1,8 @@
 // 데스크톱 보드 — 프로젝트 상태 컬럼(WP-808·809·936) — 페이지 테스트(WP-971).
 // 상태 색 클래스·범주 띠 ＋/헤더 ⋯ 추가 payload·상태 필터 조회·상태 목록 오류와 다시 시도·20개 상한·유효성/409 오류·
 // 컬럼에서 이슈 추가 중 상태가 지워진 경우·역할/개인 프로젝트별 편집 진입점·「완료 모두 보기」는 브라우저 없이 판정되므로
-// e2e/pages/projects/board-custom-status.spec.ts 에서 옮겼다. 컬럼 배선(@wiring)·띠 기하(@layout)·포커스 복원·IME·카드 끌기(@input)·
+// e2e/pages/projects/board-custom-status.spec.ts 에서 옮겼다 — 키보드·Enter 로 연 편집기·메뉴의 포커스 복원과 한글 조합 Enter(합성 이벤트)도 포함.
+// 컬럼 배선(@wiring)·띠 기하(@layout)·마우스로 연 메뉴의 포커스 복원·카드 끌기(@input)·
 // 설정으로 넘어가는 흐름(@flow)은 E2E 에 남는다.
 // 화면 테스트(WP-1002) — 보드는 상태 게이트·필터 URL·만들기 대화상자가 프로젝트 상세 화면에서 이어져 그 화면만 renderProjectScreen 으로 띄운다(App·앱 셸 없이).
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -9,8 +10,10 @@ import { http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { DRAGGABLE_ISSUE_ROLE_DESCRIPTION } from '@/lib/dnd/useSortableItem'
+import { fireAtTimeStamp } from '@/test/imeEvents'
 import { renderProjectScreen } from '@/test/kits/projects/projectDetailScreen'
 import { SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
+import { settleAbsence } from '@/test/nextFrames'
 import type { IssueResponse } from '@/types/issue'
 import type { ProjectStatus } from '@/types/projectStatus'
 
@@ -36,6 +39,7 @@ type Options = { role?: 'OWNER' | 'MEMBER'; issues?: IssueResponse[]; statuses?:
 function boardApi({ role = 'OWNER', issues = [], statuses = boardStatuses() }: Options = {}) {
   const searches: URL[] = []
   const posts: unknown[] = []
+  const patches: { id: number; body: { name: string } }[] = []
   const handlers = [
     http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(createProject())),
     http.get(`/api/v1/projects/${KEY}/members`, () => HttpResponse.json([createMember({ userId: 1, role })])),
@@ -48,6 +52,15 @@ function boardApi({ role = 'OWNER', issues = [], statuses = boardStatuses() }: O
       statuses.push(created)
       return HttpResponse.json(created, { status: 201 })
     }),
+    // 이름 변경 — 본문을 기록하고 다음 GET 에 새 이름을 돌려준다.
+    http.patch(`${STATUSES_PATH}/:id`, async ({ request, params }) => {
+      const body = (await request.json()) as { name: string }
+      const id = Number(params.id)
+      patches.push({ id, body })
+      const s = statuses.find((x) => x.id === id)!
+      s.name = body.name
+      return HttpResponse.json(s)
+    }),
     http.get(ISSUES_PATH, ({ request }) => {
       const url = new URL(request.url)
       searches.push(url)
@@ -55,7 +68,7 @@ function boardApi({ role = 'OWNER', issues = [], statuses = boardStatuses() }: O
       return HttpResponse.json(createIssueSearchResponse(issues.filter((i) => ids.length === 0 || ids.includes(i.statusId))))
     }),
   ]
-  return { handlers, searches, posts, statuses }
+  return { handlers, searches, posts, patches, statuses }
 }
 
 /** 보드를 열고 컬럼(기본: 진행 중)이 뜰 때까지 기다린다. extra 핸들러가 boardApi 보다 먼저 받는다. */
@@ -270,6 +283,95 @@ describe('보드 — 프로젝트 상태 컬럼', () => {
     await openBoard(boardApi())
     for (const id of [3, 14, 4]) expect(screen.getByTestId(`board-col-show-closed-${id}`)).toBeInTheDocument()
     for (const id of [1, 12]) expect(screen.queryByTestId(`board-col-show-closed-${id}`)).not.toBeInTheDocument()
+  })
+})
+
+describe('보드 — 헤더 이름 변경·편집기 닫기의 포커스와 한글 조합 (E2E 에서 이관)', () => {
+  test('헤더 ⋯ 이름 변경은 현재 이름으로 인라인 편집을 열어 PATCH 하고, Enter 로 끝나면 포커스가 ⋯ 로 돌아온다', async () => {
+    const api = boardApi()
+    const { user } = await openBoard(api)
+    const menu = screen.getByTestId('board-col-menu-2')
+    await user.click(menu)
+    await user.click(await screen.findByRole('menuitem', { name: '이름 변경' }))
+    const input = within(screen.getByTestId('board-col-2')).getByTestId('status-name-input')
+    // 헤더 자리에서 현재 이름으로 시작한다.
+    expect(input).toHaveValue('진행 중')
+    await submitName(user, '작업 중')
+
+    await waitFor(() => expect(api.patches).toEqual([{ id: 2, body: { name: '작업 중' } }]))
+    await waitFor(() => expect(screen.getByTestId('board-col-2').querySelector('header')).toHaveTextContent('작업 중'))
+    expect(screen.queryByTestId('status-name-input')).not.toBeInTheDocument()
+    // Enter 로 끝내면 포커스는 그 컬럼의 ⋯ 로 돌아온다(body 로 떨어지지 않는다).
+    await waitFor(() => expect(screen.getByTestId('board-col-menu-2')).toHaveFocus())
+  })
+
+  // 키보드로 연다(⋯ 에 초점 → Enter → 항목) — 마우스로 연 경우는 Radix 트리거가 pointerdown 을 막아 ⋯ 에 초점을 주지 않는 브라우저 동작이라
+  // jsdom 이 재현하지 못한다(아래 WP-1778 주석).
+  test('키보드로 연 편집기(이름 변경·이 뒤에 상태 추가·띠 ＋)를 Esc 로 닫으면 포커스가 연 버튼(⋯·＋)으로 돌아온다', async () => {
+    const { user } = await openBoard(boardApi())
+    // 편집 중에는 헤더가 다시 그려져 ⋯ 노드가 바뀐다 — 닫힌 뒤엔 그때그때 다시 찾는다.
+    const menu = () => screen.getByTestId('board-col-menu-2')
+
+    // 인라인 이름 변경 → Esc.
+    menu().focus()
+    await user.keyboard('{Enter}')
+    await user.click(await screen.findByRole('menuitem', { name: '이름 변경' }))
+    await waitFor(() => expect(screen.getByTestId('status-name-input')).toHaveFocus())
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('status-name-input')).not.toBeInTheDocument())
+    await waitFor(() => expect(menu()).toHaveFocus())
+
+    // 「이 뒤에 상태 추가」 팝오버 → Esc.
+    await user.keyboard('{Enter}')
+    await user.click(await screen.findByRole('menuitem', { name: '이 뒤에 상태 추가' }))
+    await waitFor(() => expect(screen.getByTestId('status-name-input')).toHaveFocus())
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('status-name-input')).not.toBeInTheDocument())
+    await waitFor(() => expect(menu()).toHaveFocus())
+
+    // 범주 띠 ＋ 팝오버 → Esc.
+    const plus = screen.getByTestId('board-band-add-IN_PROGRESS')
+    plus.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.getByTestId('status-name-input')).toHaveFocus())
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('status-name-input')).not.toBeInTheDocument())
+    await waitFor(() => expect(plus).toHaveFocus())
+  })
+
+  // WP-1778 — 메뉴만 열고 Esc 로 닫으면 초점이 body 로 사라지던 결함. (마우스로 연 경우는 Radix 트리거가 pointerdown 을 막아
+  // ⋯ 에 초점을 주지 않는 브라우저 동작이라 jsdom 이 재현하지 못한다 — E2E @input 이 본다.)
+  test('키보드로 연 컬럼 ⋯ 메뉴를 Esc 로 닫으면 초점이 ⋯ 로 돌아온다(WP-1778)', async () => {
+    const { user } = await openBoard(boardApi())
+    const btn = screen.getByTestId('board-col-menu-2')
+    btn.focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('menu')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    await waitFor(() => expect(btn).toHaveFocus())
+  })
+
+  // WP-937 — 조합 Enter(isComposing, 229)·꼬리 Enter 는 글자 확정용이라 설정 추가 폼처럼 저장으로 보지 않는다.
+  // macOS Chrome 한글 IME 의 이벤트 순서(WP-331): 조합 Enter keydown(229) → compositionend → 조합 아닌 Enter keydown(13).
+  test('한글 조합 중 Enter(와 꼬리 Enter)는 저장하지 않고, 확정 뒤 Enter 로 저장한다', async () => {
+    const api = boardApi()
+    const { user } = await openBoard(api)
+    await user.click(screen.getByTestId('board-band-add-IN_PROGRESS'))
+    const input = await screen.findByTestId('status-name-input')
+    fireEvent.change(input, { target: { value: '검토' } })
+    // 세 이벤트의 timeStamp 를 고정한다 — 꼬리 Enter 무시 창(100ms) 안.
+    fireAtTimeStamp(input, new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229, bubbles: true, cancelable: true }), 1000)
+    fireAtTimeStamp(input, new CompositionEvent('compositionend', { data: '토', bubbles: true }), 1010)
+    fireAtTimeStamp(input, new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }), 1020)
+    // 부재 확인 — 저장 요청은 비동기라 잠깐 두고 봐도 한 번도 나가지 않고 입력이 남아 있다(driveSpaceCreate.test.tsx 와 같은 방식).
+    await settleAbsence()
+    expect(api.posts).toEqual([])
+    expect(input).toHaveValue('검토')
+
+    // 무시 창을 지난 진짜 Enter 는 저장한다(위 이벤트가 실제로 도달했는지 가르는 반증이기도 하다).
+    fireAtTimeStamp(input, new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }), 5000)
+    await waitFor(() => expect(api.posts).toEqual([{ name: '검토', category: 'IN_PROGRESS' }]))
   })
 })
 

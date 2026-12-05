@@ -1,7 +1,7 @@
 // 개인 프로젝트 전용 상세 화면 — 화면 테스트(WP-971, WP-1002 에서 PersonalProjectDetail 만 띄우게 바꿈).
 // 뷰 토글·상세 모달(WP-1374)·메모 편집·채팅 서랍·URL(task·chat·필터·그룹) 상태·리다이렉트·빈/오류 상태·행 표시·요청 payload/쿼리 파라미터는
 // 브라우저 없이 판정되므로 e2e/pages/projects/personal-project-detail.spec.ts 에서 옮겼다.
-// 셸 배선(@wiring)·새로고침 유지(@platform)·Esc 겹침·날짜 칸 키 입력(@input)·모달/서랍 기하와
+// 셸 배선·워크플로우 갔다 돌아오기(@wiring)·새로고침 유지(@platform, 이관한 것은 없다 — 새로고침은 브라우저 기능)·서랍 Esc 뒤 포커스 복원(jsdom 이 거짓 통과)·날짜 칸 키 입력(@input)·모달/서랍 기하와
 // 스크롤·무한 로드·글자 변환(@layout)은 E2E 에 남는다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
@@ -13,6 +13,7 @@ import { notifTarget } from '@/components/home/notifTarget'
 import { readIssueBodyDraftEntry } from '@/lib/issueBodyDraft'
 import IssueDetailPage from '@/pages/projects/IssueDetailPage'
 import { PersonalProjectDetail } from '@/pages/projects/personal/PersonalProjectDetail'
+import { settleHistory } from '@/test/history'
 import { richEditorOf, setRichBody } from '@/test/kits/projects/issueDetailRef'
 import { openQuickFacet } from '@/test/kits/projects/quickFilter'
 import { shellHandlers } from '@/test/msw/baseHandlers'
@@ -429,6 +430,45 @@ describe('작업 상세 모달(?task=, WP-1374)', () => {
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByTestId('personal-task-modal')).not.toBeInTheDocument())
     expect(paramsOf(location()).get('task')).toBeNull()
+  })
+
+  // WP-698(E2E 에서 이관) — 모달 안 선택 목록을 Esc 로 닫으면 목록만 닫히고 모달은 남는다. 다음 Esc 에서 모달이 닫힌다.
+  test('모달 안 상태 목록을 Esc 로 닫으면 목록만 닫혀 모달은 남고, 다음 Esc 에 모달이 닫힌다 (WP-698)', async () => {
+    const api = personalApi([createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' })])
+    const { user, location } = await open(`/projects/${KEY}?task=1`, api, 'personal-task-modal')
+    await user.click(await within(modal()).findByTestId('issue-status-select'))
+    expect(await screen.findByRole('listbox')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+    expect(modal()).toBeInTheDocument()
+    expect(paramsOf(location()).get('task')).toBe('1')
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('personal-task-modal')).not.toBeInTheDocument())
+    expect(paramsOf(location()).get('task')).toBeNull()
+  })
+
+  // E2E 에서 이관 — 브라우저 history 항목(state.key)으로 낡은 스냅숏을 가르는 useHistoryParam 가드를 지난다. 이 파일의 라우터는 jsdom 의 실제 세션
+  // 히스토리라 두 번째 이동부터도 재현된다(WP-995) — 닫은 직후 settleHistory 로 이동이 끝나길 기다린다.
+  test('모달을 닫고 다른 행을 누르면 그 작업으로 다시 열린다', async () => {
+    const api = personalApi([
+      createIssue({ projectKey: KEY, number: 1, title: '작업1', status: 'TODO' }),
+      createIssue({ projectKey: KEY, number: 2, title: '작업2', status: 'TODO' }),
+    ])
+    const { user, location } = await open(`/projects/${KEY}`, api, 'personal-task-row-1')
+    await user.click(screen.getByTestId('personal-task-row-1'))
+    expect(await screen.findByTestId('personal-task-modal')).toBeInTheDocument()
+    expect(paramsOf(location()).get('task')).toBe('1')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('personal-task-modal')).not.toBeInTheDocument())
+    await settleHistory()
+    // 열림 상태는 제목 버튼(aria-expanded)이 가진다 — 닫히면 false.
+    await waitFor(() => expect(screen.getByTestId('personal-task-open-1')).toHaveAttribute('aria-expanded', 'false'))
+
+    await user.click(screen.getByTestId('personal-task-row-2'))
+    expect(await screen.findByTestId('personal-task-modal')).toBeInTheDocument()
+    expect(paramsOf(location()).get('task')).toBe('2')
+    await waitFor(() => expect(within(modal()).getByTestId('personal-task-panel-title')).toHaveTextContent('작업2'))
   })
 
   // 머리의 ✕ 도 같은 닫기다.

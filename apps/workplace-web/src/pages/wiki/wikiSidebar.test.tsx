@@ -11,6 +11,7 @@ import { WikiSidebar } from '@/components/wiki/WikiSidebar'
 import { wikiKeys } from '@/hooks/queries/wikiKeys'
 import { DRAGGABLE_PAGE_ROLE_DESCRIPTION } from '@/lib/dnd/useSortableItem'
 import { wikiLastSpaceKey, writeWikiLastVisited } from '@/lib/wikiLastVisited'
+import { fireAtTimeStamp } from '@/test/imeEvents'
 import { renderScreen } from '@/test/renderScreen'
 import type { WikiMember, WikiPageSummary, WikiSpace } from '@/types/wiki'
 
@@ -67,17 +68,6 @@ async function rowMenu(user: ReturnType<typeof renderScreen>['user'], id: number
 /** 값을 넣기만 하므로 user.type(키당 25ms) 대신 change 로 넣는다 — 조합 이벤트와 섞이지 않게(WP-1928 리뷰 후속 ③, #1696). */
 function setInputValue(input: Element, value: string) {
   fireEvent.change(input, { target: { value } })
-}
-
-/**
- * 이벤트 하나를 고정 timeStamp 로 넣는다 — 훅의 100ms 꼬리 판정 창(IME_TRAILING_ENTER_MS)에 실행 속도가 기대지 않게(WP-1928 리뷰 후속 ①, #1696).
- * 간격 10ms(1000 → 1010 → 1020)는 그 창 안이다. dispatch 는 같은 파일 「같은 틱 두 번 클릭」처럼 act 로 감싼다.
- */
-function fireAt(node: Element, event: Event, timeStamp: number) {
-  Object.defineProperty(event, 'timeStamp', { value: timeStamp })
-  act(() => {
-    node.dispatchEvent(event)
-  })
 }
 
 // ── 스페이스 만들기(wiki-space-create) ─────────────────────────────────────────
@@ -175,14 +165,14 @@ test('조합 종료 뒤 따라오는 Enter(꼬리 Enter)도 스페이스를 만�
   const input = screen.getByTestId('wiki-space-create-input')
   setInputValue(input, '조합확인중')
   // 세 이벤트의 timeStamp 를 고정값으로 넣는다 — 실제 시각에 기대면 바쁜 CI 에서 세 이벤트 사이가 100ms(훅의 창)를 넘겨 흔들린다(WP-1928 리뷰 후속 ①, #1696).
-  fireAt(input, new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }), 1000)
-  fireAt(input, new CompositionEvent('compositionend', { bubbles: true }), 1010)
-  fireAt(input, new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }), 1020)
+  fireAtTimeStamp(input, new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }), 1000)
+  fireAtTimeStamp(input, new CompositionEvent('compositionend', { bubbles: true }), 1010)
+  fireAtTimeStamp(input, new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }), 1020)
   await new Promise((r) => setTimeout(r, 100))
   expect(posts).toBe(0)
   expect(screen.getByTestId('wiki-space-create-dialog')).toBeInTheDocument()
   // 전달 반증 — 위 세 이벤트가 실제로 React 에 도달해 꼬리를 한 번 소비했는지, 그 뒤의 Enter 는 제출된다(공허 통과 방어, WP-1928 리뷰 후속).
-  fireAt(input, new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }), 5000)
+  fireAtTimeStamp(input, new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }), 5000)
   await waitFor(() => expect(location()).toBe('/wiki/spaces/5'))
   expect(posts).toBe(1)
 })
