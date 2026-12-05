@@ -272,7 +272,7 @@ test('TERM 을 받으면 백그라운드 조회(glab)를 모두 죽이고 임시
   assert.deepEqual(leftoverTmp(), []);
 });
 
-// 목록 조회는 즉시, 단건(묶음 단계)만 30초 걸리게 해 두고 1.5초 뒤 신호를 보낸다 — 묶음 중간의 서브셸·손자 glab 이 고아로 남지 않아야 한다.
+// 목록 조회는 즉시, 단건(묶음 단계)만 30초 걸리게 해 두고 가짜 glab 이 묶음 단계에서 뜬 것을 본 뒤 신호를 보낸다 — 묶음 중간의 서브셸·손자 glab 이 고아로 남지 않아야 한다.
 for (const [sig, expected] of [['SIGTERM', 143], ['SIGINT', 130]]) {
   test(`묶음 조회 중 ${sig} 를 받으면 서브셸·glab 을 모두 죽이고 임시 폴더를 지운 뒤 ${expected} 로 끝난다`, async () => {
     origin('git@gitlab.iacloud.kr:t/ttp.git');
@@ -281,8 +281,10 @@ for (const [sig, expected] of [['SIGTERM', 143], ['SIGINT', 130]]) {
     reply(openMrs(3, { 'glab api --hostname gitlab.iacloud.kr projects/t%2Fttp/merge_requests?': { out: Array.from({ length: 3 }, (_, i) => mr({ iid: i + 1 })), delay: 0 } }));
     const child = spawn(script, ['pr-list'], { cwd: repo, env: childEnv({ FAKE_CLI_DELAY: '30000', FAKE_CLI_PIDS: pidsFile }), stdio: 'ignore' });
     const done = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
-    await new Promise((res) => setTimeout(res, 1500));
-    assert.ok(readFileSync(pidsFile, 'utf8').trim().split('\n').length > 1, '묶음 단계의 가짜 glab 이 떠 있어야 한다');
+    // 묶음 단계의 가짜 glab 이 둘 이상 뜰 때까지 기한(5초) 안에서 기다린다 — 바쁜 러너에서 node 가짜 glab 이 늦게 떠도 흔들리지 않게(고정 대기 금지).
+    const pidCount = () => readFileSync(pidsFile, 'utf8').trim().split('\n').filter(Boolean).length;
+    for (let i = 0; i < 50 && pidCount() < 2; i++) await new Promise((res) => setTimeout(res, 100));
+    assert.ok(pidCount() > 1, '묶음 단계의 가짜 glab 이 떠 있어야 한다');
     child.kill(sig);
     assert.equal(await done, expected);
     await new Promise((res) => setTimeout(res, 300));
