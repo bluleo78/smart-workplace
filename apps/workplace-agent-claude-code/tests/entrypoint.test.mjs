@@ -2461,6 +2461,82 @@ test('pnpm 감싸개: GENIA_PNPM_STORE_LOCKED 의 pid 가 조상이 아니면(�
   assert.deepEqual(x.events(), [], '잠금을 기다리는 동안 원래 pnpm 에 닿지 않아야 합니다');
 });
 
+test('pnpm 감싸개: install 이 데몬 자손을 남기고 끝나도 그 뒤의 prune 은 배타 잠금을 잡는다 (WP-2436)', (t) => {
+  const x = shimFixture(t);
+  // 가짜 pnpm 대신 「데몬을 띄우고 곧 끝나는 install」 — 데몬은 stdio 를 닫아 spawnSync 가 파이프를 기다리지 않게 한다.
+  const daemonPid = join(x.out, 'daemon.pid');
+  exe(
+    join(x.shimDir, '..', 'real', 'pnpm'),
+    `#!/bin/sh
+sleep 30 >/dev/null 2>&1 </dev/null &
+echo $! > "\${DAEMON_PID_FILE}"
+exit 0
+`,
+  );
+  t.after(() => {
+    try {
+      process.kill(Number(readFileSync(daemonPid, 'utf8').trim()), 'SIGKILL');
+    } catch {}
+  });
+  const r = x.run(['install'], { DAEMON_PID_FILE: daemonPid });
+  assert.equal(r.status, 0, r.stderr);
+  const pid = Number(readFileSync(daemonPid, 'utf8').trim());
+  process.kill(pid, 0); // 데몬이 아직 살아 있다(죽었으면 예외)
+  // 보조 프로세스가 pnpm 의 종료를 알아채기까지 최대 1초 걸리므로 잠깐 기다린다 — 데몬이 fd 를 물려받았다면 끝내 못 잡는다.
+  const probe = spawnSync('flock', ['-w', '5', '-x', x.lock, 'true']);
+  assert.equal(probe.status, 0, '데몬이 살아 있어도 공유 잠금이 남지 않아야 합니다');
+});
+
+test('pnpm 감싸개: install 이 도는 동안에는 공유 잠금이 쥐어져 있다 (WP-2436)', (t) => {
+  const x = shimFixture(t);
+  // 가짜 pnpm 이 install 도중 배타 잠금을 시도해 종료 코드를 적는다 — 공유 잠금이 쥐어져 있다면 배타는 실패(1)해야 한다.
+  const probeFile = join(x.out, 'probe');
+  exe(
+    join(x.shimDir, '..', 'real', 'pnpm'),
+    `#!/bin/sh
+flock -n -x "\${npm_config_store_dir}/.genia-store.lock" true
+echo $? > "\${PROBE_FILE}"
+exit 0
+`,
+  );
+  const r = x.run(['install'], { PROBE_FILE: probeFile });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(probeFile, 'utf8').trim(), '1', 'install 이 도는 동안 배타 잠금이 잡히면 안 됩니다(공유 잠금을 쥐고 있어야 함)');
+});
+
+test('pnpm 감싸개: pnpm 이 SIGKILL 로 죽어도 잠금은 곧 풀린다 (WP-2436)', async (t) => {
+  const x = shimFixture(t);
+  const pidFile = join(x.out, 'pnpm.pid');
+  exe(
+    join(x.shimDir, '..', 'real', 'pnpm'),
+    `#!/bin/sh
+echo $$ > "\${PID_FILE}"
+exec sleep 30
+`,
+  );
+  const job = x.spawnBg(['install'], { PID_FILE: pidFile });
+  await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== '', 'pnpm 시작', 10000);
+  assert.equal(spawnSync('flock', ['-n', '-x', x.lock, 'true']).status, 1, '도는 동안은 잠금이 쥐어져 있어야 합니다');
+  // pnpm(감싸개가 exec 한 같은 프로세스)이 정리 없이 죽는다 — 보조 프로세스가 1초 안에 알아채고 잠금을 푼다.
+  process.kill(Number(readFileSync(pidFile, 'utf8').trim()), 'SIGKILL');
+  await job.exited;
+  assert.equal(spawnSync('flock', ['-w', '5', '-x', x.lock, 'true']).status, 0, 'pnpm 이 죽은 뒤 잠금이 풀려야 합니다');
+});
+
+test('pnpm 감싸개: 공유 잠금 실행에서도 파이프 stdin 이 원래 pnpm 에 그대로 닿는다 (WP-2436)', (t) => {
+  const x = shimFixture(t);
+  const got = join(x.out, 'stdin.txt');
+  exe(
+    join(x.shimDir, '..', 'real', 'pnpm'),
+    `#!/bin/sh
+cat > "\${STDIN_OUT}"
+`,
+  );
+  const r = x.run(['install'], { STDIN_OUT: got }, { input: 'hello-stdin\n' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(got, 'utf8'), 'hello-stdin\n');
+});
+
 test('pnpm 감싸개: store 폴더를 만들 수 없으면 잠금 없이 원래 pnpm 을 실행한다', (t) => {
   const x = shimFixture(t);
   const r = x.run(['install'], { npm_config_store_dir: '/proc/genia-nope/store' });
