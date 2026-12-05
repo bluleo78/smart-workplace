@@ -52,6 +52,16 @@ export function clearedTimelineFacets(filters: IssueFilters): IssueFilters {
 }
 
 /**
+ * 구성원이 아닌 담당자 id(stray) — 프로젝트를 나간 구성원의 id 가 주소에 남은 경우(WP-2403).
+ * 구성원 목록을 아직 못 받았거나 조회가 실패했으면(undefined) 판정할 수 없으므로 [] — 로딩 중 모든 id 가 stray 로 보여 칩이 깜박이거나 주소가 지워지는 것을 막는다.
+ */
+export function unknownAssigneeIds(assigneeIds: number[], members: MemberResponse[] | undefined): number[] {
+  if (!members) return [];
+  const known = new Set(members.map((m) => m.userId));
+  return assigneeIds.filter((id) => !known.has(id));
+}
+
+/**
  * @param includeAssignee 담당자 facet 포함 — 모바일엔 아바타 스택이 없어 필터 시트에 담당자를 둔다. 데스크톱은 false
  *   (아바타 스택이 담당자 필터의 유일한 쓰기 경로라 facet 중복 노출을 피한다 — #647).
  */
@@ -83,6 +93,11 @@ export function useTimelineFilterControls(
       { replace: true },
     );
 
+  // 데스크톱(includeAssignee false)에서만: 구성원이 아닌 담당자 id 는 아바타가 없어 걸린 줄도 풀 길도 없으므로 「담당자: (알 수 없음)」 칩으로 보인다(WP-2403).
+  // 모바일은 담당자 facet 이 이미 모든 id 를 담으므로 건드리지 않는다. 구성원 조회 실패 시 members.data 가 없어 칩을 숨긴다(의도 — stray 판정 불가).
+  const strayAssigneeIds = includeAssignee ? [] : unknownAssigneeIds(filters.assigneeIds, members.data);
+  const memberAssigneeIds = filters.assigneeIds.filter((id) => !strayAssigneeIds.includes(id));
+
   const facets: FacetDef[] = [
     ...buildStatusFacets(projectStatuses),
     {
@@ -103,6 +118,8 @@ export function useTimelineFilterControls(
     },
     // 모바일 담당자 facet — 목록 화면과 같은 헬퍼라 「나」·「미지정」·아바타가 같고, 「미지정」은 값 'none' 으로 담긴다(WP-2376).
     ...(includeAssignee ? [buildAssigneeFacet(members.data ?? [], user?.id)] : []),
+    // stray 칩 — 옵션을 비워 값이 「(알 수 없음)」으로 그려진다(보고자·MR 상태 칩과 같은 패턴).
+    ...(strayAssigneeIds.length > 0 ? [{ key: 'assignee', label: '담당자', options: [] }] : []),
     ...(reporterFilterActive ? [buildReporterFacet(members.data ?? [], user?.id)] : []),
     ...(mrStateFilterActive ? [buildMrStateFacet()] : []),
   ];
@@ -113,6 +130,7 @@ export function useTimelineFilterControls(
     label: filters.labelIds,
     milestone: filters.milestoneIds,
     ...(includeAssignee ? { assignee: assigneeFacetValue(filters.assigneeIds, filters.includeUnassigned) } : {}),
+    ...(strayAssigneeIds.length > 0 ? { assignee: strayAssigneeIds } : {}),
     ...(reporterFilterActive ? { reporter: filters.reporterIds ?? [] } : {}),
     ...(mrStateFilterActive ? { mrState: filters.mrStates ?? [] } : {}),
   };
@@ -126,6 +144,8 @@ export function useTimelineFilterControls(
       milestoneIds: (next.milestone ?? []) as number[],
       // 모바일은 facet 값에서 담당자 id 와 「미지정」(includeUnassigned)을 함께 쓴다. 데스크톱은 facet 이 없으므로 기존 값을 그대로 유지한다(아바타 묶음이 쓰기 경로).
       ...(includeAssignee ? assigneeFilterFromFacet(next.assignee) : {}),
+      // stray 칩이 있으면 구성원 id 는 두고 칩 값(× 로 비우면 stray 만 빠진다)을 합친다. 데스크톱 필터바에는 「전체 해제」가 없어 칩 ×가 유일한 경로이고, 구성원 아바타 선택은 아바타 묶음이 자체로 해제한다.
+      ...(strayAssigneeIds.length > 0 ? { assigneeIds: [...memberAssigneeIds, ...((next.assignee ?? []) as number[])] } : {}),
       // 보고자 facet 이 없을 때(조건 없음)는 값을 그대로 둔다.
       reporterIds: reporterFilterActive ? ((next.reporter ?? []) as number[]) : filters.reporterIds,
       // MR 상태 facet 도 조건이 있을 때만 있으므로 같은 방식. 비면 필드를 두지 않는다(parseFilters 와 같게).
@@ -141,12 +161,14 @@ export function useTimelineFilterControls(
     write(clearedTimelineFacets(filters));
 
   const toggleAssignee = (userId: number) => {
-    const cur = filters.assigneeIds;
+    // stray 는 쓰기 전에 버린다(구성원 목록을 받은 뒤에만 stray 가 있다) — 아바타를 고르면 주소가 구성원 선택만 남는다.
+    const cur = memberAssigneeIds;
     write({ ...filters, assigneeIds: cur.includes(userId) ? cur.filter((id) => id !== userId) : [...cur, userId] });
   };
 
   // 「미지정」 토글(WP-2376) — 담당자 id 선택·나머지 필터는 유지한 채 미지정만 뒤집는다.
-  const toggleUnassigned = () => write({ ...filters, includeUnassigned: !filters.includeUnassigned });
+  // 「미지정」 토글도 stray 를 함께 지운다(memberAssigneeIds).
+  const toggleUnassigned = () => write({ ...filters, assigneeIds: memberAssigneeIds, includeUnassigned: !filters.includeUnassigned });
 
   return { filters, facets, filterValue, onFilterChange, activeFilterCount, clearFacets, members: members.data ?? [], membersLoading: members.isLoading, toggleAssignee, toggleUnassigned };
 }

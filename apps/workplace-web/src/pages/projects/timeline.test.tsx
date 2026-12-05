@@ -303,6 +303,85 @@ describe('타임라인 — 필터', () => {
     expect(screen.getByTestId('assignee-avatar-unassigned')).toHaveAttribute('aria-pressed', 'true')
   })
 
+  // WP-2403 — 프로젝트를 나간 구성원의 담당자 id(stray)가 주소에 남으면 데스크톱도 「담당자: (알 수 없음)」 칩으로 보이고 ×로 풀린다.
+  test('주소의 구성원 아닌 담당자 id 는 「알 수 없음」 칩으로 보이고 ×로 풀린다', async () => {
+    const { user, location } = await openTimeline(`/projects/${KEY}/timeline?period=all&assignee=99`)
+    const chip = await screen.findByTestId('filter-chip-assignee')
+    expect(chip).toHaveTextContent('담당자:')
+    expect(chip).toHaveTextContent('알 수 없음')
+    await user.click(screen.getByTestId('filter-chip-assignee-remove'))
+    await waitFor(() => expect(location()).not.toMatch(/assignee/))
+    expect(screen.queryByTestId('filter-chip-assignee')).not.toBeInTheDocument()
+  })
+
+  test('구성원 id 와 stray id 가 섞이면 칩 × 는 stray 만 지우고 구성원 선택은 남긴다', async () => {
+    const { user, location } = await openTimeline(`/projects/${KEY}/timeline?period=all&assignee=2,99`)
+    expect(await screen.findByTestId('filter-chip-assignee')).toBeInTheDocument()
+    expect(screen.getByTestId('assignee-avatar-2')).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByTestId('filter-chip-assignee-remove'))
+    await waitFor(() => expect(decodeURIComponent(location())).toMatch(/assignee=2(&|$)/))
+    expect(location()).not.toMatch(/99/)
+    expect(screen.queryByTestId('filter-chip-assignee')).not.toBeInTheDocument()
+  })
+
+  test('구성원 id 만 걸리면 담당자 칩이 없다', async () => {
+    await openTimeline(`/projects/${KEY}/timeline?period=all&assignee=2`)
+    expect(await screen.findByTestId('assignee-avatar-2')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('filter-chip-assignee')).not.toBeInTheDocument()
+  })
+
+  test('조건이 없으면 담당자 칩이 없다', async () => {
+    await openTimeline(`/projects/${KEY}/timeline?period=all`)
+    expect(await screen.findByTestId('assignee-avatar-2')).toBeInTheDocument()
+    expect(screen.queryByTestId('filter-chip-assignee')).not.toBeInTheDocument()
+  })
+
+  test('stray 가 걸린 채 구성원 아바타를 누르면 stray 가 빠지고 그 구성원만 남는다', async () => {
+    const { user, location } = await openTimeline(`/projects/${KEY}/timeline?period=all&assignee=99`)
+    await screen.findByTestId('filter-chip-assignee')
+    await user.click(screen.getByTestId('assignee-avatar-2'))
+    await waitFor(() => expect(decodeURIComponent(location())).toMatch(/assignee=2(&|$)/))
+    expect(location()).not.toMatch(/99/)
+    expect(screen.queryByTestId('filter-chip-assignee')).not.toBeInTheDocument()
+  })
+
+  test('stray 가 걸린 채 「미지정」을 누르면 stray 가 빠지고 미지정이 켜진다', async () => {
+    const { user, location } = await openTimeline(`/projects/${KEY}/timeline?period=all&assignee=99`)
+    await screen.findByTestId('filter-chip-assignee')
+    await user.click(screen.getByTestId('assignee-avatar-unassigned'))
+    await waitFor(() => expect(screen.getByTestId('assignee-avatar-unassigned')).toHaveAttribute('aria-pressed', 'true'))
+    expect(location()).not.toMatch(/99/)
+    expect(screen.queryByTestId('filter-chip-assignee')).not.toBeInTheDocument()
+  })
+
+  test('칩 × 는 미지정(assignee=…,null)·period 를 유지하고 stray 만 뺀다', async () => {
+    const { user, location } = await openTimeline(`/projects/${KEY}/timeline?assignee=99,null&period=all`)
+    await screen.findByTestId('filter-chip-assignee')
+    await user.click(screen.getByTestId('filter-chip-assignee-remove'))
+    await waitFor(() => expect(location()).not.toMatch(/99/))
+    expect(location()).toMatch(/period=all/)
+    expect(screen.getByTestId('assignee-avatar-unassigned')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('filter-chip-assignee')).not.toBeInTheDocument()
+  })
+
+  // 구성원 조회가 끝나기 전에는 모든 id 가 「구성원 아님」으로 보이므로 칩을 내지 않고 주소도 건드리지 않는다.
+  test('구성원 조회 중에는 칩이 없고 주소의 담당자 id 는 그대로다', async () => {
+    const hang = http.get(`${API}/members`, () => new Promise(() => {}))
+    const { location } = await openTimeline(`/projects/${KEY}/timeline?period=all&assignee=99`, defaultApi(), { handlers: [hang] })
+    await screen.findByTestId('assignee-avatar-stack-loading')
+    expect(screen.queryByTestId('filter-chip-assignee')).not.toBeInTheDocument()
+    expect(location()).toMatch(/assignee=99/)
+  })
+
+  // 조회 실패 시 칩 숨김은 의도다 — 구성원을 모르면 stray 판정을 못 하므로 조건은 주소에 둔 채 건드리지 않는다.
+  test('구성원 조회가 실패하면 칩이 없고 주소는 그대로다', async () => {
+    const fail = http.get(`${API}/members`, () => HttpResponse.json({ message: 'boom' }, { status: 500 }))
+    const { location } = await openTimeline(`/projects/${KEY}/timeline?period=all&assignee=99`, defaultApi(), { handlers: [fail] })
+    await waitFor(() => expect(screen.queryByTestId('assignee-avatar-stack-loading')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('filter-chip-assignee')).not.toBeInTheDocument()
+    expect(location()).toMatch(/assignee=99/)
+  })
+
   // WP-2320 리뷰 후속 — 이슈 목록 주소에서 걸려 온 보고자 조건이 타임라인에도 칩으로 보이고, 칩 ×로 풀린다.
   test('주소의 보고자 조건은 칩으로 보이고 ×로 풀린다', async () => {
     const api = defaultApi()
