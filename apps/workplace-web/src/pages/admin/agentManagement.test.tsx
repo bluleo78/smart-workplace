@@ -462,7 +462,7 @@ test('기록이 남아 서버가 사용 중지(DEACTIVATED)하면 삭제 대신 
   expect(location()).toBe('/settings/agents/100')
 })
 
-test('기본 정보 — 이름·아이디를 바꿔 저장하면 PUT 하고 변경 토스트를 띄운다 (맡은 일은 싣지 않는다, WP-2279)', async () => {
+test('기본 정보 — 이름·아이디를 바꿔 저장하면 PUT 하고 변경 토스트를 띄운다 (맡은 일은 싣지 않는다, WP-2279·WP-2381)', async () => {
   const { user, calls } = await renderDetail(100)
   const name = await screen.findByTestId('agent-name-input')
   await user.clear(name)
@@ -476,6 +476,28 @@ test('기본 정보 — 이름·아이디를 바꿔 저장하면 PUT 하고 변�
   // 기본 정보 저장은 맡은 일을 싣지 않는다 — 화면을 연 뒤 바뀐 맡은 일을 덮어쓰지 않게(WP-2279).
   expect(calls.puts).toEqual([{ username: 'ai-dev-v2', name: '내부봇 v2' }])
   expect(calls.puts[0]).not.toHaveProperty('description')
+})
+
+test('기본 정보 — 이름만 고치면 이름만 보낸다 (WP-2381)', async () => {
+  const { user, calls } = await renderDetail(100)
+  const name = await screen.findByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('내부봇 v2')
+  await user.click(screen.getByTestId('agent-identity-save'))
+
+  expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+  expect(calls.puts).toEqual([{ name: '내부봇 v2' }])
+})
+
+test('맡은 일과 지시 — 저장 본문에 이름·아이디가 없다 (WP-2381)', async () => {
+  const { user, calls } = await renderDetail(100)
+  await user.click(await screen.findByLabelText('맡은 일'))
+  await user.paste('새 일')
+  await user.click(screen.getByTestId('agent-duty-save'))
+
+  expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+  expect(calls.puts[0]).not.toHaveProperty('username')
+  expect(calls.puts[0]).not.toHaveProperty('name')
 })
 
 test('맡은 일과 지시 — 기본(서버 실행) AI 도 지시 칸이 열려 있고, 맡은 일·지시 앞뒤 공백을 걷어 PUT 한다 (WP-455, WP-1077, WP-1368)', async () => {
@@ -493,7 +515,7 @@ test('맡은 일과 지시 — 기본(서버 실행) AI 도 지시 칸이 열려
 
   expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
   expect(calls.puts).toEqual([
-    { username: 'ai-dev', name: '내부봇', description: '코드 리뷰를 맡습니다.', instructions: '- 리뷰 결과는 이슈 댓글로 남긴다.' },
+    { description: '코드 리뷰를 맡습니다.', instructions: '- 리뷰 결과는 이슈 댓글로 남긴다.' },
   ])
 })
 
@@ -508,8 +530,6 @@ test('외부 AI 는 지시 칸이 열려 있고 앞뒤 공백을 걷어 PUT 한�
   expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
   expect(calls.puts).toEqual([
     {
-      username: 'ext_bot',
-      name: '외부봇',
       instructions: '- 기획 이슈는 다른 서비스 사례를 조사해 근거를 붙인다.',
     },
   ])
@@ -528,7 +548,7 @@ test('기본 AI 에 적힌 지시는 열린 칸에 보이고, 맡은 일만 고�
   await user.click(screen.getByTestId('agent-duty-save'))
 
   expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
-  expect(calls.puts).toEqual([{ username: 'was_ext', name: '전외부봇', description: '새 설명' }])
+  expect(calls.puts).toEqual([{ description: '새 설명' }])
   expect(calls.puts[0]).not.toHaveProperty('instructions')
 })
 
@@ -540,7 +560,7 @@ test('맡은 일과 지시 — 지시만 바꿔 저장하면 맡은 일(descript
   await user.click(screen.getByTestId('agent-duty-save'))
 
   expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
-  expect(calls.puts).toEqual([{ username: 'ai-dev', name: '내부봇', instructions: '- 새 지시' }])
+  expect(calls.puts).toEqual([{ instructions: '- 새 지시' }])
   expect(calls.puts[0]).not.toHaveProperty('description')
 })
 
@@ -700,7 +720,7 @@ test('맡은 일과 지시 — 다시 받은 상세의 맡은 일·지시를 손
   await user.paste('내 지시')
   await user.click(screen.getByTestId('agent-duty-save'))
   await waitFor(() => expect(calls.puts).toHaveLength(1))
-  expect(calls.puts[0]).toEqual({ username: 'ai-dev', name: '내부봇', instructions: '내 지시' })
+  expect(calls.puts[0]).toEqual({ instructions: '내 지시' })
 })
 
 // WP-2279 리뷰: 저장이 도는 동안 더 친 글자는 저장이 끝나도 사라지지 않는다 — 보낸 그대로인 고친 값만 놓는다.

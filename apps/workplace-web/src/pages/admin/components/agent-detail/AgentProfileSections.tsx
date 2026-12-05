@@ -123,8 +123,14 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
           <Button
             disabled={!dirty || !valid || rename.isPending}
             data-testid="agent-identity-save"
-            // 기본 정보 저장은 이름·아이디만 보낸다. 맡은 일을 빼면 서버가 그대로 둬서, 화면을 연 뒤 바뀐 맡은 일을 덮어쓰지 않는다(WP-2279).
-            onClick={() => rename.mutate({ userId: agent.id, username: username.trim(), name: name.trim() })}
+            onClick={() =>
+              // WP-2381: 바뀐 칸(아이디·이름)만 보낸다 — 맡은 일은 이 절의 몫이 아니라 싣지 않는다(옛 값으로 덮어쓰지 않게).
+              rename.mutate({
+                userId: agent.id,
+                ...(username.trim() !== agent.username ? { username: username.trim() } : {}),
+                ...(name.trim() !== agent.name ? { name: name.trim() } : {}),
+              })
+            }
           >
             저장
           </Button>
@@ -310,8 +316,7 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
             };
             rename.mutate({
               userId: agent.id,
-              username: agent.username,
-              name: agent.name,
+              // WP-2381: 아이디·이름은 「기본 정보」 절의 몫이라 싣지 않는다 — 빼면 서버가 그대로 둔다.
               // 맡은 일도 바뀌었을 때만 보낸다 — 빈 문자열이면 서버가 지우고, 빼면 서버가 저장된 값을 그대로 둔다.
               // WP-2279: 지시·난이도만 고쳤는데 화면을 연 뒤 다른 곳에서 바뀐 맡은 일을 옛 값으로 덮어쓰지 않게 한다.
               ...(description.changed ? { description: description.value.trim() } : {}),
