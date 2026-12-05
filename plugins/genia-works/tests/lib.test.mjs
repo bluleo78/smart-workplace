@@ -1,7 +1,7 @@
 // mod 순수 함수 테스트 — $ 없이 node --test 로 돈다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, sameServer, isHeadless, isHeaderScriptCall, isAiKeyRegistration, mentionsHost, KEY_PATH_DENY, containsSecretKey, isRealAsk, isUnattendedLaunch, unattendedAskDeny, isShellSafetyAsk, isAiLaunch, UNATTENDED_SHELL_DENY, UNATTENDED_PERSON_DENY, promptKind, shouldHeartbeat, toolBeatDue, HEARTBEAT_TOOL_MAX_SEC, HEARTBEAT_TICK_SLACK_SEC, heavyTestCommand, wrapWithTestLock, parseTestLockConfig, splitCdPrefix, compileTestPatterns, EXTRA_PATTERN_MAX_LEN } from '../hooks/lib.js';
+import { parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, sameServer, isHeadless, isHeaderScriptCall, isAiKeyRegistration, mentionsHost, KEY_PATH_DENY, containsSecretKey, isRealAsk, isUnattendedLaunch, unattendedAskDeny, isShellSafetyAsk, isAiLaunch, UNATTENDED_SHELL_DENY, UNATTENDED_PERSON_DENY, promptKind, shouldHeartbeat, toolBeatDue, HEARTBEAT_TOOL_MAX_SEC, HEARTBEAT_TICK_SLACK_SEC, heavyTestCommand, shouldWrapTestCommand, wrapWithTestLock, parseTestLockConfig, splitCdPrefix, compileTestPatterns, EXTRA_PATTERN_MAX_LEN } from '../hooks/lib.js';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -489,6 +489,110 @@ test('heavyTestCommand: 셸 키워드·nice·timeout 뒤의 테스트도 잡는�
   ]) assert.equal(heavyTestCommand(c), true, c);
   for (const c of ['timeout 600 pnpm lint', 'nice -n 10 ls', 'for f in test; do echo $f; done'])
     assert.equal(heavyTestCommand(c), false, c);
+});
+// ───── WP-2415 리뷰 후속 ─────
+const W = (c, p) => shouldWrapTestCommand(c, p);
+test('shouldWrapTestCommand: 테스트 아닌 조각이 섞이면 감싸지 않는다(deny 규칙이 보이게)', () => {
+  for (const c of [
+    'pnpm test 2>&1 | tail -20', 'set -o pipefail; pnpm test | tee log', 'pnpm test', 'cd a && pnpm test',
+    'pnpm test | grep -v x | tail', 'pnpm test |& tail', 'echo start; pnpm test; true', ': ; ./gradlew test',
+    'CI=1 pnpm test', 'pnpm test;', '{ pnpm test; }',
+  ]) assert.equal(W(c), true, c);
+  for (const c of [
+    'pnpm test && git push', 'cd a && pnpm test && pnpm lint', 'pnpm lint; pnpm test', 'git push; pnpm test',
+    'tail x | pnpm test', 'pnpm test; tail -20 log', 'pnpm test | sh', 'pnpm test; set -e', 'pnpm lint', '',
+    'pnpm test | tee log &', 'cat > run.sh <<EOF\npnpm test\nEOF',
+  ]) assert.equal(W(c), false, c);
+  // 허용 조각에 숨은 명령 치환도 deny 규칙에서 숨으므로 감싸지 않는다
+  for (const c of ['x=$(git push); pnpm test', 'echo $(git push); pnpm test', 'pnpm test | tee $(git push)', 'echo `git push`; pnpm test', 'pnpm test | tee >(sh)'])
+    assert.equal(W(c), false, c);
+  // 저장소 패턴도 같은 규칙
+  assert.equal(W('uv run pytest | tail', ['^uv run pytest']), true);
+  assert.equal(W('uv run pytest && git push', ['^uv run pytest']), false);
+});
+test('줄 잇기(백슬래시+줄바꿈)는 버린다', () => {
+  assert.equal(W('cd x && \\\n pnpm test'), true);
+  assert.equal(W('pnpm \\\n test'), true);
+  assert.equal(heavyTestCommand('./gradlew \\\n  test'), true);
+});
+test('따옴표 밖 # 주석과 $( )·$(( ))·백틱 안은 구분자·heredoc 으로 보지 않는다', () => {
+  assert.equal(W('pnpm test # unit & e2e'), true);
+  assert.equal(W("pnpm test # don't"), true);
+  assert.equal(W('pnpm test # x\n'), true);
+  assert.equal(W('n=$((1<<2)); pnpm test'), true);
+  assert.equal(W('pnpm test -t "$((1<<2))"'), true);
+  // 주석 뒤 줄은 다시 명령이다
+  assert.equal(W('pnpm test # x\ngit push'), false);
+  // 낱말 가운데 # 는 주석이 아니다
+  assert.equal(heavyTestCommand('echo a#b & pnpm test'), false);
+  // 치환 안의 ; & 는 바깥 구분자가 아니다 — 무거운 조각 판정은 그대로
+  assert.equal(heavyTestCommand('x=$(a; b & c) pnpm test'), true);
+  assert.equal(heavyTestCommand('x=`a & b` pnpm test'), true);
+});
+test('run·run-script 뒤 옵션을 건너뛰고 스크립트를 본다', () => {
+  for (const c of ['pnpm run --filter web test', 'pnpm run -r test', 'npm run-script test', 'npm run -w web test:e2e', 'yarn run test'])
+    assert.equal(heavyTestCommand(c), true, c);
+  for (const c of ['pnpm run --filter test lint', 'npm run-script lint']) assert.equal(heavyTestCommand(c), false, c);
+});
+test('env 옵션·npx -p 값을 건너뛴다', () => {
+  for (const c of [
+    'env -u CI pnpm test', 'env -i pnpm test', 'env --unset CI pnpm test', 'env --unset=CI pnpm test', 'env -C apps/web pnpm test',
+    'env --chdir apps/web A=1 pnpm test', 'env -- pnpm test', 'npx -p @playwright/test playwright test', 'npx --package vitest vitest run',
+  ]) assert.equal(heavyTestCommand(c), true, c);
+  assert.equal(heavyTestCommand('npx -p test eslint'), false);
+});
+test('잠근 조각은 조각마다 본다 — 섞여 있어도 나머지 무거운 조각은 감싸고 bg-job start 는 통째로 건너뛴다', () => {
+  // 잠근 조각이 섞여도 나머지 무거운 조각은 무겁다(heavyTestCommand)
+  for (const c of ["scripts/husky/run-locked.sh sh -c 'pnpm lint'; ./gradlew test", "gw-test-lock pnpm lint && pnpm test", "sh scripts/husky/run-locked.sh pnpm lint; pnpm test"])
+    assert.equal(heavyTestCommand(c), true, c);
+  // 감싸기는 잠금 속 명령까지 허용될 때만 — 무겁거나 허용 조각뿐이어야 한다(리뷰 후속 2)
+  for (const c of [
+    "run-locked.sh sh -c 'cd apps/web && pnpm test'; ./gradlew test", 'gw-test-lock pnpm test && pnpm test:e2e',
+    "sh scripts/husky/run-locked.sh bash -c 'echo hi'; pnpm test",
+  ]) assert.equal(W(c), true, c);
+  for (const c of [
+    'pnpm test; run-locked.sh git push', "run-locked.sh sh -c 'pnpm lint'; ./gradlew test", "gw-test-lock pnpm lint && pnpm test",
+    "pnpm test; run-locked.sh sh -c 'pnpm test && git push'", "pnpm test; gw-test-lock sh -c 'echo $(git push)'", 'pnpm test; run-locked.sh',
+  ]) assert.equal(W(c), false, c);
+  // 잠근 조각만 있으면 무겁지 않다
+  assert.equal(W("scripts/husky/run-locked.sh sh -c 'pnpm test'"), false);
+  assert.equal(W(wrapWithTestLock('cd a && pnpm test', '/p', 'bash')), false);
+  for (const c of ['"$S/bg-job" start /m WP-1 /w -- pnpm lint; pnpm test', 'pnpm test; scripts/bg-job start x -- pnpm test:e2e'])
+    assert.equal(heavyTestCommand(c), false, c);
+});
+test('따옴표 경계 — 큰따옴표 안 작은따옴표·치환 뒤 #·ANSI-C 따옴표', () => {
+  for (const c of [
+    `pnpm test; echo "'$(git push)'"`, 'pnpm test $((1))#; git push', "pnpm test; echo $'a\\' ; git push'", "echo $'x'; pnpm test",
+    'echo $"x"; pnpm test', 'pnpm test -t "$(echo ")")"; git push',
+  ]) assert.equal(W(c), false, c);
+  // 따옴표 안의 $' 는 ANSI-C 가 아니다
+  assert.equal(W(`pnpm test -t "a$'b"`), true);
+  assert.equal(W('pnpm test # c'), true);
+});
+test('출력 필터에서 sed·awk 는 뺐고 tee 는 둔다', () => {
+  for (const c of ['pnpm test | sed -n 1p', 'pnpm test | awk "{print}"']) assert.equal(W(c), false, c);
+  assert.equal(W('pnpm test | tee log'), true);
+});
+test('제어문·서브셸·cd 조각은 허용한다', () => {
+  for (const c of [
+    'while pnpm test; do :; done', 'if pnpm test; then echo ok; fi', '(cd apps/web && pnpm test)', 'for f in a b; do pnpm test; done',
+    'if true; then pnpm test; else echo no; fi', 'cd a; pnpm test', 'until pnpm test; do :; done',
+  ]) assert.equal(W(c), true, c);
+  // 몸통·조건의 테스트 아닌 명령(sleep·git push)은 여전히 막는다
+  for (const c of ['for f in a; do git push; done', 'cd -P a && pnpm test', 'if git push; then pnpm test; fi', 'until pnpm test; do sleep 1; done']) assert.equal(W(c), false, c);
+});
+test('허용 조각의 출력 리다이렉션·위험한 변수 대입은 감싸지 않는다', () => {
+  for (const c of [
+    'pnpm test; echo x > ~/.bashrc', 'pnpm test; echo x >> f', 'echo x &> f; pnpm test', 'echo x >| f; pnpm test', 'pnpm test | tail > out',
+    'PATH=/tmp; pnpm test', 'GIT_DIR=x; pnpm test', 'LD_PRELOAD=x; pnpm test', 'DYLD_INSERT_LIBRARIES=x; pnpm test', 'pnpm test; true > f',
+  ]) assert.equal(W(c), false, c);
+  for (const c of [
+    'echo x >/dev/null; pnpm test', 'echo x 2>&1; pnpm test', 'echo x >&2; pnpm test', 'echo x > /dev/null 2>&1; pnpm test',
+    'pnpm test > out.log 2>&1', 'FOO=1; pnpm test', 'echo "a > b"; pnpm test', 'pnpm test | tee -a log',
+  ]) assert.equal(W(c), true, c);
+});
+test('env -P 의 값을 건너뛴다', () => {
+  assert.equal(heavyTestCommand('env -P /usr/bin pnpm test'), true);
 });
 test('heavyTestCommand: 미리 컴파일한 RegExp 도 받고, 긴 조각에는 저장소 패턴을 맞추지 않는다', () => {
   assert.equal(heavyTestCommand('pnpm manual:check', [/^pnpm manual:check$/]), true);

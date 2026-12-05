@@ -1,7 +1,7 @@
 // genia-works mod — 세션별 접속 신원 선택(로그인 패널·전환·로그아웃), 신원 상태 줄, 키 파일 읽기 차단,
 // 기존 수동 등록 정리. 토큰 주입은 하지 않는다(헤더 스크립트 담당 — 플러그인 MCP 가 mod 보다 먼저 연결된다).
 // 규칙: $ 를 쓰는 코드는 모두 이 파일 안에 둔다(다른 파일 함수에 $ 를 넘기면 검증이 실패). lib.js 는 순수 함수만.
-import { COMMANDS, parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, isAiKeyRegistration, isHeaderScriptCall, HEADER_SCRIPT_DENY, KEY_PATH_DENY, mentionsHost, sameServer, isHeadless, HEADLESS_SWITCH, HEADLESS_LOGIN, containsSecretKey, validClaudeToken, splitAgentArgs, agentRunArgs, isRealAsk, isUnattendedLaunch, unattendedAskDeny, promptKind, shouldHeartbeat, HEARTBEAT_INTERVAL_SEC, HEARTBEAT_TICK_SLACK_SEC, toolBeatDue, isAiLaunch, heavyTestCommand, wrapWithTestLock, parseTestLockConfig, compileTestPatterns } from './lib.js'
+import { COMMANDS, parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, isAiKeyRegistration, isHeaderScriptCall, HEADER_SCRIPT_DENY, KEY_PATH_DENY, mentionsHost, sameServer, isHeadless, HEADLESS_SWITCH, HEADLESS_LOGIN, containsSecretKey, validClaudeToken, splitAgentArgs, agentRunArgs, isRealAsk, isUnattendedLaunch, unattendedAskDeny, promptKind, shouldHeartbeat, HEARTBEAT_INTERVAL_SEC, HEARTBEAT_TICK_SLACK_SEC, toolBeatDue, isAiLaunch, shouldWrapTestCommand, wrapWithTestLock, parseTestLockConfig, compileTestPatterns } from './lib.js'
 
 const SERVER = 'plugin:genia-works:genia-works'
 let opts = {}
@@ -941,6 +941,7 @@ export function register(on, options) {
     if (claimHeartbeatCheck(hb)) maybeHeartbeat($, hb).catch(() => {})
     // Bash 로 친 무거운 테스트(WP-2415)는 scripts/gw-test-lock 으로 감싸 넘긴다 — 병렬 AI 세션의 테스트가 겹쳐 메모리가 바닥나지 않게 한다.
     // AI 신원 세션(GENIA_WORKS_AS·GENIA_WORKS_AGENT_DIR)에서만 한다 — 권한 규칙(tool.check)이 감싼 명령을 보게 되어 사람 세션의 허용 규칙(Bash(pnpm test:*) 등)이 안 맞게 되므로 사람 세션은 건드리지 않는다.
+    // 테스트 아닌 조각이 섞인 명령(`pnpm test && git push`)은 감싸지 않는다 — 감싸면 git push 가 따옴표 안에 숨어 deny 규칙에 안 걸린다(shouldWrapTestCommand).
     // 거절 검사는 위에서 원래 명령으로 끝났다. 판정·읽기가 실패하면 감싸지 않고 원래 명령을 넘긴다(테스트가 막히는 것보다 겹쳐 도는 편이 낫다).
     // 새 명령은 try 안에서 셈만 하고 next 는 밖에서 한 번만 부른다 — next 뒤에 난 오류로 next 를 두 번 부르지 않게.
     let wrapped
@@ -948,7 +949,7 @@ export function register(on, options) {
       try {
         // 저장소 패턴과 셸 고르기는 서로 무관하니 함께 기다린다.
         const [patterns, shell] = await Promise.all([repoTestPatterns($, testLock), testShell($, testLock)])
-        if (heavyTestCommand(e.command, patterns)) wrapped = wrapWithTestLock(e.command, $.plugin.root, shell, patterns)
+        if (shouldWrapTestCommand(e.command, patterns)) wrapped = wrapWithTestLock(e.command, $.plugin.root, shell, patterns)
       } catch {
         // 위 설명대로 원래 명령으로 넘어간다.
       }
