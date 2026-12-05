@@ -46,12 +46,18 @@ GENIA_DISK_SWEEP_PERCENT=${GENIA_DISK_SWEEP_PERCENT:-70}    # PVC 사용률(%)�
 GENIA_DISK_SWEEP_MIN_GAP=${GENIA_DISK_SWEEP_MIN_GAP:-3600}  # 사용률 때문에 서두를 때도 지키는 최소 간격(초)
 GENIA_DISK_SWEEP_URGENT_PERCENT=${GENIA_DISK_SWEEP_URGENT_PERCENT:-90}  # 부팅 조용한 시간 중에도 이 사용률(%) 이상이면 정리한다
 GENIA_DISK_SWEEP_TIMEOUT=${GENIA_DISK_SWEEP_TIMEOUT:-900}   # 한 번의 디스크 정리 제한 초
+GENIA_DISK_SWEEP_STEP_TIMEOUT=${GENIA_DISK_SWEEP_STEP_TIMEOUT:-300}       # 그중 워크트리 정리(agent-sweep) 단계 제한 초
+GENIA_DISK_SWEEP_BROWSER_TIMEOUT=${GENIA_DISK_SWEEP_BROWSER_TIMEOUT:-180} # 그중 브라우저 정리(browser-prune) 단계 제한 초
+GENIA_DISK_SWEEP_PNPM_TIMEOUT=${GENIA_DISK_SWEEP_PNPM_TIMEOUT:-120}       # 그중 pnpm store prune 제한 초(저장소 모두의 합)
 # 숫자가 아닌 값은 기본값으로 되돌린다 — `[` 비교가 매 회차 오류를 내거나 시한 지킴이(sleep abc)가 안 울려 제한이 꺼지는 것을 막는다.
 case "$GENIA_DISK_SWEEP_EVERY" in '' | *[!0-9]*) GENIA_DISK_SWEEP_EVERY=86400 ;; esac
 case "$GENIA_DISK_SWEEP_PERCENT" in '' | *[!0-9]*) GENIA_DISK_SWEEP_PERCENT=70 ;; esac
 case "$GENIA_DISK_SWEEP_MIN_GAP" in '' | *[!0-9]*) GENIA_DISK_SWEEP_MIN_GAP=3600 ;; esac
 case "$GENIA_DISK_SWEEP_URGENT_PERCENT" in '' | *[!0-9]*) GENIA_DISK_SWEEP_URGENT_PERCENT=90 ;; esac
 case "$GENIA_DISK_SWEEP_TIMEOUT" in '' | *[!0-9]*) GENIA_DISK_SWEEP_TIMEOUT=900 ;; esac
+case "$GENIA_DISK_SWEEP_STEP_TIMEOUT" in '' | 0 | *[!0-9]*) GENIA_DISK_SWEEP_STEP_TIMEOUT=300 ;; esac
+case "$GENIA_DISK_SWEEP_BROWSER_TIMEOUT" in '' | 0 | *[!0-9]*) GENIA_DISK_SWEEP_BROWSER_TIMEOUT=180 ;; esac
+case "$GENIA_DISK_SWEEP_PNPM_TIMEOUT" in '' | 0 | *[!0-9]*) GENIA_DISK_SWEEP_PNPM_TIMEOUT=120 ;; esac
 # 운영 Works origin — 빌드(install_plugins)와, 플러그인을 찾기 전이라 gw_api_url 을 쓸 수 없는 마켓플레이스 단계의 기본값.
 # runner 는 GENIA_WORKS_API_URL 을 늘 넣으므로 Pod 에서는 대개 쓰이지 않는다.
 GENIA_DEFAULT_ORIGIN=https://genia-works.iacloud.kr
@@ -137,12 +143,31 @@ sweep_tmp_due() {
 
 # 디스크 정리(WP-2360)가 건드리면 안 되는 일이 도는지 — 0 이면 「설치 중인 pnpm 또는 running bg-job 이 있다」, 1 이면 없다.
 # pnpm store 를 지우는 동안 설치가 돌면 설치가 깨지고, bg-job(칸 밖에서 도는 긴 작업)은 pnpm·gradle 을 쓸 수 있어서 둘 다 본다.
-# 설치 중 pnpm 은 명령줄의 하위 명령(store 를 쓰는 install·i·add·update·up·fetch·store·import·dlx·remove·rm·uninstall·un·rebuild·rb·dedupe·
-# install-test·it·upgrade·create·patch)으로 가른다 — 하위 명령은 뒤에 공백/끝이 와야 한 단어로 맞는다(`pnpm item` 은 it 이 아니다) — `pnpm exec vite` 처럼 오래 도는 개발 서버는
-# store 를 쓰지 않으므로 세지 않는다. bg-job 은 모든 저장소(MAIN)의 .work-loop/state/jobs/<키>.pid 를 플러그인 bg-job status 로 물어 첫 줄이 running 인 것.
+# 설치 중 pnpm 은 명령줄의 하위 명령(아래 awk 의 sub_cmd — store 를 쓰는 것들)으로 가른다 — 하위 명령은 pnpm(pnpm.cjs·pnpm@<버전> 포함)
+# 낱말마다 그 뒤의 첫 비옵션 인자만 본다(값을 받는 옵션의 값과 recursive·multi·m 은 건너뜀).
+# 그래야 `pnpm test -- -t add` 처럼 뒤쪽 인자에 install 류 낱말이 있어도 설치로 보지 않는다. `pnpm exec vite` 같은 개발 서버도 store 를 쓰지 않아 세지 않는다.
+# bg-job 은 모든 저장소(MAIN)의 .work-loop/state/jobs/<키>.pid 를 플러그인 bg-job status 로 물어 첫 줄이 running 인 것. pid 파일이 있는데
+# bg-job 스크립트가 없으면 도는지 물을 수 없어 도는 것으로 본다 — 모를 때는 지우지 않는 쪽이 안전하다. 스크립트가 답하지 못한 것(빈 답 —
+# 이름이 틀린 pid 파일 등)은 도는 것으로 보지 않는다 — 남은 파일 하나로 정리가 영영 막히지 않게.
 disk_jobs_running() {
   local main pf key st
-  if pgrep -f 'pnpm[^ /]*( [^ ]+)* (install|i|add|update|up|fetch|store|import|dlx|remove|rm|uninstall|un|rebuild|rb|dedupe|install-test|it|upgrade|create|patch)( |$)' >/dev/null 2>&1; then
+  # pgrep -af 의 줄마다 pnpm 낱말을 찾고 그 뒤 첫 비옵션 인자를 하위 명령으로 본다(앞의 pid 는 숫자 낱말이라 상관없다).
+  if pgrep -af 'pnpm' 2>/dev/null | awk '
+    BEGIN { n = split("install i add update up fetch store import dlx remove rm uninstall un rebuild rb dedupe install-test it upgrade create patch", w, " ")
+            for (k = 1; k <= n; k++) sub_cmd[w[k]] = 1 }
+    $1 ~ /(^|\/)awk$/ || $2 ~ /(^|\/)awk$/ { next }
+    {
+      for (i = 1; i <= NF; i++) {
+        if ($i !~ /(^|\/)pnpm(\.cjs|\.js|@[^ ]*)?$/) continue
+        for (j = i + 1; j <= NF; j++) {
+          if ($j ~ /^(--filter|-F|-C|--dir|--reporter|--loglevel|--workspace-concurrency|--store-dir)$/) { j++; continue }
+          if ($j ~ /^-/ || $j ~ /^(recursive|multi|m)$/) continue
+          if ($j in sub_cmd) { found = 1 }
+          break
+        }
+      }
+    }
+    END { exit found ? 0 : 1 }'; then
     return 0
   fi
   for main in "$AI_HOME"/*/repos/*; do
@@ -151,6 +176,7 @@ disk_jobs_running() {
       [ -e "$pf" ] || continue
       key=${pf##*/}
       key=${key%.pid}
+      [ -x "$GW_SCRIPTS/bg-job" ] || return 0
       st=$("$GW_SCRIPTS/bg-job" status "$main" "$key" 2>/dev/null </dev/null | head -n 1)
       [ "$st" = running ] && return 0
     done
@@ -161,8 +187,10 @@ disk_jobs_running() {
 # pnpm 의 content-addressable store 에서 어떤 프로젝트도 안 쓰는 패키지를 지운다(pnpm store prune). 설치·bg-job 이 도는 중이면 건너뛴다.
 # corepack 이 저장소의 packageManager 에 맞춰 pnpm 메이저(=store 위치)를 고르므로 감독 cwd 가 아니라 package.json 이 있는 각 저장소(MAIN)에서
 # 서브셸로 돌린다(MAIN 이 하나도 없으면 지금 cwd 에서 한 번). 한 곳이 실패해도 경고 한 줄만 남기고 다음으로 간다. pnpm 이 없어도 늘 0.
+# 시한(GENIA_DISK_SWEEP_PNPM_TIMEOUT)은 MAIN 모두에 걸친 합이다 — 저장소가 많아도 단계 시한 합이 전체 시한(900초)을 넘지 않게
+# 각 prune 에는 남은 시간만 주고, 다 쓰면 남은 MAIN 은 건너뛴다.
 prune_pnpm_store() {
-  local main rc targets=()
+  local main rc left targets=() start=$SECONDS
   if ! command -v pnpm >/dev/null 2>&1; then
     log "경고: 디스크 정리: pnpm — pnpm 을 찾지 못해 건너뜀"
     return 0
@@ -178,15 +206,27 @@ prune_pnpm_store() {
       log "디스크 정리: pnpm — 건너뜀 — 도는 작업"
       break
     fi
+    left=$((GENIA_DISK_SWEEP_PNPM_TIMEOUT - (SECONDS - start)))
+    if [ "$left" -le 0 ]; then
+      log "경고: 디스크 정리: pnpm — 시한(${GENIA_DISK_SWEEP_PNPM_TIMEOUT}초)을 다 써 남은 저장소는 건너뜀"
+      break
+    fi
     rc=0
-    (if [ -n "$main" ]; then cd "$main"; fi && pnpm store prune >/dev/null 2>&1 </dev/null) || rc=$?
-    if [ "$rc" = 0 ]; then
+    bg_wait_timeout "$left" prune_pnpm_store_in "$main" || rc=$?
+    if [ "$rc" -ge 128 ]; then
+      log "경고: 디스크 정리: pnpm — store prune 이 시한 안에 끝나지 않아 끊음($rc)${main:+ (${main##*/})}"
+    elif [ "$rc" = 0 ]; then
       log "디스크 정리: pnpm — store prune 완료${main:+ (${main##*/})}"
     else
       log "경고: 디스크 정리: pnpm — store prune 실패($rc)${main:+ (${main##*/})}"
     fi
   done
   return 0
+}
+
+# 한 저장소(빈 값이면 지금 cwd)에서 pnpm store prune — 서브셸이라 cd 가 감독 셸에 남지 않는다. prune_pnpm_store 가 bg_wait_timeout 으로 부른다.
+prune_pnpm_store_in() {
+  (if [ -n "$1" ]; then cd "$1"; fi && pnpm store prune >/dev/null 2>&1 </dev/null)
 }
 
 # gradle 폴더·배포 이름에서 접두사(gradle-·daemon/·GradleDaemon )와 접미사(-bin·-all·-src·.zip)를 떼어 버전만 남기는 필터(stdin→stdout).
@@ -300,8 +340,9 @@ sweep_disk() {
   mkdir -p "$AI_DIR/state" 2>/dev/null
   if [ -x "$GW_SCRIPTS/agent-sweep" ]; then
     rc=0
-    # 단계마다 따로 시한을 둔다(부팅 때 sweep_worktrees 와 같은 값) — 멈춘 한 단계가 전체 시한을 다 먹어 pnpm·gradle 이 못 도는 것을 막는다.
-    run_logged_script "${GENIA_SWEEP_TIMEOUT:-600}" "$AI_DIR/state/disk-sweep.log" "디스크 정리: 워크트리 — " "$GW_SCRIPTS/agent-sweep" "$AI_DIR" || rc=$?
+    # 단계마다 따로 시한을 둔다(GENIA_DISK_SWEEP_*_TIMEOUT) — 합이 전체 시한보다 넉넉히 작아,
+    # 멈춘 한 단계가 전체 시한을 다 먹어 뒤 단계(pnpm·gradle)가 못 도는 것을 막는다.
+    run_logged_script "$GENIA_DISK_SWEEP_STEP_TIMEOUT" "$AI_DIR/state/disk-sweep.log" "디스크 정리: 워크트리 — " "$GW_SCRIPTS/agent-sweep" "$AI_DIR" || rc=$?
     if [ "$rc" -ge 128 ]; then
       log "경고: 디스크 정리: 워크트리 — agent-sweep 이 시한 안에 끝나지 않아 끊고 다음 단계로 갑니다($rc)"
     elif [ "$rc" != 0 ]; then
@@ -316,7 +357,7 @@ sweep_disk() {
     log "디스크 정리: 브라우저 — 건너뜀 — 도는 작업"
   elif [ -x "$GW_SCRIPTS/browser-prune" ]; then
     rc=0
-    run_logged_script 300 "$AI_DIR/state/disk-browser-prune.log" "디스크 정리: 브라우저 — " "$GW_SCRIPTS/browser-prune" --dir "$BROWSERS_DIR" "$AI_HOME" || rc=$?
+    run_logged_script "$GENIA_DISK_SWEEP_BROWSER_TIMEOUT" "$AI_DIR/state/disk-browser-prune.log" "디스크 정리: 브라우저 — " "$GW_SCRIPTS/browser-prune" --dir "$BROWSERS_DIR" "$AI_HOME" || rc=$?
     # 종료 3 은 지울 기준을 못 정해 건너뛴 것이라 경고가 아니다. 128 이상은 시한을 넘겨 끊은 것이다.
     if [ "$rc" -ge 128 ]; then
       log "경고: 디스크 정리: 브라우저 — browser-prune 이 시한 안에 끝나지 않아 끊고 다음 단계로 갑니다($rc)"
