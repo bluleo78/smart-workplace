@@ -819,6 +819,36 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       expectBlocked()
     })
 
+    // WP-2442: 보내지 않은 창이 열린 채 그룹이 숨었다가(실행 없음·켜진 워크플로우 없음) 멈춘 실행으로 다시 보여도 창이 옛 revision 으로 저절로 뜨지 않는다.
+    test('group_unsentDialog_hiddenThenShownAgain_doesNotReopen', async () => {
+      let view: object = suspended
+      let list: object = enabledList
+      const { user, queryClient } = renderScreen(
+        <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} assigneeIds={[4]} />,
+        {
+          handlers: [
+            http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+            http.get(`${API}/projects/9/workflows`, () => HttpResponse.json(list)),
+            ...handlers(view, enabledList, http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(modelWith(true)))).slice(2),
+          ],
+        },
+      )
+      await openDialog(user)
+      expect(screen.getByRole('dialog')).toBeVisible()
+      // 그룹이 숨을 조건 — 그룹째 내려간다.
+      view = noRun
+      list = []
+      await queryClient.invalidateQueries()
+      await waitFor(() => expect(screen.queryByTestId('property-group-workflow')).not.toBeInTheDocument())
+      // 같은 실행이 멈춘 채 다시 보이면 카드는 돌아오되 창은 닫혀 있어야 한다.
+      view = suspended
+      list = enabledList
+      await queryClient.invalidateQueries()
+      expect(await screen.findByTestId('issue-workflow-card')).toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: '조치' })).toBeInTheDocument()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+
     test('card_sentDialog_revisionChangedStillSuspended_blocksConfirm', async () => {
       const { queryClient, setView } = await sentAndFailed()
       setView({ ...suspended, revision: 5 })

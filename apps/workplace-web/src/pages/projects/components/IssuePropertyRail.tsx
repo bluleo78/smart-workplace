@@ -278,7 +278,9 @@ export function IssuePropertyRail({
 
       {/* AI 작업 단계(WP-1989) — 상태·담당 바로 뒤. 워크플로우를 켜지 않은 프로젝트(실행도 없음)면 그룹째 그리지 않는다. 이슈 상태와는 별개 축. */}
       {workflow && (
+        // key=이슈 id(WP-2442) — 라우트에 key 가 없어 캐시된 다른 이슈로 옮겨도 레일이 다시 마운트되지 않는다. 카드 안 조치 창 유지 상태가 새 이슈로 넘어가지 않도록 이슈마다 새로 시작한다.
         <IssueWorkflowGroup
+          key={workflow.issueId}
           issueId={workflow.issueId}
           projectKey={projectKey}
           projectId={workflow.projectId}
