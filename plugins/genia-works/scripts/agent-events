@@ -660,7 +660,7 @@ judge() {
       # 확인과 쓰기만 키 잠금 안(하위 셸 — 끝나면 잠금이 풀린다)에서 한다 — poke 가 /loop 를 넣고 지우는 것과 엇갈리지 않게.
       # 서버 보고(gw-status, 최대 ~10초)는 잠금 밖에서 한다 — 그동안 온 같은 키 알림 poke 가 3초 재시도 뒤 알림을 잃지 않게(코드 리뷰).
       if (gw_dir_lock "$state/poke-$jd_key.lock" 30 && [ -f "$state/wake-next-$jd_key" ] && printf '%s\n' "$jd_e" > "$state/wake-next-$jd_key"); then
-        GENIA_WORKS_PROJECT="$jd_key" GENIA_WORKS_AS="$name" "${GW_STATUS:-$here/gw-status}" IDLE "" "$jd_iso" </dev/null >/dev/null 2>&1
+        GENIA_WORKS_AGENT_DIR="$aidir" GENIA_WORKS_PROJECT="$jd_key" GENIA_WORKS_AS="$name" "${GW_STATUS:-$here/gw-status}" IDLE "" "$jd_iso" </dev/null >/dev/null 2>&1
       fi
       note wakecheck "$jd_key" none "$jd_rest"
       return 1

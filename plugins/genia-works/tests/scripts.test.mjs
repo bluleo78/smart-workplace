@@ -1833,6 +1833,244 @@ test('gw-status: 보고가 실패해도(서버 오류·닿지 못함·이상한 
   assert.deepEqual([noKey.status, noKey.stdout], [0, 'RUN\n']);
 });
 
+// ---------------------------------------------------------------- gw-status: 풀테스트 running 동안 IDLE 을 WORKING 으로 (WP-2412)
+
+/** 풀테스트 작업 시나리오용 임시 MAIN — bg-job 은 진짜 ps 로 본다(가짜 ps 표는 작업 프로세스를 모른다). */
+function fullTestMain() {
+  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
+  mkdirSync(join(main, '.work-loop', 'state', 'jobs'), { recursive: true });
+  return main;
+}
+
+test('gw-status: 풀테스트(bg-job green)가 running 이면 IDLE 을 WORKING(이슈 키 없이, 다음 확인 시각은 유지)으로 보고한다 (WP-2412)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const main = fullTestMain();
+  const env = { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', GW_STATUS_MAIN: main, PATH: process.env.PATH };
+  try {
+    assert.equal(job(['start', main, 'green', main, '--', 'sleep', '30']).status, 0);
+    const r = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], env);
+    assert.deepEqual([r.status, r.stdout], [0, 'RUN\n']);
+    assert.deepEqual(statusBody(srv.reqs[0].body), { state: 'WORKING', generation: 7, nextCheckAt: '2026-11-01T12:00:00+09:00' });
+    assert.match(r.stderr, /풀테스트가 도는 중/);
+  } finally {
+    job(['stop', main, 'green']);
+    srv.close();
+  }
+});
+
+test('gw-status: 바꿔 보낸 WORKING 에 서버가 DRAIN·RESTART 로 답하면 HOLD 로 바꿔 낸다 (WP-2412)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const main = fullTestMain();
+  try {
+    assert.equal(job(['start', main, 'green', main, '--', 'sleep', '30']).status, 0);
+    for (const desired of ['DRAIN', 'RESTART']) {
+      const srv = await fakeStatusServer({ body: `{"desired":"${desired}"}` });
+      try {
+        const env = { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', GW_STATUS_MAIN: main, PATH: process.env.PATH };
+        const r = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], env);
+        assert.deepEqual([r.status, r.stdout], [0, 'HOLD\n']);
+        assert.equal(statusBody(srv.reqs[0].body).state, 'WORKING');
+        assert.match(r.stderr, new RegExp(desired));
+      } finally {
+        srv.close();
+      }
+    }
+    // 바꾸지 않은 IDLE(풀테스트 없음)에는 서버의 DRAIN 이 그대로 나간다.
+    const srv2 = await fakeStatusServer({ body: '{"desired":"DRAIN"}' });
+    try {
+      const none = fullTestMain();
+      const env = { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv2.url, GENIA_AGENT_GENERATION: '7', GW_STATUS_MAIN: none, PATH: process.env.PATH };
+      const r = await runAsync('gw-status', ['IDLE'], env);
+      assert.equal(r.stdout, 'DRAIN\n');
+    } finally {
+      srv2.close();
+    }
+  } finally {
+    job(['stop', main, 'green']);
+  }
+});
+
+test('gw-status: 풀테스트가 상한(GW_STATUS_FULLTEST_MAX_MIN, 기본 180분)을 넘게 running 이면 바꾸지 않고 IDLE 그대로 (WP-2412)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const main = fullTestMain();
+  const env = { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', GW_STATUS_MAIN: main, PATH: process.env.PATH };
+  try {
+    assert.equal(job(['start', main, 'green', main, '--', 'sleep', '30']).status, 0);
+    const pid = join(main, '.work-loop', 'state', 'jobs', 'green.pid');
+    // 시작 시각을 4시간 전으로 돌린다 — 프로세스는 살아 있어 status 는 running.
+    const old = new Date(Date.now() - 4 * 3600 * 1000);
+    utimesSync(pid, old, old);
+    assert.equal(job(['status', main, 'green']).stdout.trim(), 'running');
+    const r = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], env);
+    assert.equal(r.stdout, 'RUN\n');
+    assert.deepEqual(statusBody(srv.reqs[0].body), { state: 'IDLE', generation: 7, nextCheckAt: '2026-11-01T12:00:00+09:00' });
+    assert.match(r.stderr, /넘게 running/);
+    // 상한을 늘리면(5시간) 다시 WORKING 으로 바꾼다.
+    await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], { ...env, GW_STATUS_FULLTEST_MAX_MIN: '300' });
+    assert.equal(statusBody(srv.reqs[1].body).state, 'WORKING');
+  } finally {
+    job(['stop', main, 'green']);
+    srv.close();
+  }
+});
+
+test('gw-status: 풀테스트가 없거나 끝났거나 lost 면 IDLE 그대로 (WP-2412)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const next = '2026-11-01T12:00:00+09:00';
+  const idle = { state: 'IDLE', generation: 7, nextCheckAt: next };
+  const mk = (main) => ({ GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', GW_STATUS_MAIN: main, PATH: process.env.PATH });
+  try {
+    // none — 작업 파일 없음
+    const none = fullTestMain();
+    await runAsync('gw-status', ['IDLE', '', next], mk(none));
+    assert.deepEqual(statusBody(srv.reqs[0].body), idle);
+
+    // passed — 끝날 때까지 기다린다
+    const done = fullTestMain();
+    assert.equal(job(['start', done, 'green', done, '--', 'true']).status, 0);
+    // 바쁜 CI 에서도 흔들리지 않게 넉넉히(최대 60초) 기다린다.
+    for (let i = 0; i < 600 && job(['status', done, 'green']).stdout.trim() === 'running'; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(job(['status', done, 'green']).stdout.trim(), 'passed');
+    await runAsync('gw-status', ['IDLE', '', next], mk(done));
+    assert.deepEqual(statusBody(srv.reqs[1].body), idle);
+
+    // lost — 없는 pid 키만 있고 exit 없음
+    const lost = fullTestMain();
+    writeFileSync(join(lost, '.work-loop', 'state', 'jobs', 'green.pid'), '999999-Thu_Oct_15_06_00_00_2026\n');
+    assert.equal(job(['status', lost, 'green']).stdout.trim(), 'lost');
+    await runAsync('gw-status', ['IDLE', '', next], mk(lost));
+    assert.deepEqual(statusBody(srv.reqs[2].body), idle);
+  } finally {
+    srv.close();
+  }
+});
+
+test('gw-status: MAIN 을 못 구하면(git 아님·GW_STATUS_MAIN 없음) IDLE 그대로, WORKING·BLOCKED 호출은 바뀌지 않는다 (WP-2412)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const main = fullTestMain();
+  const base = { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', PATH: process.env.PATH };
+  try {
+    assert.equal(job(['start', main, 'green', main, '--', 'sleep', '30']).status, 0);
+    // GW_STATUS_MAIN 없음 + git 저장소가 아닌 폴더에서 실행 — MAIN 을 못 구해 IDLE 유지
+    const nogit = mkdtempSync(join(tmpdir(), 'gw-nogit-'));
+    const p = spawn(join(scripts, 'gw-status'), ['IDLE'], { cwd: nogit, env: { ...base, HOME: home, GIT_CEILING_DIRECTORIES: tmpdir() } });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    await new Promise((r) => p.on('close', r));
+    assert.equal(out, 'RUN\n');
+    assert.deepEqual(statusBody(srv.reqs[0].body), { state: 'IDLE', generation: 7 });
+
+    // WORKING·BLOCKED 는 running 풀테스트가 있어도 그대로
+    await runAsync('gw-status', ['WORKING', 'WD-12'], { ...base, GW_STATUS_MAIN: main });
+    assert.deepEqual(statusBody(srv.reqs[1].body), { state: 'WORKING', generation: 7, issueKey: 'WD-12' });
+    await runAsync('gw-status', ['BLOCKED'], { ...base, GW_STATUS_MAIN: main });
+    assert.deepEqual(statusBody(srv.reqs[2].body), { state: 'BLOCKED', generation: 7 });
+  } finally {
+    job(['stop', main, 'green']);
+    srv.close();
+  }
+});
+
+/** 감시 창·드라이버 시나리오(WP-2412 최종 리뷰) — cwd 가 git 저장소가 아니고 GW_STATUS_MAIN 도 없는 AI 폴더(<AI 폴더>/repos/<키>)를 만든다. */
+function aiFolderMain(key) {
+  const ai = mkdtempSync(join(tmpdir(), 'gw-ai-'));
+  const main = join(ai, 'repos', key);
+  mkdirSync(join(main, '.work-loop', 'state', 'jobs'), { recursive: true });
+  return { ai, main };
+}
+const noGitStatus = async (srv, ai, key) => {
+  const nogit = mkdtempSync(join(tmpdir(), 'gw-nogit-'));
+  const env = { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', GENIA_WORKS_AGENT_DIR: ai, GENIA_WORKS_PROJECT: key, PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: tmpdir() };
+  const p = spawn(join(scripts, 'gw-status'), ['IDLE'], { cwd: nogit, env });
+  let out = '';
+  p.stdout.on('data', (x) => (out += x));
+  await new Promise((r) => p.on('close', r));
+  return out;
+};
+
+test('gw-status: cwd 가 저장소가 아니고 GW_STATUS_MAIN 도 없어도 AI 폴더의 repos/<키> 에서 running 풀테스트를 보면 WORKING (WP-2412)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const { ai, main } = aiFolderMain('WP');
+  try {
+    assert.equal(job(['start', main, 'green', main, '--', 'sleep', '30']).status, 0);
+    assert.equal(await noGitStatus(srv, ai, 'WP'), 'RUN\n');
+    assert.equal(statusBody(srv.reqs[0].body).state, 'WORKING');
+  } finally {
+    job(['stop', main, 'green']);
+    srv.close();
+  }
+});
+
+test('gw-status: cwd 가 저장소가 아니고 repos/<키> 에 풀테스트가 없거나 폴더가 없으면 IDLE 그대로 (WP-2412)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const { ai } = aiFolderMain('WP');
+  try {
+    assert.equal(await noGitStatus(srv, ai, 'WP'), 'RUN\n');
+    assert.equal(statusBody(srv.reqs[0].body).state, 'IDLE');
+    assert.equal(await noGitStatus(srv, ai, 'ZZ'), 'RUN\n'); // repos/ZZ 없음
+    assert.equal(statusBody(srv.reqs[1].body).state, 'IDLE');
+  } finally {
+    srv.close();
+  }
+});
+
+tmuxTest('sweep: 판정 none 의 IDLE 보고도 AI 폴더의 running 풀테스트를 보고 WORKING 으로 나간다 (WP-2412)', async (t) => {
+  run('gw-keys', ['add', 'kodi'], { input: 'ak_FAKE_KODI\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const { wrapper, tmux, d } = pokeSetup(t);
+  const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  const main = join(d, 'repos', 'WP');
+  mkdirSync(join(main, '.work-loop', 'state', 'jobs'), { recursive: true });
+  const f = judgeFakes(d, 'none same 2026-12-04T10:00:00Z');
+  // 진짜 gw-status 로 넘기는 얇은 훅 — judge 가 넘기는 환경 그대로 cwd 는 저장소가 아닌 곳이다.
+  const hook = join(d, 'real-status');
+  writeFileSync(hook, `#!/bin/sh\ncd '${tmpdir()}' || exit 1\nexec '${join(scripts, 'gw-status')}' "$@"\n`, { mode: 0o755 });
+  const env = { ...sweepEnv(wrapper), ...f.env, GW_STATUS: hook, GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', GIT_CEILING_DIRECTORIES: tmpdir(), PATH: process.env.PATH };
+  mkdirSync(join(d, 'state'), { recursive: true });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() + 1000}\n`);
+  try {
+    assert.equal(job(['start', main, 'green', main, '--', 'sleep', '30']).status, 0);
+    await runAsync('agent-events', ['sweep', d], env); // 지문을 잡는 첫 회차
+    writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+    await runAsync('agent-events', ['sweep', d], env);
+    await untilSlow(() => srv.reqs.length > 0);
+    assert.equal(statusBody(srv.reqs[0].body).state, 'WORKING');
+    assert.equal(wp.typed(), '');
+  } finally {
+    job(['stop', main, 'green']);
+    srv.close();
+  }
+});
+
+test('gw-status: 풀테스트 running 으로 바꿔 보고해도 하트비트 상태 파일은 지워진다 (WP-2412)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const main = fullTestMain();
+  try {
+    assert.equal(job(['start', main, 'green', main, '--', 'sleep', '30']).status, 0);
+    // 세션 조상(가짜 표의 500·400·1)은 가짜 ps 가, 작업 프로세스는 진짜 ps 가 답하게 가르는 ps 를 PATH 맨 앞에 둔다.
+    const realPs = spawnSync('sh', ['-c', 'command -v ps'], { encoding: 'utf8' }).stdout.trim();
+    const mixed = mkdtempSync(join(tmpdir(), 'gw-mixps-'));
+    writeFileSync(join(mixed, 'ps'), `#!/bin/sh\ncase " $* " in *" -p 500 "* | *" -p 400 "* | *" -p 1 "*) exec "${join(bin, 'ps')}" "$@" ;; esac\nexec "${realPs}" "$@"\n`, { mode: 0o755 });
+    const env = { PATH: `${mixed}:${bin}:${process.env.PATH}`, FAKE_PS_TABLE: table, GW_START_PID: '500' };
+    spawnSync(join(scripts, 'gw-status'), ['WORKING', 'WP-1'], { env: { ...env, HOME: home } });
+    assert.equal(existsSync(hbFile()), true);
+    const r = await runAsync('gw-status', ['IDLE'], { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', GW_STATUS_MAIN: main, ...env });
+    assert.equal(r.stdout, 'RUN\n');
+    assert.equal(statusBody(srv.reqs[0].body).state, 'WORKING');
+    assert.equal(existsSync(hbFile()), false);
+  } finally {
+    job(['stop', main, 'green']);
+    srv.close();
+  }
+});
+
 // ---------------------------------------------------------------- 플러그인 버전 헤더 (WP-1707)
 
 /** 이 플러그인의 버전 — 서버가 「업데이트 필요」를 판정할 값(plugin.json 의 version). */
