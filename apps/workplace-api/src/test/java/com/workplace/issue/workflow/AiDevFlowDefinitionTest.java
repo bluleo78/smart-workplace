@@ -41,10 +41,10 @@ class AiDevFlowDefinitionTest {
   /** 정의 파일의 저장소 상대 경로. */
   private static final String DEFINITION = "docs/workflows/ai-dev-flow.yaml";
 
-  /** 이슈 난이도 선택 항목 — 등급은 대문자 셋뿐이다(WP-2245). */
   /** 운영 v17 의 시작 규칙·트리거가 보는 대기열 라벨(WP-2375). */
   private static final String AI_TEAM_LABEL = "AI 개발팀";
 
+  /** 이슈 난이도 선택 항목 — 등급은 대문자 셋뿐이다(WP-2245). */
   private static final List<String> DIFFICULTY_OPTIONS = List.of("HIGH", "MID", "LOW");
 
   /** 노드 키 → 그 노드의 펼친 지시(use 한 공통 글 포함)에 꼭 있어야 하는 문구. 공통 글 자체의 문구는 {@link #COMMON_MARKERS} 가 맡는다. */
