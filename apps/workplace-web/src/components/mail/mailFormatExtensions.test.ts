@@ -3,6 +3,7 @@
 // 문단 style 로 나가는지, 붙여 넣은 목록 밖 서식은 버리는지, 저장 HTML 을 다시 열어도 같은지를 편집기 HTML 로 본다.
 import { Editor, type Extensions } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
+import { CellSelection } from '@tiptap/pm/tables'
 import StarterKit from '@tiptap/starter-kit'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -268,5 +269,38 @@ describe('목록·표 칸 안 글자 서식 (WP-2322)', () => {
     ed.commands.setMailFontSize('large')
     ed.commands.setMailColor('#dc2626')
     expect(ed.getHTML()).toContain('<span style="font-size: 18px; color: #dc2626">')
+  })
+
+  // WP-2383 — 표 여러 칸(CellSelection)을 골라도 모든 칸 문단이 바뀐다.
+  describe('표 여러 칸 들여쓰기', () => {
+    const GRID = '<table><tbody><tr><td><p>a</p></td><td><p>b</p></td></tr><tr><td><p>c</p></td><td><p>d</p></td></tr></tbody></table>'
+    /** 첫 칸~마지막 칸을 CellSelection 으로 고른다. */
+    const selectCells = (ed: Editor) => {
+      const cells: number[] = []
+      ed.state.doc.descendants((n, pos) => {
+        if (n.type.name === 'tableCell') cells.push(pos)
+      })
+      ed.view.dispatch(ed.state.tr.setSelection(CellSelection.create(ed.state.doc, cells[0], cells[cells.length - 1])))
+    }
+    const indents = (ed: Editor) => (ed.getHTML().match(/margin-left: \d+px/g) ?? []).length
+
+    it('네 칸 모두 들여쓰고 내어쓴다', () => {
+      const ed = open(GRID, MAIL_TABLE_EXTENSIONS)
+      selectCells(ed)
+      expect(ed.commands.indentMail()).toBe(true)
+      expect(ed.getHTML().match(/margin-left: 40px/g)).toHaveLength(4)
+      expect(ed.commands.outdentMail()).toBe(true)
+      expect(indents(ed)).toBe(0)
+    })
+
+    it('일부 칸이 이미 최대 단이어도 나머지는 올라가고 true', () => {
+      const ed = open(GRID, MAIL_TABLE_EXTENSIONS)
+      select(ed, 'a')
+      for (let i = 0; i < 7; i++) ed.commands.indentMail()
+      selectCells(ed)
+      expect(ed.commands.indentMail()).toBe(true)
+      expect(ed.getHTML().match(/margin-left: 280px/g)).toHaveLength(1)
+      expect(ed.getHTML().match(/margin-left: 40px/g)).toHaveLength(3)
+    })
   })
 })

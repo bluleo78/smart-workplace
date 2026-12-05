@@ -175,19 +175,21 @@ export const MailInlineFormat = Extension.create({
  */
 function changeIndent(delta: number) {
   return ({ state, tr, dispatch }: { state: Editor['state']; tr: Editor['state']['tr']; dispatch?: unknown }) => {
-    const { from, to } = state.selection
     let changed = false
-    state.doc.nodesBetween(from, to, (node, pos) => {
-      if (node.type.name === 'bulletList' || node.type.name === 'orderedList') return false
-      if (!BLOCK_TYPES.includes(node.type.name)) return true
-      const cur = Number(node.attrs.indent) || 0
-      const next = Math.min(MAIL_INDENT_MAX, Math.max(0, cur + delta))
-      if (next !== cur) {
-        changed = true
-        if (dispatch) tr.setNodeMarkup(pos, undefined, { ...node.attrs, indent: next })
-      }
-      return false
-    })
+    // CellSelection 의 from..to 는 첫 범위뿐이라 표 여러 칸을 고르면 나머지 칸이 빠진다 — 모든 ranges 를 돈다(WP-2383).
+    for (const { $from, $to } of state.selection.ranges) {
+      state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+        if (node.type.name === 'bulletList' || node.type.name === 'orderedList') return false
+        if (!BLOCK_TYPES.includes(node.type.name)) return true
+        const cur = Number(node.attrs.indent) || 0
+        const next = Math.min(MAIL_INDENT_MAX, Math.max(0, cur + delta))
+        if (next !== cur) {
+          changed = true
+          if (dispatch) tr.setNodeMarkup(pos, undefined, { ...node.attrs, indent: next })
+        }
+        return false
+      })
+    }
     return changed
   }
 }
