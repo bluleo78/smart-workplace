@@ -1471,6 +1471,80 @@ test('prunePnpmStoreSkipsWhileOtherStoreWritingPnpmRuns', (t) => {
   }
 });
 
+test('prunePnpmStoreLooksOnlyAtFirstNonOptionArgAfterPnpm', (t) => {
+  // 하위 명령은 pnpm 뒤 첫 비옵션 인자만 본다 — 뒤쪽 인자의 install 류 낱말은 세지 않고, --filter 값은 건너뛴다. 앞의 pid 도 상관없다.
+  for (const cmd of ['pnpm test -- -t add', 'pnpm --filter web test add', 'pnpm exec vitest run install']) {
+    const f = fixture(t);
+    fakePnpmPgrep(f, [cmd]);
+    const r = callLib(f.env, 'check_required && prune_pnpm_store');
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(pnpmLog(f), /^store prune$/m, cmd);
+  }
+  for (const cmd of [
+    'pnpm --filter web install',
+    '4242 pnpm -r i',
+    'pnpm -C apps/web add x',
+    'pnpm recursive install',
+    'npx pnpm@9 install',
+    'pnpm --reporter silent install',
+    'sh -c pnpm -r build && pnpm install',
+  ]) {
+    const f = fixture(t);
+    fakePnpmPgrep(f, [cmd]);
+    const r = callLib(f.env, 'check_required && prune_pnpm_store');
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(pnpmLog(f), /store prune/, cmd);
+    assert.match(r.stderr, /건너뜀 — 도는 작업/, cmd);
+  }
+});
+
+test('prunePnpmStoreSkipsWhenBgJobScriptMissingButNotOnEmptyAnswer', (t) => {
+  // pid 파일이 있는데 bg-job 스크립트가 없으면 도는지 모르는 것 — 건너뛴다. 스크립트가 빈 답이면(이름이 틀린 pid 파일 등) 도는 것이 아니다 — 돈다.
+  for (const body of [null, '#!/bin/sh\nexit 2\n']) {
+    const f = fixture(t);
+    fakePnpmPgrep(f);
+    const jobs = f.d('work', 'agents', 'kodi', 'repos', 'WP', '.work-loop', 'state', 'jobs');
+    mkdirSync(jobs, { recursive: true });
+    writeFileSync(join(jobs, 'WP-1.pid'), '1\n');
+    mkdirSync(f.d('fake-scripts'), { recursive: true });
+    if (body) exe(f.d('fake-scripts', 'bg-job'), body);
+    const r = callLib(f.env, `check_required && GW_SCRIPTS="${f.d('fake-scripts')}" prune_pnpm_store`);
+    assert.equal(r.status, 0, r.stderr);
+    if (body) {
+      assert.match(pnpmLog(f), /^store prune$/m);
+    } else {
+      assert.doesNotMatch(pnpmLog(f), /store prune/);
+      assert.match(r.stderr, /건너뜀 — 도는 작업/);
+    }
+  }
+});
+
+test('prunePnpmStoreSharesOneTimeoutAcrossMains', (t) => {
+  // 시한은 저장소 모두의 합이다 — 멈춘 첫 prune 은 시한에서 끊고, 시한을 다 썼으니 두 번째는 돌리지 않고 건너뛴다고 남긴다.
+  const f = fixture(t);
+  fakePnpmPgrep(f);
+  exe(f.d('bin', 'pnpm'), '#!/bin/sh\npwd >> "$FAKE_OUT/pnpm.cwd"\nsleep 30\n');
+  for (const k of ['AA', 'BB']) {
+    mkdirSync(f.d('work', 'agents', 'kodi', 'repos', k), { recursive: true });
+    writeFileSync(f.d('work', 'agents', 'kodi', 'repos', k, 'package.json'), '{}');
+  }
+  const started = Date.now();
+  const r = callLib(f.env, 'check_required && GENIA_DISK_SWEEP_PNPM_TIMEOUT=2 prune_pnpm_store');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(Date.now() - started < 20000);
+  assert.match(r.stderr, /store prune 이 시한 안에 끝나지 않아 끊음/);
+  const cwds = pnpmCwd(f).split('\n').filter(Boolean).map((c) => c.split('/').pop());
+  assert.deepEqual(cwds, ['AA']);
+  assert.match(r.stderr, /시한\(2초\)을 다 써 남은 저장소는 건너뜀/);
+});
+
+test('diskSweepTimeoutsTreatZeroAsDefault', (t) => {
+  // 0 은 단계를 바로 끊어 정리가 꺼지므로 기본값으로 되돌린다.
+  const f = fixture(t, { env: { GENIA_DISK_SWEEP_STEP_TIMEOUT: '0', GENIA_DISK_SWEEP_BROWSER_TIMEOUT: '0', GENIA_DISK_SWEEP_PNPM_TIMEOUT: '0' } });
+  const r = callLib(f.env, 'printf "%s %s %s\\n" "$GENIA_DISK_SWEEP_STEP_TIMEOUT" "$GENIA_DISK_SWEEP_BROWSER_TIMEOUT" "$GENIA_DISK_SWEEP_PNPM_TIMEOUT"');
+  assert.equal(r.stdout.trim(), '300 180 120');
+});
+
 test('prunePnpmStoreSkipsWhilePnpmCjsInstallRuns', (t) => {
   // shim 없이 `node …/pnpm.cjs install` 로 뜬 설치도 잡는다.
   const f = fixture(t);
@@ -1891,8 +1965,8 @@ test('sweepDiskDueCutsOffAtTimeout', (t) => {
 });
 
 test('sweepDiskStepTimeoutDoesNotStarveLaterSteps', (t) => {
-  // agent-sweep 이 멈춰도 자기 시한(GENIA_SWEEP_TIMEOUT)에 끊기고 browser-prune·pnpm·gradle 단계는 그대로 돈다.
-  const x = diskSweepFixture(t, { stampAge: 90000, env: { GENIA_SWEEP_TIMEOUT: '1' }, sweepBody: 'exec sleep 30' });
+  // agent-sweep 이 멈춰도 자기 시한(GENIA_DISK_SWEEP_STEP_TIMEOUT)에 끊기고 browser-prune·pnpm·gradle 단계는 그대로 돈다.
+  const x = diskSweepFixture(t, { stampAge: 90000, env: { GENIA_DISK_SWEEP_STEP_TIMEOUT: '1' }, sweepBody: 'exec sleep 30' });
   const t0 = Date.now();
   const r = x.due();
   assert.equal(r.status, 0, r.stderr);
