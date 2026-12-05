@@ -464,7 +464,7 @@ test('process-issue.md: 하위 에이전트는 10분씩 기다리며 사이마�
 test('SKILL.md 3번: 목록과 가져가기 사이에 대기열을 떠난 이슈(ISSUE_CLOSED 포함)는 다음 후보로 넘어간다', () => {
   // 그 사이 닫힌 이슈 하나 때문에 나머지 대기열을 두고 멈추면 할 일 없는 AI 가 한 번을 헛돈다.
   const moveOn = lineWith(s3, '다음 이슈로 간다');
-  for (const code of ['`NOT_IN_QUEUE`', '`AI_ALREADY_ASSIGNED`', '`ISSUE_CLOSED`']) assert.ok(moveOn.includes(code), `${code} 가 다음 후보로 넘어가는 줄에 없다`);
+  for (const code of ['`NOT_IN_QUEUE`', '`AI_ALREADY_ASSIGNED`', '`ISSUE_CLOSED`', '`WORKFLOW_ACTIVE`']) assert.ok(moveOn.includes(code), `${code} 가 다음 후보로 넘어가는 줄에 없다`);
   const stop = lineWith(s3, '더 시도하지 않고');
   assert.ok(stop.includes('`CLAIM_AGENT_ONLY`'), '멈추는 줄에 CLAIM_AGENT_ONLY 가 없다');
   assert.ok(!stop.includes('`ISSUE_CLOSED`'), 'ISSUE_CLOSED 가 멈추는 줄에 있다');
