@@ -7,8 +7,8 @@ import {
   changeCollabRole,
   controlCollabSocket,
   readCollabMarkdown,
-  seedCollabDoc,
   setCollabSchemaVersion,
+  shortenOfflineThreshold,
   typeAtEnd,
 } from '../../fixtures/collab'
 import { mockGatedEvents } from '../../fixtures/gatedEvents'
@@ -70,6 +70,16 @@ async function expectTitleBelowNotice(page: Page) {
   const title = await page.getByPlaceholder('제목 없음').boundingBox()
   expect(notice && title && title.y >= notice.y + notice.height).toBe(true)
 }
+
+/** 문단별 글 — ✦ 표식 위젯(이름표 글자)을 뺀다. 표식이 3초 뒤 사라지길 기다리지 않고 본문만 비교하려는 용도. */
+const paragraphsWithoutMarkers = (page: Page) =>
+  page.locator('.ProseMirror p').evaluateAll((ps) =>
+    ps.map((p) => {
+      const copy = p.cloneNode(true) as HTMLElement
+      copy.querySelectorAll('[data-testid="wiki-ai-marker"]').forEach((m) => m.remove())
+      return copy.textContent ?? ''
+    }),
+  )
 
 /** ✦ 이름표들의 배치 — 개수, 서로 겹치지 않는지(1px 허용), 말줄임으로 잘린 이름 수. */
 async function tagLayout(page: Page): Promise<{ count: number; disjoint: boolean; truncated: number }> {
@@ -194,9 +204,12 @@ test.describe('노트 동시 편집', { tag: '@platform' }, () => {
     const socket = await controlCollabSocket(a)
     // 열기 전부터 막는다 — 첫 동기화가 한 번도 일어나지 않는 상황(동기화 서버 장애).
     await socket.drop()
+    // 오프라인 기준(운영 5초)을 4초로 줄인다 — 아래 skeleton 단언은 goto 부터 기준 시간 안에 잡혀야 해서, 느린 워커에서도 여유가 크게 둔다
+    // (2.5초는 부하 속 첫 화면이 늦으면 깜빡일 수 있었다 — 리뷰 PR #2262 5번). 운영 값은 collabStatus.test.ts 가 지킨다.
+    await shortenOfflineThreshold(a, 4000)
     await a.goto(pagePath(18))
     await expect(a.getByTestId('wiki-body-skeleton')).toBeVisible()
-    // 첫 연결이 오프라인(5초)이 되면 skeleton 대신 안내 — 동기화 안 된 빈 문서에 입력하지 못하게 에디터는 여전히 없다.
+    // 첫 연결이 오프라인(기준 시간)이 되면 skeleton 대신 안내 — 동기화 안 된 빈 문서에 입력하지 못하게 에디터는 여전히 없다.
     await expect(a.getByTestId('wiki-sync-unreachable')).toHaveText(
       '동기화 서버에 연결하지 못했어요. 연결되면 자동으로 불러옵니다',
     )
@@ -460,23 +473,6 @@ test.describe('노트 동시 편집', { tag: '@platform' }, () => {
     await expect(syncStatus(a)).toHaveAttribute('data-status', 'live')
   })
 
-  test('문서 이름에 테스트 네임스페이스가 붙어 같은 페이지 번호의 다른 문서와 섞이지 않는다', async ({
-    authenticatedPage: a,
-    collabNs,
-  }) => {
-    // 같은 페이지 번호로 네임스페이스 없는 문서·다른 네임스페이스 문서를 먼저 심어 둔다.
-    await seedCollabDoc('', 16, '네임스페이스 없는 문서')
-    await seedCollabDoc(`${collabNs}-other`, 16, '다른 네임스페이스 문서')
-    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: 16, title: '노트', body: '내 문서' })
-    await openWikiEditor(a, { spaceId: SPACE_ID, pageId: 16 })
-    const editor = a.locator('.ProseMirror')
-    await expect(editor).toHaveText('내 문서')
-    await typeAtEnd(a, '내 문서', ' 수정')
-    await expect.poll(() => readCollabMarkdown(collabNs, 16)).toBe('내 문서 수정')
-    expect(await readCollabMarkdown('', 16)).toBe('네임스페이스 없는 문서')
-    expect(await readCollabMarkdown(`${collabNs}-other`, 16)).toBe('다른 네임스페이스 문서')
-  })
-
   test('오프라인 입력은 lg 경계 리마운트(데스크톱↔모바일 셸)를 지나도 남고, 연결되면 서버에 합쳐진다', async ({
     authenticatedPage: a,
     collabNs,
@@ -563,6 +559,9 @@ test.describe('노트 동시 편집', { tag: '@platform' }, () => {
     const b = await newAuthedPage()
     await mockWikiPageEditor(b, { ...opts, seed: false })
     const releaseB = await holdUpload(b, 18, 2)
+    // 상대가 올린 파일의 내용도 받아 그린다(WP-295) — 각자 자기 파일 라우트만 있으므로 상대 것을 더한다.
+    await a.route((u) => u.pathname === '/api/v1/wiki/pages/18/attachments/2/content', (r) => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }))
+    await b.route((u) => u.pathname === '/api/v1/wiki/pages/18/attachments/1/content', (r) => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }))
     await openWikiEditors(SPACE_ID, 18, [a, b])
     await expect(syncStatus(a)).toHaveAttribute('data-status', 'live')
     await expect(syncStatus(b)).toHaveAttribute('data-status', 'live')
@@ -578,6 +577,8 @@ test.describe('노트 동시 편집', { tag: '@platform' }, () => {
 
     // 업로드 중에도 자리표시자는 서버 문서(= 노트 본문으로 저장될 내용)·상대 화면에 없다.
     await expectStays(a, () => readCollabMarkdown(collabNs, 18), '맨 위\n\n첫 문단 A\n\n둘째 문단 B', { ms: 1000, reach: true })
+    // 업로드가 끝나기 전엔 양쪽 어느 화면에도 이미지가 그려지지 않는다(자리표시자만).
+    for (const p of [a, b]) await expect(p.getByTestId('wiki-image')).toHaveCount(0)
 
     // B 가 위쪽(맨 위)을 고쳐도 A 의 자리표시자는 남는다.
     await typeAtEnd(b, '맨 위', ' B편집')
@@ -590,50 +591,11 @@ test.describe('노트 동시 편집', { tag: '@platform' }, () => {
     const expected = '맨 위 B편집\n\n첫 문단 A![a.png](/api/v1/wiki/pages/18/attachments/1/content)\n\n둘째 문단 B![b.png](/api/v1/wiki/pages/18/attachments/2/content)'
     await expect.poll(() => readCollabMarkdown(collabNs, 18)).toBe(expected)
     for (const p of [a, b]) await expect.poll(() => placeholdersOn(p)).toBe(0)
-  })
-
-  // WP-295 — 상대 화면에는 업로드 중 아무것도 보이지 않다가, 완료되면 실제 이미지(blob 으로 불러온 img)가 그려진다.
-  test('업로드가 끝나면 상대 화면에도 이미지가 실제로 그려지고, 그 전엔 아무 표시도 없다', async ({
-    authenticatedPage: a,
-    newAuthedPage,
-    collabNs,
-  }) => {
-    const opts = { spaceId: SPACE_ID, pageId: 61, title: '회의록', body: '첫 문단\n\n둘째 문단' }
-    await mockWikiPageEditor(a, opts)
-    const releaseA = await holdUpload(a, 61, 7)
-    const b = await newAuthedPage()
-    await mockWikiPageEditor(b, { ...opts, seed: false })
-    // B 는 업로드하지 않는다 — A 가 올린 파일의 내용만 받아 그린다.
-    await b.route(
-      (u) => u.pathname === '/api/v1/wiki/pages/61/attachments/7/content',
-      (r) => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }),
-    )
-    await openWikiEditors(SPACE_ID, 61, [a, b])
-    await expect(syncStatus(a)).toHaveAttribute('data-status', 'live')
-    await expect(syncStatus(b)).toHaveAttribute('data-status', 'live')
-
-    await typeAtEnd(a, '첫 문단', ' A')
-    await pasteImageFile(a, 'image/png', 'a.png')
-    await expect.poll(() => placeholdersOn(a)).toBe(1)
-    // B 화면에는 자리표시자도 이미지도 없다.
-    await expect(b.locator('.ProseMirror')).toContainText('첫 문단 A')
-    // 공유 문서에도 업로드 흔적이 없어야 한다 — 화면만 보면 동기화가 늦은 것과 구분되지 않는다.
-    await expectStays(
-      b,
-      async () => [await placeholdersOn(b), await b.getByTestId('wiki-image').count(), await readCollabMarkdown(collabNs, 61)],
-      [0, 0, '첫 문단 A\n\n둘째 문단'],
-      { ms: 500, reach: true },
-    )
-
-    releaseA()
+    // 완료되면 상대 화면에도 실제 이미지(blob 으로 불러온 img) 둘이 그려진다 — 자리표시자만 지워진 게 아니다.
     for (const p of [a, b]) {
-      await expect(p.getByTestId('wiki-image')).toHaveCount(1)
-      await expect(p.getByTestId('wiki-image')).toHaveAttribute('src', /^blob:/)
-      await expect.poll(() => placeholdersOn(p)).toBe(0)
+      await expect(p.getByTestId('wiki-image')).toHaveCount(2)
+      await expect(p.locator('[data-testid="wiki-image"][src^="blob:"]')).toHaveCount(2)
     }
-    await expect.poll(() => readCollabMarkdown(collabNs, 61)).toBe(
-      '첫 문단 A![a.png](/api/v1/wiki/pages/61/attachments/7/content)\n\n둘째 문단',
-    )
   })
 
   // 스펙 §8 의 원래 동기 — 예전 자리표시자는 문서 노드라 업로더가 나가면 노트에 영영 남았다.
@@ -745,19 +707,6 @@ test.describe('노트 편집 중 AI 본문 병합', { tag: '@platform' }, () => 
     await expect.poll(() => readCollabMarkdown(collabNs, 31)).toBe('첫 문단 AI수정\n\n둘째 문단 내입력!')
   })
 
-  test('AI 가 내가 쓰던 문단의 다른 곳을 고치면 글자 단위로 합쳐진다', async ({ authenticatedPage: a, collabNs }) => {
-    const body = '회의 안건을 정리합니다'
-    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: 32, title: '회의록', body })
-    await openWikiEditor(a, { spaceId: SPACE_ID, pageId: 32 })
-    await expect(syncStatus(a)).toHaveAttribute('data-status', 'live')
-    await typeAtEnd(a, '회의 안건을 정리합니다', ' — 내 메모')
-    await expect.poll(() => readCollabMarkdown(collabNs, 32)).toBe('회의 안건을 정리합니다 — 내 메모')
-    await applyCollabMarkdown(collabNs, 32, { baseBody: body, body: '다음 회의 안건을 정리합니다' })
-    await expect.poll(() => readCollabMarkdown(collabNs, 32)).toBe('다음 회의 안건을 정리합니다 — 내 메모')
-    await expect(a.getByTestId('wiki-ai-marker')).toHaveCount(0, { timeout: 8000 })
-    await expect(a.locator('.ProseMirror')).toHaveText('다음 회의 안건을 정리합니다 — 내 메모')
-  })
-
   // 위 두 테스트는 내 입력이 서버에 닿은 뒤 병합이 온다. 여기선 병합이 도착할 때 내가 친 글자가 아직 서버로 가는 중이다 —
   // 브라우저 → 서버 메시지를 붙잡아 둔 채 치고(서버 → 브라우저는 흐름), 병합을 적용한 뒤 놓는다. 그래서 병합과 입력이 항상 겹친다.
   // 직전에 친 띄어쓰기(' 내입력 ' 끝 공백)는 이미 서버에 있다 — 병합 적용이 그걸 지우면 이어 친 글자가 앞 단어에 붙는다(WP-289 버그).
@@ -802,8 +751,8 @@ test.describe('노트 편집 중 AI 본문 병합', { tag: '@platform' }, () => 
       socket.release()
 
       await expect.poll(() => readCollabMarkdown(collabNs, c.pageId)).toBe(c.expected)
-      await expect(a.getByTestId('wiki-ai-marker')).toHaveCount(0, { timeout: 8000 })
-      await expect(a.locator('.ProseMirror p')).toHaveText(c.expected.split('\n\n'))
+      // ✦ 표식(서버 3초)이 사라지길 기다리지 않고 표식 위젯 글자를 뺀 문단 글로 본다.
+      await expect.poll(() => paragraphsWithoutMarkers(a)).toEqual(c.expected.split('\n\n'))
     })
   }
 

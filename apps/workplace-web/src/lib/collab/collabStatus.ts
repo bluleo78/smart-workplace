@@ -34,6 +34,24 @@ export function isAccessLost(s: SyncStatus): boolean {
 // 잠깐 끊김(재연결 중)과 오프라인을 가르는 기준 — 짧은 네트워크 흔들림에 '오프라인'을 띄우지 않는다.
 export const OFFLINE_AFTER_MS = 5000
 
+/** E2E 가 오프라인 기준을 줄이는 localStorage 키(collabNs 와 같은 __E2E__ 전용 규약) — 첫 연결 실패 시나리오가 5초를 실시간으로 기다리지 않게. */
+export const OFFLINE_AFTER_STORAGE_KEY = 'e2e:offlineAfterMs'
+
+/**
+ * 오프라인 기준 값 해석(순수) — 운영(e2e=false)은 저장값이 있어도 항상 OFFLINE_AFTER_MS.
+ * E2E 빌드에서만 양의 정수 문자열을 받아들이고, 비었거나 잘못된 값이면 기본값으로 돌아간다.
+ */
+export function resolveOfflineAfterMs(raw: string | null | undefined, e2e: boolean): number {
+  if (!e2e || raw == null) return OFFLINE_AFTER_MS
+  const n = Number(raw)
+  return Number.isInteger(n) && n > 0 ? n : OFFLINE_AFTER_MS
+}
+
+/** 지금 적용할 오프라인 기준(ms) — 운영 5000, E2E 빌드는 localStorage 키로 줄일 수 있다. */
+export function offlineAfterMs(): number {
+  return resolveOfflineAfterMs(__E2E__ ? globalThis.localStorage?.getItem(OFFLINE_AFTER_STORAGE_KEY) : null, __E2E__)
+}
+
 /**
  * 재연결하지 않는 종단 상태 — 세션에 하나만 있다(먼저 닿은 것).
  * - forbidden: 접근 권한 사라짐, 또는 삭제 여부를 모르는 거절(4403·연결 시 인증 거절 등).
@@ -73,15 +91,18 @@ export function deriveSyncStatus(i: {
   terminal?: CollabTerminal | null
   /** 이 세션이 한 번이라도 동기화를 마쳤는지. 생략하면 마친 것으로 본다. */
   everSynced?: boolean
+  /** 오프라인으로 보는 끊김 기준(ms) — 호출하는 쪽이 offlineAfterMs() 로 한 번 정해 넘긴다(이 함수는 저장소를 읽지 않는 순수 함수로 둔다). 생략하면 OFFLINE_AFTER_MS. */
+  offlineAfterMs?: number
 }): SyncStatus {
+  const offlineMs = i.offlineAfterMs ?? OFFLINE_AFTER_MS
   // 종단이 먼저 — 다시 붙지 않으므로 사용자가 할 일(새로고침·다시 로그인)이나 접근 불가를 알려야 한다.
   if (i.terminal) return TERMINAL_STATUS[i.terminal]
   // 처음 붙는 중엔 역할(readonly)도 아직 서버에게 못 들었다 — 화면 권한 로딩 탓의 '읽기 전용'을 띄우지 않는다.
-  if (i.everSynced === false) return i.disconnectedForMs < OFFLINE_AFTER_MS ? 'connecting' : 'offline'
+  if (i.everSynced === false) return i.disconnectedForMs < offlineMs ? 'connecting' : 'offline'
   if (i.readOnly) return 'readonly'
   if (i.connected) return 'live'
   if (i.unsynced) return 'unsent'
-  return i.disconnectedForMs < OFFLINE_AFTER_MS ? 'reconnecting' : 'offline'
+  return i.disconnectedForMs < offlineMs ? 'reconnecting' : 'offline'
 }
 
 /**

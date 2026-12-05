@@ -13,7 +13,7 @@ import {
   deriveBodyState,
   deriveSyncStatus,
   effectiveReadOnly,
-  OFFLINE_AFTER_MS,
+  offlineAfterMs,
   type SyncStatus,
 } from '@/lib/collab/collabStatus'
 
@@ -64,12 +64,14 @@ export function useCollabSession(
   // 끊긴 지 5초가 지난 끊김 — 그 시각(disconnectedSince)을 기록해 둔다. 같은 끊김이 이어지는 동안만 유효하다.
   // 렌더에서 현재 시각을 읽지 않도록(순수 렌더) 경계 시점에 한 번 깨우는 타이머로 판정한다.
   const [offlineSince, setOfflineSince] = useState<number | null>(null)
+  // 오프라인 기준은 마운트 때 한 번만 정한다 — 운영은 늘 5000, E2E 빌드만 localStorage 로 줄인다(렌더마다 저장소를 읽지 않게).
+  const [offlineMs] = useState(offlineAfterMs)
   const since = state.disconnectedSince
   useEffect(() => {
     if (since === null) return
-    const timer = setTimeout(() => setOfflineSince(since), Math.max(0, since + OFFLINE_AFTER_MS - Date.now()))
+    const timer = setTimeout(() => setOfflineSince(since), Math.max(0, since + offlineMs - Date.now()))
     return () => clearTimeout(timer)
-  }, [since])
+  }, [since, offlineMs])
 
   const readOnly = effectiveReadOnly({
     propReadOnly: opts.readOnly,
@@ -78,11 +80,12 @@ export function useCollabSession(
   })
   const status = deriveSyncStatus({
     connected: state.connected,
-    disconnectedForMs: since !== null && offlineSince === since ? OFFLINE_AFTER_MS : 0,
+    disconnectedForMs: since !== null && offlineSince === since ? offlineMs : 0,
     unsynced: state.unsynced,
     readOnly,
     terminal: state.terminal,
     everSynced: state.everSynced,
+    offlineAfterMs: offlineMs,
   })
   // 본문 자리 — 첫 동기화 전 빈 문서(입력 유도 placeholder)를 보이지 않고, 첫 연결이 안 되면 안내로 바꾼다.
   // 'ready' 면 본문을 보여도 된다. 종단(삭제·권한 없음·로그인 상실·스키마 판 불일치)은 본문 위 자기 안내를 쓴다.

@@ -6,7 +6,11 @@ import {
   effectiveReadOnly,
   isEditRole,
   isTerminalStatus,
+  OFFLINE_AFTER_MS,
+  OFFLINE_AFTER_STORAGE_KEY,
+  offlineAfterMs,
   parseRoleMessage,
+  resolveOfflineAfterMs,
   type SyncStatus,
 } from './collabStatus'
 
@@ -26,6 +30,11 @@ describe('deriveSyncStatus', () => {
     expect(deriveSyncStatus({ ...base, connected: false, disconnectedForMs: 5000 })).toBe('offline'))
   it('offline after 5s without local edits', () =>
     expect(deriveSyncStatus({ ...base, connected: false, disconnectedForMs: 6000 })).toBe('offline'))
+  // 호출하는 쪽이 넘긴 기준(offlineAfterMs)으로 판정한다 — E2E 가 줄인 기준이 이 경로로만 들어온다.
+  it('넘긴 오프라인 기준으로 판정한다', () => {
+    expect(deriveSyncStatus({ ...base, connected: false, disconnectedForMs: 1499, offlineAfterMs: 1500 })).toBe('reconnecting')
+    expect(deriveSyncStatus({ ...base, connected: false, disconnectedForMs: 1500, offlineAfterMs: 1500 })).toBe('offline')
+  })
   it('unsent when disconnected with local edits', () =>
     expect(deriveSyncStatus({ ...base, connected: false, disconnectedForMs: 1000, unsynced: true })).toBe('unsent'))
   it('unsent stays unsent long after the drop', () =>
@@ -139,5 +148,23 @@ describe('isTerminalStatus', () => {
   it('is true only for states that never reconnect', () => {
     expect(['forbidden', 'deleted', 'signed-out', 'outdated'].every((s) => isTerminalStatus(s as SyncStatus))).toBe(true)
     expect(['connecting', 'live', 'reconnecting', 'offline', 'unsent', 'readonly'].some((s) => isTerminalStatus(s as SyncStatus))).toBe(false)
+  })
+})
+
+// 오프라인 기준(WP-2429) — 운영 값 5000 은 그대로이고, E2E 빌드에서만 localStorage 로 줄일 수 있다.
+describe('offlineAfterMs', () => {
+  it('E2E 픽스처가 쓰는 저장 키 값', () => expect(OFFLINE_AFTER_STORAGE_KEY).toBe('e2e:offlineAfterMs'))
+  it('운영 기본값은 5000ms', () => expect(OFFLINE_AFTER_MS).toBe(5000))
+  it('E2E 가 아니면 저장값이 있어도 무시하고 5000', () => {
+    expect(resolveOfflineAfterMs('1500', false)).toBe(5000)
+    expect(offlineAfterMs()).toBe(5000)
+  })
+  it('E2E 빌드는 양의 정수 저장값을 따른다', () => expect(resolveOfflineAfterMs('1500', true)).toBe(1500))
+  it('E2E 빌드라도 값이 없거나 잘못되면 5000', () => {
+    expect(resolveOfflineAfterMs(null, true)).toBe(5000)
+    expect(resolveOfflineAfterMs('abc', true)).toBe(5000)
+    expect(resolveOfflineAfterMs('0', true)).toBe(5000)
+    expect(resolveOfflineAfterMs('-3', true)).toBe(5000)
+    expect(resolveOfflineAfterMs('1.5', true)).toBe(5000)
   })
 })

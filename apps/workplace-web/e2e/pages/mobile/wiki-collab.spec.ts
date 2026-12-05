@@ -7,6 +7,7 @@ import {
   controlCollabSocket,
   readCollabMarkdown,
   setCollabSchemaVersion,
+  shortenOfflineThreshold,
   typeAtEnd,
 } from '../../fixtures/collab'
 import { mockGatedEvents } from '../../fixtures/gatedEvents'
@@ -32,7 +33,7 @@ async function expectNoDeleteInPageMenu(page: Page) {
 }
 
 test.describe('모바일 노트 동시 편집', { tag: '@platform' }, () => {
-  test('정상 연결은 점 하나 칩이고, 다른 사람 입력이 실시간으로 들어온다', async ({
+  test('정상 연결에서 다른 사람 입력이 실시간으로 들어온다', async ({
     authenticatedPage: a,
     newAuthedPage,
     collabNs,
@@ -43,11 +44,8 @@ test.describe('모바일 노트 동시 편집', { tag: '@platform' }, () => {
     await mockWikiPageEditor(b, { ...opts, seed: false })
     await openWikiEditors(SPACE_ID, 21, [a, b])
 
-    const chip = a.getByTestId('wiki-sync-status')
-    await expect(chip).toHaveAttribute('data-status', 'live')
-    // 보이는 글자 없이 점만(스크린리더용 문구는 sr-only).
-    await expect(chip).toHaveText('실시간 동기화 중')
-    await expect(chip.getByText('실시간 동기화 중')).toHaveClass(/sr-only/)
+    // 점 하나 칩의 모양은 WikiPageHeader.mobile.test.tsx 가 지킨다 — 여기선 연결됐는지만.
+    await expect(a.getByTestId('wiki-sync-status')).toHaveAttribute('data-status', 'live')
     await expect(a.locator('.ProseMirror')).toHaveText('첫 문단')
 
     await typeAtEnd(b, '첫 문단', ' 모바일 B')
@@ -62,6 +60,7 @@ test.describe('모바일 노트 동시 편집', { tag: '@platform' }, () => {
     await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: 24, title: '노트', body: '서버 본문' })
     const socket = await controlCollabSocket(a)
     await socket.drop()
+    await shortenOfflineThreshold(a, 1500)
     await a.goto(pagePath(24))
     await expect(a.getByTestId('wiki-sync-unreachable')).toBeVisible()
     await expect(a.getByTestId('wiki-body-skeleton')).toHaveCount(0)
@@ -72,13 +71,6 @@ test.describe('모바일 노트 동시 편집', { tag: '@platform' }, () => {
     socket.restore()
     await expect(a.locator('.ProseMirror')).toHaveText('서버 본문', { timeout: 30_000 })
     await expect(a.getByTestId('wiki-sync-unreachable')).toHaveCount(0)
-  })
-
-  test('보기 권한은 읽기 전용 칩이고 본문을 고칠 수 없다', async ({ authenticatedPage: a }) => {
-    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: 22, title: '노트', body: '본문', role: 'VIEWER' })
-    await openWikiEditor(a, { spaceId: SPACE_ID, pageId: 22, readOnly: true })
-    await expect(a.getByTestId('wiki-sync-status')).toHaveText('읽기 전용')
-    await expectNoHorizontalOverflow(a)
   })
 
   test('편집 중 서버가 보기 권한으로 낮추면 잠기고, 접근이 사라지면 안내를 보인다', async ({
@@ -95,7 +87,10 @@ test.describe('모바일 노트 동시 편집', { tag: '@platform' }, () => {
 
     await changeCollabRole(collabNs, 23, 'VIEWER')
     await expect(chip).toHaveAttribute('data-status', 'readonly')
+    await expect(chip).toHaveText('읽기 전용')
     await expect(editor).toHaveAttribute('contenteditable', 'false')
+    // 읽기 전용 칩이 붙어도 헤더가 화면 폭을 넘지 않는다.
+    await expectNoHorizontalOverflow(a)
 
     await changeCollabRole(collabNs, 23, 'NONE')
     await expect(a.getByTestId('wiki-forbidden-notice')).toContainText('삭제되었거나 접근 권한이 없습니다')
@@ -185,27 +180,6 @@ test.describe('모바일 노트 동시 편집', { tag: '@platform' }, () => {
     await Promise.all([a.waitForEvent('load'), chip.tap()])
     await expect(chip).toHaveAttribute('data-status', 'live')
     await expect(a.locator('.ProseMirror')).toHaveText('서버 본문')
-  })
-
-  // WP-289 — 모바일에서도 편집 중 도착한 AI 본문 병합이 내 입력을 지우지 않는다(데스크톱 시나리오는 pages/wiki/wiki-collab.spec.ts).
-  test('편집 중 AI 가 다른 문단을 고친 병합이 도착해도 내 입력과 AI 수정이 함께 남는다', async ({
-    authenticatedPage: a,
-    collabNs,
-  }) => {
-    const body = '첫 문단\n\n둘째 문단'
-    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: 25, title: '회의록', body })
-    await openWikiEditor(a, { spaceId: SPACE_ID, pageId: 25 })
-    await expect(a.getByTestId('wiki-sync-status')).toHaveAttribute('data-status', 'live')
-    await typeAtEnd(a, '둘째 문단', ' 내입력')
-    await expect.poll(() => readCollabMarkdown(collabNs, 25)).toBe('첫 문단\n\n둘째 문단 내입력')
-    await applyCollabMarkdown(collabNs, 25, { baseBody: body, body: '첫 문단 AI수정\n\n둘째 문단' })
-    await expect.poll(() => readCollabMarkdown(collabNs, 25)).toBe('첫 문단 AI수정\n\n둘째 문단 내입력')
-    // 서버 ✦ 표식(약 3초)이 사라진 뒤 본문을 본다 — 위젯 글자가 섞이지 않게.
-    await expect(a.getByTestId('wiki-ai-marker')).toHaveCount(0, { timeout: 8000 })
-    await expect(a.locator('.ProseMirror p')).toHaveText(['첫 문단 AI수정', '둘째 문단 내입력'])
-    // 내 커서는 그대로 — 이어 치면 내 문단 끝에 들어간다.
-    await a.keyboard.type('!')
-    await expect.poll(() => readCollabMarkdown(collabNs, 25)).toBe('첫 문단 AI수정\n\n둘째 문단 내입력!')
   })
 
   // WP-291 — 서버 표식은 약 3초만 보이므로 표식이 있는 동안 폭부터 재고 캡처한다.

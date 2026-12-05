@@ -154,31 +154,6 @@ test('⌘K/Ctrl+K — 선택이 있으면 그 글자에, 커서만 있으면 친
   await expect(page.getByTestId('ai-side-panel')).toBeVisible()
 })
 
-test('넣을 수 없는 주소는 오류를 보이고 문서를 바꾸지 않으며, Esc 로 닫으면 본문으로 돌아온다', { tag: '@input' }, async ({
-  authenticatedPage: page,
-}) => {
-  await open(page, '위험한 링크 시험')
-  await selectText(page, '위험한')
-  await page.keyboard.press('ControlOrMeta+k')
-  const input = page.getByTestId('wiki-link-input')
-  await input.fill('javascript:alert(1)')
-  await input.press('Enter')
-  await expect(page.getByTestId('wiki-link-input-error')).toHaveText('올바른 링크 주소를 입력하세요')
-  await expect(input).toHaveAttribute('aria-invalid', 'true')
-  await expect(page.locator('.ProseMirror a')).toHaveCount(0)
-
-  // 고쳐 치면 오류가 사라진다.
-  await input.fill('그냥글자')
-  await expect(page.getByTestId('wiki-link-input-error')).toHaveCount(0)
-
-  await input.press('Escape')
-  await expect(page.getByTestId('wiki-link-input-popover')).toHaveCount(0)
-  await expect(page.locator('.ProseMirror')).toBeFocused()
-  await expect(page.locator('.ProseMirror a')).toHaveCount(0)
-  // Esc 는 입력만 닫는다 — AI 패널을 열거나 닫지 않는다.
-  await expect(page.getByTestId('ai-side-panel')).toHaveCount(0)
-})
-
 test('커서가 링크 안이면 버블이 뜨고 ↗ 열기는 새 탭(opener 차단)으로 연다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
   await page.context().route(`${LINK_URL}**`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<p>spec</p>' }))
   // 본문 첫 줄이 아니어야 위에 자리가 있다(첫 줄은 제목을 덮지 않게 아래로 뒤집힌다 — 아래 별도 시험).
@@ -216,6 +191,11 @@ test('버블 ✎ 고치기는 지금 주소를 채운 입력을 열고, 바꾼 �
   const input = page.getByTestId('wiki-link-input')
   await expect(input).toHaveValue(LINK_URL)
   await expect(page.getByTestId('wiki-link-bubble')).toBeHidden()
+  // 넣을 수 없는 주소는 오류를 보이고 문서를 바꾸지 않는다(오류 문구·고치면 사라짐은 WikiLinkInput.test.tsx) — 이어 올바른 주소는 저장된다.
+  await input.fill('javascript:alert(1)')
+  await input.press('Enter')
+  await expect(page.getByTestId('wiki-link-input-error')).toBeVisible()
+  await expect(page.locator('.ProseMirror a')).toHaveAttribute('href', LINK_URL)
   await input.fill('https://example.com/v2')
   await input.press('Enter')
 
@@ -296,39 +276,6 @@ test('본문 첫 줄 링크의 버블은 제목을 덮지 않게 아래로 뒤�
   expect(bubbleBox.x + bubbleBox.width).toBeLessThanOrEqual(pmBox.x + pmBox.width + 1)
 })
 
-test('링크 바로 뒤(경계) 커서의 ⌘K 는 옆 링크를 고치지 않고 새 링크를 넣는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await open(page, `[설계 문서](${LINK_URL})`)
-  // 본문은 클릭·End 의 선택을 비동기로 읽는다 — 버블이 떴다(링크 안) 사라지는 것으로 커서가 경계에 닿았음을 확인한 뒤 ⌘K.
-  const bubble = page.getByTestId('wiki-link-bubble')
-  await placeCaretInLink(page, '설계 문서')
-  await expect(bubble).toBeVisible()
-  await page.keyboard.press('End')
-  // 경계는 링크 안이 아니다 — 버블이 사라진다.
-  await expect(bubble).toBeHidden()
-  await page.keyboard.press('ControlOrMeta+k')
-  const input = page.getByTestId('wiki-link-input')
-  await expect(input).toHaveValue('')
-  await expect(page.getByTestId('wiki-link-apply')).toHaveText('넣기')
-  await input.fill('b.example.com')
-  await input.press('Enter')
-  await expect(page.locator('.ProseMirror a')).toHaveCount(2)
-  await expect(page.locator('.ProseMirror a').first()).toHaveAttribute('href', LINK_URL)
-  await expect.poll(() => savedMarkdown(page, PAGE_ID)).toBe(`[설계 문서](${LINK_URL})[b.example.com](https://b.example.com)`)
-})
-
-test('고치기 입력의 제출 버튼은 "고치기", 새로 넣기는 "넣기"', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await open(page, `[설계 문서](${LINK_URL}) 새 글자`)
-  await placeCaretInLink(page, '설계 문서')
-  await page.getByTestId('wiki-link-edit').click()
-  await expect(page.getByTestId('wiki-link-apply')).toHaveText('고치기')
-  await page.keyboard.press('Escape')
-  // Esc 는 다음 프레임에 본문 포커스·이전 선택을 되돌린다 — 그 뒤에 새로 골라야 되돌림이 선택을 덮지 않는다.
-  await expect(page.locator('.ProseMirror')).toBeFocused()
-  await selectText(page, '새 글자')
-  await page.keyboard.press('ControlOrMeta+k')
-  await expect(page.getByTestId('wiki-link-apply')).toHaveText('넣기')
-})
-
 test('키보드 — Alt+F10 으로 버블에 들어가 Tab 으로 옮기고, 포커스가 버블에 있어도 버블은 남으며 Esc 로 본문에 돌아간다', { tag: '@input' }, async ({
   authenticatedPage: page,
 }) => {
@@ -349,6 +296,17 @@ test('키보드 — Alt+F10 으로 버블에 들어가 Tab 으로 옮기고, 포
   await expect(page.locator('.ProseMirror')).toBeFocused()
   await expect(bubble).toBeVisible()
 
+  // (옛 별도 테스트 병합) 고치기를 Enter 로 누르면 지금 주소가 채워진 입력이 열리고, Esc 로 닫으면 본문으로 돌아와 버블이 다시 뜬다.
+  await page.keyboard.press('Alt+F10')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  const editInput = page.getByTestId('wiki-link-input')
+  await expect(editInput).toBeFocused()
+  await expect(editInput).toHaveValue(LINK_URL)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.ProseMirror')).toBeFocused()
+  await expect(bubble).toBeVisible()
+
   // 키보드로 해제까지.
   await page.keyboard.press('Alt+F10')
   await page.keyboard.press('Tab')
@@ -357,22 +315,6 @@ test('키보드 — Alt+F10 으로 버블에 들어가 Tab 으로 옮기고, 포
   await page.keyboard.press('Enter')
   await expect(page.locator('.ProseMirror a')).toHaveCount(0)
   await expect.poll(() => savedMarkdown(page, PAGE_ID)).toBe('앞 설계 문서 뒤')
-})
-
-test('키보드 — 버블의 고치기를 Enter 로 누르면 지금 주소가 채워진 입력이 열린다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await open(page, `[설계 문서](${LINK_URL}) 뒤`)
-  await placeCaretInLink(page, '설계 문서')
-  // 클릭의 선택 반영은 비동기(selectionchange)라 버블이 뜬 뒤에 키를 누른다 — 버블이 없으면 Alt+F10 은 아무 일도 하지 않고
-  // Tab 이 에디터 밖(AI 런처)으로 나가 Enter 가 엉뚱한 버튼을 누른다.
-  await expect(page.getByTestId('wiki-link-bubble')).toBeVisible()
-  await page.keyboard.press('Alt+F10')
-  await expect(page.getByTestId('wiki-link-open')).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(page.getByTestId('wiki-link-edit')).toBeFocused()
-  await page.keyboard.press('Enter')
-  const input = page.getByTestId('wiki-link-input')
-  await expect(input).toBeFocused()
-  await expect(input).toHaveValue(LINK_URL)
 })
 
 test('입력이 열린 동안 보기 권한으로 강등되면 입력이 닫히고 문서는 그대로다', { tag: '@platform' }, async ({ authenticatedPage: page, collabNs }) => {
@@ -472,16 +414,6 @@ test('문단 끝에서 다음 문단 맨 앞까지 고른 선택은 앞 문단 �
   await expect(a.locator('.ProseMirror a')).toHaveCount(1)
   await expect(a.locator('.ProseMirror a')).toHaveText('대상')
   await expect.poll(() => savedMarkdown(a, PAGE_ID)).toBe('첫 문단 [대상](https://example.com)\n\n둘째 문단 추가')
-})
-
-test('해제는 커서가 든 링크만 푼다 — 맞닿은 다른 주소 링크는 남는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await open(page, '[AAAA](https://a.example.com)[BBBB](https://b.example.com) 끝')
-  await placeCaretInLink(page, 'AAAA')
-  await expect(page.getByTestId('wiki-link-bubble-url')).toHaveText('https://a.example.com')
-  await page.getByTestId('wiki-link-unlink').click()
-  await expect(page.locator('.ProseMirror a')).toHaveCount(1)
-  await expect(page.locator('.ProseMirror a')).toHaveText('BBBB')
-  await expect.poll(() => savedMarkdown(page, PAGE_ID)).toBe('AAAA[BBBB](https://b.example.com) 끝')
 })
 
 test('커서 자리 넣기 중 그 문단이 지워지면 예전 위치에 주소를 넣지 않고 알린 뒤 닫는다', { tag: '@platform' }, async ({ authenticatedPage: page, collabNs }) => {

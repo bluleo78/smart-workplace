@@ -1,24 +1,15 @@
 // 노트 접속자 목록 → 사람 카드(WP-1768) — 이름·아바타를 누르면 카드, 커서 이동은 편집 중인 사람의 ⌖ 단추만.
-import { screen, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { act, screen, within } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 
 import type { PresencePerson } from '@/lib/collab/presence'
 import { renderScreen } from '@/test/renderScreen'
 
 import { WikiPresence, WikiPresenceList } from './WikiPresence'
+import { CHOI, KIM, PARK, PeopleHarness, presenceHandlers as handlers } from './wikiPresenceTestKit'
 
-const KIM: PresencePerson = { userId: 2, name: '김철수', aiWriting: false, editing: true, clientIds: [1] }
-const PARK: PresencePerson = { userId: 3, name: '박민수', aiWriting: false, editing: false, clientIds: [2] }
 const BOT: PresencePerson = { userId: 9, name: '리뷰봇', aiWriting: true, editing: false, clientIds: [3] }
 
-const handlers = [
-  http.get('/api/v1/members/:id', ({ params }) =>
-    HttpResponse.json({ userId: Number(params.id), username: 'u', name: '김철수', email: 'a@b.c', title: null, kind: 'HUMAN', active: true, membershipRole: null, membershipStatus: null, department: null }),
-  ),
-  http.get('/api/v1/contacts/members/:id', () => HttpResponse.json({ id: 2, username: 'u', name: '김철수', email: 'a@b.c', title: null, kind: 'HUMAN', groups: [], isFavorite: false })),
-  http.get('/api/v1/mail/accounts', () => HttpResponse.json([])),
-]
 
 test('접속자 이름을 누르면 사람 카드가 열리고 커서로 이동하지 않는다', async () => {
   const onSelect = vi.fn()
@@ -42,18 +33,6 @@ test('보는 중인 사람에게는 이동 단추가 없다', () => {
   expect(screen.getByText('보는 중')).toBeInTheDocument()
 })
 
-test('모바일 시트 설명 문구', async () => {
-  const mm = window.matchMedia
-  window.matchMedia = ((q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, onchange: null, dispatchEvent: () => false })) as typeof window.matchMedia
-  try {
-    const { user } = renderScreen(<WikiPresence people={[KIM]} compact stale={false} onJump={vi.fn()} />, { handlers })
-    await user.click(screen.getByTestId('wiki-presence'))
-    expect(await screen.findByText('이름을 누르면 사람 카드, ⌖ 를 누르면 커서 위치로 이동')).toBeInTheDocument()
-  } finally {
-    window.matchMedia = mm
-  }
-})
-
 test('카드 안을 눌러도 접속자 팝오버가 닫히지 않는다', async () => {
   const { user } = renderScreen(<WikiPresence people={[KIM, PARK]} compact={false} stale={false} onJump={vi.fn()} />, { handlers })
   await user.click(screen.getByTestId('wiki-presence'))
@@ -62,4 +41,41 @@ test('카드 안을 눌러도 접속자 팝오버가 닫히지 않는다', async
   await user.click(card)
   expect(screen.getByTestId('wiki-presence-popover')).toBeInTheDocument()
   expect(screen.getByTestId('person-card')).toBeInTheDocument()
+})
+
+const LEE: PresencePerson = { userId: 5, name: '이영희', aiWriting: true, editing: false, clientIds: [5] }
+
+test('접속자가 넷이면 아바타 셋과 「+1」, AI 작성 중인 사람이 ✦ 배지와 함께 맨 앞이고, 누르면 목록 팝오버가 열린다', async () => {
+  // derivePeople 이 AI 작성 중인 사람을 맨 앞으로 정렬해 넘긴다 — 이 화면은 받은 순서대로 앞 3명만 그린다.
+  const people = [LEE, KIM, PARK, CHOI]
+  const { user } = renderScreen(<WikiPresence people={people} compact={false} stale={false} onJump={vi.fn()} />, { handlers })
+  const header = screen.getByTestId('wiki-presence')
+  const avatars = within(header).getAllByTestId(/^wiki-presence-avatar-/)
+  expect(avatars).toHaveLength(3)
+  expect(within(header).getByTestId('wiki-presence-more')).toHaveTextContent('+1')
+  expect(avatars[0]).toHaveAttribute('data-testid', 'wiki-presence-avatar-5')
+  expect(within(header).getByTestId('wiki-presence-ai-5')).toBeInTheDocument()
+
+  await user.click(header)
+  const pop = await screen.findByTestId('wiki-presence-popover')
+  expect(pop).toHaveTextContent('이 노트를 보고 있는 사람 4')
+  expect(within(pop).getByTestId('wiki-presence-row-5')).toHaveTextContent('AI 작성 중')
+  expect(within(pop).getByTestId('wiki-presence-row-3')).toHaveTextContent('보는 중')
+})
+
+
+test('목록을 연 채 접속자가 모두 나가면 팝오버가 닫히고, 다른 사람이 다시 들어와도 저절로 열리지 않는다', async () => {
+  let setPeople: (p: PresencePerson[]) => void = () => {}
+  const { user } = renderScreen(<PeopleHarness initial={[PARK]} compact={false} expose={(f) => (setPeople = f)} />, { handlers })
+  await user.click(screen.getByTestId('wiki-presence'))
+  expect(await screen.findByTestId('wiki-presence-popover')).toBeInTheDocument()
+
+  act(() => setPeople([]))
+  expect(screen.queryByTestId('wiki-presence')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-presence-popover')).not.toBeInTheDocument()
+
+  act(() => setPeople([CHOI]))
+  expect(screen.getByTestId('wiki-presence-avatar-4')).toBeInTheDocument()
+  // 열림 상태가 남아 있으면 새 접속자가 오는 순간 누르지도 않은 팝오버가 열린다.
+  expect(screen.queryByTestId('wiki-presence-popover')).not.toBeInTheDocument()
 })

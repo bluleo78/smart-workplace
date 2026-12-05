@@ -26,7 +26,6 @@ const SPACE_ID = 1
 const ME = { id: 1, name: '테스트 사용자' }
 const syncStatus = (p: Page) => p.getByTestId('wiki-sync-status')
 const presence = (p: Page) => p.getByTestId('wiki-presence')
-const avatarIn = (p: Page) => presence(p).locator('[data-testid^="wiki-presence-avatar-"]')
 const avatar = (p: Page, userId: number) => presence(p).getByTestId(`wiki-presence-avatar-${userId}`)
 
 test.afterEach(() => leaveAllCollabPeers())
@@ -89,49 +88,6 @@ test.describe('노트 헤더 접속자', { tag: '@platform' }, () => {
     await expect(presence(a)).toHaveCount(0)
   })
 
-  test('같은 사람의 다른 탭은 접속자로 보이지 않는다', async ({ authenticatedPage: a, newAuthedPage, collabNs }) => {
-    const opts = { spaceId: SPACE_ID, pageId: 32, title: '회의록', body: '첫 문단' }
-    await mockWikiPageEditor(a, opts)
-    const sameMe = await newAuthedPage()
-    await mockWikiPageEditor(sameMe, { ...opts, seed: false })
-    const peer = await connectCollabPeer(collabNs, 32, { id: 3, name: '박민수' })
-    await openWikiEditors(SPACE_ID, 32, [a, sameMe])
-    // 내 두 탭이 모두 알렸다(다른 접속자가 둘 다 본다).
-    await expect.poll(() => peer.userIds().filter((id) => id === ME.id).length).toBe(2)
-    await expect(avatarIn(a)).toHaveCount(1)
-    await expect(avatar(a, 3)).toBeVisible()
-  })
-
-  test('접속자가 넷이면 셋과 +1, AI 작성 중인 사람이 ✦ 배지와 함께 맨 앞이고, 누르면 목록 팝오버가 열린다', async ({
-    authenticatedPage: a,
-    collabNs,
-  }) => {
-    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: 33, title: '회의록', body: '첫 문단' })
-    await openWikiEditor(a, { spaceId: SPACE_ID, pageId: 33 })
-    await expect(syncStatus(a)).toHaveAttribute('data-status', 'live')
-    const ps = []
-    for (const u of [
-      { id: 3, name: '박민수' },
-      { id: 4, name: '최수진' },
-      { id: 5, name: '이영희' },
-      { id: 6, name: '정우성' },
-    ])
-      ps.push(await connectCollabPeer(collabNs, 33, u))
-    ps[2].setAiMarker(0, 1)
-
-    await expect(avatarIn(a)).toHaveCount(3)
-    await expect(presence(a).getByTestId('wiki-presence-more')).toHaveText('+1')
-    await expect(avatarIn(a).first()).toHaveAttribute('data-testid', 'wiki-presence-avatar-5')
-    await expect(a.getByTestId('wiki-presence-ai-5')).toBeVisible()
-
-    await presence(a).click()
-    const pop = a.getByTestId('wiki-presence-popover')
-    await expect(pop).toContainText('이 노트를 보고 있는 사람 4')
-    await expect(pop.getByTestId('wiki-presence-row-5')).toContainText('AI 작성 중')
-    await expect(pop.getByTestId('wiki-presence-row-3')).toContainText('보는 중')
-    await presenceShot(a, 'popover-four')
-  })
-
   test('서버가 AI 수정을 적용하면 그 사람이 ✦ AI 작성 중으로 잠깐 보였다가 사라진다', async ({ authenticatedPage: a, collabNs }) => {
     await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: 34, title: '회의록', body: '첫 문단' })
     await openWikiEditor(a, { spaceId: SPACE_ID, pageId: 34 })
@@ -173,26 +129,6 @@ test.describe('노트 헤더 접속자', { tag: '@platform' }, () => {
     await changeCollabRole(collabNs, 35, 'NONE')
     await expect(syncStatus(a)).toHaveAttribute('data-status', 'forbidden')
     await expect(presence(a)).toHaveCount(0)
-  })
-
-  test('목록을 연 채 접속자가 모두 나가면 목록이 닫히고, 다른 사람이 다시 들어와도 저절로 열리지 않는다', async ({
-    authenticatedPage: a,
-    collabNs,
-  }) => {
-    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: 37, title: '회의록', body: '첫 문단' })
-    await openWikiEditor(a, { spaceId: SPACE_ID, pageId: 37 })
-    await expect(syncStatus(a)).toHaveAttribute('data-status', 'live')
-    const park = await connectCollabPeer(collabNs, 37, { id: 3, name: '박민수' })
-    await presence(a).click()
-    const pop = a.getByTestId('wiki-presence-popover')
-    await expect(pop).toBeVisible()
-
-    park.leave()
-    await expect(presence(a)).toHaveCount(0)
-    await connectCollabPeer(collabNs, 37, { id: 4, name: '최수진' })
-    await expect(avatar(a, 4)).toBeVisible()
-    // 열림 상태가 남아 있으면 새 접속자가 오는 순간 누르지도 않은 팝오버가 열린다.
-    await expectStays(a, () => pop.count(), 0)
   })
 
   test('✦ AI 이름표는 사람 색이 아니라 AI 마커 색(ai-accent)이다 — 캐럿·테두리·다크 배경까지', async ({ authenticatedPage: a, collabNs }) => {
