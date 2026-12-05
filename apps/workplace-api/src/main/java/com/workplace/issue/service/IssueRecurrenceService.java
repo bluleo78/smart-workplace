@@ -118,6 +118,7 @@ public class IssueRecurrenceService {
   static final String NO_AGENT_KEY = "AI 키가 연결되지 않은 AI 에게는 맡길 수 없습니다";
   static final String NOT_PROJECT_MEMBER = "이 프로젝트 구성원인 AI 에게만 맡길 수 있습니다";
   static final String OTHERS_ASSISTANT = "다른 사람의 개인 비서 일정은 그 주인만 바꿀 수 있습니다";
+  static final String TOMBSTONE_RUN_IN_FLIGHT = "지운 일정의 마지막 실행이 아직 끝나지 않았습니다 — 끝난 뒤 다시 저장해 주세요";
   static final String ISSUE_CLOSED = "완료·취소된 작업에는 반복을 둘 수 없습니다";
 
   /** 실패 회차 글의 머리. */
@@ -315,6 +316,9 @@ public class IssueRecurrenceService {
       throw new InvalidIssueRecurrenceException("다음 회차를 정할 수 없는 반복 규칙입니다");
     }
 
+    // WP-2389: 묘비(지운 반복의 마지막 실행이 아직 도는 중)가 있는 동안은 다시 저장하지 못하게 한다 — 되살리면 앞 회차의 결과 대기·이어 처리 표시가
+    // 새 반복에 섞여 결과가 버려지거나 새로 맡긴 사람이 앞 회차의 질문에 답하고, 한 반복에 실행은 하나라는 규칙이 깨진다.
+    if (old != null && old.deleted()) throw conflict(TOMBSTONE_RUN_IN_FLIGHT);
     boolean agentChanged = old != null && old.agentUserId() != agentId;
     List<Long> assigneeIds = assigneeRepository.findUserIdsByIssue(issue.id());
     // WP-1119: 이 반복이 넣은 담당인지(이번에 넣거나 같은 AI 의 앞 기록) — 비서가 바뀌면 이 반복이 넣은 예전 비서만 뺀다.

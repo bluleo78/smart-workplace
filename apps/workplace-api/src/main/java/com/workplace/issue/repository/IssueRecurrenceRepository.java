@@ -134,6 +134,14 @@ public class IssueRecurrenceRepository {
         .set(ISSUE_RECURRENCE.ENABLED, true)
         .set(ISSUE_RECURRENCE.NEXT_RUN_AT, next)
         .set(ISSUE_RECURRENCE.CONSECUTIVE_FAILURES, 0)
+        // WP-2389: 묘비를 새 반복으로 되살릴 때 맡긴 사람(created_by)이 지운 사람으로 남지 않게, 묘비였으면 새로 만든 사람(excluded)으로 쓰고
+        // 아니면 기존 값을 유지한다(서비스 save 는 묘비가 있는 동안 거절하므로 이 분기는 경합 대비다). 같은 SET 안에서 DELETED 는 갱신 전 값으로
+        // 평가되므로 아래 DELETED=false 설정과 충돌하지 않는다.
+        .set(
+            ISSUE_RECURRENCE.CREATED_BY,
+            DSL.case_()
+                .when(ISSUE_RECURRENCE.DELETED.isTrue(), DSL.excluded(ISSUE_RECURRENCE.CREATED_BY))
+                .else_(ISSUE_RECURRENCE.CREATED_BY))
         // 묘비(실행 중에 지운 반복)를 다시 저장하면 새 반복으로 되살린다.
         .set(ISSUE_RECURRENCE.DELETED, false)
         .set(ISSUE_RECURRENCE.ASSISTANT_ENROLLED, assistantEnrolled)
