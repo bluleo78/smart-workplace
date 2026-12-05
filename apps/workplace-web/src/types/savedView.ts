@@ -15,9 +15,10 @@ export interface SavedViewResponse {
 
 export interface PinnedSavedViewResponse {
   id: number;
-  projectId: number;
-  projectKey: string;
-  projectName: string;
+  // 「모든 이슈」 뷰(WP-2318)는 프로젝트에 속하지 않아 셋 다 null.
+  projectId: number | null;
+  projectKey: string | null;
+  projectName: string | null;
   name: string;
   query: string;
   createdAt: string;

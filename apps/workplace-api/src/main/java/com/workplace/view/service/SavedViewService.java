@@ -14,6 +14,7 @@ import com.workplace.view.exception.SavedViewNameDuplicatedException;
 import com.workplace.view.exception.SavedViewNotFoundException;
 import com.workplace.view.repository.SavedViewRepository;
 import java.util.List;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -45,14 +46,14 @@ public class SavedViewService {
     var project = accessGuard.assertMember(projectKey, callerId);
     String name = req.name().trim();
     String visibility = normalizeVisibility(req.visibility());
-    try {
-      var row = repository.insert(project.id(), callerId, name, req.query(), visibility);
-      changeNotifier.savedView(
-          OP_CREATED, project, row.id(), callerId, callerId, "SHARED".equals(visibility));
-      return toResponse(row, callerId);
-    } catch (DuplicateKeyException e) {
-      throw new SavedViewNameDuplicatedException(name);
-    }
+    return guardDuplicate(
+        name,
+        () -> {
+          var row = repository.insert(project.id(), callerId, name, req.query(), visibility);
+          changeNotifier.savedView(
+              OP_CREATED, project, row.id(), callerId, callerId, "SHARED".equals(visibility));
+          return toResponse(row, callerId);
+        });
   }
 
   /** 수정 — owner 본인만. 타인의 PRIVATE 뷰는 존재 은닉(404), 타인의 SHARED 뷰는 권한 거부(403). */
@@ -65,20 +66,21 @@ public class SavedViewService {
       throw new SavedViewAccessDeniedException("본인의 뷰만 수정할 수 있습니다");
     }
     String name = req.name().trim();
-    try {
-      String visibility = normalizeVisibility(req.visibility());
-      repository.update(viewId, name, req.query(), visibility);
-      // 공유→비공개로 바뀌면 프로젝트 멤버 화면에서도 사라져야 하므로 전/후 어느 쪽이든 SHARED 면 프로젝트에 알린다.
-      changeNotifier.savedView(
-          OP_UPDATED,
-          project,
-          viewId,
-          callerId,
-          row.ownerId(),
-          "SHARED".equals(row.visibility()) || "SHARED".equals(visibility));
-    } catch (DuplicateKeyException e) {
-      throw new SavedViewNameDuplicatedException(name);
-    }
+    guardDuplicate(
+        name,
+        () -> {
+          String visibility = normalizeVisibility(req.visibility());
+          repository.update(viewId, name, req.query(), visibility);
+          // 공유→비공개로 바뀌면 프로젝트 멤버 화면에서도 사라져야 하므로 전/후 어느 쪽이든 SHARED 면 프로젝트에 알린다.
+          changeNotifier.savedView(
+              OP_UPDATED,
+              project,
+              viewId,
+              callerId,
+              row.ownerId(),
+              "SHARED".equals(row.visibility()) || "SHARED".equals(visibility));
+          return null;
+        });
     // 수정 중에 다른 요청이 지웠으면 다시 읽기가 비어 있다 — 500 대신 처음 찾을 때와 같은 404(WP-755).
     return toResponse(reload(viewId), callerId);
   }
@@ -143,19 +145,29 @@ public class SavedViewService {
   /** 뷰 단건 로드 + 프로젝트 스코프 검증(다른 프로젝트면 404). */
   private SavedViewRow loadInProject(Long viewId, Long projectId) {
     var row = repository.findById(viewId).orElseThrow(() -> new SavedViewNotFoundException(viewId));
-    if (!row.projectId().equals(projectId)) {
+    // 모든 이슈 뷰(projectId null, WP-2318)는 프로젝트 경로에서 보이지 않는다 — null-safe 비교로 NPE 대신 404.
+    if (!projectId.equals(row.projectId())) {
       throw new SavedViewNotFoundException(viewId);
     }
     return row;
   }
 
+  /** 저장 본문을 실행하되 같은 소유자 안 이름 중복(UNIQUE 위반)은 409 예외로 바꾼다 — 프로젝트·모든 이슈 뷰 서비스가 함께 쓴다. */
+  static <T> T guardDuplicate(String name, Supplier<T> body) {
+    try {
+      return body.get();
+    } catch (DuplicateKeyException e) {
+      throw new SavedViewNameDuplicatedException(name);
+    }
+  }
+
   /** visibility 정규화 — SHARED 외 모든 값은 PRIVATE. */
-  private static String normalizeVisibility(String v) {
+  static String normalizeVisibility(String v) {
     return "SHARED".equals(v) ? "SHARED" : "PRIVATE";
   }
 
   /** SavedViewRow → 응답. mine = 호출자가 owner 인지. */
-  private static SavedViewResponse toResponse(SavedViewRow r, Long callerId) {
+  static SavedViewResponse toResponse(SavedViewRow r, Long callerId) {
     return new SavedViewResponse(
         r.id(),
         r.name(),

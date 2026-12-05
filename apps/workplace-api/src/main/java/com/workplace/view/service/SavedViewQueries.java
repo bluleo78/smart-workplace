@@ -3,6 +3,7 @@ package com.workplace.view.service;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
@@ -94,6 +95,23 @@ public final class SavedViewQueries {
       if (ids.contains(id) && ids.stream().allMatch(id::equals)) return true;
     }
     return false;
+  }
+
+  /**
+   * 쿼리의 {@code project} 파라미터 값(쉼표·{@code %2C} 구분)을 대문자 키 목록으로 — 중복은 없애고 등장 순서를 유지한다. 모든 이슈 뷰의 조건
+   * 프로젝트 가시성 판정에 쓴다. 키가 없거나 query 가 null 이면 빈 목록.
+   */
+  static List<String> projectKeys(String query) {
+    var keys = new LinkedHashSet<String>();
+    if (query == null || query.isEmpty()) return List.of();
+    for (String part : query.split("&", -1)) {
+      if (!"project".equals(keyOf(part))) continue;
+      for (String token : SEPARATOR.split(valueOf(part))) {
+        String key = token.strip().toUpperCase(Locale.ROOT);
+        if (!key.isEmpty()) keys.add(key);
+      }
+    }
+    return List.copyOf(keys);
   }
 
   /** "k=v" 의 k(= 가 없으면 전체). */

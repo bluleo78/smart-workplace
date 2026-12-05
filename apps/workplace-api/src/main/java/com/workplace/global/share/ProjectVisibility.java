@@ -22,6 +22,19 @@ public final class ProjectVisibility {
 
   /** 볼 수 있는 프로젝트 id — keys 가 있으면(대문자 정규화됨) 그 키로 좁힌다(교집합). keys 가 null·빈 값이면 좁히지 않는다. */
   public static Select<Record1<Long>> visibleProjectIds(Long userId, List<String> keys) {
+    return DSL.select(PROJECT.ID).from(PROJECT).where(scope(userId, keys));
+  }
+
+  /**
+   * 볼 수 있는 프로젝트 키 — {@link #visibleProjectIds} 와 같은 범위를 키로 돌려준다. 여러 키 후보를 한 번에 판정할 때(공유 뷰 목록) 쓴다.
+   * keys 가 null·빈 값이면 좁히지 않는다.
+   */
+  public static Select<Record1<String>> visibleProjectKeys(Long userId, List<String> keys) {
+    return DSL.select(PROJECT.KEY).from(PROJECT).where(scope(userId, keys));
+  }
+
+  /** 볼 수 있는 프로젝트 조건 — keys 가 있으면 그 키로 좁힌다. */
+  private static Condition scope(Long userId, List<String> keys) {
     Condition scope =
         PROJECT
             .DELETED_AT
@@ -47,6 +60,6 @@ public final class ProjectVisibility {
     if (keys != null && !keys.isEmpty()) {
       scope = scope.and(PROJECT.KEY.in(keys));
     }
-    return DSL.select(PROJECT.ID).from(PROJECT).where(scope);
+    return scope;
   }
 }

@@ -101,3 +101,21 @@ describe('SaveViewDialog — 열 구성 옵트인', () => {
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created))
   })
 })
+
+describe('SaveViewDialog — 「모든 이슈」 수정 모드의 빈 필터 가드(WP-2318)', () => {
+  it('「현재 필터로 갱신」을 켠 채 현재 필터가 비면 저장이 막히고 PATCH 가 나가지 않는다', () => {
+    const mutations = {
+      create: { mutateAsync: vi.fn(), isPending: false },
+      update: { mutateAsync: vi.fn(), isPending: false },
+    }
+    renderWithProviders(
+      <SaveViewDialog projectKey="" mutations={mutations} query="" editing={view('priority=HIGH')} open onOpenChange={() => {}} />,
+    )
+    // 갱신을 켜기 전에는 이름·가시성만 바꾸는 수정이라 막지 않는다.
+    expect(screen.getByTestId('save-view-submit')).toBeEnabled()
+    fireEvent.click(screen.getByTestId('save-view-update-query'))
+    expect(screen.getByTestId('save-view-no-filter-msg')).toBeInTheDocument()
+    expect(screen.getByTestId('save-view-submit')).toBeDisabled()
+    expect(mutations.update.mutateAsync).not.toHaveBeenCalled()
+  })
+})

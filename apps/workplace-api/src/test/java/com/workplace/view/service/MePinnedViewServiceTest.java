@@ -1,6 +1,7 @@
 package com.workplace.view.service;
 
 import static com.workplace.jooq.Tables.ROLE;
+import static com.workplace.jooq.Tables.SAVED_VIEW;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
@@ -13,6 +14,7 @@ import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.view.dto.PinnedSavedViewResponse;
 import com.workplace.view.dto.SaveViewRequest;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.Test;
@@ -26,6 +28,7 @@ class MePinnedViewServiceTest extends IntegrationTestBase {
   @Autowired DSLContext dsl;
   @Autowired MePinnedViewService service;
   @Autowired SavedViewService savedViewService;
+  @Autowired AllIssuesSavedViewService allIssuesService;
   @Autowired ProjectService projectService;
   @Autowired ProjectMemberRepository memberRepository;
 
@@ -129,5 +132,35 @@ class MePinnedViewServiceTest extends IntegrationTestBase {
     memberRepository.delete(p.id(), member);
 
     assertThat(service.list(member)).extracting(PinnedSavedViewResponse::id).doesNotContain(v.id());
+  }
+
+  /** 고정한 모든 이슈 뷰(WP-2318)는 project 정보 null 로, 프로젝트 고정 뷰와 함께 created_at 내림차순으로 나온다. */
+  @Test
+  void pinnedAllIssuesView_listedWithNullProject() {
+    Long owner = createUser("pinall");
+    var p = newProject(owner, "pal");
+    var pv = savedViewService.create(owner, p.key(), req("프로젝트뷰", "priority=HIGH", "PRIVATE"));
+    savedViewService.togglePin(owner, p.key(), pv.id(), true);
+    var av = allIssuesService.create(owner, req("전체뷰", "group=status", "PRIVATE"));
+    allIssuesService.pin(owner, av.id(), true);
+    // 테스트 트랜잭션 안에서는 now() 가 같아 정렬이 비기므로 모든 이슈 뷰의 created_at 을 명시적으로 뒤로 민다.
+    dsl.update(SAVED_VIEW)
+        .set(SAVED_VIEW.CREATED_AT, OffsetDateTime.now().plusMinutes(5))
+        .where(SAVED_VIEW.ID.eq(av.id()))
+        .execute();
+    var unpinned = allIssuesService.create(owner, req("미고정전체", "group=none", "PRIVATE"));
+
+    var pinned = service.list(owner);
+
+    assertThat(pinned).extracting(PinnedSavedViewResponse::id).contains(av.id(), pv.id());
+    assertThat(pinned).extracting(PinnedSavedViewResponse::id).doesNotContain(unpinned.id());
+    var all = pinned.stream().filter(x -> x.id().equals(av.id())).findFirst().orElseThrow();
+    assertThat(all.projectKey()).isNull();
+    assertThat(all.projectId()).isNull();
+    assertThat(all.projectName()).isNull();
+    assertThat(all.query()).isEqualTo("group=status");
+    // 나중에 만든 모든 이슈 뷰가 앞(created_at desc).
+    assertThat(pinned.stream().map(PinnedSavedViewResponse::id).toList())
+        .containsSubsequence(av.id(), pv.id());
   }
 }

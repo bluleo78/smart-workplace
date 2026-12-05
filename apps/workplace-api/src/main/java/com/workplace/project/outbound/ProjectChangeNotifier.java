@@ -139,6 +139,22 @@ public class ProjectChangeNotifier {
     }
   }
 
+  /**
+   * 「모든 이슈」 저장된 뷰 변경(WP-2318) — 프로젝트가 없어 소유자에게만 user 이벤트를 보낸다(공유 뷰를 받는 쪽은 화면을 다시 열 때·쿼리 갱신 때 본다).
+   * attrs 는 projectKey 대신 {@code scope=all-issues}.
+   */
+  public void allIssuesSavedView(String op, long viewId, long ownerId) {
+    publisher.publishEvent(
+        ResourceChangedEvent.of(
+            RESOURCE_SAVED_VIEW,
+            op,
+            UserAudienceResolver.SCOPE,
+            ownerId,
+            List.of(viewId),
+            Map.of("scope", "all-issues"),
+            ownerId));
+  }
+
   /** 개인(PRIVATE) 저장된 뷰 — 소유자에게만(행위자도 소유자). */
   private void privateView(String op, ProjectRow project, long viewId, long ownerId) {
     publisher.publishEvent(

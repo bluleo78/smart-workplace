@@ -2,7 +2,7 @@
 // 좁은 데스크톱 창에선 compact(아이콘 줄, 56px)로 그린다(WP-506) — 이름은 숨기고 마우스를 올리면 Tooltip 으로 보인다.
 // compact 분기는 아래 SidebarItem(항목)·SidebarSection(섹션 머리말) 두 곳에만 둔다.
 import { Layers, LayoutGrid, LayoutList, ListChecks, Plus, Star } from 'lucide-react'
-import { lazy, type ReactElement, type ReactNode, Suspense, useState } from 'react'
+import { lazy, type ReactElement, type ReactNode, Suspense, useMemo, useState } from 'react'
 import { Link, NavLink, type NavLinkProps, useLocation } from 'react-router-dom'
 
 import { AiIcon } from '@/components/ai/AiIcon'
@@ -12,13 +12,44 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { useAllProjects } from '@/hooks/queries/useProjects'
 import { useMyPinnedViews } from '@/hooks/queries/useSavedViews'
 import { useProjectFavorites } from '@/hooks/useProjectFavorites'
+import { allIssuesQueryKey, allIssuesViewPath } from '@/lib/allIssuesViewQuery'
 import { projectIssuesPath } from '@/lib/projectTabPaths'
 import { queriesEqualIgnoringView, type SavedViewLinkState, savedViewQueryToParams } from '@/lib/savedViewQuery'
 import { cn } from '@/lib/utils'
 import { tabFromPath } from '@/pages/projects/tabs/projectTabs'
+import type { PinnedSavedViewResponse } from '@/types/savedView'
 
 /** compact 에서 아이콘을 칸 가운데에 두는 클래스 — 링크·제목 헤더가 함께 쓴다. */
 const COMPACT_CENTER = 'justify-center px-0'
+
+/**
+ * 고정 뷰 한 줄의 이동 주소·활성 여부·범위 라벨 — 「모든 이슈」 뷰(projectKey 없음, WP-2318)와 프로젝트 뷰를 한 곳에서 가른다.
+ * allKeys 는 고정된 모든 이슈 뷰의 정규 쿼리(id → allIssuesQueryKey), currentKey 는 지금 주소의 정규 쿼리 — 렌더마다 다시 계산하지 않도록 호출부가 메모해 준다.
+ */
+function pinnedViewTarget(
+  v: PinnedSavedViewResponse,
+  location: { pathname: string; search: string },
+  currentKey: string,
+  allKeys: Map<number, string>,
+): { to: string; active: boolean; scopeLabel: string } {
+  if (v.projectKey == null) {
+    return {
+      // 프로젝트 없는 「모든 이슈」 뷰는 /issues 로 — 쿼리를 그대로 붙인다.
+      to: allIssuesViewPath(v.query),
+      // /issues 경로에서 필터가 뷰와 같을 때만 활성.
+      active: location.pathname === '/issues' && allKeys.get(v.id) === currentKey,
+      scopeLabel: '모든 이슈',
+    }
+  }
+  return {
+    // group 없는 (사이클 그룹 도입 전) 저장 뷰는 group=none 을 붙여 예전처럼 평면 목록으로 연다(#878). 이슈 목록 고정 주소(WP-2085)
+    to: projectIssuesPath(v.projectKey, savedViewQueryToParams(v.query).toString()),
+    // 홈(/projects/KEY)과 이슈 탭 정식 주소(/projects/KEY/issues, WP-2085) 둘 다 이슈 목록이다.
+    active:
+      tabFromPath(location.pathname, v.projectKey) === 'issues' && queriesEqualIgnoringView(location.search, v.query),
+    scopeLabel: v.projectKey,
+  }
+}
 
 /** compact 에서 항목 이름을 오른쪽 Tooltip 으로 보인다(앱 레일 축소 상태와 같은 방식). 펼친 상태에선 그대로 둔다. */
 function CompactTip({ compact, label, children }: { compact: boolean; label: string; children: ReactElement }) {
@@ -149,6 +180,12 @@ export function IssueSidebar({ compact = false }: { compact?: boolean }) {
   // 고정 뷰가 모두 선택돼 보였다. 프로젝트 목록 경로가 정확히 같고 필터 쿼리가 뷰와 같을 때만(뷰 칩과 같은 기준) 선택으로
   // 보고, 링크도 NavLink 대신 Link + 직접 계산한 aria-current 로 그린다(NavLink 는 자체 판정으로 aria-current 를 붙인다).
   const location = useLocation()
+  // 고정된 「모든 이슈」 뷰의 활성 판정용 정규 쿼리 — 현재 주소 것은 주소가 바뀔 때만, 뷰 것은 목록이 바뀔 때만 계산한다.
+  const currentKey = useMemo(() => allIssuesQueryKey(location.search), [location.search])
+  const allIssuesViewKeys = useMemo(
+    () => new Map((pinned.data ?? []).filter((v) => v.projectKey == null).map((v) => [v.id, allIssuesQueryKey(v.query)])),
+    [pinned.data],
+  )
 
   // 즐겨찾기(서버 저장, WP-1001) — 사이드바 팀 프로젝트 목록은 즐겨찾기한 것만 노출한다.
   const { isFav } = useProjectFavorites()
@@ -183,27 +220,24 @@ export function IssueSidebar({ compact = false }: { compact?: boolean }) {
 
         {(pinned.data?.length ?? 0) > 0 && (
           <SidebarSection compact={compact} label="고정된 뷰" testId="sidebar-pinned-views">
-            {(pinned.data ?? []).map((v) => (
-              <SidebarItem
-                key={v.id}
-                compact={compact}
-                // group 없는 (사이클 그룹 도입 전) 저장 뷰는 group=none 을 붙여 예전처럼 평면 목록으로 연다(#878).
-                // 이슈 목록 고정 주소(WP-2085)
-                to={projectIssuesPath(v.projectKey, savedViewQueryToParams(v.query).toString())}
-                // 연 뷰를 「고른 뷰」로 — 주소만으로는 칩을 누른 것과 구분되지 않아, 이슈 화면에 있을 때 누르면 고른 뷰로 잡히지 않았다(WP-1022).
-                state={{ savedViewId: v.id } satisfies SavedViewLinkState}
-                testId={`pinned-view-${v.id}`}
-                active={
-                  // 홈(/projects/KEY)과 이슈 탭 정식 주소(/projects/KEY/issues, WP-2085) 둘 다 이슈 목록이다.
-                  tabFromPath(location.pathname, v.projectKey) === 'issues' &&
-                  queriesEqualIgnoringView(location.search, v.query)
-                }
-                icon={<Star className="h-4 w-4 shrink-0 fill-current text-muted-foreground" />}
-                label={v.name}
-                trailing={v.projectKey}
-                tip={`${v.name} · ${v.projectKey}`}
-              />
-            ))}
+            {(pinned.data ?? []).map((v) => {
+              const target = pinnedViewTarget(v, location, currentKey, allIssuesViewKeys)
+              return (
+                <SidebarItem
+                  key={v.id}
+                  compact={compact}
+                  to={target.to}
+                  // 연 뷰를 「고른 뷰」로 — 주소만으로는 칩을 누른 것과 구분되지 않아, 이슈 화면에 있을 때 누르면 고른 뷰로 잡히지 않았다(WP-1022).
+                  state={{ savedViewId: v.id } satisfies SavedViewLinkState}
+                  testId={`pinned-view-${v.id}`}
+                  active={target.active}
+                  icon={<Star className="h-4 w-4 shrink-0 fill-current text-muted-foreground" />}
+                  label={v.name}
+                  trailing={target.scopeLabel}
+                  tip={`${v.name} · ${target.scopeLabel}`}
+                />
+              )
+            })}
           </SidebarSection>
         )}
 
