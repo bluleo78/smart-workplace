@@ -125,6 +125,10 @@ public class WorkflowRecoveryService {
           moveTo(ctx, req.toNode(), req.comment(), Boolean.TRUE.equals(req.confirmIrreversible()));
       case CANCEL -> cancel(ctx, req.comment());
     }
+    if (req.action() != Action.CANCEL) {
+      // 다시 움직인 조치만 재개를 알려 반응 없음 알림을 정리한다(WP-2405). 취소는 실행 종료 이벤트(WorkflowRunEnded)가 정리한다.
+      agentWorkBridge.publishNodeResumed(run.id(), issue.id(), run.currentNode());
+    }
     return views.build(
         runService.snapshot(issue, runRepository.findRun(run.id()).orElseThrow(), before));
   }

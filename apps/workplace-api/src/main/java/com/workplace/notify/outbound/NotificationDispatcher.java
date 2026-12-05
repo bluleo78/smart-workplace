@@ -24,6 +24,7 @@ import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeEntered;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeResumed;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeUnresponsive;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeWakeEvent;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowRunEnded;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowTurnEscalate;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowTurnRemind;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowVisitLimitReached;
@@ -449,6 +450,27 @@ public class NotificationDispatcher {
           e.tenantId(), () -> service.resolveWorkflowUnresponsive(e.notificationIds()));
     } catch (Exception ex) {
       log.warn("[notify] 반응 없음 알림 정리 실패 issueId={}: {}", e.issueId(), ex.getMessage());
+    }
+  }
+
+  /**
+   * 워크플로우 실행이 취소로 끝남(WP-2405 — 조치 취소·이슈 닫힘) → 재개({@link #onWorkflowNodeResumed})와 같은 방식으로, 종료 트랜잭션
+   * 안에서 그 이슈의 안 읽은 WORKFLOW_UNRESPONSIVE 알림 id 를 잡아 두고 커밋 뒤 그 알림만 읽음으로 바꾼다. 반응 없음으로 멈춘 채 실행이 취소되면 더
+   * 조치할 것이 없는데 「조치 필요」가 남기 때문이다. 종료 트랜잭션에서 보이는 알림만 고르므로 시각 경계를 따로 다루지 않는다. 다른 종류 알림은 건드리지 않는다.
+   *
+   * <p>정상 완료(COMPLETED)는 건너뛴다 — 반응 없음 멈춤에서 끝에 닿으려면 담당 AI 이동(WP-2351)이나 사람 조치(재개 이벤트)를 거쳐 이미 정리됐다.
+   * 세이브포인트 안에서 조회하고 예외를 여기서 잡아, 조회가 실패해도 실행 종료는 그대로 커밋된다(알림이 남을 뿐). 상태 문자열은 issue 모듈의
+   * RunState.CANCELED 와 같은 값이다(알림 모듈이 워크플로우 도메인을 import 하지 않으려고 값만 맞춘다).
+   */
+  @EventListener
+  public void onWorkflowRunEnded(WorkflowRunEnded e) {
+    if (!"CANCELED".equals(e.status())) {
+      return;
+    }
+    try {
+      service.requestWorkflowUnresponsiveResolve(e.tenantId(), e.issueId());
+    } catch (Exception ex) {
+      log.warn("[notify] 반응 없음 알림 정리 대상 조회 실패(실행 취소) issueId={}: {}", e.issueId(), ex.getMessage());
     }
   }
 
