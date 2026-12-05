@@ -1,0 +1,8 @@
+#!/bin/sh
+# pnpx 감싸개(WP-2399 리뷰 후속) — `pnpx <패키지>` 는 `pnpm dlx <패키지>` 와 같으므로 옆의 pnpm 감싸개로 넘겨 같은 store 잠금을 받게 한다.
+# 감싸개 폴더가 PATH 맨 앞이라 corepack 의 pnpx 보다 먼저 불린다. Claude Code 러너 이미지에만 있다(bin/shim/pnpm 머리 주석).
+case "$0" in
+  */*) here=${0%/*} ;;
+  *) here=. ;;
+esac
+exec "$here/pnpm" dlx "$@"

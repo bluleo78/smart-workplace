@@ -11,6 +11,11 @@
 #  - store 를 쓰지 않는 명령(run·exec·test·--version·store path·store status 등)은 잠금 없이 곧장 원래 pnpm 으로 넘긴다.
 #  - 잠금을 쥔 pnpm 의 자식 pnpm 은 GENIA_PNPM_STORE_LOCKED=1 로 잠금 없이 통과한다(배타 대기 중인 prune 이 끼면 생기는 교착 방지).
 #  - flock 이 없거나 잠금 파일을 만들 수 없으면 잠금 없이 원래 pnpm 을 실행한다(감싸개가 pnpm 을 막지 않는다).
+#  - prune 이 잠금을 못 잡았을 때는 종료 코드 75 에 더해, 부르는 쪽이 GENIA_PNPM_LOCK_SKIP_FILE 로 파일 경로를 주면 거기에 한 줄을 적는다 —
+#    원래 pnpm 이 우연히 75 로 끝난 것과 「잠금을 못 잡아 건너뜀」을 가르려는 표시다(lib.sh prune_pnpm_store 가 이 파일로 판정한다).
+#  - 이 감싸개는 Claude Code 러너 이미지(apps/workplace-agent-claude-code)에만 있다. 다른 러너 이미지(Codex·OpenCode·Gen:iA Code)에는 없어
+#    거기서 도는 pnpm 은 잠금 없이 돌고, 디스크 정리는 disk_jobs_running 의 「도는 설치가 있으면 건너뜀」만 지킨다.
+#  - 같은 폴더의 pnpx 는 `pnpm dlx` 로 넘기는 얇은 감싸개라 이 규칙을 그대로 받는다.
 #  - 원래 pnpm 은 이 감싸개 폴더를 뺀 PATH 에서 찾는다. 없으면 127.
 
 # 이 감싸개가 있는 폴더(폴더의 심볼릭 링크를 푼 경로 — 스크립트 파일 자체의 링크는 따라가지 않는다) — PATH 에서 자기 자신을 건너뛰는 데 쓴다.
@@ -39,20 +44,44 @@ if [ -z "$real" ]; then
   exit 127
 fi
 
-# 잠금을 쥔 pnpm 이 띄운 자식 pnpm — 이미 잠금 안이라 그대로 넘긴다.
-if [ -n "${GENIA_PNPM_STORE_LOCKED:-}" ]; then
+# 잠금을 쥔 pnpm 의 자손인가 — GENIA_PNPM_STORE_LOCKED 에는 잠금을 쥔 프로세스의 pid 가 적혀 있고, 그 pid 가 지금 프로세스의 조상일 때만 참이다.
+# 환경변수만 보면 잠금을 쥔 pnpm 이 띄운 뒤 떨어져 나간 자손(dlx 로 띄운 서버 등)이 쓰는 pnpm 까지 잠금 없이 통과해 prune 과 겹친다.
+# /proc 를 못 읽는 환경이면 옛 동작대로 값이 있으면 참이다. 외부 명령 없이 /proc/<pid>/status 의 PPid 줄만 읽는다.
+store_lock_inherited() {
+  holder=${GENIA_PNPM_STORE_LOCKED:-}
+  [ -n "$holder" ] || return 1
+  case "$holder" in
+    *[!0-9]*) return 1 ;;
+  esac
+  [ -r "/proc/$$/status" ] || return 0
+  p=$$
+  while [ "$p" -gt 1 ]; do
+    [ "$p" = "$holder" ] && return 0
+    parent=""
+    while read -r key val; do
+      if [ "$key" = "PPid:" ]; then
+        parent=$val
+        break
+      fi
+    done 2>/dev/null < "/proc/$p/status"
+    [ -n "$parent" ] || return 1
+    p=$parent
+  done
+  return 1
+}
+if store_lock_inherited; then
   exec "$real" "$@"
 fi
 
 # 인자에서 하위 명령(첫 비옵션 낱말)과 그 다음 낱말을 읽어 잠금 종류를 정한다 — none·shared·exclusive 중 하나를 내보낸다.
 # 값을 받는 옵션(--filter 등)은 값까지 건너뛴다: `pnpm --filter web install` 의 하위 명령은 web 이 아니라 install 이다.
-# 하위 명령 목록은 lib.sh disk_jobs_running 의 awk 목록과 같아야 한다(테스트가 두 파일을 맞춰 본다).
+# 하위 명령 목록·값 옵션 목록은 lib.sh disk_jobs_running 의 awk 목록과 같아야 한다(테스트가 두 파일을 맞춰 본다).
 lock_kind() {
   sub=""
   second=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --filter|-F|-C|--dir|--reporter|--loglevel|--workspace-concurrency|--store-dir)
+      --filter|-F|-C|--dir|--reporter|--loglevel|--workspace-concurrency|--store-dir|--registry|--prefix|--lockfile-dir|--virtual-store-dir|--modules-dir|--cache-dir|--state-dir|--package-import-method|--network-concurrency|--child-concurrency|--filter-prod|--test-pattern|--use-node-version|--node-linker)
         shift
         [ $# -gt 0 ] && shift
         continue
@@ -71,7 +100,7 @@ lock_kind() {
     break
   done
   case "$sub" in
-    install|i|add|update|up|fetch|store|import|dlx|remove|rm|uninstall|un|rebuild|rb|dedupe|install-test|it|upgrade|create|patch)
+    install|i|add|update|up|fetch|store|import|dlx|remove|rm|uninstall|un|rebuild|rb|dedupe|install-test|it|upgrade|create|patch|patch-commit|deploy|link|ln|prune)
       if [ "$sub" = store ]; then
         case "$second" in
           prune) echo exclusive ;;
@@ -97,14 +126,34 @@ if [ "$kind" = none ] ||
   exec "$real" "$@"
 fi
 
-# flock 이 잠금을 쥔 채 pnpm 을 돌리고, 끝나면 풀린다(잠금을 쥔 프로세스가 끝나면 커널이 푼다 — 시한으로 끊겨도 남지 않는다).
-export GENIA_PNPM_STORE_LOCKED=1
+# 잠금은 fd 9 로 잡고 그대로 원래 pnpm 으로 exec 한다 — 잠금을 쥔 프로세스가 곧 pnpm 이라(자손은 fd 를 물려받는다) 끝나면 커널이 푼다.
+# 시한으로 끊겨도 남지 않는다. 자손이 이 감싸개를 다시 부르면 GENIA_PNPM_STORE_LOCKED(pid)의 조상 확인으로 잠금 없이 통과한다.
+# fd 9 는 이 감싸개가 쓴다 — 호출자가 pnpm 에 9번 fd 를 넘겼다면 덮어쓴다(sh 는 10 이상의 fd 를 열 수 없어 고를 수 없다).
+exec 9>> "$lock"
 if [ "$kind" = exclusive ]; then
   # 대기 초가 숫자가 아니면 flock 이 64 로 끝나 prune 이 매번 「실패」로 남으므로 기본값 60 으로 돌린다.
   wait_s=${GENIA_PNPM_PRUNE_LOCK_WAIT:-60}
   case "$wait_s" in
-    *[!0-9]*) wait_s=60 ;;
+    '' | *[!0-9]*) wait_s=60 ;;
   esac
-  exec flock -x -w "$wait_s" -E 75 "$lock" "$real" "$@"
+  flock -x -w "$wait_s" -E 75 9
+  rc=$?
+  if [ "$rc" -eq 75 ]; then
+    # 배타 잠금을 시간 안에 못 잡았다 — 설치가 도는 중이다. prune 은 돌지 않고, 부르는 쪽이 건너뜀으로 알아보게 표시를 남긴다.
+    if [ -n "${GENIA_PNPM_LOCK_SKIP_FILE:-}" ]; then
+      { echo "$rc" > "$GENIA_PNPM_LOCK_SKIP_FILE"; } 2>/dev/null
+    fi
+    exit 75
+  elif [ "$rc" -ne 0 ]; then
+    # flock 자체가 오류로 끝났다(잠금을 지원하지 않는 파일시스템 등) — 「도는 설치가 있어 건너뜀」이 아니므로 표시를 남기지 않고,
+    # 잠금을 쓸 수 없는 경우(flock 없음)와 같게 잠금 없이 넘긴다(감싸개가 pnpm 을 막지 않는다).
+    exec 9>&-
+  fi
+else
+  # 공유 잠금 — 다른 설치와는 서로 기다리지 않고 prune 만 기다리게 한다. 잠금을 못 잡는 오류면 pnpm 을 막지 않고 잠금 없이 넘긴다.
+  flock -s 9 || exec 9>&-
 fi
-exec flock -s "$lock" "$real" "$@"
+unset GENIA_PNPM_LOCK_SKIP_FILE
+GENIA_PNPM_STORE_LOCKED=$$
+export GENIA_PNPM_STORE_LOCKED
+exec "$real" "$@"

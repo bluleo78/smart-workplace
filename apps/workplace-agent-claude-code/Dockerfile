@@ -149,7 +149,7 @@ ENV JAVA_TOOL_OPTIONS=-XX:-UseBASE64Intrinsics
 
 COPY bin/ /opt/genia/bin/
 COPY plugins.lock /opt/genia/plugins.lock
-RUN chmod 755 /opt/genia/bin/entrypoint /opt/genia/bin/agent-screen /opt/genia/bin/shim/pnpm
+RUN chmod 755 /opt/genia/bin/entrypoint /opt/genia/bin/agent-screen /opt/genia/bin/shim/pnpm /opt/genia/bin/shim/pnpx
 
 # 플러그인 8개를 빌드 때 홈에 굳힌다 — 버전이 plugins.lock 과 다르면 빌드를 실패시킨다(마켓플레이스가 버전 지정을 받지 않는다).
 USER 1001

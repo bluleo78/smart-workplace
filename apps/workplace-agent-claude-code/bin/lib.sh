@@ -154,14 +154,14 @@ disk_jobs_running() {
   local main pf key st
   # pgrep -af 의 줄마다 pnpm 낱말을 찾고 그 뒤 첫 비옵션 인자를 하위 명령으로 본다(앞의 pid 는 숫자 낱말이라 상관없다).
   if pgrep -af 'pnpm' 2>/dev/null | awk '
-    BEGIN { n = split("install i add update up fetch store import dlx remove rm uninstall un rebuild rb dedupe install-test it upgrade create patch", w, " ")
+    BEGIN { n = split("install i add update up fetch store import dlx remove rm uninstall un rebuild rb dedupe install-test it upgrade create patch patch-commit deploy link ln prune", w, " ")
             for (k = 1; k <= n; k++) sub_cmd[w[k]] = 1 }
     $1 ~ /(^|\/)awk$/ || $2 ~ /(^|\/)awk$/ { next }
     {
       for (i = 1; i <= NF; i++) {
         if ($i !~ /(^|\/)pnpm(\.cjs|\.js|@[^ ]*)?$/) continue
         for (j = i + 1; j <= NF; j++) {
-          if ($j ~ /^(--filter|-F|-C|--dir|--reporter|--loglevel|--workspace-concurrency|--store-dir)$/) { j++; continue }
+          if ($j ~ /^(--filter|-F|-C|--dir|--reporter|--loglevel|--workspace-concurrency|--store-dir|--registry|--prefix|--lockfile-dir|--virtual-store-dir|--modules-dir|--cache-dir|--state-dir|--package-import-method|--network-concurrency|--child-concurrency|--filter-prod|--test-pattern|--use-node-version|--node-linker)$/) { j++; continue }
           if ($j ~ /^-/ || $j ~ /^(recursive|multi|m)$/) continue
           if ($j in sub_cmd) { found = 1 }
           break
@@ -190,10 +190,19 @@ disk_jobs_running() {
 # 서브셸로 돌린다(MAIN 이 하나도 없으면 지금 cwd 에서 한 번). 한 곳이 실패해도 경고 한 줄만 남기고 다음으로 간다. pnpm 이 없어도 늘 0.
 # 시한(GENIA_DISK_SWEEP_PNPM_TIMEOUT)은 MAIN 모두에 걸친 합이다 — 저장소가 많아도 단계 시한 합이 전체 시한(900초)을 넘지 않게
 # 각 prune 에는 남은 시간만 주고, 다 쓰면 남은 MAIN 은 건너뛴다.
-# 감싸개 잠금(WP-2399): PATH 앞의 bin/shim/pnpm 이 store prune 에 배타 잠금을 건다 — 설치가 공유 잠금을 쥔 채라 GENIA_PNPM_PRUNE_LOCK_WAIT 초 안에
-# 못 잡으면 감싸개가 종료 코드 75 로 끝난다. 이는 실패가 아니라 「도는 작업이 있어 건너뜀」(disk_jobs_running 과 같은 뜻)이라 남은 저장소도 건너뛴다.
+# 감싸개 잠금(WP-2399): PATH 앞의 bin/shim/pnpm 이 store prune 에 배타 잠금을 건다 — 설치가 공유 잠금을 쥔 채라 못 잡으면 감싸개가 prune 을 돌리지 않고
+# GENIA_PNPM_LOCK_SKIP_FILE 에 표시를 남긴 뒤 종료 코드 75 로 끝난다. 이는 실패가 아니라 「도는 작업이 있어 건너뜀」(disk_jobs_running 과 같은 뜻)이라
+# 남은 저장소도 건너뛴다 — 종료 코드 75 가 아니라 이 표시 파일로 가르므로 원래 pnpm 이 우연히 75 로 끝난 것은 건너뜀으로 읽지 않는다.
+# 잠금 대기는 남은 시한보다 짧게 준다(GENIA_PNPM_PRUNE_LOCK_WAIT 상한 안에서 left-1초) — 안 그러면 대기 중에 시한(bg_wait_timeout)이 먼저 끊어
+# 「건너뜀」이 아니라 「시한 안에 끝나지 않아 끊음」으로 남는다.
+# 감싸개는 Claude Code 러너 이미지에만 있다 — 다른 러너 이미지에서는 표시 파일이 안 생겨 잠금 없이 돌고, 위 disk_jobs_running 이 유일한 보호다.
 prune_pnpm_store() {
-  local main rc left targets=() start=$SECONDS
+  local main rc left lockwait skipmark skipped targets=() start=$SECONDS
+  # 잠금 대기 상한 — 값이 없거나 숫자가 아니면 감싸개와 같은 기본 60초. 저장소마다 같은 값이라 반복 앞에서 한 번만 읽는다.
+  local cap=${GENIA_PNPM_PRUNE_LOCK_WAIT:-60}
+  case "$cap" in
+    '' | *[!0-9]*) cap=60 ;;
+  esac
   if ! command -v pnpm >/dev/null 2>&1; then
     log "경고: 디스크 정리: pnpm — pnpm 을 찾지 못해 건너뜀"
     return 0
@@ -214,9 +223,21 @@ prune_pnpm_store() {
       log "경고: 디스크 정리: pnpm — 시한(${GENIA_DISK_SWEEP_PNPM_TIMEOUT}초)을 다 써 남은 저장소는 건너뜀"
       break
     fi
+    lockwait=$((left - 1))
+    [ "$lockwait" -gt "$cap" ] && lockwait=$cap
+    [ "$lockwait" -ge 0 ] || lockwait=0
+    skipmark=$(mktemp "${TMPDIR:-/tmp}/pnpm-lock-skip.XXXXXX" 2>/dev/null) || skipmark=""
     rc=0
-    bg_wait_timeout "$left" prune_pnpm_store_in "$main" || rc=$?
-    if [ "$rc" = 75 ]; then
+    bg_wait_timeout "$left" prune_pnpm_store_in "$main" "$lockwait" "$skipmark" || rc=$?
+    # 표시 파일을 못 만들었으면(TMPDIR 가 가득 참 등) 표시로 가를 수 없어 감싸개의 종료 코드 75 를 건너뜀으로 본다.
+    skipped=0
+    if [ -z "$skipmark" ]; then
+      [ "$rc" = 75 ] && skipped=1
+    else
+      [ -s "$skipmark" ] && skipped=1
+      rm -f "$skipmark"
+    fi
+    if [ "$skipped" = 1 ]; then
       # 감싸개가 배타 잠금을 못 잡았다(설치 중) — 시한 끊김(rc>=128)·실패보다 먼저 가른다. 다른 저장소도 같은 store 잠금이라 건너뛴다.
       log "디스크 정리: pnpm — 건너뜀 — 도는 작업"
       break
@@ -232,8 +253,9 @@ prune_pnpm_store() {
 }
 
 # 한 저장소(빈 값이면 지금 cwd)에서 pnpm store prune — 서브셸이라 cd 가 감독 셸에 남지 않는다. prune_pnpm_store 가 bg_wait_timeout 으로 부른다.
+# $2 = 감싸개가 배타 잠금을 기다릴 초, $3 = 잠금을 못 잡았을 때 감싸개가 표시를 남길 파일(빈 값이면 표시 없음).
 prune_pnpm_store_in() {
-  (if [ -n "$1" ]; then cd "$1"; fi && pnpm store prune >/dev/null 2>&1 </dev/null)
+  (if [ -n "$1" ]; then cd "$1"; fi && GENIA_PNPM_PRUNE_LOCK_WAIT="${2:-60}" GENIA_PNPM_LOCK_SKIP_FILE="${3:-}" pnpm store prune >/dev/null 2>&1 </dev/null)
 }
 
 # gradle 폴더·배포 이름에서 접두사(gradle-·daemon/·GradleDaemon )와 접미사(-bin·-all·-src·.zip)를 떼어 버전만 남기는 필터(stdin→stdout).
