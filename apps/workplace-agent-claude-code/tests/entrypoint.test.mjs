@@ -1318,7 +1318,7 @@ test('tickSweepsTmpOnceEvenWhenItCannotLaunch', (t) => {
   exe(join(fake, 'agent-window'), '#!/bin/sh\nexit 0\n');
   mkdirSync(f.d('work', 'agents', 'kodi', 'state'), { recursive: true });
   const run = (launch) =>
-    callLib(f.env, `check_required && GW_SCRIPTS="${fake}" && PROJECTS_READY=1 && EVENTS_WARNED=1 && sweep_tmp_due() { echo swept; } && can_launch() { return ${launch}; } && tick && tick`);
+    callLib(f.env, `check_required && GW_SCRIPTS="${fake}" && PROJECTS_READY=1 && EVENTS_WARNED=1 && sweep_tmp_due() { echo swept; } && sweep_disk_due() { :; } && can_launch() { return ${launch}; } && tick && tick`);
   for (const launch of [1, 0]) {
     const r = run(launch);
     assert.equal(r.status, 0, r.stderr);
@@ -1331,7 +1331,7 @@ test('bootSupervisorSweepsTmpEveryRound', (t) => {
   const f = fixture(t);
   const r = callLib(
     f.env,
-    'n=0; supervise_nap() { n=$((n + 1)); [ "$n" -le 2 ] || exit 0; }; start_projects() { echo boot; }; ensure_events() { :; }; supervise_once() { echo once; }; sweep_tmp_due() { echo swept; }; run_supervisor boot',
+    'n=0; supervise_nap() { n=$((n + 1)); [ "$n" -le 2 ] || exit 0; }; start_projects() { echo boot; }; ensure_events() { :; }; supervise_once() { echo once; }; sweep_tmp_due() { echo swept; }; sweep_disk_due() { :; }; run_supervisor boot',
   );
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.stdout.split('\n').filter(Boolean), ['boot', 'once', 'swept', 'once', 'swept']);
@@ -1359,6 +1359,261 @@ test('bgWaitTimeout_returnsCommandStatusAndCleansBgPids', (t) => {
   assert.ok(late >= 128, r.stdout);
 });
 
+// ---------------------------------------------------------------- 디스크 정리(WP-2360)
+
+/**
+ * 가짜 pnpm·pgrep 을 fixture 의 PATH 앞 폴더에 둔다. pnpm 은 받은 인자를 out/pnpm.log 에 남기고,
+ * pgrep 은 out/cmdlines(한 줄에 명령줄 하나)에 받은 패턴을 grep -E 로 맞춰 본다 — 하나도 못 찾으면 종료 1(진짜 pgrep 처럼).
+ * -a 가 있으면 맞은 명령줄을, 아니면 가짜 pid 를 낸다.
+ */
+function fakePnpmPgrep(f, cmdlines = []) {
+  writeFileSync(f.d('out', 'cmdlines'), cmdlines.map((l) => `${l}\n`).join(''));
+  exe(f.d('bin', 'pnpm'), '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$FAKE_OUT/pnpm.log"\npwd >> "$FAKE_OUT/pnpm.cwd"\nexit "${FAKE_PNPM_RC:-0}"\n');
+  exe(
+    f.d('bin', 'pgrep'),
+    `#!/bin/sh
+flags=""
+pat=""
+for a in "$@"; do
+  case "$a" in
+    -*) flags="$flags$a" ;;
+    *) pat=$a ;;
+  esac
+done
+hits=$(grep -E -- "$pat" "$FAKE_OUT/cmdlines")
+[ -n "$hits" ] || exit 1
+case "$flags" in
+  *a*) printf '%s\\n' "$hits" ;;
+  *) echo 4242 ;;
+esac
+exit 0
+`,
+  );
+}
+/** fixture 의 out 폴더 파일 내용 — 없으면 빈 문자열. */
+const outFile = (f, name) => (existsSync(f.d('out', name)) ? f.read('out', name) : '');
+const pnpmCwd = (f) => outFile(f, 'pnpm.cwd');
+const pnpmLog = (f) => outFile(f, 'pnpm.log');
+
+test('prunePnpmStoreRunsPruneWhenIdle', (t) => {
+  const f = fixture(t);
+  fakePnpmPgrep(f);
+  const r = callLib(f.env, 'check_required && prune_pnpm_store');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(pnpmLog(f), /^store prune$/m);
+  assert.match(r.stderr, /디스크 정리: pnpm — store prune 완료/);
+});
+
+test('prunePnpmStoreRunsInEachMainWithPackageJson', (t) => {
+  // corepack 이 저장소별 pnpm 메이저를 고르므로 package.json 이 있는 MAIN 마다 그 폴더에서 prune 을 돈다.
+  const f = fixture(t);
+  fakePnpmPgrep(f);
+  for (const k of ['AA', 'BB']) mkdirSync(f.d('work', 'agents', 'kodi', 'repos', k), { recursive: true });
+  mkdirSync(f.d('work', 'agents', 'kodi', 'repos', 'CC'), { recursive: true });
+  writeFileSync(f.d('work', 'agents', 'kodi', 'repos', 'AA', 'package.json'), '{}');
+  writeFileSync(f.d('work', 'agents', 'kodi', 'repos', 'BB', 'package.json'), '{}');
+  const r = callLib(f.env, 'check_required && prune_pnpm_store');
+  assert.equal(r.status, 0, r.stderr);
+  const cwds = pnpmCwd(f).split('\n').filter(Boolean).map((c) => c.split('/').pop());
+  assert.deepEqual(cwds, ['AA', 'BB']);
+  assert.match(r.stderr, /store prune 완료 \(AA\)/);
+  assert.match(r.stderr, /store prune 완료 \(BB\)/);
+});
+
+test('prunePnpmStoreSkipsWhileBgJobRunning', (t) => {
+  // 칸 밖에서 도는 bg-job 이 있으면 store 를 건드리지 않는다 — 플러그인 폴더 대신 running 을 내는 가짜 bg-job 이 든 폴더를 GW_SCRIPTS 로 준다.
+  const f = fixture(t);
+  fakePnpmPgrep(f);
+  const jobs = f.d('work', 'agents', 'kodi', 'repos', 'WP', '.work-loop', 'state', 'jobs');
+  mkdirSync(jobs, { recursive: true });
+  writeFileSync(join(jobs, 'WP-1.pid'), '1\n');
+  mkdirSync(f.d('fake-scripts'), { recursive: true });
+  exe(f.d('fake-scripts', 'bg-job'), '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$FAKE_OUT/bg-job.log"\necho running\n');
+  const r = callLib(f.env, `check_required && GW_SCRIPTS="${f.d('fake-scripts')}" prune_pnpm_store`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(pnpmLog(f), /store prune/);
+  assert.match(r.stderr, /건너뜀 — 도는 작업/);
+  assert.match(f.read('out', 'bg-job.log'), /^status .*\/repos\/WP WP-1$/m);
+});
+
+test('prunePnpmStoreIgnoresLongRunningPnpm', (t) => {
+  // 오래 도는 `pnpm exec vite` 는 store 를 쓰지 않는다 — 건너뛰지 않는다. `pnpm install` 이 돌면 건너뛴다.
+  const f = fixture(t);
+  fakePnpmPgrep(f, ['node /usr/lib/node_modules/pnpm/bin/pnpm.cjs exec vite --port 6273', 'pnpm exec vite --port 6273']);
+  let r = callLib(f.env, 'check_required && prune_pnpm_store');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(pnpmLog(f), /^store prune$/m);
+  assert.match(r.stderr, /store prune 완료/);
+  rmSync(f.d('out', 'pnpm.log'));
+  fakePnpmPgrep(f, ['pnpm exec vite --port 6273', 'pnpm install --frozen-lockfile']);
+  r = callLib(f.env, 'check_required && prune_pnpm_store');
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(pnpmLog(f), /store prune/);
+  assert.match(r.stderr, /건너뜀 — 도는 작업/);
+});
+
+test('prunePnpmStoreSkipsWhileOtherStoreWritingPnpmRuns', (t) => {
+  // dlx·remove 같은 다른 store 쓰기 명령도 설치로 센다. `pnpm item`·`pnpm test`·`pnpm run …` 은 아니다.
+  for (const cmd of ['pnpm dlx shadcn add x', 'pnpm remove foo', 'pnpm install-test']) {
+    const f = fixture(t);
+    fakePnpmPgrep(f, [cmd]);
+    const r = callLib(f.env, 'check_required && prune_pnpm_store');
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(pnpmLog(f), /store prune/, cmd);
+    assert.match(r.stderr, /건너뜀 — 도는 작업/, cmd);
+  }
+  for (const cmd of ['pnpm item', 'pnpm test', 'pnpm run build', 'pnpm dev']) {
+    const f = fixture(t);
+    fakePnpmPgrep(f, [cmd]);
+    const r = callLib(f.env, 'check_required && prune_pnpm_store');
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(pnpmLog(f), /^store prune$/m, cmd);
+  }
+});
+
+test('prunePnpmStoreSkipsWhilePnpmCjsInstallRuns', (t) => {
+  // shim 없이 `node …/pnpm.cjs install` 로 뜬 설치도 잡는다.
+  const f = fixture(t);
+  fakePnpmPgrep(f, ['node /usr/lib/node_modules/pnpm/bin/pnpm.cjs install --frozen-lockfile']);
+  const r = callLib(f.env, 'check_required && prune_pnpm_store');
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(pnpmLog(f), /store prune/);
+  assert.match(r.stderr, /건너뜀 — 도는 작업/);
+});
+
+test('prunePnpmStoreSkipsRemainingMainsWhenWorkStartsMidway', (t) => {
+  // 첫 MAIN 을 prune 하는 사이 설치가 시작되면(가짜 pnpm 이 cmdlines 에 install 을 적는다) 두 번째 MAIN 은 건드리지 않는다.
+  const f = fixture(t);
+  fakePnpmPgrep(f);
+  exe(f.d('bin', 'pnpm'), '#!/bin/sh\npwd >> "$FAKE_OUT/pnpm.cwd"\necho "pnpm install" >> "$FAKE_OUT/cmdlines"\nexit 0\n');
+  for (const k of ['AA', 'BB']) {
+    mkdirSync(f.d('work', 'agents', 'kodi', 'repos', k), { recursive: true });
+    writeFileSync(f.d('work', 'agents', 'kodi', 'repos', k, 'package.json'), '{}');
+  }
+  const r = callLib(f.env, 'check_required && prune_pnpm_store');
+  assert.equal(r.status, 0, r.stderr);
+  const cwds = pnpmCwd(f).split('\n').filter(Boolean).map((c) => c.split('/').pop());
+  assert.deepEqual(cwds, ['AA']);
+  assert.match(r.stderr, /store prune 완료 \(AA\)/);
+  assert.match(r.stderr, /디스크 정리: pnpm — 건너뜀 — 도는 작업/);
+});
+
+/** gradle 사용자 홈(fixture 의 work/.gradle)에 버전 폴더들을 만든다. 만든 폴더 경로(홈 기준 상대)를 돌려준다. */
+function makeGradleHome(f, paths) {
+  const g = f.d('work', '.gradle');
+  for (const p of paths) mkdirSync(join(g, p), { recursive: true });
+  return g;
+}
+
+/** gradle-wrapper.properties 를 <dir> 에 만들어 distributionUrl 이 <ver> 를 가리키게 한다. */
+function putGradleWrapper(dir, ver) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'gradle-wrapper.properties'), `distributionUrl=https\\://services.gradle.org/distributions/gradle-${ver}-bin.zip\n`);
+}
+
+test('pruneGradleDeletesUnreferencedVersionsOnly', (t) => {
+  const f = fixture(t);
+  const g = makeGradleHome(f, [
+    'caches/8.5', 'caches/8.14.3', 'caches/7.6', 'caches/modules-2', 'caches/jars-9', 'caches/transforms-4', 'caches/build-cache-1',
+    'wrapper/dists/gradle-8.5-bin/x', 'wrapper/dists/gradle-8.14.3-bin/x', 'wrapper/dists/gradle-7.6-all/x',
+    'daemon/8.5', 'daemon/8.14.3', 'daemon/7.6',
+  ]);
+  const wrapper = f.d('work', 'agents', 'kodi', 'repos', 'WP', 'gradle', 'wrapper');
+  putGradleWrapper(wrapper, '8.14.3');
+  // 7.6 은 도는 데몬이 쓴다(저장소는 가리키지 않음) — 가짜 pgrep 이 명령줄로 알려 준다.
+  fakePnpmPgrep(f, ['12 /opt/java -cp /work/.gradle/wrapper/dists/gradle-7.6-all/abc/gradle-7.6/lib/gradle-launcher-7.6.jar org.gradle.launcher.daemon.bootstrap.GradleDaemon 7.6']);
+  const r = callLib(f.env, 'check_required && prune_gradle');
+  assert.equal(r.status, 0, r.stderr);
+  for (const p of ['caches/8.5', 'wrapper/dists/gradle-8.5-bin', 'daemon/8.5']) assert.ok(!existsSync(join(g, p)), `${p} 가 남았습니다`);
+  for (const p of ['caches/8.14.3', 'caches/7.6', 'caches/modules-2', 'caches/jars-9', 'caches/transforms-4', 'caches/build-cache-1',
+    'wrapper/dists/gradle-8.14.3-bin', 'wrapper/dists/gradle-7.6-all', 'daemon/8.14.3', 'daemon/7.6']) assert.ok(existsSync(join(g, p)), `${p} 가 사라졌습니다`);
+  assert.match(r.stderr, /디스크 정리: gradle — 버전 폴더 3개·데몬 로그 0개 지움/);
+});
+
+test('pruneGradleKeepsPreReleaseVersionsInUse', (t) => {
+  // rc·milestone 처럼 대시가 더 든 버전도 저장소 고정·도는 데몬으로 지킨다. 안 쓰는 rc 는 지운다.
+  const f = fixture(t);
+  const g = makeGradleHome(f, [
+    'caches/9.0.0-rc-1', 'daemon/9.0.0-rc-1', 'wrapper/dists/gradle-9.0.0-rc-1-bin/x',
+    'caches/8.0-milestone-1', 'daemon/8.0-milestone-1', 'wrapper/dists/gradle-8.0-milestone-1-all/x',
+    'caches/9.1.0-rc-2', 'daemon/9.1.0-rc-2', 'wrapper/dists/gradle-9.1.0-rc-2-bin/x',
+    'caches/modules-2', 'caches/jars-9', 'caches/transforms-4', 'caches/build-cache-1',
+  ]);
+  const wrapper = f.d('work', 'agents', 'kodi', 'repos', 'WP', 'gradle', 'wrapper');
+  putGradleWrapper(wrapper, '9.0.0-rc-1');
+  fakePnpmPgrep(f, ['12 /opt/java org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.0-milestone-1']);
+  const r = callLib(f.env, 'check_required && prune_gradle');
+  assert.equal(r.status, 0, r.stderr);
+  for (const p of ['caches/9.1.0-rc-2', 'daemon/9.1.0-rc-2', 'wrapper/dists/gradle-9.1.0-rc-2-bin']) assert.ok(!existsSync(join(g, p)), `${p} 가 남았습니다`);
+  for (const p of ['caches/9.0.0-rc-1', 'daemon/9.0.0-rc-1', 'wrapper/dists/gradle-9.0.0-rc-1-bin',
+    'caches/8.0-milestone-1', 'daemon/8.0-milestone-1', 'wrapper/dists/gradle-8.0-milestone-1-all',
+    'caches/modules-2', 'caches/jars-9', 'caches/transforms-4', 'caches/build-cache-1']) assert.ok(existsSync(join(g, p)), `${p} 가 사라졌습니다`);
+});
+
+test('pruneGradleDeletesOldDaemonLogs', (t) => {
+  const f = fixture(t);
+  const g = makeGradleHome(f, ['daemon/8.14.3']);
+  fakePnpmPgrep(f);
+  const wrapper = f.d('work', 'agents', 'kodi', 'repos', 'WP', 'gradle', 'wrapper');
+  putGradleWrapper(wrapper, '8.14.3');
+  writeFileSync(join(g, 'daemon', '8.14.3', 'daemon-1.out.log'), 'x');
+  writeFileSync(join(g, 'daemon', '8.14.3', 'daemon-2.out.log'), 'x');
+  age(join(g, 'daemon', '8.14.3', 'daemon-1.out.log'), 8);
+  const r = callLib(f.env, 'check_required && prune_gradle');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(readdirSync(join(g, 'daemon', '8.14.3')), ['daemon-2.out.log']);
+  assert.match(r.stderr, /데몬 로그 1개 지움/);
+});
+
+test('pruneGradleSkipsVersionFoldersWhenOnlyDaemonVersionFound', (t) => {
+  // wrapper 버전이 하나도 없으면 도는 데몬 버전만 있어도 버전 폴더를 지우지 않는다(저장소가 받는 중이거나 미러 URL 일 수 있다).
+  const f = fixture(t);
+  const g = makeGradleHome(f, ['caches/8.5', 'daemon/8.5', 'wrapper/dists/gradle-8.5-bin/x', 'caches/7.6']);
+  fakePnpmPgrep(f, ['12 /opt/java org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.5']);
+  const r = callLib(f.env, 'check_required && prune_gradle');
+  assert.equal(r.status, 0, r.stderr);
+  for (const p of ['caches/8.5', 'daemon/8.5', 'wrapper/dists/gradle-8.5-bin', 'caches/7.6']) assert.ok(existsSync(join(g, p)), `${p} 가 사라졌습니다`);
+  assert.match(r.stderr, /디스크 정리: gradle — 건너뜀 — 지킬 버전을 못 찾음/);
+});
+
+test('pruneGradleSkipsVersionFoldersWhenKeepListEmpty', (t) => {
+  // wrapper 도 도는 gradle 도 못 찾으면 지킬 목록이 비어 모든 버전이 「안 쓰는 것」으로 보인다 — 버전 폴더는 두고 7일 넘은 데몬 로그만 지운다.
+  const f = fixture(t);
+  const g = makeGradleHome(f, ['caches/8.5', 'daemon/8.5', 'wrapper/dists/gradle-8.5-bin/x']);
+  fakePnpmPgrep(f);
+  writeFileSync(join(g, 'daemon', '8.5', 'old.out.log'), 'x');
+  age(join(g, 'daemon', '8.5', 'old.out.log'), 8);
+  const r = callLib(f.env, 'check_required && prune_gradle');
+  assert.equal(r.status, 0, r.stderr);
+  for (const p of ['caches/8.5', 'daemon/8.5', 'wrapper/dists/gradle-8.5-bin']) assert.ok(existsSync(join(g, p)), `${p} 가 사라졌습니다`);
+  assert.ok(!existsSync(join(g, 'daemon', '8.5', 'old.out.log')), '옛 데몬 로그가 남았습니다');
+  assert.match(r.stderr, /디스크 정리: gradle — 건너뜀 — 지킬 버전을 못 찾음/);
+  assert.match(r.stderr, /데몬 로그 1개 지움/);
+});
+
+test('pruneGradleKeepsVersionsFromNestedWrapperInRepoAndWorktree', (t) => {
+  // wrapper 가 apps/<앱>/gradle/wrapper 처럼 하위에 있어도(저장소·워크트리 모두) 그 버전은 지킨다. node_modules 안은 보지 않는다.
+  const f = fixture(t);
+  const g = makeGradleHome(f, ['caches/8.14.3', 'caches/8.10.2', 'caches/7.0', 'caches/6.9']);
+  fakePnpmPgrep(f);
+  const main = f.d('work', 'agents', 'kodi', 'repos', 'WP');
+  putGradleWrapper(join(main, 'apps', 'x', 'gradle', 'wrapper'), '8.14.3');
+  putGradleWrapper(join(main, '.claude', 'worktrees', 'WP-1', 'apps', 'x', 'gradle', 'wrapper'), '8.10.2');
+  putGradleWrapper(join(main, 'node_modules', 'y', 'gradle', 'wrapper'), '7.0');
+  const r = callLib(f.env, 'check_required && prune_gradle');
+  assert.equal(r.status, 0, r.stderr);
+  for (const p of ['caches/8.14.3', 'caches/8.10.2']) assert.ok(existsSync(join(g, p)), `${p} 가 사라졌습니다`);
+  for (const p of ['caches/7.0', 'caches/6.9']) assert.ok(!existsSync(join(g, p)), `${p} 가 남았습니다`);
+});
+
+test('pruneGradleNoopWithoutGradleHome', (t) => {
+  const f = fixture(t);
+  fakePnpmPgrep(f);
+  const r = callLib(f.env, 'check_required && prune_gradle');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+});
+
 // ---------------------------------------------------------------- 공용 감독·플러그인 도우미(WP-1445)
 
 test('runSupervisor_diesOnUnknownModeWithoutLooping', (t) => {
@@ -1377,4 +1632,312 @@ test('useBakedPlugin_adoptsScriptsOnlyWhenDriverExists', (t) => {
   assert.match(missing.stdout, /^rc=1 gw=$/m, missing.stderr);
   const ok = callLib(f.env, `use_baked_plugin "${plugin}" codex; echo "rc=$? gw=$GW_SCRIPTS"`);
   assert.match(ok.stdout, /^rc=0 gw=.*plugins\/genia-works\/scripts$/m, ok.stderr);
+});
+
+// ---------------------------------------------------------------- 디스크 정리 묶음·판정(WP-2360)
+
+/**
+ * 디스크 정리 묶음 시험용 fixture — 가짜 df·pnpm·pgrep 을 PATH 앞에 두고, 호출을 out/calls 에 남기는 가짜 agent-sweep·browser-prune·bg-job 을
+ * fake-scripts 에 둔다. df 는 FAKE_DF 의 「사용KB:사용%」 목록에서 호출 횟수(out/df-calls)번째 것을 낸다(모자라면 마지막 것). FAKE_DF=fail 이면 종료 1.
+ * 도장(state/disk-swept)은 지금 - stampAge 초로 쓴다(stampAge 가 null 이면 안 쓴다).
+ */
+function diskSweepFixture(t, { stampAge = null, df = '500000:50', env = {}, sweepBody = 'exit 0', pruneBody = 'exit 0' } = {}) {
+  const f = fixture(t, { env: { FAKE_DF: df, ...env } });
+  fakePnpmPgrep(f);
+  exe(f.d('bin', 'df'), `#!/bin/sh
+[ "$FAKE_DF" = fail ] && exit 1
+n=$(cat "$FAKE_OUT/df-calls" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo $n > "$FAKE_OUT/df-calls"
+i=0
+pick=""
+for e in $(echo "$FAKE_DF" | tr ',' ' '); do
+  i=$((i + 1))
+  pick=$e
+  [ $i -eq $n ] && break
+done
+used=\${pick%%:*}
+pct=\${pick##*:}
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/x 1000000 %s 0 %s%% /work\\n' "$used" "$pct"
+`);
+  mkdirSync(f.d('fake-scripts'), { recursive: true });
+  exe(f.d('fake-scripts', 'agent-sweep'), `#!/bin/sh\necho agent-sweep >> "$FAKE_OUT/calls"\necho 지운 워크트리 없음\n${sweepBody}\n`);
+  exe(f.d('fake-scripts', 'browser-prune'), `#!/bin/sh\necho browser-prune >> "$FAKE_OUT/calls"\necho 브라우저 그대로\n${pruneBody}\n`);
+  exe(f.d('fake-scripts', 'bg-job'), '#!/bin/sh\necho idle\n');
+  mkdirSync(f.d('work', '.gradle'), { recursive: true });
+  const aiDir = f.d('work', 'agents', 'kodi');
+  mkdirSync(join(aiDir, 'state'), { recursive: true });
+  const stamp = join(aiDir, 'state', 'disk-swept');
+  if (stampAge !== null) writeFileSync(stamp, `${Math.floor(Date.now() / 1000) - stampAge}\n`);
+  const due = () => callLib(f.env, `check_required && adopt_plugin_scripts "${f.d('plugin', 'scripts')}" && GW_SCRIPTS="${f.d('fake-scripts')}" && sweep_disk_due`);
+  const calls = () => outFile(f, 'calls');
+  const stampValue = () => (existsSync(stamp) ? Number(readFileSync(stamp, 'utf8').trim()) : null);
+  return { f, due, calls, stampValue };
+}
+
+test('sweepDiskDueRunsAllStepsWhenStampOlderThanADay', (t) => {
+  const start = Math.floor(Date.now() / 1000);
+  const x = diskSweepFixture(t, { stampAge: 90000 });
+  const r = x.due();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(x.calls(), 'agent-sweep\nbrowser-prune\n');
+  assert.match(pnpmLog(x.f), /^store prune$/m);
+  // 단계 로그가 워크트리 → 브라우저 → pnpm → gradle 순으로 나온다.
+  const at = ['워크트리 —', '브라우저 —', 'pnpm —', 'gradle —'].map((k) => r.stderr.indexOf(`디스크 정리: ${k}`));
+  assert.ok(at.every((i) => i >= 0), r.stderr);
+  assert.deepEqual([...at].sort((a, b) => a - b), at);
+  assert.ok(x.stampValue() >= start, '도장이 새로 써지지 않았습니다');
+});
+
+test('sweepDiskDueSkipsWithinADayBelowThreshold', (t) => {
+  const x = diskSweepFixture(t, { stampAge: 3700, df: '500000:50' });
+  const before = x.stampValue();
+  const r = x.due();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(x.calls(), '');
+  assert.equal(x.stampValue(), before);
+});
+
+test('sweepDiskDueRunsAboveThresholdAfterMinGap', (t) => {
+  const x = diskSweepFixture(t, { stampAge: 3700, df: '850000:85' });
+  assert.equal(x.due().status, 0);
+  assert.equal(x.calls(), 'agent-sweep\nbrowser-prune\n');
+  // 같은 사용률이어도 최소 간격(1시간)이 안 지났으면 돌지 않는다.
+  const y = diskSweepFixture(t, { stampAge: 600, df: '850000:85' });
+  assert.equal(y.due().status, 0);
+  assert.equal(y.calls(), '');
+});
+
+test('sweepDiskDueWritesStampOnlyOnFirstTick', (t) => {
+  const x = diskSweepFixture(t, { stampAge: null, df: '950000:95' });
+  const r = x.due();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(x.calls(), '');
+  assert.ok(x.stampValue() > 0, '도장이 생기지 않았습니다');
+});
+
+test('sweepDiskDueIgnoresBrokenDf', (t) => {
+  const x = diskSweepFixture(t, { stampAge: 3700, df: 'fail' });
+  const r = x.due();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(x.calls(), '');
+});
+
+test('sweepDiskContinuesAfterStepFailure', (t) => {
+  const x = diskSweepFixture(t, { stampAge: 90000, sweepBody: 'exit 1', pruneBody: 'exit 1' });
+  const r = x.due();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(x.calls(), 'agent-sweep\nbrowser-prune\n');
+  assert.match(pnpmLog(x.f), /^store prune$/m);
+  assert.match(r.stderr, /디스크 정리: gradle —/);
+  assert.match(r.stderr, /경고/);
+});
+
+test('sweepDiskTreatsBrowserPruneExit3AsSkipNotWarning', (t) => {
+  const x = diskSweepFixture(t, { stampAge: 90000, pruneBody: 'exit 3' });
+  const r = x.due();
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /browser-prune 실패/);
+});
+
+test('sweepDiskSkipsBrowserPruneWhileBgJobRuns', (t) => {
+  // bg-job 이 running 이면 browser-prune 은 부르지 않고, 다른 단계(워크트리)는 그대로 돈다.
+  const x = diskSweepFixture(t, { stampAge: 90000 });
+  const jobs = x.f.d('work', 'agents', 'kodi', 'repos', 'WP', '.work-loop', 'state', 'jobs');
+  mkdirSync(jobs, { recursive: true });
+  writeFileSync(join(jobs, 'WP-1.pid'), '1\n');
+  exe(x.f.d('fake-scripts', 'bg-job'), '#!/bin/sh\necho running\n');
+  const r = x.due();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(x.calls(), 'agent-sweep\n');
+  assert.match(r.stderr, /디스크 정리: 브라우저 — 건너뜀 — 도는 작업/);
+  assert.match(r.stderr, /디스크 정리: gradle —/);
+});
+
+test('sweepDiskSkipsBrowserPruneWhilePlaywrightTestRuns', (t) => {
+  const x = diskSweepFixture(t, { stampAge: 90000 });
+  writeFileSync(x.f.d('out', 'cmdlines'), 'node /w/node_modules/.bin/playwright test --project=chromium\n');
+  const r = x.due();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(x.calls(), 'agent-sweep\n');
+  assert.match(r.stderr, /디스크 정리: 브라우저 — 건너뜀 — 도는 작업/);
+});
+
+test('sweepDiskCallsBrowserPruneWhenNothingRuns', (t) => {
+  const x = diskSweepFixture(t, { stampAge: 90000 });
+  const r = x.due();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(x.calls(), 'agent-sweep\nbrowser-prune\n');
+  assert.doesNotMatch(r.stderr, /브라우저 — 건너뜀/);
+});
+
+test('stampDiskSweptWithStaleStampSchedulesSweepAboutMinGapAfterBoot', (t) => {
+  // 옛 도장 + 사용률 80% + 감독 시작 → 부팅 조용한 시간(MIN_GAP) 동안은 안 돌고, 부팅 시각이 MIN_GAP 보다 옛날이 되면 돈다.
+  const x = diskSweepFixture(t, { stampAge: 200000, df: '800000:80' });
+  const state = x.f.d('work', 'agents', 'kodi', 'state');
+  const now = () => Math.floor(Date.now() / 1000);
+  const r = callLib(x.f.env, 'check_required && mark_disk_boot && stamp_disk_swept');
+  assert.equal(r.status, 0, r.stderr);
+  const age = now() - x.stampValue();
+  assert.ok(Math.abs(age - (86400 - 3600)) <= 5, `도장 나이 ${age}`);
+  const boot = Number(readFileSync(join(state, 'disk-boot'), 'utf8').trim());
+  assert.ok(Math.abs(now() - boot) <= 5, `부팅 시각 ${boot}`);
+  assert.equal(x.due().status, 0);
+  assert.equal(x.calls(), '');
+  // 부팅·도장을 옛날로 돌린다 — 도장은 하루 넘게, 부팅은 MIN_GAP 넘게.
+  writeFileSync(join(state, 'disk-swept'), `${now() - 86400 - 1}\n`);
+  writeFileSync(join(state, 'disk-boot'), `${now() - 3601}\n`);
+  assert.equal(x.due().status, 0);
+  assert.match(x.calls(), /agent-sweep/);
+});
+
+test('sweepDiskDueSkipsDuringBootQuietPeriodEvenWhenStampDue', (t) => {
+  // 도장이 하루 넘게 옛날(돌 때)이어도 부팅 직후(조용한 시간)에 사용률 80% 이면 안 돈다. 조용한 시간 검사를 지우면 이 시험이 깨져야 한다.
+  const x = diskSweepFixture(t, { stampAge: 90000, df: '800000:80' });
+  writeFileSync(join(x.f.d('work', 'agents', 'kodi', 'state'), 'disk-boot'), `${Math.floor(Date.now() / 1000)}\n`);
+  assert.equal(x.due().status, 0);
+  assert.equal(x.calls(), '');
+});
+
+test('sweepDiskDueRunsDuringBootQuietPeriodWhenUsageUrgent', (t) => {
+  // 부팅 직후라도 사용률 95%(>= 90) 이고 도장이 MIN_GAP 보다 옛날이면 돈다. 80% 면 안 돈다.
+  const x = diskSweepFixture(t, { stampAge: 3700, df: '950000:95' });
+  writeFileSync(join(x.f.d('work', 'agents', 'kodi', 'state'), 'disk-boot'), `${Math.floor(Date.now() / 1000)}\n`);
+  assert.equal(x.due().status, 0);
+  assert.equal(x.calls(), 'agent-sweep\nbrowser-prune\n');
+  const y = diskSweepFixture(t, { stampAge: 3700, df: '800000:80' });
+  writeFileSync(join(y.f.d('work', 'agents', 'kodi', 'state'), 'disk-boot'), `${Math.floor(Date.now() / 1000)}\n`);
+  assert.equal(y.due().status, 0);
+  assert.equal(y.calls(), '');
+});
+
+test('sweepDiskDueRunsUrgentInQuietPeriodEvenWithoutStamp', (t) => {
+  // 부팅 정리가 계속 실패해 도장이 없어도, 조용한 시간에 사용률 95% 면 돈다. 80% 면 돌지도 도장을 쓰지도 않는다.
+  const x = diskSweepFixture(t, { df: '950000:95' });
+  writeFileSync(join(x.f.d('work', 'agents', 'kodi', 'state'), 'disk-boot'), `${Math.floor(Date.now() / 1000)}\n`);
+  assert.equal(x.due().status, 0);
+  assert.equal(x.calls(), 'agent-sweep\nbrowser-prune\n');
+  assert.notEqual(x.stampValue(), null);
+  const y = diskSweepFixture(t, { df: '800000:80' });
+  writeFileSync(join(y.f.d('work', 'agents', 'kodi', 'state'), 'disk-boot'), `${Math.floor(Date.now() / 1000)}\n`);
+  assert.equal(y.due().status, 0);
+  assert.equal(y.calls(), '');
+  assert.equal(y.stampValue(), null);
+});
+
+test('sweepDiskDueIgnoresFutureBootStampAndSweepsFutureDiskStamp', (t) => {
+  // 시계가 되감겨 부팅 시각이 미래 → 조용한 시간 없음(도장이 하루 넘게 옛날이면 돈다).
+  const now = Math.floor(Date.now() / 1000);
+  const x = diskSweepFixture(t, { stampAge: 90000, df: '500000:50' });
+  writeFileSync(join(x.f.d('work', 'agents', 'kodi', 'state'), 'disk-boot'), `${now + 5000}\n`);
+  assert.equal(x.due().status, 0);
+  assert.match(x.calls(), /agent-sweep/);
+  // 도장이 미래 → 돌 때가 된 것으로 본다.
+  const y = diskSweepFixture(t, { stampAge: -5000, df: '500000:50' });
+  assert.equal(y.due().status, 0);
+  assert.match(y.calls(), /agent-sweep/);
+});
+
+test('stampDiskSweptReplacesFutureStamp', (t) => {
+  const x = diskSweepFixture(t, { stampAge: -50000 });
+  assert.equal(callLib(x.f.env, 'check_required && stamp_disk_swept').status, 0);
+  const age = Math.floor(Date.now() / 1000) - x.stampValue();
+  assert.ok(Math.abs(age - (86400 - 3600)) <= 5, `도장 나이 ${age}`);
+});
+
+test('failingStartProjectsNeverStampsDiskSweptNorRewritesDiskBoot', (t) => {
+  // 프로젝트 목록을 못 읽어 start_projects 가 계속 실패해도(감독 회차마다 다시 불린다) 도장도 부팅 시각도 건드리지 않는다.
+  const x = diskSweepFixture(t, { stampAge: null });
+  const state = x.f.d('work', 'agents', 'kodi', 'state');
+  const boot = join(state, 'disk-boot');
+  writeFileSync(boot, '12345\n');
+  const r = callLib(x.f.env, `check_required && adopt_plugin_scripts "${x.f.d('plugin', 'scripts')}" && GW_SCRIPTS="${x.f.d('fake-scripts')}" && list_projects() { return 1; } && { start_projects; start_projects; start_projects; echo done; }`);
+  assert.match(r.stdout, /done/, r.stderr);
+  assert.equal(x.stampValue(), null);
+  assert.equal(readFileSync(boot, 'utf8').trim(), '12345');
+});
+
+test('stampDiskSweptLeavesFreshStampAndStampsMissingOne', (t) => {
+  // EVERY − MIN_GAP 보다 젊은 도장은 그대로 둔다. 도장이 없으면 EVERY - MIN_GAP 으로 쓴다. 한 Pod 에 한 번만 맞춘다.
+  const x = diskSweepFixture(t, { stampAge: 5000 });
+  const before = x.stampValue();
+  assert.equal(callLib(x.f.env, 'check_required && stamp_disk_swept').status, 0);
+  assert.equal(x.stampValue(), before);
+  const y = diskSweepFixture(t, { stampAge: null });
+  assert.equal(callLib(y.f.env, 'check_required && stamp_disk_swept').status, 0);
+  const age = Math.floor(Date.now() / 1000) - y.stampValue();
+  assert.ok(Math.abs(age - (86400 - 3600)) <= 5, `도장 나이 ${age}`);
+});
+
+test('stampDiskSweptRunsOnlyOncePerPod', (t) => {
+  // 같은 셸에서 두 번 불러도(사이에 도장이 옛날이 돼도) 두 번째는 도장을 다시 쓰지 않는다 — DISK_STAMPED 가드.
+  const x = diskSweepFixture(t, { stampAge: null });
+  const stampFile = join(x.f.d('work', 'agents', 'kodi', 'state'), 'disk-swept');
+  const stale = Math.floor(Date.now() / 1000) - 200000;
+  const r = callLib(x.f.env, `check_required && stamp_disk_swept && echo ${stale} > "${stampFile}" && stamp_disk_swept`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(x.stampValue(), stale);
+});
+
+test('sweepDiskDueCutsOffAtTimeout', (t) => {
+  const x = diskSweepFixture(t, { stampAge: 90000, env: { GENIA_DISK_SWEEP_TIMEOUT: '1' }, sweepBody: 'exec sleep 30' });
+  const t0 = Date.now();
+  const start = Math.floor(t0 / 1000);
+  const r = x.due();
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(Date.now() - t0 < 15000, '제한 시간에 끊지 못했습니다');
+  assert.match(r.stderr, /끝나지 않아 끊었습니다/);
+  assert.ok(x.stampValue() >= start);
+});
+
+test('sweepDiskStepTimeoutDoesNotStarveLaterSteps', (t) => {
+  // agent-sweep 이 멈춰도 자기 시한(GENIA_SWEEP_TIMEOUT)에 끊기고 browser-prune·pnpm·gradle 단계는 그대로 돈다.
+  const x = diskSweepFixture(t, { stampAge: 90000, env: { GENIA_SWEEP_TIMEOUT: '1' }, sweepBody: 'exec sleep 30' });
+  const t0 = Date.now();
+  const r = x.due();
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(Date.now() - t0 < 15000, '단계 시한에 끊지 못했습니다');
+  assert.match(r.stderr, /agent-sweep 이 시한 안에 끝나지 않아/);
+  assert.match(x.calls(), /^browser-prune$/m);
+  assert.match(pnpmLog(x.f), /^store prune$/m);
+  assert.match(r.stderr, /디스크 정리: gradle —/);
+  assert.doesNotMatch(r.stderr, /디스크 정리가 .*초 안에 끝나지 않아/);
+});
+
+test('sweepDiskDueFallsBackToDefaultOnNonNumericTimeout', (t) => {
+  // 숫자가 아닌 시한은 기본(900)으로 되돌린다 — 꺼지지 않고, 멈춘 정리를 끊을 수 있는 값이 남는다.
+  const x = diskSweepFixture(t, { stampAge: 90000, env: { GENIA_DISK_SWEEP_TIMEOUT: 'abc' } });
+  const r = callLib(x.f.env, 'printf "%s\\n" "$GENIA_DISK_SWEEP_TIMEOUT"');
+  assert.equal(r.stdout.trim(), '900');
+});
+
+test('sweepDiskLogsUsageBeforeAfter', (t) => {
+  const x = diskSweepFixture(t, { stampAge: 90000, df: '800000:80,700000:70' });
+  const r = x.due();
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /디스크 정리: \/work 사용 80% → 70% \(확보 97\.7MiB\)/);
+});
+
+test('sweepDiskLogsUnknownUsageWhenDfBroken', (t) => {
+  const x = diskSweepFixture(t, { stampAge: 90000, df: 'fail' });
+  const r = x.due();
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /디스크 정리: \/work 사용 \?% → \?% \(확보 \?\)/);
+});
+
+test('humanSizeFormatsKiBMiBGiB', (t) => {
+  const f = fixture(t);
+  const r = callLib(f.env, 'for n in 0 -5 512 1023 1024 100000 1048570 1048576 1572864; do human_size $n; echo; done');
+  assert.deepEqual(r.stdout.split('\n').filter(Boolean), ['0KiB', '0KiB', '512KiB', '1023KiB', '1.0MiB', '97.7MiB', '1.0GiB', '1.0GiB', '1.5GiB']);
+});
+
+test('superviseTickCallsSweepDiskDue', (t) => {
+  // tick 회차 끝에서 sweep_disk_due 가 돈다(도장이 하루 넘었으면 agent-sweep 호출). boot 모드는 루프가 돌아오지 않아 소스에서 sweep_tmp_due 옆에 있는지 본다.
+  const x = diskSweepFixture(t, { stampAge: 90000 });
+  exe(join(x.f.d('fake-scripts'), 'agent-window'), '#!/bin/sh\nexit 0\n');
+  const r = callLib(x.f.env, `check_required && adopt_plugin_scripts "${x.f.d('plugin', 'scripts')}" && GW_SCRIPTS="${x.f.d('fake-scripts')}" && PROJECTS_READY=1 && EVENTS_WARNED=1 && sweep_tmp_due() { :; } && can_launch() { return 1; } && tick`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(x.calls(), /^agent-sweep$/m);
+  const src = readFileSync(lib, 'utf8');
+  assert.equal([...src.matchAll(/^\s*sweep_tmp_due\n\s*sweep_disk_due$/gm)].length, 2, 'tick 끝과 boot 루프 둘 다 sweep_tmp_due 뒤에 sweep_disk_due 가 있어야 합니다');
 });
