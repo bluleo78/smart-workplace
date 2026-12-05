@@ -727,6 +727,8 @@ describe('본문이 직전 템플릿 원문으로 돌아가면 「바꾸기」 �
   it('다른 글이 남아 있으면 안내가 그대로 남는다', async () => {
     const { body } = await setup()
     await act(async () => { editorOf(body()).commands.setContent('기능 결함 본문 다른 글', true) })
+    // 안내가 사라지는 쪽의 시험처럼 반영 시간을 두고 단언한다 — 바로 단언하면 사라지는 갱신이 늦게 와도 통과한다.
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
     expect(screen.getByTestId('create-template-blocked')).toBeInTheDocument()
     expect(bodyText(body)).toBe('기능 결함 본문 다른 글')
   })

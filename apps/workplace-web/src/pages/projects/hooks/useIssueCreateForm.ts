@@ -233,14 +233,8 @@ export function useIssueCreateForm({
   // 사람이 고른 템플릿이 「바꾸기」 대기 중인가 — (1) 같은 유형 템플릿을 골랐으나 본문을 못 덮은 경우(selectTemplate),
   // (2) 대기 중 유형을 그 템플릿의 유형으로 직접 바꾼 경우. 안내가 사라질 때(본문 비움 등) 고른 템플릿을 적용하는 데 쓴다.
   // 기본 템플릿 자동 적용이 막힌 경우는 세우지 않는다(나중에 본문을 비워도 기본 템플릿은 안 들어간다).
-  const keptPendingTemplate = useRef(false);
-  // keptPendingTemplate 의 렌더용 짝 — 렌더 중에는 ref 를 읽지 않으므로 templateBlocked 판정이 이 state 를 본다.
-  const [keptPendingFlag, setKeptPendingFlag] = useState(false);
-  // ref(이펙트·핸들러용)와 state(렌더용)를 항상 함께 바꾼다 — 한쪽만 바꾸면 판정이 어긋난다.
-  const setKeptPending = (v: boolean) => {
-    keptPendingTemplate.current = v;
-    setKeptPendingFlag(v);
-  };
+  // 렌더(templateBlocked 판정)와 effect 가 같은 값을 보도록 ref 없이 state 하나로만 둔다 — ref 를 따로 두면 두 곳이 어긋난다(WP-2379 리뷰 후속).
+  const [keptPendingFlag, setKeptPending] = useState(false);
   // keepApplied 면 직전 템플릿 원문 기록은 남긴다(프로젝트 전환 — 손대지 않은 템플릿 본문이 새 프로젝트 템플릿으로 바뀌게).
   const resetTemplateState = (keepApplied = false) => {
     // 창 다시 열기·프로젝트 전환에서 유지 상태가 이어지지 않게 푼다.
@@ -391,7 +385,7 @@ export function useIssueCreateForm({
     prevTypeId.current = watchedTypeId;
     // 「바꾸기」 대기 중 유형을 그 템플릿의 유형으로 직접 바꿔 선택을 유지한 경우 — 안내가 사라지면(본문을 비움 등) 고른 템플릿을 적용하고
     // 대기를 끝낸다. 그대로 두면 선택은 보이는데 값이 안 들어가고, 나중에 본문을 쓸 때 안내가 다시 뜬다.
-    if (typeUnchanged && keptPendingTemplate.current && pickedTemplate && pickedTemplate.typeId === watchedTypeId && !templateBlocked) {
+    if (typeUnchanged && keptPendingFlag && pickedTemplate && pickedTemplate.typeId === watchedTypeId && !templateBlocked) {
       setBlockedFlag(false);
       // 적용이 다시 막혔으면(이론상 이 effect 는 안내가 사라진 때만 돌아 닿지 않지만 규칙을 selectTemplate 과 맞춘다) 대기를 유지한다.
       setKeptPending(applyTemplate(pickedTemplate, false));
@@ -401,7 +395,7 @@ export function useIssueCreateForm({
       setSelectedTemplateId(null);
       setBlockedFlag(false);
     }
-  }, [pickedTemplate, watchedTypeId, templateBlocked]);
+  }, [pickedTemplate, watchedTypeId, templateBlocked, keptPendingFlag]);
 
   // dialog가 열릴 때 폼 상태 초기화 — 닫혀있는 동안 react-hook-form 상태가 유지되므로 재열기 시 reset 필요.
   useEffect(() => {
