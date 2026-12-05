@@ -150,7 +150,7 @@ class PushContentServiceTest extends IntegrationTestBase {
                 null,
                 false,
                 "GitLab 연동"));
-    assertThat(m.body()).isEqualTo("GitLab 연동님이 상태를 '진행 중'으로 변경했습니다");
+    assertThat(m.body()).isEqualTo("GitLab 연동이 상태를 '진행 중'으로 변경했습니다");
   }
 
   /**

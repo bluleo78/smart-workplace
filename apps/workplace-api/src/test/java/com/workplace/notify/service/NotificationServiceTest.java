@@ -191,6 +191,8 @@ class NotificationServiceTest extends IntegrationTestBase {
             n -> {
               assertThat(n.actorId()).isNull();
               assertThat(n.actorName()).isEqualTo("GitLab 연동");
+              // 연동 라벨 알림은 SYSTEM 종류 — 웹이 「님」 없는 문구로 읽는다(WP-2367)
+              assertThat(n.actorKind()).isEqualTo("SYSTEM");
             });
     assertThat(events.stream(InboxPushRequestedEvent.class))
         .singleElement()

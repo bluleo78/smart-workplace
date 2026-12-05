@@ -43,13 +43,18 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
 
   /**
    * 이슈가 할 일이면 진행 중으로 옮긴다. UPDATE 가 {@code status='TODO'} 조건부라 읽은 뒤 사람이 먼저 바꾼 이슈를 덮어쓰지 않고 그때는
-   * 이력·이벤트도 없다. 진행 중 범주 상태가 없으면 경고만 남기고 건너뛴다 — 연결 저장·동기화 전체를 실패시키지 않는다. 프로젝트 행이 없으면 상태·이력은 바뀐 뒤라
-   * 이벤트 없이 true 를 돌려준다.
+   * 이력·이벤트도 없다. 진행 중 범주 상태가 없으면 경고만 남기고 건너뛴다 — 연결 저장·동기화 전체를 실패시키지 않는다. 프로젝트 행이 없으면 아무것도 쓰지 않고
+   * false 를 돌려준다 — 상태만 바뀌고 알림·화면 갱신이 없는 「조용한 변경」을 남기지 않으려고 쓰기 전에 읽는다.
    */
   @Override
   public boolean startIfTodo(long projectId, long issueId, String actorLabel, Instant at) {
     var issue = issueRepository.findById(issueId).orElse(null);
     if (issue == null || !IssueStatuses.TODO.equals(issue.status())) return false;
+    var project = projectRepository.findById(projectId).orElse(null);
+    if (project == null) {
+      log.warn("연동 상태 변경 건너뜀 — 프로젝트 행이 없음: projectId={}", projectId);
+      return false;
+    }
     var inProgress =
         statusRepository.findDefault(projectId, IssueStatuses.IN_PROGRESS).orElse(null);
     if (inProgress == null) {
@@ -66,11 +71,6 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
         inProgress.name(),
         OffsetDateTime.ofInstant(at, ZoneOffset.UTC));
 
-    var project = projectRepository.findById(projectId).orElse(null);
-    if (project == null) {
-      log.warn("연동 상태 변경의 알림·갱신 건너뜀 — 프로젝트 행이 없음: projectId={}", projectId);
-      return true;
-    }
     // 상태 변경 이벤트 — 행위자(사람)는 없고 라벨만 싣는다. 알림 수신자·AI 요약이 이 이벤트로 돈다.
     publisher.publishEvent(
         new IssueStatusChangedEvent(

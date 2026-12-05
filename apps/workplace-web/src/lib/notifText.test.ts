@@ -131,3 +131,18 @@ describe('AI 사용 한도 문구 (WP-2108)', () => {
     expect(notificationAction(n({ type: 'AI_ASSISTANT_LIMIT_WAIT' }))).toBe('AI 사용 한도');
   });
 });
+
+// WP-2367 — 연동(GitLab)이 바꾼 상태 변경: 행위자가 사람이 아니라 「GitLab 연동」이라 「님」 없이 읽힌다.
+describe('연동 행위자 문구 (WP-2367)', () => {
+  it('actorKind=SYSTEM 이면 「님」을 뺀다', () => {
+    expect(
+      notificationAction(n({ type: 'STATUS_CHANGED', statusName: '진행 중', actorId: null, actorName: 'GitLab 연동', actorKind: 'SYSTEM' })),
+    ).toBe("이 상태를 '진행 중'으로 변경했습니다");
+  });
+
+  it('사람·AI 행위자는 그대로 「님이」', () => {
+    expect(notificationAction(n({ type: 'STATUS_CHANGED', statusName: '진행 중', actorKind: 'HUMAN' }))).toBe(
+      "님이 상태를 '진행 중'으로 변경했습니다",
+    );
+  });
+});
