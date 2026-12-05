@@ -1,7 +1,7 @@
 // Reconciler — 가짜 클러스터·Works 로 조정 한 회차씩 돌려 Review Focus(키 재발급 폭주·applyNow·STOPPED)를 단언한다.
 import { describe, expect, it, vi } from 'vitest';
 import type { V1ConfigMap, V1PersistentVolumeClaim, V1Pod, V1Secret } from '@kubernetes/client-node';
-import { ClusterCheck, ReconcileLoop, Reconciler, skipWhileRunning, type ReconcileResult } from './reconciler.js';
+import { ClusterCheck, ReconcileLoop, RETRY_ON_ERROR_MS, Reconciler, skipWhileRunning, withReadTimeout, type ReconcileResult } from './reconciler.js';
 import { ClusterError } from './k8s/cluster.js';
 import { buildAgentResources, buildAgentSecret } from './k8s/manifest.js';
 import { duCommand } from './k8s/nodeDisk.js';
@@ -3252,5 +3252,123 @@ describe('skipWhileRunning(WP-2361)', () => {
     await second;
     expect(run()).toBeDefined();
     expect(fn).toHaveBeenCalledTimes(3);
+  });
+});
+
+// WP-2384 테스트 공용 — 조용한 로그, 제한 시간 20ms 인 Reconciler, 예약 간격만 모으는 가짜 타이머
+const silent = { info: () => {}, warn: () => {}, error: () => {} };
+const make = (cluster: FakeCluster, works: FakeWorks, log: typeof silent = silent) =>
+  new Reconciler({ cluster, works, cfg: runnerConfig(), now: () => NOW, log, clusterReadTimeoutMs: 20 });
+const recordingTimers = () => {
+  const scheduled: number[] = [];
+  const timers = {
+    setTimeout: (_fn: () => void, ms: number) => {
+      scheduled.push(ms);
+      return scheduled.length;
+    },
+    clearTimeout: () => {},
+  };
+  return { timers, scheduled };
+};
+
+// WP-2384: 조정 회차의 k8s 목록 읽기가 영영 답하지 않아도 제한 시간 뒤 회차가 오류로 끝나 루프가 다시 돈다
+describe('조정 회차의 목록 읽기가 멈추면 (WP-2384)', () => {
+  it('endsTheRoundAfterTheTimeoutWithAKoreanReason', async () => {
+    const cluster = new FakeCluster();
+    const r = make(cluster, new FakeWorks(desired([desiredAgent()])));
+    cluster.hang.add('managed');
+    await expect(r.reconcileOnce()).rejects.toThrow('쿠버네티스 관리 리소스 목록 조회가 1초 안에 답하지 않았습니다');
+    expect(cluster.hungWithSignal).toBe(1);
+  });
+
+  it('runsTheNextRoundAfterAHungOne', async () => {
+    const cluster = new FakeCluster();
+    const r = make(cluster, new FakeWorks(desired([desiredAgent()])));
+    cluster.hang.add('managed');
+    await expect(r.reconcileOnce()).rejects.toThrow('안에 답하지 않았습니다');
+    cluster.hang.delete('managed');
+    await r.reconcileOnce();
+    expect(cluster.calls).toContain('apply Pod/agent-42');
+  });
+
+  it('passesRealErrorsThrough', async () => {
+    const cluster = new FakeCluster();
+    const r = make(cluster, new FakeWorks(desired([desiredAgent()])));
+    vi.spyOn(cluster, 'listManaged').mockRejectedValueOnce(new Error('boom'));
+    await expect(r.reconcileOnce()).rejects.toThrow('boom');
+  });
+
+  it('letsReconcileLoopLogAndRetryInsteadOfHanging', async () => {
+    const cluster = new FakeCluster();
+    const r = make(cluster, new FakeWorks(desired([desiredAgent()])));
+    cluster.hang.add('managed');
+    const errors: unknown[][] = [];
+    const { timers, scheduled } = recordingTimers();
+    const loop = new ReconcileLoop(() => r.reconcileOnce(), { ...silent, error: (...a: unknown[]) => errors.push(a) }, timers);
+    await loop.trigger();
+    expect(errors[0]?.[0]).toBe('조정 실패 — 다시 시도합니다');
+    expect(scheduled).toEqual([RETRY_ON_ERROR_MS]);
+  });
+});
+
+// WP-2384: 클러스터 다시 보기(30초)의 Pod 목록 읽기가 영영 답하지 않아도 제한 시간 뒤 오류로 끝나 다음 간격에 다시 본다
+describe('클러스터 다시 보기의 Pod 목록이 멈추면 (WP-2384)', () => {
+  it('rejectsAfterTheTimeout', async () => {
+    const cluster = new FakeCluster();
+    const r = make(cluster, new FakeWorks(desired([desiredAgent()])));
+    await r.reconcileOnce();
+    cluster.hang.add('pods');
+    await expect(r.clusterNeedsReconcile()).rejects.toThrow('쿠버네티스 Pod 목록 조회가 1초 안에 답하지 않았습니다');
+    expect(cluster.hungWithSignal).toBe(1);
+  });
+
+  it('clusterCheckWarnsAndSchedulesTheNext', async () => {
+    const cluster = new FakeCluster();
+    const r = make(cluster, new FakeWorks(desired([desiredAgent()])));
+    await r.reconcileOnce();
+    cluster.hang.add('pods');
+    const logs: unknown[][] = [];
+    const log = { ...silent, warn: (...a: unknown[]) => logs.push(a) };
+    const { timers, scheduled } = recordingTimers();
+    const wake = vi.fn();
+    const check = new ClusterCheck(() => r.clusterNeedsReconcile(), wake, 30_000, log, timers);
+    await check.tick();
+    expect(wake).not.toHaveBeenCalled();
+    expect(logs[0]?.[0]).toBe('클러스터 다시 보기 실패 — 다음 간격에 다시 봅니다');
+    expect(String((logs[0]?.[1] as { error?: unknown })?.error)).toContain('쿠버네티스 Pod 목록 조회가 1초 안에 답하지 않았습니다');
+    expect(scheduled).toEqual([30_000]);
+  });
+});
+
+// WP-2384 코드 리뷰: signal 에 반응하지 않는 단계에서 멈춰도 제한 시간 뒤 제어를 돌려받고, 작업 화면 조회도 같은 제한 시간을 쓴다
+describe('withReadTimeout (WP-2384)', () => {
+  it('rejectsAfterTheTimeoutEvenIfFnIgnoresTheSignal', async () => {
+    let seen: AbortSignal | undefined;
+    const outcome = withReadTimeout(20, 'Pod 목록', (signal) => {
+      seen = signal;
+      return new Promise<never>(() => {});
+    });
+    await expect(outcome).rejects.toThrow('쿠버네티스 Pod 목록 조회가 1초 안에 답하지 않았습니다');
+    expect(seen?.aborted).toBe(true);
+  });
+
+  it('returnsTheResultAndPassesRealErrorsThrough', async () => {
+    await expect(withReadTimeout(1_000, 'Pod 목록', async () => 7)).resolves.toBe(7);
+    await expect(withReadTimeout(1_000, 'Pod 목록', async () => { throw new Error('boom'); })).rejects.toThrow('boom');
+  });
+
+  it('roundsSecondsUpInTheReason', async () => {
+    await expect(withReadTimeout(1_500, 'Pod 목록', () => new Promise<never>(() => {}))).rejects.toThrow('2초 안에');
+  });
+});
+
+describe('작업 화면 조회의 목록 읽기가 멈추면 (WP-2384)', () => {
+  it('findRunningAgentPodRejectsAfterTheTimeout', async () => {
+    const cluster = new FakeCluster();
+    const r = make(cluster, new FakeWorks(desired([desiredAgent()])));
+    await r.reconcileOnce();
+    cluster.hang.add('managed');
+    await expect(r.findRunningAgentPod(42)).rejects.toThrow('쿠버네티스 관리 리소스 목록 조회가 1초 안에 답하지 않았습니다');
+    expect(cluster.hungWithSignal).toBe(1);
   });
 });
