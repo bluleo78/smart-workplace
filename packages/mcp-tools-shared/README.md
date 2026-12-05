@@ -90,12 +90,12 @@ workplace-mcp 는 이 태그로 `/mcp/x/{apps}`·`X-MCP-Toolsets` 연결을 걸�
 | `list_channel_messages` | `cursor`, `limit`(기본 50·최대 100) | `{ items, hasMore?, nextCursor? }` | `MessagePage`(`MessageController`) |
 | `list_projects` | `page`, `size` | `{ items, total, hasMore?, nextPage? }` | `PageResponse`(`ProjectController`) |
 | `search_members` | `page`, `size` | `{ items, total, hasMore?, nextPage? }` | `PageResponse`(`MemberController`) |
-| `list_notifications` | `cursor?`, `offset`, `limit` | `{ unreadCount, items, hasMore?, nextCursor? }` | 평면 목록 + keyset 커서(WP-2390, `<시각>|<id>|<다음 offset>`) — 커서를 못 만들 때만 `nextOffset` 폴백(`NotificationController`) |
+| `list_notifications` | `cursor?`, `offset`, `limit` | `{ unreadCount, items, hasMore?, nextCursor? }` | 평면 목록 + keyset 커서(WP-2390, `<목록 표지 i·a>|<시각>|<id>|<다음 offset>`) — 커서를 못 만들 때만 `nextOffset` 폴백(`NotificationController`) |
 | `list_contacts` | `cursor`, `limit` | `{ items, hasMore?, nextCursor? }` | `ContactPage`(`ContactController`) — 서버는 `nextCursor` 만 주므로 도구가 `hasMore:true` 를 함께 싣는다 |
 
 - 서버 `PageResponse` 에는 `last` 가 없어 다음 페이지 여부를 `page + 1 < totalPages` 로 계산한다.
 - `list_issues`(서버가 `size` 건을 채우면 `hasMore` — 마지막 페이지가 정확히 `size` 건이면 빈 다음 페이지가 올 수 있다)와 `list_notifications`(총 개수를 안 줘 한 페이지가 꽉 차면 `hasMore`)만 `hasMore` 가 true 여도 다음 페이지가 비어 있을 수 있다. 설명이 이를 안내한다. `list_channel_messages`(서버가 limit+1 로 조회)와 번호 페이지 도구(`totalPages` 로 계산)는 정확하다.
-- `list_notifications` 의 `nextCursor` 는 서버 목록 기준 위치다. `unreadOnly` 에서는 마지막으로 담은 행 바로 뒤를 가리키고, 서버 쪽마다 마지막 행으로 커서를 갱신해 읽는다. `cursor` 입력이 있으면 `offset` 입력은 무시한다.
+- `list_notifications` 의 `nextCursor` 는 서버 목록 기준 위치다. `unreadOnly` 에서는 마지막으로 담은 행 바로 뒤를 가리키고, 서버 쪽마다 마지막 행으로 커서를 갱신해 읽는다. `cursor` 입력이 있으면 `offset` 입력은 무시한다. 커서의 목록 표지(`i` 인박스·`a` 보관함)가 `archived` 입력과 다르거나 시각 자리가 날짜가 아니면 도구가 거절한다.
 - 서버에 페이지가 없는 목록은 위 표 대상이 아니다. 아래 표처럼 도구가 limit 으로 자르고 이어 읽을 수 있으면 `hasMore`+`nextOffset`(`list_drive_items`·`list_channels`), 이어 읽을 수 없고 검색어를 좁혀야 하면 `truncated` 로 알린다. `truncated` 는 **잘렸을 때만 `truncated:true` 를 싣고 아니면 생략**한다(`list_thread_replies` 포함. 헬퍼 `truncatedView`).
 - 설명에는 "`hasMore` 가 있으면 `nextCursor` 로 이어 조회하거나, 이어 조회하지 않고 답한다면 일부만 담겼다고 밝히라"를 적는다(영어 문형은 아래 "도구 설명 쓰는 법"). AI Chat 의 subagent `agent.md` 와 라우터 프롬프트에도 같은 안내가 있다.
 
