@@ -194,6 +194,74 @@ class WorkflowUnresponsiveResumeTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("보고로 풀린 뒤 공동 담당이 이슈 담당에서 빠져 revision 이 올라도 풀어 준 AI 의 낡은 revision 이동을 받는다(WP-2407)")
+  void move_afterReportResume_thenCoAssigneeRemoved_oldRevisionAccepted() {
+    long bot = agent("EXTERNAL");
+    long bot2 = agent("EXTERNAL");
+    long issue = started(agentYaml(List.of(bot, bot2)), bot, bot2);
+    int before = runRevision(issue);
+    suspendUnresponsive(issue);
+    report(issue, bot, "WORKING", "하는 중", 200);
+    // 공동 담당 bot2 가 이슈 담당에서 빠진다 — 방문 담당만 바꾸고 revision 을 올리며 NODE_ASSIGNEES_CHANGED 를 쌓는다.
+    bridge.onIssueAssigneesRemoved(issue, List.of(bot2), pm);
+    assertThat(visit(issue, "work").getAssigneeIds()).containsExactly(bot);
+    assertThat(runRevision(issue)).isEqualTo(before + 3);
+
+    // 멈추기 전 값(before)·멈춘 뒤 값(before+1) 모두 제거 이벤트만큼 낡았을 뿐이라 받는다.
+    agentMove(issue, bot, "ask", "질문입니다", before, "k1");
+    assertThat(currentNode(issue)).isEqualTo("work_ask");
+  }
+
+  @Test
+  @DisplayName("보고로 풀린 뒤 공동 담당이 빠진 다음에도 멈춘 뒤 revision 으로 보낸 이동을 받는다(WP-2407)")
+  void move_afterReportResume_thenCoAssigneeRemoved_suspendedRevisionAccepted() {
+    long bot = agent("EXTERNAL");
+    long bot2 = agent("EXTERNAL");
+    long issue = started(agentYaml(List.of(bot, bot2)), bot, bot2);
+    int suspendedRevision = runRevision(issue) + 1;
+    suspendUnresponsive(issue);
+    report(issue, bot, "WORKING", "하는 중", 200);
+    bridge.onIssueAssigneesRemoved(issue, List.of(bot2), pm);
+
+    agentMove(issue, bot, "ask", "질문입니다", suspendedRevision, "k1");
+
+    assertThat(currentNode(issue)).isEqualTo("work_ask");
+  }
+
+  @Test
+  @DisplayName("반응 없음으로 멈춘 채 공동 담당이 빠져도 멈추기 전·멈춘 뒤 revision 이동은 풀고 받는다(WP-2407)")
+  void move_whileSuspended_thenCoAssigneeRemoved_oldRevisionsAccepted() {
+    long bot = agent("EXTERNAL");
+    long bot2 = agent("EXTERNAL");
+    long issue = started(agentYaml(List.of(bot, bot2)), bot, bot2);
+    int before = runRevision(issue);
+    suspendUnresponsive(issue);
+    bridge.onIssueAssigneesRemoved(issue, List.of(bot2), pm);
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+
+    // 멈춘 뒤 값(before+1)은 제거 한 건만큼 낡았지만 받는다.
+    agentMove(issue, bot, "ask", "질문입니다", before + 1, "k1");
+    assertThat(currentNode(issue)).isEqualTo("work_ask");
+    assertThat(resumed(issue)).hasSize(1);
+  }
+
+  @Test
+  @DisplayName("반응 없음으로 멈춘 채 공동 담당이 빠진 뒤 멈추기 전 revision 이동도 받는다(WP-2407)")
+  void move_whileSuspended_thenCoAssigneeRemoved_preSuspendRevisionAccepted() {
+    long bot = agent("EXTERNAL");
+    long bot2 = agent("EXTERNAL");
+    long issue = started(agentYaml(List.of(bot, bot2)), bot, bot2);
+    int before = runRevision(issue);
+    suspendUnresponsive(issue);
+    bridge.onIssueAssigneesRemoved(issue, List.of(bot2), pm);
+
+    agentMove(issue, bot, "ask", "질문입니다", before, "k1");
+
+    assertThat(currentNode(issue)).isEqualTo("work_ask");
+    assertThat(resumed(issue)).hasSize(1);
+  }
+
+  @Test
   @DisplayName("상태 없는 보고로 풀면 행이 작업 중이 되고 곧바로 다시 멈추지 않는다")
   void report_withoutState_resumes_andDoesNotResuspendImmediately() {
     long bot = agent("EXTERNAL");

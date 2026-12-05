@@ -319,6 +319,40 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName(
+      "여럿 중 하나만 이슈 담당에서 빠졌다 다시 들어오면 RETRY 가 둘 다 다시 맡겨 깨운다 — 남은 담당이 있어도 빠진 AI 는 후보다(WP-2407)")
+  void retry_oneOfSeveralRemovedThenReadded_resumesBoth() {
+    long bot = agent("EXTERNAL");
+    long bot2 = agent("EXTERNAL");
+    long issue = startedIssue(pairYaml(bot, bot2));
+    ok(
+        post(API + "/issues/" + issue + "/workflow/move")
+            .content(
+                om.writeValueAsString(
+                    Map.of(
+                        "fromNode", "triage",
+                        "outcome", "go",
+                        "assigneeIds", List.of(bot, bot2),
+                        "expectedRevision", 0,
+                        "idempotencyKey", "k1"))),
+        lead);
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    // 멈춘 동안 bot2 만 이슈 담당에서 빠져 방문 담당은 [bot] 만 남고(비지 않는다), 이어 bot2 를 다시 넣는다.
+    ok(assign(issue, lead, bot), pm);
+    ok(assign(issue, lead, bot, bot2), pm);
+    events.clear();
+
+    ok(recover(issue, "RETRY", null, null, runRevision(issue)), lead);
+
+    // 방문 담당이 비지 않았어도 빠졌던 bot2 는 지금 이슈 담당이라 다시 맡는다 — 둘 다 새 SUBMITTED 와 깨우기.
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(activeStates(issue, bot)).containsExactly("SUBMITTED");
+    assertThat(activeStates(issue, bot2)).containsExactly("SUBMITTED");
+    assertThat(wakes()).hasSize(1);
+    assertThat(wakes().getFirst().agentIds()).containsExactlyInAnyOrder(bot, bot2);
+  }
+
+  @Test
   @DisplayName("멈춘 노드의 담당이 모두 이슈에서 빠졌으면 RETRY 는 422 WORKFLOW_ASSIGNEE_REQUIRED 이고 아무것도 바뀌지 않는다")
   void retry_allNodeAssigneesRemoved_422() {
     long bot = agent("EXTERNAL");

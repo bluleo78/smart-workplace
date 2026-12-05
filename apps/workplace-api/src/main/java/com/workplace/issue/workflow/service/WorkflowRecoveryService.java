@@ -29,6 +29,7 @@ import com.workplace.issue.workflow.service.WorkflowRunWriter.WrittenComment;
 import com.workplace.project.dto.ProjectRow;
 import java.time.Instant;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -178,12 +179,12 @@ public class WorkflowRecoveryService {
     Set<Long> current = new HashSet<>(c.before().issueAssignees());
     // 단 관리자가 담당 바꾸기로 이 방문에 넣은 사람은 이슈 담당이 아니어도 지킨다(WP-2242) — 뺀 것이 아니라 일부러 맡긴 노드 담당이다.
     current.addAll(writer.reassignedAssignees(c.run().id(), c.visit().id()));
-    // 이슈 담당에서 뺀 AI 는 방문 담당에서도 자동으로 빠지므로(WP-2407) 방문 담당이 비었다고 처음부터 빈 노드는 아니다 — 담당 제거 이벤트로 빠진 AI 를
-    // 후보에 되살려 가른다. 빼고 나서 이슈 담당에 다시 넣었다면 지금도 담당이라 아래 거르기를 통과해 예전처럼 다시 맡고, 아직 빠져 있으면 거른다.
-    List<Long> candidates =
-        c.visit().assigneeIds().isEmpty()
-            ? List.copyOf(writer.removedFromIssue(c.run().id(), c.visit().id()))
-            : c.visit().assigneeIds();
+    // 이슈 담당에서 뺀 AI 는 방문 담당에서도 자동으로 빠지므로(WP-2407) 방문 담당이 비었다고 처음부터 빈 노드는 아니고, 여럿 중 일부만 빠져도 빠진 AI 가
+    // 있다 — 늘 방문 담당(순서 유지) 뒤에 담당 제거 이벤트로 빠진 AI 를 합친 것이 후보다. 빼고 나서 이슈 담당에 다시 넣었다면 지금도 담당이라 아래
+    // 거르기를 통과해 예전처럼 다시 맡고, 아직 빠져 있으면 거른다.
+    Set<Long> candidateSet = new LinkedHashSet<>(c.visit().assigneeIds());
+    candidateSet.addAll(writer.removedFromIssue(c.run().id(), c.visit().id()));
+    List<Long> candidates = List.copyOf(candidateSet);
     List<Long> stay = retainCurrent(candidates, current);
     List<Long> stayWorkflowAssigned = retainCurrent(c.visit().workflowAssignedIds(), current);
     if (stay.isEmpty() && !candidates.isEmpty()) {
