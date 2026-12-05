@@ -264,6 +264,8 @@ export interface AnalyzePersonalInput extends BaseConfig {
   includePersonalCategory?: boolean;
   /** WP-2391: 받은 메일에서 할 일 제안(todos)도 받는다(구 API 는 생략). */
   includeTodos?: boolean;
+  /** WP-2393: 보낸 메일이면 SENT — 회신 대기(AWAITING_REPLY)만 뽑는다. 생략·RECEIVED 는 기존. */
+  mailDirection?: 'RECEIVED' | 'SENT';
   /** WP-2391: 메일을 받은 시각(KST "YYYY-MM-DD(요일) HH:mm") — 「금요일까지」를 날짜로 바꾸는 기준. */
   receivedAt?: string | null;
   /** WP-1341: 공통 + 메일 범위 메모리(읽기 전용) — 개인 분류 판단 근거. 구 API 는 생략. */
@@ -469,6 +471,7 @@ export async function runMailAnalyzePersonal(
     includeCategory: input.includeCategory,
     includePersonalCategory: input.includePersonalCategory === true,
     includeTodos: input.includeTodos === true,
+    mailDirection: input.mailDirection,
   };
   const userMessage = withReadOnlyMemory(input.memories, buildPersonalUserMessage(input));
   const text = await runText(buildPersonalAnalysisPrompt(flags), userMessage, input, deps, 'mail-analyze-personal');

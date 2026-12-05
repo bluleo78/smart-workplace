@@ -13,6 +13,9 @@ import java.time.Instant;
  * <p>bodyFetchedAt: V97 이후 email_message.fetched_at(per-envelope) 기준. 이 envelope 의 본문/첨부 적재가 완료된 경우
  * non-null → MailBodyFetcher 멱등 가드 동작. content.body_fetched_at 이 설정되어도 이 값이 null 이면 재적재 대상(두 번째 수신자
  * envelope 첨부 누락 방지).
+ *
+ * <p>serverSent: 서버 보낸편지함을 동기화하는 폴더(email_folder.server_sent)인지(WP-2393) — 적재 직후 보낸 메일 할 일 추출 대상을
+ * 폴더 이름만으로 가리지 않으려고 함께 싣는다.
  */
 public record BodyTarget(
     long messageId,
@@ -21,4 +24,5 @@ public record BodyTarget(
     String folderName,
     Instant bodyFetchedAt,
     String providerMessageId,
-    long contentId) {}
+    long contentId,
+    boolean serverSent) {}

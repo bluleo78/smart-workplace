@@ -269,6 +269,16 @@ public class EmailMessage extends TableImpl<EmailMessageRecord> {
      */
     public final TableField<EmailMessageRecord, OffsetDateTime> FLAGGED_PUSH_NEXT_AT = createField(DSL.name("flagged_push_next_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "별표 역동기화 다음 시도 시각(지수 백오프). NULL 이면 즉시 대상 (WP-1741)");
 
+    /**
+     * The column <code>public.email_message.todo_extracted_at</code>.
+     */
+    public final TableField<EmailMessageRecord, OffsetDateTime> TODO_EXTRACTED_AT = createField(DSL.name("todo_extracted_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
+
+    /**
+     * The column <code>public.email_message.todo_extract_failures</code>.
+     */
+    public final TableField<EmailMessageRecord, Short> TODO_EXTRACT_FAILURES = createField(DSL.name("todo_extract_failures"), SQLDataType.SMALLINT.nullable(false).defaultValue(DSL.field(DSL.raw("0"), SQLDataType.SMALLINT)), this, "");
+
     private EmailMessage(Name alias, Table<EmailMessageRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -338,7 +348,7 @@ public class EmailMessage extends TableImpl<EmailMessageRecord> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.EMAIL_MESSAGE_CONTENT_ID_IDX, Indexes.IDX_EMAIL_MESSAGE_FLAGGED_IMAP, Indexes.IDX_EMAIL_MESSAGE_FLAGGED_LIST, Indexes.IDX_EMAIL_MESSAGE_FLAGGED_PUSH_PENDING, Indexes.IDX_EMAIL_MESSAGE_ORIGINAL_FOLDER, Indexes.IDX_EMAIL_MESSAGE_RECEIVED, Indexes.IDX_EMAIL_MESSAGE_SEEN_PUSH_PENDING, Indexes.IDX_EMAIL_MESSAGE_TENANT, Indexes.IDX_EMAIL_MESSAGE_THREAD, Indexes.UK_EMAIL_MESSAGE_PROVIDER_MSG);
+        return Arrays.asList(Indexes.EMAIL_MESSAGE_CONTENT_ID_IDX, Indexes.IDX_EMAIL_MESSAGE_FLAGGED_IMAP, Indexes.IDX_EMAIL_MESSAGE_FLAGGED_LIST, Indexes.IDX_EMAIL_MESSAGE_FLAGGED_PUSH_PENDING, Indexes.IDX_EMAIL_MESSAGE_ORIGINAL_FOLDER, Indexes.IDX_EMAIL_MESSAGE_RECEIVED, Indexes.IDX_EMAIL_MESSAGE_SEEN_PUSH_PENDING, Indexes.IDX_EMAIL_MESSAGE_TENANT, Indexes.IDX_EMAIL_MESSAGE_THREAD, Indexes.IDX_EMAIL_MESSAGE_TODO_PENDING, Indexes.UK_EMAIL_MESSAGE_PROVIDER_MSG);
     }
 
     @Override

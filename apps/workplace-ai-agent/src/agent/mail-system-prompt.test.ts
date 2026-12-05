@@ -45,6 +45,22 @@ describe('buildPersonalAnalysisPrompt', () => {
     expect(buildPersonalAnalysisPrompt({ ...base, includeTodos: false })).not.toContain('"todos"');
   });
 
+  it('WP-2393: SENT 면 보낸 메일 관점·AWAITING_REPLY 만 규칙, RECEIVED·생략은 기존 프롬프트와 같다', () => {
+    const base = { includeNeedsReply: false, includePersonalSummary: false, includeCategory: false, includeTodos: true };
+    const sent = buildPersonalAnalysisPrompt({ ...base, mailDirection: 'SENT' });
+    expect(sent).toContain('[나]가 보낸 메일');
+    expect(sent).toContain('AWAITING_REPLY');
+    expect(sent).toContain('AWAITING_REPLY 로 뽑는다');
+    expect(sent).not.toContain('받은 메일에서는 드물다');
+    expect(sent).not.toContain('MY_TASK=');
+    expect(sent).not.toContain('CC·공지·뉴스레터');
+    expect(sent).toContain('[받은 시각]=메일을 보낸 때');
+    expect(sent).not.toContain('메일을 받은 때');
+    const plain = buildPersonalAnalysisPrompt(base);
+    expect(buildPersonalAnalysisPrompt({ ...base, mailDirection: 'RECEIVED' })).toBe(plain);
+    expect(plain).toContain('받은 메일에서는 드물다');
+  });
+
   it('회신필요 기준 — [나] 직접 요청만 true, CC 는 직접 지칭 시만, 애매하면 false', () => {
     const p = buildPersonalAnalysisPrompt({ includeNeedsReply: true, includePersonalSummary: false, includeCategory: false });
     expect(p).toContain('[나]에게 직접');

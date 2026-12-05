@@ -52,8 +52,8 @@ class MailBackfillServiceAnalysisTest {
     PlatformTransactionManager tx = mock(PlatformTransactionManager.class);
     when(tx.getTransaction(any(TransactionDefinition.class)))
         .thenReturn(new SimpleTransactionStatus());
-    BodyTarget loaded = new BodyTarget(1L, 9L, 5L, "INBOX", null, null, 100L);
-    BodyTarget failed = new BodyTarget(2L, 9L, 6L, "INBOX", null, null, 101L);
+    BodyTarget loaded = new BodyTarget(1L, 9L, 5L, "INBOX", null, null, 100L, false);
+    BodyTarget failed = new BodyTarget(2L, 9L, 6L, "INBOX", null, null, 101L, false);
     when(repo.listMissingBody(9L, MailBackfillService.BATCH_LIMIT))
         .thenReturn(List.of(loaded, failed));
     when(fetcher.fetchBody(7L, loaded)).thenReturn(true);
@@ -88,7 +88,7 @@ class MailBackfillServiceAnalysisTest {
     PlatformTransactionManager tx = mock(PlatformTransactionManager.class);
     when(tx.getTransaction(any(TransactionDefinition.class)))
         .thenReturn(new SimpleTransactionStatus());
-    BodyTarget loaded = new BodyTarget(1L, 9L, 5L, "INBOX", null, null, 100L);
+    BodyTarget loaded = new BodyTarget(1L, 9L, 5L, "INBOX", null, null, 100L, false);
     when(repo.listMissingBody(9L, MailBackfillService.BATCH_LIMIT)).thenReturn(List.of(loaded));
     when(fetcher.fetchBody(7L, loaded)).thenReturn(true);
     return new MailBackfillService(
@@ -144,8 +144,8 @@ class MailBackfillServiceAnalysisTest {
     PlatformTransactionManager tx = mock(PlatformTransactionManager.class);
     when(tx.getTransaction(any(TransactionDefinition.class)))
         .thenReturn(new SimpleTransactionStatus());
-    BodyTarget a = new BodyTarget(1L, 9L, 5L, "INBOX", null, null, 100L);
-    BodyTarget b = new BodyTarget(2L, 9L, 6L, "INBOX", null, null, 101L);
+    BodyTarget a = new BodyTarget(1L, 9L, 5L, "INBOX", null, null, 100L, false);
+    BodyTarget b = new BodyTarget(2L, 9L, 6L, "INBOX", null, null, 101L, false);
     when(repo.listMissingBody(9L, MailBackfillService.BATCH_LIMIT)).thenReturn(List.of(a, b));
     when(fetcher.fetchBody(7L, a)).thenReturn(true);
     when(fetcher.fetchBody(7L, b)).thenReturn(true);
@@ -179,7 +179,7 @@ class MailBackfillServiceAnalysisTest {
     // listMissingBody 는 최근 수신 순 — id 1 이 가장 최신
     List<BodyTarget> targets = new java.util.ArrayList<>();
     for (long i = 1; i <= 21; i++) {
-      BodyTarget t = new BodyTarget(i, 9L, 100L + i, "INBOX", null, null, 200L + i);
+      BodyTarget t = new BodyTarget(i, 9L, 100L + i, "INBOX", null, null, 200L + i, false);
       targets.add(t);
       when(fetcher.fetchBody(7L, t)).thenReturn(true);
     }
@@ -217,7 +217,7 @@ class MailBackfillServiceAnalysisTest {
     PlatformTransactionManager tx = mock(PlatformTransactionManager.class);
     when(tx.getTransaction(any(TransactionDefinition.class)))
         .thenReturn(new SimpleTransactionStatus());
-    BodyTarget loaded = new BodyTarget(1L, 9L, 5L, "INBOX", null, null, 100L);
+    BodyTarget loaded = new BodyTarget(1L, 9L, 5L, "INBOX", null, null, 100L, false);
     when(repo.listMissingBody(9L, MailBackfillService.BATCH_LIMIT)).thenReturn(List.of(loaded));
     when(fetcher.fetchBody(7L, loaded)).thenReturn(true);
     EmailAccountResponse account = mock(EmailAccountResponse.class);

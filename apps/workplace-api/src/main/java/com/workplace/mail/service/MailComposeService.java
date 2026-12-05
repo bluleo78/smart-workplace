@@ -134,6 +134,7 @@ public class MailComposeService {
   private final MailSentAttachmentRecorder sentAttachmentRecorder;
   private final PlatformTransactionManager txManager;
   private final MailDraftService draftService;
+  private final MailSentTodoHook sentTodoHook; // WP-2393 보낸 직후 회신 대기 할 일 추출
 
   /**
    * 첨부 원본 합계 상한(WP-574) — 업로드 + 전달 + 인용문 이미지, 메일 한 통 기준. IMAP·M365 공통(M365 는 4MB 를 넘으면 초안+첨부 API
@@ -637,6 +638,7 @@ public class MailComposeService {
     // ③ 업로드 사용 완료 + 기록 — 실패해도 발송은 성공
     consumeUploads(userId, claimed.uploads());
     long localId = recordSent(accountId, mail);
+    sentTodoHook.afterSend(userId, localId); // WP-2393 best-effort — 실패해도 발송은 성공
     // WP-577: 이어받은 임시저장 정리 — 메일은 이미 나갔으므로 실패해도 발송은 성공(기록과 따로 커밋해 기록 실패가 임시저장을 남겨 재발송을 부르지 않게)
     deleteDraftQuietly(userId, req.draftId());
     // 보낸(소비된) 업로드를 다른 임시저장에서도 뺀다 — 남겨 두면 그 임시저장이 사라진 파일을 첨부로 보여 주고 다시 보내면 400 이다.

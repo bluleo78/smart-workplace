@@ -65,6 +65,8 @@ export interface PersonalAnalysisFlags {
   includePersonalCategory?: boolean;
   /** WP-2391: 받은 메일에서 [나]의 할 일 제안(todos)을 뽑는다. 구 API 는 생략. */
   includeTodos?: boolean;
+  /** WP-2393: SENT 면 [나]가 보낸 메일 — 회신 대기(AWAITING_REPLY)만 뽑는 프롬프트로 바뀐다. 생략·RECEIVED 는 기존. */
+  mailDirection?: 'RECEIVED' | 'SENT';
 }
 
 const CATEGORY_FIELD = '"category":"업무|개인|알림|프로모션|뉴스레터 중 하나"';
@@ -94,6 +96,15 @@ const TODOS_RULES = [
   '  · kind: MY_TASK=[나]가 할 일, AWAITING_REPLY=[나]가 상대에게 요청해 답을 기다리는 일(받은 메일에서는 드물다).',
   '  · action: 「…하기」 꼴로 60자 이내.',
   '  · dueDate: [받은 시각] 기준으로 계산한 YYYY-MM-DD. 마감이 없거나 날짜로 바꿀 수 없으면 null.',
+  '  · evidence: 근거가 되는 문장을 본문에서 그대로.',
+  '  · 뽑을 일이 없으면 빈 배열 [].',
+];
+// WP-2393 보낸 메일 — [나]가 보낸 메일에서는 상대의 답·자료를 기다리는 일(AWAITING_REPLY)만 뽑는다. 응답 JSON 형식(TODOS_FIELD)은 그대로.
+const SENT_TODOS_RULES = [
+  '- todos: [나]가 이 메일로 상대에게 요청해 답·자료·결과를 기다리는 일만 kind AWAITING_REPLY 로 뽑는다. 알리기만 한 메일·답이 필요 없는 메일·[나]가 할 일은 넣지 않는다.',
+  '  · [이전 메일]에 있던 요청은 다시 넣지 않는다. 이 메일에서 새로 생긴 요청만.',
+  '  · action: 상대가 할 일을 기다리는 꼴(예: 「김 팀장 견적서 회신 기다리기」) 60자 이내.',
+  '  · dueDate: [받은 시각](= 보낸 시각) 기준으로 계산한 YYYY-MM-DD. 마감이 없거나 날짜로 바꿀 수 없으면 null.',
   '  · evidence: 근거가 되는 문장을 본문에서 그대로.',
   '  · 뽑을 일이 없으면 빈 배열 [].',
 ];
@@ -144,12 +155,18 @@ export function buildClassifyBatchPrompt(): string {
 }
 
 // WP-150 ④ 입력 블록 안내 — 개인 분석 프롬프트에만. 블록은 정보가 있을 때만 오므로 "없으면 정보 없음" 을 함께 알린다.
-const PERSONAL_BLOCKS_NOTE =
-  '입력 블록: [나]=내 이름·다른 이름·직함·소속·주소, [보낸 사람]=보낸 사람과 나의 관계(참고 신호), [받는 사람]=To/CC 에서 나의 위치, ' +
-  '[이전 메일]=같은 스레드의 직전 메일(새로 쓴 부분만, 오래된 순), [연결 이슈]=이 메일로 이미 만든 이슈, [첨부]=첨부 파일 이름, [받은 시각]=메일을 받은 때. 없는 블록은 정보가 없다는 뜻입니다.';
+// WP-2393: 보낸 메일이면 [받은 시각] 설명만 「메일을 보낸 때」로 바꾼다 — 받은 메일 문구는 그대로.
+function personalBlocksNote(sent: boolean): string {
+  return (
+    '입력 블록: [나]=내 이름·다른 이름·직함·소속·주소, [보낸 사람]=보낸 사람과 나의 관계(참고 신호), [받는 사람]=To/CC 에서 나의 위치, ' +
+    '[이전 메일]=같은 스레드의 직전 메일(새로 쓴 부분만, 오래된 순), [연결 이슈]=이 메일로 이미 만든 이슈, [첨부]=첨부 파일 이름, ' +
+    `[받은 시각]=메일을 ${sent ? '보낸' : '받은'} 때. 없는 블록은 정보가 없다는 뜻입니다.`
+  );
+}
 
 /** ④ 개인 분석 — [나] 기준 회신필요·개인 요약(·공통 비서가 없을 때 분류). 내용은 플래그로만 정해진다(블록 유무와 무관). */
 export function buildPersonalAnalysisPrompt(flags: PersonalAnalysisFlags): string {
+  const sent = flags.mailDirection === 'SENT'; // WP-2393
   const fields: string[] = [];
   const rules: string[] = [];
   if (flags.includeNeedsReply) {
@@ -183,11 +200,13 @@ export function buildPersonalAnalysisPrompt(flags: PersonalAnalysisFlags): strin
   }
   if (flags.includeTodos) {
     fields.push(TODOS_FIELD);
-    rules.push(...TODOS_RULES);
+    rules.push(...(sent ? SENT_TODOS_RULES : TODOS_RULES));
   }
   return [
-    '당신은 [나]의 메일 비서입니다. 주어진 메일을 [나]의 입장에서 분석하세요.',
-    PERSONAL_BLOCKS_NOTE,
+    sent
+      ? '당신은 [나]의 메일 비서입니다. 주어진 메일은 [나]가 보낸 메일입니다. [나]의 입장에서 분석하세요.'
+      : '당신은 [나]의 메일 비서입니다. 주어진 메일을 [나]의 입장에서 분석하세요.',
+    personalBlocksNote(sent),
     AUTO_GENERATED_NOTE,
     JSON_ONLY,
     `{${fields.join(',')}}`,

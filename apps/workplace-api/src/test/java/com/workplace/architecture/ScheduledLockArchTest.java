@@ -33,6 +33,8 @@ import org.springframework.scheduling.annotation.Scheduled;
  *       막는다.
  *   <li>{@code MailCategoryBackfillScheduler.tick} — 전용 실행기에 넘기고 바로 돌아와 애너테이션 잠금이 효과가 없다. 실제 회차는
  *       실행기 안에서 ShedLock 프로그래밍 잠금(LockingTaskExecutor)으로 감싼다(WP-185).
+ *   <li>{@code MailTodoBackfillScheduler.tick} — 전용 실행기에 넘기고 바로 돌아와 애너테이션 잠금이 효과가 없다. 실제 회차는 실행기
+ *       안에서 ShedLock 프로그래밍 잠금(LockingTaskExecutor)으로 감싼다(WP-2393, WP-185 와 같은 틀).
  *   <li>{@code DroppedAudits.flush} — 파드 메모리에 모은 「버린 로그인 실패 감사」 건수를 그 파드의 경고 로그로 내보낸다(WP-1161). 모든
  *       파드에서 돌아야 한다 — 잠그면 다른 파드가 버린 건수는 경고로 남지 않는다.
  *   <li>{@code HelpCatalogRefresher.refresh} — 파드 메모리의 매뉴얼 절 목록을 그 파드에서 갈아 끼운다(WP-1510). 모든 파드에서
@@ -51,6 +53,7 @@ public class ScheduledLockArchTest {
           "RunnerSseRegistry.sendHeartbeat",
           "MailReanalysisScheduler.tick",
           "MailCategoryBackfillScheduler.tick",
+          "MailTodoBackfillScheduler.tick",
           "DroppedAudits.flush",
           "HelpCatalogRefresher.refresh",
           "AgentKeyStreamCloser.revalidate");

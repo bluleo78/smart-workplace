@@ -60,7 +60,7 @@ class MailSummaryBackfillServiceTest {
   void contentPass_loadsMissingBody_thenAnalyzesContent() {
     given(messageRepo.listRecentUnreadUnsummarizedIds(ACCOUNT, 20)).willReturn(List.of(10L, 11L));
     given(messageRepo.findBodyTargetForUser(USER, 10L)).willReturn(Optional.empty());
-    BodyTarget fetchNeeded = new BodyTarget(11L, 99L, 5L, "INBOX", null, null, 0L);
+    BodyTarget fetchNeeded = new BodyTarget(11L, 99L, 5L, "INBOX", null, null, 0L, false);
     given(messageRepo.findBodyTargetForUser(USER, 11L)).willReturn(Optional.of(fetchNeeded));
 
     service.summarizeObjectiveRecentNow(USER, ACCOUNT);

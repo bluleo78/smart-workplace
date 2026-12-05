@@ -9,6 +9,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
@@ -52,6 +53,19 @@ public class EmailFolderRepository {
 
   /** 앱이 보낸 메일을 기록하는 로컬 폴더 이름(MailComposeService). 서버 보낸편지함 동기화 폴더와 이름이 겹치면 안 된다. */
   public static final String LOCAL_SENT = "SENT";
+
+  /**
+   * WP-2393 보낸 메일 폴더인지 — 앱 발송 기록 폴더({@link #LOCAL_SENT})이거나 서버 보낸편지함을 동기화하는 폴더(server_sent). 분석
+   * 컨텍스트의 보낸 메일 판정·본문 적재 직후 훅의 대상 판정이 모두 이 한 기준을 쓴다. SQL 쪽 같은 기준은 {@link #sentFolderCondition()}.
+   */
+  public static boolean isSentFolder(String folderName, boolean serverSent) {
+    return LOCAL_SENT.equals(folderName) || serverSent;
+  }
+
+  /** WP-2393 {@link #isSentFolder} 의 jOOQ 조건 — EMAIL_FOLDER 조인을 전제한다. */
+  public static Condition sentFolderCondition() {
+    return EMAIL_FOLDER.NAME.eq(LOCAL_SENT).or(EMAIL_FOLDER.SERVER_SENT.isTrue());
+  }
 
   /**
    * 서버 보낸편지함을 동기화하는 폴더 행을 보장하고 동기화 상태를 반환한다(WP-950). 이름은 서버 폴더 이름 그대로라 본문·첨부·읽음 반영이 그 이름으로 서버 폴더를
