@@ -48,7 +48,7 @@ class AiRunKindsTest {
       }
     }
 
-    assertThat(expected).hasSize(29);
+    assertThat(expected).hasSize(30);
     assertThat(AiRunKinds.routeKinds()).isEqualTo(expected);
   }
 }

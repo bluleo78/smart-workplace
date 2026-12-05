@@ -2,6 +2,7 @@ package com.workplace.mail.controller;
 
 import com.workplace.mail.dto.MailTodoAcceptRequest;
 import com.workplace.mail.dto.MailTodoAccepted;
+import com.workplace.mail.dto.MailTodoConfirmDoneResponse;
 import com.workplace.mail.dto.MailTodoListResponse;
 import com.workplace.mail.service.MailTodoService;
 import jakarta.validation.Valid;
@@ -50,6 +51,20 @@ public class MailTodoController {
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void undoComplete(@AuthenticationPrincipal Long callerId, @PathVariable long id) {
     service.undoComplete(callerId, id);
+  }
+
+  /** 「완료된 듯」 확정(WP-2395) — 이슈가 열려 있으면 닫고 표시를 지운다. 200 {closed}: 이번에 닫았는지. */
+  @PostMapping("/{id}/confirm-done")
+  public MailTodoConfirmDoneResponse confirmDone(
+      @AuthenticationPrincipal Long callerId, @PathVariable long id) {
+    return new MailTodoConfirmDoneResponse(service.confirmDone(callerId, id));
+  }
+
+  /** 「아직 남음」(WP-2395) — 「완료된 듯」 표시만 지우고 이슈는 그대로 둔다. */
+  @PostMapping("/{id}/keep-open")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void keepOpen(@AuthenticationPrincipal Long callerId, @PathVariable long id) {
+    service.keepOpen(callerId, id);
   }
 
   /** 「할 일 아님」 처리. */

@@ -13,6 +13,7 @@ vi.mock('../agent/run-mail-ai.js', () => ({
   runMailClassifyBatch: vi.fn(),
   runMailLearnCategory: vi.fn(),
   runMailReplyCheck: vi.fn(),
+  runMailTaskCheck: vi.fn(),
 }));
 
 import { aiRunScopeMiddleware } from '../middleware/ai-run-scope.js';
@@ -29,6 +30,7 @@ import {
   runMailDraftCoaching,
   runMailLearnCategory,
   runMailReplyCheck,
+  runMailTaskCheck,
 } from '../agent/run-mail-ai.js';
 
 function app() {
@@ -497,5 +499,41 @@ describe('POST /mail/reply-check', () => {
     const res = await request(app()).post('/mail/reply-check').send(valid);
     expect(res.status).toBe(502);
     expect(res.body).toEqual({ error: 'mail-reply-check_failed' });
+  });
+});
+
+// WP-2395 내가 할 일 스레드 새 메일 판정 라우트.
+describe('POST /mail/task-check', () => {
+  const valid = {
+    task: { action: '견적서 보내기', evidence: '견적서 부탁드립니다' },
+    mail: { fromName: '김대리', fromAddress: 'kim@x.com', subject: 'Re: 견적', body: '요청 취소합니다.' },
+    assistantAgentId: 7, model: 'm', maxTurns: 1, timeoutMs: 60000,
+  };
+  it('정상 200 + 결과, 러너에 검증된 입력을 넘긴다', async () => {
+    vi.mocked(runMailTaskCheck).mockResolvedValue({ verdict: 'CANCELED', evidence: '요청 취소합니다.' });
+    const res = await request(app()).post('/mail/task-check').send(valid);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ verdict: 'CANCELED', evidence: '요청 취소합니다.' });
+    expect(vi.mocked(runMailTaskCheck).mock.calls[0][0]).toMatchObject({ task: { action: '견적서 보내기' }, mail: { fromAddress: 'kim@x.com' } });
+  });
+  it('본문이 4000자를 넘으면 400 이 아니라 잘라서 받는다', async () => {
+    vi.mocked(runMailTaskCheck).mockResolvedValue({ verdict: 'NONE', evidence: '' });
+    const res = await request(app()).post('/mail/task-check').send({ ...valid, mail: { fromAddress: 'kim@x.com', body: 'a'.repeat(5000) } });
+    expect(res.status).toBe(200);
+    expect(vi.mocked(runMailTaskCheck).mock.calls.at(-1)![0].mail.body).toHaveLength(4000);
+  });
+  it('필수(task.action·mail.body) 누락이면 400', async () => {
+    vi.mocked(runMailTaskCheck).mockClear();
+    const noAction = await request(app()).post('/mail/task-check').send({ ...valid, task: {} });
+    expect(noAction.status).toBe(400);
+    const noBody = await request(app()).post('/mail/task-check').send({ ...valid, mail: { fromAddress: 'a@b' } });
+    expect(noBody.status).toBe(400);
+    expect(runMailTaskCheck).not.toHaveBeenCalled();
+  });
+  it('러너 실패 502', async () => {
+    vi.mocked(runMailTaskCheck).mockRejectedValue(new Error('boom'));
+    const res = await request(app()).post('/mail/task-check').send(valid);
+    expect(res.status).toBe(502);
+    expect(res.body).toEqual({ error: 'mail-task-check_failed' });
   });
 });

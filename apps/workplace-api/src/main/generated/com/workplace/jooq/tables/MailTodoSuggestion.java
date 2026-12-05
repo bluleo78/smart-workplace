@@ -191,6 +191,33 @@ public class MailTodoSuggestion extends TableImpl<MailTodoSuggestionRecord> {
      */
     public final TableField<MailTodoSuggestionRecord, Integer> REPLY_CHECK_FAILURES = createField(DSL.name("reply_check_failures"), SQLDataType.INTEGER.nullable(false).defaultValue(DSL.field(DSL.raw("0"), SQLDataType.INTEGER)), this, "");
 
+    /**
+     * The column <code>public.mail_todo_suggestion.likely_done_kind</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, String> LIKELY_DONE_KIND = createField(DSL.name("likely_done_kind"), SQLDataType.VARCHAR(16), this, "");
+
+    /**
+     * The column <code>public.mail_todo_suggestion.likely_done_at</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, OffsetDateTime> LIKELY_DONE_AT = createField(DSL.name("likely_done_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
+
+    /**
+     * The column
+     * <code>public.mail_todo_suggestion.likely_done_message_id</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, Long> LIKELY_DONE_MESSAGE_ID = createField(DSL.name("likely_done_message_id"), SQLDataType.BIGINT, this, "");
+
+    /**
+     * The column <code>public.mail_todo_suggestion.likely_done_excerpt</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, String> LIKELY_DONE_EXCERPT = createField(DSL.name("likely_done_excerpt"), SQLDataType.CLOB, this, "");
+
+    /**
+     * The column
+     * <code>public.mail_todo_suggestion.mine_checked_message_id</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, Long> MINE_CHECKED_MESSAGE_ID = createField(DSL.name("mine_checked_message_id"), SQLDataType.BIGINT, this, "");
+
     private MailTodoSuggestion(Name alias, Table<MailTodoSuggestionRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -262,7 +289,7 @@ public class MailTodoSuggestion extends TableImpl<MailTodoSuggestionRecord> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.IDX_MAIL_TODO_SUGGESTION_MESSAGE, Indexes.IDX_MAIL_TODO_SUGGESTION_USER_STATUS, Indexes.IDX_MAIL_TODO_SUGGESTION_USER_THREAD, Indexes.IDX_MAIL_TODO_SUGGESTION_WATCH);
+        return Arrays.asList(Indexes.IDX_MAIL_TODO_SUGGESTION_LIKELY_DONE, Indexes.IDX_MAIL_TODO_SUGGESTION_MESSAGE, Indexes.IDX_MAIL_TODO_SUGGESTION_TASK_WATCH, Indexes.IDX_MAIL_TODO_SUGGESTION_USER_STATUS, Indexes.IDX_MAIL_TODO_SUGGESTION_USER_THREAD, Indexes.IDX_MAIL_TODO_SUGGESTION_WATCH);
     }
 
     @Override
@@ -277,7 +304,7 @@ public class MailTodoSuggestion extends TableImpl<MailTodoSuggestionRecord> {
 
     @Override
     public List<ForeignKey<MailTodoSuggestionRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.MAIL_TODO_SUGGESTION__FK_MAIL_TODO_SUGGESTION_TENANT, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_AUTO_COMPLETE_MESSAGE_ID_FKEY, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_EMAIL_MESSAGE_ID_FKEY, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_ISSUE_ID_FKEY, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_USER_ID_FKEY);
+        return Arrays.asList(Keys.MAIL_TODO_SUGGESTION__FK_MAIL_TODO_SUGGESTION_TENANT, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_AUTO_COMPLETE_MESSAGE_ID_FKEY, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_EMAIL_MESSAGE_ID_FKEY, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_ISSUE_ID_FKEY, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_LIKELY_DONE_MESSAGE_ID_FKEY, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_USER_ID_FKEY);
     }
 
     private transient TenantPath _tenant;
@@ -332,6 +359,20 @@ public class MailTodoSuggestion extends TableImpl<MailTodoSuggestionRecord> {
         return _issue;
     }
 
+    private transient EmailMessagePath _mailTodoSuggestionLikelyDoneMessageIdFkey;
+
+    /**
+     * Get the implicit join path to the <code>public.email_message</code>
+     * table, via the
+     * <code>mail_todo_suggestion_likely_done_message_id_fkey</code> key.
+     */
+    public EmailMessagePath mailTodoSuggestionLikelyDoneMessageIdFkey() {
+        if (_mailTodoSuggestionLikelyDoneMessageIdFkey == null)
+            _mailTodoSuggestionLikelyDoneMessageIdFkey = new EmailMessagePath(this, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_LIKELY_DONE_MESSAGE_ID_FKEY, null);
+
+        return _mailTodoSuggestionLikelyDoneMessageIdFkey;
+    }
+
     private transient UserPath _user;
 
     /**
@@ -348,6 +389,7 @@ public class MailTodoSuggestion extends TableImpl<MailTodoSuggestionRecord> {
     public List<Check<MailTodoSuggestionRecord>> getChecks() {
         return Arrays.asList(
             Internal.createCheck(this, DSL.name("ck_mail_todo_suggestion_kind"), "(((kind)::text = ANY ((ARRAY['MY_TASK'::character varying, 'AWAITING_REPLY'::character varying])::text[])))", true),
+            Internal.createCheck(this, DSL.name("ck_mail_todo_suggestion_likely_done_kind"), "(((likely_done_kind IS NULL) OR ((likely_done_kind)::text = ANY ((ARRAY['DONE'::character varying, 'CANCELED'::character varying, 'DONE_BY_OTHER'::character varying])::text[]))))", true),
             Internal.createCheck(this, DSL.name("ck_mail_todo_suggestion_status"), "(((status)::text = ANY ((ARRAY['SUGGESTED'::character varying, 'ACCEPTED'::character varying, 'DISMISSED'::character varying])::text[])))", true)
         );
     }

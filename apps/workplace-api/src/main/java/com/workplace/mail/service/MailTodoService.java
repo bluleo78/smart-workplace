@@ -9,10 +9,12 @@ import com.workplace.mail.dto.MailTodoAccepted;
 import com.workplace.mail.dto.MailTodoListResponse;
 import com.workplace.mail.dto.MailTodoSuggestionResponse;
 import com.workplace.mail.exception.MailTodoAlreadyDecidedException;
+import com.workplace.mail.exception.MailTodoConfirmNotAllowedException;
 import com.workplace.mail.exception.MailTodoNotFoundException;
 import com.workplace.mail.exception.MailTodoUndoNotAllowedException;
 import com.workplace.mail.exception.MailValidationException;
 import com.workplace.mail.repository.MailTodoSuggestionRepository;
+import com.workplace.mail.repository.MailTodoSuggestionRepository.LikelyDone;
 import com.workplace.mail.repository.MailTodoSuggestionRepository.SuggestionRow;
 import com.workplace.mail.repository.MailUserSettingRepository;
 import com.workplace.mail.util.MailDeepLinks;
@@ -137,6 +139,45 @@ public class MailTodoService {
     repo.clearAutoCompleted(id);
   }
 
+  /**
+   * 「완료된 듯」 확정(WP-2395) — 이슈가 아직 열려 있으면 사람이 닫은 것으로 닫고 표시를 지운다. 표시가 없거나 남의 것이거나 이슈 프로젝트에서 내가 멤버가 아니면
+   * 404(undoComplete 와 같게). 이미 닫혀 있었으면 표시만 지운다(카드가 남아 있을 이유가 없다). 열린 이슈를 닫지 못하면(그 사이 상태가 바뀜·완료 상태
+   * 없음) 표시를 두고 409 — 「이슈를 닫았다」고 잘못 알리지 않게.
+   *
+   * @return 이번에 이슈를 닫았으면 true, 이미 닫혀 있어 표시만 지웠으면 false
+   */
+  @Transactional
+  public boolean confirmDone(long userId, long id) {
+    var ld = lockOwnedLikelyDone(userId, id);
+    // 이번에 닫았으면 true, 이미 닫혀 있어 표시만 지웠으면 false — 화면이 토스트를 가른다.
+    boolean closedNow = ld.issueOpen();
+    if (closedNow
+        && !issueStatus.closeIfOpenByUser(ld.projectId(), ld.issueId(), userId, Instant.now())) {
+      throw new MailTodoConfirmNotAllowedException();
+    }
+    repo.clearLikelyDone(id);
+    return closedNow;
+  }
+
+  /** 「아직 남음」(WP-2395) — 「완료된 듯」 표시만 지우고 이슈는 그대로 둔다. 표시가 없거나 남의 것이면 404. */
+  @Transactional
+  public void keepOpen(long userId, long id) {
+    lockOwnedLikelyDone(userId, id);
+    repo.clearLikelyDone(id);
+  }
+
+  /**
+   * 「완료된 듯」 표시된 내 제안을 잠그고 읽는다(확정·해제 공통). 표시가 없거나 남의 것이거나 이슈 프로젝트에서 내가 멤버가 아니면(그 이슈를 다룰 수 없다) 404 —
+   * 다른 없음 경로와 같게 프로젝트 존재를 드러내지 않는다.
+   */
+  private LikelyDone lockOwnedLikelyDone(long userId, long id) {
+    var ld = repo.lockLikelyDone(userId, id).orElseThrow(() -> new MailTodoNotFoundException(id));
+    if (!settingRepo.isMemberProjectId(userId, ld.projectId())) {
+      throw new MailTodoNotFoundException(id);
+    }
+    return ld;
+  }
+
   /** 내 제안을 잠그고 읽는다 — 없거나 남의 것이면 404, 이미 결정됐으면(SUGGESTED 아님) 409. */
   private SuggestionRow lockSuggested(long userId, long id) {
     SuggestionRow row =
@@ -194,6 +235,12 @@ public class MailTodoService {
         r.autoCompleteMessageId() == null || r.autoCompleteAccountId() == null
             ? null
             : MailDeepLinks.message(r.autoCompleteAccountId(), r.autoCompleteMessageId()),
-        r.undoable());
+        r.undoable(),
+        r.likelyDoneKind(),
+        r.likelyDoneAt(),
+        r.likelyDoneExcerpt(),
+        r.likelyDoneMessageId() == null || r.likelyDoneAccountId() == null
+            ? null
+            : MailDeepLinks.message(r.likelyDoneAccountId(), r.likelyDoneMessageId()));
   }
 }

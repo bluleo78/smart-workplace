@@ -421,3 +421,25 @@ export function parseReplyCheck(text: string): ReplyCheckResult {
     evidence: evidence ? headCodePoints(evidence, REPLY_EVIDENCE_MAX) : null,
   };
 }
+
+// ───────────────────────────── WP-2395 내가 할 일 스레드 새 메일 판정 ─────────────────────────────
+
+/** 할 일 판정 — 요청 취소(CANCELED)·동료가 대신 처리(DONE_BY_OTHER)·그 밖(NONE). */
+export type TaskCheckVerdict = 'CANCELED' | 'DONE_BY_OTHER' | 'NONE';
+export interface TaskCheckResult {
+  verdict: TaskCheckVerdict;
+  evidence: string;
+}
+const TASK_CHECK_VERDICTS: readonly string[] = ['CANCELED', 'DONE_BY_OTHER', 'NONE'];
+const TASK_CHECK_EVIDENCE_MAX = 300;
+
+/**
+ * 할 일 판정 응답 파싱 — verdict 가 셋 밖이면 NONE(자동 완료를 하지 않는 안전한 쪽), evidence 는 300자까지(없으면 '').
+ * JSON 이 없으면 extractJsonObject 가 throw → 502 → 호출 측이 다음 회차에 재시도한다.
+ */
+export function parseTaskCheck(text: string): TaskCheckResult {
+  const obj = extractJsonObject(text);
+  const verdict = typeof obj.verdict === 'string' && TASK_CHECK_VERDICTS.includes(obj.verdict) ? (obj.verdict as TaskCheckVerdict) : 'NONE';
+  const evidence = typeof obj.evidence === 'string' ? obj.evidence.trim() : '';
+  return { verdict, evidence: headCodePoints(evidence, TASK_CHECK_EVIDENCE_MAX) };
+}

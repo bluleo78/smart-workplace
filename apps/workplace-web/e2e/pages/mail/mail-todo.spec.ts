@@ -32,6 +32,10 @@ function todo(overrides: Partial<MailTodoSuggestion> = {}): MailTodoSuggestion {
     replyExcerpt: null,
     replyMailUrl: null,
     undoable: false,
+    likelyDoneKind: null,
+    likelyDoneAt: null,
+    likelyDoneExcerpt: null,
+    likelyDoneMailUrl: null,
     ...overrides,
   }
 }

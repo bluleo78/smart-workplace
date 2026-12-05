@@ -38,6 +38,15 @@ public interface IssueIntegrationStatusPort {
   Optional<Closed> closeIfOpen(long projectId, long issueId, String actorLabel, Instant at);
 
   /**
+   * 사람이 「완료된 듯」 제안을 확정해 이슈를 닫는다(WP-2395). {@link #closeIfOpen} 과 같은 조건(열림일 때만, 완료 범주 상태 필요, 경합이면
+   * 아무것도 안 함)이되 이력·이벤트 행위자가 라벨이 아니라 사람이다. 닫았으면 true.
+   *
+   * @param actorUserId 확정한 사람
+   * @param at 닫은 시각(closed_at·이력 시각)
+   */
+  boolean closeIfOpenByUser(long projectId, long issueId, long actorUserId, Instant at);
+
+  /**
    * 자동으로 닫은 이슈를 사람이 되돌린다 — 아직 닫은 상태 그대로이고 닫은 뒤 상태 변경 이력이 없을 때만 이전 상태(프로젝트에 없으면 기본 할 일)로 열어 true.
    * 조건이 안 맞으면 아무것도 하지 않고 false.
    *

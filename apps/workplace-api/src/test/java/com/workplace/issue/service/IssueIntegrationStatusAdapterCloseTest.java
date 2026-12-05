@@ -176,6 +176,30 @@ class IssueIntegrationStatusAdapterCloseTest extends IntegrationTestBase {
     assertThat(statusOf()).isEqualTo(IssueStatuses.IN_PROGRESS);
   }
 
+  /** 사람이 확정해 닫으면 완료 범주·closed_at 이 서고 이력 행위자는 사용자(라벨 없음)다. */
+  @Test
+  void closeIfOpenByUser_openIssue_closesWithHumanActor() {
+    boolean ok = port.closeIfOpenByUser(projectId, issueId, owner, CLOSE_AT);
+
+    assertThat(ok).isTrue();
+    var after = issueRepository.findById(issueId).orElseThrow();
+    assertThat(after.status()).isEqualTo(IssueStatuses.DONE);
+    assertThat(after.closedAt()).isEqualTo(CLOSE_AT);
+    var h = statusChanges();
+    assertThat(h).hasSize(1);
+    assertThat(h.get(0).getActorId()).isEqualTo(owner);
+    assertThat(h.get(0).getActorLabel()).isNull();
+  }
+
+  /** 이미 완료면 false, 이력도 없다. */
+  @Test
+  void closeIfOpenByUser_alreadyDone_returnsFalse() {
+    setStatus(IssueStatuses.DONE);
+
+    assertThat(port.closeIfOpenByUser(projectId, issueId, owner, CLOSE_AT)).isFalse();
+    assertThat(statusChanges()).isEmpty();
+  }
+
   private void setStatus(String category) {
     var status = statusRepository.findDefault(projectId, category).orElseThrow();
     dsl.update(ISSUE)

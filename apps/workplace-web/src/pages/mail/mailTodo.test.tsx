@@ -36,6 +36,10 @@ function todo(overrides: Partial<MailTodoSuggestion> = {}): MailTodoSuggestion {
     replyExcerpt: null,
     replyMailUrl: null,
     undoable: false,
+    likelyDoneKind: null,
+    likelyDoneAt: null,
+    likelyDoneExcerpt: null,
+    likelyDoneMailUrl: null,
     ...overrides,
   }
 }
@@ -572,4 +576,140 @@ test('근거 답장 인용이 없으면 「받은 답장:」 없이 시각과 �
   const card = await screen.findByTestId('mail-todo-done-card-7')
   expect(card).not.toHaveTextContent('받은 답장')
   expect(card).toHaveTextContent('WP-12')
+})
+
+// ---- 완료된 듯 확인 카드(WP-2395) ----
+
+/** 「완료된 듯」 판정이 붙은 이슈 연결 제안 한 건. */
+const likely = (overrides: Partial<MailTodoSuggestion> = {}) =>
+  todo({
+    id: 21, status: 'ACCEPTED', title: '견적서 보내기', issueKey: 'WP-30',
+    likelyDoneKind: 'DONE', likelyDoneAt: '2026-12-04T05:00:00Z', likelyDoneExcerpt: '견적서 첨부해 보냅니다', likelyDoneMailUrl: '/mail/1?messageId=77',
+    ...overrides,
+  })
+
+test('완료 탭 — 완료된 듯 카드에 배지·보낸 회신 인용·이슈 키와 두 버튼', async () => {
+  renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=done',
+    handlers: [http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json(list([likely()], 0, 0, 1)))],
+  })
+  const card = await screen.findByTestId('mail-todo-likely-card-21')
+  expect(within(card).getByTestId('mail-todo-likely-badge-21')).toHaveTextContent('완료된 듯')
+  expect(card).toHaveTextContent('보낸 회신: 「견적서 첨부해 보냅니다」')
+  expect(within(card).getByTestId('mail-todo-likely-link-21')).toHaveAttribute('href', '/mail/1?messageId=77')
+  expect(within(card).getByRole('link', { name: 'WP-30' })).toHaveAttribute('href', '/projects/WP/issues/30')
+  expect(within(card).getByTestId('mail-todo-keep-21')).toHaveTextContent('아직 남음')
+  expect(within(card).getByTestId('mail-todo-confirm-21')).toHaveTextContent('완료 확정')
+})
+
+test('취소된 듯·동료 처리 배지 문구와 받은 메일 머리', async () => {
+  renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=done',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, () =>
+        HttpResponse.json(list([likely({ id: 22, likelyDoneKind: 'CANCELED' }), likely({ id: 23, likelyDoneKind: 'DONE_BY_OTHER' })], 0, 0, 2))),
+    ],
+  })
+  const canceled = await screen.findByTestId('mail-todo-likely-badge-22')
+  expect(canceled).toHaveTextContent('AI 취소된 듯')
+  expect(screen.getByTestId('mail-todo-likely-badge-23')).toHaveTextContent('AI 완료된 듯(동료 처리)')
+  expect(screen.getByTestId('mail-todo-likely-card-22')).toHaveTextContent('받은 메일: 「견적서 첨부해 보냅니다」')
+})
+
+test('완료 확정 → POST confirm-done 1회 · 토스트 · 목록 다시 받음', async () => {
+  let confirmed = 0
+  let gets = 0
+  let items = [likely()]
+  const { user } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=done',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, () => { gets += 1; return HttpResponse.json(list(items)) }),
+      http.post(`${API}/mail/todo-suggestions/:id/confirm-done`, ({ params }) => {
+        expect(params.id).toBe('21')
+        confirmed += 1
+        items = []
+        return HttpResponse.json({ closed: true })
+      }),
+    ],
+  })
+  await user.click(await screen.findByTestId('mail-todo-confirm-21'))
+  expect(await screen.findByText('이슈를 닫았습니다')).toBeInTheDocument()
+  expect(confirmed).toBe(1)
+  await waitFor(() => expect(screen.queryByTestId('mail-todo-likely-card-21')).not.toBeInTheDocument())
+  expect(gets).toBeGreaterThan(2)
+})
+
+test('완료 확정 응답 closed=false → 「이미 닫힌 이슈라 표시만 지웠습니다」 토스트', async () => {
+  const { user } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=done',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json(list([likely()]))),
+      http.post(`${API}/mail/todo-suggestions/:id/confirm-done`, () => HttpResponse.json({ closed: false })),
+    ],
+  })
+  await user.click(await screen.findByTestId('mail-todo-confirm-21'))
+  expect(await screen.findByText('이미 닫힌 이슈라 표시만 지웠습니다')).toBeInTheDocument()
+  expect(screen.queryByText('이슈를 닫았습니다')).not.toBeInTheDocument()
+})
+
+test('아직 남음 → POST keep-open · 토스트', async () => {
+  let kept = 0
+  const { user } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=done',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json(list([likely()]))),
+      http.post(`${API}/mail/todo-suggestions/:id/keep-open`, ({ params }) => {
+        expect(params.id).toBe('21')
+        kept += 1
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ],
+  })
+  await user.click(await screen.findByTestId('mail-todo-keep-21'))
+  expect(await screen.findByText('담은 할 일로 돌려놓았습니다')).toBeInTheDocument()
+  expect(kept).toBe(1)
+})
+
+test('confirm 409 → 실패 토스트와 목록 갱신', async () => {
+  const message = '이미 상태가 바뀌어 확정할 수 없습니다'
+  let gets = 0
+  const { user } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=done',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, () => { gets += 1; return HttpResponse.json(list([likely()])) }),
+      http.post(`${API}/mail/todo-suggestions/:id/confirm-done`, () => HttpResponse.json({ message }, { status: 409 })),
+    ],
+  })
+  await screen.findByTestId('mail-todo-confirm-21')
+  const before = gets
+  await user.click(screen.getByTestId('mail-todo-confirm-21'))
+  expect(await screen.findByText(message)).toBeInTheDocument()
+  await waitFor(() => expect(gets).toBeGreaterThan(before))
+})
+
+test('완료된 듯 카드와 자동 완료 카드가 서버 순서대로 섞여 보임', async () => {
+  renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=done',
+    handlers: [http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json(list([autoDone(), likely()], 0, 0, 2)))],
+  })
+  await screen.findByTestId('mail-todo-likely-card-21')
+  const ids = screen.getAllByTestId(/^mail-todo-(done|likely)-card-/).map((e) => e.getAttribute('data-testid'))
+  expect(ids).toEqual(['mail-todo-done-card-7', 'mail-todo-likely-card-21'])
+  expect(screen.getByTestId('mail-todo-done-head')).toHaveTextContent('확인할 것 2')
+})
+
+test('keep-open 409 → 실패 토스트 「되돌리지 못했습니다」와 목록 갱신', async () => {
+  let gets = 0
+  const { user } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos&tab=done',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, () => { gets += 1; return HttpResponse.json(list([likely()])) }),
+      http.post(`${API}/mail/todo-suggestions/:id/keep-open`, () => new HttpResponse(null, { status: 409 })),
+    ],
+  })
+  await screen.findByTestId('mail-todo-keep-21')
+  const before = gets
+  await user.click(screen.getByTestId('mail-todo-keep-21'))
+  expect(await screen.findByText('되돌리지 못했습니다')).toBeInTheDocument()
+  await waitFor(() => expect(gets).toBeGreaterThan(before))
 })

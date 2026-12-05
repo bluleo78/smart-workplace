@@ -554,4 +554,223 @@ class MailTodoControllerTest extends ExternalClientMockedTestBase {
         .isNotNull();
     assertThat(repo.list(box.userId(), "DONE")).extracting(r -> r.id()).containsExactly(ids[0]);
   }
+
+  /** 내가 할 일 제안을 담아 이슈를 만들고 「완료된 듯」 표시까지 해 둔다. 반환: [제안 id, 이슈 id]. */
+  private long[] likelyDone(Box box) throws Exception {
+    long msg = mail(box, todo("보고서 제출", null));
+    long id = firstSuggestionId(box.userId());
+    String key = projectOf(box.userId());
+    mvc.perform(
+            post(BASE + "/{id}/accept", id)
+                .header("Authorization", token(box.userId()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(acceptBody(key, null, null)))
+        .andExpect(status().isOk());
+    long projectId =
+        dsl.select(PROJECT.ID).from(PROJECT).where(PROJECT.KEY.eq(key)).fetchOne(PROJECT.ID);
+    long issueId =
+        dsl.select(ISSUE.ID).from(ISSUE).where(ISSUE.PROJECT_ID.eq(projectId)).fetchOne(ISSUE.ID);
+    repo.markLikelyDone(id, "DONE", msg, "제출했습니다", false);
+    return new long[] {id, issueId};
+  }
+
+  @Test
+  void list_done_includesLikelyDoneFields() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = likelyDone(box);
+
+    mvc.perform(get(BASE).param("status", "DONE").header("Authorization", token(box.userId())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].id").value(ids[0]))
+        .andExpect(jsonPath("$.items[0].likelyDoneKind").value("DONE"))
+        .andExpect(jsonPath("$.items[0].likelyDoneExcerpt").value("제출했습니다"))
+        .andExpect(jsonPath("$.items[0].likelyDoneAt").isNotEmpty())
+        .andExpect(jsonPath("$.items[0].likelyDoneMailUrl").value(containsString("/mail/")));
+  }
+
+  @Test
+  void confirmDone_closesIssueAndClearsMark() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = likelyDone(box);
+
+    mvc.perform(
+            post(BASE + "/{id}/confirm-done", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.closed").value(true));
+
+    assertThat(
+            dsl.select(ISSUE.CLOSED_AT)
+                .from(ISSUE)
+                .where(ISSUE.ID.eq(ids[1]))
+                .fetchOne(ISSUE.CLOSED_AT))
+        .isNotNull();
+    assertThat(
+            dsl.select(com.workplace.jooq.Tables.ISSUE_HISTORY.ACTOR_ID)
+                .from(com.workplace.jooq.Tables.ISSUE_HISTORY)
+                .where(com.workplace.jooq.Tables.ISSUE_HISTORY.ISSUE_ID.eq(ids[1]))
+                .and(com.workplace.jooq.Tables.ISSUE_HISTORY.EVENT_TYPE.eq("STATUS_CHANGED"))
+                .fetch(com.workplace.jooq.Tables.ISSUE_HISTORY.ACTOR_ID))
+        .contains(box.userId());
+    assertThat(repo.list(box.userId(), "DONE")).isEmpty();
+    mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].likelyDoneKind").value(nullValue()));
+  }
+
+  @Test
+  void confirmDone_issueAlreadyClosed_clearsMarkAnd200ClosedFalse() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = likelyDone(box);
+    long projectId =
+        dsl.select(ISSUE.PROJECT_ID)
+            .from(ISSUE)
+            .where(ISSUE.ID.eq(ids[1]))
+            .fetchOne(ISSUE.PROJECT_ID);
+    issueStatusPort.closeIfOpen(projectId, ids[1], "사람", java.time.Instant.now());
+
+    mvc.perform(
+            post(BASE + "/{id}/confirm-done", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.closed").value(false));
+    // 표시가 지워졌으니 다시 확정하면 404.
+    mvc.perform(
+            post(BASE + "/{id}/confirm-done", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isNotFound());
+  }
+
+  /** 열린 이슈를 닫지 못하면(여기서는 완료 범주 상태가 없음) 409 이고 표시는 남는다 — 「닫았다」고 잘못 알리지 않게. */
+  @Test
+  void confirmDone_closeFails_409AndKeepsMark() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = likelyDone(box);
+    long projectId =
+        dsl.select(ISSUE.PROJECT_ID)
+            .from(ISSUE)
+            .where(ISSUE.ID.eq(ids[1]))
+            .fetchOne(ISSUE.PROJECT_ID);
+    dsl.deleteFrom(com.workplace.jooq.Tables.PROJECT_STATUS)
+        .where(com.workplace.jooq.Tables.PROJECT_STATUS.PROJECT_ID.eq(projectId))
+        .and(com.workplace.jooq.Tables.PROJECT_STATUS.CATEGORY.eq("DONE"))
+        .execute();
+
+    mvc.perform(
+            post(BASE + "/{id}/confirm-done", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.message").value("이미 이슈 상태가 바뀌어 완료로 확정하지 못했습니다"))
+        .andExpect(jsonPath("$.errors.code").value("TODO_CONFIRM_NOT_ALLOWED"));
+
+    assertThat(
+            dsl.select(ISSUE.CLOSED_AT)
+                .from(ISSUE)
+                .where(ISSUE.ID.eq(ids[1]))
+                .fetchOne(ISSUE.CLOSED_AT))
+        .isNull();
+    assertThat(repo.list(box.userId(), "DONE")).extracting(r -> r.id()).containsExactly(ids[0]);
+  }
+
+  @Test
+  void confirmDone_othersOrUnmarked_404() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    Box other = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = likelyDone(box);
+
+    mvc.perform(
+            post(BASE + "/{id}/confirm-done", ids[0])
+                .header("Authorization", token(other.userId())))
+        .andExpect(status().isNotFound());
+    repo.clearLikelyDone(ids[0]);
+    mvc.perform(
+            post(BASE + "/{id}/confirm-done", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isNotFound());
+  }
+
+  @Test
+  void keepOpen_clearsMark_backToAccepted() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = likelyDone(box);
+
+    mvc.perform(post(BASE + "/{id}/keep-open", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isNoContent());
+
+    assertThat(repo.list(box.userId(), "DONE")).isEmpty();
+    assertThat(
+            dsl.select(ISSUE.CLOSED_AT)
+                .from(ISSUE)
+                .where(ISSUE.ID.eq(ids[1]))
+                .fetchOne(ISSUE.CLOSED_AT))
+        .isNull();
+    mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].likelyDoneKind").value(nullValue()));
+  }
+
+  /** 표시 뒤 이슈 상태가 바뀌었다 다시 열렸으면 표시는 낡은 것 — 「이슈 상태 변경 이력」을 표시 뒤 시각으로 남긴다. */
+  private long[] likelyDoneThenReopened(Box box) throws Exception {
+    long[] ids = likelyDone(box);
+    dsl.insertInto(com.workplace.jooq.Tables.ISSUE_HISTORY)
+        .set(com.workplace.jooq.Tables.ISSUE_HISTORY.ISSUE_ID, ids[1])
+        .set(com.workplace.jooq.Tables.ISSUE_HISTORY.ACTOR_ID, box.userId())
+        .set(com.workplace.jooq.Tables.ISSUE_HISTORY.EVENT_TYPE, "STATUS_CHANGED")
+        .set(com.workplace.jooq.Tables.ISSUE_HISTORY.TO_VALUE, "DONE") // 닫힌 범주로 갔다 다시 열림
+        .set(
+            com.workplace.jooq.Tables.ISSUE_HISTORY.CREATED_AT,
+            java.time.OffsetDateTime.now().plusMinutes(5))
+        .execute();
+    return ids;
+  }
+
+  @Test
+  void confirmDone_staleMark_404() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = likelyDoneThenReopened(box);
+
+    mvc.perform(
+            post(BASE + "/{id}/confirm-done", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isNotFound());
+    assertThat(
+            dsl.select(ISSUE.CLOSED_AT)
+                .from(ISSUE)
+                .where(ISSUE.ID.eq(ids[1]))
+                .fetchOne(ISSUE.CLOSED_AT))
+        .isNull();
+  }
+
+  @Test
+  void keepOpen_staleMark_404() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = likelyDoneThenReopened(box);
+
+    mvc.perform(post(BASE + "/{id}/keep-open", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isNotFound());
+  }
+
+  /** 프로젝트에서 빠진 사용자는 「완료된 듯」을 그대로 두기(keep-open)도 404 — confirm-done 과 같다. */
+  @Test
+  void keepOpen_removedFromProject_404() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = likelyDone(box);
+    long projectId =
+        dsl.select(ISSUE.PROJECT_ID)
+            .from(ISSUE)
+            .where(ISSUE.ID.eq(ids[1]))
+            .fetchOne(ISSUE.PROJECT_ID);
+    dsl.deleteFrom(PROJECT_MEMBER)
+        .where(PROJECT_MEMBER.PROJECT_ID.eq(projectId))
+        .and(PROJECT_MEMBER.USER_ID.eq(box.userId()))
+        .execute();
+
+    mvc.perform(post(BASE + "/{id}/keep-open", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isNotFound());
+  }
+
+  @Test
+  void keepOpen_unmarked_404() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = likelyDone(box);
+    repo.clearLikelyDone(ids[0]);
+
+    mvc.perform(post(BASE + "/{id}/keep-open", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isNotFound());
+  }
 }

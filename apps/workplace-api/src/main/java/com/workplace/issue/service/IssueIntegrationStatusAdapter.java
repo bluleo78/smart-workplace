@@ -104,6 +104,21 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
    */
   @Override
   public Optional<Closed> closeIfOpen(long projectId, long issueId, String actorLabel, Instant at) {
+    return close(projectId, issueId, null, actorLabel, at);
+  }
+
+  /** 사람이 확정해 닫는다(WP-2395). {@link #closeIfOpen} 과 같은 닫기 경로를 쓰되 이력·이벤트 행위자를 사람(라벨 없음)으로 남긴다. */
+  @Override
+  public boolean closeIfOpenByUser(long projectId, long issueId, long actorUserId, Instant at) {
+    return close(projectId, issueId, actorUserId, null, at).isPresent();
+  }
+
+  /**
+   * 닫기 공통부 — 행위자는 사람(actorUserId) 또는 라벨 중 하나. 조건부 UPDATE(열림 범주 AND 읽은 status_id)라 동시 변경은 덮어쓰지 않고
+   * empty.
+   */
+  private Optional<Closed> close(
+      long projectId, long issueId, Long actorUserId, String actorLabel, Instant at) {
     var issue = issueRepository.findById(issueId).orElse(null);
     // statusId 가 비었으면(상태 미지정 이슈) 조건부 UPDATE 의 기준이 없어 닫지 않는다
     if (issue == null || issue.statusId() == null || IssueStatuses.isClosed(issue.status())) {
@@ -125,15 +140,23 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
     }
     historyRepository.insert(
         issueId,
-        null,
+        actorUserId,
         actorLabel,
         IssueHistoryEventType.STATUS_CHANGED.name(),
         issue.statusName(),
         done.name(),
         closedAt);
+    // 행위자가 사람이면 이벤트에 요약을 싣고, 라벨 행위자면 null
+    UserSummary actor =
+        actorUserId == null
+            ? null
+            : userRepository
+                .findById(actorUserId)
+                .map(u -> new UserSummary(u.id(), u.username(), u.name(), u.kind()))
+                .orElse(null);
     publishStatusChanged(
-        project, issue, null, issue.status(), IssueStatuses.DONE, done.name(), at, actorLabel);
-    changeNotifier.updatedWithoutTouch(project, issue.number(), issueId, null);
+        project, issue, actor, issue.status(), IssueStatuses.DONE, done.name(), at, actorLabel);
+    changeNotifier.updatedWithoutTouch(project, issue.number(), issueId, actorUserId);
     return Optional.of(new Closed(issue.statusId(), done.id()));
   }
 

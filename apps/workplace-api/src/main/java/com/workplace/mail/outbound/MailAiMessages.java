@@ -397,4 +397,24 @@ public final class MailAiMessages {
    * 답장 인용 한 문장(없으면 null).
    */
   public record ReplyCheckResult(String verdict, String nextAction, String evidence) {}
+
+  /**
+   * WP-2395 내가 할 일 스레드 판정 요청(POST /mail/task-check) — 내 할 일(task)이 스레드의 새 메일(mail)로 이미 끝났는지·취소됐는지
+   * 묻는다. 비서 설정 필드는 다른 메일 요청처럼 최상위에 둔다.
+   */
+  public record TaskCheckRequest(
+      TaskCheckTarget task,
+      ReplyCheckMail mail,
+      long assistantAgentId,
+      String model,
+      int maxTurns,
+      long timeoutMs) {}
+
+  /** 판정 대상 할 일 — action 은 내가 할 일, evidence 는 원본 메일의 근거 문장(없으면 null). */
+  public record TaskCheckTarget(String action, String evidence) {}
+
+  /**
+   * WP-2395 내가 할 일 판정 응답 — verdict 는 CANCELED|DONE_BY_OTHER|NONE. evidence 는 메일 인용 한 문장(없으면 null).
+   */
+  public record TaskCheckResult(String verdict, String evidence) {}
 }

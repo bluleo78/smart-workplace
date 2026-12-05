@@ -6,6 +6,9 @@ export type MailTodoKind = 'MY_TASK' | 'AWAITING_REPLY';
 /** 제안 상태 — 대기·이슈로 담음·할 일 아님. */
 export type MailTodoStatus = 'SUGGESTED' | 'ACCEPTED' | 'DISMISSED';
 
+/** 「완료된 듯」 판정 종류 — 완료(내가 보낸 회신)·취소(받은 메일)·동료가 처리(받은 메일, WP-2395). */
+export type MailTodoLikelyDoneKind = 'DONE' | 'CANCELED' | 'DONE_BY_OTHER';
+
 /** 목록 조회 상태 — 저장 상태 + 「완료」(답장으로 자동 완료된 건, WP-2394). */
 export type MailTodoListStatus = MailTodoStatus | 'DONE';
 
@@ -37,6 +40,14 @@ export interface MailTodoSuggestion {
   replyMailUrl: string | null;
   /** 자동 완료를 되돌릴 수 있는가. */
   undoable: boolean;
+  /** AI 가 스레드의 새 메일을 보고 내린 「완료된 듯」 판정(없으면 null, WP-2395). */
+  likelyDoneKind: MailTodoLikelyDoneKind | null;
+  /** 「완료된 듯」을 표시한 시각. */
+  likelyDoneAt: string | null;
+  /** 판정 근거 인용. */
+  likelyDoneExcerpt: string | null;
+  /** 근거 메일을 여는 앱 내부 경로. */
+  likelyDoneMailUrl: string | null;
 }
 
 /** 목록 응답 — suggested·accepted·doneCount 는 조회한 상태와 무관한 건수(배지·탭 숫자용). */
@@ -46,6 +57,11 @@ export interface MailTodoList {
   acceptedCount: number;
   doneCount: number;
   defaultProjectKey: string | null;
+}
+
+/** 「완료 확정」 응답 — closed: 이번에 이슈를 닫았는지(false 면 이미 닫혀 표시만 지움). */
+export interface MailTodoConfirmDoneResponse {
+  closed: boolean;
 }
 
 /** 담기 요청 — title 비우면 제안 제목, clearDueDate 면 마감 없이 담는다(dueDate 무시). */

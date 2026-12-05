@@ -10,6 +10,7 @@ import {
   parseLearnCategoryJson,
   parsePersonalAnalysisJson,
   parseReplyCheck,
+  parseTaskCheck,
 } from './mail-parser.js';
 
 describe('parseDraftCoachingJson', () => {
@@ -417,5 +418,21 @@ describe('parseReplyCheck', () => {
   });
   it('JSON 이 없으면 throw (→ 502, 호출 측이 다음 회차에 재시도)', () => {
     expect(() => parseReplyCheck('판단 불가')).toThrow(ModelOutputError);
+  });
+});
+
+describe('parseTaskCheck (WP-2395)', () => {
+  it('JSON(코드펜스 포함)을 파싱한다', () => {
+    expect(parseTaskCheck('```json\n{"verdict":"DONE_BY_OTHER","evidence":"박과장이 처리했습니다."}\n```')).toEqual({ verdict: 'DONE_BY_OTHER', evidence: '박과장이 처리했습니다.' });
+  });
+  it('모르는 verdict 는 NONE, evidence 없으면 빈 문자열', () => {
+    expect(parseTaskCheck('{"verdict":"MAYBE","evidence":"y"}').verdict).toBe('NONE');
+    expect(parseTaskCheck('{"verdict":"CANCELED"}')).toEqual({ verdict: 'CANCELED', evidence: '' });
+  });
+  it('evidence 는 300자까지', () => {
+    expect(parseTaskCheck(JSON.stringify({ verdict: 'CANCELED', evidence: 'b'.repeat(400) })).evidence).toHaveLength(300);
+  });
+  it('JSON 이 없으면 ModelOutputError', () => {
+    expect(() => parseTaskCheck('판단 불가')).toThrow(ModelOutputError);
   });
 });

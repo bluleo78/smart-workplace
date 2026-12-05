@@ -12,6 +12,7 @@ import com.workplace.mail.exception.MailDraftSendingException;
 import com.workplace.mail.exception.MailInviteNotRespondableException;
 import com.workplace.mail.exception.MailSignatureImageNotFoundException;
 import com.workplace.mail.exception.MailTodoAlreadyDecidedException;
+import com.workplace.mail.exception.MailTodoConfirmNotAllowedException;
 import com.workplace.mail.exception.MailTodoNotFoundException;
 import com.workplace.mail.exception.MailTodoUndoNotAllowedException;
 import com.workplace.mail.exception.MailTrashException;
@@ -168,6 +169,17 @@ public class MailExceptionHandler {
         HttpStatus.CONFLICT,
         e.getMessage(),
         Map.of("code", MailTodoUndoNotAllowedException.CODE),
+        request);
+  }
+
+  /** 「완료된 듯」 확정에서 이슈를 닫지 못함(WP-2395) → 409 + errors.code=TODO_CONFIRM_NOT_ALLOWED. */
+  @ExceptionHandler(MailTodoConfirmNotAllowedException.class)
+  public ResponseEntity<ErrorResponse> handleTodoConfirmNotAllowed(
+      MailTodoConfirmNotAllowedException e, HttpServletRequest request) {
+    return error(
+        HttpStatus.CONFLICT,
+        e.getMessage(),
+        Map.of("code", MailTodoConfirmNotAllowedException.CODE),
         request);
   }
 

@@ -1,5 +1,6 @@
 package com.workplace.mail.repository;
 
+import static com.workplace.jooq.Tables.MAIL_TODO_SUGGESTION;
 import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.PROJECT_MEMBER;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -8,6 +9,7 @@ import com.workplace.mail.dto.MailTodoExtracted;
 import com.workplace.mail.repository.MailTodoSuggestionRepository.SuggestionRow;
 import com.workplace.mail.service.MailAnalysisFixtures;
 import com.workplace.mail.service.MailAnalysisFixtures.Box;
+import com.workplace.mail.service.PersonalContextFixtures;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
 import java.time.LocalDate;
@@ -142,6 +144,41 @@ class MailTodoSuggestionRepositoryTest extends IntegrationTestBase {
     assertThat(repo.countSuggested(other)).isZero();
     assertThat(repo.lockOwned(other, id)).isEmpty();
     assertThat(repo.lockOwned(s.box().userId(), id)).isPresent();
+  }
+
+  @Test
+  void clearStaleLikelyDone_닫힌_이슈_행만_비운다() {
+    Seed open = seed();
+    Seed closed = seed();
+    long openId = acceptedLikelyDone(open, "TODO");
+    long closedId = acceptedLikelyDone(closed, "DONE");
+
+    assertThat(repo.clearStaleLikelyDone()).isEqualTo(1);
+
+    var c =
+        dsl.selectFrom(MAIL_TODO_SUGGESTION).where(MAIL_TODO_SUGGESTION.ID.eq(closedId)).fetchOne();
+    assertThat(c.getLikelyDoneAt()).isNull();
+    assertThat(c.getLikelyDoneKind()).isNull();
+    assertThat(c.getLikelyDoneMessageId()).isNull();
+    assertThat(c.getLikelyDoneExcerpt()).isNull();
+    assertThat(c.getReplyCheckedMessageId()).isEqualTo(closed.messageId()); // 커서는 그대로
+    var o =
+        dsl.selectFrom(MAIL_TODO_SUGGESTION).where(MAIL_TODO_SUGGESTION.ID.eq(openId)).fetchOne();
+    assertThat(o.getLikelyDoneAt()).isNotNull();
+    assertThat(o.getLikelyDoneKind()).isEqualTo("DONE");
+  }
+
+  /** 내 할 일 제안을 담고(이슈 상태 지정) 「완료된 듯」 표시까지 한 행의 id. */
+  private long acceptedLikelyDone(Seed s, String issueStatus) {
+    repo.insertExtracted(
+        s.box().userId(), s.messageId(), "t-" + s.messageId(), List.of(todo("견적서")));
+    long id = repo.list(s.box().userId(), "SUGGESTED").get(0).id();
+    var issue =
+        PersonalContextFixtures.linkedIssue(
+            dsl, s.box().userId(), s.messageId(), "견적", issueStatus);
+    repo.markAccepted(id, issue.issueId());
+    repo.markLikelyDone(id, "DONE", s.messageId(), "보냈습니다", false);
+    return id;
   }
 
   @Test

@@ -1,6 +1,6 @@
 // 메일 할 일 제안(WP-2392) 순수 함수 — 마감 표시·종류별 묶음·같은 메일 건수.
 
-import type { MailTodoKind, MailTodoSuggestion } from '../types/mailTodo';
+import type { MailTodoKind, MailTodoLikelyDoneKind, MailTodoSuggestion } from '../types/mailTodo';
 import { issuePath } from './appUrl';
 import { daysBetween } from './closedRange';
 import { formatDateOnlyMonthDay, kstDateKey, kstWeekday } from './formatters';
@@ -47,4 +47,16 @@ export function sameMailCounts(items: MailTodoSuggestion[]): Map<number, number>
 export function issueKeyPath(issueKey: string): string | null {
   const k = parseIssueKeyQuery(issueKey);
   return k ? issuePath(k.projectKey, k.number) : null;
+}
+
+/** 「완료된 듯」 배지 문구 — 종류별(WP-2395). */
+export function likelyDoneLabel(kind: MailTodoLikelyDoneKind): string {
+  if (kind === 'CANCELED') return '취소된 듯';
+  if (kind === 'DONE_BY_OTHER') return '완료된 듯(동료 처리)';
+  return '완료된 듯';
+}
+
+/** 근거 줄 머리 — 완료는 내가 보낸 회신, 취소·동료 처리는 받은 메일이 근거다. */
+export function likelyDoneEvidenceHead(kind: MailTodoLikelyDoneKind): string {
+  return kind === 'DONE' ? '보낸 회신:' : '받은 메일:';
 }
