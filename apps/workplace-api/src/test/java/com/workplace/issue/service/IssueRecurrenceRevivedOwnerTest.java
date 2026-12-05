@@ -16,6 +16,7 @@ import com.workplace.support.TestFixtures;
 import java.time.Instant;
 import java.time.LocalTime;
 import org.jooq.DSLContext;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -59,6 +60,12 @@ class IssueRecurrenceRevivedOwnerTest extends IntegrationTestBase {
                 project.key(),
                 new CreateIssueRequest("정리", "정리해 줘", null, null, null, null, null, null))
             .id();
+  }
+
+  /** 테넌트 컨텍스트를 다음 테스트로 넘기지 않는다. */
+  @AfterEach
+  void clearTenant() {
+    TenantContext.clear();
   }
 
   private void save(long by) {

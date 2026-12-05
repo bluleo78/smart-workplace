@@ -142,7 +142,7 @@ public class IssueRecurrenceRepository {
             DSL.case_()
                 .when(ISSUE_RECURRENCE.DELETED.isTrue(), DSL.excluded(ISSUE_RECURRENCE.CREATED_BY))
                 .else_(ISSUE_RECURRENCE.CREATED_BY))
-        // 묘비(실행 중에 지운 반복)를 다시 저장하면 새 반복으로 되살린다.
+        // 서비스 save 는 묘비가 있는 동안 거절(409)하므로 묘비가 되살아나는 것은 경합 때뿐이다 — 그때는 새 반복으로 되살린다.
         .set(ISSUE_RECURRENCE.DELETED, false)
         .set(ISSUE_RECURRENCE.ASSISTANT_ENROLLED, assistantEnrolled)
         // WP-1407: 다시 저장하면 줄 대기를 비운다 — 다음 회차가 미래로 가면 줄에서 빠지고, 아직 시각이 지났으면 다음 폴이 다시 줄 세운다.
@@ -166,8 +166,8 @@ public class IssueRecurrenceRepository {
 
   /**
    * 회차 실행 중에 지운 반복을 묘비로 남긴다 — 끄고(enabled=false) 지움 표시를 해 조회·목록·스케줄러에서 빠지지만, 결과 대기 회차 id 는 남겨 진행 중
-   * 회차의 결과 보고를 받아 글로 남길 수 있게 한다. 답을 기다리는 질문(WP-1312)은 비운다 — 지운 반복의 질문은 답으로 이어 가지 않고, 같은 이슈에 반복을 다시
-   * 저장해 묘비가 되살아나도 예전 질문이 답으로 이어지지 않게. 줄 대기(WP-1407)도 비운다.
+   * 회차의 결과 보고를 받아 글로 남길 수 있게 한다. 답을 기다리는 질문(WP-1312)은 비운다 — 지운 반복의 질문은 답으로 이어 가지 않고, 묘비가 있는 동안은 같은
+   * 이슈에 반복을 다시 저장할 수 없으므로(WP-2389, 서비스 save 가 409) 묘비는 되살아나지 않고 결과가 끝나면 정리된다. 줄 대기(WP-1407)도 비운다.
    */
   public void tombstone(long issueId) {
     dsl.update(ISSUE_RECURRENCE)
