@@ -8,6 +8,7 @@ import static com.workplace.jooq.Tables.WORKFLOW_RUN;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN_EVENT;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
@@ -28,6 +29,10 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeUnresponsive;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeWakeEvent;
 import com.workplace.issue.service.IssueClock;
+import com.workplace.issue.workflow.repository.NodeRunRow;
+import com.workplace.issue.workflow.repository.RunRow;
+import com.workplace.issue.workflow.repository.WorkflowRunRepository;
+import com.workplace.issue.workflow.service.WorkflowAgentWorkBridge;
 import com.workplace.issue.workflow.service.WorkflowUnresponsiveService;
 import com.workplace.jooq.tables.records.NodeRunRecord;
 import com.workplace.project.dto.AddMemberRequest;
@@ -88,6 +93,8 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
   @Autowired AgentAccountBindingRepository bindings;
   @Autowired AgentAccountUsageRepository usage;
   @Autowired ApplicationEvents appEvents;
+  @Autowired WorkflowAgentWorkBridge bridge;
+  @Autowired WorkflowRunRepository runRepository;
 
   /** 계정 한도 포트 — 즉시 조회(requestCheck)만 막는다. */
   @MockitoSpyBean AgentAccountLimits limits;
@@ -113,6 +120,32 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
   @AfterEach
   void clearTenant() {
     TenantContext.clear();
+  }
+
+  @Test
+  @DisplayName("테넌트 없는 스레드의 다시 깨우기는 예외 없이 아무것도 하지 않는다 — 깨우기 이벤트가 나가지 않는다(WP-2427)")
+  void rewakeWithoutTenantContextDoesNothing() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot));
+    Instant entered = enteredAt(issue);
+    setRow(issue, bot, "WORKING", entered);
+    long runId = runIdOf(issue).fetchSingle().value1();
+    RunRow run = runRepository.findRun(runId).orElseThrow();
+    NodeRunRow visit =
+        runRepository.findNodeRuns(runId).stream()
+            .filter(v -> "work".equals(v.nodeKey()))
+            .findFirst()
+            .orElseThrow();
+    appEvents.clear();
+
+    TenantContext.clear();
+    try {
+      assertThatCode(() -> bridge.rewake(run, visit, List.of(bot))).doesNotThrowAnyException();
+    } finally {
+      TenantContext.set(1L);
+    }
+
+    assertThat(wakes(issue)).isEmpty();
   }
 
   @Test

@@ -19,6 +19,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.issue.outbound.WorkflowRunChangeNotifier;
 import com.workplace.issue.service.IssueClock;
 import com.workplace.issue.workflow.repository.WorkflowRunRepository;
 import com.workplace.issue.workflow.service.WorkflowTimerService;
@@ -74,6 +75,9 @@ class WorkflowTimerTest extends IntegrationTestBase {
 
   /** 후보 조회와 잠금 사이에 실행 상태를 바꾸는 시험용 스파이. */
   @MockitoSpyBean WorkflowRunRepository runRepository;
+
+  /** 표시 이벤트를 남긴 직후(알림 이벤트 발행 직전)에 테넌트 문맥을 비우는 시험용 스파이(WP-2427). */
+  @MockitoSpyBean WorkflowRunChangeNotifier runChangeNotifier;
 
   @Autowired WorkflowTimerService timerService;
 
@@ -387,7 +391,56 @@ class WorkflowTimerTest extends IntegrationTestBase {
     assertThat(recipients(issue, "WORKFLOW_TURN_REMIND")).containsExactly(worker);
   }
 
+  @Test
+  @DisplayName("테넌트 없는 스레드에서도 다시 알림의 표시 이벤트는 남고 알림 이벤트만 건너뛴다(WP-2427)")
+  void remind_withoutTenantContext_keepsMarkAndSkipsNotification() {
+    long issue = startWork(humanYaml(null));
+    Instant entered = enteredAt(issue, "work");
+    clearTenantAfterMark();
+
+    try {
+      assertThat(runDue(entered.plus(Duration.ofDays(2)))).isGreaterThanOrEqualTo(1);
+    } finally {
+      TenantContext.set(1L);
+    }
+
+    assertTimerEvents(issue, "TIMER_REMIND");
+    assertThat(recipients(issue, "WORKFLOW_TURN_REMIND")).isEmpty();
+  }
+
+  @Test
+  @DisplayName("테넌트 없는 스레드에서도 관리자 알림의 표시 이벤트는 남고 알림 이벤트만 건너뛴다(WP-2427)")
+  void escalate_withoutTenantContext_keepsMarkAndSkipsNotification() {
+    long issue = startWork(humanYaml("timeout: { after: PT3H, then: escalate }"));
+    Instant entered = enteredAt(issue, "work");
+    clearTenantAfterMark();
+
+    try {
+      assertThat(runDue(entered.plus(Duration.ofHours(3)))).isGreaterThanOrEqualTo(1);
+    } finally {
+      TenantContext.set(1L);
+    }
+
+    assertTimerEvents(issue, "TIMER_ESCALATE");
+    assertThat(recipients(issue, "WORKFLOW_TURN_ESCALATE")).isEmpty();
+  }
+
   // ───────────────────────── 시험 도우미 ─────────────────────────
+
+  /**
+   * 실행 변경 알림(표시 이벤트 직후 호출)을 실제로 부른 뒤 테넌트 문맥을 비우게 한다 — 트랜잭션은 이미 테넌트 GUC 를 넣어 열려 있으므로 쓰기·읽기는 그대로 되고,
+   * 그 뒤 {@code TenantContext.get()} 만 null 인 「테넌트 없는 스레드」가 된다. 부르는 시험이 finally 에서 문맥을 되돌려야 한다.
+   */
+  private void clearTenantAfterMark() {
+    doAnswer(
+            inv -> {
+              Object result = inv.callRealMethod();
+              TenantContext.clear();
+              return result;
+            })
+        .when(runChangeNotifier)
+        .changed(anyLong());
+  }
 
   /** 이슈의 노드 방문이 들어간 시각 — 「오래 머문」 시각을 이 시각 기준으로 만든다. */
   private Instant enteredAt(long issue, String node) {

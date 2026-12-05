@@ -151,6 +151,13 @@ public class WorkflowAgentWorkBridge {
     if (agentIds == null || agentIds.isEmpty()) {
       return;
     }
+    // WP-2427: 테넌트가 없는 스레드면 깨우기(이벤트·작업 행 쓰기)를 하지 않는다 — 깨우기 이벤트는 테넌트 ID 가 필수이고,
+    // null 을 풀다 NPE 가 나면 부르는 쪽의 한도 풀림 처리까지 되돌아가므로. 부르는 쪽이 이미 쓴 한도 풀림 표시는 남아 이번 깨우기는 놓친다 —
+    // 타이머는 테넌트별로 돌고 테넌트 없이는 RLS 로 방문이 보이지 않아 실제로는 닿지 않는 방어 경로다.
+    Long tenantId = TenantContext.get();
+    if (tenantId == null) {
+      return;
+    }
     List<AssigneeInfo> agents = agentsOf(agentIds);
     if (agents.isEmpty()) {
       return;
@@ -159,7 +166,7 @@ public class WorkflowAgentWorkBridge {
     if (issue == null) {
       return;
     }
-    wake(TenantContext.get(), issue, run.id(), visit.nodeKey(), agents, true, Set.of(), null);
+    wake(tenantId, issue, run.id(), visit.nodeKey(), agents, true, Set.of(), null);
   }
 
   /**
@@ -499,12 +506,11 @@ public class WorkflowAgentWorkBridge {
         now);
     runChangeNotifier.changed(run.id()); // WP-2289: 실행 화면 실시간 갱신
     // WP-2351: 멈출 때 보낸 반응 없음 알림을 정리하도록 알림 모듈에 알린다(커밋 뒤 비동기 처리). 테넌트가 없는 스레드면
-    // 알림 정리만 건너뛴다 — null 을 풀다 예외가 나면 이미 쓴 재개까지 되돌아가므로.
-    Long tenantId = TenantContext.get();
-    if (tenantId != null) {
-      publisher.publishEvent(
-          new WorkflowNodeResumed(tenantId, run.id(), run.issueId(), run.currentNode(), now));
-    }
+    // 알림 정리만 건너뛴다(WP-2427 헬퍼) — null 을 풀다 예외가 나면 이미 쓴 재개까지 되돌아가므로.
+    TenantEvents.publishIfTenant(
+        publisher,
+        tenantId ->
+            new WorkflowNodeResumed(tenantId, run.id(), run.issueId(), run.currentNode(), now));
     return true;
   }
 
