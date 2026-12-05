@@ -1,6 +1,7 @@
 // 조치 창의 되돌릴 수 없는 단계 경고(WP-2246) — 경고 대상 노드로 옮길 때만 상자·체크가 나오고 체크해야 보낼 수 있다.
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
 
 import { useIssueWorkflow } from '@/lib/workflow'
@@ -138,5 +139,29 @@ describe('조치 창 — 되돌릴 수 없는 단계 경고', () => {
     const { user } = setup(undefined)
     await pickMove(user, 'a')
     expect(screen.queryByTestId('irreversible-warning')).not.toBeInTheDocument()
+  })
+})
+
+// WP-2428 리뷰 후속 2: 「보낸 창」 표시를 비우는 onClosed 는 닫힘이 모두 끝난 뒤에 불린다 —
+// 닫는 순간에 같이 비우면 창이 즉시 언마운트돼 퇴장 애니메이션과 포커스 복원이 끊긴다.
+describe('조치 창 — 닫힘 뒤 알리기', () => {
+  it('closeNotifiesOnlyAfterDialogFinishedClosing', async () => {
+    let closed = 0
+    function Harness() {
+      const [open, setOpen] = useState(true)
+      return (
+        <RecoverDialog open={open} onOpenChange={setOpen} onClosed={() => { closed += 1 }}
+          issueId={70} projectKey="WP" revision={3} currentNode={model.nodes[4]} model={model}
+          irreversibleGuardNodes={[]} passedNodeKeys={[]} canManage onDone={() => {}} />
+      )
+    }
+    renderScreen(<Harness />, { handlers: [] })
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    expect(closed).toBe(0)
+    // await 없는 동기 클릭 — 닫힘과 같은 틱에는 아직 부르지 않는다(그 때 비우면 퇴장이 끊긴다)
+    fireEvent.click(screen.getByRole('button', { name: '취소' }))
+    expect(closed).toBe(0)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(closed).toBe(1))
   })
 })
