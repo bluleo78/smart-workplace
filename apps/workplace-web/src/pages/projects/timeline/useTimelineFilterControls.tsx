@@ -23,6 +23,8 @@ import { buildStatusFacets } from '../hooks/statusFacets';
 export interface TimelineFilterControls extends MobileFilterControls {
   filters: IssueFilters;
   members: MemberResponse[];
+  /** 구성원 목록을 받는 중인가 — 아바타 스택이 조회 전에 「미지정」 원만 먼저 그리지 않게 한다(WP-2376 리뷰 후속). */
+  membersLoading: boolean;
   /** 아바타 스택 클릭 = 담당자 필터 토글(데스크톱). */
   toggleAssignee: (userId: number) => void;
   /** 「미지정」 토글(WP-2376) — 담당자 없는 이슈만(또는 함께) 보이게 하는 includeUnassigned 를 뒤집는다. 켜진 담당자 선택은 그대로 둔다. */
@@ -146,5 +148,5 @@ export function useTimelineFilterControls(
   // 「미지정」 토글(WP-2376) — 담당자 id 선택·나머지 필터는 유지한 채 미지정만 뒤집는다.
   const toggleUnassigned = () => write({ ...filters, includeUnassigned: !filters.includeUnassigned });
 
-  return { filters, facets, filterValue, onFilterChange, activeFilterCount, clearFacets, members: members.data ?? [], toggleAssignee, toggleUnassigned };
+  return { filters, facets, filterValue, onFilterChange, activeFilterCount, clearFacets, members: members.data ?? [], membersLoading: members.isLoading, toggleAssignee, toggleUnassigned };
 }

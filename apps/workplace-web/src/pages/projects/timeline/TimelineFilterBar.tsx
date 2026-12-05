@@ -16,6 +16,7 @@ export function TimelineFilterBar({ projectKey, leading }: { projectKey: string;
       {leading && <div className="h-5 w-px bg-border" aria-hidden="true" />}
       <AssigneeAvatarStack
         members={t.members}
+        membersLoading={t.membersLoading}
         selectedIds={t.filters.assigneeIds}
         onToggle={t.toggleAssignee}
         unassignedSelected={t.filters.includeUnassigned}
