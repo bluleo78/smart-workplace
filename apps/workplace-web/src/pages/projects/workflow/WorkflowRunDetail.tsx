@@ -126,6 +126,8 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   const [cancelRevision, setCancelRevision] = useState<number | null>(null)
   // 조치 창 — 창을 열 때의 revision 을 고정한다(열린 동안 상세가 새로 고쳐져도 이 값으로 보냄). null 이면 닫힘. 배너 단추와 ⋯ 메뉴가 같은 창을 연다.
   const [openRevision, setOpenRevision] = useState<number | null>(null)
+  // 조치 요청을 보낸 창 — 실패해도 사용자가 닫을 때까지 남겨 오류를 창 안에서 보여 준다(WP-2428). 성공·STALE 은 onClose 로 닫히며 함께 리셋한다.
+  const [recoverSent, setRecoverSent] = useState(false)
   // 되돌릴 수 없는 단계 경고 대상 — 실행 상세 응답엔 없어 이슈 workflow 응답에서 읽는다(조치할 수 있는 멈춘 실행에서만 묻는다, WP-2246).
   const guardIssueId = detail && detail.run.status === 'SUSPENDED' && canRecover ? detail.run.issueId : undefined
   const guardView = useIssueWorkflow(guardIssueId)
@@ -141,22 +143,31 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   // 이 실행 이슈의 조치·취소 요청이 도는 중이면 창을 저절로 닫지 않는다 — 결과 알림·오류가 사라지지 않게(WP-2408 리뷰).
   const recoverPending = useRecoverPending(detail?.run.issueId)
   useEffect(() => {
-    if (recoverPending) return
+    if (recoverPending) {
+      // 요청이 도는 동안엔 어떤 창도 닫지 않는다(기존). 조치 창이 열려 있을 때만 「보낸 창」으로 표시 —
+      // 같은 mutation 키를 쓰는 취소 요청에는 영향 없게(WP-2428).
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- 바깥(서버 재조회)에서 받은 요청 상태를 동기화하는 창 유지다(WP-2428)
+      if (openRevision !== null) setRecoverSent(true)
+      return
+    }
     // 실행이 움직였나(열 때 고정한 revision 이 지금과 다름) — 움직였거나 더는 할 수 없으면 창을 닫는다
     const openMoved = openRevision !== null && openRevision !== runRevision
     const reassignMoved = reassignRevision !== null && reassignRevision !== runRevision
-    const staleOpen = openRevision !== null && (!canAct || openMoved)
+    const staleOpen = openRevision !== null && !recoverSent && (!canAct || openMoved)
     const staleReassign = reassignRevision !== null && (!canReassign || reassignMoved)
     const cancelMoved = cancelRevision !== null && cancelRevision !== runRevision
     const staleCancel = cancelRevision !== null && (!canCancel || cancelMoved)
     if (!staleOpen && !staleReassign && !staleCancel) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 바깥(서버 재조회)에서 바뀐 실행에 맞춰 열린 창을 닫는 동기화다
-    if (staleOpen) setOpenRevision(null)
+    // 바깥(서버 재조회)에서 바뀐 실행에 맞춰 열린 창을 닫는 동기화다 — 첫 setState(위)가 eslint disable 을 받는다.
+    if (staleOpen) {
+      setOpenRevision(null)
+      setRecoverSent(false)
+    }
     if (staleReassign) setReassignRevision(null)
     if (staleCancel) setCancelRevision(null)
     // 실행이 움직였을 때(revision 바뀜)만 알린다 — 보는 사람의 권한만 바뀐 것은 실행이 진행된 게 아니라 조용히 닫는다(리뷰 후속).
     if (openMoved || reassignMoved || cancelMoved) toast.info('실행이 다른 곳에서 진행돼 창을 닫았습니다')
-  }, [openRevision, reassignRevision, cancelRevision, runRevision, canAct, canReassign, canCancel, recoverPending])
+  }, [openRevision, reassignRevision, cancelRevision, runRevision, canAct, canReassign, canCancel, recoverPending, recoverSent])
 
   // 오류 화면은 보여 줄 상세가 없거나 실행이 없어졌을(404) 때만 — 이미 보이는 상세는 30초 배경 재조회 한 번이 실패해도
   // 그대로 둔다(열린 조치 창·입력을 잃지 않게, WP-2286).
@@ -226,9 +237,10 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
           )}
         </div>
         <RunBanner detail={detail} visit={visit} projectKey={projectKey} canRecover={canRecover} meId={meId} onLeave={focusHeading} onPickRecover={() => setOpenRevision(run.revision)} />
-        {canAct && (
+        {/* 요청 중·요청 실패 후에도 창을 남긴다(canAct 이 깨져도) — 오류를 창 안에서 보여 주고 닫을 수 있게(WP-2428). */}
+        {(canAct || recoverPending || recoverSent) && (
           <RecoverDialog
-            open={openRevision !== null} onOpenChange={(o) => { if (!o) setOpenRevision(null) }}
+            open={openRevision !== null} onOpenChange={(o) => { if (!o) { setOpenRevision(null); setRecoverSent(false) } }}
             issueId={run.issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
             currentNode={node} model={detail.model} irreversibleGuardNodes={guardView.data?.irreversibleGuardNodes}
             guardState={guardView.data ? 'ready' : guardView.isError ? 'error' : 'loading'} onReloadGuard={() => void guardView.refetch()} passedNodeKeys={guardView.data?.path.filter((p) => p.leftAt != null).map((p) => p.key)} canManage={canManage} onDone={() => {
