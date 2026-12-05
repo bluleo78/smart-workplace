@@ -594,7 +594,7 @@ public class WorkflowAgentWorkBridge {
     Long tenantId = TenantContext.get();
     if (tenantId != null) {
       publisher.publishEvent(
-          new WorkflowNodeResumed(tenantId, run.id(), run.issueId(), run.currentNode(), now));
+          new WorkflowNodeResumed(tenantId, run.id(), run.issueId(), run.currentNode()));
     }
     return true;
   }

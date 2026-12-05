@@ -420,15 +420,33 @@ public class NotificationDispatcher {
   }
 
   /**
-   * 반응 없음 멈춤이 담당 AI 보고·이동으로 재개됨(WP-2351) → 그 이슈의 안 읽은 WORKFLOW_UNRESPONSIVE 를 읽음으로 정리한다. 커밋 뒤 비동기라
-   * 정리 실패가 재개를 되돌리지 않는다(알림이 남을 뿐). 이벤트에 실린 테넌트를 다시 세워 RLS 가 통하게 한다.
+   * 반응 없음 멈춤이 담당 AI 보고·이동으로 재개됨(WP-2351) → 정리할 「조치 필요」 알림을 재개 트랜잭션 안에서 잡아 두고, 커밋 뒤 그 알림만 읽음으로 바꾸게
+   * {@link UnresponsiveNoticesResolve} 를 발행한다. 시각으로 자르지 않는 까닭(WP-2351 리뷰 후속): 재개 시각(앱 시계)과 알림
+   * created_at(DB 트랜잭션 시작 시각)은 시계가 달라 어긋날 수 있고, 재개 전에 시작해 재개 뒤 커밋한 감시 회차의 새 알림은 created_at 이 재개보다
+   * 앞서 함께 정리돼 버린다. 재개 트랜잭션에서 보이는 알림만 고르면 둘 다 생기지 않는다.
+   *
+   * <p>동기 리스너지만 조회 하나뿐이다(부분 인덱스 V376). 서비스가 세이브포인트 안에서 조회해, 실패하면 세이브포인트만 되돌리고 여기서 예외를 잡아 재개는 그대로
+   * 커밋된다(알림이 남을 뿐).
+   */
+  @EventListener
+  public void onWorkflowNodeResumed(WorkflowNodeResumed e) {
+    try {
+      service.requestWorkflowUnresponsiveResolve(e.tenantId(), e.issueId());
+    } catch (Exception ex) {
+      log.warn("[notify] 반응 없음 알림 정리 대상 조회 실패 issueId={}: {}", e.issueId(), ex.getMessage());
+    }
+  }
+
+  /**
+   * 재개 커밋 뒤 비동기로 잡아 둔 반응 없음 알림을 읽음으로 정리한다(WP-2351). 정리 실패가 재개를 되돌리지 않는다. 이벤트에 실린 테넌트를 다시 세워 RLS 가
+   * 통하게 한다.
    */
   @Async("notifyEventExecutor")
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-  public void onWorkflowNodeResumed(WorkflowNodeResumed e) {
+  public void onUnresponsiveNoticesResolve(UnresponsiveNoticesResolve e) {
     try {
       TenantContext.runAs(
-          e.tenantId(), () -> service.resolveWorkflowUnresponsive(e.issueId(), e.resumedAt()));
+          e.tenantId(), () -> service.resolveWorkflowUnresponsive(e.notificationIds()));
     } catch (Exception ex) {
       log.warn("[notify] 반응 없음 알림 정리 실패 issueId={}: {}", e.issueId(), ex.getMessage());
     }

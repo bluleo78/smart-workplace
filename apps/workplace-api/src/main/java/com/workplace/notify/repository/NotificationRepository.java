@@ -24,7 +24,6 @@ import com.workplace.global.util.SingleLineTitles;
 import com.workplace.notify.dto.NotificationCursor;
 import com.workplace.notify.dto.NotificationResponse;
 import com.workplace.notify.dto.NotificationType;
-import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
@@ -46,7 +45,8 @@ import org.springframework.stereotype.Repository;
 /**
  * notification jOOQ 리포지토리. 모든 조회/변경은 recipientId 스코프로 격리한다.
  *
- * <p>예외: {@link #markReadByIssueAndType} 는 시스템 수준·이슈 단위 변경이다 — 재개 때 그 이슈의 모든 받은 사람 알림을 정리한다.
+ * <p>예외: {@link #findUnreadIdsByIssueAndType}·{@link #markReadByIds} 는 시스템 수준·이슈 단위 조회·변경이다 — 재개 때
+ * 그 이슈의 모든 받은 사람 알림을 정리한다.
  */
 @Repository
 @RequiredArgsConstructor
@@ -720,23 +720,30 @@ public class NotificationRepository {
   }
 
   /**
-   * 한 이슈의 특정 종류 알림 중 안 읽은 것을 모든 받는 사람에 대해 읽음으로(WP-2351) — 반응 없음 멈춤이 풀렸을 때 「조치 필요」 알림을 정리한다. 보관된 알림도
-   * 읽음으로 바꾼다(archived_at 은 그대로 — 보관함에서 안 읽음으로 남지 않게). createdBefore 뒤에 만든 알림은 건드리지 않는다(재개 뒤 다시 멈춰 간
-   * 새 알림을 남기려고). 바뀐 (recipientId, id) 쌍을 돌려준다.
+   * 한 이슈의 특정 종류 알림 중 안 읽은 것의 id — 모든 받는 사람 것(WP-2351). 반응 없음 멈춤이 풀릴 때 재개 트랜잭션 안에서 불러, 그 순간 커밋돼 보이는
+   * 「조치 필요」 알림만 정리 대상으로 잡는다. 보관된 알림도 포함한다(보관함에서 안 읽음으로 남지 않게).
    */
-  public List<Record2<Long, Long>> markReadByIssueAndType(
-      long issueId, String type, Instant createdBefore) {
-    return dsl.update(NOTIFICATION)
-        .set(NOTIFICATION.READ_AT, OffsetDateTime.now())
+  public List<Long> findUnreadIdsByIssueAndType(long issueId, String type) {
+    return dsl.select(NOTIFICATION.ID)
+        .from(NOTIFICATION)
         .where(
             NOTIFICATION
                 .ISSUE_ID
                 .eq(issueId)
                 .and(NOTIFICATION.TYPE.eq(type))
-                .and(NOTIFICATION.READ_AT.isNull())
-                .and(
-                    NOTIFICATION.CREATED_AT.le(
-                        OffsetDateTime.ofInstant(createdBefore, ZoneOffset.UTC))))
+                .and(NOTIFICATION.READ_AT.isNull()))
+        .fetch(NOTIFICATION.ID);
+  }
+
+  /**
+   * 주어진 알림 중 아직 안 읽은 것을 받는 사람과 상관없이 읽음으로(WP-2351) — {@link #findUnreadIdsByIssueAndType} 로 잡아 둔 반응
+   * 없음 알림을 정리한다. archived_at 은 그대로 둔다. 그사이 받는 사람이 읽은 알림은 건너뛴다. 바뀐 (recipientId, id) 쌍을 돌려준다.
+   */
+  public List<Record2<Long, Long>> markReadByIds(Collection<Long> ids) {
+    if (ids.isEmpty()) return List.of();
+    return dsl.update(NOTIFICATION)
+        .set(NOTIFICATION.READ_AT, OffsetDateTime.now())
+        .where(NOTIFICATION.ID.in(ids).and(NOTIFICATION.READ_AT.isNull()))
         .returningResult(NOTIFICATION.RECIPIENT_ID, NOTIFICATION.ID)
         .fetch();
   }

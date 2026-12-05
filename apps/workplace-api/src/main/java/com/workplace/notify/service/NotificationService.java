@@ -12,6 +12,7 @@ import com.workplace.notify.dto.NotificationResponse;
 import com.workplace.notify.dto.NotificationSettingItem;
 import com.workplace.notify.dto.NotificationType;
 import com.workplace.notify.outbound.NotificationChangeNotifier;
+import com.workplace.notify.outbound.UnresponsiveNoticesResolve;
 import com.workplace.notify.push.InboxPushRequestedEvent;
 import com.workplace.notify.push.PushCategory;
 import com.workplace.notify.push.PushContentRepository;
@@ -19,7 +20,6 @@ import com.workplace.notify.repository.NotificationRepository;
 import com.workplace.user.dto.UserKind;
 import com.workplace.user.repository.UserRepository;
 import com.workplace.watcher.repository.IssueWatcherRepository;
-import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -34,6 +34,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -318,17 +319,39 @@ public class NotificationService {
   }
 
   /**
-   * 반응 없음 멈춤이 풀렸을 때(WP-2351) 그 이슈의 안 읽은 WORKFLOW_UNRESPONSIVE 알림을 모두 읽음으로 정리한다 — 멈춤이 이미 해소됐는데 「조치
-   * 필요」가 남아 있지 않게. 받는 사람마다 한 번씩 resource.changed 를 보내 다른 탭·기기 알림 창을 갱신한다.
+   * 반응 없음 멈춤이 풀리는 재개 트랜잭션 안에서(WP-2351 리뷰 후속) 그 이슈의 안 읽은 WORKFLOW_UNRESPONSIVE 알림 id 를 잡는다 — 그 순간
+   * 커밋돼 보이는 알림만이라, 재개와 겹쳐 돈 감시 회차가 재개 뒤에 커밋한 새 「조치 필요」는 들지 않는다. 트랜잭션은 부른 쪽(재개)에 합류한다.
+   */
+  public List<Long> unresolvedWorkflowUnresponsiveIds(long issueId) {
+    return repo.findUnreadIdsByIssueAndType(issueId, NotificationType.WORKFLOW_UNRESPONSIVE.name());
+  }
+
+  /**
+   * 재개 트랜잭션 안에서 정리할 반응 없음 알림을 잡아 {@link UnresponsiveNoticesResolve} 로 발행한다(WP-2351 리뷰 후속) — 커밋 뒤 알림
+   * 모듈의 비동기 리스너가 그 알림만 읽음으로 바꾼다. 잡을 것이 없으면 발행하지 않는다.
    *
-   * @param resumedAt 재개 시각 — 이 시각까지 만든 알림만 정리한다(그 뒤 다시 멈춰 간 새 알림은 남긴다)
+   * <p>재개 트랜잭션에 세이브포인트(NESTED)로 들어간다 — 조회가 DB 에서 실패하면(문장 시간 초과 등) PostgreSQL 은 트랜잭션 전체를 중단 상태로
+   * 만드는데, 세이브포인트로 되돌려 재개는 그대로 커밋되게 한다(부른 쪽이 예외를 잡아 넘긴다).
+   */
+  @Transactional(propagation = Propagation.NESTED)
+  public void requestWorkflowUnresponsiveResolve(long tenantId, long issueId) {
+    List<Long> ids = unresolvedWorkflowUnresponsiveIds(issueId);
+    if (ids.isEmpty()) return;
+    publisher.publishEvent(new UnresponsiveNoticesResolve(tenantId, issueId, ids));
+  }
+
+  /**
+   * 반응 없음 멈춤이 풀렸을 때(WP-2351) 주어진(재개 때 잡아 둔) WORKFLOW_UNRESPONSIVE 알림 중 아직 안 읽은 것을 읽음으로 정리한다 — 멈춤이
+   * 이미 해소됐는데 「조치 필요」가 남아 있지 않게. 이슈를 다시 훑지 않는다 — 정리할 알림은 {@link #unresolvedWorkflowUnresponsiveIds}
+   * 가 재개 트랜잭션 안에서 잡아 둔 것뿐이다 — 재개 뒤 다시 멈춰 간 새 알림은 건드리지 않는다. 받는 사람마다 한 번씩 resource.changed 를 보내 다른
+   * 탭·기기 알림 창을 갱신한다.
+   *
+   * @param notificationIds 재개 때 잡아 둔 안 읽은 WORKFLOW_UNRESPONSIVE 알림 id
    * @return 읽음으로 바꾼 알림 수
    */
   @Transactional
-  public int resolveWorkflowUnresponsive(long issueId, Instant resumedAt) {
-    var rows =
-        repo.markReadByIssueAndType(
-            issueId, NotificationType.WORKFLOW_UNRESPONSIVE.name(), resumedAt);
+  public int resolveWorkflowUnresponsive(List<Long> notificationIds) {
+    var rows = repo.markReadByIds(notificationIds);
     // 받는 사람별로 id 를 묶는다(등장 순서 유지).
     Map<Long, List<Long>> byRecipient = new LinkedHashMap<>();
     for (var row : rows) {
