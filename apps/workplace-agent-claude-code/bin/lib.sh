@@ -13,6 +13,8 @@
 #   디스크 정리(WP-1683)도 함께 쓴다: clean_tmp(prepare_dirs — 부팅 때 /work/tmp 비우기)·sweep_tmp_due(감독 루프 회차마다 — 3일 지난 tmp)·
 #   sweep_worktrees·prune_browsers(start_projects — 끝난 이슈 워크트리·안 쓰는 Playwright 브라우저). 정리 규칙은 플러그인의
 #   agent-sweep·browser-prune 에 있고 여기서는 부르기만 한다.
+#   하루 한 번(PVC 사용률이 높으면 더 자주)은 sweep_disk_due 가 sweep_disk 를 돌린다(WP-2360) — agent-sweep·browser-prune 에 prune_pnpm_store·
+#   prune_gradle 을 더해 끝난 워크트리·브라우저·pnpm store·안 쓰는 gradle 버전을 치운다. tick 회차 끝·boot 루프에서 sweep_tmp_due 뒤에 부른다.
 #   Claude Code 엔트리포인트는 tick 을 쓰지 않는다(run_supervisor boot — 부팅 때 start_projects 를 한 번 부르고 회차마다 supervise_once 를 부른다).
 #   Claude Code 전용(다른 이미지는 부르지 않는다): update_plugins·resolve_plugin_scripts·write_settings·mark_trust·install_plugins·verify_plugin_lock.
 
@@ -39,6 +41,17 @@ GENIA_XVFB=${GENIA_XVFB:-Xvfb}                      # 가상 화면 서버(베�
 GENIA_DISPLAY=${GENIA_DISPLAY:-:99}
 GENIA_TMP_MAX_AGE_MIN=${GENIA_TMP_MAX_AGE_MIN:-4320} # 3일 — 도는 동안 /work/tmp 에서 이보다 오래 안 바뀐 파일을 지운다(WP-1683)
 GENIA_TMP_SWEEP_EVERY=${GENIA_TMP_SWEEP_EVERY:-3600} # 1시간 — 감독 회차 중 위 tmp 정리를 도는 간격(초)
+GENIA_DISK_SWEEP_EVERY=${GENIA_DISK_SWEEP_EVERY:-86400}     # 1일 — pnpm store·gradle 디스크 정리를 도는 간격(초, WP-2360)
+GENIA_DISK_SWEEP_PERCENT=${GENIA_DISK_SWEEP_PERCENT:-70}    # PVC 사용률(%)이 이 값을 넘으면 간격을 못 채워도 정리한다
+GENIA_DISK_SWEEP_MIN_GAP=${GENIA_DISK_SWEEP_MIN_GAP:-3600}  # 사용률 때문에 서두를 때도 지키는 최소 간격(초)
+GENIA_DISK_SWEEP_URGENT_PERCENT=${GENIA_DISK_SWEEP_URGENT_PERCENT:-90}  # 부팅 조용한 시간 중에도 이 사용률(%) 이상이면 정리한다
+GENIA_DISK_SWEEP_TIMEOUT=${GENIA_DISK_SWEEP_TIMEOUT:-900}   # 한 번의 디스크 정리 제한 초
+# 숫자가 아닌 값은 기본값으로 되돌린다 — `[` 비교가 매 회차 오류를 내거나 시한 지킴이(sleep abc)가 안 울려 제한이 꺼지는 것을 막는다.
+case "$GENIA_DISK_SWEEP_EVERY" in '' | *[!0-9]*) GENIA_DISK_SWEEP_EVERY=86400 ;; esac
+case "$GENIA_DISK_SWEEP_PERCENT" in '' | *[!0-9]*) GENIA_DISK_SWEEP_PERCENT=70 ;; esac
+case "$GENIA_DISK_SWEEP_MIN_GAP" in '' | *[!0-9]*) GENIA_DISK_SWEEP_MIN_GAP=3600 ;; esac
+case "$GENIA_DISK_SWEEP_URGENT_PERCENT" in '' | *[!0-9]*) GENIA_DISK_SWEEP_URGENT_PERCENT=90 ;; esac
+case "$GENIA_DISK_SWEEP_TIMEOUT" in '' | *[!0-9]*) GENIA_DISK_SWEEP_TIMEOUT=900 ;; esac
 # 운영 Works origin — 빌드(install_plugins)와, 플러그인을 찾기 전이라 gw_api_url 을 쓸 수 없는 마켓플레이스 단계의 기본값.
 # runner 는 GENIA_WORKS_API_URL 을 늘 넣으므로 Pod 에서는 대개 쓰이지 않는다.
 GENIA_DEFAULT_ORIGIN=https://genia-works.iacloud.kr
@@ -118,6 +131,284 @@ sweep_tmp_due() {
     return 0
   fi
   bg_wait_timeout 300 sweep_tmp
+  date +%s > "$stamp" 2>/dev/null
+  return 0
+}
+
+# 디스크 정리(WP-2360)가 건드리면 안 되는 일이 도는지 — 0 이면 「설치 중인 pnpm 또는 running bg-job 이 있다」, 1 이면 없다.
+# pnpm store 를 지우는 동안 설치가 돌면 설치가 깨지고, bg-job(칸 밖에서 도는 긴 작업)은 pnpm·gradle 을 쓸 수 있어서 둘 다 본다.
+# 설치 중 pnpm 은 명령줄의 하위 명령(store 를 쓰는 install·i·add·update·up·fetch·store·import·dlx·remove·rm·uninstall·un·rebuild·rb·dedupe·
+# install-test·it·upgrade·create·patch)으로 가른다 — 하위 명령은 뒤에 공백/끝이 와야 한 단어로 맞는다(`pnpm item` 은 it 이 아니다) — `pnpm exec vite` 처럼 오래 도는 개발 서버는
+# store 를 쓰지 않으므로 세지 않는다. bg-job 은 모든 저장소(MAIN)의 .work-loop/state/jobs/<키>.pid 를 플러그인 bg-job status 로 물어 첫 줄이 running 인 것.
+disk_jobs_running() {
+  local main pf key st
+  if pgrep -f 'pnpm[^ /]*( [^ ]+)* (install|i|add|update|up|fetch|store|import|dlx|remove|rm|uninstall|un|rebuild|rb|dedupe|install-test|it|upgrade|create|patch)( |$)' >/dev/null 2>&1; then
+    return 0
+  fi
+  for main in "$AI_HOME"/*/repos/*; do
+    [ -d "$main/.work-loop/state/jobs" ] || continue
+    for pf in "$main"/.work-loop/state/jobs/*.pid; do
+      [ -e "$pf" ] || continue
+      key=${pf##*/}
+      key=${key%.pid}
+      st=$("$GW_SCRIPTS/bg-job" status "$main" "$key" 2>/dev/null </dev/null | head -n 1)
+      [ "$st" = running ] && return 0
+    done
+  done
+  return 1
+}
+
+# pnpm 의 content-addressable store 에서 어떤 프로젝트도 안 쓰는 패키지를 지운다(pnpm store prune). 설치·bg-job 이 도는 중이면 건너뛴다.
+# corepack 이 저장소의 packageManager 에 맞춰 pnpm 메이저(=store 위치)를 고르므로 감독 cwd 가 아니라 package.json 이 있는 각 저장소(MAIN)에서
+# 서브셸로 돌린다(MAIN 이 하나도 없으면 지금 cwd 에서 한 번). 한 곳이 실패해도 경고 한 줄만 남기고 다음으로 간다. pnpm 이 없어도 늘 0.
+prune_pnpm_store() {
+  local main rc targets=()
+  if ! command -v pnpm >/dev/null 2>&1; then
+    log "경고: 디스크 정리: pnpm — pnpm 을 찾지 못해 건너뜀"
+    return 0
+  fi
+  for main in "$AI_HOME"/*/repos/*; do
+    [ -f "$main/package.json" ] && targets+=("$main")
+  done
+  # MAIN 이 하나도 없으면 지금 cwd 에서 한 번 — 빈 값 하나로 같은 반복에 태운다.
+  [ "${#targets[@]}" -gt 0 ] || targets=("")
+  for main in "${targets[@]}"; do
+    # MAIN 마다 prune 하는 사이에 설치·bg-job 이 새로 시작됐을 수 있어 매번 다시 본다 — 시작됐으면 남은 MAIN 은 건너뛴다.
+    if disk_jobs_running; then
+      log "디스크 정리: pnpm — 건너뜀 — 도는 작업"
+      break
+    fi
+    rc=0
+    (if [ -n "$main" ]; then cd "$main"; fi && pnpm store prune >/dev/null 2>&1 </dev/null) || rc=$?
+    if [ "$rc" = 0 ]; then
+      log "디스크 정리: pnpm — store prune 완료${main:+ (${main##*/})}"
+    else
+      log "경고: 디스크 정리: pnpm — store prune 실패($rc)${main:+ (${main##*/})}"
+    fi
+  done
+  return 0
+}
+
+# gradle 폴더·배포 이름에서 접두사(gradle-·daemon/·GradleDaemon )와 접미사(-bin·-all·-src·.zip)를 떼어 버전만 남기는 필터(stdin→stdout).
+# gradle_keep_versions 와 prune_gradle 이 같은 식을 쓴다.
+gradle_ver_norm() {
+  sed -E 's/^(gradle-|daemon\/|GradleDaemon )//; s/(-(bin|all|src))?(\.zip)?$//'
+}
+
+# 저장소(MAIN)와 그 워크트리의 gradle-wrapper.properties 가 가리키는 gradle 버전을 한 줄에 하나씩 내보낸다. 버전 모양은 8.14.3·9.0.0-rc-1·
+# 8.0-milestone-1 같은 것이고, 배포판 접미사(-bin·-all·-src)는 버전이 아니라 떼어 낸다.
+gradle_wrapper_versions() {
+  local ver='[0-9]+\.[0-9]+(\.[0-9]+)?(-[A-Za-z0-9.-]+)?'
+  local props=()
+  local p
+  # wrapper 는 저장소 루트가 아니라 apps/<앱>/gradle/wrapper 처럼 하위에 있을 수 있어 깊이 상관없이 찾는다. 워크트리(<MAIN>/.claude/worktrees/*)는
+  # MAIN 아래에 있어 같은 find 가 덮는다. node_modules·.git·build·.gradle·dist·.next 는 가지를 쳐 속도를 지킨다.
+  while IFS= read -r p; do
+    [ -f "$p" ] && props+=("$p")
+  done < <(find "$AI_HOME"/*/repos/* \( -name node_modules -o -name .git -o -name build -o -name .gradle -o -name dist -o -name .next \) -prune -o -path '*/gradle/wrapper/gradle-wrapper.properties' -type f -print 2>/dev/null)
+  if [ "${#props[@]}" -gt 0 ]; then
+    grep -h '^distributionUrl=' "${props[@]}" 2>/dev/null |
+      grep -oE "gradle-$ver-(bin|all)\.zip" |
+      gradle_ver_norm
+  fi
+  return 0
+}
+
+# 지켜야 할 gradle 버전을 한 줄에 하나씩 내보낸다 — wrapper 가 가리키는 버전(gradle_wrapper_versions)과, 지금 도는 gradle 데몬·gradlew 의
+# 명령줄에 보이는 버전(gradle-<버전>·daemon/<버전>·GradleDaemon <버전>). 도는 것의 버전을 지우면 작업이 깨진다.
+gradle_keep_versions() {
+  local ver='[0-9]+\.[0-9]+(\.[0-9]+)?(-[A-Za-z0-9.-]+)?'
+  gradle_wrapper_versions
+  pgrep -af 'GradleDaemon|gradlew' 2>/dev/null |
+    grep -oE "(gradle-|daemon/|GradleDaemon )$ver" |
+    gradle_ver_norm
+  return 0
+}
+
+# gradle 사용자 홈($GRADLE_USER_HOME, 기본 $GENIA_WORK/.gradle)에서 아무 저장소도 안 쓰는 버전의 폴더를 지운다 — caches/<버전>·daemon/<버전>·
+# wrapper/dists/gradle-<버전>-*. 버전 모양(숫자.숫자…) 폴더만 대상이라 modules-2·jars-9·transforms-4·build-cache-1 같은 공용 캐시는 두고,
+# 지킬 버전(gradle_keep_versions)은 줄 단위 정확 일치로 거른다. 7일 넘은 데몬 로그도 지운다. 지우기 오류는 버리고 늘 0.
+prune_gradle() {
+  local g=${GRADLE_USER_HOME:-$GENIA_WORK/.gradle} keep wrapper_found d v n=0 m=0 removed="" NL=$'\n' keep_nl
+  [ -d "$g" ] || return 0
+  keep=$(gradle_keep_versions)
+  # wrapper 가 가리키는 버전이 하나라도 있어야 버전 폴더를 지운다 — 도는 데몬 버전만으로는 모자라다(저장소를 받는 중이거나 regex 가 못 읽는
+  # 미러 URL 이면 wrapper 버전이 비어, 쓰는 버전이 「안 쓰는 것」으로 보인다).
+  wrapper_found=$(gradle_wrapper_versions)
+  # 지킬 버전 목록을 앞뒤 개행으로 감싸 「개행+버전+개행」 부분 일치로 줄 단위 정확 일치를 가른다(grep 포크 없이).
+  keep_nl="$NL$keep$NL"
+  # 지킬 버전을 하나도 못 찾으면(저장소 목록을 못 읽었거나 wrapper 가 없음) 모든 버전 폴더가 「안 쓰는 것」으로 보여 쓰는 것까지 지우게 된다 —
+  # 버전 폴더는 건드리지 않고 데몬 로그 정리만 한다.
+  if [ -z "$keep" ] || [ -z "$wrapper_found" ]; then
+    log "디스크 정리: gradle — 건너뜀 — 지킬 버전을 못 찾음"
+  else
+    for d in "$g"/caches/* "$g"/daemon/*; do
+      [ -d "$d" ] || continue
+      v=${d##*/}
+      [[ $v =~ ^[0-9]+\.[0-9]+ ]] || continue
+      case "$keep_nl" in *"$NL$v$NL"*) continue ;; esac
+      rm -rf "$d" 2>/dev/null && { n=$((n + 1)); removed="$removed $v"; }
+    done
+    for d in "$g"/wrapper/dists/gradle-*; do
+      [ -d "$d" ] || continue
+      v=$(printf '%s' "${d##*/}" | gradle_ver_norm)
+      [[ $v =~ ^[0-9]+\.[0-9]+ ]] || continue
+      case "$keep_nl" in *"$NL$v$NL"*) continue ;; esac
+      rm -rf "$d" 2>/dev/null && { n=$((n + 1)); removed="$removed $v"; }
+    done
+  fi
+  m=$(find "$g"/daemon -mindepth 2 -maxdepth 2 -name '*.log' -type f -mtime +7 -print -delete 2>/dev/null | wc -l | tr -d ' ')
+  log "디스크 정리: gradle — 버전 폴더 ${n}개·데몬 로그 ${m}개 지움${removed:+ (${removed# })}"
+  return 0
+}
+
+# /work(PVC)의 사용량 — stdout 에 「<사용 KB> <사용 %>」 한 줄. `df -Pk` 둘째 줄의 3번째(Used)·5번째(Capacity) 칸이고 % 는 뗀다.
+# df 가 실패하거나 숫자가 아니면 아무것도 내지 않고 1 — 부르는 쪽이 「못 잼」으로 다룬다.
+work_disk_usage() {
+  local _fs _blocks used _avail pct _rest
+  # df 한 번만 부르고 둘째 줄을 read 로 칸 나눈다(헤더 줄은 버린다).
+  { read -r _ && read -r _fs _blocks used _avail pct _rest; } < <(df -Pk "$GENIA_WORK" 2>/dev/null) || return 1
+  pct=${pct%\%}
+  case "$used" in '' | *[!0-9]*) return 1 ;; esac
+  case "$pct" in '' | *[!0-9]*) return 1 ;; esac
+  printf '%s %s\n' "$used" "$pct"
+}
+
+# KB(KiB)를 사람이 읽는 크기로 — 1024 미만은 `<n>KiB`, 1GiB 미만은 소수 한 자리 MiB(97.7MiB), 그 이상은 GiB(1.5GiB). 소수 한 자리는 반올림.
+# 음수·0·숫자 아님은 `0KiB`. 정리 로그에서 확보한 양을 보여 주는 데 쓴다.
+human_size() {
+  local kb=${1:-0} t
+  case "$kb" in '' | *[!0-9]*) kb=0 ;; esac
+  if [ "$kb" -lt 1024 ]; then
+    printf '%sKiB' "$kb"
+  elif [ $(((kb * 10 + 512) / 1024)) -lt 10240 ]; then
+    # 반올림한 MiB 가 1024.0 이 되는 경계(1048500KiB)를 GiB 로 넘기려고 반올림 뒤 값으로 가른다.
+    t=$(((kb * 10 + 512) / 1024))
+    printf '%s.%sMiB' $((t / 10)) $((t % 10))
+  else
+    t=$(((kb * 10 + 524288) / 1048576))
+    printf '%s.%sGiB' $((t / 10)) $((t % 10))
+  fi
+}
+
+# 디스크 정리 한 번(WP-2360) — 시작 사용량을 재고 ① 끝난 이슈 워크트리(agent-sweep) ② 안 쓰는 Playwright 브라우저(browser-prune)
+# ③ pnpm store ④ gradle 안 쓰는 버전을 차례로 정리한 뒤 사용량을 다시 재 확보량을 한 줄로 남긴다. 한 단계가 실패하거나 스크립트가 없어도
+# 경고만 남기고 다음 단계로 간다(앞 단계 때문에 캐시 정리가 막히면 안 된다). 시간 제한은 부르는 쪽(sweep_disk_due)이 전체에 건다. 늘 0.
+sweep_disk() {
+  local b_kb b_pct a_kb a_pct rc
+  read -r b_kb b_pct < <(work_disk_usage) || { b_kb=""; b_pct=""; }
+  mkdir -p "$AI_DIR/state" 2>/dev/null
+  if [ -x "$GW_SCRIPTS/agent-sweep" ]; then
+    rc=0
+    # 단계마다 따로 시한을 둔다(부팅 때 sweep_worktrees 와 같은 값) — 멈춘 한 단계가 전체 시한을 다 먹어 pnpm·gradle 이 못 도는 것을 막는다.
+    run_logged_script "${GENIA_SWEEP_TIMEOUT:-600}" "$AI_DIR/state/disk-sweep.log" "디스크 정리: 워크트리 — " "$GW_SCRIPTS/agent-sweep" "$AI_DIR" || rc=$?
+    if [ "$rc" -ge 128 ]; then
+      log "경고: 디스크 정리: 워크트리 — agent-sweep 이 시한 안에 끝나지 않아 끊고 다음 단계로 갑니다($rc)"
+    elif [ "$rc" != 0 ]; then
+      log "경고: 디스크 정리: 워크트리 — agent-sweep 실패($rc)"
+    fi
+  else
+    log "경고: 디스크 정리: 워크트리 — agent-sweep 을 찾지 못해 건너뜀"
+  fi
+  # 돌 때의 browser-prune 은 MAIN 저장소의 Playwright 버전만 지켜서, 워크트리가 도는 E2E 에 쓰는 버전을 지울 수 있다 — bg-job·설치가
+  # 도는 중이거나 Playwright 테스트 프로세스가 있으면 이번 회차의 브라우저 정리는 건너뛴다(부팅 때의 prune_browsers 는 칸이 뜨기 전이라 그대로).
+  if disk_jobs_running || pgrep -f 'playwright test|@playwright/test|test:e2e' >/dev/null 2>&1; then
+    log "디스크 정리: 브라우저 — 건너뜀 — 도는 작업"
+  elif [ -x "$GW_SCRIPTS/browser-prune" ]; then
+    rc=0
+    run_logged_script 300 "$AI_DIR/state/disk-browser-prune.log" "디스크 정리: 브라우저 — " "$GW_SCRIPTS/browser-prune" --dir "$BROWSERS_DIR" "$AI_HOME" || rc=$?
+    # 종료 3 은 지울 기준을 못 정해 건너뛴 것이라 경고가 아니다. 128 이상은 시한을 넘겨 끊은 것이다.
+    if [ "$rc" -ge 128 ]; then
+      log "경고: 디스크 정리: 브라우저 — browser-prune 이 시한 안에 끝나지 않아 끊고 다음 단계로 갑니다($rc)"
+    else
+      case "$rc" in 0 | 3) ;; *) log "경고: 디스크 정리: 브라우저 — browser-prune 실패($rc)" ;; esac
+    fi
+  else
+    log "경고: 디스크 정리: 브라우저 — browser-prune 을 찾지 못해 건너뜀"
+  fi
+  prune_pnpm_store
+  prune_gradle
+  read -r a_kb a_pct < <(work_disk_usage) || { a_kb=""; a_pct=""; }
+  if [ -n "$b_kb" ] && [ -n "$a_kb" ]; then
+    log "디스크 정리: /work 사용 ${b_pct}% → ${a_pct}% (확보 $(human_size $((b_kb - a_kb))))"
+  else
+    log "디스크 정리: /work 사용 ?% → ?% (확보 ?)"
+  fi
+  return 0
+}
+
+# 이 Pod 의 감독이 시작된 시각을 $AI_DIR/state/disk-boot 에 적는다 — run_supervisor 가 루프 앞에서 딱 한 번 부른다(tick·boot 모드 모두).
+# tick 모드도 한 프로세스 안에서 도는 루프(tick 마다 새 프로세스가 아니다)라 한 번만 쓰이고, start_projects 가 계속 실패해도 조용한 시간은 생긴다.
+# sweep_disk_due 가 이 시각 뒤 MIN_GAP 동안 서두르지 않는 데 쓴다. 쓰기 오류는 버리고 늘 0.
+mark_disk_boot() {
+  mkdir -p "$AI_DIR/state" 2>/dev/null
+  date +%s > "$AI_DIR/state/disk-boot" 2>/dev/null
+  return 0
+}
+
+# 부팅 뒤 디스크 정리 도장($AI_DIR/state/disk-swept)을 한 Pod 에 한 번만 맞춘다(DISK_STAMPED — WORKTREES_SWEPT 처럼 run_supervisor 가 비우지 않는다).
+# start_projects 는 프로젝트 목록을 못 읽으면 감독 회차마다 다시 불려, 여러 번 맞추면 서버가 죽은 동안 도장이 계속 새로워져 정리가 영영 안 돈다 —
+# 부팅 정리(워크트리·브라우저)를 실제로 마친 뒤에만 부른다. 도장을 max(기존 도장, 지금 − EVERY + MIN_GAP) 으로 쓴다(없으면 0 으로 친다).
+# 옛 도장은 부팅 약 MIN_GAP 뒤에 전체 정리가 돌도록 당겨지고(재시작 때마다 하루씩 밀리지 않는다), EVERY − MIN_GAP 보다 젊은 도장은 그대로 남는다.
+# 시계가 되감겨 도장이 미래이면 want 로 바꾸고, want 는 지금을 넘지 않게 자른다(MIN_GAP > EVERY 설정 대비). 쓰기 오류는 버리고 늘 0.
+stamp_disk_swept() {
+  local now stamp want
+  [ "${DISK_STAMPED:-0}" = 1 ] && return 0
+  DISK_STAMPED=1
+  now=$(date +%s)
+  mkdir -p "$AI_DIR/state" 2>/dev/null
+  stamp=$(cat "$AI_DIR/state/disk-swept" 2>/dev/null)
+  case "$stamp" in '' | *[!0-9]*) stamp=0 ;; esac
+  want=$((now - GENIA_DISK_SWEEP_EVERY + GENIA_DISK_SWEEP_MIN_GAP))
+  [ "$want" -gt "$now" ] && want=$now
+  if [ "$stamp" -gt "$now" ] || [ "$want" -gt "$stamp" ]; then
+    stamp=$want
+  fi
+  echo "$stamp" > "$AI_DIR/state/disk-swept" 2>/dev/null
+  return 0
+}
+
+# 감독 회차의 디스크 정리 — 먼저 부팅 조용한 시간을 본다: 감독 시작 시각($AI_DIR/state/disk-boot, mark_disk_boot 가 적음)이 있고 그 뒤
+# GENIA_DISK_SWEEP_MIN_GAP(1시간)이 안 지났으면 날마다 분기는 돌지 않고(부팅 정리·칸들의 첫 pnpm install 과 겹치지 않게), 사용률이
+# GENIA_DISK_SWEEP_URGENT_PERCENT(90%) 이상일 때만 도장 나이가 MIN_GAP 이상이면 돈다(디스크가 꽉 차 부팅이 멈춘 Pod 를 못 구하는 일을 막는다).
+# 시계가 되감겨 부팅 시각이 미래(나이 음수)이면 조용한 시간을 없는 것으로 본다. 도장이 미래(나이 음수)이면 돌 때가 된 것으로 본다.
+# 그다음 도장($AI_DIR/state/disk-swept, 에포크 초)의 나이로 가른다. 도장이 없으면 지금 시각만 적고 돌지 않는다(조용한 시간 중에는 적지도 않는다).
+# 나이가 GENIA_DISK_SWEEP_EVERY(1일) 이상이면 돈다. 아니어도 나이가 MIN_GAP 이상이고 /work 사용률이 GENIA_DISK_SWEEP_PERCENT 를 넘으면
+# 서둘러 돈다 — PVC 가 차 가는 Pod 를 하루 기다리게 하지 않되 매 회차 돌지는 않는다. (부팅 때의 도장은 stamp_disk_swept 가 써 둔다.)
+# 사용량을 못 재면 서두르지 않는다. 돌 때는 GENIA_DISK_SWEEP_TIMEOUT 에 끊고(끊으면 경고) 돈 뒤 늘 도장을 갱신한다. 늘 0.
+# sweep_tmp_due 와 같은 자리(tick 회차 끝·boot 루프)에서 부른다. gw_stamp_age 는 gw-lib 가 준다.
+sweep_disk_due() {
+  local stamp="$AI_DIR/state/disk-swept" age boot_age usage pct rc=0 run=0 quiet=0
+  if boot_age=$(gw_stamp_age "$AI_DIR/state/disk-boot" 2>/dev/null) && [ "$boot_age" -ge 0 ] && [ "$boot_age" -lt "$GENIA_DISK_SWEEP_MIN_GAP" ]; then
+    quiet=1
+  fi
+  if ! age=$(gw_stamp_age "$stamp" 2>/dev/null); then
+    # 도장이 없으면 첫 회차 — 조용한 시간 밖이면 지금을 도장으로 적고 넘긴다. 조용한 시간 안이면 적지 않되(부팅 정리가 적는다)
+    # 디스크가 위급하면 아래에서 바로 정리하도록 나이를 MIN_GAP 으로 본다(부팅 정리가 계속 실패해도 위급 정리는 돈다).
+    if [ "$quiet" != 1 ]; then
+      mkdir -p "$AI_DIR/state" 2>/dev/null
+      date +%s > "$stamp" 2>/dev/null
+      return 0
+    fi
+    age=$GENIA_DISK_SWEEP_MIN_GAP
+  fi
+  [ "$age" -lt 0 ] && age=$GENIA_DISK_SWEEP_EVERY
+  if [ "$quiet" = 1 ]; then
+    if [ "$age" -ge "$GENIA_DISK_SWEEP_MIN_GAP" ] && usage=$(work_disk_usage); then
+      pct=${usage#* }
+      [ "$pct" -ge "$GENIA_DISK_SWEEP_URGENT_PERCENT" ] && run=1
+    fi
+  elif [ "$age" -ge "$GENIA_DISK_SWEEP_EVERY" ]; then
+    run=1
+  elif [ "$age" -ge "$GENIA_DISK_SWEEP_MIN_GAP" ] && usage=$(work_disk_usage); then
+    pct=${usage#* }
+    [ "$pct" -gt "$GENIA_DISK_SWEEP_PERCENT" ] && run=1
+  fi
+  [ "$run" = 1 ] || return 0
+  bg_wait_timeout "$GENIA_DISK_SWEEP_TIMEOUT" sweep_disk || rc=$?
+  if [ "$rc" -ge 128 ]; then
+    log "경고: 디스크 정리가 ${GENIA_DISK_SWEEP_TIMEOUT}초 안에 끝나지 않아 끊었습니다"
+  fi
   date +%s > "$stamp" 2>/dev/null
   return 0
 }
@@ -535,15 +826,12 @@ ensure_playwright() {
 #     경고만 남기고 0 — 정리가 칸 띄우기를 막지 않는다. 오래 걸리면(큰 폴더 rm) 5분에 끊고, SIGTERM 은 bg_wait_timeout 으로 바로 받는다.
 #     start_projects 가 부팅 임시 폴더(BOOT_DIR)를 지우기 전에 부른다(출력을 거기 받는다).
 prune_browsers() {
-  local out="$BOOT_DIR/prune.out" line
+  local out="$BOOT_DIR/prune.out"
   if [ ! -x "${GW_SCRIPTS:-}/browser-prune" ]; then
     log "경고: 이 플러그인 버전에는 browser-prune 이 없습니다 — 안 쓰는 브라우저를 지우지 않습니다"
     return 0
   fi
-  bg_wait_timeout 300 "$GW_SCRIPTS/browser-prune" --dir "$BROWSERS_DIR" "$AI_HOME" > "$out" 2>&1 </dev/null
-  while IFS= read -r line; do
-    [ -n "$line" ] && log "브라우저 정리: $line"
-  done < "$out"
+  run_logged_script 300 "$out" "브라우저 정리: " "$GW_SCRIPTS/browser-prune" --dir "$BROWSERS_DIR" "$AI_HOME" || true
   return 0
 }
 
@@ -556,7 +844,7 @@ prune_browsers() {
 #     옛 플러그인에 agent-sweep 이 없거나 실패·시간 초과(GENIA_SWEEP_TIMEOUT, 기본 600초)여도 경고·로그만 남기고 0 — 칸 띄우기를 막지 않는다.
 #     오래 걸릴 수 있어(fetch·워크트리 지우기) bg_wait_timeout 으로 돌려 SIGTERM 을 바로 받는다.
 sweep_worktrees() {
-  local out="$AI_DIR/state/boot-sweep.log" line
+  local out="$AI_DIR/state/boot-sweep.log"
   [ "${WORKTREES_SWEPT:-0}" = 1 ] && return 0
   WORKTREES_SWEPT=1
   if [ ! -x "${GW_SCRIPTS:-}/agent-sweep" ]; then
@@ -564,11 +852,8 @@ sweep_worktrees() {
     return 0
   fi
   mkdir -p "$AI_DIR/state"
-  bg_wait_timeout "${GENIA_SWEEP_TIMEOUT:-600}" "$GW_SCRIPTS/agent-sweep" "$AI_DIR" > "$out" 2>&1 </dev/null ||
+  run_logged_script "${GENIA_SWEEP_TIMEOUT:-600}" "$out" "워크트리 정리: " "$GW_SCRIPTS/agent-sweep" "$AI_DIR" ||
     log "경고: 워크트리 정리가 끝까지 돌지 못했습니다 — 남은 것은 칸의 work-loop 가 정리합니다"
-  while IFS= read -r line; do
-    [ -n "$line" ] && log "워크트리 정리: $line"
-  done < "$out"
   return 0
 }
 
@@ -654,6 +939,19 @@ bg_wait_timeout() {
   # shellcheck disable=SC2086 # pid 들은 숫자 단어다 — 한 줄에 하나로 나눠 자기 것만 뺀다.
   BG_PIDS=$(printf '%s\n' ${BG_PIDS:-} | grep -vx -e "$pid" -e "$dog" | tr '\n' ' ')
   return $rc
+}
+
+# 플러그인 스크립트 하나를 시한(bg_wait_timeout) 안에서 돌려 출력을 파일에 받고, 빈 줄이 아닌 줄마다 「<접두>줄」로 log 에 남긴다 —
+# run_logged_script <초> <출력 파일> <로그 접두> <스크립트> [인자…]. 스크립트의 종료 코드를 돌려준다(시한 초과는 128 이상).
+# 출력은 파일로 받는다 — 파이프로 두면 시한을 걸 수 없다. 부팅 정리(sweep_worktrees·prune_browsers)와 디스크 정리(sweep_disk)가 함께 쓴다.
+run_logged_script() {
+  local secs=$1 out=$2 prefix=$3 line rc=0
+  shift 3
+  bg_wait_timeout "$secs" "$@" > "$out" 2>&1 </dev/null || rc=$?
+  while IFS= read -r line; do
+    [ -n "$line" ] && log "$prefix$line"
+  done < "$out"
+  return "$rc"
 }
 
 # 설정 파일(config.toml·opencode.json)에 넣어도 되는 모델 id 인지 — 서버의 모델 id 꼴(ModelIds·AgentTemplateRegistry MODEL_ID)과 같은
@@ -769,6 +1067,8 @@ LIST_EOF
   else
     log "경고: 브라우저 받기에 실패한 버전이 있어 이번에는 브라우저를 정리하지 않습니다"
   fi
+  # 부팅 정리(워크트리·브라우저)를 마쳤으니 디스크 정리 도장을 한 번 맞춘다(한 Pod 에 한 번).
+  stamp_disk_swept
   rm -rf "$BOOT_DIR"
   BOOT_DIR=""
   for key in $ok_list; do
@@ -899,6 +1199,7 @@ tick() {
     fi
   fi
   sweep_tmp_due
+  sweep_disk_due
   printf '%s\n' "$SUPERVISE_TICKS" > "$AI_DIR/state/supervise-ticks" 2>/dev/null
   return 0
 }
@@ -941,6 +1242,8 @@ supervise_nap() {
 run_supervisor() {
   PROJECTS_READY=0
   BOOT_KEYS=""
+  # 감독 시작 시각을 한 번 적는다(start_projects 가 실패를 되풀이해도 부팅 조용한 시간이 생기게 — mark_disk_boot).
+  mark_disk_boot
   case "$1" in
     tick)
       while :; do
@@ -955,6 +1258,7 @@ run_supervisor() {
         supervise_nap
         supervise_once
         sweep_tmp_due
+        sweep_disk_due
       done
       ;;
     *) die "run_supervisor: 알 수 없는 감독 모드입니다 — $1" ;;
