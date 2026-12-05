@@ -1023,6 +1023,29 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("테넌트 문맥이 없는 스레드가 활성 실행이 있는 이슈를 닫아도 실행 취소가 남고 예외가 나지 않는다 (WP-2422)")
+  void issuesClosed_withoutTenantContext_stillCancelsRun_andSkipsEndedEvent() {
+    long bot = agent("EXTERNAL");
+    long wf = publish(yaml(bot, agent("EXTERNAL")));
+    long issue = issue(lead);
+    ok(startReq(issue, wf), pm);
+    events.clear();
+
+    // 시스템·백그라운드 스레드처럼 테넌트 문맥이 없는 상태에서 닫힘 경로를 부른다.
+    TenantContext.clear();
+    try {
+      bridge.onIssuesClosed(List.of(issue));
+    } finally {
+      TenantContext.set(1L);
+    }
+
+    assertThat(runStatus(issue)).isEqualTo("CANCELED");
+    // 테넌트를 모르면 실행 종료 이벤트만 건너뛴다 — 닫기 트랜잭션은 NPE 로 되돌아가지 않는다.
+    assertThat(events.stream(com.workplace.issue.outbound.WorkflowRunEvents.WorkflowRunEnded.class))
+        .isEmpty();
+  }
+
+  @Test
   @DisplayName("실행이 끝에 도달해 끝나면 남은 INPUT_REQUIRED 행이 COMPLETED 로 닫히고, 다른 상태 행은 건드리지 않는다")
   void runCompleted_closesInputRequiredRowOnly() {
     long bot = agent("EXTERNAL");

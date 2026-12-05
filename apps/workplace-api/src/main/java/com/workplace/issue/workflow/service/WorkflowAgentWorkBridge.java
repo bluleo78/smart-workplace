@@ -748,8 +748,14 @@ public class WorkflowAgentWorkBridge {
         objectMapper.writeValueAsString(WorkflowRunWriter.map("node", node, "reason", reason)),
         actorId,
         now);
-    publisher.publishEvent(
-        new WorkflowRunEnded(TenantContext.get(), runId, issueId, RunState.CANCELED));
+    // WP-2422: 테넌트 문맥이 없는 시스템·백그라운드 스레드가 닫아도 NPE(null → long 언박싱)로 닫기 전체가 되돌아가지 않게,
+    // publishNodeResumed 처럼
+    // 테넌트가 없으면 이벤트만 건너뛴다 — 실행 종료(행 상태·RUN_CANCELED 이벤트 기록)는 이미 끝나 그대로 남는다.
+    Long tenantId = TenantContext.get();
+    if (tenantId == null) {
+      return;
+    }
+    publisher.publishEvent(new WorkflowRunEnded(tenantId, runId, issueId, RunState.CANCELED));
   }
 
   /**
