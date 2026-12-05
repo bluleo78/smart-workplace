@@ -118,6 +118,10 @@ export default function AllIssuesPage() {
   // 전부 볼 수 없는 상태(allHidden)는 빈 키가 「모든 프로젝트」로 읽히므로 선택지 조회를 끈다.
   const filterOptions = useIssueFilterOptions(projectKeys, !allHidden)
   const options = filterOptions.data
+  // 검색용 선택지(WP-2440) — 선택지는 keepPreviousData 라 프로젝트를 바꾼 직후엔 이전 프로젝트 선택지(placeholder)가 남는다.
+  // 그걸로 이름 필터(라벨·유형·상태)를 id 로 풀면 새 프로젝트에 잘못된 요청이 나가므로, placeholder 동안은 undefined 로 넘겨
+  // 훅의 이름 필터 게이트가 새 선택지가 올 때까지 요청을 막게 한다. 칩 선택지(facetDefs)는 깜빡임 방지로 계속 placeholder 를 쓴다.
+  const searchOptions = filterOptions.isPlaceholderData ? undefined : options
   // 이름 필터가 주소에 있는데 선택지를 못 받으면 목록 조회가 영영 대기한다 — 빈 목록 대신 오류와 다시 시도를 보인다.
   const optionsFailed = needsFilterOptions(names) && filterOptions.isError && options == null
   // 완료일 프리셋의 날짜 범위 표기 기준(KST 정오) — 프로젝트 목록과 같다.
@@ -319,7 +323,7 @@ export default function AllIssuesPage() {
           ) : (
             <IssueListView
               projectKey=""
-              scope={{ kind: 'all', projectKeys, projectNames, names, options }}
+              scope={{ kind: 'all', projectKeys, projectNames, names, options: searchOptions }}
               filters={filters}
               columns={columns}
               groupBy={groupBy}
