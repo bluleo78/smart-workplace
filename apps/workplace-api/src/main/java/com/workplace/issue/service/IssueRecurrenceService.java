@@ -298,6 +298,10 @@ public class IssueRecurrenceService {
     if (IssueStatuses.CLOSED.contains(issue.status())) throw conflict(ISSUE_CLOSED);
 
     IssueRecurrenceRow old = repository.findForUpdate(issue.id()).orElse(null);
+    // WP-2389: 묘비(지운 반복의 마지막 실행이 아직 도는 중)가 있는 동안은 다시 저장하지 못하게 한다 — 되살리면 앞 회차의 결과 대기·이어 처리 표시가
+    // 새 반복에 섞여 결과가 버려지거나 새로 맡긴 사람이 앞 회차의 질문에 답하고, 한 반복에 실행은 하나라는 규칙이 깨진다. 행을 잠근 바로 뒤에 거절해
+    // 아래 담당 AI 검증 오류에 가려지지 않게 한다.
+    if (old != null && old.deleted()) throw conflict(TOMBSTONE_RUN_IN_FLIGHT);
     // 남의 개인 비서가 돌리는 일정은 담당 AI 를 바꾸는 것도 주인만 한다 — 바꿔 버리면 주인의 일정을 지운 것과 같다.
     IssueRecurrenceRow live = old != null && !old.deleted() ? old : null;
     if (live != null) requireOwnerOf(live.agentUserId(), callerId);
@@ -316,9 +320,6 @@ public class IssueRecurrenceService {
       throw new InvalidIssueRecurrenceException("다음 회차를 정할 수 없는 반복 규칙입니다");
     }
 
-    // WP-2389: 묘비(지운 반복의 마지막 실행이 아직 도는 중)가 있는 동안은 다시 저장하지 못하게 한다 — 되살리면 앞 회차의 결과 대기·이어 처리 표시가
-    // 새 반복에 섞여 결과가 버려지거나 새로 맡긴 사람이 앞 회차의 질문에 답하고, 한 반복에 실행은 하나라는 규칙이 깨진다.
-    if (old != null && old.deleted()) throw conflict(TOMBSTONE_RUN_IN_FLIGHT);
     boolean agentChanged = old != null && old.agentUserId() != agentId;
     List<Long> assigneeIds = assigneeRepository.findUserIdsByIssue(issue.id());
     // WP-1119: 이 반복이 넣은 담당인지(이번에 넣거나 같은 AI 의 앞 기록) — 비서가 바뀌면 이 반복이 넣은 예전 비서만 뺀다.
@@ -346,8 +347,9 @@ public class IssueRecurrenceService {
   /**
    * 반복을 지운다(없어도 성공 — 멱등). 그 AI 의 진행 중 작업 기록은 취소로 끝낸다.
    *
-   * <p>회차가 도는 중이면 묘비로 남긴다({@link #cancel}). 묘비는 조회·목록·스케줄러에서 빠지고, 다시 저장하면 되살아난다. 이미 묘비인 반복은 다시 거두지
-   * 않는다 — 다시 지우기(재시도 포함)가 그 AI 의 작업 기록을 또 취소하지 않게.
+   * <p>회차가 도는 중이면 묘비로 남긴다({@link #cancel}). 묘비는 조회·목록·스케줄러에서 빠지고, 그 회차가 끝나 묘비가 정리될 때까지 다시 저장하면
+   * 409({@link #TOMBSTONE_RUN_IN_FLIGHT})로 거절된다(WP-2389). 이미 묘비인 반복은 다시 거두지 않는다 — 다시 지우기(재시도 포함)가 그
+   * AI 의 작업 기록을 또 취소하지 않게.
    */
   public void delete(long callerId, String projectKey, int number) {
     var project = accessGuard.assertMember(projectKey, callerId);
