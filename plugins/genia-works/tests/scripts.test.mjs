@@ -4238,3 +4238,30 @@ test('gw-heartbeat-turn: 숫자 아닌 인자·파일 없음·이슈 키 형식 
   putHb(777, 'WP-5\n0\n');
   assert.deepEqual(runTurn(['777']), { status: 0, calls: [] });
 });
+
+// ---------------------------------------------------------------- gw_dir_lock EXIT trap 소유 확인 (WP-2425)
+
+/** gw_dir_lock 으로 잠금을 잡고 owner 를 아래 후처리로 만진 뒤 끝나는 sh 를 돌리고, 끝난 뒤 잠금 폴더와 owner 를 돌려준다. */
+function runLockScript(after) {
+  const lock = join(dirname(table), 'x.lock');
+  const r = spawnSync('sh', ['-c', '. "$1/gw-lib.sh"; gw_dir_lock "$2"' + after, 'sh', scripts, lock], {
+    encoding: 'utf8',
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, FAKE_PS_TABLE: table },
+  });
+  const owner = existsSync(join(lock, 'owner')) ? readFileSync(join(lock, 'owner'), 'utf8').trim() : null;
+  return { status: r.status, exists: existsSync(lock), owner };
+}
+
+test('gw_dir_lock: 넘겨받힌 옛 주인이 끝나도 새 주인의 잠금은 남는다 (WP-2425)', () => {
+  // 잡은 뒤 다른 프로세스가 잠금을 넘겨받아 owner 를 바꾼 상황 — 옛 주인의 EXIT trap 이 새 주인의 폴더를 지우면 안 된다.
+  const r = runLockScript(' && echo other-key > "$2/owner"');
+  assert.equal(r.status, 0);
+  assert.equal(r.exists, true);
+  assert.equal(r.owner, 'other-key');
+});
+
+test('gw_dir_lock: 내 잠금은 끝날 때 풀린다 (WP-2425)', () => {
+  const r = runLockScript('');
+  assert.equal(r.status, 0);
+  assert.equal(r.exists, false);
+});
