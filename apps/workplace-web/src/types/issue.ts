@@ -94,7 +94,7 @@ export type AgentWorkState =
 // 이슈에 걸린 AI 작업 한 건 — 서버가 급한 순(대표 먼저)으로 내려준다. 종료 작업은 /me/ai-tasks 완료 보기의 대표 1건뿐(WP-396).
 export interface AgentWorkView {
   worker: UserSummary;
-  // 시작 전(SUBMITTED) 행은 아직 도구를 몰라 null.
+  // 접수됨(SUBMITTED) 행은 아직 도구를 몰라 null.
   tool: string | null;
   state: AgentWorkState;
   note: string | null;

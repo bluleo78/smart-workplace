@@ -1,6 +1,6 @@
 // 이슈 상세 AI 진행(WP-377·WP-450·WP-1079) — 페이지 테스트(WP-980).
 // 제목 아래 「AI 진행」 칸 행의 서버 순서·상태 배지(진행률 포함)·최근 보고·마지막 보고, 「답변 필요」 배지 → 채팅(?chat=1 + 드로워),
-// 작업 없음·인증 필요·시작 전·다음 회차 대기 문구는 응답 → 문구로 브라우저 없이 판정된다. 칸의 위치와 한 줄·말줄임(@layout)은
+// 작업 없음·인증 필요·접수됨·다음 회차 대기 문구는 응답 → 문구로 브라우저 없이 판정된다. 칸의 위치와 한 줄·말줄임(@layout)은
 // e2e/pages/projects/issue-agent-work.spec.ts 에 남는다.
 // 화면 테스트(WP-1002) — 이슈 상세 화면만 renderIssueDetailScreen 으로 띄운다(App·인증 부팅·앱 셸 없이).
 import { screen, waitFor, within } from '@testing-library/react'
@@ -70,10 +70,10 @@ describe('AI 진행 칸', () => {
   })
 
   // 아직 보고가 없으니 마지막 보고를 남기지 않는다(null·— 노출 금지).
-  test('시작 전(도구 없음) 작업은 시작 전 배지만 보인다', async () => {
+  test('접수됨(도구 없음) 작업은 접수됨 배지만 보인다', async () => {
     await open([createAgentWork({ worker: aki, state: 'SUBMITTED', tool: null })], [aki])
     const row = screen.getByTestId('agent-work-9')
-    expect(screen.getByTestId('agent-work-9-state')).toHaveTextContent(/^시작 전$/)
+    expect(screen.getByTestId('agent-work-9-state')).toHaveTextContent(/^접수됨$/)
     expect(row.textContent).not.toMatch(/null|—/)
     expect(screen.queryByTestId('agent-work-9-last')).not.toBeInTheDocument()
   })

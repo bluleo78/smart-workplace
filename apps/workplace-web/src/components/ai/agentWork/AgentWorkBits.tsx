@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 import { RUN_STATUS_TONE } from '@/lib/workflow'
 import type { AgentWorkView } from '@/types/issue'
 
-/** AI 진행 배지 — 톤은 agentStateTone: 사람이 할 일은 AI 판단신호 action(채움), 작업 중 info, 차단됨 경고, 완료 성공·실패 위험(WP-396), 그 외(일시 중지·시작 전·취소·반려)는 흐린 윤곽. */
+/** AI 진행 배지 — 톤은 agentStateTone: 사람이 할 일은 AI 판단신호 action(채움), 작업 중 info, 차단됨 경고, 완료 성공·실패 위험(WP-396), 그 외(일시 중지·접수됨·시작 전·취소·반려)는 흐린 윤곽. */
 export function AgentStateBadge({
   state,
   to,
@@ -55,7 +55,7 @@ export function AgentStateBadge({
   return <Badge variant={tone} data-testid={testId}>{label}</Badge>
 }
 
-/** 에이전트 유형 칩 — Claude Code·Cursor 등 실제로 일하는 AI 도구. 도구를 아직 모르면(시작 전) 아무것도 그리지 않는다.
+/** 에이전트 유형 칩 — Claude Code·Cursor 등 실제로 일하는 AI 도구. 도구를 아직 모르면(접수됨) 아무것도 그리지 않는다.
  *  좁은 줄에서 먼저 줄어들 수 있게 className(min-w-0 shrink 등)을 받고, 글자는 안쪽 span 이 말줄임한다
  *  (flex 컨테이너 자신의 글자에는 말줄임이 걸리지 않는다). */
 export function AgentToolChip({
@@ -105,7 +105,7 @@ export function AgentProgress({
 }
 
 /**
- * 마지막 보고 시각 — 작업 중인데 2시간 넘게 소식 없으면 경고색 + 아이콘. 시작 전(SUBMITTED)은 아직 아무 보고가 없으므로 그리지 않는다(updatedAt 은 행 생성 시각일 뿐).
+ * 마지막 보고 시각 — 작업 중인데 2시간 넘게 소식 없으면 경고색 + 아이콘. 접수됨(SUBMITTED)은 아직 아무 보고가 없으므로 그리지 않는다(updatedAt 은 행 생성 시각일 뿐).
  * 종료 작업(endedAt 있음, 완료 보기 WP-396)은 마지막 보고 대신 종료 시각을 보인다 — 목록이 종료 시각순이라 칸과 정렬이 맞도록. 판정은 행마다이고
  * 툴팁에 「종료」/「마지막 보고」를 밝히며,
  * 칸 제목이 없는 곳(모바일 메타 줄)은 endedLabel 로 글자에도 「종료」를 붙인다.

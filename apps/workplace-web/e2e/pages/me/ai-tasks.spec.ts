@@ -48,7 +48,7 @@ const ROWS: IssueResponse[] = [
     id: 380, number: 380, title: '알림 설정 화면 다크모드 대비', status: 'IN_PROGRESS', assignees: [human],
     agentWork: [createAgentWork({ worker: human, state: 'WORKING', updatedAt: minutesAgo(190), stale: true })],
   }),
-  // 시작 전 — 외부 AI 가 담당자로 들어왔지만 아직 도구를 모르는 행(tool null)
+  // 접수됨 — 외부 AI 가 담당자로 들어왔지만 아직 도구를 모르는 행(tool null)
   createIssue({
     id: 420, number: 420, title: '검색 인덱스 재생성', status: 'TODO', assignees: [agent],
     agentWork: [createAgentWork({ state: 'SUBMITTED', tool: null, updatedAt: minutesAgo(15) })],
@@ -68,7 +68,7 @@ test('행에 AI 진행·최근 보고·진행률·담당자·에이전트 유형
   await setup(page)
   await page.goto('/me/ai-tasks')
 
-  // 서버 순서 그대로 — 답변 필요(412) → 인증 필요(416) → 검토 필요(415) → 작업 중 → 시작 전(420 → 418).
+  // 서버 순서 그대로 — 답변 필요(412) → 인증 필요(416) → 검토 필요(415) → 작업 중 → 접수됨(420) → 시작 전(418).
   await expect(page.getByTestId('ai-row-418')).toBeVisible()
   const ids = await page.locator('[data-testid^="ai-row-"]').evaluateAll(
     (els) => els.map((e) => e.getAttribute('data-testid')).filter((t) => /^ai-row-\d+$/.test(t ?? '')),
@@ -80,7 +80,7 @@ test('행에 AI 진행·최근 보고·진행률·담당자·에이전트 유형
   await expect(page.getByTestId('ai-row-415-state')).toContainText('검토 필요')
   await expect(page.getByTestId('ai-row-377-state')).toContainText('작업 중')
   await expect(page.getByTestId('ai-row-418-state')).toContainText('시작 전')
-  await expect(page.getByTestId('ai-row-420-state')).toHaveText('시작 전')
+  await expect(page.getByTestId('ai-row-420-state')).toHaveText('접수됨')
 
   // 최근 보고 — 한 줄 말줄임 + 마우스 올리면 전체(title).
   const note = page.getByTestId('ai-row-412-note')
@@ -96,11 +96,11 @@ test('행에 AI 진행·최근 보고·진행률·담당자·에이전트 유형
   // 에이전트 유형 — claude-code → Claude Code. 작업이 없는 행은 —.
   await expect(page.getByTestId('ai-row-412-tool')).toHaveText('Claude Code')
   await expect(page.getByTestId('ai-row-418').getByTestId('ai-row-418-tool')).toHaveCount(0)
-  // 시작 전(SUBMITTED, 도구 null) 행은 에이전트 유형 칸이 — 이고 null 글자는 없다. 열 순서상 에이전트 유형은 9번째 칸.
+  // 접수됨(SUBMITTED, 도구 null) 행은 에이전트 유형 칸이 — 이고 null 글자는 없다. 열 순서상 에이전트 유형은 9번째 칸.
   await expect(page.getByTestId('ai-row-420-tool')).toHaveCount(0)
   await expect(page.getByTestId('ai-row-420').locator('td').nth(8)).toHaveText('—')
   await expect(page.getByTestId('ai-row-420')).not.toContainText('null')
-  // 시작 전은 보고가 없어 마지막 보고 칸도 —(10번째 칸). 시각 표기가 없다.
+  // 접수됨은 보고가 없어 마지막 보고 칸도 —(10번째 칸). 시각 표기가 없다.
   await expect(page.getByTestId('ai-row-420-last')).toHaveCount(0)
   await expect(page.getByTestId('ai-row-420').locator('td').nth(9)).toHaveText('—')
 
@@ -310,7 +310,7 @@ test.describe('AI 위임 작업 좁은 폭 접기 @1024px', { tag: '@layout' }, 
     expect(await visibleHeads(page)).not.toContain('에이전트 유형')
     await expect(page.getByTestId('ai-row-412-tool')).toBeHidden()
     await expect(page.getByTestId('ai-row-412-assignee')).toHaveAttribute('title', `${agent.name} (에이전트) · Claude Code`)
-    // 도구를 모르는 행(시작 전)은 이름만.
+    // 도구를 모르는 행(접수됨)은 이름만.
     await expect(page.getByTestId('ai-row-420-assignee')).toHaveAttribute('title', `${agent.name} (에이전트)`)
   })
 
