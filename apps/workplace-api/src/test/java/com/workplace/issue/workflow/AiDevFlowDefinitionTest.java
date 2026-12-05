@@ -391,6 +391,51 @@ class AiDevFlowDefinitionTest {
   }
 
   /**
+   * 검토 대기 보고가 챗 답을 처리하는 빈틈을 막는다(WP-2378). 왜: 「확인했어요」 같은 읽었다는 말을 끝내라는 뜻으로 받아 완료로 넘기거나, 머지가 되돌려진 뒤의 챗
+   * 답을 되돌림 확인 없이 처리하거나, 담당 불일치로 rework 가 거절되거나, AI 가 이슈 완료 처리를 시도하는 일을 정의 문구로 막는다.
+   */
+  @Test
+  @DisplayName("report·confirm 지시는 챗 답의 애매한 완료·되돌림·담당·완료 처리 빈틈을 막는다(WP-2378)")
+  void reportChatAnswerGuards() {
+    WorkflowModel.Node reportNode = node("report");
+    String report = reportNode.instructions();
+    String confirm = node("confirm").instructions();
+    // 챗 답(answered)으로 돌아온 재진입 표 줄 — 아래 단언이 함께 쓴다
+    List<String> answeredRows =
+        report.lines().filter(l -> l.contains("결과 `answered` 로 돌아왔고")).toList();
+
+    assertThat(report)
+        .contains("끝낼까요")
+        .contains("[풀테스트 실패] 돌려보냄")
+        .contains("직접 완료로 바꿔")
+        .contains("assigneeRequired");
+    assertThat(report).doesNotContain("선택지");
+    // accept 예 줄에는 읽었다·괜찮다 뜻뿐인 말이 들어가면 안 된다
+    String acceptRow = answeredRows.stream().filter(l -> l.contains("끝내")).findFirst().orElse("");
+    assertThat(acceptRow).isNotEmpty().doesNotContain("좋아요").doesNotContain("확인했어요");
+    // 챗 답으로 되돌아온 모든 줄은 되돌림 확인을 먼저 한다
+    assertThat(answeredRows).isNotEmpty().allMatch(l -> l.contains("되돌림 확인"));
+    // keep 기준과 다른 담당을 보내면 거절되므로 rework 는 keep 그대로
+    assertThat(reportNode.outcomes().get("rework").assignTo()).isEqualTo("keep");
+    assertThat(confirm).contains("끝낼지 다시 묻고,");
+    // 단추는 report 로 돌아오지 않으므로 재진입은 챗 글뿐이고, 첫 줄은 answered 로 돌아온 경우를 비켜 간다
+    assertThat(report).contains("단추를 누르면 실행이 report 로 돌아오지 않는다");
+    assertThat(report).contains("결과 `answered` 로 돌아온 것이 아니고");
+    // 「확인했어요」는 accept 가 아니라 ask(끝낼지 묻기)로 가고, 「끝낼까요?」 꼬리는 그 경우에만 붙는다
+    assertThat(
+            report
+                .lines()
+                .filter(l -> l.contains("「확인했어요」") && l.contains("ask`(끝낼지 묻기)"))
+                .toList())
+        .isNotEmpty();
+    assertThat(report)
+        .contains("꼬리는 이 경우에만 붙인다")
+        .contains("ask`(무엇을 고칠지 묻기)")
+        .contains("ask`(돌려보낼지 묻기)");
+    assertThat(report.lines().filter(l -> l.contains("끝낼까요?")).toList()).hasSize(1);
+  }
+
+  /**
    * 개발은 하위 작업의 PR 을 올릴 때 그 하위 키를 선택 출력 subtaskKey 로 남긴다 — 리뷰가 이번 PR 의 완료 기준을 그 하위에서 읽는다. 하위 작업이 아닌
    * 이슈는 내지 않으므로 꼭 냄이 아니다(WP-2375, 운영 v17).
    */
