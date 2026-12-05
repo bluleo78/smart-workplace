@@ -346,11 +346,11 @@ describe('표 여러 칸 골라 서식 되돌리기 (WP-2324)', () => {
 
 // WP-2387 — 표 여러 칸(CellSelection)을 골라 들여쓰기·내어쓰기하면 고른 모든 칸의 목록 항목이 바뀐다.
 describe('표 여러 칸 선택의 목록 들여쓰기·내어쓰기 (WP-2387)', () => {
-  /** 두 칸(첫·마지막)을 고르는 도우미 — 위 selectAllCells 와 같다(칸이 둘일 때). */
-  const pickCells = (ed: Editor) => {
+  /** 표의 첫 칸~마지막 칸(헤더 칸 포함)을 CellSelection 으로 고른다 — 이 describe 의 모든 테스트가 쓴다. */
+  function selectAllCells(ed: Editor) {
     const cells: number[] = []
     ed.state.doc.descendants((n, pos) => {
-      if (n.type.name === 'tableCell') cells.push(pos)
+      if (n.type.name === 'tableCell' || n.type.name === 'tableHeader') cells.push(pos)
     })
     ed.view.dispatch(ed.state.tr.setSelection(new CellSelection(ed.state.doc.resolve(cells[0]), ed.state.doc.resolve(cells[cells.length - 1]))))
   }
@@ -360,14 +360,37 @@ describe('표 여러 칸 선택의 목록 들여쓰기·내어쓰기 (WP-2387)',
       '<table><tbody><tr><td><ul><li><p>a1</p></li><li><p>a2</p><ul><li><p>b1</p></li><li><p>b2</p></li></ul></li></ul></td><td><p>x</p></td></tr></tbody></table>',
       MAIL_TABLE_EXTENSIONS,
     )
-    pickCells(ed)
+    selectAllCells(ed)
     expect(ed.commands.indentMail()).toBe(true)
     expect(ed.getHTML()).toContain('<li><p>a1</p><ul><li><p>a2</p><ul><li><p>b1</p></li><li><p>b2</p></li></ul></li></ul></li>')
   })
 
+  it('조상 항목이 내려갈 수 없으면(칸의 첫 항목) 그 하위 항목도 건너뛰지 않고 각자 움직인다', () => {
+    const ed = open(
+      '<table><tbody><tr><td><ul><li><p>a1</p><ul><li><p>b1</p></li><li><p>b2</p></li></ul></li><li><p>a2</p></li></ul></td><td><p>x</p></td></tr></tbody></table>',
+      MAIL_TABLE_EXTENSIONS,
+    )
+    selectAllCells(ed)
+    expect(ed.commands.indentMail()).toBe(true)
+    const html = ed.getHTML()
+    // a1 은 첫 항목이라 못 내려가지만 b2 는 b1 아래로, a2 는 a1 아래로 내려간다.
+    expect(html).toContain('<li><p>b1</p><ul><li><p>b2</p></li></ul></li>')
+    expect(html).toMatch(/<li><p>a1<\/p><ul>.*<li><p>a2<\/p><\/li><\/ul><\/li>/)
+  })
+
+  it('헤더 칸의 목록도 고른 칸으로 센다', () => {
+    const ed = open(
+      '<table><tbody><tr><th><ul><li><p>h1</p></li><li><p>h2</p></li></ul></th><td><p>x</p></td></tr></tbody></table>',
+      MAIL_TABLE_EXTENSIONS,
+    )
+    selectAllCells(ed)
+    expect(ed.commands.indentMail()).toBe(true)
+    expect(ed.getHTML()).toContain('<li><p>h1</p><ul><li><p>h2</p></li></ul></li>')
+  })
+
   it('목록 칸과 문단 칸을 함께 고르면 문단 칸도 들여써진다', () => {
     const ed = open('<table><tbody><tr><td><ul><li><p>a1</p></li><li><p>a2</p></li></ul></td><td><p>나</p></td></tr></tbody></table>', MAIL_TABLE_EXTENSIONS)
-    pickCells(ed)
+    selectAllCells(ed)
     expect(ed.commands.indentMail()).toBe(true)
     const html = ed.getHTML()
     expect(html).toContain('<li><p>a1</p><ul><li><p>a2</p></li></ul></li>')
@@ -376,7 +399,7 @@ describe('표 여러 칸 선택의 목록 들여쓰기·내어쓰기 (WP-2387)',
 
   it('항목이 하나뿐인 목록 칸만 고르면 아무것도 하지 않고 false 다', () => {
     const ed = open('<table><tbody><tr><td><ul><li><p>a1</p></li></ul></td><td><ul><li><p>b1</p></li></ul></td></tr></tbody></table>', MAIL_TABLE_EXTENSIONS)
-    pickCells(ed)
+    selectAllCells(ed)
     const before = ed.getHTML()
     expect(ed.commands.indentMail()).toBe(false)
     expect(ed.getHTML()).toBe(before)
@@ -384,7 +407,7 @@ describe('표 여러 칸 선택의 목록 들여쓰기·내어쓰기 (WP-2387)',
 
   it('can() 로 물으면 문서를 바꾸지 않고 움직일 수 있는지만 답한다', () => {
     const ed = open('<table><tbody><tr><td><ul><li><p>a1</p></li><li><p>a2</p></li></ul></td><td><p>x</p></td></tr></tbody></table>', MAIL_TABLE_EXTENSIONS)
-    pickCells(ed)
+    selectAllCells(ed)
     const before = ed.getHTML()
     expect(ed.can().indentMail()).toBe(true)
     expect(ed.getHTML()).toBe(before)
@@ -392,11 +415,7 @@ describe('표 여러 칸 선택의 목록 들여쓰기·내어쓰기 (WP-2387)',
 
   it('항목이 셋이면 둘째·셋째가 모두 첫 항목의 하위가 된다(겹쳐 들어가지 않는다)', () => {
     const ed = open('<table><tbody><tr><td><ul><li><p>a1</p></li><li><p>a2</p></li><li><p>a3</p></li></ul></td><td><p>x</p></td></tr></tbody></table>', MAIL_TABLE_EXTENSIONS)
-    const cells: number[] = []
-    ed.state.doc.descendants((n, pos) => {
-      if (n.type.name === 'tableCell') cells.push(pos)
-    })
-    ed.view.dispatch(ed.state.tr.setSelection(new CellSelection(ed.state.doc.resolve(cells[0]), ed.state.doc.resolve(cells[1]))))
+    selectAllCells(ed)
     expect(ed.commands.indentMail()).toBe(true)
     expect(ed.getHTML()).toContain('<li><p>a1</p><ul><li><p>a2</p></li><li><p>a3</p></li></ul></li>')
   })
@@ -406,15 +425,6 @@ describe('표 여러 칸 선택의 목록 들여쓰기·내어쓰기 (WP-2387)',
     '<td><ul><li><p>가1</p></li><li><p>가2</p></li></ul></td>' +
     '<td><ul><li><p>나1</p></li><li><p>나2</p></li></ul></td>' +
     '</tr></tbody></table>'
-
-  /** 표의 두 칸을 모두 고른다. */
-  function selectAllCells(ed: Editor) {
-    const cells: number[] = []
-    ed.state.doc.descendants((n, pos) => {
-      if (n.type.name === 'tableCell' || n.type.name === 'tableHeader') cells.push(pos)
-    })
-    ed.view.dispatch(ed.state.tr.setSelection(new CellSelection(ed.state.doc.resolve(cells[0]), ed.state.doc.resolve(cells[cells.length - 1]))))
-  }
 
   it('들여쓰기: 고른 모든 칸의 둘째 항목이 첫 항목의 하위 목록이 된다', () => {
     const ed = open(CELL_HTML, MAIL_TABLE_EXTENSIONS)
