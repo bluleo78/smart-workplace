@@ -1090,3 +1090,32 @@ test('사이드바·메일함 nav 에 이름이 있고 회신필요가 있으면
   expect(within(folders).getByTestId('mail-folder-inbox')).toBeInTheDocument()
   expect(await within(aside).findByRole('navigation', { name: 'AI 필터' })).toBeInTheDocument()
 })
+
+// ── WP-2392 할 일 제안 항목 ─────────────────────────────────────────────────────────
+
+const todoList = (suggestedCount: number) =>
+  http.get('/api/v1/mail/todo-suggestions', () => HttpResponse.json({ items: [], suggestedCount, defaultProjectKey: null }))
+
+test('할 일 제안 항목 — 제안 개수가 숫자로 붙고 0 이면 숫자 없이 항목만 보인다', async () => {
+  renderMail('/mail/1', { handlers: [todoList(6)] })
+  const item = await screen.findByTestId('mail-folder-todos')
+  expect(item).toHaveTextContent('할 일 제안')
+  expect(await within(item).findByTestId('mail-count-todos')).toHaveTextContent('6')
+})
+
+test('할 일 제안이 0개면 숫자 없이 항목은 보인다', async () => {
+  renderMail('/mail/1', { handlers: [todoList(0)] })
+  const item = await screen.findByTestId('mail-folder-todos')
+  expect(within(item).queryByTestId('mail-count-todos')).toBeNull()
+})
+
+test('할 일 제안 항목 — ?folder=todos 에서 활성 표시, 누르면 그 보기로 간다', async () => {
+  const { user, location } = renderMail('/mail/1?folder=todos', { handlers: [todoList(2)] })
+  const item = await screen.findByTestId('mail-folder-todos')
+  expect(item).toHaveAttribute('aria-current', 'page')
+  await user.click(screen.getByTestId('mail-folder-sent'))
+  await waitFor(() => expect(location()).toBe('/mail/1?folder=sent'))
+  expect(screen.getByTestId('mail-folder-todos')).not.toHaveAttribute('aria-current')
+  await user.click(screen.getByTestId('mail-folder-todos'))
+  await waitFor(() => expect(location()).toBe('/mail/1?folder=todos'))
+})

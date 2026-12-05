@@ -1,4 +1,4 @@
-import { Archive, Check, ChevronDown, Clock, FilePen, Inbox, Mail, PenSquare, Send, Settings, Star, Tag, Trash2 } from 'lucide-react'
+import { Archive, Check, ChevronDown, Clock, FilePen, Inbox, ListTodo, Mail, PenSquare, Send, Settings, Star, Tag, Trash2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
@@ -22,6 +22,7 @@ import { MAIL_CATEGORIES } from '@/types/mailMessage'
 import { useMailAccounts } from '../../hooks/queries/useMailAccounts'
 import { useMailDraftCount } from '../../hooks/queries/useMailDrafts'
 import { useMailFolders, useUnreadCounts } from '../../hooks/queries/useMailMessages'
+import { useMailTodos } from '../../hooks/queries/useMailTodos'
 import { useMailCompose } from './MailComposeContext'
 import { MailFolderTree } from './MailFolderTree'
 
@@ -51,6 +52,8 @@ export function MailSidebar() {
   const { data: counts } = useUnreadCounts(current?.id)
   // WP-577 임시보관함 개수 — 앱 서버 임시저장(IMAP 폴더 아님).
   const { data: draftCount } = useMailDraftCount(current?.id)
+  // WP-2392 할 일 제안 개수 — 아직 담지도 버리지도 않은 제안.
+  const { data: todos } = useMailTodos('SUGGESTED')
   // WP-961 서버 메일함(보관·내 메일함) — 보관은 기본 메일함 줄, 나머지는 「내 메일함」 트리.
   const { data: folders } = useMailFolders(current?.id)
   // WP-1681 서버 휴지통 — 「보관」 아래 기본 메일함 줄. 서버가 목록에 줄 때만 보인다. 보관·휴지통은 트리 빌더가 이미 가려 주므로 거기서 받는다.
@@ -205,6 +208,16 @@ export function MailSidebar() {
                   })}
                 </div>
               )}
+              {/* WP-2392 할 일 제안 — 받은 메일에서 뽑은 할 일 후보. 받은편지함 묶음 바로 아래, 별표 위. 숫자는 제안 개수(0 이면 숨김). */}
+              <Link
+                to={`/mail/${current!.id}?folder=todos`}
+                data-testid="mail-folder-todos"
+                aria-current={view.kind === 'todos' ? 'page' : undefined}
+                className={folderClass(view.kind === 'todos')}
+              >
+                <ListTodo className="h-4 w-4 shrink-0" /> 할 일 제안
+                {count(todos?.suggestedCount, 'mail-count-todos', view.kind === 'todos', `할 일 제안 ${todos?.suggestedCount}개`)}
+              </Link>
               {/* WP-1742 별표 — 모든 메일함(휴지통 제외)의 별표 메일 모아 보기. 받은편지함 묶음 바로 아래, 보낸편지함 위.
                   숫자는 안 읽은 수가 아니라 별표 메일 수라 이름표도 그렇게 읽힌다(0 이면 숨김). */}
               <Link

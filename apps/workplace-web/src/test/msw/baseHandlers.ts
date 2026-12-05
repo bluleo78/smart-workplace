@@ -237,6 +237,8 @@ export const shellHandlers = [
   http.get(`${API}/mail/signature`, () => HttpResponse.json(createMailSignature())),
   // 메일 작성 방식 기본값(WP-1744) — 앱 셸의 작성 상태(MailComposeProvider)가 늘 부른다. 기본은 우측 하단(DOCK).
   ...mailSettingsBaseHandlers,
+  // 메일 할 일 제안 배지(WP-2392) — 메일 사이드바가 늘 부른다. 기본은 제안 없음.
+  http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json({ items: [], suggestedCount: 0, defaultProjectKey: null })),
   http.post(`${API}/mail/messages/:id/read`, () => new HttpResponse(null, { status: 204 })),
   http.post(`${API}/mail/messages/:id/unread`, () => new HttpResponse(null, { status: 204 })),
 ]
