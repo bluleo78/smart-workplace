@@ -334,7 +334,7 @@ human_size() {
 
 # 디스크 정리 한 번(WP-2360) — 시작 사용량을 재고 ① 끝난 이슈 워크트리(agent-sweep) ② 안 쓰는 Playwright 브라우저(browser-prune)
 # ③ pnpm store ④ gradle 안 쓰는 버전을 차례로 정리한 뒤 사용량을 다시 재 확보량을 한 줄로 남긴다. 한 단계가 실패하거나 스크립트가 없어도
-# 경고만 남기고 다음 단계로 간다(앞 단계 때문에 캐시 정리가 막히면 안 된다). 시간 제한은 부르는 쪽(sweep_disk_due)이 전체에 건다. 늘 0.
+# 경고만 남기고 다음 단계로 간다(앞 단계 때문에 캐시 정리가 막히면 안 된다). 전체 시간 제한은 부르는 쪽(disk_sweep_job)이 건다. 늘 0.
 sweep_disk() {
   local b_kb b_pct a_kb a_pct rc
   read -r b_kb b_pct < <(work_disk_usage) || { b_kb=""; b_pct=""; }
@@ -410,6 +410,16 @@ stamp_disk_swept() {
   return 0
 }
 
+# 이 감독 프로세스($$)가 직접 띄운 살아 있는 자식이면 0 — 세션 키(gw_proc_key)를 못 얻은 정리를 알아보는 데만 쓴다. kill -0 만 보면 정리가 끝난 뒤
+# 같은 pid 가 다른 프로세스에 다시 쓰였을 때 그것을 정리로 보고 끌 수 있다. 정리 서브셸은 감독이 띄우므로 부모가 $$ 가 아니면 다른 프로세스다.
+# 부모를 못 읽으면(ps 실패 — gw_proc_key 도 ps 를 쓰므로 키를 못 얻은 때가 보통 이 경우다) 정리가 아니라고 본다 — 겹쳐 띄울 수는 있어도 엉뚱한 프로세스를 끄지는 않는다.
+disk_sweep_child_of_me() {
+  local ppid
+  # 죽은 pid 는 ps 가 아무것도 내지 않아 ppid 가 비고, 비교가 거짓이 된다 — 따로 kill -0 으로 거르지 않는다.
+  ppid=$(ps -o ppid= -p "$1" 2>/dev/null)
+  [ "${ppid//[[:space:]]/}" = "$$" ]
+}
+
 # 도는 디스크 정리의 주인(정리 서브셸) pid 를 출력하고 0 — 없으면 아무것도 안 내고 1. launch_disk_sweep(겹쳐 띄우지 않기)과 kill_disk_sweep(끄기)이 함께 쓴다.
 # 먼저 메모리의 주인(DISK_SWEEP_PID + 그 세션 키 DISK_SWEEP_KEY)을 본다 — 디스크가 꽉 차 잠금 파일을 못 써도 알아본다. 키가 pid 의 지금 키(gw_proc_key,
 # "<pid>-<시작 시각>")와 같아야 살아 있는 것이라 끝난 정리의 pid 가 다른 프로세스에 다시 쓰여도 속지 않는다(키를 못 얻은 정리는 kill -0 으로만 본다).
@@ -423,7 +433,7 @@ disk_sweep_owner() {
         echo "$DISK_SWEEP_PID"
         return 0
       fi
-    elif kill -0 "$DISK_SWEEP_PID" 2>/dev/null; then
+    elif disk_sweep_child_of_me "$DISK_SWEEP_PID"; then
       echo "$DISK_SWEEP_PID"
       return 0
     fi
@@ -1219,13 +1229,25 @@ ensure_events() {
   return 0
 }
 
+# start_projects 를 아직 마치지 못했으면(PROJECTS_READY≠1) 다시 시도한다 — 단 디스크 정리가 도는 중이면 이번 회차는 건너뛴다. start_projects 는
+# ensure_playwright·prune_browsers·MAIN fetch 를 하는데 도는 정리(agent-sweep·browser-prune·pnpm prune)와 같은 폴더·저장소를 건드려 겹치기 때문이다
+# (WP-2397 리뷰 후속). 정리는 GENIA_DISK_SWEEP_TIMEOUT 안에 끝나므로 건너뛰는 것은 길어야 그 시간이고, 끝나면 다음 회차에 다시 시도한다. 늘 0.
+retry_start_projects() {
+  [ "${PROJECTS_READY:-0}" != 1 ] || return 0
+  if disk_sweep_owner >/dev/null; then
+    return 0
+  fi
+  if start_projects; then
+    PROJECTS_READY=1
+  fi
+  return 0
+}
+
 # 8. 감독 한 번 — 칸 상태를 tmux 에서 한 번만 읽어(agent-window --states) 죽었거나 빠진 칸만 띄우고(agent-project start 는 죽은 칸을
 #    그 자리에서 되살린다), 6일 넘은 칸은 다시 띄우고, 끝에 알림 감시 창을 한 번 챙긴다.
 #    살피는 칸은 처음 띄운 키 + 지금 tmux 에 있는 칸(work-loop 가 새로 맡아 띄운 것 포함).
 supervise_once() {
-  if [ "${PROJECTS_READY:-0}" != 1 ]; then
-    start_projects && PROJECTS_READY=1
-  fi
+  retry_start_projects
   now=$(date +%s)
   # 「키 0|1(죽음)」 한 줄씩. --states 가 없는 옛 플러그인이면 키만 읽는다 — 상태를 모르니 모두 띄워 본다(도는 칸은 exists 로 그대로 둔다).
   states=$("$GW_SCRIPTS/agent-window" --states "$GENIA_AGENT_NAME" 2>/dev/null) ||
@@ -1382,7 +1404,7 @@ run_supervisor() {
       done
       ;;
     boot)
-      start_projects && PROJECTS_READY=1
+      retry_start_projects
       ensure_events
       while :; do
         supervise_nap

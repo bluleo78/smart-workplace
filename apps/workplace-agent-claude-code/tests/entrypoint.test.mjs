@@ -2135,12 +2135,57 @@ test('sweepDiskDueDoesNotStartSecondSweepWhenLockUnwritable', (t) => {
 test('killDiskSweepLeavesUnrelatedProcessWhenGlobalPidIsReused', (t) => {
   // 전역 DISK_SWEEP_PID 가 정리가 끝난 뒤 다른 프로세스에 다시 쓰인 pid 여도(메모리 키와 시작 시각이 다름) 그 프로세스를 끄지 않는다.
   const x = diskSweepFixture(t);
-  const victim = spawn('sleep', [String(851 + (process.pid % 40))], { stdio: 'ignore' });
+  const victim = spawn('sleep', [String(901 + (process.pid % 40))], { stdio: 'ignore' });
   t.after(() => victim.kill('SIGKILL'));
   const r = callLib(x.f.env, `check_required && DISK_SWEEP_PID=${victim.pid} && DISK_SWEEP_KEY=${victim.pid}-bogus && kill_disk_sweep && echo ok`);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^ok$/m);
   assert.ok(pidAlive(victim.pid), '상관없는 프로세스를 껐습니다');
+});
+
+test('killDiskSweepLeavesUnrelatedProcessWhenKeyMissingAndPidNotMyChild', (t) => {
+  // 정리의 세션 키를 못 얻었을 때(DISK_SWEEP_KEY 가 빔)도 kill -0 만으로 정리로 보지 않는다(WP-2397 리뷰 후속) — pid 가 살아 있어도 이 감독이 띄운 자식이 아니면
+  // (정리가 끝난 뒤 pid 가 다른 프로세스에 다시 쓰임) 끄지 않는다. 이 시험 프로세스가 띄운 sleep 은 감독 셸의 자식이 아니다.
+  const x = diskSweepFixture(t);
+  const victim = spawn('sleep', [String(951 + (process.pid % 20))], { stdio: 'ignore' });
+  t.after(() => victim.kill('SIGKILL'));
+  const r = callLib(x.f.env, `check_required && DISK_SWEEP_PID=${victim.pid} && DISK_SWEEP_KEY="" && kill_disk_sweep && echo ok`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^ok$/m);
+  assert.ok(pidAlive(victim.pid), '상관없는 프로세스를 껐습니다');
+});
+
+test('killDiskSweepStopsMyChildWhenKeyMissing', (t) => {
+  // 키가 비어도 감독 셸이 직접 띄운 자식이면 정리로 보고 끈다 — 부모 확인이 진짜 정리까지 놓치지 않는다.
+  const secs = 981 + (process.pid % 20);
+  const x = diskSweepFixture(t);
+  const r = callLib(x.f.env, `check_required; sleep ${secs} & p=$!; DISK_SWEEP_PID=$p; DISK_SWEEP_KEY=""; kill_disk_sweep; wait "$p" 2>/dev/null; echo done`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^done$/m);
+  assert.deepEqual(sleepPids(secs), [], '키 없는 자기 자식 정리를 끄지 못했습니다');
+});
+
+test('retryStartProjectsSkipsWhileDiskSweepRunsThenRetries', (t) => {
+  // start_projects 재시도(PROJECTS_READY≠1)는 디스크 정리가 도는 동안 건너뛰고(ensure_playwright·prune_browsers·fetch 가 정리와 겹치지 않게, WP-2397 리뷰 후속)
+  // 정리가 끝난 다음 회차에 다시 시도해 성공하면 PROJECTS_READY 를 1 로 한다. start_projects 는 호출만 세는 가짜로 바꾼다.
+  const x = diskSweepFixture(t, { stampAge: 90000, sweepBody: HOLD_UNTIL_GO });
+  const out = x.f.d('out');
+  const r = x.due(`start_projects() { echo called >> "${out}/sp"; return 0; }
+PROJECTS_READY=0
+retry_start_projects
+echo "ready=$PROJECTS_READY calls=$(wc -l < "${out}/sp" 2>/dev/null || echo 0)" > "${out}/r1"
+touch "${out}/go"
+n=200
+while [ -e "${x.lock}" ] && [ "$n" -gt 0 ]; do sleep 0.1; n=$((n - 1)); done
+retry_start_projects
+echo "ready=$PROJECTS_READY calls=$(wc -l < "${out}/sp" 2>/dev/null || echo 0)" > "${out}/r2"
+PROJECTS_READY=1
+retry_start_projects
+echo "calls=$(wc -l < "${out}/sp" 2>/dev/null || echo 0)" > "${out}/r3"`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(x.f.read('out', 'r1'), /ready=0 calls=\s*0/, '정리가 도는 동안 start_projects 를 다시 불렀습니다');
+  assert.match(x.f.read('out', 'r2'), /ready=1 calls=\s*1/, '정리가 끝난 뒤 다시 시도하지 않았습니다');
+  assert.match(x.f.read('out', 'r3'), /calls=\s*1/, '이미 준비됐는데 또 불렀습니다');
 });
 
 test('sweepDiskStepTimeoutDoesNotStarveLaterSteps', (t) => {
