@@ -1,5 +1,6 @@
 // 메일 할 일 제안 담기 대화상자(WP-2392) — 제목·프로젝트·마감을 확인하고 이슈로 담는다.
 // 바뀐 필드만 요청에 싣는다(서버가 제안 값을 쓴다). 다른 제안으로 다시 열리면 item.id 로 key 를 바꿔 입력을 새로 채운다.
+// 프로젝트 목록은 내가 실제 멤버인 프로젝트만 보인다(WP-2392 리뷰 후속 — ADMIN 은 목록에 비멤버 프로젝트도 받는데 서버가 그 담기를 400 으로 막는다).
 import { useState } from 'react'
 import { toast } from 'sonner'
 
@@ -12,8 +13,9 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAuth } from '@/hooks/useAuth'
 import type { MailTodoAcceptRequest, MailTodoSuggestion } from '@/types/mailTodo'
+import type { ProjectResponse } from '@/types/project'
 
-import { isStaleMailTodoError, useAcceptMailTodo } from '../../hooks/queries/useMailTodos'
+import { isStaleMailTodoError, useAcceptingMailTodoIds, useAcceptMailTodo } from '../../hooks/queries/useMailTodos'
 import { useAllProjects } from '../../hooks/queries/useProjects'
 
 /** 입력값 → 요청 본문. 바뀌지 않은 필드는 싣지 않는다(제목·마감은 제안 값과 비교). */
@@ -26,18 +28,40 @@ function buildAcceptBody(item: MailTodoSuggestion, projectKey: string, title: st
   return body
 }
 
+/**
+ * 담을 수 있는 프로젝트인가 — 실제 멤버 역할(viewerRole, 부서 멤버 포함)이 있어야 한다. viewerIsMember 는 ADMIN 우회가 있어 쓰지 않는다.
+ * viewerRole 을 모르는(undefined) 옛 응답은 viewerIsMember 로 본다(allIssuesParams 와 같은 대체 기준 — 서버가 담기 때 다시 검사한다).
+ */
+function canHoldMailTodo(p: Pick<ProjectResponse, 'viewerRole' | 'viewerIsMember'>): boolean {
+  return p.viewerRole !== undefined ? p.viewerRole !== null : p.viewerIsMember
+}
+
 export function MailTodoAcceptDialog({
-  item, defaultProjectKey, open, onOpenChange,
+  item, defaultProjectKey, open, onOpenChange, onSettled,
 }: {
   item: MailTodoSuggestion | null
   defaultProjectKey: string | null
   open: boolean
   onOpenChange: (v: boolean) => void
+  /** 담기 요청이 끝나 그 제안의 대화상자를 닫을 때 — 제안 id 를 넘겨, 그사이 다른 제안으로 다시 연 대화상자는 닫지 않게 한다. */
+  onSettled: (itemId: number) => void
 }) {
+  // 닫힘 애니메이션 동안에도 마지막 제안을 그린다 — 부모가 대상을 비우면 item 이 null 이 되어 빈 대화상자가 사라지는 것이 보였다(WP-2392 리뷰 후속).
+  const [lastItem, setLastItem] = useState(item)
+  if (item && item !== lastItem) setLastItem(item)
+  const shown = item ?? lastItem
   return (
     <Dialog open={open && !!item} onOpenChange={onOpenChange}>
       <DialogContent data-testid="mail-todo-accept-dialog">
-        {item && <AcceptForm key={item.id} item={item} defaultProjectKey={defaultProjectKey} onOpenChange={onOpenChange} />}
+        {shown && (
+          <AcceptForm
+            key={shown.id}
+            item={shown}
+            defaultProjectKey={defaultProjectKey}
+            onCancel={() => onOpenChange(false)}
+            onSettled={onSettled}
+          />
+        )}
       </DialogContent>
     </Dialog>
   )
@@ -45,16 +69,20 @@ export function MailTodoAcceptDialog({
 
 /** 대화상자 안 폼 — 제안마다 새로 마운트되어 초기값이 그 제안 값이 된다. */
 function AcceptForm({
-  item, defaultProjectKey, onOpenChange,
+  item, defaultProjectKey, onCancel, onSettled,
 }: {
   item: MailTodoSuggestion
   defaultProjectKey: string | null
-  onOpenChange: (v: boolean) => void
+  onCancel: () => void
+  onSettled: (itemId: number) => void
 }) {
   const { user } = useAuth()
   const projectsQuery = useAllProjects()
   const accept = useAcceptMailTodo()
-  const projects = projectsQuery.data?.content ?? []
+  // 이 제안의 담기가 어디서든(닫았다 다시 연 앞 폼 포함) 도는 중인지 — 다시 담지 못하게 막는다.
+  const acceptingIds = useAcceptingMailTodoIds()
+  const pending = accept.isPending || acceptingIds.has(item.id)
+  const projects = (projectsQuery.data?.content ?? []).filter(canHoldMailTodo)
   const [title, setTitle] = useState(item.title)
   const [due, setDue] = useState(item.dueDate ?? '')
   const [pickedKey, setPickedKey] = useState<string | null>(null)
@@ -71,10 +99,11 @@ function AcceptForm({
     try {
       const { issueKey } = await accept.mutateAsync({ id: item.id, body: buildAcceptBody(item, projectKey, title, due) })
       toast.success(`${issueKey} 에 담았어요`)
-      onOpenChange(false)
+      // 닫기는 이 제안 id 로 — 요청 중에 취소하고 다른 제안을 열었으면 그 대화상자는 그대로 둔다(부모가 id 를 맞춰 본다).
+      onSettled(item.id)
     } catch (e) {
       // 실패 토스트는 훅(handleApiError)이 띄운다 — 대화상자는 열어 두되, 이미 처리됐거나(409) 없는(404) 제안이면 닫는다(목록은 훅이 다시 받는다).
-      if (isStaleMailTodoError(e)) onOpenChange(false)
+      if (isStaleMailTodoError(e)) onSettled(item.id)
     }
   }
 
@@ -139,13 +168,13 @@ function AcceptForm({
         </div>
       </div>
       <DialogFooter>
-        <Button variant="outline" onClick={() => onOpenChange(false)}>취소</Button>
+        <Button variant="outline" onClick={onCancel}>취소</Button>
         <Button
           data-testid="mail-todo-accept-submit"
-          disabled={!title.trim() || !projectKey || accept.isPending}
+          disabled={!title.trim() || !projectKey || pending}
           onClick={onSubmit}
         >
-          {accept.isPending ? '담는 중…' : '담기'}
+          {pending ? '담는 중…' : '담기'}
         </Button>
       </DialogFooter>
     </>

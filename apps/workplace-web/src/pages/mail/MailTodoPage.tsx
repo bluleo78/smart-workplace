@@ -111,6 +111,8 @@ export function MailTodoPage() {
           defaultProjectKey={suggestedQuery.data?.defaultProjectKey ?? null}
           open={acceptTarget !== null}
           onOpenChange={(v) => { if (!v) setAcceptTarget(null) }}
+          // 담기 요청이 끝난 제안이 지금 열린 대상일 때만 닫는다 — 요청 중 취소하고 다른 제안을 연 대화상자를 앞 요청이 닫지 않게(WP-2392 리뷰 후속).
+          onSettled={(id) => setAcceptTarget((cur) => (cur?.id === id ? null : cur))}
         />
       </Page.Body>
     </Page>
