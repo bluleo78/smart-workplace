@@ -11,7 +11,11 @@
 
 # 경로는 심볼릭 링크를 푼 실제 경로(cd -P·pwd -P)로 만든다 — 아래 재진입 표시가 경로 문자열을 견주므로, 같은 파일이
 # 다른 철자(심볼릭 링크·상대 경로·끝 /)로 나오면 자기 락을 기다려 멈추거나, 다른 파일이 같은 철자로 나와 건너뛰게 된다(WP-1811 리뷰 후속).
+# AI 폴더는 경로를 만들기 전에 먼저 만든다 — 없으면 cd -P 가 실패해 날 철자로 경로가 나오고, 그 뒤 폴더가 생기면
+# 안쪽 호출은 푼 경로를 얻어 재진입 표시와 어긋나 자기 락을 기다리며 멈춘다(WP-2414 리뷰 후속). flock 이 잠금 파일을 만들 폴더도 이것이 마련한다
+# (git common dir 은 늘 있다). 만들지 못하면 flock 이 알린다.
 if [ -n "${GENIA_WORKS_AGENT_DIR:-}" ]; then
+  mkdir -p "$GENIA_WORKS_AGENT_DIR" 2>/dev/null || true
   TEST_GATE_LOCK="$(CDPATH='' cd -P "$GENIA_WORKS_AGENT_DIR" 2>/dev/null && pwd -P || printf '%s' "$GENIA_WORKS_AGENT_DIR")/.test-gate.lock"
 else
   TEST_GATE_LOCK="$(CDPATH='' cd -P "$(git rev-parse --git-common-dir)" && pwd -P)/workplace-test-gate.lock"
@@ -38,9 +42,6 @@ run_locked() {
     echo "[test-lock] flock 명령이 없습니다. 'brew install flock' 후 다시 시도하세요." >&2
     exit 1
   }
-  # AI 폴더가 아직 없거나(오타 포함) 처음 쓰는 경로여도 flock 이 잠금 파일을 만들 수 있게 폴더를 먼저 만든다 —
-  # Pod 밖 AI 도 AI 폴더 잠금을 쓰게 된 뒤로 그 폴더가 없으면 게이트가 통째로 실패한다(WP-2414). 실패는 flock 이 알린다.
-  mkdir -p "$(dirname "$TEST_GATE_LOCK")" 2>/dev/null || true
   # 즉시 획득 못 하면 대기 중임을 알린다(조용히 멈춘 것처럼 보이지 않게).
   if ! flock -n "$TEST_GATE_LOCK" true; then
     echo "[test-lock] 다른 세션이 테스트 게이트 실행 중 — 대기합니다 (락: $TEST_GATE_LOCK)"

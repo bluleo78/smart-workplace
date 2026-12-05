@@ -80,6 +80,12 @@ check "물려주는 표시는 1 과 경로" "$out" "held=1 path=$(cd -P "$TMP/ai
 out=$(env -u KUBERNETES_SERVICE_HOST GENIA_WORKS_AGENT_DIR="$TMP/new-ai" sh "$HOOKS/run-locked.sh" echo 새폴더실행 2>&1) || true
 check "AI 폴더가 없어도 만들고 실행" "$out" "새폴더실행"
 
+# WP-2414 리뷰 후속 회귀: 없는 AI 폴더를 끝 / 로 줘도 안쪽 호출이 자기 락을 기다리지 않는다(멈추면 timeout 이 끊어 timeout 이 있을 때만).
+if [ -n "$TO" ]; then
+  out=$(env -u KUBERNETES_SERVICE_HOST GENIA_WORKS_AGENT_DIR="$TMP/new-ai2/" $TO sh "$HOOKS/run-locked.sh" sh "$HOOKS/run-locked.sh" echo 새폴더안쪽 2>&1) || true
+  check "없는 AI 폴더(끝 /)여도 안에서 다시 부르면 멈추지 않음" "$out" "새폴더안쪽" "대기합니다"
+fi
+
 # 인자 없으면 사용법 + 종료 2
 rc=0
 env GENIA_WORKS_AGENT_DIR="$TMP/ai" KUBERNETES_SERVICE_HOST=10.0.0.1 sh "$HOOKS/run-locked.sh" >/dev/null 2>&1 || rc=$?

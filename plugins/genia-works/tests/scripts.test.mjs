@@ -1,5 +1,5 @@
 // genia-works 플러그인 sh 스크립트 테스트 — 가짜 HOME·가짜 ps 로 키 저장소·세션 선택·세션 키를 검증한다.
-import { test, beforeEach } from 'node:test';
+import { after, test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -453,6 +453,23 @@ test('loop-lock status: 인자가 모자라면 exit 2', () => {
   assert.equal(run('loop-lock', ['status']).status, 2);
 });
 
+// bg-job 시험들이 만든 임시 폴더(AI 폴더·MAIN·작업 폴더·shim) — 돌릴 때마다 /tmp 에 쌓이지 않게 끝에 지운다(WP-2414 리뷰 후속).
+// 남은 손자 프로세스가 아직 쓰는 중이면 지우기가 실패할 수 있어 다시 시도하고, 그래도 안 되면 넘긴다(정리가 시험을 실패시키지 않게).
+const jobMade = [];
+function jobTmp(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  jobMade.push(dir);
+  return dir;
+}
+after(() => {
+  for (const dir of jobMade) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+    } catch {
+      // 지우지 못한 임시 폴더는 OS 가 정리한다.
+    }
+  }
+});
 // WP-994 work-loop 백그라운드 작업(bg-job) — 진짜 ps 로 띄운 프로세스를 본다(가짜 ps 표를 쓰지 않는다).
 function job(args) {
   return spawnSync(join(scripts, 'bg-job'), args, { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home } });
@@ -470,7 +487,7 @@ function groupAlive(pid) {
 }
 // WP-1965 — setsid·perl 을 0.5초 늦게 진짜 것으로 exec 하는 shim 폴더와 그것을 PATH 앞에 둔 env — start 와 setsid 사이의 틈을 벌린다.
 function slowSetsidShim() {
-  const shim = mkdtempSync(join(tmpdir(), 'gw-shim-'));
+  const shim = jobTmp('gw-shim-');
   for (const name of ['setsid', 'perl']) {
     const real = spawnSync('sh', ['-c', `command -v ${name}`]).stdout.toString().trim();
     if (!real) continue;
@@ -490,8 +507,8 @@ function waitDone(main, key) {
 }
 
 test('bg-job start/status: 작업 폴더에서 명령을 돌려 로그를 남기고, 끝나면 passed·failed <코드>', () => {
-  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
-  const work = mkdtempSync(join(tmpdir(), 'gw-work-'));
+  const main = jobTmp('gw-main-');
+  const work = jobTmp('gw-work-');
   assert.equal(job(['status', main, 'WP-1']).stdout.trim(), 'none');
   const r = job(['start', main, 'WP-1', work, '--', 'sh', '-c', 'pwd; echo done']);
   assert.equal(r.status, 0);
@@ -507,8 +524,8 @@ test('bg-job start/status: 작업 폴더에서 명령을 돌려 로그를 남기
 
 // WP-1637 — 기차 게이트는 첫 이슈 키로 띄워, 워크트리 정리(worktree-sweep)가 키가 아니라 작업 폴더로도 도는 작업을 찾아야 한다.
 test('bg-job start: 작업 폴더의 실제 경로를 <키>.dir 에 남기고, clear·stop 이 그 파일도 지운다 (WP-1637)', () => {
-  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
-  const work = mkdtempSync(join(tmpdir(), 'gw-work-'));
+  const main = jobTmp('gw-main-');
+  const work = jobTmp('gw-work-');
   const dir = join(main, '.work-loop', 'state', 'jobs', 'WP-6.dir');
   job(['start', main, 'WP-6', work, '--', 'true']);
   assert.equal(readFileSync(dir, 'utf8'), `${realpathSync(work)}\n`);
@@ -522,8 +539,8 @@ test('bg-job start: 작업 폴더의 실제 경로를 <키>.dir 에 남기고, c
 });
 
 test('bg-job start: 돌고 있으면 새로 띄우지 않고 running 으로 exit 1, clear 도 거절하고, stop 은 자식까지 그룹째 끝낸다', () => {
-  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
-  const work = mkdtempSync(join(tmpdir(), 'gw-work-'));
+  const main = jobTmp('gw-main-');
+  const work = jobTmp('gw-work-');
   job(['start', main, 'WP-2', work, '--', 'sleep', '5']);
   assert.equal(job(['status', main, 'WP-2']).stdout.trim(), 'running');
   const again = job(['start', main, 'WP-2', work, '--', 'true']);
@@ -557,8 +574,8 @@ test('bg-job stop: 어느 sh 에서나 받는 `kill -s <신호> -- <그룹>` 꼴
 });
 
 test('bg-job stop: dash 로 불러도 그룹이 실제로 끝난 뒤에 ok 를 낸다 (WP-1207)', DASH_ONLY, () => {
-  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
-  const work = mkdtempSync(join(tmpdir(), 'gw-work-'));
+  const main = jobTmp('gw-main-');
+  const work = jobTmp('gw-work-');
   let pid = '';
   try {
     const started = spawnSync(DASH, [join(scripts, 'bg-job'), 'start', main, 'WP-3', work, '--', 'sleep', '30']);
@@ -581,8 +598,8 @@ test('bg-job stop: dash 로 불러도 그룹이 실제로 끝난 뒤에 ok 를 �
 test('bg-job stop: setsid 가 늦어도 start 직후 stop 의 ok 는 작업이 끝났다는 뜻이다 (WP-1965)', () => {
   const { shim, env } = slowSetsidShim();
   const dash = spawnSync('sh', ['-c', 'command -v dash']).stdout.toString().trim();
-  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
-  const work = mkdtempSync(join(tmpdir(), 'gw-work-'));
+  const main = jobTmp('gw-main-');
+  const work = jobTmp('gw-work-');
   const pids = [];
   try {
     // 기본 sh 와(있으면) dash 로 같은 순서를 한 번씩 — 키만 다르게.
@@ -625,8 +642,8 @@ test('bg-job stop: setsid 가 늦어도 start 직후 stop 의 ok 는 작업이 �
 // 고정 시각(예: 0.3초)에 보면 느린 CI 에서 start 가 pid 파일을 쓰기 전에 봐 흔들리므로 pid 파일이 생기기를 기다린다.
 test('bg-job start: setsid 를 기다리는 동안에도 status 는 running 이다 (WP-1965)', async () => {
   const { shim, env } = slowSetsidShim();
-  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
-  const work = mkdtempSync(join(tmpdir(), 'gw-work-'));
+  const main = jobTmp('gw-main-');
+  const work = jobTmp('gw-work-');
   let out = '';
   const child = spawn(join(scripts, 'bg-job'), ['start', main, 'WP-6', work, '--', 'sleep', '30'], { env });
   child.stdout.on('data', (c) => { out += c; });
@@ -653,7 +670,7 @@ test('bg-job start: setsid 를 기다리는 동안에도 status 는 running 이�
 // WP-1965 리뷰 후속 — 시작 시각 없이 "<pid>-" 로 남은 pid 파일이면 그 pid 가 재사용된 남의 프로세스일 수 있다. stop 은 그 pid 에 직접 신호를
 // 보내지 않아야 한다(그룹 신호만). 이 테스트와 같은 그룹의 sleep 을 남의 프로세스로 두면 그룹 신호는 닿지 않으니, 살아남고 stop 은 끝내지 못했다(exit 2)고 한다.
 test('bg-job stop: 시작 시각 없는 pid 파일의 pid 에는 직접 신호를 보내지 않는다 (WP-1965)', async () => {
-  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
+  const main = jobTmp('gw-main-');
   const dir = join(main, '.work-loop', 'state', 'jobs');
   mkdirSync(dir, { recursive: true });
   const other = spawn('sleep', ['30']);
@@ -673,7 +690,7 @@ test('bg-job stop: 시작 시각 없는 pid 파일의 pid 에는 직접 신호�
 });
 
 test('bg-job status: exit 파일 없이 프로세스가 사라졌거나 pid 가 재사용됐으면 lost, clear 뒤에는 none', () => {
-  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
+  const main = jobTmp('gw-main-');
   const dir = join(main, '.work-loop', 'state', 'jobs');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'WP-3.pid'), '999999-Thu_Oct_15_06_00_00_2026\n');
@@ -691,7 +708,7 @@ test('bg-job status: exit 파일 없이 프로세스가 사라졌거나 pid 가 
 });
 
 test('bg-job: 이상한 이슈 키·없는 작업 폴더·-- 빠짐·모르는 명령이면 exit 2', () => {
-  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
+  const main = jobTmp('gw-main-');
   assert.equal(job(['status', main, '../x']).status, 2);
   assert.equal(job(['start', main, 'WP-4', join(main, 'nope'), '--', 'true']).status, 2);
   assert.equal(job(['start', main, 'WP-4', main, 'true']).status, 2);
@@ -721,11 +738,11 @@ function readOr(file) {
 }
 
 test('bg-job start: 같은 AI 폴더의 두 작업은 겹치지 않는다 (WP-2414)', () => {
-  const ai = mkdtempSync(join(tmpdir(), 'gw-ai-'));
-  const main1 = mkdtempSync(join(tmpdir(), 'gw-main-'));
-  const main2 = mkdtempSync(join(tmpdir(), 'gw-main-'));
-  const work1 = mkdtempSync(join(tmpdir(), 'gw-work-'));
-  const work2 = mkdtempSync(join(tmpdir(), 'gw-work-'));
+  const ai = jobTmp('gw-ai-');
+  const main1 = jobTmp('gw-main-');
+  const main2 = jobTmp('gw-main-');
+  const work1 = jobTmp('gw-work-');
+  const work2 = jobTmp('gw-work-');
   try {
     // 첫 작업을 3초 자게 해 아래 running 단언이 시간에 민감하지 않게 한다.
     const a = jobIn(ai, ['start', main1, 'WP-21', work1, '--', 'sh', '-c', `touch "${ai}/a.start"; sleep 3; touch "${ai}/a.end"`]);
@@ -751,9 +768,9 @@ test('bg-job start: 같은 AI 폴더의 두 작업은 겹치지 않는다 (WP-24
 });
 
 test('bg-job stop: 잠금을 기다리는 작업도 끝내고 잠금을 쥔 쪽은 그대로 (WP-2414)', async () => {
-  const ai = mkdtempSync(join(tmpdir(), 'gw-ai-'));
-  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
-  const work = mkdtempSync(join(tmpdir(), 'gw-work-'));
+  const ai = jobTmp('gw-ai-');
+  const main = jobTmp('gw-main-');
+  const work = jobTmp('gw-work-');
   // 바깥에서 gw-test-lock 으로 잠금을 쥔다 — 획득 줄을 볼 때까지 기다린다.
   const holder = spawn(join(scripts, 'gw-test-lock'), ['sleep', '20'], { env: jobEnv(ai), stdio: ['ignore', 'pipe', 'pipe'] });
   let held = '';
@@ -782,9 +799,9 @@ test('bg-job stop: 잠금을 기다리는 작업도 끝내고 잠금을 쥔 쪽�
 
 // WP-2414 — 잠금 안에서 부른 start 도 재진입 표시를 물려주지 않는다: 작업은 스스로 잠금을 잡아야 한다.
 test('bg-job start: 재진입 표시가 env 에 있어도 작업은 잠금을 잡는다 (WP-2414)', () => {
-  const ai = mkdtempSync(join(tmpdir(), 'gw-ai-'));
-  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
-  const work = mkdtempSync(join(tmpdir(), 'gw-work-'));
+  const ai = jobTmp('gw-ai-');
+  const main = jobTmp('gw-main-');
+  const work = jobTmp('gw-work-');
   const lockPath = join(realpathSync(ai), '.test-gate.lock');
   const env = { ...jobEnv(ai), TEST_GATE_LOCK_HELD: '1', TEST_GATE_LOCK_HELD_PATH: lockPath };
   try {
