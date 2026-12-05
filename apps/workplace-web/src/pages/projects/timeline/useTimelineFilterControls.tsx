@@ -119,7 +119,7 @@ export function useTimelineFilterControls(
     // 모바일 담당자 facet — 목록 화면과 같은 헬퍼라 「나」·「미지정」·아바타가 같고, 「미지정」은 값 'none' 으로 담긴다(WP-2376).
     ...(includeAssignee ? [buildAssigneeFacet(members.data ?? [], user?.id)] : []),
     // stray 칩 — 옵션을 비워 값이 「(알 수 없음)」으로 그려진다(보고자·MR 상태 칩과 같은 패턴).
-    ...(strayAssigneeIds.length > 0 ? [{ key: 'assignee', label: '담당자', options: [] }] : []),
+    ...(strayAssigneeIds.length > 0 ? [{ key: 'assignee', label: '담당자', options: [], menuHidden: true }] : []),
     ...(reporterFilterActive ? [buildReporterFacet(members.data ?? [], user?.id)] : []),
     ...(mrStateFilterActive ? [buildMrStateFacet()] : []),
   ];

@@ -25,13 +25,15 @@ export function useQuickFilter({ facets, value, onChange, defaultChips, storageK
     () => chipKeys.map((k) => facets.find((f) => f.key === k)).filter((f): f is FacetDef => f != null),
     [chipKeys, facets],
   );
-  const more = useMemo(() => moreFacets(facets, chipKeys), [facets, chipKeys]);
+  // 칩으로만 보이는 facet(menuHidden)은 「더 보기」 목록·칩 고정 목록에 올리지 않는다(WP-2403) — 칩은 값이 걸린 동안 위 chips 로 나간다.
+  const menuFacets = useMemo(() => facets.filter((f) => !f.menuHidden), [facets]);
+  const more = useMemo(() => moreFacets(menuFacets, chipKeys), [menuFacets, chipKeys]);
 
   return {
     chips,
     more,
     /** 전체 facet(facet 순서) — 칩 고정 목록은 이 순서로 그린다. 고정할 때마다 행이 칩/더 보기 사이를 옮겨 다니면 누른 자리가 튄다. */
-    all: facets,
+    all: menuFacets,
     toggle,
     clear,
     /** 고정·숨김 메뉴를 보일지 — 기억할 곳(storageKey)이 있을 때만. */

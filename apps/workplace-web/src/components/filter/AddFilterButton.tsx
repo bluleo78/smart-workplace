@@ -33,6 +33,8 @@ export function AddFilterButton({
   // 선택된 facet key(2-step). null = facet 목록 단계.
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const active = facets.find((f) => f.key === activeKey) ?? null;
+  // 칩으로만 보이는 facet(menuHidden)은 항목 목록에서 뺀다 — 고를 값이 없는 빈 항목이 생기지 않게(WP-2403).
+  const menuFacets = facets.filter((f) => !f.menuHidden);
 
   // 팝오버를 닫을 때 항상 facet 목록 단계로 초기화.
   function handleOpenChange(next: boolean) {
@@ -64,7 +66,7 @@ export function AddFilterButton({
         <div className={cn(side && 'min-h-0 overflow-y-auto')}>
           {active == null ? (
             <div className="space-y-0.5">
-              {facets.map((f) => (
+              {menuFacets.map((f) => (
                 <button
                   key={f.key}
                   type="button"
