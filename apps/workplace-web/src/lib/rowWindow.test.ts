@@ -1,0 +1,178 @@
+// rowWindow — 이슈 목록 창 렌더링의 범위 계산 순수 함수 테스트 (WP-2241).
+// 보이는 구간(+overscan)과 겹치는 행 범위, 누적 오프셋, 생략 구간(spacer) 분할 규칙을 지킨다.
+import { describe, expect, it } from 'vitest'
+
+import { anchorScrollTop, computeRowWindow, firstVisibleEntry, prefixOffsets, windowedSegments } from './rowWindow'
+
+/** 균일 높이 h 인 n 개 항목의 누적 오프셋. */
+function uniform(n: number, h = 40): number[] {
+  return prefixOffsets(Array.from({ length: n }, () => h))
+}
+
+describe('prefixOffsets', () => {
+  it('길이 n+1 의 누적 합을 만든다', () => {
+    expect(prefixOffsets([10, 20, 30])).toEqual([0, 10, 30, 60])
+  })
+
+  it('빈 배열이면 [0] 이다', () => {
+    expect(prefixOffsets([])).toEqual([0])
+  })
+})
+
+describe('computeRowWindow', () => {
+  it('맨 위: overscan 0 이면 viewport 에 걸친 행만 포함한다', () => {
+    expect(computeRowWindow(uniform(100), 0, 400, 0)).toEqual({ start: 0, end: 10 })
+  })
+
+  it('중간 스크롤 위치의 범위를 구한다', () => {
+    expect(computeRowWindow(uniform(100), 2000, 400, 0)).toEqual({ start: 50, end: 60 })
+  })
+
+  it('overscan 400 이면 위아래로 10칸씩 더 포함한다', () => {
+    expect(computeRowWindow(uniform(100), 2000, 400, 400)).toEqual({ start: 40, end: 70 })
+  })
+
+  it('행 경계에 걸친 행도 포함한다', () => {
+    // scrollTop 2010 → 50번 행(2000~2040)이 일부 보인다. 끝은 2410 → 60번 행(2400~2440) 포함.
+    expect(computeRowWindow(uniform(100), 2010, 400, 0)).toEqual({ start: 50, end: 61 })
+  })
+
+  it('항목이 없으면 {0,0} 이다', () => {
+    expect(computeRowWindow([0], 0, 400, 400)).toEqual({ start: 0, end: 0 })
+  })
+
+  it('scrollTop 이 총 높이를 넘으면 마지막 쪽으로 붙고 빈 범위가 되지 않는다', () => {
+    const r = computeRowWindow(uniform(100), 100000, 400, 0)
+    expect(r.end).toBe(100)
+    expect(r.start).toBeLessThan(r.end)
+  })
+
+  it('scrollTop 이 음수(오버스크롤)여도 빈 범위가 되지 않는다', () => {
+    const r = computeRowWindow(uniform(100), -5000, 400, 0)
+    expect(r.start).toBe(0)
+    expect(r.end).toBeGreaterThan(0)
+  })
+
+  it('행 높이가 제각각이어도 이분 탐색이 맞다', () => {
+    // 높이 10,20,30,40 → 오프셋 [0,10,30,60,100]. 구간 [25,65) → 행1(10~30)·행2(30~60)·행3(60~100)
+    expect(computeRowWindow(prefixOffsets([10, 20, 30, 40]), 25, 40, 0)).toEqual({ start: 1, end: 4 })
+  })
+})
+
+describe('windowedSegments', () => {
+  it('범위 밖 구간은 spacer 하나로 합치고 고정 인덱스는 row 로 남긴다', () => {
+    expect(windowedSegments(10, { start: 3, end: 6 }, new Set([0, 9]))).toEqual([
+      { kind: 'row', index: 0 },
+      { kind: 'spacer', from: 1, to: 3 },
+      { kind: 'row', index: 3 },
+      { kind: 'row', index: 4 },
+      { kind: 'row', index: 5 },
+      { kind: 'spacer', from: 6, to: 9 },
+      { kind: 'row', index: 9 },
+    ])
+  })
+
+  it('고정 인덱스가 범위 안이면 중복 없이 한 번만 나온다', () => {
+    const segs = windowedSegments(5, { start: 1, end: 4 }, new Set([2]))
+    expect(segs.filter((s) => s.kind === 'row' && s.index === 2)).toHaveLength(1)
+    expect(segs).toEqual([
+      { kind: 'spacer', from: 0, to: 1 },
+      { kind: 'row', index: 1 },
+      { kind: 'row', index: 2 },
+      { kind: 'row', index: 3 },
+      { kind: 'spacer', from: 4, to: 5 },
+    ])
+  })
+
+  it('범위가 전부면 spacer 가 없다', () => {
+    const segs = windowedSegments(3, { start: 0, end: 3 }, new Set())
+    expect(segs.every((s) => s.kind === 'row')).toBe(true)
+    expect(segs).toHaveLength(3)
+  })
+
+  it('항목이 없으면 빈 배열이다', () => {
+    expect(windowedSegments(0, { start: 0, end: 0 }, new Set())).toEqual([])
+  })
+
+  it('범위를 벗어난 고정 인덱스(n 이상)는 무시한다', () => {
+    expect(windowedSegments(3, { start: 0, end: 1 }, new Set([7]))).toEqual([
+      { kind: 'row', index: 0 },
+      { kind: 'spacer', from: 1, to: 3 },
+    ])
+  })
+})
+
+describe('firstVisibleEntry', () => {
+  // 균일 40px 항목, sticky thead 32px — 화면 맨 위(viewport top)는 offsets 좌표로 scrollTop-32 이고 thead 가 그 아래 32px 를 덮는다.
+  const offsets = uniform(100)
+
+  it('맨 위(scrollTop 0)면 첫 항목이고 delta 는 thead 높이(항목이 thead 바로 아래)다', () => {
+    expect(firstVisibleEntry(offsets, 0, 32)).toEqual({ index: 0, delta: 32 })
+  })
+
+  it('항목 중간에 걸치면 그 항목이고 delta 는 화면 맨 위에서 항목 윗면까지의 거리다', () => {
+    // scrollTop 100: 행 2(80~120) — 표 안 윗면 y=112, 화면에서는 112-100=12
+    expect(firstVisibleEntry(offsets, 100, 32)).toEqual({ index: 2, delta: 12 })
+  })
+
+  it('thead 에 완전히 가린 항목은 건너뛴다 — 가린 부분이 아니라 실제로 보이는 첫 항목을 잡는다', () => {
+    // scrollTop 8: 행 0 은 40>8 이라 아직 thead 아래로 보인다
+    expect(firstVisibleEntry(offsets, 8, 32)).toEqual({ index: 0, delta: 24 })
+    // scrollTop 40: 행 0 의 아랫면(40)이 thead 아랫면과 같아 완전히 가려졌다 → 행 1
+    expect(firstVisibleEntry(offsets, 40, 32)).toEqual({ index: 1, delta: 32 })
+  })
+
+  it('끝을 넘은 scrollTop 은 마지막 항목으로 clamp 한다', () => {
+    const last = firstVisibleEntry(offsets, 1_000_000, 32)
+    expect(last?.index).toBe(99)
+  })
+
+  it('항목이 없으면 null 이다', () => {
+    expect(firstVisibleEntry([0], 0, 32)).toBeNull()
+  })
+})
+
+describe('anchorScrollTop', () => {
+  it('앵커 항목이 같은 자리에 오는 scrollTop 을 돌려준다(오프셋이 그대로면 원래 scrollTop)', () => {
+    const offsets = uniform(100)
+    const a = firstVisibleEntry(offsets, 1234, 32)!
+    expect(anchorScrollTop(offsets, a.index, a.delta, 32)).toBe(1234)
+  })
+
+  it('앵커 위에 항목 30개(1200px)가 끼면 scrollTop 이 그만큼 늘어난다', () => {
+    const before = uniform(100)
+    const a = firstVisibleEntry(before, 1234, 32)!
+    // 앵커 위에 30개가 늘면 앵커의 오프셋이 1200 커진다.
+    const after = uniform(130)
+    expect(anchorScrollTop(after, a.index + 30, a.delta, 32)).toBe(1234 + 1200)
+  })
+
+  it('thead 높이가 바뀌어도 화면 맨 위에서 앵커 윗면까지의 거리를 지킨다', () => {
+    const offsets = uniform(100)
+    const a = firstVisibleEntry(offsets, 1000, 32)! // 항목 윗면은 화면 맨 위에서 a.delta
+    const next = anchorScrollTop(offsets, a.index, a.delta, 36)!
+    // 화면상 윗면 = thead + offsets[index] - scrollTop 이 delta 와 같아야 한다.
+    expect(36 + offsets[a.index] - next).toBe(a.delta)
+  })
+
+  it('음수가 되면 0 으로 clamp 한다', () => {
+    expect(anchorScrollTop(uniform(10), 0, 500, 32)).toBe(0)
+  })
+
+  it('인덱스가 범위 밖이면 null 이다', () => {
+    expect(anchorScrollTop(uniform(10), 10, 0, 32)).toBeNull()
+    expect(anchorScrollTop(uniform(10), -1, 0, 32)).toBeNull()
+  })
+})
+
+describe('windowedSegments — 고정이 없을 때의 빠른 경로', () => {
+  it('빈 범위는 spacer 하나, 범위 끝이 n 을 넘으면 n 으로 자른다', () => {
+    expect(windowedSegments(10, { start: 3, end: 3 }, new Set())).toEqual([{ kind: 'spacer', from: 0, to: 10 }])
+    expect(windowedSegments(5, { start: 2, end: 9 }, new Set())).toEqual([
+      { kind: 'spacer', from: 0, to: 2 },
+      { kind: 'row', index: 2 },
+      { kind: 'row', index: 3 },
+      { kind: 'row', index: 4 },
+    ])
+  })
+})

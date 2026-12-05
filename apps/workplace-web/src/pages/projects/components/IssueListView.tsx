@@ -5,12 +5,15 @@
 // (상태 변경/담당자 지정/삭제) — 보드 뷰(칸반)는 업계 관행(Linear/Jira/GitHub 등)대로 제외.
 
 import { ChevronRight, CircleCheckBig, LayoutList } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 
 import { SelectAllCheckbox } from '@/components/SelectAllCheckbox';
 import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useRowWindow } from '@/hooks/useRowWindow';
+import { useScrollAnchor } from '@/hooks/useScrollAnchor';
 import { LIST_HEAD_CELL_CLASS, LIST_ID_HEAD_INDENT_CLASS } from '@/lib/listStyles';
+import { prefixOffsets, ROW_WINDOW_THRESHOLD, type RowWindowSegment, windowedSegments } from '@/lib/rowWindow';
 import { issueShareTarget, type ShareTarget } from '@/lib/shareTarget';
 import { cn } from '@/lib/utils';
 
@@ -37,15 +40,22 @@ import { useIssueRowActions } from '../hooks/useIssueRowActions';
 import { useSetIssueSort } from '../hooks/useIssueSortParam';
 import { useShowSubtasks } from '../hooks/useShowSubtasks';
 import { BulkBarSpacer, IssueBulkActions } from './IssueBulkActions';
+import { useIssueDnd } from './IssueDndProvider';
 import { IssueFilterEmptyState } from './IssueFilterEmptyState';
 import { columnHeadCells, issueListColumnCount, issueListMinWidthRem, useColumnDefs } from './issueListColumnDefs';
 import { countsJudgments, headerCount } from './issueListHeaderCount';
 import { ISSUE_LIST_COLUMN_COUNT_MOBILE, IssueRow } from './IssueListRow';
+import { buildListEntries, clipSegments, entryHeights, entryKey, pinnedEntryIndices } from './issueListWindow';
 import { IssueLoadErrorState } from './IssueLoadErrorState';
 import { SortableTh } from './IssueSortHeader';
 
 /** 신뢰할 수 없는 총계(그룹 기준 불일치·요청 실패·오프라인 자리채움)를 대체해 넘기는 빈 맵 — headerCount 는 총계를 기다리지 않는 이 경우에만 행 수 폴백으로 내려간다. */
 const EMPTY_GROUP_COUNTS: ReadonlyMap<string, number> = new Map();
+
+/** 창 렌더링 첫 계산용 기본 높이(px, WP-2241) — 행 37·그룹 머리 33·표 머리 32. 그린 뒤 실제 높이로 바뀐다. */
+const DEFAULT_ROW_H = 37;
+const DEFAULT_GROUP_HEAD_H = 33;
+const DEFAULT_THEAD_H = 32;
 
 /** 에픽 그룹 헤더 ◆ 글자색 — 그룹 첫 이슈의 에픽(직계 부모 또는 하위 태스크의 할아버지 에픽, WP-1692) 유형 색 토큰(배경 없는 글자용 fg). */
 function epicGroupColor(first: IssueResponse | undefined): string {
@@ -159,6 +169,63 @@ export function IssueListView({
   // 이 경우엔 LoadMoreFooter 의 observer 를 달지 않는다(sentinel 은 그대로 마운트, 펼치면 정상 재개).
   const allGroupsCollapsed = groups != null && groups.length > 0 && groups.every((g) => collapsed.has(g.key));
 
+  // ── 창 렌더링(WP-2241) — 데스크톱에서 항목(그룹 머리 + 행)이 ROW_WINDOW_THRESHOLD 를 넘으면 보이는 행만 그린다.
+  // 300건 전체선택처럼 모든 행이 한꺼번에 다시 그려지는 INP 를 줄이려는 것이다. 훅이라 조기 반환 전에 둔다.
+  // 행·그룹 머리·표 머리 높이 — 기본값(37·33·32px)으로 시작해 첫 행·머리를 실제로 재서 바꾼다(아래 레이아웃 effect).
+  const [rowH, setRowH] = useState(DEFAULT_ROW_H);
+  const [groupHeadH, setGroupHeadH] = useState(DEFAULT_GROUP_HEAD_H);
+  const [theadH, setTheadH] = useState(DEFAULT_THEAD_H);
+  const entries = useMemo(() => buildListEntries(items, groups, collapsed), [items, groups, collapsed]);
+  // useRowWindow 는 offsets 참조가 바뀌면 리스너를 다시 달므로 useMemo 로 안정화한다(entries·높이가 바뀔 때만 새로 만든다).
+  const offsets = useMemo(() => prefixOffsets(entryHeights(entries, rowH, groupHeadH)), [entries, rowH, groupHeadH]);
+  const windowEnabled = !isMobile && entries.length > ROW_WINDOW_THRESHOLD;
+  // 스크롤 앵커 보정 — overflow-anchor 를 끈 탓에 브라우저가 위치를 지켜 주지 않으므로, 앞쪽 항목 수·높이가 바뀌면(묶음 보기에서 다음 쪽이
+  // 이미 본 그룹에 끼어듦, 그룹 접힘, 행·머리 높이 측정값 변경) 화면 맨 위 첫 항목이 같은 자리에 오도록 scrollTop 을 직접 맞춘다.
+  // 반드시 useRowWindow 앞에 둔다 — 같은 커밋의 레이아웃 effect 는 선언 순서대로 돌아, 범위 계산이 보정된 scrollTop 을 읽는다.
+  const entryKeys = useMemo(() => entries.map(entryKey), [entries]);
+  useScrollAnchor(scrollEl, windowEnabled, entryKeys, offsets, theadH);
+  const range = useRowWindow(scrollEl, offsets, windowEnabled, theadH);
+  // 창을 쓰기 시작하거나 열·그룹 기준이 바뀌면 첫 행·그룹 머리·표 머리의 실제 높이를 잰다.
+  // 레이아웃이 없는 환경(jsdom)은 0 을 돌려주므로 0 이면 기본값을 유지한다. 같은 값이면 setState 가 바로 끝난다.
+  useLayoutEffect(() => {
+    if (!windowEnabled || !scrollEl) return;
+    const heightOf = (selector: string) => scrollEl.querySelector(selector)?.getBoundingClientRect().height ?? 0;
+    // 첫 행은 border-collapse 로 위 테두리 절반이 thead·머리 행과 겹쳐 0.5px 낮게 잰다 — 그 값을 쓰면 300행에서 스크롤 길이가 약 140px 짧아진다.
+    // 그래서 행 바로 뒤의 행(연속한 두 번째 행)을 재고, 없으면(행이 하나뿐) 첫 행으로 대신한다.
+    const row = heightOf('tr[data-testid^="issue-row-"] + tr[data-testid^="issue-row-"]') || heightOf('tr[data-testid^="issue-row-"]');
+    const head = heightOf('tr[data-group-head]');
+    const thead = heightOf('thead');
+    /* eslint-disable react-hooks/set-state-in-effect -- 높이는 그린 뒤 DOM 을 재야만 알 수 있어 렌더 중으로 옮길 수 없다(같은 값이면 리렌더 없음). */
+    if (row > 0) setRowH(row);
+    if (head > 0) setGroupHeadH(head);
+    if (thead > 0) setTheadH(thead);
+    /* eslint-enable react-hooks/set-state-in-effect */
+    // columnDefs.defs — 열 정의(커스텀 필드 열 등)가 늦게 로드돼 열이 바뀌면 행 높이도 달라질 수 있어 다시 잰다(위 앵커 보정이 점프를 막는다).
+  }, [windowEnabled, scrollEl, columns, groupBy, columnDefs.defs]);
+  // 초점을 가진 행의 번호·그룹 머리의 키 — 그 항목이 창 밖으로 나가 DOM 에서 사라지면 키보드 초점이 body 로 떨어지므로 늘 그린다.
+  // 끌기 중인 이슈 번호 — 끌다가 자동 스크롤돼 원본 행이 창 밖으로 나가 unmount 되면 dnd-kit 이 끌기 데이터를 잃어 놓기가 무시되므로 늘 그린다.
+  // provider 밖(null)이면 끌기가 없다.
+  const dragNumber = useIssueDnd()?.activeIssue?.number ?? null;
+  const [focusedNumber, setFocusedNumber] = useState<number | null>(null);
+  const [focusedHeadKey, setFocusedHeadKey] = useState<string | null>(null);
+  /** 초점이 들어온 요소가 속한 행의 번호·그룹 머리의 키를 기억한다 — 해당 없으면 null. 같은 값이면 상태가 바뀌지 않아 다시 그리지 않는다. */
+  const trackFocusedEntry = useCallback((target: EventTarget) => {
+    const tr = target instanceof Element ? target.closest('tr[data-testid^="issue-row-"]') : null;
+    const n = tr ? Number(tr.getAttribute('data-testid')?.slice('issue-row-'.length)) : null;
+    const head = target instanceof Element ? target.closest('tr[data-group-head]') : null;
+    const h = head ? head.getAttribute('data-group-head') : null;
+    setFocusedNumber(n);
+    setFocusedHeadKey(h);
+  }, []);
+  /** 표 안에서 초점이 빠졌을 때 고정을 푼다. 창을 바꿨다 돌아오는 blur(relatedTarget 없음 + 문서 초점 없음)는 돌아오면 초점이 복원되므로 푸지 않는다. */
+  const releaseFocusPin = useCallback((e: React.FocusEvent<HTMLTableElement>) => {
+    const next = e.relatedTarget as Node | null;
+    if (e.currentTarget.contains(next)) return;
+    if (next === null && !document.hasFocus()) return;
+    setFocusedNumber(null);
+    setFocusedHeadKey(null);
+  }, []);
+
   // 목록 조건(필터·그룹 직렬화) — 선택 초기화와 스크롤 맨 위로의 기준.
   const listKey = filtersToParams(filters, 'list', groupBy).toString();
   // 새 조건의 결과가 실제로 들어오면 스크롤을 맨 위로(WP-1049) — 자리채움 동안 스크롤 컨테이너가 남아 옛 위치에 새 목록이 보이지 않게.
@@ -266,6 +333,31 @@ export function IssueListView({
   // 특정 에픽으로 필터됐거나 에픽 그룹 안이면 행의 에픽 표시는 중복이라 생략(WP-194).
   const hideEpic = filters.parentNumber != null || groupBy === 'epic';
 
+  // 창 렌더링 — 범위가 있을 때만 생략 구간(spacer)을 만든다. 초점 행·행 메뉴가 열린 행은 범위 밖이어도 늘 그려 DOM 에서 사라지지 않게 한다
+  // (같은 번호가 여러 그룹에 보이면 모두 고정). range 가 null(작은 목록·모바일·첫 레이아웃 전)이면 segments 도 null — 전부 그린다.
+  let segments: RowWindowSegment[] | null = null;
+  if (range) {
+    const pinned = pinnedEntryIndices(entries, { rowNumber: focusedNumber, headKey: focusedHeadKey, menuNumber: rowActions.menuIssueNumber, dragNumber });
+    segments = windowedSegments(entries.length, range, pinned);
+  }
+  // 그룹별 시작 항목 인덱스 — 그룹마다 [머리, (접히지 않았으면) 행들] 이 이어지므로 앞 그룹 길이를 누적한다.
+  const groupStarts: number[] = [];
+  if (groups) {
+    let at = 0;
+    for (const g of groups) {
+      groupStarts.push(at);
+      at += 1 + (collapsed.has(g.key) ? 0 : g.issues.length);
+    }
+  }
+  // 표 한 줄의 칸 수 — 그룹 머리·생략 구간(spacer) 행이 한 칸으로 가로 전체를 덮는 데 쓴다.
+  const listColSpan = isMobile ? ISSUE_LIST_COLUMN_COUNT_MOBILE : issueListColumnCount(columnDefs.defs);
+  /** 생략한 항목 구간 [from, to) 을 같은 높이의 빈 행으로 대신한다 — 스크롤 길이·위치가 전부 그릴 때와 같게 유지된다. */
+  const renderSpacer = (from: number, to: number) => (
+    <tr key={`spacer-${from}`} aria-hidden="true" style={{ height: offsets[to] - offsets[from] }}>
+      <td colSpan={listColSpan} className="p-0" />
+    </tr>
+  );
+
   const allNumbers = items.map((it) => it.number);
   // 화면에 그려지는 순서(묶음이 있으면 묶음 순서 × 묶음 안 순서) — 고른 이슈 내보내기가 이 순서를 그대로 따른다(WP-2313).
   const screenOrder = groups ? groups.flatMap((g) => g.issues.map((it) => it.number)) : allNumbers;
@@ -286,7 +378,13 @@ export function IssueListView({
       {/* 테이블 스크롤 영역 — thead 가 이 컨테이너 기준 sticky 로 붙는다(래퍼가 overflow-x 만 가지면 sticky 가 무력화됨).
           border-collapse 표에서 sticky 행은 테두리가 사라지므로 하단 구분선은 tr border 대신 inset shadow 로 그린다. */}
       <RefreshingResults refreshing={refreshing} className="min-h-0 flex-1">
-        <div ref={setScrollEl} className="h-full overflow-auto lg:scroll-pt-9" data-testid="issue-list-scroll">
+        <div
+          ref={setScrollEl}
+          className="h-full overflow-auto lg:scroll-pt-9"
+          // 창 렌더링 중에는 spacer 높이가 바뀌어도 브라우저가 스크롤 위치를 보정하지 않게 한다(overflow-anchor) — 보정이 끼면 scroll 이벤트가 되먹임돼 범위가 흔들린다.
+          style={range ? { overflowAnchor: 'none' } : undefined}
+          data-testid="issue-list-scroll"
+        >
           {/* lg:scroll-pt-9 — 키보드 초점이 sticky thead(32px) 뒤로 가려지지 않게 머리글 + 초점 링(36px)만큼 위 여백(WP-2068). 머리 칸(LIST_HEAD_CELL_CLASS) 높이를 바꾸면 함께 바꾼다. */}
           {/* table-fixed — 칸 폭을 머리 행의 열 폭이 정하고 내용(긴 값·헤더 이름·칩)이 넓히지 못한다(WP-1143).
               자동 레이아웃에선 열 폭이 하한일 뿐이라 칸 상한(max-width)에 기대야 했는데, 표 칸의 max-width 는 명세상 정의되지 않아
@@ -296,6 +394,9 @@ export function IssueListView({
             className="w-full table-fixed text-sm"
             style={isMobile || minWidthRem == null ? undefined : { minWidth: `${minWidthRem}rem` }}
             role="table"
+            // 창 렌더링 중 초점이 있는 행·그룹 머리를 기억해 창 밖으로 나가도 DOM 에 남긴다(위 pinned). 둘 밖(표 머리 등)으로 가면 비운다.
+            onFocusCapture={windowEnabled ? (e) => trackFocusedEntry(e.target) : undefined}
+            onBlurCapture={windowEnabled ? releaseFocusPin : undefined}
           >
             {!isMobile && (
               <thead className="sticky top-0 z-10 bg-background shadow-[inset_0_-1px_0_var(--color-border)]">
@@ -328,82 +429,100 @@ export function IssueListView({
               </thead>
             )}
             {groups ? (
-              groups.map((g) => {
+              groups.map((g, gi) => {
                 const count = headerCount(groupBy, g.key, g.issues.length, countsMap, countsLoading, countsProvisional, rowsUpdated);
+                // 이 그룹이 차지하는 항목 구간 [start, end) — 머리 한 칸 + (접히지 않았으면) 행들, 끝은 다음 그룹의 시작.
+                const start = groupStarts[gi];
+                const end = groupStarts[gi + 1] ?? entries.length;
                 return (
                   <tbody key={g.key} data-testid={`list-group-${g.key}`}>
-                    <tr className="bg-muted/40 border-b">
-                      <td
-                        colSpan={isMobile ? ISSUE_LIST_COLUMN_COUNT_MOBILE : issueListColumnCount(columnDefs.defs)}
-                        className="px-1 py-0"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => toggleGroup(g.key)}
-                          aria-expanded={!collapsed.has(g.key)}
-                          data-testid={`list-group-toggle-${g.key}`}
-                          className="flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded text-left text-xs font-semibold text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:min-h-11"
-                        >
-                          <ChevronRight
-                            className={cn('size-3.5 shrink-0 transition-transform', !collapsed.has(g.key) && 'rotate-90')}
-                            aria-hidden="true"
-                          />
-                          {/* 에픽 그룹은 ◆ 를 에픽 유형 색으로 — 행 메타·칩과 같은 표식(색 = 첫 이슈 부모 에픽의 유형 토큰). */}
-                          {g.key.startsWith('epic-') && (
-                            <span className={cn('shrink-0', epicGroupColor(g.issues[0]))} aria-hidden="true">
-                              ◆
-                            </span>
-                          )}
-                          <span className="min-w-0 truncate">{g.label}</span>
-                          {/* 총계 로딩 중에만 수를 두지 않는다 — 행 수를 잠깐 보여주고 총계로 바꾸는 깜빡임 제거(WP-1929 리뷰).
-                              로딩이 끝나면 총계, 실패했거나 키가 없으면 불러온 행 수로 뜬다(headerCount). */}
-                          {count != null && (
-                            <span className="shrink-0 font-normal" data-testid={`list-group-count-${g.key}`}>
-                              {count}
-                            </span>
-                          )}
-                        </button>
-                      </td>
-                    </tr>
-                    {!collapsed.has(g.key) && g.issues.map((it) => (
-                      <IssueRow
-                        key={it.id}
-                        issue={it}
-                        projectKey={projectKey}
-                        selected={selected.has(it.number)}
-                        onToggleSelect={toggleSelected}
-                        canDrag={canDrag}
-                        // 다중 담당자 이슈는 여러 그룹에 보이므로 그룹별로 드래그 id 를 구분한다.
-                        dragScope={g.key}
-                        onLongPress={rowActions.open}
-                        onOpenMenu={rowActions.openMenu}
-                        menuOpen={rowActions.menuIssueNumber === it.number}
-                        selectionMode={isMobile && selected.size > 0}
-                        hideEpic={hideEpic}
-                        columns={columnDefs}
-                      />
-                    ))}
+                    {clipSegments(segments, start, end).map((part) => {
+                      if (part.kind === 'spacer') return renderSpacer(part.from, part.to);
+                      // 머리 항목
+                      if (part.index === start) {
+                        return (
+                          <tr key={`head-${g.key}`} className="bg-muted/40 border-b" data-group-head={g.key}>
+                            <td
+                              colSpan={listColSpan}
+                              className="px-1 py-0"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => toggleGroup(g.key)}
+                                aria-expanded={!collapsed.has(g.key)}
+                                data-testid={`list-group-toggle-${g.key}`}
+                                className="flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded text-left text-xs font-semibold text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:min-h-11"
+                              >
+                                <ChevronRight
+                                  className={cn('size-3.5 shrink-0 transition-transform', !collapsed.has(g.key) && 'rotate-90')}
+                                  aria-hidden="true"
+                                />
+                                {/* 에픽 그룹은 ◆ 를 에픽 유형 색으로 — 행 메타·칩과 같은 표식(색 = 첫 이슈 부모 에픽의 유형 토큰). */}
+                                {g.key.startsWith('epic-') && (
+                                  <span className={cn('shrink-0', epicGroupColor(g.issues[0]))} aria-hidden="true">
+                                    ◆
+                                  </span>
+                                )}
+                                <span className="min-w-0 truncate">{g.label}</span>
+                                {/* 총계 로딩 중에만 수를 두지 않는다 — 행 수를 잠깐 보여주고 총계로 바꾸는 깜빡임 제거(WP-1929 리뷰).
+                                    로딩이 끝나면 총계, 실패했거나 키가 없으면 불러온 행 수로 뜬다(headerCount). */}
+                                {count != null && (
+                                  <span className="shrink-0 font-normal" data-testid={`list-group-count-${g.key}`}>
+                                    {count}
+                                  </span>
+                                )}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      }
+                      // 행 항목 — 머리 다음부터 그룹 안 순서(start+1 이 첫 행).
+                      const it = g.issues[part.index - start - 1];
+                      return (
+                        <IssueRow
+                          key={it.id}
+                          issue={it}
+                          projectKey={projectKey}
+                          selected={selected.has(it.number)}
+                          onToggleSelect={toggleSelected}
+                          canDrag={canDrag}
+                          // 다중 담당자 이슈는 여러 그룹에 보이므로 그룹별로 드래그 id 를 구분한다.
+                          dragScope={g.key}
+                          onLongPress={rowActions.open}
+                          onOpenMenu={rowActions.openMenu}
+                          menuOpen={rowActions.menuIssueNumber === it.number}
+                          selectionMode={isMobile && selected.size > 0}
+                          hideEpic={hideEpic}
+                          columns={columnDefs}
+                        />
+                      );
+                    })}
                   </tbody>
                 );
               })
             ) : (
               <tbody>
-                {items.map((it) => (
-                  <IssueRow
-                    key={it.id}
-                    issue={it}
-                    projectKey={projectKey}
-                    selected={selected.has(it.number)}
-                    onToggleSelect={toggleSelected}
-                    canDrag={canDrag}
-                    onLongPress={rowActions.open}
-                    onOpenMenu={rowActions.openMenu}
-                    menuOpen={rowActions.menuIssueNumber === it.number}
-                    selectionMode={isMobile && selected.size > 0}
-                    hideEpic={hideEpic}
-                    columns={columnDefs}
-                  />
-                ))}
+                {clipSegments(segments, 0, items.length).map((part) => {
+                  if (part.kind === 'spacer') return renderSpacer(part.from, part.to);
+                  // 평면 목록은 항목 인덱스가 곧 items 인덱스다.
+                  const it = items[part.index];
+                  return (
+                    <IssueRow
+                      key={it.id}
+                      issue={it}
+                      projectKey={projectKey}
+                      selected={selected.has(it.number)}
+                      onToggleSelect={toggleSelected}
+                      canDrag={canDrag}
+                      onLongPress={rowActions.open}
+                      onOpenMenu={rowActions.openMenu}
+                      menuOpen={rowActions.menuIssueNumber === it.number}
+                      selectionMode={isMobile && selected.size > 0}
+                      hideEpic={hideEpic}
+                      columns={columnDefs}
+                    />
+                  );
+                })}
               </tbody>
             )}
           </table>
