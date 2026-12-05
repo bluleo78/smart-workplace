@@ -589,14 +589,21 @@ public class WorkflowAgentWorkBridge {
         agentId,
         now);
     runChangeNotifier.changed(run.id()); // WP-2289: 실행 화면 실시간 갱신
-    // WP-2351: 멈출 때 보낸 반응 없음 알림을 정리하도록 알림 모듈에 알린다(커밋 뒤 비동기 처리). 테넌트가 없는 스레드면
-    // 알림 정리만 건너뛴다 — null 을 풀다 예외가 나면 이미 쓴 재개까지 되돌아가므로.
+    publishNodeResumed(run.id(), run.issueId(), run.currentNode());
+    return true;
+  }
+
+  /**
+   * 멈춘 실행이 다시 움직였음을 알림 모듈에 알린다(재개 트랜잭션 안에서 정리할 알림을 잡고 커밋 뒤 정리) — 멈출 때 보낸 반응
+   * 없음(WORKFLOW_UNRESPONSIVE) 알림을 읽음으로 정리하게 한다. 담당 AI 자동 재개(WP-2351)와 사람 조치(RETRY·ON_ERROR·MOVE_TO
+   * — WP-2405)가 같이 쓴다. 정리는 그 종류만 하고 멱등이라 멈춤 까닭과 상관없이 내도 안전하다. 테넌트가 없는 스레드면 알림 정리만 건너뛴다 — null 을 풀다
+   * 예외가 나면 이미 쓴 재개까지 되돌아가므로.
+   */
+  void publishNodeResumed(long runId, long issueId, String nodeKey) {
     Long tenantId = TenantContext.get();
     if (tenantId != null) {
-      publisher.publishEvent(
-          new WorkflowNodeResumed(tenantId, run.id(), run.issueId(), run.currentNode()));
+      publisher.publishEvent(new WorkflowNodeResumed(tenantId, runId, issueId, nodeKey));
     }
-    return true;
   }
 
   /**

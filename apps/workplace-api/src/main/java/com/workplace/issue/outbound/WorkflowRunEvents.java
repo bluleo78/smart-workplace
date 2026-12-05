@@ -137,7 +137,9 @@ public final class WorkflowRunEvents {
   /**
    * 반응 없음으로 멈춘 실행이 담당 AI 의 보고·이동으로 자동 재개됐다(WP-2351) — 멈출 때 보낸 「조치 필요」(WORKFLOW_UNRESPONSIVE) 알림은 더
    * 이상 조치할 것이 없어, 알림 모듈이 그 알림을 읽음으로 정리한다. 재개 트랜잭션 안에서 발행한다 — 알림 모듈이 그 안에서 정리할 알림을 잡고 커밋 뒤 정리하며, 정리가
-   * 실패해도 재개는 그대로 남는다(방식은 알림 모듈 {@code NotificationDispatcher#onWorkflowNodeResumed}).
+   * 실패해도 재개는 그대로 남는다(방식은 알림 모듈 {@code NotificationDispatcher#onWorkflowNodeResumed}). 사람이 멈춘 실행을
+   * 조치(다시 시도·onError· 옮기기)해 다시 움직여도 멈춤 까닭과 상관없이 같은 이벤트를 낸다(WP-2405 — 취소는 {@link
+   * WorkflowRunEnded}(CANCELED) 가 정리한다).
    */
   public record WorkflowNodeResumed(long tenantId, long runId, long issueId, String nodeKey) {}
 }
