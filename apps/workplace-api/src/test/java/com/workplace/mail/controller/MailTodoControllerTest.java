@@ -87,6 +87,17 @@ class MailTodoControllerTest extends ExternalClientMockedTestBase {
     return key;
   }
 
+  /** 담기가 멤버 아닌 프로젝트 안내(400)로 거절되는지 본다 — 비멤버 TEAM·비멤버 OPEN·없는 키가 같은 응답이어야 한다. */
+  private void expectNotMemberProject(Box box, long id, String key) throws Exception {
+    mvc.perform(
+            post(BASE + "/{id}/accept", id)
+                .header("Authorization", token(box.userId()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(acceptBody(key, null, null)))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value(containsString("내가 멤버인 프로젝트에만")));
+  }
+
   private static String acceptBody(String key, String title, String due) {
     return "{\"projectKey\":\""
         + key
@@ -317,14 +328,36 @@ class MailTodoControllerTest extends ExternalClientMockedTestBase {
     String foreignKey = projectOf(other.userId());
     long id = firstSuggestionId(box.userId());
 
-    mvc.perform(
-            post(BASE + "/{id}/accept", id)
-                .header("Authorization", token(box.userId()))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(acceptBody(foreignKey, null, null)))
-        .andExpect(status().isNotFound());
+    expectNotMemberProject(box, id, foreignKey);
 
     assertThat(repo.countSuggested(box.userId())).isEqualTo(1);
+  }
+
+  /** 리뷰 후속(WP-2391): OPEN 프로젝트는 비멤버도 이슈를 만들 수 있지만 담당 = 나·마감은 못 실으므로 담기 전에 400 과 안내 문구로 거른다. */
+  @Test
+  void 멤버가_아닌_OPEN_프로젝트로_담으면_400_안내와_함께_제안은_남는다() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(box, todo("견적서 보내기", LocalDate.of(2026, 12, 11)));
+    Box other = MailAnalysisFixtures.mailbox(dsl, true);
+    TenantContext.set(1L);
+    TestFixtures.ensureActiveMember(dsl, other.userId(), 1L);
+    TestFixtures.ensureActiveMember(dsl, box.userId(), 1L);
+    String openKey = uniqueProjectKey("MO");
+    projectService.create(other.userId(), new CreateProjectRequest(openKey, "공개 접수함", "x", "OPEN"));
+    long id = firstSuggestionId(box.userId());
+
+    expectNotMemberProject(box, id, openKey);
+
+    assertThat(repo.countSuggested(box.userId())).isEqualTo(1);
+  }
+
+  @Test
+  void 없는_프로젝트로_담으면_같은_400_안내() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(box, todo("견적서 보내기", null));
+
+    expectNotMemberProject(
+        box, firstSuggestionId(box.userId()), "NOPE" + System.nanoTime() % 100000);
   }
 
   @Test

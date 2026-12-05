@@ -520,7 +520,7 @@ public class MailAnalysisService {
     // 부르지 않고 raw=false 로 기록한다. 분류 규칙은 생략 근거가 아니다 — 분류는 사용자가 나중에 바꿀 수 있어, 생략해 raw=false 로
     // 저장하면 업무로 바꿔도 회신 필요가 되지 못한다.
     boolean blocked = NeedsReplyRules.blockedByRules(rules);
-    // WP-2391: 할 일 제안 대상(받은편지함·남이 보낸·최근) 여부 — 요청에도, 응답 저장에도 같은 값을 쓴다
+    // WP-2391: 할 일 제안 대상 여부 — 요청에도, 응답 저장에도 같은 값을 쓴다
     boolean includeTodos = todoEligible(ctx, rules);
     boolean callAgent = wantPersonal || wantCategory || memories != null || !blocked;
     AnalyzePersonalResult r =
@@ -770,11 +770,12 @@ public class MailAnalysisService {
   }
 
   /**
-   * WP-2391 할 일 제안을 요청할지 — 받은편지함(INBOX) 메일이고, 내가 보낸 메일이 아니고, 받은 지 {@link #TODO_RECENT_DAYS}일 이내일
-   * 때만. 열람 경로(백그라운드 아님)도 ④ 를 타므로 보낸편지함·내가 보낸 메일·오래된 메일에서 제안이 생기지 않게 여기서 막는다. 받은 시각이 없으면 제외한다.
+   * WP-2391 할 일 제안을 요청할지 — 받은편지함(INBOX) 메일이고, 회신 필요 규칙에 막히지 않았고(자기 발신·자동 발송·받는 사람 아님), 받은 지 {@link
+   * #TODO_RECENT_DAYS}일 이내일 때만. 열람 경로(백그라운드 아님)도 ④ 를 타므로 보낸편지함·오래된 메일에서 제안이 생기지 않게 여기서 막는다. 규칙에 막힌
+   * 메일은 다른 요청이 없으면 호출 자체를 건너뛰므로(WP-1812), 호출될 때도 뽑지 않아야 비서 설정과 상관없이 결과가 같다. 받은 시각이 없으면 제외한다.
    */
   static boolean todoEligible(AnalysisContext ctx, NeedsReplyRules.Input rules) {
-    if (!"INBOX".equals(ctx.folderName()) || NeedsReplyRules.isSelf(rules)) {
+    if (!"INBOX".equals(ctx.folderName()) || NeedsReplyRules.blockedByRules(rules)) {
       return false;
     }
     OffsetDateTime at = ctx.receivedAt();

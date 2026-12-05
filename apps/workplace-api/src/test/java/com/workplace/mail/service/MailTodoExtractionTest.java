@@ -210,6 +210,22 @@ class MailTodoExtractionTest extends ExternalClientMockedTestBase {
   private static final List<TodoItem> ONE_TODO =
       List.of(new TodoItem("MY_TASK", "견적서 보내기", null, "보내주세요"));
 
+  /**
+   * 리뷰 후속(WP-2391): 규칙으로 막힌 메일(자동 발신자)은 분류 보충 때문에 ④ 를 부르더라도 includeTodos 를 보내지 않고, 응답에 todos 가 와도
+   * 저장하지 않는다 — 호출을 건너뛴 경우(규칙으로_호출을_건너뛰면_제안없음)와 결과가 같게.
+   */
+  @Test
+  void 자동발신_메일은_분류보충으로_호출돼도_제안이_없다() {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long env = seed(box, "noreply@acme.com"); // 원본 분류가 비어 있어 분류 보충으로 호출된다
+    when(mailClient.analyzePersonal(any())).thenReturn(withTodos(false, ONE_TODO));
+
+    analysis.analyzePersonal(box.userId(), env, analysis.newProfileCache());
+
+    assertThat(captured().includeTodos()).isNotEqualTo(Boolean.TRUE);
+    assertThat(suggestions(box)).isEmpty();
+  }
+
   @Test
   void 보낸편지함_메일은_includeTodos를_보내지_않고_제안이_없다() {
     Box box = MailAnalysisFixtures.mailbox(dsl, true);

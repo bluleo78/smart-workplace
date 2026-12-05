@@ -207,6 +207,14 @@ function pickIsoDate(v: unknown): string | null {
   return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s ? null : s;
 }
 
+/** 앞에서 코드 포인트 max 개만 남긴다 — String.slice 는 UTF-16 단위라 이모지 같은 서로게이트 쌍을 반쪽으로 자를 수 있다(API 의 Texts.headCodePoints 와 같은 기준). */
+function headCodePoints(s: string, max: number): string {
+  // UTF-16 길이가 코드 포인트 수 이상이므로 짧으면 배열을 만들지 않는다
+  if (s.length <= max) return s;
+  const cps = Array.from(s);
+  return cps.length <= max ? s : cps.slice(0, max).join('');
+}
+
 /**
  * todos 배열을 걸러 돌려준다 — 허용 kind 만, action 이 비지 않은 것만(120자 자름), evidence 300자 자름, dueDate 는 날짜 형식만, 최대 5건.
  * 형식이 틀려도 throw 하지 않고 [] — 할 일 제안 때문에 needsReply 저장이 막히면 안 된다.
@@ -224,9 +232,9 @@ function pickTodos(v: unknown): MailTodo[] {
     const evidence = typeof t.evidence === 'string' ? t.evidence.trim() : '';
     out.push({
       kind: t.kind as MailTodo['kind'],
-      action: action.slice(0, TODO_ACTION_MAX),
+      action: headCodePoints(action, TODO_ACTION_MAX),
       dueDate: pickIsoDate(t.dueDate),
-      evidence: evidence ? evidence.slice(0, TODO_EVIDENCE_MAX) : null,
+      evidence: evidence ? headCodePoints(evidence, TODO_EVIDENCE_MAX) : null,
     });
   }
   return out;
