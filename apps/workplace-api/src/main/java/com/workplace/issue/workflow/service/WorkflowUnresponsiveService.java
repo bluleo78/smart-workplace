@@ -60,6 +60,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 public class WorkflowUnresponsiveService {
 
+  /**
+   * 다른 이슈의 진행 행이 이 상태면 담당 AI 는 「다른 일 중」이다(WP-2404). WORKING 은 지금 하는 중, WAITING(리뷰·CI
+   * 대기)·SCHEDULED(예약)는 그 이슈를 맡아 둔 채 기다리는 중이라 새 일을 바로 못 집을 수 있다.
+   * INPUT_REQUIRED·BLOCKED·AUTH_REQUIRED 등 사람·외부 입력을 기다리며 손이 비는 상태는 바쁨으로 세지 않는다.
+   *
+   * <p>슬롯 상한({@link AiAgentStatusService#SLOT_STATES})과 일부러 다르다 — 그쪽은 「이 AI 가 쥔 일의 수」(사람 답을 기다리는
+   * INPUT_REQUIRED· AUTH_REQUIRED 포함, 예약 SCHEDULED 제외)이고, 이쪽은 「새로 받은 노드를 바로 못 집는 사정이 있는가」다.
+   */
+  private static final Set<String> BUSY_STATES =
+      Set.of(AgentWorkState.WORKING, AgentWorkState.WAITING, AgentWorkState.SCHEDULED);
+
   private final WorkflowRunRepository runRepository;
   private final WorkflowModelLoader modelLoader;
   private final IssueRepository issueRepository;
@@ -260,9 +271,8 @@ public class WorkflowUnresponsiveService {
                   s.at(), s.now(), AiAgentStatusService.ASSIGNABLE_ONLINE_WINDOW);
       List<WorkRow> rows = works.getOrDefault(a.id(), List.of());
       WorkRow here = rows.stream().filter(r -> r.issueId() == issue.id()).findFirst().orElse(null);
-      boolean otherWorking =
-          rows.stream()
-              .anyMatch(r -> r.issueId() != issue.id() && AgentWorkState.WORKING.equals(r.state()));
+      // 다른 이슈에서 바쁜 진행 행의 이슈 키들 — 비어 있지 않으면 이 AI 는 다른 일 중이다(WP-2404).
+      List<String> otherBusyKeys = otherBusyKeys(rows, issue.id(), descendants);
       AgentRuntimeSummary summary = summaries.get(a.id());
       List<String> held = summary == null ? List.of() : summary.issueKeys();
       // 하위 이슈 키를 들고 있으면 이 이슈 일을 하는 것이다(WP-2352) — rules 는 그대로 두고 이 이슈 키를 더해 넘긴다.
@@ -283,13 +293,30 @@ public class WorkflowUnresponsiveService {
               s == null ? null : s.at(),
               here == null ? null : here.state(),
               here == null ? null : here.updatedAt(),
-              otherWorking,
+              otherBusyKeys,
               summary != null,
               held,
               issueKey,
               here == null ? null : here.heartbeatAt()));
     }
     return facts;
+  }
+
+  /**
+   * 다른 이슈에서 바쁜(BUSY_STATES) 진행 행의 이슈 키들(중복 없이, 행 순서). 이 이슈 자신의 행과 이 이슈의 하위(손자 이하 포함) 이슈 행은 뺀다 — 하위의
+   * 리뷰·CI 를 기다리는 것은 이 이슈 일의 일부라 「다른 일」이 아니다(managed AI 의 하위 키 보유와 같은 이유, WP-2352). 하위 키 집합은 후보 키가
+   * 있을 때만 읽는다.
+   */
+  private static List<String> otherBusyKeys(
+      List<WorkRow> rows, long issueId, Supplier<Set<String>> descendants) {
+    List<String> keys =
+        rows.stream()
+            .filter(r -> r.issueId() != issueId && BUSY_STATES.contains(r.state()))
+            .map(WorkRow::issueKey)
+            .toList();
+    if (keys.isEmpty()) return keys;
+    Set<String> own = descendants.get();
+    return keys.stream().filter(k -> !own.contains(k)).toList();
   }
 
   /** 들고 있는 키 중 이 이슈의 하위(손자 이하 포함) 이슈 키가 있는지 — 하위 키 집합은 이슈마다 DB 재귀 한 번으로 읽어 넘긴다. */
