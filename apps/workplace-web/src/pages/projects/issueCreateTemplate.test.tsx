@@ -692,3 +692,66 @@ describe('같은 유형 템플릿 「바꾸기」 대기 중 본문 비우기(WP
     expect(document.getElementById('issue-priority')).toHaveTextContent('보통')
   })
 })
+
+describe('본문이 직전 템플릿 원문으로 돌아가면 「바꾸기」 안내가 사라진다(WP-2379)', () => {
+  const SEC = {
+    ...PERF, id: 16, name: '보안 결함', body: '보안 결함 본문', defaultPriority: 'LOW' as const, position: 2,
+  } satisfies IssueTemplateResponse
+  // 본문 끝에 「메모」를 덧붙인다.
+  const appendMemo = async (body: () => HTMLElement) => {
+    await act(async () => {
+      const ed = editorOf(body())
+      ed.commands.focus('end')
+      ed.commands.insertContent('메모')
+    })
+  }
+  // 기본 템플릿(기능 결함 본문)이 들어간 본문 뒤에 「메모」를 덧붙인 상태에서 같은 유형의 다른 템플릿을 골라 안내를 띄운다.
+  const setup = async (list: IssueTemplateResponse[] = [FUNC, PERF, SEC]) => {
+    const view = await openDesktop(200, [templatesOf(list)])
+    await chooseType(view.user, '버그')
+    await waitFor(() => expect(bodyText(view.body)).toBe('기능 결함 본문'))
+    await appendMemo(view.body)
+    await chooseTemplate(view.user, '보안 결함')
+    await screen.findByTestId('create-template-blocked')
+    return view
+  }
+
+  it('덧붙인 글만 지워 본문이 직전 템플릿 원문이 되면 안내가 사라지고 고른 템플릿이 채워진다', async () => {
+    const { body } = await setup()
+    await act(async () => { editorOf(body()).commands.setContent('기능 결함 본문', true) })
+    await waitFor(() => expect(bodyText(body)).toBe('보안 결함 본문'))
+    expect(screen.queryByTestId('create-template-blocked')).not.toBeInTheDocument()
+    expect(document.getElementById('issue-priority')).toHaveTextContent('낮음')
+  })
+
+  it('다른 글이 남아 있으면 안내가 그대로 남는다', async () => {
+    const { body } = await setup()
+    await act(async () => { editorOf(body()).commands.setContent('기능 결함 본문 다른 글', true) })
+    expect(screen.getByTestId('create-template-blocked')).toBeInTheDocument()
+    expect(bodyText(body)).toBe('기능 결함 본문 다른 글')
+  })
+
+  it('기본 템플릿 자동 적용이 막힌 채 본문이 직전 원문으로 돌아와도 안내가 그대로 남는다(회귀 방지)', async () => {
+    const view = await openDesktop(200, [templatesOf([FUNC, PERF, SEC, STORYT])])
+    await chooseType(view.user, '버그')
+    await waitFor(() => expect(bodyText(view.body)).toBe('기능 결함 본문'))
+    await appendMemo(view.body)
+    // 본문이 차 있어 스토리 기본 템플릿이 막힌다 — 안내가 뜬다.
+    await chooseType(view.user, '스토리')
+    await screen.findByTestId('create-template-blocked')
+    await act(async () => { editorOf(view.body()).commands.setContent('기능 결함 본문', true) })
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(screen.getByTestId('create-template-blocked')).toBeInTheDocument()
+    expect(bodyText(view.body)).toBe('기능 결함 본문')
+  })
+
+  it('다른 유형 템플릿 「바꾸기」 대기 중 본문이 직전 원문으로 돌아와도 선택과 안내가 그대로다', async () => {
+    const { user, body } = await setup([FUNC, PERF, SEC, TASKT])
+    await chooseTemplate(user, '일반 업무')
+    await screen.findByTestId('create-template-blocked')
+    await act(async () => { editorOf(body()).commands.setContent('기능 결함 본문', true) })
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(screen.getByTestId('create-template-blocked')).toBeInTheDocument()
+    expect(screen.getByTestId('create-template-select')).toHaveTextContent('일반 업무')
+  })
+})

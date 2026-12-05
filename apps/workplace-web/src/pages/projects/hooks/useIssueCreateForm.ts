@@ -234,10 +234,17 @@ export function useIssueCreateForm({
   // (2) 대기 중 유형을 그 템플릿의 유형으로 직접 바꾼 경우. 안내가 사라질 때(본문 비움 등) 고른 템플릿을 적용하는 데 쓴다.
   // 기본 템플릿 자동 적용이 막힌 경우는 세우지 않는다(나중에 본문을 비워도 기본 템플릿은 안 들어간다).
   const keptPendingTemplate = useRef(false);
+  // keptPendingTemplate 의 렌더용 짝 — 렌더 중에는 ref 를 읽지 않으므로 templateBlocked 판정이 이 state 를 본다.
+  const [keptPendingFlag, setKeptPendingFlag] = useState(false);
+  // ref(이펙트·핸들러용)와 state(렌더용)를 항상 함께 바꾼다 — 한쪽만 바꾸면 판정이 어긋난다.
+  const setKeptPending = (v: boolean) => {
+    keptPendingTemplate.current = v;
+    setKeptPendingFlag(v);
+  };
   // keepApplied 면 직전 템플릿 원문 기록은 남긴다(프로젝트 전환 — 손대지 않은 템플릿 본문이 새 프로젝트 템플릿으로 바뀌게).
   const resetTemplateState = (keepApplied = false) => {
     // 창 다시 열기·프로젝트 전환에서 유지 상태가 이어지지 않게 푼다.
-    keptPendingTemplate.current = false;
+    setKeptPending(false);
     setSelectedTemplateId(null);
     if (!keepApplied) setLastAppliedBody(null);
     priorityTouched.current = false;
@@ -290,7 +297,7 @@ export function useIssueCreateForm({
   // 고르기 — id null 이 「템플릿 없음」.
   // 다른 유형의 템플릿이면 유형까지 그 템플릿의 유형으로 바꾼다(WP-2357).
   const selectTemplate = (id: number | null) => {
-    keptPendingTemplate.current = false;
+    setKeptPending(false);
     const picked = id === null ? null : (allTemplates.find((t) => t.id === id) ?? null);
     if (picked && picked.typeId !== form.getValues('typeId')) {
       // 주의: 본문을 덮을 수 있는지의 이 사전 판정은 applyTemplate 안의 판정(plan.applyBody·uploadingRef)과 같은 규칙이다 — 한쪽을 바꾸면 다른 쪽도 맞춘다.
@@ -308,7 +315,7 @@ export function useIssueCreateForm({
     }
     setSelectedTemplateId(id);
     // 같은 유형 템플릿을 골랐는데 본문을 못 덮었으면 대기로 둔다 — 안 그러면 나중에 본문을 비워도 안내만 사라지고 템플릿이 안 채워진다(WP-2366).
-    keptPendingTemplate.current = applyTemplate(picked, false);
+    setKeptPending(applyTemplate(picked, false));
   };
   // 템플릿 때문에 유형을 바꿀 때 — 아래 자동 기본 채우기 effect 가 새 유형 기본 템플릿으로 방금 고른 선택을 덮지 않게
   // 유형을 바꾸기 전에 「이 유형은 이미 적용했다」 표시를 먼저 맞춘다.
@@ -318,7 +325,7 @@ export function useIssueCreateForm({
   };
   // 「바꾸기」 확인 뒤 — 고른 템플릿 값으로 본문·라벨·우선순위를 덮는다.
   const forceApplyTemplate = () => {
-    keptPendingTemplate.current = false;
+    setKeptPending(false);
     const picked = allTemplates.find((t) => t.id === selectedTemplateId);
     if (!picked) return;
     if (picked.typeId !== form.getValues('typeId')) switchTypeTo(picked.typeId);
@@ -339,12 +346,12 @@ export function useIssueCreateForm({
     // 고른 템플릿이 이미 새 유형 것이니 기본 템플릿으로 갈아치우지 않고 선택·안내를 그대로 둔다(본문은 「바꾸기」 확인 때 바뀐다).
     const chosen = allTemplates.find((t) => t.id === selectedTemplateId);
     if (chosen && chosen.typeId === watchedTypeId) {
-      keptPendingTemplate.current = true;
+      setKeptPending(true);
       return;
     }
     const def = defaultTemplateOf(templates);
     // 기본 템플릿으로 고르기가 바뀌면 「유지한 상태」는 끝난다 — 남겨 두면 나중에 본문을 비울 때 그 기본 템플릿이 편집칸에 들어간다.
-    keptPendingTemplate.current = false;
+    setKeptPending(false);
     setSelectedTemplateId(def?.id ?? null);
     applyTemplate(def, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -368,7 +375,13 @@ export function useIssueCreateForm({
   const bodyNow = watch('body') ?? '';
   const pickedTemplate = allTemplates.find((t) => t.id === selectedTemplateId);
   // 업로드 중에 막힌 것은 본문이 아직 비어 있어도 보인다(화면이 업로드 중 문구로 가른다). 업로드가 끝나 본문이 차면 아래 판정으로 이어진다.
-  const templateBlocked = blockedFlag && !!pickedTemplate && (uploading || !isBodyReplaceable(bodyNow, pickedTemplate.body));
+  // 「덮을 수 있는 본문」 판정 — 비었거나 고른 템플릿 원문이면 덮는다. 사람이 고른 같은 유형 템플릿이 「바꾸기」 대기 중일 때만
+  // 직전에 넣은 템플릿 원문(lastAppliedBody)도 덮는 본문으로 본다(planTemplateFill 과 같은 규칙 — WP-2379).
+  // 대기가 아닌 경우(기본 템플릿 자동 적용이 막힌 경우·다른 유형 템플릿 대기)에는 원문으로 돌아와도 안내를 유지한다 —
+  // 안내만 사라지면 선택과 본문이 어긋난다.
+  const bodyReplaceable = !!pickedTemplate
+    && (isBodyReplaceable(bodyNow, pickedTemplate.body) || (keptPendingFlag && isBodyReplaceable(bodyNow, lastAppliedBody)));
+  const templateBlocked = blockedFlag && !!pickedTemplate && (uploading || !bodyReplaceable);
   // 「바꾸기」 대기 중(다른 유형 템플릿을 골랐지만 유형은 그대로)에 안내가 사라지면(본문을 비움 등) 선택도 거둔다 —
   // 그대로 두면 선택 표시는 다른 유형 템플릿인데 유형은 그대로라 어긋난다.
   // 유형이 바뀐 커밋에서는 거두지 않는다 — 그 커밋의 기본 템플릿 effect 가 새 선택을 정했는데, 여기서 옛 pickedTemplate 로 null 을 덮으면 선택이 풀린다.
@@ -379,7 +392,7 @@ export function useIssueCreateForm({
     // 「바꾸기」 대기 중 유형을 그 템플릿의 유형으로 직접 바꿔 선택을 유지한 경우 — 안내가 사라지면(본문을 비움 등) 고른 템플릿을 적용하고
     // 대기를 끝낸다. 그대로 두면 선택은 보이는데 값이 안 들어가고, 나중에 본문을 쓸 때 안내가 다시 뜬다.
     if (typeUnchanged && keptPendingTemplate.current && pickedTemplate && pickedTemplate.typeId === watchedTypeId && !templateBlocked) {
-      keptPendingTemplate.current = false;
+      setKeptPending(false);
       setBlockedFlag(false);
       applyTemplate(pickedTemplate, false);
       return;
