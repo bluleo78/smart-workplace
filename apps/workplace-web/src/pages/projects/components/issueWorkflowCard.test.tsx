@@ -2,7 +2,7 @@
 // 시작 조건 안내(WP-2120), 켜지지 않은 프로젝트의 숨김. 계산은 lib/issueWorkflowSteps 가 하므로 여기는 화면 결과만 본다.
 // 카드와 레일 그룹(IssueWorkflowGroup)만 renderScreen 으로 띄운다 — 이슈 상세 전체는 필요 없다.
 import { screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse, type RequestHandler } from 'msw'
+import { delay, http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { useIssueWorkflow } from '@/lib/workflow'
@@ -795,5 +795,144 @@ describe('AI 작업 단계 카드 — 담당 바꾸기 단추', () => {
     open(runningView, { isManager: true })
     await screen.findByText('구현 질문 답변')
     expect(screen.queryByRole('button', { name: '담당 바꾸기' })).not.toBeInTheDocument()
+  })
+})
+
+// 「실행 취소」 단추(WP-2408) — 관리자·진행 중(RUNNING·WAITING) 실행·열린 이슈의 머리 줄에만. 멈춘 실행은 기존 조치 아이콘이 맡는다.
+describe('AI 작업 단계 카드 — 실행 취소 단추', () => {
+  const running = { ...runningView, status: 'RUNNING' }
+  const open = (view: object, props: { isManager?: boolean; closed?: boolean } = {}) => {
+    const recovers: Record<string, unknown>[] = []
+    const rendered = renderScreen(card(props), {
+      path: '/projects/WP/issues/1',
+      handlers: [
+        ...handlers(view),
+        http.post(`${API}/issues/7/workflow/recover`, async ({ request }) => {
+          recovers.push((await request.json()) as Record<string, unknown>)
+          return HttpResponse.json(view)
+        }),
+      ],
+    })
+    return { ...rendered, recovers }
+  }
+
+  test('manager_running_cancelSendsCancelWithRevisionAndComment', async () => {
+    const { user, recovers } = open(running, { isManager: true })
+    await user.click(await screen.findByRole('button', { name: '실행 취소' }))
+    expect(await screen.findByText('실행을 취소할까요?')).toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText('취소 사유(선택)'), '방향이 바뀜')
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '실행 취소' }))
+    await waitFor(() => expect(recovers).toEqual([{ action: 'CANCEL', expectedRevision: 3, comment: '방향이 바뀜' }]))
+  })
+
+  test('manager_waiting_showsButton', async () => {
+    open(runningView, { isManager: true })
+    expect(await screen.findByRole('button', { name: '실행 취소' })).toBeInTheDocument()
+  })
+
+  test('revisionMoves_closesDialogWithToast', async () => {
+    let view: object = running
+    const { user, queryClient } = renderScreen(card({ isManager: true }), {
+      path: '/projects/WP/issues/1',
+      handlers: [
+        ...queryHandlers(running).slice(1),
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+        runHandler,
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '실행 취소' }))
+    await screen.findByText('실행을 취소할까요?')
+    // WP-2408: 창이 열린 동안 revision 이 움직이면 창이 닫힌다.
+    view = { ...running, revision: 4 }
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.queryByText('실행을 취소할까요?')).not.toBeInTheDocument())
+  })
+
+  test('pendingRequest_disablesCloseButton', async () => {
+    const { user } = renderScreen(card({ isManager: true }), {
+      path: '/projects/WP/issues/1',
+      handlers: [
+        ...handlers(running),
+        http.post(`${API}/issues/7/workflow/recover`, async () => {
+          await delay(300)
+          return HttpResponse.json(running)
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '실행 취소' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: '실행 취소' }))
+    // WP-2408: 요청이 진행 중인 동안 닫기는 꺼진다.
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '닫기' })).toBeDisabled())
+  })
+
+  test('cancelSucceeds_runBecomesCanceled_stillShowsSuccessToast', async () => {
+    // WP-2408 리뷰: 취소 응답 뒤 다시 읽기가 실행을 CANCELED 로 바꿔 단추·창이 내려가도 성공 알림은 남는다.
+    let view: object = running
+    const { user } = renderScreen(card({ isManager: true }), {
+      path: '/projects/WP/issues/1',
+      handlers: [
+        ...queryHandlers(running).slice(1),
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+        runHandler,
+        http.post(`${API}/issues/7/workflow/recover`, () => {
+          view = { ...running, status: 'CANCELED', revision: 4 }
+          return HttpResponse.json(view)
+        }),
+        // 끝난 실행의 카드는 시작 미리 보기를 읽는다.
+        http.post(`${API}/issues/7/workflow/assign-preview`, () => HttpResponse.json({ start: null, blocked: null, active: false, startRoles: ['developer'] })),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '실행 취소' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '실행 취소' }))
+    expect(await screen.findByText('실행을 취소했습니다')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument())
+  })
+
+  test('revisionMovesWhilePending_keepsDialogOpen', async () => {
+    // WP-2408 리뷰: 요청 중에는 실행이 움직여도 창을 저절로 닫지 않는다(결과 알림·오류가 사라지지 않게).
+    let view: object = running
+    let release: () => void = () => {}
+    const { user, queryClient } = renderScreen(card({ isManager: true }), {
+      path: '/projects/WP/issues/1',
+      handlers: [
+        ...queryHandlers(running).slice(1),
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+        runHandler,
+        http.post(`${API}/issues/7/workflow/recover`, async () => {
+          await new Promise<void>((r) => { release = r })
+          return HttpResponse.json({ error: 'x' }, { status: 403 })
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '실행 취소' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: '실행 취소' }))
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '닫기' })).toBeDisabled())
+    view = { ...running, revision: 4 }
+    await queryClient.invalidateQueries()
+    // 부재 확인이라 다시 그리기가 끝날 짧은 틈을 둔다 — 요청 중이 아니면 이 사이에 창이 닫힌다(revisionMoves_closesDialogWithToast).
+    await new Promise((r) => setTimeout(r, 300))
+    expect(screen.getByText('실행을 취소할까요?')).toBeInTheDocument()
+    release()
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '닫기' })).toBeEnabled())
+  })
+
+  test('nonManager_noButton', async () => {
+    open(running)
+    await screen.findByText('구현 질문 답변')
+    expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
+  })
+
+  test('suspended_noTextButton', async () => {
+    open({ ...runningView, status: 'SUSPENDED' }, { isManager: true })
+    await screen.findByText('구현 질문 답변')
+    expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
+  })
+
+  test('closedIssue_noButton', async () => {
+    open(running, { isManager: true, closed: true })
+    await screen.findByText('구현 질문 답변')
+    expect(screen.queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
   })
 })

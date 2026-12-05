@@ -1023,6 +1023,66 @@ class WorkflowAgentWorkTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName(
+      "진행 중 실행을 관리자가 취소하면 노드 AI 의 도는 서버 실행이 끝나 늦은 실패 끝이 버려진다 — 차단 행이 생기지 않고 다시 시작한 실행도 멈추지 않는다 (WP-2408)")
+  void cancelRunningRun_dropsLateServerRunFinish() {
+    long bot = agent("INTERNAL");
+    long wf = publish(yaml(bot, agent("INTERNAL")));
+    long issue = issue(lead);
+    ok(startReq(issue, wf), pm);
+    String old = newRun();
+    serverRun(bot, issue, "STARTED", true, null, old);
+    assertThat(activeStates(issue, bot)).containsExactly("WORKING");
+
+    ok(
+        post(API + "/issues/" + issue + "/workflow/recover")
+            .content(json("action", "CANCEL", "expectedRevision", runRevision(issue))),
+        pm);
+    assertThat(runStatus(issue)).isEqualTo("CANCELED");
+    assertThat(allStates(issue, bot)).containsExactly("CANCELED");
+
+    // 취소 전에 돌던 실행이 뒤늦게 실패로 끝나도 차단 행을 새로 만들지 않는다(취소가 그 실행을 이미 끝냈다).
+    serverRun(bot, issue, "FINISHED", false, "취소 전 실행의 실패", old);
+    assertThat(activeStates(issue, bot)).isEmpty();
+    assertThat(allStates(issue, bot)).containsExactly("CANCELED");
+
+    // 다시 시작한 실행은 그 실패로 멈추지 않는다 — 같은 실행의 끝이 또 와도 버린다.
+    ok(startReq(issue, wf), pm);
+    serverRun(bot, issue, "FINISHED", false, "취소 전 실행의 실패", old);
+    assertThat(
+            dsl.select(WORKFLOW_RUN.STATUS)
+                .from(WORKFLOW_RUN)
+                .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+                .orderBy(WORKFLOW_RUN.ID.desc())
+                .limit(1)
+                .fetchSingle(WORKFLOW_RUN.STATUS))
+        .isEqualTo("RUNNING");
+  }
+
+  @Test
+  @DisplayName("질문하고 기다리는(WAITING) 실행을 관리자가 취소하면 질문한 AI 의 도는 서버 실행도 끝나 늦은 실패 끝이 버려진다 (WP-2408)")
+  void cancelWaitingRun_dropsAskingAgentLateFinish() {
+    long bot = agent("INTERNAL");
+    long wf = publish(yaml(bot, agent("INTERNAL")));
+    long issue = issue(lead);
+    ok(startReq(issue, wf), pm);
+    String old = newRun();
+    serverRun(bot, issue, "STARTED", true, null, old);
+    ok(move(issue, "work", "ask", "어느 쪽으로 할까요?", 0, "k-wait"), pm);
+    assertThat(runStatus(issue)).isEqualTo("WAITING");
+
+    ok(
+        post(API + "/issues/" + issue + "/workflow/recover")
+            .content(json("action", "CANCEL", "expectedRevision", runRevision(issue))),
+        pm);
+    assertThat(runStatus(issue)).isEqualTo("CANCELED");
+
+    serverRun(bot, issue, "FINISHED", false, "취소 전 실행의 실패", old);
+    assertThat(activeStates(issue, bot)).isEmpty();
+    assertThat(allStates(issue, bot)).doesNotContain("BLOCKED");
+  }
+
+  @Test
   @DisplayName("실행이 끝에 도달해 끝나면 남은 INPUT_REQUIRED 행이 COMPLETED 로 닫히고, 다른 상태 행은 건드리지 않는다")
   void runCompleted_closesInputRequiredRowOnly() {
     long bot = agent("EXTERNAL");

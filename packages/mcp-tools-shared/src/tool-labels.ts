@@ -29,7 +29,7 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   get_issue_workflow: { label: '워크플로우 보기', icon: '🔀' },
   start_issue_workflow: { label: '워크플로우 시작', icon: '▶️' },
   move_issue_workflow: { label: '워크플로우 넘기기', icon: '⏭️' },
-  recover_issue_workflow: { label: '멈춘 워크플로우 조치', icon: '🛠️' }, // WP-2246: 멈춘 실행 다시 시도·onError·옮기기·취소
+  recover_issue_workflow: { label: '워크플로우 조치·취소', icon: '🛠️' }, // WP-2246: 멈춘 실행 다시 시도·onError·옮기기·취소 (WP-2408: 진행 중 실행 취소는 관리자)
   reassign_issue_workflow: { label: '워크플로우 담당 바꾸기', icon: '🔁' }, // WP-2242
   list_my_workflow_turns: { label: '내 워크플로우 차례', icon: '🙋' }, // WP-2242
   watch_issue: { label: '이슈 구독 변경', icon: '👀' }, // WP-421: watch_issue·unwatch_issue 통합(watching)

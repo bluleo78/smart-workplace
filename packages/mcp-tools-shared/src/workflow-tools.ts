@@ -59,6 +59,7 @@ export const moveIssueWorkflowInput = z.object({
 });
 export const recoverIssueWorkflowInput = z.object({
   issueKey: z.string().min(1),
+  // WP-2408: 진행 중(RUNNING·WAITING) 실행은 CANCEL 만 되고 관리자만 — 나머지 조치는 멈춘(SUSPENDED) 실행에만.
   action: z.enum(['RETRY', 'ON_ERROR', 'MOVE_TO', 'CANCEL']),
   // MOVE_TO 에서만 필수 — 서버가 검사한다.
   toNode: nullAsOmitted(z.string().min(1)),
@@ -644,10 +645,10 @@ export function buildWorkflowTools(
       name: 'recover_issue_workflow',
       app: 'issue',
       kind: 'write',
-      // 같은 revision 의 재시도는 서버가 409 로 막고 조치는 값을 덮거나 지우지 않는다(CANCEL 도 실행만 닫는다) — 멱등·destructive 아님.
-      hints: { destructive: false, idempotent: false },
+      // 같은 revision 의 재시도는 서버가 409 로 막는다(멱등 아님). CANCEL 은 진행 중 실행도 되돌릴 수 없게 끝내므로 destructive(WP-2408).
+      hints: { destructive: true, idempotent: false },
       description:
-        '멈춘(SUSPENDED) 실행에만. action RETRY·ON_ERROR·CANCEL, MOVE_TO 는 toNode, 관리자만. expectedRevision 필수(get_issue_workflow). 되돌릴 수 없는 노드를 지난 실행을 앞으로 옮기면 confirmIrreversible: true.',
+        '멈춘(SUSPENDED) 실행 조치: RETRY·ON_ERROR·CANCEL·MOVE_TO(toNode, 관리자만). 진행 중(RUNNING·WAITING)은 CANCEL 만·관리자만. expectedRevision 필수. 되돌릴 수 없는 노드를 지나면 confirmIrreversible: true.',
       inputSchema: recoverIssueWorkflowInput,
       async handler(args) {
         const { issueKey, action, toNode, comment, expectedRevision, confirmIrreversible } = recoverIssueWorkflowInput.parse(args);

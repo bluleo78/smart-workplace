@@ -22,7 +22,7 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   // WP-1988: 시작은 두 번째 호출이 ALREADY_ACTIVE 라 멱등 아님, 이동은 idempotencyKey 로 서버가 같은 응답을 돌려줘 멱등.
   start_issue_workflow: ['write', false, false, false],
   move_issue_workflow: ['write', false, true, false],
-  recover_issue_workflow: ['write', false, false, false], // WP-2246
+  recover_issue_workflow: ['write', true, false, false], // WP-2246 · WP-2408: 진행 중 실행 취소로 destructive
   // WP-2242: 담당 바꾸기는 성공하면 revision 이 올라 같은 요청의 재시도가 409/422 라 멱등 아님, 이동처럼 값을 지우지 않아 비파괴. 내 차례 조회는 읽기.
   reassign_issue_workflow: ['write', false, false, false],
   list_my_workflow_turns: ['read', R, R, R],

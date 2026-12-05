@@ -686,3 +686,29 @@ describe('실행 상세 — 담당 바꾸기', () => {
     expect(await screen.findByText('담당 변경 옛담당 → 담당 없음 (김) · 이슈 담당에서 뺌')).toBeInTheDocument()
   })
 })
+
+// 실행 취소(WP-2408) — 관리자의 ⋯ 「실행 메뉴」 항목과 확인 창. 멈춘 실행에는 항목이 없다(「조치 고르기」가 맡는다).
+describe('실행 상세 — 실행 취소', () => {
+  it('manager_running_menuCancelSendsCancelWithRevision', async () => {
+    const { user, posts } = setup(detail('RUNNING'), { canManage: true })
+    await user.click(await screen.findByRole('button', { name: '실행 메뉴' }))
+    await user.click(await screen.findByRole('menuitem', { name: '실행 취소' }))
+    expect(await screen.findByText('실행을 취소할까요?')).toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText('취소 사유(선택)'), '중단')
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '실행 취소' }))
+    await waitFor(() => expect(posts).toEqual([{ url: 'recover', body: { action: 'CANCEL', expectedRevision: 3, comment: '중단' } }]))
+  })
+
+  it('nonManager_running_noMenu', async () => {
+    setup(detail('RUNNING'))
+    await screen.findByText(/실행 #7/)
+    expect(screen.queryByRole('button', { name: '실행 메뉴' })).not.toBeInTheDocument()
+  })
+
+  it('suspended_menuHasNoCancelItem', async () => {
+    const { user } = setup(detail('SUSPENDED', { status: 'BLOCKED', error: 'x' }), { canManage: true })
+    await user.click(await screen.findByRole('button', { name: '실행 메뉴' }))
+    expect(await screen.findByRole('menuitem', { name: '조치 고르기' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: '실행 취소' })).not.toBeInTheDocument()
+  })
+})

@@ -844,28 +844,28 @@ public class WorkflowAgentWorkBridge {
   }
 
   /**
-   * 조치 CANCEL 로 끝난 노드의 AI 작업을 CANCELED 로 닫는다(설계 §5-5). 이슈 닫힘과 달리 곁에서 agent_work 를 닫아 줄 경로가 없어 여기서
-   * 닫는다. 이미 끝난 행(FAILED 등)은 그대로 둔다. 취소는 아무도 깨우지 않는다.
+   * 조치 CANCEL 로 끝난 실행의 AI 작업을 거둔다(설계 §5-5). 진행 중 실행 취소(WP-2408)는 AI 가 아직 일하는 중일 수 있어, 그 실행을 거친 모든
+   * AI (질문하고 사람 단계를 기다리는 AI 포함)의 도는 서버 실행을 끝난 것으로 표시한다 — 그 실행의 늦은 끝(실패 포함)은 {@link
+   * com.workplace.issue.service.ServerAgentRunService} 가 버려, 취소 뒤 다시 시작한 실행의 노드를 멈추거나 미룬 실패로 남지
+   * 않는다. 지금 노드 담당 AI 의 진행 행은 {@link #handOffNodeAgents} 로 미룬 실패를 비우고 CANCELED 로 닫는다 — 지금 방문을 찾지 못한
+   * 실행은 마지막 방문의 담당으로 본다. 질문 대기(INPUT_REQUIRED) 행은 실행 종료 이벤트({@link #onRunEnded})가 닫는다. 이슈 닫힘과 달리
+   * 곁에서 agent_work 를 닫아 줄 경로가 없어 여기서 닫는다. 취소는 아무도 깨우지 않는다.
    *
-   * @param nodeAssigneeIds 지금 방문의 담당 — 그중 AI 만 본다
+   * @param nodeAssigneeIds 지금 방문의 담당(그중 AI 만 본다) — 지금 방문을 찾지 못했으면 null
    */
-  void cancelNodeAgents(long issueId, List<Long> nodeAssigneeIds) {
-    markAgents(issueId, nodeAssigneeIds, AgentWorkState.CANCELED);
-  }
-
-  /**
-   * 담당 바꾸기(WP-2242)로 노드 담당에서 빠진 AI 의 작업을 거둔다 — 미룬 실패를 비우고 진행 중 작업을 CANCELED 로 닫는다(이동으로 떠난 것과 달리 일을
-   * 끝낸 것이 아니라 넘겨준 것이라 COMPLETED 가 아니다). 새 담당의 작업·깨우기는 부르는 쪽이 노드 진입 이벤트({@link
-   * WorkflowRunWriter#nodeEntered})로 연다.
-   *
-   * @param removedIds 이번 변경으로 노드 담당에서 빠진 사람 — 그중 AI 만 본다
-   */
-  void cancelReassignedAgents(long issueId, List<Long> removedIds) {
-    if (removedIds == null || removedIds.isEmpty()) {
-      return;
+  void cancelRunAgents(long issueId, long runId, List<Long> nodeAssigneeIds) {
+    List<NodeRunRow> visits = runRepository.findNodeRuns(runId);
+    Set<Long> visitors = new LinkedHashSet<>();
+    for (NodeRunRow visit : visits) {
+      visitors.addAll(visit.assigneeIds());
     }
-    serverRunRepository.discardPendingFailures(issueId, removedIds);
-    markAgents(issueId, removedIds, AgentWorkState.CANCELED);
+    // 사람의 실행 행은 없으므로 방문 담당 전부를 그대로 넘긴다.
+    serverRunRepository.finishLiveRuns(issueId, visitors);
+    List<Long> current =
+        nodeAssigneeIds != null
+            ? nodeAssigneeIds
+            : visits.isEmpty() ? List.of() : visits.getLast().assigneeIds();
+    handOffNodeAgents(issueId, current);
   }
 
   /** 담당 중 AI 의 진행 중 작업을 모두 지정 상태로 바꾼다(노드 떠남·조치 취소가 같이 쓴다). 담당이 없으면 아무것도 하지 않는다. */

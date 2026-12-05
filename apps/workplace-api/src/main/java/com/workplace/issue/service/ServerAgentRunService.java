@@ -93,7 +93,11 @@ public class ServerAgentRunService {
     boolean finished = ServerAgentRunReport.FINISHED.equals(report.phase());
     // 끝남은 이른 return(담당 아님·반복이 맡음) 전에 표시한다 — 도는 행으로 남거나 늦은 STARTED 가 되살리지 않게.
     if (runId != null && finished) {
+      // 이미 끝난 실행(같은 끝 보고의 반복, 또는 진행 중 실행 취소가 먼저 끝낸 실행 — WP-2408)의 늦은 끝은 버린다 — 취소된 실행의 실패가
+      // 미룬 실패로 남거나 다시 시작한 실행의 노드를 멈추지 않게.
+      boolean alreadyFinished = serverRunRepository.isFinished(issueId, agentId, runId);
       serverRunRepository.markFinished(issueId, agentId, runId, RUN_STALE_AFTER);
+      if (alreadyFinished) return;
     }
     if (!agentWorkService.isLiveFor(issue, agentId)) return;
     // 그 AI 의 반복이 이 이슈에 있으면 반복이 기록을 맡는다 — 코멘트 실행이 「다음 회차 대기」를 덮지 않게. 지운 반복(묘비)은 맡지 않는다.
