@@ -123,6 +123,25 @@ describe('useScrollAnchor', () => {
     expect(writes[0]).toBeCloseTo(1234 - 60, 5)
   })
 
+  it('resetKey 가 바뀐 커밋은 옛 앵커 행으로 보정하지 않는다 — 필터·묶음이 바뀌어 맨 위로 가는 때', () => {
+    const { el, writes } = makeScrollEl(0)
+    const keys = keysOf(100)
+    const { rerender } = renderHook((p) => useScrollAnchor(el, true, p.keys, p.offsets, 32, p.reset), {
+      initialProps: { keys, offsets: offsetsOf(100), reset: 'a' },
+    })
+    scrollTo(el, 1234)
+    writes.length = 0
+    // 같은 키가 새 목록 앞쪽에 30개 끼었지만 resetKey 도 바뀌었다 — 옛 앵커(k30)를 찾아 스크롤하지 않는다.
+    const afterReset = [...keysOf(30, 'x'), ...keys]
+    rerender({ keys: afterReset, offsets: offsetsOf(130), reset: 'b' })
+    expect(writes).toEqual([])
+    // 그 뒤 같은 resetKey 에서는 새로 기록한 앵커로 다시 보정한다 — 새 목록(x0..x29,k0..)의 1234 위치(x30 = k0 이 아닌 새 목록의 항목)에서 앞에 10개가 끼면 10 × 40px 만큼 늘린다.
+    scrollTo(el, 1234)
+    writes.length = 0
+    rerender({ keys: [...keysOf(10, 'w'), ...afterReset], offsets: offsetsOf(140), reset: 'b' })
+    expect(writes).toEqual([1234 + 10 * 40])
+  })
+
   it('영역 높이가 0(숨김)이면 보정하지 않는다', () => {
     const { el, writes } = makeScrollEl(0, 0)
     const keys = keysOf(100)

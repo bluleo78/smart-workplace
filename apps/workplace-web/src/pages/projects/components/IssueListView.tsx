@@ -195,12 +195,28 @@ export function IssueListView({
   // 이 경우엔 LoadMoreFooter 의 observer 를 달지 않는다(sentinel 은 그대로 마운트, 펼치면 정상 재개).
   const allGroupsCollapsed = groups != null && groups.length > 0 && groups.every((g) => collapsed.has(g.key));
 
+  // 목록 조건(필터·그룹 직렬화) — 선택 초기화와 스크롤 맨 위로의 기준.
+  // 프로젝트 묶음(모든 이슈 전용)은 주소 group 값이 아니라 직렬화에 구분자만 더한다.
+  // 모든 이슈의 프로젝트 칩은 filters 밖(scope)이라 따로 붙인다 — 프로젝트를 바꿔도 맨 위로·선택 초기화가 되게.
+  const listKey = [
+    filtersToParams(filters, 'list', groupBy === 'project' ? null : groupBy).toString(),
+    groupBy === 'project' && 'project',
+    isAll && allProjectKeys.length > 0 && `p=${allProjectKeys.join(',')}`,
+  ]
+    .filter(Boolean)
+    .join('|');
+  // 새 조건의 결과가 실제로 들어오면 스크롤을 맨 위로(WP-1049) — 자리채움 동안 스크롤 컨테이너가 남아 옛 위치에 새 목록이 보이지 않게.
+  // 반환값(맨 위로 올린 기준 키)은 스크롤 앵커가 「맨 위로 가는 커밋」을 알아보는 신호다 — 이 호출을 useScrollAnchor 앞에 둬 맨 위로 올리는 효과가 먼저 돈다(WP-2241 리뷰 후속).
+  const scrolledTopKey = useScrollTopWhenSettled(scrollEl, listKey, refreshing);
+
   // ── 창 렌더링(WP-2241) — 데스크톱에서 항목(그룹 머리 + 행)이 ROW_WINDOW_THRESHOLD 를 넘으면 보이는 행만 그린다.
   // 300건 전체선택처럼 모든 행이 한꺼번에 다시 그려지는 INP 를 줄이려는 것이다. 훅이라 조기 반환 전에 둔다.
   // 행·그룹 머리·표 머리 높이 — 기본값(37·33·32px)으로 시작해 첫 행·머리를 실제로 재서 바꾼다(아래 레이아웃 effect).
   const [rowH, setRowH] = useState(DEFAULT_ROW_H);
   const [groupHeadH, setGroupHeadH] = useState(DEFAULT_GROUP_HEAD_H);
   const [theadH, setTheadH] = useState(DEFAULT_THEAD_H);
+  // 행·머리 높이를 실제로 재 봤는지 — 재기 전(기본 높이)의 좌표로 스크롤 앵커를 기록하면 잰 뒤 한 행쯤 튀므로, 잰 뒤부터 기록한다.
+  const [heightsMeasured, setHeightsMeasured] = useState(false);
   const entries = useMemo(() => buildListEntries(items, groups, collapsed), [items, groups, collapsed]);
   // useRowWindow 는 offsets 참조가 바뀌면 리스너를 다시 달므로 useMemo 로 안정화한다(entries·높이가 바뀔 때만 새로 만든다).
   const offsets = useMemo(() => prefixOffsets(entryHeights(entries, rowH, groupHeadH)), [entries, rowH, groupHeadH]);
@@ -209,23 +225,46 @@ export function IssueListView({
   // 이미 본 그룹에 끼어듦, 그룹 접힘, 행·머리 높이 측정값 변경) 화면 맨 위 첫 항목이 같은 자리에 오도록 scrollTop 을 직접 맞춘다.
   // 반드시 useRowWindow 앞에 둔다 — 같은 커밋의 레이아웃 effect 는 선언 순서대로 돌아, 범위 계산이 보정된 scrollTop 을 읽는다.
   const entryKeys = useMemo(() => entries.map(entryKey), [entries]);
-  useScrollAnchor(scrollEl, windowEnabled, entryKeys, offsets, theadH);
+  useScrollAnchor(scrollEl, windowEnabled && heightsMeasured, entryKeys, offsets, theadH, scrolledTopKey);
   const range = useRowWindow(scrollEl, offsets, windowEnabled, theadH);
   // 창을 쓰기 시작하거나 열·그룹 기준이 바뀌면 첫 행·그룹 머리·표 머리의 실제 높이를 잰다.
   // 레이아웃이 없는 환경(jsdom)은 0 을 돌려주므로 0 이면 기본값을 유지한다. 같은 값이면 setState 가 바로 끝난다.
   useLayoutEffect(() => {
-    if (!windowEnabled || !scrollEl) return;
+    if (!windowEnabled || !scrollEl) {
+      /* eslint-disable-next-line react-hooks/set-state-in-effect -- 창이 꺼지면 잰 기록을 비워, 다시 켜질 때 재고 나서 앵커를 기록하게 한다. */
+      setHeightsMeasured(false);
+      return;
+    }
     const heightOf = (selector: string) => scrollEl.querySelector(selector)?.getBoundingClientRect().height ?? 0;
-    // 첫 행은 border-collapse 로 위 테두리 절반이 thead·머리 행과 겹쳐 0.5px 낮게 잰다 — 그 값을 쓰면 300행에서 스크롤 길이가 약 140px 짧아진다.
-    // 그래서 행 바로 뒤의 행(연속한 두 번째 행)을 재고, 없으면(행이 하나뿐) 첫 행으로 대신한다.
-    const row = heightOf('tr[data-testid^="issue-row-"] + tr[data-testid^="issue-row-"]') || heightOf('tr[data-testid^="issue-row-"]');
-    const head = heightOf('tr[data-group-head]');
-    const thead = heightOf('thead');
-    /* eslint-disable react-hooks/set-state-in-effect -- 높이는 그린 뒤 DOM 을 재야만 알 수 있어 렌더 중으로 옮길 수 없다(같은 값이면 리렌더 없음). */
-    if (row > 0) setRowH(row);
-    if (head > 0) setGroupHeadH(head);
-    if (thead > 0) setTheadH(thead);
-    /* eslint-enable react-hooks/set-state-in-effect */
+    const measure = () => {
+      // 첫 행(맨 위 행·그룹 머리 바로 아래 행)은 border-collapse 로 위 테두리 절반이 thead·머리 행과 겹쳐 높이가 0.5px 달라 쓰지 않는다 — 300행에서 스크롤 길이가 약 140px 어긋난다.
+      // 그래서 이어진 세 행에서 두 번째~세 번째 행의 top-to-top 거리(행 한 칸이 실제로 차지하는 높이)로 재고, 세 행이 이어지지 않으면 첫 행 높이로 대신한다.
+      const third = scrollEl.querySelector('tr[data-testid^="issue-row-"] + tr[data-testid^="issue-row-"] + tr[data-testid^="issue-row-"]');
+      const second = third?.previousElementSibling;
+      const pitch = second && third ? third.getBoundingClientRect().top - second.getBoundingClientRect().top : 0;
+      const row = pitch > 0 ? pitch : heightOf('tr[data-testid^="issue-row-"]');
+      const head = heightOf('tr[data-group-head]');
+      const thead = heightOf('thead');
+      // 잰 값을 상태로 옮긴다 — 같은 값이면 setState 가 바로 끝나므로 폭 변화로 다시 재도 화면 전체를 다시 그리지 않는다.
+      if (row > 0) setRowH(row);
+      if (head > 0) setGroupHeadH(head);
+      if (thead > 0) setTheadH(thead);
+      setHeightsMeasured(true);
+    };
+    measure();
+    // 표 영역의 폭이 바뀌면(창 크기·에픽 패널 열기) 제목 칸 칩이 생기고 사라져 행 높이가 달라질 수 있어 다시 잰다.
+    // 높이만 바뀌는 크기 변화(창 세로·스크롤 길이)에는 다시 재지 않도록 폭을 비교하고, 상태가 아닌 지역 변수에 둬 화면 전체를 다시 그리지 않는다.
+    // 관찰을 시작할 때의 첫 호출은 폭이 같아 건너뛴다.
+    if (typeof ResizeObserver === 'undefined') return;
+    let lastWidth = Math.round(scrollEl.getBoundingClientRect().width);
+    const observer = new ResizeObserver(() => {
+      const width = Math.round(scrollEl.getBoundingClientRect().width);
+      if (width === lastWidth) return;
+      lastWidth = width;
+      measure();
+    });
+    observer.observe(scrollEl);
+    return () => observer.disconnect();
     // columnDefs.defs — 열 정의(커스텀 필드 열 등)가 늦게 로드돼 열이 바뀌면 행 높이도 달라질 수 있어 다시 잰다(위 앵커 보정이 점프를 막는다).
   }, [windowEnabled, scrollEl, columns, groupBy, columnDefs.defs]);
   // 초점을 가진 행의 번호·그룹 머리의 키 — 그 항목이 창 밖으로 나가 DOM 에서 사라지면 키보드 초점이 body 로 떨어지므로 늘 그린다.
@@ -251,19 +290,6 @@ export function IssueListView({
     setFocusedNumber(null);
     setFocusedHeadKey(null);
   }, []);
-
-  // 목록 조건(필터·그룹 직렬화) — 선택 초기화와 스크롤 맨 위로의 기준.
-  // 프로젝트 묶음(모든 이슈 전용)은 주소 group 값이 아니라 직렬화에 구분자만 더한다.
-  // 모든 이슈의 프로젝트 칩은 filters 밖(scope)이라 따로 붙인다 — 프로젝트를 바꿔도 맨 위로·선택 초기화가 되게.
-  const listKey = [
-    filtersToParams(filters, 'list', groupBy === 'project' ? null : groupBy).toString(),
-    groupBy === 'project' && 'project',
-    isAll && allProjectKeys.length > 0 && `p=${allProjectKeys.join(',')}`,
-  ]
-    .filter(Boolean)
-    .join('|');
-  // 새 조건의 결과가 실제로 들어오면 스크롤을 맨 위로(WP-1049) — 자리채움 동안 스크롤 컨테이너가 남아 옛 위치에 새 목록이 보이지 않게.
-  useScrollTopWhenSettled(scrollEl, listKey, refreshing);
 
   // #606: 다중 선택 상태 — 이슈 number 집합. 필터/그룹 기준(직렬화 값)이 바뀌면 초기화.
   const {
@@ -384,6 +410,10 @@ export function IssueListView({
     const pinned = pinnedEntryIndices(entries, { rowNumber: focusedNumber, headKey: focusedHeadKey, menuNumber: rowActions.menuIssueNumber, dragNumber });
     segments = windowedSegments(entries.length, range, pinned);
   }
+  // 창 렌더링 중 표 안 순번(aria-rowindex)·전체 행 수(aria-rowcount) — 그리지 않은 행이 있어도 화면 읽기 도구가 300행 표를 20~30행으로 안내하지 않게 한다(WP-2241 리뷰 후속).
+  // 머리 행(thead)이 1번이고 항목은 그 뒤부터다(창은 데스크톱에서만 켜지므로 머리 행이 늘 있다). 창을 쓰지 않을 때는 붙이지 않는다(전부 그리면 브라우저가 알아서 센다).
+  // 아직 못 받은 쪽이 있으면(hasMore) 전체 행 수를 모르므로 ARIA 의 「모름」 값 -1 로 둔다.
+  const ariaRowIndexOf = (entryIndex: number): number | undefined => (segments ? entryIndex + 2 : undefined);
   // 그룹별 시작 항목 인덱스 — 그룹마다 [머리, (접히지 않았으면) 행들] 이 이어지므로 앞 그룹 길이를 누적한다.
   const groupStarts: number[] = [];
   if (groups) {
@@ -439,6 +469,7 @@ export function IssueListView({
             className="w-full table-fixed text-sm"
             style={isMobile || minWidthRem == null ? undefined : { minWidth: `${minWidthRem}rem` }}
             role="table"
+            aria-rowcount={segments ? (hasMore ? -1 : entries.length + 1) : undefined}
             // 창 렌더링 중 초점이 있는 행·그룹 머리를 기억해 창 밖으로 나가도 DOM 에 남긴다(위 pinned). 둘 밖(표 머리 등)으로 가면 비운다.
             onFocusCapture={windowEnabled ? (e) => trackFocusedEntry(e.target) : undefined}
             onBlurCapture={windowEnabled ? releaseFocusPin : undefined}
@@ -447,7 +478,7 @@ export function IssueListView({
               <thead className="sticky top-0 z-10 bg-background shadow-[inset_0_-1px_0_var(--color-border)]">
                 {/* 이 행의 w-* 가 열 폭이다(table-fixed) — 폭을 주지 않은 제목 칸이 남은 폭을 가져간다. */}
                 {/* 열 머리 모양은 공용 LIST_HEAD_CELL_CLASS — 사이클 구간 목록 헤더·내 작업과 같다(WP-919). */}
-                <tr>
+                <tr aria-rowindex={segments ? 1 : undefined}>
                   <th className={cn(LIST_HEAD_CELL_CLASS, 'w-9')}>
                     {!isAll && (
                       <SelectAllCheckbox
@@ -488,7 +519,7 @@ export function IssueListView({
                       // 머리 항목
                       if (part.index === start) {
                         return (
-                          <tr key={`head-${g.key}`} className="bg-muted/40 border-b" data-group-head={g.key}>
+                          <tr key={`head-${g.key}`} className="bg-muted/40 border-b" data-group-head={g.key} aria-rowindex={ariaRowIndexOf(start)}>
                             <td
                               colSpan={listColSpan}
                               className="px-1 py-0"
@@ -539,6 +570,7 @@ export function IssueListView({
                           selectionMode={isMobile && selected.size > 0}
                           hideEpic={hideEpic}
                           columns={columnDefs}
+                          ariaRowIndex={ariaRowIndexOf(part.index)}
                         />
                       );
                     })}
@@ -563,6 +595,7 @@ export function IssueListView({
                       selectionMode={isMobile && selected.size > 0}
                       hideEpic={hideEpic}
                       columns={columnDefs}
+                      ariaRowIndex={ariaRowIndexOf(part.index)}
                     />
                   );
                 })}

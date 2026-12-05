@@ -225,4 +225,90 @@ describe('창 렌더링', () => {
       expect(scrollTop).toBe(4800)
     })
   })
+  describe('화면 읽기 도구 안내(aria-rowcount·aria-rowindex)', () => {
+    test('창을 쓰면 표 전체 행 수와 각 행의 순번을 붙인다 — 머리 행이 1번', async () => {
+      await openList(250)
+      await waitFor(() => expect(rowCount()).toBeLessThan(250))
+      // 머리 행 1 + 항목 250.
+      expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '251')
+      expect(document.querySelector('thead tr')).toHaveAttribute('aria-rowindex', '1')
+      expect(screen.getByTestId('issue-row-1')).toHaveAttribute('aria-rowindex', '2')
+      scrollToBottom()
+      await waitFor(() => expect(isRow(250)).toBe(true))
+      expect(screen.getByTestId('issue-row-250')).toHaveAttribute('aria-rowindex', '251')
+    })
+
+    test('묶음 보기에서는 그룹 머리도 순번을 가진다', async () => {
+      await openList(250, '?group=priority')
+      await waitFor(() => expect(rowCount()).toBeLessThan(250))
+      // 머리 행 1 + (그룹 머리 2 + 행 250).
+      expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '253')
+      expect(document.querySelector('tr[data-group-head="HIGH"]')).toHaveAttribute('aria-rowindex', '2')
+      expect(screen.getByTestId('issue-row-1')).toHaveAttribute('aria-rowindex', '3')
+    })
+
+    test('창을 쓰지 않는 작은 목록(80건)에는 붙이지 않는다', async () => {
+      await openList(80)
+      expect(screen.getByRole('table')).not.toHaveAttribute('aria-rowcount')
+      expect(screen.getByTestId('issue-row-1')).not.toHaveAttribute('aria-rowindex')
+    })
+  })
+
+  describe('행 높이 측정 — 두 번째~세 번째 행의 top-to-top, 폭이 바뀌면 다시 잰다', () => {
+    const origRect = Element.prototype.getBoundingClientRect
+    let pitch = 40.5
+    let width = 900
+    const observers: Array<(entries: unknown[]) => void> = []
+
+    beforeEach(() => {
+      pitch = 40.5
+      width = 900
+      observers.length = 0
+      // 첫 행은 border-collapse 로 0.5px 짧은 pitch-0.5 이고 두 번째 행부터 pitch 다 — 행 n(≥2)의 윗면 = (n-1)*pitch-0.5. 스크롤 영역의 폭은 width.
+      Element.prototype.getBoundingClientRect = function (this: Element) {
+        const id = this.getAttribute('data-testid') ?? ''
+        const m = /^issue-row-(\d+)$/.exec(id)
+        if (m) {
+          const n = Number(m[1])
+          return { top: n === 1 ? 0 : (n - 1) * pitch - 0.5, height: n === 1 ? pitch - 0.5 : pitch, width: 0 } as DOMRect
+        }
+        if (id === 'issue-list-scroll') return { top: 0, height: VIEWPORT, width } as DOMRect
+        return origRect.call(this)
+      }
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(cb: (entries: unknown[]) => void) {
+            observers.push(cb)
+          }
+          observe() {}
+          disconnect() {}
+        },
+      )
+    })
+    afterEach(() => {
+      Element.prototype.getBoundingClientRect = origRect
+      vi.unstubAllGlobals()
+    })
+
+    /** 맨 아래 생략 구간(spacer)의 높이 = (전체 - 그린 끝) × 행 높이 — 잰 행 높이의 정수배다. */
+    const bottomSpacerHeight = () => {
+      const spacers = document.querySelectorAll<HTMLElement>('tr[aria-hidden="true"]')
+      return parseFloat(spacers[spacers.length - 1].style.height)
+    }
+    const isMultipleOf = (h: number, unit: number) => h > 0 && Math.abs(h / unit - Math.round(h / unit)) < 1e-6
+
+    test('행 높이로 top-to-top(40.5)을 쓰고, 폭이 바뀐 뒤 다시 재면 새 값(45)을 쓴다', async () => {
+      await openList(250)
+      await waitFor(() => expect(isMultipleOf(bottomSpacerHeight(), 40.5)).toBe(true))
+      // 첫 행 높이(40)로 재면 40 의 배수가 된다 — 40.5 의 배수여야 두 번째~세 번째 행의 top-to-top 이다.
+      expect(isMultipleOf(bottomSpacerHeight(), 40)).toBe(false)
+      // 에픽 패널을 열어 폭이 줄고 칩이 생겨 행 높이가 45 로 달라졌다.
+      pitch = 45
+      width = 700
+      // 다른 구독자(Radix 등)가 entries 를 순회하므로 빈 배열을 넘긴다.
+      act(() => observers.forEach((cb) => cb([])))
+      await waitFor(() => expect(isMultipleOf(bottomSpacerHeight(), 45)).toBe(true))
+    })
+  })
 })

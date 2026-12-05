@@ -4,10 +4,12 @@
 // 흐린 동안 올리면 이전 목록이 한 번 튀므로, 기준 키는 자리채움이 끝난 때에만 바뀐다(렌더 중 조건부 setState — 효과 왕복 없음).
 import { useLayoutEffect, useState } from 'react'
 
-export function useScrollTopWhenSettled(el: HTMLElement | null, key: string, refreshing: boolean) {
+/** 반환값 = 마지막으로 맨 위로 올린 기준 키(settled) — 같은 커밋의 다른 효과(스크롤 앵커)가 「위로 간 커밋」을 알아보는 신호로 쓴다. */
+export function useScrollTopWhenSettled(el: HTMLElement | null, key: string, refreshing: boolean): string {
   const [settled, setSettled] = useState(key)
   if (!refreshing && settled !== key) setSettled(key)
   useLayoutEffect(() => {
     el?.scrollTo({ top: 0 })
   }, [settled, el])
+  return settled
 }
