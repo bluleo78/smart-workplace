@@ -329,22 +329,39 @@ export function promptKind(text) {
 // sep 으로 백그라운드 &(감싸지 않음)와 앞쪽 `cd x &&`(감싸기 밖에 둠)를 가린다.
 // 같은 훑기에서 따옴표 밖 << (heredoc·here-string <<<)도 찾아 heredoc 로 함께 준다 — heredoc 본문은 줄바꿈으로 조각나
 // 「명령」처럼 보이므로(`cat > run.sh <<EOF` 의 본문 pnpm test) 아예 감싸지 않으려고 쓴다. 명령을 한 번만 훑으려고 합쳤다.
+// 따옴표 밖 # 는 낱말 머리(맨 앞·공백·;&|() 바로 뒤)일 때만 주석이고 줄 끝까지 버린다 —
+// `pnpm test # unit & e2e` 의 & 를 백그라운드로 오판하지 않게. $# ·${#x} 처럼 낱말 가운데의 # 는 주석이 아니다.
+// $( … )·$(( … ))·백틱 안은 통째로 한 덩어리로 넘긴다 — 안의 ; | & << 는 바깥 구분자·heredoc 이 아니다(`n=$((1<<2)); pnpm test`).
 function scanSegments(command) {
   const segs = [];
   let heredoc = false;
   let cur = '';
   let q = '';
   const s = String(command ?? '');
+  // 지금 글자가 낱말 머리인가 — 맨 앞·공백·진짜 연산자(; & | ( ) < >) 바로 뒤일 때만 참.
+  // 치환이 끝난 ) 바로 뒤(`$((1))#`)나 따옴표 뒤는 낱말 가운데라 # 가 주석이 아니다.
+  let atWord = true;
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
     if (q) {
+      atWord = false;
+      // 큰따옴표 안의 $( … )·백틱도 안쪽 따옴표가 바깥 따옴표를 닫지 않게 통째로 건너뛴다.
+      const e = q === '"' ? substEnd(s, i) : -1;
+      if (e >= 0) { cur += s.slice(i, e + 1); i = e; continue; }
       cur += ch;
       if (ch === '\\' && q === '"' && i + 1 < s.length) cur += s[++i];
       else if (ch === q) q = '';
       continue;
     }
-    if (ch === '\\' && i + 1 < s.length) { cur += ch + s[++i]; continue; }
-    if (ch === "'" || ch === '"') { q = ch; cur += ch; continue; }
+    if (ch === '\\' && i + 1 < s.length) { cur += ch + s[++i]; atWord = false; continue; }
+    if (ch === "'" || ch === '"') { q = ch; cur += ch; atWord = false; continue; }
+    const e = substEnd(s, i);
+    if (e >= 0) { cur += s.slice(i, e + 1); i = e; atWord = false; continue; }
+    if (ch === '#' && atWord) {
+      // 줄바꿈은 남겨 다음 반복에서 구분자로 본다.
+      while (i + 1 < s.length && s[i + 1] !== '\n') i++;
+      continue;
+    }
     if (ch === '<' && s[i + 1] === '<') heredoc = true;
     const isSep = ch === ';' || ch === '|' || ch === '\n'
       || (ch === '&' && s[i - 1] !== '>' && s[i - 1] !== '<' && s[i + 1] !== '>');
@@ -355,12 +372,83 @@ function scanSegments(command) {
       else if (ch === '|' && s[i + 1] === '&') { sep = '|&'; i++; }
       segs.push({ text: cur, sep, end: i + 1 });
       cur = '';
+      atWord = true;
       continue;
     }
     cur += ch;
+    atWord = /[\s&()<>]/.test(ch);
   }
   segs.push({ text: cur, sep: '', end: s.length });
   return { segs, heredoc };
+}
+
+// s[i] 에서 명령 치환·산술 확장($( … )·$(( … )))이나 백틱이 시작하면 그 닫는 글자의 위치, 아니면 -1.
+// 안쪽 따옴표·백슬래시·중첩 괄호를 센다. 닫히지 않으면 끝까지(s.length - 1)를 한 덩어리로 본다 — 반쯤 열린 글을 구분자로 쪼개지 않게.
+function substEnd(s, i) {
+  if (s[i] === '`') {
+    let j = i + 1;
+    while (j < s.length && s[j] !== '`') j += s[j] === '\\' ? 2 : 1;
+    return Math.min(j, s.length - 1);
+  }
+  if (s[i] !== '$' || s[i + 1] !== '(') return -1;
+  let depth = 0;
+  let q = '';
+  for (let j = i + 1; j < s.length; j++) {
+    const c = s[j];
+    if (q) {
+      if (c === '\\' && q === '"') j++;
+      else if (c === q) q = '';
+      continue;
+    }
+    if (c === '\\') { j++; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if (c === '`') { j = substEnd(s, j); continue; }
+    if (c === '(') depth++;
+    else if (c === ')' && --depth === 0) return j;
+  }
+  return s.length - 1;
+}
+
+// 조각 글을 따옴표를 따라 한 번 훑어 deny 규칙을 가릴 수 있는 두 위험을 함께 준다 — { hides, redirect }.
+// hides: 실제 명령을 도는 치환($( … )·백틱·<( … )·>( … ))이나 따옴표 밖 ANSI-C 따옴표 $'…'·지역화 따옴표 $"…".
+//   작은따옴표 안은 글 그대로라 빼고 보지만, 큰따옴표 안의 ' 는 글자일 뿐이라 따옴표를 열지 않는다(`echo "'$(git push)'"` 의 치환은 실제로 돈다).
+//   $'…' 는 \' 같은 이스케이프로 따옴표 경계를 바꿔 이 판정의 조각 나누기를 어긋나게 하므로 아예 감싸지 않는다.
+//   순수 산술 $(( … )) 는 명령을 돌리지 않아 괜찮다(안에 $( 나 백틱이 있으면 그건 잡는다).
+//   허용 조각(VAR=값·echo·필터·테스트 인자)에 숨은 `x=$(git push)` 가 감싼 명령 속으로 들어가 deny 규칙을 피하지 못하게 쓴다.
+// redirect: 따옴표 밖 출력 리다이렉션(> · >> · &> · >|) — 파일을 쓰는 일은 deny 규칙이 노릴 수 있다.
+//   버리기(>/dev/null)와 fd 복제(2>&1·>&2·>&-)는 파일을 쓰지 않아 빼고 본다.
+//   대상 낱말이 /dev/null 이 아니면 건너뛰지 않고 이어 훑는다 — 대상 낱말 안의 치환(`>x$(git push)`)도 hides 로 잡게.
+function unquotedRisks(text) {
+  const s = String(text);
+  let hides = false;
+  let redirect = false;
+  let q = '';
+  for (let i = 0; i < s.length && !(hides && redirect); i++) {
+    const c = s[i];
+    if (q === "'") { if (c === "'") q = ''; continue; }
+    if (c === '\\') { i++; continue; }
+    if (q === '"' && c === '"') { q = ''; continue; }
+    if (!q && (c === "'" || c === '"')) { q = c; continue; }
+    if (!q && c === '$' && (s[i + 1] === "'" || s[i + 1] === '"')) hides = true;
+    if (c === '`') hides = true;
+    if (!q && (c === '<' || c === '>') && s[i + 1] === '(') hides = true;
+    if (c === '$' && s[i + 1] === '(') {
+      if (s[i + 2] !== '(') hides = true;
+      else i += 2;
+      continue;
+    }
+    if (q || c !== '>') continue;
+    let j = i + 1;
+    if (s[j] === '>' || s[j] === '|') j++;
+    if (s[j] === '&' && /[0-9-]/.test(s[j + 1] ?? '')) { i = j + 1; continue; }
+    if (s[j] === '&') j++;
+    while (s[j] === ' ' || s[j] === '\t') j++;
+    let k = j;
+    while (k < s.length && !/[\s;&|<>]/.test(s[k])) k++;
+    if (s.slice(j, k) === '/dev/null') i = k - 1;
+    else redirect = true;
+  }
+  return { hides, redirect };
 }
 
 // 조각 배열만 필요한 호출자용 — scanSegments 의 segs.
@@ -369,6 +457,8 @@ function splitSegments(command) {
 }
 
 // 한 조각을 따옴표를 존중해 낱말로 나눈다 — 따옴표 안 글은 따옴표를 벗겨 한 낱말로 둔다.
+// 백슬래시+줄바꿈(줄 잇기)은 bash 처럼 둘 다 버린다(따옴표 밖·큰따옴표 안) — 낱말 '\n' 이 남아 `cd x && \<줄바꿈> pnpm test` 를 놓치지 않게.
+// $( … )·백틱은 공백이 있어도 한 낱말 안에 그대로 둔다(`n=$(echo a b)` 가 낱말 셋으로 쪼개지지 않게).
 function splitWords(segment) {
   const words = [];
   let cur = '';
@@ -378,13 +468,20 @@ function splitWords(segment) {
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
     if (q) {
+      // 큰따옴표 안의 $( … )·백틱은 scanSegments 처럼 통째로 둔다 — 안쪽 " 가 바깥 따옴표를 닫지 않게.
+      const e = q === '"' ? substEnd(s, i) : -1;
+      if (e >= 0) { cur += s.slice(i, e + 1); i = e; continue; }
       if (ch === q) q = '';
+      else if (ch === '\\' && q === '"' && s[i + 1] === '\n') i++;
       else if (ch === '\\' && q === '"' && i + 1 < s.length) cur += s[++i];
       else cur += ch;
       continue;
     }
     if (ch === "'" || ch === '"') { q = ch; has = true; continue; }
+    if (ch === '\\' && s[i + 1] === '\n') { i++; continue; }
     if (ch === '\\' && i + 1 < s.length) { cur += s[++i]; has = true; continue; }
+    const e = substEnd(s, i);
+    if (e >= 0) { cur += s.slice(i, e + 1); i = e; has = true; continue; }
     if (/\s/.test(ch)) {
       if (has) { words.push(cur); cur = ''; has = false; }
       continue;
@@ -403,14 +500,22 @@ function baseName(w) {
 // 앞의 VAR=값·env(와 그 VAR=값)·time·셸 키워드(do·then·else·if·while·until·!)·nohup·exec·command·nice·timeout 은 건너뛰고 실제 명령 낱말부터 돌려준다.
 // for/if 몸통(`for f in a; do pnpm test; done`)·조건(`if pnpm test; then`)과 `timeout 600 pnpm test` 처럼 앞에 붙은 낱말 뒤의 테스트도 잡으려는 것.
 // sudo 는 넣지 않는다 — 다른 사용자로 도는 명령은 잠금 파일·환경이 달라 감싸도 뜻이 맞지 않는다.
-const PLAIN_PREFIX = new Set(['env', 'time', 'do', 'then', 'else', 'if', 'while', 'until', '!', 'nohup', 'exec', 'command']);
+const PLAIN_PREFIX = new Set(['time', 'do', 'then', 'else', 'if', 'while', 'until', '!', 'nohup', 'exec', 'command']);
 // timeout 의 옵션 중 값을 따로 받는 것(-s SIG, -k 시간) — 값까지 건너뛴다.
 const TIMEOUT_VALUE_OPTS = new Set(['-s', '--signal', '-k', '--kill-after']);
+// env 의 옵션 중 값을 따로 받는 것(-u VAR, -C 폴더, -P 경로) — 값까지 건너뛴다. -i·-S·--unset=VAR·-- 등은 한 낱말.
+const ENV_VALUE_OPTS = new Set(['-u', '--unset', '-C', '--chdir', '-P']);
 function stripPrefixWords(words) {
   let i = 0;
   while (i < words.length) {
     const w = words[i];
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || PLAIN_PREFIX.has(w)) { i++; continue; }
+    if (w === 'env') {
+      // env [옵션…] [VAR=값…] 명령 — 옵션을 건너뛰고, VAR=값은 위 줄이 다음 반복에서 건너뛴다(`env -u CI pnpm test`).
+      i++;
+      while (i < words.length && words[i].startsWith('-')) i += ENV_VALUE_OPTS.has(words[i]) ? 2 : 1;
+      continue;
+    }
     if (w === 'nice') {
       // nice [-n N | -nN | -N | --adjustment=N] 명령
       i++;
@@ -433,12 +538,16 @@ function stripPrefixWords(words) {
 const PM_VALUE_OPTS = new Set(['--filter', '-F', '-C', '--dir', '--prefix', '--workspace', '-w']);
 // pnpm 의 -w 는 --workspace-root(값 없는 깃발)라 값을 건너뛰면 `pnpm -w test` 의 test 를 놓친다 — pnpm 에서만 -w 를 깃발로 본다.
 const PNPM_FLAG_OPTS = new Set(['-w']);
+// npx·pnpx·bunx 의 -p/--package <패키지> — 값은 설치할 패키지라 실행할 명령이 아니다(`npx -p @playwright/test playwright test`).
+const RUNNER_CMDS = new Set(['npx', 'pnpx', 'bunx']);
+const RUNNER_VALUE_OPTS = new Set(['-p', '--package']);
 
-// 옵션을 건너뛴 첫 위치 인자의 위치(없으면 -1). cmd 가 pnpm 이면 -w 는 값을 받지 않는다.
+// 옵션을 건너뛴 첫 위치 인자의 위치(없으면 -1). cmd 가 pnpm 이면 -w 는 값을 받지 않고, npx 류면 -p 는 값을 받는다.
 function firstPositional(args, cmd = '') {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (PM_VALUE_OPTS.has(a) && !(cmd === 'pnpm' && PNPM_FLAG_OPTS.has(a))) { i++; continue; }
+    if (RUNNER_CMDS.has(cmd) && RUNNER_VALUE_OPTS.has(a)) { i++; continue; }
     if (a.startsWith('-')) continue;
     return i;
   }
@@ -498,8 +607,8 @@ function heavyWords(words) {
   }
   if (cmd === 'gradlew' || cmd === 'gradle') return heavyGradle(rest);
   if (cmd === 'turbo') return heavyTurbo(rest);
-  if (cmd === 'npx' || cmd === 'pnpx' || cmd === 'bunx') {
-    const i = firstPositional(rest);
+  if (RUNNER_CMDS.has(cmd)) {
+    const i = firstPositional(rest, cmd);
     return i >= 0 && heavyWords(rest.slice(i));
   }
   if (cmd === 'pnpm' || cmd === 'npm' || cmd === 'yarn' || cmd === 'bun') {
@@ -509,7 +618,11 @@ function heavyWords(words) {
     const after = rest.slice(i + 1);
     // t 는 test 의 줄임(pnpm t·npm t 등).
     if (isTestScript(p) || p === 't') return true;
-    if (p === 'run') return after.length > 0 && isTestScript(after[0]);
+    // run·run-script 뒤에도 옵션이 올 수 있다(`pnpm run --filter web test`·`pnpm run -r test`) — 옵션을 건너뛴 첫 낱말이 스크립트.
+    if (p === 'run' || p === 'run-script') {
+      const j = firstPositional(after, cmd);
+      return j >= 0 && isTestScript(after[j]);
+    }
     if (p === 'exec' || p === 'dlx') return heavyWords(after);
     // yarn workspace <이름> <명령…> — 이름 뒤를 yarn 명령으로 다시 본다(yarn workspace web test).
     if (cmd === 'yarn' && p === 'workspace') return after.length > 1 && heavyWords(['yarn', ...after.slice(1)]);
@@ -519,12 +632,27 @@ function heavyWords(words) {
   return false;
 }
 
-// 이미 잠근 조각인가 — run-locked.sh·gw-test-lock 이 첫 낱말이거나 bg-job start.
-function alreadyLocked(words) {
-  if (!words.length) return false;
+// 잠금 스크립트 이름과 그것을 돌리는 셸 — 잠근 조각(`run-locked.sh …`·`sh run-locked.sh …`·`… sh -c '<글>'`)을 가를 때 쓴다.
+const LOCKERS = new Set(['run-locked.sh', 'gw-test-lock']);
+const SHELLS = new Set(['sh', 'bash']);
+
+// 이미 잠근 조각이면 잠금이 감싼 안쪽 명령 낱말을, 아니면 null — run-locked.sh·gw-test-lock 이 첫 낱말(또는 `sh run-locked.sh …` 처럼 셸 바로 뒤)인 조각.
+// 조각마다 따진다: 바깥 gw-test-lock 안에서 run-locked.sh·gw-test-lock 을 다시 불러도 멈추지 않는다 —
+// 두 스크립트는 같은 규칙으로 같은 잠금 파일 경로를 만들고, 바깥이 물려준 재진입 표시(TEST_GATE_LOCK_HELD_PATH=그 경로,
+// 옛 표시 TEST_GATE_LOCK_HELD=1)를 보면 다시 잡지 않고 바로 실행한다. 그래서 잠근 조각이 섞여 있어도 나머지 무거운 조각을 함께 감싼다.
+// 안쪽 낱말은 감쌀지 판정(shouldWrapTestCommand)이 다시 본다 — `run-locked.sh git push` 처럼 잠금 속에 숨긴 명령도 deny 규칙에서 가려지기 때문이다.
+function lockedInner(words) {
+  if (!words.length) return null;
   const cmd = baseName(words[0]);
-  if (cmd === 'run-locked.sh' || cmd === 'gw-test-lock') return true;
-  return cmd === 'bg-job' && words[1] === 'start';
+  if (LOCKERS.has(cmd)) return words.slice(1);
+  if (SHELLS.has(cmd) && words.length > 1 && LOCKERS.has(baseName(words[1]))) return words.slice(2);
+  return null;
+}
+
+// bg-job start 조각인가 — 이것이 어디든 있으면 명령 전체를 감싸지 않는다. 감싼 셸 안에서 띄운 백그라운드 게이트는
+// 바깥 잠금의 재진입 표시를 물려받아 잠금을 다시 잡지 않는데, 바깥 잠금은 감싼 셸이 끝나면 풀리므로 잠금 없이 계속 돈다.
+function bgJobStart(words) {
+  return words.length > 1 && baseName(words[0]) === 'bg-job' && words[1] === 'start';
 }
 
 // 저장소 추가 패턴은 이 길이(글자 수) 이하의 조각에만 맞춘다 — 저장소가 넣은 정규식이 긴 글에서 폭주(ReDoS)해 도구 호출을 붙잡지 않게.
@@ -538,6 +666,8 @@ function unwrap(ws) {
 
 // 문자열·RegExp 가 섞인 패턴 목록을 RegExp 로 — 깨진 문자열은 버린다. 훅은 세션마다 한 번 컴파일해 RegExp 로 넘긴다.
 export function compileTestPatterns(patterns) {
+  // 이미 모두 RegExp 인 배열(훅이 세션마다 한 번 컴파일한 것·판정 안에서 넘겨받은 것)은 그대로 돌려준다 — 판정마다 배열을 새로 만들지 않게.
+  if (Array.isArray(patterns) && patterns.every((p) => p instanceof RegExp)) return patterns;
   const regs = [];
   for (const p of patterns ?? []) {
     if (p instanceof RegExp) { regs.push(p); continue; }
@@ -547,26 +677,127 @@ export function compileTestPatterns(patterns) {
   return regs;
 }
 
-// 무거운 테스트 명령이면 true. 이미 잠근 명령(어느 조각이든)은 false — 두 번 감싸지 않는다.
-// 따옴표 밖 백그라운드 & 가 어디든 하나라도 있으면 false — `pnpm test | tee log &`·`{ pnpm test; } &` 처럼 파이프·그룹째 백그라운드로 보내면
+// 명령을 조각으로 훑어 판정 재료를 만든다 — 감쌀 수 없는 명령(heredoc·백그라운드 &·bg-job start)이면 null.
+// 따옴표 밖 백그라운드 & 가 어디든 하나라도 있으면 null — `pnpm test | tee log &`·`{ pnpm test; } &` 처럼 파이프·그룹째 백그라운드로 보내면
 // 감싼 셸이 곧바로 끝나 잠금이 바로 풀린다. 어느 조각이 백그라운드인지 가리기보다 통째로 넘기는 편이 안전하다(리다이렉션 &>·>&·2>&1 과 |& 는 백그라운드가 아니다).
-// 따옴표 밖 << (heredoc·here-string)가 있으면 false — heredoc 본문 줄이 명령 조각으로 잘못 읽혀(`cat > run.sh <<EOF` 본문의 pnpm test) 엉뚱한 명령을 감싼다.
+// 따옴표 밖 << (heredoc·here-string)가 있으면 null — heredoc 본문 줄이 명령 조각으로 잘못 읽혀(`cat > run.sh <<EOF` 본문의 pnpm test) 엉뚱한 명령을 감싼다.
+// 조각마다 { text, sep(뒤 구분자), prev(앞 구분자), full(괄호만 뗀 낱말), words(접두어 뗀 낱말), cmd(명령 이름), inner(잠금 속 낱말 — 잠근 조각이 아니면 null), heavy } 를 준다. 빈 조각도 남긴다.
 // extraPatterns 는 저장소가 더하는 정규식(문자열 또는 RegExp) — 조각의 낱말을 공백으로 이은 글에 맞춘다(EXTRA_PATTERN_MAX_LEN 이하 조각만).
-export function heavyTestCommand(command, extraPatterns = []) {
+function analyzeTestCommand(command, extraPatterns) {
   // 명령을 한 번만 훑어 heredoc·백그라운드 판정과 낱말 나누기에 같이 쓴다.
   const { segs: raw, heredoc } = scanSegments(command);
-  if (heredoc) return false;
+  if (heredoc) return null;
   // 빈 조각(`{ pnpm test; } &` 의 `}`)도 구분자는 봐야 하므로 걸러 내기 전의 조각으로 본다.
-  if (raw.some((s) => s.sep === '&')) return false;
-  const segs = raw.map((s) => ({ words: stripPrefixWords(unwrap(splitWords(s.text))) })).filter((s) => s.words.length);
-  if (segs.some((s) => alreadyLocked(s.words))) return false;
+  if (raw.some((s) => s.sep === '&')) return null;
   const regs = compileTestPatterns(extraPatterns);
   const heavy = (words) => {
     if (heavyWords(words)) return true;
     const text = words.join(' ');
     return text.length <= EXTRA_PATTERN_MAX_LEN && regs.some((r) => r.test(text));
   };
-  return segs.some((s) => heavy(s.words));
+  const segs = raw.map((s, k) => {
+    const full = unwrap(splitWords(s.text));
+    const words = stripPrefixWords(full);
+    const inner = lockedInner(words);
+    const cmd = words.length ? baseName(words[0]) : '';
+    return { text: s.text, sep: s.sep, prev: k > 0 ? raw[k - 1].sep : '', full, words, cmd, inner, heavy: inner === null && words.length > 0 && heavy(words) };
+  });
+  if (segs.some((s) => bgJobStart(s.words))) return null;
+  return segs;
+}
+
+// 잠그지 않은 무거운 테스트 조각이 하나라도 든 명령이면 true. 이미 잠근 조각(run-locked.sh·gw-test-lock)은 무겁게 세지 않는다 — 두 번 감싸지 않는다.
+// 감쌀 수 없는 명령(heredoc·백그라운드 &·bg-job start)은 false. 감쌀지 여부는 shouldWrapTestCommand 가 정한다(테스트 아닌 조각까지 따진다).
+export function heavyTestCommand(command, extraPatterns = []) {
+  const segs = analyzeTestCommand(command, extraPatterns);
+  return !!segs && segs.some((s) => s.heavy);
+}
+
+// 무거운 테스트 출력을 파이프로 받아 거르기만 하는 명령 — 감싼 셸 안에 같이 넣어도 deny 규칙이 노릴 만한 일을 하지 않는다.
+// sed·awk 는 넣지 않는다 — 스크립트로 파일을 쓰거나(sed w·awk print >) 명령을 돌릴 수 있다(awk system()). tee 는 로그 남기기가 흔해 둔다.
+const OUTPUT_FILTERS = new Set(['tail', 'head', 'grep', 'rg', 'tee', 'cat', 'wc', 'sort', 'uniq', 'cut', 'tr', 'less', 'more', 'nl']);
+// 어디 있어도 되는 아무 일 없는 명령.
+const NOOP_CMDS = new Set(['true', ':', 'echo']);
+// 제어문의 홀로 선 낱말 — 조각 하나가 이것뿐이면 아무 일도 하지 않는다(while·if·until 머리는 접두어로 떼고 나머지를 본다).
+// do·then·else 는 PLAIN_PREFIX 에도 있어 뒤에 명령이 붙으면(`do pnpm test`) 접두어로 떼이고, 홀로 서면 낱말이 비어 여기서 허용한다. done·fi 는 접두어가 아니라 명령 자리에서 본다.
+const CONTROL_WORDS = new Set(['do', 'done', 'then', 'else', 'fi']);
+
+// 감싼 셸에 같이 넣어도 되는 변수 대입인가 — PATH·GIT_*·LD_*·DYLD_* 는 뒤 명령이 무엇을 돌릴지 바꾸므로 뺀다.
+function safeAssignment(w) {
+  const m = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(w);
+  return !!m && m[1] !== 'PATH' && !/^(GIT_|LD_|DYLD_)/.test(m[1]);
+}
+
+// 안쪽 명령 문자열을 다시 판정할 때의 깊이 상한 — run-locked.sh sh -c '… run-locked.sh sh -c …' 처럼 끝없이 겹친 글에 붙잡히지 않게.
+const WRAP_JUDGE_MAX_DEPTH = 3;
+
+// 파이프로 앞 출력을 받는 구분자.
+const PIPES = new Set(['|', '|&']);
+
+// 이 조각이 앞 무거운 조각(또는 그 뒤에 이은 필터)의 출력을 파이프로 받는 출력 필터인가.
+function pipedFilter(s, ctx) {
+  return ctx.pipeOpen && PIPES.has(s.prev) && OUTPUT_FILTERS.has(s.cmd);
+}
+
+// 조각 하나가 감싼 셸에 같이 들어가도 되는가 — 규칙은 shouldWrapTestCommand 설명.
+// ctx: { regs, depth, atStart(아직 set 말고는 명령이 없었나 — set 은 맨 앞에서만), pipeOpen(앞 조각 출력을 필터가 받아도 되나) }
+function segmentAllowed(s, ctx) {
+  const risk = unquotedRisks(s.text);
+  if (risk.hides) return false;
+  const filter = pipedFilter(s, ctx);
+  // 무거운 조각과 tee 는 리다이렉션(로그 남기기)도 된다.
+  if (s.heavy || (filter && s.cmd === 'tee')) return true;
+  if (s.inner) return lockedInnerOk(s.inner, ctx.regs, ctx.depth);
+  if (risk.redirect) return false;
+  if (filter || NOOP_CMDS.has(s.cmd)) return true;
+  // 낱말이 없는 조각(`}`·빈 조각)이나 VAR=값·홀로 선 do/then/else 만 있는 조각.
+  if (!s.words.length) return s.full.every((w) => safeAssignment(w) || CONTROL_WORDS.has(w));
+  if (s.words.length === 1 && CONTROL_WORDS.has(s.cmd)) return true;
+  // for 변수 in 낱말… (in 이 없으면 위치 인자를 돈다)
+  if (s.cmd === 'for') return s.words.length === 2 || (s.words.length >= 3 && s.words[2] === 'in');
+  if (s.cmd === 'cd') return s.words.length === 2;
+  return ctx.atStart && s.cmd === 'set';
+}
+
+// 조각들이 모두 허용인가.
+function segmentsAllowed(segs, regs, depth) {
+  const ctx = { regs, depth, atStart: true, pipeOpen: false };
+  for (const s of segs) {
+    if (!segmentAllowed(s, ctx)) return false;
+    // 다음 조각의 필터는 무거운 조각 또는 그 뒤에 이은 필터의 출력만 받을 수 있다.
+    ctx.pipeOpen = s.heavy || pipedFilter(s, ctx);
+    // set·cd 는 「맨 앞」을 끝내지 않는다(`cd a && set -o pipefail; pnpm test`).
+    if (s.words.length && s.cmd !== 'set' && s.cmd !== 'cd') ctx.atStart = false;
+  }
+  return true;
+}
+
+// 잠근 조각의 안쪽 명령이 허용(무겁거나 허용 조각뿐)인가 — `sh -c '<글>'`·`bash -c '<글>'` 이면 그 글을, 아니면 낱말을 이은 글을 같은 규칙으로 본다.
+// 낱말을 이으면 따옴표가 사라지지만, 그 때문에 생기는 오판은 감싸지 않는 쪽(안전한 놓침)이다. regs 는 컴파일된 것을 그대로 내려 보낸다.
+function lockedInnerOk(inner, regs, depth) {
+  if (!inner.length || depth >= WRAP_JUDGE_MAX_DEPTH) return false;
+  const text = SHELLS.has(baseName(inner[0])) && inner[1] === '-c' && inner.length >= 3 ? inner[2] : inner.join(' ');
+  const segs = analyzeTestCommand(text, regs);
+  return !!segs && segmentsAllowed(segs, regs, depth + 1);
+}
+
+// 훅이 이 명령을 gw-test-lock 으로 감싸도 되는가.
+// 권한 검사(tool.check)는 감싼 명령(`gw-test-lock bash -c '<원래 명령>'`)을 보므로, 테스트 아닌 조각이 섞인 채 감싸면
+// `pnpm test && git push` 의 git push 가 따옴표 안에 숨어 설정의 deny 규칙(Bash(git push:*) 등)에 걸리지 않는다.
+// 그래서 잠그지 않은 무거운 조각이 있고 모든 조각이 아래 중 하나일 때만 감싼다 — 그 밖의 조각이 하나라도 있으면 감싸지 않는다(잠금 없이 도는 안전한 놓침).
+//   (a) 무거운 테스트 조각(출력 리다이렉션도 된다)
+//   (b) 이미 잠근 조각 — 잠금이 감싼 안쪽 명령도 이 규칙으로 허용될 때만(`run-locked.sh git push` 는 안 된다)
+//   (c) 무거운 조각(또는 그 뒤 필터)의 출력을 | ·|& 로 받는 출력 필터(OUTPUT_FILTERS)
+//   (d) 맨 앞 set 조각(`set -o pipefail;`), true·:·echo, VAR=값뿐인 조각(PATH·GIT_*·LD_*·DYLD_* 제외), 빈 조각(`{ … }` 의 괄호)
+//   (e) 제어문 — for 변수 in 낱말…, 홀로 선 do·done·then·else·fi, 어디서든 cd <낱말 하나>(`(cd x && pnpm test)` 의 괄호는 뗀다)
+// (c)~(e) 의 조각(tee 제외)은 따옴표 밖 출력 리다이렉션(> >> &> >|)이 있으면 안 된다 — >/dev/null·2>&1 같은 fd 복제만 된다(`echo x > ~/.bashrc`).
+// 어느 조각이든 실제 명령 치환($( … )·백틱·<( … ))이나 $'…'·$"…" 가 있으면 감싸지 않는다 — `x=$(git push); pnpm test` 처럼 치환 속 명령도 deny 규칙에서 숨기 때문이다.
+export function shouldWrapTestCommand(command, extraPatterns = []) {
+  const regs = compileTestPatterns(extraPatterns);
+  const segs = analyzeTestCommand(command, regs);
+  // 대부분의 Bash 호출은 테스트가 아니다 — 잠그지 않은 무거운 조각이 없으면 조각별 안전 검사 전에 끝낸다.
+  if (!segs || !segs.some((s) => s.heavy)) return false;
+  return segmentsAllowed(segs, regs, 0);
 }
 
 // 셸 낱말을 작은따옴표로 감싼다 — 안의 ' 는 '\'' 로 끊어 잇는다. 경로·명령 어디에 $·`·" 가 있어도 글 그대로 간다.

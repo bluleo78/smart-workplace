@@ -1751,6 +1751,14 @@ test('감싼 명령은 Bash 시간 제한을 600000 으로 올리고 백그라�
   expect(seen.map((e) => e.timeout)).toEqual([600000, 600000, 700000, undefined, 120000])
   expect(seen[3].command).toMatch(/gw-test-lock' bash -c 'pnpm test'$/)
 })
+// 테스트 아닌 조각이 섞이면 감싸지 않는다 — 감싸면 git push 가 따옴표 안에 숨어 deny 규칙(Bash(git push:*))에 안 걸린다(WP-2415 리뷰 후속).
+test('테스트 아닌 조각이 섞인 명령은 그대로 넘기고 출력 필터만 이은 테스트는 감싼다', async ($, on) => {
+  const { seen } = lockWorld(on)
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test && git push' } as any)
+  await $.tool.call({ tool: 'Bash', command: 'pnpm test 2>&1 | tail -20' } as any)
+  expect(seen[0].command).toBe('pnpm test && git push')
+  expect(seen[1].command).toMatch(/gw-test-lock' bash -c 'pnpm test 2>&1 \| tail -20'$/)
+})
 test('파이프·그룹째 백그라운드로 보낸 테스트와 heredoc 은 감싸지 않는다', async ($, on) => {
   const { seen } = lockWorld(on)
   const cmds = ['pnpm test | tee log &', '{ pnpm test; } &', 'cat > run.sh <<EOF\npnpm test\nEOF']
