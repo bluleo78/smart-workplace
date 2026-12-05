@@ -22,6 +22,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -214,7 +215,7 @@ public class IssueVersionService {
     List<VersionSummary> removed =
         remove == null ? List.of() : before.stream().filter(s -> remove.contains(s.id())).toList();
     if (toAdd.isEmpty() && removed.isEmpty()) return false;
-    write(issue.id(), kind, toAdd, removed, actor);
+    write(issue.id(), kind, before, toAdd, removed, actor);
     // 정리성 쓰기라 AI 작업을 건드리지 않는 알림을 쓴다.
     changeNotifier.updatedWithoutTouch(project, issue.number(), issue.id(), actor);
     return true;
@@ -222,14 +223,45 @@ public class IssueVersionService {
 
   /** 연결 행 쓰기 + 이력 한 건. */
   private void write(
-      long issueId, String kind, List<VersionRow> toAdd, List<VersionSummary> removed, Long actor) {
+      long issueId,
+      String kind,
+      List<VersionSummary> before,
+      List<VersionRow> toAdd,
+      List<VersionSummary> removed,
+      Long actor) {
     for (VersionRow v : toAdd) issueVersionRepository.add(issueId, v.id(), kind);
     for (VersionSummary s : removed) issueVersionRepository.remove(issueId, s.id(), kind);
     historyRecorder.recordVersionsChanged(
         actor, issueId, kind, toAdd.stream().map(VersionRow::toSummary).toList(), removed);
-    // 수정 버전이 붙으면 검토 대기(REVIEW) 보고의 note 를 「<버전> 반영 대기」 로 — 여럿이면 목록 순서의 마지막(WP-2364).
-    if (VersionKind.FIX.equals(kind) && !toAdd.isEmpty()) {
-      agentWorkService.refreshReviewNote(issueId, toAdd.getLast().name() + " 반영 대기");
+    if (VersionKind.FIX.equals(kind)) {
+      refreshReviewNote(issueId, before, toAdd, removed);
+    }
+  }
+
+  /**
+   * 수정 버전이 바뀌면 검토 대기(REVIEW) 보고의 note 를 남은 수정 버전 기준으로 맞춘다(WP-2364) — 붙으면 「<버전> 반영 대기」(여럿이면 목록 순서의
+   * 마지막), 떼서 남은 것이 있으면 그 마지막 버전으로 다시 쓰고, 하나도 안 남으면 「검토 필요」 로 되돌린다. 뗄 때는 이미 반영 대기인 행만 바꾼다.
+   */
+  private void refreshReviewNote(
+      long issueId,
+      List<VersionSummary> before,
+      List<VersionRow> toAdd,
+      List<VersionSummary> removed) {
+    Set<Long> removedIds = ids(removed);
+    List<String> remaining =
+        Stream.concat(
+                before.stream().filter(s -> !removedIds.contains(s.id())).map(VersionSummary::name),
+                toAdd.stream().map(VersionRow::name))
+            .toList();
+    String note =
+        remaining.isEmpty()
+            ? AgentWorkService.REVIEW_DEFAULT_NOTE
+            : remaining.getLast() + AgentWorkService.REVIEW_WAIT_SUFFIX;
+    // 붙일 때는 모든 REVIEW 행, 뗄 때는 이미 반영 대기인 행만 바꾼다.
+    if (toAdd.isEmpty()) {
+      agentWorkService.refreshWaitingNote(issueId, note);
+    } else {
+      agentWorkService.refreshReviewNote(issueId, note);
     }
   }
 

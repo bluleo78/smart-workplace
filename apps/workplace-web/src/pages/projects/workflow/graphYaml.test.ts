@@ -2059,6 +2059,8 @@ describe('review 칸 보존(WP-2364)', () => {
     '      revise: { to: triage, assignTo: planner, requireComment: true }',
     '      revise: { to: triage, assignTo: planner, requireComment: true }\n      merged: { to: done, review: 머지됨 }',
   )
+    // review 칸은 agent_task 결과에만 둘 수 있다 — plan_ok 를 에이전트 노드로 바꿔 쓴다(사람 노드 경우는 따로 시험)
+    .replace('  plan_ok:\n    type: human_task', '  plan_ok:\n    type: agent_task')
 
   it('readNodeDetail_readsReview', () => {
     const o = readNodeDetail(WITH_REVIEW, 'plan_ok')!.outcomes.find((x) => x.key === 'merged')
@@ -2105,6 +2107,22 @@ describe('review 칸 보존(WP-2364)', () => {
   it('connectOutcome_existingOutcome_keepsReview', () => {
     const out = connectOutcome(WITH_REVIEW, 'plan_ok', 'merged', 'dev')
     expect(doc(out).nodes.plan_ok.outcomes.merged).toEqual({ to: 'dev', review: '머지됨' })
+  })
+
+  it('updateNode_nonAgentNode_dropsReview(리뷰 후속)', () => {
+    // 사람 노드(human_task)에는 review 칸을 둘 수 없다 — 게시가 OUTCOME_REVIEW_NOT_ALLOWED 로 막히니 저장할 때 뺀다
+    const withHumanReview = WITH_REVIEW.replace('  plan_ok:\n    type: agent_task', '  plan_ok:\n    type: human_task')
+    expect(doc(withHumanReview).nodes.plan_ok.type).toBe('human_task')
+    const detail = readNodeDetail(withHumanReview, 'plan_ok')!
+    expect(detail.outcomes.find((o) => o.key === 'merged')?.review).toBe('머지됨')
+    const out = doc(updateNode(withHumanReview, 'plan_ok', { outcomes: detail.outcomes })).nodes.plan_ok.outcomes
+    expect(out.merged.review).toBeUndefined()
+    expect(out.merged.to).toBe('done')
+    // 새 결과에 review 가 실려 와도 사람 노드면 쓰지 않는다
+    const added = doc(
+      updateNode(withHumanReview, 'plan_ok', { outcomes: [...detail.outcomes, { key: 'n', to: 'done', requireComment: false, review: '검토' }] }),
+    ).nodes.plan_ok.outcomes
+    expect(added.n.review).toBeUndefined()
   })
 
   it('updateNode_otherOutcomeRemoved_keepsReview', () => {

@@ -74,6 +74,40 @@ class IssueVersionAgentWorkNoteTest extends IssueVersionTestSupport {
   }
 
   @Test
+  void 수정_버전을_모두_떼면_검토_필요로_되돌린다() throws Exception {
+    long[] w = issueWithWork("REVIEW", "검토 요청");
+    long v = version("v1");
+    replaceVersions(ownerId, (int) w[1], List.of(v), null).andExpect(status().isOk());
+    assertThat(note(w[0])).isEqualTo("v1 반영 대기");
+    replaceVersions(ownerId, (int) w[1], List.of(), null).andExpect(status().isOk());
+    assertThat(note(w[0])).isEqualTo("검토 필요");
+    assertThat(state(w[0])).isEqualTo("REVIEW");
+    assertThat(events.stream(AgentWorkNoticeEvent.class)).isEmpty();
+  }
+
+  @Test
+  void 일부만_떼면_남은_마지막_버전으로_다시_쓴다() throws Exception {
+    long[] w = issueWithWork("REVIEW", "검토 요청");
+    long a = version("v1");
+    long b = version("v2");
+    replaceVersions(ownerId, (int) w[1], List.of(a, b), null).andExpect(status().isOk());
+    assertThat(note(w[0])).isEqualTo("v2 반영 대기");
+    replaceVersions(ownerId, (int) w[1], List.of(a), null).andExpect(status().isOk());
+    assertThat(note(w[0])).isEqualTo("v1 반영 대기");
+  }
+
+  @Test
+  void 반영_대기가_아닌_note_는_버전을_떼도_그대로() throws Exception {
+    long[] w = issueWithWork("REVIEW", "검토 요청");
+    long v = version("v1");
+    replaceVersions(ownerId, (int) w[1], List.of(v), null).andExpect(status().isOk());
+    // 사람이 note 를 바꾼 뒤 버전을 떼도 덮어쓰지 않는다.
+    dsl.execute("UPDATE agent_work SET note = '수동' WHERE issue_id = ?", w[0]);
+    replaceVersions(ownerId, (int) w[1], List.of(), null).andExpect(status().isOk());
+    assertThat(note(w[0])).isEqualTo("수동");
+  }
+
+  @Test
   void 이미_붙은_버전_재저장은_변화_없음() throws Exception {
     long[] w = issueWithWork("REVIEW", "검토 요청");
     long v = version("v1");
