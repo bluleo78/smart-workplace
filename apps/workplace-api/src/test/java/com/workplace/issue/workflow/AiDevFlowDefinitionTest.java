@@ -432,6 +432,16 @@ class AiDevFlowDefinitionTest {
         .contains("꼬리는 이 경우에만 붙인다")
         .contains("ask`(무엇을 고칠지 묻기)")
         .contains("ask`(돌려보낼지 묻기)");
+    // 그 밖의 글 줄: 고침이 애매하면 늘 돌려보낼지 묻기(물음의 답은 함께), 의견뿐인 글도 갈 결과(ask 답한 뒤)가 있다
+    assertThat(
+            answeredRows.stream()
+                .filter(
+                    l ->
+                        l.contains("그 밖의 글")
+                            && l.contains("늘 `ask`(돌려보낼지 묻기)")
+                            && l.contains("의견·감상뿐"))
+                .toList())
+        .hasSize(1);
     assertThat(report.lines().filter(l -> l.contains("끝낼까요?")).toList()).hasSize(1);
   }
 
