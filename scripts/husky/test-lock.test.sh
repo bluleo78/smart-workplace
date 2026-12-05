@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
 # 테스트 게이트 락 경로·run-locked.sh 검증 (WP-1811) — AI 폴더(GENIA_WORKS_AGENT_DIR)가 있으면 락이 저장소를 넘어 AI 폴더 하나이고,
-# AI 폴더가 없으면 저장소별(git common dir) 그대로임을, run-locked.sh 가 종료 코드·인자를 보존함을 단언한다.
+# AI 폴더가 없으면 저장소별(git common dir) 그대로임을, git 밖이면 HOME(쓸 수 있을 때)·아니면 TMPDIR(사용자 id 이름)로 폴백함을(WP-2426),
+# run-locked.sh 가 종료 코드·인자를 보존함을 단언한다.
 # 이 테스트는 환경변수를 케이스마다 명시해(env -u / env VAR=) 돌리는 곳의 환경에 기대지 않고, 물려받은 재진입 표시(TEST_GATE_LOCK_HELD)는 맨 앞에서 지운다.
 #
 # 사용: 리포지토리 루트에서 `sh scripts/husky/test-lock.test.sh`
@@ -27,6 +28,28 @@ check "Pod 면 AI 폴더" "$(lock_path GENIA_WORKS_AGENT_DIR="$TMP/ai" KUBERNETE
 check "AGENT_DIR 만 있어도 AI 폴더" "$(lock_path -u KUBERNETES_SERVICE_HOST GENIA_WORKS_AGENT_DIR="$TMP/ai")" "$TMP/ai/.test-gate.lock"
 check "K8S 변수만 있으면 저장소별" "$(lock_path -u GENIA_WORKS_AGENT_DIR KUBERNETES_SERVICE_HOST=10.0.0.1)" "workplace-test-gate.lock" "$TMP/ai"
 check "둘 다 없으면 저장소별" "$(lock_path -u GENIA_WORKS_AGENT_DIR -u KUBERNETES_SERVICE_HOST)" "workplace-test-gate.lock" "$TMP/ai"
+
+# git 밖·AI 폴더 없음의 폴백(WP-2426) — 플러그인 gw-test-lock 과 같은 규칙: HOME(있는 폴더이고 쓸 수 있을 때) 의 .genia-works-test-gate.lock,
+# 아니면 TMPDIR(기본 /tmp) 의 .genia-works-test-gate-<uid>.lock (공용 폴더라 사용자 id 를 이름에 넣는다).
+# git 을 못 찾게 하려고 git init 하지 않은 폴더에서, GIT_CEILING_DIRECTORIES 로 위쪽 저장소 탐색을 막고 cwd 를 그 폴더로 바꿔 돌린다.
+# 기대 경로는 cd -P·pwd -P 로 푼 실제 경로다(macOS 는 mktemp 경로가 /var → /private/var 심볼릭 링크라 철자가 달라질 수 있다).
+mkdir "$TMP/nogit" "$TMP/home" "$TMP/tmpd"
+REAL_TMP=$(cd -P "$TMP" && pwd -P)
+UID_N=$(id -u)
+check "git 밖이면 HOME 의 폴백 락" "$(cd "$TMP/nogit" && lock_path -u GENIA_WORKS_AGENT_DIR -u KUBERNETES_SERVICE_HOST GIT_CEILING_DIRECTORIES="$TMP" HOME="$TMP/home" TMPDIR="$TMP/tmpd")" "$REAL_TMP/home/.genia-works-test-gate.lock"
+check "git 밖이고 HOME 이 비면 TMPDIR 의 폴백 락" "$(cd "$TMP/nogit" && lock_path -u GENIA_WORKS_AGENT_DIR -u KUBERNETES_SERVICE_HOST GIT_CEILING_DIRECTORIES="$TMP" HOME="" TMPDIR="$TMP/tmpd")" "$REAL_TMP/tmpd/.genia-works-test-gate-$UID_N.lock"
+check "git 밖이고 HOME 이 없는 폴더면 TMPDIR 의 폴백 락" "$(cd "$TMP/nogit" && lock_path -u GENIA_WORKS_AGENT_DIR -u KUBERNETES_SERVICE_HOST GIT_CEILING_DIRECTORIES="$TMP" HOME="$TMP/missing" TMPDIR="$TMP/tmpd")" "$REAL_TMP/tmpd/.genia-works-test-gate-$UID_N.lock"
+# 쓸 수 없는 HOME 은 건너뛰고 TMPDIR 로 간다(HOME=/ 같은 경우) — root 는 chmod 555 폴더에도 쓸 수 있어 건너뛴다.
+if [ "$UID_N" != "0" ]; then
+  mkdir "$TMP/rohome"
+  chmod 555 "$TMP/rohome"
+  check "git 밖이고 HOME 을 쓸 수 없으면 TMPDIR 의 폴백 락" "$(cd "$TMP/nogit" && lock_path -u GENIA_WORKS_AGENT_DIR -u KUBERNETES_SERVICE_HOST GIT_CEILING_DIRECTORIES="$TMP" HOME="$TMP/rohome" TMPDIR="$TMP/tmpd")" "$REAL_TMP/tmpd/.genia-works-test-gate-$UID_N.lock"
+  chmod 755 "$TMP/rohome"
+fi
+# 폴백 락이 cwd(저장소 밖 아무 폴더) 아래에 생기면 안 된다 — 예전엔 git 이 실패하면 상대 경로가 되어 cwd 에 락이 놓였다.
+out=$(cd "$TMP/nogit" && lock_path -u GENIA_WORKS_AGENT_DIR -u KUBERNETES_SERVICE_HOST GIT_CEILING_DIRECTORIES="$TMP" HOME="" TMPDIR="$TMP/tmpd")
+case "$out" in "$REAL_TMP/nogit"/*) under=cwd아래 ;; *) under=cwd밖 ;; esac
+check "폴백 락이 cwd 아래에 생기지 않음" "$under" "cwd밖"
 
 # 종료 코드 보존
 rc=0

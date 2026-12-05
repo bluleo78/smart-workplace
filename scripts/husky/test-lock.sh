@@ -4,6 +4,8 @@
 #   부하를 낳는다. Playwright globalSetup 락(e2e/global-lock.ts)은 webServer 기동·preview 빌드보다
 #   늦게 잡히고 vitest·gradle 은 덮지 못하므로, 게이트 단계 전체를 여기서 한 번 더 감싼다.
 # - 락 파일은 git common dir 에 둬 모든 워크트리가 같은 락을 공유한다.
+# - 락 경로 규칙은 플러그인 gw-test-lock 과 글자까지 같다: AI 폴더 → git common dir → (git 밖) 쓸 수 있는 HOME 의 .genia-works-test-gate.lock,
+#   HOME 을 못 쓰면 TMPDIR(없으면 /tmp)의 .genia-works-test-gate-<uid>.lock(WP-2426).
 # - AI 폴더(GENIA_WORKS_AGENT_DIR)가 있으면 락이 저장소를 넘어 AI 폴더에 하나다 — 플러그인 gw-test-lock 과 같은 파일(WP-2414).
 #   (WP-1811 — 한 AI 폴더에서 저장소 둘의 게이트가 겹쳐 OOM.)
 #   같은 AI 폴더의 다른 저장소(WD 등) 락 스크립트도 정확히 `$GENIA_WORKS_AGENT_DIR/.test-gate.lock` 을 써야 서로 겹치지 않는다 — 경로를 바꾸면 그쪽·플러그인 gw-test-lock 도 함께 바꾼다(WP-1811).
@@ -17,9 +19,31 @@
 if [ -n "${GENIA_WORKS_AGENT_DIR:-}" ]; then
   mkdir -p "$GENIA_WORKS_AGENT_DIR" 2>/dev/null || true
   TEST_GATE_LOCK="$(CDPATH='' cd -P "$GENIA_WORKS_AGENT_DIR" 2>/dev/null && pwd -P || printf '%s' "$GENIA_WORKS_AGENT_DIR")/.test-gate.lock"
+elif _gd=$(git rev-parse --git-common-dir 2>/dev/null); then
+  TEST_GATE_LOCK="$(CDPATH='' cd -P "$_gd" && pwd -P)/workplace-test-gate.lock"
 else
-  TEST_GATE_LOCK="$(CDPATH='' cd -P "$(git rev-parse --git-common-dir)" && pwd -P)/workplace-test-gate.lock"
+  # git 밖이고 AI 폴더도 없을 때(WP-2426) — 예전엔 git 이 실패하면 빈 경로가 되어 락이 현재 폴더(cwd) 아래의 /workplace-test-gate.lock 같은
+  # 엉뚱한 곳에 놓였다. 플러그인 gw-test-lock 과 같은 규칙으로 고정한다: HOME(비어 있지 않고 실제 폴더이며 쓸 수 있을 때 — HOME=/ 처럼
+  # 못 쓰는 곳은 건너뛴다) → 아니면 TMPDIR(없으면 /tmp) → 그것도 못 풀면 /tmp.
+  # TMPDIR·/tmp 는 모든 사용자가 같이 쓰는 곳이라, 다른 사용자가 만든 파일은 fs.protected_regular=2 에서 열 수 없다 —
+  # 그래서 HOME 이 아닌 곳에 놓일 때만 이름에 사용자 id 를 넣는다(.genia-works-test-gate-<uid>.lock, id -u 실패 시 nouid).
+  # 두 스크립트가 같은 파일을 쥐어야 서로 직렬화되고 재진입 판정(경로 비교)도 맞는다 — 경로·이름 규칙을 바꾸면 gw-test-lock 도 함께 바꾼다.
+  # 경로는 위와 같이 cd -P·pwd -P 로 푼 실제 경로다.
+  _base=""
+  _name=".genia-works-test-gate.lock"
+  if [ -n "${HOME:-}" ]; then
+    _base=$(CDPATH='' cd -P "$HOME" 2>/dev/null && pwd -P) || _base=""
+    [ -n "$_base" ] && [ -w "$_base" ] || _base=""
+  fi
+  if [ -z "$_base" ]; then
+    _uid=$(id -u 2>/dev/null) || :
+    _name=".genia-works-test-gate-${_uid:-nouid}.lock"
+    _base=$(CDPATH='' cd -P "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || _base=/tmp
+  fi
+  TEST_GATE_LOCK="$_base/$_name"
 fi
+# source 한 셸에 임시 변수를 남기지 않는다.
+unset _gd _base _name _uid
 
 # run_locked <명령...> — 락을 잡은 채 명령을 실행하고, 다른 세션이 잡고 있으면 풀릴 때까지 대기한다.
 run_locked() {
