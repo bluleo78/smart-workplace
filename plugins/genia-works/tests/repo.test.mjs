@@ -3,7 +3,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, symlinkSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, symlinkSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -292,6 +292,81 @@ for (const [sig, expected] of [['SIGTERM', 143], ['SIGINT', 130]]) {
     assert.deepEqual(leftoverTmp(), []);
   });
 }
+
+// 정리 트랩의 경합을 결정적으로 만든다(WP-2380) — Pod 처럼 토큰 파일을 읽는 $(cat …) 의 fork·exec 가 길어 서브셸이 stopping 확인을 통과하고도 glab 을 못 띄운 사이에 신호가 오는 경우.
+// 가짜 ps 는 진짜 ps 를 돌린 뒤 0.5초 자서 정리의 표 스냅샷이 낡게 하고, 가짜 cat 은 두 번째 호출부터(묶음 단계의 glab_api) 표시 파일을 남기고 0.3초 잔다.
+// 표시 파일이 생기면 그때 신호를 보낸다. 옛 정리(표 한 번·중간 서브셸까지 TERM)는 이때 뜬 glab 을 못 죽여 가짜 glab 이 남는다.
+for (const [sig, expected] of [['SIGTERM', 143], ['SIGINT', 130]]) {
+  test(`토큰 파일을 읽는 사이 ${sig} 가 와도 이어서 뜨는 glab 까지 모두 죽이고 임시 폴더를 지운 뒤 ${expected} 로 끝난다`, async () => {
+    origin('git@gitlab.iacloud.kr:t/ttp.git');
+    mkdirSync(join(runDir, 'repo-tokens', 'gitlab'), { recursive: true });
+    writeFileSync(join(runDir, 'repo-tokens', 'gitlab', 'gitlab.iacloud.kr'), 'tok');
+    const catMark = join(root, 'cat-mark');
+    writeFileSync(join(bin, 'ps'), '#!/bin/sh\n/bin/ps "$@"\nsleep 0.5\n');
+    writeFileSync(join(bin, 'cat'), '#!/bin/sh\nif [ -e "$CATMARK.first" ]; then\n  : > "$CATMARK"\n  sleep 0.3\nelse\n  : > "$CATMARK.first"\nfi\nexec /bin/cat "$@"\n');
+    chmodSync(join(bin, 'ps'), 0o755);
+    chmodSync(join(bin, 'cat'), 0o755);
+    const pidsFile = join(root, 'fake-pids');
+    writeFileSync(pidsFile, '');
+    reply(openMrs(6, { 'glab api --hostname gitlab.iacloud.kr projects/t%2Fttp/merge_requests?': { out: Array.from({ length: 6 }, (_, i) => mr({ iid: i + 1 })), delay: 0 } }));
+    const child = spawn(script, ['pr-list'], { cwd: repo, env: childEnv({ FAKE_CLI_DELAY: '30000', FAKE_CLI_PIDS: pidsFile, CATMARK: catMark }), stdio: 'ignore' });
+    const done = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+    // 가짜 cat 의 표시 파일이 생길 때까지 기한(10초) 안에서 짧게 폴링한다.
+    for (let i = 0; i < 1000 && !existsSync(catMark); i++) await new Promise((res) => setTimeout(res, 10));
+    assert.ok(existsSync(catMark), '가짜 cat 이 표시 파일을 남겨야 한다');
+    child.kill(sig);
+    assert.equal(await done, expected);
+    // 끝난 뒤 늦게 뜨는 가짜 glab 이 있을 수 있어 기한(3초) 안에서 모두 사라질 때까지 폴링한다.
+    for (let i = 0; i < 30 && alivePids(pidsFile).length > 0; i++) await new Promise((res) => setTimeout(res, 100));
+    assert.deepEqual(alivePids(pidsFile), []);
+    assert.deepEqual(leftoverTmp(), []);
+  });
+}
+
+// TERM 을 무시하는 glab 이 있어도 정리가 막히지 않는다(WP-2380) — 40바퀴가 지나면 KILL 로 마무리하고 wait 가 곧 끝나야 한다.
+// 가짜 glab 은 목록 뒤 단건 조회에서 TERM 을 무시한 채 20초 잔다 — KILL 마무리가 없으면 gw-repo 가 그 20초가 끝날 때까지 나가지 못한다.
+test('TERM 을 무시하는 glab 이 있어도 기한 안에 143 으로 끝나고 잔존·임시 폴더가 없다', async () => {
+  origin('git@gitlab.iacloud.kr:t/ttp.git');
+  const pidsFile = join(root, 'fake-pids');
+  writeFileSync(pidsFile, '');
+  rmSync(join(bin, 'glab'));
+  writeFileSync(
+    join(bin, 'glab'),
+    `#!/bin/sh
+echo $$ >> "$FAKE_CLI_PIDS"
+case "$*" in
+  *merge_requests\\?*)
+    printf '['
+    i=1
+    while [ $i -le 6 ]; do
+      [ $i -gt 1 ] && printf ','
+      printf '{"iid":%d,"state":"opened"}' $i
+      i=$((i + 1))
+    done
+    printf ']'
+    ;;
+  *)
+    trap '' TERM
+    exec sleep 20
+    ;;
+esac
+`,
+  );
+  chmodSync(join(bin, 'glab'), 0o755);
+  const child = spawn(script, ['pr-list'], { cwd: repo, env: childEnv({ FAKE_CLI_PIDS: pidsFile }), stdio: 'ignore' });
+  const done = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+  // 묶음 단계의 가짜 glab 이 여럿 뜰 때까지 기한(5초) 안에서 기다린다.
+  const pidCount = () => readFileSync(pidsFile, 'utf8').trim().split('\n').filter(Boolean).length;
+  for (let i = 0; i < 100 && pidCount() < 4; i++) await new Promise((res) => setTimeout(res, 50));
+  assert.ok(pidCount() >= 4, '묶음 단계의 가짜 glab 이 떠 있어야 한다');
+  const t0 = Date.now();
+  child.kill('SIGTERM');
+  assert.equal(await done, 143);
+  assert.ok(Date.now() - t0 < 15000, `TERM 을 무시하는 자손이 있어도 15초 안에 끝나야 한다: ${Date.now() - t0}ms`);
+  for (let i = 0; i < 30 && alivePids(pidsFile).length > 0; i++) await new Promise((res) => setTimeout(res, 100));
+  assert.deepEqual(alivePids(pidsFile), []);
+  assert.deepEqual(leftoverTmp(), []);
+});
 
 test('GitLab pr-list --search: 이슈 키 아닌 값은 거절(쿼리 문자열에 그대로 붙이므로)', () => {
   origin('https://gitlab.iacloud.kr/t/ttp');

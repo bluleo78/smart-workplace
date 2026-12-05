@@ -92,6 +92,10 @@ fi
 
 # glab 호출 — 통계·업데이트 확인 끔(둘 다 gitlab.com 으로 나간다), 이 호스트로 고정, Pod 이면 토큰 파일을 이 호출에만 넘긴다(인자·로그에 남기지 않는다).
 glab_api() {
+  # 정리가 시작됐으면(표시 파일이 있으면) 새 glab 을 띄우지 않는다 — 정리가 프로세스 표를 훑은 뒤 막 fork 한 glab 은 그 바퀴의 목록에 없기 때문이다(WP-2380). 이 확인을 통과한 뒤 exec 까지의 창은 cleanup_children 의 다음 바퀴가 메운다.
+  if [ -e "$tmpd/stopping" ]; then
+    return 143
+  fi
   if [ -r "$tokens/gitlab/$host" ]; then
     GITLAB_TOKEN=$(cat "$tokens/gitlab/$host") GLAB_SEND_TELEMETRY=false GLAB_CHECK_UPDATE=false GLAB_NO_PROMPT=1 glab api --hostname "$host" "$@"
   else
@@ -125,11 +129,8 @@ tmpd=$(mktemp -d "${TMPDIR:-/tmp}/gw-repo.XXXXXX") || exit 2
 trap 'rm -rf "$tmpd"' EXIT
 req="$tmpd/req.json"
 
-# 이 셸($$)의 자손(조회 서브셸·glab)을 프로세스 표에서 재귀로 모두 모은 뒤 한꺼번에 TERM 하고, 끝나길 wait 한다.
-# 표는 한 번만 찍는다 — 죽이는 도중 부모가 먼저 죽어 손자의 부모가 1 로 바뀌면 손자를 놓치기 때문이다.
-# 프로세스 그룹(kill 0)은 쓰지 않는다 — limited 대체 경로에서 호출한 gw-wake-check 까지 죽는다.
-# wait 하는 까닭: 자식이 끝나기 전에 임시 폴더를 지우면 조회가 지워진 폴더에 쓴다.
-cleanup_children() {
+# 프로세스 표(tree)에서 이 셸($$)의 자손 pid 를 재귀로 모아 victims 에 둔다 — 자손 수에 비례해 awk 를 부르므로 자손이 많을수록 한 바퀴가 느리다.
+collect_descendants() {
   tree=$(ps -A -o pid= -o ppid= 2> /dev/null)
   todo=$$
   victims=''
@@ -142,14 +143,52 @@ cleanup_children() {
     done
     todo=$(echo $next)
   done
+  # 표를 찍은 뒤 이미 끝난 자손은 뺀다.
+  alive=''
   for victim in $victims; do
-    kill -TERM "$victim" 2> /dev/null
+    if kill -0 "$victim" 2> /dev/null; then
+      alive="$alive $victim"
+    fi
+  done
+}
+# 이 셸($$)의 자손(조회 서브셸·glab)을 정리한다 — 살아 있는 자손이 없어질 때까지(최대 40바퀴, 바퀴 사이 0.05초) 바퀴마다 프로세스 표를 찍어 되풀이한다.
+# 바퀴마다 표 스냅샷에서 「자식이 없는 잎」 자손에게만 TERM 을 보내고 중간 서브셸은 살려 둔다 — 중간 서브셸을 먼저 죽이면, 그 서브셸이 막 띄운 glab 이
+#   init 에 입양돼 다음 바퀴의 $$ 자손 훑기에 안 잡히기 때문이다. 살려 둔 서브셸은 glab 이 죽으면 glab_api 의 stopping 확인(143)으로 새 glab 을 띄우지 않고 끝난다.
+#   그 서브셸이 나중에 띄운 glab 은 다음 바퀴에 그 서브셸의 자식(잎)으로 보여 죽는다.
+# 바퀴 안에서 막히는 wait 는 쓰지 않는다 — 짧은 sleep 뒤 다시 훑는다.
+# 마무리: 40바퀴가 지나도 자손이 남아 있으면(TERM 을 무시하는 프로세스 등) 남은 자손 전부(중간 서브셸 포함)에게 KILL 을 보낸다 — KILL 은 무시할 수 없어 뒤따르는 wait 가 곧 끝난다.
+#   wait 를 하는 까닭: 자식이 끝나기 전에 임시 폴더를 지우면 조회가 지워진 폴더에 쓴다. KILL 로 막 죽인 자손은 wait 로 거둔다.
+# 시간: 정상 정리는 약 125ms. 포기(KILL) 경로는 바퀴당 awk 비용이 자손 수에 비례해 자손 19개에서 약 4.6초다.
+# 보장과 틈: stopping 표시 뒤에는 glab_api 가 새 glab 을 띄우지 않는다. 표시 확인을 통과한 서브셸이 glab 을 exec 하는 사이의 창은 다음 바퀴가 메우고,
+#   KILL 마무리 뒤에 또 띄워지는 자손은 없다(그 서브셸도 함께 죽였다).
+# 프로세스 그룹(kill 0)은 쓰지 않는다 — limited 대체 경로에서 호출한 gw-wake-check 까지 죽는다.
+cleanup_children() {
+  round=0
+  while [ "$round" -lt 40 ]; do
+    round=$((round + 1))
+    collect_descendants
+    if [ -z "$alive" ]; then
+      break
+    fi
+    # 자식이 하나도 없는 잎에만 TERM — 중간 서브셸은 살려 둔다.
+    for victim in $alive; do
+      if ! printf '%s\n' "$tree" | awk -v p="$victim" '$2 == p { found = 1 } END { exit !found }'; then
+        kill -TERM "$victim" 2> /dev/null
+      fi
+    done
+    sleep 0.05
+  done
+  collect_descendants
+  for victim in $alive; do
+    kill -KILL "$victim" 2> /dev/null
   done
   wait
 }
 # 조회를 정리하고 임시 폴더를 지운 뒤 받은 종료 코드로 나간다.
 # GNU timeout 이 TERM 으로 죽일 때는 EXIT trap 이 돌지 않아 임시 폴더가 남았고, timeout 이 없는 환경의 limited 는 이 셸만 죽여 glab 이 남았다.
 cleanup_and_exit() {
+  # 표시 파일을 먼저 만들어 glab_api 가 더는 glab 을 띄우지 않게 한다(rm -rf 전에 자손이 모두 사라진 것을 cleanup_children 이 확인한다).
+  : > "$tmpd/stopping"
   cleanup_children
   rm -rf "$tmpd"
   exit "$1"
