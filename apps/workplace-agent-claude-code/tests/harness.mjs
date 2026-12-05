@@ -87,6 +87,31 @@ export async function until(cond, what, ms = 30000, log = () => '') {
   assert.fail(`기다리다 시간이 지났습니다: ${what}\n${log()}`);
 }
 
+/** pid 가 살아 있는지 — 끝났지만 아직 거두지 않은 좀비(node 가 동기 시험 중이라 자식을 못 거둔다)는 죽은 것으로 본다. */
+export function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  const stat = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim();
+  return stat !== '' && !stat.startsWith('Z');
+}
+
+/** 명령줄이 정확히 `sleep <초>` 인 프로세스의 pid 들(진짜 pgrep — 시험 PATH 의 가짜가 아니라 node 의 PATH 로 부른다). */
+export function sleepPids(secs) {
+  return spawnSync('pgrep', ['-f', `^sleep ${secs}$`], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+}
+
+/** cond 가 참이 될 때까지 동기로 기다린다(최대 ms) — 동기 시험(spawnSync)용. 시간이 지나면 what 과 로그를 담아 실패. */
+export function waitSync(cond, what, ms = 20000, log = () => '') {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) assert.fail(`기다리다 시간이 지났습니다: ${what}\n${log()}`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+}
+
 /** 지금까지 돈 감독 회차 수(lib.sh tick 이 <AI 폴더>/state/supervise-ticks 에 적는다) — 시간 대신 회차를 기다린다. */
 export function ticks(aiDir) {
   try {
