@@ -22,12 +22,14 @@ import com.workplace.issue.workflow.domain.WorkflowModel.Outcome;
 import com.workplace.issue.workflow.dto.IssueWorkflowView;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.ChoiceOutput;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.HandoffView;
+import com.workplace.issue.workflow.dto.IssueWorkflowView.LimitWait;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.NodeRunSummary;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.NodeView;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.OutcomeView;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.RequiredOutput;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.SuspendReason;
 import com.workplace.issue.workflow.repository.NodeRunRow;
+import com.workplace.issue.workflow.repository.RunEventRow;
 import com.workplace.issue.workflow.repository.WorkflowRunRepository;
 import com.workplace.user.dto.AssigneeInfo;
 import com.workplace.user.repository.UserRepository;
@@ -44,7 +46,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * 실행 view({@link IssueWorkflowView}) 조립(WP-1985). 조회·시작·이동·dryRun 이 같은 조립을 쓰도록 실행의 모습을 {@link
@@ -52,6 +56,7 @@ import org.springframework.stereotype.Component;
  *
  * <p>사람 요약은 한 번의 조회로 모아 붙인다(목록 길이만큼 질의하지 않는다).
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 class WorkflowRunViews {
@@ -64,6 +69,8 @@ class WorkflowRunViews {
   private final IssueCommentMentionService commentMentionService;
   // 질문 멘션 사용자도 같은 규칙으로 거른다(WP-2266 리뷰) — 다른 워크스페이스 사용자의 이름이 나가지 않게.
   private final MembershipGuard membershipGuard;
+
+  private final ObjectMapper objectMapper;
 
   /**
    * view 를 만들 실행의 모습.
@@ -182,7 +189,8 @@ class WorkflowRunViews {
                 node.returnTo(),
                 suspendReason(s, current),
                 handoffComment == null ? null : handoff(model, sender, handoffComment, users),
-                questionMentions(questionMentionIds, users));
+                questionMentions(questionMentionIds, users),
+                limitWait(s, current));
 
     List<OutcomeView> outcomeViews = new ArrayList<>();
     for (OutcomeOptions c : choices) {
@@ -232,6 +240,34 @@ class WorkflowRunViews {
         s.context(),
         s.endedAt(),
         irreversibleGuardNodes(model, s.nodeRuns()));
+  }
+
+  /**
+   * 지금 방문의 담당 AI 계정 사용 한도 대기(WP-2401) — 방문이 ACTIVE 이고 그 방문의 가장 최근 한도 이벤트가 NODE_LIMIT_WAIT 면 payload
+   * 의 agents[].name 과 resetsAt 으로 만든다. 풀림(NODE_LIMIT_CLEARED)이 더 최근이거나 이벤트가 없거나 dryRun(runId 없음)이면
+   * null.
+   */
+  private LimitWait limitWait(Snapshot s, NodeRunRow current) {
+    if (current == null || s.runId() == null || !RunState.NODE_ACTIVE.equals(current.status())) {
+      return null;
+    }
+    return runRepository
+        .findLatestVisitEvent(s.runId(), WorkflowRunWriter.LIMIT_EVENTS, current.id())
+        .filter(e -> WorkflowRunWriter.NODE_LIMIT_WAIT.equals(e.type()))
+        .map(e -> parseLimitWait(s.runId(), e))
+        .orElse(null);
+  }
+
+  /** WAIT payload 를 읽는다 — 깨진 payload 는 화면 전체를 500 으로 만들지 않게 경고만 남기고 null(대기 표시 없음)로 둔다. */
+  private LimitWait parseLimitWait(Long runId, RunEventRow e) {
+    try {
+      WorkflowRunWriter.LimitWaitRecord w = WorkflowRunWriter.limitWaitOf(objectMapper, e);
+      return new LimitWait(
+          w.agents().stream().map(WorkflowRunWriter.WaitAgent::name).toList(), w.resetsAt());
+    } catch (RuntimeException ex) {
+      log.warn("한도 대기 payload 를 읽지 못해 대기 표시를 건너뜁니다: runId={}, eventId={}", runId, e.id(), ex);
+      return null;
+    }
   }
 
   /**

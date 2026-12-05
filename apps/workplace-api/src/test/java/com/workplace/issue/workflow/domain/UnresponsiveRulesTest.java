@@ -2,6 +2,7 @@ package com.workplace.issue.workflow.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.workplace.global.ai.AgentAccountLimit;
 import com.workplace.issue.workflow.domain.UnresponsiveRules.AgentFacts;
 import com.workplace.issue.workflow.domain.UnresponsiveRules.Verdict;
 import com.workplace.issue.workflow.domain.WorkflowModel.Unresponsive;
@@ -10,6 +11,8 @@ import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * 담당 AI 반응 없음 순수 판정(WP-2249) — 시작 안 함(PICKUP·PICKUP_BUSY)·소식 없음(SILENCE)과 까닭 문구를 DB 없이 본다. 기준은 서버
@@ -94,7 +97,8 @@ class UnresponsiveRulesTest {
   void noLastSeen_message() {
     AgentFacts f =
         new AgentFacts(
-            7L, "봇", true, false, null, "WORKING", ENTERED, false, false, List.of(), "WP-9", null);
+            7L, "봇", true, false, null, "WORKING", ENTERED, false, false, List.of(), "WP-9", null,
+            null);
     Verdict v = judge(f, Duration.ofMinutes(61));
     assertThat(UnresponsiveRules.message(f, v, ENTERED, ENTERED.plus(Duration.ofMinutes(61))))
         .endsWith("· 마지막 접속 없음");
@@ -149,12 +153,14 @@ class UnresponsiveRulesTest {
             false,
             List.of(),
             "WP-9",
+            null,
             null);
     assertThat(judge(submitted, Duration.ofMinutes(10)).unresponsive()).isFalse();
     // 꺼짐으로 보지 않으므로 비managed 내부 AI 의 긴 작업 중은 소식 없음이 아니다.
     AgentFacts working =
         new AgentFacts(
-            7L, "봇", false, false, null, "WORKING", ENTERED, false, false, List.of(), "WP-9", null);
+            7L, "봇", false, false, null, "WORKING", ENTERED, false, false, List.of(), "WP-9", null,
+            null);
     assertThat(judge(working, Duration.ofHours(10)).unresponsive()).isFalse();
   }
 
@@ -174,6 +180,7 @@ class UnresponsiveRulesTest {
             false,
             List.of(),
             "WP-9",
+            null,
             null);
     assertThat(judge(f, Duration.ofMinutes(59)).unresponsive()).isFalse();
     assertThat(judge(f, Duration.ofMinutes(61)).unresponsive()).isTrue();
@@ -255,7 +262,82 @@ class UnresponsiveRulesTest {
   /** 오프라인 외부 AI 의 WORKING 행 — 행 갱신·하트비트 시각만 바꾼다. */
   private static AgentFacts wh(Instant rowAt, Instant beat) {
     return new AgentFacts(
-        7L, "봇", true, false, SEEN, "WORKING", rowAt, false, false, List.of(), "WP-9", beat);
+        7L, "봇", true, false, SEEN, "WORKING", rowAt, false, false, List.of(), "WP-9", beat, null);
+  }
+
+  /** 계정 한도 사실 — 상태만 바꿔 쓴다. */
+  private static AgentAccountLimit limit(String status) {
+    return new AgentAccountLimit(1L, "계정A", status, null, ENTERED);
+  }
+
+  /** 주어진 사실에 계정 한도를 붙인 사본. */
+  private static AgentFacts withLimit(AgentFacts f, AgentAccountLimit limit) {
+    return new AgentFacts(
+        f.id(),
+        f.name(),
+        f.external(),
+        f.online(),
+        f.lastSeenAt(),
+        f.rowState(),
+        f.rowUpdatedAt(),
+        f.otherIssueWorking(),
+        f.managed(),
+        f.issueKeys(),
+        f.issueKey(),
+        f.rowHeartbeatAt(),
+        limit);
+  }
+
+  @Test
+  @DisplayName("한도 도달 계정의 시작 안 함(PICKUP)은 멈춤이 아니라 한도 대기")
+  void limitReachedTurnsPickupIntoLimitWait() {
+    AgentFacts f =
+        withLimit(external("SUBMITTED", false, false, List.of()), limit("LIMIT_REACHED"));
+    Verdict v = judge(f, Duration.ofMinutes(31));
+    assertThat(v.limitWait()).isTrue();
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.LIMIT_WAIT);
+    assertThat(v.unresponsive()).isFalse();
+    assertThat(v.alive()).isFalse();
+    assertThat(v.threshold()).isEqualTo(Duration.ofMinutes(30));
+  }
+
+  @Test
+  @DisplayName("한도 도달 계정의 소식 없음(SILENCE)도 한도 대기")
+  void limitReachedTurnsSilenceIntoLimitWait() {
+    AgentFacts f = withLimit(external("WORKING", false, false, List.of()), limit("LIMIT_REACHED"));
+    Verdict v = judge(f, Duration.ofMinutes(61));
+    assertThat(v.limitWait()).isTrue();
+    assertThat(v.unresponsive()).isFalse();
+    assertThat(v.alive()).isFalse();
+  }
+
+  @Test
+  @DisplayName("한도여도 보고 중(WORKING 온라인)이면 살아 있다")
+  void limitReachedButAliveStaysAlive() {
+    AgentFacts f = withLimit(external("WORKING", true, false, List.of()), limit("LIMIT_REACHED"));
+    Verdict v = judge(f, Duration.ofMinutes(61));
+    assertThat(v.alive()).isTrue();
+    assertThat(v.limitWait()).isFalse();
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"OK", "NEAR_LIMIT", "UNKNOWN", "CHECK_FAILED", "UNLIMITED", "RELOGIN_REQUIRED"})
+  @DisplayName("한도 도달이 아닌 상태는 지금 판정 그대로")
+  void nonLimitStatusesKeepCurrentVerdict(String status) {
+    AgentFacts f = withLimit(external("SUBMITTED", false, false, List.of()), limit(status));
+    Verdict v = judge(f, Duration.ofMinutes(31));
+    assertThat(v.unresponsive()).isTrue();
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.PICKUP);
+    assertThat(v.limitWait()).isFalse();
+  }
+
+  @Test
+  @DisplayName("계정에 묶이지 않으면(limit null) 지금 판정 그대로")
+  void nullLimitKeepsCurrentVerdict() {
+    Verdict v = judge(external("SUBMITTED", false, false, List.of()), Duration.ofMinutes(31));
+    assertThat(v.unresponsive()).isTrue();
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.PICKUP);
   }
 
   private static Verdict judge(AgentFacts f, Duration elapsed) {
@@ -266,13 +348,25 @@ class UnresponsiveRulesTest {
   private static AgentFacts external(
       String state, boolean online, boolean otherIssueWorking, List<String> keys) {
     return new AgentFacts(
-        7L, "봇", true, online, SEEN, state, ENTERED, otherIssueWorking, false, keys, "WP-9", null);
+        7L,
+        "봇",
+        true,
+        online,
+        SEEN,
+        state,
+        ENTERED,
+        otherIssueWorking,
+        false,
+        keys,
+        "WP-9",
+        null,
+        null);
   }
 
   /** managed 외부 AI(Works 가 띄움). */
   private static AgentFacts managed(
       String state, boolean online, List<String> keys, String issueKey) {
     return new AgentFacts(
-        7L, "봇", true, online, SEEN, state, ENTERED, false, true, keys, issueKey, null);
+        7L, "봇", true, online, SEEN, state, ENTERED, false, true, keys, issueKey, null, null);
   }
 }

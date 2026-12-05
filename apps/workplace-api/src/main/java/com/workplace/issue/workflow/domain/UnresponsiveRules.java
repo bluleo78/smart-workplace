@@ -1,5 +1,6 @@
 package com.workplace.issue.workflow.domain;
 
+import com.workplace.global.ai.AgentAccountLimit;
 import com.workplace.issue.dto.AgentWorkState;
 import com.workplace.issue.workflow.domain.WorkflowModel.Unresponsive;
 import java.time.Duration;
@@ -26,6 +27,12 @@ public final class UnresponsiveRules {
   /** 작업 중(WORKING)인데 기준 시간 넘게 소식이 없고 꺼졌거나 이 이슈를 들고 있지 않음. */
   public static final String SILENCE = "SILENCE";
 
+  /**
+   * 반응 없음이지만 담당 AI 의 Claude 계정이 사용 한도에 닿아 못 하는 것(WP-2401) — 멈춤이 아니라 한도 대기로 본다. 한도가 아닌 계정·묶이지 않은 AI
+   * 는 이 판정이 나오지 않는다.
+   */
+  public static final String LIMIT_WAIT = "LIMIT_WAIT";
+
   /** 까닭 문구의 시각은 서울 시각으로 적는다(사용자 화면 기준). */
   private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
@@ -46,6 +53,7 @@ public final class UnresponsiveRules {
    * @param issueKeys managed AI 가 보고한 지금 들고 있는 이슈 키(agent_issue_keys, 없으면 빈 목록)
    * @param issueKey 감시하는 이 이슈의 키
    * @param rowHeartbeatAt 그 행의 마지막 하트비트 시각(WP-2352, AI 가 살아 있다고 알린 시각 — 행 없거나 없으면 null)
+   * @param limit 담당 AI 가 묶인 Claude 계정의 사용 한도 사실(WP-2401, 계정에 묶이지 않았으면 null)
    */
   public record AgentFacts(
       long id,
@@ -59,7 +67,8 @@ public final class UnresponsiveRules {
       boolean managed,
       List<String> issueKeys,
       String issueKey,
-      Instant rowHeartbeatAt) {
+      Instant rowHeartbeatAt,
+      AgentAccountLimit limit) {
     /** 키 목록을 불변으로(null 은 빈 목록). */
     public AgentFacts {
       issueKeys = issueKeys == null ? List.of() : List.copyOf(issueKeys);
@@ -69,7 +78,7 @@ public final class UnresponsiveRules {
   /**
    * 한 AI 의 판정 결과.
    *
-   * @param rule PICKUP·PICKUP_BUSY·SILENCE(반응 있음이면 null)
+   * @param rule PICKUP·PICKUP_BUSY·SILENCE·LIMIT_WAIT(반응 있음이면 null)
    * @param threshold 적용한 기준 시간(반응 있음이면 null)
    * @param busyKeys 바쁨일 때 그 AI 가 들고 있는 다른 이슈 키(문구·이벤트용)
    */
@@ -80,9 +89,19 @@ public final class UnresponsiveRules {
       busyKeys = busyKeys == null ? List.of() : List.copyOf(busyKeys);
     }
 
-    /** 반응 있음. */
-    static Verdict alive() {
+    /** 반응 있음 판정을 만든다(인스턴스 {@link #alive()} 와 이름이 겹쳐 팩토리는 {@code ofAlive}). */
+    static Verdict ofAlive() {
       return new Verdict(false, null, null, List.of());
+    }
+
+    /** 한도 대기 — 반응 없음이지만 계정 한도 탓이라 멈추지 않는다(WP-2401). 기준·바쁨 키는 원래 판정 값을 그대로 둔다. */
+    public boolean limitWait() {
+      return LIMIT_WAIT.equals(rule);
+    }
+
+    /** 반응 있음 — 반응 없음도 한도 대기도 아니다. */
+    public boolean alive() {
+      return !unresponsive && !limitWait();
     }
   }
 
@@ -99,19 +118,29 @@ public final class UnresponsiveRules {
    * 않는다)이 새 방문을 들어오자마자 멈추지 않게 한다. 「지났다」는 기준 시각 이상이다(기다림 타이머와 같은 경계).
    */
   public static Verdict judge(AgentFacts f, Unresponsive u, Instant enteredAt, Instant now) {
+    Verdict v = judgeBase(f, u, enteredAt, now);
+    // 반응 없음인데 계정이 사용 한도에 닿았으면 멈춤이 아니라 한도 대기다(WP-2401) — 한도가 아닌 상태·묶이지 않은 AI 는 그대로.
+    if (v.unresponsive() && f.limit() != null && f.limit().limitReached()) {
+      return new Verdict(false, LIMIT_WAIT, v.threshold(), v.busyKeys());
+    }
+    return v;
+  }
+
+  /** 계정 한도를 보기 전의 기본 판정(WP-2249 규칙 그대로). */
+  private static Verdict judgeBase(AgentFacts f, Unresponsive u, Instant enteredAt, Instant now) {
     String state = f.rowState();
     if (state == null || AgentWorkState.SUBMITTED.equals(state)) {
       boolean busy = isBusy(f);
       Duration threshold = busy ? u.pickupBusy() : u.pickup();
       if (enteredAt.plus(threshold).isAfter(now)) {
-        return Verdict.alive();
+        return Verdict.ofAlive();
       }
       return new Verdict(
           true, busy ? PICKUP_BUSY : PICKUP, threshold, busy ? busyKeys(f) : List.of());
     }
     if (AgentWorkState.WORKING.equals(state)) {
       if (lastNews(f, enteredAt).plus(u.silence()).isAfter(now)) {
-        return Verdict.alive();
+        return Verdict.ofAlive();
       }
       boolean offline = f.external() && !f.online();
       // 이슈 키를 못 구했으면(null) 들고 있는지 알 수 없으므로 「안 들고 있음」으로 몰지 않고 반응 있음으로 본다.
@@ -119,9 +148,9 @@ public final class UnresponsiveRules {
           f.managed() && f.issueKey() != null && !f.issueKeys().contains(f.issueKey());
       return offline || notHolding
           ? new Verdict(true, SILENCE, u.silence(), List.of())
-          : Verdict.alive();
+          : Verdict.ofAlive();
     }
-    return Verdict.alive();
+    return Verdict.ofAlive();
   }
 
   /**
