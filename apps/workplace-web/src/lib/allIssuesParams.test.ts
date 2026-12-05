@@ -6,6 +6,8 @@ import type { IssueFilterOptions } from '../types/issue'
 import type { ProjectResponse } from '../types/project'
 import {
   allIssuesServerParams,
+  isFilterableName,
+  isFilterableStatusName,
   listScopeProjects,
   needsFilterOptions,
   parseNameFilters,
@@ -196,5 +198,46 @@ describe('allIssuesServerParams - 이름 필터·그룹 접두 (WP-2317)', () =>
   test('그룹 담당자면 접두를 붙이지 않는다', () => {
     const p = allIssuesServerParams([], filters, 'assignee', none, options)
     expect(p.has('sort')).toBe(false)
+  })
+})
+
+// WP-2317 리뷰 후속 — 숫자만·쉼표 든 이름은 주소에서 다른 뜻(id 토큰·두 이름)으로 읽혀 칩 선택지에서 뺀다.
+describe('isFilterableName', () => {
+  test('보통 이름은 고를 수 있다', () => {
+    expect(isFilterableName('버그')).toBe(true)
+    expect(isFilterableName('v2 release')).toBe(true)
+  })
+  test('숫자만인 이름(앞뒤 공백 포함)은 id 토큰으로 읽혀 뺀다', () => {
+    expect(isFilterableName('2025')).toBe(false)
+    expect(isFilterableName(' 42 ')).toBe(false)
+  })
+  test('쉼표 든 이름은 CSV 로 갈라져 뺀다', () => {
+    expect(isFilterableName('a,b')).toBe(false)
+  })
+  test('서버 Long.parseLong 이 id 로 읽는 부호·비ASCII 숫자도 뺀다', () => {
+    expect(isFilterableName('-1')).toBe(false)
+    expect(isFilterableName('+3')).toBe(false)
+    expect(isFilterableName('４２')).toBe(false)
+    expect(isFilterableName('٤٢')).toBe(false)
+  })
+})
+
+describe('isFilterableStatusName', () => {
+  test('상태는 숫자 이름도 고를 수 있다(서버가 이름으로 읽음), 쉼표 든 이름만 뺀다', () => {
+    expect(isFilterableStatusName('2025')).toBe(true)
+    expect(isFilterableStatusName('a,b')).toBe(false)
+  })
+})
+
+describe('상태 이름 필터의 숫자·정규화(WP-2317 리뷰 후속)', () => {
+  const options = { labels: [], types: [], statuses: [{ name: '2025', category: 'TODO' }, { name: '검토', category: 'IN_PROGRESS' }], members: [] } as unknown as IssueFilterOptions
+  test('주소의 숫자 상태 이름도 이름으로 읽어 서버로 보낸다', () => {
+    const names = parseNameFilters(new URLSearchParams('statusName=2025'))
+    expect(names.statuses).toEqual(['2025'])
+    expect(allIssuesServerParams([], parseFilters(new URLSearchParams()), null, names, options).get('statusName')).toBe('2025')
+  })
+  test('NFD 로 적힌 상태 이름도 서버와 같은 키로 맞춰 보낸다', () => {
+    const names = parseNameFilters(new URLSearchParams(`statusName=${encodeURIComponent('검토'.normalize('NFD'))}`))
+    expect(allIssuesServerParams([], parseFilters(new URLSearchParams()), null, names, options).get('statusName')).toBe('검토')
   })
 })

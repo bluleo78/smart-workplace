@@ -15,6 +15,7 @@ import type { ProjectStatus } from '../types/projectStatus';
 import { compareEpicGroups, epicGroupOf, type EpicGroupRef, issueEpicOf } from './epicGroup';
 import { ownLookup } from './ownLookup';
 import { isEpicOrHiddenRef, parentTitleLabel } from './parentRef';
+import { normalizeSingleLine } from './visibleText';
 
 // 하나의 그룹 — key 는 React key·data-testid·droppable id 에 사용, label 은 헤더 표시.
 export interface IssueGroup {
@@ -262,10 +263,12 @@ function groupByProject(issues: IssueResponse[], projectNames?: ReadonlyMap<stri
 }
 
 /**
- * 상태 이름 버킷 비교 키(WP-2317) — 서버 statusNameKey(공백 정리 후 소문자)와 같은 규칙. group-counts 의 키와 묶음 key 가 이 값으로 맞는다.
+ * 상태 이름 버킷 비교 키(WP-2317) — 서버 IssueStatuses.statusNameKey(SingleLineTitles.normalize 뒤 소문자)와 같은 규칙.
+ * group-counts 의 키와 묶음 key 가 이 값으로 맞는다. 안쪽 공백은 합치지 않는다 — 서버가 합치지 않아 「In  Progress」와 「In Progress」를
+ * 다른 묶음으로 세는데 여기서만 합치면 두 묶음 개수가 한 머리에 덮어써진다.
  */
 export function statusNameKey(name: string): string {
-  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+  return normalizeSingleLine(name).toLowerCase();
 }
 
 /**
