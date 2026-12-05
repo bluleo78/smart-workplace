@@ -72,7 +72,8 @@ export function RecoverActions({ issueId, projectKey, run, isManager, model, var
   // 조치할 수 없게 됐을 때 보내지 않은 창을 닫는 일은 부모(카드·배너)가 한다 — 부모가 이 컴포넌트를 내려도 닫히게(WP-2439).
   // WP-2439: 보낸 창인데 실행이 다른 곳에서 움직였거나(revision 변경) 더는 조치할 수 없으면 확인을 막고 안내한다 — 낡은 revision 으로 다시 보내지 않게.
   // 실행 상세(WorkflowRunDetail.recoverMovedAway)와 같은 식이다.
-  const movedAway = held && (openRevision !== run.revision || !canAct)
+  // WP-2439 리뷰 후속: 굳힌 때와 다른 실행이면(실행이 없어졌다 새로 생겨 revision 이 우연히 같아도) 막는다 — 옛 실행의 선택지로 새 실행에 보내지 않게.
+  const movedAway = held && (openRevision !== run.revision || !canAct || (frozen !== null && frozen.runId !== run.runId))
   // 지금 노드 — 모델에 없으면(못 읽음·옛 버전) undefined 로 두어 오류 경로를 내놓지 않는다.
   const current = shown.model?.nodes.find((n) => n.key === shown.curKey)
   return (
