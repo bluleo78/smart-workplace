@@ -168,6 +168,16 @@ class IssueClaimControllerTest extends AgentWorkTestSupport {
     assertUnchanged();
   }
 
+  /** 대기열 라벨이 없는 이슈는 활성 실행이 있어도 NOT_IN_QUEUE — 라벨 유무를 먼저 가려 실행 중임이 드러나지 않는다(WP-2386 리뷰 후속). */
+  @Test
+  void claim_activeWorkflowRunButNoQueueLabel_notInQueue() {
+    long wf = enableWorkflow("labelAdded", "다른 라벨");
+    seedRun(wf, "RUNNING");
+    inTenantRun(() -> issueLabelRepository.remove(issueId, queueLabelId));
+
+    assertRejected(claim(claimerToken, QUEUE), "NOT_IN_QUEUE");
+  }
+
   /** 대기열 라벨이 켜진 워크플로우의 트리거 라벨이면 실행이 아직 없어도 거절 — 곧 워크플로우가 시작한다. */
   @Test
   void claim_queueLabelIsWorkflowTrigger_409() {
