@@ -90,8 +90,9 @@ export default function AgentDetailPage() {
       </AgentDetailFrame>
     );
   }
-  if (agent.isError && !isNotFoundError(agent.error)) {
+  if (agent.isError && !agent.data && !isNotFoundError(agent.error)) {
     // 일시적인 실패(네트워크·5xx) — 지워졌다고 말하지 않고 다시 시도할 수 있게 한다.
+    // 받아 둔 상세가 있으면(저장 뒤 다시 받기만 실패) 화면을 그대로 둔다 — 오류 화면으로 바꾸면 저장하지 않은 입력을 잃는다(WP-2279).
     return (
       <AgentDetailFrame backButton={backButton}>
         <LoadErrorState title="에이전트를 불러오지 못했습니다" queries={[agent]} testId="agent-detail-error" />

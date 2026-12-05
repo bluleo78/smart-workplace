@@ -123,9 +123,8 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
           <Button
             disabled={!dirty || !valid || rename.isPending}
             data-testid="agent-identity-save"
-            onClick={() =>
-              rename.mutate({ userId: agent.id, username: username.trim(), name: name.trim(), description: agent.description ?? '' })
-            }
+            // 기본 정보 저장은 이름·아이디만 보낸다. 맡은 일을 빼면 서버가 그대로 둬서, 화면을 연 뒤 바뀐 맡은 일을 덮어쓰지 않는다(WP-2279).
+            onClick={() => rename.mutate({ userId: agent.id, username: username.trim(), name: name.trim() })}
           >
             저장
           </Button>
@@ -177,15 +176,43 @@ export function AgentRolesSection({ agent }: { agent: AgentResponse }) {
 type DifficultyChoice = 'DEFAULT' | AgentDifficulty;
 
 /**
+ * 저장된 값 위에 고친 값만 따로 드는 글 칸(WP-2279) — draft null 은 손대지 않음이라 보이는 값은 다시 받은 저장 값을 따른다.
+ * draft 는 고친 글과 고칠 때의 저장 값(base)을 함께 든다. 고친 글이 base 와 (앞뒤 공백을 걷어) 같으면 실제로 고친 게 없는 칸이라,
+ * 그사이 다시 받은 저장 값이 바뀌었으면 그 값을 따른다(리뷰: 고쳤다 되돌린 칸이 옛 글을 붙들어 남의 수정을 덮어쓰지 않게).
+ * base 가 그대로면 고친 글을 그대로 보인다 — 치는 중인 앞뒤 공백을 지우지 않는다.
+ * changed 는 실제로 고쳤고 앞뒤 공백을 걷어도 지금 저장 값과 다를 때만 참이다.
+ */
+type TextDraft = { text: string; base: string };
+
+function useTextDraft(saved: string) {
+  const [draft, setDraft] = useState<TextDraft | null>(null);
+  const live = draft !== null && (draft.text.trim() !== draft.base || draft.base === saved);
+  return {
+    value: live ? draft.text : saved,
+    changed: live && draft.text.trim() !== saved,
+    /** 저장할 때 보낼 draft — 바뀌지 않은 칸은 null(보내지도 놓지도 않는다). */
+    sent: live && draft.text.trim() !== saved ? draft : null,
+    set: (text: string) => setDraft({ text, base: saved }),
+    /** 저장 성공 뒤 — 보낸 그 draft 만 놓는다. 저장이 도는 동안 더 친 글자는 남긴다. */
+    release: (sent: TextDraft | null) => {
+      if (sent) setDraft((cur) => (cur === sent ? null : cur));
+    },
+  };
+}
+
+/**
  * 맡은 일과 지시 — 맡은 일(설명, WP-455)은 다른 AI 가 일을 맡길 상대를 고를 때 읽고, 지시(WP-1077)는 이 AI 가 이슈를 맡을 때마다 따른다.
  * 지시는 실행 방식(기본·외부·작업 공간)과 상관없이 따르므로 칸을 늘 열어 둔다(WP-1368 — 예전엔 기본 방식에서 막았다). 개인 비서만 주인이 정해 막는다.
  */
 export function AgentDutySection({ agent }: { agent: AgentResponse }) {
   const rename = useRenameAgent();
+  const qc = useQueryClient();
   const savedDescription = agent.description ?? '';
   const savedInstructions = agent.instructions ?? '';
-  const [description, setDescription] = useState(savedDescription);
-  const [instructions, setInstructions] = useState(savedInstructions);
+  // 맡은 일·지시는 고친 값만 따로 든다(WP-2279) — 처음 연 값을 붙들면 다른 칸만 고쳐 저장해도 화면을 연 뒤
+  // 다른 곳에서 바뀐 값을 옛 값으로 덮어쓴다. 손대지 않은 칸은 다시 받은 저장 값을 따른다.
+  const description = useTextDraft(savedDescription);
+  const instructions = useTextDraft(savedInstructions);
   // 맡을 수 있는 난이도(WP-2245) — 고르기 값은 DEFAULT(도구 기본)|HIGH|MID|LOW. 저장된 값은 출처가 SET 일 때만 등급, 아니면 DEFAULT.
   const savedDifficulty: DifficultyChoice = agent.maxDifficultySource === 'SET' && agent.maxDifficulty ? agent.maxDifficulty : 'DEFAULT';
   // 관리자가 고르고 아직 저장하지 않은 등급만 따로 들고, 없으면 저장된 값을 보인다(WP-2245 리뷰 후속).
@@ -195,9 +222,8 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
   const difficulty = pickedDifficulty ?? savedDifficulty;
   const personal = agent.type === 'PERSONAL';
   // 맡은 일이나 지시·난이도 중 하나라도 저장된 값과 다르면 저장할 수 있다(지시는 실행 방식과 상관없이 따른다, WP-1368).
-  const instructionsChanged = instructions.trim() !== savedInstructions;
   const difficultyChanged = difficulty !== savedDifficulty;
-  const dirty = description.trim() !== savedDescription || instructionsChanged || difficultyChanged;
+  const dirty = description.changed || instructions.changed || difficultyChanged;
 
   return (
     <SettingsSection
@@ -211,17 +237,17 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
         <Textarea
           id="agent-description-input"
           data-testid="agent-description-input"
-          value={description}
+          value={description.value}
           maxLength={AGENT_DESCRIPTION_MAX}
           rows={3}
           disabled={personal}
           placeholder={personal ? undefined : '예: 코드 리뷰를 맡습니다. 변경 이유와 빠진 테스트를 보고 이슈 댓글로 남깁니다.'}
-          onChange={(e) => setDescription(e.target.value)}
+          onChange={(e) => description.set(e.target.value)}
         />
         {/* 칸 설명은 매뉴얼 도움말(맡은 일과 지시를 적는다)로 옮겼다(WP-1281·WP-1507) — 글자 수만 남긴다. */}
         <div className="flex justify-end">
           <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-            {description.length} / {AGENT_DESCRIPTION_MAX}
+            {description.value.length} / {AGENT_DESCRIPTION_MAX}
           </span>
         </div>
       </div>
@@ -230,17 +256,17 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
         <Textarea
           id="agent-instructions-input"
           data-testid="agent-instructions-input"
-          value={instructions}
+          value={instructions.value}
           maxLength={AGENT_INSTRUCTIONS_MAX}
           rows={6}
           disabled={personal}
           placeholder={personal ? undefined : '예:\n- 기획 이슈는 반드시 다른 서비스 사례를 조사해 근거와 링크를 붙인다.\n- 화면이 바뀌면 바뀌기 전·후 시안을 함께 올린다.'}
-          onChange={(e) => setInstructions(e.target.value)}
+          onChange={(e) => instructions.set(e.target.value)}
         />
         {/* 지시가 무엇인지는 매뉴얼 도움말에 있다 — 맡은 일 칸처럼 글자 수만 남긴다. */}
         <div className="flex justify-end">
           <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-            {instructions.length} / {AGENT_INSTRUCTIONS_MAX}
+            {instructions.value.length} / {AGENT_INSTRUCTIONS_MAX}
           </span>
         </div>
       </div>
@@ -268,23 +294,44 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
         <Button
           disabled={!dirty || rename.isPending}
           data-testid="agent-duty-save"
-          onClick={() =>
+          onClick={() => {
+            // 보낸 칸의 draft 만 기억한다 — 보내지 않은 칸(앞뒤 공백만 더함 등)은 저장 뒤에도 놓지 않는다(리뷰 후속).
+            const sentDescription = description.sent;
+            const sentInstructions = instructions.sent;
+            // 저장에 성공하면 상세 캐시에 바로 쓸 값 — 서버가 저장한 것과 같다.
+            const savedPatch: Partial<AgentResponse> = {
+              ...(sentDescription ? { description: sentDescription.text.trim() } : {}),
+              ...(sentInstructions ? { instructions: sentInstructions.text.trim() } : {}),
+              ...(difficultyChanged
+                ? difficulty === 'DEFAULT'
+                  ? { maxDifficultySource: 'DEFAULT' as const, maxDifficulty: agent.defaultMaxDifficulty }
+                  : { maxDifficultySource: 'SET' as const, maxDifficulty: difficulty }
+                : {}),
+            };
             rename.mutate({
               userId: agent.id,
               username: agent.username,
               name: agent.name,
-              // 빈 문자열이면 서버가 지운다(빼면 그대로 둔다).
-              description: description.trim(),
+              // 맡은 일도 바뀌었을 때만 보낸다 — 빈 문자열이면 서버가 지우고, 빼면 서버가 저장된 값을 그대로 둔다.
+              // WP-2279: 지시·난이도만 고쳤는데 화면을 연 뒤 다른 곳에서 바뀐 맡은 일을 옛 값으로 덮어쓰지 않게 한다.
+              ...(description.changed ? { description: description.value.trim() } : {}),
               // 지시는 저장된 값과 달라졌을 때만 보낸다 — 빈 문자열이면 서버가 지우고, 빼면 서버가 저장된 값을 그대로 둔다.
               // WP-1368: 맡은 일만 고쳤는데 화면을 연 뒤 다른 곳(다른 관리자·주인)에서 바뀐 지시를 옛 값으로 덮어쓰지 않게 한다.
-              ...(instructionsChanged ? { instructions: instructions.trim() } : {}),
+              ...(instructions.changed ? { instructions: instructions.value.trim() } : {}),
               // 난이도도 바뀌었을 때만 보낸다 — 「기본」은 빈 문자열(서버가 지워 도구 기본으로), 빼면 서버가 그대로 둔다.
               ...(difficultyChanged ? { maxDifficulty: difficulty === 'DEFAULT' ? '' : difficulty } : {}),
             }, {
-              // 저장했으면 고른 값을 놓고 다시 받은 저장 값을 따른다 — 붙들고 있으면 나중에 바뀐 등급을 또 덮어쓴다.
-              onSuccess: () => setPickedDifficulty(null),
-            })
-          }
+              // 저장했으면 보낸 고친 값을 놓고 다시 받은 저장 값을 따른다 — 붙들고 있으면 나중에 바뀐 값을 또 덮어쓴다.
+              // 저장한 값을 상세 캐시에 먼저 써 둔 뒤 놓는다 — 다시 받기를 기다리지 않아도, 다시 받기가 실패해도
+              // 칸이 옛 글로 돌아가 저장한 것을 잃은 것처럼 보이지 않는다(리뷰 후속). 다시 받으면 서버 값이 이 값을 바꿔 쓴다.
+              onSuccess: () => {
+                qc.setQueryData<AgentResponse>(agentKeys.detail(agent.id), (old) => (old ? { ...old, ...savedPatch } : old));
+                setPickedDifficulty((cur) => (cur === pickedDifficulty ? null : cur));
+                description.release(sentDescription);
+                instructions.release(sentInstructions);
+              },
+            });
+          }}
         >
           저장
         </Button>
