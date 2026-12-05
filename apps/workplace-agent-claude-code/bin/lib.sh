@@ -190,6 +190,8 @@ disk_jobs_running() {
 # 서브셸로 돌린다(MAIN 이 하나도 없으면 지금 cwd 에서 한 번). 한 곳이 실패해도 경고 한 줄만 남기고 다음으로 간다. pnpm 이 없어도 늘 0.
 # 시한(GENIA_DISK_SWEEP_PNPM_TIMEOUT)은 MAIN 모두에 걸친 합이다 — 저장소가 많아도 단계 시한 합이 전체 시한(900초)을 넘지 않게
 # 각 prune 에는 남은 시간만 주고, 다 쓰면 남은 MAIN 은 건너뛴다.
+# 감싸개 잠금(WP-2399): PATH 앞의 bin/shim/pnpm 이 store prune 에 배타 잠금을 건다 — 설치가 공유 잠금을 쥔 채라 GENIA_PNPM_PRUNE_LOCK_WAIT 초 안에
+# 못 잡으면 감싸개가 종료 코드 75 로 끝난다. 이는 실패가 아니라 「도는 작업이 있어 건너뜀」(disk_jobs_running 과 같은 뜻)이라 남은 저장소도 건너뛴다.
 prune_pnpm_store() {
   local main rc left targets=() start=$SECONDS
   if ! command -v pnpm >/dev/null 2>&1; then
@@ -214,7 +216,11 @@ prune_pnpm_store() {
     fi
     rc=0
     bg_wait_timeout "$left" prune_pnpm_store_in "$main" || rc=$?
-    if [ "$rc" -ge 128 ]; then
+    if [ "$rc" = 75 ]; then
+      # 감싸개가 배타 잠금을 못 잡았다(설치 중) — 시한 끊김(rc>=128)·실패보다 먼저 가른다. 다른 저장소도 같은 store 잠금이라 건너뛴다.
+      log "디스크 정리: pnpm — 건너뜀 — 도는 작업"
+      break
+    elif [ "$rc" -ge 128 ]; then
       log "경고: 디스크 정리: pnpm — store prune 이 시한 안에 끝나지 않아 끊음($rc)${main:+ (${main##*/})}"
     elif [ "$rc" = 0 ]; then
       log "디스크 정리: pnpm — store prune 완료${main:+ (${main##*/})}"

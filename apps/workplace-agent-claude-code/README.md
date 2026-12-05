@@ -13,6 +13,7 @@ Works 가 띄우는 AI Pod 의 작업 공간 이미지다(WP-1252). runner(`apps
 - Claude Code `2.1.330`(npm 전역 설치, `DISABLE_AUTOUPDATER=1`). 버전은 고정하고 손으로 올린다 — 칸이 쓰는 Code Mode 가 실험 기능이라 릴리스마다 바뀔 수 있다. 올릴 때는 다른 실행기 이미지 세 개의 `CLAUDE_CODE_VERSION` 도 같이 올리고(테스트가 같은지 본다), 아래 「Code Mode 확인」을 다시 한다
 - 언어 서버 jdtls, typescript-language-server
 - 플러그인 8개: 빌드할 때 `/home/agent` 에 받아 이미지에 넣는다. 버전은 [plugins.lock](plugins.lock)에 고정한다. 받은 버전이 lock 과 다르면 빌드가 실패한다. superpowers 는 만든 사람의 마켓플레이스(`obra/superpowers-marketplace`)에서 받는다(최신을 바로 싣는다). Gen:iA Code 이미지도 이 lock 을 받는다(`genia-works` 만 빼고).
+- pnpm 감싸개(WP-2399, `bin/shim/pnpm`) — PATH 맨 앞에 두어 install 등 store 를 쓰는 명령은 공유 잠금, 디스크 정리의 `pnpm store prune` 은 배타 잠금(`$npm_config_store_dir/.genia-store.lock`)으로 겹치지 않게 한 뒤 원래 pnpm 에 넘긴다(prune 은 설치가 끝나길 `GENIA_PNPM_PRUNE_LOCK_WAIT` 초 기다리다 못 잡으면 종료 75)
 - 사용자 `agent`(UID/GID 1001)
 
 ## 엔트리포인트 (`bin/entrypoint`, 함수는 `bin/lib.sh`)
