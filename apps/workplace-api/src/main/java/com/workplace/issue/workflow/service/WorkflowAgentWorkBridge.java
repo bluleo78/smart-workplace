@@ -835,11 +835,14 @@ public class WorkflowAgentWorkBridge {
    * 닫고, 실행마다 이벤트 {@code RUN_CANCELED} 를 쌓고 {@link WorkflowRunEnded}(CANCELED) 를 발행한다. 활성 실행이 없으면
    * 아무것도 하지 않는다.
    *
-   * <p>agent_work 는 건드리지 않는다 — 닫힘 경로가 곁에서 부르는 기존 종료({@code endAllOnIssueDone}·{@code
+   * <p>(질문 대기 행 외의) agent_work 는 건드리지 않는다 — 닫힘 경로가 곁에서 부르는 기존 종료({@code endAllOnIssueDone}·{@code
    * cancelAllForIssues})가 지금 규칙대로 닫는다. 다시 열어도 되살리지 않는다(옛 실행은 CANCELED 로 남고 새로 시작한다). 닫기는 아무도 깨우지
    * 않는다.
    *
    * <p>이벤트 행위자는 null(시스템) — 닫은 사람은 이슈 이력에 남고, 이 메서드는 여러 닫힘 경로(상태 삭제 일괄 이동 포함)가 공유한다.
+   *
+   * <p>예외(WP-2422): 테넌트 문맥이 없으면 {@link WorkflowRunEnded} 이벤트만 건너뛰고, 질문 대기 행 닫기({@link
+   * #onRunEnded(long, long, boolean)})는 직접 한다.
    */
   public void onIssuesClosed(Collection<Long> issueIds) {
     if (issueIds == null || issueIds.isEmpty()) {
@@ -860,7 +863,8 @@ public class WorkflowAgentWorkBridge {
 
   /**
    * 취소로 끝난 실행 하나의 기록 — 이벤트 {@code RUN_CANCELED} 를 쌓고 {@link WorkflowRunEnded}(CANCELED) 를 발행한다. 이슈
-   * 닫힘과 조치 CANCEL 이 같은 모양을 남기게 한곳에 둔다(실행 행·방문 상태는 부르는 쪽이 이미 바꿨다).
+   * 닫힘과 조치 CANCEL 이 같은 모양을 남기게 한곳에 둔다(실행 행·방문 상태는 부르는 쪽이 이미 바꿨다). 테넌트 문맥이 없으면 이벤트만 건너뛰고 질문 대기 행 닫기는
+   * 직접 한다(WP-2422).
    *
    * @param reason 취소 사유(ISSUE_CLOSED·RECOVER)
    * @param actorId 취소한 사람(시스템이면 null)
@@ -880,8 +884,16 @@ public class WorkflowAgentWorkBridge {
         objectMapper.writeValueAsString(WorkflowRunWriter.map("node", node, "reason", reason)),
         actorId,
         now);
-    publisher.publishEvent(
-        new WorkflowRunEnded(TenantContext.get(), runId, issueId, RunState.CANCELED));
+    // WP-2422: 테넌트 문맥이 없는 시스템·백그라운드 스레드가 닫아도 NPE(null → long 언박싱)로 닫기 전체가 되돌아가지 않게,
+    // 바깥 이벤트(WorkflowRunEnded)는 테넌트가 없으면 건너뛴다. 다만 그 이벤트의 동기 리스너인 onRunEnded 가
+    // 질문 대기(INPUT_REQUIRED) 행을 닫으므로, 이벤트를 건너뛰는 갈래에서는 본체를 직접 불러 행이 남지 않게 한다.
+    // (정상 경로는 이벤트를 발행해 리스너가 한 번만 부른다 — 이중 호출 방지)
+    Long tenantId = TenantContext.get();
+    if (tenantId == null) {
+      onRunEnded(issueId, runId, true);
+      return;
+    }
+    publisher.publishEvent(new WorkflowRunEnded(tenantId, runId, issueId, RunState.CANCELED));
   }
 
   /**
