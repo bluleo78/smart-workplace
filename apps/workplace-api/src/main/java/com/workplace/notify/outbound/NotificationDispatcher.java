@@ -253,7 +253,9 @@ public class NotificationDispatcher {
           actorId(e.actor()),
           null,
           // WP-869: 새 상태 이름을 알림에 남긴다(인박스·푸시 문구 「상태를 '<이름>'으로/로 변경했습니다」 — 조사는 받침에 맞춘다)
-          e.newStatusName());
+          e.newStatusName(),
+          // WP-2367: 연동이 낸 변경이면 행위자 라벨(「GitLab 연동」)을 알림에 남긴다 — 사람 경로는 null
+          e.actorLabel());
     } catch (Exception ex) {
       log.warn("[notify] status_changed 알림 실패 issueId={}: {}", e.issueId(), ex.getMessage());
     }

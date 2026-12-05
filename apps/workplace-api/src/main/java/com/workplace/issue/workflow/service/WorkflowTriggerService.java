@@ -160,6 +160,8 @@ public class WorkflowTriggerService {
   /** 상태 변경 트리거 — 바뀐 뒤 상태 이름이 트리거 상태와 같으면 맞는다. 닫는 상태로 바꾼 것은 닫힌 이슈라 건너뛴다. */
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
   public void onStatusChanged(IssueStatusChangedEvent e) {
+    // 연동(actorLabel 있음)이 낸 상태 변경은 트리거 실행을 만들지 않는다 — 연동 반영이 워크플로우를 시작하는 연쇄를 막는다(WP-2367).
+    if (e.actorLabel() != null) return;
     String to = e.newStatusName();
     String changedTo = to == null || to.isBlank() ? null : ProjectVocabulary.norm(to);
     submit(

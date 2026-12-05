@@ -27,7 +27,11 @@ public class PushContentService {
   @Transactional(readOnly = true)
   public PushMessage forInbox(InboxPushRequestedEvent e) {
     // 행위자 없음/탈퇴 등으로 이름 조회 실패 시 "시스템" — 프론트 InboxPanel 의 `n.actorName ?? '시스템'` 과 표기 통일.
-    String actor = e.actorId() == null ? "시스템" : repo.findUserName(e.actorId()).orElse("시스템");
+    // 행위자 사용자가 없어도 연동이 낸 변경이면 그 라벨(「GitLab 연동」, WP-2367)을 쓴다.
+    String actor =
+        e.actorId() == null
+            ? (e.actorLabel() != null ? e.actorLabel() : "시스템")
+            : repo.findUserName(e.actorId()).orElse("시스템");
     // 카테고리는 이벤트가 정한 값(수신자 묶음별 — AI_QUESTION 의 멘션 수신자는 MENTION). 이슈/일정 분기는 카테고리가 아니라 유형으로
     // 가른다 — MENTION 카테고리의 이슈 챗 알림이 일정 분기로 빠져 푸시가 사라지지 않게(WP-452).
     PushCategory category = e.category();

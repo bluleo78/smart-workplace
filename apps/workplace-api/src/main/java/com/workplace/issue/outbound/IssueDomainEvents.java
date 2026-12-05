@@ -166,6 +166,9 @@ public final class IssueDomainEvents {
   /**
    * 상태 전이 (예: TODO → IN_PROGRESS). previousStatus·newStatus 는 범주, previousStatusName·newStatusName
    * 은 사람이 읽는 프로젝트 상태 이름(WP-807). 같은 범주 안 이동(진행 중 → 검토 중)도 발행되며 그때는 범주가 같다.
+   *
+   * @param actorLabel 외부 연동(예: 저장소 연동)이 낸 변경의 행위자 라벨. 사람이 직접 바꾼 경우는 null (WP-2367). 값이 있으면 워크플로우
+   *     트리거·ai-agent 리스너는 이 변경으로 새 실행을 시작하지 않는다.
    */
   public record IssueStatusChangedEvent(
       long issueId,
@@ -178,7 +181,37 @@ public final class IssueDomainEvents {
       String newStatus,
       String previousStatusName,
       String newStatusName,
-      Instant occurredAt) {}
+      Instant occurredAt,
+      String actorLabel) {
+
+    /** actorLabel 없는(사람이 낸) 변경용 편의 생성자 — 라벨이 생기기 전의 11인자 호출부·테스트를 그대로 두려고 남긴다(WP-2367). */
+    public IssueStatusChangedEvent(
+        long issueId,
+        String projectKey,
+        String issueKey,
+        String title,
+        UserSummary actor,
+        List<UserSummary> assignees,
+        String previousStatus,
+        String newStatus,
+        String previousStatusName,
+        String newStatusName,
+        Instant occurredAt) {
+      this(
+          issueId,
+          projectKey,
+          issueKey,
+          title,
+          actor,
+          assignees,
+          previousStatus,
+          newStatus,
+          previousStatusName,
+          newStatusName,
+          occurredAt,
+          null);
+    }
+  }
 
   /** 우선순위 변경 (예: MID → HIGHEST). 상태 변경과 대칭적으로 모든 변경에 발행(임계치 조건 없음, #613). */
   public record IssuePriorityChangedEvent(

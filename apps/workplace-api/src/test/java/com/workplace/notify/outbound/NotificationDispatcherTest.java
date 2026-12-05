@@ -131,7 +131,40 @@ class NotificationDispatcherTest {
             eq(9L),
             eq(null),
             // WP-869: 새 상태 이름을 알림에 넘긴다
-            eq("진행 중"));
+            eq("진행 중"),
+            // WP-2367: 사람 경로는 행위자 라벨이 없다
+            eq(null));
+  }
+
+  /** WP-2367: 연동이 낸 상태 변경은 행위자 라벨을 알림 생성에 그대로 넘긴다. */
+  @Test
+  void onIssueStatusChanged_passesActorLabel() {
+    var e =
+        new IssueStatusChangedEvent(
+            12L,
+            "WP",
+            "WP-12",
+            "t",
+            null,
+            List.of(ASSIGNEE_A),
+            "TODO",
+            "IN_PROGRESS",
+            "할 일",
+            "진행 중",
+            Instant.now(),
+            "GitLab 연동");
+
+    dispatcher.onIssueStatusChanged(e);
+
+    verify(service)
+        .createWithWatchersAndFanOut(
+            eq(NotificationType.STATUS_CHANGED),
+            eq(12L),
+            eq(List.of(ASSIGNEE_A)),
+            eq(null),
+            eq(null),
+            eq("진행 중"),
+            eq("GitLab 연동"));
   }
 
   /**

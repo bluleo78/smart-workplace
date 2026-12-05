@@ -69,19 +69,28 @@ public class NotificationService {
       long issueId,
       Long commentId,
       String statusName,
-      String agentWorkState) {
+      String agentWorkState,
+      String actorLabel) {
 
-    /** 상태 이름·AI 작업 상태 없는 알림. */
+    /** 상태 이름·AI 작업 상태·행위자 라벨 없는 알림. */
     static IssueNotice of(NotificationType type, Long actorId, long issueId, Long commentId) {
-      return new IssueNotice(type, actorId, issueId, commentId, null, null);
+      return new IssueNotice(type, actorId, issueId, commentId, null, null, null);
     }
 
     IssueNotice withStatusName(String statusName) {
-      return new IssueNotice(type, actorId, issueId, commentId, statusName, agentWorkState);
+      return new IssueNotice(
+          type, actorId, issueId, commentId, statusName, agentWorkState, actorLabel);
     }
 
     IssueNotice withAgentWorkState(String agentWorkState) {
-      return new IssueNotice(type, actorId, issueId, commentId, statusName, agentWorkState);
+      return new IssueNotice(
+          type, actorId, issueId, commentId, statusName, agentWorkState, actorLabel);
+    }
+
+    /** 연동이 낸 변경의 행위자 라벨(WP-2367) — 행위자 사용자가 없을 때 목록·푸시가 이 라벨을 보인다. */
+    IssueNotice withActorLabel(String actorLabel) {
+      return new IssueNotice(
+          type, actorId, issueId, commentId, statusName, agentWorkState, actorLabel);
     }
   }
 
@@ -418,7 +427,8 @@ public class NotificationService {
         n.issueId(),
         n.commentId(),
         n.statusName(),
-        n.agentWorkState());
+        n.agentWorkState(),
+        n.actorLabel());
     // 페이로드는 경량(클라가 수신 즉시 쿼리 invalidate). 상세는 REST 재조회. 이슈 키는 외부 AI 가 맡은 프로젝트의 알림에만 깨어나도록 거르는
     // 데 쓴다(WP-720).
     Map<String, Object> payload = issuePayload(n);
@@ -482,7 +492,10 @@ public class NotificationService {
             null,
             null,
             n.statusName(),
-            n.agentWorkState()));
+            n.agentWorkState(),
+            null,
+            false,
+            n.actorLabel()));
   }
 
   /** 이슈 밖 알림(일정·노트·리마인더·계정) 푸시 — eventTitle 없이 보내는 대부분의 경로용으로, 아래 7인자에 null 을 넘긴다. */
@@ -546,8 +559,26 @@ public class NotificationService {
       Long actorId,
       Long commentId,
       String statusName) {
+    createWithWatchersAndFanOut(type, issueId, assignees, actorId, commentId, statusName, null);
+  }
+
+  /**
+   * 위 + 연동 행위자 라벨(WP-2367). 연동(GitLab 등)이 낸 상태 변경은 행위자 사용자가 없어, 알림 행에 라벨을 남겨 목록·푸시가 「시스템」 대신
+   * 「GitLab 연동」을 보이게 한다. 라벨이 null 이면 위 오버로드와 같다.
+   */
+  @Transactional
+  public void createWithWatchersAndFanOut(
+      NotificationType type,
+      long issueId,
+      List<UserSummary> assignees,
+      Long actorId,
+      Long commentId,
+      String statusName,
+      String actorLabel) {
     create(
-        IssueNotice.of(type, actorId, issueId, commentId).withStatusName(statusName),
+        IssueNotice.of(type, actorId, issueId, commentId)
+            .withStatusName(statusName)
+            .withActorLabel(actorLabel),
         assigneesAndWatchers(issueId, assignees));
   }
 

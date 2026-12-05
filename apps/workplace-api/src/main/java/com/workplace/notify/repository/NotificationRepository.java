@@ -114,7 +114,7 @@ public class NotificationRepository {
   /** 수신자별 1행씩 batch insert. created_at 은 DB default, read_at 은 null(안읽음). */
   public void insertBatch(
       List<Long> recipientIds, NotificationType type, Long actorId, long issueId, Long commentId) {
-    insertBatch(recipientIds, type, actorId, issueId, commentId, null, null);
+    insertBatch(recipientIds, type, actorId, issueId, commentId, null, null, null);
   }
 
   /**
@@ -129,7 +129,8 @@ public class NotificationRepository {
       long issueId,
       Long commentId,
       String statusName,
-      String agentWorkState) {
+      String agentWorkState,
+      String actorLabel) {
     List<Query> rows =
         recipientIds.stream()
             .map(
@@ -142,7 +143,9 @@ public class NotificationRepository {
                             .set(NOTIFICATION.ISSUE_ID, issueId)
                             .set(NOTIFICATION.COMMENT_ID, commentId)
                             .set(NOTIFICATION.STATUS_NAME, statusName)
-                            .set(NOTIFICATION.AGENT_WORK_STATE, agentWorkState))
+                            .set(NOTIFICATION.AGENT_WORK_STATE, agentWorkState)
+                            // WP-2367: 연동이 낸 변경의 행위자 라벨(행위자 사용자가 없을 때 목록이 이름 대신 보인다)
+                            .set(NOTIFICATION.ACTOR_LABEL, actorLabel))
             .toList();
     dsl.batch(rows).execute();
   }
@@ -307,6 +310,7 @@ public class NotificationRepository {
             NOTIFICATION.TYPE,
             NOTIFICATION.ACTOR_ID,
             USER.NAME,
+            NOTIFICATION.ACTOR_LABEL,
             USER.KIND,
             NOTIFICATION.ISSUE_ID,
             PROJECT.KEY,
@@ -354,7 +358,10 @@ public class NotificationRepository {
                   r.get(NOTIFICATION.ID),
                   r.get(NOTIFICATION.TYPE),
                   r.get(NOTIFICATION.ACTOR_ID),
-                  r.get(USER.NAME),
+                  // 행위자 사용자가 없고 연동 라벨이 있으면 라벨(WP-2367), 아니면 기존 이름(없으면 null 그대로)
+                  r.get(NOTIFICATION.ACTOR_ID) == null && r.get(NOTIFICATION.ACTOR_LABEL) != null
+                      ? r.get(NOTIFICATION.ACTOR_LABEL)
+                      : r.get(USER.NAME),
                   r.get(USER.KIND),
                   r.get(NOTIFICATION.ISSUE_ID),
                   r.get(PROJECT.KEY),

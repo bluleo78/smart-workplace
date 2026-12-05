@@ -160,6 +160,11 @@ public class Notification extends TableImpl<NotificationRecord> {
      */
     public final TableField<NotificationRecord, Boolean> MAIL_SEND_UNKNOWN = createField(DSL.name("mail_send_unknown"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("false"), SQLDataType.BOOLEAN)), this, "");
 
+    /**
+     * The column <code>public.notification.actor_label</code>.
+     */
+    public final TableField<NotificationRecord, String> ACTOR_LABEL = createField(DSL.name("actor_label"), SQLDataType.VARCHAR(100), this, "");
+
     private Notification(Name alias, Table<NotificationRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

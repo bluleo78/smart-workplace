@@ -156,6 +156,81 @@ class NotificationServiceTest extends IntegrationTestBase {
         .satisfies(e -> assertThat(e.statusName()).isEqualTo("검토 중"));
   }
 
+  /** WP-2367: 행위자 없는 연동 상태 변경은 actor_label 을 저장하고 목록 actorName·푸시 이벤트가 라벨을 쓴다. */
+  @Test
+  void 연동_상태변경_알림은_행위자라벨을_저장하고_목록에_보인다() {
+    long owner = seedUser();
+    long assignee = seedUser();
+    long issueId = seedIssue(owner);
+    settings.update(
+        assignee,
+        new UpdateNotificationSettingsRequest(
+            null,
+            List.of(
+                new CellChange(
+                    NotificationSettingItem.ISSUE_STATUS_CHANGED, NotificationActor.HUMAN, true))));
+
+    service.createWithWatchersAndFanOut(
+        NotificationType.STATUS_CHANGED,
+        issueId,
+        List.of(new UserSummary(assignee, "a", "담당", "HUMAN")),
+        null,
+        null,
+        "진행 중",
+        "GitLab 연동");
+
+    assertThat(
+            dsl.select(NOTIFICATION.ACTOR_LABEL)
+                .from(NOTIFICATION)
+                .where(NOTIFICATION.RECIPIENT_ID.eq(assignee))
+                .fetchOne(NOTIFICATION.ACTOR_LABEL))
+        .isEqualTo("GitLab 연동");
+    assertThat(service.listRecent(assignee, 20, 0))
+        .singleElement()
+        .satisfies(
+            n -> {
+              assertThat(n.actorId()).isNull();
+              assertThat(n.actorName()).isEqualTo("GitLab 연동");
+            });
+    assertThat(events.stream(InboxPushRequestedEvent.class))
+        .singleElement()
+        .satisfies(e -> assertThat(e.actorLabel()).isEqualTo("GitLab 연동"));
+  }
+
+  /** 사람 행위자의 상태 변경은 actor_label 이 null 이고 목록 actorName 은 기존 사용자 이름이다. */
+  @Test
+  void 사람_상태변경_알림은_행위자라벨이_null이다() {
+    long actor = seedUser();
+    long assignee = seedUser();
+    long issueId = seedIssue(actor);
+    settings.update(
+        assignee,
+        new UpdateNotificationSettingsRequest(
+            null,
+            List.of(
+                new CellChange(
+                    NotificationSettingItem.ISSUE_STATUS_CHANGED, NotificationActor.HUMAN, true))));
+
+    service.createWithWatchersAndFanOut(
+        NotificationType.STATUS_CHANGED,
+        issueId,
+        List.of(new UserSummary(assignee, "a", "담당", "HUMAN")),
+        actor,
+        null,
+        "진행 중",
+        null);
+
+    assertThat(
+            dsl.select(NOTIFICATION.ACTOR_LABEL)
+                .from(NOTIFICATION)
+                .where(NOTIFICATION.RECIPIENT_ID.eq(assignee))
+                .fetchOne(NOTIFICATION.ACTOR_LABEL))
+        .isNull();
+    assertThat(service.listRecent(assignee, 20, 0))
+        .singleElement()
+        .satisfies(n -> assertThat(n.actorName()).isNotNull());
+  }
+
   /** 상태 이름이 없는 경로(기존 5인자·다른 유형)는 status_name 을 비워 둔다 — 프론트·푸시가 기존 문구로 돌아간다. */
   @Test
   void 상태이름없는_알림은_statusName이_null이다() {
