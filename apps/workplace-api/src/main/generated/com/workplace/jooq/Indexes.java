@@ -114,6 +114,7 @@ import com.workplace.jooq.tables.MailDraftAttachment;
 import com.workplace.jooq.tables.MailDraftForward;
 import com.workplace.jooq.tables.MailOauthState;
 import com.workplace.jooq.tables.MailSignatureImage;
+import com.workplace.jooq.tables.MailTodoSuggestion;
 import com.workplace.jooq.tables.Membership;
 import com.workplace.jooq.tables.Message;
 import com.workplace.jooq.tables.MessageActionProposal;
@@ -457,6 +458,9 @@ public class Indexes {
     public static final Index IDX_MAIL_DRAFT_USER_ACCOUNT = Internal.createIndex(DSL.name("idx_mail_draft_user_account"), MailDraft.MAIL_DRAFT, new OrderField[] { MailDraft.MAIL_DRAFT.USER_ID, MailDraft.MAIL_DRAFT.ACCOUNT_ID }, false);
     public static final Index IDX_MAIL_OAUTH_STATE_TENANT_EXPIRES = Internal.createIndex(DSL.name("idx_mail_oauth_state_tenant_expires"), MailOauthState.MAIL_OAUTH_STATE, new OrderField[] { MailOauthState.MAIL_OAUTH_STATE.TENANT_ID, MailOauthState.MAIL_OAUTH_STATE.EXPIRES_AT }, false);
     public static final Index IDX_MAIL_SIGNATURE_IMAGE_TENANT_USER = Internal.createIndex(DSL.name("idx_mail_signature_image_tenant_user"), MailSignatureImage.MAIL_SIGNATURE_IMAGE, new OrderField[] { MailSignatureImage.MAIL_SIGNATURE_IMAGE.TENANT_ID, MailSignatureImage.MAIL_SIGNATURE_IMAGE.USER_ID }, false);
+    public static final Index IDX_MAIL_TODO_SUGGESTION_MESSAGE = Internal.createIndex(DSL.name("idx_mail_todo_suggestion_message"), MailTodoSuggestion.MAIL_TODO_SUGGESTION, new OrderField[] { MailTodoSuggestion.MAIL_TODO_SUGGESTION.EMAIL_MESSAGE_ID }, false);
+    public static final Index IDX_MAIL_TODO_SUGGESTION_USER_STATUS = Internal.createIndex(DSL.name("idx_mail_todo_suggestion_user_status"), MailTodoSuggestion.MAIL_TODO_SUGGESTION, new OrderField[] { MailTodoSuggestion.MAIL_TODO_SUGGESTION.USER_ID, MailTodoSuggestion.MAIL_TODO_SUGGESTION.STATUS, MailTodoSuggestion.MAIL_TODO_SUGGESTION.CREATED_AT.desc() }, false);
+    public static final Index IDX_MAIL_TODO_SUGGESTION_USER_THREAD = Internal.createIndex(DSL.name("idx_mail_todo_suggestion_user_thread"), MailTodoSuggestion.MAIL_TODO_SUGGESTION, new OrderField[] { MailTodoSuggestion.MAIL_TODO_SUGGESTION.USER_ID, MailTodoSuggestion.MAIL_TODO_SUGGESTION.THREAD_KEY }, false);
     public static final Index IDX_MEMBERSHIP_TENANT = Internal.createIndex(DSL.name("idx_membership_tenant"), Membership.MEMBERSHIP, new OrderField[] { Membership.MEMBERSHIP.TENANT_ID }, false);
     public static final Index IDX_MEMBERSHIP_USER = Internal.createIndex(DSL.name("idx_membership_user"), Membership.MEMBERSHIP, new OrderField[] { Membership.MEMBERSHIP.USER_ID }, false);
     public static final Index IDX_MESSAGE_ACTION_PROPOSAL_CHANNEL = Internal.createIndex(DSL.name("idx_message_action_proposal_channel"), MessageActionProposal.MESSAGE_ACTION_PROPOSAL, new OrderField[] { MessageActionProposal.MESSAGE_ACTION_PROPOSAL.CHANNEL_ID, MessageActionProposal.MESSAGE_ACTION_PROPOSAL.TENANT_ID }, false);

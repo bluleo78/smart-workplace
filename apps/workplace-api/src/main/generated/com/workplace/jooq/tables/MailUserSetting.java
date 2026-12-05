@@ -6,6 +6,7 @@ package com.workplace.jooq.tables;
 
 import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
+import com.workplace.jooq.tables.Project.ProjectPath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.records.MailUserSettingRecord;
@@ -91,6 +92,11 @@ public class MailUserSetting extends TableImpl<MailUserSettingRecord> {
      */
     public final TableField<MailUserSettingRecord, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
 
+    /**
+     * The column <code>public.mail_user_setting.todo_project_id</code>.
+     */
+    public final TableField<MailUserSettingRecord, Long> TODO_PROJECT_ID = createField(DSL.name("todo_project_id"), SQLDataType.BIGINT, this, "");
+
     private MailUserSetting(Name alias, Table<MailUserSettingRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -175,7 +181,7 @@ public class MailUserSetting extends TableImpl<MailUserSettingRecord> {
 
     @Override
     public List<ForeignKey<MailUserSettingRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.MAIL_USER_SETTING__FK_MAIL_USER_SETTING_TENANT, Keys.MAIL_USER_SETTING__MAIL_USER_SETTING_USER_ID_FKEY);
+        return Arrays.asList(Keys.MAIL_USER_SETTING__FK_MAIL_USER_SETTING_TENANT, Keys.MAIL_USER_SETTING__MAIL_USER_SETTING_TODO_PROJECT_ID_FKEY, Keys.MAIL_USER_SETTING__MAIL_USER_SETTING_USER_ID_FKEY);
     }
 
     private transient TenantPath _tenant;
@@ -188,6 +194,18 @@ public class MailUserSetting extends TableImpl<MailUserSettingRecord> {
             _tenant = new TenantPath(this, Keys.MAIL_USER_SETTING__FK_MAIL_USER_SETTING_TENANT, null);
 
         return _tenant;
+    }
+
+    private transient ProjectPath _project;
+
+    /**
+     * Get the implicit join path to the <code>public.project</code> table.
+     */
+    public ProjectPath project() {
+        if (_project == null)
+            _project = new ProjectPath(this, Keys.MAIL_USER_SETTING__MAIL_USER_SETTING_TODO_PROJECT_ID_FKEY, null);
+
+        return _project;
     }
 
     private transient UserPath _user;

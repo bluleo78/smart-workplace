@@ -46,7 +46,8 @@ class MailSummaryDeciderTest {
         personalSkipped,
         OffsetDateTime.now(),
         null, // 유효 분류 — 공용 분류(null)와 같다
-        false); // 사내 발신 아님
+        false, // 사내 발신 아님
+        "thread-1");
   }
 
   private static AnalysisContext common(

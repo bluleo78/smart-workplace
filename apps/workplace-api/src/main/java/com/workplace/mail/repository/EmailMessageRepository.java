@@ -2572,6 +2572,7 @@ public class EmailMessageRepository {
             EMAIL_MESSAGE.AI_PERSONAL_SUMMARIZED_AT,
             EMAIL_MESSAGE.AI_PERSONAL_SUMMARY_SKIPPED,
             EMAIL_MESSAGE.RECEIVED_AT,
+            EMAIL_MESSAGE.THREAD_ID, // WP-2391: 할 일 제안의 스레드 키
             effectiveCategoryField(), // WP-1341: ⑤ 규칙·개인 요약 생략이 읽는 유효 분류
             // WP-1346: 사내 발신 판정을 같은 조회에서 — 분석마다 판정용 트랜잭션을 따로 열지 않는다
             MailPeopleRepository.senderIsMemberField(EMAIL_MESSAGE.FROM_ADDRESS, requireTenantId())
@@ -2615,7 +2616,8 @@ public class EmailMessageRepository {
                     Boolean.TRUE.equals(r.get(EMAIL_MESSAGE.AI_PERSONAL_SUMMARY_SKIPPED)),
                     r.get(EMAIL_MESSAGE.RECEIVED_AT),
                     r.get(EFFECTIVE_CATEGORY, String.class),
-                    Boolean.TRUE.equals(r.get(SENDER_IS_MEMBER, Boolean.class))));
+                    Boolean.TRUE.equals(r.get(SENDER_IS_MEMBER, Boolean.class)),
+                    r.get(EMAIL_MESSAGE.THREAD_ID)));
   }
 
   /**
@@ -2762,7 +2764,8 @@ public class EmailMessageRepository {
       boolean personalSummarySkipped,
       OffsetDateTime receivedAt,
       String category,
-      boolean senderIsMember) {}
+      boolean senderIsMember,
+      String threadId) {}
 
   /** WP-149 ⑤ 규칙 입력 행. raw 가 null 이면 ④ 미분석(또는 배포 전 분류) — 재계산하지 않는다. */
   public record RuleRow(

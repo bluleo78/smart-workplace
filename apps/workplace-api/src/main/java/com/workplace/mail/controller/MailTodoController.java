@@ -1,0 +1,54 @@
+package com.workplace.mail.controller;
+
+import com.workplace.mail.dto.MailTodoAcceptRequest;
+import com.workplace.mail.dto.MailTodoAccepted;
+import com.workplace.mail.dto.MailTodoListResponse;
+import com.workplace.mail.service.MailTodoService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 메일 할 일 제안 REST(WP-2391) — 받은 메일에서 뽑은 제안의 목록·이슈로 담기·「할 일 아님」. @AuthenticationPrincipal callerId 본인
+ * 제안만 다룬다(남의 것은 404). 다른 메일 컨트롤러처럼 별도 권한 어노테이션은 없다.
+ */
+@RestController
+@RequiredArgsConstructor
+@RequestMapping("/api/v1/mail/todo-suggestions")
+public class MailTodoController {
+
+  private final MailTodoService service;
+
+  /** 내 제안 목록 — status 기본 SUGGESTED, 세 값이 아니면 400. */
+  @GetMapping
+  public MailTodoListResponse list(
+      @AuthenticationPrincipal Long callerId,
+      @RequestParam(defaultValue = "SUGGESTED") String status) {
+    return service.list(callerId, status);
+  }
+
+  /** 제안을 이슈로 담는다 — 만든 이슈 키를 돌려준다. */
+  @PostMapping("/{id}/accept")
+  public MailTodoAccepted accept(
+      @AuthenticationPrincipal Long callerId,
+      @PathVariable long id,
+      @RequestBody @Valid MailTodoAcceptRequest req) {
+    return service.accept(callerId, id, req);
+  }
+
+  /** 「할 일 아님」 처리. */
+  @PostMapping("/{id}/dismiss")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void dismiss(@AuthenticationPrincipal Long callerId, @PathVariable long id) {
+    service.dismiss(callerId, id);
+  }
+}

@@ -35,6 +35,16 @@ describe('buildPersonalAnalysisPrompt', () => {
     expect(buildPersonalAnalysisPrompt({ includeNeedsReply, includePersonalSummary, includeCategory })).toMatchSnapshot();
   });
 
+  it('WP-2391: includeTodos 면 todos 필드·규칙·[받은 시각] 안내, 아니면 없음', () => {
+    const base = { includeNeedsReply: true, includePersonalSummary: false, includeCategory: false };
+    const on = buildPersonalAnalysisPrompt({ ...base, includeTodos: true });
+    expect(on).toContain('"todos"');
+    expect(on).toContain('MY_TASK');
+    expect(on).toContain('AWAITING_REPLY');
+    expect(on).toContain('[받은 시각]');
+    expect(buildPersonalAnalysisPrompt({ ...base, includeTodos: false })).not.toContain('"todos"');
+  });
+
   it('회신필요 기준 — [나] 직접 요청만 true, CC 는 직접 지칭 시만, 애매하면 false', () => {
     const p = buildPersonalAnalysisPrompt({ includeNeedsReply: true, includePersonalSummary: false, includeCategory: false });
     expect(p).toContain('[나]에게 직접');

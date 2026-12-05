@@ -120,6 +120,11 @@ describe('buildPersonalUserMessage', () => {
         '[본문]\n금요일까지 확인 부탁드립니다',
     );
   });
+  it('WP-2391: receivedAt 이 있으면 [제목] 바로 뒤에 [받은 시각] 줄, 없으면 줄 없음', () => {
+    const msg = buildPersonalUserMessage({ ...base, receivedAt: '2026-12-02(수) 10:15' });
+    expect(msg).toContain('[제목] 배포 일정 확인 부탁드립니다\n[받은 시각] 2026-12-02(수) 10:15\n[본문]');
+    expect(buildPersonalUserMessage(base)).not.toContain('[받은 시각]');
+  });
   it('CC·없음·알 수 없음 표기', () => {
     expect(buildPersonalUserMessage({ ...base, recipient: { myRole: 'CC', toCount: 2, ccCount: 1 } })).toContain('[받는 사람] 나는 CC · To 2명 · CC 1명');
     expect(buildPersonalUserMessage({ ...base, recipient: { myRole: 'NONE', toCount: 2, ccCount: 0 } })).toContain('[받는 사람] 나는 To·CC 에 없음');
@@ -167,7 +172,7 @@ describe('runMailAnalyzeContent / runMailAnalyzePersonal', () => {
       },
       { client: fakeClient },
     );
-    expect(out).toEqual({ needsReply: true, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null });
+    expect(out).toEqual({ needsReply: true, personalSummary: null, personalSummaryValid: false, category: null, personalCategory: null, todos: null });
     expect(vi.mocked(runSdkCollect).mock.calls[0][0].systemPrompt).not.toContain('personalSummary');
   });
 });

@@ -12,6 +12,7 @@ import com.workplace.jooq.tables.EmailAttachment.EmailAttachmentPath;
 import com.workplace.jooq.tables.EmailCalendarInvite.EmailCalendarInvitePath;
 import com.workplace.jooq.tables.EmailContent.EmailContentPath;
 import com.workplace.jooq.tables.EmailFolder.EmailFolderPath;
+import com.workplace.jooq.tables.MailTodoSuggestion.MailTodoSuggestionPath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.records.EmailMessageRecord;
 
@@ -448,6 +449,19 @@ public class EmailMessage extends TableImpl<EmailMessageRecord> {
             _emailCalendarInvite = new EmailCalendarInvitePath(this, null, Keys.EMAIL_CALENDAR_INVITE__EMAIL_CALENDAR_INVITE_MESSAGE_ID_FKEY.getInverseKey());
 
         return _emailCalendarInvite;
+    }
+
+    private transient MailTodoSuggestionPath _mailTodoSuggestion;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.mail_todo_suggestion</code> table
+     */
+    public MailTodoSuggestionPath mailTodoSuggestion() {
+        if (_mailTodoSuggestion == null)
+            _mailTodoSuggestion = new MailTodoSuggestionPath(this, null, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_EMAIL_MESSAGE_ID_FKEY.getInverseKey());
+
+        return _mailTodoSuggestion;
     }
 
     @Override

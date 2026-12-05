@@ -209,6 +209,9 @@ public final class TenantPurgePlan {
           MAIL_SIGNATURE,
           // 메일 사용자 설정(WP-1744, 작성 방식) — user·tenant 만 참조
           MAIL_USER_SETTING,
+          // 메일 할 일 제안(WP-2391) — user·email_message 를 참조하므로 메일 표보다 먼저(issue 는 SET NULL 이라 ISSUE 를
+          // 먼저 지워도 무관)
+          MAIL_TODO_SUGGESTION,
           // 메일 임시저장(WP-577) — email_attachment·email_account·file 을 참조하므로 그보다 먼저
           MAIL_DRAFT_FORWARD,
           MAIL_DRAFT_ATTACHMENT,

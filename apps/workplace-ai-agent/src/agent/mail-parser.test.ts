@@ -140,6 +140,44 @@ describe('parsePersonalAnalysisJson', () => {
       personalSummaryValid: true,
       category: '업무',
       personalCategory: null,
+      todos: null,
+    });
+  });
+  describe('WP-2391 todos', () => {
+    const withTodos = { ...all, includeTodos: true };
+    const parse = (todos: unknown) => parsePersonalAnalysisJson(JSON.stringify({ needsReply: true, todos }), withTodos);
+    it('todos 를 파싱한다', () => {
+      const text =
+        '{"needsReply":true,"todos":[{"kind":"MY_TASK","action":"견적서 보내기","dueDate":"2026-12-04","evidence":"금요일까지 견적서 보내 주세요"},{"kind":"MY_TASK","action":"일정 확정하기","dueDate":null,"evidence":"일정도 확정 부탁"}]}';
+      const out = parsePersonalAnalysisJson(text, withTodos);
+      expect(out.needsReply).toBe(true);
+      expect(out.todos).toHaveLength(2);
+      expect(out.todos![0]).toEqual({ kind: 'MY_TASK', action: '견적서 보내기', dueDate: '2026-12-04', evidence: '금요일까지 견적서 보내 주세요' });
+      expect(out.todos![1].dueDate).toBeNull();
+    });
+    it('허용 밖 kind·빈 action 항목은 제외', () => {
+      const out = parse([
+        { kind: 'FOO', action: 'x' },
+        { kind: 'MY_TASK', action: '   ' },
+        { kind: 'AWAITING_REPLY', action: '답 기다리기' },
+      ]);
+      expect(out.todos).toEqual([{ kind: 'AWAITING_REPLY', action: '답 기다리기', dueDate: null, evidence: null }]);
+    });
+    it('날짜 형식이 아니거나 없는 날짜면 dueDate null', () => {
+      expect(parse([{ kind: 'MY_TASK', action: 'a', dueDate: '금요일' }]).todos![0].dueDate).toBeNull();
+      expect(parse([{ kind: 'MY_TASK', action: 'a', dueDate: '2026-13-40' }]).todos![0].dueDate).toBeNull();
+    });
+    it('action 120자·evidence 300자로 자르고 최대 5건', () => {
+      const long = parse([{ kind: 'MY_TASK', action: 'a'.repeat(200), evidence: 'e'.repeat(400) }]).todos![0];
+      expect(long.action).toHaveLength(120);
+      expect(long.evidence).toHaveLength(300);
+      const many = Array.from({ length: 7 }, (_, i) => ({ kind: 'MY_TASK', action: `일 ${i}` }));
+      expect(parse(many).todos).toHaveLength(5);
+    });
+    it('todos 가 문자열이거나 없으면 []·needsReply 는 정상, 미요청이면 null', () => {
+      expect(parse('없음')).toMatchObject({ needsReply: true, todos: [] });
+      expect(parsePersonalAnalysisJson('{"needsReply":false}', withTodos)).toMatchObject({ needsReply: false, todos: [] });
+      expect(parsePersonalAnalysisJson('{"needsReply":false,"todos":[]}', all).todos).toBeNull();
     });
   });
   it('needsReply 누락이면 throw', () => {
@@ -171,7 +209,7 @@ describe('parsePersonalAnalysisJson', () => {
         includePersonalSummary: true,
         includeCategory: false,
       }),
-    ).toEqual({ needsReply: null, personalSummary: '• 핵심', personalSummaryValid: true, category: null, personalCategory: null });
+    ).toEqual({ needsReply: null, personalSummary: '• 핵심', personalSummaryValid: true, category: null, personalCategory: null, todos: null });
   });
   // WP-1341: 개인 분류 — 요청했을 때만 읽고, 근접어도 분류로 맞춘다.
   it('personalCategory 를 요청하면 근접어를 분류로 맞춰 돌려준다', () => {

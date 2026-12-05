@@ -32,6 +32,7 @@ import com.workplace.jooq.tables.IssueVersion.IssueVersionPath;
 import com.workplace.jooq.tables.IssueWatcher.IssueWatcherPath;
 import com.workplace.jooq.tables.IssueWorklog.IssueWorklogPath;
 import com.workplace.jooq.tables.Label.LabelPath;
+import com.workplace.jooq.tables.MailTodoSuggestion.MailTodoSuggestionPath;
 import com.workplace.jooq.tables.Milestone.MilestonePath;
 import com.workplace.jooq.tables.Notification.NotificationPath;
 import com.workplace.jooq.tables.Project.ProjectPath;
@@ -730,6 +731,19 @@ public class Issue extends TableImpl<IssueRecord> {
             _issueWorklog = new IssueWorklogPath(this, null, Keys.ISSUE_WORKLOG__ISSUE_WORKLOG_ISSUE_ID_FKEY.getInverseKey());
 
         return _issueWorklog;
+    }
+
+    private transient MailTodoSuggestionPath _mailTodoSuggestion;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.mail_todo_suggestion</code> table
+     */
+    public MailTodoSuggestionPath mailTodoSuggestion() {
+        if (_mailTodoSuggestion == null)
+            _mailTodoSuggestion = new MailTodoSuggestionPath(this, null, Keys.MAIL_TODO_SUGGESTION__MAIL_TODO_SUGGESTION_ISSUE_ID_FKEY.getInverseKey());
+
+        return _mailTodoSuggestion;
     }
 
     private transient NotificationPath _notification;

@@ -125,6 +125,7 @@ import com.workplace.jooq.tables.MailInbox;
 import com.workplace.jooq.tables.MailOauthState;
 import com.workplace.jooq.tables.MailSignature;
 import com.workplace.jooq.tables.MailSignatureImage;
+import com.workplace.jooq.tables.MailTodoSuggestion;
 import com.workplace.jooq.tables.MailUserSetting;
 import com.workplace.jooq.tables.Membership;
 import com.workplace.jooq.tables.Message;
@@ -832,6 +833,11 @@ public class Tables {
      * The table <code>public.mail_signature_image</code>.
      */
     public static final MailSignatureImage MAIL_SIGNATURE_IMAGE = MailSignatureImage.MAIL_SIGNATURE_IMAGE;
+
+    /**
+     * The table <code>public.mail_todo_suggestion</code>.
+     */
+    public static final MailTodoSuggestion MAIL_TODO_SUGGESTION = MailTodoSuggestion.MAIL_TODO_SUGGESTION;
 
     /**
      * The table <code>public.mail_user_setting</code>.

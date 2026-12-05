@@ -162,10 +162,13 @@ export const analyzePersonalSchema = z
     includeCategory: z.boolean(),
     // WP-1341: 개인 비서일 때 메일 기억을 반영한 개인 분류 + 그 근거 메모리(공통 + 메일). 구 API 는 생략.
     includePersonalCategory: z.boolean().optional(),
+    // WP-2391: 받은 메일에서 할 일 제안(todos)도 뽑는다 + 마감 해석 기준인 받은 시각(KST "YYYY-MM-DD(요일) HH:mm"). 구 API 는 생략.
+    includeTodos: z.boolean().optional(),
+    receivedAt: z.string().nullish().catch(undefined),
     memories: readOnlyMemoriesField,
     ...baseConfig,
   })
-  .refine(atLeastOne(['includeNeedsReply', 'includePersonalSummary', 'includeCategory', 'includePersonalCategory']), {
+  .refine(atLeastOne(['includeNeedsReply', 'includePersonalSummary', 'includeCategory', 'includePersonalCategory', 'includeTodos']), {
     message: '받을 항목(include*)이 하나 이상 필요합니다',
   });
 

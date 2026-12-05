@@ -11,6 +11,8 @@ import com.workplace.mail.exception.MailDraftNotFoundException;
 import com.workplace.mail.exception.MailDraftSendingException;
 import com.workplace.mail.exception.MailInviteNotRespondableException;
 import com.workplace.mail.exception.MailSignatureImageNotFoundException;
+import com.workplace.mail.exception.MailTodoAlreadyDecidedException;
+import com.workplace.mail.exception.MailTodoNotFoundException;
 import com.workplace.mail.exception.MailTrashException;
 import com.workplace.mail.exception.MailValidationException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -132,6 +134,28 @@ public class MailExceptionHandler {
         HttpStatus.NOT_FOUND,
         e.getMessage(),
         Map.of("code", MailSignatureImageNotFoundException.CODE),
+        request);
+  }
+
+  /** 없거나 남의 메일 할 일 제안(WP-2391) → 404 + errors.code=TODO_NOT_FOUND. */
+  @ExceptionHandler(MailTodoNotFoundException.class)
+  public ResponseEntity<ErrorResponse> handleTodoNotFound(
+      MailTodoNotFoundException e, HttpServletRequest request) {
+    return error(
+        HttpStatus.NOT_FOUND,
+        e.getMessage(),
+        Map.of("code", MailTodoNotFoundException.CODE),
+        request);
+  }
+
+  /** 이미 담았거나 버린 제안(WP-2391) → 409 + errors.code=TODO_ALREADY_DECIDED. */
+  @ExceptionHandler(MailTodoAlreadyDecidedException.class)
+  public ResponseEntity<ErrorResponse> handleTodoAlreadyDecided(
+      MailTodoAlreadyDecidedException e, HttpServletRequest request) {
+    return error(
+        HttpStatus.CONFLICT,
+        e.getMessage(),
+        Map.of("code", MailTodoAlreadyDecidedException.CODE),
         request);
   }
 

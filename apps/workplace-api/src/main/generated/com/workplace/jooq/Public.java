@@ -125,6 +125,7 @@ import com.workplace.jooq.tables.MailInbox;
 import com.workplace.jooq.tables.MailOauthState;
 import com.workplace.jooq.tables.MailSignature;
 import com.workplace.jooq.tables.MailSignatureImage;
+import com.workplace.jooq.tables.MailTodoSuggestion;
 import com.workplace.jooq.tables.MailUserSetting;
 import com.workplace.jooq.tables.Membership;
 import com.workplace.jooq.tables.Message;
@@ -850,6 +851,11 @@ public class Public extends SchemaImpl {
     public final MailSignatureImage MAIL_SIGNATURE_IMAGE = MailSignatureImage.MAIL_SIGNATURE_IMAGE;
 
     /**
+     * The table <code>public.mail_todo_suggestion</code>.
+     */
+    public final MailTodoSuggestion MAIL_TODO_SUGGESTION = MailTodoSuggestion.MAIL_TODO_SUGGESTION;
+
+    /**
      * The table <code>public.mail_user_setting</code>.
      */
     public final MailUserSetting MAIL_USER_SETTING = MailUserSetting.MAIL_USER_SETTING;
@@ -1449,6 +1455,7 @@ public class Public extends SchemaImpl {
             MailOauthState.MAIL_OAUTH_STATE,
             MailSignature.MAIL_SIGNATURE,
             MailSignatureImage.MAIL_SIGNATURE_IMAGE,
+            MailTodoSuggestion.MAIL_TODO_SUGGESTION,
             MailUserSetting.MAIL_USER_SETTING,
             Membership.MEMBERSHIP,
             Message.MESSAGE,

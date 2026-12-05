@@ -186,6 +186,52 @@ export function parseClassifyBatchJson(
   return ids.map((id) => ({ id, category: byId.get(id) ?? null }));
 }
 
+/** WP-2391: 메일에서 뽑은 할 일 제안 한 건. */
+export interface MailTodo {
+  kind: 'MY_TASK' | 'AWAITING_REPLY';
+  action: string;
+  dueDate: string | null;
+  evidence: string | null;
+}
+const TODO_KINDS: readonly string[] = ['MY_TASK', 'AWAITING_REPLY'];
+const TODO_MAX_COUNT = 5;
+const TODO_ACTION_MAX = 120; // DB title VARCHAR(200) 안쪽
+const TODO_EVIDENCE_MAX = 300;
+
+/** YYYY-MM-DD 이면서 실제 있는 날짜일 때만 돌려준다(그 외 「금요일」·2026-13-40 은 null). */
+function pickIsoDate(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const s = v.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const d = new Date(`${s}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s ? null : s;
+}
+
+/**
+ * todos 배열을 걸러 돌려준다 — 허용 kind 만, action 이 비지 않은 것만(120자 자름), evidence 300자 자름, dueDate 는 날짜 형식만, 최대 5건.
+ * 형식이 틀려도 throw 하지 않고 [] — 할 일 제안 때문에 needsReply 저장이 막히면 안 된다.
+ */
+function pickTodos(v: unknown): MailTodo[] {
+  if (!Array.isArray(v)) return [];
+  const out: MailTodo[] = [];
+  for (const raw of v as unknown[]) {
+    if (out.length >= TODO_MAX_COUNT) break;
+    if (!raw || typeof raw !== 'object') continue;
+    const t = raw as Record<string, unknown>;
+    if (typeof t.kind !== 'string' || !TODO_KINDS.includes(t.kind)) continue;
+    const action = typeof t.action === 'string' ? t.action.trim() : '';
+    if (!action) continue;
+    const evidence = typeof t.evidence === 'string' ? t.evidence.trim() : '';
+    out.push({
+      kind: t.kind as MailTodo['kind'],
+      action: action.slice(0, TODO_ACTION_MAX),
+      dueDate: pickIsoDate(t.dueDate),
+      evidence: evidence ? evidence.slice(0, TODO_EVIDENCE_MAX) : null,
+    });
+  }
+  return out;
+}
+
 /**
  * ④ 응답 파싱(WP-1341: 요청했으면 personalCategory 도). needsReply 를 요청했는데 boolean 이 아니면 throw(→ 502 → api 는 시도 기록 안 함, 다음 백필 재시도).
  * personalSummary 는 문자열(공백이면 null)·null 이면 유효, 그 외(누락·숫자 등)는 personalSummaryValid=false 로 알려
@@ -193,13 +239,15 @@ export function parseClassifyBatchJson(
  */
 export function parsePersonalAnalysisJson(
   text: string,
-  flags: { includeNeedsReply: boolean; includePersonalSummary: boolean; includeCategory: boolean; includePersonalCategory?: boolean },
+  flags: { includeNeedsReply: boolean; includePersonalSummary: boolean; includeCategory: boolean; includePersonalCategory?: boolean; includeTodos?: boolean },
 ): {
   needsReply: boolean | null;
   personalSummary: string | null;
   personalSummaryValid: boolean;
   category: string | null;
   personalCategory: string | null;
+  /** WP-2391: 요청 안 했으면 null, 요청했으면 걸러진 배열(없거나 틀리면 []). */
+  todos: MailTodo[] | null;
 } {
   const obj = extractJsonObject(text);
   let needsReply: boolean | null = null;
@@ -225,6 +273,7 @@ export function parsePersonalAnalysisJson(
     category: flags.includeCategory ? pickCategory(obj.category) : null,
     // WP-1341: 개인 분류도 같은 허용 목록·근접어 규칙. 맞출 수 없으면 null(API 는 공용 분류를 그대로 쓴다).
     personalCategory: flags.includePersonalCategory ? pickCategory(obj.personalCategory) : null,
+    todos: flags.includeTodos ? pickTodos(obj.todos) : null,
   };
 }
 
