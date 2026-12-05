@@ -653,6 +653,83 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
     expect(screen.queryByRole('button', { name: '조치' })).not.toBeInTheDocument()
   })
 
+  // WP-2437: 조치 요청 중 다시 읽기가 RUNNING 이 되어도 창이 남고, 요청이 실패하면 창 안에 오류가 보인다. 닫으면 단추도 없다.
+  test('recover_runBecameRunningDuringRequest_keepsDialogShowsError', async () => {
+    let view: object = suspended
+    let release = () => {}
+    const hold = new Promise<void>((r) => { release = r })
+    const rendered = renderScreen(card(), {
+      handlers: [
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+        ...handlers(view, enabledList, http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(modelWith(true)))).slice(1),
+        http.post(`${API}/issues/7/workflow/recover`, async () => {
+          await hold
+          return HttpResponse.json({ code: 'INTERNAL', message: '조치에 실패했습니다' }, { status: 500 })
+        }),
+      ],
+    })
+    const { user, queryClient } = rendered
+    await openDialog(user)
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    // 요청이 도는 동안 다른 사람의 조치로 RUNNING — 다시 읽힌 것을 확인한다.
+    view = running
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.queryByText('조치 필요')).not.toBeInTheDocument())
+    expect(screen.getByRole('dialog')).toBeVisible()
+    release()
+    expect(await screen.findByRole('alert')).toHaveTextContent('조치에 실패했습니다')
+    expect(screen.getByRole('dialog')).toBeVisible()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: '조치' })).not.toBeInTheDocument()
+  })
+
+  // WP-2437 리뷰: 붙잡은 창은 요청 중 실행이 다른 노드로 움직여도 고를 때의 노드 내용(오류 경로)을 그대로 보인다.
+  test('recover_heldDialog_keepsContentWhenRunMovesToAnotherNode', async () => {
+    let view: object = suspended
+    let release = () => {}
+    const hold = new Promise<void>((r) => { release = r })
+    const rendered = renderScreen(card(), {
+      handlers: [
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+        ...handlers(view, enabledList, http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(modelWith(true)))).slice(1),
+        http.post(`${API}/issues/7/workflow/recover`, async () => {
+          await hold
+          return HttpResponse.json({ code: 'INTERNAL', message: '조치에 실패했습니다' }, { status: 500 })
+        }),
+      ],
+    })
+    const { user, queryClient } = rendered
+    await openDialog(user)
+    expect(screen.getByText(/오류 경로로 보내기/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    // 다른 사람의 조치로 오류 경로가 없는 분류 노드에서 진행 중이 됐다.
+    view = { ...running, currentNode: { ...running.currentNode, key: 'triage', name: '분류' } }
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.queryByText('조치 필요')).not.toBeInTheDocument())
+    expect(screen.getByText(/오류 경로로 보내기/)).toBeVisible()
+    release()
+    expect(await screen.findByRole('alert')).toHaveTextContent('조치에 실패했습니다')
+    expect(screen.getByText(/오류 경로로 보내기/)).toBeVisible()
+  })
+
+  // WP-2437: 보내지 않고 열어 둔 창은 멈춤이 풀리면 닫힌다.
+  test('recover_unsentDialog_closesWhenRunNoLongerSuspended', async () => {
+    let view: object = suspended
+    const rendered = renderScreen(card(), {
+      handlers: [
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+        ...handlers(view, enabledList, http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(modelWith(true)))).slice(1),
+      ],
+    })
+    const { user, queryClient } = rendered
+    await openDialog(user)
+    expect(screen.getByRole('dialog')).toBeVisible()
+    view = running
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
   test('nonStaleError_keepsDialogAndComment', async () => {
     const rendered = renderScreen(card(), {
       handlers: [

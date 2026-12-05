@@ -92,6 +92,66 @@ describe('워크플로우 조치 필요 배너', () => {
     await waitFor(() => expect(gets).toBeGreaterThan(0))
     await new Promise((r) => setTimeout(r, 50))
     expect(screen.queryByTestId('issue-workflow-suspended-banner')).not.toBeInTheDocument()
+    // WP-2437: 멈추지 않은 실행에도 RecoverActions 가 붙어 있으므로 「조치」 단추가 없는지 함께 본다.
+    expect(screen.queryByRole('button', { name: '조치' })).not.toBeInTheDocument()
+  })
+
+  // WP-2437: 조치 요청 중 다시 읽기가 RUNNING 이 되면 배너 틀은 내려가도 창은 남고, 실패하면 창 안에 오류가 보인다.
+  test('banner_recover_runBecameRunningDuringRequest_keepsDialogShowsError', async () => {
+    let view: object = suspended
+    let release = () => {}
+    const hold = new Promise<void>((r) => { release = r })
+    const { user, queryClient } = renderScreen(banner(), {
+      handlers: [
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+        http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(version)),
+        http.post(`${API}/issues/7/workflow/recover`, async () => {
+          await hold
+          return HttpResponse.json({ code: 'INTERNAL', message: '조치에 실패했습니다' }, { status: 500 })
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '조치' }))
+    await user.click(await screen.findByRole('radio', { name: '다시 시도' }))
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    view = { ...suspended, status: 'RUNNING' }
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.queryByTestId('issue-workflow-suspended-banner')).not.toBeInTheDocument())
+    expect(screen.getByRole('dialog')).toBeVisible()
+    release()
+    expect(await screen.findByRole('alert')).toHaveTextContent('조치에 실패했습니다')
+    expect(screen.getByRole('dialog')).toBeVisible()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: '조치' })).not.toBeInTheDocument()
+  })
+
+  // WP-2437: 같은 이슈의 RecoverActions 가 둘 떠 있어도(배너 둘) 창을 연 쪽만 창을 붙잡는다.
+  test('twoInstances_onlyOpenedOneHoldsDialog', async () => {
+    let view: object = suspended
+    let release = () => {}
+    const hold = new Promise<void>((r) => { release = r })
+    const { user, queryClient } = renderScreen(<>{banner()}{banner()}</>, {
+      handlers: [
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+        http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(version)),
+        http.post(`${API}/issues/7/workflow/recover`, async () => {
+          await hold
+          return HttpResponse.json({ code: 'INTERNAL', message: '조치에 실패했습니다' }, { status: 500 })
+        }),
+      ],
+    })
+    const buttons = await screen.findAllByRole('button', { name: '조치' })
+    await user.click(buttons[0])
+    await user.click(await screen.findByRole('radio', { name: '다시 시도' }))
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    view = { ...suspended, status: 'RUNNING' }
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.queryByTestId('issue-workflow-suspended-banner')).not.toBeInTheDocument())
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    release()
+    expect(await screen.findByRole('alert')).toHaveTextContent('조치에 실패했습니다')
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
   })
 
   test('noEditPermission_guideOnly_noButton', async () => {

@@ -28,28 +28,35 @@ export function IssueWorkflowSuspendedBanner({ issueId, projectKey, canEdit, isM
     run?.workflowId ?? 0,
     run?.status === 'SUSPENDED' && run.workflowId != null ? (run.versionNo ?? null) : null,
   )
-  if (!run || run.runId == null || run.status !== 'SUSPENDED') return null
+  if (!run || run.runId == null) return null
+  const editable = canEdit && !closed
+  const isSuspended = run.status === 'SUSPENDED'
+  if (!isSuspended && !editable) return null
   const cur = run.currentNode
   const reason = suspendReasonText(cur?.suspendReason)
-  const editable = canEdit && !closed
+  // WP-2437: 멈춤이 풀려도(다른 사람의 조치로 RUNNING 등) 조치 요청이 도는 중이거나 실패한 창은 남겨야 한다. RecoverActions 가
+  // 배너 틀이 사라지는 순간 다시 만들어지면 붙잡은 상태를 잃으므로, 틀·줄·단추 감싸개를 같은 자리에 두고 멈춤이 아닐 때는
+  // 모양만 없앤다(display: contents, data-testid 없음). 멈춤이 아니면 「조치」 단추는 없고 붙잡은 창이 없으면 아무것도 보이지 않는다.
   return (
-    <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive-subtle p-3 text-sm" data-testid="issue-workflow-suspended-banner">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 space-y-1">
-          <div className="font-medium text-destructive-text" data-testid="issue-workflow-suspended-title">
-            {actionRequiredTitle(cur?.name ?? cur?.key ?? '워크플로우')}
-            {cur?.enteredAt && <span className="ml-1 text-xs font-normal">{`· 단계 진입 ${formatRelativeTime(cur.enteredAt)}`}</span>}
+    <div className={isSuspended ? 'space-y-2 rounded-md border border-destructive/40 bg-destructive-subtle p-3 text-sm' : 'contents'} data-testid={isSuspended ? 'issue-workflow-suspended-banner' : undefined}>
+      <div className={isSuspended ? 'flex items-start justify-between gap-2' : 'contents'}>
+        {isSuspended ? (
+          <div className="min-w-0 space-y-1">
+            <div className="font-medium text-destructive-text" data-testid="issue-workflow-suspended-title">
+              {actionRequiredTitle(cur?.name ?? cur?.key ?? '워크플로우')}
+              {cur?.enteredAt && <span className="ml-1 text-xs font-normal">{`· 단계 진입 ${formatRelativeTime(cur.enteredAt)}`}</span>}
+            </div>
+            {reason && <p className="text-xs text-destructive-text" data-testid="issue-workflow-suspended-reason">{reason}</p>}
+            {!editable && (
+              <p className="text-xs text-muted-foreground" data-testid="issue-workflow-suspended-guide">
+                {closed ? '닫힌 이슈라 조치할 수 없어요.' : '프로젝트 관리자·담당자에게 조치를 요청하세요.'}
+              </p>
+            )}
           </div>
-          {reason && <p className="text-xs text-destructive-text" data-testid="issue-workflow-suspended-reason">{reason}</p>}
-          {!editable && (
-            <p className="text-xs text-muted-foreground" data-testid="issue-workflow-suspended-guide">
-              {closed ? '닫힌 이슈라 조치할 수 없어요.' : '프로젝트 관리자·담당자에게 조치를 요청하세요.'}
-            </p>
-          )}
-        </div>
+        ) : null}
         {editable && (
-          <div className="shrink-0">
-            <RecoverActions issueId={issueId} projectKey={projectKey} run={run} isManager={isManager} model={version.data?.model} variant="button" />
+          <div className={isSuspended ? 'shrink-0' : 'contents'}>
+            <RecoverActions issueId={issueId} projectKey={projectKey} run={run} isManager={isManager} model={version.data?.model} variant="button" suspended={isSuspended} />
           </div>
         )}
       </div>
