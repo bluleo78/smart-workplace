@@ -10,6 +10,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Record;
 import org.springframework.dao.DuplicateKeyException;
@@ -41,11 +42,23 @@ public class SavedViewRepository {
   /** 호출자에게 보이는 뷰 — 프로젝트의 SHARED ∪ 내 소유(가시성 무관). 이름 오름차순. */
   public List<SavedViewRow> findVisible(Long projectId, Long userId) {
     return dsl.selectFrom(SAVED_VIEW)
-        .where(
-            SAVED_VIEW
-                .PROJECT_ID
-                .eq(projectId)
-                .and(SAVED_VIEW.VISIBILITY.eq("SHARED").or(SAVED_VIEW.OWNER_ID.eq(userId))))
+        .where(visibleTo(SAVED_VIEW.PROJECT_ID.eq(projectId), userId))
+        .orderBy(SAVED_VIEW.NAME.asc())
+        .fetch(this::mapToRow);
+  }
+
+  /** 프로젝트 범위 조건 ∧ (SHARED ∨ 내 소유) — findVisible·findAllIssuesVisible 이 범위 조건만 달리해 공유한다. */
+  private static Condition visibleTo(Condition scope, Long userId) {
+    return scope.and(SAVED_VIEW.VISIBILITY.eq("SHARED").or(SAVED_VIEW.OWNER_ID.eq(userId)));
+  }
+
+  /**
+   * 「모든 이슈」 뷰(project_id NULL, WP-2318) 중 내 것 + 남이 SHARED 한 것. 이름 오름차순. 테넌트 격리는 RLS 가 맡고, 공유 뷰 조건의
+   * 프로젝트 가시성 판정은 서비스가 이어서 한다.
+   */
+  public List<SavedViewRow> findAllIssuesVisible(Long userId) {
+    return dsl.selectFrom(SAVED_VIEW)
+        .where(visibleTo(SAVED_VIEW.PROJECT_ID.isNull(), userId))
         .orderBy(SAVED_VIEW.NAME.asc())
         .fetch(this::mapToRow);
   }
@@ -71,7 +84,10 @@ public class SavedViewRepository {
     return dsl.selectFrom(SAVED_VIEW).where(SAVED_VIEW.ID.eq(id)).fetchOptional(this::mapToRow);
   }
 
-  /** 신규 뷰 삽입. UNIQUE(project_id, owner_id, name) 위반은 DuplicateKeyException 으로 전파. */
+  /**
+   * 신규 뷰 삽입(projectId null = 모든 이슈 뷰). UNIQUE(project_id, owner_id, lower(name)) 위반은
+   * DuplicateKeyException 으로 전파.
+   */
   public SavedViewRow insert(
       Long projectId, Long ownerId, String name, String query, String visibility) {
     try {
@@ -128,15 +144,23 @@ public class SavedViewRepository {
             SAVED_VIEW.QUERY,
             SAVED_VIEW.CREATED_AT)
         .from(SAVED_VIEW)
-        .join(PROJECT)
+        .leftJoin(PROJECT)
         .on(SAVED_VIEW.PROJECT_ID.eq(PROJECT.ID))
         .where(
             SAVED_VIEW
                 .OWNER_ID
                 .eq(userId)
                 .and(SAVED_VIEW.IS_PINNED.isTrue())
-                .and(PROJECT.DELETED_AT.isNull())
-                .and(ProjectMembership.isMemberOf(SAVED_VIEW.PROJECT_ID, userId)))
+                .and(
+                    // 모든 이슈 뷰(project_id NULL, WP-2318)는 프로젝트 조건 없이 포함 — 프로젝트 뷰만 삭제·멤버십을 따진다.
+                    SAVED_VIEW
+                        .PROJECT_ID
+                        .isNull()
+                        .or(
+                            PROJECT
+                                .DELETED_AT
+                                .isNull()
+                                .and(ProjectMembership.isMemberOf(SAVED_VIEW.PROJECT_ID, userId)))))
         .orderBy(SAVED_VIEW.CREATED_AT.desc())
         .fetch(
             r -> {

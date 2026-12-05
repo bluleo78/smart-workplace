@@ -4,15 +4,21 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import {
+  createAllIssuesView,
   createSavedView,
+  deleteAllIssuesView,
   deleteSavedView,
+  listAllIssuesViews,
   listMyPinnedViews,
   listSavedViews,
+  pinAllIssuesView,
   pinSavedView,
+  updateAllIssuesView,
   updateSavedView,
 } from '../../api/savedViews';
 import { handleApiError } from '../../lib/api-error';
 import type { SavedViewResponse, SaveViewRequest } from '../../types/savedView';
+import { ALL_ISSUES_VIEWS_KEY } from './savedViewKeys';
 
 // 프로젝트의 저장된 뷰 목록. enabled=false 면 요청하지 않는다(서버가 멤버 전용이라 비멤버는 403 — WP-741).
 export function useSavedViews(projectKey: string, enabled = true) {
@@ -91,5 +97,78 @@ export function usePinSavedView(projectKey: string) {
       toast.success(v.pinned ? '사이드바에 고정했습니다' : '고정을 해제했습니다');
     },
     onError: (e) => handleApiError(e, '고정 변경에 실패했습니다'),
+  });
+}
+
+// ─── 「모든 이슈」 뷰 (WP-2318) ───
+
+/** 모든 이슈 뷰 목록 (내 PRIVATE + 공유된 SHARED). */
+export function useAllIssuesSavedViews() {
+  return useQuery({
+    queryKey: ALL_ISSUES_VIEWS_KEY,
+    queryFn: listAllIssuesViews,
+  });
+}
+
+// 모든 이슈 뷰 변경 뒤 공통 무효화 — 목록과 사이드바 고정 뷰(삭제·고정·이름 변경이 모두 반영돼야 한다).
+function invalidateAllIssuesViews(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: ALL_ISSUES_VIEWS_KEY });
+  qc.invalidateQueries({ queryKey: ['pinnedViews'] });
+}
+
+/** 모든 이슈 뷰 저장. */
+export function useCreateAllIssuesView() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SaveViewRequest) => createAllIssuesView(body),
+    onSuccess: (created) => {
+      // 목록 재조회 전에 캐시에 먼저 넣는다 — 막 만든 뷰를 바로 활성으로 고를 때 목록에 없어 선택이 되돌려지지 않게(WP-270 과 같은 이유).
+      qc.setQueryData<SavedViewResponse[]>(ALL_ISSUES_VIEWS_KEY, (old) =>
+        old ? [...old.filter((v) => v.id !== created.id), created] : old,
+      );
+      // 새 뷰는 고정 상태가 아니라 사이드바 고정 뷰(pinnedViews)는 그대로 — 목록만 다시 읽는다.
+      qc.invalidateQueries({ queryKey: ALL_ISSUES_VIEWS_KEY });
+      toast.success('뷰를 저장했습니다');
+    },
+    onError: (e) => handleApiError(e, '뷰 저장에 실패했습니다'),
+  });
+}
+
+/** 모든 이슈 뷰 수정. */
+export function useUpdateAllIssuesView() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: number; body: SaveViewRequest }) => updateAllIssuesView(v.id, v.body),
+    onSuccess: () => {
+      invalidateAllIssuesViews(qc);
+      toast.success('뷰를 수정했습니다');
+    },
+    onError: (e) => handleApiError(e, '뷰 수정에 실패했습니다'),
+  });
+}
+
+/** 모든 이슈 뷰 사이드바 고정/해제. */
+export function usePinAllIssuesView() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: number; pinned: boolean }) => pinAllIssuesView(v.id, v.pinned),
+    onSuccess: (_d, v) => {
+      invalidateAllIssuesViews(qc);
+      toast.success(v.pinned ? '사이드바에 고정했습니다' : '고정을 해제했습니다');
+    },
+    onError: (e) => handleApiError(e, '고정 변경에 실패했습니다'),
+  });
+}
+
+/** 모든 이슈 뷰 삭제. */
+export function useDeleteAllIssuesView() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => deleteAllIssuesView(id),
+    onSuccess: () => {
+      invalidateAllIssuesViews(qc);
+      toast.success('뷰를 삭제했습니다');
+    },
+    onError: (e) => handleApiError(e, '뷰 삭제에 실패했습니다'),
   });
 }

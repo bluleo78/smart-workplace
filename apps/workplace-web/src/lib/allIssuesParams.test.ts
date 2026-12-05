@@ -12,6 +12,7 @@ import {
   needsFilterOptions,
   parseNameFilters,
   parseProjectKeys,
+  splitVisibleProjectKeys,
   withNameFilters,
   withProjectKeys,
 } from './allIssuesParams'
@@ -239,5 +240,15 @@ describe('상태 이름 필터의 숫자·정규화(WP-2317 리뷰 후속)', () 
   test('NFD 로 적힌 상태 이름도 서버와 같은 키로 맞춰 보낸다', () => {
     const names = parseNameFilters(new URLSearchParams(`statusName=${encodeURIComponent('검토'.normalize('NFD'))}`))
     expect(allIssuesServerParams([], parseFilters(new URLSearchParams()), null, names, options).get('statusName')).toBe('검토')
+  })
+})
+
+describe('splitVisibleProjectKeys (WP-2318)', () => {
+  test('대소문자를 무시하고 볼 수 없는 키를 가르며 원래 순서를 지킨다', () => {
+    expect(splitVisibleProjectKeys(['A', 'X', 'b'], ['a', 'B'])).toEqual({ visible: ['A', 'b'], hidden: ['X'] })
+  })
+
+  test('볼 수 있는 키 목록이 아직 없으면(로딩 중) 모두 보이는 것으로 둔다', () => {
+    expect(splitVisibleProjectKeys(['A', 'X'], undefined)).toEqual({ visible: ['A', 'X'], hidden: [] })
   })
 })

@@ -19,7 +19,7 @@ import { useCreateSavedView, useUpdateSavedView } from '../../../hooks/queries/u
 import { liveSearchParams } from '../../../lib/historyParam'
 import type { IssueListColumnKey } from '../../../lib/issueListColumns'
 import { savedViewUpdateQuery, syncSavedViewColumns } from '../../../lib/savedViewQuery'
-import type { SavedViewResponse, Visibility } from '../../../types/savedView'
+import type { SavedViewResponse, SaveViewRequest, Visibility } from '../../../types/savedView'
 import { useColumnDefs } from './issueListColumnDefs'
 
 
@@ -39,6 +39,7 @@ function ColumnsHint({ projectKey, columns }: { projectKey: string; columns: Iss
 
 export function SaveViewDialog({
   projectKey,
+  mutations,
   query,
   queryWithColumns,
   columns,
@@ -49,6 +50,14 @@ export function SaveViewDialog({
   onOpenChange,
 }: {
   projectKey: string
+  /**
+   * 저장 함수 주입 — 주면 프로젝트 뷰 대신 이 저장소(「모든 이슈」 뷰, WP-2318)로 저장한다. 이때 projectKey 는 쓰지 않고(빈 문자열),
+   * 열을 담지 않으므로 URL cols 동기화도 없다. 안 주면 기존 프로젝트 뷰 동작 그대로.
+   */
+  mutations?: {
+    create: { mutateAsync: (body: SaveViewRequest) => Promise<SavedViewResponse>; isPending: boolean }
+    update: { mutateAsync: (v: { id: number; body: SaveViewRequest }) => Promise<unknown>; isPending: boolean }
+  }
   /** 현재 필터 쿼리스트링(? 제외, 열 cols 제외). 생성 모드에서는 그대로 저장되고, 수정 모드에서는
    *  "현재 필터로 갱신" 체크 시에만 editing.query 대신 이 값이 저장된다(#777). */
   query: string
@@ -65,14 +74,21 @@ export function SaveViewDialog({
   open: boolean
   onOpenChange: (v: boolean) => void
 }) {
-  const create = useCreateSavedView(projectKey)
-  const update = useUpdateSavedView(projectKey)
+  const isAll = mutations != null
+  // 훅은 조건부로 부를 수 없어 프로젝트용을 항상 만들고, 주입이 있으면 그쪽을 쓴다(안 쓰는 쪽은 mutate 를 부르지 않아 요청이 없다).
+  const projectCreate = useCreateSavedView(projectKey)
+  const projectUpdate = useUpdateSavedView(projectKey)
+  const create = mutations?.create ?? projectCreate
+  const update = mutations?.update ?? projectUpdate
   const [, setParams] = useSearchParams()
   // 저장한 뷰가 지금 화면이 됐을 때 URL cols 를 그 뷰에 맞춘다 — 「그 뷰를 연 상태」 와 같게(열을 담았으면 URL 로, 아니면 빼서 개인 열로).
   // 맞추지 않으면 열을 담은 뷰를 막 만든 화면에서 열을 바꿀 때 뷰(URL)가 아니라 개인 저장값이 바뀌었다.
   // 기준은 응답 시점의 지금 주소다(WP-955) — setParams 의 prev 는 저장을 누른 렌더의 URL 이라 그사이 바뀐 URL 을 되돌린다.
-  const syncColumns = (savedQuery: string) =>
+  // 「모든 이슈」 뷰는 열을 담지 않으므로 URL cols 를 건드리지 않는다.
+  const syncColumns = (savedQuery: string) => {
+    if (isAll) return
     setParams(syncSavedViewColumns(liveSearchParams(), savedQuery), { replace: true })
+  }
   const isEdit = !!editing
   // 수정 모드면 기존값으로 초기화 — 호출처에서 key 로 리마운트해 editing 별 초기값을 보장한다.
   const [name, setName] = useState(editing?.name ?? '')
@@ -86,7 +102,8 @@ export function SaveViewDialog({
   const offerColumns = !isEdit && columns != null && queryWithColumns != null
   const pending = isEdit ? update.isPending : create.isPending
   // 생성 모드에서 필터 미적용(빈 query) 이면 백엔드 NotBlank 위반 → 클라이언트 가드.
-  const noFilter = !isEdit && !query.trim()
+  // 「모든 이슈」 수정 모드에서 「현재 필터로 갱신」을 켠 채 현재 필터가 비어 있으면 query:'' PATCH 가 나가므로 같은 가드로 막는다(WP-2318).
+  const noFilter = (!isEdit && !query.trim()) || (isAll && isEdit && updateQuery && !query.trim())
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -116,7 +133,9 @@ export function SaveViewDialog({
                 // 쿼리로 교체한다(#777). 이전에는 무조건 editing.query 를 되돌려보내 체크박스
                 // 없이는 필터 갱신이 불가능했다.
                 // 갱신할 때 열은 뷰의 선택을 지킨다 — 열을 담은 뷰면 지금 열까지, 안 담은 뷰면 열 없이.
-                const nextQuery = updateQuery ? savedViewUpdateQuery(editing.query, queryWithColumns ?? query) : editing.query
+                const nextQuery = updateQuery
+                  ? (isAll ? query : savedViewUpdateQuery(editing.query, queryWithColumns ?? query))
+                  : editing.query
                 await update.mutateAsync({ id: editing.id, body: { name: trimmed, query: nextQuery, visibility } })
                 // 쿼리를 그대로 둔 수정(이름·가시성만)이나 활성 뷰가 아닌 뷰의 수정은 지금 화면과 무관하므로 URL 을 건드리지 않는다.
                 if (updateQuery && editing.id === activeViewId) syncColumns(nextQuery)

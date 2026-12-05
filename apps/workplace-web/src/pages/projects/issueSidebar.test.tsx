@@ -46,3 +46,46 @@ test('사이드바와 내 작업 바로가기·프로젝트 nav 에 이름이 �
   expect(within(aside).getByRole('navigation', { name: '내 작업 바로가기' })).toBeInTheDocument()
   expect(within(aside).getByRole('navigation', { name: '프로젝트' })).toBeInTheDocument()
 })
+
+// 「모든 이슈」 고정 뷰(WP-2318) — projectKey 가 null 이면 /issues 로 링크하고 꼬리 글은 「모든 이슈」.
+const allIssuesPinned = { id: 9, projectId: null, projectKey: null, projectName: null, name: '내 팀 뷰', query: 'project=A', createdAt: '2026-01-01T00:00:00Z' }
+const projectPinned = { id: 3, projectId: 1, projectKey: 'ENG', projectName: 'Engineering', name: '버그', query: 'status=TODO', createdAt: '2026-01-01T00:00:00Z' }
+
+test('프로젝트 없는 고정 뷰는 /issues 링크와 「모든 이슈」 꼬리 글을 갖고, 프로젝트 고정 뷰 링크는 그대로다 (WP-2318)', async () => {
+  renderScreen(<IssueSidebar />, {
+    path: '/projects',
+    handlers: [
+      ...projectFavoriteHandlers([]).handlers,
+      http.get('/api/v1/me/pinned-views', () => HttpResponse.json([allIssuesPinned, projectPinned])),
+      http.get('/api/v1/projects', () => HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })),
+    ],
+  })
+  const link = await screen.findByTestId('pinned-view-9')
+  expect(link).toHaveAttribute('href', '/issues?project=A')
+  expect(link).toHaveTextContent('모든 이슈')
+  expect(screen.getByTestId('pinned-view-3').getAttribute('href')).toMatch(/^\/projects\/ENG\/issues\?/)
+})
+
+test('현재 주소가 /issues?project=A 면 프로젝트 없는 고정 뷰가 활성이다 (WP-2318)', async () => {
+  renderScreen(<IssueSidebar />, {
+    path: '/issues?project=A',
+    handlers: [
+      ...projectFavoriteHandlers([]).handlers,
+      http.get('/api/v1/me/pinned-views', () => HttpResponse.json([allIssuesPinned])),
+      http.get('/api/v1/projects', () => HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })),
+    ],
+  })
+  expect(await screen.findByTestId('pinned-view-9')).toHaveAttribute('aria-current', 'page')
+})
+
+test('/issues?project=B 에서는 그 고정 뷰가 활성이 아니다 (WP-2318)', async () => {
+  renderScreen(<IssueSidebar />, {
+    path: '/issues?project=B',
+    handlers: [
+      ...projectFavoriteHandlers([]).handlers,
+      http.get('/api/v1/me/pinned-views', () => HttpResponse.json([allIssuesPinned])),
+      http.get('/api/v1/projects', () => HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })),
+    ],
+  })
+  expect(await screen.findByTestId('pinned-view-9')).not.toHaveAttribute('aria-current')
+})

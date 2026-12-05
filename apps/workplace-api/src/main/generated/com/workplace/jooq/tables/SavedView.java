@@ -70,9 +70,10 @@ public class SavedView extends TableImpl<SavedViewRecord> {
     public final TableField<SavedViewRecord, Long> ID = createField(DSL.name("id"), SQLDataType.BIGINT.nullable(false).generatedByDefaultAsIdentity(), this, "");
 
     /**
-     * The column <code>public.saved_view.project_id</code>.
+     * The column <code>public.saved_view.project_id</code>. 소속 프로젝트. NULL 이면
+     * 프로젝트에 속하지 않는 「모든 이슈」 뷰(WP-2318)
      */
-    public final TableField<SavedViewRecord, Long> PROJECT_ID = createField(DSL.name("project_id"), SQLDataType.BIGINT.nullable(false), this, "");
+    public final TableField<SavedViewRecord, Long> PROJECT_ID = createField(DSL.name("project_id"), SQLDataType.BIGINT, this, "소속 프로젝트. NULL 이면 프로젝트에 속하지 않는 「모든 이슈」 뷰(WP-2318)");
 
     /**
      * The column <code>public.saved_view.owner_id</code>.

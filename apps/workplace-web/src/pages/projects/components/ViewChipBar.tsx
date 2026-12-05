@@ -8,16 +8,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/overlay/dropdown-menu'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { canDeleteSavedView } from '@/lib/projectPermissions'
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles'
@@ -26,8 +16,10 @@ import { cn } from '@/lib/utils'
 import { useDeleteSavedView, usePinSavedView } from '../../../hooks/queries/useSavedViews'
 import type { SavedViewResponse } from '../../../types/savedView'
 import { useSavedViewState } from '../hooks/useSavedViewState'
+import { DeleteViewConfirm } from './DeleteViewConfirm'
 import { SaveViewDialog } from './SaveViewDialog'
 import { SharedViewUpdateConfirm } from './SharedViewUpdateConfirm'
+import { VIEW_MENU_TRIGGER_CLASS } from './viewChipStyles'
 
 export function ViewChipBar({
   projectKey,
@@ -102,11 +94,7 @@ export function ViewChipBar({
                 <DropdownMenuTrigger
                   data-testid={`view-chip-menu-${v.id}`}
                   aria-label="뷰 메뉴"
-                  // hidden/inline-flex 토글 대신 opacity 로 시각적으로만 숨김 — 항상 레이아웃에 존재해야
-                  // 메뉴 오픈 중 :hover 판정이 사라져도 트리거 rect 가 유효해 Radix Popper 앵커가 깨지지 않는다(#693).
-                  // WP-237: 터치 태블릿(pointer: coarse)은 hover 가 없어 상시 노출 + 44px 터치 영역. 칩 줄이 flex-wrap 이라
-                  // ::after 확장(이웃 칩 탭을 가로챔) 대신 실제 크기를 키운다.
-                  className="ml-0.5 inline-flex min-w-6 rounded p-1 text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-accent focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:size-11 pointer-coarse:items-center pointer-coarse:justify-center pointer-coarse:opacity-100 pointer-coarse:active:bg-accent"
+                  className={VIEW_MENU_TRIGGER_CLASS}
                 >
                   ⋯
                 </DropdownMenuTrigger>
@@ -247,33 +235,15 @@ export function ViewChipBar({
       {/* #777: 공유(SHARED) 뷰 업데이트 확인 — 모바일 뷰 시트와 공용 컴포넌트. */}
       <SharedViewUpdateConfirm saved={s} />
 
-      {/* 삭제 확인 AlertDialog — 즉시 삭제 방지, 앱 전체 삭제 UX 패턴과 일관성 유지 (#188). */}
-      <AlertDialog
+      {/* 삭제 확인 — 즉시 삭제 방지(#188). 모든 이슈 뷰와 공용 컴포넌트. */}
+      <DeleteViewConfirm
         open={deleteTargetId !== null}
-        onOpenChange={(open) => { if (!open) setDeleteTargetId(null) }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>저장된 뷰 삭제</AlertDialogTitle>
-            <AlertDialogDescription>
-              &apos;{s.views.find((v) => v.id === deleteTargetId)?.name}&apos; 뷰를 삭제하시겠습니까?
-              이 작업은 되돌릴 수 없습니다.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>취소</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={() => {
-                if (deleteTargetId !== null) del.mutate(deleteTargetId)
-                setDeleteTargetId(null)
-              }}
-            >
-              삭제
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        targetName={s.views.find((v) => v.id === deleteTargetId)?.name}
+        onClose={() => setDeleteTargetId(null)}
+        onConfirm={() => {
+          if (deleteTargetId !== null) del.mutate(deleteTargetId)
+        }}
+      />
     </div>
   )
 }

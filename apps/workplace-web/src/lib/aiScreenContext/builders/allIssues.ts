@@ -16,6 +16,10 @@ import { csv, joinMapped } from './issue';
  */
 export function buildAllIssuesContext(input: {
   projectKeys: string[];
+  /** 주소에 있지만 내가 볼 수 없는 프로젝트 키 — 범위가 아니므로 안내용으로만 싣는다 */
+  hiddenProjectKeys?: string[];
+  /** 주소의 프로젝트 키가 모두 볼 수 없는 것 — 「전체 범위」로 오해하지 않게 별도 표기 */
+  allHidden?: boolean;
   facets: Record<string, string>;
   names?: AllIssueNameFilters;
   closedIn?: string | null;
@@ -23,7 +27,8 @@ export function buildAllIssuesContext(input: {
   hasMore?: boolean;
 }): AiScreenContext {
   const facts = buildFacts([
-    ['프로젝트', input.projectKeys.join(', ')],
+    ['프로젝트', input.allHidden ? '(볼 수 있는 프로젝트 없음)' : input.projectKeys.join(', ')],
+    ['볼 수 없는 프로젝트', input.hiddenProjectKeys?.join(', ')],
     ['상태', [joinMapped(csv(input.facets.status), ISSUE_STATUS_LABEL), input.names?.statuses.join(', ')].filter(Boolean).join(', ')],
     ['우선순위', joinMapped(csv(input.facets.priority), ISSUE_PRIORITY_LABEL)],
     ['라벨', input.names?.labels.join(', ')],

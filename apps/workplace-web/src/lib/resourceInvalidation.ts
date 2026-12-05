@@ -15,6 +15,7 @@ import { issueWorkflowKeys } from '../hooks/queries/issueWorkflowKeys';
 import { mailMessageKeys } from '../hooks/queries/mailMessageKeys';
 import { messagingKeys } from '../hooks/queries/messagingKeys';
 import { notificationKeys } from '../hooks/queries/notificationKeys';
+import { ALL_ISSUES_VIEWS_KEY } from '../hooks/queries/savedViewKeys';
 import { projectStatusesKey } from '../hooks/queries/useProjectStatuses';
 import { wikiKeys } from '../hooks/queries/wikiKeys';
 import { workflowRunKeys } from '../hooks/queries/workflowRunKeys';
@@ -39,6 +40,8 @@ export interface ResourceChangedPayload {
   pageId?: number;
   /** 규칙이 범위를 좁힐 때 본다 — 예: mail-account 의 'notify-mode'(알림 범위만 바뀜, WP-1789). */
   change?: string;
+  /** saved-view 이벤트의 범위 — 'all-issues' 면 프로젝트에 속하지 않는 「모든 이슈」 뷰(WP-2318). */
+  scope?: string;
 }
 
 export interface InvalidationTarget {
@@ -189,8 +192,9 @@ const RULES: Record<string, Rule> = {
     const seen = new Set(own.map((t) => JSON.stringify(t.queryKey)));
     return [...own, ...MY_ISSUE_TARGETS.filter((t) => !seen.has(JSON.stringify(t.queryKey)))];
   },
+  // attrs.scope=all-issues 면 「모든 이슈」 뷰 이벤트(WP-2318) — 예약 키 __all__ 목록을 다시 읽는다. 그 밖에는 프로젝트 뷰.
   'saved-view': (p) => [
-    ...(p.projectKey ? [{ queryKey: ['savedViews', p.projectKey] }] : []),
+    { queryKey: p.scope === 'all-issues' ? ALL_ISSUES_VIEWS_KEY : ['savedViews', p.projectKey] },
     { queryKey: ['pinnedViews'] },
   ],
   // 범위 목록·상세(['calendar','events',…]·['calendar','event',id])·캘린더 목록·홈 위젯이 모두 ['calendar'] 아래에 있다.

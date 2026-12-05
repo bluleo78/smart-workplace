@@ -68,3 +68,37 @@ export async function listMyPinnedViews(): Promise<PinnedSavedViewResponse[]> {
   const { data } = await client.get<PinnedSavedViewResponse[]>('/me/pinned-views');
   return data;
 }
+
+// ─── 「모든 이슈」 뷰 (WP-2318) — 프로젝트에 속하지 않는 내 뷰. ───
+
+// 모든 이슈 뷰 목록 (내 PRIVATE + 공유된 SHARED).
+export async function listAllIssuesViews(): Promise<SavedViewResponse[]> {
+  const { data } = await client.get<SavedViewResponse[]>('/me/saved-views');
+  return data;
+}
+
+// 모든 이슈 뷰 저장.
+export async function createAllIssuesView(body: SaveViewRequest): Promise<SavedViewResponse> {
+  const { data } = await client.post<SavedViewResponse>('/me/saved-views', body);
+  return data;
+}
+
+// 모든 이슈 뷰 수정 (이름/쿼리/공개범위).
+export async function updateAllIssuesView(
+  id: number,
+  body: SaveViewRequest,
+): Promise<SavedViewResponse> {
+  const { data } = await client.patch<SavedViewResponse>(`/me/saved-views/${id}`, body);
+  return data;
+}
+
+// 모든 이슈 뷰 사이드바 고정/해제.
+export async function pinAllIssuesView(id: number, pinned: boolean): Promise<SavedViewResponse> {
+  const { data } = await client.patch<SavedViewResponse>(`/me/saved-views/${id}/pin`, { pinned });
+  return data;
+}
+
+// 모든 이슈 뷰 삭제.
+export async function deleteAllIssuesView(id: number): Promise<void> {
+  await client.delete<void>(`/me/saved-views/${id}`);
+}

@@ -177,3 +177,19 @@ export function listScopeProjects(projects: readonly ProjectResponse[], selected
     return p.viewerRole === undefined ? p.viewerIsMember : p.viewerRole != null
   })
 }
+
+/**
+ * 주소의 프로젝트 키를 내가 볼 수 있는 키와 볼 수 없는 키로 가른다(WP-2318) — 저장 뷰·공유받은 주소에는 내가 멤버가 아닌 프로젝트 키가 남을 수 있다.
+ * visibleKeys 가 undefined(프로젝트 목록 로딩 중)면 아직 판정할 수 없어 모두 visible 로 둔다. 대소문자 무시, 원래 순서 유지.
+ */
+export function splitVisibleProjectKeys(
+  keys: string[],
+  visibleKeys: string[] | undefined,
+): { visible: string[]; hidden: string[] } {
+  if (visibleKeys === undefined) return { visible: keys, hidden: [] }
+  const set = new Set(visibleKeys.map((k) => k.toUpperCase()))
+  const visible: string[] = []
+  const hidden: string[] = []
+  for (const k of keys) (set.has(k.toUpperCase()) ? visible : hidden).push(k)
+  return { visible, hidden }
+}

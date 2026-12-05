@@ -35,14 +35,16 @@ public class SavedViewRecord extends UpdatableRecordImpl<SavedViewRecord> {
     }
 
     /**
-     * Setter for <code>public.saved_view.project_id</code>.
+     * Setter for <code>public.saved_view.project_id</code>. 소속 프로젝트. NULL 이면
+     * 프로젝트에 속하지 않는 「모든 이슈」 뷰(WP-2318)
      */
     public void setProjectId(Long value) {
         set(1, value);
     }
 
     /**
-     * Getter for <code>public.saved_view.project_id</code>.
+     * Getter for <code>public.saved_view.project_id</code>. 소속 프로젝트. NULL 이면
+     * 프로젝트에 속하지 않는 「모든 이슈」 뷰(WP-2318)
      */
     public Long getProjectId() {
         return (Long) get(1);

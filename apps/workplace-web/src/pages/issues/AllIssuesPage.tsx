@@ -21,7 +21,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useSearchDraft } from '@/hooks/useSearchDraft'
 import { buildAllIssuesContext } from '@/lib/aiScreenContext/builders/allIssues'
-import { isFilterableName, isFilterableStatusName, listScopeProjects, needsFilterOptions, parseNameFilters, parseProjectKeys, withNameFilters, withProjectKeys } from '@/lib/allIssuesParams'
+import { isFilterableName, isFilterableStatusName, listScopeProjects, needsFilterOptions, parseNameFilters, parseProjectKeys, splitVisibleProjectKeys, withNameFilters, withProjectKeys } from '@/lib/allIssuesParams'
 import { CLOSED_PRESETS, closedRangeLabel } from '@/lib/closedRange'
 import { kstDateKey } from '@/lib/formatters'
 import { isCustomColumnKey } from '@/lib/issueListColumns'
@@ -35,12 +35,14 @@ import type { ColorToken } from '../../types/label'
 import { meFacetParams } from '../me/meFacetParams'
 import { ClosedRangeExtra } from '../projects/components/ClosedRangeExtra'
 import { IssueColumnPicker } from '../projects/components/IssueColumnPicker'
+import { IssueFilterEmptyState } from '../projects/components/IssueFilterEmptyState'
 import { IssueListView } from '../projects/components/IssueListView'
 import { IssueSortMenu } from '../projects/components/IssueSortMenu'
 import { assigneeFacetValue, assigneeFilterFromFacet, buildAssigneeFacet } from '../projects/hooks/assigneeFacet'
 import { useIssueListColumns } from '../projects/hooks/useIssueListColumns'
 import { useSetIssueSort } from '../projects/hooks/useIssueSortParam'
 import { useWriteLiveParams } from '../projects/hooks/useWriteLiveParams'
+import { AllIssuesViewChips } from './AllIssuesViewChips'
 import { buildProjectFacet, PROJECT_FACET_KEY } from './ProjectFacet'
 
 /** 열 구성을 기억하는 자리의 가짜 프로젝트 키 — 실제 프로젝트 키(영문 대문자·숫자)와 겹치지 않는 글자. */
@@ -79,7 +81,7 @@ export default function AllIssuesPage() {
   const [params] = useSearchParams()
   // params 가 바뀔 때만 새 객체 — 목록 쿼리 키·화면 컨텍스트가 매 렌더 다시 계산되지 않게.
   const filters = useMemo(() => parseFilters(params), [params])
-  const projectKeys = useMemo(() => parseProjectKeys(params), [params])
+  const urlProjectKeys = useMemo(() => parseProjectKeys(params), [params])
   // 이름 필터(라벨·유형·상태 이름) — 주소에서 읽는다. 선택지가 와야 서버 파라미터를 만들 수 있다.
   const names = useMemo(() => parseNameFilters(params), [params])
   const groupBy = groupOf(params)
@@ -91,10 +93,24 @@ export default function AllIssuesPage() {
   const projects = useAllProjects()
   const projectList = useMemo(() => projects.data?.content ?? [], [projects.data])
   const projectNames = useMemo(() => new Map(projectList.map((p) => [p.key, p.name] as const)), [projectList])
+  // 주소의 프로젝트 키 중 내가 볼 수 없는 것(공유받은 뷰·옛 주소에 남은 키)은 칩·서버 요청에서 뺀다(WP-2318) — 주소는 고치지 않는다.
+  // 서버 범위(멤버 + OPEN 에 내가 올린 이슈)는 내 프로젝트 목록(멤버 + OPEN 전체)의 부분집합이라, 목록에 없는 키만 「볼 수 없음」으로 본다 —
+  // 멤버만 보면 OPEN 에 올린 이슈의 프로젝트(?project=OSS)를 잘못 숨긴다. 프로젝트 목록을 아직 못 받았으면 판정하지 않는다(안내·제외 없음).
+  const visibleKeys = useMemo(
+    () => (projects.data ? projectList.map((p) => p.key) : undefined),
+    [projects.data, projectList],
+  )
+  const { visible: projectKeys, hidden: hiddenKeys } = useMemo(
+    () => splitVisibleProjectKeys(urlProjectKeys, visibleKeys),
+    [urlProjectKeys, visibleKeys],
+  )
+  // 프로젝트 목록을 받은 뒤 주소의 키가 하나도 보이지 않으면(전부 볼 수 없음) 목록 요청을 보내지 않는다. 로딩 중(visibleKeys 없음)은 해당 없음.
+  const allHidden = projectKeys.length === 0 && hiddenKeys.length > 0
   // 프로젝트 칩 선택지 — 목록 범위(내가 멤버인 프로젝트)와 같은 프로젝트만. 이름 표(projectNames)는 범위 밖 이슈(OPEN 에 올린 것)에도 쓰므로 전체를 둔다.
   const projectOptions = useMemo(() => listScopeProjects(projectList, projectKeys), [projectList, projectKeys])
   // 이름 필터 선택지(WP-2317) — 고른 프로젝트 범위의 라벨·상태·유형·담당자(서버가 같은 이름은 하나로 합쳐 준다).
-  const filterOptions = useIssueFilterOptions(projectKeys)
+  // 전부 볼 수 없는 상태(allHidden)는 빈 키가 「모든 프로젝트」로 읽히므로 선택지 조회를 끈다.
+  const filterOptions = useIssueFilterOptions(projectKeys, !allHidden)
   const options = filterOptions.data
   // 이름 필터가 주소에 있는데 선택지를 못 받으면 목록 조회가 영영 대기한다 — 빈 목록 대신 오류와 다시 시도를 보인다.
   const optionsFailed = needsFilterOptions(names) && filterOptions.isError && options == null
@@ -116,8 +132,19 @@ export default function AllIssuesPage() {
   )
   const facets = useMemo(() => meFacetParams(params), [params])
   const screenContext = useMemo(
-    () => buildAllIssuesContext({ projectKeys, facets, names, closedIn: filters.closedIn, count: loaded?.count, hasMore: loaded?.hasMore }),
-    [projectKeys, facets, names, filters.closedIn, loaded],
+    () =>
+      buildAllIssuesContext({
+        projectKeys,
+        hiddenProjectKeys: hiddenKeys,
+        allHidden,
+        facets,
+        names,
+        closedIn: filters.closedIn,
+        // 전부 볼 수 없으면 목록을 부르지 않으므로 이전 건수를 쓰지 않고 0 건으로 둔다.
+        count: allHidden ? 0 : loaded?.count,
+        hasMore: allHidden ? false : loaded?.hasMore,
+      }),
+    [projectKeys, hiddenKeys, allHidden, facets, names, filters.closedIn, loaded],
   )
   useRegisterAiScreenContext(screenContext)
 
@@ -177,7 +204,8 @@ export default function AllIssuesPage() {
   // 주소의 status(상태 범주)는 칩이 없어도 그대로 둔다 — 손으로 쓴 주소·딥링크가 계속 동작하게. 이름 토큰은 withNameFilters 가 쓴다(label·type 의 숫자 id 토큰은 보존).
   function onFilterChange(next: FilterValue) {
     writeLive((live) => {
-      const withProject = withProjectKeys(live, (next[PROJECT_FACET_KEY] ?? []).map(String))
+      // 볼 수 없는 키는 칩에 없어 next 에 안 담긴다 — 주소는 고치지 않는다는 규칙대로 뒤에 그대로 붙여 보존한다.
+      const withProject = withProjectKeys(live, [...(next[PROJECT_FACET_KEY] ?? []).map(String), ...hiddenKeys])
       const p = withNameFilters(withProject, {
         labels: (next.label ?? []).map(String),
         types: (next.type ?? []).map(String),
@@ -228,6 +256,8 @@ export default function AllIssuesPage() {
       <Page.Header title="모든 이슈" mobile="hidden" />
       <Page.Body padded={false} className={`flex-col ${pageGutterClass}`}>
         {/* 필터 줄 — 맨 앞 「프로젝트」 칩 + 상태·우선순위·담당자·라벨·유형·완료일, 오른쪽 끝에 완료 모두 보기·그룹·정렬·열. 모바일은 기존 칩 줄·목록의 모바일 동작을 그대로 쓴다. */}
+        {/* 저장 뷰 칩 — 필터 칩 줄 위(WP-2318). */}
+        <AllIssuesViewChips />
         <FilterLine
           className="py-2"
           data-testid="all-issues-filter"
@@ -262,8 +292,16 @@ export default function AllIssuesPage() {
             </>
           }
         />
+        {hiddenKeys.length > 0 && (
+          <p role="status" className="pb-2 text-xs text-muted-foreground" data-testid="all-issues-hidden-projects">
+            볼 수 없는 프로젝트 {hiddenKeys.length}개({hiddenKeys.join(', ')})는 빠졌습니다
+          </p>
+        )}
         <div className="min-h-0 flex-1 overflow-auto">
-          {optionsFailed ? (
+          {allHidden ? (
+            // 주소의 프로젝트 키가 모두 내가 볼 수 없는 것 — 빈 키를 서버가 「내 모든 프로젝트」로 읽어 범위가 넓어지지 않게 목록을 부르지 않고 빈 결과를 보인다.
+            <IssueFilterEmptyState />
+          ) : optionsFailed ? (
             <LoadErrorState title="필터 선택지를 불러오지 못했어요" queries={[filterOptions]} testId="all-issues-options-error" />
           ) : (
             <IssueListView

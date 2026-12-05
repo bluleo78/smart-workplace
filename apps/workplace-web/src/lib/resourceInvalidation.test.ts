@@ -242,6 +242,14 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
     expect(keysOf('saved-view', 'created')).toEqual(expect.arrayContaining([['savedViews', 'EX'], ['pinnedViews']]));
   });
 
+  // 모든 이슈 뷰(WP-2318) — scope=all-issues 인 saved-view 이벤트는 모든 이슈 뷰 목록과 고정 뷰를 다시 읽는다.
+  it('saved-view(scope=all-issues) → 모든 이슈 뷰 + pinnedViews', () => {
+    const keys = invalidationTargets({ resource: 'saved-view', op: 'updated', scope: 'all-issues' }).map((t) => t.queryKey);
+    expect(keys).toEqual(
+      expect.arrayContaining([['savedViews', '__all__'], ['pinnedViews']]),
+    );
+  });
+
   it('project deleted → projects, pinnedViews, me-issues', () => {
     expect(keysOf('project', 'deleted')).toEqual(
       expect.arrayContaining([['projects'], ['pinnedViews'], ['me-issues'], ['ai-tasks']]),

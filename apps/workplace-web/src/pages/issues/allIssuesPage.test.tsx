@@ -7,6 +7,7 @@ import { Route, Routes } from 'react-router-dom'
 import { describe, expect, test } from 'vitest'
 
 import { IssueSidebar } from '@/components/issue/IssueSidebar'
+import type { AuthContextValue } from '@/hooks/auth-context-value'
 import { buildAllIssuesContext } from '@/lib/aiScreenContext/builders/allIssues'
 import { projectFavoriteHandlers } from '@/test/kits/projects/projectFavorites'
 import { openQuickFacet } from '@/test/kits/projects/quickFilter'
@@ -35,7 +36,7 @@ const OPTIONS = {
 }
 
 /** /me/issues 요청 파라미터를 모아 두고 CLA·IMS 이슈 한 건씩을 준다. */
-function renderAllIssues(path: string, extra: HttpHandler[] = []) {
+function renderAllIssues(path: string, extra: HttpHandler[] = [], auth?: Partial<AuthContextValue>) {
   const seen: URLSearchParams[] = []
   const seenCounts: URLSearchParams[] = []
   const view = renderScreen(
@@ -45,10 +46,13 @@ function renderAllIssues(path: string, extra: HttpHandler[] = []) {
     </Routes>,
     {
       path,
+      auth,
       handlers: [
         // 앞에 둔 핸들러가 이긴다 — 테스트가 프로젝트·구성원 응답을 바꿔 끼운다.
         ...extra,
         http.get('/api/v1/projects', () => HttpResponse.json(projectsPage)),
+        // 저장 뷰(WP-2318) — 기본은 없음. 뷰 테스트가 extra 로 바꿔 끼운다.
+        http.get('/api/v1/me/saved-views', () => HttpResponse.json([])),
         http.get('/api/v1/me/issue-filter-options', () => HttpResponse.json(OPTIONS)),
         http.get('/api/v1/me/issues/group-counts', ({ request }) => {
           const by = new URL(request.url).searchParams.get('groupBy')
@@ -252,4 +256,134 @@ test('사이드바에 「모든 이슈」 링크가 /issues 로 걸려 있다', 
   })
   const link = await screen.findByRole('link', { name: '모든 이슈' })
   expect(link).toHaveAttribute('href', '/issues')
+})
+
+// ─── 저장 뷰(WP-2318) ───
+
+const VIEW_MINE = { id: 101, name: 'CLA 만', query: 'project=CLA', visibility: 'PRIVATE', ownerId: 1, mine: true, pinned: false, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }
+const VIEW_OTHERS = { ...VIEW_MINE, id: 102, name: '팀 공유', query: 'project=IMS', visibility: 'SHARED', ownerId: 9, mine: false }
+
+describe('모든 이슈 저장 뷰', () => {
+  test('저장 뷰가 칩으로 보이고 누르면 주소가 뷰 query 로 바뀌며 지금 주소와 맞는 칩만 활성이다', async () => {
+    const { user, location } = renderAllIssues('/issues?project=IMS', [http.get('/api/v1/me/saved-views', () => HttpResponse.json([VIEW_MINE, VIEW_OTHERS]))])
+    const mine = await screen.findByTestId('view-chip-101')
+    expect(screen.getByTestId('view-chip-102')).toHaveAttribute('aria-pressed', 'true')
+    expect(mine).toHaveAttribute('aria-pressed', 'false')
+    await user.click(mine)
+    await waitFor(() => expect(search(location()).get('project')).toBe('CLA'))
+    await waitFor(() => expect(screen.getByTestId('view-chip-101')).toHaveAttribute('aria-pressed', 'true'))
+    expect(screen.getByTestId('view-chip-102')).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  test('뷰 저장은 현재 주소 query(view 제외)로 createAllIssuesView 를 부른다', async () => {
+    let body: unknown
+    const { user } = renderAllIssues('/issues?project=CLA&view=5', [
+      http.get('/api/v1/me/saved-views', () => HttpResponse.json([])),
+      http.post('/api/v1/me/saved-views', async ({ request }) => {
+        body = await request.json()
+        return HttpResponse.json({ ...VIEW_MINE, id: 103, name: '내 뷰' })
+      }),
+    ])
+    await user.click(await screen.findByTestId('save-view-button'))
+    await user.type(await screen.findByTestId('save-view-name'), '내 뷰')
+    await user.click(screen.getByTestId('save-view-submit'))
+    await waitFor(() => expect(body).toEqual({ name: '내 뷰', query: 'project=CLA', visibility: 'PRIVATE' }))
+  })
+
+  test('내 뷰 ⋯ 메뉴의 사이드바에 고정은 pin 을 부르고, 남의 공유 뷰에는 메뉴가 없다', async () => {
+    let pinBody: unknown
+    const { user } = renderAllIssues('/issues', [
+      http.get('/api/v1/me/saved-views', () => HttpResponse.json([VIEW_MINE, VIEW_OTHERS])),
+      http.patch('/api/v1/me/saved-views/101/pin', async ({ request }) => {
+        pinBody = await request.json()
+        return HttpResponse.json({ ...VIEW_MINE, pinned: true })
+      }),
+    ])
+    await screen.findByTestId('view-chip-101')
+    expect(screen.queryByTestId('view-chip-menu-102')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('view-chip-menu-101'))
+    await user.click(await screen.findByTestId('view-pin-101'))
+    await waitFor(() => expect(pinBody).toEqual({ pinned: true }))
+  })
+
+  test('볼 수 없는 프로젝트 키는 서버 요청·칩에서 빠지고 안내가 보인다', async () => {
+    const { seen } = renderAllIssues('/issues?project=CLA,ZZZ', [http.get('/api/v1/me/saved-views', () => HttpResponse.json([]))])
+    const notice = await screen.findByTestId('all-issues-hidden-projects')
+    expect(notice).toHaveAttribute('role', 'status')
+    expect(notice).toHaveTextContent('볼 수 없는 프로젝트 1개(ZZZ)는 빠졌습니다')
+    // 프로젝트 목록을 받기 전 첫 요청은 주소 그대로일 수 있다 — 목록이 오면 CLA 만 보낸다.
+    await waitFor(() => expect(seen.at(-1)?.get('project')).toBe('CLA'))
+    expect(screen.getByTestId('quick-filter-project')).not.toHaveTextContent('ZZZ')
+  })
+
+  test('프로젝트 목록을 받는 동안에는 볼 수 없는 프로젝트 안내를 보이지 않는다', async () => {
+    renderAllIssues('/issues?project=CLA,ZZZ', [
+      http.get('/api/v1/me/saved-views', () => HttpResponse.json([])),
+      http.get('/api/v1/projects', async () => {
+        await new Promise((r) => setTimeout(r, 300))
+        return HttpResponse.json(projectsPage)
+      }),
+    ])
+    await screen.findByTestId('all-issues-view-chips')
+    expect(screen.queryByTestId('all-issues-hidden-projects')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('all-issues-hidden-projects')).toHaveTextContent('ZZZ')
+  })
+
+  test('주소의 프로젝트가 모두 볼 수 없는 것이면 전체 범위로 목록을 부르지 않고 빈 결과와 안내를 보인다', async () => {
+    const { seen } = renderAllIssues('/issues?project=ZZZ', [http.get('/api/v1/me/saved-views', () => HttpResponse.json([]))])
+    expect(await screen.findByTestId('empty-filter')).toBeInTheDocument()
+    expect(await screen.findByTestId('all-issues-hidden-projects')).toHaveTextContent('볼 수 없는 프로젝트 1개(ZZZ)는 빠졌습니다')
+    // 목록 요청이 있었더라도 프로젝트 목록 로딩 중의 주소 그대로(project=ZZZ)일 뿐, 범위 없는(전체) 요청은 없다.
+    expect(seen.every((sp) => sp.get('project') === 'ZZZ')).toBe(true)
+  })
+
+  // 서버 범위에는 OPEN 프로젝트에 내가 올린 이슈의 프로젝트도 든다 — 멤버가 아니어도 프로젝트 목록(OPEN 전체)에 있으면 숨기지 않는다.
+  test('멤버가 아닌 OPEN 프로젝트 키는 숨기지 않고 서버에 보낸다', async () => {
+    const OSS = createProject({ id: 3, key: 'OSS', name: '오픈소스', type: 'OPEN', viewerIsMember: false, viewerRole: null })
+    const { seen } = renderAllIssues('/issues?project=OSS', [
+      http.get('/api/v1/projects', () => HttpResponse.json({ ...projectsPage, content: [CLA, IMS, OSS], totalElements: 3 })),
+    ])
+    await waitFor(() => expect(seen.length).toBeGreaterThan(0))
+    await screen.findByTestId('all-issues-view-chips')
+    expect(screen.queryByTestId('all-issues-hidden-projects')).not.toBeInTheDocument()
+    // 목 서버에는 OSS 이슈가 없어 빈 목록이다 — 중요한 것은 숨기지 않고 project=OSS 로 보낸다는 점.
+    expect(seen.at(-1)?.get('project')).toBe('OSS')
+  })
+
+  test('볼 수 없는 키가 있을 때 다른 필터를 바꿔도 주소의 project 와 안내가 그대로다', async () => {
+    const { user, location } = renderAllIssues('/issues?project=CLA,ZZZ&priority=HIGH')
+    await screen.findByTestId('all-issues-hidden-projects')
+    await openQuickFacet(user, 'priority')
+    await user.click(await screen.findByLabelText('낮음'))
+    await waitFor(() => expect(search(location()).get('priority')).not.toBe('HIGH'))
+    expect(search(location()).get('project')).toBe('CLA,ZZZ')
+    expect(screen.getByTestId('all-issues-hidden-projects')).toHaveTextContent('ZZZ')
+  })
+
+  test('전부 볼 수 없는 상태에서는 필터 선택지를 부르지 않고 AI 컨텍스트가 전체 범위가 아니다', async () => {
+    const optionCalls: URLSearchParams[] = []
+    renderAllIssues('/issues?project=ZZZ', [
+      http.get('/api/v1/me/issue-filter-options', ({ request }) => {
+        optionCalls.push(new URL(request.url).searchParams)
+        return HttpResponse.json(OPTIONS)
+      }),
+    ])
+    await screen.findByTestId('empty-filter')
+    // 프로젝트 목록 로딩 중 주소 그대로(project=ZZZ)의 요청은 있을 수 있어도, 범위 없는(전체) 요청은 없다.
+    expect(optionCalls.every((sp) => sp.get('project') === 'ZZZ')).toBe(true)
+    const ctx = buildAllIssuesContext({ projectKeys: [], hiddenProjectKeys: ['ZZZ'], allHidden: true, facets: {}, count: 0, hasMore: false })
+    expect(JSON.stringify(ctx)).toContain('볼 수 있는 프로젝트 없음')
+  })
+
+  test('테넌트 ADMIN 은 남의 공유 뷰에 삭제가 보이고 일반 사용자는 메뉴가 없다', async () => {
+    const views = [http.get('/api/v1/me/saved-views', () => HttpResponse.json([VIEW_OTHERS]))]
+    const admin = renderAllIssues('/issues', views, { isAdmin: true })
+    await admin.user.click(await screen.findByTestId('view-chip-menu-102'))
+    expect(await screen.findByTestId('view-delete-102')).toBeInTheDocument()
+    expect(screen.queryByTestId('view-pin-102')).not.toBeInTheDocument()
+    admin.unmount()
+    renderAllIssues('/issues', views)
+    await screen.findByTestId('view-chip-102')
+    expect(screen.queryByTestId('view-chip-menu-102')).not.toBeInTheDocument()
+  })
 })
