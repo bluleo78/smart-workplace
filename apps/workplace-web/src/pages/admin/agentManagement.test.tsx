@@ -462,7 +462,7 @@ test('기록이 남아 서버가 사용 중지(DEACTIVATED)하면 삭제 대신 
   expect(location()).toBe('/settings/agents/100')
 })
 
-test('기본 정보 — 이름·아이디를 바꿔 저장하면 PUT 하고 변경 토스트를 띄운다 (맡은 일은 그대로 실어 보낸다)', async () => {
+test('기본 정보 — 이름·아이디를 바꿔 저장하면 PUT 하고 변경 토스트를 띄운다 (맡은 일은 싣지 않는다, WP-2279)', async () => {
   const { user, calls } = await renderDetail(100)
   const name = await screen.findByTestId('agent-name-input')
   await user.clear(name)
@@ -473,7 +473,9 @@ test('기본 정보 — 이름·아이디를 바꿔 저장하면 PUT 하고 변�
   await user.click(screen.getByTestId('agent-identity-save'))
 
   expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
-  expect(calls.puts).toEqual([{ username: 'ai-dev-v2', name: '내부봇 v2', description: '' }])
+  // 기본 정보 저장은 맡은 일을 싣지 않는다 — 화면을 연 뒤 바뀐 맡은 일을 덮어쓰지 않게(WP-2279).
+  expect(calls.puts).toEqual([{ username: 'ai-dev-v2', name: '내부봇 v2' }])
+  expect(calls.puts[0]).not.toHaveProperty('description')
 })
 
 test('맡은 일과 지시 — 기본(서버 실행) AI 도 지시 칸이 열려 있고, 맡은 일·지시 앞뒤 공백을 걷어 PUT 한다 (WP-455, WP-1077, WP-1368)', async () => {
@@ -508,7 +510,6 @@ test('외부 AI 는 지시 칸이 열려 있고 앞뒤 공백을 걷어 PUT 한�
     {
       username: 'ext_bot',
       name: '외부봇',
-      description: '',
       instructions: '- 기획 이슈는 다른 서비스 사례를 조사해 근거를 붙인다.',
     },
   ])
@@ -529,6 +530,33 @@ test('기본 AI 에 적힌 지시는 열린 칸에 보이고, 맡은 일만 고�
   expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
   expect(calls.puts).toEqual([{ username: 'was_ext', name: '전외부봇', description: '새 설명' }])
   expect(calls.puts[0]).not.toHaveProperty('instructions')
+})
+
+// WP-2279: 맡은 일(description)도 지시·난이도처럼 바뀌었을 때만 보낸다 — 안 바꿨는데 실어 보내면 다른 곳에서 바뀐 맡은 일을 옛 값으로 덮어쓴다.
+test('맡은 일과 지시 — 지시만 바꿔 저장하면 맡은 일(description)은 보내지 않는다 (WP-2279)', async () => {
+  const { user, calls } = await renderDetail(100)
+  await user.click(await screen.findByTestId('agent-instructions-input'))
+  await user.paste('- 새 지시')
+  await user.click(screen.getByTestId('agent-duty-save'))
+
+  expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+  expect(calls.puts).toEqual([{ username: 'ai-dev', name: '내부봇', instructions: '- 새 지시' }])
+  expect(calls.puts[0]).not.toHaveProperty('description')
+})
+
+test('맡은 일과 지시 — 맡은 일을 고쳤다 원래대로 되돌리면 보내지 않는다 (WP-2279)', async () => {
+  const { user, calls } = await renderDetail(104)
+  const duty = await screen.findByLabelText('맡은 일')
+  await user.click(duty)
+  await user.paste('x')
+  await user.keyboard('{Backspace}')
+  await user.click(screen.getByTestId('agent-instructions-input'))
+  await user.paste(' 추가')
+  await user.click(screen.getByTestId('agent-duty-save'))
+
+  await waitFor(() => expect(calls.puts).toHaveLength(1))
+  expect(calls.puts[0]).not.toHaveProperty('description')
+  expect(calls.puts[0]).toHaveProperty('instructions')
 })
 
 // WP-2245: 맡을 수 있는 난이도 — 맡은 일과 지시 섹션의 고르기. 저장은 바뀐 칸만 보낸다(빼면 서버가 그대로 둔다).
@@ -589,6 +617,16 @@ describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
     expect(calls.puts[1]).toMatchObject({ maxDifficulty: '' })
   })
 
+  test('맡은 일과 지시 — 난이도만 바꿔 저장하면 맡은 일은 보내지 않는다 (WP-2279)', async () => {
+    const { user, calls } = await renderDetail(100, {}, [detailWithDifficulty(SET_HIGH)])
+    await user.click(await screen.findByTestId('agent-difficulty-select'))
+    await user.click(await screen.findByRole('option', { name: '중' }))
+    await user.click(screen.getByTestId('agent-duty-save'))
+    await waitFor(() => expect(calls.puts).toHaveLength(1))
+    expect(calls.puts[0]).toMatchObject({ maxDifficulty: 'MID' })
+    expect(calls.puts[0]).not.toHaveProperty('description')
+  })
+
   test('등급을 바꾸지 않고 맡은 일만 저장하면 body 에 maxDifficulty 가 없다', async () => {
     const detail = detailWithDifficulty(SET_HIGH)
     const { user, calls } = await renderDetail(100, {}, [detail])
@@ -641,6 +679,125 @@ describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
     ])
     expect(await screen.findByTestId('agent-difficulty-select')).toBeDisabled()
   })
+})
+
+// WP-2279 리뷰: 손대지 않은 맡은 일·지시는 다시 받은 상세를 따라가고 보내지 않는다 — 처음 연 값을 붙들면 창 포커스 등으로
+// 다시 받은 뒤 「바뀜」이 되어 다른 칸만 고쳐 저장해도 옛 값이 실린다(방안 A 를 버린 까닭).
+test('맡은 일과 지시 — 다시 받은 상세의 맡은 일·지시를 손대지 않은 칸이 따라가고, 지시만 고쳐 저장하면 맡은 일은 보내지 않는다 (WP-2279)', async () => {
+  const { detail, setDifficulty: setDetail } = mutableDetail({ description: '옛 설명', instructions: '옛 지시' })
+  const { user, calls, queryClient } = await renderDetail(100, {}, [detail])
+  expect(await screen.findByLabelText('맡은 일')).toHaveValue('옛 설명')
+
+  // 다른 관리자가 맡은 일·지시를 바꿨고, 이 화면이 상세를 다시 받았다.
+  setDetail({ description: '새 설명', instructions: '새 지시' })
+  await queryClient.invalidateQueries()
+  await waitFor(() => expect(screen.getByLabelText('맡은 일')).toHaveValue('새 설명'))
+  expect(screen.getByLabelText('지시')).toHaveValue('새 지시')
+  expect(screen.getByTestId('agent-duty-save')).toBeDisabled()
+
+  const instructions = screen.getByLabelText('지시')
+  await user.clear(instructions)
+  await user.paste('내 지시')
+  await user.click(screen.getByTestId('agent-duty-save'))
+  await waitFor(() => expect(calls.puts).toHaveLength(1))
+  expect(calls.puts[0]).toEqual({ username: 'ai-dev', name: '내부봇', instructions: '내 지시' })
+})
+
+// WP-2279 리뷰: 저장이 도는 동안 더 친 글자는 저장이 끝나도 사라지지 않는다 — 보낸 그대로인 고친 값만 놓는다.
+test('맡은 일과 지시 — 저장 중에 맡은 일을 더 고치면 저장이 끝나도 더 친 글자가 남고 다시 저장할 수 있다 (WP-2279)', async () => {
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const sent: unknown[] = []
+  const slowPut = http.put('/api/v1/admin/agents/:id', async ({ request }) => {
+    sent.push(await request.json())
+    await gate
+    return new HttpResponse(null, { status: 204 })
+  })
+  const { user } = await renderDetail(100, {}, [slowPut])
+  const duty = await screen.findByLabelText('맡은 일')
+  await user.click(duty)
+  await user.paste('설명A')
+  await user.click(screen.getByTestId('agent-duty-save'))
+  await waitFor(() => expect(sent).toHaveLength(1))
+  await user.click(duty)
+  await user.paste('B')
+  release()
+
+  expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+  expect(sent[0]).toMatchObject({ description: '설명A' })
+  await waitFor(() => expect(screen.getByTestId('agent-duty-save')).toBeEnabled())
+  expect(screen.getByLabelText('맡은 일')).toHaveValue('설명AB')
+})
+
+// WP-2279 리뷰 반려: 고쳤다 원래대로 되돌린 칸은 손대지 않은 칸과 같다 — 그 뒤 다시 받은 새 맡은 일을 따르고 보내지 않는다.
+test('맡은 일과 지시 — 맡은 일을 고쳤다 되돌린 뒤 상세를 다시 받으면 새 맡은 일을 보이고, 지시만 저장할 때 맡은 일은 보내지 않는다 (WP-2279)', async () => {
+  const { detail, setDifficulty: setDetail } = mutableDetail({ description: '옛 설명' })
+  const { user, calls, queryClient } = await renderDetail(100, {}, [detail])
+  const duty = await screen.findByLabelText('맡은 일')
+  expect(duty).toHaveValue('옛 설명')
+  await user.click(duty)
+  await user.paste('x')
+  await user.keyboard('{Backspace}')
+  expect(duty).toHaveValue('옛 설명')
+
+  setDetail({ description: '새 설명' })
+  await queryClient.invalidateQueries()
+  await waitFor(() => expect(screen.getByLabelText('맡은 일')).toHaveValue('새 설명'))
+
+  await user.click(screen.getByLabelText('지시'))
+  await user.paste('내 지시')
+  await user.click(screen.getByTestId('agent-duty-save'))
+  await waitFor(() => expect(calls.puts).toHaveLength(1))
+  expect(calls.puts[0]).not.toHaveProperty('description')
+})
+
+// WP-2279 리뷰 후속: 저장은 됐는데 상세 다시 받기가 실패해도 화면을 오류로 바꾸지 않고(저장하지 않은 입력을 잃지 않게),
+// 고친 글을 놓지 않는다 — 놓으면 칸이 옛 글로 돌아가 저장한 것을 잃은 것처럼 보인다.
+test('맡은 일과 지시 — 저장 뒤 상세 다시 받기가 실패해도 화면이 남고 고친 맡은 일이 칸에 남는다 (WP-2279)', async () => {
+  let failDetail = false
+  let failedReads = 0
+  const detail = http.get('/api/v1/admin/agents/:id', ({ params }) => {
+    if (!failDetail) return HttpResponse.json(makeAgents().find((a) => a.id === Number(params.id)))
+    failedReads += 1
+    return HttpResponse.json({ message: '서버 오류' }, { status: 500 })
+  })
+  const put = http.put('/api/v1/admin/agents/:id', () => {
+    failDetail = true
+    return new HttpResponse(null, { status: 204 })
+  })
+  const { user } = await renderDetail(100, {}, [detail, put])
+  const duty = await screen.findByLabelText('맡은 일')
+  await user.click(duty)
+  await user.paste('새 설명')
+
+  // 이름 칸에 저장하지 않은 입력을 두고 맡은 일을 저장한다 — 다시 받기가 실패해도 둘 다 남아야 한다.
+  const name = screen.getByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('저장 안 한 이름')
+  await user.click(screen.getByTestId('agent-duty-save'))
+
+  expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+  await waitFor(() => expect(failedReads).toBeGreaterThan(0))
+  expect(screen.queryByTestId('agent-detail-error')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('맡은 일')).toHaveValue('새 설명')
+  expect(screen.getByTestId('agent-name-input')).toHaveValue('저장 안 한 이름')
+})
+
+// WP-2279 리뷰 후속: 보내지 않은 칸(앞뒤 공백만 더해 바뀐 게 없는 칸)은 저장이 끝나도 친 글자를 지우지 않는다.
+test('맡은 일과 지시 — 공백만 더한 맡은 일은 보내지 않고, 지시를 저장한 뒤에도 친 공백이 칸에 남는다 (WP-2279)', async () => {
+  const { user, calls } = await renderDetail(100)
+  const duty = await screen.findByLabelText('맡은 일')
+  await user.click(duty)
+  await user.paste('  ')
+  await user.click(screen.getByLabelText('지시'))
+  await user.paste('내 지시')
+  await user.click(screen.getByTestId('agent-duty-save'))
+
+  expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+  expect(calls.puts[0]).not.toHaveProperty('description')
+  expect(screen.getByLabelText('맡은 일')).toHaveValue('  ')
 })
 
 test('목록 — 이름 옆에 맡을 수 있는 난이도 글자를 보이지 않는다 (WP-2339)', async () => {

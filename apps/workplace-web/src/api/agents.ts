@@ -39,10 +39,10 @@ export async function createAgent(body: {
 }
 
 // AGENT 이름/식별자/설명(역할)/지시 변경 — username·name·description(WP-455)·instructions(WP-1077).
-// description·instructions 는 빈 문자열이면 지우고 빼면 그대로 둔다. maxDifficulty(WP-2245)도 같다 — "" = 기본으로, HIGH|MID|LOW = 저장. 개인 비서는 백엔드에서 403 거부.
+// description·instructions 는 빈 문자열이면 지우고 빼면 그대로 둔다(description 도 선택 — 맡은 일을 안 고쳤으면 빼서 보낸다, WP-2279). maxDifficulty(WP-2245)도 같다 — "" = 기본으로, HIGH|MID|LOW = 저장. 개인 비서는 백엔드에서 403 거부.
 export async function renameAgent(
   userId: number,
-  body: { username: string; name: string; description: string; instructions?: string; maxDifficulty?: AgentDifficulty | '' },
+  body: { username: string; name: string; description?: string; instructions?: string; maxDifficulty?: AgentDifficulty | '' },
 ): Promise<void> {
   await client.put<void>(`/admin/agents/${userId}`, body);
 }
