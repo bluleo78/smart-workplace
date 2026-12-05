@@ -1,7 +1,7 @@
 // genia-works mod — 세션별 접속 신원 선택(로그인 패널·전환·로그아웃), 신원 상태 줄, 키 파일 읽기 차단,
 // 기존 수동 등록 정리. 토큰 주입은 하지 않는다(헤더 스크립트 담당 — 플러그인 MCP 가 mod 보다 먼저 연결된다).
 // 규칙: $ 를 쓰는 코드는 모두 이 파일 안에 둔다(다른 파일 함수에 $ 를 넘기면 검증이 실패). lib.js 는 순수 함수만.
-import { COMMANDS, parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, isAiKeyRegistration, isHeaderScriptCall, HEADER_SCRIPT_DENY, KEY_PATH_DENY, mentionsHost, sameServer, isHeadless, HEADLESS_SWITCH, HEADLESS_LOGIN, containsSecretKey, validClaudeToken, splitAgentArgs, agentRunArgs, isRealAsk, isUnattendedLaunch, unattendedAskDeny, promptKind, shouldHeartbeat, HEARTBEAT_INTERVAL_SEC } from './lib.js'
+import { COMMANDS, parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, isAiKeyRegistration, isHeaderScriptCall, HEADER_SCRIPT_DENY, KEY_PATH_DENY, mentionsHost, sameServer, isHeadless, HEADLESS_SWITCH, HEADLESS_LOGIN, containsSecretKey, validClaudeToken, splitAgentArgs, agentRunArgs, isRealAsk, isUnattendedLaunch, unattendedAskDeny, promptKind, shouldHeartbeat, HEARTBEAT_INTERVAL_SEC, HEARTBEAT_TICK_SLACK_SEC, toolBeatDue } from './lib.js'
 
 const SERVER = 'plugin:genia-works:genia-works'
 let opts = {}
@@ -694,15 +694,27 @@ function renderAgentPane($, e) {
   return h(Box, { flexDirection: 'column' }, ...body.filter(Boolean))
 }
 
-// 세션 하트비트(WP-2353) — 일하는 동안(상태 파일 있음) 도구를 부를 때마다 가볍게 판정해 10분이 지났으면 gw-heartbeat 를 띄운다.
-// 호출하는 쪽(tool.call)은 이 함수를 기다리지 않는다 — 하트비트가 도구 호출을 막거나 늦추지 않는다. 모든 오류는 삼킨다. 신원(AI 키) 확인은 gw-heartbeat 가 한다(아니면 조용히 끝남).
+// 세션 하트비트(WP-2353) — 일하는 동안(상태 파일 있음) 도구를 부를 때마다(tool.call) 가볍게 판정해 10분이 지났으면 gw-heartbeat 를 띄운다.
+// 도구 하나가 10분 넘게 도는 동안(WP-2369)에는 tool.call 이 오지 않으므로, session.start 가 만든 공용 타이머(tick)가 10분마다 대신 판정한다.
+// 도는 도구가 있는지는 tool.run 훅이 센다 — 도구가 끝났는지 알려 주는 건 그 훅의 next(e) 뿐이다.
+// 호출하는 쪽(tool.call·타이머)은 이 함수를 기다리지 않는다 — 하트비트가 도구 호출을 막거나 늦추지 않는다. 모든 오류는 삼킨다. 신원(AI 키) 확인은 gw-heartbeat 가 한다(아니면 조용히 끝남).
 // 판정 사이의 상태는 모듈 메모리에 둔다: 마지막으로 판정한 시각(checkedSec)과 판정 중 표시(beating)는 첫 await 전에 동기로 잡아
 // 병렬로 온 도구 호출이 같은 하트비트를 여러 번 보내지 않게 하고, 판정 결과(보냄·파일 없음·세션 키 없음)와 상관없이 10분 안에는 파일·프로세스를 건드리지 않는다.
 // 그래서 상태 파일이 없는 세션(사람 세션·쉬는 AI)도 10분에 한 번만 읽고, 세션 키를 못 찾은 세션(SDK·IDE 등 실행기 조상 없음)도 10분에 한 번만 ps 를 훑는다.
 // 일을 막 잡은 AI 의 첫 하트비트는 최대 10분 늦을 수 있다 — 하트비트 주기와 같고, 무응답 판정 기준보다 훨씬 짧아 문제가 없다.
 // 상태는 register() 가 만든 hb 객체에 둔다(세션 하나당 하나 — 모듈 전역이 아니라 테스트마다 새로 시작한다).
+// running: 지금 도는 도구 수, runSeq: 도구가 시작된 횟수(둘 다 tool.run 훅이 동기로만 만진다 — 시각을 읽느라 도구 실행을 늦추지 않는다),
+// seenSeq·seenSec: 타이머(tick)가 마지막으로 「새 도구 시작」을 본 때의 runSeq 와 그 tick 의 시각(3시간 상한의 기준), timer: 공용 타이머(session.start 가 만든다).
 function newHeartbeatState() {
-  return { checkedSec: -Infinity, beating: false, sessionKey: '' }
+  return { checkedSec: -Infinity, beating: false, sessionKey: '', running: 0, runSeq: 0, seenSeq: 0, seenSec: 0, timer: null }
+}
+// 지금 시각(에포크 초) — $.clock.now() 로 읽는다(실제로는 벽시계와 같다). 타이머와 같은 시계를 보게 해 타이머 경로·도구 시작 시각 판정이 서로 어긋나지 않게 하고, 시계를 읽지 못하면 Date.now 로 대신한다.
+async function nowSecOf($) {
+  try {
+    return Math.floor((await $.clock.now()) / 1000)
+  } catch {
+    return Math.floor(Date.now() / 1000)
+  }
 }
 // 지금 하트비트를 판정해 볼 때인지 — 동기로, I/O 없이 가른다(tool.call 마다 불리므로). 맞으면 판정 중 표시를 바로 잡아 병렬로 온 호출이 중복으로 판정하지 않게 한다.
 function claimHeartbeatCheck(hb) {
@@ -712,16 +724,17 @@ function claimHeartbeatCheck(hb) {
   hb.beating = true
   return true
 }
-async function maybeHeartbeat($, hb) {
-  const nowSec = Math.floor(Date.now() / 1000)
+// slackSec: 타이머 경로가 넘기는 여유(HEARTBEAT_TICK_SLACK_SEC) — 타이머가 조금 일찍 울려도 한 주기를 건너뛰지 않게 판정 간격을 그만큼 줄인다.
+async function maybeHeartbeat($, hb, slackSec = 0) {
   try {
+    const nowSec = await nowSecOf($)
     if (!hb.sessionKey) {
       hb.sessionKey = (await script($, 'gw-session-key', [])).stdout.trim()
     }
     const home = await $.env.get('HOME')
     if (!hb.sessionKey || !home) return
     const stateFileContent = await $.fs.read(home + '/.genia-works/heartbeat/' + hb.sessionKey).catch(() => undefined)
-    const { send, key } = shouldHeartbeat({ stateFileContent, nowSec })
+    const { send, key } = shouldHeartbeat({ stateFileContent, nowSec, intervalSec: HEARTBEAT_INTERVAL_SEC - slackSec })
     // 파일이 없으면(IDLE 뒤) 보내지 않는다 — 판정 시각은 이미 잡았으므로 다음 판정은 10분 뒤다.
     if (!send) return
     // 파일의 시각 줄도 갱신해 다른 판정(재시작 뒤 등)이 같은 시각을 보게 한다.
@@ -733,12 +746,33 @@ async function maybeHeartbeat($, hb) {
   }
 }
 
+// 공용 타이머가 울릴 때(10분마다) — 도는 도구가 있고 3시간 안이며 이미 판정 중이 아닐 때만 하트비트를 판정한다(기다리지 않음).
+// 도는 도구가 없으면 파일·스크립트를 건드리지 않는다: 도구가 안 도는 동안은 tool.call 경로가 맡는다.
+// 3시간 상한은 「마지막으로 새 도구가 시작된 것을 본 tick」 기준이다 — 지난 tick 뒤에 도구가 새로 시작됐으면(runSeq 가 달라짐) 기준을 지금으로 옮긴다.
+// 그래서 겹쳐 도는 도구(A 시작 → B 시작 → A 끝 → B 계속)에서도 B 의 시작 기준으로 센다. 시작을 tick 에서야 보므로 10분 단위로 세어진다(최대 10분 늦게 시작한 것으로 본다).
+// hb.checkedSec 는 건드리지 않는다 — tool.call 경로(Date.now 기준)의 판정 시각이라 시계 기준이 다른 값을 넣으면 그 경로가 막힐 수 있다.
+async function tick($, hb) {
+  if (hb.beating) return
+  const nowSec = await nowSecOf($)
+  if (hb.beating) return // 시계를 읽는 사이 다른 판정이 시작됐을 수 있다
+  if (hb.running === 0) return
+  if (hb.runSeq !== hb.seenSeq) {
+    hb.seenSeq = hb.runSeq
+    hb.seenSec = nowSec
+  }
+  if (!toolBeatDue({ runningSinceSec: hb.seenSec, nowSec })) return
+  hb.beating = true
+  maybeHeartbeat($, hb, HEARTBEAT_TICK_SLACK_SEC).catch(() => {})
+}
+
 export function register(on, options) {
   opts = options ?? {}
   const hb = newHeartbeatState()
 
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
+    // 하트비트 공용 타이머(WP-2369) — 훅 밖에서 돌려 훅 예산과 얽히지 않게 한다. session.start 가 다시 와도 하나만 둔다.
+    if (!hb.timer) hb.timer = $.clock.every(HEARTBEAT_INTERVAL_SEC * 1000, () => tick($, hb).catch(() => {}))
     // 상태 줄은 시작을 막지 않게 타이머로 미룬다(신원을 못 읽으면 refreshStatus 가 줄을 지운다).
     $.clock.after(0, () => refreshStatus($))
     // 수동 등록 정리 — 시작을 막지 않게 타이머로 미루고, 실패는 삼킨다. 세션 시작마다 한 번 다시 허용한다.
@@ -808,6 +842,19 @@ export function register(on, options) {
       if (END_CLEARS.has(e.reason)) await script($, 'gw-session', ['clear'])
     } catch {}
     return next(e)
+  })
+
+  // 도는 도구 수를 센다(WP-2369) — 도구가 끝났는지 알려 주는 건 next(e) 가 끝나는 때뿐이라 여기서 올리고 내리기만 하고, 하트비트 판정은 타이머(tick)가 한다.
+  // 시각을 읽지 않고 await 도 없이 동기로만 센다(도구 실행을 조금도 늦추지 않는다). 시작 횟수(runSeq)만 올려 두면 tick 이 새 도구가 시작됐는지 안다.
+  // 오류로 끝나도 finally 가 내린다.
+  on('tool.run', async ($, e, next) => {
+    hb.running++
+    hb.runSeq++
+    try {
+      return await next(e)
+    } finally {
+      hb.running = Math.max(0, hb.running - 1)
+    }
   })
 
   // 키 저장소 읽기 차단 — 키가 대화(기록·모델 입력)로 들어가지 않게 한다. 핸들러가 실패해도 막는 쪽으로 닫는다(판정 4).

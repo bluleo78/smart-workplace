@@ -1,6 +1,7 @@
 #!/bin/sh
 # gw-heartbeat <이슈 키> — 일하는 AI 가 「아직 살아 있다」를 서버에 알린다(PUT /agent-runtime/me/heartbeat, 본문 {"issueKey":"<키>"}, WP-2352 계약, WP-2353).
-# work-loop 가 하위 에이전트로 오래 일해 report_agent_work 를 못 보내도 서버가 「반응 없음」으로 멈추지 않게, mod 의 tool.call 훅이 10분마다 부른다.
+# work-loop 가 하위 에이전트로 오래 일해 report_agent_work 를 못 보내도 서버가 「반응 없음」으로 멈추지 않게, mod 가 부른다 —
+# 도구를 시작할 때(tool.call 훅, 10분 간격 판정)와, 도구가 도는 동안에는 session.start 의 공용 타이머(10분, 마지막으로 시작한 도구 기준 최대 3시간 — 10분 단위로 센다, WP-2369)가 판정한다.
 # - 응답 204(또는 200)면 성공이고 아무것도 내지 않는다. 그 밖(옛 서버 404 포함)·닿지 못함은 표준 오류에 한 줄만 알린다.
 # - 신원이 AI 키가 아니거나 이슈 키 형식이 아니면 조용히 끝난다. 어떤 경우에도 종료 0 — 하트비트 실패가 일을 막지 않는다.
 # 키는 gw-status 와 같은 방식(gw_identity_key·gw_api_url·GENIA_WORKS_TENANT)으로 읽고, 명령줄 인자(ps 에 보인다)·출력에 싣지 않는다.

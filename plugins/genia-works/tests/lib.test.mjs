@@ -1,7 +1,7 @@
 // mod 순수 함수 테스트 — $ 없이 node --test 로 돈다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, sameServer, isHeadless, isHeaderScriptCall, isAiKeyRegistration, mentionsHost, KEY_PATH_DENY, containsSecretKey, isRealAsk, isUnattendedLaunch, unattendedAskDeny, isShellSafetyAsk, isAiLaunch, UNATTENDED_SHELL_DENY, UNATTENDED_PERSON_DENY, promptKind, shouldHeartbeat } from '../hooks/lib.js';
+import { parseKeyList, identityLabel, statusLabel, aiPick, isKeyPath, toolTargets, END_CLEARS, applyMaskedInput, maskOf, initializeBody, validName, validKey, findManualRegistrations, sameServer, isHeadless, isHeaderScriptCall, isAiKeyRegistration, mentionsHost, KEY_PATH_DENY, containsSecretKey, isRealAsk, isUnattendedLaunch, unattendedAskDeny, isShellSafetyAsk, isAiLaunch, UNATTENDED_SHELL_DENY, UNATTENDED_PERSON_DENY, promptKind, shouldHeartbeat, toolBeatDue, HEARTBEAT_TOOL_MAX_SEC, HEARTBEAT_TICK_SLACK_SEC } from '../hooks/lib.js';
 
 test('parseKeyList: 탭 구분 줄을 이름·등록일로', () => {
   assert.deepEqual(parseKeyList('ai-dev\t10-14\nai-review\t10-12\n'), [
@@ -359,4 +359,23 @@ test('shouldHeartbeat: 10분이 지났거나 아직 안 보냈으면 보내고, 
   assert.deepEqual(shouldHeartbeat({ stateFileContent: '', nowSec: now }), { send: false, key: '' });
   assert.deepEqual(shouldHeartbeat({ stateFileContent: 'not a key\n0\n', nowSec: now }), { send: false, key: '' });
   assert.equal(shouldHeartbeat({ stateFileContent: 'WP-1\n0\n', nowSec: now, intervalSec: 20000 }).send, false);
+});
+
+// 긴 도구 호출 중 하트비트(WP-2369) — 도구가 도는 동안 타이머가 울릴 때 하트비트를 보낼지 판정하는 순수 함수.
+test('toolBeatDue: 도는 도구가 있고 3시간 안일 때만 참', () => {
+  assert.equal(HEARTBEAT_TOOL_MAX_SEC, 10800);
+  assert.equal(HEARTBEAT_TICK_SLACK_SEC, 60);
+  assert.equal(toolBeatDue({ runningSinceSec: 1000, nowSec: 1500 }), true);
+  // 도는 도구 없음(0) — 보내지 않는다
+  assert.equal(toolBeatDue({ runningSinceSec: 0, nowSec: 1500 }), false);
+  assert.equal(toolBeatDue({ runningSinceSec: -5, nowSec: 1500 }), false);
+  // 상한 경계: 정확히 3시간은 참, 1초 넘으면 거짓(멈춘 도구가 영원히 살아 있는 것으로 보이지 않게)
+  assert.equal(toolBeatDue({ runningSinceSec: 1000, nowSec: 1000 + 10800 }), true);
+  assert.equal(toolBeatDue({ runningSinceSec: 1000, nowSec: 1000 + 10801 }), false);
+  // 시계 역행(시작 시각이 미래)·NaN 은 거짓
+  assert.equal(toolBeatDue({ runningSinceSec: 2000, nowSec: 1500 }), false);
+  assert.equal(toolBeatDue({ runningSinceSec: NaN, nowSec: 1500 }), false);
+  assert.equal(toolBeatDue({ runningSinceSec: 1000, nowSec: NaN }), false);
+  // 상한 지정
+  assert.equal(toolBeatDue({ runningSinceSec: 1000, nowSec: 1500, maxSec: 100 }), false);
 });

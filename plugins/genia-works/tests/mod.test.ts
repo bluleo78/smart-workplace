@@ -1210,8 +1210,10 @@ test('start-agent: AI 를 고르고 실행기를 읽는 사이 패널을 닫으�
 
 
 // 세션 하트비트(WP-2353) — 상태 파일(fs.read)과 스크립트(process.run)를 가로채 tool.call 훅의 동작만 본다.
-function heartbeatWorld(on: any, state: string | undefined, failHeartbeat = false, reads = { n: 0 }) {
-  hbClock = mock.clock(on)
+// stubToolCall=false 면 tool.call 에서 결과를 대신 내지 않아 호출이 tool.run 까지 간다(긴 도구 시나리오용 — 아래 slowTools 가 tool.run 을 붙잡는다).
+// stateful=true 면 gw-heartbeat-stamp 호출이 이어지는 fs.read 의 상태 파일 시각을 갱신한다(실제 스크립트처럼) — 주기 로직(10분 간격)을 볼 때 쓴다. 기본은 늘 같은 옛 상태.
+function heartbeatWorld(on: any, state: string | undefined, failHeartbeat = false, reads = { n: 0 }, stubToolCall = true, stateful = false) {
+  hbClock = mock.clock(on, { now: Date.now() }) // 시각 판정이 $.clock.now() 를 쓰므로 모의 시계도 실제 시각에서 시작한다
   const calls = stubScripts(on, { 'gw-session-key': { exitCode: 0, stdout: '123-Mon Dec  4 00:00:00 2026\n' } })
   on('process.run', { argv: /gw-heartbeat$/ } as any, () => {
     if (failHeartbeat) throw new Error('heartbeat boom')
@@ -1220,10 +1222,14 @@ function heartbeatWorld(on: any, state: string | undefined, failHeartbeat = fals
   on('fs.read', (_$: any, e: any) => {
     if (String(e.path).includes('/.genia-works/heartbeat/')) reads.n++
     if (state === undefined || !String(e.path).includes('/.genia-works/heartbeat/123-')) throw new Error('ENOENT')
+    if (stateful) {
+      const stamp = calls.filter((c) => c[0].endsWith('/gw-heartbeat-stamp')).pop()
+      if (stamp) return { value: stamp[1] + '\n' + stamp[2] + '\n' }
+    }
     return { value: state }
   })
   mock.env(on, { HOME: '/home/fake' })
-  on('tool.call', () => ({ result: 'ran' }))
+  if (stubToolCall) on('tool.call', () => ({ result: 'ran' }))
   return calls
 }
 const nowSec = () => Math.floor(Date.now() / 1000)
@@ -1294,4 +1300,215 @@ test('tool.call 하트비트: 키 저장소 읽기 거부는 그대로이고 하
   const r: any = await $.tool.call({ tool: 'Bash', command: 'cat ~/.genia-works/keys/ai-dev' } as any)
   expect(r.deny).toBeTruthy()
   expect(names(calls)).not.toContain('gw-heartbeat')
+})
+
+// 긴 도구 호출 중 하트비트(WP-2369) — tool.run 이 열려 있는 동안 공용 타이머가 10분마다 하트비트를 띄운다.
+// 하네스 메모: $.tool.call 은 tool.call 훅에서 답이 없으면 tool.run 까지 간다 — tool.run 스텁이 Promise 를 붙잡아 두면 「도는 도구」가 된다.
+// 시각 판정은 $.clock.now() 를 쓰므로(모의 시계가 타이머와 함께 움직인다) 모의 시계를 실제 시각에서 시작해 상태 파일의 시각과 맞춘다 — 플러그인 코드는 테스트와 다른 영역에서 돌아 전역 Date 를 바꿔도 닿지 않는다.
+// 처음 tool.call 의 판정은 아직 10분이 안 지나 안 보내므로, 하트비트를 띄운 쪽은 타이머 경로(tick)뿐이다.
+type OpenTool = { done: () => void; fail: () => void }
+function longWorld(on: any, ageSec: number | undefined, failHeartbeat = false, reads = { n: 0 }, stateful = false) {
+  // 상태 파일의 마지막 하트비트 시각은 시작 시각 기준 ageSec 초 전(음수면 그만큼 뒤) — 모의 시계 시작과 같은 시각을 쓴다.
+  const state = ageSec === undefined ? undefined : 'WP-9\n' + (nowSec() - ageSec) + '\n'
+  const calls = heartbeatWorld(on, state, failHeartbeat, reads, false, stateful)
+  const open: OpenTool[] = []
+  on('tool.run', () => new Promise((resolve, reject) => {
+    open.push({ done: () => resolve({ result: 'done' }), fail: () => reject(new Error('tool boom')) })
+  }))
+  return { calls, open, reads }
+}
+// 도구를 하나 걸어 두고 tool.run 에 닿을 때까지 비켜 준다. 반환한 done 은 호출 Promise(오류는 삼켜 둔다) — Promise 를 바로 돌려주면 async 함수가 기다려 버려 객체로 싼다.
+async function startTool($: any) {
+  const p = $.tool.call({ tool: 'Bash', command: 'sleep 999' } as any)
+  p.catch(() => {})
+  await settle()
+  return { done: p }
+}
+async function startSession($: any, on: any) {
+  on('session.start', (_$: any, e: any) => ({ cwd: e.cwd }))
+  on('ui.status', () => ({ value: undefined })) // session.start 가 상태 줄을 갱신한다
+  await $.session.start({ cwd: '/tmp', surface: null, isInteractive: false })
+}
+const beatCount = (calls: string[][]) => names(calls).filter((n) => n === 'gw-heartbeat').length
+const TICK_SEC = 600
+// 모의 시계를 sec 초 앞으로 보내고 뒤따르는 비동기 작업이 끝나게 비켜 준다.
+async function advanceSec(sec: number) {
+  await hbClock.advance(sec * 1000)
+  await settle()
+}
+async function tickOnce(n = 1) {
+  for (let i = 0; i < n; i++) await advanceSec(TICK_SEC)
+}
+// 걸어 둔 i 번째 도구를 끝내고 그 호출이 마무리될 때까지 기다린다.
+async function finishTool(w: { open: OpenTool[] }, i: number, done: Promise<unknown>) {
+  w.open[i].done()
+  await done
+}
+
+test('tool.run 하트비트: 도구가 도는 동안 10분이 지나면 gw-heartbeat 를 한 번 띄운다', async ($, on) => {
+  const w = longWorld(on, 100)
+  await startSession($, on)
+  const { done } = await startTool($)
+  expect(beatCount(w.calls)).toBe(0) // 시작 직후에는 아직 10분 전
+  await tickOnce()
+  const beats = w.calls.filter((c) => c[0].endsWith('/gw-heartbeat'))
+  expect(beats.length).toBe(1)
+  expect(beats[0][1]).toBe('WP-9')
+  await finishTool(w, 0, done)
+})
+
+test('tool.run 하트비트: 도는 도구가 없으면 타이머가 울려도 파일·스크립트를 건드리지 않는다', async ($, on) => {
+  const w = longWorld(on, 700)
+  await startSession($, on)
+  await tickOnce(2)
+  expect(w.reads.n).toBe(0)
+  expect(names(w.calls)).not.toContain('gw-heartbeat')
+  expect(names(w.calls)).not.toContain('gw-session-key')
+})
+
+test('tool.run 하트비트: 도구가 끝난 뒤에는 타이머가 하트비트를 보내지 않는다', async ($, on) => {
+  const w = longWorld(on, 100)
+  await startSession($, on)
+  const { done } = await startTool($)
+  await tickOnce()
+  expect(beatCount(w.calls)).toBe(1)
+  await finishTool(w, 0, done)
+  await tickOnce(2)
+  expect(beatCount(w.calls)).toBe(1)
+})
+
+test('tool.run 하트비트: 병렬 도구 둘 중 하나만 끝나도 계속 보내고, 둘 다 끝나야 멈춘다', async ($, on) => {
+  const w = longWorld(on, 100)
+  await startSession($, on)
+  const { done: p1 } = await startTool($)
+  const { done: p2 } = await startTool($)
+  expect(w.open.length).toBe(2)
+  await tickOnce()
+  expect(beatCount(w.calls)).toBe(1)
+  await finishTool(w, 0, p1)
+  await tickOnce()
+  expect(beatCount(w.calls)).toBe(2) // 하나가 남아 있으니 계속
+  await finishTool(w, 1, p2)
+  await tickOnce()
+  expect(beatCount(w.calls)).toBe(2) // 둘 다 끝났으니 멈춤
+})
+
+test('tool.run 하트비트: 3시간 넘게 도는 도구는 하트비트를 멈춘다 (새 도구 시작을 본 tick 기준, 10분 단위)', async ($, on) => {
+  const w = longWorld(on, 100)
+  await startSession($, on)
+  const { done } = await startTool($)
+  // 첫 tick(600초)이 새 도구의 시작을 보고 그 시각을 기준으로 센다 — tick 19(11400초)까지 3시간 안, tick 20(12000초)부터 멈춘다.
+  await tickOnce(20)
+  expect(beatCount(w.calls)).toBe(19)
+  await finishTool(w, 0, done)
+})
+
+test('tool.run 하트비트: 도구가 오류로 끝나도(next 가 던짐) 카운터가 내려간다', async ($, on) => {
+  const w = longWorld(on, 100)
+  await startSession($, on)
+  const { done } = await startTool($)
+  await tickOnce()
+  expect(beatCount(w.calls)).toBe(1)
+  w.open[0].fail()
+  await done.catch(() => {})
+  await tickOnce(2)
+  expect(beatCount(w.calls)).toBe(1)
+})
+
+test('tool.run 하트비트: 상태 파일이 없으면(IDLE) 도는 도구가 있어도 보내지 않는다', async ($, on) => {
+  const w = longWorld(on, undefined)
+  await startSession($, on)
+  const { done } = await startTool($)
+  await tickOnce()
+  expect(names(w.calls)).not.toContain('gw-heartbeat')
+  await finishTool(w, 0, done)
+})
+
+test('tool.run 하트비트: 스크립트가 실패해도 도구는 그대로 진행한다', async ($, on) => {
+  const w = longWorld(on, 700, true)
+  await startSession($, on)
+  const { done } = await startTool($)
+  await tickOnce()
+  w.open[0].done()
+  const r: any = await done
+  expect(r.result).toBe('done')
+})
+
+test('tool.run 하트비트: session.start 를 두 번 불러도(재등록) 타이머는 하나다', async ($, on) => {
+  const w = longWorld(on, 100)
+  await startSession($, on)
+  await $.session.start({ cwd: '/tmp', surface: null, isInteractive: false })
+  const { done } = await startTool($)
+  await tickOnce()
+  expect(beatCount(w.calls)).toBe(1)
+  await finishTool(w, 0, done)
+})
+
+test('tool.run 하트비트: 마지막 하트비트가 9분 20초 전이어도 보낸다 — 타이머가 조금 일찍 울려 한 주기를 건너뛰지 않게(여유 60초)', async ($, on) => {
+  // 마지막 하트비트 = 시작 + 40초. 100초에 도구를 걸고 타이머(600초)가 울릴 때 560초 전이다.
+  const w = longWorld(on, -40)
+  await startSession($, on)
+  await advanceSec(100)
+  const { done } = await startTool($)
+  expect(beatCount(w.calls)).toBe(0) // 도구를 건 때(100초)는 60초 전이라 아직
+  await advanceSec(500)
+  expect(beatCount(w.calls)).toBe(1)
+  await finishTool(w, 0, done)
+})
+
+test('tool.run 하트비트: 마지막 하트비트가 8분 20초 전이면 타이머가 울려도 보내지 않는다', async ($, on) => {
+  const w = longWorld(on, -100)
+  await startSession($, on)
+  await advanceSec(100)
+  const { done } = await startTool($)
+  await advanceSec(500)
+  expect(beatCount(w.calls)).toBe(0) // 500초 < 600 - 60
+  await finishTool(w, 0, done)
+})
+
+test('tool.run 하트비트: 겹친 도구 — A 시작, 2시간 뒤 B 시작, A 끝, B 계속이면 B 시작 기준 3시간 뒤에 멈춘다', async ($, on) => {
+  const w = longWorld(on, 100)
+  await startSession($, on)
+  const { done: pa } = await startTool($)
+  await tickOnce(12) // 2시간(7200초) 뒤
+  const { done: pb } = await startTool($)
+  w.open[0].done()
+  await pa
+  // tick 13(7800초)이 B 의 시작을 보고 기준을 옮긴다 — A 시작(600초) 기준이면 tick 19(11400초) 뒤 멈췄을 것.
+  await tickOnce(18) // tick 30 까지
+  const before = beatCount(w.calls)
+  expect(before).toBe(30) // 매 tick 하나씩 이어졌다(A 시작 3시간이 지나도 멈추지 않음)
+  await tickOnce(1) // tick 31(18600초) = 7800 + 10800 — 아직 3시간 안
+  expect(beatCount(w.calls)).toBe(31)
+  await tickOnce(2) // tick 32(19200초) 부터 멈춤
+  expect(beatCount(w.calls)).toBe(31)
+  w.open[1].done()
+  await pb
+})
+
+test('tool.run 하트비트: 도는 도구가 있을 때 tick 이 600초 간격으로 울리면 하트비트는 주기마다 정확히 한 번이다', async ($, on) => {
+  const w = longWorld(on, 100, false, { n: 0 }, true)
+  await startSession($, on)
+  const { done } = await startTool($)
+  expect(beatCount(w.calls)).toBe(0) // 시작 직후(마지막 하트비트 100초 뒤)는 아직
+  await tickOnce(1)
+  expect(beatCount(w.calls)).toBe(1)
+  await tickOnce(1)
+  expect(beatCount(w.calls)).toBe(2)
+  await tickOnce(1)
+  expect(beatCount(w.calls)).toBe(3)
+  await finishTool(w, 0, done)
+})
+
+test('tool.run 하트비트: 방금 tool.call 이 보낸 직후의 첫 tick(540초 미만)은 건너뛰고 그다음 tick 이 보낸다', async ($, on) => {
+  const w = longWorld(on, 700, false, { n: 0 }, true)
+  await startSession($, on)
+  await advanceSec(100)
+  const { done } = await startTool($) // 100초에 도구를 걸면 tool.call 경로가 먼저 보낸다(마지막 하트비트 800초 전)
+  expect(beatCount(w.calls)).toBe(1)
+  await advanceSec(500) // tick 1(600초) — 방금 보낸 지 500초 < 540초
+  expect(beatCount(w.calls)).toBe(1)
+  await tickOnce(1) // tick 2(1200초) — 1100초 지남
+  expect(beatCount(w.calls)).toBe(2)
+  await finishTool(w, 0, done)
 })
