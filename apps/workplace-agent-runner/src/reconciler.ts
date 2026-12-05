@@ -4,7 +4,7 @@
 // runner 가 언제 다시 떠도 같은 판단을 한다(연속 끝남 기록은 재시작하면 0 부터, 못 보낸 축출 기록·측정은 재시작하면 사라진다).
 import type { V1Pod, V1Secret } from '@kubernetes/client-node';
 import type { RunnerConfig } from './config.js';
-import { ClusterError, type ClusterApi, type ManagedKind, type ManagedResources, type PodUsage } from './k8s/cluster.js';
+import { ClusterError, isAbortCause, type ClusterApi, type ManagedKind, type ManagedResources, type PodUsage } from './k8s/cluster.js';
 import {
   ANN_AGENT_KEY_ID,
   ANN_AGENT_KEY_ROTATE_AFTER,
@@ -371,8 +371,9 @@ export class Reconciler {
   }
 
   /** 내 위치의 runner 리소스와 그것을 AI 별로 묶은 것 — 다른 위치 runner 리소스는 「내 것」이 아니라 지우지도 보고하지도 않는다. */
-  private async observeCluster(locationId: number): Promise<{ resources: ManagedResources; actual: ActualAgent[] }> {
-    const resources = ownedByLocation(await this.cluster.listManaged(), locationId);
+  private async observeCluster(locationId: number, signal?: AbortSignal): Promise<{ resources: ManagedResources; actual: ActualAgent[] }> {
+    // signal 은 관찰 보고만 넘긴다(WP-2368) — 버려진 보고의 멈춘 목록 조회를 끊개로 거두려고 listManaged 에 전한다
+    const resources = ownedByLocation(await this.cluster.listManaged(signal), locationId);
     return { resources, actual: collectActual(resources) };
   }
 
@@ -1100,24 +1101,28 @@ export class Reconciler {
    * 관찰 보고(60초마다) — desired 의 모든 AI + 지우는 중인 AI. 변화가 없어도, AI 가 하나도 없어도 보낸다
    * (위치의 「연결됨」이 이 호출로 정해진다). metrics.k8s.io 가 없으면 사용량은 비우고 metricsAvailable=false 를 함께 보낸다.
    *
-   * @param signal 끊기면(멈춘 보고를 skipWhileRunning 이 버림) 더 보내지 않는다 — 묶음마다 보내기 전에 확인하고 fetch 에도 넘긴다(WP-2361)
+   * @param signal 끊기면(멈춘 보고를 skipWhileRunning 이 버림) 더 보내지 않는다 — 묶음마다 보내기 전에 확인하고 fetch 에도 넘긴다(WP-2361).
+   *   k8s 읽기(목록·사용량·쿼터)에도 넘겨 멈춘 호출을 거두고, 끊기면 signal.reason 그대로 던져 끝난다(WP-2368)
    */
   async reportObserved(signal?: AbortSignal): Promise<void> {
     const desired = this.lastDesired;
     if (!desired) return;
-    const { resources, actual } = await this.observeCluster(desired.locationId);
+    const { resources, actual } = await this.observeCluster(desired.locationId, signal);
     const podsByName = new Map(resources.pods.map((p) => [p.metadata?.name ?? '', p]));
     // 사용량을 잴 수 있는지(WP-1280) — 조회되면 true, 사용량 API 가 없으면(404 — metrics-server 미설치) false,
     // 그 밖의 실패는 일시 오류라 모름(undefined, 보내지 않아 Works 가 마지막 값을 둔다). 어느 쪽이든 사용량 없이 보고는 나간다.
-    // 사용량 조회와 쿼터 읽기는 서로 독립이라 함께 시작한다(둘 다 던지지 않는다).
+    // 사용량 조회와 쿼터 읽기는 서로 독립이라 함께 시작한다(보고가 끊기지 않는 한 둘 다 던지지 않는다).
     const fetchMetrics = async (): Promise<{ usage: Map<string, PodUsage>; available: boolean | undefined }> => {
       try {
-        return { usage: await this.cluster.podMetrics(), available: true };
+        return { usage: await this.cluster.podMetrics(signal), available: true };
       } catch (e) {
+        // 버려진 보고가 끊겨 난 오류는 「사용량 모름」이 아니라 보고 중단이다 — 삼키면 끊긴 보고가 계속 달려 옛 상태를 보낸다(WP-2368).
+        // 끊김 사유로 난 오류만 그렇게 본다 — signal 이 끊겼다는 이유만으로 진짜 k8s 오류까지 던지면 그 오류가 가려진다
+        if (isAbortCause(e, signal)) throw e;
         return { usage: new Map(), available: e instanceof ClusterError && e.status === 404 ? false : undefined };
       }
     };
-    const [{ usage, available: metricsAvailable }, quota] = await Promise.all([fetchMetrics(), this.observeQuota(desired, actual)]);
+    const [{ usage, available: metricsAvailable }, quota] = await Promise.all([fetchMetrics(), this.observeQuota(desired, actual, signal)]);
 
     const desiredIds = new Set(desired.agents.map((a) => a.agentUserId));
     const report = (id: number, stopping: boolean): RunnerObservedAgent => {
@@ -1391,13 +1396,13 @@ export class Reconciler {
    * Pod 하나의 요청량은 자원별로 desired 중 가장 큰 값(가장 큰 AI 기준으로 보수적으로) — 실제 Pod 를 만드는 경로로 계산한다.
    * 쿼터의 남은 여유(hard−used)와 떠 있는 AI 수로 셈하고 `pods` 상한도 반영한다(quotaCapacity).
    */
-  private async observeQuota(desired: RunnerDesired, actual: ActualAgent[]): Promise<ObservedQuota | undefined> {
+  private async observeQuota(desired: RunnerDesired, actual: ActualAgent[], signal?: AbortSignal): Promise<ObservedQuota | undefined> {
     const name = this.cfg.quotaName;
     if (desired.agents.length === 0) return undefined;
     // 쿼터 이름 설정이 없다 = 차트가 쿼터를 껐다 — 수용량 없음(null)을 보내 화면의 묵은 경고를 지운다
     if (!name) return { capacity: null };
     try {
-      const quota = await this.cluster.resourceQuota(name);
+      const quota = await this.cluster.resourceQuota(name, signal);
       if (!quota) return { capacity: null };
       const ctx: AgentContext = { locationId: desired.locationId, apiUrl: desired.apiUrl, mcpUrl: desired.mcpUrl };
       const actualById = new Map(actual.map((a) => [a.agentUserId, a]));
@@ -1420,6 +1425,9 @@ export class Reconciler {
       }
       return { capacity: quotaCapacity(quota.hard, perPod, quota.used, ai) };
     } catch (e) {
+      // 끊긴 보고의 오류는 읽기 실패가 아니다 — 경고를 남기지 않고 그대로 던져 보고를 끝낸다(WP-2368).
+      // 끊김 사유로 난 오류만 — 그 밖의 진짜 오류를 가리지 않으려고 아래 경고 경로로 보낸다
+      if (isAbortCause(e, signal)) throw e;
       this.log.warn('쿼터를 읽지 못해 수용량 보고를 건너뜁니다', { error: e instanceof Error ? e.message : String(e) });
       return undefined;
     }

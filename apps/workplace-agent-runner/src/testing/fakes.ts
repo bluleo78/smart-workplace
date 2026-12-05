@@ -39,6 +39,24 @@ export class FakeCluster implements ClusterApi {
   quotaError: Error | undefined;
   /** resourceQuota 호출 기록(이름) — 쿼터 이름이 없을 때 부르지 않았는지 단언한다. */
   readonly quotaCalls: string[] = [];
+  /** 멈춰 둘 읽기 종류 — 들어 있는 읽기는 signal 이 끊길 때까지(signal 이 없으면 영영) 끝나지 않는다(WP-2368). */
+  readonly hang = new Set<'managed' | 'pods' | 'metrics' | 'quota'>();
+  /** 멈춘 채 signal 을 받은 호출 수 — 보고가 끊개를 k8s 읽기에 실제로 넘겼는지 단언한다. */
+  hungWithSignal = 0;
+
+  /**
+   * hang 에 든 읽기를 멈춘다 — 실제 클러스터 호출처럼 signal 이 끊기면(이미 끊겼으면 즉시) signal.reason 으로 reject 한다.
+   * 멈춘 호출이 끊개에 반응하는지 시험하려는 것이라, signal 이 없으면 끝내지 않는다.
+   */
+  private async maybeHang(op: 'managed' | 'pods' | 'metrics' | 'quota', signal?: AbortSignal): Promise<void> {
+    if (!this.hang.has(op)) return;
+    if (!signal) return new Promise<void>(() => {});
+    this.hungWithSignal += 1;
+    return new Promise<void>((_, reject) => {
+      if (signal.aborted) return reject(signal.reason);
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  }
 
   private key(kind: string, name: string) {
     return `${kind}/${name}`;
@@ -58,13 +76,15 @@ export class FakeCluster implements ClusterApi {
     this.objects.delete(this.key('Pod', name));
   }
 
-  async listManaged(): Promise<ManagedResources> {
+  async listManaged(signal?: AbortSignal): Promise<ManagedResources> {
     this.lists.push('managed');
+    await this.maybeHang('managed', signal);
     return this.snapshot();
   }
 
-  async listManagedPods(): Promise<V1Pod[]> {
+  async listManagedPods(signal?: AbortSignal): Promise<V1Pod[]> {
     this.lists.push('pods');
+    await this.maybeHang('pods', signal);
     return this.snapshot().pods;
   }
 
@@ -105,13 +125,15 @@ export class FakeCluster implements ClusterApi {
     this.objects.delete(k);
   }
 
-  async resourceQuota(name: string) {
+  async resourceQuota(name: string, signal?: AbortSignal) {
     this.quotaCalls.push(name);
+    await this.maybeHang('quota', signal);
     if (this.quotaError) throw this.quotaError;
     return this.quotaHard ? { hard: { ...this.quotaHard }, used: { ...this.quotaUsed } } : null;
   }
 
-  async podMetrics() {
+  async podMetrics(signal?: AbortSignal) {
+    await this.maybeHang('metrics', signal);
     if (this.missingMetricsApi) throw new ClusterError('list', 'PodMetrics', 'agents', 404, 'NotFound');
     if (this.failMetrics) throw new Error('metrics.k8s.io unavailable');
     return this.metrics;

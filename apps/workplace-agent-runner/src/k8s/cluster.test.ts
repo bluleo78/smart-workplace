@@ -2,9 +2,9 @@
 // server-side apply 가 merge patch 로 나가거나 네임스페이스·라벨 셀렉터가 빠지면 운영에서만 깨지므로 선으로 본다.
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KubeConfig } from '@kubernetes/client-node';
-import { ClusterError, KubeCluster } from './cluster.js';
+import { ClusterError, isAbortCause, KubeCluster } from './cluster.js';
 import { buildAgentSecret } from './manifest.js';
 
 interface Seen {
@@ -16,6 +16,14 @@ interface Seen {
 }
 
 const seen: Seen[] = [];
+/** 요청 경로가 이 조각을 포함하면 응답하지 않고 그냥 둔다 — 응답 없는 k8s API 서버를 흉내(WP-2368). */
+const hangOn = new Set<string>();
+/** 요청 경로가 이 조각을 포함하면 응답 없이 소켓을 끊는다 — 서버가 연결을 끊어 나는 비-ApiException 오류를 흉내(WP-2368 후속). */
+const destroyOn = new Set<string>();
+/** 소켓을 끊은 직후 서버가 부르는 훅 — 시험이 같은 때에 signal 을 끊게 한다. */
+let afterDestroy: (() => void) | undefined;
+/** 요청 경로가 이 조각을 포함하면 정해 둔 상태·본문(문자열 그대로)으로 답한다 — Status 본문을 실은 500 같은 응답을 흉내(WP-2368 후속). */
+const replyOn = new Map<string, { status: number; body: string }>();
 let server: Server;
 let cluster: KubeCluster;
 
@@ -56,6 +64,19 @@ beforeAll(async () => {
       res.end(JSON.stringify(obj));
     };
     if (url.pathname === '/api/v1') return json(200, CORE_RESOURCES);
+    // 응답하지 않는 서버 — 요청은 seen 에 남겼으니 시험이 「요청이 갔다」를 본 뒤 끊는다
+    if ([...hangOn].some((h) => url.pathname.includes(h))) return;
+    if ([...destroyOn].some((h) => url.pathname.includes(h))) {
+      req.socket.destroy();
+      afterDestroy?.();
+      return;
+    }
+    const forced = [...replyOn].find(([h]) => url.pathname.includes(h));
+    if (forced) {
+      res.writeHead(forced[1].status, { 'Content-Type': 'application/json' });
+      res.end(forced[1].body);
+      return;
+    }
     if (url.pathname.startsWith('/apis/metrics.k8s.io/')) {
       return json(200, {
         kind: 'PodMetricsList',
@@ -115,11 +136,58 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+  // 응답하지 않고 둔 연결이 남아 있으면 close 가 끝나지 않는다
+  server.closeAllConnections();
   server.close();
 });
 
 beforeEach(() => {
   seen.length = 0;
+  hangOn.clear();
+  destroyOn.clear();
+  replyOn.clear();
+  afterDestroy = undefined;
+});
+
+// 끊김 판정 — signal 이 끊겼더라도 그 사유로 난 오류만 「끊김」이다(WP-2368 후속)
+describe('isAbortCause', () => {
+  const reason = new Error('버렸습니다');
+  const aborted = () => {
+    const c = new AbortController();
+    c.abort(reason);
+    return c.signal;
+  };
+
+  it('treatsReasonItselfAsAbortCause', () => {
+    expect(isAbortCause(reason, aborted())).toBe(true);
+  });
+
+  it('treatsAbortErrorAsAbortCause', () => {
+    const e = new Error('The operation was aborted');
+    e.name = 'AbortError';
+    expect(isAbortCause(e, aborted())).toBe(true);
+  });
+
+  it('treatsErrorCausedByReasonOrAbortErrorAsAbortCause', () => {
+    const abortError = new Error('aborted');
+    abortError.name = 'AbortError';
+    expect(isAbortCause(new Error('fetch failed', { cause: reason }), aborted())).toBe(true);
+    expect(isAbortCause(new Error('fetch failed', { cause: abortError }), aborted())).toBe(true);
+  });
+
+  it('rejectsUnrelatedErrorEvenWhenSignalIsAborted', () => {
+    expect(isAbortCause(new Error('ECONNRESET'), aborted())).toBe(false);
+    expect(isAbortCause(new Error('fetch failed', { cause: new Error('ECONNRESET') }), aborted())).toBe(false);
+  });
+
+  it('isFalseWhenSignalIsNotAbortedOrMissing', () => {
+    const live = new AbortController().signal;
+    expect(isAbortCause(reason, live)).toBe(false);
+    expect(isAbortCause(reason, undefined)).toBe(false);
+    const e = new Error('x');
+    e.name = 'AbortError';
+    expect(isAbortCause(e, undefined)).toBe(false);
+  });
 });
 
 describe('KubeCluster', () => {
@@ -199,5 +267,104 @@ describe('KubeCluster', () => {
     const usage = await cluster.podMetrics();
     expect(seen[0]?.path).toBe('/apis/metrics.k8s.io/v1beta1/namespaces/agents/pods');
     expect(usage.get('agent-42')).toEqual({ cpuMillicores: 1200, memoryBytes: 1024 ** 3 + 1024 * 1024 });
+  });
+
+  // 예전 Metrics.metricsApiRequest 와 같게 — 404 를 실은 500 이 「metrics API 없음」으로 분류되게(WP-2368 후속)
+  describe('podMetrics 의 Status 본문 코드', () => {
+    const statusBody = (code: unknown) => JSON.stringify({ kind: 'Status', apiVersion: 'v1', status: 'Failure', code, reason: 'NotFound', message: 'metrics gone' });
+    const failure = (call: () => Promise<unknown>) =>
+      call().then(
+        () => 'resolved',
+        (e: unknown) => e,
+      );
+
+    it('classifiesStatusBodyCode404CarriedInHttp500', async () => {
+      replyOn.set('/metrics.k8s.io/', { status: 500, body: statusBody(404) });
+      const err = await failure(() => cluster.podMetrics());
+      expect(err).toBeInstanceOf(ClusterError);
+      expect((err as ClusterError).status).toBe(404);
+      expect((err as ClusterError).reason).toBe('NotFound');
+    });
+
+    it.each([
+      ['empty body', ''],
+      ['broken json', '{not json'],
+    ])('keepsHttpStatusWhenBodyIsNotStatus (%s)', async (_n, body) => {
+      replyOn.set('/metrics.k8s.io/', { status: 500, body });
+      const err = await failure(() => cluster.podMetrics());
+      expect(err).toBeInstanceOf(ClusterError);
+      expect((err as ClusterError).status).toBe(500);
+    });
+
+    it('keepsHttpStatusWhenStatusCodeIsNotANumber', async () => {
+      replyOn.set('/metrics.k8s.io/', { status: 500, body: statusBody('404') });
+      const err = await failure(() => cluster.podMetrics());
+      expect((err as ClusterError).status).toBe(500);
+    });
+
+    it('keepsHttpStatusWhenKindIsNotStatus', async () => {
+      replyOn.set('/metrics.k8s.io/', { status: 500, body: JSON.stringify({ kind: 'Other', code: 404 }) });
+      const err = await failure(() => cluster.podMetrics());
+      expect((err as ClusterError).status).toBe(500);
+    });
+
+    it('doesNotReclassifyOtherOperations', async () => {
+      replyOn.set('/resourcequotas/q', { status: 500, body: statusBody(404) });
+      const err = await failure(() => cluster.resourceQuota('q'));
+      expect(err).toBeInstanceOf(ClusterError);
+      expect((err as ClusterError).status).toBe(500);
+    });
+  });
+
+  // 읽기 호출은 AbortSignal 로 끊을 수 있다 — 응답 없는 k8s 호출이 관찰 보고를 영영 붙들지 않게(WP-2368)
+  describe.each<[string, string, (signal: AbortSignal) => Promise<unknown>]>([
+    ['listManaged', '/pods', (signal) => cluster.listManaged(signal)],
+    ['listManagedPods', '/pods', (signal) => cluster.listManagedPods(signal)],
+    ['resourceQuota', '/resourcequotas/q', (signal) => cluster.resourceQuota('q', signal)],
+    ['podMetrics', '/metrics.k8s.io/', (signal) => cluster.podMetrics(signal)],
+  ])('%s 끊기', (_name, hangPath, call) => {
+    const reason = new Error('버렸습니다');
+
+    it('endsWithAbortReasonWhenSignalAbortsWhileServerIsSilent', async () => {
+      hangOn.add(hangPath);
+      const controller = new AbortController();
+      const outcome = call(controller.signal).then(
+        () => 'resolved',
+        (e: unknown) => e,
+      );
+      // 요청이 서버에 닿아 응답을 기다리는 중일 때 끊는다
+      await vi.waitFor(() => expect(seen.some((s) => s.path.includes(hangPath))).toBe(true));
+      controller.abort(reason);
+      expect(await outcome).toBe(reason);
+    });
+
+    it('wrapsConnectionDropAsClusterErrorEvenWhenSignalLooksAborted', async () => {
+      // 서버가 연결을 끊어 난 오류는 끊김 사유가 아니다 — signal 이 끊긴 것으로 보여도 진짜 오류를 가리지 않는다.
+      // 끊김이 오류보다 먼저 닿는 경주를 피하려고, 소켓을 끊은 뒤부터 aborted·reason 만 끊긴 것처럼 보이게 한 signal 을 쓴다(abort 이벤트는 없음).
+      destroyOn.add(hangPath);
+      const signal = new AbortController().signal;
+      let dropped = false;
+      Object.defineProperty(signal, 'aborted', { get: () => dropped });
+      Object.defineProperty(signal, 'reason', { get: () => (dropped ? reason : undefined) });
+      afterDestroy = () => {
+        dropped = true;
+      };
+      const err = await call(signal).then(
+        () => 'resolved',
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(ClusterError);
+    });
+
+    it('doesNotSendWhenSignalIsAlreadyAborted', async () => {
+      const controller = new AbortController();
+      controller.abort(reason);
+      const err = await call(controller.signal).then(
+        () => 'resolved',
+        (e: unknown) => e,
+      );
+      expect(err).toBe(reason);
+      expect(seen).toEqual([]);
+    });
   });
 });
