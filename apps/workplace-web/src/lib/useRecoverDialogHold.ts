@@ -23,16 +23,23 @@ export interface RecoverDialogHold {
   markSent: () => void
 }
 
+/** 열림 revision 과 제출 표시를 한 상태로 묶는다 — 둘이 따로 놀아 「닫혔는데 제출 표시만 남는」 조합이 생기지 않게(WP-2438 리뷰 후속). */
+interface HoldState {
+  openRevision: number | null
+  sent: boolean
+}
+
+const CLOSED: HoldState = { openRevision: null, sent: false }
+
 export function useRecoverDialogHold(): RecoverDialogHold {
-  const [openRevision, setOpenRevision] = useState<number | null>(null)
-  const [sent, setSent] = useState(false)
-  const open = useCallback((revision: number) => {
-    setOpenRevision(revision)
-    setSent(false)
-  }, [])
-  const close = useCallback(() => setOpenRevision(null), [])
-  const release = useCallback(() => setSent(false), [])
-  const markSent = useCallback(() => setSent(true), [])
-  // held 는 열린 동안만 — 닫힌 채 늦게 도착한 신호로 붙잡지 않는다.
+  const [state, setState] = useState<HoldState>(CLOSED)
+  const open = useCallback((revision: number) => setState({ openRevision: revision, sent: false }), [])
+  // 닫을 때 제출 표시는 남긴다 — 닫힘이 끝나(release) 지워진다. 보내지 않은 창은 지울 것이 없다.
+  const close = useCallback(() => setState((s) => (s.openRevision === null ? s : { ...s, openRevision: null })), [])
+  const release = useCallback(() => setState((s) => (s.sent ? { ...s, sent: false } : s)), [])
+  // 열려 있을 때만 받는다 — 닫힌 채 늦게 도착한 신호는 아무도 release 하지 않아 표시가 영영 남는다.
+  const markSent = useCallback(() => setState((s) => (s.openRevision === null || s.sent ? s : { ...s, sent: true })), [])
+  const { openRevision, sent } = state
+  // sent 는 열린 동안 또는 닫힘이 끝나기 전에만 참이므로 retained 는 sent 그대로, held 는 열린 동안만이다.
   return { openRevision, held: openRevision !== null && sent, retained: sent, open, close, release, markSent }
 }
