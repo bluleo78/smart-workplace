@@ -1565,6 +1565,15 @@ describe('buildSharedIssueTools', () => {
     await expect(t.handler({ issueKey: 'WP-9', queueLabel: 'AI 개발팀' })).rejects.toThrow('NOT_IN_QUEUE');
   });
 
+  // WP-2386: 워크플로우가 맡는 이슈는 claim 이 거절된다 — 설명에 사유 코드 WORKFLOW_ACTIVE 를 알린다.
+  it('claim_issue: 설명에 WORKFLOW_ACTIVE 거절 사유를 담고, 409 문구는 그대로 던진다', async () => {
+    const c = mockClient();
+    vi.mocked(c.claimIssue).mockRejectedValue(new Error('API 오류 409: 워크플로우가 맡는 이슈입니다 — code: WORKFLOW_ACTIVE'));
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'claim_issue')!;
+    expect(t.description).toContain('WORKFLOW_ACTIVE');
+    await expect(t.handler({ issueKey: 'WP-9', queueLabel: 'AI 개발팀' })).rejects.toThrow('WORKFLOW_ACTIVE');
+  });
+
   // WP-2356: 이슈를 템플릿으로 저장 — 이슈 상세(raw)의 유형·본문·우선순위·라벨 id 로 만들고 응답에는 숫자 사용자 id 를 싣지 않는다.
   const TEMPLATE_SOURCE = {
     issueKey: 'WP-9',

@@ -777,7 +777,7 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
       hints: { destructive: false, idempotent: false },
       description:
         'Takes a queued issue: if it carries queueLabel and has no AI assignee, adds you as assignee (people stay) and removes that label, ' +
-        'atomically. Refused (code NOT_IN_QUEUE / AI_ALREADY_ASSIGNED) if another AI got it first, or NEW_WORK_PAUSED if you are not accepting new work.',
+        'atomically. Refused: NOT_IN_QUEUE / AI_ALREADY_ASSIGNED (taken), NEW_WORK_PAUSED, WORKFLOW_ACTIVE (a workflow owns it).',
       inputSchema: claimIssueInput,
       async handler(args) {
         const { issueKey, queueLabel } = claimIssueInput.parse(args);
