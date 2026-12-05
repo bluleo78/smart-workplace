@@ -99,8 +99,9 @@ export default function AgentDetailPage() {
       </AgentDetailFrame>
     );
   }
-  if (!agent.data) {
+  if (!agent.data || (agent.isError && isNotFoundError(agent.error))) {
     // 잘못된 주소·지워진 AI — 주소를 조용히 고치지 않고 안내한다.
+    // 받아 둔 상세가 있어도 다시 받기가 404 면(열어 둔 사이 지워짐) 다시 시도 줄 대신 이 안내를 보인다 — 다시 해도 되지 않는다(WP-2279).
     return (
       <AgentDetailFrame backButton={backButton}>
         <p className="py-6 text-sm text-muted-foreground" data-testid="agent-detail-notfound">
@@ -109,11 +110,22 @@ export default function AgentDetailPage() {
       </AgentDetailFrame>
     );
   }
+  // 받아 둔 상세는 있는데 다시 받기가 실패했다(저장 뒤·다시 열 때·창 포커스) — 화면은 그대로 두고(입력을 잃지 않게)
+  // 보이는 값이 낡았을 수 있다고 위에 한 줄 알리고 다시 시도할 수 있게 한다(WP-2279 리뷰 후속).
+  const staleNotice = agent.isError ? (
+    <LoadErrorState
+      variant="banner"
+      className="rounded-md border"
+      title="최신 내용을 불러오지 못했어요 — 보이는 값이 낡았을 수 있어요."
+      queries={[agent]}
+      testId="agent-detail-stale"
+    />
+  ) : null;
   // key — 다른 AI 로 바뀌면(목록 → 다른 상세) 섹션의 입력 초안을 새로 채운다.
-  return <AgentDetail key={agent.data.id} agent={agent.data} backButton={backButton} />;
+  return <AgentDetail key={agent.data.id} agent={agent.data} backButton={backButton} staleNotice={staleNotice} />;
 }
 
-function AgentDetail({ agent, backButton }: { agent: AgentResponse; backButton: ReactNode }) {
+function AgentDetail({ agent, backButton, staleNotice }: { agent: AgentResponse; backButton: ReactNode; staleNotice: ReactNode }) {
   const templates = useAgentTemplates();
   // 도움말 패널의 `{agent.username}` 자리표시를 이 에이전트의 아이디로 채운다(WP-1505 — 화면이 값을 주는 첫 예).
   useProvideHelpValues({ placeholders: { 'agent.username': agent.username } });
@@ -138,6 +150,7 @@ function AgentDetail({ agent, backButton }: { agent: AgentResponse; backButton: 
         template={template}
         worksRun={worksRun}
         runEvidence={runEvidence}
+        staleNotice={staleNotice}
       />
   );
 }
@@ -149,6 +162,8 @@ type AgentDetailViewProps = {
   saved: AgentRuntimeSetting | null;
   template: AgentTemplate | null;
   worksRun: WorksRun | null;
+  /** 다시 받기 실패 안내 — 받아 둔 값을 보이는 중일 때만 있다(WP-2279). */
+  staleNotice: ReactNode;
 };
 
 function AgentDetailView({
@@ -159,6 +174,7 @@ function AgentDetailView({
   template,
   worksRun,
   runEvidence,
+  staleNotice,
 }: AgentDetailViewProps & { runEvidence: Array<[string, FactValue]> }) {
   // 머리 배지 — 지금 실행 방식(기본·Claude Code 등·외부).
   const modeTitle =
@@ -202,6 +218,7 @@ function AgentDetailView({
         },
       }}
     >
+      {staleNotice}
       <AgentStatusSection agent={agent} worksRun={worksRun} />
       <AgentBasicInfoSection agent={agent} />
       {!personal && <AgentRolesSection agent={agent} />}

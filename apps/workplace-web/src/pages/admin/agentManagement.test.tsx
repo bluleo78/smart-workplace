@@ -783,6 +783,29 @@ test('맡은 일과 지시 — 저장 뒤 상세 다시 받기가 실패해도 �
   expect(screen.queryByTestId('agent-detail-error')).not.toBeInTheDocument()
   expect(screen.getByLabelText('맡은 일')).toHaveValue('새 설명')
   expect(screen.getByTestId('agent-name-input')).toHaveValue('저장 안 한 이름')
+  // 받아 둔 값을 보이는 중이라고 위에 한 줄 알린다(WP-2279 리뷰 후속) — 다시 시도해 받으면 사라지고 입력은 그대로다.
+  const stale = await screen.findByTestId('agent-detail-stale')
+  expect(stale).toHaveTextContent('최신 내용을 불러오지 못했어요 — 보이는 값이 낡았을 수 있어요.')
+  failDetail = false
+  await user.click(within(stale).getByRole('button', { name: '다시 시도' }))
+  await waitFor(() => expect(screen.queryByTestId('agent-detail-stale')).not.toBeInTheDocument())
+  expect(screen.getByTestId('agent-name-input')).toHaveValue('저장 안 한 이름')
+})
+
+// WP-2279 리뷰 후속: 열어 둔 사이 AI 가 지워져 다시 받기가 404 면, 낡은 값 안내(다시 시도) 대신 찾을 수 없다고 알린다.
+test('상세를 연 뒤 AI 가 지워져 다시 받기가 404 면 찾을 수 없음 안내를 보인다 (WP-2279)', async () => {
+  let gone = false
+  const detail = http.get('/api/v1/admin/agents/:id', ({ params }) =>
+    gone
+      ? HttpResponse.json({ message: '찾을 수 없습니다' }, { status: 404 })
+      : HttpResponse.json(makeAgents().find((a) => a.id === Number(params.id))),
+  )
+  const { queryClient } = await renderDetail(100, {}, [detail])
+  await screen.findByLabelText('맡은 일')
+  gone = true
+  await queryClient.invalidateQueries()
+  expect(await screen.findByTestId('agent-detail-notfound')).toBeInTheDocument()
+  expect(screen.queryByTestId('agent-detail-stale')).not.toBeInTheDocument()
 })
 
 // WP-2279 리뷰 후속: 보내지 않은 칸(앞뒤 공백만 더해 바뀐 게 없는 칸)은 저장이 끝나도 친 글자를 지우지 않는다.

@@ -53,7 +53,7 @@ const OWNER_MANAGED = '이 AI 는 주인이 관리해요.';
 
 /**
  * 기본 정보 — 아바타·이름·아이디. 목록과 담당자 고르기에 보이는 모습이다.
- * 이름 변경 API 는 맡은 일·지시도 함께 받으므로(빼면 그대로 둠) 여기서는 저장된 맡은 일을 그대로 실어 보낸다.
+ * 저장은 이름·아이디만 보내고 맡은 일·지시는 싣지 않는다 — 빼면 서버가 그대로 두므로, 화면을 연 뒤 다른 곳에서 바뀐 맡은 일을 되돌리지 않는다(WP-2279).
  */
 export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
   const rename = useRenameAgent();
