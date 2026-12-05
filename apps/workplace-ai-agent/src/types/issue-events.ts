@@ -104,6 +104,9 @@ export const issueRecurringRunPayload = z.object({
   runId: z.string().min(1),
   runAt: z.string(),
   round: z.number().int().positive().optional(),
+  // WP-2293: 테스트 실행(「지금 실행」과 그 이어 처리)을 맡긴 사람(반복 담당 지정자)이 직접 시켰는지 — 이어 처리는 답한 사람 기준.
+  // 정기 회차·정기 회차의 이어 처리·옛 API 는 키가 없다. 없으면 맡긴 사람이라고 짐작하지 않는다(fail-closed — 막는 쪽).
+  runByOwner: z.boolean().nullish(),
   recurrence: z.object({ rrule: z.string(), time: z.string() }),
   issueBody: z.string().nullish(),
   // WP-1375: 이슈챗에서 사람이 남긴 최근 글(오래된 순)과 담당 AI 가 남긴 마지막 글. API 가 둘 다 비면 키를 빼고, 구 API 도 안 보낸다(optional).

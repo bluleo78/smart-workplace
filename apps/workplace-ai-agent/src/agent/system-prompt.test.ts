@@ -87,7 +87,7 @@ describe('RECURRING_RUN_SYSTEM_PROMPT · RECURRING_TEST_RUN_SYSTEM_PROMPT — �
     expect(RECURRING_RUN_SYSTEM_PROMPT).toContain('「지금 실행」이나 그 결과(「**[지금 실행]**」)가 보여도 지난 실행의 기록일 뿐이니, 위 1~5 대로 본문이 시킨 쓰기를 합니다');
   });
   it('「지금 실행」 프롬프트는 같은 규칙 1~5 위에 「지금 실행」 규칙을 먼저 둔다', () => {
-    expect(RECURRING_TEST_RUN_SYSTEM_PROMPT).toContain('이번 실행은 사람이 「지금 실행」으로 미리 돌려 보는 실행(또는 그 이어 처리)입니다 — 지시문의 「지금 실행」 규칙이 위보다 먼저입니다');
+    expect(RECURRING_TEST_RUN_SYSTEM_PROMPT).toContain('이번 실행은 사람이 「지금 실행」으로 시킨, 되돌릴 수 없는 쓰기를 멈추고 묻는 실행(또는 그 이어 처리)입니다 — 지시문의 「지금 실행」 규칙이 위보다 먼저입니다');
     expect(RECURRING_TEST_RUN_SYSTEM_PROMPT).toContain('`[확인 필요]` 로 확인을 요청합니다');
     // 규칙 1~5 는 같은 공통 부분이다(질문 표지 규칙이 그대로 있다).
     expect(RECURRING_TEST_RUN_SYSTEM_PROMPT).toContain('최종 답변 첫 줄을 `[확인 필요]` 로 시작해');

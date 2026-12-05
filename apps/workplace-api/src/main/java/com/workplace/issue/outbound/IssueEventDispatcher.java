@@ -293,6 +293,9 @@ public class IssueEventDispatcher {
     }
     // WP-1375: 사람이 이슈 챗에 남긴 최근 글·담당 AI 의 마지막 글 — 없으면 키를 뺀다(구 ai-agent 는 모르는 키를 무시한다).
     if (e.recentChat() != null) p.put("recentChat", recentChat(e.recentChat()));
+    // WP-2293: 「직접 실행」 「지금 실행」을 누른 사람이 맡긴 사람인지 — false 면 ai-agent 가 되돌릴 수 없는 쓰기를 멈춘다. 값이 없으면 키를 뺀다
+    // (recentChat 과 같은 관례 — 정기 회차·옛 이벤트에는 실을 사실이 없다).
+    if (e.runByOwner() != null) p.put("runByOwner", e.runByOwner());
     // WP-1313: 「지금 실행」(테스트 실행)과 그 질문의 이어 처리는 따로의 이벤트 종류로 보낸다 — ai-agent 가 되돌릴 수 없는 쓰기를 멈추는
     // 프로필로 돌린다. 페이로드 키(test)로 실으면 그 키를 모르는 구 ai-agent 가 정기 회차처럼 메일을 바로 보낼 수 있어, 모르는 종류로 거절하게
     // 한다(fail-closed — 거절된 테스트 실행은 결과 대기 시간 초과로 정리된다).

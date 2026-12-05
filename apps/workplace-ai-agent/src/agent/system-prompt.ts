@@ -92,7 +92,8 @@ export const RECURRING_RUN_SYSTEM_PROMPT = `${RECURRING_RUN_SYSTEM_PROMPT_BASE}6
 7. ${WORKPLACE_LINK_RULE}
 `;
 
-// WP-1313·WP-2290: 「지금 실행」(issue.recurring_test_run — 사람이 미리 돌려 보는 실행과 그 이어 처리)용. run-recurring 이 test 일 때만 쓴다.
-export const RECURRING_TEST_RUN_SYSTEM_PROMPT = `${RECURRING_RUN_SYSTEM_PROMPT_BASE}6. 이번 실행은 사람이 「지금 실행」으로 미리 돌려 보는 실행(또는 그 이어 처리)입니다 — 지시문의 「지금 실행」 규칙이 위보다 먼저입니다. 되돌릴 수 없는 쓰기는 도구가 멈추니 다시 시도하지 말고 \`${RECURRING_QUESTION_MARKER}\` 로 확인을 요청합니다.
+// WP-1313·WP-2290: 「지금 실행」(issue.recurring_test_run — 사람이 미리 돌려 보는 실행과 그 이어 처리)용. run-recurring 이 gated 일 때만 쓴다.
+// WP-2293: 맡긴 사람이 아닌 구성원이 누른 직접 실행도 이 프롬프트라 「미리 돌려 보는」이라 부르지 않는다(지시문 머리말이 실행 종류를 말한다).
+export const RECURRING_TEST_RUN_SYSTEM_PROMPT = `${RECURRING_RUN_SYSTEM_PROMPT_BASE}6. 이번 실행은 사람이 「지금 실행」으로 시킨, 되돌릴 수 없는 쓰기를 멈추고 묻는 실행(또는 그 이어 처리)입니다 — 지시문의 「지금 실행」 규칙이 위보다 먼저입니다. 되돌릴 수 없는 쓰기는 도구가 멈추니 다시 시도하지 말고 \`${RECURRING_QUESTION_MARKER}\` 로 확인을 요청합니다.
 7. ${WORKPLACE_LINK_RULE}
 `;

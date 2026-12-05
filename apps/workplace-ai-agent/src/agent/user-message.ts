@@ -155,6 +155,16 @@ export function isManualRule(rrule: string): boolean {
   return /^FREQ=MANUAL$/i.test(rrule.trim());
 }
 
+// WP-2293: 되돌릴 수 없는 쓰기를 멈추고 묻는(gated) 실행인지 — run-recurring(프로필·브리지)과 지시문(이 파일)이 같은 식을 쓰도록 한 곳에 둔다.
+// 일정 있는 반복의 「지금 실행」은 늘 막는다. 직접 실행(FREQ=MANUAL)은 runByOwner 가 정확히 true(맡긴 사람이 직접 누르거나 답함)일 때만 풀린다 —
+// false·없음(옛 API·정기 회차)은 막힌다(fail-closed). 단 followUp.rrule 이 아니라 현재 일정으로 보므로, 멈춤 질문에서 이어진 실행(허락 목록이
+// 하나 이상)은 일정을 직접 실행으로 바꾼 뒤 답해도 계속 막는다(WP-2291).
+export function isGatedRecurringRun(p: IssueRecurringRunPayload, test: boolean): boolean {
+  return (
+    test && (!isManualRule(p.recurrence.rrule) || p.runByOwner !== true || (p.followUp?.permittedActions?.length ?? 0) > 0)
+  );
+}
+
 // 반복 일정 줄. 몇 시간마다(WP-1373)는 원문 규칙과 시작 시각 하나만 적으면 그 시각에만 도는 것으로 읽히므로
 // 「반복: 평일 09:00~18:00 2시간마다 (KST)」(시간대 없으면 「평일 하루 종일 2시간마다」, WP-1413)처럼 요일·시간대·간격을 사람 말로 적는다. 한 부분이라도 읽을 수 없으면 지어내지 않고
 // 다른 빈도처럼 원문 규칙 · 시각으로 적는다.
@@ -246,9 +256,19 @@ function askMarkerRule(withDecision: boolean): string {
 }
 
 
-function testRunRule(): string {
+// WP-2293: 막힌 직접 실행을 누가 눌렀는지 — false 면 맡긴 사람이 아닌 구성원, 키가 없으면(옛 API) 누가 눌렀는지 모른다고 쓴다.
+// 옛 API 에서는 맡긴 사람 본인이 눌러도 막히므로 「맡긴 사람이 아닌 구성원」이라 단정하지 않는다.
+function gatedManualWho(p: IssueRecurringRunPayload): string {
+  return p.runByOwner === false ? '맡긴 사람이 아닌 구성원이 눌러' : '누른 사람이 맡긴 사람인지 확인할 수 없어';
+}
+
+// WP-2293: manual — 직접 실행(맡긴 사람이 아닌 구성원이 누름)이면 「미리 돌려 보는 실행」이 아니라 진짜 실행이라 그 문구를 빼고 머리말과 맞춘다.
+function testRunRule(p: IssueRecurringRunPayload): string {
   return (
-    `- 이번은 사람이 「지금 실행」으로 미리 돌려 보는 실행입니다(정기 회차 일정과 관계없다). 되돌릴 수 있는 쓰기는 정기 회차처럼 바로 하되, ` +
+    (isManualRule(p.recurrence.rrule)
+      ? `- 이번은 사람이 「지금 실행」으로 시킨 직접 실행입니다 — ${gatedManualWho(p)} 막혔습니다. `
+      : `- 이번은 사람이 「지금 실행」으로 미리 돌려 보는 실행입니다(정기 회차 일정과 관계없다). `) +
+    `되돌릴 수 있는 쓰기는 정기 회차처럼 바로 하되, ` +
     `되돌릴 수 없는 쓰기(${TEST_GATED_DESC})는 이슈 본문이 바로 하라고 해도 먼저 확인을 받습니다 — 그런 도구는 실행되지 않고 「멈춤」 결과를 돌려줍니다. ` +
     `멈춘 쓰기를 다시 시도하거나 다른 도구로 돌아가 하지 말고, 최종 답변 첫 줄을 \`${RECURRING_QUESTION_MARKER}\` 로 시작해 하려던 쓰기(받는 사람·제목·일시 등 핵심 내용)와 그때까지 한 일을 적고 진행해도 될지 물으세요.\n` +
     testWritesRule(true)
@@ -317,6 +337,8 @@ function buildRecurringFollowUpMessage(
   p: IssueRecurringRunPayload,
   f: NonNullable<IssueRecurringRunPayload['followUp']>,
   test: boolean,
+  // WP-2293: 테스트 이어 처리 규칙(testFollowUpRule)을 붙일지 — buildRecurringRunMessage 가 isGatedRecurringRun 으로 정해 넘긴다.
+  gated: boolean,
 ): string {
   // 시스템 주체(WP-2185)는 username 이 없어 「이름(@아이디)」 꼴로 쓰지 않고 actorHandle 만 쓴다.
   const who = !isSystemActor(p.actor) && p.actor.name ? `${p.actor.name}(${actorHandle(p.actor)})` : actorHandle(p.actor);
@@ -331,7 +353,7 @@ function buildRecurringFollowUpMessage(
     `## 이어 처리 규칙\n` +
     `- 질문에서 멈췄던 일을 이 답에 따라 이슈 본문대로 이어서 하세요. 답이 진행을 허락하면 그 쓰기를 확인 카드 없이 바로 하고, 하지 말라고 하면 하지 않습니다. 질문·이슈 본문과 상관없는 일은 하지 않습니다.\n` +
     (isDecisionQuestion(f) ? DECISION_FOLLOW_UP_RULE : CONFIRM_FOLLOW_UP_RULE) +
-    (test && !isManualRule(p.recurrence.rrule) ? testFollowUpRule(f) : '') +
+    (gated ? testFollowUpRule(f) : '') +
     askMarkerRule(isDecisionQuestion(f)) +
     `- ${KOREAN_ONLY_RULE}\n` +
     CHAT_CONTEXT_RULES +
@@ -345,23 +367,31 @@ function buildRecurringFollowUpMessage(
 // 쓰기는 하지 않고 질문 표지로 묻게 한다. 최종 답변이 그대로 이슈 챗에 올라간다.
 // WP-1312: 이어 처리(followUp 이 실린 회차)면 이어 처리 지시문을 쓴다.
 // WP-1313: test(issue.recurring_test_run)면 「지금 실행」 테스트 실행 — 되돌릴 수 없는 쓰기 전에 멈추고 묻는 규칙을 더한다.
+// 회차 지시문 첫 줄 — 어떤 실행인지(지금 실행·한 번만·정기 회차). 실행 시각은 부르는 쪽이 뒤에 붙인다.
+function recurringRunHeader(p: IssueRecurringRunPayload, test: boolean, manual: boolean, gated: boolean, round: string): string {
+  if (!test) {
+    return onceDate(p.recurrence.rrule) !== null ? '한 번만 실행하도록 예약된 작업의 실행입니다.' : `반복 작업의 ${round} 실행입니다.`;
+  }
+  if (!manual) return '반복 작업을 사람이 「지금 실행」으로 미리 돌려 보는 실행입니다.';
+  // WP-2293: 맡긴 사람이 아닌 구성원(또는 확인할 수 없는 사람)이 누른 직접 실행 — 되돌릴 수 없는 쓰기는 멈추고 묻는다(아래 testRunRule).
+  if (gated) return `반복 작업을 사람이 「지금 실행」으로 시킨 실행입니다 — ${gatedManualWho(p)} 되돌릴 수 없는 쓰기는 멈추고 묻습니다.`;
+  // WP-2291: 직접 실행의 「지금 실행」은 그 일정의 정기 실행 그 자체 — 미리 돌려 보는 게 아니라 정기 회차와 같은 규칙으로 한다.
+  return '반복 작업을 사람이 「지금 실행」으로 시킨 실행입니다 — 정기 회차와 같은 규칙으로 합니다.';
+}
+
+// WP-2293: 되돌릴 수 없는 쓰기를 멈추고 묻는(gated) 실행인지는 늘 isGatedRecurringRun 으로 정한다 — run-recurring(프로필·브리지)과 같은 식이라
+// 지시문과 프로필이 어긋날 수 없다(따로 넘겨받지 않는다).
 export function buildRecurringRunMessage(p: IssueRecurringRunPayload, opts: { test?: boolean } = {}): string {
   const test = opts.test === true;
-  if (p.followUp) return buildRecurringFollowUpMessage(p, p.followUp, test);
+  const manual = isManualRule(p.recurrence.rrule);
+  const gated = isGatedRecurringRun(p, test);
+  if (p.followUp) return buildRecurringFollowUpMessage(p, p.followUp, test, gated);
   const round = p.round ? `${p.round}회차` : '이번 회차';
   // 몇 시간마다(WP-1373)인지 한 번 읽어 반복 줄과 회차 규칙 줄이 나눠 쓴다.
   const hourly = parseHourly(p.recurrence.rrule);
-  const manual = isManualRule(p.recurrence.rrule);
   return (
     `[이벤트: ${recurringEventType(test)}]\n` +
-    (test
-      ? manual
-        ? // WP-2291: 직접 실행의 「지금 실행」은 그 일정의 정기 실행 그 자체 — 미리 돌려 보는 게 아니라 정기 회차와 같은 규칙으로 한다.
-          `반복 작업을 사람이 「지금 실행」으로 시킨 실행입니다 — 정기 회차와 같은 규칙으로 합니다. 실행 시각: ${formatKst(p.runAt)}\n`
-        : `반복 작업을 사람이 「지금 실행」으로 미리 돌려 보는 실행입니다. 실행 시각: ${formatKst(p.runAt)}\n`
-      : onceDate(p.recurrence.rrule) !== null
-        ? `한 번만 실행하도록 예약된 작업의 실행입니다. 실행 시각: ${formatKst(p.runAt)}\n`
-        : `반복 작업의 ${round} 실행입니다. 실행 시각: ${formatKst(p.runAt)}\n`) +
+    `${recurringRunHeader(p, test, manual, gated, round)} 실행 시각: ${formatKst(p.runAt)}\n` +
     recurringIssueLines(p, hourly) +
     (p.actor ? `요청자: ${actorHandle(p.actor)}\n` : '') +
     `\n## 이슈 본문 (이번 회차에 할 일)\n${recurringBody(p)}\n\n` +
@@ -370,7 +400,7 @@ export function buildRecurringRunMessage(p: IssueRecurringRunPayload, opts: { te
     `- 이슈 본문이 요청한 일을 이번 회차(${formatKst(p.runAt)}) 기준으로 수행하세요. 본문이 시킨 쓰기(메일 보내기, 이슈·일정 만들기·고치기 등)는 확인 카드 없이 바로 합니다. 본문에 없는 쓰기는 하지 말고 결과 끝의 「제안」 절에 적습니다.\n` +
     `- 본문이 쓰기 전에 확인을 받으라고 하면 그 쓰기를 하지 말고, 최종 답변 첫 줄을 \`${RECURRING_QUESTION_MARKER}\` 로 시작해 하려는 일과 확인받을 내용을 적으세요.\n` +
     `- 사용자가 정해야 실행할 수 있는 항목은 추측해 실행하지 말고 결과 맨 끝 ${DECISION_H} 절에 번호 목록으로 적으세요(정할 항목이 없으면 이 절을 쓰지 않습니다). 참고용 「제안」 절은 질문이 아닙니다. 그 밖에는 질문하지 않습니다.\n` +
-    (test && !manual ? testRunRule() : '') +
+    (gated ? testRunRule(p) : '') +
     askMarkerRule(true) +
     `- ${KOREAN_ONLY_RULE}\n` +
     CHAT_CONTEXT_RULES +

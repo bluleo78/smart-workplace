@@ -208,6 +208,9 @@ public final class IssueDomainEvents {
    *     도구 프로필(recurring-test)로 돌린다. 테스트 실행의 runId 는 "<issueId>-t<보낸 시각 ms>"다
    * @param recentChat 사람이 이슈 챗에 남긴 최근 글과 담당 AI 의 마지막 글(WP-1375) — 회차 지시문이 이슈 본문만으로는 모르는 사람의 결정·답을
    *     읽게 한다. 둘 다 없으면 null(페이로드에 키를 싣지 않는다)
+   * @param runByOwner (WP-2293) 「직접 실행」 「지금 실행」을 누른 사람이 그 반복을 맡긴 사람(created_by)인지. 맡긴 사람이 아니면
+   *     ai-agent 가 되돌릴 수 없는 쓰기를 멈춘다. 지금 실행과 그 테스트 질문의 이어 처리(답한 사람 기준)만 싣고, 정기 회차·정기 질문의 이어 처리는
+   *     null(페이로드에 키를 싣지 않는다)
    */
   public record IssueRecurringRunEvent(
       long issueId,
@@ -227,7 +230,8 @@ public final class IssueDomainEvents {
       Instant occurredAt,
       FollowUp followUp,
       boolean test,
-      RecentChat recentChat) {
+      RecentChat recentChat,
+      Boolean runByOwner) {
 
     /**
      * 회차 지시문에 싣는 이슈 챗 맥락(WP-1375). 상한(건수·글자 수)은 만드는 쪽({@code IssueRecurrenceRecentChat})이 이미 적용했다.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRecurringRunMessage, buildUserMessage, formatKst, isManualRule, TEST_GATED_DESC, TEST_GATED_LABELS } from './user-message.js';
+import { buildRecurringRunMessage, buildUserMessage, formatKst, isGatedRecurringRun, isManualRule, TEST_GATED_DESC, TEST_GATED_LABELS } from './user-message.js';
 import { RECURRING_TEST_GATED_TOOLS } from '../mcp/tools.js';
 import { KOREAN_ONLY_RULE } from './system-prompt.js';
 import { issueEventEnvelope, type IssueEventEnvelope } from '../types/issue-events.js';
@@ -680,7 +680,8 @@ describe('반복 지시문 — 직접 실행 (WP-2291)', () => {
     expect(isManualRule('FREQ=MANUAL;X=1')).toBe(false);
   });
   it('첫 실행 — 정기 회차 규칙, 일정 줄은 직접(「지금 실행」)', () => {
-    const m = buildRecurringRunMessage(base, { test: true });
+    // WP-2293: 막지 않는 직접 실행은 맡긴 사람이 눌렀을 때(runByOwner true)다.
+    const m = buildRecurringRunMessage({ ...base, runByOwner: true }, { test: true });
     expect(m).toContain('[이벤트: issue.recurring_test_run]');
     expect(m).toContain('반복 작업을 사람이 「지금 실행」으로 시킨 실행입니다 — 정기 회차와 같은 규칙으로 합니다.');
     expect(m).toContain('실행: 직접(「지금 실행」)\n');
@@ -691,13 +692,75 @@ describe('반복 지시문 — 직접 실행 (WP-2291)', () => {
   });
   it('이어 처리 — 테스트 이어 처리 규칙 없이 정기 이어 처리 규칙', () => {
     const f = { question: '보낼까요?', answer: '진행' };
-    const m = buildRecurringRunMessage({ ...base, followUp: f }, { test: true });
+    const m = buildRecurringRunMessage({ ...base, runByOwner: true, followUp: f }, { test: true });
     expect(m).toContain('[이벤트: issue.recurring_test_run · 이어 처리]');
     expect(m).toContain('실행: 직접(「지금 실행」)\n');
     expect(m).not.toContain('되돌릴 수 없는 쓰기(');
     // 일정 있는 test 이어 처리는 테스트 이어 처리 규칙이 더 붙어 더 길다.
     const sched = buildRecurringRunMessage({ ...base, recurrence: { rrule: 'FREQ=DAILY', time: '09:00' }, followUp: f }, { test: true });
     expect(sched.length).toBeGreaterThan(m.length);
+  });
+});
+
+// WP-2293: 맡긴 사람이 아닌 구성원이 누른 직접 실행 — gated 면 머리말·테스트 규칙·테스트 이어 처리 규칙이 붙는다.
+describe('반복 지시문 — 직접 실행 gated (WP-2293)', () => {
+  const base = {
+    ...common,
+    ownerUserId: 7,
+    runId: '42-t1',
+    runAt: '2026-09-22T10:00:00+09:00',
+    recurrence: { rrule: 'FREQ=MANUAL', time: '00:00' },
+    issueBody: '메일 보내 줘',
+  };
+  it('gated false — 정기 회차와 같은 규칙 머리말, 테스트 규칙 없음', () => {
+    const m = buildRecurringRunMessage({ ...base, runByOwner: true }, { test: true });
+    expect(m).toContain('정기 회차와 같은 규칙');
+    expect(m).not.toContain('맡긴 사람이 아닌 구성원');
+    expect(m).not.toContain('되돌릴 수 없는 쓰기(');
+  });
+  it('gated true — 맡긴 사람이 아닌 구성원 머리말과 테스트 규칙', () => {
+    const m = buildRecurringRunMessage({ ...base, runByOwner: false }, { test: true });
+    expect(m).toContain(
+      '반복 작업을 사람이 「지금 실행」으로 시킨 실행입니다 — 맡긴 사람이 아닌 구성원이 눌러 되돌릴 수 없는 쓰기는 멈추고 묻습니다.',
+    );
+    expect(m).not.toContain('정기 회차와 같은 규칙');
+    expect(m).toContain('되돌릴 수 없는 쓰기(');
+  });
+  it('gated 생략 — runByOwner 없음은 fail-closed 로 gated true, 누가 눌렀는지 단정하지 않는다', () => {
+    const m = buildRecurringRunMessage(base, { test: true });
+    expect(m).toContain('누른 사람이 맡긴 사람인지 확인할 수 없어 되돌릴 수 없는 쓰기는 멈추고 묻습니다');
+    expect(m).not.toContain('맡긴 사람이 아닌 구성원');
+    expect(m).toContain('되돌릴 수 없는 쓰기(');
+  });
+  it('gated 생략 — runByOwner true 는 gated false', () => {
+    const m = buildRecurringRunMessage({ ...base, runByOwner: true }, { test: true });
+    expect(m).toContain('정기 회차와 같은 규칙');
+    expect(m).not.toContain('되돌릴 수 없는 쓰기(');
+  });
+  it('gated 직접 실행 — 테스트 규칙이 「미리 돌려 보는 실행」이라 부르지 않는다', () => {
+    const m = buildRecurringRunMessage({ ...base, runByOwner: false }, { test: true });
+    expect(m).not.toContain('미리 돌려 보');
+  });
+  it('일정 있는 반복의 gated 테스트 규칙은 「미리 돌려 보는 실행」 문구를 그대로 쓴다', () => {
+    const m = buildRecurringRunMessage({ ...base, recurrence: { rrule: 'FREQ=DAILY', time: '09:00' } }, { test: true });
+    expect(m).toContain('미리 돌려 보는 실행입니다');
+  });
+  it.each([
+    ['정기 회차(test 아님)', { ...base, runByOwner: true }, false, false],
+    ['일정 있는 반복', { ...base, recurrence: { rrule: 'FREQ=DAILY', time: '09:00' } }, true, true],
+    ['직접 실행 + runByOwner true', { ...base, runByOwner: true }, true, false],
+    ['직접 실행 + runByOwner false', { ...base, runByOwner: false }, true, true],
+    ['직접 실행 + 허락 목록 있음', { ...base, runByOwner: true, followUp: { question: 'q', answer: 'a', permittedActions: [{ tool: 'send_mail' }] } }, true, true],
+  ])('isGatedRecurringRun — %s', (_n, payload, test, expected) => {
+    expect(isGatedRecurringRun(payload as never, test)).toBe(expected);
+  });
+  it('이어 처리 gated true — 직접 실행이어도 테스트 이어 처리 규칙', () => {
+    const f = { question: '보낼까요?', answer: '진행' };
+    const m = buildRecurringRunMessage({ ...base, runByOwner: false, followUp: f }, { test: true });
+    expect(m).toContain('「지금 실행」의 이어 처리입니다');
+    expect(m).toContain('되돌릴 수 없는 쓰기(');
+    const open = buildRecurringRunMessage({ ...base, runByOwner: true, followUp: f }, { test: true });
+    expect(open).not.toContain('「지금 실행」의 이어 처리입니다');
   });
 });
 
