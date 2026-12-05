@@ -529,8 +529,6 @@ public class UserService {
     // 표시 이름은 만들 때와 같은 사람 이름 규칙(WP-671).
     // WP-2381: name 이 빠지면(null) 옛 값을 정규화 없이 그대로 둔다.
     String name = req.name() == null ? user.name() : PersonNames.normalize(req.name());
-    userRepository.renameAgentIdentity(
-        userId, username, name, description, instructions, maxDifficulty);
     // 감사 로그 — AGENT_RENAMED (이전/이후 username·name 메타).
     // 설명 문구엔 실제로 바뀐 필드만 반영한다 — username 이 그대로인 채 name 만 바뀌면
     // "username → 동일 username" 만 찍혀 변경이 없었던 것처럼 보이는 오해를 방지(#796).
@@ -550,12 +548,17 @@ public class UserService {
     recordTextChange(changes, meta, "지시", "Instructions", old.instructions(), instructions);
     recordTextChange(
         changes, meta, "맡을 수 있는 난이도", "MaxDifficulty", old.maxDifficulty(), maxDifficulty);
+    // WP-2381 리뷰 후속: 바뀐 칸이 없으면(빈 PUT({})·같은 값으로 다시 저장) 행을 다시 쓰지 않고 감사 기록도 남기지 않는다 —
+    // 화면이 바뀐 칸만 보내게 되면서 아무것도 안 바꾼 저장이 updated_at 만 올리고 「변경 없음」 기록을 쌓지 않게.
+    if (changes.isEmpty()) return;
+    userRepository.renameAgentIdentity(
+        userId, username, name, description, instructions, maxDifficulty);
     auditUserAction(
         callerId,
         resolveUsername(callerId),
         "AGENT_RENAMED",
         userId,
-        "AGENT 유저 변경: " + (changes.isEmpty() ? "변경 없음" : String.join(", ", changes)),
+        "AGENT 유저 변경: " + String.join(", ", changes),
         meta);
   }
 

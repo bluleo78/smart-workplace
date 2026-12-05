@@ -207,7 +207,7 @@ class UserRenameAgentTest extends IntegrationTestBase {
     assertThat(description).contains("이름 Old Name → New Name");
   }
 
-  /** 설명(역할)이 바뀌면 감사 로그에 내용 대신 「설명 변경」만 남는다(WP-455) — 같은 값으로 다시 저장하면 남지 않는다. */
+  /** 설명(역할)이 바뀌면 감사 로그에 내용 대신 「설명 변경」만 남는다(WP-455) — 같은 값으로 다시 저장하면 기록이 남지 않는다(WP-2381). */
   @Test
   void rename_description_change_reflects_in_audit_log_description() {
     UserResponse agent =
@@ -223,7 +223,7 @@ class UserRenameAgentTest extends IntegrationTestBase {
         auditLogService.findByResource("AGENT_RENAMED", "user", String.valueOf(agent.id()));
     assertThat(logs)
         .extracting(AuditLogResponse::description)
-        .containsExactlyInAnyOrder("AGENT 유저 변경: 설명 변경", "AGENT 유저 변경: 변경 없음");
+        .containsExactly("AGENT 유저 변경: 설명 변경");
     // 전후 설명은 메타에 남는다 — 무엇에서 무엇으로 바뀌었는지 나중에 찾을 수 있게.
     assertThat(logs)
         .filteredOn(l -> l.description().endsWith("설명 변경"))
@@ -231,7 +231,10 @@ class UserRenameAgentTest extends IntegrationTestBase {
         .satisfies(l -> assertThat(l.metadata()).contains("코드 리뷰를 맡습니다"));
   }
 
-  /** 지시가 바뀌면 감사 로그에 내용 대신 「지시 변경」만 남고 전후 값은 메타에 둔다(WP-1077). 지시 칸이 빠진 저장은 지시를 바꾸지 않아 남지 않는다. */
+  /**
+   * 지시가 바뀌면 감사 로그에 내용 대신 「지시 변경」만 남고 전후 값은 메타에 둔다(WP-1077). 지시 칸이 빠진 저장은 지시를 바꾸지 않아 기록이 남지
+   * 않는다(WP-2381).
+   */
   @Test
   void renameAgent_whenInstructionsChange_logsInstructionsChanged() {
     UserResponse agent =
@@ -249,11 +252,37 @@ class UserRenameAgentTest extends IntegrationTestBase {
         auditLogService.findByResource("AGENT_RENAMED", "user", String.valueOf(agent.id()));
     assertThat(logs)
         .extracting(AuditLogResponse::description)
-        .containsExactlyInAnyOrder("AGENT 유저 변경: 지시 변경", "AGENT 유저 변경: 변경 없음");
+        .containsExactly("AGENT 유저 변경: 지시 변경");
     assertThat(logs)
         .filteredOn(l -> l.description().endsWith("지시 변경"))
         .singleElement()
         .satisfies(l -> assertThat(l.metadata()).contains("다른 서비스를 참고한다"));
+  }
+
+  /**
+   * WP-2381 리뷰 후속: 아무 칸도 바꾸지 않은 저장(빈 요청·같은 값)은 행을 다시 쓰지 않고(updated_at 그대로) 감사 기록도 남기지 않는다 — 화면이 바뀐
+   * 칸만 보내므로 빈 PUT 이 「변경 없음」 기록을 쌓지 않게.
+   */
+  @Test
+  void renameAgent_whenNothingChanges_skipsWriteAndAudit() {
+    UserResponse agent =
+        userService.createAgent(
+            callerId, new CreateAgentRequest("noop-bot", "무변경봇", "noop-bot@example.com"));
+    var before =
+        dsl.select(USER.UPDATED_AT).from(USER).where(USER.ID.eq(agent.id())).fetchOne().value1();
+
+    // 빈 요청({}) — 모든 칸이 빠졌다.
+    userService.renameAgent(
+        callerId, agent.id(), new RenameAgentRequest(null, null, null, null, null));
+    // 같은 값으로 다시 저장 — 실제로 바뀐 칸이 없다.
+    userService.renameAgent(
+        callerId, agent.id(), new RenameAgentRequest("noop-bot", "무변경봇", null, null, null));
+
+    var after =
+        dsl.select(USER.UPDATED_AT).from(USER).where(USER.ID.eq(agent.id())).fetchOne().value1();
+    assertThat(after).isEqualTo(before);
+    assertThat(auditLogService.findByResource("AGENT_RENAMED", "user", String.valueOf(agent.id())))
+        .isEmpty();
   }
 
   /** 존재하지 않는 유저 → 404. */
