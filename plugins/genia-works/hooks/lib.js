@@ -100,6 +100,19 @@ export function shouldHeartbeat({ stateFileContent, nowSec, intervalSec = HEARTB
   return { send: nowSec - last >= intervalSec, key: rawKey }
 }
 
+// 긴 도구 호출 중 하트비트(WP-2369) — 도구 하나가 오래 도는 동안에도 공용 타이머가 울릴 때마다 하트비트를 보내기 위한 판정.
+// 마지막으로 시작한 도구를 기준으로 하트비트는 최대 3시간까지만 보낸다(타이머가 10분 단위로 세므로 새 도구의 시작을 본 tick 이 기준) — 멈춘 도구가 영원히 살아 있는 것으로 보이면 서버의 「반응 없음」 판정이 무력해지기 때문.
+export const HEARTBEAT_TOOL_MAX_SEC = 10800
+// 타이머 경로는 shouldHeartbeat 의 intervalSec 를 (HEARTBEAT_INTERVAL_SEC - 이 값)으로 넘긴다 — 타이머가 조금 일찍 울려도 한 주기를 건너뛰지 않게.
+export const HEARTBEAT_TICK_SLACK_SEC = 60
+// runningSinceSec: 타이머(tick)가 마지막으로 새 도구의 시작을 본 시각(에포크 초, 도는 도구를 본 적이 없으면 0). 도구가 실제로 시작된 시각이 아니라 10분 단위로 센 값이다.
+// 이 값이 양의 정수이고 지금보다 늦지 않으며 상한 안일 때만 참. 0·음수·NaN·미래(시계 역행)는 거짓 — 기준이 없거나 시각을 믿을 수 없으면 보내지 않는다.
+export function toolBeatDue({ runningSinceSec, nowSec, maxSec = HEARTBEAT_TOOL_MAX_SEC }) {
+  if (!Number.isInteger(runningSinceSec) || runningSinceSec <= 0) return false
+  if (!Number.isFinite(nowSec) || nowSec < runningSinceSec) return false
+  return nowSec - runningSinceSec <= maxSec
+}
+
 // ask 가 Claude Code Bash 도구 자신의 셸 안전 확인인지 — 판정의 출처 필드로 가른다(문구는 버전마다 바뀔 수 있어 보지 않는다).
 // 실측(2.1.318): 셸 안전 확인 ask 는 reason 만 있고 rule·hook·plugin·setting 이 모두 없다. 사용자 ask 규칙은 rule,
 // 다른 플러그인의 ask 는 plugin(엔진이 채움), classic 훅은 hook, 작업 폴더 밖 읽기 같은 설정 검사는 setting 이 붙는다.
