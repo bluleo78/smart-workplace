@@ -63,6 +63,13 @@ describe('useTimelineFilterControls 미지정 토글', () => {
 });
 
 describe('useTimelineFilterControls 담당자 facet', () => {
+  it('데스크톱의 알 수 없는 담당자 칩 facet 은 항목 목록에 올리지 않는다(menuHidden, WP-2403)', () => {
+    const { hook } = setup('?assignee=99999');
+    const facet = hook.result.current.facets.find((f) => f.key === 'assignee');
+    expect(facet?.menuHidden).toBe(true);
+    expect(hook.result.current.filterValue.assignee).toEqual([99999]);
+  });
+
   it('모바일(includeAssignee) facet 은 「미지정」을 포함하고 값이 [none] 이다', () => {
     const { hook } = setup('?assignee=null', { includeAssignee: true });
     const facet = hook.result.current.facets.find((f) => f.key === 'assignee');
