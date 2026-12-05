@@ -491,6 +491,46 @@ class IssueEventDispatcherTest {
     verify(client, never()).publish(Mockito.any());
   }
 
+  /** WP-2367: 연동(actorLabel 있음)이 낸 범주 전이는 ai-agent 로 보내지 않고, 같은 이벤트의 사람 판(null)은 보낸다. */
+  @Test
+  void 연동_행위자_라벨이_있으면_ai_agent로_발사하지_않는다() {
+    dispatcher = build(true);
+    var as = List.of(AGENT_ASSIGNEE, HUMAN_ASSIGNEE);
+    var now = Instant.now();
+
+    dispatcher.onIssueStatusChanged(
+        new IssueStatusChangedEvent(
+            1L,
+            "WP",
+            "WP-1",
+            "t",
+            HUMAN_ACTOR,
+            as,
+            "IN_PROGRESS",
+            "DONE",
+            "검토 중",
+            "완료",
+            now,
+            "GitHub 연동"));
+    verify(client, never()).publish(Mockito.any());
+
+    dispatcher.onIssueStatusChanged(
+        new IssueStatusChangedEvent(
+            1L,
+            "WP",
+            "WP-1",
+            "t",
+            HUMAN_ACTOR,
+            as,
+            "IN_PROGRESS",
+            "DONE",
+            "검토 중",
+            "완료",
+            now,
+            null));
+    verify(client, times(1)).publish(Mockito.any());
+  }
+
   /** WP-807: 범주가 바뀌면 범주와 함께 사람이 읽는 상태 이름을 payload 에 싣는다. */
   @Test
   void 범주가_바뀌면_statusName을_담아_발사한다() {

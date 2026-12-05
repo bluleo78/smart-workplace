@@ -12,11 +12,9 @@ import com.workplace.devlink.repository.DevLinkRepository;
 import com.workplace.devlink.repository.DevLinkRepository.Link;
 import com.workplace.devlink.repository.DevLinkRepository.SyncState;
 import com.workplace.devlink.service.DevLinkTokenResolver.Token;
+import com.workplace.global.share.IssueIntegrationStatusPort;
 import com.workplace.issue.dto.IssueHistoryEventType;
-import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.repository.IssueHistoryRepository;
-import com.workplace.issue.repository.IssueRepository;
-import com.workplace.issue.repository.ProjectStatusRepository;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -123,8 +121,7 @@ public class DevLinkSyncService {
   private final AgentRepoCredentialRepository credentialRepository;
   private final GitLabApiClient client;
   private final IssueHistoryRepository historyRepository;
-  private final IssueRepository issueRepository;
-  private final ProjectStatusRepository statusRepository;
+  private final IssueIntegrationStatusPort issueStatusPort;
   private final ObjectMapper objectMapper;
   private final TransactionTemplate tx;
 
@@ -135,8 +132,7 @@ public class DevLinkSyncService {
       AgentRepoCredentialRepository credentialRepository,
       GitLabApiClient client,
       IssueHistoryRepository historyRepository,
-      IssueRepository issueRepository,
-      ProjectStatusRepository statusRepository,
+      IssueIntegrationStatusPort issueStatusPort,
       ObjectMapper objectMapper,
       PlatformTransactionManager txManager) {
     this.repo = repo;
@@ -145,8 +141,7 @@ public class DevLinkSyncService {
     this.credentialRepository = credentialRepository;
     this.client = client;
     this.historyRepository = historyRepository;
-    this.issueRepository = issueRepository;
-    this.statusRepository = statusRepository;
+    this.issueStatusPort = issueStatusPort;
     this.objectMapper = objectMapper;
     // @Primary TenantAwareTransactionManager — 트랜잭션 진입 때 RLS GUC(app.tenant_id)를 넣는다.
     this.tx = new TransactionTemplate(txManager);
@@ -532,31 +527,11 @@ public class DevLinkSyncService {
   }
 
   /**
-   * 할 일 이슈를 진행 중으로 옮기고 행위자 「GitLab 연동」의 STATUS_CHANGED 이력을 남긴다(WP-2343). 이슈가 이미 할 일이 아니면 아무것도 하지
-   * 않는다. UPDATE 가 {@code status='TODO'} 조건부라 읽은 뒤 사람이 먼저 바꾼 이슈를 덮어쓰지 않고, 그때는 이력도 남기지 않는다. 프로젝트에 진행
-   * 중 범주 상태가 없으면 경고만 남기고 건너뛴다 — 연결 저장·동기화 전체를 실패시키지 않는다. 이력의 값은 프로젝트 상태 이름이다.
-   *
-   * <p>이슈 변경 알림(IssueChangeNotifier)은 내지 않는다 — 부르려면 devlink 가 프로젝트 행·알림 클래스까지 새로 import 해야 해서 모듈
-   * 경계를 넓히게 된다.
+   * 할 일 이슈를 진행 중으로 옮긴다(WP-2343) — 상태 쓰기·이력·알림·화면 갱신은 global 포트 구현(issue 모듈)이 한다(WP-2367). 할 일이 아니거나
+   * 진행 중 범주 상태가 없거나 그 사이 사람이 바꿨으면 포트가 아무것도 하지 않는다.
    */
   private void startIssue(long projectId, long issueId, Instant now) {
-    var issue = issueRepository.findById(issueId).orElse(null);
-    if (issue == null || !IssueStatuses.TODO.equals(issue.status())) return;
-    var inProgress =
-        statusRepository.findDefault(projectId, IssueStatuses.IN_PROGRESS).orElse(null);
-    if (inProgress == null) {
-      log.warn("상태 자동 변경 건너뜀 — 진행 중 범주 상태가 없음: projectId={}", projectId);
-      return;
-    }
-    if (!issueRepository.startIfTodo(issueId, inProgress.id())) return; // 그 사이 사람이 바꿈
-    historyRepository.insert(
-        issueId,
-        null,
-        AUTO_STATUS_ACTOR,
-        IssueHistoryEventType.STATUS_CHANGED.name(),
-        issue.statusName(),
-        inProgress.name(),
-        OffsetDateTime.ofInstant(now, ZoneOffset.UTC));
+    issueStatusPort.startIfTodo(projectId, issueId, AUTO_STATUS_ACTOR, now);
   }
 
   /**

@@ -775,6 +775,42 @@ class WorkflowTriggerTest extends IntegrationTestBase {
     assertThat(runCount(issue)).isZero();
   }
 
+  @Test
+  @DisplayName("연동이 낸 상태 변경(actorLabel 있음)은 상태 변경 트리거를 시작하지 않고, 사람 판(null)은 시작한다")
+  void statusChanged_withActorLabel_skipped() {
+    enable(def("- { on: statusChanged, status: 진행 중 }", typeStart()));
+    long labeled = createIssue(null, List.of(), List.of());
+    long plain = createIssue(null, List.of(), List.of());
+
+    for (var pair : List.of(Map.entry(labeled, "GitHub 연동"), Map.entry(plain, ""))) {
+      long issue = pair.getKey();
+      String label = pair.getValue().isEmpty() ? null : pair.getValue();
+      callInTenant(
+          1L,
+          () -> {
+            publisher.publishEvent(
+                new IssueStatusChangedEvent(
+                    issue,
+                    s.projectKey(),
+                    s.projectKey() + "-" + number(issue),
+                    "트리거 이슈",
+                    null,
+                    List.of(),
+                    "TODO",
+                    "IN_PROGRESS",
+                    "할 일",
+                    "진행 중",
+                    Instant.now(),
+                    label));
+            return null;
+          });
+    }
+    AsyncPools.awaitIdle(triggerExecutor);
+
+    assertThat(runCount(labeled)).isZero();
+    assertThat(runCount(plain)).isEqualTo(1);
+  }
+
   // ───────────────────────── 경합·권한 ─────────────────────────
 
   @Test

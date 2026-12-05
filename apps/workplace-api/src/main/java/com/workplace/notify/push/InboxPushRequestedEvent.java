@@ -30,7 +30,43 @@ public record InboxPushRequestedEvent(
     String statusName,
     String agentWorkState,
     Long mailDraftId,
-    boolean mailSendUnknown) {
+    boolean mailSendUnknown,
+    String actorLabel) {
+
+  /**
+   * actorLabel 없이 만드는 생성자 — 연동 행위자(WP-2367)가 아닌 모든 알림용. actorLabel 은 행위자 사용자가 없는 연동 변경의 라벨(「GitLab
+   * 연동」)로, 푸시 문구가 「시스템」 대신 쓴다.
+   */
+  public InboxPushRequestedEvent(
+      long tenantId,
+      NotificationType type,
+      PushCategory category,
+      List<Long> recipientIds,
+      Long actorId,
+      Long issueId,
+      Long eventId,
+      Long wikiPageId,
+      String eventTitle,
+      String statusName,
+      String agentWorkState,
+      Long mailDraftId,
+      boolean mailSendUnknown) {
+    this(
+        tenantId,
+        type,
+        category,
+        recipientIds,
+        actorId,
+        issueId,
+        eventId,
+        wikiPageId,
+        eventTitle,
+        statusName,
+        agentWorkState,
+        mailDraftId,
+        mailSendUnknown,
+        null);
+  }
 
   /**
    * mailDraftId·mailSendUnknown 없이 만드는 생성자 — 메일 발송 실패 알림(MAIL_SEND_FAILED, WP-1786)이 아닌 모든 알림용. 그
@@ -61,7 +97,8 @@ public record InboxPushRequestedEvent(
         statusName,
         agentWorkState,
         null,
-        false);
+        false,
+        null);
   }
 
   /** agentWorkState 없이 만드는 생성자 — AI 작업 상태 알림(WP-913)이 아닌 모든 알림용. */

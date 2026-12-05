@@ -161,6 +161,8 @@ public class IssueEventDispatcher {
   @Async("aiAgentEventExecutor")
   @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
   public void onIssueStatusChanged(IssueStatusChangedEvent e) {
+    // 연동(actorLabel 있음)이 낸 변경은 ai-agent 실행을 시작하지 않는다 — 연동 반영이 AI 를 깨우는 연쇄를 막는다(WP-2367).
+    if (e.actorLabel() != null) return;
     // 같은 범주 안 이동(진행 중 → 검토 중)은 발사하지 않는다(WP-807) — ai-agent 는 issue.status_changed 마다 실행을 새로 시작하므로,
     // 범주가 그대로인 이름 이동이 AI 실행을 일으키지 않게 한다. 알림(NotificationDispatcher)은 그대로 발행된다.
     if (java.util.Objects.equals(e.previousStatus(), e.newStatus())) return;

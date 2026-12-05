@@ -129,6 +129,30 @@ class PushContentServiceTest extends IntegrationTestBase {
     assertThat(m.body()).isEqualTo("시스템님이 상태를 변경했습니다");
   }
 
+  /** WP-2367: 행위자 사용자가 없고 연동 라벨이 있으면 「시스템」 대신 라벨로 같은 형식의 문구를 만든다. */
+  @Test
+  void forInbox_actorLabel_replacesSystemLabel() {
+    seedIssue();
+    PushMessage m =
+        content.forInbox(
+            new InboxPushRequestedEvent(
+                1L,
+                NotificationType.STATUS_CHANGED,
+                PushCategory.ISSUE,
+                List.of(99L),
+                null,
+                issueId,
+                null,
+                null,
+                null,
+                "진행 중",
+                null,
+                null,
+                false,
+                "GitLab 연동"));
+    assertThat(m.body()).isEqualTo("GitLab 연동님이 상태를 '진행 중'으로 변경했습니다");
+  }
+
   /**
    * 새 앱 연결(WP-1686) — 가리킬 이슈·일정이 없는 계정 알림. 앱 이름(eventTitle 칸)을 본문 앞에 두고 연결을 끊을 수 있는 설정 › API 토큰의
    * 「연결된 앱」 절을 연다(WP-1687). 「나를 향한」 알림이라 MENTION 으로 묶인다.

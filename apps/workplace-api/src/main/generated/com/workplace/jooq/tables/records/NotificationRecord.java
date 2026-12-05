@@ -286,6 +286,20 @@ public class NotificationRecord extends UpdatableRecordImpl<NotificationRecord> 
         return (Boolean) get(18);
     }
 
+    /**
+     * Setter for <code>public.notification.actor_label</code>.
+     */
+    public void setActorLabel(String value) {
+        set(19, value);
+    }
+
+    /**
+     * Getter for <code>public.notification.actor_label</code>.
+     */
+    public String getActorLabel() {
+        return (String) get(19);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -309,7 +323,7 @@ public class NotificationRecord extends UpdatableRecordImpl<NotificationRecord> 
     /**
      * Create a detached, initialised NotificationRecord
      */
-    public NotificationRecord(Long id, Long recipientId, Long actorId, String type, Long issueId, Long commentId, OffsetDateTime readAt, OffsetDateTime createdAt, Long eventId, Long tenantId, Long wikiPageId, String message, String eventTitle, OffsetDateTime eventStartsAt, String statusName, String agentWorkState, OffsetDateTime archivedAt, Long mailDraftId, Boolean mailSendUnknown) {
+    public NotificationRecord(Long id, Long recipientId, Long actorId, String type, Long issueId, Long commentId, OffsetDateTime readAt, OffsetDateTime createdAt, Long eventId, Long tenantId, Long wikiPageId, String message, String eventTitle, OffsetDateTime eventStartsAt, String statusName, String agentWorkState, OffsetDateTime archivedAt, Long mailDraftId, Boolean mailSendUnknown, String actorLabel) {
         super(Notification.NOTIFICATION);
 
         setId(id);
@@ -331,6 +345,7 @@ public class NotificationRecord extends UpdatableRecordImpl<NotificationRecord> 
         setArchivedAt(archivedAt);
         setMailDraftId(mailDraftId);
         setMailSendUnknown(mailSendUnknown);
+        setActorLabel(actorLabel);
         resetTouchedOnNotNull();
     }
 }
