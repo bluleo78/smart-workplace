@@ -579,7 +579,7 @@ test('기본 정보 — 저장 뒤 다시 받는 동안에는 고친 값을 그�
     gate = new Promise<void>((resolve) => { release = resolve })
     return HttpResponse.json({})
   })
-  const { user } = await renderDetail(100, {}, [detail, put])
+  const { user, queryClient } = await renderDetail(100, {}, [detail, put])
   const name = await screen.findByTestId('agent-name-input')
   await user.clear(name)
   await user.paste('내 이름')
@@ -587,8 +587,10 @@ test('기본 정보 — 저장 뒤 다시 받는 동안에는 고친 값을 그�
   await user.click(screen.getByTestId('agent-identity-save'))
 
   // PUT 이 끝나 다시 받기가 시작됐지만 응답은 아직 — 이때 입력이 옛 이름(봇1)으로 되돌아가면 안 된다.
+  // 고정 시간 대신 조건으로 기다린다(WP-2377 리뷰 후속): 저장 성공 처리(놓기·캐시 쓰기, 토스트)가 끝난 뒤에도 다시 받기가 도는 동안 본다.
   await waitFor(() => expect(detailGets).toBeGreaterThan(before))
-  await new Promise((r) => setTimeout(r, 50))
+  await screen.findByText('에이전트를 변경했습니다')
+  await waitFor(() => expect(queryClient.getQueryState(['agents', 'detail', 100])?.fetchStatus).toBe('fetching'))
   expect(screen.getByTestId('agent-name-input')).toHaveValue('내 이름')
 
   release()
@@ -618,6 +620,61 @@ test('기본 정보 — 상세가 이미 캐시된 다른 AI 로 옮겨도 고�
   await waitFor(() => expect(screen.getByTestId('agent-username-input')).toHaveValue('ext_bot'))
   expect(screen.getByTestId('agent-name-input')).toHaveValue('외부봇')
   expect(screen.getByTestId('agent-identity-save')).toBeDisabled()
+})
+
+// WP-2377 리뷰 후속: 저장 성공 때 상세 캐시에 쓰는 값은 서버가 저장할 모양이어야 한다 — 다시 받기가 실패하면 그 값이 그대로 보인다.
+// 아이디는 서버 strip()(U+001C 같은 구분자도 뗀다 — JS trim() 은 남긴다)에 더해 JS trim() 범위(U+00A0 — 서버 형식 검사에 걸린다)도 떼고,
+// 이름은 서버 PersonNames.normalize(앞뒤 제로폭 공백도 뗀다).
+test('기본 정보 — 저장 뒤 다시 받기가 실패해도 서버가 다듬어 저장할 아이디·이름이 보인다 (WP-2377 리뷰 후속)', async () => {
+  const bodies: unknown[] = []
+  const { user } = await renderDetail(100)
+  const name = await screen.findByTestId('agent-name-input')
+  const username = screen.getByTestId('agent-username-input')
+  server.use(
+    http.put('/api/v1/admin/agents/:id', async ({ request }) => {
+      bodies.push(await request.json())
+      return new HttpResponse(null, { status: 204 })
+    }),
+    http.get('/api/v1/admin/agents/:id', () => HttpResponse.json({ message: '오류' }, { status: 500 })),
+  )
+  await user.clear(username)
+  await user.paste('\u00A0\u001Cbot-9 ')
+  await user.clear(name)
+  await user.paste('\u200B새 이름 ')
+  await user.click(screen.getByTestId('agent-identity-save'))
+
+  await screen.findByText('에이전트를 변경했습니다')
+  expect(bodies).toEqual([{ username: 'bot-9', name: '새 이름' }])
+  expect(await screen.findByTestId('agent-detail-stale')).toBeInTheDocument()
+  expect(screen.getByTestId('agent-username-input')).toHaveValue('bot-9')
+  expect(screen.getByTestId('agent-name-input')).toHaveValue('새 이름')
+})
+
+// 자체 리뷰: 캐시에 쓰는 다듬은 값과 초안 훅의 비교가 같은 다듬기를 써야, 다듬어지는 글자가 붙은 이름도 저장 중에 친 끝 띄어쓰기가 남는다.
+test('기본 정보 — 제로폭 공백이 붙은 이름도 저장이 도는 동안 친 끝 띄어쓰기가 저장 뒤에 남는다 (WP-2377 리뷰 후속)', async () => {
+  let current = { name: '봇1', username: 'bot-1' }
+  let release: () => void = () => {}
+  let puts = 0
+  const detail = http.get('/api/v1/admin/agents/:id', ({ params }) =>
+    HttpResponse.json({ ...makeAgents().find((a) => a.id === Number(params.id)), ...current }),
+  )
+  const put = http.put('/api/v1/admin/agents/:id', async () => {
+    puts += 1
+    await new Promise<void>((resolve) => { release = resolve })
+    current = { name: '새이름', username: 'bot-1' }
+    return HttpResponse.json({})
+  })
+  const { user } = await renderDetail(100, {}, [detail, put])
+  const name = await screen.findByTestId('agent-name-input')
+  await user.clear(name)
+  await user.paste('\u200B새이름')
+  await user.click(screen.getByTestId('agent-identity-save'))
+  await user.type(name, ' ')
+  await waitFor(() => expect(puts).toBe(1))
+  release()
+  expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('agent-identity-save')).toBeDisabled())
+  expect(screen.getByTestId('agent-name-input')).toHaveValue('\u200B새이름 ')
 })
 
 test('기본 정보 — 고쳤다 저장 값으로 되돌린 칸은 다시 받은 값을 따른다 (WP-2377)', async () => {
@@ -1634,10 +1691,12 @@ test('기본 정보 — 저장이 도는 동안 이름 끝에 친 띄어쓰기�
   let current = { name: '봇1', username: 'bot-1' }
   // PUT 응답을 release 를 부를 때까지 붙잡아 「저장 중」을 만든다.
   let release: () => void = () => {}
+  let puts = 0
   const detail = http.get('/api/v1/admin/agents/:id', ({ params }) =>
     HttpResponse.json({ ...makeAgents().find((a) => a.id === Number(params.id)), ...current }),
   )
   const put = http.put('/api/v1/admin/agents/:id', async () => {
+    puts += 1
     await new Promise<void>((resolve) => { release = resolve })
     current = { name: '새이름', username: 'bot-1' }
     return HttpResponse.json({})
@@ -1651,6 +1710,8 @@ test('기본 정보 — 저장이 도는 동안 이름 끝에 친 띄어쓰기�
   expect(name).toHaveValue('새이름 ')
 
   // 저장이 끝나 캐시가 보낸 값(새이름)이 돼도, 그사이 친 끝 띄어쓰기는 지우지 않는다.
+  // PUT 핸들러가 돌아 release 가 잡힌 뒤에 푼다(WP-2377 리뷰 후속) — 부하 때 핸들러보다 먼저 부르면 빈 함수라 시간 초과로 흔들린다.
+  await waitFor(() => expect(puts).toBe(1))
   release()
   expect(await screen.findByText('에이전트를 변경했습니다')).toBeInTheDocument()
   await waitFor(() => expect(screen.getByTestId('agent-identity-save')).toBeDisabled())
