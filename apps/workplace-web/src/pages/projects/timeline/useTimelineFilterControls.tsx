@@ -15,6 +15,7 @@ import { filtersToParams, parseFilters } from '../../../lib/issueFilters';
 import type { IssueFilters } from '../../../types/issue';
 import type { MrFilterState } from '../../../types/issueDevelopment';
 import type { MobileFilterControls } from '../components/mobile/MobileFilterSheet';
+import { assigneeFacetValue } from '../hooks/assigneeFacet';
 import { buildMrStateFacet } from '../hooks/mrStateFacet';
 import { buildReporterFacet } from '../hooks/reporterFacet';
 import { buildStatusFacets } from '../hooks/statusFacets';
@@ -27,10 +28,17 @@ export interface TimelineFilterControls extends MobileFilterControls {
 }
 
 // 활성 필터 수 — 모바일 칩 「필터 N」. 보고자(WP-2320)·MR 상태(WP-2342)는 목록 주소에서 걸려 올 수 있어 함께 센다.
+// 담당자 미지정(includeUnassigned, WP-2323)만 걸려도 담당자 조건 1 개로 센다 — 담당자 facet 값(assigneeFacetValue)과 같은 기준이라 facet 과 어긋나지 않는다.
 export function timelineActiveFilterCount(filters: IssueFilters): number {
-  return [filters.statusIds, filters.statuses, filters.labelIds, filters.milestoneIds, filters.assigneeIds, filters.reporterIds ?? [], filters.mrStates ?? []].filter(
-    (v) => v.length > 0,
-  ).length;
+  return [
+    filters.statusIds.length > 0,
+    filters.statuses.length > 0,
+    filters.labelIds.length > 0,
+    filters.milestoneIds.length > 0,
+    assigneeFacetValue(filters.assigneeIds, filters.includeUnassigned).length > 0,
+    (filters.reporterIds ?? []).length > 0,
+    (filters.mrStates ?? []).length > 0,
+  ].filter(Boolean).length;
 }
 
 // 「전체 해제」가 쓸 필터 — 위에서 센 조건(보고자 WP-2320·MR 상태 WP-2342 포함)을 모두 비우고 검색어 등은 남긴다.
