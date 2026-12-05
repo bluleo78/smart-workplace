@@ -125,12 +125,16 @@ public class WorkflowRecoveryService {
           moveTo(ctx, req.toNode(), req.comment(), Boolean.TRUE.equals(req.confirmIrreversible()));
       case CANCEL -> cancel(ctx, req.comment());
     }
-    if (req.action() != Action.CANCEL) {
-      // 다시 움직인 조치만 재개를 알려 반응 없음 알림을 정리한다(WP-2405). 취소는 실행 종료 이벤트(WorkflowRunEnded)가 정리한다.
-      agentWorkBridge.publishNodeResumed(run.id(), issue.id(), run.currentNode());
+    // 조치 뒤 실행을 다시 읽는다 — 재개 이벤트의 nodeKey 가 조치 전에 읽은 노드(떠난 노드)가 아니라 조치로 옮겨 간 지금 노드를 가리키게(WP-2405 리뷰
+    // 후속).
+    RunRow after = runRepository.findRun(run.id()).orElseThrow();
+    // 다시 움직인 조치만 재개를 알려 반응 없음 알림을 정리한다(WP-2405). 취소는 실행 종료 이벤트(WorkflowRunEnded)가 정리하고, 같은 요청에서
+    // 다시 멈춘 조치(예: onError·옮기기로 간 decision 연쇄가 한도에 걸림)는 아직 사람이 손써야 하니 「조치 필요」를 남긴다.
+    boolean movedOn = req.action() != Action.CANCEL && !RunState.SUSPENDED.equals(after.status());
+    if (movedOn) {
+      agentWorkBridge.publishNodeResumed(after.id(), issue.id(), after.currentNode());
     }
-    return views.build(
-        runService.snapshot(issue, runRepository.findRun(run.id()).orElseThrow(), before));
+    return views.build(runService.snapshot(issue, after, before));
   }
 
   /** 한 조치 요청에서 읽은 것 — 조치마다 같은 인자를 길게 넘기지 않게 묶는다. visit·node 는 CANCEL 에서만 null 일 수 있다(WP-2408). */
