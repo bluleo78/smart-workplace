@@ -7,6 +7,7 @@ import {
   collapsedRunPaint,
   elapsedTickMs,
   handoffSummaryLine,
+  latestLimitWaitForVisit,
   latestUnresponsiveForVisit,
   liveNodeKey,
   mentionTokensAsNames,
@@ -429,6 +430,39 @@ describe('runLogEvents', () => {
   it('unresponsiveWithoutMessage_andOtherTypes_dropped', () => {
     expect(runLogEvents([ev(4, 'NODE_UNRESPONSIVE', {}), ev(5, 'MOVED', { node: 'b' })])).toEqual([])
   })
+  // WP-2402 — 사용 한도 대기·풀림
+  // 「오늘」 고정 — 초기화 시각 표기가 날짜에 따라 달라지므로(시험은 Asia/Seoul)
+  const now = new Date('2026-12-05T03:00:00Z')
+  it('nodeLimitWait_becomesWaitLine', () => {
+    const agents = [{ id: 1, name: '김에이', accountLabel: 'a', resetsAt: '2026-12-05T06:30:00Z' }]
+    const lines = runLogEvents([ev(7, 'NODE_LIMIT_WAIT', { node: 'b', nodeRunId: 2, agents, resetsAt: '2026-12-05T06:30:00Z' })], now)
+    expect(lines).toEqual([{ kind: 'limitWait', id: 'ev-7', at: '2026-11-20T01:40:00Z', text: '사용 한도 대기 — 김에이 계정 · 15:30 초기화 예정' }])
+  })
+  it('nodeLimitWait_noReset_omitsTime', () => {
+    const agents = [{ id: 1, name: '김에이' }]
+    expect(runLogEvents([ev(8, 'NODE_LIMIT_WAIT', { nodeRunId: 2, agents, resetsAt: null })])[0].text).toBe('사용 한도 대기 — 김에이 계정')
+  })
+  it('nodeLimitWait_noNames', () => {
+    expect(runLogEvents([ev(9, 'NODE_LIMIT_WAIT', { nodeRunId: 2, agents: [], resetsAt: '2026-12-05T06:30:00Z' })], now)[0].text).toBe('사용 한도 대기 · 15:30 초기화 예정')
+    expect(runLogEvents([ev(10, 'NODE_LIMIT_WAIT', { nodeRunId: 2 })])[0].text).toBe('사용 한도 대기')
+  })
+  it('nodeLimitWait_otherDay_showsDate', () => {
+    const agents = [{ id: 1, name: '김에이' }]
+    expect(runLogEvents([ev(13, 'NODE_LIMIT_WAIT', { nodeRunId: 2, agents, resetsAt: '2026-12-08T06:30:00Z' })], now)[0].text).toBe('사용 한도 대기 — 김에이 계정 · 12월 8일 15:30 초기화 예정')
+  })
+  it('nodeLimitWait_midnight_is0005', () => {
+    const agents = [{ id: 1, name: '김에이' }]
+    const next = new Date('2026-12-06T03:00:00Z')
+    expect(runLogEvents([ev(14, 'NODE_LIMIT_WAIT', { nodeRunId: 2, agents, resetsAt: '2026-12-05T15:05:00Z' })], next)[0].text).toBe('사용 한도 대기 — 김에이 계정 · 00:05 초기화 예정')
+  })
+  it('nodeLimitCleared_reset', () => {
+    const lines = runLogEvents([ev(11, 'NODE_LIMIT_CLEARED', { nodeRunId: 2, agents: [], via: 'reset' })])
+    expect(lines).toEqual([{ kind: 'limitCleared', id: 'ev-11', at: '2026-11-20T01:40:00Z', text: '사용 한도 풀림 — 다시 깨움' }])
+  })
+  it('nodeLimitCleared_alive', () => {
+    const lines = runLogEvents([ev(12, 'NODE_LIMIT_CLEARED', { nodeRunId: 2, agents: [], via: 'alive' })])
+    expect(lines).toEqual([{ kind: 'limitCleared', id: 'ev-12', at: '2026-11-20T01:40:00Z', text: '사용 한도 풀림 — 담당이 일을 시작함' }])
+  })
 })
 
 // WP-2344 — 「볼 것」 한 줄 요약
@@ -485,5 +519,25 @@ describe('handoffSummaryLine', () => {
   })
   it('첫 줄이 코드 펜스면 건너뛴다', () => {
     expect(handoffSummaryLine('```ts\nconst a = 1')).toEqual({ line: 'const a = 1', more: true })
+  })
+})
+
+// WP-2402 — 지금 방문의 한도 대기 판정
+describe('latestLimitWaitForVisit', () => {
+  const ev = (id: number, type: string, payload: Record<string, unknown>) => ({ id, type, payload, actor: null, at: '2026-12-05T01:00:00Z' })
+  const wait = (id: number, nodeRunId: number, name: string, resetsAt: string | null) =>
+    ev(id, 'NODE_LIMIT_WAIT', { nodeRunId, agents: [{ id: 1, name }], resetsAt })
+  it('waitOnly_returnsView', () => {
+    expect(latestLimitWaitForVisit([wait(1, 7, '김에이', '2026-12-05T06:30:00Z')], 7)).toEqual({ agentNames: ['김에이'], resetsAt: '2026-12-05T06:30:00Z' })
+  })
+  it('waitThenCleared_null', () => {
+    expect(latestLimitWaitForVisit([wait(1, 7, '김에이', null), ev(2, 'NODE_LIMIT_CLEARED', { nodeRunId: 7, via: 'reset' })], 7)).toBeNull()
+  })
+  it('otherVisit_null', () => {
+    expect(latestLimitWaitForVisit([wait(1, 8, '김에이', null)], 7)).toBeNull()
+  })
+  it('clearedThenNewWait_newValue', () => {
+    const events = [wait(1, 7, '김에이', '2026-12-05T06:30:00Z'), ev(2, 'NODE_LIMIT_CLEARED', { nodeRunId: 7, via: 'reset' }), wait(3, 7, '이비', '2026-12-05T09:00:00Z')]
+    expect(latestLimitWaitForVisit(events, 7)).toEqual({ agentNames: ['이비'], resetsAt: '2026-12-05T09:00:00Z' })
   })
 })

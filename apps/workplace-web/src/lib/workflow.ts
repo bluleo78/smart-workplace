@@ -7,6 +7,7 @@ import { issueWorkflowKeys } from '@/hooks/queries/issueWorkflowKeys'
 import { issueKeys } from '@/hooks/queries/useIssues'
 import { workflowRunKeys } from '@/hooks/queries/workflowRunKeys'
 import { extractApiError, extractApiErrorCode } from '@/lib/api-error'
+import { formatTodayOrMonthDayClock } from '@/lib/formatters'
 
 import type { SuspendReason } from './suspendReason'
 import { useProjectWorkflows, type WorkflowSummary } from './workflows'
@@ -40,6 +41,65 @@ export interface WorkflowNodeView {
   handoff?: WorkflowHandoffView | null
   /** 지금 노드의 대기 질문 속 멘션(WP-2266) — 질문 줄의 <@id> 를 이름으로 푼다. 없거나 옛 서버 응답이면 빈 목록·없음 */
   questionMentions?: { id: number; name: string; kind: string }[]
+  /** 지금 방문이 담당 AI 계정의 사용 한도 때문에 기다리는 중이면 그 정보(WP-2401) — 아니면 null, 옛 서버 응답엔 없음 */
+  limitWait?: LimitWaitView | null
+}
+
+/** 사용 한도 대기 정보 — 서버 IssueWorkflowView.NodeView.limitWait 와 같은 모양(WP-2401). resetsAt 이 null 이면 풀리는 시각을 모른다. */
+export interface LimitWaitView {
+  agentNames: string[]
+  resetsAt: string | null
+}
+
+/** 사용 한도 대기 상태의 이름표 — 배지·칩·로그가 같은 말을 쓰게 한 곳에 둔다. */
+export const LIMIT_WAIT_LABEL = '사용 한도 대기'
+
+/** 한도에 걸린 담당 AI 이름을 한 덩어리로 줄인다 — 없으면 빈 글, 둘 이상이면 「첫 이름 외 n명」. */
+export function limitWaitAgentLabel(names: readonly string[]): string {
+  if (names.length === 0) return ''
+  if (names.length === 1) return names[0]
+  return `${names[0]} 외 ${names.length - 1}명`
+}
+
+/**
+ * 다시 깨우는 때 안내 — 초기화 시각이 읽히면 「<시각> 초기화 뒤 다시 깨움」, 모르거나 무효면 「풀리면 다시 깨움」.
+ * 시각은 오늘이면 HH:mm, 다른 날이면 M월 d일 HH:mm(주간 한도가 다른 날에 풀리는 것을 오늘로 읽지 않게, WP-2402 리뷰 후속). now 는 「오늘」을 고정하려는 테스트용.
+ */
+export function limitWaitResumeText(resetsAt: string | null | undefined, now: Date = new Date()): string {
+  const clock = limitWaitClock(resetsAt, now)
+  return clock == null ? '풀리면 다시 깨움' : `${clock} 초기화 뒤 다시 깨움`
+}
+
+/** 초기화 시각 글 — 오늘이면 HH:mm, 다른 날이면 M월 d일 HH:mm. 모르거나 무효면 null(카드·배너·로그가 같은 판정을 쓰게 한 곳에 둔다). */
+export function limitWaitClock(resetsAt: string | null | undefined, now: Date = new Date()): string | null {
+  const clock = formatTodayOrMonthDayClock(resetsAt, now)
+  return clock === '-' ? null : clock
+}
+
+/** 한도 대기의 머리말 — 「사용 한도 대기」, 담당 AI 이름을 알면 「사용 한도 대기 — 이름 계정」. 카드 줄·이동 기록이 함께 쓴다. */
+export function limitWaitSubject(names: readonly string[]): string {
+  const who = limitWaitAgentLabel(names)
+  return who === '' ? LIMIT_WAIT_LABEL : `${LIMIT_WAIT_LABEL} — ${who} 계정`
+}
+
+/** 한도 대기 노드의 제목 — 「노드 — 사용 한도 대기」. */
+export function limitWaitTitle(nodeName: string): string {
+  return `${nodeName} — ${LIMIT_WAIT_LABEL}`
+}
+
+/** 한도 대기의 설명 글 — 「담당 AI 이름 계정 사용 한도 도달 · 시각 초기화 뒤 다시 깨움」(이름이 없으면 이름 자리를 뺀다). */
+export function limitWaitReasonText(w: LimitWaitView, now: Date = new Date()): string {
+  const who = limitWaitAgentLabel(w.agentNames)
+  const subject = who === '' ? '담당 AI 계정' : `담당 AI ${who} 계정`
+  return `${subject} 사용 한도 도달 · ${limitWaitResumeText(w.resetsAt, now)}`
+}
+
+/** 한도 대기의 카드 한 줄 — 「사용 한도 대기 — 이름 계정 · 시각 초기화 뒤 다시 깨움」(이름이 없으면 이름 자리를 뺀다). */
+export function limitWaitCardText(w: LimitWaitView, now: Date = new Date()): string {
+  const subject = limitWaitSubject(w.agentNames)
+  const resume = limitWaitResumeText(w.resetsAt, now)
+  // 이름이 없으면 머리말 뒤를 대시로, 있으면 가운뎃점으로 잇는다(기존 문구 그대로).
+  return w.agentNames.length === 0 ? `${subject} — ${resume}` : `${subject} · ${resume}`
 }
 
 /** 넘겨받은 의견 — 서버 IssueWorkflowView.HandoffView 와 같은 모양(WP-2266). */
@@ -152,6 +212,11 @@ export type RecoverAction = 'RETRY' | 'ON_ERROR' | 'MOVE_TO' | 'CANCEL'
 
 /** 진행 중으로 치는 실행 상태(서버 status=ACTIVE 와 같은 집합) — 탭 숫자 합·진행 판정이 함께 쓴다(WP-2157). */
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ['RUNNING', 'WAITING', 'SUSPENDED']
+
+/** 한도 대기를 보이는 실행 상태 — 실행 중·사람 차례. 멈춤(SUSPENDED)은 조치 필요 배너 몫이다. */
+export function isLimitWaitStatus(status: RunStatus | null | undefined): boolean {
+  return status === 'RUNNING' || status === 'WAITING'
+}
 
 /** 목록 필터·표시에서 쓰는 실행 상태 순서 — 조치가 필요한 것부터(WP-2157). */
 export const RUN_STATUS_ORDER: readonly RunStatus[] = ['SUSPENDED', 'WAITING', 'RUNNING', 'COMPLETED', 'CANCELED']

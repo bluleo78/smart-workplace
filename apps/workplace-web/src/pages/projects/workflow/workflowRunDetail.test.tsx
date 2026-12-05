@@ -296,6 +296,58 @@ describe('실행 상세', () => {
     expect(items[0]).toBe(line)
   })
 
+  // WP-2402: 사용 한도 대기 — 지금 방문에 묶인 한도 이벤트가 있으면 주황 배너, 풀리면 사라지고 이동 기록에 줄이 남는다.
+  const limitWaitEvent = (nodeRunId: number) => ({
+    id: 11, type: 'NODE_LIMIT_WAIT', actor: null, at: '2026-11-20T01:10:00Z',
+    payload: { node: 'b', nodeRunId, agents: [{ id: 9, name: '김에이', accountLabel: null, resetsAt: '2026-12-05T06:30:00Z' }], resetsAt: '2026-12-05T06:30:00Z' },
+  })
+  const limitClearedEvent = () => ({
+    id: 12, type: 'NODE_LIMIT_CLEARED', actor: null, at: '2026-11-20T01:20:00Z',
+    payload: { node: 'b', nodeRunId: 2, agents: [{ id: 9, name: '김에이', accountLabel: null, resetsAt: null }], via: 'reset' },
+  })
+
+  it('limitWait_showsBannerAndMoveLine', async () => {
+    // Date 만 고정 — 초기화 시각 표기가 「오늘」에 따라 달라서(afterEach 가 실시간으로 되돌린다)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-05T03:00:00Z'))
+    const d = detail('RUNNING')
+    d.events = [limitWaitEvent(2)] as never
+    setup(d)
+    const banner = await screen.findByTestId('run-limit-wait-banner')
+    expect(banner).toHaveTextContent('검토 — 사용 한도 대기')
+    expect(banner).toHaveTextContent('담당 AI 김에이 계정 사용 한도 도달 · 15:30 초기화 뒤 다시 깨움')
+    expect(banner.querySelector('button')).toBeNull()
+    expect(screen.getByTestId('run-move-limit-wait')).toBeInTheDocument()
+  })
+
+  // 사람 차례(WAITING)에도 이슈 배너·카드처럼 한도 배너가 보인다 — 다른 사람 차례 배너보다 앞선다.
+  it('limitWait_waitingRun_showsBanner', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-05T03:00:00Z'))
+    const d = detail('WAITING')
+    d.events = [limitWaitEvent(2)] as never
+    setup(d)
+    const banner = await screen.findByTestId('run-limit-wait-banner')
+    expect(banner).toHaveTextContent('담당 AI 김에이 계정 사용 한도 도달 · 15:30 초기화 뒤 다시 깨움')
+    expect(screen.queryByTestId('run-waiting-banner')).not.toBeInTheDocument()
+  })
+
+  it('limitCleared_hidesBanner_keepsMoveLine', async () => {
+    const d = detail('RUNNING')
+    d.events = [limitWaitEvent(2), limitClearedEvent()] as never
+    setup(d)
+    expect(await screen.findByTestId('run-move-limit-cleared')).toHaveTextContent('사용 한도 풀림 — 다시 깨움')
+    expect(screen.queryByTestId('run-limit-wait-banner')).not.toBeInTheDocument()
+  })
+
+  it('limitWait_otherVisit_noBanner', async () => {
+    const d = detail('RUNNING')
+    d.events = [limitWaitEvent(1)] as never
+    setup(d)
+    expect(await screen.findByText(/실행 #7 · v2/)).toBeVisible()
+    expect(screen.queryByTestId('run-limit-wait-banner')).not.toBeInTheDocument()
+  })
+
   it('suspendedBanner_showsReason', async () => {
     setup(detail('SUSPENDED', { status: 'BLOCKED', error: '빌드가 깨졌습니다' }))
     expect(await screen.findByText('빌드가 깨졌습니다')).toBeVisible()

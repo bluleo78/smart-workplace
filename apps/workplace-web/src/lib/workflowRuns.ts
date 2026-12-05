@@ -2,7 +2,16 @@
 // 이슈 하나에 걸린 실행의 시작·이동·조치는 lib/workflow.ts, 정의 편집·게시는 lib/workflows.ts. 응답 모양은 서버 WorkflowRunPage·WorkflowRunDetail·MyWorkflowTurn 과 같다.
 import { MENTION_TOKEN } from '@/components/mentions/chatMarkdown'
 
-import { ACTIVE_RUN_STATUSES, isQuestionPathNode, type RunStatus, UNRESPONSIVE_LABEL, type WorkflowUser } from './workflow'
+import {
+  ACTIVE_RUN_STATUSES,
+  isQuestionPathNode,
+  limitWaitClock,
+  limitWaitSubject,
+  type LimitWaitView,
+  type RunStatus,
+  UNRESPONSIVE_LABEL,
+  type WorkflowUser,
+} from './workflow'
 import { outcomeDisplayName } from './workflowNames'
 import type { WorkflowModel } from './workflows'
 
@@ -105,15 +114,47 @@ export function unresponsiveMessage(e: WorkflowRunEvent): string | null {
  * events 는 일어난 순서(오래된 것 먼저)다. 아니면 undefined.
  */
 export function latestUnresponsiveForVisit(events: readonly WorkflowRunEvent[], visitId: number | string): WorkflowRunEvent | undefined {
-  const newest = [...events]
-    .reverse()
-    .find((e) => (e.type === 'NODE_UNRESPONSIVE' || e.type === 'NODE_BLOCKED' || e.type === 'NODE_FAILED') && e.payload?.['nodeRunId'] === visitId)
+  const newest = newestVisitEvent(events, ['NODE_UNRESPONSIVE', 'NODE_BLOCKED', 'NODE_FAILED'], visitId)
   return newest?.type === 'NODE_UNRESPONSIVE' ? newest : undefined
 }
 
-/** 이동 기록에 섞는 이벤트 줄 — unresponsive(담당 AI 반응 없음) · resumed(자동 재개, WP-2347). */
+/** 이벤트 payload.agents 에서 이름(글)만 뽑는다 — 배열이 아니거나 이름이 글이 아닌 항목은 뺀다. */
+function limitAgentNames(payload: Record<string, unknown> | null): string[] {
+  const agents = payload?.['agents']
+  if (!Array.isArray(agents)) return []
+  return agents
+    .map((a) => (a != null && typeof a === 'object' ? (a as Record<string, unknown>)['name'] : undefined))
+    .filter((n): n is string => typeof n === 'string')
+}
+
+/** 방문(nodeRunId)에 묶인 events 중 types 에 드는 가장 최근 것 — 뒤에서부터 훑어 배열을 복사하지 않는다. 없으면 undefined. */
+function newestVisitEvent(
+  events: readonly WorkflowRunEvent[],
+  types: readonly string[],
+  visitId: number | string,
+): WorkflowRunEvent | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]
+    if (types.includes(e.type) && e.payload?.['nodeRunId'] === visitId) return e
+  }
+  return undefined
+}
+
+/**
+ * 지금 방문(nodeRunId)에 묶인 한도 이벤트(NODE_LIMIT_WAIT·NODE_LIMIT_CLEARED) 중 가장 최근 것이 대기면 그 정보를 돌려준다(WP-2402).
+ * latestUnresponsiveForVisit 와 같은 규칙 — 풀림 뒤 다시 걸린 대기가 새 값이다. events 는 일어난 순서(오래된 것 먼저). 아니면 null.
+ * 임시 판정 — 실행 상세 API 에 currentNode.limitWait 가 없어 이벤트로 판정한다. 서버가 실어 주면 이 판정을 지운다(WP-2402).
+ */
+export function latestLimitWaitForVisit(events: readonly WorkflowRunEvent[], visitId: number | string): LimitWaitView | null {
+  const newest = newestVisitEvent(events, ['NODE_LIMIT_WAIT', 'NODE_LIMIT_CLEARED'], visitId)
+  if (newest?.type !== 'NODE_LIMIT_WAIT') return null
+  const resetsAt = newest.payload?.['resetsAt']
+  return { agentNames: limitAgentNames(newest.payload), resetsAt: typeof resetsAt === 'string' ? resetsAt : null }
+}
+
+/** 이동 기록에 섞는 이벤트 줄 — unresponsive(담당 AI 반응 없음) · resumed(자동 재개, WP-2347) · limitWait·limitCleared(사용 한도 대기·풀림, WP-2402). */
 export interface RunLogEvent {
-  kind: 'unresponsive' | 'resumed'
+  kind: 'unresponsive' | 'resumed' | 'limitWait' | 'limitCleared'
   id: string
   at: string
   text: string
@@ -121,9 +162,11 @@ export interface RunLogEvent {
 
 /**
  * 실행 이벤트를 이동 기록 줄로 바꾼다 — NODE_UNRESPONSIVE 는 「담당 AI 반응 없음 — 설명」(설명 없으면 뺌),
- * NODE_RESUMED(WP-2347, 반응 없음으로 멈춘 실행을 담당 AI 보고·이동이 푼 것)는 「자동 재개 — 사유」. 그 밖의 종류는 뺀다.
+ * NODE_RESUMED(WP-2347, 반응 없음으로 멈춘 실행을 담당 AI 보고·이동이 푼 것)는 「자동 재개 — 사유」,
+ * NODE_LIMIT_WAIT·NODE_LIMIT_CLEARED(WP-2402)는 「사용 한도 대기 — …」·「사용 한도 풀림 — …」. 그 밖의 종류는 뺀다.
+ * 초기화 시각은 오늘이면 HH:mm, 다른 날이면 M월 d일 HH:mm 로 적는다. now 는 「오늘」을 고정하려는 테스트용.
  */
-export function runLogEvents(events: readonly WorkflowRunEvent[]): RunLogEvent[] {
+export function runLogEvents(events: readonly WorkflowRunEvent[], now: Date = new Date()): RunLogEvent[] {
   const lines: RunLogEvent[] = []
   for (const e of events) {
     if (e.type === 'NODE_UNRESPONSIVE') {
@@ -135,6 +178,16 @@ export function runLogEvents(events: readonly WorkflowRunEvent[]): RunLogEvent[]
       const fallback = e.payload?.['via'] === 'MOVE' ? '담당 AI 이동으로 자동 재개' : '담당 AI 보고로 자동 재개'
       const text = typeof reason === 'string' && reason !== '' ? reason : fallback
       lines.push({ kind: 'resumed', id: `ev-${e.id}`, at: e.at, text: `자동 재개 — ${text}` })
+    } else if (e.type === 'NODE_LIMIT_WAIT') {
+      // 이름·초기화 시각은 알 때만 적는다 — 모르는 값 자리에 빈 글을 남기지 않게.
+      const subject = limitWaitSubject(limitAgentNames(e.payload))
+      const resetsAt = e.payload?.['resetsAt']
+      const clock = limitWaitClock(typeof resetsAt === 'string' ? resetsAt : null, now)
+      const text = clock == null ? subject : `${subject} · ${clock} 초기화 예정`
+      lines.push({ kind: 'limitWait', id: `ev-${e.id}`, at: e.at, text })
+    } else if (e.type === 'NODE_LIMIT_CLEARED') {
+      const text = e.payload?.['via'] === 'alive' ? '사용 한도 풀림 — 담당이 일을 시작함' : '사용 한도 풀림 — 다시 깨움'
+      lines.push({ kind: 'limitCleared', id: `ev-${e.id}`, at: e.at, text })
     }
   }
   return lines
