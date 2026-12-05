@@ -162,8 +162,14 @@ class WorkflowRunWriter {
   /**
    * 관리자가 진행 중 노드의 담당을 바꿨다(WP-2242) — 같은 방문(node_run)의 담당만 갱신한다. payload node·nodeRunId·previous(앞
    * 담당 id 목록)·assignees(새 담당 id 목록)·actor(바꾼 사람)·commentId, actor 칸에도 바꾼 사람.
+   *
+   * <p>선택 칸 reason — {@link #REASON_ISSUE_ASSIGNEE_REMOVED}(WP-2407)는 사람이 바꾼 것이 아니라 이슈 담당에서 뺀 AI 가
+   * 노드 담당에서 자동으로 빠졌다는 표시다. 이때 actor 는 이슈 담당을 바꾼 사람이고 commentId 는 없다(자동 제거는 의견을 남기지 않는다).
    */
   static final String NODE_ASSIGNEES_CHANGED = "NODE_ASSIGNEES_CHANGED";
+
+  /** {@link #NODE_ASSIGNEES_CHANGED} payload reason — 이슈 담당에서 뺀 AI 가 노드 담당에서 자동으로 빠짐(WP-2407). */
+  static final String REASON_ISSUE_ASSIGNEE_REMOVED = "ISSUE_ASSIGNEE_REMOVED";
 
   /** 빈 담당 노드 방문을 역할 구성원 담당으로 채웠다(WP-2186) — payload node·assignees, actor 는 담당을 넣은 사람. */
   static final String NODE_ASSIGNEES_FILLED = "NODE_ASSIGNEES_FILLED";
@@ -566,24 +572,54 @@ class WorkflowRunWriter {
    */
   Set<Long> reassignedAssignees(long runId, long nodeRunId) {
     Set<Long> ids = new HashSet<>();
+    for (AssigneeDelta d : visitAssigneeDeltas(runId, nodeRunId, null)) {
+      d.after().stream().filter(a -> !d.before().contains(a)).forEach(ids::add);
+    }
+    return ids;
+  }
+
+  /**
+   * 이슈 담당에서 빠지며 그 방문의 노드 담당에서도 자동으로 빠진 사람(WP-2407) — {@link #NODE_ASSIGNEES_CHANGED} 중 reason 이
+   * {@link #REASON_ISSUE_ASSIGNEE_REMOVED} 인 이벤트마다 (바꾸기 전 담당 − 바뀐 뒤 담당)의 합집합. 다시 시도가 「모두 이슈에서 빠져 맡길
+   * 사람이 없음」을 알아보는 데 쓴다 — 제거가 방문 담당을 비우면 방문 담당만 봐서는 처음부터 비어 있던 노드와 가려지지 않는다. 그런 이벤트가 없으면 빈 집합.
+   */
+  Set<Long> removedFromIssue(long runId, long nodeRunId) {
+    Set<Long> ids = new HashSet<>();
+    for (AssigneeDelta d : visitAssigneeDeltas(runId, nodeRunId, REASON_ISSUE_ASSIGNEE_REMOVED)) {
+      d.before().stream().filter(a -> !d.after().contains(a)).forEach(ids::add);
+    }
+    return ids;
+  }
+
+  /** 담당 변경 이벤트 하나의 바꾸기 전 담당(before)과 바뀐 뒤 담당(after) — 칸이 없으면 빈 집합. */
+  private record AssigneeDelta(Set<Long> before, Set<Long> after) {}
+
+  /**
+   * 그 방문({@code nodeRunId})의 {@link #NODE_ASSIGNEES_CHANGED} 이벤트를 오래된 순으로 (앞 담당, 뒤 담당)으로 푼다. {@code
+   * reason} 이 null 이 아니면 payload reason 이 같은 이벤트만. 두 스캐너({@link #reassignedAssignees}·{@link
+   * #removedFromIssue})가 같은 파싱을 쓰게 한곳에 둔다.
+   */
+  private List<AssigneeDelta> visitAssigneeDeltas(long runId, long nodeRunId, String reason) {
+    List<AssigneeDelta> out = new ArrayList<>();
     for (RunEventRow ev : runRepository.findEvents(runId, NODE_ASSIGNEES_CHANGED)) {
       JsonNode payload = objectMapper.readTree(ev.payloadJson());
-      JsonNode visit = payload.get("nodeRunId");
-      JsonNode assignees = payload.get("assignees");
-      if (visit == null || !visit.isNumber() || visit.asLong() != nodeRunId || assignees == null) {
+      Long visit = visitIdOf(objectMapper, ev);
+      if (visit == null || visit != nodeRunId) {
         continue;
       }
-      Set<Long> before = new HashSet<>();
-      JsonNode previous = payload.get("previous");
-      if (previous != null) {
-        previous.forEach(a -> before.add(a.asLong()));
+      if (reason != null && !reason.equals(payload.path("reason").asString(null))) {
+        continue;
       }
-      assignees.forEach(
-          a -> {
-            if (!before.contains(a.asLong())) {
-              ids.add(a.asLong());
-            }
-          });
+      out.add(new AssigneeDelta(idsOf(payload.get("previous")), idsOf(payload.get("assignees"))));
+    }
+    return out;
+  }
+
+  /** id 배열 노드를 집합으로 — 노드가 없으면 빈 집합. */
+  private static Set<Long> idsOf(JsonNode array) {
+    Set<Long> ids = new HashSet<>();
+    if (array != null) {
+      array.forEach(a -> ids.add(a.asLong()));
     }
     return ids;
   }

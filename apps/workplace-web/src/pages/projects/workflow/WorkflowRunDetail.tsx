@@ -38,7 +38,7 @@ import {
 import { useWorkflowVersion } from '@/lib/workflows'
 import { IssueWorkflowBanner } from '@/pages/projects/components/IssueWorkflowBanner'
 
-import { assigneeLine } from './assigneeLabel'
+import { assigneeLabel, assigneeLine } from './assigneeLabel'
 import { ReassignDialog } from './ReassignDialog'
 import { RecoverDialog } from './RecoverDialog'
 import { type CanvasRun, WorkflowCanvas } from './WorkflowCanvas'
@@ -314,8 +314,10 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
 function ReassignLine({ row, projectKey }: { row: ReassignRow; projectKey: string }) {
   const members = useProjectMembers(projectKey)
   const nameOf = (u: { id: number; name: string | null }) => u.name ?? members.data?.find((m) => m.userId === u.id)?.name ?? '사용자'
-  const join = (us: { id: number; name: string | null }[]) => us.map(nameOf).join(', ')
-  return <div className="font-medium">{`담당 변경 ${join(row.previous)} → ${join(row.next)}${row.actorName ? ` (${row.actorName})` : ''}`}</div>
+  const join = (us: { id: number; name: string | null }[]) => assigneeLabel(us.map((u) => ({ name: nameOf(u) })))
+  // 이슈 담당에서 뺀 AI 가 자동으로 노드 담당에서 빠진 경우(WP-2407)는 사람이 직접 바꾼 것과 가리도록 꼬리표를 붙인다. 새 담당이 비면 「담당 없음」.
+  const auto = row.reason === 'ISSUE_ASSIGNEE_REMOVED' ? ' · 이슈 담당에서 뺌' : ''
+  return <div className="font-medium">{`담당 변경 ${join(row.previous)} → ${join(row.next)}${row.actorName ? ` (${row.actorName})` : ''}${auto}`}</div>
 }
 
 /** 상태별 배너 — 사람 차례(주황)·조치 필요(빨강). 그 밖의 상태는 배너가 없다. */

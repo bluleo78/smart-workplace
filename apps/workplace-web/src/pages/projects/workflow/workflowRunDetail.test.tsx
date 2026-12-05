@@ -670,4 +670,19 @@ describe('실행 상세 — 담당 바꾸기', () => {
     })
     expect(await screen.findByText('담당 변경 옛담당 → 박 (김)')).toBeInTheDocument()
   })
+
+  it('issueAssigneeRemovedEvent_showsNoAssigneeAndTag', async () => {
+    renderScreen(<WorkflowRunDetail runId={7} workflowId={42} projectKey="WP" canManage={false} canRecover meId={1} onBack={() => {}} />, {
+      path: '/projects/WP/workflow?view=runs&run=7',
+      handlers: [
+        versionHandler(),
+        http.get(base + '/workflow-runs/7', () => HttpResponse.json(withRole('WAITING', [
+          { id: 5, type: 'NODE_ASSIGNEES_CHANGED', payload: { node: 'b', previous: [9], assignees: [], reason: 'ISSUE_ASSIGNEE_REMOVED' }, actor: kim, at: '2026-11-20T01:30:00Z' },
+        ]))),
+        http.get(base + '/projects/WP/members', () => HttpResponse.json([{ userId: 9, username: 'old', name: '옛담당', kind: 'AGENT', role: 'MEMBER', createdAt: null }])),
+      ],
+    })
+    // 새 담당이 비면 빈칸이 아니라 「담당 없음」, 이슈 담당에서 빠져 자동으로 바뀐 것은 꼬리표로 가른다(WP-2407).
+    expect(await screen.findByText('담당 변경 옛담당 → 담당 없음 (김) · 이슈 담당에서 뺌')).toBeInTheDocument()
+  })
 })
