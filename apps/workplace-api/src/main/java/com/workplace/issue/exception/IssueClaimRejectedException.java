@@ -25,6 +25,9 @@ public class IssueClaimRejectedException extends RuntimeException implements Cod
   /** 「새 작업 받기」가 꺼진 AI 다(WP-1514) — 하던 작업만 마치게 두는 중이라 새 이슈를 가져갈 수 없다. */
   public static final String NEW_WORK_PAUSED = "NEW_WORK_PAUSED";
 
+  /** 워크플로우가 이 이슈를 실행 중이거나(활성 실행) 대기열 라벨이 켜진 워크플로우의 시작 트리거다(WP-2386) — AI 담당이 겹치면 안 된다. */
+  public static final String WORKFLOW_ACTIVE = "WORKFLOW_ACTIVE";
+
   private final String code;
 
   public IssueClaimRejectedException(String code, String message) {

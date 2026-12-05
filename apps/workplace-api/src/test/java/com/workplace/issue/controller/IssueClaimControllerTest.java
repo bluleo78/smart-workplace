@@ -4,19 +4,28 @@ import static com.workplace.jooq.Tables.AGENT_RUNTIME_SETTING;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_HISTORY;
 import static com.workplace.jooq.Tables.ROLE;
+import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
+import static com.workplace.jooq.Tables.WORKFLOW;
+import static com.workplace.jooq.Tables.WORKFLOW_RUN;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.issue.AgentWorkTestSupport;
 import com.workplace.issue.repository.IssueLabelRepository;
+import com.workplace.issue.workflow.dto.CreateWorkflowRequest;
+import com.workplace.issue.workflow.dto.UpdateWorkflowRequest;
+import com.workplace.issue.workflow.service.WorkflowDefinitionService;
 import com.workplace.label.repository.LabelRepository;
 import com.workplace.support.TestFixtures;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import org.jooq.JSONB;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,6 +48,7 @@ class IssueClaimControllerTest extends AgentWorkTestSupport {
 
   @Autowired private LabelRepository labelRepository;
   @Autowired private IssueLabelRepository issueLabelRepository;
+  @Autowired private WorkflowDefinitionService definitionService;
 
   private long queueLabelId;
   private long otherLabelId;
@@ -135,6 +145,117 @@ class IssueClaimControllerTest extends AgentWorkTestSupport {
       assertThat(assignees()).containsExactlyInAnyOrder(humanId, otherId);
       assertThat(labelIds()).containsExactlyInAnyOrder(queueLabelId, otherLabelId);
     }
+  }
+
+  /** 이 시험이 만든 워크플로우 정의·실행 행을 프로젝트 정리 전에 지운다. */
+  @AfterEach
+  void cleanupWorkflows() {
+    inTenantRun(
+        () -> {
+          dsl.deleteFrom(WORKFLOW_RUN).where(WORKFLOW_RUN.ISSUE_ID.eq(issueId)).execute();
+          dsl.deleteFrom(WORKFLOW).where(WORKFLOW.PROJECT_ID.eq(projectId)).execute();
+        });
+  }
+
+  /** 워크플로우가 이 이슈를 실행 중이면 AI 가 가져가지 못한다(WP-2386) — 워크플로우가 맡은 이슈에 AI 담당이 겹치면 안 된다. */
+  @Test
+  void claim_activeWorkflowRun_409() {
+    long wf = enableWorkflow("labelAdded", "다른 라벨");
+    seedRun(wf, "RUNNING");
+
+    assertRejected(claim(claimerToken, QUEUE), "WORKFLOW_ACTIVE");
+
+    assertUnchanged();
+  }
+
+  /** 대기열 라벨이 켜진 워크플로우의 트리거 라벨이면 실행이 아직 없어도 거절 — 곧 워크플로우가 시작한다. */
+  @Test
+  void claim_queueLabelIsWorkflowTrigger_409() {
+    enableWorkflow("labelAdded", QUEUE);
+
+    assertRejected(claim(claimerToken, QUEUE), "WORKFLOW_ACTIVE");
+
+    assertUnchanged();
+  }
+
+  /** 트리거 라벨이 대기열 라벨과 다르면 가져가기는 그대로 된다. */
+  @Test
+  void claim_nonTriggerLabel_ok() {
+    enableWorkflow("labelAdded", "다른 라벨");
+
+    assertOk(claim(claimerToken, QUEUE));
+  }
+
+  /** 대기열 라벨이 트리거 라벨이어도 그 워크플로우가 꺼져 있으면 가져가기는 그대로 된다. */
+  @Test
+  void claim_disabledWorkflow_ok() {
+    long wf = enableWorkflow("labelAdded", QUEUE);
+    inTenantRun(
+        () -> definitionService.update(wf, new UpdateWorkflowRequest(false, null), humanId));
+
+    assertOk(claim(claimerToken, QUEUE));
+  }
+
+  /** 트리거 한 줄짜리 정의를 만들어 게시하고 켠다(사람 하나가 worker). 반환은 정의 id. */
+  private long enableWorkflow(String on, String label) {
+    String username =
+        inTenant(
+            () ->
+                dsl.select(USER.USERNAME)
+                    .from(USER)
+                    .where(USER.ID.eq(humanId))
+                    .fetchSingle()
+                    .value1());
+    String yaml =
+        """
+        schema: genia/workflow@1
+        name: 클레임 시험
+        roles:
+          worker: { members: ["%s"] }
+        triggers:
+          - { on: %s, label: "%s" }
+        nodes:
+          start: { type: start }
+          work: { type: human_task, role: worker, outcomes: { done: { to: end } } }
+          end: { type: end }
+        start:
+          - { when: { issueType: TASK }, to: work }
+        """
+            .formatted(username, on, label);
+    return inTenant(
+        () -> {
+          long id =
+              definitionService
+                  .create(
+                      projectId,
+                      new CreateWorkflowRequest("클레임 " + System.nanoTime(), yaml),
+                      humanId)
+                  .id();
+          definitionService.publish(id, null, false, humanId);
+          definitionService.update(id, new UpdateWorkflowRequest(true, null), humanId);
+          return id;
+        });
+  }
+
+  /** 정의의 활성 버전으로 이 이슈의 실행 행을 직접 넣는다. */
+  private void seedRun(long workflowId, String status) {
+    inTenantRun(
+        () -> {
+          long versionId =
+              dsl.select(WORKFLOW.ACTIVE_VERSION_ID)
+                  .from(WORKFLOW)
+                  .where(WORKFLOW.ID.eq(workflowId))
+                  .fetchSingle()
+                  .value1();
+          dsl.insertInto(WORKFLOW_RUN)
+              .set(WORKFLOW_RUN.ISSUE_ID, issueId)
+              .set(WORKFLOW_RUN.WORKFLOW_VERSION_ID, versionId)
+              .set(WORKFLOW_RUN.STATUS, status)
+              .set(WORKFLOW_RUN.CURRENT_NODE, "work")
+              .set(WORKFLOW_RUN.CONTEXT, JSONB.valueOf("{}"))
+              .set(WORKFLOW_RUN.STARTED_AT, OffsetDateTime.now())
+              .execute();
+        });
   }
 
   @Test
