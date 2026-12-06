@@ -174,8 +174,10 @@ test.describe('드라이브 끌어 옮기기', () => {
 
   // 놓을 수 없는 대상의 판정(현재 폴더·끄는 폴더 자신·선택 묶음 안 폴더)은 src/lib/driveDnd.test.ts driveDropState 가 지킨다 — 여기서는 대상이 아닌 곳(파일 행)에
   // 놓으면 요청이 없고, 이어서 허용 대상에 놓으면 그 요청 하나만 가는 실제 배선을 본다(앞 놓기가 요청을 보냈다면 첫 요청이 이것이 아니다).
-  test('놓을 수 없는 곳(파일 행·현재 폴더·폴더 자신)에 놓으면 요청하지 않고, 이어 허용 대상에 놓으면 그 요청만 간다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  // 다른 행(DESIGN)을 선택해 둔 채 선택 밖 행을 끌어, handleDragEnd 가 선택 묶음이 아니라 끈 항목만 넘기는지도 함께 본다(WP-2433 리뷰 후속).
+  test('놓을 수 없는 곳(파일 행·현재 폴더·폴더 자신)에 놓으면 요청하지 않고, 이어 선택 밖 행을 허용 대상에 놓으면 그 항목만 옮긴다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     const { moves } = await setup(page)
+    await page.getByTestId(`select-file-${DESIGN}`).check()
     await dragTo(page, `drive-row-file-${SPEC}`, `drive-row-file-${DESIGN}`)
     // 현재 폴더(경로의 마지막 단계)·끄는 폴더 자신에 놓아도 요청이 없다 — handleDragEnd 가 driveDropState 를 실제로 쓰는 배선.
     await dragTo(page, `drive-row-file-${SPEC}`, `drive-crumb-${PLAN}`)
@@ -183,6 +185,7 @@ test.describe('드라이브 끌어 옮기기', () => {
     await dragTo(page, `drive-row-folder-${MEETING}`, `drive-row-folder-${REFS}`)
     await moves.waitFor(1)
     expect(moves.count()).toBe(1)
+    // 선택한 DESIGN 은 함께 가지 않는다 — 선택 밖 행(회의록)만 옮긴다.
     expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [], folderIds: [MEETING], targetFolderId: REFS })
   })
 

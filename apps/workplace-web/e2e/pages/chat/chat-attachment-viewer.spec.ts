@@ -6,12 +6,15 @@
 // 삭제된 드라이브 링크 표시·요약 403 시 ✨ 숨김·낡은 열림 표식 정리(WP-984, 이슈 채팅 요약 403 은 같은 공용 뷰어 규칙이라 그 테스트로 갈음).
 // 메인 AI 사이드 패널 5건은 E2E 에 둔다 — side 모드(뷰어가 modal 이 아니라 패널과 공존)는 앱 셸이 정하고, 패널만 띄운 화면 테스트에선 뷰어가 modal 이라
 // 패널 클릭이 pointer-events:none 에 막혀 같은 상황을 만들 수 없다(시도해 확인).
+import { readFile } from 'node:fs/promises'
+
 import type { Page } from '@playwright/test'
 
 import { expect, test } from '../../fixtures/auth.fixture'
 import {
   LINK_TEXT,
   MEMO_TEXT,
+  SHOT_PNG,
   stubHomeChatAttachments,
   stubIssueChatAttachments,
   stubTeamChatAttachments,
@@ -89,8 +92,10 @@ test.describe('팀 채팅 첨부 뷰어', () => {
 })
 
 test.describe('이슈 채팅 첨부 뷰어', () => {
-  // 묶음 넘김·⬇ 규칙은 팀 채팅 테스트의 walkBundle 이 같은 공용 뷰어로 이미 본다 — 여기는 이슈 채팅 배선(열기·Esc·뒤로가기·?chat=1 유지·포커스 복원)만 본다.
-  test('카드를 누르면 뷰어 — Esc·뒤로가기는 뷰어만 닫고 ?chat=1 은 남는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  // 묶음 넘김 규칙은 팀 채팅 테스트의 walkBundle 이 같은 공용 뷰어로 이미 본다 — 여기는 이슈 채팅 배선(열기·⬇·Esc·뒤로가기·?chat=1 유지·포커스 복원)만 본다.
+  // ⬇ 는 이슈 채팅 업로드 고유의 콘텐츠 경로(/chat/threads/…/attachments/…/content)로 받은 바로 그 바이트를 그 이름으로 저장하는지 본다
+  // (다운로드 경로가 콘텐츠 경로와 같아 미리보기 blob 을 다시 쓰므로 바이트 비교가 다른 항목·빈 blob 저장을 잡는다, WP-2433 리뷰 후속).
+  test('카드를 누르면 뷰어 — ⬇ 로 받고, Esc·뒤로가기는 뷰어만 닫고 ?chat=1 은 남는다', { tag: ['@input', '@platform'] }, async ({ authenticatedPage: page }) => {
     const contents = await stubIssueChatAttachments(page)
     await page.goto(`/projects/${KEY}/issues/1`)
     await page.getByTestId('issue-chat-open').click()
@@ -101,6 +106,12 @@ test.describe('이슈 채팅 첨부 뷰어', () => {
     await page.getByTestId('attachment-image-open-801').click()
     await expect(viewerOf(page)).toHaveAccessibleName('shot.png 미리보기')
     await expect(page.getByTestId('preview-meta')).toContainText('1 / 4')
+    await expect(page.getByTestId('preview-body').locator('img')).toBeVisible()
+    const download = page.waitForEvent('download')
+    await page.getByTestId('preview-download').click()
+    const saved = await download
+    expect(saved.suggestedFilename()).toBe('shot.png')
+    expect(await readFile((await saved.path())!)).toEqual(SHOT_PNG)
     await page.keyboard.press('Escape')
     await expect(viewerOf(page)).toHaveCount(0)
     await expect(page).toHaveURL(/[?&]chat=1$/)

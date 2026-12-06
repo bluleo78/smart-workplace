@@ -13,7 +13,8 @@ import { measureBox } from '../../fixtures/wait'
 
 // 2560px 변형은 container max-width(1536) 를 넘는 넓은 화면의 폭 상한이 걸리는 화면만 둔다 — 프로젝트 목록(full 폭)·사이클(reading 폭 ≤ 768).
 // 나머지 화면의 「헤더 제목 = 본문 첫 요소 x」 는 같은 pageGutterClass 축이라 폭이 달라도 같은 판정이다(WP-2433).
-// 헤더 하단선 56(expectHeaderBottomAt56)도 Page 틀 하나의 속성이라 프로젝트 목록(full)·캘린더·홈(캔버스 헤더)에서만 본다.
+// 헤더 하단선 56(expectHeaderBottomAt56)은 머리 종류마다 한 화면씩 본다 — Page 머리(프로젝트 목록·캘린더)·캔버스 머리(홈)·
+// 자체 레이아웃 머리(프로젝트 상세)·탭 레이아웃 머리줄(타임라인). 머리 구현이 갈리는 곳이라 한쪽만 바뀌어도 잡히게(WP-2433 리뷰 후속).
 for (const width of DESKTOP_WIDTHS) {
   test.describe(`Page 정렬 — 폭 상한 화면 @${width}px`, { tag: '@layout' }, () => {
     test.use({ viewport: { width, height: 1000 } })
@@ -66,6 +67,7 @@ test.describe('Page 정렬 — 화면별 @1440px', { tag: '@layout' }, () => {
     await mockApi(page, 'GET', '/api/v1/projects/WP', createProject())
     await page.goto('/projects/WP')
     const header = page.getByTestId('page-header')
+    await expectHeaderBottomAt56(header)
     // 본문(보드/목록)은 화면이 소유(padded=false)하지만 행 여백은 같은 pageGutterClass 축.
     await expectStartAligned(header.getByRole('heading', { level: 1 }), page.getByTestId('view-chip-bar').locator('> *').first())
   })
@@ -76,6 +78,7 @@ test.describe('Page 정렬 — 화면별 @1440px', { tag: '@layout' }, () => {
     await mockApi(page, 'GET', '/api/v1/projects/WP/issues', createIssueSearchResponse([createIssue({ number: 1, projectKey: 'WP', title: '일정 없음' })]))
     await page.goto('/projects/WP/timeline?period=all')
     const header = page.getByTestId('page-header')
+    await expectHeaderBottomAt56(header)
     // 헤더 제목(프로젝트 이름 — 탭 레이아웃 머리줄, WP-1477)과 일정 미정 summary 시작 x 가 같은 16px 축.
     await expectStartAligned(
       header.getByRole('heading', { level: 1 }),

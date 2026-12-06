@@ -2,12 +2,13 @@
 // 조회는 /me/ai-tasks(목록)·/me/ai-tasks/counts(칩 건수) 서버 조건으로 하고, 화면은 서버 순서를 그대로 그린다.
 // 무소식 툴팁·범위/빠른 필터 칩 → URL·요청·칩 건수·완료 칩 배지 톤·빈/조건 빈 상태·필터 지우기·「AI 배정하기」 이동·
 // 첫 페이지 실패·다음 페이지 이어 붙이기·에픽/프로젝트 묶음 구조·다음 회차 대기는 src/pages/me/aiTasksPage.test.tsx(vitest 화면 테스트)가 지킨다.
-// 여기에는 대표 행 구조(@wiring), 다시 시도 초점(@input), 헤더 정렬·표 넘침·좁은 폭 접기·들여쓰기·글자 크기(@layout)만 둔다.
+// 여기에는 대표 행 구조·AI별 보기(@wiring), 다시 시도 초점(@input), 헤더 정렬·표 넘침·좁은 폭 접기·들여쓰기·글자 크기(@layout)만 둔다.
 import type { Page } from '@playwright/test'
 
 import { expect, test } from '../../fixtures/auth.fixture'
 import { mockApi } from '../../fixtures/api-mock'
 import { agentWorker as agent, createAgentWork, createAiTaskCounts, minutesAgo } from '../../factories/agentWork.factory'
+import { createAiAgentsResponse, createAiAgentStatus, createAiAgentWork } from '../../factories/aiAgent.factory'
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory'
 import { GROUPED_ROWS } from '../../fixtures/ai-tasks-groups'
 import { expectHeaderBottomAt56, expectStartAligned } from '../../fixtures/layout'
@@ -355,4 +356,27 @@ test('헤더 셀은 text-xs·font-normal', { tag: '@layout' }, async ({ authenti
   for (const s of styles) expect(s).toEqual({ weight: '400', size: '12px' })
 })
 
-// AI별 보기 전환(WP-1201 — 보기 전환 → /me/ai-agents scope=MINE·?view=agents·AI 한 줄)은 aiTasksPage.test.tsx 「AI 위임 작업 AI별 보기」가 지킨다.
+// AI별 보기(WP-1201) — 그 보기의 @wiring 1건: 보기 전환 → /me/ai-agents(scope=MINE) → AI 한 줄.
+// 같은 주소(/me/ai-tasks?view=agents)지만 목록 API·표가 아니라 AI 현황 API·AI 카드라 라우트 → API → 화면 배선이 따로 있어 별도 화면으로 센다.
+// 행 내용·상태 배지·작업 칩·정렬·필터는 aiTasksPage.test.tsx 「AI 위임 작업 AI별 보기」(vitest)가 지킨다.
+test('AI별 보기로 바꾸면 AI 현황 API 결과가 AI 한 줄씩 보인다', { tag: '@wiring' }, async ({ authenticatedPage: page }) => {
+  await setup(page)
+  const agents = await mockApi(
+    page,
+    'GET',
+    '/api/v1/me/ai-agents',
+    createAiAgentsResponse([
+      createAiAgentStatus(11, 'AI 개발자1', {
+        works: [createAiAgentWork({ number: 1090, title: 'AI별로 보고 싶다', state: 'INPUT_REQUIRED' })],
+      }),
+    ]),
+    { capture: true },
+  )
+  await page.goto('/me/ai-tasks')
+  await page.getByTestId('ai-view-agents').click()
+
+  await expect(page.getByTestId('ai-agent-11')).toContainText('AI 개발자1')
+  await expect(page.getByTestId('ai-agent-11-work-WP-1090')).toBeVisible()
+  await expect(page).toHaveURL(/[?&]view=agents/)
+  expect(agents.lastRequest()?.searchParams.get('scope')).toBe('MINE')
+})
