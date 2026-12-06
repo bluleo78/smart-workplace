@@ -178,14 +178,17 @@ class WorkflowMigrationCheckTest {
   @DisplayName("남은 노드 조건이 쓰는 값이 지나온 노드의 context 에 없으면 CONTEXT_OUTPUT_MISSING")
   void contextOutputMissing() {
     List<String> passed = List.of("start", "work");
+    // q 가 review 로 바로 가는 길을 둬, work 를 다시 거치지 않고 조건에 닿게 한다.
+    String direct =
+        V1.replace("outcomes: { done: { to: work } }", "outcomes: { done: { to: review } }");
 
-    List<MigrationReason> rs = check(V1, "q", passed, Map.of("work", Map.of("other", 1)));
+    List<MigrationReason> rs = check(direct, "q", passed, Map.of("work", Map.of("other", 1)));
     assertThat(codes(rs)).containsExactly(WorkflowMigrationCheck.CONTEXT_OUTPUT_MISSING);
     assertThat(rs.get(0).label()).isEqualTo("work.prUrl");
     assertThat(rs.get(0).message()).isEqualTo("분기 조건이 쓰는 값 「work.prUrl」이 없음");
 
     // context 에 있으면 통과
-    assertThat(check(V1, "q", passed, CTX_WITH_PR)).isEmpty();
+    assertThat(check(direct, "q", passed, CTX_WITH_PR)).isEmpty();
     // work 를 아직 안 지났으면 통과(나중에 만들어질 값)
     assertThat(check(V1, "work", List.of("start"), Map.of())).isEmpty();
   }
@@ -201,7 +204,10 @@ class WorkflowMigrationCheckTest {
   @Test
   @DisplayName("선택 출력(required=false)은 비어 있어도 막지 않고, 선언이 없는 출력은 막는다")
   void optionalOutputMayBeEmpty() {
-    String optional = V1.replace("required: true", "required: false");
+    // q 가 review 로 바로 가는 길을 둬, work 를 다시 거치지 않고 조건에 닿게 한다.
+    String base =
+        V1.replace("outcomes: { done: { to: work } }", "outcomes: { done: { to: review } }");
+    String optional = base.replace("required: true", "required: false");
     List<String> passed = List.of("start", "work");
     Map<String, Map<String, Object>> empty = Map.of("work", Map.of());
     // 선택 출력: 값이 없거나 null 이어도 통과
@@ -212,14 +218,97 @@ class WorkflowMigrationCheckTest {
     assertThat(WorkflowMigrationCheck.check(opt, opt, 2, "q", passed, Map.of("work", nulled)))
         .isEmpty();
     // 필수 출력: 없으면 알린다
-    assertThat(codes(check(V1, "q", passed, empty)))
+    assertThat(codes(check(base, "q", passed, empty)))
         .containsExactly(WorkflowMigrationCheck.CONTEXT_OUTPUT_MISSING);
     // 선언이 없는 출력(조건만 읽는 값)은 보수적으로 알린다
     String undeclared =
-        V1.replace("          outputs: { prUrl: { type: string, required: true } }\n", "");
+        base.replace("          outputs: { prUrl: { type: string, required: true } }\n", "");
     List<MigrationReason> rs =
         WorkflowMigrationCheck.check(model(undeclared), model(undeclared), 2, "q", passed, empty);
     assertThat(codes(rs)).containsExactly(WorkflowMigrationCheck.CONTEXT_OUTPUT_MISSING);
+  }
+
+  @Test
+  @DisplayName("고리로 다시 닿는 지나온 decision 의 새 조건이 없는 출력을 읽으면 CONTEXT_OUTPUT_MISSING")
+  void loopReachablePassedDecisionConditionChecked() {
+    // review(이미 지남)가 default 로 q 로 돌아오고 q 가 work 를 거쳐 다시 review 로 닿는다 — 새 조건은 work.score 를 읽는다.
+    // q 는 review 로 바로도 갈 수 있어 work 를 거치지 않고 닿는다.
+    String v2 =
+        V1.replace("default: end", "default: q")
+            .replace("outcomes: { done: { to: work } }", "outcomes: { done: { to: review } }")
+            .replace("work.prUrl", "work.score");
+
+    List<MigrationReason> rs =
+        check(v2, "q", List.of("start", "work", "review"), Map.of("work", Map.of("prUrl", "x")));
+
+    assertThat(codes(rs)).containsExactly(WorkflowMigrationCheck.CONTEXT_OUTPUT_MISSING);
+    assertThat(rs.get(0).label()).isEqualTo("work.score");
+  }
+
+  @Test
+  @DisplayName("조건 노드에 가기 전에 생산 노드가 다시 실행되면 CONTEXT_OUTPUT_MISSING 으로 막지 않는다")
+  void producerRerunsBeforeCondition_notFlagged() {
+    // q → work → review 뿐이라 review 조건이 work.score 를 읽기 전에 work 가 반드시 다시 돈다.
+    String v2 = V1.replace("work.prUrl", "work.score");
+
+    List<MigrationReason> rs =
+        check(v2, "q", List.of("start", "work"), Map.of("work", Map.of("prUrl", "x")));
+
+    assertThat(codes(rs)).doesNotContain(WorkflowMigrationCheck.CONTEXT_OUTPUT_MISSING);
+  }
+
+  @Test
+  @DisplayName("조건 비교가 empty 이면 값이 없어도 막지 않는다")
+  void emptyComparisonNotFlagged() {
+    String direct =
+        V1.replace("outcomes: { done: { to: work } }", "outcomes: { done: { to: review } }");
+    String v2 =
+        direct.replace(
+            "{ when: { context: work.prUrl, equals: x }, to: end }",
+            "{ when: { context: work.score, empty: true }, to: end }");
+
+    List<MigrationReason> rs =
+        check(v2, "q", List.of("start", "work"), Map.of("work", Map.of("prUrl", "x")));
+
+    assertThat(codes(rs)).doesNotContain(WorkflowMigrationCheck.CONTEXT_OUTPUT_MISSING);
+  }
+
+  @Test
+  @DisplayName("지금 노드에서 닿지 않는 지나온 노드의 조건은 보지 않는다")
+  void unreachablePassedConditionIgnored() {
+    // q 가 end 로 끝나고 returnTo 도 없어 review 에 닿지 않는다.
+    String v2 =
+        V1.replace("    returnTo: work\n", "")
+            .replace("outcomes: { done: { to: work } }", "outcomes: { done: { to: end } }")
+            .replace("work.prUrl", "work.score");
+
+    List<MigrationReason> rs =
+        check(v2, "q", List.of("start", "work", "review"), Map.of("work", Map.of("prUrl", "x")));
+
+    assertThat(codes(rs)).doesNotContain(WorkflowMigrationCheck.CONTEXT_OUTPUT_MISSING);
+  }
+
+  @Test
+  @DisplayName("공백뿐인 출력 값은 없는 값으로 본다")
+  void blankOutputIsMissing() {
+    List<MigrationReason> rs =
+        check(
+            V1.replace("outcomes: { done: { to: work } }", "outcomes: { done: { to: review } }"),
+            "q",
+            List.of("start", "work"),
+            Map.of("work", Map.of("prUrl", "   ")));
+
+    assertThat(codes(rs)).containsExactly(WorkflowMigrationCheck.CONTEXT_OUTPUT_MISSING);
+  }
+
+  @Test
+  @DisplayName("지금 노드가 역할 담당과 직접 지정 사이로 바뀌면 CURRENT_ROLE_CHANGED")
+  void assignDirectChanged() {
+    String v2 = V1.replace("    role: dev\n", "    role: dev\n    assign: direct\n");
+
+    List<MigrationReason> rs = check(v2, "work", List.of("start"), Map.of());
+
+    assertThat(codes(rs)).containsExactly(WorkflowMigrationCheck.CURRENT_ROLE_CHANGED);
   }
 
   @Test

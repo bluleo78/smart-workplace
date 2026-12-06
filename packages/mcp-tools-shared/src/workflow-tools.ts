@@ -180,6 +180,14 @@ const yamlFileIdOrEdits = (
   } else if (v.edits != null && v.expectedDraftUpdatedAt == null) {
     ctx.addIssue({ code: 'custom', message: 'edits 에는 expectedDraftUpdatedAt(get_workflow 의 draftUpdatedAt)이 필요합니다.' });
   }
+  // 위 입력 조합 검사와 따로 본다(else-if 아님) — edits 에 시각이 없고 publish 도 빠졌으면 두 문제를 한 번에 알려 한 번에 고치게 한다.
+  if (given > 0 && v.migrateRuns != null && v.publish !== true) {
+    // 저장과 함께 옮기는데 게시하지 않으면 실행은 방금 저장한 초안이 아니라 지금 게시본으로 옮겨진다 — 의도와 어긋나므로 거절한다.
+    ctx.addIssue({
+      code: 'custom',
+      message: 'migrateRuns 를 저장과 함께 주려면 publish: true 가 필요합니다 — 게시하지 않으면 방금 저장한 내용이 아니라 지금 게시본으로 옮겨집니다. 지금 게시본으로 옮기려면 migrateRuns 만 따로 보내세요.',
+    });
+  }
 };
 export const updateWorkflowInput = z.object({
   projectKey: z.string().min(1),
@@ -848,14 +856,14 @@ export function buildWorkflowTools(
       // 초안을 덮어쓰지만 게시본·지난 버전은 남아 되돌릴 수 있어 destructive 는 아니다.
       hints: { destructive: false, idempotent: false },
       description:
-        'Saves workflow draft by name. yaml or fileId = whole replace (partial yaml deletes the rest); to change part use edits (atomic):\n' +
+        'Saves workflow draft by name. yaml or fileId = whole replace (partial yaml deletes the rest); for part use edits:\n' +
         '- set path yaml: replace key, or add (after: sibling)\n' +
         '- remove path\n' +
         '- replace oldString newString: 1 match unless replaceAll; path narrows\n' +
         'edits need expectedDraftUpdatedAt (from get_workflow). Halving nodes needs confirmShrink. ' +
-        'New name creates it (yaml/fileId only). publish: true publishes unless errors (manage permission). ' +
+        'New name creates it (yaml/fileId only). publish: true publishes unless errors. ' +
         'Assignee: no role = any member; role = its users (none active = blocked); assign: direct = per-node users. Outside YAML: assignments [{kind ROLE|NODE, key, usernames}] replace ([] clears); renames [{kind, from, to}] move them on key rename. ' +
-        'migrateRuns {dryRun, fromVersionNo?}: moves old-version runs to published (alone: no save). ' + START_LABEL_HELP + fileIdHelp,
+        'migrateRuns {dryRun, fromVersionNo?}: moves old runs to published (alone: no save; with edits/yaml/fileId needs publish: true). ' + START_LABEL_HELP + fileIdHelp,
       inputSchema: updateWorkflowInput,
       async handler(args) {
         const input = updateWorkflowInput.parse(args);
@@ -942,15 +950,18 @@ export function buildWorkflowTools(
           ...(assignmentsView && { assignments: toAssignmentsView(assignmentsView) }),
         };
         const lines = formatProblems(problems);
-        if (!publish) {
-          if (!migrateRuns) return JSON.stringify({ ...base, problems: lines });
-          // 오류가 남았으면 옮기지 않는다 — 고친 뒤 다시 부르게 이유만 알린다.
-          if (hasError(problems)) return JSON.stringify({ ...base, migrateRunsSkipped: '오류가 있어 옮기지 않았습니다.', problems: lines });
-          return JSON.stringify({ ...base, problems: lines, migrateRuns: await client.migrateWorkflowRuns(id, migrateBody!) });
-        }
+        // 저장만(게시 없음) — migrateRuns 는 입력 검사가 publish:true 와 함께일 때만 허용하므로 여기엔 오지 않는다.
+        if (!publish) return JSON.stringify({ ...base, problems: lines });
         // 오류가 있으면 서버가 어차피 422 로 거절한다 — 부르지 않고 이유와 문제 줄만 돌려준다.
         if (hasError(problems)) {
-          return JSON.stringify({ ...base, published: false, reason: '오류가 있어 게시하지 않았습니다.', problems: lines });
+          // migrateRuns 를 줬다면 게시가 안 됐으니 옮기지도 않았다고 알린다(고친 뒤 다시 부르게).
+          return JSON.stringify({
+            ...base,
+            published: false,
+            reason: '오류가 있어 게시하지 않았습니다.',
+            ...(migrateRuns && { migrateRunsSkipped: '오류가 있어 게시하지 않았으므로 옮기지 않았습니다.' }),
+            problems: lines,
+          });
         }
         // 방금 저장한 초안 시각을 넘겨, 그사이 다른 사람이 초안을 바꿨으면 서버가 409 로 거절하게 한다(남의 초안이 게시되는 것을 막음).
         const result = await client.publishWorkflow(id, draftUpdatedAt).catch(rethrowPublishError);

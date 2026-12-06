@@ -227,7 +227,7 @@ public final class WorkflowRouting {
   }
 
   /** 비었는지 — 값 없음·빈 글·공백뿐인 글. 수·참거짓은 값이 있는 것이다. */
-  private static boolean isEmpty(Object value) {
+  static boolean isEmpty(Object value) {
     return value == null || (value instanceof String s && s.isBlank());
   }
 
