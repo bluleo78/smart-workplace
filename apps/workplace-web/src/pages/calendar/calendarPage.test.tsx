@@ -51,6 +51,24 @@ describe('헤더·보기·표기', () => {
     expect(within(screen.getByTestId('calendar-view-agenda')).queryByTestId('calendar-agenda-empty')).toBeNull()
   })
 
+  // WP-2466 리뷰 후속 — 이슈 마감 조회가 실패하면 마감 레이어를 켠 동안은 0건을 단정하지 않고, 레이어를 끄면 그리지 않는 데이터라 기다리지 않는다.
+  test('이슈 마감 조회가 실패해도 마감 레이어를 끄면 목록 빈 상태가 보인다 (WP-2466)', async () => {
+    const { user } = await renderCalendar(
+      {},
+      { handlers: [http.get('/api/v1/me/issues', () => new HttpResponse(null, { status: 500 }))] },
+    )
+    await user.click(screen.getByTestId('calendar-view-agenda-btn'))
+    expect(await screen.findByText('이슈 마감을 불러오지 못했습니다')).toBeInTheDocument()
+    const agenda = screen.getByTestId('calendar-view-agenda')
+    expect(within(agenda).queryByTestId('calendar-agenda-empty')).toBeNull()
+    expect(within(agenda).queryByTestId('calendar-agenda-loading')).toBeNull()
+
+    await user.click(screen.getByTestId('calendar-layer-issue-dues'))
+    expect(await within(agenda).findByTestId('calendar-agenda-empty')).toBeInTheDocument()
+    // 그리지 않는 데이터의 실패는 알리지 않는다
+    expect(screen.queryByText('이슈 마감을 불러오지 못했습니다')).toBeNull()
+  })
+
   // #818 — ‹ › 의 이름이 글리프만이면 무의미하고, 뷰 버튼의 선택 상태가 배경색으로만 보이던 회귀.
   test('이전/다음 버튼 이름이 보기 단위를 따르고 뷰 버튼이 aria-pressed 로 선택을 알린다 (#818)', async () => {
     const { user } = await renderCalendar()
@@ -516,6 +534,38 @@ describe('캘린더 관리', () => {
     await user.click(screen.getByTestId('calendar-reset-confirm-submit'))
     await waitFor(() => expect(requests.resets).toEqual([1]))
     await waitFor(() => expect(requests.eventLists).toBeGreaterThan(before))
+  })
+
+  // WP-2466 리뷰 후속 — 받은 데이터(빈 목록)가 있는 채 다시 조회가 실패해도 그 데이터로 그린 빈 상태는 남는다(통째로 비지 않는다).
+  test('목록 보기에서 다시 조회가 실패해도 이미 받은 빈 목록의 빈 상태가 남는다 (WP-2466)', async () => {
+    // 리셋 확인을 누르기 전까지는 빈 목록, 그 뒤 다시 부르면 실패
+    let failFromNow = false
+    let failedCalls = 0
+    const { user } = await renderCalendar(
+      { calendars: LOCAL_AND_LINKED },
+      {
+        handlers: [
+          http.get('/api/v1/calendar/events', () => {
+            if (!failFromNow) return HttpResponse.json([])
+            failedCalls++
+            return new HttpResponse(null, { status: 500 })
+          }),
+        ],
+      },
+    )
+    await user.click(screen.getByTestId('calendar-view-agenda-btn'))
+    const agenda = await screen.findByTestId('calendar-view-agenda')
+    expect(await within(agenda).findByTestId('calendar-agenda-empty')).toBeInTheDocument()
+
+    // 「모든 일정 삭제」가 일정 목록을 무효화해 같은 기간을 다시 부른다 — 이번엔 실패
+    await openMenu(user, 1)
+    await user.click(screen.getByTestId('calendar-reset-1'))
+    const submit = await screen.findByTestId('calendar-reset-confirm-submit')
+    failFromNow = true
+    await user.click(submit)
+    await waitFor(() => expect(failedCalls).toBeGreaterThan(0))
+    await waitFor(() => expect(screen.queryByTestId('calendar-reset-confirm')).not.toBeInTheDocument())
+    expect(within(screen.getByTestId('calendar-view-agenda')).getByTestId('calendar-agenda-empty')).toBeInTheDocument()
   })
 
   // #608 — 연동 캘린더를 로컬에서 지우면 동기화가 다시 만들어 고아 데이터가 생긴다. 일괄 삭제·삭제 버튼을 감추고 이름 경고를 보인다.

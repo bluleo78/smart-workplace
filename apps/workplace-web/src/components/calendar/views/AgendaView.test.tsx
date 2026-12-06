@@ -81,6 +81,14 @@ describe('AgendaView 빈 상태 (WP-2466)', () => {
     expect(screen.getByTestId('calendar-view-agenda')).toBeInTheDocument()
     expect(screen.queryByTestId('calendar-agenda-empty')).toBeNull()
     expect(screen.queryByTestId('calendar-agenda-empty-new')).toBeNull()
+    expect(screen.queryByTestId('calendar-agenda-loading')).toBeNull()
+  })
+
+  it('받는 중(loading)이면 빈 상태 대신 스피너를 보인다', () => {
+    renderWithProviders(<AgendaView {...base} events={[]} issueDues={[]} onCreate={vi.fn()} loaded={false} loading />)
+    expect(screen.getByTestId('calendar-agenda-loading')).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByTestId('calendar-agenda-loading')).toHaveTextContent('불러오는 중…')
+    expect(screen.queryByTestId('calendar-agenda-empty')).toBeNull()
   })
 
   it('마감만 있으면 빈 상태가 아니다', () => {

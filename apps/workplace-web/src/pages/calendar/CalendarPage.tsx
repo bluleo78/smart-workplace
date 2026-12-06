@@ -222,16 +222,20 @@ export function CalendarPage() {
   const { from, to } = useMemo(() => visibleRange(view, anchor), [view, anchor])
   // 모바일 목록은 청크 조회(useAgendaChunks)가 따로 하므로 본문 범위 조회를 끈다(일요일 시작 30일 범위를 헛되이 받지 않게).
   const eventsQuery = useCalendarEvents(from, to, { enabled: !mobileAgenda })
-  const { data: events = [], isSuccess: eventsLoaded } = eventsQuery
+  const { data: events = [] } = eventsQuery
   // 내게 할당된 이슈 마감일을 같은 가시 범위로 조회해 읽기전용 오버레이.
   const issueDuesQuery = useMyIssueDues(from, to, { enabled: !mobileAgenda })
-  const { data: issueDues = [], isSuccess: issueDuesLoaded } = issueDuesQuery
-  // 데스크톱 목록의 「0건」을 믿어도 되는지 — 일정·마감 둘 다 조회가 끝나야 빈 상태·「새 일정」을 보인다(WP-2466).
-  // 실패는 isSuccess 가 false 라 함께 걸러진다(오류는 달력 위 띠가 알린다).
-  const rangeLoaded = eventsLoaded && issueDuesLoaded
+  const { data: issueDues = [] } = issueDuesQuery
+  // 화면에 그리는 범위 조회 — 이슈 마감 레이어를 꺼 두었으면 그리지 않는 데이터라 실패를 알리지도, 받기를 기다리지도 않는다(WP-2466).
+  const rangeQueries = layers.issueDues ? [eventsQuery, issueDuesQuery] : [eventsQuery]
   // 본문 범위 조회 중 첫 조회에 실패한 것(WP-865) — 일정·이슈 마감 어느 쪽이든 빠진 채 「없음」으로 보이지 않게 달력 위에 알린다.
-  const failedRange = [eventsQuery, issueDuesQuery].filter(failedWithoutData)
+  const failedRange = rangeQueries.filter(failedWithoutData)
   const failedRangeTitle = failedWithoutData(eventsQuery) ? '일정을 불러오지 못했습니다' : '이슈 마감을 불러오지 못했습니다'
+  // 데스크톱 목록의 「0건」을 믿어도 되는지(WP-2466) — 그리는 범위 조회가 모두 이 기간 데이터를 받았을 때만 빈 상태·「새 일정」을 보인다.
+  // isSuccess 가 아니라 「이 키의 데이터가 있음」으로 본다 — 받은 데이터가 있는 채 다시 조회가 실패하면 status 가 error 가 되지만
+  // 그 데이터는 그대로 보여 줄 수 있다. 첫 조회 실패만 「모름」이고, 그건 위 띠(failedRange)가 알린다.
+  const hasRangeData = (q: (typeof rangeQueries)[number]) => q.data !== undefined && !failedWithoutData(q)
+  const rangeLoaded = rangeQueries.every(hasRangeData)
 
   // 캘린더 표시 토글 + 초대받은 일정 토글 존중.
   // 내 캘린더(myCalendarIds) 면 캘린더별 토글, 아니면 invited 토글.
@@ -292,7 +296,7 @@ export function CalendarPage() {
     // 날마다 eventsOnDay 로 모은 뒤 Set 으로 겹친 일정(여러 날 걸친 일정)을 한 번만 센다.
     return new Set(workWeekDays(anchor).flatMap((d) => eventsOnDay(visibleEvents, d))).size
   }, [view, anchor, visibleEvents])
-  const ctxCount = mobileAgenda ? agenda.count : eventsLoaded ? screenCount : undefined
+  const ctxCount = mobileAgenda ? agenda.count : hasRangeData(eventsQuery) ? screenCount : undefined
   const screenContext = useMemo(
     () =>
       buildCalendarContext({
@@ -929,7 +933,7 @@ export function CalendarPage() {
               </div>
             )}
             {mobileAgenda && <MobileAgendaView agenda={agenda} now={now} onSelectEvent={openEdit} onSelectIssue={openIssue} />}
-            {view === 'agenda' && !isMobile && <AgendaView {...viewProps} onCreate={() => openNew()} loaded={rangeLoaded} />}
+            {view === 'agenda' && !isMobile && <AgendaView {...viewProps} onCreate={() => openNew()} loaded={rangeLoaded} loading={!rangeLoaded && failedRange.length === 0} />}
           </Page.Body>
         </Page>
       </MobileSidebarSheet>
