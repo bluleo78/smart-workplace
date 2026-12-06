@@ -1,5 +1,10 @@
 import type { KeyboardEvent } from 'react'
 
+// 클릭 가능한 표 행의 키보드 포커스 링(§2.8 ≥2px). 바깥 링은 표 감싸개(components/ui/table 의 overflow-x-auto)에 잘려
+// 윗변만 보이므로 안쪽(ring-inset)으로 그리고, 기본 outline 과 겹치지 않게 끈다(WP-2477). clickableRowProps 를 쓰는 행의 className 에 더한다.
+export const CLICKABLE_ROW_FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring'
+
 // 클릭 가능한 <tr>(또는 임의 요소)에 키보드 접근성(WAI-ARIA role=button 계약)을 부여하는 공용 함수.
 // React 훅이 아니라 순수 함수 — .map() 콜백 안에서 호출해도 Rules of Hooks 위반이 아니다.
 // tabIndex=0 + role="button" + Enter/Space onKeyDown 을 일괄 스프레드로 적용한다 (#810).

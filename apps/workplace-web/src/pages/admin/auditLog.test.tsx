@@ -192,3 +192,12 @@ test('결과 필터를 열어도 body 를 잠그지 않는다(비모달, WP-2081
   expect(document.body).not.toHaveAttribute('data-scroll-locked')
   expect(document.body.style.pointerEvents).not.toBe('none')
 })
+
+test('감사 로그 행은 키보드 포커스 때 표 감싸개에 잘리지 않는 안쪽 2px 링을 보인다 (WP-2477)', async () => {
+  await renderAudit()
+  const rows = screen.getAllByRole('button', { name: /상세 보기$/ })
+  expect(rows).toHaveLength(3)
+  for (const row of rows) {
+    expect(row).toHaveClass('focus-visible:outline-none', 'focus-visible:ring-2', 'focus-visible:ring-inset', 'focus-visible:ring-ring')
+  }
+})

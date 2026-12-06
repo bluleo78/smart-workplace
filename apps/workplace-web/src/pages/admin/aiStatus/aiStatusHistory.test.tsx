@@ -441,6 +441,14 @@ test('상세 시트: 사유 provider_limit 은 「사용 한도 초과」로 보
   expect(await within(dialog).findByText('사용 한도 초과')).toBeInTheDocument()
 })
 
+test('처리 이력 행은 포커스를 받지 않아 행 링 클래스를 두지 않는다 — 진입점은 종류 칸 버튼 (WP-2477)', async () => {
+  const h = runsHandler([createAiRunPage([createAiRunItem()])])
+  renderHistory('/settings/ai-status/history', h)
+  const row = await screen.findByTestId('ai-run-row')
+  expect(row).not.toHaveAttribute('tabindex')
+  expect(row.className).not.toContain('focus-visible:ring')
+})
+
 // 모바일 — 표 대신 3줄 카드, 기간은 칩 줄 맨 앞 칩, 상세 시트는 아래에서 올라온다.
 describe('모바일', () => {
   beforeEach(() => {

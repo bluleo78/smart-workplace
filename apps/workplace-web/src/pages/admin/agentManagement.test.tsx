@@ -1878,3 +1878,7 @@ test('기본 정보 — 저장이 도는 동안 이름 끝에 친 띄어쓰기�
   expect(screen.getByTestId('agent-name-input')).toHaveValue('새이름 v2')
 })
 
+test('에이전트 목록 행은 키보드 포커스 때 안쪽 2px 링을 보인다 (WP-2477)', async () => {
+  await renderAgents()
+  expect(screen.getByTestId('agent-row-100')).toHaveClass('focus-visible:outline-none', 'focus-visible:ring-2', 'focus-visible:ring-inset', 'focus-visible:ring-ring')
+})

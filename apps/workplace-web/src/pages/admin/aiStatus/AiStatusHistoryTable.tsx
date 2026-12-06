@@ -53,10 +53,11 @@ export function AiStatusHistoryTable({
             <TableSkeletonRows columns={COLUMNS} rows={8} />
           ) : (
             items.map((item) => (
+                // 행은 포커스를 받지 않는다(진입점은 종류 칸 버튼 — WP-1555) — 닿지 않는 행 링 클래스는 두지 않는다(WP-2477)
                 <TableRow
                   key={item.id}
                   data-testid="ai-run-row"
-                  className="row-hover cursor-pointer focus-visible:ring-2 focus-visible:ring-ring"
+                  className="row-hover cursor-pointer"
                   onClick={() => onOpen(item)}
                 >
                   <TableCell className="whitespace-nowrap text-sm">{runTimeText(item.startedAt)}</TableCell>

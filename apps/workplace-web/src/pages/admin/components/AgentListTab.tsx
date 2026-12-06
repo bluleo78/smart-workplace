@@ -16,7 +16,7 @@ import { useAgentAccounts } from '../../../hooks/queries/useAgentAccounts';
 import { useAgentRuntimeSummaries } from '../../../hooks/queries/useAgentRuntime';
 import { useAgents } from '../../../hooks/queries/useAgents';
 import { useWorkspaceAssistant } from '../../../hooks/queries/useAssistant';
-import { clickableRowProps } from '../../../lib/clickableRowProps';
+import { CLICKABLE_ROW_FOCUS_RING, clickableRowProps } from '../../../lib/clickableRowProps';
 import type { AgentResponse } from '../../../types/agent';
 import type { AgentAccountResponse } from '../../../types/agentAccount';
 import { AgentAccountCell, AgentRunLocationCell, AgentRunModeCell, AgentRunStateCell, AgentRuntimeMetaBadge } from './AgentRuntimeCell';
@@ -130,7 +130,7 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
               (agents.data ?? []).map((a) => (
                 <TableRow
                   key={a.id}
-                  className="cursor-pointer focus-visible:ring-2 focus-visible:ring-ring"
+                  className={`cursor-pointer ${CLICKABLE_ROW_FOCUS_RING}`}
                   data-testid={`agent-row-${a.id}`}
                   {...clickableRowProps(() => navigate(`/settings/agents/${a.id}`), `${a.name} 상세 보기`)}
                 >
