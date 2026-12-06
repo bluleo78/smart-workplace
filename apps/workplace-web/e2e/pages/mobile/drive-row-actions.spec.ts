@@ -1,17 +1,18 @@
 // 모바일 드라이브 행 액션(WP-216) — 2줄 행, 행마다 ⋮ → 액션 시트, 길게 누르기 → 다중 선택 모드 + 하단 일괄 작업 바.
 // 데스크톱 호버 액션은 터치로 열 수 없어(WP-207/208) 모바일에선 이 경로가 유일한 진입점이다.
-// 브라우저가 있어야 판정되는 것만 남긴다 — 길게 누르기·선택 범위·포커스(@input), 다운로드·업로드 진행(@platform),
-// ⋮·하단 바 위치(@layout), 공간 화면 배선 1건(@wiring). 공유·삭제·폴더 이름 변경 요청, 원본 유실·보관 공간 비활성,
-// 행 탭 미리보기 주소는 페이지 테스트 src/pages/mobile/driveRowActions.test.tsx(휴대폰)·
-// src/pages/mobile/driveRowActionsTablet.test.tsx(터치 태블릿 체크박스 선택)가 지킨다(WP-971).
+// 브라우저가 있어야 판정되는 것만 남긴다 — 정지 시계 아래 이름 변경 선택 유지(@input), 선택 모드 체크박스 탭·길게 누르기 뒤 click 억제(미리보기 미열림)(@input),
+// 업로드 진행(@platform), ⋮·하단 바·업로드 패널 위치(@layout), 터치 태블릿 폴더 이름 변경 포커스 복귀·⋯ 44px(@input·@layout),
+// 공간 화면 배선 1건(@wiring).
+// 시트 항목·다운로드 요청, 이름 변경 선택 범위·PATCH·취소 후 다시 열기, 선택 모드·일괄 DELETE, 공유·삭제·폴더 이름 변경 요청,
+// 원본 유실·보관 공간 비활성, 행 탭 미리보기 주소, 태블릿 ⋯ 드롭다운·폴더 PATCH/DELETE 는 페이지 테스트
+// src/pages/mobile/driveRowActions.test.tsx(휴대폰)·driveRowActionsTablet.test.tsx(터치 태블릿)가 지킨다(WP-971·WP-2432).
 import type { Locator, Page } from '@playwright/test'
 
 import { createFile, createFolder, createSpace, personalSpace } from '../../factories/drive.factory'
 import { json, longPress, stubChannelMessages } from '../../fixtures/mobile-chat'
 import { expect, test } from '../../fixtures/mobile.fixture'
-import { trackRequests } from '../../fixtures/requests'
 import { pausePageClock } from '../../fixtures/touch'
-import { measureBox } from '../../fixtures/wait'
+import { expectStays, measureBox } from '../../fixtures/wait'
 
 const SPACE_ID = 1
 // 실데이터 폭 검증용 긴 이름.
@@ -48,48 +49,9 @@ test.describe('모바일 드라이브 행 액션', () => {
     expect(more.height).toBeGreaterThanOrEqual(44)
   })
 
-  test('파일 ⋮ → 시트에서 다운로드하면 다운로드 요청이 나간다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    await stubDrive(page)
-    await page.route('**/api/v1/drive/files/70/download', (r) =>
-      r.fulfill({ status: 200, contentType: 'application/pdf', body: 'x' }))
-    await page.goto(`/drive/spaces/${SPACE_ID}`)
-    await page.getByTestId('drive-row-more-file-70').tap()
-    const sheet = page.getByTestId('drive-row-sheet')
-    await expect(sheet).toContainText(LONG_FILE)
-    for (const key of ['download', 'share', 'rename', 'move', 'copy', 'versions', 'delete']) {
-      await expect(sheet.getByTestId(`mobile-action-${key}`)).toBeEnabled()
-    }
-    // WP-363: 삭제는 맨 아래, 구분선 하나를 사이에 두고 떨어져 있다(데스크톱·태블릿 ⋯ 와 같은 모양).
-    await expect(sheet.getByRole('separator')).toHaveCount(1)
-    await expect(sheet.locator('[role="separator"] + button')).toHaveAttribute('data-testid', 'mobile-action-delete')
-    const req = page.waitForRequest('**/api/v1/drive/files/70/download')
-    await sheet.getByTestId('mobile-action-download').tap()
-    await req
-    await expect(sheet).toBeHidden()
-  })
-
   // 이름 변경 칸의 선택 범위 — 파일 이름은 확장자(.pdf) 앞까지 선택된 채 열려야 한다.
   const STEM_SELECTION = [0, LONG_FILE.length - '.pdf'.length]
   const selectionOf = (input: Locator) => input.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])
-
-  test('파일 ⋮ → 이름 변경 — 확장자 앞까지 선택된 다이얼로그에서 바꾸면 PATCH 가 나간다(WP-335)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubDrive(page)
-    const patches = trackRequests(page, 'PATCH', '/api/v1/drive/files/70')
-    await page.route('**/api/v1/drive/files/70', (r) =>
-      r.request().method() === 'PATCH' ? r.fulfill(json({ ...FILE, name: '도입제안서.pdf' })) : r.fallback())
-    await page.goto(`/drive/spaces/${SPACE_ID}`)
-
-    await page.getByTestId('drive-row-more-file-70').tap()
-    await page.getByTestId('mobile-action-rename').tap()
-    const input = page.getByTestId('rename-dialog-input')
-    await expect(input).toHaveValue(LONG_FILE)
-    expect(await selectionOf(input)).toEqual(STEM_SELECTION)
-    await page.keyboard.type('도입제안서')
-    await page.getByTestId('rename-dialog-confirm').tap()
-    await patches.waitFor()
-    expect(patches.lastBody<{ name: string }>()).toEqual({ name: '도입제안서.pdf' })
-    await expect(input).toBeHidden()
-  })
 
   // 페이지 시계(타이머·rAF)를 멈춘 채 연다 — 처음 선택이 타이머·다음 프레임에 기대면 부하에서 사용자 입력보다 늦게 돈다.
   // 시계가 멈춰 있어도 열리자마자 확장자 앞까지 선택돼 있어야 한다.
@@ -124,63 +86,15 @@ test.describe('모바일 드라이브 행 액션', () => {
     await expect(input).toHaveValue(`${LONG_FILE}x`)
   })
 
-  test('이름 변경 — 고치다 취소하고 다시 열면 원래 이름이 확장자 앞까지 선택된 채로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    const input = await openRenameWithPausedClock(page)
-    await page.keyboard.type('도입')
-    await page.getByRole('button', { name: '취소' }).tap()
-    await expect(input).toBeHidden()
-    await page.getByTestId('drive-row-more-file-70').tap()
-    await page.getByTestId('mobile-action-rename').tap()
-    await expect(input).toHaveValue(LONG_FILE)
-    await expect(input).toBeFocused()
-    expect(await selectionOf(input)).toEqual(STEM_SELECTION)
-  })
-
-  test('길게 누르면 선택 모드 — 탭은 선택 토글(미리보기 안 열림), 하단 바로 일괄 삭제, ✕ 로 종료', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubDrive(page)
-    const bulkDeletes = trackRequests(page, 'DELETE', `/api/v1/drive/spaces/${SPACE_ID}/items`)
-    await page.route(`**/api/v1/drive/spaces/${SPACE_ID}/items`, (r) =>
-      r.request().method() === 'DELETE' ? r.fulfill({ status: 204 }) : r.fallback())
-    await page.goto(`/drive/spaces/${SPACE_ID}`)
-
-    await longPress(page, page.getByTestId('drive-row-file-70'))
-    const bar = page.getByTestId('bulk-toolbar')
-    await expect(bar).toContainText('1개 선택')
-    // 길게 누른 뒤의 click 은 삼켜져 미리보기가 열리지 않는다.
-    await expect(page).toHaveURL(new RegExp(`/drive/spaces/${SPACE_ID}$`))
-    await expect(page.getByTestId('select-file-70')).toBeChecked()
-    // 선택 모드에선 ⋮ 대신 체크박스.
-    await expect(page.getByTestId('drive-row-more-file-70')).toHaveCount(0)
-
-    // 폴더 행 탭 → 폴더가 열리지 않고 선택에 추가.
-    await page.getByTestId('drive-row-folder-10').tap()
-    await expect(bar).toContainText('2개 선택')
-    await expect(page.getByTestId('select-folder-10')).toBeChecked()
-    await expect(page.getByTestId('drive-breadcrumb')).not.toContainText(FOLDER.name)
-
-    // 다시 탭하면 해제.
-    await page.getByTestId('drive-row-folder-10').tap()
-    await expect(bar).toContainText('1개 선택')
-
-    await bar.getByTestId('bulk-delete').tap()
-    await page.getByTestId('drive-confirm-confirm').tap()
-    await bulkDeletes.waitFor()
-    expect(bulkDeletes.lastBody()).toEqual({ fileIds: [70], folderIds: [] })
-
-    // 새 선택 → ✕ 로 선택 모드 종료, ⋮ 복귀.
-    await longPress(page, page.getByTestId('drive-row-file-70'))
-    await expect(bar).toBeVisible()
-    await bar.getByTestId('bulk-clear').tap()
-    await expect(page.getByTestId('bulk-toolbar')).toHaveCount(0)
-    await expect(page.getByTestId('drive-row-more-file-70')).toBeVisible()
-  })
-
   test('선택 모드에서 체크박스를 직접 탭해도 표시와 선택 수가 함께 바뀐다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await stubDrive(page)
     await page.goto(`/drive/spaces/${SPACE_ID}`)
     await longPress(page, page.getByTestId('drive-row-file-70'))
     const bar = page.getByTestId('bulk-toolbar')
     await expect(bar).toContainText('1개 선택')
+    // 손을 뗄 때 오는 click 이 행 탭(미리보기 열기)으로 새지 않는다 — 선택만 되고 주소에 ?preview= 가 없다.
+    await expect(page.getByTestId('select-file-70')).toBeChecked()
+    expect(page.url()).not.toContain('preview=')
 
     // eslint-disable-next-line playwright/no-force-option -- 모바일 체크박스는 pointer-events-none 이라 그 좌표 탭(행이 받음)을 검증하려면 강제 탭이 필요하다
     await page.getByTestId('select-folder-10').tap({ force: true })
@@ -219,70 +133,25 @@ test.describe('모바일 드라이브 행 액션', () => {
   })
 })
 
-// WP-237: ≥1024 터치 태블릿 — 폭은 데스크톱이지만 hover 가 없어 hover 액션 묶음 대신 ⋯ 하나로 같은 행 액션 목록을
-// 드롭다운으로 연다(화면 폭 하단 시트는 휴대폰 전용 — 다른 태블릿 행 메뉴와 일관).
-// 길게 누르기 다중선택은 폭 기준(휴대폰) 그대로라 태블릿은 데스크톱처럼 체크박스로 선택한다.
+// WP-237: ≥1024 터치 태블릿 — 폭은 데스크톱이지만 hover 가 없어 ⋯ 하나가 같은 행 액션 목록을 드롭다운으로 연다.
+// 드롭다운 항목·요청은 페이지 테스트가 지키고, 여기엔 실제 포커스 복귀와 터치 타깃 높이만 남긴다.
 test.describe('드라이브 행 액션 — 터치 태블릿(≥1024px)', () => {
   test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true })
 
-  test('파일 행은 hover 묶음 없이 ⋯ 만 — 드롭다운의 다운로드가 다운로드 요청을 보낸다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  test('폴더 ⋯(44px) → 이름 변경 — 드롭다운이 닫히고 포커스가 돌아온 뒤에도 다이얼로그가 열려 입력에 초점이 있다', { tag: ['@input', '@layout'] }, async ({ authenticatedPage: page }) => {
     await stubDrive(page)
-    await page.route('**/api/v1/drive/files/70/download', (r) =>
-      r.fulfill({ status: 200, contentType: 'application/pdf', body: 'x' }))
     await page.goto(`/drive/spaces/${SPACE_ID}`)
-    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
-    const row = page.getByTestId('drive-row-file-70')
-    await expect(row).toBeVisible()
-    // hover 액션 묶음은 렌더하지 않는다 — 데스크톱 체크박스는 그대로 보인다(선택 진입 경로).
-    await expect(row.locator('[data-file-actions]')).toHaveCount(0)
-    await expect(page.getByTestId('select-file-70')).toBeVisible()
-    const more = page.getByTestId('drive-row-more-file-70')
+    const more = page.getByTestId('drive-row-more-folder-10')
     await expect(more).toBeVisible()
     expect((await more.boundingBox())!.height).toBeGreaterThanOrEqual(44)
 
     await more.tap()
-    await expect(page.getByTestId('drive-row-sheet')).toHaveCount(0)
-    const menu = page.getByRole('menu')
-    await expect(menu).toBeVisible()
-    // 휴대폰 시트와 같은 작업 목록(링크 복사·채팅·이슈로 보내기·별표(WP-1698)·다운로드·공유·이름 변경·이동·복사·버전·삭제, WP-1236).
-    await expect(menu.getByRole('menuitem')).toHaveCount(10)
-    // WP-363: 삭제 앞에만 구분선 — 데스크톱 ⋯·휴대폰 시트와 같은 모양.
-    await expect(menu.getByRole('separator')).toHaveCount(1)
-    await expect(menu.locator('[role="separator"] + [role="menuitem"]')).toHaveAttribute('data-testid', 'drive-row-action-delete')
-    const req = page.waitForRequest('**/api/v1/drive/files/70/download')
-    await page.getByTestId('drive-row-action-download').click()
-    await req
-    await expect(menu).toBeHidden()
-  })
-
-  test('폴더 행 ⋯ → 이름 변경 PATCH, 삭제는 확인 후 DELETE', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubDrive(page)
-    const patches = trackRequests(page, 'PATCH', '/api/v1/drive/folders/10')
-    const deletes = trackRequests(page, 'DELETE', '/api/v1/drive/folders/10')
-    await page.route('**/api/v1/drive/folders/10', (r) => {
-      const m = r.request().method()
-      if (m === 'PATCH') return r.fulfill(json({ ...FOLDER, name: '계약 자료' }))
-      if (m === 'DELETE') return r.fulfill({ status: 204 })
-      return r.fallback()
-    })
-    await page.goto(`/drive/spaces/${SPACE_ID}`)
-    const row = page.getByTestId('drive-row-folder-10')
-    await expect(row).toBeVisible()
-    await expect(row.getByRole('button', { name: '이름변경' })).toHaveCount(0)
-
-    await page.getByTestId('drive-row-more-folder-10').tap()
     await page.getByTestId('drive-row-action-rename').click()
-    // 드롭다운이 닫힌 뒤에도 이름 변경 다이얼로그가 열린 채 유지된다(포커스 복귀로 닫히지 않음).
-    await expect(page.getByTestId('folder-name-input')).toBeVisible()
-    await page.getByTestId('folder-name-input').fill('계약 자료')
-    await page.getByTestId('folder-name-confirm').tap()
-    await expect.poll(() => patches.lastBody()).toEqual({ name: '계약 자료' })
-
-    await page.getByTestId('drive-row-more-folder-10').tap()
-    await page.getByTestId('drive-row-action-delete').click()
-    await expect(page.getByTestId('drive-confirm-confirm')).toBeVisible()
-    await page.getByTestId('drive-confirm-confirm').tap()
-    await deletes.waitFor()
+    // 먼저 드롭다운이 완전히 닫히길 기다린다 — 닫히는 중의 창에서 통과하면 포커스 복귀 뒤의 상태를 못 본다.
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    // 닫히고 포커스가 돌아온 뒤에도 이름 변경 다이얼로그가 열린 채 유지되고(포커스 복귀로 닫히지 않음) 입력에 초점이 있다.
+    const input = page.getByTestId('folder-name-input')
+    await expectStays(page, async () => (await input.isVisible()) && (await input.evaluate((el) => el === document.activeElement)), true, { ms: 200 })
   })
 })
 

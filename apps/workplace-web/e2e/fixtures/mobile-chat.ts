@@ -16,6 +16,7 @@ export const json = (body: unknown) => ({ status: 200, contentType: 'application
  * 실제 손가락 길게 누르기 — CDP 터치 이벤트로 touchStart → 대기 → touchEnd.
  * 합성 dispatchEvent 와 달리 브라우저가 pointer·contextmenu·click 을 실제 순서대로 만들어,
  * "발동 뒤 손을 뗄 때 오는 click" 억제까지 검증할 수 있다.
+ * 기본 유지 시간 700ms = 앱 길게 누르기 임계 500ms(hooks/useLongPress.ts LONG_PRESS_MS) + 부하 여유 — 임계보다 짧으면 발동하지 않는다.
  */
 export async function longPress(page: Page, target: Locator, holdMs = 700) {
   const box = await stableBox(target)
@@ -31,6 +32,7 @@ export async function longPress(page: Page, target: Locator, holdMs = 700) {
 /**
  * 마우스 길게 누르기 — 요소 중심으로 이동 → down → holdMs 유지 → up.
  * 보드 카드·이슈 행처럼 마우스 포인터 이벤트로 길게 누르기를 판정하는 화면에서 쓴다.
+ * 기본 650ms — 임계 500ms 에 부하 여유를 둔다(longPress 와 같은 이유로 줄이지 않음, WP-2432).
  */
 export async function longPressWithMouse(page: Page, target: Locator, holdMs = 650) {
   const box = await stableBox(target)

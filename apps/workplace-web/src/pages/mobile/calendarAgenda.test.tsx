@@ -1,13 +1,15 @@
 // 모바일 캘린더 일정 목록(WP-136) — 페이지 테스트(WP-981).
 // 초대받은 일정 표기·상세 보기, 이슈 마감 행과 이동, 진행 중(여러 날) 일정 묶음·순서, 월 보기에서 옮긴 달로 목록 시작,
 // 이슈 마감 조회 실패의 다시 시도 줄은 요청 범위·문구·조건부 렌더라 e2e/pages/mobile/calendar-agenda.spec.ts 에서 옮겼다.
-// 스크롤로 이어 불러오기(빈 90일 자동 멈춤 포함 — 끝 센티널 교차가 필요)·헤더 월 따라가기·스와이프·기하·포커스·시간 흐름은 그 E2E 가 지킨다.
+// ☰ 시트 항목이 여는 다이얼로그(시트 닫힘·초점·화면 잠금 해제)·행 탭 → ?eventId 다이얼로그·뒤로 가기 닫힘·지금 선과 자정 재조회·
+// 빈 90일 자동 멈춤(WP-2432)도 여기서 지킨다.
+// 스크롤 위치로 이어 불러오기·헤더 월 따라가기·스와이프·기하는 그 E2E 가 지킨다.
 // 앱 셸을 보지 않으므로 캘린더 모듈 레이아웃과 화면만 renderScreen 으로 띄운다(WP-1002).
 // 오늘 = 2026-10-13(화) 08:40 KST 고정(vitest 는 TZ=Asia/Seoul). 일정 API 는 요청 범위(from/to)와 겹치는 일정만 돌려준다.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
-import { afterAll, beforeAll, expect, test, vi } from 'vitest'
+import { afterAll, beforeAll, expect, onTestFinished, test, vi } from 'vitest'
 
 import { CalendarModuleLayout } from '@/components/calendar/CalendarModuleLayout'
 import { renderMobileScreen } from '@/test/kits/mobile/mobileScreen'
@@ -246,4 +248,130 @@ test('보기 선택에 작업주가 월 다음에 있고, 고르면 월~금 날�
   openCalendar(cal.handlers)
   expect(await screen.findByTestId('calendar-view-workweek')).toBeInTheDocument()
   expect((screen.getByTestId('calendar-view-select') as HTMLSelectElement).value).toBe('workweek')
+})
+
+/** ☰ 시트를 연다 — 시트 요소를 돌려준다. */
+async function openSheet(user: ReturnType<typeof openCalendar>['user']) {
+  await user.click(await screen.findByTestId('mobile-sidebar-trigger'))
+  return screen.findByTestId('mobile-sidebar-sheet')
+}
+
+// WP-578: 시트 안 버튼·메뉴 항목은 링크가 아니라 시트가 남아 다이얼로그를 닫은 뒤에도 화면을 덮었다.
+// 시트 밖 다이얼로그를 여는 동작은 누르는 즉시(메뉴 항목은 메뉴가 닫힌 뒤) 시트를 닫아야 하고, 화면 잠금이 남지 않아야 한다.
+// [새 일정]도 여기서 지킨다(E2E ⑥ 는 시트의 레이아웃·캘린더 토글을 보고, 시트 닫힘·초점·화면 잠금 풀림은 이 표가 본다).
+test.each([
+  { name: '새 일정', steps: ['calendar-new-event'], dialog: 'calendar-event-dialog' },
+  { name: '캘린더 추가', steps: ['calendar-add'], dialog: 'calendar-edit-dialog' },
+  { name: '⋯ 편집', steps: ['calendar-menu-1', 'calendar-edit-1'], dialog: 'calendar-edit-dialog' },
+  { name: '⋯ 모든 일정 삭제', steps: ['calendar-menu-1', 'calendar-reset-1'], dialog: 'calendar-reset-confirm' },
+])('☰ 시트 [$name] — 시트가 닫히고 다이얼로그만 남으며, 닫은 뒤 화면을 계속 쓸 수 있다', async ({ steps, dialog }) => {
+  const cal = stubCalendar()
+  const { user } = openCalendar(cal.handlers)
+  const sheet = await openSheet(user)
+  // ⋯ 메뉴 항목은 포털로 시트 밖에 그려지므로 첫 단계(시트 안 버튼)만 시트에서 찾는다.
+  const [first, ...rest] = steps
+  await user.click(within(sheet).getByTestId(first))
+  for (const id of rest) await user.click(await screen.findByTestId(id))
+  const dlg = await screen.findByTestId(dialog)
+  await waitFor(() => expect(screen.queryByTestId('mobile-sidebar-sheet')).not.toBeInTheDocument())
+  // 닫히는 시트의 초점 복귀(☰)가 다이얼로그의 초점을 빼앗지 않아야 한다.
+  await waitFor(() => expect(dlg.contains(document.activeElement)).toBe(true))
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByTestId(dialog)).not.toBeInTheDocument())
+  expect(screen.queryByTestId('mobile-sidebar-sheet')).not.toBeInTheDocument()
+  await waitFor(() => expect(document.body.style.pointerEvents).not.toBe('none'))
+  expect(await openSheet(user)).toBeInTheDocument()
+})
+
+test('행 탭 → 일정 다이얼로그(그 일정)가 ?eventId 로 열리고, 뒤로 가면 닫혀 목록 그대로', async () => {
+  const cal = stubCalendar()
+  const { user, location } = openCalendar(cal.handlers)
+  await user.click(await screen.findByTestId('calendar-event-2'))
+  const dialog = await screen.findByTestId('calendar-event-dialog')
+  expect(location()).toBe('/calendar?eventId=2')
+  await waitFor(() => expect(within(dialog).getByTestId('calendar-form-title')).toHaveValue('주간 스프린트 회의'))
+  act(() => window.history.back())
+  await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+  expect(location()).toBe('/calendar')
+  expect(screen.getByTestId('calendar-event-2')).toBeInTheDocument()
+})
+
+test('열어 둔 채 시간이 흐르면 지금 선이 따라가고, 자정을 넘기면 목록이 새 오늘부터 다시 시작한다', async () => {
+  // 1분 타이머(useMinuteNow)만 가짜로 — 날짜와 함께 타이머를 앞으로 돌린다. 렌더 전에 바꿔야 그 타이머가 가짜로 잡힌다.
+  // setTimeout 은 실제로 둬 MSW·react-query 응답은 그대로 돈다.
+  vi.useRealTimers()
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  vi.setSystemTime(NOW)
+  onTestFinished(() => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+  })
+  const cal = stubCalendar()
+  openCalendar(cal.handlers)
+  const nextAfterNow = () => (screen.getByTestId('calendar-agenda-now').nextElementSibling as HTMLElement | null)?.dataset.testid ?? null
+  const row2 = await screen.findByTestId('calendar-event-2')
+  // 끝난 일정은 행 투명도 대신 제목을 흐린 글자색(text-muted-foreground)으로 — jsdom 은 계산 색을 못 재서 클래스로 본다.
+  const title = () => within(screen.getByTestId('calendar-event-2')).getByText('주간 스프린트 회의')
+  // 08:40 — 지금 선은 09:30 회의 앞, 그 회의는 아직 흐리지 않다.
+  expect(screen.getByTestId('calendar-agenda-day-2026-10-13')).toHaveTextContent('오늘 · 10월 13일 (화)')
+  expect(nextAfterNow()).toBe('calendar-event-2')
+  expect(title()).not.toHaveClass('text-muted-foreground')
+  expect(within(screen.getByTestId('calendar-event-1')).getByText('아침 스탠드업')).toHaveClass('text-muted-foreground')
+
+  // 10:41 로 — 09:30~10:30 회의가 끝나 선이 14:00 앞으로 옮겨 가고, 끝난 회의 제목은 흐린 글자색. 행 투명도는 그대로.
+  await act(async () => {
+    vi.advanceTimersByTime(121 * 60_000)
+  })
+  expect(nextAfterNow()).toBe('calendar-event-3')
+  expect(title()).toHaveClass('text-muted-foreground')
+  expect(row2.className).not.toMatch(/opacity/)
+
+  // 다음 날 00:01 로 — 오늘부터 보던 목록은 새 오늘(10/14)부터 다시 조회해 그 날이 '오늘' 묶음이 된다.
+  await act(async () => {
+    vi.advanceTimersByTime(800 * 60_000)
+  })
+  await waitFor(() => expect(firstDayKey()).toBe('2026-10-14'))
+  expect(cal.requests).toContainEqual({ from: '2026-10-13T15:00:00.000Z', to: '2026-11-12T15:00:00.000Z' })
+  expect(screen.getByTestId('calendar-agenda-day-2026-10-14')).toHaveTextContent('오늘 · 10월 14일 (수)')
+  expect(screen.queryByTestId('calendar-agenda-day-2026-10-13')).not.toBeInTheDocument()
+})
+
+test('일정이 없으면 90일(빈 청크 3개)에서 자동 불러오기를 멈추고 "다음 30일 더 보기" 로 한 청크씩', async () => {
+  // 끝 센티널이 보이면 곧바로 교차했다고 알리는 IntersectionObserver — 스크롤 없이 「화면에 닿는」 연쇄 불러오기를 일으킨다.
+  const original = globalThis.IntersectionObserver
+  globalThis.IntersectionObserver = class {
+    readonly root = null
+    readonly rootMargin = ''
+    readonly thresholds = []
+    private cb: IntersectionObserverCallback
+    constructor(cb: IntersectionObserverCallback) {
+      this.cb = cb
+    }
+    observe(el: Element) {
+      queueMicrotask(() => this.cb([{ target: el, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver))
+    }
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return []
+    }
+  } as unknown as typeof IntersectionObserver
+  onTestFinished(() => {
+    globalThis.IntersectionObserver = original
+  })
+  const cal = stubCalendar({ events: [], issues: [] })
+  const { user } = openCalendar(cal.handlers)
+  const more = await screen.findByRole('button', { name: '다음 30일 더 보기' })
+  expect(screen.getByTestId('calendar-agenda-empty')).toHaveTextContent('앞으로 90일간 일정이 없습니다')
+  // 첫 조회라 캐시가 없다 — 요청 기록이 곧 청크 수. 12청크까지 이어 부르지 않고 3개에서 멈춘다.
+  const CHUNK1 = { from: '2026-10-12T15:00:00.000Z', to: '2026-11-11T15:00:00.000Z' }
+  const CHUNK2 = { from: '2026-11-11T15:00:00.000Z', to: '2026-12-11T15:00:00.000Z' }
+  const CHUNK3 = { from: '2026-12-11T15:00:00.000Z', to: '2027-01-10T15:00:00.000Z' }
+  expect(cal.requests).toEqual([CHUNK1, CHUNK2, CHUNK3])
+
+  await user.click(more)
+  await waitFor(() => expect(screen.getByTestId('calendar-agenda-empty')).toHaveTextContent('앞으로 120일간 일정이 없습니다'))
+  expect(screen.getByRole('button', { name: '다음 30일 더 보기' })).toBeInTheDocument()
+  expect(cal.requests).toEqual([CHUNK1, CHUNK2, CHUNK3, { from: '2027-01-10T15:00:00.000Z', to: '2027-02-09T15:00:00.000Z' }])
 })

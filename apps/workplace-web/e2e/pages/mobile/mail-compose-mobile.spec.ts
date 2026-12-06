@@ -1,7 +1,8 @@
 // 모바일 메일 작성(WP-583) — 데스크톱용 작은 도크를 줄인 모양 대신, 다른 메일 앱처럼 처음부터 화면 전체 작성 화면.
 // 상단 바 [✕ 닫기] 제목(새 메일/회신/전달) … [➤ 보내기], 최소화·확대 없음, 서식 버튼은 화면 맨 아래.
-// 브라우저가 있어야 판정되는 것만 남긴다 — 화면 전체 덮기·서식 줄·칩·44px(@layout), 시스템 뒤로가기(@platform), 발송 배선 1건(@wiring).
-// 회신·전달 제목, 빈 작성 ✕ 즉시 닫기, 받는사람만 고친 ✕ 임시저장은 페이지 테스트 src/pages/mobile/mailComposeMobile.test.tsx 가 지킨다(WP-971).
+// 브라우저가 있어야 판정되는 것만 남긴다 — 화면 전체 덮기·서식 줄·칩·44px(@layout), 발송 배선 1건(@wiring).
+// 회신·전달 제목, 빈 작성 ✕ 즉시 닫기, 받는사람만 고친 ✕ 임시저장, 시스템 뒤로가기로 닫기(빈 작성·쓴 내용 임시저장), 새 메일 AI 초안(하단 툴바 진입)은
+// 페이지 테스트 src/pages/mobile/mailComposeMobile.test.tsx 가 지키고(WP-971·WP-2432), 첨부 업로드 잠금·attachmentIds 발송은 src/pages/mail/mailComposeAttachments.test.tsx 가 지킨다.
 import type { Page } from '@playwright/test'
 
 import { detail, mailAccount, summary } from '../../factories/mail.factory'
@@ -73,40 +74,6 @@ test('편지쓰기 → 화면 전체 새 메일 화면, 상단 보내기로 발�
   await expect(dock).toHaveCount(0)
 })
 
-test('쓴 내용이 없으면 시스템 뒤로가기는 묻지 않고 작성 화면만 닫고 보던 메일에 머문다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await openInbox(page)
-  await page.getByTestId('mail-row-10').click()
-  const url = page.url()
-  await page.getByTestId('mail-reply').click()
-  await expectFullScreen(page)
-  await page.goBack()
-  await expect(page.getByTestId('mail-compose-dock')).toHaveCount(0)
-  expect(page.url()).toBe(url)
-  await expect(page.getByTestId('mail-reply')).toBeVisible()
-})
-
-test('쓴 내용이 있으면 시스템 뒤로가기는 묻지 않고 임시저장한 뒤 닫고 보던 메일에 머문다(WP-577)', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await openInbox(page)
-  await page.getByTestId('mail-row-10').click()
-  const url = page.url()
-  const draftPosts = trackRequests(page, 'POST', '/api/v1/mail/drafts')
-  await page.getByTestId('mail-reply').click()
-  await expectFullScreen(page)
-  await page.getByTestId('mail-composer-body').click()
-  await page.keyboard.type('길게 쓴 답장')
-
-  // 뒤로가기 → 확인창 없이 남은 저장을 마치고 닫힌다. 보던 메일 그대로, 다음 뒤로가기가 헛돌지 않게 표식도 남지 않는다.
-  await page.goBack()
-  await expect(page.getByTestId('mail-compose-dock')).toHaveCount(0)
-  await draftPosts.waitFor()
-  expect(draftPosts.lastBody()).toMatchObject({ mode: 'reply', sourceMessageId: 10 })
-  expect(draftPosts.lastBody<{ bodyText: string }>()!.bodyText).toContain('길게 쓴 답장')
-  await expect(page.getByText('임시보관함에 저장했어요')).toBeVisible()
-  expect(page.url()).toBe(url)
-  await expect(page.getByTestId('mail-reply')).toBeVisible()
-  expect(await page.evaluate(() => JSON.stringify(history.state?.usr ?? null))).not.toContain('mailCompose')
-})
-
 test('서식 버튼은 화면 맨 아래에 붙는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await openInbox(page)
   await page.getByTestId('mail-row-10').click()
@@ -120,110 +87,15 @@ test('서식 버튼은 화면 맨 아래에 붙는다', { tag: '@layout' }, asyn
   expect(bold.height).toBeGreaterThanOrEqual(36)
   // 본문을 길게 써도 글자가 툴바 위로 그려지지 않는다 — 툴바 자리의 맨 위 요소가 툴바다.
   await page.getByTestId('mail-composer-body').click()
-  for (let i = 0; i < 40; i++) await page.keyboard.press('Enter')
+  // 줄바꿈 40개 — 한 번에 쳐 왕복을 줄인다.
+  await page.keyboard.type('\n'.repeat(40))
   await page.keyboard.type('맨 아래 줄')
   await expectOnTop(page, toolbar, '[data-testid="mail-composer-toolbar"]')
 })
 
-// WP-574 — 모바일 첨부: 상단 바 📎(기본 글자색) → 업로드 중엔 보내기 잠김 + 칩 위 이유 한 줄 → 완료 후 attachmentIds 로 발송.
-test('상단 바 📎 로 첨부하면 칩이 본문 아래(서식 줄 위)에 보이고, 다 올라가야 보내기가 열려 attachmentIds 로 보낸다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  let release: (() => void) | undefined
-  await page.route(
-    (u) => u.pathname === '/api/v1/mail/compose-attachments',
-    (route) => {
-      release = () =>
-        void route.fulfill({
-          status: 201,
-          json: { id: 501, name: '현장사진.jpg', size: 4, mimeType: 'image/jpeg', expiresAt: '2026-10-21T10:00:00Z' },
-        })
-    },
-  )
-  const sends = trackRequests(page, 'POST', '/api/v1/mail/accounts/1/send')
-  await page.route(
-    (url) => url.pathname === '/api/v1/mail/accounts/1/send',
-    (route) => route.fulfill({ status: 200, json: { draftId: 900, sendAt: '2026-11-19T00:00:10Z' } }),
-  )
-  await openInbox(page)
-  await page.getByTestId('mail-row-10').click()
-  await page.getByTestId('mail-reply').click()
-  await expectFullScreen(page)
-
-  // 📎 는 보내기 왼쪽, 주 색(보내기)이 아니라 기본 글자색이다.
-  const attach = page.getByRole('button', { name: '파일 첨부' })
-  const send = page.getByTestId('mail-compose-send')
-  expect((await attach.boundingBox())!.x).toBeLessThan((await send.boundingBox())!.x)
-  const color = (el: Element) => getComputedStyle(el).color
-  expect(await attach.evaluate(color)).not.toBe(await send.evaluate(color))
-
-  const chooser = page.waitForEvent('filechooser')
-  await attach.click()
-  await (await chooser).setFiles({ name: '현장사진.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('JPEG') })
-
-  // 올리는 중 — 보내기 잠김, 모바일에서도 이유가 보인다.
-  await expect(send).toBeDisabled()
-  await expect(page.getByTestId('mail-compose-send-blocked')).toBeVisible()
-  await expect(page.getByTestId('mail-compose-send-blocked')).toHaveText(/올리는 중/)
-  // 칩 목록은 하단 서식 줄과 겹치지 않는다(스크롤 끝에서 서식 줄 위).
-  const chips = page.getByTestId('mail-compose-attachments')
-  await chips.scrollIntoViewIfNeeded()
-  const c = (await chips.boundingBox())!
-  const t = (await page.getByTestId('mail-composer-toolbar').boundingBox())!
-  expect(c.y + c.height).toBeLessThanOrEqual(t.y)
-
-  await expect.poll(() => release != null).toBe(true)
-  release!()
-  await expect(page.locator('[data-testid^="mail-compose-attachment-"][data-status]')).toHaveAttribute('data-status', 'done')
-  // 잠금 이유 줄은 사라지고, live 영역은 빈 채로 남는다.
-  await expect(page.getByTestId('mail-compose-send-blocked')).toHaveCount(0)
-  await expect(page.getByTestId('mail-compose-attachments-status')).toHaveText('')
-  await send.click()
-  await sends.waitFor()
-  expect(sends.lastBody<{ attachmentIds: number[] }>()!.attachmentIds).toEqual([501])
-})
-
-// WP-576 — 모바일 새 메일 AI 초안: 하단 서식 툴바 「AI로 쓰기」 → 지시 → 상단 보내기가 생성 중엔 막히고, 끝나면 본문·제목이 채워진다.
-test('새 메일 AI 초안 — 하단 툴바에서 열어 생성하면 본문·제목이 채워진다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount({ aiEnabled: true })])
-  await mockApi(page, 'GET', '/api/v1/mail/accounts/1/messages', [summary()])
-  const drafts = trackRequests(page, 'POST', '/api/v1/mail/accounts/1/compose-draft')
-  let release!: () => void
-  const held = new Promise<void>((res) => (release = res))
-  await page.route(
-    (u) => u.pathname === '/api/v1/mail/accounts/1/compose-draft',
-    async (route) => {
-      await held
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ subject: '회의 변경 요청', body: '안녕하세요.\n\n목요일로 옮겨도 될까요?' }) })
-    },
-  )
-  await page.goto('/mail/1')
-  await page.getByTestId('mobile-sidebar-trigger').click()
-  const sheet = page.getByTestId('mobile-sidebar-sheet')
-  await sheet.getByTestId('mail-compose-new').click()
-  if (await sheet.isVisible()) await page.keyboard.press('Escape')
-  await expectFullScreen(page)
-
-  await page.getByTestId('mail-compose-to').fill('jihoon@example.com')
-  // AI 버튼은 화면 맨 아래 서식 툴바 안 — 44px 터치 높이.
-  const open = page.getByTestId('mail-composer-toolbar').getByTestId('mail-ai-compose-open')
-  await expectOnTop(page, open, '[data-testid="mail-ai-compose-open"]')
-  expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-  await open.click()
-  await page.getByTestId('mail-ai-compose-instruction').fill('회의를 목요일로 옮기자고 요청')
-  await page.getByTestId('mail-ai-compose-generate').click()
-  await expect(page.getByTestId('mail-ai-compose-generating')).toBeVisible()
-  await expect(page.getByTestId('mail-compose-send')).toBeDisabled()
-
-  release()
-  await drafts.waitFor()
-  expect(drafts.lastBody()).toEqual({ instruction: '회의를 목요일로 옮기자고 요청', to: ['jihoon@example.com'], cc: [], subject: null })
-  await expect(page.getByTestId('mail-composer-body').locator('p')).toHaveText(['안녕하세요.', '', '목요일로 옮겨도 될까요?'])
-  await expect(page.getByTestId('mail-compose-subject')).toHaveValue('회의 변경 요청')
-  await expect(page.getByTestId('mail-ai-compose-bar')).toBeVisible()
-  await expect(page.getByTestId('mail-compose-send')).toBeEnabled()
-})
-
+// WP-574 — 📎 위치·색, 칩 목록이 서식 줄과 겹치지 않는 기하는 여기서 같이 본다(업로드 잠금·attachmentIds 발송은 mailComposeAttachments.test.tsx).
 // UI 리뷰 — 모바일 잠금 이유는 보내기 가까이(상단 바 바로 아래) 한 줄, 꺼진 보내기는 켜진 색과 구분, 칩 ✕·다시 시도·참조/숨은참조·탭은 44px.
-test('첨부 때문에 보내기가 잠기면 상단 바 바로 아래 상태 줄로 알리고, 칩·탭·참조 버튼은 44px 터치 크기다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+test('첨부 때문에 보내기가 잠기면 상단 바 바로 아래 상태 줄로 알리고, 📎 는 보내기 왼쪽·칩은 서식 줄 위이며, 칩·탭·참조 버튼은 44px 터치 크기다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   // 자동 재시도 대기(1s·3s)는 앱 타이머라 실제 시간을 기다리지 않고 page.clock 으로 넘긴다(이동 전에 설치).
   await page.clock.install()
   const held: import('@playwright/test').Route[] = []
@@ -246,6 +118,17 @@ test('첨부 때문에 보내기가 잠기면 상단 바 바로 아래 상태 �
     { name: '사진.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('J') },
   ])
   await expect.poll(() => held.length).toBe(1)
+
+  // 📎 는 보내기 왼쪽, 주 색(보내기)이 아니라 기본 글자색이다.
+  const attach = page.getByRole('button', { name: '파일 첨부' })
+  expect((await attach.boundingBox())!.x).toBeLessThan((await send.boundingBox())!.x)
+  expect(await attach.evaluate((el) => getComputedStyle(el).color)).not.toBe(enabledColor)
+  // 칩 목록은 하단 서식 줄과 겹치지 않는다(스크롤 끝에서 서식 줄 위).
+  const chipList = page.getByTestId('mail-compose-attachments')
+  await chipList.scrollIntoViewIfNeeded()
+  const c = (await chipList.boundingBox())!
+  const t = (await page.getByTestId('mail-composer-toolbar').boundingBox())!
+  expect(c.y + c.height).toBeLessThanOrEqual(t.y)
 
   const statusBar = page.getByTestId('mail-compose-send-blocked')
   // 재시도 타이머는 앞 시도의 응답을 받은 뒤에 걸리므로, 한 번에 4s 를 건너뛰지 않고 걸릴 때마다 시계를 밀며 실패 칩이 뜰 때까지 본다.
@@ -323,7 +206,7 @@ test('서식 줄 여덟 단추가 390px 안에 모두 보이고 44px 다', { tag
   expect(bb.y + bb.height).toBeLessThanOrEqual(vp.height)
 })
 
-test('서식판이 서식 줄 바로 위에 붙고 칩이 44px 다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+test('서식판이 서식 줄 바로 위에 붙고 칩이 44px 이며, 글자색·배경색 칩 줄은 한 줄이다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await openMobileReply(page)
   const bar = page.getByTestId('mail-composer-toolbar')
   await bar.getByRole('button', { name: '서식' }).click()
@@ -343,13 +226,24 @@ test('서식판이 서식 줄 바로 위에 붙고 칩이 44px 다', { tag: '@la
   await expectTouchTarget(sheet.getByRole('group', { name: '정렬' }).getByRole('button').first(), 44)
   await sheet.getByRole('group', { name: '목록' }).getByRole('button').first().scrollIntoViewIfNeeded()
   await expectTouchTarget(sheet.getByRole('group', { name: '목록' }).getByRole('button').first(), 44)
+
+  // 글자색·배경색 칩 줄은 한 줄(모든 칩의 top 이 같다) — 같은 서식판에서 이어 본다.
+  for (const name of ['글자색', '배경색']) {
+    const colors = sheet.getByRole('group', { name }).getByRole('button')
+    await expect(colors).toHaveCount(8)
+    await colors.first().scrollIntoViewIfNeeded()
+    const tops = await colors.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)))
+    expect(new Set(tops).size, `${name} tops ${tops}`).toBe(1)
+    await expectTouchTarget(colors.first(), 44)
+  }
+  await expectNoHorizontalOverflow(page)
 })
 
 test('서식판이 열린 동안 긴 본문의 끝을 서식판 윗변 위로 올려 볼 수 있다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await openMobileReply(page)
   const body = page.getByTestId('mail-composer-body')
   await body.click()
-  for (let i = 0; i < 60; i++) await page.keyboard.press('Enter')
+  await page.keyboard.type('\n'.repeat(60))
   await page.keyboard.type('맨 아래 줄')
 
   await page.getByTestId('mail-composer-toolbar').getByRole('button', { name: '서식' }).click()
@@ -417,7 +311,7 @@ test('표가 마지막 블록이어도 맨 아래 줄을 표 막대 줄 위로 �
   const body = page.getByTestId('mail-composer-body')
   await body.click()
   // 본문이 길어 스크롤이 생기게 한 뒤 맨 끝에 2×2 표를 넣는다.
-  for (let i = 0; i < 60; i++) await page.keyboard.press('Enter')
+  await page.keyboard.type('\n'.repeat(60))
   await bar.getByRole('button', { name: '표 넣기' }).click()
   await page.getByTestId('mail-table-panel').getByRole('button', { name: '2행 2열 표' }).click()
   await expect(page.getByTestId('mail-table-panel')).toHaveCount(0)
@@ -453,20 +347,4 @@ test('표 칸에 긴 문장을 써도 표는 본문 폭 안에서 줄바꿈하�
   const t = (await body.locator('table').boundingBox())!
   const b = (await body.boundingBox())!
   expect(t.width, `table ${t.width} vs body ${b.width}`).toBeLessThanOrEqual(b.width)
-})
-
-test('서식판의 글자색·배경색 칩 줄은 한 줄이고 화면이 옆으로 밀리지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await openMobileReply(page)
-  await page.getByTestId('mail-composer-toolbar').getByRole('button', { name: '서식' }).click()
-  const sheet = page.getByTestId('mail-format-sheet')
-  await expect(sheet).toBeVisible()
-  for (const name of ['글자색', '배경색']) {
-    const chips = sheet.getByRole('group', { name }).getByRole('button')
-    await expect(chips).toHaveCount(8)
-    await chips.first().scrollIntoViewIfNeeded()
-    const tops = await chips.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)))
-    expect(new Set(tops).size, `${name} tops ${tops}`).toBe(1)
-    await expectTouchTarget(chips.first(), 44)
-  }
-  await expectNoHorizontalOverflow(page)
 })

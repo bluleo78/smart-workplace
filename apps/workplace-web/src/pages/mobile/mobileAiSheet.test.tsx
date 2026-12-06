@@ -1,11 +1,13 @@
 // 모바일 AI 시트(WP-191) — 페이지 테스트(WP-981).
 // 탭바 ✦ 칸의 열림 상태(aria-expanded·토글)와 보던 탭 강조 유지, 탭 루트 목록에서 연 시트의 화면 참고 칩 문구(없는 화면 포함)는
-// 브라우저 없이 판정되므로 e2e/pages/mobile/ai-sheet.spec.ts 에서 옮겼다. 생성 중·완료 표시(스트리밍 @platform), 시트 위치·키보드·
-// 애니메이션·겹침(@layout), 끌어 닫기·터치 스크롤(@input)은 E2E 에 남는다.
+// 브라우저 없이 판정되므로 e2e/pages/mobile/ai-sheet.spec.ts 에서 옮겼다. WP-2432: 진입 버튼 ✦(탭바·채팅방 헤더)의 생성 중·완료 점·해제도
+// 열린 통합 SSE 에 프레임을 밀어 넣는 판정이라 옮겼다. 시트 위치·키보드·애니메이션(CSS)·겹침(@layout), 끌어 닫기·터치 스크롤(@input)은 E2E 에 남는다.
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { ask, liveChat } from '@/test/kits/ai/testkit-b2a'
+import { renderMobile } from '@/test/kits/mobile/shell'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 import { mockViewport } from '@/test/viewport'
 
@@ -69,5 +71,50 @@ describe('목록 화면 컨텍스트 칩', () => {
     await openSheetAt('/apps')
     expect(await screen.findByTestId('chat-input')).toBeInTheDocument()
     expect(screen.queryByTestId('chat-context-chip')).not.toBeInTheDocument()
+  })
+})
+
+// 진입 버튼 ✦ 는 전역 채팅 스토어에서 파생된다 — 열려 있는 동안은 idle, 닫힌 사이 생성 중이면 pending, 닫힌 사이 끝나면 완료 점, 열면 해제.
+describe('✦ 진입 버튼 생성 중·완료 표시(WP-2432)', () => {
+  const A = { correlationId: 'corr-a', sessionId: 's-a' }
+
+  test('닫힌 탭바 ✦: 생성 중이면 pending, 닫힌 사이 끝나면 완료 점, 열면 해제', async () => {
+    const live = liveChat()
+    live.queueStart(A)
+    const { user } = renderPage('/chat', { handlers: live.handlers })
+    const tab = await screen.findByTestId('mobile-tab-ai', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(tab).toHaveAttribute('data-ai-activity', 'idle')
+    await user.click(tab)
+    await screen.findByTestId('ai-sheet')
+    await ask(live, '요약해줘')
+    // 생성이 실제로 시작된 신호(중단 단추)를 본 뒤에 — 시작 전 idle 로 헛통과하지 않게 한다.
+    await screen.findByTestId('chat-stop')
+    // 열려 있는 동안엔 표시하지 않는다.
+    expect(tab).toHaveAttribute('data-ai-activity', 'idle')
+    await user.click(tab) // AI 칸 토글로 닫는다
+    await waitFor(() => expect(tab).toHaveAttribute('data-ai-activity', 'pending'))
+    expect(tab).toHaveAttribute('aria-label', 'AI 비서, 답변 생성 중')
+    await live.push('delta', { ...A, text: '요약했어요' })
+    await live.push('done', { ...A, widgets: null })
+    await waitFor(() => expect(tab).toHaveAttribute('data-ai-activity', 'done'))
+    expect(within(tab).getByTestId('ai-trigger-dot')).toBeInTheDocument()
+    await user.click(tab)
+    await waitFor(() => expect(screen.getByTestId('chat-panel')).toHaveTextContent('요약했어요'))
+    await user.click(tab)
+    await waitFor(() => expect(tab).toHaveAttribute('data-ai-activity', 'idle'))
+  })
+
+  test('헤더 ✦(채팅방)도 같은 표시를 쓴다', async () => {
+    const live = liveChat()
+    live.queueStart({ correlationId: 'corr-b', sessionId: 's-b' })
+    const { user } = renderMobile('/chat/channels/1', { handlers: live.handlers })
+    const btn = await screen.findByTestId('mobile-back-ai', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await user.click(btn)
+    await screen.findByTestId('ai-sheet')
+    await ask(live, '질문')
+    await user.click(screen.getByTestId('ai-panel-close'))
+    await waitFor(() => expect(btn).toHaveAttribute('data-ai-activity', 'pending'))
+    await live.push('done', { correlationId: 'corr-b', sessionId: 's-b', widgets: null })
+    await waitFor(() => expect(btn).toHaveAttribute('data-ai-activity', 'done'))
   })
 })

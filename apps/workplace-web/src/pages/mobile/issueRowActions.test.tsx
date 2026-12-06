@@ -3,10 +3,11 @@
 // 브라우저 없이 판정되므로 e2e/pages/mobile/issue-row-actions.spec.ts 에서 옮겼다. 시트는 길게 누르기와 같은 시트를
 // 행의 ⋯ 로 연다 — 길게 누르기 입력 자체(@input)와 선택 바 기하(@layout)는 E2E 에 남는다.
 // 앱 셸을 보지 않으므로 이슈 목록 화면(ProjectDetailPage)만 renderScreen 으로 띄운다 — 행을 눌러 가는 상세는 그리지 않고 이동 주소만 본다(WP-1002).
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { longPress } from '@/test/kits/mobile/longPress'
 import { renderMobileRoute } from '@/test/kits/mobile/mobileScreen'
 import { ProjectIssuesTab } from '@/test/kits/projects/projectTabs'
 import { mockViewport } from '@/test/viewport'
@@ -58,18 +59,6 @@ async function open(group = 'none', extra: ReturnType<typeof issueApi>['handlers
   // 사이클 그룹은 구간마다 같은 행이 그려질 수 있어 findAll 로 기다린다.
   await screen.findAllByTestId('issue-row-21')
   return { ...page, api }
-}
-
-/**
- * 길게 누르기 — 손가락을 댄 채 브라우저가 contextmenu 를 보내고(안드로이드·크롬 터치 에뮬레이션과 같은 순서) 뗀다.
- * useLongPressCapture 는 터치 pointerdown 에서 「발동함」 표식을 새로 걸고, contextmenu 로 발동하며, 뗄 때의 click 을 삼킨다.
- * 발동 뒤엔 시트(모달)가 떠 body 가 pointer-events:none 이라 user-event 로는 뗄 수 없어 브라우저가 보내는 순서대로 직접 보낸다.
- */
-function longPress(target: HTMLElement) {
-  fireEvent.pointerDown(target, { pointerType: 'touch', button: 0 })
-  fireEvent.contextMenu(target)
-  fireEvent.pointerUp(target, { pointerType: 'touch' })
-  fireEvent.click(target)
 }
 
 describe('모바일 이슈 행 액션 시트', () => {
