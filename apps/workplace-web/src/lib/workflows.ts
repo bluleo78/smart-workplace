@@ -187,7 +187,12 @@ export function useUpdateAssignment(id: number) {
   return useMutation({
     mutationKey: workflowKeys.assignmentUpdate(id),
     mutationFn: (body: { kind: AssignmentKind; key: string; userIds: number[] }) => workflowApi.updateAssignments(id, body),
-    onSuccess: (data) => qc.setQueryData(workflowKeys.assignments(id), data),
+    onSuccess: (data) => {
+      qc.setQueryData(workflowKeys.assignments(id), data)
+      // 담당 지정 변화는 서버의 「담당 지정 없음」 검사 결과(상세의 draftProblems)를 바꾼다(WP-2473) — 상세를 다시 받아 문제 목록·배지를 갱신.
+      // exact: 같은 접두의 지정표·버전 쿼리까지 건드리지 않는다. 반환하지 않아 저장 성공 판정이 상세 재조회를 기다리지 않는다.
+      void qc.invalidateQueries({ queryKey: workflowKeys.detail(id), exact: true })
+    },
     onError: (error) => {
       handleApiError(error, '지정을 저장하지 못했습니다')
       return qc.invalidateQueries({ queryKey: workflowKeys.assignments(id) })
