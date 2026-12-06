@@ -67,6 +67,10 @@ export const HOME_CHAT_QUERY_MAX = 10000;
 // 강제 줄바꿈해 말풍선이 폭 상한을 넘어 가로 오버플로하지 않도록 한다(#202).
 const USER_BUBBLE = 'whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl bg-ai-accent px-3 py-1.5 text-sm text-ai-accent-foreground';
 
+// AI 보라 단색 단추(승인·AI에게 수정 요청·모두 승인·보내기) — Button default variant 의 hover:bg-primary/90 을
+// 같은 90% 규칙의 hover:bg-ai-accent/90 로 덮어써 hover 때 테마 파랑으로 바뀌지 않게 한다(WP-2472). button.tsx 는 shadcn 프리미티브라 고치지 않는다.
+const AI_SOLID_BUTTON = 'bg-ai-accent text-ai-accent-foreground hover:bg-ai-accent/90';
+
 interface Props extends AssistantChat {
   /** 헤더 세션 스위처 표시 여부(기본 true). 풀스크린은 좌측 목록이 대신하므로 false. */
   showSessionSwitcher?: boolean;
@@ -628,7 +632,7 @@ export function AIChatPanel({
                           <span className="flex flex-wrap justify-end gap-1">
                             <Button
                               size="sm"
-                              className="bg-ai-accent text-ai-accent-foreground"
+                              className={AI_SOLID_BUTTON}
                               disabled={cardsBusy || (card.phase === 'failed' && pending)}
                               onClick={() =>
                                 card.phase === 'failed' ? onRequestProposalFix(card) : onConfirmActionItem(card)
@@ -652,7 +656,7 @@ export function AIChatPanel({
                     {pendingCount > 1 && (
                       <Button
                         size="sm"
-                        className="mt-3 bg-ai-accent text-ai-accent-foreground"
+                        className={cn('mt-3', AI_SOLID_BUTTON)}
                         disabled={cardsBusy}
                         onClick={onConfirmAllActionItems}
                         data-testid="pending-action-approve-all"
@@ -811,7 +815,7 @@ export function AIChatPanel({
               disabled={!canSend || sendBlocked}
               aria-describedby={notice?.id}
               data-testid="chat-send"
-              className="h-10 w-10 shrink-0 rounded-full bg-ai-accent text-ai-accent-foreground"
+              className={cn('h-10 w-10 shrink-0 rounded-full', AI_SOLID_BUTTON)}
             >
               <ArrowUp className="h-5 w-5" />
             </Button>
@@ -821,7 +825,7 @@ export function AIChatPanel({
               {...keepFocusProps}
               disabled={!canSend || sendBlocked}
               aria-describedby={notice?.id}
-              className="bg-ai-accent text-ai-accent-foreground"
+              className={AI_SOLID_BUTTON}
               data-testid="chat-send"
             >
               {attach.uploading ? '업로드 중…' : '보내기'}

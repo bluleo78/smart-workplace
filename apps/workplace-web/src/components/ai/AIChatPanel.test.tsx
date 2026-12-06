@@ -562,3 +562,12 @@ describe('답 안 인라인 위젯 (#431)', () => {
     expect(issues.queries.at(-1)?.get('assignee')).toBe('me')
   })
 })
+
+// WP-2472 — Button default variant 의 hover:bg-primary/90 이 남으면 hover 때 테마 파랑으로 바뀐다. 보내기 단추는 AI 보라를 유지해야 한다.
+describe('AI 단색 단추 hover (WP-2472)', () => {
+  test('보내기 단추는 hover 때도 AI 보라를 유지한다', () => {
+    renderPanel()
+    expect(send()).toHaveClass('bg-ai-accent', 'hover:bg-ai-accent/90')
+    expect(send().className).not.toContain('hover:bg-primary/90')
+  })
+})
