@@ -30,6 +30,27 @@ const OCC_DATES = ['2026-06-08T01:00:00Z', '2026-06-15T01:00:00Z', '2026-06-22T0
 const occTestId = (occ: string) => `calendar-event-${MASTER_ID}-${occ}`
 
 describe('헤더·보기·표기', () => {
+  // WP-2466 — 목록 보기 빈 상태의 「새 일정」은 사이드바 버튼과 같은 새 일정 창을 연다.
+  test('목록 보기에 일정이 없으면 빈 상태의 「새 일정」이 새 일정 창을 연다 (WP-2466)', async () => {
+    const { user } = await renderCalendar()
+    await user.click(screen.getByTestId('calendar-view-agenda-btn'))
+    const agenda = await screen.findByTestId('calendar-view-agenda')
+    // 빈 상태는 일정 조회가 끝나야 보인다 — 불러오는 중에는 「없음」을 단정하지 않는다
+    await user.click(await within(agenda).findByTestId('calendar-agenda-empty-new'))
+    expect(await screen.findByTestId('calendar-event-dialog')).toBeInTheDocument()
+  })
+
+  // WP-2466 — 일정 조회가 실패하면 0건이 아니라 모르는 상태다. 빈 상태·「새 일정」 대신 달력 위 오류 띠만 보인다.
+  test('목록 보기에서 일정 조회가 실패하면 빈 상태를 보이지 않는다 (WP-2466)', async () => {
+    const { user } = await renderCalendar(
+      {},
+      { handlers: [http.get('/api/v1/calendar/events', () => new HttpResponse(null, { status: 500 }))] },
+    )
+    await user.click(screen.getByTestId('calendar-view-agenda-btn'))
+    expect(await screen.findByTestId('calendar-events-error')).toBeInTheDocument()
+    expect(within(screen.getByTestId('calendar-view-agenda')).queryByTestId('calendar-agenda-empty')).toBeNull()
+  })
+
   // #818 — ‹ › 의 이름이 글리프만이면 무의미하고, 뷰 버튼의 선택 상태가 배경색으로만 보이던 회귀.
   test('이전/다음 버튼 이름이 보기 단위를 따르고 뷰 버튼이 aria-pressed 로 선택을 알린다 (#818)', async () => {
     const { user } = await renderCalendar()

@@ -1,9 +1,11 @@
 // 목록(어젠다) 뷰 — 일정과 이슈 마감일을 날짜 오름차순으로 한 줄씩 나열한다.
 import { format } from 'date-fns'
 import { ko } from 'date-fns/locale'
-import { Flag } from 'lucide-react'
+import { CalendarDays, Flag, Plus } from 'lucide-react'
 
 import { DeclinedTitle } from '@/components/calendar/declinedEvent'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { Button } from '@/components/ui/button'
 import { eventDisplayColor } from '@/lib/calendar'
 import { eventDate } from '@/lib/calendarAgenda'
 import { isDeclinedByMe } from '@/lib/calendarEventView'
@@ -18,8 +20,16 @@ type Row =
   | { kind: 'event'; sortKey: number; event: CalendarEvent }
   | { kind: 'due'; sortKey: number; marker: IssueDueMarker }
 
-// 목록 뷰 컴포넌트
-export function AgendaView({ events, issueDues, onSelectEvent, onSelectIssue }: ViewProps) {
+// 목록 뷰 컴포넌트 — onCreate 는 빈 상태의 「새 일정」 단추용(WP-2466). 없으면 단추를 그리지 않는다.
+// loaded 는 「0건」을 믿어도 되는지 — 불러오는 중·실패에 빈 상태와 「새 일정」을 보이면 일정이 없다고 잘못 알린다(WP-2466). 기본 true.
+export function AgendaView({
+  events,
+  issueDues,
+  onSelectEvent,
+  onSelectIssue,
+  onCreate,
+  loaded = true,
+}: ViewProps & { onCreate?: () => void; loaded?: boolean }) {
   // 일정은 startsAt(종일은 복원 날짜), 마감은 dueDate(자정) 기준으로 한데 모아 오름차순 정렬.
   const rows: Row[] = [
     ...events.map<Row>((e) => ({ kind: 'event', sortKey: eventDate(e).getTime(), event: e })),
@@ -36,8 +46,25 @@ export function AgendaView({ events, issueDues, onSelectEvent, onSelectIssue }: 
     // flex-1 로 남은 높이만 차지해(오류 띠가 위에 떠도) min-h-0 로 줄어들 수 있게 하고 넘치는 만큼 스스로 스크롤한다.
     <div data-testid="calendar-view-agenda" className="flex min-h-0 flex-1 flex-col divide-y overflow-y-auto">
       {rows.length === 0 ? (
-        // 빈 상태
-        <div className="text-center text-muted-foreground py-12">일정이 없습니다</div>
+        // 0건을 믿을 수 없으면(불러오는 중·실패) 아무것도 그리지 않는다 — 실패는 페이지가 달력 위 띠로 알린다
+        loaded && (
+          // 빈 상태 — 맨 텍스트 한 줄이면 이유·다음 행동이 없어 공용 EmptyState(아이콘·제목·설명·새 일정)로 보인다(WP-2466)
+          <EmptyState
+            icon={CalendarDays}
+            title="일정이 없어요"
+            description="이 기간에 표시할 일정이 없습니다."
+            grouped
+            className="justify-center gap-3 py-16"
+            testId="calendar-agenda-empty"
+            action={
+              onCreate ? (
+                <Button size="sm" data-testid="calendar-agenda-empty-new" onClick={onCreate}>
+                  <Plus /> 새 일정
+                </Button>
+              ) : undefined
+            }
+          />
+        )
       ) : (
         rows.map((row) =>
           row.kind === 'event' ? (

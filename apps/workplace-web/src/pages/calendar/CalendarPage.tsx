@@ -225,7 +225,10 @@ export function CalendarPage() {
   const { data: events = [], isSuccess: eventsLoaded } = eventsQuery
   // 내게 할당된 이슈 마감일을 같은 가시 범위로 조회해 읽기전용 오버레이.
   const issueDuesQuery = useMyIssueDues(from, to, { enabled: !mobileAgenda })
-  const { data: issueDues = [] } = issueDuesQuery
+  const { data: issueDues = [], isSuccess: issueDuesLoaded } = issueDuesQuery
+  // 데스크톱 목록의 「0건」을 믿어도 되는지 — 일정·마감 둘 다 조회가 끝나야 빈 상태·「새 일정」을 보인다(WP-2466).
+  // 실패는 isSuccess 가 false 라 함께 걸러진다(오류는 달력 위 띠가 알린다).
+  const rangeLoaded = eventsLoaded && issueDuesLoaded
   // 본문 범위 조회 중 첫 조회에 실패한 것(WP-865) — 일정·이슈 마감 어느 쪽이든 빠진 채 「없음」으로 보이지 않게 달력 위에 알린다.
   const failedRange = [eventsQuery, issueDuesQuery].filter(failedWithoutData)
   const failedRangeTitle = failedWithoutData(eventsQuery) ? '일정을 불러오지 못했습니다' : '이슈 마감을 불러오지 못했습니다'
@@ -926,7 +929,7 @@ export function CalendarPage() {
               </div>
             )}
             {mobileAgenda && <MobileAgendaView agenda={agenda} now={now} onSelectEvent={openEdit} onSelectIssue={openIssue} />}
-            {view === 'agenda' && !isMobile && <AgendaView {...viewProps} />}
+            {view === 'agenda' && !isMobile && <AgendaView {...viewProps} onCreate={() => openNew()} loaded={rangeLoaded} />}
           </Page.Body>
         </Page>
       </MobileSidebarSheet>
