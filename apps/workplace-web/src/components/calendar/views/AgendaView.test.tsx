@@ -44,11 +44,49 @@ describe('AgendaView 거절 일정 (WP-2149)', () => {
     const row = screen.getByTestId('calendar-event-2')
     expect(within(row).queryByTestId('calendar-event-declined-badge')).toBeNull()
     expect(row.querySelector('.line-through')).toBeNull()
+    // 일정이 있으면 빈 상태는 없다(WP-2466)
+    expect(screen.queryByTestId('calendar-agenda-empty')).toBeNull()
   })
 
   it('거절한 일정도 누르면 상세가 열린다', async () => {
     const { onSelectEvent } = setup()
     await userEvent.click(screen.getByTestId('calendar-event-1'))
     expect(onSelectEvent).toHaveBeenCalledWith(declined)
+  })
+})
+
+// WP-2466 — 일정·마감이 0건인 목록 보기는 공용 EmptyState(아이콘·제목·설명·「새 일정」)로 안내한다.
+describe('AgendaView 빈 상태 (WP-2466)', () => {
+  const base = { anchor: new Date(2026, 10, 21), onCreateAt: vi.fn(), onSelectEvent: vi.fn(), onSelectIssue: vi.fn() }
+
+  it('일정·마감이 0건이면 아이콘·제목·설명·「새 일정」 버튼, 누르면 onCreate', async () => {
+    const onCreate = vi.fn()
+    renderWithProviders(<AgendaView {...base} events={[]} issueDues={[]} onCreate={onCreate} />)
+    const empty = screen.getByTestId('calendar-agenda-empty')
+    expect(empty).toHaveTextContent('일정이 없어요')
+    expect(empty).toHaveTextContent('이 기간에 표시할 일정이 없습니다.')
+    expect(empty.querySelector('svg')).not.toBeNull()
+    await userEvent.click(within(empty).getByTestId('calendar-agenda-empty-new'))
+    expect(onCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it('onCreate 가 없으면 버튼을 그리지 않는다', () => {
+    renderWithProviders(<AgendaView {...base} events={[]} issueDues={[]} />)
+    expect(screen.getByTestId('calendar-agenda-empty')).toBeInTheDocument()
+    expect(screen.queryByTestId('calendar-agenda-empty-new')).toBeNull()
+  })
+
+  it('0건을 아직 믿을 수 없으면(loaded=false — 불러오는 중·실패) 빈 상태도 「새 일정」도 그리지 않는다', () => {
+    renderWithProviders(<AgendaView {...base} events={[]} issueDues={[]} onCreate={vi.fn()} loaded={false} />)
+    expect(screen.getByTestId('calendar-view-agenda')).toBeInTheDocument()
+    expect(screen.queryByTestId('calendar-agenda-empty')).toBeNull()
+    expect(screen.queryByTestId('calendar-agenda-empty-new')).toBeNull()
+  })
+
+  it('마감만 있으면 빈 상태가 아니다', () => {
+    const marker = { issueId: 7, projectKey: 'WP', number: 42, title: '로그인 버그', dueDate: '2026-11-21' }
+    renderWithProviders(<AgendaView {...base} events={[]} issueDues={[marker]} onCreate={vi.fn()} />)
+    expect(screen.getByTestId('calendar-issue-due-7')).toBeInTheDocument()
+    expect(screen.queryByTestId('calendar-agenda-empty')).toBeNull()
   })
 })
