@@ -6,7 +6,10 @@ import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { createContext, useCallback, useContext, useMemo, useState } from 'react'
 
 import { useAuth } from '@/hooks/useAuth'
+import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
 import type { DashboardDevice, DashboardWidgetConfig } from '@/types/dashboard'
+
+import { hasUnsavedEdit } from './editDraftDiff'
 
 /** 편집 초안 상태 — 셸 교체(재마운트)를 넘어 유지해야 하는 값만. 모달·강조·공지 같은 일시 상태는 Dashboard 로컬. */
 export interface DashboardEditDraftState {
@@ -14,6 +17,8 @@ export interface DashboardEditDraftState {
   editDevice: DashboardDevice | null
   /** 저장 전 로컬 초안. */
   draft: DashboardWidgetConfig[]
+  /** 편집을 시작할 때의 저장된 레이아웃 — 초안과 견주어 저장하지 않은 변경이 있는지 가린다(WP-2452). */
+  startDraft: DashboardWidgetConfig[]
   /** 여러 단계 undo 스택 — 끝이 가장 최근 스냅샷(빈 배열 = 되돌릴 것 없음). 상한은 MAX_UNDO. */
   undoStack: DashboardWidgetConfig[][]
   /**
@@ -25,7 +30,7 @@ export interface DashboardEditDraftState {
   baseVersion: number | undefined
 }
 
-const EMPTY_EDIT_DRAFT: DashboardEditDraftState = { editDevice: null, draft: [], undoStack: [], session: 0, baseVersion: undefined }
+const EMPTY_EDIT_DRAFT: DashboardEditDraftState = { editDevice: null, draft: [], startDraft: [], undoStack: [], session: 0, baseVersion: undefined }
 
 type DraftStore = [DashboardEditDraftState, Dispatch<SetStateAction<DashboardEditDraftState>>]
 
@@ -45,6 +50,9 @@ export function DashboardEditDraftProvider({ children }: { children: ReactNode }
     state: EMPTY_EDIT_DRAFT,
   })
   const state = stored.owner === owner ? stored.state : EMPTY_EDIT_DRAFT
+  // 저장하지 않은 편집이 있으면 새로고침·탭 닫기 때 이탈 확인을 띄우고 다른 화면의 자동 새로고침도 막는다(WP-2452).
+  // 초안은 이 저장소에 있어 홈을 떠난 동안(SPA 이동)·다른 기기 폭에서도 살아 있으므로 확인도 Dashboard 가 아니라 여기서 켠다.
+  useUnsavedChangesWarning(hasUnsavedEdit(state))
 
   // 갱신은 항상 현재 주인 기준 — 주인이 바뀐 뒤 첫 갱신은 이전 주인의 초안이 아니라 빈 상태에서 출발한다.
   const setState = useCallback<Dispatch<SetStateAction<DashboardEditDraftState>>>(
