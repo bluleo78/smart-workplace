@@ -9,6 +9,8 @@ import { describe, expect, test } from 'vitest'
 import { IssueSidebar } from '@/components/issue/IssueSidebar'
 import type { AuthContextValue } from '@/hooks/auth-context-value'
 import { buildAllIssuesContext } from '@/lib/aiScreenContext/builders/allIssues'
+import { currentScreenContext, ScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
+import { withAppProviders } from '@/test/kits/appProviders'
 import { projectFavoriteHandlers } from '@/test/kits/projects/projectFavorites'
 import { openQuickFacet } from '@/test/kits/projects/quickFilter'
 import { gate } from '@/test/loadErrorRetry'
@@ -37,14 +39,18 @@ const OPTIONS = {
 }
 
 /** /me/issues 요청 파라미터를 모아 두고 CLA·IMS 이슈 한 건씩을 준다. */
-function renderAllIssues(path: string, extra: HttpHandler[] = [], auth?: Partial<AuthContextValue>) {
+function renderAllIssues(path: string, extra: HttpHandler[] = [], auth?: Partial<AuthContextValue>, withProbe = false) {
   const seen: URLSearchParams[] = []
   const seenCounts: URLSearchParams[] = []
-  const view = renderScreen(
+  const routes = (
     <Routes>
       <Route path="/issues" element={<AllIssuesPage />} />
       <Route path="*" element={null} />
-    </Routes>,
+    </Routes>
+  )
+  // withProbe(WP-2489) — AI 화면 맥락 탐침을 Routes 옆에 붙인다(AiScreenContextProvider 는 withAppProviders 가 둔다).
+  const view = renderScreen(
+    withProbe ? withAppProviders(<>{routes}<ScreenContextProbe /></>) : routes,
     {
       path,
       auth,
@@ -217,6 +223,63 @@ describe('모든 이슈 화면 — 결과 건수 안내(WP-2486, 4.1.3)', () => 
     const controls = screen.getByLabelText('이슈 필터: 제목·키').getAttribute('aria-controls')
     expect(controls).toBeTruthy()
     expect(document.getElementById(controls as string)).toContainElement(screen.getByTestId('list-group-CLA'))
+  })
+})
+
+describe('모든 이슈 화면 — AI 화면 맥락(WP-2489)', () => {
+  const failing = () => HttpResponse.json({ message: 'x' }, { status: 500 })
+
+  test('목록 조회가 실패하면 AI 맥락에 「불러오지 못함」을 싣고 건수를 싣지 않는다', async () => {
+    renderAllIssues('/issues', [http.get('/api/v1/me/issues', failing)], undefined, true)
+    await waitFor(() => expect(currentScreenContext()?.scope?.facts).toContainEqual({ label: '목록', value: '불러오지 못함' }))
+    expect(currentScreenContext()?.scope).not.toHaveProperty('count')
+  })
+
+  // 이름 필터가 없으면 선택지가 실패해도 목록은 뜬다 — 그 정상 목록(2건)을 먼저 보인 뒤,
+  // 브라우저 이동(popstate)으로 label 필터를 주소에 붙여 「선택지 실패 → 목록 사라짐」을 만든다(선택지는 처음부터 실패 상태).
+  test('필터 선택지가 실패해 목록이 사라지면 AI 맥락은 이전 건수 대신 「불러오지 못함」을 싣고, 다시 시도가 성공하면 새 조건의 건수가 실린다', async () => {
+    let fail = true
+    // label 목록 응답을 붙잡아 「다시 시도 성공 → 새 목록이 아직 안 옴」 구간을 만든다 — 그 사이 이전 건수(2)가 실리면 안 된다.
+    const labelList = gate()
+    let labelRequested = false
+    const { user } = renderAllIssues(
+      '/issues',
+      [
+        http.get('/api/v1/me/issue-filter-options', () => (fail ? failing() : HttpResponse.json(OPTIONS))),
+        // label 필터가 붙으면 1건만 준다 — 실패 전 건수(2)와 달라야 「새 보고로 돌아왔는지」를 가를 수 있다.
+        http.get('/api/v1/me/issues', async ({ request }) => {
+          const hasLabel = new URL(request.url).searchParams.has('label')
+          if (hasLabel) {
+            labelRequested = true
+            await labelList.promise
+          }
+          const all = [
+            createIssue({ id: 11, projectKey: 'CLA', number: 1, title: '고객 문의' }),
+            createIssue({ id: 21, projectKey: 'IMS', number: 7, title: '재고 점검' }),
+          ]
+          return HttpResponse.json(createIssueSearchResponse(hasLabel ? all.slice(0, 1) : all))
+        }),
+      ],
+      undefined,
+      true,
+    )
+    await screen.findByTestId('list-group-CLA')
+    await waitFor(() => expect(currentScreenContext()?.scope?.count).toBe(2))
+
+    window.history.pushState({}, '', '/issues?label=버그')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    expect(await screen.findByText('필터 선택지를 불러오지 못했어요')).toBeInTheDocument()
+    await waitFor(() => expect(currentScreenContext()?.scope?.facts).toContainEqual({ label: '목록', value: '불러오지 못함' }))
+    expect(currentScreenContext()?.scope).not.toHaveProperty('count')
+
+    fail = false
+    await user.click(screen.getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(labelRequested).toBe(true))
+    expect(screen.queryByText('필터 선택지를 불러오지 못했어요')).not.toBeInTheDocument()
+    expect(currentScreenContext()?.scope).not.toHaveProperty('count')
+    labelList.release()
+    await waitFor(() => expect(currentScreenContext()?.scope?.count).toBe(1))
+    expect(currentScreenContext()?.scope?.facts?.some((f) => f.label === '목록')).toBe(false)
   })
 })
 

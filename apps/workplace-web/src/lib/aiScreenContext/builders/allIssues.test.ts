@@ -19,4 +19,17 @@ describe('buildAllIssuesContext', () => {
     expect(ctx.scope?.facts).toBeUndefined()
     expect(ctx.scope && 'count' in ctx.scope).toBe(false)
   })
+
+  // WP-2489 — 목록을 못 불러온 동안은 입력에 건수가 있어도 싣지 않고 「불러오지 못함」 사실을 싣는다.
+  test('loadFailed 면 count·hasMore 를 싣지 않고 「목록: 불러오지 못함」 사실을 싣는다', () => {
+    const ctx = buildAllIssuesContext({ projectKeys: ['CLA'], facets: {}, count: 12, hasMore: true, loadFailed: true })
+    expect(ctx.scope && 'count' in ctx.scope).toBe(false)
+    expect(ctx.scope && 'hasMore' in ctx.scope).toBe(false)
+    expect(ctx.scope?.facts).toContainEqual({ label: '목록', value: '불러오지 못함' })
+  })
+
+  test('loadFailed 가 없으면 목록 사실이 없다', () => {
+    const ctx = buildAllIssuesContext({ projectKeys: ['CLA'], facets: {}, count: 1 })
+    expect(ctx.scope?.facts?.some((f) => f.label === '목록')).toBe(false)
+  })
 })

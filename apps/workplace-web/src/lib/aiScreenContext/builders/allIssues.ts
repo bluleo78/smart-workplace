@@ -25,6 +25,8 @@ export function buildAllIssuesContext(input: {
   closedIn?: string | null;
   count?: number;
   hasMore?: boolean;
+  /** 목록을 불러오지 못한 상태(WP-2489) — 이전 건수가 남아 AI 가 틀린 건수를 말하지 않게 건수·hasMore 를 빼고 「불러오지 못함」을 싣는다 */
+  loadFailed?: boolean;
 }): AiScreenContext {
   const facts = buildFacts([
     ['프로젝트', input.allHidden ? '(볼 수 있는 프로젝트 없음)' : input.projectKeys.join(', ')],
@@ -34,10 +36,11 @@ export function buildAllIssuesContext(input: {
     ['라벨', input.names?.labels.join(', ')],
     ['유형', input.names?.types.join(', ')],
     ['완료일', input.closedIn ? closedRangeLabel(input.closedIn) : null],
+    ['목록', input.loadFailed ? '불러오지 못함' : null],
   ]);
   const scope = withListState(
     { label: '모든 이슈', facts, refs: buildRefs({ projectKeys: input.projectKeys.join(',') }) },
-    input,
+    input.loadFailed ? {} : input,
   );
   return { view: '모든 이슈', app: 'ISSUE', scope };
 }
