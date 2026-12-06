@@ -211,7 +211,7 @@ export function IssueCycleSection({
       : `${items.length}건 표시 중`
     : undefined;
 
-  const emptyText = sectionEmptyText(hasActiveFilters, cycle !== null, progress?.total ?? 0, !!filters.subtasksOff);
+  const emptyText = sectionEmptyText(hasActiveFilters, cycle !== null, progress?.total ?? 0, !!filters.subtasksOff, !!filters.showAllClosed);
 
   const hasPeriod = !!cycle && !!(cycle.startDate || cycle.endDate);
 
@@ -394,11 +394,18 @@ export function IssueCycleSection({
 // 빈 구간 문구 — 필터가 걸려 비었으면 그 사실이 가장 정확하다. 필터 없이 사이클 행이 0인데 진행률엔 이슈가 있으면
 // 하위 이슈만 있다는 뜻이라 알려 0행과 진행률의 모순을 풀어준다.
 // 백로그 = 진행 중·예정 사이클 밖(완료 사이클에만 남은 이슈 포함) — 문구도 "사이클에 넣지 않은" 이 아니라 그 정의대로.
-function sectionEmptyText(hasActiveFilters: boolean, isCycle: boolean, progressTotal: number, subtasksOff: boolean): string {
+function sectionEmptyText(
+  hasActiveFilters: boolean,
+  isCycle: boolean,
+  progressTotal: number,
+  subtasksOff: boolean,
+  showAllClosed: boolean,
+): string {
   if (hasActiveFilters) return '조건에 맞는 이슈가 없습니다';
   // 「하위 태스크 표시」를 끈 채면 하위 태스크만 남은 구간도 비어 보인다 — 끈 사실을 알려 켜게 한다(WP-2346 리뷰 후속).
   if (subtasksOff) return '표시할 이슈가 없습니다 (「하위 태스크 표시」가 꺼져 있습니다)';
-  if (!isCycle) return '진행 중·예정 사이클에 없는 미완료 이슈가 없습니다';
+  // 「완료 모두 보기」(closed=all)는 필터가 아니라 보기 옵션이라 이 분기까지 온다 — 끝난 이슈도 보이는 상태이므로 「미완료」 문구가 맞지 않는다(WP-2457 리뷰 후속).
+  if (!isCycle) return showAllClosed ? '진행 중·예정 사이클에 없는 이슈가 없습니다' : '진행 중·예정 사이클에 없는 미완료 이슈가 없습니다';
   if (progressTotal > 0) return `표시할 상위 작업이 없습니다 (하위 이슈 ${progressTotal}건 포함)`;
   return '이 사이클에 배정된 작업이 없습니다';
 }

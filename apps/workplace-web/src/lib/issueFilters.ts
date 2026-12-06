@@ -78,7 +78,7 @@ export function normalizeSort(s: IssueSortValue | null): IssueSortValue | null {
   return s && s.key === DEFAULT_SORT.key && s.direction === DEFAULT_SORT.direction ? null : s;
 }
 
-/** 정렬을 뺀 필터 — 「필터가 걸려 있나」 판정(빈 상태 문구·「전체」 칩·필터 지우기)용. 정렬은 그룹·열처럼 표시 옵션이라 필터로 세지 않는다. */
+/** 정렬을 뺀 필터 — 정렬은 그룹·열처럼 표시 옵션이라 필터로 세지 않는다. 「전체」 칩·필터 지우기·filterOnlyKey 의 바탕이다(목록 빈 상태 판정은 hasFilterConditions — WP-2457). */
 export function withoutSort(f: IssueFilters): IssueFilters {
   if (f.sort === undefined && f.direction === undefined) return f;
   const rest = { ...f };
@@ -116,8 +116,9 @@ export function withListOrder(f: IssueFilters, groupBy: string | null): IssueFil
 }
 
 /**
- * 정렬을 뺀 필터만의 정규형 문자열 — 「필터가 걸려 있나」(빈 문자열 = 없음)·일괄 선택 초기화 기준.
- * 정렬·보기·그룹은 필터가 아니라 보지 않는다(목록 빈 상태·사이클 목록 선택·「전체」 판정이 같은 기준을 쓴다).
+ * 정렬을 뺀 필터만의 정규형 문자열(빈 문자열 = 없음) — 일괄 선택 초기화·저장 뷰·「전체」 판정 기준.
+ * 정렬·보기·그룹은 필터가 아니라 보지 않는다. 다만 showAllClosed 는 다른 목록이라 여기서는 필터로 센다 —
+ * 목록 빈 상태 문구만 hasFilterConditions 로 이 옵션을 뺀다(WP-2457).
  */
 export function filterOnlyKey(f: IssueFilters): string {
   return filtersToParams(withoutViewOrder(f), 'list', null).toString();
