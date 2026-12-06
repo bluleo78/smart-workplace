@@ -58,6 +58,7 @@ describe('최근 화면', () => {
     expect(row).toHaveTextContent('기획팀 › 위 › 아래 · 1.2 MB')
     expect(screen.getByTestId('drive-recent-activity-1')).toHaveTextContent('방금 내가 열었음')
     expect(screen.getByTestId('drive-recent-activity-2')).toHaveTextContent('1시간 전 내가 올림')
+    expect(screen.queryByTestId('drive-recent-empty')).not.toBeInTheDocument()
   })
 
   test('빈 응답 → 「최근 파일 없음」', async () => {
@@ -67,6 +68,10 @@ describe('최근 화면', () => {
     // WP-1924: 제목은 빈 상태 규격(14px medium) — 섹션 제목 semibold 가 아니다.
     expect(within(empty).getByText('최근 파일 없음')).toHaveClass('text-sm', 'font-medium')
     expect(within(empty).getByText('최근 파일 없음')).not.toHaveClass('font-semibold')
+    // WP-2460: 형제 화면(별표)처럼 빈 상태 설명과 머리글 보조 문구가 있다.
+    expect(empty).toHaveTextContent('파일을 열거나 올리면 여기에 모입니다.')
+    const meta = screen.getByText('내가 열거나 올린 파일')
+    expect(meta).toHaveClass('hidden', 'text-xs', 'text-muted-foreground', 'sm:inline')
   })
 
   test('조회 실패 → 오류 안내', async () => {
