@@ -8,14 +8,17 @@
 FROM mcr.microsoft.com/playwright:v1.60.0-noble
 
 # GitLab CLI(WP-1276) — 플러그인 gw-repo 가 GitLab MR 을 다룰 때 쓴다. apt 에 없어 공식 릴리스 .deb 를 아키텍처별 해시로 확인해 받는다.
-ARG GLAB_VERSION=1.123.0
-ARG GLAB_SHA256_AMD64=0effb3e550b80fd826b5a50655acc7fe7142728d0afe9a1d5d857aa2fc651f5a
-ARG GLAB_SHA256_ARM64=f7c1930977fdd75bea6735eed0b628d4411536b3208c124101db42d6cfb9378e
+ARG GLAB_VERSION=1.135.0
+ARG GLAB_SHA256_AMD64=e2eba0ce951b1cdf96b7f7b5a81a6048df38f7ee9b62013c771cfbf9c8302a05
+ARG GLAB_SHA256_ARM64=8d11f94990025840e659f9578dde2ca2baf9f33cfc4d32a2a0cb499b64e8c4e1
 
 # Claude Code — 실행하지 않고 빌드 때 플러그인을 받는 데만 쓴다(아래). Claude 이미지와 같은 버전으로 둔다.
 ARG CLAUDE_CODE_VERSION=2.1.330
 # npm 11 최신 — 베이스 npm 11.12 의 CVE(WP-1574). apt-get upgrade 도 같은 이유. Claude 이미지와 같은 버전(테스트가 확인).
 ARG NPM_VERSION=11.21.2
+# npm 이 번들로 품은 tar 는 npm 판을 올려도 7.5.22 그대로다(WP-2448). 같은 7.5 줄 수정판으로 그 자리만 바꾼다 — 4개 이미지가 같은 값을 쓰는지 claude-code 테스트가 본다.
+# tar 8 이 있어야 고쳐지는 CVE 는 npm 이 tar 8 을 품을 때까지 남는다.
+ARG NPM_TAR_VERSION=7.5.24
 # playwright-cli(WP-1404) — 화면 탐색 스킬이 쓰는 브라우저 명령. 두 작업 공간 이미지가 같은 버전을 쓴다.
 ARG PLAYWRIGHT_CLI_VERSION=0.1.15
 
@@ -63,6 +66,13 @@ RUN set -eux; \
 # Claude 이미지와 같은 plugins.lock 을 받아 superpowers 등 개발 절차를 한 벌로 맞춘다(WP-1336).
 RUN set -eux; \
     npm install -g --no-fund --no-audit "npm@${NPM_VERSION}"; \
+    npm_tar="$(npm root -g)/npm/node_modules/tar"; \
+    npm pack --silent --pack-destination /tmp "tar@${NPM_TAR_VERSION}"; \
+    rm -rf "$npm_tar"; mkdir "$npm_tar"; \
+    tar -xzf "/tmp/tar-${NPM_TAR_VERSION}.tgz" -C "$npm_tar" --strip-components=1; \
+    rm "/tmp/tar-${NPM_TAR_VERSION}.tgz"; \
+    test "$(node -p "require(process.argv[1]).version" "$npm_tar/package.json")" = "${NPM_TAR_VERSION}"; \
+    npm --version; \
     npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"; \
     npm cache clean --force; \
     corepack enable

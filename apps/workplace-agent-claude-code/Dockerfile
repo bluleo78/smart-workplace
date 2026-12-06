@@ -15,17 +15,20 @@ ARG TYPESCRIPT_LANGUAGE_SERVER_VERSION=6.0.2
 ARG TYPESCRIPT_VERSION=5.9.3
 # 베이스 node 24 에 딸린 npm 11.12 가 품은 tar·brace-expansion 등이 CVE 로 잡혀(WP-1574) 같은 11 줄 최신으로 올린다.
 ARG NPM_VERSION=11.21.2
+# npm 이 번들로 품은 tar 는 npm 판을 올려도 7.5.22 그대로다(WP-2448). 같은 7.5 줄 수정판으로 그 자리만 바꾼다 — 4개 이미지가 같은 값을 쓰는지 claude-code 테스트가 본다.
+# tar 8 이 있어야 고쳐지는 CVE 는 npm 이 tar 8 을 품을 때까지 남는다.
+ARG NPM_TAR_VERSION=7.5.24
 # playwright-cli(WP-1404) — 화면 탐색 스킬이 쓰는 브라우저 명령. 두 작업 공간 이미지가 같은 버전을 쓴다.
 ARG PLAYWRIGHT_CLI_VERSION=0.1.15
 # GitLab CLI(WP-1276) — 플러그인 gw-repo 가 GitLab MR 을 다룰 때 쓴다. apt 에 없어 공식 릴리스 .deb 를 아키텍처별 해시로 확인해 받는다.
-ARG GLAB_VERSION=1.123.0
-ARG GLAB_SHA256_AMD64=0effb3e550b80fd826b5a50655acc7fe7142728d0afe9a1d5d857aa2fc651f5a
-ARG GLAB_SHA256_ARM64=f7c1930977fdd75bea6735eed0b628d4411536b3208c124101db42d6cfb9378e
+ARG GLAB_VERSION=1.135.0
+ARG GLAB_SHA256_AMD64=e2eba0ce951b1cdf96b7f7b5a81a6048df38f7ee9b62013c771cfbf9c8302a05
+ARG GLAB_SHA256_ARM64=8d11f94990025840e659f9578dde2ca2baf9f33cfc4d32a2a0cb499b64e8c4e1
 # kubectl(WP-2136) — 배포 담당 AI 가 허용 목록 ServiceAccount(WP-2135)로 운영에 반영할 때 쓴다. 다른 AI 는 토큰이 없어 써도 아무것도 못 한다.
 # 운영·PoC 서버(v1.36)와 같은 minor 로 고정한다(kubectl 은 서버와 ±1 minor 까지 맞는다 — 클러스터를 올리면 함께 올린다).
-ARG KUBECTL_VERSION=v1.36.2
-ARG KUBECTL_SHA256_AMD64=1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82
-ARG KUBECTL_SHA256_ARM64=c957eb8c4bea27a3bb35b269edd9082e27f027f7b76b20b5bf4afebc726c6d3e
+ARG KUBECTL_VERSION=v1.36.7
+ARG KUBECTL_SHA256_AMD64=b08f96b43904747897fe569b3c51056b00ddfc67847f6db1bf9fe0c9583a2d26
+ARG KUBECTL_SHA256_ARM64=4e83edb4cc75beae9dc7cfb42be71899d5397a7b6a2384fbe1ae163d4f544aaf
 # helm(WP-2263) — 배포 담당 AI 가 release.mjs 로 운영에 반영할 때 쓴다(helm 이 없으면 release.mjs 가 ENOENT 로 실패한다).
 # 운영 리허설이 Helm 4 라 같은 계열로 고정한다 — 올릴 때 아래 두 해시도 같이 바꾼다.
 ARG HELM_VERSION=v4.3.2
@@ -108,6 +111,13 @@ RUN set -eux; \
 # npm 전역 설치가 가장 단순하고 버전 고정이 확실하다(네이티브 설치는 홈에 깔려 휘발 홈과 맞지 않는다).
 RUN set -eux; \
     npm install -g --no-fund --no-audit "npm@${NPM_VERSION}"; \
+    npm_tar="$(npm root -g)/npm/node_modules/tar"; \
+    npm pack --silent --pack-destination /tmp "tar@${NPM_TAR_VERSION}"; \
+    rm -rf "$npm_tar"; mkdir "$npm_tar"; \
+    tar -xzf "/tmp/tar-${NPM_TAR_VERSION}.tgz" -C "$npm_tar" --strip-components=1; \
+    rm "/tmp/tar-${NPM_TAR_VERSION}.tgz"; \
+    test "$(node -p "require(process.argv[1]).version" "$npm_tar/package.json")" = "${NPM_TAR_VERSION}"; \
+    npm --version; \
     npm install -g --no-fund --no-audit \
       "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
       "typescript-language-server@${TYPESCRIPT_LANGUAGE_SERVER_VERSION}" \

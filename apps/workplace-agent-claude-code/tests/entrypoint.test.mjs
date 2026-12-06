@@ -767,6 +767,31 @@ test('dockerfileInstallsKoreanFont', () => {
   assert.match(dockerfile, /apt-get purge -y fonts-wqy-zenhei/);
 });
 
+test('dockerfilesShareGlabAndNpmTarFixes', () => {
+  // npm 이 번들로 품은 tar 는 npm 판을 올려도 CVE 판 그대로라(WP-2448) 같은 7.5 줄 수정판으로 그 자리만 바꾼다.
+  // 4개 이미지가 같은 값을 쓰고, 덮어쓰기 절차(받기 → 교체 → 판 확인)가 빠지지 않았는지 본다.
+  const apps = ['claude-code', 'codex', 'genia-code', 'opencode'];
+  const dockerfiles = apps.map((app) => [app, readFileSync(join(appDir, '..', `workplace-agent-${app}`, 'Dockerfile'), 'utf8')]);
+  const arg = (d, name) => d.match(new RegExp(`^ARG ${name}=(\\S+)$`, 'm'))?.[1];
+  for (const name of ['NPM_VERSION', 'NPM_TAR_VERSION', 'GLAB_VERSION', 'GLAB_SHA256_AMD64', 'GLAB_SHA256_ARM64']) {
+    const base = arg(dockerfiles[0][1], name);
+    assert.ok(base, `claude-code ${name}`);
+    for (const [app, d] of dockerfiles) assert.equal(arg(d, name), base, `${app} ${name}`);
+  }
+  // glab 은 1.135.0 으로 올린다(WP-2448) — 값이 바뀌었는지 고정해 되돌림을 막는다
+  assert.equal(arg(dockerfiles[0][1], 'GLAB_VERSION'), '1.135.0');
+  // tar 는 수정판으로 고정한다 — 4종이 함께 옛 판으로 돌아가도 일치 단언은 통과하므로(WP-2448 최종 리뷰 지적)
+  assert.equal(arg(dockerfiles[0][1], 'NPM_TAR_VERSION'), '7.5.24');
+  for (const [app, d] of dockerfiles) {
+    // (a) npm 설치 바로 다음 줄에서 번들 tar 위치를 잡는다
+    assert.match(d, /npm install -g --no-fund --no-audit "npm@\$\{NPM_VERSION\}"; \\\n    npm_tar="\$\(npm root -g\)\/npm\/node_modules\/tar"; \\\n/, `${app} npm_tar 위치`);
+    // (b) 고정 판 tar 를 받아 (c) 교체된 판이 맞는지 확인한다
+    assert.match(d, /npm pack --silent --pack-destination \/tmp "tar@\$\{NPM_TAR_VERSION\}"/, `${app} npm pack`);
+    assert.match(d, /test "\$\(node -p "require\(process\.argv\[1\]\)\.version" "\$npm_tar\/package\.json"\)" = "\$\{NPM_TAR_VERSION\}"/, `${app} 판 확인`);
+  }
+  // kubectl 은 운영·PoC 서버(v1.36)와 같은 minor 로 고정한다(WP-2448) — 배포 담당 AI 가 쓰는 claude-code 이미지의 값을 본다.
+  assert.equal(arg(dockerfiles[0][1], 'KUBECTL_VERSION'), 'v1.36.7');});
+
 test('dockerfilesBakePlaywrightCliWithHeadlessChromium', () => {
   // 화면 탐색 스킬은 브라우저를 playwright-cli 로만 다룬다 — 두 작업 공간 이미지 모두 손으로 깔지 않고 바로 쓰게 굳힌다(WP-1404).
   const files = [join(appDir, 'Dockerfile'), join(appDir, '..', 'workplace-agent-genia-code', 'Dockerfile')];
