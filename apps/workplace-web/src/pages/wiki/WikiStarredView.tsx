@@ -63,7 +63,14 @@ export function WikiStarredView() {
   } else if (items.length === 0 && !query.hasNextPage) {
     // 다음 쪽이 남았으면 빈 상태가 아니다 — 받아 둔 행을 다 뺐거나 첫 쪽이 비어도 뒤에 줄이 있을 수 있어, 목록 + 더 보기를 그린다.
     body = (
-      <ListEmptyState icon={Star} title="즐겨찾기 없음" testId="wiki-starred-empty" className="gap-2 px-4 py-12" />
+      // WP-2459: 별을 누르는 곳을 알려 주는 설명을 더한다(드라이브 별표 빈 상태와 같은 구성).
+      <ListEmptyState
+        icon={Star}
+        title="즐겨찾기 없음"
+        description="페이지 위쪽 제목 줄이나 목록 메뉴에서 별을 누르면 여기에 모입니다."
+        testId="wiki-starred-empty"
+        className="gap-2 px-4 py-12"
+      />
     )
   } else {
     body = (
@@ -92,7 +99,8 @@ export function WikiStarredView() {
 
   return (
     <Page data-testid="wiki-starred-view">
-      <Page.Header title="즐겨찾기" />
+      {/* WP-2459: 드라이브 별표와 같이 헤더에 무엇을 모으는 화면인지 meta 로 밝힌다(좁은 폭은 숨김). */}
+      <Page.Header title="즐겨찾기" meta={<span className="hidden text-xs text-muted-foreground sm:inline">별표한 페이지</span>} />
       <Page.Body inset={false} scrollRef={setScrollEl}>
         {body}
       </Page.Body>
