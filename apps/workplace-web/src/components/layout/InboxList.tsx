@@ -60,7 +60,7 @@ import {
   PERSONAL_ASSISTANT_REVOKED_NO_ACTOR,
 } from "@/lib/notifText";
 import { showsLoadError } from "@/lib/queryFailure";
-import { cn } from "@/lib/utils";
+import { cn, objectParticle } from "@/lib/utils";
 import type { NotificationResponse } from "@/types/notification";
 
 /**
@@ -98,12 +98,13 @@ function eventLineText(n: NotificationResponse): string {
 
 /**
  * 노트 공유 알림 문구(WP-579) — 행위자 이름 뒤에 붙는 부분. 접근 승인은 행위자 없이 노트 기준 문구만 쓴다.
- * 공유받음 "{actor}님이 노트 「{title}」을 공유했습니다", 접근 요청 "{actor}님이 「{title}」 접근을 요청했습니다",
+ * 공유받음 "{actor}님이 노트 「{title}」을(를) 공유했습니다", 접근 요청 "{actor}님이 「{title}」 접근을 요청했습니다",
  * 접근 승인 "「{title}」 접근이 승인됐습니다".
+ * 조사(WP-2487) — 「」 안 제목의 받침에 맞춰 「을/를」을 고른다(고정 「을」은 「회의록 메모」처럼 받침 없는 제목에서 틀린다), 한글로 끝나지 않으면 「을(를)」. 제목이 없으면 「노트」.
  */
 function wikiShareText(n: NotificationResponse): string {
   const title = n.wikiPageTitle ?? "노트";
-  if (n.type === "WIKI_SHARED") return `님이 노트 「${title}」을 공유했습니다`;
+  if (n.type === "WIKI_SHARED") return `님이 노트 「${title}」${objectParticle(title)} 공유했습니다`;
   if (n.type === "WIKI_SHARE_ACCESS_REQUESTED")
     return `님이 「${title}」 접근을 요청했습니다`;
   return `「${title}」 접근이 승인됐습니다`;

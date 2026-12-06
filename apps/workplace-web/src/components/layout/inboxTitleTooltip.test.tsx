@@ -84,3 +84,18 @@ test('이슈 필드가 null 인 알림의 이슈 줄에 "null" 이 보이지 않
   })
   await expectNoNullInMetaLine()
 })
+
+// 노트 공유 알림 조사(WP-2487) — 「」 안 제목의 받침에 맞춰 「을/를」(한글로 끝나지 않으면 「을(를)」), 제목이 없으면 「노트」를 쓴다.
+test('노트 공유 알림은 제목 받침에 맞춰 「를」을 쓴다, 제목이 없으면 「노트」를 (WP-2487)', async () => {
+  renderInbox({
+    inbox: [
+      notif({ id: 1, type: 'WIKI_SHARED', wikiPageTitle: '회의록 메모', message: null }),
+      notif({ id: 2, type: 'WIKI_SHARED', wikiPageTitle: null, message: null }),
+      notif({ id: 3, type: 'WIKI_SHARED', wikiPageTitle: 'Q3 Plan', message: null }),
+    ],
+  })
+  const rows = await screen.findAllByTestId('inbox-item')
+  expect(rows.find((r) => r.textContent?.includes('회의록'))).toHaveTextContent('노트 「회의록 메모」를 공유했습니다')
+  expect(rows.find((r) => r.textContent?.includes('「노트」'))).toHaveTextContent('노트 「노트」를 공유했습니다')
+  expect(rows.find((r) => r.textContent?.includes('Q3 Plan'))).toHaveTextContent('노트 「Q3 Plan」을(를) 공유했습니다')
+})
