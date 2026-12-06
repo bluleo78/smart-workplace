@@ -21,14 +21,17 @@ export function AllIssuesResultStatus({
   filterKey,
   reported,
   failed,
+  failureSeq,
 }: {
   filterKey: string
   reported: AllIssuesReported | null
   /** 목록(또는 필터 선택지) 조회가 실패했는가 — 켜지면 건수 대신 실패 문구를 알린다. */
   failed: boolean
+  /** 실패 횟수 — 같은 키에서 실패가 또 일어나면(다시 시도 실패) 값이 커져 실패 문구를 비웠다 다시 채운다. */
+  failureSeq: number
 }) {
   // 알린 문구는 「지금 키」의 것만 둔다(키가 바뀌면 아래에서 비운다) — 같은 키의 재조회로는 다시 채우지 않는다.
-  const [filled, setFilled] = useState<{ text: string; kind: 'failure' | 'count' } | null>(null)
+  const [filled, setFilled] = useState<{ text: string; kind: 'failure' | 'count'; seq: number } | null>(null)
   // 렌더 중 상태 보정 패턴 — 조건 키가 처음 바뀐 순간부터 안내를 켜고 계속 켜 둔다.
   const [prevKey, setPrevKey] = useState(filterKey)
   const [changed, setChanged] = useState(false)
@@ -48,17 +51,34 @@ export function AllIssuesResultStatus({
   const count = reported?.count
   const hasMore = reported?.hasMore ?? false
 
+  const failureFilled = filled?.kind === 'failure'
+  const filledSeq = filled?.seq
+  const filledBlank = filled !== null && filled.text === ''
+
   useEffect(() => {
-    // 실패는 조건이 바뀐 뒤든 아니든(첫 진입 포함) 알린다 — 조용히 빈 화면이 되지 않게. 키 단위로 한 번만.
+    // 실패는 조건이 바뀐 뒤든 아니든(첫 진입 포함) 알린다 — 조용히 빈 화면이 되지 않게.
     if (failed) {
-      if (keyFilled) return
-      const timer = setTimeout(() => setFilled({ text: allIssuesFailureAnnouncement(), kind: 'failure' }), 0)
-      return () => clearTimeout(timer)
+      // 이미 건수를 알린 키에서는 실패를 덮지 않는다.
+      if (countFilled) return
+      // 처음이면 바로 채운다. 같은 키에서 실패가 또 일어났으면(failureSeq 증가) 문구를 먼저 비웠다가(다음 틱) 다시 채워 낭독기가 다시 읽게 한다.
+      if (!keyFilled) {
+        const timer = setTimeout(() => setFilled({ text: allIssuesFailureAnnouncement(), kind: 'failure', seq: failureSeq }), 0)
+        return () => clearTimeout(timer)
+      }
+      if (failureFilled && filledSeq !== failureSeq) {
+        const timer = setTimeout(() => setFilled({ text: '', kind: 'failure', seq: failureSeq }), 0)
+        return () => clearTimeout(timer)
+      }
+      if (failureFilled && filledBlank) {
+        const timer = setTimeout(() => setFilled({ text: allIssuesFailureAnnouncement(), kind: 'failure', seq: failureSeq }), 0)
+        return () => clearTimeout(timer)
+      }
+      return
     }
     if (countFilled || !ready || count === undefined) return
-    const timer = setTimeout(() => setFilled({ text: allIssuesResultAnnouncement(count, hasMore), kind: 'count' }), 0)
+    const timer = setTimeout(() => setFilled({ text: allIssuesResultAnnouncement(count, hasMore), kind: 'count', seq: failureSeq }), 0)
     return () => clearTimeout(timer)
-  }, [ready, failed, keyFilled, countFilled, filterKey, count, hasMore])
+  }, [ready, failed, failureSeq, keyFilled, countFilled, failureFilled, filledSeq, filledBlank, filterKey, count, hasMore])
 
   return (
     <div role="status" aria-live="polite" aria-atomic="true" className="sr-only" data-testid="all-issues-result-status">

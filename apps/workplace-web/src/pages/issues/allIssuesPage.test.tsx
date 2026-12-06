@@ -174,6 +174,43 @@ describe('모든 이슈 화면 — 결과 건수 안내(WP-2486, 4.1.3)', () => 
     await waitFor(() => expect(region().textContent).toBe('이슈 1건'))
   })
 
+  // 다시 시도가 또 실패해도 failed 는 계속 true — 실패마다 문구를 비웠다 다시 채워 낭독기가 다시 읽게 한다(WP-2486 후속).
+  test('다시 시도가 또 실패하면 실패 문구를 비웠다 다시 채운다', async () => {
+    let calls = 0
+    const { user } = renderAllIssues('/issues', [
+      http.get('/api/v1/me/issues', () => {
+        calls += 1
+        return HttpResponse.json({ message: 'x' }, { status: 500 })
+      }),
+    ])
+    await waitFor(() => expect(region().textContent).toBe('이슈 목록을 불러오지 못했습니다'))
+    // 문구가 바뀐 기록 — 비워졌다 다시 채워진 때를 센다.
+    const texts: string[] = []
+    const observer = new MutationObserver(() => texts.push(region().textContent ?? ''))
+    observer.observe(region(), { childList: true, characterData: true, subtree: true })
+    const before = calls
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(calls).toBeGreaterThan(before))
+    await waitFor(() => expect(texts.filter((t) => t === '이슈 목록을 불러오지 못했습니다').length).toBeGreaterThan(0))
+    observer.disconnect()
+    expect(texts).toContain('')
+    expect(region().textContent).toBe('이슈 목록을 불러오지 못했습니다')
+  })
+
+  // 필터 선택지 조회 실패 화면은 목록이 언마운트된다 — 다시 시도로 목록이 돌아오면 옛 보고가 아니라 새 결과의 건수를 읽는다.
+  test('필터 선택지 실패 뒤 다시 시도로 목록이 돌아오면 새 결과 건수를 알린다', async () => {
+    let optionsFail = true
+    const { user } = renderAllIssues('/issues?label=버그', [
+      http.get('/api/v1/me/issue-filter-options', () =>
+        optionsFail ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json(OPTIONS),
+      ),
+    ])
+    await waitFor(() => expect(region().textContent).toBe('이슈 목록을 불러오지 못했습니다'))
+    optionsFail = false
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(region().textContent).toBe('이슈 2건'))
+  })
+
   test('검색 입력의 aria-controls 가 결과 영역 id 와 같다', async () => {
     renderAllIssues('/issues')
     await screen.findByTestId('list-group-CLA')

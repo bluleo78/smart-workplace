@@ -144,8 +144,12 @@ export default function AllIssuesPage() {
   // 콜백이 키에 의존하므로 조건이 바뀌면 목록이 (자리채움이 끝난 새 결과로) 다시 보고해 새 키가 붙는다.
   // 키 계산은 공용 함수가 맡는다(정렬·그룹·열만 빼고 closed=all 은 결과를 바꾸므로 남긴다).
   const listKey = useMemo(() => allIssuesResultKey(params.toString()), [params])
-  // 목록 조회 실패 — IssueListView 가 마운트 때 false 로 먼저 알리므로 false 는 「실패 없음」이다.
-  const [listFailed, setListFailed] = useState(false)
+  // 목록 조회 실패(실패 여부·누적 횟수) — IssueListView 가 마운트 때 false 로 먼저 알리므로 false 는 「실패 없음」이다.
+  const [listFailure, setListFailure] = useState({ failed: false, count: 0 })
+  const onFailedChange = useCallback(
+    (failed: boolean, count: number) => setListFailure((prev) => (prev.failed === failed && prev.count === count ? prev : { failed, count })),
+    [],
+  )
   const [reported, setReported] = useState<AllIssuesReported | null>(null)
   const onLoadedChange = useCallback(
     (count: number, hasMore: boolean, settled: boolean) => {
@@ -158,14 +162,24 @@ export default function AllIssuesPage() {
     },
     [listKey],
   )
+  // 목록이 그려지지 않는 화면(전부 볼 수 없음·필터 선택지 실패)에서는 목록이 언마운트돼 옛 보고·실패가 남는다 —
+  // 그대로 두면 이미 본 조건으로 돌아왔을 때 남은 건수를 새 결과로 알리거나 새 결과 뒤에도 바른 건수를 다시 읽지 못한다.
+  // 그래서 목록이 없는 동안 비워 두고, 목록이 다시 마운트돼 새로 보고할 때만 안내하게 한다(렌더 중 상태 보정).
+  const listShown = !allHidden && !optionsFailed
+  if (!listShown && (reported !== null || listFailure.failed || listFailure.count !== 0)) {
+    setReported(null)
+    setListFailure({ failed: false, count: 0 })
+  }
   // 주소의 프로젝트가 모두 볼 수 없는 것이면 목록을 부르지 않아 보고가 없다 — 0건으로 안내한다.
   const announced = useMemo(
     () => (allHidden ? { key: listKey, count: 0, hasMore: false, settled: true } : reported),
     [allHidden, listKey, reported],
   )
   // 실패 — 목록 조회 실패나 필터 선택지 실패. 목록을 부르지 않는 allHidden 은 실패가 아니다.
-  // 선택지 실패 화면에서는 목록이 언마운트돼 listFailed 가 옛 값으로 남을 수 있어, 목록이 그려질 때만 listFailed 를 본다.
-  const announcedFailed = !allHidden && (optionsFailed || listFailed)
+  // 목록이 없는 동안 listFailure 는 위에서 비워 두므로 optionsFailed 와 listFailure.failed 를 그대로 합친다.
+  // failureSeq: 선택지 실패는 한 번 알리면 되니 0, 목록 실패는 누적 실패 횟수 — 다시 시도가 또 실패하면 다시 알리게 한다.
+  const announcedFailed = !allHidden && (optionsFailed || listFailure.failed)
+  const failureSeq = listFailure.count
   const facets = useMemo(() => meFacetParams(params), [params])
   const screenContext = useMemo(
     () =>
@@ -302,7 +316,7 @@ export default function AllIssuesPage() {
         {/* 저장 뷰 칩 — 필터 칩 줄 위(WP-2318). */}
         <AllIssuesViewChips />
         {/* WP-2486: 필터·검색 결과 건수를 스크린리더에 알리는 화면 밖 live region(4.1.3). */}
-        <AllIssuesResultStatus filterKey={listKey} reported={announced} failed={announcedFailed} />
+        <AllIssuesResultStatus filterKey={listKey} reported={announced} failed={announcedFailed} failureSeq={failureSeq} />
         <FilterLine
           className="py-2"
           data-testid="all-issues-filter"
@@ -356,7 +370,7 @@ export default function AllIssuesPage() {
               columns={columns}
               groupBy={groupBy}
               onLoadedChange={onLoadedChange}
-              onFailedChange={setListFailed}
+              onFailedChange={onFailedChange}
             />
           )}
         </div>
