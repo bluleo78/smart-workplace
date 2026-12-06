@@ -16,6 +16,7 @@ import { useAgentAccounts } from '../../../hooks/queries/useAgentAccounts';
 import { useAgentRuntimeSummaries } from '../../../hooks/queries/useAgentRuntime';
 import { useAgents } from '../../../hooks/queries/useAgents';
 import { useWorkspaceAssistant } from '../../../hooks/queries/useAssistant';
+import { shouldShowAssistantDesignationBanner } from '../../../lib/agentAssistantBanner';
 import { clickableRowProps } from '../../../lib/clickableRowProps';
 import type { AgentResponse } from '../../../types/agent';
 import type { AgentAccountResponse } from '../../../types/agentAccount';
@@ -54,7 +55,7 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
   return (
     // 탭 본문 전체가 「목록」 도움말 절로 이어진다(WP-1507) — 더 좁은 칸(개인 비서 표시)은 안쪽에서 덮는다.
     <div className="space-y-6" data-help="agents.list">
-      {/* 지금 해야 할 일 배너 — ① 에이전트가 없으면 추가부터 ② 있는데 공통 비서가 없으면 지정. 이유(공통 비서가 없으면…)는 매뉴얼 도움말로 옮겼다. */}
+      {/* 지금 해야 할 일 배너 — ① 에이전트가 없으면 추가부터 ② 지정할 수 있는 에이전트(개인 비서 제외)가 있는데 공통 비서가 없으면 지정(WP-2480). 이유(공통 비서가 없으면…)는 매뉴얼 도움말로 옮겼다. */}
       {isEmpty ? (
         <div
           data-testid="agent-roster-empty"
@@ -62,7 +63,12 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
         >
           아직 에이전트가 없어요. 「+ 새 에이전트」로 추가한 뒤 공통 비서로 지정하세요.
         </div>
-      ) : ws.data && ws.data.agentUserId == null ? (
+      ) : shouldShowAssistantDesignationBanner({
+        agentsLoaded: agents.isSuccess,
+        agents: agents.data,
+        assistantLoaded: ws.data != null,
+        assistantAgentUserId: ws.data?.agentUserId,
+      }) ? (
         <div
           data-testid="workspace-assistant-empty"
           className="rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning-foreground"
