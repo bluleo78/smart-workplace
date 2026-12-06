@@ -307,7 +307,19 @@ describe('ReportLocationDialog', () => {
 
     test('빈 트리의 안내는 기본으로 「다음 리포트 때 「리포트」를 만들어요」', async () => {
       open({ pages: [], currentPageId: 0, dialogProps: { blockedRootIds: [] } })
-      expect(await screen.findByText('고를 페이지가 없으면 다음 리포트 때 「리포트」을 만들어요.')).toBeInTheDocument()
+      expect(await screen.findByText('고를 페이지가 없으면 다음 리포트 때 「리포트」를 만들어요.')).toBeInTheDocument()
+    })
+
+    // WP-2488: 기본 안내의 조사는 이름 받침에 맞춘다 — 받침 있음 「을」
+    test('WP-2488 기본 안내는 받침 있는 이름에 「을」을 쓴다', async () => {
+      open({ pages: [], currentPageId: 0, dialogProps: { blockedRootIds: [], home: '회의록' } })
+      expect(await screen.findByText('고를 페이지가 없으면 다음 리포트 때 「회의록」을 만들어요.')).toBeInTheDocument()
+    })
+
+    // WP-2488: 한글이 아닌 이름은 「을(를)」로 둔다
+    test('WP-2488 기본 안내는 한글이 아닌 이름에 「을(를)」을 쓴다', async () => {
+      open({ pages: [], currentPageId: 0, dialogProps: { blockedRootIds: [], home: 'Reports' } })
+      expect(await screen.findByText('고를 페이지가 없으면 다음 리포트 때 「Reports」을(를) 만들어요.')).toBeInTheDocument()
     })
 
     test('emptyText 를 쓴다', async () => {

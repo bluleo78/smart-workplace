@@ -20,7 +20,7 @@ import { Input } from '@/components/ui/input'
 import { SearchInput } from '@/components/ui/search-input'
 import { isImeComposing } from '@/lib/imeKey'
 import { SELECTED_ROW_CLASS } from '@/lib/selectionStyles'
-import { cn } from '@/lib/utils'
+import { cn, objectParticle } from '@/lib/utils'
 import type { WikiPageSummary, WikiSpace } from '@/types/wiki'
 
 import { useCreatePage, useMovePage } from '../../hooks/queries/useWikiMutations'
@@ -62,7 +62,7 @@ type BaseProps = {
    * 지금 위치와 그 조상은 AI 보고 규칙처럼 남긴다 — 빼면 「지금 위치」가 사라진다. 없으면 `blockedRootIds`·AI 보고 갈래만 뺀다.
    */
   isBlockedPage?: (page: WikiPageSummary) => boolean
-  /** 고를 페이지가 하나도 없을 때의 안내 — 없으면 「고를 페이지가 없으면 다음 리포트 때 「{home}」을 만들어요.」. */
+  /** 고를 페이지가 하나도 없을 때의 안내 — 없으면 「고를 페이지가 없으면 다음 리포트 때 「{home}」을/를 만들어요.」(조사 규칙은 아래 기본값 주석). */
   emptyText?: string
   /** 저장 요청 중 — 「저장」을 잠근다. */
   saving?: boolean
@@ -111,7 +111,8 @@ function ReportLocationBody(props: Props) {
     home = '리포트',
     description = '새 리포트를 고른 페이지 아래에 만들어요. 이미 만든 리포트는 그대로 둬요.',
     isBlockedPage,
-    emptyText = `고를 페이지가 없으면 다음 리포트 때 「${home}」을 만들어요.`,
+    // 기본 안내의 조사는 이름 받침에 맞춘다(WP-2488) — 고정 「을」이면 「리포트」처럼 받침 없는 이름이 어긋난다.
+    emptyText = `고를 페이지가 없으면 다음 리포트 때 「${home}」${objectParticle(home)} 만들어요.`,
     saving = false,
     helpId,
     onClose,
