@@ -302,7 +302,8 @@
   --dashboard-accent: oklch(0.7 0.18 300);
   --dashboard-accent-foreground: oklch(0.985 0 0);
   --ai-accent: oklch(0.72 0.15 293);
-  --ai-accent-foreground: oklch(0.985 0 0);
+  /* 다크 ai-accent 는 밝은 보라라 그 위 글자는 어두운 색 — 흰 글자는 2.49:1 이었다(WP-2469, aiAccentTokens.test 가 4.5:1 고정) */
+  --ai-accent-foreground: oklch(0.18 0 0);
   --ai-accent-subtle: oklch(0.2 0.04 293);
   /* 접속자 색(다크) — 밝은 색 + 어두운 글자. 캐럿은 어두운 본문 배경 대비 10:1 이상. */
   --presence-1: oklch(0.8 0.11 25);

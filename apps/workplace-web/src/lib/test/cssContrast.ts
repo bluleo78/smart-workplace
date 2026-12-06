@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 // 색 토큰 대비 테스트 공용 도우미 — index.css 원본 값을 읽어 WCAG 대비를 브라우저 없이 계산한다.
-// presenceTokens.test(접속자 색)·statusTextTokens.test(버전 비교 추가·삭제 문구)가 함께 쓴다.
+// presenceTokens.test(접속자 색)·statusTextTokens.test(버전 비교 추가·삭제 문구)·aiAccentTokens.test(AI accent 채움 위 글자)가 함께 쓴다.
 // oklch → 선형 sRGB(OKLab 표준 행렬, 색역 밖은 자름) → WCAG 상대 휘도. 토큰은 리터럴 oklch 여야 읽힌다(var()·color-mix 는 못 읽는다).
 
 /** index.css 원문 — 토큰 값이 아닌 규칙(구분선 기본 색 등)을 확인하는 테스트도 함께 쓴다. */
