@@ -375,6 +375,15 @@ describe('이슈 목록 사이클 그룹 (#878)', () => {
       '진행 중·예정 사이클에 없는 미완료 이슈가 없습니다',
     )
   })
+
+  // WP-2457 리뷰 후속 — 「완료 모두 보기」는 필터가 아니라 보기 옵션이라 빈 백로그 분기에 오는데, 끝난 이슈도 보이는 상태라 「미완료」 문구가 맞지 않는다.
+  test('완료 모두 보기에서 빈 백로그 문구는 「미완료」 없이 나온다', async () => {
+    const api = setup({ backlog: [] })
+    renderProjectScreen(`/projects/${KEY}?closed=all`, { handlers: api.handlers })
+    expect(await screen.findByTestId('list-cycle-empty-backlog')).toHaveTextContent(
+      /^진행 중·예정 사이클에 없는 이슈가 없습니다$/,
+    )
+  })
 })
 
 // WP-2070 — sticky 일괄 작업 바 표지(data-sticky-bulk-bar). 슬롯의 scroll-padding(:has) 이 바 높이만큼 위 여백을 줘 Shift+Tab 초점이 바 뒤로 가려지지 않게 하는 근거다.
