@@ -8,6 +8,21 @@
 /* 패널 경계선을 끄는 동안(useResizeHandle 이 body 에 data-panel-resizing) — 패널 폭을 따라 움직이는 요소의 transition 을 끈다(WP-892). */
 @custom-variant panel-resizing (&:where([data-panel-resizing] *));
 
+/*
+ * 동작 줄이기(prefers-reduced-motion: reduce) — 공용 열림·닫힘 모션(tw-animate-css 의 animate-in/out)을 끈다(WP-2479).
+ * tw-animate 에는 reduce 규칙이 없고 공용 ui/* 도 motion-reduce:animate-none 을 달지 않아, 동작 줄이기를 켠 사용자에게도
+ * 통합 검색 팔레트·대화상자·팝오버가 확대·페이드로 열렸다. ui/* 는 shadcn CLI 관리 파일이라 손대지 않고 여기서 한 번에 끈다.
+ * 규칙을 @layer 밖에 두는 이유: 레이어 밖 선언이 utilities 레이어의 animate-in 보다 우선하므로 !important 가 필요 없다.
+ * animation: none 이면 Radix Presence 가 닫을 때 애니메이션 끝을 기다리지 않고 바로 언마운트한다.
+ * 로딩 스피너·펄스(animate-spin·animate-pulse)는 진행 표시라 건드리지 않는다.
+ */
+@media (prefers-reduced-motion: reduce) {
+  [class*='animate-in'],
+  [class*='animate-out'] {
+    animation: none;
+  }
+}
+
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
