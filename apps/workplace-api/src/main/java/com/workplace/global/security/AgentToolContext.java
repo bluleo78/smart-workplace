@@ -14,6 +14,7 @@ public final class AgentToolContext {
   private static final Pattern VALID = Pattern.compile("^[a-z0-9-]{1,40}$");
   private static final ThreadLocal<String> TOOL = new ThreadLocal<>();
   private static final ThreadLocal<Boolean> SUPPRESS = new ThreadLocal<>();
+  private static final ThreadLocal<Boolean> TOKEN_AUTH = new ThreadLocal<>();
 
   private AgentToolContext() {}
 
@@ -39,6 +40,17 @@ public final class AgentToolContext {
   public static void clear() {
     TOOL.remove();
     SUPPRESS.remove();
+    TOKEN_AUTH.remove();
+  }
+
+  /** 이번 요청이 PAT·AI 키 토큰으로 인증됐음을 표시한다(JWT·Internal 은 표시하지 않음, WP-2454). */
+  public static void markTokenAuth() {
+    TOKEN_AUTH.set(Boolean.TRUE);
+  }
+
+  /** 이번 요청이 토큰(PAT·AI 키)으로 인증됐는지. */
+  public static boolean tokenAuth() {
+    return Boolean.TRUE.equals(TOKEN_AUTH.get());
   }
 
   /** 명시 보고 처리 중에는 부수 쓰기(상태 변경·챗 글)가 작업 터치를 일으키지 않게 한다 — 보고한 상태가 되돌려지지 않도록. */
