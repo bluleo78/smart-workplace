@@ -22,10 +22,12 @@ export const agentKeys = {
 };
 
 // includePersonal=true 면 개인 비서(자동 생성 AGENT)까지 포함해 조회한다.
-export function useAgents(includePersonal = false) {
+// options.enabled=false 면 조회하지 않는다(WP-2476 — 필요할 때만 부르는 보조 조회용). 기본 true.
+export function useAgents(includePersonal = false, { enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: agentKeys.list(includePersonal),
     queryFn: () => listAgents(includePersonal),
+    enabled,
   });
 }
 
