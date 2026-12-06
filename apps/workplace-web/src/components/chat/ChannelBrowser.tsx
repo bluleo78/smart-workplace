@@ -1,7 +1,8 @@
 // 공개 채널 탐색 모달 — q 검색 + 결과 목록. 비멤버엔 "참여". 비공개는 서버 미반환.
-import { Hash } from 'lucide-react'
-import { useState } from 'react'
+import { Hash, SearchX } from 'lucide-react'
+import { useRef, useState } from 'react'
 
+import { ListEmptyState } from '@/components/issue/ListEmptyState'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -27,6 +28,10 @@ export function ChannelBrowser({
   // 모달 열린 동안에만 검색 호출.
   const { data: channels, isLoading } = useDiscoverChannels(debounced, open)
   const join = useJoinChannel()
+  // 「검색어 지우기」 단추는 목록이 돌아오면 사라지므로, 누른 뒤 포커스를 검색 칸으로 옮겨 키보드 사용자가 바로 이어 입력하게 한다.
+  const searchRef = useRef<HTMLInputElement>(null)
+  // 조회에 실제로 쓰인 검색어(공백 제거) — 0건 문구를 가르는 기준. 입력 중인 query 가 아니라 debounced 라서 결과와 문구가 어긋나지 않는다.
+  const term = debounced.trim()
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -36,6 +41,7 @@ export function ChannelBrowser({
           <DialogDescription className="sr-only">채널 탐색</DialogDescription>
         </DialogHeader>
         <Input
+          ref={searchRef}
           data-testid="channel-browser-search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -44,9 +50,30 @@ export function ChannelBrowser({
         />
         <div className="max-h-80 space-y-1 overflow-y-auto">
           {isLoading && <div className="px-1 text-sm text-muted-foreground">불러오는 중…</div>}
-          {channels?.length === 0 && (
-            <div className="px-1 py-4 text-sm text-muted-foreground">공개 채널이 없어요.</div>
-          )}
+          {/* 0건 — 검색어가 있으면 「검색 결과 없음」(공용 ListEmptyState + 검색어 지우기, 연락처 화면과 같은 모양), 없으면 「공개 채널 없음」으로 가른다(WP-2462, 디자인 시스템 06 §B).
+              공백만 입력한 경우는 검색어 없음으로 본다 — trim 한 값(term)으로 유무를 판단한다. */}
+          {channels?.length === 0 &&
+            (term ? (
+              <ListEmptyState
+                icon={SearchX}
+                title="검색 결과가 없습니다"
+                description={`「${term}」에 맞는 채널이 없습니다`}
+                action={{
+                  label: '검색어 지우기',
+                  testId: 'channel-browser-clear-search',
+                  onClick: () => {
+                    setQuery('')
+                    searchRef.current?.focus()
+                  },
+                }}
+                testId="channel-browser-empty"
+                className="py-8"
+              />
+            ) : (
+              <div data-testid="channel-browser-empty" className="px-1 py-4 text-sm text-muted-foreground">
+                공개 채널이 없어요.
+              </div>
+            ))}
           {channels?.map((c) => (
             <div
               key={c.id}
