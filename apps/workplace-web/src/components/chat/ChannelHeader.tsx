@@ -61,6 +61,8 @@ export function ChannelHeader({
   // 보관 해제 — 이름이 겹쳐 거절되면 막다른 오류 대신 새 이름 대화창으로 잇는다(WP-1084).
   const unarchive = useUnarchiveChannel(channel.id, { onNameTaken: onUnarchiveNameTaken })
   const del = useDeleteChannel()
+  // 멤버 수 단추의 접근 이름 — 모바일·데스크톱 공통, 데스크톱은 같은 문구를 툴팁(title)으로도 보인다(숫자만 보이는 단추를 「멤버 N명」으로 읽게 함, WP-2464).
+  const membersLabel = `멤버 ${channel.memberCount}명`
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   // 서버 권한과 같게 나눈다(WP-1132) — 이름 변경은 채널 OWNER/ADMIN(requireManage), 보관·보관 해제는 OWNER 또는 시스템 ADMIN(requireOwner).
@@ -146,7 +148,7 @@ export function ChannelHeader({
             <button
               type="button"
               data-testid="channel-members-btn"
-              aria-label={`멤버 ${channel.memberCount}명`}
+              aria-label={membersLabel}
               onClick={onOpenMembers}
               className="flex h-11 shrink-0 items-center gap-1 px-2 text-sm text-muted-foreground"
             >
@@ -211,6 +213,8 @@ export function ChannelHeader({
               type="button"
               className="ml-2 flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
               data-testid="channel-members-btn"
+              aria-label={membersLabel}
+              title={membersLabel}
               onClick={onOpenMembers}
             >
               <Users className="h-4 w-4" />
