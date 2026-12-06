@@ -13,6 +13,7 @@ import { ASSIGNEE_NONE } from '@/pages/projects/hooks/assigneeFacet';
 
 import { facetSearchable, summarizeFacet } from './facetSummary';
 import { FacetValueList } from './FacetValueList';
+import { FILTER_FOCUS_WITHIN_RING } from './focusRing';
 import type { FacetDef, FacetValue } from './types';
 import { type QuickFilterInput, useQuickFilter } from './useQuickFilter';
 
@@ -59,7 +60,7 @@ function QuickFacetPanel({
   return (
     <div className="space-y-2" data-testid={`quick-filter-panel-${facet.key}`}>
       {facetSearchable(facet) && (
-        <label className="flex h-8 items-center gap-2 rounded-md border px-2">
+        <label className={cn('flex h-8 items-center gap-2 rounded-md border px-2', FILTER_FOCUS_WITHIN_RING)}>
           <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           <input
             value={query}

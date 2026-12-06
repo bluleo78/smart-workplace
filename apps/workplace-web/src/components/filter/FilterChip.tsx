@@ -3,9 +3,11 @@
 import { X } from 'lucide-react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover';
+import { cn } from '@/lib/utils';
 
 import { summarizeFacet } from './facetSummary';
 import { FacetValueList } from './FacetValueList';
+import { FILTER_FOCUS_RING } from './focusRing';
 import type { FacetDef, FacetValue } from './types';
 
 export function FilterChip({
@@ -32,7 +34,7 @@ export function FilterChip({
         <PopoverTrigger asChild>
           <button
             type="button"
-            className="inline-flex items-center gap-1"
+            className={cn('inline-flex items-center gap-1 rounded-full', FILTER_FOCUS_RING)}
             data-testid={isAndCombine ? `filter-chip-${facet.key}-and` : undefined}
           >
             <span className="text-muted-foreground">{facet.label}:</span>
@@ -59,7 +61,7 @@ export function FilterChip({
         type="button"
         aria-label={`${facet.label} 필터 제거`}
         data-testid={`filter-chip-${facet.key}-remove`}
-        className="rounded-full p-1.5 hover:bg-accent"
+        className={cn('rounded-full p-1.5 hover:bg-accent', FILTER_FOCUS_RING)}
         onClick={onClear}
       >
         <X className="h-3 w-3" />

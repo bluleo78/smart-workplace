@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 import { FacetValueList } from './FacetValueList';
+import { FILTER_FOCUS_RING } from './focusRing';
 import type { FacetDef, FacetValue, FilterValue } from './types';
 
 /** 방향 고정 팝오버와 화면 끝 사이 여백(px). */
@@ -70,7 +71,7 @@ export function AddFilterButton({
                 <button
                   key={f.key}
                   type="button"
-                  className="flex w-full items-center gap-2 rounded p-1.5 text-left text-sm hover:bg-accent"
+                  className={cn('flex w-full items-center gap-2 rounded p-1.5 text-left text-sm hover:bg-accent', FILTER_FOCUS_RING)}
                   data-testid={`add-filter-facet-${f.key}`}
                   onClick={() => setActiveKey(f.key)}
                 >
@@ -87,7 +88,7 @@ export function AddFilterButton({
             <div className="space-y-1">
               <button
                 type="button"
-                className="mb-1 text-xs text-muted-foreground hover:text-foreground"
+                className={cn('mb-1 rounded text-xs text-muted-foreground hover:text-foreground', FILTER_FOCUS_RING)}
                 onClick={() => setActiveKey(null)}
               >
                 ← {active.label}
