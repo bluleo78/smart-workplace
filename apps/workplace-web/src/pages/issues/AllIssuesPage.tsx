@@ -138,8 +138,6 @@ export default function AllIssuesPage() {
   const columns = useMemo(() => columnState.columns.filter((k) => !isCustomColumnKey(k)), [columnState.columns])
   const chosenColumns = useMemo(() => columnState.chosen.filter((k) => !isCustomColumnKey(k)), [columnState.chosen])
 
-  // 목록이 보고하는 건수 — AI 화면 컨텍스트용. 값이 같으면 이전 상태를 돌려 재계산을 건너뛴다.
-  const [loaded, setLoaded] = useState<{ count: number; hasMore: boolean } | null>(null)
   // 결과 건수 안내(WP-2486) — 건수와 함께 「그 보고가 나온 조건 키」를 둔다. 정렬·그룹·열은 건수와 무관하니 키에서 뺀다.
   // 콜백이 키에 의존하므로 조건이 바뀌면 목록이 (자리채움이 끝난 새 결과로) 다시 보고해 새 키가 붙는다.
   // 키 계산은 공용 함수가 맡는다(정렬·그룹·열만 빼고 closed=all 은 결과를 바꾸므로 남긴다).
@@ -149,7 +147,6 @@ export default function AllIssuesPage() {
   const [reported, setReported] = useState<AllIssuesReported | null>(null)
   const onLoadedChange = useCallback(
     (count: number, hasMore: boolean, settled: boolean) => {
-      setLoaded((prev) => (prev && prev.count === count && prev.hasMore === hasMore ? prev : { count, hasMore }))
       setReported((prev) =>
         prev && prev.key === listKey && prev.count === count && prev.hasMore === hasMore && prev.settled === settled
           ? prev
@@ -166,6 +163,12 @@ export default function AllIssuesPage() {
   // 실패 — 목록 조회 실패나 필터 선택지 실패. 목록을 부르지 않는 allHidden 은 실패가 아니다.
   // 선택지 실패 화면에서는 목록이 언마운트돼 listFailed 가 옛 값으로 남을 수 있어, 목록이 그려질 때만 listFailed 를 본다.
   const announcedFailed = !allHidden && (optionsFailed || listFailed)
+  // AI 화면 컨텍스트의 건수 — 지금 조건(listKey)에서 나온 보고만 쓴다(WP-2489). 조건이 바뀐 뒤 새 결과가 오기 전이나
+  // 실패에서 돌아와 목록이 다시 보고하기 전에는 이전 조건의 건수가 남아 있으므로 싣지 않는다.
+  // 값(원시)만 꺼내 memo 의존성으로 쓴다 — 같은 건수에서 settled 만 바뀐 보고로 화면 컨텍스트를 다시 등록하지 않게.
+  const currentReport = reported && reported.key === listKey ? reported : null
+  const reportedCount = currentReport?.count
+  const reportedHasMore = currentReport?.hasMore
   const facets = useMemo(() => meFacetParams(params), [params])
   const screenContext = useMemo(
     () =>
@@ -177,10 +180,12 @@ export default function AllIssuesPage() {
         names,
         closedIn: filters.closedIn,
         // 전부 볼 수 없으면 목록을 부르지 않으므로 이전 건수를 쓰지 않고 0 건으로 둔다.
-        count: allHidden ? 0 : loaded?.count,
-        hasMore: allHidden ? false : loaded?.hasMore,
+        count: allHidden ? 0 : reportedCount,
+        hasMore: allHidden ? false : reportedHasMore,
+        // 목록을 못 보이는 동안(선택지·목록 실패, WP-2489) — builder 가 건수를 빼고 「불러오지 못함」을 싣는다.
+        loadFailed: announcedFailed,
       }),
-    [projectKeys, hiddenKeys, allHidden, facets, names, filters.closedIn, loaded],
+    [projectKeys, hiddenKeys, allHidden, facets, names, filters.closedIn, reportedCount, reportedHasMore, announcedFailed],
   )
   useRegisterAiScreenContext(screenContext)
 
