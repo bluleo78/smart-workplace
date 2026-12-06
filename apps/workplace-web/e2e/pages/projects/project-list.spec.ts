@@ -1,4 +1,5 @@
-// 프로젝트 목록 모니터링 리스트 E2E — 목록 API → 행(진행률) 배선 1건(@wiring)만 남긴다.
+// 프로젝트 목록 모니터링 리스트 E2E — 목록 API → 행(진행률) 배선 1건(@wiring)과,
+// jsdom 이 잴 수 없는 최근 활동 시각 칸의 줄바꿈·넘침(@layout, WP-2458)만 둔다.
 // 배지·유형 칩·즐겨찾기 핀과 사용자별 저장 키(WP-701)·행 클릭 이동·빈 상태·여러 페이지 이어 받기와 이름순(WP-863)은
 // 페이지 테스트 src/pages/projects/projectList.test.tsx 가, 만들기 대화상자 유효성은 projectCreateValidation.test.tsx 가 지킨다(WP-971).
 // mockApi 는 url.pathname 정확 일치(=exact path, 글로브 X). 기존 projects.spec.ts 패턴 참조.
@@ -66,8 +67,20 @@ test.describe('최근 활동 시각 (WP-2458)', { tag: ['@layout'] }, () => {
       const mRow = await boxOf(page.getByTestId('project-row-MIN'))
       expect(hRow.height).toBeCloseTo(mRow.height, 0)
 
-      // (c) 글자가 시각 칸(w-14) 밖으로 넘치지 않고, 칸(justify-end)이 넘쳐 아바타가 왼쪽 이웃 칸으로 밀리지도 않는다.
-      expect(await hours.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      // (c) 글자가 시각 칸(w-14) 밖으로 넘치지 않는다 — Chromium 은 오른쪽 정렬 글자가 넘치면 왼쪽으로 삐져나와 scrollWidth 로는 못 잡는다
+      // (w-12 + nowrap 으로 깨 overLeft 에서 실패 확인). 넘치는 방향은 엔진마다 달라 글자 자체(Range) 상자를 양쪽 모두 스팬 상자와 비교한다.
+      // 웹 글꼴이 바뀐 뒤 재야 폭이 맞다.
+      await page.evaluate(() => document.fonts.ready)
+      const text = await hours.evaluate((el) => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const t = range.getBoundingClientRect()
+        const b = el.getBoundingClientRect()
+        return { overLeft: b.left - t.left, overRight: t.right - b.right }
+      })
+      expect(text.overLeft).toBeLessThanOrEqual(0.5)
+      expect(text.overRight).toBeLessThanOrEqual(0.5)
+      // 칸(justify-end)이 넘쳐 아바타가 왼쪽 이웃 칸으로 밀리지도 않는다.
       const stack = await boxOf(hours.locator('xpath=preceding-sibling::span[1]'))
       const parent = await boxOf(hours.locator('xpath=..'))
       expect(stack.x).toBeGreaterThanOrEqual(parent.x - 0.5)
