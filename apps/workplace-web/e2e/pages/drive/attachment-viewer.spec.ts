@@ -1,6 +1,8 @@
 // 통합 첨부 뷰어(WP-277) — 드라이브 단건 E2E. 브라우저가 있어야 판정되는 것만 남긴다 — 헤더·확대·패널 겹침 기하(@layout),
-// 브라우저가 못 그리는 이미지·PDF 렌더(@platform), 키보드 넘김·포커스(@input).
-// 0 바이트·PDF 위장 차단·늦은 응답·딥링크 없음·요약/참조 패널·AI 꺼짐·재조회로 빠진 파일·데스크톱 배치는 src/pages/drive/drivePreview.test.tsx 가 지킨다(WP-984).
+// PDF 렌더(@platform), 표·확대 이미지 안 키보드 스크롤(@input).
+// 0 바이트·PDF 위장 차단·늦은 응답·딥링크 없음·요약/참조 패널·AI 꺼짐·재조회로 빠진 파일·데스크톱 배치(WP-984)와
+// HEIC 미지원·‹ › ←/→ 넘김과 끝의 포커스·⋯ 메뉴가 열린 채 →·접근 이름·포커스 복귀는 src/pages/drive/drivePreview.test.tsx,
+// 좁은 창(lg 미만)의 요약 패널 접힘은 src/components/viewer/ViewerMobileBars.test.tsx 가 지킨다(WP-2433).
 // 드라이브 route 모킹은 공용 fixture(e2e/fixtures/drive-mock.ts) — 모바일 뷰어 spec 과 같이 쓴다.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -75,17 +77,6 @@ test('확장자 없는 긴 이름도 헤더 버튼이 화면 안에 남는다', 
   await expect(page.getByTestId('preview-download')).toBeInViewport()
 })
 
-test('브라우저가 못 그리는 이미지(HEIC)는 빈 그림 대신 미지원 화면과 다운로드', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  // WP-250: HEIC 는 image/heic 로 분류된다 — 크롬은 그리지 못하므로 img error 로 미지원 화면에 넘어가야 한다.
-  const body = Buffer.from('ftypheic — chromium cannot decode this')
-  await stubDriveFiles(page, [{ id: 72, name: 'photo.heic', mimeType: 'image/heic', sizeBytes: body.length }], { 72: body })
-  await openPreview(page, 'photo.heic')
-  const notice = page.getByTestId('preview-unsupported')
-  await expect(notice).toContainText('이 형식은 미리 볼 수 없어요')
-  await expect(notice.getByRole('button', { name: '다운로드' })).toBeVisible()
-  await expect(page.getByTestId('preview-body').locator('img')).toHaveCount(0)
-})
-
 test('PDF 는 모든 페이지를 세로로 그리고 현재 페이지를 보여 준다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
   const pdf = fs.readFileSync(path.join(HERE, '../../fixtures/sample-3p.pdf'))
   await stubDriveFiles(page, [{ id: 72, name: 'three.pdf', mimeType: 'application/pdf', sizeBytes: pdf.length }], { 72: pdf })
@@ -113,41 +104,6 @@ test('PDF 를 300% 로 확대해도 페이지 왼쪽 끝까지 스크롤된다',
   })
   expect(r.overflow).toBe(true)
   expect(r.pageLeft).toBeGreaterThanOrEqual(r.docLeft - 1)
-})
-
-test.describe('묶음 넘김', () => {
-  const files = [
-    { id: 80, name: 'a.txt', mimeType: 'text/plain', sizeBytes: 1 },
-    { id: 81, name: 'b.txt', mimeType: 'text/plain', sizeBytes: 1 },
-    { id: 82, name: 'c.txt', mimeType: 'text/plain', sizeBytes: 1 },
-  ]
-  test('‹ › 와 ←/→ 로 넘기고 끝에선 버튼이 없다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, files, { 80: 'A', 81: 'B', 82: 'C' })
-    await openPreview(page, 80)
-    await expect(page.getByTestId('preview-meta')).toContainText('1 / 3')
-    await expect(page.getByRole('button', { name: '이전 파일' })).toHaveCount(0)
-    await page.getByRole('button', { name: '다음 파일' }).click()
-    await expect(page.getByTestId('preview-body')).toContainText('B')
-    await page.keyboard.press('ArrowRight')
-    await expect(page.getByTestId('preview-body')).toContainText('C')
-    await expect(page.getByRole('button', { name: '다음 파일' })).toHaveCount(0)
-    // 끝에서 사라진 버튼 대신 포커스는 반대쪽 버튼으로.
-    await expect(page.getByRole('button', { name: '이전 파일' })).toBeFocused()
-    await expect(page.getByTestId('viewer-live')).toHaveText('c.txt, 3개 중 3번째')
-    await expect(page).toHaveURL(/preview=82/)
-  })
-
-  test('2건 묶음에서 끝에 닿으면 반대쪽 버튼으로 포커스가 옮겨진다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, files.slice(0, 2), { 80: 'A', 81: 'B' })
-    await openPreview(page, 80)
-    await page.getByRole('button', { name: '다음 파일' }).click()
-    await expect(page.getByTestId('preview-body')).toContainText('B')
-    await expect(page.getByRole('button', { name: '이전 파일' })).toBeFocused()
-    await page.getByRole('button', { name: '이전 파일' }).click()
-    await expect(page.getByTestId('preview-body')).toContainText('A')
-    await expect(page.getByRole('button', { name: '다음 파일' })).toBeFocused()
-  })
-
 })
 
 test('AI 사이드 패널을 연 채로 뷰어가 패널을 가리지 않고, 패널에서 → 는 넘기지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -295,23 +251,6 @@ async function emulateInstalledApp(page: Page) {
   })
 }
 
-test('⋯ 메뉴가 열린 채 → 를 눌러도 파일이 넘어가지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await emulateInstalledApp(page)
-  await stubDriveFiles(page, [
-    { id: 80, name: 'a.txt', mimeType: 'text/plain', sizeBytes: 1 },
-    { id: 81, name: 'b.txt', mimeType: 'text/plain', sizeBytes: 1 },
-  ], { 80: 'A', 81: 'B' })
-  await openPreview(page, 80)
-  await expect(page.getByTestId('preview-meta')).toContainText('1 / 2')
-  await page.getByRole('button', { name: '더 보기' }).click()
-  await expect(page.getByRole('menuitem', { name: '브라우저에서 열기' })).toBeVisible()
-  await page.keyboard.press('ArrowRight')
-  await page.keyboard.press('ArrowRight')
-  await expect(page.getByTestId('preview-meta')).toContainText('1 / 2')
-  await expect(page).toHaveURL(/preview=80/)
-  await expect(page.getByTestId('preview-body')).toContainText('A')
-})
-
 test('라이트 테마에서도 ⋯ 메뉴는 뷰어처럼 어두운 배경으로 뜬다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await emulateInstalledApp(page)
   await stubDriveFiles(page, [{ id: 82, name: 'c.txt', mimeType: 'text/plain', sizeBytes: 1 }], { 82: 'C' })
@@ -328,31 +267,6 @@ test('라이트 테마에서도 ⋯ 메뉴는 뷰어처럼 어두운 배경으�
     return (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255
   })
   expect(luminance).toBeLessThan(0.3)
-})
-
-test('뷰어 접근 이름은 전체 파일명 + 미리보기이고, 닫으면 연 버튼으로 포커스가 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  const name = '아주-긴-파일명-'.repeat(8) + 'v3.txt'
-  await stubDriveFiles(page, [{ id: 97, name, mimeType: 'text/plain', sizeBytes: 1 }], { 97: 'X' })
-  await openPreview(page, name)
-  await expect(page.getByRole('dialog', { name: `${name} 미리보기` })).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(page.getByTestId('attachment-viewer')).toHaveCount(0)
-  await expect(page.getByRole('button', { name, exact: true })).toBeFocused()
-})
-
-test('좁은 화면(lg 미만)에서는 드라이브여도 요약 패널을 접은 채 연다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await page.setViewportSize({ width: 900, height: 800 })
-  await stubDriveFiles(page, [{ id: 93, name: 'narrow.md', mimeType: 'text/markdown', sizeBytes: 5 }], { 93: '# hi' }, {
-    summary: { 93: { summary: '좁은 화면 요약', status: 'DONE' } },
-  })
-  await openPreview(page, 93)
-  // ✨ 는 보이되(요약 가능) 패널은 접힘 — 본문 아래로 쌓여 본문을 가리지 않게.
-  await expect(page.getByRole('button', { name: 'AI 요약' })).toBeVisible()
-  await expect(page.getByTestId('viewer-side-panel')).toHaveCount(0)
-  await expect(page.getByTestId('viewer-summary-sheet')).toHaveCount(0)
-  await page.getByRole('button', { name: 'AI 요약' }).click()
-  // lg 미만은 모바일 배치(WP-278) — 요약은 본문 아래 패널 대신 바텀시트로 열린다.
-  await expect(page.getByTestId('viewer-summary-sheet').getByTestId('drive-summary-card')).toContainText('좁은 화면 요약')
 })
 
 test('좁은 창(900px) + 마우스는 모바일 배치여도 확대 툴바를 쓰고, 툴바는 하단 액션 바 위에 뜬다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

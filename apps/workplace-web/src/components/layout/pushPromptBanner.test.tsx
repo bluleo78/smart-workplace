@@ -85,6 +85,36 @@ describe('PushPromptBanner', () => {
     await waitFor(() => expect(localStorage.getItem('pushPromptDismissed')).toBe('1'))
   })
 
+  // e2e inbox 배너 테스트에서 옮김 — 닫음은 기기별로 저장돼 새로 열어도 다시 보이지 않는다(저장을 지우면 다시 보이는 것이 양성 대조).
+  test('미구독이면 배너가 보이고 닫으면 저장돼 다시 열어도 보이지 않는다', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    const first = renderBanner()
+    expect(await screen.findByTestId('push-prompt-banner')).toBeInTheDocument()
+    await first.user.click(screen.getByTestId('push-prompt-dismiss'))
+    expect(screen.queryByTestId('push-prompt-banner')).not.toBeInTheDocument()
+    expect(localStorage.getItem('pushPromptDismissed')).toBe('1')
+    first.unmount()
+
+    const second = renderBanner()
+    // 서버 설정 조회가 끝난 뒤에도 없어야 한다 — 조회 중이라 없는 것과 구분한다.
+    await waitFor(() => expect(second.queryClient.getQueryState(['push', 'config'])?.status).toBe('success'))
+    expect(screen.queryByTestId('push-prompt-banner')).not.toBeInTheDocument()
+    second.unmount()
+
+    localStorage.removeItem('pushPromptDismissed')
+    renderBanner()
+    expect(await screen.findByTestId('push-prompt-banner')).toBeInTheDocument()
+  })
+
+  // WP-922 — 보이는 크기는 작게 두고 ::after 로 터치 영역을 44px 이상으로 넓힌다. 계산 스타일은 jsdom 이 못 재므로 클래스로 지킨다
+  // (실제 44px 이상인지는 e2e notification-settings 의 @layout 테스트가 잰다).
+  test('「알림 켜기」·「배너 닫기」는 ::after 로 터치 영역을 넓히는 클래스를 가진다', async () => {
+    vi.mocked(getPushSupport).mockReturnValue('default')
+    renderBanner()
+    expect((await screen.findByTestId('push-prompt-enable')).className).toContain('after:-inset-y-3.5')
+    expect(screen.getByTestId('push-prompt-dismiss').className).toContain('after:-inset-2')
+  })
+
   test('알림 설정 링크는 onNavigate 뒤 설정 화면으로 간다', async () => {
     vi.mocked(getPushSupport).mockReturnValue('denied')
     const { user, onNavigate, location } = renderBanner()

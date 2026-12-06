@@ -4,34 +4,15 @@
 import type { Page } from '@playwright/test'
 
 import type { NotificationSettings, UpdateNotificationSettingsRequest } from '../../src/types/notificationSettings'
-import { defaultNotificationSettings } from '../factories/notificationSettings.factory'
+import { applyNotificationSettings, defaultNotificationSettings } from '../factories/notificationSettings.factory'
 
 export const NOTIFICATION_SETTINGS_PATH = '/api/v1/notification-settings'
-
-/** PUT 본문을 상태에 반영 — 서버처럼 칸 값은 앱 스위치와 따로 보존한다. */
-function apply(state: NotificationSettings, req: UpdateNotificationSettingsRequest): NotificationSettings {
-  return {
-    apps: state.apps.map((a) => ({
-      ...a,
-      enabled: req.apps?.[a.app] ?? a.enabled,
-      items: a.items.map((it) => {
-        const next = { ...it }
-        for (const c of req.cells ?? []) {
-          if (c.item !== it.item) continue
-          if (c.actor === 'HUMAN') next.human = c.enabled
-          else next.agent = c.enabled
-        }
-        return next
-      }),
-    })),
-  }
-}
 
 export async function mockNotificationSettings(page: Page, initial: NotificationSettings = defaultNotificationSettings()) {
   let state = initial
   await page.route(`**${NOTIFICATION_SETTINGS_PATH}`, async (route) => {
     const method = route.request().method()
-    if (method === 'PUT') state = apply(state, route.request().postDataJSON() as UpdateNotificationSettingsRequest)
+    if (method === 'PUT') state = applyNotificationSettings(state, route.request().postDataJSON() as UpdateNotificationSettingsRequest)
     else if (method !== 'GET') return route.fallback()
     await route.fulfill({ json: state })
   })

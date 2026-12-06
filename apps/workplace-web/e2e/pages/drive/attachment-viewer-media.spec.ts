@@ -1,5 +1,6 @@
 // 통합 첨부 뷰어 영상·오디오(WP-281) — 데스크톱(chromium). 드라이브 묶음에서 실제 webm·mp3 를 열어 브라우저 기본 플레이어로 재생한다.
-// 실제 미디어 디코드·재생·서명 재생 주소 Range(206) 받기(@platform, WP-1532), 영상 키보드 처리(@input), 플레이어 크기(@layout) — 모두 브라우저가 있어야 판정된다(WP-984).
+// 실제 미디어 디코드·재생·서명 재생 주소 Range(206) 받기(@platform, WP-1532), 영상 키보드 처리(@input), 플레이어 크기·안내 위치(@layout) — 모두 브라우저가 있어야 판정된다(WP-984).
+// 닫을 때 미디어 정리·주소 발급 거절·미지원 판정·자동재생 거부 폴백·전체화면 Esc 가드·재생 불가 영상의 Space 는 src/components/viewer/ViewerBody.playback.test.tsx 로 옮겼다(WP-2433).
 // 픽스처: e2e/fixtures/sample-10s.webm(VP8+Opus 160×120 10초)·sample-10s.mp3(10초). 재생 불가 = 쓰레기 바이트 .mov
 // (실제 HEVC 는 macOS Chromium 이 하드웨어 디코더로 틀 수 있어 "재생 불가" 를 결정적으로 만들지 못한다).
 
@@ -8,7 +9,6 @@ import type { Locator, Page } from '@playwright/test'
 import { audioFile, type DriveStubFile, isPlaybackPath, stubDriveFiles, videoFile } from '../../fixtures/drive-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { SAMPLE_WEBM } from '../../fixtures/samples'
-import { pausePageClock } from '../../fixtures/touch'
 import { gate } from '../../fixtures/wait'
 
 const SPACE_ID = 1
@@ -169,39 +169,12 @@ test('큰 영상은 다 받기를 기다리지 않고 서명 재생 주소로 Ra
   }
 })
 
-test('닫으면 미디어 요소가 정리되고 재생 주소 요청을 놓는다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubDriveFiles(page, [videoFile(80, 'clip-a.webm')], { spaceId: SPACE_ID })
-  await openViewer(page, 'clip-a.webm')
-  const video = page.getByTestId('media-video')
-  await expect.poll(async () => (await state(video)).paused).toBe(false)
-  await page.getByRole('button', { name: '닫기', exact: true }).click()
-  await expect(page.getByTestId('attachment-viewer')).toHaveCount(0)
-  await expect(page.locator('video, audio')).toHaveCount(0)
-})
-
-test('재생 주소 발급이 거절되면(권한·휴지통) 오류 화면과 다시 시도·다운로드', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubDriveFiles(page, [videoFile(80, 'gone.webm', { playbackStatus: 404 })], { spaceId: SPACE_ID })
-  await openViewer(page, 'gone.webm')
-  const err = page.getByTestId('preview-error')
-  await expect(err).toContainText('미리보기를 불러오지 못했습니다.')
-  await expect(err.getByRole('button', { name: '다시 시도' })).toBeVisible()
-  await expect(err.getByRole('button', { name: '다운로드' })).toBeVisible()
-  await expect(page.locator('video')).toHaveCount(0)
-})
-
-test('재생할 수 없는 영상은 미지원 화면과 다운로드로 바뀐다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+test('재생할 수 없는 영상의 미지원 안내는 본문 가운데에 놓인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  // 미지원 판정·다시 받기(POST 2회)·다운로드·video 제거는 src/components/viewer/ViewerBody.playback.test.tsx 가 지킨다 — 여기서는 좌표만 잰다.
   await stubDriveFiles(page, [BROKEN], { spaceId: SPACE_ID })
-  const issued: string[] = []
-  page.on('request', (r) => {
-    if (new URL(r.url()).pathname === `/api/v1/drive/files/${BROKEN.id}/playback-url`) issued.push(r.method())
-  })
   await openViewer(page, 'broken.mov')
   const notice = page.getByTestId('preview-unsupported')
   await expect(notice).toContainText('이 형식은 미리 볼 수 없어요')
-  // WP-1532: 첫 오류에 주소를 한 번 다시 받아(만료·새 버전 대비) 시도하고, 그래도 안 되면 미지원 — 되풀이하지 않는다.
-  expect(issued).toEqual(['POST', 'POST'])
-  await expect(notice.getByRole('button', { name: '다운로드' })).toBeVisible()
-  await expect(page.locator('video')).toHaveCount(0)
   // 안내는 본문 가운데(미디어 본문은 flex — m-auto 없으면 왼쪽 위에 붙는다).
   const n = (await notice.boundingBox())!
   const b = (await page.getByTestId('preview-body').boundingBox())!
@@ -219,48 +192,6 @@ test('오디오는 큰 아이콘·이름·기본 플레이어로 재생된다', 
   await expect(audio).toHaveAttribute('aria-label', 'voice.mp3')
   await expect.poll(async () => (await state(audio)).paused).toBe(false)
   await expect(page.getByTestId('viewer-zoom-bar')).toHaveCount(0)
-})
-
-test('자동재생이 거부되면 가운데 재생 버튼으로 폴백한다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  // 플래그가 켜진 동안 play() 를 NotAllowedError 로 거부한다(iOS 비동기 play 거부 흉내).
-  await page.addInitScript(() => {
-    const w = window as unknown as { __blockPlay: boolean }
-    w.__blockPlay = true
-    const orig = HTMLMediaElement.prototype.play
-    HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
-      if (w.__blockPlay) return Promise.reject(new DOMException('blocked', 'NotAllowedError'))
-      return orig.call(this)
-    }
-  })
-  await stubDriveFiles(page, [videoFile(80, 'clip-a.webm')], { spaceId: SPACE_ID })
-  await openViewer(page, 'clip-a.webm')
-  const play = page.getByTestId('media-play-fallback')
-  await expect(play).toBeVisible()
-  const video = page.getByTestId('media-video')
-  expect((await state(video)).paused).toBe(true)
-  await expect(play).toHaveAccessibleName('clip-a.webm 재생')
-  await expect(page.getByTestId('media-blocked-live')).toHaveText('자동 재생이 막혀 있어요 — 재생을 눌러 주세요')
-  // 사용자가 누르면(제스처) 재생 — 버튼은 사라진다.
-  await page.evaluate(() => ((window as unknown as { __blockPlay: boolean }).__blockPlay = false))
-  await play.click()
-  await expect.poll(async () => (await state(video)).paused).toBe(false)
-  await expect(play).toHaveCount(0)
-})
-
-test('오디오 자동재생이 거부되면 버튼을 겹쳐 더하지 않고 짧은 안내만 보인다(기본 플레이어 재생 버튼이 있으므로)', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await page.addInitScript(() => {
-    HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('blocked', 'NotAllowedError'))
-  })
-  await stubDriveFiles(page, [audioFile(82, 'voice.mp3')], { spaceId: SPACE_ID })
-  await openViewer(page, 'voice.mp3')
-  const hint = page.getByTestId('media-blocked-hint')
-  await expect(hint).toHaveText('자동 재생이 막혀 있어요 — 재생을 눌러 주세요')
-  await expect(hint).toHaveAttribute('aria-live', 'polite')
-  await expect(page.getByTestId('media-play-fallback')).toHaveCount(0)
-  // 안내는 플레이어 아래 — 이름·플레이어를 가리지 않는다.
-  const h = (await hint.boundingBox())!
-  const a = (await page.getByTestId('media-audio').boundingBox())!
-  expect(h.y).toBeGreaterThanOrEqual(a.y + a.height)
 })
 
 test('영상 요소는 맞춤 상자와 같은 크기(변형 없음) — 기본 컨트롤이 영상 폭 전체에 걸친다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -320,78 +251,5 @@ test.describe('키보드(스펙 §5.3 #6·#7)', { tag: '@input' }, () => {
     await page.getByRole('button', { name: '다음 파일' }).focus()
     await page.keyboard.press(' ')
     await expect(page.getByTestId('preview-meta')).toContainText('2 / 2')
-  })
-
-  test('전체화면 중 Esc 는 전체화면만 풀고 뷰어는 닫지 않는다 — 전체화면 중 ←/→ 는 탐색', async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, [videoFile(80, 'clip-a.webm'), videoFile(81, 'clip-b.webm')], { spaceId: SPACE_ID })
-    await openViewer(page, 'clip-a.webm')
-    const video = page.getByTestId('media-video')
-    await waitReady(video)
-    await pauseAt(video, 1)
-    // 전체화면 흉내 — 헤드리스에선 사용자 제스처 없는 requestFullscreen 이 거부되므로 fullscreenElement·exitFullscreen 을 대신한다.
-    // 실제 브라우저처럼 해제 때 fullscreenchange 를 쏜다(가드가 그 시각을 본다).
-    await video.evaluate((v) => {
-      let fs: Element | null = v
-      Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => fs })
-      document.exitFullscreen = () => {
-        fs = null
-        document.dispatchEvent(new Event('fullscreenchange'))
-        return Promise.resolve()
-      }
-      document.dispatchEvent(new Event('fullscreenchange'))
-    })
-    // 포커스가 영상 밖(뷰어 본체)이어도 전체화면 중이면 탐색.
-    await page.getByTestId('attachment-viewer').focus()
-    await page.keyboard.press('ArrowRight')
-    await expect.poll(async () => (await state(video)).time).toBeCloseTo(6, 0)
-    await expect(page.getByTestId('preview-meta')).toContainText('1 / 2')
-    // 페이지 시계를 멈춘다 — 해제 직후 가드(500ms)를 벽시계 지연과 무관하게 보려고(performance.now 도 멈춘다).
-    await pausePageClock(page)
-    await page.keyboard.press('Escape')
-    await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull()
-    await expect(page.getByTestId('attachment-viewer')).toBeVisible()
-    // 해제 직후(가드 시간 안) 한 번 더 온 Esc 도 닫지 않는다 — 브라우저가 해제에 쓴 Esc 가 늦게 오는 경우.
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('attachment-viewer')).toBeVisible()
-    // 가드 시간이 지난 Esc 는 평소처럼 닫는다.
-    await page.clock.runFor(600)
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('attachment-viewer')).toHaveCount(0)
-  })
-
-  test('네이티브 버튼으로 전체화면을 풀었으면 바로 누른 Esc 는 뷰어를 닫는다(가드는 Esc 해제에만)', async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, [videoFile(80, 'clip-a.webm')], { spaceId: SPACE_ID })
-    await openViewer(page, 'clip-a.webm')
-    const video = page.getByTestId('media-video')
-    await waitReady(video)
-    await pausePageClock(page)
-    // 전체화면 진입 → (Esc 없이) 해제 — 컨트롤의 전체화면 해제 버튼 흉내.
-    await video.evaluate((v) => {
-      let fs: Element | null = v
-      Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => fs })
-      document.dispatchEvent(new Event('fullscreenchange'))
-      fs = null
-      document.dispatchEvent(new Event('fullscreenchange'))
-    })
-    await page.getByTestId('attachment-viewer').focus()
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('attachment-viewer')).toHaveCount(0)
-  })
-
-  test('재생할 수 없는 영상에서는 Space 를 가로채지 않는다(미디어로 다루지 않음)', async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, [BROKEN], { spaceId: SPACE_ID })
-    await openViewer(page, 'broken.mov')
-    await expect(page.getByTestId('preview-unsupported')).toBeVisible()
-    await page.getByTestId('attachment-viewer').focus()
-    const prevented = await page.evaluate(
-      () =>
-        new Promise<boolean>((res) => {
-          window.addEventListener('keydown', (e) => res(e.defaultPrevented), { once: true })
-          document.querySelector<HTMLElement>('[data-testid="attachment-viewer"]')!.dispatchEvent(
-            new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }),
-          )
-        }),
-    )
-    expect(prevented).toBe(false)
   })
 })

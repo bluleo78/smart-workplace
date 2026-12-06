@@ -115,11 +115,12 @@ test('칩이 디자인 시스템 치수를 따른다 (min-w 140px, text-xs, pill
   expect(box.borderRadius).toBeGreaterThanOrEqual(box.height / 2 - 1)
 })
 
-test('사이드 패널 헤더 닫기 버튼으로 패널이 닫히고 본문이 다시 넓어진다 (WP-111)', { tag: '@layout' }, async ({
+test('사이드 패널 헤더 — 모드 버튼 토글 표시·대화 스위처 위 배치·하단선 56px 정렬, 닫기 버튼으로 패널이 닫히고 본문이 다시 넓어진다 (WP-111)', { tag: '@layout' }, async ({
   authenticatedPage: page,
 }) => {
   // 사이드 패널 상단 레이어: ✦ AI 어시스턴트 타이틀 + 모드 전환(사이드/전체 화면) + 닫기(X).
-  await page.setViewportSize({ width: 1280, height: 800 })
+  // 사이드 패널 헤더 하단선이 페이지 헤더 하단선(56px)과 한 선에 놓이는지도 같은 열기에서 본다(앱 공통 패널 PanelHeader 는 Page.Header h-14 와 같은 높이).
+  await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   const main = page.locator('main')
   // goto 직후엔 본문이 아직 배치 전일 수 있어 null 이 아닐 때까지 잰다 (WP-225).
@@ -153,6 +154,9 @@ test('사이드 패널 헤더 닫기 버튼으로 패널이 닫히고 본문이 
     const switcherBox = await measureBox(page.getByTestId('chat-session-switcher'), 'chat-session-switcher')
     expect(headerBox.y + headerBox.height).toBeLessThanOrEqual(switcherBox.y)
   }).toPass()
+  // 두 하단선이 이어진다 — 홈의 페이지 헤더(Page.Header)는 기존 testid 'canvas-header' 를 유지한다.
+  await expectHeaderBottomAt56(header)
+  await expectHeaderBottomAt56(page.getByTestId('canvas-header'))
 
   // 닫기 → 패널 제거 + 본문 폭 복원 + 칩 상태 closed
   await page.getByRole('button', { name: '닫기' }).click()
@@ -163,17 +167,6 @@ test('사이드 패널 헤더 닫기 버튼으로 패널이 닫히고 본문이 
   // 기존 열기 방법(칩)으로 다시 열 수 있다.
   await page.getByTestId('chat-launcher').click()
   await expect(page.getByTestId('ai-side-panel')).toBeVisible()
-})
-
-test('사이드 패널 헤더 하단선이 페이지 헤더 하단선(56px)과 한 선에 놓인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  // 앱 공통 패널(PanelHeader)은 페이지 헤더(Page.Header h-14)와 같은 높이 — 두 하단선이 이어져야 한다.
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/')
-  await page.getByTestId('chat-launcher').click() // → side
-  const header = page.getByTestId('ai-side-panel').getByTestId('ai-panel-header')
-  await expectHeaderBottomAt56(header)
-  // 홈의 페이지 헤더(Page.Header)는 기존 testid 'canvas-header' 를 유지한다.
-  await expectHeaderBottomAt56(page.getByTestId('canvas-header'))
 })
 
 test('사이드 패널이 본문을 밀어낸다(reflow) + 핸들 드래그 후 리사이즈 영속', { tag: '@layout' }, async ({
@@ -360,7 +353,7 @@ test('긴 무공백 메시지가 말풍선 안에서 줄바꿈되어 메시지 �
   expect(scrollerOverflow).toBeLessThanOrEqual(2)
 })
 
-test('사이드패널: 세션 로드/전송 시 채팅이 맨 아래로 자동 스크롤된다 (#452)', { tag: '@layout' }, async ({
+test('사이드패널: 세션 로드/전송 시 채팅이 맨 아래로 자동 스크롤되고, 콘텐츠 높이가 비동기로 커져도 하단 고정이 유지된다 (#452·#455 ResizeObserver)', { tag: '@layout' }, async ({
   authenticatedPage: page,
 }) => {
   // 회귀(#452): 메시지 컨테이너에 자동 스크롤 로직이 없어 전송/스트리밍 시 하단으로 안 내려감.
@@ -412,6 +405,21 @@ test('사이드패널: 세션 로드/전송 시 채팅이 맨 아래로 자동 �
   await page.getByTestId('chat-input').fill('추가 질문')
   await page.getByRole('button', { name: '보내기' }).click()
   await expect(page.getByTestId('chat-panel')).toContainText('새 응답입니다')
+  await expect
+    .poll(async () => scroll.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+    .toBeLessThanOrEqual(80)
+
+  // #455 핵심: 마크다운/지연(Suspense) 위젯이 렌더 후 높이를 키우면, 동기적으로 한 번만 scrollTop=scrollHeight 한 값은 늘어난 만큼 하단에서 밀려난다.
+  // useStickToBottom 의 ResizeObserver 가 하단 고정 상태에서 높이 증가를 잡아 다시 붙여야 한다(RO 효과를 제거하면 여기서 실패한다).
+  // 비동기 콘텐츠 렌더를 모사 — 관찰 대상(ul)에 큰 노드를 추가한다.
+  await scroll.evaluate((el) => {
+    const ul = el.querySelector('ul')
+    if (!ul) throw new Error('message list(ul) not found')
+    const tall = document.createElement('li')
+    tall.style.height = '1200px'
+    tall.textContent = '늦게 렌더된 큰 콘텐츠'
+    ul.appendChild(tall)
+  })
   await expect
     .poll(async () => scroll.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
     .toBeLessThanOrEqual(80)
@@ -476,57 +484,7 @@ test('이전 세션 선택 시 위로 스크롤한 상태여도 맨 아래로 �
     .toBeLessThanOrEqual(80)
 })
 
-test('세션 로드 후 콘텐츠 높이가 비동기로 커져도 하단 고정이 유지된다 (#455 ResizeObserver)', { tag: '@layout' }, async ({
-  authenticatedPage: page,
-}) => {
-  // 회귀(#455 핵심): 마크다운/지연(Suspense) 위젯이 렌더 후 높이를 키우면, 동기적으로 한 번만
-  // scrollTop=scrollHeight 한 값은 늘어난 만큼 하단에서 밀려난다. useStickToBottom 의 ResizeObserver 가
-  // 하단 고정 상태에서 콘텐츠 높이 증가를 잡아 다시 하단으로 붙여야 한다.
-  // (RO 효과를 제거하면 이 테스트는 실패한다 — 핵심 경로 판별 가드.)
-  await page.setViewportSize({ width: 1280, height: 520 })
-  await mockChatSessions(page, {
-    items: [{ id: 's-grow', title: '성장 대화', lastMessageAt: '2026-06-08T00:00:00Z', widgetCount: 0 }],
-    nextCursor: null,
-  })
-  const messages: HomeMessage[] = Array.from({ length: 30 }, (_, i) => ({
-    id: i + 1,
-    role: i % 2 === 0 ? 'USER' : 'ASSISTANT',
-    content: `메시지 ${i + 1}`,
-    widgets: null,
-    toolCalls: null,
-    createdAt: '2026-06-08T00:00:00Z',
-  }))
-  await mockApi(page, 'GET', '/api/v1/home/sessions/s-grow/messages', messages)
-
-  await page.goto('/')
-  await page.getByTestId('chat-launcher').click()
-  await page.getByTestId('chat-session-switcher').click()
-  await page.getByTestId('chat-session-select').first().click()
-  await expect(page.getByTestId('chat-panel')).toContainText('메시지 30')
-
-  const scroll = page.getByTestId('chat-scroll')
-  // 세션 로드 직후 하단(resetKey)
-  await expect
-    .poll(async () => scroll.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
-    .toBeLessThanOrEqual(80)
-
-  // 비동기 콘텐츠 렌더로 높이가 나중에 커지는 상황을 모사 — 관찰 대상(ul)에 큰 노드 추가.
-  await scroll.evaluate((el) => {
-    const ul = el.querySelector('ul')
-    if (!ul) throw new Error('message list(ul) not found')
-    const tall = document.createElement('li')
-    tall.style.height = '1200px'
-    tall.textContent = '늦게 렌더된 큰 콘텐츠'
-    ul.appendChild(tall)
-  })
-
-  // RO 가 높이 증가를 잡아 다시 하단으로 붙여야 함(없으면 1200px 만큼 밀려나 실패).
-  await expect
-    .poll(async () => scroll.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
-    .toBeLessThanOrEqual(80)
-})
-
-test('스트리밍 응답 중에도 위로 올린 스크롤은 하단으로 끌려 내려가지 않는다 (WP-234 useStickToBottom)', { tag: '@layout' }, async ({
+test('스트리밍 응답 중에도 위로 올린 스크롤은 하단으로 끌려 내려가지 않고, 채팅 영역이 움직이지 않은 위 휠은 따라가기를 풀지 않는다 (WP-234 useStickToBottom)', { tag: '@layout' }, async ({
   authenticatedPage: page,
 }) => {
   // 회귀: 하단 고정 중에는 델타마다 콘텐츠가 자라 depKey·ResizeObserver 가 매번 바닥으로 다시 맞추고,
@@ -569,13 +527,13 @@ test('스트리밍 응답 중에도 위로 올린 스크롤은 하단으로 끌�
   if (!box) throw new Error('chat-scroll 위치를 잴 수 없다')
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   const heightBefore = await scroll.evaluate((el) => el.scrollHeight)
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 10; i++) {
     if (i === 2) await page.mouse.wheel(0, -600)
     await delta(`\n\n이어지는 줄 ${i}`)
     // 델타 사이에 두 프레임을 넘긴다 — 실제 스트리밍처럼 델타가 여러 프레임에 나눠 도착하게 한다.
     await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
   }
-  await expect(page.getByTestId('chat-panel')).toContainText('이어지는 줄 19')
+  await expect(page.getByTestId('chat-panel')).toContainText('이어지는 줄 9')
   // 스트리밍이 실제로 콘텐츠를 키웠는지(전제) — 그 사이에도 위로 올린 위치에 머문다.
   expect(await scroll.evaluate((el) => el.scrollHeight)).toBeGreaterThan(heightBefore + 100)
   await expect.poll(dist).toBeGreaterThan(300)
@@ -586,54 +544,17 @@ test('스트리밍 응답 중에도 위로 올린 스크롤은 하단으로 끌�
   await delta('\n\n마지막 줄')
   await expect(page.getByTestId('chat-panel')).toContainText('마지막 줄')
   await expect.poll(dist).toBeLessThanOrEqual(2)
-})
 
-test('위로 휠을 굴렸지만 채팅 영역이 움직이지 않았으면(안쪽 스크롤러 등) 스트리밍을 계속 따라간다 (WP-234 useStickToBottom)', { tag: '@layout' }, async ({
-  authenticatedPage: page,
-}) => {
-  // 회귀 가드: 위로 가는 휠 입력만으로 하단 고정을 푸는데, 그 휠이 안쪽 스크롤러(코드 블록 등)에서 소비돼 채팅 영역이
-  // 움직이지 않으면 scroll 이벤트가 오지 않아 고정이 풀린 채 남았다 — 이후 응답이 화면 아래로 밀려나 따라가지 않는다.
-  // 채팅 영역 자체가 실제로 스크롤하지 않는 합성 wheel 이벤트로 그 상황을 재현한다.
-  await page.setViewportSize({ width: 1280, height: 520 })
-  await mockChatSessions(page, {
-    items: [{ id: 's-nomove', title: '휠 대화', lastMessageAt: '2026-06-08T00:00:00Z', widgetCount: 0 }],
-    nextCursor: null,
-  })
-  const messages: HomeMessage[] = Array.from({ length: 30 }, (_, i) => ({
-    id: i + 1,
-    role: i % 2 === 0 ? 'USER' : 'ASSISTANT',
-    content: `메시지 ${i + 1}`,
-    widgets: null,
-    toolCalls: null,
-    createdAt: '2026-06-08T00:00:00Z',
-  }))
-  await mockApi(page, 'GET', '/api/v1/home/sessions/s-nomove/messages', messages)
-  const { delta } = await mockStreamingHomeChat(page)
-
-  await page.goto('/')
-  await page.getByTestId('chat-launcher').click()
-  await page.getByTestId('chat-session-switcher').click()
-  await page.getByTestId('chat-session-select').first().click()
-  await expect(page.getByTestId('chat-session-item')).toHaveCount(0)
-  await expect(page.getByTestId('chat-panel')).toContainText('메시지 30')
-
-  const scroll = page.getByTestId('chat-scroll')
-  const dist = () => scroll.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
-  await page.getByTestId('chat-input').fill('길게 답해 줘')
-  await page.getByRole('button', { name: '보내기' }).click()
-  await delta('앞부분')
-  await expect(page.getByTestId('chat-panel')).toContainText('앞부분')
-  await expect.poll(dist).toBeLessThanOrEqual(2)
-
-  // 바닥에서 위로 가는 휠 입력 — 합성 이벤트라 채팅 영역은 움직이지 않는다.
+  // 회귀 가드: 위로 가는 휠 입력만으로 하단 고정을 푸는데, 그 휠이 안쪽 스크롤러(코드 블록 등)에서 소비돼 채팅 영역이 움직이지 않으면
+  // scroll 이벤트가 오지 않아 고정이 풀린 채 남았다 — 이후 응답이 화면 아래로 밀려난다. 채팅 영역이 실제로 스크롤하지 않는 합성 wheel 로 재현한다.
   await scroll.evaluate((el) => {
     el.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }))
   })
-  for (let i = 0; i < 10; i++) {
-    await delta(`\n\n이어지는 줄 ${i}`)
+  for (let i = 0; i < 5; i++) {
+    await delta(`\n\n안쪽 휠 뒤 줄 ${i}`)
     await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
   }
-  await expect(page.getByTestId('chat-panel')).toContainText('이어지는 줄 9')
+  await expect(page.getByTestId('chat-panel')).toContainText('안쪽 휠 뒤 줄 4')
   await expect.poll(dist).toBeLessThanOrEqual(2)
 })
 

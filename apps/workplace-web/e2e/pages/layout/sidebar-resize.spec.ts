@@ -1,6 +1,7 @@
 // 앱 왼쪽 목록 폭 조절(WP-878) — 경계선을 끌어 폭을 바꾸고, 앱마다 따로 기억하며, 두 번 누르면 기본 폭으로 돌아간다.
 // 실제 포인터·키보드 입력은 @input, 실제 폭(틀 채움·창 폭 상한·모바일 전체 폭) 측정은 @layout(WP-971).
 // 두 공통 래퍼를 하나씩 본다: 채팅(ResponsiveModuleLayout)·연락처(MobileSidebarSheet). 범위·저장값 해석은 sidebarWidth.test.ts.
+// 최소·최대 clamp·두 번 누르기·키보드·움직임 없는 클릭·Ctrl+\ 단축키는 jsdom 에서 판정된다 — components/layout/resizableSidebarCollapse.test.tsx(WP-2433).
 import type { Page } from '@playwright/test'
 
 import { expect, stubChat, test } from '../../fixtures/mobile.fixture'
@@ -54,49 +55,6 @@ test.describe('데스크톱', () => {
     expect(await widths(page)).toEqual({ frameW: 224, asideW: 224 })
   })
 
-  test('최소·최대 폭을 넘겨 끌 수 없다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubChat(page)
-    await openApp(page, '/chat')
-
-    await dragHandle(page, 600)
-    expect((await widths(page)).frameW).toBe(480)
-    await dragHandle(page, -600)
-    expect((await widths(page)).frameW).toBe(180)
-  })
-
-  test('경계선을 두 번 누르면 기본 폭으로 돌아가고 저장값도 지운다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await openApp(page, '/contacts')
-    await dragHandle(page, 80)
-    expect((await widths(page)).frameW).toBe(304)
-    expect(await page.evaluate(() => localStorage.getItem('sidebar-width:contacts'))).toBe('304')
-
-    await page.getByTestId('sidebar-resize-handle').dblclick()
-    expect((await widths(page)).frameW).toBe(224)
-    expect(await page.evaluate(() => localStorage.getItem('sidebar-width:contacts'))).toBeNull()
-  })
-
-  test('Tab 으로 경계선을 잡아 ←→ 로 한 칸씩, Home·End 로 최소·최대 폭으로 바꾼다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await page.goto('/contacts')
-    const handle = page.getByRole('separator', { name: '목록 폭 조절' })
-    await handle.focus()
-    await page.keyboard.press('ArrowRight')
-    await page.keyboard.press('ArrowRight')
-    expect((await widths(page)).frameW).toBe(256)
-    await expect(handle).toHaveAttribute('aria-valuenow', '256')
-    expect(await page.evaluate(() => localStorage.getItem('sidebar-width:contacts'))).toBe('256')
-    await page.keyboard.press('End')
-    expect((await widths(page)).frameW).toBe(480)
-    await page.keyboard.press('Home')
-    expect((await widths(page)).frameW).toBe(180)
-  })
-
-  test('움직이지 않은 클릭은 폭을 저장하지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await openApp(page, '/contacts')
-    await page.getByTestId('sidebar-resize-handle').click()
-    expect((await widths(page)).frameW).toBe(224)
-    expect(await page.evaluate(() => localStorage.getItem('sidebar-width:contacts'))).toBeNull()
-  })
-
   // WP-2270: « 로 접으면 12px 띠가 되고, 새로고침 뒤에도 유지되며, » 로 원래 폭으로 돌아온다. 단추가 실제로 보이고 눌리는지도 본다.
   test('보조 패널 « 로 접으면 12px 띠가 되고 새로고침 뒤에도 유지되며 » 로 펼친다', { tag: ['@layout', '@platform'] }, async ({ authenticatedPage: page }) => {
     await openApp(page, '/contacts')
@@ -113,27 +71,16 @@ test.describe('데스크톱', () => {
     await expect.poll(async () => (await widths(page)).frameW).toBe(224)
   })
 
-  // WP-2270: 실제 키 입력(Ctrl+\)으로 접고 다시 편다 — keydown 배선(창 단위 리스너·키 판정)은 jsdom 이 아닌 브라우저에서 확인한다.
-  test('Ctrl+\\ 키 입력으로 보조 패널을 12px 로 접고 다시 원래 폭으로 편다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await openApp(page, '/contacts')
-    const frame = page.getByTestId('sidebar-frame')
-    await page.keyboard.press('Control+Backslash')
-    await expect.poll(async () => Math.round((await frame.boundingBox())!.width)).toBe(12)
-    await expect(page.getByTestId('sidebar-expand')).toBeVisible()
-
-    await page.keyboard.press('Control+Backslash')
-    await expect.poll(async () => (await widths(page)).frameW).toBe(224)
-  })
-
   // 8개 앱 목록이 모두 틀을 꽉 채우는지 — 틀은 <aside> 직계 규약에 기대므로 앱마다 배선을 확인한다.
-  // 앱 키(widthKey)와 모듈 루트 경로가 같다(/tasks → tasks).
-  for (const key of ['tasks', 'chat', 'wiki', 'drive', 'settings', 'mail', 'contacts', 'calendar'] as const) {
-    test(`/${key} 목록은 저장된 폭으로 틀을 채운다`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-      await page.addInitScript((k) => localStorage.setItem(`sidebar-width:${k}`, '300'), key)
+  // 앱 키(widthKey)와 모듈 루트 경로가 같다(/tasks → tasks). 한 테스트에서 init script 로 8키를 한 번에 넣고 이동(goto)만 반복한다(WP-2433).
+  test('8개 앱(tasks·chat·wiki·drive·settings·mail·contacts·calendar) 목록이 저장된 폭으로 틀을 채운다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    const keys = ['tasks', 'chat', 'wiki', 'drive', 'settings', 'mail', 'contacts', 'calendar']
+    await page.addInitScript((ks) => ks.forEach((k) => localStorage.setItem(`sidebar-width:${k}`, '300')), keys)
+    for (const key of keys) {
       await openApp(page, `/${key}`)
-      expect(await widths(page)).toEqual({ frameW: 300, asideW: 300 })
-    })
-  }
+      expect(await widths(page), `/${key} 목록 폭`).toEqual({ frameW: 300, asideW: 300 })
+    }
+  })
 })
 
 test.describe('좁은 데스크톱 창', { tag: '@layout' }, () => {

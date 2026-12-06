@@ -3,7 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { act, lazy, Suspense, useEffect, useState } from 'react'
 import { Link, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DriveUploadProvider } from '@/components/drive/upload/DriveUploadProvider'
 import { AppLayout } from '@/components/layout/AppLayout'
@@ -16,6 +16,13 @@ import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 
 import { createIssue, createIssueDetail } from '../../../e2e/factories/issue.factory'
+
+// 앱 진입 푸시 재등록(syncPushOnLogin)만 호출 횟수를 셀 수 있게 바꾼다 — 나머지 푸시 도우미는 실제 그대로.
+const syncPushOnLogin = vi.hoisted(() => vi.fn(() => Promise.resolve()))
+vi.mock('@/lib/push/subscription', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/push/subscription')>()),
+  syncPushOnLogin,
+}))
 
 // 끝나지 않는 lazy 페이지 — 페이지 청크가 걸린 상태.
 const Never = lazy(() => new Promise<never>(() => {}))
@@ -183,6 +190,19 @@ describe('AppLayout 이슈 상세 미리 요청 (WP-2074)', () => {
     renderScreen(shell(LatePage), { path: '/projects/WP/issues/7', handlers })
     await showPageAfterPrefetch()
     expect(await screen.findByText('load-error')).toBeTruthy()
+  })
+})
+
+describe('AppLayout 앱 진입 푸시 재등록', () => {
+  beforeEach(() => {
+    resetInitialIssuePrefetchForTest()
+    syncPushOnLogin.mockClear()
+  })
+
+  it('셸이 뜨면 이 기기 푸시 구독을 서버에 한 번 재등록한다', async () => {
+    renderScreen(shell(Never), { path: '/projects/WP', handlers: shellHandlers })
+    expect((await screen.findAllByRole('navigation')).length).toBeGreaterThan(0)
+    await waitFor(() => expect(syncPushOnLogin).toHaveBeenCalledTimes(1))
   })
 })
 

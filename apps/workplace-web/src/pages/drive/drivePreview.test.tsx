@@ -3,10 +3,10 @@
 // 드라이브 파일 미리보기(통합 첨부 뷰어, DrivePage) — 화면 컴포넌트 테스트(WP-971, WP-984).
 // 형식별 본문(마크다운·SVG·CSV·0 바이트 텍스트)·큰 파일 확인·로딩 스켈레톤·PDF 위장 차단·늦게 온 응답 무시·딥링크 없음,
 // 요약 카드(DONE·마크다운 헤딩·진행 중·불가 사유·응답 전 숨김)·참조된 곳·패널 토글/기억·AI 꺼짐, 헤더 다운로드 위치·형식 크기,
-// 재조회로 빠진 파일의 1건 묶음, 데스크톱 배치, 발표 아이콘은 브라우저 없이 판정되므로 다음 E2E 에서 옮겼다:
-// drive-preview-formats.spec.ts · drive-preview-summary.spec.ts · drive-summary-reason.spec.ts · drive-converted-preview.spec.ts · attachment-viewer.spec.ts.
-// 실제 PDF·미디어·iframe 렌더와 SheetJS 시트 파싱(jsdom 의 다른 realm ArrayBuffer 를 SheetJS 가 읽지 못함)(@platform), 확대·정렬·패널 겹침(@layout), 키보드 넘김·포커스(@input)는 각 E2E 가 지킨다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+// 재조회로 빠진 파일의 1건 묶음, 데스크톱 배치, 발표 아이콘, ‹ › ←/→ 넘김과 끝에서의 포커스 이동·Esc 닫기 후 포커스 복귀·HEIC 미지원 화면·⋯ 메뉴는 브라우저 없이 판정되므로 다음 E2E 에서 옮겼다:
+// drive-preview-formats.spec.ts · drive-preview-summary.spec.ts · drive-summary-reason.spec.ts · drive-converted-preview.spec.ts · attachment-viewer.spec.ts(넘김·포커스·Esc·HEIC·⋯ 메뉴는 attachment-viewer.spec.ts 에서 옮김).
+// 실제 PDF·미디어·iframe 렌더와 SheetJS 시트 파싱(jsdom 의 다른 realm ArrayBuffer 를 SheetJS 가 읽지 못함)(@platform), 확대·정렬·패널 겹침(@layout)은 E2E 에 남는다.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test, vi } from 'vitest'
 
@@ -136,6 +136,24 @@ describe('형식별 본문', () => {
     play.mockRestore()
   })
 
+  // WP-250: HEIC 는 image/heic 로 분류된다 — 크롬은 그리지 못하므로 img error 로 미지원 화면(다운로드 제공)에 넘어가야 한다.
+  // 실제 디코딩 실패는 브라우저만 알 수 있어 error 이벤트를 직접 보낸다(오류 처리 경로는 같다).
+  test('브라우저가 못 그리는 이미지(HEIC)는 img 오류 때 빈 그림 대신 미지원 화면과 다운로드', async () => {
+    const { user } = renderPreview([{ file: createFile({ id: 72, name: 'photo.heic', mimeType: 'image/heic', category: 'IMAGE' }), body: 'ftypheic — chromium cannot decode this' }])
+    const body = await openPreview(user, 'photo.heic')
+    // 오류 전에는 그림(img)을 그린다 — 아래 사라짐 단언의 양성 대조.
+    const img = await waitFor(() => {
+      const el = body.querySelector('img')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    fireEvent.error(img)
+    const notice = await within(body).findByTestId('preview-unsupported')
+    expect(notice).toHaveTextContent('이 형식은 미리 볼 수 없어요')
+    expect(within(notice).getByRole('button', { name: '다운로드' })).toBeVisible()
+    expect(body.querySelector('img')).toBeNull()
+  })
+
   // 0 바이트 텍스트는 오류가 아니라 빈 미리보기다(로딩도 끝난다).
   test('0 바이트 텍스트는 오류가 아니라 빈 미리보기', async () => {
     const { user, contentCalls } = renderPreview([{ file: textFile(71, 'empty.txt', 'text/plain', { sizeBytes: 0 }), body: '' }])
@@ -248,6 +266,74 @@ describe('묶음·딥링크', () => {
     // 지연 응답(300ms)이 도착할 시간을 실제로 흘려보내야 「그려지지 않음」을 볼 수 있다.
     await act(() => delay(400))
     expect(screen.getByTestId('preview-body')).not.toHaveTextContent('B')
+  })
+
+  // ‹ › 버튼과 ←/→ 로 넘기고, 끝에 닿으면 사라진 버튼 대신 반대쪽 버튼으로 포커스가 옮겨진다(양 끝 모두).
+  test('‹ › 와 ←/→ 로 넘기고 끝에선 버튼이 없으며 포커스는 반대쪽 버튼으로 간다', async () => {
+    const files = [textFile(80, 'a.txt'), textFile(81, 'b.txt'), textFile(82, 'c.txt')]
+    const { user, location } = renderPreview([
+      { file: files[0], body: 'A' },
+      { file: files[1], body: 'B' },
+      { file: files[2], body: 'C' },
+    ])
+    await openPreview(user, 'a.txt')
+    await waitFor(() => expect(screen.getByTestId('preview-meta')).toHaveTextContent('1 / 3'))
+    expect(screen.queryByRole('button', { name: '이전 파일' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '다음 파일' }))
+    await waitFor(() => expect(screen.getByTestId('preview-body')).toHaveTextContent('B'))
+    await user.keyboard('{ArrowRight}')
+    await waitFor(() => expect(screen.getByTestId('preview-body')).toHaveTextContent('C'))
+    // 끝에서 사라진 다음 버튼 대신 포커스는 이전 버튼으로.
+    await waitFor(() => expect(screen.queryByRole('button', { name: '다음 파일' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('button', { name: '이전 파일' })).toHaveFocus())
+    expect(screen.getByTestId('viewer-live')).toHaveTextContent('c.txt, 3개 중 3번째')
+    expect(location()).toContain('preview=82')
+    // 반대쪽 끝 — ‹ 로 한 칸, ← 로 맨 앞까지 가면 이전 버튼이 사라지고 포커스는 다음 버튼으로.
+    await user.click(screen.getByRole('button', { name: '이전 파일' }))
+    await waitFor(() => expect(screen.getByTestId('preview-body')).toHaveTextContent('B'))
+    await user.keyboard('{ArrowLeft}')
+    await waitFor(() => expect(screen.getByTestId('preview-body')).toHaveTextContent('A'))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '이전 파일' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('button', { name: '다음 파일' })).toHaveFocus())
+    expect(location()).toContain('preview=80')
+  })
+
+  // ⋯ 메뉴가 열린 채 →(키 이벤트는 포털 메뉴에서 뷰어로 React 트리를 따라 올라온다)를 눌러도 파일이 넘어가지 않는다.
+  // ⋯ 는 설치된 앱(navigator.standalone)에서만 「브라우저에서 열기」가 남아 메뉴가 열린다(WP-1234).
+  test('⋯ 메뉴가 열린 채 → 를 눌러도 파일이 넘어가지 않는다', async () => {
+    Object.defineProperty(navigator, 'standalone', { configurable: true, get: () => true })
+    try {
+      const { user, location } = renderPreview([
+        { file: textFile(80, 'a.txt'), body: 'A' },
+        { file: textFile(81, 'b.txt'), body: 'B' },
+      ])
+      await openPreview(user, 'a.txt')
+      await waitFor(() => expect(screen.getByTestId('preview-meta')).toHaveTextContent('1 / 2'))
+      await user.click(screen.getByRole('button', { name: '더 보기' }))
+      expect(await screen.findByRole('menuitem', { name: '브라우저에서 열기' })).toBeVisible()
+      await user.keyboard('{ArrowRight}{ArrowRight}')
+      expect(screen.getByTestId('preview-meta')).toHaveTextContent('1 / 2')
+      expect(location()).toContain('preview=80')
+      expect(screen.getByTestId('preview-body')).toHaveTextContent('A')
+      // 양성 대조 — 메뉴를 닫고 뷰어로 돌아오면 같은 키가 파일을 넘긴다.
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+      await user.keyboard('{ArrowRight}')
+      await waitFor(() => expect(screen.getByTestId('preview-meta')).toHaveTextContent('2 / 2'))
+    } finally {
+      delete (navigator as { standalone?: boolean }).standalone
+    }
+  })
+
+  // 뷰어 접근 이름은 전체 파일명 + 「미리보기」(말줄임 전 이름), Esc 로 닫으면 연 파일 버튼으로 포커스가 돌아온다.
+  test('뷰어 접근 이름은 전체 파일명 + 미리보기이고, 닫으면 연 버튼으로 포커스가 돌아온다', async () => {
+    const name = '아주-긴-파일명-'.repeat(8) + 'v3.txt'
+    const { user } = renderPreview([{ file: textFile(97, name), body: 'X' }])
+    await openPreview(user, name)
+    expect(screen.getByRole('dialog', { name: `${name} 미리보기` })).toBeVisible()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('attachment-viewer')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('button', { name })).toHaveFocus())
   })
 
   // 목록에 없는 파일 딥링크(?preview=999)는 찾을 수 없음 안내.

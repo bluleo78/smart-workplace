@@ -136,3 +136,51 @@ describe('신원 바뀜에 업로드 큐 끊기 (WP-1534)', () => {
     }
   })
 })
+
+// WP-410 — 로그아웃 순서·3초 대기 상한(e2e notification-settings 에서 옮김). 경계값 자체는 lib/withTimeout.test.ts 가 본다.
+describe('로그아웃 때 푸시 정리 (WP-410)', () => {
+  test('이 기기 푸시 정리가 서버 로그아웃보다 먼저 끝난다', async () => {
+    const t = setup()
+    await flush()
+    const order: string[] = []
+    vi.mocked(clearPushOnLogout).mockImplementation(async () => {
+      order.push('unsubscribe')
+    })
+    vi.mocked(authApi.logout).mockImplementation(async () => {
+      order.push('logout')
+      return undefined as never
+    })
+    await act(async () => {
+      await t.auth.current!.logout()
+    })
+    expect(order).toEqual(['unsubscribe', 'logout'])
+  })
+
+  test('푸시 정리 요청이 멈춰도 3초 뒤 서버 로그아웃이 진행된다', async () => {
+    const t = setup()
+    await flush()
+    setAccessToken('old-token')
+    vi.mocked(clearPushOnLogout).mockReturnValue(new Promise<void>(() => {}))
+    vi.mocked(authApi.logout).mockResolvedValue(undefined as never)
+    vi.useFakeTimers()
+    try {
+      let done!: Promise<void>
+      act(() => {
+        done = t.auth.current!.logout()
+      })
+      // 2999ms 까지는 멈춘 정리를 기다린다 — 서버 로그아웃은 아직 나가지 않는다.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2999)
+      })
+      expect(authApi.logout).not.toHaveBeenCalled()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+        await done
+      })
+      expect(authApi.logout).toHaveBeenCalledTimes(1)
+      expect(getAccessToken()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

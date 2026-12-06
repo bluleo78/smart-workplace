@@ -1,6 +1,8 @@
 // 드라이브 끌어 옮기기(WP-364) E2E — 목록 행을 폴더 행·경로(상위 폴더/루트)로 끌어 bulkMove 로 옮긴다.
 // 이슈 → 에픽 DnD(epic-dnd.spec)와 같은 마우스 다운→이동(PointerSensor distance:5) 방식으로 끈다.
-// 실제 포인터·키보드 끌기(@input)와 휴대폰 폭(@layout)만 남긴다 — 보관된 공간에서 끌기를 켜지 않음은 src/pages/drive/driveRows.test.tsx 가 지킨다(WP-984).
+// 실제 포인터·키보드 끌기(@input)만 남긴다 — 보관된 공간·짧은 클릭·끌기 표식은 src/pages/drive/driveRows.test.tsx(WP-984, WP-2433),
+// 휴대폰 폭에서 끌기를 켜지 않음은 src/pages/mobile/driveRowActions.test.tsx, 놓을 수 없는 대상·묶음 판정은 src/lib/driveDnd.test.ts 가 지킨다.
+// 서버 거부(409)의 오류 토스트는 실제 끌어 놓기(handleDragEnd → onDragMove)에 묶여 있어 jsdom 에서 분리할 수 없다 — E2E 에 남긴다.
 import type { Page } from '@playwright/test'
 
 import type { DriveFile, DriveFolder } from '../../../src/types/drive'
@@ -102,7 +104,7 @@ async function dragTo(page: Page, sourceTestId: string, targetTestId: string) {
 test.describe('드라이브 끌어 옮기기', () => {
   // dnd-kit 은 놓은 뒤 50ms 타이머로 click 막음을 푼다 — 부하로 그 타이머가 늦어도 놓은 직후의 「되돌리기」가 삼켜지지 않아야 한다.
   // 그 해제 타이머(document 리스너를 모두 떼는 50ms 타이머)만 800ms 로 늦춰 순서를 고정한다(dropDnd 가 해제를 기다리는지 확인).
-  test('놓은 뒤 클릭 막음이 늦게 풀려도 되돌리기가 원래 폴더로 옮긴다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  test('놓은 뒤 클릭 막음이 늦게 풀려도 되돌리기가 원래 폴더로 옮기고 「되돌렸습니다」와 함께 행이 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await page.addInitScript(() => {
       const orig = window.setTimeout
       const isDndRelease = (fn: TimerHandler, ms?: number) => ms === 50 && typeof fn === 'function' && String(fn).includes('removeEventListener')
@@ -110,9 +112,12 @@ test.describe('드라이브 끌어 옮기기', () => {
     })
     const { moves } = await setup(page)
     await dragTo(page, `drive-row-file-${SPEC}`, `drive-row-folder-${MEETING}`)
+    await expect(page.getByTestId(`drive-row-file-${SPEC}`)).toHaveCount(0)
     await page.getByRole('button', { name: '되돌리기' }).click()
     await moves.waitFor(2)
     expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [SPEC], folderIds: [], targetFolderId: PLAN })
+    await expect(page.getByText('되돌렸습니다')).toBeVisible()
+    await expect(page.getByTestId(`drive-row-file-${SPEC}`)).toBeVisible()
   })
 
   test('파일을 폴더 행에 놓으면 그 폴더로 옮기고 되돌리기 토스트를 보인다', { tag: ['@input', '@smoke'] }, async ({ authenticatedPage: page }) => {
@@ -167,36 +172,18 @@ test.describe('드라이브 끌어 옮기기', () => {
     await expect(page.getByText('2개 항목을 「팀 공간」으로 옮겼습니다')).toBeVisible()
   })
 
-  test('선택 밖 행을 끌면 그 항목만 옮긴다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  // 놓을 수 없는 대상의 판정(현재 폴더·끄는 폴더 자신·선택 묶음 안 폴더)은 src/lib/driveDnd.test.ts driveDropState 가 지킨다 — 여기서는 대상이 아닌 곳(파일 행)에
+  // 놓으면 요청이 없고, 이어서 허용 대상에 놓으면 그 요청 하나만 가는 실제 배선을 본다(앞 놓기가 요청을 보냈다면 첫 요청이 이것이 아니다).
+  test('놓을 수 없는 곳(파일 행·현재 폴더·폴더 자신)에 놓으면 요청하지 않고, 이어 허용 대상에 놓으면 그 요청만 간다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     const { moves } = await setup(page)
-    await page.getByTestId(`select-file-${DESIGN}`).check()
-    await dragTo(page, `drive-row-file-${SPEC}`, `drive-crumb-${DOCS}`)
-    await moves.waitFor(1)
-    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [SPEC], folderIds: [], targetFolderId: DOCS })
-  })
-
-  test('놓을 수 없는 곳(현재 폴더·끄는 폴더 자신·빈 곳)에 놓으면 요청하지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    const { moves } = await setup(page)
-    await dragTo(page, `drive-row-folder-${MEETING}`, `drive-row-folder-${MEETING}`)
-    await dragTo(page, `drive-row-folder-${MEETING}`, `drive-crumb-${PLAN}`)
     await dragTo(page, `drive-row-file-${SPEC}`, `drive-row-file-${DESIGN}`)
-    // 마지막으로 허용 대상에 놓아 요청 순서를 확인 — 앞의 세 번은 요청이 없어야 첫 요청이 이것이다.
+    // 현재 폴더(경로의 마지막 단계)·끄는 폴더 자신에 놓아도 요청이 없다 — handleDragEnd 가 driveDropState 를 실제로 쓰는 배선.
+    await dragTo(page, `drive-row-file-${SPEC}`, `drive-crumb-${PLAN}`)
+    await dragTo(page, `drive-row-folder-${MEETING}`, `drive-row-folder-${MEETING}`)
     await dragTo(page, `drive-row-folder-${MEETING}`, `drive-row-folder-${REFS}`)
     await moves.waitFor(1)
     expect(moves.count()).toBe(1)
     expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [], folderIds: [MEETING], targetFolderId: REFS })
-  })
-
-  test('되돌리기를 누르면 원래 폴더로 다시 옮긴다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    const { moves } = await setup(page)
-    await dragTo(page, `drive-row-file-${SPEC}`, `drive-row-folder-${MEETING}`)
-    await expect(page.getByTestId(`drive-row-file-${SPEC}`)).toHaveCount(0)
-
-    await page.getByRole('button', { name: '되돌리기' }).click()
-    await moves.waitFor(2)
-    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [SPEC], folderIds: [], targetFolderId: PLAN })
-    await expect(page.getByText('되돌렸습니다')).toBeVisible()
-    await expect(page.getByTestId(`drive-row-file-${SPEC}`)).toBeVisible()
   })
 
   test('연달아 옮기면 되돌리기는 마지막 이동만 가리킨다 — 이전 이동의 되돌리기가 남지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
@@ -222,13 +209,6 @@ test.describe('드라이브 끌어 옮기기', () => {
     await expect(page.getByText('같은 이름의 항목이 이미 있습니다.')).toBeVisible()
     await expect(page.getByText(/옮겼습니다/)).toHaveCount(0)
     await expect(page.getByTestId(`drive-row-file-${SPEC}`)).toBeVisible()
-  })
-
-  test('짧은 클릭은 그대로 폴더를 연다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    const { moves } = await setup(page)
-    await page.getByTestId(`drive-row-folder-${MEETING}`).getByRole('button', { name: '회의록', exact: true }).click()
-    await expect(page).toHaveURL(new RegExp(`folderId=${MEETING}`))
-    expect(moves.count()).toBe(0)
   })
 
   test('키보드로도 옮길 수 있다 — Space 로 집고 방향키로 폴더를 고른 뒤 Space', { tag: '@input' }, async ({ authenticatedPage: page }) => {
@@ -270,11 +250,5 @@ test.describe('드라이브 끌어 옮기기', () => {
     // 경로에 놓으면 그 경로 버튼에 포커스가 남는다(WP-840).
     await expect(page.getByTestId(`drive-row-file-${DESIGN}`)).toHaveCount(0)
     await expect(page.getByTestId('drive-root')).toBeFocused()
-  })
-
-  test('휴대폰 폭에서는 끌어 옮기기를 켜지 않는다(길게 누르기 선택 유지)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await page.setViewportSize({ width: 390, height: 844 })
-    await setup(page)
-    await expect(page.getByTestId(`drive-row-file-${SPEC}`)).not.toHaveAttribute('aria-roledescription')
   })
 })

@@ -1,6 +1,8 @@
 // e2e/pages/settings/notification-settings.spec.ts
-// 설정 > 알림 — 기기 푸시 토글(권한→구독→서버 등록, @platform), 매트릭스 저장·새로고침 배선(@wiring), 저장 중 키보드 초점(@input),
-// 거부·iOS 안내, 로그아웃 시 구독 해제(@platform).
+// 설정 > 알림 — 기기 푸시 켜기(권한→구독→서버 등록, 실제 서비스워커 @platform), 매트릭스 저장·새로고침 배선(@wiring), 저장 중 키보드 초점(@input),
+// 인박스 배너 터치 영역(@layout).
+// 푸시 끄기·권한 거부·iOS 안내·로그아웃 때 구독 해제와 3초 상한·서버 키 바뀐 기기 재등록은 notificationSettings.test.tsx·
+// src/hooks/authIdentityChange.test.tsx·src/lib/push/subscription.test.ts 로 옮겼다.
 // 매트릭스 기본값·칸 payload·앱 전체 끄기·채팅 카드 안내·서버 푸시 비활성 안내는 src/pages/settings/notificationSettings.test.tsx,
 // 사이드바 「알림」 메뉴 이동은 src/pages/settings/settingsNav.test.tsx(페이지 테스트)가 지킨다.
 import { mockApi } from '../../fixtures/api-mock'
@@ -34,24 +36,6 @@ test.describe('알림 설정', () => {
     const req = await subscribe.waitForRequest()
     expect(req.payload).toEqual({ endpoint: FAKE_ENDPOINT, keys: { p256dh: 'p256dh-fake', auth: 'auth-fake' } })
     await expect(toggle).toHaveAttribute('aria-checked', 'true')
-  })
-
-  test('기기 푸시를 끄면 서버 구독이 삭제된다', { tag: '@platform' }, async ({ authenticatedPage: page, context }) => {
-    await context.grantPermissions(['notifications'])
-    await installPushManagerStub(page)
-    const { unsubscribe } = await mockPushApis(page)
-    await mockNotificationSettings(page)
-
-    await page.goto('/settings/notifications')
-    await waitForServiceWorkerReady(page)
-    const toggle = page.getByTestId('push-device-toggle')
-    await toggle.click()
-    await expect(toggle).toHaveAttribute('aria-checked', 'true')
-    await toggle.click()
-
-    const req = await unsubscribe.waitForRequest()
-    expect(req.payload).toEqual({ endpoint: FAKE_ENDPOINT })
-    await expect(toggle).toHaveAttribute('aria-checked', 'false')
   })
 
   // WP-913: 앱별 카드 × 「사람이 / AI가」 두 열 — 칸 하나를 바꾸면 그 칸만 PUT 한다.
@@ -118,144 +102,15 @@ test.describe('알림 설정', () => {
     await expect(invited).toBeFocused()
     expect(puts.count()).toBe(1)
   })
-
-  test('권한을 거부하면 안내가 보인다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    // headless Chromium 은 알림 권한 기본값이 이미 'denied' 라 스텁 없이는 클릭 전부터 안내가 보여
-    // "클릭 → 거부" 경로를 검증하지 못한다. 'default' 로 스텁해 실제 거부 플로우를 재현한다.
-    await stubNotificationPermission(page, 'default')
-    await installPushManagerStub(page)
-    await mockPushApis(page)
-    await mockNotificationSettings(page)
-    await page.goto('/settings/notifications')
-
-    await expect(page.getByTestId('push-denied-guide')).toHaveCount(0)
-    await page.getByTestId('push-device-toggle').click()
-
-    // 권한 미부여 headless Chromium 은 requestPermission() 이 권한 창 없이 즉시 non-granted 로 끝난다(denied 또는 default).
-    await expect(page.getByTestId('push-denied-guide')).toBeVisible()
-  })
-
-  test('로그아웃 시 구독 해제 후 logout 호출', { tag: '@platform' }, async ({ authenticatedPage: page, context }) => {
-    await context.grantPermissions(['notifications'])
-    await installPushManagerStub(page)
-    await mockPushApis(page)
-    await mockNotificationSettings(page)
-    // 구독 해제(DELETE)와 logout 의 발사 순서를 한 tracker 로 함께 기록한다.
-    const calls = trackRequests(page, 'ANY', (url, req) =>
-      url.pathname === '/api/v1/auth/logout' || (url.pathname === '/api/v1/push/subscriptions' && req.method() === 'DELETE'))
-    await page.route('**/api/v1/auth/logout', async (route) => {
-      await route.fulfill({ json: {} })
-    })
-
-    await page.goto('/settings/notifications')
-    await waitForServiceWorkerReady(page)
-    await page.getByTestId('push-device-toggle').click()
-    await expect(page.getByTestId('push-device-toggle')).toHaveAttribute('aria-checked', 'true')
-
-    await page.getByRole('button', { name: '사용자 메뉴' }).click()
-    await page.getByRole('menuitem', { name: '로그아웃' }).click()
-    await calls.waitFor(2)
-    await expect(page).toHaveURL(/\/login$/)
-    const order = calls.urls().map((u) => (u.pathname === '/api/v1/auth/logout' ? 'logout' : 'unsubscribe'))
-    expect(order).toEqual(['unsubscribe', 'logout'])
-  })
-
-  // 타임아웃 경계(2999ms 대기·3000ms 진행·reject 전파)는 src/lib/withTimeout.test.ts 가 본다. 여기선 멈춘 구독 해제가
-  // 로그아웃을 막지 않는다는 배선만 — 실제 3초 대신 page.clock 으로 경과시킨다(WP-410).
-  test('구독 해제 요청이 멈춰도 3초 후 로그아웃이 진행된다', { tag: '@platform' }, async ({ authenticatedPage: page, context }) => {
-    await page.clock.install()
-    await context.grantPermissions(['notifications'])
-    await installPushManagerStub(page)
-    await mockPushApis(page)
-    await mockNotificationSettings(page)
-    // DELETE 응답을 영원히 미룬다(네트워크 hang 재현) — clearPushOnLogout 이 멈춰도 AuthContext.logout 의
-    // 3초 타임아웃(item 5)으로 로그아웃 자체는 진행되는지 확인.
-    await page.route('**/api/v1/push/subscriptions', async (route) => {
-      if (route.request().method() !== 'DELETE') return route.fallback()
-      await new Promise(() => {})
-    })
-    await page.route('**/api/v1/auth/logout', (route) => route.fulfill({ json: {} }))
-
-    await page.goto('/settings/notifications')
-    await waitForServiceWorkerReady(page)
-    await page.getByTestId('push-device-toggle').click()
-    await expect(page.getByTestId('push-device-toggle')).toHaveAttribute('aria-checked', 'true')
-
-    await page.getByRole('button', { name: '사용자 메뉴' }).click()
-    await page.getByRole('menuitem', { name: '로그아웃' }).click()
-    // 타임아웃 타이머 등록 시점이 클릭 직후보다 늦을 수 있어 한 번에 넘기지 않고 1초씩 전진하며 확인한다.
-    await expect
-      .poll(
-        async () => {
-          await page.clock.fastForward(1000)
-          return new URL(page.url()).pathname
-        },
-        { intervals: [100] },
-      )
-      .toBe('/login')
-  })
-
-  test('서버 키가 바뀐 기기는 재구독 후 재등록한다', { tag: '@platform' }, async ({ authenticatedPage: page, context }) => {
-    await context.grantPermissions(['notifications'])
-    // 이전 키(마지막 바이트 다름)로 이미 구독된 브라우저 시뮬레이션
-    // 실사용자가 이미 허용해 둔 상태 재현(syncPushOnLogin 은 정적 프로퍼티를 읽는다 — 스텁 이유는 push-mock 참고).
-    await stubNotificationPermission(page, 'granted')
-    await page.addInitScript(() => {
-      const old = new Uint8Array(65)
-      old[0] = 4
-      old[64] = 1
-      let current: unknown = {
-        endpoint: 'https://push.example.test/sub/old',
-        options: { applicationServerKey: old.buffer },
-        toJSON: () => ({ endpoint: 'https://push.example.test/sub/old', keys: { p256dh: 'o', auth: 'o' } }),
-        unsubscribe: async () => {
-          current = null
-          return true
-        },
-      }
-      PushManager.prototype.getSubscription = async function () {
-        return current as PushSubscription | null
-      }
-      PushManager.prototype.subscribe = async function () {
-        current = {
-          endpoint: 'https://push.example.test/sub/new',
-          options: { applicationServerKey: null },
-          toJSON: () => ({ endpoint: 'https://push.example.test/sub/new', keys: { p256dh: 'n', auth: 'n' } }),
-          unsubscribe: async () => true,
-        }
-        return current as PushSubscription
-      }
-    })
-    const { subscribe } = await mockPushApis(page)
-    await page.goto('/')
-    await waitForServiceWorkerReady(page)
-    const req = await subscribe.waitForRequest()
-    expect((req.payload as { endpoint: string }).endpoint).toBe('https://push.example.test/sub/new')
-  })
-})
-
-test.describe('알림 설정 — iOS', () => {
-  test.use({
-    serviceWorkers: 'allow',
-    userAgent:
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
-  })
-
-  test('홈 화면 설치 전이면 설치 안내를 보이고 토글을 막는다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    await mockPushApis(page)
-    await mockNotificationSettings(page)
-    await page.goto('/settings/notifications')
-    await expect(page.getByTestId('push-ios-install-guide')).toBeVisible()
-    await expect(page.getByTestId('push-device-toggle')).toBeDisabled()
-  })
 })
 
 test.describe('인박스 배너', () => {
   test.use({ serviceWorkers: 'allow' })
 
-  test('미구독이면 알림 켜기 배너가 보이고 닫으면 다시 안 보인다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+  // 배너 노출·닫음 저장·거부 안내는 src/components/layout/pushPromptBanner.test.tsx 가 본다. 여기선 jsdom 이 못 재는 ::after 터치 영역만 잰다.
+  test('알림 켜기 배너의 두 버튼은 ::after 로 넓힌 터치 영역이 44px 이상이다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     // headless Chromium 은 알림 권한 기본값이 'denied' 라(grantPermissions 미호출 시) 배너 조건(permission
-    // 'default')을 충족 못 한다. 배너 노출 자체를 검증하려는 목적이므로 permission getter 만 'default' 로 스텁.
+    // 'default')을 충족 못 한다. 배너를 띄우려는 목적이므로 permission getter 만 'default' 로 스텁.
     await stubNotificationPermission(page, 'default')
     await installPushManagerStub(page)
     await mockPushApis(page)
@@ -273,11 +128,5 @@ test.describe('인박스 배너', () => {
       expect(hit.w, id).toBeGreaterThanOrEqual(44)
       expect(hit.h, id).toBeGreaterThanOrEqual(44)
     }
-    await page.getByTestId('push-prompt-dismiss').click()
-    await expect(page.getByTestId('push-prompt-banner')).toHaveCount(0)
-    await page.reload()
-    await page.getByTestId('inbox-trigger').click()
-    await expect(page.getByTestId('inbox-panel')).toBeVisible()
-    await expect(page.getByTestId('push-prompt-banner')).toHaveCount(0)
   })
 })

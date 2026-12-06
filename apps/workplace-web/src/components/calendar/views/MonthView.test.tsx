@@ -83,6 +83,18 @@ describe('MonthView 접근성', () => {
     expect(fireEvent.keyDown(cell, { key: 'ArrowLeft' })).toBe(false)
   })
 
+  // WP-1906 — E2E(월 보기 격자 키보드) 에서 옮겼다: 방향키로 옮긴 칸에서 Enter 를 누르면 그 칸 날짜로 새 일정을 연다.
+  it('방향키로 옮긴 칸에서 Enter 를 누르면 옮긴 칸 날짜(22일)로 onCreateAt', async () => {
+    const user = userEvent.setup()
+    const { onCreateAt } = setup()
+    screen.getByRole('gridcell', { name: TODAY_NAME }).focus()
+    await user.keyboard('{ArrowRight}')
+    expect(document.activeElement).toHaveAccessibleName('2026년 11월 22일 일요일')
+    await user.keyboard('{Enter}')
+    expect(onCreateAt).toHaveBeenCalledTimes(1)
+    expect(isSameDay(onCreateAt.mock.calls[0][0], new Date(2026, 10, 22))).toBe(true)
+  })
+
   it('Alt·Ctrl·Meta 와 함께 누른 키는 가로채지 않는다', () => {
     setup()
     const cell = screen.getByRole('gridcell', { name: TODAY_NAME })

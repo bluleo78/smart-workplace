@@ -405,6 +405,32 @@ describe('여러 개 선택', () => {
   })
 })
 
+describe('끌어 옮기기 켜짐·짧은 클릭 (WP-364)', () => {
+  // 실제 끌기(포인터 이동·놓기)는 E2E(@input)가 본다 — 여기서는 행이 끌 수 있는 항목으로 보이고, 끌지 않은 짧은 클릭은 폴더를 열 뿐 옮기지 않음을 본다.
+  // jsdom 의 클릭은 포인터가 움직이지 않아 PointerSensor(distance:5)가 끌기를 시작하지 않는다.
+  test('활성 공간 행은 끌 수 있는 항목이고, 짧은 클릭은 요청 없이 그대로 폴더를 연다', async () => {
+    let moves = 0
+    const { user, location } = await openDrive(
+      { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] },
+      {
+        handlers: [
+          // 폴더를 열면 경로(빵부스러기) 조회가 나간다.
+          http.get(`${API}/folders/10/path`, () => HttpResponse.json([{ id: 10, name: '문서' }])),
+          http.patch(`${API}/spaces/${SPACE_ID}/items/move`, () => {
+            moves++
+            return new HttpResponse(null, { status: 204 })
+          }),
+        ],
+      },
+    )
+    // 양성 대조 — 보관된 공간·휴대폰 폭에는 없는 끌기 표식이 데스크톱 활성 공간에는 있다(키보드 끌기 안내 포함).
+    await waitFor(() => expect(screen.getByTestId('drive-row-file-20')).toHaveAttribute('aria-roledescription', '드래그 가능한 항목'))
+    await user.click(within(screen.getByTestId('drive-row-folder-10')).getByRole('button', { name: '문서' }))
+    await waitFor(() => expect(location()).toContain('folderId=10'))
+    expect(moves).toBe(0)
+  })
+})
+
 describe('줄 링크 (WP-1236)', () => {
   test('체크한 줄이 하나면 ⇧⌘, 대상이 그 파일·폴더이고, 둘이면 지금 폴더로 돌아간다', async () => {
     const { shareTargetStore } = await import('@/lib/shareTarget')

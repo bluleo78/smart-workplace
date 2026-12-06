@@ -252,21 +252,23 @@ test('1024px + AI 옆 패널 460px — 동그라미가 레일을 가리지 않�
   }).toPass()
 })
 
-// 리뷰에서 왕복하던 폭을 각각 새 화면에서 열어, 관측한 단계가 3초 동안 유지되는지 본다.
+// 리뷰에서 왕복하던 폭을 각각 새 화면에서 열어, 관측한 단계가 1초 동안 유지되는지 본다.
 // 세 폭 모두 제목 자리가 약 175~215px — 동그라미로 줄이는 기준(160 미만)과 되돌리는 기준(268 초과) 사이 이력 구간이라
 // 왕복이 생긴다면 여기서 생긴다. 접는 보조 단추가 없어(WP-1477) 이 구간의 단계는 접힘이 아니라 펼친 알약이다.
 // 상단 가운데에 「?」 자리 40px 가 더해져(WP-1505) 예전 1180px 은 제목 자리 약 155px 로 동그라미가 되므로 1220px 로 바꿨다.
 // 1280px 이상은 2차 사이드바가 펼쳐져(WP-506) 제목 자리가 오히려 좁아지니 폭을 그보다 키우지 않는다.
-for (const width of [1200, 1220, 1240]) {
-  test(`${width}px + AI 옆 패널 460px — 펼친 알약 단계가 3초간 안정적이다`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+// 1220px 은 1200·1240 사이 중간값이라 같은 이력 구간을 한 번 더 볼 뿐이라 뺐다(WP-2433).
+for (const width of [1200, 1240]) {
+  test(`${width}px + AI 옆 패널 460px — 펼친 알약 단계가 1초간 안정적이다`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await page.addInitScript(() => window.localStorage.setItem('ai-side-width', '460'))
     await page.setViewportSize({ width, height: 900 })
     await gotoProject(page)
     await page.getByTestId('chat-launcher').click()
     await expect(page.getByTestId('ai-side-panel')).toBeVisible()
     await expectStage(page, 'expanded')
-    // 부재 확인: 재시도 없이 50ms마다 실측해 리뷰의 3초 왕복 창 전체에서 단계 변화를 잡는다.
-    await expectStays(page, () => renderedStage(page), 'expanded', { ms: 3000, message: '펼친 알약 단계 유지' })
+    // 부재 확인: 재시도 없이 50ms마다 실측한다. 창은 1초 — 왕복은 관찰자 콜백·250ms 안정 재측정이 단계를 되돌리며 생기는데
+    // 그 주기의 4배라 한 번이라도 되돌리면 잡힌다(옛 3초는 같은 주기를 12번 더 볼 뿐이었다, WP-2433).
+    await expectStays(page, () => renderedStage(page), 'expanded', { ms: 1000, message: '펼친 알약 단계 유지' })
     await expectNoOverlap(page)
   })
 }
@@ -299,7 +301,7 @@ test('레일을 펼치고 접을 때 16px 간격과 동그라미 단계 전환�
   await expectStage(page, 'expanded')
   await expectNoOverlapDuring(page, () => page.getByTestId('rail-toggle').click())
   await expectStage(page, 'circle')
-  await expectStays(page, () => renderedStage(page), 'circle', { ms: 3000, message: '레일 펼친 동그라미 단계 유지' })
+  await expectStays(page, () => renderedStage(page), 'circle', { ms: 1000, message: '레일 펼친 동그라미 단계 유지' })
   await expectNoOverlapDuring(page, () => page.getByTestId('rail-collapse').click())
   await expectStage(page, 'expanded')
 })

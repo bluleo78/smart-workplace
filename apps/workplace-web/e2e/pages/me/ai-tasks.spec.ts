@@ -8,10 +8,9 @@ import type { Page } from '@playwright/test'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { mockApi } from '../../fixtures/api-mock'
 import { agentWorker as agent, createAgentWork, createAiTaskCounts, minutesAgo } from '../../factories/agentWork.factory'
-import { createAiAgentsResponse, createAiAgentStatus, createAiAgentWork } from '../../factories/aiAgent.factory'
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory'
 import { GROUPED_ROWS } from '../../fixtures/ai-tasks-groups'
-import { DESKTOP_WIDTHS, expectHeaderBottomAt56, expectStartAligned } from '../../fixtures/layout'
+import { expectHeaderBottomAt56, expectStartAligned } from '../../fixtures/layout'
 import type { IssueResponse } from '../../../src/types/issue'
 import type { UserSummary } from '../../../src/types/user'
 
@@ -164,7 +163,8 @@ test('첫 페이지 실패 뒤 다시 시도 — 부르는 동안·다시 실패
 })
 
 // 페이지 레이아웃 — 헤더 바 안 h1·하단 56px·툴바와 같은 시작선, 표가 가로로 넘치지 않음(1280 포함 넓은 화면).
-for (const width of [1280, ...DESKTOP_WIDTHS]) {
+// 1440 은 아래 「좁은 폭 접기 @1440px」 테스트가 같은 화면의 표 넘침까지 잰다 — 양 끝(1280·2560)만 돌린다.
+for (const width of [1280, 2560]) {
   test.describe(`AI 위임 작업 레이아웃 @${width}px`, { tag: '@layout' }, () => {
     test.use({ viewport: { width, height: 1000 } })
 
@@ -234,10 +234,16 @@ async function tableWidth(page: Page) {
 
 test.describe('AI 위임 작업 좁은 폭 접기 @1440px', { tag: '@layout' }, () => {
   test.use({ viewport: { width: 1440, height: 900 } })
-  test('1440에서 10개 헤더가 모두 보인다', async ({ authenticatedPage: page }) => {
+  test('1440에서 10개 헤더가 모두 보이고 표가 넘치지 않으며, 앱 레일을 펼쳐도 제목 칸이 240px 이상', async ({ authenticatedPage: page }) => {
     await setup(page, [...ROWS, PROGRESS_ROW])
     await page.goto('/me/ai-tasks')
     await expect(page.getByTestId('ai-row-440')).toBeVisible()
+    // 1280·2560 루프와 같은 틀 판정 — 제목은 헤더 바 안 h1, 하단 56px, 툴바와 같은 시작선.
+    const header = page.getByTestId('page-header')
+    const title = header.getByRole('heading', { level: 1, name: 'AI 위임 작업' })
+    await expect(title).toBeVisible()
+    await expectHeaderBottomAt56(header)
+    await expectStartAligned(title, page.getByTestId('ai-tasks-toolbar'))
     const heads = await visibleHeads(page)
     expect(heads).toHaveLength(10)
     expect(heads).toEqual(expect.arrayContaining(['ID', '제목', 'AI 진행', '최근 보고', '진행률', '담당자', '에이전트 유형', '마지막 보고']))
@@ -246,12 +252,11 @@ test.describe('AI 위임 작업 좁은 폭 접기 @1440px', { tag: '@layout' }, 
     await expect(page.getByTestId('ai-row-440-state')).toContainText('작업 중')
     await expect(page.getByTestId('ai-row-440-state')).not.toContainText('%')
     await expect(page.getByTestId('ai-row-440-state-compact')).toBeHidden()
-  })
+    // 표·문서가 가로로 넘치지 않는다(1440 에서 따로 돌리던 레이아웃 판정을 여기서 함께).
+    const { scrollWidth, clientWidth } = await page.getByTestId('ai-tasks-table').evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440)
 
-  test('앱 레일을 펼쳐도 제목 칸이 240px 이상', async ({ authenticatedPage: page }) => {
-    await setup(page, [...ROWS, PROGRESS_ROW])
-    await page.goto('/me/ai-tasks')
-    await expect(page.getByTestId('ai-row-412')).toBeVisible()
     await page.getByTestId('rail-toggle').click()
     await expect(page.getByTestId('rail-collapse')).toBeVisible()
     await expect.poll(async () => (await page.getByTestId('ai-row-412').locator('td').nth(3).boundingBox())!.width).toBeGreaterThanOrEqual(240)
@@ -274,7 +279,8 @@ test.describe('AI 위임 작업 좁은 폭 접기 @1024px', { tag: '@layout' }, 
   test.use({ viewport: { width: 1024, height: 800 } })
 
   // 1024 기본 배치(레일 접힘·목록 224px)의 표 폭은 712px — 3단계(최근 보고 5.5rem)까지 접어 제목 15rem 을 지킨다.
-  test('1024에서 제목 칸 폭이 240px 이상', async ({ authenticatedPage: page }) => {
+  // 같은 ROWS + PROGRESS_ROW 화면이라 제목 칸 폭·에이전트 유형 숨김·진행률 합침을 한 번 띄워 함께 본다.
+  test('1024에서 제목 칸이 240px 이상이고 에이전트 유형은 숨어 담당자 툴팁에 있으며 진행률은 AI 진행 배지에 합쳐진다', async ({ authenticatedPage: page }) => {
     await setup(page, [...ROWS, PROGRESS_ROW])
     await page.goto('/me/ai-tasks')
     await expect(page.getByTestId('ai-row-412')).toBeVisible()
@@ -284,39 +290,15 @@ test.describe('AI 위임 작업 좁은 폭 접기 @1024px', { tag: '@layout' }, 
     const note = page.getByTestId('ai-row-412-note')
     await expect(note).toHaveCSS('text-overflow', 'ellipsis')
     await expect(note).toHaveAttribute('title', '잠금 시간을 5분/30분 중 어느 쪽으로 할까요?')
-  })
 
-  test('앱 레일을 펼친 1024에서도 묶음 하위 행 제목은 칸 안에서 말줄임된다', async ({ authenticatedPage: page }) => {
-    await setup(page, GROUPED_ROWS)
-    await page.goto('/me/ai-tasks')
-    await expect(page.getByTestId('ai-row-413')).toBeVisible()
-    await page.getByTestId('rail-toggle').click()
-    await expect(page.getByTestId('rail-collapse')).toBeVisible()
-    const link = page.getByTestId('ai-row-413').getByRole('link', { name: '결제 실패 재시도 정책' })
-    const cell = page.getByTestId('ai-row-413').locator('td').nth(3)
-    await expect.poll(async () => {
-      const l = (await link.boundingBox())!
-      const c = (await cell.boundingBox())!
-      return l.x + l.width <= c.x + c.width + 0.5 // 링크가 제목 칸 안(옆 AI 진행 칸을 덮지 않음)
-    }).toBe(true)
-    const m = await link.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, to: getComputedStyle(el).textOverflow }))
-    if (m.sw > m.cw) expect(m.to).toBe('ellipsis')
-  })
-
-  test('1024에서 에이전트 유형이 숨고 담당자 툴팁에 유형이 있다', async ({ authenticatedPage: page }) => {
-    await setup(page, [...ROWS, PROGRESS_ROW])
-    await page.goto('/me/ai-tasks')
-    await expect(page.getByTestId('ai-row-412')).toBeVisible()
+    // 에이전트 유형이 숨고 담당자 툴팁에 유형이 있다.
     expect(await visibleHeads(page)).not.toContain('에이전트 유형')
     await expect(page.getByTestId('ai-row-412-tool')).toBeHidden()
     await expect(page.getByTestId('ai-row-412-assignee')).toHaveAttribute('title', `${agent.name} (에이전트) · Claude Code`)
     // 도구를 모르는 행(접수됨)은 이름만.
     await expect(page.getByTestId('ai-row-420-assignee')).toHaveAttribute('title', `${agent.name} (에이전트)`)
-  })
 
-  test('좁으면 진행률이 AI 진행 배지에 합쳐진다', async ({ authenticatedPage: page }) => {
-    await setup(page, [...ROWS, PROGRESS_ROW])
-    await page.goto('/me/ai-tasks')
+    // 좁으면 진행률이 AI 진행 배지에 합쳐진다.
     await expect(page.getByTestId('ai-row-440')).toBeVisible()
     if ((await tableWidth(page)) < 53.25 * REM) {
       await expect(page.getByTestId('ai-row-440-state-compact')).toBeVisible()
@@ -338,7 +320,9 @@ test.describe('AI 위임 작업 좁은 폭 접기 @1024px', { tag: '@layout' }, 
     }
   })
 
-  test('에픽 머리 줄의 보이는 칸 수 = 보이는 헤더 수', async ({ authenticatedPage: page }) => {
+  // 같은 GROUPED_ROWS 화면 — 에픽 머리 줄 칸 수는 레일이 접힌 상태에서 재고, 그다음 레일을 펼쳐 하위 행 제목 말줄임을 본다.
+  // (레일을 펼치면 표가 좁아져 보이는 헤더 수가 달라지므로 칸 수 판정이 먼저다.)
+  test('1024에서 에픽 머리 줄의 보이는 칸 수가 헤더 수와 같고, 레일을 펼쳐도 묶음 하위 행 제목은 칸 안에서 말줄임된다', async ({ authenticatedPage: page }) => {
     await setup(page, GROUPED_ROWS)
     await page.goto('/me/ai-tasks')
     await expect(page.getByTestId('ai-epic-412')).toBeVisible()
@@ -347,6 +331,18 @@ test.describe('AI 위임 작업 좁은 폭 접기 @1024px', { tag: '@layout' }, 
     expect(await visibleCellCount(page, 'ai-epic-412')).toBe(heads) // 에픽 자신 AI 작업이 있는 머리
     expect(await visibleCellCount(page, 'ai-epic-420')).toBe(heads) // AI 칸이 빈 머리
     expect(await visibleCellCount(page, 'ai-row-413')).toBe(heads)
+
+    await page.getByTestId('rail-toggle').click()
+    await expect(page.getByTestId('rail-collapse')).toBeVisible()
+    const link = page.getByTestId('ai-row-413').getByRole('link', { name: '결제 실패 재시도 정책' })
+    const cell = page.getByTestId('ai-row-413').locator('td').nth(3)
+    await expect.poll(async () => {
+      const l = (await link.boundingBox())!
+      const c = (await cell.boundingBox())!
+      return l.x + l.width <= c.x + c.width + 0.5 // 링크가 제목 칸 안(옆 AI 진행 칸을 덮지 않음)
+    }).toBe(true)
+    const m = await link.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, to: getComputedStyle(el).textOverflow }))
+    if (m.sw > m.cw) expect(m.to).toBe('ellipsis')
   })
 })
 
@@ -359,27 +355,4 @@ test('헤더 셀은 text-xs·font-normal', { tag: '@layout' }, async ({ authenti
   for (const s of styles) expect(s).toEqual({ weight: '400', size: '12px' })
 })
 
-// AI별 보기(WP-1201) — 보기 전환 → /me/ai-agents → AI 한 줄. 행 내용·정렬·칩·필터는 aiTasksPage.test.tsx(vitest)가 지킨다.
-test('AI별 보기로 바꾸면 AI 현황 API 결과가 AI 한 줄씩 보인다', { tag: '@wiring' }, async ({ authenticatedPage: page }) => {
-  await setup(page)
-  const agents = await mockApi(
-    page,
-    'GET',
-    '/api/v1/me/ai-agents',
-    createAiAgentsResponse([
-      createAiAgentStatus(11, 'AI 개발자1', {
-        works: [createAiAgentWork({ number: 1090, title: 'AI별로 보고 싶다', state: 'INPUT_REQUIRED' })],
-      }),
-    ]),
-    { capture: true },
-  )
-  await page.goto('/me/ai-tasks')
-  await page.getByTestId('ai-view-agents').click()
-
-  const row = page.getByTestId('ai-agent-11')
-  await expect(row).toContainText('AI 개발자1')
-  await expect(page.getByTestId('ai-agent-11-state')).toContainText('답변 필요')
-  await expect(page.getByTestId('ai-agent-11-work-WP-1090')).toBeVisible()
-  await expect(page).toHaveURL(/[?&]view=agents/)
-  expect(agents.lastRequest()?.searchParams.get('scope')).toBe('MINE')
-})
+// AI별 보기 전환(WP-1201 — 보기 전환 → /me/ai-agents scope=MINE·?view=agents·AI 한 줄)은 aiTasksPage.test.tsx 「AI 위임 작업 AI별 보기」가 지킨다.

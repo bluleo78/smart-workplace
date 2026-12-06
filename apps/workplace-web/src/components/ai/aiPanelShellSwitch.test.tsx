@@ -87,6 +87,22 @@ describe('셸 전환 틈의 inert (WP-1966)', () => {
     expect((child as HTMLElement & { inert: boolean }).inert).toBe(true)
   })
 
+  // E2E(side 모드 다이얼로그가 열린 채 셸 전환) 에서 옮겼다 — 틈 없이 change 만 일어나는 평범한 폭 전환에도 새 셸이 inert 다.
+  it.each([
+    ['데스크톱 → 모바일', false, true],
+    ['모바일 → 데스크톱', true, false],
+  ])('다이얼로그가 열린 채 폭만 바뀌어도(틈 없음) 새로 그린 셸이 inert 다 — %s', (_name, from, to) => {
+    settle(from)
+    render(<Harness />)
+    expect((screen.getByTestId('shell-child') as HTMLElement & { inert: boolean }).inert).toBe(true)
+
+    settle(to)
+
+    const child = screen.getByTestId('shell-child')
+    expect(child.dataset.shell).toBe(to ? 'mobile' : 'desktop')
+    expect((child as HTMLElement & { inert: boolean }).inert).toBe(true)
+  })
+
   it('change 전에 새로 마운트해도 같은 폭을 본다', () => {
     settle(false)
     render(<Shell />)

@@ -1,10 +1,10 @@
 // 캘린더 E2E — 브라우저가 필요한 판정만 남겼다(WP-966).
 // - @wiring: /calendar 진입 → 일정 API → 월 보기 칩 + 보기 전환(화면당 1건)
 // - @layout: 데스크톱 목록 보기 세로 스크롤(WP-1662), 상세 전 참석자 줄 자리(높이),주 보기 종일 칸 정렬·날짜 열 높이·겹치는 일정 나란히(WP-1138)·좁은 칸 넘침과 빈 열 넓히기(WP-1154), 모바일 오늘 배지 넘침, lg 경계를 넘어도 그리드 유지(WP-1472)
-// - @input: 주 보기 시간 구간 끌어 만들기
-// - @platform: 다시 들어오면 마지막 보기(localStorage, 데스크톱·모바일 따로)
+// - @input: 주 보기 시간 구간 끌어 만들기(끌기·한 칸 누르기·저장을 한 로드에서)
 // 헤더 접근성 이름·요일·오늘 강조·일정 색·반복 회차 표시, 만들기·수정·삭제·반복 범위 선택 payload, 일정 폼 입력·검증은
 // src/pages/calendar/calendarPage.test.tsx·calendarEventDialog.test.tsx(renderScreen)가 지킨다.
+// 월 보기 격자 키보드(roving tabindex·방향키·Enter)는 MonthView.test.tsx, 마지막 보기 기억은 calendarPage.test.tsx·pages/mobile/calendarAgenda.test.tsx·lib/calendar.test.ts 가 지킨다(WP-2433).
 import type { Page } from '@playwright/test'
 
 import type { CalendarEvent } from '../../../src/types/calendar'
@@ -104,8 +104,8 @@ test(
 test('데스크톱 목록 보기 — 일정이 많으면 휠로 세로 스크롤해 마지막 일정까지 닿는다 (WP-1662)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
-  // 2026년 6월 1~30일에 하루 10건 — 목록 범위(이번 달) 안에 300건
-  const store = Array.from({ length: 300 }, (_, i) => {
+  // 2026년 6월 1~6일에 하루 10건 — 목록 범위(이번 달) 안에 60건(화면 높이를 넘기기에 충분하다)
+  const store = Array.from({ length: 60 }, (_, i) => {
     const day = String(Math.floor(i / 10) + 1).padStart(2, '0')
     const hour = String(i % 10).padStart(2, '0')
     return calendarEvent({ id: 1000 + i, title: `목록 일정 ${i + 1}`, startsAt: `2026-06-${day}T${hour}:00:00Z`, endsAt: `2026-06-${day}T${hour}:30:00Z` })
@@ -115,7 +115,7 @@ test('데스크톱 목록 보기 — 일정이 많으면 휠로 세로 스크롤
   await page.goto('/calendar')
   await page.getByTestId('calendar-view-agenda-btn').click()
   const agenda = page.getByTestId('calendar-view-agenda')
-  const lastRow = page.getByTestId('calendar-event-1299')
+  const lastRow = page.getByTestId('calendar-event-1059')
   await expect(lastRow).toBeAttached()
   // 오류 띠 없이 정상 상태에서 잰다(이슈 마감·캘린더 조회는 fixture 가 빈 성공으로 깐다)
   await expect(page.getByTestId('calendar-events-error')).toHaveCount(0)
@@ -171,10 +171,12 @@ test('편집 폼은 상세가 오기 전에도 참석자 줄 자리를 잡아 �
 test.describe('주 보기 종일·시간 그리드 기하 (KST 고정)', { tag: '@layout' }, () => {
   test.use({ timezoneId: 'Asia/Seoul' })
 
+  // WP-544: 날짜 열이 스크롤 영역의 보이는 높이로만 늘어나 그 아래(16시 이후)에서 세로 구분선(border-l)이 끊겼다 —
+  // 날짜 열은 24시간 슬롯 전체 높이(24 × 48px)여야 한다. 같은 주 보기 로드에서 함께 본다.
   // WP-538: 종일 칸이 날짜 헤더 열과 같은 폭이어야 한다 — 줄바꿈 없는 긴 제목이 칸 최소 폭을 키워 칸이 어긋나면, 여러 날 일정이
   // 엉뚱한 날짜 열에 걸쳐 보였다(헤더 159px 인데 종일 칸 113/220px).
   test(
-    '주 뷰 종일 행 — 긴 제목이어도 종일 칸이 날짜 헤더 열과 같은 위치·폭이다',
+    '주 뷰 — 긴 제목이어도 종일 칸이 날짜 헤더 열과 같은 위치·폭이고, 날짜 열은 24시간 전체 높이다',
     async ({ authenticatedPage: page }) => {
       await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
       await stubCalendarEvents(page, [
@@ -198,19 +200,6 @@ test.describe('주 보기 종일·시간 그리드 기하 (KST 고정)', { tag: 
         expect(Math.abs(c!.x - h!.x), `${i}번째 칸 x`).toBeLessThan(1)
         expect(Math.abs(c!.width - h!.width), `${i}번째 칸 폭`).toBeLessThan(1)
       }
-    },
-  )
-
-  // WP-544: 날짜 열이 스크롤 영역의 보이는 높이로만 늘어나 그 아래(16시 이후)에서 세로 구분선(border-l)이 끊겼다 —
-  // 날짜 열은 24시간 슬롯 전체 높이(24 × 48px)여야 한다.
-  test(
-    '주 뷰 시간 그리드 — 날짜 열이 24시간 전체 높이라 세로 구분선이 끝까지 이어진다',
-    async ({ authenticatedPage: page }) => {
-      await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
-      await stubCalendarEvents(page, [])
-
-      await page.goto('/calendar')
-      await page.getByTestId('calendar-view-week-btn').click()
 
       const columns = page.getByTestId('calendar-day-column')
       await expect(columns).toHaveCount(7)
@@ -362,23 +351,50 @@ test.describe('시간 구간 끌어 일정 만들기 (WP-949)', { tag: '@input' 
     })
   }
 
-  test('10:00~11:30 을 끌면 그 시간이 채워진 창이 열리고 그 시간으로 저장된다', async ({ authenticatedPage: page }) => {
+  // 끌기·한 칸 누르기 세 시나리오를 한 로드에서 이어 본다 — 만들기 창은 Escape 로 닫고 다음으로 넘어간다(각자 goto·주 보기·9시 스크롤을 반복하던 것을 한 번으로).
+  // 저장(POST) 은 목 저장소를 바꾸므로 맨 끝에 둔다.
+  test('끌면 그 구간이 채워진 창이 열리고(위로·다른 요일로 끌어도 시작한 날 안), 한 칸만 누르면 정각부터 1시간이며, 끈 시간으로 저장된다', async ({ authenticatedPage: page }) => {
     await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
     await stubCalendarEvents(page, [])
     await openWeekAt9(page)
+    const dialog = page.getByTestId('calendar-event-dialog')
+    /** 만들기 창을 Escape 로 닫고 사라진 것까지 확인한다. */
+    const closeDialog = async () => {
+      await page.keyboard.press('Escape')
+      await expect(dialog).toBeHidden()
+    }
+    /** from 에서 눌러 to 까지 끌고 놓는다. whileDragging 은 놓기 전(끄는 중)에 볼 것이 있을 때 쓴다. */
+    const dragSelect = async (from: { x: number; y: number }, to: { x: number; y: number }, whileDragging?: () => Promise<void>) => {
+      await page.mouse.move(from.x, from.y)
+      await page.mouse.down()
+      await page.mouse.move(to.x, to.y, { steps: 6 })
+      await whileDragging?.()
+      await page.mouse.up()
+    }
 
-    // 수요일(6/10) 열 — 10:05 쯤에서 11:25 쯤까지 끈다.
+    // 1) 아래에서 위로 끌어도 되고, 다른 요일로 넘어가도 시작한 날 안의 구간이다.
+    const upFrom = await columnPoint(page, 3, 12 * 48 + 30) // 12:30~13:00 칸
+    const upTo = await columnPoint(page, 4, 10 * 48 + 30) // 옆 요일(목) 10:30 쯤
+    await dragSelect(upFrom, upTo)
+    await expect(page.getByTestId('calendar-form-start')).toHaveValue('2026-06-10T10:30')
+    await expect(page.getByTestId('calendar-form-end')).toHaveValue('2026-06-10T13:00')
+    await closeDialog()
+
+    // 2) 끌지 않고 한 칸만 누르면 지금처럼 정각부터 1시간으로 연다.
+    const at = await columnPoint(page, 3, 14 * 48 + 30)
+    await page.mouse.click(at.x, at.y)
+    await expect(page.getByTestId('calendar-form-start')).toHaveValue('2026-06-10T14:00')
+    await expect(page.getByTestId('calendar-form-end')).toHaveValue('2026-06-10T15:00')
+    await closeDialog()
+
+    // 3) 수요일(6/10) 열 — 10:05 쯤에서 11:25 쯤까지 끌면 하이라이트가 보이고 놓으면 그 시간이 채워진 창이 열려 그 시간으로 저장된다.
     const from = await columnPoint(page, 3, 10 * 48 + 4)
     const to = await columnPoint(page, 3, 11 * 48 + 20)
-    await page.mouse.move(from.x, from.y)
-    await page.mouse.down()
-    await page.mouse.move(to.x, to.y, { steps: 6 })
     const selection = page.getByTestId('calendar-drag-selection')
-    await expect(selection).toHaveText('10:00 – 11:30')
-    await page.mouse.up()
+    await dragSelect(from, to, () => expect(selection).toHaveText('10:00 – 11:30'))
     await expect(selection).toHaveCount(0)
 
-    await expect(page.getByTestId('calendar-event-dialog')).toBeVisible()
+    await expect(dialog).toBeVisible()
     await expect(page.getByTestId('calendar-form-start')).toHaveValue('2026-06-10T10:00')
     await expect(page.getByTestId('calendar-form-end')).toHaveValue('2026-06-10T11:30')
     await page.getByTestId('calendar-form-title').fill('설계 리뷰')
@@ -389,98 +405,6 @@ test.describe('시간 구간 끌어 일정 만들기 (WP-949)', { tag: '@input' 
     expect(body.allDay).toBe(false)
     expect(new Date(body.endsAt).getTime() - new Date(body.startsAt).getTime()).toBe(90 * 60_000)
   })
-
-  test('아래에서 위로 끌어도 되고, 다른 요일로 넘어가도 시작한 날 안의 구간이다', async ({ authenticatedPage: page }) => {
-    await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
-    await stubCalendarEvents(page, [])
-    await openWeekAt9(page)
-
-    const from = await columnPoint(page, 3, 12 * 48 + 30) // 12:30~13:00 칸
-    const to = await columnPoint(page, 4, 10 * 48 + 30) // 옆 요일(목) 10:30 쯤
-    await page.mouse.move(from.x, from.y)
-    await page.mouse.down()
-    await page.mouse.move(to.x, to.y, { steps: 6 })
-    await page.mouse.up()
-    await expect(page.getByTestId('calendar-form-start')).toHaveValue('2026-06-10T10:30')
-    await expect(page.getByTestId('calendar-form-end')).toHaveValue('2026-06-10T13:00')
-  })
-
-  test('끌지 않고 한 칸만 누르면 지금처럼 정각부터 1시간으로 연다', async ({ authenticatedPage: page }) => {
-    await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
-    await stubCalendarEvents(page, [])
-    await openWeekAt9(page)
-
-    const at = await columnPoint(page, 3, 14 * 48 + 30)
-    await page.mouse.click(at.x, at.y)
-    await expect(page.getByTestId('calendar-form-start')).toHaveValue('2026-06-10T14:00')
-    await expect(page.getByTestId('calendar-form-end')).toHaveValue('2026-06-10T15:00')
-  })
-})
-
-// WP-1906: 월 보기 격자는 Tab 한 번으로 들어가 방향키로 날짜를 옮기고 Enter 로 새 일정을 연다 — 실제 브라우저 초점 순서.
-test('월 보기 격자를 키보드로 — Tab 진입·방향키·Enter 로 새 일정', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
-  await page.clock.setFixedTime(new Date('2026-11-21T01:00:00Z'))
-  await stubCalendarEvents(page, [])
-  await page.goto('/calendar')
-  await expect(page.getByTestId('calendar-view-month')).toBeVisible()
-
-  // 「오늘」 단추에서 시작해 Tab 으로 격자 칸(gridcell)에 닿을 때까지 — 칸이 Tab 정지점 하나뿐이어야 20번 안에 닿는다.
-  await page.getByTestId('calendar-today').focus()
-  let reached = false
-  for (let i = 0; i < 20 && !reached; i++) {
-    await page.keyboard.press('Tab')
-    reached = (await page.evaluate(() => document.activeElement?.getAttribute('role'))) === 'gridcell'
-  }
-  expect(reached).toBe(true)
-  const focused = page.locator(':focus')
-  await expect(focused).toHaveAccessibleName('2026년 11월 21일 토요일, 오늘')
-
-  await page.keyboard.press('ArrowRight')
-  await expect(focused).toHaveAccessibleName('2026년 11월 22일 일요일')
-
-  await page.keyboard.press('Enter')
-  await expect(page.getByRole('dialog')).toBeVisible()
-})
-
-// WP-948: 캘린더를 다시 열면 마지막으로 쓴 보기(월·주·일)로 열린다. 데스크톱과 모바일은 따로 기억한다.
-test('다시 들어오면 마지막으로 쓴 보기로 열린다 (WP-948)', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
-  await stubCalendarEvents(page, [])
-
-  // 처음엔 기본 보기(월)
-  await page.goto('/calendar')
-  await expect(page.getByTestId('calendar-view-month-btn')).toHaveAttribute('aria-pressed', 'true')
-
-  // 주 보기로 바꾸고 나갔다 다시 들어오면 주 보기
-  await page.getByTestId('calendar-view-week-btn').click()
-  await expect(page.getByTestId('calendar-view-week')).toBeVisible()
-  await page.goto('/calendar')
-  await expect(page.getByTestId('calendar-view-week-btn')).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByTestId('calendar-view-week')).toBeVisible()
-
-  // 일 보기도 같다
-  await page.getByTestId('calendar-view-day-btn').click()
-  await expect(page.getByTestId('calendar-view-day-btn')).toHaveAttribute('aria-pressed', 'true')
-  await page.goto('/calendar')
-  await expect(page.getByTestId('calendar-view-day-btn')).toHaveAttribute('aria-pressed', 'true')
-
-  // 월 보기로 돌아가면 다시 월
-  await page.getByTestId('calendar-view-month-btn').click()
-  await expect(page.getByTestId('calendar-view-month-btn')).toHaveAttribute('aria-pressed', 'true')
-  await page.goto('/calendar')
-  await expect(page.getByTestId('calendar-view-month-btn')).toHaveAttribute('aria-pressed', 'true')
-
-  // 모바일은 따로 — 데스크톱에서 고른 보기와 상관없이 기본(목록), 모바일에서 고른 주 보기를 기억한다
-  await page.getByTestId('calendar-view-week-btn').click()
-  await expect(page.getByTestId('calendar-view-week-btn')).toHaveAttribute('aria-pressed', 'true')
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/calendar')
-  await expect(page.getByTestId('calendar-view-select')).toHaveValue('agenda')
-  await page.getByTestId('calendar-view-select').selectOption('week')
-  await expect(page.getByTestId('calendar-view-week')).toBeVisible()
-  await page.goto('/calendar')
-  await expect(page.getByTestId('calendar-view-select')).toHaveValue('week')
-  await expect(page.getByTestId('calendar-view-week')).toBeVisible()
 })
 
 // WP-1472: lg(1024px) 경계를 넘을 때 MobileSidebarSheet 본문과 주·월 그리드(GridView)가 다시 마운트되면 스크롤 위치 등 화면 상태가 사라졌다.
