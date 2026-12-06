@@ -227,7 +227,7 @@ AI 관련 UI(홈 캔버스 위젯, 플로팅 챗, 세션 스위처, AI 상태 �
 | Token | Light | Dark | 용도 |
 |-------|-------|------|------|
 | `--ai-accent` | `oklch(0.52 0.18 293)` | `oklch(0.72 0.15 293)` | AI 기능 강조 색상 (보라) |
-| `--ai-accent-foreground` | `oklch(0.985 0 0)` | `oklch(0.985 0 0)` | AI accent 위 텍스트 |
+| `--ai-accent-foreground` | `oklch(0.985 0 0)` | `oklch(0.18 0 0)` | AI accent 위 텍스트 |
 | `--ai-accent-subtle` | `oklch(0.96 0.03 293)` | `oklch(0.2 0.04 293)` | AI 기능 연한 배경 |
 
 ```tsx
