@@ -102,7 +102,9 @@ glab_api() {
     if [ -e "$tmpd/stopping" ]; then
       return 143
     fi
-    GITLAB_TOKEN=$gltok GLAB_SEND_TELEMETRY=false GLAB_CHECK_UPDATE=false GLAB_NO_PROMPT=1 glab api --hostname "$host" "$@"
+    # GITLAB_HOST 도 함께 준다 — 새 glab 은 GITLAB_TOKEN 을 기본 호스트(gitlab.com)나 GITLAB_HOST 에만 보내서,
+    # 이것이 없으면 사내 GitLab 에는 토큰 없이 요청해 auth-check 가 「토큰이 통하지 않습니다」로 실패한다(EIS-763·766·767).
+    GITLAB_HOST=$host GITLAB_TOKEN=$gltok GLAB_SEND_TELEMETRY=false GLAB_CHECK_UPDATE=false GLAB_NO_PROMPT=1 glab api --hostname "$host" "$@"
   else
     GLAB_SEND_TELEMETRY=false GLAB_CHECK_UPDATE=false GLAB_NO_PROMPT=1 glab api --hostname "$host" "$@"
   fi

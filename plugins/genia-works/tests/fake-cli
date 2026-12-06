@@ -18,6 +18,8 @@ appendFileSync(
     args,
     input,
     token: process.env.GITLAB_TOKEN ?? null,
+    // glab 은 GITLAB_TOKEN 을 기본 호스트나 GITLAB_HOST 에만 보낸다 — 사내 GitLab 호출에 함께 넘어가는지 본다.
+    glHost: process.env.GITLAB_HOST ?? null,
     // gh 쪽 토큰 — github.com 은 GH_TOKEN, GitHub Enterprise 는 GH_ENTERPRISE_TOKEN 으로 받는다(WP-2167).
     ghToken: process.env.GH_TOKEN ?? null,
     ghEnterpriseToken: process.env.GH_ENTERPRISE_TOKEN ?? null,

@@ -403,6 +403,8 @@ test('GitLab: Pod 의 토큰 파일은 glab 을 부를 때 GITLAB_TOKEN 으로�
   run(['pr-view', '5']);
   for (const c of calls()) {
     assert.equal(c.token, 'glpat-secret');
+    // GITLAB_HOST 가 없으면 새 glab 은 기본 호스트가 아닌 곳에 토큰을 보내지 않는다(EIS-763·766·767).
+    assert.equal(c.glHost, 'gitlab.iacloud.kr');
     assert.ok(!c.args.join(' ').includes('glpat-secret'));
   }
   // 토큰 파일이 있으면 로그인 확인은 통과(glab auth 를 부르지 않는다).
