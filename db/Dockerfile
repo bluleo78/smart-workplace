@@ -5,16 +5,19 @@
 # 떠다니는 18-debian13 태그는 2026-09 에 설치 레이아웃이 /opt/postgresql/18 → /usr/lib/postgresql/18
 # 로 바뀌었고, 두 이미지를 다른 시점에 받으면 레이아웃·ABI 가 어긋날 수 있다.
 # 올릴 때는 두 값을 같은 릴리스로 함께 교체한다(digest: docker buildx imagetools inspect <image>).
-ARG PG_BUILD_IMAGE=dhi.io/postgres:18.6-debian13-dev@sha256:58a88f520304de2d39293e750f5ca9895f8f3d463f36b16e56f07d48b3acf1ca
-ARG PG_RUNTIME_IMAGE=dhi.io/postgres:18.6-debian13@sha256:a52ca74a5c7da183e0fb7e089d666375d8916855df375268ccb4ed691c85746c
+ARG PG_BUILD_IMAGE=dhi.io/postgres:18.7-debian13-dev@sha256:f7b76bc47693f72690e18534d01c90e29d06093cfc84d80ad1f63a6a0bb06919
+ARG PG_RUNTIME_IMAGE=dhi.io/postgres:18.7-debian13@sha256:fee58cb16a92cd44da1d1b049d95f4e2eca19aeab1963f88867849b16cfd7033
 
 FROM ${PG_BUILD_IMAGE} AS build
 
 ARG PGVECTOR_VERSION=0.8.5
 
 USER root
+# postgresql-server-dev-18: 서버 헤더(postgres.h). 18.6 -dev 에는 들어 있었지만 18.7 -dev 부터 빠져 따로 설치한다(WP-2447).
+# 버전은 베이스에 깔린 postgresql-18 과 같은 판으로 맞춘다 — 헤더와 서버 판이 다르면 확장 ABI 가 어긋날 수 있다.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential git ca-certificates \
+    "postgresql-server-dev-18=$(dpkg-query -W -f='${Version}' postgresql-18)" \
     && rm -rf /var/lib/apt/lists/*
 
 RUN git clone --branch v${PGVECTOR_VERSION} --depth 1 https://github.com/pgvector/pgvector.git /tmp/pgvector
