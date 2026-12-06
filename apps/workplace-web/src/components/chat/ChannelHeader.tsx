@@ -221,17 +221,13 @@ export function ChannelHeader({
         actions={
           <>
             {/* 우측 고정 그룹 — 채널명 길이와 무관하게 항상 같은 위치. 파일 버튼은 모든 멤버 노출,
-                설정 드롭다운은 관리자만(#76 파일 위치는 이슈 헤더 액션과 동일하게 우측 고정으로 통일). */}
+                설정 드롭다운은 관리자만(#76 파일 위치는 이슈 헤더 액션과 동일하게 우측 고정으로 통일).
+                파일 버튼도 이웃 설정 단추와 같은 Button size="sm"(32px) — 같은 슬롯의 단추는 높이를 맞춘다. */}
             {showFiles && (
-              <button
-                type="button"
-                data-testid="channel-files-button"
-                onClick={openFiles}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm hover:bg-accent"
-              >
+              <Button type="button" size="sm" variant="ghost" data-testid="channel-files-button" onClick={openFiles}>
                 <Folder className="h-4 w-4" />
                 <span>파일</span>
-              </button>
+              </Button>
             )}
 
             {/* 할 수 있는 조작이 하나라도 있을 때만 설정 드롭다운 노출(시스템 ADMIN 은 보관·삭제). */}

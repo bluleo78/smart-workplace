@@ -54,6 +54,26 @@ describe('채널 헤더·설정', () => {
     expect(screen.queryByTestId('channel-settings-btn')).not.toBeInTheDocument()
   })
 
+  // WP-2463: 파일·설정 단추는 같은 Button size="sm" — 실제 높이는 jsdom 이 못 재므로 E2E(@layout)가 잰다.
+  test('채널 헤더 — 파일·설정 단추는 같은 Button size="sm" 이다 (WP-2463)', async () => {
+    openChannel(createChannel({ id: 48, name: '헤더채널', role: 'OWNER', member: true }))
+    const files = await screen.findByTestId('channel-files-button')
+    const settings = screen.getByTestId('channel-settings-btn')
+    expect(files).toHaveTextContent('파일')
+    // 설정은 DropdownMenuTrigger asChild 가 data-slot 을 덮어써 data-slot 은 파일 단추만 본다.
+    expect(files).toHaveAttribute('data-slot', 'button')
+    expect(files).toHaveAttribute('data-size', 'sm')
+    expect(settings).toHaveAttribute('data-size', 'sm')
+  })
+
+  // 설정 단추가 없는 MEMBER 에게도 파일 단추는 같은 크기(Button size="sm")다.
+  test('멤버 — 설정 단추가 없어도 파일 단추는 size="sm" 이다', async () => {
+    openChannel(createChannel({ id: 49, name: '멤버채널', role: 'MEMBER', member: true }))
+    const files = await screen.findByTestId('channel-files-button')
+    expect(screen.queryByTestId('channel-settings-btn')).not.toBeInTheDocument()
+    expect(files).toHaveAttribute('data-size', 'sm')
+  })
+
   // WP-1132: 메뉴는 서버 권한과 같다 — 채널 ADMIN 은 이름 변경만(보관·보관 해제는 OWNER·시스템 ADMIN 만 서버가 받는다).
   test('채널 ADMIN 설정에는 이름 변경만 있고 보관은 없다', async () => {
     const { user } = openChannel(createChannel({ id: 49, name: '관리방', role: 'ADMIN', member: true }))
