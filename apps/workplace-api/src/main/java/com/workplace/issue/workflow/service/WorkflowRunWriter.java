@@ -164,6 +164,9 @@ class WorkflowRunWriter {
   static final String ON_ERROR_MOVED = "ON_ERROR_MOVED";
   static final String OVERRIDE_MOVED = "OVERRIDE_MOVED";
 
+  /** 진행 중 실행을 최신 게시 버전으로 옮김(WP-2490). 쓰는 곳은 {@link WorkflowMigrationService}. */
+  static final String VERSION_MIGRATED = "VERSION_MIGRATED";
+
   /** 기다림 타이머(WP-1987) — 한 방문이 오래 기다려 담당에게 다시 알림 / 관리자에게 알림. 쓰는 곳은 {@link WorkflowTimerService}. */
   static final String TIMER_REMIND = "TIMER_REMIND";
 

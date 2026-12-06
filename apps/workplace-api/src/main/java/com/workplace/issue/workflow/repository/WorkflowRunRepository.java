@@ -151,6 +151,23 @@ public class WorkflowRunRepository {
   }
 
   /**
+   * 실행을 다른 버전으로 옮기는 revision 비교 갱신(WP-2490) — {@code expectedRevision} 과 같고 활성일 때만 버전을 바꾸고 revision
+   * 을 1 올린다. 상태·현재 노드·문맥은 건드리지 않는다(멈춘 실행은 멈춘 채 옮겨진다). revision 이 올라 옛 revision 의 이동은 STALE 로 막힌다.
+   *
+   * @return 바뀌었으면 true(아니면 다른 요청이 먼저 갱신했거나 끝난 실행)
+   */
+  public boolean compareAndMigrate(long runId, int expectedRevision, long newVersionId) {
+    return dsl.update(WORKFLOW_RUN)
+            .set(WORKFLOW_RUN.WORKFLOW_VERSION_ID, newVersionId)
+            .set(WORKFLOW_RUN.REVISION, WORKFLOW_RUN.REVISION.plus(1))
+            .where(WORKFLOW_RUN.ID.eq(runId))
+            .and(WORKFLOW_RUN.REVISION.eq(expectedRevision))
+            .and(WORKFLOW_RUN.STATUS.in(ACTIVE_STATUSES))
+            .execute()
+        == 1;
+  }
+
+  /**
    * 빈 담당 방문 채우기(WP-2186) — 담당이 빈 배열이고 ACTIVE 인 방문만 담당을 넣는다(조건부 갱신). 이미 담당이 있거나 닫힌 방문은 건드리지 않아 「노드
    * 담당은 이동이 정한다」 규칙을 지킨다. workflow_assigned_ids 는 그대로(빈 채) 둔다 — 담당은 사람이 이슈 담당으로 넣은 것이다.
    *
@@ -663,6 +680,52 @@ public class WorkflowRunRepository {
             .on(WORKFLOW_VERSION.ID.eq(WORKFLOW_RUN.WORKFLOW_VERSION_ID))
             .where(WORKFLOW_VERSION.WORKFLOW_ID.eq(workflowId))
             .and(WORKFLOW_RUN.STATUS.in(ACTIVE_STATUSES)));
+  }
+
+  /**
+   * 정의의 활성 실행 중 최신 게시 버전이 아닌 것(WP-2490 일괄 옮기기 대상) — 지운 이슈의 실행은 뺀다. id 오름차순.
+   *
+   * @param activeVersionId 최신 게시 버전 id(이 버전의 실행은 대상이 아니다)
+   * @param fromVersionId 이 버전의 실행만(null 이면 최신이 아닌 모든 버전)
+   */
+  public List<RunRow> findActiveRunsNotOnVersion(
+      long workflowId, long activeVersionId, Long fromVersionId, int limit) {
+    return dsl.select(WORKFLOW_RUN.fields())
+        .from(WORKFLOW_RUN)
+        .join(WORKFLOW_VERSION)
+        .on(WORKFLOW_VERSION.ID.eq(WORKFLOW_RUN.WORKFLOW_VERSION_ID))
+        .join(ISSUE)
+        .on(ISSUE.ID.eq(WORKFLOW_RUN.ISSUE_ID))
+        .where(notOnVersion(workflowId, activeVersionId, fromVersionId))
+        .orderBy(WORKFLOW_RUN.ID.asc())
+        .limit(limit)
+        .fetchInto(WORKFLOW_RUN)
+        .map(WorkflowRunRows::toRun);
+  }
+
+  /** {@link #findActiveRunsNotOnVersion} 와 같은 조건의 전체 수 — 응답의 remaining 계산용. */
+  public int countActiveRunsNotOnVersion(
+      long workflowId, long activeVersionId, Long fromVersionId) {
+    return dsl.fetchCount(
+        dsl.selectOne()
+            .from(WORKFLOW_RUN)
+            .join(WORKFLOW_VERSION)
+            .on(WORKFLOW_VERSION.ID.eq(WORKFLOW_RUN.WORKFLOW_VERSION_ID))
+            .join(ISSUE)
+            .on(ISSUE.ID.eq(WORKFLOW_RUN.ISSUE_ID))
+            .where(notOnVersion(workflowId, activeVersionId, fromVersionId)));
+  }
+
+  /** 일괄 옮기기 대상 조건 — 이 정의의 활성 실행, 살아 있는 이슈, 최신 버전이 아님(fromVersionId 가 있으면 그 버전만). */
+  private static Condition notOnVersion(long workflowId, long activeVersionId, Long fromVersionId) {
+    Condition c =
+        WORKFLOW_VERSION
+            .WORKFLOW_ID
+            .eq(workflowId)
+            .and(WORKFLOW_RUN.STATUS.in(ACTIVE_STATUSES))
+            .and(ISSUE.DELETED_AT.isNull())
+            .and(WORKFLOW_RUN.WORKFLOW_VERSION_ID.ne(activeVersionId));
+    return fromVersionId == null ? c : c.and(WORKFLOW_RUN.WORKFLOW_VERSION_ID.eq(fromVersionId));
   }
 
   /**

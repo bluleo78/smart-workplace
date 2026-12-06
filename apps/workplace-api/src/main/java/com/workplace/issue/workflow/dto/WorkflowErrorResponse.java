@@ -13,7 +13,7 @@ public record WorkflowErrorResponse(
     int status,
     String error,
     String message,
-    Map<String, String> errors,
+    Map<String, Object> errors,
     String timestamp,
     String path,
     List<WorkflowProblem> problems) {}

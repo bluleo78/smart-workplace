@@ -3,6 +3,7 @@ package com.workplace.issue.workflow.controller;
 import com.workplace.global.security.RequirePermission;
 import com.workplace.issue.workflow.dto.CreateWorkflowRequest;
 import com.workplace.issue.workflow.dto.ExpectedDraftRequest;
+import com.workplace.issue.workflow.dto.MigrateRunsRequest;
 import com.workplace.issue.workflow.dto.PublishResult;
 import com.workplace.issue.workflow.dto.PublishWorkflowRequest;
 import com.workplace.issue.workflow.dto.SaveDraftResult;
@@ -12,11 +13,13 @@ import com.workplace.issue.workflow.dto.UpdateWorkflowRequest;
 import com.workplace.issue.workflow.dto.ValidateWorkflowRequest;
 import com.workplace.issue.workflow.dto.WorkflowAssignmentsView;
 import com.workplace.issue.workflow.dto.WorkflowDetail;
+import com.workplace.issue.workflow.dto.WorkflowRunsMigrateResponse;
 import com.workplace.issue.workflow.dto.WorkflowSummary;
 import com.workplace.issue.workflow.dto.WorkflowValidationResult;
 import com.workplace.issue.workflow.dto.WorkflowVersionDetail;
 import com.workplace.issue.workflow.dto.WorkflowVersionSummary;
 import com.workplace.issue.workflow.service.WorkflowDefinitionService;
+import com.workplace.issue.workflow.service.WorkflowRunsMigrationService;
 import jakarta.validation.Valid;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -45,6 +48,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class WorkflowController {
 
   private final WorkflowDefinitionService workflowService;
+  private final WorkflowRunsMigrationService runsMigrationService;
 
   /** 프로젝트의 워크플로우 목록. */
   @GetMapping("/projects/{projectId}/workflows")
@@ -121,6 +125,21 @@ public class WorkflowController {
             req == null ? null : req.expectedDraftUpdatedAt(),
             req != null && Boolean.TRUE.equals(req.enable()),
             callerId(auth)));
+  }
+
+  /**
+   * 이전 버전에서 도는 실행을 한꺼번에 최신 게시 버전으로 옮긴다(WP-2490) — 프로젝트 관리자만. 본문은 선택(fromVersionNo·dryRun), 한 번에
+   * 200건까지 처리하고 나머지는 remaining 으로 알린다.
+   *
+   * <p>알려진 한계: id 오름차순 앞 200건이 대상이라, 비호환으로 거절된 실행은 남아 다음 호출에도 앞에 온다 — 비호환이 200건을 넘으면 뒤의 실행이 가려진다.
+   */
+  @PostMapping("/workflows/{id}/runs/migrate")
+  @RequirePermission("project:manage")
+  public ResponseEntity<WorkflowRunsMigrateResponse> migrateRuns(
+      Authentication auth,
+      @PathVariable long id,
+      @RequestBody(required = false) MigrateRunsRequest req) {
+    return ResponseEntity.ok(runsMigrationService.migrateRuns(id, req, callerId(auth)));
   }
 
   /** 게시 버전 목록. */

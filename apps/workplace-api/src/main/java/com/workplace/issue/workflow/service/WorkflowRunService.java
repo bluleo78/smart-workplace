@@ -1013,8 +1013,8 @@ public class WorkflowRunService {
     return assigneeRepository.findUserIdsByIssue(issueId).stream().sorted().toList();
   }
 
-  /** 저장된 context JSON 을 맵으로. */
-  private Map<String, Object> readContext(String json) {
+  /** 저장된 context JSON 을 맵으로(옮기기 검사도 같은 읽기를 쓰므로 패키지 공개). */
+  Map<String, Object> readContext(String json) {
     if (json == null || json.isBlank()) {
       return Map.of();
     }

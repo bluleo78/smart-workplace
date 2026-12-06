@@ -30,6 +30,7 @@ import type {
   WorkflowAssignmentEntryRow,
   WorkflowAssignmentsRow,
   WorkflowProblemRow,
+  WorkflowRunsMigrateResult,
   WorkflowSummaryRow,
   WorkflowToolClient,
   WorkflowUserRow,
@@ -60,13 +61,16 @@ export const moveIssueWorkflowInput = z.object({
 export const recoverIssueWorkflowInput = z.object({
   issueKey: z.string().min(1),
   // WP-2408: 진행 중(RUNNING·WAITING) 실행은 CANCEL 만 되고 관리자만 — 나머지 조치는 멈춘(SUSPENDED) 실행에만.
-  action: z.enum(['RETRY', 'ON_ERROR', 'MOVE_TO', 'CANCEL']),
+  // WP-2490: MIGRATE — 진행 중 실행을 지금 게시 버전으로 옮긴다(toNode·comment·confirmIrreversible 은 무시).
+  action: z.enum(['RETRY', 'ON_ERROR', 'MOVE_TO', 'CANCEL', 'MIGRATE']),
   // MOVE_TO 에서만 필수 — 서버가 검사한다.
   toNode: nullAsOmitted(z.string().min(1)),
   comment: nullAsOmitted(z.string()),
   expectedRevision: z.number().int().min(0),
   // 되돌릴 수 없는 노드를 이미 지난 실행을 앞으로 옮길 때의 확인 — 없으면 서버가 409 로 거절한다.
   confirmIrreversible: nullAsOmitted(z.boolean()),
+  // MIGRATE 에서만 — true 면 옮기지 않고 호환 검사만 한다.
+  dryRun: nullAsOmitted(z.boolean()),
 });
 // WP-2242: 진행 중 노드의 담당 바꾸기 — 이동과 달리 노드를 넘기지 않고 담당만 갈아 끼운다(관리자·프로젝트 소유 권한 필요, 서버가 403 WORKFLOW_NOT_MANAGER).
 export const reassignIssueWorkflowInput = z.object({
@@ -148,12 +152,29 @@ const workflowEditItem = z.preprocess(dropNullFields, workflowEditInput);
  * edits 는 읽은 초안 위에서 위치를 찾으므로 그사이 바뀐 초안에 끼우면 엉뚱한 자리를 고친다.
  */
 const yamlFileIdOrEdits = (
-  v: { yaml?: string | null; fileId?: number | null; edits?: unknown[] | null; expectedDraftUpdatedAt?: string | null },
+  v: {
+    yaml?: string | null;
+    fileId?: number | null;
+    edits?: unknown[] | null;
+    expectedDraftUpdatedAt?: string | null;
+    migrateRuns?: unknown;
+    publish?: boolean | null;
+    confirmShrink?: boolean | null;
+    assignments?: unknown;
+    renames?: unknown;
+  },
   ctx: z.RefinementCtx,
 ): void => {
   const given = [v.yaml != null, v.fileId != null, v.edits != null].filter(Boolean).length;
   if (given > 1) {
     ctx.addIssue({ code: 'custom', message: 'yaml·fileId·edits 는 함께 줄 수 없습니다 — 하나만 주세요.' });
+  } else if (given === 0 && v.migrateRuns != null) {
+    // WP-2490: 저장 없이 옛 버전 실행만 옮기는 호출 — 저장·게시 옵션과 담당 지정·키 이름 바꾸기는 저장할 것이 없어 쓸 데가 없다.
+    // 조용히 버리면 게시·지정한 줄 오해하므로, 준 키를 한 번에 모아 거절한다.
+    const ignored = (['publish', 'confirmShrink', 'expectedDraftUpdatedAt', 'assignments', 'renames'] as const).filter((k) => v[k] != null);
+    if (ignored.length > 0) {
+      ctx.addIssue({ code: 'custom', message: `migrateRuns 만 줄 때는 ${ignored.join('·')} 를 쓸 수 없습니다 — 저장·게시·담당 옵션에는 yaml·fileId·edits 가 필요합니다.` });
+    }
   } else if (given === 0) {
     ctx.addIssue({ code: 'custom', message: 'yaml(내용) 또는 fileId(upload_file 로 올린 파일), 또는 edits(부분 수정) 중 하나가 필요합니다.' });
   } else if (v.edits != null && v.expectedDraftUpdatedAt == null) {
@@ -178,7 +199,15 @@ export const updateWorkflowInput = z.object({
   assignments: nullAsOmitted(z.array(z.object({ kind: assignmentKind, key: z.string().min(1), usernames: z.array(z.string().min(1)) }))),
   // YAML 에서 키 이름을 바꿀 때 옛 키의 지정을 새 키로 넘긴다 — 초안 저장과 같은 요청으로 간다.
   renames: nullAsOmitted(z.array(z.object({ kind: assignmentKind, from: z.string().min(1), to: z.string().min(1) }))),
+  // WP-2490: 옛 버전에서 도는 실행을 지금 게시 버전으로 일괄 옮긴다 — 저장(·게시) 뒤 오류가 없을 때, 또는 이것만 주면 저장 없이. dryRun:true 면 검사만.
+  migrateRuns: nullAsOmitted(z.object({ dryRun: z.boolean(), fromVersionNo: z.number().int().positive().optional() })),
 }).superRefine(yamlFileIdOrEdits);
+/** migrateRuns 입력 → 서버 본문 — fromVersionNo 는 줬을 때만 싣는다. */
+const toMigrateBody = (m: { dryRun: boolean; fromVersionNo?: number }) => ({
+  dryRun: m.dryRun,
+  ...(m.fromVersionNo != null && { fromVersionNo: m.fromVersionNo }),
+});
+
 /** yaml 을 그대로 쓰거나, fileId 면 서버에서 올려 둔 파일 내용을 읽어 온다(WP-2228) — 이후 검사·저장은 두 갈래가 같다. */
 async function resolveYaml(client: Pick<WorkflowToolClient, 'readStagedTextFile'>, v: { yaml?: string | null; fileId?: number | null }): Promise<string> {
   if (v.yaml != null) return v.yaml;
@@ -441,6 +470,12 @@ export function formatProblems(problems: WorkflowProblemRow[]): string[] {
 /** 오류(ERROR)가 하나라도 있는지 — 경고(WARNING)만 있으면 게시할 수 있다. */
 const hasError = (problems: WorkflowProblemRow[]) => problems.some((p) => p.severity === 'ERROR');
 
+/** 던져진 오류의 이유 문장 — axios 오류는 message 가 상태 코드뿐이라 서버가 준 본문을 요약하고, 그 밖의 오류는 message 를 쓴다. */
+function errorReason(e: unknown): string {
+  const resp = (e as { response?: { status: number; data: unknown } }).response;
+  return resp ? describeApiError(resp.status, resp.data) : e instanceof Error ? e.message : String(e);
+}
+
 /**
  * 게시 거절 중 422 WORKFLOW_INVALID 는 본문 problems 를 줄로 펴서 오류 문장 뒤에 붙여 다시 던진다 — 기본 요약(describeApiError)은
  * errors 칸만 보여 문제 목록이 사라지기 때문이다. 다른 오류(403 권한 등)는 그대로 던진다.
@@ -585,8 +620,7 @@ export function buildWorkflowTools(
       // 같은 이슈에 다시 부르면 ALREADY_ACTIVE 로 거절된다 — 멱등이 아니다. 실행을 새로 만들 뿐 지우지 않아 destructive 도 아니다.
       hints: { destructive: false, idempotent: false },
       description:
-        "Starts a project workflow on an issue. workflowName picks by name; omit if only one is published+enabled. " +
-        '422 WORKFLOW_NO_MANUAL_TRIGGER if no hand-start trigger.',
+        'Starts a project workflow on an issue. workflowName picks by name; omit if only one is published+enabled.',
       inputSchema: startIssueWorkflowInput,
       async handler(args) {
         const { issueKey, workflowName } = startIssueWorkflowInput.parse(args);
@@ -648,10 +682,18 @@ export function buildWorkflowTools(
       // 같은 revision 의 재시도는 서버가 409 로 막는다(멱등 아님). CANCEL 은 진행 중 실행도 되돌릴 수 없게 끝내므로 destructive(WP-2408).
       hints: { destructive: true, idempotent: false },
       description:
-        '멈춘(SUSPENDED) 실행 조치: RETRY·ON_ERROR·CANCEL·MOVE_TO(toNode, 관리자만). 진행 중(RUNNING·WAITING)은 CANCEL 만·관리자만. expectedRevision 필수. 되돌릴 수 없는 노드를 지나면 confirmIrreversible: true.',
+        '멈춘(SUSPENDED) 실행 조치: RETRY·ON_ERROR·CANCEL·MOVE_TO(toNode, 관리자). 진행 중은 CANCEL 만(관리자). 되돌릴 수 없는 노드를 지났으면 confirmIrreversible. ' +
+        'MIGRATE: 게시 버전으로 옮김(관리자, 지난 노드가 새 버전에 있어야 함, dryRun=검사).',
       inputSchema: recoverIssueWorkflowInput,
       async handler(args) {
-        const { issueKey, action, toNode, comment, expectedRevision, confirmIrreversible } = recoverIssueWorkflowInput.parse(args);
+        const { issueKey, action, toNode, comment, expectedRevision, confirmIrreversible, dryRun } = recoverIssueWorkflowInput.parse(args);
+        // WP-2490: MIGRATE 는 전용 엔드포인트 — 이동용 칸(toNode·comment·confirmIrreversible)은 쓰지 않는다. 거절(422 이유 목록 등)은 던져 공유 오류 경로가 싣는다.
+        if (action === 'MIGRATE') {
+          const r = await client.migrateIssueWorkflow(issueKey, { expectedRevision, ...(dryRun != null && { dryRun }) });
+          // 다른 조치와 같은 뷰 모양에 옮기기 결과 네 칸을 앞에 얹는다.
+          const view = JSON.parse(await viewJson(r.workflow, client));
+          return JSON.stringify({ fromVersionNo: r.fromVersionNo, toVersionNo: r.toVersionNo, dryRun: r.dryRun, migrated: r.migrated, ...view });
+        }
         // 의견은 공백뿐이면 보내지 않는다(move 와 같은 규칙).
         const linkedComment = comment != null && comment.trim() !== '' ? await linkMentions(client, comment) : undefined;
         const body: RecoverWorkflowBody = {
@@ -671,8 +713,8 @@ export function buildWorkflowTools(
       // 성공하면 revision 이 올라 같은 요청을 다시 보내면 409(STALE)·422(UNCHANGED)다 — 재시도가 같은 결과가 아니라 idempotent 가 아니다.
       hints: { destructive: false, idempotent: false },
       description:
-        'Reassigns the current node of the run to assignees (usernames, within its candidates), keeping the node; needs manage permission (WORKFLOW_NOT_MANAGER). ' +
-        'Give nodeKey, expectedRevision, runId from get_issue_workflow; WORKFLOW_STALE if changed. Optional comment is added to the issue.',
+        'Reassigns the current node to assignees (usernames, within its candidates), keeping the node; needs manage permission. ' +
+        'Give nodeKey, expectedRevision, runId from get_issue_workflow; WORKFLOW_STALE if changed.',
       inputSchema: reassignIssueWorkflowInput,
       async handler(args) {
         const { issueKey, nodeKey, expectedRevision, assignees, comment, runId } = reassignIssueWorkflowInput.parse(args);
@@ -700,8 +742,7 @@ export function buildWorkflowTools(
       app: 'issue',
       kind: 'read',
       description:
-        'Workflow nodes assigned to me now (my turn), oldest first. nodeType human_task (default) or agent_task (AI nodes, even when not issue assignee); projectKey narrows. ' +
-        'Each: runId, issueKey, nodeKey, enteredAt, handedBy, question.',
+        'Workflow nodes assigned to me now (my turn), oldest first. nodeType human_task (default) or agent_task (AI nodes, even when not issue assignee); projectKey narrows.',
       inputSchema: listMyWorkflowTurnsInput,
       async handler(args) {
         const { nodeType, projectKey } = listMyWorkflowTurnsInput.parse(args);
@@ -781,7 +822,7 @@ export function buildWorkflowTools(
       name: 'validate_workflow',
       app: 'project',
       kind: 'read',
-      description: 'Checks workflow YAML (incl. triggers, schedule) unsaved; ok=false on ERROR. Pass name if saved, else checked as new. ' + START_LABEL_HELP + fileIdHelp,
+      description: 'Checks unsaved workflow YAML; ok=false on ERROR. Pass name if saved, else checked as new. ' + START_LABEL_HELP + fileIdHelp,
       inputSchema: validateWorkflowInput,
       async handler(args) {
         const input = validateWorkflowInput.parse(args);
@@ -811,15 +852,16 @@ export function buildWorkflowTools(
         '- set path yaml: replace key, or add (after: sibling)\n' +
         '- remove path\n' +
         '- replace oldString newString: 1 match unless replaceAll; path narrows\n' +
-        "edits need expectedDraftUpdatedAt (from get_workflow; also guards yaml). Halving nodes needs confirmShrink: true. " +
-        'New name creates it (yaml/fileId only). publish: true publishes unless errors; needs manage permission. ' +
-        'YAML `name` optional, ignored. ' +
-        'Assignee: no role = any member; role = its users (role with no active assigned user is blocked, not open to all); assign: direct = per-node users. Set outside YAML: assignments [{kind ROLE|NODE, key, usernames}] replace users ([] clears); ' +
-        'renames [{kind, from, to}] move them when a key is renamed. ' + START_LABEL_HELP + fileIdHelp,
+        'edits need expectedDraftUpdatedAt (from get_workflow). Halving nodes needs confirmShrink. ' +
+        'New name creates it (yaml/fileId only). publish: true publishes unless errors (manage permission). ' +
+        'Assignee: no role = any member; role = its users (none active = blocked); assign: direct = per-node users. Outside YAML: assignments [{kind ROLE|NODE, key, usernames}] replace ([] clears); renames [{kind, from, to}] move them on key rename. ' +
+        'migrateRuns {dryRun, fromVersionNo?}: moves old-version runs to published (alone: no save). ' + START_LABEL_HELP + fileIdHelp,
       inputSchema: updateWorkflowInput,
       async handler(args) {
         const input = updateWorkflowInput.parse(args);
-        const { projectKey, name, edits, confirmShrink, publish, expectedDraftUpdatedAt, assignments, renames } = input;
+        const { projectKey, name, edits, confirmShrink, publish, expectedDraftUpdatedAt, assignments, renames, migrateRuns } = input;
+        // WP-2490: 옮기기 본문은 한 번만 만든다(migrateRuns 를 쓰는 갈래에서만 쓴다).
+        const migrateBody = migrateRuns ? toMigrateBody(migrateRuns) : undefined;
         const rows = await client.listWorkflows(projectKey);
         const found = findWorkflowByName(rows, name);
         if (found === 'ambiguous') throw ambiguousNameError(rows, name);
@@ -827,6 +869,11 @@ export function buildWorkflowTools(
         // edits 는 스키마가 expectedDraftUpdatedAt 을 요구하므로 여기서 「이미 있는 이름」도 함께 보장된다.
         if (found === null && expectedDraftUpdatedAt != null) {
           throw new Error(`이름 ${name} 의 워크플로우가 없습니다 — get_workflow 로 이름을 확인하세요 (있는 것: ${namesOf(rows)})`);
+        }
+        // WP-2490: yaml·fileId·edits 없이 migrateRuns 만 — 저장 없이 있는 워크플로우의 옛 버전 실행만 옮긴다(이름이 없으면 새로 만들지 않고 거절).
+        if (edits == null && input.yaml == null && input.fileId == null) {
+          if (found === null) throw new Error(`이름 ${name} 의 워크플로우가 없습니다 — get_workflow 로 이름을 확인하세요 (있는 것: ${namesOf(rows)})`);
+          return JSON.stringify({ migrateRuns: await client.migrateWorkflowRuns(found.id, migrateBody!) });
         }
         // 담당 username 은 저장 전에 모두 id 로 푼다 — 못 찾으면 초안도 저장하기 전에 던져 일부만 반영된 상태를 막는다(me 별칭·멤버 확인은 move 와 같은 resolveAssigneeIds).
         // 같은 프로젝트의 멤버·호출자 조회는 지정 개수와 무관하게 한 번만 하도록 읽기를 메모한다.
@@ -878,8 +925,7 @@ export function buildWorkflowTools(
             doneKeys.push(`${r.kind}/${r.key}`);
           } catch (e) {
             // axios 오류는 message 가 상태 코드뿐이라 서버가 준 이유를 싣는다.
-            const resp = (e as { response?: { status: number; data: unknown } }).response;
-            const reason = resp ? describeApiError(resp.status, resp.data) : e instanceof Error ? e.message : String(e);
+            const reason = errorReason(e);
             throw new Error(
               `담당 지정 ${r.kind}/${r.key} 저장 실패: ${reason} — 이미 저장됨: 초안${doneKeys.length ? `, 지정 ${doneKeys.join(', ')}` : ''}. 같은 호출을 다시 보내도 됩니다(지정은 덮어쓰기).`,
             );
@@ -896,20 +942,29 @@ export function buildWorkflowTools(
           ...(assignmentsView && { assignments: toAssignmentsView(assignmentsView) }),
         };
         const lines = formatProblems(problems);
-        if (!publish) return JSON.stringify({ ...base, problems: lines });
+        if (!publish) {
+          if (!migrateRuns) return JSON.stringify({ ...base, problems: lines });
+          // 오류가 남았으면 옮기지 않는다 — 고친 뒤 다시 부르게 이유만 알린다.
+          if (hasError(problems)) return JSON.stringify({ ...base, migrateRunsSkipped: '오류가 있어 옮기지 않았습니다.', problems: lines });
+          return JSON.stringify({ ...base, problems: lines, migrateRuns: await client.migrateWorkflowRuns(id, migrateBody!) });
+        }
         // 오류가 있으면 서버가 어차피 422 로 거절한다 — 부르지 않고 이유와 문제 줄만 돌려준다.
         if (hasError(problems)) {
           return JSON.stringify({ ...base, published: false, reason: '오류가 있어 게시하지 않았습니다.', problems: lines });
         }
         // 방금 저장한 초안 시각을 넘겨, 그사이 다른 사람이 초안을 바꿨으면 서버가 409 로 거절하게 한다(남의 초안이 게시되는 것을 막음).
         const result = await client.publishWorkflow(id, draftUpdatedAt).catch(rethrowPublishError);
-        return JSON.stringify({
-          ...base,
-          published: true,
-          versionNo: result.versionNo,
-          runningRunsOnOlderVersions: result.runningRunsOnOlderVersions,
-          problems: lines,
-        });
+        const publishedPart = { published: true, versionNo: result.versionNo, runningRunsOnOlderVersions: result.runningRunsOnOlderVersions };
+        if (!migrateRuns) return JSON.stringify({ ...base, ...publishedPart, problems: lines });
+        // 게시 뒤에 옮긴다(옮길 대상은 방금 게시한 버전). 옮기기만 실패하면 게시는 이미 됐다고 알려 같은 게시를 되풀이하지 않게 한다.
+        let migrated: WorkflowRunsMigrateResult;
+        try {
+          migrated = await client.migrateWorkflowRuns(id, migrateBody!);
+        } catch (e) {
+          const reason = errorReason(e);
+          throw new Error(`게시는 끝났습니다(versionNo ${result.versionNo}) — 실행 옮기기 실패: ${reason}. migrateRuns 만 다시 부르세요.`);
+        }
+        return JSON.stringify({ ...base, ...publishedPart, problems: lines, migrateRuns: migrated });
       },
     },
   ];

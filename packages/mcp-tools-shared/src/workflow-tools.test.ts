@@ -79,6 +79,8 @@ function mockClient() {
     moveIssueWorkflow: vi.fn().mockResolvedValue(runningView),
     recoverIssueWorkflow: vi.fn().mockResolvedValue(runningView),
     reassignIssueWorkflow: vi.fn().mockResolvedValue(runningView),
+    migrateIssueWorkflow: vi.fn().mockResolvedValue({ fromVersionNo: 1, toVersionNo: 2, dryRun: true, migrated: false, workflow: runningView }),
+    migrateWorkflowRuns: vi.fn().mockResolvedValue({ toVersionNo: 2, dryRun: true, migrated: [], rejected: [{ runId: 9, issueKey: 'WP-9', title: 't', currentNode: 'dev', currentNodeName: '개발', fromVersionNo: 1, reasons: [{ code: 'CURRENT_NODE_MISSING', nodeKey: 'dev', label: '개발', message: '없음' }] }], remaining: 1 }),
     listMyWorkflowTurns: vi.fn().mockResolvedValue([]),
     listWorkflows: vi.fn().mockResolvedValue([]),
     // update_workflow(yaml) 가 노드 급감 검사로 지금 초안을 읽는다(WP-2232) — 기본 초안은 nodes 가 없어 검사를 건너뛴다.
@@ -102,7 +104,7 @@ const tool = (c: Client, name: string) => buildWorkflowTools(c).find((t) => t.na
 const out = (r: unknown) => JSON.parse(resultText(r as never));
 
 /** axios 오류 모양 — 서버 WorkflowErrorResponse 본문. */
-function apiError(status: number, errors: Record<string, string>, message = '거절') {
+function apiError(status: number, errors: Record<string, unknown>, message = '거절') {
   return { response: { status, data: { status, error: 'x', message, errors, timestamp: 't', path: '/p', problems: [] } } };
 }
 
@@ -825,7 +827,81 @@ describe('validate_workflow', () => {
   });
 });
 
+describe('recover_issue_workflow MIGRATE (WP-2490)', () => {
+  it('recover_issue_workflow MIGRATE calls migrate endpoint', async () => {
+    const c = mockClient();
+    const body = out(await tool(c, 'recover_issue_workflow').handler({ issueKey: 'WP-7', action: 'MIGRATE', expectedRevision: 3, dryRun: true, toNode: 'x', comment: 'c', confirmIrreversible: true }));
+    expect(c.migrateIssueWorkflow).toHaveBeenCalledWith('WP-7', { expectedRevision: 3, dryRun: true });
+    expect(c.recoverIssueWorkflow).not.toHaveBeenCalled();
+    expect(body).toMatchObject({ fromVersionNo: 1, toVersionNo: 2, dryRun: true, migrated: false });
+    // 다른 조치와 같은 뷰 칸(runId 등)이 함께 실린다.
+    expect(body.runId).toBe(runningView.runId);
+  });
+
+  it('dryRun 을 안 주면 본문에 싣지 않는다', async () => {
+    const c = mockClient();
+    await tool(c, 'recover_issue_workflow').handler({ issueKey: 'WP-7', action: 'MIGRATE', expectedRevision: 3 });
+    expect(c.migrateIssueWorkflow).toHaveBeenCalledWith('WP-7', { expectedRevision: 3 });
+  });
+
+  it('recover_issue_workflow MIGRATE surfaces reasons on 422', async () => {
+    const c = mockClient();
+    const err = apiError(422, { code: 'WORKFLOW_MIGRATE_INCOMPATIBLE', reasons: [{ code: 'CURRENT_NODE_MISSING', nodeKey: 'dev', label: '개발', message: '없음' }] }, '옮길 수 없습니다');
+    c.migrateIssueWorkflow.mockRejectedValueOnce(err);
+    const text = await errorText(tool(c, 'recover_issue_workflow').handler({ issueKey: 'WP-7', action: 'MIGRATE', expectedRevision: 3 }));
+    expect(text).toContain('WORKFLOW_MIGRATE_INCOMPATIBLE');
+    expect(text).toContain('CURRENT_NODE_MISSING');
+  });
+});
+
 describe('update_workflow', () => {
+  it('update_workflow migrateRuns dryRun only', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    const body = out(await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', migrateRuns: { dryRun: true } }));
+    expect(c.migrateWorkflowRuns).toHaveBeenCalledWith(5, { dryRun: true });
+    expect(body.migrateRuns.rejected[0].reasons[0].code).toBe('CURRENT_NODE_MISSING');
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+    expect(c.createWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('migrateRuns 만 주면서 publish 를 주면 거절하고 아무것도 부르지 않는다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    await expect(tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', publish: true, migrateRuns: { dryRun: true } })).rejects.toThrow(/publish/);
+    await expect(tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', confirmShrink: true, migrateRuns: { dryRun: true } })).rejects.toThrow();
+    expect(c.migrateWorkflowRuns).not.toHaveBeenCalled();
+    expect(c.publishWorkflow).not.toHaveBeenCalled();
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+  });
+
+  it('migrateRuns 만 주고 이름이 없으면 만들지 않고 던진다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([]);
+    await expect(tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '없음', migrateRuns: { dryRun: true } })).rejects.toThrow();
+    expect(c.createWorkflow).not.toHaveBeenCalled();
+    expect(c.migrateWorkflowRuns).not.toHaveBeenCalled();
+  });
+
+  it('update_workflow publish + migrateRuns', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    c.saveWorkflowDraft.mockResolvedValueOnce({ draftUpdatedAt: 't', problems: [] });
+    c.publishWorkflow.mockResolvedValueOnce({ versionNo: 3, runningRunsOnOlderVersions: 1 });
+    const body = out(await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', yaml: 'y', publish: true, migrateRuns: { dryRun: false, fromVersionNo: 2 } }));
+    expect(c.migrateWorkflowRuns).toHaveBeenCalledWith(5, { dryRun: false, fromVersionNo: 2 });
+    expect(c.publishWorkflow.mock.invocationCallOrder[0]).toBeLessThan(c.migrateWorkflowRuns.mock.invocationCallOrder[0]);
+    expect(body.published).toBe(true);
+    expect(body.migrateRuns.toVersionNo).toBe(2);
+  });
+
+  it('오류 problems 로 게시가 막히면 migrateRuns 를 부르지 않는다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    c.saveWorkflowDraft.mockResolvedValueOnce({ draftUpdatedAt: 't', problems: [{ severity: 'ERROR', code: 'X', message: 'm', line: 1, column: 1 }] });
+    await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', yaml: 'y', publish: true, migrateRuns: { dryRun: false } });
+    expect(c.migrateWorkflowRuns).not.toHaveBeenCalled();
+  });
   it('saveWorkflow_errors_listLineNumbers: 저장 응답의 문제를 줄 번호와 함께 보인다', async () => {
     const c = mockClient();
     c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);

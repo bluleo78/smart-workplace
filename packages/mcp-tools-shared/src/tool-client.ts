@@ -1287,6 +1287,57 @@ export interface RecoverWorkflowBody {
   confirmIrreversible?: boolean;
 }
 
+/** POST /issues/{id}/workflow/migrate 본문 — 서버 MigrateRequest 와 1:1(WP-2490). dryRun 이면 검사만. */
+export interface MigrateWorkflowBody {
+  expectedRevision: number;
+  dryRun?: boolean;
+}
+
+/** POST /issues/{id}/workflow/migrate 응답 — 서버 WorkflowMigrateResponse. 옮기지 않은 dryRun 이면 migrated=false, workflow 는 지금 뷰. */
+export interface WorkflowMigrateResult {
+  fromVersionNo: number;
+  toVersionNo: number;
+  dryRun: boolean;
+  migrated: boolean;
+  workflow: IssueWorkflowViewRow;
+}
+
+/** POST /workflows/{id}/runs/migrate 본문 — 서버 MigrateRunsRequest(WP-2490). fromVersionNo 를 비우면 옛 버전 전부. */
+export interface MigrateWorkflowRunsBody {
+  fromVersionNo?: number;
+  dryRun: boolean;
+}
+
+/** 옮기기 호환 검사가 거절한 이유 한 줄 — 서버 MigrationReason. */
+export interface WorkflowMigrationReasonRow {
+  code: string;
+  nodeKey: string | null;
+  label: string | null;
+  message: string;
+}
+
+/** 일괄 옮기기 결과의 실행 한 줄 — 서버 WorkflowRunsMigrateResponse.Item. */
+export interface WorkflowRunsMigrateItem {
+  runId: number;
+  issueKey: string;
+  title: string;
+  currentNode: string | null;
+  currentNodeName: string | null;
+  fromVersionNo: number;
+  /** 이 건이 옮겨 간(옮길) 버전 번호. */
+  toVersionNo: number;
+  reasons: WorkflowMigrationReasonRow[];
+}
+
+/** POST /workflows/{id}/runs/migrate 응답 — 서버 WorkflowRunsMigrateResponse. */
+export interface WorkflowRunsMigrateResult {
+  toVersionNo: number;
+  dryRun: boolean;
+  migrated: WorkflowRunsMigrateItem[];
+  rejected: WorkflowRunsMigrateItem[];
+  remaining: number;
+}
+
 /** POST /issues/{id}/workflow/reassign 본문 — 서버 ReassignRequest 와 1:1(WP-2242). 지금 노드의 담당만 바꾼다. */
 export interface ReassignWorkflowBody {
   nodeKey: string;
@@ -1324,6 +1375,10 @@ export interface WorkflowToolClient {
   moveIssueWorkflow(issueKey: string, body: MoveWorkflowBody): Promise<IssueWorkflowViewRow>;
   /** POST /issues/{id}/workflow/recover — 멈춘(SUSPENDED) 실행의 조치. */
   recoverIssueWorkflow(issueKey: string, body: RecoverWorkflowBody): Promise<IssueWorkflowViewRow>;
+  /** POST /issues/{id}/workflow/migrate — 진행 중 실행을 지금 게시 버전으로 옮기기·검사(WP-2490). */
+  migrateIssueWorkflow(issueKey: string, body: MigrateWorkflowBody): Promise<WorkflowMigrateResult>;
+  /** POST /workflows/{id}/runs/migrate — 옛 버전 실행 일괄 옮기기·검사(WP-2490). */
+  migrateWorkflowRuns(workflowId: number, body: MigrateWorkflowRunsBody): Promise<WorkflowRunsMigrateResult>;
   /** POST /issues/{id}/workflow/reassign — 진행 중 노드의 담당 바꾸기(WP-2242). 새 실행 뷰를 돌려준다. */
   reassignIssueWorkflow(issueKey: string, body: ReassignWorkflowBody): Promise<IssueWorkflowViewRow>;
   /** GET /me/workflow-turns?nodeType&projectKey — 내가 담당인 활성 노드(기본 사람 노드, agent_task 면 AI 노드). 응답의 items 를 돌려준다. */

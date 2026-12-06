@@ -26,7 +26,7 @@ export function describeApiError(status: number | undefined, data: unknown): str
     const message = typeof body.message === 'string' ? body.message : '';
     const details =
       body.errors && typeof body.errors === 'object'
-        ? Object.entries(body.errors as Record<string, unknown>).map(([k, v]) => `${k}: ${String(v)}`).join(', ')
+        ? Object.entries(body.errors as Record<string, unknown>).map(([k, v]) => `${k}: ${typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)}`).join(', ')
         : '';
     if (message || details) return `${head}: ${[message, details].filter(Boolean).join(' — ')}`;
   }

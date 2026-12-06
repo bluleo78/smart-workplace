@@ -4,11 +4,14 @@ import com.workplace.global.security.RequirePermission;
 import com.workplace.issue.workflow.dto.AssignPreviewRequest;
 import com.workplace.issue.workflow.dto.AssignPreviewView;
 import com.workplace.issue.workflow.dto.IssueWorkflowView;
+import com.workplace.issue.workflow.dto.MigrateRequest;
 import com.workplace.issue.workflow.dto.MoveRequest;
 import com.workplace.issue.workflow.dto.ReassignRequest;
 import com.workplace.issue.workflow.dto.RecoverRequest;
 import com.workplace.issue.workflow.dto.StartWorkflowRequest;
+import com.workplace.issue.workflow.dto.WorkflowMigrateResponse;
 import com.workplace.issue.workflow.service.WorkflowAutoStartService;
+import com.workplace.issue.workflow.service.WorkflowMigrationService;
 import com.workplace.issue.workflow.service.WorkflowReassignService;
 import com.workplace.issue.workflow.service.WorkflowRecoveryService;
 import com.workplace.issue.workflow.service.WorkflowRunService;
@@ -37,6 +40,7 @@ public class IssueWorkflowController {
 
   private final WorkflowRunService runService;
   private final WorkflowRecoveryService recoveryService;
+  private final WorkflowMigrationService migrationService;
   private final WorkflowReassignService reassignService;
   private final WorkflowAutoStartService autoStartService;
 
@@ -84,6 +88,14 @@ public class IssueWorkflowController {
   public ResponseEntity<IssueWorkflowView> recover(
       Authentication auth, @PathVariable long issueId, @Valid @RequestBody RecoverRequest req) {
     return ResponseEntity.ok(recoveryService.recover(issueId, req, callerId(auth)));
+  }
+
+  /** 진행 중 실행을 최신 게시 버전으로 옮기기(WP-2490) — 관리자만, dryRun 이면 호환 검사만 한다. */
+  @PostMapping("/migrate")
+  @RequirePermission("issue:write")
+  public ResponseEntity<WorkflowMigrateResponse> migrate(
+      Authentication auth, @PathVariable long issueId, @Valid @RequestBody MigrateRequest req) {
+    return ResponseEntity.ok(migrationService.migrate(issueId, req, callerId(auth)));
   }
 
   /** 진행 중 노드의 담당 바꾸기(WP-2242) — 관리자만, 같은 방문의 담당만 갱신하고 이슈 담당은 그대로다. */
