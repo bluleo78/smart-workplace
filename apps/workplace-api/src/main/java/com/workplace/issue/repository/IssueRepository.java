@@ -1986,16 +1986,22 @@ public class IssueRepository {
   }
 
   /**
-   * 열린(할 일·진행 중) 이슈를 완료 상태로 조건부 닫는다(WP-2394). WHERE 에 열림 범주와 읽은 status_id 를 걸어 그 사이 사람이 바꾼 이슈를 덮어쓰지
-   * 않는다. closed_at 은 호출자가 준 시각.
+   * 열린(할 일·진행 중) 이슈를 닫힘(완료·취소) 상태로 조건부 닫는다(WP-2394, 취소는 WP-2395 리뷰 후속). WHERE 에 열림 범주와 읽은 status_id
+   * 를 걸어 그 사이 사람이 바꾼 이슈를 덮어쓰지 않는다. closed_at 은 호출자가 준 시각.
    *
+   * @param closedCategory 옮겨 갈 닫힘 범주(DONE·CANCELED) — closedStatusId 상태의 범주와 같아야 한다
+   * @param closedStatusId 옮겨 갈 프로젝트 상태 id
    * @return 닫았으면 true, 조건이 안 맞으면(동시 변경) false
    */
   public boolean closeIfOpen(
-      long issueId, long expectedStatusId, long doneStatusId, OffsetDateTime closedAt) {
+      long issueId,
+      long expectedStatusId,
+      String closedCategory,
+      long closedStatusId,
+      OffsetDateTime closedAt) {
     return dsl.update(ISSUE)
-            .set(ISSUE.STATUS, IssueStatuses.DONE)
-            .set(ISSUE.STATUS_ID, doneStatusId)
+            .set(ISSUE.STATUS, closedCategory)
+            .set(ISSUE.STATUS_ID, closedStatusId)
             .set(ISSUE.CLOSED_AT, closedAt)
             .set(ISSUE.UPDATED_AT, DSL.currentOffsetDateTime())
             .set(ISSUE.VERSION, ISSUE.VERSION.plus(1))

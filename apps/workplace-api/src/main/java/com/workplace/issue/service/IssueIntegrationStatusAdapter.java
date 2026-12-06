@@ -104,21 +104,39 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
    */
   @Override
   public Optional<Closed> closeIfOpen(long projectId, long issueId, String actorLabel, Instant at) {
-    return close(projectId, issueId, null, actorLabel, at);
+    return close(projectId, issueId, IssueStatuses.DONE, null, actorLabel, at);
   }
 
-  /** 사람이 확정해 닫는다(WP-2395). {@link #closeIfOpen} 과 같은 닫기 경로를 쓰되 이력·이벤트 행위자를 사람(라벨 없음)으로 남긴다. */
+  /**
+   * 사람이 확정해 닫는다(WP-2395). {@link #closeIfOpen} 과 같은 닫기 경로를 쓰되 이력·이벤트 행위자를 사람(라벨 없음)으로 남긴다. 취소로 닫으면
+   * 프로젝트 기본 취소 상태로 옮긴다 — 「취소된 듯」 확정이 완료로 집계되지 않게(리뷰 후속).
+   */
   @Override
-  public boolean closeIfOpenByUser(long projectId, long issueId, long actorUserId, Instant at) {
-    return close(projectId, issueId, actorUserId, null, at).isPresent();
+  public CloseResult closeIfOpenByUser(
+      long projectId, long issueId, CloseAs closeAs, long actorUserId, Instant at) {
+    String category = closeAs == CloseAs.CANCELED ? IssueStatuses.CANCELED : IssueStatuses.DONE;
+    if (close(projectId, issueId, category, actorUserId, null, at).isPresent()) {
+      return CloseResult.CLOSED;
+    }
+    // 못 닫은 이유를 가른다 — 그 범주 기본 상태가 없으면 설정 문제, 있으면 그 사이 바뀐 경합
+    return statusRepository.findDefault(projectId, category).isEmpty()
+        ? CloseResult.NO_TARGET_STATUS
+        : CloseResult.CHANGED;
   }
 
   /**
    * 닫기 공통부 — 행위자는 사람(actorUserId) 또는 라벨 중 하나. 조건부 UPDATE(열림 범주 AND 읽은 status_id)라 동시 변경은 덮어쓰지 않고
    * empty.
+   *
+   * @param category 옮겨 갈 닫힘 범주(DONE·CANCELED) — 그 범주의 프로젝트 기본 상태로 닫는다
    */
   private Optional<Closed> close(
-      long projectId, long issueId, Long actorUserId, String actorLabel, Instant at) {
+      long projectId,
+      long issueId,
+      String category,
+      Long actorUserId,
+      String actorLabel,
+      Instant at) {
     var issue = issueRepository.findById(issueId).orElse(null);
     // statusId 가 비었으면(상태 미지정 이슈) 조건부 UPDATE 의 기준이 없어 닫지 않는다
     if (issue == null || issue.statusId() == null || IssueStatuses.isClosed(issue.status())) {
@@ -129,13 +147,13 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
       log.warn("연동 상태 변경 건너뜀 — 프로젝트 행이 없음: projectId={}", projectId);
       return Optional.empty();
     }
-    var done = statusRepository.findDefault(projectId, IssueStatuses.DONE).orElse(null);
-    if (done == null) {
-      log.warn("자동 완료 건너뜀 — 완료 범주 상태가 없음: projectId={}", projectId);
+    var target = statusRepository.findDefault(projectId, category).orElse(null);
+    if (target == null) {
+      log.warn("이슈 닫기 건너뜀 — {} 범주 상태가 없음: projectId={}", category, projectId);
       return Optional.empty();
     }
     var closedAt = OffsetDateTime.ofInstant(at, ZoneOffset.UTC);
-    if (!issueRepository.closeIfOpen(issueId, issue.statusId(), done.id(), closedAt)) {
+    if (!issueRepository.closeIfOpen(issueId, issue.statusId(), category, target.id(), closedAt)) {
       return Optional.empty(); // 그 사이 바뀜
     }
     historyRepository.insert(
@@ -144,7 +162,7 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
         actorLabel,
         IssueHistoryEventType.STATUS_CHANGED.name(),
         issue.statusName(),
-        done.name(),
+        target.name(),
         closedAt);
     // 행위자가 사람이면 이벤트에 요약을 싣고, 라벨 행위자면 null
     UserSummary actor =
@@ -155,9 +173,9 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
                 .map(u -> new UserSummary(u.id(), u.username(), u.name(), u.kind()))
                 .orElse(null);
     publishStatusChanged(
-        project, issue, actor, issue.status(), IssueStatuses.DONE, done.name(), at, actorLabel);
+        project, issue, actor, issue.status(), category, target.name(), at, actorLabel);
     changeNotifier.updatedWithoutTouch(project, issue.number(), issueId, actorUserId);
-    return Optional.of(new Closed(issue.statusId(), done.id()));
+    return Optional.of(new Closed(issue.statusId(), target.id()));
   }
 
   /**

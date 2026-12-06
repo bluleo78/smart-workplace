@@ -24,7 +24,10 @@ import org.springframework.stereotype.Component;
  * </ul>
  *
  * 연속 실패 수·열림 상태는 테넌트별이다(현재 {@link TenantContext}, 없으면 하나의 기본 키) — 한 테넌트의 모델 문제가 다른 테넌트의 백필을 쉬게 하지
- * 않는다. 비서별까지는 나누지 않는다. 메일별 표는 (테넌트, 메일 id) 키라 테넌트 간 id 가 겹쳐도 섞이지 않는다.
+ * 않는다. 비서별까지는 나누지 않는다. 메일별 표는 (테넌트, 쓰임새, 메일 id) 키라 테넌트 간 id 가 겹쳐도 섞이지 않고, 같은 메일을 다른 목적으로 판정하는 루프(예:
+ * 메일 할 일의 회신 대기·내가 할 일 감시 — WP-2395 리뷰 후속)는 쓰임새를 갈라 한쪽 실패가 다른 쪽의 그 메일 판정을 막지 않게 한다. 쓰임새를 주지 않는 기존
+ * 호출(백필들)은 {@link #DEFAULT_SCOPE} 하나를 함께 쓴다. 연속 실패 수·열림은 쓰임새와 무관하게 테넌트 하나로 센다 — 모델이 멈췄는지는 어느 루프가
+ * 불렀든 같은 사실이라서다.
  *
  * <p>백필 루프에서만 쓴다. 열람 시 요약처럼 사용자 요청 경로는 이 차단기를 보지 않는다. 여러 실행기 스레드가 함께 쓰므로 모든 상태 접근은 동기화한다.
  */
@@ -44,19 +47,22 @@ public class MailAnalysisBreaker {
   /** 메일별 건너뜀 표의 최대 크기 — 메모리가 무한히 늘지 않게 한다. */
   public static final int MAX_TRACKED_MESSAGES = 10_000;
 
+  /** 쓰임새를 주지 않는 호출(백필들)의 메일별 표 쓰임새 키. */
+  public static final String DEFAULT_SCOPE = "";
+
   /** 테넌트 컨텍스트가 없을 때(테스트·컨텍스트 밖 호출)의 기본 키. */
   private static final long NO_TENANT = -1L;
 
   private final Clock clock;
 
-  /** (테넌트, 메일 id) → 건너뜀 해제 시각. 최대 크기는 전체 합계로 센다. */
+  /** (테넌트, 쓰임새, 메일 id) → 건너뜀 해제 시각. 최대 크기는 전체 합계로 센다. */
   private final Map<MessageKey, Instant> skipUntil = new HashMap<>();
 
   /** 테넌트 → 연속 실패 수·열림 상태. */
   private final Map<Long, TenantState> tenants = new HashMap<>();
 
-  /** 메일별 표의 키. */
-  private record MessageKey(long tenant, long messageId) {}
+  /** 메일별 표의 키 — 쓰임새(scope)가 다르면 같은 메일이라도 따로 건너뛴다. */
+  private record MessageKey(long tenant, String scope, long messageId) {}
 
   /** 테넌트 하나의 회로 상태. */
   private static final class TenantState {
@@ -113,14 +119,23 @@ public class MailAnalysisBreaker {
    * 메일이 실패 뒤 건너뜀 시간 안이면 {@link Admission#SKIP}, 아니면 {@link Admission#GO}. 만료된 건너뜀 항목은 그 자리에서 치운다.
    * 열림이 건너뜀보다 먼저 판정된다(열려 있으면 메일별 표는 보지 않는다).
    */
-  public synchronized Admission admit(long messageId) {
+  public Admission admit(long messageId) {
+    return admit(DEFAULT_SCOPE, messageId);
+  }
+
+  /**
+   * 쓰임새를 가른 입장 판정 — {@link #admit(long)} 과 같되 메일별 건너뜀은 scope 안에서만 본다(열림은 테넌트 공통).
+   *
+   * @param scope 쓰임새 키(예: 감시 종류) — 같은 메일을 다른 목적으로 판정하는 루프끼리 건너뜀을 섞지 않는다
+   */
+  public synchronized Admission admit(String scope, long messageId) {
     long tenant = currentTenant();
     Instant now = clock.instant();
     TenantState st = tenants.get(tenant);
     if (st != null && now.isBefore(st.openUntil)) {
       return Admission.OPEN;
     }
-    MessageKey key = new MessageKey(tenant, messageId);
+    MessageKey key = new MessageKey(tenant, scope, messageId);
     Instant until = skipUntil.get(key);
     if (until == null) {
       return Admission.GO;
@@ -137,8 +152,16 @@ public class MailAnalysisBreaker {
    * 본문 적재 실패 같은 모델 상태와 무관한 예외는 세지 않는다.
    */
   public void onError(long messageId, Throwable e) {
+    // 쓰임새 없는 기존 경로는 recordFailure(long) 을 그대로 부른다(백필 테스트가 이 규약을 목으로 본다)
     if (countsAsModelFailure(e)) {
       recordFailure(messageId);
+    }
+  }
+
+  /** 쓰임새를 가른 {@link #onError(long, Throwable)} — 메일별 건너뜀을 scope 안에만 올린다. */
+  public void onError(String scope, long messageId, Throwable e) {
+    if (countsAsModelFailure(e)) {
+      recordFailure(scope, messageId);
     }
   }
 
@@ -154,10 +177,15 @@ public class MailAnalysisBreaker {
    * 모델 실패를 기록한다 — 현재 테넌트의 연속 수를 올리고 그 메일을 건너뜀 표에 올린다. {@link #MAX_CONSECUTIVE_FAILURES}회째면 그 테넌트의
    * 회로를 열고 경고를 한 번 남긴다(연속 수는 0 으로 되돌려, 닫힌 뒤 다시 5회가 쌓여야 열린다).
    */
-  public synchronized void recordFailure(long messageId) {
+  public void recordFailure(long messageId) {
+    recordFailure(DEFAULT_SCOPE, messageId);
+  }
+
+  /** 쓰임새를 가른 {@link #recordFailure(long)} — 그 메일을 scope 안에서만 건너뛰고, 연속 실패 수는 테넌트 공통으로 올린다. */
+  public synchronized void recordFailure(String scope, long messageId) {
     Instant now = clock.instant();
     long tenant = currentTenant();
-    MessageKey key = new MessageKey(tenant, messageId);
+    MessageKey key = new MessageKey(tenant, scope, messageId);
     if (skipUntil.size() >= MAX_TRACKED_MESSAGES && !skipUntil.containsKey(key)) {
       evict(now);
     }

@@ -92,6 +92,35 @@ class MailAnalysisBreakerTest {
     assertThat(isOpen()).isFalse();
   }
 
+  /**
+   * 쓰임새(scope)가 다르면 같은 메일이라도 건너뜀을 섞지 않는다 — 메일 할 일의 두 감시가 같은 메일을 판정할 때 한쪽 실패가 다른 쪽을 막지 않게(WP-2395 리뷰
+   * 후속). 쓰임새 없는 기존 호출(백필)도 감시의 건너뜀에 막히지 않는다.
+   */
+  @Test
+  void scopedFailure_skipsOnlyThatScope() {
+    breaker.onError("회신 대기", 42L, new MailAiException("x", null));
+
+    assertThat(breaker.admit("회신 대기", 42L)).isEqualTo(MailAnalysisBreaker.Admission.SKIP);
+    assertThat(breaker.admit("내가 할 일", 42L)).isEqualTo(MailAnalysisBreaker.Admission.GO);
+    assertThat(breaker.admit(42L)).isEqualTo(MailAnalysisBreaker.Admission.GO);
+
+    breaker.recordFailure(7L); // 쓰임새 없는 실패(백필)는 기본 쓰임새에만 남는다
+    assertThat(skips(7L)).isTrue();
+    assertThat(breaker.admit(MailAnalysisBreaker.DEFAULT_SCOPE, 7L))
+        .isEqualTo(MailAnalysisBreaker.Admission.SKIP);
+    assertThat(breaker.admit("내가 할 일", 7L)).isEqualTo(MailAnalysisBreaker.Admission.GO);
+  }
+
+  /** 회로 열림(모델 멈춤)은 쓰임새와 무관하게 테넌트 공통 — 어느 루프의 연속 실패든 함께 센다. */
+  @Test
+  void scopedFailures_countTowardSharedCircuit() {
+    for (int i = 1; i <= 5; i++) {
+      breaker.recordFailure(i % 2 == 0 ? "회신 대기" : "내가 할 일", i);
+    }
+    assertThat(isOpen()).isTrue();
+    assertThat(breaker.admit("회신 대기", 100L)).isEqualTo(MailAnalysisBreaker.Admission.OPEN);
+  }
+
   @Test
   void skipsFailedMessageForThirtyMinutes() {
     breaker.recordFailure(42L);

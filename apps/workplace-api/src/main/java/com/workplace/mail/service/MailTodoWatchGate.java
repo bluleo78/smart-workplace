@@ -79,7 +79,10 @@ final class MailTodoWatchGate {
   private final TransactionTemplate txTemplate;
   private final MailAnalysisBreaker breaker;
 
-  /** 로그 머리말 — 어느 감시인지(예: 「회신 대기」·「내가 할 일」). */
+  /**
+   * 로그 머리말이자 차단기 쓰임새 키 — 어느 감시인지(예: 「회신 대기」·「내가 할 일」). 두 감시는 하나의 {@link MailAnalysisBreaker} 를 함께
+   * 쓰되 메일별 건너뜀은 이 키로 갈라, 같은 메일에 대한 한 감시의 실패가 다른 감시를 30분 막지 않는다. 회로 열림(모델 멈춤)은 백필과 함께 테넌트 공통이다.
+   */
   private final String label;
 
   MailTodoWatchGate(
@@ -192,7 +195,8 @@ final class MailTodoWatchGate {
       log.info("{} 감시 회차 마감 — 남은 판정은 다음 주기", label);
       return Outcome.STOP_JUDGING;
     }
-    Admission admission = breaker.admit(messageId);
+    // 차단기 메일별 건너뜀은 감시 종류(label)로 가른다 — 같은 메일을 두 감시가 판정할 때 한쪽 실패가 다른 쪽을 막지 않게(리뷰 후속)
+    Admission admission = breaker.admit(label, messageId);
     if (admission == Admission.OPEN) {
       return Outcome.STOP_JUDGING; // 모델이 멈췄다 — 회로가 닫힌 뒤 다음 회차가 다시 판정한다
     }
@@ -203,7 +207,7 @@ final class MailTodoWatchGate {
     try {
       check = call.get();
     } catch (RuntimeException e) {
-      breaker.onError(messageId, e); // 모델 실패만 센다
+      breaker.onError(label, messageId, e); // 모델 실패만 센다(건너뜀은 이 감시 안에서만)
       log.warn(
           "{} 판정 실패 — 다음 회차에 재시도 suggestionId={} messageId={}: {}",
           label,

@@ -123,7 +123,7 @@ export function MailTodoPage() {
                 item={i}
                 kind={i.likelyDoneKind}
                 busy={confirmingIds.has(i.id) || keepingIds.has(i.id)}
-                onConfirm={() => confirmDone.mutate(i.id)}
+                onConfirm={() => confirmDone.mutate({ id: i.id, kind: i.likelyDoneKind ?? 'DONE' })}
                 onKeep={() => keepOpen.mutate(i.id)}
               />
             ) : (

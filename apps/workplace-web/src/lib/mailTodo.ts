@@ -56,6 +56,25 @@ export function likelyDoneLabel(kind: MailTodoLikelyDoneKind): string {
   return '완료된 듯';
 }
 
+/**
+ * 확정 단추 문구 — 「취소된 듯」은 이슈를 취소 상태로 닫으므로 「취소로 닫기」, 완료·동료 처리는 완료로 닫으므로 「완료 확정」(WP-2395 리뷰 후속).
+ * 단추 이름이 실제 동작(닫는 범주)과 맞아야 취소된 일을 완료로 닫는다고 오해하지 않는다.
+ */
+export function likelyDoneConfirmLabel(kind: MailTodoLikelyDoneKind): string {
+  return kind === 'CANCELED' ? '취소로 닫기' : '완료 확정';
+}
+
+/** 확정 성공 토스트 — 이번에 닫았으면 닫은 범주(완료·취소)대로, 이미 닫혀 있었으면 표시만 지웠다고 알린다. */
+export function likelyDoneConfirmedToast(kind: MailTodoLikelyDoneKind, closed: boolean): string {
+  if (!closed) return '이미 닫힌 이슈라 표시만 지웠습니다';
+  return kind === 'CANCELED' ? '이슈를 취소로 닫았습니다' : '이슈를 닫았습니다';
+}
+
+/** 확정 실패 토스트의 기본 문구(서버 메시지가 없을 때) — 단추 이름과 같은 동작으로 말한다. */
+export function likelyDoneConfirmFailed(kind: MailTodoLikelyDoneKind): string {
+  return kind === 'CANCELED' ? '취소로 닫지 못했습니다' : '완료로 확정하지 못했습니다';
+}
+
 /** 근거 줄 머리 — 완료는 내가 보낸 회신, 취소·동료 처리는 받은 메일이 근거다. */
 export function likelyDoneEvidenceHead(kind: MailTodoLikelyDoneKind): string {
   return kind === 'DONE' ? '보낸 회신:' : '받은 메일:';

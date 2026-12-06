@@ -437,7 +437,9 @@ class MailTodoControllerTest extends ExternalClientMockedTestBase {
         .andExpect(jsonPath("$.items", hasSize(0)));
   }
 
-  /** 지연 표시는 이슈가 열려 있는 동안만 — 사람이 직접 닫으면 카드의 지연이 사라진다. */
+  /**
+   * 지연 표시는 이슈가 열려 있는 동안만 — 사람이 직접 닫으면 지연 카드가 사라진다. 리뷰 후속(WP-2395)부터는 닫힌 담은 일이 담은 할 일 목록에서 아예 빠진다.
+   */
   @Test
   void delayed_flag_is_hidden_once_issue_is_closed() throws Exception {
     Box box = MailAnalysisFixtures.mailbox(dsl, true);
@@ -461,7 +463,8 @@ class MailTodoControllerTest extends ExternalClientMockedTestBase {
     issueStatusPort.closeIfOpen(projectId, issueId, "사람", java.time.Instant.now()).orElseThrow();
 
     mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
-        .andExpect(jsonPath("$.items[0].delayed").value(false));
+        .andExpect(jsonPath("$.items", hasSize(0)))
+        .andExpect(jsonPath("$.acceptedCount").value(0));
   }
 
   @Test
@@ -557,6 +560,11 @@ class MailTodoControllerTest extends ExternalClientMockedTestBase {
 
   /** 내가 할 일 제안을 담아 이슈를 만들고 「완료된 듯」 표시까지 해 둔다. 반환: [제안 id, 이슈 id]. */
   private long[] likelyDone(Box box) throws Exception {
+    return likelyDone(box, "DONE");
+  }
+
+  /** {@link #likelyDone(Box)} 와 같되 판정 종류(DONE·CANCELED·DONE_BY_OTHER)를 고른다. */
+  private long[] likelyDone(Box box, String kind) throws Exception {
     long msg = mail(box, todo("보고서 제출", null));
     long id = firstSuggestionId(box.userId());
     String key = projectOf(box.userId());
@@ -570,7 +578,7 @@ class MailTodoControllerTest extends ExternalClientMockedTestBase {
         dsl.select(PROJECT.ID).from(PROJECT).where(PROJECT.KEY.eq(key)).fetchOne(PROJECT.ID);
     long issueId =
         dsl.select(ISSUE.ID).from(ISSUE).where(ISSUE.PROJECT_ID.eq(projectId)).fetchOne(ISSUE.ID);
-    repo.markLikelyDone(id, "DONE", msg, "제출했습니다", false);
+    repo.markLikelyDone(id, kind, msg, "제출했습니다", false);
     return new long[] {id, issueId};
   }
 
@@ -613,9 +621,78 @@ class MailTodoControllerTest extends ExternalClientMockedTestBase {
                 .fetch(com.workplace.jooq.Tables.ISSUE_HISTORY.ACTOR_ID))
         .contains(box.userId());
     assertThat(repo.list(box.userId(), "DONE")).isEmpty();
+    // 확정한 항목은 닫힌 이슈로 담은 할 일에 돌아오지 않는다 — 되돌린 것처럼 보이지 않게(리뷰 후속)
     mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
-        .andExpect(jsonPath("$.items", hasSize(1)))
-        .andExpect(jsonPath("$.items[0].likelyDoneKind").value(nullValue()));
+        .andExpect(jsonPath("$.items", hasSize(0)))
+        .andExpect(jsonPath("$.acceptedCount").value(0))
+        .andExpect(jsonPath("$.doneCount").value(0));
+  }
+
+  /** 「취소된 듯」 확정은 이슈를 완료가 아니라 프로젝트 기본 취소 상태로 닫는다 — 취소된 일이 완료로 집계되지 않게(리뷰 후속). */
+  @Test
+  void confirmDone_canceledKind_closesAsCanceled() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = likelyDone(box, "CANCELED");
+
+    mvc.perform(
+            post(BASE + "/{id}/confirm-done", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.closed").value(true));
+
+    var issue =
+        dsl.select(ISSUE.STATUS, ISSUE.STATUS_ID, ISSUE.CLOSED_AT, ISSUE.PROJECT_ID)
+            .from(ISSUE)
+            .where(ISSUE.ID.eq(ids[1]))
+            .fetchOne();
+    assertThat(issue.get(ISSUE.STATUS)).isEqualTo("CANCELED");
+    assertThat(issue.get(ISSUE.STATUS_ID))
+        .isEqualTo(
+            dsl.select(TestFixtures.defaultStatusId(issue.get(ISSUE.PROJECT_ID), "CANCELED"))
+                .fetchOne(0, Long.class));
+    assertThat(issue.get(ISSUE.CLOSED_AT)).isNotNull();
+  }
+
+  /** 동료 처리(DONE_BY_OTHER) 확정은 완료로 닫는다. */
+  @Test
+  void confirmDone_doneByOtherKind_closesAsDone() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = likelyDone(box, "DONE_BY_OTHER");
+
+    mvc.perform(
+            post(BASE + "/{id}/confirm-done", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.closed").value(true));
+
+    assertThat(
+            dsl.select(ISSUE.STATUS).from(ISSUE).where(ISSUE.ID.eq(ids[1])).fetchOne(ISSUE.STATUS))
+        .isEqualTo("DONE");
+  }
+
+  /** 「취소된 듯」인데 프로젝트에 취소 범주 상태가 없으면 닫지 못한 것과 같게 409, 이슈·표시는 그대로다(완료로 대신 닫지 않는다). */
+  @Test
+  void confirmDone_canceledKindWithoutCanceledStatus_409() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long[] ids = likelyDone(box, "CANCELED");
+    long projectId =
+        dsl.select(ISSUE.PROJECT_ID)
+            .from(ISSUE)
+            .where(ISSUE.ID.eq(ids[1]))
+            .fetchOne(ISSUE.PROJECT_ID);
+    dsl.deleteFrom(com.workplace.jooq.Tables.PROJECT_STATUS)
+        .where(com.workplace.jooq.Tables.PROJECT_STATUS.PROJECT_ID.eq(projectId))
+        .and(com.workplace.jooq.Tables.PROJECT_STATUS.CATEGORY.eq("CANCELED"))
+        .execute();
+
+    mvc.perform(
+            post(BASE + "/{id}/confirm-done", ids[0]).header("Authorization", token(box.userId())))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.message").value("이 프로젝트에 취소 상태가 없어 닫지 못했습니다 — 프로젝트 상태 설정을 확인해 주세요"))
+        .andExpect(jsonPath("$.errors.code").value("TODO_CONFIRM_NOT_ALLOWED"));
+
+    assertThat(
+            dsl.select(ISSUE.STATUS).from(ISSUE).where(ISSUE.ID.eq(ids[1])).fetchOne(ISSUE.STATUS))
+        .isEqualTo("TODO");
+    assertThat(repo.list(box.userId(), "DONE")).extracting(r -> r.id()).containsExactly(ids[0]);
   }
 
   @Test
@@ -657,7 +734,7 @@ class MailTodoControllerTest extends ExternalClientMockedTestBase {
     mvc.perform(
             post(BASE + "/{id}/confirm-done", ids[0]).header("Authorization", token(box.userId())))
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.message").value("이미 이슈 상태가 바뀌어 완료로 확정하지 못했습니다"))
+        .andExpect(jsonPath("$.message").value("이 프로젝트에 완료 상태가 없어 닫지 못했습니다 — 프로젝트 상태 설정을 확인해 주세요"))
         .andExpect(jsonPath("$.errors.code").value("TODO_CONFIRM_NOT_ALLOWED"));
 
     assertThat(

@@ -3,6 +3,7 @@ package com.workplace.mail.service;
 import com.workplace.global.share.IssueCreationPort;
 import com.workplace.global.share.IssueCreationPort.CreatedIssue;
 import com.workplace.global.share.IssueIntegrationStatusPort;
+import com.workplace.global.share.IssueIntegrationStatusPort.CloseAs;
 import com.workplace.global.util.CapabilityTokens;
 import com.workplace.mail.dto.MailTodoAcceptRequest;
 import com.workplace.mail.dto.MailTodoAccepted;
@@ -140,9 +141,10 @@ public class MailTodoService {
   }
 
   /**
-   * 「완료된 듯」 확정(WP-2395) — 이슈가 아직 열려 있으면 사람이 닫은 것으로 닫고 표시를 지운다. 표시가 없거나 남의 것이거나 이슈 프로젝트에서 내가 멤버가 아니면
+   * 「완료된 듯」 확정(WP-2395) — 이슈가 아직 열려 있으면 사람이 닫은 것으로 닫고 표시를 지운다. 판정 종류가 취소(CANCELED)면 프로젝트 기본 취소 상태로,
+   * 그 밖(완료·동료 처리)이면 기본 완료 상태로 닫는다 — 취소된 일이 완료로 집계되지 않게(리뷰 후속). 표시가 없거나 남의 것이거나 이슈 프로젝트에서 내가 멤버가 아니면
    * 404(undoComplete 와 같게). 이미 닫혀 있었으면 표시만 지운다(카드가 남아 있을 이유가 없다). 열린 이슈를 닫지 못하면(그 사이 상태가 바뀜·완료 상태
-   * 없음) 표시를 두고 409 — 「이슈를 닫았다」고 잘못 알리지 않게.
+   * 없음·취소 상태 없음) 표시를 두고 409 — 「이슈를 닫았다」고 잘못 알리지 않게.
    *
    * @return 이번에 이슈를 닫았으면 true, 이미 닫혀 있어 표시만 지웠으면 false
    */
@@ -151,9 +153,20 @@ public class MailTodoService {
     var ld = lockOwnedLikelyDone(userId, id);
     // 이번에 닫았으면 true, 이미 닫혀 있어 표시만 지웠으면 false — 화면이 토스트를 가른다.
     boolean closedNow = ld.issueOpen();
-    if (closedNow
-        && !issueStatus.closeIfOpenByUser(ld.projectId(), ld.issueId(), userId, Instant.now())) {
-      throw new MailTodoConfirmNotAllowedException();
+    // 취소된 듯 → 취소 범주, 완료·동료 처리 → 완료 범주
+    CloseAs closeAs = "CANCELED".equals(ld.kind()) ? CloseAs.CANCELED : CloseAs.DONE;
+    if (closedNow) {
+      var result =
+          issueStatus.closeIfOpenByUser(
+              ld.projectId(), ld.issueId(), closeAs, userId, Instant.now());
+      // 못 닫은 이유를 가려 알린다 — 경합이면 다시 판단, 닫을 상태가 없으면 프로젝트 설정 안내
+      switch (result) {
+        case CLOSED -> {}
+        case CHANGED -> throw MailTodoConfirmNotAllowedException.changed();
+        case NO_TARGET_STATUS ->
+            throw MailTodoConfirmNotAllowedException.noTargetStatus(
+                closeAs == CloseAs.CANCELED ? "취소" : "완료");
+      }
     }
     repo.clearLikelyDone(id);
     return closedNow;

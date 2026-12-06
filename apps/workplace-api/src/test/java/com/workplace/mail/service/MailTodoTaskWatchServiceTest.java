@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.MAIL_TODO_SUGGESTION;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -362,7 +363,7 @@ class MailTodoTaskWatchServiceTest extends ExternalClientMockedTestBase {
     Seed mine = seed(others.box());
     long reply = myReply(mine, 3, "보내드렸습니다.");
     MailAnalysisBreaker open = mock(MailAnalysisBreaker.class);
-    when(open.admit(anyLong())).thenReturn(MailAnalysisBreaker.Admission.OPEN);
+    when(open.admit(anyString(), anyLong())).thenReturn(MailAnalysisBreaker.Admission.OPEN);
     MailTodoTaskWatchService svc =
         new MailTodoTaskWatchService(
             todoRepo,
