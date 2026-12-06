@@ -426,6 +426,32 @@ export function ContactsPage() {
   const resetAction =
     organization !== '' || title !== '' ? { label: '필터 초기화', onClick: resetFilters, testId: 'contact-empty-reset-filters' } : undefined
 
+  // 즐겨찾기 빈 상태의 「전체 연락처 보기」 — 타입만 풀어 전체(ALL) 목록으로 돌아간다(WP-2467). 검색·조직·직책 조건은 없는 분기에서만 쓴다.
+  const showAllContacts = (): void =>
+    setParams(
+      (prev) => {
+        const sp = new URLSearchParams(prev)
+        sp.delete('type')
+        sp.delete('contact')
+        return sp
+      },
+      { replace: true },
+    )
+  // 검색 조건이 없는 빈 상태의 설명·다음 행동(WP-2467, DS 06 §B 「빈 상태는 항상 생산적인 액션을 포함한다」) —
+  // 즐겨찾기는 채우는 법 + 전체 보기, 전체 0건은 이유 + 헤더와 같은 「새 외부 연락처」.
+  const plainEmptyDescription =
+    type === 'FAVORITE'
+      ? '연락처의 별 아이콘을 누르면 즐겨찾기에 모아집니다'
+      : type === 'EXTERNAL'
+        ? '외부 연락처를 추가하면 여기에 표시됩니다'
+        : '구성원이 추가되면 여기에 표시됩니다'
+  // 모바일에서는 목록 행의 별이 눌리지 않고 상세의 별로 추가하므로(WP-237) 「목록에서」 대신 「연락처의」라고 쓴다.
+  // 멤버 보기는 외부 연락처를 만들어도 채워지지 않아 「전체 연락처 보기」로 돌려보낸다(최종 리뷰).
+  const plainEmptyAction =
+    type === 'FAVORITE' || type === 'MEMBER'
+      ? { label: '전체 연락처 보기', onClick: showAllContacts, testId: 'contact-empty-show-all' }
+      : { label: '새 외부 연락처', onClick: () => setCreateOpen(true), testId: 'contact-empty-create' }
+
   // 그룹 보기의 위치 — 데스크톱 헤더 브레드크럼, 모바일 「‹ 그룹 이름」 헤더의 ‹ 대체 경로(WP-977).
   const groupLocation = useGroupLocation(groupId, params)
   // ‹ = 기록상 뒤로(시스템 뒤로와 같은 곳). 링크로 바로 들어와 기록이 없을 때만 상위 조직으로(§B-1 「모바일 헤더와 ‹」).
@@ -555,12 +581,12 @@ export function ContactsPage() {
                 title={searching ? '검색 결과가 없습니다' : type === 'FAVORITE' ? '즐겨찾기한 연락처가 없습니다' : '연락처가 없습니다'}
                 description={
                   !searching
-                    ? undefined
+                    ? plainEmptyDescription
                     : shownQuery
                       ? `「${shownQuery}」에 맞는 연락처가 없습니다`
                       : '선택한 조직·직책 조건에 맞는 연락처가 없습니다'
                 }
-                action={clearAction ?? resetAction}
+                action={searching ? (clearAction ?? resetAction) : plainEmptyAction}
                 secondaryAction={clearAction && resetAction}
                 testId="contact-empty"
                 className="px-4"
