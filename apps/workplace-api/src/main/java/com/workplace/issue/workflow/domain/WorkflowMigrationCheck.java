@@ -4,7 +4,10 @@ import com.workplace.issue.workflow.domain.WorkflowModel.Condition;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -15,6 +18,9 @@ import java.util.Set;
  *
  * <p>왜: 실행은 node_run 경로·context·지금 노드를 그대로 두고 버전만 바꾼다. 그래서 지금 단계와 지나온 단계가 새 모델에서도 같은 뜻으로 이어지는지만 보면
  * 된다. 첫 문제에서 멈추지 않고 모든 이유를 모아 관리자가 한 번에 고칠 수 있게 한다.
+ *
+ * <p>범위: 지금 노드에서 이어지는 자동 라우팅(결과·조건·기본 이동·onError·returnTo)만 본다. 사람이 직접 하는 수동 이동(move·recover)으로 닿는,
+ * 자동으로는 닿지 않는 노드는 검사하지 않는다.
  */
 public final class WorkflowMigrationCheck {
 
@@ -86,8 +92,10 @@ public final class WorkflowMigrationCheck {
                   }
                 });
       }
-      // 3) 역할 — 키가 다르거나 새 모델 roles 에 없으면 담당이 어긋난다.
+      // 3) 역할 — 키가 다르거나 새 모델 roles 에 없으면 담당이 어긋난다. 역할 담당 ↔ 직접 지정(assign: direct) 전환도
+      // 같은 역할 키를 둔 채 담당 규칙이 바뀌므로 함께 본다.
       if (!Objects.equals(oldCur.roleKey(), newCur.roleKey())
+          || oldCur.assignDirect() != newCur.assignDirect()
           || (newCur.roleKey() != null
               && (to.roles() == null || !to.roles().containsKey(newCur.roleKey())))) {
         out.add(new MigrationReason(CURRENT_ROLE_CHANGED, currentNode, name, "지금 단계의 역할이 바뀜"));
@@ -118,26 +126,41 @@ public final class WorkflowMigrationCheck {
       }
     }
 
-    // 6) 앞으로 평가될 조건(새 모델의 아직 안 간 노드 + 지금 노드)이 읽는 값이 지나온 노드 context 에 있어야 한다.
-    Set<String> seen = new LinkedHashSet<>();
-    for (Node node : to.nodes().values()) {
-      // passed 에서 지금 노드는 빠져 있으므로 「안 지난 노드」 판정에 지금 노드가 자연히 들어간다.
-      if (passed.contains(node.key()) || node.conditions() == null) {
-        continue;
-      }
-      for (Condition c : node.conditions()) {
-        String ctxKey = c.contextKey();
-        if (ctxKey == null || !seen.add(ctxKey)) {
+    // 6) 앞으로 평가될 조건 — 새 모델에서 지금 노드로부터 닿는 모든 노드(고리로 다시 닿는 지나온 노드 포함)의 조건이 읽는 값이
+    // 지나온 노드 context 에 있어야 한다. 닿지 않는 노드는 다시 평가되지 않으므로 보지 않는다. 지금 노드가 없으면 위 1)이 이미 막는다.
+    if (newCur != null) {
+      Set<String> seen = new LinkedHashSet<>();
+      // 생산 노드 n 별로 「n 을 거치지 않고 지금 노드에서 닿는 노드」를 한 번만 계산해 둔다.
+      Map<String, Set<String>> avoiding = new HashMap<>();
+      for (String key : reachable(to, currentNode, null)) {
+        Node node = to.nodes().get(key);
+        if (node == null || node.conditions() == null) {
           continue;
         }
-        int dot = ctxKey.indexOf('.');
-        if (dot < 0) {
-          continue;
-        }
-        String n = ctxKey.substring(0, dot);
-        String o = ctxKey.substring(dot + 1);
-        // 아직 안 지난 노드의 출력은 앞으로 생기므로 문제 없다.
-        if (passed.contains(n) && !hasOutput(context, n, o) && outputRequired(from, n, o)) {
+        for (Condition c : node.conditions()) {
+          // 조건 비교가 「비어 있음(EMPTY)」이면 라우팅이 빈 값을 다루므로 막지 않는다.
+          if (c.op() == WorkflowModel.CompareOp.EMPTY) {
+            continue;
+          }
+          String ctxKey = c.contextKey();
+          if (ctxKey == null || seen.contains(ctxKey)) {
+            continue;
+          }
+          int dot = ctxKey.indexOf('.');
+          if (dot < 0) {
+            continue;
+          }
+          String n = ctxKey.substring(0, dot);
+          String o = ctxKey.substring(dot + 1);
+          // 지금 노드·아직 안 지난 노드의 출력은 앞으로 생기므로 문제 없다 — 지나온 노드(passed)의 출력만 본다.
+          if (!passed.contains(n) || hasOutput(context, n, o) || !outputRequired(from, n, o)) {
+            continue;
+          }
+          // 조건 노드에 가기 전에 생산 노드 n 이 반드시 다시 실행되면(n 을 거치지 않는 길이 없으면) 값이 새로 채워지므로 막지 않는다.
+          if (!avoiding.computeIfAbsent(n, k -> reachable(to, currentNode, k)).contains(key)) {
+            continue;
+          }
+          seen.add(ctxKey);
           out.add(
               new MigrationReason(
                   CONTEXT_OUTPUT_MISSING, n, ctxKey, "분기 조건이 쓰는 값 「" + ctxKey + "」이 없음"));
@@ -161,10 +184,48 @@ public final class WorkflowMigrationCheck {
     return n.outputs().get(out).required();
   }
 
-  /** context[node][output] 이 있는지(값이 null 이면 없음으로 본다). */
+  /**
+   * context[node][output] 이 있는지 — null 과 공백뿐인 글은 없음으로 본다.
+   *
+   * <p>왜: 분기(WorkflowRouting.isEmpty)가 빈 값과 공백을 같게 다루므로, 같은 판정을 공유한다 — 공백 출력은 조건이 읽어도 값이 없는 것과 같다.
+   */
   private static boolean hasOutput(Map<String, Map<String, Object>> ctx, String node, String out) {
     Map<String, Object> m = ctx == null ? null : ctx.get(node);
-    return m != null && m.get(out) != null;
+    Object v = m == null ? null : m.get(out);
+    return !WorkflowRouting.isEmpty(v);
+  }
+
+  /**
+   * start 노드에서 출력 결과·조건·기본 이동·onError·returnTo 를 따라 닿는 노드 키(start 자신 포함). 반복문 — 사슬이 길어도 스택이 넘치지
+   * 않는다. blocked 가 있으면 그 노드는 지나지 않는다(닿지도 펼치지도 않음) — start 와 같으면 막지 않는다.
+   */
+  private static Set<String> reachable(WorkflowModel model, String start, String blocked) {
+    Set<String> seen = new HashSet<>();
+    // 이동 대상이 null 일 수 있어(키 없음) null 을 허용하는 LinkedList 를 큐로 쓰고, 꺼낼 때 null 은 건너뛴다.
+    LinkedList<String> todo = new LinkedList<>();
+    todo.add(start);
+    while (!todo.isEmpty()) {
+      String key = todo.poll();
+      if (key == null) {
+        continue;
+      }
+      Node node = model.nodes().get(key);
+      if (node == null || (!key.equals(start) && key.equals(blocked)) || !seen.add(key)) {
+        continue;
+      }
+      if (node.outcomes() != null) {
+        node.outcomes().values().forEach(oc -> todo.add(oc.to()));
+      }
+      if (node.conditions() != null) {
+        node.conditions().forEach(c -> todo.add(c.to()));
+      }
+      todo.add(node.defaultTo());
+      if (node.onError() != null) {
+        todo.add(node.onError().to());
+      }
+      todo.add(node.returnTo());
+    }
+    return seen;
   }
 
   /** 노드 이름 — 이름이 없거나 공백이면 키. 모델에 없는 노드도 키로 부른다(일괄 옮기기 목록의 지금 노드 이름도 이 규칙을 쓴다). */

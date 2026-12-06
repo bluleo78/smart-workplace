@@ -895,12 +895,29 @@ describe('update_workflow', () => {
     expect(body.migrateRuns.toVersionNo).toBe(2);
   });
 
-  it('오류 problems 로 게시가 막히면 migrateRuns 를 부르지 않는다', async () => {
+  it('저장과 함께 migrateRuns 를 주면서 publish 가 없으면 거절하고 아무것도 부르지 않는다', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
+    await expect(tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', yaml: 'y', migrateRuns: { dryRun: false } })).rejects.toThrow(/publish/);
+    expect(c.saveWorkflowDraft).not.toHaveBeenCalled();
+    expect(c.migrateWorkflowRuns).not.toHaveBeenCalled();
+  });
+
+  it('edits 에 시각이 없고 migrateRuns 에 publish 도 없으면 두 이유를 함께 알린다', async () => {
+    const c = mockClient();
+    const p = tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', edits: [{ op: 'replace', oldString: 'a', newString: 'b' }], migrateRuns: { dryRun: false } });
+    await expect(p).rejects.toThrow(/expectedDraftUpdatedAt/);
+    await expect(p).rejects.toThrow(/publish: true/);
+  });
+
+  it('오류 problems 로 게시가 막히면 migrateRuns 를 부르지 않고 건너뛴 이유를 알린다', async () => {
     const c = mockClient();
     c.listWorkflows.mockResolvedValue([wf(5, '개발', true, 2)]);
     c.saveWorkflowDraft.mockResolvedValueOnce({ draftUpdatedAt: 't', problems: [{ severity: 'ERROR', code: 'X', message: 'm', line: 1, column: 1 }] });
-    await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', yaml: 'y', publish: true, migrateRuns: { dryRun: false } });
+    const body = out(await tool(c, 'update_workflow').handler({ projectKey: 'WP', name: '개발', yaml: 'y', publish: true, migrateRuns: { dryRun: false } }));
     expect(c.migrateWorkflowRuns).not.toHaveBeenCalled();
+    expect(body.published).toBe(false);
+    expect(body.migrateRunsSkipped).toEqual(expect.any(String));
   });
   it('saveWorkflow_errors_listLineNumbers: 저장 응답의 문제를 줄 번호와 함께 보인다', async () => {
     const c = mockClient();
