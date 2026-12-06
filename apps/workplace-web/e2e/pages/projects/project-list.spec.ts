@@ -4,6 +4,7 @@
 // mockApi 는 url.pathname 정확 일치(=exact path, 글로브 X). 기존 projects.spec.ts 패턴 참조.
 import { createPageResponse, mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { boxOf } from '../../fixtures/layout'
 import { createProject } from '../../factories/project.factory'
 
 const projects = [
@@ -21,4 +22,55 @@ test('진행률 라벨이 행에 표시된다', { tag: ['@wiring', '@smoke'] }, 
   await page.goto('/projects')
   // round(11/18*100)=61 → "18개 중 61% 완료". 상태별 문구(이슈 없음·모두 완료)는 projectProgress 단위 테스트(WP-412).
   await expect(page.getByTestId('project-row-EX')).toContainText('18개 중 61% 완료')
+})
+
+// 최근 활동 시각이 「N시간 전」에서 두 줄로 접히지 않는다 — 폭·높이·겹침은 jsdom 이 잴 수 없어 E2E(WP-2458).
+test.describe('최근 활동 시각 (WP-2458)', { tag: ['@layout'] }, () => {
+  test.beforeEach(async ({ authenticatedPage: page }) => {
+    // 파일 맨 위 beforeEach 보다 나중에 등록돼 덮는다(Playwright 라우트는 마지막 등록이 우선).
+    const hoursAgo = new Date(Date.now() - 23 * 60 * 60 * 1000).toISOString()
+    const minsAgo = new Date(Date.now() - 11 * 60 * 1000).toISOString()
+    await mockApi(
+      page,
+      'GET',
+      '/api/v1/projects',
+      createPageResponse([
+        // 아바타 3개 + 「+2」 — 가장 긴 시각(23시간 전)과 같은 행에서 겹치지 않는지 본다.
+        createProject({ key: 'HRS', name: '23시간 프로젝트', type: 'TEAM', memberCount: 5, memberNames: ['김하나', '이둘', '박셋'], updatedAt: hoursAgo }),
+        createProject({ key: 'MIN', name: '11분 프로젝트', type: 'TEAM', memberCount: 1, memberNames: ['최멤버'], updatedAt: minsAgo }),
+      ]),
+    )
+  })
+
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 1024, height: 800 },
+  ]) {
+    test(`${viewport.width}px 에서 「23시간 전」이 한 줄로 아바타와 겹치지 않고 들어간다`, async ({ authenticatedPage: page }) => {
+      await page.setViewportSize(viewport)
+      await page.goto('/projects')
+
+      const hours = page.getByTestId('project-updated-HRS')
+      const mins = page.getByTestId('project-updated-MIN')
+      await expect(hours).toHaveText('23시간 전')
+      await expect(mins).toBeVisible()
+
+      // boxOf — 보일 때까지 기다린 뒤 안정된 상자(null 아님)를 준다(e2e/fixtures/layout.ts).
+      const hBox = await boxOf(hours)
+      const mBox = await boxOf(mins)
+      // (a) 두 시각 모두 한 줄 — 높이가 같다.
+      expect(hBox.height).toBeCloseTo(mBox.height, 0)
+
+      // (b) 두 행 높이가 같다 — 시각이 접혀 행이 커지지 않는다.
+      const hRow = await boxOf(page.getByTestId('project-row-HRS'))
+      const mRow = await boxOf(page.getByTestId('project-row-MIN'))
+      expect(hRow.height).toBeCloseTo(mRow.height, 0)
+
+      // (c) 글자가 시각 칸(w-14) 밖으로 넘치지 않고, 칸(justify-end)이 넘쳐 아바타가 왼쪽 이웃 칸으로 밀리지도 않는다.
+      expect(await hours.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      const stack = await boxOf(hours.locator('xpath=preceding-sibling::span[1]'))
+      const parent = await boxOf(hours.locator('xpath=..'))
+      expect(stack.x).toBeGreaterThanOrEqual(parent.x - 0.5)
+    })
+  }
 })

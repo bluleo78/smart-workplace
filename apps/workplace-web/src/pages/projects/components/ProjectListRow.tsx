@@ -43,11 +43,13 @@ export function ProjectListRow(props: RowProps) {
   // 표시한 아바타 수를 넘는 잔여 멤버 수 — 음수 방지(방어적).
   const extra = Math.max(0, p.memberCount - p.memberNames.length)
 
+  // 넷째 칸 140px = 아바타 최대 72px(3개 + 「+N」) + gap 8px + 시각 56px(w-14) + 여유 4px(WP-2458).
+  // 아바타 수·크기나 시각 폭을 늘리면 이 칸도 함께 늘린다 — 넘치면 justify-end 라 아바타가 왼쪽 진행률 칸으로 밀린다.
   return (
     <div
       role="listitem"
       data-testid={`project-row-${p.key}`}
-      className="grid grid-cols-[1.6fr_88px_150px_130px_40px] items-center gap-3 border-b px-4 py-3 hover:bg-accent/40 max-lg:grid-cols-[1fr_auto]"
+      className="grid grid-cols-[1.6fr_88px_150px_140px_40px] items-center gap-3 border-b px-4 py-3 hover:bg-accent/40 max-lg:grid-cols-[1fr_auto]"
     >
       {/* 프로젝트명 영역 — Link 로 감싸 행 클릭 시 상세 이동 */}
       <Link to={`/projects/${p.key}`} className="flex min-w-0 items-center gap-3">
@@ -111,7 +113,8 @@ export function ProjectListRow(props: RowProps) {
             </span>
           )}
         </span>
-        <span className="w-12 text-right text-xs text-muted-foreground">
+        {/* 「12~23시간 전」이 w-12(48px) 에서 두 줄로 접히던 문제(WP-2458) — 폭을 w-14 로 늘리고 줄바꿈을 막는다. */}
+        <span data-testid={`project-updated-${p.key}`} className="w-14 shrink-0 whitespace-nowrap text-right text-xs text-muted-foreground">
           {formatRelativeTime(p.updatedAt)}
         </span>
       </div>
