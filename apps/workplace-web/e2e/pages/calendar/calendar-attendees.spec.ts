@@ -150,36 +150,33 @@ async function stubCalendar(page: Page, store: CalendarEvent[], detailEvent: Cal
 // 테스트
 // ────────────────────────────────────────────────────────────
 
+/** 현재 사용자(id=1)가 ATTENDEE(not organizer) 인 초대받은 일정의 참석자 — RSVP 테스트와 긴 제목(WP-1073) 테스트가 같은 초대 대화상자를 연다. */
+const MY_ATTENDEE: Attendee = {
+  userId: 1,
+  username: 'user1',
+  name: '나',
+  kind: 'HUMAN',
+  role: 'ATTENDEE',
+  rsvpStatus: 'NEEDS_ACTION',
+  invitedByUserId: null,
+  externalEmail: null,
+}
+/** 주최자는 user id 10(현재 사용자와 다름) — 나는 초대받은 참석자다. */
+const INVITED_ATTENDEES: Attendee[] = [{ ...ORGANIZER_ATTENDEE, userId: 10 }, MY_ATTENDEE, AGENT_ATTENDEE]
+
 test(
   'RSVP 수락 클릭 시 PATCH /rsvp 호출 + 상태 반영',
   { tag: ['@wiring', '@smoke'] },
   async ({ authenticatedPage: page }) => {
     await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
 
-    // 현재 사용자(id=1)는 이 이벤트에서 ATTENDEE(not organizer)
-    const myAttendee: Attendee = {
-      userId: 1,
-      username: 'user1',
-      name: '나',
-      kind: 'HUMAN',
-      role: 'ATTENDEE',
-      rsvpStatus: 'NEEDS_ACTION',
-      invitedByUserId: null,
-      externalEmail: null,
-    }
     const store: CalendarEvent[] = [calendarEvent({ id: 100, title: 'RSVP 테스트' })]
     // 내 참석자 행이 ATTENDEE 면 서버의 myRole 도 ATTENDEE — 주최자가 아니니 읽기 전용 상세 보기로 열린다(WP-708)
     const detail = makeDetailEvent({
-      attendees: [ORGANIZER_ATTENDEE, myAttendee, AGENT_ATTENDEE],
+      attendees: INVITED_ATTENDEES,
       myRsvpStatus: 'NEEDS_ACTION',
       myRole: 'ATTENDEE',
     })
-    // 주최자는 user id 10 (현재 사용자와 다름) 으로 설정
-    detail.attendees = [
-      { ...ORGANIZER_ATTENDEE, userId: 10 },
-      myAttendee,
-      AGENT_ATTENDEE,
-    ]
     await stubCalendar(page, store, detail)
 
     await page.goto('/calendar')
@@ -224,7 +221,8 @@ test('초대받은 일정 — 띄어쓰기 없는 긴 제목도 창 안에서 �
   await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
   const longTitle = '아주긴일정제목'.repeat(12)
   const store: CalendarEvent[] = [calendarEvent({ id: 100, title: longTitle })]
-  const detail = makeDetailEvent({ title: longTitle, myRole: 'ATTENDEE', myRsvpStatus: 'NEEDS_ACTION' })
+  // RSVP 테스트와 같은 참석자를 넘겨 실제 초대 대화상자(RSVP 줄 포함)를 연다 — 분리 전 판정과 같은 화면(WP-2419 리뷰 후속).
+  const detail = makeDetailEvent({ title: longTitle, attendees: INVITED_ATTENDEES, myRole: 'ATTENDEE', myRsvpStatus: 'NEEDS_ACTION' })
   await stubCalendar(page, store, detail)
 
   await page.goto('/calendar')
@@ -232,6 +230,7 @@ test('초대받은 일정 — 띄어쓰기 없는 긴 제목도 창 안에서 �
   const dialog = page.getByTestId('calendar-event-dialog')
   const title = dialog.getByTestId('event-detail-title')
   await expect(title).toHaveText(longTitle)
+  await expect(dialog.getByTestId('rsvp-controls')).toBeVisible()
 
   // 제목 글자가 제 칸을 넘지 않고(줄바꿈됨), 칸의 오른쪽 끝은 닫기(✕) 왼쪽에서 멈춘다
   const overflow = await title.evaluate((el) => el.scrollWidth - el.clientWidth)

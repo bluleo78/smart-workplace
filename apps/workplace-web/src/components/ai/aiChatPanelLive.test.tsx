@@ -572,20 +572,29 @@ describe('멀티 세션 이관(WP-2419)', () => {
     live.setSessions([summary('s-a', TITLE_A, 1)])
     live.setMessages('s-a', [msg(1, 'USER', TITLE_A), msg(2, 'ASSISTANT', '요약본입니다')])
     const { user } = await openChatPanel(live.handlers)
-    // 요청은 받되 응답하지 않는다.
-    server.use(http.get('*/api/v1/home/sessions/s-a/proposals', () => delay('infinite')))
+    // 요청은 받되 응답하지 않는다. 받은 시각(가짜 시계)을 적어 시간 제한을 준비 시간과 상관없이 요청 시점부터 잰다.
+    let requestedAt: number | undefined
+    server.use(
+      http.get('*/api/v1/home/sessions/s-a/proposals', () => {
+        requestedAt ??= Date.now() // axios 시간 제한은 첫 요청부터 잰다 — 다시 불려도 기준을 옮기지 않는다
+        return delay('infinite')
+      }),
+    )
+    const sinceRequest = () => Date.now() - requestedAt!
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       await openSession(user, TITLE_A)
       fillInput('이어서 물어볼게')
       expect(sendButton()).toBeDisabled()
+      await waitFor(() => expect(requestedAt).toBeDefined())
+      // shouldAdvanceTime 이라 준비(openSession·fillInput)에 든 실제 시간도 가짜 시계에 쌓인다 — 요청 시점부터 9초가 되도록만 당긴다(WP-2419 리뷰 후속).
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(5_000)
+        await vi.advanceTimersByTimeAsync(Math.max(0, 9_000 - sinceRequest()))
       })
-      // shouldAdvanceTime 이라 openSession·fillInput 에 든 실제 시간도 가짜 시계에 쌓인다 — 느린 워커에서도 10초 전이도록 5초에서 본다.
+      expect(sinceRequest()).toBeLessThan(10_000)
       expect(sendButton()).toBeDisabled() // 제한 전에는 계속 잠겨 있다
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(6_000)
+        await vi.advanceTimersByTimeAsync(2_000)
       })
       await waitFor(() => expect(sendButton()).toBeEnabled())
     } finally {

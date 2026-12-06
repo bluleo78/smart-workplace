@@ -16,8 +16,6 @@ const presence = (p: Page) => p.getByTestId('wiki-presence')
 
 test.afterEach(() => leaveAllCollabPeers())
 
-// light·dark 를 두 테스트로 나눠 에디터 로드·피어 8명 접속·이름표 쌓기를 두 번 하던 것을 한 테스트로 합친다 — 접속 상태는 그대로 두고 테마만 바꿔 다시 잰다.
-// next-themes 는 다른 탭의 storage 이벤트로 테마를 바꾸므로 같은 이벤트를 보내 전환한다. 시계는 멈춘 채 runFor 로만 흘려 이름표 3초 창이 지나지 않는다.
 /** 띄운 페이지의 테마만 바꾼다 — next-themes 가 받는 storage 이벤트로 접속 상태를 유지한 채 전환한다. */
 async function switchTheme(page: Page, theme: 'light' | 'dark') {
   await page.evaluate((t) => {
@@ -26,6 +24,8 @@ async function switchTheme(page: Page, theme: 'light' | 'dark') {
   }, theme)
 }
 
+// light·dark 를 두 테스트로 나눠 에디터 로드·피어 8명 접속·이름표 쌓기를 두 번 하던 것을 한 테스트로 합친다 — 접속 상태는 그대로 두고 테마만 바꿔 다시 잰다.
+// next-themes 는 다른 탭의 storage 이벤트로 테마를 바꾸므로 같은 이벤트를 보내 전환한다. 시계는 멈춘 채 runFor 로만 흘려 이름표 3초 창이 지나지 않는다.
 test('8명·긴 이름 — 헤더·팝오버·이름표가 넘치거나 겹치지 않고 라이트·다크 대비를 지킨다', { tag: '@layout' }, async ({
   authenticatedPage: a,
   newAuthedPage,
@@ -105,7 +105,8 @@ test('8명·긴 이름 — 헤더·팝오버·이름표가 넘치거나 겹치�
     await expect(longName).toHaveAttribute('title', PEERS[2].name)
     expect(await longName.evaluate((el) => el.scrollWidth > el.clientWidth), `${theme} 긴 이름 말줄임`).toBe(true)
     const pb = await stableBox(pop)
-    expect(pb.x + pb.width, `${theme} 팝오버가 화면 안`).toBeLessThanOrEqual(1440)
+    // 팝오버는 지금 뷰포트 안에 있어야 한다 — measure 가 1440 으로 넓힌 채 열므로 지금 폭과 비교해 폭이 바뀌어도 판정이 어긋나지 않게 한다(WP-2419 리뷰 후속).
+    expect(pb.x + pb.width, `${theme} 팝오버가 화면 안`).toBeLessThanOrEqual(a.viewportSize()!.width)
     await presenceShot(a, `popover-${theme}`)
     await a.keyboard.press('Escape')
     await expect(pop).toHaveCount(0)
