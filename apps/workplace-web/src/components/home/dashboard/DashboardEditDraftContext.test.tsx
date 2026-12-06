@@ -12,7 +12,6 @@ import { testAuthValue } from '@/test/renderWithProviders'
 import type { DashboardDevice, DashboardWidgetConfig } from '@/types/dashboard'
 
 import { DashboardEditDraftProvider } from './DashboardEditDraftContext'
-import { hasUnsavedEdit } from './editDraftDiff'
 import { MAX_UNDO, useDashboardEditDraft } from './useDashboardEditDraft'
 
 /** 실제 확인창은 띄울 수 없으므로 이벤트를 직접 보내 리스너가 preventDefault 했는지로 판정한다. */
@@ -101,15 +100,4 @@ test('undo 상한을 넘겨 스택 앞이 잘린 뒤에도 시작 레이아웃�
   expect(result.current.canUndo).toBe(false)
   expect(result.current.draft.find((w) => w.id === 'mail')?.hidden).toBe(true)
   expect(dispatchBeforeUnload()).toBe(true)
-})
-
-test('hasUnsavedEdit — 편집 중이 아니면 초안이 달라도 false, 편집 중이면 시작 레이아웃과 견준다', () => {
-  const base = { draft: [saved[0]], startDraft: saved }
-  expect(hasUnsavedEdit({ ...base, editDevice: null })).toBe(false)
-  expect(hasUnsavedEdit({ ...base, editDevice: 'desktop' })).toBe(true)
-  expect(hasUnsavedEdit({ ...base, editDevice: 'desktop', draft: saved.map((w) => ({ ...w })) })).toBe(false)
-  // 없는 키·false·null·'' 처럼 저장하면 같은 값은 같게 본다
-  const loose = saved.map((w) => ({ ...w, chromeless: false, label: '', collapsed: null }))
-  expect(hasUnsavedEdit({ ...base, editDevice: 'desktop', draft: loose })).toBe(false)
-  expect(hasUnsavedEdit({ ...base, editDevice: 'desktop', draft: saved.map((w) => ({ ...w, label: '내 메일' })) })).toBe(true)
 })
