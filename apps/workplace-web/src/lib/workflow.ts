@@ -8,6 +8,7 @@ import { issueKeys } from '@/hooks/queries/useIssues'
 import { workflowRunKeys } from '@/hooks/queries/workflowRunKeys'
 import { extractApiError, extractApiErrorCode } from '@/lib/api-error'
 import { formatTodayOrMonthDayClock } from '@/lib/formatters'
+import { objectParticle, subjectParticle } from '@/lib/utils'
 
 import type { SuspendReason } from './suspendReason'
 import { useProjectWorkflows, type WorkflowSummary } from './workflows'
@@ -356,14 +357,18 @@ export function assignHint(
   addedAgents: { username: string; name: string }[],
 ): { kind: 'start' | 'warn'; text: string } | null {
   if (!preview) return null
+  // 안내 문구에 두 번씩 쓰는 워크플로우 이름(「」 안 + 조사 고르기, WP-2487)
+  const name = preview.start?.workflowName ?? ''
   if (preview.start && preview.blocked) {
     return {
       kind: 'warn',
-      text: `⚠ 이 담당으로는 「${preview.start.workflowName}」을 시작할 수 없어 저장되지 않아요 · ${preview.blocked.message}`,
+      // 조사(WP-2487) — 워크플로우 이름 받침에 맞춰 「을/를」(고정 「을」은 받침 없는 이름에서 틀린다), 한글로 끝나지 않으면 「을(를)」
+      text: `⚠ 이 담당으로는 「${name}」${objectParticle(name)} 시작할 수 없어 저장되지 않아요 · ${preview.blocked.message}`,
     }
   }
   if (preview.start) {
-    return { kind: 'start', text: `▶ 지정하면 「${preview.start.workflowName}」이 ${preview.start.stageName} 단계부터 시작돼요` }
+    // 조사(WP-2487) — 이름 받침에 맞춰 「이/가」(고정 「이」는 받침 없는 이름에서 틀린다), 한글로 끝나지 않으면 「이(가)」
+    return { kind: 'start', text: `▶ 지정하면 「${name}」${subjectParticle(name)} ${preview.start.stageName} 단계부터 시작돼요` }
   }
   // 실행 중이면 AI 가 일하지 않는 이유는 시작 조건이 아니라 이미 실행 중이라서다 — 엉뚱한 조건을 대지 않는다.
   if (preview.active || addedAgents.length === 0) return null
