@@ -675,17 +675,42 @@ describe('검색 결과 없음 빈 상태 (WP-1869)', () => {
     await waitFor(() => expect(location()).not.toContain('contact='))
   })
 
-  test('검색 없이 0건이면 지금 문구를 버튼 없이 보인다', async () => {
-    renderEmpty('/contacts')
+  // WP-2467 — 검색 조건 없는 0건도 DS 06 §B 4요소(아이콘·제목·설명·액션)를 갖춘다.
+  test('검색 없이 0건이면 이유 설명과 「새 외부 연락처」 버튼을 보인다', async () => {
+    const { user } = renderEmpty('/contacts')
     const empty = await screen.findByTestId('contact-empty')
     expect(within(empty).getByText('연락처가 없습니다')).toBeInTheDocument()
+    expect(within(empty).getByText('구성원이 추가되면 여기에 표시됩니다')).toBeInTheDocument()
     expect(screen.queryByTestId('contact-empty-clear-search')).not.toBeInTheDocument()
     expect(screen.queryByTestId('contact-empty-reset-filters')).not.toBeInTheDocument()
+    // 버튼은 머리글 「새 외부 연락처」와 같은 동작 — 생성 대화상자가 열린다.
+    await user.click(within(empty).getByTestId('contact-empty-create'))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 
-  test('즐겨찾기 보기에서 0건이면 즐겨찾기 문구를 보인다', async () => {
-    renderEmpty('/contacts?type=FAVORITE')
-    expect(await screen.findByText('즐겨찾기한 연락처가 없습니다')).toBeInTheDocument()
+  // 최종 리뷰 — 외부·멤버 보기의 비검색 0건 분기(외부는 만들기, 멤버는 전체 보기 버튼).
+  test('외부 보기에서 0건이면 외부 연락처 설명과 「새 외부 연락처」 버튼을 보인다', async () => {
+    renderEmpty('/contacts?type=EXTERNAL')
+    const empty = await screen.findByTestId('contact-empty')
+    expect(within(empty).getByText('외부 연락처를 추가하면 여기에 표시됩니다')).toBeInTheDocument()
+    expect(within(empty).getByTestId('contact-empty-create')).toBeInTheDocument()
+  })
+
+  test('멤버 보기에서 0건이면 「전체 연락처 보기」 버튼을 보인다', async () => {
+    const { user, location } = renderEmpty('/contacts?type=MEMBER')
+    const empty = await screen.findByTestId('contact-empty')
+    expect(within(empty).queryByTestId('contact-empty-create')).not.toBeInTheDocument()
+    await user.click(within(empty).getByTestId('contact-empty-show-all'))
+    await waitFor(() => expect(location()).not.toContain('type=MEMBER'))
+  })
+
+  test('즐겨찾기 보기에서 0건이면 채우는 법 설명과 「전체 연락처 보기」 버튼을 보인다', async () => {
+    const { user, location } = renderEmpty('/contacts?type=FAVORITE')
+    const empty = await screen.findByTestId('contact-empty')
+    expect(within(empty).getByText('즐겨찾기한 연락처가 없습니다')).toBeInTheDocument()
+    expect(within(empty).getByText('연락처의 별 아이콘을 누르면 즐겨찾기에 모아집니다')).toBeInTheDocument()
+    await user.click(within(empty).getByTestId('contact-empty-show-all'))
+    await waitFor(() => expect(location()).not.toContain('type=FAVORITE'))
   })
 
   test('검색어 앞뒤 공백은 문구에서 뺀다', async () => {
