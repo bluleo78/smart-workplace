@@ -13,14 +13,11 @@ import { ASSIGNEE_NONE } from '@/pages/projects/hooks/assigneeFacet';
 
 import { facetSearchable, summarizeFacet } from './facetSummary';
 import { FacetValueList } from './FacetValueList';
-import { FILTER_FOCUS_WITHIN_RING } from './focusRing';
+import { FILTER_FOCUS_RING, FILTER_FOCUS_WITHIN_RING } from './focusRing';
 import type { FacetDef, FacetValue } from './types';
 import { type QuickFilterInput, useQuickFilter } from './useQuickFilter';
 
-// 직접 만든 <button> 에 shadcn Button 과 같은 키보드 포커스 링(3px, ring-ring/50)을 입힌다(WP-2470) — 안 붙이면 브라우저 기본 1px outline 이 남아
-// 같은 줄의 shadcn 단추와 포커스 모양이 달라진다. 칩·「더 보기」 줄의 단추뿐 아니라 팝오버 안의 직접 만든 단추(선택 해제·목록 항목·뒤로)도 같게 맞춘다.
-// shadcn 의 focus-visible:border-ring 은 뺀다 — 트리거·제거 단추는 테두리가 바깥 래퍼에 있다.
-const FOCUS_RING = 'outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]';
+// 직접 만든 <button> 의 키보드 포커스 링(3px, ring-ring/50 — shadcn Button 과 같은 값)은 필터 공용 상수 FILTER_FOCUS_RING(focusRing.ts)을 쓴다(WP-2470·2471).
 
 /** 걸린 칩의 값 요약 — 「담당자: 김서준 +1」. 라벨처럼 AND 로 묶이는 facet 은 「외 N (모두 포함)」. 옵션에 없는 값은 흐리게 「(알 수 없음)」. */
 export function QuickChipLabel({ facet, selected }: { facet: FacetDef; selected: FacetValue[] }) {
@@ -80,7 +77,7 @@ function QuickFacetPanel({
             type="button"
             onClick={onClear}
             data-testid={`quick-filter-clear-${facet.key}`}
-            className={cn('rounded-sm font-medium text-primary hover:underline', FOCUS_RING)}
+            className={cn('rounded-sm font-medium text-primary hover:underline', FILTER_FOCUS_RING)}
           >
             선택 해제
           </button>
@@ -124,7 +121,7 @@ function QuickChip({
             className={cn(
               'inline-flex h-full items-center gap-1 rounded-md px-2.5 whitespace-nowrap',
               active ? 'pr-1' : 'hover:bg-accent',
-              FOCUS_RING,
+              FILTER_FOCUS_RING,
             )}
             data-testid={`quick-filter-${facet.key}-trigger`}
           >
@@ -137,7 +134,7 @@ function QuickChip({
             type="button"
             aria-label={`${facet.label} 필터 제거`}
             data-testid={`quick-filter-${facet.key}-remove`}
-            className={cn('inline-flex h-full items-center rounded-md px-1.5 hover:bg-primary/15', FOCUS_RING)}
+            className={cn('inline-flex h-full items-center rounded-md px-1.5 hover:bg-primary/15', FILTER_FOCUS_RING)}
             onClick={onClear}
           >
             <X className="size-3.5" />
@@ -172,7 +169,7 @@ function MoreButton({ q, value }: { q: ReturnType<typeof useQuickFilter>; value:
           type="button"
           className={cn(
             'inline-flex h-8 items-center gap-1 rounded-md border border-dashed px-2.5 text-sm whitespace-nowrap text-muted-foreground hover:bg-accent hover:text-foreground',
-            FOCUS_RING,
+            FILTER_FOCUS_RING,
           )}
           data-testid="quick-filter-more"
         >
@@ -187,7 +184,7 @@ function MoreButton({ q, value }: { q: ReturnType<typeof useQuickFilter>; value:
               type="button"
               className={cn(
                 'mb-1 inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground',
-                FOCUS_RING,
+                FILTER_FOCUS_RING,
               )}
               onClick={() => setActiveKey(null)}
               data-testid="quick-filter-back"
@@ -234,7 +231,7 @@ function MoreButton({ q, value }: { q: ReturnType<typeof useQuickFilter>; value:
                     type="button"
                     className={cn(
                       'flex w-full items-center rounded p-1.5 text-left text-sm hover:bg-accent',
-                      FOCUS_RING,
+                      FILTER_FOCUS_RING,
                     )}
                     data-testid={`quick-filter-more-facet-${f.key}`}
                     onClick={() => setActiveKey(f.key)}

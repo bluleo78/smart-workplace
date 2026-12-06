@@ -9,7 +9,7 @@ import { useState } from 'react';
 
 import { facetSearchable } from '@/components/filter/facetSummary';
 import { FacetValueList } from '@/components/filter/FacetValueList';
-import { FILTER_FOCUS_RING, FILTER_FOCUS_WITHIN_RING } from '@/components/filter/focusRing';
+import { FILTER_FOCUS_RING_INSET, FILTER_FOCUS_WITHIN_RING } from '@/components/filter/focusRing';
 import { QuickChipLabel } from '@/components/filter/QuickFilterBar';
 import { appliedFirst } from '@/components/filter/quickFilterLayout';
 import { useQuickFilter } from '@/components/filter/useQuickFilter';
@@ -31,9 +31,9 @@ type SheetState = { kind: 'facet'; key: string } | { kind: 'more' } | null;
 
 // 시트 안 큰 행 — 터치 영역 48px(WP-1020 합의). 공용 MOBILE_SHEET_ROW(44px)보다 한 단계 크다.
 const SHEET_ROW = 'flex min-h-12 w-full items-center gap-3 px-4 text-left text-base active:bg-accent';
-// 포커스를 받는 단추 행 — 키보드 포커스 링(WP-2471)은 행이 시트 가장자리에 붙어 잘리지 않게 안쪽(ring-inset)으로 그린다.
+// 포커스를 받는 단추 행 — 키보드 포커스 링(WP-2471)은 행이 시트 가장자리에 붙어 잘리지 않게 안쪽(ring-inset)으로 그린다(링 문자열은 filter/focusRing.ts).
 // 핀 목록의 label 행은 포커스를 못 받아(안쪽 체크박스가 받는다) 링을 주지 않는다.
-const SHEET_ROW_BUTTON = cn(SHEET_ROW, FILTER_FOCUS_RING, 'focus-visible:ring-inset');
+const SHEET_ROW_BUTTON = cn(SHEET_ROW, FILTER_FOCUS_RING_INSET);
 
 export function MobileQuickFilterRow({ controls }: { controls: MobileQuickFilterControls }) {
   const value = controls.filterValue;
@@ -62,8 +62,8 @@ export function MobileQuickFilterRow({ controls }: { controls: MobileQuickFilter
 
   return (
     <div className="relative" data-testid="mobile-quick-filter-row">
-      {/* 칩 줄은 overflow-x-auto 라 세로·가로가 함께 잘린다 — 칩의 3px 포커스 링이 위·왼쪽에서 잘리지 않게 -mt-1/-ml-1 + pt-1/pl-1 로 바깥 여백을 안쪽 패딩으로 옮겨 배치는 그대로 둔다(WP-2471). */}
-      <div className={cn('-ml-1 -mt-1 flex items-center gap-1.5 overflow-x-auto pb-2 pl-1 pr-6 pt-1', HIDE_SCROLLBAR)}>
+      {/* 칩 줄은 overflow-x-auto 라 세로·가로가 함께 잘린다 — 칩의 포커스 링을 안쪽(ring-inset)으로 그려 잘리지 않게 하고, 음수 여백으로 링 자리를 만들지 않는다(위 툴바 줄의 터치 영역을 가리지 않게, WP-2471). */}
+      <div className={cn('flex items-center gap-1.5 overflow-x-auto pb-2 pr-6', HIDE_SCROLLBAR)}>
         {chips.map((f) => {
           const sel = value[f.key] ?? [];
           const active = sel.length > 0;
@@ -75,14 +75,14 @@ export function MobileQuickFilterRow({ controls }: { controls: MobileQuickFilter
               data-testid={`mobile-quick-filter-${f.key}`}
               data-active="true"
             >
-              <button type="button" className={cn(HIT_EXPAND, 'inline-flex h-full items-center gap-1 rounded-full pl-3 pr-1', FILTER_FOCUS_RING)} onClick={() => openFacet(f.key)}>
+              <button type="button" className={cn(HIT_EXPAND, 'inline-flex h-full items-center gap-1 rounded-full pl-3 pr-1', FILTER_FOCUS_RING_INSET)} onClick={() => openFacet(f.key)}>
                 <QuickChipLabel facet={f} selected={sel} />
               </button>
               <button
                 type="button"
                 aria-label={`${f.label} 필터 제거`}
                 data-testid={`mobile-quick-filter-${f.key}-remove`}
-                className={cn(HIT_EXPAND, 'inline-flex h-full items-center rounded-full pl-1 pr-2.5', FILTER_FOCUS_RING)}
+                className={cn(HIT_EXPAND, 'inline-flex h-full items-center rounded-full pl-1 pr-2.5', FILTER_FOCUS_RING_INSET)}
                 onClick={() => q.clear(f.key)}
               >
                 <X className="size-3.5" />
@@ -92,7 +92,7 @@ export function MobileQuickFilterRow({ controls }: { controls: MobileQuickFilter
             <button
               key={f.key}
               type="button"
-              className={cn(MOBILE_CHIP, FILTER_FOCUS_RING)}
+              className={cn(MOBILE_CHIP, FILTER_FOCUS_RING_INSET)}
               onClick={() => openFacet(f.key)}
               data-testid={`mobile-quick-filter-${f.key}`}
             >
@@ -104,7 +104,7 @@ export function MobileQuickFilterRow({ controls }: { controls: MobileQuickFilter
         {(q.more.length > 0 || q.customizable) && (
           <button
             type="button"
-            className={cn(MOBILE_CHIP, 'border-dashed text-muted-foreground', FILTER_FOCUS_RING)}
+            className={cn(MOBILE_CHIP, 'border-dashed text-muted-foreground', FILTER_FOCUS_RING_INSET)}
             onClick={() => setSheet({ kind: 'more' })}
             data-testid="mobile-quick-filter-more"
           >
@@ -118,7 +118,7 @@ export function MobileQuickFilterRow({ controls }: { controls: MobileQuickFilter
         {controls.hasActiveFilters && (
           <button
             type="button"
-            className={cn(HIT_EXPAND, 'h-8 shrink-0 rounded-md px-1.5 text-sm font-medium whitespace-nowrap text-primary', FILTER_FOCUS_RING)}
+            className={cn(HIT_EXPAND, 'h-8 shrink-0 rounded-md px-1.5 text-sm font-medium whitespace-nowrap text-primary', FILTER_FOCUS_RING_INSET)}
             onClick={controls.reset}
             data-testid="mobile-quick-filter-clear-all"
           >
@@ -140,7 +140,7 @@ export function MobileQuickFilterRow({ controls }: { controls: MobileQuickFilter
               type="button"
               onClick={() => q.clear(sheetFacet.key)}
               data-testid="mobile-quick-filter-sheet-clear"
-              className={cn('min-h-11 rounded-md px-1 text-sm text-primary', FILTER_FOCUS_RING)}
+              className={cn('min-h-11 rounded-md px-1 text-sm text-primary', FILTER_FOCUS_RING_INSET)}
             >
               선택 해제
             </button>
