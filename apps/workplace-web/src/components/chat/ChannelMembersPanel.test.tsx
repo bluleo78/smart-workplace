@@ -67,6 +67,8 @@ const MEMBERS: ChannelMemberResponse[] = [
 function openPanel({
   visibility = 'PRIVATE',
   myRole = 'OWNER',
+  member = true,
+  archived = false,
   groups: initialGroups = [DEV],
   members: initialMembers = MEMBERS,
   groupsFail = false,
@@ -75,6 +77,9 @@ function openPanel({
 }: {
   visibility?: ChannelVisibility
   myRole?: ChannelRole
+  /** 내가 멤버인가 — 기본 true. false 면 공개 채널 구경(WP-2453). */
+  member?: boolean
+  archived?: boolean
   groups?: ChannelMemberGroup[]
   members?: ChannelMemberResponse[]
   /** 멤버 부서 조회를 500 으로 — 부서 이름을 모르는 상태. */
@@ -89,7 +94,7 @@ function openPanel({
   const writes: { method: string; path: string; body?: unknown }[] = []
   let groupReads = 0
   const view = renderScreen(
-    <ChannelMembersPanel channelId={CID} myRole={myRole} visibility={visibility} open onOpenChange={() => {}} />,
+    <ChannelMembersPanel channelId={CID} myRole={myRole} visibility={visibility} member={member} archived={archived} open onOpenChange={() => {}} />,
     {
       path,
       handlers: [
@@ -347,7 +352,7 @@ describe('채널 멤버 패널 — 나가기(WP-1799)', () => {
     function Host() {
       const [shown, setShown] = useState(true)
       hidePanel = () => setShown(false)
-      return shown ? <ChannelMembersPanel channelId={CID} myRole="MEMBER" visibility="PRIVATE" open onOpenChange={() => {}} /> : null
+      return shown ? <ChannelMembersPanel channelId={CID} myRole="MEMBER" visibility="PRIVATE" member archived={false} open onOpenChange={() => {}} /> : null
     }
     const { user, location } = renderScreen(<Host />, {
       path: '/chat/channels/70',
@@ -365,5 +370,73 @@ describe('채널 멤버 패널 — 나가기(WP-1799)', () => {
     await user.click(await screen.findByTestId('channel-leave-btn'))
     await user.click(await screen.findByTestId('channel-leave-confirm'))
     await waitFor(() => expect(location()).toBe('/chat'))
+  })
+})
+
+describe('채널 멤버 패널 — 비멤버 참여와 목록 실패(WP-2453)', () => {
+  const OWNER_ONLY = [createChannelMember({ userId: 1, name: '채널주인', role: 'OWNER' })]
+
+  test('공개 채널 비멤버 — 목록과 「채널 참여」를 보이고 「채널 나가기」는 없다', async () => {
+    openPanel({ visibility: 'PUBLIC', myRole: 'MEMBER', member: false, members: OWNER_ONLY })
+    expect(await screen.findByText('채널주인')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '채널 참여' })).toBeInTheDocument()
+    expect(screen.queryByTestId('channel-leave-btn')).toBeNull()
+  })
+
+  test('「채널 참여」를 누르면 참여 요청을 보낸다', async () => {
+    const joined: string[] = []
+    const { user } = openPanel({
+      visibility: 'PUBLIC',
+      member: false,
+      members: OWNER_ONLY,
+      extraHandlers: [
+        http.post('/api/v1/messaging/channels/:id/join', ({ params }) => {
+          joined.push(String(params.id))
+          return HttpResponse.json({})
+        }),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '채널 참여' }))
+    await waitFor(() => expect(joined).toEqual([String(CID)]))
+    // 성공 뒤 멤버로 바뀌기 전까지는 다시 눌러도 두 번 보내지 않는다.
+    await waitFor(() => expect(screen.getByRole('button', { name: '채널 참여' })).toBeDisabled())
+    await user.click(screen.getByRole('button', { name: '채널 참여' }))
+    expect(joined).toEqual([String(CID)])
+  })
+
+  test('보관된 공개 채널 비멤버 — 참여·나가기 단추가 없다', async () => {
+    openPanel({ visibility: 'PUBLIC', member: false, archived: true, members: OWNER_ONLY })
+    expect(await screen.findByText('채널주인')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '채널 참여' })).toBeNull()
+    expect(screen.queryByTestId('channel-leave-btn')).toBeNull()
+  })
+
+  test('멤버면 「채널 나가기」가 보이고 「채널 참여」는 없다', async () => {
+    openPanel({ visibility: 'PUBLIC', myRole: 'MEMBER', member: true, members: OWNER_ONLY })
+    expect(await screen.findByTestId('channel-leave-btn')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '채널 참여' })).toBeNull()
+  })
+
+  test('목록 조회가 실패하면 서버 이유와 다시 시도를 보이고, 다시 시도하면 다시 조회한다', async () => {
+    let reads = 0
+    const { user } = openPanel({
+      members: OWNER_ONLY,
+      extraHandlers: [
+        http.get(`${API}/members`, () => {
+          reads += 1
+          return reads === 1
+            ? HttpResponse.json({ message: '채널을 찾을 수 없습니다' }, { status: 404 })
+            : HttpResponse.json(OWNER_ONLY)
+        }),
+      ],
+    })
+    // 제목은 고정 문구, 서버 이유는 설명 줄로 보인다.
+    const error = await screen.findByTestId('channel-members-error')
+    expect(within(error).getByText('멤버 목록을 불러오지 못했습니다')).toBeInTheDocument()
+    expect(within(error).getByText('채널을 찾을 수 없습니다')).toBeInTheDocument()
+    expect(screen.queryByText('채널주인')).toBeNull()
+    await user.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(await screen.findByText('채널주인')).toBeInTheDocument()
+    expect(reads).toBe(2)
   })
 })

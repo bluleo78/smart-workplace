@@ -1,5 +1,5 @@
 // 채널 멤버 역할 선택지 — 멤버 패널의 역할 select 가 쓰는 순수 규칙(WP-412 에서 컴포넌트 밖으로 분리).
-import type { ChannelMemberResponse, ChannelRole } from '@/types/messaging'
+import type { ChannelMemberResponse, ChannelRole, ChannelVisibility } from '@/types/messaging'
 
 // 역할 옵션 목록 — select 에 노출할 순서.
 const ROLES: ChannelRole[] = ['OWNER', 'ADMIN', 'MEMBER']
@@ -22,6 +22,14 @@ export function assignableChannelRoles(member: Pick<ChannelMemberResponse, 'kind
  */
 export function canManageChannel(role: ChannelRole | null | undefined): boolean {
   return role === 'OWNER' || role === 'ADMIN'
+}
+
+/**
+ * 아직 멤버가 아닌 사람이 이 채널에 참여할 수 있는가 — 공개이고 보관되지 않은 채널만(보관 채널은 서버가 참여를 거절한다).
+ * 멤버 창이 「채널 나가기」 대신 「채널 참여」를 보일지 정한다(WP-2453).
+ */
+export function canJoinChannel(channel: { member: boolean; visibility: ChannelVisibility; archived: boolean }): boolean {
+  return !channel.member && channel.visibility === 'PUBLIC' && !channel.archived
 }
 
 // 역할의 화면 이름 — 영어 코드 대신 한국어로 보인다(노트·드라이브 멤버 창의 「소유자·편집자·보기 전용」과 같은 결, WP-1131).

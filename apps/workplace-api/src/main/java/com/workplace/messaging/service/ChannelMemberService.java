@@ -45,13 +45,13 @@ public class ChannelMemberService {
   private static final List<String> VALID_ROLES = List.of("OWNER", "ADMIN", "MEMBER");
 
   /**
-   * 멤버 목록 — 읽을 수 있는 사람만(멤버, 또는 보관된 공개 채널이면 누구나 — WP-621). 그 밖의 비멤버는 404 은닉. RLS GUC 주입
-   * 위해 @Transactional 필요(없으면 빈 결과). 사람마다 걸리는 이 채널의 멤버 부서(viaGroupIds, WP-1058)를 붙인다.
+   * 멤버 목록 — 멤버, 또는 공개 채널이면 누구나(WP-621·WP-2453). 비공개 채널·DM 비멤버는 404 은닉. RLS GUC 주입 위해 @Transactional
+   * 필요(없으면 빈 결과). 사람마다 걸리는 이 채널의 멤버 부서(viaGroupIds, WP-1058)를 붙인다.
    */
   @Transactional(readOnly = true)
   public List<ChannelMemberResponse> listMembers(long callerId, long channelId) {
     ensureExists(channelId);
-    if (!perms.canRead(channelId, callerId)) throw new ChannelNotFoundException(channelId);
+    if (!perms.canListMembers(channelId, callerId)) throw new ChannelNotFoundException(channelId);
     Map<Long, List<Long>> covering = groupRepo.coveringGroupsByUser(channelId);
     return memberRepo.listMembers(channelId).stream()
         .map(m -> m.withViaGroupIds(covering.getOrDefault(m.userId(), List.of())))

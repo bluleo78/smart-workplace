@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ChannelRole } from '@/types/messaging'
 
-import { assignableChannelRoles, canManageChannel, channelRoleLabel } from './channelRoles'
+import { assignableChannelRoles, canJoinChannel, canManageChannel, channelRoleLabel } from './channelRoles'
 
 describe('assignableChannelRoles', () => {
   it('사람은 OWNER·ADMIN·MEMBER 모두(active 가 없으면 활성으로 본다)', () => {
@@ -37,5 +37,16 @@ describe('canManageChannel', () => {
     expect(canManageChannel('MEMBER')).toBe(false)
     expect(canManageChannel(null)).toBe(false)
     expect(canManageChannel(undefined)).toBe(false)
+  })
+})
+
+describe('canJoinChannel', () => {
+  it('공개·미보관 채널의 비멤버만 참여할 수 있다(WP-2453)', () => {
+    expect(canJoinChannel({ member: false, visibility: 'PUBLIC', archived: false })).toBe(true)
+  })
+  it('이미 멤버면, 비공개면, 보관됐으면 참여할 수 없다', () => {
+    expect(canJoinChannel({ member: true, visibility: 'PUBLIC', archived: false })).toBe(false)
+    expect(canJoinChannel({ member: false, visibility: 'PRIVATE', archived: false })).toBe(false)
+    expect(canJoinChannel({ member: false, visibility: 'PUBLIC', archived: true })).toBe(false)
   })
 })

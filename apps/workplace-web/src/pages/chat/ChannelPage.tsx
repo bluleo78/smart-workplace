@@ -39,6 +39,7 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { useConversationLinkJump } from '@/hooks/useMessageLinkJump'
 import { onChannelProgress } from '@/hooks/useMessageStream'
 import { useOpenThread } from '@/hooks/useOpenThread'
+import { useReadBaselineDetail } from '@/hooks/useReadBaselineDetail'
 import { buildChannelContext } from '@/lib/aiScreenContext/builders/messaging'
 import { shouldAutoShowCatchup } from '@/lib/catchupGate'
 import { catchupWatermark } from '@/lib/catchupWatermark'
@@ -119,10 +120,12 @@ export default function ChannelPage() {
   const messagesLoaded = data !== undefined
   const working = useAiWorkingBubbles(channelId, onChannelProgress, messages, messagesLoaded)
 
-  // 채널 상세 워터마크는 방문 중 무효화되지 않아(detail 키 invalidate 없음) 자연히 안정적 → 스냅샷 불필요.
+  // 읽음 기준점 상세 — 평소엔 지금 상세, 방문 중 멤버 창에서 참여했을 때만 참여 직전 상세를 얼린다(WP-2453).
   // watermark = 서버 원본(null 가능: 빈 채널 가입·비멤버) — 구분선 전용. 캐치업은 catchupSince 를 쓴다(WP-256).
-  const watermark = detail.data?.lastReadMessageId ?? null
-  const catchupSince = catchupWatermark(detail.data)
+  // freezeReadBaseline = 이 화면의 멤버 창에서 참여에 성공했을 때 부른다.
+  const { markSource, freeze: freezeReadBaseline } = useReadBaselineDetail(detail.data)
+  const watermark = markSource?.lastReadMessageId ?? null
+  const catchupSince = catchupWatermark(markSource)
   // 진입 시점 최대 메시지 id — 진입 후 도착한 라이브 메시지(내 전송·AI 답글·남의 신규)를 미읽음 경계에서 제외(#491).
   const entryMaxId = useEntryMaxMessageId(channelId, messages, messagesLoaded)
   // 미읽음 = watermark 초과 + 진입 시점 이하(라이브 제외) + 내가 보내지 않은 메시지.
@@ -322,8 +325,11 @@ export default function ChannelPage() {
         channelId={channel.id}
         myRole={channel.role}
         visibility={channel.visibility}
+        member={channel.member}
+        archived={channel.archived}
         open={membersOpen}
         onOpenChange={setMembersOpen}
+        onJoined={freezeReadBaseline}
       />
     </Page>
   )
