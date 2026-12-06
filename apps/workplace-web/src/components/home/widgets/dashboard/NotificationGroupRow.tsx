@@ -100,7 +100,9 @@ export function NotificationGroupRow({
         className="min-w-0 flex-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         {/* primary: 객체 제목(미읽음이면 medium). */}
+        {/* WP-2468: 말줄임으로 잘린 제목을 호버로 전부 읽게 title. 링크 이름은 aria-label 이 덮으므로 그대로다. */}
         <span
+          title={group.title}
           className={`block truncate text-sm ${group.read ? "text-muted-foreground" : "font-medium"}`}
         >
           {group.title}
