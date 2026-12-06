@@ -76,9 +76,9 @@ describe('빠른 필터 단추 포커스 링', () => {
     )
     await user.click(screen.getByTestId('quick-filter-more'))
     await user.click(await screen.findByTestId('quick-filter-more-facet-priority'))
-    // 뒤로 단추는 ArrowLeft 아이콘이 든 단추다(이름은 facet 라벨이라 목록 항목과 겹치지 않게 아이콘으로 잡는다).
-    const back = (await screen.findByTestId('quick-filter-panel-priority')).parentElement?.querySelector('button')
-    expect(back?.querySelector('svg.lucide-arrow-left')).not.toBeNull()
+    // 뒤로 단추는 data-testid 로 잡는다 — DOM 순서(첫 button)로 찾으면 단추 순서가 바뀔 때 엉뚱한 단추를 검사한다(WP-2470 리뷰 후속).
+    const back = await screen.findByTestId('quick-filter-back')
+    expect(back.querySelector('svg.lucide-arrow-left')).not.toBeNull()
     expect(back).toHaveClass('rounded-sm', ...RING_CLASSES)
   })
 })
