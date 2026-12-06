@@ -303,22 +303,31 @@ describe('공통 비서 생각의 깊이(WP-1322)', () => {
 })
 
 describe('에이전트 목록 — 안내 배너·개인 비서 표시', () => {
-  /** 목록 화면을 띄운다 — agents(includePersonal) 로 목록 응답을 정하고, 목록 조회의 includePersonal 값을 모은다. */
-  function openList(agents: (includePersonal: boolean) => AgentResponse[], opts: { failPersonal?: boolean } = {}) {
+  /**
+   * 목록 화면을 띄운다 — agents(includePersonal) 로 목록 응답을 정하고(상태 코드를 돌려주면 그 상태의 오류 응답),
+   * 목록 조회의 includePersonal 값과 공통 비서 조회 횟수(wsGets)를 모은다.
+   */
+  function openList(agents: (includePersonal: boolean) => AgentResponse[] | number, opts: { failPersonal?: boolean } = {}) {
     const includes: (string | null)[] = []
+    const counts = { wsGets: 0 }
     const handlers = [
-      http.get('/api/v1/admin/workspace-assistant', () => HttpResponse.json(unassigned())),
+      http.get('/api/v1/admin/workspace-assistant', () => {
+        counts.wsGets++
+        return HttpResponse.json(unassigned())
+      }),
       http.get('/api/v1/admin/agents', ({ request }) => {
         const include = new URL(request.url).searchParams.get('includePersonal')
         includes.push(include)
         // WP-2476 — 숨은 개인 비서 조회(includePersonal=true)만 실패시키는 경우.
         if (opts.failPersonal && include === 'true') return HttpResponse.json({ message: '서버 오류' }, { status: 500 })
-        return HttpResponse.json(agents(include === 'true'))
+        const res = agents(include === 'true')
+        if (typeof res === 'number') return HttpResponse.json({ message: '서버 오류가 발생했습니다.' }, { status: res })
+        return HttpResponse.json(res)
       }),
       // 목록 「실행」 열 요약(WP-1255) — 이 테스트는 실행 설정 없는 AI 만 쓴다.
       ...agentRuntimeApi().handlers,
     ]
-    return { ...renderScreen(<AgentManagementPage />, { path: '/settings/agents', handlers, auth: ADMIN }), includes }
+    return { ...renderScreen(<AgentManagementPage />, { path: '/settings/agents', handlers, auth: ADMIN }), includes, counts }
   }
 
   // 에이전트는 있는데 공통 비서가 없으면 「지정하라」 안내만 — 「에이전트 추가」 안내는 아니다.
@@ -326,6 +335,26 @@ describe('에이전트 목록 — 안내 배너·개인 비서 표시', () => {
     openList(() => [agent()])
     expect(await screen.findByTestId('workspace-assistant-empty')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-roster-empty')).not.toBeInTheDocument()
+  })
+
+  // 목록 조회가 실패하면 에이전트가 있는지 모른다 — 지정 안내 배너를 띄우면 거짓 안내가 되므로 오류 행만 보인다(WP-2480).
+  // 공통 비서 조회 요청이 나간 뒤에 단언한다 — 요청 전이면 배너 부재가 우연히 통과한다(수정을 되돌리면 이 테스트가 실패함을 확인했다).
+  test('에이전트 목록 조회가 실패하면 오류 행만 보이고 지정 안내 배너는 없다(WP-2480)', async () => {
+    const { counts } = openList(() => 500)
+    expect(await screen.findByText('목록을 불러오지 못했습니다')).toBeInTheDocument()
+    await waitFor(() => expect(counts.wsGets).toBeGreaterThan(0))
+    expect(screen.queryByTestId('workspace-assistant-empty')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('agent-roster-empty')).not.toBeInTheDocument()
+  })
+
+  // 개인 비서는 공통 비서로 지정할 수 없으므로, 개인 비서만 보이는 목록에서는 지정 안내가 무의미하다(WP-2480).
+  test('개인 비서만 있을 때 「개인 비서 표시」를 켜도 지정 안내 배너는 없다(WP-2480)', async () => {
+    const personal = agent({ id: 9, username: '__assistant_u1', name: '개인 비서', type: 'PERSONAL', ownerName: '양동희' })
+    const { user, counts } = openList((include) => (include ? [personal] : []))
+    await waitFor(() => expect(counts.wsGets).toBeGreaterThan(0))
+    await user.click(await screen.findByTestId('include-personal-toggle'))
+    expect(await screen.findByTestId('agent-row-9')).toBeInTheDocument()
+    expect(screen.queryByTestId('workspace-assistant-empty')).not.toBeInTheDocument()
   })
 
   // WP-2476 — 0건이면 추가 안내는 표 빈 행 하나뿐이다(배너·힌트와 3중으로 반복하지 않는다).
