@@ -67,7 +67,7 @@ export function WikiStarredView() {
       <ListEmptyState
         icon={Star}
         title="즐겨찾기 없음"
-        description="페이지 위쪽 제목 줄이나 목록 메뉴에서 별을 누르면 여기에 모입니다."
+        description="페이지 제목 줄·최근 목록의 별이나 페이지 메뉴의 「즐겨찾기」를 누르면 여기에 모입니다."
         testId="wiki-starred-empty"
         className="gap-2 px-4 py-12"
       />

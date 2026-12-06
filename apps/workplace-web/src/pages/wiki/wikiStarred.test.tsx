@@ -106,7 +106,7 @@ describe('노트 즐겨찾기 화면', () => {
     const empty = await screen.findByTestId('wiki-starred-empty')
     expect(empty).toHaveTextContent('즐겨찾기 없음')
     // WP-2459: 빈 상태 안내 문구와 헤더 meta.
-    expect(within(empty).getByText('페이지 위쪽 제목 줄이나 목록 메뉴에서 별을 누르면 여기에 모입니다.')).toBeInTheDocument()
+    expect(within(empty).getByText('페이지 제목 줄·최근 목록의 별이나 페이지 메뉴의 「즐겨찾기」를 누르면 여기에 모입니다.')).toBeInTheDocument()
     expect(screen.getByText('별표한 페이지')).toBeInTheDocument()
     // WP-1924: 빈 상태 규격(제목 14px 500, 600 아님).
     const title = within(empty).getByText('즐겨찾기 없음')
