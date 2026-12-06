@@ -211,3 +211,21 @@ test('새 세션 — 카드가 done 보다 먼저 와도 봉투의 sessionId 로
   await user.click(screen.getByRole('button', { name: '보내기' }))
   await waitFor(() => expect(h.starts.map((b) => b.sessionId)).toEqual([null, 's-early']))
 })
+
+// WP-2472 — 승인·모두 승인 단추도 hover 때 테마 파랑(hover:bg-primary/90)이 아니라 AI 보라를 유지한다.
+test('승인·모두 승인 단추는 hover 때도 AI 보라를 유지한다 (WP-2472)', async () => {
+  const h = homeAssistant({
+    frames: [
+      { event: 'delta', data: { text: '두 가지를 처리해 드릴게요.' } },
+      { event: 'pending_action', data: { sessionId: 's-hover-1', actions: [proposal(71, '이슈 생성: 버그 수정', 'issue.create'), proposal(72, '일정 생성: 팀 공지 회의')] } },
+      { event: 'done', data: { sessionId: 's-hover-1' } },
+    ],
+  })
+  await openAndAsk(h.handlers, '두 가지 일 처리해줘')
+  const approveAll = await screen.findByTestId('pending-action-approve-all')
+  const approve = within(items()[0]).getByRole('button', { name: '승인' })
+  for (const b of [approveAll, approve]) {
+    expect(b).toHaveClass('hover:bg-ai-accent/90')
+    expect(b.className).not.toContain('hover:bg-primary/90')
+  }
+})
