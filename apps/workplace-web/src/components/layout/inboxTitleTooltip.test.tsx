@@ -70,8 +70,10 @@ test('일정 초대 알림의 일정 줄에 전체 문구 title', async () => {
     inbox: [notif({ type: 'CALENDAR_INVITED', eventId: 5, eventTitle: long, eventStartsAt: '2026-12-06T09:00:00Z' })],
   })
   const row = await screen.findByTestId('inbox-item')
-  const line = within(row).getByText((t) => t.startsWith(`${long} · `))
-  expect(line.getAttribute('title')).toBe(line.textContent)
+  // title·글자 둘 다 비거나 함께 틀려도 통과하지 않게 정확한 문자열로 단언한다(TZ=Asia/Seoul — 09:00Z → 18:00, WP-2468 리뷰 후속).
+  const expected = `${long} · 2026-12-06 18:00`
+  const line = within(row).getByText(expected)
+  expect(line).toHaveAttribute('title', expected)
 })
 
 // 이슈가 없는 알림(서버의 LEFT JOIN 이 키·번호·제목을 null 로 보냄)에서도 이슈 줄·툴팁에 「null」 글자가 나오지 않는다(WP-2468).
