@@ -69,6 +69,8 @@ public class HumanTokenAuthenticator {
     // details(AuthDetails)를 두지 않는다 — 웹 로그인 세션이 아니므로 토큰 발급·워크스페이스 선택 같은 세션 전용 API 가 막힌다.
     SecurityContextHolder.getContext()
         .setAuthentication(new UsernamePasswordAuthenticationToken(userId, null, authorities));
+    // WP-2454: 토큰(PAT) 인증 요청임을 표시한다.
+    AgentToolContext.markTokenAuth();
     // WP-377: MCP 가 실은 수행 도구 — 토큰 요청에서만 채택(브라우저·Internal 은 무시).
     AgentToolContext.set(AgentToolContext.normalize(request.getHeader(AgentToolContext.HEADER)));
     return true;

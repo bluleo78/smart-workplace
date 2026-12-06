@@ -11,6 +11,7 @@ import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.dto.ReportAgentWorkRequest;
 import com.workplace.issue.exception.AgentToolRequiredException;
+import com.workplace.issue.exception.AgentWorkAuthMethodException;
 import com.workplace.issue.exception.AgentWorkIssueClosedException;
 import com.workplace.issue.exception.AgentWorkNotAssigneeException;
 import com.workplace.issue.exception.IssueNotFoundException;
@@ -56,7 +57,11 @@ public class AgentWorkReportService {
   public AgentWorkReportResponse report(
       long callerId, String projectKey, int number, ReportAgentWorkRequest req) {
     String tool = AgentToolContext.current();
-    if (tool == null) throw new AgentToolRequiredException();
+    if (tool == null) {
+      // PAT·AI 키로 들어왔는데 헤더가 없으면 400, 헤더를 읽지 않는 인증(브라우저 JWT 등)이면 인증 방식 문제라 403(WP-2454).
+      if (!AgentToolContext.tokenAuth()) throw new AgentWorkAuthMethodException();
+      throw new AgentToolRequiredException();
+    }
     return AgentToolContext.suppressTouch(() -> doReport(callerId, projectKey, number, req, tool));
   }
 
