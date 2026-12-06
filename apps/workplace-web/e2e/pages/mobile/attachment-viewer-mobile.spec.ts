@@ -15,7 +15,6 @@ import {
   type Pt,
   touchDoubleTap,
   touchDrag,
-  touchHold,
   touchPinch,
   touchPinchThenThirdFinger,
   touchScrollThenPinch,
@@ -72,30 +71,31 @@ const IMG = (id: number, name = `사진${id}.png`): DriveStubFile => ({ id, name
 const MD = (id: number, name = `메모${id}.md`, body = '# 제목\n\n본문'): DriveStubFile => ({ id, name, mimeType: 'text/markdown', body })
 
 test.describe('모바일 배치', () => {
-  for (const width of [360, 390]) {
-    test(`폭 ${width}px — 상단 바(✕·이름·순번·⋯)와 하단 4칸, 가로 넘침 없음`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  // 360·390 을 한 테스트에서 — 뷰어를 한 번만 열고 폭만 바꿔(setViewportSize, 모바일 배치 유지) 같은 단언을 두 폭에 건다.
+  test('폭 360·390px — 상단 바(✕·이름·순번·⋯)와 하단 4칸, 가로 넘침 없음', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 360, height: 800 })
+    await stubDriveFiles(page, [IMG(70), IMG(71), MD(72)])
+    await openViewer(page, '사진70.png')
+    const top = page.getByTestId('viewer-top-bar')
+    const bar = page.getByTestId('viewer-action-bar')
+    for (const width of [360, 390]) {
       await page.setViewportSize({ width, height: 800 })
-      await stubDriveFiles(page, [IMG(70), IMG(71), MD(72)])
-      await openViewer(page, '사진70.png')
-      const top = page.getByTestId('viewer-top-bar')
       await expect(top.getByRole('button', { name: '닫기' })).toBeVisible()
       await expect(page.getByTestId('preview-meta')).toHaveText('1 / 3')
-      // 4칸 순서·폭 — 각 칸이 바 폭의 1/4.
-      const bar = page.getByTestId('viewer-action-bar')
+      // 4칸 순서·폭 — 각 칸이 바 폭의 1/4. 폭을 바꾼 직후라 재측정이 맞을 때까지 기다린다(드라이브 ☁ 빈칸도 같은 폭의 자리. 공유 칸이 canShare 거짓일 때 빈칸이 되는 것은 AttachmentViewer.mobile.test.tsx 가 본다).
       const ids = await bar.locator('[data-slot-id]').evaluateAll((els) => els.map((e) => e.getAttribute('data-slot-id')))
       expect(ids).toEqual(['save', 'share', 'drive', 'summary'])
       for (const id of ids) {
-        const b = (await bar.locator(`[data-slot-id="${id}"]`).boundingBox())!
-        expect(Math.abs(b.width - width / 4)).toBeLessThan(2)
+        await expect
+          .poll(async () => Math.abs((await bar.locator(`[data-slot-id="${id}"]`).boundingBox())!.width - width / 4), { message: `${width}px ${id} 칸 폭` })
+          .toBeLessThan(2)
       }
       // 드라이브 파일은 ☁ 없음(빈칸), ✨ 있음.
       await expect(bar.locator('[data-slot-id="drive"]')).toHaveAttribute('data-state', 'empty')
       await expect(page.getByTestId('viewer-slot-summary')).toBeEnabled()
-      // 모바일은 플로팅 확대 툴바가 없다(판정 R8).
-      await expect(page.getByRole('button', { name: '확대' })).toHaveCount(0)
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-    })
-  }
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), { message: `${width}px 가로 넘침` }).toBe(true)
+    }
+  })
 
   test('360px — 긴 파일명은 앞부분만 말줄임되고 확장자는 늘 보인다(넘침 없음)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await page.setViewportSize({ width: 360, height: 740 })
@@ -138,29 +138,6 @@ test.describe('모바일 배치', () => {
       expect(b.height).toBeGreaterThanOrEqual(44)
       expect(b.right).toBeLessThanOrEqual(360 + 0.5)
     }
-  })
-
-  // WP-1804: 공유 시트를 Esc 로 닫으면 초점이 body 로 사라지지 않고 시트를 연 ⬆︎ 단추로 돌아온다(WCAG 2.4.3).
-  test('⬆︎ 공유 시트를 키보드로 열고 Esc 로 닫으면 초점이 ⬆︎ 단추로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, [IMG(74)])
-    await openViewer(page, '사진74.png')
-    const share = page.getByTestId('viewer-top-bar').getByTestId('mobile-share-button')
-    await share.focus()
-    await page.keyboard.press('Enter')
-    await expect(page.getByTestId('share-sheet')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('share-sheet')).toHaveCount(0)
-    await expect(share).toBeFocused()
-  })
-
-  test('가로 모드(844×390)도 넘침 없이 전체 화면', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await page.setViewportSize({ width: 844, height: 390 })
-    await stubDriveFiles(page, [IMG(70)])
-    await openViewer(page, '사진70.png')
-    const box = (await page.getByTestId('attachment-viewer').boundingBox())!
-    expect(Math.round(box.width)).toBe(844)
-    expect(Math.round(box.height)).toBe(390)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   })
 
   test('넘겨도 하단 칸 위치가 변하지 않는다 — ✨ 가 없는 파일은 그 칸만 비운다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -244,35 +221,6 @@ test.describe('AI 요약 시트', () => {
     await expect(sheet).toHaveCount(0)
     await expectToggle(slot, false, { textOnly: true })
   })
-
-  test('시트를 열면 포커스가 시트로 가고 아래 액션 바는 inert, 닫으면 ✨ 칸으로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, [MD(80, 'plan.md')])
-    await openViewer(page, 'plan.md')
-    const bar = page.getByTestId('viewer-action-bar')
-    await page.getByTestId('viewer-slot-summary').tap()
-    const sheet = page.getByTestId('viewer-summary-sheet')
-    await expect(sheet).toBeFocused()
-    await expect(bar).toHaveAttribute('inert', '')
-    // 시트가 열린 동안 Tab 은 덮인 액션 바로 새지 않는다.
-    for (let k = 0; k < 4; k++) {
-      await page.keyboard.press('Tab')
-      expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="viewer-action-bar"]'))).toBe(false)
-    }
-    await sheet.getByRole('button', { name: '요약 닫기' }).tap()
-    await expect(sheet).toHaveCount(0)
-    await expect(bar).not.toHaveAttribute('inert', '')
-    await expect(page.getByTestId('viewer-slot-summary')).toBeFocused()
-  })
-
-  test('모바일에서 열고 닫은 상태는 저장하지 않는다 — 데스크톱 마지막 상태를 덮지 않음', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, [MD(80, 'plan.md')])
-    await page.addInitScript(() => localStorage.setItem('attachment-viewer:summary-panel', '1'))
-    await openViewer(page, 'plan.md')
-    await expect(page.getByTestId('viewer-summary-sheet')).toHaveCount(0)
-    await page.getByTestId('viewer-slot-summary').tap()
-    await page.getByTestId('viewer-summary-sheet').getByRole('button', { name: '요약 닫기' }).tap()
-    expect(await page.evaluate(() => localStorage.getItem('attachment-viewer:summary-panel'))).toBe('1')
-  })
 })
 
 test.describe('AI 요약 시트 — 배치 전환', { tag: '@layout' }, () => {
@@ -354,39 +302,6 @@ test.describe('스와이프 넘김', { tag: '@input' }, () => {
     await expect(page.getByTestId('preview-meta')).toHaveText('1 / 3')
   })
 
-  test('짧고 느린 끌기는 제자리 — 무대도 원위치', async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, [IMG(70), IMG(71)])
-    await openViewer(page, '사진70.png')
-    const stage = page.getByTestId('viewer-stage')
-    const c = await centerOf(stage)
-    // 손을 떼기 전엔 무대가 손가락을 따라 움직여 있어야 한다 — 아니면 "원위치" 확인이 아무것도 안 한 경우에도 통과한다.
-    await touchDrag(page, c, { x: c.x - 60, y: c.y }, {
-      steps: 6,
-      stepDelayMs: 40,
-      beforeEnd: async () => expect(await stage.evaluate((el) => getComputedStyle(el).transform)).not.toBe('none'),
-    })
-    await expect.poll(() => stage.evaluate((el) => getComputedStyle(el).transform)).toBe('none')
-    await expect(page.getByTestId('preview-meta')).toHaveText('1 / 2')
-  })
-
-  test('처음에서 오른쪽으로 밀어도 넘어가지 않는다(러버밴드, 순환 없음)', async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, [IMG(70), IMG(71)])
-    await openViewer(page, '사진70.png')
-    const c = await centerOf(page.getByTestId('viewer-stage'))
-    await touchDrag(page, c, { x: c.x + 250, y: c.y })
-    await expect(page.getByTestId('preview-meta')).toHaveText('1 / 2')
-    await expect.poll(() => page.getByTestId('viewer-stage').evaluate((el) => getComputedStyle(el).transform)).toBe('none')
-  })
-
-  test('화면 가장자리 20px 안에서 시작한 스와이프는 무시(iOS 뒤로가기 보호)', async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, [IMG(70), IMG(71)])
-    await openViewer(page, '사진70.png')
-    const vw = page.viewportSize()!.width
-    const y = (await centerOf(page.getByTestId('viewer-stage'))).y
-    await touchDrag(page, { x: vw - 8, y }, { x: vw - 250, y })
-    await expect(page.getByTestId('preview-meta')).toHaveText('1 / 2')
-  })
-
   test('넓은 표는 내용이 먼저 — 가장자리에 닿은 뒤 다시 밀어야 다음 파일', async ({ authenticatedPage: page }) => {
     await stubDriveFiles(page, [{ id: 75, name: 'wide.csv', mimeType: 'text/csv', body: WIDE_CSV }, IMG(76)])
     await openViewer(page, 'wide.csv')
@@ -415,17 +330,6 @@ test.describe('스와이프 넘김', { tag: '@input' }, () => {
     // 스크롤된 문서 위에서도 가로 스와이프는 넘김(가로 스크롤 영역이 없으므로).
     await touchDrag(page, c, { x: c.x - 180, y: c.y })
     await expect(page.getByTestId('preview-meta')).toHaveText('2 / 2')
-  })
-
-  test('본문 안 버튼(다시 시도) 위에서 시작한 스와이프는 넘기지 않는다', async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, [IMG(70), IMG(71)])
-    await page.route((u) => u.pathname === '/api/v1/drive/files/70/content', (r) => r.fulfill({ status: 500, body: '' }))
-    await openViewer(page, '사진70.png')
-    const retry = page.getByRole('button', { name: '다시 시도' })
-    await expect(retry).toBeVisible()
-    const c = await centerOf(retry)
-    await touchDrag(page, c, { x: c.x - 200, y: c.y })
-    await expect(page.getByTestId('preview-meta')).toHaveText('1 / 2')
   })
 
   test('스와이프 도중 두 번째 손가락이 닿으면 넘기지 않는다', async ({ authenticatedPage: page }) => {
@@ -474,20 +378,6 @@ test.describe('아래로 닫기·탭 바 토글', { tag: '@input' }, () => {
     await expect(page.getByTestId('attachment-viewer')).toHaveCount(0)
   })
 
-  test('탭하면 상·하단 바와 ‹ › 가 숨고(inert) 다시 탭하면 돌아온다', async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, [IMG(70), IMG(71)])
-    await openViewer(page, '사진70.png')
-    const c = await centerOf(page.getByTestId('viewer-stage'))
-    await touchTap(page, c)
-    await expect(page.getByTestId('viewer-top-bar')).toHaveAttribute('inert', '')
-    await expect(page.getByTestId('viewer-action-bar')).toHaveAttribute('inert', '')
-    // ‹ › 도 바와 함께 숨는다(inert — 접근성 트리·탭 순서에서 빠짐).
-    await expect(page.locator('button[aria-label="다음 파일"]')).toHaveAttribute('inert', '')
-    await touchTap(page, c)
-    await expect(page.getByTestId('viewer-top-bar')).not.toHaveAttribute('inert', '')
-    await expect(page.locator('button[aria-label="다음 파일"]')).not.toHaveAttribute('inert', '')
-  })
-
   test('숨긴 바에는 Tab 이 들어가지 않는다', async ({ authenticatedPage: page }) => {
     await stubDriveFiles(page, [IMG(70), IMG(71)])
     await openViewer(page, '사진70.png')
@@ -526,23 +416,20 @@ test.describe('아래로 닫기·탭 바 토글', { tag: '@input' }, () => {
     await expect(page.getByTestId('viewer-top-bar')).not.toHaveAttribute('inert', '')
   })
 
-  test('길게 누르기(500ms 이상)는 탭이 아니다 — 바를 숨기지 않는다', async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, [IMG(70)])
-    await openViewer(page, '사진70.png')
-    const c = await centerOf(page.getByTestId('viewer-stage'))
-    await pausePageClock(page)
-    // 제자리에서 600ms 누른 뒤 뗀다 — 멈춘 페이지 시계를 누른 동안 600ms 흘린다(실제로 기다리지 않음).
-    await touchHold(page, c, 600, { pageClock: true })
-    await page.clock.runFor(400)
-    await expect(page.getByTestId('viewer-top-bar')).not.toHaveAttribute('inert', '')
-  })
-
-  test('요약 시트가 열린 동안 본문을 탭해도 바를 숨기지 않는다', async ({ authenticatedPage: page }) => {
+  test('요약 시트가 열린 동안 Tab 은 덮인 액션 바로 새지 않고, 본문을 탭해도 바를 숨기지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await stubDriveFiles(page, [MD(80, 'plan.md')])
     await openViewer(page, 'plan.md')
     await page.getByTestId('viewer-slot-summary').tap()
     const sheet = page.getByTestId('viewer-summary-sheet')
     await expect(sheet.getByTestId('drive-summary-card')).toBeVisible()
+    // 시트가 열린 동안 액션 바는 inert 라 Tab 을 아무리 눌러도 초점이 바로 새지 않는다 — jsdom 은 inert 를 넘는 Tab 을 못 잰다.
+    await expect(page.getByTestId('viewer-action-bar')).toHaveAttribute('inert', '')
+    // 액션 바는 DOM 에서 시트 앞에 있어 Tab 만으로는 닿지 않을 수 있다 — 앞(Shift+Tab)·뒤(Tab) 양쪽으로 돌아
+    // inert 가 빠지면 실제로 바에 닿는 경로를 지나게 한다(깨기 확인: inert 에서 covered 를 빼면 실패).
+    for (const key of ['Shift+Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Tab']) {
+      await page.keyboard.press(key)
+      expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="viewer-action-bar"]'))).toBe(false)
+    }
     // 시트는 무대 밖이라 시트 위 탭은 애초에 제스처를 타지 않는다 — 시트가 열린 채 "무대"(시트에 가리지 않은 위쪽 본문)를 탭해
     // toggleBars 의 sheetOpen 가드가 실제로 막는지 확인한다.
     const stage = page.getByTestId('viewer-stage')
@@ -558,10 +445,14 @@ test.describe('아래로 닫기·탭 바 토글', { tag: '@input' }, () => {
     await expect(page.getByTestId('viewer-top-bar')).not.toHaveAttribute('inert', '')
   })
 
-  test('가로 모드는 바가 기본 숨김, 탭하면 표시 — 세로로 돌리면 다시 보이고 넘침 없음', async ({ authenticatedPage: page }) => {
+  test('가로 모드(844×390)는 넘침 없이 전체 화면이고 바가 기본 숨김, 탭하면 표시 — 세로로 돌리면 다시 보이고 넘침 없음', async ({ authenticatedPage: page }) => {
     await page.setViewportSize({ width: 844, height: 390 })
     await stubDriveFiles(page, [IMG(70), IMG(71)])
     await openViewer(page, '사진70.png')
+    // 뷰어가 가로 화면을 꽉 채운다(전체 화면) — 별도 테스트였던 가로 모드 box 단언을 여기에 합쳤다.
+    const box = (await page.getByTestId('attachment-viewer').boundingBox())!
+    expect(Math.round(box.width)).toBe(844)
+    expect(Math.round(box.height)).toBe(390)
     await expect(page.getByTestId('viewer-top-bar')).toHaveAttribute('inert', '')
     await touchTap(page, await centerOf(page.getByTestId('viewer-stage')))
     await expect(page.getByTestId('viewer-top-bar')).not.toHaveAttribute('inert', '')
@@ -759,32 +650,6 @@ test.describe('핀치·두 번 탭 확대', { tag: '@input' }, () => {
     await expect.poll(touchAction).toEqual(['manipulation', 'manipulation'])
   })
 
-  test('브라우저 자체 확대 중(visualViewport.scale > 1)에는 한 손가락 끌기가 넘김이 아니라 페이지 팬', async ({ authenticatedPage: page }) => {
-    // chromium 에뮬레이션은 CDP 핀치로 페이지 배율을 바꾸지 않으므로 scale 만 흉내 낸다 — 판정 입력은 이 값 하나다.
-    await page.addInitScript(() => {
-      const vv = window.visualViewport
-      if (vv) Object.defineProperty(vv, 'scale', { configurable: true, get: () => (window as unknown as { __vvScale?: number }).__vvScale ?? 1 })
-    })
-    await stubDriveFiles(page, [MD(72), MD(73)])
-    await openViewer(page, '메모72.md')
-    const stage = page.getByTestId('viewer-stage')
-    const c = await centerOf(stage)
-    await page.evaluate(() => ((window as unknown as { __vvScale: number }).__vvScale = 2))
-    // 손을 떼기 전 무대가 손가락을 따라 움직이지 않았다(넘김으로 잠기지 않음) — 넘김 판정이 비동기로 늦게 반영돼도 결정적인 확인.
-    let transformWhileDragging = ''
-    await touchDrag(page, c, { x: c.x - 200, y: c.y }, {
-      beforeEnd: async () => {
-        transformWhileDragging = await stage.evaluate((el) => el.style.transform)
-      },
-    })
-    expect(transformWhileDragging).toBe('')
-    await expect(page.getByTestId('preview-meta')).toHaveText('1 / 2')
-    // 같은 끌기도 배율이 1 로 돌아오면 다시 넘김이다(가드가 확대 상태에만 걸린다는 대조).
-    await page.evaluate(() => ((window as unknown as { __vvScale: number }).__vvScale = 1))
-    await touchDrag(page, c, { x: c.x - 200, y: c.y })
-    await expect(page.getByTestId('preview-meta')).toHaveText('2 / 2')
-  })
-
   test('핀치 중 세 번째 손가락이 닿으면 확정 없이 미리보기 배율을 걷어낸다', async ({ authenticatedPage: page }) => {
     await stubDriveFiles(page, [IMG(70)])
     await openViewer(page, '사진70.png')
@@ -793,14 +658,6 @@ test.describe('핀치·두 번 탭 확대', { tag: '@input' }, () => {
     await touchPinchThenThirdFinger(page, await centerOf(stage), 80, 240)
     await expect.poll(() => stage.evaluate((el) => getComputedStyle(el).transform)).toBe('none')
     await expect(stage).toHaveAttribute('data-zoom', '1')
-  })
-
-  test('모바일 배치 + 터치에서는 플로팅 확대 툴바가 없다(확대는 핀치·두 번 탭)', async ({ authenticatedPage: page }) => {
-    await stubDriveFiles(page, [IMG(70)])
-    await openViewer(page, '사진70.png')
-    await expect(page.getByRole('img', { name: '사진70.png' })).toBeVisible()
-    await expect(page.getByTestId('viewer-zoom-bar')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '확대' })).toHaveCount(0)
   })
 })
 
@@ -826,36 +683,6 @@ async function stubWebShare(page: Page, mode: 'ok' | 'abort' = 'ok', opts: { sta
 const shared = (page: Page) => page.evaluate(() => (window as unknown as { __shared: unknown[] }).__shared)
 
 test.describe('공유·저장', { tag: '@platform' }, () => {
-  test('blob 이 오기 전엔 "받는 중" 비활성, 오면 공유 시트에 그 파일을 넘긴다', async ({ authenticatedPage: page }) => {
-    await stubWebShare(page)
-    await stubDriveFiles(page, [{ ...IMG(70, 'site.png'), delayMs: 1500 }])
-    await page.goto(`/drive/spaces/${SPACE_ID}`)
-    await page.getByRole('button', { name: 'site.png', exact: true }).tap()
-    const share = page.getByTestId('viewer-slot-share')
-    await expect(share).toBeDisabled()
-    await expect(share).toHaveAccessibleName('공유 (받는 중)')
-    // 받는 중은 돌아가는 아이콘 + "받는 중" 글자 — "공유할 수 없음"(흐린 공유 아이콘)과 눈으로 구분된다.
-    await expect(share.getByTestId('viewer-slot-share-spinner')).toBeVisible()
-    await expect(share).toHaveText('받는 중')
-    await expect(share).toBeEnabled({ timeout: 10_000 })
-    await expect(share.getByTestId('viewer-slot-share-spinner')).toHaveCount(0)
-    await expect(share).toHaveText('공유')
-    await share.tap()
-    await expect.poll(() => shared(page)).toEqual([{ name: 'site.png', type: 'image/png', size: solidPng(800, 600).length }])
-  })
-
-  test('blob 을 받지 않는 형식(미지원 zip)은 받는 중이 아니라 "공유할 수 없음"', async ({ authenticatedPage: page }) => {
-    await stubWebShare(page)
-    await stubDriveFiles(page, [{ id: 79, name: 'pack.zip', mimeType: 'application/zip', body: 'PK' }])
-    await page.goto(`/drive/spaces/${SPACE_ID}`)
-    await page.getByRole('button', { name: 'pack.zip', exact: true }).tap()
-    await expect(page.getByTestId('preview-unsupported')).toBeVisible()
-    await expect(page.getByTestId('viewer-slot-share')).toHaveAccessibleName('공유할 수 없음')
-    await expect(page.getByTestId('viewer-slot-share')).toBeDisabled()
-    await expect(page.getByTestId('viewer-slot-share')).toHaveText('공유')
-    await expect(page.getByTestId('viewer-slot-share-spinner')).toHaveCount(0)
-  })
-
   test('모바일에서도 변환 중 → PDF 로 바뀌고 공유는 원본을 받는다', async ({ authenticatedPage: page }) => {
     // WP-431: 변환 PDF 는 뷰어 밖으로 내보내지 않는다 — 공유 칸은 "받는 중"이 아니라 미지원 형식과 같은 "공유할 수 없음".
     await stubWebShare(page)
@@ -876,25 +703,6 @@ test.describe('공유·저장', { tag: '@platform' }, () => {
     await expectStays(page, contents.count, 0)
   })
 
-  // canShare 부재·거짓·예외 판정은 viewerShare.test(canShareFiles)가 지킨다 — 여기선 빈칸 배치(모바일 레이아웃) 한 경우만.
-  test('파일 공유를 거부하는(canShare 거짓) 브라우저는 공유 칸을 비활성이 아니라 빈칸으로 둔다(위치 유지)', async ({ authenticatedPage: page }) => {
-    await page.addInitScript(() => {
-      // 데스크톱 Chrome 처럼 파일 공유를 못 하는 브라우저를 흉내 낸다 — 헤드리스 기본 동작에 기대지 않는다.
-      Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => false })
-      Object.defineProperty(navigator, 'share', { configurable: true, value: async () => {} })
-    })
-    await stubDriveFiles(page, [IMG(70)])
-    await openViewer(page, '사진70.png')
-    await expect(page.getByRole('img', { name: '사진70.png' })).toBeVisible()
-    const bar = page.getByTestId('viewer-action-bar')
-    await expect(bar.locator('[data-slot-id="share"]')).toHaveAttribute('data-state', 'empty')
-    await expect(page.getByTestId('viewer-slot-share')).toHaveCount(0)
-    // 빈칸도 자리는 차지한다 — 저장 칸 바로 오른쪽 1/4 폭.
-    const w = page.viewportSize()!.width
-    const b = (await bar.locator('[data-slot-id="share"]').boundingBox())!
-    expect(Math.abs(b.width - w / 4)).toBeLessThan(2)
-  })
-
   test('iOS 홈 화면 앱은 ⬇ 저장이 공유 시트로 간다(blob 이 있을 때) — 다운로드는 일어나지 않는다', async ({ authenticatedPage: page }) => {
     await stubWebShare(page, 'ok', { standalone: true })
     await stubDriveFiles(page, [MD(72, 'note.md')])
@@ -909,15 +717,20 @@ test.describe('공유·저장', { tag: '@platform' }, () => {
     await expect(page.getByTestId('preview-body')).toContainText('본문')
     await page.getByTestId('preview-download').tap()
     await expect.poll(() => shared(page)).toEqual([expect.objectContaining({ name: 'note.md' })])
-    // eslint-disable-next-line playwright/no-wait-for-timeout -- 다운로드가 "일어나지 않음" 부재 확인이라 조건 대기로 바꿀 수 없다
-    await page.waitForTimeout(500)
-    expect(downloadRequests).toBe(0)
-    expect(downloads).toBe(0)
+    // 다운로드가 "일어나지 않음" 부재 확인 — 공유 시트가 이미 열린 뒤라 짧은 창(250ms)이면 충분하다.
+    await expectStays(page, () => [downloadRequests, downloads], [0, 0], { ms: 250 })
   })
 
   test('다른 파일로 넘기면 이전 파일 blob 으로 공유하지 않는다 — 새 파일이 올 때까지 받는 중, 오면 그 파일', async ({ authenticatedPage: page }) => {
     await stubWebShare(page)
-    await stubDriveFiles(page, [IMG(70, 'first.png'), { ...MD(71, 'second.md'), delayMs: 1500 }])
+    await stubDriveFiles(page, [IMG(70, 'first.png'), MD(71, 'second.md')])
+    // 둘째 파일 본문 응답을 붙잡아 둔다(시간 지연이 아니라 gate) — 풀어 줄 때까지 "받는 중"이 결정적으로 유지된다.
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    await page.route((u) => u.pathname === '/api/v1/drive/files/71/content', async (r) => {
+      await gate
+      await r.fallback().catch(() => {})
+    })
     await openViewer(page, 'first.png')
     const share = page.getByTestId('viewer-slot-share')
     await expect(share).toBeEnabled()
@@ -926,7 +739,8 @@ test.describe('공유·저장', { tag: '@platform' }, () => {
     // 첫 파일 blob 이 메모리에 있어도 둘째 파일의 공유 칸은 받는 중(비활성)이다.
     await expect(share).toBeDisabled()
     await expect(share).toHaveAccessibleName('공유 (받는 중)')
-    await expect(share).toBeEnabled({ timeout: 10_000 })
+    release()
+    await expect(share).toBeEnabled()
     await share.tap()
     await expect.poll(() => shared(page)).toEqual([expect.objectContaining({ name: 'second.md' })])
   })

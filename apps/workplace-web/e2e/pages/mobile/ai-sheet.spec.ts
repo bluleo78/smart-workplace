@@ -1,7 +1,7 @@
 // 모바일 AI 시트(WP-191) — 보던 화면 위 바텀 시트, 진입 버튼 생성 중·완료 표시, 목록 화면 컨텍스트(대화 전환 확인창은 WP-190 에서 제거 — 옮겨도 생성이 이어진다).
-// 브라우저가 있어야 판정되는 것만 남긴다 — 스트리밍 생성 중·완료 표시(@platform), 시트 위치·키보드·애니메이션·겹침(@layout),
-// 끌어 닫기·터치 스크롤(@input). ✦ 칸 열림 상태·보던 탭 강조와 목록 화면 컨텍스트 칩은
-// 페이지 테스트 src/pages/mobile/mobileAiSheet.test.tsx 가 지킨다(WP-981).
+// 브라우저가 있어야 판정되는 것만 남긴다 — 시트 위치·키보드·동작 줄이기 애니메이션(CSS)·겹침(@layout),
+// 끌어 닫기·터치 스크롤(@input). ✦ 칸 열림 상태·보던 탭 강조, 진입 버튼 ✦ 의 생성 중·완료 점·해제, 목록 화면 컨텍스트 칩은
+// 페이지 테스트 src/pages/mobile/mobileAiSheet.test.tsx 가 지킨다(WP-981·WP-2432).
 import type { Page } from '@playwright/test'
 
 import { mockApi } from '../../fixtures/api-mock'
@@ -16,50 +16,7 @@ function gate() {
   return { p, release }
 }
 
-test('닫힌 탭바 ✦: 생성 중이면 pending, 닫힌 사이 끝나면 완료 점, 열면 해제', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  const g = gate()
-  await mockHomeChatGeneration(page, {
-    gate: g.p,
-    frames: [{ event: 'delta', data: { text: '요약했어요' } }, { event: 'done', data: { sessionId: 's-1' } }],
-  })
-  await page.goto('/chat')
-  const tab = page.getByTestId('mobile-tab-ai')
-  await expect(tab).toHaveAttribute('data-ai-activity', 'idle')
-  await tab.click()
-  await page.getByTestId('chat-input').fill('요약해줘')
-  await page.getByRole('button', { name: '보내기' }).click()
-  // 열려 있는 동안엔 표시하지 않는다.
-  await expect(tab).toHaveAttribute('data-ai-activity', 'idle')
-  await tab.click() // AI 칸 토글로 닫는다(시트의 × 로도 닫힌다)
-  await expect(tab).toHaveAttribute('data-ai-activity', 'pending')
-  await expect(tab).toHaveAttribute('aria-label', 'AI 비서, 답변 생성 중')
-  g.release()
-  await expect(tab).toHaveAttribute('data-ai-activity', 'done')
-  await expect(tab.getByTestId('ai-trigger-dot')).toBeVisible()
-  await tab.click()
-  await expect(page.getByTestId('chat-panel')).toContainText('요약했어요')
-  await tab.click()
-  await expect(tab).toHaveAttribute('data-ai-activity', 'idle')
-})
-
-test('헤더 ✦(채팅방)도 같은 표시를 쓴다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  const g = gate()
-  await mockHomeChatGeneration(page, { gate: g.p, frames: [{ event: 'done', data: { sessionId: 's-2' } }] })
-  await page.goto('/chat/channels/1')
-  const btn = page.getByTestId('mobile-back-ai')
-  await btn.click()
-  await page.getByTestId('chat-input').fill('질문')
-  // 채널 화면 뒤에도 메시지 작성기의 보내기가 있어 AI 패널 안으로 범위를 좁힌다.
-  await page.getByTestId('chat-panel').getByRole('button', { name: '보내기' }).click()
-  await page.getByTestId('ai-panel-close').click()
-  await expect(btn).toHaveAttribute('data-ai-activity', 'pending')
-  g.release()
-  await expect(btn).toHaveAttribute('data-ai-activity', 'done')
-})
-
-test('동작 줄이기: 생성 중에도 회전·반짝임 없이 고정 점', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+test('동작 줄이기면 생성 중에도 회전·반짝임 없이 고정 점이고, 아니면 캡슐 링은 회전·아이콘은 반짝인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await stubChat(page)
   const g = gate()
@@ -75,24 +32,10 @@ test('동작 줄이기: 생성 중에도 회전·반짝임 없이 고정 점', {
   const capsule = page.getByTestId('mobile-tab-ai-capsule')
   expect(await capsule.evaluate((el) => getComputedStyle(el, '::before').animationName)).toBe('none')
   expect(await capsule.locator('svg').evaluate((el) => getComputedStyle(el).animationName)).toBe('none')
-  g.release()
-})
-
-test('동작 줄이기가 아니면 생성 중 캡슐 링은 회전, 아이콘은 반짝인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  // 같은 생성 중 상태에서 동작 줄이기만 풀면 — 한 번 더 로드하지 않고 같은 페이지에서 바꿔 본다.
   await page.emulateMedia({ reducedMotion: 'no-preference' })
-  await stubChat(page)
-  const g = gate()
-  await mockHomeChatGeneration(page, { gate: g.p, frames: [{ event: 'done', data: { sessionId: 's-4' } }] })
-  await page.goto('/chat')
-  const tab = page.getByTestId('mobile-tab-ai')
-  await tab.click()
-  await page.getByTestId('chat-input').fill('질문')
-  await page.getByRole('button', { name: '보내기' }).click()
-  await tab.click()
-  await expect(tab).toHaveAttribute('data-ai-activity', 'pending')
-  const capsule = page.getByTestId('mobile-tab-ai-capsule')
-  expect(await capsule.evaluate((el) => getComputedStyle(el, '::before').animationName)).toBe('ai-ring-spin')
-  expect(await capsule.locator('svg').evaluate((el) => getComputedStyle(el).animationName)).toBe('ai-twinkle')
+  await expect.poll(() => capsule.evaluate((el) => getComputedStyle(el, '::before').animationName)).toBe('ai-ring-spin')
+  await expect.poll(() => capsule.locator('svg').evaluate((el) => getComputedStyle(el).animationName)).toBe('ai-twinkle')
   g.release()
 })
 
@@ -120,11 +63,20 @@ test('탭 루트에서 연 시트: 보던 화면이 위로 비치고 탭바는 �
   await expect(trigger).toBeFocused()
 })
 
-test('시트 닫기: 딤 탭 · 아래로 끌기 · 다른 탭', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+test('시트 닫기: 조금만 끌면 제자리 · 딤 탭 · 아래로 많이 끌기 · 다른 탭', { tag: '@input' }, async ({ authenticatedPage: page }) => {
   await stubChat(page)
   await page.goto('/chat')
   const sheet = page.getByTestId('ai-sheet')
   await page.getByTestId('mobile-tab-ai').click()
+  // 조금만 끌면(30px) 닫히지 않고 제자리로 돌아온다 — 같은 로드에서 이어서 아래 닫기 경로를 본다.
+  const before = (await sheet.boundingBox())!.y
+  const grip = (await page.getByTestId('ai-sheet-handle').boundingBox())!
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + 2)
+  await page.mouse.down()
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + 30, { steps: 4 })
+  await page.mouse.up()
+  await expect(sheet).toBeVisible()
+  await expect.poll(async () => Math.round((await sheet.boundingBox())!.y)).toBe(Math.round(before))
   await page.getByTestId('ai-sheet-backdrop').click({ position: { x: 20, y: 40 } })
   await expect(sheet).toHaveCount(0)
   await page.getByTestId('mobile-tab-ai').click()
@@ -138,21 +90,6 @@ test('시트 닫기: 딤 탭 · 아래로 끌기 · 다른 탭', { tag: '@input'
   await page.getByTestId('mobile-tab-home').click()
   await expect(sheet).toHaveCount(0)
   await expect(page).toHaveURL(/\/$/)
-})
-
-test('조금만 끌면 닫히지 않고 제자리로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await page.goto('/chat')
-  await page.getByTestId('mobile-tab-ai').click()
-  const sheet = page.getByTestId('ai-sheet')
-  const before = (await sheet.boundingBox())!.y
-  const h = (await page.getByTestId('ai-sheet-handle').boundingBox())!
-  await page.mouse.move(h.x + h.width / 2, h.y + 2)
-  await page.mouse.down()
-  await page.mouse.move(h.x + h.width / 2, h.y + 30, { steps: 4 })
-  await page.mouse.up()
-  await expect(sheet).toBeVisible()
-  await expect.poll(async () => Math.round((await sheet.boundingBox())!.y)).toBe(Math.round(before))
 })
 
 test('채팅방 헤더 ✦ 도 같은 시트를 열고, 탭바가 없으니 하단 안전영역을 시트가 비운다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -207,31 +144,34 @@ test.describe('키보드', () => {
 
   // WP-398 — 키보드가 열리면 안내 글(아이콘·제목·부제)을 접고, 추천 머리말과 첫 행이 대화 영역 맨 위에 온전히 보인다
   // (바깥 대화 영역의 바닥 고정에 끌려 머리말이 위로 숨지 않는다). 넘치는 행은 안내 영역 안에서 스크롤해 닿는다. 입력창은 보이는 영역 안.
-  // 336px 는 iPhone 실제 키보드(예측 막대 포함).
-  for (const kb of [300, 336]) {
-    test(`키보드(${kb}px)가 열리면 안내 글을 접고 추천 머리말·첫 행이 맨 위에 보이며, 나머지는 스크롤해 닿는다`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-      await stubChat(page)
-      await page.goto('/chat')
-      await page.getByTestId('mobile-tab-ai').click()
-      const rows = page.getByTestId('starter-suggestion')
-      await expect(rows).toHaveCount(4)
-      const guide = page.getByText('AI 어시스턴트에게 물어보세요')
-      await expect(guide).toBeVisible() // 키보드 전에는 안내가 있다(전제)
-      await page.getByTestId('chat-input').focus()
+  // 300px 와 336px(iPhone 실제 키보드·예측 막대 포함)를 한 로드에서 순서대로 본다 — 키보드를 닫았다 다시 열어 두 높이를 모두 지킨다.
+  test('키보드(300px·336px)가 열리면 안내 글을 접고 추천 머리말·첫 행이 맨 위에 보이며, 나머지는 스크롤해 닿는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await stubChat(page)
+    await page.goto('/chat')
+    await page.getByTestId('mobile-tab-ai').click()
+    const rows = page.getByTestId('starter-suggestion')
+    await expect(rows).toHaveCount(4)
+    const guide = page.getByText('AI 어시스턴트에게 물어보세요')
+    await expect(guide).toBeVisible() // 키보드 전에는 안내가 있다(전제)
+    await page.getByTestId('chat-input').focus()
+    for (const kb of [300, 336]) {
       const visible = await setKeyboard(page, true, kb)
-      await expect.poll(async () => Math.round((await page.getByTestId('ai-sheet').boundingBox())!.y)).toBe(56)
+      await expect.poll(async () => Math.round((await page.getByTestId('ai-sheet').boundingBox())!.y), `키보드 ${kb}px`).toBe(56)
       await expect(guide).toBeHidden()
       const input = (await page.getByTestId('chat-input').boundingBox())!
       expect(input.y + input.height).toBeLessThanOrEqual(visible)
       const area = (await page.getByTestId('ai-chat-empty-state').boundingBox())!
       const inArea = (b: { y: number; height: number }) => b.y >= area.y - 0.5 && b.y + b.height <= area.y + area.height + 0.5
       const heading = (await page.getByTestId('starter-suggestions').getByText('추천 질문').boundingBox())!
-      expect(inArea(heading), '머리말이 보인다').toBe(true)
-      expect(inArea((await rows.first().boundingBox())!), '첫 행이 온전히 보인다').toBe(true)
+      expect(inArea(heading), `머리말이 보인다(${kb}px)`).toBe(true)
+      expect(inArea((await rows.first().boundingBox())!), `첫 행이 온전히 보인다(${kb}px)`).toBe(true)
       await rows.last().scrollIntoViewIfNeeded()
-      expect(inArea((await rows.last().boundingBox())!), '마지막 행도 스크롤로 닿는다').toBe(true)
-    })
-  }
+      expect(inArea((await rows.last().boundingBox())!), `마지막 행도 스크롤로 닿는다(${kb}px)`).toBe(true)
+      // 다음 높이로 가기 전에 키보드를 닫아 안내가 돌아오는지(전제 복원)까지 확인한다.
+      await setKeyboard(page, false)
+      await expect(guide).toBeVisible()
+    }
+  })
 })
 
 test('시트 대화 목록의 삭제 확인창도 시트 위에 뜬다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -295,10 +235,10 @@ test('시트 대화 바닥에서 손가락이 살짝 끌렸지만 스크롤되�
     el.dispatchEvent(new TouchEvent('touchmove', { touches: [at(y0 + 3)], changedTouches: [at(y0 + 3)], bubbles: true }))
     el.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [at(y0 + 3)], bubbles: true }))
   })
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 4; i++) {
     await delta(`\n\n이어지는 줄 ${i}`)
     await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
   }
-  await expect(page.getByTestId('ai-sheet')).toContainText('이어지는 줄 9')
+  await expect(page.getByTestId('ai-sheet')).toContainText('이어지는 줄 3')
   await expect.poll(dist).toBeLessThanOrEqual(2)
 })

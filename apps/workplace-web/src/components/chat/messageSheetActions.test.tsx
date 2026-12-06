@@ -84,3 +84,19 @@ describe('messageSheetActions 링크', () => {
     expect(hasMessageSheetActions({ ...own, body: ' ', authorId: 2 }, { ...handlers, onThread: undefined })).toBe(true)
   })
 })
+
+// 이슈 채팅(WP-2432) — 스레드·링크 핸들러를 넘기지 않는다: 본인은 복사·수정·삭제, 타인은 복사만(E2E uiux-u4 에서 옮김).
+describe('messageSheetActions 이슈 채팅 변형', () => {
+  const handlers = { currentUserId: 1, onEdit: vi.fn(), onDelete: vi.fn() }
+  const msg = (authorId: number) => ({ id: 502, authorId, deleted: false, body: '내 메시지', mentions: [] })
+
+  it('본인 메시지는 복사·수정·삭제, 삭제만 파괴적 작업이다', () => {
+    const actions = buildMessageSheetActions(msg(1), handlers)
+    expect(actions.map((a) => a.key)).toEqual(['copy', 'edit', 'delete'])
+    expect(actions.filter((a) => a.destructive).map((a) => a.key)).toEqual(['delete'])
+  })
+
+  it('타인 메시지는 복사만', () => {
+    expect(buildMessageSheetActions(msg(20), handlers).map((a) => a.key)).toEqual(['copy'])
+  })
+})

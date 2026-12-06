@@ -3,7 +3,8 @@
 // 오늘 = 2026-10-13(화) 08:40 KST 고정. 일정 API 는 요청 범위(from/to)와 겹치는 일정만 돌려주는 메모리 스텁이라
 // 화면에 보이는 것은 실제로 보낸 요청 범위의 결과다(청크 범위·미니 달력 범위가 틀리면 행이 빠진다).
 // 초대받은 일정 표기·상세, 이슈 마감 행·이동, 진행 중 일정 묶음·순서, 월 보기 → 목록 시작일, 마감 조회 실패 다시 시도는
-// 페이지 테스트 src/pages/mobile/calendarAgenda.test.tsx 가 지킨다(WP-981). 여기는 스크롤·센티널·기하·스와이프·포커스·시간 흐름.
+// 페이지 테스트 src/pages/mobile/calendarAgenda.test.tsx 가 지킨다(WP-981). ☰ 시트 항목이 여는 다이얼로그(시트 닫힘·초점)·행 탭 → ?eventId·
+// 지금 선과 자정 재조회·빈 90일 자동 멈춤도 거기서 지킨다(WP-2432). 여기는 스크롤·센티널·기하·스와이프·포커스·자정 따라가기 경합.
 import type { Page } from '@playwright/test'
 
 import type { CalendarEvent } from '../../../src/types/calendar'
@@ -464,34 +465,6 @@ test('⑥ ☰ 시트 — 미니 달력 없이 [새 일정]과 캘린더 토글, 
   await expect(page.getByTestId('calendar-event-dialog')).toBeVisible()
 })
 
-// WP-578: 시트 안 버튼·메뉴 항목은 링크가 아니라 시트가 남아 다이얼로그를 닫은 뒤에도 화면을 덮었다.
-// 시트 밖 다이얼로그를 여는 동작은 누르는 즉시(메뉴 항목은 메뉴가 닫힌 뒤) 시트를 닫아야 하고, 화면 잠금이 남지 않아야 한다.
-for (const { name, act, dialog } of [
-  { name: '새 일정', act: ['calendar-new-event'], dialog: 'calendar-event-dialog' },
-  { name: '캘린더 추가', act: ['calendar-add'], dialog: 'calendar-edit-dialog' },
-  { name: '⋯ 편집', act: ['calendar-menu-1', 'calendar-edit-1'], dialog: 'calendar-edit-dialog' },
-  { name: '⋯ 모든 일정 삭제', act: ['calendar-menu-1', 'calendar-reset-1'], dialog: 'calendar-reset-confirm' },
-]) {
-  test(`☰ 시트 [${name}] — 시트가 닫히고 다이얼로그만 남으며, 닫은 뒤 화면을 계속 쓸 수 있다`, { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubCalendar(page)
-    await page.goto('/calendar')
-    await page.getByTestId('mobile-sidebar-trigger').click()
-    const sheet = page.getByTestId('mobile-sidebar-sheet')
-    await expect(sheet).toBeVisible()
-    for (const id of act) await page.getByTestId(id).click()
-    await expect(page.getByTestId(dialog)).toBeVisible()
-    await expect(sheet).toBeHidden()
-    // 닫히는 시트의 초점 복귀(☰)가 다이얼로그의 초점을 빼앗지 않아야 한다.
-    await expect.poll(() => page.getByTestId(dialog).evaluate((el) => el.contains(document.activeElement))).toBe(true)
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId(dialog)).toBeHidden()
-    await expect(sheet).toBeHidden()
-    await expect(page.locator('body')).not.toHaveCSS('pointer-events', 'none')
-    await page.getByTestId('mobile-sidebar-trigger').click()
-    await expect(sheet).toBeVisible()
-  })
-}
-
 test('⑦ [오늘] — 멀리 스크롤했거나 다른 날로 옮겼어도 오늘 묶음부터 맨 위로, 뒤 청크는 버린다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await stubCalendar(page)
   await page.goto('/calendar')
@@ -521,20 +494,6 @@ test('⑦ [오늘] — 멀리 스크롤했거나 다른 날로 옮겼어도 오�
   await expect(list.locator('[data-day-key]').first()).toHaveAttribute('data-day-key', '2026-10-20')
   await today.click()
   await expect(list.locator('[data-day-key]').first()).toHaveAttribute('data-day-key', '2026-10-13')
-})
-
-test('⑧ 행 탭 → 일정 다이얼로그(그 일정), 닫으면 목록 그대로', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubCalendar(page)
-  await page.goto('/calendar')
-  const list = agendaList(page)
-  await list.getByTestId('calendar-event-2').tap()
-  const dialog = page.getByTestId('calendar-event-dialog')
-  await expect(dialog).toBeVisible()
-  await expect(page).toHaveURL(/\/calendar\?eventId=2$/)
-  await expect(page.getByTestId('calendar-form-title')).toHaveValue('주간 스프린트 회의')
-  await page.goBack()
-  await expect(dialog).toBeHidden()
-  await expect(list.getByTestId('calendar-event-2')).toBeVisible()
 })
 
 test('⑧-1 일정 다이얼로그 — 시작·종료 칸은 한 줄씩 전체 폭이라 시각까지 보인다(WP-635)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -642,35 +601,6 @@ test.describe('390×664 — 낮은 화면', { tag: '@layout' }, () => {
   })
 })
 
-test('열어 둔 채 시간이 흐르면 지금 선이 따라가고, 자정을 넘기면 목록이 새 오늘부터 다시 시작한다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  const requests = await stubCalendar(page, { runningClock: true })
-  await page.goto('/calendar')
-  const list = agendaList(page)
-  const nextAfterNow = () =>
-    list.getByTestId('calendar-agenda-now').evaluate((el) => (el.nextElementSibling as HTMLElement | null)?.dataset.testid ?? null)
-  // 끝난 일정은 행 투명도 대신 제목을 보조 줄과 같은 흐린 글자색으로 — 제목·보조 줄 색이 같아지면 흐림.
-  const row2 = list.getByTestId('calendar-event-2')
-  const color = (text: string) => row2.getByText(text, { exact: true }).evaluate((el) => getComputedStyle(el).color)
-  // 08:40 — 지금 선은 09:30 회의 앞, 그 회의는 아직 흐리지 않다.
-  await expect(list.getByTestId('calendar-agenda-day-2026-10-13')).toContainText('오늘 · 10월 13일 (화)')
-  await expect.poll(nextAfterNow).toBe('calendar-event-2')
-  expect(await color('주간 스프린트 회의')).not.toBe(await color('팀 일정'))
-  expect(await row2.evaluate((el) => getComputedStyle(el).opacity)).toBe('1')
-
-  // 10:41 로 — 09:30~10:30 회의가 끝나 선이 14:00 앞으로 옮겨 가고, 끝난 회의 제목은 흐린 글자색.
-  await page.clock.fastForward('02:01:00')
-  await expect.poll(nextAfterNow).toBe('calendar-event-3')
-  expect(await color('주간 스프린트 회의')).toBe(await color('팀 일정'))
-  expect(await row2.evaluate((el) => getComputedStyle(el).opacity)).toBe('1')
-
-  // 다음 날 00:01 로 — 오늘부터 보던 목록은 새 오늘(10/14)부터 다시 조회해 그 날이 '오늘' 묶음이 된다.
-  await page.clock.fastForward('13:20:00')
-  await expect.poll(() => requests).toContainEqual({ from: '2026-10-13T15:00:00.000Z', to: '2026-11-12T15:00:00.000Z' })
-  await expect(list.locator('[data-day-key]').first()).toHaveAttribute('data-day-key', '2026-10-14')
-  await expect(list.getByTestId('calendar-agenda-day-2026-10-14')).toContainText('오늘 · 10월 14일 (수)')
-  await expect(list.getByTestId('calendar-agenda-day-2026-10-13')).toHaveCount(0)
-})
-
 test('자정을 넘길 때 목록을 아래로 읽는 중이면 그대로 두고(오늘 강조만 옮김), 화면에 돌아오면 새 오늘부터 다시', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   const requests = await stubCalendar(page, { runningClock: true })
   await page.goto('/calendar')
@@ -745,21 +675,4 @@ test('목록에서 다음 달까지 내린 뒤 월 보기로 바꾸면 헤더가
   await expect(page.getByTestId('calendar-title')).toHaveText('11월')
   await expect.poll(() => requests.map((r) => r.from)).toContain(NOV_GRID_FROM)
   await expect(page.getByTestId('calendar-view-month').getByText('11월 하순 회고')).toBeVisible()
-})
-
-test('일정이 없으면 90일(빈 청크 3개)에서 자동 불러오기를 멈추고 "다음 30일 더 보기" 로 한 청크씩', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  const requests = await stubCalendar(page, { events: [], issues: [] })
-  await page.goto('/calendar')
-  const list = agendaList(page)
-  const more = list.getByRole('button', { name: '다음 30일 더 보기' })
-  await expect(more).toBeVisible()
-  await expect(list.getByTestId('calendar-agenda-empty')).toHaveText('앞으로 90일간 일정이 없습니다')
-  // 첫 조회라 캐시가 없다 — 요청 기록이 곧 청크 수. 12청크까지 이어 부르지 않고 3개에서 멈춘다.
-  const CHUNK3 = { from: '2026-12-11T15:00:00.000Z', to: '2027-01-10T15:00:00.000Z' }
-  expect(requests).toEqual([CHUNK1, CHUNK2, CHUNK3])
-
-  await more.tap()
-  await expect(list.getByTestId('calendar-agenda-empty')).toHaveText('앞으로 120일간 일정이 없습니다')
-  await expect(more).toBeVisible()
-  expect(requests).toEqual([CHUNK1, CHUNK2, CHUNK3, { from: '2027-01-10T15:00:00.000Z', to: '2027-02-09T15:00:00.000Z' }])
 })

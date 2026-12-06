@@ -1,6 +1,7 @@
-// 모바일 메일 보관·옮기기·삭제(WP-962) — 길게 누르기 시트의 보관·옮기기(메일함 고르기 시트)·삭제, 상세 ⋯ 메뉴의 삭제.
-// 상세 ⋯ 삭제는 닫기가 브라우저 히스토리(useHistoryParam — history.state 키)를 따라 MemoryRouter 페이지 테스트로 옮기지 못해 @platform 으로 남긴다(WP-981).
-// 서버 요청은 실행 취소 토스트가 닫힐 때 나간다. 길게 누르기가 앱 타이머를 쓰므로 가상 시계 대신 실제 시간(토스트 5초)을 기다린다.
+// 모바일 메일 길게 누르기 → 보관(WP-962) — 실제 터치 길게 누르기가 시트를 열고 보관이 요청까지 이어지는 배선 1건만 E2E 로 남긴다.
+// 시트 항목·옮기기 시트(FOLDER)·상세 ⋯ 삭제(TRASH)·hover 묶음 없음은 src/pages/mail/mailTrashMobile.test.tsx 가 지킨다(WP-2432).
+// 서버 요청은 실행 취소 토스트(5초)가 닫힐 때 나간다 — 길게 누르기는 앱 타이머를 쓰므로 시계를 흐르게 둔 채 설치하고(실제 길게 누르기 유지가 통한다),
+// 토스트 5초는 page.clock.fastForward 로 넘긴다.
 import type { Page } from '@playwright/test'
 
 import type { MailMoveRequest, MailMoveResponse } from '../../../src/types/mailFolder'
@@ -11,8 +12,10 @@ import { expect, stubChat, test } from '../../fixtures/mobile.fixture'
 import { trackRequests } from '../../fixtures/requests'
 
 const MOVE_PATH = '/api/v1/mail/accounts/1/messages/move'
-/** 토스트(5초)가 닫혀 요청이 나갈 때까지 넉넉히. */
-const COMMIT_TIMEOUT = 12_000
+/** 실행 취소 토스트가 닫히는 시간(5초) — 가짜 시계로 건너뛴다. */
+const UNDO_TOAST_MS = 5_500
+/** 시계를 건너뛴 뒤 요청이 나갈 때까지. */
+const COMMIT_TIMEOUT = 5_000
 
 async function stubMail(page: Page) {
   await stubChat(page)
@@ -43,55 +46,17 @@ async function stubMail(page: Page) {
   return trackRequests(page, 'POST', MOVE_PATH)
 }
 
-test('길게 누르기 → 보관 → 바로 빠지고 토스트가 닫히면 ARCHIVE 로 보낸다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+test('길게 누르기 → 보관 → 바로 빠지고 토스트가 닫히면 ARCHIVE 로 보낸다', { tag: ['@input', '@wiring'] }, async ({ authenticatedPage: page }) => {
+  // 이동 전에 설치 — 시계는 그대로 흘러 실제 길게 누르기(CDP 터치 유지)가 통하고, 토스트 5초만 아래에서 건너뛴다.
+  await page.clock.install()
   const moves = await stubMail(page)
   await page.goto('/mail/1')
-  // 터치 셸에는 hover 작업 묶음이 없다
-  await expect(page.getByTestId('mail-row-10')).toBeVisible()
-  await expect(page.getByTestId('mail-row-move-actions-10')).toHaveCount(0)
   await longPress(page, page.getByTestId('mail-row-10'))
-  const sheet = page.getByTestId('message-action-sheet')
-  await expect(sheet.getByTestId('message-action-archive')).toHaveText('보관')
-  await expect(sheet.getByTestId('message-action-move')).toHaveText('옮기기')
-  await expect(sheet.getByTestId('message-action-trash')).toHaveText('삭제')
-  await sheet.getByTestId('message-action-archive').click()
+  await page.getByTestId('message-action-archive').click()
   await expect(page.getByTestId('mail-row-10')).toHaveCount(0)
   await expect(page.getByText('보관했습니다')).toBeVisible()
   expect(moves.count()).toBe(0)
+  await page.clock.fastForward(UNDO_TOAST_MS)
   await moves.waitFor(1, { timeout: COMMIT_TIMEOUT })
   expect(moves.lastBody()).toEqual({ messageIds: [10], target: { kind: 'ARCHIVE' } })
-})
-
-test('길게 누르기 → 옮기기 → 메일함 고르기 시트에서 프로젝트 → FOLDER 로 보낸다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  const moves = await stubMail(page)
-  await page.goto('/mail/1')
-  await longPress(page, page.getByTestId('mail-row-10'))
-  await page.getByTestId('message-action-move').click()
-  const picker = page.getByTestId('mail-move-sheet')
-  await expect(picker).toBeVisible()
-  // 받은편지함 보기 — 받은편지함은 없고 보관·프로젝트, 행 높이는 터치 44px 이상
-  await expect(picker.getByTestId('mail-move-sheet-target-inbox')).toHaveCount(0)
-  await expect(picker.getByTestId('mail-move-sheet-target-archive')).toBeVisible()
-  const row = picker.getByTestId('mail-move-sheet-target-folder-5')
-  expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-  await row.click()
-  await expect(picker).toHaveCount(0)
-  await expect(page.getByTestId('mail-row-10')).toHaveCount(0)
-  await moves.waitFor(1, { timeout: COMMIT_TIMEOUT })
-  expect(moves.lastBody()).toEqual({ messageIds: [10], target: { kind: 'FOLDER', folderId: 5 } })
-})
-
-test('상세 ⋯ 메뉴의 삭제 → 목록으로 돌아가고 TRASH 로 보낸다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  const moves = await stubMail(page)
-  await page.goto('/mail/1')
-  await page.getByTestId('mail-row-10').click()
-  await expect(page.getByTestId('mail-detail')).toBeVisible()
-  const bar = page.getByTestId('mail-back')
-  await bar.getByRole('button', { name: '메일 메뉴' }).click()
-  await bar.getByTestId('mail-trash').click()
-  await expect(page.getByTestId('mail-detail')).toHaveCount(0)
-  await expect(page.getByTestId('mail-list')).toBeVisible()
-  await expect(page.getByTestId('mail-row-10')).toHaveCount(0)
-  await moves.waitFor(1, { timeout: COMMIT_TIMEOUT })
-  expect(moves.lastBody()).toEqual({ messageIds: [10], target: { kind: 'TRASH' } })
 })

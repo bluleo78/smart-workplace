@@ -1,51 +1,50 @@
 // 모바일 드라이브 행 액션(WP-216) — 페이지 테스트(WP-971).
 // ⋮ 시트의 공유·삭제·이름 변경 요청, 원본 유실·보관된 공간의 비활성 판정, 선택 모드 밖 행 탭의 미리보기 주소는
-// 브라우저 없이 판정되므로 e2e/pages/mobile/drive-row-actions.spec.ts 에서 옮겼다.
-// 길게 누르기·선택 범위·포커스(@input), 다운로드·업로드 진행(@platform), ⋮ 위치·하단 바 위치(@layout)는 E2E 에 남는다.
+// 브라우저 없이 판정되므로 e2e/pages/mobile/drive-row-actions.spec.ts 에서 옮겼다(WP-2432: 시트 항목·다운로드 요청, 이름 변경 선택 범위·PATCH,
+// 취소 후 다시 열기, 선택 모드·일괄 삭제).
+// 정지 시계 아래 선택 유지·타이머 경합(@input), 실제 길게 누르기, 업로드 진행(@platform), ⋮ 위치·하단 바 위치(@layout)는 E2E 에 남는다.
 // 앱 셸을 보지 않으므로 드라이브 모듈 레이아웃과 공간 화면만 renderScreen 으로 띄운다(WP-1002).
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse, type RequestHandler } from 'msw'
-import { Route, Routes } from 'react-router-dom'
+import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
-import { DriveModuleLayout } from '@/components/drive/DriveModuleLayout'
-import { renderMobileScreen } from '@/test/kits/mobile/mobileScreen'
+import { spyDownloads } from '@/test/downloadSpy'
+import { downloadHandler, FILE, FOLDER, LONG_FILE, renderDrive, SPACE_ID } from '@/test/kits/mobile/driveRowKit'
+import { longPress } from '@/test/kits/mobile/longPress'
 import { mockViewport } from '@/test/viewport'
 
-import { createFile, createFolder, createSpace, personalSpace } from '../../../e2e/factories/drive.factory'
-import { DrivePage } from '../drive/DrivePage'
+import { createFile, createSpace, personalSpace } from '../../../e2e/factories/drive.factory'
 
 // 모바일(iPhone 13·터치) — 파일 안 첫 렌더 전에 한 번.
 mockViewport()
 
-const SPACE_ID = 1
+const savedAs = spyDownloads()
 
-/** 드라이브 공간 화면을 모듈 레이아웃과 함께 띄운다. */
-function renderDrive(handlers: RequestHandler[]) {
-  return renderMobileScreen(
-    <Routes>
-      <Route element={<DriveModuleLayout />}>
-        <Route path="/drive/spaces/:spaceId" element={<DrivePage />} />
-      </Route>
-    </Routes>,
-    { path: `/drive/spaces/${SPACE_ID}`, handlers },
-  )
-}
-const LONG_FILE = '2026_하반기_스마트워크플레이스_도입제안서_최종_검토반영_v3_고객사송부본.pdf'
-const FOLDER = createFolder({ id: 10, name: '고객사별 견적 및 계약 검토 자료' })
-const FILE = createFile({ id: 70, name: LONG_FILE, mimeType: 'application/pdf', category: 'PDF', sizeBytes: 4_400_000 })
+
 const MISSING = createFile({ id: 71, name: '원본유실_회의록.docx', available: false })
 
 type Call = { method: string; path: string; body: unknown }
+const STEM_END = LONG_FILE.length - '.pdf'.length
 
 /** 공간·항목 조회와 쓰기 요청 — 쓰기는 calls 에 쌓는다. */
 function driveApi({ archived = false } = {}) {
   const calls: Call[] = []
+  /** 다운로드 요청이 나간 경로 — 쓰기가 아니라 calls 와 따로 쌓는다. */
+  const downloads: string[] = []
   const record = async (request: Request) => {
     const text = await request.text()
     calls.push({ method: request.method, path: new URL(request.url).pathname, body: text ? JSON.parse(text) : null })
   }
   const handlers = [
+    downloadHandler(downloads),
+    http.patch('/api/v1/drive/files/70', async ({ request }) => {
+      await record(request)
+      return HttpResponse.json({ ...FILE, name: '도입제안서.pdf' })
+    }),
+    http.delete(`/api/v1/drive/spaces/${SPACE_ID}/items`, async ({ request }) => {
+      await record(request)
+      return new HttpResponse(null, { status: 204 })
+    }),
     http.get('/api/v1/drive/quota', () => HttpResponse.json({ usedBytes: 0, quotaBytes: 1024 * 1024 * 1024 })),
     http.get('/api/v1/drive/spaces', () => HttpResponse.json([personalSpace(), createSpace({ archived })])),
     http.get(`/api/v1/drive/spaces/${SPACE_ID}`, () => HttpResponse.json(createSpace({ archived }))),
@@ -64,7 +63,7 @@ function driveApi({ archived = false } = {}) {
       return HttpResponse.json({ ...FOLDER, name: '계약 자료' })
     }),
   ]
-  return { handlers, calls }
+  return { handlers, calls, downloads }
 }
 
 /** 공간을 열고 파일 행이 뜰 때까지 기다린다. */
@@ -76,6 +75,55 @@ async function open(opts: { archived?: boolean } = {}) {
 }
 
 describe('모바일 드라이브 ⋮ 시트', () => {
+  // 파일 시트는 7개 작업이 모두 살아 있고 삭제는 구분선 뒤 맨 아래 — 다운로드 항목이 실제 다운로드 요청을 보내고 시트가 닫힌다.
+  test('파일 ⋮ → 시트 항목 7개·삭제 앞 구분선, 다운로드는 다운로드 요청을 보내고 시트가 닫힌다', async () => {
+    const { user, api } = await open()
+    await user.click(screen.getByTestId('drive-row-more-file-70'))
+    const sheet = await screen.findByTestId('drive-row-sheet')
+    expect(sheet).toHaveTextContent(LONG_FILE)
+    for (const key of ['download', 'share', 'rename', 'move', 'copy', 'versions', 'delete']) {
+      expect(within(sheet).getByTestId(`mobile-action-${key}`)).toBeEnabled()
+    }
+    // WP-363: 삭제는 맨 아래, 구분선 하나를 사이에 두고 떨어져 있다.
+    expect(within(sheet).getAllByRole('separator')).toHaveLength(1)
+    expect(sheet.querySelector('[role="separator"] + button')).toHaveAttribute('data-testid', 'mobile-action-delete')
+    await user.click(within(sheet).getByTestId('mobile-action-download'))
+    await waitFor(() => expect(api.downloads).toEqual(['/api/v1/drive/files/70/download']))
+    await waitFor(() => expect(savedAs).toEqual([LONG_FILE]))
+    await waitFor(() => expect(screen.queryByTestId('drive-row-sheet')).not.toBeInTheDocument())
+  })
+
+  // 파일 이름은 확장자(.pdf) 앞까지 선택된 채 열려 그대로 치면 확장자가 남는다(WP-335) — 바꾼 이름이 payload 로 간다.
+  test('파일 ⋮ → 이름 변경 — 확장자 앞까지 선택된 채 열리고 바꾸면 확장자를 붙여 PATCH', async () => {
+    const { user, api } = await open()
+    await user.click(screen.getByTestId('drive-row-more-file-70'))
+    await user.click(await screen.findByTestId('mobile-action-rename'))
+    const input = await screen.findByTestId('rename-dialog-input')
+    expect(input).toHaveValue(LONG_FILE)
+    await waitFor(() => expect(selectionOf(input)).toEqual([0, STEM_END]))
+    await user.keyboard('도입제안서')
+    await user.click(screen.getByTestId('rename-dialog-confirm'))
+    await waitFor(() => expect(api.calls).toEqual([{ method: 'PATCH', path: '/api/v1/drive/files/70', body: { name: '도입제안서.pdf' } }]))
+    await waitFor(() => expect(screen.queryByTestId('rename-dialog-input')).not.toBeInTheDocument())
+  })
+
+  // 고치다 취소한 입력이 남지 않고 다시 열면 원래 이름이 처음처럼 선택된다 — 상태만(타이머 경합은 E2E 의 정지 시계 케이스).
+  test('이름 변경 — 고치다 취소하고 다시 열면 원래 이름이 확장자 앞까지 선택된 채로 돌아온다', async () => {
+    const { user } = await open()
+    await user.click(screen.getByTestId('drive-row-more-file-70'))
+    await user.click(await screen.findByTestId('mobile-action-rename'))
+    const input = await screen.findByTestId('rename-dialog-input')
+    await waitFor(() => expect(selectionOf(input)).toEqual([0, STEM_END]))
+    await user.keyboard('도입')
+    await user.click(screen.getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('rename-dialog-input')).not.toBeInTheDocument())
+    await user.click(screen.getByTestId('drive-row-more-file-70'))
+    await user.click(await screen.findByTestId('mobile-action-rename'))
+    const reopened = await screen.findByTestId('rename-dialog-input')
+    expect(reopened).toHaveValue(LONG_FILE)
+    await waitFor(() => expect(selectionOf(reopened)).toEqual([0, STEM_END]))
+  })
+
   // 공유는 공유 모달로, 삭제는 확인을 거쳐 DELETE 로 이어지는지 — 시트가 모바일의 유일한 진입점이라 끊기면 기능을 못 쓴다.
   test('파일 ⋮ → 공유 링크는 공유 모달, 삭제는 확인 후 DELETE', async () => {
     const { user, api } = await open()
@@ -128,6 +176,41 @@ describe('모바일 드라이브 ⋮ 시트', () => {
       expect(within(sheet).getByTestId(`mobile-action-${key}`)).toBeDisabled()
     }
   })
+})
+
+// 길게 누르면 선택 모드 — 이후 탭은 선택 토글(미리보기·폴더 열기 없음), 하단 바 일괄 삭제는 선택 id 로, ✕ 로 종료.
+test('길게 누르면 선택 모드 — 탭은 선택 토글, 하단 바로 일괄 삭제, ✕ 로 종료', async () => {
+  const { user, api, location } = await open()
+  longPress(screen.getByTestId('drive-row-file-70'))
+  const bar = await screen.findByTestId('bulk-toolbar')
+  expect(bar).toHaveTextContent('1개 선택')
+  // 길게 누른 뒤의 click 은 삼켜져 미리보기가 열리지 않는다.
+  expect(location()).toBe(`/drive/spaces/${SPACE_ID}`)
+  expect(screen.getByTestId('select-file-70')).toBeChecked()
+  // 선택 모드에선 ⋮ 대신 체크박스.
+  expect(screen.queryByTestId('drive-row-more-file-70')).not.toBeInTheDocument()
+
+  // 폴더 행 탭 → 폴더가 열리지 않고 선택에 추가.
+  await user.click(screen.getByTestId('drive-row-folder-10'))
+  await waitFor(() => expect(bar).toHaveTextContent('2개 선택'))
+  expect(screen.getByTestId('select-folder-10')).toBeChecked()
+  expect(location()).toBe(`/drive/spaces/${SPACE_ID}`)
+  // 다시 탭하면 해제.
+  await user.click(screen.getByTestId('drive-row-folder-10'))
+  await waitFor(() => expect(bar).toHaveTextContent('1개 선택'))
+
+  await user.click(within(bar).getByTestId('bulk-delete'))
+  await user.click(await screen.findByTestId('drive-confirm-confirm'))
+  await waitFor(() => expect(api.calls).toEqual([
+    { method: 'DELETE', path: `/api/v1/drive/spaces/${SPACE_ID}/items`, body: { fileIds: [70], folderIds: [] } },
+  ]))
+
+  // 새 선택 → ✕ 로 선택 모드 종료, ⋮ 복귀.
+  await waitFor(() => expect(screen.queryByTestId('bulk-toolbar')).not.toBeInTheDocument())
+  longPress(screen.getByTestId('drive-row-file-70'))
+  await user.click(await screen.findByTestId('bulk-clear'))
+  await waitFor(() => expect(screen.queryByTestId('bulk-toolbar')).not.toBeInTheDocument())
+  expect(screen.getByTestId('drive-row-more-file-70')).toBeInTheDocument()
 })
 
 // 선택 모드가 아니면 행 탭은 미리보기(?preview=)로 간다 — 선택 토글로 새면 파일을 열 수 없다.
@@ -187,10 +270,8 @@ test('선택 모드의 하단 일괄 작업 바가 뜨면 업로드 패널이 �
   expect(panel.style.bottom).not.toContain('3.5rem')
 })
 
-/** 길게 누르기 — 브라우저가 보내는 순서(터치 pointerdown → contextmenu → 떼기 → click)대로 직접 보낸다(issueRowActions.test 와 같은 방식). */
-function longPress(target: HTMLElement) {
-  fireEvent.pointerDown(target, { pointerType: 'touch', button: 0 })
-  fireEvent.contextMenu(target)
-  fireEvent.pointerUp(target, { pointerType: 'touch' })
-  fireEvent.click(target)
+/** 이름 변경 입력칸의 선택 범위 [시작, 끝]. */
+function selectionOf(input: HTMLElement) {
+  const el = input as HTMLInputElement
+  return [el.selectionStart, el.selectionEnd]
 }
