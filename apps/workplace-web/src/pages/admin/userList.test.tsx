@@ -5,7 +5,7 @@
 // 설정 사이드바의 워크스페이스 관리 항목 순서(admin-sidebar.spec.ts)도 여기서 본다 — 구성원 화면 옆에 놓이는 사이드바라 한 파일에 모았다.
 // 사람만 요청·「구분」 열 없음(WP-1075)도 여기서 본다. E2E 에 남는 것: 목록 배선(user-list-kind.spec.ts @wiring), 스크롤로 다음 페이지 이어 붙이기(@layout).
 // 대화상자·푸터가 목록 화면 안에 있어 UserListPage 를 renderScreen 으로 띄운다(앱 셸·라우트는 거치지 않는다).
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, expect, test, vi } from 'vitest'
 
@@ -223,6 +223,32 @@ test('아이디는 이름 아래 보조 줄에 보이고, 이메일은 아이디
   expect(within(same).getByTestId('user-list-username')).toHaveTextContent(/^same@example\.com$/)
   const diff = screen.getByRole('button', { name: '사용자 다른값 상세 보기' })
   expect(within(diff).getByTestId('user-list-username')).toHaveTextContent('diff · diff@example.com')
+})
+
+test('구성원 행은 키보드 포커스 때 잘리지 않는 안쪽 2px 링을 보이고, Space 는 페이지를 스크롤하지 않고 상세로 간다 (WP-2475)', async () => {
+  // 위 WP-182 테스트와 같은 renderScreen·핸들러로 사용자 둘(같은값·다른값)을 렌더한다
+  const { location } = renderScreen(<UserListPage />, {
+    path: '/settings/users',
+    handlers: [
+      http.get('/api/v1/members', () =>
+        HttpResponse.json(
+          createPageResponse([
+            createMember({ userId: 1, name: '같은값', username: 'same@example.com', email: 'same@example.com' }),
+            createMember({ userId: 2, name: '다른값', username: 'diff', email: 'diff@example.com' }),
+          ]),
+        ),
+      ),
+    ],
+  })
+  const same = await screen.findByRole('button', { name: '사용자 같은값 상세 보기' })
+  const diff = screen.getByRole('button', { name: '사용자 다른값 상세 보기' })
+  // 바깥 링은 표 감싸개(overflow-x-auto)에 잘리므로 안쪽 링 + 기본 outline 끔이 함께 있어야 한다
+  for (const row of [same, diff]) {
+    expect(row).toHaveClass('focus-visible:ring-2', 'focus-visible:ring-inset', 'focus-visible:ring-ring', 'focus-visible:outline-none')
+  }
+  // Space: 기본 동작(페이지 스크롤)을 막고(fireEvent 가 false 반환) 상세 주소로 이동한다
+  expect(fireEvent.keyDown(diff, { key: ' ' })).toBe(false)
+  await waitFor(() => expect(location()).toBe('/settings/users/2'))
 })
 
 test('다음 페이지가 실패하면 받은 행은 남고 「다시 시도」가 나오며, 자동 로드는 멈추고 누르면 이어 붙는다 (WP-182)', async () => {
