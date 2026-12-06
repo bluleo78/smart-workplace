@@ -544,6 +544,20 @@ describe('정렬 (WP-1238)', () => {
     expect(screen.queryByTestId('quick-filter-clear-all')).not.toBeInTheDocument()
   })
 
+  // WP-2457: closed=all(「완료 모두 보기」)은 보기 옵션이라 0건이어도 필터 빈 상태가 아니라 「이슈가 없습니다」+ 만들기 CTA 다.
+  test('closed=all 만 걸린 0건은 필터 빈 상태가 아니라 「이슈가 없습니다」와 이슈 만들기 CTA 를 보인다', async () => {
+    openList([], { path: `/projects/${KEY}?closed=all` })
+    expect(await screen.findByTestId('empty-no-issues')).toBeInTheDocument()
+    expect(screen.queryByTestId('empty-filter')).not.toBeInTheDocument()
+    expect(screen.getByTestId('empty-create-issue')).toBeInTheDocument()
+  })
+
+  test('closed=all 에 검색어가 함께 걸린 0건은 필터 빈 상태다', async () => {
+    openList([], { path: `/projects/${KEY}?closed=all&q=x` })
+    expect(await screen.findByTestId('empty-filter')).toBeInTheDocument()
+    expect(screen.queryByTestId('empty-no-issues')).not.toBeInTheDocument()
+  })
+
   // WP-2346 리뷰 후속 — subtasks=off 로 행을 숨겨 비었을 때 첫 사용 안내(「새 이슈를 만들어…」) 대신 끈 사실을 알리고 다시 켜게 한다.
   test('「하위 태스크 표시」를 끈 채 0건이면 끈 사실을 알리고, 켜기 단추가 subtasks 키만 지운다', async () => {
     const { user, location } = openList([], { path: `/projects/${KEY}?subtasks=off&sort=createdAt&direction=asc` })

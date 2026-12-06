@@ -12,7 +12,7 @@ import { useCycleProgress, useCycles } from '../../../hooks/queries/useCycles';
 import { useProjectStatusList } from '../../../hooks/queries/useProjectStatuses';
 import { useIssueSelection } from '../../../hooks/useIssueSelection';
 import { buildCycleSections } from '../../../lib/issueCycleSections';
-import { filterOnlyKey, withDefaultIssueScope, withListOrder } from '../../../lib/issueFilters';
+import { filterOnlyKey, hasFilterConditions, withDefaultIssueScope, withListOrder } from '../../../lib/issueFilters';
 import { DEFAULT_COLUMNS, type IssueListColumnKey } from '../../../lib/issueListColumns';
 import { sortOf } from '../../../lib/issueSort';
 import { failedWithoutData } from '../../../lib/queryFailure';
@@ -93,7 +93,8 @@ export function IssueCycleGroupedList({
     });
   }, []);
   const filterKey = filterOnlyKey(filters);
-  const hasActiveFilters = filterKey !== '';
+  // WP-2457: 필터 빈 상태 판정은 hasFilterConditions(closed=all 은 보기 옵션이라 제외). filterKey 는 선택 초기화 키로만 쓴다.
+  const hasActiveFilters = hasFilterConditions(filters);
   // 선택 범위 키 — 표시 옵션(하위 태스크 숨김)은 filterOnlyKey 에서 빠지므로 따로 이어 붙인다.
   // 안 그러면 「하위 태스크 표시」를 꺼서 행이 사라져도 선택이 남아 보이지 않는 이슈에 일괄 작업이 간다(WP-2346).
   const selectionScopeKey = filters.subtasksOff ? `${filterKey}|subtasks=off` : filterKey;

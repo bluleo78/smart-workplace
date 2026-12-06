@@ -124,6 +124,15 @@ export function filterOnlyKey(f: IssueFilters): string {
 }
 
 /**
+ * 「조건이 걸려 있나」 — filterOnlyKey 와 같되 showAllClosed(끝난 이슈 모두 보기)만 필터에서 뺀다.
+ * 까닭: showAllClosed 는 기본 숨김을 푸는 보기 옵션이라, 이것만 켠 상태를 「필터 있음」으로 보면 안 된다(WP-2457).
+ * filterOnlyKey 자체는 바꾸지 않는다 — 「전체」·저장 뷰 판정은 이 옵션도 다른 목록으로 보기 때문이다.
+ */
+export function hasFilterConditions(f: IssueFilters): boolean {
+  return filterOnlyKey({ ...f, showAllClosed: false }) !== '';
+}
+
+/**
  * 필터 지우기(필터 줄·빈 상태 공통)가 새로 쓰는 쿼리에 지금 정렬을 이어 붙인다 — 정렬은 그룹·보기처럼 필터가 아니라 남긴다.
  * carryViewOptions 에 넣지 않는 까닭: 그 함수는 정렬을 바꾸는 쓰기(「기본으로」)도 거치므로, 거기서 옛 정렬을 되살리면 정렬을 지울 수 없다.
  */

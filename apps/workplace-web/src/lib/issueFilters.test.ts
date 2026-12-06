@@ -5,6 +5,7 @@ import {
   carryViewOptions,
   filterOnlyKey,
   filtersToParams,
+  hasFilterConditions,
   overridesClosedHiding,
   parseFilters,
   parseGroupBy,
@@ -615,5 +616,23 @@ describe('parseFilters / filtersToParams — MR 상태', () => {
 
   it('filterOnlyKey 에 들어 「필터 지우기」가 뜨게 한다', () => {
     expect(filterOnlyKey({ ...EMPTY, mrStates: ['NONE'] })).toBe('mrState=NONE');
+  });
+});
+
+// WP-2457: 「끝난 이슈 모두 보기」(showAllClosed)는 보기 옵션이라 필터 조건으로 세지 않는다.
+describe('hasFilterConditions', () => {
+  it('빈 필터는 조건 없음', () => {
+    expect(hasFilterConditions(EMPTY)).toBe(false);
+  });
+  it('showAllClosed 만 켜면 조건 없음 — 하지만 filterOnlyKey 는 여전히 비어 있지 않다', () => {
+    const f = { ...EMPTY, showAllClosed: true };
+    expect(hasFilterConditions(f)).toBe(false);
+    expect(filterOnlyKey(f)).not.toBe('');
+  });
+  it('showAllClosed 와 검색어가 함께면 조건 있음', () => {
+    expect(hasFilterConditions({ ...EMPTY, showAllClosed: true, q: 'abc' })).toBe(true);
+  });
+  it('closedIn 이 있으면 조건 있음', () => {
+    expect(hasFilterConditions({ ...EMPTY, closedIn: 'week' } as typeof EMPTY)).toBe(true);
   });
 });

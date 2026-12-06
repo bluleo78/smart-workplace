@@ -177,7 +177,7 @@ export interface IssueFilterControls {
   facets: FacetDef[];
   filterValue: FilterValue;
   onFilterChange: (next: FilterValue, meta?: FacetChangeMeta) => void;
-  hasActiveFilters: boolean; // filterOnlyKey(filters) !== '' — q 포함·정렬 제외, 빈 상태 단추와 같은 기준(WP-2115)
+  hasActiveFilters: boolean; // filterOnlyKey(filters) !== '' — q·closed=all 포함·정렬 제외(WP-2115). 빈 상태 판정(hasFilterConditions)은 closed=all 을 뺀다(WP-2457)
   setView: (v: IssueView) => void;
   setGroupBy: (g: IssueGroupBy | null) => void;
   visibleGroupOptions: { value: IssueGroupBy | null; label: string }[];
@@ -350,7 +350,7 @@ export function useIssueFilterControls(
 
   // 적용된 필터(검색어 포함, 정렬 제외)가 하나라도 있을 때만 「필터 지우기」를 노출 — 평소엔 숨겨 툴바를 깔끔하게.
   // 필드를 나열하면 칩 없는 필터(마일스톤·에픽 범위·blocked·closed=all 등)가 빠져 단추가 안 뜬다 —
-  // 0건 빈 상태 단추(IssueListView)와 같은 기준 filterOnlyKey 를 쓴다(WP-2115).
+  // filterOnlyKey 를 쓴다(WP-2115) — 0건 빈 상태 판정(IssueListView 의 hasFilterConditions)은 보기 옵션인 closed=all 을 필터로 보지 않아 이 기준과 다르다(WP-2457).
   const hasActiveFilters = filterOnlyKey(filters) !== '';
 
   // URL filters → 범용 FilterValue(순수 함수 filtersToFacetValue). 렌더 값은 filters 가 바뀔 때만 새로 만든다.
