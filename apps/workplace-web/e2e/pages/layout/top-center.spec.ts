@@ -258,17 +258,19 @@ test('1024px + AI 옆 패널 460px — 동그라미가 레일을 가리지 않�
 // 상단 가운데에 「?」 자리 40px 가 더해져(WP-1505) 예전 1180px 은 제목 자리 약 155px 로 동그라미가 되므로 1220px 로 바꿨다.
 // 1280px 이상은 2차 사이드바가 펼쳐져(WP-506) 제목 자리가 오히려 좁아지니 폭을 그보다 키우지 않는다.
 // 1220px 은 1200·1240 사이 중간값이라 같은 이력 구간을 한 번 더 볼 뿐이라 뺐다(WP-2433).
-for (const width of [1200, 1240]) {
-  test(`${width}px + AI 옆 패널 460px — 펼친 알약 단계가 1초간 안정적이다`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+// 창 길이: 원 보고(리뷰)는 3초 창 안의 왕복이었다 — 「1초면 잡힌다」는 왕복이 250ms 재측정 주기로만 생긴다는 추정이라
+// 그보다 느린 원인(폰트·이미지 늦은 로드, 패널 너비 복원)의 왕복은 놓칠 수 있다. 그래서 1200px 은 원 보고 재현 조건 그대로 3초 창을 지키고
+// (부재 확인이라 고정 대기가 불가피하다), 1240px 은 같은 이력 구간의 다른 폭이라 1초 창으로 줄인다(WP-2433 리뷰 후속).
+for (const [width, stableMs] of [[1200, 3000], [1240, 1000]] as const) {
+  test(`${width}px + AI 옆 패널 460px — 펼친 알약 단계가 ${stableMs / 1000}초간 안정적이다`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await page.addInitScript(() => window.localStorage.setItem('ai-side-width', '460'))
     await page.setViewportSize({ width, height: 900 })
     await gotoProject(page)
     await page.getByTestId('chat-launcher').click()
     await expect(page.getByTestId('ai-side-panel')).toBeVisible()
     await expectStage(page, 'expanded')
-    // 부재 확인: 재시도 없이 50ms마다 실측한다. 창은 1초 — 왕복은 관찰자 콜백·250ms 안정 재측정이 단계를 되돌리며 생기는데
-    // 그 주기의 4배라 한 번이라도 되돌리면 잡힌다(옛 3초는 같은 주기를 12번 더 볼 뿐이었다, WP-2433).
-    await expectStays(page, () => renderedStage(page), 'expanded', { ms: 1000, message: '펼친 알약 단계 유지' })
+    // 부재 확인: 재시도 없이 50ms마다 실측한다 — 고정 대기가 불가피한 부재 확인이다(창 길이는 위 주석).
+    await expectStays(page, () => renderedStage(page), 'expanded', { ms: stableMs, message: '펼친 알약 단계 유지' })
     await expectNoOverlap(page)
   })
 }

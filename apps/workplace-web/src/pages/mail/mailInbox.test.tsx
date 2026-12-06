@@ -346,6 +346,7 @@ test('본문 인라인 이미지 cid: 는 첨부를 받아 data URI 로 치환�
   })
   await user.click(await screen.findByTestId('mail-row-10'))
   await waitFor(() => expect(screen.getByTestId('mail-body-html').getAttribute('srcdoc')).toMatch(/<img id="inline" src="data:image\/png;base64,/), { timeout: 10_000 })
+  // 접두만 본다 — jsdom XHR 이 바이너리 응답을 깨뜨려 바이트는 여기서 비교할 수 없다. 바이트·배선은 src/api/mailMessages.test.ts 머리 주석 참조.
   // 매칭 없는 cid 는 원문 그대로 둔다.
   expect(screen.getByTestId('mail-body-html').getAttribute('srcdoc')).toContain('src="cid:none.png"')
   // 인라인 이미지(5)만 받아 왔고(PDF 첨부 6 은 받지 않음), 첨부 목록에는 일반 첨부(6)만 남는다.

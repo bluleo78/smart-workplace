@@ -20,6 +20,8 @@ import { type RequestTracker, trackRequests } from './requests'
 
 const PDF = SAMPLE_PDF
 const PNG = solidPng(40, 30)
+/** 업로드 이미지(shot.png, 801) 원본 바이트 — 뷰어 ⬇ 가 받은 파일과 비교용. */
+export const SHOT_PNG = PNG
 /** 드라이브 링크(텍스트) 본문 — 뷰어 본문에 그대로 보이는지 확인용. */
 export const LINK_TEXT = '링크로 공유한 회의록입니다'
 /** 본인 메시지 memo 첨부 본문. */
