@@ -42,6 +42,7 @@ export function PresenceAvatar({ person, className, ...rest }: { person: Presenc
           {avatarInitials(person.name)}
         </AvatarPicture>
       </AvatarFallback>
+      {/* 다크 dark: 덮어쓰기는 모양용(옅은 배경 + ai-accent 글리프, wiki-editor.css 의 ✦ 태그와 같은 톤) — 대비는 다크 ai-accent-foreground 가 어두워져(WP-2469) 없어도 4.5:1 이상 */}
       {person.aiWriting && (
         <AvatarBadge
           data-testid={`wiki-presence-ai-${person.userId}`}

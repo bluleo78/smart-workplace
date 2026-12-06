@@ -97,8 +97,9 @@
   background: var(--ai-accent);
   color: var(--ai-accent-foreground);
 }
-/* 다크: 밝은 ai-accent 위 흰 글자는 2.5:1 로 본문 대비(4.5:1) 미달 — 옅은 배경(ai-accent-subtle) + ai-accent 글자(7.0:1)로 바꾸고
-   테두리(ai-accent)로 어두운 본문 배경과 경계를 둔다. */
+/* 다크: 다크 ai-accent-foreground 가 어두운 글자라(WP-2469) 채움 태그도 이미 4.5:1 이상이지만(7.2:1), 본문 안 작은 태그가 꽉 찬 밝은 보라로
+   튀지 않게 옅은 배경(ai-accent-subtle) + ai-accent 글자(7.0:1)로 눌러 두고 테두리(ai-accent)로 어두운 본문 배경과 경계를 둔다.
+   대비를 위한 덮어쓰기가 아니라 모양을 위한 것이다 — 지워도 대비는 깨지지 않는다. */
 .dark .wiki-editor .ProseMirror .wiki-ai-marker__tag {
   background: var(--ai-accent-subtle);
   color: var(--ai-accent);
