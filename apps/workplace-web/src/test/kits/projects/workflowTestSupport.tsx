@@ -1,5 +1,5 @@
 import { type QueryClient, useQueryClient } from '@tanstack/react-query'
-import { http, HttpResponse } from 'msw'
+import { http, HttpResponse, type RequestHandler } from 'msw'
 import { type ReactNode, useEffect } from 'react'
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, vi } from 'vitest'
@@ -40,8 +40,10 @@ export const workflowDetail = {
 }
 
 /** 편집기와 탭 레이아웃을 같은 네트워크 계약으로 띄운다. */
-export function renderWorkflow({ manager = true, empty = false, enterTab = true, personal = false, multiple = false, search = '' }: {
+export function renderWorkflow({ manager = true, empty = false, enterTab = true, personal = false, multiple = false, search = '', handlers = [] }: {
   manager?: boolean; empty?: boolean; enterTab?: boolean; personal?: boolean; multiple?: boolean; search?: string
+  /** 기본 목 위에 덧씌울 핸들러 — 그리기 전에 등록돼 첫 요청부터 이 응답을 받는다(WP-2473 리뷰 후속) */
+  handlers?: RequestHandler[]
 } = {}) {
   const summary = { id: 42, name: '작업 정리', enabled: false, activeVersionNo: 2, draftChanged: false }
   const summaries = multiple ? [summary, { ...summary, id: 43, name: '다른 워크플로우', activeVersionNo: null }] : [summary]
@@ -81,6 +83,7 @@ export function renderWorkflow({ manager = true, empty = false, enterTab = true,
       model: { nodes: [{ key: 'check', type: 'agent_task', name: '확인' }] },
     })),
   )
+  server.use(...handlers)
   // 기본 보기는 그래프(WP-2090) — 대부분의 테스트가 YAML 편집기를 바로 쓰므로 주소를 지정하지 않으면 ?view=yaml 로 연다.
   const target = enterTab ? '/projects/WP/workflow' + (search || '?view=yaml') : '/projects/WP/overview'
   /** 어시스턴트가 실제로 받은 작성 대기 문구를 검증한다. */

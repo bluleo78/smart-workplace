@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { delay, http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse, type RequestHandler } from 'msw'
 import { toast } from 'sonner'
 import { expect, it, onTestFinished, vi } from 'vitest'
 
@@ -2051,11 +2051,14 @@ const emptyRole = { key: 'tester', name: '테스터', users: [] as typeof tester
 const filledRole = { ...emptyRole, users: [tester] }
 type WorkflowProblemList = (typeof assignmentMissing)[]
 
-/** 상세·지정표·구성원 응답을 돌려 가며 지정 저장 흐름을 만든다 — detail 은 호출 순서대로 응답 목록을 쓰고 마지막 것을 반복한다. */
-function mockAssignmentFlow({ details, assigned = false, putStatus }: { details: WorkflowProblemList[]; assigned?: boolean; putStatus?: number }) {
+/**
+ * 상세·지정표·구성원 응답을 돌려 가며 지정 저장 흐름을 만든다 — detail 은 호출 순서대로 응답 목록을 쓰고 마지막 것을 반복한다.
+ * 핸들러는 renderWorkflow({ handlers }) 로 그리기 전에 등록한다 — 첫 GET 이 기본 목으로 가지 않게(호출 수 단언이 순서에 기대지 않게).
+ */
+function assignmentFlow({ details, assigned = false, putStatus }: { details: WorkflowProblemList[]; assigned?: boolean; putStatus?: number }) {
   const calls = { detail: 0, validate: 0, assignments: 0 }
   let current = assigned
-  server.use(
+  const handlers: RequestHandler[] = [
     http.get('/api/v1/workflows/42', () => {
       const problems = details[Math.min(calls.detail, details.length - 1)]
       calls.detail += 1
@@ -2073,8 +2076,8 @@ function mockAssignmentFlow({ details, assigned = false, putStatus }: { details:
       current = !current
       return HttpResponse.json({ roles: [current ? filledRole : emptyRole], nodes: [], warnings: [] })
     }),
-  )
-  return calls
+  ]
+  return { calls, handlers }
 }
 
 /** 그래프 보기에서 워크플로우 서랍을 열고 「테스터」 역할을 펼친다. */
@@ -2086,8 +2089,8 @@ async function openTesterRole() {
 }
 
 it('편집 없이 역할 구성원을 지정하면 상세를 다시 받아 문제 목록이 바뀐다', async () => {
-  renderWorkflow({ search: '?view=graph' })
-  const calls = mockAssignmentFlow({ details: [[assignmentMissing], []] })
+  const { calls, handlers } = assignmentFlow({ details: [[assignmentMissing], []] })
+  renderWorkflow({ search: '?view=graph', handlers })
   const drawer = await openTesterRole()
   expect(await within(drawer).findByText(MISSING_MESSAGE)).toBeVisible()
   expect(calls.detail).toBe(1)
@@ -2100,8 +2103,8 @@ it('편집 없이 역할 구성원을 지정하면 상세를 다시 받아 문�
 })
 
 it('역할 구성원을 빼면 상세를 다시 받아 경고가 다시 생긴다', async () => {
-  renderWorkflow({ search: '?view=graph' })
-  const calls = mockAssignmentFlow({ details: [[], [assignmentMissing]], assigned: true })
+  const { calls, handlers } = assignmentFlow({ details: [[], [assignmentMissing]], assigned: true })
+  renderWorkflow({ search: '?view=graph', handlers })
   const drawer = await openTesterRole()
   await userEvent.click(await within(drawer).findByRole('button', { name: '이기획 빼기' }))
 
@@ -2110,8 +2113,8 @@ it('역할 구성원을 빼면 상세를 다시 받아 경고가 다시 생긴�
 })
 
 it('지정 저장이 실패하면 상세를 다시 받지 않는다', async () => {
-  renderWorkflow({ search: '?view=graph' })
-  const calls = mockAssignmentFlow({ details: [[assignmentMissing], []], putStatus: 500 })
+  const { calls, handlers } = assignmentFlow({ details: [[assignmentMissing], []], putStatus: 500 })
+  renderWorkflow({ search: '?view=graph', handlers })
   const drawer = await openTesterRole()
   await userEvent.click(within(drawer).getByRole('button', { name: '+ 구성원' }))
   const before = calls.assignments
@@ -2124,16 +2127,14 @@ it('지정 저장이 실패하면 상세를 다시 받지 않는다', async () =
 })
 
 it('편집 중 역할 구성원을 지정하면 검증을 다시 불러 새 문제 목록을 보인다', async () => {
-  renderWorkflow({ search: '?view=graph' })
-  const calls = mockAssignmentFlow({ details: [[]] })
-  let release!: () => void
-  const hold = new Promise<void>((resolve) => { release = resolve })
-  server.use(http.post('/api/v1/workflows/validate', async () => {
+  const { calls, handlers } = assignmentFlow({ details: [[]] })
+  const hold = gate()
+  renderWorkflow({ search: '?view=graph', handlers: [...handlers, http.post('/api/v1/workflows/validate', async () => {
     calls.validate += 1
     if (calls.validate === 1) return HttpResponse.json({ problems: [assignmentMissing] })
-    await hold
+    await hold.promise
     return HttpResponse.json({ problems: [] })
-  }))
+  })] })
   // 서랍의 「+ 역할」로 YAML 을 바꿔 편집(edit)을 만든다 — 이후 문제 목록은 검증 응답에서 온다.
   const drawer = await openTesterRole()
   await userEvent.click(within(drawer).getByRole('button', { name: '+ 역할' }))
@@ -2148,6 +2149,69 @@ it('편집 중 역할 구성원을 지정하면 검증을 다시 불러 새 문�
   // 응답 전에는 지난 결과가 목록에 그대로 보이되 「지난 결과」로 표시돼 고치기 단추가 꺼진다(이미 고친 문제를 다시 누르지 않게)
   expect(screen.getByText(MISSING_MESSAGE)).toBeVisible()
   expect(screen.getByRole('button', { name: /검사 결과 .*\(지난 결과\)/ })).toBeInTheDocument()
-  release()
+  hold.release()
   await waitFor(() => expect(screen.queryByText(MISSING_MESSAGE)).not.toBeInTheDocument())
+})
+
+it('편집 중 지정 변경 전 검증이 실패했으면 다시 검증하는 동안 실패 안내를 함께 보이지 않는다', async () => {
+  const { calls, handlers } = assignmentFlow({ details: [[]] })
+  const hold = gate()
+  renderWorkflow({ search: '?view=graph', handlers: [...handlers, http.post('/api/v1/workflows/validate', async () => {
+    calls.validate += 1
+    if (calls.validate === 1) return HttpResponse.json({ message: 'x' }, { status: 500 })
+    await hold.promise
+    return HttpResponse.json({ problems: [] })
+  })] })
+  const drawer = await openTesterRole()
+  await userEvent.click(within(drawer).getByRole('button', { name: '+ 역할' }))
+  expect((await screen.findAllByText('검증 결과를 불러오지 못했습니다.')).length).toBeGreaterThan(0)
+
+  await userEvent.click(within(drawer).getAllByRole('button', { name: '+ 구성원' })[0])
+  await userEvent.click(within(screen.getByRole('listbox')).getByText('이기획'))
+
+  // 지정이 바뀐 뒤의 옛 실패는 지난 결과다 — 「검사 중」과 실패 안내가 함께 보이지 않는다
+  await waitFor(() => expect(calls.validate).toBeGreaterThanOrEqual(2))
+  expect(screen.queryByText('검증 결과를 불러오지 못했습니다.')).not.toBeInTheDocument()
+  expect(screen.getAllByText('검증 중…').length).toBeGreaterThan(0)
+  hold.release()
+  // 새 응답(문제 없음)이 오면 검사 중이 끝나고 실패 안내도 돌아오지 않는다
+  await waitFor(() => expect(screen.queryAllByText('검증 중…')).toHaveLength(0))
+  expect(screen.queryByText('검증 결과를 불러오지 못했습니다.')).not.toBeInTheDocument()
+})
+
+it('지정표 첫 조회가 한 번 실패하면 재시도를 기다리지 않고 검증한다', async () => {
+  let validates = 0
+  renderWorkflow({ handlers: [
+    http.get('/api/v1/workflows/42/assignments', () => HttpResponse.json({ message: 'x' }, { status: 500 })),
+    http.post('/api/v1/workflows/validate', () => {
+      validates += 1
+      return HttpResponse.json({ problems: [askWarning] })
+    }),
+  ] })
+  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 하나\nnodes:\n  review: {}' } })
+  expect(await screen.findByRole('button', { name: '검사 결과 경고 1' })).toBeVisible()
+  expect(validates).toBe(1)
+})
+
+it('지정표를 받기 전에 편집을 시작하면 지정표가 온 뒤 한 번만 검증한다', async () => {
+  const assignmentsGate = gate()
+  let validates = 0
+  renderWorkflow({ handlers: [
+    http.get('/api/v1/workflows/42/assignments', async () => {
+      await assignmentsGate.promise
+      return HttpResponse.json({ roles: [], nodes: [], warnings: [] })
+    }),
+    http.post('/api/v1/workflows/validate', () => {
+      validates += 1
+      return HttpResponse.json({ problems: [askWarning] })
+    }),
+  ] })
+  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 하나\nnodes:\n  review: {}' } })
+  // 부재 확인이라 고정 대기가 불가피하다 — 지연 검증(350ms)이 지나도 지정표 응답 전에는 검증을 부르지 않는다
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)) })
+  expect(validates).toBe(0)
+
+  assignmentsGate.release()
+  expect(await screen.findByRole('button', { name: '검사 결과 경고 1' })).toBeVisible()
+  expect(validates).toBe(1)
 })
