@@ -1,5 +1,6 @@
 package com.workplace.messaging.service;
 
+import static com.workplace.jooq.Tables.CHANNEL;
 import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.ROLE;
 import static com.workplace.jooq.Tables.TENANT;
@@ -13,6 +14,7 @@ import com.workplace.messaging.dto.ChannelMemberResponse;
 import com.workplace.messaging.dto.ChannelResponse;
 import com.workplace.messaging.exception.AgentCannotOwnChannelException;
 import com.workplace.messaging.exception.ChannelForbiddenException;
+import com.workplace.messaging.exception.ChannelNotFoundException;
 import com.workplace.messaging.exception.OwnershipTransferRequiredException;
 import com.workplace.messaging.repository.ChannelMemberRepository;
 import com.workplace.support.IntegrationTestBase;
@@ -100,6 +102,47 @@ class ChannelMemberServiceTest extends IntegrationTestBase {
         .set(MEMBERSHIP.STATUS, "ACTIVE")
         .execute();
     return id;
+  }
+
+  @Test
+  void listMembers_publicChannelNonMember_returnsMembers() {
+    // 공개 채널은 누구나 참여할 수 있어 비멤버도 참여 전에 명단을 본다(WP-2453).
+    long owner = seedUser();
+    long outsider = seedUser();
+    ChannelResponse ch = channelService.create(owner, "공개", "PUBLIC");
+
+    List<ChannelMemberResponse> members = memberService.listMembers(outsider, ch.id());
+
+    assertThat(members).hasSize(1);
+    assertThat(members.get(0).userId()).isEqualTo(owner);
+    assertThat(members.get(0).role()).isEqualTo("OWNER");
+  }
+
+  @Test
+  void listMembers_privateChannelNonMember_notFound() {
+    // 비공개 채널 비멤버에게는 없는 채널과 같은 404 — 존재를 숨긴다.
+    long owner = seedUser();
+    long outsider = seedUser();
+    ChannelResponse ch = channelService.create(owner, "비공개", "PRIVATE");
+
+    assertThatThrownBy(() -> memberService.listMembers(outsider, ch.id()))
+        .isInstanceOf(ChannelNotFoundException.class);
+  }
+
+  @Test
+  void listMembers_dmNonMember_notFound_evenIfVisibilityPublic() {
+    // DM 비멤버에게도 404 — 공개 범위 값이 PUBLIC 으로 남은 DM(기본값 등)이라도 종류로 걸러 참여자를 드러내지 않는다(WP-2453).
+    long a = seedUser();
+    long b = seedUser();
+    long outsider = seedUser();
+    long dmChannelId = dmService.createOrGet(a, List.of(b)).dm().id();
+    dsl.update(CHANNEL)
+        .set(CHANNEL.VISIBILITY, "PUBLIC")
+        .where(CHANNEL.ID.eq(dmChannelId))
+        .execute();
+
+    assertThatThrownBy(() -> memberService.listMembers(outsider, dmChannelId))
+        .isInstanceOf(ChannelNotFoundException.class);
   }
 
   @Test

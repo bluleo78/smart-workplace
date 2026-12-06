@@ -13,6 +13,7 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
+import { LoadErrorState } from '@/components/LoadErrorState'
 import type { GroupOption } from '@/components/members/groupOptions'
 import { PeopleAndDepartmentPicker } from '@/components/members/PeopleAndDepartmentPicker'
 import { addPersonalGroupWithNotice } from '@/components/members/personalGroups'
@@ -31,11 +32,13 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useChannelMemberGroups, useChannelMembers } from '@/hooks/queries/useChannelMembers'
 import { useLeaveChannel } from '@/hooks/queries/useChannelMutations'
+import { useJoinChannel } from '@/hooks/queries/useJoinChannel'
 import {
   useAddChannelMembersFromGroup,
   useAddMember,
@@ -45,7 +48,8 @@ import {
   useUpdateMemberRole,
 } from '@/hooks/queries/useMemberMutations'
 import { useAuth } from '@/hooks/useAuth'
-import { assignableChannelRoles, canManageChannel, channelRoleLabel } from '@/lib/channelRoles'
+import { extractApiError } from '@/lib/api-error'
+import { assignableChannelRoles, canJoinChannel, canManageChannel, channelRoleLabel } from '@/lib/channelRoles'
 import { cn, directionParticle, objectParticle } from '@/lib/utils'
 import type { ChannelMemberResponse, ChannelRole, ChannelVisibility } from '@/types/messaging'
 
@@ -77,21 +81,31 @@ export function ChannelMembersPanel({
   channelId,
   myRole,
   visibility,
+  member,
+  archived,
   open,
   onOpenChange,
+  onJoined,
 }: {
   channelId: number
   myRole: ChannelRole | null
   /** 채널 공개 범위 — 비공개(PRIVATE)만 조직도 부서를 멤버로 둔다(WP-1058). */
   visibility: ChannelVisibility
+  /** 내가 이 채널의 멤버인가 — 비멤버(공개 채널 구경)에게는 나가기 대신 참여를 보인다(WP-2453). */
+  member: boolean
+  /** 보관된 채널인가 — 보관된 공개 채널은 비멤버가 참여할 수 없어 단추를 숨긴다. */
+  archived: boolean
   open: boolean
   onOpenChange: (v: boolean) => void
+  /** 이 창에서 참여에 성공했을 때 — 채널 화면이 읽음 기준점을 참여 직전 값으로 얼린다(WP-2453). */
+  onJoined?: () => void
 }) {
   const { user } = useAuth()
   const navigate = useNavigate()
   const isPrivate = visibility === 'PRIVATE'
   // 패널 열린 동안에만 멤버 조회. 멤버 부서는 비공개 채널만 받는다(공개 채널은 서버가 400).
-  const { data: members } = useChannelMembers(channelId, open)
+  const membersQuery = useChannelMembers(channelId, open)
+  const { data: members } = membersQuery
   const groups = useChannelMemberGroups(channelId, open && isPrivate)
   const addMember = useAddMember(channelId)
   const removeMember = useRemoveMember(channelId)
@@ -100,6 +114,14 @@ export function ChannelMembersPanel({
   const removeGroup = useRemoveMemberGroup(channelId)
   const addFromPersonalGroup = useAddChannelMembersFromGroup(channelId)
   const leave = useLeaveChannel()
+  const join = useJoinChannel()
+  // 처음 조회가 실패해 보일 목록이 없을 때만 실패 안내를 띄운다 — 받아 둔 목록이 있으면 재조회 실패에도 그대로 보인다.
+  const listFailed = membersQuery.isError && !members
+  const canJoin = canJoinChannel({ member, visibility, archived })
+  // 참여는 성공했지만 상세가 다시 받아져 멤버로 바뀌기 전 — 그 사이 다시 눌러 두 번 보내지 않게 잠근다.
+  // 멤버로 바뀌면 푼다(뒤에 내보내져 다시 비멤버가 되면 다시 참여할 수 있게).
+  const [awaitingMember, setAwaitingMember] = useState(false)
+  if (awaitingMember && member) setAwaitingMember(false)
   const [searchOpen, setSearchOpen] = useState(false)
   // 나가기 확인 다이얼로그 열림 상태 — AlertDialog 로 직접 제어.
   const [confirmLeave, setConfirmLeave] = useState(false)
@@ -182,6 +204,7 @@ export function ChannelMembersPanel({
         <DialogContent data-testid="channel-members-panel">
           <DialogHeader>
             <DialogTitle>멤버</DialogTitle>
+            <DialogDescription className="sr-only">채널 멤버 목록</DialogDescription>
           </DialogHeader>
 
           {/* OWNER/ADMIN 만 멤버 추가 가능 — 사람·내 그룹, 비공개 채널은 조직도 부서도(WP-1058). */}
@@ -206,176 +229,216 @@ export function ChannelMembersPanel({
             />
           )}
 
-          <div className="max-h-80 space-y-1 overflow-y-auto">
-            {/* 부서 행(WP-1058) — 사람 목록 위. 펼치면 이 채널에 그 부서로 들어온 사람(viaGroupIds 에 그 부서가 있는 멤버)을 역할과 함께 보인다. */}
-            {memberGroups.map((g) => {
-              const expanded = expandedGroups.has(g.groupId)
-              const covered = coveredByGroup.get(g.groupId) ?? []
-              return (
-                <div key={`g${g.groupId}`}>
+          {/* 첫 조회 중 — 빈 목록으로 「멤버가 없다」고 오해하지 않게 알린다. */}
+          {membersQuery.isPending && (
+            <p className="py-2 text-sm text-muted-foreground" data-testid="channel-members-loading">
+              불러오는 중…
+            </p>
+          )}
+
+          {/* 목록 조회 실패 — 서버 이유와 다시 시도를 보인다. 실패한 채 빈 목록을 그리면 「멤버가 없다」로 오해한다(WP-2453).
+              이미 받아 둔 목록이 있으면(백그라운드 재조회 실패) 그 목록을 그대로 둔다. */}
+          {listFailed ? (
+            <LoadErrorState
+              className="py-6"
+              title="멤버 목록을 불러오지 못했습니다"
+              description={extractApiError(membersQuery.error, '일시적인 문제일 수 있어요. 잠시 뒤 다시 시도해 주세요')}
+              queries={[membersQuery]}
+              testId="channel-members-error"
+            />
+          ) : (
+            <div className="max-h-80 space-y-1 overflow-y-auto">
+              {/* 부서 행(WP-1058) — 사람 목록 위. 펼치면 이 채널에 그 부서로 들어온 사람(viaGroupIds 에 그 부서가 있는 멤버)을 역할과 함께 보인다. */}
+              {memberGroups.map((g) => {
+                const expanded = expandedGroups.has(g.groupId)
+                const covered = coveredByGroup.get(g.groupId) ?? []
+                return (
+                  <div key={`g${g.groupId}`}>
+                    <div
+                      data-testid={`member-group-row-${g.groupId}`}
+                      className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+                    >
+                      <button
+                        type="button"
+                        aria-label={`${g.name} 구성원 ${expanded ? '접기' : '펼치기'}`}
+                        aria-expanded={expanded}
+                        onClick={() => toggleGroup(g.groupId)}
+                        className="-ml-1 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted"
+                        data-testid={`member-group-toggle-${g.groupId}`}
+                      >
+                        <ChevronRight className={cn('size-3.5 transition-transform', expanded && 'rotate-90')} aria-hidden="true" />
+                      </button>
+                      <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                        <Building2 className="size-3.5" />
+                      </span>
+                      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <span className="truncate">{g.name}</span>
+                        <span className="shrink-0 text-muted-foreground">· {g.memberCount}명</span>
+                        <span className="shrink-0 rounded border px-1 text-[11px] leading-4 text-muted-foreground">조직</span>
+                      </span>
+                      {canManage && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          data-testid={`member-group-remove-${g.groupId}`}
+                          onClick={() => setConfirmRemoveGroup({ groupId: g.groupId, name: g.name })}
+                          aria-label={`조직 ${g.name} 제거`}
+                        >
+                          제거
+                        </Button>
+                      )}
+                    </div>
+                    {expanded && (
+                      <ul className="mb-1 ml-14 space-y-0.5 text-xs" data-testid={`member-group-members-${g.groupId}`}>
+                        {covered.length === 0 ? (
+                          <li className="text-muted-foreground">이 채널에 들어온 구성원이 없습니다</li>
+                        ) : (
+                          covered.map((m) => (
+                            <li
+                              key={m.userId}
+                              className="flex min-w-0 items-center gap-1.5"
+                              data-testid={`member-group-member-${g.groupId}-${m.userId}`}
+                            >
+                              <span className="truncate">{m.name}</span>
+                              {/* 역할 뱃지는 펼침에서도 보인다 — 부서로 들어온 사람 중 누가 관리자인지 한눈에. 바꾸기·내보내기는 사람 목록 줄에서. */}
+                              <Badge variant="secondary" className="shrink-0" data-testid={`member-group-member-role-${g.groupId}-${m.userId}`}>
+                                {channelRoleLabel(m.role)}
+                              </Badge>
+                            </li>
+                          ))
+                        )}
+                      </ul>
+                    )}
+                  </div>
+                )
+              })}
+              {/* 부서 목록을 못 받으면 부서 행이 빠진 채라 알린다 — 부서로만 들어온 사람이 왜 있는지 모르게 되지 않게. */}
+              {isPrivate && groups.isError && (
+                <p className="px-2 py-1.5 text-sm text-destructive" data-testid="member-groups-error">
+                  조직 멤버를 불러오지 못했습니다
+                </p>
+              )}
+              {members?.map((m) => {
+                // 본인 여부 — 본인은 select/제거 버튼 미노출(자기 자신을 건드리지 않음).
+                const isSelf = m.userId === user?.id
+                // 직접 초대 여부 — 부서로만 들어온 사람은 「개발팀으로 참여」, 직접 + 부서면 「개발팀에도 속함」(부서 이름을 알 때만).
+                const direct = m.direct
+                const viaNames = viaNamesOf(m)
+                const via = viaLabel(direct, viaNames)
+                const canChangeRole = isOwner && !isSelf
+                const roleHintId = `member-role-hint-${m.userId}`
+                return (
                   <div
-                    data-testid={`member-group-row-${g.groupId}`}
+                    key={m.userId}
+                    data-testid={`member-row-${m.userId}`}
                     className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm"
                   >
-                    <button
-                      type="button"
-                      aria-label={`${g.name} 구성원 ${expanded ? '접기' : '펼치기'}`}
-                      aria-expanded={expanded}
-                      onClick={() => toggleGroup(g.groupId)}
-                      className="-ml-1 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted"
-                      data-testid={`member-group-toggle-${g.groupId}`}
-                    >
-                      <ChevronRight className={cn('size-3.5 transition-transform', expanded && 'rotate-90')} aria-hidden="true" />
-                    </button>
-                    <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                      <Building2 className="size-3.5" />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate">{m.name}</span>
+                      {via && (
+                        <span className="truncate text-xs text-muted-foreground" data-testid={`member-via-${m.userId}`}>
+                          {via}
+                        </span>
+                      )}
+                      {/* 부서로만 들어온 사람의 역할 안내 — 직접 초대하거나 관리자로 올리면 직접 멤버로 남아 부서에서 빠져도 채널에 남는다. */}
+                      {canChangeRole && !direct && (
+                        <span id={roleHintId} className="text-xs text-muted-foreground" data-testid={roleHintId}>
+                          직접 초대하거나 관리자로 지정하면 부서와 상관없이 채널에 남습니다
+                        </span>
+                      )}
                     </span>
-                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                      <span className="truncate">{g.name}</span>
-                      <span className="shrink-0 text-muted-foreground">· {g.memberCount}명</span>
-                      <span className="shrink-0 rounded border px-1 text-[11px] leading-4 text-muted-foreground">조직</span>
-                    </span>
-                    {canManage && (
+                    {/* 정지된 구성원 표시 — 로그인할 수 없는 사람을 다른 멤버와 구분한다(WP-723). */}
+                    {m.active === false && (
+                      <Badge variant="outline" className="shrink-0" data-testid={`member-inactive-${m.userId}`}>
+                        비활성
+                      </Badge>
+                    )}
+                    {/* OWNER 는 타인 역할을 네이티브 select 로 변경 가능.
+                        shadcn Select(Radix)는 Playwright selectOption 미동작 → 네이티브 select 사용. */}
+                    {canChangeRole ? (
+                      <select
+                        data-testid={`member-role-select-${m.userId}`}
+                        value={m.role}
+                        // 역할 변경이 도는 동안 잠근다 — 소유권을 넘긴 직후 목록이 다시 오기 전에 또 넘기기를 시작하지 않게(WP-1131).
+                        disabled={updateRole.isPending}
+                        onChange={(e) => {
+                          const role = e.target.value as ChannelRole
+                          // 소유권 이전은 확인 뒤에. 관리자·멤버 사이는 되돌릴 수 있어 바로 바꾼다.
+                          if (role === 'OWNER') setConfirmTransfer({ userId: m.userId, name: m.name })
+                          else updateRole.mutate({ userId: m.userId, role })
+                        }}
+                        className="rounded border bg-background px-1 py-0.5 text-xs"
+                        aria-label={`${m.name} 역할 변경`}
+                        aria-describedby={!direct ? roleHintId : undefined}
+                      >
+                        {/* AGENT(AI 봇)·정지된 사람은 채널 OWNER 가 될 수 없음(#598·WP-1131) — 옵션 자체를 제거해 시도를 UX 상에서 차단. */}
+                        {assignableChannelRoles(m).map((r) => (
+                          <option key={r} value={r}>
+                            {channelRoleLabel(r)}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <Badge variant="secondary" data-testid={`member-role-${m.userId}`}>
+                        {channelRoleLabel(m.role)}
+                      </Badge>
+                    )}
+                    {/* OWNER/ADMIN 은 타인 제거 가능(본인 제외). OWNER 는 제거 불가(백엔드 403) → 버튼 숨김.
+                        부서로 들어온 사람도 내보낼 수 있다 — 서버가 그 부서 대상에서 이 사람을 뺀다(확인 문구가 알린다). */}
+                    {canManage && !isSelf && m.role !== 'OWNER' && (
                       <Button
                         size="sm"
                         variant="ghost"
-                        data-testid={`member-group-remove-${g.groupId}`}
-                        onClick={() => setConfirmRemoveGroup({ groupId: g.groupId, name: g.name })}
-                        aria-label={`조직 ${g.name} 제거`}
+                        data-testid={`member-remove-${m.userId}`}
+                        onClick={() =>
+                          setConfirmRemove({ userId: m.userId, name: m.name, viaNote: m.viaGroupIds.length > 0 ? viaGroupKickNote(viaNames) : null })
+                        }
+                        aria-label={`${m.name} 제거`}
                       >
                         제거
                       </Button>
                     )}
                   </div>
-                  {expanded && (
-                    <ul className="mb-1 ml-14 space-y-0.5 text-xs" data-testid={`member-group-members-${g.groupId}`}>
-                      {covered.length === 0 ? (
-                        <li className="text-muted-foreground">이 채널에 들어온 구성원이 없습니다</li>
-                      ) : (
-                        covered.map((m) => (
-                          <li
-                            key={m.userId}
-                            className="flex min-w-0 items-center gap-1.5"
-                            data-testid={`member-group-member-${g.groupId}-${m.userId}`}
-                          >
-                            <span className="truncate">{m.name}</span>
-                            {/* 역할 뱃지는 펼침에서도 보인다 — 부서로 들어온 사람 중 누가 관리자인지 한눈에. 바꾸기·내보내기는 사람 목록 줄에서. */}
-                            <Badge variant="secondary" className="shrink-0" data-testid={`member-group-member-role-${g.groupId}-${m.userId}`}>
-                              {channelRoleLabel(m.role)}
-                            </Badge>
-                          </li>
-                        ))
-                      )}
-                    </ul>
-                  )}
-                </div>
-              )
-            })}
-            {/* 부서 목록을 못 받으면 부서 행이 빠진 채라 알린다 — 부서로만 들어온 사람이 왜 있는지 모르게 되지 않게. */}
-            {isPrivate && groups.isError && (
-              <p className="px-2 py-1.5 text-sm text-destructive" data-testid="member-groups-error">
-                조직 멤버를 불러오지 못했습니다
-              </p>
-            )}
-            {members?.map((m) => {
-              // 본인 여부 — 본인은 select/제거 버튼 미노출(자기 자신을 건드리지 않음).
-              const isSelf = m.userId === user?.id
-              // 직접 초대 여부 — 부서로만 들어온 사람은 「개발팀으로 참여」, 직접 + 부서면 「개발팀에도 속함」(부서 이름을 알 때만).
-              const direct = m.direct
-              const viaNames = viaNamesOf(m)
-              const via = viaLabel(direct, viaNames)
-              const canChangeRole = isOwner && !isSelf
-              const roleHintId = `member-role-hint-${m.userId}`
-              return (
-                <div
-                  key={m.userId}
-                  data-testid={`member-row-${m.userId}`}
-                  className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-                >
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate">{m.name}</span>
-                    {via && (
-                      <span className="truncate text-xs text-muted-foreground" data-testid={`member-via-${m.userId}`}>
-                        {via}
-                      </span>
-                    )}
-                    {/* 부서로만 들어온 사람의 역할 안내 — 직접 초대하거나 관리자로 올리면 직접 멤버로 남아 부서에서 빠져도 채널에 남는다. */}
-                    {canChangeRole && !direct && (
-                      <span id={roleHintId} className="text-xs text-muted-foreground" data-testid={roleHintId}>
-                        직접 초대하거나 관리자로 지정하면 부서와 상관없이 채널에 남습니다
-                      </span>
-                    )}
-                  </span>
-                  {/* 정지된 구성원 표시 — 로그인할 수 없는 사람을 다른 멤버와 구분한다(WP-723). */}
-                  {m.active === false && (
-                    <Badge variant="outline" className="shrink-0" data-testid={`member-inactive-${m.userId}`}>
-                      비활성
-                    </Badge>
-                  )}
-                  {/* OWNER 는 타인 역할을 네이티브 select 로 변경 가능.
-                      shadcn Select(Radix)는 Playwright selectOption 미동작 → 네이티브 select 사용. */}
-                  {canChangeRole ? (
-                    <select
-                      data-testid={`member-role-select-${m.userId}`}
-                      value={m.role}
-                      // 역할 변경이 도는 동안 잠근다 — 소유권을 넘긴 직후 목록이 다시 오기 전에 또 넘기기를 시작하지 않게(WP-1131).
-                      disabled={updateRole.isPending}
-                      onChange={(e) => {
-                        const role = e.target.value as ChannelRole
-                        // 소유권 이전은 확인 뒤에. 관리자·멤버 사이는 되돌릴 수 있어 바로 바꾼다.
-                        if (role === 'OWNER') setConfirmTransfer({ userId: m.userId, name: m.name })
-                        else updateRole.mutate({ userId: m.userId, role })
-                      }}
-                      className="rounded border bg-background px-1 py-0.5 text-xs"
-                      aria-label={`${m.name} 역할 변경`}
-                      aria-describedby={!direct ? roleHintId : undefined}
-                    >
-                      {/* AGENT(AI 봇)·정지된 사람은 채널 OWNER 가 될 수 없음(#598·WP-1131) — 옵션 자체를 제거해 시도를 UX 상에서 차단. */}
-                      {assignableChannelRoles(m).map((r) => (
-                        <option key={r} value={r}>
-                          {channelRoleLabel(r)}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <Badge variant="secondary" data-testid={`member-role-${m.userId}`}>
-                      {channelRoleLabel(m.role)}
-                    </Badge>
-                  )}
-                  {/* OWNER/ADMIN 은 타인 제거 가능(본인 제외). OWNER 는 제거 불가(백엔드 403) → 버튼 숨김.
-                      부서로 들어온 사람도 내보낼 수 있다 — 서버가 그 부서 대상에서 이 사람을 뺀다(확인 문구가 알린다). */}
-                  {canManage && !isSelf && m.role !== 'OWNER' && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      data-testid={`member-remove-${m.userId}`}
-                      onClick={() =>
-                        setConfirmRemove({ userId: m.userId, name: m.name, viaNote: m.viaGroupIds.length > 0 ? viaGroupKickNote(viaNames) : null })
-                      }
-                      aria-label={`${m.name} 제거`}
-                    >
-                      제거
-                    </Button>
-                  )}
-                </div>
-              )
-            })}
-          </div>
+                )
+              })}
+            </div>
+          )}
 
-          {/* 멤버 목록과 위험 액션(나가기) 사이 구분선 — 실수 클릭 방지 (#780) */}
-          <div className="mt-2 border-t pt-4">
-            {/* 모든 멤버가 나가기 가능 */}
-            <Button
-              size="sm"
-              variant="destructive"
-              data-testid="channel-leave-btn"
-              // 나가는 중에는 다시 열어 두 번 나가기를 보내지 않게 막는다(DmHeader 와 같다).
-              disabled={leave.isPending}
-              onClick={() => setConfirmLeave(true)}
-            >
-              채널 나가기
-            </Button>
-          </div>
+          {/* 멤버 목록과 위험 액션(나가기) 사이 구분선 — 실수 클릭 방지 (#780). 단추가 없으면(보관된 공개 채널 비멤버) 구분선도 그리지 않는다. */}
+          {(member || canJoin) && (
+            <div className="mt-2 border-t pt-4">
+              {/* 멤버는 나가기, 공개·미보관 채널의 비멤버는 참여(WP-2453). 비공개·DM 비멤버는 이 창을 볼 수 없고, 보관된 채널은 참여할 수 없다. */}
+              {member ? (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  data-testid="channel-leave-btn"
+                  // 나가는 중에는 다시 열어 두 번 나가기를 보내지 않게 막는다(DmHeader 와 같다).
+                  disabled={leave.isPending}
+                  onClick={() => setConfirmLeave(true)}
+                >
+                  채널 나가기
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  data-testid="channel-join-btn"
+                  // 참여 요청 중, 그리고 성공 뒤 멤버로 바뀌기 전까지 다시 눌러 두 번 보내지 않게 막는다.
+                  disabled={join.isPending || awaitingMember}
+                  onClick={() =>
+                    join.mutate(channelId, {
+                      onSuccess: () => {
+                        setAwaitingMember(true)
+                        onJoined?.()
+                      },
+                    })
+                  }
+                >
+                  채널 참여
+                </Button>
+              )}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
