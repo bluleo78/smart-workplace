@@ -6,12 +6,14 @@
 // 그 spec 들에는 호버로만 보이는 툴바·카드(@input), 말풍선 배치·넘침(@layout), 에디터에 글자를 치는 흐름(@input),
 // PDF 렌더·다운로드·새로고침(@platform)이 남는다.
 // 채팅 라우트만 renderScreen 으로 띄운다(testkit-b5).
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, type HttpHandler, HttpResponse } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { API, chatEvents, ME_ID, renderChat } from '@/test/kits/chat/testkit-b5'
 import { setRichText } from '@/test/kits/projects/issueDetailRef'
+import { editorOf } from '@/test/kits/richEditor'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import type { DriveLink } from '@/types/drive'
 import type { ChannelResponse, MessageAttachment, MessageResponse } from '@/types/messaging'
@@ -493,6 +495,61 @@ describe('첨부 뷰어 (WP-279)', () => {
     await waitFor(() => expect(window.history.state?.usr?.teamChatPreview ?? null).toBeNull())
     expect(screen.queryByTestId('attachment-viewer')).not.toBeInTheDocument()
   })
+
+  // WP-2433 — chat-attachment-viewer.spec.ts 에서 옮김. 다른 메시지(본인 memo)는 그 메시지만 묶음(순번·넘김 없음)이고,
+  // 뒤로가기는 뷰어만 닫아 주소·목록은 그대로 두며 연 카드로 포커스가 돌아간다.
+  const MEMO_TEXT = '다른 메시지의 메모'
+  const memoMessage = createMessage({
+    id: 11, channelId: 1, authorId: ME_ID, authorName: 'me', body: '메모 첨부', createdAt: '2026-10-08T03:10:00Z',
+    attachments: [att(803, 11, 'memo.txt', 'text/plain')],
+  })
+  const memoContent = http.get(`${API}/messaging/channels/1/messages/11/attachments/803/content`, () =>
+    new HttpResponse(MEMO_TEXT, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }))
+
+  test('묶음은 메시지 한 건 — 다른 메시지 첨부는 한 건 묶음, 뒤로가기도 뷰어만 닫고 카드로 포커스', async () => {
+    const { user } = openChannel(createChannel({ id: 1, member: true }), [memoMessage, bundleMessage], { handlers: [memoContent, ...viewerHandlers('ok')] })
+    await user.click(await screen.findByTestId('attachment-card-803'))
+    await waitFor(() => expect(screen.getByTestId('preview-body')).toHaveTextContent(MEMO_TEXT))
+    // 한 건 묶음 — 순번(n / m)도 넘김 화살표도 없다.
+    expect(screen.getByTestId('preview-meta')).not.toHaveTextContent('/')
+    expect(screen.queryByRole('button', { name: '다음 파일' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '이전 파일' })).not.toBeInTheDocument()
+
+    act(() => window.history.back())
+    await waitFor(() => expect(screen.queryByTestId('attachment-viewer')).not.toBeInTheDocument())
+    expect(window.location.pathname).toBe('/chat/channels/1')
+    expect(screen.getByTestId('message-list')).toBeInTheDocument()
+    // 히스토리로 닫혀도(onOpenChange 없이 언마운트) 연 카드로 포커스가 돌아간다.
+    await waitFor(() => expect(screen.getByTestId('attachment-card-803')).toHaveFocus())
+  })
+
+  test('스레드 패널에서 열어도 뷰어는 하나 — 뒤로가기는 뷰어만 닫고 ?thread 는 남는다', async () => {
+    const parent = createMessage({ ...bundleMessage, replyCount: 1 })
+    const reply = createMessage({ id: 30, channelId: 1, parentMessageId: 10, authorId: ME_ID, authorName: 'me', body: '확인했어요' })
+    const { user } = openChannel(createChannel({ id: 1, member: true }), [parent], {
+      handlers: [
+        http.get(`${API}/messaging/messages/10/replies`, () => HttpResponse.json({ items: [reply], nextCursor: null, hasMore: false })),
+        http.post(`${API}/messaging/messages/10/thread/read`, () => new HttpResponse(null, { status: 204 })),
+        ...viewerHandlers('ok'),
+      ],
+    })
+    await user.click(await screen.findByTestId('message-thread-link-10'))
+    const panel = await screen.findByTestId('thread-panel')
+    // 같은 메시지(10)가 채널 목록과 스레드 패널에 함께 그려져 있다 — 활성 링크 70 도 두 곳에.
+    const inPanel = await within(panel).findByTestId('message-drive-link-70')
+    expect(screen.getAllByTestId('message-drive-link-70')).toHaveLength(2)
+
+    await user.click(inPanel)
+    await waitFor(() => expect(screen.getByTestId('preview-body')).toHaveTextContent(LINK_TEXT))
+    expect(screen.getAllByTestId('attachment-viewer')).toHaveLength(1)
+    expect(screen.getByTestId('preview-meta')).toHaveTextContent('3 / 4')
+
+    act(() => window.history.back())
+    await waitFor(() => expect(screen.queryByTestId('attachment-viewer')).not.toBeInTheDocument())
+    expect(window.location.pathname + window.location.search).toBe('/chat/channels/1?thread=10')
+    expect(screen.getByTestId('thread-panel')).toBeInTheDocument()
+    await waitFor(() => expect(within(screen.getByTestId('thread-panel')).getByTestId('message-drive-link-70')).toHaveFocus())
+  })
 })
 
 describe('앱 링크 카드 (WP-896)', () => {
@@ -945,5 +1002,162 @@ describe('메시지 수정 — 첨부 빼기 (WP-1679)', () => {
     expect(screen.getByTestId('message-editor-11')).toBeInTheDocument()
     expect(within(chips()).getByTitle('a.pdf')).toBeInTheDocument()
     expect(within(chips()).queryByTitle('b.txt')).not.toBeInTheDocument()
+  })
+})
+
+// WP-2433 — messaging-phase4.spec.ts 에서 옮긴 판정: 수정됨·삭제됨 흐름, 삭제 뒤 행 포커스(WP-832), 멘션 전송 payload,
+// 수정 실패 뒤 재시도·입력 보존(#124), 모두 지우면 저장 비활성(#151), 4000자 카운터(WP-513).
+// E2E 에는 호버·스와이프·알림 스택 같은 실제 입력만 남는다.
+describe('메시지 수정·삭제·멘션 (messaging-phase4 에서 옮김)', () => {
+  // 삭제 지연(5s) 은 가짜 시계로 넘긴다 — 시간만 흐르게(shouldAdvanceTime) 해 user-event·MSW 가 멈추지 않게 한다.
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** 지연 삭제 대기(실행 취소 시간)를 지나게 한다. */
+  const advanceUndoDelay = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(UNDO_DELETE_DELAY_MS)
+    })
+
+  /** 본인 메시지 하나가 있는 채널 — 수정 판정용. */
+  const editable = (body: string, id = 800, handlers: HttpHandler[] = []) =>
+    openChannel(createChannel({ id: 201, name: '편집채널', member: true }), [
+      createMessage({ id, channelId: 201, authorId: ME_ID, authorName: '나', body }),
+    ], { handlers })
+
+  test('본인 메시지를 수정하면 수정됨, 삭제하면 지연이 지난 뒤 (삭제됨) 으로 바뀐다', async () => {
+    const patch = record('patch', '/messaging/messages/800', () => HttpResponse.json(createMessage({
+      id: 800, channelId: 201, authorId: ME_ID, authorName: '나', body: '원본 수정됨', editedAt: '2026-06-02T01:00:00Z',
+    })))
+    const del = record('delete', '/messaging/messages/800')
+    const { user } = editable('원본', 800, [patch.handler, del.handler])
+    await user.click(await screen.findByTestId('message-edit-800'))
+    setRichText(screen.getByTestId('message-editor-input-800'), '원본 수정됨')
+    await user.click(screen.getByTestId('message-editor-save-800'))
+    await waitFor(() => expect(patch.calls).toEqual([{ body: '원본 수정됨' }]))
+    expect(await screen.findByTestId('message-edited-800')).toBeInTheDocument()
+    expect(screen.getByTestId('message-body-800')).toHaveTextContent('원본 수정됨')
+
+    await user.click(screen.getByTestId('message-delete-800'))
+    expect(await screen.findByText('메시지를 삭제했습니다')).toBeInTheDocument()
+    // 실행 취소 전에는 DELETE 가 나가지 않는다.
+    expect(del.calls).toHaveLength(0)
+    await advanceUndoDelay()
+    await waitFor(() => expect(del.calls).toHaveLength(1))
+    // 서버처럼 삭제 뒤 목록 재조회가 삭제됨을 돌려주는 대신, 캐시가 바로 (삭제됨) 마스킹한다.
+    await waitFor(() => expect(screen.getByTestId('message-body-800')).toHaveTextContent('(삭제됨)'))
+  })
+
+  // WP-832: 키보드로 지운 메시지가 「(삭제됨)」으로 다시 그려지며 삭제 버튼이 사라져 포커스가 body 로 빠졌다 — 그 메시지 행으로 잇는다.
+  test('키보드로 메시지를 지우면 (삭제됨) 이 된 그 메시지 행이 포커스를 받는다', async () => {
+    const { user } = editable('살아남을 메시지', 830, [record('delete', '/messaging/messages/830').handler])
+    const del = await screen.findByTestId('message-delete-830')
+    act(() => del.focus())
+    await user.keyboard('{Enter}')
+    expect(await screen.findByText('메시지를 삭제했습니다')).toBeInTheDocument()
+    await advanceUndoDelay()
+    await waitFor(() => expect(screen.getByTestId('message-body-830')).toHaveTextContent('(삭제됨)'))
+    expect(screen.getByTestId('message-830')).toHaveFocus()
+  })
+
+  test('멘션을 골라 전송하면 payload 에 <@2> 가 실리고 서버 응답의 멘션 칩이 그려진다', async () => {
+    const post = record('post', '/messaging/channels/200/messages', () => HttpResponse.json(createMessage({
+      id: 700, channelId: 200, authorId: ME_ID, authorName: '나', body: '<@2> ',
+      mentions: [{ id: 2, username: 'bob', name: '밥', kind: 'HUMAN' }],
+    }), { status: 201 }))
+    const { user } = openChannel(createChannel({ id: 200, name: '멘션채널', member: true }), [], {
+      handlers: [post.handler],
+      members: { 200: [createChannelMember({ userId: ME_ID, name: '나' }), createChannelMember({ userId: 2, name: '밥' })] },
+    })
+    const composer = await screen.findByTestId('message-composer-input')
+    // @ 뒤 이름 일부를 넣으면 후보가 뜬다 — 멘션 자동완성은 비동기로 시작하니 자리 잡을 때까지 기다린다.
+    await act(async () => {
+      const editor = editorOf(composer)
+      editor.commands.focus('end')
+      editor.commands.insertContent('@밥')
+    })
+    expect(await screen.findByTestId('chat-mention-option-2')).toBeInTheDocument()
+    await act(async () => {
+      fireEvent.keyDown(composer, { key: 'Enter' })
+    })
+    await waitFor(() => expect(screen.queryByTestId('chat-mention-option-2')).not.toBeInTheDocument())
+    await user.click(screen.getByTestId('message-composer-submit'))
+    await waitFor(() => expect(post.calls).toHaveLength(1))
+    expect((post.calls[0] as { body: string }).body).toContain('<@2>')
+    expect(await screen.findByTestId('message-body-700')).toBeInTheDocument()
+    expect(screen.getByTestId('mention-chip-2')).toHaveTextContent('@밥')
+  })
+
+  // #124: 수정 실패(500) 때 에디터가 강제로 닫히지 않고 입력을 보존하며, 보존된 내용으로 재시도하면 성공한다.
+  test('수정 실패(500) 시 에디터 유지 + 수정 내용 보존 + 재시도 성공 — 수정칸·작성칸 접근 이름이 다르다(WP-831)', async () => {
+    let failNext = true
+    const payloads: unknown[] = []
+    const { user } = editable('원본메시지', 900, [
+      http.patch(`${API}/messaging/messages/900`, async ({ request }) => {
+        const payload = (await request.json()) as { body: string }
+        if (failNext) {
+          failNext = false
+          return HttpResponse.json({ message: '수정 서버 오류' }, { status: 500 })
+        }
+        payloads.push(payload)
+        return HttpResponse.json(createMessage({
+          id: 900, channelId: 201, authorId: ME_ID, authorName: '나', body: payload.body, editedAt: '2026-06-07T01:00:00Z',
+        }))
+      }),
+    ])
+    await user.click(await screen.findByTestId('message-edit-900'))
+    const editor = await screen.findByTestId('message-editor-input-900')
+    expect(editor).toHaveAccessibleName('메시지 수정')
+    expect(screen.getByTestId('message-composer-input')).toHaveAccessibleName('채팅 메시지 작성')
+    setRichText(editor, '원본메시지_수정중인내용')
+    await user.click(screen.getByTestId('message-editor-save-900'))
+    expect(await screen.findByText('수정 서버 오류')).toBeInTheDocument()
+    expect(screen.getByTestId('message-editor-900')).toBeInTheDocument()
+    expect(editor).toHaveTextContent('원본메시지_수정중인내용')
+
+    await user.click(screen.getByTestId('message-editor-save-900'))
+    await waitFor(() => expect(payloads).toEqual([{ body: '원본메시지_수정중인내용' }]))
+    await waitFor(() => expect(screen.queryByTestId('message-editor-900')).not.toBeInTheDocument())
+    expect(screen.getByTestId('message-body-900')).toHaveTextContent('원본메시지_수정중인내용')
+  })
+
+  // #151: 내용을 모두 지우면 저장이 비활성이고, 다시 쓰면 활성으로 돌아온다(양성 대조).
+  test('인라인 편집 — 내용을 모두 지우면 저장 버튼이 비활성화된다', async () => {
+    const { user } = editable('원본메시지', 901)
+    await user.click(await screen.findByTestId('message-edit-901'))
+    const save = screen.getByTestId('message-editor-save-901')
+    expect(save).toBeEnabled()
+    setRichText(screen.getByTestId('message-editor-input-901'), '')
+    await waitFor(() => expect(save).toBeDisabled())
+    setRichText(screen.getByTestId('message-editor-input-901'), '다시 씀')
+    await waitFor(() => expect(save).toBeEnabled())
+  })
+
+  // WP-513: 수정 편집기도 작성창처럼 4000자를 넘으면 카운터가 보이고 저장이 막힌다(서버 400 대신) — Enter 경로도 막힌다.
+  test('인라인 편집 — 4000자를 넘기면 카운터가 뜨고 저장·Enter 가 막힌다', async () => {
+    const patch = record('patch', '/messaging/messages/902', () => HttpResponse.json(createMessage({ id: 902, channelId: 201 })))
+    const { user } = editable('원본', 902, [patch.handler])
+    await user.click(await screen.findByTestId('message-edit-902'))
+    const input = screen.getByTestId('message-editor-input-902')
+    setRichText(input, '가'.repeat(4001))
+    await waitFor(() => expect(within(screen.getByTestId('message-editor-input-902-wrap')).getByTestId('char-count')).toHaveTextContent('4001 / 4000'))
+    expect(screen.getByTestId('message-editor-save-902')).toBeDisabled()
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' })
+    })
+    // 부재 확인 — 저장 요청이 비동기로 나갈 틈(고정 100ms)을 준 뒤 없음을 본다. 아래 양성 대조가 같은 경로로 요청이 나감을 보장한다.
+    await new Promise((r) => setTimeout(r, 100))
+    expect(patch.calls).toHaveLength(0)
+    // 양성 대조 — 4000자 이하로 줄이면 카운터가 사라지고 저장이 열리며, 같은 Enter 경로로 저장 요청이 나간다.
+    setRichText(input, '가'.repeat(10))
+    await waitFor(() => expect(screen.getByTestId('message-editor-save-902')).toBeEnabled())
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' })
+    })
+    await waitFor(() => expect(patch.calls).toHaveLength(1))
   })
 })

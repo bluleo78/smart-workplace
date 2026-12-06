@@ -2,8 +2,10 @@
 // 묶음 = 누른 메시지 한 건의 업로드 + 드라이브 링크(표시 순서), 받기는 뷰어 ⬇.
 // ✨ 는 활성 드라이브 링크만(요약 403 이면 숨김), ☁ 는 업로드만, 메인 AI 채팅은 둘 다 없다. 링크 공유 불가라 "링크 복사"는 없다.
 // 남은 테스트는 다운로드·새로고침(@platform)과 포커스 복원·AI 사이드 패널과의 실제 포인터 상호작용(@input)이다.
-// 삭제된 드라이브 링크 표시·요약 403 시 ✨ 숨김·낡은 열림 표식 정리는 vitest 로 옮겼다(WP-984): src/pages/chat/messageList.test.tsx
-// (이슈 채팅 요약 403 은 같은 공용 뷰어 규칙이라 그 테스트로 갈음한다).
+// 나머지는 vitest 로 옮겼다(src/pages/chat/messageList.test.tsx): 한 건 묶음·뒤로가기 뷰어 닫기·카드 포커스 복원·스레드 패널에서 열기(?thread 유지, WP-2433),
+// 삭제된 드라이브 링크 표시·요약 403 시 ✨ 숨김·낡은 열림 표식 정리(WP-984, 이슈 채팅 요약 403 은 같은 공용 뷰어 규칙이라 그 테스트로 갈음).
+// 메인 AI 사이드 패널 5건은 E2E 에 둔다 — side 모드(뷰어가 modal 이 아니라 패널과 공존)는 앱 셸이 정하고, 패널만 띄운 화면 테스트에선 뷰어가 modal 이라
+// 패널 클릭이 pointer-events:none 에 막혀 같은 상황을 만들 수 없다(시도해 확인).
 import type { Page } from '@playwright/test'
 
 import { expect, test } from '../../fixtures/auth.fixture'
@@ -84,50 +86,11 @@ test.describe('팀 채팅 첨부 뷰어', () => {
     await expect(page).toHaveURL(/\/chat\/channels\/1$/)
     await expect(page.getByTestId('attachment-image-open-801')).toBeFocused()
   })
-
-  test('묶음은 메시지 한 건 — 다른 메시지 첨부는 한 건 묶음, 뒤로가기도 뷰어만 닫고 카드로 포커스', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubTeamChatAttachments(page)
-    await page.goto('/chat/channels/1')
-    await page.getByTestId('attachment-card-803').click()
-    await expect(page.getByTestId('preview-body')).toContainText(MEMO_TEXT)
-    // 한 건 묶음 — 순번(n / m)도 넘김 화살표도 없다.
-    await expect(page.getByTestId('preview-meta')).not.toContainText('/')
-    await expect(page.getByRole('button', { name: '다음 파일' })).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '이전 파일' })).toHaveCount(0)
-
-    await page.goBack()
-    await expect(viewerOf(page)).toHaveCount(0)
-    await expect(page).toHaveURL(/\/chat\/channels\/1$/)
-    await expect(page.getByTestId('message-list').first()).toBeVisible()
-    // 히스토리로 닫혀도(onOpenChange 없이 언마운트) 연 카드로 포커스가 돌아간다.
-    await expect(page.getByTestId('attachment-card-803')).toBeFocused()
-  })
-
-  test('스레드 패널에서 열어도 뷰어는 하나 — 뒤로가기는 뷰어만 닫고 ?thread 는 남는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubTeamChatAttachments(page)
-    await page.goto('/chat/channels/1')
-    await page.getByTestId('message-thread-link-10').click()
-    const panel = page.getByTestId('thread-panel')
-    await expect(panel.getByTestId('attachment-card-802')).toBeVisible()
-    // 같은 메시지(10)가 채널 목록과 스레드 패널에 함께 그려져 있다.
-    await expect(page.getByTestId('attachment-card-802')).toHaveCount(2)
-
-    await panel.getByTestId('attachment-card-802').click()
-    await expectPdfPageVisible(page)
-    await expect(viewerOf(page)).toHaveCount(1)
-    await expect(page.getByTestId('preview-meta')).toContainText('2 / 4')
-
-    await page.goBack()
-    await expect(viewerOf(page)).toHaveCount(0)
-    await expect(page).toHaveURL(/\/chat\/channels\/1\?thread=10$/)
-    await expect(panel).toBeVisible()
-    await expect(panel.getByTestId('attachment-card-802')).toBeFocused()
-  })
-
 })
 
 test.describe('이슈 채팅 첨부 뷰어', () => {
-  test('카드를 누르면 뷰어 — 묶음 넘김·⬇, Esc·뒤로가기는 뷰어만 닫고 ?chat=1 은 남는다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+  // 묶음 넘김·⬇ 규칙은 팀 채팅 테스트의 walkBundle 이 같은 공용 뷰어로 이미 본다 — 여기는 이슈 채팅 배선(열기·Esc·뒤로가기·?chat=1 유지·포커스 복원)만 본다.
+  test('카드를 누르면 뷰어 — Esc·뒤로가기는 뷰어만 닫고 ?chat=1 은 남는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     const contents = await stubIssueChatAttachments(page)
     await page.goto(`/projects/${KEY}/issues/1`)
     await page.getByTestId('issue-chat-open').click()
@@ -136,7 +99,8 @@ test.describe('이슈 채팅 첨부 뷰어', () => {
     expect([...new Set(contents.urls().map((u) => u.pathname.split('/').at(-2)))]).toEqual(['801'])
 
     await page.getByTestId('attachment-image-open-801').click()
-    await walkBundle(page)
+    await expect(viewerOf(page)).toHaveAccessibleName('shot.png 미리보기')
+    await expect(page.getByTestId('preview-meta')).toContainText('1 / 4')
     await page.keyboard.press('Escape')
     await expect(viewerOf(page)).toHaveCount(0)
     await expect(page).toHaveURL(/[?&]chat=1$/)

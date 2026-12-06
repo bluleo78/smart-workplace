@@ -1,5 +1,6 @@
-// ResizableSidebar 접기(WP-2270) — 접기·펼치기 단추, 앱별 기억, Ctrl+\ 단축키를 jsdom 에서 판정한다.
-import { fireEvent, render, screen } from '@testing-library/react'
+// ResizableSidebar 접기(WP-2270)·폭 조절(WP-878) — 접기·펼치기 단추, 앱별 기억, Ctrl+\ 단축키, 손잡이 끌기·키보드·두 번 누르기를 jsdom 에서 판정한다.
+// 40% 상한(틀의 부모 clientWidth)은 jsdom 에서 0 이라 잴 수 없다 — e2e/pages/layout/sidebar-resize.spec.ts 의 좁은 창 테스트가 본다.
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ResizableSidebar } from './ResizableSidebar'
@@ -245,5 +246,93 @@ describe('ResizableSidebar 접기', () => {
     localStorage.setItem('sidebar-collapsed:wiki', '1')
     renderSidebar('mail')
     expect(frame().style.width).toBe('224px')
+  })
+})
+
+/**
+ * jsdom 은 레이아웃이 없어 틀의 getBoundingClientRect().width 가 늘 0 이다 — 손잡이 훅은 끌기·키보드를 그 보이는 폭에서 시작하므로,
+ * 틀의 style.width 를 보이는 폭으로 돌려주게 해 실제 브라우저(틀 폭 = style.width)와 같은 시작 폭을 만든다.
+ */
+function stubFrameWidth() {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const width = this.dataset.testid === 'sidebar-frame' ? parseFloat(this.style.width) || 0 : 0
+    return { x: 0, y: 0, left: 0, top: 0, right: width, bottom: 0, width, height: 0, toJSON: () => ({}) }
+  })
+}
+const handle = () => screen.getByTestId('sidebar-resize-handle')
+/** 손잡이를 잡고 dx 만큼 끈 뒤 놓는다(실제 포인터 이벤트 순서 — down → move → up). */
+function dragHandle(dx: number) {
+  fireEvent.pointerDown(handle(), { button: 0, clientX: 500, pointerId: 1 })
+  fireEvent.pointerMove(window, { clientX: 500 + dx, pointerId: 1 })
+  fireEvent.pointerUp(window, { clientX: 500 + dx, pointerId: 1 })
+}
+
+describe('ResizableSidebar 폭 조절', () => {
+  // 다섯 테스트 공통 — 폭을 재는 스텁을 깔고 contacts 틀을 띄운다.
+  beforeEach(() => {
+    stubFrameWidth()
+    renderSidebar('contacts')
+  })
+
+  it('끌어서 늘려도 최소·최대 폭을 넘지 않고 앱별 저장값은 범위 안이다', () => {
+    dragHandle(600)
+    expect(frame().style.width).toBe('480px')
+    expect(localStorage.getItem('sidebar-width:contacts')).toBe('480')
+    dragHandle(-600)
+    expect(frame().style.width).toBe('180px')
+    expect(localStorage.getItem('sidebar-width:contacts')).toBe('180')
+  })
+
+  it('끈 만큼 시작 폭에서 바뀌고, 끄는 동안 걸어 둔 커서·선택 막음은 놓으면 풀린다', () => {
+    fireEvent.pointerDown(handle(), { button: 0, clientX: 500, pointerId: 1 })
+    expect([document.body.style.cursor, document.body.style.userSelect]).toEqual(['col-resize', 'none'])
+    fireEvent.pointerUp(window, { clientX: 500, pointerId: 1 })
+    dragHandle(80)
+    expect(frame().style.width).toBe('304px')
+    expect(localStorage.getItem('sidebar-width:contacts')).toBe('304')
+    expect([document.body.style.cursor, document.body.style.userSelect]).toEqual(['', ''])
+  })
+
+  it('경계선을 두 번 누르면 기본 폭으로 돌아가고 저장값도 지운다', () => {
+    dragHandle(80)
+    expect(frame().style.width).toBe('304px')
+    fireEvent.doubleClick(handle())
+    expect(frame().style.width).toBe('224px')
+    expect(localStorage.getItem('sidebar-width:contacts')).toBeNull()
+  })
+
+  it('←→ 로 한 칸(16px)씩, Home·End 로 최소·최대 폭으로 바꾸고 저장한다', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(2000)
+    // 상한은 마운트 때 부모 폭으로 잡히므로 스텁 뒤에 틀을 다시 띄운다(beforeEach 가 띄운 것은 치운다).
+    cleanup()
+    renderSidebar('contacts')
+    // 손잡이는 키보드로 닿는 separator 다 — 접근 이름과 tab 정지 여부를 함께 본다.
+    // 부모 폭은 jsdom 에서 0 이라 상한(limit)이 최소로 눌린다 — 넓은 앱 영역으로 스텁해 aria-valuenow 가 실제 폭을 따라가게 한다.
+    const sep = screen.getByRole('separator', { name: '목록 폭 조절' })
+    expect(sep).toBe(handle())
+    expect(sep.getAttribute('tabindex')).toBe('0')
+    fireEvent.keyDown(handle(), { key: 'ArrowRight' })
+    fireEvent.keyDown(handle(), { key: 'ArrowRight' })
+    expect(frame().style.width).toBe('256px')
+    expect(localStorage.getItem('sidebar-width:contacts')).toBe('256')
+    expect(sep.getAttribute('aria-valuenow')).toBe('256')
+    fireEvent.keyDown(handle(), { key: 'ArrowLeft' })
+    expect(frame().style.width).toBe('240px')
+    expect(sep.getAttribute('aria-valuenow')).toBe('240')
+    fireEvent.keyDown(handle(), { key: 'End' })
+    expect(frame().style.width).toBe('480px')
+    fireEvent.keyDown(handle(), { key: 'Home' })
+    expect(frame().style.width).toBe('180px')
+  })
+
+  it('움직이지 않은 클릭은 폭을 저장하지 않는다', () => {
+    dragHandle(0)
+    // 손떨림(1px)도 끌기로 보지 않는다.
+    dragHandle(1)
+    expect(localStorage.getItem('sidebar-width:contacts')).toBeNull()
+    expect(frame().style.width).toBe('224px')
+    // 양성 대조: 같은 손잡이로 실제로 끌면 저장된다.
+    dragHandle(40)
+    expect(localStorage.getItem('sidebar-width:contacts')).toBe('264')
   })
 })

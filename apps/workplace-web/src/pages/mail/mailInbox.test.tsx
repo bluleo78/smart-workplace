@@ -318,6 +318,42 @@ test('인라인 이미지 조회가 실패하면 그 첨부는 목록에 남고 
   expect(contents.calls.length).toBeGreaterThanOrEqual(1)
 })
 
+// WP-65 — 성공 짝: 본문 인라인 이미지(cid:)를 첨부 바이너리로 받아 data URI 로 치환한다(e2e mail-inbox 에서 옮김).
+// Graph 경로는 contentId 가 null 이라 파일명으로 매칭하고, 매칭 없는 cid 는 원문 유지, 본문에 보인 인라인 이미지는 첨부 목록에서 빠진다.
+test('본문 인라인 이미지 cid: 는 첨부를 받아 data URI 로 치환하고 첨부 목록에서 빠진다(WP-65·WP-70)', async () => {
+  // 1x1 투명 PNG
+  const png = Uint8Array.from(
+    atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='),
+    (c) => c.charCodeAt(0),
+  )
+  // octet-stream 응답도 첨부 메타 contentType(image/png)으로 보정돼야 한다
+  const contents = record('get', '/api/v1/mail/attachments/:id/content', () =>
+    new HttpResponse(png, { headers: { 'content-type': 'application/octet-stream' } }),
+  )
+  const { user } = renderMail('/mail/1', {
+    messages: twoRows(),
+    handlers: [
+      contents.handler,
+      detailHandler(10, {
+        bodyText: null,
+        bodyHtml: '<p>안내</p><img id="inline" src="cid:7dc8b642.png"><img id="missing" src="cid:none.png">',
+        attachments: [
+          { id: 5, filename: '7dc8b642.png', contentType: 'image/png', sizeBytes: png.length, contentId: null },
+          { id: 6, filename: '안건.pdf', contentType: 'application/pdf', sizeBytes: 10, contentId: null },
+        ],
+      }),
+    ],
+  })
+  await user.click(await screen.findByTestId('mail-row-10'))
+  await waitFor(() => expect(screen.getByTestId('mail-body-html').getAttribute('srcdoc')).toMatch(/<img id="inline" src="data:image\/png;base64,/), { timeout: 10_000 })
+  // 매칭 없는 cid 는 원문 그대로 둔다.
+  expect(screen.getByTestId('mail-body-html').getAttribute('srcdoc')).toContain('src="cid:none.png"')
+  // 인라인 이미지(5)만 받아 왔고(PDF 첨부 6 은 받지 않음), 첨부 목록에는 일반 첨부(6)만 남는다.
+  expect(contents.calls.map((c) => c.url.pathname)).toEqual(['/api/v1/mail/attachments/5/content'])
+  expect(screen.getByTestId('mail-attachment-open-6')).toBeInTheDocument()
+  expect(screen.queryByTestId('mail-attachment-open-5')).not.toBeInTheDocument()
+})
+
 test('HTML 이 없어 text 본문을 보이면 이미지 첨부는 목록에 남고 조회하지 않는다(WP-70·WP-1725)', async () => {
   const contents = record('get', '/api/v1/mail/attachments/:id/content', () => new HttpResponse(''))
   const { user } = renderMail('/mail/1', {

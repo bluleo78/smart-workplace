@@ -624,6 +624,23 @@ describe('작업주 보기 (WP-1815)', () => {
     expect(await screen.findByTestId('calendar-view-workweek')).toBeInTheDocument()
   })
 
+  // WP-948 — E2E(다시 들어오면 마지막 보기) 의 데스크톱 부분. 월(기본) → 주 → 일 → 월 을 바꿀 때마다 다시 열어 그 보기로 열리는지 본다.
+  // 모바일(기본 목록·select)은 pages/mobile/calendarAgenda.test.tsx, 데스크톱·모바일 따로 기억은 lib/calendar.test.ts 가 지킨다.
+  test('다시 열면 마지막으로 쓴 보기(주·일·월)로 열린다 (WP-948)', async () => {
+    vi.setSystemTime(new Date(WED))
+    let current = await renderCalendar()
+    // 처음엔 기본 보기(월)
+    expect(screen.getByTestId('calendar-view-month-btn')).toHaveAttribute('aria-pressed', 'true')
+    for (const view of ['week', 'day', 'month'] as const) {
+      await current.user.click(screen.getByTestId(`calendar-view-${view}-btn`))
+      expect(screen.getByTestId(`calendar-view-${view}-btn`)).toHaveAttribute('aria-pressed', 'true')
+      current.unmount()
+      current = await renderCalendar()
+      expect(screen.getByTestId(`calendar-view-${view}-btn`)).toHaveAttribute('aria-pressed', 'true')
+      expect(await screen.findByTestId(`calendar-view-${view}`)).toBeInTheDocument()
+    }
+  })
+
   test('주 ⇄ 작업주 전환은 일정을 다시 조회하지 않고 바로 보인다(깜빡임 없음)', async () => {
     vi.setSystemTime(new Date(WED))
     const { user, requests } = await renderCalendar({

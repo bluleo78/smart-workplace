@@ -130,6 +130,15 @@ describe('모바일 드라이브 ⋮ 시트', () => {
   })
 })
 
+// 휴대폰 폭에서는 끌어 옮기기를 켜지 않는다 — 길게 누르기 선택과 충돌하므로 행에 끌기 표식(aria-roledescription)이 없다.
+// 양성 대조(데스크톱 활성 공간 행에는 표식이 있음)는 src/pages/drive/driveRows.test.tsx 가 한다(파일당 뷰포트 하나).
+// 이 파일의 뷰포트는 터치(coarse)라 폭 판정(isMobile)과 터치 판정(isCoarse)이 함께 끄는 것을 본다 — 마우스 + 390px 단독 조합은 E2E 가 아니라 이 하네스로는 못 만든다.
+test('휴대폰 폭에서는 끌어 옮기기를 켜지 않는다(길게 누르기 선택 유지)', async () => {
+  await open()
+  expect(screen.getByTestId('drive-row-file-70')).not.toHaveAttribute('aria-roledescription')
+  expect(screen.getByTestId('drive-row-folder-10')).not.toHaveAttribute('aria-roledescription')
+})
+
 // 선택 모드가 아니면 행 탭은 미리보기(?preview=)로 간다 — 선택 토글로 새면 파일을 열 수 없다.
 test('선택 모드가 아니면 행 탭은 그대로 미리보기를 연다', async () => {
   const { user, location } = await open()

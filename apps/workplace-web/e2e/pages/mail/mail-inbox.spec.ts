@@ -1,5 +1,6 @@
 // 받은편지함 E2E — 화면 배선(@wiring)과 브라우저가 필요한 것만 남긴다(백엔드 없이 page.route 모킹).
-// 좁은 화면 마스터-디테일·다크 본문 색·막대/토글/인용 액자 기하(@layout), 다운로드·iframe 이미지 디코딩·새 탭 링크(@platform).
+// 좁은 화면 마스터-디테일·다크 본문 색·막대/토글/인용 액자 기하(@layout), 다운로드·새 탭 링크(@platform).
+// 본문 인라인 이미지 cid: → data URI 치환·첨부 목록 제외는 mailInbox.test.tsx 로 옮겼다(이미지 실제 디코딩(naturalWidth)은 jsdom 이 못 재 더 보지 않는다 — 다크 테스트가 data URI src 만 함께 본다).
 // 목록·검색(디바운스)·계정 안내·딥링크·계정 전환·읽음 반영·동기화·보기/안 읽은 메일만·빈 상태는
 // src/pages/mail/mailInbox.test.tsx(vitest, WP-984)가 지킨다.
 import type { Page } from '@playwright/test'
@@ -144,55 +145,6 @@ test.describe('받은편지함', () => {
     expect(download.suggestedFilename()).toBe('안건.pdf')
   })
 
-  // WP-65 — 본문 인라인 이미지(cid:)를 첨부 바이너리로 받아 data URI 로 치환해 렌더한다.
-  // Graph 경로는 contentId 가 null 이라 파일명 매칭, 매칭 없는 cid 는 원문 유지.
-  test('본문 인라인 이미지 cid: → 첨부 조회 후 data URI 로 렌더', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    // 1x1 투명 PNG
-    const png = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-      'base64',
-    )
-    await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount()])
-    await stubMessages(page)
-    await mockApi(
-      page,
-      'GET',
-      '/api/v1/mail/messages/10',
-      detail({
-        bodyText: null,
-        bodyHtml: '<p>안내</p><img id="inline" src="cid:7dc8b642.png"><img id="missing" src="cid:none.png">',
-        attachments: [
-          { id: 5, filename: '7dc8b642.png', contentType: 'image/png', sizeBytes: png.length, contentId: null },
-          { id: 6, filename: '안건.pdf', contentType: 'application/pdf', sizeBytes: 10, contentId: null },
-        ],
-      }),
-    )
-    const attachments = trackRequests(page, 'ANY', (url) => url.pathname.startsWith('/api/v1/mail/attachments/'))
-    await page.route(
-      (url) => url.pathname.startsWith('/api/v1/mail/attachments/'),
-      (route) => {
-        // octet-stream 응답도 첨부 메타 contentType(image/png)으로 보정돼야 한다
-        return route.fulfill({ status: 200, headers: { 'content-type': 'application/octet-stream' }, body: png })
-      },
-    )
-
-    await page.goto('/mail/1')
-    await page.getByTestId('mail-row-10').click()
-
-    const frame = page.frameLocator('[data-testid="mail-body-html"]')
-    await expect(frame.locator('#inline')).toHaveAttribute('src', /^data:image\/png;base64,/)
-    // 실제로 이미지가 디코딩돼 로드됐는지(깨진 이미지면 naturalWidth=0)
-    // srcdoc 재작성 순간의 evaluate 예외(문서 교체)는 poll 이 재시도하지 않으므로 넘겨 다시 잰다(WP-225).
-    await expect
-      .poll(() => retryOnNavigation(() => frame.locator('#inline').evaluate((el) => (el as HTMLImageElement).naturalWidth)))
-      .toBe(1)
-    await expect(frame.locator('#missing')).toHaveAttribute('src', 'cid:none.png')
-    expect(attachments.urls().map((u) => u.pathname)).toEqual(['/api/v1/mail/attachments/5/content'])
-    // WP-70 본문에 표시된 인라인 이미지는 첨부 목록에서 빠지고 일반 첨부만 남는다
-    await expect(page.getByTestId('mail-attachment-open-6')).toBeVisible()
-    await expect(page.getByTestId('mail-attachment-open-5')).toHaveCount(0)
-  })
-
   // WP-427 — 본문 링크가 iframe 안에서 열리면 SharePoint 등 프레임 표시를 거부하는 사이트는 '연결할 수 없음'이 된다.
   // 링크는 새 탭(opener 없음)에서 열리고 본문은 그대로 남아야 한다. 문서가 자기 base target 을 둬도 마찬가지.
   test('본문 링크는 새 탭에서 열리고 본문 프레임은 그대로다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
@@ -253,7 +205,8 @@ test.describe('받은편지함', () => {
       return { frame, color, bg, computed }
     }
 
-    test('배경 없는 메일을 어둡게 변환·원본 보기 토글·라이트 전환 시 원본으로', async ({ authenticatedPage: page }) => {
+    // 한 메일에 두 종류(배경 없는 본문·형광펜/bgcolor 뉴스레터)를 함께 두고 같은 변환·토글을 한 번에 본다 — 같은 setup 의 반복을 줄인다.
+    test('다크에선 배경 없는 메일·형광펜·bgcolor 뉴스레터를 어둡게 변환하고, 원본 보기 토글·메일별 초기화·라이트 전환 시 원본으로 돌아간다', async ({ authenticatedPage: page }) => {
       // 1x1 투명 PNG — 다크 변환 후에도 cid 인라인 이미지 치환이 유지되는지 함께 본다
       const png = Buffer.from(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
@@ -267,7 +220,11 @@ test.describe('받은편지함', () => {
         page,
         '<html><head><style>p{margin-top:0}</style></head><body>' +
           '<div id="text" style="font-size:12pt; color:rgb(0,0,0); background-color:white">안녕하세요.</div>' +
-          '<span id="accent" style="color:rgb(243,112,33)">M.</span><img id="inline" src="cid:7dc8b642.png"></body></html>',
+          '<span id="accent" style="color:rgb(243,112,33)">M.</span><img id="inline" src="cid:7dc8b642.png">' +
+          // WP-159 — 형광펜·bgcolor·배경 이미지가 있어도 메일 전체를 원본(흰 바탕)으로 두지 않는다
+          '<table bgcolor="#ffffff"><tr><td id="cell" style="color:#000000">뉴스레터</td></tr></table>' +
+          '<h3><font id="hl" style="background-color:rgb(255,255,0)">■ 일정/장소</font></h3>' +
+          '<div id="hero" style="background:#fff url(hero.png) no-repeat">배너</div></body></html>',
         {
           attachments: [
             { id: 5, filename: '7dc8b642.png', contentType: 'image/png', sizeBytes: png.length, contentId: null },
@@ -286,13 +243,27 @@ test.describe('받은편지함', () => {
       await expect(frame.locator('#inline')).toHaveAttribute('src', /^data:image\/png;base64,/)
       // WP-275: 다크 변환(재직렬화)된 본문에도 슬림 스크롤바가 주입된다 — srcDoc 은 앱 CSS 를 상속하지 않는다.
       await expectThinScrollbar(frame, '#text')
+      // 뉴스레터: 표 안 글자도 밝게, 형광펜은 노란색 계열로 남되 어둡게(R=G, B 낮음)
+      await expect.poll(() => color('cell')).toBe('rgb(237, 237, 237)')
+      await expect.poll(() => bg('hl')).not.toBe('rgb(255, 255, 0)')
+      const [r, g, b] = (await bg('hl')).match(/\d+/g)!.map(Number)
+      expect(r).toBe(g)
+      expect(b).toBeLessThan(r)
+      expect(r).toBeLessThan(100)
+      // 배경 이미지는 그대로 두고 inset box-shadow 덮개로 어둡게, 함께 쓴 흰 배경색은 투명으로
+      await expect.poll(() => bg('hero')).toBe('rgba(0, 0, 0, 0)')
+      const hero = (prop: 'backgroundImage' | 'boxShadow') => computed('#hero', prop)
+      await expect.poll(() => hero('backgroundImage')).toMatch(/^url\(.*hero\.png/)
+      await expect.poll(() => hero('boxShadow')).toContain('inset')
 
-      // "원본 배경으로 보기" → 변환 전 원본(검정 글자, 인라인 이미지 유지), 다시 누르면 다크 변환으로
+      // "원본 배경으로 보기" → 변환 전 원본(검정 글자·노란 형광펜, 인라인 이미지 유지), 다시 누르면 다크 변환으로
       const toggle = page.getByTestId('mail-body-theme-toggle')
       await expect(toggle).toHaveText('원본 배경으로 보기')
       await toggle.click()
       await expect(toggle).toHaveText('다크 배경으로 보기')
       await expect.poll(() => color('text')).toBe('rgb(0, 0, 0)')
+      await expect.poll(() => color('cell')).toBe('rgb(0, 0, 0)')
+      await expect.poll(() => bg('hl')).toBe('rgb(255, 255, 0)')
       await expect(frame.locator('#inline')).toHaveAttribute('src', /^data:image\/png;base64,/)
       await toggle.click()
       await expect(toggle).toHaveText('원본 배경으로 보기')
@@ -310,38 +281,6 @@ test.describe('받은편지함', () => {
       await expect.poll(() => color('text')).toBe('rgb(0, 0, 0)')
       await expect(page.getByTestId('mail-body-html')).not.toHaveAttribute('srcdoc', /color-scheme:dark/)
       await expect(toggle).toHaveCount(0)
-    })
-
-    // WP-159 — 형광펜·bgcolor·배경 이미지가 있어도 메일 전체를 원본(흰 바탕)으로 두지 않는다
-    test('형광펜·bgcolor 뉴스레터도 다크로 변환하고 원본 보기 토글 제공', async ({ authenticatedPage: page }) => {
-      const { frame, color, bg, computed } = await openDarkMail(
-        page,
-        '<table bgcolor="#ffffff"><tr><td id="cell" style="color:#000000">뉴스레터</td></tr></table>' +
-          '<h3><font id="hl" style="background-color:rgb(255,255,0)">■ 일정/장소</font></h3>' +
-          '<div id="hero" style="background:#fff url(hero.png) no-repeat">배너</div>',
-      )
-      await expect(frame.locator('#cell')).toHaveText('뉴스레터')
-      await expect
-        .poll(() => computed('body', 'backgroundColor'))
-        .not.toMatch(/^rgba?\(255, 255, 255|^rgba\(0, 0, 0, 0\)/)
-      await expect.poll(() => color('cell')).toBe('rgb(237, 237, 237)')
-      // 형광펜은 노란색 계열로 남되 어둡게(R=G, B 낮음)
-      await expect.poll(() => bg('hl')).not.toBe('rgb(255, 255, 0)')
-      const [r, g, b] = (await bg('hl')).match(/\d+/g)!.map(Number)
-      expect(r).toBe(g)
-      expect(b).toBeLessThan(r)
-      expect(r).toBeLessThan(100)
-      // 배경 이미지는 그대로 두고 inset box-shadow 덮개로 어둡게, 함께 쓴 흰 배경색은 투명으로
-      await expect.poll(() => bg('hero')).toBe('rgba(0, 0, 0, 0)')
-      const hero = (prop: 'backgroundImage' | 'boxShadow') => computed('#hero', prop)
-      await expect.poll(() => hero('backgroundImage')).toMatch(/^url\(.*hero\.png/)
-      await expect.poll(() => hero('boxShadow')).toContain('inset')
-
-      const toggle = page.getByTestId('mail-body-theme-toggle')
-      await toggle.click()
-      await expect(toggle).toHaveText('다크 배경으로 보기')
-      await expect.poll(() => color('cell')).toBe('rgb(0, 0, 0)')
-      await expect.poll(() => bg('hl')).toBe('rgb(255, 255, 0)')
     })
   })
 

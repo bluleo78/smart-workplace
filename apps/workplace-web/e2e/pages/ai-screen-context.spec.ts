@@ -1,6 +1,6 @@
 // WP-54 — AI 채팅 화면 컨텍스트 E2E: 페이지가 등록한 컨텍스트가 칩으로 보이고 전송 body(screenContext)에 실린다.
 // 브라우저가 있어야 판정되는 것만 남긴다 — 이슈 상세 대표 흐름·위키(협업 서버를 쓰는 화면) 배선(@wiring), 칩 높이·다이얼로그와 패널의
-// 겹침·폭·셸 전환·스크린샷(@layout), 키보드·툴팁·포커스·실제 클릭으로 본 다이얼로그와 패널의 상호작용(@input).
+// 겹침·폭(@layout), 키보드·툴팁·포커스·실제 클릭으로 본 다이얼로그와 패널의 상호작용(@input).
 // × 1회 제외·되돌리기·화면 이동 뒤 복원·풀스크린·홈(칩 없음)과 이슈 목록·내 작업·AI 위임·개인 프로젝트·메일·캘린더 딥링크·채팅·드라이브·연락처
 // 화면별 screenContext payload 는 페이지 테스트 src/components/ai/screen-context/aiScreenContext.test.tsx 가 지킨다(WP-966).
 import { mockApi } from '../fixtures/api-mock'
@@ -45,20 +45,6 @@ test.describe('AI 채팅 화면 컨텍스트 — 공통', () => {
     expect(chat.bodies<HomeChatStartBody>()[0].screenContext!.focus!.facts).toContainEqual({ label: '상태', value: '진행 중' })
   })
 
-  // 1회 제외·복원·전송 payload 는 src/components/ai/screen-context/aiScreenContext.test.tsx 가 지킨다 — 여기선 jsdom 이 못 재는 높이만.
-  test('× 로 바뀐 제외 칩은 포함 칩과 높이가 같아 입력 영역이 흔들리지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await captureChat(page)
-    await mockIssueDetail(page)
-    await page.goto('/projects/WP/issues/12')
-    await page.getByTestId('chat-launcher').click()
-
-    const chipHeight = (await page.getByTestId('chat-context-chip').boundingBox())!.height
-    await page.getByTestId('chat-context-remove').click()
-    await expect(page.getByTestId('chat-context-chip-excluded')).toBeVisible()
-    // 두 상태 높이가 같아 입력 영역이 흔들리지 않는다(레이아웃 이동 없음).
-    expect((await page.getByTestId('chat-context-chip-excluded').boundingBox())!.height).toBe(chipHeight)
-  })
-
   test('× 는 키보드(Tab 이동 + Enter)로도 동작하고 입력창으로 포커스가 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     const chat = await captureChat(page)
     await mockIssueDetail(page)
@@ -84,7 +70,8 @@ test.describe('AI 채팅 화면 컨텍스트 — 공통', () => {
     expect(chat.bodies<HomeChatStartBody>()[0]).not.toHaveProperty('screenContext')
   })
 
-  test('칩은 목적 문구를 보이고, × 와 라벨에 툴팁(Hover·Focus)을 띄운다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  // 1회 제외·복원·전송 payload 는 src/components/ai/screen-context/aiScreenContext.test.tsx 가 지킨다 — 여기선 jsdom 이 못 재는 호버·포커스 툴팁과 높이만.
+  test('칩은 목적 문구를 보이고, × 와 라벨에 툴팁(Hover·Focus)을 띄우며, × 로 바뀐 제외 칩은 포함 칩과 높이가 같다', { tag: ['@input', '@layout'] }, async ({ authenticatedPage: page }) => {
     await captureChat(page)
     await mockIssueDetail(page)
     await page.goto('/projects/WP/issues/12')
@@ -92,6 +79,7 @@ test.describe('AI 채팅 화면 컨텍스트 — 공통', () => {
 
     const chip = page.getByTestId('chat-context-chip')
     await expect(chip).toContainText('화면 참고')
+    const chipHeight = (await chip.boundingBox())!.height
     // × Hover → "이번 1회" 의미 툴팁.
     await page.getByTestId('chat-context-remove').hover()
     await expect(page.getByRole('tooltip', { name: '이번 질문에만 빼기 · 보낸 뒤 다시 포함돼요' })).toBeVisible()
@@ -103,6 +91,9 @@ test.describe('AI 채팅 화면 컨텍스트 — 공통', () => {
     await expect(page.getByTestId('chat-context-live')).toHaveText('화면 정보: 이슈 WP-12 로그인 버그 수정')
     await page.getByTestId('chat-context-remove').click()
     await expect(page.getByTestId('chat-context-live')).toHaveText('화면 정보 빼고 보내요')
+    // 제외 칩은 포함 칩과 높이가 같아 입력 영역이 흔들리지 않는다(레이아웃 이동 없음).
+    await expect(page.getByTestId('chat-context-chip-excluded')).toBeVisible()
+    expect((await page.getByTestId('chat-context-chip-excluded').boundingBox())!.height).toBe(chipHeight)
   })
 
   // WP-1261: 패널이 닫힌 채 첨부 미리 보기(modal)를 열면 Radix 가 body 의 포인터를 막는다 — 실제 클릭으로 칩이 눌려
@@ -230,7 +221,7 @@ test.describe('AI 채팅 화면 컨텍스트 — 캘린더', () => {
     expect(Math.abs(start.y - end.y)).toBeLessThan(1)
   })
 
-  test('패널 입력창의 Esc 는 패널만 닫고 다이얼로그는 유지된다(이후 모달 복귀)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  test('패널 입력창의 Esc 는 패널만 닫고 다이얼로그는 유지된다(이후 모달 복귀: 오버레이·포커스·inert 해제·페이지 aria-hidden)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await captureChat(page)
     await mockCalendar(page)
     await page.goto('/calendar')
@@ -245,6 +236,11 @@ test.describe('AI 채팅 화면 컨텍스트 — 캘린더', () => {
     // 패널이 닫히면 다시 modal — Radix 오버레이가 돌아오고 포커스가 다이얼로그 안에 있다.
     await expect(page.locator('[data-slot=dialog-overlay]')).toBeVisible()
     await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    // inert 는 해제되고, 페이지 영역은 Radix hideOthers 가 AppRail(또는 그 조상)에 건 aria-hidden="true" 로 가려진다.
+    await expect(page.getByTestId('app-rail')).not.toHaveAttribute('inert')
+    await expect
+      .poll(() => page.getByTestId('app-rail').evaluate((el) => el.closest('[aria-hidden="true"]') !== null))
+      .toBe(true)
     // 다이얼로그 안의 Esc 는 기존처럼 다이얼로그를 닫는다.
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
@@ -336,25 +332,6 @@ test.describe('AI 채팅 화면 컨텍스트 — 캘린더', () => {
     await expect(page.locator('main')).not.toHaveAttribute('inert')
   })
 
-  test('side 모드 다이얼로그가 열린 채 셸이 모바일↔데스크톱으로 바뀌어도 새로 그린 페이지 영역이 inert 다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await captureChat(page)
-    await mockCalendar(page)
-    await page.goto('/calendar')
-    await page.getByTestId('chat-launcher').click()
-    await page.getByTestId('calendar-event-42').click()
-    const dialog = page.getByTestId('calendar-event-dialog')
-    await expect(dialog).toBeVisible()
-    // 셸이 바뀌면 페이지 영역 DOM 이 새로 그려진다 — 새 main 도 inert 조상 아래 있어야 한다.
-    const mainInert = () =>
-      page.evaluate(() => Array.from(document.querySelectorAll('[data-ai-page-root] main')).every((el) => el.closest('[inert]') != null))
-    await page.setViewportSize({ width: 800, height: 900 }) // lg(1024px) 미만 → 모바일 셸
-    await expect(dialog).toBeVisible()
-    await expect.poll(mainInert).toBe(true)
-    await page.setViewportSize({ width: 1440, height: 900 }) // 다시 데스크톱 셸
-    await expect(dialog).toBeVisible()
-    await expect.poll(mainInert).toBe(true)
-  })
-
   test('패널 칩 툴팁(body 포털)을 클릭해도 다이얼로그는 닫히지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await captureChat(page)
     await mockCalendar(page)
@@ -371,43 +348,6 @@ test.describe('AI 채팅 화면 컨텍스트 — 캘린더', () => {
     await expect(dialog).toBeVisible()
   })
 
-  test('패널을 닫아 modal 로 돌아가면 inert 는 해제되고 페이지 영역은 모달 aria-hidden 으로 가려진다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await captureChat(page)
-    await mockCalendar(page)
-    await page.goto('/calendar')
-    await page.getByTestId('chat-launcher').click()
-    await page.getByTestId('calendar-event-42').click()
-    const dialog = page.getByTestId('calendar-event-dialog')
-    await expect(dialog).toBeVisible()
-    await expect(page.getByTestId('app-rail')).toHaveAttribute('inert', '')
-
-    // 툴팁이 떠 있으면(퇴장 애니메이션 중 포함) 최상위 DismissableLayer 가 Escape 를 가로채므로,
-    // 입력창 클릭 후 툴팁이 DOM 에서 완전히 사라진 것을 확인한 뒤 Escape 로 패널을 닫는다.
-    await page.getByTestId('chat-input').click()
-    await expect(page.locator('[data-slot=tooltip-content]')).toHaveCount(0)
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('ai-side-panel')).toBeHidden()
-    await expect(dialog).toBeVisible()
-    await expect(page.getByTestId('app-rail')).not.toHaveAttribute('inert')
-    // modal 복귀 — Radix hideOthers 가 AppRail(또는 그 조상)에 aria-hidden="true" 를 건다.
-    await expect
-      .poll(() => page.getByTestId('app-rail').evaluate((el) => el.closest('[aria-hidden="true"]') !== null))
-      .toBe(true)
-  })
-
-  test('스크린샷 — 일정 다이얼로그와 사이드 패널 동시 표시(라이트/다크)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    for (const theme of ['light', 'dark'] as const) {
-      await page.addInitScript((t) => window.localStorage.setItem('theme', t), theme)
-      await captureChat(page)
-      await mockCalendar(page)
-      await page.goto('/calendar')
-      await page.getByTestId('chat-launcher').click()
-      await page.getByTestId('calendar-event-42').click()
-      await expect(page.getByTestId('calendar-event-dialog')).toBeVisible()
-      await page.getByTestId('chat-input').fill('이 회의 참석자 알려줘')
-      await page.screenshot({ path: `test-results/tc/ai-screen-context/modal-with-panel-${theme}.png` })
-    }
-  })
 })
 
 test.describe('AI 채팅 — 드라이브 미리보기 모달 위 입력', () => {

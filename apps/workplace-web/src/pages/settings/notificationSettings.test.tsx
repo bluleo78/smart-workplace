@@ -6,39 +6,21 @@
 // 서버 푸시는 끈 상태(enabled=false)로 띄운다 — 기기 구독 경로(서비스워커)를 타지 않고 매트릭스만 본다.
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
 import { expectHelpTarget } from '@/test/kits/help/expectHelpTarget'
 import { helpBundleHandlers } from '@/test/kits/help/helpBundleKit'
+import { PUSH_ENDPOINT_NEW, PUSH_SERVER_KEY, stubPushBrowser } from '@/test/kits/push/pushBrowser'
 import { shellHandlers } from '@/test/msw/baseHandlers'
 import { renderScreen } from '@/test/renderScreen'
 import type { MailAccountResponse } from '@/types/mailAccount'
-import type { NotificationSettings, UpdateNotificationSettingsRequest } from '@/types/notificationSettings'
+import type { UpdateNotificationSettingsRequest } from '@/types/notificationSettings'
 
 import { mailAccount } from '../../../e2e/factories/mail.factory'
-import { defaultNotificationSettings } from '../../../e2e/factories/notificationSettings.factory'
+import { applyNotificationSettings, defaultNotificationSettings } from '../../../e2e/factories/notificationSettings.factory'
 import NotificationSettingsPage from './NotificationSettingsPage'
 import { withAssistant } from './testkit-b7'
-
-/** PUT 본문을 상태에 반영 — 서버처럼 칸 값은 앱 스위치와 따로 보존한다(e2e/fixtures/notification-settings-mock 과 같은 규칙). */
-function apply(state: NotificationSettings, req: UpdateNotificationSettingsRequest): NotificationSettings {
-  return {
-    apps: state.apps.map((a) => ({
-      ...a,
-      enabled: req.apps?.[a.app] ?? a.enabled,
-      items: a.items.map((it) => {
-        const next = { ...it }
-        for (const c of req.cells ?? []) {
-          if (c.item !== it.item) continue
-          if (c.actor === 'HUMAN') next.human = c.enabled
-          else next.agent = c.enabled
-        }
-        return next
-      }),
-    })),
-  }
-}
 
 /** 알림 화면을 띄운다 — 설정 PUT 본문은 puts 에 쌓이고 상태에 반영돼 응답으로 돌아간다. */
 async function openNotifications() {
@@ -52,7 +34,7 @@ async function openNotifications() {
       http.put('/api/v1/notification-settings', async ({ request }) => {
         const body = (await request.json()) as UpdateNotificationSettingsRequest
         puts.push(body)
-        state = apply(state, body)
+        state = applyNotificationSettings(state, body)
         return HttpResponse.json(state)
       }),
     ],
@@ -159,10 +141,12 @@ test('가이드 없이 화면 참고에 「설정 · 알림」과 매뉴얼 설�
 
 // WP-1740 — 「메일」 절: 계정마다 새 메일 알림 범위(모든 새 메일/업무 메일만/끔)를 고른다.
 // 이 기기 구독은 브라우저 API(SW)라 그 모듈만 목으로 갈아 subscribed 를 테스트마다 정한다.
-const push = vi.hoisted(() => ({ subscribed: true, gate: null as Promise<void> | null }))
+// real 이 켜지면 구독 조회를 실제 모듈에 맡긴다 — 브라우저 전역(serviceWorker·PushManager·Notification)을 스텁한 구독 흐름 테스트용.
+const push = vi.hoisted(() => ({ subscribed: true, gate: null as Promise<void> | null, real: false }))
 vi.mock('@/lib/push/subscription', async (orig) => {
   const actual = await orig<typeof import('@/lib/push/subscription')>()
   return { ...actual, currentSubscription: async () => {
+      if (push.real) return actual.currentSubscription()
       // gate 가 있으면 풀릴 때까지 조회가 끝나지 않는다(조회 중 상태 재현).
       if (push.gate) await push.gate
       return push.subscribed ? ({ endpoint: 'e' } as PushSubscription) : null
@@ -173,6 +157,14 @@ vi.mock('@/lib/push/subscription', async (orig) => {
 beforeEach(() => {
   push.subscribed = true
   push.gate = null
+  push.real = false
+})
+
+afterEach(() => {
+  // 전역 스텁은 테스트마다 되돌린다 — 다음 테스트(특히 메일 절)가 푸시 환경 없는 jsdom 으로 시작하게.
+  vi.unstubAllGlobals()
+  Reflect.deleteProperty(navigator, 'serviceWorker')
+  Reflect.deleteProperty(navigator, 'userAgent')
 })
 
 /** 공용 mailAccount 팩토리에 이 화면 테스트의 기본(a@x.com·AI 분류 켜짐)만 얹는다 — 안내 문구가 AI 켜짐을 전제로 판정된다. */
@@ -448,4 +440,76 @@ test('메일 절이 도움말 notifications.mail 을 가리킨다 (WP-1740)', as
   openMail({ accounts: [account({ id: 1 })] })
   expectHelpTarget(await screen.findByRole('heading', { level: 2, name: '메일' }), 'notifications.mail')
   expectHelpTarget(screen.getByTestId('mail-notify-1-ALL'), 'notifications.mail')
+})
+
+// ---- 이 기기 푸시 구독 (E2E notification-settings.spec 에서 옮김) ----
+// 실제 브라우저의 서비스워커·푸시 서비스 연결(@platform)이 아니라, 토글 → 권한 → 구독 → 서버 등록·삭제 배선과 안내 분기를 본다.
+// serviceWorker·PushManager·Notification 은 jsdom 에 없으므로 공용 키트(stubPushBrowser)로 스텁한다.
+/** 공용 푸시 브라우저 가짜를 깔고, 구독 조회를 실제 모듈에 맡긴다(push.real). */
+function stubPush(opts: { permission: NotificationPermission; requested: NotificationPermission }) {
+  stubPushBrowser(opts)
+  push.real = true
+}
+
+/** 서버 푸시가 켜진 알림 화면 — 구독 등록(POST)·삭제(DELETE) 본문을 모은다. */
+async function openPushDevice() {
+  const posts: unknown[] = []
+  const deletes: unknown[] = []
+  const view = renderScreen(withAssistant(<NotificationSettingsPage />), {
+    path: '/settings/notifications',
+    handlers: [
+      http.get('/api/v1/push/config', () => HttpResponse.json({ enabled: true, vapidPublicKey: PUSH_SERVER_KEY })),
+      http.get('/api/v1/mail/accounts', () => HttpResponse.json([])),
+      http.get('/api/v1/notification-settings', () => HttpResponse.json(defaultNotificationSettings())),
+      http.post('/api/v1/push/subscriptions', async ({ request }) => {
+        posts.push(await request.json())
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.delete('/api/v1/push/subscriptions', async ({ request }) => {
+        deletes.push(await request.json())
+        return new HttpResponse(null, { status: 204 })
+      }),
+      ...shellHandlers,
+    ],
+  })
+  const toggle = await screen.findByTestId('push-device-toggle')
+  return { ...view, toggle, posts, deletes }
+}
+
+test('기기 푸시를 켜면 구독이 등록되고 끄면 같은 endpoint 의 서버 구독이 삭제된다', async () => {
+  stubPush({ permission: 'default', requested: 'granted' })
+  const { user, toggle, posts, deletes } = await openPushDevice()
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
+  // 켜기 — 권한 허용 → 구독 → 서버 등록
+  await user.click(toggle)
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'))
+  expect(posts).toEqual([{ endpoint: PUSH_ENDPOINT_NEW, keys: { p256dh: 'p256dh-fake', auth: 'auth-fake' } }])
+  expect(deletes).toEqual([])
+  // 끄기 — 서버 삭제 요청에 구독 endpoint 가 실린다
+  await waitFor(() => expect(toggle).not.toHaveAttribute('aria-disabled', 'true'))
+  await user.click(toggle)
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
+  expect(deletes).toEqual([{ endpoint: PUSH_ENDPOINT_NEW }])
+})
+
+test('권한 요청이 거부되면 차단 안내가 보이고 토글은 꺼진 채다', async () => {
+  stubPush({ permission: 'default', requested: 'denied' })
+  const { user, toggle, posts } = await openPushDevice()
+  // 양성 대조 — 클릭 전에는 안내가 없다(처음부터 거부 상태로 시작한 게 아니다).
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
+  expect(screen.queryByTestId('push-denied-guide')).not.toBeInTheDocument()
+  await user.click(toggle)
+  expect(await screen.findByTestId('push-denied-guide')).toBeInTheDocument()
+  expect(toggle).toHaveAttribute('aria-checked', 'false')
+  expect(posts).toEqual([])
+})
+
+test('iOS 는 홈 화면에 설치하기 전이면 설치 안내를 보이고 토글을 막는다', async () => {
+  Object.defineProperty(navigator, 'userAgent', {
+    configurable: true,
+    value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+  })
+  const { toggle } = await openPushDevice()
+  expect(await screen.findByTestId('push-ios-install-guide')).toBeInTheDocument()
+  expect(toggle).toBeDisabled()
 })

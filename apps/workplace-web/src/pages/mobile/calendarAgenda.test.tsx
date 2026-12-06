@@ -233,6 +233,21 @@ test('첫 화면(목록)에서도 도구 줄 ＋ 「새 일정」으로 새 일�
   expect(within(dialog).getByRole('heading', { name: '새 일정' })).toBeInTheDocument()
 })
 
+// WP-948 — E2E(다시 들어오면 마지막 보기) 의 모바일 부분: 처음엔 목록, 고른 주 보기를 다시 열면 기억한다.
+test('모바일은 처음엔 목록으로 열리고, 고른 주 보기를 다시 열면 기억한다 (WP-948)', async () => {
+  const cal = stubCalendar()
+  const first = openCalendar(cal.handlers)
+  const select = (await screen.findByTestId('calendar-view-select')) as HTMLSelectElement
+  expect(select.value).toBe('agenda')
+  fireEvent.change(select, { target: { value: 'week' } })
+  expect(await screen.findByTestId('calendar-view-week')).toBeInTheDocument()
+  first.unmount()
+
+  openCalendar(cal.handlers)
+  expect(await screen.findByTestId('calendar-view-week')).toBeInTheDocument()
+  expect((screen.getByTestId('calendar-view-select') as HTMLSelectElement).value).toBe('week')
+})
+
 test('보기 선택에 작업주가 월 다음에 있고, 고르면 월~금 날짜 머리 5개 · 다시 열면 작업주로 열린다 (WP-1815)', async () => {
   const cal = stubCalendar()
   const first = openCalendar(cal.handlers)
