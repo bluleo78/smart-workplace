@@ -111,6 +111,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "update_mail_category": "write",
   "update_project": "write",
   "update_project_meta": "write",
+  "update_review_notes": "write",
   "update_user_group": "write",
   "update_wiki_page": "write",
   "update_workflow": "write",
@@ -4468,6 +4469,35 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
         "projectKey",
         "kind",
         "name",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "update_review_notes",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "issueKeys": {
+          "items": {
+            "minLength": 1,
+            "type": "string",
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "type": "array",
+        },
+        "note": {
+          "description": "new one-line note",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string",
+        },
+      },
+      "required": [
+        "issueKeys",
+        "note",
       ],
       "type": "object",
     },

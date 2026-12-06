@@ -49,6 +49,7 @@ export type { McpTool };
 /**
  * WP-348: AI Chat 에 싣지 않는 공유 도구 → 같은 작업을 하는 확인 카드. 외부 MCP 는 직접 실행 도구를, AI Chat 은 확인 카드를 쓴다
  * (경로마다 도구 하나 — WP-347). 둘은 참석자 해석·시간대 보정·충돌 계산을 공유 헬퍼로 같이 쓴다. sharedTool() 이 이 이름을 거부하고,
+ * WP-2444: update_review_notes 도 같다 — 외부 AI(work-loop)가 자기 검토 대기 보고 문구를 일괄 정리하는 도구이고, 서버 AI 는 진행 기록을 남기지 않는다.
  * tools.test.ts 의 "공유 도구 전부 노출" 검사는 이 목록만 빼고 본다.
  * WP-349: 프로젝트 생성·멤버 추가·채널 초대도 같다 — 입력 스키마와 대상 구성원 판정(requireActiveMember)을 공유한다.
  */
@@ -83,6 +84,7 @@ export const AI_AGENT_EXCLUDED_SHARED_TOOLS: ReadonlySet<string> = new Set([
   'recover_issue_workflow',
   'reassign_issue_workflow',
   'list_my_workflow_turns',
+  'update_review_notes',
 ]);
 
 /**

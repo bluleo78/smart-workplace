@@ -53,6 +53,7 @@ function mockClient(): IssueToolClient {
     replaceIssueLabels: vi.fn().mockResolvedValue({}),
     addComment: vi.fn().mockResolvedValue(undefined),
     reportAgentWork: vi.fn().mockResolvedValue({ work: null, ended: true }),
+    updateReviewNotes: vi.fn().mockResolvedValue({ updated: [] }),
     editComment: vi.fn().mockResolvedValue(undefined),
     addIssueDependency: vi.fn().mockResolvedValue({ summary: { title: 't', status: 'TODO', priority: 'MID', assignees: [] } }),
     removeIssueDependency: vi.fn().mockResolvedValue(undefined),
@@ -97,7 +98,7 @@ function mockClient(): IssueToolClient {
 }
 
 describe('buildSharedIssueTools', () => {
-  it('정확히 14종을 반환한다', () => {
+  it('정확히 15종을 반환한다', () => {
     const names = buildSharedIssueTools(mockClient()).map((t) => t.name).sort();
     expect(names).toEqual(
       [
@@ -114,6 +115,7 @@ describe('buildSharedIssueTools', () => {
         'remove_issue_relation',
         'report_agent_work',
         'update_issue',
+        'update_review_notes',
         'watch_issue',
       ].sort(),
     );
@@ -199,6 +201,25 @@ describe('buildSharedIssueTools', () => {
     expect(c.addComment).toHaveBeenCalledWith('WP-12', '<@9> 리뷰 부탁해요');
     await tools.find((x) => x.name === 'update_comment')!.handler({ issueKey: 'WP-12', commentId: 3, body: '@teamleader 다시 봐 주세요' });
     expect(c.editComment).toHaveBeenCalledWith('WP-12', 3, '<@9> 다시 봐 주세요');
+  });
+
+  describe('update_review_notes', () => {
+    const notesTool = (c: IssueToolClient) => buildSharedIssueTools(c).find((x) => x.name === 'update_review_notes')!;
+
+    it('인자를 그대로 client 에 넘기고 updated JSON 을 돌려준다', async () => {
+      const c = mockClient();
+      vi.mocked(c.updateReviewNotes).mockResolvedValue({ updated: ['WP-1'] });
+      const out = JSON.parse(resultText(await notesTool(c).handler({ issueKeys: ['WP-1', 'WP-2'], note: '리뷰 대기' })));
+      expect(c.updateReviewNotes).toHaveBeenCalledWith({ issueKeys: ['WP-1', 'WP-2'], note: '리뷰 대기' });
+      expect(out).toEqual({ updated: ['WP-1'] });
+    });
+
+    it('빈 issueKeys·121자 note 는 client 를 부르기 전에 거절한다', async () => {
+      const c = mockClient();
+      await expect(notesTool(c).handler({ issueKeys: [], note: 'a' })).rejects.toThrow();
+      await expect(notesTool(c).handler({ issueKeys: ['WP-1'], note: 'a'.repeat(121) })).rejects.toThrow();
+      expect(c.updateReviewNotes).not.toHaveBeenCalled();
+    });
   });
 
   describe('report_agent_work', () => {

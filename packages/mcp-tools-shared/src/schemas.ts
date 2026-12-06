@@ -178,6 +178,18 @@ export const updateIssueInput = z.object({
 /** 코멘트 작성 입력. */
 export const addCommentInput = z.object({ issueKey: z.string().min(1), body: z.string().min(1).max(ISSUE_BODY_MAX_LENGTH) });
 
+/** AI 작업 한 줄 상태(note) 최대 글자 수 — 서버 한도와 같다. */
+export const AGENT_WORK_NOTE_MAX = 120;
+
+/**
+ * 검토 대기(REVIEW) AI 작업 행의 note 일괄 교체 입력(WP-2444) — 이슈 키 1~100개와 새 문구(1~120자).
+ * 서버(PUT /agent-work/review-notes)도 같은 한도로 검증하나 MCP 에서 먼저 거절한다.
+ */
+export const updateReviewNotesInput = z.object({
+  issueKeys: z.array(z.string().min(1)).min(1).max(100),
+  note: z.string().min(1).max(AGENT_WORK_NOTE_MAX).describe('new one-line note'),
+});
+
 /**
  * AI 작업 보고 입력(WP-377). steps 두 값은 짝으로만 받는다 — 하나만 오면 "3/?" 처럼 의미 없는 진행이 되기 때문.
  * 서버도 같은 규칙으로 검증하지만 MCP 에서 먼저 명확한 메시지로 거절한다.
@@ -186,7 +198,7 @@ export const reportAgentWorkInput = z
   .object({
     issueKey: z.string().min(1),
     state: z.enum(AGENT_WORK_STATE_INPUTS).optional(),
-    note: z.string().max(120).optional().describe('one-line status; "" clears'), // 한 줄 상태(최대 120자는 스키마가 알린다). 빈 문자열이면 지운다
+    note: z.string().max(AGENT_WORK_NOTE_MAX).optional().describe('one-line status; "" clears'), // 한 줄 상태(최대 120자는 스키마가 알린다). 빈 문자열이면 지운다
     progress: z.number().int().min(0).max(100).optional(),
     stepsDone: z.number().int().min(0).optional(),
     stepsTotal: z.number().int().min(1).optional(),

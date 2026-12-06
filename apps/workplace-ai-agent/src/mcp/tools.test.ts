@@ -40,6 +40,7 @@ function sharedMock(): MockedShared {
     replaceIssueVersions: vi.fn().mockResolvedValue({}),
     addComment: vi.fn().mockResolvedValue(undefined),
     reportAgentWork: vi.fn().mockResolvedValue({ work: null, ended: true }),
+    updateReviewNotes: vi.fn().mockResolvedValue({ updated: [] }),
     editComment: vi.fn().mockResolvedValue(undefined),
     addIssueDependency: vi.fn().mockResolvedValue({}),
     removeIssueDependency: vi.fn().mockResolvedValue(undefined),

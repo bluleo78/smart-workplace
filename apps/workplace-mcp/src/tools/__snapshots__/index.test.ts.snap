@@ -111,6 +111,7 @@ exports[`buildUserTools > 노출 도구 이름·kind 스냅샷 1`] = `
   "update_mail_category:write",
   "update_project:write",
   "update_project_meta:write",
+  "update_review_notes:write",
   "update_user_group:write",
   "update_wiki_page:write",
   "update_workflow:write",
