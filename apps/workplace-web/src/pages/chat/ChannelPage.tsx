@@ -21,6 +21,7 @@ import { ThreadPanel } from '@/components/chat/ThreadPanel'
 import { useComposerFocus } from '@/components/chat/useComposerFocus'
 import { emptyStateIconClass } from '@/components/layout/empty-state'
 import { Page, pageGutterClass } from '@/components/layout/Page'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import type { MentionCandidate } from '@/components/mentions/types'
 import { Button } from '@/components/ui/button'
 import { useChannelCatchup } from '@/hooks/queries/useChannelCatchup'
@@ -42,6 +43,7 @@ import { useOpenThread } from '@/hooks/useOpenThread'
 import { buildChannelContext } from '@/lib/aiScreenContext/builders/messaging'
 import { shouldAutoShowCatchup } from '@/lib/catchupGate'
 import { catchupWatermark } from '@/lib/catchupWatermark'
+import { channelDetailNotFound } from '@/lib/channelDetailState'
 import { channelEmptyAction } from '@/lib/chatEmptyAction'
 import { chatEntryAnchor } from '@/lib/chatEntryAnchor'
 import { channelMentionCandidates } from '@/lib/mentionCandidates'
@@ -179,8 +181,8 @@ export default function ChannelPage() {
   // 주소의 채널 번호가 1 이상의 정수가 아니면(/chat/channels/abc) 조회가 시작되지 않아 「불러오는 중…」에 멈췄다(WP-925).
   // 없는 채널과 같게 안내하되, 다시 해도 소용없으니 「다시 시도」는 두지 않는다.
   const validChannelId = Number.isInteger(channelId) && (channelId ?? 0) > 0
-  // 비공개 비멤버 등 404 → 존재 은닉(채널 없음 안내).
-  if (!validChannelId || detail.isError) {
+  // 비공개 비멤버 등 404 → 존재 은닉(채널 없음 안내). 받아 둔 상세 + 일시 오류는 화면 유지(WP-2455).
+  if (channelDetailNotFound({ validId: validChannelId, isError: detail.isError, hasData: detail.data != null, error: detail.error })) {
     return (
       <div
         className="flex h-full flex-col items-center justify-center gap-2 text-muted-foreground"
@@ -233,6 +235,10 @@ export default function ChannelPage() {
           data-testid="channel-column"
           className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col', hideChannel && 'hidden')}
         >
+          {/* 여기까지 왔다면 isError 는 받아 둔 상세 + 일시 오류뿐이다 — 화면은 두고 배너로 알린다(WP-2455). */}
+          {detail.isError && (
+            <LoadErrorState variant="banner" title="채널 정보를 새로 받지 못했습니다" queries={[detail]} testId="channel-detail-refetch-error" />
+          )}
           <MessageScrollArea
             depKey={`${messages.length}:${messages[0]?.id ?? 0}`}
             initialAnchor={messageAnchor ?? chatEntryAnchor(unreadDividerBeforeId, catchupSlot != null)}
