@@ -30,7 +30,7 @@ import {
   updateWorkflowDraftSession, workflowDraftStorageKey,
 } from '@/lib/workflowDraftSessions'
 import {
-  useWorkflow, useWorkflowVersion, useWorkflowVersions, workflowApi, type WorkflowDetail, workflowKeys, type WorkflowProblem,
+  useWorkflow, useWorkflowAssignments, useWorkflowVersion, useWorkflowVersions, workflowApi, type WorkflowAssignments, type WorkflowDetail, workflowKeys, type WorkflowProblem,
 } from '@/lib/workflows'
 
 import { useProjectTabs } from '../tabs/ProjectTabsContext'
@@ -389,7 +389,10 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const published = useWorkflowVersion(id, needsPublishedVersion ? activeVersionNo : null)
   const edit = canManage ? draft?.edit ?? null : null
   const conflict = canManage && draft?.conflict === true
-  const validation = useDraftValidation(projectId, id, edit)
+  // 지정표 — 구성원 지정·해제 저장 뒤 편집 중 검증을 다시 부르는 신호(WP-2473). 편집 중일 때만 구독해 보기만 하는 사람에게 요청을 더하지 않는다.
+  // 갱신 시각(dataUpdatedAt)은 같은 내용을 다시 받아도 바뀌므로, 내용이 같으면 참조를 유지하는(구조 공유) data 자체로 비교한다.
+  const assignmentsStamp = useWorkflowAssignments(edit ? id : undefined).data
+  const validation = useDraftValidation(projectId, id, edit, assignmentsStamp)
   const problems = edit ? validation.problems : detail.draftProblems
   // 배지는 검사 중에 이 세션의 마지막 성공 결과를 보인다(없으면 서버 초안 진단 — 첫 검사 전에 오류가 사라졌다 돌아오지 않게, 지난 결과로 표시).
   // 이때 목록은 지난 결과라 배지의 고치기 단추는 끈다(stale). 편집 중이 아니면 서버 초안 진단 그대로.
@@ -975,13 +978,17 @@ function PublishedWorkflow({ published, hasVersion, mode, editor }: {
 
 /** 검증 결과 상태 — result 는 현재 편집의 결과, last 는 직전 성공 검증의 문제 */
 type ValidationState = {
-  result: { edit: DraftEdit; problems: WorkflowProblem[]; failed: boolean } | null
+  /** stamp: 이 결과를 만든 때의 지정표 내용 — 지정이 바뀌면 같은 편집이어도 지난 결과로 본다(WP-2473) */
+  result: { edit: DraftEdit; stamp: WorkflowAssignments | undefined; problems: WorkflowProblem[]; failed: boolean } | null
   last: WorkflowProblem[] | null
 }
 const NO_VALIDATION: ValidationState = { result: null, last: null }
 
 /** 최근 입력만 지연 검증한다. 이전 요청은 취소하고 지난 진단은 입력 위에 남겨 두지 않는다. */
-function useDraftValidation(projectId: number, workflowId: number, edit: DraftEdit | null) {
+function useDraftValidation(projectId: number, workflowId: number, edit: DraftEdit | null, assignmentsStamp: WorkflowAssignments | undefined) {
+  // assignmentsStamp: 담당 지정이 바뀌면 YAML 이 같아도 서버 검사 결과가 달라지므로(WP-2473) 의존에 넣어 다시 검증한다.
+  // result 는 비우지 않아 새 응답이 올 때까지 지난 결과를 목록에 유지하되(깜빡임 방지), 만든 때의 stamp 가 다르면
+  // pending 으로 알려 배지·문제 목록을 「지난 결과」로 표시하고 고치기 단추를 끈다 — 이미 고친 문제를 다시 누르지 않게.
   // 검증 결과(result)와 이 세션에서 마지막으로 성공한 결과(last — 실패·다시 확인으로 result 가 바뀌어도 지우지 않는다, 검사 중 배지용)를 한 상태로 둔다
   const [state, setState] = useState<ValidationState>(NO_VALIDATION)
   const [attempt, setAttempt] = useState(0)
@@ -993,8 +1000,8 @@ function useDraftValidation(projectId: number, workflowId: number, edit: DraftEd
     const controller = new AbortController()
     const timer = setTimeout(() => {
       void workflowApi.validate(projectId, workflowId, edit.yaml, controller.signal).then(
-        ({ problems }) => { if (!controller.signal.aborted) { setState({ result: { edit, problems, failed: false }, last: problems }) } },
-        () => { if (!controller.signal.aborted) setState((prev) => ({ ...prev, result: { edit, problems: NO_PROBLEMS, failed: true } })) },
+        ({ problems }) => { if (!controller.signal.aborted) { setState({ result: { edit, stamp: assignmentsStamp, problems, failed: false }, last: problems }) } },
+        () => { if (!controller.signal.aborted) setState((prev) => ({ ...prev, result: { edit, stamp: assignmentsStamp, problems: NO_PROBLEMS, failed: true } })) },
       )
     }, VALIDATION_DELAY)
 
@@ -1002,14 +1009,14 @@ function useDraftValidation(projectId: number, workflowId: number, edit: DraftEd
       clearTimeout(timer)
       controller.abort()
     }
-  }, [projectId, workflowId, edit, attempt])
+  }, [projectId, workflowId, edit, attempt, assignmentsStamp])
 
   const current = edit && result?.edit === edit ? result : null
   return {
     problems: current?.problems ?? NO_PROBLEMS,
     /** 직전 성공 검증의 문제(검증 중 배지용) — 없으면 null */
     lastProblems,
-    pending: edit !== null && current === null,
+    pending: edit !== null && (current === null || current.stamp !== assignmentsStamp),
     failed: current?.failed ?? false,
     retry: () => {
       setState((prev) => ({ ...prev, result: null }))

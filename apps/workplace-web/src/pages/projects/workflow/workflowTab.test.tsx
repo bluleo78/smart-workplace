@@ -2041,3 +2041,113 @@ it('WP-2238: 보기 탭 「실행 N」은 버전별 합계(4)가 아니라 실�
   expect(await screen.findByRole('tab', { name: '실행 3' })).toBeVisible()
   expect(screen.queryByRole('tab', { name: '실행 4' })).not.toBeInTheDocument()
 })
+
+// WP-2473 — 역할 구성원 지정·해제(별도 PUT /assignments)는 서버의 「담당 지정 없음」 검사 결과를 바꾼다. 저장 뒤 검사 결과를 다시 받아야 한다.
+const ROLE_YAML = 'schema: genia/workflow@1\nname: 정리\nroles:\n  tester: { name: 테스터 }\nnodes:\n  review: { type: agent_task, name: 살펴보기, role: tester }'
+const MISSING_MESSAGE = "역할 'tester' 은(는) 노드가 쓰는데 담당 지정이 한 명도 없습니다"
+const assignmentMissing = { severity: 'WARNING' as const, code: 'ASSIGNMENT_MISSING', message: MISSING_MESSAGE, line: 1, column: 1, nodeKey: null }
+const tester = { id: 3, username: 'lee', name: '이기획', active: true }
+const emptyRole = { key: 'tester', name: '테스터', users: [] as typeof tester[], unused: false }
+const filledRole = { ...emptyRole, users: [tester] }
+type WorkflowProblemList = (typeof assignmentMissing)[]
+
+/** 상세·지정표·구성원 응답을 돌려 가며 지정 저장 흐름을 만든다 — detail 은 호출 순서대로 응답 목록을 쓰고 마지막 것을 반복한다. */
+function mockAssignmentFlow({ details, assigned = false, putStatus }: { details: WorkflowProblemList[]; assigned?: boolean; putStatus?: number }) {
+  const calls = { detail: 0, validate: 0, assignments: 0 }
+  let current = assigned
+  server.use(
+    http.get('/api/v1/workflows/42', () => {
+      const problems = details[Math.min(calls.detail, details.length - 1)]
+      calls.detail += 1
+      return HttpResponse.json({ ...workflowDetail, draftYaml: ROLE_YAML, draftProblems: problems })
+    }),
+    http.get('/api/v1/projects/WP/members', () => HttpResponse.json([
+      { userId: 3, username: 'lee', name: '이기획', kind: 'HUMAN', role: 'MEMBER', createdAt: null },
+    ])),
+    http.get('/api/v1/workflows/42/assignments', () => {
+      calls.assignments += 1
+      return HttpResponse.json({ roles: [current ? filledRole : emptyRole], nodes: [], warnings: [] })
+    }),
+    http.put('/api/v1/workflows/42/assignments', () => {
+      if (putStatus) return HttpResponse.json({ code: 'X', message: '실패' }, { status: putStatus })
+      current = !current
+      return HttpResponse.json({ roles: [current ? filledRole : emptyRole], nodes: [], warnings: [] })
+    }),
+  )
+  return calls
+}
+
+/** 그래프 보기에서 워크플로우 서랍을 열고 「테스터」 역할을 펼친다. */
+async function openTesterRole() {
+  const drawer = await openWorkflowDrawer()
+  const head = (await within(drawer).findAllByRole('button', { name: /테스터/ })).find((b) => b.hasAttribute('aria-expanded'))!
+  await userEvent.click(head)
+  return drawer
+}
+
+it('편집 없이 역할 구성원을 지정하면 상세를 다시 받아 문제 목록이 바뀐다', async () => {
+  renderWorkflow({ search: '?view=graph' })
+  const calls = mockAssignmentFlow({ details: [[assignmentMissing], []] })
+  const drawer = await openTesterRole()
+  expect(await within(drawer).findByText(MISSING_MESSAGE)).toBeVisible()
+  expect(calls.detail).toBe(1)
+
+  await userEvent.click(within(drawer).getByRole('button', { name: '+ 구성원' }))
+  await userEvent.click(within(screen.getByRole('listbox')).getByText('이기획'))
+
+  await waitFor(() => expect(screen.queryByText(MISSING_MESSAGE)).not.toBeInTheDocument())
+  expect(calls.detail).toBeGreaterThanOrEqual(2)
+})
+
+it('역할 구성원을 빼면 상세를 다시 받아 경고가 다시 생긴다', async () => {
+  renderWorkflow({ search: '?view=graph' })
+  const calls = mockAssignmentFlow({ details: [[], [assignmentMissing]], assigned: true })
+  const drawer = await openTesterRole()
+  await userEvent.click(await within(drawer).findByRole('button', { name: '이기획 빼기' }))
+
+  expect(await screen.findByText(MISSING_MESSAGE)).toBeVisible()
+  expect(calls.detail).toBeGreaterThanOrEqual(2)
+})
+
+it('지정 저장이 실패하면 상세를 다시 받지 않는다', async () => {
+  renderWorkflow({ search: '?view=graph' })
+  const calls = mockAssignmentFlow({ details: [[assignmentMissing], []], putStatus: 500 })
+  const drawer = await openTesterRole()
+  await userEvent.click(within(drawer).getByRole('button', { name: '+ 구성원' }))
+  const before = calls.assignments
+  await userEvent.click(within(screen.getByRole('listbox')).getByText('이기획'))
+  // 실패 처리(onError 의 지정표 다시 읽기)까지 끝난 뒤에 센다 — PUT 응답 전에 단언이 지나가 회귀를 놓치지 않게
+  await waitFor(() => expect(calls.assignments).toBeGreaterThan(before))
+
+  expect(calls.detail).toBe(1)
+  expect(screen.getByText(MISSING_MESSAGE)).toBeVisible()
+})
+
+it('편집 중 역할 구성원을 지정하면 검증을 다시 불러 새 문제 목록을 보인다', async () => {
+  renderWorkflow({ search: '?view=graph' })
+  const calls = mockAssignmentFlow({ details: [[]] })
+  let release!: () => void
+  const hold = new Promise<void>((resolve) => { release = resolve })
+  server.use(http.post('/api/v1/workflows/validate', async () => {
+    calls.validate += 1
+    if (calls.validate === 1) return HttpResponse.json({ problems: [assignmentMissing] })
+    await hold
+    return HttpResponse.json({ problems: [] })
+  }))
+  // 서랍의 「+ 역할」로 YAML 을 바꿔 편집(edit)을 만든다 — 이후 문제 목록은 검증 응답에서 온다.
+  const drawer = await openTesterRole()
+  await userEvent.click(within(drawer).getByRole('button', { name: '+ 역할' }))
+  expect(await screen.findByText(MISSING_MESSAGE)).toBeVisible()
+  expect(calls.validate).toBe(1)
+
+  // 새로 더한 역할도 펼쳐져 「+ 구성원」이 둘이다 — 첫째가 「테스터」(YAML 순서)
+  await userEvent.click(within(drawer).getAllByRole('button', { name: '+ 구성원' })[0])
+  await userEvent.click(within(screen.getByRole('listbox')).getByText('이기획'))
+
+  await waitFor(() => expect(calls.validate).toBeGreaterThanOrEqual(2))
+  // 응답 전에는 지난 결과가 목록에 그대로 보이되 「지난 결과」로 표시돼 고치기 단추가 꺼진다(이미 고친 문제를 다시 누르지 않게)
+  expect(screen.getByText(MISSING_MESSAGE)).toBeVisible()
+  expect(screen.getByRole('button', { name: /검사 결과 .*\(지난 결과\)/ })).toBeInTheDocument()
+  release()
+  await waitFor(() => expect(screen.queryByText(MISSING_MESSAGE)).not.toBeInTheDocument())
+})
