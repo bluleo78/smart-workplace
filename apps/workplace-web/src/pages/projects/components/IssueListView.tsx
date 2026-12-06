@@ -30,7 +30,7 @@ import { useScrollTopWhenSettled } from '../../../hooks/useScrollTopWhenSettled'
 import { type AllIssueNameFilters, EMPTY_NAME_FILTERS, needsFilterOptions } from '../../../lib/allIssuesParams';
 import { CLOSED_HIDDEN_NOTE } from '../../../lib/closedHiding';
 import { issueEpicOf } from '../../../lib/epicGroup';
-import { filterOnlyKey, filtersToParams, withDefaultIssueScope, withListOrder } from '../../../lib/issueFilters';
+import { filtersToParams, hasFilterConditions, withDefaultIssueScope, withListOrder } from '../../../lib/issueFilters';
 import { groupCountsByKey, groupIssues } from '../../../lib/issueGrouping';
 import { DEFAULT_COLUMNS, type IssueListColumnKey } from '../../../lib/issueListColumns';
 import { sortOf } from '../../../lib/issueSort';
@@ -366,7 +366,8 @@ export function IssueListView({
   // toString() === '' 이면 실질 필터가 없는 초기 상태임.
   // 정렬(WP-1238)은 필터가 아니라 뺀다 — 정렬만 고른 빈 목록에 「필터 결과 없음」이 뜨지 않게.
   // 모든 이슈의 프로젝트 칩(scope)도 필터다 — 프로젝트만 좁혀 비었을 때 첫 사용 안내 대신 「필터 결과 없음」을 보인다.
-  const hasActiveFilters = filterOnlyKey(filters) !== '' || (isAll && (allProjectKeys.length > 0 || needsFilterOptions(allNames)));
+  // WP-2457: 「완료 모두 보기」(closed=all)는 보기 옵션이라 필터 조건으로 치지 않는다 — hasFilterConditions.
+  const hasActiveFilters = hasFilterConditions(filters) || (isAll && (allProjectKeys.length > 0 || needsFilterOptions(allNames)));
 
   if (items.length === 0) {
     if (hasActiveFilters) {
