@@ -278,6 +278,18 @@ describe('createSharedToolClient 경로 매핑', () => {
     expect(http.put).toHaveBeenLastCalledWith('/mail/messages/9/flag', { flagged: false });
   });
 
+  it('WP-2396: 메일 할 일 제안 — 목록·담기·할 일 아님의 경로·params·본문', async () => {
+    const { http, client } = mockHttp();
+    http.get.mockResolvedValueOnce({ data: { items: [], suggestedCount: 0, acceptedCount: 0, doneCount: 0, defaultProjectKey: null } });
+    await client.listMailTodos('SUGGESTED');
+    expect(http.get).toHaveBeenLastCalledWith('/mail/todo-suggestions', { params: { status: 'SUGGESTED' } });
+    http.post.mockResolvedValueOnce({ data: { issueKey: 'WP-9' } });
+    expect(await client.acceptMailTodo(7, { projectKey: 'WP', title: 't', dueDate: '2026-12-11' })).toEqual({ issueKey: 'WP-9' });
+    expect(http.post).toHaveBeenLastCalledWith('/mail/todo-suggestions/7/accept', { projectKey: 'WP', title: 't', dueDate: '2026-12-11' });
+    await client.dismissMailTodo(7);
+    expect(http.post).toHaveBeenLastCalledWith('/mail/todo-suggestions/7/dismiss');
+  });
+
   it('WP-1341: setMailCategory 는 /mail/messages/{id}/category 로 PUT 하고 null 도 그대로 싣는다', async () => {
     const { http, client } = mockHttp();
     http.put.mockResolvedValueOnce({ data: { aiCategory: '프로모션', categoryByMe: true, learnable: true } });

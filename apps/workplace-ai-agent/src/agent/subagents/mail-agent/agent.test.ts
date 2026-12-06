@@ -31,6 +31,10 @@ describe('mail-agent 정의', () => {
       'mcp__workplace__update_mail_category',
       'mcp__workplace__draft_issue_from_mail',
       'mcp__workplace__create_issue_from_mail',
+      // WP-2396: 메일 할 일 제안 조회·담기·할 일 아님
+      'mcp__workplace__list_mail_todos',
+      'mcp__workplace__accept_mail_todo',
+      'mcp__workplace__dismiss_mail_todo',
       // WP-351: 담당자가 프로젝트 멤버인지 미리 확인(get_project.members)
       'mcp__workplace__get_project',
       // #844: 참석자·수신자 이메일 조달 — 구성원 + 외부 연락처
@@ -117,5 +121,14 @@ describe('mail-agent 정의', () => {
     expect(prompt).toContain('같은 검색어의 다음 쪽 이어 읽기');
     expect(prompt).toContain('`limit` 을 키워 다시 읽는다');
     expect(prompt).not.toContain('nextCursor');
+  });
+
+  // WP-2396: 메일 할 일 제안 조회·담기·할 일 아님 도구 3종.
+  // 도구 목록은 위 tools 목록 테스트가 고정한다 — 여기서는 안내 문구만 본다.
+  it('WP-2396: 할 일 제안 도구 3종을 안내한다', () => {
+    const { prompt } = loaded['mail-agent'];
+    expect(prompt).toContain('list_mail_todos');
+    expect(prompt).toContain('defaultProjectKey');
+    expect(prompt).toContain('할 일 아님');
   });
 });

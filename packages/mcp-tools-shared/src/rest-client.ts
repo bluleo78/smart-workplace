@@ -609,6 +609,16 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async getMailSyncStatus(accountId) {
       return (await http.get(`/mail/accounts/${accountId}/sync-status`)).data;
     },
+    // WP-2396: 메일 할 일 제안 — 소유권·프로젝트 멤버십·중복 처리는 서버가 검증한다(404/400/409).
+    async listMailTodos(status) {
+      return (await http.get('/mail/todo-suggestions', { params: { status } })).data;
+    },
+    async acceptMailTodo(id, body) {
+      return (await http.post(`/mail/todo-suggestions/${id}/accept`, body)).data;
+    },
+    async dismissMailTodo(id) {
+      await http.post(`/mail/todo-suggestions/${id}/dismiss`);
+    },
 
     // ── 구성원·연락처 ──
     async searchMembers(params) {

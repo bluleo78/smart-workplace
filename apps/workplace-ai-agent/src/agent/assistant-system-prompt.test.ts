@@ -381,6 +381,15 @@ describe('메일 분류 교정 (WP-1341)', () => {
     for (const p of [ASSISTANT_SYSTEM_PROMPT, oc]) expect(p).toMatch(/메일 분류 교정[^\n]*mail-agent 에 맡기고/);
     expect(oc).not.toMatch(/메일 분류 교정[^\n]*`update_mail_category`/);
   });
+  // WP-2396: 메일 할 일 제안은 mail-agent 몫이라 get_home_overview 로 가지 않고 위임한다.
+  it('WP-2396: 위임 표의 mail-agent 행과 홈 현황 예외에 메일 할 일 제안이 있다', () => {
+    for (const p of [ASSISTANT_SYSTEM_PROMPT, oc]) {
+      const row = p.split('\n').find((l) => l.includes('**mail-agent**') && l.startsWith('|'));
+      expect(row).toContain('메일 할 일 제안 조회·담기·할 일 아님');
+      expect(p).toMatch(/오늘 할 일 정리해 줘[^\n]*get_home_overview[^\n]*mail-agent 에 위임/);
+    }
+  });
+
   it('위임 표의 mail-agent 행에 분류 바꾸기가 있다', () => {
     const row = ASSISTANT_SYSTEM_PROMPT.split('\n').find((l) => l.includes('**mail-agent**'));
     expect(row).toContain('분류 바꾸기');

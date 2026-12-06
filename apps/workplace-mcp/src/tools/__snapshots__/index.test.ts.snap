@@ -2,6 +2,7 @@
 
 exports[`buildUserTools > 노출 도구 이름·kind 스냅샷 1`] = `
 [
+  "accept_mail_todo:write",
   "add_channel_member:write",
   "add_channel_message:write",
   "add_comment:write",
@@ -26,6 +27,7 @@ exports[`buildUserTools > 노출 도구 이름·kind 스냅샷 1`] = `
   "create_project_meta:write",
   "create_user_group:write",
   "create_wiki_page:write",
+  "dismiss_mail_todo:write",
   "draft_issue_from_mail:read",
   "draft_mail_reply:read",
   "export_issues:write",
@@ -63,6 +65,7 @@ exports[`buildUserTools > 노출 도구 이름·kind 스냅샷 1`] = `
   "list_issues:read",
   "list_mail:read",
   "list_mail_accounts:read",
+  "list_mail_todos:read",
   "list_my_drive_files:read",
   "list_my_wiki_pages:read",
   "list_my_workflow_turns:read",

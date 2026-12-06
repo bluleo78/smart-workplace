@@ -82,6 +82,10 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   archive_read_notifications: ['write', false, true, false],
   mark_mail_read: ['write', true, true, true],
   flag_mail: ['write', true, true, true],
+  // WP-2396: 목록은 읽기. 담기는 이슈만 만들어 비파괴이고 이미 담은 제안은 담은 이슈 키를 돌려줘 멱등. 할 일 아님은 되돌릴 수 없어 destructive, 두 번째 호출은 409 라 멱등 아님.
+  list_mail_todos: ['read', R, R, R],
+  accept_mail_todo: ['write', false, true, false],
+  dismiss_mail_todo: ['write', true, false, false],
   mark_notification_read: ['write', true, true, false],
   // WP-354: 복사·첨부 가져오기는 새 항목을 만든다 — 같은 이름이 있으면 409 라 다시 부르면 오류(비멱등).
   copy_drive_item: ['write', false, false, false],

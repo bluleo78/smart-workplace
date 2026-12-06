@@ -2,6 +2,7 @@
 
 exports[`도구 앱 태그 (WP-350) > 도구별 앱 스냅샷 1`] = `
 {
+  "accept_mail_todo": "mail",
   "add_channel_member": "messaging",
   "add_channel_message": "messaging",
   "add_comment": "issue",
@@ -26,6 +27,7 @@ exports[`도구 앱 태그 (WP-350) > 도구별 앱 스냅샷 1`] = `
   "create_project_meta": "project",
   "create_user_group": "contacts",
   "create_wiki_page": "wiki",
+  "dismiss_mail_todo": "mail",
   "draft_issue_from_mail": "mail",
   "draft_mail_reply": "mail",
   "export_issues": "issue",
@@ -63,6 +65,7 @@ exports[`도구 앱 태그 (WP-350) > 도구별 앱 스냅샷 1`] = `
   "list_issues": "issue",
   "list_mail": "mail",
   "list_mail_accounts": "mail",
+  "list_mail_todos": "mail",
   "list_my_drive_files": "drive",
   "list_my_wiki_pages": "wiki",
   "list_my_workflow_turns": "issue",
