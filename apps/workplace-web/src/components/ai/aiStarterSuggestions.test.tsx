@@ -2,7 +2,8 @@
 // 고정 문구 → AI 결과 교체·저장 결과 재사용(다시 띄움)·지난 날짜 갱신·클릭 전송(초안 유지)·이슈 상세 화면 맞춤과 × 전환·실패·꺼짐·
 // enabled:false·응답 대기 중 전송·이력 읽는 중 숨김·동시 답변 상한 비활성은 브라우저 없이 판정되므로 e2e/pages/ai-starter-suggestions.spec.ts 에서,
 // 채팅 시작 요청의 space(프로젝트 키·화면 정보 제외 시에도 유지·공간 없는 화면엔 없음)는 e2e/pages/ai-shared-memory-space.spec.ts 에서 옮겼다.
-// E2E 에 남은 것: 호버·키보드 포커스로 교체를 미루는 것(@input), 줄바꿈·가운데 배치·safe center(@layout).
+// 호버·키보드 포커스로 교체를 미루는 것·칩 클릭 뒤 보류가 남지 않는 것은 e2e/pages/ai-starter-suggestions.spec.ts 에서 옮겼다(WP-2419).
+// E2E 에 남은 것: 줄바꿈·가운데 배치·safe center(@layout).
 // AI 패널은 앱 셸의 AI 조립(SSE 구독·칩·옆 패널)만 renderScreen 으로 띄운다(test/kits/ai/c-aiShell, WP-1002) — 앱 레일·인증 부팅은 건너뛴다.
 // 본문에는 원래 화면(프로젝트 목록·이슈 상세)을 그대로 두어 화면 참고·공간 판정이 같은 화면 컨텍스트를 지난다.
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
@@ -240,6 +241,51 @@ describe('추천 질문 (ai-starter-suggestions)', () => {
     await user.click(screen.getByTestId('chat-new-session'))
     await screen.findByTestId('starter-suggestions')
     await waitFor(() => expect(texts()).toEqual(AI)) // 오늘 받은 저장 결과 — 고정 문구로 되돌아가지 않는다
+  })
+
+  // E2E 에서 옮김 — e2e/pages/ai-starter-suggestions.spec.ts (WP-2419). 교체 보류는 훅 상태(pointerIn·focusIn)라 jsdom 이벤트로 판정된다.
+  test('포인터가 목록 위에 있으면 교체를 미루고, 벗어나면 바꾼다', async () => {
+    const g = gate()
+    const s = starterSuggestions({ replies: [{ items: AI, enabled: true }], gate: g.p })
+    const { user } = await openChatPanel([s.handler])
+    await waitFor(() => expect(s.calls.count()).toBe(1))
+    await user.hover(rows()[0])
+    g.release()
+    await waitFor(() => expect(s.answered()).toBe(1))
+    await settle(500) // 부재 확인 — 도착한 결과가 반영되지 않고 고정 문구가 남는다
+    expect(texts()).toEqual(GENERAL)
+    await user.hover(screen.getByTestId('chat-input'))
+    await waitFor(() => expect(texts()).toEqual(AI))
+  })
+
+  test('키보드 포커스가 목록 안에 있으면 교체를 미루고, 벗어나면 바꾼다', async () => {
+    const g = gate()
+    const s = starterSuggestions({ replies: [{ items: AI, enabled: true }], gate: g.p })
+    await openChatPanel([s.handler])
+    await waitFor(() => expect(s.calls.count()).toBe(1))
+    act(() => rows()[0].focus())
+    g.release()
+    await waitFor(() => expect(s.answered()).toBe(1))
+    await settle(500)
+    expect(texts()).toEqual(GENERAL)
+    act(() => screen.getByTestId('chat-input').focus())
+    await waitFor(() => expect(texts()).toEqual(AI))
+  })
+
+  test('칩을 눌러 목록이 사라진 뒤에도 보류가 남지 않아, 새 대화에서 받은 추천이 바로 바뀐다', async () => {
+    const s = starterSuggestions({ replies: [{ items: [], enabled: true }, { items: AI, enabled: true }] })
+    const gen = homeChatGeneration([{ event: 'done', data: { sessionId: 's-h' } }])
+    const { user } = await openOnIssue([s.handler, ...gen.handlers])
+    await waitFor(() => expect(s.calls.count()).toBe(1))
+    await user.click(rows()[0])
+    await waitFor(() => expect(screen.queryByTestId('starter-suggestions')).not.toBeInTheDocument())
+    await gen.done
+    await user.click(screen.getByTestId('chat-new-session'))
+    await screen.findByTestId('starter-suggestions')
+    await user.click(screen.getByTestId('chat-context-remove'))
+    await user.hover(screen.getByTestId('chat-input'))
+    await waitFor(() => expect(s.calls.count()).toBe(2))
+    await waitFor(() => expect(texts()).toEqual(AI))
   })
 
   test('기존 대화를 여는 동안에는 추천이 보이지 않는다', async () => {

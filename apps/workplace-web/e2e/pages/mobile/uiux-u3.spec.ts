@@ -6,12 +6,11 @@
 import type { Locator, Page } from '@playwright/test'
 
 import type { WikiPageDetail, WikiRole, WikiSpace } from '../../../src/types/wiki'
-import { member, page as makeContactPage } from '../../factories/contacts.factory'
 import { createIssue, createIssueDetail } from '../../factories/issue.factory'
 import { createProject } from '../../factories/project.factory'
 import { mockApi } from '../../fixtures/api-mock'
 import { tokenColor } from '../../fixtures/contrast'
-import { expect, expectNoHorizontalOverflow, stubChat, test, toCalendarMonthView } from '../../fixtures/mobile.fixture'
+import { expect, expectNoHorizontalOverflow, stubChat, test } from '../../fixtures/mobile.fixture'
 
 const KEY = 'WP'
 const NUM = 2
@@ -55,40 +54,50 @@ async function stubWiki(page: Page, role: WikiRole = 'OWNER') {
   await page.route((u) => u.pathname === '/api/v1/wiki/pages/100', (r) => r.fulfill({ json: WIKI_PAGE }))
 }
 
-test('C1·R1 노트: "AI 생성" 표식이 메뉴 없이 제목 뒤에 보이고, 헤더 AI 아이콘은 ✦ 하나(AI ▾ 없음)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+// 노트 페이지 하나로 이어 본다 — 헤더 표식·한 줄 헤더(C1·R1, u2 의 「노트 페이지 헤더 한 줄」 포함), ⋯ 메뉴 맨 위 AI 작성 묶음(R1),
+// AI 작성 실행 중 헤더 스피너(R1)가 같은 화면·같은 스텁이라 goto 를 한 번만 한다. 편집 가능 여부가 동기화 서버 연결에 달려 @platform 도 단다.
+test('R1 노트: "AI 생성" 표식·한 줄 헤더(✦ 하나), ⋯ 메뉴 맨 위 "AI 작성" 묶음(편집 권한이면 활성), 실행 중 헤더 스피너', { tag: ['@layout', '@platform'] }, async ({ authenticatedPage: page }) => {
   await stubWiki(page)
+  // 응답을 끝내지 않아 생성 중 상태를 유지한다.
+  await page.route('**/api/v1/wiki/pages/*/ai', () => {})
   await page.goto('/wiki/spaces/1/pages/100')
   const header = page.getByTestId('wiki-page-header')
   const badge = header.getByTestId('wiki-page-ai-attribution-badge')
   await expect(badge).toBeVisible()
   await expect(badge).toContainText('AI 생성')
+  // 한 줄 헤더 — 레이아웃 뒤로가기 바와 두 줄로 쌓이지 않는다(뒤로가기 하나, 헤더 안에 ‹).
+  await expect.soft(page.getByTestId('mobile-back')).toHaveCount(1)
+  await expect.soft(header.getByTestId('mobile-back')).toBeVisible()
   // 제목 텍스트·높이는 그대로(표식은 h1 밖).
-  await expect(header.getByTestId('mobile-back-title')).toHaveText(WIKI_PAGE.title)
-  expect((await header.boundingBox())!.height).toBeLessThanOrEqual(57)
+  await expect.soft(header.getByTestId('mobile-back-title')).toHaveText(WIKI_PAGE.title)
+  expect.soft((await header.boundingBox())!.height, '헤더 높이').toBeLessThanOrEqual(57)
   // 표식은 제목 바로 뒤(8px 이내).
   const t = (await header.getByTestId('mobile-back-title').boundingBox())!
   const b = (await badge.boundingBox())!
-  expect(b.x - (t.x + t.width)).toBeLessThanOrEqual(8)
+  expect.soft(b.x - (t.x + t.width), '표식과 제목 간격').toBeLessThanOrEqual(8)
   // 헤더 안 AI 아이콘은 ✦(어시스턴트)뿐 — AI ▾ 생성 버튼·표식 아이콘 없음.
-  await expect(header.getByTestId('wiki-ai-header-button')).toHaveCount(0)
-  await expect(badge.locator('svg')).toHaveCount(0)
-  await expect(header.getByTestId('mobile-back-ai')).toBeVisible()
+  await expect.soft(header.getByTestId('wiki-ai-header-button')).toHaveCount(0)
+  await expect.soft(badge.locator('svg')).toHaveCount(0)
+  await expect.soft(header.getByTestId('mobile-back-ai')).toBeVisible()
   await expectNoHorizontalOverflow(page)
-})
+  await expect(header.getByTestId('wiki-ai-header-busy')).toHaveCount(0)
 
-test('R1 노트: 페이지 ⋯ 메뉴 맨 위 "AI 작성" 묶음 — 편집 권한이면 활성, 읽기 전용이면 사유가 글자로', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubWiki(page)
-  await page.goto('/wiki/spaces/1/pages/100')
-  await page.getByTestId('wiki-page-header').getByRole('button', { name: '페이지 메뉴' }).click()
+  // ⋯ 메뉴(44px 터치 타깃) 맨 위 "AI 작성" 묶음 — 편집 권한이면 활성.
+  const menuButton = header.getByRole('button', { name: '페이지 메뉴' })
+  expect.soft((await menuButton.boundingBox())!.height, '페이지 메뉴 44px').toBeGreaterThanOrEqual(44)
+  await menuButton.click()
   const menu = page.getByRole('menu')
   await expect(menu.getByText('AI 작성')).toBeVisible()
   const first = menu.getByRole('menuitem').first()
-  await expect(first).toHaveAttribute('data-testid', 'wiki-ai-header-draft')
-  await expect(first).not.toHaveAttribute('data-disabled', /.*/)
-  await expect(page.getByTestId('wiki-ai-header-draft')).toBeVisible()
-  await expect(page.getByTestId('wiki-ai-menu-reason')).toHaveCount(0)
+  await expect.soft(first).toHaveAttribute('data-testid', 'wiki-ai-header-draft')
+  await expect.soft(first).not.toHaveAttribute('data-disabled', /.*/)
+  await expect.soft(page.getByTestId('wiki-ai-menu-reason')).toHaveCount(0)
   // 기존 항목(소스·삭제)은 그 아래에 그대로.
-  await expect(page.getByTestId('wiki-menu-source')).toBeVisible()
+  await expect.soft(page.getByTestId('wiki-menu-source')).toBeVisible()
+
+  // AI 작성을 실행하면 헤더에 생성 중 스피너가 남는다(AI ▾ 가 메뉴로 들어간 뒤에도).
+  await page.getByTestId('wiki-ai-header-continue').click()
+  await expect(header.getByTestId('wiki-ai-header-busy')).toBeVisible()
 })
 
 test('R1 노트(읽기 전용): AI 작성 항목은 비활성, 사유는 흐리지 않은 글자로 보인다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
@@ -156,29 +165,53 @@ test('R3 탭 루트 헤더는 하단 구분선이 없다(PageHeader 탭 루트 =
 })
 
 // WP-191: 탭 루트 큰 제목 헤더(ai-fs-root-header) 대신 시트 헤더 — "AI" 제목 + [대화 목록 ▾][＋][×].
-test('R4 탭바에서 연 AI 시트: "AI" 제목 + [대화 목록 ▾][＋] 44px, × 하나, 입력 포커스 링은 AI 보라', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+// AI 탭 캡슐(닫힘/열림)·탭 루트 시트(×·보내기 40px)·시트 머리(R4)를 한 번 연 시트로 이어 본다 — 같은 / 화면·같은 시트라 goto·열기를 한 번만 한다(u2 에서 합침).
+// WP-191: 탭 루트 시트에도 × 가 있다 — × 와 탭 전환 모두 닫기.
+test('AI 탭 캡슐(닫힘 틴트·열림 그라데이션)과 탭 루트 AI 시트: "AI" 제목 + [대화 목록 ▾][＋] 44px, × 하나, 40px 원형 보내기, 입력 포커스 링은 AI 보라, 탭 전환으로 닫힘', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await stubChat(page)
   await page.goto('/')
+  // 닫힘 = 옅은 틴트(그라데이션 없음), 열림 = 그라데이션.
+  const capsule = page.getByTestId('mobile-tab-ai-capsule')
+  const bgImage = () => capsule.evaluate((el) => getComputedStyle(el).backgroundImage)
+  expect.soft(await bgImage(), '닫힘 캡슐 그라데이션 없음').toBe('none')
+  expect.soft(await capsule.evaluate((el) => getComputedStyle(el).backgroundColor), '닫힘 캡슐 틴트').not.toBe('rgba(0, 0, 0, 0)')
   await page.getByTestId('mobile-tab-ai').click()
   const header = page.getByTestId('ai-sheet')
   await expect(header).toBeVisible()
-  await expect(header.getByText('AI', { exact: true })).toBeVisible()
+  await expect.poll(bgImage).toContain('gradient')
+
+  // 시트 머리(R4): "AI" 제목, 대화 목록·＋ 44px, ＋ 가 대화 목록 오른쪽, × 하나.
+  await expect.soft(header.getByText('AI', { exact: true })).toBeVisible()
   const switcher = header.getByTestId('ai-sheet-session-switcher')
-  await expect(switcher).toHaveText('대화 목록')
-  expect(Math.round((await switcher.boundingBox())!.height)).toBeGreaterThanOrEqual(44)
+  await expect.soft(switcher).toHaveText('대화 목록')
+  expect.soft(Math.round((await switcher.boundingBox())!.height), '대화 목록 44px').toBeGreaterThanOrEqual(44)
   const add = header.getByTestId('ai-sheet-new-session')
-  expect((await add.boundingBox())!.width).toBeGreaterThanOrEqual(44)
-  expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-  // ＋ 가 대화 목록 오른쪽(그 뒤에 × 하나).
-  expect((await switcher.boundingBox())!.x).toBeLessThan((await add.boundingBox())!.x)
-  await expect(page.getByTestId('ai-panel-close')).toHaveCount(1)
+  expect.soft((await add.boundingBox())!.width, '＋ 폭 44px').toBeGreaterThanOrEqual(44)
+  expect.soft((await add.boundingBox())!.height, '＋ 높이 44px').toBeGreaterThanOrEqual(44)
+  expect.soft((await switcher.boundingBox())!.x, '＋ 는 대화 목록 오른쪽').toBeLessThan((await add.boundingBox())!.x)
+  await expect.soft(page.getByTestId('ai-panel-close')).toHaveCount(1)
+
+  // 입력: 안내 문구·단일 포커스 링(오프셋 띠 없음)·AI 보라 테두리, 40px 원형 보내기.
   const input = page.getByTestId('chat-input')
+  await expect.soft(input).toHaveAttribute('placeholder', 'AI 에게 요청…')
   await input.focus()
+  expect.soft(await input.evaluate((el) => getComputedStyle(el).getPropertyValue('--tw-ring-offset-width')), '포커스 링 오프셋 없음').toMatch(/^0(px)?$/)
   const accent = await tokenColor(page, '--ai-accent')
   await expect.poll(() => input.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe(accent)
+  const send = header.getByRole('button', { name: '보내기' })
+  const sb = (await send.boundingBox())!
+  expect.soft(Math.round(sb.width), '보내기 폭 40').toBe(40)
+  expect.soft(Math.round(sb.height), '보내기 높이 40').toBe(40)
+  expect.soft(await send.evaluate((el) => getComputedStyle(el).borderRadius), '보내기 원형').not.toBe('0px')
   await switcher.click()
   await expect(page.getByRole('menu', { name: '대화 목록' })).toBeVisible()
   await expectNoHorizontalOverflow(page)
+  await page.keyboard.press('Escape')
+
+  // 다른 탭을 누르면 닫히고 그 탭으로 간다.
+  await page.getByTestId('mobile-tab-chat').click()
+  await expect(header).toHaveCount(0)
+  await expect(page).toHaveURL(/\/chat$/)
 })
 
 test('R6 이슈 ⋯: 삭제는 빨간 글자, 구독 항목은 "구독하기" / "구독 중 · n명"', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -230,18 +263,6 @@ test('R7 ⋯ 에 담길 항목이 하나뿐이면 ⋯ 없이 헤더에 바로 �
   await expectNoHorizontalOverflow(page)
 })
 
-test('R1 노트: AI 작성 실행 중에는 헤더에 생성 중 스피너가 남는다(AI ▾ 가 메뉴로 들어간 뒤에도)', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubWiki(page)
-  // 응답을 끝내지 않아 생성 중 상태를 유지한다.
-  await page.route('**/api/v1/wiki/pages/*/ai', () => {})
-  await page.goto('/wiki/spaces/1/pages/100')
-  const header = page.getByTestId('wiki-page-header')
-  await expect(header.getByTestId('wiki-ai-header-busy')).toHaveCount(0)
-  await header.getByRole('button', { name: '페이지 메뉴' }).click()
-  await page.getByTestId('wiki-ai-header-continue').click()
-  await expect(header.getByTestId('wiki-ai-header-busy')).toBeVisible()
-})
-
 test('R8 📌 배지 터치 영역은 44px — 위·오른쪽으로만 넓어지고 아이콘(앱 열기) 영역은 가리지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await stubChat(page)
   await page.goto('/apps')
@@ -263,67 +284,6 @@ test('R8 📌 배지 터치 영역은 44px — 위·오른쪽으로만 넓어지
   // 아이콘 왼쪽 아래(배지에서 먼 쪽)도 앱.
   expect(await hit(icon.x + 6, icon.y + icon.height - 6)).toBe('apps-app-chat')
   await expectNoHorizontalOverflow(page)
-})
-
-// WP-846: 키보드로 위로·아래로·빼기·추가를 눌러도 초점이 body 로 사라지지 않고, 바뀐 내용을 라이브 영역으로 알린다.
-test('탭 편집: 경계로 옮기기·빼기·추가 뒤에도 초점이 이어지고 바뀐 내용을 알린다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  // 3칸 편집 기준 시나리오 — 좁은 폰(390pt 미만)은 3칸을 고른다(WP-877).
-  await page.setViewportSize({ width: 375, height: 667 })
-  await stubChat(page)
-  await page.goto('/apps/tabs')
-  const live = page.getByTestId('tab-edit-live')
-  const slot = (i: number) => page.getByTestId(`tab-edit-slot-${i}`)
-  await expect(slot(0)).toContainText('홈')
-  await expect(slot(1)).toContainText('채팅')
-
-  // 채팅을 맨 위로 — 「위로」가 꺼지므로 같은 항목의 「아래로」로.
-  await page.getByTestId('tab-edit-up-1').focus()
-  await page.keyboard.press('Enter')
-  await expect(slot(0)).toContainText('채팅')
-  await expect(page.getByTestId('tab-edit-down-0')).toBeFocused()
-  await expect(live).toHaveText('채팅을 1번째 칸으로 옮겼습니다')
-
-  // 홈(가운데)을 맨 아래로 — 「아래로」가 꺼지므로 「위로」로.
-  await page.getByTestId('tab-edit-down-1').focus()
-  await page.keyboard.press('Enter')
-  await expect(slot(2)).toContainText('홈')
-  await expect(page.getByTestId('tab-edit-up-2')).toBeFocused()
-  await expect(live).toHaveText('홈을 3번째 칸으로 옮겼습니다')
-
-  // 셋째 칸(홈) 빼기 — 앞 칸의 「빼기」로.
-  await page.getByTestId('tab-edit-remove-2').focus()
-  await page.keyboard.press('Enter')
-  await expect(page.getByTestId('tab-edit-slot-2')).toHaveCount(0)
-  await expect(page.getByTestId('tab-edit-remove-1')).toBeFocused()
-  await expect(live).toHaveText('홈을 탭바에서 뺐습니다')
-
-  // 첫 ＋ 로 3칸을 다시 채우면 ＋ 가 모두 꺼진다 — 「저장」으로.
-  const firstAdd = page.getByRole('button', { name: / 추가$/ }).first()
-  const added = ((await firstAdd.getAttribute('aria-label')) ?? '').replace(/ 추가$/, '')
-  await firstAdd.focus()
-  await page.keyboard.press('Enter')
-  await expect(slot(2)).toContainText(added)
-  await expect(page.getByTestId('tab-edit-save')).toBeFocused()
-  await expect(live).toContainText(`${added}`)
-  await expect(live).toContainText('3번째 칸에 추가했습니다')
-})
-
-test('R10 캘린더 도구 줄: ‹ › 도 [오늘]·보기 선택과 같은 테두리 버튼(≥44px)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await mockApi(page, 'GET', '/api/v1/calendars', [])
-  await page.goto('/calendar')
-  const toolbar = page.getByTestId('calendar-mobile-toolbar')
-  await expect(toolbar).toBeVisible()
-  // 모바일 첫 보기(일정 목록)엔 ‹ › 가 없다(WP-136) — ‹ › 가 있는 월 보기에서 비교한다.
-  await toCalendarMonthView(page, toolbar)
-  const border = (id: string) => toolbar.getByTestId(id).evaluate((el) => getComputedStyle(el).borderTopWidth)
-  const today = await border('calendar-today')
-  expect(today).not.toBe('0px')
-  for (const id of ['calendar-prev', 'calendar-next']) {
-    expect(await border(id), id).toBe(today)
-    const b = (await toolbar.getByTestId(id).boundingBox())!
-    expect(b.width, id).toBeGreaterThanOrEqual(44)
-    expect(b.height, id).toBeGreaterThanOrEqual(44)
-  }
 })
 
 /** 빈 상태 묶음(아이콘~설명)의 세로 중심이 화면 영역 가운데보다 위(0~80px)에 있는지 + 제목 규격. */
@@ -352,14 +312,11 @@ test('R11 빈 상태 규격 공유: 알림 없음·메일 계정 없음이 같�
   const b = await expectEmptyStateSpec(page, 'mail-empty-accounts')
   // 같은 오프셋 규칙(pb-16) — 내용 높이 차(버튼 유무)만큼만 다르다.
   expect(Math.abs(a - b)).toBeLessThanOrEqual(40)
-})
-
-test('R14 연락처 목록: 전체폭 목록 끝에 우측 구분선이 없다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await page.route((u) => u.pathname === '/api/v1/contacts', (r) => r.fulfill({ json: makeContactPage([member()]) }))
-  await page.goto('/contacts')
-  const list = page.getByTestId('contact-list')
-  await expect(list).toBeVisible()
-  expect(await list.evaluate((el) => getComputedStyle(el).borderRightWidth)).toBe('0px')
+  // 메일 계정 없음의 연결 버튼은 44px 터치 규격이고 메일 설정으로 이동한다(headers-nav 에서 합침).
+  const cta = page.getByTestId('mail-connect-account')
+  expect((await cta.boundingBox())!.height, '연결 버튼 44px').toBeGreaterThanOrEqual(44)
+  await cta.click()
+  await expect(page).toHaveURL(/\/settings\/mail$/)
 })
 
 test('R5 목록 머리말: 노트 "페이지"·드라이브 "공간" 이 채팅 "채널" 과 같은 왼쪽 선, ＋ 는 본문색 16px 급', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

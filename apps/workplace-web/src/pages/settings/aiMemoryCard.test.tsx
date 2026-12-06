@@ -2,7 +2,8 @@
 // 제자리 고치기·지우기와 되돌리기·직접 추가(빈 값·초과·종류·범위·기한)·모두 지우기·스위치 끄기·두 스위치 경합·빈 상태·묶음 카운트 색과 가득 참·
 // 저장 거절·목록 갱신 전 잠금·범위 옮기기(WP-379)·기한 표기와 만료 행 되살리기(WP-380)·고정과 검색(WP-383)·「AI가 정리한 기록」(WP-385)은
 // 브라우저 없이 판정되므로 e2e/pages/settings/ai-memory-settings.spec.ts·ai-memory-cleanup.spec.ts 에서 옮겼다.
-// 화면 배선(@wiring)·인피니트 스크롤·도구 줄 위치(@layout)·막힌 핀 툴팁 호버(@input)·기록 대화상자 캡처(@layout)는 E2E 에 남는다.
+// 화면 배선(@wiring)·실제 IntersectionObserver 인피니트 스크롤(@platform)·도구 줄 위치(@layout)·막힌 핀 툴팁 호버(@input)·기록 대화상자 캡처(@layout)는 E2E 에 남는다.
+// 질의를 바꾸면 인피니트 스크롤이 처음 30행으로 돌아가는 것은 교차 이벤트를 목으로 보내 여기서 지킨다(WP-2419).
 // 카드만 renderScreen 으로 띄운다(두 스위치 경합만 추천 질문 카드를 함께). 서버는 상태 있는 MSW 목(memoryTestkit-b7)이다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -546,6 +547,19 @@ describe('행 다시 그리기 (WP-1691)', () => {
     expect(rowRenders('메모리 31')).toBeGreaterThan(0)
     expect(rowRenders('메모리 90')).toBe(before)
     expect(rowRenders('메모리 61')).toBe(lastBefore)
+  })
+
+  // 질의가 바뀌면 보이는 행 수(limit)가 처음 30으로 돌아간다 — 검색 결과가 이전 스크롤 깊이를 끌고 가지 않는다.
+  // 교차 이벤트는 목이라 실제 observer 재부착은 흉내 내지 못한다 — 그 쪽은 E2E 의 「키 큰 화면」 테스트가 지킨다.
+  test('질의를 바꾸면 인피니트 스크롤이 처음 30행으로 돌아간다', async () => {
+    const io = controlIntersection()
+    const { user } = await openMemory(manyMemories(100))
+    expect(rows()).toHaveLength(30)
+    io.set((el) => el.getAttribute('data-testid') === 'ai-memory-sentinel')
+    await waitFor(() => expect(rows()).toHaveLength(60))
+    // "메모리" 는 모든 행에 맞는다 — 질의가 바뀌면 다시 30행부터.
+    await fill(user, screen.getByTestId('ai-memory-search'), '메모리')
+    await waitFor(() => expect(rows()).toHaveLength(30))
   })
 
   test('지워서 뒤 행들의 순번이 당겨져도 바뀌지 않은 행은 다시 렌더하지 않는다', async () => {

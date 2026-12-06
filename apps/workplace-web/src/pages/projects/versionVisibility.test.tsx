@@ -2,6 +2,7 @@
 // 보관 안 된 버전이 없으면 이슈 상세·목록 필터·열 고르기·타임라인 레인에 버전이 없고(있으면 나타나고),
 // 보관 버전은 필터의 「보관됨」 묶음에 놓이는 것은 조건부 렌더라 브라우저 없이 판정되므로 e2e/pages/issue-versions.spec.ts 에서 옮겼다.
 // 「없다」 단언은 데이터가 오기 전에도 참이라, 버전 응답이 나간 뒤 같은 화면의 양성 기준점을 확인하고 판정한다.
+// E2E 에서 옮김 — e2e/pages/issue-versions.spec.ts (수정 버전 필터 → 요청·URL·none, 타임라인 단일 칩 → 버전 상세).
 // 숨김·노출은 같은 판정 함수(expectVersionVisibility)를 써서 숨김 단언이 선택자 오타로 거짓 통과하지 않게 한다.
 // 이슈 상세·프로젝트 목록·타임라인 화면을 각각 renderScreen 으로 띄운다 — 앱 셸·인증 부팅은 건너뛴다(WP-1002).
 import { screen, waitFor, within } from '@testing-library/react'
@@ -139,6 +140,56 @@ describe('버전 노출 — 이슈 상세·목록', () => {
       'facet-value-fixVersion-3',
     ])
   })
+
+  // 필터 선택 → 목록 요청 query → URL. 주소에 필터가 있으면(새로고침 뒤 재진입) 첫 요청부터 같은 query 가 나가고 칩이 켜진다.
+  test('수정 버전 필터를 고르면 목록 요청에 fixVersion 이 실리고 URL 에 남는다 — 「수정 버전 없음」은 none, 주소로 다시 들어와도 같은 요청', async () => {
+    const versions = [createVersion({ id: 1, name: '1.0.0' }), createVersion({ id: 2, name: '1.1.0' })]
+    const api = versionApi({ versions })
+    const searches: URLSearchParams[] = []
+    // 이슈 목록 요청만 기록한다(에픽 패널의 type 조회 제외) — 기록만 하고 다음 핸들러가 응답한다.
+    const recorder = http.get(`${BASE}/issues`, ({ request }) => {
+      const q = new URL(request.url).searchParams
+      if (!q.has('type')) searches.push(q)
+    })
+    const last = () => searches[searches.length - 1]
+    const first = renderScreen(atRoute('/projects/:key', <ProjectIssuesTab />), {
+      path: `/projects/${KEY}?group=none`,
+      handlers: [recorder, ...api.handlers, ...shellHandlers],
+    })
+    const { user } = first
+    await screen.findByTestId('issue-row-1')
+    expect(last().has('fixVersion')).toBe(false)
+
+    await openQuickFacet(user, 'fixVersion')
+    expect(await screen.findByTestId('facet-value-fixVersion-1')).toHaveTextContent('1.0.0')
+    await user.click(screen.getByTestId('facet-value-fixVersion-1'))
+    await user.click(screen.getByTestId('facet-value-fixVersion-2'))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(window.location.search).toMatch(/fixVersion=1(%2C|,)2/))
+    await waitFor(() => expect(last().get('fixVersion')).toBe('1,2'))
+    await waitFor(() => expect(screen.getByTestId('quick-filter-fixVersion')).toHaveAttribute('data-active', 'true'))
+    first.unmount()
+
+    // 주소로 다시 들어오기(새로고침) — 첫 요청부터 같은 query, 칩은 켜진 채.
+    const before = searches.length
+    const second = renderScreen(atRoute('/projects/:key', <ProjectIssuesTab />), {
+      path: `/projects/${KEY}?group=none&fixVersion=1,2`,
+      handlers: [recorder, ...api.handlers, ...shellHandlers],
+    })
+    await screen.findByTestId('issue-row-1')
+    expect(searches.length).toBeGreaterThan(before)
+    expect(searches[before].get('fixVersion')).toBe('1,2')
+    await waitFor(() => expect(screen.getByTestId('quick-filter-fixVersion')).toHaveAttribute('data-active', 'true'))
+
+    // 둘을 풀고 「수정 버전 없음」 → none.
+    await second.user.click(screen.getByTestId('quick-filter-fixVersion-remove'))
+    await waitFor(() => expect(window.location.search).not.toMatch(/fixVersion=/))
+    await openQuickFacet(second.user, 'fixVersion')
+    await second.user.click(await screen.findByTestId('facet-value-fixVersion-none'))
+    await second.user.keyboard('{Escape}')
+    await waitFor(() => expect(window.location.search).toMatch(/fixVersion=none/))
+    await waitFor(() => expect(last().get('fixVersion')).toBe('none'))
+  })
 })
 
 describe('버전 노출 — 타임라인 레인', () => {
@@ -169,6 +220,15 @@ describe('버전 노출 — 타임라인 레인', () => {
     await versionsServed(api)
     return { api, user }
   }
+
+  // 단일 칩(묶음 아님)은 메뉴 없이 바로 버전 상세로 간다.
+  test('버전 레인의 단일 칩을 누르면 그 버전 상세로 간다', async () => {
+    const { user } = await openTimeline({ versions: [createVersion({ id: 1, name: '1.0.0', releaseDate: '2026-07-10' })] })
+    const lane = await screen.findByTestId('version-lane')
+    expect(within(lane).getByTestId('version-chip-1')).toHaveTextContent('1.0.0')
+    await user.click(within(lane).getByTestId('version-chip-1'))
+    await waitFor(() => expect(window.location.pathname).toBe(`/projects/${KEY}/versions/1`))
+  })
 
   test('출시일이 있는 보관 안 된 버전만 레인에 칩으로 그린다 — 보관·출시일 없음은 빠진다', async () => {
     await openTimeline({

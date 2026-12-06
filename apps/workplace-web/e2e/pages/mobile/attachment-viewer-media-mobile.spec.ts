@@ -1,10 +1,10 @@
 // 통합 첨부 뷰어 영상·오디오 모바일(WP-281) — iPhone 13 뷰포트 + chromium(coarse 포인터). 터치는 CDP(e2e/fixtures/touch.ts)로만 만든다.
 // 확인: 영상 위 탭 = 바 유지(컨트롤 몫)·영상 밖 여백 탭 = 바 토글, 재생 막대 구역 가로 끌기 = 넘기지 않음,
-// 오디오 탭 = 바 유지, 재생 3초 뒤 바 자동 숨김, 영상은 하단 액션 바 위 영역에 놓인다.
+// 오디오 탭 = 바 유지, 영상은 하단 액션 바 위 영역에 놓인다.
 
 import type { Locator, Page } from '@playwright/test'
 
-import { audioFile, type DriveStubFile, stubDriveFiles, videoFile } from '../../fixtures/drive-mock'
+import { audioFile, stubDriveFiles, videoFile } from '../../fixtures/drive-mock'
 import { expect, test } from '../../fixtures/mobile.fixture'
 import { centerOf, pausePageClock, touchDrag, touchTap } from '../../fixtures/touch'
 
@@ -107,20 +107,6 @@ test('오디오는 어디를 탭해도 바를 숨기지 않는다', { tag: '@inp
   await expect(topBar(page)).not.toHaveAttribute('inert', '')
 })
 
-test('영상 재생이 시작되고 3초 뒤 바가 자동으로 숨는다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubDriveFiles(page, [videoFile(80, 'clip-a.webm')], { spaceId: SPACE_ID })
-  await openViewer(page, 'clip-a.webm')
-  const video = page.getByTestId('media-video')
-  await expect.poll(async () => (await media(video)).paused).toBe(false)
-  // 재생 직후엔 보이고, 3초(AUTO_HIDE_BARS_MS) 뒤 숨는다 — 조건 대기(벽시계 3초).
-  await expect(topBar(page)).not.toHaveAttribute('inert', '')
-  await expect(topBar(page)).toHaveAttribute('inert', '', { timeout: 8000 })
-  await expect(page.getByTestId('viewer-action-bar')).toHaveAttribute('inert', '')
-  // 재생 중에만 숨는다 — 일시정지하면 바가 돌아온다(사용자 선호를 바꾸지 않음).
-  await video.evaluate((m: HTMLMediaElement) => m.pause())
-  await expect(topBar(page)).not.toHaveAttribute('inert', '')
-})
-
 test('가로 모드에서도 오디오는 바가 보인다(탭으로 되살릴 수 없으므로 숨기지 않음)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 844, height: 390 })
   await stubDriveFiles(page, [audioFile(82, 'voice.mp3')], { spaceId: SPACE_ID })
@@ -129,15 +115,6 @@ test('가로 모드에서도 오디오는 바가 보인다(탭으로 되살릴 �
   await expect(topBar(page)).not.toHaveAttribute('inert', '')
   await expect(page.getByTestId('viewer-action-bar')).not.toHaveAttribute('inert', '')
   await expect(topBar(page).getByRole('button', { name: '닫기' })).toBeVisible()
-})
-
-test('재생할 수 없는 영상은 미디어로 다루지 않는다 — 무대가 문서 규칙(manipulation)', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubDriveFiles(page, [{ id: 89, name: 'broken.mov', mimeType: 'video/quicktime', body: Buffer.from('garbage bytes, not a movie') }], {
-    spaceId: SPACE_ID,
-  })
-  await openViewer(page, 'broken.mov')
-  await expect(page.getByTestId('preview-unsupported')).toBeVisible()
-  await expect(page.getByTestId('viewer-stage')).toHaveAttribute('data-viewer-stage', 'manipulation')
 })
 
 test('가로 모드 — 넘침 없이 영상이 화면 안에 들어온다(영상 높이 비율 기록)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -161,32 +138,38 @@ test('가로 모드 — 넘침 없이 영상이 화면 안에 들어온다(영�
   test.info().annotations.push({ type: 'landscape-video-height-ratio', description: (v.height / 390).toFixed(2) })
 })
 
-for (const width of [360, 390]) {
-  test(`폭 ${width}px — 영상 요소가 맞춤 상자와 같고(변형 없음) ‹ › 가 영상을 덮지 않는다`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+// 360·390 두 폭을 한 테스트로 — 영상을 한 번만 열고 뷰포트만 바꿔 두 번 잰다(expect.soft 로 어느 폭에서 깨졌는지 드러낸다).
+test('폭 360·390px — 영상 요소가 맞춤 상자와 같고(변형 없음) ‹ › 가 영상을 덮지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 360, height: 780 })
+  await stubDriveFiles(page, [videoFile(80, 'clip-a.webm'), videoFile(81, 'clip-b.webm')], { spaceId: SPACE_ID })
+  await openViewer(page, 'clip-a.webm')
+  const video = page.getByTestId('media-video')
+  await expect(video).toBeVisible()
+  for (const width of [360, 390]) {
     await page.setViewportSize({ width, height: 780 })
-    await stubDriveFiles(page, [videoFile(80, 'clip-a.webm'), videoFile(81, 'clip-b.webm')], { spaceId: SPACE_ID })
-    await openViewer(page, 'clip-a.webm')
-    const video = page.getByTestId('media-video')
-    await expect(video).toBeVisible()
-    const m = await video.evaluate((v: HTMLVideoElement) => {
-      const p = v.parentElement!
-      const cs = getComputedStyle(p)
-      const cw = p.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
-      const ch = p.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)
-      const scale = Math.min(cw / v.videoWidth, ch / v.videoHeight)
-      const r = v.getBoundingClientRect()
-      return { w: r.width, h: r.height, ew: Math.floor(v.videoWidth * scale), eh: Math.floor(v.videoHeight * scale), tr: getComputedStyle(v).transform }
-    })
-    expect(m.tr).toBe('none')
-    expect(Math.abs(m.w - m.ew)).toBeLessThanOrEqual(1)
-    expect(Math.abs(m.h - m.eh)).toBeLessThanOrEqual(1)
+    // 폭이 바뀐 뒤 맞춤 크기가 다시 계산될 때까지 — 영상 요소 폭이 맞춤 상자 폭과 1px 안으로 같아지면 새 크기다.
+    const measure = () =>
+      video.evaluate((v: HTMLVideoElement) => {
+        const p = v.parentElement!
+        const cs = getComputedStyle(p)
+        const cw = p.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+        const ch = p.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)
+        const scale = Math.min(cw / v.videoWidth, ch / v.videoHeight)
+        const r = v.getBoundingClientRect()
+        return { w: r.width, h: r.height, ew: Math.floor(v.videoWidth * scale), eh: Math.floor(v.videoHeight * scale), tr: getComputedStyle(v).transform }
+      })
+    await expect.poll(async () => { const r = await measure(); return Math.abs(r.w - r.ew) }, { message: `폭 ${width}` }).toBeLessThanOrEqual(1)
+    const m = await measure()
+    expect.soft(m.tr, `폭 ${width}: 변형 없음`).toBe('none')
+    expect.soft(Math.abs(m.w - m.ew), `폭 ${width}: 맞춤 폭`).toBeLessThanOrEqual(1)
+    expect.soft(Math.abs(m.h - m.eh), `폭 ${width}: 맞춤 높이`).toBeLessThanOrEqual(1)
     const v = (await video.boundingBox())!
     const next = (await page.getByRole('button', { name: '다음 파일' }).boundingBox())!
-    expect(next.width).toBeGreaterThanOrEqual(44)
+    expect.soft(next.width, `폭 ${width}: › 44px`).toBeGreaterThanOrEqual(44)
     // 화살표는 영상 오른쪽 바깥(겹치지 않음).
-    expect(next.x).toBeGreaterThanOrEqual(v.x + v.width)
-  })
-}
+    expect.soft(next.x, `폭 ${width}: › 가 영상 밖`).toBeGreaterThanOrEqual(v.x + v.width)
+  }
+})
 
 test('오디오도 ‹ › 가 플레이어를 덮지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 360, height: 780 })

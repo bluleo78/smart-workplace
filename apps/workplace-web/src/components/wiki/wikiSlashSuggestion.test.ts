@@ -1,9 +1,26 @@
 // @vitest-environment jsdom
 import { wikiSchemaExtensions } from '@smart-workplace/wiki-editor-schema'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { Editor } from '@tiptap/core'
 import { createElement } from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+// 표 셀 안 슬래시 판정 테스트용 — 메뉴를 그리는 ReactRenderer 는 EditorContent 가 있어야 그려지므로, 받은 props(items)만 붙잡는 가짜로 바꾼다.
+const menu = vi.hoisted(() => ({ items: [] as { key: string }[] }))
+vi.mock('@tiptap/react', async (orig) => ({
+  ...(await orig<typeof import('@tiptap/react')>()),
+  ReactRenderer: class {
+    element = document.createElement('div')
+    ref = null
+    constructor(_c: unknown, opts: { props: { items: { key: string }[] } }) {
+      menu.items = opts.props.items
+    }
+    updateProps(p: { items: { key: string }[] }) {
+      menu.items = p.items
+    }
+    destroy() {}
+  },
+}))
 
 import { WikiSlashMenu } from './WikiSlashMenu'
 import { applyBlockCommand, createWikiSlashExtension, filterSlashItems } from './wikiSlashSuggestion'
@@ -145,5 +162,51 @@ describe('슬래시 메뉴 역할 게이트', () => {
 
   it('편집 불가(VIEWER)면 "/" 를 쳐도 메뉴가 열리지 않는다', () => {
     expect(slashActiveAfterTyping(false)).toBe(false)
+  })
+})
+
+// 셀 안 「/」 — filterSlashItems 의 inTable 이 실제 편집기에서 커서가 표 셀인지(editor.isActive('table'))로 정해져 메뉴에 반영된다
+// (wiki-table-editing 에서 옮김 — 중첩 표 직렬화 붕괴 회귀). 표 항목을 아예 안 보이는 쪽은 위 filterSlashItems 가 본다.
+describe('슬래시 메뉴 — 표 셀 안', () => {
+  afterEach(() => cleanup())
+
+  /** 커서를 pos 에 두고 「/」 를 넣은 뒤 메뉴에 그려진 항목 key 를 돌려준다. */
+  async function menuKeysAfterSlash(content: string, findPos: (ed: Editor) => number): Promise<string[]> {
+    menu.items = []
+    const noop = { current: () => {} }
+    const el = document.createElement('div')
+    document.body.append(el)
+    const editor = new Editor({
+      element: el,
+      extensions: [...wikiSchemaExtensions(), createWikiSlashExtension({ canEditRef: { current: true }, onActionRef: noop, onImageInsertRef: noop })],
+      content,
+    })
+    try {
+      editor.commands.setTextSelection(findPos(editor))
+      act(() => {
+        editor.commands.insertContent(' /') // 「/」 는 글자 앞이 공백이어야 메뉴를 연다
+      })
+      await vi.waitFor(() => expect(menu.items.length).toBeGreaterThan(0))
+      return menu.items.map((i) => i.key)
+    } finally {
+      editor.destroy() // 단언이 실패해도 편집기를 정리한다
+    }
+  }
+
+  it('표 셀 안에서는 표 항목이 없고, 셀 밖 문단에서는 있다', async () => {
+    const html = '<table><tbody><tr><th><p>항목</p></th></tr><tr><td><p>배포</p></td></tr></tbody></table><p>표 아래 문단</p>'
+    const posOf = (text: string) => (ed: Editor) => {
+      let pos = -1
+      ed.state.doc.descendants((n, p) => {
+        if (n.isText && n.text === text) pos = p + text.length
+      })
+      return pos
+    }
+    const inCell = await menuKeysAfterSlash(html, posOf('배포'))
+    expect(inCell.length).toBeGreaterThan(0)
+    expect(inCell).not.toContain('table')
+    cleanup()
+    const outside = await menuKeysAfterSlash(html, posOf('표 아래 문단'))
+    expect(outside).toContain('table')
   })
 })

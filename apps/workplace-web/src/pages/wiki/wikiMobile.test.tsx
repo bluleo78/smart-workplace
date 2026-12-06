@@ -1,19 +1,19 @@
 // 노트 휴대폰 화면 — 없는 공간·잘못된 주소 안내, ⋯ 메뉴의 공유 창, 받는 사람 공유 화면의 「공유된 페이지」 선택 상자(WP-971, WP-995, WP-983).
 // 휴대폰 분기(useIsMobile)의 조건부 렌더·이동은 브라우저 없이 판정되므로 wiki-space-unavailable(모바일) · wiki-share-owner(휴대폰 ⋯) ·
-// wiki-share-view(휴대폰 선택 상자) 에서 옮겼다. 표식이 헤더 폭 안에 드는지(@layout)는 E2E 에 남는다.
+// wiki-share-view(휴대폰 선택 상자) · mobile/wiki-revisions(‹ 뒤로가기 이동) 에서 옮겼다. 표식이 헤더 폭 안에 드는지(@layout)는 E2E 에 남는다.
 // matchMedia 결과가 파일 안에서 캐시되므로 휴대폰 뷰포트 판정만 이 파일에 모은다. 노트 모듈(레이아웃 + 페이지)은 AppLayout 의 상태
 // Provider(모바일 크롬·AI)만 감싸 renderScreen 으로 띄운다 — 탭바·AI 시트·인증 부팅은 건너뛴다(WP-1002). 받는 사람 공유 화면은 앱 셸 밖이라 그대로 띄운다.
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { Route, Routes } from 'react-router-dom'
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { withAppProviders } from '@/test/kits/appProviders'
 import { attachSilentCollab,editorSideHandlers } from '@/test/kits/wiki/testkit-b3-msw'
 import { shellHandlers } from '@/test/msw/baseHandlers'
 import { renderScreen } from '@/test/renderScreen'
 import { mockViewport } from '@/test/viewport'
-import type { WikiPageShare, WikiPageShareState, WikiShareResolved } from '@/types/wiki'
+import type { WikiPageShare, WikiPageShareState, WikiRevisionList, WikiShareResolved } from '@/types/wiki'
 
 import { wikiPageDetail, wikiPageSummary, wikiSpace } from '../../../e2e/factories/wiki.factory'
 import { WikiModuleRoutes } from './testkit-b3'
@@ -133,5 +133,77 @@ describe('휴대폰 — 공유', () => {
     await user.selectOptions(select, '32')
     await waitFor(() => expect(location()).toBe(`/wiki/share/${TOKEN}/pages/32`))
     await waitFor(() => expect(screen.getByRole('combobox', { name: '공유된 페이지' })).toHaveValue('32'))
+  })
+})
+
+// ── 휴대폰 버전 기록(mobile/wiki-revisions) — ‹ 는 시스템 뒤로가기와 같다 ─────────────────────────────
+// 가려진 제목 입력의 포커스 해제(inert)·44px 하단 고정은 jsdom 이 못 재므로 E2E 에 남는다.
+
+const REV_PAGE = 282
+const REV_TITLE = '10월 1주차 스프린트 리뷰'
+const REV_EDITOR = { id: 5, name: '이영희' }
+const revEntry = (version: number, iso: string) => ({
+  version, title: REV_TITLE, editedAt: new Date(iso).toISOString(), createdAt: new Date(iso).toISOString(),
+  reason: 'SESSION' as const, editors: [REV_EDITOR], aiActor: null,
+})
+const REV_LIST: WikiRevisionList = {
+  current: { version: 7, editedAt: new Date('2026-10-07T14:50:00+09:00').toISOString(), editors: [REV_EDITOR] },
+  items: [
+    revEntry(5, '2026-10-07T14:05:00+09:00'),
+    revEntry(4, '2026-10-07T11:20:00+09:00'),
+  ],
+}
+
+// openRevisionsMobile 이 Date 만 가짜로 돌리므로 테스트가 끝나면 진짜 타이머로 되돌린다.
+afterEach(() => vi.useRealTimers())
+
+/** 버전 기록 층 — 날짜 표기가 실행 시각에 흔들리지 않게 Date 만 2026-10-07 15:00(KST)으로 고정한다. */
+function openRevisionsMobile(search: string) {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-07T15:00:00+09:00') })
+  attachSilentCollab()
+  return renderModule(`/wiki/spaces/1/pages/${REV_PAGE}${search}`, [
+    ...editorSideHandlers,
+    http.get('/api/v1/wiki/spaces', () => HttpResponse.json([MINE])),
+    http.get('/api/v1/wiki/spaces/1/pages', () => HttpResponse.json([wikiPageSummary({ id: REV_PAGE, title: REV_TITLE })])),
+    http.get('/api/v1/wiki/spaces/:id/members', () => HttpResponse.json([])),
+    http.get(`/api/v1/wiki/pages/${REV_PAGE}`, () => HttpResponse.json(wikiPageDetail({ id: REV_PAGE, spaceId: 1, title: REV_TITLE }))),
+    http.get(`/api/v1/wiki/pages/${REV_PAGE}/revisions`, () => HttpResponse.json(REV_LIST)),
+    http.get(`/api/v1/wiki/pages/${REV_PAGE}/revisions/:v`, ({ params }) => {
+      const item = REV_LIST.items.find((i) => i.version === Number(params.v))
+      return HttpResponse.json({ ...item, body: `${params.v}판 본문` })
+    }),
+  ])
+}
+const REV_PATH = `/wiki/spaces/1/pages/${REV_PAGE}`
+const previewBack = () => within(screen.getByTestId('wiki-revision-mobile-preview')).getByTestId('mobile-back')
+const listBack = () => within(screen.getByTestId('wiki-revision-mobile')).getAllByTestId('mobile-back')[0]
+
+describe('휴대폰 — 버전 기록 ‹ 뒤로가기', () => {
+  test('목록에서 고른 판의 미리보기 ‹ 는 목록으로, 목록 ‹ 는 노트로 닫는다', async () => {
+    const { user, location } = openRevisionsMobile('?history=1')
+    await user.click(await screen.findByTestId('wiki-revision-item-4'))
+    await waitFor(() => expect(within(screen.getByTestId('wiki-revision-mobile-preview')).getByTestId('mobile-back-title')).toHaveTextContent('11:20 버전'))
+    expect(location()).toMatch(/[?&]rev=4/)
+
+    await user.click(previewBack())
+    await waitFor(() => expect(screen.queryByTestId('wiki-revision-mobile-preview')).not.toBeInTheDocument())
+    expect(location()).toMatch(/[?&]history=1/)
+    expect(location()).not.toMatch(/rev=/)
+    await user.click(listBack())
+    await waitFor(() => expect(screen.queryByTestId('wiki-revision-mobile')).not.toBeInTheDocument())
+    expect(location()).toBe(REV_PATH)
+  })
+
+  test('미리보기 주소로 바로 들어와도 ‹ 는 목록 → 노트 순으로 닫는다', async () => {
+    const { user, location } = openRevisionsMobile('?history=1&rev=5')
+    await waitFor(() => expect(within(screen.getByTestId('wiki-revision-mobile-preview')).getByTestId('mobile-back-title')).toHaveTextContent('14:05 버전'))
+
+    await user.click(previewBack())
+    await waitFor(() => expect(screen.queryByTestId('wiki-revision-mobile-preview')).not.toBeInTheDocument())
+    expect(screen.getByTestId('wiki-revision-mobile')).toBeInTheDocument()
+    expect(location()).toBe(`${REV_PATH}?history=1`)
+    await user.click(listBack())
+    await waitFor(() => expect(screen.queryByTestId('wiki-revision-mobile')).not.toBeInTheDocument())
+    expect(location()).toBe(REV_PATH)
   })
 })

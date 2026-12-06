@@ -1,8 +1,8 @@
 // 데스크톱 앱 레일(AppRail)과 그 하단 묶음(워크스페이스 스위처·알림 인박스·사용자 메뉴의 「새 소식」) — 화면 컴포넌트 테스트(WP-971, WP-995).
 // 레일 항목 순서·접근 가능한 이름·펼치기/접기·안 읽음 배지, 스위처의 지연 조회·전환·비활성, 「새 소식」 메뉴·창·안 읽음 점,
 // 인박스 배지·목록 문구·에이전트 배지·빈 상태·읽음 요청·이동 주소·모두 읽음·다음 페이지 이어 붙이기는 브라우저 없이 판정되므로
-// e2e/pages/app-rail.spec.ts · workspace-switcher.spec.ts · whats-new.spec.ts · inbox.spec.ts 에서 옮겼다.
-// 그 spec 들에는 실제 기하(@layout)·호버 툴팁·포커스(@input)·새로고침 유지(@platform)·화면 배선(@wiring)·여러 화면 흐름(@flow)만 남는다.
+// e2e/pages/app-rail.spec.ts · workspace-switcher.spec.ts · whats-new.spec.ts · inbox.spec.ts 에서 옮겼다(하단 알림·내 계정 아이콘 호버 툴팁 포함 — WP-2419).
+// 그 spec 들에는 실제 기하(@layout)·긴 조직명 호버 툴팁·포커스(@input)·새로고침 유지(@platform)·화면 배선(@wiring)·여러 화면 흐름(@flow)만 남는다.
 // App 전체(renderPage) 대신 레일만 AppLayout 과 같은 Provider(AI 어시스턴트·인박스)로 감싸 renderScreen 으로 띄운다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
@@ -117,6 +117,19 @@ describe('레일 항목', () => {
     // 홈('/')에선 홈 링크만 현재 위치다.
     expect(within(nav).getByRole('link', { name: '홈' })).toHaveAttribute('aria-current', 'page')
     expect(nav.querySelectorAll('a[aria-current="page"]')).toHaveLength(1)
+  })
+
+  // #316 — 하단 알림·유저 아이콘에도 nav 링크와 같은 shadcn Tooltip 이 붙는다. 호버하면 지연(200ms) 뒤 role="tooltip" 으로 뜬다.
+  test('알림 아이콘에 호버하면 「알림」 툴팁이 뜬다(#316)', async () => {
+    const { user } = renderRail()
+    await user.hover(await screen.findByTestId('inbox-trigger'))
+    expect(await screen.findByRole('tooltip', { name: '알림' })).toBeInTheDocument()
+  })
+
+  test('유저 아이콘에 호버하면 「내 계정」 툴팁이 뜬다(#316)', async () => {
+    const { user } = renderRail()
+    await user.hover(await screen.findByTestId('rail-user-menu'))
+    expect(await screen.findByRole('tooltip', { name: '내 계정' })).toBeInTheDocument()
   })
 
   // #471 — 브랜드 마크 = 펼치기 토글, 펼친 뒤엔 로고 = 접기 토글(별도 버튼 없음). 상태는 localStorage 로 남긴다.

@@ -108,9 +108,6 @@ async function stubSecurityCheckLow(page: Page) {
   )
 }
 
-// 최소 SVG — 브라우저가 크기를 갖도록 width/height 명시.
-const SVG_BODY = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="blue"/></svg>`
-
 test.describe('드라이브 프리뷰 포맷', () => {
   const XLSX_MIME =
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -207,7 +204,7 @@ test.describe('드라이브 프리뷰 포맷', () => {
 
   // WP-1260·1262: 스크립트로 배치를 잡는 문서(발표 자료)는 「스크립트 실행」 스위치를 켜야 스크립트가 돈다 — 실제 iframe 안에서 실행되는지 본다.
   // 앞에 20만 자를 넘는 내용을 둬 미리보기가 문서를 자르지 않는 것(끝의 스크립트가 남는 것)도 함께 지킨다.
-  test('스크립트가 든 HTML 은 「스크립트 실행」 스위치를 켜면 iframe 안에서 스크립트가 돈다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+  test('스크립트가 든 HTML 은 「스크립트 실행」 스위치를 켜면 iframe 안에서 스크립트가 돌고, AI 패널을 열고 닫아도 켜진 채로 남는다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
     await stubSpaces(page)
     const DECK = `<!doctype html><html><body><p id="state">차단됨</p><div hidden>${'가'.repeat(250_000)}</div><script>document.getElementById('state').textContent = '스크립트 실행됨:' + window.origin</script></body></html>`
     await stubHtmlFile(page, 'deck.html', DECK)
@@ -226,36 +223,20 @@ test.describe('드라이브 프리뷰 포맷', () => {
     await expect(state).toHaveText('스크립트 실행됨:null')
     await expect(page.getByTestId('html-script-notice')).toContainText('스크립트 실행 중')
     await expect(body).toBeVisible()
-  })
 
-  // WP-1321: AI 패널(side)을 열면 뷰어 대화상자가 non-modal 로 바뀌며 본문이 다시 붙는다 — 켠 스크립트 실행이 꺼짐으로 돌아가
-  // 문서가 차단된 모습으로 다시 그려졌다. 실제 iframe 에서 스크립트가 계속 실행된 상태인지(다시 그려지면 「차단됨」)를 본다.
-  test('스크립트 실행을 켠 채 AI 패널을 열고 닫아도 켜진 채로 남는다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    await stubSpaces(page)
-    const DECK = `<!doctype html><html><body><p id="state">차단됨</p><script>document.getElementById('state').textContent = '스크립트 실행됨'</script></body></html>`
-    await stubHtmlFile(page, 'deck.html', DECK)
-    await stubSecurityCheckLow(page)
-
-    await page.goto(`/drive/spaces/${SPACE_ID}`)
-    await page.getByRole('button', { name: 'deck.html', exact: true }).click()
-
+    // WP-1321: AI 패널(side)을 열면 뷰어 대화상자가 non-modal 로 바뀌며 본문이 다시 붙는다 — 켠 스크립트 실행이 꺼짐으로 돌아가
+    // 문서가 차단된 모습으로 다시 그려졌다. 같은 문서·같은 스위치 상태에서 이어, 스크립트가 계속 실행된 상태인지(다시 그려지면 「차단됨」)를 본다(WP-2419 합침).
     const sw = page.getByRole('switch', { name: '스크립트 실행' })
-    const state = page.frameLocator('[data-testid="html-document"]').locator('#state')
-    await expect(state).toHaveText('차단됨')
-    await sw.click()
-    await expect(state).toHaveText('스크립트 실행됨')
-
-    // AI 패널을 연다 — 대화상자가 non-modal 로 다시 붙어도 스위치는 켜진 채, 문서도 스크립트가 돈 모습 그대로다.
     await page.getByTestId('chat-launcher').click()
     await expect(page.getByTestId('ai-side-panel')).toBeVisible()
     await expect(sw).toBeChecked()
-    await expect(state).toHaveText('스크립트 실행됨')
+    await expect(state).toHaveText('스크립트 실행됨:null')
 
     // 닫아도(다시 modal) 그대로다.
     await page.getByTestId('ai-side-panel').getByRole('button', { name: '닫기', exact: true }).click()
     await expect(page.getByTestId('ai-side-panel')).toBeHidden()
     await expect(sw).toBeChecked()
-    await expect(state).toHaveText('스크립트 실행됨')
+    await expect(state).toHaveText('스크립트 실행됨:null')
   })
 
   // WP-1271: srcdoc 문서의 `#…` 링크는 상위 앱 주소 기준으로 풀리고 `<base target="_blank">` 에 걸려 새 탭에 앱을 다시 열었다.

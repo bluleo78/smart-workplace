@@ -39,29 +39,32 @@ async function right(loc: ReturnType<Page['getByTestId']>) {
 test.describe('캘린더 칩·케밥 한 칸 — 데스크톱', { tag: '@layout' }, () => {
   test.use({ viewport: { width: 1440, height: 900 } })
 
-  test('「기본」·「읽기 전용」 칩 오른쪽 끝 x 가 같다', async ({ authenticatedPage: page }) => {
-    await stub(page)
-    await page.goto('/calendar')
-    const def = page.getByTestId('calendar-list-item-10').getByTestId('calendar-default-badge')
-    const ro = page.getByTestId('calendar-list-item-11').getByTestId('calendar-readonly-badge')
-    await expect(def).toBeVisible()
-    await expect(ro).toBeVisible()
-    expect(Math.abs((await right(def)) - (await right(ro)))).toBeLessThanOrEqual(0.5)
-  })
-
-  test('hover 하면 케밥이 칩 자리에 나오고 칩은 가려진다', async ({ authenticatedPage: page }) => {
+  // 같은 10번 행을 쓰는 세 판정(칩 끝 x 정렬 → hover 케밥이 칩 자리 → 메뉴를 열면 마우스를 떼도 유지)을 한 진입으로 본다 — 단계마다 soft(WP-2419).
+  test('「기본」·「읽기 전용」 칩 끝 x 정렬, hover 시 케밥이 칩 자리, 메뉴를 열면 마우스를 떼도 케밥 유지', async ({ authenticatedPage: page }) => {
     await stub(page)
     await page.goto('/calendar')
     const row = page.getByTestId('calendar-list-item-10')
     const badge = row.getByTestId('calendar-default-badge')
+    const ro = page.getByTestId('calendar-list-item-11').getByTestId('calendar-readonly-badge')
     await expect(badge).toBeVisible()
+    await expect(ro).toBeVisible()
+    // 1) 「기본」·「읽기 전용」 칩 오른쪽 끝 x 가 같다
+    expect.soft(Math.abs((await right(badge)) - (await right(ro)))).toBeLessThanOrEqual(0.5)
+
+    // 2) hover 하면 케밥이 칩 자리에 나오고 칩은 가려진다
     const before = (await row.boundingBox())!
     await row.hover()
     const menu = page.getByTestId('calendar-menu-10')
+    await expect.soft(menu).toHaveCSS('opacity', '1')
+    await expect.soft(badge).toHaveCSS('visibility', 'hidden')
+    expect.soft(Math.abs((await right(menu)) - (await right(badge)))).toBeLessThanOrEqual(0.5)
+    expect.soft((await row.boundingBox())!.height).toBe(before.height)
+
+    // 3) 메뉴를 열면 마우스를 떼도 케밥 유지·칩 가림
+    await menu.click()
+    await page.mouse.move(800, 450)
     await expect(menu).toHaveCSS('opacity', '1')
     await expect(badge).toHaveCSS('visibility', 'hidden')
-    expect(Math.abs((await right(menu)) - (await right(badge)))).toBeLessThanOrEqual(0.5)
-    expect((await row.boundingBox())!.height).toBe(before.height)
   })
 
   test('hover 를 드나들 때 칩과 케밥이 같은 길이로 엇갈려 흐려지고, 흐려지는 중에도 클릭은 케밥에 간다', { tag: '@input' }, async ({
@@ -97,33 +100,22 @@ test.describe('캘린더 칩·케밥 한 칸 — 데스크톱', { tag: '@layout'
     await expect(menu).toHaveCSS('opacity', '0')
   })
 
-  for (const [id, name] of [
-    [2, '개인'],
-    [12, '아주 긴 이름의 팀 공유 캘린더 프로젝트 일정'],
-  ] as const) {
-    test(`칩 없는 행(${name})은 hover 때 케밥이 이름과 겹치지 않는다`, async ({ authenticatedPage: page }) => {
-      await stub(page)
-      await page.goto('/calendar')
+  // 칩 없는 두 행(짧은 이름·긴 이름)을 한 진입에서 차례로 hover 해 케밥이 이름과 겹치지 않는지 본다(WP-2419).
+  test('칩 없는 행은 hover 때 케밥이 이름과 겹치지 않는다(짧은 이름·긴 이름)', async ({ authenticatedPage: page }) => {
+    await stub(page)
+    await page.goto('/calendar')
+    for (const [id, name] of [
+      [2, '개인'],
+      [12, '아주 긴 이름의 팀 공유 캘린더 프로젝트 일정'],
+    ] as const) {
       const row = page.getByTestId(`calendar-list-item-${id}`)
       await row.hover()
       const menu = page.getByTestId(`calendar-menu-${id}`)
-      await expect(menu).toHaveCSS('opacity', '1')
+      await expect.soft(menu, name).toHaveCSS('opacity', '1')
       const nameBox = (await row.getByText(name, { exact: true }).boundingBox())!
       const m = (await menu.boundingBox())!
-      expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(m.x + 0.5)
-    })
-  }
-
-  test('메뉴를 열면 마우스를 떼도 케밥 유지·칩 가림', async ({ authenticatedPage: page }) => {
-    await stub(page)
-    await page.goto('/calendar')
-    const row = page.getByTestId('calendar-list-item-10')
-    await row.hover()
-    const menu = page.getByTestId('calendar-menu-10')
-    await menu.click()
-    await page.mouse.move(800, 450)
-    await expect(menu).toHaveCSS('opacity', '1')
-    await expect(row.getByTestId('calendar-default-badge')).toHaveCSS('visibility', 'hidden')
+      expect.soft(nameBox.x + nameBox.width, name).toBeLessThanOrEqual(m.x + 0.5)
+    }
   })
 })
 

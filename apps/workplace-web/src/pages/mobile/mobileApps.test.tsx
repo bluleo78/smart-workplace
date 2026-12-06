@@ -130,6 +130,99 @@ describe('앱 목록', () => {
   })
 })
 
+// E2E 에서 옮김 — e2e/pages/mobile/uiux-u2.spec.ts · apps.spec.ts
+// (jsdom 은 우클릭이 포커스를 옮기지 않아 user.pointer 의 오른쪽 클릭으로 연다 — 실제 브라우저와 같은 mousedown 포커스.)
+describe('앱 목록 — 코치마크·열기·메뉴 포커스', () => {
+  test('코치마크 「길게 눌러 탭바에 고정」은 처음 한 번만 — 본 기록이 남고, 닫기로 즉시 숨고, 다시 열면 없다', async () => {
+    const first = await openApps()
+    const coach = await screen.findByTestId('apps-coach')
+    expect(coach).toHaveTextContent('길게 눌러 탭바에 고정')
+    await waitFor(() => expect(localStorage.getItem('apps-coach-seen')).toBe('1'))
+    await first.user.click(screen.getByTestId('apps-coach-dismiss'))
+    expect(screen.queryByTestId('apps-coach')).not.toBeInTheDocument()
+    first.unmount()
+    // 새로고침 대신 다시 그린다 — 본 기록(localStorage)만으로 판정되므로 같다. 탭바 순서 편집 진입로는 그대로.
+    await openApps()
+    expect(screen.queryByTestId('apps-coach')).not.toBeInTheDocument()
+    expect(screen.getByTestId('apps-edit-tabs')).toBeInTheDocument()
+  })
+
+  test('메뉴의 열기는 그 앱으로 이동한다', async () => {
+    const { location } = await openApps({
+      handlers: [http.get('/api/v1/wiki/spaces', () => HttpResponse.json([]))],
+    })
+    // 길게 누르기와 같은 메뉴 — 실제 길게 누르기는 E2E(apps·uiux-u2)가 지킨다.
+    fireEvent.contextMenu(screen.getByTestId('apps-app-wiki'))
+    fireEvent.click(await screen.findByTestId('apps-open'))
+    await waitFor(() => expect(location()).toBe('/wiki'))
+  })
+
+  // WP-1838: 메뉴를 닫으면 포커스가 body 로 사라지지 않고 연 단추로 돌아온다.
+  test('메뉴를 Esc 로 닫으면 연 단추로 포커스가 돌아온다 — 배지로 연 기억이 우클릭으로 연 뒤에 새지 않는다', async () => {
+    const { user } = await openApps()
+    // 1) 고정 배지로 연 메뉴 → 배지로 복귀.
+    await user.click(screen.getByTestId('apps-pinned-home'))
+    await screen.findByTestId('apps-menu')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('apps-menu')).not.toBeInTheDocument())
+    expect(screen.getByTestId('apps-pinned-home')).toHaveFocus()
+    // 2) 우클릭으로 연 메뉴 → 아이콘 단추로 복귀.
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByTestId('apps-app-calendar') })
+    await screen.findByTestId('apps-menu')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('apps-menu')).not.toBeInTheDocument())
+    expect(screen.getByTestId('apps-app-calendar')).toHaveFocus()
+    // 3) 같은 칸을 이번엔 우클릭으로 열면 앞서 배지로 연 기억이 아니라 아이콘으로 복귀.
+    await user.click(screen.getByTestId('apps-pinned-home'))
+    await screen.findByTestId('apps-menu')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.getByTestId('apps-pinned-home')).toHaveFocus())
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByTestId('apps-app-home') })
+    await screen.findByTestId('apps-menu')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('apps-menu')).not.toBeInTheDocument())
+    expect(screen.getByTestId('apps-app-home')).toHaveFocus()
+  })
+
+  test('메뉴 단계를 바꾸면 새 단계 첫 항목으로 포커스가 간다', async () => {
+    const { user } = await openApps()
+    // 1) 미고정 앱: 처음 열면 첫 항목(고정), Enter 로 교체 단계에 들어가면 그 단계 첫 항목으로 이동.
+    const firstSlot = tabIds()[0]!.replace('mobile-tab-', '')
+    fireEvent.contextMenu(screen.getByTestId('apps-app-contacts'))
+    const menu = await screen.findByTestId('apps-menu')
+    await waitFor(() => expect(within(menu).getByTestId('apps-pin')).toHaveFocus())
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.getByTestId(`apps-replace-${firstSlot}`)).toHaveFocus())
+    // 2) 고정 앱: 교체 단계로 들어가면 첫 후보로 이동.
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('apps-menu')).not.toBeInTheDocument())
+    await user.click(screen.getByTestId('apps-pinned-home'))
+    const menu2 = await screen.findByTestId('apps-menu')
+    await waitFor(() => expect(within(menu2).getByTestId('apps-swap')).toHaveFocus())
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(document.querySelector('[data-testid^="apps-swap-to-"]')).toHaveFocus())
+  })
+
+  test('배지로 연 메뉴에서 교체를 고르면 배지가 사라져도 앱 아이콘으로 포커스가 간다', async () => {
+    const { user } = await openApps()
+    await user.click(screen.getByTestId('apps-pinned-home'))
+    await user.click(await screen.findByTestId('apps-swap'))
+    await user.click(await waitFor(() => document.querySelector<HTMLElement>('[data-testid^="apps-swap-to-"]')!))
+    await waitFor(() => expect(screen.queryByTestId('apps-menu')).not.toBeInTheDocument())
+    // 교체로 홈 칸의 배지가 사라지면 연 단추가 DOM 에서 떨어진다 — 포커스는 body 가 아니라 앱 아이콘으로.
+    await waitFor(() => expect(screen.getByTestId('apps-app-home')).toHaveFocus())
+  })
+
+  test('스크림(바깥)을 눌러 닫아도 연 단추로 포커스가 돌아온다', async () => {
+    const { user } = await openApps()
+    await user.click(screen.getByTestId('apps-pinned-home'))
+    await screen.findByTestId('apps-menu')
+    await user.click(screen.getByTestId('apps-scrim'))
+    await waitFor(() => expect(screen.queryByTestId('apps-menu')).not.toBeInTheDocument())
+    expect(screen.getByTestId('apps-pinned-home')).toHaveFocus()
+  })
+})
+
 describe('탭 편집', () => {
   // 넓은 폰은 5칸 — 하나라도 비우면 저장할 수 없다.
   test('칸을 다 채우지 않으면 저장 불가', async () => {
@@ -163,6 +256,28 @@ describe('알림', () => {
     expect(await screen.findByTestId('inbox-empty', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
     expect(screen.queryByTestId('mobile-tabbar')).not.toBeInTheDocument()
     expect(screen.getByTestId('mobile-back')).toBeInTheDocument()
+  })
+
+  // E2E 에서 옮김 — headers-nav.spec(L225·L242)·uiux-u2.spec(L236). 앱 목록 🔔 → 푸시 화면 → ‹ 로 앱 목록, 딥링크로 들어오면 ‹ 는 홈.
+  test('앱 목록 🔔 → 알림 푸시 화면(‹ 알림 헤더·모두 읽음, 탭바 없음) → ‹ 는 앱 목록으로', async () => {
+    const { user, location } = await openApps({
+      handlers: [http.get('/api/v1/push/config', () => HttpResponse.json({ enabled: false, vapidPublicKey: null }))],
+    })
+    await user.click(screen.getByTestId('mobile-bell'))
+    await waitFor(() => expect(location()).toBe('/notifications'))
+    expect(await screen.findByTestId('notifications-header')).toBeInTheDocument()
+    expect(screen.getByTestId('inbox-mark-all')).toBeInTheDocument()
+    expect(screen.queryByTestId('mobile-tabbar')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('mobile-back'))
+    await waitFor(() => expect(location()).toBe('/apps'))
+  })
+
+  test('알림 딥링크(탭 미고정)로 처음 들어와도 ‹ 는 홈으로 간다', async () => {
+    const { user, location } = renderPage('/notifications', {
+      handlers: [http.get('/api/v1/push/config', () => HttpResponse.json({ enabled: false, vapidPublicKey: null }))],
+    })
+    await user.click(await screen.findByTestId('mobile-back', {}, { timeout: PAGE_LOAD_TIMEOUT }))
+    await waitFor(() => expect(location()).toBe('/'))
   })
 })
 

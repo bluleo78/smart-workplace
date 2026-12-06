@@ -1,10 +1,10 @@
 // 프로젝트 버전(WP-888) 화면 E2E — 브라우저가 있어야 판정되는 것만 남긴다(WP-971 판정 태그).
 // - @wiring: 버전 목록(만들기 → 행)·버전 상세(나가는 이슈 묶음) 화면이 라우트 → API → 화면으로 이어진다(화면당 1건).
-// - @flow: 목록 필터 → URL → 새로고침 뒤 요청(+@platform), 타임라인 버전 칩 → 버전 상세 이동처럼 화면을 넘는 흐름.
+// - @layout: 타임라인 버전 칩의 겹침·꼬리·묶음 좌표, 출시·삭제 창 말줄임.
 // 브라우저 없이 판정되는 검사는 페이지 테스트(MSW)로 옮겼다:
 // - 출시 대화상자 → release 본문(moveUnresolvedTo 유무)·멤버 읽기 전용 → src/pages/projects/versions/versionManage.test.tsx
 // - 상세 피커 → PUT fixVersionIds·400 오류 토스트·보관 버전 피커 규칙 → src/components/versions/issueVersions.test.tsx
-// - 버전이 없을 때 상세·필터·열·타임라인 레인 숨김(있을 때 노출)·필터 「보관됨」 묶음 → src/pages/projects/versionVisibility.test.tsx
+// - 버전이 없을 때 상세·필터·열·타임라인 레인 숨김(있을 때 노출)·필터 「보관됨」 묶음·수정 버전 필터 → 요청·URL·none·타임라인 단일 칩 → 버전 상세 → src/pages/projects/versionVisibility.test.tsx
 // 서버 쪽 규칙(유일성·보관 차단·잠금)은 백엔드 통합 테스트가 맡는다.
 // 버전 목록은 상태를 가진 모킹 — 만들기 뒤 재조회가 바뀐 목록을 받아야 화면이 거기에 맞게 바뀐다.
 import type { Page } from '@playwright/test';
@@ -246,73 +246,6 @@ test.describe('프로젝트 버전 (WP-888)', () => {
     await expect(page.getByTestId('version-issues-affectsVersion').getByTestId('version-issue-13')).toContainText('1.0.0 에서 난 결함');
     await expect(page.getByTestId('version-issue-11')).toHaveCount(0);
     expect(affectSearches.lastUrl()?.searchParams.get('affectsVersion')).toBe('1');
-  });
-
-  // 필터 → URL → 새로고침 뒤에도 같은 요청 — 화면 상태가 주소를 거쳐 실제 새로고침을 넘는다(@flow·@platform).
-  test(
-    '수정 버전 필터를 고르면 목록 요청에 fixVersion 이 실리고 URL 에 남는다 — 「수정 버전 없음」은 none',
-    { tag: ['@flow', '@platform'] },
-    async ({ authenticatedPage: page }) => {
-      await setup(page, { versions: [createVersion({ id: 1, name: '1.0.0' }), createVersion({ id: 2, name: '1.1.0' })] });
-      // 이슈 목록 요청만 — 같은 경로로 가는 에픽 패널 요청(type=6)은 제외한다.
-      const searches = trackRequests(page, 'GET', (u) => u.pathname === `${BASE}/issues` && !u.searchParams.has('type'));
-
-      await page.goto(`/projects/${KEY}?group=none`);
-      await expect(page.getByTestId('issue-row-1')).toBeVisible();
-      expect(searches.lastUrl()?.searchParams.has('fixVersion')).toBe(false);
-
-      // 수정 버전은 빠른 필터 「더 보기」 소속(WP-1020).
-      await page.getByTestId('quick-filter-more').click();
-      await page.getByTestId('quick-filter-more-facet-fixVersion').click();
-      await expect(page.getByTestId('facet-value-fixVersion-1')).toContainText('1.0.0');
-      await page.getByTestId('facet-value-fixVersion-1').click();
-      await page.getByTestId('facet-value-fixVersion-2').click();
-      await page.keyboard.press('Escape');
-
-      await expect(page).toHaveURL(/fixVersion=1(%2C|,)2/);
-      await expect.poll(() => searches.lastUrl()?.searchParams.get('fixVersion')).toBe('1,2');
-      await expect(page.getByTestId('quick-filter-fixVersion')).toHaveAttribute('data-active', 'true');
-
-      // 새로고침해도 URL 의 필터가 그대로 요청에 실린다 — 새로고침 뒤에 나간 요청만 본다(이전 요청이 남아 거짓 통과하지 않게).
-      const before = searches.count();
-      const reloaded = page.waitForRequest(
-        (r) => new URL(r.url()).pathname === `${BASE}/issues` && !new URL(r.url()).searchParams.has('type'),
-      );
-      await page.reload();
-      expect(new URL((await reloaded).url()).searchParams.get('fixVersion')).toBe('1,2');
-      expect(searches.count()).toBeGreaterThan(before);
-      await expect(page.getByTestId('quick-filter-fixVersion')).toHaveAttribute('data-active', 'true');
-
-      // 둘을 풀고 「수정 버전 없음」 → none.
-      await page.getByTestId('quick-filter-fixVersion-remove').click();
-      await expect(page).not.toHaveURL(/fixVersion=/);
-      await page.getByTestId('quick-filter-more').click();
-      await page.getByTestId('quick-filter-more-facet-fixVersion').click();
-      await page.getByTestId('facet-value-fixVersion-none').click();
-      await page.keyboard.press('Escape');
-      await expect(page).toHaveURL(/fixVersion=none/);
-      await expect.poll(() => searches.lastUrl()?.searchParams.get('fixVersion')).toBe('none');
-    },
-  );
-
-  test('타임라인 버전 레인의 칩을 누르면 버전 상세로 간다', { tag: '@flow' }, async ({ authenticatedPage: page }) => {
-    await page.clock.setFixedTime(new Date('2026-07-08T03:00:00Z'));
-    await setup(page, {
-      // 레인에 무엇을 그리는지(보관·출시일 없음 제외)는 페이지 테스트(versionVisibility.test.tsx)가 본다.
-      versions: [createVersion({ id: 1, name: '1.0.0', releaseDate: '2026-07-10' })],
-      issue: { startDate: '2026-07-01', dueDate: '2026-07-14' },
-    });
-    await setupTimelineStubs(page);
-
-    await page.goto(`/projects/${KEY}/timeline?period=all`);
-    await expect(page.getByTestId('timeline-gantt')).toBeVisible();
-    const lane = page.getByTestId('version-lane');
-    await expect(lane).toBeVisible();
-    await expect(lane.getByTestId('version-chip-1')).toContainText('1.0.0');
-
-    await lane.getByTestId('version-chip-1').click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${KEY}/versions/1$`));
-    await expect(page.getByTestId('version-detail-page')).toBeVisible();
   });
 
   // WP-1047 — 출시일이 하루 이틀 차이인 버전 칩이 겹침 피하기로 줄줄이 밀려 다른 날짜(다음 달)로 읽혔다. 가까운 버전은 대표 칩

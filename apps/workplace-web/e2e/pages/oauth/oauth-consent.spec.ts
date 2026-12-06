@@ -153,13 +153,15 @@ async function expectLongContentFits(page: Page, clientName: string) {
 test.describe('390px 모바일', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
 
-  test('390px 에서 긴 이름·이메일·워크스페이스·확인되지 않은 앱도 가로로 넘치지 않는다', { tag: '@layout' }, async ({ page }) => {
-    await expectLongContentFits(page, '아주긴앱이름'.repeat(10)) // 60자
-  })
-
-  // 타사 앱이 DCR 로 정한 이름은 줄바꿈 지점이 없을 수 있다 — 카드 머리 grid 열이 글자 폭까지 넓어지면 카드가 넘친다.
-  test('390px 에서 줄바꿈 지점 없는 긴 앱 이름도 가로로 넘치지 않는다', { tag: '@layout' }, async ({ page }) => {
-    await expectLongContentFits(page, 'ClaudeConnectorForAVeryLongNamedApplicationWithoutAnySpaces0') // 60자
+  // 같은 판정을 앱 이름만 바꿔 두 번 잰다 — 한 테스트로 이어 page 한 벌을 쓴다(WP-2419). 단계마다 test.step 이라 실패한 앱 이름이 드러난다.
+  test('390px 에서 긴 이름·이메일·워크스페이스·확인되지 않은 앱, 줄바꿈 지점 없는 긴 앱 이름도 가로로 넘치지 않는다', { tag: '@layout' }, async ({ page }) => {
+    await test.step('긴 이름·이메일·워크스페이스·확인되지 않은 앱(공백 있는 60자 앱 이름)', async () => {
+      await expectLongContentFits(page, '아주긴앱이름'.repeat(10)) // 60자
+    })
+    // 타사 앱이 DCR 로 정한 이름은 줄바꿈 지점이 없을 수 있다 — 카드 머리 grid 열이 글자 폭까지 넓어지면 카드가 넘친다.
+    await test.step('줄바꿈 지점 없는 긴 앱 이름', async () => {
+      await expectLongContentFits(page, 'ClaudeConnectorForAVeryLongNamedApplicationWithoutAnySpaces0') // 60자
+    })
   })
 
   // 서버가 준 오류 설명·코드도 끊을 자리 없이 길 수 있다 — 오류 카드(redirect 없는 오류)가 카드 밖으로 넘치지 않는다.

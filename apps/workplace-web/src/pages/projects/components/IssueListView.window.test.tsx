@@ -87,6 +87,20 @@ describe('창 렌더링', () => {
     expect(rowCount()).toBeLessThan(250)
   })
 
+  // E2E 에서 옮김 — e2e/pages/projects/issue-list-window.spec.ts (스크롤로 새로 그려진 행도 클릭하면 상세로 이동).
+  test('스크롤로 새로 그려진 행을 클릭해도 그 이슈 상세로 이동한다', async () => {
+    const { user } = await openList(250)
+    await waitFor(() => expect(rowCount()).toBeLessThan(250))
+    expect(isRow(130)).toBe(false) // 처음에는 DOM 에 없던 행
+    scrollTop = 4800 // 행 높이 37 기준 대략 130번째 행 부근
+    act(() => {
+      fireEvent.scroll(screen.getByTestId('issue-list-scroll'))
+    })
+    await waitFor(() => expect(isRow(130)).toBe(true))
+    await user.click(screen.getByTestId('issue-row-130-due'))
+    await waitFor(() => expect(window.location.pathname).toBe(`/projects/${KEY}/issues/130`))
+  })
+
   test('전체선택은 창 밖 행까지 포함해 「선택 250개」로 보인다', async () => {
     const { user } = await openList(250)
     await waitFor(() => expect(rowCount()).toBeLessThan(250))

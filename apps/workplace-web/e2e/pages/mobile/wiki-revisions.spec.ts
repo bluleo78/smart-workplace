@@ -28,10 +28,18 @@ const layer = (p: Page) => p.getByTestId('wiki-revision-mobile')
 const previewLayer = (p: Page) => p.getByTestId('wiki-revision-mobile-preview')
 /** 층마다 MobileDetailBar 가 있어 ‹·제목 testid 가 노트 헤더와 겹친다 — 층 안으로 좁힌다. */
 const listBack = (p: Page) => layer(p).getByTestId('mobile-back').first()
-const previewBack = (p: Page) => previewLayer(p).getByTestId('mobile-back')
 const previewTitle = (p: Page) => previewLayer(p).getByTestId('mobile-back-title')
 /** 목록 화면(헤더+목록) 묶음 — 미리보기가 덮는 동안 inert. */
 const listScreen = (p: Page) => p.getByTestId('wiki-revision-list').locator('xpath=..')
+
+/** 시각 검증 스크린샷 라이트·다크 — REVISION_SHOTS 가 있을 때만 테마를 바꿔 찍는다(평소 회귀 실행에선 테마 전환 비용도 쓰지 않는다). */
+async function shotBothThemes(p: Page, name: string) {
+  if (!process.env.REVISION_SHOTS) return
+  await shot(p, `${name}-light`)
+  await p.emulateMedia({ colorScheme: 'dark' })
+  await shot(p, `${name}-dark`)
+  await p.emulateMedia({ colorScheme: 'light' })
+}
 
 /** 헤더 ⋯ → 버전 기록 → 전체화면 목록. */
 const openHistory = (p: Page) => openRevisionHistory(p, { mobile: true })
@@ -49,7 +57,7 @@ async function openNote(p: Page, role: 'OWNER' | 'VIEWER' = 'OWNER') {
 test.afterEach(() => leaveAllCollabPeers())
 
 test.describe('모바일 노트 버전 기록', () => {
-  test('⋯ → 전체화면 목록 → 판 탭 → 전체화면 미리보기·하단 복원, 뒤로가기는 미리보기 → 목록 → 노트', { tag: '@platform' }, async ({ authenticatedPage: a }) => {
+  test('⋯ → 전체화면 목록 → 판 탭 → 전체화면 미리보기·하단 복원, 뒤로가기는 미리보기 → 목록 → 노트', { tag: '@layout' }, async ({ authenticatedPage: a }) => {
     await openNote(a)
     await openHistory(a)
 
@@ -66,10 +74,7 @@ test.describe('모바일 노트 버전 기록', () => {
     await expectNoHorizontalOverflow(a)
     // 가려진 에디터는 inert — 숨은 contenteditable 로 입력이 가지 않는다.
     await expect(a.getByTestId('wiki-editor-scroll')).toHaveAttribute('inert', '')
-    await shot(a, 'mobile-list-light')
-    await a.emulateMedia({ colorScheme: 'dark' })
-    await shot(a, 'mobile-list-dark')
-    await a.emulateMedia({ colorScheme: 'light' })
+    await shotBothThemes(a, 'mobile-list')
 
     // 판 탭 → 미리보기 — "‹ 14:05 버전", 변경 표시(기본 켬), 하단 고정 복원.
     await revItem(a, 5).tap()
@@ -92,10 +97,7 @@ test.describe('모바일 노트 버전 기록', () => {
     expect(rb.height).toBeGreaterThanOrEqual(44)
     expect(rb.y + rb.height).toBeGreaterThan(a.viewportSize()!.height - 40)
     await expectNoHorizontalOverflow(a)
-    await shot(a, 'mobile-preview-diff-light')
-    await a.emulateMedia({ colorScheme: 'dark' })
-    await shot(a, 'mobile-preview-diff-dark')
-    await a.emulateMedia({ colorScheme: 'light' })
+    await shotBothThemes(a, 'mobile-preview-diff')
 
     // 변경 표시는 글자(라벨)를 눌러도 꺼진다 — 스위치만이 아니라 라벨 전체가 44px 터치 타깃.
     await previewLayer(a).getByText('변경 표시').tap()
@@ -114,48 +116,15 @@ test.describe('모바일 노트 버전 기록', () => {
     await expect(layer(a)).toHaveCount(0)
     await expect(a).toHaveURL(new RegExp(`${pagePath}$`))
     await expect(a.getByTestId('wiki-editor-scroll')).not.toHaveAttribute('inert', /.*/)
-  })
-
-  test('‹ 도 시스템 뒤로가기와 같다 — 미리보기 → 목록 → 노트', { tag: '@platform' }, async ({ authenticatedPage: a }) => {
-    await openNote(a)
-    await openHistory(a)
-    await revItem(a, 4).tap()
-    await expect(previewTitle(a)).toHaveText('11:20 버전')
-
-    await previewBack(a).tap()
-    await expect(previewLayer(a)).toHaveCount(0)
-    await expect(a).toHaveURL(/[?&]history=1/)
-    await expect(a).not.toHaveURL(/rev=/)
-    await listBack(a).tap()
-    await expect(layer(a)).toHaveCount(0)
-    await expect(a).toHaveURL(new RegExp(`${pagePath}$`))
-    // 노트에 머문다(모듈 루트로 나가지 않는다).
-    await expect(a.locator('.ProseMirror')).toContainText('Yjs 로 간다')
 
     // 제목 입력에 포커스를 둔 채 앞으로 가기로 목록이 다시 덮으면, 가려진 제목에서 포커스가 빠진다(키보드가 내려가고 입력이 새지 않는다).
+    // inert 가 blur 를 만드는지는 jsdom 이 못 잰다(‹ 이동 자체는 wikiMobile.test.tsx).
     const titleInput = a.getByPlaceholder('제목 없음')
     await titleInput.tap()
     await expect(titleInput).toBeFocused()
     await a.goForward()
     await expect(layer(a)).toBeVisible()
     await expect(titleInput).not.toBeFocused()
-  })
-
-  test('미리보기 주소로 바로 들어와도 ‹ 는 노트 안에서 목록 → 노트로 닫는다', { tag: '@platform' }, async ({ authenticatedPage: a }) => {
-    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: PAGE_ID, title: TITLE, body: LIVE })
-    await mockWikiRevisions(a, { pageId: PAGE_ID, list: LIST, details: DETAILS })
-    await a.clock.install({ time: NOW })
-    await a.goto(`${pagePath}?history=1&rev=5`)
-    await expect(previewTitle(a)).toHaveText('14:05 버전')
-
-    await previewBack(a).tap()
-    await expect(previewLayer(a)).toHaveCount(0)
-    await expect(layer(a)).toBeVisible()
-    await expect(a).toHaveURL(new RegExp(`${pagePath}\\?history=1$`))
-    await listBack(a).tap()
-    await expect(layer(a)).toHaveCount(0)
-    await expect(a).toHaveURL(new RegExp(`${pagePath}$`))
-    await expect(a.locator('.ProseMirror')).toContainText('Yjs 로 간다')
   })
 
   test('복원하면 토스트 후 목록까지 닫혀 노트로 돌아가고, 본문이 그 판으로 바뀐다', { tag: '@platform' }, async ({ authenticatedPage: a, collabNs }) => {
@@ -185,16 +154,6 @@ test.describe('모바일 노트 버전 기록', () => {
     await expect(a.locator('.ProseMirror')).toContainText('아직 정하지 않았다.')
     await expect(a.locator('.ProseMirror')).not.toContainText('Yjs 로 간다')
     expect(await readCollabMarkdown(collabNs, PAGE_ID)).toContain('아직 정하지 않았다.')
-  })
-
-  test('뷰어는 미리보기는 보지만 하단 복원 버튼이 없다', { tag: '@platform' }, async ({ authenticatedPage: a }) => {
-    await openNote(a, 'VIEWER')
-    await openHistory(a)
-    await revItem(a, 5).tap()
-    await expect(previewTitle(a)).toHaveText('14:05 버전')
-    await expect(preview(a)).toContainText('CRDT 없이 병합으로')
-    await expect(previewLayer(a).getByTestId('wiki-revision-restore')).toHaveCount(0)
-    await expectNoHorizontalOverflow(a)
   })
 
   test('복귀 토스트 "변경 보기"는 전체화면 미리보기로 최신 판을 변경 표시로 연다', { tag: '@platform' }, async ({ authenticatedPage: a, newAuthedPage, collabNs }) => {

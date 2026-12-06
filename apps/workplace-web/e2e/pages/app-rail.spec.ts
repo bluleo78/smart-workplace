@@ -1,6 +1,7 @@
 // 데스크톱 앱 레일 E2E — 브라우저가 있어야 판정되는 것만 남긴다: 실제 기하·계산된 스타일(@layout), 키보드·호버(@input),
 // 새로고침 뒤 유지(@platform), 홈 진입 배선(@wiring).
-// 항목 순서·링크 이름(aria-label)·펼치기/접기 토글·헤더 구성·안 읽음 배지 수와 이름은
+// 레일 링크의 접근 이름(lg:hidden 라벨, #120)은 실브라우저 접근성 트리에서만 판정돼 @layout 에 둔다.
+// 항목 순서·링크 이름(aria-label)·펼치기/접기 토글·헤더 구성·안 읽음 배지 수와 이름·하단 알림·내 계정 아이콘 호버 툴팁은
 // 화면 컴포넌트 테스트 src/components/layout/appRail.test.tsx 가 지킨다(WP-971).
 import { createMembership } from '../factories/auth.factory'
 import { createChannel, createDm } from '../factories/messaging.factory'
@@ -9,22 +10,41 @@ import { expectTheme, tokenColor, withTheme } from '../fixtures/contrast'
 import { stubChat } from '../fixtures/mobile.fixture'
 import { selectionBarStyle } from '../fixtures/selection'
 
+// 홈 진입 배선 — 앱 레일이 보이고 상단 GNB(module-sidebar)는 없다. 정상 경로만 있어 @smoke 를 단다(회귀 전용 레이아웃 단언은 아래 @layout 으로 분리, WP-2419 리뷰).
 test('홈에 앱 레일이 보이고 상단 GNB는 없다', { tag: ['@wiring', '@smoke'] }, async ({ authenticatedPage: page }) => {
   await page.goto('/')
   await expect(page.getByTestId('app-rail')).toBeVisible()
   await expect(page.getByTestId('module-sidebar')).toHaveCount(0)
 })
 
-test('데스크톱에서 앱 레일은 축소 시 아이콘 전용이다(워드마크 숨김, 홈은 모듈 링크로 접근)', { tag: '@layout' }, async ({
+// 홈 첫 화면(1280px 기본 뷰포트)의 한 번 진입으로 레이아웃 회귀 세 가지를 이어서 본다 — 셋업·goto 를 반복하지 않는다(WP-2419).
+// 각 단계는 expect.soft 라 한 단계가 깨져도 나머지가 계속 돌아 실패 위치가 드러난다. 회귀 전용이라 @smoke 가 아니다.
+test('앱 레일 — 축소 시 아이콘 전용 · 모듈 링크 9개 접근 이름(#120) · 내 아바타는 사람 색 토큰 + 이니셜', { tag: '@layout' }, async ({
   authenticatedPage: page,
 }) => {
   await page.goto('/')
   // 활성 테넌트 없는 기본 fixture — 워크스페이스 스위처 미렌더.
-  await expect(page.getByTestId('workspace-switcher')).toHaveCount(0)
+  await expect.soft(page.getByTestId('workspace-switcher')).toHaveCount(0)
   // 홈은 모듈 런처의 '홈' 링크로 접근(헤더 마크는 토글 전용).
-  await expect(page.getByTestId('rail-link-/')).toBeVisible()
+  await expect.soft(page.getByTestId('rail-link-/')).toBeVisible()
   // 축소 상태 — 브랜드 워드마크("Works")는 시각적으로 숨김(lg:hidden).
-  await expect(page.getByTestId('app-rail').getByText('Works', { exact: true })).toBeHidden()
+  await expect.soft(page.getByTestId('app-rail').getByText('Works', { exact: true })).toBeHidden()
+
+  // #120 — 데스크톱(lg) 레일에서 라벨 span 이 lg:hidden 이라 모듈 링크 9개의 accessible name 이 비어 있던 a11y 결함(WCAG 4.1.2).
+  // CSS 로 숨은 글자가 이름에서 빠지는지는 실제 브라우저의 접근성 트리에서만 판정된다(jsdom 은 거짓 통과).
+  // 레일의 <nav> 로 스코프 — 헤더의 홈 마크(aria-label="홈")와 이름 충돌을 피한다.
+  const nav = page.getByTestId('app-rail').locator('nav')
+  for (const name of ['홈', '작업 관리', '대화', '메일', '연락처', '캘린더', '드라이브', '노트', '설정']) {
+    await expect.soft(nav.getByRole('link', { name, exact: true })).toBeVisible()
+  }
+  // 레일 nav 안의 link 역할 요소는 정확히 9개(모듈 링크) — 이름 없는 link 가 없음을 보장.
+  await expect.soft(nav.getByRole('link')).toHaveCount(9)
+
+  // WP-318 — 기본 로그인 사용자 id=1 → presenceColorIndex 2. 예전 bg-primary/10 아이콘 원 대신 --presence-2 바탕 + --presence-foreground 이니셜.
+  const avatar = page.getByTestId('rail-user-avatar')
+  await expect.soft(avatar).toHaveClass(/bg-presence/)
+  await expect.soft(avatar).toHaveText('테')
+  await expect.soft(avatar).toHaveCSS('background-color', await tokenColor(page, '--presence-2'))
 })
 
 // WP-815: 「본문 바로가기」 — 첫 Tab 에 보이고, 누르면 레일을 건너뛰어 본문(<main>)으로 포커스가 간다. 평소엔 보이지 않는다.
@@ -43,17 +63,6 @@ test('첫 Tab 은 「본문 바로가기」이고 Enter 로 본문으로 건너�
   await page.keyboard.press('Enter')
   await expect(page.locator('main#main-content')).toBeFocused()
   await expect(page).toHaveURL(/\/$/) // 주소에 #main-content 가 붙지 않는다
-})
-
-// 브랜드 케이싱 회귀 가드 — 워드마크 첫 줄은 "Gen:iA" 그대로여야 한다.
-// uppercase 계열 클래스가 다시 붙으면 DOM 텍스트는 그대로라 렌더만 "GEN:IA"로 깨지므로,
-// 실제 계산된 text-transform 까지 함께 단언한다.
-test('앱 레일 — 브랜드 워드마크가 Gen:iA 케이싱을 유지한다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/')
-  const kicker = page.getByTestId('app-rail').getByText('Gen:iA', { exact: true })
-  await expect(kicker).toHaveCount(1)
-  await expect(kicker).toHaveCSS('text-transform', 'none')
 })
 
 // WP-368 — 활성 레일 항목의 막대는 공용 selection-bar 가 그리고, nav-active-indicator 가 CSS 변수(위아래 25% 인셋·다크 그라데이션·glow)만
@@ -83,58 +92,16 @@ for (const scheme of ['light', 'dark'] as const) {
       expect(bar.backgroundImage).toBe('none')
       expect(bar.boxShadow).toBe('none')
       expect(bar.backgroundColor).toBe(await tokenColor(page, '--primary'))
+      // 브랜드 케이싱 회귀 가드 — 워드마크 첫 줄은 "Gen:iA" 그대로여야 한다. uppercase 계열 클래스가 다시 붙으면 DOM 텍스트는 그대로라
+      // 렌더만 "GEN:IA" 로 깨지므로 실제 계산된 text-transform 까지 단언한다. 테마와 무관해 한 번만 잰다(WP-2419 합침).
+      // 옮기기 전 테스트와 같은 폭(1440×900)에서 잰다. 레일이 접힌 기본 상태라 워드마크는 숨어 있어도 계산된 text-transform 은 같다.
+      await page.setViewportSize({ width: 1440, height: 900 })
+      const kicker = page.getByTestId('app-rail').getByText('Gen:iA', { exact: true })
+      await expect(kicker).toHaveCount(1)
+      await expect(kicker).toHaveCSS('text-transform', 'none')
     }
   })
 }
-
-// #316 — 하단 알림·유저 아이콘 hover 툴팁 미제공. shadcn Tooltip 을 InboxPanel·AppRailUserMenu
-// trigger 에 추가하여 nav 링크와 동일한 패턴으로 맞춤.
-test('앱 레일 하단 — 알림 아이콘 hover 시 툴팁 "알림" 표시 (#316)', { tag: '@input' }, async ({
-  authenticatedPage: page,
-}) => {
-  await page.goto('/')
-  const trigger = page.getByTestId('inbox-trigger')
-  await trigger.hover()
-  // shadcn Tooltip 은 기본 200ms 딜레이 후 role="tooltip" 로 노출.
-  await expect(page.getByRole('tooltip', { name: '알림' })).toBeVisible()
-})
-
-test('앱 레일 하단 — 유저 아이콘 hover 시 툴팁 "내 계정" 표시 (#316)', { tag: '@input' }, async ({
-  authenticatedPage: page,
-}) => {
-  await page.goto('/')
-  const trigger = page.getByTestId('rail-user-menu')
-  await trigger.hover()
-  await expect(page.getByRole('tooltip', { name: '내 계정' })).toBeVisible()
-})
-
-test('앱 레일 하단 — 내 아바타는 다른 사람 아바타와 같은 사람 색 토큰 + 이니셜이다 (WP-318)', { tag: '@layout' }, async ({
-  authenticatedPage: page,
-}) => {
-  await page.goto('/')
-  // 기본 로그인 사용자 id=1 → presenceColorIndex 2. 예전 bg-primary/10 아이콘 원 대신 --presence-2 바탕 + --presence-foreground 이니셜.
-  const avatar = page.getByTestId('rail-user-avatar')
-  await expect(avatar).toHaveClass(/bg-presence/)
-  await expect(avatar).toHaveText('테')
-  await expect(avatar).toHaveCSS('background-color', await tokenColor(page, '--presence-2'))
-})
-
-// #120 — 데스크톱(lg) 레일에서 라벨 span 이 lg:hidden 이라 모듈 링크 9개의 accessible name 이
-// 비어 있던 a11y 결함(WCAG 4.1.2). CSS 로 숨은 글자가 이름에서 빠지는지는 실제 브라우저의 접근성 트리에서만 판정된다(@layout).
-test('앱 레일 — 데스크톱 모듈 링크 9개가 접근 가능한 이름(역할 link + 이름)을 갖는다 (#120)', { tag: '@layout' }, async ({
-  authenticatedPage: page,
-}) => {
-  // 기본 뷰포트(1280)는 lg → 라벨 span 이 숨겨지는, 버그가 발생하던 바로 그 조건.
-  await page.goto('/')
-  // 레일의 <nav> 로 스코프 — 헤더의 홈 마크(aria-label="홈")와 이름 충돌을 피한다.
-  const nav = page.getByTestId('app-rail').locator('nav')
-  const labels = ['홈', '작업 관리', '대화', '메일', '연락처', '캘린더', '드라이브', '노트', '설정']
-  for (const name of labels) {
-    await expect(nav.getByRole('link', { name, exact: true })).toBeVisible()
-  }
-  // 레일 nav 안의 link 역할 요소는 정확히 9개(모듈 링크) — 이름 없는 link 가 없음을 보장.
-  await expect(nav.getByRole('link')).toHaveCount(9)
-})
 
 test('앱 레일 — 확장 상태가 새로고침 후에도 유지된다(localStorage) (#471)', { tag: '@platform' }, async ({
   authenticatedPage: page,

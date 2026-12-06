@@ -4,10 +4,12 @@
 // SSE 는 앱의 실제 파서(fetch + ReadableStream)를 지나고, 프레임은 testkit-b2a 의 liveChat 이 보낸다.
 // AI 패널은 앱 셸의 AI 조립(SSE 구독·칩·옆 패널·전체 화면)만 renderScreen 으로 띄운다(test/kits/ai/c-aiShell, WP-1002) — 본문은 원래 화면(프로젝트 목록).
 // 「인증된 앱 셸이 /events 한 줄기만 연다」 1건만 AppLayout·인증 부팅 자체를 보므로 renderPage 로 남긴다.
-// E2E 에 남은 것: 후속 질문 행 모양·정렬(@layout), 대표 배선 1건(ai-followups @wiring), 확인 카드 조회 XHR 시간 제한(@platform).
+// E2E 에 남은 것: 후속 질문 행 모양·정렬(@layout), 대표 배선 1건(ai-followups @wiring).
+// E2E 에서 옮김(E2E 도 유지) — e2e/pages/ai-multi-session.spec.ts (확인 카드 조회 시간 제한 → 보내기 잠금 해제, 맨 아래 describe).
+// 실브라우저 XHR 시간 초과 1건은 jsdom 가짜 타이머와 판정 대상이 달라(WP-268) 리뷰 반영으로 @platform E2E 에 그대로 남겼다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse, type RequestHandler } from 'msw'
-import { expect, test } from 'vitest'
+import { delay, http, HttpResponse, type RequestHandler } from 'msw'
+import { describe, expect, test, vi } from 'vitest'
 
 import ProjectListPage from '@/pages/projects/ProjectListPage'
 import { openAiPanel, renderAiShell } from '@/test/kits/ai/aiShell'
@@ -558,4 +560,36 @@ test('인증된 앱 셸은 통합 /api/v1/events 한 커넥션만 열고 구 스
   } finally {
     server.events.removeListener('request:start', onStart)
   }
+})
+
+// ── E2E 에서 옮김 — e2e/pages/ai-multi-session.spec.ts (확인 카드 조회 XHR 시간 제한, WP-268) ──
+// 데스크톱 이관 케이스는 이 describe 하나에 모은다(모바일 ai-multi-session 이관도 여기에 더한다).
+describe('멀티 세션 이관(WP-2419)', () => {
+  // 확인 카드(proposals) 조회가 영영 끝나지 않아도 복원 요청의 시간 제한(10초)이 지나면 오류로 끝나 보내기 잠금이 풀린다.
+  // 시간 제한은 axios timeout 옵션(src/api/home.test.ts 가 값 10000 전달을 지킨다)이고, 여기서는 가짜 타이머로 10초를 당겨 「제한 → 잠금 해제」를 본다.
+  test('이력 복원의 확인 카드 조회가 응답하지 않아도 시간 제한 뒤 보내기 잠금이 풀린다 (WP-268)', async () => {
+    const live = liveChat()
+    live.setSessions([summary('s-a', TITLE_A, 1)])
+    live.setMessages('s-a', [msg(1, 'USER', TITLE_A), msg(2, 'ASSISTANT', '요약본입니다')])
+    const { user } = await openChatPanel(live.handlers)
+    // 요청은 받되 응답하지 않는다.
+    server.use(http.get('*/api/v1/home/sessions/s-a/proposals', () => delay('infinite')))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      await openSession(user, TITLE_A)
+      fillInput('이어서 물어볼게')
+      expect(sendButton()).toBeDisabled()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000)
+      })
+      // shouldAdvanceTime 이라 openSession·fillInput 에 든 실제 시간도 가짜 시계에 쌓인다 — 느린 워커에서도 10초 전이도록 5초에서 본다.
+      expect(sendButton()).toBeDisabled() // 제한 전에는 계속 잠겨 있다
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000)
+      })
+      await waitFor(() => expect(sendButton()).toBeEnabled())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

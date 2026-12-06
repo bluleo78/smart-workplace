@@ -1,10 +1,12 @@
 // InlineEditableTitle 컴포넌트 테스트 — 모바일(textarea) 경로의 200자 제한과 저장 실패 뒤 재포커스(WP-459).
-// 데스크톱(Input) 경로와 Esc 동작은 e2e/pages/projects/issue-title-body-edit.spec.ts 가 지킨다.
+// 한글 IME 합성 이벤트(조합 Enter·꼬리 Enter·Safari 229·조합 중 Esc)는 맨 아래 describe — E2E 에서 옮김 — e2e/pages/projects/issue-title-body-edit.spec.ts
+// (실제 IME 가 아니라 E2E 도 합성 이벤트였다). 데스크톱(Input) 경로 Esc·저장 실패는 issueDetailEdit.test.tsx 가 지킨다.
 import { act, fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { describe, expect, it, vi } from 'vitest'
 
+import { fireAtTimeStamp, fireEnterAfterImeWindow, fireImeTrailingEnter } from '@/test/imeEvents'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import { InlineEditableTitle } from './InlineEditableTitle'
@@ -325,5 +327,50 @@ describe('InlineEditableTitle 충돌 안내(WP-2095)', () => {
     expect(onEditEnd).not.toHaveBeenCalled()
     fireEvent.keyDown(screen.getByTestId('issue-title-input'), { key: 'Escape' })
     expect(onEditEnd).toHaveBeenCalledTimes(1)
+  })
+})
+
+// 한글 IME(WP-331) — 데스크톱 Input 경로. 이벤트 순서·timeStamp 를 직접 넣는다(꼬리 Enter 무시 창이 event.timeStamp 기준).
+describe('InlineEditableTitle 한글 IME (WP-331)', () => {
+  /** 제목 편집을 열고 입력을 '수정된 제목' 으로 바꾼 입력칸과 onSave 를 돌려준다. */
+  function openEditing() {
+    const onSave = vi.fn(async () => true)
+    renderWithProviders(<InlineEditableTitle title="원본 제목" onSave={onSave} disabled={false} />)
+    fireEvent.click(screen.getByRole('button', { name: '제목 편집' }))
+    const input = screen.getByTestId('issue-title-input')
+    fireEvent.change(input, { target: { value: '수정된 제목' } })
+    return { input, onSave }
+  }
+  const enterKey = (keyCode: number, extra: KeyboardEventInit = {}) =>
+    new KeyboardEvent('keydown', { key: 'Enter', keyCode, bubbles: true, cancelable: true, ...extra })
+
+  it('macOS Chrome — 조합 Enter 와 확정 직후 꼬리 Enter 로는 저장하지 않고, 무시 창 뒤 Enter 에 저장한다', () => {
+    const { input, onSave } = openEditing()
+    fireImeTrailingEnter(input, '목')
+    // 마지막 글자 확정만 — 편집이 그대로 열려 있고 저장도 없다.
+    expect(onSave).not.toHaveBeenCalled()
+    expect(screen.getByTestId('issue-title-input')).toBe(input)
+    fireEnterAfterImeWindow(input)
+    expect(onSave).toHaveBeenCalledTimes(1)
+    expect(onSave).toHaveBeenCalledWith('수정된 제목')
+  })
+
+  it('Safari — compositionend 뒤 조합 Enter(229)는 무시하고, 이어 누른 Enter 는 바로 저장한다', () => {
+    const { input, onSave } = openEditing()
+    fireAtTimeStamp(input, new CompositionEvent('compositionend', { data: '목', bubbles: true }), 1000)
+    fireAtTimeStamp(input, enterKey(229), 1010)
+    expect(onSave).not.toHaveBeenCalled()
+    fireAtTimeStamp(input, enterKey(13), 1020)
+    expect(onSave).toHaveBeenCalledWith('수정된 제목')
+  })
+
+  it('조합 중 Esc 는 조합 글자만 버리고 편집은 취소하지 않는다', () => {
+    const { input, onSave } = openEditing()
+    fireAtTimeStamp(input, new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }), 1000)
+    expect(screen.getByTestId('issue-title-input')).toBe(input)
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('수정된 제목')
+    fireEnterAfterImeWindow(input)
+    expect(onSave).toHaveBeenCalledWith('수정된 제목')
   })
 })

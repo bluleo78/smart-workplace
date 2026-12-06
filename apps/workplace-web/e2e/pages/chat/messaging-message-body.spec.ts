@@ -293,43 +293,48 @@ test.describe('메시지 좌/우 분리', () => {
     await setupSplitChannel(page)
   })
 
+  // 본인 말풍선은 정상 경로라 @smoke, 타인·AGENT 좌측 평문은 회귀 검증이라 @smoke 없이 따로 둔다(WP-2419 리뷰 반영).
   test(
     '본인 메시지는 우측 말풍선 — 아바타·이름 없음',
     { tag: ['@layout', '@smoke'] },
     async ({ authenticatedPage: page }) => {
       const ownRow = page.getByTestId('message-30')
-      await expect(ownRow).toHaveAttribute('data-own', 'true')
-      await expect(ownRow).toHaveClass(/justify-end/)
-      await expect(page.getByTestId('message-body-30')).toHaveClass(/rounded-2xl/)
-      await expect(page.getByTestId('message-body-30')).toHaveClass(/bg-primary\/10/)
+      await expect.soft(ownRow).toHaveAttribute('data-own', 'true')
+      await expect.soft(ownRow).toHaveClass(/justify-end/)
+      await expect.soft(page.getByTestId('message-body-30')).toHaveClass(/rounded-2xl/)
+      await expect.soft(page.getByTestId('message-body-30')).toHaveClass(/bg-primary\/10/)
       // 본인 행에는 아바타·이름을 그리지 않는다.
-      await expect(ownRow.getByTestId('chat-avatar-1')).toHaveCount(0)
+      await expect.soft(ownRow.getByTestId('chat-avatar-1')).toHaveCount(0)
       // 이름은 화면에 보이지 않는다(스크린리더용 sr-only 텍스트만 존재).
-      await expect(ownRow.getByText('me', { exact: true })).toHaveClass(/sr-only/)
+      await expect.soft(ownRow.getByText('me', { exact: true })).toHaveClass(/sr-only/)
       // 말풍선이 실제로 목록 오른쪽 절반에 있다(클래스만이 아니라 좌표로 확인).
       const list = await box(page, 'message-list')
       const body = await box(page, 'message-body-30')
-      expect(body.x).toBeGreaterThan(list.x + list.width / 2)
+      expect.soft(body.x).toBeGreaterThan(list.x + list.width / 2)
     },
   )
 
-  test('타인·AGENT 메시지는 좌측 평문 — 아바타·이름 표시, 말풍선 없음', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    const peerRow = page.getByTestId('message-31')
-    await expect(peerRow).toHaveAttribute('data-own', 'false')
-    await expect(peerRow).not.toHaveClass(/justify-end/)
-    await expect(peerRow.getByTestId('chat-avatar-20')).toBeVisible()
-    await expect(peerRow.getByText('동료', { exact: true })).toBeVisible()
-    await expect(page.getByTestId('message-body-31')).not.toHaveClass(/rounded-2xl/)
-    await expect(page.getByTestId('message-body-31')).not.toHaveClass(/bg-primary\/10/)
+  test(
+    '타인·AGENT 메시지는 좌측 평문 — 아바타·이름 표시, 말풍선 없음',
+    { tag: '@layout' },
+    async ({ authenticatedPage: page }) => {
+      const peerRow = page.getByTestId('message-31')
+      await expect.soft(peerRow).toHaveAttribute('data-own', 'false')
+      await expect.soft(peerRow).not.toHaveClass(/justify-end/)
+      await expect.soft(peerRow.getByTestId('chat-avatar-20')).toBeVisible()
+      await expect.soft(peerRow.getByText('동료', { exact: true })).toBeVisible()
+      await expect.soft(page.getByTestId('message-body-31')).not.toHaveClass(/rounded-2xl/)
+      await expect.soft(page.getByTestId('message-body-31')).not.toHaveClass(/bg-primary\/10/)
 
-    await expect(page.getByTestId('message-32')).toHaveAttribute('data-own', 'false')
-    await expect(page.getByTestId('chat-avatar-agent-99')).toBeVisible()
+      await expect.soft(page.getByTestId('message-32')).toHaveAttribute('data-own', 'false')
+      await expect.soft(page.getByTestId('chat-avatar-agent-99')).toBeVisible()
 
-    // 본문이 목록 왼쪽에서 시작한다(거터 40px + 여백 안쪽).
-    const list = await box(page, 'message-list')
-    const body = await box(page, 'message-body-31')
-    expect(body.x).toBeLessThan(list.x + 100)
-  })
+      // 본문이 목록 왼쪽에서 시작한다(거터 40px + 여백 안쪽).
+      const list = await box(page, 'message-list')
+      const body = await box(page, 'message-body-31')
+      expect.soft(body.x).toBeLessThan(list.x + 100)
+    },
+  )
 
   test('내 묶음 첫 말풍선 — 시각 항상 표시, 툴바는 시각 왼쪽이고 말풍선과 겹치지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     // 회귀 3: 본인 메시지에도 시각이 보인다(호버 없이).
@@ -480,52 +485,57 @@ test.describe('메시지 좌/우 분리', () => {
     expect((await box(page, 'message-edit-30')).height).toBe(24)
   })
 
-  test('반응 칩은 메시지와 같은 쪽으로 정렬된다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await expect(page.getByTestId('reaction-bar-33')).toHaveClass(/justify-end/)
-    await expect(page.getByTestId('reaction-bar-31')).not.toHaveClass(/justify-end/)
-    // 본인: 칩의 오른쪽 끝이 말풍선 오른쪽 끝과 맞는다.
-    const body = await box(page, 'message-body-33')
-    const pill = await box(page, 'reaction-pill-33-👍')
-    expect(Math.abs(pill.x + pill.width - (body.x + body.width))).toBeLessThan(1)
-    // 상대: 칩의 왼쪽 끝이 본문 왼쪽 끝과 맞는다.
-    const peerBody = await box(page, 'message-body-31')
-    const peerPill = await box(page, 'reaction-pill-31-👍')
-    expect(Math.abs(peerPill.x - peerBody.x)).toBeLessThan(1)
-  })
-
-  test('수정됨 표시는 말풍선 안, 삭제된 본인 메시지는 우측 점선 말풍선', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await expect(page.getByTestId('message-body-33').getByTestId('message-edited-33')).toHaveText('(수정됨)')
-    // wrap-anywhere 말풍선에서도 '(수정됨)' 이 낱말 중간에서 끊기지 않는다.
-    // 불변식은 white-space:nowrap 이고, 실제 한 줄 높이는 대표 폭 두 곳에서만 확인한다.
-    const edited = page.getByTestId('message-edited-33')
-    await expect(edited).toHaveCSS('white-space', 'nowrap')
-    // 900 은 모바일 레이아웃(<1024)이라 뷰포트 변경 뒤 목록이 다시 그려진다 — 한 번 재고 끝내지 않고
-    // 레이아웃이 자리 잡을 때까지 높이를 폴링한다(WP-225).
-    for (const width of [900, 1200]) {
-      // 900↔1200 은 1024 경계를 넘어 셸이 바뀌므로 전환 완료까지 기다린 뒤 잰다(WP-225).
-      await resizeAndSettle(page, { width, height: 800 })
-      await expect
-        .poll(async () => (await edited.boundingBox())?.height ?? Infinity, { message: `width ${width}` })
-        .toBeLessThan(24)
+  // 같은 채널 setup 의 읽기 위주 단언(반응 칩 정렬·수정됨/삭제됨·수정 에디터 폭)을 한 테스트로 본다 — 단계마다 soft 로 실패 위치가 드러난다(WP-2419).
+  // 수정 에디터는 상태를 바꾸므로 마지막에 둔다.
+  test('반응 칩 정렬, 수정됨·삭제됨 말풍선, 수정 중 전폭 에디터', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    // ── 반응 칩은 메시지와 같은 쪽으로 정렬 ──
+    {
+      await expect.soft(page.getByTestId('reaction-bar-33')).toHaveClass(/justify-end/)
+      await expect.soft(page.getByTestId('reaction-bar-31')).not.toHaveClass(/justify-end/)
+      // 본인: 칩의 오른쪽 끝이 말풍선 오른쪽 끝과 맞는다.
+      const body = await box(page, 'message-body-33')
+      const pill = await box(page, 'reaction-pill-33-👍')
+      expect.soft(Math.abs(pill.x + pill.width - (body.x + body.width))).toBeLessThan(1)
+      // 상대: 칩의 왼쪽 끝이 본문 왼쪽 끝과 맞는다.
+      const peerBody = await box(page, 'message-body-31')
+      const peerPill = await box(page, 'reaction-pill-31-👍')
+      expect.soft(Math.abs(peerPill.x - peerBody.x)).toBeLessThan(1)
     }
+    // ── 수정됨 표시는 말풍선 안, 삭제된 본인 메시지는 우측 점선 말풍선 ──
+    {
+      await expect.soft(page.getByTestId('message-body-33').getByTestId('message-edited-33')).toHaveText('(수정됨)')
+      // wrap-anywhere 말풍선에서도 '(수정됨)' 이 낱말 중간에서 끊기지 않는다.
+      // 불변식은 white-space:nowrap 이고, 실제 한 줄 높이는 대표 폭 두 곳에서만 확인한다.
+      const edited = page.getByTestId('message-edited-33')
+      await expect.soft(edited).toHaveCSS('white-space', 'nowrap')
+      // 900 은 모바일 레이아웃(<1024)이라 뷰포트 변경 뒤 목록이 다시 그려진다 — 한 번 재고 끝내지 않고
+      // 레이아웃이 자리 잡을 때까지 높이를 폴링한다(WP-225).
+      for (const width of [900, 1200]) {
+        // 900↔1200 은 1024 경계를 넘어 셸이 바뀌므로 전환 완료까지 기다린 뒤 잰다(WP-225).
+        await resizeAndSettle(page, { width, height: 800 })
+        await expect
+          .poll(async () => (await edited.boundingBox())?.height ?? Infinity, { message: `width ${width}` })
+          .toBeLessThan(24)
+      }
 
-    await expect(page.getByTestId('message-34')).toHaveClass(/justify-end/)
-    const deletedBody = page.getByTestId('message-body-34')
-    await expect(deletedBody).toHaveText('(삭제됨)')
-    await expect(deletedBody).toHaveClass(/border-dashed/)
-    await expect(deletedBody).not.toHaveClass(/bg-primary\/10/)
-    await expect(page.getByTestId('message-edit-34')).toHaveCount(0)
-    await expect(page.getByTestId('message-delete-34')).toHaveCount(0)
-  })
-
-  test('본인 메시지 수정 중에는 전폭 에디터로 바뀐다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await page.getByTestId('message-30').hover()
-    await page.getByTestId('message-edit-30').click()
-    const list = await box(page, 'message-list')
-    const editor = await box(page, 'message-editor-30')
-    // 말풍선 폭(75%)에 눌리지 않는다.
-    expect(editor.width).toBeGreaterThan(list.width * 0.8)
-    await expect(page.getByTestId('message-toolbar-30')).toHaveCount(0)
+      await expect.soft(page.getByTestId('message-34')).toHaveClass(/justify-end/)
+      const deletedBody = page.getByTestId('message-body-34')
+      await expect.soft(deletedBody).toHaveText('(삭제됨)')
+      await expect.soft(deletedBody).toHaveClass(/border-dashed/)
+      await expect.soft(deletedBody).not.toHaveClass(/bg-primary\/10/)
+      await expect.soft(page.getByTestId('message-edit-34')).toHaveCount(0)
+      await expect.soft(page.getByTestId('message-delete-34')).toHaveCount(0)
+    }
+    // ── 본인 메시지 수정 중에는 전폭 에디터 ──
+    {
+      await page.getByTestId('message-30').hover()
+      await page.getByTestId('message-edit-30').click()
+      const list = await box(page, 'message-list')
+      const editor = await box(page, 'message-editor-30')
+      // 말풍선 폭(75%)에 눌리지 않는다.
+      expect.soft(editor.width).toBeGreaterThan(list.width * 0.8)
+      await expect.soft(page.getByTestId('message-toolbar-30')).toHaveCount(0)
+    }
   })
 
   // #809 — hover 없이 키보드 포커스만으로 버튼에 도달할 수 있어야 한다.
@@ -653,38 +663,35 @@ test.describe('메시지 좌/우 분리 — 터치', () => {
   // hover 가 없는 터치 입력에서는 탭으로 툴바를 드러낸다.
   test.use({ hasTouch: true })
 
-  test('메시지를 탭하면 툴바가 보이고, 다른 곳을 탭하면 닫힌다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  // 탭 판정(@input)과 44px 터치 타깃(@layout)은 같은 터치 setup 이라 한 테스트로 본다 — 탭 판정이 끝난 뒤 같은 화면에서 크기를 잰다(WP-2419).
+  test('메시지를 탭하면 툴바가 보이고 다른 곳을 탭하면 닫히며, 툴바 버튼은 44px 터치 타깃이다', { tag: ['@input', '@layout'] }, async ({ authenticatedPage: page }) => {
     await setupSplitChannel(page)
     const peerRow = page.getByTestId('message-31')
-    await expect(peerRow).not.toHaveAttribute('data-tap-active', 'true')
+    await expect.soft(peerRow).not.toHaveAttribute('data-tap-active', 'true')
 
     await page.getByTestId('message-body-31').tap()
-    await expect(peerRow).toHaveAttribute('data-tap-active', 'true')
-    await expect(page.getByTestId('message-toolbar-31')).toHaveCSS('opacity', '1')
+    await expect.soft(peerRow).toHaveAttribute('data-tap-active', 'true')
+    await expect.soft(page.getByTestId('message-toolbar-31')).toHaveCSS('opacity', '1')
 
     // 다른 메시지를 탭하면 활성 행이 옮겨간다.
     await page.getByTestId('message-body-30').tap()
-    await expect(peerRow).not.toHaveAttribute('data-tap-active', 'true')
-    await expect(page.getByTestId('message-30')).toHaveAttribute('data-tap-active', 'true')
-    await expect(page.getByTestId('message-toolbar-30')).toHaveCSS('opacity', '1')
+    await expect.soft(peerRow).not.toHaveAttribute('data-tap-active', 'true')
+    await expect.soft(page.getByTestId('message-30')).toHaveAttribute('data-tap-active', 'true')
+    await expect.soft(page.getByTestId('message-toolbar-30')).toHaveCSS('opacity', '1')
+
+    // 44px 터치 타깃 — 에뮬레이션이 coarse 포인터로 잡히지 않으면 크기 단언이 의미가 없으므로 먼저 확인한다.
+    expect.soft(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
+    for (const id of ['message-30-react', 'message-edit-30', 'message-delete-30']) {
+      const b = await box(page, id)
+      expect.soft(b.width, id).toBeGreaterThanOrEqual(44)
+      expect.soft(b.height, id).toBeGreaterThanOrEqual(44)
+    }
 
     // 메시지 행이 아닌 곳(컴포저 영역)을 탭하면 활성 행이 닫힌다 —
     // useToolbarReveal 의 "행이 아닌 곳에서 pointerdown" 분기. 에뮬레이트된 hover 로 opacity 가 1 일 수 있어
     // 판별은 opacity 가 아니라 data-tap-active 로 한다.
     await page.getByTestId('message-composer-input').tap()
     await expect(page.getByTestId('message-30')).not.toHaveAttribute('data-tap-active', 'true')
-  })
-
-  test('터치 기기에서는 툴바 버튼이 44px 터치 타깃이다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await setupSplitChannel(page)
-    // 에뮬레이션이 coarse 포인터로 잡히지 않으면 아래 크기 단언이 의미가 없으므로 먼저 확인한다.
-    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
-    await page.getByTestId('message-body-30').tap()
-    for (const id of ['message-30-react', 'message-edit-30', 'message-delete-30']) {
-      const b = await box(page, id)
-      expect(b.width, id).toBeGreaterThanOrEqual(44)
-      expect(b.height, id).toBeGreaterThanOrEqual(44)
-    }
   })
 })
 

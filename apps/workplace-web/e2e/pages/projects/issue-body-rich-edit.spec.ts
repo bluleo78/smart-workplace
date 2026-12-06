@@ -1,8 +1,9 @@
 // 이슈 본문 편집칸(본문 모드 RichInput, WP-1656) E2E — 브라우저가 있어야 판정되는 것만 둔다.
-// 실제 클립보드 붙여넣기·복사 줄 간격·한글 조합 Enter·이미지 붙여넣기 자리표시 → 그림(@input), 390px 폭 안에 편집칸·넓은 이미지(@layout),
+// 한글 조합 Enter(CDP 실제 조합, @input), 이미지 붙여넣기 자리표시 → 그림 크기(@input·@layout), 390px 폭 안에 편집칸·넓은 이미지(@layout),
 // 긴 본문(줄 1,000개·약 4만 9천 자)에서 타이핑 반응 시간 측정(@input).
 // 원문 보존(열고 저장 = PATCH 없음, 한 글자 고침 = 그 글자만), 업로드 중 저장·단축키·Esc 막힘, 초안 불러오기, 5만 자 안내는
 // 페이지 테스트(src/pages/projects/issueDetailEdit.test.tsx·issueBodyImages.test.tsx)가 지킨다.
+// 일반 글자 붙여넣기 원문 보존·복사 줄 간격·멤버 없는 @단어 뒤 Enter/Ctrl+Enter 는 src/components/mentions/RichInputBodyMode.test.tsx 가 지킨다(WP-2419).
 import type { Locator, Page } from '@playwright/test'
 
 import { expect, test } from '../../fixtures/auth.fixture'
@@ -57,92 +58,6 @@ async function openEditor(page: Page): Promise<Locator> {
   return editor
 }
 
-/** 편집칸에 클립보드 붙여넣기 — 실제 ClipboardEvent 를 편집칸에 보낸다(text/plain, 있으면 text/html 함께). */
-async function pasteText(editor: Locator, plain: string, html?: string) {
-  await editor.evaluate(
-    (el, { plain, html }) => {
-      const dt = new DataTransfer()
-      if (html) dt.setData('text/html', html)
-      dt.setData('text/plain', plain)
-      el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }))
-    },
-    { plain, html },
-  )
-}
-
-/**
- * 편집기 선택 — 첫 줄 끝 위치(firstEnd)와 지금 선택 양 끝. 편집기는 selectionchange 를 받아 선택을 반영하므로,
- * 키·클릭 뒤 다음 동작(붙여넣기·복사) 전에 반영됐는지 이것으로 기다린다(사람 손 속도에선 늘 반영돼 있다).
- */
-function selectionOf(editor: Locator) {
-  return editor.evaluate((el) => {
-    type PM = { state: { doc: { firstChild: { nodeSize: number } }; selection: { from: number; to: number } } }
-    const { state } = (el as HTMLElement & { editor: PM }).editor
-    return { firstEnd: state.doc.firstChild.nodeSize - 1, from: state.selection.from, to: state.selection.to }
-  })
-}
-
-/** 편집칸 첫 줄 끝에 커서를 둔다(첫 줄을 누르고 End) — 편집기 선택에 반영될 때까지 기다린다. */
-async function caretToFirstLineEnd(editor: Locator) {
-  await editor.locator('p').first().click()
-  await editor.page().keyboard.press('End')
-  await expect.poll(async () => {
-    const s = await selectionOf(editor)
-    return s.from === s.firstEnd && s.to === s.firstEnd
-  }).toBe(true)
-}
-
-test.describe('이슈 본문 편집칸 — 클립보드(WP-1656)', { tag: '@input' }, () => {
-  // 붙여넣은 글자는 줄 단위 그대로(빈 줄·앞 공백·탭·꺾쇠, \r\n 은 \n) — 저장한 원문에서 붙여넣은 부분이 클립보드 글자와 같다.
-  test('일반 글자 붙여넣기 — 저장한 본문의 붙여넣은 부분이 클립보드 글자와 같다', async ({ authenticatedPage: page }) => {
-    const { patches } = await setupDetail(page, '첫 줄\n끝 줄')
-    const editor = await openEditor(page)
-    await caretToFirstLineEnd(editor)
-    await pasteText(editor, 'A\r\n\r\n  B\tC <div>x</div>\r\n| 1 | 2 |\r\n')
-    await page.keyboard.press('ControlOrMeta+Enter')
-    await expect.poll(() => patches.lastBody<{ body: string }>()?.body).toBe('첫 줄A\n\n  B\tC <div>x</div>\n| 1 | 2 |\n\n끝 줄')
-  })
-
-  // 웹 페이지·문서에서 복사하면 HTML 이 함께 온다 — 서식으로 읽지 않고 일반 글자만 그대로 넣는다.
-  test('일반 글자+HTML 붙여넣기 — HTML 이 아니라 일반 글자가 그대로 들어간다', async ({ authenticatedPage: page }) => {
-    const { patches } = await setupDetail(page, '첫 줄\n끝 줄')
-    const editor = await openEditor(page)
-    await caretToFirstLineEnd(editor)
-    const plain = '**굵게** 아님\n\n- 목록 아님\n    들여쓴 줄'
-    await pasteText(editor, plain, '<p><b>굵게</b> 아님</p><ul><li>목록 아님</li></ul><pre>    들여쓴 줄</pre>')
-    await page.getByTestId('issue-body-save').click()
-    await expect.poll(() => patches.lastBody<{ body: string }>()?.body).toBe(`첫 줄${plain}\n끝 줄`)
-  })
-
-  // 복사는 문단 사이 줄바꿈 하나 — 기본(\n\n)이면 메모장에 붙였을 때 줄 간격이 두 배가 된다.
-  test('여러 줄을 골라 복사하면 원문과 같은 줄 간격의 글자가 클립보드에 실린다', async ({ authenticatedPage: page }) => {
-    const body = '첫 줄\n\n  셋째 줄 <꺾쇠>\n넷째 줄'
-    await setupDetail(page, body)
-    const editor = await openEditor(page)
-    // 편집기가 copy 이벤트에 실은 글자를 문서 단계에서 읽어 둔다(편집기 처리 뒤).
-    await page.evaluate(() => {
-      document.addEventListener('copy', (e) => {
-        ;(window as unknown as { __copied?: string }).__copied = e.clipboardData?.getData('text/plain')
-      })
-    })
-    await page.keyboard.press('ControlOrMeta+a')
-    await expect.poll(async () => (await selectionOf(editor)).to - (await selectionOf(editor)).from).toBeGreaterThan(body.length)
-    await page.keyboard.press('ControlOrMeta+c')
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __copied?: string }).__copied)).toBe(body)
-    // 첫 줄 끝에서 셋째 줄까지(빈 줄 포함) 골라도 같은 규칙이다.
-    await caretToFirstLineEnd(editor)
-    await page.keyboard.press('Shift+ArrowDown')
-    await page.keyboard.press('Shift+ArrowDown')
-    // 편집기가 고른 범위(첫 줄 끝 ~ 셋째 줄)를 반영한 뒤 복사한다.
-    await expect.poll(async () => {
-      const s = await selectionOf(editor)
-      return s.from === s.firstEnd && s.to > s.firstEnd + 4
-    }).toBe(true)
-    await page.keyboard.press('ControlOrMeta+c')
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __copied?: string }).__copied)).toMatch(/^\n\n {2}셋째/)
-  })
-})
-
 test.describe('이슈 본문 편집칸 — 한글 조합(WP-1656)', { tag: '@input' }, () => {
   // macOS Chrome 은 마지막 글자 조합 중 Enter 를 확정(DOM 변경) → compositionend → Enter 를 한 태스크로 보낸다 — 글자가 남고 줄이 바뀐다.
   test('마지막 글자 조합 중 Enter — 글자가 남고 다음 줄로 넘어가며, 저장하지 않는다', async ({ authenticatedPage: page }) => {
@@ -155,20 +70,6 @@ test.describe('이슈 본문 편집칸 — 한글 조합(WP-1656)', { tag: '@inp
     expect(patches.count()).toBe(0)
     await page.keyboard.press('ControlOrMeta+Enter')
     await expect.poll(() => patches.lastBody<{ body: string }>()?.body).toBe('첫 줄 가나다\n둘째')
-  })
-})
-
-test.describe('이슈 본문 편집칸 — 멤버가 아닌 @단어(WP-1656)', { tag: '@input' }, () => {
-  // @Override·@media 처럼 맞는 멤버가 없는 @단어 뒤에서도 Enter 는 줄바꿈, Ctrl/⌘+Enter 는 저장이다(빈 자동완성이 키를 먹지 않는다).
-  test('맞는 멤버가 없는 @단어 뒤 Enter 는 줄을 바꾸고 Ctrl/⌘+Enter 는 저장한다', async ({ authenticatedPage: page }) => {
-    const { patches } = await setupDetail(page, '코드')
-    const editor = await openEditor(page)
-    await page.keyboard.type(' @Override')
-    await page.keyboard.press('Enter')
-    await page.keyboard.type('void run()')
-    await expect(editor.locator('p')).toHaveText(['코드 @Override', 'void run()'])
-    await page.keyboard.press('ControlOrMeta+Enter')
-    await expect.poll(() => patches.lastBody<{ body: string }>()?.body).toBe('코드 @Override\nvoid run()')
   })
 })
 
@@ -265,7 +166,8 @@ test.describe('이슈 본문 편집칸 — 긴 본문 타이핑(WP-1656)', () =>
       )
     })
     const typed = 'abcdefghijklmnopqrst'
-    await page.keyboard.type(typed, { delay: 80 })
+    // 키 사이 간격은 20ms — 반응 시간(키 → 프레임)을 재는 단언은 그대로이고 입력 대기만 줄였다.
+    await page.keyboard.type(typed, { delay: 20 })
     await expect(editor.locator('p').last()).toHaveText(`1000 번째 줄 — 긴 본문 측정용 문장입니다 `.padEnd(48, 'abcdefghij') + typed)
     const { lag, paint } = await page.evaluate(() => {
       const w = window as unknown as { __keyLag: number[]; __keyPaint: number[] }

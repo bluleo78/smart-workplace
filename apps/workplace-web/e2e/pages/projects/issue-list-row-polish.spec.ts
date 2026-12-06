@@ -144,26 +144,23 @@ test('다크 모드의 종료 제목은 흐린 글자색으로 표시하고 배�
 test.describe('프로젝트 목록 소정리 (WP-919)', { tag: '@layout' }, () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test('평면 목록 — ID 헤더 글자가 키 글자와 2px 이내로 맞는다', async ({ authenticatedPage: page }) => {
+  // 같은 평면 목록 화면에서 이어 본다(반복 goto·setup 제거) — 1440px 에서 ID 헤더 위치, 이어 1024px(데스크톱 하한)로 줄여 우선순위·마감 칸 가시성과 위치를 다시 본다.
+  test('평면 목록 — ID 헤더 글자가 키 글자와 2px 이내로 맞고, 1024px 에서도 우선순위·마감 칸이 보인다', async ({ authenticatedPage: page }) => {
     await setup(page);
     await page.goto(`/projects/${KEY}`);
-    expect(await idHeadOffset(page)).toBeLessThanOrEqual(2);
+    expect.soft(await idHeadOffset(page), '1440px 에서 ID 헤더 offset').toBeLessThanOrEqual(2);
+
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await expect.soft(page.getByTestId('issue-row-11-priority'), '1024px 우선순위 칸').toBeVisible();
+    await expect.soft(page.getByTestId('issue-row-11-due'), '1024px 마감 칸').toBeVisible();
+    // 유형 아이콘도 키 앞에 보인다(예전 sm:inline-flex).
+    expect.soft(await idHeadOffset(page), '1024px 에서 ID 헤더 offset').toBeLessThanOrEqual(2);
   });
 
   test('사이클 구간 목록 — ID 헤더 글자가 키 글자와 2px 이내로 맞는다', async ({ authenticatedPage: page }) => {
     await setup(page, { withCycle: true });
     await page.goto(`/projects/${KEY}`);
     await expect(page.getByTestId('list-cycle-section-cycle-1')).toBeVisible();
-    expect(await idHeadOffset(page)).toBeLessThanOrEqual(2);
-  });
-
-  test('1024px 에서도 우선순위·마감 칸이 보인다', async ({ authenticatedPage: page }) => {
-    await page.setViewportSize({ width: 1024, height: 800 });
-    await setup(page);
-    await page.goto(`/projects/${KEY}`);
-    await expect(page.getByTestId('issue-row-11-priority')).toBeVisible();
-    await expect(page.getByTestId('issue-row-11-due')).toBeVisible();
-    // 유형 아이콘도 키 앞에 보인다(예전 sm:inline-flex).
     expect(await idHeadOffset(page)).toBeLessThanOrEqual(2);
   });
 });

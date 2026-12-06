@@ -23,22 +23,18 @@ test.describe('설정 레이아웃 — 공통 틀', () => {
       body.locator(':scope > *').first(),
     )
   })
-
-  test('폼형(프로필) 본문은 1024px 이하·왼쪽 정렬이다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await page.goto('/settings/profile')
-    // 교차 요소 비교라 박스를 즉시 재고 조건이 맞을 때까지 함께 다시 잰다(전체 스위트 측정 경합 흡수, WP-2197).
-    await expect(async () => {
-      const [b, header] = await Promise.all([measureBox(page.getByTestId('page-body-content')), measureBox(page.getByTestId('page-header'))])
-      expect(b.width).toBeLessThanOrEqual(1024)
-      // 왼쪽 정렬: 본문 박스가 헤더 바의 왼쪽 끝에서 시작(mx-auto 가운데 정렬 아님).
-      expect(Math.abs(b.x - header.x)).toBeLessThanOrEqual(1)
-    }).toPass()
-  })
 })
 
 test.describe('설정 레이아웃 — 프로필', () => {
-  test('1920: 섹션이 2단이고 입력은 448px 이하, 시작선이 헤더와 같다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  test('1920: 폼형 본문은 1024px 이하·왼쪽 정렬이고 섹션이 2단, 입력은 448px 이하, 시작선이 헤더와 같다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await page.goto('/settings/profile')
+    // 폼형(프로필) 본문 박스가 1024px 이하이고 헤더 바 왼쪽 끝에서 시작한다(mx-auto 가운데 정렬 아님) — 같은 /settings/profile 1920 이라 한 goto 로 합쳤다(WP-2419).
+    // 교차 요소 비교라 박스를 즉시 재고 조건이 맞을 때까지 함께 다시 잰다(전체 스위트 측정 경합 흡수, WP-2197).
+    await expect(async () => {
+      const [b, header] = await Promise.all([measureBox(page.getByTestId('page-body-content')), measureBox(page.getByTestId('page-header'))])
+      expect(b.width, '본문 폭 1024 이하').toBeLessThanOrEqual(1024)
+      expect(Math.abs(b.x - header.x), '본문 왼쪽 정렬').toBeLessThanOrEqual(1)
+    }).toPass()
     await expectSettingsBodyCapped(page)
     const info = settingsSection(page, '프로필 정보')
     await expectSideBySide(info)
@@ -167,7 +163,7 @@ test.describe('설정 레이아웃 — 관리 상세', () => {
 })
 
 test.describe('설정 레이아웃 — 프로젝트 설정', () => {
-  test('1920: 시작선 일치·1024 상한(가운데 정렬 아님), 기본 정보·멤버·라벨이 2단', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  test('1920: 시작선 일치·1024 상한(가운데 정렬 아님), 기본 정보·멤버·라벨이 2단, 인라인 추가 줄의 필드 라벨이 같은 기준선에 선다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await mockProjectSettings(page)
     await page.goto('/projects/WP/settings')
     await expectSettingsBodyCapped(page)
@@ -177,11 +173,8 @@ test.describe('설정 레이아웃 — 프로젝트 설정', () => {
       expect(Math.abs(bodyContent.x - header.x)).toBeLessThanOrEqual(1)
     }).toPass()
     for (const t of ['기본 정보', '멤버', '라벨', '위험 구역']) await expectSideBySide(settingsSection(page, t))
-  })
 
-  test('1920: 인라인 추가 줄(라벨·이슈 유형·필드)의 필드 라벨이 같은 기준선에 선다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await mockProjectSettings(page)
-    await page.goto('/projects/WP/settings')
+    // 같은 /projects/WP/settings 1920 — 인라인 추가 줄 필드 라벨 기준선(WP-397)까지 한 goto 로 잇는다(WP-2419 합침).
     // 색상 견본 줄이 입력(h-9)보다 낮으면 items-end 정렬에서 '색상' 라벨이 ~10px 아래로 밀렸다(WP-397 디자인 리뷰).
     const form = page.getByTestId('label-create-form')
     // 세 줄 모두 교차 요소 y 비교라 박스를 즉시 재고 조건이 맞을 때까지 다시 잰다(WP-2197).

@@ -1,7 +1,7 @@
 // 알림 인박스(앱 레일 종) E2E — 화면 배선(@wiring)과 알림에서 다른 화면으로 넘어가 그 화면이 열리는 흐름(@flow)만 남긴다.
 // 목록 문구·에이전트 배지·빈 상태·「모두 읽음」 활성/요청·행 클릭의 읽음 요청과 이동 주소·다음 페이지 이어 붙이기는
 // 화면 컴포넌트 테스트 src/components/layout/appRail.test.tsx 가, 없는 일정 딥링크 안내는
-// src/pages/calendar/calendarEventDeepLink.test.tsx 가 지킨다(WP-971).
+// src/pages/calendar/calendarEventHistory.test.tsx 의 「딥링크 실패·ESC 닫기」 describe 가 지킨다(WP-971).
 import { mockApi } from '../fixtures/api-mock'
 import { mockAgentWorkDetail } from '../fixtures/issue-detail-mock'
 import { expect, test } from '../fixtures/auth.fixture'

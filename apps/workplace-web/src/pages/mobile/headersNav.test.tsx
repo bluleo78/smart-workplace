@@ -1,10 +1,10 @@
 // 모바일 헤더·내비게이션(U1, WP-121) — 페이지 테스트(WP-981).
 // ⋯ 메뉴 항목 구성(권한·보관), 메뉴에서 연 삭제·생성의 요청 payload 와 이동, 탭바 활성 폴백·고정(저장된 탭 설정에 따른 조건부 렌더),
 // 탭 루트 제목은 브라우저 없이 판정되므로 e2e/pages/mobile/headers-nav.spec.ts 에서 옮겼다.
-// 병합 헤더 높이·제목 폭·글꼴·가로 넘침(@layout), ⋯ 메뉴 바깥 누르기/Esc 닫기(@input), 히스토리에 기대는 ‹ 복귀(@platform)는 E2E 에 남는다.
+// ⋯ 메뉴의 Esc·바깥 누르기 닫기는 이 파일(아래 「⋯ 메뉴는 Esc 로 닫히고」)이 지킨다. 병합 헤더 높이·제목 폭·글꼴·가로 넘침(@layout)은 E2E 에 남는다.
 // 탭바를 보는 판정(「탭바·탭 루트」의 탭 활성·고정)만 앱 셸이 필요해 renderPage 로 띄우고, 나머지(⋯ 메뉴·뒤로가기 바·연락처 ＋·작업 루트 제목)는
 // 그 화면 또는 모듈 레이아웃만 renderScreen 으로 띄운다 — 이동은 도착 화면을 그리지 않고 주소만 본다(WP-1002).
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
@@ -19,7 +19,7 @@ import { mockViewport } from '@/test/viewport'
 import { external, externalDetail, member, page as contactPage } from '../../../e2e/factories/contacts.factory'
 import { createIssue, createIssueDetail } from '../../../e2e/factories/issue.factory'
 import { createChannel } from '../../../e2e/factories/messaging.factory'
-import { createProject } from '../../../e2e/factories/project.factory'
+import { createMember, createProject } from '../../../e2e/factories/project.factory'
 import ChannelPage from '../chat/ChannelPage'
 import { ContactsPage } from '../contacts/ContactsPage'
 import { DriveAttachmentsView } from '../drive/DriveAttachmentsView'
@@ -61,6 +61,59 @@ describe('⋯ 메뉴', () => {
     await user.click(within(dialog).getByRole('button', { name: '삭제' }))
     await waitFor(() => expect(deletes).toEqual([base]))
     await waitFor(() => expect(location()).toBe(`/projects/${KEY}/issues`))
+  })
+
+  /** 이슈 상세 화면 — ⋯ 메뉴(구독·삭제 등 여러 항목)를 열어 보는 테스트가 함께 쓴다. */
+  function renderIssueDetail() {
+    const base = `/api/v1/projects/${KEY}/issues/${NUM}`
+    return renderMobileRoute('/projects/:key/issues/:number', <IssueDetailPage />, {
+      path: `/projects/${KEY}/issues/${NUM}`,
+      handlers: [
+        http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(createProject())),
+        http.get(base, () =>
+          HttpResponse.json(createIssueDetail({ summary: createIssue({ id: NUM, number: NUM, title: '하단 탭바 도입 검토' }), body: '본문', comments: [], history: [] })),
+        ),
+        ...['watchers', 'labels', 'attachments', 'children'].map((sub) => http.get(`${base}/${sub}`, () => HttpResponse.json([]))),
+        http.get(`/api/v1/projects/${KEY}/issues`, () => HttpResponse.json({ items: [], nextCursor: null, hasMore: false })),
+      ],
+    })
+  }
+
+  // E2E 에서 옮김 — headers-nav.spec(L69) · uiux-u2.spec(L281). 메뉴 패널은 class 로만 숨으므로 펼침 상태(aria-expanded)로 닫힘을 본다.
+  test('⋯ 메뉴는 Esc 로 닫히고 ⋯ 로 포커스가 돌아오며, 바깥을 눌러도 닫힌다', async () => {
+    const { user } = renderIssueDetail()
+    const trigger = await screen.findByTestId('mobile-header-more')
+    await user.click(trigger)
+    await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'true'))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
+    expect(trigger).toHaveFocus()
+    await user.click(trigger)
+    await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'true'))
+    // 바깥 누름 감지는 열린 직후 등록된다(WP-225) — 닫힐 때까지 기다린다.
+    await user.pointer({ keys: '[MouseLeft]', target: document.body })
+    await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
+  })
+
+  test('⋯ 메뉴 키보드: 열면 첫 항목 포커스, ↓↑ 로 이동·처음에서 ↑ 는 마지막으로 순환', async () => {
+    const { user } = renderIssueDetail()
+    const trigger = await screen.findByTestId('mobile-header-more')
+    act(() => trigger.focus())
+    await user.keyboard('{Enter}')
+    const panel = await screen.findByTestId('mobile-header-more-menu')
+    const items = [...panel.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]')]
+    expect(items.length).toBeGreaterThan(1)
+    await waitFor(() => expect(items[0]).toHaveFocus())
+    await user.keyboard('{ArrowDown}')
+    expect(items[1]).toHaveFocus()
+    await user.keyboard('{ArrowUp}')
+    expect(items[0]).toHaveFocus()
+    // 처음에서 ↑ 는 마지막으로 순환.
+    await user.keyboard('{ArrowUp}')
+    expect(items[items.length - 1]).toHaveFocus()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
+    expect(trigger).toHaveFocus()
   })
 
   // WP-843: 보관된 채널은 이름을 바꿀 수 없다 — ⋯ 메뉴에도 「이름 변경」 없이 「보관 해제」만 남는다.
@@ -143,6 +196,31 @@ describe('탭바·탭 루트', () => {
     // WP-1689 — 머리 액션에 「읽은 알림 보관」도 함께.
     expect(within(header).getByTestId('inbox-archive-read')).toHaveTextContent('읽은 알림 보관')
     expect(screen.queryByTestId('mobile-back')).not.toBeInTheDocument()
+  })
+
+  // E2E 에서 옮김 — headers-nav.spec (L98·L125). 병합 헤더 한 줄의 기하는 E2E 가 지킨다.
+  test('설정 상세: 설정 페이지 제목(「알림」)이 병합 헤더의 뒤로가기 바 제목이 된다', async () => {
+    renderPage('/settings/notifications', {
+      handlers: [http.get('/api/v1/push/config', () => HttpResponse.json({ enabled: false, vapidPublicKey: null }))],
+    })
+    expect(await screen.findByTestId('mobile-back-title', {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveTextContent(/^알림$/)
+  })
+
+  test('프로젝트 사이클 탭 딥링크: ← 아이콘이 따로 없고 ‹ 는 이슈 탭처럼 작업 목록(/tasks)으로 간다(WP-1477)', async () => {
+    const { user, location } = renderPage(`/projects/${KEY}/cycles`, {
+      handlers: [
+        http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(createProject())),
+        http.get(`/api/v1/projects/${KEY}/cycles`, () => HttpResponse.json([])),
+        http.get(`/api/v1/projects/${KEY}/cycles/progress`, () => HttpResponse.json([])),
+        // 「새 사이클」은 프로젝트 OWNER 만 보인다(WP-1008).
+        http.get(`/api/v1/projects/${KEY}/members`, () => HttpResponse.json([createMember({ userId: 1, role: 'OWNER' })])),
+      ],
+    })
+    expect(await screen.findByTestId('cycle-new', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
+    // 병합 헤더에선 페이지 icon(←) 을 그리지 않아 뒤로가기가 두 개가 되지 않는다.
+    expect(screen.queryByRole('button', { name: '프로젝트로 돌아가기' })).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('mobile-back'))
+    await waitFor(() => expect(location()).toBe('/tasks'))
   })
 
   test('작업 탭 루트 제목은 탭 라벨과 같은 "작업"', async () => {

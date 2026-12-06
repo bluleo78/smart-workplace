@@ -48,35 +48,6 @@ test('첨부를 탭하면 전체 화면 뷰어 — 스와이프·‹ 로 넘기�
   await expect(page.getByTestId('preview-meta')).toContainText('1 / 2')
 })
 
-test('뒤로가기는 뷰어만 닫고 메일 상세에 남는다 — 한 번 더 뒤로가면 받은편지함', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubMailWithAttachments(page)
-  await openAttachment(page, 7)
-  await expect(page).toHaveURL(/\/mail\/1\?messageId=10&preview=mail%3A7$/)
-
-  await page.goBack()
-  await expect(page.getByTestId('attachment-viewer')).toHaveCount(0)
-  await expect(page).toHaveURL(/\/mail\/1\?messageId=10$/)
-  await expect(page.getByTestId('mail-detail')).toBeVisible()
-
-  await page.goBack()
-  await expect(page).toHaveURL(/\/mail\/1$/)
-  await expect(page.getByTestId('mail-list')).toBeVisible()
-})
-
-test('✕ 로 닫아도 메일 상세에 남고, 상세 ‹ 는 받은편지함으로', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubMailWithAttachments(page)
-  await openAttachment(page, 6)
-
-  await page.getByTestId('viewer-top-bar').getByRole('button', { name: '닫기' }).tap()
-  await expect(page.getByTestId('attachment-viewer')).toHaveCount(0)
-  await expect(page).toHaveURL(/\/mail\/1\?messageId=10$/)
-  await expect(page.getByTestId('mail-detail')).toBeVisible()
-
-  await page.getByTestId('mail-back').getByTestId('mobile-back').click()
-  await expect(page).toHaveURL(/\/mail\/1$/)
-  await expect(page.getByTestId('mail-list')).toBeVisible()
-})
-
 test('360px 에서 긴 첨부 이름은 한 줄로 앞부분만 말줄임하고 확장자·크기는 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 360, height: 780 })
   await stubMailWithAttachments(page)

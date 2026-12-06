@@ -78,7 +78,7 @@ async function openMailSidebar(page: Page): Promise<Locator> {
   return sheet
 }
 
-test('키보드가 열리면 셸이 보이는 높이로 줄어 헤더는 제자리, 입력창은 키보드 바로 위에 남는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+test('키보드가 열리면 셸이 보이는 높이로 줄어 헤더는 제자리·입력창은 키보드 바로 위에 남고, 보이는 영역이 아래로 옮겨져도(offsetTop>0) 셸이 따라간다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await stubChannelMessages(page)
   await page.goto('/chat/channels/1')
   const shell = page.getByTestId('mobile-shell')
@@ -93,28 +93,24 @@ test('키보드가 열리면 셸이 보이는 높이로 줄어 헤더는 제자�
 
   // 헤더는 화면 위쪽 안(밀려 올라가지 않음), 입력창 하단은 키보드 위(보이는 영역 안).
   const header = await page.getByTestId('channel-header').boundingBox()
-  expect(header?.y).toBeGreaterThanOrEqual(0)
+  expect.soft(header?.y, '헤더가 밀려 올라가지 않음').toBeGreaterThanOrEqual(0)
   const box = await input.boundingBox()
-  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(visible)
-  expect(await page.evaluate(() => window.scrollY)).toBe(0)
+  expect.soft((box?.y ?? 0) + (box?.height ?? 0), '입력창 하단이 키보드 위').toBeLessThanOrEqual(visible)
+  expect.soft(await page.evaluate(() => window.scrollY), '문서가 밀리지 않음').toBe(0)
 
   // 키보드가 닫히면 100dvh 로 복귀한다.
   await setKeyboard(page, false)
   await expectKeyboardClosed(page)
   await expect.poll(async () => (await shell.boundingBox())?.height).toBe(innerHeight)
-})
 
-test('iOS 가 보이는 영역을 아래로 옮겨도(offsetTop>0) 셸이 그 위치를 따라가 헤더가 보이는 영역 맨 위에 남는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await stubChannelMessages(page)
-  await page.goto('/chat/channels/1')
-  const shell = page.getByTestId('mobile-shell')
-  await page.getByTestId('message-composer-input').click()
+  // 2단계 — iOS 가 보이는 영역을 아래로 옮겨도(offsetTop>0) 셸이 그 위치를 따라가 헤더가 보이는 영역 맨 위에 남는다.
   // 실기기 관찰(WP-154): kb=true 인데도 밀림 — scrollY 는 0 이고 보이는 영역만 레이아웃 아래로 이동한 상황을 흉내 낸다.
-  const visible = await setKeyboard(page, true, { offsetTop: 200 })
+  await input.click()
+  const visible2 = await setKeyboard(page, true, { offsetTop: 200 })
   await expect.poll(async () => (await shell.boundingBox())?.y).toBe(200)
-  expect((await shell.boundingBox())?.height).toBe(visible)
+  expect.soft((await shell.boundingBox())?.height, '셸 높이 = 보이는 높이').toBe(visible2)
   // 헤더는 보이는 영역의 위쪽 끝(offsetTop) 이상에 있다.
-  expect((await page.getByTestId('channel-header').boundingBox())!.y).toBeGreaterThanOrEqual(200)
+  expect.soft((await page.getByTestId('channel-header').boundingBox())!.y, '헤더가 보이는 영역 맨 위').toBeGreaterThanOrEqual(200)
   // 키보드가 닫히면 고정이 풀려 원래 자리(0)로 돌아온다.
   await setKeyboard(page, false)
   await expect.poll(async () => (await shell.boundingBox())?.y).toBe(0)
@@ -138,20 +134,20 @@ test('키보드가 열리면 다이얼로그가 보이는 영역 안(키보드 �
   }).toBe(true)
 })
 
-test('키보드가 열리면 하단 시트가 키보드 바로 위로 올라온다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+// 하단 시트와 메일 작성 화면은 같은 메일 목록 진입(openMailSidebar)이라 한 테스트로 이어 본다.
+// WP-583: 모바일 작성 화면은 화면 전체 — 키보드가 열리면 그 위까지만 차지하고, 서식 버튼이 키보드 바로 위에 붙는다.
+test('키보드가 열리면 하단 시트가 키보드 바로 위로 올라오고, 이어 연 메일 작성 화면은 키보드 위에 들어오며 서식 버튼이 키보드 바로 위에 붙는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   const sheet = await openMailSidebar(page)
   await focusTemporaryInput(sheet)
-  const visible = await setKeyboard(page, true)
+  const sheetVisible = await setKeyboard(page, true)
   await expect.poll(async () => {
     const box = (await sheet.boundingBox())!
     return Math.round(box.y + box.height)
-  }).toBe(visible)
-  expect((await sheet.boundingBox())!.y).toBeGreaterThanOrEqual(0)
-})
+  }).toBe(sheetVisible)
+  expect.soft((await sheet.boundingBox())!.y, '시트 윗변이 화면 안').toBeGreaterThanOrEqual(0)
 
-// WP-583: 모바일 작성 화면은 화면 전체 — 키보드가 열리면 그 위까지만 차지하고, 서식 버튼이 키보드 바로 위에 붙는다.
-test('키보드가 열리면 메일 작성 화면이 키보드 위에 들어오고 서식 버튼이 키보드 바로 위에 붙는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  const sheet = await openMailSidebar(page)
+  // 2단계 — 키보드를 닫고 시트에서 편지쓰기로.
+  await setKeyboard(page, false)
   await sheet.getByTestId('mail-compose-new').click()
   const dock = page.getByTestId('mail-compose-dock')
   await expect(dock).toBeVisible()
@@ -168,22 +164,7 @@ test('키보드가 열리면 메일 작성 화면이 키보드 위에 들어오�
   }).toBe(true)
   // 보내기는 상단 바라 키보드에 가리지 않는다.
   const send = (await page.getByTestId('mail-compose-send').boundingBox())!
-  expect(send.y + send.height).toBeLessThan(visible)
-})
-
-test('홈 화면 앱처럼 innerHeight 도 키보드와 함께 줄어도 키보드 열림으로 판정한다(지금까지 본 최대 높이 기준)', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubChannelMessages(page)
-  await page.goto('/chat/channels/1')
-  await page.getByTestId('message-composer-input').click()
-  // iOS standalone·Android: innerHeight 가 보이는 높이와 같이 줄어든다 — innerHeight 대비 비교로는 차이가 0 이다.
-  await page.evaluate((kb) => {
-    const shrunk = window.innerHeight - kb
-    Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => shrunk })
-    const vv = (window as unknown as { __vv: EventTarget & { height: number } }).__vv
-    vv.height = shrunk
-    vv.dispatchEvent(new Event('resize'))
-  }, KEYBOARD_PX)
-  await expect(page.locator('html')).toHaveAttribute('data-keyboard-open', 'true')
+  expect.soft(send.y + send.height, '보내기가 키보드에 가리지 않음').toBeLessThan(visible)
 })
 
 test('목록 바닥을 보던 중 키보드가 열려 목록이 줄어도 바닥(최신 메시지)에 그대로 붙어 있다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

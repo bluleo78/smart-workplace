@@ -1,7 +1,8 @@
 // 메인 AI 채팅 패널(AIChatPanel) — 화면 컴포넌트 테스트(WP-971, WP-995).
 // 첨부 초안(WP-234)의 × 제거·세션 상한·서버 거절(400)·대화 전환·보낸 직후 미리보기·4종 밖 이미지·세션 복원 렌더, 글자 수 상한(WP-674),
 // 답 안 인라인 위젯(#431 mail_list·issue_list)은 브라우저 없이 판정되므로 e2e/pages/home-chat-attachments.spec.ts·home-chat-widgets.spec.ts 에서 옮겼다.
-// 붙여넣기·드롭·업로드 중 Enter(@input), 캔버스 축소(@platform), 썸네일 크기·하단 고정·정렬(@layout), 진입 배선(@wiring)은 E2E 에 남는다.
+// 업로드 중 Enter·진행 칩 스피너(@input), 캔버스 축소(@platform), 썸네일 크기·하단 고정·정렬(@layout), 진입 배선(@wiring)은 E2E 에 남는다.
+// E2E 에서 옮김 — e2e/pages/home-chat-attachments.spec.ts (합성 paste·drop 으로 첨부를 올리는 판정, 「붙여넣기·드롭」 describe).
 // 패널만 renderScreen 으로 띄운다 — 앱 셸(useEventStream)이 없으므로 home.chat.* 프레임은 SSE 대신 이벤트 버스(emitAiStreamEvent)로 넣는다.
 // 스트림 전송층(/api/v1/events → 버스)은 useEventStream.test.ts 가 지킨다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -302,6 +303,62 @@ describe('첨부 초안 (WP-234)', () => {
     expect(atts.querySelectorAll('img')).toHaveLength(0)
     expect(atts.querySelectorAll('a[target="_blank"]')).toHaveLength(0)
     expect(blobTypes.filter((t) => t === 'image/svg+xml' || t === 'image/heic')).toEqual([])
+  })
+})
+
+// 붙여넣기·드롭은 OS 클립보드·실제 드롭이 아니라 E2E 도 합성 이벤트(ClipboardEvent·DragEvent)로 보냈다 — 같은 입력을 jsdom 에서 보낸다.
+describe('붙여넣기·드롭 (E2E 에서 옮김)', () => {
+  /** 파일(과 선택적 text/plain)이 든 클립보드 데이터. */
+  const clipboard = (file: File, text?: string) => ({
+    files: [file],
+    items: [],
+    types: text ? ['Files', 'text/plain'] : ['Files'],
+    getData: (type: string) => (type === 'text/plain' ? (text ?? '') : ''),
+  })
+
+  test('스크린샷(파일만) 붙여넣기는 가로채 첨부로 올리고, 글 없이 첨부만 전송한다(query 빈 문자열)', async () => {
+    const { user, starts, uploaded } = renderPanel()
+    expect(send()).toBeDisabled()
+    // 파일만 든 붙여넣기는 가로채(기본 동작 막힘) 첨부로 올린다. 가짜 PNG 라 디코딩에 실패 → 원본 그대로 올라간다.
+    attached.push('image.png')
+    let notPrevented = true
+    act(() => {
+      notPrevented = fireEvent.paste(input(), { clipboardData: clipboard(new File([new Uint8Array([1, 2, 3])], 'image.png', { type: 'image/png' })) })
+    })
+    expect(notPrevented).toBe(false)
+    await waitFor(() => expect(chips()).toHaveTextContent('image.png'))
+    expect(uploaded).toEqual(['image.png'])
+    expect(input()).toHaveValue('')
+
+    await waitFor(() => expect(send()).toBeEnabled())
+    await user.click(send())
+    await waitFor(() => expect(starts).toHaveLength(1))
+    expect(starts[0]).toMatchObject({ query: '', fileIds: [7000] })
+  })
+
+  test('텍스트와 렌더링 이미지가 함께 오는 붙여넣기는 텍스트로 두고 올리지 않는다', async () => {
+    const { uploaded } = renderPanel()
+    let notPrevented = false
+    act(() => {
+      notPrevented = fireEvent.paste(input(), { clipboardData: clipboard(new File([new Uint8Array([1, 2, 3])], 'render.png', { type: 'image/png' }), '표에서 복사한 글') })
+    })
+    expect(notPrevented).toBe(true) // 기본 붙여넣기(텍스트)를 살린다
+    // 부재 확인 — 텍스트가 함께 오면 filesFromPaste 가 파일을 거르고 onPaste 가 addFiles 를 부르기 전에 끝나므로(동기) 기다릴 일이 없다.
+    expect(uploaded).toEqual([])
+    expect(chips()).not.toBeInTheDocument()
+  })
+
+  test('파일을 끌어다 입력창에 놓으면 오버레이가 뜨고 놓으면 칩이 된다', async () => {
+    renderPanel()
+    const form = screen.getByTestId('ai-composer')
+    const file = new File(['메모'], 'notes.txt', { type: 'text/plain' })
+    attached.push('notes.txt')
+    const dataTransfer = { types: ['Files'], files: [file], dropEffect: 'none' }
+    fireEvent.dragEnter(form, { dataTransfer })
+    expect(await screen.findByTestId('composer-drop-overlay')).toBeInTheDocument()
+    fireEvent.drop(form, { dataTransfer })
+    await waitFor(() => expect(screen.queryByTestId('composer-drop-overlay')).not.toBeInTheDocument())
+    await waitFor(() => expect(chips()).toHaveTextContent('notes.txt'))
   })
 })
 

@@ -1,11 +1,12 @@
 // 홈 대시보드 편집 모드·위젯 추가 모달 — 화면 컴포넌트 테스트(WP-971, WP-982).
 // 이동 버튼·숨김·항목 수·추가·삭제 → 저장 PUT payload, 취소·되돌리기, 빈 초안 저장 막기, 12개 상한 안내, aria-live 공지,
 // 표시 이름 40자 상한, 위젯 추가 모달의 선택·카테고리·프리뷰·강조 타이머는 브라우저 없이 판정되므로 e2e/pages/home.spec.ts 에서 옮겼다.
-// 드래그(포인터·키보드 센서)·포커스 복원·lg 경계 리사이즈·좁은 폭 스택·선택 탭 배경색은 그 spec 이 @input·@layout 으로 지킨다.
+// 드래그(포인터·키보드 센서)·lg 경계 리사이즈·좁은 폭 스택·선택 탭 배경색은 그 spec 이 @input·@layout 으로 지킨다.
+// E2E 에서 옮김 — e2e/pages/home.spec.ts (위젯 삭제·이동 뒤 포커스 복원 WP-842·I2, 맨 아래 describe). 포커스는 jsdom document.activeElement 로 판정된다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useEffect } from 'react'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { SORTABLE_ROLE_DESCRIPTION } from '@/lib/dnd/useSortableItem'
 import { card, cardById, catalog, layout, order, renderDashboard } from '@/test/kits/home/dashboardKit-b1'
@@ -185,6 +186,46 @@ test('편집에서 위젯을 모두 지우면 저장이 막히고 안내에서 �
   await view.user.click(within(empty).getByTestId('dashboard-empty-action'))
   expect(await screen.findByTestId('add-widget-modal')).toBeInTheDocument()
   expect(view.dash.state.puts).toHaveLength(0)
+})
+
+// 키보드로 위젯을 삭제하면 카드가 통째로 빠져 포커스가 body 로 사라졌다 — 그 자리에 온 위젯(마지막이었으면 앞 위젯)의 삭제 버튼으로,
+// 마지막 위젯을 지우면 빈 상태의 「위젯 추가」로 옮겨 이어서 조작할 수 있어야 한다(WP-842). 이동 뒤에는 카드·버튼으로 복원된다(I2).
+describe('편집 — 포커스 복원 (E2E 에서 옮김)', () => {
+  test('키보드로 위젯을 삭제하면 그 자리에 온 위젯의 삭제 버튼으로, 마지막 자리를 지우면 바로 앞 위젯으로 포커스가 간다 (WP-842)', async () => {
+    const view = await openEdit([catalog('w-a', 'issue_list', { assignee: 'me' }, '첫째 목록'), catalog('w-b', 'issue_list', { assignee: 'me' }, '둘째 목록'), 'my_tasks'])
+    act(() => within(cardById('w-a')).getByTestId('widget-remove').focus())
+    await view.user.keyboard('{Enter}')
+    await waitFor(() => expect(cardById('w-a')).toBeNull())
+    await waitFor(() => expect(within(cardById('w-b')).getByTestId('widget-remove')).toHaveFocus())
+    // 마지막 자리를 지우면 바로 앞 위젯으로.
+    act(() => within(card('my_tasks')).getByTestId('widget-remove').focus())
+    await view.user.keyboard('{Enter}')
+    await waitFor(() => expect(card('my_tasks')).toBeNull())
+    await waitFor(() => expect(within(cardById('w-b')).getByTestId('widget-remove')).toHaveFocus())
+  })
+
+  test('마지막 위젯을 키보드로 삭제하면 빈 상태의 「위젯 추가」로 포커스가 간다 (WP-842)', async () => {
+    const view = await openEdit([catalog('w-only', 'issue_list', { assignee: 'me' }, '하나뿐')])
+    act(() => screen.getByTestId('widget-remove').focus())
+    await view.user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.getByTestId('dashboard-empty-action')).toHaveFocus())
+  })
+
+  // 이름과 달리 경계 이동이 아니라 위·아래 이동 버튼을 누른 뒤의 포커스 복원이다 — 포커스가 body 로 낙하하지 않고 카드로 돌아온다.
+  test('위·아래로 이동해 양 끝이 되어 버튼이 비활성이 돼도 포커스가 카드에 유지된다 (I2)', async () => {
+    const view = await openEdit(['my_tasks', 'unread_mail'])
+    const myTasks = card('my_tasks')
+    const down = within(myTasks).getByTestId('widget-move-down')
+    act(() => down.focus())
+    await view.user.click(down)
+    await waitFor(() => expect(down).toBeDisabled())
+    await waitFor(() => expect(card('my_tasks')).toHaveFocus())
+    const up = within(card('my_tasks')).getByTestId('widget-move-up')
+    act(() => up.focus())
+    await view.user.click(up)
+    await waitFor(() => expect(up).toBeDisabled())
+    await waitFor(() => expect(card('my_tasks')).toHaveFocus())
+  })
 })
 
 // WP-521 — 숨긴 위젯도 상한(12)에 든다. 「위젯 추가」가 말없이 회색이 되지 않게 이유를 안내하고, 하나 지우면 풀린다.

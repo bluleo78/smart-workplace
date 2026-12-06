@@ -136,11 +136,14 @@ test('폴더 생성·업로드·다운로드·삭제 흐름', { tag: ['@wiring',
   await expect(page.getByText('memo.txt')).toHaveCount(0)
 })
 
-// #712 — 파일/폴더 행 액션이 group-hover 전용이라 키보드 사용자는 도달 불가하던 문제.
-// WP-1782 — 노출만으로는 부족했다: 액션 묶음이 display:none 이라 Tab 으로 이름 버튼을 벗어나는 순간 blur 로 group-kbd 가 풀려
-// 묶음이 사라지고 초점이 body 로 떨어졌다. 이제 묶음을 Tab 순서에 남겨 이름 → 다운로드 → 더보기 로 이어져야 한다.
-test('파일 행 액션 — 키보드 Tab 으로 이름 다음 다운로드 버튼에 초점이 간다 (#712·WP-1782)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  const state = { folders: [] as unknown[], files: [createFile()] }
+// 같은 화면(/drive/spaces/1, 폴더 1 + 파일 1)을 키보드·호버로 만지는 세 판정을 한 테스트로 잇는다 — 공간·항목 스텁과 goto 를 세 번 치르지 않는다(WP-2419).
+// 순서: 호버 전 기본 숨김 → 호버 노출 → 마우스를 치우고 키보드 Tab(파일 행) → 키보드 Tab(폴더 행). 호버가 키보드 판정에 섞이지 않도록 마우스를 치우고 초점을 푼다.
+// 단계는 test.step 이라 실패한 판정이 보고서에 드러난다.
+//  - #292 파일/폴더 액션 버튼은 기본에 숨고 호버 시에만 표시된다.
+//  - #712·WP-1782 파일 행 — 이름 → 다운로드 → 공유 → 더보기로 Tab 이 이어지고 Enter/Escape 로 초점이 더보기로 돌아온다.
+//  - WP-1782 폴더 행 — 이름 → 이동 → 더보기로 Tab, Shift+Tab 으로 되돌아오고 다음 행 체크박스에서 거꾸로 들어와도 더보기에 닿는다.
+test('파일/폴더 행 액션 — 기본 숨김·호버 표시, 키보드 Tab·Shift+Tab 으로 닿고 Enter/Escape 로 초점 복귀 (#292·#712·WP-1782)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const state = { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] }
   await stubSpaces(page)
   await stubItems(page, () => state)
 
@@ -148,71 +151,91 @@ test('파일 행 액션 — 키보드 Tab 으로 이름 다음 다운로드 버�
   await expect(page.getByTestId('drive-page')).toBeVisible()
   await expect(page.getByText('memo.txt')).toBeVisible()
 
-  const memoItem = page.getByRole('listitem').filter({ hasText: 'memo.txt' })
-  const actions = memoItem.locator('[data-file-actions]')
-
-  // 파일명 버튼에 포커스만 이동(마우스 hover 없음) — group-kbd 로 묶음이 펼쳐져야 한다.
-  await memoItem.getByRole('button', { name: 'memo.txt', exact: true }).focus()
-  await expect(actions).toBeVisible()
-  // toBeVisible 은 opacity 를 보지 않는다 — 폭만 펼쳐지고 투명한 채 남는 회귀를 막는다(WP-1782).
-  await expect(actions).toHaveCSS('opacity', '1')
-
-  // Tab — 다음 초점은 다운로드 버튼(묶음이 사라져 body 로 떨어지면 안 된다).
-  await page.keyboard.press('Tab')
-  await expect(memoItem.getByRole('button', { name: 'memo.txt 다운로드', exact: true })).toBeFocused()
-
-  // Tab 을 이어 공유 → 더보기 순서로 닿는다(인라인 목록 ROW_INLINE_ACTIONS: 다운로드·공유) — 순서를 명시로 고정.
-  await page.keyboard.press('Tab')
-  await expect(memoItem.getByTestId('share-link-btn')).toBeFocused()
-  await page.keyboard.press('Tab')
-  const more = memoItem.getByRole('button', { name: 'memo.txt 더보기', exact: true })
-  await expect(more).toBeFocused()
-  await expect(actions).toBeVisible()
-
-  // Enter 로 메뉴를 열고 Escape 로 닫으면 초점이 더보기 버튼으로 돌아온다.
-  await page.keyboard.press('Enter')
-  await expect(page.getByRole('menu')).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(more).toBeFocused()
-})
-
-// WP-1782 — 폴더 행도 같은 구조다: 이름 → 이동 → 더보기 로 Tab 이 이어지고, Shift+Tab 으로 되돌아오며,
-// 다음 행의 체크박스에서 거꾸로 들어와도 숨은 더보기 버튼에 닿아야 한다(접힌 묶음이 Tab 순서에 남아 있음).
-test('폴더 행 액션 — Tab 으로 이동·더보기에 닿고 Shift+Tab 으로 되돌아온다 (WP-1782)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  const state = { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile()] }
-  await stubSpaces(page)
-  await stubItems(page, () => state)
-
-  await page.goto(`/drive/spaces/${SPACE_ID}`)
-  await expect(page.getByTestId('drive-page')).toBeVisible()
-
   const folderRow = page.getByTestId('drive-row-folder-10')
-  const move = folderRow.getByRole('button', { name: '문서 이동', exact: true })
-  const more = folderRow.getByRole('button', { name: '문서 더보기', exact: true })
+  const memoItem = page.getByRole('listitem').filter({ hasText: 'memo.txt' })
+  const folderItem = page.getByRole('listitem').filter({ hasText: '문서' })
 
-  // 정방향 — 마우스 없이 이름 버튼에서 Tab.
-  await folderRow.getByRole('button', { name: '문서', exact: true }).focus()
-  await page.keyboard.press('Tab')
-  await expect(move).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(more).toBeFocused()
-  await page.keyboard.press('Shift+Tab')
-  await expect(move).toBeFocused()
+  await test.step('#292 기본 상태 숨김 → 호버 시 표시', async () => {
+    // 기본 상태: 액션 버튼이 숨겨져 있어야 함
+    await expect(folderItem.locator('[data-folder-actions]')).toBeHidden()
+    // 파일 행 액션 래퍼는 width 0·투명으로 접혀 있다(WP-1782). 빈 박스는 toBeHidden 이 숨김으로 취급하므로 호버 전에는 숨김.
+    await expect(memoItem.locator('[data-file-actions]')).toBeHidden()
 
-  // 역방향 진입 — 파일 행 체크박스에서 Shift+Tab 하면 앞 행(폴더)의 더보기에 닿는다.
-  await page.getByTestId('select-file-20').focus()
-  await page.keyboard.press('Shift+Tab')
-  await expect(more).toBeFocused()
-  // toBeVisible 은 opacity 를 보지 않는다 — 펼쳐져 실제로 보이는지는 opacity 로 본다(WP-1782).
-  await expect(folderRow.locator('[data-folder-actions]')).toHaveCSS('opacity', '1')
+    // 폴더 행은 이동만 인라인, 나머지는 ⋯ — 삭제는 인라인에 없다.
+    await folderItem.hover()
+    await expect(folderItem.getByRole('button', { name: '이동' })).toBeVisible()
+    await expect(folderItem.getByRole('button', { name: /더보기/ })).toBeVisible()
+    await expect(folderItem.getByRole('button', { name: /삭제/ })).toHaveCount(0)
+
+    // 파일 행은 다운로드·공유만 인라인. 이름 변경·이동·복사·버전 이력·삭제는 ⋯ 더보기 메뉴.
+    await memoItem.hover()
+    await expect(memoItem.getByRole('button', { name: '다운로드' })).toBeVisible()
+    await expect(memoItem.getByRole('button', { name: '공유' })).toBeVisible()
+    await expect(memoItem.getByRole('button', { name: /더보기/ })).toBeVisible()
+    await expect(memoItem.getByRole('button', { name: /삭제/ })).toHaveCount(0)
+
+    // 이어지는 키보드 판정에 호버가 섞이지 않게 마우스를 치우고 접힌 상태로 돌아간 것까지 확인한다.
+    await page.mouse.move(0, 0)
+    await expect(memoItem.locator('[data-file-actions]')).toBeHidden()
+  })
+
+  await test.step('#712·WP-1782 파일 행 — Tab 으로 다운로드·공유·더보기, Enter/Escape 초점 복귀', async () => {
+    const actions = memoItem.locator('[data-file-actions]')
+
+    // 파일명 버튼에 포커스만 이동(마우스 hover 없음) — group-kbd 로 묶음이 펼쳐져야 한다.
+    await memoItem.getByRole('button', { name: 'memo.txt', exact: true }).focus()
+    await expect(actions).toBeVisible()
+    // toBeVisible 은 opacity 를 보지 않는다 — 폭만 펼쳐지고 투명한 채 남는 회귀를 막는다(WP-1782).
+    await expect(actions).toHaveCSS('opacity', '1')
+
+    // Tab — 다음 초점은 다운로드 버튼(묶음이 사라져 body 로 떨어지면 안 된다).
+    await page.keyboard.press('Tab')
+    await expect(memoItem.getByRole('button', { name: 'memo.txt 다운로드', exact: true })).toBeFocused()
+
+    // Tab 을 이어 공유 → 더보기 순서로 닿는다(인라인 목록 ROW_INLINE_ACTIONS: 다운로드·공유) — 순서를 명시로 고정.
+    await page.keyboard.press('Tab')
+    await expect(memoItem.getByTestId('share-link-btn')).toBeFocused()
+    await page.keyboard.press('Tab')
+    const more = memoItem.getByRole('button', { name: 'memo.txt 더보기', exact: true })
+    await expect(more).toBeFocused()
+    await expect(actions).toBeVisible()
+
+    // Enter 로 메뉴를 열고 Escape 로 닫으면 초점이 더보기 버튼으로 돌아온다.
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('menu')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(more).toBeFocused()
+  })
+
+  await test.step('WP-1782 폴더 행 — Tab 으로 이동·더보기, Shift+Tab 으로 되돌아옴, 역방향 진입', async () => {
+    const move = folderRow.getByRole('button', { name: '문서 이동', exact: true })
+    const more = folderRow.getByRole('button', { name: '문서 더보기', exact: true })
+
+    // 정방향 — 마우스 없이 이름 버튼에서 Tab.
+    await folderRow.getByRole('button', { name: '문서', exact: true }).focus()
+    await page.keyboard.press('Tab')
+    await expect(move).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(more).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(move).toBeFocused()
+
+    // 역방향 진입 — 파일 행 체크박스에서 Shift+Tab 하면 앞 행(폴더)의 더보기에 닿는다.
+    await page.getByTestId('select-file-20').focus()
+    await page.keyboard.press('Shift+Tab')
+    await expect(more).toBeFocused()
+    // toBeVisible 은 opacity 를 보지 않는다 — 펼쳐져 실제로 보이는지는 opacity 로 본다(WP-1782).
+    await expect(folderRow.locator('[data-folder-actions]')).toHaveCSS('opacity', '1')
+  })
 })
 
 // WP-1782 — 접힌 묶음은 Tab 순서에 남기려 렌더는 하되 폭 0·포인터 꺼짐이어야 한다. 폭이 남거나 gap 을 남기면
 // 이름 칸이 줄어들고(예전 display:none 과 다른 레이아웃) 보이지 않는 버튼이 클릭을 가로챈다.
-test('숨은 행 액션은 폭 0·포인터 꺼짐이고 행 간격도 거둔다 (WP-1782)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+// 같은 1440 뷰포트·같은 공간 — 폴더 행·파일 행·열 헤더의 「이름」 칸이 같은 x 에서 시작하는지(폴더 행만 px-1 이 빠져 4px 어긋나던 것)도 한 goto 로 잇는다(WP-2419).
+test('숨은 행 액션은 폭 0·포인터 꺼짐이고 행 간격도 거두며, 폴더·파일 행·열 헤더 이름 칸이 같은 x 다 (WP-1782)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await stubSpaces(page)
-  await stubItems(page, () => ({ folders: [], files: [createFile()] }))
+  await stubItems(page, () => ({ folders: [createFolder({ id: 10, name: '문서함' })], files: [createFile({ id: 20, name: 'report.pdf' })] }))
   await page.goto(`/drive/spaces/${SPACE_ID}`)
   await expect(page.getByTestId('drive-page')).toBeVisible()
 
@@ -233,7 +256,13 @@ test('숨은 행 액션은 폭 0·포인터 꺼짐이고 행 간격도 거둔다
   expect(rowBox).not.toBeNull()
   const dateRight = dateBox!.x + dateBox!.width
   const rowRight = rowBox!.x + rowBox!.width
-  expect(Math.abs(dateRight - (rowRight - 4))).toBeLessThanOrEqual(1)
+  expect.soft(Math.abs(dateRight - (rowRight - 4)), '수정일 열 오른쪽 끝 = 행 오른쪽 끝 − 4px').toBeLessThanOrEqual(1)
+
+  // 폴더 행 이름·파일 행 이름·열 헤더 이름 칸이 같은 x.
+  const folderName = page.getByTestId('drive-row-folder-10').getByText('문서함', { exact: true })
+  const fileName = row.getByText('report.pdf', { exact: true })
+  await expectStartAligned(folderName, fileName)
+  await expectStartAligned(page.getByTestId('drive-column-header').getByText('이름', { exact: true }), fileName)
 })
 
 // WP-643 — 단일 파일 업로드 중 버튼에 진행률(%)을 보인다. 라우트 가로채기에선 실제 전송 진행 이벤트가 한 번에 끝나므로,
@@ -357,52 +386,3 @@ for (const width of [390, 800, 1280]) {
     }).toPass()
   })
 }
-
-// #135 — window.prompt/confirm → shadcn Dialog/AlertDialog 교체 검증
-
-// #292 — 파일/폴더 액션 버튼 hover-reveal 패턴 회귀 테스트
-test('파일/폴더 액션 버튼이 기본 상태에서는 숨겨지고 호버 시에만 표시된다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  const folder = createFolder({ id: 10, name: '문서' })
-  const file = createFile({ id: 20, name: 'memo.txt' })
-  await stubSpaces(page)
-  await stubItems(page, () => ({ folders: [folder], files: [file] }))
-
-  await page.goto(`/drive/spaces/${SPACE_ID}`)
-  await expect(page.getByTestId('drive-page')).toBeVisible()
-
-  // 기본 상태: 액션 버튼이 숨겨져 있어야 함
-  const folderItem = page.getByRole('listitem').filter({ hasText: '문서' })
-  const fileItem = page.getByRole('listitem').filter({ hasText: 'memo.txt' })
-  await expect(folderItem.locator('[data-folder-actions]')).toBeHidden()
-  // 파일 행 액션 래퍼는 width 0·투명으로 접혀 있다(WP-1782). 빈 박스는 toBeHidden 이 숨김으로 취급하므로 호버 전에는 숨김.
-  await expect(fileItem.locator('[data-file-actions]')).toBeHidden()
-
-  // 호버 시: 액션 버튼이 표시되어야 함
-  // 폴더 행은 이동만 인라인, 나머지는 ⋯ — 삭제는 인라인에 없다.
-  await folderItem.hover()
-  await expect(folderItem.getByRole('button', { name: '이동' })).toBeVisible()
-  await expect(folderItem.getByRole('button', { name: /더보기/ })).toBeVisible()
-  await expect(folderItem.getByRole('button', { name: /삭제/ })).toHaveCount(0)
-
-  // 파일 행은 다운로드·공유만 인라인. 이름 변경·이동·복사·버전 이력·삭제는 ⋯ 더보기 메뉴.
-  await fileItem.hover()
-  await expect(fileItem.getByRole('button', { name: '다운로드' })).toBeVisible()
-  await expect(fileItem.getByRole('button', { name: '공유' })).toBeVisible()
-  await expect(fileItem.getByRole('button', { name: /더보기/ })).toBeVisible()
-  await expect(fileItem.getByRole('button', { name: /삭제/ })).toHaveCount(0)
-})
-
-// 페이지 레이아웃 통합(Page) — 폴더 행·파일 행·열 헤더의 "이름" 칸이 같은 x 에서 시작한다(폴더 행만 px-1 이 빠져 4px 어긋나던 것).
-test('데스크톱 — 폴더 행 이름·파일 행 이름·열 헤더 이름 칸이 같은 x', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await stubSpaces(page)
-  await stubItems(page, () => ({
-    folders: [createFolder({ id: 10, name: '문서함' })],
-    files: [createFile({ id: 20, name: 'report.pdf' })],
-  }))
-  await page.goto(`/drive/spaces/${SPACE_ID}`)
-  const folderName = page.getByTestId('drive-row-folder-10').getByText('문서함', { exact: true })
-  const fileName = page.getByTestId('drive-row-file-20').getByText('report.pdf', { exact: true })
-  await expectStartAligned(folderName, fileName)
-  await expectStartAligned(page.getByTestId('drive-column-header').getByText('이름', { exact: true }), fileName)
-})

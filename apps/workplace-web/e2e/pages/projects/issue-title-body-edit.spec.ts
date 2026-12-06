@@ -1,21 +1,16 @@
 // 이슈 상세 제목·본문 인라인 수정 E2E (refs #117) — 브라우저가 있어야 판정되는 것만 남긴다:
-// 한글 IME 조합 Enter/Esc·저장 실패 뒤 포커스·본문 드래그 선택이 편집 진입이 아님(WP-1412)(@input), 긴 제목 줄바꿈·편집 버튼 계산 opacity(@layout),
-// SPA 이탈 → 브라우저 뒤로가기 재진입 시 초안 복구(@platform).
-// PATCH payload·빈 제목 차단·Esc/취소·5만자 상한·초안 정리·사용자별 초안 키는
-// src/pages/projects/issueDetailEdit.test.tsx 페이지 테스트가 지킨다(WP-971).
+// 긴 제목 줄바꿈·편집 버튼 계산 opacity·본문 입력칸 높이(@layout), 실제 마우스 드래그로 고른 본문이 편집 진입이 아님(WP-1412)·편집 진입 직후 고른 본문 교체(WP-1996)(@input).
+// PATCH payload·빈 제목 차단·Esc/취소·200자 상한·저장 실패 뒤 포커스·Esc·5만자 상한·초안 정리·사용자별 초안 키·SPA 이탈 뒤 뒤로가기 초안 복구는
+// src/pages/projects/issueDetailEdit.test.tsx, 한글 IME 합성 이벤트(조합 Enter·꼬리 Enter·Safari 229·조합 중 Esc)는
+// src/pages/projects/components/InlineEditableTitle.test.tsx 페이지·컴포넌트 테스트가 지킨다(WP-971·WP-2419).
 
 import { expect, test } from '../../fixtures/auth.fixture';
-import { pressEnterAfterComposition, pressMacChromeImeEnter } from '../../fixtures/ime';
 import { trackRequests } from '../../fixtures/requests';
-import { expectStays } from '../../fixtures/wait';
 import { createIssue, createIssueDetail, createIssueSearchResponse } from '../../factories/issue.factory';
 import { createProject } from '../../factories/project.factory';
-import { issueBodyDraftKey } from '../../../src/lib/issueBodyDraft';
 
 const PROJECT_KEY = 'WP';
 const ISSUE_NUMBER = 1;
-// 본문 초안 localStorage 키 — 로그인한 사용자(id 1) 몫. 픽스처 토큰은 테넌트 클레임이 없어 활성 워크스페이스가 없다(#824, WP-699).
-const DRAFT_KEY = issueBodyDraftKey({ userId: 1, tenantId: null }, PROJECT_KEY, ISSUE_NUMBER);
 const ISSUES_PATH = `/api/v1/projects/${PROJECT_KEY}/issues`;
 const ISSUE_DETAIL_PATH = `${ISSUES_PATH}/${ISSUE_NUMBER}`;
 
@@ -97,7 +92,7 @@ async function setupStubs(page: import('@playwright/test').Page): Promise<Stub> 
 
 test.describe('이슈 상세 제목·본문 인라인 수정 (#117)', () => {
   // WP-462: 데스크톱 상세 제목은 한 줄 말줄임 없이 줄바꿈해 전부 보인다.
-  test('데스크톱 상세의 긴 제목은 잘리지 않고 여러 줄로 전부 보인다(WP-462)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  test('데스크톱 상세의 긴 제목은 잘리지 않고 여러 줄로 전부 보이고, 본문 편집 버튼은 hover 없이 보인다(WP-462·#266)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     const stub = await setupStubs(page);
     stub.title = '사용자 인증 토큰 만료 시 자동 갱신 실패 문제 수정 및 리프레시 흐름 정리와 함께 세션 만료 안내 문구를 다듬고 재로그인 경로를 단순화하는 작업 — 모바일·데스크톱 공통';
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -111,140 +106,10 @@ test.describe('이슈 상세 제목·본문 인라인 수정 (#117)', () => {
     }));
     expect(m.clipped).toBe(false);
     expect(m.lines).toBeGreaterThan(1);
-  });
 
-  // WP-459: 입력 단계에서 200자로 막고, 저장이 실패해 편집이 다시 열리면 포커스가 입력에 돌아와 Esc 가 편집만 취소한다.
-  test('제목은 200자까지만 입력되고, 저장 실패 뒤에도 입력에 포커스가 남아 Esc 는 편집만 취소한다(WP-459)', { tag: '@input' }, async ({
-    authenticatedPage: page,
-  }) => {
-    await setupStubs(page);
-    // 나중에 등록한 route 가 먼저 — PATCH 를 실패시킨다(나머지는 setupStubs 로 넘긴다).
-    await page.route(
-      (url) => url.pathname === ISSUE_DETAIL_PATH,
-      (route) =>
-        route.request().method() === 'PATCH'
-          ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: '저장 실패' }) })
-          : route.fallback(),
-    );
-    const detailUrl = `/projects/${PROJECT_KEY}/issues/${ISSUE_NUMBER}`;
-    await page.goto(detailUrl);
-
-    await page.getByRole('button', { name: '제목 편집' }).click();
-    const input = page.getByRole('textbox', { name: '이슈 제목' });
-    await input.fill('나'.repeat(205));
-    await expect(input).toHaveValue('나'.repeat(200));
-
-    await input.fill('실패할 제목');
-    await input.press('Enter');
-    await expect(page.getByText('저장 실패')).toBeVisible();
-    // 다시 열린 입력에 포커스가 돌아온다(저장 중 비활성이 풀린 뒤).
-    await expect(input).toBeFocused();
-    await expect(input).toHaveValue('실패할 제목');
-
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('issue-title-heading').getByText('원본 제목')).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`${detailUrl}$`));
-  });
-
-  test('macOS Chrome 한글 IME — 조합 Enter 와 확정 직후 꼬리 Enter 로는 저장하지 않고, 다음 Enter 에 저장(WP-331)', { tag: '@input' }, async ({
-    authenticatedPage: page,
-  }) => {
-    const stub = await setupStubs(page);
-    await page.goto(`/projects/${PROJECT_KEY}/issues/${ISSUE_NUMBER}`);
-    await expect(page.getByTestId('issue-title-heading').getByText('원본 제목')).toBeVisible();
-
-    await page.getByRole('button', { name: '제목 편집' }).click();
-    const input = page.getByTestId('issue-title-input');
-    await input.fill('수정된 제목');
-    await pressMacChromeImeEnter(input, '목');
-    // 마지막 글자 확정만 — 편집이 그대로 열려 있고 PATCH 도 없다.
-    await expect(input).toBeFocused();
-    await expectStays(page, () => stub.patches().length, 0);
-    // 무시는 한 번뿐 — 이어 누른 Enter 는 저장한다.
-    await input.press('Enter');
-    await expect.poll(() => stub.patches().at(-1)).toEqual({ title: '수정된 제목' });
-  });
-
-  test('Safari 한글 IME — compositionend 뒤 조합 Enter(229)는 무시하고, 이어 누른 Enter 는 바로 저장(WP-331)', { tag: '@input' }, async ({
-    authenticatedPage: page,
-  }) => {
-    const stub = await setupStubs(page);
-    await page.goto(`/projects/${PROJECT_KEY}/issues/${ISSUE_NUMBER}`);
-    await expect(page.getByTestId('issue-title-heading').getByText('원본 제목')).toBeVisible();
-
-    await page.getByRole('button', { name: '제목 편집' }).click();
-    const input = page.getByTestId('issue-title-input');
-    await input.fill('수정된 제목');
-    await pressEnterAfterComposition(input, '목', { safari: true });
-    await expect.poll(() => stub.patches().at(-1)).toEqual({ title: '수정된 제목' });
-  });
-
-  test('한글 조합 중 Esc 는 조합 글자만 버리고 편집은 취소하지 않는다(WP-331)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    const stub = await setupStubs(page);
-    await page.goto(`/projects/${PROJECT_KEY}/issues/${ISSUE_NUMBER}`);
-    await expect(page.getByTestId('issue-title-heading').getByText('원본 제목')).toBeVisible();
-
-    await page.getByRole('button', { name: '제목 편집' }).click();
-    const input = page.getByTestId('issue-title-input');
-    await input.fill('수정된 제목');
-    await input.evaluate((el) =>
-      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true })),
-    );
-    await expect(input).toBeFocused();
-    await input.press('Enter');
-    await expect.poll(() => stub.patches().at(-1)).toEqual({ title: '수정된 제목' });
-  });
-
-  // 회귀: 본문 편집 버튼이 hover 없이 기본 표시되어야 함 (refs #266)
-  // opacity-0 클래스가 제거되어 마우스 hover 없이도 편집 버튼이 보여야 한다.
-  test('본문 편집 버튼이 hover 없이 기본 표시됨 (opacity-0 없음) (#266)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await setupStubs(page);
-    await page.goto(`/projects/${PROJECT_KEY}/issues/${ISSUE_NUMBER}`);
-    await expect(page.getByText('원본 본문')).toBeVisible();
-
-    // hover 없이 본문 편집 버튼의 computed opacity 가 1이어야 함
-    const bodyEditBtn = page.getByRole('button', { name: '본문 편집' });
-    await expect(bodyEditBtn).toHaveCSS('opacity', '1');
-  });
-
-  // #824 — beforeunload 로 못 막는 SPA 내부 네비게이션(브레드크럼 링크 이탈 → 뒤로가기 재진입)에서도
-  // localStorage 초안 자동저장으로 작업을 복구할 수 있어야 한다.
-  test('본문 편집 중 브레드크럼 링크로 이탈 → 뒤로가기 재진입 시 초안 복구 배너 노출 + 불러오기 (#824)', { tag: '@platform' }, async ({
-    authenticatedPage: page,
-  }) => {
-    await setupStubs(page);
-    await page.goto(`/projects/${PROJECT_KEY}/issues/${ISSUE_NUMBER}`);
-
-    await page.getByRole('button', { name: '본문 편집' }).click();
-    // 편집칸(본문 모드 RichInput, WP-1656) — 원문을 통째로 바꾼다.
-    const editor = page.getByTestId('issue-body-textarea');
-    await editor.fill('저장 안 하고 이탈할 초안');
-
-    // 디바운스(600ms) 후 localStorage 에 초안이 기록될 때까지 조건 대기(고정 대기 대신).
-    await expect
-      .poll(async () => {
-        const raw = await page.evaluate((key) => localStorage.getItem(key), DRAFT_KEY);
-        // 초안은 JSON 항목({v:1,text,baseVersion,baseBody}) 으로 저장된다 — 글 내용은 text 필드.
-        return raw ? (JSON.parse(raw) as { text?: string }).text : null;
-      })
-      .toBe('저장 안 하고 이탈할 초안');
-
-    // 브레드크럼의 프로젝트명 링크 클릭 → SPA 내부 네비게이션(프로젝트 목록 화면으로 이동, beforeunload 미발생).
-    await page.getByRole('navigation', { name: '이슈 경로' }).getByRole('link').first().click();
-    await expect(page.getByTestId('empty-no-issues')).toBeVisible();
-
-    // 브라우저 뒤로가기(popstate) → 이슈 상세로 재진입.
-    await page.goBack();
-    await expect(page.getByText('원본 본문')).toBeVisible();
-
-    // 다시 편집 진입 → 서버 본문과 다른 로컬 초안이 있으므로 복구 배너 노출.
-    await page.getByRole('button', { name: '본문 편집' }).click();
-    await expect(page.getByTestId('issue-body-draft-banner')).toBeVisible();
-
-    // [불러오기] → 편집칸이 초안 원문으로 다시 열린다.
-    await page.getByTestId('issue-body-draft-restore').click();
-    await expect(page.getByTestId('issue-body-textarea')).toHaveText('저장 안 하고 이탈할 초안');
-    await expect(page.getByTestId('issue-body-draft-banner')).toBeHidden();
+    // 같은 화면에서 이어 본다(반복 goto 제거, 실패 위치는 soft 로 드러난다) — 회귀(#266): 본문 편집 버튼은 hover 없이 계산 opacity 1.
+    await expect.soft(page.getByText('원본 본문'), '본문이 보인다').toBeVisible();
+    await expect.soft(page.getByRole('button', { name: '본문 편집' }), '본문 편집 버튼 opacity').toHaveCSS('opacity', '1');
   });
 
   // WP-1411: 본문 편집 입력칸은 본문 길이에 맞춰 늘어나고(최소 160px), 화면 높이 70% 에서 멈춘 뒤 그 안에서만 스크롤한다.

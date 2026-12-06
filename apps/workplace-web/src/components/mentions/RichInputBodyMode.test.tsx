@@ -1,5 +1,6 @@
 // RichInput 컴포넌트 테스트 두 가지. (1) 본문 모드(WP-1656) — 이슈 본문 편집칸으로 쓸 때의 키·이미지 크기·원문 알림·업로드 알림·붙여넣기·실행 취소와,
-// 본문 모드가 아닌 코멘트 입력창이 그대로인지(썸네일·Enter 전송)를 본다. 실제 키 입력·클립보드·레이아웃은 E2E(@input·@layout)가 본다.
+// 본문 모드가 아닌 코멘트 입력창이 그대로인지(썸네일·Enter 전송)를 본다. 실제 키 입력·레이아웃은 E2E(@input·@layout)가 본다.
+// E2E 에서 옮김 — e2e/pages/projects/issue-body-rich-edit.spec.ts (붙여넣기 원문 보존 입력들·복사 줄 간격, 「클립보드 글자」 describe).
 // (2) 보내기 버튼 전송 중 표시(WP-1860) — onSubmit Promise 대기 중 스피너·aria-busy, 끝나면(성공·실패) 걷힘, 단순 비활성엔 스피너 없음(디자인 시스템 06 §A-3).
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Editor, JSONContent } from '@tiptap/core'
@@ -215,6 +216,62 @@ describe('RichInput 본문 모드', () => {
     })
     expect(lastArg(onBodyChange)).toBe('a첫\n\n| 표 |\n|---|\n마지막b')
     expect(editor.getJSON().content?.[0]).toEqual({ type: 'paragraph', content: [{ type: 'text', text: 'a첫' }] })
+  })
+
+  // 붙여넣은 글자는 줄 단위 그대로 — 빈 줄·앞 공백·탭·꺾쇠·마크다운 기호·\r\n(→ \n)·끝 줄바꿈까지, HTML 이 함께 와도 글자만(E2E 에서 옮김).
+  it.each([
+    {
+      name: '빈 줄·앞 공백·탭·꺾쇠·표·끝 줄바꿈이 있는 \r\n 글자',
+      plain: 'A\r\n\r\n  B\tC <div>x</div>\r\n| 1 | 2 |\r\n',
+      html: undefined,
+      saved: '첫 줄A\n\n  B\tC <div>x</div>\n| 1 | 2 |\n\n끝 줄',
+    },
+    {
+      name: '마크다운 기호·들여쓴 줄은 서식으로 읽지 않는다(HTML 이 함께 와도)',
+      plain: '**굵게** 아님\n\n- 목록 아님\n    들여쓴 줄',
+      html: '<p><b>굵게</b> 아님</p><ul><li>목록 아님</li></ul><pre>    들여쓴 줄</pre>',
+      saved: '첫 줄**굵게** 아님\n\n- 목록 아님\n    들여쓴 줄\n끝 줄',
+    },
+  ])('일반 글자 붙여넣기 — $name — 저장할 원문의 붙여넣은 부분이 클립보드 글자와 같다', ({ plain, html, saved }) => {
+    const { el, onBodyChange } = renderBody({ initialBody: '첫 줄\n끝 줄' })
+    const editor = editorOf(el)
+    act(() => {
+      editor.commands.setTextSelection(4) // 첫 줄 끝
+    })
+    const clipboardData = {
+      getData: (type: string) => (type === 'text/plain' ? plain : type === 'text/html' ? (html ?? '') : ''),
+      types: html ? ['text/plain', 'text/html'] : ['text/plain'],
+      files: [] as unknown as FileList,
+      items: [] as unknown as DataTransferItemList,
+    }
+    act(() => {
+      fireEvent.paste(el, { clipboardData })
+    })
+    expect(lastArg(onBodyChange)).toBe(saved)
+  })
+
+  // 복사는 문단 사이 줄바꿈 하나 — 기본(\n\n)이면 메모장에 붙였을 때 줄 간격이 두 배가 된다(E2E 에서 옮김).
+  it('여러 줄을 골라 복사하면 원문과 같은 줄 간격의 글자가 클립보드에 실린다', () => {
+    const body = '첫 줄\n\n  셋째 줄 <꺾쇠>\n넷째 줄'
+    const { el } = renderBody({ initialBody: body })
+    const editor = editorOf(el)
+    /** copy 이벤트를 보내 편집기가 클립보드에 실은 일반 글자를 읽는다. */
+    const copied = () => {
+      const setData = vi.fn()
+      act(() => {
+        fireEvent.copy(el, { clipboardData: { setData, clearData: vi.fn(), getData: () => '', types: [], files: [], items: [] } })
+      })
+      return setData.mock.calls.find(([type]) => type === 'text/plain')?.[1]
+    }
+    act(() => {
+      editor.commands.selectAll()
+    })
+    expect(copied()).toBe(body)
+    // 첫 줄 끝에서 셋째 줄 「  셋째」 까지(빈 줄 포함) 골라도 같은 규칙이다.
+    act(() => {
+      editor.commands.setTextSelection({ from: 4, to: 12 })
+    })
+    expect(copied()).toBe('\n\n  셋째')
   })
 
   it('Ctrl+Z 는 실행 취소, Ctrl+Shift+Z 는 다시 하기', () => {

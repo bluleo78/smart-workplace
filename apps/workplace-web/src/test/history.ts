@@ -1,3 +1,5 @@
+import { act } from '@testing-library/react'
+
 // 페이지 테스트의 세션 히스토리 도우미(WP-995) — setup.ts 도 쓰므로 App 을 불러오지 않는 작은 파일에 둔다.
 
 /**
@@ -7,4 +9,10 @@
  */
 export async function settleHistory() {
   for (let i = 0; i < 5; i++) await new Promise<void>((resolve) => setTimeout(resolve, 0))
+}
+
+/** history.back() 을 부르고 이동이 끝날 때까지 기다린다 — 뒤로가기로 닫히는 화면 테스트의 공용 도우미. */
+export async function goBack() {
+  act(() => window.history.back())
+  await settleHistory()
 }

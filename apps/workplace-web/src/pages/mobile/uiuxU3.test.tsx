@@ -105,6 +105,49 @@ test('탭 편집 — ✦ 없음, [저장]은 바뀐 것이 있을 때만 활성(
   await waitFor(() => expect(save).toBeDisabled())
 })
 
+// WP-846: 키보드로 위로·아래로·빼기·추가를 눌러도 초점이 body 로 사라지지 않고, 바뀐 내용을 라이브 영역으로 알린다.
+// E2E 에서 옮김 — e2e/pages/mobile/uiux-u3.spec.ts (탭 편집 초점·라이브 영역)
+test('탭 편집 — 경계로 옮기기·빼기·추가 뒤에도 초점이 이어지고 바뀐 내용을 알린다', async () => {
+  // 3칸 편집 기준 시나리오 — 좁은 폰(390pt 미만)은 3칸을 고른다(WP-877).
+  act(() => viewport.setWidth(375))
+  const { user } = renderMobileRoute('/apps/tabs', <TabEditPage />, { path: '/apps/tabs' })
+  const live = await screen.findByTestId('tab-edit-live')
+  const slot = (i: number) => screen.getByTestId(`tab-edit-slot-${i}`)
+  expect(slot(0)).toHaveTextContent('홈')
+  expect(slot(1)).toHaveTextContent('채팅')
+
+  // 채팅을 맨 위로 — 「위로」가 꺼지므로 같은 항목의 「아래로」로 초점이 간다.
+  act(() => screen.getByTestId('tab-edit-up-1').focus())
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(slot(0)).toHaveTextContent('채팅'))
+  await waitFor(() => expect(screen.getByTestId('tab-edit-down-0')).toHaveFocus())
+  expect(live).toHaveTextContent('채팅을 1번째 칸으로 옮겼습니다')
+
+  // 홈(가운데)을 맨 아래로 — 「아래로」가 꺼지므로 「위로」로.
+  act(() => screen.getByTestId('tab-edit-down-1').focus())
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(slot(2)).toHaveTextContent('홈'))
+  await waitFor(() => expect(screen.getByTestId('tab-edit-up-2')).toHaveFocus())
+  expect(live).toHaveTextContent('홈을 3번째 칸으로 옮겼습니다')
+
+  // 셋째 칸(홈) 빼기 — 앞 칸의 「빼기」로.
+  act(() => screen.getByTestId('tab-edit-remove-2').focus())
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.queryByTestId('tab-edit-slot-2')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId('tab-edit-remove-1')).toHaveFocus())
+  expect(live).toHaveTextContent('홈을 탭바에서 뺐습니다')
+
+  // 첫 ＋ 로 3칸을 다시 채우면 ＋ 가 모두 꺼진다 — 초점은 「저장」으로.
+  const firstAdd = screen.getAllByRole('button', { name: / 추가$/ })[0]
+  const added = (firstAdd.getAttribute('aria-label') ?? '').replace(/ 추가$/, '')
+  act(() => firstAdd.focus())
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(slot(2)).toHaveTextContent(added))
+  await waitFor(() => expect(screen.getByTestId('tab-edit-save')).toHaveFocus())
+  expect(live).toHaveTextContent(added)
+  expect(live).toHaveTextContent('3번째 칸에 추가했습니다')
+})
+
 // WP-1833: 저장하지 않은 초안으로 ‹ 를 누르면 버릴지 묻는다(칸이 덜 찬 초안 포함 — 저장은 막혀도 changed).
 /** 탭 편집을 띄워 첫 칸을 빼고 ‹ 를 눌러 버림 확인을 연다 — 뺀 앞의 칸 수(slots)도 돌려준다. */
 async function removeFirstAndBack() {
