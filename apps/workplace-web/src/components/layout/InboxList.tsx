@@ -64,6 +64,39 @@ import { cn } from "@/lib/utils";
 import type { NotificationResponse } from "@/types/notification";
 
 /**
+ * 인박스 행의 한 줄 말줄임 보조 줄(WP-2468) — 좁은 폭에서 truncate 로 잘린 제목·문구를 호버(title)로 전부 읽게 한다.
+ * title 은 안쪽 span 에만 둬서 행 버튼의 접근 이름은 바뀌지 않는다.
+ */
+function InboxMetaLine({ text, testId }: { text: string; testId?: string }) {
+  return (
+    <span
+      data-testid={testId}
+      title={text}
+      className="mt-0.5 block truncate text-xs text-muted-foreground"
+    >
+      {text}
+    </span>
+  );
+}
+
+/**
+ * 이슈 줄 글자 「키-번호 제목」(WP-2468) — 화면과 title 툴팁이 같은 글자를 쓴다.
+ * 타입은 non-null 이지만 서버는 이슈가 없는 알림(모르는 새 종류 등)에서 LEFT JOIN 결과로 null 을 보낼 수 있다.
+ * 예전 JSX 는 null 을 빈칸으로 그렸으므로 템플릿 문자열에서도 「null」 글자가 나오지 않게 빈 글자로 바꾼다.
+ */
+function issueLineText(n: NotificationResponse): string {
+  return `${n.projectKey ?? ""}-${n.issueNumber ?? ""} ${n.issueTitle ?? ""}`;
+}
+
+/**
+ * 일정 줄 글자 「일정 제목 · 시작 시각」(WP-2468) — 리마인더·일정 초대 갈래가 같은 글자를 화면과 title 툴팁에 쓴다.
+ * eventTitle 은 null 일 수 있다 — 템플릿에 그대로 넣으면 「null」이 찍히므로 빈 글자로(예전 JSX 화면과 같게).
+ */
+function eventLineText(n: NotificationResponse): string {
+  return `${n.eventTitle ?? ""} · ${formatDateTimeMinute(n.eventStartsAt)}`;
+}
+
+/**
  * 노트 공유 알림 문구(WP-579) — 행위자 이름 뒤에 붙는 부분. 접근 승인은 행위자 없이 노트 기준 문구만 쓴다.
  * 공유받음 "{actor}님이 노트 「{title}」을 공유했습니다", 접근 요청 "{actor}님이 「{title}」 접근을 요청했습니다",
  * 접근 승인 "「{title}」 접근이 승인됐습니다".
@@ -455,10 +488,7 @@ export function InboxList({
                         // 일정 리마인더 — 액터 없이 일정 제목 + 시작 시각 표시.
                         <>
                           <span className="font-medium">일정 알림</span>
-                          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                            {n.eventTitle} ·{" "}
-                            {formatDateTimeMinute(n.eventStartsAt)}
-                          </span>
+                          <InboxMetaLine text={eventLineText(n)} />
                         </>
                       ) : isPersonalAssistantRevokedType(n) ? (
                         // 개인 비서 연결 해제(WP-1170) — 이슈 줄 없이 문구만. 행위자(관리자)가 있으면 이름 + 동작 문구,
@@ -519,9 +549,7 @@ export function InboxList({
                           >
                             {notificationAction(n)}
                           </span>
-                          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                            {mailSendFailedLabel(n)}
-                          </span>
+                          <InboxMetaLine text={mailSendFailedLabel(n)} />
                         </>
                       ) : isMailTodoDelayedType(n) ? (
                         // 회신 대기 지연(WP-2394) — 행위자·이슈 줄 없이 「회신 대기 지연」과 기다리는 할 일 제목(message)만.
@@ -534,9 +562,7 @@ export function InboxList({
                             {notificationAction(n)}
                           </span>
                           {n.message && (
-                            <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                              {n.message}
-                            </span>
+                            <InboxMetaLine text={n.message} />
                           )}
                         </>
                       ) : isWikiShareType(n) ? (
@@ -561,12 +587,7 @@ export function InboxList({
                             </>
                           )}
                           {n.type === "WIKI_SHARED" && n.message && (
-                            <span
-                              data-testid="inbox-wiki-message"
-                              className="mt-0.5 block truncate text-xs text-muted-foreground"
-                            >
-                              {n.message}
-                            </span>
+                            <InboxMetaLine text={n.message} testId="inbox-wiki-message" />
                           )}
                         </>
                       ) : isCalendarType(n) ? (
@@ -582,10 +603,7 @@ export function InboxList({
                           <span className="text-muted-foreground">
                             {notificationAction(n)}
                           </span>
-                          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                            {n.eventTitle} ·{" "}
-                            {formatDateTimeMinute(n.eventStartsAt)}
-                          </span>
+                          <InboxMetaLine text={eventLineText(n)} />
                         </>
                       ) : isWorkflowTurnType(n) || n.type === "WORKFLOW_UNRESPONSIVE" ? (
                         // 워크플로우 차례 시작(WP-2267)·타이머(WP-1987)·반응 없음 멈춤(WP-2249) — 행위자 없는 시스템 알림. 「시스템님이」로 읽히지 않게 문구만 + 이슈 줄.
@@ -593,9 +611,7 @@ export function InboxList({
                           <span className="font-medium">
                             {notificationAction(n)}
                           </span>
-                          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                            {n.projectKey}-{n.issueNumber} {n.issueTitle}
-                          </span>
+                          <InboxMetaLine text={issueLineText(n)} />
                         </>
                       ) : (
                         <>
@@ -609,9 +625,7 @@ export function InboxList({
                           <span className="text-muted-foreground">
                             {notificationAction(n)}
                           </span>
-                          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                            {n.projectKey}-{n.issueNumber} {n.issueTitle}
-                          </span>
+                          <InboxMetaLine text={issueLineText(n)} />
                         </>
                       )}
                     </span>
