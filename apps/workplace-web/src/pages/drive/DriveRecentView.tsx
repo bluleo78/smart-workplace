@@ -9,8 +9,9 @@ import { useNavigate } from 'react-router-dom'
 
 import { driveApi } from '@/api/drive'
 import { ActionMenuItems } from '@/components/ActionMenuItems'
+import { ChatEmptyState } from '@/components/chat/ChatEmptyState'
 import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
-import { ListEmptyState } from '@/components/issue/ListEmptyState'
+import { emptyStateIconClass } from '@/components/layout/empty-state'
 import { Page, pageGutterClass } from '@/components/layout/Page'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import type { MobileSheetAction } from '@/components/mobile/MobileActionSheet'
@@ -156,7 +157,14 @@ export function DriveRecentView() {
     body = <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">불러오는 중…</div>
   } else if (items.length === 0) {
     body = (
-      <ListEmptyState icon={Clock} title="최근 파일 없음" testId="drive-recent-empty" className="gap-2 px-4 py-12" />
+      // WP-2460: 별표·공유받은 항목과 같은 빈 상태 모양(ChatEmptyState + 설명).
+      <div data-testid="drive-recent-empty">
+        <ChatEmptyState
+          icon={<Clock className={emptyStateIconClass} />}
+          title="최근 파일 없음"
+          description="파일을 열거나 올리면 여기에 모입니다."
+        />
+      </div>
     )
   } else {
     body = (
@@ -201,7 +209,8 @@ export function DriveRecentView() {
 
   return (
     <Page data-testid="drive-recent-view">
-      <Page.Header title="최근" />
+      {/* WP-2460: 형제 화면과 같은 머리글 보조 문구(좁은 폭에서는 숨김). */}
+      <Page.Header title="최근" meta={<span className="hidden text-xs text-muted-foreground sm:inline">내가 열거나 올린 파일</span>} />
       <Page.Body inset={false} scrollRef={setScrollEl}>
         {body}
       </Page.Body>
