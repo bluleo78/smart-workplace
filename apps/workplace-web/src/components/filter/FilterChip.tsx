@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 
 import { summarizeFacet } from './facetSummary';
 import { FacetValueList } from './FacetValueList';
-import { FILTER_FOCUS_RING } from './focusRing';
+import { FILTER_FOCUS_RING_INSET } from './focusRing';
 import type { FacetDef, FacetValue } from './types';
 
 export function FilterChip({
@@ -24,9 +24,12 @@ export function FilterChip({
   // 값 요약: 첫 선택값의 render/label + 나머지 개수. 옵션에 없는 값은 「(알 수 없음)」(#609), AND 결합은 「모두 포함」(#626).
   const { firstOpt, isUnresolved, extra, isAndCombine, text } = summarizeFacet(facet, selected);
 
+  // 칩 본문 트리거·× 단추의 포커스 링은 칩 안쪽(ring-inset)에 그린다 — 바깥으로 그리면 링이 글자에 붙고 칩 테두리·옆 단추와 겹친다(WP-2471).
+  // 칩 크기·글자 위치는 링을 넣기 전과 같게 둔다: 컨테이너 py-0.5 로 높이 30px(× 단추 24px 가 정함)를 지키고, 트리거는 self-stretch 로 그 높이를 채워
+  // 세로 여백이 링(3px)보다 넓은 4px 가 되게 하며, 오른쪽 여백 pr-1 은 -mr-1 로 흐름에서 상쇄해 글자–× 간격 4px 를 지킨다(왼쪽은 pl-0.5 + pl-1.5 = 기존 pl-2).
   return (
     <div
-      className="inline-flex items-center gap-1 rounded-full border bg-accent/40 pl-2 pr-1 py-0.5 text-xs"
+      className="inline-flex items-center gap-1 rounded-full border bg-accent/40 py-0.5 pl-0.5 pr-1 text-xs"
       data-testid={`filter-chip-${facet.key}`}
       title={isAndCombine ? `선택한 ${facet.label}을(를) 모두 가진 항목만 표시` : undefined}
     >
@@ -34,7 +37,7 @@ export function FilterChip({
         <PopoverTrigger asChild>
           <button
             type="button"
-            className={cn('inline-flex items-center gap-1 rounded-full', FILTER_FOCUS_RING)}
+            className={cn('-mr-1 inline-flex items-center gap-1 self-stretch rounded-full pl-1.5 pr-1', FILTER_FOCUS_RING_INSET)}
             data-testid={isAndCombine ? `filter-chip-${facet.key}-and` : undefined}
           >
             <span className="text-muted-foreground">{facet.label}:</span>
@@ -61,7 +64,7 @@ export function FilterChip({
         type="button"
         aria-label={`${facet.label} 필터 제거`}
         data-testid={`filter-chip-${facet.key}-remove`}
-        className={cn('rounded-full p-1.5 hover:bg-accent', FILTER_FOCUS_RING)}
+        className={cn('rounded-full p-1.5 hover:bg-accent', FILTER_FOCUS_RING_INSET)}
         onClick={onClear}
       >
         <X className="h-3 w-3" />
