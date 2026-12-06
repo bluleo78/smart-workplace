@@ -1063,6 +1063,21 @@ describe('createSharedToolClient 워크플로우 경로(WP-1988)', () => {
     expect(http.post).toHaveBeenCalledWith('/issues/77/workflow/recover', body);
   });
 
+  it('migrateIssueWorkflow 는 이슈 id 를 풀어 /workflow/migrate 로 본문을 POST(WP-2490)', async () => {
+    const { http, client } = mockHttp();
+    http.get.mockResolvedValueOnce({ data: { summary: { id: 77 } } });
+    const body = { expectedRevision: 3, dryRun: true };
+    await client.migrateIssueWorkflow('WP-7', body);
+    expect(http.post).toHaveBeenCalledWith('/issues/77/workflow/migrate', body);
+  });
+
+  it('migrateWorkflowRuns 는 /workflows/{id}/runs/migrate 로 본문을 POST(WP-2490)', async () => {
+    const { http, client } = mockHttp();
+    const body = { fromVersionNo: 1, dryRun: false };
+    await client.migrateWorkflowRuns(5, body);
+    expect(http.post).toHaveBeenCalledWith('/workflows/5/runs/migrate', body);
+  });
+
   it('reassignIssueWorkflow_postsBody — 이슈 id 를 풀어 /workflow/reassign 으로 본문을 보낸다', async () => {
     const { http, client } = mockHttp();
     http.get.mockResolvedValueOnce({ data: { summary: { id: 77 } } });

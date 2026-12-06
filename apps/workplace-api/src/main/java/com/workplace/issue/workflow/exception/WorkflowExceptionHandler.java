@@ -36,8 +36,8 @@ public class WorkflowExceptionHandler {
   }
 
   /** errors 맵 — code 를 먼저, 그다음 실행 오류의 칸(STALE 의 currentNode·revision 등). code 칸은 덮지 않는다. */
-  private static Map<String, String> errors(WorkflowException e) {
-    Map<String, String> errors = new LinkedHashMap<>();
+  private static Map<String, Object> errors(WorkflowException e) {
+    Map<String, Object> errors = new LinkedHashMap<>();
     errors.put("code", e.code());
     e.details().forEach(errors::putIfAbsent);
     return errors;

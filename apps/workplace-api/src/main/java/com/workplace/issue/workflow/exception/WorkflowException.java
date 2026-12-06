@@ -1,5 +1,6 @@
 package com.workplace.issue.workflow.exception;
 
+import com.workplace.issue.workflow.domain.MigrationReason;
 import com.workplace.issue.workflow.domain.MoveViolation;
 import com.workplace.issue.workflow.dto.WorkflowProblem;
 import java.util.Collections;
@@ -19,7 +20,7 @@ public class WorkflowException extends RuntimeException {
   private final HttpStatus status;
   private final String code;
   private final List<WorkflowProblem> problems;
-  private final Map<String, String> details;
+  private final Map<String, Object> details;
 
   /** 상태·코드·문구·문제를 묶는다(사유는 아래 팩토리로만 늘린다). */
   private WorkflowException(
@@ -33,12 +34,12 @@ public class WorkflowException extends RuntimeException {
       String code,
       String message,
       List<WorkflowProblem> problems,
-      Map<String, String> details) {
+      Map<String, ?> details) {
     super(message);
     this.status = status;
     this.code = code;
     this.problems = List.copyOf(problems);
-    this.details = Collections.unmodifiableMap(new LinkedHashMap<>(details));
+    this.details = Collections.unmodifiableMap(new LinkedHashMap<String, Object>(details));
   }
 
   /**
@@ -116,6 +117,35 @@ public class WorkflowException extends RuntimeException {
             + String.join(", ", nodeNames)
             + ")를 이미 지났습니다. 알고 옮기려면 confirmIrreversible 을 켜 주세요.",
         List.of());
+  }
+
+  /** 이미 최신 게시 버전이거나 게시본이 없어 옮길 곳이 없다(WP-2490). */
+  public static WorkflowException alreadyLatest() {
+    return new WorkflowException(
+        HttpStatus.CONFLICT,
+        "WORKFLOW_ALREADY_LATEST",
+        "이 실행은 이미 최신 게시 버전이거나 옮길 게시 버전이 없습니다.",
+        List.of());
+  }
+
+  /**
+   * 새 버전과 호환되지 않아 옮길 수 없다(WP-2490) — 화면이 이유를 보이도록 reasons 목록과 두 버전 번호를 errors 에 싣는다.
+   *
+   * @param reasons 거절 이유(비어 있지 않음)
+   */
+  public static WorkflowException migrateIncompatible(
+      List<MigrationReason> reasons, int fromVersionNo, int toVersionNo) {
+    Map<String, Object> details = new LinkedHashMap<>();
+    // 이유 레코드를 그대로 싣는다 — 직렬화는 code·nodeKey·label·message 순이고 null 칸도 그대로 나간다(수동 맵과 같은 출력).
+    details.put("reasons", List.copyOf(reasons));
+    details.put("fromVersionNo", fromVersionNo);
+    details.put("toVersionNo", toVersionNo);
+    return new WorkflowException(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        "WORKFLOW_MIGRATE_INCOMPATIBLE",
+        "새 버전과 맞지 않아 옮길 수 없습니다.",
+        List.of(),
+        details);
   }
 
   /** 관리자 옮기기(override)는 프로젝트 관리자만 한다(WP-1986). */
@@ -349,7 +379,7 @@ public class WorkflowException extends RuntimeException {
   }
 
   /** errors 에 code 다음으로 실을 칸(없으면 빈 맵). */
-  public Map<String, String> details() {
+  public Map<String, Object> details() {
     return details;
   }
 

@@ -3264,6 +3264,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
             "ON_ERROR",
             "MOVE_TO",
             "CANCEL",
+            "MIGRATE",
           ],
           "type": "string",
         },
@@ -3278,6 +3279,16 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           ],
         },
         "confirmIrreversible": {
+          "anyOf": [
+            {
+              "type": "boolean",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "dryRun": {
           "anyOf": [
             {
               "type": "boolean",
@@ -4793,6 +4804,30 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991,
               "type": "integer",
+            },
+            {
+              "type": "null",
+            },
+          ],
+        },
+        "migrateRuns": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "dryRun": {
+                  "type": "boolean",
+                },
+                "fromVersionNo": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer",
+                },
+              },
+              "required": [
+                "dryRun",
+              ],
+              "type": "object",
             },
             {
               "type": "null",

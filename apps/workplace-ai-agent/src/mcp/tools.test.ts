@@ -255,6 +255,8 @@ function sharedMock(): MockedShared {
     moveIssueWorkflow: vi.fn(),
     recoverIssueWorkflow: vi.fn(),
     reassignIssueWorkflow: vi.fn(),
+    migrateIssueWorkflow: vi.fn(),
+    migrateWorkflowRuns: vi.fn(),
     listMyWorkflowTurns: vi.fn(),
     listWorkflows: vi.fn(),
     getWorkflow: vi.fn(),
