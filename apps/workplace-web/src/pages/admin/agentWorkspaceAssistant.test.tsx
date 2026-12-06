@@ -13,6 +13,7 @@ import AgentManagementPage from '@/pages/admin/AgentManagementPage'
 import { AgentConnectionSection } from '@/pages/admin/components/AgentConnectionSection'
 import { agentRuntimeApi } from '@/test/kits/admin/agentRuntime'
 import { MOCK_ADMIN_ROLE, MOCK_USER_ROLE } from '@/test/msw/baseHandlers'
+import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 import type { AgentResponse } from '@/types/agent'
 import type { WorkspaceAssistant } from '@/types/assistant'
@@ -355,6 +356,42 @@ describe('에이전트 목록 — 안내 배너·개인 비서 표시', () => {
     await user.click(await screen.findByTestId('include-personal-toggle'))
     expect(await screen.findByTestId('agent-row-9')).toBeInTheDocument()
     expect(screen.queryByTestId('workspace-assistant-empty')).not.toBeInTheDocument()
+  })
+
+  // 사용 중지·외부 실행 에이전트만 있으면 서버가 지정을 거절한다 — 공통 비서가 없다는 안내는 남기고, 먼저 바꾸라고 알린다(WP-2480 리뷰 후속).
+  test('사용 중지된 에이전트만 있으면 먼저 사용으로 켜라는 배너를 보인다(WP-2480)', async () => {
+    openList(() => [agent({ isActive: false })])
+    const banner = await screen.findByTestId('workspace-assistant-empty')
+    expect(banner).toHaveAttribute('data-kind', 'enableFirst')
+    expect(banner).toHaveTextContent('에이전트를 사용으로 켜고 외부 실행이면 실행 방식을 내부로 바꾼 뒤 공통 비서로 지정하세요')
+  })
+
+  // 「개인 비서 표시」를 바꿔 새 목록을 받는 동안에도 이전 목록으로 배너를 둔다 — 사라졌다 다시 생기지 않는다(WP-2480 리뷰 후속).
+  // 새 목록 응답을 붙잡아 둔 채 단언한다 — 응답이 온 뒤면 깜빡임이 있어도 우연히 통과한다.
+  test('「개인 비서 표시」를 바꿔 새 목록을 받는 동안에도 지정 안내 배너가 그대로 있다(WP-2480)', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const personal = agent({ id: 9, username: '__assistant_u1', name: '개인 비서', type: 'PERSONAL', ownerName: '양동희' })
+    const { user, includes } = openList((include) => (include ? [agent(), personal] : [agent()]))
+    expect(await screen.findByTestId('workspace-assistant-empty')).toHaveAttribute('data-kind', 'designate')
+    // 켠 뒤의 목록 응답(includePersonal=true)만 늦춘다
+    server.use(
+      http.get('/api/v1/admin/agents', async ({ request }) => {
+        const include = new URL(request.url).searchParams.get('includePersonal') === 'true'
+        includes.push(String(include))
+        if (include) await gate
+        return HttpResponse.json(include ? [agent(), personal] : [agent()])
+      }),
+    )
+    await user.click(screen.getByTestId('include-personal-toggle'))
+    await waitFor(() => expect(includes).toContain('true'))
+    expect(screen.getByTestId('workspace-assistant-empty')).toBeInTheDocument()
+    expect(screen.getByTestId(`agent-row-${AGENT_ID}`)).toBeInTheDocument()
+    release()
+    expect(await screen.findByTestId('agent-row-9')).toBeInTheDocument()
+    expect(screen.getByTestId('workspace-assistant-empty')).toBeInTheDocument()
   })
 
   // WP-2476 — 0건이면 추가 안내는 표 빈 행 하나뿐이다(배너·힌트와 3중으로 반복하지 않는다).
