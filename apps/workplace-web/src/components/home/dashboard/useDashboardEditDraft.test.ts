@@ -3,7 +3,8 @@ import { expect, test } from 'vitest'
 
 import type { DashboardWidgetConfig } from '@/types/dashboard'
 
-import { appendWidget, jsonEqual, MAX_UNDO, pushUndo } from './useDashboardEditDraft'
+import { jsonEqual } from './jsonEqual'
+import { appendWidget, MAX_UNDO, pushUndo } from './useDashboardEditDraft'
 
 /** 구분용 id 를 가진 한 위젯 — 스냅샷·목록 생성기의 기본 단위. */
 const widget = (id: string): DashboardWidgetConfig => ({ id, type: 'my_tasks', count: 5, hidden: false })

@@ -12,6 +12,7 @@ import type { DashboardDevice, DashboardWidgetConfig } from '@/types/dashboard'
 import { getCatalogWidget } from '../widgets/catalogRegistry'
 import { getDashboardWidget } from '../widgets/registry'
 import { useDashboardEditDraftStore } from './DashboardEditDraftContext'
+import { jsonEqual } from './jsonEqual'
 import { type CatalogConfigPatch, DEFAULT_COUNT, entryTitle, HIGHLIGHT_DURATION_MS, MAX_WIDGETS, resolveEntries, resolveEntry } from './resolvedEntry'
 
 /** undo 스택 상한 — 넘으면 가장 오래된 스냅샷부터 버린다(편집이 길어져도 메모리가 무한히 늘지 않게). */
@@ -27,25 +28,6 @@ export const MAX_UNDO = 50
  */
 export const DASHBOARD_EDIT_CONFLICT_MESSAGE =
   '다른 곳에서 대시보드 레이아웃이 바뀌었습니다. 최신 레이아웃을 불러왔으니 확인한 뒤 다시 편집해 주세요.'
-
-/** 값이 undefined 인 키를 뺀 키 목록 — JSON 으로 저장하면 사라지는 키라 「없는 키」와 같게 본다. */
-function definedKeys(o: object): string[] {
-  return Object.keys(o).filter((k) => (o as Record<string, unknown>)[k] !== undefined)
-}
-
-/**
- * JSON 값(객체·배열·원시값)의 구조 비교 — 객체 키 순서는 무시하고, 값이 undefined 인 키는 없는 키로 본다(저장하면 같아지므로).
- * 설정 적용이 실제로 바뀐 게 있는지 가르는 데 쓴다.
- */
-export function jsonEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
-  if (Array.isArray(a) !== Array.isArray(b)) return false
-  const ka = definedKeys(a)
-  const kb = definedKeys(b)
-  if (ka.length !== kb.length) return false
-  return ka.every((k) => jsonEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
-}
 
 /**
  * undo 스택에 스냅샷을 쌓는 순수 함수 — 상한(MAX_UNDO)을 넘으면 앞(가장 오래된 것)에서 잘라낸다.
@@ -161,9 +143,13 @@ export function useDashboardEditDraft({ device, savedWidgets, savedVersion, coll
     // baseWidgets 검사는 canEnterEdit 에 들어 있지만 아래 복사의 타입 좁히기에 필요하다.
     if (!canEnterEdit || baseWidgets === undefined) return
     editSessionSeq += 1
+    // 쿼리 캐시 객체를 참조로 두지 않고 복사해 초안과 시작 레이아웃(미저장 판정 기준)이 함께 쓴다 — 편집 액션은 늘 새 배열·객체로
+    // 바꾸므로 같은 복사본을 나눠 가져도 시작 레이아웃은 그대로다.
+    const start = baseWidgets.map((w) => ({ ...w }))
     setStore({
       editDevice: device,
-      draft: baseWidgets.map((w) => ({ ...w })),
+      draft: start,
+      startDraft: start,
       undoStack: [],
       session: editSessionSeq,
       baseVersion: savedVersion,
