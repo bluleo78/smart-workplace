@@ -186,7 +186,7 @@ describe('에러 상태 다시 시도 (#134)', () => {
     expect(contacts.state.calls).toBeGreaterThan(before)
   })
 
-  // 채널 상세 500 → 「채널을 찾을 수 없습니다.」 + 다시 시도, 다시 시도가 성공하면 채널로 들어간다.
+  // 채널 상세 첫 조회 500 → 「채널을 불러오지 못했습니다」 + 다시 시도(WP-2456 — 채널 없음으로 보이지 않게), 다시 시도가 성공하면 채널로 들어간다.
   test('채널 상세 실패 — 다시 시도 버튼으로 채널에 들어간다', async () => {
     const channel = createChannel({ id: 1, name: '테스트채널' })
     const detail = failingThenOk('/api/v1/messaging/channels/1', channel)
@@ -198,11 +198,12 @@ describe('에러 상태 다시 시도 (#134)', () => {
         http.get('/api/v1/messaging/channels/1/members', () => HttpResponse.json([])),
       ],
     })
-    const notFound = await screen.findByTestId('channel-not-found', {}, { timeout: PAGE_LOAD_TIMEOUT })
-    expect(notFound).toHaveTextContent('채널을 찾을 수 없습니다.')
+    const loadError = await screen.findByTestId('channel-load-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(loadError).toHaveTextContent('채널을 불러오지 못했습니다')
+    expect(screen.queryByTestId('channel-not-found')).not.toBeInTheDocument()
     detail.state.recover()
-    await user.click(within(notFound).getByRole('button', { name: '다시 시도' }))
-    await waitFor(() => expect(screen.queryByTestId('channel-not-found')).not.toBeInTheDocument())
+    await user.click(within(loadError).getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(screen.queryByTestId('channel-load-error')).not.toBeInTheDocument())
   })
 })
 

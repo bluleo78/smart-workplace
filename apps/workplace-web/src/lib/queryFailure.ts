@@ -32,10 +32,25 @@ export function useNotFoundWithoutData(
   q: QueryFailureState & { isError: boolean; error: unknown },
   key: unknown,
 ): boolean {
-  const [last, setLast] = useState<{ key: unknown; notFound: boolean } | null>(null)
-  // 렌더 중 보정 — 지금 실패면 그 종류를 기억한다(같으면 다시 쓰지 않아 렌더가 되풀이되지 않는다).
-  const nowNotFound = q.isError && isNotFoundError(q.error)
-  if (q.isError && (last?.key !== key || last?.notFound !== nowNotFound)) setLast({ key, notFound: nowNotFound })
-  if (q.isError) return nowNotFound
-  return failedWithoutData(q) && last?.key === key && last?.notFound === true
+  return useFailureKindWithoutData(q, key, isNotFoundError) === true
+}
+
+/**
+ * 실패 종류를 다시 부르는 동안에도 잇는다(WP-1937·WP-2456) — 지금 실패면 classify(error) 결과,
+ * 데이터 없이 실패한 뒤 다시 부르는 중(failedWithoutData)이면 같은 key 로 마지막에 기억한 결과, 그 밖은 undefined.
+ * 다시 부르면 TanStack Query 가 error 를 비우므로, 종류에 따라 다른 안내를 그리는 화면이 그 사이 번쩍 바뀌지 않게 한다.
+ */
+export function useFailureKindWithoutData<T>(
+  q: QueryFailureState & { isError: boolean; error: unknown },
+  key: unknown,
+  classify: (error: unknown) => T,
+): T | undefined {
+  const [last, setLast] = useState<{ key: unknown; kind: T } | null>(null)
+  if (q.isError) {
+    // 렌더 중 보정 — 지금 실패면 그 종류를 기억한다(같으면 다시 쓰지 않아 렌더가 되풀이되지 않는다).
+    const now = classify(q.error)
+    if (last === null || last.key !== key || last.kind !== now) setLast({ key, kind: now })
+    return now
+  }
+  return failedWithoutData(q) && last !== null && last.key === key ? last.kind : undefined
 }
