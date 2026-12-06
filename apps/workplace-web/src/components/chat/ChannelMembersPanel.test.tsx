@@ -76,7 +76,7 @@ function openPanel({
   extraHandlers = [],
 }: {
   visibility?: ChannelVisibility
-  myRole?: ChannelRole
+  myRole?: ChannelRole | null
   /** 내가 멤버인가 — 기본 true. false 면 공개 채널 구경(WP-2453). */
   member?: boolean
   archived?: boolean
@@ -377,7 +377,7 @@ describe('채널 멤버 패널 — 비멤버 참여와 목록 실패(WP-2453)', 
   const OWNER_ONLY = [createChannelMember({ userId: 1, name: '채널주인', role: 'OWNER' })]
 
   test('공개 채널 비멤버 — 목록과 「채널 참여」를 보이고 「채널 나가기」는 없다', async () => {
-    openPanel({ visibility: 'PUBLIC', myRole: 'MEMBER', member: false, members: OWNER_ONLY })
+    openPanel({ visibility: 'PUBLIC', myRole: null, member: false, members: OWNER_ONLY })
     expect(await screen.findByText('채널주인')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '채널 참여' })).toBeInTheDocument()
     expect(screen.queryByTestId('channel-leave-btn')).toBeNull()
@@ -438,5 +438,22 @@ describe('채널 멤버 패널 — 비멤버 참여와 목록 실패(WP-2453)', 
     await user.click(screen.getByRole('button', { name: '다시 시도' }))
     expect(await screen.findByText('채널주인')).toBeInTheDocument()
     expect(reads).toBe(2)
+  })
+
+  // 리뷰 후속(WP-2453): 오프라인(응답 없음)이면 기본 이유에 네트워크 안내를 이어 보인다.
+  test('네트워크 오류면 네트워크 확인 안내를 보인다', async () => {
+    openPanel({ members: OWNER_ONLY, extraHandlers: [http.get(`${API}/members`, () => HttpResponse.error())] })
+    const error = await screen.findByTestId('channel-members-error')
+    expect(within(error).getByText(/네트워크 연결을 확인한 뒤 다시 시도하세요/)).toBeInTheDocument()
+  })
+
+  // 리뷰 후속(WP-2453): 서버 이유가 없으면(5xx 내부 문구·본문 없음) LoadErrorState 기본 안내를 마침표까지 그대로 쓴다.
+  test('서버 이유가 없는 실패면 기본 안내 문구를 보인다', async () => {
+    openPanel({
+      members: OWNER_ONLY,
+      extraHandlers: [http.get(`${API}/members`, () => new HttpResponse(null, { status: 500 }))],
+    })
+    const error = await screen.findByTestId('channel-members-error')
+    expect(within(error).getByText('일시적인 문제일 수 있어요. 잠시 뒤 다시 시도해 주세요.')).toBeInTheDocument()
   })
 })
