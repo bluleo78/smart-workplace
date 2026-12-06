@@ -188,14 +188,74 @@ describe('채널 헤더·설정', () => {
     expect(await screen.findByTestId('channel-not-found')).toBeInTheDocument()
   })
 
-  // WP-2455: 받아 둔 상세가 없으면(첫 조회) 500 이어도 배너만 뜬 빈 화면이 아니라 채널 없음 안내 + 「다시 시도」다.
-  test('첫 조회가 500 이면 배너 없이 채널 없음 안내와 「다시 시도」', async () => {
+  // WP-2456: 받아 둔 상세가 없는 첫 조회가 일시 오류(500)면 「없음」이 아니라 불러오기 실패 안내 + 「다시 시도」다.
+  test('첫 조회가 500 이면 채널 없음이 아니라 불러오기 실패 안내와 「다시 시도」', async () => {
     const channel = createChannel({ id: 63, name: '첫실패방', role: 'MEMBER', member: true })
     const detailHandler = http.get(`${API}/messaging/channels/63`, () => new HttpResponse(null, { status: 500 }))
     openChannel(channel, { handlers: [detailHandler] })
-    const notFound = await screen.findByTestId('channel-not-found')
-    expect(within(notFound).getByRole('button', { name: '다시 시도' })).toBeInTheDocument()
+    const err = await screen.findByTestId('channel-load-error')
+    expect(within(err).getByText('채널을 불러오지 못했습니다')).toBeInTheDocument()
+    expect(within(err).getByRole('button', { name: '다시 시도' })).toBeInTheDocument()
+    expect(screen.queryByTestId('channel-not-found')).not.toBeInTheDocument()
     expect(screen.queryByTestId('channel-detail-refetch-error')).not.toBeInTheDocument()
+  })
+
+  test('첫 조회 500 뒤 다시 시도에 성공하면 채널이 열린다', async () => {
+    let failNext = true
+    const channel = createChannel({ id: 64, name: '재시도방', role: 'MEMBER', member: true })
+    const detailHandler = http.get(`${API}/messaging/channels/64`, () => {
+      if (failNext) {
+        failNext = false
+        return new HttpResponse(null, { status: 500 })
+      }
+      return HttpResponse.json(channel)
+    })
+    openChannel(channel, { handlers: [detailHandler] })
+    const err = await screen.findByTestId('channel-load-error')
+    fireEvent.click(within(err).getByRole('button', { name: '다시 시도' }))
+    const header = await screen.findByTestId('channel-header')
+    expect(within(header).getByRole('heading', { level: 1, name: '재시도방' })).toBeInTheDocument()
+    expect(screen.queryByTestId('channel-load-error')).not.toBeInTheDocument()
+  })
+
+  test('다시 시도 중(응답 전)에도 불러오기 실패 안내가 남는다', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    let calls = 0
+    const channel = createChannel({ id: 65, name: '대기방', role: 'MEMBER', member: true })
+    const detailHandler = http.get(`${API}/messaging/channels/65`, async () => {
+      calls += 1
+      if (calls === 1) return new HttpResponse(null, { status: 500 })
+      await gate
+      return HttpResponse.json(channel)
+    })
+    openChannel(channel, { handlers: [detailHandler] })
+    const err = await screen.findByTestId('channel-load-error')
+    fireEvent.click(within(err).getByRole('button', { name: '다시 시도' }))
+    // 단언이 실패해도 붙잡은 응답을 풀어 요청이 정리 뒤까지 남지 않게 한다.
+    try {
+      await waitFor(() => expect(calls).toBe(2))
+      expect(screen.getByTestId('channel-load-error')).toBeInTheDocument()
+      expect(screen.queryByText('불러오는 중…')).not.toBeInTheDocument()
+      // 같은 다시 시도 단추가 남아 잠겨 있다 — 단추가 바뀌지 않아야 초점이 body 로 빠지지 않는다.
+      expect(within(err).getByRole('button', { name: '다시 시도' })).toHaveAttribute('aria-busy', 'true')
+    } finally {
+      release()
+    }
+    await screen.findByTestId('channel-header')
+  })
+
+  test('첫 조회 500 뒤 다시 시도가 404 면 채널 없음 안내', async () => {
+    let calls = 0
+    const channel = createChannel({ id: 66, name: '사라진방', role: 'MEMBER', member: true })
+    const detailHandler = http.get(`${API}/messaging/channels/66`, () => {
+      calls += 1
+      return new HttpResponse(null, { status: calls === 1 ? 500 : 404 })
+    })
+    openChannel(channel, { handlers: [detailHandler] })
+    const err = await screen.findByTestId('channel-load-error')
+    fireEvent.click(within(err).getByRole('button', { name: '다시 시도' }))
+    expect(await screen.findByTestId('channel-not-found')).toBeInTheDocument()
   })
 
   test('채널 번호가 숫자가 아니면 채널 없음 안내만 있고 「다시 시도」는 없다', async () => {

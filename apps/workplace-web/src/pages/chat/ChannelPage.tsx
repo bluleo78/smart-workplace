@@ -44,7 +44,7 @@ import { useReadBaselineDetail } from '@/hooks/useReadBaselineDetail'
 import { buildChannelContext } from '@/lib/aiScreenContext/builders/messaging'
 import { shouldAutoShowCatchup } from '@/lib/catchupGate'
 import { catchupWatermark } from '@/lib/catchupWatermark'
-import { channelDetailNotFound } from '@/lib/channelDetailState'
+import { useChannelDetailView } from '@/lib/channelDetailState'
 import { channelEmptyAction } from '@/lib/chatEmptyAction'
 import { chatEntryAnchor } from '@/lib/chatEntryAnchor'
 import { channelMentionCandidates } from '@/lib/mentionCandidates'
@@ -91,6 +91,12 @@ export default function ChannelPage() {
   const channelId = id ? Number(id) : undefined
   const { user } = useAuth()
   const detail = useChannelDetail(channelId)
+  // 주소의 채널 번호가 1 이상의 정수가 아니면(/chat/channels/abc) 조회가 시작되지 않아 「불러오는 중…」에 멈췄다(WP-925).
+  // 없는 채널과 같게 안내하되, 다시 해도 소용없으니 「다시 시도」는 두지 않는다.
+  const validChannelId = Number.isInteger(channelId) && (channelId ?? 0) > 0
+  // 화면 갈래(WP-2456) — 404 등 영구 오류는 존재 은닉(채널 없음), 첫 조회의 일시 오류는 불러오기 실패 안내(다시 시도 중에도 유지),
+  // 받아 둔 상세 + 일시 오류는 화면 유지(WP-2455). 훅이라 조기 return 보다 위에 둔다.
+  const view = useChannelDetailView(detail, validChannelId, channelId)
   // 탭 제목 — 「# {채널} · 대화」(WP-814).
   useDocumentTitle([detail.data && `# ${detail.data.name}`, '대화'])
   const messagesQuery = useChannelMessages(channelId)
@@ -181,11 +187,7 @@ export default function ChannelPage() {
     : { id: 0, name: '', kind: 'HUMAN' as UserKind }
   const create = useCreateMessage(channelId ?? 0, me)
 
-  // 주소의 채널 번호가 1 이상의 정수가 아니면(/chat/channels/abc) 조회가 시작되지 않아 「불러오는 중…」에 멈췄다(WP-925).
-  // 없는 채널과 같게 안내하되, 다시 해도 소용없으니 「다시 시도」는 두지 않는다.
-  const validChannelId = Number.isInteger(channelId) && (channelId ?? 0) > 0
-  // 비공개 비멤버 등 404 → 존재 은닉(채널 없음 안내). 받아 둔 상세 + 일시 오류는 화면 유지(WP-2455).
-  if (channelDetailNotFound({ validId: validChannelId, isError: detail.isError, hasData: detail.data != null, error: detail.error })) {
+  if (view === 'not-found') {
     return (
       <div
         className="flex h-full flex-col items-center justify-center gap-2 text-muted-foreground"
@@ -197,6 +199,10 @@ export default function ChannelPage() {
         )}
       </div>
     )
+  }
+
+  if (view === 'load-error') {
+    return <LoadErrorState title="채널을 불러오지 못했습니다" queries={[detail]} testId="channel-load-error" />
   }
 
   if (!detail.data) {
