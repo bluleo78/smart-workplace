@@ -477,6 +477,24 @@ describe('메일 AI·처리 (#855)', () => {
     await expect(tool(c, 'accept_mail_todo').handler({ id: 7, projectKey: 'WP', dueDate: '2026-02-30' })).rejects.toThrow();
     expect(c.acceptMailTodo).not.toHaveBeenCalled();
   });
+  // 리뷰 후속: regex 를 통과하지 못한 값도 refine 이 돌아 RangeError 가 새던 것 — 검증 오류(ZodError)로 돌아가야 한다.
+  it.each(['tomorrow', '2026-13-01', '2026-00-10'])('리뷰 후속: accept_mail_todo → dueDate %s 는 RangeError 가 아니라 검증 오류', async (dueDate) => {
+    const c = mockClient();
+    const err = await tool(c, 'accept_mail_todo').handler({ id: 7, projectKey: 'WP', dueDate }).catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(RangeError);
+    expect((err as Error).name).toBe('ZodError');
+    expect(c.acceptMailTodo).not.toHaveBeenCalled();
+  });
+  it('리뷰 후속: accept_mail_todo → 공백만 있는 title 은 거절하고 앞뒤 공백은 지워 보낸다', async () => {
+    const c = mockClient();
+    await expect(tool(c, 'accept_mail_todo').handler({ id: 7, projectKey: 'WP', title: '   ' })).rejects.toThrow();
+    expect(c.acceptMailTodo).not.toHaveBeenCalled();
+    await tool(c, 'accept_mail_todo').handler({ id: 7, projectKey: 'WP', title: '  견적서 보내기 ' });
+    expect(c.acceptMailTodo).toHaveBeenCalledWith(7, { projectKey: 'WP', title: '견적서 보내기' });
+  });
+  it('리뷰 후속: accept_mail_todo 설명은 created:false 면 인자가 반영되지 않음을 밝힌다', () => {
+    expect(tool(mockClient(), 'accept_mail_todo').description).toContain('args ignored');
+  });
 
   it('WP-2396: list_mail_todos → DONE 목록의 행 status 는 DONE 으로 고쳐 싣는다', async () => {
     const c = mockClient();
@@ -486,6 +504,29 @@ describe('메일 AI·처리 (#855)', () => {
     });
     const res = JSON.parse(String(await tool(c, 'list_mail_todos').handler({ status: 'DONE' })));
     expect(res.items[0]).toMatchObject({ id: 7, status: 'DONE', issueKey: 'WP-9' });
+  });
+  // 리뷰 후속: 「완료된 듯」(이슈 열림·완료 확정 대기) 행까지 DONE 으로 덮으면 AI 가 끝난 일로 말한다 — LIKELY_DONE 으로 가른다.
+  it('리뷰 후속: list_mail_todos → DONE 목록의 「완료된 듯」 행은 LIKELY_DONE, 자동 완료 행은 DONE', async () => {
+    const c = mockClient();
+    (c.listMailTodos as ReturnType<typeof vi.fn>).mockResolvedValue({
+      items: [
+        { id: 8, kind: 'MY_TASK', status: 'ACCEPTED', title: '견적서 보내기', issueKey: 'WP-10', likelyDoneKind: 'DONE', likelyDoneAt: '2026-12-06T01:00:00Z' },
+        { id: 7, kind: 'AWAITING_REPLY', status: 'ACCEPTED', title: '자료 받기', issueKey: 'WP-9', autoCompletedAt: '2026-12-06T00:00:00Z', likelyDoneKind: null },
+      ],
+      suggestedCount: 0, acceptedCount: 0, doneCount: 2, defaultProjectKey: null,
+    });
+    const res = JSON.parse(String(await tool(c, 'list_mail_todos').handler({ status: 'DONE' })));
+    expect(res.items.map((r: { id: number; status: string }) => [r.id, r.status])).toEqual([[8, 'LIKELY_DONE'], [7, 'DONE']]);
+    expect(res.items[0]).toMatchObject({ likelyDoneKind: 'DONE' });
+  });
+  it('리뷰 후속: list_mail_todos → DONE 이 아닌 목록은 행 status 를 그대로 싣는다', async () => {
+    const c = mockClient();
+    (c.listMailTodos as ReturnType<typeof vi.fn>).mockResolvedValue({
+      items: [{ id: 7, kind: 'MY_TASK', status: 'ACCEPTED', title: '견적서 보내기', issueKey: 'WP-9' }],
+      suggestedCount: 0, acceptedCount: 1, doneCount: 0, defaultProjectKey: null,
+    });
+    const res = JSON.parse(String(await tool(c, 'list_mail_todos').handler({ status: 'ACCEPTED' })));
+    expect(res.items[0].status).toBe('ACCEPTED');
   });
 
 
