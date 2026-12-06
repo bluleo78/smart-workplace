@@ -1,6 +1,6 @@
 // 모바일 헤더·내비게이션 UI/UX 보정(U1, WP-121) — 상세 헤더 병합(한 줄), 헤더 액션 ⋯ 접기,
 // 탭 루트 헤더 규격 통일, 메일 계정 없음 빈 상태, 탭바 활성 폴백·알림 푸시 화면을 고정한다.
-// 여기엔 헤더 기하·글꼴·가로 넘침(@layout), ⋯ 메뉴 바깥 누르기/Esc(@input), 실제 히스토리에 기대는 ‹ 복귀(@platform)만 남긴다.
+// 여기엔 헤더 기하·글꼴·가로 넘침(@layout)과 목록 복귀 배선만 남긴다(⋯ 메뉴의 Esc·바깥 누르기 닫기는 headersNav.test.tsx 로 옮겼다).
 // ⋯ 메뉴 항목 구성(보관 채널)·메뉴 삭제 → DELETE·이동, 연락처 생성 payload, 탭바 활성 폴백·알림 고정, 작업 탭 제목,
 // 첨부 모아보기 뒤로가기 바는 src/pages/mobile/headersNav.test.tsx 가 지킨다(WP-981).
 import type { Page } from '@playwright/test'
@@ -8,10 +8,9 @@ import type { Page } from '@playwright/test'
 import { member, memberDetail, page as makeContactPage } from '../../factories/contacts.factory'
 import { detail as mailDetail, mailAccount, summary as mailSummary } from '../../factories/mail.factory'
 import { createIssue, createIssueDetail } from '../../factories/issue.factory'
-import { createMember, createProject } from '../../factories/project.factory'
+import { createProject } from '../../factories/project.factory'
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, expectNoHorizontalOverflow, stubChat, test } from '../../fixtures/mobile.fixture'
-import { dismissByOutsideClick } from '../../fixtures/wait'
 
 const KEY = 'WP'
 const NUM = 2
@@ -66,20 +65,6 @@ test('이슈 상세: ‹·이슈 키·⋯·✦ 가 한 줄 헤더에 있고 액�
   await expectNoHorizontalOverflow(page)
 })
 
-test('⋯ 메뉴는 바깥을 누르거나 Esc 로 닫힌다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await stubIssueDetail(page)
-  await page.goto(`/projects/${KEY}/issues/${NUM}`)
-  const menu = page.getByTestId('mobile-header-more-menu')
-  await page.getByTestId('mobile-header-more').click()
-  await expect(menu).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(menu).toBeHidden()
-  await page.getByTestId('mobile-header-more').click()
-  await expect(menu).toBeVisible()
-  // 바깥 클릭 감지가 열린 직후 등록되기 전이면 무시되므로 닫힐 때까지 다시 누른다(WP-225).
-  await dismissByOutsideClick(page, menu, { x: 200, y: 500 })
-})
-
 test('프로젝트 상세: ＋ 새 이슈·설정은 인라인, 사이클·타임라인은 탭 줄(WP-1477)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.route(`**/api/v1/projects/${KEY}`, (r) => r.fulfill({ json: createProject() }))
   await page.goto(`/projects/${KEY}`)
@@ -95,21 +80,6 @@ test('프로젝트 상세: ＋ 새 이슈·설정은 인라인, 사이클·타�
   await expect(page).toHaveURL(new RegExp(`/projects/${KEY}/settings$`))
 })
 
-test('프로젝트 사이클 탭 딥링크: ‹ 는 이슈 탭과 같이 작업 목록으로 간다(탭은 하위 화면이 아니다, WP-1477)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await page.route(`**/api/v1/projects/${KEY}`, (r) => r.fulfill({ json: createProject() }))
-  await page.route(`**/api/v1/projects/${KEY}/cycles`, (r) => r.request().method() === 'GET' ? r.fulfill({ json: [] }) : r.fallback())
-  await page.route(`**/api/v1/projects/${KEY}/cycles/progress`, (r) => r.fulfill({ json: [] }))
-  // 「새 사이클」은 프로젝트 OWNER 만 보인다(WP-1008).
-  await page.route(`**/api/v1/projects/${KEY}/members`, (r) => r.fulfill({ json: [createMember({ userId: 1, role: 'OWNER' })] }))
-  await page.goto(`/projects/${KEY}/cycles`)
-  await expectSingleMergedHeader(page, 'page-header')
-  // 병합 헤더에선 페이지 icon(←) 을 그리지 않아 뒤로가기가 두 개가 되지 않는다.
-  await expect(page.getByRole('button', { name: '프로젝트로 돌아가기' })).toHaveCount(0)
-  await expect(page.getByTestId('cycle-new')).toBeVisible()
-  await page.getByTestId('mobile-back').click()
-  await expect(page).toHaveURL(/\/tasks$/)
-})
-
 test('채널 상세: 채널 헤더가 ‹·✦ 를 품은 한 줄 헤더이고, 항목이 파일 하나면 ⋯ 없이 인라인', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await stubChat(page)
   await page.goto('/chat/channels/1')
@@ -120,12 +90,6 @@ test('채널 상세: 채널 헤더가 ‹·✦ 를 품은 한 줄 헤더이고, 
   await expect(page.getByTestId('mobile-header-more')).toHaveCount(0)
   await expect(page.getByTestId('channel-header').getByTestId('channel-files-button')).toBeVisible()
   await expectNoHorizontalOverflow(page)
-})
-
-test('설정 상세: 설정 페이지 제목이 병합 헤더 제목이 된다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await page.goto('/settings/notifications')
-  await expectSingleMergedHeader(page, 'page-header')
-  await expect(page.getByTestId('mobile-back-title')).toHaveText('알림')
 })
 
 test('메일 본문: 목록 헤더(업무·동기화) 대신 ‹·메일 제목·✦ 한 줄 헤더, ‹ 로 목록 복귀', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -207,42 +171,4 @@ test('탭 루트 헤더 규격이 홈·채팅·캘린더에서 같다(높이 56,
   // 「?」 단추 44px 와 앞 간격 gap-1(4px)로 ☰ 가 48px 왼쪽으로 온다(예전 하한 230 → 182) — 제목 자리를 넘지 않는지만 본다.
   expect(trigger.x).toBeGreaterThan(182)
   await expectNoHorizontalOverflow(page)
-})
-
-test('메일 계정 없음: "메일" 헤더·🔔 와 가운데 빈 상태, 연결 버튼은 메일 설정으로', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await mockApi(page, 'GET', '/api/v1/mail/accounts', [])
-  await page.goto('/mail')
-  const header = page.getByTestId('page-header')
-  await expect(header.locator('h1')).toHaveText('메일')
-  await expect(header.getByTestId('mobile-bell')).toBeVisible()
-  await expect(page.getByTestId('mail-empty-accounts')).toContainText('연결된 메일 계정이 없습니다')
-  const cta = page.getByTestId('mail-connect-account')
-  expect((await cta.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-  await cta.click()
-  await expect(page).toHaveURL(/\/settings\/mail$/)
-})
-
-test('알림(탭 미고정): 🔔 로 여는 푸시 화면 — ‹ 알림 헤더·모두 읽음, 탭바 없음, ‹ 는 이전 화면으로', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await mockApi(page, 'GET', '/api/v1/notifications', [])
-  await mockApi(page, 'GET', '/api/v1/notifications/unread-count', { count: 0 })
-  await page.goto('/chat')
-  await page.getByTestId('mobile-bell').click()
-  await expect(page).toHaveURL(/\/notifications$/)
-  const header = page.getByTestId('notifications-header')
-  await expect(header.getByTestId('mobile-back-title')).toHaveText('알림')
-  // '모두 읽음' 은 헤더 안(별도 한 줄 없음).
-  await expect(header.getByTestId('inbox-mark-all')).toBeVisible()
-  await expect(page.getByTestId('mobile-tabbar')).toHaveCount(0)
-  await expectNoHorizontalOverflow(page)
-  await header.getByTestId('mobile-back').click()
-  await expect(page).toHaveURL(/\/chat$/)
-})
-
-test('알림 딥링크(탭 미고정): ‹ 는 홈으로', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await mockApi(page, 'GET', '/api/v1/notifications', [])
-  await mockApi(page, 'GET', '/api/v1/notifications/unread-count', { count: 0 })
-  await page.goto('/notifications')
-  await page.getByTestId('mobile-back').click()
-  await expect(page).toHaveURL(/\/$/)
 })

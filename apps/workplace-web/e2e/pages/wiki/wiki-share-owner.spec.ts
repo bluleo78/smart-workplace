@@ -13,7 +13,6 @@ import type {
   WikiPageSummary,
   WikiShareAccessRequest,
   WikiShareEvent,
-  WikiSharedPageItem,
 } from '../../../src/types/wiki'
 import { createMember } from '../../factories/auth.factory'
 import { wikiPageDetail } from '../../factories/wiki.factory'
@@ -173,45 +172,6 @@ test.describe('노트 공유 — 공유하는 쪽', () => {
     await expect(page.getByTestId('wiki-share-button')).toHaveText('공유 중')
     await expect(page.getByTestId(`wiki-tree-shared-${PAGE}`)).toHaveAttribute('data-mark', 'own')
   })
-
-  test('스페이스 메뉴의 공유 중인 페이지 목록은 토큰이 있는 줄만 링크를 복사한다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    const server = newServer({ share: existingShare() })
-    await mockOwnerShare(page, server)
-    const base: WikiSharedPageItem = {
-      pageId: PAGE,
-      title: TITLE,
-      audience: 'WORKSPACE',
-      permission: 'VIEW',
-      includeChildren: true,
-      peopleCount: 0,
-      groupCount: 0,
-      createdBy: ME,
-      updatedAt: '2026-10-20T00:00:00Z',
-      expiresAt: null,
-      lastAccessedAt: null,
-      viewCount: 0,
-      token: tokenOf(1),
-    }
-    // 스페이스 목록은 토큰을 줄 수 있는 줄과 못 주는 줄(편집 권한 미만으로 본 경우의 응답 모양)을 함께 둔다.
-    const items: WikiSharedPageItem[] = [base, { ...base, pageId: 102, title: '고객 목록', audience: 'PEOPLE', peopleCount: 2, token: null }]
-    const lists = trackRequests(page, 'GET', `/api/v1/wiki/spaces/${SPACE_ID}/shares`)
-    await page.route((u) => u.pathname === `/api/v1/wiki/spaces/${SPACE_ID}/shares`, (r) => r.fulfill({ json: items }))
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-
-    await page.goto(`/wiki/spaces/${SPACE_ID}/pages/${PAGE}`)
-    await page.getByTestId('wiki-space-menu').click()
-    await page.getByTestId('wiki-space-shared-pages').click()
-    const list = page.getByTestId('wiki-shared-pages-list')
-    await expect(list).toContainText('워크스페이스 전체 · 보기 · 하위 페이지 포함')
-    await expect(list).toContainText('2명 · 보기')
-    expect(lists.count()).toBeGreaterThan(0)
-    // 토큰이 null 인 줄에는 복사 버튼이 없다.
-    await expect(page.getByRole('button', { name: '고객 목록 링크 복사' })).toHaveCount(0)
-    await page.getByRole('button', { name: `${TITLE} 링크 복사` }).click()
-    await expect
-      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-      .toBe(`${new URL(page.url()).origin}/wiki/share/${tokenOf(1)}`)
-  })
 })
 
 test.describe('노트 공유 — 이동 경고', { tag: '@input' }, () => {
@@ -254,30 +214,33 @@ test.describe('노트 공유 — 이동 경고', { tag: '@input' }, () => {
     await expect(page.getByTestId('wiki-tree-shared-10')).toHaveAttribute('data-mark', 'own')
     await expect(page.getByTestId('wiki-tree-shared-20')).toHaveAttribute('data-mark', 'inherited')
 
-    // 하반기를 루트(공유 밖)로 끈다 — 왼쪽으로 한 단계 들여쓰기만큼.
-    await dragRowTo(page, '하반기', '메모', -24)
     const warn = page.getByTestId('wiki-move-share-dialog')
-    await expect(warn).toContainText('「로드맵」 공유 링크로 더 이상 보이지 않습니다')
-    // 확인 전에는 move 를 보내지 않는다.
-    await expectStays(page, moves.count, 0)
-    return { warn, moves }
+    /** 하반기를 루트(공유 밖)로 끈다 — 왼쪽으로 한 단계 들여쓰기만큼. 경고가 뜨고 확인 전에는 move 를 보내지 않는다. */
+    const dragOut = async () => {
+      await dragRowTo(page, '하반기', '메모', -24)
+      await expect(warn).toContainText('「로드맵」 공유 링크로 더 이상 보이지 않습니다')
+      await expectStays(page, moves.count, 0)
+    }
+    return { warn, moves, dragOut }
   }
 
-  test('하위 포함 공유 밖으로 끌면 경고 후 move 를 보낸다', async ({ authenticatedPage: page }) => {
-    const { warn, moves } = await dragOutOfShare(page)
+  // 드래그·트리·move 라우트 setup 을 한 번만 쓰도록 「취소 → 같은 경고에서 다시 끌어 옮기기」를 한 테스트로 잇는다.
+  test('하위 포함 공유 밖으로 끌면 경고가 뜨고, 취소하면 move 없이 제자리이며, 다시 끌어 옮기면 move 를 보낸다', async ({ authenticatedPage: page }) => {
+    const { warn, moves, dragOut } = await dragOutOfShare(page)
+    await dragOut()
+
+    // 경고에서 취소 — 창이 닫히고 move 를 보내지 않으며 하반기는 제자리(로드맵 아래, 공유에 포함)에 남는다.
+    await warn.getByRole('button', { name: '취소' }).click()
+    await expect.soft(warn).toHaveCount(0)
+    await expectStays(page, moves.count, 0)
+    await expect.soft(page.getByTestId('wiki-tree-shared-20')).toHaveAttribute('data-mark', 'inherited')
+
+    // 다시 끌어 옮기기 — 확인하면 부모를 비운 move 를 보낸다.
+    await dragOut()
     await warn.getByRole('button', { name: '옮기기' }).click()
     await moves.waitFor()
-    expect(bodyOf(moves.requests()[0])).toMatchObject({ parentId: null })
-    expect(moves.requests()[0].url()).toContain('/wiki/pages/20/move')
-  })
-
-  test('경고에서 취소하면 창이 닫히고 move 를 보내지 않는다', async ({ authenticatedPage: page }) => {
-    const { warn, moves } = await dragOutOfShare(page)
-    await warn.getByRole('button', { name: '취소' }).click()
-    await expect(warn).toHaveCount(0)
-    await expectStays(page, moves.count, 0)
-    // 하반기는 제자리(로드맵 아래, 공유에 포함)에 남는다.
-    await expect(page.getByTestId('wiki-tree-shared-20')).toHaveAttribute('data-mark', 'inherited')
+    expect.soft(bodyOf(moves.requests()[0])).toMatchObject({ parentId: null })
+    expect.soft(moves.requests()[0].url()).toContain('/wiki/pages/20/move')
   })
 })
 

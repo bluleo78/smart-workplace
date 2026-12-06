@@ -1,7 +1,8 @@
 // 노트 「상자」(WP-1303) — 슬래시 「상자」·「상자로 감싸기」로 만들고, 상자 테두리·여백을 눌러 통째 선택하면 상자 막대(꾸미기·↑/↓ 줄 추가·
 // 글만 남기기·삭제)가 뜨며, 통째 선택 키(Enter·↓·↑·Esc·Backspace)로 상자 밖으로 오가는지. 여백 누르기가 어느 노드에 떨어지는지·실제 키가
 // 숨은 선택을 어떻게 지나는지·떠 있는 막대 단추 누르기가 핵심이라 실제 브라우저로 본다(@input). 동시 편집 중 막대 유지는 동기화 테스트 서버로(@platform).
-// 상자 명령·키 규칙의 문서 결과·동시 편집 병합 판정은 src/components/wiki/wikiBox.test.ts 가 지킨다.
+// 상자 명령·키 규칙의 문서 결과·동시 편집 병합 판정은 src/components/wiki/wikiBox.test.ts, 막대 줄 추가·글만 남기기·삭제 단추 배선은 WikiBoxToolbar.test.tsx,
+// 서식 막대의 「상자로 감싸기」는 WikiAiBubbleToolbar.test.tsx 가 지킨다.
 import type { Locator, Page } from '@playwright/test'
 
 import { expect, test } from '../../fixtures/auth.fixture'
@@ -63,23 +64,6 @@ test.describe('노트 상자 (WP-1303)', { tag: '@input' }, () => {
       .toContain([`<div style="${BASIC_STYLE}">`, '', '상자 안 글', '', '</div>', '', '밖 글'].join('\n'))
   })
 
-  test('글을 고르고 「상자로 감싸기」를 누르면 고른 블록이 상자로 감싸지고 상자 막대가 뜬다', async ({ authenticatedPage: page }) => {
-    const pageId = 82
-    await openNote(page, pageId, '첫 줄\n\n둘째 줄\n\n셋째 줄')
-    // 첫 줄부터 둘째 줄까지 고른다 — 고른 범위가 닿은 블록이 감싸진다. Home·End 는 쓰지 않는다(macOS Chromium 에서는 줄이 아니라 문서 끝까지 고른다).
-    await page.locator('.ProseMirror p', { hasText: '첫 줄' }).click()
-    await page.keyboard.press('Shift+ArrowDown')
-    await page.getByTestId('wiki-format-tb-box').click()
-
-    const box = page.locator('.ProseMirror [data-wiki-html-box]')
-    await expect(box.locator('p')).toHaveText(['첫 줄', '둘째 줄'])
-    await expect(box).toHaveClass(SELECTED)
-    await expect(page.getByTestId('wiki-box-toolbar')).toBeVisible()
-    await expect(page.locator('.ProseMirror > p')).toHaveText(['셋째 줄'])
-    await shot(page, 'box-wrapped-basic')
-    await expect.poll(() => savedMarkdown(page, pageId)).toContain([`<div style="${BASIC_STYLE}">`, '', '첫 줄', '', '둘째 줄', '', '</div>'].join('\n'))
-  })
-
   test('들여온 카드도 위 여백을 누르면 통째 선택돼 상자 막대가 뜨고, 안 글을 누르면 보통 글 편집이다', async ({ authenticatedPage: page }) => {
     await openNote(page, 83, `앞 문단\n\n${CARD}\n\n뒤 문단`)
     const card = page.locator('.ProseMirror [data-wiki-html-box]')
@@ -104,43 +88,6 @@ test.describe('노트 상자 (WP-1303)', { tag: '@input' }, () => {
     await expect(card).toHaveText('카드 글!')
   })
 
-  test('상자 막대 — ↑ 줄 추가·↓ 줄 추가는 상자 밖 바로 위·아래에 새 줄을 만들고, 글만 남기기는 모양을 떼고, 삭제는 상자째 지운다', async ({
-    authenticatedPage: page,
-  }) => {
-    const pageId = 84
-    await openNote(page, pageId, `앞 문단\n\n${CARD}\n\n뒤 문단`)
-    const card = page.locator('.ProseMirror [data-wiki-html-box]')
-    const toolbar = page.getByTestId('wiki-box-toolbar')
-    const top = page.locator('.ProseMirror > p')
-
-    await clickTopPadding(page, card)
-    await toolbar.getByTestId('wiki-box-line-above').click()
-    await page.keyboard.type('위 새 줄')
-    await expect(top).toHaveText(['앞 문단', '위 새 줄', '뒤 문단'])
-
-    await clickTopPadding(page, card)
-    await toolbar.getByTestId('wiki-box-line-below').click()
-    await page.keyboard.type('아래 새 줄')
-    await expect(top).toHaveText(['앞 문단', '위 새 줄', '아래 새 줄', '뒤 문단'])
-    await expect(card).toHaveText('카드 글')
-
-    await clickTopPadding(page, card)
-    await toolbar.getByTestId('wiki-box-unwrap').click()
-    await expect(card).toHaveCount(0)
-    await expect(top).toHaveText(['앞 문단', '위 새 줄', '카드 글', '아래 새 줄', '뒤 문단'])
-    await expect.poll(() => savedMarkdown(page, pageId)).toContain('위 새 줄\n\n카드 글\n\n아래 새 줄')
-
-    // 삭제 — 새 상자를 감싸 만든 뒤 지운다.
-    await page.locator('.ProseMirror p', { hasText: '카드 글' }).dblclick()
-    await page.getByTestId('wiki-format-tb-box').click()
-    await expect(card).toHaveClass(SELECTED)
-    await toolbar.getByTestId('wiki-box-delete').click()
-    await expect(card).toHaveCount(0)
-    await expect(top).toHaveText(['앞 문단', '위 새 줄', '아래 새 줄', '뒤 문단'])
-  })
-
-  // WP-1304 — 꾸미기 창은 떠 있는 막대 안에서 열려 실제 누르기가 편집기 포커스·상자 통째 선택을 지키는지, 고른 모양이 테마 변수까지 풀려
-  // 그려지는지(jsdom 은 CSS 변수를 풀지 못한다)를 본다. 항목별 style 계산·실행 취소·CSS 직접 고치기 정리는 WikiBoxStylePanel.test.tsx.
   test('상자 꾸미기 — 「꾸미기」로 막대 아래에 창이 열리고, 모양·여백을 누르면 상자가 바로 바뀌며 Esc 로 창만 닫힌다', async ({
     authenticatedPage: page,
   }) => {

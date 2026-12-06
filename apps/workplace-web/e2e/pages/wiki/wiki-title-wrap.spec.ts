@@ -7,9 +7,9 @@ import path from 'node:path'
 
 import { wikiPageDetail } from '../../factories/wiki.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { pressMacChromeImeEnter } from '../../fixtures/ime'
 import { envShot, leaveAllCollabPeers } from '../../fixtures/collab'
 import { mockGatedEvents } from '../../fixtures/gatedEvents'
-import { pressMacChromeImeEnter } from '../../fixtures/ime'
 import { expectStays, resizeAndSettle } from '../../fixtures/wait'
 import { mockWikiPageEditor, wikiEditorOpener } from '../../fixtures/wiki-mock'
 
@@ -84,22 +84,32 @@ test.describe('데스크톱 1440', () => {
     await expect.poll(() => puts.lastBody<{ title: string }>()?.title).toBe('앞가 나!뒤')
   })
 
-  test('한글 조합 중 Enter 는 글자 확정만 하고 본문으로 옮기지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await openNote(page, '회의록')
+  // 개행이 든 제목 노트 하나로 「한 줄로 보임·저장 안 함」과 「조합 Enter 는 확정만, 일반 Enter 는 본문으로」를 잇는다(setup 1회).
+  // 조합 Enter 와 일반 Enter 의 포커스 이동은 여기서 본다. macOS 꼬리 Enter 는 아래 별도 테스트 — 본문 이동(ProseMirror 포커스)은 동기화 서버가 첫 동기화를 마쳐야 생겨서 jsdom 페이지 테스트(silentCollab)로는 관찰할 수 없어 E2E 에 남겼다(WP-2419 리뷰).
+  test('개행이 든 채 저장된 제목(API·MCP)도 한 줄로 보이고 열기만 해서는 저장하지 않으며, 한글 조합 중 Enter 는 확정만 하고 일반 Enter 는 본문으로 옮긴다', { tag: ['@layout', '@input'] }, async ({ authenticatedPage: page }) => {
+    const puts = await openNote(page, '첫 줄\r\n둘째 줄\n셋째 줄')
     const field = titleField(page)
+    await expect.soft(field).toHaveValue('첫 줄 둘째 줄 셋째 줄')
+    expect.soft((await fieldMetrics(field)).clientHeight).toBe(LINE_PX)
     await field.click()
+    await field.blur()
+    await expectStays(page, () => puts.count(), 0)
+
     // 조합 중 Enter keydown(isComposing) — IME 가 실제로 보내는 형태를 그대로 디스패치한다.
+    await field.click()
     await field.evaluate((el) =>
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })),
     )
-    await expect(field).toBeFocused()
-    await expect(field).toHaveValue('회의록')
+    await expect.soft(field).toBeFocused()
+    await expect.soft(field).toHaveValue('첫 줄 둘째 줄 셋째 줄')
     // 조합이 아닌 Enter 는 그대로 본문으로 옮긴다.
     await field.press('Enter')
-    await expect(page.locator('.ProseMirror')).toBeFocused()
-    await expect(field).toHaveValue('회의록')
+    await expect.soft(page.locator('.ProseMirror')).toBeFocused()
+    await expect.soft(field).toHaveValue('첫 줄 둘째 줄 셋째 줄')
   })
 
+  // macOS Chrome 한글 IME — 조합 Enter 뒤 compositionend 와 함께 오는 조합 아닌 꼬리 Enter 는 본문으로 옮기지 않고, 그 뒤 Enter 는 옮긴다.
+  // jsdom 은 본문 에디터가 동기화 전엔 그려지지 않아(skeleton) 「포커스가 본문으로 갔는가」를 잴 수 없어 E2E 로 둔다.
   test('macOS Chrome 한글 IME — 조합 Enter 뒤 compositionend 와 함께 오는 조합 아닌 Enter 한 번도 본문으로 옮기지 않는다', { tag: '@input' }, async ({
     authenticatedPage: page,
   }) => {
@@ -112,16 +122,6 @@ test.describe('데스크톱 1440', () => {
     // 무시는 한 번뿐 — 이어 누른 Enter 는 본문으로 옮긴다.
     await field.press('Enter')
     await expect(page.locator('.ProseMirror')).toBeFocused()
-  })
-
-  test('개행이 든 채 저장된 제목(API·MCP)도 한 줄로 보이고, 열기만 해서는 저장하지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    const puts = await openNote(page, '첫 줄\r\n둘째 줄\n셋째 줄')
-    const field = titleField(page)
-    await expect(field).toHaveValue('첫 줄 둘째 줄 셋째 줄')
-    expect((await fieldMetrics(field)).clientHeight).toBe(LINE_PX)
-    await field.click()
-    await field.blur()
-    await expectStays(page, () => puts.count(), 0)
   })
 
   test('다른 곳에서 제목이 길게 바뀌면 새로고침 없이 높이가 늘어 다 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

@@ -3,8 +3,9 @@
 // 상태 변경 뒤 목록 검색 캐시 무효화는 브라우저 없이 판정되므로
 // e2e/pages/projects/{issue-title-body-edit,issue-delete,issue-update-cache-invalidation}.spec.ts 에서 옮겼다.
 // 편집을 끝낸 뒤 포커스가 편집을 연 컨트롤로 돌아오는 것(WP-813)도 jsdom 포커스로 판정돼 여기서 지킨다(WP-2431).
-// E2E 에 남는 것: 한글 IME 조합 Enter/Esc·저장 실패 뒤 포커스·실제 마우스 드래그 선택(WP-1412)(@input, e2e/pages/projects/issue-title-body-edit.spec.ts),
-// 긴 제목 줄바꿈·편집 버튼 계산 opacity·본문 입력칸 높이(@layout)·삭제 확인 버튼 글자 대비(@layout, issue-delete.spec.ts), SPA 이탈 뒤 뒤로가기 초안 복구(@platform).
+// 저장 실패 뒤 포커스·Esc 와 SPA 이탈 뒤 뒤로가기 초안 복구도 여기서 지킨다(WP-2419, E2E 에서 옮김 — e2e/pages/projects/issue-title-body-edit.spec.ts). 한글 IME 는 InlineEditableTitle.test.tsx.
+// E2E 에 남는 것: 실제 마우스 드래그 선택(WP-1412)·편집 진입 직후 선택 교체(@input, e2e/pages/projects/issue-title-body-edit.spec.ts),
+// 긴 제목 줄바꿈·편집 버튼 계산 opacity·본문 입력칸 높이(@layout)·삭제 확인 버튼 글자 대비(@layout, issue-delete.spec.ts).
 // 화면 테스트(WP-1002) — 이슈 상세 판정은 상세 화면만 renderIssueDetailScreen 으로 띄운다(App·인증 부팅·앱 셸 없이).
 // 목록 → 상세 → 목록을 넘나드는 캐시 무효화(#175) 한 건만 여러 화면이라 renderPage 로 남는다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -120,6 +121,11 @@ describe('제목 인라인 수정 (#117)', () => {
     await user.type(input, '{Enter}')
     expect(await screen.findByText('저장 실패')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('textbox', { name: '이슈 제목' })).toHaveValue('실패할 제목'))
+    // 다시 열린 입력에 포커스가 돌아와 있어, Esc 는 편집만 취소하고 상세에 머문다(E2E 에서 옮김 — e2e/pages/projects/issue-title-body-edit.spec.ts).
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '이슈 제목' })).toHaveFocus())
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('issue-title-input')).not.toBeInTheDocument())
+    expect(within(screen.getByTestId('issue-title-heading')).getByText('원본 제목')).toBeInTheDocument()
   })
 
   test('제목을 공백으로 비우면 PATCH 없이 원래 제목으로 돌아간다', async () => {
@@ -366,6 +372,39 @@ describe('본문 인라인 수정 (#117)', () => {
     expect(screen.queryByTestId('issue-body-draft-banner')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('issue-body-save'))
     await waitFor(() => expect(patches).toEqual([{ body: DRAFT }]))
+  })
+})
+
+describe('본문 초안 — SPA 이탈 뒤 뒤로 가기 재진입 (#824)', () => {
+  // beforeunload 로 못 막는 SPA 내부 이동(브레드크럼 링크 이탈 → 뒤로 가기)에서도 자동 저장된 초안으로 작업을 복구한다.
+  // E2E 에서 옮김 — e2e/pages/projects/issue-title-body-edit.spec.ts (jsdom 세션 히스토리가 실제 뒤로 가기를 재현한다).
+  test('본문 편집 중 브레드크럼으로 이탈했다 뒤로 가기로 돌아오면 초안 복구 배너가 뜨고 불러오면 초안이 채워진다', async () => {
+    const issue = createIssue({ id: 1, number: 1, title: '원본 제목' })
+    const { user, location } = renderPage(`/projects/${KEY}/issues/1`, {
+      handlers: [
+        ...issueDetailSubHandlers({ key: KEY, number: 1, detail: () => createIssueDetail({ summary: issue, body: '원본 본문' }) }),
+        ...projectScreen(KEY, { search: () => [issue] }).handlers,
+      ],
+    })
+    await within(await screen.findByTestId('issue-title-heading', {}, { timeout: PAGE_LOAD_TIMEOUT })).findByText('원본 제목')
+    await editBody(user, '저장 안 하고 이탈할 초안')
+    // 디바운스 뒤 localStorage 에 초안이 기록된다.
+    await waitFor(() => expect(readIssueBodyDraftEntry(DRAFT_KEY)?.text).toBe('저장 안 하고 이탈할 초안'))
+
+    // 브레드크럼의 프로젝트 링크 → SPA 이동(목록), 이어 브라우저 뒤로 가기.
+    await user.click(within(screen.getByRole('navigation', { name: '이슈 경로' })).getAllByRole('link')[0])
+    await waitFor(() => expect(location()).toMatch(new RegExp(`^/projects/${KEY}(/|\\?|$)`)))
+    await waitFor(() => expect(location()).not.toContain('/issues/1'))
+    act(() => window.history.back())
+    await waitFor(() => expect(location()).toBe(`/projects/${KEY}/issues/1`))
+    expect(await screen.findByText('원본 본문')).toBeInTheDocument()
+
+    // 다시 편집에 들어가면 서버 본문과 다른 로컬 초안이 있어 복구 배너 → [불러오기] 로 초안 원문이 채워진다.
+    await user.click(await screen.findByRole('button', { name: '본문 편집' }))
+    expect(await screen.findByTestId('issue-body-draft-banner')).toBeInTheDocument()
+    await user.click(screen.getByTestId('issue-body-draft-restore'))
+    expect(screen.getByTestId('issue-body-textarea')).toHaveTextContent('저장 안 하고 이탈할 초안')
+    expect(screen.queryByTestId('issue-body-draft-banner')).not.toBeInTheDocument()
   })
 })
 

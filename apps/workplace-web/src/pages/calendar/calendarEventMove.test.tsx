@@ -1,6 +1,7 @@
 // 일정 끌어 옮기기(WP-1328) — 캘린더 화면 테스트. 끌기 → 저장 요청(PATCH 바디·범위 쿼리), 반복 회차 범위 선택, 옮길 수 없는 일정,
 // 실패하면 제자리 + 오류 토스트, 문턱 아래 클릭은 지금처럼 일정을 연다, 제자리 놓기는 요청 없음.
 // jsdom 은 레이아웃·히트 테스트가 없어 포인터 이벤트를 직접 쏘고 「포인터 아래 요소」(document.elementFromPoint)만 놓을 칸으로 바꿔 끼운다.
+// E2E 에서 옮김 — e2e/pages/calendar/calendar-event-move.spec.ts (WP-2419: 손잡이를 움직이지 않고 떼면 일정 열기)
 // 실제 마우스 끌기(포인터 붙잡기·좌표)는 e2e/pages/calendar/calendar-event-move.spec.ts(@input)가 본다.
 // 지금 = 2026-06-10 12:00 KST(vitest 는 TZ=Asia/Seoul).
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -219,6 +220,17 @@ describe('주 보기 시간 그리드에서 끌기', () => {
     await waitFor(() => expect(requests.patches).toHaveLength(1))
     expect(requests.patches[0].body).toMatchObject({ startsAt: '2026-06-10T01:00:00.000Z', endsAt: '2026-06-10T03:00:00.000Z' })
     expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+  })
+
+  // calendar-event-move.spec.ts 에서 옮김 — 손잡이를 움직이지 않고 떼면 늘이기가 아니라 일정 열기다(저장 요청 없음).
+  test('손잡이를 움직이지 않고 떼면 일정이 열리고 저장 요청은 없다', async () => {
+    const { user, requests } = await renderCalendar({ events: [meeting] })
+    await user.click(screen.getByTestId('calendar-view-week-btn'))
+    const block = await within(await screen.findByTestId('calendar-view-week')).findByTestId('calendar-event-1')
+    const handle = within(block).getByTestId('calendar-event-resize-end')
+    drag(handle, screen.getAllByTestId('calendar-day-column')[3], { dx: 0, dy: 0 })
+    expect(await screen.findByTestId('calendar-event-dialog')).toBeInTheDocument()
+    expect(requests.patches).toHaveLength(0)
   })
 
   test('위 손잡이를 48px 끌어 놓으면 종료는 그대로 시작만 한 시간 늦춘다', async () => {

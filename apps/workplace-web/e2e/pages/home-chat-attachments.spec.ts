@@ -1,8 +1,8 @@
 // 메인 AI 채팅 첨부 입력창 (WP-234) — 데스크톱 사이드 패널.
-// 브라우저가 있어야 판정되는 것만 남긴다 — ＋ 파일 선택 → 업로드 → 칩 → payload 대표 배선(@wiring), 붙여넣기·드롭·업로드 중 Enter(@input),
+// 브라우저가 있어야 판정되는 것만 남긴다 — ＋ 파일 선택 → 업로드 → 칩 → payload 대표 배선(@wiring), 업로드 중 Enter·진행 칩 스피너(@input),
 // 캔버스 이미지 축소(@platform), 썸네일 크기·하단 고정·오른쪽 끝 정렬·뷰어 ⬇ 받기(@layout).
 // × 제거·세션 상한·서버 거절(400)·대화 전환·보낸 직후 미리보기·4종 밖 이미지·세션 복원 렌더·글자 수 상한(WP-674)은
-// 화면 테스트 src/components/ai/AIChatPanel.test.tsx 가 지킨다(WP-971).
+// 화면 테스트 src/components/ai/AIChatPanel.test.tsx 가 지킨다(WP-971). 합성 붙여넣기(스크린샷·텍스트와 함께 온 이미지)·파일 드롭 오버레이 → 칩도 같은 파일이 지킨다(WP-2419).
 import { Buffer } from 'buffer'
 
 import type { Page } from '@playwright/test'
@@ -96,48 +96,6 @@ test.describe('메인 AI 채팅 첨부 입력창 (WP-234)', () => {
     await expect(page.getByTestId('ai-composer-attachments')).toHaveCount(0)
     await expect(page.getByTestId('chat-panel')).toContainText('요약했어요')
     expect(spaces.count()).toBe(0)
-  })
-
-  test('스크린샷 붙여넣기 → 첨부만 전송(query 빈 문자열)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    const upload = await stubUpload(page)
-    const starts = await mockHomeChatGeneration(page, { frames: [{ event: 'done', data: { sessionId: 's-only' } }] })
-    await openPanel(page)
-    const send = page.getByTestId('chat-send')
-    await expect(send).toBeDisabled()
-
-    // 파일만 든 붙여넣기는 가로채 첨부로 올린다. 가짜 PNG 라 디코딩에 실패 → 원본 그대로 올라간다.
-    expect(await paste(page, { name: 'image.png', type: 'image/png' })).toBe(true)
-    await expect(page.getByTestId('ai-composer-attachments')).toContainText('image.png')
-    await expect.poll(() => upload.parts).toEqual([{ name: 'image.png', type: 'image/png' }])
-    await expect(page.getByTestId('chat-input')).toHaveValue('')
-
-    await expect(send).toBeEnabled()
-    await send.click()
-    await expect.poll(() => starts.lastBody<HomeChatStartBody>()).toMatchObject({ query: '', fileIds: [7000] })
-  })
-
-  test('텍스트와 렌더링 이미지가 함께 오는 붙여넣기는 텍스트로 두고 올리지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    const uploads = trackRequests(page, 'POST', UPLOAD)
-    await openPanel(page)
-    expect(await paste(page, { name: 'render.png', type: 'image/png' }, '표에서 복사한 글')).toBe(false)
-    await expectStays(page, uploads.count, 0)
-    await expect(page.getByTestId('ai-composer-attachments')).toHaveCount(0)
-  })
-
-  test('파일 드롭 → 오버레이 → 칩', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    await stubUpload(page)
-    await openPanel(page)
-    const dt = await page.evaluateHandle(() => {
-      const d = new DataTransfer()
-      d.items.add(new File(['메모'], 'notes.txt', { type: 'text/plain' }))
-      return d
-    })
-    const form = page.getByTestId('ai-composer')
-    await form.dispatchEvent('dragenter', { dataTransfer: dt })
-    await expect(page.getByTestId('composer-drop-overlay')).toBeVisible()
-    await form.dispatchEvent('drop', { dataTransfer: dt })
-    await expect(page.getByTestId('composer-drop-overlay')).toHaveCount(0)
-    await expect(page.getByTestId('ai-composer-attachments')).toContainText('notes.txt')
   })
 
   test('업로드 중엔 진행 칩이 보이고 보내기 버튼도 Enter 도 막히며, 끝나면 첨부와 함께 전송된다', { tag: '@input' }, async ({ authenticatedPage: page }) => {

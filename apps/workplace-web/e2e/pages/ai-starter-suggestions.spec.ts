@@ -1,68 +1,17 @@
 // WP-139 빈 AI 대화 추천 질문(데스크톱 사이드 패널) E2E — 브라우저가 있어야 판정되는 것만 남긴다:
-// 포인터·키보드 포커스가 목록 안에 있으면 교체를 미루는 것(@input), 40자 두 줄 감김·가운데 배치·짧은 창 safe center(@layout).
+// 40자 두 줄 감김·가운데 배치·짧은 창 safe center(@layout).
 // 고정 문구 → AI 교체·저장 결과 재사용·지난 날짜 갱신·클릭 전송·화면 맞춤과 × 전환·실패·꺼짐·enabled:false·응답 대기 중 전송·
-// 이력 읽는 중 숨김·동시 답변 상한 비활성은 페이지 테스트 src/components/ai/aiStarterSuggestions.test.tsx 가 지킨다(WP-966).
+// 이력 읽는 중 숨김·동시 답변 상한 비활성·호버/포커스 교체 보류·칩 클릭 뒤 보류 해제(WP-2419)는 페이지 테스트 src/components/ai/aiStarterSuggestions.test.tsx 가 지킨다(WP-966).
 import type { Page } from '@playwright/test'
 
 import { openChatPanel } from '../fixtures/ai-live-chat'
 import { mockStarterSuggestions } from '../fixtures/ai-suggestions-mock'
 import { expect, test } from '../fixtures/auth.fixture'
-import { mockHomeChatGeneration } from '../fixtures/home-chat-mock'
-import { mockIssueDetail } from '../fixtures/issue-detail-mock'
 import { boxOf, expectStartAligned } from '../fixtures/layout'
-import { expectStays, gate } from '../fixtures/wait'
 
-const GENERAL = ['오늘 일정 요약해줘', '나를 멘션한 메시지 정리해줘', '내 작업 우선순위 정리해줘', '답장이 필요한 메일 알려줘']
 const AI = ['3분기 매출 보고서 진행 알려줘', '오늘 오후 회의 안건 정리해줘', '어제 받은 메일 중 급한 것 알려줘', '내 리뷰 대기 이슈 보여줘']
 
 const rows = (page: Page) => page.getByTestId('starter-suggestion')
-const texts = async (page: Page) => rows(page).allTextContents()
-
-test('포인터가 목록 위에 있으면 교체를 미루고, 벗어나면 바꾼다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  const g = gate()
-  const calls = await mockStarterSuggestions(page, { replies: [{ items: AI, enabled: true }], gate: g.p })
-  await openChatPanel(page)
-  await calls.waitFor(1)
-  await rows(page).first().hover()
-  const response = page.waitForResponse((r) => r.url().endsWith('/api/v1/ai/suggestions'))
-  g.release()
-  await response
-  await expectStays(page, () => texts(page), GENERAL, { ms: 500 })
-  await page.getByTestId('chat-input').hover()
-  await expect.poll(() => texts(page)).toEqual(AI)
-})
-
-test('키보드 포커스가 목록 안에 있으면 교체를 미루고, 벗어나면 바꾼다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  const g = gate()
-  const calls = await mockStarterSuggestions(page, { replies: [{ items: AI, enabled: true }], gate: g.p })
-  await openChatPanel(page)
-  await calls.waitFor(1)
-  await rows(page).first().focus()
-  const response = page.waitForResponse((r) => r.url().endsWith('/api/v1/ai/suggestions'))
-  g.release()
-  await response
-  await expectStays(page, () => texts(page), GENERAL, { ms: 500 })
-  await page.getByTestId('chat-input').focus()
-  await expect.poll(() => texts(page)).toEqual(AI)
-})
-
-test('칩을 눌러 목록이 사라진 뒤에도 보류가 남지 않아, 새 대화에서 받은 추천이 바로 바뀐다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  // 이슈 상세(화면 맞춤) → 칩 클릭(포인터가 목록 위) → 새 대화 → × 로 일반 키(추천을 새로 받아야 하는 키)로 바꾼다.
-  const calls = await mockStarterSuggestions(page, { replies: [{ items: [], enabled: true }, { items: AI, enabled: true }] })
-  await mockHomeChatGeneration(page, { frames: [{ event: 'done', data: { sessionId: 's-h' } }] })
-  await mockIssueDetail(page)
-  await page.goto('/projects/WP/issues/12')
-  await page.getByTestId('chat-launcher').click()
-  await calls.waitFor(1)
-  await rows(page).first().click()
-  await expect(page.getByTestId('starter-suggestions')).toHaveCount(0)
-  await page.getByTestId('chat-new-session').click()
-  await expect(page.getByTestId('starter-suggestions')).toBeVisible()
-  await page.getByTestId('chat-context-remove').click()
-  await page.getByTestId('chat-input').hover() // 포인터를 목록 밖으로 — 남은 보류가 있으면 풀 이벤트가 없다
-  await calls.waitFor(2)
-  await expect.poll(() => texts(page)).toEqual(AI)
-})
 
 // UI 리뷰 #2 — 스펙 §4.3 최대 40자 문구가 380px 패널에서 말줄임으로 잘리지 않고 두 줄까지 감겨 끝까지 보인다.
 const LONG40 = '지난주 디자인 리뷰 회의록에서 결정된 사항과 담당자별 할일 모두 정리해줘'

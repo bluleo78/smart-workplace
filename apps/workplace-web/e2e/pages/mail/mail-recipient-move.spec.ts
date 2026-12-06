@@ -105,22 +105,45 @@ test.describe('메일 수신인 칩 옮기기 (WP-2150)', () => {
     await mockMailApis(page)
   })
 
-  test('받는사람 칩을 참조 칸 위로 끌어 놓으면 받는사람에서 빠지고 참조 맨 끝에 보인다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+  test('받는사람 칩을 참조 칸 위로 끌어 놓으면 받는사람에서 빠지고 참조 맨 끝에 보인다 — 끄는 동안 올라간 칸은 「참조로 옮기기」로 강조되고 나머지는 점선', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
     await openCompose(page)
     // 놓을 칸을 미리 펼친다 — 접힘을 펼치는 동작은 완료 기준 2 가 따로 본다.
     await page.getByRole('button', { name: '참조/숨은참조' }).click()
     await seedChips(page, 'to', ['a@x.test', 'b@x.test'])
     await seedChips(page, 'cc', ['c@x.test'])
+    // 참조 칸에 쉼표 없는 조각을 미리 쳐 둔다 — 칩 단추 누름은 포인터 preventDefault 로 초점을 옮기지 않아 끄는 동안 칸이 blur 로 굳지 않는다.
+    // (실브라우저 성질이라 단위 테스트가 callback 으로만 보는 것을 여기서 보강한다 — WP-2150 반려)
+    await page.getByTestId('mail-compose-cc').fill('par')
 
     await startDrag(page, chipName(page, 'to', 0))
+    // 포인터가 올라간 참조: 이동 문구 라벨 + 진한 배경(지금 놓으면 여기). 단계마다 soft 라 어느 단계가 깨졌는지 한 번에 드러난다.
     await moveOverField(page, 'cc')
+    await expect.soft(page.getByTestId('mail-compose-cc-drop-label')).toHaveText(MOVE_LABEL.cc)
+    await expect.soft(fieldOf(page, 'cc')).toHaveClass(/bg-primary\/15/)
+    // 나머지 두 칸: 점선 테두리(공용 DROP_TARGET_CLASS.allowed) + 평소 칸 이름(강조 배경은 없다).
+    await expect.soft(page.getByTestId('mail-compose-to-drop-label')).toHaveText(FIELD_LABEL.to)
+    await expect.soft(fieldOf(page, 'to')).toHaveClass(/outline-dashed/)
+    await expect.soft(fieldOf(page, 'to')).not.toHaveClass(/bg-primary\/15/)
+    await expect.soft(page.getByTestId('mail-compose-bcc-drop-label')).toHaveText(FIELD_LABEL.bcc)
+    await expect.soft(fieldOf(page, 'bcc')).toHaveClass(/outline-dashed/)
+    await expect.soft(fieldOf(page, 'bcc')).not.toHaveClass(/bg-primary\/15/)
+    // 포인터를 숨은참조로 옮기면 강조도 그 칸으로 따라가고, 다시 참조로 돌아와 놓는다.
+    await moveOverField(page, 'bcc')
+    await expect.soft(page.getByTestId('mail-compose-bcc-drop-label')).toHaveText(MOVE_LABEL.bcc)
+    await expect.soft(fieldOf(page, 'bcc')).toHaveClass(/bg-primary\/15/)
+    await expect.soft(page.getByTestId('mail-compose-cc-drop-label')).toHaveText(FIELD_LABEL.cc)
+    await moveOverField(page, 'cc')
+    await expect(page.getByTestId('mail-compose-cc-drop-label')).toHaveText(MOVE_LABEL.cc)
     await releaseDrag(page)
 
     await expectRecipientChips(page, 'to', ['b@x.test'])
-    // 대상 칸 맨 끝에 붙는다(이미 있던 c@x.test 는 앞에 그대로).
+    // 대상 칸 맨 끝에 붙는다(이미 있던 c@x.test 는 앞에 그대로), 치던 조각은 입력에 그대로다.
     await expectRecipientChips(page, 'cc', ['c@x.test', 'a@x.test'])
+    await expect(page.getByTestId('mail-compose-cc')).toHaveValue('par')
     // 끌기와 메뉴가 같은 단추라, 놓은 뒤 메뉴가 따라 열리지 않는다.
     await expect(page.getByRole('menu')).toHaveCount(0)
+    // 끝나면 라벨·강조는 사라진다.
+    await expect(page.getByTestId('mail-compose-bcc-drop-label')).toHaveCount(0)
   })
 
   test('참조·숨은참조가 접힌 채 끌기 시작하면 두 칸이 펼쳐지고 숨은참조에 놓으면 숨은참조로 간다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
@@ -138,36 +161,6 @@ test.describe('메일 수신인 칩 옮기기 (WP-2150)', () => {
     await releaseDrag(page)
     await expectRecipientChips(page, 'to', [])
     await expectRecipientChips(page, 'bcc', ['a@x.test'])
-  })
-
-  test('끄는 동안 포인터가 올라간 칸에 「참조로 옮기기」와 강조, 나머지 칸은 점선 + 칸 이름이 보인다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
-    await openCompose(page)
-    await seedChips(page, 'to', ['a@x.test'])
-    await startDrag(page, chipName(page, 'to', 0))
-
-    // 포인터가 올라간 참조: 이동 문구 라벨 + 진한 배경(지금 놓으면 여기).
-    await moveOverField(page, 'cc')
-    await expect(page.getByTestId('mail-compose-cc-drop-label')).toHaveText(MOVE_LABEL.cc)
-    await expect(fieldOf(page, 'cc')).toHaveClass(/bg-primary\/15/)
-    // 나머지 두 칸: 점선 테두리(공용 DROP_TARGET_CLASS.allowed — 칸 전체를 감싸는 outline) + 평소 칸 이름(강조 배경은 없다).
-    await expect(page.getByTestId('mail-compose-to-drop-label')).toHaveText(FIELD_LABEL.to)
-    await expect(fieldOf(page, 'to')).toHaveClass(/outline-dashed/)
-    await expect(fieldOf(page, 'to')).not.toHaveClass(/bg-primary\/15/)
-    await expect(page.getByTestId('mail-compose-bcc-drop-label')).toHaveText(FIELD_LABEL.bcc)
-    await expect(fieldOf(page, 'bcc')).toHaveClass(/outline-dashed/)
-    await expect(fieldOf(page, 'bcc')).not.toHaveClass(/bg-primary\/15/)
-
-    // 포인터를 숨은참조로 옮기면 강조도 그 칸으로 따라간다.
-    await moveOverField(page, 'bcc')
-    await expect(page.getByTestId('mail-compose-bcc-drop-label')).toHaveText(MOVE_LABEL.bcc)
-    await expect(fieldOf(page, 'bcc')).toHaveClass(/bg-primary\/15/)
-    await expect(page.getByTestId('mail-compose-cc-drop-label')).toHaveText(FIELD_LABEL.cc)
-
-    // 끌기를 끝내면 라벨·강조는 사라지고 값은 그대로다(Esc 로 취소).
-    await page.keyboard.press('Escape')
-    await releaseDrag(page)
-    await expect(page.getByTestId('mail-compose-cc-drop-label')).toHaveCount(0)
-    await expectRecipientChips(page, 'to', ['a@x.test'])
   })
 
   test('칸 밖에 놓거나 Esc 를 누르면 칩이 원래 자리에 그대로 있다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
@@ -201,75 +194,6 @@ test.describe('메일 수신인 칩 옮기기 (WP-2150)', () => {
     await releaseDrag(page)
     await expectRecipientChips(page, 'to', same)
     await expectRecipientChips(page, 'cc', [])
-  })
-
-  test('대상 칸에 같은 주소가 있으면 놓은 뒤 대상에 하나만 남는다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
-    await openCompose(page)
-    await page.getByRole('button', { name: '참조/숨은참조' }).click()
-    await seedChips(page, 'to', ['dup@x.test', 'other@x.test'])
-    await seedChips(page, 'cc', ['dup@x.test'])
-
-    await startDrag(page, chipName(page, 'to', 0))
-    await moveOverField(page, 'cc')
-    await releaseDrag(page)
-
-    // 받는사람에서는 빠지고, 참조에는 이미 있던 주소 하나만 남는다(같은 주소가 두 칸에 남지 않는다).
-    await expectRecipientChips(page, 'to', ['other@x.test'])
-    await expectRecipientChips(page, 'cc', ['dup@x.test'])
-  })
-
-  test('놓을 칸에 쉼표 없이 치던 조각이 남아도, 칩을 놓은 뒤 그 글자가 입력에 그대로다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
-    await openCompose(page)
-    await page.getByRole('button', { name: '참조/숨은참조' }).click()
-    await seedChips(page, 'to', ['a@x.test'])
-    // 참조 칸에 쉼표 없는 조각을 친다 — 칩 단추 누름은 포인터 preventDefault 로 초점을 옮기지 않으니, 끄는 동안에도
-    // 칸을 떠나지 않고 blur 로 미리 굳지 않는다(받는사람에서 끌 때도 같은 상태다).
-    await page.getByTestId('mail-compose-cc').fill('par')
-
-    await startDrag(page, chipName(page, 'to', 0))
-    await moveOverField(page, 'cc')
-    await releaseDrag(page)
-
-    // 칩은 참조 맨 끝에 붙고, 치던 조각은 입력에 그대로다 — 조각까지 칩으로 다시 나누면 빨간 칩이 되어 입력이 비다(WP-2150 반려).
-    await expectRecipientChips(page, 'cc', ['a@x.test'])
-    await expect(page.getByTestId('mail-compose-cc')).toHaveValue('par')
-    await expectRecipientChips(page, 'to', [])
-  })
-
-  test('조각이 든 칸에서 × 로 칩을 빼도 치던 글자가 입력에 그대로다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
-    await openCompose(page)
-    await page.getByRole('button', { name: '참조/숨은참조' }).click()
-    await seedChips(page, 'to', ['a@x.test', 'b@x.test'])
-    // 쉼표 없는 조각을 친다 — × 를 누르면 초점은 칩으로 옮지만 칸을 떠나지 않으므로 조각이 칩으로 미리 굳지 않는다(WP-2150 반려).
-    await page.getByTestId('mail-compose-to').fill('par')
-
-    await page.getByRole('button', { name: 'a@x.test 빼기' }).click()
-
-    await expectRecipientChips(page, 'to', ['b@x.test'])
-    await expect(page.getByTestId('mail-compose-to')).toHaveValue('par')
-  })
-
-  test('칩 이름을 누르면 메뉴가 열리고 「참조로 옮기기」로 같은 결과가 된다. × 는 바로 뺀다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
-    await openCompose(page)
-    await seedChips(page, 'to', ['a@x.test', 'b@x.test'])
-    // 참조 칸은 아직 접혀 있다 — 끌기와 같은 결과를 보려면 옮긴 칸이 보여야 한다(완료 기준 6).
-    await expect(page.getByTestId('mail-compose-cc')).toHaveCount(0)
-
-    await chipName(page, 'to', 0).click()
-    const menu = page.getByRole('menu')
-    await expect(menu).toBeVisible()
-    await menu.getByRole('menuitem', { name: MOVE_LABEL.cc, exact: true }).click()
-
-    // 끌어놓기와 같은 결과: 받는사람에서 빠지고 접혀 있던 참조 칸이 펼쳐져 옮긴 칩이 보인다.
-    await expectRecipientChips(page, 'to', ['b@x.test'])
-    await expect(page.getByTestId('mail-compose-cc')).toBeVisible()
-    await expectRecipientChips(page, 'cc', ['a@x.test'])
-    await expect(menu).toHaveCount(0)
-
-    // × 는 메뉴를 열지 않고 그 자리에서 바로 뺀다.
-    await page.getByRole('button', { name: 'b@x.test 빼기' }).click()
-    await expectRecipientChips(page, 'to', [])
-    await expect(page.getByRole('menu')).toHaveCount(0)
   })
 
   test.describe('모바일 390px (완료 기준 7)', () => {

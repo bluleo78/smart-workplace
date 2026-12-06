@@ -106,10 +106,13 @@ test.describe('메일 목록 폭 조절', () => {
       await expectListWidth(page, saved, 1)
 
       // 임시보관함·예약됨도 같은 폭 — 세 화면이 한 키를 공유한다.
-      await page.goto('/mail/1?folder=drafts')
+      // 사이드바 링크로 옮겨 간다(SPA 이동) — 폴더마다 goto 로 앱을 다시 띄우지 않는다. 폴더 화면은 목록 틀을 새로 그리므로 저장값을 다시 읽는다.
+      await page.getByTestId('mail-folder-drafts').click()
+      await expect(page).toHaveURL(/folder=drafts/)
       await expect(handle(page)).toBeVisible()
       await expectListWidth(page, saved, 1)
-      await page.goto('/mail/1?folder=scheduled')
+      await page.getByTestId('mail-folder-scheduled').click()
+      await expect(page).toHaveURL(/folder=scheduled/)
       await expect(handle(page)).toBeVisible()
       await expectListWidth(page, saved, 1)
 
@@ -120,33 +123,24 @@ test.describe('메일 목록 폭 조절', () => {
     })
   })
 
+  // 같은 1024 뷰포트의 두 판정(저장값 없는 기본 배치 → 저장값 600 을 심은 좁은 메일 영역)을 한 테스트로 본다. 단계마다 soft 로 이름을 붙여 어느 쪽이 깨졌는지 드러낸다(WP-2419).
   test.describe('데스크톱 1024', () => {
     test.use({ viewport: { width: 1024, height: 800 } })
 
-    test('조절하기 전 기본 배치는 예전과 같다 — 목록 폭 = min(448, 메일 영역의 50%)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    test('기본 배치는 min(448, 메일 영역의 50%), 메일 영역이 좁으면 60% 상한이 320 하한보다 먼저 걸린다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+      // ── 1) 조절하기 전 기본 배치는 예전과 같다 ──
       await page.goto('/mail/1')
       await expect(page.getByTestId('mail-row-10')).toBeVisible()
-      const areaW = await areaWidth(page)
-      const expected = Math.min(448, areaW * 0.5)
-      await expectListWidth(page, expected)
+      const baseAreaW = await areaWidth(page)
+      await expectListWidth(page, Math.min(448, baseAreaW * 0.5))
       // 첫 끌기는 보이는 폭에서 시작한다(튀지 않음).
       const before = await widthOf(list(page))
       await dragHandle(page, -20)
       await expectListWidth(page, Math.max(320, before - 20))
-    })
-  })
 
-  test.describe('데스크톱 1024 — 좁은 메일 영역', () => {
-    test.use({ viewport: { width: 1024, height: 800 } })
-
-    test('메일 영역이 좁으면 60% 상한이 320 하한보다 먼저 걸려 상세가 눌리지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-      // 첫 로드 때만 저장값을 심는다(세션 플래그로 한 번만) — goto+reload 없이 한 번에 진입한다.
-      await page.addInitScript(() => {
-        if (sessionStorage.getItem('seeded')) return
-        sessionStorage.setItem('seeded', '1')
-        localStorage.setItem('mail-list-width', '600')
-      })
-      await page.goto('/mail/1')
+      // ── 2) 저장값 600 을 심고 다시 진입 — 앞 단계의 끌기 저장값을 덮어쓴다(상태 오염 없이 같은 시작점) ──
+      await page.evaluate(() => localStorage.setItem('mail-list-width', '600'))
+      await page.reload()
       await expect(handle(page)).toBeVisible()
       // 메일 영역을 500px 로 좁힌다(AI 패널을 연 좁은 창과 같은 상황) — 60% = 300 < 320.
       await list(page).evaluate((el) => {
@@ -154,7 +148,7 @@ test.describe('메일 목록 폭 조절', () => {
         el.parentElement!.style.flex = 'none'
       })
       const areaW = await areaWidth(page)
-      expect(areaW).toBeLessThan(533)
+      expect.soft(areaW, '메일 영역 폭').toBeLessThan(533)
       await expect
         .poll(async () => {
           const w = await widthOf(list(page))
@@ -162,13 +156,13 @@ test.describe('메일 목록 폭 조절', () => {
         })
         .toBe(true)
       // 상세가 눌리지 않고 영역의 40% 가까이 남는다.
-      expect(await widthOf(pane(page))).toBeGreaterThanOrEqual(areaW * 0.4 - 2)
+      expect.soft(await widthOf(pane(page)), '상세 폭').toBeGreaterThanOrEqual(areaW * 0.4 - 2)
       // 손잡이 값도 실제 폭 범위와 같다 — 최대는 영역의 60%, 최소는 그보다 크지 않다.
       const max = Number(await handle(page).getAttribute('aria-valuemax'))
       const min = Number(await handle(page).getAttribute('aria-valuemin'))
-      expect(max).toBeLessThanOrEqual(Math.floor(areaW * 0.6))
+      expect.soft(max, 'aria-valuemax').toBeLessThanOrEqual(Math.floor(areaW * 0.6))
       // 영역이 534px 미만이면 하한도 60% 상한(±1)이다 — 320 으로 상한을 넘지 않는다.
-      expect(Math.abs(min - Math.floor(areaW * 0.6))).toBeLessThanOrEqual(1)
+      expect.soft(Math.abs(min - Math.floor(areaW * 0.6)), 'aria-valuemin').toBeLessThanOrEqual(1)
     })
   })
 

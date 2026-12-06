@@ -2,7 +2,9 @@
 // 발송 payload(본문+인용문 순서·무손실·누출 차단·inlineImages)·답장 inReplyTo·읽기 창 전환(슬롯 이동·대화상자·배경·inert 없음)·
 // ✕ 임시저장·검토 탭 비활성·코칭 요청/교체/503 안내는 브라우저 없이 판정되므로
 // mail-compose.spec.ts·mail-quote.spec.ts·mail-coaching.spec.ts 에서 옮겼다.
-// 남은 E2E: 도크 배선(@wiring), IME·포커스·Tab·단축키(@input), 크기·스크롤·겹침·AI 패널 배치·다크 색·토스트 위치(@layout),
+// E2E 에서 옮김 — e2e/pages/mail/mail-compose.spec.ts (WP-2419: region 랜드마크·열림 초점·400 토스트 상단 위치)
+// 400 토스트 위치도 이 파일(아래 「도크 랜드마크·토스트 위치」)이 지킨다.
+// 남은 E2E: 도크 배선(@wiring), IME·포커스·Tab·단축키(@input), 크기·스크롤·겹침·AI 패널 배치·다크 색(@layout),
 // 인용 미리보기 이미지 디코딩(@platform).
 // 메일 모듈 + 작성 도크만 renderScreen 으로 띄운다(testkit-b4). 본문(TipTap)은 클릭 뒤 키 입력으로 쓴다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -263,6 +265,38 @@ test('보내는 중에는 보내기와 ▾ 가 함께 disabled', async () => {
   expect(screen.getByTestId('mail-compose-send')).toBeDisabled()
   expect(screen.getByTestId('mail-compose-schedule-trigger')).toBeDisabled()
   release(HttpResponse.json({ draftId: 900, sendAt: '2026-11-19T00:00:10Z' }))
+})
+
+// ── 도크 랜드마크·토스트 위치(mail-compose.spec.ts 에서 옮김) ───────────────────
+
+test('새 메일 도크는 「새 메일」 이름의 region 랜드마크이고, 열리면 받는 사람에 초점이 있다(#802)', async () => {
+  const { user } = renderMail('/mail/1')
+  await user.click(await screen.findByTestId('mail-compose-new'))
+  const dock = await screen.findByTestId('mail-compose-dock')
+  expect(dock).toHaveAttribute('role', 'region')
+  // region 의 접근성 이름이 헤더 문구(「새 메일」)와 이어져 스크린리더가 랜드마크로 읽는다.
+  expect(screen.getByRole('region', { name: '새 메일' })).toBe(dock)
+  await waitFor(() => expect(screen.getByTestId('mail-compose-to')).toHaveFocus())
+  // 에디터가 준비된 뒤에도(새 메일은 본문으로 초점을 넘기지 않는다) 받는 사람에 남는다.
+  expect(bodyFocused()).toBe(false)
+})
+
+test('수신자 없이 보내 서버가 400 으로 거부하면 그 문구가 상단 토스트 영역에 뜨고 도크는 그대로 열려 있다(#692)', async () => {
+  const msg = '수신자를 한 명 이상 입력하세요'
+  const send = sendHandler(() => HttpResponse.json({ message: msg }, { status: 400 }))
+  const { user } = renderMail('/mail/1', { handlers: [send.handler] })
+  await user.click(await screen.findByTestId('mail-compose-new'))
+  await user.click(screen.getByTestId('mail-compose-subject'))
+  await user.paste('제목만')
+  await typeBody(user, '본문')
+  await user.click(screen.getByTestId('mail-compose-send'))
+  // 요청이 실제로 나갔고(거짓 통과 방지) 서버 문구가 토스트로 보인다.
+  await waitFor(() => expect(send.calls).toHaveLength(1))
+  expect(send.last().body.to).toEqual([])
+  expect(await screen.findByText(msg)).toBeInTheDocument()
+  // 토스트는 화면 하단이 아니라 상단에 뜬다 — 하단 고정 작성 도크의 보내기 버튼을 가리지 않게(AppToaster position).
+  expect(document.querySelector('[data-sonner-toaster]')).toHaveAttribute('data-y-position', 'top')
+  expect(screen.getByTestId('mail-compose-dock')).toBeInTheDocument()
 })
 
 // ── 처음 초점(WP-1746) ─────────────────────────────────────────────

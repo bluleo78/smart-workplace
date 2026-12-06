@@ -162,6 +162,8 @@ test.describe('이전 메시지 위로 스크롤 로딩 (WP-1471)', { tag: '@lay
     const requests = await stubPagedMessages(page, CHANNEL_ID, Promise.resolve());
     // 실패 모드 동안 cursor 요청은 500(앱 정책상 5xx 는 1회 재시도 — 그 재시도도 실패). 나중 등록 라우트가 먼저 받는다.
     let failing = true;
+    // 5xx 자동 재시도의 대기(react-query 기본 1초)를 실제로 기다리지 않는다 — 시계를 당겨 넘긴다.
+    await page.clock.install();
     await page.route(
       (url) => url.pathname === `/api/v1/messaging/channels/${CHANNEL_ID}/messages` && url.searchParams.get('cursor') === PAGE2_CURSOR,
       (route) => (failing ? route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }) : route.fallback()),
@@ -171,7 +173,11 @@ test.describe('이전 메시지 위로 스크롤 로딩 (WP-1471)', { tag: '@lay
 
     await scrollToTop(page);
     const retry = page.getByRole('button', { name: '이전 메시지를 불러오지 못했습니다 — 다시 시도' });
-    await expect(retry).toBeVisible({ timeout: 15_000 });
+    // 첫 실패 뒤에 재시도 타이머가 걸리므로, 버튼이 보일 때까지 시계를 1초씩 당긴다.
+    await expect(async () => {
+      await page.clock.fastForward(1_000);
+      await expect(retry).toBeVisible({ timeout: 300 });
+    }).toPass({ timeout: 15_000 });
     // 실패한 뒤엔 sentinel 이 보여도 저절로 다시 요청하지 않는다.
     const failedCount = requests.older.count();
     await expectStays(page, requests.older.count, failedCount, { ms: 500 });

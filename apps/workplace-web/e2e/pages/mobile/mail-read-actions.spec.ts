@@ -56,7 +56,7 @@ test('모바일 상세 바의 안읽음 → 안읽음 API 후 목록으로 복�
   await expect(page.getByTestId('mail-unread-bar-10')).toBeVisible()
 })
 
-test('행 길게 누르기 → 메뉴의 읽음으로 표시 → 읽음 API, 상세는 열리지 않음', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+test('행 길게 누르기 → 메뉴의 읽음으로 표시 → 읽음 API(상세는 열리지 않음)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
   await stubMail(page)
   const read = await mockApi(page, 'POST', '/api/v1/mail/messages/10/read', null, { capture: true })
   await page.goto('/mail/1')
@@ -109,6 +109,8 @@ test.describe('360px 툴바 — 동기화 진행률이 보여도 넘치지 않�
     await mockApi(page, 'GET', '/api/v1/mail/accounts/1/messages/unread-count', { count: 2, asOf: '2026-10-03T01:00:00Z' })
     await mockApi(page, 'POST', '/api/v1/mail/accounts/1/sync', { fetched: 0, saved: 0 })
     await mockApi(page, 'GET', '/api/v1/mail/accounts/1/sync-status', { phase: 'BODIES', total: 4567, done: 1234, running: true })
+    // 동기화 완료 토스트(sonner ~4초)가 사라지길 벽시계로 기다리지 않고 페이지 시계를 앞으로 보낸다.
+    await page.clock.install()
     await page.goto('/mail/1')
     const markAll = page.getByTestId('mail-mark-all-read')
     // 진행률 전 툴바 높이 — 진행률이 떠도 같아야 한다(두 줄 꺾임 없음).
@@ -137,7 +139,8 @@ test.describe('360px 툴바 — 동기화 진행률이 보여도 넘치지 않�
     // 동기화 버튼을 누른 포인터가 토스트 위에 남으면 sonner 가 시간을 멈추므로 포인터를 목록 아래로 옮긴다.
     await expect(page.getByText('새 메일이 없습니다')).toBeVisible()
     await page.mouse.move(180, 700)
-    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 10_000 })
+    await page.clock.runFor(5000)
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0)
     await markAll.click()
     await expect(page.getByTestId('mail-mark-all-dialog')).toBeVisible()
     await page.getByTestId('mail-mark-all-cancel').click()
@@ -147,6 +150,7 @@ test.describe('360px 툴바 — 동기화 진행률이 보여도 넘치지 않�
   })
 })
 
+// 안 읽은 메일에서 시작한다(읽음으로 바꾸지 않은 채) — 합치면 이미 읽음이라 「읽음 요청이 따로 나간다」가 사라지므로 따로 둔다(WP-2419 리뷰 반영).
 test('행 길게 누르기 → 답장 — 상세는 읽음 처리 없이 받고, 안 읽은 메일이면 읽음 요청을 따로 보낸다(WP-214)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
   const { det } = await stubMail(page)
   const read = await mockApi(page, 'POST', '/api/v1/mail/messages/10/read', null, { capture: true })

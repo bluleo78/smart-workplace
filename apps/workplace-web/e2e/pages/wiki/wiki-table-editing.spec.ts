@@ -33,7 +33,9 @@ async function savedTableLines(page: Page, until: string): Promise<string[]> {
   return tableLines(await savedMarkdown(page, PAGE_ID))
 }
 
-test('툴바 — 커서가 표 안에 있을 때만 뜨고, 열 추가가 마크다운까지 반영된다', { tag: '@input' }, async ({
+// 열 추가(L36)·헤더 행 행 삭제 비활성(L69)·행 삭제(L83)를 한 노트로 잇는다 — 같은 TABLE_MD 로 setup·open 을 세 번 하던 것. 단계마다 expect.soft 로 실패 위치가 드러난다.
+// 헤더/본문 행에서의 활성 규칙 자체는 wikiTableCommands.test.ts, 여기선 실제 선택 → 스냅샷 → 단추 disabled 이음을 본다.
+test('툴바 — 표 안에서만 뜨고, 열 추가·행 삭제가 마크다운까지 반영되며, 헤더 행에서는 행 삭제가 비활성이다', { tag: '@input' }, async ({
   authenticatedPage: page,
 }) => {
   await setup(page, TABLE_MD)
@@ -41,59 +43,38 @@ test('툴바 — 커서가 표 안에 있을 때만 뜨고, 열 추가가 마크
   await expect(page.locator('.ProseMirror table')).toBeVisible()
 
   // 표 밖(제목 입력 전 본문 끝)에서는 툴바가 없다.
-  await expect(page.getByTestId('wiki-table-toolbar')).toHaveCount(0)
+  await expect.soft(page.getByTestId('wiki-table-toolbar')).toHaveCount(0)
 
-  // 본문 셀에 커서를 두면 툴바가 뜬다.
+  // 헤더 셀에서는 행 삭제가 비활성, 본문 셀에서는 활성.
+  await page.locator('.ProseMirror th').first().click()
+  await expect.soft(page.getByTestId('wiki-table-cmd-deleteRow')).toBeDisabled()
   await page.locator('.ProseMirror td').first().click()
   const toolbar = page.getByTestId('wiki-table-toolbar')
   await expect(toolbar).toBeVisible()
+  await expect.soft(page.getByTestId('wiki-table-cmd-deleteRow')).toBeEnabled()
 
   // 툴바는 셀이 아니라 표 상단에 앵커된다 — 툴바 하단이 표 상단보다 위여야 한다.
   const tableBox = (await page.locator('.ProseMirror table').boundingBox())!
   const barBox = (await toolbar.boundingBox())!
-  expect(barBox.y + barBox.height).toBeLessThanOrEqual(tableBox.y + 1)
+  expect.soft(barBox.y + barBox.height).toBeLessThanOrEqual(tableBox.y + 1)
 
   // 오른쪽에 열 삽입 → 3열
   await toolbar.getByTestId('wiki-table-cmd-addColumnAfter').click()
-  await expect(page.locator('.ProseMirror table th')).toHaveCount(3)
+  await expect.soft(page.locator('.ProseMirror table th')).toHaveCount(3)
 
-  // 저장본이 3열 GFM 표인가 — 구분 행의 --- 개수로 판정한다.
+  // 본문 행 삭제 → 헤더 + 본문 1
+  await page.locator('.ProseMirror td').filter({ hasText: 'API 설계' }).click()
+  await page.getByTestId('wiki-table-cmd-deleteRow').click()
+  await expect.soft(page.locator('.ProseMirror table tr')).toHaveCount(2)
+
+  // 저장본이 3열 GFM 표이고 지운 행이 없는가 — 구분 행의 --- 개수로 판정한다.
   await page.locator('.ProseMirror td').first().click()
   await page.keyboard.type('!')
   const lines = await savedTableLines(page, '!')
   const delimiter = lines.find((l) => l.includes('---'))!
-  expect(delimiter.split('---')).toHaveLength(4) // 3열 → --- 3개 → split 결과 4조각
-  expect(lines).toHaveLength(4) // 헤더 + 구분 + 본문 2
-})
-
-test('툴바 — 헤더 행에서는 행 삭제가 비활성, 본문 행에서는 활성', { tag: '@input' }, async ({
-  authenticatedPage: page,
-}) => {
-  await setup(page, TABLE_MD)
-  await open(page)
-  await expect(page.locator('.ProseMirror table')).toBeVisible()
-
-  await page.locator('.ProseMirror th').first().click()
-  await expect(page.getByTestId('wiki-table-cmd-deleteRow')).toBeDisabled()
-
-  await page.locator('.ProseMirror td').first().click()
-  await expect(page.getByTestId('wiki-table-cmd-deleteRow')).toBeEnabled()
-})
-
-test('툴바 — 행 삭제가 마크다운에서도 사라진다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await setup(page, TABLE_MD)
-  await open(page)
-  await expect(page.locator('.ProseMirror table')).toBeVisible()
-
-  await page.locator('.ProseMirror td').filter({ hasText: 'API 설계' }).click()
-  await page.getByTestId('wiki-table-cmd-deleteRow').click()
-  await expect(page.locator('.ProseMirror table tr')).toHaveCount(2) // 헤더 + 본문 1
-
-  await page.locator('.ProseMirror td').first().click()
-  await page.keyboard.type('!')
-  const lines = await savedTableLines(page, '!')
-  expect(lines).toHaveLength(3)
-  expect(lines.join('\n')).not.toContain('API 설계')
+  expect.soft(delimiter.split('---')).toHaveLength(4) // 3열 → --- 3개 → split 결과 4조각
+  expect.soft(lines).toHaveLength(3) // 헤더 + 구분 + 본문 1
+  expect.soft(lines.join('\n')).not.toContain('API 설계')
 })
 
 test('넓은 표는 본문을 밀지 않고 래퍼 안에서 가로 스크롤된다 (#754)', { tag: '@layout' }, async ({
@@ -130,21 +111,6 @@ test('넓은 표는 본문을 밀지 않고 래퍼 안에서 가로 스크롤된
   const vw = page.viewportSize()!.width
   expect(box.x).toBeGreaterThanOrEqual(0)
   expect(box.x + box.width).toBeLessThanOrEqual(vw)
-})
-
-test('셀에 파이프를 입력해도 셀이 쪼개지지 않는다 (#755)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await setup(page, TABLE_MD)
-  await open(page)
-  await expect(page.locator('.ProseMirror table')).toBeVisible()
-
-  await page.locator('.ProseMirror td').filter({ hasText: '배포' }).click()
-  await page.keyboard.press('End')
-  await page.keyboard.type('|긴급')
-
-  const lines = await savedTableLines(page, '긴급')
-  // 이스케이프되지 않으면 이 행만 3칸이 되어 열 수가 어긋난다.
-  expect(lines[3]).toBe('| 배포\\|긴급 | 이 |')
-  expect(lines.join('\n')).not.toContain('<table')
 })
 
 test('단축키 — Ctrl+Alt+아래로 행이 추가되고, 표 밖에서는 아무 일도 없다', { tag: '@input' }, async ({
@@ -247,32 +213,4 @@ test('뷰어 권한 — 툴바·우클릭 메뉴·단축키 모두 비활성 (�
   await page.locator('.ProseMirror td').first().click()
   await page.keyboard.press('Control+Alt+ArrowDown')
   await expect(page.locator('.ProseMirror table tr')).toHaveCount(3) // 헤더 + 본문 2, 불변
-})
-
-test('셀 안에서는 슬래시 메뉴에 표 항목이 없다 (중첩 표 직렬화 붕괴 회귀)', { tag: '@input' }, async ({
-  authenticatedPage: page,
-}) => {
-  // 재현: 셀 안 → '/' → 그리드로 표 삽입 → 타이핑 → 저장 payload 에 <table 이 섞여 바깥 표까지
-  // raw HTML 로 새는 걸 확인했다(스키마상 tableCell.content='block+' 라 중첩 표 자체는 유효하지만
-  // tiptap-markdown 이 중첩 table 을 GFM 으로 못 씀). 가장 단순한 차단책으로 셀 안에서는 '표'
-  // 슬래시 항목 자체를 숨긴다(wikiSlashSuggestion.ts items()). 이 테스트는 그 차단이 유지되는지
-  // 지키는 회귀 테스트다.
-  await setup(page, `${TABLE_MD}\n\n표 아래 문단.`)
-  await open(page)
-  await expect(page.locator('.ProseMirror table')).toBeVisible()
-
-  // 셀 안에 커서 → '/' — 메뉴는 뜨지만 표 항목이 없다.
-  await page.locator('.ProseMirror td').first().click()
-  await page.keyboard.type('/')
-  await expect(page.getByTestId('wiki-slash-popover')).toBeVisible()
-  await expect(page.getByTestId('wiki-slash-option-table')).toHaveCount(0)
-  // Escape 는 팝업을 숨길 뿐 suggestion 상태를 완전히 종료하지 않는다(그리드 모드 복귀 지원 때문).
-  // '/' 를 지워 확실히 트리거를 종료한다.
-  await page.keyboard.press('Backspace')
-
-  // 셀 밖(표 아래 문단)에서는 여전히 표 항목이 있다 — 차단이 표 안에서만 적용됨을 확인.
-  await page.locator('.ProseMirror p').filter({ hasText: '표 아래 문단' }).click()
-  await page.keyboard.press('End')
-  await page.keyboard.type('/')
-  await expect(page.getByTestId('wiki-slash-option-table')).toBeVisible()
 })

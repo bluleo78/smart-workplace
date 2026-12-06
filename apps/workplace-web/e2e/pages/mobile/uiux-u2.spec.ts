@@ -5,9 +5,7 @@
 // 페이지 테스트 src/pages/mobile/uiuxU2.test.tsx, 상세 ✦ AI 시트(탭바 없음·× 닫기)는 src/pages/mobile/moduleLayout.test.tsx 가 지킨다(WP-981).
 import type { Page } from '@playwright/test'
 
-import type { WikiPageDetail, WikiSpace } from '../../../src/types/wiki'
 import { member, page as makeContactPage } from '../../factories/contacts.factory'
-import { createSpace, makeTrashList, personalSpace } from '../../factories/drive.factory'
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, expectNoHorizontalOverflow, stubChat, test, toCalendarMonthView } from '../../fixtures/mobile.fixture'
 import { dismissByOutsideClick } from '../../fixtures/wait'
@@ -57,37 +55,6 @@ test('앱 길게 누르기: 스크림이 깔리고 누른 칸이 들리며, 메�
   await expect(page).toHaveURL(/\/apps$/)
 })
 
-test('앱 칸: iOS 콜아웃·텍스트 선택 억제 스타일', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await page.goto('/apps')
-  const tile = page.getByTestId('apps-app-calendar')
-  expect(await tile.evaluate((el) => getComputedStyle(el).userSelect)).toBe('none')
-  // -webkit-touch-callout 은 iOS WebKit 전용 속성이라 Chromium 계산 스타일엔 없다 → 클래스 적용 여부로 확인.
-  await expect(tile).toHaveClass(/\[-webkit-touch-callout:none\]/)
-})
-
-test('코치마크 "길게 눌러 탭바에 고정" 은 처음 한 번만 — 새로고침하면 사라지고, 닫기로 즉시 숨길 수 있다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await page.goto('/apps')
-  const coach = page.getByTestId('apps-coach')
-  await expect(coach).toContainText('길게 눌러 탭바에 고정')
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('apps-coach-seen'))).toBe('1')
-  await page.getByTestId('apps-coach-dismiss').click()
-  await expect(coach).toHaveCount(0)
-  await page.reload()
-  await expect(page.getByTestId('apps-app-home')).toBeVisible()
-  await expect(coach).toHaveCount(0)
-  // 탭바 순서 편집 진입로는 그대로 남는다.
-  await expect(page.getByTestId('apps-edit-tabs')).toBeVisible()
-})
-
-test('📌 배지는 28px 이상 누를 수 있는 크기다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await page.goto('/apps')
-  const bb = (await page.getByTestId('apps-pinned-chat').boundingBox())!
-  expect(bb.width).toBeGreaterThanOrEqual(28)
-})
-
 test('탭 편집: 저장이 한 줄 헤더 안에 있고, ↑·↓·−·＋ 편집 버튼이 44×44 이상이며 넘치지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await stubChat(page)
   await page.goto('/apps/tabs')
@@ -98,43 +65,6 @@ test('탭 편집: 저장이 한 줄 헤더 안에 있고, ↑·↓·−·＋ 편
     expect(b.height).toBeGreaterThanOrEqual(44)
   }
   await expectNoHorizontalOverflow(page)
-})
-
-test('AI 탭 캡슐: 닫힘 = 옅은 틴트(그라데이션 없음), 열림 = 그라데이션', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await page.goto('/')
-  const capsule = page.getByTestId('mobile-tab-ai-capsule')
-  const bgImage = () => capsule.evaluate((el) => getComputedStyle(el).backgroundImage)
-  expect(await bgImage()).toBe('none')
-  expect(await capsule.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
-  await page.getByTestId('mobile-tab-ai').click()
-  await expect(page.getByTestId('ai-sheet')).toBeVisible()
-  await expect.poll(bgImage).toContain('gradient')
-})
-
-// WP-191: 탭 루트 시트에도 × 가 있다(구 U2-3 "× 없음" 대체) — × 와 탭 전환 모두 닫기.
-test('모바일 AI 시트(탭 루트): × 있음·⌘K 힌트 없음·40px 원형 보내기, 탭 전환으로도 닫힌다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await page.goto('/')
-  await page.getByTestId('mobile-tab-ai').click()
-  const fs = page.getByTestId('ai-sheet')
-  await expect(fs).toBeVisible()
-  await expect(fs.getByTestId('ai-panel-close')).toBeVisible()
-  const input = page.getByTestId('chat-input')
-  await expect(input).toHaveAttribute('placeholder', 'AI 에게 요청…')
-  // 포커스 링은 단일(오프셋 띠 없음).
-  await input.focus()
-  expect(await input.evaluate((el) => getComputedStyle(el).getPropertyValue('--tw-ring-offset-width'))).toMatch(/^0(px)?$/)
-  const send = fs.getByRole('button', { name: '보내기' })
-  const sb = (await send.boundingBox())!
-  expect(Math.round(sb.width)).toBe(40)
-  expect(Math.round(sb.height)).toBe(40)
-  expect(await send.evaluate((el) => getComputedStyle(el).borderRadius)).not.toBe('0px')
-  await expectNoHorizontalOverflow(page)
-  // 다른 탭을 누르면 닫히고 그 탭으로 간다.
-  await page.getByTestId('mobile-tab-chat').click()
-  await expect(fs).toHaveCount(0)
-  await expect(page).toHaveURL(/\/chat$/)
 })
 
 test('목록 밀도(/chat): 행 44~56px·본문색, 섹션 머리말 ≤36px, 머리말 아이콘 터치 영역 확장, 미읽음 행 굵게', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -206,6 +136,11 @@ test('캘린더: 헤더엔 제목만(잘림 없음), 도구 줄의 오늘·‹·
     expect(b.width, id).toBeGreaterThanOrEqual(44)
     expect(b.height, id).toBeGreaterThanOrEqual(44)
   }
+  // ‹ › 도 [오늘]·보기 선택과 같은 테두리 버튼이다(R10, u3 에서 합침) — 테두리 폭이 [오늘] 과 같다.
+  const border = (id: string) => toolbar.getByTestId(id).evaluate((el) => getComputedStyle(el).borderTopWidth)
+  const todayBorder = await border('calendar-today')
+  expect(todayBorder).not.toBe('0px')
+  for (const id of ['calendar-prev', 'calendar-next']) expect(await border(id), id).toBe(todayBorder)
   // 새 일정 ＋(WP-1607)까지 놓여도 버튼이 가장 많은 월 보기 도구 줄이 화면 안에 든다.
   const plus = (await toolbar.getByTestId('calendar-mobile-new-event').boundingBox())!
   expect(plus.x + plus.width).toBeLessThanOrEqual(390)
@@ -231,77 +166,6 @@ test('연락처: 헤더 주 액션은 ＋ 아이콘 하나(aria-label "새 외�
   await expect(create).toHaveAccessibleName('새 외부 연락처')
   const b = (await create.boundingBox())!
   expect(b.width).toBeGreaterThanOrEqual(44)
-})
-
-test('알림: 앱 목록의 🔔 로 열면 탭바 없는 푸시 화면, 알림을 고정하면 탭바가 있다', { tag: '@flow' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await mockApi(page, 'GET', '/api/v1/notifications', [])
-  await mockApi(page, 'GET', '/api/v1/notifications/unread-count', { count: 0 })
-  await page.goto('/apps')
-  await page.getByTestId('mobile-bell').click()
-  await expect(page).toHaveURL(/\/notifications$/)
-  await expect(page.getByTestId('notifications-header')).toBeVisible()
-  await expect(page.getByTestId('mobile-tabbar')).toHaveCount(0)
-  await page.getByTestId('mobile-back').click()
-  await expect(page).toHaveURL(/\/apps$/)
-  await page.evaluate(() => localStorage.setItem('mobile-tabs', JSON.stringify(['home', 'notifications', 'mail'])))
-  await page.goto('/notifications')
-  await expect(page.getByTestId('mobile-tabbar')).toBeVisible()
-})
-
-const SPACE: WikiSpace = { id: 1, type: 'PERSONAL', name: '내 위키', ownerId: 1, role: 'OWNER', createdAt: '2026-06-01T00:00:00Z' }
-const WIKI_PAGE: WikiPageDetail = {
-  id: 100, spaceId: 1, parentId: null, title: '모바일 개편 메모', body: '', version: 1,
-  updatedBy: 1, updatedAt: '2026-06-01T00:00:00Z', aiLastUsedAt: null, aiLastAction: null,
-}
-
-test('노트 페이지: ‹·페이지 제목·⋯·✦ 가 한 줄 헤더(레이아웃 뒤로가기 바와 두 줄로 쌓이지 않음)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await page.route((u) => u.pathname === '/api/v1/wiki/spaces', (r) => r.fulfill({ json: [SPACE] }))
-  await page.route((u) => u.pathname === '/api/v1/wiki/spaces/1/pages', (r) =>
-    r.fulfill({ json: [{ id: 100, parentId: null, title: WIKI_PAGE.title, position: 0, aiLastUsedAt: null }] }))
-  await page.route((u) => u.pathname === '/api/v1/wiki/pages/100', (r) => r.fulfill({ json: WIKI_PAGE }))
-  await page.goto('/wiki/spaces/1/pages/100')
-  const header = page.getByTestId('wiki-page-header')
-  await expect(header).toBeVisible()
-  await expect(page.getByTestId('mobile-back')).toHaveCount(1)
-  await expect(header.getByTestId('mobile-back')).toBeVisible()
-  await expect(header.getByTestId('mobile-back-title')).toHaveText(WIKI_PAGE.title)
-  // AI 작성(▾)은 헤더가 아니라 ⋯ 메뉴 안(U3-R1) — 헤더의 AI 진입점은 ✦ 하나.
-  await expect(header.getByTestId('wiki-ai-header-button')).toHaveCount(0)
-  await expect(header.getByTestId('mobile-back-ai')).toBeVisible()
-  expect((await header.boundingBox())!.height).toBeLessThanOrEqual(57)
-  // 페이지 메뉴는 44px 터치 타깃이고 소스 보기 항목이 열린다.
-  const menu = header.getByRole('button', { name: '페이지 메뉴' })
-  expect((await menu.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-  await menu.click()
-  await expect(page.getByTestId('wiki-menu-source')).toBeVisible()
-  await expectNoHorizontalOverflow(page)
-})
-
-test('⋯ 메뉴 키보드: 열면 첫 항목 포커스, ↓↑ 로 이동, Esc 로 닫고 ⋯ 로 포커스 복귀', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  // 프로젝트 화면은 설정만 남아(WP-1477 탭 이동) ⋯ 가 인라인 링크 하나로 바뀌어 메뉴가 없다 — 항목이 여럿인 드라이브 헤더로 본다.
-  await page.route((u) => u.pathname === '/api/v1/drive/spaces', (r) =>
-    r.request().method() === 'GET' ? r.fulfill({ json: [personalSpace(), createSpace()] }) : r.fallback())
-  await page.route((u) => u.pathname === '/api/v1/drive/spaces/1/items', (r) => r.fulfill({ json: { folders: [], files: [] } }))
-  await page.route('**/api/v1/drive/spaces/*/trash', (r) => r.fulfill({ json: makeTrashList() }))
-  await page.goto('/drive/spaces/1')
-  const trigger = page.getByTestId('mobile-header-more')
-  await trigger.focus()
-  await page.keyboard.press('Enter')
-  const panel = page.getByTestId('mobile-header-more-menu')
-  await expect(panel).toBeVisible()
-  const focusedText = () => page.evaluate(() => document.activeElement?.textContent?.trim() ?? '')
-  const items = await panel.locator('button:not(:disabled), a[href]').allTextContents()
-  expect(items.length).toBeGreaterThan(1)
-  await expect.poll(focusedText).toBe(items[0].trim())
-  await page.keyboard.press('ArrowDown')
-  await expect.poll(focusedText).toBe(items[1].trim())
-  await page.keyboard.press('ArrowUp')
-  await expect.poll(focusedText).toBe(items[0].trim())
-  // 처음에서 ↑ 는 마지막으로 순환.
-  await page.keyboard.press('ArrowUp')
-  await expect.poll(focusedText).toBe(items[items.length - 1].trim())
-  await page.keyboard.press('Escape')
-  await expect(panel).toBeHidden()
-  await expect(trigger).toBeFocused()
+  // 목록(전체폭) 끝에 우측 구분선이 없다(R14, u3 에서 합침).
+  expect(await page.getByTestId('contact-list').evaluate((el) => getComputedStyle(el).borderRightWidth)).toBe('0px')
 })

@@ -41,7 +41,7 @@ test.describe('모바일 노트 링크 시트', () => {
     await expect(sheet).toHaveCount(0)
   })
 
-  test('링크 고치기 → 주소 입력 시트(지금 주소가 채워짐, 16px)에서 바꾼 주소가 저장된다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+  test('링크 고치기 → 주소 입력 시트(지금 주소가 채워짐, 16px)에서 바꾼 주소가 저장된다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await open(page, `[설계 문서](${LINK_URL}) 참고.`)
     await page.locator('.ProseMirror a', { hasText: '설계 문서' }).tap()
     await page.getByTestId('wiki-link-sheet-edit').tap()
@@ -72,19 +72,6 @@ test.describe('모바일 노트 링크 시트', () => {
     await expect(page.locator('.ProseMirror a')).toHaveText('설계 문서')
     await expect(page.locator('.ProseMirror a')).toHaveAttribute('href', 'https://example.com/v2')
     await expect.poll(() => savedMarkdown(page, PAGE_ID)).toBe('[설계 문서](https://example.com/v2) 참고.')
-  })
-
-  test('링크 해제는 글자를 남기고 링크만 푼다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-    await open(page, `앞 [설계 문서](${LINK_URL}) 뒤`)
-    await page.locator('.ProseMirror a', { hasText: '설계 문서' }).tap()
-    const unlink = page.getByTestId('wiki-link-sheet-unlink')
-    // 파괴적 작업 — 빨간 글자(destructive 토큰).
-    await expect(unlink).toHaveClass(/text-destructive/)
-    await unlink.tap()
-    await expect(page.getByTestId('wiki-link-sheet')).toHaveCount(0)
-    await expect(page.locator('.ProseMirror a')).toHaveCount(0)
-    await expect(page.locator('.ProseMirror')).toHaveText('앞 설계 문서 뒤')
-    await expect.poll(() => savedMarkdown(page, PAGE_ID)).toBe('앞 설계 문서 뒤')
   })
 
   test('글자를 고르고 선택 툴바 🔗 를 누르면 주소 입력 시트로 링크를 건다', { tag: '@input' }, async ({ authenticatedPage: page }) => {

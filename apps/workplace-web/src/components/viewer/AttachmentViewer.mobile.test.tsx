@@ -1,5 +1,6 @@
 // 통합 첨부 뷰어 모바일 배치(WP-278) 중 브라우저 없이 판정되는 배선 — E2E(attachment-viewer-mobile.spec)에서 옮겼다(WP-2432).
 // 공유 시트 Esc 초점 복귀·요약 시트 초점/inert/저장 불변·탭 → 바 inert 토글·받는 중 → 공유·모바일 터치의 확대 툴바 부재.
+// 영상 재생 3초 뒤 바 자동 숨김·재생 못 하는 영상의 무대 규칙은 attachment-viewer-media-mobile.spec 에서 옮겼다(WP-2419).
 // 기하(폭·겹침·넘침)·실제 제스처 거리와, inert 를 넘는 Tab 이동(요약 시트가 열린 동안 Tab 이 덮인 액션 바로 새지 않음)은 jsdom 이 못 재므로 E2E 에 남는다.
 import { act, createEvent, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
@@ -281,5 +282,72 @@ describe('공유·확대 툴바', () => {
     expect(await screen.findByRole('img', { name: '사진70.png' })).toBeInTheDocument()
     expect(screen.queryByTestId('viewer-zoom-bar')).toBeNull()
     expect(screen.queryByRole('button', { name: '확대' })).toBeNull()
+  })
+})
+
+describe('영상 — E2E 에서 옮김 e2e/pages/mobile/attachment-viewer-media-mobile.spec.ts', () => {
+  /** 서명 재생 주소 발급 — 실제 디코드는 하지 않으므로 주소 값은 아무거나. */
+  const playbackUrl = (id: number, mimeType: string) => {
+    let issued = 0
+    return [
+      http.post(`*/api/v1/drive/files/${id}/playback-url`, () =>
+        HttpResponse.json({ url: `/api/v1/public/drive/playback/${id}-${++issued}`, expiresAt: '2026-11-12T10:00:00Z', mimeType }),
+      ),
+      http.get(`*/api/v1/drive/files/${id}/summary`, () => HttpResponse.json({ summary: '요약', status: 'DONE' })),
+      http.get(`*/api/v1/drive/files/${id}/backlinks`, () => HttpResponse.json([])),
+    ]
+  }
+  const video = (id: number, name: string, mimeType = 'video/mp4') => driveFileItem(createFile({ id, fileId: id + 1000, name, mimeType, sizeBytes: 100 }))
+
+  afterEach(() => {
+    vi.useRealTimers()
+    // play() 스파이가 이 파일 뒤 테스트로 새지 않게 되돌린다(vitest 설정에 restoreMocks 없음).
+    vi.restoreAllMocks()
+  })
+
+  test('재생이 시작되고 3초 뒤 바가 자동으로 숨고, 일시정지하면 돌아온다', async () => {
+    // jsdom 에는 미디어 재생이 없다 — 자동재생 시도(play())가 거부 없이 지나가게만 한다.
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    renderScreen(<Harness items={[video(80, 'clip.mp4')]} />, { handlers: playbackUrl(80, 'video/mp4') })
+    const top = await screen.findByTestId('viewer-top-bar')
+    const player = await screen.findByTestId('media-video')
+    // 주소가 들어가 재생 리스너가 붙은 뒤에 재생 이벤트를 보낸다.
+    await waitFor(() => expect(player.getAttribute('src')).toBeTruthy())
+    // 재생 이벤트 이후의 3초(AUTO_HIDE_BARS_MS)만 가짜 타이머로 앞으로 보낸다.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    act(() => {
+      player.dispatchEvent(new Event('play'))
+    })
+    // 재생 직후엔 보인다 — 3초가 되기 전엔 숨기지 않는다.
+    act(() => {
+      vi.advanceTimersByTime(2900)
+    })
+    expect(top).not.toHaveAttribute('inert')
+    act(() => {
+      vi.advanceTimersByTime(200)
+    })
+    expect(top).toHaveAttribute('inert', '')
+    expect(screen.getByTestId('viewer-action-bar')).toHaveAttribute('inert', '')
+    // 재생 중에만 숨는다 — 일시정지하면 바가 돌아온다.
+    act(() => {
+      player.dispatchEvent(new Event('pause'))
+    })
+    expect(top).not.toHaveAttribute('inert')
+  })
+
+  test('재생할 수 없는 영상(코덱 미지원)은 미디어로 다루지 않는다 — 무대가 문서 규칙(manipulation)', async () => {
+    renderScreen(<Harness items={[video(89, 'broken.mov', 'video/quicktime')]} />, { handlers: playbackUrl(89, 'video/quicktime') })
+    // 처음엔 미디어 무대 — 영상 요소가 오류를 내면 한 번 주소를 다시 받고, 또 오류면 미지원 화면.
+    const first = await screen.findByTestId('media-video')
+    expect(screen.getByTestId('viewer-stage')).not.toHaveAttribute('data-viewer-stage', 'manipulation')
+    act(() => {
+      first.dispatchEvent(new Event('error'))
+    })
+    await waitFor(() => expect(screen.getByTestId('media-video').getAttribute('src')).toMatch(/89-2$/))
+    act(() => {
+      screen.getByTestId('media-video').dispatchEvent(new Event('error'))
+    })
+    expect(await screen.findByTestId('preview-unsupported')).toBeInTheDocument()
+    expect(screen.getByTestId('viewer-stage')).toHaveAttribute('data-viewer-stage', 'manipulation')
   })
 })

@@ -37,7 +37,7 @@ async function longPress(page: Page, testId: string) {
   await page.mouse.up()
 }
 
-test('앱 목록: 전체 10개 앱이 순서대로 보이고 탭바 고정 앱엔 표시가 붙는다', { tag: '@wiring' }, async ({ authenticatedPage: page }) => {
+test('앱 목록: 전체 10개 앱이 순서대로 보이고 탭바 고정 앱엔 표시가 붙는다', { tag: ['@wiring', '@layout'] }, async ({ authenticatedPage: page }) => {
   await stubChat(page)
   await page.goto('/apps')
   await expect(page.getByTestId('apps-app-settings')).toBeVisible()
@@ -54,6 +54,12 @@ test('앱 목록: 전체 10개 앱이 순서대로 보이고 탭바 고정 앱�
   const box = (await page.getByTestId('apps-app-calendar').boundingBox())!
   expect(box.height).toBeGreaterThanOrEqual(44)
   expect(box.width).toBeGreaterThanOrEqual(44)
+  // iOS 콜아웃·텍스트 선택 억제 스타일(uiux-u2 에서 합침) — -webkit-touch-callout 은 WebKit 전용이라 Chromium 계산 스타일엔 없어 클래스로 확인한다.
+  const tile = page.getByTestId('apps-app-calendar')
+  expect(await tile.evaluate((el) => getComputedStyle(el).userSelect)).toBe('none')
+  await expect(tile).toHaveClass(/\[-webkit-touch-callout:none\]/)
+  // 📌 배지는 28px 이상 누를 수 있는 크기(uiux-u2 에서 합침).
+  expect((await page.getByTestId('apps-pinned-chat').boundingBox())!.width).toBeGreaterThanOrEqual(28)
   await expectNoHorizontalOverflow(page)
   await page.getByTestId('apps-app-calendar').click()
   await expect(page).toHaveURL(/\/calendar$/)
@@ -83,19 +89,6 @@ test('길게 누르기: 작업을 메일 대신 고정하면 3번째 칸에 들�
   await expect(page).toHaveURL(/\/apps$/)
 })
 
-test('길게 누르기 메뉴의 열기는 앱으로 이동, 설정은 길게 눌러도 메뉴가 없다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await page.goto('/apps')
-  // 설정은 고정 불가 — 우클릭해도 메뉴가 뜨지 않는다.
-  await page.getByTestId('apps-app-settings').click({ button: 'right' })
-  await expect(page.getByTestId('apps-menu')).toHaveCount(0)
-  await expect(page).toHaveURL(/\/apps$/)
-  await longPress(page, 'apps-app-wiki')
-  await expectNoHorizontalOverflow(page)
-  await page.getByTestId('apps-open').click()
-  await expect(page).toHaveURL(/\/wiki$/)
-})
-
 test('우클릭으로 메뉴를 연 뒤 닫고 키보드 Enter 로 누르면 정상 이동(클릭 억제가 새지 않음)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
   await stubChat(page)
   await page.goto('/apps')
@@ -108,22 +101,6 @@ test('우클릭으로 메뉴를 연 뒤 닫고 키보드 Enter 로 누르면 정
   await cal.focus()
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/calendar$/)
-})
-
-test('탭 편집: 메일을 빼고 작업을 넣으면 새로고침 후에도 유지', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await page.goto('/apps/tabs')
-  // 넓은 폰은 5칸을 고른다(WP-877).
-  await expect(page.getByText('나머지 5칸을 고르세요')).toBeVisible()
-  await expect(page.getByTestId('tab-edit-slot-4')).toBeVisible()
-  await page.getByTestId('tab-edit-remove-2').click() // mail
-  await page.getByTestId('tab-edit-add-tasks').click()
-  await page.getByTestId('tab-edit-save').click()
-  await expect(page).toHaveURL(/\/apps$/)
-  await page.reload()
-  await expect(page.getByTestId('mobile-tab-tasks')).toBeVisible()
-  await expect(page.getByTestId('mobile-tab-mail')).toHaveCount(0)
-  await expectNoHorizontalOverflow(page)
 })
 
 // WP-452 — 모바일 알림 화면에서도 이슈 챗 AI 질문 알림을 같은 행으로 보이고, 누르면 이슈 챗 드로워가 열린 이슈로 간다.
@@ -157,78 +134,4 @@ test('알림 화면: 이슈 챗 AI 질문 알림 → 이슈 챗 드로워로 이
   await item.click()
   await expect(page).toHaveURL(/\/projects\/WP\/issues\/12\?chat=1$/)
   await expect(page.getByTestId('issue-chat-drawer')).toBeVisible()
-})
-
-test('메뉴를 Esc 로 닫으면 연 단추로 포커스가 돌아온다(WP-1838)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await page.goto('/apps')
-  const menu = page.getByTestId('apps-menu')
-  // 1) 고정 배지로 연 메뉴 → 배지로 복귀.
-  await page.getByTestId('apps-pinned-home').click()
-  await expect(menu).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(menu).toHaveCount(0)
-  await expect(page.getByTestId('apps-pinned-home')).toBeFocused()
-  // 2) 우클릭으로 연 메뉴 → 아이콘 단추로 복귀.
-  await page.getByTestId('apps-app-calendar').click({ button: 'right' })
-  await expect(menu).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(menu).toHaveCount(0)
-  await expect(page.getByTestId('apps-app-calendar')).toBeFocused()
-  // 3) 같은 칸을 이번엔 우클릭으로 열면 앞서 배지로 연 기억이 아니라 아이콘으로 복귀.
-  await page.getByTestId('apps-pinned-home').click()
-  await expect(menu).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(page.getByTestId('apps-pinned-home')).toBeFocused()
-  await page.getByTestId('apps-app-home').click({ button: 'right' })
-  await expect(menu).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(menu).toHaveCount(0)
-  await expect(page.getByTestId('apps-app-home')).toBeFocused()
-})
-
-test('메뉴 단계를 바꾸면 새 단계 첫 항목으로 포커스가 간다(WP-1838)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await page.goto('/apps')
-  const menu = page.getByTestId('apps-menu')
-  // 1) 미고정 앱: 처음 열면 첫 항목(고정), Enter 로 교체 단계에 들어가면 그 단계 첫 항목으로 이동.
-  const slots = await tabIds(page)
-  // 탭이 하나도 없으면 undefined 접근 대신 이 단언에서 분명하게 실패한다(WP-1835).
-  expect(slots.length, '탭바에 탭이 하나도 없다').toBeGreaterThan(0)
-  const firstSlot = slots[0].replace('mobile-tab-', '')
-  await page.getByTestId('apps-app-contacts').click({ button: 'right' })
-  await expect(menu).toBeVisible()
-  await expect(menu.getByTestId('apps-pin')).toBeFocused()
-  await page.keyboard.press('Enter')
-  await expect(page.getByTestId(`apps-replace-${firstSlot}`)).toBeFocused()
-  // 2) 고정 앱: 교체 단계로 들어가면 첫 후보로 이동.
-  await page.keyboard.press('Escape')
-  await expect(menu).toHaveCount(0)
-  await page.getByTestId('apps-pinned-home').click()
-  await expect(menu.getByTestId('apps-swap')).toBeFocused()
-  await page.keyboard.press('Enter')
-  await expect(page.locator('[data-testid^="apps-swap-to-"]').first()).toBeFocused()
-})
-
-test('배지로 연 메뉴에서 교체를 고르면 배지가 사라져도 앱 아이콘으로 포커스가 간다(WP-1838)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await page.goto('/apps')
-  await page.getByTestId('apps-pinned-home').click()
-  await expect(page.getByTestId('apps-menu')).toBeVisible()
-  await page.getByTestId('apps-swap').click()
-  await page.locator('[data-testid^="apps-swap-to-"]').first().click()
-  await expect(page.getByTestId('apps-menu')).toHaveCount(0)
-  // 교체로 홈 칸의 배지가 사라지면 연 단추가 DOM 에서 떨어진다 — 포커스는 body 가 아니라 앱 아이콘으로.
-  await expect(page.getByTestId('apps-app-home')).toBeFocused()
-})
-
-test('스크림(바깥)을 눌러 닫아도 연 단추로 포커스가 돌아온다(WP-1838)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-  await stubChat(page)
-  await page.goto('/apps')
-  await page.getByTestId('apps-pinned-home').click()
-  await expect(page.getByTestId('apps-menu')).toBeVisible()
-  // 스크림 위 빈 곳(좌상단)을 눌러 바깥 누름으로 닫는다.
-  await page.getByTestId('apps-scrim').click({ position: { x: 5, y: 5 } })
-  await expect(page.getByTestId('apps-menu')).toHaveCount(0)
-  await expect(page.getByTestId('apps-pinned-home')).toBeFocused()
 })

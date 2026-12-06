@@ -38,24 +38,24 @@ const BODIES: Record<number, string> = { 6: V6, 5: V5, 4: V4 }
 const blockedSetter: { current: (b: boolean) => void } = { current: () => {} }
 
 /** 에디터 대신 아무것도 없는 본문 칸을 두고, 훅·레이어를 WikiEditor 와 같은 배선(getLiveDoc=null, liveReady)으로 묶는다. */
-function Harness({ canRestore, blocked = false }: { canRestore: boolean; blocked?: boolean }) {
+function Harness({ canRestore, blocked = false, isMobile = false }: { canRestore: boolean; blocked?: boolean; isMobile?: boolean }) {
   const [b, setB] = useState(blocked)
   useEffect(() => {
     blockedSetter.current = setB
   }, [])
   const revisions = useWikiRevisionHistory(PAGE, () => null, { liveReady: true, selectionBlocked: b, accessLost: false })
   return (
-    <WikiRevisionLayer revisions={revisions} pageId={PAGE} isMobile={false} canRestore={canRestore}>
+    <WikiRevisionLayer revisions={revisions} pageId={PAGE} isMobile={isMobile} canRestore={canRestore}>
       <div data-testid="wiki-editor-scroll" />
     </WikiRevisionLayer>
   )
 }
 
 /** 버전 기록 API 목 — 복원 POST 응답과 호출 기록, 목록을 바꾸는 setList 를 돌려준다. */
-function open(query: string, opts: { canRestore?: boolean; blocked?: boolean; restoreStatus?: number } = {}) {
+function open(query: string, opts: { canRestore?: boolean; blocked?: boolean; restoreStatus?: number; isMobile?: boolean } = {}) {
   let list = LIST
   const restores: number[] = []
-  const view = renderScreen(<Harness canRestore={opts.canRestore ?? true} blocked={opts.blocked} />, {
+  const view = renderScreen(<Harness canRestore={opts.canRestore ?? true} blocked={opts.blocked} isMobile={opts.isMobile} />, {
     path: `/wiki/spaces/1/pages/${PAGE}${query}`,
     handlers: [
       http.get(`/api/v1/wiki/pages/${PAGE}/revisions`, () => HttpResponse.json(list)),
@@ -107,6 +107,23 @@ describe('복원', () => {
   test('편집 권한이 있으면 같은 미리보기에 복원 버튼이 보인다 — 위 테스트가 거짓 통과가 아님을 보인다', async () => {
     open('?history=1&rev=5')
     expect(await screen.findByTestId('wiki-revision-restore')).toBeInTheDocument()
+  })
+})
+
+describe('모바일 전체화면 미리보기의 복원 버튼', () => {
+  // mobile/wiki-revisions 에서 옮김 — 모바일 층(WikiRevisionMobile)은 데스크톱 바와 따로 canRestore 를 가른다.
+  test('편집 권한이 없으면(뷰어) 전체화면 미리보기는 보이고 하단 복원 버튼은 없다', async () => {
+    open('?history=1&rev=5', { canRestore: false, isMobile: true })
+    const preview = await screen.findByTestId('wiki-revision-mobile-preview')
+    await waitFor(() => expect(within(preview).getByTestId('mobile-back-title')).toHaveTextContent('14:05 버전'))
+    expect(await screen.findByTestId('wiki-revision-preview')).toHaveTextContent('CRDT 없이 병합으')
+    expect(within(preview).queryByTestId('wiki-revision-restore')).not.toBeInTheDocument()
+  })
+
+  test('편집 권한이 있으면 같은 미리보기 아래에 복원 버튼이 있다 — 위 테스트가 거짓 통과가 아님을 보인다', async () => {
+    open('?history=1&rev=5', { isMobile: true })
+    const preview = await screen.findByTestId('wiki-revision-mobile-preview')
+    expect(await within(preview).findByTestId('wiki-revision-restore')).toBeInTheDocument()
   })
 })
 

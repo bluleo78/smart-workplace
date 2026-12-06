@@ -1,8 +1,8 @@
 // 설정 > AI 비서 「개인 비서」 섹션 — 화면 컴포넌트 테스트(WP-971, WP-966).
 // 등록 폼 payload(anthropic 토큰·opencode 프로브/모델/이미지 입력), 프로브 실패 폴백, 짧은 토큰·모델 미선택 차단,
 // 등록 뒤 모델 목록·로딩·빈 목록 폴백, 이름·모델·생각의 깊이 변경 payload, API 실패 토스트, 토큰 라벨 표시는
-// 브라우저 없이 판정되므로 e2e/pages/personal-assistant.spec.ts 에서 옮겼다. 화면 배선(@wiring)·직접 입력 중 포커스(@input)·
-// 문서 스크린샷(@layout)은 E2E 에 남는다. 섹션 하나만 renderScreen 으로 띄운다(App 부팅·앱 셸 없이).
+// 브라우저 없이 판정되므로 e2e/pages/personal-assistant.spec.ts 에서 옮겼다. 화면 배선(@wiring)은 E2E 에 남는다.
+// E2E 에서 옮김 — e2e/pages/personal-assistant.spec.ts (이미지 입력 선택 vision 전송 3건, 맨 아래 describe). 원 E2E 의 toBeFocused 는 닫힘이 끝나기 전 입력하면 포커스 되돌림이 커서를 빼앗는 간헐 실패를 피하려는 대기였지 앱 동작 단언이 아니어서, jsdom 에는 옮기지 않았다. 섹션 하나만 renderScreen 으로 띄운다(App 부팅·앱 셸 없이).
 // Gen:iA 카드·브라우저 로그인 완료 → 등록 payload·연결됨 메타·다시 로그인도 여기서 판정한다(WP-2174) —
 // 새 탭을 여는 것만 e2e/pages/personal-assistant.spec.ts @platform 이 잡는다.
 import { screen, waitFor, within } from '@testing-library/react'
@@ -963,5 +963,99 @@ describe('개인 비서 — Gen:iA 연결 (WP-2174)', () => {
     await tickPoll()
     expect(await screen.findByTestId('genia-login-error')).toHaveTextContent('Microsoft 로그인에 실패했어요')
     expect(screen.getByTestId('genia-login-retry')).toBeInTheDocument()
+  })
+})
+
+// 이미지 입력(vision) 선택 — 선택 상자 값 ↔ 모델 id 키의 vision 전송. 값 변환은 visionConfig.test.ts·suggestionModel.test.ts 가 맡고 여기서는 화면 연결을 본다.
+describe('개인 비서 — 이미지 입력 선택 (E2E 에서 옮김)', () => {
+  const GPT_OSS = 'amazon-bedrock-openai/openai.gpt-oss-120b-1:0'
+
+  test('opencode 이미지 입력 — 기본 자동 감지, 볼 수 있음을 고르면 모델 id 키의 vision 이 전송된다', async () => {
+    let done = false
+    const { user, bodies } = open({
+      status: () => (done ? configured({ provider: 'opencode' }) : unconfigured()),
+      probeModels: BEDROCK_MODELS,
+      onCredential: () => (done = true),
+    })
+    await user.click(await screen.findByTestId('credential-provider-opencode'))
+    // 모델을 고르기 전에는 이미지 입력 선택이 없다.
+    expect(screen.queryByTestId('credential-vision')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('credential-api-key'))
+    await user.paste('sk-bedrock-test-key')
+    await user.click(screen.getByTestId('credential-probe-models'))
+    await pick(user, await screen.findByTestId('credential-model-select'), 'GPT-OSS 120B')
+
+    const vision = await screen.findByTestId('credential-vision')
+    expect(vision).toHaveTextContent('자동 감지')
+    await pick(user, vision, '볼 수 있음')
+    await waitFor(() => expect(screen.getByTestId('credential-vision')).toHaveTextContent('볼 수 있음'))
+
+    await user.click(screen.getByRole('button', { name: '등록' }))
+    expect(await screen.findByText('개인 비서를 등록했습니다.')).toBeInTheDocument()
+    expect(bodies.credential).toHaveLength(1)
+    expect((bodies.credential[0] as { providerConfig: { vision?: unknown } }).providerConfig.vision).toEqual({ [GPT_OSS]: true })
+  })
+
+  // 직접 입력 중 키를 칠 때마다 선택이 지워지지 않는다 — 선택은 그때의 모델 id 에만 적용되고,
+  // 같은 id 로 정리되는 입력(끝 공백)에는 유지, 다른 id 가 되면 자동 감지로 보인다(WP-250 최종 리뷰).
+  test('opencode 수동 입력 — 선택은 그 모델 id 에만 적용되고 같은 id 로 정리되는 입력에는 유지된다', async () => {
+    const { user, bodies } = open({ status: unconfigured, replies: { probe: 502 } })
+    await probeOpenAi(user)
+    const manual = await screen.findByTestId('credential-model-manual')
+    await user.click(manual)
+    await user.paste('gpt-4o')
+    await pick(user, screen.getByTestId('credential-vision'), '볼 수 있음')
+    await waitFor(() => expect(screen.getByTestId('credential-vision')).toHaveTextContent('볼 수 있음'))
+
+    // 끝 공백은 제출 id 가 같아(앞뒤 공백 정리) 선택이 그대로다 — 지울 때도 마찬가지.
+    await user.type(manual, ' ')
+    expect(screen.getByTestId('credential-vision')).toHaveTextContent('볼 수 있음')
+    await user.type(manual, '{Backspace}')
+    expect(screen.getByTestId('credential-vision')).toHaveTextContent('볼 수 있음')
+
+    // 다른 모델 id 가 되면 자동 감지로 보인다(이전 모델의 지정이 따라가지 않는다).
+    await user.type(manual, '-mini')
+    expect(screen.getByTestId('credential-vision')).toHaveTextContent('자동 감지')
+    await pick(user, screen.getByTestId('credential-vision'), '볼 수 없음')
+
+    await user.click(screen.getByRole('button', { name: '등록' }))
+    expect(await screen.findByText('개인 비서를 등록했습니다.')).toBeInTheDocument()
+    expect(bodies.credential).toHaveLength(1)
+    const body = bodies.credential[0] as { model: string; providerConfig: { vision?: unknown } }
+    expect(body.model).toBe('amazon-bedrock-openai/gpt-4o-mini')
+    expect(body.providerConfig.vision).toEqual({ 'amazon-bedrock-openai/gpt-4o-mini': false })
+  })
+
+  // 등록 후에도 이미지 입력을 지정할 수 있다 — 설정 PUT 을 서버처럼 상태에 반영해 「모델 바꾸기 → vision:null(자동 감지에서 시작)」,
+  // 「이미지 입력만 바꾸기 → 지금 모델에」 를 요청 본문으로 확인한다.
+  test('등록 후 opencode(모델 목록 없음) — 직접 입력으로 모델을 바꿔도 vision:null 로 자동 감지에서 시작한다', async () => {
+    // 생각의 깊이는 설정 안 함 — 단계를 모르는 OpenAI 호환 모델로 바꿔도 깊이 보정이 같은 요청에 섞이지 않게.
+    let st = configured({ provider: 'opencode', model: 'openai/gpt-4.1', vision: false, thinkingDepth: 'DEFAULT' })
+    const settingsSeen: { model?: string; vision?: boolean | null }[] = []
+    const { user, bodies } = open({
+      status: () => {
+        // PUT 이 쌓인 만큼 서버 상태에 반영한다(모델이 바뀌면 vision 은 null 로 시작).
+        for (const b of bodies.settings.slice(settingsSeen.length) as { model?: string; vision?: boolean | null }[]) {
+          settingsSeen.push(b)
+          st = { ...st, ...(b.model !== undefined && { model: b.model, vision: null }), ...('vision' in b && { vision: b.vision }) }
+        }
+        return st
+      },
+      models: [],
+      provider: 'opencode',
+    })
+    const vision = await screen.findByTestId('assistant-vision')
+    // 지금 모델에 저장된 지정이 초깃값으로 보인다.
+    expect(vision).toHaveTextContent('볼 수 없음')
+
+    await user.click(await screen.findByTestId('assistant-model-manual-input'))
+    await user.paste('my-custom-vl')
+    await user.click(screen.getByTestId('assistant-model-manual-apply'))
+    await waitFor(() => expect(bodies.settings.at(-1)).toEqual({ model: 'openai/my-custom-vl', vision: null }))
+    await waitFor(() => expect(screen.getByTestId('assistant-vision')).toHaveTextContent('자동 감지'))
+
+    // 새 모델에 직접 지정하면 그 모델에만 저장된다.
+    await pick(user, screen.getByTestId('assistant-vision'), '볼 수 없음')
+    await waitFor(() => expect(bodies.settings.at(-1)).toEqual({ vision: false }))
   })
 })

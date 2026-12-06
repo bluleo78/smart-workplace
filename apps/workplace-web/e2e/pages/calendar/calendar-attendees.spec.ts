@@ -242,94 +242,100 @@ test('초대받은 일정 — 띄어쓰기 없는 긴 제목도 창 안에서 �
 
 // 조직을 고르면 고르기 창 아래에 붙는 확인 줄이 창을 화면 밖으로 늘려 「N명 추가」가 화면 아래로 사라지고(1366×768),
 // 모바일에선 검색창이 화면 위로 밀려났다(WP-1113) — 창 높이를 남은 높이로 묶어 후보 목록이 줄어든다. 실제 레이아웃으로 본다.
-for (const viewport of [
-  { name: '1366×768', width: 1366, height: 768 },
-  { name: '모바일', width: 390, height: 844 },
-]) {
-  test(`참석자 조직 확인 줄 — ${viewport.name} 에서도 「N명 추가」와 검색창이 화면 안에 있다(WP-1113)`, { tag: '@layout' }, async ({
-    authenticatedPage: page,
-  }) => {
-    await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
-    await page.setViewportSize({ width: viewport.width, height: viewport.height })
-    await stubCalendar(page, [], makeDetailEvent())
-    // 후보 목록이 가득 차도록(최대 높이) 사람 여러 명과 조직 하나.
-    const people: MemberSummary[] = Array.from({ length: 12 }, (_, i) => ({
-      userId: 10 + i, username: `p${i}@t.local`, name: `사람${i}`, email: `p${i}@t.local`, title: null,
-      kind: 'HUMAN', active: true, membershipRole: null, membershipStatus: null,
-    }))
-    await mockApi(page, 'GET', '/api/v1/members', { content: people, page: 0, size: 20, totalElements: people.length, totalPages: 1 })
-    await mockApi(page, 'GET', '/api/v1/user-groups', tree({ shared: [sharedNode({ name: '개발팀' })], personal: [] }))
-    const hits: UserGroupMemberHit[] = people.slice(0, 3).map((p) => ({
-      targetType: 'MEMBER', targetId: p.userId, name: p.name, email: p.email, title: null, organization: null, groupId: 10, groupPath: [],
-    }))
-    await mockApi(page, 'GET', '/api/v1/user-groups/10/members/search', hits)
+type Viewport = { name: string; width: number; height: number }
 
-    await page.goto('/calendar?new=true')
-    await page.getByTestId('attendee-add-btn').click()
-    await expect(page.getByTestId('attendee-picker-person-10')).toBeVisible()
-    await page.getByTestId('attendee-picker-department-10').click()
-    const add = page.getByTestId('attendee-group-add')
-    await expect(add).toHaveText('3명 추가')
+/** WP-1113 판정 — 조직 확인 줄(「N명 추가」)·검색창·창 전체가 화면 안에 있고 눌러 칩이 생긴다. 새 일정 화면에서 시작한다. */
+async function expectOrgConfirmLineInside(page: Page, viewport: Viewport) {
+  await page.setViewportSize({ width: viewport.width, height: viewport.height })
+  await stubCalendar(page, [], makeDetailEvent())
+  // 후보 목록이 가득 차도록(최대 높이) 사람 여러 명과 조직 하나.
+  const people: MemberSummary[] = Array.from({ length: 12 }, (_, i) => ({
+    userId: 10 + i, username: `p${i}@t.local`, name: `사람${i}`, email: `p${i}@t.local`, title: null,
+    kind: 'HUMAN', active: true, membershipRole: null, membershipStatus: null,
+  }))
+  await mockApi(page, 'GET', '/api/v1/members', { content: people, page: 0, size: 20, totalElements: people.length, totalPages: 1 })
+  await mockApi(page, 'GET', '/api/v1/user-groups', tree({ shared: [sharedNode({ name: '개발팀' })], personal: [] }))
+  const hits: UserGroupMemberHit[] = people.slice(0, 3).map((p) => ({
+    targetType: 'MEMBER', targetId: p.userId, name: p.name, email: p.email, title: null, organization: null, groupId: 10, groupPath: [],
+  }))
+  await mockApi(page, 'GET', '/api/v1/user-groups/10/members/search', hits)
 
-    // 「N명 추가」·검색창·창 전체가 화면 안에 있다.
-    const [addBox, searchBox, popBox] = await Promise.all([
-      boxOf(add),
-      boxOf(page.getByRole('combobox', { name: '사람·팀 검색' })),
-      boxOf(page.getByTestId('attendee-picker-search')),
-    ])
-    // 화면 아래 끝 = 모바일 하단 탭바 위(탭바가 없으면 0) — 탭바에 가린 버튼도 놓친다.
-    const tabBar = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mobile-tabbar-h')) || 0)
-    expect(addBox.y + addBox.height).toBeLessThanOrEqual(viewport.height - tabBar)
-    // 확인 줄은 창 테두리 안에 있다 — 창 밖으로 삐져나오지 않는다.
-    expect(addBox.y + addBox.height).toBeLessThanOrEqual(popBox.y + popBox.height)
-    expect(searchBox.y).toBeGreaterThanOrEqual(0)
-    expect(popBox.y).toBeGreaterThanOrEqual(0)
-    expect(popBox.y + popBox.height).toBeLessThanOrEqual(viewport.height)
-    // 마우스로 누를 수 있다 — 눌러 칩이 생긴다.
-    await add.click()
-    await expect(page.getByTestId('attendee-section')).toContainText('사람0')
-  })
+  await page.goto('/calendar?new=true')
+  await page.getByTestId('attendee-add-btn').click()
+  await expect(page.getByTestId('attendee-picker-person-10')).toBeVisible()
+  await page.getByTestId('attendee-picker-department-10').click()
+  const add = page.getByTestId('attendee-group-add')
+  await expect(add).toHaveText('3명 추가')
+
+  // 「N명 추가」·검색창·창 전체가 화면 안에 있다.
+  const [addBox, searchBox, popBox] = await Promise.all([
+    boxOf(add),
+    boxOf(page.getByRole('combobox', { name: '사람·팀 검색' })),
+    boxOf(page.getByTestId('attendee-picker-search')),
+  ])
+  // 화면 아래 끝 = 모바일 하단 탭바 위(탭바가 없으면 0) — 탭바에 가린 버튼도 놓친다.
+  const tabBar = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mobile-tabbar-h')) || 0)
+  expect.soft(addBox.y + addBox.height, '「N명 추가」 아래 끝 ≤ 화면 − 탭바').toBeLessThanOrEqual(viewport.height - tabBar)
+  // 확인 줄은 창 테두리 안에 있다 — 창 밖으로 삐져나오지 않는다.
+  expect.soft(addBox.y + addBox.height, '확인 줄이 창 안').toBeLessThanOrEqual(popBox.y + popBox.height)
+  expect.soft(searchBox.y, '검색창 위').toBeGreaterThanOrEqual(0)
+  expect.soft(popBox.y, '창 위').toBeGreaterThanOrEqual(0)
+  expect.soft(popBox.y + popBox.height, '창 아래').toBeLessThanOrEqual(viewport.height)
+  // 마우스로 누를 수 있다 — 눌러 칩이 생긴다.
+  await add.click()
+  await expect.soft(page.getByTestId('attendee-section'), '추가된 칩').toContainText('사람0')
 }
 
 // 조직으로 수백 명을 넣으면 칩이 모두 펼쳐져 일정 창이 수천 px 길어지고, 칩 뒤 「＋ 참석자」에 붙은 고르기 창이 화면 밖으로
 // 밀려났다(WP-1189) — 칩을 앞 10개만 그리고 「외 N명 더 보기」로 접는다. 실제 레이아웃(높이·창 위치)으로 본다.
-for (const viewport of [
-  { name: '1440×900', width: 1440, height: 900 },
-  { name: '모바일', width: 390, height: 844 },
-]) {
-  test(`조직으로 498명을 넣어도 ${viewport.name} 에서 참석자 줄이 짧고 고르기 창이 화면 안에 있다(WP-1189)`, { tag: '@layout' }, async ({
-    authenticatedPage: page,
-  }) => {
-    await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
-    await page.setViewportSize({ width: viewport.width, height: viewport.height })
-    await stubCalendar(page, [], makeDetailEvent())
-    await mockApi(page, 'GET', '/api/v1/members', { content: [], page: 0, size: 20, totalElements: 0, totalPages: 1 })
-    await mockApi(page, 'GET', '/api/v1/user-groups', tree({ shared: [sharedNode({ name: '중간부서' })], personal: [] }))
-    const hits: UserGroupMemberHit[] = Array.from({ length: 498 }, (_, i) => ({
-      targetType: 'MEMBER', targetId: 100 + i, name: `사람${String(i).padStart(3, '0')}`, email: null, title: null,
-      organization: null, groupId: 10, groupPath: [],
-    }))
-    await mockApi(page, 'GET', '/api/v1/user-groups/10/members/search', hits)
+/** WP-1189 판정 — 498명을 넣어도 고르기 창이 화면 안이고 참석자 줄이 짧다. 앞 판정의 상태를 쓰지 않도록 목을 다시 걸고 새로 진입한다. */
+async function expectManyAttendeesCompact(page: Page, viewport: Viewport) {
+  await page.setViewportSize({ width: viewport.width, height: viewport.height })
+  await stubCalendar(page, [], makeDetailEvent())
+  await mockApi(page, 'GET', '/api/v1/members', { content: [], page: 0, size: 20, totalElements: 0, totalPages: 1 })
+  await mockApi(page, 'GET', '/api/v1/user-groups', tree({ shared: [sharedNode({ name: '중간부서' })], personal: [] }))
+  const hits: UserGroupMemberHit[] = Array.from({ length: 498 }, (_, i) => ({
+    targetType: 'MEMBER', targetId: 100 + i, name: `사람${String(i).padStart(3, '0')}`, email: null, title: null,
+    organization: null, groupId: 10, groupPath: [],
+  }))
+  await mockApi(page, 'GET', '/api/v1/user-groups/10/members/search', hits)
 
-    await page.goto('/calendar?new=true')
-    await page.getByTestId('attendee-add-btn').click()
-    await page.getByTestId('attendee-picker-department-10').click()
-    await page.getByTestId('attendee-group-add').click()
-    await expect(page.getByTestId('attendee-chips-toggle')).toHaveText('외 488명 더 보기')
+  await page.goto('/calendar?new=true')
+  await page.getByTestId('attendee-add-btn').click()
+  await page.getByTestId('attendee-picker-department-10').click()
+  await page.getByTestId('attendee-group-add').click()
+  await expect(page.getByTestId('attendee-chips-toggle')).toHaveText('외 488명 더 보기')
 
-    // 고르기 창은 열린 채 화면 안에 있다 — 이어 치는 글자가 보이지 않는 검색칸으로 들어가지 않는다.
-    const pop = await boxOf(page.getByTestId('attendee-picker-search'))
-    expect(pop.y).toBeGreaterThanOrEqual(0)
-    expect(pop.y + pop.height).toBeLessThanOrEqual(viewport.height)
-    // 참석자 줄 높이가 인원에 비례해 늘지 않는다(접기 전: 데스크톱 약 3,250px·휴대폰 약 7,500px).
-    const section = await boxOf(page.getByTestId('attendee-section'))
-    expect(section.height).toBeLessThan(300)
-  })
+  // 고르기 창은 열린 채 화면 안에 있다 — 이어 치는 글자가 보이지 않는 검색칸으로 들어가지 않는다.
+  const pop = await boxOf(page.getByTestId('attendee-picker-search'))
+  expect.soft(pop.y, '창 위').toBeGreaterThanOrEqual(0)
+  expect.soft(pop.y + pop.height, '창 아래').toBeLessThanOrEqual(viewport.height)
+  // 참석자 줄 높이가 인원에 비례해 늘지 않는다(접기 전: 데스크톱 약 3,250px·휴대폰 약 7,500px).
+  const section = await boxOf(page.getByTestId('attendee-section'))
+  expect.soft(section.height, '참석자 줄 높이').toBeLessThan(300)
 }
+
+test(`참석자 조직 확인 줄 — 1366×768 에서도 「N명 추가」와 검색창이 화면 안에 있다(WP-1113)`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+  await expectOrgConfirmLineInside(page, { name: '1366×768', width: 1366, height: 768 })
+})
+
+test(`조직으로 498명을 넣어도 1440×900 에서 참석자 줄이 짧고 고르기 창이 화면 안에 있다(WP-1189)`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+  await expectManyAttendeesCompact(page, { name: '1440×900', width: 1440, height: 900 })
+})
+
+// 모바일(390×844)은 두 판정이 같은 뷰포트라 한 테스트에서 이어 본다 — 단계마다 soft, 뒤 단계는 목을 다시 걸고 새로 진입해 앞 단계 상태에 오염되지 않는다(WP-2419).
+test('모바일 — 조직 확인 줄(WP-1113)과 498명 참석자 줄(WP-1189)이 화면 안에 있다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+  const mobile = { name: '모바일', width: 390, height: 844 }
+  await expectOrgConfirmLineInside(page, mobile)
+  await expectManyAttendeesCompact(page, mobile)
+})
 
 // 참석자 고르기 창을 연 채(고르고 나서도 열려 있다) 「저장」을 누르면 첫 클릭이 창 닫기로만 쓰여 한 번 더 눌러야 했다(WP-1380) —
 // 모달 팝오버가 바깥 포인터 이벤트를 막았기 때문. 겹친 레이어의 포인터 통과는 jsdom 이 재현하지 못해 실제 브라우저로 본다.
-test('참석자 고르기 창이 열린 채 「저장」을 한 번만 눌러도 저장 요청이 나가고 창이 닫힌다(WP-1380)', { tag: '@wiring' }, async ({
+test('참석자 고르기 창이 열린 채 「저장」을 한 번만 눌러도 저장 요청이 나가고 창이 닫힌다(WP-1380)', { tag: '@input' }, async ({
   authenticatedPage: page,
 }) => {
   await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))

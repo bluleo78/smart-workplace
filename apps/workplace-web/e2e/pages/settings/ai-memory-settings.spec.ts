@@ -3,35 +3,17 @@
 // WP-379: 범위 묶음(순서·소제목·묶음 카운트), 편집·추가의 범위, 가득 찬 범위.
 // WP-380: 기한 표기, 만료 행(흐림·삭제 예정일·기한 연장·계속 기억), 편집·추가의 기한 고르기.
 // WP-383: 고정 토글(맨 위·메타·10개면 막힘 + 툴팁·409 토스트), 20개 초과 검색칸, 행 인피니트 스크롤(처음 30행, 끝에 닿으면 +30).
-// 여기엔 화면 배선(@wiring)·인피니트 스크롤·도구 줄 위치(@layout)·막힌 핀 툴팁 호버(@input)만 남는다. 편집·삭제·추가·스위치·빈 상태·가득 참·
+// 여기엔 화면 배선(@wiring)·실제 IntersectionObserver 인피니트 스크롤(@platform·@layout)·도구 줄 위치(@layout)·막힌 핀 툴팁 호버(@input)만 남는다.
+// 270개 주황·처음 30행·질의를 바꾸면 처음 30행으로 돌아감은 aiMemoryCard.test.tsx 가 지킨다(WP-2419). 편집·삭제·추가·스위치·빈 상태·가득 참·
 // 잠금·범위·기한·고정·검색은 src/pages/settings/aiMemoryCard.test.tsx(화면 컴포넌트 테스트)가 지킨다.
 // WP-1696: 행의 content-visibility:auto — 화면 안 행은 실제 높이, 휠로 내려 30행이 더 붙어도 이미 본 행의 자리가 그대로(@layout).
 import type { Page } from '@playwright/test'
 
-import { ROWS_PAGE } from '../../../src/lib/aiMemory'
 import { memoryItem, mockAiMemories, openMemorySettings } from '../../fixtures/ai-memory-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { stableBox } from '../../fixtures/wait'
 
 const rows = (page: Page) => page.getByTestId('ai-memory-row')
-
-/**
- * 인피니트 스크롤을 끝까지 내린다 — 한 poll 에 여러 묶음을 몰면 부하에서 10초를 넘기므로 화면 묶음(ROWS_PAGE)마다 따로 기다린다(WP-1813).
- * 묶음 크기는 화면 상수를 그대로 써서 화면이 바뀌어도 테스트가 따라간다.
- * 한 번에 두 묶음이 붙을 수 있어 이상(>=)으로 기다린다.
- */
-async function scrollRowsTo(page: Page, total: number) {
-  for (let target = ROWS_PAGE * 2; target < total + ROWS_PAGE; target += ROWS_PAGE) {
-    const goal = Math.min(target, total)
-    await expect
-      .poll(async () => {
-        await page.getByTestId('ai-memory-sentinel').scrollIntoViewIfNeeded()
-        return await rows(page).count()
-      })
-      .toBeGreaterThanOrEqual(goal)
-  }
-  await expect(rows(page)).toHaveCount(total)
-}
 
 test('개인 비서·추천 질문 카드 아래에 최신순 목록과 배지·메타·카운트가 보인다', { tag: ['@wiring', '@smoke'] }, async ({ authenticatedPage: page }) => {
   await mockAiMemories(page, [
@@ -63,22 +45,6 @@ test('개인 비서·추천 질문 카드 아래에 최신순 목록과 배지·
 })
 
 const many = (n: number) => Array.from({ length: n }, (_, i) => memoryItem(n - i))
-
-test('270개면 묶음 카운트가 주황이고 추가는 된다 — 행은 처음 30개만 그리고 끝에 닿으면 30개씩 더 그린다(더 보기 버튼 없음)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  // 묶음 8개를 끝까지 내리느라 부하에서 기본 테스트 시간(30초)이 빠듯하다(WP-1813).
-  test.slow()
-  await mockAiMemories(page, many(270))
-  await openMemorySettings(page)
-  await expect(page.getByTestId('ai-memory-group-count')).toHaveText('270 / 300')
-  await expect(page.getByTestId('ai-memory-group-count')).toHaveClass(/text-warning-text/)
-  await expect(page.getByTestId('ai-memory-add')).toBeEnabled()
-  await expect(page.getByTestId('ai-memory-group-full')).toHaveCount(0)
-  await expect(page.getByTestId('ai-memory-group-more')).toHaveCount(0)
-
-  await expect(rows(page)).toHaveCount(30)
-  await scrollRowsTo(page, 270)
-  await expect(page.getByTestId('ai-memory-group-more')).toHaveCount(0)
-})
 
 test('행은 화면 밖이면 배치를 건너뛰되(content-visibility) 화면 안에선 실제 높이이고, 스크롤해 30행이 더 붙어도 이미 본 행의 자리가 그대로다 (WP-1696)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   // 세 행마다 여러 줄로 접히는 긴 내용 — 자리값(56px)과 실제 높이가 달라야 「한 번 그린 높이 기억(auto)」이 깨진 것을 가릴 수 있다.
@@ -188,17 +154,7 @@ test.describe('고정·검색 (WP-383)', () => {
     await expect(rows(page).nth(0).getByTestId('ai-memory-pin')).toHaveAccessibleName('고정')
   })
 
-  test('질의를 바꾸면 인피니트 스크롤이 처음 30행으로 돌아간다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    await mockAiMemories(page, many(100))
-    await openMemorySettings(page)
-    await expect(rows(page)).toHaveCount(30)
-    await scrollRowsTo(page, 100)
-    // "메모리" 는 모든 행에 맞는다 — 질의가 바뀌면 다시 30행부터.
-    await page.getByTestId('ai-memory-search').fill('메모리')
-    await expect(rows(page)).toHaveCount(30)
-  })
-
-  test('키 큰 화면에서는 스크롤하지 않아도 sentinel 이 보이는 동안 계속 30행씩 더 그린다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  test('키 큰 화면에서는 스크롤하지 않아도 sentinel 이 보이는 동안 계속 30행씩 더 그린다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
     // 100행(약 5,000px)이 한 화면에 다 들어가는 높이 — 교차 이벤트가 다시 오지 않아도 observer 가 다시 붙어 이어서 늘어야 한다.
     await page.setViewportSize({ width: 1280, height: 7000 })
     await mockAiMemories(page, many(100))

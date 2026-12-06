@@ -73,9 +73,9 @@ async function expectStacked(page: Page) {
 
 /**
  * action 을 누른 뒤 ms 동안 매 프레임 위아래(stacked) 여부와 레일 폭을 기록한다 — 레일 펼침처럼 폭이 애니메이션으로 바뀌는 동안
- * 판정이 경계에서 오락가락하지 않는지 보려고. 판정 기록은 바뀐 순간만 남겨 [처음, 바뀐 값…] 꼴로, 레일 폭은 프레임마다 돌려준다.
+ * 판정이 경계에서 오락가락하지 않는지 보려고. 표본 창은 레일 애니메이션(200ms)보다 조금 긴 500ms 면 충분하다(WP-2419). 판정 기록은 바뀐 순간만 남겨 [처음, 바뀐 값…] 꼴로, 레일 폭은 프레임마다 돌려준다.
  */
-async function sampleStackedDuring(page: Page, action: () => Promise<void>, ms = 600) {
+async function sampleStackedDuring(page: Page, action: () => Promise<void>, ms = 500) {
   const sampling = page.evaluate((windowMs) => new Promise<{ runs: boolean[]; railWidths: number[] }>((resolve) => {
     const onClick = () => {
       document.removeEventListener('click', onClick, true)
