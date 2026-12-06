@@ -9,3 +9,12 @@ patchedDependencies:
 # 이미지 빌드의 `pnpm deploy --prod` 에는 playwright(devDependency)가 없어 위 patch 가 미사용 → ERR_PNPM_UNUSED_PATCH 로 빌드 실패.
 # 미사용 patch 를 에러가 아닌 허용으로 둔다.
 allowUnusedPatches: true
+# WP-2446: pnpm 워크스페이스 의존 트리(이미지의 `pnpm deploy --prod` 결과 포함)의 취약 버전을 수정판으로 강제한다.
+# AI 에이전트 이미지가 `npm install -g` 로 까는 CLI(claude-code·codex·opencode 등)의 트리에는 닿지 않는다.
+# - cross-spawn < 7.1.0: CVE-2026-137199, CVE-2026-137198 (@opencode-ai/sdk 가 7.0.6 을 정확 고정해 상위 상향만으로는 풀리지 않는다)
+# - ws < 8.23.0: CVE-2026-140009
+# 메이저는 유지한다(cross-spawn 7.x, ws 8.x) — 지금 트리에 다른 메이저는 없고, 다른 메이저가 새로 들어오면 이 규칙이 잡지 않는다.
+# 상위가 수정판으로 올리면 지운다.
+overrides:
+  cross-spawn@>=7.0.0 <7.1.0: ^7.1.0
+  ws@>=8.0.0 <8.23.0: ^8.23.0
