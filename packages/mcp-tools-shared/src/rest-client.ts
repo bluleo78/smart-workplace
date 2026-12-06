@@ -306,6 +306,10 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async reportAgentWork(issueKey, body) {
       return (await http.put(`${issue(issueKey)}/agent-work`, body)).data;
     },
+    async updateReviewNotes(body) {
+      // 프로젝트·이슈 경로가 아니라 여러 이슈를 한 번에 다루는 agent-work 하위 경로다(WP-2444).
+      return (await http.put('/agent-work/review-notes', body)).data;
+    },
     async addIssueDependency(issueKey, otherNumber, direction) {
       return (await http.post(`${issue(issueKey)}/dependencies`, { otherNumber, direction })).data;
     },

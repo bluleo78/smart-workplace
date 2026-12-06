@@ -2195,3 +2195,15 @@ test('fulltest-green: 풀테스트가 도는 동안 IDLE 이 WORKING 으로 바�
   const step2 = section(g, '\n2. **띄우기**', '\n3. **통과**');
   assert.ok(step2.includes('WP-2412') && step2.includes('gw-status IDLE') && step2.includes('WORKING'));
 });
+
+// WP-2444 — green 을 옮긴 뒤 이번에 들어간 이슈를 update_review_notes 로 「출시 대기」 보고한다(실패해도 green 처리는 계속).
+test('fulltest-green: green 이동 뒤 출시 대기 보고를 하고 실패해도 이어 간다 (WP-2444)', () => {
+  const g = workLoopRaw('fulltest-green.md');
+  const step3 = section(g, '\n3. **통과**', '\n4. **실패**');
+  assert.ok(step3.includes('git rev-parse origin/green'));
+  assert.ok(step3.includes('update_review_notes') && step3.includes('출시 대기'));
+  assert.ok(step3.includes('실패해도'));
+  assert.ok(step3.includes('출시 대기 보고 실패'));
+  // 키 형식이 틀리거나 접근할 수 없는 프로젝트의 키 하나가 호출 전체를 거절시키므로 형식에 맞는 제목에서만 키를 따고 프로젝트별로 나눠 부른다.
+  assert.ok(step3.includes('[A-Z][A-Z0-9_]*-[1-9][0-9]*') && step3.includes('프로젝트 키별로 나눠') && step3.includes('merge: v0.9.125'));
+});

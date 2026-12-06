@@ -306,12 +306,41 @@ public class AgentWorkService {
     return updateReviewNotes(issueId, note, true);
   }
 
+  /**
+   * 사람·AI 가 직접 고른 새 문구로 REVIEW 행의 note 를 바꾼다(WP-2444) — 이미 같은 note 이거나 「… 반영 대기」 로 끝나는 행(수정 버전이 붙어
+   * 시스템이 쓴 문구)은 건드리지 않는다. 상태·알림 이벤트는 그대로, 목록 갱신만 알린다. 부르는 쪽이 이미 읽은 REVIEW 행을 넘겨 다시 읽지 않는다.
+   *
+   * @param rows 그 이슈의 REVIEW 진행 중 행({@code findActiveReview} 결과)
+   * @return 바꾼 행 수
+   */
+  public int replaceReviewNote(
+      long issueId, List<AgentWorkRepository.AgentWorkRow> rows, String note) {
+    return patchReviewNotes(
+        issueId, rows, note, current -> current == null || !current.endsWith(REVIEW_WAIT_SUFFIX));
+  }
+
   /** REVIEW 행 note 갱신 공통 본체 — onlyWaiting 이면 note 가 「… 반영 대기」 로 끝나는 행만 바꾼다. */
   private int updateReviewNotes(long issueId, String note, boolean onlyWaiting) {
+    return patchReviewNotes(
+        issueId,
+        repository.findActiveReview(issueId),
+        note,
+        current -> !onlyWaiting || (current != null && current.endsWith(REVIEW_WAIT_SUFFIX)));
+  }
+
+  /**
+   * 주어진 REVIEW 행 중 note 가 새 문구와 다르고 keep 을 통과한 행만 note 를 바꾸고, 바뀐 게 있으면 목록 갱신을 알린다.
+   *
+   * @param keep 행의 현재 note(null 가능)를 받아 바꿔도 되면 true
+   */
+  private int patchReviewNotes(
+      long issueId,
+      List<AgentWorkRepository.AgentWorkRow> rows,
+      String note,
+      java.util.function.Predicate<String> keep) {
     int changed = 0;
-    for (var row : repository.findActiveReview(issueId)) {
-      if (note.equals(row.note())) continue;
-      if (onlyWaiting && (row.note() == null || !row.note().endsWith(REVIEW_WAIT_SUFFIX))) continue;
+    for (var row : rows) {
+      if (note.equals(row.note()) || !keep.test(row.note())) continue;
       var patch = new AgentWorkPatch(null, null, note, false, null, null, null);
       if (repository.update(row.id(), patch) > 0) changed++;
     }

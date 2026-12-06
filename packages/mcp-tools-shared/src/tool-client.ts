@@ -267,6 +267,11 @@ export interface IssueToolClient
   removeCommentReaction(issueKey: string, commentId: number, emoji: string): Promise<void>;
   /** PUT .../agent-work — 담당 이슈에 대한 AI 작업 보고(WP-377). message 가 있으면 호출마다 이슈 챗에 글이 올라가 재시도는 중복 글을 만든다(멱등 아님). */
   reportAgentWork(issueKey: string, body: ReportAgentWorkBody): Promise<AgentWorkReport>;
+  /**
+   * PUT /agent-work/review-notes — 검토 대기(REVIEW) AI 작업 행의 note 만 바꾼다(WP-2444). 상태·알림·이슈 챗은 그대로.
+   * 같은 입력을 다시 보내도 결과가 같다(멱등). 바뀐 이슈 키 목록을 돌려준다.
+   */
+  updateReviewNotes(body: { issueKeys: string[]; note: string }): Promise<{ updated: string[] }>;
   /** 갱신된 상세 raw 반환. */
   addIssueDependency(issueKey: string, otherNumber: number, direction: 'blocks' | 'blockedBy'): Promise<unknown>;
   removeIssueDependency(issueKey: string, otherNumber: number, direction: 'blocks' | 'blockedBy'): Promise<void>;

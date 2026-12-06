@@ -102,6 +102,8 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   remove_user_group_member: ['write', true, true, false],
   // 같은 입력을 다시 보고해도 message 가 있으면 챗 글이 또 올라가므로 멱등이 아니다.
   report_agent_work: ['write', false, false, false],
+  // WP-2444: 검토 대기 행의 note 만 바꾼다 — 삭제 아님, 같은 입력은 같은 결과(멱등), 알림·챗 글 없음.
+  update_review_notes: ['write', false, true, false],
   restore_drive_item: ['write', false, false, false],
   star_drive_item: ['write', true, true, false], // WP-1700: 빼기 갈래가 있어 destructive, starred 가 최종 상태라 멱등
   // WP-1681: 휴지통 메일을 원래 메일함으로 옮긴다 — 되돌릴 수 있고(삭제 아님) 이미 되살린 메일은 400 이라 비멱등, 메일 서버에 닿는다.

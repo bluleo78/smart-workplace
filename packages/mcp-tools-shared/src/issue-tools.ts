@@ -1,4 +1,4 @@
-// src/issue-tools.ts — 두 앱 공유 이슈 도구 14종(WP-2356: create_issue_template 추가, WP-800: claim_issue 추가, WP-421: watch_issue·unwatch_issue 를 watch_issue 하나로 합침). 핸들러는 IssueToolClient(issueKey 기준)만 호출.
+// src/issue-tools.ts — 두 앱 공유 이슈 도구 15종(WP-2444: update_review_notes 추가, WP-2356: create_issue_template 추가, WP-800: claim_issue 추가, WP-421: watch_issue·unwatch_issue 를 watch_issue 하나로 합침). 핸들러는 IssueToolClient(issueKey 기준)만 호출.
 import { LINK_RULE_AUTOLINK } from './link-rule.js';
 import { normalizeTimezone } from './calendar-tools.js';
 import { dropEmpty } from './compact.js';
@@ -43,6 +43,7 @@ import {
   getIssueDetailInput,
   removeIssueRelationInput,
   reportAgentWorkInput,
+  updateReviewNotesInput,
   updateIssueInput,
   watchIssueInput,
 } from './schemas.js';
@@ -589,6 +590,21 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         // 서버 뷰의 숫자 id 는 빼고 사람을 username 으로만 가리킨다(#833). 끝났으면 work 는 null 이라 ended 만 남는다.
         // coercedFrom: 서버가 상태를 바꿔 저장한 원래 상태(WP-1217 — 사람에게 보낸(글 맨 앞 멘션) WAITING → INPUT_REQUIRED). 바꾸지 않았으면 빠진다.
         return JSON.stringify(dropEmpty({ work: work ? toAgentWorkView(work) : null, ended, coercedFrom }));
+      },
+    },
+    {
+      name: 'update_review_notes',
+      app: 'issue',
+      kind: 'write',
+      hints: { destructive: false, idempotent: true },
+      description:
+        'Replaces the note of in-review AI work rows (subtask → parent) of these issues without changing state or notifying; skips "… 반영 대기"; returns updated keys.',
+      inputSchema: updateReviewNotesInput,
+      async handler(args) {
+        // 검토 대기 행의 문구만 일괄 교체 — 인자는 그대로 서버에 넘기고 바뀐 키 목록을 돌려준다(WP-2444).
+        const body = updateReviewNotesInput.parse(args);
+        const { updated } = await client.updateReviewNotes(body);
+        return JSON.stringify({ updated });
       },
     },
     {
