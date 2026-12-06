@@ -190,6 +190,7 @@ function MoreButton({ q, value }: { q: ReturnType<typeof useQuickFilter>; value:
                 FOCUS_RING,
               )}
               onClick={() => setActiveKey(null)}
+              data-testid="quick-filter-back"
             >
               <ArrowLeft className="size-3" aria-hidden />
               {active.label}
