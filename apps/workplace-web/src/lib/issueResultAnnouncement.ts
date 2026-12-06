@@ -12,3 +12,17 @@ export function issueResultAnnouncement(total: number | undefined): string {
   if (total === 0) return '조건에 맞는 이슈가 없습니다';
   return `이슈 ${total}건`;
 }
+
+/** 「모든 이슈」 목록을 불러오지 못했을 때의 안내 문구(WP-2486) — 실패를 0건·빈 결과로 오해하지 않게 따로 알린다. */
+export function allIssuesFailureAnnouncement(): string {
+  return '이슈 목록을 불러오지 못했습니다';
+}
+
+/**
+ * 「모든 이슈」(/issues) 결과 안내 문구(WP-2486) — 목록이 불러온 건수로 만든다.
+ * 0건이면 「없음」, 다음 페이지가 더 있으면 서버 총계를 모르므로 「N건 이상」, 그 밖은 「이슈 N건」.
+ */
+export function allIssuesResultAnnouncement(count: number, hasMore: boolean): string {
+  if (count === 0) return '조건에 맞는 이슈가 없습니다';
+  return hasMore ? `이슈 ${count}건 이상` : `이슈 ${count}건`;
+}

@@ -13,6 +13,8 @@ export interface QueryInputProps {
   value: string;
   onChange: (value: string) => void;
   className?: string;
+  /** 이 입력이 바꾸는 결과 영역의 id — 보조기기가 입력과 결과의 관계를 알게 한다(WP-2486). */
+  'aria-controls'?: string;
   /** 입력칸 data-testid(E2E 가 fill 할 대상). */
   inputTestId?: string;
 }
@@ -29,7 +31,7 @@ interface QueryInputBaseProps extends QueryInputProps {
  * SearchInput·FilterInput 은 아이콘·지우기 라벨·기본 자리표시만 다르고 동작은 같아서 여기 하나로 모은다.
  * 화면 코드는 이 컴포넌트를 직접 쓰지 않고 SearchInput(상단 검색) 또는 FilterInput(목록 필터)을 쓴다.
  */
-export function QueryInputBase({ icon: Icon, clearLabel, placeholder, 'aria-label': ariaLabel, value, onChange, className, inputTestId }: QueryInputBaseProps) {
+export function QueryInputBase({ icon: Icon, clearLabel, placeholder, 'aria-label': ariaLabel, 'aria-controls': ariaControls, value, onChange, className, inputTestId }: QueryInputBaseProps) {
   // 값이 있을 때만 노출되는 X(clear) 버튼 — 한 번에 입력을 비울 수 있게 한다.
   // 결과 0건 화면(EmptyState)에서도 동일한 onChange('')로 초기화된다.
   const hasValue = value.length > 0;
@@ -42,6 +44,7 @@ export function QueryInputBase({ icon: Icon, clearLabel, placeholder, 'aria-labe
         // aria-label: 스크린리더에서 입력 목적을 인식할 수 있도록 aria-label 전달.
         // placeholder는 VoiceOver/NVDA에서 accessible name으로 처리되지 않으므로 명시 필요.
         aria-label={ariaLabel ?? placeholder}
+        aria-controls={ariaControls}
         data-testid={inputTestId}
         value={value}
         // 입력 길이 상한 — 검색어·필터 값 모두 서버로 가므로 요청 줄 한도를 넘겨 목록이 실패하지 않게(WP-732)

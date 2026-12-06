@@ -57,6 +57,19 @@ export function allIssuesQueryKey(query: string): string {
   return entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
 }
 
+/** 결과 집합(건수)에 영향이 없는 정렬·묶기 키(closed=all 은 완료 이슈를 포함시켜 결과가 달라지므로 넣지 않는다) — 바뀌어도 같은 결과를 다시 늘어놓을 뿐이라 결과 안내를 다시 하지 않는다(WP-2486). */
+const ORDER_ONLY_KEYS = ['sort', 'direction', 'group', 'closedLast'];
+
+/**
+ * 결과 안내용 조건 키 — 정렬·묶기 키(sort·direction·group·closedLast)를 뺀 뒤 allIssuesQueryKey 로 정규화한다.
+ * 검색·필터가 같으면 순서·view 유무와 무관하게 같은 문자열이라, 이 키가 바뀔 때만 「N건」을 새로 알린다.
+ */
+export function allIssuesResultKey(search: string): string {
+  const p = new URLSearchParams(search);
+  for (const k of ORDER_ONLY_KEYS) p.delete(k);
+  return allIssuesQueryKey(p.toString());
+}
+
 /** 저장 뷰 쿼리가 현재 주소 검색 문자열과 같은 화면인가(고정 뷰 활성 판정·뷰 칩 일치 판정). */
 export function allIssuesViewMatches(viewQuery: string, currentSearch: string): boolean {
   return allIssuesQueryKey(viewQuery) === allIssuesQueryKey(currentSearch);
