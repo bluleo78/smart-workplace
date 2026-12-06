@@ -63,7 +63,9 @@ export function MobileQuickFilterRow({ controls }: { controls: MobileQuickFilter
   return (
     <div className="relative" data-testid="mobile-quick-filter-row">
       {/* 칩 줄은 overflow-x-auto 라 세로·가로가 함께 잘린다 — 칩의 포커스 링을 안쪽(ring-inset)으로 그려 잘리지 않게 하고, 음수 여백으로 링 자리를 만들지 않는다(위 툴바 줄의 터치 영역을 가리지 않게, WP-2471). */}
-      <div className={cn('flex items-center gap-1.5 overflow-x-auto pb-2 pr-6', HIDE_SCROLLBAR)}>
+      {/* pt-1.5: 칩 터치 영역 확장(HIT_EXPAND, 위·아래 6px)이 overflow-x-auto 에 잘리지 않게 위 6px 를 비운다.
+          음수 여백(-mt-*)은 위 툴바 줄의 터치 영역을 가려 쓰지 않는다(WP-2474). */}
+      <div className={cn('flex items-center gap-1.5 overflow-x-auto pt-1.5 pb-2 pr-6', HIDE_SCROLLBAR)}>
         {chips.map((f) => {
           const sel = value[f.key] ?? [];
           const active = sel.length > 0;
