@@ -1,5 +1,5 @@
 // 에이전트 화면 「목록」 탭(WP-1281) — 표에서 행을 누르면 상세 페이지(/settings/agents/:id)로 간다(예전 오른쪽 시트는 없앴다).
-// 화면에는 목록과 지금 해야 할 일(에이전트 추가·공통 비서 지정 배너)만 두고, 왜·주의는 매뉴얼 15장 도움말 절(agents.list 층, WP-1507)로 옮겼다.
+// 화면에는 목록과 지금 해야 할 일(공통 비서 지정 배너 — 0건 추가 안내는 표 빈 행, WP-2476)만 두고, 왜·주의는 매뉴얼 15장 도움말 절(agents.list 층, WP-1507)로 옮겼다.
 
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableEmptyRow } from '@/components/ui/table-empty';
 import { formatDateOnly } from '@/lib/formatters';
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea';
 
@@ -47,22 +48,22 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
     for (const account of accounts.data ?? []) for (const bound of account.agents) map.set(bound.userId, account);
     return map;
   }, [accounts.data]);
-  // 공통 비서 상태 — 표 배지 + 빈 상태 배너.
+  // 공통 비서 상태 — 표 배지 + 공통 비서 지정 배너.
   const ws = useWorkspaceAssistant();
   const isEmpty = !agents.isLoading && !agents.isError && (agents.data ?? []).length === 0;
+  // WP-2476: 0건일 때만 숨은 개인 비서가 실제로 있는지 따로 조회한다 — 있을 때만 「개인 비서 표시」 힌트를 보이고,
+  // 조회 실패·0건이면 힌트 없이 빈 행 문구만 보인다. 1건 이상이면 조회하지 않아 요청이 늘지 않는다.
+  // 개인 비서만 센다 — 두 조회 사이에 다른 관리자가 일반 에이전트를 만들면 그 행이 섞여 들어와 힌트가 거짓이 된다.
+  // 스위치를 켜면 표 목록과 같은 키(list(true))라 0건일 때 이 값도 비어 힌트가 저절로 사라진다 — 조건은 enabled 한 곳에만 둔다.
+  const hiddenPersonal = useAgents(true, { enabled: isEmpty && !includePersonal });
+  const hasHiddenPersonal = (hiddenPersonal.data ?? []).some((a) => a.type === 'PERSONAL');
 
   return (
     // 탭 본문 전체가 「목록」 도움말 절로 이어진다(WP-1507) — 더 좁은 칸(개인 비서 표시)은 안쪽에서 덮는다.
     <div className="space-y-6" data-help="agents.list">
-      {/* 지금 해야 할 일 배너 — ① 에이전트가 없으면 추가부터 ② 있는데 공통 비서가 없으면 지정. 이유(공통 비서가 없으면…)는 매뉴얼 도움말로 옮겼다. */}
-      {isEmpty ? (
-        <div
-          data-testid="agent-roster-empty"
-          className="rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning-foreground"
-        >
-          아직 에이전트가 없어요. 「+ 새 에이전트」로 추가한 뒤 공통 비서로 지정하세요.
-        </div>
-      ) : ws.data && ws.data.agentUserId == null ? (
+      {/* 지금 해야 할 일 배너 — 에이전트는 있는데 공통 비서가 없으면 지정 안내. 이유(공통 비서가 없으면…)는 매뉴얼 도움말로 옮겼다.
+          WP-2476: 0건일 때 추가 안내는 표 빈 행 한 곳에만 둔다(배너·빈 행·힌트 3중 노출 방지). */}
+      {!isEmpty && ws.data && ws.data.agentUserId == null ? (
         <div
           data-testid="workspace-assistant-empty"
           className="rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning-foreground"
@@ -117,15 +118,17 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
                 </TableCell>
               </TableRow>
             ) : isEmpty ? (
-              <TableRow>
-                <TableCell colSpan={8} className="py-8 text-center text-muted-foreground" data-testid="agent-list-empty">
-                  에이전트가 없습니다
-                  {/* 기본으로 숨긴 개인 비서가 있을 수 있으니 켜는 곳을 알려 준다(WP-1361). */}
-                  {!includePersonal && (
-                    <span className="mt-1 block text-xs">개인 비서는 「개인 비서 표시」를 켜면 보여요.</span>
-                  )}
-                </TableCell>
-              </TableRow>
+              <TableEmptyRow
+                colSpan={8}
+                message="아직 에이전트가 없어요. 「+ 새 에이전트」로 추가한 뒤 공통 비서로 지정하세요."
+                emptyAction={
+                  hasHiddenPersonal ? (
+                    <span data-testid="agent-personal-hint" className="text-xs">
+                      개인 비서는 「개인 비서 표시」를 켜면 보여요.
+                    </span>
+                  ) : undefined
+                }
+              />
             ) : (
               (agents.data ?? []).map((a) => (
                 <TableRow

@@ -304,13 +304,15 @@ describe('공통 비서 생각의 깊이(WP-1322)', () => {
 
 describe('에이전트 목록 — 안내 배너·개인 비서 표시', () => {
   /** 목록 화면을 띄운다 — agents(includePersonal) 로 목록 응답을 정하고, 목록 조회의 includePersonal 값을 모은다. */
-  function openList(agents: (includePersonal: boolean) => AgentResponse[]) {
+  function openList(agents: (includePersonal: boolean) => AgentResponse[], opts: { failPersonal?: boolean } = {}) {
     const includes: (string | null)[] = []
     const handlers = [
       http.get('/api/v1/admin/workspace-assistant', () => HttpResponse.json(unassigned())),
       http.get('/api/v1/admin/agents', ({ request }) => {
         const include = new URL(request.url).searchParams.get('includePersonal')
         includes.push(include)
+        // WP-2476 — 숨은 개인 비서 조회(includePersonal=true)만 실패시키는 경우.
+        if (opts.failPersonal && include === 'true') return HttpResponse.json({ message: '서버 오류' }, { status: 500 })
         return HttpResponse.json(agents(include === 'true'))
       }),
       // 목록 「실행」 열 요약(WP-1255) — 이 테스트는 실행 설정 없는 AI 만 쓴다.
@@ -326,11 +328,44 @@ describe('에이전트 목록 — 안내 배너·개인 비서 표시', () => {
     expect(screen.queryByTestId('agent-roster-empty')).not.toBeInTheDocument()
   })
 
-  // 에이전트가 하나도 없으면 「먼저 추가하라」 안내 — 지정 안내는 아니다.
-  test('에이전트가 없으면 에이전트 추가 안내 배너를 보인다', async () => {
+  // WP-2476 — 0건이면 추가 안내는 표 빈 행 하나뿐이다(배너·힌트와 3중으로 반복하지 않는다).
+  const EMPTY_MSG = '아직 에이전트가 없어요. 「+ 새 에이전트」로 추가한 뒤 공통 비서로 지정하세요.'
+  test('에이전트가 없으면 표 빈 행 하나로만 추가 안내를 보인다', async () => {
     openList(() => [])
-    expect(await screen.findByTestId('agent-roster-empty')).toBeInTheDocument()
+    const table = await screen.findByRole('table', { name: '에이전트 목록' })
+    expect(await within(table).findByText(EMPTY_MSG)).toBeInTheDocument()
+    expect(screen.getAllByText(EMPTY_MSG)).toHaveLength(1)
+    expect(screen.queryByTestId('agent-roster-empty')).not.toBeInTheDocument()
     expect(screen.queryByTestId('workspace-assistant-empty')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('agent-personal-hint')).not.toBeInTheDocument()
+  })
+
+  test('에이전트도 개인 비서도 없으면 개인 비서 힌트를 보이지 않는다', async () => {
+    const { user, includes } = openList(() => [])
+    await screen.findByText(EMPTY_MSG)
+    await waitFor(() => expect(includes).toContain('true'))
+    expect(screen.queryByTestId('agent-personal-hint')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('include-personal-toggle'))
+    // 스위치가 켜진 뒤의 화면을 본다 — 켜기 전 화면에서 단언이 거짓으로 통과하지 않게.
+    await waitFor(() => expect(screen.getByTestId('include-personal-toggle')).toBeChecked())
+    expect(await screen.findByText(EMPTY_MSG)).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-personal-hint')).not.toBeInTheDocument()
+  })
+
+  // 두 조회 사이에 일반 에이전트가 생겨 개인 비서 포함 목록에만 보이면 — 개인 비서가 아니니 힌트를 보이지 않는다.
+  test('개인 비서 포함 목록에 일반 에이전트만 있으면 힌트를 보이지 않는다', async () => {
+    const { includes } = openList((include) => (include ? [agent({ username: 'ws_bot', name: 'WS 봇' })] : []))
+    await screen.findByText(EMPTY_MSG)
+    await waitFor(() => expect(includes).toContain('true'))
+    expect(screen.queryByTestId('agent-personal-hint')).not.toBeInTheDocument()
+  })
+
+  test('개인 비서 조회가 실패하면 힌트 없이 빈 행 문구만 보인다', async () => {
+    const { includes } = openList(() => [], { failPersonal: true })
+    await screen.findByText(EMPTY_MSG)
+    await waitFor(() => expect(includes).toContain('true'))
+    expect(screen.getAllByText(EMPTY_MSG)).toHaveLength(1)
+    expect(screen.queryByTestId('agent-personal-hint')).not.toBeInTheDocument()
   })
 
   // 개인 비서는 기본 숨김 — 처음엔 includePersonal 없이 조회하고, 켜면 includePersonal=true 로 다시 불러 유형·소유자·@ 없는 아이디를 보인다.
@@ -362,10 +397,11 @@ describe('에이전트 목록 — 안내 배너·개인 비서 표시', () => {
   test('개인 비서만 있으면 빈 목록에 「개인 비서 표시」 안내를 보이고, 켜면 개인 비서가 보인다', async () => {
     const personal = agent({ id: 9, username: '__assistant_u1', name: '개인 비서', type: 'PERSONAL', ownerName: '양동희' })
     const { user } = openList((include) => (include ? [personal] : []))
-    expect(await screen.findByTestId('agent-list-empty')).toHaveTextContent('개인 비서는 「개인 비서 표시」를 켜면 보여요.')
+    expect(await screen.findByTestId('agent-personal-hint')).toHaveTextContent('개인 비서는 「개인 비서 표시」를 켜면 보여요.')
     await user.click(screen.getByTestId('include-personal-toggle'))
     expect(await screen.findByTestId('agent-row-9')).toBeInTheDocument()
-    expect(screen.queryByTestId('agent-list-empty')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('agent-personal-hint')).not.toBeInTheDocument()
+    expect(screen.queryByText(EMPTY_MSG)).not.toBeInTheDocument()
   })
 })
 
