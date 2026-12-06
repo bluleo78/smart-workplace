@@ -109,8 +109,11 @@ export function IssueListView({
    * WP-2486: 세 번째 인자 settled 는 그 건수가 재조회 중이 아닌 확정 결과인가(!isFetching) — 결과 안내가 확정된 건수만 읽게 한다.
    */
   onLoadedChange?: (count: number, hasMore: boolean, settled: boolean) => void;
-  /** WP-2486: 첫 페이지를 못 불러온 상태(failedWithoutData)가 바뀔 때 상위로 알린다 — 결과 안내 영역이 실패를 「0건」으로 읽지 않게. */
-  onFailedChange?: (failed: boolean) => void;
+  /**
+   * WP-2486: 첫 페이지를 못 불러온 상태(failedWithoutData)나 실패 횟수가 바뀔 때 상위로 알린다 — 결과 안내 영역이 실패를 「0건」으로 읽지 않게.
+   * 두 번째 인자 failureCount 는 누적 실패 횟수 — 「다시 시도」가 또 실패해 failed 가 계속 true 여도 실패마다 다시 알리게 한다.
+   */
+  onFailedChange?: (failed: boolean, failureCount: number) => void;
   /** 프로젝트 멤버만 행을 에픽 패널로 끌 수 있다 */
   canDrag?: boolean;
   // 길게 누르기 액션(상태·에픽) 권한 — 모바일에선 canDrag 가 꺼져도 멤버면 true. 미지정 시 canDrag(개인 화면 호환).
@@ -357,9 +360,10 @@ export function IssueListView({
 
   // 첫 페이지 실패 여부가 바뀔 때만 상위로 알린다(WP-2486).
   const failed = failedWithoutData(searchQuery);
+  const failureCount = searchQuery.errorUpdateCount;
   useEffect(() => {
-    onFailedChange?.(failed);
-  }, [failed, onFailedChange]);
+    onFailedChange?.(failed, failureCount);
+  }, [failed, failureCount, onFailedChange]);
 
   // 첫 페이지를 못 불러왔으면 빈 상태가 아니라 실패로 알린다(WP-858) — 다음 페이지 실패는 LoadMoreFooter 가 맡는다.
   // 로딩보다 먼저, failedWithoutData 로 본다 — 다시 시도로 다시 부르는 동안(pending)에도 안내를 두어 키보드 초점을 지킨다(WP-893).
