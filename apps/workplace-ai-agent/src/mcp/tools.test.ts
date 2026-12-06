@@ -27,6 +27,10 @@ type MockedShared = { [K in keyof SharedToolClient]: Mock<SharedToolClient[K]> }
 /** 공유 도구용 클라이언트 목. 기본값은 "빈 성공" — 테스트가 필요한 것만 mockResolvedValue 로 덮어쓴다. */
 function sharedMock(): MockedShared {
   return {
+    // WP-2396: 메일 할 일 제안(조회·담기·할 일 아님)
+    listMailTodos: vi.fn().mockResolvedValue({ items: [] }),
+    acceptMailTodo: vi.fn().mockResolvedValue({ issueKey: 'WP-1', created: true }),
+    dismissMailTodo: vi.fn().mockResolvedValue(undefined),
     // 이슈(IssueToolClient)
     getIssueDetail: vi.fn().mockResolvedValue({}),
     createIssue: vi.fn().mockResolvedValue({}),
@@ -446,6 +450,12 @@ describe('프로필 구성', () => {
     expect(ASSISTANT_ROUTER_TOOLS).not.toContain('update_mail_category');
     expect(CARD_ONLY_SHARED_TOOLS).not.toHaveProperty('update_mail_category');
     expect(RECURRING_RUN_WRITE_TOOLS).toContain('update_mail_category');
+  });
+
+  // WP-2396: 지켜보는 사람 없는 반복 회차가 메일 할 일 제안을 담거나 버리지 않게 쓰기 목록에 없다.
+  it('WP-2396: accept_mail_todo·dismiss_mail_todo 는 recurring 쓰기 목록에 없다', () => {
+    expect(RECURRING_RUN_WRITE_TOOLS).not.toContain('accept_mail_todo');
+    expect(RECURRING_RUN_WRITE_TOOLS).not.toContain('dismiss_mail_todo');
   });
 
   // WP-1766: 내 최근·즐겨찾기 노트는 읽기 도구라 비서 라우터와 반복 실행 허용 목록에 모두 든다.

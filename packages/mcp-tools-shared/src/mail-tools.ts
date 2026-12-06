@@ -31,6 +31,24 @@ export const listMailInput = z.object({
   flagged: z.boolean().optional().describe('starred, all folders; ignores folder/category/needsReply'),
   limit: z.number().int().min(1).max(100).default(20),
 });
+// WP-2396: 메일 할 일 제안 — 상태는 서버 값 그대로(기본 SUGGESTED = 아직 안 담은 제안).
+export const listMailTodosInput = z.object({
+  status: z.enum(['SUGGESTED', 'ACCEPTED', 'DONE', 'DISMISSED']).default('SUGGESTED'),
+});
+export const acceptMailTodoInput = z.object({
+  id: z.number().int().positive(),
+  projectKey: z.string().min(1).optional(),
+  title: z.string().min(1).max(200).optional(),
+  // null = 마감일 없이 담기(서버 clearDueDate), 생략 = 제안의 마감일 그대로.
+  // 형식만 보면 2026-02-30 같은 없는 날짜가 서버 LocalDate 파싱에서 뭉뚱그린 400 이 되므로, 실제 달력 날짜인지도 본다(코드 리뷰 지적).
+  dueDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine((s) => new Date(`${s}T00:00:00Z`).toISOString().startsWith(s), 'dueDate must be a real date (yyyy-MM-dd)')
+    .nullable()
+    .optional(),
+});
+export const dismissMailTodoInput = z.object({ id: z.number().int().positive() });
 export const getMailInput = z.object({ messageId: z.number().int().positive() });
 export const createIssueFromMailInput = z.object({
   messageId: z.number().int().positive(),
@@ -127,8 +145,38 @@ export function toSyncResultView(raw: unknown): { fetched: number; saved: number
 }
 
 /**
+ * 할 일 제안 행 → LLM 뷰(WP-2396). 앱 내부 경로(mailUrl·replyMailUrl·likelyDoneMailUrl)와 숫자 accountId 는 AI 가 쓸 수 없어 빼고,
+ * 대부분 false 인 delayed·undoable 은 true 일 때만 싣는다(categoryPending 과 같은 이유). null 값 키는 dropEmpty 가 지운다.
+ */
+export function toMailTodoView(row: Raw): Raw {
+  const { delayed, undoable, ...rest } = omitKeys(row, 'accountId', 'mailUrl', 'replyMailUrl', 'likelyDoneMailUrl');
+  return dropEmpty({
+    ...rest,
+    ...(delayed === true && { delayed: true }),
+    ...(undoable === true && { undoable: true }),
+  });
+}
+
+/** 목록 응답의 items — 응답이 이상해 배열이 아니면 빈 목록으로 본다(목록 도구·409 복구 공통 방어). */
+function todoRows(items: unknown): Raw[] {
+  return Array.isArray(items) ? (items as Raw[]) : [];
+}
+
+/**
+ * 이미 담은 제안의 이슈 키를 찾는다(accept_mail_todo 의 409 복구). 서버는 자동 완료됐거나 「완료된 듯」 표시된 담은 제안을 ACCEPTED 에서 빼고
+ * DONE 에만 싣는다 — 흔한 경우(아직 열린 담은 할 일)에 목록 한 번으로 끝나게 ACCEPTED 를 먼저 본다. 없으면 undefined.
+ */
+async function findAcceptedIssueKey(client: Pick<MailToolClient, 'listMailTodos'>, id: number): Promise<string | undefined> {
+  for (const status of ['ACCEPTED', 'DONE'] as const) {
+    const found = todoRows((await client.listMailTodos(status)).items).find((r) => r.id === id);
+    if (typeof found?.issueKey === 'string' && found.issueKey) return found.issueKey;
+  }
+  return undefined;
+}
+
+/**
  * 메일 도구(list_mail_accounts/list_mail/get_mail/get_mail_summary/draft_mail_reply/draft_issue_from_mail/
- * create_issue_from_mail/mark_mail_read/flag_mail/update_mail_category/sync_mail). 모두 내 메일만 다룬다(남의 메일이면 서버가 404).
+ * create_issue_from_mail/mark_mail_read/flag_mail/update_mail_category/sync_mail/list_mail_todos/accept_mail_todo/dismiss_mail_todo). 모두 내 메일만 다룬다(남의 메일이면 서버가 404).
  */
 export function buildMailTools(
   client: MailToolClient & AssigneeResolverClient & Pick<ProjectMetaClient, 'getProjectTypes' | 'getProjectLabels'>,
@@ -314,6 +362,80 @@ export function buildMailTools(
         // 응답의 learnable(웹이 교정 학습을 부를지 정하는 값)은 도구 쓰임새가 없어 뺀다 — 대화에서는 라우터가 기억을 직접 남긴다.
         const { aiCategory, categoryByMe } = await client.setMailCategory(messageId, category);
         return JSON.stringify({ aiCategory, categoryByMe });
+      },
+    },
+    {
+      name: 'list_mail_todos',
+      app: 'mail',
+      kind: 'read',
+      description:
+        'Lists my mail to-do suggestions (할 일 제안) AI extracted from mail: kind MY_TASK/AWAITING_REPLY, title, dueDate, evidence, ' +
+        'messageId (get_mail). status SUGGESTED (default), ACCEPTED (issueKey), DONE (auto-completed by a reply), DISMISSED.',
+      inputSchema: listMailTodosInput,
+      async handler(args) {
+        const { status } = listMailTodosInput.parse(args);
+        const { items, suggestedCount, acceptedCount, doneCount, defaultProjectKey } = await client.listMailTodos(status);
+        const doneStatus = status === 'DONE' ? { status: 'DONE' } : {};
+        // defaultProjectKey 는 null 이면 생략한다(빠진 키 = 기본값 없음).
+        return JSON.stringify({
+          // 서버는 DONE 목록을 담은(ACCEPTED) 행으로 만들어 행 status 가 ACCEPTED 로 온다 — 열린 담은 할 일과 헷갈리지 않게 요청한 DONE 으로 고쳐 싣는다(코드 리뷰 지적).
+          items: todoRows(items).map((r) => ({ ...toMailTodoView(r), ...doneStatus })),
+          suggestedCount,
+          acceptedCount,
+          doneCount,
+          ...(defaultProjectKey ? { defaultProjectKey } : {}),
+        });
+      },
+    },
+    {
+      name: 'accept_mail_todo',
+      app: 'mail',
+      kind: 'write',
+      // 이슈를 만들 뿐 지우거나 덮지 않아 비파괴, 이미 담은 제안은 담은 이슈 키를 돌려줘 같은 인자를 다시 불러도 결과가 같다(멱등). 워크스페이스 안에서만 일어난다.
+      hints: { destructive: false, idempotent: true, openWorld: false },
+      description:
+        'Accepts a suggestion as an issue (이슈) assigned to me, with due date, evidence, mail link. projectKey: one I am a member of; ' +
+        'omitted = defaultProjectKey (list_mail_todos). dueDate null = none. Returns {issueKey, created}; created:false = already accepted.',
+      inputSchema: acceptMailTodoInput,
+      async handler(args) {
+        const { id, projectKey, title, dueDate } = acceptMailTodoInput.parse(args);
+        // projectKey 를 생략하면 목록 응답의 기본 프로젝트(서버 판단)를 쓴다 — 없으면 임의로 고르지 않고 알려 준다.
+        let key = projectKey;
+        if (!key) {
+          key = (await client.listMailTodos('SUGGESTED')).defaultProjectKey ?? undefined;
+          if (!key) throw new Error('projectKey is required: no default project. Pass projectKey of a project I am a member of (list_projects).');
+        }
+        try {
+          const { issueKey } = await client.acceptMailTodo(id, {
+            projectKey: key,
+            ...(title !== undefined ? { title } : {}),
+            // null 은 「마감일 없이」 — 서버는 dueDate 생략을 「제안 마감일 유지」로 읽으므로 clearDueDate 로 보낸다.
+            ...(dueDate === null ? { clearDueDate: true } : dueDate ? { dueDate } : {}),
+          });
+          return JSON.stringify({ issueKey, created: true });
+        } catch (e) {
+          // 이미 처리된 제안은 서버가 409 — 담은 목록에서 이슈 키를 찾아 안내한다(create_issue_from_mail 과 같다). 못 찾으면(할 일 아님 등) 원래 오류.
+          if ((e as { response?: { status?: number } })?.response?.status !== 409) throw e;
+          const issueKey = await findAcceptedIssueKey(client, id);
+          if (issueKey) return JSON.stringify({ issueKey, created: false });
+          throw e;
+        }
+      },
+    },
+    {
+      name: 'dismiss_mail_todo',
+      app: 'mail',
+      kind: 'write',
+      // 같은 메일은 다시 제안되지 않고 되돌리는 도구가 없어 destructive 힌트를 단다. 이미 처리된 제안은 서버가 409 로 거절해 두 번째 호출이 성공하지 않으므로 멱등이 아니다.
+      // kind 는 'destructive'(외부 MCP 비노출·확인 카드 전용)가 아니라 'write' 다 — 메일·이슈 데이터를 지우지 않고 AI 제안 하나를 거르는 분류이고,
+      // 기획(WP-2151 완료 기준 12)이 외부 MCP 에서도 할 일 아님을 하도록 정했다. 확인은 destructive 힌트를 읽는 클라이언트와 「요청할 때만」 안내가 맡는다.
+      hints: { destructive: true, idempotent: false, openWorld: false },
+      description: 'Marks a suggestion not a to-do (할 일 아님); the same mail is not suggested again. No undo; only when asked.',
+      inputSchema: dismissMailTodoInput,
+      async handler(args) {
+        const { id } = dismissMailTodoInput.parse(args);
+        await client.dismissMailTodo(id);
+        return 'ok';
       },
     },
     {
