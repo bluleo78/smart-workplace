@@ -1,7 +1,7 @@
 // 「모든 이슈」 저장 뷰 쿼리 정규화·주소 — 순수 함수 판정(WP-2318).
 import { describe, expect, it } from 'vitest';
 
-import { allIssuesQueryKey, allIssuesViewMatches, allIssuesViewPath } from './allIssuesViewQuery';
+import { allIssuesQueryKey, allIssuesResultKey, allIssuesViewMatches, allIssuesViewPath } from './allIssuesViewQuery';
 
 describe('allIssuesQueryKey', () => {
   it('키 순서·view 가 달라도 같다', () => {
@@ -43,6 +43,22 @@ describe('allIssuesQueryKey', () => {
 
   it('빈 값은 무시한다', () => {
     expect(allIssuesQueryKey('project=&status=TODO')).toBe(allIssuesQueryKey('status=TODO'));
+  });
+});
+
+describe('allIssuesResultKey', () => {
+  it('정렬·묶기·view 와 CSV 순서는 무시한다', () => {
+    expect(
+      allIssuesResultKey('project=B,A&sort=priority&direction=desc&group=status&closedLast=off&view=3'),
+    ).toBe(allIssuesResultKey('project=A,B'));
+  });
+
+  it('closed=all(완료 모두 보기)은 결과가 달라지므로 키에 남는다', () => {
+    expect(allIssuesResultKey('closed=all')).not.toBe(allIssuesResultKey(''));
+  });
+
+  it('검색어가 다르면 다르다', () => {
+    expect(allIssuesResultKey('q=a')).not.toBe(allIssuesResultKey('q=b'));
   });
 });
 

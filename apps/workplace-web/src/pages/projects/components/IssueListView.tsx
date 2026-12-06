@@ -89,6 +89,7 @@ export function IssueListView({
   groupBy,
   onOpenCreate,
   onLoadedChange,
+  onFailedChange,
   canDrag = false,
   canEdit = canDrag,
   columns = DEFAULT_COLUMNS,
@@ -103,8 +104,13 @@ export function IssueListView({
   columns?: IssueListColumnKey[];
   /** 초기 빈 상태 CTA — "새 이슈 만들기" 버튼에 연결 */
   onOpenCreate?: () => void;
-  /** WP-54: 로드된 건수·추가 로드 가능 여부를 상위(IssueArea)로 알린다 — AI 화면 컨텍스트 건수용. */
-  onLoadedChange?: (count: number, hasMore: boolean) => void;
+  /**
+   * WP-54: 로드된 건수·추가 로드 가능 여부를 상위(IssueArea)로 알린다 — AI 화면 컨텍스트 건수용.
+   * WP-2486: 세 번째 인자 settled 는 그 건수가 재조회 중이 아닌 확정 결과인가(!isFetching) — 결과 안내가 확정된 건수만 읽게 한다.
+   */
+  onLoadedChange?: (count: number, hasMore: boolean, settled: boolean) => void;
+  /** WP-2486: 첫 페이지를 못 불러온 상태(failedWithoutData)가 바뀔 때 상위로 알린다 — 결과 안내 영역이 실패를 「0건」으로 읽지 않게. */
+  onFailedChange?: (failed: boolean) => void;
   /** 프로젝트 멤버만 행을 에픽 패널로 끌 수 있다 */
   canDrag?: boolean;
   // 길게 누르기 액션(상태·에픽) 권한 — 모바일에선 canDrag 가 꺼져도 멤버면 true. 미지정 시 canDrag(개인 화면 호환).
@@ -345,8 +351,15 @@ export function IssueListView({
   useEffect(() => {
     // 이전 조건의 자리채움 건수는 보고하지 않는다(WP-1049) — 새 조건과 옛 건수가 짝지어 AI 화면 맥락에 실리지 않게.
     if (!data || refreshing) return;
-    onLoadedChange?.(data.pages.reduce((n, p) => n + (p.items?.length ?? 0), 0), hasMore);
-  }, [data, hasMore, refreshing, onLoadedChange]);
+    // settled(!isFetching) 를 함께 보고한다 — 재조회가 끝난 뒤에만 결과를 알리도록(WP-2486). 값이 바뀌면 다시 보고하게 deps 에 포함.
+    onLoadedChange?.(data.pages.reduce((n, p) => n + (p.items?.length ?? 0), 0), hasMore, !searchQuery.isFetching);
+  }, [data, hasMore, refreshing, onLoadedChange, searchQuery.isFetching]);
+
+  // 첫 페이지 실패 여부가 바뀔 때만 상위로 알린다(WP-2486).
+  const failed = failedWithoutData(searchQuery);
+  useEffect(() => {
+    onFailedChange?.(failed);
+  }, [failed, onFailedChange]);
 
   // 첫 페이지를 못 불러왔으면 빈 상태가 아니라 실패로 알린다(WP-858) — 다음 페이지 실패는 LoadMoreFooter 가 맡는다.
   // 로딩보다 먼저, failedWithoutData 로 본다 — 다시 시도로 다시 부르는 동안(pending)에도 안내를 두어 키보드 초점을 지킨다(WP-893).

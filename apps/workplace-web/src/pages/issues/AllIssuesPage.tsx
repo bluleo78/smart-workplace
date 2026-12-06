@@ -22,6 +22,7 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useSearchDraft } from '@/hooks/useSearchDraft'
 import { buildAllIssuesContext } from '@/lib/aiScreenContext/builders/allIssues'
 import { isFilterableName, isFilterableStatusName, listScopeProjects, needsFilterOptions, parseNameFilters, parseProjectKeys, splitVisibleProjectKeys, withNameFilters, withProjectKeys } from '@/lib/allIssuesParams'
+import { allIssuesResultKey } from '@/lib/allIssuesViewQuery'
 import { CLOSED_PRESETS, closedRangeLabel } from '@/lib/closedRange'
 import { kstDateKey } from '@/lib/formatters'
 import { isCustomColumnKey } from '@/lib/issueListColumns'
@@ -42,11 +43,15 @@ import { assigneeFacetValue, assigneeFilterFromFacet, buildAssigneeFacet } from 
 import { useIssueListColumns } from '../projects/hooks/useIssueListColumns'
 import { useSetIssueSort } from '../projects/hooks/useIssueSortParam'
 import { useWriteLiveParams } from '../projects/hooks/useWriteLiveParams'
+import { type AllIssuesReported,AllIssuesResultStatus } from './AllIssuesResultStatus'
 import { AllIssuesViewChips } from './AllIssuesViewChips'
 import { buildProjectFacet, PROJECT_FACET_KEY } from './ProjectFacet'
 
 /** 열 구성을 기억하는 자리의 가짜 프로젝트 키 — 실제 프로젝트 키(영문 대문자·숫자)와 겹치지 않는 글자. */
 const ALL_COLUMNS_KEY = '__all__'
+
+/** 결과 영역 id — 검색 입력의 aria-controls 가 가리켜, 입력이 어느 영역을 바꾸는지 보조기기에 알린다(WP-2486). */
+const RESULTS_ID = 'all-issues-results'
 
 /** 값이 있으면 쉼표로 이어 주소 파라미터에 쓰고, 비면 파라미터를 지운다 — 필터 칩 변경을 주소에 반영하는 반복을 한곳에 둔다. */
 function setCsvParam(p: URLSearchParams, key: string, values: string[]) {
@@ -135,11 +140,32 @@ export default function AllIssuesPage() {
 
   // 목록이 보고하는 건수 — AI 화면 컨텍스트용. 값이 같으면 이전 상태를 돌려 재계산을 건너뛴다.
   const [loaded, setLoaded] = useState<{ count: number; hasMore: boolean } | null>(null)
+  // 결과 건수 안내(WP-2486) — 건수와 함께 「그 보고가 나온 조건 키」를 둔다. 정렬·그룹·열은 건수와 무관하니 키에서 뺀다.
+  // 콜백이 키에 의존하므로 조건이 바뀌면 목록이 (자리채움이 끝난 새 결과로) 다시 보고해 새 키가 붙는다.
+  // 키 계산은 공용 함수가 맡는다(정렬·그룹·열만 빼고 closed=all 은 결과를 바꾸므로 남긴다).
+  const listKey = useMemo(() => allIssuesResultKey(params.toString()), [params])
+  // 목록 조회 실패 — IssueListView 가 마운트 때 false 로 먼저 알리므로 false 는 「실패 없음」이다.
+  const [listFailed, setListFailed] = useState(false)
+  const [reported, setReported] = useState<AllIssuesReported | null>(null)
   const onLoadedChange = useCallback(
-    (count: number, hasMore: boolean) =>
-      setLoaded((prev) => (prev && prev.count === count && prev.hasMore === hasMore ? prev : { count, hasMore })),
-    [],
+    (count: number, hasMore: boolean, settled: boolean) => {
+      setLoaded((prev) => (prev && prev.count === count && prev.hasMore === hasMore ? prev : { count, hasMore }))
+      setReported((prev) =>
+        prev && prev.key === listKey && prev.count === count && prev.hasMore === hasMore && prev.settled === settled
+          ? prev
+          : { key: listKey, count, hasMore, settled },
+      )
+    },
+    [listKey],
   )
+  // 주소의 프로젝트가 모두 볼 수 없는 것이면 목록을 부르지 않아 보고가 없다 — 0건으로 안내한다.
+  const announced = useMemo(
+    () => (allHidden ? { key: listKey, count: 0, hasMore: false, settled: true } : reported),
+    [allHidden, listKey, reported],
+  )
+  // 실패 — 목록 조회 실패나 필터 선택지 실패. 목록을 부르지 않는 allHidden 은 실패가 아니다.
+  // 선택지 실패 화면에서는 목록이 언마운트돼 listFailed 가 옛 값으로 남을 수 있어, 목록이 그려질 때만 listFailed 를 본다.
+  const announcedFailed = !allHidden && (optionsFailed || listFailed)
   const facets = useMemo(() => meFacetParams(params), [params])
   const screenContext = useMemo(
     () =>
@@ -275,10 +301,12 @@ export default function AllIssuesPage() {
         {/* 필터 줄 — 맨 앞 「프로젝트」 칩 + 상태·우선순위·담당자·라벨·유형·완료일, 오른쪽 끝에 완료 모두 보기·그룹·정렬·열. 모바일은 기존 칩 줄·목록의 모바일 동작을 그대로 쓴다. */}
         {/* 저장 뷰 칩 — 필터 칩 줄 위(WP-2318). */}
         <AllIssuesViewChips />
+        {/* WP-2486: 필터·검색 결과 건수를 스크린리더에 알리는 화면 밖 live region(4.1.3). */}
+        <AllIssuesResultStatus filterKey={listKey} reported={announced} failed={announcedFailed} />
         <FilterLine
           className="py-2"
           data-testid="all-issues-filter"
-          keyword={<FilterInput value={qDraft} onChange={setQDraft} placeholder="제목·키" aria-label="이슈 필터: 제목·키" />}
+          keyword={<FilterInput value={qDraft} onChange={setQDraft} placeholder="제목·키" aria-label="이슈 필터: 제목·키" aria-controls={RESULTS_ID} />}
           chips={<QuickFilterBar facets={facetDefs} value={filterValue} onChange={onFilterChange} defaultChips={QUICK_CHIPS} />}
           end={
             <>
@@ -314,7 +342,7 @@ export default function AllIssuesPage() {
             볼 수 없는 프로젝트 {hiddenKeys.length}개({hiddenKeys.join(', ')})는 빠졌습니다
           </p>
         )}
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div id={RESULTS_ID} className="min-h-0 flex-1 overflow-auto">
           {allHidden ? (
             // 주소의 프로젝트 키가 모두 내가 볼 수 없는 것 — 빈 키를 서버가 「내 모든 프로젝트」로 읽어 범위가 넓어지지 않게 목록을 부르지 않고 빈 결과를 보인다.
             <IssueFilterEmptyState />
@@ -328,6 +356,7 @@ export default function AllIssuesPage() {
               columns={columns}
               groupBy={groupBy}
               onLoadedChange={onLoadedChange}
+              onFailedChange={setListFailed}
             />
           )}
         </div>

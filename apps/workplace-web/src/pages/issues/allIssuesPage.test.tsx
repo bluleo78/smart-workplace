@@ -80,6 +80,109 @@ function renderAllIssues(path: string, extra: HttpHandler[] = [], auth?: Partial
 
 const search = (location: string) => new URL(location, 'http://x').searchParams
 
+describe('모든 이슈 화면 — 결과 건수 안내(WP-2486, 4.1.3)', () => {
+  const region = () => screen.getByTestId('all-issues-result-status')
+
+  test('첫 진입은 읽지 않고, 검색으로 조건이 바뀌면 건수를 status 영역에 알린다', async () => {
+    const { user } = renderAllIssues('/issues')
+    await screen.findByTestId('list-group-CLA')
+    expect(region()).toHaveAttribute('role', 'status')
+    expect(region()).toHaveAttribute('aria-live', 'polite')
+    expect(region().textContent).toBe('')
+    await user.type(screen.getByLabelText('이슈 필터: 제목·키'), '고객')
+    await waitFor(() => expect(region().textContent).toBe('이슈 2건'))
+  })
+
+  test('결과가 없으면 없음 문구를 알린다', async () => {
+    const { user } = renderAllIssues('/issues', [
+      http.get('/api/v1/me/issues', ({ request }) =>
+        HttpResponse.json(createIssueSearchResponse(new URL(request.url).searchParams.get('q') ? [] : [createIssue({ id: 11, projectKey: 'CLA', number: 1, title: '고객 문의' })])),
+      ),
+    ])
+    await screen.findByTestId('list-group-CLA')
+    await user.type(screen.getByLabelText('이슈 필터: 제목·키'), 'zzz')
+    await waitFor(() => expect(region().textContent).toBe('조건에 맞는 이슈가 없습니다'))
+  })
+
+  // 정렬 메뉴로 실제 sort 를 바꾼다 — 정렬은 건수와 무관하므로 새로 안내하지 않는다.
+  test('정렬만 바꾸면 안내를 새로 채우지 않는다', async () => {
+    const { user, location, seen } = renderAllIssues('/issues')
+    await screen.findByTestId('list-group-CLA')
+    await user.click(screen.getByTestId('issue-sort-chip'))
+    await user.click(await screen.findByTestId('issue-sort-key-priority'))
+    await waitFor(() => expect(search(location()).get('sort')).toBe('priority'))
+    // 정렬된 목록 요청이 나가 응답을 받을 때까지 기다린다.
+    await waitFor(() => expect(seen.some((sp) => sp.get('sort')?.includes('priority'))).toBe(true))
+    await screen.findByTestId('list-group-CLA')
+    // 안내가 비어 있음은 「일어나지 않음」의 부재 확인이라 고정 시간을 둔다(재조회 뒤 늦게 채워지는지 보기 위해).
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(region().textContent).toBe('')
+  })
+
+  // 검색 a → b → a 에서 a 재조회 응답을 붙잡는다 — 응답 전엔 이전 문구가 비어 있어야 하고, 응답 뒤 새 건수를 읽는다.
+  test('A→B→A 에서 A 재조회 응답 전에는 비어 있고, 응답 뒤 새 건수를 알린다', async () => {
+    const hold = gate()
+    let aCalls = 0
+    const { user, queryClient } = renderAllIssues('/issues', [
+      http.get('/api/v1/me/issues', async ({ request }) => {
+        const q = new URL(request.url).searchParams.get('q')
+        if (q === 'a') {
+          aCalls += 1
+          if (aCalls === 2) await hold.promise
+          return HttpResponse.json(createIssueSearchResponse(aCalls === 1 ? [createIssue({ id: 11, projectKey: 'CLA', number: 1 }), createIssue({ id: 21, projectKey: 'IMS', number: 7 })] : [createIssue({ id: 11, projectKey: 'CLA', number: 1 })]))
+        }
+        return HttpResponse.json(createIssueSearchResponse([createIssue({ id: 12, projectKey: 'CLA', number: 2 })]))
+      }),
+    ])
+    await screen.findByTestId('list-group-CLA')
+    const input = screen.getByLabelText('이슈 필터: 제목·키')
+    await user.type(input, 'a')
+    await waitFor(() => expect(region().textContent).toBe('이슈 2건'))
+    await user.clear(input)
+    await user.type(input, 'b')
+    await waitFor(() => expect(region().textContent).toBe('이슈 1건'))
+    // staleTime 안의 캐시는 재조회가 없으므로 무효화해 A 를 stale 로 만든다 — 돌아올 때 캐시를 보이며 다시 불러오는 경로.
+    await queryClient.invalidateQueries()
+    await user.clear(input)
+    await user.type(input, 'a')
+    await waitFor(() => expect(aCalls).toBe(2))
+    // 응답 전 — 이전 문구가 남지 않고 비어 있다(고정 시간 대기는 부재 확인용).
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(region().textContent).toBe('')
+    hold.release()
+    await waitFor(() => expect(region().textContent).toBe('이슈 1건'))
+  })
+
+  test('목록 조회가 500 이면 실패 문구를 알린다', async () => {
+    renderAllIssues('/issues', [http.get('/api/v1/me/issues', () => HttpResponse.json({ message: 'x' }, { status: 500 }))])
+    await waitFor(() => expect(region().textContent).toBe('이슈 목록을 불러오지 못했습니다'))
+  })
+
+  // 첫 조회 500 → 다시 시도 성공 — 같은 조건 키에서 실패 문구가 건수로 바뀐다.
+  test('목록 조회가 실패했다가 다시 시도로 성공하면 실패 문구가 건수로 바뀐다', async () => {
+    let fail = true
+    const { user } = renderAllIssues('/issues', [
+      http.get('/api/v1/me/issues', () =>
+        fail
+          ? HttpResponse.json({ message: 'x' }, { status: 500 })
+          : HttpResponse.json(createIssueSearchResponse([createIssue({ id: 11, projectKey: 'CLA', number: 1 })])),
+      ),
+    ])
+    await waitFor(() => expect(region().textContent).toBe('이슈 목록을 불러오지 못했습니다'))
+    fail = false
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(region().textContent).toBe('이슈 1건'))
+  })
+
+  test('검색 입력의 aria-controls 가 결과 영역 id 와 같다', async () => {
+    renderAllIssues('/issues')
+    await screen.findByTestId('list-group-CLA')
+    const controls = screen.getByLabelText('이슈 필터: 제목·키').getAttribute('aria-controls')
+    expect(controls).toBeTruthy()
+    expect(document.getElementById(controls as string)).toContainElement(screen.getByTestId('list-group-CLA'))
+  })
+})
+
 describe('모든 이슈 화면', () => {
   // (a) 진입 — project 없이 전체 범위, 기본 그룹은 프로젝트(묶음 머리가 보인다).
   test('/issues 진입은 project 없이 조회하고 기본 그룹이 프로젝트다', async () => {
