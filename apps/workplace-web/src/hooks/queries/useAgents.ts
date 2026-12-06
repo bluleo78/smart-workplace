@@ -1,6 +1,6 @@
 // AGENT 유저 목록 + 생성/삭제 mutation. queryKey 는 ['agents'] 단일.
 
-import { hashKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import {
@@ -23,11 +23,17 @@ export const agentKeys = {
 
 // includePersonal=true 면 개인 비서(자동 생성 AGENT)까지 포함해 조회한다.
 // options.enabled=false 면 조회하지 않는다(WP-2476 — 필요할 때만 부르는 보조 조회용). 기본 true.
-export function useAgents(includePersonal = false, { enabled = true }: { enabled?: boolean } = {}) {
+// options.keepPrevious=true 면 includePersonal 을 바꿔 새 목록을 받는 동안 이전 목록을 그대로 둔다
+// (WP-2480 — 목록 화면의 「개인 비서 표시」 토글 중 표·공통 비서 배너가 사라졌다 다시 생기지 않게). 기본 false.
+export function useAgents(
+  includePersonal = false,
+  { enabled = true, keepPrevious = false }: { enabled?: boolean; keepPrevious?: boolean } = {},
+) {
   return useQuery({
     queryKey: agentKeys.list(includePersonal),
     queryFn: () => listAgents(includePersonal),
     enabled,
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
   });
 }
 

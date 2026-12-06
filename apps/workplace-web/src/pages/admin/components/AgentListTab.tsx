@@ -17,7 +17,7 @@ import { useAgentAccounts } from '../../../hooks/queries/useAgentAccounts';
 import { useAgentRuntimeSummaries } from '../../../hooks/queries/useAgentRuntime';
 import { useAgents } from '../../../hooks/queries/useAgents';
 import { useWorkspaceAssistant } from '../../../hooks/queries/useAssistant';
-import { shouldShowAssistantDesignationBanner } from '../../../lib/agentAssistantBanner';
+import { type AssistantDesignationBanner, assistantDesignationBanner } from '../../../lib/agentAssistantBanner';
 import { CLICKABLE_ROW_FOCUS_RING, clickableRowProps } from '../../../lib/clickableRowProps';
 import type { AgentResponse } from '../../../types/agent';
 import type { AgentAccountResponse } from '../../../types/agentAccount';
@@ -30,12 +30,20 @@ interface Props {
   onCreateOpenChange: (open: boolean) => void;
 }
 
+/** 공통 비서 지정 배너 문구 — 종류별(WP-2480). enableFirst 는 사용 중지·외부 실행 에이전트만 있어 서버가 지정을 거절하므로 먼저 바꿀 것을 안내한다(리뷰 후속). */
+const DESIGNATION_BANNER_TEXT: Record<AssistantDesignationBanner, string> = {
+  designate: '아직 공통 비서가 없어요. AI 계정이 연결된 에이전트를 골라 공통 비서로 지정하세요.',
+  enableFirst:
+    '아직 공통 비서가 없어요. 지금은 지정할 수 있는 에이전트가 없으니, 에이전트를 사용으로 켜고 외부 실행이면 실행 방식을 내부로 바꾼 뒤 공통 비서로 지정하세요.',
+};
+
 export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
   const navigate = useNavigate();
   // 개인 비서(자동 생성 AGENT) 포함 여부 토글. 기본 숨김 — 켜면 개인 비서까지 보인다.
   // 개인 비서는 주인이 관리하므로 관리자 목록에서는 숨기는 것이 기본이다(WP-1361 — WP-1281 의 기본 표시를 되돌림).
   const [includePersonal, setIncludePersonal] = useState(false);
-  const agents = useAgents(includePersonal);
+  // 토글로 새 목록을 받는 동안 이전 목록을 둔다 — 표와 공통 비서 배너가 사라졌다 다시 생기지 않게(WP-2480).
+  const agents = useAgents(includePersonal, { keepPrevious: true });
   // Works 가 실행하는 AI 의 실행 요약(WP-1255) — 목록 「상태」·「실행 환경」 열(WP-1513)의 상태 알약·처리 중 이슈·실행 위치.
   const summaries = useAgentRuntimeSummaries();
   // 행마다 찾지 않게 한 번 표로 — 표·모바일 두 배치가 같은 렌더에서 함께 부른다.
@@ -58,23 +66,27 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
   // 스위치를 켜면 표 목록과 같은 키(list(true))라 0건일 때 이 값도 비어 힌트가 저절로 사라진다 — 조건은 enabled 한 곳에만 둔다.
   const hiddenPersonal = useAgents(true, { enabled: isEmpty && !includePersonal });
   const hasHiddenPersonal = (hiddenPersonal.data ?? []).some((a) => a.type === 'PERSONAL');
+  // 공통 비서 지정 배너 종류(WP-2480) — 표가 행을 보이는 동안(토글 중 이전 목록 포함)만 그 목록으로 판정한다.
+  // 조회가 실패하면 표가 오류 행만 보이므로 배너도 숨긴다(표와 배너가 다른 말을 하지 않게).
+  // WP-2476: 0건일 때 추가 안내는 표 빈 행 한 곳에만 둔다 — 빈 목록이면 판정 함수가 배너를 숨긴다(배너·빈 행·힌트 3중 노출 방지).
+  const designationBanner = assistantDesignationBanner({
+    agents: agents.isError ? undefined : agents.data,
+    assistantLoaded: ws.data != null,
+    assistantAgentUserId: ws.data?.agentUserId,
+  });
 
   return (
     // 탭 본문 전체가 「목록」 도움말 절로 이어진다(WP-1507) — 더 좁은 칸(개인 비서 표시)은 안쪽에서 덮는다.
     <div className="space-y-6" data-help="agents.list">
-      {/* 지금 해야 할 일 배너 — 지정할 수 있는 에이전트(개인 비서 제외)가 있는데 공통 비서가 없으면 지정 안내(WP-2480). 이유(공통 비서가 없으면…)는 매뉴얼 도움말로 옮겼다.
-          WP-2476: 0건일 때 추가 안내는 표 빈 행 한 곳에만 둔다(배너·빈 행·힌트 3중 노출 방지). */}
-      {!isEmpty && shouldShowAssistantDesignationBanner({
-        agentsLoaded: agents.isSuccess,
-        agents: agents.data,
-        assistantLoaded: ws.data != null,
-        assistantAgentUserId: ws.data?.agentUserId,
-      }) ? (
+      {/* 지금 해야 할 일 배너 — 공통 비서가 없으면 지정 안내, 사용 중지·외부 실행 에이전트만 있으면 먼저 바꾸라는 안내(WP-2480).
+          개인 비서만 있으면 지정할 길이 없어 숨긴다. 이유(공통 비서가 없으면…)는 매뉴얼 도움말로 옮겼다. */}
+      {designationBanner ? (
         <div
           data-testid="workspace-assistant-empty"
+          data-kind={designationBanner}
           className="rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning-foreground"
         >
-          아직 공통 비서가 없어요. AI 계정이 연결된 에이전트를 골라 공통 비서로 지정하세요.
+          {DESIGNATION_BANNER_TEXT[designationBanner]}
         </div>
       ) : null}
 
