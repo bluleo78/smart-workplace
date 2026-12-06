@@ -11,6 +11,7 @@ import { Route, Routes } from 'react-router-dom'
 import { describe, expect, test } from 'vitest'
 
 import { DriveUploadProvider } from '@/components/drive/upload/DriveUploadProvider'
+import { messagingKeys } from '@/hooks/queries/messagingKeys'
 import { DrivePage } from '@/pages/drive/DrivePage'
 import { API, renderChat } from '@/test/kits/chat/testkit-b5'
 import { renderScreen } from '@/test/renderScreen'
@@ -144,6 +145,57 @@ describe('채널 헤더·설정', () => {
   test('404 면 채널 없음 안내', async () => {
     renderChat('/chat/channels/43', { channels: [] })
     expect(await screen.findByTestId('channel-not-found')).toBeInTheDocument()
+  })
+
+  // WP-2455: 받아 둔 상세가 있으면 다시 받기 일시 오류(500)에 화면을 갈아치우지 않고 배너로 알린다.
+  test('받아 둔 상세가 있으면 다시 받기가 500 이어도 화면을 두고 배너로 알린다 — 다시 시도에 성공하면 배너가 사라진다', async () => {
+    // 요청 횟수 대신 「다음 한 번만 실패」 표시로 — 다른 곳이 상세를 먼저 다시 받아도 실패가 엉뚱한 요청에 떨어지지 않는다.
+    let failNext = false
+    const channel = createChannel({ id: 61, name: '유지방', role: 'OWNER', member: true })
+    const detailHandler = http.get(`${API}/messaging/channels/61`, () => {
+      if (!failNext) return HttpResponse.json(channel)
+      failNext = false
+      return new HttpResponse(null, { status: 500 })
+    })
+    const { user, queryClient } = openChannel(channel, { handlers: [detailHandler] })
+    const header = await screen.findByTestId('channel-header')
+    failNext = true
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: messagingKeys.detail(61) })
+    })
+    const banner = await screen.findByTestId('channel-detail-refetch-error')
+    expect(within(banner).getByText('채널 정보를 새로 받지 못했습니다')).toBeInTheDocument()
+    expect(screen.queryByTestId('channel-not-found')).not.toBeInTheDocument()
+    // 같은 헤더 요소가 남아 있다 — 화면을 갈아치우고 다시 그리지 않았다.
+    expect(screen.getByTestId('channel-header')).toBe(header)
+    expect(within(header).getByRole('heading', { level: 1, name: '유지방' })).toBeInTheDocument()
+    await user.click(within(banner).getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(screen.queryByTestId('channel-detail-refetch-error')).toBeNull())
+    expect(within(screen.getByTestId('channel-header')).getByRole('heading', { level: 1, name: '유지방' })).toBeInTheDocument()
+  })
+
+  test('받아 둔 상세가 있어도 다시 받기가 404 면 채널 없음 안내', async () => {
+    let gone = false
+    const channel = createChannel({ id: 62, name: '숨김방', role: 'MEMBER', member: true })
+    const detailHandler = http.get(`${API}/messaging/channels/62`, () =>
+      gone ? new HttpResponse(null, { status: 404 }) : HttpResponse.json(channel))
+    const { queryClient } = openChannel(channel, { handlers: [detailHandler] })
+    await screen.findByTestId('channel-header')
+    gone = true
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: messagingKeys.detail(62) })
+    })
+    expect(await screen.findByTestId('channel-not-found')).toBeInTheDocument()
+  })
+
+  // WP-2455: 받아 둔 상세가 없으면(첫 조회) 500 이어도 배너만 뜬 빈 화면이 아니라 채널 없음 안내 + 「다시 시도」다.
+  test('첫 조회가 500 이면 배너 없이 채널 없음 안내와 「다시 시도」', async () => {
+    const channel = createChannel({ id: 63, name: '첫실패방', role: 'MEMBER', member: true })
+    const detailHandler = http.get(`${API}/messaging/channels/63`, () => new HttpResponse(null, { status: 500 }))
+    openChannel(channel, { handlers: [detailHandler] })
+    const notFound = await screen.findByTestId('channel-not-found')
+    expect(within(notFound).getByRole('button', { name: '다시 시도' })).toBeInTheDocument()
+    expect(screen.queryByTestId('channel-detail-refetch-error')).not.toBeInTheDocument()
   })
 
   test('채널 번호가 숫자가 아니면 채널 없음 안내만 있고 「다시 시도」는 없다', async () => {
