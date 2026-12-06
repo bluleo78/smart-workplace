@@ -27,7 +27,7 @@ import { TableSkeletonRows } from '@/components/ui/table-skeleton';
 import { useAuditLogs } from '@/hooks/queries/useAuditLogs';
 import { useDebounceValue } from '@/hooks/useDebounceValue';
 import { AUDIT_ACTION_TYPES, AUDIT_RESOURCES, formatAuditAction, formatAuditResource, formatAuditResult, lastFacetValue } from '@/lib/auditLogLabels';
-import { clickableRowProps } from '@/lib/clickableRowProps';
+import { CLICKABLE_ROW_FOCUS_RING, clickableRowProps } from '@/lib/clickableRowProps';
 import { formatDateTime, formatIpAddress, formatNumber } from '@/lib/formatters';
 import { flattenUniquePages } from '@/lib/offsetPaging';
 import { isSupportedDateKey, SUPPORTED_DATE_MAX, SUPPORTED_DATE_MIN, SUPPORTED_DATE_RANGE_MESSAGE } from '@/lib/supportedDate';
@@ -355,7 +355,7 @@ export default function AuditLogListPage() {
                 // 행 클릭 시 상세 보기 다이얼로그를 열어 truncate된 description 전문을 표시한다
                 <TableRow
                   key={log.id}
-                  className="row-hover cursor-pointer focus-visible:ring-2 focus-visible:ring-ring"
+                  className={`row-hover cursor-pointer ${CLICKABLE_ROW_FOCUS_RING}`}
                   {...clickableRowProps(
                     () => handleRowClick(log),
                     `${log.username} — ${formatAuditAction(log.actionType)} 상세 보기`,
