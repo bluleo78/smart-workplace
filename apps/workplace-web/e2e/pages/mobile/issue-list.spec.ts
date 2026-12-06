@@ -170,6 +170,25 @@ test.describe('모바일 툴바', () => {
     });
     expect(overflow).toBe(true);
   });
+
+  // WP-2474 — 칩 터치 영역 확장(HIT_EXPAND ::after, 위·아래 6px)은 직접 못 잰다 — 칩 박스와 스크롤러(overflow-x-auto 라 세로도 잘림) 박스의 간격이
+  // 확장분 이상인지로 판정한다(모자라면 확장 영역이 스크롤러 가장자리에서 잘린다). expectTouchTarget 은 화면 밖 칩(더 보기·필터 지우기)을 못 찍어 쓰지 않는다.
+  // 스크롤러가 음수 여백으로 툴바 줄 위로 올라가 툴바 터치 영역을 가리지 않는지도 함께 본다(WP-2471 후속 #2317).
+  test('빠른 필터 칩 줄 — 칩 터치 영역(위아래 6px 확장)이 스크롤러에 잘리지 않고 툴바와 겹치지 않는다 (WP-2474)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await mock(page);
+    await page.goto(`/projects/${KEY}?priority=HIGH`);
+    await expect(page.getByTestId('mobile-quick-filter-priority')).toHaveAttribute('data-active', 'true');
+    const scroller = (await page.getByTestId('mobile-quick-filter-row').locator(':scope > *').first().boundingBox())!;
+    const HIT_EXPAND_PX = 6;
+    // 걸린 칩·안 걸린 칩(더 보기)·「필터 지우기」는 마크업이 달라 따로 본다(지우기는 priority 가 걸려 있어 보인다).
+    for (const id of ['mobile-quick-filter-priority', 'mobile-quick-filter-more', 'mobile-quick-filter-clear-all']) {
+      const chip = (await page.getByTestId(id).boundingBox())!;
+      expect(chip.y - scroller.y, `${id} 위쪽 여유`).toBeGreaterThanOrEqual(HIT_EXPAND_PX);
+      expect(scroller.y + scroller.height - (chip.y + chip.height), `${id} 아래쪽 여유`).toBeGreaterThanOrEqual(HIT_EXPAND_PX);
+    }
+    const toolbar = (await page.getByTestId('mobile-issue-toolbar').boundingBox())!;
+    expect(scroller.y, '스크롤러가 툴바 아래에서 시작').toBeGreaterThanOrEqual(toolbar.y + toolbar.height - 1);
+  });
 });
 
 test.describe('모바일 에픽 시트', () => {
