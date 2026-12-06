@@ -36,6 +36,15 @@ function capture<T = unknown>(method: 'post' | 'patch' | 'delete', path: string,
 }
 
 describe('채널 헤더·설정', () => {
+  // WP-2464: 데스크톱 멤버 수 단추도 모바일처럼 「멤버 N명」 으로 읽히고 같은 툴팁이 뜬다.
+  test('데스크톱 멤버 수 단추의 접근 이름과 툴팁이 「멤버 N명」이다', async () => {
+    openChannel(createChannel({ id: 46, name: '멤버수방', role: 'MEMBER', member: true, memberCount: 3 }))
+    const header = await screen.findByTestId('channel-header')
+    const btn = within(header).getByRole('button', { name: '멤버 3명' })
+    expect(btn).toHaveAttribute('data-testid', 'channel-members-btn')
+    expect(btn).toHaveAttribute('title', '멤버 3명')
+  })
+
   // WP-814: 채널을 열면 탭 제목이 「# 채널 · 대화」, 채널명은 h1(refs #121), 헤더는 h-14.
   test('채널 이름이 h1·탭 제목으로 보이고 OWNER 설정에 이름 변경이 있다', async () => {
     const { user } = openChannel(createChannel({ id: 45, name: '헤더테스트', role: 'OWNER', member: true }))
