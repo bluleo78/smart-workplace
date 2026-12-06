@@ -97,6 +97,33 @@ describe('채널 탐색·목록', () => {
     expect(await screen.findByTestId('channel-link-30')).toBeInTheDocument()
   })
 
+  // 리뷰 후속(WP-2453): 참여에 성공하면 탐색 목록을 다시 받기 전에도 그 줄이 「참여 중」이 되어 「참여」를 다시 누를 수 없다.
+  test('탐색에서 참여하면 목록을 다시 받기 전에도 그 줄이 「참여 중」이 되고 참여 단추가 사라진다', async () => {
+    let joins = 0
+    const target = createChannel({ id: 31, name: '공개방2', visibility: 'PUBLIC', member: false, role: null })
+    const view = renderChat('/chat', {
+      auth,
+      handlers: [
+        http.get(`${API}/messaging/channels`, () => HttpResponse.json([])),
+        // 참여 뒤 탐색 목록 다시 받기를 붙잡아 둔다 — 그동안 보이는 것은 화면의 로컬 표시뿐이다.
+        http.get(`${API}/messaging/channels/discover`, async () => {
+          if (joins > 0) await new Promise((r) => setTimeout(r, 4000))
+          return HttpResponse.json([target])
+        }),
+        http.post(`${API}/messaging/channels/31/join`, () => {
+          joins += 1
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await view.user.click(await screen.findByTestId('channel-browse-btn'))
+    await view.user.click(await screen.findByTestId('channel-browser-join-31'))
+    const row = screen.getByTestId('channel-browser-row-31')
+    expect(await within(row).findByText('참여 중', {}, { timeout: 1500 })).toBeInTheDocument()
+    expect(within(row).queryByTestId('channel-browser-join-31')).toBeNull()
+    expect(joins).toBe(1)
+  })
+
   // 비공개 채널(초대받아 들어온 채널 포함)은 자물쇠로 표시한다.
   test('비공개 채널은 사이드바에 자물쇠로 표시', async () => {
     renderChat('/chat', { auth, channels: [createChannel({ id: 9, name: '비공개방', visibility: 'PRIVATE', member: true })] })

@@ -67,6 +67,18 @@ function viaGroupKickNote(names: string[]): string {
   return `${joined}${directionParticle(joined)}도 참여 중 — 내보내면 부서 대상에서도 제외됩니다`
 }
 
+/** 목록 실패 안내의 기본 이유(LoadErrorState 기본 문구에서 끝 마침표만 뺀 것 — extractApiError 가 네트워크 안내를 「. 」로 이어 붙인다). */
+const MEMBERS_ERROR_FALLBACK = '일시적인 문제일 수 있어요. 잠시 뒤 다시 시도해 주세요'
+
+/**
+ * 멤버 목록 실패의 설명 줄 — 서버 이유(필드 오류 포함)·네트워크 안내는 extractApiError 그대로,
+ * 둘 다 없으면 undefined 로 LoadErrorState 기본 문구(마침표까지)를 쓰게 한다(WP-2453 리뷰 후속).
+ */
+function membersErrorReason(error: unknown): string | undefined {
+  const reason = extractApiError(error, MEMBERS_ERROR_FALLBACK)
+  return reason === MEMBERS_ERROR_FALLBACK ? undefined : reason
+}
+
 /**
  * 사람 줄의 부서 안내(WP-1058) — 직접 초대 + 부서면 「개발팀에도 속함」, 부서로만이면 「개발팀으로 참여」.
  * 부서 이름을 모르면(부서와 무관하거나, 부서 목록을 받는 중·실패) null — 「부서에도 속함」 같은 막연한 문구 대신 숨긴다.
@@ -236,13 +248,13 @@ export function ChannelMembersPanel({
             </p>
           )}
 
-          {/* 목록 조회 실패 — 서버 이유와 다시 시도를 보인다. 실패한 채 빈 목록을 그리면 「멤버가 없다」로 오해한다(WP-2453).
+          {/* 목록 조회 실패 — 서버 이유(없으면 LoadErrorState 기본 안내, WP-2453 리뷰 후속)와 다시 시도를 보인다. 실패한 채 빈 목록을 그리면 「멤버가 없다」로 오해한다(WP-2453).
               이미 받아 둔 목록이 있으면(백그라운드 재조회 실패) 그 목록을 그대로 둔다. */}
           {listFailed ? (
             <LoadErrorState
               className="py-6"
               title="멤버 목록을 불러오지 못했습니다"
-              description={extractApiError(membersQuery.error, '일시적인 문제일 수 있어요. 잠시 뒤 다시 시도해 주세요')}
+              description={membersErrorReason(membersQuery.error)}
               queries={[membersQuery]}
               testId="channel-members-error"
             />
