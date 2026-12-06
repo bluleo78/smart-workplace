@@ -1,6 +1,7 @@
 // 통합 검색 팔레트(WP-1353, 앞서 WP-1324 상단 이슈 검색)의 순수 판정 — 일치 강조 조각 나누기·단축키 판정·결과 이동 인덱스.
 // 컴포넌트와 분리해(react-refresh) 브라우저 없이 지킨다.
 import { isEditableTarget, OPEN_OVERLAY_SELECTOR } from '@/lib/escapeOverlay'
+import { andParticle } from '@/lib/utils'
 
 /** 입력이 멈춘 뒤 검색을 보내기까지(ms) — 글자마다 요청하지 않게. */
 export const SEARCH_DEBOUNCE_MS = 250
@@ -127,9 +128,11 @@ export function searchResultAnnouncement(input: SearchAnnouncementInput): string
 /**
  * 결과가 없을 때의 문구 — 화면(전체·종류 결과 컴포넌트)과 스크린 리더 안내가 같은 말을 쓰도록 한 곳에 둔다.
  * 전체 탭은 앱 전체, 종류 탭은 그 탭 안에서 맞는 것이 없다고 나눈다.
+ * 검색어는 사용자 입력이라 받침에 맞는 조사(과/와, 한글이 아니면 와(과))를 고른다(WP-2478).
  */
 export function emptyResultText(isAll: boolean, tabLabel: string, term: string): string {
-  return isAll ? `모든 앱에 「${term}」와 맞는 것이 없어요` : `${tabLabel}에 「${term}」와 맞는 것이 없어요`
+  const josa = andParticle(term)
+  return isAll ? `모든 앱에 「${term}」${josa} 맞는 것이 없어요` : `${tabLabel}에 「${term}」${josa} 맞는 것이 없어요`
 }
 
 /** 검색 질의 상태 중 listbox 판정에 필요한 부분 — UseQueryResult 가 구조적으로 만족한다. */

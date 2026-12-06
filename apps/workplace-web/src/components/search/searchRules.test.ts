@@ -148,12 +148,27 @@ describe('searchResultAnnouncement', () => {
       '드라이브에 「회차」와 맞는 것이 없어요',
     )
   })
+
+  it('결과 없음 안내도 검색어 받침에 맞는 조사를 쓴다(화면 문구와 같은 말)', () => {
+    expect(searchResultAnnouncement({ ...base, tabLabel: '전체', isAll: true, count: 0, term: '없는말' })).toBe(
+      '모든 앱에 「없는말」과 맞는 것이 없어요',
+    )
+  })
 })
 
 describe('emptyResultText', () => {
   it('전체 탭은 모든 앱, 종류 탭은 그 탭 이름으로 없음 문구를 만든다', () => {
     expect(emptyResultText(true, '전체', '배포')).toBe('모든 앱에 「배포」와 맞는 것이 없어요')
     expect(emptyResultText(false, '노트', '배포')).toBe('노트에 「배포」와 맞는 것이 없어요')
+  })
+
+  it('검색어 받침에 맞는 조사(과/와)를 붙이고, 한글로 끝나지 않으면 「와(과)」로 쓴다', () => {
+    expect(emptyResultText(true, '전체', '없는말')).toBe('모든 앱에 「없는말」과 맞는 것이 없어요')
+    expect(emptyResultText(true, '전체', '접근성')).toBe('모든 앱에 「접근성」과 맞는 것이 없어요')
+    expect(emptyResultText(false, '드라이브', '메일')).toBe('드라이브에 「메일」과 맞는 것이 없어요')
+    // 받침 없는 낱말 대조 — 「회차」는 받침이 없어 「와」
+    expect(emptyResultText(true, '전체', '회차')).toBe('모든 앱에 「회차」와 맞는 것이 없어요')
+    expect(emptyResultText(false, '노트', 'abc')).toBe('노트에 「abc」와(과) 맞는 것이 없어요')
   })
 })
 
