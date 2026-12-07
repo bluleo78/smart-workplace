@@ -121,6 +121,11 @@ public class Cycle extends TableImpl<CycleRecord> {
      */
     public final TableField<CycleRecord, Integer> CAPACITY_MINUTES = createField(DSL.name("capacity_minutes"), SQLDataType.INTEGER, this, "");
 
+    /**
+     * The column <code>public.cycle.completed_at</code>.
+     */
+    public final TableField<CycleRecord, OffsetDateTime> COMPLETED_AT = createField(DSL.name("completed_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
+
     private Cycle(Name alias, Table<CycleRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

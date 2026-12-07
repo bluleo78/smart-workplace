@@ -1462,6 +1462,7 @@ export function buildTools(
       sharedTool('add_user_group_member'), sharedTool('remove_user_group_member'), proposeDeleteUserGroupTool,
       sharedTool('search_members'), sharedTool('get_member'), sharedTool('get_member_contact'), // #833: 구성원(설정>구성원) 조회 — 연락처와 분리된 도메인
       proposeSetMemberRoleTool, proposeSetMemberActiveTool, // #833: 구성원 쓰기 제안(확인 카드 경유)
+      sharedTool('get_cycle_review'), // WP-2503: 사이클 결과(완료·이월·남은) 조회
       sharedTool('list_projects'), sharedTool('get_project'), // 멤버는 get_project.members 로 함께 온다(list_project_members 폐지, WP-343)
       // WP-2033: 워크플로우 정의 — project-agent 전용(게시는 분명한 요청 때만 — agent.md).
       sharedTool('get_workflow'), sharedTool('validate_workflow'), sharedTool('update_workflow'),

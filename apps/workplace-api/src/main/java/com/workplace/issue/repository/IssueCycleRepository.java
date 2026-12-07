@@ -65,6 +65,22 @@ public class IssueCycleRepository {
     return byIssue;
   }
 
+  /**
+   * 사이클에 붙은 이슈 id 를 번호 오름차순으로(WP-2503 사이클 결과). 삭제되지 않은 이 프로젝트의 이슈만 — {@link #progressByProject} 와
+   * 같은 범위라 결과의 수가 카드 집계와 어긋나지 않는다.
+   */
+  public List<Long> findIssueIdsByCycle(long projectId, long cycleId) {
+    return dsl.select(ISSUE.ID)
+        .from(ISSUE_CYCLE)
+        .join(ISSUE)
+        .on(ISSUE.ID.eq(ISSUE_CYCLE.ISSUE_ID))
+        .where(ISSUE_CYCLE.CYCLE_ID.eq(cycleId))
+        .and(ISSUE.PROJECT_ID.eq(projectId))
+        .and(ISSUE.DELETED_AT.isNull())
+        .orderBy(ISSUE.NUMBER.asc())
+        .fetch(ISSUE.ID);
+  }
+
   /** 사이클 1건 연결 — 중복은 무시. 반환값은 삽입된 행 수(0=이미 연결됨). */
   public int add(Long issueId, Long cycleId) {
     return dsl.insertInto(ISSUE_CYCLE)

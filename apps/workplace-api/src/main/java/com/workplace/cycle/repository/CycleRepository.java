@@ -3,6 +3,7 @@ package com.workplace.cycle.repository;
 import static com.workplace.jooq.Tables.CYCLE;
 
 import com.workplace.cycle.dto.CycleRow;
+import com.workplace.cycle.dto.CycleStatus;
 import com.workplace.global.exception.UniqueViolations;
 import com.workplace.global.share.ProjectMembership;
 import java.time.OffsetDateTime;
@@ -30,6 +31,7 @@ public class CycleRepository {
   private CycleRow mapToRow(Record r) {
     OffsetDateTime created = r.get(CYCLE.CREATED_AT);
     OffsetDateTime updated = r.get(CYCLE.UPDATED_AT);
+    OffsetDateTime completed = r.get(CYCLE.COMPLETED_AT);
     return new CycleRow(
         r.get(CYCLE.ID),
         r.get(CYCLE.PROJECT_ID),
@@ -40,7 +42,8 @@ public class CycleRepository {
         r.get(CYCLE.STATUS),
         r.get(CYCLE.CAPACITY_MINUTES),
         created != null ? created.toInstant() : null,
-        updated != null ? updated.toInstant() : null);
+        updated != null ? updated.toInstant() : null,
+        completed != null ? completed.toInstant() : null);
   }
 
   /** id 로 단건 조회. */
@@ -120,6 +123,10 @@ public class CycleRepository {
           .set(CYCLE.END_DATE, endDate)
           .set(CYCLE.STATUS, status)
           .set(CYCLE.CAPACITY_MINUTES, capacityMinutes)
+          // 완료 상태로 바로 만들면 지금이 완료 시각(WP-2503)
+          .set(
+              CYCLE.COMPLETED_AT,
+              CycleStatus.COMPLETED.equals(status) ? OffsetDateTime.now() : null)
           .returning()
           .fetchOptional()
           .map(this::mapToRow)
@@ -138,6 +145,7 @@ public class CycleRepository {
       java.time.LocalDate endDate,
       String status,
       Integer capacityMinutes) {
+    OffsetDateTime now = OffsetDateTime.now();
     try {
       dsl.update(CYCLE)
           .set(CYCLE.NAME, name)
@@ -146,7 +154,16 @@ public class CycleRepository {
           .set(CYCLE.END_DATE, endDate)
           .set(CYCLE.STATUS, status)
           .set(CYCLE.CAPACITY_MINUTES, capacityMinutes)
-          .set(CYCLE.UPDATED_AT, OffsetDateTime.now())
+          .set(CYCLE.UPDATED_AT, now)
+          // 완료로 「바뀌는」 순간에만 채운다(WP-2503). SET 안의 컬럼 참조는 갱신 전 값이라, 이미 COMPLETED 인 행을 다시 저장하면
+          // 기존 값을 그대로 둔다 — 마이그레이션 전 옛 완료 사이클(completed_at NULL)을 이름만 고쳐도 지금 시각이 채워져
+          // 결과 조회의 기준 시각이 움직이는 것을 막는다. 다른 상태로 되돌리면 비운다.
+          .set(
+              CYCLE.COMPLETED_AT,
+              CycleStatus.COMPLETED.equals(status)
+                  ? DSL.when(CYCLE.STATUS.ne(CycleStatus.COMPLETED), DSL.val(now))
+                      .otherwise(CYCLE.COMPLETED_AT)
+                  : DSL.val((OffsetDateTime) null))
           .where(CYCLE.ID.eq(id))
           .execute();
     } catch (IntegrityConstraintViolationException e) {

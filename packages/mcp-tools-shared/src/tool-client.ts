@@ -1074,7 +1074,31 @@ export interface HomeToolClient {
   getThreadInbox(params: { cursor?: string; limit: number }): Promise<unknown>;
 }
 
+/** 사이클 결과 응답(CycleReviewResponse, WP-2503) — 핸들러가 읽는 필드만 적는다(나머지는 무시). */
+export interface CycleReviewPerson { username?: string; name?: string }
+export interface CycleReviewItem {
+  key: string;
+  title?: string;
+  status?: string;
+  statusName?: string;
+  closedAt?: string | null;
+  assignees?: CycleReviewPerson[];
+  parent?: { number?: number; title?: string | null; projectKey?: string; hidden?: boolean } | null;
+  outcome?: string | null;
+  targetCycle?: { name: string } | null;
+}
+export interface CycleReview {
+  cycle: { name: string; status?: string; startDate?: string | null; endDate?: string | null; completedAt?: string | null };
+  ended: boolean;
+  cutoff?: string | null;
+  summary: { total: number; completed: number; rest: number; notCarried: number; carriedTo: { cycle: { name: string }; count: number }[] };
+  completed: CycleReviewItem[];
+  rest: CycleReviewItem[];
+}
+
 export interface ProjectToolClient extends ProjectMetaClient, IssueRelationTypeClient {
+  /** GET /projects/{key}/cycles/{id}/review — 사이클 결과(완료·이월·남은) 한 번에(WP-2503). */
+  getCycleReview(projectKey: string, cycleId: number): Promise<CycleReview>;
   /** GET /projects — Spring 페이지를 PageResult 로 벗긴다(WP-352). */
   listProjects(page: number, size: number): Promise<PageResult<unknown>>;
   getProject(projectKey: string): Promise<Record<string, unknown>>;

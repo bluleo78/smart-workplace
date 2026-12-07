@@ -37,6 +37,7 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   // 프로젝트
   list_projects: { label: '프로젝트 목록', icon: '🗂️' },
   get_project: { label: '프로젝트 조회', icon: '🗂️' },
+  get_cycle_review: { label: '사이클 결과 조회', icon: '🔄' }, // WP-2503
   update_project: { label: '프로젝트 수정', icon: '✏️' },
   export_issues: { label: '이슈 내보내기', icon: '📤' },
   create_project: { label: '프로젝트 생성', icon: '🗂️' },

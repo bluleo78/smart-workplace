@@ -13,13 +13,14 @@ import { formatIssueKey, parseIssueKey } from './parse.js';
 import { cursorPageView, dropEmpty, numberedPageView, omitKeys } from './compact.js';
 import { componentNames, versionNames, labelNames, toChildrenView, toParentView, toPeopleView, toSeoulIso, typeName } from './issue-view.js';
 import { exportIssuesInput, listIssuesInput } from './schemas.js';
-import type { CreateProjectBody, IssueListQuery, IssueRow, MemberToolClient, ProjectMetaKind, ProjectToolClient } from './tool-client.js';
+import type { CreateProjectBody, CycleReview, CycleReviewItem, IssueListQuery, IssueRow, MemberToolClient, ProjectMetaKind, ProjectToolClient } from './tool-client.js';
 
 export const listProjectsInput = z.object({
   page: z.number().int().min(0).default(0),
   size: z.number().int().min(1).max(100).default(50),
 });
 export const projectKeyInput = z.object({ projectKey: z.string().min(1) });
+export const cycleReviewInput = z.object({ projectKey: z.string().min(1), cycle: z.string().min(1) });
 export const updateProjectInput = z
   .object({
     projectKey: z.string().min(1),
@@ -280,6 +281,39 @@ export function toProjectView(project: Record<string, unknown>) {
   return dropEmpty({ ...(key !== undefined && { projectKey: key }), ...rest, ...(isDefault === true && { isDefault: true }) });
 }
 
+/** 사이클 결과 이슈 한 줄 → LLM 뷰(WP-2503). 숫자 id·색은 빼고 사람은 표시 이름, 부모는 key·title(숨김이면 {hidden:true})로 준다. */
+function toCycleReviewItemView(it: CycleReviewItem, withOutcome: boolean) {
+  const p = it.parent;
+  const parent = !p ? null : p.hidden ? { hidden: true } : { key: `${p.projectKey}-${p.number}`, title: p.title ?? '' };
+  return dropEmpty({
+    key: it.key,
+    title: it.title,
+    status: it.statusName ?? it.status,
+    closedAt: toSeoulIso(it.closedAt) ?? undefined,
+    assignees: (it.assignees ?? []).map((a) => a.name ?? a.username ?? ''),
+    parent,
+    // 이월 대상(outcome·targetCycle)은 남은·이월 목록에만 싣는다.
+    ...(withOutcome && { outcome: it.outcome ?? undefined, targetCycle: it.targetCycle?.name ?? null }),
+  });
+}
+
+/** 사이클 결과 응답 → LLM 뷰(WP-2503): 수 요약 + 완료 목록 + 남은/이월 목록. */
+function toCycleReviewView(r: CycleReview) {
+  return {
+    cycle: dropEmpty({ name: r.cycle.name, status: r.cycle.status, startDate: r.cycle.startDate, endDate: r.cycle.endDate, completedAt: toSeoulIso(r.cycle.completedAt) ?? undefined }),
+    ended: r.ended,
+    summary: {
+      total: r.summary.total,
+      completed: r.summary.completed,
+      rest: r.summary.rest,
+      notCarried: r.summary.notCarried,
+      carriedTo: r.summary.carriedTo.map((c) => ({ cycle: c.cycle.name, count: c.count })),
+    },
+    completed: r.completed.map((i) => toCycleReviewItemView(i, false)),
+    rest: r.rest.map((i) => toCycleReviewItemView(i, true)),
+  };
+}
+
 /** 프로젝트 멤버 → LLM 뷰. 숫자 userId 는 빼고 사람을 가리키는 username 만 준다(#833). get_project 의 members 에 쓴다. */
 export function toProjectMemberView({ username, name, role }: { username: string; name?: string; role?: string }) {
   return { username, name, role };
@@ -446,6 +480,24 @@ export function buildProjectTools(client: ProjectToolClient & Pick<MemberToolCli
             relationTypes: relationTypes.filter((t) => !t.hidden).map(({ code, name, outwardLabel, inwardLabel, externalOnly }) => dropEmpty({ code, name, outwardLabel, inwardLabel, externalOnly })),
           }),
         });
+      },
+    },
+    {
+      name: 'get_cycle_review',
+      app: 'project',
+      kind: 'read',
+      description:
+        "Cycle (사이클) result by name: summary, completed, rest (outcome CARRIED|DONE_LATER|NOT_CARRIED + targetCycle once ended).",
+      inputSchema: cycleReviewInput,
+      async handler(args) {
+        const { projectKey, cycle } = cycleReviewInput.parse(args);
+        // 이름 → id: 대소문자만 다른 이름도 받고, 없으면 resolveCycleIds 와 같은 문구(사용 가능한 이름 목록)로 거절한다.
+        const cycles = await client.getProjectCycles(projectKey);
+        // 앞뒤 공백·대소문자를 양쪽 모두 같은 방식으로 맞춰 비교한다 — 정확히 같은 이름을 먼저, 없으면 정규화한 이름으로
+        const norm = (name: string) => name.trim().toLowerCase();
+        const wanted = norm(cycle);
+        const row = cycles.find((c) => c.name === cycle) ?? cycles.find((c) => norm(c.name) === wanted) ?? rowByName(cycles, cycle.trim(), '사이클');
+        return JSON.stringify(toCycleReviewView(await client.getCycleReview(projectKey, row.id)));
       },
     },
     {

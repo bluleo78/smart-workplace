@@ -34,6 +34,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "flag_mail": "write",
   "get_agent_availability": "read",
   "get_contact_facets": "read",
+  "get_cycle_review": "read",
   "get_drive_file_summary": "read",
   "get_event": "read",
   "get_external_contact": "read",
@@ -1455,6 +1456,28 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {},
+      "type": "object",
+    },
+  },
+  {
+    "name": "get_cycle_review",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "cycle": {
+          "minLength": 1,
+          "type": "string",
+        },
+        "projectKey": {
+          "minLength": 1,
+          "type": "string",
+        },
+      },
+      "required": [
+        "projectKey",
+        "cycle",
+      ],
       "type": "object",
     },
   },
