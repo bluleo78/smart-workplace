@@ -405,13 +405,15 @@ class WikiPlainTextTest {
         .isEqualTo("- a\n## h\n  본문");
   }
 
-  /** 날것의 줄 구분 글자(NEL)는 가짜 줄이 아니라 공백이 된다(요약 경로). */
+  /** 날것의 줄 구분 글자(NEL·LS·PS)는 가짜 줄이 아니라 공백이 된다(요약 경로만 — 검색 색인 fromMarkdown 결과는 그대로). */
   @Test
   void raw_line_separator_chars_do_not_make_fake_lines() {
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\u2028- b")).isEqualTo("- a - b");
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\u2029- b")).isEqualTo("- a - b");
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\u0085- b")).isEqualTo("- a - b");
     assertThat(WikiPlainText.fromMarkdownKeepingLines("가 나\u0085다")).isEqualTo("가 나 다");
+    // 검색 색인 경로는 줄 구분 글자를 건드리지 않는다
+    assertThat(WikiPlainText.fromMarkdown("- a\u2028- b")).isEqualTo("a\u2028- b");
   }
 
   /** 홀로 쓰인 CR(옛 맥 줄 끝)은 줄바꿈으로 읽어 목록 깊이를 그대로 남긴다. */
