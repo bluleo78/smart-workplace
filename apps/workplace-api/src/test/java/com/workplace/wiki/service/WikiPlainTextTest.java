@@ -308,7 +308,7 @@ class WikiPlainTextTest {
   @Test
   void keepingLines_indented_heading_does_not_end_the_list() {
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  ## 소제목\n  - 하위"))
-        .isEqualTo("- a\n## 소제목\n  - 하위");
+        .isEqualTo("- a\n  ## 소제목\n  - 하위");
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n## 제목\n- b"))
         .isEqualTo("- a\n## 제목\n- b");
   }
@@ -399,10 +399,23 @@ class WikiPlainTextTest {
   @Test
   void unindented_line_right_after_nested_heading_leaves_the_list() {
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  ## h\n본문"))
-        .isEqualTo("- a\n## h\n본문");
+        .isEqualTo("- a\n  ## h\n본문");
     // 들여쓴 줄은 여전히 항목 안
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  ## h\n  본문"))
-        .isEqualTo("- a\n## h\n  본문");
+        .isEqualTo("- a\n  ## h\n  본문");
+  }
+
+  /** 목록에 남은 들여쓴 제목은 소속 항목(깊이 1)의 글자 정렬 위치로 들여써 복원된다 — 안 들이면 목록 밖 제목으로 읽힌다. */
+  @Test
+  void heading_kept_in_list_is_indented_to_its_item() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - b\n   ## h\n  c"))
+        .isEqualTo("- a\n  - b\n  ## h\n  c");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - <span></span>\n  ## h"))
+        .isEqualTo("- a\n  ## h");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  ## x &amp; y"))
+        .isEqualTo("- a\n  ## x & y");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  ## <span></span>\n- b"))
+        .isEqualTo("- a\n- b");
   }
 
   /** 날것의 줄 구분 글자(NEL)는 가짜 줄이 아니라 공백이 된다(요약 경로). */
@@ -433,5 +446,90 @@ class WikiPlainTextTest {
     // 빈 줄 없이 이어지는 줄(느슨한 이음)도 같다.
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - <span></span>\n    - b\n  text"))
         .isEqualTo("- a\n  - b\n    text");
+  }
+
+  /** 빈 항목을 합칠 때 이어지는 줄의 깊이가 같아야 한다 — 윗 항목에 딸린 줄을 삼키지 않는다(WP-2502). */
+  @Test
+  void continuation_of_parent_after_removed_empty_child_stays_with_parent() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - <span></span>\n\n  text"))
+        .isEqualTo("- a\n  text");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - <span></span>\n  text"))
+        .isEqualTo("- a\n  text");
+    // 같은 깊이의 이어지는 줄은 여전히 빈 항목의 내용이다
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - <span></span>\n    text"))
+        .isEqualTo("- a\n  - text");
+  }
+
+  /** 들여쓰지 않은 여는 펜스는 목록을 끝내고, 소속 열에 닿는 펜스는 목록 안에 남는다(WP-2502). */
+  @Test
+  void unindented_fence_ends_the_list() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n```\ncode\n```\n  b"))
+        .isEqualTo("- a\ncode\nb");
+    // 항목 소속 열에 닿게 들여쓴 펜스는 목록 안 — 뒤 줄도 항목에 딸린다
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  ```\n  code\n  ```\n  b"))
+        .isEqualTo("- a\ncode\n  b");
+  }
+
+  /** 빈 항목 바로 뒤(빈 줄 없음)의 들여쓰지 않은 게으른 이어짐은 목록을 끝내지 않는다 — 맨 아래 항목은 남는다(WP-2502). */
+  @Test
+  void lazy_continuation_after_empty_item_keeps_bottom_item() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- <span></span>\ntext")).isEqualTo("- text");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - <span></span>\n  text"))
+        .isEqualTo("- a\n  text");
+    // 윗 항목 소속 열에 못 닿는 이어짐도 맨 아래 항목은 남기되 윗 항목에 딸린다
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - <span></span>\ntext"))
+        .isEqualTo("- a\n  text");
+    // 펜스·코드 줄을 지나면 빈 항목 바로 뒤가 아니다 — 들여쓰지 않은 펜스가 목록을 끝내 뒤 줄은 목록 밖
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- <span></span>\n```\ncode\n```\ntext"))
+        .isEqualTo("code\ntext");
+  }
+
+  /** 목록 표시로 시작하는 펜스({@code - ```})는 그 항목 안 코드라 목록을 끝내지 않는다 — 뒤 이어지는 줄이 항목에 남는다. */
+  @Test
+  void fence_opened_on_a_list_marker_keeps_the_list() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n- ```\n  code\n  ```\n  more"))
+        .isEqualTo("- a\ncode\n  more");
+  }
+
+  /** 항목 안 인용 — 인용 표시만 떼고 들여쓰기는 남겨 목록을 끝내지 않는다(인용 펜스 포함). */
+  @Test
+  void quoted_fence_inside_item_keeps_the_list() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  > ```\n  > code\n  > ```\n  b"))
+        .isEqualTo("- a\ncode\n  b");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  > 인용\n- b"))
+        .isEqualTo("- a\n  인용\n- b");
+    // 검색 색인은 그대로
+    assertThat(WikiPlainText.fromMarkdown("- a\n  > ```\n  > code\n  > ```\n  b"))
+        .isEqualTo("a code b");
+  }
+
+  /** 하위 항목 표시 위에서 연 펜스는 그 표시가 새 항목이라 뒤 이어지는 줄이 그 항목에 딸린다. */
+  @Test
+  void fence_opened_on_a_nested_marker_is_a_new_item() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - ```\n    code\n    ```\n    more"))
+        .isEqualTo("- a\ncode\n    more");
+  }
+
+  /**
+   * 강조·링크 표기만 남은 항목은 뒤 단계에서도 글자가 남아 빈 항목이 아니다 — 뒤 줄은 빈 항목 뒤 줄처럼 윗 항목으로 올라가지 않고 그 항목의 이어지는 줄이다 (남는
+   * 표기 글자 모양은 이 테스트가 정하지 않는다).
+   */
+  @Test
+  void markup_only_item_left_by_later_steps_is_not_empty() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - **<span></span>**\n  text"))
+        .startsWith("- a\n  - ")
+        .endsWith("\n    text");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - [](url)\n  text"))
+        .startsWith("- a\n  - ")
+        .endsWith("\n    text");
+  }
+
+  /** 멘션 칩만 든 항목도 태그만 든 항목처럼 빈 항목이다 — 뒤 줄이 지워질 항목에 합쳐지지 않는다. */
+  @Test
+  void mention_only_item_is_an_empty_item() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - <@12>\ntext"))
+        .isEqualTo("- a\n  text");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - <span><@12></span>\n  text"))
+        .isEqualTo("- a\n  text");
   }
 }
