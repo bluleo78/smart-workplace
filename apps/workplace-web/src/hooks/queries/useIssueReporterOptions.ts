@@ -26,7 +26,7 @@ function keepSameProject(projectKey: string) {
 /**
  * @param search 입력 중인 검색어(디바운스 전)
  * @param enabled false 면 조회하지 않는다(보고자 facet 을 안 쓰는 화면)
- * @returns data 후보, pending 결과가 입력을 따라잡는 중(디바운스 대기·요청 중)
+ * @returns data 후보, pending 결과가 입력을 따라잡는 중(디바운스 대기, 또는 새 검색어 결과를 기다리며 이전 결과를 보이는 중 — 같은 검색어의 배경 재조회는 아니다)
  */
 export function useIssueReporterOptions(projectKey: string, search: string, enabled = true) {
   const debounced = useDebounceValue(search.trim(), 300);
@@ -39,7 +39,8 @@ export function useIssueReporterOptions(projectKey: string, search: string, enab
     // 이슈 목록을 열 때마다 다시 받지 않게 60초는 신선하게 둔다.
     staleTime: 60_000,
   });
-  return { data: q.data, pending: enabled && (search.trim() !== debounced || q.isFetching) };
+  // 첫 조회(아직 데이터 없음)도 따라잡는 중이다 — 이때 로딩을 안 보이면 「결과 없음」이 깜박인다.
+  return { data: q.data, pending: enabled && (search.trim() !== debounced || q.isPlaceholderData || q.isPending) };
 }
 
 /**

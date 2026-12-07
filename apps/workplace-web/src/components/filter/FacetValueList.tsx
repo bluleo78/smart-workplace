@@ -81,7 +81,8 @@ export function FacetValueList({
               더 있을 수 있어요 — 검색으로 찾아 보세요
             </p>
           )}
-          {!remote && facet.options.length === 0 && !facet.renderExtra && (
+          {/* 서버 검색 facet 도 후보가 0건이면(검색어 없음·로딩 아님) 빈 상태를 보인다 — 검색어가 있으면 아래 noMatch 문구가 맡는다. */}
+          {(!remote || (!remote.loading && !remote.empty)) && facet.options.length === 0 && !facet.renderExtra && (
             <p className="text-xs text-muted-foreground py-2 text-center">옵션이 없습니다</p>
           )}
           {noMatch && (

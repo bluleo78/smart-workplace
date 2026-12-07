@@ -77,6 +77,30 @@ describe('프로젝트가 바뀌면 이전 프로젝트의 후보를 남기지 �
   })
 })
 
+describe('pending 은 입력을 따라잡는 중일 때만 — 배경 재조회는 아니다', () => {
+  it('데이터가 캐시에 있는 채 다시 받아도 pending 이 켜지지 않는다', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { result } = renderHook(() => useIssueReporterOptions('P1', ''), { wrapper: wrapper(client) })
+    await vi.waitFor(() => expect(result.current.data).toHaveLength(1))
+    await vi.waitFor(() => expect(result.current.pending).toBe(false))
+    // 재조회 응답을 붙들어 두고, 그동안(요청 중) pending 이 꺼져 있는지 본다.
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    server.use(
+      http.get('/api/v1/projects/P1/issues/reporters', async () => {
+        await gate
+        return HttpResponse.json([{ userId: 1, username: 'kim', name: '김', kind: 'HUMAN' }])
+      }),
+    )
+    let refetch!: Promise<void>
+    act(() => { refetch = client.invalidateQueries({ queryKey: issueReporterKeys.all('P1') }) })
+    await vi.waitFor(() => expect(client.isFetching()).toBe(1))
+    expect(result.current.pending).toBe(false)
+    release()
+    await act(async () => { await refetch })
+  })
+})
+
 describe('useIssueReporterNames', () => {
   it('ids 를 정렬·중복 제거해 쉼표로 잇고 size 는 id 개수로 보낸다', async () => {
     const { result } = renderHook(() => useIssueReporterNames('P1', [9, 3, 9, 5]), { wrapper: wrapper() })

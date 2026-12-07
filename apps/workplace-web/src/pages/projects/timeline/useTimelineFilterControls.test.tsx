@@ -20,7 +20,9 @@ vi.mock('../../../hooks/queries/useProjectMembers', () => ({
     ],
   }),
 }));
-vi.mock('../../../hooks/queries/useIssueReporterOptions', () => ({ REPORTER_OPTION_SIZE: 50, useIssueReporterOptions: () => ({ data: [], pending: false }), useIssueReporterNames: () => ({ data: undefined }) }));
+// 후보 응답은 참조가 안정적인 상수 — 렌더마다 새 배열이면 facet 메모가 깨져 선택값(주소) 쪽 안정성을 가릴 수 없다.
+const reporterOptionsResult = vi.hoisted(() => ({ data: [] as unknown[], pending: false }));
+vi.mock('../../../hooks/queries/useIssueReporterOptions', () => ({ REPORTER_OPTION_SIZE: 50, useIssueReporterOptions: () => reporterOptionsResult, useIssueReporterNames: () => ({ data: undefined }) }));
 vi.mock('../../../hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 9, username: 'me', name: '나' } }) }));
 
 /** 현재 주소의 search 를 읽는 도우미 — 훅이 쓴 URL 을 단언한다. */
@@ -60,6 +62,16 @@ describe('useTimelineFilterControls 미지정 토글', () => {
     const { hook, search } = setup('?assignee=null');
     act(() => hook.result.current.toggleAssignee(2));
     expect(new URLSearchParams(search()).get('assignee')).toBe('2,null');
+  });
+});
+
+describe('useTimelineFilterControls 보고자 facet', () => {
+  it('주소의 보고자 조건이 같으면 다시 그려도 보고자 facet 참조가 유지된다(선택값 배열을 매 렌더 새로 만들지 않는다)', () => {
+    const { hook } = setup('?reporter=5,6');
+    const first = hook.result.current.facets.find((f) => f.key === 'reporter');
+    expect(first).toBeTruthy();
+    hook.rerender();
+    expect(hook.result.current.facets.find((f) => f.key === 'reporter')).toBe(first);
   });
 });
 

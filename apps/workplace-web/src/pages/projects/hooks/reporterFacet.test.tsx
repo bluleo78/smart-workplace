@@ -1,5 +1,5 @@
 // 「보고자」 facet(WP-2320, 후보 WP-2493) — 「나」는 멤버가 아니어도 맨 위, 서버 후보는 나 제외·중복 제거, AI 보고자도 포함.
-import { act, renderHook } from '@testing-library/react'
+import { act, render, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { summarizeFacet } from '@/components/filter/facetSummary'
@@ -68,6 +68,14 @@ describe('buildReporterOptions — 검색어·선택값', () => {
     const opts = buildReporterOptions(me, [cand(1, '김')], { selected: [9, 8], names: new Map([[9, '최']]) })
     expect(opts.map((o) => o.value)).toEqual([2, 9, 1])
     expect(opts.map((o) => o.label)).toEqual(['나 (이)', '최', '김'])
+  })
+
+  it('후보 밖 선택값도 조회된 사용자 정보로 후보와 같은 아바타·AI 표식 행으로 그린다', () => {
+    const users = new Map([[9, cand(9, '봇', 'AGENT')]])
+    const opts = buildReporterOptions(me, [], { selected: [9], names: new Map([[9, '봇']]), users })
+    const plain = buildReporterOptions(me, [cand(9, '봇', 'AGENT')])
+    const html = (n: unknown) => render(<>{n as never}</>).container.innerHTML
+    expect(html(opts[1].render)).toBe(html(plain[1].render))
   })
 
   it('이름을 모르는 선택값은 facet 요약에서 미해결로 본다', () => {
