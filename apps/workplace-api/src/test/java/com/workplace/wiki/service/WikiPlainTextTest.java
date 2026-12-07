@@ -373,4 +373,65 @@ class WikiPlainTextTest {
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - b&#x2028;- c&#x85;d&#x2029;e"))
         .isEqualTo("- a\n  - b - c d e");
   }
+
+  /** 번호 항목 아래 하위 항목과 문단이 같은 소속 기준을 쓴다. */
+  @Test
+  void child_and_paragraph_under_ordered_item_share_one_membership_rule() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("1. 가\n  - 나\n\n  문단"))
+        .isEqualTo("- 가\n  - 나\n  문단");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("1. 가\n   - 나\n\n   문단"))
+        .isEqualTo("- 가\n  - 나\n  문단");
+  }
+
+  /** 1칸 들여쓴 항목은 하위가 아니라 형제다. */
+  @Test
+  void one_space_indented_item_is_a_sibling() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n - b")).isEqualTo("- a\n- b");
+  }
+
+  /** 뒤 공백만 있는 빈 항목을 지워도 뒤따르는 문단은 남는다. */
+  @Test
+  void blank_item_with_trailing_spaces_keeps_following_paragraph() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("-   \n\n  문단")).isEqualTo("- 문단");
+  }
+
+  /** 제목 바로 다음 줄은 빈 줄 뒤 문단처럼 자기 들여쓰기로 소속을 가른다. */
+  @Test
+  void unindented_line_right_after_nested_heading_leaves_the_list() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  ## h\n본문"))
+        .isEqualTo("- a\n## h\n본문");
+    // 들여쓴 줄은 여전히 항목 안
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  ## h\n  본문"))
+        .isEqualTo("- a\n## h\n  본문");
+  }
+
+  /** 날것의 줄 구분 글자(NEL)는 가짜 줄이 아니라 공백이 된다(요약 경로). */
+  @Test
+  void raw_line_separator_chars_do_not_make_fake_lines() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\u2028- b")).isEqualTo("- a - b");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\u2029- b")).isEqualTo("- a - b");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\u0085- b")).isEqualTo("- a - b");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("가 나\u0085다")).isEqualTo("가 나 다");
+  }
+
+  /** 홀로 쓰인 CR(옛 맥 줄 끝)은 줄바꿈으로 읽어 목록 깊이를 그대로 남긴다. */
+  @Test
+  void lone_carriage_return_is_a_line_break() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\r  - b\r- c"))
+        .isEqualTo("- a\n  - b\n- c");
+  }
+
+  /** 지워질 빈 항목에 딸린 이어지는 줄도 한 단계 올린다. */
+  @Test
+  void continuation_of_removed_empty_item_is_lifted() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- <span></span>\n  ## h\n  text"))
+        .isEqualTo("## h\ntext");
+    // 들여쓴 줄이 4칸이면 제목이 아니라 글자라(CommonMark 들여쓴 코드) 빈 항목에 합쳐지므로, 하위 항목 뒤 문단으로 확인한다.
+    assertThat(
+            WikiPlainText.fromMarkdownKeepingLines("- a\n  - <span></span>\n    - b\n\n    text"))
+        .isEqualTo("- a\n  - b\n  text");
+    // 빈 줄 없이 이어지는 줄(느슨한 이음)도 같다.
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - <span></span>\n    - b\n  text"))
+        .isEqualTo("- a\n  - b\n    text");
+  }
 }

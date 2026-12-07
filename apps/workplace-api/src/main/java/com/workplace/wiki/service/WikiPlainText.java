@@ -103,7 +103,7 @@ public final class WikiPlainText {
 
   /**
    * 들여쓴 제목(1~3칸)의 자리표시 — 항목 안에 남을 수 있는 제목이다. {@link #markHeadings} 가 달고 글자 앞에 들여쓰기 칸 수만큼 공백을 임시로 실어
-   * 두면, {@link #markListItems} 가 항목 내용 열과 견줘 목록에 남으면 이 표시 그대로(공백은 뗀다), 목록을 끝내면 {@link
+   * 두면, {@link #markListItems} 가 항목 소속 열(들여쓰기+2)과 견줘 목록에 남으면 이 표시 그대로(공백은 뗀다), 목록을 끝내면 {@link
    * #HEADING_MARK} 로 바꾼다.
    */
   private static final char NESTED_HEADING_MARK = '\uE0B3';
@@ -122,6 +122,12 @@ public final class WikiPlainText {
   /** 엔티티가 풀려 만들 수 있는 줄 끝 글자(LF·CR·NEL·LS·PS) — 표시를 단 뒤라 줄로 남으면 가짜 최상위 줄이 된다. */
   private static final Pattern LINE_TERMINATORS = Pattern.compile("[\\n\\r\\u0085\\u2028\\u2029]");
 
+  /**
+   * 유니코드 줄 구분 글자(NEL·LS·PS) — 날것으로 있으면 줄로 갈리므로 공백으로 바꾼다. LF·CR 까지 담은 {@link #LINE_TERMINATORS} 와
+   * 쓰임이 달라 따로 둔다.
+   */
+  private static final Pattern UNICODE_LINE_SEPARATORS = Pattern.compile("[\\u0085\\u2028\\u2029]");
+
   /** 복원할 들여쓰기 단계 상한 — 이보다 깊은 항목은 6단계로 그린다(깊은 개요가 입력 상한을 먹지 않게). */
   private static final int MAX_INDENT_DEPTH = 6;
 
@@ -138,7 +144,7 @@ public final class WikiPlainText {
   /** ATX 제목의 닫는 # 열(예: {@code ## 일정 ##}) — 앞에 공백이 있는 뒤쪽 # 만(C# 은 남긴다). */
   private static final Pattern ATX_CLOSING = Pattern.compile("[ \\t]+#+[ \\t]*$");
 
-  /** 제목 줄 — 앞 공백 3칸까지, # 1~6개, 공백, 글자(1=#, 2=글자). */
+  /** 제목 줄 — 앞 공백 3칸까지, # 1~6개, 공백, 글자(1=들여쓰기, 2=#, 3=글자). */
   private static final Pattern HEADING_LINE = Pattern.compile("^( {0,3})(#{1,6})[ \\t]+(.*)$");
 
   /**
@@ -148,8 +154,19 @@ public final class WikiPlainText {
   private static final Pattern LIST_LINE =
       Pattern.compile("^([ \\t]*)((?:[-*+]|\\d{1,3}[.)])(?:[ \\t]+|$))(.*)$");
 
-  /** 목록 항목의 들여쓰기 너비와 내용 열(들여쓰기+표시+뒤 공백) — 빈 줄 뒤 문단이 어느 항목에 딸리는지 가르는 기준. */
-  private record ListLevel(int indent, int content) {}
+  /**
+   * 항목의 소속 열 = 들여쓰기 너비 + 이 값. 줄(항목·문단·들여쓴 제목)의 열이 소속 열 이상이면 그 항목 안이다.
+   *
+   * <p>항목과 문단이 같은 기준을 쓴다 — 표시 뒤 공백 수·번호 자릿수에 따라 내용 열이 달라져 같은 들여쓰기가 항목이면 하위, 문단이면 목록 밖으로 갈리던 불일치를
+   * 없앤다. CommonMark 는 번호 목록({@code 1. }, 내용 열 3) 아래 2칸 들여쓴 항목을 하위로 보지 않지만, 노트 편집기는 2칸 들여쓰기를 하위로
+   * 만들므로 의도적으로 하위로 본다.
+   */
+  private static final int MEMBER_COLUMN_GAP = 2;
+
+  /** 항목(들여쓰기 너비 {@code indent})의 소속 열 — 소속 규칙을 한곳에 둔다. */
+  private static int memberColumn(int indent) {
+    return indent + MEMBER_COLUMN_GAP;
+  }
 
   /**
    * 줄 안의 "빈 글자" — {@link Character#isWhitespace}(전각 공백 등 포함)와 같은 정의, 줄바꿈 제외. 빈 항목 판정이 한 정의만 쓰게 한곳에
@@ -228,8 +245,11 @@ public final class WikiPlainText {
     if (markdown == null || markdown.isBlank()) {
       return "";
     }
-    // ⓪ 본문에 섞인 자리표시 구간 글자는 지운다 — 우리가 단 표시만 복원 단계에 닿게.
+    // ⓪ 본문에 섞인 자리표시 구간 글자는 지운다 — 우리가 단 표시만 복원 단계에 닿게. 줄 구분 글자(NEL·LS·PS)도 공백으로 — 줄로 갈리면 가짜 최상위 줄이
+    // 된다(요약 경로만). 홀로 쓰인 CR(옛 맥 줄 끝)은 줄바꿈으로 — 자바 정규식이 CR 을 줄 끝으로 봐 목록·제목 줄 판정이 어긋나지 않게.
     if (keepMarks) {
+      markdown = markdown.replace("\r\n", "\n").replace('\r', '\n');
+      markdown = UNICODE_LINE_SEPARATORS.matcher(markdown).replaceAll(" ");
       markdown = MARK_RANGE_CHARS.matcher(markdown).replaceAll("");
     }
     // ① HTML 블록 펜스를 가장 먼저 지운다 — 소스 안의 <style>·# 주석·> 가 아래 규칙에 걸려 펜스 밖 글자까지 먹지 않게.
@@ -276,6 +296,9 @@ public final class WikiPlainText {
     String[] lines = s.split("\n", -1);
     for (int i = 0; i < lines.length; i++) {
       String line = lines[i];
+      if (line.indexOf('&') < 0) {
+        continue; // 엔티티가 없으면 풀 것도, 엔티티가 만든 구간 글자도 없다
+      }
       boolean marked = line.length() >= 2 && isMark(line.charAt(0));
       String head = marked ? line.substring(0, 2) : "";
       String raw = marked ? line.substring(2) : line;
@@ -291,7 +314,8 @@ public final class WikiPlainText {
 
   /**
    * 글자 없이 비어 지워질 목록 항목의 하위 줄을 한 단계 올린다 — 안 올리면 지워진 항목 대신 윗 항목의 자식으로 읽힌다. 빈 항목의 깊이를 스택에 쌓고, 줄 깊이가 그
-   * 이하로 돌아오면 꺼낸다(스택 크기 = 올릴 단계 수). 표시 없는 줄(제목 아닌 일반 줄 포함)을 만나면 비운다. 줄 수에 선형.
+   * 이하로 돌아오면 꺼낸다(스택 크기 = 올릴 단계 수). 표시 없는 줄(제목 아닌 일반 줄 포함)을 만나면 비운다. 이어지는 줄은 자기 깊이보다 깊은 빈 항목만 꺼내고(같은
+   * 깊이는 그 줄의 소속 항목이라 남긴다), 올린 깊이가 1 미만이면 표시 없이 글자만 둔다. 줄 수에 선형.
    */
   private static String liftChildrenOfEmptyItems(String s) {
     if (s.indexOf(LIST_MARK) < 0) {
@@ -313,16 +337,24 @@ public final class WikiPlainText {
         continue;
       }
       int level = levelOf(line);
-      while (!emptyDepths.isEmpty() && emptyDepths.get(emptyDepths.size() - 1) >= level) {
+      boolean cont = line.charAt(0) == CONT_MARK;
+      // 이어지는 줄(깊이 d)은 깊이 d 항목에 딸린다 — 깊이가 d 보다 깊은 빈 항목만 꺼내고, 목록 항목은 같은 깊이 이상을 꺼낸다.
+      int popFrom = cont ? level + 1 : level;
+      while (!emptyDepths.isEmpty() && emptyDepths.get(emptyDepths.size() - 1) >= popFrom) {
         emptyDepths.remove(emptyDepths.size() - 1);
       }
       if (line.charAt(0) == LIST_MARK && isBlankFrom(line, 2)) {
         emptyDepths.add(level); // 이 줄은 뒤에서 지워진다 — 자식을 올릴 기준
         continue;
       }
-      int lifted = Math.max(level - emptyDepths.size(), 1);
-      if (!emptyDepths.isEmpty()) {
-        lines[i] = mark(line.charAt(0), lifted, line.substring(2));
+      if (emptyDepths.isEmpty()) {
+        continue;
+      }
+      int lifted = level - emptyDepths.size();
+      if (cont && lifted < 1) {
+        lines[i] = line.substring(2); // 소속 항목이 모두 지워져 목록 밖 — 표시 없이 글자만 둔다
+      } else {
+        lines[i] = mark(line.charAt(0), Math.max(lifted, 1), line.substring(2));
       }
     }
     return String.join("\n", lines);
@@ -430,7 +462,8 @@ public final class WikiPlainText {
           if (!h.matches()) {
             return line;
           }
-          // 들여쓴 제목(항목 안일 수 있다)은 별도 표시에 들여쓰기 칸 수만큼 공백을 실어 둔다 — 목록 처리가 항목 내용 열과 견줘 목록을 끝낼지 정한다.
+          // 들여쓴 제목(항목 안일 수 있다)은 별도 표시에 들여쓰기 칸 수만큼 공백을 실어 둔다 — 목록 처리가 항목 소속 열(들여쓰기+2)과 견줘 목록을 끝낼지
+          // 정한다.
           String indent = h.group(1);
           String text = indent + ATX_CLOSING.matcher(h.group(3)).replaceFirst("");
           return mark(
@@ -439,13 +472,16 @@ public final class WikiPlainText {
   }
 
   /**
-   * 펜스 밖 목록 줄의 들여쓰기+표시를 깊이 자리표시로 바꾼다. 깊이는 들여쓰기 너비(탭=4칸)의 스택으로 정한다 — 2칸·4칸·탭 어느 들여쓰기든 상대 깊이가 같게. 빈
-   * 스택이면 1, 위 단계보다 깊으면 +1, 아니면 너비가 같거나 작은 단계까지 되돌아간다. 목록이 아닌 줄(이어지는 문단)은 스택을 유지하고, 제목 줄은 목록이 끝난 것으로
-   * 보고 비운다(빈 줄만으로는 끝내지 않는다).
+   * 펜스 밖 목록 줄의 들여쓰기+표시를 깊이 자리표시로 바꾼다. 깊이는 들여쓰기 너비(공백 1칸, 탭은 다음 4의 배수 칸)의 스택으로 정한다 — 2칸·4칸·탭 어느
+   * 들여쓰기든 상대 깊이가 같게. 빈 스택이면 1, 위 항목의 소속 열에 닿으면 +1, 아니면 너비가 같거나 작은 단계까지 되돌아간다. 목록이 아닌 줄(이어지는 문단)은
+   * 스택을 유지한다(빈 줄만으로는 끝내지 않는다). 제목 줄은 자기 들여쓰기가 소속 열에 못 닿는 항목만 끝낸다(들여쓰기 없는 제목은 목록 전체). 제목 바로 다음의 표시
+   * 없는 줄도 빈 줄 뒤 문단처럼 자기 들여쓰기로 소속을 가른다.
    */
   private static String markListItems(String s) {
-    List<ListLevel> levels = new ArrayList<>();
-    int[] blanks = {0}; // 직전 연속 빈 줄 수 — 목록 밖 문단 판정에만 쓴다(빈 줄만으로 목록을 끝내지 않는다)
+    List<Integer> levels = new ArrayList<>(); // 열린 항목들의 들여쓰기 너비 스택
+    boolean[] breakBefore = {
+      false
+    }; // 직전 줄이 빈 줄·제목인지 — 문단을 끊는 줄 뒤의 표시 없는 줄은 자기 들여쓰기로 소속을 가른다(빈 줄만으로 목록을 끝내지는 않는다)
     boolean[] afterParagraph = {
       false
     }; // 직전 줄이 목록 밖 문단 글자인지 — 표시뿐인 줄이 문단을 끊는 빈 항목이 될 수 없다(CommonMark)
@@ -453,44 +489,43 @@ public final class WikiPlainText {
         s,
         (line, place) -> {
           if (place != LinePlace.TEXT) {
-            // 펜스 줄·코드 줄은 빈 줄이 아니다 — 펜스 뒤 첫 줄의 '앞 빈 줄 수'는 0 이다.
-            blanks[0] = 0;
+            // 펜스 줄·코드 줄은 빈 줄이 아니다 — 펜스 뒤 첫 줄은 문단을 끊은 줄 뒤가 아니다.
+            breakBefore[0] = false;
             afterParagraph[0] = false;
             return line;
           }
           if (line.isBlank()) {
-            blanks[0]++;
+            breakBefore[0] = true;
             afterParagraph[0] = false;
             return line;
           }
-          int prevBlanks = blanks[0]; // 이 줄 바로 앞의 빈 줄 수 — 이어지는 문단인지 목록 밖 문단인지 가른다
-          blanks[0] = 0;
+          boolean prevBreak = breakBefore[0]; // 이 줄 바로 앞이 빈 줄·제목인지 — 이어지는 문단인지 목록 밖 문단인지 가른다
+          breakBefore[0] = false;
           if (line.charAt(0) == HEADING_MARK || line.charAt(0) == NESTED_HEADING_MARK) {
-            // 제목은 문단을 끊으므로 빈 줄 없이도 목록 소속을 가른다 — 항목 내용 열에 못 닿는 제목은 그 항목들을 끝낸다(들여쓰기 없는 제목은 목록 전체).
+            // 제목은 문단을 끊으므로 빈 줄 없이도 목록 소속을 가른다 — 항목 소속 열(들여쓰기+2)에 못 닿는 제목은 그 항목들을 끝낸다(들여쓰기 없는 제목은 목록
+            // 전체).
             int level = levelOf(line);
             String text = line.substring(2);
-            int headingIndent = 0;
-            while (headingIndent < text.length() && text.charAt(headingIndent) == ' ') {
-              headingIndent++;
-            }
-            if (line.charAt(0) == HEADING_MARK) {
-              headingIndent = 0;
-            }
+            // 들여쓴 제목은 글자 앞에 들여쓰기 칸 수만큼 공백이 실려 있다(들여쓰기 없는 제목은 0).
+            int headingIndent =
+                line.charAt(0) == HEADING_MARK ? 0 : indentWidth(leadingWhitespace(text));
+            String heading = text.stripLeading();
             popLevelsBelow(levels, headingIndent);
             afterParagraph[0] = false;
+            breakBefore[0] = true;
             // 목록에 남는 들여쓴 제목만 별도 표시를 유지해, 뒤 단계(빈 항목 하위 올리기)가 목록 안 제목임을 알게 한다.
             return levels.isEmpty()
-                ? mark(HEADING_MARK, level, text.stripLeading())
-                : mark(NESTED_HEADING_MARK, level, text.stripLeading());
+                ? mark(HEADING_MARK, level, heading)
+                : mark(NESTED_HEADING_MARK, level, heading);
           }
           Matcher m = LIST_LINE.matcher(line);
           // 글자 없는 표시뿐인 줄은 목록 밖 문단 바로 뒤에서는 항목이 아니다 — 문서 맨 앞·빈 줄 뒤·열린 목록 안에서만 빈 항목.
           boolean notItem =
               !m.matches() || (m.group(3).isEmpty() && afterParagraph[0] && levels.isEmpty());
           if (notItem) {
-            // 빈 줄 뒤 문단은 자기 들여쓰기가 닿는 가장 깊은 항목의 내용 열까지만 목록에 남는다(CommonMark) — 하위 목록 뒤 윗 항목의 문단은 그 윗
-            // 항목에 딸리고, 내용 열에 못 닿으면 목록 밖 문단이다.
-            if (prevBlanks > 0) {
+            // 빈 줄 뒤 문단은 자기 들여쓰기가 닿는 가장 깊은 항목의 소속 열(들여쓰기+2)까지만 목록에 남는다 — 하위 목록 뒤 윗 항목의 문단은 그 윗
+            // 항목에 딸리고, 소속 열에 못 닿으면 목록 밖 문단이다.
+            if (prevBreak) {
               popLevelsBelow(levels, indentWidth(leadingWhitespace(line)));
             }
             // 항목에 딸린 이어지는 줄 — 목록 안(스택이 비어 있지 않음)이면 소속 항목 깊이를 표시해 둔다.
@@ -501,28 +536,24 @@ public final class WikiPlainText {
           }
           afterParagraph[0] = false;
           int width = indentWidth(m.group(1));
-          // 내용 열 = 들여쓰기 + 표시 + 뒤 공백(5칸 이상이면 표시 뒤 1칸 — 들여쓴 코드). 표시 뒤 탭은 표시 끝 열부터 다음 탭 칸까지.
-          String marker = m.group(2);
-          int markerLen = marker.stripTrailing().length();
-          int gap =
-              advanceColumns(marker.substring(markerLen), width + markerLen) - (width + markerLen);
-          int content = width + markerLen + (gap == 0 || gap > 4 ? 1 : gap);
-          while (!levels.isEmpty() && levels.getLast().indent() > width) {
+          // 소속 열 기준(MEMBER_COLUMN_GAP)으로 스택을 맞춘다 — 맨 위 항목의 소속 열에 닿으면 자식, 못 닿고 들여쓰기가 같거나 더 깊으면 형제,
+          // 맨 위보다 얕으면 꺼내고 다시 본다.
+          while (!levels.isEmpty()
+              && width < memberColumn(levels.getLast())
+              && levels.getLast() > width) {
             levels.removeLast();
           }
-          if (!levels.isEmpty() && levels.getLast().indent() == width) {
-            levels.set(
-                levels.size() - 1, new ListLevel(width, content)); // 같은 단계 — 표시가 달라졌을 수 있어 갱신
-          } else {
-            levels.add(new ListLevel(width, content));
+          if (!levels.isEmpty() && width < memberColumn(levels.getLast())) {
+            levels.removeLast(); // 형제 — 같은 단계(들여쓰기 1칸 차이 포함)는 맨 위 항목을 갈아 끼운다
           }
+          levels.add(width); // 자식이거나(소속 열에 닿음) 갈아 끼운 형제, 빈 스택이면 첫 항목
           return mark(LIST_MARK, Math.min(levels.size(), MAX_DEPTH), m.group(3));
         });
   }
 
-  /** 들여쓰기 {@code col} 이 내용 열에 못 닿는 항목들을 스택 위에서부터 뺀다 — 남은 맨 위 항목이 이 줄이 딸린 항목이다(비면 목록 밖). */
-  private static void popLevelsBelow(List<ListLevel> levels, int col) {
-    while (!levels.isEmpty() && col < levels.getLast().content()) {
+  /** 들여쓰기 {@code col} 이 소속 열(들여쓰기+2)에 못 닿는 항목들을 스택 위에서부터 뺀다 — 남은 맨 위 항목이 이 줄이 딸린 항목이다(비면 목록 밖). */
+  private static void popLevelsBelow(List<Integer> levels, int col) {
+    while (!levels.isEmpty() && col < memberColumn(levels.getLast())) {
       levels.removeLast();
     }
   }
@@ -563,14 +594,9 @@ public final class WikiPlainText {
 
   /** 줄 머리 들여쓰기 너비 — 공백 1칸, 탭은 다음 4의 배수 칸까지. */
   private static int indentWidth(String indent) {
-    return advanceColumns(indent, 0);
-  }
-
-  /** {@code startCol} 열에서 시작하는 공백·탭을 지난 뒤의 열 — 탭은 현재 열에서 다음 4의 배수 칸까지 나아간다(고정 4칸이 아니다). */
-  private static int advanceColumns(String ws, int startCol) {
-    int col = startCol;
-    for (int i = 0; i < ws.length(); i++) {
-      col = ws.charAt(i) == '\t' ? (col / 4 + 1) * 4 : col + 1;
+    int col = 0;
+    for (int i = 0; i < indent.length(); i++) {
+      col = indent.charAt(i) == '\t' ? (col / 4 + 1) * 4 : col + 1; // 탭은 고정 4칸이 아니라 다음 4의 배수 칸까지
     }
     return col;
   }
