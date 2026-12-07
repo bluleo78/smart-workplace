@@ -50,8 +50,9 @@ import org.springframework.transaction.annotation.Transactional;
  * 중·예정 사이클은 지금 끝난 이슈 = completed, 나머지 = rest(남은)로 카드 집계(지금 상태)와 같다.
  *
  * <p><b>이월 결과(outcome)</b>: 끝난 사이클의 rest 행만. 이 사이클보다 늦은 사이클(start_date 가 더 늦거나, 같으면 id 가 큰 것 —
- * start_date 가 없는 쪽은 늦은 쪽으로 보지 않는다)에 붙었으면 아직 안 끝난 이슈는 CARRIED(가장 이른 늦은 사이클), 끝난 이슈는 DONE_LATER(가장
- * 늦은 늦은 사이클)다. 늦은 사이클이 없으면 NOT_CARRIED.
+ * start_date 가 없는 사이클은 날짜를 안 잡은 예정 사이클로 보고 가장 뒤에 둔다)에 붙었으면 아직 안 끝난 이슈는 CARRIED(가장 이른 늦은 사이클), 끝난
+ * 이슈는 DONE_LATER(끝낸 때 열려 있던 늦은 사이클, 없으면 마지막으로 닫힌 사이클이 넘긴 곳 — doneLaterTarget)다. 늦은 사이클이 없으면
+ * NOT_CARRIED.
  */
 @Service
 @Transactional(readOnly = true)
@@ -136,8 +137,8 @@ public class CycleReviewService {
           outcome = NOT_CARRIED;
           notCarried++;
         } else {
-          // 끝낸 곳 = 가장 늦은 늦은 사이클, 넘긴 곳 = 가장 이른 늦은 사이클
-          CycleRow t = closed ? later.get(later.size() - 1) : later.get(0);
+          // 끝낸 곳 = 끝낸 때 열려 있던 늦은 사이클(doneLaterTarget), 넘긴 곳 = 가장 이른 늦은 사이클
+          CycleRow t = closed ? doneLaterTarget(later, r.closedAt()) : later.get(0);
           outcome = closed ? DONE_LATER : CARRIED;
           target = new CycleSummary(t.id(), t.name(), t.status());
           CycleSummary key = target;
@@ -217,6 +218,45 @@ public class CycleReviewService {
         && closedAt != null
         && completedAt != null
         && closedAt.isAfter(completedAt);
+  }
+
+  /**
+   * 이월 뒤 끝낸 이슈를 끝낸 사이클 — 그 사이클 자신의 결과가 이 이슈를 완료로 세거나 이월 뒤 완료로 가리키는 곳과 같게 고른다.
+   *
+   * <ol>
+   *   <li>늦은 사이클(순서대로) 가운데 끝낸 날(서울)에 이미 시작했고(예정 상태가 아니고 시작일 ≤ 끝낸 날) 끝낸 시각에 아직 열려 있던(끝나지 않았거나, 기준 시각
+   *       안이고 완료 처리 뒤 더 늦은 사이클로 넘어가 끝낸 것이 아닌 — review 의 완료 판정과 같은 식) 가장 이른 것. 손으로 붙여 둔 미래 사이클은 여기서
+   *       고르지 않는다.
+   *   <li>열려 있던 것이 없으면 마지막으로 시작한(이미 닫힌) 사이클이 넘긴 곳 = 그 바로 다음 늦은 사이클 — 아직 시작 전(예정)이어도 그렇다. 그 사이클 자신의
+   *       결과도 이 이슈를 그곳에서 이월 뒤 완료로 가리키므로 두 결과가 어긋나지 않게(리뷰 #2348). 다음이 없으면 그 사이클.
+   *   <li>시작한 것이 없거나 끝낸 시각이 없으면 가장 이른 늦은 사이클(넘긴 곳).
+   * </ol>
+   */
+  static CycleRow doneLaterTarget(List<CycleRow> later, Instant closedAt) {
+    if (closedAt == null) return later.get(0);
+    LocalDate closedDate = closedAt.atZone(CYCLE_ZONE).toLocalDate();
+    int lastStarted = -1;
+    for (int i = 0; i < later.size(); i++) {
+      CycleRow c = later.get(i);
+      boolean started =
+          !CycleStatus.PLANNED.equals(c.status())
+              && c.startDate() != null
+              && !c.startDate().isAfter(closedDate);
+      if (!started) continue;
+      // 끝난 사이클이면 그 사이클 자신의 결과가 완료로 세는 식(review 의 done 판정)과 같게 — 기준 시각 안이고, 일찍 완료 처리 뒤 더 늦은 사이클로
+      // 넘어가 끝낸 것이 아니어야 열려 있던 것으로 본다
+      boolean open =
+          !CycleStatus.COMPLETED.equals(c.status())
+              || (isWithin(closedAt, cutoffOf(c))
+                  && !closedAfterCarry(
+                      closedAt, c.completedAt(), later.subList(i + 1, later.size())));
+      if (open) return c;
+      lastStarted = i;
+    }
+    if (lastStarted < 0) return later.get(0);
+    // 시작한 사이클이 모두 닫힌 뒤 끝냈으면 마지막으로 닫힌 사이클이 넘긴 곳(바로 다음 늦은 사이클) — 그 사이클 자신의 결과가 가리키는 곳과 같다.
+    // 다음이 없으면 마지막으로 시작한 사이클
+    return lastStarted + 1 < later.size() ? later.get(lastStarted + 1) : later.get(lastStarted);
   }
 
   /** 사이클 순서 열쇠 — (시작일, id). 시작일 없는 사이클은 아직 날짜를 안 잡은 예정 사이클로 보고 가장 뒤에 둔다. */
