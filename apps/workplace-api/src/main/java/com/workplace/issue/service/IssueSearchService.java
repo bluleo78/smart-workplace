@@ -578,6 +578,8 @@ public class IssueSearchService {
     var blockedByByIssue = dependencyRepository.findBlockedByForIssues(issueIds);
     var blocksByIssue = dependencyRepository.findBlocksForIssues(issueIds);
     var blockedFlagByIssue = dependencyRepository.findBlockedFlags(issueIds);
+    // WP-2508 — 다른 프로젝트 차단 상대는 조회자가 읽을 수 있을 때만 그대로 싣는다(프로젝트별 판정 캐시).
+    var linkVisibility = parentRefReader.forViewer(viewerId);
     // Phase 4c — custom field 값 batch (N+1 회피).
     var fieldsByIssue = fieldValueRepository.findByIssueIds(issueIds);
     // WP-377 — 진행 중 AI 작업 batch (N+1 회피).
@@ -615,8 +617,10 @@ public class IssueSearchService {
                         parentRefByChild.get(r.id()),
                         childCountByParent.getOrDefault(r.id(), 0),
                         childDoneCountByParent.getOrDefault(r.id(), 0),
-                        blockedByByIssue.getOrDefault(r.id(), List.of()),
-                        blocksByIssue.getOrDefault(r.id(), List.of()),
+                        linkVisibility.redactLinks(
+                            blockedByByIssue.getOrDefault(r.id(), List.of()), r.projectId()),
+                        linkVisibility.redactLinks(
+                            blocksByIssue.getOrDefault(r.id(), List.of()), r.projectId()),
                         blockedFlagByIssue.getOrDefault(r.id(), false),
                         fieldsByIssue.getOrDefault(r.id(), List.of()))
                     .withAgentWork(agentWorkByIssue.getOrDefault(r.id(), List.of()))

@@ -37,14 +37,19 @@ export const ISSUE_DETAIL_COMMENT_LIMIT = 30;
  */
 export const ISSUE_DETAIL_COMMENT_HARD_LIMIT = 200;
 
-/** 의존성 링크 요약 — 백엔드 IssueLinkSummary(number,title,status,type) 중 LLM 필요분만. 이슈는 어디서나 issueKey 로 가리킨다(WP-353). */
-interface IssueLinkView {
-  issueKey: string;
-  title: string;
-  status: string;
-  /** 프로젝트 상태 이름(WP-869) — 구 API 면 키가 없다. */
-  statusName?: string;
-}
+/**
+ * 의존성 링크 요약 — 백엔드 IssueLinkSummary(number,title,status,type,projectKey,hidden) 중 LLM 필요분만. 이슈는 어디서나 issueKey 로 가리킨다(WP-353).
+ * WP-2508: 다른 프로젝트 이슈와도 걸 수 있고, 읽을 수 없는 상대는 키·제목 없이 상태만 담긴 {hidden:true, status} 로 온다.
+ */
+type IssueLinkView =
+  | {
+      issueKey: string;
+      title: string;
+      status: string;
+      /** 프로젝트 상태 이름(WP-869) — 구 API 면 키가 없다. */
+      statusName?: string;
+    }
+  | { hidden: true; status: string };
 
 /** 이슈 사이 관계 한 줄(WP-887, 차단 제외) — 「이 이슈는 {label} · {issueKey}」. relationId 는 remove_issue_relation 이 쓴다. */
 export interface IssueRelationOut {
@@ -186,14 +191,20 @@ function historyValue(event: unknown, v: unknown): unknown {
   }
 }
 
-/** 링크는 같은 프로젝트 이슈(의존성은 프로젝트 안에서만 건다)라 projectKey 를 빌려 issueKey 를 만든다. 키를 못 만들면 번호만 둔다. */
+/**
+ * 링크 한 줄을 만든다(WP-2508). 숨김 상대는 상태만, 그 밖은 상대 프로젝트 키(l.projectKey)로 issueKey 를 만든다.
+ * projectKey 가 없는 옛 응답은 이 이슈의 프로젝트 키를 빌린다. 키를 못 만들면 번호만 둔다.
+ */
 const links = (arr: unknown, projectKey: unknown): IssueLinkView[] =>
-  ((arr ?? []) as Raw[]).map((l) => ({
-    issueKey: formatIssueKey(projectKey as string | undefined, l.number as number | undefined) ?? String(l.number ?? ''),
-    title: l.title as string,
-    status: l.status as string,
-    ...statusNameOf(l),
-  }));
+  ((arr ?? []) as Raw[]).map((l): IssueLinkView => {
+    if (l.hidden === true) return { hidden: true, status: l.status as string };
+    return {
+      issueKey: formatIssueKey((l.projectKey as string | null | undefined) ?? (projectKey as string | undefined), l.number as number | undefined) ?? String(l.number ?? ''),
+      title: l.title as string,
+      status: l.status as string,
+      ...statusNameOf(l),
+    };
+  });
 
 /**
  * 관계·외부 링크의 type — 기본 유형은 코드, 사용자 정의 유형은 이름(typeNames 에서 typeId 로 찾는다, 못 찾으면 이 이슈 쪽 말로 대신한다).

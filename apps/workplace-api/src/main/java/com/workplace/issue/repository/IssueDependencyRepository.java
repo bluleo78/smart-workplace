@@ -3,7 +3,9 @@ package com.workplace.issue.repository;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_DEPENDENCY;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
+import static com.workplace.jooq.Tables.PROJECT;
 
+import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.dto.IssueLinkSummary;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.dto.IssueTypeSummary;
@@ -16,6 +18,9 @@ import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.SelectField;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -29,18 +34,21 @@ public class IssueDependencyRepository {
   private final DSLContext dsl;
 
   /**
-   * 의존성 추가 직렬화 잠금 classId — 2-인자 pg_advisory_xact_lock(classId, projectId)(WP-758). 이슈 번호를 쓰는 관례지만
-   * 758 은 노트 트리 잠금이 이미 써서 7580 을 쓴다.
+   * 의존성 추가 직렬화 잠금 classId — 2-인자 pg_advisory_xact_lock(classId, key)(WP-758). 이슈 번호를 쓰는 관례지만 758 은
+   * 노트 트리 잠금이 이미 써서 7580 을 쓴다.
    */
   private static final int DEPENDENCY_LOCK_CLASS = 7580;
 
   /**
-   * 이 프로젝트의 의존성 추가를 트랜잭션 끝까지 직렬화한다(자동 해제, WP-758). 순환 검사(DFS)와 관계 저장 사이에 다른 추가가 끼면, 두 요청이 서로 커밋 전의
-   * 그래프를 보고 둘 다 통과해 순환이 저장됐다. 의존성은 같은 프로젝트 안에서만 맺으므로 프로젝트 단위로 잠근다.
+   * 이 테넌트의 의존성 추가를 트랜잭션 끝까지 직렬화한다(자동 해제, WP-758). 순환 검사(DFS)와 관계 저장 사이에 다른 추가가 끼면, 두 요청이 서로 커밋 전의
+   * 그래프를 보고 둘 다 통과해 순환이 저장됐다. 잠금은 테넌트 단위다 — 의존성이 프로젝트를 넘으므로(WP-2508, 두 프로젝트 잠금은 세 프로젝트 고리를 못 막음).
+   * 테넌트 id 는 {@link TenantContext} 에서 읽고, 없으면(단일 테넌트·테스트) 0 으로 잠근다.
    */
-  public void lockProjectDependencies(long projectId) {
-    // 2-int 잠금 키라 project id 를 int 로 접는다 — 21억을 넘는 id 가 다른 프로젝트와 겹쳐도 직렬화가 넓어질 뿐 정합성은 같다.
-    dsl.execute("SELECT pg_advisory_xact_lock(?, ?)", DEPENDENCY_LOCK_CLASS, (int) projectId);
+  public void lockTenantDependencies() {
+    Long tenantId = TenantContext.get();
+    // 2-int 잠금 키라 tenant id 를 int 로 접는다 — 21억을 넘는 id 가 다른 테넌트와 겹쳐도 직렬화가 넓어질 뿐 정합성은 같다.
+    int key = tenantId == null ? 0 : (int) tenantId.longValue();
+    dsl.execute("SELECT pg_advisory_xact_lock(?, ?)", DEPENDENCY_LOCK_CLASS, key);
   }
 
   /** 타임라인 화살표용 — 프로젝트 전체의 이슈 의존 엣지(이슈번호 쌍)를 전부 반환. 삭제된 이슈가 낀 엣지는 제외. */
@@ -86,6 +94,12 @@ public class IssueDependencyRepository {
             .and(ISSUE_DEPENDENCY.BLOCKS_ISSUE_ID.eq(blocksIssueId)));
   }
 
+  /**
+   * 의존성 상대 이슈 한 건 — 요약과 그 이슈의 프로젝트 id. 프로젝트 id 는 응답에 싣지 않고 서비스가 「조회자가 읽을 수 있는 프로젝트인가」를 가릴 때만
+   * 쓴다(WP-2508).
+   */
+  public record LinkedIssue(long projectId, IssueLinkSummary summary) {}
+
   /** 호출 이슈가 차단하는 이슈 id 들 — 사이클 검출 DFS 에서 사용 (요약 join 없이 가벼운 fetch). */
   public List<Long> findBlocksOf(Long issueId) {
     return dsl.select(ISSUE_DEPENDENCY.BLOCKS_ISSUE_ID)
@@ -109,22 +123,11 @@ public class IssueDependencyRepository {
    * N+1 회피 — issueIds[*] 가 어떤 이슈들에 의해 차단되는지 batch 조회. deleted 이슈는 제외. 결과 맵은 입력 id 모두에 대해 빈 리스트로 초기화
    * 후 채운다.
    */
-  public Map<Long, List<IssueLinkSummary>> findBlockedByForIssues(List<Long> issueIds) {
+  public Map<Long, List<LinkedIssue>> findBlockedByForIssues(List<Long> issueIds) {
     if (issueIds == null || issueIds.isEmpty()) return Map.of();
-    Map<Long, List<IssueLinkSummary>> result = new HashMap<>();
+    Map<Long, List<LinkedIssue>> result = new HashMap<>();
     for (Long id : issueIds) result.put(id, new ArrayList<>());
-    dsl.select(
-            IssueStatusProjection.withFields(
-                ISSUE,
-                ISSUE_DEPENDENCY.BLOCKS_ISSUE_ID,
-                ISSUE.NUMBER,
-                ISSUE.TITLE,
-                ISSUE.STATUS,
-                ISSUE.DUE_DATE,
-                ISSUE_TYPE_DEF.ID,
-                ISSUE_TYPE_DEF.NAME,
-                ISSUE_TYPE_DEF.COLOR_TOKEN,
-                ISSUE_TYPE_DEF.ICON))
+    dsl.select(linkedIssueFields(ISSUE_DEPENDENCY.BLOCKS_ISSUE_ID))
         // 사용자 정의 상태 이름·색(WP-869) — 공용 LEFT JOIN(WP-937)
         .from(
             IssueStatusProjection.leftJoin(
@@ -132,49 +135,61 @@ public class IssueDependencyRepository {
                     .join(ISSUE)
                     .on(ISSUE.ID.eq(ISSUE_DEPENDENCY.ISSUE_ID))
                     .join(ISSUE_TYPE_DEF)
-                    .on(ISSUE_TYPE_DEF.ID.eq(ISSUE.TYPE_ID)),
+                    .on(ISSUE_TYPE_DEF.ID.eq(ISSUE.TYPE_ID))
+                    .join(PROJECT)
+                    .on(PROJECT.ID.eq(ISSUE.PROJECT_ID)),
                 ISSUE))
         .where(ISSUE_DEPENDENCY.BLOCKS_ISSUE_ID.in(issueIds).and(ISSUE.DELETED_AT.isNull()))
         .orderBy(ISSUE.NUMBER.asc())
         .fetch()
-        .forEach(
-            r ->
-                result
-                    .get(r.get(ISSUE_DEPENDENCY.BLOCKS_ISSUE_ID))
-                    .add(
-                        new IssueLinkSummary(
-                            r.get(ISSUE.NUMBER),
-                            r.get(ISSUE.TITLE),
-                            r.get(ISSUE.STATUS),
-                            new IssueTypeSummary(
-                                r.get(ISSUE_TYPE_DEF.ID),
-                                r.get(ISSUE_TYPE_DEF.NAME),
-                                r.get(ISSUE_TYPE_DEF.COLOR_TOKEN),
-                                r.get(ISSUE_TYPE_DEF.ICON)),
-                            r.get(ISSUE.DUE_DATE),
-                            r.get(ISSUE.STATUS_ID),
-                            r.get(IssueStatusProjection.STATUS_NAME),
-                            r.get(IssueStatusProjection.STATUS_COLOR))));
+        .forEach(r -> result.get(r.get(ISSUE_DEPENDENCY.BLOCKS_ISSUE_ID)).add(toLinkedIssue(r)));
     return result;
   }
 
+  /** 차단 관계 batch 조회가 공유하는 select 목록 — 맨 앞에 결과를 묶을 기준 id 컬럼(ownerId)을 두고 상대 이슈 요약 필드를 잇는다. */
+  private static SelectField<?>[] linkedIssueFields(Field<Long> ownerId) {
+    return IssueStatusProjection.withFields(
+        ISSUE,
+        ownerId,
+        ISSUE.PROJECT_ID,
+        PROJECT.KEY,
+        ISSUE.NUMBER,
+        ISSUE.TITLE,
+        ISSUE.STATUS,
+        ISSUE.DUE_DATE,
+        ISSUE_TYPE_DEF.ID,
+        ISSUE_TYPE_DEF.NAME,
+        ISSUE_TYPE_DEF.COLOR_TOKEN,
+        ISSUE_TYPE_DEF.ICON);
+  }
+
+  /** {@link #linkedIssueFields} 로 조회한 한 행을 LinkedIssue 로 바꾼다 — blockedBy·blocks 두 조회가 같은 모양을 쓴다. */
+  private static LinkedIssue toLinkedIssue(Record r) {
+    return new LinkedIssue(
+        r.get(ISSUE.PROJECT_ID),
+        new IssueLinkSummary(
+            r.get(ISSUE.NUMBER),
+            r.get(ISSUE.TITLE),
+            r.get(ISSUE.STATUS),
+            new IssueTypeSummary(
+                r.get(ISSUE_TYPE_DEF.ID),
+                r.get(ISSUE_TYPE_DEF.NAME),
+                r.get(ISSUE_TYPE_DEF.COLOR_TOKEN),
+                r.get(ISSUE_TYPE_DEF.ICON)),
+            r.get(ISSUE.DUE_DATE),
+            r.get(ISSUE.STATUS_ID),
+            r.get(IssueStatusProjection.STATUS_NAME),
+            r.get(IssueStatusProjection.STATUS_COLOR),
+            r.get(PROJECT.KEY),
+            false));
+  }
+
   /** N+1 회피 — issueIds[*] 가 차단하는 이슈들 batch 조회. deleted 이슈는 제외. */
-  public Map<Long, List<IssueLinkSummary>> findBlocksForIssues(List<Long> issueIds) {
+  public Map<Long, List<LinkedIssue>> findBlocksForIssues(List<Long> issueIds) {
     if (issueIds == null || issueIds.isEmpty()) return Map.of();
-    Map<Long, List<IssueLinkSummary>> result = new HashMap<>();
+    Map<Long, List<LinkedIssue>> result = new HashMap<>();
     for (Long id : issueIds) result.put(id, new ArrayList<>());
-    dsl.select(
-            IssueStatusProjection.withFields(
-                ISSUE,
-                ISSUE_DEPENDENCY.ISSUE_ID,
-                ISSUE.NUMBER,
-                ISSUE.TITLE,
-                ISSUE.STATUS,
-                ISSUE.DUE_DATE,
-                ISSUE_TYPE_DEF.ID,
-                ISSUE_TYPE_DEF.NAME,
-                ISSUE_TYPE_DEF.COLOR_TOKEN,
-                ISSUE_TYPE_DEF.ICON))
+    dsl.select(linkedIssueFields(ISSUE_DEPENDENCY.ISSUE_ID))
         // 사용자 정의 상태 이름·색(WP-869) — 공용 LEFT JOIN(WP-937)
         .from(
             IssueStatusProjection.leftJoin(
@@ -182,29 +197,14 @@ public class IssueDependencyRepository {
                     .join(ISSUE)
                     .on(ISSUE.ID.eq(ISSUE_DEPENDENCY.BLOCKS_ISSUE_ID))
                     .join(ISSUE_TYPE_DEF)
-                    .on(ISSUE_TYPE_DEF.ID.eq(ISSUE.TYPE_ID)),
+                    .on(ISSUE_TYPE_DEF.ID.eq(ISSUE.TYPE_ID))
+                    .join(PROJECT)
+                    .on(PROJECT.ID.eq(ISSUE.PROJECT_ID)),
                 ISSUE))
         .where(ISSUE_DEPENDENCY.ISSUE_ID.in(issueIds).and(ISSUE.DELETED_AT.isNull()))
         .orderBy(ISSUE.NUMBER.asc())
         .fetch()
-        .forEach(
-            r ->
-                result
-                    .get(r.get(ISSUE_DEPENDENCY.ISSUE_ID))
-                    .add(
-                        new IssueLinkSummary(
-                            r.get(ISSUE.NUMBER),
-                            r.get(ISSUE.TITLE),
-                            r.get(ISSUE.STATUS),
-                            new IssueTypeSummary(
-                                r.get(ISSUE_TYPE_DEF.ID),
-                                r.get(ISSUE_TYPE_DEF.NAME),
-                                r.get(ISSUE_TYPE_DEF.COLOR_TOKEN),
-                                r.get(ISSUE_TYPE_DEF.ICON)),
-                            r.get(ISSUE.DUE_DATE),
-                            r.get(ISSUE.STATUS_ID),
-                            r.get(IssueStatusProjection.STATUS_NAME),
-                            r.get(IssueStatusProjection.STATUS_COLOR))));
+        .forEach(r -> result.get(r.get(ISSUE_DEPENDENCY.ISSUE_ID)).add(toLinkedIssue(r)));
     return result;
   }
 

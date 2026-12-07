@@ -13,4 +13,11 @@ public record IssueHistoryEntryResponse(
     String toValue,
     Instant createdAt,
     // 행위자 username — AI 도구가 표시 이름 대신 이 값으로 사람을 가리킨다(WP-307).
-    String actorUsername) {}
+    String actorUsername) {
+
+  /** toValue 만 바꾼 사본 — 이력 가림(redact)처럼 나머지 필드는 그대로 두고 페이로드만 교체할 때 쓴다. */
+  public IssueHistoryEntryResponse withToValue(String toValue) {
+    return new IssueHistoryEntryResponse(
+        id, actorId, actorName, actorKind, eventType, fromValue, toValue, createdAt, actorUsername);
+  }
+}

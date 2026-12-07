@@ -1,7 +1,9 @@
 package com.workplace.issue.service;
 
+import com.workplace.issue.dto.IssueLinkSummary;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.ParentRef;
+import com.workplace.issue.repository.IssueDependencyRepository.LinkedIssue;
 import com.workplace.project.repository.ProjectRepository;
 import com.workplace.project.service.ProjectAccessGuard;
 import java.util.HashMap;
@@ -63,6 +65,20 @@ public class ParentRefReader {
                   .findById(id)
                   .map(p -> accessGuard.canReadForViewer(p, viewerId))
                   .orElse(false));
+    }
+
+    /**
+     * 의존성 상대 이슈 목록에서 조회자가 읽을 수 없는 프로젝트의 것을 {@link IssueLinkSummary#hidden} 자리표시로 바꾼다(WP-2508). 이슈
+     * 자신의 프로젝트 상대는 이 이슈를 읽는 조회자가 늘 읽을 수 있어 검사하지 않는다. 막힘 계산은 이 가림과 무관하게 서버가 따로 센다.
+     */
+    public List<IssueLinkSummary> redactLinks(List<LinkedIssue> links, long issueProjectId) {
+      return links.stream()
+          .map(
+              l ->
+                  l.projectId() == issueProjectId || canRead(l.projectId())
+                      ? l.summary()
+                      : IssueLinkSummary.hidden(l.summary().status()))
+          .toList();
     }
 
     /**

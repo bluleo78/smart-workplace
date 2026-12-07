@@ -310,11 +310,14 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
       // 프로젝트·이슈 경로가 아니라 여러 이슈를 한 번에 다루는 agent-work 하위 경로다(WP-2444).
       return (await http.put('/agent-work/review-notes', body)).data;
     },
-    async addIssueDependency(issueKey, otherNumber, direction) {
-      return (await http.post(`${issue(issueKey)}/dependencies`, { otherNumber, direction })).data;
+    async addIssueDependency(issueKey, otherNumber, direction, otherProjectKey) {
+      // WP-2508: otherProjectKey 는 넘겨받으면 그대로 싣는다. 같은 프로젝트 상대면 호출자(link_issues 도구)가 생략한다(없으면 같은 프로젝트 — 옛 서버 호환).
+      const body = { otherNumber, direction, ...(otherProjectKey ? { otherProjectKey } : {}) };
+      return (await http.post(`${issue(issueKey)}/dependencies`, body)).data;
     },
-    async removeIssueDependency(issueKey, otherNumber, direction) {
-      await http.delete(`${issue(issueKey)}/dependencies`, { params: { otherNumber, direction } });
+    async removeIssueDependency(issueKey, otherNumber, direction, otherProjectKey) {
+      const params = { otherNumber, direction, ...(otherProjectKey ? { otherProjectKey } : {}) };
+      await http.delete(`${issue(issueKey)}/dependencies`, { params });
     },
     async addIssueRelation(issueKey, body) {
       return (await http.post(`${issue(issueKey)}/relations`, body)).data ?? [];

@@ -66,7 +66,7 @@ class IssueSearchServiceBlockedTest extends IntegrationTestBase {
     var p = newProject(owner, "SB1");
     newTask(p.id(), 1, "x", owner); // 차단자 X, status TODO
     newTask(p.id(), 2, "y", owner); // 피차단자 Y
-    depService.add(owner, p.key(), 1, 2, "blocks"); // X→Y
+    depService.add(owner, p.key(), 1, null, 2, "blocks"); // X→Y
 
     var res = searchService.search(owner, p.key(), Map.of());
     var y = res.items().stream().filter(i -> i.number() == 2).findFirst().orElseThrow();
@@ -81,7 +81,7 @@ class IssueSearchServiceBlockedTest extends IntegrationTestBase {
     var p = newProject(owner, "SB2");
     var x = newTask(p.id(), 1, "x", owner);
     newTask(p.id(), 2, "y", owner);
-    depService.add(owner, p.key(), 1, 2, "blocks");
+    depService.add(owner, p.key(), 1, null, 2, "blocks");
     // X status -> DONE 로 변경 → 차단 해소
     IssueSeeds.updateAll(
         issueRepository,
@@ -108,7 +108,7 @@ class IssueSearchServiceBlockedTest extends IntegrationTestBase {
     var p = newProject(owner, "SB5");
     newTask(p.id(), 1, "x", owner); // 차단자, TODO 유지
     var y = newTask(p.id(), 2, "y", owner); // 피차단자
-    depService.add(owner, p.key(), 1, 2, "blocks");
+    depService.add(owner, p.key(), 1, null, 2, "blocks");
 
     IssueSeeds.updateAll(
         issueRepository,
@@ -135,7 +135,7 @@ class IssueSearchServiceBlockedTest extends IntegrationTestBase {
     var p = newProject(owner, "SB6");
     newTask(p.id(), 1, "blocker", owner); // TODO 유지
     var blockee = newTask(p.id(), 2, "blockee", owner);
-    depService.add(owner, p.key(), 1, 2, "blocks");
+    depService.add(owner, p.key(), 1, null, 2, "blocks");
     IssueSeeds.updateAll(
         issueRepository,
         baseDsl,
@@ -160,7 +160,7 @@ class IssueSearchServiceBlockedTest extends IntegrationTestBase {
     newTask(p.id(), 1, "blocker", owner);
     newTask(p.id(), 2, "blockee", owner);
     newTask(p.id(), 3, "free", owner);
-    depService.add(owner, p.key(), 1, 2, "blocks");
+    depService.add(owner, p.key(), 1, null, 2, "blocks");
 
     var res = searchService.search(owner, p.key(), Map.of("blocked", "true"));
     assertThat(res.items()).extracting(i -> i.number()).containsExactly(2);
@@ -172,7 +172,7 @@ class IssueSearchServiceBlockedTest extends IntegrationTestBase {
     var p = newProject(owner, "SB4");
     newTask(p.id(), 1, "x", owner);
     newTask(p.id(), 2, "y", owner);
-    depService.add(owner, p.key(), 1, 2, "blocks"); // X→Y
+    depService.add(owner, p.key(), 1, null, 2, "blocks"); // X→Y
 
     var res = searchService.search(owner, p.key(), Map.of());
     var x = res.items().stream().filter(i -> i.number() == 1).findFirst().orElseThrow();

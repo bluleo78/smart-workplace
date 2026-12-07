@@ -351,35 +351,56 @@ public class IssueHistoryRecorder {
 
   /**
    * 의존성 추가 한 건 기록 (Phase 4b). direction = "blocks" | "blockedBy" — 화살표 방향은 호출자가 결정. payload toValue
-   * JSON = {other: {number, title}, direction}.
+   * JSON = {other: {projectKey, number, title}, direction}. 상대 프로젝트 키는 같은 프로젝트여도 싣는다(WP-2508) — 읽을
+   * 수 없는 조회자에겐 상세 조립이 가린다.
    */
   public void recordDependencyAdded(
-      Long actorId, Long issueId, int otherNumber, String otherTitle, String direction) {
-    writeDependency(actorId, issueId, otherNumber, otherTitle, direction, "DEPENDENCY_ADDED");
+      Long actorId,
+      Long issueId,
+      String otherProjectKey,
+      int otherNumber,
+      String otherTitle,
+      String direction) {
+    writeDependency(
+        actorId, issueId, otherProjectKey, otherNumber, otherTitle, direction, "DEPENDENCY_ADDED");
   }
 
   /** 의존성 제거 한 건 기록 (Phase 4b). 0건 삭제 시 호출 안 됨 — 서비스에서 사전 가드. */
   public void recordDependencyRemoved(
-      Long actorId, Long issueId, int otherNumber, String otherTitle, String direction) {
-    writeDependency(actorId, issueId, otherNumber, otherTitle, direction, "DEPENDENCY_REMOVED");
+      Long actorId,
+      Long issueId,
+      String otherProjectKey,
+      int otherNumber,
+      String otherTitle,
+      String direction) {
+    writeDependency(
+        actorId,
+        issueId,
+        otherProjectKey,
+        otherNumber,
+        otherTitle,
+        direction,
+        "DEPENDENCY_REMOVED");
   }
 
   /** 의존성 add/remove 공통 payload 직렬화 + insert. eventType 만 분기. */
   private void writeDependency(
       Long actorId,
       Long issueId,
+      String otherProjectKey,
       int otherNumber,
       String otherTitle,
       String direction,
       String eventType) {
-    String payload =
-        toJson(
-            Map.of(
-                "other",
-                Map.of("number", otherNumber, "title", otherTitle),
-                "direction",
-                direction));
-    historyRepository.insert(issueId, actorId, eventType, null, payload);
+    // 키 순서를 고정해(projectKey, number, title) 저장 모양을 관계 이력과 맞춘다.
+    Map<String, Object> other = new LinkedHashMap<>();
+    other.put("projectKey", otherProjectKey);
+    other.put("number", otherNumber);
+    other.put("title", otherTitle);
+    Map<String, Object> payload = new LinkedHashMap<>();
+    payload.put("other", other);
+    payload.put("direction", direction);
+    historyRepository.insert(issueId, actorId, eventType, null, toJson(payload));
   }
 
   /**

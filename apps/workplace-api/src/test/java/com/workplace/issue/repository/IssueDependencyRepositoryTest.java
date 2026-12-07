@@ -106,14 +106,14 @@ class IssueDependencyRepositoryTest extends IntegrationTestBase {
         .execute();
     depRepo.add(a.id(), b.id(), owner); // a 가 b 를 차단
 
-    var blocker = depRepo.findBlockedByForIssues(List.of(b.id())).get(b.id()).get(0);
+    var blocker = depRepo.findBlockedByForIssues(List.of(b.id())).get(b.id()).get(0).summary();
     assertThat(blocker.status()).isEqualTo("IN_PROGRESS");
     assertThat(blocker.statusId()).isEqualTo(review);
     assertThat(blocker.statusName()).isEqualTo("검토 중");
     assertThat(blocker.statusColor()).isEqualTo("PURPLE");
 
     // 반대 방향(blocks)은 기본 상태 「할 일」 그대로
-    var blocked = depRepo.findBlocksForIssues(List.of(a.id())).get(a.id()).get(0);
+    var blocked = depRepo.findBlocksForIssues(List.of(a.id())).get(a.id()).get(0).summary();
     assertThat(blocked.status()).isEqualTo("TODO");
     assertThat(blocked.statusName()).isEqualTo("할 일");
     assertThat(blocked.statusColor()).isEqualTo("GRAY");
@@ -134,9 +134,9 @@ class IssueDependencyRepositoryTest extends IntegrationTestBase {
     assertThat(map.get(b.id())).hasSize(2);
     assertThat(map.get(a.id())).isEmpty();
     assertThat(map.get(b.id()))
-        .extracting(s -> s.number())
+        .extracting(s -> s.summary().number())
         .containsExactlyInAnyOrder(a.number(), c.number());
-    assertThat(map.get(b.id()).get(0).type()).isNotNull();
+    assertThat(map.get(b.id()).get(0).summary().type()).isNotNull();
   }
 
   @Test
@@ -152,7 +152,7 @@ class IssueDependencyRepositoryTest extends IntegrationTestBase {
 
     var map = depRepo.findBlocksForIssues(List.of(a.id(), b.id()));
     assertThat(map.get(a.id()))
-        .extracting(s -> s.number())
+        .extracting(s -> s.summary().number())
         .containsExactlyInAnyOrder(b.number(), c.number());
     assertThat(map.get(b.id())).isEmpty();
   }

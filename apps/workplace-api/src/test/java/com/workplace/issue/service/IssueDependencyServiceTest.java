@@ -77,7 +77,7 @@ class IssueDependencyServiceTest extends IntegrationTestBase {
     var i1 = newTask(p.id(), 1, "i1", owner);
     var i2 = newTask(p.id(), 2, "i2", owner);
 
-    service.add(owner, p.key(), 1, 2, "blocks");
+    service.add(owner, p.key(), 1, null, 2, "blocks");
 
     assertThat(depRepository.findBlocksOf(i1.id())).containsExactly(i2.id());
     var history = historyRepository.findByIssue(i1.id());
@@ -92,8 +92,8 @@ class IssueDependencyServiceTest extends IntegrationTestBase {
     var i1 = newTask(p.id(), 1, "막는 이슈", owner);
     var i2 = newTask(p.id(), 2, "막히는 이슈", owner);
 
-    service.add(owner, p.key(), 1, 2, "blocks");
-    service.remove(owner, p.key(), 1, 2, "blocks");
+    service.add(owner, p.key(), 1, null, 2, "blocks");
+    service.remove(owner, p.key(), 1, null, 2, "blocks");
 
     var other = historyRepository.findByIssue(i2.id());
     assertThat(other)
@@ -128,7 +128,7 @@ class IssueDependencyServiceTest extends IntegrationTestBase {
     var i2 = newTask(p.id(), 2, "i2", owner);
 
     // direction=blockedBy → (other=i2, this=i1) row 생성: i2 가 i1 을 차단.
-    service.add(owner, p.key(), 1, 2, "blockedBy");
+    service.add(owner, p.key(), 1, null, 2, "blockedBy");
 
     assertThat(depRepository.findBlocksOf(i2.id())).containsExactly(i1.id());
     assertThat(depRepository.findBlocksOf(i1.id())).isEmpty();
@@ -151,7 +151,7 @@ class IssueDependencyServiceTest extends IntegrationTestBase {
     var p = newProject(owner, "SA3");
     newTask(p.id(), 1, "i1", owner);
 
-    assertThatThrownBy(() -> service.add(owner, p.key(), 1, 1, "blocks"))
+    assertThatThrownBy(() -> service.add(owner, p.key(), 1, null, 1, "blocks"))
         .isInstanceOf(InvalidDependencyException.class);
   }
 
@@ -164,7 +164,7 @@ class IssueDependencyServiceTest extends IntegrationTestBase {
     newTask(pb.id(), 1, "ib", owner);
     // pa.1 에서 다른 프로젝트의 이슈를 가리키려 해도 같은 프로젝트에서 not found 로 변환됨 → InvalidDependency
     // pa 안에는 number=2 가 없음 → other 없음.
-    assertThatThrownBy(() -> service.add(owner, pa.key(), 1, 2, "blocks"))
+    assertThatThrownBy(() -> service.add(owner, pa.key(), 1, null, 2, "blocks"))
         .isInstanceOf(InvalidDependencyException.class);
   }
 
@@ -173,7 +173,7 @@ class IssueDependencyServiceTest extends IntegrationTestBase {
     Long owner = createUser("sa5");
     var p = newProject(owner, "SA5");
 
-    assertThatThrownBy(() -> service.add(owner, p.key(), 999, 1, "blocks"))
+    assertThatThrownBy(() -> service.add(owner, p.key(), 999, null, 1, "blocks"))
         .isInstanceOf(IssueNotFoundException.class);
   }
 
@@ -183,7 +183,7 @@ class IssueDependencyServiceTest extends IntegrationTestBase {
     var p = newProject(owner, "SA6");
     newTask(p.id(), 1, "i1", owner);
 
-    assertThatThrownBy(() -> service.add(owner, p.key(), 1, 999, "blocks"))
+    assertThatThrownBy(() -> service.add(owner, p.key(), 1, null, 999, "blocks"))
         .isInstanceOf(InvalidDependencyException.class);
   }
 
@@ -195,7 +195,7 @@ class IssueDependencyServiceTest extends IntegrationTestBase {
     newTask(p.id(), 1, "i1", owner);
     newTask(p.id(), 2, "i2", owner);
 
-    assertThatThrownBy(() -> service.add(stranger, p.key(), 1, 2, "blocks"))
+    assertThatThrownBy(() -> service.add(stranger, p.key(), 1, null, 2, "blocks"))
         .isInstanceOf(ProjectNotFoundException.class);
   }
 
@@ -206,8 +206,8 @@ class IssueDependencyServiceTest extends IntegrationTestBase {
     var i1 = newTask(p.id(), 1, "i1", owner);
     var i2 = newTask(p.id(), 2, "i2", owner);
 
-    service.add(owner, p.key(), 1, 2, "blocks");
-    service.add(owner, p.key(), 1, 2, "blocks"); // 중복
+    service.add(owner, p.key(), 1, null, 2, "blocks");
+    service.add(owner, p.key(), 1, null, 2, "blocks"); // 중복
 
     assertThat(depRepository.findBlocksOf(i1.id())).hasSize(1);
     long added =
@@ -226,8 +226,8 @@ class IssueDependencyServiceTest extends IntegrationTestBase {
     var i1 = newTask(p.id(), 1, "i1", owner);
     newTask(p.id(), 2, "i2", owner);
 
-    service.add(owner, p.key(), 1, 2, "blocks");
-    service.remove(owner, p.key(), 1, 2, "blocks");
+    service.add(owner, p.key(), 1, null, 2, "blocks");
+    service.remove(owner, p.key(), 1, null, 2, "blocks");
 
     assertThat(depRepository.findBlocksOf(i1.id())).isEmpty();
     long events =
@@ -244,7 +244,7 @@ class IssueDependencyServiceTest extends IntegrationTestBase {
     var i1 = newTask(p.id(), 1, "i1", owner);
     var i2 = newTask(p.id(), 2, "i2", owner);
 
-    service.remove(owner, p.key(), 1, 2, "blocks");
+    service.remove(owner, p.key(), 1, null, 2, "blocks");
 
     long events =
         historyRepository.findByIssue(i1.id()).stream()
@@ -263,14 +263,14 @@ class IssueDependencyServiceTest extends IntegrationTestBase {
     newTask(p.id(), 2, "i2", owner);
 
     for (String bad : new String[] {"blockedby", "zzz", ""}) {
-      assertThatThrownBy(() -> service.add(owner, p.key(), 1, 2, bad))
+      assertThatThrownBy(() -> service.add(owner, p.key(), 1, null, 2, bad))
           .isInstanceOf(InvalidDependencyException.class)
           .hasMessage("의존성 방향은 blocks 또는 blockedBy 만 쓸 수 있습니다");
     }
     assertThat(depRepository.findBlocksOf(i1.id())).isEmpty();
 
-    service.add(owner, p.key(), 1, 2, "blocks");
-    assertThatThrownBy(() -> service.remove(owner, p.key(), 1, 2, "zzz"))
+    service.add(owner, p.key(), 1, null, 2, "blocks");
+    assertThatThrownBy(() -> service.remove(owner, p.key(), 1, null, 2, "zzz"))
         .isInstanceOf(InvalidDependencyException.class)
         .hasMessage("의존성 방향은 blocks 또는 blockedBy 만 쓸 수 있습니다");
     // 거절된 제거는 기존 관계를 지우지 않는다.

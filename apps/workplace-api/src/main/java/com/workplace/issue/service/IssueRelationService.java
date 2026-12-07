@@ -310,6 +310,9 @@ public class IssueRelationService {
         .map(
             h -> {
               if (isRelationEvent(h)) return redactRelationEntry(h, viewerId, readableByKey);
+              if (isDependencyEvent(h)) {
+                return redactDependencyEntry(h, issueProject.key(), viewerId, readableByKey);
+              }
               if (IssueHistoryEventType.PARENT_CHANGED.name().equals(h.eventType())) {
                 return redactParentEntry(h, viewerId, readableByKey);
               }
@@ -343,21 +346,45 @@ public class IssueRelationService {
       }
     }
     if (!changed) return h;
-    return new IssueHistoryEntryResponse(
-        h.id(),
-        h.actorId(),
-        h.actorName(),
-        h.actorKind(),
-        h.eventType(),
-        h.fromValue(),
-        payload.toString(),
-        h.createdAt(),
-        h.actorUsername());
+    return h.withToValue(payload.toString());
   }
 
   private static boolean isRelationEvent(IssueHistoryEntryResponse h) {
     return IssueHistoryEventType.RELATION_ADDED.name().equals(h.eventType())
         || IssueHistoryEventType.RELATION_REMOVED.name().equals(h.eventType());
+  }
+
+  private static boolean isDependencyEvent(IssueHistoryEntryResponse h) {
+    return IssueHistoryEventType.DEPENDENCY_ADDED.name().equals(h.eventType())
+        || IssueHistoryEventType.DEPENDENCY_REMOVED.name().equals(h.eventType());
+  }
+
+  /**
+   * 차단(의존성) 이력 한 건(WP-2508) — {@code other.projectKey} 가 있고 이 이슈의 프로젝트와 다르며 조회자가 그 프로젝트를 읽을 수 없으면
+   * {@code other} 를 {@code {"hidden":true}} 로 바꾼다. 키가 없는 값(WP-2508 이전 이력 — 그때는 같은 프로젝트 차단뿐이었다)과 읽을
+   * 수 없는 JSON 은 그대로 둔다(관계 이력의 fail-closed 와 달리 옛 이력은 모두 같은 프로젝트 것이라 가릴 이유가 없다).
+   */
+  private IssueHistoryEntryResponse redactDependencyEntry(
+      IssueHistoryEntryResponse h,
+      String ownProjectKey,
+      Long viewerId,
+      Map<String, Boolean> readableByKey) {
+    if (h.toValue() == null) return h;
+    ObjectNode payload;
+    try {
+      if (!(objectMapper.readTree(h.toValue()) instanceof ObjectNode o)) return h;
+      payload = o;
+    } catch (Exception e) {
+      return h;
+    }
+    JsonNode keyNode = payload.path("other").path("projectKey");
+    if (!keyNode.isString()
+        || ownProjectKey.equalsIgnoreCase(keyNode.asString(""))
+        || readableByKey.computeIfAbsent(keyNode.asString(""), k -> canReadKey(k, viewerId))) {
+      return h;
+    }
+    payload.set("other", objectMapper.createObjectNode().put("hidden", true));
+    return h.withToValue(payload.toString());
   }
 
   /** 관계 이력 한 건 — 상대 키를 읽을 수 있으면 그대로, 아니면(파싱 실패 포함) other 를 가린 사본. */
@@ -376,16 +403,7 @@ public class IssueRelationService {
       return h;
     }
     payload.set("other", objectMapper.createObjectNode().put("hidden", true));
-    return new IssueHistoryEntryResponse(
-        h.id(),
-        h.actorId(),
-        h.actorName(),
-        h.actorKind(),
-        h.eventType(),
-        h.fromValue(),
-        payload.toString(),
-        h.createdAt(),
-        h.actorUsername());
+    return h.withToValue(payload.toString());
   }
 
   /** 프로젝트 키를 조회자가 읽을 수 있는가 — 규칙은 {@link ProjectAccessGuard#canReadForViewer}(부모 요약 가림과 같은 한 곳). */

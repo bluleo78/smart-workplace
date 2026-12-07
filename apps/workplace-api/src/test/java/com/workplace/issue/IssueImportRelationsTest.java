@@ -300,12 +300,36 @@ class IssueImportRelationsTest extends IssueImportTestSupport {
     assertThat(again.get("skipped").asInt()).isEqualTo(1);
   }
 
-  /** 차단은 같은 프로젝트만 — 다른 프로젝트 toKey 는 그 줄 오류. */
+  /** 다른 프로젝트 이슈와의 차단 줄도 저장된다(WP-2508) — issue_dependency 1행, 줄 오류 없음. */
   @Test
-  void blocksCrossProjectRejected() throws Exception {
-    relations(admin, key, List.of(row("BLOCKS", n.get(0), null, otherKey + "-" + otherNumber)))
-        .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.errors.reason").value("IMPORT_INVALID_RELATIONS"));
+  void blocksCrossProjectSaved() throws Exception {
+    JsonNode res =
+        relationsOk(admin, List.of(row("BLOCKS", n.get(0), null, otherKey + "-" + otherNumber)));
+    assertThat(res.get("created").asInt()).isEqualTo(1);
+    assertThat(dsl.fetchCount(ISSUE_DEPENDENCY, ISSUE_DEPENDENCY.ISSUE_ID.eq(issueId(n.get(0)))))
+        .isEqualTo(1);
+  }
+
+  /** 상대가 개인 프로젝트 이슈면 차단도 관계와 같은 줄 오류로 거절된다. */
+  @Test
+  void blocksCrossProjectPersonalRejected() throws Exception {
+    var personal =
+        projectService.create(admin, new CreateProjectRequest(null, "내 일", null, "PERSONAL"));
+    int pn =
+        issueService
+            .create(
+                admin,
+                personal.key(),
+                new CreateIssueRequest("개인 이슈", null, null, null, null, null, null, null))
+            .number();
+    ResultActions r =
+        relations(admin, key, List.of(row("BLOCKS", n.get(0), null, personal.key() + "-" + pn)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.errors.reason").value("IMPORT_INVALID_RELATIONS"));
+    JsonNode errs = objectMapper.readTree(json(r).get("errors").get("rows").asString());
+    assertThat(errs.get(0).get("reason").asString()).contains("개인 프로젝트");
+    assertThat(dsl.fetchCount(ISSUE_DEPENDENCY, ISSUE_DEPENDENCY.ISSUE_ID.eq(issueId(n.get(0)))))
+        .isZero();
   }
 
   /** 숨긴 유형도 가져오기는 쓴다. */

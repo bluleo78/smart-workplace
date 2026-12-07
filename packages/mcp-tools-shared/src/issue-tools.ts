@@ -697,22 +697,22 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
       // 서버가 이미 있는 링크 추가·없는 링크 제거를 no-op 으로 처리해 멱등이다. 제거 갈래가 있어 destructive.
       hints: { destructive: true, idempotent: true },
       description:
-        'Adds (linked: true) or removes (false) a blocking link between two issues of the same project. direction "blocks": issueKey blocks otherIssueKey; ' +
+        'Adds (linked: true) or removes (false) a blocking link between two issues, even across readable projects. direction "blocks": issueKey blocks otherIssueKey; ' +
         '"blockedBy": the reverse. Adding a cycle is an error.',
       inputSchema: linkIssuesInput,
       async handler(args) {
         const { issueKey, otherIssueKey, direction, linked } = linkIssuesInput.parse(args);
         const { projectKey } = parseIssueKey(issueKey);
         const { projectKey: otherProjectKey, number: otherNumber } = parseIssueKey(otherIssueKey);
-        if (otherProjectKey !== projectKey) {
-          throw new Error('동일 프로젝트 이슈 간에만 의존성을 설정할 수 있습니다.');
-        }
+        // WP-2508: 다른 프로젝트 이슈와도 건다 — 서버가 상대 프로젝트 읽기 권한·개인 프로젝트 여부를 검증한다.
+        // 같은 프로젝트면 undefined 로 빼서 otherProjectKey 를 모르는 옛 서버와 호환한다.
+        const crossKey = otherProjectKey !== projectKey ? otherProjectKey : undefined;
         if (!linked) {
-          await client.removeIssueDependency(issueKey, otherNumber, direction);
+          await client.removeIssueDependency(issueKey, otherNumber, direction, crossKey);
           return 'ok';
         }
         // 서버는 갱신된 이슈 상세 전체(코멘트·이력의 숫자 사용자 ID 포함)를 돌려준다 — 이 도구에 필요한 의존성 관계만 정규화해 내보낸다(#833, WP-353).
-        const { blockedBy, blocks, blocked } = normalizeIssueDetail(await client.addIssueDependency(issueKey, otherNumber, direction));
+        const { blockedBy, blocks, blocked } = normalizeIssueDetail(await client.addIssueDependency(issueKey, otherNumber, direction, crossKey));
         return JSON.stringify({ issueKey, blockedBy, blocks, blocked });
       },
     },

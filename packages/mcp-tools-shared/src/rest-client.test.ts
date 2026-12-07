@@ -132,6 +132,19 @@ describe('createSharedToolClient 경로 매핑', () => {
     });
   });
 
+  it('교차 프로젝트 의존성은 POST 본문·DELETE 쿼리에 otherProjectKey 를 싣고, 같은 프로젝트면 뺀다 (WP-2508)', async () => {
+    const { http, client } = mockHttp();
+    http.post.mockResolvedValue({ data: {} });
+    await client.addIssueDependency('CLA-1', 1, 'blockedBy', 'SYN');
+    expect(http.post).toHaveBeenCalledWith('/projects/CLA/issues/1/dependencies', { otherNumber: 1, direction: 'blockedBy', otherProjectKey: 'SYN' });
+    await client.addIssueDependency('CLA-1', 2, 'blocks');
+    expect(http.post).toHaveBeenLastCalledWith('/projects/CLA/issues/1/dependencies', { otherNumber: 2, direction: 'blocks' });
+    await client.removeIssueDependency('CLA-1', 1, 'blockedBy', 'SYN');
+    expect(http.delete).toHaveBeenCalledWith('/projects/CLA/issues/1/dependencies', {
+      params: { otherNumber: 1, direction: 'blockedBy', otherProjectKey: 'SYN' },
+    });
+  });
+
   it('listIssues 는 /me/issues 에 쿼리(cursor 포함)를 그대로 싣고 { items, nextCursor, hasMore } 를 돌려준다(WP-352)', async () => {
     const { http, client } = mockHttp();
     http.get.mockResolvedValue({ data: { items: [{ issueKey: 'WP-1' }], nextCursor: 'c2', hasMore: true } });

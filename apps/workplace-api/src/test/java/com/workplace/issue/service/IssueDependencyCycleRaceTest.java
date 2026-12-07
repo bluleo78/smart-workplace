@@ -51,6 +51,7 @@ class IssueDependencyCycleRaceTest extends IntegrationTestBase {
   private long owner;
   private String key;
   private Long projectId;
+  private final List<Long> extraProjectIds = new ArrayList<>();
 
   @BeforeEach
   void seed() {
@@ -81,6 +82,24 @@ class IssueDependencyCycleRaceTest extends IntegrationTestBase {
           baseDsl.deleteFrom(ISSUE_HISTORY).where(ISSUE_HISTORY.ISSUE_ID.in(issueIds)).execute();
           baseDsl.deleteFrom(ISSUE).where(ISSUE.PROJECT_ID.eq(projectId)).execute();
           baseDsl.deleteFrom(PROJECT).where(PROJECT.ID.eq(projectId)).execute();
+          if (!extraProjectIds.isEmpty()) {
+            var extraIssues =
+                baseDsl.select(ISSUE.ID).from(ISSUE).where(ISSUE.PROJECT_ID.in(extraProjectIds));
+            baseDsl
+                .deleteFrom(ISSUE_DEPENDENCY)
+                .where(
+                    ISSUE_DEPENDENCY
+                        .ISSUE_ID
+                        .in(extraIssues)
+                        .or(ISSUE_DEPENDENCY.BLOCKS_ISSUE_ID.in(extraIssues)))
+                .execute();
+            baseDsl
+                .deleteFrom(ISSUE_HISTORY)
+                .where(ISSUE_HISTORY.ISSUE_ID.in(extraIssues))
+                .execute();
+            baseDsl.deleteFrom(ISSUE).where(ISSUE.PROJECT_ID.in(extraProjectIds)).execute();
+            baseDsl.deleteFrom(PROJECT).where(PROJECT.ID.in(extraProjectIds)).execute();
+          }
           baseDsl.deleteFrom(AUDIT_LOG).where(AUDIT_LOG.USER_ID.in(users)).execute();
         });
     baseDsl.deleteFrom(USER_ROLE).where(USER_ROLE.USER_ID.in(users)).execute();
@@ -92,9 +111,9 @@ class IssueDependencyCycleRaceTest extends IntegrationTestBase {
   void 서로를_막는_의존성을_동시에_추가하면_나중_요청은_순환_409() throws Exception {
     Object r =
         race(
-            () -> service.add(owner, key, 1, 2, "blocks"),
+            () -> service.add(owner, key, 1, null, 2, "blocks"),
             () -> {
-              service.add(owner, key, 2, 1, "blocks");
+              service.add(owner, key, 2, null, 1, "blocks");
               return "added";
             });
 
@@ -103,6 +122,85 @@ class IssueDependencyCycleRaceTest extends IntegrationTestBase {
     var issueIds = baseDsl.select(ISSUE.ID).from(ISSUE).where(ISSUE.PROJECT_ID.eq(projectId));
     assertThat(baseDsl.fetchCount(ISSUE_DEPENDENCY, ISSUE_DEPENDENCY.ISSUE_ID.in(issueIds)))
         .isEqualTo(1);
+  }
+
+  /**
+   * 네 프로젝트에 걸친 고리를 두 스레드가 동시에 닫으려 해도 하나만 저장된다(WP-2508). P2→P3·P4→P1 이 있을 때 P1→P2 와 P3→P4 는 각자 보면
+   * 순환이 아니지만 둘이 모이면 고리다 — 두 프로젝트 id 순 잠금은 이를 못 막아 테넌트 단위로 잠근다.
+   */
+  @Test
+  void crossProjectRaceCannotFormCycle() throws Exception {
+    List<String> keys = new ArrayList<>();
+    List<Long> ids = new ArrayList<>();
+    for (int i = 0; i < 4; i++) {
+      String k = uniqueProjectKey("X");
+      long pid = projectService.create(owner, new CreateProjectRequest(k, "cross" + i, null)).id();
+      keys.add(k);
+      ids.add(pid);
+      extraProjectIds.add(pid);
+      seedIssues(pid, 1);
+    }
+    service.add(owner, keys.get(1), 1, keys.get(2), 1, "blocks"); // P2→P3
+    service.add(owner, keys.get(3), 1, keys.get(0), 1, "blocks"); // P4→P1
+
+    Object r =
+        race(
+            () -> service.add(owner, keys.get(0), 1, keys.get(1), 1, "blocks"), // P1→P2
+            () -> {
+              service.add(owner, keys.get(2), 1, keys.get(3), 1, "blocks"); // P3→P4
+              return "added";
+            });
+
+    assertThat(r).isInstanceOf(DependencyCycleException.class);
+    // P2→P3·P4→P1·P1→P2 세 줄만 남는다.
+    assertThat(countDeps(ids)).isEqualTo(3);
+  }
+
+  /** 위와 같되 P1 에 이슈가 둘이라 고리의 한 변(P1-1→P1-2)이 같은 프로젝트 안이다. */
+  @Test
+  void crossProjectRaceWithSameProjectEdge() throws Exception {
+    List<String> keys = new ArrayList<>();
+    List<Long> ids = new ArrayList<>();
+    for (int i = 0; i < 3; i++) {
+      String k = uniqueProjectKey("Y");
+      long pid = projectService.create(owner, new CreateProjectRequest(k, "mix" + i, null)).id();
+      keys.add(k);
+      ids.add(pid);
+      extraProjectIds.add(pid);
+      seedIssues(pid, i == 0 ? 2 : 1);
+    }
+    // P2-1→P3-1, P3-1→P1-1 저장. 동시에 P1-1→P1-2 와 P1-2→P2-1: 합치면 P1-1→P1-2→P2-1→P3-1→P1-1 고리.
+    service.add(owner, keys.get(1), 1, keys.get(2), 1, "blocks");
+    service.add(owner, keys.get(2), 1, keys.get(0), 1, "blocks");
+
+    Object r =
+        race(
+            () -> service.add(owner, keys.get(0), 1, null, 2, "blocks"),
+            () -> {
+              service.add(owner, keys.get(0), 2, keys.get(1), 1, "blocks");
+              return "added";
+            });
+
+    assertThat(r).isInstanceOf(DependencyCycleException.class);
+    assertThat(countDeps(ids)).isEqualTo(3);
+  }
+
+  private void seedIssues(long pid, int count) {
+    new TransactionTemplate(txManager)
+        .executeWithoutResult(
+            st -> {
+              for (int n = 1; n <= count; n++) {
+                IssueSeeds.insert(
+                    issueRepository, baseDsl, pid, n, "I" + n, null, "MID", null, owner);
+              }
+            });
+  }
+
+  private int countDeps(List<Long> projectIds) {
+    var issueIds = baseDsl.select(ISSUE.ID).from(ISSUE).where(ISSUE.PROJECT_ID.in(projectIds));
+    return baseDsl.fetchCount(
+        ISSUE_DEPENDENCY,
+        ISSUE_DEPENDENCY.ISSUE_ID.in(issueIds).or(ISSUE_DEPENDENCY.BLOCKS_ISSUE_ID.in(issueIds)));
   }
 
   private long user() {

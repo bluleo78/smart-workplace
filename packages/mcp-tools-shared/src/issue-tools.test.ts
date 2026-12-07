@@ -1667,27 +1667,29 @@ describe('buildSharedIssueTools', () => {
     await expect(t.handler({ issueKey: 'WP-9', name: 'N' })).rejects.toThrow('이미 있는 템플릿 이름');
   });
 
-  it('link_issues 는 다른 프로젝트면 클라이언트측 거부', async () => {
+  it('link_issues 는 다른 프로젝트 이슈와도 걸고 상대 프로젝트 키를 4번째 인자로 넘긴다 (WP-2508)', async () => {
     const c = mockClient();
     const t = buildSharedIssueTools(c).find((x) => x.name === 'link_issues')!;
-    await expect(t.handler({ issueKey: 'WP-1', otherIssueKey: 'AB-2', direction: 'blocks', linked: true })).rejects.toThrow(
-      '동일 프로젝트 이슈 간에만 의존성을 설정할 수 있습니다.',
-    );
-    expect(c.addIssueDependency).not.toHaveBeenCalled();
+    await t.handler({ issueKey: 'CLA-1', otherIssueKey: 'SYN-1', direction: 'blockedBy', linked: true });
+    expect(c.addIssueDependency).toHaveBeenCalledWith('CLA-1', 1, 'blockedBy', 'SYN');
+    await t.handler({ issueKey: 'CLA-1', otherIssueKey: 'SYN-1', direction: 'blockedBy', linked: false });
+    expect(c.removeIssueDependency).toHaveBeenCalledWith('CLA-1', 1, 'blockedBy', 'SYN');
+    await t.handler({ issueKey: 'CLA-1', otherIssueKey: 'CLA-2', direction: 'blocks', linked: true });
+    expect(c.addIssueDependency).toHaveBeenLastCalledWith('CLA-1', 2, 'blocks', undefined);
   });
 
   it('link_issues(linked: true) 는 같은 프로젝트면 otherNumber 로 호출', async () => {
     const c = mockClient();
     const t = buildSharedIssueTools(c).find((x) => x.name === 'link_issues')!;
     await t.handler({ issueKey: 'WP-1', otherIssueKey: 'WP-2', direction: 'blocks', linked: true });
-    expect(c.addIssueDependency).toHaveBeenCalledWith('WP-1', 2, 'blocks');
+    expect(c.addIssueDependency).toHaveBeenCalledWith('WP-1', 2, 'blocks', undefined);
   });
 
   it('link_issues(linked: false) 는 "ok" 이고 제거만 부른다', async () => {
     const c = mockClient();
     const t = buildSharedIssueTools(c).find((x) => x.name === 'link_issues')!;
     await expect(t.handler({ issueKey: 'WP-1', otherIssueKey: 'WP-2', direction: 'blockedBy', linked: false })).resolves.toBe('ok');
-    expect(c.removeIssueDependency).toHaveBeenCalledWith('WP-1', 2, 'blockedBy');
+    expect(c.removeIssueDependency).toHaveBeenCalledWith('WP-1', 2, 'blockedBy', undefined);
     expect(c.addIssueDependency).not.toHaveBeenCalled();
   });
 
