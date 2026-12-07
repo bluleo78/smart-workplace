@@ -53,6 +53,7 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   get_member: ['read', R, R, R],
   get_member_contact: ['read', R, R, R],
   get_project: ['read', R, R, R],
+  get_cycle_review: ['read', R, R, R],
   get_user_group: ['read', R, R, R],
   get_wiki_page: ['read', R, R, R],
   hide_dm: ['write', false, true, false],

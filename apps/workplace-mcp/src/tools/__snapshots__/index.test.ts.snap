@@ -34,6 +34,7 @@ exports[`buildUserTools > 노출 도구 이름·kind 스냅샷 1`] = `
   "flag_mail:write",
   "get_agent_availability:read",
   "get_contact_facets:read",
+  "get_cycle_review:read",
   "get_drive_file_summary:read",
   "get_event:read",
   "get_external_contact:read",

@@ -193,6 +193,9 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async getProjectCycles(key) {
       return (await http.get(`${project(key)}/cycles`)).data ?? [];
     },
+    async getCycleReview(key, cycleId) {
+      return (await http.get(`${project(key)}/cycles/${cycleId}/review`)).data;
+    },
     async getProjectFields(key) {
       return (await http.get(`${project(key)}/fields`)).data ?? [];
     },

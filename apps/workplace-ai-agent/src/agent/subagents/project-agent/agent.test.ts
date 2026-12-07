@@ -14,6 +14,8 @@ describe('project-agent 정의', () => {
     expect(loaded['project-agent'].tools).toEqual([
       'mcp__workplace__list_projects',
       'mcp__workplace__get_project',
+      // WP-2503: 사이클 결과 조회
+      'mcp__workplace__get_cycle_review',
       // #833: 이름 → userId 확정 경로. 없으면 에이전트가 연락처 id 를 오용한다.
       'mcp__workplace__search_members',
       // WP-2033: 워크플로우 정의 조회·검증·저장/게시

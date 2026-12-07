@@ -28,6 +28,7 @@ function mockClient(): Client {
     getProjectMembers: vi.fn().mockResolvedValue([]),
     getProjectMilestones: vi.fn().mockResolvedValue([]),
     getProjectCycles: vi.fn().mockResolvedValue([]),
+    getCycleReview: vi.fn().mockResolvedValue({}),
     getProjectFields: vi.fn().mockResolvedValue([]),
     getProjectStatuses: vi.fn().mockResolvedValue([]),
     listIssueRelationTypes: vi.fn().mockResolvedValue([]),
@@ -1219,5 +1220,55 @@ describe('list_issues fields (WP-1494)', () => {
     const d = tool(mockClient(), 'list_issues').description;
     expect(d).toContain('fields: CSV');
     expect(d).toContain(ISSUE_LIST_FIELDS.join(','));
+  });
+});
+
+describe('get_cycle_review (WP-2503)', () => {
+  const item = (over: Record<string, unknown> = {}) => ({
+    key: 'CLA-1', number: 1, title: '로그인', type: { id: 2, name: 'Task' }, status: 'DONE', statusId: 9, statusName: '완료', statusColor: '#0f0',
+    closedAt: '2026-10-10T01:00:00Z', assignees: [{ id: 5, username: 'minsu', name: '김민수', kind: 'HUMAN' }], parent: null, outcome: null, targetCycle: null, ...over,
+  });
+  const review = () => ({
+    cycle: { id: 7, projectId: 3, name: '스프린트 13', goal: null, startDate: '2026-10-01', endDate: '2026-10-14', status: 'COMPLETED', completedAt: '2026-10-15T00:00:00Z' },
+    ended: true,
+    cutoff: '2026-10-15T00:00:00Z',
+    summary: { total: 3, completed: 1, rest: 2, notCarried: 1, carriedTo: [{ cycle: { id: 8, name: '스프린트 14', status: 'ACTIVE' }, count: 1 }] },
+    completed: [item({ parent: { number: 9, title: '에픽', type: 'EPIC', status: 'OPEN', statusId: 1, statusName: '진행', statusColor: '#000', projectKey: 'CLA', hidden: false, epic: true } })],
+    rest: [
+      item({ key: 'CLA-2', number: 2, status: 'OPEN', closedAt: null, outcome: 'CARRIED', targetCycle: { id: 8, name: '스프린트 14', status: 'ACTIVE' }, parent: { number: 3, projectKey: 'OTH', hidden: true } }),
+      item({ key: 'CLA-3', number: 3, status: 'OPEN', closedAt: null, outcome: 'NOT_CARRIED' }),
+    ],
+  });
+  const mk = () => {
+    const c = mockClient();
+    vi.mocked(c.getProjectCycles).mockResolvedValue([{ id: 7, name: '스프린트 13' }]);
+    vi.mocked(c.getCycleReview).mockResolvedValue(review() as never);
+    return c;
+  };
+
+  it('이름으로 사이클을 찾아 getCycleReview(key, id) 를 부르고 요약 수를 그대로 싣는다', async () => {
+    const c = mk();
+    const out = JSON.parse(resultText(await tool(c, 'get_cycle_review').handler({ projectKey: 'CLA', cycle: '스프린트 13' })));
+    expect(c.getCycleReview).toHaveBeenCalledWith('CLA', 7);
+    expect(out.summary).toEqual({ total: 3, completed: 1, rest: 2, notCarried: 1, carriedTo: [{ cycle: '스프린트 14', count: 1 }] });
+    expect(out.cycle).toEqual({ name: '스프린트 13', status: 'COMPLETED', startDate: '2026-10-01', endDate: '2026-10-14', completedAt: expect.any(String) });
+    expect(out.rest[0]).toMatchObject({ key: 'CLA-2', outcome: 'CARRIED', targetCycle: '스프린트 14', assignees: ['김민수'] });
+    expect(out.completed[0].parent).toEqual({ key: 'CLA-9', title: '에픽' });
+  });
+
+  it('숫자 id 키는 출력에 없고, 숨긴 부모는 {hidden:true} 다', async () => {
+    const c = mk();
+    const text = resultText(await tool(c, 'get_cycle_review').handler({ projectKey: 'CLA', cycle: '스프린트 13' }));
+    expect(text).not.toMatch(/"(id|statusId|projectId)"/);
+    expect(JSON.parse(text).rest[0].parent).toEqual({ hidden: true });
+  });
+
+  it('사이클 이름은 대소문자를 무시하고, 없는 이름은 사용 가능한 이름과 함께 오류', async () => {
+    const c = mk();
+    await tool(c, 'get_cycle_review').handler({ projectKey: 'CLA', cycle: '스프린트 13' });
+    vi.mocked(c.getProjectCycles).mockResolvedValue([{ id: 7, name: 'Sprint 13' }]);
+    await tool(c, 'get_cycle_review').handler({ projectKey: 'CLA', cycle: 'sprint 13' });
+    expect(c.getCycleReview).toHaveBeenLastCalledWith('CLA', 7);
+    await expect(tool(c, 'get_cycle_review').handler({ projectKey: 'CLA', cycle: '없음' })).rejects.toThrow("사이클 '없음'");
   });
 });

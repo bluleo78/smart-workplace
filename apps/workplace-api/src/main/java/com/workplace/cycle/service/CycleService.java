@@ -293,16 +293,6 @@ public class CycleService {
 
   /** CycleRow → CycleResponse 변환. */
   private static CycleResponse toResponse(CycleRow r) {
-    return new CycleResponse(
-        r.id(),
-        r.projectId(),
-        r.name(),
-        r.goal(),
-        r.startDate(),
-        r.endDate(),
-        r.status(),
-        r.createdAt(),
-        r.updatedAt(),
-        r.capacityMinutes());
+    return CycleResponse.from(r);
   }
 }

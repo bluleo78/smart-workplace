@@ -79,6 +79,7 @@ function sharedMock(): MockedShared {
     getProjectVersions: vi.fn().mockResolvedValue([]),
     getProjectMilestones: vi.fn().mockResolvedValue([]),
     getProjectCycles: vi.fn().mockResolvedValue([]),
+    getCycleReview: vi.fn().mockResolvedValue({}),
     getProjectFields: vi.fn().mockResolvedValue([]),
     getProjectStatuses: vi.fn().mockResolvedValue([]),
     createProjectMeta: vi.fn().mockResolvedValue({}),
