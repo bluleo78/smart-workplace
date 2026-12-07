@@ -89,6 +89,16 @@ describe('「＋ 필터」·칩 팝오버의 서버 검색 facet (타임라인)'
   });
 });
 
+describe('FacetValueList remoteSearch 빈 상태', () => {
+  it('검색어 없이 후보가 0건이면 빈 상태 문구, 로딩 중이면 문구 대신 「검색 중…」', () => {
+    const facet: FacetDef = { key: 'reporter', label: '보고자', options: [], remoteSearch: { onQueryChange: () => {} } };
+    const { rerender } = render(<FacetValueList facet={facet} selected={[]} onToggle={() => {}} />);
+    expect(screen.getByText('옵션이 없습니다')).toBeTruthy();
+    rerender(<FacetValueList facet={{ ...facet, remoteSearch: { onQueryChange: () => {}, loading: true } }} selected={[]} onToggle={() => {}} />);
+    expect(screen.queryByText('옵션이 없습니다')).toBeNull();
+  });
+});
+
 describe('FacetValueList remoteSearch.hasMore', () => {
   it('hasMore 면 「더 있을 수 있어요」 안내, 아니면 없다', () => {
     const base: FacetDef = { key: 'reporter', label: '보고자', options: opts };

@@ -27,6 +27,8 @@ export interface ReporterOptionsContext {
   selected?: readonly number[];
   /** 보고자 이름(id → 이름, 선택값 조회 결과) — 후보에 없는 선택값의 라벨용. 모르면 옵션을 두지 않아 칩이 미해결(「(알 수 없음)」)로 보인다. */
   names?: ReadonlyMap<number, string>;
+  /** 선택값 조회 결과(id → 보고자) — 있으면 후보 밖 선택값도 후보와 같은 아바타·AI 표식 행으로 그린다. */
+  users?: ReadonlyMap<number, IssueReporterOption>;
 }
 
 /** 이름·username 에 검색어(소문자)가 들어 있는지 — 「나」 매치와 검색 직후 후보 좁히기가 같은 규칙을 쓴다. */
@@ -42,7 +44,7 @@ export function buildReporterOptions(
   candidates: readonly IssueReporterOption[],
   ctx: ReporterOptionsContext = {},
 ): FacetOption[] {
-  const { query = '', selected = [], names } = ctx;
+  const { query = '', selected = [], names, users } = ctx;
   const keyword = query.trim().toLowerCase();
   const options: FacetOption[] = [];
   const seen = new Set<number>();
@@ -64,7 +66,13 @@ export function buildReporterOptions(
     // 이름을 모르는 선택값은 옵션으로 만들지 않는다 — 다른 facet 처럼 칩이 「(알 수 없음)」 미해결로 표시하게 둔다(facetSummary).
     const label = names?.get(id);
     if (label === undefined) continue;
-    options.push({ value: id, label, render: <span className="truncate">{label}</span> });
+    const u = users?.get(id);
+    options.push({
+      value: id,
+      label,
+      searchText: u?.username,
+      render: u ? reporterRender({ id, username: u.username, name: u.name, agent: u.kind === 'AGENT' }, label) : <span className="truncate">{label}</span>,
+    });
   }
   for (const c of candidates) {
     if (seen.has(c.userId)) continue;
@@ -103,6 +111,8 @@ export function useReporterFacet(projectKey: string, enabled: boolean, selected:
   const [query, setQuery] = useState('');
   const { data, pending } = useIssueReporterOptions(projectKey, query, enabled);
   const selectedUsers = useIssueReporterNames(projectKey, selected, enabled).data;
+  // id → 보고자 — 선택값 조회 결과(후보 밖 선택값을 후보와 같게 그리는 데 쓴다).
+  const users = useMemo(() => new Map((selectedUsers ?? []).map((c) => [c.userId, c] as const)), [selectedUsers]);
   // id → 이름 — 선택값 조회 결과가 우선이고, 현재 후보에서도 보충한다.
   const names = useMemo(() => {
     const m = new Map<number, string>();
@@ -124,11 +134,11 @@ export function useReporterFacet(projectKey: string, enabled: boolean, selected:
     const shown = pending && keyword !== ''
       ? (data ?? []).filter((c) => matchesKeyword(c, keyword))
       : (data ?? []);
-    const facet = buildReporterFacet(me, shown, { valueLabel }, { query, selected, names });
+    const facet = buildReporterFacet(me, shown, { valueLabel }, { query, selected, names, users });
     return {
       ...facet,
       // 서버 검색은 options 만 보여 주므로, 검색어가 있는데 보일 옵션이 하나도 없으면 결과 없음 문구(「나」·선택값까지 포함해 판단).
       remoteSearch: { onQueryChange, loading: pending, empty: query.trim() !== '' && facet.options.length === 0, hasMore: (data?.length ?? 0) >= REPORTER_OPTION_SIZE },
     };
-  }, [me, data, pending, query, selected, names, onQueryChange, valueLabel]);
+  }, [me, data, pending, query, selected, names, users, onQueryChange, valueLabel]);
 }

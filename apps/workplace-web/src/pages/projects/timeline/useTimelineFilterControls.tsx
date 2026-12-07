@@ -1,5 +1,6 @@
 // 타임라인 필터 로직 훅(WP-197) — 데스크톱 TimelineFilterBar(아바타 스택 + FacetFilter)와 모바일 아젠다 필터 시트가 공유한다.
 // URL SearchParams 가 단일 source of truth — IssueFilterBar 와 같이 parseFilters/filtersToParams 를 통과한다(타임라인은 view/group 이 없어 고정값).
+import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import type { FacetDef, FilterValue } from '@/components/filter';
@@ -61,6 +62,12 @@ export function unknownAssigneeIds(assigneeIds: number[], members: MemberRespons
   return assigneeIds.filter((id) => !known.has(id));
 }
 
+/** id 배열을 값이 같으면 같은 참조로 — 렌더마다 주소에서 새로 읽은 배열을 훅 의존성·메모에 그대로 넘기면 메모가 매번 깨진다(React Compiler 가 보도록 원시값 키로 분리한 모듈 훅). */
+function useStableIds(ids: readonly number[] | undefined): readonly number[] {
+  const key = ids ? ids.join(',') : '';
+  return useMemo(() => (key ? key.split(',').map(Number) : []), [key]);
+}
+
 /**
  * @param includeAssignee 담당자 facet 포함 — 모바일엔 아바타 스택이 없어 필터 시트에 담당자를 둔다. 데스크톱은 false
  *   (아바타 스택이 담당자 필터의 유일한 쓰기 경로라 facet 중복 노출을 피한다 — #647).
@@ -82,7 +89,9 @@ export function useTimelineFilterControls(
   // MR 상태(WP-2342)도 보고자처럼 목록 주소에서 걸려 올 때만 facet 으로 보인다 — 칩 없이 타임라인이 조용히 걸러지지 않게.
   const mrStateFilterActive = (filters.mrStates?.length ?? 0) > 0;
   // 보고자 facet 후보(WP-2493) — 이슈 목록과 같은 서버 후보·「나」 고정. 걸려 올 때만 조회한다.
-  const reporterFacet = useReporterFacet(projectKey, reporterFilterActive, filters.reporterIds);
+  // filters 는 렌더마다 주소에서 새로 읽어 reporterIds 도 매번 새 배열이라, 값이 같으면 같은 배열을 쓰게 메모한다(facet 메모 유지).
+  const reporterIds = useStableIds(filters.reporterIds);
+  const reporterFacet = useReporterFacet(projectKey, reporterFilterActive, reporterIds);
   // filtersToParams 는 URL 을 새로 만든다 — 타임라인 전용 `period`(WP-247)는 필터 모델 밖이라 이전 값을 옮겨 둔다.
   const write = (next: IssueFilters) =>
     setParams(
