@@ -486,11 +486,24 @@ class WikiPlainTextTest {
         .isEqualTo("code\ntext");
   }
 
-  /** 목록 표시로 시작하는 펜스({@code - ```})는 그 항목 안 코드라 목록을 끝내지 않는다 — 뒤 이어지는 줄이 항목에 남는다. */
+  /**
+   * 목록 표시로 시작하는 펜스({@code - ```})는 그 표시가 새 항목이다 — 코드가 그 항목의 글자가 되어 뒤 이어지는 줄이 앞 항목이 아닌 이 항목에 딸린 것으로
+   * 읽힌다(WP-2502 리뷰 후속). 빈 코드 블록이면 빈 항목이라 지워진다.
+   */
   @Test
   void fence_opened_on_a_list_marker_keeps_the_list() {
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n- ```\n  code\n  ```\n  more"))
-        .isEqualTo("- a\ncode\n  more");
+        .isEqualTo("- a\n- code\n  more");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n- ```js\n  l1\n  l2\n  ```\n- b"))
+        .isEqualTo("- a\n- l1\n  l2\n- b");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n- ```\n  ```\n- b"))
+        .isEqualTo("- a\n- b");
+    // 항목 소속 열에 못 닿는 코드 줄은 항목 글자로 붙이지 않는다
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n- ```\ncode\n```"))
+        .isEqualTo("- a\ncode");
+    // 검색 색인은 그대로
+    assertThat(WikiPlainText.fromMarkdown("- a\n- ```\n  code\n  ```\n  more"))
+        .isEqualTo("a code more");
   }
 
   /** 항목 안 인용 — 인용 표시만 떼고 들여쓰기는 남겨 목록을 끝내지 않는다(인용 펜스 포함). */
@@ -509,7 +522,7 @@ class WikiPlainTextTest {
   @Test
   void fence_opened_on_a_nested_marker_is_a_new_item() {
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - ```\n    code\n    ```\n    more"))
-        .isEqualTo("- a\ncode\n    more");
+        .isEqualTo("- a\n  - code\n    more");
   }
 
   /**
@@ -532,6 +545,23 @@ class WikiPlainTextTest {
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - <@12>\ntext"))
         .isEqualTo("- a\n  text");
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - <span><@12></span>\n  text"))
+        .isEqualTo("- a\n  text");
+  }
+
+  /**
+   * 풀면 공백인 엔티티({@code &nbsp;}·{@code &#32;})만 든 항목도 빈 항목이다 — 글자 엔티티({@code &amp;})는 글자라 항목에
+   * 남는다(WP-2502 리뷰 후속).
+   */
+  @Test
+  void whitespace_entity_only_item_is_an_empty_item() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - &nbsp;\n  text"))
+        .isEqualTo("- a\n  text");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - &#32;\n  text"))
+        .isEqualTo("- a\n  text");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - &amp;\n  text"))
+        .isEqualTo("- a\n  - &\n    text");
+    // 글자로 든 NBSP 도 엔티티와 같게 빈 항목이다
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - \u00A0\n  text"))
         .isEqualTo("- a\n  text");
   }
 }
