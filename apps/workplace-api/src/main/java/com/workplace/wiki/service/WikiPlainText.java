@@ -495,7 +495,8 @@ public final class WikiPlainText {
    * 끼운다(예: 스택 [0,2] 에 너비 3 — 2 의 소속 열 4 에 못 닿으니 1칸 더 깊어도 형제), 너비가 맨 위 항목보다 작으면 꺼내고 다시 본다. 목록이 아닌
    * 줄(이어지는 문단)은 스택을 유지한다(빈 줄만으로는 끝내지 않는다). 제목 줄은 자기 들여쓰기가 소속 열에 못 닿는 항목만 끝낸다(들여쓰기 없는 제목은 목록 전체).
    * 제목·빈 항목 바로 다음의 표시 없는 줄도 빈 줄 뒤 문단처럼 자기 들여쓰기로 소속을 가른다. 여는 펜스 줄도 자기 열이 소속 열에 닿는 항목만 남긴다(들여쓰지 않은
-   * 펜스는 목록 전체를 끝낸다). 단 목록 표시 위에서 연 펜스({@code - ```})는 그 표시를 새 항목으로 넣는다 — 닫는 펜스·코드 줄은 스택을 건드리지 않는다.
+   * 펜스는 목록 전체를 끝낸다). 단 목록 표시 위에서 연 펜스({@code - ```})는 그 표시를 새 항목으로 넣고 빈 항목 표시줄을 내며, 그 코드 줄은 항목의
+   * 이어지는 줄로 표시한다 — 닫는 펜스·코드 줄은 스택을 건드리지 않는다.
    */
   private static String markListItems(String s) {
     List<Integer> levels = new ArrayList<>(); // 열린 항목들의 들여쓰기 너비 스택
@@ -508,6 +509,9 @@ public final class WikiPlainText {
     boolean[] afterEmptyItem = {
       false
     }; // 직전 줄이 글자 없는 항목 표시줄인지 — 그 바로 뒤 줄은 빈 줄 없이도 자기 들여쓰기로 소속을 가른다(WP-2502)
+    int[] fenceItem = {
+      0, 0
+    }; // 목록 표시 위에서 연 펜스 코드 블록 안이면 {그 항목 깊이, 소속 열}(밖이면 깊이 0) — 코드 줄을 그 항목의 이어지는 줄로 표시한다
     return mapLinesByFence(
         s,
         (line, place) -> {
@@ -519,14 +523,22 @@ public final class WikiPlainText {
             if (place == LinePlace.FENCE_OPEN) {
               Matcher item = LIST_LINE.matcher(line);
               if (item.matches()) {
-                // 목록 표시 위에서 연 펜스(`  - ```)는 그 표시가 새 항목이다 — 목록 줄처럼 스택에 넣어 뒤 이어지는 줄이 이 항목에 딸리게.
-                pushItem(levels, indentWidth(item.group(1)));
-              } else {
-                // 여는 펜스는 코드 블록이라 자기 열이 소속 열에 닿는 항목에만 딸린다 — 못 닿는 항목은 끝난다(들여쓰지 않은 펜스는 목록 전체).
-                popLevelsBelow(levels, fenceColumn(line), 0);
+                // 목록 표시 위에서 연 펜스(`  - ```)는 그 표시가 새 항목이다 — 스택에 넣고 빈 항목 표시줄을 따로 내 구조가 보이게 한다. 코드 줄은
+                // 이 항목의 이어지는 줄로 표시해 빈 항목 합치기가 첫 코드 줄을 항목 글자로 붙인다(`- code`).
+                int width = indentWidth(item.group(1));
+                pushItem(levels, width);
+                fenceItem[0] = Math.min(levels.size(), MAX_DEPTH);
+                fenceItem[1] = memberColumn(width);
+                return mark(LIST_MARK, fenceItem[0], "") + "\n" + item.group(3);
               }
-              // 닫는 펜스와 코드 줄은 스택을 건드리지 않는다.
+              // 여는 펜스는 코드 블록이라 자기 열이 소속 열에 닿는 항목에만 딸린다 — 못 닿는 항목은 끝난다(들여쓰지 않은 펜스는 목록 전체).
+              popLevelsBelow(levels, fenceColumn(line), 0);
+            } else if (place == LinePlace.FENCE_CLOSE) {
+              fenceItem[0] = 0;
+            } else if (isFenceItemCode(line, fenceItem)) {
+              return mark(CONT_MARK, fenceItem[0], line.strip());
             }
+            // 닫는 펜스·그 밖의 코드 줄은 그대로 두고 스택도 건드리지 않는다.
             return line;
           }
           if (line.isBlank()) {
@@ -582,18 +594,45 @@ public final class WikiPlainText {
   }
 
   /**
-   * 목록 항목 글자가 뒤 단계에서 지워져 빈 항목이 되는지 — 태그·멘션 토큰은 목록 표시 뒤에 떼므로(④⑤) 그것만 있던 항목(예: span·멘션 칩)도 비었다고 본다.
-   * 꺾쇠·엔티티가 없으면 정규식 없이 공백 여부만 본다(목록 줄마다 부르므로).
+   * 목록 항목 글자가 뒤 단계에서 지워져 빈 항목이 되는지 — 태그·멘션 토큰은 목록 표시 뒤에 떼고(④⑤) 엔티티는 풀어 공백으로 접으므로(⑦) 그것만 있던 항목(예:
+   * span·멘션 칩·{@code &nbsp;})도 비었다고 본다. 꺾쇠·엔티티가 없으면 정규식 없이 공백 여부만 본다(목록 줄마다 부르므로).
    *
    * <p>강조·링크(⑥)는 보지 않는다 — 그 표기만 남은 항목({@code **<span></span>**}·{@code [](url)})은 뒤 단계에서도 글자가 남아 빈
    * 항목이 아니다.
    */
   private static boolean isTextlessItem(String text) {
-    if (text.indexOf('<') < 0 && text.indexOf('&') < 0) {
-      return text.isBlank();
+    String rest = text;
+    if (text.indexOf('<') >= 0 || text.indexOf('&') >= 0) {
+      rest = HTML_TAG.matcher(rest).replaceAll("");
+      rest = WikiPublicMarkdownMasker.MENTION_TOKEN.matcher(rest).replaceAll("");
+      // 풀면 공백인 엔티티(&nbsp;·&#32;)도 뒤 단계에서 공백으로 접혀 지워진다.
+      rest = HtmlUtils.htmlUnescape(rest);
     }
-    String rest = HTML_TAG.matcher(text).replaceAll("");
-    return WikiPublicMarkdownMasker.MENTION_TOKEN.matcher(rest).replaceAll("").isBlank();
+    // NBSP(글자로 든 것·엔티티가 풀린 것)도 뒤 단계(INLINE_SPACES)가 공백으로 접는다 — isBlank 는 NBSP 를 공백으로 보지 않아 따로 본다.
+    return isBlankOrNbsp(rest);
+  }
+
+  /** 공백·NBSP 뿐인지 — 목록 줄마다 부르므로 문자열을 새로 만들지 않고 훑는다. */
+  private static boolean isBlankOrNbsp(String s) {
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c != '\u00A0' && !Character.isWhitespace(c)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * 목록 표시 위에서 연 펜스({@code fenceItem} = {깊이, 소속 열}, 깊이 0 이면 그런 펜스 밖)의 코드 줄 가운데 그 항목의 이어지는 줄로 표시할 줄인지
+   * — 빈 줄·항목 소속 열에 못 닿는 줄(CommonMark 에서는 항목과 코드 블록이 끝난다)·펜스 글자뿐인 줄(뒤 단계 LEFTOVER_FENCE 가 지워야 한다)은
+   * 두지 않는다.
+   */
+  private static boolean isFenceItemCode(String line, int[] fenceItem) {
+    return fenceItem[0] > 0
+        && !line.isBlank()
+        && indentWidth(leadingWhitespace(line)) >= fenceItem[1]
+        && !LEFTOVER_FENCE.matcher(line).matches();
   }
 
   /**
