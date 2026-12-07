@@ -276,4 +276,101 @@ class WikiPlainTextTest {
     assertThat(WikiPlainText.fromMarkdownKeepingLines("## 일정 ##\n### C# ###\n## C#"))
         .isEqualTo("## 일정\n### C#\n## C#");
   }
+
+  /** 빈 할 일 항목 {@code - [ ]} 의 줄바꿈이 먹혀 다음 항목과 한 줄로 붙으면 안 된다. */
+  @Test
+  void keepingLines_empty_task_item_does_not_swallow_the_newline() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n- [ ]\n- next"))
+        .isEqualTo("- a\n- next");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- [x] 완료\n- [ ] 할 일"))
+        .isEqualTo("- 완료\n- 할 일");
+  }
+
+  /** 전각 공백뿐인 항목도 빈 항목이다 — 표시줄은 지워지고 하위 항목은 한 단계 올라온다. */
+  @Test
+  void keepingLines_item_with_only_ideographic_space_is_empty() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- A\n- \u3000\n  - 하위\n- B"))
+        .isEqualTo("- A\n- 하위\n- B");
+  }
+
+  /** 하위 목록 뒤 빈 줄과 윗 항목 내용 열의 문단은 그 윗 항목에 딸린다(번호 목록은 내용 열이 3). */
+  @Test
+  void keepingLines_paragraph_after_sublist_stays_with_matching_upper_item() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - b\n\n  a의 문단\n- c"))
+        .isEqualTo("- a\n  - b\n  a의 문단\n- c");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("1. 가\n   - 나\n\n   가의 문단\n2. 다"))
+        .isEqualTo("- 가\n  - 나\n  가의 문단\n- 다");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - b\n\n일반 문단"))
+        .isEqualTo("- a\n  - b\n일반 문단");
+  }
+
+  /** 항목 안의 들여쓴 제목은 목록을 끝내지 않는다 — 뒤 하위 항목의 깊이가 유지된다. */
+  @Test
+  void keepingLines_indented_heading_does_not_end_the_list() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  ## 소제목\n  - 하위"))
+        .isEqualTo("- a\n## 소제목\n  - 하위");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n## 제목\n- b"))
+        .isEqualTo("- a\n## 제목\n- b");
+  }
+
+  /** 글자 없이 줄 끝에 표시만 있는 항목({@code -})도 항목이다. */
+  @Test
+  void keepingLines_bare_marker_at_line_end_is_an_item() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n-\n  - 하위\n- b"))
+        .isEqualTo("- a\n- 하위\n- b");
+  }
+
+  /** 엔티티 줄바꿈({@code &#10;})은 풀린 뒤 가짜 줄이 되지 않고 공백이 된다. */
+  @Test
+  void keepingLines_decoded_newline_entity_does_not_create_a_line() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - b&#10;- c"))
+        .isEqualTo("- a\n  - b - c");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - b&#13;&#10;c"))
+        .isEqualTo("- a\n  - b c");
+  }
+
+  /** 문단 바로 뒤의 표시뿐인 줄은 빈 항목이 아니다(CommonMark: 빈 항목은 문단을 끊지 못한다) — 뒤 글자가 항목이 되면 안 된다. */
+  @Test
+  void keepingLines_bare_marker_right_after_a_paragraph_is_not_an_item() {
+    for (String marker : new String[] {"-", "*", "+", "1.", "1)"}) {
+      assertThat(WikiPlainText.fromMarkdownKeepingLines("제목\n" + marker + "\n본문"))
+          .doesNotContain("- 본문");
+    }
+    // 문서 맨 앞·빈 줄 뒤·열린 목록 안에서는 계속 항목이다.
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("-\n  - 하위")).isEqualTo("- 하위");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("문단\n\n-\n  - 하위")).isEqualTo("문단\n- 하위");
+  }
+
+  /** 항목 내용 열보다 덜 들여쓴 제목은 목록을 끝낸다 — 뒤 문단이 항목에 딸리지 않는다. */
+  @Test
+  void keepingLines_heading_indented_less_than_item_content_ends_the_list() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n\n ## 제목\n본문"))
+        .isEqualTo("- a\n## 제목\n본문");
+  }
+
+  /** 항목 안에 남는 들여쓴 제목은 빈 항목 하위 올리기를 끊지 않는다. */
+  @Test
+  void keepingLines_indented_heading_inside_item_keeps_lifting_children_of_empty_item() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- <span></span>\n  ## h\n  - child"))
+        .isEqualTo("## h\n- child");
+  }
+
+  /** 탭은 다음 4의 배수 칸까지 — {@code -\tfoo} 의 내용 열은 4 다. */
+  @Test
+  void keepingLines_tab_after_marker_advances_to_tab_stop() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("-\tfoo\n\n    문단")).isEqualTo("- foo\n  문단");
+  }
+
+  /** 표시 뒤 줄바꿈을 건너 다음 줄의 {@code [x]} 를 할 일 상자로 읽지 않는다. */
+  @Test
+  void keepingLines_task_box_does_not_match_across_newline() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("-\n[x] 텍스트")).contains("[x] 텍스트");
+  }
+
+  /** 유니코드 줄 구분자 엔티티도 공백이 된다. */
+  @Test
+  void keepingLines_decoded_unicode_line_separator_becomes_space() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - b&#x2028;- c&#x85;d&#x2029;e"))
+        .isEqualTo("- a\n  - b - c d e");
+  }
 }
