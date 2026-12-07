@@ -273,7 +273,7 @@ class WikiSummaryServiceTest extends ExternalClientMockedTestBase {
         ArgumentCaptor.forClass(WikiAiAgentSummaryClient.Req.class);
     verify(agent).summarize(req.capture());
     String sent = req.getValue().body();
-    assertThat(sent).startsWith("회의\n결정 사항을 정리한다.");
+    assertThat(sent).startsWith("## 회의\n결정 사항을 정리한다.");
     assertThat(sent).doesNotContain("<", "color:red", "draw()", "html-embed", "card");
   }
 
