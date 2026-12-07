@@ -20,7 +20,8 @@ vi.mock('../../../hooks/queries/useProjectMembers', () => ({
     ],
   }),
 }));
-vi.mock('../../../hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 9 } }) }));
+vi.mock('../../../hooks/queries/useIssueReporterOptions', () => ({ REPORTER_OPTION_SIZE: 50, useIssueReporterOptions: () => ({ data: [], pending: false }), useIssueReporterNames: () => ({ data: undefined }) }));
+vi.mock('../../../hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 9, username: 'me', name: '나' } }) }));
 
 /** 현재 주소의 search 를 읽는 도우미 — 훅이 쓴 URL 을 단언한다. */
 function setup(search: string, opts?: { includeAssignee?: boolean }) {

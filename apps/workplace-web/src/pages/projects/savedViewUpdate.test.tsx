@@ -64,7 +64,7 @@ function renderToolbar(path: string, handlers: ReturnType<typeof viewApi>['handl
 /** 필터 막대 facet 후보 조회 — 이 테스트에선 비어 있다(상태는 시드). */
 const toolbarLookups = [
   http.get(`/api/v1/projects/${KEY}/statuses`, () => HttpResponse.json(seedStatuses())),
-  ...['members', 'labels', 'types', 'cycles', 'components', 'versions'].map((sub) =>
+  ...['members', 'labels', 'types', 'cycles', 'components', 'versions', 'issues/reporters'].map((sub) =>
     http.get(`/api/v1/projects/${KEY}/${sub}`, () => HttpResponse.json([])),
   ),
 ]

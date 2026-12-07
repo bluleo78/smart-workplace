@@ -14,10 +14,10 @@ export type FacetMember = Pick<MemberResponse, 'userId' | 'username' | 'name'>;
 export const ASSIGNEE_NONE = 'none';
 
 /** 아바타 + 이름 — 목록 행 담당자 아바타와 같은 색(사용자 id 기준)이라 고를 때 눈으로 찾기 쉽다. */
-function withAvatar(m: Pick<MemberResponse, 'userId' | 'username' | 'name'>, label: string) {
+export function withAvatar(m: Pick<MemberResponse, 'userId' | 'username' | 'name'>, label: string, agent = false) {
   return (
     <span className="flex min-w-0 items-center gap-1.5">
-      <UserAvatar user={{ id: m.userId, username: m.username, name: m.name }} size="xs" />
+      <UserAvatar user={{ id: m.userId, username: m.username, name: m.name }} size="xs" agent={agent} decorative={agent || undefined} />
       <span className="truncate">{label}</span>
     </span>
   );

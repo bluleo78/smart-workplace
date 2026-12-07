@@ -33,6 +33,11 @@ export interface FacetDef {
   countUnit?: '명' | '개';
   // options 에 없는 값의 칩 문구(예: 직접 지정한 기간 「10/1–10/10」). undefined 를 돌려주면 「(알 수 없음)」으로 본다.
   valueLabel?: (v: FacetValue) => string | undefined;
+  // 서버 검색 facet(예: 보고자, WP-2493) — 후보가 많아 옵션을 전부 들고 있지 않고 검색어마다 서버에서 좁혀 받는다.
+  // 검색칸은 입력을 onQueryChange 로 호출부에 넘기고(비우면 ''), FacetValueList 는 클라이언트 필터를 건너뛰어 options 를 그대로 보인다.
+  // hasMore — 서버가 한 번에 주는 상한만큼 왔다(더 있을 수 있음 → 「검색으로 찾아 보세요」 안내).
+  // loading — 검색 결과가 오는 중(「검색 중…」), empty — 검색어에 맞는 서버 결과가 없음(「일치하는 항목이 없습니다」).
+  remoteSearch?: { onQueryChange: (query: string) => void; loading?: boolean; empty?: boolean; hasMore?: boolean };
   // 옵션 목록 아래 추가 영역(예: 「기간 직접 지정」 달력). select 는 값을 (대체하여) 고른다 — 이미 골라진 값이면 아무것도 하지 않는다.
   // expanded/setExpanded — 추가 영역이 크게 펼쳐졌는가(달력). 펼친 동안 옵션 목록을 접어 팝오버가 화면 높이 안에 들게 한다.
   renderExtra?: (args: {

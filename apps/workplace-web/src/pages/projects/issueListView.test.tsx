@@ -173,10 +173,11 @@ describe('검색 쿼리', () => {
   test('보고자 facet 을 「더 보기」에서 고르면 URL 과 검색에 reporter 가 실린다', async () => {
     const { user, lastSearch, location } = openList([], {
       extra: [
-        http.get(`${API}/projects/${KEY}/members`, () =>
+        // 후보는 서버의 이슈 보고자 목록(WP-2493) — 멤버가 아니어도 나온다.
+        http.get(`${API}/projects/${KEY}/issues/reporters`, () =>
           HttpResponse.json([
-            createMember({ userId: 2, name: '김개발', username: 'kim@example.com' }),
-            createMember({ userId: 3, name: '이테스트', username: 'lee@example.com', role: 'MEMBER' }),
+            { userId: 2, username: 'kim@example.com', name: '김개발', kind: 'HUMAN' },
+            { userId: 3, username: 'lee@example.com', name: '이테스트', kind: 'AGENT' },
           ]),
         ),
       ],

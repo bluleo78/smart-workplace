@@ -6,8 +6,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/po
 import { cn } from '@/lib/utils';
 
 import { summarizeFacet } from './facetSummary';
-import { FacetValueList } from './FacetValueList';
 import { FILTER_FOCUS_RING_INSET } from './focusRing';
+import { RemoteFacetValueList } from './RemoteFacetValueList';
 import type { FacetDef, FacetValue } from './types';
 
 export function FilterChip({
@@ -57,7 +57,7 @@ export function FilterChip({
           </button>
         </PopoverTrigger>
         <PopoverContent className="w-64 p-2" align="start" aria-label={`${facet.label} 선택`}>
-          <FacetValueList facet={facet} selected={selected} onToggle={onToggle} />
+          <RemoteFacetValueList facet={facet} selected={selected} onToggle={onToggle} />
         </PopoverContent>
       </Popover>
       <button

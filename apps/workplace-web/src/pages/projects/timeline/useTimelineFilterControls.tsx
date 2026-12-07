@@ -17,7 +17,7 @@ import type { MrFilterState } from '../../../types/issueDevelopment';
 import type { MobileFilterControls } from '../components/mobile/MobileFilterSheet';
 import { assigneeFacetValue, assigneeFilterFromFacet, buildAssigneeFacet } from '../hooks/assigneeFacet';
 import { buildMrStateFacet } from '../hooks/mrStateFacet';
-import { buildReporterFacet } from '../hooks/reporterFacet';
+import { useReporterFacet } from '../hooks/reporterFacet';
 import { buildStatusFacets } from '../hooks/statusFacets';
 
 export interface TimelineFilterControls extends MobileFilterControls {
@@ -81,6 +81,8 @@ export function useTimelineFilterControls(
   const reporterFilterActive = (filters.reporterIds?.length ?? 0) > 0;
   // MR 상태(WP-2342)도 보고자처럼 목록 주소에서 걸려 올 때만 facet 으로 보인다 — 칩 없이 타임라인이 조용히 걸러지지 않게.
   const mrStateFilterActive = (filters.mrStates?.length ?? 0) > 0;
+  // 보고자 facet 후보(WP-2493) — 이슈 목록과 같은 서버 후보·「나」 고정. 걸려 올 때만 조회한다.
+  const reporterFacet = useReporterFacet(projectKey, reporterFilterActive, filters.reporterIds);
   // filtersToParams 는 URL 을 새로 만든다 — 타임라인 전용 `period`(WP-247)는 필터 모델 밖이라 이전 값을 옮겨 둔다.
   const write = (next: IssueFilters) =>
     setParams(
@@ -120,7 +122,7 @@ export function useTimelineFilterControls(
     ...(includeAssignee ? [buildAssigneeFacet(members.data ?? [], user?.id)] : []),
     // stray 칩 — 옵션을 비워 값이 「(알 수 없음)」으로 그려진다(보고자·MR 상태 칩과 같은 패턴).
     ...(strayAssigneeIds.length > 0 ? [{ key: 'assignee', label: '담당자', options: [], menuHidden: true }] : []),
-    ...(reporterFilterActive ? [buildReporterFacet(members.data ?? [], user?.id)] : []),
+    ...(reporterFilterActive ? [reporterFacet] : []),
     ...(mrStateFilterActive ? [buildMrStateFacet()] : []),
   ];
 

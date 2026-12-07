@@ -29,5 +29,6 @@ export function summarizeFacet(facet: FacetDef, selected: FacetValue[]): FacetSu
 
 /** 값 목록 위 검색칸을 둘까 — 단일 선택 facet(완료일 기간)처럼 옵션이 몇 개 안 되고 고정된 것엔 두지 않는다(WP-1020). */
 export function facetSearchable(facet: FacetDef): boolean {
-  return !facet.single && facet.options.length > 0;
+  // 서버 검색 facet 은 옵션이 비어도(검색 결과 없음) 검색칸을 지켜 검색어를 고칠 수 있게 한다.
+  return !facet.single && (!!facet.remoteSearch || facet.options.length > 0);
 }

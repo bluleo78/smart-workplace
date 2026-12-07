@@ -47,7 +47,7 @@ import { ClosedRangeExtra } from '../components/ClosedRangeExtra';
 import { assigneeFacetValue, assigneeFilterFromFacet, buildAssigneeFacet } from './assigneeFacet';
 import { buildComponentFacet, componentFacetValue, componentFilterFromFacet } from './componentFacet';
 import { buildMrStateFacet } from './mrStateFacet';
-import { buildReporterFacet } from './reporterFacet';
+import { useReporterFacet } from './reporterFacet';
 import { buildStatusFacets } from './statusFacets';
 import { useSetIssueSort } from './useIssueSortParam';
 import { cancelPendingIssueSearchWrite, issueFiltersResetOptions, readIssueFiltersReset, registerPendingSearchCancel } from './useResetIssueFilters';
@@ -363,6 +363,9 @@ export function useIssueFilterControls(
   const affectsVersionFilterActive = filters.affectsVersionIds.length > 0 || filters.affectsVersionNone;
   // 보고자 필터가 걸려 있는가(WP-2320) — 개인 화면에서도 걸린 조건을 풀 수 있게 facet 을 남기는 기준.
   const reporterFilterActive = (filters.reporterIds?.length ?? 0) > 0;
+  // 보고자 facet(WP-2493) — 후보는 서버가 주는 이슈 보고자(비멤버·AI 포함)라 멤버 목록과 따로 받고, 「나」는 로그인 사용자로 늘 맨 위.
+  // facet 을 화면에 쓸 때(팀 프로젝트이거나 주소로 조건이 걸려 올 때)만 조회한다.
+  const reporterFacet = useReporterFacet(projectKey, showType || reporterFilterActive, filters.reporterIds);
   // MR 상태 필터가 걸려 있는가(WP-2342) — 개인 화면에서도 주소로 걸려 온 조건을 풀 수 있게 facet 을 남기는 기준.
   const mrStateFilterActive = (filters.mrStates?.length ?? 0) > 0;
 
@@ -373,7 +376,7 @@ export function useIssueFilterControls(
 
   // facet 정의 — 노출 여부는 showCycle/showType 옵션으로 결정.
   // 쿼리 데이터가 바뀔 때만 다시 만든다(옵션 render 노드 포함) — FacetFilter 가 매 렌더 새 배열을 받지 않게.
-  const facets: FacetDef[] = useMemo(
+  const baseFacets: FacetDef[] = useMemo(
     () => [
       // 「상태」(프로젝트 상태)·「상태 범주」(범주 4개) — 별도 facet 이고 서로는 AND 로 묶인다(WP-808).
       ...buildStatusFacets(projectStatuses),
@@ -419,9 +422,6 @@ export function useIssueFilterControls(
         : []),
       // 담당자 facet — 프로젝트 멤버 목록을 옵션으로 사용(#363). 맨 위 「나」·「미지정」(WP-1020).
       buildAssigneeFacet(members.data ?? [], meId),
-      // 보고자 facet(WP-2320) — 팀 프로젝트 전용(개인 화면은 보고자가 본인뿐). 「더 보기」에 둔다.
-      // 개인 화면이라도 주소로 보고자 조건이 걸려 오면 풀 수 있게 남긴다(사이클 facet 과 같은 방식).
-      ...(showType || reporterFilterActive ? [buildReporterFacet(members.data ?? [], meId)] : []),
       // MR 상태 facet(WP-2342) — 열림·머지됨·닫힘 + 「MR 없음」(대표 상태 기준 OR). 「더 보기」에 둔다. 개발 연결이 없는 프로젝트에서도 둔다(MR 없음이 전부일 뿐).
       // 개인 화면이라도 주소로 조건이 걸려 오면 풀 수 있게 남긴다(보고자 facet 과 같은 방식).
       ...(showType || mrStateFilterActive ? [buildMrStateFacet()] : []),
@@ -471,8 +471,17 @@ export function useIssueFilterControls(
           ]
         : []),
     ],
-    [projectStatuses, labels.data, components.data, componentFilterActive, versions.data, fixVersionFilterActive, affectsVersionFilterActive, members.data, meId, reporterFilterActive, mrStateFilterActive, cycles.data, filters.cycleIds.length, types.data, showCycle, showType, showClosedFilter, todayNoon],
+    [projectStatuses, labels.data, components.data, componentFilterActive, versions.data, fixVersionFilterActive, affectsVersionFilterActive, members.data, meId, mrStateFilterActive, cycles.data, filters.cycleIds.length, types.data, showCycle, showType, showClosedFilter, todayNoon],
   );
+  // 보고자 facet(WP-2320) — 팀 프로젝트 전용(개인 화면은 보고자가 본인뿐). 담당자 다음, 「더 보기」에 둔다.
+  // 개인 화면이라도 주소로 보고자 조건이 걸려 오면 풀 수 있게 남긴다(사이클 facet 과 같은 방식).
+  // 보고자 검색어를 칠 때마다 이 facet 만 바뀌므로 큰 facets 메모 밖에서 끼워 넣는다 — 나머지 facet(옵션 render 노드 포함)을 다시 만들지 않는다.
+  const reporterShown = showType || reporterFilterActive;
+  const facets: FacetDef[] = useMemo(() => {
+    if (!reporterShown) return baseFacets;
+    const at = baseFacets.findIndex((f) => f.key === 'assignee') + 1;
+    return [...baseFacets.slice(0, at), reporterFacet, ...baseFacets.slice(at)];
+  }, [baseFacets, reporterFacet, reporterShown]);
 
   // FilterValue → URL filters. 숫자 facet 값은 number 로 왕복(DOM stringify 금지).
   // next 는 렌더 시점 filterValue 에서 사용자가 하나 바꾼 값 — 렌더 값과 달라진 facet 키(배열 원소 순서까지 비교)만 라이브 필터에 얹고,

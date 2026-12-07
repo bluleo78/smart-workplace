@@ -9,6 +9,7 @@ import com.workplace.issue.dto.IssueAiClassifyResponse;
 import com.workplace.issue.dto.IssueAiContext;
 import com.workplace.issue.dto.IssueDetailResponse;
 import com.workplace.issue.dto.IssueGroupCountsResponse;
+import com.workplace.issue.dto.IssueReporterOption;
 import com.workplace.issue.dto.IssueResponse;
 import com.workplace.issue.dto.IssueSearchResponse;
 import com.workplace.issue.dto.UpdateIssueRequest;
@@ -17,7 +18,9 @@ import com.workplace.issue.outbound.IssueAiSummaryService;
 import com.workplace.issue.service.IssueAiClassifyService;
 import com.workplace.issue.service.IssueSearchService;
 import com.workplace.issue.service.IssueService;
+import com.workplace.issue.service.SearchParams;
 import jakarta.validation.Valid;
+import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -75,6 +78,37 @@ public class IssueController {
       Authentication auth, @PathVariable String key, @RequestParam Map<String, String> params) {
     return ResponseEntity.ok(
         issueSearchService.groupCounts((Long) auth.getPrincipal(), key, params));
+  }
+
+  /**
+   * 보고자 필터 후보(WP-2493) — 이 프로젝트 이슈의 보고자(사람·AI, 멤버 여부 무관)를 이름·username·이메일 검색어로. ids(숫자 목록, 최대 50)를
+   * 주면 그 사용자 중 보고자인 사람만(선택값 이름 조회용). 리터럴 경로라 {number} 와 충돌하지 않는다.
+   */
+  @GetMapping("/reporters")
+  @RequirePermission("project:read")
+  public ResponseEntity<List<IssueReporterOption>> reporters(
+      Authentication auth,
+      @PathVariable String key,
+      @RequestParam(required = false) String search,
+      @RequestParam(required = false) Integer size,
+      @RequestParam(required = false) String ids) {
+    List<Long> idList = parseIds(ids);
+    // ids 를 줬는데 쓸 수 있는 값이 하나도 없으면 「조건 없음」으로 풀어 엉뚱한 보고자를 돌려주지 않고 빈 목록을 준다.
+    if (ids != null && !ids.isBlank() && idList.isEmpty()) {
+      return ResponseEntity.ok(List.of());
+    }
+    return ResponseEntity.ok(
+        issueSearchService.listReporters((Long) auth.getPrincipal(), key, search, size, idList));
+  }
+
+  /** 쉼표 목록 → id(최대 50개, 중복·숫자 아닌 값 무시). */
+  private static List<Long> parseIds(String ids) {
+    return SearchParams.csv(ids).stream()
+        .filter(s -> s.matches("\\d{1,18}"))
+        .map(Long::valueOf)
+        .distinct()
+        .limit(50)
+        .toList();
   }
 
   /** 신규 이슈 생성. 응답 필드는 그대로이고 화면 주소 url 이 붙는다(WP-1523). */

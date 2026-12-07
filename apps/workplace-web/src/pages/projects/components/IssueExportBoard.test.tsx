@@ -16,7 +16,7 @@ function handlers(groups: { key: string; count: number }[]) {
   return [
     http.get(`${API}/statuses`, () => HttpResponse.json(seedStatuses())),
     http.get(`${API}/members`, () => HttpResponse.json([createMember({ userId: 1, username: 'testuser', name: '테스트 사용자' })])),
-    ...['labels', 'types', 'cycles', 'components', 'versions'].map((sub) => http.get(`${API}/${sub}`, () => HttpResponse.json([]))),
+    ...['labels', 'types', 'cycles', 'components', 'versions', 'issues/reporters'].map((sub) => http.get(`${API}/${sub}`, () => HttpResponse.json([]))),
     http.get(`${API}/issues/group-counts`, () => HttpResponse.json({ groupBy: 'status', groups })),
   ]
 }

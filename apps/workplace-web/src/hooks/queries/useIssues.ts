@@ -8,6 +8,7 @@ import { issuesApi } from '../../api/issues';
 import { handleApiError } from '../../lib/api-error';
 import type { CreateIssueRequest } from '../../types/issue';
 import { invalidateParentDetail } from './parentDetailInvalidation';
+import { issueReporterKeys } from './useIssueReporterOptions';
 import { projectOverviewKey } from './useProjectOverview';
 import { refreshStatusesIfGone } from './useProjectStatuses';
 
@@ -33,6 +34,8 @@ export function useCreateIssue(projectKey: string) {
       // 하위로 만들면 부모 상세의 「하위 포함」 합계(하위 수·값)가 바뀐다(WP-2307) — 응답의 부모로 찾는다.
       if (created) invalidateParentDetail(qc, projectKey, created.number, [created.parent]);
       qc.invalidateQueries({ queryKey: issueKeys.search(projectKey) });
+      // 새 이슈의 보고자(본인·AI)가 보고자 필터 후보에 바로 나오게 한다(WP-2493).
+      qc.invalidateQueries({ queryKey: issueReporterKeys.all(projectKey) });
       // 개요 화면에 머문 채 만들어도 열린 이슈 수·활동이 바로 바뀌게 개요도 무효화한다(WP-1652).
       qc.invalidateQueries({ queryKey: projectOverviewKey(projectKey) });
     },
@@ -61,6 +64,8 @@ export function useDeleteIssue(
       // 지운 이슈의 상세는 무효화(재조회)하지 않고 캐시에서 지운다(WP-2036) — 무효화하면 상세가 닫히기 전에
       // 다시 가져와 잠깐 「찾을 수 없음」과 헛 GET(404)이 난다. 선례: useIssueRowMutations 의 useRemoveIssue.
       qc.removeQueries({ queryKey: issueKeys.detail(projectKey, number) });
+      // 마지막 이슈를 지우면 그 보고자가 후보에서 빠진다(WP-2493).
+      qc.invalidateQueries({ queryKey: issueReporterKeys.all(projectKey) });
       // 지운 뒤 개요의 열린 이슈 수·활동이 바로 바뀌게 개요도 무효화한다(WP-1652).
       qc.invalidateQueries({ queryKey: projectOverviewKey(projectKey) });
       toast.success(messages?.success ?? '이슈를 삭제했습니다');
