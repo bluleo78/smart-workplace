@@ -183,11 +183,24 @@ describe('노트', () => {
     for (const [name, args] of [
       ['get_wiki_page', { pageId: 5 }],
       ['create_wiki_page', { spaceId: 1, title: 'N' }],
-      ['update_wiki_page', { pageId: 5, version: 3, body: 'c' }],
+      // WP-2505: 저장 응답은 줄인 뷰({pageId, version…})라 updatedAt 이 없다 — returnBody 로 상세를 받을 때는 지금처럼 updatedBy 만 빠지고 updatedAt 이 남는다.
+      ['update_wiki_page', { pageId: 5, version: 3, body: 'c', returnBody: true }],
     ] as const) {
       const body = out(await find(tools, name).handler(args));
       expect(userIdLeaks(body), name).toEqual([]);
       expect(body, name).toMatchObject({ version: expect.any(Number), updatedAt: 't' });
+    }
+  });
+
+  it('WP-2505: update_wiki_page 기본 응답(본문 없음)·edit_wiki_page 응답에도 숫자 사용자 ID 가 없다', async () => {
+    for (const [name, args] of [
+      ['update_wiki_page', { pageId: 5, version: 3, body: 'c' }],
+      ['edit_wiki_page', { pageId: 5, edits: [{ oldText: 'b', newText: 'c' }] }],
+    ] as const) {
+      const body = out(await find(tools, name).handler(args));
+      expect(userIdLeaks(body), name).toEqual([]);
+      expect(body, name).toMatchObject({ pageId: 5, version: expect.any(Number) });
+      expect(body, name).not.toHaveProperty('body');
     }
   });
 });

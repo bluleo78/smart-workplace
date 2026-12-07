@@ -473,7 +473,7 @@ describe('프로필 구성', () => {
       'get_issue_detail', 'list_issues', 'add_comment', 'update_comment', 'create_issue', 'update_issue',
       'unassign_self', 'link_issues', 'react', 'add_issue_relation', 'remove_issue_relation',
       // 노트
-      'list_wiki_spaces', 'search_wiki', 'get_wiki_page', 'create_wiki_page', 'update_wiki_page',
+      'list_wiki_spaces', 'search_wiki', 'get_wiki_page', 'create_wiki_page', 'update_wiki_page', 'edit_wiki_page',
       'list_wiki_pages', 'list_wiki_backlinks', 'list_my_wiki_pages', // WP-1766: 내 최근·즐겨찾기 노트
       // 캘린더
       'list_events', 'get_event', 'propose_create_event', 'propose_update_event', 'propose_delete_event',

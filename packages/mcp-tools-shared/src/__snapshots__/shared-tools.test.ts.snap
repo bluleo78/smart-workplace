@@ -30,6 +30,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "dismiss_mail_todo": "write",
   "draft_issue_from_mail": "read",
   "draft_mail_reply": "read",
+  "edit_wiki_page": "write",
   "export_issues": "write",
   "flag_mail": "write",
   "get_agent_availability": "read",
@@ -1250,6 +1251,56 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       },
       "required": [
         "messageId",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "edit_wiki_page",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "edits": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "type": "string",
+              },
+              "newText": {
+                "type": "string",
+              },
+              "oldText": {
+                "type": "string",
+              },
+              "section": {
+                "type": "string",
+              },
+            },
+            "type": "object",
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array",
+        },
+        "pageId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
+        },
+        "returnBody": {
+          "type": "boolean",
+        },
+        "version": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "pageId",
+        "edits",
       ],
       "type": "object",
     },
@@ -4664,6 +4715,9 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991,
           "type": "integer",
+        },
+        "returnBody": {
+          "type": "boolean",
         },
         "title": {
           "maxLength": 255,

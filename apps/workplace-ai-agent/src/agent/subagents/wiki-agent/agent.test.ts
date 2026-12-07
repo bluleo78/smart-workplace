@@ -21,6 +21,7 @@ describe('wiki-agent 정의', () => {
       'mcp__workplace__list_my_wiki_pages', // WP-1766: 내 최근·즐겨찾기 노트
       'mcp__workplace__create_wiki_page',
       'mcp__workplace__update_wiki_page',
+      'mcp__workplace__edit_wiki_page', // WP-2505: 부분 수정
       'mcp__workplace__move_wiki_page', // #855: 페이지 이동
       'mcp__workplace__restore_wiki_revision', // WP-357: 이전 판 복원(직접 실행)
       'mcp__workplace__propose_delete_wiki_page', // #856: 페이지 삭제 제안

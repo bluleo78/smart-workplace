@@ -147,6 +147,7 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   update_project_meta: ['write', true, true, false],
   update_user_group: ['write', true, true, false],
   update_wiki_page: ['write', true, false, false],
+  edit_wiki_page: ['write', true, false, false],
   watch_issue: ['write', true, true, false],
 };
 
