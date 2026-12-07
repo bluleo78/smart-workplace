@@ -1,17 +1,17 @@
 // 이슈의 워크플로우 실행 API — 「AI 작업 단계」 카드·시작 창·이동 창이 함께 쓰는 조회·시작·이동·조치 훅(WP-1989).
 // 정의(편집·게시)는 lib/workflows.ts, 여기는 이슈 하나에 걸린 실행이다. 응답 모양은 서버 IssueWorkflowView 와 같다.
-import { skipToken, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, skipToken, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { client } from '@/api/client'
 import { issueWorkflowKeys } from '@/hooks/queries/issueWorkflowKeys'
 import { issueKeys } from '@/hooks/queries/useIssues'
 import { workflowRunKeys } from '@/hooks/queries/workflowRunKeys'
-import { extractApiError, extractApiErrorCode } from '@/lib/api-error'
+import { apiErrorResponse, extractApiError, extractApiErrorCode } from '@/lib/api-error'
 import { formatTodayOrMonthDayClock } from '@/lib/formatters'
 import { objectParticle, subjectParticle } from '@/lib/utils'
 
 import type { SuspendReason } from './suspendReason'
-import { useProjectWorkflows, type WorkflowSummary } from './workflows'
+import { type MigrationReason, useProjectWorkflows, type WorkflowSummary } from './workflows'
 
 // 멈춘 까닭 타입·문구는 의존성 없는 lib/suspendReason 에 있다 — 기존 import 경로가 그대로 되도록 다시 내보낸다(WP-2362).
 export { type SuspendReason, suspendReasonText, UNRESPONSIVE_LABEL } from './suspendReason'
@@ -287,29 +287,40 @@ export function useIssueWorkflow(issueId: number | undefined) {
 }
 
 /**
+ * 워크플로우 실행이 바뀐 뒤 낡는 화면을 모두 무효화한다 — 한 건 옮기기·시작·조치(useIssueWorkflowRefresh)와 일괄 옮기기 창이 함께 쓴다.
+ * issueId 가 있으면 그 이슈의 실행만, 없으면 모든 이슈의 실행을 무효화한다. projectKey 도 같아서 모르면 모든 이슈 상세(['issues', *, 'detail'])를 고른다.
+ */
+export function invalidateWorkflowRunViews(qc: QueryClient, opts: { issueId?: number; projectKey?: string }) {
+  const { issueId, projectKey } = opts
+  qc.invalidateQueries({ queryKey: issueId !== undefined ? issueWorkflowKey(issueId) : issueWorkflowKeys.all })
+  qc.invalidateQueries(
+    projectKey !== undefined
+      ? { queryKey: issueKeys.details(projectKey) }
+      : { predicate: (q) => q.queryKey[0] === issueKeys.all[0] && q.queryKey[2] === 'detail' },
+  )
+  // 실행 목록·상세·집계와 내 차례도 새로 읽는다(배너·조치로 옮긴 뒤 다른 화면이 낡지 않게).
+  qc.invalidateQueries({ queryKey: workflowRunKeys.all })
+  qc.invalidateQueries({ queryKey: workflowRunKeys.myTurns() })
+  // AI 위임 작업 목록·건수의 「조치 필요」·「답변 필요」 행도 실행 상태에서 계산하므로 조치·이동 뒤 낡지 않게 함께 새로 읽는다(WP-2362).
+  qc.invalidateQueries({ queryKey: ['ai-tasks'] })
+  // 워크플로우 탭의 「진행 중인 실행 N개」·탭 수·게시 이력의 「실행 N개」는 버전 요약(activeRuns)이라 실행이 끝나거나 옮겨지면 같이 낡는다.
+  // 워크플로우 id 를 모를 수 있어 workflowKeys.versions 모양(['workflows','detail',<id>,'versions'], 길이 4)만 고른다.
+  // 길이 5 인 버전 본문(workflowKeys.version)과 정의 상세는 불변·무관해 다시 읽지 않는다.
+  qc.invalidateQueries({
+    predicate: (q) => {
+      const k = q.queryKey
+      return k.length === 4 && k[0] === 'workflows' && k[1] === 'detail' && k[3] === 'versions'
+    },
+  })
+}
+
+/**
  * 시작·이동·조치가 끝난 뒤 새로 읽기 — 워크플로우 카드·배너와 이슈 상세(활동 등)를 함께 무효화한다.
  * refreshIfStale 은 「그사이 단계가 바뀜(WORKFLOW_STALE)」 오류일 때만 새로 읽는다(낡은 화면을 바로잡게).
  */
 function useIssueWorkflowRefresh(issueId: number, projectKey: string) {
   const qc = useQueryClient()
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: issueWorkflowKey(issueId) })
-    qc.invalidateQueries({ queryKey: issueKeys.details(projectKey) })
-    // 실행 목록·상세·집계와 내 차례도 새로 읽는다(배너·조치로 옮긴 뒤 다른 화면이 낡지 않게).
-    qc.invalidateQueries({ queryKey: workflowRunKeys.all })
-    qc.invalidateQueries({ queryKey: workflowRunKeys.myTurns() })
-    // AI 위임 작업 목록·건수의 「조치 필요」·「답변 필요」 행도 실행 상태에서 계산하므로 조치·이동 뒤 낡지 않게 함께 새로 읽는다(WP-2362).
-    qc.invalidateQueries({ queryKey: ['ai-tasks'] })
-    // 워크플로우 탭의 「진행 중인 실행 N개」·탭 수는 버전 요약(activeRuns)의 합계라 실행이 끝나거나 옮겨지면 같이 낡는다.
-    // 이슈 화면은 워크플로우 id 를 모를 수 있어 workflowKeys.versions 모양(['workflows','detail',<id>,'versions'], 길이 4)만 고른다.
-    // 길이 5 인 버전 본문(workflowKeys.version)과 정의 상세는 불변·무관해 다시 읽지 않는다.
-    qc.invalidateQueries({
-      predicate: (q) => {
-        const k = q.queryKey
-        return k.length === 4 && k[0] === 'workflows' && k[1] === 'detail' && k[3] === 'versions'
-      },
-    })
-  }
+  const refresh = () => invalidateWorkflowRunViews(qc, { issueId, projectKey })
   const refreshIfStale = (e: unknown) => {
     if (extractApiErrorCode(e) === 'WORKFLOW_STALE') refresh()
   }
@@ -441,6 +452,37 @@ export function useRecoverIssueWorkflow(issueId: number, projectKey: string, pur
       refreshIfStale(e)
     },
   })
+}
+
+/** 이슈 워크플로우 옮기기 응답 — dryRun 이면 migrated 는 「옮길 수 있음」 여부이고 workflow 는 그대로다. */
+export interface WorkflowMigrateResult {
+  fromVersionNo: number
+  toVersionNo: number
+  dryRun: boolean
+  migrated: boolean
+  workflow: IssueWorkflowView
+}
+
+/**
+ * 이 실행을 최신 게시 버전으로 옮긴다(WP-2491, 관리자만). dryRun 은 호환 검사만 하므로 화면을 새로 읽지 않고,
+ * 실제로 옮기면 이슈 워크플로우·실행·버전 쿼리를 refresh 로 새로 읽는다. 낡은 화면(STALE)이면 새로 읽는다.
+ * 호환 안 됨 422 는 호출한 쪽이 {@link migrationReasonsOf} 로 까닭을 읽는다.
+ */
+export function useMigrateIssueWorkflow(issueId: number, projectKey: string) {
+  const { refresh, refreshIfStale } = useIssueWorkflowRefresh(issueId, projectKey)
+  return useMutation({
+    mutationFn: (v: { expectedRevision: number; dryRun: boolean }) =>
+      client.post<WorkflowMigrateResult>(`/issues/${issueId}/workflow/migrate`, v).then((r) => r.data),
+    onSuccess: (data) => (data.dryRun ? undefined : refresh()),
+    onError: refreshIfStale,
+  })
+}
+
+/** 옮기기 422 WORKFLOW_MIGRATE_INCOMPATIBLE 의 까닭 목록 — 다른 오류면 null. errors 타입이 문자열 맵이라 reasons 는 캐스팅해 읽는다. */
+export function migrationReasonsOf(e: unknown): MigrationReason[] | null {
+  if (extractApiErrorCode(e) !== 'WORKFLOW_MIGRATE_INCOMPATIBLE') return null
+  const reasons = (apiErrorResponse(e)?.errors as unknown as { reasons?: unknown } | undefined)?.reasons
+  return Array.isArray(reasons) ? (reasons as MigrationReason[]) : null
 }
 
 /**

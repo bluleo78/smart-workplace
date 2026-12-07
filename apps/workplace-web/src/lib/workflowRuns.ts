@@ -2,6 +2,7 @@
 // 이슈 하나에 걸린 실행의 시작·이동·조치는 lib/workflow.ts, 정의 편집·게시는 lib/workflows.ts. 응답 모양은 서버 WorkflowRunPage·WorkflowRunDetail·MyWorkflowTurn 과 같다.
 import { MENTION_TOKEN } from '@/components/mentions/chatMarkdown'
 
+import { withRo } from './utils'
 import {
   ACTIVE_RUN_STATUSES,
   isQuestionPathNode,
@@ -152,9 +153,9 @@ export function latestLimitWaitForVisit(events: readonly WorkflowRunEvent[], vis
   return { agentNames: limitAgentNames(newest.payload), resetsAt: typeof resetsAt === 'string' ? resetsAt : null }
 }
 
-/** 이동 기록에 섞는 이벤트 줄 — unresponsive(담당 AI 반응 없음) · resumed(자동 재개, WP-2347) · limitWait·limitCleared(사용 한도 대기·풀림, WP-2402). */
+/** 이동 기록에 섞는 이벤트 줄 — unresponsive(담당 AI 반응 없음) · resumed(자동 재개, WP-2347) · limitWait·limitCleared(사용 한도 대기·풀림, WP-2402) · migrated(게시 버전으로 옮김, WP-2491). */
 export interface RunLogEvent {
-  kind: 'unresponsive' | 'resumed' | 'limitWait' | 'limitCleared'
+  kind: 'unresponsive' | 'resumed' | 'limitWait' | 'limitCleared' | 'migrated'
   id: string
   at: string
   text: string
@@ -163,7 +164,7 @@ export interface RunLogEvent {
 /**
  * 실행 이벤트를 이동 기록 줄로 바꾼다 — NODE_UNRESPONSIVE 는 「담당 AI 반응 없음 — 설명」(설명 없으면 뺌),
  * NODE_RESUMED(WP-2347, 반응 없음으로 멈춘 실행을 담당 AI 보고·이동이 푼 것)는 「자동 재개 — 사유」,
- * NODE_LIMIT_WAIT·NODE_LIMIT_CLEARED(WP-2402)는 「사용 한도 대기 — …」·「사용 한도 풀림 — …」. 그 밖의 종류는 뺀다.
+ * NODE_LIMIT_WAIT·NODE_LIMIT_CLEARED(WP-2402)는 「사용 한도 대기 — …」·「사용 한도 풀림 — …」. VERSION_MIGRATED(WP-2491)는 「버전 2 → 3으로 옮김 · 누가」. 그 밖의 종류는 뺀다.
  * 초기화 시각은 오늘이면 HH:mm, 다른 날이면 M월 d일 HH:mm 로 적는다. now 는 「오늘」을 고정하려는 테스트용.
  */
 export function runLogEvents(events: readonly WorkflowRunEvent[], now: Date = new Date()): RunLogEvent[] {
@@ -188,6 +189,14 @@ export function runLogEvents(events: readonly WorkflowRunEvent[], now: Date = ne
     } else if (e.type === 'NODE_LIMIT_CLEARED') {
       const text = e.payload?.['via'] === 'alive' ? '사용 한도 풀림 — 담당이 일을 시작함' : '사용 한도 풀림 — 다시 깨움'
       lines.push({ kind: 'limitCleared', id: `ev-${e.id}`, at: e.at, text })
+    } else if (e.type === 'VERSION_MIGRATED') {
+      // 「버전 2 → 3으로 옮김 · 누가」 — 버전 번호가 숫자가 아니면 뜻을 알 수 없어 줄을 뺀다.
+      const from = e.payload?.['fromVersionNo']
+      const to = e.payload?.['toVersionNo']
+      if (typeof from === 'number' && typeof to === 'number') {
+        const who = e.actor?.name ? ` · ${e.actor.name}` : ''
+        lines.push({ kind: 'migrated', id: `ev-${e.id}`, at: e.at, text: `버전 ${from} → ${withRo(to)} 옮김${who}` })
+      }
     }
   }
   return lines

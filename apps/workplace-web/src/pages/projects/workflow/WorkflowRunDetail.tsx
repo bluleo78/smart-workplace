@@ -62,15 +62,16 @@ interface Props {
   onBack: () => void
 }
 
-/** 중립색 이벤트 줄 모양 — 자동 재개·한도 대기·풀림이 함께 쓴다. */
+/** 중립색 이벤트 줄 모양 — 자동 재개·한도 대기·풀림·버전 옮김이 함께 쓴다. */
 const NEUTRAL_RUN_LOG_STYLE = { dot: 'bg-muted-foreground/60', text: '' }
 
-/** 이동 기록 이벤트 줄의 종류별 모양 — 반응 없음은 경고색, 자동 재개(WP-2347)·한도 대기·풀림(WP-2402)은 중립색. */
+/** 이동 기록 이벤트 줄의 종류별 모양 — 반응 없음은 경고색, 자동 재개(WP-2347)·한도 대기·풀림(WP-2402)·버전 옮김(WP-2491)은 중립색. */
 const RUN_LOG_EVENT_STYLE: Record<RunLogEvent['kind'], { testId: string; dot: string; text: string }> = {
   unresponsive: { testId: 'run-move-unresponsive', dot: 'bg-destructive', text: 'text-destructive' },
   resumed: { testId: 'run-move-resumed', ...NEUTRAL_RUN_LOG_STYLE },
   limitWait: { testId: 'run-move-limit-wait', ...NEUTRAL_RUN_LOG_STYLE },
   limitCleared: { testId: 'run-move-limit-cleared', ...NEUTRAL_RUN_LOG_STYLE },
+  migrated: { testId: 'run-move-migrated', ...NEUTRAL_RUN_LOG_STYLE },
 }
 
 /** 가운데 칸 공통 모양 — 넓은 폭에서 칸 안에서 스크롤하고 왼쪽 경계선을 긋는다(세 칸 보기, WP-2237). */

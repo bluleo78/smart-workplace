@@ -23,6 +23,7 @@ import { useRestoreFocusAfterAction } from '@/hooks/useRestoreFocusAfterAction'
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
 import { apiErrorResponse, apiErrorStatus, extractApiError, extractApiErrorCode, isConflictError } from '@/lib/api-error'
+import { withEul } from '@/lib/utils'
 import { ACTIVE_RUN_STATUSES } from '@/lib/workflow'
 import type { WorkflowDraftSession } from '@/lib/workflowDraftSessions'
 import {
@@ -37,6 +38,7 @@ import { useProjectTabs } from '../tabs/ProjectTabsContext'
 import type { ProjectWorkflowContext } from '../tabs/ProjectTabsLayout'
 import type { DrawerState, GraphProblems } from './drawerModel'
 import { addAskPath, parseWorkflowGraph } from './graphYaml'
+import { MigrateRunsDialog } from './MigrateRunsDialog'
 import { PublishDialog } from './PublishDialog'
 import { HEADER_NARROW_WIDTH, useNarrowWidth } from './useNarrowWidth'
 import { WorkflowCanvas } from './WorkflowCanvas'
@@ -384,6 +386,8 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   // 게시 응답의 번호와 확인한 원문을 먼저 쓰고, 게시본 상세는 서버에서 다시 받는다.
   const activeVersionNo = Math.max(publishedHere?.versionNo ?? 0, activeVersion?.no ?? 0) || null
   const versions = useWorkflowVersions(id, activeVersionNo !== null || view === 'versions')
+  // 실행 옮기기 창(WP-2491) — undefined 는 닫힘, null 은 이전 버전 전체, 숫자는 그 버전만.
+  const [migrateFrom, setMigrateFrom] = useState<number | null | undefined>(undefined)
   const publishedByThisEditor = publishedHere?.versionNo === activeVersionNo
   const needsPublishedVersion = !canManage || view === 'graph' || !publishedByThisEditor
   const published = useWorkflowVersion(id, needsPublishedVersion ? activeVersionNo : null)
@@ -500,9 +504,12 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
         void queryClient.invalidateQueries({ queryKey: workflowKeys.list(projectId) })
         const count = result.runningRunsOnOlderVersions
         if (count > 0) {
-          toast.success('버전 ' + result.versionNo + ' 게시 완료 · 실행 ' + count + '개는 기존 버전에서 계속됩니다.')
+          // 이전 버전에서 진행 중인 실행을 바로 최신으로 옮길 수 있게 토스트에 단추를 단다(WP-2491).
+          toast.success('버전 ' + result.versionNo + ' 게시 완료 · 실행 ' + count + '건이 이전 버전에서 진행 중', {
+            action: canManage ? { label: '옮기기', onClick: () => setMigrateFrom(null) } : undefined,
+          })
         } else {
-          toast.success('버전 ' + result.versionNo + '을 게시했습니다.')
+          toast.success(`버전 ${withEul(result.versionNo)} 게시했습니다.`)
         }
       } catch (error) {
         if (generation !== getWorkflowDraftGeneration()) throw error
@@ -910,9 +917,16 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
           canManage={canManage}
           busy={busy || conflict}
           expectedDraftUpdatedAt={expected}
+          activeVersionNo={activeVersionNo}
+          onMigrate={(fromVersionNo) => setMigrateFrom(fromVersionNo)}
           onRestore={(versionNo, expectedDraftUpdatedAt) => write.mutate({ type: 'restore', versionNo, expectedDraftUpdatedAt })}
         />
       </TabsContent>
+      {/* 열 때마다 새로 마운트해 지난 검사 결과가 남지 않게 한다. */}
+      {canManage && migrateFrom !== undefined && (
+        <MigrateRunsDialog open onOpenChange={(open) => { if (!open) setMigrateFrom(undefined) }}
+          workflowId={id} fromVersionNo={migrateFrom ?? null} toVersionNo={activeVersionNo ?? 0} />
+      )}
       {/* 바닥 저장 줄(좁은 폭) — 되돌리기·초안 저장·게시 */}
       {showBottomBar && (
         <div data-testid="workflow-bottom-bar" data-workflow-chrome="" className="flex shrink-0 flex-wrap items-center gap-2 border-t bg-background p-2">

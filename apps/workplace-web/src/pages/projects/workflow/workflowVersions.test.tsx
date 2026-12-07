@@ -81,3 +81,25 @@ it('restore_confirmationUsesOpenedDraftTimestamp', async () => {
   expect(await screen.findByRole('button', { name: '최신 초안 불러오기' })).toBeVisible()
   expect(restoredBody).toEqual({ expectedDraftUpdatedAt: draftTime })
 })
+
+// 게시 이력 줄의 「최신 버전으로 옮기기」(WP-2491) — 최신이 아니고 진행 중 실행이 있는 버전의 관리자 줄에만.
+it('migrateButton_onlyOlderVersionWithRunsForManager', async () => {
+  const { WorkflowVersions } = await import('./WorkflowVersions')
+  const { renderWithProviders } = await import('@/test/renderWithProviders')
+  const versions = { isPending: false, data: [
+    { versionNo: 3, createdAt: draftTime, createdBy: null, activeRuns: 0 },
+    { versionNo: 2, createdAt: draftTime, createdBy: null, activeRuns: 2 },
+    { versionNo: 1, createdAt: draftTime, createdBy: null, activeRuns: 0 },
+  ] } as never
+  const onMigrate = vi.fn()
+  const view = (canManage: boolean) => <WorkflowVersions id={42} versions={versions} canManage={canManage} busy={false}
+    expectedDraftUpdatedAt={draftTime} activeVersionNo={3} onRestore={() => {}} onMigrate={onMigrate} />
+  const { rerender } = renderWithProviders(view(true))
+  const buttons = screen.getAllByRole('button', { name: '최신 버전으로 옮기기' })
+  expect(buttons).toHaveLength(1)
+  expect(within(screen.getByRole('row', { name: /버전 2/ })).getByRole('button', { name: '최신 버전으로 옮기기' })).toBeVisible()
+  fireEvent.click(buttons[0])
+  expect(onMigrate).toHaveBeenCalledWith(2)
+  rerender(view(false))
+  expect(screen.queryByRole('button', { name: '최신 버전으로 옮기기' })).not.toBeInTheDocument()
+})

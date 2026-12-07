@@ -2215,3 +2215,41 @@ it('지정표를 받기 전에 편집을 시작하면 지정표가 온 뒤 한 �
   expect(await screen.findByRole('button', { name: '검사 결과 경고 1' })).toBeVisible()
   expect(validates).toBe(1)
 })
+
+// 게시 토스트(WP-2491) — 이전 버전에 진행 중 실행이 있으면 「옮기기」 단추를 달고, 없으면 기존 문구.
+async function publishWithRuns(runningRunsOnOlderVersions: number) {
+  renderWorkflow()
+  const toastSuccess = vi.spyOn(toast, 'success').mockImplementation(() => 1)
+  onTestFinished(() => { toastSuccess.mockRestore() })
+  server.use(
+    http.get('/api/v1/workflows/42/versions/2', () => HttpResponse.json({ versionNo: 2, sourceYaml: 'name: 게시본과 다른 원문', model: { nodes: [] } })),
+    http.post('/api/v1/workflows/42/publish', () => HttpResponse.json({ versionNo: 3, runningRunsOnOlderVersions })),
+  )
+  const openPublish = await screen.findByRole('button', { name: '게시' })
+  await waitFor(() => expect(openPublish).toBeEnabled())
+  fireEvent.click(openPublish)
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '게시' }))
+  await waitFor(() => expect(toastSuccess).toHaveBeenCalled())
+  return toastSuccess
+}
+
+it('publishToast_withOlderRuns_hasMigrateAction', async () => {
+  const toastSuccess = await publishWithRuns(2)
+  const [message, options] = toastSuccess.mock.calls[0]
+  expect(message).toBe('버전 3 게시 완료 · 실행 2건이 이전 버전에서 진행 중')
+  expect((options as { action: { label: string } }).action.label).toBe('옮기기')
+})
+
+it('publishToast_noOlderRuns_keepsPlainMessage', async () => {
+  const toastSuccess = await publishWithRuns(0)
+  expect(toastSuccess.mock.calls[0][0]).toBe('버전 3을 게시했습니다.')
+})
+
+it('publishToast_migrateAction_opensDialog', async () => {
+  const toastSuccess = await publishWithRuns(2)
+  server.use(http.post('/api/v1/workflows/42/runs/migrate', () => HttpResponse.json({ toVersionNo: 3, dryRun: true, migrated: [], rejected: [], remaining: 0 })))
+  const action = (toastSuccess.mock.calls[0][1] as unknown as { action: { onClick: () => void } }).action
+  act(() => action.onClick())
+  expect(await screen.findByText('이전 버전 실행 옮기기')).toBeVisible()
+  expect(screen.getByText(/버전 3을 따릅니다/)).toBeVisible()
+})

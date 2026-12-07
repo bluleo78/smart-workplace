@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { andParticle, cn, directionParticle, displayNameOf, euroRo, initialOf, objectParticle, subjectParticle, usernameHandle } from './utils'
+import { andParticle, cn, directionParticle, displayNameOf, euroRo, initialOf, objectParticle, subjectParticle, usernameHandle, withEul, withRo } from './utils'
 
 describe('cn — 줄바꿈 클래스 병합 (WP-1073)', () => {
   it('break-words(overflow-wrap)는 break-keep(word-break)과 함께 남는다 — 지워지면 긴 제목이 넘친다', () => {
@@ -121,5 +121,30 @@ describe('displayNameOf (WP-1897)', () => {
 
   it('공백뿐인 이름은 없는 것으로 보고 아이디를 쓴다(서버 멘션 라벨과 같은 규칙)', () => {
     expect(displayNameOf({ name: '   ', username: 'admin@work-loop.local' })).toBe('admin@work-loop.local')
+  })
+})
+
+// WP-2491: 버전 번호 뒤 조사 — 끝자리 0·3·6 은 「으로」, 그 밖은 「로」.
+describe('withRo', () => {
+  it('withRo_byLastDigit', () => {
+    expect(withRo(1)).toBe('1로')
+    expect(withRo(2)).toBe('2로')
+    expect(withRo(3)).toBe('3으로')
+    expect(withRo(6)).toBe('6으로')
+    expect(withRo(7)).toBe('7로')
+    expect(withRo(10)).toBe('10으로')
+    expect(withRo(12)).toBe('12로')
+    expect(withRo(20)).toBe('20으로')
+  })
+})
+
+describe('withEul', () => {
+  it('withEul_byLastDigit', () => {
+    // 받침 있는 끝자리(영·일·삼·육·칠·팔)는 을, 받침 없는 2·4·5·9 는 를
+    expect(withEul(2)).toBe('2를')
+    expect(withEul(3)).toBe('3을')
+    expect(withEul(10)).toBe('10을')
+    expect(withEul(1)).toBe('1을')
+    expect(withEul(9)).toBe('9를')
   })
 })

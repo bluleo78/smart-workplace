@@ -80,6 +80,23 @@ export function euroRo(word: string) {
   return jong === 0 || jong === 8 ? '로' : '으로';
 }
 
+/** 숫자 끝자리를 한국어로 읽을 때의 받침 — 'none'(받침 없음: 이·사·오·구), 'rieul'(ㄹ받침: 일·칠·팔), 'other'(영·삼·육). */
+function digitJong(n: number): 'none' | 'rieul' | 'other' {
+  const d = Math.abs(n) % 10;
+  if ([0, 3, 6].includes(d)) return 'other';
+  return [1, 7, 8].includes(d) ? 'rieul' : 'none';
+}
+
+/** 숫자 뒤 방향 조사 — 받침 없음·ㄹ받침(1·7·8)은 「로」, 그 밖의 받침(0·3·6)은 「으로」. 숫자를 붙여 돌려준다(예: 3 → 3으로). */
+export function withRo(n: number): string {
+  return digitJong(n) === 'other' ? `${n}으로` : `${n}로`;
+}
+
+/** 숫자 뒤 목적격 조사 — 받침 있음(0·1·3·6·7·8)이면 「을」, 받침 없는 2·4·5·9 는 「를」. 숫자를 붙여 돌려준다(예: 3 → 3을). */
+export function withEul(n: number): string {
+  return digitJong(n) === 'none' ? `${n}를` : `${n}을`;
+}
+
 /** 이름 앞의 법인 표기 — (주)·(유)·(재)·(사) 괄호형과 ㈜·㈲ 합자. 이니셜 계산에서만 건너뛴다. */
 const LEGAL_ENTITY_PREFIX = /^(?:\([주유재사]\)|[㈜㈲])\s*/u
 

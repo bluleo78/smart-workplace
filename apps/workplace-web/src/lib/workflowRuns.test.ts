@@ -463,6 +463,14 @@ describe('runLogEvents', () => {
     const lines = runLogEvents([ev(12, 'NODE_LIMIT_CLEARED', { nodeRunId: 2, agents: [], via: 'alive' })])
     expect(lines).toEqual([{ kind: 'limitCleared', id: 'ev-12', at: '2026-11-20T01:40:00Z', text: '사용 한도 풀림 — 담당이 일을 시작함' }])
   })
+  // WP-2491: 게시 버전으로 옮긴 실행 기록 줄.
+  it('runLogEvents_versionMigrated_showsFromToAndActor', () => {
+    const actor = { id: 1, username: 'kim', name: '김관리' }
+    const e = { id: 7, type: 'VERSION_MIGRATED', payload: { fromVersionNo: 2, toVersionNo: 3 }, actor, at: '2026-11-20T01:40:00Z' }
+    expect(runLogEvents([e])).toEqual([{ kind: 'migrated', id: 'ev-7', at: '2026-11-20T01:40:00Z', text: '버전 2 → 3으로 옮김 · 김관리' }])
+    expect(runLogEvents([{ ...e, actor: null }])[0].text).toBe('버전 2 → 3으로 옮김')
+    expect(runLogEvents([{ ...e, payload: { fromVersionNo: '2', toVersionNo: 3 } }])).toEqual([])
+  })
 })
 
 // WP-2344 — 「볼 것」 한 줄 요약

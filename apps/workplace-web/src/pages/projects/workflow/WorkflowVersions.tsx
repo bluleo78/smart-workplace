@@ -14,14 +14,18 @@ export const workflowSelectClass = 'h-8 max-w-full rounded-md border border-inpu
 
 /** 단일 게시 버전은 바꿀 수 없으므로 기준과 비교 대상을 언제든 바꿔 볼 수 있다. */
 export function WorkflowVersions({
-  id, versions, canManage, busy, expectedDraftUpdatedAt, onRestore,
+  id, versions, canManage, busy, expectedDraftUpdatedAt, activeVersionNo, onRestore, onMigrate,
 }: {
   id: number
   versions: ReturnType<typeof useWorkflowVersions>
   canManage: boolean
   busy: boolean
   expectedDraftUpdatedAt: string
+  /** 최신 게시 버전 번호 — 이보다 이전 버전의 실행만 옮길 수 있다. */
+  activeVersionNo: number | null
   onRestore: (versionNo: number, expectedDraftUpdatedAt: string) => void
+  /** 이전 버전의 진행 중 실행을 최신 게시 버전으로 옮기는 창을 연다(창은 바깥이 그린다). */
+  onMigrate: (fromVersionNo: number) => void
 }) {
   const [fromNo, setFromNo] = useState<number | null>(null)
   const [toNo, setToNo] = useState<number | null>(null)
@@ -59,7 +63,12 @@ export function WorkflowVersions({
                 <td className="px-3 py-2 tabular-nums">실행 {version.activeRuns}개</td>
                 {canManage && (
                   <td className="px-3 py-2 text-end">
+                    <div className="inline-flex gap-2">
+                    {activeVersionNo !== null && version.versionNo < activeVersionNo && version.activeRuns > 0 && (
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => onMigrate(version.versionNo)}>최신 버전으로 옮기기</Button>
+                    )}
                     <Button size="sm" variant="outline" disabled={busy} onClick={() => setRestore({ versionNo: version.versionNo, expectedDraftUpdatedAt })}>초안으로 복원</Button>
+                    </div>
                   </td>
                 )}
               </tr>

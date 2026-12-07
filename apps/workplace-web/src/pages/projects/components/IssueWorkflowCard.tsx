@@ -13,7 +13,7 @@ import { useWorkflowRun } from '@/hooks/queries/useWorkflowRuns'
 import { issueChatPath } from '@/lib/agentWork'
 import { buildWorkflowStepRows, type WorkflowStepRow, type WorkflowStepState } from '@/lib/issueWorkflowSteps'
 import { type RecoverDialogHold, useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
-import { cn } from '@/lib/utils'
+import { cn, withRo } from '@/lib/utils'
 import {
   canCancelRunningStatus,
   canReassignStatus,
@@ -21,6 +21,7 @@ import {
   isAskWaiting,
   isLimitWaitStatus,
   isRunEnded,
+  isRunStatusEnded,
   type IssueWorkflowView,
   isWorkflowEnabledProject,
   limitWaitCardText,
@@ -37,6 +38,7 @@ import {
 import { useProjectWorkflows, useWorkflowVersion, type WorkflowModel } from '@/lib/workflows'
 
 import { CancelRunDialog } from '../workflow/CancelRunDialog'
+import { IssueMigrateDialog } from '../workflow/IssueMigrateDialog'
 import { ReassignDialog } from '../workflow/ReassignDialog'
 import { IssuePropertyGroup } from './IssuePropertyGroup'
 import { RecoverActions } from './RecoverActions'
@@ -175,6 +177,46 @@ function CancelRunAction({ issueId, projectKey, run, pending }: { issueId: numbe
 }
 
 /**
+ * 머리 줄 아래 「버전 N로 진행 중 · 버전 M으로 옮기기」 줄과 한 건 옮기기 창(WP-2491).
+ * 왜: 게시해도 진행 중 실행은 시작한 버전에 남는다 — 관리자가 이 실행만 최신 게시 버전으로 옮길 수 있게 한다.
+ * 창은 줄 조건(showLine)과 분리해 열려 있는 동안 계속 그린다 — 다시 읽은 실행이 최신·끝남이 돼 줄이 내려가도 안내가 사라지지 않게.
+ * 열 때의 revision·목표 버전·단계 이름을 고정한다(CancelRunAction 과 같은 방식).
+ */
+function MigrateVersionLine({ issueId, projectKey, run, activeVersionNo, showLine }: { issueId: number; projectKey: string; run: IssueWorkflowView; activeVersionNo: number; showLine: boolean }) {
+  const [opened, setOpened] = useState<{ revision: number; toVersionNo: number; nodeName: string } | null>(null)
+  const { refetch } = useIssueWorkflow(issueId)
+  return (
+    <>
+      {showLine && (
+        <div className="text-xs text-muted-foreground" data-testid="workflow-version-line">
+          {`버전 ${withRo(run.versionNo ?? 0)} 진행 중 · `}
+          <Button
+            type="button" variant="link" size="sm" className="h-auto p-0 text-xs"
+            onClick={() => setOpened({ revision: run.revision, toVersionNo: activeVersionNo, nodeName: run.currentNode?.name ?? run.currentNode?.key ?? '' })}
+          >
+            {`버전 ${withRo(activeVersionNo)} 옮기기`}
+          </Button>
+        </div>
+      )}
+      {opened && (
+        <IssueMigrateDialog
+          open onOpenChange={(o) => { if (!o) setOpened(null) }}
+          issueId={issueId} projectKey={projectKey} revision={opened.revision}
+          toVersionNo={opened.toVersionNo} currentNodeName={opened.nodeName}
+          // 성공 직후 무효화가 이미 같은 조회를 시작했을 수 있어 진행 중이면 합친다(GET 이 두 번 나가지 않게).
+          onDone={() => { void refetch({ cancelRefetch: false }) }}
+          // 새로 읽은 revision 을 창에 돌려준다 — 읽기 실패면 undefined(창이 오류로 멈춘다).
+          onReload={async () => {
+            const r = await refetch({ cancelRefetch: false })
+            return r.isError ? undefined : r.data?.revision
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+/**
  * 단계 행의 점(WP-2160) — 지나온 단계는 ✓, 남은 단계는 흐린 테두리 원, 지금 단계는 실행 상태 색 원
  * (사람 차례=경고, 조치 필요=오류, 그 밖의 지금 상태=AI 강조). 시맨틱 토큰만 쓴다.
  */
@@ -305,6 +347,9 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
   const status = run.status
   const ended = isRunEnded(run)
   const reasonText = suspendReasonText(run.currentNode?.suspendReason)
+  // 최신 게시 버전 — 실행이 그보다 이전 버전이고 진행 중이며 관리자이고 열린 이슈일 때만 옮기기 줄을 그린다(WP-2491).
+  const activeVersionNo = list.data?.find((w) => w.id === workflowId)?.activeVersionNo ?? null
+  const showMigrate = isManager && !closed && status != null && !isRunStatusEnded(status) && run.versionNo != null && activeVersionNo != null && run.versionNo < activeVersionNo
 
   return (
     <div className="space-y-2 text-sm" data-testid="issue-workflow-card">
@@ -336,6 +381,9 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
           </Link>
         </div>
       </div>
+      {isManager && activeVersionNo != null && (
+        <MigrateVersionLine issueId={issueId} projectKey={projectKey} run={run} activeVersionNo={activeVersionNo} showLine={showMigrate} />
+      )}
       {/* 단계 타임라인 — 한 단계 한 줄. 세로 점선으로 이어 붙이고 지나온 점은 ✓, 지금 점은 상태 색, 남은 점은 흐린 테두리. */}
       <ol className="space-y-0 text-sm">
         {rows.map((row, i) => {
