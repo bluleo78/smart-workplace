@@ -41,7 +41,11 @@ class WikiPlainTextTest {
             + "<span style=\"text-decoration: underline; color: var(--wiki-text-red, #dc2626)\">빨강 밑줄</span>"
             + "\n\n</div>\n\n- <div align=\"right\">\n\n  오른쪽 항목\n\n  </div>";
     assertThat(WikiPlainText.fromMarkdown(md)).isEqualTo("가운데 제목 빨강 밑줄 오른쪽 항목");
-    assertThat(WikiPlainText.fromMarkdownKeepingLines(md)).isEqualTo("가운데 제목\n빨강 밑줄\n오른쪽 항목");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(md)).isEqualTo("## 가운데 제목\n빨강 밑줄\n- 오른쪽 항목");
+    assertThat(
+            WikiPlainText.fromMarkdownKeepingLines(
+                "- a\n- <div align=\"right\">\n\n  오른쪽 항목\n\n  </div>\n- c"))
+        .isEqualTo("- a\n- 오른쪽 항목\n- c");
   }
 
   /** 닫는 태그가 없는 스타일(앞부분만 잘라 읽은 본문)은 끝까지 지운다. */
@@ -131,6 +135,145 @@ class WikiPlainTextTest {
   void keeping_lines_variant_keeps_line_breaks() {
     String md =
         "<style data-wp-style>.a{}</style>\n\n# 회의\n\n\n첫  줄\n\n<div class=\"x\">\n\n둘째 줄\n\n</div>";
-    assertThat(WikiPlainText.fromMarkdownKeepingLines(md)).isEqualTo("회의\n첫 줄\n둘째 줄");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(md)).isEqualTo("# 회의\n첫 줄\n둘째 줄");
+  }
+
+  /** WP-2499 — 요약 입력은 목록 깊이를 2칸 들여쓰기로 남긴다. */
+  @Test
+  void keepingLines_preserves_list_depth_with_two_space_indent() {
+    String md =
+        "- 스토리지\n  - SAN LUN passthrough\n    - 티베로 TAC\n  - 스토리지 암호화\n    - 구현 진행중\n- 네트워크";
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(md))
+        .isEqualTo(
+            "- 스토리지\n  - SAN LUN passthrough\n    - 티베로 TAC\n  - 스토리지 암호화\n    - 구현 진행중\n- 네트워크");
+  }
+
+  @Test
+  void keepingLines_depth_is_relative_for_four_space_and_tab_indent() {
+    String md = "* 컴퓨트\n    * zconverter?\n\t\t* veeam\n    * cmp 연계 지원\n1. 공통";
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(md))
+        .isEqualTo("- 컴퓨트\n  - zconverter?\n    - veeam\n  - cmp 연계 지원\n- 공통");
+  }
+
+  @Test
+  void keepingLines_keeps_heading_markers_and_strips_inline_marks() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("## 결정\n- **배포** 확정\n  - [x] 공지"))
+        .isEqualTo("## 결정\n- 배포 확정\n  - 공지");
+  }
+
+  /** 펜스 안의 "- 코드 줄" 은 목록 항목이 아니라 코드 글자 그대로라 깊이 없이 남는다. */
+  @Test
+  void keepingLines_does_not_turn_fenced_code_lines_into_list() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("```\n  - 코드 줄\n```\n- 항목"))
+        .isEqualTo("- 코드 줄\n- 항목");
+  }
+
+  @Test
+  void keepingLines_continuation_paragraph_is_not_a_list_item() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- 항목\n\n  이어지는   문단\n- 다음"))
+        .isEqualTo("- 항목\n  이어지는 문단\n- 다음");
+  }
+
+  @Test
+  void keepingLines_flush_left_paragraph_after_blank_line_ends_the_list() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n- b\n\n일반 문단"))
+        .isEqualTo("- a\n- b\n일반 문단");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n\n일반 문단")).isEqualTo("- a\n일반 문단");
+  }
+
+  @Test
+  void keepingLines_empty_item_swallows_empty_continuations_before_the_first_text() {
+    assertThat(
+            WikiPlainText.fromMarkdownKeepingLines(
+                "- <span></span>\n  <span></span>\n  <span></span>\n  내용"))
+        .isEqualTo("- 내용");
+  }
+
+  @Test
+  void keepingLines_hard_break_continuation_stays_indented() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- 항목\n이어짐\n- 다음"))
+        .isEqualTo("- 항목\n  이어짐\n- 다음");
+  }
+
+  @Test
+  void keepingLines_continuation_is_indented_under_the_current_item_depth() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- 가\n  - 나\n    이어짐\n- 다"))
+        .isEqualTo("- 가\n  - 나\n    이어짐\n- 다");
+  }
+
+  @Test
+  void keepingLines_no_double_space_when_leading_text_was_removed() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- <span style=\"color:red\">빨강</span> 글"))
+        .isEqualTo("- 빨강 글");
+  }
+
+  @Test
+  void keepingLines_normalizes_decomposed_hangul_to_nfc() {
+    String nfd = java.text.Normalizer.normalize("- 테넌트 컨셉", java.text.Normalizer.Form.NFD);
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(nfd)).isEqualTo("- 테넌트 컨셉");
+  }
+
+  @Test
+  void fromMarkdown_single_line_output_is_unchanged_for_lists() {
+    assertThat(WikiPlainText.fromMarkdown("- 가\n  - 나\n## 다")).isEqualTo("가 나 다");
+  }
+
+  /** 한 줄 백틱 묶음은 인라인 코드라 펜스가 아니다 — 뒤 목록의 깊이가 유지돼야 한다. */
+  @Test
+  void keepingLines_one_line_backtick_span_does_not_open_a_fence() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("```a``` 끝\n- 가\n  - 나"))
+        .isEqualTo("``a`` 끝\n- 가\n  - 나");
+  }
+
+  /** 본문에 섞인 자리표시 글자(원문·HTML 엔티티)는 가짜 표시가 되지 않는다 — 들여쓰기가 폭발하면 안 된다. */
+  @Test
+  void keepingLines_injected_marker_chars_do_not_become_marks() {
+    String raw = "\uE0B0\uFFFF 글";
+    String entity = "&#xE0B0;&#xFFFF; 글";
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(raw)).isEqualTo("\uFFFF 글");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(entity)).isEqualTo("\uFFFF 글");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- 가\n" + entity))
+        .isEqualTo("- 가\n  \uFFFF 글");
+    String many = (raw + "\n").repeat(5000) + (entity + "\n").repeat(5000);
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(many).length()).isLessThan(60_000);
+  }
+
+  /** 빈 항목은 지워지고 그 아래 하위 항목은 한 단계 올라온다 — 윗 항목의 자식으로 잘못 붙지 않게. */
+  @Test
+  void keepingLines_children_of_an_empty_item_shift_up_one_level() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- A\n- <@12>\n  - 결정: 배포 연기\n- B"))
+        .isEqualTo("- A\n- 결정: 배포 연기\n- B");
+    assertThat(
+            WikiPlainText.fromMarkdownKeepingLines(
+                "- A\n- <@12>\n  - 가\n    - 나\n  - 다\n- B\n  - 라"))
+        .isEqualTo("- A\n- 가\n  - 나\n- 다\n- B\n  - 라");
+  }
+
+  /** 빈 줄만으로는 목록이 끝나지 않는다 — 빈 줄이 둘이어도 깊이가 유지된다. */
+  @Test
+  void keepingLines_two_blank_lines_do_not_reset_list_depth() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- 회의\n\n\n  - 일정 확정"))
+        .isEqualTo("- 회의\n  - 일정 확정");
+  }
+
+  /** 복원 들여쓰기는 6단계까지만 — 깊은 개요가 입력 상한을 먹지 않게. */
+  @Test
+  void keepingLines_caps_restored_indent_depth() {
+    StringBuilder md = new StringBuilder();
+    for (int i = 0; i < 12; i++) {
+      md.append("  ".repeat(i)).append("- 단계").append(i).append('\n');
+    }
+    String out = WikiPlainText.fromMarkdownKeepingLines(md.toString());
+    assertThat(out)
+        .contains("\n" + "  ".repeat(5) + "- 단계5")
+        .contains("\n" + "  ".repeat(5) + "- 단계11");
+    assertThat(out).doesNotContain("  ".repeat(6) + "- ");
+  }
+
+  /** ATX 닫는 # 은 제목 글자가 아니다. */
+  @Test
+  void keepingLines_strips_atx_closing_sequence() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("## 일정 ##\n### C# ###\n## C#"))
+        .isEqualTo("## 일정\n### C#\n## C#");
   }
 }

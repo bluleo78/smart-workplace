@@ -1,6 +1,9 @@
 package com.workplace.wiki.service;
 
 import com.workplace.global.util.ChatMarkdownText;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.web.util.HtmlUtils;
@@ -83,24 +86,114 @@ public final class WikiPlainText {
   /** 빈 줄 — 공백만 남은 줄과 연속 줄바꿈을 한 줄바꿈으로 접는다. */
   private static final Pattern BLANK_LINES = Pattern.compile("\\n(?:[ ]*\\n)+");
 
+  /**
+   * 줄 구조를 남기는 변환의 자리표시(사용자 영역). {@link ChatMarkdownText} 가 쓰는 U+E021–E07E 와 {@link
+   * #CODE_LT}(U+E03C) 와 겹치지 않는 구간 — 목록·제목 표시는 {@code ChatMarkdownText}·공백 접기가 지우거나 뭉개기 전에 이 글자로 바꿔
+   * 두고 마지막에 되돌린다.
+   */
+  private static final char LIST_MARK = '\uE0B0';
+
+  private static final char HEADING_MARK = '\uE0B1';
+
+  /**
+   * 목록 항목에 딸린 이어지는 줄(느슨한 목록의 문단·하드 브레이크)의 자리표시. 뒤 글자가 소속 항목의 깊이 — 공백 접기가 줄 앞 공백을 지우므로 들여쓰기를 이 글자로
+   * 실어 나르고 마지막에 {@code " "×깊이} 로 되돌린다(모델이 최상위 항목으로 오독하지 않게).
+   */
+  private static final char CONT_MARK = '\uE0B2';
+
+  /** 깊이·단계를 나르는 글자의 기준점(기준 + 값). 깊이는 {@link #MAX_DEPTH} 로 막는다. */
+  private static final char LEVEL_BASE = '\uE0C0';
+
+  private static final int MAX_DEPTH = 30;
+
+  /** 복원할 들여쓰기 단계 상한 — 이보다 깊은 항목은 6단계로 그린다(깊은 개요가 입력 상한을 먹지 않게). */
+  private static final int MAX_INDENT_DEPTH = 6;
+
+  /**
+   * 자리표시 구간의 끝 글자 — 구간은 {@link #LIST_MARK}(U+E0B0)부터 여기(U+E0DF)까지, 깊이 글자({@link #LEVEL_BASE}+값)를
+   * 포함한다.
+   */
+  private static final char MARK_RANGE_END = '\uE0DF';
+
+  /** 자리표시 구간(U+E0B0–E0DF) 글자 — 본문에 섞여 있으면 가짜 표시가 되므로 표시를 달기 전에 지운다. */
+  private static final Pattern MARK_RANGE_CHARS =
+      Pattern.compile("[" + LIST_MARK + "-" + MARK_RANGE_END + "]");
+
+  /** ATX 제목의 닫는 # 열(예: {@code ## 일정 ##}) — 앞에 공백이 있는 뒤쪽 # 만(C# 은 남긴다). */
+  private static final Pattern ATX_CLOSING = Pattern.compile("[ \\t]+#+[ \\t]*$");
+
+  /** 제목 줄 — 앞 공백 3칸까지, # 1~6개, 공백, 글자(1=#, 2=글자). */
+  private static final Pattern HEADING_LINE = Pattern.compile("^ {0,3}(#{1,6})[ \\t]+(.*)$");
+
+  /** 목록 줄 — 들여쓰기, 표시({@code - * +}·{@code 1.}·{@code 1)}), 공백, 글자(1=들여쓰기, 2=글자). */
+  private static final Pattern LIST_LINE =
+      Pattern.compile("^([ \\t]*)(?:[-*+]|\\d{1,3}[.)])[ \\t]+(.*)$");
+
+  /** 자리표시만 남고 글자가 없는 줄 — 빈 목록 항목·빈 제목(예: 태그만 있던 항목)은 정보가 없어 지운다. */
+  private static final Pattern EMPTY_MARK_LINE =
+      Pattern.compile("(?m)^[" + LIST_MARK + HEADING_MARK + CONT_MARK + "].[ ]*(?:\\n|\\z)");
+
+  /**
+   * 글자 없는 목록 항목 표시줄 + (글자 없는 이어지는 줄들) + 글자 있는 첫 이어지는 줄의 표시(1=항목 표시와 깊이 — 이어지는 줄의 표시·깊이는 버린다). 빈
+   * 이어지는 줄이 연달아 와도 한 번에 삼켜 첫 글자 줄이 항목 줄이 된다.
+   */
+  private static final Pattern EMPTY_ITEM_THEN_CONTINUATION =
+      Pattern.compile(
+          "(?m)^(" + LIST_MARK + ".)[ ]*\\n(?:" + CONT_MARK + ".[ ]*\\n)*" + CONT_MARK + ".");
+
+  /** 줄바꿈 양옆의 공백 하나 — 줄 안 공백을 하나로 접은 뒤라 양옆에 많아야 하나씩이다. */
+  private static final Pattern SPACE_AROUND_NEWLINE = Pattern.compile(" ?\\n ?");
+
+  /** 펜스 순회에서 줄의 자리 — 펜스 밖 글자 줄, 펜스 여닫는 줄, 펜스 안 코드 줄. */
+  private enum LinePlace {
+    TEXT,
+    FENCE,
+    CODE
+  }
+
+  /** 줄 하나를 자리에 따라 바꾸는 함수 — {@link #mapLinesByFence} 가 줄마다 부른다. */
+  @FunctionalInterface
+  private interface FenceLineMapper {
+    String map(String line, LinePlace place);
+  }
+
   private WikiPlainText() {}
 
   /** 본문 → 한 줄 평문(공백 하나로 접음). null·빈 본문은 빈 문자열. 검색 색인과 링크 미리보기용. */
   public static String fromMarkdown(String markdown) {
-    return SPACES.matcher(strip(markdown)).replaceAll(" ").strip();
+    return SPACES.matcher(strip(markdown, false)).replaceAll(" ").strip();
   }
 
-  /** 본문 → 줄 구조를 남긴 평문(줄 안 공백은 하나로, 빈 줄은 접음). null·빈 본문은 빈 문자열. AI 요약 입력용. */
+  /**
+   * 본문 → 줄 구조를 남긴 평문(줄 안 공백은 하나로, 빈 줄은 접음). null·빈 본문은 빈 문자열. AI 요약 입력용.
+   *
+   * <p>목록 깊이와 제목 단계는 남긴다(WP-2499) — 깊이를 지우면 요약이 중첩 목록의 상하 관계를 잘못 읽는다. 목록 줄은 {@code " ".repeat(깊이-1)
+   * + "- " + 글자}, 제목 줄은 {@code "#".repeat(단계) + " " + 글자}. 결과는 NFC 로 정규화한다(맥에서 붙여넣은 NFD 한글이 토큰을
+   * 낭비하고 요약을 흐리지 않게).
+   */
   public static String fromMarkdownKeepingLines(String markdown) {
-    String s = INLINE_SPACES.matcher(strip(markdown)).replaceAll(" ");
-    s = s.replace(" \n", "\n").replace("\n ", "\n");
-    return BLANK_LINES.matcher(s).replaceAll("\n").strip();
+    String s = INLINE_SPACES.matcher(strip(markdown, true)).replaceAll(" ");
+    s = SPACE_AROUND_NEWLINE.matcher(s).replaceAll("\n");
+    s = BLANK_LINES.matcher(s).replaceAll("\n");
+    // 항목 표시줄이 글자 없이 비었는데(태그만 있던 항목) 바로 뒤에 이어지는 줄이 있으면 그 줄이 항목의 내용이다 — 항목 줄로 합친다.
+    // 안 합치면 표시줄만 지워져 이어지는 줄이 윗 항목에 딸린 것으로 읽힌다. 사이의 빈 이어지는 줄은 패턴이 한 번에 삼킨다(반복 없이 입력 길이에 선형).
+    s = EMPTY_ITEM_THEN_CONTINUATION.matcher(s).replaceAll("$1");
+    s = liftChildrenOfEmptyItems(s);
+    s = EMPTY_MARK_LINE.matcher(s).replaceAll("");
+    return Normalizer.normalize(restoreMarks(s).strip(), Normalizer.Form.NFC);
   }
 
-  /** 표기·태그를 지운 글자(공백은 아직 접지 않는다). */
-  private static String strip(String markdown) {
+  /**
+   * 표기·태그를 지운 글자(공백은 아직 접지 않는다). {@code keepMarks} 면 목록 깊이·제목 단계를 자리표시 글자로 남긴다(공백 접기를 지나도록). 아니면 모두
+   * 지운다.
+   */
+  private static String strip(String markdown, boolean keepMarks) {
     if (markdown == null || markdown.isBlank()) {
       return "";
+    }
+    // ⓪ 본문에 섞인 자리표시 구간 글자는 지운다 — 우리가 단 표시만 복원 단계에 닿게.
+    if (keepMarks) {
+      markdown = MARK_RANGE_CHARS.matcher(markdown).replaceAll("");
     }
     // ① HTML 블록 펜스를 가장 먼저 지운다 — 소스 안의 <style>·# 주석·> 가 아래 규칙에 걸려 펜스 밖 글자까지 먹지 않게.
     String s = dropHtmlEmbeds(markdown.replace("\r\n", "\n"));
@@ -113,9 +206,15 @@ public final class WikiPlainText {
     s = IMAGE.matcher(s).replaceAll(" ");
     s = TABLE_DIVIDER.matcher(s).replaceAll("");
     s = RULE.matcher(s).replaceAll("");
+    if (keepMarks) {
+      s = markHeadings(s);
+    }
     s = HEADING.matcher(s).replaceAll("");
     s = QUOTE.matcher(s).replaceAll("");
     s = TASK_BOX.matcher(s).replaceAll("$1");
+    if (keepMarks) {
+      s = markListItems(s);
+    }
     // ④ 태그는 떼고 안 글자는 남긴다(스타일 컨테이너·span). 멘션 칩 span 은 태그가 빠지고 안의 이스케이프 토큰이 ⑤에서 지워진다.
     s = HTML_TAG.matcher(s).replaceAll(" ");
     // ⑤ 멘션 토큰 — 숫자 id 라 글자가 아니다.
@@ -125,7 +224,62 @@ public final class WikiPlainText {
     s = ChatMarkdownText.toPlain(s).replace('|', ' ');
     s = LEFTOVER_FENCE.matcher(s).replaceAll("");
     // ⑦ 본문에 원래 있던 엔티티(&amp;amp; 등)는 글자로 푼다 — 태그를 지운 뒤라 &lt;div&gt; 같은 글자는 글자로 남는다.
-    return HtmlUtils.htmlUnescape(s);
+    return keepMarks ? unescapeKeepingMarks(s) : HtmlUtils.htmlUnescape(s);
+  }
+
+  /**
+   * 엔티티를 풀되 우리가 단 줄 머리 표시(표시+단계 글자 2자)는 건드리지 않는다. 엔티티({@code &#xE0B0;} 등)가 풀려 만든 자리표시 구간 글자는 줄 머리
+   * 표시 뒤 글자에서도 지운다 — 그래야 복원 단계에 우리 표시만 닿는다.
+   */
+  private static String unescapeKeepingMarks(String s) {
+    // 엔티티가 없으면 풀 것도, 엔티티가 만든 자리표시 구간 글자도 없다(본문의 구간 글자는 ⓪에서 이미 지웠다).
+    if (s.indexOf('&') < 0) {
+      return s;
+    }
+    String[] lines = s.split("\n", -1);
+    for (int i = 0; i < lines.length; i++) {
+      String line = lines[i];
+      boolean marked = line.length() >= 2 && isMark(line.charAt(0));
+      String head = marked ? line.substring(0, 2) : "";
+      String rest = HtmlUtils.htmlUnescape(marked ? line.substring(2) : line);
+      lines[i] = head + MARK_RANGE_CHARS.matcher(rest).replaceAll("");
+    }
+    return String.join("\n", lines);
+  }
+
+  /**
+   * 글자 없이 비어 지워질 목록 항목의 하위 줄을 한 단계 올린다 — 안 올리면 지워진 항목 대신 윗 항목의 자식으로 읽힌다. 빈 항목의 깊이를 스택에 쌓고, 줄 깊이가 그
+   * 이하로 돌아오면 꺼낸다(스택 크기 = 올릴 단계 수). 표시 없는 줄(제목 아닌 일반 줄 포함)을 만나면 비운다. 줄 수에 선형.
+   */
+  private static String liftChildrenOfEmptyItems(String s) {
+    if (s.indexOf(LIST_MARK) < 0) {
+      return s;
+    }
+    String[] lines = s.split("\n", -1);
+    List<Integer> emptyDepths = new ArrayList<>();
+    for (int i = 0; i < lines.length; i++) {
+      String line = lines[i];
+      // 목록 항목·이어지는 줄만 목록 안이다 — 제목 표시 줄은 목록을 끝낸 줄이라 일반 줄처럼 스택을 비운다.
+      boolean marked =
+          line.length() >= 2 && isMark(line.charAt(0)) && line.charAt(0) != HEADING_MARK;
+      if (!marked) {
+        emptyDepths.clear();
+        continue;
+      }
+      int level = levelOf(line);
+      while (!emptyDepths.isEmpty() && emptyDepths.get(emptyDepths.size() - 1) >= level) {
+        emptyDepths.remove(emptyDepths.size() - 1);
+      }
+      if (line.charAt(0) == LIST_MARK && isBlankFrom(line, 2)) {
+        emptyDepths.add(level); // 이 줄은 뒤에서 지워진다 — 자식을 올릴 기준
+        continue;
+      }
+      int lifted = Math.max(level - emptyDepths.size(), 1);
+      if (!emptyDepths.isEmpty()) {
+        lines[i] = mark(line.charAt(0), lifted, line.substring(2));
+      }
+    }
+    return String.join("\n", lines);
   }
 
   /**
@@ -135,38 +289,66 @@ public final class WikiPlainText {
     if (s.indexOf('<') < 0) {
       return s;
     }
+    return mapLinesByFence(
+        s,
+        (line, place) ->
+            switch (place) {
+              case CODE -> line.replace('<', CODE_LT);
+              case FENCE -> line;
+              case TEXT ->
+                  line.indexOf('`') < 0
+                      ? line
+                      : INLINE_CODE
+                          .matcher(line)
+                          .replaceAll(
+                              m -> Matcher.quoteReplacement(m.group().replace('<', CODE_LT)));
+            });
+  }
+
+  /**
+   * 줄마다 펜스 코드 블록 안팎을 가려 {@code mapper} 로 바꾼다 — 코드 보호·제목 표시·목록 표시가 같은 펜스 판정을 쓰게 순회를 한곳에 둔다(판정이 갈리면 뒤
+   * 줄 전체가 코드로 오인된다). 닫는 펜스가 없으면 문서 끝까지 코드다(CommonMark).
+   */
+  private static String mapLinesByFence(String s, FenceLineMapper mapper) {
     String[] lines = s.split("\n", -1);
-    StringBuilder out = new StringBuilder(s.length());
     String fence = null; // 열린 펜스 표시(문자·길이) — null 이면 코드 블록 밖
     for (int i = 0; i < lines.length; i++) {
       String line = lines[i];
-      if (i > 0) {
-        out.append('\n');
-      }
+      LinePlace place;
       if (fence != null) {
         if (isFenceClose(line, fence)) {
           fence = null;
-          out.append(line);
+          place = LinePlace.FENCE;
         } else {
-          out.append(line.replace('<', CODE_LT));
+          place = LinePlace.CODE;
         }
-        continue;
+      } else {
+        String opened = openFence(line);
+        if (opened != null) {
+          fence = opened;
+          place = LinePlace.FENCE;
+        } else {
+          place = LinePlace.TEXT;
+        }
       }
-      Matcher open = CODE_FENCE_OPEN.matcher(line);
-      // 백틱 펜스의 정보 문자열에는 백틱이 없어야 한다(CommonMark) — ```코드``` 한 줄은 인라인 코드다.
-      if (open.find() && !(open.group(1).charAt(0) == '`' && line.indexOf('`', open.end()) >= 0)) {
-        fence = open.group(1);
-        out.append(line);
-        continue;
-      }
-      out.append(
-          line.indexOf('`') < 0
-              ? line
-              : INLINE_CODE
-                  .matcher(line)
-                  .replaceAll(m -> Matcher.quoteReplacement(m.group().replace('<', CODE_LT))));
+      lines[i] = mapper.map(line, place);
     }
-    return out.toString();
+    return String.join("\n", lines);
+  }
+
+  /**
+   * 펜스 코드 블록을 여는 줄이면 펜스 표시(문자·길이), 아니면 null. 백틱 펜스의 정보 문자열에는 백틱이 없어야 한다(CommonMark) — {@code
+   * ```코드```} 한 줄은 인라인 코드라 펜스가 아니다. 코드 보호·제목·목록 표시 모두 이 한 곳으로 판정한다(판정이 갈리면 뒤 줄 전체가 코드로 오인된다).
+   */
+  private static String openFence(String line) {
+    Matcher open = CODE_FENCE_OPEN.matcher(line);
+    if (!open.find()) {
+      return null;
+    }
+    if (open.group(1).charAt(0) == '`' && line.indexOf('`', open.end()) >= 0) {
+      return null;
+    }
+    return open.group(1);
   }
 
   /** 열린 펜스를 닫는 줄인지 — 같은 문자를 여는 펜스 길이 이상, 그 밖에는 공백뿐. */
@@ -188,5 +370,143 @@ public final class WikiPlainText {
       last = f.end();
     }
     return out.append(md, last, md.length()).toString();
+  }
+
+  /** 펜스 밖 제목 줄({@code ## 글})의 # 표시를 자리표시로 바꾼다 — 코드 블록 속 # 줄은 건드리지 않는다. */
+  private static String markHeadings(String s) {
+    return mapLinesByFence(
+        s,
+        (line, place) -> {
+          if (place != LinePlace.TEXT) {
+            return line;
+          }
+          Matcher h = HEADING_LINE.matcher(line);
+          return h.matches()
+              ? mark(
+                  HEADING_MARK,
+                  h.group(1).length(),
+                  ATX_CLOSING.matcher(h.group(2)).replaceFirst(""))
+              : line;
+        });
+  }
+
+  /**
+   * 펜스 밖 목록 줄의 들여쓰기+표시를 깊이 자리표시로 바꾼다. 깊이는 들여쓰기 너비(탭=4칸)의 스택으로 정한다 — 2칸·4칸·탭 어느 들여쓰기든 상대 깊이가 같게. 빈
+   * 스택이면 1, 위 단계보다 깊으면 +1, 아니면 너비가 같거나 작은 단계까지 되돌아간다. 목록이 아닌 줄(이어지는 문단)은 스택을 유지하고, 제목 줄은 목록이 끝난 것으로
+   * 보고 비운다(빈 줄만으로는 끝내지 않는다).
+   */
+  private static String markListItems(String s) {
+    List<Integer> widths = new ArrayList<>();
+    int[] blanks = {0}; // 직전 연속 빈 줄 수 — 목록 밖 문단 판정에만 쓴다(빈 줄만으로 목록을 끝내지 않는다)
+    return mapLinesByFence(
+        s,
+        (line, place) -> {
+          if (place != LinePlace.TEXT) {
+            // 펜스 줄·코드 줄은 빈 줄이 아니다 — 펜스 뒤 첫 줄의 '앞 빈 줄 수'는 0 이다.
+            blanks[0] = 0;
+            return line;
+          }
+          if (line.isBlank()) {
+            blanks[0]++;
+            return line;
+          }
+          int prevBlanks = blanks[0]; // 이 줄 바로 앞의 빈 줄 수 — 이어지는 문단인지 목록 밖 문단인지 가른다
+          blanks[0] = 0;
+          if (line.charAt(0) == HEADING_MARK) {
+            widths.clear();
+            return line;
+          }
+          Matcher m = LIST_LINE.matcher(line);
+          if (!m.matches()) {
+            // 빈 줄 뒤에 마지막 항목의 들여쓰기보다 더 들여쓰지 않은 문단은 목록을 끝낸다(CommonMark) — 목록 밖 문단이 항목에 붙지 않게.
+            if (!widths.isEmpty()
+                && prevBlanks > 0
+                && indentWidth(leadingWhitespace(line)) <= widths.get(widths.size() - 1)) {
+              widths.clear();
+            }
+            // 항목에 딸린 이어지는 줄 — 목록 안(스택이 비어 있지 않음)이면 소속 항목 깊이를 표시해 둔다.
+            return widths.isEmpty()
+                ? line
+                : mark(CONT_MARK, Math.min(widths.size(), MAX_DEPTH), line.strip());
+          }
+          int width = indentWidth(m.group(1));
+          while (!widths.isEmpty() && widths.get(widths.size() - 1) > width) {
+            widths.remove(widths.size() - 1);
+          }
+          if (widths.isEmpty() || widths.get(widths.size() - 1) < width) {
+            widths.add(width);
+          }
+          return mark(LIST_MARK, Math.min(widths.size(), MAX_DEPTH), m.group(2));
+        });
+  }
+
+  /** 줄 머리 표시 글자(목록·제목·이어지는 줄)인지. */
+  private static boolean isMark(char c) {
+    return c == LIST_MARK || c == HEADING_MARK || c == CONT_MARK;
+  }
+
+  /** 줄 머리 표시 — 표시 글자 + 단계 글자({@link #LEVEL_BASE}+단계) + 글자. */
+  private static String mark(char kind, int level, String text) {
+    return "" + kind + (char) (LEVEL_BASE + level) + text;
+  }
+
+  /** 표시 줄의 단계 — 두 번째 글자({@link #LEVEL_BASE}+단계)에서 읽는다. */
+  private static int levelOf(String line) {
+    return line.charAt(1) - LEVEL_BASE;
+  }
+
+  /** {@code from} 부터 끝까지 공백뿐인지 — 부분 문자열을 만들지 않고 훑는다. */
+  private static boolean isBlankFrom(String line, int from) {
+    for (int i = from; i < line.length(); i++) {
+      if (!Character.isWhitespace(line.charAt(i))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** 줄 앞의 공백·탭. */
+  private static String leadingWhitespace(String line) {
+    int n = 0;
+    while (n < line.length() && (line.charAt(n) == ' ' || line.charAt(n) == '\t')) {
+      n++;
+    }
+    return line.substring(0, n);
+  }
+
+  /** 들여쓰기 너비 — 공백 1칸, 탭 4칸. */
+  private static int indentWidth(String indent) {
+    int w = 0;
+    for (int i = 0; i < indent.length(); i++) {
+      w += indent.charAt(i) == '\t' ? 4 : 1;
+    }
+    return w;
+  }
+
+  /**
+   * 자리표시를 되돌린다 — 목록은 {@code " "×(깊이-1) + "- "}, 제목은 {@code "#"×단계 + " "}, 이어지는 줄은 {@code " "×깊이}(소속
+   * 항목 글자 정렬 위치). 표시 뒤의 공백은 건너뛴다 — 맨 앞 글자가 태그·멘션이라 지워지며 남긴 공백이 {@code "- 글"} 처럼 겹치지 않게.
+   */
+  private static String restoreMarks(String s) {
+    StringBuilder out = new StringBuilder(s.length() + 16);
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (isMark(c) && i + 1 < s.length()) {
+        int level = s.charAt(++i) - LEVEL_BASE;
+        if (c == LIST_MARK) {
+          out.append("  ".repeat(Math.clamp(level, 1, MAX_INDENT_DEPTH) - 1)).append("- ");
+        } else if (c == CONT_MARK) {
+          out.append("  ".repeat(Math.clamp(level, 1, MAX_INDENT_DEPTH)));
+        } else {
+          out.append("#".repeat(Math.clamp(level, 1, 6))).append(' ');
+        }
+        while (i + 1 < s.length() && s.charAt(i + 1) == ' ') {
+          i++;
+        }
+      } else {
+        out.append(c);
+      }
+    }
+    return out.toString();
   }
 }

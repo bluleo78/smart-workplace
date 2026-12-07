@@ -35,7 +35,7 @@ export function normalizeSummaryBullets(text: string): string {
     .join('\n');
 }
 
-/** 노트 제목·본문을 받아 핵심 3~5개 `• ` 목록 요약을 돌려준다. 본문은 <note> 로 감싸 지시와 분리한다. */
+/** 노트 제목·본문을 받아 최상위 항목마다 한 줄씩 `• ` 목록 요약을 돌려준다. 본문은 <note> 로 감싸 지시와 분리한다. */
 export async function runWikiSummarize(
   i: WikiSummarizeInput,
   deps: RunAgentDeps,
