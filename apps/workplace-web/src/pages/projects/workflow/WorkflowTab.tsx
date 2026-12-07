@@ -448,6 +448,20 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
 
   // 게시가 성공해 확인 창을 닫는 중인지 — 창의 onCloseAutoFocus 가 한 번 읽고 비운다(WP-2178 리뷰)
   const publishSucceededRef = useRef(false)
+  // 「옮기기」 단추가 달린 게시 토스트의 id — 단추는 이 컴포넌트의 상태(migrateFrom)를 바꾸므로,
+  // 워크플로우를 바꾸거나 탭을 떠나 언마운트되면 아무것도 열지 못하는 죽은 단추가 되기 전에 닫는다.
+  // 게시를 여러 번 하면 토스트도 여럿이라 id 를 모두 모은다. 게시 응답이 언마운트 뒤에 오면 단추 없이 띄우도록 마운트 여부도 둔다.
+  const migrateToastIds = useRef(new Set<string | number>())
+  const mountedRef = useRef(false)
+  useEffect(() => {
+    mountedRef.current = true
+    const ids = migrateToastIds.current
+    return () => {
+      mountedRef.current = false
+      for (const toastId of ids) toast.dismiss(toastId)
+      ids.clear()
+    }
+  }, [])
   const write = useMutation({
     mutationKey: workflowKeys.detail(id),
     mutationFn: async (action: WorkflowAction) => {
@@ -505,9 +519,13 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
         const count = result.runningRunsOnOlderVersions
         if (count > 0) {
           // 이전 버전에서 진행 중인 실행을 바로 최신으로 옮길 수 있게 토스트에 단추를 단다(WP-2491).
-          toast.success('버전 ' + result.versionNo + ' 게시 완료 · 실행 ' + count + '건이 이전 버전에서 진행 중', {
-            action: canManage ? { label: '옮기기', onClick: () => setMigrateFrom(null) } : undefined,
-          })
+          const message = '버전 ' + result.versionNo + ' 게시 완료 · 실행 ' + count + '건이 이전 버전에서 진행 중'
+          // 단추는 관리자이고 이 화면이 아직 떠 있을 때만 단다 — 닫을 대상도 단추 단 토스트뿐(안내만 하는 토스트는 끝까지 둔다).
+          if (canManage && mountedRef.current) {
+            migrateToastIds.current.add(toast.success(message, { action: { label: '옮기기', onClick: () => setMigrateFrom(null) } }))
+          } else {
+            toast.success(message)
+          }
         } else {
           toast.success(`버전 ${withEul(result.versionNo)} 게시했습니다.`)
         }

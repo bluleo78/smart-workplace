@@ -51,9 +51,9 @@ export function MigrateRunsDialog({ open, onOpenChange, workflowId, fromVersionN
     mutationFn: () => workflowApi.migrateRuns(workflowId, { fromVersionNo, dryRun: false }),
     onSuccess: (result) => {
       const failed = result.rejected.length
-      // 하나도 못 옮겼으면 성공이라 하지 않는다 — 그 사이 실행 상태가 바뀐 경우.
+      // 하나도 못 옮겼으면 성공이라 하지 않는다 — 그 사이 실행이 모두 끝나거나 상태가 바뀐 경우(rejected 가 비어도 마찬가지).
       // rejected 에는 그 사이 상태가 바뀐 실행뿐 아니라 처음부터 옮길 수 없던 실행도 있어 까닭을 단정하지 않는다.
-      if (result.migrated.length === 0 && failed > 0) toast.warning(`옮긴 실행이 없습니다 · ${failed}건은 옮기지 못했습니다`)
+      if (result.migrated.length === 0) toast.warning('옮긴 실행이 없습니다' + (failed > 0 ? ` · ${failed}건은 옮기지 못했습니다` : ''))
       else toast.success(`실행 ${result.migrated.length}건을 버전 ${withRo(result.toVersionNo)} 옮겼습니다` + (failed > 0 ? ` · ${failed}건은 옮기지 못했습니다` : ''))
       // 한 건 옮기기와 같은 무효화 집합 — 기다리지 않고 바로 닫는다(새로 읽기는 뒤에서 돈다). 프로젝트·이슈를 몰라 전체를 고른다.
       invalidateWorkflowRunViews(queryClient, {})

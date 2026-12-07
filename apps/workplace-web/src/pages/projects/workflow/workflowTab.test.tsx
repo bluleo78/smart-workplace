@@ -2253,3 +2253,38 @@ it('publishToast_migrateAction_opensDialog', async () => {
   expect(await screen.findByText('이전 버전 실행 옮기기')).toBeVisible()
   expect(screen.getByText(/버전 3을 따릅니다/)).toBeVisible()
 })
+
+it('publishToast_unmount_dismissesMigrateToast', async () => {
+  await publishWithRuns(2)
+  const dismiss = vi.spyOn(toast, 'dismiss').mockImplementation(() => 1)
+  onTestFinished(() => { dismiss.mockRestore() })
+  // 토스트를 띄운 컴포넌트가 사라지면 그 토스트(id 1)를 닫아 죽은 「옮기기」 단추를 남기지 않는다
+  cleanup()
+  expect(dismiss).toHaveBeenCalledWith(1)
+})
+
+it('publishToast_resolvesAfterUnmount_hasNoMigrateAction', async () => {
+  renderWorkflow()
+  const toastSuccess = vi.spyOn(toast, 'success').mockImplementation(() => 1)
+  const dismiss = vi.spyOn(toast, 'dismiss').mockImplementation(() => 1)
+  onTestFinished(() => { toastSuccess.mockRestore(); dismiss.mockRestore() })
+  // 게시 응답을 붙잡아 두었다가 화면이 사라진 뒤에 돌려준다
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  server.use(
+    http.get('/api/v1/workflows/42/versions/2', () => HttpResponse.json({ versionNo: 2, sourceYaml: 'name: 게시본과 다른 원문', model: { nodes: [] } })),
+    http.post('/api/v1/workflows/42/publish', async () => {
+      await held
+      return HttpResponse.json({ versionNo: 3, runningRunsOnOlderVersions: 2 })
+    }),
+  )
+  const openPublish = await screen.findByRole('button', { name: '게시' })
+  await waitFor(() => expect(openPublish).toBeEnabled())
+  fireEvent.click(openPublish)
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '게시' }))
+  cleanup()
+  release()
+  // 언마운트 뒤 도착한 게시 결과는 안내만 하고 누를 수 없는 「옮기기」 단추를 달지 않는다
+  await waitFor(() => expect(toastSuccess).toHaveBeenCalled())
+  expect(toastSuccess.mock.calls[0]).toEqual(['버전 3 게시 완료 · 실행 2건이 이전 버전에서 진행 중'])
+})
