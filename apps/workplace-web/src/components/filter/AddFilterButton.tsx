@@ -8,8 +8,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/po
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-import { FacetValueList } from './FacetValueList';
 import { FILTER_FOCUS_RING } from './focusRing';
+import { RemoteFacetValueList } from './RemoteFacetValueList';
 import type { FacetDef, FacetValue, FilterValue } from './types';
 
 /** 방향 고정 팝오버와 화면 끝 사이 여백(px). */
@@ -93,7 +93,7 @@ export function AddFilterButton({
               >
                 ← {active.label}
               </button>
-              <FacetValueList
+              <RemoteFacetValueList
                 facet={active}
                 selected={value[active.key] ?? []}
                 onToggle={(v) => onToggle(active.key, v)}

@@ -16,6 +16,7 @@ import { FacetValueList } from './FacetValueList';
 import { FILTER_FOCUS_RING, FILTER_FOCUS_WITHIN_RING } from './focusRing';
 import type { FacetDef, FacetValue } from './types';
 import { type QuickFilterInput, useQuickFilter } from './useQuickFilter';
+import { useRemoteQueryReset } from './useRemoteQueryReset';
 
 // 직접 만든 <button> 의 키보드 포커스 링(3px, ring-ring/50 — shadcn Button 과 같은 값)은 필터 공용 상수 FILTER_FOCUS_RING(focusRing.ts)을 쓴다(WP-2470·2471).
 
@@ -54,6 +55,8 @@ function QuickFacetPanel({
 }) {
   // 팝오버가 닫히면 이 본문이 내려가 검색어도 비워진다.
   const [query, setQuery] = useState('');
+  // 서버 검색 facet(보고자)은 입력을 호출부에 넘기고, 패널이 닫히면 검색어를 비운다(WP-2493).
+  useRemoteQueryReset(facet);
   return (
     <div className="space-y-2" data-testid={`quick-filter-panel-${facet.key}`}>
       {facetSearchable(facet) && (
@@ -61,7 +64,10 @@ function QuickFacetPanel({
           <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           <input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              facet.remoteSearch?.onQueryChange(e.target.value);
+            }}
             placeholder={`${facet.label} 검색`}
             aria-label={`${facet.label} 검색`}
             data-testid={`quick-filter-search-${facet.key}`}

@@ -11,6 +11,7 @@ import com.workplace.issue.dto.ChecklistOrder;
 import com.workplace.issue.dto.EpicChildrenResponse;
 import com.workplace.issue.dto.IssueCursor;
 import com.workplace.issue.dto.IssueGroupCountsResponse;
+import com.workplace.issue.dto.IssueReporterOption;
 import com.workplace.issue.dto.IssueResponse;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueSearchQuery;
@@ -134,6 +135,18 @@ public class IssueSearchService {
             .map(e -> new IssueGroupCountsResponse.GroupCount(e.getKey(), e.getValue()))
             .toList();
     return new IssueGroupCountsResponse(groupBy, groups);
+  }
+
+  /**
+   * 보고자 필터 후보(WP-2493) — 이 프로젝트 이슈의 distinct 보고자를 검색어(이름·username·이메일)로 좁혀 이름 순으로. size 기본 20·최대
+   * 50. 읽기 진입점이라 목록과 같이 assertReadable 로 접근을 확인한다(OPEN 은 비멤버도, 못 보는 프로젝트는 404). ids 는 size 와 별개로 전부
+   * 돌려준다.
+   */
+  public List<IssueReporterOption> listReporters(
+      Long callerId, String projectKey, String search, Integer size, List<Long> ids) {
+    var project = accessGuard.assertReadable(projectKey, callerId);
+    int limit = size == null ? 20 : Math.max(1, Math.min(size, 50));
+    return issueRepository.findReporters(project.id(), search, ids, Math.max(limit, ids.size()));
   }
 
   /**

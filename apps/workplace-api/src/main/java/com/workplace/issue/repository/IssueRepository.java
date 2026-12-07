@@ -33,6 +33,7 @@ import com.workplace.issue.domain.IssueKeys;
 import com.workplace.issue.dto.ChecklistCursor;
 import com.workplace.issue.dto.ChecklistOrder;
 import com.workplace.issue.dto.IssueDueWindow;
+import com.workplace.issue.dto.IssueReporterOption;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueSearchQuery;
 import com.workplace.issue.dto.IssueStatuses;
@@ -993,6 +994,36 @@ public class IssueRepository {
                                       .eq(query.fieldValue())))));
     }
     return where;
+  }
+
+  /**
+   * 프로젝트 이슈의 보고자 후보(WP-2493) — 활성 이슈(삭제 안 된 것)의 distinct 보고자. 보고자 NULL(시스템 이슈)은 뺀다. 멤버 여부와 무관하다.
+   * search 가 있으면 이름·username·이메일 부분일치, ids 가 있으면 그 사용자 중 보고자인 사람만(선택값 이름 조회용). 이름·id 오름차순 limit 건.
+   */
+  public List<IssueReporterOption> findReporters(
+      Long projectId, String search, List<Long> ids, int limit) {
+    org.jooq.Condition cond =
+        USER.ID.in(
+            dsl.select(ISSUE.REPORTER_ID)
+                .from(ISSUE)
+                .where(
+                    ISSUE
+                        .PROJECT_ID
+                        .eq(projectId)
+                        .and(ISSUE.DELETED_AT.isNull())
+                        .and(ISSUE.REPORTER_ID.isNotNull())));
+    if (search != null && !search.isBlank()) {
+      cond = cond.and(com.workplace.global.util.UserSearchConditions.matches(search.trim()));
+    }
+    if (ids != null && !ids.isEmpty()) {
+      cond = cond.and(USER.ID.in(ids));
+    }
+    return dsl.select(USER.ID, USER.USERNAME, USER.NAME, USER.KIND)
+        .from(USER)
+        .where(cond)
+        .orderBy(USER.NAME.asc(), USER.ID.asc())
+        .limit(limit)
+        .fetch(r -> new IssueReporterOption(r.value1(), r.value2(), r.value3(), r.value4()));
   }
 
   /**

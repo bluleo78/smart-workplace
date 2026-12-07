@@ -27,7 +27,11 @@ export function FacetValueList({
   // 상자 밖에 두고 옵션도 그대로 두면 팝오버가 화면 높이를 넘었다. 팝오버가 닫히면 이 컴포넌트가 내려가 접힘이 풀린다.
   const [extraExpanded, setExtraExpanded] = useState(false);
   const keyword = query.trim().toLowerCase();
-  const options = keyword ? facet.options.filter((o) => `${o.label} ${o.searchText ?? ''}`.toLowerCase().includes(keyword)) : facet.options;
+  // 서버 검색 facet 은 서버가 이미 검색어로 좁힌 결과라 클라이언트 필터를 건너뛴다(WP-2493).
+  const remote = facet.remoteSearch;
+  const options = remote ? facet.options : keyword ? facet.options.filter((o) => `${o.label} ${o.searchText ?? ''}`.toLowerCase().includes(keyword)) : facet.options;
+  // 「일치하는 항목 없음」 — 서버 검색은 서버가 알려 준 empty(로딩 중 제외), 로컬은 옵션이 있는데 검색으로 다 걸러졌을 때.
+  const noMatch = remote ? !remote.loading && !!remote.empty : facet.options.length > 0 && options.length === 0;
   const sheet = variant === 'sheet';
   return (
     <div className="space-y-1">
@@ -67,10 +71,20 @@ export function FacetValueList({
             </label>
             </Fragment>
           ))}
-          {facet.options.length === 0 && !facet.renderExtra && (
+          {remote?.loading && (
+            <p className="py-2 text-center text-xs text-muted-foreground" data-testid={`facet-value-${facet.key}-loading`}>
+              검색 중…
+            </p>
+          )}
+          {remote?.hasMore && !remote.loading && (
+            <p className="py-2 text-center text-xs text-muted-foreground" data-testid={`facet-value-${facet.key}-has-more`}>
+              더 있을 수 있어요 — 검색으로 찾아 보세요
+            </p>
+          )}
+          {!remote && facet.options.length === 0 && !facet.renderExtra && (
             <p className="text-xs text-muted-foreground py-2 text-center">옵션이 없습니다</p>
           )}
-          {facet.options.length > 0 && options.length === 0 && (
+          {noMatch && (
             <p className="py-2 text-center text-xs text-muted-foreground" data-testid={`facet-value-${facet.key}-no-match`}>
               일치하는 항목이 없습니다
             </p>

@@ -43,6 +43,8 @@ export function projectScreen(
     http.get(`${API}/projects/${key}/issues/group-counts`, ({ request }) =>
       HttpResponse.json({ groupBy: new URL(request.url).searchParams.get('groupBy'), groups: [] }),
     ),
+    // 보고자 필터 후보(WP-2493) — 기본은 빈 목록, 테스트가 extra 로 덮는다.
+    http.get(`${API}/projects/${key}/issues/reporters`, () => HttpResponse.json([])),
     http.get(`${API}/projects/${key}/fields`, () => HttpResponse.json([])),
     http.get(`${API}/projects/${key}/views`, () => HttpResponse.json([])),
   ]

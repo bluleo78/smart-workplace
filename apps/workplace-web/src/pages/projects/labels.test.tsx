@@ -85,7 +85,7 @@ function renderFilterBar(path: string, labels: LabelResponse[]) {
       ...listApi(labels),
       // facet 후보 조회 — 이 테스트에선 라벨만 있고 나머지는 비어 있다(상태는 시드).
       http.get(`${API}/statuses`, () => HttpResponse.json(seedStatuses())),
-      ...['members', 'member-groups', 'types', 'cycles', 'components', 'versions'].map((sub) => http.get(`${API}/${sub}`, () => HttpResponse.json([]))),
+      ...['members', 'member-groups', 'types', 'cycles', 'components', 'versions', 'issues/reporters'].map((sub) => http.get(`${API}/${sub}`, () => HttpResponse.json([]))),
     ],
   })
 }

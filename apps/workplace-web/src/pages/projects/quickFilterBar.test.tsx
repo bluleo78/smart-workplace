@@ -28,7 +28,7 @@ function renderBar(path = '/projects/WP') {
           createMember({ userId: 3, username: 'lee', name: '이지아' }),
         ]),
       ),
-      ...['labels', 'types', 'cycles', 'components', 'versions'].map((sub) => http.get(`${API}/${sub}`, () => HttpResponse.json([]))),
+      ...['labels', 'types', 'cycles', 'components', 'versions', 'issues/reporters'].map((sub) => http.get(`${API}/${sub}`, () => HttpResponse.json([]))),
     ],
   })
 }

@@ -13,6 +13,7 @@ import { FILTER_FOCUS_RING_INSET, FILTER_FOCUS_WITHIN_RING } from '@/components/
 import { QuickChipLabel } from '@/components/filter/QuickFilterBar';
 import { appliedFirst } from '@/components/filter/quickFilterLayout';
 import { useQuickFilter } from '@/components/filter/useQuickFilter';
+import { useRemoteQueryReset } from '@/components/filter/useRemoteQueryReset';
 import { MobileSheetShell } from '@/components/mobile/MobileSheetShell';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -54,6 +55,8 @@ export function MobileQuickFilterRow({ controls }: { controls: MobileQuickFilter
   // 시트에 띄운 facet — 칩이든 「더 보기」 소속이든 전체에서 찾는다(값이 걸리면 칩으로 옮겨 가도 시트는 그대로).
   const sheetFacet = sheet?.kind === 'facet' ? [...q.chips, ...q.more].find((f) => f.key === sheet.key) ?? null : null;
   const selected = sheetFacet ? (value[sheetFacet.key] ?? []) : [];
+  // 서버 검색 facet(보고자)은 시트가 닫히거나 다른 facet 으로 바뀌면 서버 검색어를 비운다(WP-2493).
+  useRemoteQueryReset(sheetFacet);
 
   function openFacet(key: string) {
     setQuery('');
@@ -158,7 +161,10 @@ export function MobileQuickFilterRow({ controls }: { controls: MobileQuickFilter
                   <input
                     type="search"
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      sheetFacet.remoteSearch?.onQueryChange(e.target.value);
+                    }}
                     placeholder={`${sheetFacet.label} 검색`}
                     aria-label={`${sheetFacet.label} 검색`}
                     data-testid={`mobile-quick-filter-search-${sheetFacet.key}`}

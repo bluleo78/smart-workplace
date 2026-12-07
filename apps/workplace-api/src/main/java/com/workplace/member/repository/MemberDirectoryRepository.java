@@ -7,7 +7,7 @@ import static com.workplace.jooq.Tables.USER_GROUP;
 import com.workplace.global.ai.AgentDifficulty;
 import com.workplace.global.org.Departments;
 import com.workplace.global.tenant.WorkspaceActive;
-import com.workplace.global.util.LikePatternUtils;
+import com.workplace.global.util.UserSearchConditions;
 import com.workplace.member.dto.MemberSummary;
 import com.workplace.user.dto.AgentUsernames;
 import com.workplace.user.dto.UserKind;
@@ -105,14 +105,8 @@ public class MemberDirectoryRepository {
       condition = condition.and(USER.KIND.eq(kind));
     }
     if (search != null && !search.isBlank()) {
-      // LIKE 메타문자(%, _)를 이스케이프하지 않으면 검색어의 % 가 와일드카드로 동작한다.
-      String pattern = LikePatternUtils.containsPattern(search);
-      condition =
-          condition.and(
-              USER.NAME
-                  .likeIgnoreCase(pattern, '\\')
-                  .or(USER.USERNAME.likeIgnoreCase(pattern, '\\'))
-                  .or(USER.EMAIL.likeIgnoreCase(pattern, '\\')));
+      // LIKE 메타문자 이스케이프를 포함한 공용 검색 조건(이슈 보고자 후보와 같은 규칙).
+      condition = condition.and(UserSearchConditions.matches(search));
     }
     return condition;
   }

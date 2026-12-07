@@ -544,8 +544,13 @@ describe('타임라인 — 필터', () => {
   // WP-2320 리뷰 후속 — 이슈 목록 주소에서 걸려 온 보고자 조건이 타임라인에도 칩으로 보이고, 칩 ×로 풀린다.
   test('주소의 보고자 조건은 칩으로 보이고 ×로 풀린다', async () => {
     const api = defaultApi()
-    const { user, location } = await openTimeline(`/projects/${KEY}/timeline?period=all&reporter=2`, api)
-    expect(await screen.findByTestId('filter-chip-reporter')).toHaveTextContent('김개발')
+    // 보고자 후보는 서버(이슈 보고자 목록)가 준다(WP-2493).
+    const reporters = http.get(`${API}/issues/reporters`, () =>
+      HttpResponse.json([{ userId: 2, username: 'kim@example.com', name: '김개발', kind: 'HUMAN' }]),
+    )
+    const { user, location } = await openTimeline(`/projects/${KEY}/timeline?period=all&reporter=2`, api, { handlers: [reporters] })
+    // 후보 응답이 오기 전엔 「(알 수 없음)」 이다가 이름으로 바뀐다.
+    await waitFor(() => expect(screen.getByTestId('filter-chip-reporter')).toHaveTextContent('김개발'))
     await waitFor(() => expect(api.searches.some((u) => /reporter=2/.test(decodeURIComponent(u.search)))).toBe(true))
     await user.click(screen.getByTestId('filter-chip-reporter-remove'))
     await waitFor(() => expect(location()).not.toMatch(/reporter/))
