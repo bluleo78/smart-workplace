@@ -89,6 +89,28 @@ it('confirmAllRejected_warnsInsteadOfSuccess', async () => {
   expect(success).not.toHaveBeenCalled()
 })
 
+it('confirmNothingMigratedNoRejected_warnsWithoutSuccess', async () => {
+  mockMigrate(okRes(), okRes({ dryRun: false, migrated: [], rejected: [] }))
+  const success = vi.spyOn(toast, 'success').mockImplementation(() => 1)
+  const warning = vi.spyOn(toast, 'warning').mockImplementation(() => 1)
+  onTestFinished(() => { success.mockRestore(); warning.mockRestore() })
+  renderDialog()
+  fireEvent.click(await screen.findByRole('button', { name: '2건 옮기기' }))
+  await waitFor(() => expect(warning).toHaveBeenCalledWith('옮긴 실행이 없습니다'))
+  expect(success).not.toHaveBeenCalled()
+})
+
+it('confirmNothingMigratedOneRejected_warningMentionsRejected', async () => {
+  mockMigrate(okRes(), okRes({ dryRun: false, migrated: [], rejected: [item(3, [reason])] }))
+  const success = vi.spyOn(toast, 'success').mockImplementation(() => 1)
+  const warning = vi.spyOn(toast, 'warning').mockImplementation(() => 1)
+  onTestFinished(() => { success.mockRestore(); warning.mockRestore() })
+  renderDialog()
+  fireEvent.click(await screen.findByRole('button', { name: '2건 옮기기' }))
+  await waitFor(() => expect(warning).toHaveBeenCalledWith(expect.stringContaining('1건은 옮기지 못했습니다')))
+  expect(success).not.toHaveBeenCalled()
+})
+
 it('remaining_showsNotice', async () => {
   mockMigrate(okRes({ remaining: 5 }))
   renderDialog()
