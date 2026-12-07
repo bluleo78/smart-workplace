@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { httpError } from '@/test/httpError'
+
 import {
   assignHint,
   type AssignPreview,
@@ -12,6 +14,7 @@ import {
   limitWaitReasonText,
   limitWaitResumeText,
   limitWaitTitle,
+  migrationReasonsOf,
 } from './workflow'
 
 // 질문 단계 판정(WP-2157) — 표준 질문 경로 모양(human_task + returnTo + 결과 answered 뿐)만 true.
@@ -107,5 +110,18 @@ describe('assignHint 조사 (WP-2487)', () => {
   it('한글로 끝나지 않는 영문 이름은 「이(가)」「을(를)」을 쓴다', () => {
     expect(assignHint(p('Bug Flow', false), [])?.text).toBe('▶ 지정하면 「Bug Flow」이(가) 개발 단계부터 시작돼요')
     expect(assignHint(p('Bug Flow', true), [])?.text).toBe('⚠ 이 담당으로는 「Bug Flow」을(를) 시작할 수 없어 저장되지 않아요 · x')
+  })
+})
+
+// 옮기기 422(호환 안 됨)의 까닭 목록 — 다른 오류는 null.
+describe('migrationReasonsOf', () => {
+  it('migrationReasonsOf_incompatible_returnsReasons', () => {
+    const reasons = [{ code: 'CURRENT_NODE_MISSING', nodeKey: 'work', label: '작업', message: '지금 단계 「작업」가 버전 3에 없음' }]
+    const e = httpError(422, { message: 'x', errors: { code: 'WORKFLOW_MIGRATE_INCOMPATIBLE', reasons } })
+    expect(migrationReasonsOf(e)).toEqual(reasons)
+  })
+  it('migrationReasonsOf_otherError_null', () => {
+    expect(migrationReasonsOf(httpError(409, { message: 'x', errors: { code: 'WORKFLOW_STALE' } }))).toBeNull()
+    expect(migrationReasonsOf(new Error('x'))).toBeNull()
   })
 })

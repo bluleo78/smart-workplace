@@ -224,6 +224,35 @@ export function useWorkflowVersion(id: number, no: number | null) {
   })
 }
 
+/** 옮길 수 없는 까닭 한 줄(WP-2490) — nodeKey·label 은 노드와 무관한 까닭이면 null. */
+export interface MigrationReason {
+  code: string
+  nodeKey: string | null
+  label: string | null
+  message: string
+}
+
+/** 실행 옮기기 결과의 실행 한 건 — 옮긴(또는 옮길 수 있는) 실행과 거절된 실행이 같은 모양이다. */
+export interface MigrateRunsItem {
+  runId: number
+  issueKey: string
+  title: string
+  currentNode: string
+  currentNodeName: string
+  fromVersionNo: number
+  toVersionNo: number
+  reasons: MigrationReason[]
+}
+
+/** 진행 중 실행 일괄 옮기기 결과 — dryRun 이면 실제로는 옮기지 않고 결과만 미리 본다. remaining 은 이번에 처리하지 못한 남은 수. */
+export interface MigrateRunsResult {
+  toVersionNo: number
+  dryRun: boolean
+  migrated: MigrateRunsItem[]
+  rejected: MigrateRunsItem[]
+  remaining: number
+}
+
 /** 정의 API 쓰기와 저장 없는 검증. 초안을 기준으로 쓰는 세 요청은 모두 편집 기준 시각을 함께 보낸다. */
 export const workflowApi = {
   get: (id: number) => client.get<WorkflowDetail>(`/workflows/${id}`).then((r) => r.data),
@@ -246,4 +275,7 @@ export const workflowApi = {
     client.put<WorkflowAssignments>(`/workflows/${id}/assignments`, body).then((r) => r.data),
   restoreDraft: (id: number, no: number, expectedDraftUpdatedAt: string) =>
     client.post<WorkflowDetail>(`/workflows/${id}/versions/${no}/restore-draft`, { expectedDraftUpdatedAt }).then((r) => r.data),
+  /** 진행 중 실행을 최신 게시 버전으로 옮긴다 — fromVersionNo 를 비우면 모든 옛 버전 실행, dryRun 이면 미리 보기만. */
+  migrateRuns: (id: number, body: { fromVersionNo?: number | null; dryRun: boolean }) =>
+    client.post<MigrateRunsResult>(`/workflows/${id}/runs/migrate`, body).then((r) => r.data),
 }

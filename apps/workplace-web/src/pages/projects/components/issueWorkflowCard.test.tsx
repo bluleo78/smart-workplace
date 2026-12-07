@@ -1247,3 +1247,64 @@ describe('사용 한도 대기 줄', () => {
     expect(screen.queryByTestId('workflow-limit-wait')).not.toBeInTheDocument()
   })
 })
+
+// 「최신 게시 버전으로 옮기기」 버전 줄(WP-2491) — 관리자·진행 중·이전 버전일 때만.
+describe('AI 작업 단계 카드 — 버전 옮기기 줄', () => {
+  const list3 = [{ ...enabledList[0], activeVersionNo: 3 }]
+  // 프로젝트 워크플로우 목록 응답을 센다 — 부재 단언이 목록이 실린 뒤에 이뤄지게(목록이 늦으면 줄이 아직 없을 뿐이라 거짓 통과한다).
+  let listLoaded = 0
+  beforeEach(() => { listLoaded = 0 })
+  const countedHandlers = (view: object, list: object) => [
+    http.get(`${API}/projects/9/workflows`, () => { listLoaded++; return HttpResponse.json(list) }),
+    ...handlers(view, list),
+  ]
+  test('versionLine_shownForManagerWhenOlder_opensDialog', async () => {
+    const { user } = renderScreen(card({ isManager: true }), { path: '/projects/WP/issues/1', handlers: [...handlers(runningView, list3), http.post(`${API}/issues/7/workflow/migrate`, () => HttpResponse.json({ fromVersionNo: 2, toVersionNo: 3, dryRun: true, migrated: false, workflow: runningView }))] })
+    const line = await screen.findByTestId('workflow-version-line')
+    expect(line).toHaveTextContent('버전 2로 진행 중')
+    await user.click(screen.getByRole('button', { name: '버전 3으로 옮기기' }))
+    expect(await screen.findByRole('dialog', { name: '버전 3으로 옮기기' })).toBeInTheDocument()
+  })
+  test('versionLine_hiddenForNonManager', async () => {
+    renderScreen(card({ isManager: false }), { path: '/projects/WP/issues/1', handlers: countedHandlers(runningView, list3) })
+    await screen.findByText('분류')
+    await waitFor(() => expect(listLoaded).toBeGreaterThan(0))
+    await waitFor(() => expect(screen.queryByTestId('workflow-version-line')).not.toBeInTheDocument())
+  })
+  test('versionLine_hiddenWhenIssueClosed', async () => {
+    renderScreen(card({ isManager: true, closed: true }), { path: '/projects/WP/issues/1', handlers: countedHandlers(runningView, list3) })
+    await screen.findByText('분류')
+    await waitFor(() => expect(listLoaded).toBeGreaterThan(0))
+    expect(screen.queryByTestId('workflow-version-line')).not.toBeInTheDocument()
+  })
+  test('versionLine_hiddenWhenLatest', async () => {
+    renderScreen(card({ isManager: true }), { path: '/projects/WP/issues/1', handlers: countedHandlers(runningView, enabledList) })
+    await screen.findByText('분류')
+    await waitFor(() => expect(listLoaded).toBeGreaterThan(0))
+    expect(screen.queryByTestId('workflow-version-line')).not.toBeInTheDocument()
+  })
+  test('versionLine_hiddenWhenEnded', async () => {
+    renderScreen(card({ isManager: true }), { path: '/projects/WP/issues/1', handlers: countedHandlers(completedView, list3) })
+    await screen.findByText('분류')
+    await waitFor(() => expect(listLoaded).toBeGreaterThan(0))
+    expect(screen.queryByTestId('workflow-version-line')).not.toBeInTheDocument()
+  })
+  test('dialog_staysOpenWhenRunBecomesLatestAfterAlreadyLatest', async () => {
+    let latest = false
+    const { user } = renderScreen(card({ isManager: true }), {
+      path: '/projects/WP/issues/1',
+      handlers: [
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(latest ? { ...runningView, versionNo: 3 } : runningView)),
+        http.post(`${API}/issues/7/workflow/migrate`, () => { latest = true; return HttpResponse.json({ errors: { code: 'WORKFLOW_ALREADY_LATEST' }, message: 'm' }, { status: 409 }) }),
+        http.get(`${API}/workflows/3/versions/3`, () => HttpResponse.json({ ...version, versionNo: 3 })),
+        ...handlers(runningView, list3),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '버전 3으로 옮기기' }))
+    expect(await screen.findByText('이미 최신 버전입니다')).toBeInTheDocument()
+    // 다시 읽은 실행이 최신이라 줄은 내려가지만 창과 안내는 남는다.
+    await waitFor(() => expect(screen.queryByTestId('workflow-version-line')).not.toBeInTheDocument())
+    expect(screen.getByRole('dialog', { name: '버전 3으로 옮기기' })).toBeInTheDocument()
+    expect(screen.getByText('이미 최신 버전입니다')).toBeInTheDocument()
+  })
+})
