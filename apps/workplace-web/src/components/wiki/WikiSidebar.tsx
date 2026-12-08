@@ -63,6 +63,7 @@ import { useWikiCreateSpaceDialog } from './useWikiCreateSpaceDialog'
 import { WikiDeletePageDialog } from './WikiDeletePageDialog'
 import { WikiDeleteSpaceDialog } from './WikiDeleteSpaceDialog'
 import { WIKI_DND_SCREEN_READER_INSTRUCTIONS, wikiDndAnnouncements } from './wikiDndAnnouncements'
+import { dragMovePosition } from './wikiDragPosition'
 import { dragPreviewDepth } from './wikiDragPreviewDepth'
 import { WikiGroupRow } from './WikiGroupRow'
 import { WikiHtmlFileInput } from './WikiHtmlFileInput'
@@ -605,7 +606,15 @@ export function WikiSidebar({
     // 어느 자리에 놓든 position 으로 옮길 수 없다. 다른 페이지 아래로(부모가 바뀌는) 이동만 보낸다.
     if (parentId === current.parentId && current.parentId != null && flat.groupedParents.has(current.parentId)) return
 
-    requestMove({ pageId: aId, parentId, position }, current.title)
+    // 묶음 부모 아래로 옮길 때는 화면에서 센 index 가 서버 형제 index 가 아니므로 맨 끝으로 보낸다.
+    const sendPosition = dragMovePosition({
+      parentId,
+      currentParentId: current.parentId,
+      countedPosition: position,
+      groupedParents: flat.groupedParents,
+      moveToEnd: MOVE_TO_END,
+    })
+    requestMove({ pageId: aId, parentId, position: sendPosition }, current.title)
   }
 
   // 끌어 놓기와 「이동…」이 함께 쓰는 옮기기 — 공유 범위는 지금 위치로 정해진다. 하위 포함 공유에서 빠지거나 새로 들어가면

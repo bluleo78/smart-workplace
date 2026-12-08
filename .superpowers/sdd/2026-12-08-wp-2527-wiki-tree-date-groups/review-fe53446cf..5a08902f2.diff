@@ -1,0 +1,212 @@
+# Review package: fe53446cfa2b6ccd7be0376cee2b2ccfb84d980f..HEAD
+
+## Commits
+5a08902f2 feat(web): 날짜 제목 자식을 연·월로 묶는 순수 함수를 더한다 (WP-2527)
+
+## Files changed
+ apps/workplace-web/src/lib/wikiTree.test.ts | 83 ++++++++++++++++++++++++++++-
+ apps/workplace-web/src/lib/wikiTree.ts      | 74 +++++++++++++++++++++++++
+ 2 files changed, 156 insertions(+), 1 deletion(-)
+
+## Diff
+diff --git a/apps/workplace-web/src/lib/wikiTree.test.ts b/apps/workplace-web/src/lib/wikiTree.test.ts
+index 72d2273bd..dba4147a0 100644
+--- a/apps/workplace-web/src/lib/wikiTree.test.ts
++++ b/apps/workplace-web/src/lib/wikiTree.test.ts
+@@ -1,14 +1,23 @@
+ import { describe, expect, test } from 'vitest'
+ 
+ import { wikiPageSummary } from '../../e2e/factories/wiki.factory'
+-import { INITIAL_VISIBLE_CHILDREN, SHOW_MORE_STEP, topLevelPages, visibleChildLimit } from './wikiTree'
++import {
++  DATE_GROUP_MIN_CHILDREN,
++  DATE_GROUP_MIN_RATIO,
++  groupDateChildren,
++  INITIAL_VISIBLE_CHILDREN,
++  parseDateTitle,
++  SHOW_MORE_STEP,
++  topLevelPages,
++  visibleChildLimit,
++} from './wikiTree'
+ 
+ describe('topLevelPages', () => {
+   test('부모 없는 페이지와 부모가 목록에 없는 고아를 position 순으로 돌려준다', () => {
+     const pages = [
+       wikiPageSummary({ id: 1, parentId: null, position: 2 }),
+       wikiPageSummary({ id: 2, parentId: 1, position: 0 }),
+       wikiPageSummary({ id: 3, parentId: 99, position: 1 }),
+     ]
+     expect(topLevelPages(pages).map((p) => p.id)).toEqual([3, 1])
+   })
+@@ -39,10 +48,82 @@ describe('visibleChildLimit', () => {
+   test('10개: 숨김 없음', () => {
+     expect(visibleChildLimit(10, undefined, 0)).toEqual({ limit: 10, hiddenCount: 0, moreCount: 0 })
+   })
+   test('requiredCount 25 가 limit 을 끌어올린다', () => {
+     expect(visibleChildLimit(28, undefined, 25)).toEqual({ limit: 25, hiddenCount: 3, moreCount: 3 })
+   })
+   test('total 3 이면 limit 3', () => {
+     expect(visibleChildLimit(3, undefined, 0)).toEqual({ limit: 3, hiddenCount: 0, moreCount: 0 })
+   })
+ })
++
++// 날짜 제목 파싱 — YYYY-MM-DD 로 시작하고 월·일이 범위 안일 때만 날짜다.
++describe('parseDateTitle', () => {
++  test('YYYY-MM-DD 로 시작하면 파싱한다(뒤에 글자가 와도 된다)', () => {
++    expect(parseDateTitle('2026-12-08')).toEqual({ year: 2026, month: 12, day: 8 })
++    expect(parseDateTitle('2026-01-31 회의록')).toEqual({ year: 2026, month: 1, day: 31 })
++  })
++  test('월·일이 범위 밖이면 null', () => {
++    expect(parseDateTitle('2026-13-01')).toBeNull()
++    expect(parseDateTitle('2026-00-10')).toBeNull()
++    expect(parseDateTitle('2026-12-32')).toBeNull()
++    expect(parseDateTitle('2026-12-00')).toBeNull()
++  })
++  test('날짜로 시작하지 않으면 null', () => {
++    expect(parseDateTitle('회의 2026-12-08')).toBeNull()
++    expect(parseDateTitle('2026-1-8')).toBeNull()
++  })
++})
++
++// 날짜 묶음 — 날짜 제목 자식이 많은 부모만 연·월로 묶는다.
++describe('groupDateChildren', () => {
++  const dated = (id: number, title: string, position = id) => wikiPageSummary({ id, parentId: 1, title, position })
++  const days = (n: number) => Array.from({ length: n }, (_, i) => dated(100 + i, `2026-12-${String(i + 1).padStart(2, '0')}`))
++
++  test('상수는 8 과 0.8', () => {
++    expect(DATE_GROUP_MIN_CHILDREN).toBe(8)
++    expect(DATE_GROUP_MIN_RATIO).toBe(0.8)
++  })
++  test('자식이 8개 미만이면 null', () => {
++    expect(groupDateChildren(1, days(7))).toBeNull()
++  })
++  test('80% 경계: 10개 중 8개 날짜면 묶음, 7개면 null', () => {
++    const other = (n: number) => Array.from({ length: n }, (_, i) => dated(500 + i, `메모 ${i}`))
++    expect(groupDateChildren(1, [...days(8), ...other(2)])).not.toBeNull()
++    expect(groupDateChildren(1, [...days(7), ...other(3)])).toBeNull()
++  })
++  test('월일이 범위 밖인 제목은 날짜가 아니라 rest 로 간다', () => {
++    const r = groupDateChildren(1, [...days(9), dated(900, '2026-13-40')])
++    expect(r?.rest.map((p) => p.id)).toEqual([900])
++    expect(r?.years[0].count).toBe(9)
++  })
++  test('연·월·일 모두 최신 먼저, 같은 날은 position 큰 순', () => {
++    const children = [
++      ...days(7),
++      dated(1, '2025-11-30'),
++      dated(2, '2026-11-05'),
++      dated(3, '2026-12-08', 1000),
++      dated(4, '2026-12-08', 2000),
++    ]
++    const r = groupDateChildren(1, children)!
++    expect(r.years.map((y) => y.year)).toEqual([2026, 2025])
++    expect(r.years[0].months.map((m) => m.month)).toEqual([12, 11])
++    const dec = r.years[0].months[0].pages
++    expect(dec.slice(0, 2).map((p) => p.id)).toEqual([4, 3])
++    expect(dec[dec.length - 1].title).toBe('2026-12-01')
++  })
++  test('rest 는 날짜가 아닌 자식을 입력 순서대로 둔다', () => {
++    const r = groupDateChildren(1, [dated(7, '가'), ...days(9), dated(8, '나')])!
++    expect(r.rest.map((p) => p.id)).toEqual([7, 8])
++  })
++  test('연 count 는 월별 페이지 수의 합', () => {
++    const r = groupDateChildren(1, [...days(8), dated(1, '2026-11-05'), dated(2, '2026-11-06')])!
++    const y = r.years[0]
++    expect(y.count).toBe(10)
++    expect(y.count).toBe(y.months.reduce((s, m) => s + m.pages.length, 0))
++  })
++  test('key 형식', () => {
++    const r = groupDateChildren(1, days(8))!
++    expect(r.years[0].key).toBe('y:1:2026')
++    expect(r.years[0].months[0].key).toBe('m:1:2026-12')
++  })
++})
+diff --git a/apps/workplace-web/src/lib/wikiTree.ts b/apps/workplace-web/src/lib/wikiTree.ts
+index f01fa9357..4ce27abd8 100644
+--- a/apps/workplace-web/src/lib/wikiTree.ts
++++ b/apps/workplace-web/src/lib/wikiTree.ts
+@@ -36,10 +36,84 @@ export const SHOW_MORE_STEP = 20
+  */
+ export function visibleChildLimit(
+   total: number,
+   shownLimit: number | undefined,
+   requiredCount: number,
+ ): { limit: number; hiddenCount: number; moreCount: number } {
+   const limit = Math.min(total, Math.max(shownLimit ?? INITIAL_VISIBLE_CHILDREN, requiredCount))
+   const hiddenCount = total - limit
+   return { limit, hiddenCount, moreCount: Math.min(SHOW_MORE_STEP, hiddenCount) }
+ }
++
++/** 날짜 묶음을 켜는 최소 자식 수 — 이보다 적으면 묶지 않는다. */
++export const DATE_GROUP_MIN_CHILDREN = 8
++/** 날짜 묶음을 켜는 날짜형 자식 비율(이상일 때 묶는다). */
++export const DATE_GROUP_MIN_RATIO = 0.8
++
++/**
++ * 제목이 YYYY-MM-DD 로 시작하면 연·월·일을 돌려준다(월 1~12, 일 1~31). 아니면 null.
++ * 일기·회의록처럼 날짜를 제목으로 쓰는 페이지를 가려내는 데 쓴다.
++ */
++export function parseDateTitle(title: string): { year: number; month: number; day: number } | null {
++  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(title)
++  if (!m) return null
++  const year = Number(m[1])
++  const month = Number(m[2])
++  const day = Number(m[3])
++  if (month < 1 || month > 12 || day < 1 || day > 31) return null
++  return { year, month, day }
++}
++
++/** 한 달 묶음 — pages 는 최신 날짜(일) 먼저, 같은 날은 position 큰 순. */
++export interface DateMonthGroup {
++  key: string // 'm:<parentId>:<YYYY-MM>'
++  year: number
++  month: number
++  pages: WikiPageSummary[]
++}
++
++/** 한 해 묶음 — months 는 최신 달 먼저, count 는 이 해의 전체 페이지 수. */
++export interface DateYearGroup {
++  key: string // 'y:<parentId>:<YYYY>'
++  year: number
++  count: number
++  months: DateMonthGroup[]
++}
++
++/**
++ * 날짜 제목 자식이 대부분인 부모의 자식을 연 → 월로 묶는다.
++ * 자식이 DATE_GROUP_MIN_CHILDREN 미만이거나 날짜형 비율이 DATE_GROUP_MIN_RATIO 미만이면 null(묶지 않음).
++ * rest 는 날짜가 아닌 자식(입력 순서 유지) — 묶음 위에 그대로 보인다.
++ */
++export function groupDateChildren(
++  parentId: number,
++  children: WikiPageSummary[],
++): { rest: WikiPageSummary[]; years: DateYearGroup[] } | null {
++  if (children.length < DATE_GROUP_MIN_CHILDREN) return null
++  const rest: WikiPageSummary[] = []
++  const dated: { page: WikiPageSummary; year: number; month: number; day: number }[] = []
++  for (const page of children) {
++    const d = parseDateTitle(page.title)
++    if (d) dated.push({ page, ...d })
++    else rest.push(page)
++  }
++  if (dated.length / children.length < DATE_GROUP_MIN_RATIO) return null
++
++  // 최신 날짜 먼저, 같은 날은 position 큰 순으로 정렬한 뒤 연 → 월로 차례로 모은다(삽입 순서가 곧 최신 먼저).
++  dated.sort((a, b) => b.year - a.year || b.month - a.month || b.day - a.day || b.page.position - a.page.position)
++  const years: DateYearGroup[] = []
++  for (const { page, year, month } of dated) {
++    let y = years[years.length - 1]
++    if (!y || y.year !== year) {
++      y = { key: `y:${parentId}:${year}`, year, count: 0, months: [] }
++      years.push(y)
++    }
++    let mo = y.months[y.months.length - 1]
++    if (!mo || mo.month !== month) {
++      mo = { key: `m:${parentId}:${year}-${String(month).padStart(2, '0')}`, year, month, pages: [] }
++      y.months.push(mo)
++    }
++    mo.pages.push(page)
++    y.count += 1
++  }
++  return { rest, years }
++}

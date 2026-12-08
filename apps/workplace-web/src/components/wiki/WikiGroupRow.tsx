@@ -30,6 +30,7 @@ export function WikiGroupRow({
       <button
         type="button"
         aria-expanded={open}
+        aria-label={`${label} ${count}개 페이지`}
         data-testid={`wiki-tree-group-${groupKey}`}
         onClick={() => onToggle(groupKey, open)}
         className="flex w-full min-w-0 items-center rounded text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground"

@@ -77,6 +77,8 @@ test('52개 날짜 자식은 연·월 묶음(개수 표시, 최신 먼저)이 �
   const y2025 = screen.getByTestId('wiki-tree-group-y:1:2025')
   expect(y2026).toHaveTextContent('2026년')
   expect(within(y2026).getByText('32')).toBeInTheDocument()
+  // 숫자가 무엇인지 접근 가능한 이름에 담긴다
+  expect(screen.getByRole('button', { name: '2026년 32개 페이지' })).toBe(y2026)
   expect(within(y2025).getByText('20')).toBeInTheDocument()
   // 최신 연이 먼저
   expect(y2026.compareDocumentPosition(y2025) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
