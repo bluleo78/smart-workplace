@@ -19,4 +19,12 @@ public record IssueLinkSummary(
     LocalDate dueDate,
     Long statusId,
     String statusName,
-    String statusColor) {}
+    String statusColor,
+    String projectKey,
+    boolean hidden) {
+
+  /** 볼 수 없는 프로젝트 이슈의 자리표시 — 분류({@code status})만 남기고 번호·키·제목 등은 비운다. */
+  public static IssueLinkSummary hidden(String status) {
+    return new IssueLinkSummary(0, null, status, null, null, null, null, null, null, true);
+  }
+}

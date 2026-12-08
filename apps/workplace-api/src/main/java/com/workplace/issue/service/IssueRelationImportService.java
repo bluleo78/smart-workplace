@@ -43,8 +43,9 @@ import tools.jackson.databind.ObjectMapper;
  * <p>전부 검증한 뒤에 쓴다 — 틀린 줄이 하나라도 있으면 아무것도 쓰지 않고 틀린 줄을 모두 알린다(400). 이미 있는 관계·같은 요청 안의 중복 줄(방향 없는 유형의
  * 뒤집힌 쌍 포함)은 오류 없이 건너뛰어 재시도가 멱등이다. 이력·알림은 만들지 않고, 끝나면 관계가 생긴 프로젝트마다 화면 갱신 신호만 한 번 보낸다(AI 작업 터치 없음).
  *
- * <p>차단(BLOCKS)은 관계 행이 아니라 {@code issue_dependency} 로 간다 — 블로커 계산이 거기에 기대고 있다. 프로젝트 의존성 잠금을 잡고, 순환
- * 검사는 이미 저장된 간선에 이 요청에서 앞서 받아들인 간선까지 더해 본다. 숨긴 유형도 쓸 수 있다(이관 직전 숨김 때문에 일괄이 통째로 실패하지 않게).
+ * <p>차단(BLOCKS)은 관계 행이 아니라 {@code issue_dependency} 로 간다 — 블로커 계산이 거기에 기대고 있다. 테넌트 의존성 잠금을 잡고(다른
+ * 프로젝트 이슈와도 걸 수 있다), 순환 검사는 이미 저장된 간선에 이 요청에서 앞서 받아들인 간선까지 더해 본다. 숨긴 유형도 쓸 수 있다(이관 직전 숨김 때문에 일괄이
+ * 통째로 실패하지 않게).
  */
 @Service
 @Transactional
@@ -98,9 +99,9 @@ public class IssueRelationImportService {
     List<Parsed> parsed = parse(req.relations(), project, errors);
     Resolved resolved = loadIssues(callerId, project, parsed);
 
-    // 차단 줄이 있으면 프로젝트 의존성 잠금을 먼저 — 순환 검사와 저장 사이에 다른 의존성 추가가 끼지 않게(WP-758 과 같은 이유).
+    // 차단 줄이 있으면 테넌트 의존성 잠금을 먼저 — 순환 검사와 저장 사이에 다른 의존성 추가가 끼지 않게(WP-758 과 같은 이유).
     if (parsed.stream().anyMatch(p -> IssueRelationBuiltIns.BLOCKS.equals(p.type().code()))) {
-      dependencyRepository.lockProjectDependencies(project.id());
+      dependencyRepository.lockTenantDependencies();
     }
 
     List<Planned> plan = new ArrayList<>();
@@ -276,7 +277,6 @@ public class IssueRelationImportService {
     Map<Long, List<Long>> storedEdges = new HashMap<>();
     int skipped = 0;
     for (Parsed p : parsed) {
-      boolean cross = !p.toProjectKey().equals(project.key());
       String unusable = resolved.unusable().get(p.toProjectKey());
       if (unusable != null) {
         errors.add(new RowError(p.index(), unusable));
@@ -298,10 +298,7 @@ public class IssueRelationImportService {
         continue;
       }
       boolean blocks = IssueRelationBuiltIns.BLOCKS.equals(p.type().code());
-      if (blocks && cross) {
-        errors.add(new RowError(p.index(), "차단은 같은 프로젝트 이슈끼리만 걸 수 있습니다"));
-        continue;
-      }
+      // 차단도 다른 프로젝트 이슈와 걸 수 있다(WP-2508) — 상대 찾기·읽기 권한·개인 프로젝트 거절은 위 unusable 검사가 이미 맡는다.
       StoredPair pair = StoredPair.of(p.type().directed(), from.id(), to.id());
       if (!seen.add(new PairKey(p.type().id(), pair.sourceIssueId(), pair.targetIssueId()))) {
         skipped++;

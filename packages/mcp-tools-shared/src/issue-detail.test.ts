@@ -324,6 +324,35 @@ describe('normalizeIssueDetail', () => {
   });
 });
 
+describe('normalizeIssueDetail 교차 프로젝트 의존성 (WP-2508)', () => {
+  const withSummary = (extra: Record<string, unknown>) => normalizeIssueDetail({ ...raw, summary: { ...raw.summary, projectKey: 'CLA', ...extra } });
+
+  it('상대 프로젝트 키가 있으면 그 키로 issueKey 를 만든다', () => {
+    const d = withSummary({ blockedBy: [{ number: 1, title: 't', status: 'TODO', projectKey: 'SYN', hidden: false }] });
+    expect(d.blockedBy).toEqual([{ issueKey: 'SYN-1', title: 't', status: 'TODO' }]);
+  });
+
+  it('볼 수 없는 상대(hidden)는 상태만 남긴다', () => {
+    const d = withSummary({ blocks: [{ number: 0, status: 'IN_PROGRESS', hidden: true, projectKey: null, title: null }] });
+    expect(d.blocks).toEqual([{ hidden: true, status: 'IN_PROGRESS' }]);
+  });
+
+  it('projectKey 없는 옛 응답은 이 이슈 프로젝트 키를 쓴다', () => {
+    const d = withSummary({ blockedBy: [{ number: 1, title: 't', status: 'TODO' }] });
+    expect(d.blockedBy).toEqual([{ issueKey: 'CLA-1', title: 't', status: 'TODO' }]);
+  });
+
+  it('의존성 이력 payload 는 other.projectKey 를 잃지 않고, 가려진 상대는 hidden 그대로', () => {
+    const history = [
+      { createdAt: '2026-10-24T00:00:00Z', eventType: 'DEPENDENCY_ADDED', actorUsername: 'a', actorName: 'A', toValue: JSON.stringify({ other: { projectKey: 'SYN', number: 1, title: 't' }, direction: 'blockedBy' }) },
+      { createdAt: '2026-10-24T00:01:00Z', eventType: 'DEPENDENCY_REMOVED', actorUsername: 'a', actorName: 'A', fromValue: JSON.stringify({ other: { hidden: true }, direction: 'blocks' }) },
+    ];
+    const d = normalizeIssueDetail({ ...raw, history });
+    expect(d.history![0].to).toEqual({ other: { projectKey: 'SYN', number: 1, title: 't' }, direction: 'blockedBy' });
+    expect(d.history![1].from).toEqual({ other: { hidden: true }, direction: 'blocks' });
+  });
+});
+
 describe('normalizeIssueDetail 코멘트 반응 (WP-812)', () => {
   it('반응 집계를 {이모지: 개수} 로만 싣고(reacted 는 뺌) 없으면 키를 만들지 않는다', () => {
     const withReactions = {

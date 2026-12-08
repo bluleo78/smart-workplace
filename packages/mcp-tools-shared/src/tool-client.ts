@@ -272,9 +272,9 @@ export interface IssueToolClient
    * 같은 입력을 다시 보내도 결과가 같다(멱등). 바뀐 이슈 키 목록을 돌려준다.
    */
   updateReviewNotes(body: { issueKeys: string[]; note: string }): Promise<{ updated: string[] }>;
-  /** 갱신된 상세 raw 반환. */
-  addIssueDependency(issueKey: string, otherNumber: number, direction: 'blocks' | 'blockedBy'): Promise<unknown>;
-  removeIssueDependency(issueKey: string, otherNumber: number, direction: 'blocks' | 'blockedBy'): Promise<void>;
+  /** 갱신된 상세 raw 반환. otherProjectKey 는 상대가 다른 프로젝트일 때만 준다(WP-2508). */
+  addIssueDependency(issueKey: string, otherNumber: number, direction: 'blocks' | 'blockedBy', otherProjectKey?: string): Promise<unknown>;
+  removeIssueDependency(issueKey: string, otherNumber: number, direction: 'blocks' | 'blockedBy', otherProjectKey?: string): Promise<void>;
   /**
    * POST .../relations — 이슈 사이 관계(차단 제외)를 건다. 서버는 갱신된 관계 목록(IssueRelationView[])을 돌려준다(WP-887).
    * side 는 이 이슈가 A(source) 쪽인지 B(target) 쪽인지, target 의 projectKey 는 다른 프로젝트일 때 준다. 읽을 수 없는 상대·차단·숨긴 유형은 400.

@@ -67,8 +67,8 @@ class IssueDependencyCycleTest extends IntegrationTestBase {
     newTask(p.id(), 1, "a", owner);
     newTask(p.id(), 2, "b", owner);
 
-    service.add(owner, p.key(), 1, 2, "blocks"); // A→B
-    assertThatThrownBy(() -> service.add(owner, p.key(), 2, 1, "blocks")) // B→A
+    service.add(owner, p.key(), 1, null, 2, "blocks"); // A→B
+    assertThatThrownBy(() -> service.add(owner, p.key(), 2, null, 1, "blocks")) // B→A
         .isInstanceOf(DependencyCycleException.class);
   }
 
@@ -80,9 +80,9 @@ class IssueDependencyCycleTest extends IntegrationTestBase {
     newTask(p.id(), 2, "b", owner);
     newTask(p.id(), 3, "c", owner);
 
-    service.add(owner, p.key(), 1, 2, "blocks"); // A→B
-    service.add(owner, p.key(), 2, 3, "blocks"); // B→C
-    assertThatThrownBy(() -> service.add(owner, p.key(), 3, 1, "blocks")) // C→A
+    service.add(owner, p.key(), 1, null, 2, "blocks"); // A→B
+    service.add(owner, p.key(), 2, null, 3, "blocks"); // B→C
+    assertThatThrownBy(() -> service.add(owner, p.key(), 3, null, 1, "blocks")) // C→A
         .isInstanceOf(DependencyCycleException.class);
   }
 
@@ -95,10 +95,10 @@ class IssueDependencyCycleTest extends IntegrationTestBase {
     newTask(p.id(), 3, "c", owner);
     newTask(p.id(), 4, "d", owner);
 
-    service.add(owner, p.key(), 1, 2, "blocks");
-    service.add(owner, p.key(), 2, 3, "blocks");
-    service.add(owner, p.key(), 3, 4, "blocks");
-    assertThatThrownBy(() -> service.add(owner, p.key(), 4, 1, "blocks"))
+    service.add(owner, p.key(), 1, null, 2, "blocks");
+    service.add(owner, p.key(), 2, null, 3, "blocks");
+    service.add(owner, p.key(), 3, null, 4, "blocks");
+    assertThatThrownBy(() -> service.add(owner, p.key(), 4, null, 1, "blocks"))
         .isInstanceOf(DependencyCycleException.class);
   }
 
@@ -113,9 +113,9 @@ class IssueDependencyCycleTest extends IntegrationTestBase {
 
     assertThatCode(
             () -> {
-              service.add(owner, p.key(), 1, 2, "blocks");
-              service.add(owner, p.key(), 2, 3, "blocks");
-              service.add(owner, p.key(), 3, 4, "blocks");
+              service.add(owner, p.key(), 1, null, 2, "blocks");
+              service.add(owner, p.key(), 2, null, 3, "blocks");
+              service.add(owner, p.key(), 3, null, 4, "blocks");
             })
         .doesNotThrowAnyException();
   }

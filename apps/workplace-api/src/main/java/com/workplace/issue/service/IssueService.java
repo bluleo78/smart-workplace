@@ -1194,6 +1194,8 @@ public class IssueService {
     var blockedByMap = dependencyRepository.findBlockedByForIssues(ids);
     var blocksMap = dependencyRepository.findBlocksForIssues(ids);
     var blockedMap = dependencyRepository.findBlockedFlags(ids);
+    // WP-2508 다른 프로젝트 차단 상대는 조회자가 그 프로젝트를 읽을 수 없으면 가린다(막힘 플래그는 가림과 무관하게 센다).
+    var linkVisibility = parentRefReader.forViewer(callerId);
     // Phase 4c — custom field 값 batch (단일 이슈 경로도 동일 API).
     var fieldsByIssue = fieldValueRepository.findByIssueIds(ids);
     // 이미 로드된 IssueResponse 로 블로커를 결정적으로 계산한다(새 쿼리 0).
@@ -1210,8 +1212,10 @@ public class IssueService {
                 parentRef,
                 childCount,
                 childDoneCount,
-                blockedByMap.getOrDefault(row.id(), List.of()),
-                blocksMap.getOrDefault(row.id(), List.of()),
+                linkVisibility.redactLinks(
+                    blockedByMap.getOrDefault(row.id(), List.of()), row.projectId()),
+                linkVisibility.redactLinks(
+                    blocksMap.getOrDefault(row.id(), List.of()), row.projectId()),
                 blockedMap.getOrDefault(row.id(), false),
                 fieldsByIssue.getOrDefault(row.id(), List.of()))
             .withAgentWork(agentWorkService.viewsByIssueIds(ids).getOrDefault(row.id(), List.of()))
