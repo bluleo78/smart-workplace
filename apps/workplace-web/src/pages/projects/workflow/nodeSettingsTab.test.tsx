@@ -458,7 +458,8 @@ it('assignMode_directToRole_usesFirstRole_noPut', async () => {
 
 it('direct_pickAi_putsNodeEntry_andShowsChip', async () => {
   const { user } = setupAssign()
-  expect(await screen.findByText('직접 지정할 사람을 고르세요')).toBeInTheDocument()
+  // 지정 없음은 서버가 게시를 막는 오류라 오류 색이다(WP-2572)
+  expect(await screen.findByText('직접 지정할 사람을 고르세요')).toHaveClass('text-destructive')
   await user.click(screen.getByRole('button', { name: '사람 고르기' }))
   await user.click(await screen.findByRole('option', { name: /리뷰봇/ }))
   await waitFor(() => expect(puts).toEqual([{ kind: 'NODE', key: 'plain', userIds: [9] }]))

@@ -2043,7 +2043,7 @@ it('WP-2238: 보기 탭 「실행 N」은 버전별 합계(4)가 아니라 실�
 // WP-2473 — 역할 구성원 지정·해제(별도 PUT /assignments)는 서버의 「담당 지정 없음」 검사 결과를 바꾼다. 저장 뒤 검사 결과를 다시 받아야 한다.
 const ROLE_YAML = 'schema: genia/workflow@1\nname: 정리\nroles:\n  tester: { name: 테스터 }\nnodes:\n  review: { type: agent_task, name: 살펴보기, role: tester }'
 const MISSING_MESSAGE = "역할 'tester' 은(는) 노드가 쓰는데 담당 지정이 한 명도 없습니다"
-const assignmentMissing = { severity: 'WARNING' as const, code: 'ASSIGNMENT_MISSING', message: MISSING_MESSAGE, line: 1, column: 1, nodeKey: null }
+const assignmentMissing = { severity: 'ERROR' as const, code: 'ASSIGNMENT_MISSING', message: MISSING_MESSAGE, line: 1, column: 1, nodeKey: null }
 const tester = { id: 3, username: 'lee', name: '이기획', active: true }
 const emptyRole = { key: 'tester', name: '테스터', users: [] as typeof tester[], unused: false }
 const filledRole = { ...emptyRole, users: [tester] }
@@ -2100,7 +2100,7 @@ it('편집 없이 역할 구성원을 지정하면 상세를 다시 받아 문�
   expect(calls.detail).toBeGreaterThanOrEqual(2)
 })
 
-it('역할 구성원을 빼면 상세를 다시 받아 경고가 다시 생긴다', async () => {
+it('역할 구성원을 빼면 상세를 다시 받아 오류가 다시 생긴다', async () => {
   const { calls, handlers } = assignmentFlow({ details: [[], [assignmentMissing]], assigned: true })
   renderWorkflow({ search: '?view=graph', handlers })
   const drawer = await openTesterRole()
@@ -2108,6 +2108,8 @@ it('역할 구성원을 빼면 상세를 다시 받아 경고가 다시 생긴�
 
   expect(await screen.findByText(MISSING_MESSAGE)).toBeVisible()
   expect(calls.detail).toBeGreaterThanOrEqual(2)
+  // 오류 문제가 보이는 동안에는 게시할 수 없다.
+  expect(screen.getByRole('button', { name: '게시' })).toBeDisabled()
 })
 
 it('지정 저장이 실패하면 상세를 다시 받지 않는다', async () => {

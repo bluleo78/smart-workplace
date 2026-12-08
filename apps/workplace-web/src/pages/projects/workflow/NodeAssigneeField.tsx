@@ -54,7 +54,7 @@ export function NodeDirectAssignee({ workflowId, projectKey, nodeKey, savedYaml,
   }
   return (
     <div className="space-y-1">
-      <div className={cn('flex flex-wrap items-center gap-1.5 rounded-md border px-2 py-1.5', (left || empty) && 'border-warning')}>
+      <div className={cn('flex flex-wrap items-center gap-1.5 rounded-md border px-2 py-1.5', left && 'border-warning', empty && 'border-destructive')}>
         {user && <AssigneeChip user={user} isAgent={isAgentMember(members.data, user.id)} />}
         <RoleMemberPicker
           projectKey={projectKey}
@@ -67,7 +67,8 @@ export function NodeDirectAssignee({ workflowId, projectKey, nodeKey, savedYaml,
       {loadFailed && <p className="text-xs text-destructive">지정을 불러오지 못했습니다</p>}
       {!loadFailed && assignments.isSuccess && !assignable && <p className="text-xs text-muted-foreground">초안 저장 뒤 지정</p>}
       {left && <p className="text-xs text-warning-text">프로젝트를 나간 사람입니다 — 다시 고르세요</p>}
-      {empty && <p className="text-xs text-warning-text">직접 지정할 사람을 고르세요</p>}
+      {/* 지정 없음은 서버가 게시를 막는 오류(ASSIGNMENT_MISSING)라 오류 색으로 보인다(WP-2572) */}
+      {empty && <p className="text-xs text-destructive">직접 지정할 사람을 고르세요</p>}
       {/* 읽기 전용이면 바꿀 수 없어 「바로 반영」 안내를 내지 않는다(리뷰 후속) */}
       {assignable && !readOnly && <p className="text-xs text-muted-foreground">바로 반영 · 게시 불필요</p>}
     </div>

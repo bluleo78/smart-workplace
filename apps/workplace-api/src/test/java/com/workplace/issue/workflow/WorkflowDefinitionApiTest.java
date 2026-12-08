@@ -137,10 +137,10 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     assertThat(d.get("activeVersion").isNull()).isTrue();
     assertThat(d.get("draftYaml").asString()).isEqualTo(yaml);
     assertThat(d.get("draftProblems").isArray()).isTrue();
-    // 만든 직후에는 담당 지정이 아직 없다(지정은 만든 정의에 따로 정한다, WP-2230) — 초안이라 막지 않는 지정 없음 경고 하나뿐이다.
+    // 만든 직후에는 담당 지정이 아직 없다(지정은 만든 정의에 따로 정한다, WP-2230) — 지정 전이라 게시를 막는 오류(초안 저장은 막지 않음) 하나뿐이다.
     assertThat(codes(d.get("draftProblems"))).containsExactly("ASSIGNMENT_MISSING");
     assertThat(problem(d.get("draftProblems"), "ASSIGNMENT_MISSING").get("severity").asString())
-        .isEqualTo("WARNING");
+        .isEqualTo("ERROR");
     Instant at = Instant.parse(d.get("draftUpdatedAt").asString());
     assertThat(at).isAfterOrEqualTo(before);
     assertThat(at.getNano() % 1_000_000).as("밀리초 단위").isZero();
@@ -660,8 +660,8 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
             problem(ok(get(path(id)), ownerId).get("draftProblems"), "ASSIGNMENT_MISSING")
                 .get("severity")
                 .asString())
-        .as("초안은 막지 않는다")
-        .isEqualTo("WARNING");
+        .as("조회도 게시 기준과 같다")
+        .isEqualTo("ERROR");
     assertThat(
             problem(
                     ok(validateReq(projectId, yaml, id), ownerId).get("problems"),
@@ -673,6 +673,47 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
     JsonNode rejected = expect(publishReq(id, null), ownerId, 422);
     assertThat(codes(rejected.get("problems"))).containsExactly("ASSIGNMENT_MISSING");
     assertThat(versionCount(id)).isZero();
+  }
+
+  @Test
+  @DisplayName("담당 지정 없음은 검증·초안 저장·조회·게시 모두 ERROR 다 — 초안은 그래도 저장된다(WP-2572)")
+  void assignmentMissing_isErrorEverywhere() {
+    // 역할에 members 를 적지 않는다 — 적으면 시험용 다리가 초안 저장 때 지정표로 다시 옮겨 지정 없음이 사라진다.
+    String yaml =
+        """
+        schema: genia/workflow@1
+        name: 지정 없음
+        roles:
+          owner: { name: 주인 }
+        nodes:
+          start: { type: start }
+          work: { type: human_task, role: owner, outcomes: { done: { to: end, name: 완료 } } }
+          end: { type: end }
+        start:
+          - { when: { assigneeRole: owner }, to: work }
+        """;
+    long id = create("흐름", yaml);
+
+    JsonNode validated =
+        problem(
+            ok(validateReq(projectId, yaml, id), ownerId).get("problems"), "ASSIGNMENT_MISSING");
+    JsonNode saved = ok(putDraft(id, yaml, null), ownerId);
+    assertThat(saved.has("draftUpdatedAt")).as("오류가 있어도 초안은 저장된다").isTrue();
+    JsonNode savedProblem = problem(saved.get("problems"), "ASSIGNMENT_MISSING");
+    JsonNode detail = ok(get(path(id)), ownerId);
+    // 상세의 draftUpdatedAt 이 저장 응답과 같아야 실제로 저장된 것이다.
+    assertThat(detail.get("draftUpdatedAt")).isEqualTo(saved.get("draftUpdatedAt"));
+    JsonNode got = problem(detail.get("draftProblems"), "ASSIGNMENT_MISSING");
+    JsonNode rejected = expect(publishReq(id, null), ownerId, 422);
+    JsonNode published = problem(rejected.get("problems"), "ASSIGNMENT_MISSING");
+
+    assertThat(validated.get("severity").asString()).isEqualTo("ERROR");
+    assertThat(savedProblem.get("severity").asString()).isEqualTo("ERROR");
+    assertThat(got.get("severity").asString()).isEqualTo("ERROR");
+    String message = validated.get("message").asString();
+    assertThat(savedProblem.get("message").asString()).isEqualTo(message);
+    assertThat(got.get("message").asString()).isEqualTo(message);
+    assertThat(published.get("message").asString()).isEqualTo(message);
   }
 
   @Test

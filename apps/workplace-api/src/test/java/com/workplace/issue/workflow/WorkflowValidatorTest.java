@@ -97,7 +97,7 @@ class WorkflowValidatorTest {
     return people.stream().map(p -> new ActiveMember(idOf(p.username()), p.username())).toList();
   }
 
-  /** 문서에 적힌 모든 username 을 활성 사람 구성원으로 두고 게시 판정으로 검증한다. */
+  /** 문서에 적힌 모든 username 을 활성 사람 구성원으로 두고 검증한다. */
   private static List<WorkflowProblem> validate(String yaml) {
     return withoutDeprecated(validateAll(yaml));
   }
@@ -109,23 +109,20 @@ class WorkflowValidatorTest {
         .flatMap(List::stream)
         .distinct()
         .forEach(u -> people.add(new ProjectMembers.Member(u, "USER", null)));
-    return validateRaw(yaml, people, assignmentsFrom(yaml), true);
+    return validateRaw(yaml, people, assignmentsFrom(yaml));
   }
 
-  /** 주어진 구성원만 활성으로 두고(문서 members 는 지정표로) 게시 판정으로 검증한다. */
+  /** 주어진 구성원만 활성으로 두고(문서 members 는 지정표로) 검증한다. */
   private static List<WorkflowProblem> validate(String yaml, List<ProjectMembers.Member> people) {
-    return withoutDeprecated(validateRaw(yaml, people, assignmentsFrom(yaml), true));
+    return withoutDeprecated(validateRaw(yaml, people, assignmentsFrom(yaml)));
   }
 
-  /** 지정표·활성 구성원·게시 여부를 직접 주어 검증한다(경고 거르기 없음). */
+  /** 지정표·활성 구성원을 직접 주어 검증한다(경고 거르기 없음). */
   private static List<WorkflowProblem> validateRaw(
-      String yaml,
-      List<ProjectMembers.Member> people,
-      WorkflowAssignments assignments,
-      boolean publishing) {
+      String yaml, List<ProjectMembers.Member> people, WorkflowAssignments assignments) {
     // 시험 문서 대부분은 사람 노드 결과에 name 을 적지 않으므로(WP-2345) OUTCOME_NAME_MISSING 은 기본으로 뺀다.
     // 그 경고를 보는 시험은 validateStrict 를 쓴다.
-    return validateRawStrict(yaml, people, assignments, publishing).stream()
+    return validateRawStrict(yaml, people, assignments).stream()
         .filter(p -> !p.code().equals("OUTCOME_NAME_MISSING"))
         .toList();
   }
@@ -154,21 +151,18 @@ class WorkflowValidatorTest {
     return ps.stream().filter(p -> !p.code().equals("OUTCOME_NAME_MISSING")).toList();
   }
 
-  /** OUTCOME_NAME_MISSING 을 거르지 않는 검증 — 게시 판정, 문서의 members 를 활성 구성원으로 둔다. */
+  /** OUTCOME_NAME_MISSING 을 거르지 않는 검증 — 문서의 members 를 활성 구성원으로 둔다. */
   private static List<WorkflowProblem> validateStrict(String yaml) {
     List<ProjectMembers.Member> people = new ArrayList<>();
     listedMembers(yaml).values().stream()
         .flatMap(List::stream)
         .distinct()
         .forEach(u -> people.add(new ProjectMembers.Member(u, "USER", null)));
-    return withoutDeprecated(validateRawStrict(yaml, people, assignmentsFrom(yaml), true));
+    return withoutDeprecated(validateRawStrict(yaml, people, assignmentsFrom(yaml)));
   }
 
   private static List<WorkflowProblem> validateRawStrict(
-      String yaml,
-      List<ProjectMembers.Member> people,
-      WorkflowAssignments assignments,
-      boolean publishing) {
+      String yaml, List<ProjectMembers.Member> people, WorkflowAssignments assignments) {
     ParseResult r = WorkflowYamlParser.parse(yaml);
     assertThat(r.model()).as("파서 문제: %s", r.problems()).isNotNull();
     return WorkflowValidator.validate(
@@ -176,7 +170,7 @@ class WorkflowValidatorTest {
         ProjectMembers.of(people),
         r.source(),
         ProjectVocabulary.EMPTY,
-        new WorkflowValidator.AssignmentCheck(assignments, activeOf(people), publishing));
+        new WorkflowValidator.AssignmentCheck(assignments, activeOf(people)));
   }
 
   /**
@@ -733,7 +727,7 @@ class WorkflowValidatorTest {
   }
 
   @Test
-  @DisplayName("노드 role 인 역할에 지정이 없으면 역할마다 ASSIGNMENT_MISSING 하나(첫 노드, 게시 판정은 ERROR)")
+  @DisplayName("노드 role 인 역할에 지정이 없으면 역할마다 ASSIGNMENT_MISSING 하나(첫 노드, ERROR)")
   void usedRoleWithoutMembers() {
     String yaml =
         wf(
@@ -2208,8 +2202,7 @@ class WorkflowValidatorTest {
         validateRaw(
             yaml,
             List.of(person("owner@example.com")),
-            new WorkflowAssignments(Map.of("owner", Set.of(idOf("owner@example.com"))), Map.of()),
-            true);
+            new WorkflowAssignments(Map.of("owner", Set.of(idOf("owner@example.com"))), Map.of()));
     assertThat(with(none, "ASSIGNEE_OUTSIDE_TARGET_ROLE")).isEmpty();
     expect(none, "ASSIGNMENT_MISSING", "ERROR", "work", lineOf(yaml, "  dev:"));
   }
@@ -2252,35 +2245,27 @@ class WorkflowValidatorTest {
   }
 
   @Test
-  @DisplayName("직접 지정 노드에 지정이 없으면 ASSIGNMENT_MISSING — 게시 판정은 ERROR, 초안은 WARNING")
+  @DisplayName("직접 지정 노드에 지정이 없으면 ASSIGNMENT_MISSING — ERROR")
   void directNodeWithoutAssignment_missing() {
     List<ProjectMembers.Member> people = List.of(person("kim"));
     WorkflowAssignments owner = assigned(Map.of("owner", Set.of(idOf("kim"))), Map.of());
 
-    List<WorkflowProblem> publish = validateRaw(DIRECT_DOC, people, owner, true);
-    expect(publish, "ASSIGNMENT_MISSING", "ERROR", "pick", lineOf(DIRECT_DOC, "assign: direct"));
-
-    List<WorkflowProblem> draft = validateRaw(DIRECT_DOC, people, owner, false);
-    expect(draft, "ASSIGNMENT_MISSING", "WARNING", "pick", lineOf(DIRECT_DOC, "assign: direct"));
-    assertThat(draft).noneMatch(p -> p.severity().equals("ERROR"));
+    List<WorkflowProblem> ps = validateRaw(DIRECT_DOC, people, owner);
+    expect(ps, "ASSIGNMENT_MISSING", "ERROR", "pick", lineOf(DIRECT_DOC, "assign: direct"));
 
     WorkflowAssignments both =
         assigned(Map.of("owner", Set.of(idOf("kim"))), Map.of("pick", Set.of(idOf("kim"))));
-    assertThat(validateRaw(DIRECT_DOC, people, both, true)).isEmpty();
+    assertThat(validateRaw(DIRECT_DOC, people, both)).isEmpty();
   }
 
   @Test
-  @DisplayName("노드가 쓰는 역할에 지정이 없으면 초안 판정에서는 ASSIGNMENT_MISSING 경고라 초안을 막지 않는다")
-  void roleWithoutAssignment_draftIsWarning() {
+  @DisplayName("노드가 쓰는 역할에 지정이 없으면 ASSIGNMENT_MISSING ERROR")
+  void roleWithoutAssignment_isError() {
     String yaml =
         wf("roles:\n  owner: { name: 주인 }\n", START_NODE + WORK + END_NODE, START_TO_WORK);
 
-    List<WorkflowProblem> draft = validateRaw(yaml, List.of(), WorkflowAssignments.empty(), false);
-    expect(draft, "ASSIGNMENT_MISSING", "WARNING", "work", lineOf(yaml, "  owner:"));
-    assertThat(draft).noneMatch(p -> p.severity().equals("ERROR"));
-
-    List<WorkflowProblem> publish = validateRaw(yaml, List.of(), WorkflowAssignments.empty(), true);
-    expect(publish, "ASSIGNMENT_MISSING", "ERROR", "work", lineOf(yaml, "  owner:"));
+    List<WorkflowProblem> ps = validateRaw(yaml, List.of(), WorkflowAssignments.empty());
+    expect(ps, "ASSIGNMENT_MISSING", "ERROR", "work", lineOf(yaml, "  owner:"));
   }
 
   @Test
@@ -2289,7 +2274,7 @@ class WorkflowValidatorTest {
     WorkflowAssignments gone =
         assigned(Map.of("owner", Set.of(idOf("left"))), Map.of("pick", Set.of(idOf("left"))));
 
-    List<WorkflowProblem> ps = validateRaw(DIRECT_DOC, List.of(person("kim")), gone, true);
+    List<WorkflowProblem> ps = validateRaw(DIRECT_DOC, List.of(person("kim")), gone);
 
     assertThat(with(ps, "ASSIGNMENT_NO_ACTIVE")).hasSize(2);
     expect(ps, "ASSIGNMENT_NO_ACTIVE", "WARNING", "pick", lineOf(DIRECT_DOC, "assign: direct"));
@@ -2306,7 +2291,7 @@ class WorkflowValidatorTest {
             Map.of("owner", Set.of(kim), "oldRole", Set.of(kim)),
             Map.of("pick", Set.of(kim), "oldNode", Set.of(kim)));
 
-    List<WorkflowProblem> ps = validateRaw(DIRECT_DOC, List.of(person("kim")), stale, true);
+    List<WorkflowProblem> ps = validateRaw(DIRECT_DOC, List.of(person("kim")), stale);
 
     assertThat(with(ps, "ASSIGNMENT_ORPHAN")).hasSize(2);
     assertThat(with(ps, "ASSIGNMENT_ORPHAN"))

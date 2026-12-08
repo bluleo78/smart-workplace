@@ -157,7 +157,8 @@ function RoleRow({ role, usage, yaml, readOnly, projectKey, open, onOpenChange, 
         {loadFailed && <p className="text-xs text-destructive">지정을 불러오지 못했습니다</p>}
         {!loadFailed && !loading && !assignable && <p className="text-xs text-muted-foreground">초안 저장 뒤 지정</p>}
         {left.length > 0 && <p className="text-xs text-warning-text">프로젝트를 나간 사람이 있습니다 — 저장하면 빠집니다</p>}
-        {!loadFailed && assignable && users.length === 0 && <p className="text-xs text-warning-text">지정된 사람이 없습니다</p>}
+        {/* 쓰이는 역할에 아무도 없으면 서버가 게시를 막는 오류(ASSIGNMENT_MISSING)라 오류 색, 안 쓰이면 경고 색(WP-2572) */}
+        {!loadFailed && assignable && users.length === 0 && <p className={cn('text-xs', inUse ? 'text-destructive' : 'text-warning-text')}>지정된 사람이 없습니다</p>}
       </div>
       <div className="space-y-1">
         <span className="text-xs text-muted-foreground">쓰는 노드</span>

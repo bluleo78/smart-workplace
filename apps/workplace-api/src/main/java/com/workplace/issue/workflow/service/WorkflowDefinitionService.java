@@ -146,10 +146,9 @@ public class WorkflowDefinitionService {
       }
       activeVersionId = workflow.activeVersionId();
     }
-    // 편집 중인 정의(id 있음)면 그 지정표로 게시 판정과 같은 기준(지정 없음 = ERROR)으로 본다. id 없는 자유 YAML 은 지정 검사를
-    // 건너뛴다(WP-2230).
+    // 편집 중인 정의(id 있음)면 그 지정표로 지정 검사를 한다. id 없는 자유 YAML 은 지정 검사를 건너뛴다(WP-2230).
     return new WorkflowValidationResult(
-        check(project.id(), req.yaml(), activeVersionId, req.workflowId(), true).problems());
+        check(project.id(), req.yaml(), activeVersionId, req.workflowId()).problems());
   }
 
   /** 게시 버전 목록 — 게시자는 사용자 조회 한 번, 버전별 활성 실행 수는 집계 한 번으로 붙인다(WP-1985). */
@@ -210,8 +209,7 @@ public class WorkflowDefinitionService {
     workflowRepository.updateDraft(locked.id(), req.yaml(), actorId, savedAt);
     return new SaveDraftResult(
         savedAt,
-        check(locked.projectId(), req.yaml(), locked.activeVersionId(), locked.id(), false)
-            .problems());
+        check(locked.projectId(), req.yaml(), locked.activeVersionId(), locked.id()).problems());
   }
 
   /** 요청의 키 옮기기를 차례로 적용한다. 같은 키로의 옮기기는 건너뛰고, 새 키에 지정이 있으면 409 로 거절한다. */
@@ -485,7 +483,7 @@ public class WorkflowDefinitionService {
     WorkflowRow locked = lockForWrite(workflowId, actorId);
     assertNotChanged(locked, expectedDraftUpdatedAt);
     Checked checked =
-        check(locked.projectId(), locked.draftYaml(), locked.activeVersionId(), locked.id(), true);
+        check(locked.projectId(), locked.draftYaml(), locked.activeVersionId(), locked.id());
     if (checked.hasError()) {
       throw WorkflowException.invalid(checked.problems());
     }
@@ -711,8 +709,7 @@ public class WorkflowDefinitionService {
    * 저장·게시·GET·validate 가 함께 쓰는 검증: 파싱 → (모델이 있으면) 새로 읽은 구성원·프로젝트 어휘(유형·라벨·상태 이름, WP-2182)로 검증 → 두
    * 목록을 합친다. 이미 게시한 라벨 참조는 기존 ID 로 검증하며, 새 라벨 참조는 검증에 쓴 프로젝트 라벨 ID 를 게시본에 남긴다.
    */
-  private Checked check(
-      long projectId, String yaml, Long activeVersionId, Long workflowId, boolean publishing) {
+  private Checked check(long projectId, String yaml, Long activeVersionId, Long workflowId) {
     ParseResult parsed = WorkflowYamlParser.parse(yaml);
     List<WorkflowProblem> problems = new ArrayList<>(parsed.problems());
     WorkflowModel model = parsed.model();
@@ -720,12 +717,12 @@ public class WorkflowDefinitionService {
     if (model != null) {
       WorkflowMemberLookup.Snapshot snapshot = memberLookup.snapshotOf(projectId);
       members = snapshot.members();
-      // 담당 지정표(WP-2230) — 정의 id 가 있을 때만 지정 검사를 한다. 초안 저장·조회는 지정 없음을 WARNING 으로(초안을 막지 않는다).
+      // 담당 지정표(WP-2230) — 정의 id 가 있을 때만 지정 검사를 한다. 초안 저장은 지정 없음 오류가 있어도 된다(WP-2572).
       WorkflowValidator.AssignmentCheck assignment =
           workflowId == null
               ? null
               : new WorkflowValidator.AssignmentCheck(
-                  assignmentLookup.assignmentsOf(workflowId), snapshot.active(), publishing);
+                  assignmentLookup.assignmentsOf(workflowId), snapshot.active());
       ProjectVocabulary vocabulary =
           namesProjectVocabulary(model) ? vocabularyLookup.of(projectId) : ProjectVocabulary.EMPTY;
       if (model.hasLabelFilter()) {
@@ -962,7 +959,7 @@ public class WorkflowDefinitionService {
         active,
         w.draftYaml(),
         w.draftUpdatedAt(),
-        check(w.projectId(), w.draftYaml(), w.activeVersionId(), w.id(), false).problems(),
+        check(w.projectId(), w.draftYaml(), w.activeVersionId(), w.id()).problems(),
         assignmentsView(w));
   }
 

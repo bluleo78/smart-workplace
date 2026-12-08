@@ -106,8 +106,18 @@ it('펼치면 지정표의 사람이 칩으로 보이고 0명이면 경고 글, 
   expect(screen.getByText('김개발')).toBeInTheDocument()
   expect(screen.getByText('리뷰봇')).toBeInTheDocument()
   await user.click(head(/안 씀/))
-  expect(screen.getByText('지정된 사람이 없습니다')).toBeInTheDocument()
+  // 안 쓰는 역할의 0명은 게시를 막지 않아 경고 색이다(WP-2572)
+  expect(screen.getByText('지정된 사람이 없습니다')).toHaveClass('text-warning-text')
   expect(screen.getByText('바로 반영 · 게시 불필요')).toBeInTheDocument()
+})
+
+it('노드가 쓰는 역할이 0명이면 「지정된 사람이 없습니다」가 오류 색 — 서버가 게시를 막는 오류다(WP-2572)', async () => {
+  view = { ...baseView(), roles: [entry('dev', []), entry('solo', [u(3, '이기획')]), entry('idle', [])] }
+  const { user } = setup()
+  await user.click(await findHead(/개발자/))
+  const hint = screen.getByText('지정된 사람이 없습니다')
+  expect(hint).toHaveClass('text-destructive')
+  expect(hint).not.toHaveClass('text-warning-text')
 })
 
 it('「+ 역할」은 새 역할을 더한다', async () => {
