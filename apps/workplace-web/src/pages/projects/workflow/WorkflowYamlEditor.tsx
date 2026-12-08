@@ -7,8 +7,8 @@ import { splitUnderlineSegments } from './workflowYamlSegments'
 
 // leading-6(=1.5rem)는 아래 밑줄 층의 빈 칸 높이(줄 수 × 1.5rem)와 같아야 한다 — 바꾸면 빈 칸 높이도 함께 바꾼다(WP-2546)
 // WP-2549: index.css 의 coarse(터치) 규칙은 textarea 만 16px 로 올려, 밑줄 층·gutter 가 14px 로 남아
-// 물결 밑줄이 짧고 어긋났다. 세 층이 공용하는 이 클래스에서 같이 올려 글자 폭을 맞춘다.
-const codeClass = 'm-0 px-3 py-2 font-mono text-sm pointer-coarse:text-base leading-6 whitespace-pre [tab-size:2]'
+// 물결 밑줄이 짧고 어긋났다. 세 층이 공용하는 이 클래스에서 같이 올려 글자 폭을 맞춘다. index.css 가 고정 16px 라 rem(text-base)이 아닌 같은 고정값을 써, 브라우저 기본 글자 크기를 바꾼 기기에서도 어긋나지 않게 한다.
+const codeClass = 'm-0 px-3 py-2 font-mono text-sm pointer-coarse:text-[16px] leading-6 whitespace-pre [tab-size:2]'
 
 /**
  * 줄 번호와 밑줄은 입력과 같은 줄 높이를 쓰고 textarea 스크롤에 맞춰 움직인다.
@@ -50,7 +50,7 @@ export function WorkflowYamlEditor({
         ref={gutter}
         aria-hidden="true"
         data-testid="workflow-yaml-gutter"
-        className="relative overflow-hidden border-e bg-muted/50 text-end font-mono text-sm pointer-coarse:text-base text-muted-foreground"
+        className="relative overflow-hidden border-e bg-muted/50 text-end font-mono text-sm pointer-coarse:text-[16px] text-muted-foreground"
         style={{ width: 'calc(' + String(lines.length).length + 'ch + 1.5rem)' }}
       >
         <div className={cn(codeClass, 'absolute inset-x-0 top-0 pb-8 tabular-nums')}>

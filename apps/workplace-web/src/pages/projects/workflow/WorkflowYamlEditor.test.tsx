@@ -81,6 +81,6 @@ it('workflowYamlEditor_underlineLayer_followsCoarsePointerFontSize', () => {
   const textarea = screen.getByRole('textbox', { name: '워크플로우 YAML' })
   // 줄 번호 폭(calc(Nch + 1.5rem))은 바깥 칸의 글자 크기로 재므로 바깥 칸도 같이 올라야 한다
   for (const el of [underlinePre, gutterInner, textarea, screen.getByTestId('workflow-yaml-gutter')]) {
-    expect(el).toHaveClass('text-sm', 'pointer-coarse:text-base')
+    expect(el).toHaveClass('text-sm', 'pointer-coarse:text-[16px]')
   }
 })
