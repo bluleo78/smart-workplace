@@ -4,12 +4,13 @@ import { Link } from 'react-router-dom'
 
 import { dateFromKey } from '@/components/home/synthesis/synthesisDates'
 import { useSynthesisToday } from '@/components/home/synthesis/useSynthesisToday'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMyIssues, useWatchedIssues } from '@/hooks/queries/useHomeQueries'
 import { useMeToday } from '@/hooks/queries/useMeOverview'
 import { formatRelativeTime } from '@/lib/formatters'
 import { buildMyTaskRows, dueLabel, type MyTaskBucket, type MyTaskRow } from '@/lib/myTasks'
-import { showsLoadError } from '@/lib/queryFailure'
+import { failedWithoutData, showsLoadError } from '@/lib/queryFailure'
 import type { IssueSearchResponse } from '@/types/issue'
 
 import { WidgetError } from '../WidgetError'
@@ -52,10 +53,13 @@ export default function MyTasksBody({
   const base = useId()
   const assigned = useMyIssues({ assignee: 'me', size: 50 }, { enabled: !previewData })
   const watched = useWatchedIssues({ enabled: !previewData })
-  // 어제/오늘 한 줄(WP-1484) — 개요 탭과 같은 요약. 미리보기(카탈로그)에선 부르지 않고, 실패하면 이 줄만 숨긴다(목록은 그대로).
+  // 어제/오늘 한 줄(WP-1484) — 개요 탭과 같은 요약. 미리보기(카탈로그)에선 부르지 않는다. 실패하면 줄 자리에 실패 안내·다시 시도를 보인다(WP-2566, 목록은 그대로).
   const today = useMeToday({ enabled: !previewData })
   // 「오늘」 은 요약과 같은 서버(워크스페이스) 날짜(WP-2564) — 확정(ready) 전에는 로딩으로 둬 지남/오늘 분류가 중간에 바뀌지 않게 한다.
   const { todayKey, ready: todayReady } = useSynthesisToday(!previewData)
+  // 요약만 실패(WP-2566) — 줄을 말없이 숨기면 0건으로 오해하므로 안내를 보인다. 위젯 전체 오류(isError)와 달리 목록은 남긴다.
+  // failedWithoutData — 이전 요약(today.data)이 남은 재조회 실패는 그 줄을 그대로 두고, 보일 값이 아예 없을 때만 안내한다(재시도 중에도 유지, WP-881).
+  const todayFailed = !previewData && failedWithoutData(today)
   const loading = !previewData && (assigned.isLoading || watched.isLoading || !todayReady)
   // 둘 중 하나라도 실패하면 분류가 거짓이 되므로 전체를 에러 처리(#205).
   const isError = !previewData && (showsLoadError(assigned) || showsLoadError(watched))
@@ -152,6 +156,15 @@ export default function MyTasksBody({
     // WP-2076 리뷰 후속: 최소 높이를 넣지 않는다 — 데이터 도착 뒤에는 실제 콘텐츠 높이가 곧 높이여야
     // count 10 처럼 항목이 적을 때 빈 자리가 남지 않는다(로딩 자리는 위 스켈레톤 분기가 잡는다).
     <div data-testid="dash-mytasks">
+      {todayFailed && (
+        <LoadErrorState
+          variant="banner"
+          title="오늘 요약을 불러오지 못했습니다"
+          queries={[today]}
+          className="mb-1 rounded border-b-0 px-2 py-1 text-xs"
+          testId="dash-mytasks-today-error"
+        />
+      )}
       {today.data && (
         // 누르면 내 작업 개요 탭 — 어제 한 일·오늘 할 일을 자세히 본다.
         <Link
