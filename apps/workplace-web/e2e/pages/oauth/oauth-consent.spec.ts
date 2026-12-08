@@ -138,7 +138,7 @@ async function expectLongContentFits(page: Page, clientName: string) {
   expect(triggerBox.x + triggerBox.width, '트리거 오른쪽 끝이 카드 안').toBeLessThanOrEqual(cardBox.x + cardBox.width)
   const text = await trigger.evaluate((el) => {
     // 선택된 값을 그린 가장 안쪽 글자 칸(SelectValue 안의 span.truncate) — 잘렸다면 scrollWidth 가 clientWidth 보다 크다.
-    // (바깥 select-value 칸은 line-clamp 라 overflow:clip 이고 글자 칸이 안에서 먼저 잘리므로 안쪽 칸을 잰다.)
+    // (바깥 select-value 칸은 기본 block truncate 이고, 요소 자식이 든 값이면 has-[*]:flex 라 글자 칸이 안에서 먼저 잘리므로 안쪽 칸을 잰다.)
     const holders = Array.from(el.querySelectorAll('span')).filter((s) => s.textContent?.includes('워크스페이스이름'))
     const span = holders[holders.length - 1] ?? el
     return { scrollWidth: span.scrollWidth, clientWidth: span.clientWidth, overflow: getComputedStyle(span).textOverflow }
