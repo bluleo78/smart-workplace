@@ -221,6 +221,28 @@ describe('readSection (WP-2506)', () => {
   });
 });
 
+describe('CRLF 본문 부분 수정 (WP-2506 리뷰 후속 2차)', () => {
+  it('부분 읽기로 받은(\\r 없는) 여러 줄 글을 oldText 로 보내도 CRLF 본문에서 찾아 바꾼다', () => {
+    const crlf = '# 제목\r\n## 일정\r\n월 회의\r\n## 비용\r\n100원';
+    const got = readSection(crlf, '일정').text; // '## 일정\n월 회의\n' — \r 없음
+    const out = applyWikiEdits(crlf, [{ oldText: got.trimEnd(), newText: '## 일정\n화 회의' }]);
+    expect(out).toBe('# 제목\r\n## 일정\r\n화 회의\r\n## 비용\r\n100원');
+  });
+
+  it('LF 본문은 줄바꿈을 건드리지 않고, CRLF 로 보낸 oldText 도 CRLF 본문에서 그대로 맞는다', () => {
+    expect(applyWikiEdits('a\nb', [{ oldText: 'a\nb', newText: 'x\ny' }])).toBe('x\ny');
+    expect(applyWikiEdits('a\r\nb', [{ oldText: 'a\r\nb', newText: 'x\r\ny' }])).toBe('x\r\ny');
+  });
+});
+
+describe('CRLF 본문 읽기 (WP-2506 리뷰 후속)', () => {
+  it('readSection·readLineRange 가 돌려주는 줄 끝의 \\r 을 지운다', () => {
+    const crlf = '# 제목\r\n소개\r\n## 일정\r\n월 회의\r\n';
+    expect(readSection(crlf, '일정').text).toBe('## 일정\n월 회의\n');
+    expect(readLineRange(crlf, 1, 2).text).toBe('# 제목\n소개');
+  });
+});
+
 describe('readLineRange (WP-2506)', () => {
   it('offset(1부터)에서 limit 줄을 돌려준다', () => {
     expect(readLineRange('a\nb\nc', 2, 1)).toEqual({ totalLines: 3, startLine: 2, endLine: 2, text: 'b' });

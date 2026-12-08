@@ -836,6 +836,32 @@ describe('WP-2506: get_wiki_page 부분 읽기', () => {
     expect(out).toMatchObject({ body: '', totalLines: 300, beyondEnd: true });
   });
 
+  // WP-2506 리뷰 후속: 부분 읽기는 요약·판 기록을 싣지도 읽지도 않는다.
+  it('부분 읽기(outline·section·offset)는 요약·판 기록을 읽지 않는다', async () => {
+    for (const args of [{ outline: true }, { section: '일정' }, { offset: 1, limit: 2 }]) {
+      const c = setup(body);
+      const out = await read(c, { ...args, includeSummary: true, includeRevisions: true });
+      expect(c.getWikiPageSummary).not.toHaveBeenCalled();
+      expect(c.listWikiRevisions).not.toHaveBeenCalled();
+      expect(out).not.toHaveProperty('summary');
+      expect(out).not.toHaveProperty('revisions');
+    }
+  });
+
+  it('ifVersion 만 다르게 준 일반 읽기는 요약을 그대로 읽는다', async () => {
+    const c = setup(body);
+    vi.mocked(c.getWikiPageSummary).mockResolvedValue({ status: 'READY', summary: '요약' });
+    const out = await read(c, { ifVersion: 4, includeSummary: true });
+    expect(c.getWikiPageSummary).toHaveBeenCalled();
+    expect(out).toMatchObject({ summary: '요약' });
+  });
+
+  it('빈 노트를 줄 범위로 읽어도 beyondEnd 를 붙이지 않는다(totalLines 0)', async () => {
+    const out = await read(setup(''), { offset: 1, limit: 5 });
+    expect(out).toMatchObject({ body: '', totalLines: 0 });
+    expect(out).not.toHaveProperty('beyondEnd');
+  });
+
   it('ifVersion 이 같으면 요약·판 기록을 읽지 않는다(버려질 요청과 그 실패 없음)', async () => {
     const c = setup(body);
     await read(c, { ifVersion: 5, includeSummary: true, includeRevisions: true });
