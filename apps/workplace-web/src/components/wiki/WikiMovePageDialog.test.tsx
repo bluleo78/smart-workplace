@@ -171,6 +171,25 @@ describe('WikiMovePageDialog 다른 스페이스', () => {
     expect(screen.getByTestId('wiki-move-space-warning')).not.toHaveTextContent('새로 보이게 됩니다')
   })
 
+  it('검색으로 고른 자리가 숨으면 그 자리의 공유 변화도 경고에서 뺀다 — 막힌 「옮기기」와 같은 값을 본다(WP-2516 리뷰 후속)', async () => {
+    trees.value = {
+      2: [
+        page(20, '공개 문서', null, { audience: 'PUBLIC', includeChildren: true } as WikiPageSummary['share']),
+        page(21, '공개 하위', 20),
+        page(22, '공유 없음'),
+      ],
+    }
+    renderDialog()
+    await userEvent.click(screen.getByTestId('wiki-move-space'))
+    await userEvent.click(await screen.findByRole('option', { name: '디자인팀' }))
+    await userEvent.click(screen.getByTestId('wiki-move-option-21'))
+    expect(await screen.findByTestId('wiki-move-space-warning')).toHaveTextContent('새로 보이게 됩니다')
+    // 「공유 없음」만 남게 검색하면 고른 「공개 하위」가 숨는다 — 옮기기도 막히고 경고의 공유 변화도 사라진다.
+    await userEvent.type(screen.getByRole('combobox', { name: '페이지 검색' }), '없음')
+    expect(screen.getByTestId('wiki-move-confirm')).toBeDisabled()
+    expect(screen.getByTestId('wiki-move-space-warning')).not.toHaveTextContent('새로 보이게 됩니다')
+  })
+
   it('상위 공유에서 제외된 페이지는 새 위치 공유로 「새로 보이게 됩니다」 대신 열리지 않는다고 알린다(WP-1031)', async () => {
     trees.value = {
       2: [page(20, '공개 문서', null, { audience: 'PUBLIC', includeChildren: true } as WikiPageSummary['share']), page(21, '공개 하위', 20)],
