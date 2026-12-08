@@ -1,5 +1,6 @@
 package com.workplace.drive.service;
 
+import static com.workplace.jooq.Tables.DRIVE_FOLDER;
 import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.USER;
@@ -10,6 +11,7 @@ import com.workplace.drive.dto.DriveFileResponse;
 import com.workplace.drive.dto.DriveFolderResponse;
 import com.workplace.drive.dto.DriveSpaceResponse;
 import com.workplace.drive.exception.DriveDuplicateNameException;
+import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.drive.exception.DriveForbiddenException;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
@@ -74,6 +76,34 @@ class DriveFolderServiceTest extends IntegrationTestBase {
         .extracting(DriveFolderResponse::name)
         .contains("문서");
     assertThat(f.parentId()).isNull();
+  }
+
+  /** WP-2576: 없는 폴더 id·다른 공간의 폴더 id 를 부모로 주면 200 빈 목록이 아니라 폴더 없음(404)이다. */
+  @Test
+  void listItems_missingOrForeignParent_throwsNotFound() {
+    long u = seedUser();
+    DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
+    DriveSpaceResponse other = spaceService.createTeamSpace(u, "다른 팀");
+    DriveFolderResponse foreign = folderService.create(u, other.id(), null, "남의 폴더");
+    DriveFolderResponse mine = folderService.create(u, sp.id(), null, "내 폴더");
+
+    assertThatThrownBy(() -> folderService.listItems(u, sp.id(), 99999999L))
+        .isInstanceOf(DriveFolderNotFoundException.class);
+    assertThatThrownBy(() -> folderService.listItems(u, sp.id(), foreign.id(), 10, 0))
+        .isInstanceOf(DriveFolderNotFoundException.class);
+    // 휴지통으로 간 폴더도 폴더 없음이다.
+    dsl.update(DRIVE_FOLDER)
+        .set(DRIVE_FOLDER.TRASHED_AT, java.time.OffsetDateTime.now())
+        .where(DRIVE_FOLDER.ID.eq(mine.id()))
+        .execute();
+    assertThatThrownBy(() -> folderService.listItems(u, sp.id(), mine.id()))
+        .isInstanceOf(DriveFolderNotFoundException.class);
+    dsl.update(DRIVE_FOLDER)
+        .set(DRIVE_FOLDER.TRASHED_AT, (java.time.OffsetDateTime) null)
+        .where(DRIVE_FOLDER.ID.eq(mine.id()))
+        .execute();
+    // 있는 폴더는 빈 폴더여도 그대로 200 빈 목록이다.
+    assertThat(folderService.listItems(u, sp.id(), mine.id()).folders()).isEmpty();
   }
 
   /** 폴더 2개 + 파일 3개가 있는 루트를 만든다 — 페이지 경계가 폴더·파일 구간에 걸치는지 확인하는 시나리오(WP-352). */

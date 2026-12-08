@@ -7,7 +7,7 @@
 // DrivePage 만 renderScreen 으로 띄운다(testkit-b6 renderDrivePage — 풀페이지 라우트) — 사용량 갱신처럼 사이드바가 필요한 판정만 DriveSidebar 를 함께 띄운다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
-import { Link } from 'react-router-dom'
+import { Link, Route, Routes } from 'react-router-dom'
 import { toast } from 'sonner'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
@@ -15,11 +15,13 @@ import { DriveSidebar } from '@/components/drive/DriveSidebar'
 import { DriveUploadPanelHost } from '@/components/drive/upload/DriveUploadPanelHost'
 import { closeSearchPalette, searchPaletteSession } from '@/components/search/searchPaletteStore'
 import { DRAG_MOVE_TOAST_ID, forgetDragMove, rememberDragMove } from '@/lib/driveDnd'
+import { DrivePage } from '@/pages/drive/DrivePage'
 import { DRIVE_ROW_HIGHLIGHT_MS } from '@/pages/drive/useDriveRowHighlight'
+import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
 import { API, driveBaseHandlers, fileSideHandlers, manyMeetingNotes, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
-import type { renderScreen } from '@/test/renderScreen'
+import { renderScreen } from '@/test/renderScreen'
 import type { BulkSelection, DriveFile, DriveFolder } from '@/types/drive'
 
 import { createFile, createFolder, createSpace, makeTrashList } from '../../../e2e/factories/drive.factory'
@@ -1912,30 +1914,92 @@ describe('폴더를 찾을 수 없음 (WP-2569)', () => {
     expect(screen.queryByText('휴지통 화면에서는 올리거나 만들 수 없어요. 폴더 보기로 돌아가 주세요.')).toBeNull()
   })
 
-  test('보던 폴더를 다시 불러오다 404 가 나도 목록이 남아 있으면 넣기 단추도 그대로 둔다', async () => {
-    // 데이터가 있는 재조회 실패는 목록을 그대로 보이므로(WP-2567) 찾을 수 없음으로 보지 않는다 — 단추만 사라지는 어긋남 방지
+  /** 보던 하위 폴더 목록이 먼저 성공한 뒤 재조회가 status 로 실패하는 드라이브를 열고, 재조회가 끝날 때까지 기다린다 */
+  async function refetchFailsAfterSuccess(status: number, withContextProbe = false, selectFile = false) {
     let subCalls = 0
-    const { user, queryClient } = await openDrive({ folders: [], files: [] }, {
-      handlers: [
+    const handlers = [
         http.get(itemsUrl, ({ request }) => {
           if (!new URL(request.url).searchParams.get('parentId')) return HttpResponse.json(rootItems)
           subCalls += 1
           if (subCalls === 1) return HttpResponse.json({ folders: [], files: [createFile({ id: 21, name: '안쪽.txt' })] })
-          return HttpResponse.json({ message: 'x' }, { status: 404 })
+          return HttpResponse.json({ message: 'x' }, { status })
         }),
         http.get(`${API}/folders/10/path`, () => HttpResponse.json([{ id: 10, name: '문서' }])),
-      ],
-    })
+    ]
+    // 화면 컨텍스트 탐침은 AiScreenContextProvider 안에 있어야 해서(withScreenContextProbe) 그 경우만 직접 띄운다.
+    const page = withContextProbe
+      ? renderScreen(
+          withScreenContextProbe(
+            <Routes>
+              <Route path="/drive/spaces/:spaceId" element={<DrivePage />} />
+            </Routes>,
+          ),
+          { path: `/drive/spaces/${SPACE_ID}`, handlers: [...handlers, ...driveBaseHandlers({ items: { folders: [], files: [] } })] },
+        )
+      : await openDrive({ folders: [], files: [] }, { handlers })
     await screen.findByText('문서', {}, { timeout: PAGE_LOAD_TIMEOUT })
-    await user.click(screen.getByRole('button', { name: '문서' }))
+    await page.user.click(screen.getByRole('button', { name: '문서' }))
     expect(await screen.findByText('안쪽.txt')).toBeInTheDocument()
-    void queryClient.invalidateQueries({ queryKey: ['drive', 'items'] })
+    if (selectFile) {
+      await page.user.click(screen.getByRole('checkbox', { name: '안쪽.txt 선택' }))
+      expect(screen.getByTestId('bulk-toolbar')).toBeInTheDocument()
+    }
+    void page.queryClient.invalidateQueries({ queryKey: ['drive', 'items'] })
     await waitFor(() => expect(subCalls).toBeGreaterThan(1))
-    await waitFor(() => expect(queryClient.isFetching({ queryKey: ['drive', 'items'] })).toBe(0))
+    await waitFor(() => expect(page.queryClient.isFetching({ queryKey: ['drive', 'items'] })).toBe(0))
+    return page
+  }
+
+  test('보던 폴더를 다시 불러오다 404 가 나면(WP-2576) 캐시가 있어도 줄이 사라지고 찾을 수 없음 안내가 보인다', async () => {
+    await refetchFailsAfterSuccess(404)
+    expect(await screen.findByTestId('drive-folder-not-found')).toBeInTheDocument()
+    expect(screen.queryByText('안쪽.txt')).toBeNull()
+    expect(screen.queryByTestId('drive-new-folder')).toBeNull()
+  })
+
+  test('보던 폴더를 다시 불러오다 404 가 나면(WP-2576) AI 화면 컨텍스트에 옛 항목 개수가 남지 않는다', async () => {
+    await refetchFailsAfterSuccess(404, true)
+    expect(await screen.findByTestId('drive-folder-not-found')).toBeInTheDocument()
+    expect(currentScreenContext()?.scope?.facts ?? []).not.toContainEqual(expect.objectContaining({ label: '항목' }))
+  })
+
+  test('줄을 선택한 채 다시 불러오다 404 가 나면(WP-2576) 일괄 막대가 사라진다', async () => {
+    await refetchFailsAfterSuccess(404, false, true)
+    expect(await screen.findByTestId('drive-folder-not-found')).toBeInTheDocument()
+    expect(screen.queryByTestId('bulk-toolbar')).toBeNull()
+  })
+
+  test('404 로 사라졌다 목록이 되살아나도(WP-2576) 선택은 비워진 채다', async () => {
+    let subCalls = 0
+    const handlers = [
+      http.get(itemsUrl, ({ request }) => {
+        if (!new URL(request.url).searchParams.get('parentId')) return HttpResponse.json(rootItems)
+        subCalls += 1
+        if (subCalls === 2) return HttpResponse.json({ message: 'x' }, { status: 404 })
+        return HttpResponse.json({ folders: [], files: [createFile({ id: 21, name: '안쪽.txt' })] })
+      }),
+      http.get(`${API}/folders/10/path`, () => HttpResponse.json([{ id: 10, name: '문서' }])),
+    ]
+    const page = await openDrive({ folders: [], files: [] }, { handlers })
+    await screen.findByText('문서', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await page.user.click(screen.getByRole('button', { name: '문서' }))
+    await page.user.click(await screen.findByRole('checkbox', { name: '안쪽.txt 선택' }))
+    expect(screen.getByTestId('bulk-toolbar')).toBeInTheDocument()
+    void page.queryClient.invalidateQueries({ queryKey: ['drive', 'items'] })
+    expect(await screen.findByTestId('drive-folder-not-found')).toBeInTheDocument()
+    expect(screen.queryByTestId('bulk-toolbar')).toBeNull()
+    // 다시 성공해 줄이 돌아온다
+    void page.queryClient.invalidateQueries({ queryKey: ['drive', 'items'] })
+    expect(await screen.findByText('안쪽.txt')).toBeInTheDocument()
+    expect(screen.queryByTestId('bulk-toolbar')).toBeNull()
+    expect(screen.getByRole('checkbox', { name: '안쪽.txt 선택' })).not.toBeChecked()
+  })
+
+  test('보던 폴더를 다시 불러오다 500 이 나면 목록 줄이 그대로 남는다', async () => {
+    await refetchFailsAfterSuccess(500)
     expect(screen.getByText('안쪽.txt')).toBeInTheDocument()
     expect(screen.queryByTestId('drive-folder-not-found')).toBeNull()
     expect(screen.getByTestId('drive-new-folder')).toBeInTheDocument()
-    expect(screen.getByTestId('drive-upload')).toBeInTheDocument()
   })
 
   test('하위 폴더 목록이 403 이어도 같은 안내가 보인다', async () => {

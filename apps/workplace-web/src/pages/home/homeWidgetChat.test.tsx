@@ -193,6 +193,41 @@ test('드라이브 위젯 — spaceId 를 주면 그 공간의 폴더·파일을
   expect(items).toHaveTextContent('회의록.pdf')
 })
 
+test('드라이브 위젯 — 폴더 조회가 404 면 다시 시도 없이 찾을 수 없음 안내를 보인다 (WP-2576)', async () => {
+  renderScreen(<DriveWidget params={{ spaceId: 3, folderId: 9 }} />, {
+    handlers: [
+      http.get(`${API}/drive/spaces`, () => HttpResponse.json([])),
+      http.get(`${API}/drive/spaces/3/items`, () => HttpResponse.json({ message: 'not found' }, { status: 404 })),
+    ],
+  })
+  expect(await screen.findByTestId('drive-folder-gone')).toHaveTextContent('폴더를 찾을 수 없습니다')
+  expect(screen.queryByTestId('drive-error')).toBeNull()
+  expect(screen.queryByRole('button', { name: /다시 시도/ })).toBeNull()
+})
+
+test('드라이브 위젯 — 폴더 조회가 403 이어도 다시 시도 없이 찾을 수 없음 안내를 보인다 (WP-2576)', async () => {
+  renderScreen(<DriveWidget params={{ spaceId: 3, folderId: 9 }} />, {
+    handlers: [
+      http.get(`${API}/drive/spaces`, () => HttpResponse.json([])),
+      http.get(`${API}/drive/spaces/3/items`, () => HttpResponse.json({ message: 'forbidden' }, { status: 403 })),
+    ],
+  })
+  expect(await screen.findByTestId('drive-folder-gone')).toHaveTextContent('폴더를 찾을 수 없습니다')
+  expect(screen.queryByTestId('drive-error')).toBeNull()
+  expect(screen.queryByRole('button', { name: /다시 시도/ })).toBeNull()
+})
+
+test('드라이브 위젯 — 폴더 조회가 500 이면 일반 오류 안내를 보인다 (WP-2576)', async () => {
+  renderScreen(<DriveWidget params={{ spaceId: 3, folderId: 9 }} />, {
+    handlers: [
+      http.get(`${API}/drive/spaces`, () => HttpResponse.json([])),
+      http.get(`${API}/drive/spaces/3/items`, () => HttpResponse.json({ message: 'boom' }, { status: 500 })),
+    ],
+  })
+  expect(await screen.findByTestId('drive-error')).toBeInTheDocument()
+  expect(screen.queryByTestId('drive-folder-gone')).toBeNull()
+})
+
 test('드라이브 위젯 — 공간이 0건이면 빈 상태를 보인다', async () => {
   renderScreen(<DriveWidget params={{}} />, { handlers: [http.get(`${API}/drive/spaces`, () => HttpResponse.json([]))] })
   expect(await screen.findByTestId('drive-empty')).toHaveTextContent('드라이브가 없어요')

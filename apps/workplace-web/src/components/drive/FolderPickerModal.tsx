@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
-import { extractApiError } from '@/lib/api-error'
+import { extractApiError, isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { isImeComposing } from '@/lib/imeKey'
 
 import { driveApi } from '../../api/drive'
@@ -160,24 +160,29 @@ export function FolderPickerModal({
   const current = trail.at(-1)?.id ?? null
   // WP-63: 현재 탐색 폴더의 내용 — DrivePage 와 같은 ['drive','items',spaceId,folderId] 키로 캐시를 공유해
   // resource.changed 무효화 시 함께 갱신된다. 폴더·파일은 응답에서 그대로 분리해 쓴다(미로드 시 빈 목록).
-  const { data, isLoading, isError } = useDriveItems(activeSpaceId, current ?? undefined)
+  const { data, isLoading, isError, error } = useDriveItems(activeSpaceId, current ?? undefined)
   const folders = data?.folders ?? []
   const files = data?.files ?? []
   const queryClient = useQueryClient()
   // 새 폴더 입력 줄 상태(WP-1527) — draft 가 null 이면 닫힘, 아니면 열려 있고 이름·서버 오류를 든다. newBusy 는 요청 중.
   const [draft, setDraft] = useState<{ name: string; error: string | null } | null>(null)
   const [newBusy, setNewBusy] = useState(false)
+  // 이동·복사·파일 고르기에서 폴더가 지워졌거나 볼 수 없어 루트로 돌아왔다는 안내(WP-2576) — 사용자가 다른 폴더로 이동하면 사라진다.
+  const [goneNotice, setGoneNotice] = useState(false)
   const { handleEnter, onCompositionEnd } = useSingleLineEnter()
   // 폴더 고르기 모드에서만, 호출부가 막지 않았을 때만 만들 수 있다.
   const canCreate = mode === 'folder' && (canCreateFolder ?? Boolean(save))
 
   /** 입력 줄을 닫고 비운다 — Esc·위치가 바뀔 때. */
   const closeNew = () => setDraft(null)
-  // 저장 모드에서만: 기억한 폴더가 지워졌거나 못 읽으면(조회 오류) 루트로 돌아간다 — 렌더 중 state 조정.
-  // 이동·복사·파일 고르기는 예전처럼 오류여도 경로를 유지한다.
-  if (save && isError && trail.length > 0) {
+  // 저장 모드: 기억한 폴더가 지워졌거나 못 읽으면(조회 오류) 루트로 돌아간다 — 렌더 중 state 조정.
+  // 이동·복사·파일 고르기: 404·403(들어간 폴더가 지워졌거나 볼 수 없음, WP-2576)일 때만 루트로, 그 밖의 오류는 예전처럼 경로를 유지한다.
+  const gone = isError && isNotFoundOrForbiddenError(error)
+  // 새 폴더를 만드는 중(newBusy)에는 건너뛴다 — 끝났을 때 옛 경로와 어긋나지 않게 요청이 끝난 뒤 다시 판단한다.
+  if (!newBusy && trail.length > 0 && ((save && isError) || gone)) {
     closeNew()
     setTrail([])
+    if (!save) setGoneNotice(true)
   }
 
   // 공간 이름: 저장 모드는 넘겨받은 후보에서, 이동·복사·파일 고르기는 호출부가 넘긴 rootLabel(없으면 예전과 같은 「루트」).
@@ -191,6 +196,7 @@ export function FolderPickerModal({
   const go = (next: { id: number; name: string }[]) => {
     if (newBusy) return
     closeNew()
+    setGoneNotice(false)
     setTrail(next)
   }
 
@@ -210,6 +216,8 @@ export function FolderPickerModal({
       void queryClient.invalidateQueries({ queryKey: driveKeys.itemsAll(activeSpaceId) })
       // newBusy 가 아직 true 라 go 가 막으므로 직접 닫고 이동한다.
       closeNew()
+      // 새 폴더로 들어가면 루트 복귀 안내(WP-2576)도 걷는다 — go 를 거치지 않는 이동이라 여기서 끈다.
+      setGoneNotice(false)
       setTrail([...trail, { id: folder.id, name: folder.name }])
     } catch (e) {
       setDraft({ name, error: extractApiError(e, '폴더를 만들지 못했습니다.') })
@@ -327,6 +335,11 @@ export function FolderPickerModal({
             </Button>
           )}
         </div>
+        {goneNotice && (
+          <p role="status" className="mb-2 text-xs text-muted-foreground" data-testid="folder-picker-gone-notice">
+            폴더가 지워졌거나 볼 수 없어 처음으로 돌아왔습니다
+          </p>
+        )}
         <ul className={cn('mb-3 max-h-60 divide-y divide-border overflow-auto', save && 'min-h-52 rounded-md border px-2')}>
           {draft && (
             <li className="py-1.5">

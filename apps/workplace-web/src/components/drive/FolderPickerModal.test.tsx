@@ -3,6 +3,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { AxiosError } from 'axios'
 import { http, HttpResponse } from 'msw'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -21,11 +22,14 @@ const tree: Record<string, { id: number; name: string }[]> = {
   '11': [],
 }
 let itemsError = false
+// 조회 오류 객체 — 404 인지 아닌지를 가르는 테스트(WP-2576)가 바꾼다.
+let itemsErrorValue: unknown = new Error('x')
 vi.mock('../../hooks/queries/useDriveItems', () => ({
   useDriveItems: (_spaceId: number, folderId?: number) => ({
     data: itemsError ? undefined : { folders: tree[folderId == null ? 'root' : String(folderId)] ?? [], files: [] },
     isLoading: false,
     isError: itemsError,
+    error: itemsError ? itemsErrorValue : null,
   }),
 }))
 
@@ -43,6 +47,7 @@ beforeAll(() => {
 })
 beforeEach(() => {
   itemsError = false
+  itemsErrorValue = new Error('x')
 })
 
 const FILE = { fileName: '2026 3분기 매출 보고서.pdf', mimeType: 'application/pdf' }
@@ -96,7 +101,64 @@ describe('FolderPickerModal 이동/복사 모드', () => {
     const view = renderWithProviders(ui)
     fireEvent.click(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' }))
     itemsError = true
-    view.rerender(ui)
+    view.rerender(<FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />)
+    expect(screen.getByTestId('folder-picker-path')).toHaveTextContent('2026 마케팅 캠페인 기획 자료 모음')
+  })
+
+  // WP-2576: 들어간 폴더가 지워져 조회가 404 면 이동·복사 모드도 루트로 돌아온다. 500 은 경로 유지.
+  it('들어간 폴더 조회가 404 면 이동·복사 모드도 루트로 돌아온다', () => {
+    const ui = <FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />
+    const view = renderWithProviders(ui)
+    fireEvent.click(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' }))
+    itemsError = true
+    itemsErrorValue = new AxiosError('nf', 'ERR_BAD_REQUEST', undefined, undefined, { status: 404 } as never)
+    view.rerender(<FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />)
+    expect(screen.getByTestId('folder-picker-space-root')).toHaveAttribute('aria-current', 'location')
+  })
+
+  // WP-2576: 루트 복귀 안내는 404 때 보이고 다른 폴더로 들어가면 사라진다. 500 에는 없다.
+  it('404 로 루트에 돌아오면 안내가 보이고 다른 폴더로 들어가면 사라진다', () => {
+    const ui = <FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />
+    const view = renderWithProviders(ui)
+    fireEvent.click(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' }))
+    itemsError = true
+    itemsErrorValue = new AxiosError('nf', 'ERR_BAD_REQUEST', undefined, undefined, { status: 404 } as never)
+    view.rerender(<FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />)
+    expect(screen.getByTestId('folder-picker-gone-notice')).toHaveTextContent('폴더가 지워졌거나 볼 수 없어 처음으로 돌아왔습니다')
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    itemsError = false
+    view.rerender(<FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />)
+    fireEvent.click(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' }))
+    expect(screen.queryByTestId('folder-picker-gone-notice')).toBeNull()
+  })
+
+  it('500 이면 안내가 없다', () => {
+    const ui = <FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />
+    const view = renderWithProviders(ui)
+    fireEvent.click(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' }))
+    itemsError = true
+    itemsErrorValue = new AxiosError('boom', 'ERR_BAD_RESPONSE', undefined, undefined, { status: 500 } as never)
+    view.rerender(<FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />)
+    expect(screen.queryByTestId('folder-picker-gone-notice')).toBeNull()
+  })
+
+  it('들어간 폴더 조회가 403 이어도 이동·복사 모드는 루트로 돌아온다', () => {
+    const ui = <FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />
+    const view = renderWithProviders(ui)
+    fireEvent.click(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' }))
+    itemsError = true
+    itemsErrorValue = new AxiosError('fb', 'ERR_BAD_REQUEST', undefined, undefined, { status: 403 } as never)
+    view.rerender(<FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />)
+    expect(screen.getByTestId('folder-picker-space-root')).toHaveAttribute('aria-current', 'location')
+  })
+
+  it('들어간 폴더 조회가 500 이면 경로를 유지한다', () => {
+    const ui = <FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />
+    const view = renderWithProviders(ui)
+    fireEvent.click(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' }))
+    itemsError = true
+    itemsErrorValue = new AxiosError('boom', 'ERR_BAD_RESPONSE', undefined, undefined, { status: 500 } as never)
+    view.rerender(<FolderPickerModal spaceId={1} onConfirm={() => {}} {...MOVE} />)
     expect(screen.getByTestId('folder-picker-path')).toHaveTextContent('2026 마케팅 캠페인 기획 자료 모음')
   })
 })
@@ -251,6 +313,26 @@ describe('FolderPickerModal 새 폴더', () => {
     expect(within(screen.getByTestId('folder-picker-path')).getByText('회의록')).toHaveAttribute('aria-current', 'location')
     expect(readText('folder-picker-location')).toBe('내드라이브›2026마케팅캠페인기획자료모음›회의록')
     invalidate.mockRestore()
+  })
+
+  // WP-2576: 만들기 요청 중(newBusy)에 조회가 404 여도 경로·입력 줄은 유지하고, 요청이 끝나면 다시 판단해 루트로 돌아온다.
+  it('만드는 중 조회가 404 가 돼도 경로와 입력 줄을 유지하고 끝나면 루트로 돌아온다', async () => {
+    const release = useGatedCreate()
+    const view = renderMove()
+    fireEvent.click(screen.getByRole('button', { name: '2026 마케팅 캠페인 기획 자료 모음' }))
+    await userEvent.type(await open(), '회의록{Enter}')
+    await waitFor(() => expect(posts).toHaveLength(1))
+
+    itemsError = true
+    itemsErrorValue = new AxiosError('nf', 'ERR_BAD_REQUEST', undefined, undefined, { status: 404 } as never)
+    view.rerender(<FolderPickerModal spaceId={1} canCreateFolder onConfirm={() => {}} {...MOVE} />)
+    expect(screen.getByTestId('folder-picker-path')).toHaveTextContent('2026 마케팅 캠페인 기획 자료 모음')
+    expect(screen.getByTestId('folder-picker-new-input')).toBeInTheDocument()
+    expect(screen.queryByTestId('folder-picker-gone-notice')).toBeNull()
+
+    release()
+    await waitFor(() => expect(screen.getByTestId('folder-picker-gone-notice')).toBeInTheDocument())
+    expect(screen.getByTestId('folder-picker-space-root')).toHaveAttribute('aria-current', 'location')
   })
 
   it('저장 모드 루트에서 만들면 위치 요약이 「내 드라이브 › 회의록」', async () => {

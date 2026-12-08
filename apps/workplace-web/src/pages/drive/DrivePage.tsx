@@ -261,11 +261,14 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 폴더 전환 중엔 새 목록이 올 때까지 이전 폴더 목록을 그대로 보여준다(placeholder). 화면 표시용.
   // WP-2567: 이 폴더 목록 조회가 실패해 데이터가 없다(placeholder 로 앞 폴더 목록만 남은 경우 포함) — 빈 폴더로 오인하지 않게 오류를 보이고,
   // 앞 폴더 행이 이 폴더 것처럼 남지 않게 목록은 비운다. 실제 데이터가 있는 재조회 실패는 false 라 목록을 유지한다.
+  // WP-2576: 보던 폴더를 다른 사람이 지워 재조회가 404·403 이 되면 캐시(data)가 있어도 목록 줄이 남아 지워진 폴더가 멀쩡해 보였다 —
+  // 데이터가 있어도 현재 상태가 404·403 실패(placeholder 아님)면 실패로 본다. 5xx 같은 일시 오류의 재조회 실패는 기존대로 목록을 유지한다.
   const listFailed = failedWithoutData(itemsQuery)
+    || (itemsQuery.isError && !itemsQuery.isPlaceholderData && isNotFoundOrForbiddenError(itemsQuery.error))
   // WP-2569: 그 실패가 404·403(폴더가 지워졌거나 볼 수 없음)인가 — 다시 시도해도 같은 4xx 라 「다시 시도」 대신 찾을 수 없음 안내를 보인다.
   // 다시 부르는 동안에도 안내가 바뀌지 않게 공간·폴더(key)와 함께 마지막 실패 종류를 잇는다 — 공간을 바꿔도 페이지가 그대로라
   // 앞 공간 처음 목록의 404 가 다른 공간 처음 목록으로 넘어오지 않게 공간 id 도 key 에 넣는다. 훅이라 early return 앞에 둔다.
-  // 데이터가 있는 재조회 실패(listFailed false)는 목록을 그대로 보이므로 찾을 수 없음으로도 보지 않는다(넣기 단추만 사라지는 어긋남 방지).
+  // 데이터가 있는 재조회 실패라도 404·403 이면 listFailed 가 참이라 함께 찾을 수 없음으로 본다(WP-2576). 5xx 는 목록 유지 — listGone 도 거짓.
   const listGoneKind = useFailureKindWithoutData(itemsQuery, `${validSid ?? ''}:${folderId ?? ''}`, isNotFoundOrForbiddenError)
   const listGone = listFailed && listGoneKind === true
   const items = listFailed ? EMPTY_ITEMS : (itemsQuery.data ?? EMPTY_ITEMS)
@@ -436,6 +439,10 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     setSelFolders(new Set())
   }
 
+  // WP-2576: 보던 폴더가 사라져(listGone) 줄이 비면 선택도 비운다 — 안 비우면 숨은 선택이 남았다가 목록이 되살아날 때 일괄 막대가 다시 뜬다.
+  // 선택이 있을 때만 상태를 바꾸므로 반복 렌더로 이어지지 않는다(렌더 중 자기 상태 보정).
+  if (listGone && (selFiles.size > 0 || selFolders.size > 0)) clearSel()
+
   // WP-216: 모바일 행의 길게 누르기·탭 핸들러. 길게 누르면 그 항목을 선택(선택 모드 진입), 선택 모드 중엔 탭도 선택 토글.
   // 데스크톱은 빈 객체 — DrivePressRow 가 핸들러 없는 평범한 <li> 가 된다.
   function rowPress(kind: 'file' | 'folder', id: number) {
@@ -536,8 +543,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     crumbs,
     // 거르기 중이면 화면 목록이 폴더 전체와 달라 거르기 글자를 싣는다(builder 가 이때 개수 fact 를 뺀다).
     q: filterTerm,
+    // 재조회가 404·403 으로 실패하면(listFailed) 캐시 데이터가 남아 있어도 화면은 찾을 수 없음이라 옛 개수를 AI 에 싣지 않는다(WP-2576).
     counts:
-      itemsQuery.data && !itemsQuery.isPlaceholderData
+      itemsQuery.data && !itemsQuery.isPlaceholderData && !listFailed
         ? { folders: itemsQuery.data.folders.length, files: itemsQuery.data.files.length }
         : null,
   })
@@ -1403,7 +1411,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       <DriveDndProvider
         // 공간 정보가 오기 전(null)엔 보관 여부를 몰라 켜지 않는다. 폴더 전환 중 이전 폴더 목록(placeholder)·이동 처리 중에도 끈다 —
         // 옛 행을 끌면 현재 폴더 기준의 판정·되돌리기 목적지가 어긋난다.
-        enabled={!isMobile && !isCoarse && space != null && !space.archived && !readOnlyRole && !itemsQuery.isPlaceholderData && !dragMoving}
+        enabled={!isMobile && !isCoarse && space != null && !space.archived && !readOnlyRole && !itemsQuery.isPlaceholderData && !dragMoving && !listGone}
         currentFolderId={folderId ?? null}
         resolveItems={resolveDragItems}
         onMove={(dragged, target) => void onDragMove(dragged, target)}
