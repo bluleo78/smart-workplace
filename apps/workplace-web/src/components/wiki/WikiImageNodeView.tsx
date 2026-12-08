@@ -3,7 +3,7 @@
 // (objectURL 을 본문에 쓰면 새로고침 시 깨진다).
 // WP-2524: 사진마다 본문 대비 % 폭(attrs.width)을 갖는다. 선택된 사진에는 오른쪽 손잡이가 떠서 끌어 폭을 바꾼다.
 import { parseTextAlign, sanitizeImageWidth } from '@smart-workplace/wiki-editor-schema'
-import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react'
+import { NodeViewWrapper, type ReactNodeViewProps, useEditorState } from '@tiptap/react'
 import { type PointerEvent, useEffect, useRef, useState } from 'react'
 
 import { shareHeaders } from '../../api/wiki'
@@ -24,8 +24,6 @@ interface DragState {
   startX: number
   startWidthPx: number
   containerWidthPx: number
-  /** 포인터 이동 대비 폭 변화 배율 — 시작 때 문단의 textAlign attr 로 정한다. */
-  factor: DragFactor
   /** 흔들림 기준(DRAG_THRESHOLD)을 넘기 전에는 null — 누르기만 했거나 살짝 흔들린 클릭은 문서를 바꾸지 않는다. 넘은 뒤엔 계속 따라간다. */
   percent: number | null
 }
@@ -46,16 +44,10 @@ function containerContentWidth(wrapper: HTMLElement): number {
   return 0
 }
 
-/**
- * 손잡이 쪽과 끌기 배율 — 모두 사진을 담은 문단의 textAlign attr 하나로 정한다.
- * 오른쪽 정렬(factor -1)이면 손잡이는 왼쪽, 그 밖(없음·left·center)은 오른쪽.
- * Yjs 로 들어온 attr 는 파싱을 지나지 않으므로 스키마의 parseTextAlign 으로 정규화한다.
- */
-function alignDrag(editor: ReactNodeViewProps['editor'], getPos: ReactNodeViewProps['getPos']): { factor: DragFactor; side: 'left' | 'right' } {
+/** 사진을 담은 문단의 정규화된 textAlign — 위치를 못 구하거나 attr 가 없으면 null. Yjs 로 들어온 값은 파싱을 지나지 않아 parseTextAlign 으로 정규화한다. */
+function parentAlign(editor: ReactNodeViewProps['editor'], getPos: ReactNodeViewProps['getPos']): ReturnType<typeof parseTextAlign> {
   const pos = getPos()
-  const align = pos === undefined ? null : parseTextAlign(editor.state.doc.resolve(pos).parent.attrs.textAlign)
-  const factor = dragFactorForAlign(align)
-  return { factor, side: factor === -1 ? 'left' : 'right' }
+  return pos === undefined ? null : parseTextAlign(editor.state.doc.resolve(pos).parent.attrs.textAlign)
 }
 
 /**
@@ -67,18 +59,23 @@ function alignDrag(editor: ReactNodeViewProps['editor'], getPos: ReactNodeViewPr
 function WikiImageHandles({
   editor,
   getPos,
-  side,
   onPreview,
 }: {
   editor: ReactNodeViewProps['editor']
   getPos: ReactNodeViewProps['getPos']
-  /** 손잡이를 둘 쪽 — 사진의 고정 반대편(문단이 오른쪽 정렬이면 left). */
-  side: 'left' | 'right'
   onPreview: (percent: number | null) => void
 }) {
   const drag = useRef<DragState | null>(null)
   const [dragWidth, setDragWidth] = useState<number | null>(null)
   const coarse = useIsCoarsePointer()
+  // 손잡이 쪽과 끌기 배율은 부모 문단의 textAlign 하나로 정한다. 사진이 선택된 채 정렬만 바뀌면 노드뷰는 다시 그려지지 않으므로
+  // 편집기 상태를 직접 구독해 손잡이 쪽(edge)과 pointerdown 의 배율(factor)이 같은 값에서 함께 바뀌게 한다(WP-2562).
+  const align = useEditorState({ editor, selector: ({ editor: ed }) => (ed ? parentAlign(ed, getPos) : null) })
+  // 끄는 중에는 시작 때의 배율을 고정한다 — 정렬이 바뀌어도 손잡이가 점프하지 않고 끌기 배율과 같은 쪽에 남는다(WP-2562).
+  const [dragFactor, setDragFactor] = useState<DragFactor | null>(null)
+  const factor = dragFactor ?? dragFactorForAlign(align)
+  // 오른쪽 정렬(factor -1)이면 손잡이는 왼쪽(고정점 반대편), 그 밖(없음·left·center)은 오른쪽.
+  const edge = factor === -1 ? 'left' : 'right'
 
   // 언마운트 때 부모의 끌기 미리보기를 되돌린다.
   useEffect(() => () => onPreview(null), [onPreview])
@@ -92,10 +89,10 @@ function WikiImageHandles({
     // 기준 컨테이너는 CSS % 폭의 기준인 가장 가까운 블록 조상(문단·표 칸) — 감싸개의 바로 윗 요소는 노드뷰 렌더러 span 이라
     // 감싸개 폭을 그대로 따라가 기준이 되지 못한다.
     const containerWidthPx = containerContentWidth(wrapper)
-    // 고정점은 문단 정렬이 정한다 — 시작 때 textAlign attr 로 읽어 손잡이가 포인터를 따라가게 배율을 고른다.
-    const { factor } = alignDrag(editor, getPos)
+    // 배율은 지금 보이는 손잡이 쪽과 같은 구독값(factor)을 쓴다 — 손잡이가 포인터를 따라가게.
     const startWidthPx = wrapper.getBoundingClientRect().width
-    drag.current = { startX: e.clientX, startWidthPx, containerWidthPx, factor, percent: null }
+    drag.current = { startX: e.clientX, startWidthPx, containerWidthPx, percent: null }
+    setDragFactor(factor)
   }
   const onHandleMove = (e: PointerEvent<HTMLElement>) => {
     const d = drag.current
@@ -106,7 +103,7 @@ function WikiImageHandles({
       startWidthPx: d.startWidthPx,
       deltaPx,
       containerWidthPx: d.containerWidthPx,
-      factor: d.factor,
+      factor,
     })
     setDragWidth(d.percent)
     onPreview(d.percent)
@@ -120,6 +117,7 @@ function WikiImageHandles({
     drag.current = null
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
     setDragWidth(null)
+    setDragFactor(null)
     onPreview(null)
     if (!commit || !d || d.percent === null) return
     // 위치는 놓는 순간에 읽는다 — 끄는 사이 동료 편집으로 옮겨졌을 수 있다.
@@ -137,18 +135,18 @@ function WikiImageHandles({
       <span
         role="separator"
         aria-label="사진 폭 조절"
-        data-testid={`wiki-image-handle-${side}`}
+        data-testid={`wiki-image-handle-${edge}`}
         onPointerDown={onHandleDown}
         onPointerMove={onHandleMove}
         onPointerUp={(e) => endDrag(e, true)}
         onPointerCancel={(e) => endDrag(e, false)}
         onLostPointerCapture={(e) => endDrag(e, false)}
-        className={`absolute ${side === 'left' ? 'left-1' : 'right-1'} top-1/2 h-10 w-2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-background bg-ring`}
+        className={`absolute ${edge}-1 top-1/2 h-10 w-2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-background bg-ring`}
       />
       {dragWidth !== null && (
         <span
           data-testid="wiki-image-width-label"
-          className="pointer-events-none absolute bottom-1 right-1 rounded bg-foreground/80 px-1.5 py-0.5 text-xs text-background"
+          className={`pointer-events-none absolute bottom-1 ${edge}-1 rounded bg-foreground/80 px-1.5 py-0.5 text-xs text-background`}
         >
           {dragWidth}%
         </span>
@@ -185,7 +183,7 @@ export function WikiImageNodeView({ node, selected, editor, getPos }: ReactNodeV
   const placeholderFill = fill ? 'block w-full' : ''
 
   // 끌기 손잡이와 끄는 중 「N%」 라벨. 사진 바로 안쪽에 얹어 감싸개 폭을 따라간다.
-  const overlay = showHandles ? <WikiImageHandles editor={editor} getPos={getPos} side={alignDrag(editor, getPos).side} onPreview={setLiveWidth} /> : null
+  const overlay = showHandles ? <WikiImageHandles editor={editor} getPos={getPos} onPreview={setLiveWidth} /> : null
 
   if (!needsBlob) {
     return (

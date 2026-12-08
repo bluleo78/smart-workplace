@@ -12,7 +12,8 @@ import { Markdown } from 'tiptap-markdown'
 import { describe, expect, it } from 'vitest'
 
 import { DOMParser as PMDOMParser, DOMSerializer } from '@tiptap/pm/model'
-import { WikiImageSchema } from './imageNode'
+import MarkdownIt from 'markdown-it'
+import { applyLoneImgAsInline, WikiImageSchema } from './imageNode'
 import { docToMarkdown, getMarkdownSchema, markdownToDoc } from './markdown'
 
 /** WikiEditor 와 동일한 직렬화 경로로 마크다운을 왕복시킨다. */
@@ -213,8 +214,35 @@ describe('폭 준 사진 옆 줄이 삼켜지지 않는다 (WP-2524)', () => {
   })
 
   it("작은따옴표·따옴표 없는 width 도 % 폭이면 감싸 하위 목록이 보존된다", () => {
-    expect(stable("- <img src=\"/x.png\" alt=\"a\" width='50%'>\n  - sub")).toContain('- sub')
+    expect(stable("- <img src=\"/x.png\" alt=\"a\" width='50%'>\n  - sub")).toMatch(/\n\s+- sub/)
     expect(stable('- <img src="/x.png" alt="a" width=50%>\n  - sub')).toContain('- sub')
+  })
+
+  // WP-2562 — 읽을 수 없는 앞 속성(따옴표 없는 값 속 `'`, 홀로 있는 `/`)에서 멈추지 않고 뒤의 width 를 찾는다.
+  it('깨진 앞 속성 뒤의 % 폭도 찾아 하위 목록이 남는다', () => {
+    // 이 태그는 img 로 파싱되지 않아 글자로 남을 수 있다 — 여기서는 하위 목록이 삼켜지지 않는 것만 본다.
+    expect(stable('- <img src="/x.png" alt=it\'s width="50%">\n  - sub')).toMatch(/\n\s+- sub/)
+    expect(stable('- <img src="/x.png" / width="50%">\n  - sub')).toMatch(/\n\s+- sub/)
+  })
+
+  // WP-2562 — alt·title 값 안의 `width=` 글자를 속성으로 오인해 % 폭 줄 판정이 빗나가던 문제.
+  it('alt 에 width= 가 든 % 폭 사진 목록 항목의 하위 목록이 왕복에서 남는다', () => {
+    const out = stable('- <img src="/x.png" alt="set width=big" width="50%">\n  - sub')
+    // 삼켜지면 하위 항목이 같은 줄로 붙으므로 줄 구조까지 확인한다.
+    expect(out).toMatch(/^- <img [^\n]*width="50%">\n\s+- sub/)
+  })
+
+  it('title 에 width= 가 든 경우도 같다', () => {
+    const out = stable('- <img src="/x.png" title="a width=1" width="50%">\n  - sub')
+    expect(out).toMatch(/^- <img [^\n]*width="50%">\n\s+- sub/)
+  })
+
+  it('alt 에 width="50%" 글자만 있고 실제 폭이 없는 img 줄은 % 폭 줄이 아니다', () => {
+    const md = applyLoneImgAsInline(new MarkdownIt({ html: true }))
+    const types = (src: string) => md.parse(src, {}).map((t) => t.type)
+    expect(types(`<img src="/x.png" alt='x width="50%"'>`)).toContain('html_block')
+    // 대조: 실제 % 폭이 있으면 문단으로 읽힌다.
+    expect(types('<img src="/x.png" alt="a" width="50%">')).not.toContain('html_block')
   })
 
   it('작업 목록과 인용 안에서도 다음 줄이 이어진다', () => {
