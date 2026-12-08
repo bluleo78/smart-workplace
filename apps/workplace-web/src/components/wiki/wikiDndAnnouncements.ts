@@ -12,6 +12,8 @@ export const WIKI_DND_SCREEN_READER_INSTRUCTIONS = {
 export interface WikiDropSpot {
   overTitle: string
   parentTitle: string | null
+  // 날짜 묶음 부모 안의 같은 부모 드롭이라 요청 없이 제자리에 남는다(WP-2527) — 「자리에 놓았습니다」로 읽으면 실제와 달라진다.
+  keepsOrder?: boolean
 }
 
 const where = (spot: WikiDropSpot) => (spot.parentTitle != null ? `「${spot.parentTitle}」 하위` : '최상위')
@@ -31,12 +33,16 @@ export function wikiDndAnnouncements(
       // 집은 직후 over 가 자기 자신으로 잡혀 바로 불린다 — 「집었습니다」를 덮지 않게 읽지 않는다.
       if (over?.id === active.id) return undefined
       const spot = over ? spotOf(active.id, over.id) : null
+      if (spot?.keepsOrder) {
+        return `${page(active.id)}가 「${spot.overTitle}」 자리 위에 있습니다. 날짜순으로 보이는 묶음이라 놓아도 순서는 그대로입니다.`
+      }
       return spot
         ? `${page(active.id)}가 「${spot.overTitle}」 자리 위에 있습니다. 놓으면 ${where(spot)}에 들어갑니다.`
         : `${page(active.id)}가 놓을 자리 밖에 있습니다.`
     },
     onDragEnd: ({ active, over }) => {
       const spot = over && over.id !== active.id ? spotOf(active.id, over.id) : null
+      if (spot?.keepsOrder) return `${page(active.id)}를 놓았습니다. 날짜순으로 보이는 묶음이라 순서는 그대로입니다.`
       return spot
         ? `${page(active.id)}를 「${spot.overTitle}」 자리에 놓았습니다(${where(spot)}).`
         : `${page(active.id)}를 놓았습니다. 위치는 그대로입니다.`

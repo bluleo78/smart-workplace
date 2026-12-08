@@ -478,12 +478,20 @@ export function WikiSidebar({
         (activeId, overId) => {
           const projection = getProjection(dndItems, Number(activeId), Number(overId), offsetLeft, INDENT)
           if (!projection) return null
-          return { overTitle: titleOf(Number(overId)), parentTitle: projection.parentId != null ? titleOf(projection.parentId) : null }
+          // 날짜 묶음 부모 안에서 같은 부모로 놓으면 드롭 처리(handleDragEnd)가 요청을 보내지 않는다 — 안내도 제자리라고 읽는다(WP-2527).
+          const current = dndItems.find((i) => i.id === Number(activeId))
+          const keepsOrder =
+            current != null && current.parentId != null && projection.parentId === current.parentId && flat.groupedParents.has(current.parentId)
+          return {
+            overTitle: titleOf(Number(overId)),
+            parentTitle: projection.parentId != null ? titleOf(projection.parentId) : null,
+            keepsOrder,
+          }
         },
       ),
       screenReaderInstructions: WIKI_DND_SCREEN_READER_INSTRUCTIONS,
     }
-  }, [flatItems, dndItems, offsetLeft])
+  }, [flatItems, dndItems, offsetLeft, flat.groupedParents])
 
   // PointerSensor distance:5 — 짧은 클릭(제목 이동)과 드래그를 구분.
   const sensors = useSensors(
