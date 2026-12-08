@@ -170,24 +170,40 @@ public class DriveFolderRepository {
   /**
    * 휴지통 표시한 서브트리 — 표시한 폴더 id(자기 포함, 최종 재수집 결과)·표시 시각·삭제 op id(WP-2532). 파일 표시가 폴더 표시와 같은 시각·범위·op 를
    * 쓰도록 한 묶음으로 넘겨준다. markedFolderIds 는 이 호출의 UPDATE 가 실제로 바꾼 폴더 id — 동시 요청이 먼저 휴지통으로 보낸 폴더는 들지
-   * 않는다(WP-2539).
+   * 않는다(WP-2539). 최상위 폴더를 이 호출이 표시하지 못했으면(동시 요청이 먼저 휴지통으로 보냄) folderIds·markedFolderIds 가 모두 비어
+   * 있다(WP-2540).
    */
   public record TrashedSubtree(
       List<Long> folderIds, OffsetDateTime trashedAt, long opId, Set<Long> markedFolderIds) {}
 
   /**
-   * 삭제 1단계 — 서브트리 폴더 행만 휴지통으로 표시하고(최상위만 trash_root=true) 표시한 서브트리를 돌려준다(WP-2532). 파일 행은 건드리지도 잠그지도
-   * 않는다 — 이어지는 파일 잠금·표시와 잠금 순서는 {@code DriveFolderService#trashSubtreeFiles} 가 맡는다.
+   * 삭제 1단계 — 최상위를 먼저 표시(trash_root=true)한 뒤 서브트리 폴더 행만 휴지통으로 표시하고 표시한 서브트리를 돌려준다(WP-2532). 최상위를 이
+   * 호출이 표시하지 못하면(동시 요청이 먼저 지움) 하위를 건드리지 않고 빈 서브트리를 돌려준다(WP-2540). 파일 행은 건드리지도 잠그지도 않는다 — 이어지는 파일
+   * 잠금·표시와 잠금 순서는 {@code DriveFolderService#trashSubtreeFiles} 가 맡는다.
    */
   public TrashedSubtree markSubtreeFoldersTrashed(long rootFolderId, long opId) {
     OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    // 0) 최상위를 먼저 표시한다(WP-2540). 동시 요청이 이미 휴지통으로 보냈으면 행 잠금을 기다린 뒤 0행이 되고, 이때 하위를 표시하면 trash_root 없는
+    // 고아 op 가 되어 복원이 안 되므로 아무것도 건드리지 않고 빈 서브트리를 돌려준다. 최상위는 처음부터 trash_root=true 로 표시한다.
+    int rootMarked =
+        dsl.update(DRIVE_FOLDER)
+            .set(DRIVE_FOLDER.TRASHED_AT, now)
+            .set(DRIVE_FOLDER.TRASH_OP_ID, opId)
+            .set(DRIVE_FOLDER.TRASH_ROOT, true)
+            .where(DRIVE_FOLDER.ID.eq(rootFolderId))
+            .and(DRIVE_FOLDER.TRASHED_AT.isNull())
+            .execute();
+    if (rootMarked == 0) {
+      return new TrashedSubtree(List.of(), now, opId, Set.of());
+    }
     // 1) 서브트리 폴더 중 살아있는 것 마킹(trash_root=false) — 더 표시할 것이 없을 때까지 하위를 다시 모은다(WP-764).
     // 폴더 안으로 넣는 쓰기는 대상 폴더를 공유 잠금(lockLiveSpaceId)하므로, 이 표시는 그 쓰기가 커밋될 때까지 기다린다. 기다리는 동안 들어온 하위는
     // 처음 모은 목록에 없으니, 다시 모아 표시한다(READ COMMITTED 라 다음 문장은 커밋된 하위를 본다). 표시한 뒤의 쓰기는 휴지통 폴더라 거절된다.
     // 이 루프는 파일 행을 잠그지 않는다(WP-2532) — 폴더를 쥐고 파일을 기다리는 업로드·이동이 먼저 끝나도록 폴더 표시가 파일 잠금보다 앞선다.
     List<Long> subtree;
-    // 이 호출이 실제로 표시한 폴더 — 동시 삭제가 먼저 표시한 폴더는 UPDATE 가 건너뛰어 들지 않는다.
+    // 이 호출이 실제로 표시한 폴더 — 최상위는 위에서 표시했고, 동시 삭제가 먼저 표시한 하위는 UPDATE 가 건너뛰어 들지 않는다.
     Set<Long> markedIds = new HashSet<>();
+    markedIds.add(rootFolderId);
     int marked;
     do {
       subtree = findSubtreeFolderIds(rootFolderId); // 자기 포함, trashed 무관 BFS
@@ -203,14 +219,6 @@ public class DriveFolderRepository {
       markedIds.addAll(markedNow);
       marked = markedNow.size();
     } while (marked > 0);
-    // 2) 최상위만 trash_root=true — 이 호출이 표시했을 때만(WP-2539). 동시 요청이 먼저 휴지통으로 보낸 폴더를 최상위로 바꾸면 그쪽 복원 단위가
-    // 깨진다.
-    if (markedIds.contains(rootFolderId)) {
-      dsl.update(DRIVE_FOLDER)
-          .set(DRIVE_FOLDER.TRASH_ROOT, true)
-          .where(DRIVE_FOLDER.ID.eq(rootFolderId))
-          .execute();
-    }
     return new TrashedSubtree(subtree, now, opId, markedIds);
   }
 
