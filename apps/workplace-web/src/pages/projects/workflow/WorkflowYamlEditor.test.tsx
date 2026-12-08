@@ -62,3 +62,25 @@ it('workflowYamlEditor_underlineShift_resyncsWhenYamlChangesWithoutScrollEvent',
   rerender(<WorkflowYamlEditor yaml="a: 1" {...props} />)
   expect(pre.style.transform).toBe('translateX(0px)')
 })
+
+/**
+ * WP-2549: 터치 기기(index.css 의 coarse 규칙)는 textarea 만 16px 로 올린다.
+ * 밑줄 층 pre·gutter 안쪽 div 도 같이 올라야 물결 밑줄이 입력 글자와 어긋나지 않는다.
+ * jsdom 은 미디어 쿼리를 계산하지 않아 클래스로 지킨다.
+ */
+it('workflowYamlEditor_underlineLayer_followsCoarsePointerFontSize', () => {
+  render(<WorkflowYamlEditor
+    yaml={'name: 테스트'}
+    problems={[{ severity: 'ERROR', code: 'NODES', message: '노드를 확인하세요.', line: 1, column: 1, nodeKey: null }]}
+    textareaRef={null}
+    onChange={() => {}}
+    readOnly={false}
+  />)
+  const underlinePre = screen.getByTestId('workflow-yaml-line-1').closest('pre')
+  const gutterInner = screen.getByTestId('workflow-yaml-gutter').firstElementChild
+  const textarea = screen.getByRole('textbox', { name: '워크플로우 YAML' })
+  // 줄 번호 폭(calc(Nch + 1.5rem))은 바깥 칸의 글자 크기로 재므로 바깥 칸도 같이 올라야 한다
+  for (const el of [underlinePre, gutterInner, textarea, screen.getByTestId('workflow-yaml-gutter')]) {
+    expect(el).toHaveClass('text-sm', 'pointer-coarse:text-base')
+  }
+})
