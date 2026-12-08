@@ -24,7 +24,9 @@ export function WikiMoreRow({
       <span className="h-6 w-6 shrink-0" />
       <button
         type="button"
-        data-testid={`wiki-tree-more-${parentId}`}
+        // testid 는 터치 행 ⋯ 메뉴(wiki-tree-more-<id>)와 겹치지 않게 따로 둔다. 포커스 이동은 data-more-parent 로 찾는다(WP-2526 리뷰 후속).
+        data-testid={`wiki-tree-show-more-${parentId}`}
+        data-more-parent={parentId}
         onClick={() => onClick(parentId)}
         className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
       >

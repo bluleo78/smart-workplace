@@ -17,7 +17,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { BookOpen, ChevronDown, ClipboardPaste, Clock, FileCode, FilePlus, FileText, FileUp, MoreHorizontal, Star } from 'lucide-react'
-import { Fragment, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -339,6 +339,9 @@ export function WikiSidebar({
 
   // 「더 보기」로 늘린 부모별 보일 자식 수 — 영속화하지 않는다(WP-2526). 없으면 처음 10개.
   const [shownLimit, setShownLimit] = useState<Map<number, number>>(new Map())
+  // 「더 보기」를 누른 직후 포커스를 옮길 목표(부모와 새로 보일 첫 자식) — 다시 그린 뒤 effect 가 소비한다.
+  const treeNavRef = useRef<HTMLElement>(null)
+  const pendingMoreFocus = useRef<{ parentId: number; firstNewId: number | null } | null>(null)
   // 평면화된 트리 — DnD SortableContext 의 항목 순서. 숨겨진 형제는 늘 뒤쪽 접미라 position 계산은 그대로다.
   const flat = useMemo(
     () => flattenTree(pages ?? [], collapsed, shownLimit, activePageId),
@@ -349,8 +352,27 @@ export function WikiSidebar({
   const showMore = (parentId: number) => {
     const info = [...flat.moreAfter.values()].flat().find((m) => m.parentId === parentId)
     const base = info?.limit ?? INITIAL_VISIBLE_CHILDREN
+    // 눌린 단추는 다시 그릴 때 사라지거나 다른 자리로 옮겨 포커스가 body 로 떨어진다 — 새로 보일 첫 자식을 기억해 두었다가 아래 effect 가 포커스를 옮긴다.
+    pendingMoreFocus.current = { parentId, firstNewId: childrenByParent(pages ?? []).get(parentId)?.[base]?.id ?? null }
     setShownLimit((prev) => new Map(prev).set(parentId, base + SHOW_MORE_STEP))
   }
+  // 「더 보기」를 누른 뒤 포커스 — 남은 「더 보기」가 있으면 그 단추, 없으면 새로 보인 첫 자식 행의 열기 단추(WP-2526 리뷰 후속).
+  // 키보드·스크린리더 사용자가 누른 자리에서 길을 잃지 않게 한다.
+  useEffect(() => {
+    const pending = pendingMoreFocus.current
+    if (!pending) return
+    pendingMoreFocus.current = null
+    // 이 사이드바의 트리 영역 안에서만 찾는다 — 사이드바가 둘 그려져도 다른 쪽으로 새지 않고, 터치 행 ⋯ 메뉴와도 섞이지 않는다.
+    const nav = treeNavRef.current
+    const target =
+      nav?.querySelector<HTMLElement>(`[data-more-parent="${pending.parentId}"]`) ??
+      (pending.firstNewId != null
+        ? nav?.querySelector<HTMLElement>(`[data-open-page="${pending.firstNewId}"]`)
+        : null)
+    // preventScroll — 포커스만 옮기고 스크롤은 건드리지 않는다. 버튼을 눌러도 포커스가 안 가는 Safari·iOS 에서 남은 「더 보기」로 focus() 하면
+    // 트리가 그 단추까지 내려가 방금 펼친 행을 건너뛰기 때문이다(WP-2526 리뷰 후속).
+    target?.focus({ preventScroll: true })
+  }, [shownLimit])
   // 링크 공유 표시(WP-579) — 자기 공유·상위 공유 포함.
   const shareMarks = useMemo(() => treeShareMarks(pages ?? []), [pages])
   // 하위 포함 공유 안팎으로 옮기기 전 확인(WP-579) — 확정하면 move 를 보낸다.
@@ -797,6 +819,7 @@ export function WikiSidebar({
         <nav
           aria-label={dndItems.length > 0 ? '페이지 목록' : undefined}
           role={dndItems.length > 0 ? undefined : 'none'}
+          ref={treeNavRef}
           data-testid="wiki-tree-nav"
           data-tree-scroller
           className="min-h-0 flex-1 overflow-y-auto px-1 pb-4"
