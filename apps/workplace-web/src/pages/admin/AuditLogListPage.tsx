@@ -27,9 +27,9 @@ import { TableSkeletonRows } from '@/components/ui/table-skeleton';
 import { useAuditLogs } from '@/hooks/queries/useAuditLogs';
 import { useDebounceValue } from '@/hooks/useDebounceValue';
 import { AUDIT_ACTION_TYPES, AUDIT_RESOURCES, formatAuditAction, formatAuditResource, formatAuditResult, lastFacetValue } from '@/lib/auditLogLabels';
-import { CLICKABLE_ROW_FOCUS_RING, clickableRowProps } from '@/lib/clickableRowProps';
 import { formatDateTime, formatIpAddress, formatNumber } from '@/lib/formatters';
 import { flattenUniquePages } from '@/lib/offsetPaging';
+import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
 import { isSupportedDateKey, SUPPORTED_DATE_MAX, SUPPORTED_DATE_MIN, SUPPORTED_DATE_RANGE_MESSAGE } from '@/lib/supportedDate';
 import type { AuditLogResponse } from '@/types/auditLog';
 
@@ -352,14 +352,13 @@ export default function AuditLogListPage() {
               </TableRow>
             ) : logs.length > 0 ? (
               logs.map((log) => (
-                // 행 클릭 시 상세 보기 다이얼로그를 열어 truncate된 description 전문을 표시한다
+                // 행 클릭(마우스) 시 상세 보기 다이얼로그를 열어 truncate된 description 전문을 표시한다.
+                // 키보드·낭독기 진입점은 행이 아니라 액션 칸의 버튼이다 — 행에 tabIndex·aria-label 을 두면
+                // 표 구조(row/cell)가 가려진다(WP-2529).
                 <TableRow
                   key={log.id}
-                  className={`row-hover cursor-pointer ${CLICKABLE_ROW_FOCUS_RING}`}
-                  {...clickableRowProps(
-                    () => handleRowClick(log),
-                    `${log.username} — ${formatAuditAction(log.actionType)} 상세 보기`,
-                  )}
+                  className="row-hover cursor-pointer"
+                  onClick={() => handleRowClick(log)}
                 >
                   {/* 모바일은 날짜·시각을 두 줄로 접어 표 폭을 줄인다(첫 공백 → 줄바꿈).
                       각 줄은 꺾지 않는다 — 칸이 좁으면 「2026- / 10-21」 로 꺾여 세 줄이 됐다(WP-639) */}
@@ -368,7 +367,18 @@ export default function AuditLogListPage() {
                   </TableCell>
                   <TableCell className="hidden font-medium md:table-cell">{log.username}</TableCell>
                   <TableCell>
-                    {formatAuditAction(log.actionType)}
+                    {/* 상세 다이얼로그를 여는 버튼 — 키보드 Tab·Enter·Space 진입점(WP-2529).
+                        자체 onClick 은 두지 않는다 — 클릭(Enter·Space 도 클릭으로 바뀜)이 행 onClick 으로 올라가 한 번 연다.
+                        다이얼로그를 닫으면 Radix 가 직전 포커스(이 버튼)로 복원한다.
+                        낭독기 이름은 보이는 액션 글자로 시작하고 누구의 기록인지·상세를 연다는 것을 덧붙인다 —
+                        글자만이면 여러 행이 「생성, 버튼」으로 똑같이 읽혀 구별되지 않는다(WCAG 2.5.3 이름 안 라벨 유지) */}
+                    <button
+                      type="button"
+                      aria-label={`${formatAuditAction(log.actionType)} — ${log.username} 상세 보기`}
+                      className={`text-left ${ROW_ENTRY_LINK_CLASS}`}
+                    >
+                      {formatAuditAction(log.actionType)}
+                    </button>
                     {/* 모바일 전용 — 숨긴 사용자 열의 값. 긴 아이디는 잘라 표가 넘치지 않게 하고 전체 값은 상세 다이얼로그에 */}
                     <div className="max-w-[45vw] truncate text-xs text-muted-foreground md:hidden">{log.username}</div>
                   </TableCell>

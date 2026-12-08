@@ -302,15 +302,16 @@ test.describe('/admin/agents', () => {
     },
   );
 
-  // #810 — 행이 클릭 전용(role/tabIndex/onKeyDown 부재)이라 키보드로는 상세에 진입 불가했다. 지금 상세는 시트가 아닌 페이지(/settings/agents/:id)다.
-  test('에이전트 행을 키보드(Tab+Enter)로 눌러 상세 페이지로 갈 수 있다 (#810)', { tag: '@input' }, async ({ adminPage: page }) => {
+  // #810 — 행이 클릭 전용이라 키보드로는 상세에 진입 불가했다. WP-2529: 진입점은 행이 아니라 이름 링크다(상세는 시트가 아닌 페이지 /settings/agents/:id).
+  test('에이전트 이름 링크로 Tab 이동해 Enter 로 상세 페이지로 갈 수 있다 (#810·WP-2529)', { tag: '@input' }, async ({ adminPage: page }) => {
     await setupStatic(page);
     await page.goto('/settings/agents');
-    const row = page.getByRole('row', { name: 'Claude 봇 상세 보기' });
-    await expect(row).toBeVisible();
+    const link = page.getByRole('link', { name: 'Claude 봇', exact: true });
+    await expect(link).toBeVisible();
 
     await expect(page.getByTestId('agent-detail-page')).toHaveCount(0);
-    await row.focus();
+    await link.focus();
+    await expect(link).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(new RegExp(`/settings/agents/${AGENT_ID}$`));
     await expect(page.getByTestId('agent-detail-page')).toBeVisible();

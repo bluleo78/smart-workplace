@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 import { SettingsPage } from '@/components/layout/SettingsPage';
 import { useSettingsScrollRoot } from '@/components/layout/settingsScrollRoot';
@@ -11,9 +11,9 @@ import { TableSkeletonRows } from '@/components/ui/table-skeleton';
 import { AddMemberDialog } from '@/components/users/AddMemberDialog';
 import { UserAvatar } from '@/components/users/UserAvatar';
 import { useDebounceValue } from '@/hooks/useDebounceValue';
-import { CLICKABLE_ROW_FOCUS_RING, clickableRowProps } from '@/lib/clickableRowProps';
 import { formatNumber } from '@/lib/formatters';
 import { flattenUniquePages } from '@/lib/offsetPaging';
+import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
 
 import { Badge } from '../../components/ui/badge';
 import {
@@ -94,17 +94,25 @@ export default function UserListPage() {
               users.map((u) => (
                 <TableRow
                   key={u.userId}
-                  // 포커스 링: 공용 CLICKABLE_ROW_FOCUS_RING(키보드 포커스 때만 안쪽 2px 링, WP-2475·WP-2477)
-                  className={`cursor-pointer hover:bg-muted/50 transition-colors row-hover ${CLICKABLE_ROW_FOCUS_RING}`}
-                  // 키보드 접근성: 공용 clickableRowProps 로 Tab 포커스·Enter/Space 이동(Space 의 페이지 스크롤 막음)
-                  {...clickableRowProps(() => navigate(`/settings/users/${u.userId}`), `사용자 ${u.name} 상세 보기`)}
+                  className="cursor-pointer hover:bg-muted/50 transition-colors row-hover"
+                  // WP-2529: 행은 포커스 대상(tabindex·aria-label)이 아니다 — 마우스는 행 클릭,
+                  // 키보드·스크린 리더는 이름 링크가 진입점(RoleListPage 와 같은 방식)
+                  onClick={() => navigate(`/settings/users/${u.userId}`)}
                 >
                   {/* max-w-0 + 헤더 w-full: 남는 폭을 모두 받되 좁은 화면에선 아이디·이메일이 잘려(truncate) 표가 넘치지 않는다 */}
                   <TableCell className="max-w-0">
                     <div className="flex items-center gap-3">
                       <UserAvatar user={{ id: u.userId, username: u.username, name: u.name }} size="md" />
                       <div className="min-w-0">
-                        <div className="truncate font-medium">{u.name}</div>
+                        {/* 행 onClick 과 겹쳐 두 번 이동하지 않게 전파를 막는다. 링크 글자 = 이름 그대로(낭독기 「이름, 링크」) */}
+                        {/* truncate 를 링크 자신에 둔다 — 부모가 overflow:hidden 이면 포커스 링(box-shadow)이 잘린다 */}
+                        <Link
+                          to={`/settings/users/${u.userId}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className={`inline-block max-w-full truncate align-top font-medium ${ROW_ENTRY_LINK_CLASS}`}
+                        >
+                          {u.name}
+                        </Link>
                         <div className="truncate text-xs text-muted-foreground" data-testid="user-list-username">
                           {u.username}
                           {/* 이메일은 아이디와 다를 때만 덧붙인다(같은 값 중복 표기 방지) */}

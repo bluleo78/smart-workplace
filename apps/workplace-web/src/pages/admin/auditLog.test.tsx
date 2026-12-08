@@ -193,21 +193,53 @@ test('결과 필터를 열어도 body 를 잠그지 않는다(비모달, WP-2081
   expect(document.body.style.pointerEvents).not.toBe('none')
 })
 
-test('감사 로그 행은 키보드 포커스 때 표 감싸개에 잘리지 않는 안쪽 2px 링을 보인다 (WP-2477)', async () => {
+test('감사 로그 진입점은 액션 칸의 버튼이고 행에는 tabindex·aria-label 이 없다 (WP-2529)', async () => {
   await renderAudit()
-  const rows = screen.getAllByRole('row', { name: /상세 보기$/ })
-  expect(rows).toHaveLength(3)
-  for (const row of rows) {
-    expect(row).toHaveClass('focus-visible:outline-none', 'focus-visible:ring-2', 'focus-visible:ring-inset', 'focus-visible:ring-ring')
+  const buttons = screen.getAllByRole('button', { name: /^생성 — / })
+  expect(buttons.length).toBeGreaterThan(0)
+  for (const b of buttons) {
+    // 낭독기 이름은 보이는 액션 글자로 시작하고 누구의 기록인지·상세를 연다는 것을 덧붙인다
+    expect(b).toHaveTextContent(/^생성$/)
+    expect(b.getAttribute('aria-label')).toMatch(/^생성 — .+ 상세 보기$/)
+    expect(b).toHaveClass('focus-visible:outline-none', 'focus-visible:ring-2', 'focus-visible:ring-ring')
+    const row = b.closest('tr')!
+    expect(row).not.toHaveAttribute('tabindex')
+    expect(row).not.toHaveAttribute('aria-label')
   }
+})
+
+test('액션 버튼을 누르면 상세 대화상자가 하나만 열린다 (WP-2529)', async () => {
+  const { user } = await renderAudit()
+  await user.click(screen.getAllByRole('button', { name: /^생성 — / })[0])
+  expect(await screen.findAllByRole('dialog')).toHaveLength(1)
+  expect(screen.getByRole('heading', { name: '감사 로그 상세' })).toBeInTheDocument()
+})
+
+test('결과 칸을 눌러도 같은 상세 대화상자가 열린다 (WP-2529)', async () => {
+  const { user } = await renderAudit()
+  const row = screen.getAllByRole('button', { name: /^생성 — / })[0].closest('tr')!
+  await user.click(within(row).getByText('성공'))
+  expect(await screen.findAllByRole('dialog')).toHaveLength(1)
+})
+
+test('액션 버튼에서 Enter·Space 로 상세 대화상자를 연다 (WP-2529)', async () => {
+  const { user } = await renderAudit()
+  const button = screen.getAllByRole('button', { name: /^생성 — / })[0]
+  button.focus()
+  await user.keyboard('{Enter}')
+  expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  button.focus()
+  await user.keyboard(' ')
+  expect(await screen.findByRole('dialog')).toBeInTheDocument()
 })
 
 test('감사 로그 본문 행은 표의 row 이고 칸이 cell 로 드러난다 (WP-2525)', async () => {
   await renderAudit()
-  const rows = screen.getAllByRole('row', { name: /상세 보기$/ })
+  const rows = within(screen.getByRole('table', { name: '감사 로그' })).getAllByRole('row').slice(1)
   expect(rows).toHaveLength(3)
   for (const row of rows) {
     expect(within(row).getAllByRole('cell')).toHaveLength(7)
   }
-  expect(screen.queryAllByRole('button', { name: /상세 보기$/ })).toHaveLength(0)
 })

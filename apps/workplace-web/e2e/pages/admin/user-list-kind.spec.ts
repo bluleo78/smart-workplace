@@ -21,7 +21,7 @@ test.describe('UserListPage 사람만 보기 (WP-1075)', () => {
     await page.goto('/settings/users');
 
     expect(new URL((await listRequest).url()).searchParams.get('kind')).toBe('HUMAN');
-    await expect(page.getByRole('row', { name: '사용자 사람 사용자 상세 보기' })).toBeVisible();
+    await expect(page.getByRole('link', { name: '사람 사용자' })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: '구분' })).toHaveCount(0);
   });
 });
