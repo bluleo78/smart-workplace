@@ -14,6 +14,7 @@ import { gfmStrikethrough } from 'micromark-extension-gfm-strikethrough';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 
+import { onIdentityChange } from '@/lib/auth/identityChange';
 import { CHAT_LINK_RULES, splitLinks } from '@/lib/textLinks';
 
 /** <u>…</u> 짝 — 마크다운에 밑줄이 없어 이 태그 한 가지만 서식으로 받는다(그 밖의 HTML 은 글자). */
@@ -193,13 +194,40 @@ export interface ChatMarkdown {
   source: string;
 }
 
-/** 본문을 채팅 마크다운 트리로. 결과 트리의 글자(text·code·url)는 모두 원래 글자로 되돌려져 있다. */
+/**
+ * 파싱 결과 캐시(WP-2543) — 같은 본문은 같은 결과를 돌려준다. 대화를 열 때마다 행이 새로 마운트돼 같은 메시지를 다시 파싱하고,
+ * 내 메시지는 접근 이름(수정·삭제)용 stripChatMarkdown 이 같은 본문을 또 파싱해 50건 첫 화면에서만 수백 ms(CPU 4배 느림)가 들었다.
+ * 돌려주는 트리는 읽기 전용으로 쓴다(렌더러·입력창 복원·평문 변환 모두 읽기만 한다) — 고치지 말 것.
+ * 크기 제한: 항목 수(가장 오래 안 쓴 것부터 버림)와 본문 길이(긴 본문은 담지 않음 — 트리가 커서 메모리만 먹는다).
+ */
+const PARSE_CACHE_MAX_ENTRIES = 400;
+const PARSE_CACHE_MAX_BODY = 2000;
+const parseCache = new Map<string, ChatMarkdown>();
+// 로그아웃·다른 사람 로그인으로 신원이 바뀌면 비운다 — 앞 사용자의 메시지 본문이 이 탭에 남지 않게(화면 데이터 캐시를 비우는 것과 같은 경계, WP-700).
+onIdentityChange(() => parseCache.clear());
+
+/** 본문을 채팅 마크다운 트리로. 결과 트리의 글자(text·code·url)는 모두 원래 글자로 되돌려져 있다. 결과는 읽기 전용(캐시 공유). */
 export function parseChatMarkdown(body: string): ChatMarkdown {
+  const cached = parseCache.get(body);
+  if (cached) {
+    // 최근 사용으로 옮긴다(Map 은 삽입 순서 — 맨 앞이 가장 오래 안 쓴 것).
+    parseCache.delete(body);
+    parseCache.set(body, cached);
+    return cached;
+  }
   const masker = new Masker();
   const tree = processor.parse(maskSource(body, masker)) as Root;
   const ctx: Ctx = { source: body, masker };
   tree.children = tree.children.flatMap((b) => fixBlock(b, ctx, true));
-  return { tree, source: body };
+  const result: ChatMarkdown = { tree, source: body };
+  if (body.length <= PARSE_CACHE_MAX_BODY) {
+    parseCache.set(body, result);
+    if (parseCache.size > PARSE_CACHE_MAX_ENTRIES) {
+      const oldest = parseCache.keys().next().value;
+      if (oldest !== undefined) parseCache.delete(oldest);
+    }
+  }
+  return result;
 }
 
 interface Ctx {
