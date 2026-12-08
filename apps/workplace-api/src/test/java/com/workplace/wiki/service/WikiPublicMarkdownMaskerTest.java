@@ -222,6 +222,21 @@ class WikiPublicMarkdownMaskerTest {
         .isEqualTo("<p><img alt=\"x\" src=\"https://ex.com/i.png\"></p>");
   }
 
+  /** 폭 있는 사진(WP-2524) — 마크다운 {@code <img … width="50%">} 는 src 만 공개 주소로 바뀌고 width 는 그대로 남는다. */
+  @Test
+  void public_keeps_image_width_attribute() {
+    String pub = "/api/v1/public/wiki/shares/" + TOKEN + "/pages/20/attachments/9";
+    assertThat(
+            mask(
+                "<img src=\"/api/v1/wiki/pages/20/attachments/9/content\" alt=\"사진\" width=\"50%\">"))
+        .isEqualTo("<img src=\"" + pub + "\" alt=\"사진\" width=\"50%\">");
+    // title 이 함께 있어도 속성 순서·값이 그대로.
+    assertThat(
+            mask(
+                "<img src=\"/api/v1/wiki/pages/20/attachments/9/content\" alt=\"\" title=\"t\" width=\"75%\">"))
+        .isEqualTo("<img src=\"" + pub + "\" alt=\"\" title=\"t\" width=\"75%\">");
+  }
+
   // ── HTML 블록(WP-1242) ───────────────────────────────────────────────────
 
   /** 차트 스크립트 — 링크·주소 속성 가림이 깨던 모양(`data = {`, `a[0](x)`, 마크다운 링크 꼴, 정규식 글자)을 담는다. */

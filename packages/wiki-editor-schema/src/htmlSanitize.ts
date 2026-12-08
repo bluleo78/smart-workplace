@@ -333,3 +333,28 @@ export function escapeHtmlAttr(value: string): string {
     .replace(/>/g, '&gt;')
     .replace(/\|/g, '&#124;')
 }
+
+/** 사진 폭(%) 허용 범위 — 저장·끌기·막대가 같은 경계를 쓴다(WP-2524). */
+export const IMAGE_WIDTH_MIN = 10
+export const IMAGE_WIDTH_MAX = 100
+
+/**
+ * 노트 사진 폭(WP-2524) — 본문 폭 대비 % 정수(10~100)만 살리고 나머지는 null(원래 크기).
+ * 받는 것: 정수 숫자(50) 또는 `N%` 문자열(`50%`). 단위 없는 문자열("50")은 HTML 에서 px 이므로 받지 않는다
+ * (아이콘 width="48" 이 본문 48% 로 커지는 것을 막는다). 소수·px·잡글자(`50%;x`)·범위 밖도 null.
+ * 마크다운 파싱(parseHTML)·화면 렌더(renderHTML)·저장(직렬화) 세 곳이 모두 지난다 — Yjs 로 들어온 attrs 는
+ * 파싱을 거치지 않아 style 주입 같은 값이 직접 올 수 있으므로 렌더·직렬화에서도 다시 거른다.
+ */
+export function sanitizeImageWidth(value: unknown): number | null {
+  let n: number
+  if (typeof value === 'number') {
+    n = value
+  } else if (typeof value === 'string') {
+    const m = /^(\d{1,3})%$/.exec(value.trim())
+    if (!m) return null
+    n = Number(m[1])
+  } else {
+    return null
+  }
+  return Number.isInteger(n) && n >= IMAGE_WIDTH_MIN && n <= IMAGE_WIDTH_MAX ? n : null
+}

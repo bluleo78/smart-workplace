@@ -6,6 +6,7 @@ import {
   isSafeDeclaration,
   sanitizeBoxTag,
   sanitizeClassName,
+  sanitizeImageWidth,
   sanitizeInlineStyle,
   sanitizeStyleSheet,
 } from './htmlSanitize'
@@ -201,5 +202,21 @@ describe('sanitizeStyleSheet', () => {
 describe('escapeHtmlAttr', () => {
   it('escapes quotes, ampersands, angle brackets and pipes', () => {
     expect(escapeHtmlAttr(`a"b&c<d>'|`)).toBe(`a&quot;b&amp;c&lt;d&gt;'&#124;`)
+  })
+})
+
+// WP-2524 — 노트 사진 폭(%) 정리. 파싱·렌더·직렬화 세 곳이 같은 함수를 지난다.
+describe('sanitizeImageWidth', () => {
+  it('정수 10~100 숫자 또는 N% 문자열만 숫자로 돌려준다', () => {
+    expect(sanitizeImageWidth('50%')).toBe(50)
+    expect(sanitizeImageWidth(50)).toBe(50)
+    expect(sanitizeImageWidth('10%')).toBe(10)
+    expect(sanitizeImageWidth('100%')).toBe(100)
+  })
+
+  it('범위 밖·소수·단위·잡글자·빈 값은 null', () => {
+    for (const v of ['50', '9%', '101%', '50.5%', '50px', 'auto', '', null, undefined, '50%;x', 50.5, 9, 101, NaN, {}]) {
+      expect(sanitizeImageWidth(v), String(v)).toBeNull()
+    }
   })
 })

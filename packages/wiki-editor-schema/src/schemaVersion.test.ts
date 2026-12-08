@@ -10,6 +10,12 @@ import { schemaFingerprint, schemaShape, WIKI_SCHEMA_FINGERPRINTS } from './sche
 import { WIKI_SCHEMA_VERSION } from './schemaVersion'
 
 describe('WIKI_SCHEMA_VERSION guard', () => {
+  // WP-2524 — image 노드에 width 속성이 더해진 판.
+  it('is version 7 (image width) and keeps the version 6 record', () => {
+    expect(WIKI_SCHEMA_VERSION).toBe(7)
+    expect(WIKI_SCHEMA_FINGERPRINTS[6]).toBeDefined()
+  })
+
   const schema = getSchema(wikiSchemaExtensions())
   const current = schemaFingerprint(schema)
 
@@ -44,7 +50,7 @@ describe('WIKI_SCHEMA_VERSION guard', () => {
   it('changes when an attribute is added', () => {
     const added = WikiImageSchema.extend({
       addAttributes() {
-        return { ...this.parent?.(), width: { default: null } }
+        return { ...this.parent?.(), caption: { default: null } }
       },
     })
     expect(schemaFingerprint(getSchema(wikiSchemaExtensions({ image: added })))).not.toBe(current)

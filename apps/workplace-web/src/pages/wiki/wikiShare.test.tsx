@@ -128,6 +128,22 @@ describe('노트 외부 보기(로그인 없음)', () => {
     expect(again.asked).toEqual([String(CHILD)])
   })
 
+  // WP-2524 — 폭이 있는 사진(<img … width="50%">)은 공개 공유 본문에서도 style width 50% 로 그려진다.
+  // 외부 주소를 써서 blob 내려받기와 무관하게 한다(폭 경로는 src 종류와 무관).
+  test('폭 50% 사진은 공유 본문에서 style width 50% 로 그려진다', async () => {
+    openPublic(`/wiki/share/${TOKEN}`, () =>
+      HttpResponse.json({
+        ...share(ROOT),
+        page: { ...share(ROOT).page, markdown: '앞 <img src="https://example.com/a.png" alt="사진" width="50%"> 뒤' },
+      }),
+    )
+    await waitFor(() => expect(publicView()).toHaveTextContent('앞'))
+    // 읽기 전용 공유 본문은 renderHTML 결과 그대로 — img 에 width 속성과 style width 50% 가 함께 붙는다.
+    const img = publicView().querySelector('.ProseMirror img') as HTMLElement
+    expect(img).toHaveAttribute('width', '50%')
+    expect(img.style.width).toBe('50%')
+  })
+
   // WP-1242 — HTML 블록은 공개 공유에서도 편집기와 같은 격리 iframe 으로 그린다(소스 편집 단추 없이).
   // HTML 블록 스크립트(WP-1290) — 공개 공유는 기본 멈춤이고, 서버가 같은 내용으로 마친 점검이 「높음」이 아닐 때만 켤 수 있다.
   const EMBED_SRC = '<div id="out"></div><script>document.getElementById("out").textContent = "ok"</script>'

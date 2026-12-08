@@ -11,7 +11,9 @@ import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from 'tiptap-markdown'
 import { describe, expect, it } from 'vitest'
 
+import { DOMParser as PMDOMParser, DOMSerializer } from '@tiptap/pm/model'
 import { WikiImageSchema } from './imageNode'
+import { docToMarkdown, getMarkdownSchema, markdownToDoc } from './markdown'
 
 /** WikiEditor 와 동일한 직렬화 경로로 마크다운을 왕복시킨다. */
 function roundtrip(markdown: string): string {
@@ -64,5 +66,174 @@ describe('노트 이미지 마크다운 라운드트립 (#750)', () => {
   it('첨부 API 경로가 라운드트립에서 그대로 유지된다', () => {
     const md = '![스크린샷](/api/v1/wiki/pages/12/attachments/34/content)'
     expect(roundtrip(md)).toBe(md)
+  })
+})
+
+// WP-2524 — 폭(width) 속성. 폭이 있을 때만 <img width="N%"> 로 저장하고, 없으면 기존 ![](..) 그대로(바이트 동일).
+describe('노트 이미지 폭 왕복 (WP-2524)', () => {
+  /** 문서에서 첫 image 노드의 attrs. */
+  function firstImageAttrs(md: string): Record<string, unknown> | null {
+    let found: Record<string, unknown> | null = null
+    markdownToDoc(md).descendants((n) => {
+      if (n.type.name === 'image' && !found) found = n.attrs
+    })
+    return found
+  }
+
+  it('폭 없는 이미지는 옛 형태 그대로(바이트 동일)', () => {
+    const md = '![a](/api/v1/x/1)'
+    expect(docToMarkdown(markdownToDoc(md))).toBe(md)
+    expect(firstImageAttrs(md)?.width).toBeNull()
+  })
+
+  it('문단 안 글자 사이의 <img width> 가 폭 50 으로 읽히고 왕복이 안정적이다', () => {
+    const md = '앞 <img src="/api/v1/x/1" alt="a" width="50%"> 뒤'
+    expect(firstImageAttrs(md)?.width).toBe(50)
+    const once = docToMarkdown(markdownToDoc(md))
+    expect(once).toBe(md)
+    expect(docToMarkdown(markdownToDoc(once))).toBe(md)
+  })
+
+  it('줄에 홀로 둔 <img width> 도(html_block 경로) 이미지로 읽히고 왕복이 안정적이다', () => {
+    const md = '<img src="/api/v1/x/1" alt="a" width="50%">'
+    expect(firstImageAttrs(md)?.width).toBe(50)
+    const once = docToMarkdown(markdownToDoc(md))
+    expect(once).toBe(md)
+    expect(docToMarkdown(markdownToDoc(once))).toBe(md)
+  })
+
+  it('앞뒤 문단이 있어도 홀로 둔 줄이 이미지 노드가 된다', () => {
+    const md = '앞\n\n<img src="/x.png" alt="a" width="75%">\n\n뒤'
+    expect(firstImageAttrs(md)?.width).toBe(75)
+    expect(docToMarkdown(markdownToDoc(md))).toBe(md)
+  })
+
+  it('alt 에 따옴표·&·< 가 있고 title·폭이 함께 있어도 왕복 안정·attrs 보존', () => {
+    const md = '<img src="/x.png" alt="He said &quot;hi&quot; &amp; &lt;b&gt;" title="t" width="30%">'
+    const attrs = firstImageAttrs(md)
+    expect(attrs).toMatchObject({ src: '/x.png', alt: 'He said "hi" & <b>', title: 't', width: 30 })
+    const once = docToMarkdown(markdownToDoc(md))
+    expect(once).toBe(md)
+    expect(firstImageAttrs(once)).toMatchObject({ alt: 'He said "hi" & <b>', title: 't', width: 30 })
+  })
+
+  it('단위 없는 HTML width(px 로 읽혀야 하는 값)는 폭 없음(null)이고 다시 저장하면 ![]() 이다', () => {
+    const md = '<img src="/x.png" alt="a" width="64">'
+    expect(firstImageAttrs(md)?.width).toBeNull()
+    expect(docToMarkdown(markdownToDoc(md))).toBe('![a](/x.png)')
+  })
+
+  it('HTML 붙여넣기 경로(DOMParser)도 % 가 없거나 px 면 null, N% 만 폭으로 읽는다', () => {
+    const schema = markdownToDoc('![a](/x.png)').type.schema
+    const parse = (html: string) => {
+      const dom = new DOMParser().parseFromString(html, 'text/html').body
+      let w: unknown = 'none'
+      PMDOMParser.fromSchema(schema)
+        .parse(dom)
+        .descendants((n) => {
+          if (n.type.name === 'image') w = n.attrs.width
+        })
+      return w
+    }
+    expect(parse('<img src="/x.png" width="48">')).toBeNull()
+    expect(parse('<img src="/x.png" width="80">')).toBeNull()
+    expect(parse('<img src="/x.png" width="48px">')).toBeNull()
+    expect(parse('<img src="/x.png" width="200%">')).toBeNull()
+    expect(parse('<img src="/x.png" width="50%">')).toBe(50)
+  })
+
+  it('무효 폭(200%)을 강제한 노드는 폭을 버리고 ![]() 로 직렬화된다', () => {
+    const doc = markdownToDoc('![a](/x.png)')
+    const schema = doc.type.schema
+    const bad = schema.nodes.doc.create(null, schema.nodes.paragraph.create(null, schema.nodes.image.create({ src: '/x.png', alt: 'a', width: '200%' })))
+    expect(docToMarkdown(bad)).toBe('![a](/x.png)')
+  })
+})
+
+// WP-2524 — 화면 렌더(renderHTML). 무효 폭은 width 속성·style 둘 다 없어야 한다.
+describe('노트 이미지 폭 renderHTML (WP-2524)', () => {
+  /** 폭 값을 가진 image 노드를 스키마 DOM 직렬화로 그려 img 요소를 돌려준다. */
+  function renderImg(width: unknown): HTMLElement {
+    const schema = getMarkdownSchema()
+    const node = schema.nodes.image.create({ src: '/x.png', alt: 'a', width })
+    const dom = DOMSerializer.fromSchema(schema).serializeNode(node) as HTMLElement
+    return dom
+  }
+
+  it('폭 50 이면 width="50%" 와 style width:50% 를 낸다', () => {
+    const img = renderImg(50)
+    expect(img.getAttribute('width')).toBe('50%')
+    // DOM 이 style 을 'width: 50%;' 로 정규화하므로 공백을 허용한다.
+    expect(img.getAttribute('style')).toMatch(/width:\s*50%/)
+  })
+
+  it('무효 폭(200%)·null 은 width 속성도 style 도 없다', () => {
+    for (const w of ['200%', null]) {
+      const img = renderImg(w)
+      expect(img.hasAttribute('width'), String(w)).toBe(false)
+      expect(img.getAttribute('style') ?? '', String(w)).not.toContain('width')
+    }
+  })
+})
+
+// WP-2524 코드리뷰 — 줄에 홀로 있는 <img> 가 html_block(type 7)로 읽혀 다음 줄(하위 목록)을 삼키던 문제.
+describe('폭 준 사진 옆 줄이 삼켜지지 않는다 (WP-2524)', () => {
+  /** 두 번 왕복해도 같은 결과여야 한다(안정). 첫 결과를 돌려준다. */
+  function stable(md: string): string {
+    const once = docToMarkdown(markdownToDoc(md))
+    expect(docToMarkdown(markdownToDoc(once))).toBe(once)
+    return once
+  }
+
+  it('촘촘한 목록: 폭 준 사진만 있는 항목의 하위 목록이 남는다', () => {
+    const out = stable('- <img src="/x.png" alt="a" width="50%">\n  - nested **b**')
+    expect(out).toContain('nested **b**')
+    expect(out).toMatch(/^- <img [^\n]*width="50%">\n\s+- nested/)
+  })
+
+  // 옛 노트 불변 — 이 PR 이전(원래 html_block 규칙)과 같은 해석이어야 한다. 아래 기대값은 PR 이전 커밋에서 같은 입력으로 잰 값이다
+  // (<br> 은 html_block 해석에서 원래 사라지고, <span> 은 글자만 남는다 — 이 PR 이 바꾸는 것이 아니다).
+  it('폭 없는 옛 <img> 줄 바로 다음 HTML 줄(<br>·<span>)은 PR 이전과 같이 해석된다', () => {
+    expect(docToMarkdown(markdownToDoc('<img src="/x.png" alt="a">\n<br>'))).toBe('![a](/x.png)')
+    expect(docToMarkdown(markdownToDoc('<img src="/x.png" alt="a">\n<span>캡션</span>'))).toBe('![a](/x.png)캡션')
+    expect(docToMarkdown(markdownToDoc('<img src="/x.png" alt="a" width="64">\n<span>캡션</span>'))).toBe('![a](/x.png)캡션')
+  })
+
+  it('% 폭 <img> 줄 바로 다음 HTML 줄(<span>)이 있어도 하위 목록이 보존된다', () => {
+    const out = stable('- <img src="/x.png" alt="a" width="50%">\n  <span>캡션</span>\n  - sub')
+    expect(out).toContain('- sub')
+    expect(out).toContain('width="50%"')
+    expect(out).toContain('캡션')
+  })
+
+  it('% 폭 <img> 줄 바로 다음 HTML 줄은 문단으로 읽혀 폭·캡션이 남는다', () => {
+    const out = stable('<img src="/x.png" alt="a" width="50%">\n<span>캡션</span>')
+    expect(out).toContain('width="50%"')
+    expect(out).toContain('캡션')
+  })
+
+  it("작은따옴표·따옴표 없는 width 도 % 폭이면 감싸 하위 목록이 보존된다", () => {
+    expect(stable("- <img src=\"/x.png\" alt=\"a\" width='50%'>\n  - sub")).toContain('- sub')
+    expect(stable('- <img src="/x.png" alt="a" width=50%>\n  - sub')).toContain('- sub')
+  })
+
+  it('작업 목록과 인용 안에서도 다음 줄이 이어진다', () => {
+    const task = stable('- [ ] <img src="/x.png" alt="a" width="50%">\n  - sub')
+    expect(task).toContain('- sub')
+    const quote = stable('> <img src="/x.png" alt="a" width="50%">\n> 다음 줄')
+    expect(quote).toContain('다음 줄')
+  })
+
+  it('블록 HTML(<div>)은 그대로 html_block 으로 읽힌다', () => {
+    const md = '<div>\n\n**굵게**\n\n</div>'
+    const doc = markdownToDoc(md)
+    expect(doc.textContent).toContain('굵게')
+    const again = docToMarkdown(markdownToDoc(docToMarkdown(doc)))
+    expect(again).toBe(docToMarkdown(doc))
+  })
+
+  it('<img> 뒤에 글이 더 붙은 줄은 (기존대로) 문단으로 읽혀 글이 남는다', () => {
+    const out = stable('<img src="/x.png" alt="a" width="50%"> 뒤 글')
+    expect(out).toContain('뒤 글')
   })
 })

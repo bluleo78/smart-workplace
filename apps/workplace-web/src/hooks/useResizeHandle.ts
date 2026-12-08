@@ -7,7 +7,7 @@ import { clampWidth } from '@/lib/clampWidth'
 /** 키보드(←→) 한 번에 바뀌는 폭. */
 const KEY_STEP = 16
 /** 이만큼(px) 움직여야 끌기로 본다 — 클릭·두 번 누르기의 손떨림이 폭을 저장하지 않게. */
-const DRAG_THRESHOLD = 2
+export const DRAG_THRESHOLD = 2
 /**
  * 끄는 동안 body 에 붙는 표식 — 패널 폭을 따라 움직이는 요소(AI 칩 등)는 index.css 의 `panel-resizing:` 변형으로
  * 끄는 동안 transition 을 꺼 경계선을 늦게 따라오지 않게 한다. 이름을 바꾸면 index.css 의 @custom-variant 도 함께 바꾼다.
