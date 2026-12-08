@@ -20,6 +20,7 @@ import { GeniaWorksSenderMark } from '@/components/mail/GeniaWorksSenderMark'
 import { MailConfidentialBadge } from '@/components/mail/MailConfidentialBadge'
 import { useHideTabBar } from '@/components/mobile/MobileChromeContext'
 import { MobileEmptyState } from '@/components/mobile/MobileEmptyState'
+import { ResultStatus } from '@/components/ResultStatus'
 import { CopyLinkButton } from '@/components/share/CopyLinkButton'
 import { type RowLinkMenuAnchor, rowLinkMenuAnchorFromContextMenu } from '@/components/share/rowLinkMenuAnchor'
 import { rowLinkActions } from '@/components/share/shareSheetActions'
@@ -44,6 +45,7 @@ import { handleApiError } from '@/lib/api-error'
 import { appUrl, mailMessagePath } from '@/lib/appUrl'
 import { backoffDelay } from '@/lib/backoff'
 import { BODY_TEXT_CLASS } from '@/lib/bodyFontSize'
+import { bulkSelectionAnnouncement } from '@/lib/bulkSelectionAnnouncement'
 import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { formatDateTime, formatFileSize, formatRelativeTime } from '@/lib/formatters'
 import { hasOpenMark, parseId } from '@/lib/historyParam'
@@ -59,6 +61,7 @@ import { scheduleMailMove, useMailMoveHidden, useMailMovePatches } from '@/lib/m
 import { isNeedsReply } from '@/lib/mailNeedsReply'
 import { buildQuote, plainTextToMailHtml } from '@/lib/mailQuote'
 import { replyAllCc } from '@/lib/mailRecipients'
+import { bulkOverLimit, EMPTY_MAIL_SELECTION, MAIL_BULK_LIMIT_MESSAGE, type MailSelection, pruneSelection, rangeSelection, selectAllSelection, toggleSelection } from '@/lib/mailSelection'
 import { mailSubjectText } from '@/lib/mailSubject'
 import { firstSummaryLine } from '@/lib/mailSummary'
 import { permanentDeleteState } from '@/lib/mailTrashActions'
@@ -78,6 +81,7 @@ import { MailComposePaneSlot } from '../../components/mail/MailComposePaneSlot'
 import { MailMarkAllReadDialog } from '../../components/mail/MailMarkAllReadDialog'
 import { MailMoveMenu, MailMoveTargetSheet } from '../../components/mail/MailMoveMenu'
 import { MailRowContextMenu, type MailRowMenuHandlers } from '../../components/mail/MailRowContextMenu'
+import { MailSelectionBar } from '../../components/mail/MailSelectionBar'
 import {
   MailPermanentDeleteButton,
   MailPermanentDeleteDialog,
@@ -254,6 +258,9 @@ function MessageRow({
   moveActions,
   menu,
   showFolder = false,
+  selectable,
+  checked,
+  onSelectClick,
 }: {
   m: EmailMessageSummary
   /** 읽기 창에 열린 메일인가 — 선택 배경 + aria-current. */
@@ -283,6 +290,12 @@ function MessageRow({
   menu?: () => MailRowMenuHandlers
   /** WP-1742 별표 모아 보기 — 보낸 사람 옆에 원래 메일함 이름 배지(여러 메일함이 한 목록에 섞여 어디 있는 메일인지 보이게). */
   showFolder?: boolean
+  /** WP-2541 다중 선택 가능 여부 — 데스크톱(터치 셸 아님)이고 별표 보기가 아닐 때만. 체크박스·수정키 클릭이 여기에 달린다. */
+  selectable: boolean
+  /** WP-2541 이 행이 선택 집합에 들어 있는가. */
+  checked: boolean
+  /** WP-2541 선택 조작 — toggle(Ctrl·Cmd 클릭·체크박스) / range(Shift 클릭·Shift+체크박스). */
+  onSelectClick: (mode: 'toggle' | 'range') => void
 }) {
   const navigate = useNavigate()
   const [menuAt, setMenuAt] = useState<RowLinkMenuAnchor | null>(null)
@@ -301,7 +314,14 @@ function MessageRow({
         data-testid={`mail-row-${m.id}`}
         // WP-187: 길게 누르기 등 행 단위 위임 처리에서 메시지 id 를 찾기 위한 표식.
         data-message-id={m.id}
-        onClick={onSelect}
+        // WP-2541 수정키 클릭은 선택(Ctrl·Cmd 토글, Shift 범위), 그냥 클릭은 기존처럼 열기. 터치·별표 보기(selectable=false)는 항상 열기.
+        onClick={(e) => {
+          if (selectable && (e.ctrlKey || e.metaKey)) onSelectClick('toggle')
+          else if (selectable && e.shiftKey) onSelectClick('range')
+          else onSelect()
+        }}
+        // Shift 클릭 때 브라우저가 글자 범위를 선택(파랗게 칠함)하지 않게 막는다.
+        onMouseDown={selectable ? (e) => { if (e.shiftKey) e.preventDefault() } : undefined}
         onContextMenu={
           menu
             ? (e) => {
@@ -318,7 +338,7 @@ function MessageRow({
           // WP-1550: 열기 버튼은 자체 outline 을 끄고(outline-none) 행 전체가 전역 초점 테두리(outline-ring/50)와 같은 모양으로 초점을 그린다.
           'has-[[data-row-open]:focus-visible]:outline-2 has-[[data-row-open]:focus-visible]:-outline-offset-2 has-[[data-row-open]:focus-visible]:outline-ring/50',
           // 선택은 배경만 — 막대는 안 읽음 표시(아래, 같은 자리·같은 색)와 겹치고, 굵기도 안 읽음 표시라 둘 다 쓰지 않는다.
-          open || sheetTarget ? SELECTED_BG_CLASS : 'hover:bg-accent/50',
+          open || sheetTarget || checked ? SELECTED_BG_CLASS : 'hover:bg-accent/50',
         )}
       >
         {/* WP-155: 안 읽음은 굵기만으로는 훑어볼 때 잘 안 보여 왼쪽 primary 막대로 보강.
@@ -331,6 +351,22 @@ function MessageRow({
           />
         )}
         <span className="flex min-w-0 items-center gap-2">
+          {/* WP-2541 선택 체크박스 — 별 앞의 형제(열기 버튼 안에 넣으면 버튼 중첩, WP-1550). 클릭은 행 열기로 올라가지 않는다. */}
+          {selectable && (
+            <input
+              type="checkbox"
+              data-testid={`mail-row-select-${m.id}`}
+              aria-label={`${m.fromName || m.fromAddress || '(보낸사람 없음)'} ${mailDisplaySubject(m)} 메일 선택`}
+              checked={checked}
+              // 상태는 onClick 이 바꾼다(Shift 여부를 알아야 해서) — 제어 입력이 요구하는 onChange 는 빈 함수.
+              onChange={() => {}}
+              onClick={(e) => {
+                e.stopPropagation()
+                onSelectClick(e.shiftKey ? 'range' : 'toggle')
+              }}
+              className="h-4 w-4 shrink-0 cursor-pointer accent-primary"
+            />
+          )}
           {/* WP-1741 별표 — 열기 버튼 앞(형제). 안쪽에 넣으면 버튼 중첩이 된다(WP-1550). */}
           <MailRowStar id={m.id} flagged={m.flagged} onToggle={onToggleFlag} />
           {/* WP-1325: 이름과 「외부」 태그를 한 묶음으로 — 태그가 이름 바로 뒤에 붙고, 긴 이름만 줄여 태그는 늘 보인다.
@@ -1865,6 +1901,66 @@ function MailInbox() {
         : undefined,
     })
   }
+  // ===== WP-2541 다중 선택 =====
+  // 선택은 메일함·검색·보기가 바뀌면(keepKey) 렌더 중에 바로 비운다 — kept 와 같은 키 동기화 패턴.
+  const selectable = !touchShell && !flaggedView
+  const [selState, setSelState] = useState<{ key: string; sel: MailSelection }>({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
+  if (selState.key !== keepKey) setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
+  const visibleOrder = useMemo(() => (messages ?? []).map((m) => m.id), [messages])
+  // 렌더에 쓰는 선택 — 목록에서 사라진 행(옮김·재조회)은 뺀다.
+  const liveSel = useMemo(
+    () => pruneSelection(selState.key === keepKey ? selState.sel : EMPTY_MAIL_SELECTION, new Set(visibleOrder)),
+    [selState, keepKey, visibleOrder],
+  )
+  const selectedSet = useMemo(() => new Set(liveSel.ids), [liveSel])
+  const clearSelection = () => setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
+  // 막대 안 단추·메뉴로 막대가 사라지면 초점을 잃은 채 body 로 떨어진다 — 목록 영역으로 옮겨 키보드 사용자가 이어 쓰게 한다.
+  // 막대가 지워진 뒤(다음 프레임)에 옮긴다. 마우스 사용자에게 링이 보이지 않게 목록 영역은 outline-none.
+  const clearSelectionKeepFocus = () => {
+    clearSelection()
+    requestAnimationFrame(() => listScrollEl?.focus())
+  }
+  /**
+   * 행 선택 조작 — 선택이 비어 있고 열린 메일이 목록에 있으면 열린 메일을 먼저 선택에 넣고 그 위에 더한다
+   * (열어 둔 메일 + Ctrl 클릭한 메일 = 2개). 열린 메일 자신을 누른 경우는 그 행만 선택한다.
+   */
+  const onRowSelectClick = (id: number, mode: 'toggle' | 'range') => {
+    let base = liveSel
+    if (base.ids.length === 0 && selectedId != null && selectedId !== id && visibleOrder.includes(selectedId)) {
+      base = toggleSelection(EMPTY_MAIL_SELECTION, selectedId)
+    }
+    const next = mode === 'range' ? rangeSelection(base, visibleOrder, id) : toggleSelection(base, id)
+    setSelState({ key: keepKey, sel: next })
+  }
+  /** 일괄 작업 실행 — 100통 상한을 넘으면 알리고 아무것도 하지 않는다(선택 유지). 실행하면 선택을 푼다. */
+  const runBulk = (fn: (ids: number[]) => void) => {
+    const ids = [...liveSel.ids]
+    if (bulkOverLimit(ids.length)) {
+      toast.error(MAIL_BULK_LIMIT_MESSAGE)
+      return
+    }
+    fn(ids)
+    clearSelectionKeepFocus()
+  }
+  // 일괄 읽음 — 안 읽은 행만 읽음 요청을 보낸다(옮기기와 달리 서버 벌크 한도가 없어 100통 상한도 없다).
+  const markSelectedRead = () => {
+    const ids = new Set(liveSel.ids)
+    for (const m of messages ?? []) if (ids.has(m.id) && !m.seen) applyToggle(m.id, true)
+    clearSelectionKeepFocus()
+  }
+  // Esc 로 선택 해제 — 입력란·열린 대화상자·메뉴 안의 Esc 는 그쪽 용도라 건드리지 않는다.
+  const hasSelection = liveSel.ids.length > 0
+  useEffect(() => {
+    if (!hasSelection) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      const t = e.target
+      if (t instanceof Element && t.closest('input:not([type=checkbox]),textarea,[contenteditable]:not([contenteditable=false]),[role=dialog],[role=menu]')) return
+      setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [hasSelection, keepKey])
   // WP-1341 분류 바꾸기 — 보낸편지함·서버 메일함 보기(AI 배지를 끄는 보기)와 AI 분류가 꺼진 계정에는 없다.
   const changeCategory = useChangeMailCategory(accountIdNum)
   // WP-1742 별표 보기도 없다 — 받은편지함 밖 메일이 섞여 있어 분류(받은편지함 AI 분류)가 뜻이 없는 메일이 있다.
@@ -2155,6 +2251,8 @@ function MailInbox() {
 
   return (
     <Page>
+      {/* WP-2541 선택 개수 낭독 — 막대 밖에 늘 마운트한다(막대와 함께 생기는 영역은 낭독되지 않는다, WP-2065 와 같은 방식). */}
+      <ResultStatus conditionKey={String(liveSel.ids.length)} ready text={bulkSelectionAnnouncement(liveSel.ids.length)} testId="mail-bulk-status" />
       {/* 전폭 헤더 — 폴더명(경로). 검색·동기화 상태는 목록 위 FilterLine 이 맡는다(WP-1355). */}
       {showListChrome && (
         <Page.Header
@@ -2362,7 +2460,24 @@ function MailInbox() {
                   </>
                 )
               ) : (
-                <div ref={setListScrollEl} data-testid="mail-list-scroll" className="flex-1 overflow-y-auto" {...longPress}>
+                <>
+                {/* WP-2541 선택 막대 — 1통 이상 고른 때만, 목록 스크롤 영역 바로 위. */}
+                {selectable && liveSel.ids.length > 0 && (
+                  <MailSelectionBar
+                    count={liveSel.ids.length}
+                    allSelected={liveSel.ids.length === messages.length}
+                    onToggleAll={() => (liveSel.ids.length === messages.length ? clearSelectionKeepFocus() : setSelState({ key: keepKey, sel: selectAllSelection(visibleOrder) }))}
+                    avail={moveAvail}
+                    targets={moveTargets}
+                    onMarkRead={markSelectedRead}
+                    onArchive={() => runBulk((ids) => startMove(ids, { kind: 'ARCHIVE' }))}
+                    onTrash={() => runBulk((ids) => startMove(ids, { kind: 'TRASH' }))}
+                    onRestore={() => runBulk((ids) => startMove(ids, { kind: 'RESTORE' }))}
+                    onMove={(t) => runBulk((ids) => startMove(ids, t))}
+                    onClear={clearSelectionKeepFocus}
+                  />
+                )}
+                <div ref={setListScrollEl} data-testid="mail-list-scroll" tabIndex={-1} className="flex-1 overflow-y-auto outline-none" {...longPress}>
                   {messages.map((m) => (
                     <MessageRow
                       key={m.id}
@@ -2382,10 +2497,14 @@ function MailInbox() {
                       onToggleFlag={() => toggleFlagFromView(m.id, !m.flagged)}
                       moveActions={touchShell ? null : moveActionsFor(m.id)}
                       menu={!touchShell && accountIdNum != null ? () => rowMenuHandlers(accountIdNum, m) : undefined}
+                      selectable={selectable}
+                      checked={selectedSet.has(m.id)}
+                      onSelectClick={(mode) => onRowSelectClick(m.id, mode)}
                     />
                   ))}
                   {listEnd}
                 </div>
+                </>
               )}
             </>
           )}
