@@ -8,7 +8,7 @@ import { DISABLED_REASON_WRAPPER_ATTR } from '@/hooks/useDialogFocusRestore'
 import { clearWorkflowDraftSessions } from '@/lib/workflowDraftSessions'
 import { stubChartResize } from '@/test/kits/chartResize'
 import { mkModel } from '@/test/kits/projects/workflowRunFixtures'
-import { draftTime, nextDraftTime, originalYaml, renderWorkflow, workflowDetail, workflowProblem } from '@/test/kits/projects/workflowTestSupport'
+import { draftTime, nextDraftTime, originalYaml, readWorkflowYaml, renderWorkflow, typeWorkflowYaml, workflowDetail, workflowProblem, workflowYamlBox } from '@/test/kits/projects/workflowTestSupport'
 import { gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
 
@@ -54,21 +54,19 @@ it('로그아웃 뒤 늦게 끝난 워크플로우 생성은 화면 캐시를 �
 it('앱 안에서 다른 프로젝트 탭을 다녀와도 저장하지 않은 YAML을 복원한다', async () => {
   renderWorkflow()
   const changedYaml = 'name: 편집 중\nnodes:\n  review: {}\nnotes: 아직 저장 안 함'
-  const editor = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
-  fireEvent.change(editor, { target: { value: changedYaml } })
+  await workflowYamlBox()
+  await typeWorkflowYaml(changedYaml)
 
   await userEvent.click(screen.getByRole('link', { name: /^개요$/ }))
   expect(await screen.findByText('개요 본문')).toBeVisible()
   await userEvent.click(screen.getByRole('link', { name: '워크플로우로 돌아가기' }))
 
-  expect(await screen.findByRole('textbox', { name: '워크플로우 YAML' })).toHaveValue(changedYaml)
+  await waitFor(() => expect(readWorkflowYaml()).toBe(changedYaml))
 })
 
 it('sessionStorage 에 저장된 미저장 YAML도 탭 닫기 경고를 유지한다', async () => {
   renderWorkflow()
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), {
-    target: { value: 'name: 탭 닫기 경고' },
-  })
+  await typeWorkflowYaml('name: 탭 닫기 경고')
   const storageKey = Object.keys(window.sessionStorage).find((key) => key.startsWith('workflow-drafts:'))!
   await waitFor(() => expect(window.sessionStorage.getItem(storageKey)).not.toBeNull())
 
@@ -95,7 +93,7 @@ it('탭을 떠난 사이 저장이 끝나면 세션 초안을 지우고 저장�
     }),
     http.get('/api/v1/workflows/42', () => HttpResponse.json(latest)),
   )
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: changedYaml } })
+  await typeWorkflowYaml(changedYaml)
   const save = screen.getByRole('button', { name: '초안 저장' })
   await waitFor(() => expect(Object.keys(window.sessionStorage).some((key) => key.startsWith('workflow-drafts:'))).toBe(true))
   await waitFor(() => expect(save).toBeEnabled())
@@ -109,7 +107,7 @@ it('탭을 떠난 사이 저장이 끝나면 세션 초안을 지우고 저장�
   await userEvent.selectOptions(await screen.findByRole('combobox', { name: '워크플로우 선택' }), '43')
   await userEvent.click(await screen.findByRole('tab', { name: 'YAML' }))
   const otherYaml = 'name: 별도 초안\nnodes:\n  check: {}'
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: otherYaml } })
+  await typeWorkflowYaml(otherYaml)
   await waitFor(() => expect(window.sessionStorage.getItem(storageKey)).not.toBeNull())
 
   await act(async () => { releaseSave() })
@@ -117,7 +115,7 @@ it('탭을 떠난 사이 저장이 끝나면 세션 초안을 지우고 저장�
     const sessions = JSON.parse(window.sessionStorage.getItem(storageKey) ?? '[]') as Array<[number, unknown]>
     expect(sessions.map(([workflowId]) => workflowId)).toEqual([43])
   })
-  expect(await screen.findByRole('textbox', { name: '워크플로우 YAML' })).toHaveValue(otherYaml)
+  await waitFor(() => expect(readWorkflowYaml()).toBe(otherYaml))
 })
 
 it('탭을 떠난 사이 충돌이 나면 세션 초안에 충돌 상태를 보관한다', async () => {
@@ -134,7 +132,7 @@ it('탭을 떠난 사이 충돌이 나면 세션 초안에 충돌 상태를 보�
       return HttpResponse.json({ errors: { code: 'WORKFLOW_DRAFT_CONFLICT' } }, { status: 409 })
     }),
   )
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: changedYaml } })
+  await typeWorkflowYaml(changedYaml)
   const save = screen.getByRole('button', { name: '초안 저장' })
   await waitFor(() => expect(save).toBeEnabled())
   fireEvent.click(save)
@@ -151,7 +149,7 @@ it('탭을 떠난 사이 충돌이 나면 세션 초안에 충돌 상태를 보�
 
   await userEvent.click(screen.getByRole('link', { name: '워크플로우로 돌아가기' }))
   expect(await screen.findByRole('button', { name: '최신 초안 불러오기' })).toBeVisible()
-  expect(screen.getByRole('textbox', { name: '워크플로우 YAML' })).toHaveValue(changedYaml)
+  expect(readWorkflowYaml()).toBe(changedYaml)
 })
 
 it('로그아웃 뒤 늦게 도착한 충돌 응답은 세션 초안을 되살리지 않는다', async () => {
@@ -171,7 +169,7 @@ it('로그아웃 뒤 늦게 도착한 충돌 응답은 세션 초안을 되살�
       return HttpResponse.json({ errors: { code: 'WORKFLOW_DRAFT_CONFLICT' } }, { status: 409 })
     }),
   )
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: changedYaml } })
+  await typeWorkflowYaml(changedYaml)
   fireEvent.click(screen.getByRole('button', { name: '초안 저장' }))
   await saveStarted
   const storageKey = Object.keys(window.sessionStorage).find((key) => key.startsWith('workflow-drafts:'))!
@@ -197,7 +195,7 @@ it('초안 저장 중 신원이 바뀌면 늦은 응답 뒤 게시하지 않는�
     }),
     http.post('/api/v1/workflows/42/publish', publishRequest),
   )
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: changedYaml } })
+  await typeWorkflowYaml(changedYaml)
   const publish = screen.getByRole('button', { name: '게시' })
   await waitFor(() => expect(publish).toBeEnabled())
   fireEvent.click(publish)
@@ -224,7 +222,7 @@ it('탭을 떠난 사이 최신 초안 불러오기가 끝나도 성공 상태�
       return HttpResponse.json({ errors: { code: 'WORKFLOW_DRAFT_CONFLICT' } }, { status: 409 })
     }),
   )
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: changedYaml } })
+  await typeWorkflowYaml(changedYaml)
   fireEvent.click(screen.getByRole('button', { name: '초안 저장' }))
   await saveStarted
   const reload = await screen.findByRole('button', { name: '최신 초안 불러오기' })
@@ -250,13 +248,13 @@ it('탭을 떠난 사이 최신 초안 불러오기가 끝나도 성공 상태�
   await act(async () => { releaseReload() })
   await userEvent.click(screen.getByRole('link', { name: '워크플로우로 돌아가기' }))
 
-  expect(await screen.findByRole('textbox', { name: '워크플로우 YAML' })).toHaveValue(latestYaml)
+  await waitFor(() => expect(readWorkflowYaml()).toBe(latestYaml))
   await waitFor(() => expect(window.sessionStorage.getItem(storageKey)).toBeNull())
 })
 
 it('프로젝트 재조회가 일시 실패하면 기존 세션 초안을 보존한다', async () => {
   const { refreshProject } = renderWorkflow()
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 보존할 초안' } })
+  await typeWorkflowYaml('name: 보존할 초안')
   const storageKey = Object.keys(window.sessionStorage).find((key) => key.startsWith('workflow-drafts:'))!
   await waitFor(() => expect(window.sessionStorage.getItem(storageKey)).not.toBeNull())
   server.use(http.get('/api/v1/projects/WP', () => HttpResponse.json({ message: '잠시 후 다시 시도' }, { status: 500 })))
@@ -268,7 +266,7 @@ it('프로젝트 재조회가 일시 실패하면 기존 세션 초안을 보존
 
 it('워크플로우가 목록에서 사라지면 그 정의의 세션 초안을 지운다', async () => {
   const { setSummaries, refreshSummaries } = renderWorkflow()
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 삭제 대상' } })
+  await typeWorkflowYaml('name: 삭제 대상')
   const storageKey = Object.keys(window.sessionStorage).find((key) => key.startsWith('workflow-drafts:'))!
   await waitFor(() => expect(window.sessionStorage.getItem(storageKey)).not.toBeNull())
 
@@ -281,7 +279,7 @@ it('워크플로우가 목록에서 사라지면 그 정의의 세션 초안을 
 
 it('관리 권한이 사라지면 그 세션의 편집 초안을 지운다', async () => {
   const { setManager, refreshProject } = renderWorkflow()
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 권한 회수' } })
+  await typeWorkflowYaml('name: 권한 회수')
   const storageKey = Object.keys(window.sessionStorage).find((key) => key.startsWith('workflow-drafts:'))!
   await waitFor(() => expect(window.sessionStorage.getItem(storageKey)).not.toBeNull())
 
@@ -333,8 +331,8 @@ it('게시 전 초안 저장에서 오류를 받으면 편집기로 돌아가 �
     })),
     http.post('/api/v1/workflows/42/publish', publishRequest),
   )
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
-  fireEvent.change(yaml, { target: { value: changedYaml } })
+  await workflowYamlBox()
+  await typeWorkflowYaml(changedYaml)
   await userEvent.click(screen.getByRole('tab', { name: '그래프' }))
   const publish = screen.getByRole('button', { name: '게시' })
   await waitFor(() => expect(publish).toBeEnabled())
@@ -346,7 +344,7 @@ it('게시 전 초안 저장에서 오류를 받으면 편집기로 돌아가 �
   // 그래프의 경고 줄에도 같은 문구가 잠깐 뜨므로, 편집기로 돌아간(대화상자가 닫힌) 뒤의 진단 목록을 본다.
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   expect(await screen.findByText('노드를 확인하세요.')).toBeVisible()
-  expect(screen.getByRole('textbox', { name: '워크플로우 YAML' })).toHaveValue(changedYaml)
+  expect(readWorkflowYaml()).toBe(changedYaml)
   expect(screen.getByRole('alert')).toHaveTextContent(/오류.*게시/)
   expect(publish).toBeDisabled()
   expect(publishRequest).not.toHaveBeenCalled()
@@ -355,9 +353,9 @@ it('게시 전 초안 저장에서 오류를 받으면 편집기로 돌아가 �
 it('nonManager_readOnly', async () => {
   renderWorkflow({ manager: false })
   expect(await screen.findByRole('link', { name: '워크플로우' })).toBeVisible()
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
-  expect(yaml).toHaveAttribute('readonly')
-  expect(yaml).toHaveValue('name: 정리\nnodes:\n  review: {}')
+  const yaml = await workflowYamlBox()
+  expect(yaml).toHaveAttribute('contenteditable', 'false')
+  expect(readWorkflowYaml()).toBe('name: 정리\nnodes:\n  review: {}')
   await userEvent.click(screen.getByRole('tab', { name: '그래프' }))
   // 게시본 원문(sourceYaml)을 편집기와 같은 읽기 전용 캔버스로 그린다(WP-2237)
   expect(await screen.findByTestId('workflow-canvas')).toBeVisible()
@@ -378,7 +376,7 @@ it('개인 프로젝트 소유자는 등록된 워크플로우가 없어도 만�
 
 it('읽을 수 있는 개인 프로젝트에서 소유자가 아닌 조회자는 게시 YAML을 읽는다', async () => {
   renderWorkflow({ personal: true, manager: false })
-  expect(await screen.findByRole('textbox', { name: '워크플로우 YAML' })).toHaveAttribute('readonly')
+  expect(await workflowYamlBox()).toHaveAttribute('contenteditable', 'false')
   expect(screen.queryByRole('button', { name: '워크플로우 만들기' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '게시' })).not.toBeInTheDocument()
 })
@@ -460,10 +458,10 @@ it('unpostedChangeCount_survivesDraftSave_andResetsAfterPublish', async () => {
       return HttpResponse.json({ versionNo: 3, runningRunsOnOlderVersions: 0 })
     }),
   )
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true'))
   expect(screen.getByTestId('workflow-change-live')).not.toHaveTextContent(/게시 안 한 변경/)
-  fireEvent.change(yaml, { target: { value: changed } })
+  await typeWorkflowYaml(changed)
   expect(screen.getByTestId('workflow-change-live')).toHaveTextContent('게시 안 한 변경 3')
   const save = screen.getByRole('button', { name: '초안 저장' })
   fireEvent.click(save)
@@ -482,7 +480,7 @@ it('unpostedChangeCount_survivesDraftSave_andResetsAfterPublish', async () => {
 it('workflowTab_changeStatus_regionStaysMounted', async () => {
   renderWorkflow()
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true'))
   // 변경 0 — 알림 영역은 이미 있고 비어 있다. 그 같은 요소가 변경 뒤 내용을 담는다(함께 마운트되면 읽히지 않을 수 있다).
   const region = screen.getByTestId('workflow-change-live')
@@ -492,7 +490,7 @@ it('workflowTab_changeStatus_regionStaysMounted', async () => {
   expect(region).toHaveClass('sr-only')
   // 보이는 변경 글자·배지는 없다(WP-2178 v3)
   expect(screen.queryByText(/게시 안 한 변경/, { ignore: '.sr-only' })).not.toBeInTheDocument()
-  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  await typeWorkflowYaml('name: 변경 있음')
   await waitFor(() => expect(region).toHaveTextContent(/^게시 안 한 변경 \d+$/))
   expect(screen.getByTestId('workflow-change-live')).toBe(region)
   expect(screen.getAllByRole('status').filter((el) => el.dataset.testid === 'workflow-change-live')).toHaveLength(1)
@@ -504,8 +502,8 @@ it('publish_disabledWhenNoUnpostedChanges_withReason', async () => {
   const changed = 'name: 변경 있음'
   const reason = '바꾼 내용이 없어 게시할 것이 없습니다.'
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
-  const original = (yaml as HTMLTextAreaElement).value
+  await workflowYamlBox()
+  const original = readWorkflowYaml()
   // 공용 DisabledReasonTooltip — 막히면 감싸개가 「게시 — 사유」 이름의 막힌 단추 하나로 노출되고 안의 진짜 단추는 inert 로 숨는다
   const publish = await screen.findByRole('button', { name: BLOCKED_PUBLISH })
   const inner = publish.querySelector('button') as HTMLElement
@@ -524,7 +522,7 @@ it('publish_disabledWhenNoUnpostedChanges_withReason', async () => {
   act(() => publish.focus())
   expect(await screen.findByRole('tooltip')).toHaveTextContent(reason)
 
-  fireEvent.change(yaml, { target: { value: changed } })
+  await typeWorkflowYaml(changed)
   await waitFor(() => expect(screen.getByRole('button', { name: '게시' })).toBeEnabled())
   const enabled = screen.getByRole('button', { name: '게시' })
   expect(enabled).not.toHaveAttribute('aria-disabled')
@@ -537,14 +535,14 @@ it('publish_disabledWhenNoUnpostedChanges_withReason', async () => {
   expect(screen.queryByText(reason)).not.toBeInTheDocument()
 
   // 원문을 다시 그대로 입력하면 편집이 지워져 되돌리기·초안 저장이 사라지고 변경 없음 사유가 돌아온다
-  fireEvent.change(yaml, { target: { value: original } })
+  await typeWorkflowYaml(original)
   await waitFor(() => expect(screen.queryByRole('button', { name: '되돌리기' })).not.toBeInTheDocument())
   expect(screen.queryByRole('button', { name: '초안 저장' })).not.toBeInTheDocument()
   expect(screen.getByTestId('workflow-change-live')).not.toHaveTextContent(/게시 안 한 변경/)
   expect(await screen.findByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true')
 
   // 되돌리기로 지워도 같다
-  fireEvent.change(yaml, { target: { value: changed } })
+  await typeWorkflowYaml(changed)
   fireEvent.click(await screen.findByRole('button', { name: '되돌리기' }))
   await waitFor(() => expect(screen.queryByRole('button', { name: '되돌리기' })).not.toBeInTheDocument())
   expect(screen.queryByRole('button', { name: '초안 저장' })).not.toBeInTheDocument()
@@ -570,18 +568,18 @@ it('workflowTab_draftActions_keyboardPress_focusMovesToPublishWhenTheyVanish', a
     http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
     http.put('/api/v1/workflows/42/draft', () => HttpResponse.json({ draftUpdatedAt: nextDraftTime, problems: [] })),
   )
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true'))
   mockFocusVisible(true)
   // 되돌리기 — 포인터 누름 없이(키보드로) 눌렀으면 사라져도 포커스가 body 로 떨어지지 않고 막힌 게시 감싸개로 간다
-  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  await typeWorkflowYaml('name: 변경 있음')
   const revert = await screen.findByRole('button', { name: '되돌리기' })
   act(() => revert.focus())
   fireEvent.click(revert)
   await waitFor(() => expect(screen.queryByRole('button', { name: '되돌리기' })).not.toBeInTheDocument())
   expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveFocus()
   // 초안 저장 — 저장이 끝나 편집이 지워질 때도 같다
-  fireEvent.change(yaml, { target: { value: 'name: 또 변경' } })
+  await typeWorkflowYaml('name: 또 변경')
   const save = await screen.findByRole('button', { name: '초안 저장' })
   act(() => save.focus())
   fireEvent.click(save)
@@ -593,10 +591,10 @@ it('workflowTab_draftActions_keyboardPress_focusMovesToPublishWhenTheyVanish', a
 it('workflowTab_draftActions_mousePress_doesNotMoveFocusOrOpenTooltip', async () => {
   renderWorkflow()
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true'))
   mockFocusVisible(false)
-  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  await typeWorkflowYaml('name: 변경 있음')
   // 실제 마우스 클릭(pointerdown → click) — 포인터로 누른 것이라 초점을 옮기지 않는다
   await userEvent.click(await screen.findByRole('button', { name: '되돌리기' }))
   await waitFor(() => expect(screen.queryByRole('button', { name: '되돌리기' })).not.toBeInTheDocument())
@@ -608,11 +606,11 @@ it('workflowTab_draftActions_mousePress_doesNotMoveFocusOrOpenTooltip', async ()
 it('workflowTab_draftActions_tabThenMouseClick_countsAsMouse', async () => {
   renderWorkflow()
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true'))
   // Tab 으로 초점을 둬 :focus-visible 인 단추를 마우스로 누르면 — 키보드 초점이 남아 있어도 포인터 누름이 앞섰으니 마우스다
   mockFocusVisible(true)
-  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  await typeWorkflowYaml('name: 변경 있음')
   const revert = await screen.findByRole('button', { name: '되돌리기' })
   act(() => revert.focus())
   await userEvent.click(revert)
@@ -624,11 +622,11 @@ it('workflowTab_draftActions_tabThenMouseClick_countsAsMouse', async () => {
 it('workflowTab_draftActions_screenReaderActivation_detailOne_movesFocus', async () => {
   renderWorkflow()
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true'))
   // VoiceOver(VO+Space)는 pointerdown 없이 detail=1 인 click 을 보낸다 — 포인터 누름이 없었으니 키보드로 보고 초점을 옮긴다
   mockFocusVisible(false)
-  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  await typeWorkflowYaml('name: 변경 있음')
   const revert = await screen.findByRole('button', { name: '되돌리기' })
   act(() => revert.focus())
   fireEvent.click(revert, { detail: 1 })
@@ -642,7 +640,7 @@ it('workflowTab_conflictReload_keyboard_focusMovesToPublish', async () => {
     http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
     http.put('/api/v1/workflows/42/draft', () => HttpResponse.json({ errors: { code: 'WORKFLOW_DRAFT_CONFLICT' } }, { status: 409 })),
   )
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 로컬 충돌' } })
+  await typeWorkflowYaml('name: 로컬 충돌')
   // 마우스로 저장 — 충돌로 실패해 편집이 남는다
   await userEvent.click(screen.getByRole('button', { name: '초안 저장' }))
   const reload = await screen.findByRole('button', { name: '최신 초안 불러오기' })
@@ -665,9 +663,9 @@ it('workflowTab_draftActions_transientCheckingChanges_stillLandsOnPublish', asyn
       return HttpResponse.json({ versionNo: 2, sourceYaml: workflowDetail.draftYaml, model: { nodes: [] } })
     }),
   )
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   expect(await screen.findByText('변경 확인 중')).toBeVisible()
-  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  await typeWorkflowYaml('name: 변경 있음')
   const revert = await screen.findByRole('button', { name: '되돌리기' })
   act(() => revert.focus())
   fireEvent.click(revert)
@@ -684,9 +682,9 @@ it('workflowTab_draftActions_failedSave_clearsRestoreFlag', async () => {
     http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
     http.put('/api/v1/workflows/42/draft', () => new HttpResponse(null, { status: 500 })),
   )
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true'))
-  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  await typeWorkflowYaml('name: 변경 있음')
   const save = await screen.findByRole('button', { name: '초안 저장' })
   act(() => save.focus())
   fireEvent.click(save)
@@ -694,7 +692,7 @@ it('workflowTab_draftActions_failedSave_clearsRestoreFlag', async () => {
   expect(await screen.findByText('워크플로우 작업을 완료하지 못했습니다.')).toBeVisible()
   expect(screen.getByRole('button', { name: '초안 저장' })).toBeInTheDocument()
   // 나중에 다른 경로(원문으로 되돌려 입력)로 편집이 사라져도 복원이 돌지 않는다
-  fireEvent.change(yaml, { target: { value: workflowDetail.draftYaml } })
+  await typeWorkflowYaml(workflowDetail.draftYaml)
   await waitFor(() => expect(screen.queryByRole('button', { name: '초안 저장' })).not.toBeInTheDocument())
   expect(document.body).toHaveFocus()
 })
@@ -707,9 +705,9 @@ it('workflowTab_draftActions_publishAndSwitchBlocked_focusGoesToActiveTab', asyn
     http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
     http.put('/api/v1/workflows/42/draft', () => HttpResponse.json({ draftUpdatedAt: nextDraftTime, problems: [{ ...workflowProblem, severity: 'ERROR' }] })),
   )
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.getByRole('switch', { name: '워크플로우 사용' })).toBeDisabled())
-  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  await typeWorkflowYaml('name: 변경 있음')
   const save = await screen.findByRole('button', { name: '초안 저장' })
   act(() => save.focus())
   fireEvent.click(save)
@@ -724,11 +722,11 @@ it('workflowTab_draftActions_publishBlockedByOtherReason_focusGoesToEnableSwitch
     http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
     http.put('/api/v1/workflows/42/draft', () => HttpResponse.json({ draftUpdatedAt: nextDraftTime, problems: [{ ...workflowProblem, severity: 'ERROR' }] })),
   )
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true'))
   mockFocusVisible(true)
   // 초안 저장 뒤 서버 초안의 ERROR 진단이 게시를 진짜 disabled 로 막으면 그 단추로는 초점을 옮길 수 없다 — 사용 스위치로 간다
-  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  await typeWorkflowYaml('name: 변경 있음')
   const save = await screen.findByRole('button', { name: '초안 저장' })
   act(() => save.focus())
   fireEvent.click(save)
@@ -740,13 +738,13 @@ it('workflowTab_draftActions_publishBlockedByOtherReason_focusGoesToEnableSwitch
 it('workflowTab_editClearedWithoutDraftAction_doesNotStealFocus', async () => {
   renderWorkflow()
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.getByRole('button', { name: BLOCKED_PUBLISH })).toHaveAttribute('aria-disabled', 'true'))
   mockFocusVisible(true)
-  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  await typeWorkflowYaml('name: 변경 있음')
   await screen.findByRole('button', { name: '되돌리기' })
   // 되돌리기·초안 저장을 누르지 않고 편집이 사라지면(다른 경로) 복원이 돌지 않는다
-  fireEvent.change(yaml, { target: { value: workflowDetail.draftYaml } })
+  await typeWorkflowYaml(workflowDetail.draftYaml)
   await waitFor(() => expect(screen.queryByRole('button', { name: '되돌리기' })).not.toBeInTheDocument())
   expect(document.body).toHaveFocus()
 })
@@ -754,7 +752,7 @@ it('workflowTab_editClearedWithoutDraftAction_doesNotStealFocus', async () => {
 it('workflowTab_publishBlockedNoChanges_keyboardFocus_describedByReasonTooltip', async () => {
   renderWorkflow()
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
-  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   const publish = await screen.findByRole('button', { name: BLOCKED_PUBLISH })
   act(() => publish.focus())
   const tooltip = await screen.findByRole('tooltip')
@@ -787,7 +785,7 @@ it('workflowTab_changeStatus_threeStatesAreExclusive', async () => {
 it('publish_noChanges_ariaDisabledDoesNotOpenConfirm', async () => {
   renderWorkflow()
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
-  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   const publish = await screen.findByRole('button', { name: BLOCKED_PUBLISH })
   expect(publish).toHaveAttribute('aria-disabled', 'true')
   fireEvent.click(publish)
@@ -797,7 +795,7 @@ it('publish_noChanges_ariaDisabledDoesNotOpenConfirm', async () => {
 it('publish_enabledForFirstPublish_whenNoActiveVersion', async () => {
   renderWorkflow({ multiple: true, search: '?workflow=43&view=yaml' })
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
-  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.getByRole('button', { name: '게시' })).toBeEnabled())
   expect(screen.getByRole('button', { name: '게시' })).not.toHaveAttribute('title')
 })
@@ -947,7 +945,7 @@ it('publish_disabledWhileCheckingChangeCount_withoutReason', async () => {
     }),
     http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
   )
-  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   expect(await screen.findByText('변경 확인 중')).toBeVisible()
   const publish = screen.getByRole('button', { name: '게시' })
   expect(publish).toBeDisabled()
@@ -958,9 +956,9 @@ it('publish_disabledWhileCheckingChangeCount_withoutReason', async () => {
 it('publish_noReasonForFirstPublish_withEmptyDraft', async () => {
   renderWorkflow({ multiple: true, search: '?workflow=43&view=yaml' })
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
-  fireEvent.change(yaml, { target: { value: '' } })
-  await waitFor(() => expect((yaml as HTMLTextAreaElement).value).toBe(''))
+  await workflowYamlBox()
+  await typeWorkflowYaml('')
+  await waitFor(() => expect(readWorkflowYaml()).toBe(''))
   // 첫 게시는 비교할 게시본이 없어 빈 초안이어도 「변경 없음」 안내를 띄우지 않는다(검증 때문에 꺼질 수는 있다).
   expect(screen.queryByText('바꾼 내용이 없어 게시할 것이 없습니다.')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: '게시' })).not.toHaveAttribute('aria-describedby')
@@ -993,7 +991,7 @@ it('view_defaultsToGraph_andSwitchWritesUrl', async () => {
   )
   await userEvent.click(screen.getByRole('tab', { name: 'YAML' }))
   expect(search()).toContain('view=yaml')
-  expect(await screen.findByRole('textbox', { name: '워크플로우 YAML' })).toBeVisible()
+  expect(await workflowYamlBox()).toBeVisible()
   await userEvent.click(screen.getByRole('tab', { name: '게시 이력' }))
   expect(search()).toContain('view=versions')
   await userEvent.click(screen.getByRole('tab', { name: /^실행/ }))
@@ -1047,7 +1045,7 @@ it('problemsBadge_showsCounts_andOpensYamlDiagnostics', async () => {
   await userEvent.click(await screen.findByRole('button', { name: '검사 결과 오류 1 · 경고 1' }))
   // 그래프 보기라 서랍의 문제 줄이 열린다 — 노드가 없는 줄은 YAML 보기로 넘긴다
   await userEvent.click(await screen.findByRole('button', { name: /노드를 확인하세요\./ }))
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  const yaml = await workflowYamlBox()
   await waitFor(() => expect(yaml).toHaveFocus())
 })
 
@@ -1251,8 +1249,8 @@ it('header_hasNoStatusPills', async () => {
   const { setSummaries } = renderWorkflow()
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
   setSummaries([{ id: 42, name: '작업 정리', enabled: false, activeVersionNo: 2, draftChanged: true }])
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
-  fireEvent.change(yaml, { target: { value: 'name: 변경 있음\nnodes:\n  a: {}\n  b: {}' } })
+  await workflowYamlBox()
+  await typeWorkflowYaml('name: 변경 있음\nnodes:\n  a: {}\n  b: {}')
   await waitFor(() => expect(screen.getByRole('button', { name: '게시' })).toBeEnabled())
   expect(screen.queryByText(/게시 버전/)).not.toBeInTheDocument()
   for (const text of ['게시 전', '초안 있음']) {
@@ -1264,7 +1262,7 @@ it('header_hasNoStatusPills', async () => {
 it('header_createIsIconButton', async () => {
   renderWorkflow()
   // 상세가 뜨며 머리가 다시 그려지므로 그 뒤의 단추를 잡는다
-  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   const create = screen.getByRole('button', { name: '워크플로우 만들기' })
   expect(create).toHaveTextContent('')
   expect(create.querySelector('svg')).not.toBeNull()
@@ -1323,11 +1321,11 @@ it('검사 중에는 지난 결과로 질문 경로를 더할 수 없다', async
     return HttpResponse.json({ problems: [askWarning] })
   }))
   await userEvent.click(await screen.findByRole('tab', { name: 'YAML' }))
-  const box = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
-  fireEvent.change(box, { target: { value: 'name: 첫 고침\nnodes:\n  review: {}' } })
+  await workflowYamlBox()
+  await typeWorkflowYaml('name: 첫 고침\nnodes:\n  review: {}')
   expect(await screen.findByRole('button', { name: '검사 결과 경고 1' })).toBeVisible()
   await waitFor(() => expect(screen.queryAllByText('검증 중…')).toHaveLength(0))
-  fireEvent.change(box, { target: { value: 'name: 둘째 고침\nnodes:\n  review: {}' } })
+  await typeWorkflowYaml('name: 둘째 고침\nnodes:\n  review: {}')
   expect((await screen.findAllByText('검증 중…')).length).toBeGreaterThan(0)
   await userEvent.click(screen.getByRole('button', { name: '검사 결과 경고 1 (지난 결과)' }))
   expect(screen.getByRole('button', { name: '질문 경로 추가' })).toBeDisabled()
@@ -1349,10 +1347,10 @@ it('검사 실패·다시 확인 뒤에도 배지는 마지막 성공 결과다'
     }),
   )
   await userEvent.click(await screen.findByRole('tab', { name: 'YAML' }))
-  const box = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
-  fireEvent.change(box, { target: { value: 'name: 하나\nnodes:\n  review: {}' } })
+  await workflowYamlBox()
+  await typeWorkflowYaml('name: 하나\nnodes:\n  review: {}')
   expect(await screen.findByRole('button', { name: '검사 결과 경고 1' })).toBeVisible()
-  fireEvent.change(box, { target: { value: 'name: 둘\nnodes:\n  review: {}' } })
+  await typeWorkflowYaml('name: 둘\nnodes:\n  review: {}')
   await userEvent.click((await screen.findAllByRole('button', { name: '다시 확인' }))[0])
   expect((await screen.findAllByText('검증 중…')).length).toBeGreaterThan(0)
   expect(screen.getByRole('button', { name: '검사 결과 경고 1 (지난 결과)' })).toBeVisible()
@@ -1373,7 +1371,7 @@ it('이 세션 성공 결과가 없으면 검사 중 배지는 서버 초안 진
   )
   expect(await screen.findByRole('button', { name: '검사 결과 오류 2' })).toBeVisible()
   await userEvent.click(await screen.findByRole('tab', { name: 'YAML' }))
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 고침\nnodes:\n  review: {}' } })
+  await typeWorkflowYaml('name: 고침\nnodes:\n  review: {}')
   expect((await screen.findAllByText('검증 중…')).length).toBeGreaterThan(0)
   // 첫 검사가 끝나기 전에도 서버 초안의 오류가 사라졌다 돌아오지 않는다(지난 결과 표시)
   expect(screen.getByRole('button', { name: '검사 결과 오류 2 (지난 결과)' })).toBeVisible()
@@ -1384,8 +1382,8 @@ it('이 세션 성공 결과가 없으면 검사 중 배지는 서버 초안 진
 it('되돌린 뒤 다시 편집하면 검사 중 배지가 버린 편집의 결과를 보이지 않는다', async () => {
   renderWorkflow({ search: '?workflow=42&view=yaml' })
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [workflowProblem] })))
-  const box = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
-  fireEvent.change(box, { target: { value: 'name: 하나\nnodes:\n  review: {}' } })
+  await workflowYamlBox()
+  await typeWorkflowYaml('name: 하나\nnodes:\n  review: {}')
   expect(await screen.findByRole('button', { name: '검사 결과 오류 1' })).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: '되돌리기' }))
   const hold = gate()
@@ -1393,7 +1391,7 @@ it('되돌린 뒤 다시 편집하면 검사 중 배지가 버린 편집의 결�
     await hold.promise
     return HttpResponse.json({ problems: [] })
   }))
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 둘\nnodes:\n  review: {}' } })
+  await typeWorkflowYaml('name: 둘\nnodes:\n  review: {}')
   expect((await screen.findAllByText('검증 중…')).length).toBeGreaterThan(0)
   expect(screen.queryByRole('button', { name: /오류 1/ })).not.toBeInTheDocument()
   hold.release()
@@ -1408,8 +1406,8 @@ it('YAML 보기에서 검증 중 안내는 하나만 알린다', async () => {
     await hold.promise
     return HttpResponse.json({ problems: [] })
   }))
-  const box = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
-  fireEvent.change(box, { target: { value: 'name: 고침\nnodes:\n  review: {}' } })
+  await workflowYamlBox()
+  await typeWorkflowYaml('name: 고침\nnodes:\n  review: {}')
   await screen.findAllByText('검증 중…')
   expect(screen.getAllByRole('status').filter((el) => el.textContent?.includes('검증 중'))).toHaveLength(1)
   hold.release()
@@ -1419,7 +1417,7 @@ it('그래프 보기는 새 오류 수를 숨긴 상태 영역으로 알린다',
   renderWorkflow({ search: '?workflow=42&view=graph' })
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [workflowProblem] })))
   await userEvent.click(await screen.findByRole('tab', { name: 'YAML' }))
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 고침\nnodes:\n  review: {}' } })
+  await typeWorkflowYaml('name: 고침\nnodes:\n  review: {}')
   await userEvent.click(screen.getByRole('tab', { name: '그래프' }))
   const live = await waitFor(() => {
     const found = screen.getAllByRole('status').find((el) => el.textContent === '오류 1')
@@ -1612,7 +1610,7 @@ it('enableSwitch_notLockedDuringDraftConflict', async () => {
     http.get('/api/v1/workflows/42/versions', () => HttpResponse.json([{ versionNo: 2, createdAt: draftTime, createdBy: null, activeRuns: 0 }])),
   )
   await userEvent.click(await screen.findByRole('tab', { name: 'YAML' }))
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 충돌\nnodes:\n  review: {}' } })
+  await typeWorkflowYaml('name: 충돌\nnodes:\n  review: {}')
   const save = screen.getByRole('button', { name: '초안 저장' })
   await waitFor(() => expect(save).toBeEnabled())
   fireEvent.click(save)
@@ -1687,7 +1685,7 @@ async function openFirstPublishDialog() {
     http.get('/api/v1/workflows/43/versions', () => HttpResponse.json([])),
     http.get('/api/v1/workflows/43/versions/1', () => HttpResponse.json({ versionNo: 1, sourceYaml: 'name: 다른 초안', model: { nodes: [] } })),
   )
-  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   const open = screen.getByRole('button', { name: '게시' })
   await waitFor(() => expect(open).toBeEnabled())
   fireEvent.click(open)
@@ -1790,9 +1788,9 @@ it('publish_noChanges_staleErrorBadgeWhileChecking_hidesReason', async () => {
       return HttpResponse.json({ problems: [] })
     }),
   )
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
-  await waitFor(() => expect(yaml).toHaveValue('name: 초안 오류'))
-  fireEvent.change(yaml, { target: { value: originalYaml } })
+  await workflowYamlBox()
+  await waitFor(() => expect(readWorkflowYaml()).toBe('name: 초안 오류'))
+  await typeWorkflowYaml(originalYaml)
   // 검사 중 — 게시는 막히지만 오류 배지와 어긋나는 변경 없음 사유(감싸개)는 없다
   await waitFor(() => expect(screen.getByRole('button', { name: '게시' })).toBeDisabled())
   expect(screen.queryByRole('button', { name: BLOCKED_PUBLISH })).not.toBeInTheDocument()
@@ -1807,7 +1805,7 @@ it('narrow_firstMeasure_doesNotMoveFocus', async () => {
   onTestFinished(() => { vi.unstubAllGlobals() })
   renderWorkflow()
   await screen.findByTestId('workflow-header-main')
-  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   expect(screen.getByRole('tab', { name: 'YAML' })).not.toHaveFocus()
   expect(document.body).toHaveFocus()
 })
@@ -1850,7 +1848,7 @@ function stubResizableWidth(initialWidth: number, height = 800) {
 it('narrowCrossing_bodyFocus_doesNotMoveFocus', async () => {
   const resizeTo = stubResizableWidth(1200)
   renderWorkflow()
-  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   expect(screen.queryByTestId('workflow-header-main')).not.toBeInTheDocument()
   expect(document.body).toHaveFocus()
   resizeTo(900)
@@ -1863,7 +1861,7 @@ it('narrowCrossing_bodyFocus_doesNotMoveFocus', async () => {
 it('narrowCrossing_focusInHeader_movesFocusToActiveTab', async () => {
   const resizeTo = stubResizableWidth(1200)
   renderWorkflow()
-  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   act(() => { screen.getByRole('button', { name: '워크플로우 만들기' }).focus() })
   resizeTo(900)
   await screen.findByTestId('workflow-header-main')
@@ -1915,9 +1913,9 @@ it('narrow_bottomBarOnlyWhenPublishable', async () => {
   // 게시본이 있고 고친 것이 없다 — 바닥 줄 없음
   // (게시본 원문을 불러오는 동안은 변경 수를 몰라 바닥 줄이 잠깐 있을 수 있다 — 확인이 끝나면 사라진다)
   await waitFor(() => expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument())
-  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   // 고치면 바닥 줄에 되돌리기·초안 저장·게시와 변경 상태가 선다(상태 span 은 한 곳에만)
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 정리\nnodes:\n  review: {}\n  extra: {}' } })
+  await typeWorkflowYaml('name: 정리\nnodes:\n  review: {}\n  extra: {}')
   const bar = await screen.findByTestId('workflow-bottom-bar')
   expect(within(bar).getByRole('button', { name: '되돌리기' })).toBeInTheDocument()
   expect(within(bar).getByRole('button', { name: '초안 저장' })).toBeInTheDocument()
@@ -1934,10 +1932,10 @@ it('narrow_keyboardRevert_barVanishes_focusMovesToSwitch', async () => {
   onTestFinished(() => { vi.unstubAllGlobals() })
   renderWorkflow()
   server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument())
   mockFocusVisible(true)
-  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  await typeWorkflowYaml('name: 변경 있음')
   const revert = await screen.findByRole('button', { name: '되돌리기' })
   act(() => revert.focus())
   fireEvent.click(revert)
@@ -1964,10 +1962,10 @@ it('narrow_publishDone_barVanishes_focusMovesToSwitch', async () => {
     }),
     http.get('/api/v1/workflows/42/versions/3', () => HttpResponse.json({ versionNo: 3, sourceYaml: 'name: 변경 있음', model: { nodes: [] } })),
   )
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument())
   mockFocusVisible(true)
-  fireEvent.change(yaml, { target: { value: 'name: 변경 있음' } })
+  await typeWorkflowYaml('name: 변경 있음')
   const bar = await screen.findByTestId('workflow-bottom-bar')
   const publish = await within(bar).findByRole('button', { name: '게시' })
   await waitFor(() => expect(publish).toBeEnabled())
@@ -1986,12 +1984,12 @@ it('narrow_liveStatus_alwaysMounted_updatesWithChanges', async () => {
   stubChartResize(390, 800)
   onTestFinished(() => { vi.unstubAllGlobals() })
   renderWorkflow()
-  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await workflowYamlBox()
   await waitFor(() => expect(screen.queryByTestId('workflow-bottom-bar')).not.toBeInTheDocument())
   const status = screen.getByTestId('workflow-change-live')
   expect(status).toHaveAttribute('role', 'status')
   await waitFor(() => expect(status).toHaveTextContent('변경 없음'))
-  fireEvent.change(yaml, { target: { value: 'name: 정리\nnodes:\n  review: {}\n  extra: {}' } })
+  await typeWorkflowYaml('name: 정리\nnodes:\n  review: {}\n  extra: {}')
   await screen.findByTestId('workflow-bottom-bar')
   // 바닥 줄이 생겨도 같은 요소가 남아 갱신된다
   expect(screen.getByTestId('workflow-change-live')).toBe(status)
@@ -2188,7 +2186,7 @@ it('지정표 첫 조회가 한 번 실패하면 재시도를 기다리지 않�
       return HttpResponse.json({ problems: [askWarning] })
     }),
   ] })
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 하나\nnodes:\n  review: {}' } })
+  await typeWorkflowYaml('name: 하나\nnodes:\n  review: {}')
   expect(await screen.findByRole('button', { name: '검사 결과 경고 1' })).toBeVisible()
   expect(validates).toBe(1)
 })
@@ -2206,7 +2204,7 @@ it('지정표를 받기 전에 편집을 시작하면 지정표가 온 뒤 한 �
       return HttpResponse.json({ problems: [askWarning] })
     }),
   ] })
-  fireEvent.change(await screen.findByRole('textbox', { name: '워크플로우 YAML' }), { target: { value: 'name: 하나\nnodes:\n  review: {}' } })
+  await typeWorkflowYaml('name: 하나\nnodes:\n  review: {}')
   // 부재 확인이라 고정 대기가 불가피하다 — 지연 검증(350ms)이 지나도 지정표 응답 전에는 검증을 부르지 않는다
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)) })
   expect(validates).toBe(0)

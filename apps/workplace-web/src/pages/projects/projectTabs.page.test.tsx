@@ -12,7 +12,7 @@ import { ProjectTabsLayout } from '@/pages/projects/tabs/ProjectTabsLayout'
 import { issueDetailSubHandlers, recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { projectScreen } from '@/test/kits/projects/projectScreens'
 import { renderRoutesScreen, SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
-import { draftTime, workflowDetail } from '@/test/kits/projects/workflowTestSupport'
+import { draftTime, readWorkflowYaml, workflowDetail, workflowYamlBox } from '@/test/kits/projects/workflowTestSupport'
 import { gate } from '@/test/loadErrorRetry'
 import { rememberProjectTab } from '@/test/projectTabMemory'
 import { PAGE_LOAD_TIMEOUT, renderPage, settleHistory } from '@/test/renderPage'
@@ -126,9 +126,9 @@ describe('프로젝트 탭 — 앱 라우트', () => {
 
     // 처음 열면 그래프 보기라(WP-2090) YAML 보기로 바꿔 게시 YAML 을 읽는다.
     await user.click(await screen.findByRole('tab', { name: 'YAML' }))
-    const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
-    expect(yaml).toHaveValue(publishedYaml)
-    expect(yaml).toHaveAttribute('readonly')
+    const yaml = await workflowYamlBox()
+    expect(readWorkflowYaml()).toBe(publishedYaml)
+    expect(yaml).toHaveAttribute('contenteditable', 'false')
     // 보기 전환은 주소의 view 로 남는다 — 워크플로우 주소에서 벗어나지 않았다.
     expect(location()).toBe(`${path}?view=yaml`)
   })
@@ -155,9 +155,9 @@ describe('프로젝트 탭 — 앱 라우트', () => {
 
     // 처음 열면 그래프 보기라(WP-2090) YAML 보기로 바꿔 게시 YAML 을 읽는다.
     await user.click(await screen.findByRole('tab', { name: 'YAML' }))
-    const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
-    expect(yaml).toHaveValue(publishedYaml)
-    expect(yaml).toHaveAttribute('readonly')
+    const yaml = await workflowYamlBox()
+    expect(readWorkflowYaml()).toBe(publishedYaml)
+    expect(yaml).toHaveAttribute('contenteditable', 'false')
     // 보기 전환은 주소의 view 로 남는다 — 워크플로우 주소에서 벗어나지 않았다.
     expect(location()).toBe(`${path}?view=yaml`)
     expect(getWorkflows).toHaveBeenCalledTimes(2)

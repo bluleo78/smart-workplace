@@ -26,7 +26,8 @@ export function isPlainEscape(e: { key: string; defaultPrevented: boolean; isCom
 /** 글을 쓰는 곳(입력칸·편집기)인지 — 단축키가 그 글자를 가로채지 않게 하는 공용 판정(useIssueOrigin·전역 이슈 검색). */
 export function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+  // role="textbox" — 읽기 전용 편집기(CodeMirror 의 contenteditable=false)도 글 칸이다. 옛 readonly textarea 는 TEXTAREA 라 이미 들어 있었다(WP-2548).
+  return target.isContentEditable || target.getAttribute('role') === 'textbox' || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
 }
 
 /** 글자를 쳐 넣는 input 종류 — 이 칸들의 Esc 는 「입력 취소」 몫이다. 체크박스·라디오·날짜·색·파일 등은 들지 않는다. */

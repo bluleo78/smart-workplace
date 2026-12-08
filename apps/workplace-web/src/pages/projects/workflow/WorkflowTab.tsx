@@ -50,7 +50,7 @@ import { WorkflowRuns } from './WorkflowRuns'
 import { workflowSelectClass, WorkflowVersions } from './WorkflowVersions'
 import { workflowTabSearch, workflowViewFromParam } from './workflowView'
 import { countWorkflowYamlChanges } from './workflowYamlDiff'
-import { WorkflowYamlEditor } from './WorkflowYamlEditor'
+import { WorkflowYamlEditor, type WorkflowYamlEditorHandle } from './WorkflowYamlEditor'
 
 const VALIDATION_DELAY = 350
 /** 탭 패널 공통 모양 — 남는 높이를 채우고 안에서 스크롤한다. 쌓는 간격(space-y-3)은 패널마다 따로 붙인다(그래프는 캔버스 하나라 불필요). */
@@ -369,14 +369,14 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   // 첫 게시 대화상자의 「게시하고 바로 사용」 — 열 때마다 기본 켜짐으로 시작한다.
   const [enableOnPublish, setEnableOnPublish] = useState(true)
   const [publishedHere, setPublishedHere] = useState<{ versionNo: number; yaml: string } | null>(null)
-  const editor = useRef<HTMLTextAreaElement | null>(null)
+  const editor = useRef<WorkflowYamlEditorHandle | null>(null)
   // 검사 배지의 「YAML 오류 확인」으로 YAML 보기를 열면, 편집기가 그려지는 순간(콜백 ref) 초점을 옮긴다 — 보기 전환은 주소 갱신이라 바로 그려지지 않는다.
   const focusYamlOnOpen = useRef(false)
-  const editorRef = useCallback((element: HTMLTextAreaElement | null) => {
-    editor.current = element
-    if (element && focusYamlOnOpen.current) {
+  const editorRef = useCallback((handle: WorkflowYamlEditorHandle | null) => {
+    editor.current = handle
+    if (handle && focusYamlOnOpen.current) {
       focusYamlOnOpen.current = false
-      element.focus()
+      handle.focus()
     }
   }, [])
   const queryClient = useQueryClient()
@@ -894,7 +894,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
               // 넓은 폭은 남는 높이를 쓰되, 낮은 창·알림 줄로 남는 높이가 적어도 12rem 밑으로는 줄지 않게(그때는 PANE 이 스크롤)
               className="@3xl:min-h-48"
               yaml={yaml}
-              textareaRef={editorRef}
+              editorRef={editorRef}
               problems={problems}
               onChange={editDraft}
               readOnly={busy || isLoggingOut}
@@ -903,7 +903,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
               problems={problems}
               checking={validation.pending}
               failed={validation.failed}
-              onSelect={(problem) => { if (editor.current) focusWorkflowProblem(editor.current, problem) }}
+              onSelect={(problem) => editor.current?.goToProblem(problem)}
               onRetry={validation.retry}
               onAskFix={() => askWithPrompt([
                 '다음 워크플로우 YAML의 검증 문제를 검토하고 고친 YAML을 제안해 주세요.',
@@ -998,7 +998,7 @@ function PublishedWorkflow({ published, hasVersion, mode, editor }: {
   published: ReturnType<typeof useWorkflowVersion>
   hasVersion: boolean
   mode: 'yaml' | 'graph'
-  editor: React.Ref<HTMLTextAreaElement>
+  editor: React.Ref<WorkflowYamlEditorHandle>
 }) {
   if (!hasVersion) return <p className="text-sm text-muted-foreground">게시한 버전이 없습니다.</p>
   if (published.isPending) return <p className="text-sm text-muted-foreground">게시 버전을 불러오는 중…</p>
@@ -1010,7 +1010,7 @@ function PublishedWorkflow({ published, hasVersion, mode, editor }: {
   // 그래프는 편집기와 같은 읽기 전용 캔버스(WP-2237) — 캔버스는 부모 높이를 채우므로 최소 높이를 준다.
   if (mode === 'graph') return <div className="h-full min-h-[24rem] rounded-md border"><WorkflowCanvas yaml={published.data.sourceYaml} ariaLabel="게시된 워크플로우 그래프" /></div>
   // 넓은 폭은 관리 화면 편집기와 같이 12rem 까지 줄 수 있게 한다(좁은 폭은 편집기 기본 최소 높이) — 두 보기의 최소 높이를 맞춘다.
-  return <WorkflowYamlEditor className="@3xl:min-h-48" yaml={published.data.sourceYaml} textareaRef={editor} problems={NO_PROBLEMS} readOnly onChange={() => {}} />
+  return <WorkflowYamlEditor className="@3xl:min-h-48" yaml={published.data.sourceYaml} editorRef={editor} problems={NO_PROBLEMS} readOnly onChange={() => {}} />
 }
 
 /** 검증 결과 상태 — result 는 현재 편집의 결과, last 는 직전 성공 검증의 문제 */
@@ -1068,21 +1068,5 @@ function useDraftValidation(
       setState((prev) => ({ ...prev, result: null }))
       setAttempt((previous) => previous + 1)
     },
-  }
-}
-
-/** 서버의 1부터 시작하는 UTF-16 행·열을 textarea 의 선택 위치로 바꾼다. */
-function focusWorkflowProblem(editor: HTMLTextAreaElement, problem: WorkflowProblem) {
-  const lines = editor.value.split('\n')
-  const lineIndex = Math.min(Math.max(problem.line - 1, 0), lines.length - 1)
-  const lineStart = lines.slice(0, lineIndex).reduce((offset, line) => offset + line.length + 1, 0)
-  const columnOffset = Math.min(Math.max(problem.column - 1, 0), lines[lineIndex].length)
-  const lineHeight = parseFloat(getComputedStyle(editor).lineHeight)
-
-  editor.focus()
-  editor.setSelectionRange(lineStart + columnOffset, lineStart + columnOffset)
-  const lineTop = lineIndex * lineHeight
-  if (lineTop < editor.scrollTop || lineTop + lineHeight > editor.scrollTop + editor.clientHeight) {
-    editor.scrollTop = Math.max(0, lineTop - editor.clientHeight / 2)
   }
 }

@@ -2,7 +2,7 @@
 // 글 편집 칸 판정(WP-1374) — 개인 작업 상세 모달은 이 칸들의 Esc 만 「편집 취소」로 보고 모달 닫기를 막는다.
 import { describe, expect, it } from 'vitest'
 
-import { isTextEntryTarget } from './escapeOverlay'
+import { isEditableTarget, isTextEntryTarget } from './escapeOverlay'
 
 /** type 을 단 input. */
 function input(type: string): HTMLInputElement {
@@ -36,5 +36,23 @@ describe('isTextEntryTarget', () => {
     expect(isTextEntryTarget(document.createElement('button'))).toBe(false)
     expect(isTextEntryTarget(document)).toBe(false)
     expect(isTextEntryTarget(null)).toBe(false)
+  })
+})
+
+describe('isEditableTarget', () => {
+  it('input·textarea·select 와 role=textbox 요소(읽기 전용 편집기)는 글 칸이다', () => {
+    expect(isEditableTarget(input('text'))).toBe(true)
+    expect(isEditableTarget(document.createElement('textarea'))).toBe(true)
+    expect(isEditableTarget(document.createElement('select'))).toBe(true)
+    const box = document.createElement('div')
+    box.setAttribute('role', 'textbox')
+    expect(isEditableTarget(box)).toBe(true)
+  })
+
+  it('버튼·일반 요소·문서·null 은 글 칸이 아니다', () => {
+    expect(isEditableTarget(document.createElement('button'))).toBe(false)
+    expect(isEditableTarget(document.createElement('div'))).toBe(false)
+    expect(isEditableTarget(document)).toBe(false)
+    expect(isEditableTarget(null)).toBe(false)
   })
 })
