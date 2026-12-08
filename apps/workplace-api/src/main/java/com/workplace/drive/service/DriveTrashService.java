@@ -6,6 +6,7 @@ import static com.workplace.global.realtime.ResourceChangedEvent.OP_UPDATED;
 import com.workplace.drive.dto.DriveFolderResponse;
 import com.workplace.drive.dto.DriveTrashItemResponse;
 import com.workplace.drive.dto.DriveTrashListResponse;
+import com.workplace.drive.exception.DriveDuplicateNameException;
 import com.workplace.drive.exception.DriveNotInTrashException;
 import com.workplace.drive.outbound.DriveChangeNotifier;
 import com.workplace.drive.repository.DriveFileRepository;
@@ -19,8 +20,10 @@ import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -45,6 +48,17 @@ public class DriveTrashService {
   /** 만료 정리의 항목별 짧은 트랜잭션 경계(WP-2551) — TenantAwareTransactionManager 가 GUC 를 주입한다. */
   private final TransactionTemplate tx;
 
+  /** 복원 이름 경합 재시도를 감싸는 savepoint(NESTED) 트랜잭션 — 한 번 만들어 둔다(WP-2552). */
+  private final TransactionTemplate nestedTx;
+
+  /** 복원 이름 경합 재시도 상한(첫 시도 포함, WP-2552). */
+  private static final int MAX_RESTORE_ATTEMPTS = 3;
+
+  /** 휴지통 보존기간(일). 경과 시 자동 영구삭제. */
+  @Value("${drive.trash.retention-days:30}")
+  private int retentionDays;
+
+  /** 의존성 주입 — 만료 정리용 기본 트랜잭션(WP-2551)과 복원 재시도용 NESTED 트랜잭션 템플릿(WP-2552)을 여기서 한 번 만든다. */
   public DriveTrashService(
       DriveFolderRepository folders,
       DriveFileRepository files,
@@ -58,11 +72,9 @@ public class DriveTrashService {
     this.perms = perms;
     this.notifier = notifier;
     this.tx = new TransactionTemplate(txManager);
+    this.nestedTx = new TransactionTemplate(txManager);
+    this.nestedTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
   }
-
-  /** 휴지통 보존기간(일). 경과 시 자동 영구삭제. */
-  @Value("${drive.trash.retention-days:30}")
-  private int retentionDays;
 
   /** 공간 휴지통 목록 — trash_root 폴더+파일, 원래 경로·자동삭제예정일 포함. VIEWER 이상. */
   @Transactional(readOnly = true)
@@ -120,17 +132,27 @@ public class DriveTrashService {
       folders.setParentToRoot(folderId);
       parent = null;
     }
-    // 2) 살아있는 형제와 이름 충돌 시 자동 리네임 — 아직 trashed 라 부분 인덱스에 안 걸림
-    String name = resolveFolderName(meta.spaceId(), parent, meta.name(), folderId);
-    if (!name.equals(meta.name())) folders.rename(folderId, name);
-    // 3) 안전한 이름/부모 확정 후 op 단위 일괄 복원(trashed_at=NULL)
-    // WP-2551: 공간 잠금을 잡지 않는 삭제(테넌트·공간·계정 정리 등 바깥 경로)가 그 사이 행을 지웠으면 바꾼 행이 없다 —
-    // 공간 잠금으로는 막지 못하는 이 겹침의 안전망으로, 성공·알림 대신 404 로 끝낸다.
-    int restoredFolders = folders.restoreByOp(meta.opId());
-    files.restoreByOp(meta.opId());
-    if (restoredFolders == 0) {
-      throw new DriveNotInTrashException("folder", folderId);
-    }
+    // 2)~3) 이름 고르기·rename·op 단위 복원 — 이름을 고른 뒤 되살리기 전에 같은 이름의 살아 있는 폴더가 커밋되면(WP-2552)
+    // 활성 이름 인덱스 위반이 나므로, savepoint 안에서 이름을 다시 골라 재시도한다(부모 보정·잠금은 savepoint 밖).
+    final var folderMeta = meta;
+    final Long parentForName = parent;
+    restoreWithNameRetry(
+        DriveNameIndexes.FOLDER_ACTIVE_NAME,
+        folderMeta.name(),
+        () -> {
+          // 살아있는 형제와 이름 충돌 시 자동 리네임 — 아직 trashed 라 부분 인덱스에 안 걸림
+          String name =
+              resolveFolderName(folderMeta.spaceId(), parentForName, folderMeta.name(), folderId);
+          if (!name.equals(folderMeta.name())) folders.rename(folderId, name);
+          // 안전한 이름/부모 확정 후 op 단위 일괄 복원(trashed_at=NULL)
+          // WP-2551: 공간 잠금을 잡지 않는 삭제(테넌트·공간·계정 정리 등 바깥 경로)가 그 사이 행을 지웠으면 바꾼 행이 없다 —
+          // 공간 잠금으로는 막지 못하는 이 겹침의 안전망으로, 성공·알림 대신 404 로 끝낸다.
+          int restoredFolders = folders.restoreByOp(folderMeta.opId());
+          files.restoreByOp(folderMeta.opId());
+          if (restoredFolders == 0) {
+            throw new DriveNotInTrashException("folder", folderId);
+          }
+        });
     notifier.itemsChanged(OP_UPDATED, meta.spaceId(), List.of(folderId), callerId);
   }
 
@@ -153,17 +175,51 @@ public class DriveTrashService {
       files.setFolderToRoot(driveFileId);
       targetFolderId = null;
     }
-    // 2) 살아있는 동명 파일과 충돌 시 자동 리네임 — 아직 trashed 라 부분 인덱스에 안 걸림
-    String name = resolveFileName(meta.spaceId(), targetFolderId, meta.name());
-    if (!name.equals(meta.name())) files.rename(driveFileId, name);
-    // 3) 안전한 이름 확정 후 op 단위 복원(trashed_at=NULL)
-    // WP-2551: 공간 잠금을 잡지 않는 삭제(테넌트·공간·계정 정리 등 바깥 경로)가 그 사이 지웠으면 바꾼 행이 없다 —
-    // 그 겹침의 안전망으로 성공·알림 대신 404.
-    folders.restoreByOp(meta.opId());
-    if (files.restoreByOp(meta.opId()) == 0) {
-      throw new DriveNotInTrashException("file", driveFileId);
-    }
+    // 2)~3) 이름 고르기·rename·op 단위 복원 — 이름을 고른 뒤 되살리기 전에 같은 이름의 살아 있는 파일이 커밋되면(WP-2552)
+    // 활성 이름 인덱스 위반이 나므로, savepoint 안에서 이름을 다시 골라 재시도한다.
+    final var fileMeta = meta;
+    final Long folderForName = targetFolderId;
+    restoreWithNameRetry(
+        DriveNameIndexes.FILE_ACTIVE_NAME,
+        fileMeta.name(),
+        () -> {
+          // 살아있는 동명 파일과 충돌 시 자동 리네임 — 아직 trashed 라 부분 인덱스에 안 걸림
+          String name = resolveFileName(fileMeta.spaceId(), folderForName, fileMeta.name());
+          if (!name.equals(fileMeta.name())) files.rename(driveFileId, name);
+          // 안전한 이름 확정 후 op 단위 복원(trashed_at=NULL)
+          // WP-2551: 공간 잠금을 잡지 않는 삭제(테넌트·공간·계정 정리 등 바깥 경로)가 그 사이 지웠으면 바꾼 행이 없다 —
+          // 그 겹침의 안전망으로 성공·알림 대신 404.
+          folders.restoreByOp(fileMeta.opId());
+          if (files.restoreByOp(fileMeta.opId()) == 0) {
+            throw new DriveNotInTrashException("file", driveFileId);
+          }
+        });
     notifier.itemsChanged(OP_UPDATED, meta.spaceId(), List.of(driveFileId), callerId);
+  }
+
+  /**
+   * 복원의 「이름 고르기 → 되살리기」를 savepoint(NESTED) 안에서 시도하고, 활성 이름 유일 인덱스({@code indexName}) 위반이면 그 시도만 되돌려
+   * 처음부터 다시 한다(WP-2552). 이름을 고른 시점과 되살리는 UPDATE 사이에 같은 이름의 살아 있는 항목이 커밋되면 위반이 나는데, 재시도에서는 커밋된 항목이
+   * 보여 다른 이름을 고른다. 최대 {@link #MAX_RESTORE_ATTEMPTS}회(첫 시도 포함) 시도하고, 끝내 못 하면 500 이 아닌 409({@link
+   * DriveDuplicateNameException})로 알린다. 다른 유일 위반은 삼키지 않고 그대로 던진다.
+   *
+   * <p>공간 잠금·부모 보정은 호출자가 savepoint 밖에서 이미 마친 상태여야 한다(WP-2547) — 되돌려도 그 잠금·보정은 유지된다.
+   *
+   * @param indexName 잡을 활성 이름 인덱스(파일 uq_drive_file_active_name, 폴더 uq_drive_folder_name)
+   * @param originalName 모두 실패했을 때 409 에 담을 원래 이름
+   * @param attempt 이름 고르기·rename·restoreByOp 를 한 묶음으로 하는 한 번의 시도
+   */
+  private void restoreWithNameRetry(String indexName, String originalName, Runnable attempt) {
+    for (int i = 1; i <= MAX_RESTORE_ATTEMPTS; i++) {
+      try {
+        nestedTx.executeWithoutResult(status -> attempt.run());
+        return;
+      } catch (DuplicateKeyException e) {
+        if (!DriveNameIndexes.violates(e, indexName)) throw e;
+        // 이 시도의 변경은 savepoint 롤백으로 사라졌다 — 다음 시도가 새로 이름을 고른다.
+      }
+    }
+    throw new DriveDuplicateNameException(originalName);
   }
 
   /** 휴지통 최상위 폴더의 복원 정보 — 없으면(휴지통이 아님·이미 복원) 404. */
