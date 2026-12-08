@@ -1206,6 +1206,103 @@ describe('이동 창', () => {
     expect(moves).toEqual([{ targetFolderId: 10 }])
   })
 
+  // WP-2517: 이동 완료는 시각 변화(목록에서 사라짐)만으로 끝내지 않고 상태 영역(sonner 토스트)에 문장으로 알린다.
+  // 행 ⋯ 메뉴로 연 경우 행이 사라지면 포커스가 body 로 떨어지므로 목록 영역으로 되돌린다.
+  test('파일 이동 성공 — 완료 문구가 토스트로 뜨고 포커스가 목록 영역으로 돌아온다', async () => {
+    const state: Items = { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] }
+    const { user } = await openDrive((url) => (url.searchParams.get('parentId') === '10' ? { folders: [], files: [] } : state), {
+      handlers: [
+        http.patch(`${API}/files/20/move`, () => {
+          state.files = []
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await pickRowMenu(user, 'memo.txt', '이동')
+    const picker = await screen.findByTestId('folder-picker')
+    await user.click(within(picker).getByRole('button', { name: '문서' }))
+    await user.click(within(picker).getByTestId('folder-picker-confirm'))
+    const message = await screen.findByText(/1개 항목을 「.+」(으)?로 옮겼습니다/)
+    expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
+    expect(message).toHaveTextContent('1개 항목을 「문서」로 옮겼습니다')
+    await waitFor(() => expect(screen.queryByText('memo.txt')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('drive-dropzone')))
+  })
+
+  test('파일 이동이 400 이면 완료 문구를 내지 않는다', async () => {
+    const state: Items = { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] }
+    const { user } = await openDrive(() => state, {
+      handlers: [http.patch(`${API}/files/20/move`, () => HttpResponse.json({ message: '이동할 수 없습니다' }, { status: 400 }))],
+    })
+    await pickRowMenu(user, 'memo.txt', '이동')
+    const picker = await screen.findByTestId('folder-picker')
+    await user.click(within(picker).getByRole('button', { name: '문서' }))
+    await user.click(within(picker).getByTestId('folder-picker-confirm'))
+    await waitFor(() => expect(screen.queryByTestId('folder-picker')).not.toBeInTheDocument())
+    // 오류 토스트가 뜬 뒤(요청 실패가 처리된 뒤)에 판정한다 — 창이 닫히는 순간만 보면 늦게 오는 성공 문구를 놓친다.
+    expect(await screen.findByText('이동할 수 없습니다')).toBeInTheDocument()
+    // 재조회·포커스 복귀(setTimeout 0)까지 지나가게 한 틱 흘린다.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(screen.queryByText(/옮겼습니다/)).not.toBeInTheDocument()
+  })
+
+  test('파일 복사 성공 — 복사 완료 문구가 토스트로 뜬다', async () => {
+    const state: Items = { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] }
+    const { user } = await openDrive(() => state, {
+      handlers: [http.post(`${API}/files/20/copy`, () => HttpResponse.json(createFile({ id: 21, name: 'memo.txt' })))],
+    })
+    await pickRowMenu(user, 'memo.txt', '복사')
+    const picker = await screen.findByTestId('folder-picker')
+    await user.click(within(picker).getByRole('button', { name: '문서' }))
+    await user.click(within(picker).getByTestId('folder-picker-confirm'))
+    const message = await screen.findByText(/1개 항목을 「.+」(으)?로 복사했습니다/)
+    expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
+  })
+
+  test('일괄 이동 성공 — 개수가 든 완료 문구가 토스트로 뜬다', async () => {
+    const state: Items = {
+      folders: [createFolder({ id: 10, name: '문서' })],
+      files: [createFile({ id: 20, name: 'memo.txt' }), createFile({ id: 21, name: 'plan.txt' })],
+    }
+    const { user } = await openDrive(() => state, {
+      handlers: [
+        http.patch(`${API}/spaces/:sid/items/move`, () => {
+          state.files = []
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await screen.findByText('memo.txt')
+    await user.click(screen.getByRole('checkbox', { name: '전체 선택' }))
+    await user.click(within(screen.getByTestId('bulk-toolbar')).getByTestId('bulk-move'))
+    const picker = await screen.findByTestId('folder-picker')
+    await user.click(within(picker).getByRole('button', { name: '문서' }))
+    await user.click(within(picker).getByTestId('folder-picker-confirm'))
+    const message = await screen.findByText(/3개 항목을 「.+」(으)?로 옮겼습니다/)
+    expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
+  })
+
+  test('일괄 이동이 400 이면 완료 문구를 내지 않는다', async () => {
+    const state: Items = { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] }
+    const { user } = await openDrive(() => state, {
+      handlers: [http.patch(`${API}/spaces/:sid/items/move`, () => HttpResponse.json({ message: '이동할 수 없습니다' }, { status: 400 }))],
+    })
+    await screen.findByText('memo.txt')
+    await user.click(screen.getByRole('checkbox', { name: '전체 선택' }))
+    await user.click(within(screen.getByTestId('bulk-toolbar')).getByTestId('bulk-move'))
+    const picker = await screen.findByTestId('folder-picker')
+    await user.click(within(picker).getByRole('button', { name: '문서' }))
+    await user.click(within(picker).getByTestId('folder-picker-confirm'))
+    // 오류 토스트가 뜬 뒤에 판정한다 — 늦게 오는 성공 문구를 놓치지 않게.
+    expect(await screen.findByText('이동할 수 없습니다')).toBeInTheDocument()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(screen.queryByText(/옮겼습니다/)).not.toBeInTheDocument()
+  })
+
   // WP-1527: 이동 창에서 「새 폴더」로 만든 폴더 안으로 들어가 「여기로」 → 만든 폴더 id 가 이동 대상이다.
   // 보기 전용·보관 공간은 행 메뉴의 이동·복사가 막혀 창을 열 수 없으므로(DrivePage readOnly) 창 안의 버튼 숨김은 FolderPickerModal 테스트가 맡는다.
   test('이동 창에서 새 폴더를 만들면 그 폴더가 이동 대상이 된다', async () => {
