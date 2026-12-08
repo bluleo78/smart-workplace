@@ -1,0 +1,45 @@
+// 노트 트리의 날짜 묶음 행(WP-2527) — 날짜 제목 하위 페이지를 「연 › 월」로 묶어 접고 펴는 단추.
+
+import { ChevronDown, ChevronRight } from 'lucide-react'
+
+// WikiTreeRow 의 들여쓰기 폭과 같다.
+const INDENT = 16
+
+/**
+ * 연·월 묶음 행. 화면에서만 있는 가상 묶음이라 드래그 대상이 아니고 ＋·⋯ 도 없다 —
+ * SortableContext 밖의 평범한 button(Enter·Space 토글은 기본 동작)이다.
+ * 라벨은 「2026년」「12월」, 오른쪽에 그 묶음의 페이지 수를 보인다.
+ */
+export function WikiGroupRow({
+  groupKey,
+  label,
+  count,
+  open,
+  depth,
+  onToggle,
+}: {
+  groupKey: string
+  label: string
+  count: number
+  open: boolean
+  depth: number
+  onToggle: (key: string, open: boolean) => void
+}) {
+  return (
+    <div className="flex items-center" style={{ paddingLeft: depth * INDENT }}>
+      <button
+        type="button"
+        aria-expanded={open}
+        data-testid={`wiki-tree-group-${groupKey}`}
+        onClick={() => onToggle(groupKey, open)}
+        className="flex w-full min-w-0 items-center rounded text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+          {open ? <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
+        </span>
+        <span className="min-w-0 flex-1 truncate px-1 py-1">{label}</span>
+        <span className="shrink-0 px-2 text-xs tabular-nums">{count}</span>
+      </button>
+    </div>
+  )
+}

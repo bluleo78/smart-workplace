@@ -9,15 +9,19 @@ const INDENT = 16
  * 드래그 대상이 아니라 SortableContext 밖의 평범한 button 이다(기본 포커스·키보드 동작).
  */
 export function WikiMoreRow({
+  moreKey,
   parentId,
   depth,
   count,
   onClick,
 }: {
-  parentId: number
+  // 한도 상태 키 — 부모의 (나머지) 자식은 'p:<id>', 월 묶음은 그 묶음 key(WP-2527).
+  moreKey: string
+  // 페이지 부모의 더 보기면 그 id, 월 묶음의 더 보기면 null.
+  parentId: number | null
   depth: number
   count: number
-  onClick: (parentId: number) => void
+  onClick: (moreKey: string) => void
 }) {
   return (
     <div className="flex items-center" style={{ paddingLeft: depth * INDENT }}>
@@ -25,9 +29,11 @@ export function WikiMoreRow({
       <button
         type="button"
         // testid 는 터치 행 ⋯ 메뉴(wiki-tree-more-<id>)와 겹치지 않게 따로 둔다. 포커스 이동은 data-more-parent 로 찾는다(WP-2526 리뷰 후속).
-        data-testid={`wiki-tree-show-more-${parentId}`}
-        data-more-parent={parentId}
-        onClick={() => onClick(parentId)}
+        data-testid={`wiki-tree-show-more-${parentId ?? moreKey}`}
+        data-more-parent={parentId ?? undefined}
+        // 포커스 이동은 data-more-key 로 찾는다 — 월 묶음 더 보기는 부모 id 가 없다(WP-2527).
+        data-more-key={moreKey}
+        onClick={() => onClick(moreKey)}
         className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         {count}개 더 보기
