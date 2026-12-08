@@ -189,7 +189,8 @@ describe('편집·새 일정 폼의 태그(폼 상태, WP-801)', () => {
     )
     await user.click(await screen.findByTestId('calendar-new-event'))
     fireEvent.change(await screen.findByTestId('calendar-form-title'), { target: { value: '고객 미팅' } })
-    expect(chipNames(screen.getByTestId('calendar-form-tags'))).toEqual([])
+    // 새 일정 창의 제목 아래 칸은 첫 페인트 뒤에 붙는다(WP-2544) — 기다린 뒤 본다
+    expect(chipNames(await screen.findByTestId('calendar-form-tags'))).toEqual([])
     await pickTags(user, 'calendar-form-tag-add', [2])
     expect(chipNames(screen.getByTestId('calendar-form-tags'))).toEqual(['운영'])
 
@@ -207,6 +208,7 @@ describe('편집·새 일정 폼의 태그(폼 상태, WP-801)', () => {
     const { user } = renderCalendarPage('/calendar', [post.handler, ...calendarHandlers({ calendars: CALENDARS_WITH_SHARED, tags: TAGS })])
     await user.click(await screen.findByTestId('calendar-new-event'))
     fireEvent.change(await screen.findByTestId('calendar-form-title'), { target: { value: '고객 미팅' } })
+    await screen.findByTestId('calendar-form-tag-add') // 늦게 붙는 칸(WP-2544)
     await pickTags(user, 'calendar-form-tag-add', [2])
 
     await user.click(screen.getByTestId('calendar-form-calendar'))
@@ -229,6 +231,7 @@ describe('편집·새 일정 폼의 태그(폼 상태, WP-801)', () => {
     const { user } = renderCalendarPage('/calendar', [post.handler, ...calendarHandlers({ calendars: CALENDARS_WITH_SHARED, tags: TAGS })])
     await user.click(await screen.findByTestId('calendar-new-event'))
     fireEvent.change(await screen.findByTestId('calendar-form-title'), { target: { value: '고객 미팅' } })
+    await screen.findByTestId('calendar-form-tag-add') // 늦게 붙는 칸(WP-2544)
     await pickTags(user, 'calendar-form-tag-add', [2])
 
     await user.click(screen.getByTestId('calendar-form-calendar'))
@@ -251,6 +254,7 @@ describe('편집·새 일정 폼의 태그(폼 상태, WP-801)', () => {
     const { user } = renderCalendarPage('/calendar', [post.handler, ...calendarHandlers({ calendars: CALENDARS, tags: TAGS })])
     await user.click(await screen.findByTestId('calendar-new-event'))
     fireEvent.change(await screen.findByTestId('calendar-form-title'), { target: { value: '회의' } })
+    await screen.findByTestId('calendar-form-tag-add') // 늦게 붙는 칸(WP-2544)
     await pickTags(user, 'calendar-form-tag-add', [1])
     await user.click(screen.getByTestId('calendar-form-submit'))
 

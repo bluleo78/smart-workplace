@@ -1,13 +1,16 @@
 import { addDays, addMonths, format, isSameMonth, startOfDay, startOfMonth } from 'date-fns'
 import { ChevronDown, Plus } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { calendarApi } from '@/api/calendar'
 import { membersApi } from '@/api/members'
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
-import type { SelectedMember } from '@/components/calendar/AttendeeSection'
+import {
+  CalendarCreateEventDialog,
+  type CalendarCreateEventDialogHandle,
+} from '@/components/calendar/CalendarCreateEventDialog'
 import { CalendarEditDialog } from '@/components/calendar/CalendarEditDialog'
 import { CalendarSidebar } from '@/components/calendar/CalendarSidebar'
 import { CalendarTagDeleteDialog } from '@/components/calendar/CalendarTagDeleteDialog'
@@ -37,7 +40,6 @@ import { Button } from '@/components/ui/button'
 import { useAgendaChunks } from '@/hooks/queries/useAgendaChunks'
 import { useCalendarEvent, useCalendarEvents } from '@/hooks/queries/useCalendarEvents'
 import {
-  useCreateEvent,
   useDeleteEvent,
   useUpdateEvent,
 } from '@/hooks/queries/useCalendarMutations'
@@ -48,8 +50,6 @@ import {
   useDeleteCalendarTag,
   useUpdateCalendarTag,
 } from '@/hooks/queries/useCalendarTags'
-import { useCreateMeetingNote } from '@/hooks/queries/useCreateMeetingNote'
-import { useLinkEventNote } from '@/hooks/queries/useEventNote'
 import { useMyIssueDues } from '@/hooks/queries/useMyIssueDues'
 import { useAuth } from '@/hooks/useAuth'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
@@ -78,9 +78,7 @@ import { headerMonthLabel } from '@/lib/calendarAgenda'
 import { canMoveEvent, type MovedRange, moveRequestBody } from '@/lib/calendarMove'
 import { RECURRING_TAGS_NOTE } from '@/lib/calendarTag'
 import { isEventConflict } from '@/lib/eventConflict'
-import { firstOccurrenceDate } from '@/lib/eventNote'
 import { parseId } from '@/lib/historyParam'
-import type { MeetingNoteDraft } from '@/lib/meetingNote'
 import { failedWithoutData } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import type {
@@ -94,14 +92,78 @@ import type {
   EditScope,
   IssueDueMarker,
 } from '@/types/calendar'
-import type { WikiSearchResult } from '@/types/wiki'
-
-
-// 반복 일정의 첫 회차를 찾으려고 DTSTART 부터 펼쳐 보는 구간(366일) — 연 1회 반복도 첫 회차가 들어온다(WP-1701)
-const FIRST_OCCURRENCE_WINDOW_MS = 366 * 24 * 60 * 60 * 1000
 
 // 월·주·작업주·일 보기 컴포넌트 — 목록(agenda)은 모바일·데스크톱이 따로 그린다.
 const GRID_VIEWS = { month: MonthView, workweek: WorkWeekView, week: WeekView, day: DayView }
+
+/** 새 일정 창 열림 플래그 스토어 — 페이지 상태 대신 쓴다(바뀌어도 페이지가 다시 그려지지 않고, 구독한 CalendarAiContext 만 다시 그린다). */
+function createFlagStore() {
+  let value = false
+  const listeners = new Set<() => void>()
+  return {
+    get: () => value,
+    set: (next: boolean) => {
+      if (value === next) return
+      value = next
+      listeners.forEach((l) => l())
+    },
+    subscribe: (l: () => void) => {
+      listeners.add(l)
+      return () => {
+        listeners.delete(l)
+      }
+    },
+  }
+}
+
+/**
+ * WP-54: 캘린더 화면 컨텍스트 등록 — 보기·기간·일정 수 + 열린 일정(다이얼로그) + 새 일정 창 열림. 아무것도 그리지 않는다.
+ * 새 일정 창 열림(creating)을 이 컴포넌트가 구독해, 열릴 때 페이지(월 보기)가 아니라 이것만 다시 그려진다(WP-2544).
+ */
+function CalendarAiContext({
+  view,
+  from,
+  to,
+  count,
+  editing,
+  creatingStore,
+}: {
+  view: CalendarViewType
+  from: string
+  to: string
+  count: number | undefined
+  editing: CalendarEvent | null
+  creatingStore: ReturnType<typeof createFlagStore>
+}) {
+  const creating = useSyncExternalStore(creatingStore.subscribe, creatingStore.get)
+  const screenContext = useMemo(
+    () =>
+      buildCalendarContext({
+        view,
+        from,
+        to,
+        count,
+        creating,
+        editing: editing
+          ? {
+              id: editing.id,
+              masterEventId: editing.masterEventId ?? null,
+              title: editing.title,
+              startsAt: editing.startsAt,
+              endsAt: editing.endsAt,
+              allDay: editing.allDay,
+              location: editing.location,
+              calendarName: editing.calendarName,
+              myRsvpStatus: editing.myRsvpStatus ?? null,
+              occurrenceDate: editing.occurrenceDate ?? null,
+            }
+          : null,
+      }),
+    [view, from, to, count, creating, editing],
+  )
+  useRegisterAiScreenContext(screenContext)
+  return null
+}
 
 /** 캘린더 페이지 — 뷰 전환·날짜 네비·일정 CRUD + 캘린더 컨테이너 CRUD + 필터를 통합 관리. */
 export function CalendarPage() {
@@ -152,8 +214,10 @@ export function CalendarPage() {
   const [miniOpen, setMiniOpen] = useState(false)
   // 패널을 닫을 때 포커스를 돌려줄 제목 버튼 — 날짜 선택·Esc 로 패널이 사라져도 포커스가 body 로 빠지지 않게.
   const titleToggleRef = useRef<HTMLButtonElement>(null)
-  // 새 일정 다이얼로그는 로컬 상태(?new 는 이번 범위 밖). 기존 일정은 URL 이 열림을 정한다.
-  const [creating, setCreating] = useState(false)
+  // 새 일정 창은 CalendarCreateEventDialog 가 상태를 갖는다(WP-2544) — 페이지는 핸들만 들고, 열림은 AI 컨텍스트용 스토어로만 알린다.
+  // 기존 일정은 URL 이 열림을 정한다.
+  const [createHandle, setCreateHandle] = useState<CalendarCreateEventDialogHandle | null>(null)
+  const [creatingStore] = useState(createFlagStore)
   // 마지막으로 연 일정 스냅숏 — 반복 회차는 마스터 id 를 공유해 URL(eventId)만으로는 회차 날짜를 알 수 없다.
   // 다이얼로그가 닫힌 뒤에도 남겨 두어 범위 선택·삭제 확인 다이얼로그가 읽는다.
   const [editing, setEditing] = useState<CalendarEvent | null>(null)
@@ -163,15 +227,13 @@ export function CalendarPage() {
   const [suspendedId, setSuspendedId] = useState<number | null>(null)
   // URL 이 다른 일정·닫힘으로 바뀌면 표식을 푼다(렌더 중 조정) — forward 로 같은 일정에 돌아와도 다시 열린다.
   if (suspendedId != null && suspendedId !== eventIdParam) setSuspendedId(null)
-  const dialogOpen =
-    creating || (eventIdParam != null && editing?.id === eventIdParam && suspendedId !== eventIdParam)
-  const [defaultStart, setDefaultStart] = useState<Date | undefined>()
-  // 주·일 보기에서 구간을 끌어 열면 그 종료 시각(WP-949) — 없으면 다이얼로그가 시작 + 1시간으로 둔다.
-  const [defaultEnd, setDefaultEnd] = useState<Date | undefined>()
-  // 새 일정 창에 미리 담을 참석자 — 딥링크(?attendee)로 찾은 구성원. 일반 「새 일정」은 비운다.
-  const [defaultAttendees, setDefaultAttendees] = useState<SelectedMember[] | undefined>()
-  // 참석자 찾기의 차례표 — 새 일정을 열거나 창을 닫을 때마다 올린다. 늦게 온 찾기 결과가 그 사이 새로 연 창에 참석자를 넣지 않게(WP-1767).
-  const attendeeLookupRef = useRef(0)
+  // 수정 창 열림 — 새 일정 창은 따로 있어 여기엔 관여하지 않는다.
+  const dialogOpen = eventIdParam != null && editing?.id === eventIdParam && suspendedId !== eventIdParam
+  // 수정 창이 열리면 새 일정 창을 닫는다(WP-2544) — 새 일정을 연 채 브라우저 앞으로 가기로 이전 일정(editing 스냅숏 잔존)이 열려도 두 창이 겹치지 않게.
+  // openNew 에서 setEditing(null) 로 막으면 클릭 경로에 페이지 setState 가 들어가 월 보기가 다시 그려지므로, 열림 쪽에서 닫는다.
+  useEffect(() => {
+    if (dialogOpen) createHandle?.close()
+  }, [dialogOpen, createHandle])
   // 반복 회차 수정/삭제 시 scope 선택 다이얼로그 모드(null=닫힘)
   const [scopeMode, setScopeMode] = useState<'edit' | 'delete' | null>(null)
   // scope 선택 전까지 보류하는 수정 body — 폼에서 태그를 바꿨으면 tagIds 도 여기 함께 실려 있다(WP-801)
@@ -282,7 +344,8 @@ export function CalendarPage() {
 
   // WP-54: 캘린더 화면 컨텍스트 — 보기·기간·일정 수 + 열린 일정(다이얼로그).
   // 일정 수는 조회 성공 후에만 싣는다(로딩 중 0건으로 오인 방지). 다이얼로그가 닫히면 editing 이 남아 있어도 focus 를 뺀다.
-  const openEditing = dialogOpen && !creating ? editing : null
+  const openEditing = dialogOpen ? editing : null
+  // 컨텍스트 등록은 CalendarAiContext(아래 JSX)가 한다 — creating 을 페이지 상태로 두면 「새 일정」을 열 때마다 월 보기가 다시 그려진다(WP-2544).
   // 모바일 목록 보기는 실제로 불러온 범위(첫 청크 시작 ~ 마지막 청크 끝)와 그 범위의 일정 수를 싣는다.
   // loadedRange 는 렌더마다 새 객체라 원시값으로 풀어 memo 의존성에 넣는다(안 그러면 매 렌더 컨텍스트를 다시 등록).
   // 작업주는 조회 범위가 주와 같아(일~토) 토·일 일정도 받아 오므로, 컨텍스트 기간은 화면(월~금)에 맞추고 일정 수도 그 날들에 걸친 것만 센다.
@@ -297,32 +360,6 @@ export function CalendarPage() {
     return new Set(workWeekDays(anchor).flatMap((d) => eventsOnDay(visibleEvents, d))).size
   }, [view, anchor, visibleEvents])
   const ctxCount = mobileAgenda ? agenda.count : hasRangeData(eventsQuery) ? screenCount : undefined
-  const screenContext = useMemo(
-    () =>
-      buildCalendarContext({
-        view,
-        from: ctxFrom,
-        to: ctxTo,
-        count: ctxCount,
-        creating,
-        editing: openEditing
-          ? {
-              id: openEditing.id,
-              masterEventId: openEditing.masterEventId ?? null,
-              title: openEditing.title,
-              startsAt: openEditing.startsAt,
-              endsAt: openEditing.endsAt,
-              allDay: openEditing.allDay,
-              location: openEditing.location,
-              calendarName: openEditing.calendarName,
-              myRsvpStatus: openEditing.myRsvpStatus ?? null,
-              occurrenceDate: openEditing.occurrenceDate ?? null,
-            }
-          : null,
-      }),
-    [view, ctxFrom, ctxTo, ctxCount, creating, openEditing],
-  )
-  useRegisterAiScreenContext(screenContext)
 
   // 점 찍을 날 — 미니 캘린더가 보여 주는 달 기준, 표시 토글을 존중.
   const markedDates = useMemo(
@@ -330,9 +367,6 @@ export function CalendarPage() {
     [miniMonth, layers.issueDues, miniEvents, miniDues, filterByCalendar],
   )
 
-  const create = useCreateEvent()
-  const linkNote = useLinkEventNote()
-  const meetingNote = useCreateMeetingNote()
   const update = useUpdateEvent()
   const remove = useDeleteEvent()
 
@@ -403,29 +437,24 @@ export function CalendarPage() {
     if (mobileAgenda) resetAgenda()
   }
 
-  // 새 일정 다이얼로그 열기 (시작 시각 선택 시 전달). 작업주에서 주말이면 보이는 평일로 연다(workWeekNewStart, WP-1815).
+  // 새 일정 시작 시각 기본값 — 작업주에서 주말이면 보이는 평일로 연다(workWeekNewStart, WP-1815).
+  const newStartDefault = (start?: Date) => start ?? (view === 'workweek' ? workWeekNewStart(anchor, new Date()) : undefined)
+
+  // 새 일정 창 열기 (시작·종료 시각 선택 시 전달) — 페이지 상태를 바꾸지 않고 창 컴포넌트에 맡긴다(WP-2544).
   const openNew = (start?: Date, end?: Date) => {
-    setEditing(null)
-    setDefaultStart(start ?? (view === 'workweek' ? workWeekNewStart(anchor, new Date()) : undefined))
-    setDefaultEnd(end)
-    setDefaultAttendees(undefined)
-    attendeeLookupRef.current += 1
-    setCreating(true)
+    createHandle?.open(newStartDefault(start), end)
   }
 
   // 기존 일정 열기 — 스냅숏을 남기고 ?eventId 를 push(이미 열린 상태면 replace).
   const openEdit = (e: CalendarEvent) => {
-    setCreating(false)
+    createHandle?.close()
     setEditing(e)
     eventParam.open(String(e.id))
   }
 
-  // 다이얼로그 닫기 — ‹·ESC·바깥 클릭·취소·저장 완료 공통. 새 일정은 상태만, 기존 일정은 연 히스토리 항목을 되돌린다.
+  // 수정 다이얼로그 닫기 — ‹·ESC·바깥 클릭·취소·저장 완료 공통. 연 히스토리 항목을 되돌린다(새 일정 창은 자기가 닫는다).
   const closeDialog = () => {
-    // 닫으면 진행 중인 참석자 찾기 결과를 버린다.
-    attendeeLookupRef.current += 1
-    if (creating) setCreating(false)
-    else eventParam.close()
+    eventParam.close()
   }
 
   // 저장이 「다른 사람이 먼저 고쳐서」 막힌 충돌(WP-1920)이면 옛 내용 폼을 닫고 true 를 돌려준다 — 안내 토스트·목록 갱신은 훅이 한다.
@@ -438,10 +467,11 @@ export function CalendarPage() {
     return true
   }
 
-  // 새 일정 딥링크(?new=true) 처리 — 진입 시 1회 다이얼로그 오픈 후 쿼리파라미터 정리(replace).
+  // 새 일정 딥링크(?new=true) 처리 — 진입 시 1회 창을 열고 쿼리파라미터 정리(replace).
+  // 핸들은 창 컴포넌트가 마운트된 뒤에야 오므로(첫 렌더엔 null) 핸들이 생길 때까지 미룬다 — 쿼리를 지우면 deepLinkNew 가 꺼져 한 번만 돈다(WP-2544).
   useEffect(() => {
-    if (!deepLinkNew) return
-    openNew()
+    if (!deepLinkNew || !createHandle) return
+    const token = createHandle.open(newStartDefault())
     const attendee = deepLinkAttendee
     setSearchParams(
       (prev) => {
@@ -454,19 +484,17 @@ export function CalendarPage() {
     )
     if (!attendee) return
     // 참석자는 창이 먼저 뜬 뒤 비동기로 채운다 — username 이 정확히 같고 내가 아닌 구성원만. 못 찾거나 실패하면 빈 참석자로 둔다.
-    // 결과가 오기 전에 창을 닫았거나 새 일정을 다시 열었으면(차례표가 바뀜) 버린다 — 다른 창에 참석자가 붙지 않게.
+    // 결과가 오기 전에 창을 닫았거나 새 일정을 다시 열었으면(핸들의 차례표가 바뀜) 창이 버린다 — 다른 창에 참석자가 붙지 않게(WP-1767).
     // 한 쪽 100명 — 접두가 같은 사람이 많아도 정확히 같은 username 이 첫 쪽에 들게.
-    const token = attendeeLookupRef.current
     membersApi
       .getMembers({ search: attendee, size: 100 })
       .then((res) => {
-        if (token !== attendeeLookupRef.current) return
         const found = res.data.content.find((m) => m.username === attendee && m.userId !== user?.id)
-        if (found) setDefaultAttendees([{ id: found.userId, name: found.name }])
+        if (found) createHandle.addAttendee(token, { id: found.userId, name: found.name })
       })
       .catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deepLinkNew])
+  }, [deepLinkNew, createHandle])
 
   // URL 이 가리키는 일정이 스냅숏과 다르면(알림·홈 딥링크·새로고침) 단건 조회로 채운다 — 성공 시 그 날짜로 이동.
   // (반복 회차를 가리켜도 GET /events/{id} 는 마스터를 반환 — ?occurrence 가 없으면 회차 특정 없이 마스터로 연다, #659 지침 4항.
@@ -483,7 +511,7 @@ export function CalendarPage() {
       // 그 일정(마스터 또는 찾은 회차)의 날짜로 이동해 상세를 연다.
       const openEvent = (ev: CalendarEvent) => {
         setAnchor(startOfDay(new Date(ev.startsAt)))
-        setCreating(false)
+        createHandle?.close()
         setEditing(ev)
       }
       const target = occurrenceParam ? new Date(occurrenceParam).getTime() : Number.NaN
@@ -521,78 +549,28 @@ export function CalendarPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needFetch, deepLinkEvent, deepLinkFailed, eventIdParam, occurrenceParam])
 
-  // 새로 만든 일정에 노트를 잇는다(WP-1701) — 고른 노트·만든 회의록(WP-1702)이 함께 쓴다. 반복이면 DTSTART 가 규칙에 안 맞을 수 있어
-  // startsAt 이 아니라 목록 조회로 펼친 실제 첫 회차를 쓴다(서버 전개는 안 맞는 DTSTART 를 회차로 내지 않는다). 실패는 던진다.
-  async function linkCreatedEvent(created: CalendarEvent, pageId: number) {
-    let occurrenceDate: string | null = null
-    if (created.recurrenceRule) {
-      const to = new Date(new Date(created.startsAt).getTime() + FIRST_OCCURRENCE_WINDOW_MS).toISOString()
-      const r = await calendarApi.list(created.startsAt, to)
-      occurrenceDate = firstOccurrenceDate(created.id, r.data)
-      if (!occurrenceDate) throw new Error('첫 회차를 찾지 못했습니다')
-    }
-    await linkNote.mutateAsync({ id: created.id, occurrenceDate, pageId })
-  }
-
-  // 저장 전 고른 노트를 잇는다 — 실패는 토스트로만 알린다(일정은 그대로).
-  async function linkPendingNote(created: CalendarEvent, page: WikiSearchResult) {
-    try {
-      await linkCreatedEvent(created, page.id)
-    } catch {
-      toast.error('일정은 저장했지만 노트를 연결하지 못했습니다')
-    }
-  }
-
-  // 저장 전 「회의록 만들기」로 정해 둔 회의록을 만들어 잇는다(WP-1702) — 잇기 대상(첫 회차)은 고른 노트와 같은 규칙.
-  // 만들기 실패는 일정만 남았다고, 잇기만 실패는 노트가 남았다고(「열기」) 토스트로 알린다.
-  // 회의록 위치는 노트가 만들어진 이때 기억한다(meetingNote.create) — 창에서 정해 두기만 했을 땐 기억하지 않는다.
-  async function createPendingMeetingNote(created: CalendarEvent, draft: MeetingNoteDraft) {
-    let pageId: number
-    try {
-      pageId = (await meetingNote.create(draft)).id
-    } catch {
-      toast.error('일정은 저장했지만 회의록을 만들지 못했습니다')
+  // 수정 submit 핸들러 — 폼에서 바꾼 태그는 body.tagIds 로 일정 저장과 한 요청에 실린다(WP-801).
+  // 한 요청이라 서버가 반복 범위에 맞는 시리즈(「이후 모든 일정」이면 새로 나뉜 시리즈)에 붙이고, 실패하면 일정과 함께 실패해 폼이 남는다.
+  // 새 일정 저장은 CalendarCreateEventDialog 가 한다(WP-2544).
+  const submit = (body: CalendarEventRequest) => {
+    if (!editing) return
+    if (editing.occurrenceDate != null) {
+      // 범위 선택으로 넘어간다 — URL(?eventId)은 그대로, EventDialog 만 숨긴다.
+      setPendingBody(body)
+      setSuspendedId(editing.id)
+      setScopeMode('edit')
       return
     }
-    await meetingNote.linkAndNotify(draft.spaceId, pageId, () => linkCreatedEvent(created, pageId))
-  }
-
-  // 생성·수정 공용 submit 핸들러 — 폼에서 바꾼 태그는 body.tagIds 로 일정 저장과 한 요청에 실린다(WP-801).
-  // 한 요청이라 서버가 반복 범위에 맞는 시리즈(「이후 모든 일정」이면 새로 나뉜 시리즈)에 붙이고, 실패하면 일정과 함께 실패해 폼이 남는다.
-  const submit = (
-    body: CalendarEventRequest,
-    extras?: { pendingNote?: WikiSearchResult | null; pendingCreate?: MeetingNoteDraft | null },
-  ) => {
-    // 새 일정 저장 중에 이전 스냅숏(editing)이 수정 대상으로 잡히지 않게 creating 을 먼저 본다.
-    if (!creating && editing) {
-      if (editing.occurrenceDate != null) {
-        // 범위 선택으로 넘어간다 — URL(?eventId)은 그대로, EventDialog 만 숨긴다.
-        setPendingBody(body)
-        setSuspendedId(editing.id)
-        setScopeMode('edit')
-        return
-      }
-      update.mutate(
-        { id: editing.id, body, expectedUpdatedAt: editing.updatedAt },
-        // 다른 사람이 먼저 고친 충돌이면 옛 내용 폼을 닫는다 — 안내 토스트·목록 갱신은 훅이 한다(WP-1920).
-        {
-          onSuccess: () => closeDialog(),
-          onError: (e) => {
-            closeOnConflict(e)
-          },
+    update.mutate(
+      { id: editing.id, body, expectedUpdatedAt: editing.updatedAt },
+      // 다른 사람이 먼저 고친 충돌이면 옛 내용 폼을 닫는다 — 안내 토스트·목록 갱신은 훅이 한다(WP-1920).
+      {
+        onSuccess: () => closeDialog(),
+        onError: (e) => {
+          closeOnConflict(e)
         },
-      )
-    } else {
-      create.mutate(body, {
-        onSuccess: (created) => {
-          setCreating(false)
-          // 저장 전 고른 회의록 노트는 만든 일정 id 로 잇는다 — 이것만 실패해도 일정은 그대로(WP-1701)
-          if (extras?.pendingNote) void linkPendingNote(created, extras.pendingNote)
-          // 저장 전 만들기로 정해 둔 회의록은 이제 만들어 잇는다(WP-1702)
-          if (extras?.pendingCreate) void createPendingMeetingNote(created, extras.pendingCreate)
-        },
-      })
-    }
+      },
+    )
   }
 
   // 삭제 → 2단계(반복=범위 선택, 단일=삭제 확인). URL 은 그대로 두고 EventDialog 만 숨긴다.
@@ -938,20 +916,20 @@ export function CalendarPage() {
         </Page>
       </MobileSidebarSheet>
 
-      {/* 일정 생성/편집 다이얼로그 */}
+      {/* 기존 일정 수정 전용 다이얼로그 — 새 일정은 아래 CalendarCreateEventDialog 가 따로 맡는다(WP-2544) */}
       <EventDialog
         open={dialogOpen}
         onOpenChange={(o) => {
           if (!o) closeDialog()
         }}
-        event={creating ? undefined : (editing ?? undefined)}
-        defaultStart={defaultStart}
-        defaultEnd={defaultEnd}
-        defaultAttendees={defaultAttendees}
+        event={editing ?? undefined}
         onSubmit={submit}
         onDelete={onDelete}
-        isPending={create.isPending || update.isPending}
+        isPending={update.isPending}
       />
+      {/* 새 일정 창 — 상태·저장을 따로 갖는다. 열림은 AI 컨텍스트 쪽 스토어로만 알린다(WP-2544) */}
+      <CalendarCreateEventDialog ref={setCreateHandle} onOpenChange={creatingStore.set} />
+      <CalendarAiContext view={view} from={ctxFrom} to={ctxTo} count={ctxCount} editing={openEditing} creatingStore={creatingStore} />
 
       {/* 캘린더 컨테이너 추가/편집 다이얼로그 */}
       <CalendarEditDialog

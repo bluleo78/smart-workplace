@@ -270,6 +270,8 @@ async function openNew(title: string) {
   const view = await renderCalendar()
   await view.user.click(screen.getByTestId('calendar-new-event'))
   await screen.findByTestId('calendar-event-dialog')
+  // 제목 아래 칸은 첫 페인트 뒤 붙는다(WP-2544) — 붙기를 기다린 뒤 쓴다
+  await screen.findByTestId('calendar-form-reminder')
   setValue('calendar-form-title', title)
   return view
 }
