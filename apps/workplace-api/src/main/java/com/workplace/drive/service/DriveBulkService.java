@@ -161,10 +161,13 @@ public class DriveBulkService {
     perms.requireRole(spaceId, callerId, "EDITOR");
     // 같은 id 반복은 한 번만, 개수는 상한까지(WP-795) — 같은 id 2만 개로 요청 하나가 16초 걸렸다.
     DriveBulkSelection selection = DriveBulkSelection.of(fileIds, folderIds);
-    fileIds = selection.fileIds();
+    // 파일은 id 오름차순으로 옮긴다 — 단건 move 가 파일 행을 하나씩 잠그므로(UPDATE), 겹치는 벌크 이동끼리 같은 순서로 잠가 교착하지 않게 한다.
+    fileIds = selection.fileIds().stream().sorted().toList();
     folderIds = selection.folderIds();
     if (expectedSource != null) {
-      requireExpectedSource(spaceId, folderIds, fileIds, expectedSource.folderId());
+      requireFolderSource(spaceId, folderIds, expectedSource.folderId());
+      // 파일도 옮기기 전에 잠그지 않고 한 번 본다 — 폴더 이동의 오류(이름 충돌 등)가 「그사이 옮겨짐」 409 를 가리지 않게. 잠근 확인은 아래에서 다시 한다.
+      requireFileSource(spaceId, fileIds, expectedSource.folderId(), false);
     }
     // 항목별 단건 move 는 각자의 공간에서 검증되므로, 통지는 실제 이동된 항목의 공간별로 묶는다.
     // 단건 move 가 해결한 공간 id 를 반환하므로 항목마다 공간을 사전 조회하지 않는다(없는 항목은 move 가 404 를 던진다).
@@ -175,27 +178,36 @@ public class DriveBulkService {
         idsBySpace.computeIfAbsent(fSpace, k -> new ArrayList<>()).add(folderId);
       }
     }
-    if (fileIds != null) {
-      for (Long fileId : fileIds) {
-        long fSpace = fileService.move(callerId, fileId, targetFolderId, false);
-        idsBySpace.computeIfAbsent(fSpace, k -> new ArrayList<>()).add(fileId);
+    if (expectedSource != null && !fileIds.isEmpty()) {
+      // 파일 행 잠금은 폴더 행 잠금 뒤에 잡는다 — 삭제(markSubtreeTrashed)가 「폴더 → 파일」 순으로 잠그므로 같은 순서여야 교착하지 않는다.
+      // 파일만 되돌릴 때는 위 폴더 이동이 없어 대상 폴더가 아직 안 잠겼으므로, 단건 move 가 잡을 대상 폴더 공유 잠금을 여기서 먼저 잡는다.
+      // 여기서 409 가 나도 단일 트랜잭션이라 위에서 옮긴 폴더까지 함께 롤백된다.
+      if (targetFolderId != null) {
+        folders
+            .lockLiveSpaceId(targetFolderId)
+            .orElseThrow(() -> new DriveFolderNotFoundException(targetFolderId));
       }
+      requireFileSource(spaceId, fileIds, expectedSource.folderId(), true);
+    }
+    for (Long fileId : fileIds) {
+      long fSpace = fileService.move(callerId, fileId, targetFolderId, false);
+      idsBySpace.computeIfAbsent(fSpace, k -> new ArrayList<>()).add(fileId);
     }
     // 단건 move 는 notify=false 로 발행을 껐으므로 여기서 공간당 1건으로 묶어 발행한다(같은 공간이면 1건).
     idsBySpace.forEach((sid, ids) -> notifier.itemsChanged(OP_UPDATED, sid, ids, callerId));
   }
 
   /**
-   * 기대 출발 폴더 검사(WP-2522) — 모든 항목의 지금 부모가 expectedParentId(null=루트)여야 한다. 하나라도 다르면 아무것도 옮기기 전에
-   * DriveMoveSourceChangedException(409). 다른 공간 항목은 부모 비교 전에 '없음'으로 거절한다 — 409/403 차이로 타 공간 구조를 엿보지
+   * 기대 출발 폴더 검사 — 폴더 몫(WP-2522). 모든 폴더의 지금 부모가 expectedParentId(null=루트)여야 하고, 하나라도 다르면 아무것도 옮기기 전에
+   * DriveMoveSourceChangedException(409). 다른 공간 폴더는 부모 비교 전에 '없음'으로 거절한다 — 409/403 차이로 타 공간 구조를 엿보지
    * 못하게 한다. 목록은 DriveBulkSelection 이 정리한 것이라 null 이 아니다.
    */
-  private void requireExpectedSource(
-      long spaceId, List<Long> folderIds, List<Long> fileIds, Long expectedParentId) {
-    if (!folderIds.isEmpty()) {
-      // 검사 뒤 이동 사이에 다른 폴더 이동이 끼어들지 못하게 공간 폴더 구조를 잠근 뒤 판정한다(파일만이면 잡지 않는다).
-      folders.lockSpaceTree(spaceId);
+  private void requireFolderSource(long spaceId, List<Long> folderIds, Long expectedParentId) {
+    if (folderIds.isEmpty()) {
+      return;
     }
+    // 검사 뒤 이동 사이에 다른 폴더 이동이 끼어들지 못하게 공간 폴더 구조를 잠근 뒤 판정한다(파일만이면 잡지 않는다).
+    folders.lockSpaceTree(spaceId);
     for (Long folderId : folderIds) {
       if (!Objects.equals(folders.findSpaceId(folderId).orElse(null), spaceId)) {
         throw new DriveFolderNotFoundException(folderId);
@@ -206,12 +218,22 @@ public class DriveBulkService {
         throw new DriveMoveSourceChangedException();
       }
     }
-    // 파일 단건 이동은 공간 트리 잠금을 잡지 않으므로 파일 행을 잠가(SELECT … FOR UPDATE) 읽는다 — 검사 뒤 이동 사이에 다른 이동이
-    // 커밋돼 덮이지 않게 한다. 겹치는 되돌리기끼리 교착하지 않도록 id 오름차순으로 잠근다. 이 경로는 테넌트 advisory lock 을 기다리지
-    // 않으므로 lockActiveRow 의 「advisory → 행」 순서(업로드 쪽)와 순환하지 않는다.
-    for (Long fileId : fileIds.stream().sorted().toList()) {
+  }
+
+  /**
+   * 기대 출발 폴더 검사 — 파일 몫(WP-2522). 옮기기 전에 lock=false 로 한 번 보고(오류 우선순위용), 폴더를 옮긴 뒤 파일을 옮기기 직전에
+   * lock=true 로 다시 본다. 파일 단건 이동은 공간 트리 잠금을 잡지 않으므로 lock 이면 파일 행을 잠가(SELECT … FOR UPDATE) 읽는다 — 검사 뒤
+   * 이동 사이에 다른 이동이 커밋돼 덮이지 않게 한다.
+   *
+   * <p>잠금 순서: 테넌트 advisory 는 기다리지 않으므로 lockActiveRow 의 「advisory → 행」 순서(업로드 쪽)와 순환하지 않는다. 폴더 행보다
+   * 뒤에 잡아 삭제의 「폴더 → 파일」 순서와 맞추고, fileIds 는 bulkMove 가 id 오름차순으로 정렬해 넘기므로 다른 벌크 이동과도 같은 순서다.
+   */
+  private void requireFileSource(
+      long spaceId, List<Long> fileIds, Long expectedParentId, boolean lock) {
+    for (Long fileId : fileIds) {
       DriveFileRepository.DriveFileRow row =
-          files.lockActiveRow(fileId).orElseThrow(() -> new DriveFileNotFoundException(fileId));
+          (lock ? files.lockActiveRow(fileId) : files.findRow(fileId))
+              .orElseThrow(() -> new DriveFileNotFoundException(fileId));
       if (row.spaceId() != spaceId) {
         throw new DriveFileNotFoundException(fileId);
       }
