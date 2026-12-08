@@ -288,6 +288,30 @@ test('놓지 않고 끌기를 끝내면 임시로 펼친 메일함이 다시 접
   expect(screen.getByTestId('mail-box-toggle-6')).toHaveAttribute('aria-expanded', 'false')
 })
 
+test('hover 로 펼친 부모의 하위 메일함에 놓으면 끌기가 끝난 뒤에도 그 메일함이 사이드바에 남는다', async () => {
+  await hoverExpandFolder6()
+  await screen.findByTestId('mail-box-row-7')
+  await moveDragTo('mail-box-row-7')
+  await dropDrag()
+  await waitFor(() => expect(screen.queryByTestId('mail-drag-overlay')).not.toBeInTheDocument())
+  expect(screen.getByTestId('mail-box-row-7')).toBeInTheDocument()
+  expect(screen.getByTestId('mail-box-toggle-6')).toHaveAttribute('aria-expanded', 'true')
+})
+
+test('하위에 놓아 임시로 펼친 채 남은 부모도 접기 단추로 접힌다(반대로 펼침이 저장되지 않는다)', async () => {
+  await hoverExpandFolder6()
+  await screen.findByTestId('mail-box-row-7')
+  await moveDragTo('mail-box-row-7')
+  await dropDrag()
+  await waitFor(() => expect(screen.queryByTestId('mail-drag-overlay')).not.toBeInTheDocument())
+  expect(screen.getByTestId('mail-box-toggle-6')).toHaveAttribute('aria-expanded', 'true')
+  const saved = JSON.stringify(Object.entries(localStorage))
+  fireEvent.click(screen.getByTestId('mail-box-toggle-6'))
+  await waitFor(() => expect(screen.queryByTestId('mail-box-row-7')).not.toBeInTheDocument())
+  expect(screen.getByTestId('mail-box-toggle-6')).toHaveAttribute('aria-expanded', 'false')
+  expect(JSON.stringify(Object.entries(localStorage))).toBe(saved)
+})
+
 test('hover 펼침 뒤 새로고침(재마운트)해도 접힌 채다', async () => {
   await hoverExpandFolder6()
   expect(await screen.findByTestId('mail-box-row-7')).toBeInTheDocument()
@@ -373,6 +397,8 @@ const announced = () => [...document.querySelectorAll('[aria-live]')].map((e) =>
 test.each([
   ['지금 메일함(받은편지함)', 'mail-folder-inbox'],
   ['묶음 메일함', 'mail-box-row-8'],
+  // 보낸편지함은 드롭 대상이 아니다(사이드바가 흐림만 입히고 useMailDropTarget 을 쓰지 않음) — 위에서 놓아도 over 가 없어 옮기지 않는다.
+  ['보낸편지함(드롭 대상이 아님 — 흐림만 표시)', 'mail-folder-sent'],
 ])('%s 에 놓으면 아무 일도 없다 — 안내도 「옮기지 않았습니다」', async (_name, testId) => {
   const { moves } = renderDrag()
   await screen.findByTestId('mail-row-10')
@@ -380,6 +406,7 @@ test.each([
   stubDragRects({
     'mail-folder-inbox': { top: 400 },
     'mail-box-row-8': { top: 440 },
+    'mail-folder-sent': { top: 480 },
   })
   await startRowDrag(screen.getByTestId('mail-row-10'))
   await moveDragTo(testId)
@@ -498,6 +525,27 @@ test('101통을 골라 끌어 놓으면 상한 오류 토스트만 뜨고 행·�
   expect(await screen.findByText(MAIL_BULK_LIMIT_MESSAGE)).toBeInTheDocument()
   expect(screen.getByTestId('mail-row-100')).toBeInTheDocument()
   expect(screen.getByTestId('mail-selection-count')).toHaveTextContent('101개 선택')
+  // 낭독도 실제 결과(아무것도 안 옮김)와 같다 — 「놓았습니다」가 아니다.
+  expect(announced()).toContain('옮기지 않았습니다')
+  expect(announced()).not.toContain('놓았습니다')
+  await passUndoDelay()
+  expect(moves.calls).toHaveLength(0)
+})
+
+test('101통을 골라 보관에 놓아도 낭독은 「옮기지 않았습니다」이고 이동 없이 상한 토스트만 뜬다', async () => {
+  const rows = Array.from({ length: 101 }, (_, i) => summary({ id: 100 + i }))
+  const { moves } = renderDrag('/mail/1', { rows })
+  await screen.findByTestId('mail-row-100')
+  stubSidebarRects()
+  ctrlClick(100)
+  fireEvent.click(await screen.findByTestId('mail-select-all'))
+  expect(await screen.findByText('101개 선택')).toBeInTheDocument()
+  await startRowDrag(screen.getByTestId('mail-row-100'))
+  await moveDragTo('mail-folder-archive')
+  await dropDrag()
+  expect(await screen.findByText(MAIL_BULK_LIMIT_MESSAGE)).toBeInTheDocument()
+  expect(announced()).toContain('옮기지 않았습니다')
+  expect(announced()).not.toContain('놓았습니다')
   await passUndoDelay()
   expect(moves.calls).toHaveLength(0)
 })
