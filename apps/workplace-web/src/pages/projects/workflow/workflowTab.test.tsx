@@ -985,6 +985,64 @@ it('tab_panelsStartWithH2_noHeadingLevelSkip', async () => {
   expect(headingSkips()).toEqual([])
 })
 
+// WP-2565 — 네 보기 패널은 늘 마운트하고(Radix Presence 의 강제 스타일 계산 회피) 고른 보기만 내용을 그린다. 숨은 패널은 hidden 이라 접근성 트리에서 빠진다.
+function expectOnlyViewPanelActive(activeLabel: string) {
+  const panels = [...document.querySelectorAll<HTMLElement>('[role="tabpanel"]')]
+  expect(panels).toHaveLength(4)
+  const shown = panels.filter((panel) => !panel.hidden)
+  expect(shown).toHaveLength(1)
+  expect(shown[0]).toHaveAttribute('data-state', 'active')
+  expect(shown[0]).toHaveTextContent(activeLabel)
+  for (const panel of panels.filter((item) => item.hidden)) expect(panel.childElementCount).toBe(0)
+  expect(screen.getAllByRole('tabpanel')).toHaveLength(1)
+}
+
+it('workflowTab_viewPanels_onlySelectedHasContent_othersHiddenAndEmpty', async () => {
+  // Radix Presence 는 패널 노드를 받을 때 getComputedStyle(패널) 을 잡아 두고 보임이 바뀔 때마다 .animationName 을 읽어 문서 전체 스타일을 강제 계산한다.
+  // 렌더 전에 getComputedStyle 을 감싸 패널의 animationName 읽기를 센다 — 늘 마운트하면 보기를 바꿔도 읽지 않는다.
+  let animationNameReads = 0
+  const realGetComputedStyle = window.getComputedStyle.bind(window)
+  const styleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+    const style = realGetComputedStyle(element, pseudo)
+    if (element.getAttribute('role') !== 'tabpanel') return style
+    return new Proxy(style, {
+      get(target, prop) {
+        if (prop === 'animationName') animationNameReads += 1
+        const value = Reflect.get(target, prop)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+  })
+  onTestFinished(() => styleSpy.mockRestore())
+
+  renderWorkflow({ search: '?workflow=42&view=graph' })
+  expect(await screen.findByRole('button', { name: '+ 노드' })).toBeVisible()
+  expectOnlyViewPanelActive('그래프')
+  expect(screen.queryByRole('textbox', { name: '워크플로우 YAML' })).not.toBeInTheDocument()
+
+  animationNameReads = 0
+  await userEvent.click(screen.getByRole('tab', { name: 'YAML' }))
+  expect(await screen.findByRole('textbox', { name: '워크플로우 YAML' })).toBeVisible()
+  expect(animationNameReads).toBe(0)
+  expectOnlyViewPanelActive('YAML')
+  expect(screen.queryByRole('button', { name: '+ 노드' })).not.toBeInTheDocument()
+})
+
+it('workflowTab_graphDrawer_survivesViewSwitch', async () => {
+  renderWorkflow({ search: '?workflow=42' })
+  server.use(http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })))
+  await userEvent.click(await screen.findByRole('button', { name: '+ 노드' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'AI 작업' }))
+  const drawer = await screen.findByRole('complementary', { name: '노드 설정' })
+  const title = within(drawer).getByRole('heading', { level: 3 }).textContent ?? ''
+
+  await userEvent.click(screen.getByRole('tab', { name: 'YAML' }))
+  await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await userEvent.click(screen.getByRole('tab', { name: '그래프' }))
+  const back = await screen.findByRole('complementary', { name: '노드 설정' })
+  expect(within(back).getByRole('heading', { level: 3, name: title })).toBeInTheDocument()
+})
+
 it('view_defaultsToGraph_andSwitchWritesUrl', async () => {
   const { search } = renderWorkflow({ search: '?workflow=42' })
   expect(await screen.findByRole('tab', { name: '그래프', selected: true })).toBeVisible()
@@ -1225,6 +1283,44 @@ it('tab_graphBadge_unparsableYaml_keepsPopover', async () => {
   expect(await screen.findByRole('dialog', { name: '검사 결과 오류 1' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'YAML 오류 확인' })).toBeInTheDocument()
   expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).not.toBeInTheDocument()
+})
+
+// WP-2565 — YAML 편집기는 탭 전환 렌더와 한 작업이 되지 않게 첫 페인트 뒤에 붙는다: 클릭 직후엔 자리 표시만, 곧 편집기로 바뀐다
+it('workflowTab_yamlEditor_mountsAfterPaint_placeholderFirst', async () => {
+  renderWorkflow({ search: '?view=graph' })
+  const tab = await screen.findByRole('tab', { name: 'YAML' })
+  // Radix 탭은 mousedown 으로 바뀐다 — act 안에서 눌러 그 렌더 직후(첫 페인트 전)를 본다
+  act(() => { fireEvent.mouseDown(tab, { button: 0, ctrlKey: false }) })
+  expect(screen.getByTestId('workflow-yaml-editor-placeholder')).toBeInTheDocument()
+  expect(screen.queryByRole('textbox', { name: '워크플로우 YAML' })).not.toBeInTheDocument()
+  // 문제 패널은 편집기를 기다리지 않고 바로 있다
+  expect(screen.getByRole('region', { name: '문제' })).toBeInTheDocument()
+  expect(await screen.findByRole('textbox', { name: '워크플로우 YAML' })).toBeInTheDocument()
+  expect(screen.queryByTestId('workflow-yaml-editor-placeholder')).not.toBeInTheDocument()
+})
+
+// WP-2565 — 편집기가 늦게 붙어도 「YAML 오류 확인」이 연 YAML 보기는 편집기가 생기는 순간 초점을 받는다
+it('workflowTab_openYamlDiagnostics_focusesLateEditor', async () => {
+  renderWorkflow({ search: '?view=graph' })
+  server.use(http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, draftYaml: 'nodes: [', draftProblems: [workflowProblem] })))
+  await userEvent.click(await screen.findByRole('button', { name: '검사 결과 오류 1' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'YAML 오류 확인' }))
+  const yaml = await screen.findByRole('textbox', { name: '워크플로우 YAML' })
+  await waitFor(() => expect(yaml).toHaveFocus())
+})
+
+// WP-2565 — 편집기가 붙기 전에 문제 패널의 줄을 눌러도 버려지지 않고, 편집기가 붙는 순간 그 줄로 커서가 간다
+it('workflowTab_problemClickBeforeEditor_appliesWhenEditorMounts', async () => {
+  renderWorkflow({ search: '?view=graph' })
+  server.use(http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, draftProblems: [workflowProblem] })))
+  const tab = await screen.findByRole('tab', { name: 'YAML' })
+  await screen.findByRole('button', { name: '검사 결과 오류 1' })
+  act(() => { fireEvent.mouseDown(tab, { button: 0, ctrlKey: false }) })
+  expect(screen.getByTestId('workflow-yaml-editor-placeholder')).toBeInTheDocument()
+  fireEvent.click(within(screen.getByRole('region', { name: '문제' })).getByRole('button', { name: /3행 3열/ }))
+  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: '워크플로우 YAML' })
+  await waitFor(() => expect(yaml).toHaveFocus())
+  expect(yaml.selectionStart).toBe('name: 정리\nnodes:\n  '.length)
 })
 
 // WP-2091 — YAML 보기에서는 배지가 그대로 팝오버로 목록을 보인다
