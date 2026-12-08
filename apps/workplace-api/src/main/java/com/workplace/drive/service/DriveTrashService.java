@@ -83,16 +83,17 @@ public class DriveTrashService {
    */
   @Transactional
   public void restoreFolder(long callerId, long folderId) {
-    var meta =
-        folders
-            .findTrashRoot(folderId)
-            .orElseThrow(
-                () ->
-                    new com.workplace.drive.exception.DriveNotInTrashException("folder", folderId));
+    var meta = folderTrashRoot(folderId);
     requireTrashEditor(meta.spaceId(), callerId, "folder", folderId);
-    // 1) 부모 보정 — 원래 부모가 없거나(영구삭제) 아직 휴지통이면 루트로
+    // WP-2547: 부모 생존 확인과 되살리기 사이에 부모 삭제·이동이 끼지 않게 공간 구조 잠금을 먼저 잡고,
+    // 기다리는 사이 바뀐 휴지통 상태(이미 복원·부모 삭제)를 다시 읽어 그 값으로 진행한다.
+    folders.lockSpaceTree(meta.spaceId());
+    meta = folderTrashRoot(folderId);
+    // 1) 부모 보정 — 원래 부모가 없거나(영구삭제) 아직 휴지통이면 루트로. 부모 행을 공유 잠금하며 확인한다(WP-2547) —
+    // 공간 잠금을 잡지 않는 삭제와도 차례가 정해진다: 삭제가 먼저면 커밋을 기다렸다가 휴지통으로 보고 루트로, 복원이 먼저면
+    // 삭제의 서브트리 표시가 이 잠금을 기다렸다가 되살린 폴더까지 함께 표시한다(폴더 안으로 넣는 쓰기와 같은 방식, WP-764).
     Long parent = meta.parentId();
-    if (parent != null && !folders.liveFolderExists(parent)) {
+    if (parent != null && folders.lockLiveSpaceId(parent).isEmpty()) {
       folders.setParentToRoot(folderId);
       parent = null;
     }
@@ -113,17 +114,14 @@ public class DriveTrashService {
    */
   @Transactional
   public void restoreFile(long callerId, long driveFileId) {
-    var meta =
-        files
-            .findTrashRoot(driveFileId)
-            .orElseThrow(
-                () ->
-                    new com.workplace.drive.exception.DriveNotInTrashException(
-                        "file", driveFileId));
+    var meta = fileTrashRoot(driveFileId);
     requireTrashEditor(meta.spaceId(), callerId, "file", driveFileId);
-    // 1) 복원 대상 폴더 확정 — 원래 부모가 없거나 아직 휴지통이면 루트
+    // WP-2547: 폴더 복원과 같다 — 공간 구조 잠금을 먼저 잡고, 기다리는 사이 바뀐 휴지통 상태를 다시 읽는다.
+    folders.lockSpaceTree(meta.spaceId());
+    meta = fileTrashRoot(driveFileId);
+    // 1) 복원 대상 폴더 확정 — 원래 부모가 없거나 아직 휴지통이면 루트. 폴더 복원처럼 부모 행을 공유 잠금하며 확인한다(WP-2547).
     Long targetFolderId = meta.folderId();
-    if (targetFolderId != null && !folders.liveFolderExists(targetFolderId)) {
+    if (targetFolderId != null && folders.lockLiveSpaceId(targetFolderId).isEmpty()) {
       files.setFolderToRoot(driveFileId);
       targetFolderId = null;
     }
@@ -136,16 +134,24 @@ public class DriveTrashService {
     notifier.itemsChanged(OP_UPDATED, meta.spaceId(), List.of(driveFileId), callerId);
   }
 
+  /** 휴지통 최상위 폴더의 복원 정보 — 없으면(휴지통이 아님·이미 복원) 404. */
+  private DriveFolderRepository.TrashRootMeta folderTrashRoot(long folderId) {
+    return folders
+        .findTrashRoot(folderId)
+        .orElseThrow(() -> new DriveNotInTrashException("folder", folderId));
+  }
+
+  /** 휴지통 최상위 파일의 복원 정보 — 없으면(휴지통이 아님·이미 복원) 404. */
+  private DriveFileRepository.TrashRootMeta fileTrashRoot(long driveFileId) {
+    return files
+        .findTrashRoot(driveFileId)
+        .orElseThrow(() -> new DriveNotInTrashException("file", driveFileId));
+  }
+
   /** 파일 영구삭제 — trash_root 확인 후 blob 만료 + 행 하드삭제. EDITOR. */
   @Transactional
   public void purgeFile(long callerId, long driveFileId) {
-    var meta =
-        files
-            .findTrashRoot(driveFileId)
-            .orElseThrow(
-                () ->
-                    new com.workplace.drive.exception.DriveNotInTrashException(
-                        "file", driveFileId));
+    var meta = fileTrashRoot(driveFileId);
     requireTrashEditor(meta.spaceId(), callerId, "file", driveFileId);
     // 현재 버전뿐 아니라 전 버전 blob 모두 만료 처리 (#79)
     files.expireFiles(versions.fileIdsForDriveFile(driveFileId));
@@ -156,12 +162,7 @@ public class DriveTrashService {
   /** 폴더 영구삭제 — 서브트리 blob 만료 + 행 하드삭제(CASCADE). EDITOR. */
   @Transactional
   public void purgeFolder(long callerId, long folderId) {
-    var meta =
-        folders
-            .findTrashRoot(folderId)
-            .orElseThrow(
-                () ->
-                    new com.workplace.drive.exception.DriveNotInTrashException("folder", folderId));
+    var meta = folderTrashRoot(folderId);
     requireTrashEditor(meta.spaceId(), callerId, "folder", folderId);
     files.expireFiles(folders.findFileIdsUnderFolder(folderId)); // 서브트리(중첩 op 포함) 전체
     folders.delete(folderId); // CASCADE

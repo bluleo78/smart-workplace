@@ -446,15 +446,6 @@ public class DriveFolderRepository {
                 r.get(DRIVE_FOLDER.NAME)));
   }
 
-  /** 살아있는 폴더 존재 여부(복원 위치 유효성). */
-  public boolean liveFolderExists(long folderId) {
-    return dsl.fetchExists(
-        dsl.selectOne()
-            .from(DRIVE_FOLDER)
-            .where(DRIVE_FOLDER.ID.eq(folderId))
-            .and(DRIVE_FOLDER.TRASHED_AT.isNull()));
-  }
-
   /** 복원 시 부모 보정(루트로). */
   public void setParentToRoot(long folderId) {
     dsl.update(DRIVE_FOLDER)
