@@ -30,8 +30,9 @@ const FOLDERS: MailServerFolder[] = [
 ]
 const wait = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)))
 const passUndoDelay = () => act(() => vi.advanceTimersByTimeAsync(UNDO_DELETE_DELAY_MS))
-const ctrlClick = (id: number) => fireEvent.click(screen.getByTestId(`mail-row-${id}`), { ctrlKey: true })
-const shiftClick = (id: number) => fireEvent.click(screen.getByTestId(`mail-row-${id}`), { shiftKey: true })
+// 실제 포인터 클릭은 detail >= 1 이다(키보드 Enter 의 click 은 0) — 수정 키 클릭만 선택으로 본다(WP-2541 후속).
+const ctrlClick = (id: number) => fireEvent.click(screen.getByTestId(`mail-row-${id}`), { ctrlKey: true, detail: 1 })
+const shiftClick = (id: number) => fireEvent.click(screen.getByTestId(`mail-row-${id}`), { shiftKey: true, detail: 1 })
 
 /** 옮기기 대기(5초)를 가상 시계로 넘기는 화면 — 목록은 서버처럼 옮겨진 메일을 뺀다. 10=안읽음, 11·12·13=읽음. */
 function renderBulk(path = '/mail/1', opts: { rows?: EmailMessageSummary[]; extra?: Parameters<typeof renderMail>[1] } = {}) {
@@ -261,4 +262,99 @@ test('별표 보기에는 체크박스가 없고 Ctrl 클릭도 선택하지 않
   ctrlClick(10)
   await wait(50)
   expect(screen.queryByTestId('mail-selection-count')).not.toBeInTheDocument()
+})
+
+// ===== 리뷰 후속(WP-2541 #2399) =====
+
+test('확인 창·목록 상자가 열려 있거나 한글 조합 중이거나 select 에서 누른 Esc 는 선택을 풀지 않는다', async () => {
+  renderBulk()
+  await screen.findByTestId('mail-row-10')
+  ctrlClick(10)
+  await screen.findByTestId('mail-selection-count')
+  // 확인 창(alertdialog) 안의 Esc — 창을 닫는 데 쓰인다.
+  const alert = document.createElement('div')
+  alert.setAttribute('role', 'alertdialog')
+  document.body.appendChild(alert)
+  fireEvent.keyDown(alert, { key: 'Escape' })
+  expect(screen.getByTestId('mail-selection-count')).toBeInTheDocument()
+  alert.remove()
+  // 드롭다운(listbox)이 열린 채 포커스가 바깥에 남은 Esc.
+  const box = document.createElement('div')
+  box.setAttribute('role', 'listbox')
+  document.body.appendChild(box)
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(screen.getByTestId('mail-selection-count')).toBeInTheDocument()
+  box.remove()
+  // 한글 조합 중 Esc.
+  fireEvent.keyDown(window, { key: 'Escape', isComposing: true })
+  expect(screen.getByTestId('mail-selection-count')).toBeInTheDocument()
+  // 네이티브 select.
+  const select = document.createElement('select')
+  document.body.appendChild(select)
+  fireEvent.keyDown(select, { key: 'Escape' })
+  expect(screen.getByTestId('mail-selection-count')).toBeInTheDocument()
+  select.remove()
+  fireEvent.keyDown(window, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByTestId('mail-selection-count')).not.toBeInTheDocument())
+})
+
+test('일괄 읽음 — 하나가 실패해도 성공한 메일은 읽음으로 남고 실패 토스트는 한 번만 뜬다', async () => {
+  const rows = [summary({ id: 20, seen: false }), summary({ id: 21, seen: false }), summary({ id: 22, seen: false })]
+  const { user } = renderBulk('/mail/1', {
+    rows,
+    extra: {
+      handlers: [
+        http.post('/api/v1/mail/messages/20/read', () => new HttpResponse(null, { status: 204 })),
+        http.post('/api/v1/mail/messages/21/read', () => HttpResponse.json({ message: 'fail' }, { status: 500 })),
+        http.post('/api/v1/mail/messages/22/read', () => new HttpResponse(null, { status: 204 })),
+      ],
+    },
+  })
+  await screen.findByTestId('mail-row-20')
+  ctrlClick(20)
+  await user.click(await screen.findByTestId('mail-select-all'))
+  await user.click(await screen.findByTestId('mail-bulk-read'))
+  await waitFor(() => expect(screen.queryByTestId('mail-unread-bar-20')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId('mail-unread-bar-21')).toBeInTheDocument())
+  expect(screen.queryByTestId('mail-unread-bar-22')).not.toBeInTheDocument()
+  expect(await screen.findAllByText('1통의 읽음 상태를 바꾸지 못했어요')).toHaveLength(1)
+})
+
+test('「열기」 단추에서 Ctrl·Shift 를 누른 채 Enter(키보드 click, detail 0)는 선택이 아니라 열기다', async () => {
+  const { location } = renderBulk('/mail/1', {
+    extra: { handlers: [http.get('/api/v1/mail/messages/11', () => HttpResponse.json({ ...detail({ id: 11 }), seen: true }))] },
+  })
+  const open = (await screen.findByTestId('mail-row-11')).querySelector('[data-row-open]') as HTMLElement
+  fireEvent.click(open, { ctrlKey: true, detail: 0 })
+  fireEvent.click(open, { shiftKey: true, detail: 0 })
+  expect(screen.queryByTestId('mail-selection-count')).not.toBeInTheDocument()
+  await waitFor(() => expect(location()).toMatch(/messageId=11/))
+})
+
+test('보이는 메일을 모두 옮겨 빈 상태가 되어도 초점이 body 로 떨어지지 않는다', async () => {
+  const { user } = renderBulk()
+  await screen.findByTestId('mail-row-10')
+  ctrlClick(10)
+  await user.click(await screen.findByTestId('mail-select-all'))
+  const archive = await screen.findByTestId('mail-bulk-archive')
+  archive.focus()
+  fireEvent.click(archive)
+  await screen.findByTestId('mail-list-empty')
+  await waitFor(() => expect(document.activeElement).not.toBe(document.body))
+  expect(screen.getByTestId('mail-list-empty').contains(document.activeElement) || document.activeElement === screen.getByTestId('mail-list-empty')).toBe(true)
+})
+
+test('한 통 옮기기로 숨은 메일은 선택에서 빠져, 실행 취소로 돌아와도 체크되어 있지 않다', async () => {
+  const { user } = renderBulk()
+  await screen.findByTestId('mail-row-10')
+  ctrlClick(10)
+  ctrlClick(11)
+  expect(await screen.findByText('2개 선택')).toBeInTheDocument()
+  await user.click(screen.getByTestId('mail-row-archive-10'))
+  await waitFor(() => expect(screen.queryByTestId('mail-row-10')).not.toBeInTheDocument())
+  expect(await screen.findByText('1개 선택')).toBeInTheDocument()
+  await user.click(await screen.findByRole('button', { name: '실행 취소' }))
+  await screen.findByTestId('mail-row-10')
+  expect(screen.getByTestId('mail-row-select-10')).not.toBeChecked()
+  expect(screen.getByTestId('mail-row-select-11')).toBeChecked()
 })

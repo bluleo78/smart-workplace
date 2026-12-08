@@ -240,6 +240,59 @@ export function useToggleRead() {
   });
 }
 
+/** 일괄 읽음 한 묶음의 동시 요청 수 — 100통을 한꺼번에 쏟지 않고 이 크기씩 순서대로 보낸다(WP-2541 후속). */
+const BULK_READ_CHUNK = 5;
+
+/**
+ * WP-2541 선택한 여러 통을 한꺼번에 읽음으로 — 낙관 갱신·무효화·실패 알림을 한 번만 한다.
+ * 통마다 useToggleRead 를 부르면 하나가 실패할 때 그 스냅샷 되돌림이 성공한 메일까지 안 읽음으로 돌리고 토스트도 실패마다 떴다.
+ * 여기서는 목록 캐시를 한 번 낙관 갱신하고, 요청은 BULK_READ_CHUNK 개씩 순서대로 보내며, 실패한 통만 안 읽음으로 되돌린 뒤
+ * 토스트 한 번으로 알린다. 성공 값은 실패한 id 목록(호출부가 유지 스냅샷을 되돌릴 때 쓴다). 호출부가 100통 상한을 지킨다.
+ */
+export function useBulkMarkRead() {
+  const qc = useQueryClient();
+  const revert = (ids: ReadonlySet<number>) =>
+    qc.setQueriesData<MailListCache>({ queryKey: ['mail-messages'], exact: false }, (old) =>
+      mapMailListCache(old, (m) => (ids.has(m.id) ? { ...m, seen: false } : m)),
+    );
+  return useMutation({
+    mutationFn: async (ids: number[]): Promise<number[]> => {
+      const failed: number[] = [];
+      for (let i = 0; i < ids.length; i += BULK_READ_CHUNK) {
+        const chunk = ids.slice(i, i + BULK_READ_CHUNK);
+        const results = await Promise.allSettled(chunk.map((id) => markMessageRead(id)));
+        results.forEach((r, j) => {
+          if (r.status === 'rejected') failed.push(chunk[j]);
+        });
+      }
+      return failed;
+    },
+    onMutate: async (ids) => {
+      pendingToggles += 1;
+      if (qc.isFetching({ queryKey: ['mail-messages'] }) > 0) listsNeedRefresh = true;
+      await qc.cancelQueries({ queryKey: ['mail-messages'], predicate: (q) => q.state.data !== undefined });
+      const target = new Set(ids);
+      qc.setQueriesData<MailListCache>({ queryKey: ['mail-messages'], exact: false }, (old) =>
+        mapMailListCache(old, (m) => (target.has(m.id) ? { ...m, seen: true } : m)),
+      );
+    },
+    onSuccess: (failed) => {
+      if (failed.length === 0) return;
+      revert(new Set(failed));
+      toast.error(`${failed.length}통의 읽음 상태를 바꾸지 못했어요`);
+    },
+    onError: (e, ids) => {
+      revert(new Set(ids));
+      handleApiError(e, '읽음 상태를 바꾸지 못했어요');
+    },
+    onSettled: () => {
+      pendingToggles -= 1;
+      invalidateMailCounts(qc);
+      void refreshListsAfterToggle(qc);
+    },
+  });
+}
+
 /**
  * WP-1741 한 통 별표 켜기/끄기 — 목록 캐시(페이지 묶음·최신 N건)와 열린 상세 캐시의 flagged 를 함께 낙관적으로 바꾼다.
  * 목록 행 별과 읽기 창 「별표」/「별표 해제」가 같은 값을 보게 하려는 것(상세 단추는 상세 캐시를 본다). 실패하면 둘 다 되돌리고 토스트.

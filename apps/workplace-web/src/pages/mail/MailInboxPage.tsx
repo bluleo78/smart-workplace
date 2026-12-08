@@ -47,6 +47,7 @@ import { backoffDelay } from '@/lib/backoff'
 import { BODY_TEXT_CLASS } from '@/lib/bodyFontSize'
 import { bulkSelectionAnnouncement } from '@/lib/bulkSelectionAnnouncement'
 import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
+import { isEscapeForInnerOverlay, isPlainEscape, isTextEntryTarget } from '@/lib/escapeOverlay'
 import { formatDateTime, formatFileSize, formatRelativeTime } from '@/lib/formatters'
 import { hasOpenMark, parseId } from '@/lib/historyParam'
 import { forwardAttachments } from '@/lib/mailComposeAttachments'
@@ -94,6 +95,7 @@ import { mailMessageKeys } from '../../hooks/queries/mailMessageKeys'
 import { useChangeMailCategory } from '../../hooks/queries/useChangeMailCategory'
 import { useMailAccounts } from '../../hooks/queries/useMailAccounts'
 import {
+  useBulkMarkRead,
   useFetchOlderMail,
   useGenerateMailSummary,
   useInlineMailHtml,
@@ -316,8 +318,10 @@ function MessageRow({
         data-message-id={m.id}
         // WP-2541 수정키 클릭은 선택(Ctrl·Cmd 토글, Shift 범위), 그냥 클릭은 기존처럼 열기. 터치·별표 보기(selectable=false)는 항상 열기.
         onClick={(e) => {
-          if (selectable && (e.ctrlKey || e.metaKey)) onSelectClick('toggle')
-          else if (selectable && e.shiftKey) onSelectClick('range')
+          // 키보드 Enter·Space 로 낸 click(detail 0)은 수정 키가 실려 와도 선택이 아니라 열기다 — 실제 포인터 클릭만 선택으로 본다.
+          const pointer = e.detail > 0
+          if (selectable && pointer && (e.ctrlKey || e.metaKey)) onSelectClick('toggle')
+          else if (selectable && pointer && e.shiftKey) onSelectClick('range')
           else onSelect()
         }}
         // Shift 클릭 때 브라우저가 글자 범위를 선택(파랗게 칠함)하지 않게 막는다.
@@ -1311,6 +1315,9 @@ function MessageDetailPanel({
  * 메일 라우트 — ?folder=drafts 면 임시보관함(WP-577, 앱 서버 임시저장 — 메시지 목록 API 를 쓰지 않는다)을, ?folder=scheduled 면 예약됨(WP-1787)을, 그 밖에는 메일함을 그린다.
  * 화면을 나눠 임시보관함에서는 메일함의 목록·동기화·읽음 훅이 돌지 않게 한다. 계정이 없으면 메일함이 첫 계정으로 보낸다.
  */
+// 목록이 빈 상태로 바뀔 때 초점을 받는 안내(일괄 작업으로 보이는 메일을 모두 옮긴 직후).
+const MAIL_EMPTY_STATE_SELECTOR = '[data-testid="mail-box-empty"],[data-testid="mail-needsreply-empty"],[data-testid="mail-view-empty"],[data-testid="mail-category-empty"],[data-testid="mail-list-empty"]'
+
 export function MailInboxPage() {
   const { accountId } = useParams()
   const [params] = useSearchParams()
@@ -1504,6 +1511,8 @@ function MailInbox() {
   const selectedSummary = found ?? (remembered?.id === selectedId ? remembered : null)
   // WP-187 읽음/안읽음 전환 — 새 훅은 모두 아래 !accountId 조기 return 보다 앞에 둔다(훅 순서).
   const toggleRead = useToggleRead()
+  // WP-2541 일괄 읽음 — 낙관 갱신·무효화·실패 토스트를 한 번만 하는 묶음 처리.
+  const bulkRead = useBulkMarkRead()
   // WP-1741 별표 켜기/끄기 — 목록 행 별·읽기 창 단추·휴대폰 ⋯ 메뉴 공용.
   const toggleFlag = useToggleFlag()
   // 터치 셸에는 hover 가 없어 행 전환 버튼을 렌더하지 않는다.
@@ -1781,6 +1790,12 @@ function MailInbox() {
   const olderLoading = olderMail.isPending && typeof olderRaw !== 'object'
   // 목록 스크롤 칸 — 공용 푸터 sentinel 의 root(미리 부르기 여유가 스크롤 칸 클리핑에 먹히지 않게, useLoadMoreSentinel).
   const [listScrollEl, setListScrollEl] = useState<HTMLDivElement | null>(null)
+  // 같은 요소를 ref 로도 쥔다 — 지연 콜백(rAF)이 렌더 값이 아닌 지금 요소를 읽게 한다.
+  const listScrollRef = useRef<HTMLDivElement | null>(null)
+  const setListScroll = (el: HTMLDivElement | null) => {
+    listScrollRef.current = el
+    setListScrollEl(el)
+  }
   // 공용 목록 끝 푸터(LoadMoreFooter) 어댑터 — 로컬 다음 페이지가 있으면 그것을, 없으면 서버 이전 메일을 「다음 페이지」로 본다(캘린더 목록과 같은 방식).
   const olderFailed = !hasNextPage && olderStatus === 'failed'
   const footerQuery = {
@@ -1875,6 +1890,10 @@ function MailInbox() {
    */
   const startMove = (ids: number[], target: MailMoveTarget) => {
     if (accountIdNum == null) return
+    // 옮기려고 숨기는 메일은 선택에서도 뺀다 — 남겨 두면 실행 취소로 돌아올 때 체크된 채 나타난다(별표 보기는 행을 숨기지 않으니 둔다).
+    if (!(flaggedView && target.kind !== 'TRASH')) {
+      setSelState((s) => (s.sel.ids.some((id) => ids.includes(id)) ? { key: s.key, sel: pruneSelection(s.sel, new Set(s.sel.ids.filter((id) => !ids.includes(id)))) } : s))
+    }
     // WP-1742 별표 보기에서 휴지통이 아닌 곳(보관·받은편지함·내 메일함)으로 옮기면 별표는 그대로라 메일이 목록에 남는다 — 행을 숨기지 않고
     // (사라졌다 다시 나타나는 깜박임 방지) 상세도 닫지 않으며, 옮긴 뒤 목록을 다시 받아 메일함 배지만 바뀐다. 토스트·실행 취소는 그대로.
     const keepsRows = flaggedView && target.kind !== 'TRASH'
@@ -1906,11 +1925,13 @@ function MailInbox() {
   const selectable = !touchShell && !flaggedView
   const [selState, setSelState] = useState<{ key: string; sel: MailSelection }>({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
   if (selState.key !== keepKey) setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
+  // 데스크톱에서 고른 뒤 터치 셸·별표 보기로 바뀌면 보이지 않는 선택이 남지 않게 렌더 중에 비운다.
+  if (!selectable && selState.sel.ids.length > 0) setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
   const visibleOrder = useMemo(() => (messages ?? []).map((m) => m.id), [messages])
   // 렌더에 쓰는 선택 — 목록에서 사라진 행(옮김·재조회)은 뺀다.
   const liveSel = useMemo(
-    () => pruneSelection(selState.key === keepKey ? selState.sel : EMPTY_MAIL_SELECTION, new Set(visibleOrder)),
-    [selState, keepKey, visibleOrder],
+    () => (selectable ? pruneSelection(selState.key === keepKey ? selState.sel : EMPTY_MAIL_SELECTION, new Set(visibleOrder)) : EMPTY_MAIL_SELECTION),
+    [selState, keepKey, visibleOrder, selectable],
   )
   const selectedSet = useMemo(() => new Set(liveSel.ids), [liveSel])
   const clearSelection = () => setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
@@ -1918,7 +1939,19 @@ function MailInbox() {
   // 막대가 지워진 뒤(다음 프레임)에 옮긴다. 마우스 사용자에게 링이 보이지 않게 목록 영역은 outline-none.
   const clearSelectionKeepFocus = () => {
     clearSelection()
-    requestAnimationFrame(() => listScrollEl?.focus())
+    // 프레임 뒤에 지금 요소를 읽는다 — 보이는 메일을 모두 옮기면 목록 영역이 사라지고 빈 상태로 바뀌어, 캡처해 둔 요소는 떨어져 나간다.
+    requestAnimationFrame(() => {
+      const list = listScrollRef.current
+      if (list?.isConnected) {
+        list.focus()
+        return
+      }
+      // 목록 영역이 없으면 지금 그려진 빈 상태 안내로 초점을 옮긴다(스크린리더가 안내를 읽는다).
+      const empty = document.querySelector<HTMLElement>(MAIL_EMPTY_STATE_SELECTOR)
+      if (!empty) return
+      if (!empty.hasAttribute('tabindex')) empty.tabIndex = -1
+      empty.focus()
+    })
   }
   /**
    * 행 선택 조작 — 선택이 비어 있고 열린 메일이 목록에 있으면 열린 메일을 먼저 선택에 넣고 그 위에 더한다
@@ -1942,20 +1975,42 @@ function MailInbox() {
     fn(ids)
     clearSelectionKeepFocus()
   }
-  // 일괄 읽음 — 안 읽은 행만 읽음 요청을 보낸다(옮기기와 달리 서버 벌크 한도가 없어 100통 상한도 없다).
-  const markSelectedRead = () => {
-    const ids = new Set(liveSel.ids)
-    for (const m of messages ?? []) if (ids.has(m.id) && !m.seen) applyToggle(m.id, true)
-    clearSelectionKeepFocus()
-  }
-  // Esc 로 선택 해제 — 입력란·열린 대화상자·메뉴 안의 Esc 는 그쪽 용도라 건드리지 않는다.
-  const hasSelection = liveSel.ids.length > 0
+  // 일괄 읽음 — 안 읽은 행만 한 묶음으로 보낸다(낙관 갱신·무효화·실패 토스트는 한 번). 100통 상한은 runBulk 가 지킨다.
+  const markSelectedRead = () =>
+    runBulk((idList) => {
+      const ids = new Set(idList)
+      const unread = (messages ?? []).filter((m) => ids.has(m.id) && !m.seen)
+      if (unread.length === 0) return
+      // 「안 읽은 메일만」 보기·유지 스냅샷 처리는 한 통 읽음(applyToggle)과 같게 — 실패한 통만 이전 값으로 되돌린다.
+      const prevKept = new Map(unread.map((m) => [m.id, keptRows?.get(m.id)]))
+      for (const m of unread) if (prevKept.get(m.id) || view.unreadOnly) putKept(m.id, { ...m, seen: true })
+      bulkRead.mutate(
+        unread.map((m) => m.id),
+        {
+          onSuccess: (failed) => {
+            if (failed.length === 0) return
+            setKept((k) => {
+              if (k.key !== keepKey) return k
+              const rows = new Map(k.rows)
+              for (const id of failed) {
+                const prev = prevKept.get(id)
+                if (prev) rows.set(id, prev)
+                else rows.delete(id)
+              }
+              return { key: keepKey, rows }
+            })
+          },
+        },
+      )
+    })
+  // Esc 로 선택 해제 — 열린 확인 창·메뉴·드롭다운(이 Esc 는 그것을 닫는 데 쓰인다)·한글 조합·글자 입력칸·select 의 Esc 는 건드리지 않는다.
+  // 보이지 않는 선택(터치 셸)에는 처리기를 달지 않는다(selectable).
+  const hasSelection = selectable && liveSel.ids.length > 0
   useEffect(() => {
     if (!hasSelection) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
-      const t = e.target
-      if (t instanceof Element && t.closest('input:not([type=checkbox]),textarea,[contenteditable]:not([contenteditable=false]),[role=dialog],[role=menu]')) return
+      if (!isPlainEscape(e) || isEscapeForInnerOverlay(e)) return
+      if (isTextEntryTarget(e.target) || e.target instanceof HTMLSelectElement) return
       setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
     }
     window.addEventListener('keydown', onKey)
@@ -2477,7 +2532,7 @@ function MailInbox() {
                     onClear={clearSelectionKeepFocus}
                   />
                 )}
-                <div ref={setListScrollEl} data-testid="mail-list-scroll" tabIndex={-1} className="flex-1 overflow-y-auto outline-none" {...longPress}>
+                <div ref={setListScroll} data-testid="mail-list-scroll" tabIndex={-1} className="flex-1 overflow-y-auto outline-none" {...longPress}>
                   {messages.map((m) => (
                     <MessageRow
                       key={m.id}
