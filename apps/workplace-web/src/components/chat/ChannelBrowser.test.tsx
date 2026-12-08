@@ -133,6 +133,30 @@ describe('ChannelBrowser 조회 실패', () => {
     expect(screen.queryByTestId('channel-browser-error')).not.toBeInTheDocument()
   })
 
+  // 다시 시도 성공 뒤 초점(WP-2568 리뷰 후속) — 초점 받을 조작 요소가 없으면 body 로 떨어지지 않고 검색 칸으로 간다.
+  test('다시 시도 성공 뒤 참여할 채널이 있으면 첫 「참여」로, 모두 참여 중이면 검색 칸으로 초점이 간다', async () => {
+    let calls = 0
+    const { user } = renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      handlers: [
+        http.get(DISCOVER, () => {
+          calls += 1
+          if (calls === 1 || calls === 3) return HttpResponse.json({ message: 'boom' }, { status: 500 })
+          if (calls === 2) return HttpResponse.json([createChannel({ id: 7, name: '일반', member: false })])
+          return HttpResponse.json([createChannel({ id: 8, name: '공지', member: true })])
+        }),
+      ],
+    })
+
+    await user.click(await screen.findByTestId('channel-browser-error-retry'))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('channel-browser-join-7')))
+
+    // 새 검색어로 다시 실패 → 다시 시도 → 모두 「참여 중」이라 조작 요소가 없다
+    fireEvent.change(screen.getByTestId('channel-browser-search'), { target: { value: '공지' } })
+    await user.click(await screen.findByTestId('channel-browser-error-retry'))
+    await screen.findByTestId('channel-browser-row-8')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('channel-browser-search')))
+  })
+
   test('다시 부르는 동안에도 안내를 유지한다', async () => {
     let calls = 0
     const retryResponse = gate()

@@ -36,6 +36,12 @@ export function ChannelBrowser({
   const join = useJoinChannel()
   // 「검색어 지우기」 단추는 목록이 돌아오면 사라지므로, 누른 뒤 포커스를 검색 칸으로 옮겨 키보드 사용자가 바로 이어 입력하게 한다.
   const searchRef = useRef<HTMLInputElement>(null)
+  // 결과 영역 — 다시 시도가 성공한 뒤 초점을 받을 조작 요소(「참여」·「검색어 지우기」)가 있는지 본다.
+  const resultsRef = useRef<HTMLDivElement>(null)
+  // 다시 시도 성공 뒤 초점 자리(WP-2568 리뷰 후속) — 결과에 조작 요소가 있으면 null 로 LoadErrorState 기본 순서(첫 조작 요소)를 따르고,
+  // 0건 안내뿐이거나 모두 「참여 중」이라 없으면 검색 칸으로 보낸다 — 그대로 두면 초점이 body 로 떨어진다.
+  const focusAfterRetry = () =>
+    resultsRef.current?.querySelector('button:not([disabled])') ? null : searchRef.current
   // 조회에 실제로 쓰인 검색어(공백 제거) — 0건 문구를 가르는 기준. 입력 중인 query 가 아니라 debounced 라서 결과와 문구가 어긋나지 않는다.
   const term = debounced.trim()
 
@@ -54,17 +60,18 @@ export function ChannelBrowser({
           placeholder="채널 이름으로 검색"
           aria-label="채널 검색"
         />
-        <div className="max-h-80 space-y-1 overflow-y-auto">
+        <div ref={resultsRef} className="max-h-80 space-y-1 overflow-y-auto">
           {failed && (
             <LoadErrorState
               title="채널 목록을 불러오지 못했습니다"
               queries={[discover]}
               testId="channel-browser-error"
               className="py-8"
+              focusAfterRetry={focusAfterRetry}
             />
           )}
           {/* 실패 중엔 channels 가 없어 0건·목록은 저절로 안 그려진다 — 다시 부르는 동안 isLoading 이 참이 되는 로딩 문구만 막는다. */}
-          {!failed && discover.isLoading &&<div className="px-1 text-sm text-muted-foreground">불러오는 중…</div>}
+          {!failed && discover.isLoading && <div className="px-1 text-sm text-muted-foreground">불러오는 중…</div>}
           {/* 0건 — 검색어가 있으면 「검색 결과 없음」(공용 ListEmptyState + 검색어 지우기, 연락처 화면과 같은 모양), 없으면 「공개 채널 없음」으로 가른다(WP-2462, 디자인 시스템 06 §B).
               공백만 입력한 경우는 검색어 없음으로 본다 — trim 한 값(term)으로 유무를 판단한다. */}
           {channels?.length === 0 &&
