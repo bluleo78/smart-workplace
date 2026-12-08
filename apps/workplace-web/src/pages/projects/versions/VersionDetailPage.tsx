@@ -18,7 +18,7 @@ import { useProject } from '../../../hooks/queries/useProjects';
 import { useVersionIssues, useVersions, type VersionIssueKind } from '../../../hooks/queries/useVersions';
 import { buildVersionDetailContext } from '../../../lib/aiScreenContext/builders/version';
 import { kstDateKey } from '../../../lib/formatters';
-import { peopleSummary } from '../../../lib/userStatus';
+import { peopleLabel } from '../../../lib/userStatus';
 import {
   alsoInOtherVersions,
   daysLeftLabel,
@@ -238,9 +238,7 @@ function IssueRow({
 }) {
   const also = showAlso ? alsoInOtherVersions(it, versionId) : [];
   // 정지된 첫 담당자는 「(비활성)」 꼬리(WP-1080 — 작업 목록·담당자 칸과 같은 표기), 「외 N」에 묶인 정지된 사람은 「(비활성 n)」(WP-1100)
-  const { first, others, othersInactive } = peopleSummary(it.assignees);
-  const assignee =
-    first === null ? null : others === 0 ? first : [`${first} 외 ${others}`, othersInactive].filter(Boolean).join(' ');
+  const assignee = peopleLabel(it.assignees);
   return (
     <li>
       <Link

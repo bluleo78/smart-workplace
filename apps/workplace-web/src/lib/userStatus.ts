@@ -34,6 +34,17 @@ export function peopleSummary(users: readonly { name: string; active?: boolean }
   };
 }
 
+/**
+ * 사람 요약 한 줄 — 「첫 사람」, 「첫 사람 외 N」, 「첫 사람 외 N (비활성 n)」. 없으면 null.
+ * 버전 상세·사이클 상세의 담당자 칸이 같은 표기를 쓰도록 한 곳에 둔다.
+ */
+export function peopleLabel(users: readonly { name: string; active?: boolean }[]): string | null {
+  const { first, others, othersInactive } = peopleSummary(users);
+  if (first === null) return null;
+  if (others === 0) return first;
+  return [`${first} 외 ${others}`, othersInactive].filter(Boolean).join(' ');
+}
+
 /** 사람 요약의 표시 이름 — 비활성이면 「이름 (비활성)」. */
 export function displayNameWithStatus(u: { name: string; active?: boolean }): string {
   return withInactiveSuffix(u.name, isInactiveUser(u));

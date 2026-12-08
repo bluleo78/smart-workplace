@@ -85,6 +85,8 @@ export function issueTargets(pk: string, ids?: number[]): InvalidationTarget[] {
     { queryKey: ['issue-drive-links', pk] },
     { queryKey: ['issueCycles', pk] },
     { queryKey: ['cycleProgress', pk] },
+    // 사이클 상세 결과(WP-2504) — 이슈가 끝나거나 사이클 연결이 바뀌면 완료·이월 칸이 달라진다.
+    { queryKey: ['cycleReview', pk] },
     { queryKey: ['versions', pk] }, // 버전 진행 막대·상세 이슈 목록(WP-888) — 이슈 상태·수정 버전이 바뀌면 달라진다
     // 내 작업 개요·홈 위젯 어제/오늘(WP-1484) — 닫기·마감·담당이 바뀌면 숫자와 목록이 달라진다. prefix 라 개요(기간·칸별)와 today 를 함께 다시 받는다.
     { queryKey: ['me-overview'] },
@@ -171,6 +173,7 @@ const RULES: Record<string, Rule> = {
   cycle: configRule((pk) => [
     { queryKey: ['cycles', pk] },
     { queryKey: ['cycleProgress', pk] },
+    { queryKey: ['cycleReview', pk] },
     { queryKey: ['issueCycles', pk] },
   ]),
   'field-def': configRule((pk) => [{ queryKey: ['customFields', pk] }]),

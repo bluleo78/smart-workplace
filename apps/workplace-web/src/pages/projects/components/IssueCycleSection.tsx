@@ -6,9 +6,10 @@ import { useDroppable } from '@dnd-kit/core';
 import { ChevronRight } from 'lucide-react';
 import { useEffect, useId, useMemo } from 'react';
 
+import { CYCLE_STATUS_BADGE_TYPE } from '@/components/cycle/cycleStatusBadge';
 import { LoadErrorState } from '@/components/LoadErrorState';
 import { LoadMoreFooter } from '@/components/ui/load-more-footer';
-import { StatusBadge, type StatusBadgeType } from '@/components/ui/status-badge';
+import { StatusBadge } from '@/components/ui/status-badge';
 import { TableSkeletonRows } from '@/components/ui/table-skeleton';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { LIST_HEAD_CELL_CLASS, LIST_ID_HEAD_INDENT_CLASS } from '@/lib/listStyles';
@@ -44,13 +45,6 @@ import { type HeadSort, SortableTh } from './IssueSortHeader';
 // 화면 왼쪽에 붙어 보이게(WP-270). 100cqw = 목록 바깥 컨테이너(IssueCycleGroupedList)의 보이는 폭, 2px·0.75rem = 구간 테두리·왼쪽 여백.
 // 모바일은 그 @container 가 없고(열 선택·가로 스크롤 없음) cqw 가 뷰포트 폭으로 풀려 구간보다 넓어지므로 클래스를 주지 않는다.
 const sectionVisible = (isMobile: boolean) => (isMobile ? undefined : 'sticky left-0 w-[calc(100cqw_-_2px_-_0.75rem)]');
-
-// 상태 배지 의미 — 디자인 시스템 StatusBadge 매핑(진행 중=info, 예정=pending, 완료=inactive).
-const STATUS_BADGE_TYPE: Record<string, StatusBadgeType> = {
-  ACTIVE: 'info',
-  PLANNED: 'pending',
-  COMPLETED: 'inactive',
-};
 
 // 기간 짧은 표기(모바일) — yyyy-MM-dd → M/D. 좁은 헤더에서 기간·진행률을 한 줄에 담기 위함.
 function shortDate(d: string | null): string {
@@ -272,7 +266,7 @@ export function IssueCycleSection({
             </span>
             {cycle && (
               <StatusBadge
-                type={STATUS_BADGE_TYPE[cycle.status] ?? 'unknown'}
+                type={CYCLE_STATUS_BADGE_TYPE[cycle.status] ?? 'unknown'}
                 className="shrink-0"
                 data-testid={`list-cycle-badge-${def.key}`}
               >

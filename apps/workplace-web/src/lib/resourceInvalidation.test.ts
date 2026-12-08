@@ -21,6 +21,14 @@ describe('issue 변경 → 키 링크 상태 캐시(WP-2102)', () => {
   });
 });
 
+describe('issue 변경 → 사이클 상세 결과(WP-2504)', () => {
+  it('이슈가 바뀌면 사이클 결과([cycleReview, pk])만 무효화하고 사이클 목록([cycles, pk])은 건드리지 않는다', () => {
+    const keys = invalidationTargets({ resource: 'issue', op: 'updated', projectKey: 'EX', issueNumber: 21 }).map((t) => t.queryKey);
+    expect(keys).toContainEqual(['cycleReview', 'EX']);
+    expect(keys).not.toContainEqual(['cycles', 'EX']);
+  });
+});
+
 describe('invalidationTargets', () => {
   it('workflow-run → 정의·이슈 id 가 있으면 그 실행 상세·목록·건수·노드 방문·내 차례·이슈 카드·AI 작업을 무효화한다(WP-2289)', () => {
     const keys = invalidationTargets({ resource: 'workflow-run', op: 'updated', ids: [7], workflowId: 3, issueId: 11, projectKey: 'WP' }).map((t) => t.queryKey);
@@ -229,10 +237,11 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
     expect(keysOf('project-status', 'updated')).not.toContainEqual(['savedViews', 'EX']);
   });
 
-  it('cycle 수정·삭제 → cycles·cycleProgress·issueCycles + 이슈 값 대상', () => {
+  it('cycle 수정·삭제 → cycles·cycleProgress·cycleReview·issueCycles + 이슈 값 대상', () => {
     expect(keysOf('cycle', 'deleted')).toEqual([
       ['cycles', 'EX'],
       ['cycleProgress', 'EX'],
+      ['cycleReview', 'EX'],
       ['issueCycles', 'EX'],
       ['issues', 'search', 'EX'],
       ['issues', 'EX'],
@@ -240,7 +249,7 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
       ['all-issues'],
       ['watched-issues'],
     ]);
-    expect(keysOf('cycle', 'created')).toEqual([['cycles', 'EX'], ['cycleProgress', 'EX'], ['issueCycles', 'EX']]);
+    expect(keysOf('cycle', 'created')).toEqual([['cycles', 'EX'], ['cycleProgress', 'EX'], ['cycleReview', 'EX'], ['issueCycles', 'EX']]);
   });
 
   it('saved-view → savedViews + pinnedViews', () => {

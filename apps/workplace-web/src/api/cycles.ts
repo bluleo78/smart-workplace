@@ -6,6 +6,7 @@ import type {
   CycleProgress,
   CycleRequest,
   CycleResponse,
+  CycleReviewResponse,
   CycleSummary,
   MoveIssueCycleResult,
 } from '../types/cycle';
@@ -95,5 +96,11 @@ export async function completeCycle(
     `/projects/${projectKey}/cycles/${cycleId}/complete`,
     body,
   );
+  return data;
+}
+
+// 사이클 결과(기간 안 완료·이월) 조회 — 멤버 권한(WP-2504).
+export async function fetchCycleReview(projectKey: string, cycleId: number): Promise<CycleReviewResponse> {
+  const { data } = await client.get<CycleReviewResponse>(`/projects/${projectKey}/cycles/${cycleId}/review`);
   return data;
 }

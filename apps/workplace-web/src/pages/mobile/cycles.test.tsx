@@ -1,7 +1,7 @@
 // 모바일 사이클 목록(WP-197) — 페이지 테스트(WP-981).
-// ⋯ → 액션 시트 → 삭제(취소는 유지·확인은 DELETE)와 행 탭 → 그 사이클로 필터된 이슈 목록 이동은 요청·주소라
+// ⋯ → 액션 시트 → 삭제(취소는 유지·확인은 DELETE)와 행 탭 → 사이클 상세 화면 이동(WP-2504)은 요청·주소라
 // e2e/pages/mobile/cycles.spec.ts 에서 옮겼다. 2줄 요약 말줄임·⋯ 44px 같은 기하는 그 E2E 가 지킨다.
-// 앱 셸을 보지 않으므로 사이클 화면만 renderScreen 으로 띄운다 — 행 탭 뒤 이슈 목록은 그리지 않고 이동 주소만 본다(WP-1002).
+// 앱 셸을 보지 않으므로 사이클 화면만 renderScreen 으로 띄운다 — 행 탭 뒤 상세 화면은 그리지 않고 이동 주소만 본다(WP-1002).
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
@@ -66,12 +66,11 @@ test('메타 글 끝에 「담은 양 34/40시간」이 붙는다 (WP-2308)', as
   expect((await screen.findByTestId('cycle-row-meta-1')).textContent).toMatch(/ · 담은 양 34\/40시간$/)
 })
 
-test('행을 누르면 그 사이클로 필터된 이슈 목록으로 간다', async () => {
+test('행을 누르면 그 사이클의 상세 화면으로 간다 (WP-2504)', async () => {
   const { user, location } = renderMobileRoute('/projects/:key/cycles', <InProjectTabs><CyclesPage /></InProjectTabs>, { path: `/projects/${KEY}/cycles`, handlers: handlers([]) })
   const row = await screen.findByTestId('cycle-row-1')
   await user.click(within(row).getByRole('link'))
-  await waitFor(() => expect(new URLSearchParams(location().split('?')[1]).get('cycle')).toBe('1'))
-  expect(location().startsWith(`/projects/${KEY}/issues?`)).toBe(true)
+  await waitFor(() => expect(location()).toBe(`/projects/${KEY}/cycles/1`))
 })
 
 test('⋯ 시트의 「사이클 완료」는 진행 중 사이클에만 있고, 누르면 완료 창이 열린다 (WP-1578)', async () => {
