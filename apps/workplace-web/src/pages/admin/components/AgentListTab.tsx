@@ -2,7 +2,7 @@
 // 화면에는 목록과 지금 해야 할 일(공통 비서 지정 배너 — 0건 추가 안내는 표 빈 행, WP-2476)만 두고, 왜·주의는 매뉴얼 15장 도움말 절(agents.list 층, WP-1507)로 옮겼다.
 
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { TableEmptyRow } from '@/components/ui/table-empty';
 import { formatDateOnly } from '@/lib/formatters';
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea';
+import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
 
 import { AvatarPicture } from '../../../components/users/AvatarPicture';
 import { useAgentAccounts } from '../../../hooks/queries/useAgentAccounts';
@@ -18,7 +19,6 @@ import { useAgentRuntimeSummaries } from '../../../hooks/queries/useAgentRuntime
 import { useAgents } from '../../../hooks/queries/useAgents';
 import { useWorkspaceAssistant } from '../../../hooks/queries/useAssistant';
 import { type AssistantDesignationBanner, assistantDesignationBanner } from '../../../lib/agentAssistantBanner';
-import { CLICKABLE_ROW_FOCUS_RING, clickableRowProps } from '../../../lib/clickableRowProps';
 import type { AgentResponse } from '../../../types/agent';
 import type { AgentAccountResponse } from '../../../types/agentAccount';
 import { AgentAccountCell, AgentRunLocationCell, AgentRunModeCell, AgentRunStateCell, AgentRuntimeMetaBadge } from './AgentRuntimeCell';
@@ -151,9 +151,11 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
               (agents.data ?? []).map((a) => (
                 <TableRow
                   key={a.id}
-                  className={`cursor-pointer ${CLICKABLE_ROW_FOCUS_RING}`}
+                  className="cursor-pointer"
                   data-testid={`agent-row-${a.id}`}
-                  {...clickableRowProps(() => navigate(`/settings/agents/${a.id}`), `${a.name} 상세 보기`)}
+                  // WP-2529: 행은 포커스 대상(tabindex·aria-label)이 아니다 — 마우스는 행 클릭,
+                  // 키보드·스크린 리더는 이름 링크가 진입점(RoleListPage 와 같은 방식)
+                  onClick={() => navigate(`/settings/agents/${a.id}`)}
                 >
                   <TableCell>
                     <div className="flex items-start gap-2.5 md:items-center">
@@ -168,7 +170,15 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
                         </AvatarPicture>
                       </span>
                       <div className="min-w-0">
-                        <span className="font-medium break-words whitespace-normal md:whitespace-nowrap">{a.name}</span>
+                        {/* 행 onClick 과 겹쳐 두 번 이동하지 않게 전파를 막는다. 링크 글자 = 이름 그대로(낭독기 「이름, 링크」).
+                            overflow 를 자르는 부모가 없어 포커스 링이 잘리지 않는다(WP-2529) */}
+                        <Link
+                          to={`/settings/agents/${a.id}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className={`font-medium break-words whitespace-normal md:whitespace-nowrap ${ROW_ENTRY_LINK_CLASS}`}
+                        >
+                          {a.name}
+                        </Link>
                         {/* 사용 중지된 AI(삭제 때 기록이 남아 정지된 경우 포함, WP-705) — 상세의 「사용」으로 다시 쓸 수 있다. */}
                         {!a.isActive && (
                           <Badge variant="secondary" className="ml-2 align-middle" data-testid={`agent-inactive-${a.id}`}>

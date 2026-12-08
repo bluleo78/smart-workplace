@@ -1878,7 +1878,35 @@ test('기본 정보 — 저장이 도는 동안 이름 끝에 친 띄어쓰기�
   expect(screen.getByTestId('agent-name-input')).toHaveValue('새이름 v2')
 })
 
-test('에이전트 목록 행은 키보드 포커스 때 안쪽 2px 링을 보인다 (WP-2477)', async () => {
+test('에이전트 이름이 상세 링크이고 행에는 tabindex·aria-label 이 없다 (WP-2529)', async () => {
+  // 키보드·스크린 리더 진입점은 이름 링크 — 행은 포커스 대상이 아니다(RoleListPage 와 같은 방식)
   await renderAgents()
-  expect(screen.getByTestId('agent-row-100')).toHaveClass('focus-visible:outline-none', 'focus-visible:ring-2', 'focus-visible:ring-inset', 'focus-visible:ring-ring')
+  const row = screen.getByTestId('agent-row-100')
+  const link = within(row).getByRole('link')
+  expect(link).toHaveAttribute('href', '/settings/agents/100')
+  expect(link).toHaveClass('focus-visible:outline-none', 'focus-visible:ring-2', 'focus-visible:ring-ring')
+  expect(row).not.toHaveAttribute('tabindex')
+  expect(row).not.toHaveAttribute('aria-label')
+})
+
+test('에이전트 이름 링크를 ctrl 클릭하면 행 클릭으로 이동하지 않는다 (WP-2529)', async () => {
+  // ctrl 클릭은 브라우저가 새 탭으로 여는 동작 — 행 onClick 이 끼어들어 현재 탭이 이동하면 안 된다
+  const api = agentApi()
+  const { user, location } = renderScreen(<Screens />, { path: '/settings/agents', handlers: api.handlers })
+  const link = within(await screen.findByTestId('agent-row-100')).getByRole('link')
+  await user.keyboard('{Control>}')
+  await user.click(link)
+  await user.keyboard('{/Control}')
+  expect(location()).toBe('/settings/agents')
+})
+
+test('에이전트 이름 링크 클릭은 한 번만 이동한다 (WP-2529)', async () => {
+  const api = agentApi()
+  const { user, location } = renderScreen(<Screens />, { path: '/settings/agents', handlers: api.handlers })
+  const link = within(await screen.findByTestId('agent-row-100')).getByRole('link')
+  const before = window.history.length
+  await user.click(link)
+  await waitFor(() => expect(location()).toBe('/settings/agents/100'))
+  // 링크 클릭이 행 onClick 과 겹쳐 두 번 이동하지 않는다
+  expect(window.history.length - before).toBe(1)
 })

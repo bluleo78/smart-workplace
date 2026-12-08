@@ -12,6 +12,7 @@ import { TableEmptyRow } from '@/components/ui/table-empty';
 import { TableSkeletonRows } from '@/components/ui/table-skeleton';
 import { useClearOnFormChange } from '@/hooks/useClearOnFormChange';
 import { extractApiError, handleApiError } from '@/lib/api-error';
+import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
 import { iGa } from '@/lib/utils';
 
 import { rolesApi } from '../../api/roles';
@@ -184,7 +185,7 @@ export default function RoleListPage() {
                     <Link
                       to={to}
                       onClick={(e) => e.stopPropagation()}
-                      className="break-all rounded hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className={`break-all ${ROW_ENTRY_LINK_CLASS}`}
                     >
                       {role.name}
                     </Link>

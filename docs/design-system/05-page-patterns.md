@@ -134,11 +134,19 @@ export default function XxxListPage() {
               data.content.map((row) => (
                 <TableRow
                   key={row.id}
-                  className={`cursor-pointer hover:bg-muted/50 transition-colors row-hover ${CLICKABLE_ROW_FOCUS_RING}`}
-                  // 공용 clickableRowProps(@/lib/clickableRowProps) — tabIndex·Enter/Space·클릭·aria-label 을 붙이고 role 은 붙이지 않는다
-                  {...clickableRowProps(() => navigate(`/settings/xxx/${row.id}`), `${row.name} 상세 보기`)}
+                  className="cursor-pointer hover:bg-muted/50 transition-colors row-hover"
+                  // 행은 마우스 클릭만 받는다 — 키보드·스크린 리더 진입점은 이름 링크
+                  onClick={() => navigate(`/settings/xxx/${row.id}`)}
                 >
-                  <TableCell className="font-medium">{row.name}</TableCell>
+                  <TableCell className="font-medium">
+                    <Link
+                      to={`/settings/xxx/${row.id}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className={ROW_ENTRY_LINK_CLASS}
+                    >
+                      {row.name}
+                    </Link>
+                  </TableCell>
                   <TableCell>
                     <Badge variant={row.active ? 'default' : 'secondary'}>
                       {row.active ? '활성' : '비활성'}
@@ -175,7 +183,7 @@ export default function XxxListPage() {
 구조/간격 노트:
 
 - 컨테이너 간격은 `space-y-6` (제목 → 검색 → 테이블 → 페이지네이션).
-- 행 클릭은 `cursor-pointer hover:bg-muted/50` + **반드시 키보드 접근성**을 같이 둔다 — 공용 `clickableRowProps`(tabIndex·Enter/Space·aria-label)와 포커스 링 `CLICKABLE_ROW_FOCUS_RING` 을 쓴다. `<tr>` 에 `role="button"` 은 붙이지 않는다 — button 은 자손을 접근성 트리에서 지워 칸(cell)·행(row)이 사라진다(WP-2525). 행 안에 버튼·링크가 있으면 이 방식 대신 이름 링크를 진입점으로 둔다(RoleListPage, WP-1555).
+- 행 클릭은 `cursor-pointer hover:bg-muted/50` 로 마우스 편의만 주고, **키보드 접근성은 행이 아니라 진입점 요소가 맡는다** — 이름 `<Link>`(상세가 대화상자면 액션 `<button>`)에 `e.stopPropagation()`(행 onClick 과 두 번 이동 방지)과 공용 클래스 `ROW_ENTRY_LINK_CLASS`(`@/lib/rowEntryLink`) 를 둔다(RoleListPage WP-1555, WP-2529). `<tr>` 에 `role="button"`·tabIndex 는 붙이지 않는다 — button 은 자손을 접근성 트리에서 지워 칸(cell)·행(row)이 사라진다(WP-2525). 링크가 `overflow-hidden`/`truncate` 컨테이너 안이면 `truncate` 를 링크 자신에 둔다(`inline-block max-w-full truncate`) — 아니면 포커스 링(box-shadow)이 잘린다.
 - 검색은 `useDebounceValue(value, 300)` 로 디바운스하고, 검색이 바뀌면 `page` 를 0 으로 리셋.
 - 로딩=`TableSkeletonRows`, 빈/검색 0건=`TableEmptyRow` 로 통일(자세한 상태 처리는 [06-feedback-states.md](./06-feedback-states.md)).
 - 제목 타이포는 어드민/설정 영역에서 `text-[28px] leading-[36px] font-semibold tracking-tight` 를 쓴다.

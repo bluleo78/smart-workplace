@@ -71,18 +71,21 @@ test.describe('/settings/audit-logs — 검색칸 입력·빈 결과 폭·키보
     expect(scroll).toBeLessThanOrEqual(client + 1);
   });
 
-  // #810 — 행이 클릭 전용이라 키보드로는 상세 다이얼로그를 열 수 없었다.
-  test('감사 로그 행을 키보드(Tab+Enter)로 상세 다이얼로그를 열 수 있다 (#810)', { tag: '@input' }, async ({ adminPage: page }) => {
+  // #810 — 행이 클릭 전용이라 키보드로는 상세 다이얼로그를 열 수 없었다. WP-2529: 진입점은 액션 버튼, 닫으면 포커스가 그 버튼으로 돌아온다.
+  test('감사 로그 액션 버튼을 키보드(Enter)로 상세 다이얼로그를 열고 Escape 로 닫으면 포커스가 돌아온다 (#810, WP-2529)', { tag: '@input' }, async ({ adminPage: page }) => {
     await setupAdminAuth(page);
     await setupCapturedAuditLogMocks(page);
 
     await page.goto('/settings/audit-logs');
-    const row = page.getByRole('row', { name: 'testuser — 생성 상세 보기' }).first();
-    await expect(row).toBeVisible();
+    const button = page.getByRole('row').filter({ hasText: 'testuser' }).getByRole('button', { name: /^생성 — testuser/ }).first();
+    await expect(button).toBeVisible();
 
     await expect(page.getByRole('heading', { name: '감사 로그 상세' })).toHaveCount(0);
-    await row.focus();
+    await button.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { name: '감사 로그 상세' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('heading', { name: '감사 로그 상세' })).toHaveCount(0);
+    await expect(button).toBeFocused();
   });
 });

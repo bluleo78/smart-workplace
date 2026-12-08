@@ -82,7 +82,7 @@ export function IssueAttachmentDropzone({
       // Enter·Space 는 클릭과 같게 — Space 의 페이지 스크롤을 막으려 기본 동작을 먼저 취소하고,
       // 키를 누르고 있어 오는 반복(repeat)은 토스트·선택창이 연달아 뜨지 않게 무시한다.
       // Ctrl·Alt·Meta 를 함께 누른 키는 다른 단축키라 건드리지 않는다(네이티브 버튼과 같게).
-      // (공용 clickableRowProps 는 ref 를 쓰는 activate 를 렌더 중에 넘기면 react-hooks/refs 에 걸려 쓰지 않는다.)
+      // (핸들러를 공용 함수로 빼지 않고 여기에 직접 둔다 — ref 를 쓰는 activate 를 렌더 중에 넘기면 react-hooks/refs 에 걸린다. WP-2529)
       onKeyDown={(e) => {
         // 드롭존 자신에서 누른 키만 받는다 — 지금 자식(숨은 input·span)은 초점을 받지 않지만, 나중에 초점 받는
         // 자식이 생기면 그 키를 가로채 기본 동작을 취소하고 드롭존이 대신 열리지 않게 미리 막는다(WP-1555 와 같은 이유).
