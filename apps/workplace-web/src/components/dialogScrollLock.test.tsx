@@ -91,6 +91,22 @@ describe("대화상자 스크롤 잠금 스타일", () => {
     expect(hasScrollLockStyle()).toBe(false);
   });
 
+  it("다른 대화상자가 이미 잠근 뒤 연 대화상자는 먼저 연 창이 닫혀도 잠금을 이어 쥔다", () => {
+    // 겹쳐 열기: 스크롤되는 문서에서 A 가 body 를 잠그면(실제 브라우저에서는 잠금 style 로 body overflow hidden)
+    // B 를 열 때 문서가 「스크롤 안 됨」으로 보인다 — 그래도 B 는 잠금에 참여해야 A 가 먼저 닫혀도 뒤 페이지가 잠긴 채다.
+    vi.spyOn(document.documentElement, "scrollHeight", "get").mockReturnValue(2000);
+    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(800);
+    const first = render(cases[0][1]());
+    expect(document.body.hasAttribute("data-scroll-locked")).toBe(true);
+    document.body.style.overflowY = "hidden";
+
+    render(cases[1][1]());
+    first.unmount();
+
+    expect(document.body.hasAttribute("data-scroll-locked")).toBe(true);
+    expect(hasScrollLockStyle()).toBe(true);
+  });
+
   it("가로로만 스크롤되는 문서도 원래대로 잠근다", () => {
     vi.spyOn(document.documentElement, "scrollWidth", "get").mockReturnValue(2000);
     vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);

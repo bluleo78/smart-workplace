@@ -2,7 +2,7 @@ diff --git a/dist/index.js b/dist/index.js
 index ce328f1bc67710ca5c3bf303d552ba7be0b87a2e..7c3c1fa530f786d9c60bd70836ab185c53a81c83 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -154,10 +154,22 @@ var DialogOverlayImpl = React.forwardRef(
+@@ -154,10 +154,25 @@ var DialogOverlayImpl = React.forwardRef(
    (props, forwardedRef) => {
      const { __scopeDialog, ...overlayProps } = props;
      const context = useDialogContext(OVERLAY_NAME, __scopeDialog);
@@ -11,6 +11,9 @@ index ce328f1bc67710ca5c3bf303d552ba7be0b87a2e..7c3c1fa530f786d9c60bd70836ab185c
 +    // 넘침(세로·가로)이 있어도 html·body 가 overflow hidden/clip 이면 문서는 스크롤되지 않는다 — 넘칠 때만 계산 스타일을 읽는다.
 +    const [documentScrolls] = React.useState(() => {
 +      if (typeof document === "undefined") return false;
++      // 다른 대화상자가 이미 잠갔으면(body overflow hidden 이라 「스크롤 안 됨」으로 보인다) 스크롤되는 문서로 보고 잠금에 함께한다 —
++      // 빠지면 먼저 연 창이 닫힐 때 이 창이 열린 채 뒤 페이지 잠금이 풀린다.
++      if (document.body.hasAttribute("data-scroll-locked")) return true;
 +      const root = document.documentElement;
 +      const scrollable = (axis) => [root, document.body].every((el) => {
 +        const overflow = getComputedStyle(el)[axis];
@@ -30,7 +33,7 @@ diff --git a/dist/index.mjs b/dist/index.mjs
 index 13581033b5a5635796d4cf492f0828e853d011c4..30902ea0585c44585502afbe7e5a688ed5065050 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -102,10 +102,22 @@ var DialogOverlayImpl = React.forwardRef(
+@@ -102,10 +102,25 @@ var DialogOverlayImpl = React.forwardRef(
    (props, forwardedRef) => {
      const { __scopeDialog, ...overlayProps } = props;
      const context = useDialogContext(OVERLAY_NAME, __scopeDialog);
@@ -39,6 +42,9 @@ index 13581033b5a5635796d4cf492f0828e853d011c4..30902ea0585c44585502afbe7e5a688e
 +    // 넘침(세로·가로)이 있어도 html·body 가 overflow hidden/clip 이면 문서는 스크롤되지 않는다 — 넘칠 때만 계산 스타일을 읽는다.
 +    const [documentScrolls] = React.useState(() => {
 +      if (typeof document === "undefined") return false;
++      // 다른 대화상자가 이미 잠갔으면(body overflow hidden 이라 「스크롤 안 됨」으로 보인다) 스크롤되는 문서로 보고 잠금에 함께한다 —
++      // 빠지면 먼저 연 창이 닫힐 때 이 창이 열린 채 뒤 페이지 잠금이 풀린다.
++      if (document.body.hasAttribute("data-scroll-locked")) return true;
 +      const root = document.documentElement;
 +      const scrollable = (axis) => [root, document.body].every((el) => {
 +        const overflow = getComputedStyle(el)[axis];
