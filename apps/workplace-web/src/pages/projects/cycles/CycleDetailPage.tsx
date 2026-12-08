@@ -100,7 +100,7 @@ function CycleDetail({ projectKey: key, cycleId }: { projectKey: string; cycleId
   // 유형 목록을 못 받으면 전부 「유형 없음」으로 묶여 유형이 없는 것처럼 보이므로 오류를 알린다.
   const typesFailed = groupBy === 'type' && types.isError;
   const statusBadge = cycle ? (
-    <StatusBadge type={CYCLE_STATUS_BADGE_TYPE[cycle.status]}>{CYCLE_STATUS_LABEL[cycle.status] ?? cycle.status}</StatusBadge>
+    <StatusBadge type={CYCLE_STATUS_BADGE_TYPE[cycle.status] ?? 'unknown'}>{CYCLE_STATUS_LABEL[cycle.status] ?? cycle.status}</StatusBadge>
   ) : undefined;
 
   const changeGroupBy = (v: CycleGroupBy) => {
@@ -129,10 +129,16 @@ function CycleDetail({ projectKey: key, cycleId }: { projectKey: string; cycleId
           </div>
         ) : review.isLoading ? (
           <p className="text-muted-foreground">로딩 중…</p>
-        ) : review.isError || !data || !cycle ? (
+        ) : !data || !cycle ? (
+          // 받은 결과가 없을 때만 오류 화면 — 배경 재조회 실패로 이미 보던 결과를 지우지 않는다.
           <p className="text-sm text-destructive">사이클 결과를 불러오지 못했어요.</p>
         ) : (
           <div className="space-y-6">
+            {review.isError && (
+              <p className="text-sm text-muted-foreground" data-testid="cycle-refetch-error">
+                최신 결과를 불러오지 못해 이전 결과를 보여요.
+              </p>
+            )}
             <section className="space-y-2">
               {isMobile && <div data-testid="cycle-status-mobile">{statusBadge}</div>}
               <p className="text-sm text-muted-foreground" data-testid="cycle-period">

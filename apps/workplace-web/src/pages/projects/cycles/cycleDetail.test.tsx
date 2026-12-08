@@ -190,6 +190,35 @@ describe('사이클 상세', () => {
     await waitFor(() => expect(view.location()).toBe('/projects/WP/cycles'))
   })
 
+  test('다시 불러오기만 실패하면 이전 결과를 그대로 두고 작은 안내만 보인다', async () => {
+    // 첫 조회는 성공, 그 뒤 배경 재조회는 500 — 화면 전체를 오류로 바꾸지 않는다(리뷰 후속).
+    let fail = false
+    const api = cycleReviewApi(endedReview())
+    const view = renderScreen(atRoute('/projects/:key/cycles/:cycleId', <CycleDetailPage />), {
+      path: `/projects/${KEY}/cycles/7`,
+      handlers: [
+        http.get(`/api/v1/projects/${KEY}/cycles/:id/review`, () =>
+          fail ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json(endedReview()),
+        ),
+        ...api.handlers,
+        ...shellHandlers,
+      ],
+    })
+    expect(await screen.findByTestId('cycle-review-summary')).toBeInTheDocument()
+    fail = true
+    await act(() => view.queryClient.refetchQueries({ queryKey: ['cycleReview'] }))
+    expect(await screen.findByTestId('cycle-refetch-error', {}, { timeout: 5000 })).toHaveTextContent('최신 결과를 불러오지 못해 이전 결과를 보여요.')
+    expect(screen.getByTestId('cycle-review-summary')).toBeInTheDocument()
+    expect(screen.queryByText('사이클 결과를 불러오지 못했어요.')).not.toBeInTheDocument()
+  })
+
+  test('모르는 사이클 상태도 머리 배지가 깨지지 않는다', async () => {
+    const body = endedReview()
+    const odd = { ...body, cycle: { ...body.cycle, status: 'ARCHIVED' as unknown as typeof body.cycle.status } }
+    open(cycleReviewApi(odd))
+    expect(await screen.findByText('ARCHIVED')).toBeInTheDocument()
+  })
+
   test('review 500 — 불러오지 못함', async () => {
     open(cycleReviewApi(null, 500))
     expect(await screen.findByText('사이클 결과를 불러오지 못했어요.')).toBeInTheDocument()
