@@ -146,6 +146,10 @@ public class DriveFolderService {
     long opId = dsl.nextval(com.workplace.jooq.Sequences.DRIVE_TRASH_OP_SEQ);
     DriveFolderRepository.TrashedSubtree subtree =
         folders.markSubtreeFoldersTrashed(folderId, opId);
+    // 동시 요청이 먼저 지웠으면 이 요청이 지운 것이 아니다 — 404 로 끝내 롤백하고 파일 단계·알림을 건너뛴다(WP-2540).
+    if (!subtree.markedFolderIds().contains(folderId)) {
+      throw new DriveFolderNotFoundException(folderId);
+    }
     trashSubtreeFiles(List.of(subtree), List.of());
     notifier.itemsChanged(OP_DELETED, spaceId, List.of(folderId), callerId);
   }
