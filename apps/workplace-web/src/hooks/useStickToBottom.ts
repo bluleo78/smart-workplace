@@ -12,7 +12,7 @@
 //    높이만 줄고 scrollTop 은 그대로라 바닥에 있던 마지막 메시지들이 아래로 가려졌다(WP-154 후속).
 //  - 사용자가 위로 올리면(휠·터치·키·스크롤바 입력, 또는 콘텐츠 높이 변화 없이 위로 움직인 scroll 이벤트) 하단 고정을
 //    즉시 푼다 — 스트리밍으로 콘텐츠가 계속 자라도 올린 위치를 지킨다. 다시 하단 근처로 내리면 고정이 돌아온다(WP-234).
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { EntryAnchor } from '@/lib/chatEntryAnchor'
 
@@ -25,6 +25,12 @@ const SETTLE_MS = 150
 
 // 앵커 start 정렬 시 위쪽 여백(px) — 카드 테두리가 화면 위 끝에 딱 붙지 않게.
 const ANCHOR_START_GAP_PX = 8
+
+/** 스크롤 컨테이너 ref + 기준 맞추기(resync). JSX ref 로 그대로 넘길 수 있다. */
+export interface StickToBottomRef {
+  current: HTMLDivElement | null
+  resync: () => void
+}
 
 /**
  * @param initialAnchor 최초 진입 시 이동할 앵커(id + 정렬). 미전달이면 하단.
@@ -45,15 +51,26 @@ export function useStickToBottom(
 ) {
   const initialAnchorId = initialAnchor?.id
   const initialAnchorAlign = initialAnchor?.align ?? 'center'
-  const ref = useRef<HTMLDivElement | null>(null)
+  // 직전에 관측한 scrollTop·콘텐츠 높이 — 아래 scroll 판정의 기준(resync 가 쓰므로 먼저 선언).
+  const observed = useRef({ top: 0, height: 0 })
+  // resync: 다른 코드가 scrollTop 을 바꾼 직후(MessageScrollArea 가 위에 붙은 행만큼 되돌릴 때, WP-2550) 기준(observed)을 지금 값으로
+  // 맞춘다 — 그 scroll 이벤트가 ResizeObserver 보다 먼저 와 성장 전 높이로 「바닥까지 내림」(atBottomBeforeGrowth)을 오판하지 않게.
+  const [ref] = useState<StickToBottomRef>(() => {
+    const r: StickToBottomRef = {
+      current: null,
+      resync: () => {
+        if (r.current) observed.current = { top: r.current.scrollTop, height: r.current.scrollHeight }
+      },
+    }
+    return r
+  })
   // 직전 렌더 시점에 하단 근처였는지. 스크롤 이벤트로 갱신.
   const stuckRef = useRef(true)
   // 앵커를 기다리는 중(앵커 미판단이거나, 앵커 id 는 있으나 아직 DOM에 없음) — 스크롤 핸들러·ResizeObserver 가 하단으로 끌어내리지 않게 차단.
   const pendingAnchor = useRef(!!initialAnchorId || anchorPending)
 
-  // 직전에 관측한 scrollTop·콘텐츠 높이 — scroll 이벤트가 사용자가 위로 올린 것인지 판정하는 기준.
+  // observed(위)를 지금 값으로 — scroll 이벤트가 사용자가 위로 올린 것인지 판정하는 기준.
   // scroll 이벤트뿐 아니라 프로그램 스크롤(toBottom)·ResizeObserver 에서도 갱신한다.
-  const observed = useRef({ top: 0, height: 0 })
   const observe = (el: HTMLDivElement) => {
     observed.current = { top: el.scrollTop, height: el.scrollHeight }
   }
@@ -204,7 +221,7 @@ export function useStickToBottom(
       clearTimeout(settleTimer)
       for (const [type, fn] of listeners) el.removeEventListener(type, fn)
     }
-  }, [])
+  }, [ref]) // ref 는 고정 객체(useState) — 사실상 한 번만 건다
 
   // 최초 위치 잡기(1회): 앵커가 있으면 그쪽(구분선=center, 상단 캐치업 카드=start)으로, 없으면 하단으로.
   // 메시지가 비동기로 늦게 로드돼 앵커가 나중에 등장해도 놓치지 않도록,
@@ -248,7 +265,7 @@ export function useStickToBottom(
     toBottom()
     if (el.scrollHeight > el.clientHeight) initialDone.current = true // 콘텐츠 생겼을 때만 확정
     onPositioned?.() // 앵커 없이 하단으로 내림 — 짧은 대화(확정 전)도 위치는 잡혔다(WP-1471)
-  }, [depKey, initialAnchorId, initialAnchorAlign, anchorPending, onPositioned])
+  }, [ref, depKey, initialAnchorId, initialAnchorAlign, anchorPending, onPositioned])
 
   // resetKey 변경(세션 전환 등): 하단 고정으로 리셋하고 무조건 하단으로(#455).
   // stuck 여부와 무관하게 의도적 전환이므로 항상 최신 메시지를 보여준다.
@@ -285,7 +302,7 @@ export function useStickToBottom(
     ro.observe(el)
     for (const child of Array.from(el.children)) ro.observe(child)
     return () => ro.disconnect()
-  }, [depKey, resetKey])
+  }, [ref, depKey, resetKey])
 
   return ref
 }

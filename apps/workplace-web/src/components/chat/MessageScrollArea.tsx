@@ -2,8 +2,9 @@
 // ChannelPage/DmPage 의 기존 `<div className="min-h-0 flex-1 overflow-y-auto">` 를 대체.
 // older 를 주면 위쪽 끝에 이전 메시지 로더(sentinel)를 두고, 앞 페이지가 붙어도 보던 위치를 지킨다(WP-1471).
 import type { InfiniteData, UseInfiniteQueryResult } from '@tanstack/react-query'
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
+import { MessageScrollContext } from '@/components/chat/messageScrollContext'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import type { LoadMoreQuery } from '@/hooks/useLoadMoreSentinel'
 import { useStickToBottom } from '@/hooks/useStickToBottom'
@@ -99,6 +100,35 @@ export function MessageScrollArea({ depKey, initialAnchor, anchorPending, older,
       ro?.disconnect()
     }
   }, [container, saveDistance, hasOlder])
+  // 나눠 그리는 행 묶음(WP-2550 리뷰 후속)의 위치 지키기 — 묶음 커밋은 이 컴포넌트를 다시 그리지 않으므로 MessageList 가 부른다.
+  // 바닥 거리 대신 「묶음 바로 아래 행」의 화면 위치를 기준으로 삼는다 — 같은 커밋에 새 메시지가 바닥에 붙어도 그 높이를 위에 붙은
+  // 것으로 잘못 보정하지 않게. 위로 밀린 만큼만 scrollTop 을 더하고, 1px 넘게 밀렸을 때만 쓴다 — Chromium 은 앵커링이 이미
+  // 보정해 쓰지 않고, iOS 관성 스크롤도 필요 없는 쓰기로 끊지 않는다. 재 둔 묶음에서만 되돌린다(pending) — 나눠 그리기가 도중에
+  // 꺼지거나 행이 줄어 hidden 이 준 커밋은 재 두지 않았으니 건드리지 않는다.
+  const pendingAnchor = useRef<{ el: Element; top: number } | null>(null)
+  const keeper = useMemo(
+    () => ({
+      save: () => {
+        const el = stickRef.current
+        // 행은 data-message-id 를 단다(MessageRow) — 이 영역 안 첫 행이 지금 맨 위에 그려진 행, 곧 묶음이 붙을 자리 바로 아래다.
+        const anchor = el && el.clientHeight > 0 ? el.querySelector('[data-message-id]') : null
+        pendingAnchor.current = anchor ? { el: anchor, top: anchor.getBoundingClientRect().top } : null
+      },
+      restore: () => {
+        const pending = pendingAnchor.current
+        pendingAnchor.current = null
+        const el = stickRef.current
+        if (!pending || !el || !pending.el.isConnected) return
+        const shift = pending.el.getBoundingClientRect().top - pending.top
+        if (Math.abs(shift) <= 1) return
+        el.scrollTop += shift
+        // 이 프로그램 스크롤의 scroll 이벤트가 성장 전 기준으로 「바닥까지 내림」을 오판하지 않게 기준을 맞추고, 앞 페이지 되돌리기용 거리도 새로 잰다.
+        stickRef.resync()
+        saveDistance()
+      },
+    }),
+    [stickRef, saveDistance],
+  )
 
   return (
     <div ref={setRefs} className="min-h-0 flex-1 overflow-y-auto" data-testid="message-scroll-area">
@@ -115,7 +145,7 @@ export function MessageScrollArea({ depKey, initialAnchor, anchorPending, older,
           data-testid="message-older-loader"
         />
       )}
-      {children}
+      <MessageScrollContext value={keeper}>{children}</MessageScrollContext>
     </div>
   )
 }
