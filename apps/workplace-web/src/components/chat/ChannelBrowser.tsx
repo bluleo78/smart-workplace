@@ -3,6 +3,7 @@ import { Hash, SearchX } from 'lucide-react'
 import { useRef, useState } from 'react'
 
 import { ListEmptyState } from '@/components/issue/ListEmptyState'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -15,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import { useDiscoverChannels } from '@/hooks/queries/useDiscoverChannels'
 import { useJoinChannel } from '@/hooks/queries/useJoinChannel'
 import { useDebounceValue } from '@/hooks/useDebounceValue'
+import { failedWithoutData } from '@/lib/queryFailure'
 
 export function ChannelBrowser({
   open,
@@ -26,7 +28,11 @@ export function ChannelBrowser({
   const [query, setQuery] = useState('')
   const debounced = useDebounceValue(query, 300)
   // 모달 열린 동안에만 검색 호출.
-  const { data: channels, isLoading } = useDiscoverChannels(debounced, open)
+  const discover = useDiscoverChannels(debounced, open)
+  const channels = discover.data
+  // 조회 실패(WP-2568) — 데이터 없이 실패하면 안내만 보인다. 실패를 「공개 채널이 없어요.」·무한 「불러오는 중…」으로 그리면 채널이 없다고 오해한다.
+  // 다시 부르는 동안(pending)에도 안내를 유지하려 isError 대신 failedWithoutData 로 판정하고, 이미 받은 목록이 있으면(재조회 실패) 목록을 그대로 둔다.
+  const failed = failedWithoutData(discover)
   const join = useJoinChannel()
   // 「검색어 지우기」 단추는 목록이 돌아오면 사라지므로, 누른 뒤 포커스를 검색 칸으로 옮겨 키보드 사용자가 바로 이어 입력하게 한다.
   const searchRef = useRef<HTMLInputElement>(null)
@@ -49,7 +55,16 @@ export function ChannelBrowser({
           aria-label="채널 검색"
         />
         <div className="max-h-80 space-y-1 overflow-y-auto">
-          {isLoading && <div className="px-1 text-sm text-muted-foreground">불러오는 중…</div>}
+          {failed && (
+            <LoadErrorState
+              title="채널 목록을 불러오지 못했습니다"
+              queries={[discover]}
+              testId="channel-browser-error"
+              className="py-8"
+            />
+          )}
+          {/* 실패 중엔 channels 가 없어 0건·목록은 저절로 안 그려진다 — 다시 부르는 동안 isLoading 이 참이 되는 로딩 문구만 막는다. */}
+          {!failed && discover.isLoading &&<div className="px-1 text-sm text-muted-foreground">불러오는 중…</div>}
           {/* 0건 — 검색어가 있으면 「검색 결과 없음」(공용 ListEmptyState + 검색어 지우기, 연락처 화면과 같은 모양), 없으면 「공개 채널 없음」으로 가른다(WP-2462, 디자인 시스템 06 §B).
               공백만 입력한 경우는 검색어 없음으로 본다 — trim 한 값(term)으로 유무를 판단한다. */}
           {channels?.length === 0 &&

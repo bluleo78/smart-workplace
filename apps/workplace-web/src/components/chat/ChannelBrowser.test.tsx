@@ -5,6 +5,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { ChannelResponse } from '@/types/messaging'
 
@@ -73,5 +74,83 @@ describe('ChannelBrowser 빈 상태', () => {
     expect(screen.getByTestId('channel-browser-search')).toHaveFocus()
     expect(await screen.findByTestId('channel-browser-row-5')).toBeInTheDocument()
     expect(screen.queryByTestId('channel-browser-empty')).not.toBeInTheDocument()
+  })
+})
+
+// 조회 실패(WP-2568) — 실패를 「공개 채널이 없어요.」·무한 「불러오는 중…」으로 그리면 사용자가 채널이 없다고 오해한다.
+describe('ChannelBrowser 조회 실패', () => {
+  test('조회가 500 이면 실패 안내와 다시 시도를 보이고 빈 상태 문구는 없다', async () => {
+    const seen: (string | null)[] = []
+    const newKey = gate()
+    renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      handlers: [
+        http.get(DISCOVER, async ({ request }) => {
+          const q = new URL(request.url).searchParams.get('q')
+          seen.push(q)
+          // 검색어가 있는 새 키의 응답은 풀 때까지 미뤄, 새 키가 pending 인 동안과 실패한 뒤를 가른다.
+          if (q) await newKey.promise
+          return HttpResponse.json({ message: 'boom' }, { status: 500 })
+        }),
+      ],
+    })
+
+    const error = await screen.findByTestId('channel-browser-error')
+    expect(error).toHaveTextContent('채널 목록을 불러오지 못했습니다')
+    expect(screen.getByTestId('channel-browser-error-retry')).toBeInTheDocument()
+    expect(screen.queryByText('공개 채널이 없어요.')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('channel-browser-empty')).not.toBeInTheDocument()
+    expect(screen.queryByText('불러오는 중…')).not.toBeInTheDocument()
+
+    // 검색어를 바꾸면 디바운스 뒤 새 키 조회가 실제로 들어온다 — 그 응답이 오기 전엔 이전 키의 안내가 아니라 「불러오는 중…」 이다.
+    fireEvent.change(screen.getByTestId('channel-browser-search'), { target: { value: '탐색' } })
+    await waitFor(() => expect(seen).toContain('탐색'))
+    expect(await screen.findByText('불러오는 중…')).toBeInTheDocument()
+    expect(screen.queryByTestId('channel-browser-error')).not.toBeInTheDocument()
+
+    // 새 키 조회도 500 으로 끝나면 같은 안내가 보인다.
+    newKey.release()
+    expect(await screen.findByTestId('channel-browser-error')).toHaveTextContent('채널 목록을 불러오지 못했습니다')
+    expect(screen.queryByText('불러오는 중…')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('channel-browser-empty')).not.toBeInTheDocument()
+  })
+
+  test('다시 시도가 성공하면 안내가 사라지고 목록을 보인다', async () => {
+    let calls = 0
+    const { user } = renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      handlers: [
+        http.get(DISCOVER, () => {
+          calls += 1
+          return calls === 1
+            ? HttpResponse.json({ message: 'boom' }, { status: 500 })
+            : HttpResponse.json([createChannel({ id: 7, name: '일반' })])
+        }),
+      ],
+    })
+
+    await user.click(await screen.findByTestId('channel-browser-error-retry'))
+
+    expect(await screen.findByTestId('channel-browser-row-7')).toBeInTheDocument()
+    expect(screen.queryByTestId('channel-browser-error')).not.toBeInTheDocument()
+  })
+
+  test('다시 부르는 동안에도 안내를 유지한다', async () => {
+    let calls = 0
+    const retryResponse = gate()
+    const { user } = renderScreen(<ChannelBrowser open onOpenChange={() => {}} />, {
+      handlers: [
+        http.get(DISCOVER, async () => {
+          calls += 1
+          if (calls === 1) return HttpResponse.json({ message: 'boom' }, { status: 500 })
+          await retryResponse.promise
+          return HttpResponse.json([createChannel({ id: 7, name: '일반' })])
+        }),
+      ],
+    })
+
+    // 다시 부르는 중(pending)에도 안내가 그대로고 「불러오는 중…」 으로 바뀌지 않으며, 다시 시도는 잠기고 초점을 지킨다.
+    await clickRetryAndExpectErrorKept(user, 'channel-browser-error', () => calls)
+
+    retryResponse.release()
+    expect(await screen.findByTestId('channel-browser-row-7')).toBeInTheDocument()
   })
 })
