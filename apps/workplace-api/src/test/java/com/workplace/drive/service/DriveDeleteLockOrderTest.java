@@ -262,7 +262,11 @@ class DriveDeleteLockOrderTest extends IntegrationTestBase {
     assertThat(fileTrashed(f[1])).isTrue();
   }
 
-  /** 고른 폴더 서브트리의 파일과 고른 파일을 합쳐 한 번의 id 순으로 잠가야 한다 — 폴더 쪽 큰 id 를 먼저 쥐면 교착한다(WP-2532). */
+  /**
+   * 고른 폴더 서브트리의 파일과 고른 파일을 합쳐 한 번의 id 순으로 잠가야 한다 — 폴더 쪽 큰 id 를 먼저 쥐면 교착한다(WP-2532). 고치기 전 코드는 서브트리
+   * 파일(large)을 폴더 표시와 함께 먼저 잠그고 고른 파일(small)을 나중에 잠가, A(small 쥠 → large 요청)와 반대 순서가 되어 교착(40P01)한다
+   * — 그래서 고른 파일이 작은 id, 폴더 안 파일이 큰 id 여야 이 테스트가 고치기 전 코드에서 RED 가 된다(리뷰 후속에서 확인).
+   */
   @Test
   void 일괄_삭제는_고른_폴더의_파일과_고른_파일을_함께_id_순으로_잠근다() throws Exception {
     long c = folder(null, "C");

@@ -211,7 +211,8 @@ public class DriveBulkService {
       }
     }
     if (expectedSource != null && !fileIds.isEmpty()) {
-      // 파일 행 잠금은 폴더 행 잠금 뒤에 잡는다 — 삭제(markSubtreeTrashed)가 「폴더 → 파일」 순으로 잠그므로 같은 순서여야 교착하지 않는다.
+      // 파일 행 잠금은 폴더 행 잠금 뒤에 잡는다 — 삭제(DriveFolderService#trashSubtreeFiles)가
+      // 폴더 행을 먼저 표시한 뒤 파일 행을 잠그므로 같은 「폴더 → 파일」 순서여야 교착하지 않는다.
       // 파일만 되돌릴 때는 위 폴더 이동이 없어 대상 폴더가 아직 안 잠겼으므로, 단건 move 가 잡을 대상 폴더 공유 잠금을 여기서 먼저 잡는다.
       // 여기서 409 가 나도 단일 트랜잭션이라 위에서 옮긴 폴더까지 함께 롤백된다.
       if (targetFolderId != null) {
