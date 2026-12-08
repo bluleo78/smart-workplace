@@ -45,11 +45,14 @@ export function ProjectListRow(props: RowProps) {
 
   // 넷째 칸 140px = 아바타 최대 72px(3개 + 「+N」) + gap 8px + 시각 56px(w-14) + 여유 4px(WP-2458).
   // 아바타 수·크기나 시각 폭을 늘리면 이 칸도 함께 늘린다 — 넘치면 justify-end 라 아바타가 왼쪽 진행률 칸으로 밀린다.
+  // 화면 밖 행은 스타일·레이아웃 계산을 건너뛴다(WP-2533) — 모달을 열 때 문서 전체를 다시 계산하는 비용을 줄인다.
+  // 61px 는 건너뛴 행의 자리 높이(1024~1440px 실측). 이 행은 lg(64rem) 이상에서만 그려진다 — useIsMobile 이 같은 `(width < 64rem)` 에서
+  // 모바일 행으로 바꾸므로 아래 max-lg: 두 줄 배치는 실제로 나오지 않아 높이를 따로 두지 않는다(WP-2533 리뷰).
   return (
     <div
       role="listitem"
       data-testid={`project-row-${p.key}`}
-      className="grid grid-cols-[1.6fr_88px_150px_140px_40px] items-center gap-3 border-b px-4 py-3 hover:bg-accent/40 max-lg:grid-cols-[1fr_auto]"
+      className="grid grid-cols-[1.6fr_88px_150px_140px_40px] items-center gap-3 border-b px-4 py-3 [contain-intrinsic-size:auto_61px] [content-visibility:auto] hover:bg-accent/40 max-lg:grid-cols-[1fr_auto]"
     >
       {/* 프로젝트명 영역 — Link 로 감싸 행 클릭 시 상세 이동 */}
       <Link to={`/projects/${p.key}`} className="flex min-w-0 items-center gap-3">
@@ -158,16 +161,18 @@ function ProjectListRowMobile({ project: p, fav, onToggleFav }: RowProps) {
         <span className="shrink-0">{p.issueTotal}개</span>
       </>
     )
+  // 화면 밖 렌더 건너뛰기 — 데스크톱 행과 같다(WP-2533). 64px 은 h-16.
   return (
     <div
       role="listitem"
       data-testid={`project-row-${p.key}`}
-      className="flex h-16 items-center border-b pl-4 pr-1"
+      className="flex h-16 items-center border-b pl-4 pr-1 [contain-intrinsic-size:auto_64px] [content-visibility:auto]"
     >
-      {/* 탭 하이라이트는 링크에만 — 행 루트에 두면 별 탭에도 행 전체가 칠해진다. */}
+      {/* 탭 하이라이트는 링크에만 — 행 루트에 두면 별 탭에도 행 전체가 칠해진다.
+          포커스 윤곽은 안쪽으로 — content-visibility 가 행 밖 그림을 잘라서(iOS 는 overflow-clip-margin 을 무시, WP-2533). */}
       <Link
         to={`/projects/${p.key}`}
-        className="flex h-full min-w-0 flex-1 items-center gap-3 active:bg-accent/40"
+        className="flex h-full min-w-0 flex-1 items-center gap-3 focus-visible:outline-offset-[-2px] active:bg-accent/40"
       >
         <span
           aria-hidden="true"
@@ -199,7 +204,7 @@ function ProjectListRowMobile({ project: p, fav, onToggleFav }: RowProps) {
           aria-label={fav ? '즐겨찾기 해제' : '즐겨찾기'}
           aria-pressed={fav}
           onClick={() => onToggleFav(p.key)}
-          className="flex size-11 shrink-0 items-center justify-center rounded-md active:bg-accent"
+          className="flex size-11 shrink-0 items-center justify-center rounded-md focus-visible:outline-offset-[-2px] active:bg-accent"
         >
           <Star className={cn('size-5', fav ? 'fill-warning text-warning' : 'text-muted-foreground/60')} />
         </button>
