@@ -138,10 +138,8 @@ public final class WorkflowValidator {
    *
    * @param assignments 그 정의의 역할·노드 지정표
    * @param active 프로젝트의 지금 활성 구성원(id·username) — 지정 ∩ 활성이 실제 후보다
-   * @param publishing 게시 판정인지 — 참이면 지정 없음(ASSIGNMENT_MISSING)이 게시를 막는 ERROR, 거짓(초안 저장·조회)이면 WARNING
    */
-  public record AssignmentCheck(
-      WorkflowAssignments assignments, List<ActiveMember> active, boolean publishing) {
+  public record AssignmentCheck(WorkflowAssignments assignments, List<ActiveMember> active) {
 
     /** null 을 빈 값으로 바꾼다(검사가 null 을 보지 않게). */
     public AssignmentCheck {
@@ -1801,8 +1799,8 @@ public final class WorkflowValidator {
   }
 
   /**
-   * 역할 하나의 지정 — 노드가 쓰거나 task 아닌 곳으로 넘기는 담당·시작 조건에 쓰는데 지정이 한 건도 없으면 ASSIGNMENT_MISSING(게시 때 ERROR),
-   * 지정은 있는데 지금 활성 구성원이 없으면 ASSIGNMENT_NO_ACTIVE(WARNING — 실행 때 그 역할은 막힌다).
+   * 역할 하나의 지정 — 노드가 쓰거나 task 아닌 곳으로 넘기는 담당·시작 조건에 쓰는데 지정이 한 건도 없으면 ASSIGNMENT_MISSING(ERROR), 지정은
+   * 있는데 지금 활성 구성원이 없으면 ASSIGNMENT_NO_ACTIVE(WARNING — 실행 때 그 역할은 막힌다).
    */
   private void checkRoleAssignment(
       String roleKey, Map<String, String> firstUser, Map<String, String> moveUser) {
@@ -1883,13 +1881,12 @@ public final class WorkflowValidator {
     }
   }
 
-  /** 지정 없음 — 게시 판정이면 게시를 막는 ERROR, 초안 저장·조회면 WARNING(초안은 지정 전에도 저장할 수 있어야 한다). */
+  /**
+   * 지정 없음 — 검사·초안 저장·조회·게시가 같은 등급(ERROR)이어야 화면이 게시 가능으로 오인하지 않는다. 초안은 서비스가 오류가 있어도 저장하므로 지정 전에도 저장할
+   * 수 있다(WP-2572).
+   */
   private void assignmentMissing(Supplier<String> message, List<String> where, String nodeKey) {
-    if (assignment.publishing()) {
-      error("ASSIGNMENT_MISSING", message, where, nodeKey);
-    } else {
-      warning("ASSIGNMENT_MISSING", message, where, nodeKey);
-    }
+    error("ASSIGNMENT_MISSING", message, where, nodeKey);
   }
 
   // ───────────────────────── 구조(그래프) ─────────────────────────
