@@ -159,21 +159,6 @@ function MoveDialogBody({
   const treeLoading = cross && targetTree.isLoading
   // 경고를 보기 전에 옮기지 않게 미리보기·대상 트리가 올 때까지 막는다.
   const previewPending = cross && (!preview.data || treeLoading)
-  // 고른 자리로 옮기면 빠지는·새로 들어가는 하위 포함 공유 — 같은 스페이스 안 이동의 확인 창과 같은 내용을 경고에 보인다.
-  const shareImpact = useMemo(
-    () =>
-      cross && selected != null
-        ? shareMoveAcrossImpact(
-            sourcePages,
-            pageId,
-            targetTree.data ?? [],
-            selected === ROOT ? null : Number(selected),
-            // 옮기며 해제되는 자기 공유는 옮긴 뒤에는 없다 — 새 위치의 공유로 열리는지 판정에 반영한다.
-            preview.data?.revokedShares.map((r) => r.pageId),
-          )
-        : null,
-    [cross, selected, sourcePages, pageId, targetTree.data, preview.data],
-  )
   /** 고른 값(ROOT 또는 페이지 id) → 새 부모 id 로 바꿔 대상 스페이스와 함께 넘긴다. */
   const pick = (value: string) => onPick(value === ROOT ? null : Number(value), targetSpaceId)
   const keyword = q.trim().toLowerCase()
@@ -191,6 +176,22 @@ function MoveDialogBody({
   const pickable = options.filter((o) => o.value !== current)
   // 지금 목록에 보이는 고른 값 — 검색으로 숨은 선택은 없는 것으로 본다(Enter·옮기기·aria-activedescendant 가 같은 값을 읽는다).
   const activeValue = selected != null && options.some((o) => o.value === selected) ? selected : null
+  // 고른 자리로 옮기면 빠지는·새로 들어가는 하위 포함 공유 — 같은 스페이스 안 이동의 확인 창과 같은 내용을 경고에 보인다.
+  // 「옮기기」 단추와 같은 activeValue 를 읽는다 — 검색으로 숨은 자리의 공유 변화는 보이지 않게.
+  const shareImpact = useMemo(
+    () =>
+      cross && activeValue != null
+        ? shareMoveAcrossImpact(
+            sourcePages,
+            pageId,
+            targetTree.data ?? [],
+            activeValue === ROOT ? null : Number(activeValue),
+            // 옮기며 해제되는 자기 공유는 옮긴 뒤에는 없다 — 새 위치의 공유로 열리는지 판정에 반영한다.
+            preview.data?.revokedShares.map((r) => r.pageId),
+          )
+        : null,
+    [cross, activeValue, sourcePages, pageId, targetTree.data, preview.data],
+  )
   // 한글 조합 Enter·macOS Chrome 꼬리 Enter 는 옮기기로 보지 않는다 — 한 줄 입력란 공용 규칙(WP-331)을 그대로 쓴다.
   const enter = useSingleLineEnter()
 
@@ -330,7 +331,7 @@ function MoveDialogBody({
         <Button
           // 검색으로 숨은 선택은 옮기지 않는다 — Enter 와 같은 조건(WP-2516).
           disabled={activeValue == null || previewPending}
-          onClick={() => selected != null && pick(selected)}
+          onClick={() => activeValue != null && pick(activeValue)}
           data-testid="wiki-move-confirm"
         >
           옮기기
