@@ -289,6 +289,14 @@ describe('제목 검증 오류 안내 (WP-1901)', () => {
 })
 
 describe('종일', () => {
+  // WP-2520 — 래핑 label 은 안 보이는 중복 input 에만 이름을 붙이므로 보이는 버튼에 aria-label 을 직접 단다.
+  test('「종일」 체크박스(보이는 버튼)에 aria-label 「종일」이 직접 붙는다 (WP-2520)', async () => {
+    await openNew('종일이름')
+    const box = screen.getByTestId('calendar-form-allday')
+    expect(box).toHaveAttribute('role', 'checkbox')
+    expect(box).toHaveAttribute('aria-label', '종일')
+  })
+
   // #575 — 종일 체크가 시작·종료를 자정 경계로 바꾸고 allDay 로 저장된다.
   // WP-1072 — 종일이면 날짜 칸만 보이고 종료는 마지막 날을 포함한다(하루 일정 = 같은 날). 저장은 그대로 배타적 끝(다음 날 0시).
   test('종일 체크 시 날짜 칸이 시작·종료 모두 그날로 보이고, 저장은 그날 0시 ~ 다음 날 0시 allDay 다 (#575, WP-1072)', async () => {

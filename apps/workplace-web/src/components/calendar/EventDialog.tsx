@@ -638,6 +638,8 @@ export function EventDialog({
                       render={({ field }) => (
                         <Checkbox
                           id="ev-allday"
+                          // 래핑 label 은 Radix 가 숨겨 둔 중복 input 에만 이름을 붙이므로 보이는 버튼에 직접 이름을 단다(WP-2520).
+                          aria-label="종일"
                           // 16px 체크박스 — 터치에서는 눌림 영역을 넓힌다(WP-734).
                           className={HIT_AREA_COARSE_TIGHT}
                           data-testid="calendar-form-allday"
