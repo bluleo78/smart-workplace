@@ -386,7 +386,7 @@ export function WikiSidebar({
   // 「더 보기」로 늘린 보일 항목 수 — 키는 부모의 (나머지) 자식 'p:<id>' 또는 월 묶음 key. 영속화하지 않는다(WP-2526). 없으면 처음 10개.
   const [shownLimit, setShownLimit] = useState<Map<string, number>>(new Map())
   // 날짜 묶음(연·월) 펼침 명시 토글(WP-2527) — 기본값(최신 연·월 + 열린 페이지가 든 연·월)을 덮는다. 열린 페이지가 바뀌면 무시된다.
-  const [groupToggle, setGroupToggle] = useState<Map<string, { open: boolean; atActive: number | null }>>(new Map())
+  const [groupToggle, setGroupToggle] = useState<Map<string, GroupToggle>>(new Map())
   // 「더 보기」를 누른 직후 포커스를 옮길 목표(더 보기 key 와 새로 보일 첫 항목) — 다시 그린 뒤 effect 가 소비한다.
   const treeNavRef = useRef<HTMLElement>(null)
   const pendingMoreFocus = useRef<{ key: string; firstNewId: number | null } | null>(null)
