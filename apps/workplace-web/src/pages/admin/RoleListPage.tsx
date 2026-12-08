@@ -1,11 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Plus, Trash2 } from 'lucide-react';
-import { useCallback,useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { SettingsPage } from '@/components/layout/SettingsPage';
+import { LoadErrorState } from '@/components/LoadErrorState';
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog';
 import { FormField } from '@/components/ui/form-field';
 import { TableEmptyRow } from '@/components/ui/table-empty';
@@ -39,10 +40,21 @@ import type { CreateRoleFormData } from '../../lib/validations/role';
 import { createRoleSchema } from '../../lib/validations/role';
 import type { RoleResponse } from '../../types/role';
 
+/** 목록 조회 실패 토스트 id — 실패가 겹쳐도 하나만 띄우고, 성공하면 같은 id 로 닫는다(WP-2573) */
+const ROLE_LIST_LOAD_ERROR_TOAST_ID = 'role-list-load-error';
+
 export default function RoleListPage() {
   const navigate = useNavigate();
   const [roles, setRoles] = useState<RoleResponse[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  // 목록 조회 실패 — 빈 목록(「역할이 없습니다」)과 구분해 표 안에 오류 안내를 보이기 위한 상태(WP-2573)
+  const [loadError, setLoadError] = useState(false);
+  // 목록 조회 순번 — 뒤에 낸 조회가 있으면 앞 조회의 늦은 응답·finally 를 버려 낡은 목록·로딩 해제가 덮지 않게 한다(WP-2573).
+  // 이 화면이 아직 useQuery 로 옮기지 않아 두는 임시 장치다 — 옮기면 쿼리 계층이 맡는다.
+  const fetchSeqRef = useRef(0);
+  // 다시 시도 성공 뒤 초점을 옮길 곳을 찾는 표·「역할 추가」 단추
+  const tableRef = useRef<HTMLTableElement>(null);
+  const createButtonRef = useRef<HTMLButtonElement>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [createError, setCreateError] = useState('');
 
@@ -58,14 +70,23 @@ export default function RoleListPage() {
   useClearOnFormChange(form, () => setCreateError(''));
 
   const fetchRoles = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     setIsLoading(true);
     try {
       const { data } = await rolesApi.getRoles();
+      if (seq !== fetchSeqRef.current) return;
       setRoles(data);
+      setLoadError(false);
+      // 앞 실패 토스트가 남아 있으면 성공한 목록과 모순되니 닫는다
+      toast.dismiss(ROLE_LIST_LOAD_ERROR_TOAST_ID);
     } catch {
-      toast.error('역할 목록을 불러오는데 실패했습니다.');
+      if (seq !== fetchSeqRef.current) return;
+      // 실패는 늘 알린다 — 토스트(고정 id 로 중복 방지)와 loadError. 목록이 이미 보이면 아래 렌더가 목록을 그대로 두고
+      // 표 안 오류 안내는 보이는 목록이 없을 때만 그려 빈 문구로 오해되지 않게 한다(WP-2573).
+      setLoadError(true);
+      toast.error('역할 목록을 불러오는데 실패했습니다.', { id: ROLE_LIST_LOAD_ERROR_TOAST_ID });
     } finally {
-      setIsLoading(false);
+      if (seq === fetchSeqRef.current) setIsLoading(false);
     }
   }, []);
 
@@ -112,7 +133,7 @@ export default function RoleListPage() {
       actions={
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
           <DialogTrigger asChild>
-            <Button>
+            <Button ref={createButtonRef}>
               <Plus className="h-4 w-4" />
               역할 추가
             </Button>
@@ -122,7 +143,8 @@ export default function RoleListPage() {
               <DialogTitle>새 역할 생성</DialogTitle>
               <DialogDescription className="sr-only">새로운 사용자 역할을 생성합니다.</DialogDescription>
             </DialogHeader>
-            <form onSubmit={form.handleSubmit(onCreateSubmit)} className="space-y-4">
+            {/* 제출 때 handleSubmit 을 감싸 부른다 — 렌더 중에 넘기면 조회 순번 ref 를 읽는 fetchRoles 까지 렌더 접근으로 본다(react-hooks/refs) */}
+            <form onSubmit={(e) => form.handleSubmit(onCreateSubmit)(e)} className="space-y-4">
               <FormField
                 label="역할 이름"
                 htmlFor="role-name"
@@ -155,7 +177,7 @@ export default function RoleListPage() {
       }
     >
       <div className="rounded-md border">
-        <Table aria-label="역할 목록">
+        <Table ref={tableRef} aria-label="역할 목록">
           <TableHeader>
             <TableRow>
               <TableHead>이름</TableHead>
@@ -166,7 +188,24 @@ export default function RoleListPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? (
+            {loadError && roles.length === 0 ? (
+              // 다시 부르는 동안에도 안내를 둔다(LoadErrorState 가 잠금 처리) — 성공하면 목록으로 바뀐다
+              <TableRow>
+                <TableCell colSpan={4} className="whitespace-normal">
+                  <LoadErrorState
+                    variant="inline"
+                    title="역할을 불러오지 못했습니다"
+                    onRetry={fetchRoles}
+                    retrying={isLoading}
+                    testId="role-list-error"
+                    // 성공하면 오류 행이 셀째 사라진다 — 첫 역할 이름 링크로, 0건이면 「역할 추가」 단추로 초점을 옮긴다
+                    focusAfterRetry={() =>
+                      tableRef.current?.querySelector<HTMLElement>('tbody a') ?? createButtonRef.current
+                    }
+                  />
+                </TableCell>
+              </TableRow>
+            ) : isLoading ? (
               <TableSkeletonRows columns={4} rows={3} />
             ) : roles.length > 0 ? (
               roles.map((role) => {

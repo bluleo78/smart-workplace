@@ -76,7 +76,14 @@ export function LoadErrorState({
       // 3) 그 자리의 첫 조작 요소. 보이지 않는 요소(display:none 등)는 건너뛴다. 없으면 옮기지 않는다.
       const pick = focusAfterRetryRef.current
       requestAnimationFrame(() => {
-        if (!area.isConnected) return
+        if (!area.isConnected) {
+          // 안내가 놓인 자리째 사라졌으면(표 행 안의 안내가 목록 행으로 바뀜 등) 부르는 쪽이 고른 요소로만 옮긴다 —
+          // 초점이 떼어진 단추와 함께 body 로 빠졌을 때만(그사이 사용자가 옮긴 초점은 두고)(WP-2573)
+          const active = document.activeElement
+          if (active && active !== document.body && active.isConnected) return
+          pick?.()?.focus()
+          return
+        }
         const visible = (el: HTMLElement) => el.getClientRects().length > 0
         const stillFailing = area.querySelector<HTMLElement>('[data-load-error-retry]')
         if (stillFailing && visible(stillFailing)) {

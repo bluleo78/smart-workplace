@@ -1,5 +1,5 @@
 // 불러오기 실패 상태(WP-865) — 세 배치 모두 안내를 alert 로 알리고, 다시 시도는 다시 부르는 동안 잠긴다(초점은 남김, WP-881).
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { LoadErrorState } from './LoadErrorState'
@@ -29,5 +29,26 @@ describe('LoadErrorState', () => {
     expect(screen.getByText('잠시 뒤 다시')).toBeInTheDocument()
     rerender(<LoadErrorState variant="inline" title="t" description="잠시 뒤 다시" onRetry={() => {}} testId="x" />)
     expect(screen.queryByText('잠시 뒤 다시')).toBeNull()
+  })
+
+  // 표 행 안의 안내처럼 안내가 놓인 자리째 사라져도 부르는 쪽이 고른 요소로 초점이 간다(WP-2573)
+  it('안내가 놓인 자리째 사라지면 focusAfterRetry 가 고른 요소로 초점을 옮긴다', async () => {
+    function Harness({ failed }: { failed: boolean }) {
+      return (
+        <div>
+          <button type="button">목표</button>
+          {failed && (
+            <div>
+              <LoadErrorState variant="inline" title="실패" onRetry={() => {}} testId="err"
+                focusAfterRetry={() => screen.getByRole('button', { name: '목표' })} />
+            </div>
+          )}
+        </div>
+      )
+    }
+    const { rerender } = render(<Harness failed />)
+    screen.getByRole('button', { name: '다시 시도' }).focus()
+    rerender(<Harness failed={false} />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '목표' })))
   })
 })
