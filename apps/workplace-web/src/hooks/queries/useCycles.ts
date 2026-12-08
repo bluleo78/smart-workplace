@@ -1,6 +1,7 @@
 // 사이클 조회/CRUD + 진행 집계 + 이슈 사이클 교체.
 
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 
 import {
@@ -8,6 +9,7 @@ import {
   createCycle,
   deleteCycle,
   fetchCompleteCandidates,
+  fetchCycleReview,
   listCycleProgress,
   listCycles,
   listIssueCycles,
@@ -59,6 +61,8 @@ export function useCycleProgress(projectKey: string) {
 function invalidateCycleCaches(qc: QueryClient, projectKey: string) {
   qc.invalidateQueries({ queryKey: ['cycles', projectKey] });
   qc.invalidateQueries({ queryKey: cycleProgressKey(projectKey) });
+  // 사이클 결과(WP-2504) — 수정·완료는 머리(이름·상태·기간)와 완료·이월 칸을 바꾼다.
+  qc.invalidateQueries({ queryKey: ['cycleReview', projectKey] });
   qc.invalidateQueries({ queryKey: ['issues', 'search', projectKey] });
 }
 
@@ -133,5 +137,25 @@ export function useCompleteCycle(projectKey: string) {
       completeCycle(projectKey, v.cycleId, v.body),
     // 이슈의 사이클 연결·종료 이슈 노출 범위가 바뀌므로 검색 캐시까지 무효화한다.
     onSuccess: () => invalidateCycleCaches(qc, projectKey),
+  });
+}
+
+/**
+ * 사이클 결과 조회 키(WP-2504) — 진행 집계(cycleProgress)처럼 ['cycles', pk] 와 나란한 자기 키로 둔다.
+ * 이슈 변경 무효화가 결과만 다시 받게 하려는 것(목록 아래에 두면 이슈가 바뀔 때마다 사이클 목록까지 다시 받는다).
+ * 사이클 수정·삭제·완료와 사이클·이슈 실시간 알림은 ['cycleReview', pk] 접두사로 무효화한다.
+ */
+export const cycleReviewKey = (projectKey: string, cycleId: number) => ['cycleReview', projectKey, cycleId] as const;
+
+// 사이클 결과 조회 — 없는 사이클(404)은 다시 시도해도 같아 재시도하지 않고, 그 밖의 오류는 기본 1회만 재시도한다(WP-2504).
+// 결과는 이슈 상태로 갈리므로 다시 열 때마다 새로 받는다(staleTime 0 — 버전 상세 이슈 목록과 같다).
+export function useCycleReview(projectKey: string, cycleId: number) {
+  return useQuery({
+    queryKey: cycleReviewKey(projectKey, cycleId),
+    staleTime: 0,
+    queryFn: () => fetchCycleReview(projectKey, cycleId),
+    enabled: !!projectKey && Number.isInteger(cycleId) && cycleId > 0,
+    retry: (failureCount, error) =>
+      isAxiosError(error) && error.response?.status === 404 ? false : failureCount < 1,
   });
 }

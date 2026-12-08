@@ -60,6 +60,12 @@ async function openCycles(
 }
 
 describe('사이클 관리', () => {
+  test('카드 이름을 누르면 그 사이클의 상세 화면으로 간다 (WP-2504)', async () => {
+    const view = await openCycles({ current: [createCycle()] })
+    await view.user.click(screen.getByTestId('cycle-name-link-1'))
+    await waitFor(() => expect(view.location()).toBe(`/projects/${KEY}/cycles/1`))
+  })
+
   test('진행 중 1건뿐이면 강조색·회색 칸 없이 0/1 완료(0%) — 색과 완료율이 어긋나지 않는다 (#771·WP-921)', async () => {
     await openCycles({ current: [createCycle()] }, [{ cycleId: 1, total: 1, done: 0, byStatus: { IN_PROGRESS: 1 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }])
     const bar = screen.getByTestId('cycle-progress-1')

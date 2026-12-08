@@ -1,7 +1,7 @@
 // 사람 활성 상태 표기(WP-1080) — active 가 명시적으로 false 일 때만 비활성, 없으면 활성.
 import { describe, expect, it } from 'vitest'
 
-import { displayNameWithStatus, isInactiveUser, peopleSummary, withInactiveSuffix } from './userStatus'
+import { displayNameWithStatus, isInactiveUser, peopleLabel, peopleSummary, withInactiveSuffix } from './userStatus'
 
 describe('userStatus', () => {
   it('active 가 false 일 때만 비활성 — 없거나 true 면 활성', () => {
@@ -29,5 +29,15 @@ describe('userStatus', () => {
     expect(peopleSummary([p('가', false), p('나', true)])).toEqual({ first: '가 (비활성)', others: 1, othersInactive: null })
     expect(peopleSummary([p('가', false)])).toEqual({ first: '가 (비활성)', others: 0, othersInactive: null })
     expect(peopleSummary([])).toEqual({ first: null, others: 0, othersInactive: null })
+  })
+})
+
+// 버전·사이클 상세 담당자 칸 한 줄(WP-2504)
+describe('peopleLabel', () => {
+  it('없으면 null, 한 명이면 이름, 여럿이면 「외 N」, 묶인 정지자는 「(비활성 n)」', () => {
+    expect(peopleLabel([])).toBeNull()
+    expect(peopleLabel([{ name: '김', active: false }])).toBe('김 (비활성)')
+    expect(peopleLabel([{ name: '김' }, { name: '이' }])).toBe('김 외 1')
+    expect(peopleLabel([{ name: '김' }, { name: '이', active: false }, { name: '박' }])).toBe('김 외 2 (비활성 1)')
   })
 })

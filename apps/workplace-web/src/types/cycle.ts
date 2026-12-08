@@ -1,5 +1,9 @@
 // 사이클 관련 타입 — 백엔드 DTO 와 1:1 매칭.
 
+import type { IssueStatus, ParentRef } from './issue';
+import type { IssueTypeSummary } from './issueType';
+import type { UserSummary } from './user';
+
 export const CYCLE_STATUSES = ['PLANNED', 'ACTIVE', 'COMPLETED'] as const;
 export type CycleStatus = (typeof CYCLE_STATUSES)[number];
 
@@ -24,6 +28,7 @@ export interface CycleResponse {
   capacityMinutes: number | null;
   createdAt: string;
   updatedAt: string;
+  completedAt?: string | null; // 완료 처리한 시각(ISO) — 완료 전·구 응답엔 없다(WP-2504).
 }
 
 // 이슈에 연결된 사이클 요약.
@@ -107,4 +112,43 @@ export interface CompleteCandidate {
 export interface CycleCompleteCandidates {
   total: number;
   items: CompleteCandidate[];
+}
+
+// 사이클 결과 항목의 이월 결과 — 다음 사이클로 넘김 / 나중에 완료 / 넘기지 않음(WP-2504).
+export type CycleReviewOutcome = 'CARRIED' | 'DONE_LATER' | 'NOT_CARRIED';
+
+// 사이클 결과 화면의 이슈 한 건 — 서버 CycleReviewResponse.Item 과 1:1.
+export interface CycleReviewItem {
+  key: string;
+  number: number;
+  title: string;
+  type: IssueTypeSummary | null;
+  status: IssueStatus;
+  statusId: number | null;
+  statusName: string | null;
+  statusColor: string | null;
+  closedAt: string | null;
+  assignees: UserSummary[];
+  parent: ParentRef | null;
+  outcome: CycleReviewOutcome | null;
+  targetCycle: CycleSummary | null;
+}
+
+// 사이클 결과 요약 — 완료·남은(이월) 건수와 이월처별 건수.
+export interface CycleReviewSummary {
+  total: number;
+  completed: number;
+  rest: number;
+  notCarried: number;
+  carriedTo: { cycle: CycleSummary; count: number }[];
+}
+
+// 사이클 결과 응답 — GET /projects/{key}/cycles/{id}/review.
+export interface CycleReviewResponse {
+  cycle: CycleResponse;
+  ended: boolean;
+  cutoff: string | null;
+  summary: CycleReviewSummary;
+  completed: CycleReviewItem[];
+  rest: CycleReviewItem[];
 }

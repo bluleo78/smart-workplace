@@ -3,7 +3,7 @@ slug: work
 title: 작업 관리
 part: 2
 audience: [member, admin]
-routes: [/projects, /projects/:key, /projects/:key/issues, /projects/:key/overview, /projects/:key/settings, /projects/:key/cycles, /projects/:key/workflow, /projects/:key/versions, /projects/:key/versions/:versionId, /projects/:key/timeline, /projects/:key/issues/:number, /issues, /me/tasks/:tab]
+routes: [/projects, /projects/:key, /projects/:key/issues, /projects/:key/overview, /projects/:key/settings, /projects/:key/cycles, /projects/:key/cycles/:cycleId, /projects/:key/workflow, /projects/:key/versions, /projects/:key/versions/:versionId, /projects/:key/timeline, /projects/:key/issues/:number, /issues, /me/tasks/:tab]
 ---
 
 # 작업 관리
@@ -427,6 +427,7 @@ AI 와 함께 담당했거나 AI 가 작업한 이슈도 내가 담당자였다�
   4. 창 아래 **완료** 를 눌러 확정합니다. 미완료 이슈가 없으면 보낼 곳을 묻지 않고 완료만 합니다. 완료 이슈를 넣었으면 「완료 이슈 n개 넣음」 토스트가 보입니다.
 
   미완료 이슈는 끝난 사이클에도 그대로 남고 보낼 곳에 더해집니다. 이미 붙어 있는 이슈는 건너뜁니다. 모든 처리는 한 번에 이뤄지며, 실패하면 아무것도 바뀌지 않고 오류가 창 안에 보입니다(이름이 겹치면 이름 칸 아래). 연필 단추로 연 사이클 편집 창에서 상태를 **완료** 로 바꾸면 이슈를 옮기지 않고 상태만 바뀝니다.
+- 사이클 상세 화면은 사이클 카드의 이름을 눌러 엽니다(모바일에서는 행을 누릅니다). 머리에 기간과 목표, 진행 막대, 요약 줄이 보이고 끝난 사이클에는 「완료 처리 12월 9일」처럼 완료 처리한 날짜가 함께 보입니다. 아래 탭 **완료** 와 **이월** 로 이슈를 나눠 봅니다. 진행 중이거나 예정인 사이클은 **이월** 대신 **남은** 입니다. 이월 이슈에는 「○○ 로 넘김」·「○○ 에서 완료」·「넘기지 않음」처럼 사이클을 끝낼 때 어디로 보냈는지가 붙습니다. 이슈는 **에픽별** 이나 **유형별** 로 묶어 보고, 고른 묶기는 기억해 다음에도 그대로 열립니다. **이슈 목록에서 열기** 를 누르면 이 사이클로 거른 이슈 목록으로 갑니다. 끝난 사이클은 종료일 끝과 완료 처리 시각 중 늦은 때까지 끝낸 이슈를 기간 안 완료로 셉니다.
 - **버전** 화면은 출시 단위로 이슈를 모읍니다. **버전 만들기** 로 버전을 만들면 이슈에 수정 버전·영향 버전 칸이 생기고, 버전을 누르면 그 버전에 묶인 이슈와 진행이 보입니다. 버전을 만들고 고치고 출시하고 보관하고 지우는 일은 프로젝트 소유자와 워크스페이스 관리자, 그리고 `version:manage`(버전 만들기·수정·출시) 권한을 받은 멤버가 할 수 있습니다.
 
 ![버전 상세 — 베타 1.0](shots/user/work-9.png){crop=head+actions+issues marks=head,actions@l,tabs,issues}

@@ -16,3 +16,8 @@ export type ProjectTabPath = (typeof PROJECT_TAB_PATHS)[number]
 export function projectIssuesPath(key: string, query?: string): string {
   return query ? `/projects/${key}/issues?${query}` : `/projects/${key}/issues`;
 }
+
+/** 사이클 상세 주소(WP-2504) — 사이클 카드·모바일 행·상세 화면이 같은 주소를 쓰도록 한 곳에 둔다. */
+export function cycleDetailPath(key: string, cycleId: number): string {
+  return `/projects/${key}/cycles/${cycleId}`;
+}

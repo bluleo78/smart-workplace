@@ -32,19 +32,19 @@ export function daysLeftLabel(
   return diff > 0 ? `${diff}일 남음` : `${-diff}일 지남`;
 }
 
-export interface IssueTypeGroup {
+export interface IssueTypeGroup<T = IssueResponse> {
   /** 묶음의 유형 — 유형이 없거나 프로젝트 유형 목록에 없는 이슈는 null(맨 끝). */
   type: IssueTypeSummary | null;
-  issues: IssueResponse[];
+  issues: T[];
 }
 
-/** 이슈를 유형별로 묶는다 — 프로젝트 유형 순서(types 의 순서)를 따르고 빈 묶음은 뺀다. 이슈 안의 순서는 입력 순서 그대로. */
-export function groupIssuesByType(
-  issues: readonly IssueResponse[],
+/** 이슈를 유형별로 묶는다 — 프로젝트 유형 순서(types 의 순서)를 따르고 빈 묶음은 뺀다. 이슈 안의 순서는 입력 순서 그대로. type 만 가진 모양이면 되어 사이클 결과 항목도 쓴다. */
+export function groupIssuesByType<T extends { type?: IssueTypeSummary | null }>(
+  issues: readonly T[],
   types: readonly IssueTypeSummary[],
-): IssueTypeGroup[] {
-  const byType = new Map<number, IssueResponse[]>();
-  const rest: IssueResponse[] = [];
+): IssueTypeGroup<T>[] {
+  const byType = new Map<number, T[]>();
+  const rest: T[] = [];
   const known = new Set(types.map((t) => t.id));
   for (const issue of issues) {
     const id = issue.type?.id;
@@ -56,9 +56,9 @@ export function groupIssuesByType(
     if (list) list.push(issue);
     else byType.set(id, [issue]);
   }
-  const groups: IssueTypeGroup[] = types
+  const groups: IssueTypeGroup<T>[] = types
     .filter((t) => byType.has(t.id))
-    .map((t) => ({ type: t, issues: byType.get(t.id) as IssueResponse[] }));
+    .map((t) => ({ type: t, issues: byType.get(t.id) as T[] }));
   if (rest.length > 0) groups.push({ type: null, issues: rest });
   return groups;
 }

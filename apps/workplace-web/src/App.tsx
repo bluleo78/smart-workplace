@@ -52,6 +52,7 @@ const WorkflowTab = lazy(() => import('./pages/projects/workflow/WorkflowTab'))
 const TimelinePage = lazy(() => import('./pages/projects/timeline/TimelinePage'))
 const VersionsPage = lazy(() => import('./pages/projects/versions/VersionsPage'))
 const VersionDetailPage = lazy(() => import('./pages/projects/versions/VersionDetailPage'))
+const CycleDetailPage = lazy(() => import('./pages/projects/cycles/CycleDetailPage'))
 // 이슈 상세 — 화면과 첫 주소 미리 받기가 같은 로더를 써 모듈이 한 번만 받아진다(WP-2074)
 const [IssueDetailPage, loadIssueDetailPage] = preloadableLazy(() => import('./pages/projects/IssueDetailPage'))
 const MyTasksPage = lazy(() => import('./pages/me/MyTasksPage'))
@@ -328,6 +329,7 @@ export default function App() {
                   {/* 탭이 아닌 프로젝트 하위 화면 — 자기 머리줄을 쓴다. */}
                   <Route path="projects/:key/settings" element={<ProjectSettingsPage />} />
                   <Route path="projects/:key/versions/:versionId" element={<VersionDetailPage />} />
+                  <Route path="projects/:key/cycles/:cycleId" element={<CycleDetailPage />} />
                   <Route path="projects/:key/issues/:number" element={<IssueDetailPage />} />
 
                   {/* 하위호환 — 구버전 경로를 새 탭으로 리다이렉트 */}

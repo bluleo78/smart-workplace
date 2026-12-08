@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { projectIssuesPath } from './projectTabPaths';
+import { cycleDetailPath, projectIssuesPath } from './projectTabPaths';
 
 // 이슈 목록 고정 주소 헬퍼(WP-2085)
 describe('projectIssuesPath', () => {
@@ -12,5 +12,11 @@ describe('projectIssuesPath', () => {
   });
   it('쿼리를 ? 로 잇는다', () => {
     expect(projectIssuesPath('WP', 'view=list&cycle=3')).toBe('/projects/WP/issues?view=list&cycle=3');
+  });
+});
+
+describe('cycleDetailPath', () => {
+  it('사이클 상세 주소를 만든다(WP-2504)', () => {
+    expect(cycleDetailPath('WP', 7)).toBe('/projects/WP/cycles/7');
   });
 });

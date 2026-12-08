@@ -10,7 +10,6 @@ import { Button } from '@/components/ui/button';
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { useIsMobile } from '@/hooks/useIsMobile';
-import { projectIssuesPath } from '@/lib/projectTabPaths';
 
 import { CycleCapacityBar } from '../../components/cycle/CycleCapacityBar';
 import { CycleCompleteDialog } from '../../components/cycle/CycleCompleteDialog';
@@ -20,6 +19,7 @@ import { useCycleProgress, useCycles, useDeleteCycle } from '../../hooks/queries
 import { useCanManageProjectOf } from '../../hooks/useCanManageProject';
 import { cycleMetaText, emptyCycleProgress } from '../../lib/cycleMeta';
 import { deletionImpactNote } from '../../lib/deletionImpact';
+import { cycleDetailPath } from '../../lib/projectTabPaths';
 import type { CycleProgress, CycleResponse } from '../../types/cycle';
 import { CYCLE_STATUS_LABEL } from '../../types/cycle';
 import { useProjectTabs } from './tabs/ProjectTabsContext';
@@ -89,7 +89,14 @@ export default function CyclesPage() {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
-                    <span className="min-w-0 font-medium break-words">{c.name}</span>
+                    {/* 이름은 사이클 상세(완료·이월 이슈)로 가는 링크(WP-2504) */}
+                    <Link
+                      to={cycleDetailPath(key, c.id)}
+                      className="min-w-0 font-medium break-words hover:underline"
+                      data-testid={`cycle-name-link-${c.id}`}
+                    >
+                      {c.name}
+                    </Link>
                     <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs">
                       {CYCLE_STATUS_LABEL[c.status] ?? c.status}
                     </span>
@@ -184,7 +191,7 @@ export default function CyclesPage() {
   );
 }
 
-// 모바일 행(WP-197) — Link(행 탭 = 이 사이클 이슈 목록)와 ⋯ 버튼을 형제로 둬 ⋯ 탭이 이동을 일으키지 않는다.
+// 모바일 행(WP-197) — Link(행 탭 = 이 사이클 상세 화면, WP-2504)와 ⋯ 버튼을 형제로 둬 ⋯ 탭이 이동을 일으키지 않는다.
 function CycleRowMobile({
   projectKey,
   cycle: c,
@@ -199,8 +206,8 @@ function CycleRowMobile({
 }) {
   return (
     <li className="flex items-start rounded border" data-testid={`cycle-row-${c.id}`}>
-      {/* 이슈 목록 고정 주소(WP-2085) */}
-      <Link to={projectIssuesPath(projectKey, `view=list&cycle=${c.id}`)} className="min-w-0 flex-1 py-3 pl-4">
+      {/* 사이클 상세 — 이슈 목록은 거기의 「이슈 목록에서 열기」로 간다(WP-2504) */}
+      <Link to={cycleDetailPath(projectKey, c.id)} className="min-w-0 flex-1 py-3 pl-4">
         <span className="flex items-center gap-2">
           <span className="min-w-0 truncate font-medium">{c.name}</span>
           <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs">
