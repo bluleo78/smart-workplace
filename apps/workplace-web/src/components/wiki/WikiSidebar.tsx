@@ -340,6 +340,7 @@ export function WikiSidebar({
   // 「더 보기」로 늘린 부모별 보일 자식 수 — 영속화하지 않는다(WP-2526). 없으면 처음 10개.
   const [shownLimit, setShownLimit] = useState<Map<number, number>>(new Map())
   // 「더 보기」를 누른 직후 포커스를 옮길 목표(부모와 새로 보일 첫 자식) — 다시 그린 뒤 effect 가 소비한다.
+  const treeNavRef = useRef<HTMLElement>(null)
   const pendingMoreFocus = useRef<{ parentId: number; firstNewId: number | null } | null>(null)
   // 평면화된 트리 — DnD SortableContext 의 항목 순서. 숨겨진 형제는 늘 뒤쪽 접미라 position 계산은 그대로다.
   const flat = useMemo(
@@ -361,10 +362,12 @@ export function WikiSidebar({
     const pending = pendingMoreFocus.current
     if (!pending) return
     pendingMoreFocus.current = null
+    // 이 사이드바의 트리 영역 안에서만 찾는다 — 사이드바가 둘 그려져도 다른 쪽으로 새지 않고, 터치 행 ⋯ 메뉴와도 섞이지 않는다.
+    const nav = treeNavRef.current
     const target =
-      document.querySelector<HTMLElement>(`[data-testid="wiki-tree-more-${pending.parentId}"]`) ??
+      nav?.querySelector<HTMLElement>(`[data-more-parent="${pending.parentId}"]`) ??
       (pending.firstNewId != null
-        ? document.querySelector<HTMLElement>(`[data-testid="wiki-tree-open-${pending.firstNewId}"]`)
+        ? nav?.querySelector<HTMLElement>(`[data-testid="wiki-tree-open-${pending.firstNewId}"]`)
         : null)
     target?.focus()
   }, [shownLimit])
@@ -814,6 +817,7 @@ export function WikiSidebar({
         <nav
           aria-label={dndItems.length > 0 ? '페이지 목록' : undefined}
           role={dndItems.length > 0 ? undefined : 'none'}
+          ref={treeNavRef}
           data-testid="wiki-tree-nav"
           data-tree-scroller
           className="min-h-0 flex-1 overflow-y-auto px-1 pb-4"

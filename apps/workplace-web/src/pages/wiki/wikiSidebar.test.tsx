@@ -1253,44 +1253,44 @@ describe('노트 트리 「더 보기」(WP-2526)', () => {
 
   test('자식 28개는 10개와 「18개 더 보기」, 누르면 모두 보이고 행이 사라진다', async () => {
     const { user } = open({ tree: withKids(28) })
-    const more = await screen.findByTestId('wiki-tree-more-1')
+    const more = await screen.findByTestId('wiki-tree-show-more-1')
     expect(more).toHaveTextContent('18개 더 보기')
     expect(kidRows()).toHaveLength(10)
     await user.click(more)
     await waitFor(() => expect(kidRows()).toHaveLength(28))
-    expect(screen.queryByTestId('wiki-tree-more-1')).toBeNull()
+    expect(screen.queryByTestId('wiki-tree-show-more-1')).toBeNull()
   })
 
   test('자식 50개는 누를 때마다 20개씩 늘고 남은 수를 다시 알린다', async () => {
     const { user } = open({ tree: withKids(50) })
-    expect(await screen.findByTestId('wiki-tree-more-1')).toHaveTextContent('20개 더 보기')
-    await user.click(screen.getByTestId('wiki-tree-more-1'))
+    expect(await screen.findByTestId('wiki-tree-show-more-1')).toHaveTextContent('20개 더 보기')
+    await user.click(screen.getByTestId('wiki-tree-show-more-1'))
     await waitFor(() => expect(kidRows()).toHaveLength(30))
-    expect(screen.getByTestId('wiki-tree-more-1')).toHaveTextContent('20개 더 보기')
-    await user.click(screen.getByTestId('wiki-tree-more-1'))
+    expect(screen.getByTestId('wiki-tree-show-more-1')).toHaveTextContent('20개 더 보기')
+    await user.click(screen.getByTestId('wiki-tree-show-more-1'))
     await waitFor(() => expect(kidRows()).toHaveLength(50))
-    expect(screen.queryByTestId('wiki-tree-more-1')).toBeNull()
+    expect(screen.queryByTestId('wiki-tree-show-more-1')).toBeNull()
   })
 
   // 리뷰 후속 — 눌린 단추가 사라지거나 옮겨 가도 키보드 포커스가 body 로 떨어지지 않는다.
   test('마지막 「더 보기」를 누르면 포커스가 새로 보인 첫 자식 행으로 간다', async () => {
     const { user } = open({ tree: withKids(28) })
-    await user.click(await screen.findByTestId('wiki-tree-more-1'))
+    await user.click(await screen.findByTestId('wiki-tree-show-more-1'))
     // 처음 10개(자식 1~10) 다음 새로 보이는 첫 자식 = 자식 11(id 110)
     await waitFor(() => expect(screen.getByTestId('wiki-tree-open-110')).toHaveFocus())
-    expect(screen.queryByTestId('wiki-tree-more-1')).toBeNull()
+    expect(screen.queryByTestId('wiki-tree-show-more-1')).toBeNull()
   })
 
   test('「더 보기」가 남아 있으면 포커스가 그 단추에 머문다', async () => {
     const { user } = open({ tree: withKids(50) })
-    await user.click(await screen.findByTestId('wiki-tree-more-1'))
+    await user.click(await screen.findByTestId('wiki-tree-show-more-1'))
     await waitFor(() => expect(kidRows()).toHaveLength(30))
-    await waitFor(() => expect(screen.getByTestId('wiki-tree-more-1')).toHaveFocus())
+    await waitFor(() => expect(screen.getByTestId('wiki-tree-show-more-1')).toHaveFocus())
   })
 
   test('열린 페이지가 25번째 자식이면 거기까지 보이고 선택 표시되며 나머지만 센다', async () => {
     open({ path: '/wiki/spaces/1/pages/124', tree: withKids(28) })
-    expect(await screen.findByTestId('wiki-tree-more-1')).toHaveTextContent('3개 더 보기')
+    expect(await screen.findByTestId('wiki-tree-show-more-1')).toHaveTextContent('3개 더 보기')
     expect(kidRows()).toHaveLength(25)
     expect(screen.getByTestId('wiki-tree-row-124')).toBeInTheDocument()
   })
@@ -1298,13 +1298,13 @@ describe('노트 트리 「더 보기」(WP-2526)', () => {
   test('최상위 페이지는 30개여도 자르지 않는다', async () => {
     open({ tree: () => Array.from({ length: 30 }, (_, i) => wikiPageSummary({ id: 200 + i, title: `최상위 ${i}`, position: i })) })
     await screen.findByTestId('wiki-tree-row-229')
-    expect(screen.queryByTestId(/^wiki-tree-more-/)).toBeNull()
+    expect(screen.queryByTestId(/^wiki-tree-show-more-/)).toBeNull()
   })
 
   test('자식이 10개면 「더 보기」 가 없다', async () => {
     open({ tree: withKids(10) })
     await screen.findByTestId('wiki-tree-row-109')
-    expect(screen.queryByTestId(/^wiki-tree-more-/)).toBeNull()
+    expect(screen.queryByTestId(/^wiki-tree-show-more-/)).toBeNull()
   })
 
   test('손자가 열려 있으면 그 부모가 조상의 11번째 자식이어도 조상 사슬이 보인다', async () => {
@@ -1315,6 +1315,6 @@ describe('노트 트리 「더 보기」(WP-2526)', () => {
     open({ path: '/wiki/spaces/1/pages/500', tree })
     expect(await screen.findByTestId('wiki-tree-row-500')).toBeInTheDocument()
     expect(screen.getByTestId('wiki-tree-row-110')).toBeInTheDocument()
-    expect(screen.getByTestId('wiki-tree-more-1')).toHaveTextContent('1개 더 보기')
+    expect(screen.getByTestId('wiki-tree-show-more-1')).toHaveTextContent('1개 더 보기')
   })
 })
