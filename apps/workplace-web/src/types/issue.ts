@@ -65,7 +65,8 @@ export interface IssueLinkSummary {
   // hidden(조회자가 상대 프로젝트를 읽을 수 없음)이면 서버가 제목을 싣지 않아 null (WP-2509).
   title: string | null;
   status: string;
-  type: IssueTypeSummary;
+  // hidden 이면 서버가 유형도 싣지 않아 null (WP-2509 리뷰 후속) — 읽기 전에 null 을 확인한다.
+  type: IssueTypeSummary | null;
   // 선행 이슈의 마감일 — 후행 이슈 날짜 선택 시 모순(선행보다 이른 날짜) 판정용 (#669, soft 경고 정책).
   dueDate: string | null;
   // 링크된 이슈의 프로젝트 상태 id·이름·색(WP-869) — 구 서버 응답엔 없어 선택.
