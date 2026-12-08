@@ -11,14 +11,19 @@ import com.workplace.drive.outbound.DriveChangeNotifier;
 import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.drive.repository.DriveFileVersionRepository;
 import com.workplace.drive.repository.DriveFolderRepository;
+import com.workplace.drive.repository.ExpiredTrashRoot;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 휴지통 조회·복원·영구삭제·비우기. trash_op_id 단위로 복원하고, 영구삭제 시 file core 에 blob 정리를 위임한다.
@@ -26,8 +31,8 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>복원에는 용량 검사가 없다(WP-1391) — 휴지통 파일도 이미 사용량에 들어가 있어 복원해도 사용량이 늘지 않는다. 예전에는 휴지통이 사용량에서 빠져 「휴지통에 넣기
  * → 빈 자리에 업로드 → 복원」으로 한도를 넘길 수 있어 복원 때 다시 셌지만(WP-696), 휴지통을 세면서 그 우회 경로가 없어졌다.
  */
+@Slf4j
 @Service
-@RequiredArgsConstructor
 public class DriveTrashService {
   private final DriveFolderRepository folders;
   private final DriveFileRepository files;
@@ -36,6 +41,24 @@ public class DriveTrashService {
 
   /** 드라이브 변경 resource.changed 발행(WP-63). purgeExpired(스케줄 잡)는 발행하지 않는다 — 결정 6. */
   private final DriveChangeNotifier notifier;
+
+  /** 만료 정리의 항목별 짧은 트랜잭션 경계(WP-2551) — TenantAwareTransactionManager 가 GUC 를 주입한다. */
+  private final TransactionTemplate tx;
+
+  public DriveTrashService(
+      DriveFolderRepository folders,
+      DriveFileRepository files,
+      DriveFileVersionRepository versions,
+      DrivePermissions perms,
+      DriveChangeNotifier notifier,
+      PlatformTransactionManager txManager) {
+    this.folders = folders;
+    this.files = files;
+    this.versions = versions;
+    this.perms = perms;
+    this.notifier = notifier;
+    this.tx = new TransactionTemplate(txManager);
+  }
 
   /** 휴지통 보존기간(일). 경과 시 자동 영구삭제. */
   @Value("${drive.trash.retention-days:30}")
@@ -101,8 +124,13 @@ public class DriveTrashService {
     String name = resolveFolderName(meta.spaceId(), parent, meta.name(), folderId);
     if (!name.equals(meta.name())) folders.rename(folderId, name);
     // 3) 안전한 이름/부모 확정 후 op 단위 일괄 복원(trashed_at=NULL)
-    folders.restoreByOp(meta.opId());
+    // WP-2551: 공간 잠금을 잡지 않는 삭제(테넌트·공간·계정 정리 등 바깥 경로)가 그 사이 행을 지웠으면 바꾼 행이 없다 —
+    // 공간 잠금으로는 막지 못하는 이 겹침의 안전망으로, 성공·알림 대신 404 로 끝낸다.
+    int restoredFolders = folders.restoreByOp(meta.opId());
     files.restoreByOp(meta.opId());
+    if (restoredFolders == 0) {
+      throw new DriveNotInTrashException("folder", folderId);
+    }
     notifier.itemsChanged(OP_UPDATED, meta.spaceId(), List.of(folderId), callerId);
   }
 
@@ -129,8 +157,12 @@ public class DriveTrashService {
     String name = resolveFileName(meta.spaceId(), targetFolderId, meta.name());
     if (!name.equals(meta.name())) files.rename(driveFileId, name);
     // 3) 안전한 이름 확정 후 op 단위 복원(trashed_at=NULL)
+    // WP-2551: 공간 잠금을 잡지 않는 삭제(테넌트·공간·계정 정리 등 바깥 경로)가 그 사이 지웠으면 바꾼 행이 없다 —
+    // 그 겹침의 안전망으로 성공·알림 대신 404.
     folders.restoreByOp(meta.opId());
-    files.restoreByOp(meta.opId());
+    if (files.restoreByOp(meta.opId()) == 0) {
+      throw new DriveNotInTrashException("file", driveFileId);
+    }
     notifier.itemsChanged(OP_UPDATED, meta.spaceId(), List.of(driveFileId), callerId);
   }
 
@@ -153,6 +185,9 @@ public class DriveTrashService {
   public void purgeFile(long callerId, long driveFileId) {
     var meta = fileTrashRoot(driveFileId);
     requireTrashEditor(meta.spaceId(), callerId, "file", driveFileId);
+    // WP-2551: 복원과 같은 공간 구조 잠금을 먼저 잡고 상태를 다시 읽는다 — 그 사이 복원됐으면 404, 살아난 파일은 지우지 않는다.
+    folders.lockSpaceTree(meta.spaceId());
+    meta = fileTrashRoot(driveFileId);
     // 현재 버전뿐 아니라 전 버전 blob 모두 만료 처리 (#79)
     files.expireFiles(versions.fileIdsForDriveFile(driveFileId));
     files.delete(driveFileId);
@@ -164,6 +199,9 @@ public class DriveTrashService {
   public void purgeFolder(long callerId, long folderId) {
     var meta = folderTrashRoot(folderId);
     requireTrashEditor(meta.spaceId(), callerId, "folder", folderId);
+    // WP-2551: 공간 잠금 후 재확인 — 복원이 먼저 끝났으면 404, 살아난 폴더·하위 파일 blob 은 유지한다.
+    folders.lockSpaceTree(meta.spaceId());
+    meta = folderTrashRoot(folderId);
     files.expireFiles(folders.findFileIdsUnderFolder(folderId)); // 서브트리(중첩 op 포함) 전체
     folders.delete(folderId); // CASCADE
     notifier.itemsChanged(OP_DELETED, meta.spaceId(), List.of(folderId), callerId);
@@ -180,6 +218,8 @@ public class DriveTrashService {
   @Transactional
   public void emptyTrash(long callerId, long spaceId) {
     perms.requireRole(spaceId, callerId, "EDITOR");
+    // WP-2551: 복원과 차례를 정한다 — 잠금 뒤에 휴지통 상태를 읽으므로 먼저 복원된 항목은 지우지 않는다.
+    folders.lockSpaceTree(spaceId);
     files.expireFiles(files.trashedFileIds(spaceId));
     files.deleteTrashedInSpace(spaceId); // 파일 행 먼저
     folders.deleteTrashedRootsInSpace(spaceId); // 폴더(CASCADE)
@@ -187,17 +227,53 @@ public class DriveTrashService {
     notifier.itemsChanged(OP_DELETED, spaceId, List.of(), callerId);
   }
 
-  /** cutoff 이전 trash_root 전체 영구삭제(스케줄 잡 진입). 권한 검사 없음(시스템). */
-  @Transactional
+  /**
+   * cutoff 이전 trash_root 전체 영구삭제(스케줄 잡 진입). 권한 검사 없음(시스템).
+   *
+   * <p>WP-2551: 이 메서드는 트랜잭션을 열지 않고, 후보 조회와 항목 하나 지우기를 각각 짧은 트랜잭션으로 돌린다. 테넌트 전체를 한 트랜잭션으로 묶으면 공간 잠금이
+   * 커밋까지 쌓여 그 공간들의 구조 작업이 정리 전체가 끝날 때까지 막히고, 스케줄러 문장 제한(30초)이 잠금 대기에도 걸려 한 공간의 긴 작업 때문에 정리 전체가
+   * 롤백된다. 항목마다 트랜잭션이면 잠금은 항목 하나의 길이만 쥐고(한 트랜잭션에 공간 잠금 하나라 오름차순 일관성 문제도 없다), 한 항목의 실패는 그 항목만 롤백한다.
+   * 호출자가 이미 트랜잭션을 열었으면(테스트) 그 트랜잭션에 합류한다. 잡 경로는 {@code forEachActiveTenantWithoutTx} 로 테넌트 컨텍스트만 세워
+   * 부른다.
+   */
   public void purgeExpired(java.time.OffsetDateTime cutoff) {
-    for (long folderId : folders.expiredTrashRootFolderIds(cutoff)) {
-      files.expireFiles(folders.findFileIdsUnderFolder(folderId));
-      folders.delete(folderId);
+    for (var root : tx.execute(st -> folders.expiredTrashRoots(cutoff))) {
+      purgeOne(
+          "folder",
+          root,
+          () -> {
+            if (!folders.isExpiredTrashRoot(root.id(), cutoff)) return; // 그 사이 복원·삭제됨
+            files.expireFiles(folders.findFileIdsUnderFolder(root.id()));
+            folders.delete(root.id());
+          });
     }
     // driveFileId 단위로 전 버전 blob 만료 후 행 삭제(ON DELETE CASCADE 로 drive_file_version 정리)
-    for (long driveFileId : files.expiredTrashRootFileIds(cutoff)) {
-      files.expireFiles(versions.fileIdsForDriveFile(driveFileId));
-      files.delete(driveFileId);
+    for (var root : tx.execute(st -> files.expiredTrashRoots(cutoff))) {
+      purgeOne(
+          "file",
+          root,
+          () -> {
+            if (!files.isExpiredTrashRoot(root.id(), cutoff)) return;
+            files.expireFiles(versions.fileIdsForDriveFile(root.id()));
+            files.delete(root.id());
+          });
+    }
+  }
+
+  /**
+   * 항목 하나를 자기 트랜잭션에서 공간 잠금을 먼저 잡은 뒤 지운다. 잠금 대기 시간 초과 등 DB 오류는 그 항목만 롤백하고 경고 로그 뒤 다음 회차로 미룬다(다른 항목을
+   * 막지 않는다). 호출자 트랜잭션에 합류한 경우는 삼키면 바깥 트랜잭션이 rollback-only 가 되므로 그대로 던진다.
+   */
+  private void purgeOne(String kind, ExpiredTrashRoot root, Runnable body) {
+    try {
+      tx.executeWithoutResult(
+          st -> {
+            folders.lockSpaceTree(root.spaceId());
+            body.run();
+          });
+    } catch (DataAccessException e) {
+      if (TransactionSynchronizationManager.isActualTransactionActive()) throw e;
+      log.warn("휴지통 만료 정리 건너뜀 — 다음 회차에 재시도({} {})", kind, root.id(), e);
     }
   }
 

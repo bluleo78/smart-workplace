@@ -18,15 +18,12 @@ public class DriveTrashCleanupJob {
   // drive_folder/drive_file 은 RLS 적용 테이블 — 활성 테넌트마다 GUC 를 주입해 순회한다.
   private final TenantScopedRunner tenantScopedRunner;
 
-  /**
-   * 1시간 주기(FileCleanupService 와 동일 간격). 활성 테넌트별로 트랜잭션을 열어 purgeExpired 를 호출한다 — purgeExpired
-   * 는 @Transactional(REQUIRED) 이라 Runner 가 연 트랜잭션에 합류한다.
-   */
+  /** 1시간 주기(FileCleanupService 와 동일 간격). 항목별 트랜잭션·잠금 방식은 purgeExpired javadoc 참조(WP-2551). */
   @Scheduled(fixedRate = 3_600_000)
   @SchedulerLock(name = "DriveTrashCleanupJob.run")
   public void run() {
     OffsetDateTime cutoff = OffsetDateTime.now(ZoneOffset.UTC).minusDays(trash.retentionDays());
-    tenantScopedRunner.forEachActiveTenant(tid -> trash.purgeExpired(cutoff));
+    tenantScopedRunner.forEachActiveTenantWithoutTx(tid -> trash.purgeExpired(cutoff));
     log.debug("드라이브 휴지통 자동정리 완료(cutoff={})", cutoff);
   }
 }
