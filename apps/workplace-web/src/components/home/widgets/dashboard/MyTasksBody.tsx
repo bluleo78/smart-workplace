@@ -60,7 +60,10 @@ export default function MyTasksBody({
   // 요약만 실패(WP-2566) — 줄을 말없이 숨기면 0건으로 오해하므로 안내를 보인다. 위젯 전체 오류(isError)와 달리 목록은 남긴다.
   // failedWithoutData — 이전 요약(today.data)이 남은 재조회 실패는 그 줄을 그대로 두고, 보일 값이 아예 없을 때만 안내한다(재시도 중에도 유지, WP-881).
   const todayFailed = !previewData && failedWithoutData(today)
-  const loading = !previewData && (assigned.isLoading || watched.isLoading || !todayReady)
+  // 실패 뒤 다시 부르는 중(todayFailed)에는 기준일 미확정(!todayReady)을 로딩으로 보지 않는다 — 보면 다시 시도를 누르는 순간 위젯 전체가
+  // 스켈레톤이 되어 방금 누른 안내가 사라진다(WP-2566·WP-881). 이 동작은 이 위젯만 고른다: 같은 훅을 쓰는 요약·모바일 요약은 재시도 동안
+  // 기존대로 로딩을 유지해, 로컬 날짜로 세다 서버 날짜로 바뀌는 값 점프가 없다(WP-2564).
+  const loading = !previewData && (assigned.isLoading || watched.isLoading || (!todayReady && !todayFailed))
   // 둘 중 하나라도 실패하면 분류가 거짓이 되므로 전체를 에러 처리(#205).
   const isError = !previewData && (showsLoadError(assigned) || showsLoadError(watched))
   // 본문 최소 높이 — 아래 `loading` 분기에서만 읽는다(WP-2076 리뷰 후속 ①②). 그 분기는 `!previewData &&`
@@ -77,8 +80,10 @@ export default function MyTasksBody({
           onRetry={() => {
             assigned.refetch()
             watched.refetch()
+            // 목록과 오늘 요약이 함께 실패한 경우에도 한 번에 다시 받는다 — 요약만 남아 다시 실패하는 일이 없게.
+            today.refetch()
           }}
-          retrying={assigned.isFetching || watched.isFetching}
+          retrying={assigned.isFetching || watched.isFetching || today.isFetching}
           testId="dash-mytasks-error"
         />
       </div>
@@ -162,6 +167,8 @@ export default function MyTasksBody({
           title="오늘 요약을 불러오지 못했습니다"
           queries={[today]}
           className="mb-1 rounded border-b-0 px-2 py-1 text-xs"
+          // 줄 안내의 다시 시도 단추를 작게 — 기본 크기(h-8)면 줄이 약 40px 로 커져 위젯 높이(WP-2076)를 민다.
+          retryClassName="h-6 px-2 text-xs"
           testId="dash-mytasks-today-error"
         />
       )}
