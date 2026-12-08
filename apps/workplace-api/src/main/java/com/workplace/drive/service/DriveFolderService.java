@@ -143,6 +143,9 @@ public class DriveFolderService {
     // validateDeletable 통과 = 폴더 존재 — 삭제 전 공간 id 를 확보해 발행에 쓴다.
     long spaceId =
         folders.findSpaceId(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
+    // WP-2545: 겹치는 서브트리(폴더 P 와 하위 C)를 지우는 삭제끼리 폴더 행 잠금 순서가 엇갈려 교착하던 것을, 이동·복사와 같은 공간 구조
+    // 잠금으로 먼저 차례를 정해 막는다. 이 앞에서는 행 잠금을 잡지 않는다(잠금 순서: 공간 → 폴더 행 → 파일 행).
+    folders.lockSpaceTree(spaceId);
     long opId = dsl.nextval(com.workplace.jooq.Sequences.DRIVE_TRASH_OP_SEQ);
     DriveFolderRepository.TrashedSubtree subtree =
         folders.markSubtreeFoldersTrashed(folderId, opId);
