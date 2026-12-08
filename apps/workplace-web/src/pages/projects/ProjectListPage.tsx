@@ -1,6 +1,7 @@
 // 내가 멤버인 프로젝트 목록 — 모니터링 리스트(배지·진행률·멤버·즐겨찾기).
 import { ArrowUpDown, FolderOpen, Plus } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
+import { createContext, useCallback, useContext, useMemo, useState } from 'react'
 
 import { emptyStateDescriptionClass, emptyStateIconClass, emptyStateTitleClass } from '@/components/layout/empty-state'
 import { Page, pageGutterClass } from '@/components/layout/Page'
@@ -17,9 +18,47 @@ import { ProjectListRow } from './components/ProjectListRow'
 
 type SortKey = 'recent' | 'name'
 
+/** 생성 다이얼로그를 여는 함수 — 머리글·빈 상태 단추가 받아 쓴다(값이 바뀌지 않아 받는 쪽이 다시 그려지지 않는다). */
+const OpenProjectCreateContext = createContext<() => void>(() => {})
+
+/**
+ * 생성 다이얼로그와 그 `open` 상태를 혼자 갖는 범위(WP-2533). 페이지 본문은 children 으로 받아, 열고 닫아 이 컴포넌트가 다시 그려져도
+ * 목록 행은 다시 그려지지 않는다. 다이얼로그는 목록·빈 상태·오류 화면이 바뀌어도 사라지지 않는 이곳 한 군데에만 둔다 — 빈 상태에서 열고
+ * 입력하는 중에 목록이 다시 받아져 프로젝트가 생겨도 입력이 남는다(WP-2533 리뷰).
+ */
+function ProjectCreateScope({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const openDialog = useCallback(() => setOpen(true), [])
+  return (
+    <OpenProjectCreateContext.Provider value={openDialog}>
+      {children}
+      <ProjectCreateDialog open={open} onOpenChange={setOpen} />
+    </OpenProjectCreateContext.Provider>
+  )
+}
+
+/** 「+ 새 프로젝트」 머리글 — 데스크톱 단추와 모바일 ＋ 아이콘. */
+function ProjectListHeader() {
+  const openDialog = useContext(OpenProjectCreateContext)
+  return (
+    <Page.Header
+      title="프로젝트"
+      actions={<Button onClick={openDialog}>+ 새 프로젝트</Button>}
+      // 모바일: 단일 주 액션은 ＋ 아이콘으로 인라인(⋯ 없음).
+      mobilePrimaryAction={<HeaderIconAction label="새 프로젝트" onClick={openDialog}><Plus /></HeaderIconAction>}
+      mobileActions={null}
+    />
+  )
+}
+
+/** 빈 상태의 「새 프로젝트 만들기」 — 머리글과 같은 다이얼로그를 연다. */
+function EmptyStateCreateButton() {
+  const openDialog = useContext(OpenProjectCreateContext)
+  return <Button onClick={openDialog}>새 프로젝트 만들기</Button>
+}
+
 // 내가 멤버인 프로젝트 목록 (ADMIN 은 전체). 우상단 "+ 새 프로젝트" 로 생성 모달.
 export default function ProjectListPage() {
-  const [open, setOpen] = useState(false)
   // 모바일 정렬 토글 터치 영역 44px 확보(-my-3 로 레이아웃 높이 유지) — 데스크톱 클래스 불변(WP-197 디자인 리뷰 R7).
   const isMobile = useIsMobile()
   const [sort, setSort] = useState<SortKey>('recent')
@@ -43,14 +82,9 @@ export default function ProjectListPage() {
   }, [data, sort, favs])
 
   return (
+    <ProjectCreateScope>
     <Page>
-      <Page.Header
-        title="프로젝트"
-        actions={<Button onClick={() => setOpen(true)}>+ 새 프로젝트</Button>}
-        // 모바일: 단일 주 액션은 ＋ 아이콘으로 인라인(⋯ 없음).
-        mobilePrimaryAction={<HeaderIconAction label="새 프로젝트" onClick={() => setOpen(true)}><Plus /></HeaderIconAction>}
-        mobileActions={null}
-      />
+      <ProjectListHeader />
       <Page.Body className="space-y-4">
         {isLoading ? (
           // 로딩 중 — 스켈레톤 카드 3개로 레이아웃 시프트 최소화
@@ -70,7 +104,7 @@ export default function ProjectListPage() {
             <FolderOpen className={emptyStateIconClass} aria-hidden="true" />
             <p className={emptyStateTitleClass}>아직 프로젝트가 없어요</p>
             <p className={emptyStateDescriptionClass}>팀원과 함께 작업할 프로젝트를 만들어 보세요.</p>
-            <Button onClick={() => setOpen(true)}>새 프로젝트 만들기</Button>
+            <EmptyStateCreateButton />
           </div>
         ) : (
           <div className="overflow-hidden rounded-xl border bg-card" role="list" aria-label="프로젝트 목록">
@@ -103,7 +137,7 @@ export default function ProjectListPage() {
           </div>
         )}
       </Page.Body>
-      <ProjectCreateDialog open={open} onOpenChange={setOpen} />
     </Page>
+    </ProjectCreateScope>
   )
 }
