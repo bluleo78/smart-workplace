@@ -40,6 +40,7 @@ import {
   formatAssigneesChanged,
   formatAttachmentsChanged,
   formatComponentsChanged,
+  formatDependencyChanged,
   formatExternalLinkChanged,
   formatLabelsChanged,
   formatMrChanged,
@@ -104,28 +105,6 @@ function formatTypeChanged(toValue: string | null): string {
       to?: { name?: string };
     };
     return `${p.from?.name ?? '?'} → ${p.to?.name ?? '?'}`;
-  } catch {
-    return toValue;
-  }
-}
-
-// DEPENDENCY_ADDED/REMOVED 페이로드는 toValue 에
-// {other:{number,title}, direction:"blocks"|"blockedBy"} JSON 으로 들어온다.
-// direction 토큰을 한국어 보조 텍스트로 변환해 출력.
-function formatDependencyChanged(
-  toValue: string | null,
-  eventType: 'DEPENDENCY_ADDED' | 'DEPENDENCY_REMOVED',
-): string {
-  const verb = eventType === 'DEPENDENCY_ADDED' ? '추가' : '제거';
-  if (!toValue) return verb;
-  try {
-    const p = JSON.parse(toValue) as {
-      other?: { number: number; title: string };
-      direction?: string;
-    };
-    const dirLabel = p.direction === 'blockedBy' ? '차단됨' : '차단 중';
-    const otherText = p.other?.title ?? `#${p.other?.number ?? ''}`;
-    return `${otherText} (${dirLabel}) ${verb}`;
   } catch {
     return toValue;
   }
@@ -313,9 +292,9 @@ export function IssueActivityTimeline({
                   ) : e.eventType === 'PARENT_CHANGED' ? (
                     <span>{formatParentChanged(e.toValue, projectKey)}</span>
                   ) : e.eventType === 'DEPENDENCY_ADDED' ? (
-                    <span>{formatDependencyChanged(e.toValue, 'DEPENDENCY_ADDED')}</span>
+                    <span>{formatDependencyChanged(e.toValue, 'DEPENDENCY_ADDED', projectKey)}</span>
                   ) : e.eventType === 'DEPENDENCY_REMOVED' ? (
-                    <span>{formatDependencyChanged(e.toValue, 'DEPENDENCY_REMOVED')}</span>
+                    <span>{formatDependencyChanged(e.toValue, 'DEPENDENCY_REMOVED', projectKey)}</span>
                   ) : e.eventType === 'RELATION_ADDED' || e.eventType === 'RELATION_REMOVED' ? (
                     <span>{formatRelationChanged(e.toValue, projectKey)}</span>
                   ) : e.eventType === 'EXTERNAL_LINK_ADDED' ||

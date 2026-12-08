@@ -277,20 +277,18 @@ describe('외부 링크', () => {
 })
 
 describe('관계 추가 창 — 차단·Enter', () => {
-  test('「차단 중」은 같은 프로젝트만 — 다른 프로젝트 결과는 응답에 있어도 숨기고, 「관련」으로 바꾸면 보인다', async () => {
+  test('「차단 중」에서도 다른 프로젝트 결과가 보이고, 같은 프로젝트만이라는 안내는 없다 (WP-2509)', async () => {
     const { server, requests } = setup()
     server.lookupItems = [lookupItem(KEY, 3, '같은 프로젝트'), lookupItem('WPV', 9, '다른 프로젝트')]
     const { user } = await openIssue(server)
     await openDialog(user, '1:source')
-    expect(screen.getByTestId('issue-relation-results')).toHaveTextContent('차단은 이 프로젝트 이슈와만 걸 수 있어요.')
+    expect(screen.getByTestId('issue-relation-results')).not.toHaveTextContent('차단은 이 프로젝트 이슈와만')
     await search(requests, 'WP')
     expect(await screen.findByTestId('issue-relation-result-WP-3')).toBeInTheDocument()
-    expect(screen.queryByTestId('issue-relation-result-WPV-9')).not.toBeInTheDocument()
-    await chooseType(user, '2:source')
-    expect(await screen.findByTestId('issue-relation-result-WPV-9')).toBeInTheDocument()
+    expect(screen.getByTestId('issue-relation-result-WPV-9')).toBeInTheDocument()
   })
 
-  test('「관련」으로 다른 프로젝트 이슈를 고른 뒤 「차단 중」으로 바꾸면 고른 이슈가 풀린다', async () => {
+  test('다른 프로젝트 이슈를 고른 뒤 「차단 중」으로 바꿔도 고른 이슈가 유지된다 (WP-2509)', async () => {
     const { server, requests } = setup()
     server.lookupItems = [lookupItem(KEY, 3, '같은 프로젝트'), lookupItem('WPV', 9, '다른 프로젝트')]
     const { user } = await openIssue(server)
@@ -298,11 +296,8 @@ describe('관계 추가 창 — 차단·Enter', () => {
     await search(requests, 'WP')
     await user.click(await screen.findByTestId('issue-relation-result-WPV-9'))
     expect(screen.getByTestId('issue-relation-selected')).toHaveTextContent('WPV-9')
-    expect(screen.getByTestId('issue-relation-submit')).toBeEnabled()
     await chooseType(user, '1:source')
-    await waitFor(() => expect(screen.getByTestId('issue-relation-selected')).toHaveTextContent(/^목록에서 이슈를 하나 고르세요\.$/))
-    expect(screen.getByTestId('issue-relation-submit')).toBeDisabled()
-    await user.click(screen.getByTestId('issue-relation-result-WP-3'))
+    expect(screen.getByTestId('issue-relation-selected')).toHaveTextContent('WPV-9')
     expect(screen.getByTestId('issue-relation-submit')).toBeEnabled()
   })
 

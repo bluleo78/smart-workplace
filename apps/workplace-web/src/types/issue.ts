@@ -62,7 +62,8 @@ export type ChildrenState = 'open' | 'closed';
 // blockedBy/blocks 양쪽에서 동일 모양으로 사용된다.
 export interface IssueLinkSummary {
   number: number;
-  title: string;
+  // hidden(조회자가 상대 프로젝트를 읽을 수 없음)이면 서버가 제목을 싣지 않아 null (WP-2509).
+  title: string | null;
   status: string;
   type: IssueTypeSummary;
   // 선행 이슈의 마감일 — 후행 이슈 날짜 선택 시 모순(선행보다 이른 날짜) 판정용 (#669, soft 경고 정책).
@@ -71,6 +72,10 @@ export interface IssueLinkSummary {
   statusId?: number;
   statusName?: string;
   statusColor?: string | null;
+  // 상대 이슈의 프로젝트 키 — 다른 프로젝트 차단(WP-2508)에서 키(KEY-N) 표시·삭제 대상 지정에 쓴다. 구 서버 응답엔 없어 선택.
+  projectKey?: string | null;
+  // 읽을 수 없는 프로젝트의 이슈 — 키·제목·링크 없이 상태만 보인다. 집계에는 포함된다.
+  hidden?: boolean;
 }
 
 // AI 에이전트 작업 상태 — 서버 AgentWorkState 와 1:1, A2A 1.0 어휘 + 플랫폼 확장(REVIEW·BLOCKED·PAUSED·WAITING·SCHEDULED) (WP-377·WP-450·WP-1024).

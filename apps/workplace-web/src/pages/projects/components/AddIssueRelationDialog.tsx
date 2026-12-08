@@ -29,9 +29,11 @@ import { useDebounceValue } from '@/hooks/useDebounceValue';
 import {
   BLOCKS_CODE,
   extractKeyFromUrl,
+  otherProjectKeyOf,
   relatedIssueKey,
   relationOptionKey,
   relationOptions,
+  sameProjectKey,
 } from '@/lib/issueRelations';
 import { cn } from '@/lib/utils';
 import { normalizeSingleLine } from '@/lib/visibleText';
@@ -136,13 +138,11 @@ function RelationDialogBody({
   // 이슈 탭은 외부 전용 유형(에픽에 속함)을 뺀다.
   const tabOptions = tab === 'issue' ? allOptions.filter((o) => !o.externalOnly) : allOptions;
   const option = tabOptions.find((o) => relationOptionKey(o) === optionKey) ?? null;
-  const isBlocks = option?.typeCode === BLOCKS_CODE;
 
   // 이슈 탭 상태
   const [query, setQuery] = useState('');
-  const [picked, setPicked] = useState<IssueLookupItem | null>(null);
-  // 차단은 같은 프로젝트 이슈만 걸 수 있다 — 고른 다른 프로젝트 이슈는 차단인 동안 고르지 않은 것으로 본다.
-  const selected = isBlocks && picked?.projectKey !== projectKey ? null : picked;
+  // 고른 이슈 — 차단도 다른 프로젝트 이슈와 걸 수 있어(WP-2509) 유형을 바꿔도 그대로 둔다.
+  const [selected, setSelected] = useState<IssueLookupItem | null>(null);
   // 외부 링크 탭 상태 — 키는 사람이 고치기 전까지 주소에서 자동으로 채운다.
   const [url, setUrl] = useState(editing?.url ?? '');
   const [extKey, setExtKey] = useState(editing?.key ?? '');
@@ -198,6 +198,8 @@ function RelationDialogBody({
           await addDependency.mutateAsync({
             otherNumber: selected.number,
             direction: option.side === 'source' ? 'blocks' : 'blockedBy',
+            // 다른 프로젝트 이슈일 때만 키를 보낸다 — 같은 프로젝트는 서버 기본(생략)을 쓴다.
+            otherProjectKey: otherProjectKeyOf(selected.projectKey, projectKey),
           });
         } else {
           await addRelation.mutateAsync({
@@ -275,11 +277,10 @@ function RelationDialogBody({
         <IssueSearch
           projectKey={projectKey}
           issueNumber={issueNumber}
-          sameProjectOnly={isBlocks}
           query={query}
           onQueryChange={setQuery}
           selected={selected}
-          onSelect={setPicked}
+          onSelect={setSelected}
         />
       ) : (
         <div className="space-y-3">
@@ -340,12 +341,11 @@ function RelationDialogBody({
 
 /**
  * 이슈 탭 — 번호(#12)·키(WPV-28)·제목으로 찾아 하나를 고른다. 결과에서 현재 이슈는 뺀다.
- * 차단이면 같은 프로젝트 이슈만 보인다(차단은 다른 프로젝트로 걸 수 없다).
+ * 차단도 다른 프로젝트 이슈를 고를 수 있다(WP-2509).
  */
 function IssueSearch({
   projectKey,
   issueNumber,
-  sameProjectOnly,
   query,
   onQueryChange,
   selected,
@@ -353,7 +353,6 @@ function IssueSearch({
 }: {
   projectKey: string;
   issueNumber: number;
-  sameProjectOnly: boolean;
   query: string;
   onQueryChange: (q: string) => void;
   selected: IssueLookupItem | null;
@@ -362,11 +361,8 @@ function IssueSearch({
   const debounced = useDebounceValue(query, LOOKUP_DEBOUNCE_MS);
   // 번호만 쳐도 그대로 묻는다 — 서버가 from(이 프로젝트)의 그 번호를 맨 앞에 두고, 그 번호가 없으면 제목으로 찾는다(「404 페이지」).
   const lookup = useIssueLookup(debounced, projectKey);
-  const results = (lookup.data ?? []).filter(
-    (i) =>
-      !(i.projectKey === projectKey && i.number === issueNumber) &&
-      (!sameProjectOnly || i.projectKey === projectKey),
-  );
+  // 이 이슈 자신만 뺀다 — 차단도 다른 프로젝트 이슈와 걸 수 있다(WP-2509).
+  const results = (lookup.data ?? []).filter((i) => !(sameProjectKey(i.projectKey, projectKey) && i.number === issueNumber));
   const searching = query.trim() !== '' && (debounced !== query || lookup.isFetching);
 
   return (
@@ -383,9 +379,7 @@ function IssueSearch({
       {/* 결과 — 고정 높이 안에서 스크롤해 창 크기가 들쭉날쭉하지 않게. */}
       <div className="h-48 overflow-y-auto rounded-md border" data-testid="issue-relation-results">
         {query.trim() === '' ? (
-          <p className="p-3 text-sm text-muted-foreground">
-            {sameProjectOnly ? '차단은 이 프로젝트 이슈와만 걸 수 있어요.' : '다른 프로젝트 이슈도 찾을 수 있어요.'}
-          </p>
+          <p className="p-3 text-sm text-muted-foreground">다른 프로젝트 이슈도 찾을 수 있어요.</p>
         ) : results.length > 0 ? (
           <ul role="listbox" aria-label="찾은 이슈" className="p-1">
             {results.map((i) => {
@@ -419,9 +413,7 @@ function IssueSearch({
         ) : lookup.isError ? (
           <p className="p-3 text-sm text-destructive">찾지 못했습니다. 잠시 뒤 다시 시도해 주세요.</p>
         ) : (
-          <p className="p-3 text-sm text-muted-foreground">
-            {sameProjectOnly ? '이 프로젝트에서 맞는 이슈가 없어요.' : '맞는 이슈가 없어요.'}
-          </p>
+          <p className="p-3 text-sm text-muted-foreground">맞는 이슈가 없어요.</p>
         )}
       </div>
       {/* 고른 이슈 — 검색어를 바꿔 목록에서 사라져도 무엇을 걸지 보이게. */}

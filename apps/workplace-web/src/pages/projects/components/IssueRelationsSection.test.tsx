@@ -2,16 +2,18 @@
 // 서버는 멤버만 관계·의존성·외부 링크를 바꾸게 한다. 비멤버(disabled)에겐 제거·수정 조작을 그리지 않아 누른 뒤 403 을 받는 일이 없게 한다.
 // 화면 배선(그룹 머리 「＋ 관계 추가」가 사라지는지)은 E2E(open-issue-permissions)가 맡는다(WP-413).
 import { screen, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import type { IssueExternalLinkView, IssueLinkSummary, IssueRelationView } from '../../../types/issue'
 import { IssueRelationsSection } from './IssueRelationsSection'
 
+const removeDep = vi.hoisted(() => vi.fn())
 vi.mock('../../../hooks/queries/useIssueDependencies', () => ({
   useAddIssueDependency: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useRemoveIssueDependency: () => ({ mutate: vi.fn() }),
+  useRemoveIssueDependency: () => ({ mutate: removeDep }),
 }))
 vi.mock('../../../hooks/queries/useIssueRelations', () => ({
   useAddIssueRelation: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -142,5 +144,41 @@ describe('IssueRelationsSection — 제거 단추 접근 이름', () => {
   it('차단 줄 × 단추 이름도 상대 이슈 키·제목을 담는다', () => {
     renderSection(false)
     expect(screen.getByTestId('issue-link-remove-3')).toHaveAccessibleName('#3 선행 작업 차단 제거')
+  })
+})
+
+// WP-2509 — 다른 프로젝트 이슈와의 차단: 키·링크·삭제 대상, 읽을 수 없는 줄(hidden).
+describe('IssueRelationsSection — 다른 프로젝트 차단', () => {
+  beforeEach(() => removeDep.mockClear())
+
+  const crossBlockers = [
+    { ...link, number: 5, projectKey: 'OTH', title: 'a', hidden: false },
+    { ...link, number: 5, projectKey: 'OPNQA', title: 'b', hidden: false },
+    { number: 0, projectKey: null, hidden: true, title: null, status: 'TODO', type: null },
+    { number: 0, projectKey: null, hidden: true, title: null, status: 'IN_PROGRESS', type: null },
+  ] as unknown as IssueLinkSummary[]
+
+  it('번호가 같은 두 프로젝트 줄은 키·링크가 따로고, hidden 줄은 여럿이어도 모두 그려지며 키·링크·제거가 없다', () => {
+    renderSection(false, { blockedBy: crossBlockers, relations: [], externalLinks: [] })
+    const list = screen.getByTestId('blocked-by-list')
+    expect(within(list).getByText('OTH-5')).toBeInTheDocument()
+    expect(within(list).getByText('#5')).toBeInTheDocument()
+    expect(within(list).getByRole('link', { name: 'a' })).toHaveAttribute('href', '/projects/OTH/issues/5')
+    expect(within(list).getByRole('link', { name: 'b' })).toHaveAttribute('href', '/projects/OPNQA/issues/5')
+    const hidden = within(list).getAllByTestId('issue-link-hidden')
+    expect(hidden).toHaveLength(2)
+    hidden.forEach((h) => {
+      expect(h).toHaveTextContent('볼 수 없는 이슈')
+      expect(within(h).queryByRole('link')).not.toBeInTheDocument()
+      expect(within(h).queryByRole('button')).not.toBeInTheDocument()
+    })
+  })
+
+  it('다른 프로젝트 줄을 제거하면 그 줄의 projectKey 를 otherProjectKey 로, 같은 프로젝트 줄은 보내지 않는다', async () => {
+    renderSection(false, { blockedBy: crossBlockers, relations: [], externalLinks: [] })
+    await userEvent.click(screen.getByTestId('issue-link-remove-OTH-5'))
+    expect(removeDep).toHaveBeenLastCalledWith({ otherNumber: 5, direction: 'blockedBy', otherProjectKey: 'OTH' })
+    await userEvent.click(screen.getByTestId('issue-link-remove-5'))
+    expect(removeDep).toHaveBeenLastCalledWith({ otherNumber: 5, direction: 'blockedBy', otherProjectKey: undefined })
   })
 })

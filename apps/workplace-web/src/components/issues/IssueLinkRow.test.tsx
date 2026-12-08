@@ -83,3 +83,18 @@ describe('IssueLinkRow — 상태 표시', () => {
     expect(await screen.findByText('검토 중')).toBeInTheDocument()
   })
 })
+
+// WP-2509 — 읽을 수 없는 프로젝트의 이슈 줄: 문구 + 상태만, 링크·키·제거·터치 메뉴 없음.
+describe('IssueLinkRow — 볼 수 없는 이슈', () => {
+  it('문구와 상태만 보이고 링크·제거 단추가 없다(onRemove 가 있어도)', () => {
+    coarse.value = false
+    renderWithProviders(
+      <IssueLinkRow projectKey="WP" link={{ ...link, number: 0, title: null, hidden: true }} onRemove={() => {}} />,
+    )
+    const row = screen.getByTestId('issue-link-hidden')
+    expect(row).toHaveTextContent('볼 수 없는 이슈')
+    expect(screen.getByRole('img', { name: '상태: 검토 중' })).toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+})

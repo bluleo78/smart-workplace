@@ -13,21 +13,31 @@ import {
 import { handleApiError } from '../../lib/api-error';
 import { issueKeys } from './useIssues';
 
-/** 이 이슈와 상대 이슈 상세, 프로젝트 의존 간선을 무효화한다 — 상대 쪽 레일·배지도 바뀐다(관계 훅과 같은 규칙). */
-function invalidateBoth(qc: QueryClient, projectKey: string, number: number, otherNumber: number) {
+/**
+ * 이 이슈와 상대 이슈 상세, 프로젝트 의존 간선을 무효화한다 — 상대 쪽 레일·배지도 바뀐다(관계 훅과 같은 규칙).
+ * 상대가 다른 프로젝트(otherProjectKey)면 그 프로젝트의 상세·검색·의존 간선 캐시도 함께 갱신한다(WP-2509).
+ */
+function invalidateBoth(qc: QueryClient, projectKey: string, number: number, otherNumber: number, otherProjectKey?: string) {
+  const otherKey = otherProjectKey ?? projectKey;
   qc.invalidateQueries({ queryKey: issueKeys.detail(projectKey, number) });
-  qc.invalidateQueries({ queryKey: issueKeys.detail(projectKey, otherNumber) });
-  qc.invalidateQueries({ queryKey: issueKeys.search(projectKey) });
-  qc.invalidateQueries({ queryKey: ['issue-dependencies', projectKey] });
+  qc.invalidateQueries({ queryKey: issueKeys.detail(otherKey, otherNumber) });
+  // 두 프로젝트가 같으면 한 번만 — Set 으로 겹침을 없앤다.
+  for (const key of new Set([projectKey, otherKey])) {
+    qc.invalidateQueries({ queryKey: issueKeys.search(key) });
+    qc.invalidateQueries({ queryKey: ['issue-dependencies', key] });
+  }
 }
+
+/** 차단 추가·제거 변수 — otherProjectKey 는 상대가 다른 프로젝트일 때만. */
+type DependencyVars = { otherNumber: number; direction: DependencyDirection; otherProjectKey?: string };
 
 export function useAddIssueDependency(projectKey: string, number: number) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { otherNumber: number; direction: DependencyDirection }) =>
-      addIssueDependency(projectKey, number, v.otherNumber, v.direction),
+    mutationFn: (v: DependencyVars) =>
+      addIssueDependency(projectKey, number, v.otherNumber, v.direction, v.otherProjectKey),
     onSuccess: (_d, v) => {
-      invalidateBoth(qc, projectKey, number, v.otherNumber);
+      invalidateBoth(qc, projectKey, number, v.otherNumber, v.otherProjectKey);
       toast.success('차단 관계를 추가했습니다');
     },
     onError: (e) => handleApiError(e, '차단 관계를 추가하지 못했습니다'),
@@ -37,10 +47,10 @@ export function useAddIssueDependency(projectKey: string, number: number) {
 export function useRemoveIssueDependency(projectKey: string, number: number) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { otherNumber: number; direction: DependencyDirection }) =>
-      removeIssueDependency(projectKey, number, v.otherNumber, v.direction),
+    mutationFn: (v: DependencyVars) =>
+      removeIssueDependency(projectKey, number, v.otherNumber, v.direction, v.otherProjectKey),
     onSuccess: (_d, v) => {
-      invalidateBoth(qc, projectKey, number, v.otherNumber);
+      invalidateBoth(qc, projectKey, number, v.otherNumber, v.otherProjectKey);
       toast.success('차단 관계를 제거했습니다');
     },
     onError: (e) => handleApiError(e, '차단 관계를 제거하지 못했습니다'),
