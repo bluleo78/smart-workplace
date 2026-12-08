@@ -102,7 +102,7 @@ function DeleteForm({
               {choice === 'move' && targets.length > 0 && (
                 <div className="min-w-0 pl-6">
                   <Select value={String(moveTo)} onValueChange={(v) => setTarget(Number(v))}>
-                    <SelectTrigger className="w-full min-w-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate" aria-label="옮길 버전" data-testid="version-delete-target">
+                    <SelectTrigger className="w-full min-w-0" aria-label="옮길 버전" data-testid="version-delete-target">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

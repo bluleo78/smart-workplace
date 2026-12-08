@@ -116,7 +116,7 @@ function ReleaseForm({
               {choice === 'move' && targets.length > 0 && (
                 <div className="min-w-0 pl-6">
                   <Select value={targetId == null ? undefined : String(targetId)} onValueChange={(v) => setPickedTarget(Number(v))}>
-                    <SelectTrigger className="w-full min-w-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate" aria-label="옮길 버전" data-testid="version-release-target">
+                    <SelectTrigger className="w-full min-w-0" aria-label="옮길 버전" data-testid="version-release-target">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

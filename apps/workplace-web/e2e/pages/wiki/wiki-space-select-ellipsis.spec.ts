@@ -51,9 +51,9 @@ test.describe('공용 Select 값 칸 말줄임 (WP-2575)', () => {
     expect(m.scrollWidth).toBeGreaterThan(m.clientWidth)
     // 값 칸은 block — flex(truncate 가 먹지 않아 …이 안 그려진다)로 회귀하면 잡는다.
     expect(m.display).toBe('block')
-    // 값 칸이 선택 상자(오른쪽 화살표 앞)를 넘지 않는다.
-    const [v, t] = await Promise.all([measureBox(value), measureBox(trigger)])
-    expect(v.x + v.width).toBeLessThanOrEqual(t.x + t.width)
+    // 값 칸이 오른쪽 화살표(svg) 앞에서 끝난다 — 트리거 오른쪽 끝과 비교하면 칸이 화살표를 덮어도 통과해 실패할 수 없다.
+    const [v, arrow] = await Promise.all([measureBox(value), measureBox(trigger.locator(':scope > svg'))])
+    expect(v.x + v.width).toBeLessThanOrEqual(arrow.x)
   })
 
   test('짧은 스페이스 이름은 잘리지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

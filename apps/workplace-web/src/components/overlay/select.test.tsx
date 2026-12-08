@@ -57,3 +57,28 @@ describe('Select 배치 고정', () => {
     expect(popperWrapper()).not.toBeNull()
   })
 })
+
+// 선택 칸 래퍼 — 값 칸 말줄임 클래스(WP-2575)를 더하고 호출부 className·나머지 props 는 그대로 넘긴다. 실제 잘림(폭)은 wiki-space-select-ellipsis E2E 가 잰다.
+describe('SelectTrigger 값 칸 말줄임 클래스', () => {
+  it('값 칸에 block truncate 와 요소 자식 값용 has-[*]:flex 를 주고 호출부 className 은 그대로 둔다', () => {
+    render(
+      <Select defaultValue="a">
+        <SelectTrigger aria-label="선택" className="w-full min-w-0" data-testid="trigger">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="a">가</SelectItem>
+        </SelectContent>
+      </Select>,
+    )
+    const trigger = screen.getByTestId('trigger')
+    const cls = trigger.className
+    expect(cls).toContain('*:data-[slot=select-value]:block')
+    expect(cls).toContain('*:data-[slot=select-value]:truncate')
+    expect(cls).toContain('*:data-[slot=select-value]:has-[*]:flex')
+    // ui 쪽의 같은 변형 flex(값 칸을 항상 flex 로 만들던 것)는 twMerge 가 지운다 — has-[*]:flex 만 남는다.
+    expect(cls).not.toMatch(/(^|\s)\*:data-\[slot=select-value\]:flex(\s|$)/)
+    expect(cls).toContain('w-full')
+    expect(cls).toContain('min-w-0')
+  })
+})
