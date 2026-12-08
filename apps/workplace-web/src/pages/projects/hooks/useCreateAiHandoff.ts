@@ -50,8 +50,10 @@ export function useCreateAiHandoff(projectKey: string, open: boolean, initialAge
   const [touched, setTouched] = useState(false);
   // 켜져 있는 동안 받는다 — 받는 사이 줄을 접어도 요청이 끊기지 않고, 접은 뒤에도 요약에 고른 AI 가 남는다.
   const agents = useProjectRecurrenceAgents(projectKey, open && on);
-  // 개인 프로젝트 여부 — 후보가 비었을 때 안내 문구가 갈린다(개인은 구성원 조건 없이 내 AI 비서만 후보, WP-2563).
-  const personal = useProject(projectKey).data?.type === 'PERSONAL';
+  // 개인 프로젝트 여부 — 후보가 비었을 때 안내 문구가 갈린다(개인은 구성원 조건 없이 내 AI 비서와 프로젝트 AI 구성원이 후보, WP-2563).
+  // 유형을 아직 모르면(조회 중·실패) null — 안내가 개인 프로젝트에 팀 문구로 잘못 보이지 않게 미룬다.
+  const projectData = useProject(projectKey).data;
+  const personal = projectData ? projectData.type === 'PERSONAL' : null;
   const options = agents.data ?? [];
   const pickedInOptions = pickedAgentId != null && options.some((o) => o.id === pickedAgentId);
   // 미리 채운 AI 를 아직 고른 채인데 후보에 없으면 첫 후보로 대신하지 않는다(받는 중이거나 멤버가 아님).

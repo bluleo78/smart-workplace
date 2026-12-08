@@ -17,12 +17,13 @@ const agents = vi.hoisted(() => ({
   loading: false,
 }))
 // 프로젝트 유형(WP-2563) — 개인 프로젝트면 후보 없음 안내가 어시스턴트 안내로 바뀐다.
-const project = vi.hoisted(() => ({ type: 'TEAM' as 'TEAM' | 'PERSONAL' }))
+const project = vi.hoisted(() => ({ type: 'TEAM' as 'TEAM' | 'PERSONAL', unknown: false }))
 vi.mock('@/hooks/queries/useProjects', () => ({
-  useProject: () => ({ data: { type: project.type } }),
+  useProject: () => ({ data: project.unknown ? undefined : { type: project.type } }),
 }))
 beforeEach(() => {
   project.type = 'TEAM'
+  project.unknown = false
 })
 vi.mock('@/hooks/queries/useIssueRecurrence', () => ({
   useSaveIssueRecurrence: () => ({
@@ -175,6 +176,20 @@ describe('TaskRecurrenceEditor 담당 AI(WP-1314)', () => {
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
     expect(screen.queryByTestId('task-recurrence-no-agent-ask-admin')).toBeNull()
+    // 비서가 이미 있는데 조건(실행 방식·활성·키 연결)에서 빠진 경우도 알린다(리뷰 후속).
+    expect(screen.getByTestId('task-recurrence-no-agent-check-existing')).toHaveTextContent('이미 만들었다면 실행 방식이 내부')
+  })
+
+  it('프로젝트 유형을 아직 모르면 팀 안내(관리자 요청)를 보이지 않고 첫 문장만 보인다 (WP-2563 리뷰 후속)', () => {
+    agents.options = []
+    project.unknown = true
+    renderWithProviders(<TaskRecurrenceEditor projectKey="ME" number={3} recurrence={null} onDone={vi.fn()} />)
+    const notice = screen.getByTestId('task-recurrence-no-agent')
+    expect(notice).toHaveTextContent('맡길 수 있는 AI 가 없어요.')
+    expect(notice).not.toHaveTextContent('관리자')
+    expect(notice).not.toHaveTextContent('구성원')
+    expect(screen.queryByTestId('task-recurrence-no-agent-ask-admin')).toBeNull()
+    expect(screen.queryByTestId('task-recurrence-no-agent-link')).toBeNull()
   })
 
   it('남의 개인 비서 일정은 읽기 전용 — 안내, 입력 잠금, 저장·끄기 없음, 후보도 받지 않는다', () => {
