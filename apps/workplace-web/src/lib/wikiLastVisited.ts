@@ -1,4 +1,4 @@
-import { isAxiosError } from 'axios';
+import { isNotFoundOrForbiddenError } from '@/lib/api-error';
 
 // 노트 앱 "마지막으로 본 페이지" 기억 — /wiki 진입 시 직전 페이지를 복원하기 위한 localStorage 영속.
 // 새로고침·재로그인 후에도 유지돼야 하므로 localStorage 를 쓰되, 같은 브라우저를 쓰는 다른 계정/테넌트의
@@ -57,6 +57,5 @@ export function clearWikiLastVisited(key: string): void {
 
 /** 404(삭제)·403(권한 상실)만 "다시 열 수 없음"으로 본다 — 5xx·네트워크 오류는 일시적이므로 기록을 유지. */
 export function isWikiPageGone(error: unknown): boolean {
-  const status = isAxiosError(error) ? error.response?.status : undefined;
-  return status === 404 || status === 403;
+  return isNotFoundOrForbiddenError(error);
 }

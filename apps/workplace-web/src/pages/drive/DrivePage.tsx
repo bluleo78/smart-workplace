@@ -53,7 +53,7 @@ import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsCoarsePointer } from '@/hooks/useIsCoarsePointer'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { buildDriveContext } from '@/lib/aiScreenContext/builders/drive'
-import { extractApiError, extractApiErrorCode, handleApiError } from '@/lib/api-error'
+import { extractApiError, extractApiErrorCode, handleApiError, isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { appUrl, driveFolderPath } from '@/lib/appUrl'
 import {
   copyToastMessage,
@@ -78,7 +78,7 @@ import { isDriveSpaceReadOnly,spaceDisplayName } from '@/lib/driveSpaces'
 import { fileStemLength } from '@/lib/fileName'
 import { formatDateOnly, formatDateShort, formatFileSize } from '@/lib/formatters'
 import { parseId } from '@/lib/historyParam'
-import { failedWithoutData } from '@/lib/queryFailure'
+import { failedWithoutData, useFailureKindWithoutData } from '@/lib/queryFailure'
 import { MULTI_SELECTED_ROW_CLASS } from '@/lib/selectionStyles'
 import type { ShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
@@ -262,6 +262,12 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // WP-2567: 이 폴더 목록 조회가 실패해 데이터가 없다(placeholder 로 앞 폴더 목록만 남은 경우 포함) — 빈 폴더로 오인하지 않게 오류를 보이고,
   // 앞 폴더 행이 이 폴더 것처럼 남지 않게 목록은 비운다. 실제 데이터가 있는 재조회 실패는 false 라 목록을 유지한다.
   const listFailed = failedWithoutData(itemsQuery)
+  // WP-2569: 그 실패가 404·403(폴더가 지워졌거나 볼 수 없음)인가 — 다시 시도해도 같은 4xx 라 「다시 시도」 대신 찾을 수 없음 안내를 보인다.
+  // 다시 부르는 동안에도 안내가 바뀌지 않게 공간·폴더(key)와 함께 마지막 실패 종류를 잇는다 — 공간을 바꿔도 페이지가 그대로라
+  // 앞 공간 처음 목록의 404 가 다른 공간 처음 목록으로 넘어오지 않게 공간 id 도 key 에 넣는다. 훅이라 early return 앞에 둔다.
+  // 데이터가 있는 재조회 실패(listFailed false)는 목록을 그대로 보이므로 찾을 수 없음으로도 보지 않는다(넣기 단추만 사라지는 어긋남 방지).
+  const listGoneKind = useFailureKindWithoutData(itemsQuery, `${validSid ?? ''}:${folderId ?? ''}`, isNotFoundOrForbiddenError)
+  const listGone = listFailed && listGoneKind === true
   const items = listFailed ? EMPTY_ITEMS : (itemsQuery.data ?? EMPTY_ITEMS)
   // 선택 판정·빈 폴더 판정은 placeholder(이전 폴더) 가 아니라 실제 현재 폴더 데이터만 기준으로 한다.
   const actualItems = itemsQuery.isPlaceholderData ? EMPTY_ITEMS : items
@@ -296,7 +302,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   const browsing = trash == null
   // 새 폴더·업로드·파일 놓기는 폴더 보기에서만 — 휴지통 화면에선 만든 항목이 보이지 않는 지금 폴더에 알림 없이 생겼다(WP-1082, WP-1101).
   // 거르기 중에도 막지 않는다 — 같은 폴더라 올린 항목은 이름이 맞으면 보이고, 거르기를 지우면 보인다.
-  const canAddHere = browsing
+  // WP-2569 지워졌거나 볼 수 없는 폴더(listGone)에는 넣을 곳이 없다 — 새 폴더·업로드·놓기를 막는다(5xx 오류일 땐 폴더가 있을 수 있어 그대로 둔다).
+  const canAddHere = browsing && !listGone
   const canCreateHere = !readOnlyRole && canAddHere
   const canDropHere = !readOnly && canAddHere
 
@@ -540,10 +547,11 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   const folderTitle = crumbs.at(-1)?.name ?? space?.name
   const folderShareTarget = useMemo<ShareTarget | null>(
     () =>
-      !embedded && validSid != null && folderTitle != null && !trashOpen
+      // WP-2569 지워졌거나 볼 수 없는 폴더는 링크 복사·공유 대상에서 뺀다 — 죽은 폴더 주소를 내놓지 않는다.
+      !embedded && validSid != null && folderTitle != null && !trashOpen && !listGone
         ? { kind: 'folder', url: appUrl(driveFolderPath(validSid, folderId ?? null)), title: folderTitle }
         : null,
-    [embedded, validSid, folderTitle, trashOpen, folderId],
+    [embedded, validSid, folderTitle, trashOpen, folderId, listGone],
   )
   useRegisterShareTarget(folderShareTarget)
   // 체크한 줄이 하나면 ⇧⌘, 가 그 파일·폴더 링크를 복사한다(WP-1236) — 지금 폴더(page)보다 이기는 selection 층. 휴지통·채널 서랍은 두지 않는다.
@@ -598,7 +606,13 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   function guardAddHere(): boolean {
     if (canAddHere) return true
     // 끌고 있는 동안 dragover 가 계속 와도 토스트는 하나만 남게 id 를 고정한다.
-    toast.message('휴지통 화면에서는 올리거나 만들 수 없어요. 폴더 보기로 돌아가 주세요.', { id: 'drive-add-blocked' })
+    // WP-2569: 지워졌거나 볼 수 없는 폴더라 막힌 것이면 휴지통 문구 대신 그 이유를 알린다.
+    toast.message(
+      listGone
+        ? '찾을 수 없는 폴더에는 올리거나 만들 수 없어요.'
+        : '휴지통 화면에서는 올리거나 만들 수 없어요. 폴더 보기로 돌아가 주세요.',
+      { id: 'drive-add-blocked' },
+    )
     return false
   }
 
@@ -1643,8 +1657,22 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
             {renderColumnHeader()}
             {/* WP-2567: 목록 조회 실패(데이터 없음)는 빈 폴더 대신 오류와 다시 시도로 보인다. 목록(ul) 밖 바로 앞에 두어
                 다시 시도가 성공하면 초점이 불러온 목록의 첫 행으로 간다(li 로 감싸면 함께 떨어져 초점을 잃는다). */}
-            {listFailed && (
-              <LoadErrorState title="폴더 목록을 불러오지 못했습니다" queries={[itemsQuery]} testId="drive-items-error" />
+            {listGone ? (
+              /* WP-2569: 404·403 은 다시 시도해도 같다 — 하위 폴더면 공간 처음으로, 공간 처음 목록이면 드라이브로 길을 낸다.
+                 상위 폴더로는 보내지 않는다(그 폴더도 같이 지워졌는지 경로 조회도 404 라 알 수 없다). */
+              <div data-testid="drive-folder-not-found">
+                <ResourceErrorState
+                  icon={FolderX}
+                  title="폴더를 찾을 수 없습니다"
+                  description="폴더가 지워졌거나 볼 수 있는 권한이 없습니다."
+                  actionLabel={folderId != null ? '공간 처음으로' : '드라이브로'}
+                  onAction={folderId != null ? goRoot : () => navigate('/drive')}
+                />
+              </div>
+            ) : (
+              listFailed && (
+                <LoadErrorState title="폴더 목록을 불러오지 못했습니다" queries={[itemsQuery]} testId="drive-items-error" />
+              )
             )}
           <ul className="divide-y divide-border">
             {rowsJsx}
