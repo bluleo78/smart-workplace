@@ -381,6 +381,15 @@ public abstract class AgentWorkTestSupport extends IntegrationTestBase {
                             r.get(CHAT_MESSAGE.BODY))));
   }
 
+  /** 이슈 챗에서 본문에 text 가 든 글 수 — 마지막 글만으로는 뒤에 붙은 다른 글에 가려지는 확인(예: 거절된 보고 글이 새지 않음)에 쓴다. */
+  protected int chatMessagesContaining(long issueId, String text) {
+    return inTenant(
+        () ->
+            dsl.fetchCount(
+                CHAT_MESSAGE.join(CHAT_THREAD).on(CHAT_THREAD.ID.eq(CHAT_MESSAGE.THREAD_ID)),
+                CHAT_THREAD.ISSUE_ID.eq(issueId).and(CHAT_MESSAGE.BODY.contains(text))));
+  }
+
   /** 챗 글 조회 결과. */
   protected record ChatRow(long id, long authorId, boolean isQuestion, String body) {}
 
