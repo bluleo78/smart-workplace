@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { meFacetParams } from './meFacetParams'
+import { dueRangeFromParams, dueRangeLabel, meFacetParams } from './meFacetParams'
 
 // URL SearchParams → /me/issues facet 파라미터 변환. 내 작업 위젯 그룹 딥링크가 의존.
 describe('meFacetParams', () => {
@@ -52,5 +52,51 @@ describe('meFacetParams', () => {
       const out = meFacetParams(new URLSearchParams('dueDate=today&dueFrom=2025-01-01&dueTo=2025-12-31'))
       expect(out).toMatchObject({ dueFrom: '2026-01-05', dueTo: '2026-01-05' })
     })
+  })
+})
+
+// 마감 범위 공용 해석(WP-2555) — 조회 파라미터(meFacetParams)와 필터 바 「마감」 칩이 같은 함수로 읽어 어긋나지 않는다.
+describe('dueRangeFromParams', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('dueDate=today 는 로컬 오늘로 from=to 인 범위를 만든다', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 9, 15, 0, 30))
+    expect(dueRangeFromParams(new URLSearchParams('dueDate=today'))).toEqual({ from: '2026-10-15', to: '2026-10-15' })
+  })
+
+  it('dueTo 만, dueFrom 만, 둘 다 읽는다', () => {
+    expect(dueRangeFromParams(new URLSearchParams('dueTo=2026-12-09'))).toEqual({ from: null, to: '2026-12-09' })
+    expect(dueRangeFromParams(new URLSearchParams('dueFrom=2026-12-01'))).toEqual({ from: '2026-12-01', to: null })
+    expect(dueRangeFromParams(new URLSearchParams('dueFrom=2026-12-01&dueTo=2026-12-09'))).toEqual({ from: '2026-12-01', to: '2026-12-09' })
+  })
+
+  it('마감 키가 없거나 날짜가 잘못되면 null 이다', () => {
+    expect(dueRangeFromParams(new URLSearchParams(''))).toBeNull()
+    expect(dueRangeFromParams(new URLSearchParams('dueTo=2026-13-99'))).toBeNull()
+  })
+
+  it('dueDate=today 가 직접 준 dueFrom/dueTo 보다 우선한다', () => {
+    const now = new Date(2026, 0, 5, 12, 0)
+    expect(dueRangeFromParams(new URLSearchParams('dueDate=today&dueFrom=2025-01-01&dueTo=2025-12-31'), now)).toEqual({
+      from: '2026-01-05',
+      to: '2026-01-05',
+    })
+  })
+})
+
+describe('dueRangeLabel', () => {
+  const now = new Date(2026, 11, 8, 12, 0)
+
+  it('둘 다 있으면 구간, to 만 「까지」, from 만 「부터」', () => {
+    expect(dueRangeLabel({ from: '2026-12-01', to: '2026-12-09' }, now)).toBe('12/1–12/9')
+    expect(dueRangeLabel({ from: null, to: '2026-12-09' }, now)).toBe('12/9 까지')
+    expect(dueRangeLabel({ from: '2026-12-01', to: null }, now)).toBe('12/1 부터')
+  })
+
+  it('하루짜리(오늘 마감)는 그 날짜 하나로 적는다', () => {
+    expect(dueRangeLabel({ from: '2026-12-08', to: '2026-12-08' }, now)).toBe('12/8')
   })
 })
