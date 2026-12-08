@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 
 import { sidebarTitleClass } from '@/components/layout/sidebar-link'
 import { LoadErrorState } from '@/components/LoadErrorState'
+import { useMailLoadErrorProps } from '@/components/mail/mailLoadError'
 import { useCloseSheetAfterMenu } from '@/components/mobile/MobileSidebarSheetContext'
 import {
   DropdownMenu,
@@ -44,6 +45,8 @@ export function MailSidebar() {
   // WP-1761: 실패 뒤 재조회 동안 TanStack Query 는 data 없는 쿼리를 pending(isLoading)으로 되돌린다 — 앱 공용 판정(failedWithoutData)으로
   // 오류 줄을 유지하며, 한 번만 계산해 실패 분기를 로딩 분기보다 먼저 둔다. 이미 받은 목록이 있으면(백그라운드 재조회 실패) 거짓이라 화면을 덮지 않는다.
   const accountsFailed = failedWithoutData(accountsQuery)
+  // 다시 시도 중에도 서버 사유·설정 단추를 잇는다(WP-2578)
+  const accountsErrorProps = useMailLoadErrorProps(accountsQuery, 'mail-accounts')
   const { openCompose } = useMailCompose()
   // 계정 전환 메뉴 항목은 링크가 아니라 시트가 자동으로 닫히지 않는다 — 메뉴가 닫힌 뒤 시트를 닫는다(WP-578).
   const accountMenu = useCloseSheetAfterMenu()
@@ -126,7 +129,7 @@ export function MailSidebar() {
       <div className="flex-1 overflow-y-auto p-3">
         {accountsFailed ? (
           // WP-1761: 목록을 못 받았을 때(앱 공용 실패 안내) — 판정 설명은 위 accountsFailed 주석.
-          <LoadErrorState variant="inline" title="계정을 불러오지 못했습니다" queries={[accountsQuery]} testId="mail-sidebar-accounts-error" />
+          <LoadErrorState variant="inline" title="계정을 불러오지 못했습니다" queries={[accountsQuery]} {...accountsErrorProps} testId="mail-sidebar-accounts-error" />
         ) : isLoading ? (
           <div className="px-3 py-2 text-sm text-muted-foreground">불러오는 중…</div>
         ) : !accounts || accounts.length === 0 ? (

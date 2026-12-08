@@ -118,7 +118,8 @@ class MailInboxControllerTest extends IntegrationTestBase {
             post("/api/v1/mail/accounts/{a}/sync", accountId)
                 .header("Authorization", "Bearer " + token))
         .andExpect(status().isBadGateway())
-        .andExpect(jsonPath("$.message").value(UNREADABLE_MSG));
+        .andExpect(jsonPath("$.message").value(UNREADABLE_MSG))
+        .andExpect(jsonPath("$.errors.code").value("MAIL_CREDENTIAL_UNREADABLE"));
   }
 
   /** WP-1892: 비밀번호를 비운 연결 테스트는 저장값을 복호화하다 실패하면 입력 문제 — 400 + 같은 안내. */

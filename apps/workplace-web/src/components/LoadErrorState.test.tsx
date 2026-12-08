@@ -30,4 +30,43 @@ describe('LoadErrorState', () => {
     rerender(<LoadErrorState variant="inline" title="t" description="잠시 뒤 다시" onRetry={() => {}} testId="x" />)
     expect(screen.queryByText('잠시 뒤 다시')).toBeNull()
   })
+
+  // axios 오류 모양 — userFacingServerMessage 가 읽는 최소 형태.
+  const serverError = (status: number, message: string) =>
+    Object.assign(new Error('x'), { isAxiosError: true, response: { status, data: { message } } })
+  const CRED = '메일 계정 비밀번호를 읽지 못했습니다 — 메일 계정 설정에서 비밀번호를 다시 입력해 주세요'
+
+  it('서버 문구가 있으면 block 설명을 그 문구로 바꾼다', () => {
+    render(<LoadErrorState title="t" error={serverError(502, CRED)} onRetry={() => {}} testId="x" />)
+    expect(screen.getByText(CRED)).toBeInTheDocument()
+    expect(screen.queryByText(/일시적인 문제일 수 있어요/)).toBeNull()
+  })
+
+  it('5xx 내부 영문 문구면 기본 설명', () => {
+    render(<LoadErrorState title="t" error={serverError(500, 'Internal Server Error')} onRetry={() => {}} testId="x" />)
+    expect(screen.getByText(/일시적인 문제일 수 있어요/)).toBeInTheDocument()
+  })
+
+  it('4xx 라도 한글 없는 프레임워크 문구면 기본 설명', () => {
+    render(<LoadErrorState title="t" error={serverError(403, 'Access Denied')} onRetry={() => {}} testId="x" />)
+    expect(screen.getByText(/일시적인 문제일 수 있어요/)).toBeInTheDocument()
+    expect(screen.queryByText('Access Denied')).toBeNull()
+  })
+
+  it('error 가 없으면 기본 설명', () => {
+    render(<LoadErrorState title="t" onRetry={() => {}} testId="x" />)
+    expect(screen.getByText(/일시적인 문제일 수 있어요/)).toBeInTheDocument()
+  })
+
+  it.each(['banner', 'inline'] as const)('%s 도 서버 문구를 보인다', (variant) => {
+    render(<LoadErrorState variant={variant} title="t" error={serverError(502, CRED)} onRetry={() => {}} testId="x" />)
+    expect(screen.getByTestId('x')).toHaveTextContent(CRED)
+  })
+
+  it.each(['block', 'inline', 'banner'] as const)('%s — action 을 다시 시도 앞에 둔다', (variant) => {
+    render(<LoadErrorState variant={variant} title="t" action={<a href="/settings/mail">메일 계정 설정</a>} onRetry={() => {}} testId="x" />)
+    const link = screen.getByRole('link', { name: '메일 계정 설정' })
+    const retry = screen.getByTestId('x-retry')
+    expect(link.compareDocumentPosition(retry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
 })

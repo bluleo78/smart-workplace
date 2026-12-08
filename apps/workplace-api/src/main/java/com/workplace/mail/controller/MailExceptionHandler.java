@@ -6,6 +6,7 @@ import com.workplace.mail.exception.MailAiException;
 import com.workplace.mail.exception.MailAiUnavailableException;
 import com.workplace.mail.exception.MailAlreadySendingException;
 import com.workplace.mail.exception.MailConnectionException;
+import com.workplace.mail.exception.MailCredentialUnreadableException;
 import com.workplace.mail.exception.MailDraftConflictException;
 import com.workplace.mail.exception.MailDraftNotFoundException;
 import com.workplace.mail.exception.MailDraftSendingException;
@@ -20,6 +21,7 @@ import com.workplace.mail.exception.MailValidationException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.util.Map;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
@@ -33,6 +35,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
  * 처리한다 — 프론트가 message 로 토스트를 띄우므로 GlobalExceptionHandler 와 동일한 형태를 유지한다. 나머지 예외는 각 예외
  * 클래스의 @ResponseStatus 로 처리. GlobalExceptionHandler 보다 먼저 처리되도록 HIGHEST_PRECEDENCE 를 부여한다.
  */
+@Slf4j
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(basePackages = "com.workplace.mail")
 public class MailExceptionHandler {
@@ -191,6 +194,22 @@ public class MailExceptionHandler {
   public ResponseEntity<ErrorResponse> handleTrash(
       MailTrashException e, HttpServletRequest request) {
     return error(e.status(), e.getMessage(), Map.of("code", e.code()), request);
+  }
+
+  /**
+   * 저장된 계정 자격증명을 복호화하지 못함(WP-2578) → 502 + errors.code=MAIL_CREDENTIAL_UNREADABLE. 기존 502 상태·문구는
+   * 그대로 두고, 웹이 코드로 가려 「계정을 다시 연결」 안내를 보이게 한다. MailSyncException 의 @ResponseStatus 보다 먼저 처리된다.
+   */
+  @ExceptionHandler(MailCredentialUnreadableException.class)
+  public ResponseEntity<ErrorResponse> handleCredentialUnreadable(
+      MailCredentialUnreadableException e, HttpServletRequest request) {
+    // 공용 처리기가 5xx 를 warn 으로 남기던 것을 잇는다 — 키 교체·손상처럼 운영자가 알아야 할 실패라서(암호문·키는 메시지에 없다).
+    log.warn("메일 자격증명 복호화 실패(502): {} {}", request.getRequestURI(), e.toString());
+    return error(
+        HttpStatus.BAD_GATEWAY,
+        e.getMessage(),
+        Map.of("code", MailCredentialUnreadableException.CODE),
+        request);
   }
 
   /** 표준 ErrorResponse 응답. */

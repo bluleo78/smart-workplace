@@ -9,6 +9,9 @@ import com.workplace.mail.service.MailServerErrors;
  */
 public class MailCredentialUnreadableException extends MailSyncException {
 
+  /** 502 응답 {@code errors.code} — 웹이 「계정 다시 연결」 안내로 가려 보여 주는 데 쓴다(WP-2578). */
+  public static final String CODE = "MAIL_CREDENTIAL_UNREADABLE";
+
   private final String trashCode;
 
   private MailCredentialUnreadableException(String message, String trashCode, Throwable cause) {

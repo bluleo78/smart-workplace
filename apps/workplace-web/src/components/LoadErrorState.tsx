@@ -10,9 +10,10 @@
 // 쿼리를 넘기면(queries) 다시 시도·잠금을 거기서 꺼낸다 — 실패한 쿼리들을 모두 다시 부르고, 하나라도 부르는 중이면 잠근다.
 
 import { AlertTriangle, RefreshCw } from 'lucide-react'
-import { useLayoutEffect, useRef } from 'react'
+import { type ReactNode, useLayoutEffect, useRef } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { koreanServerMessage } from '@/lib/api-error'
 import { cn } from '@/lib/utils'
 
 /** 안내가 사라진 뒤 초점을 받을 수 있는 요소. */
@@ -32,6 +33,8 @@ export function LoadErrorState({
   queries,
   onRetry: onRetryProp,
   retrying: retryingProp = false,
+  error,
+  action,
   variant = 'block',
   className,
   retryClassName,
@@ -43,6 +46,13 @@ export function LoadErrorState({
   /** block 에서만 보이는 보조 설명. */
   description?: string
   variant?: 'block' | 'inline' | 'banner'
+  /**
+   * 실패한 조회의 오류 — 서버가 사용자에게 보일 만한 사유(message)를 줬으면 block 은 설명 자리에, inline·banner 는 제목 곁에 그 문구를 보인다(WP-2578).
+   * 5xx 내부 영문 문구·message 없음이면 기존대로(block 은 description, 나머지는 제목만).
+   */
+  error?: unknown
+  /** 다시 시도 바로 앞에 둘 해결 경로 단추(예: 메일 계정 설정 링크, WP-2578). */
+  action?: ReactNode
   className?: string
   /** 다시 시도 단추에 더할 클래스 — 바텀시트처럼 터치 크기(pointer-coarse:h-11)가 필요한 자리에서 쓴다(WP-1820). */
   retryClassName?: string
@@ -56,6 +66,8 @@ export function LoadErrorState({
 } & RetryProps) {
   const onRetry = queries ? () => queries.forEach((q) => void q.refetch()) : onRetryProp
   const retrying = queries ? queries.some((q) => q.isFetching) : retryingProp
+  // 서버 사유 — 서버가 쓴 한국어 안내만(error 가 없거나 한글 없는 문구면 없음 → 기본 설명)
+  const serverMessage = koreanServerMessage(error)
   const retryRef = useRef<HTMLButtonElement>(null)
   // 정리 함수가 마지막 렌더의 고르기 함수를 읽게 ref 로 둔다(정리 효과를 testId 로만 다시 걸기 위해)
   const focusAfterRetryRef = useRef(focusAfterRetry)
@@ -123,7 +135,11 @@ export function LoadErrorState({
         data-testid={testId}
       >
         <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-        <span className="min-w-0 flex-1 text-destructive">{title}</span>
+        <span className="min-w-0 flex-1 text-destructive">
+          {title}
+          {serverMessage && <span className="block text-xs text-muted-foreground">{serverMessage}</span>}
+        </span>
+        {action}
         {retry}
       </div>
     )
@@ -132,6 +148,8 @@ export function LoadErrorState({
     return (
       <div role="alert" className={cn('flex flex-col items-center gap-2 px-3 py-4 text-center', className)} data-testid={testId}>
         <p className="text-sm text-destructive">{title}</p>
+        {serverMessage && <p className="text-xs text-muted-foreground">{serverMessage}</p>}
+        {action}
         {retry}
       </div>
     )
@@ -145,8 +163,9 @@ export function LoadErrorState({
       <AlertTriangle className="h-10 w-10 text-destructive" aria-hidden="true" />
       <div className="space-y-1">
         <p className="text-sm font-medium">{title}</p>
-        <p className="text-xs text-muted-foreground">{description}</p>
+        <p className="text-xs text-muted-foreground">{serverMessage ?? description}</p>
       </div>
+      {action}
       {retry}
     </div>
   )
