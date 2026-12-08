@@ -268,6 +268,47 @@ class DriveBulkDeleteRaceTest extends IntegrationTestBase {
     assertThat(notifiedIds()).contains(x, f);
   }
 
+  private boolean folderTrashRoot(long id) {
+    return Boolean.TRUE.equals(
+        baseDsl
+            .select(DRIVE_FOLDER.TRASH_ROOT)
+            .from(DRIVE_FOLDER)
+            .where(DRIVE_FOLDER.ID.eq(id))
+            .fetchOne(0, Boolean.class));
+  }
+
+  /**
+   * 고른 폴더 F 가 공간 확인 뒤 다른 요청(op Z)에 먼저 휴지통이 되면, 이 요청은 F 를 표시하지 못한다 — F 의 trash_root 는 false 그대로, op
+   * 는 Z 의 것이고 알림에도 들지 않는다(WP-2539).
+   */
+  @Test
+  void pickedFolderTrashedMeanwhileIsNotMarkedOrNotified() throws Exception {
+    long f = folder(null, "F");
+    long y = upload(null, "y.txt");
+    long z = baseDsl.nextval(com.workplace.jooq.Sequences.DRIVE_TRASH_OP_SEQ);
+    holdThenRun(
+        () ->
+            baseDsl.execute(
+                "UPDATE drive_folder SET trashed_at = now(), trash_op_id = "
+                    + z
+                    + ", trash_root = false WHERE id = "
+                    + f),
+        () -> bulkService.bulkDelete(ownerId, spaceId, List.of(y), List.of(f)));
+    assertThat(folderTrashRoot(f)).isFalse();
+    assertThat(folderOp(f)).isEqualTo(z);
+    assertThat(notifiedIds()).contains(y).doesNotContain(f);
+  }
+
+  /** 정상 경로 회귀 — 이 요청이 표시한 고른 폴더는 trash_root=true 이고 알림에 든다. */
+  @Test
+  void pickedFolderMarkedByThisRequestIsNotifiedAndRoot() throws Exception {
+    long f = folder(null, "F");
+    long y = upload(null, "y.txt");
+    bulkService.bulkDelete(ownerId, spaceId, List.of(y), List.of(f));
+    assertThat(folderTrashRoot(f)).isTrue();
+    assertThat(notifiedIds()).contains(y, f);
+  }
+
   /** 다른 트랜잭션이 파일을 휴지통 최상위로 보낸 것을 흉내 낸다. */
   private void trashByOther(long fileId) {
     baseDsl.execute(

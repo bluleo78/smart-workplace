@@ -11,6 +11,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
@@ -168,9 +169,11 @@ public class DriveFolderRepository {
 
   /**
    * 휴지통 표시한 서브트리 — 표시한 폴더 id(자기 포함, 최종 재수집 결과)·표시 시각·삭제 op id(WP-2532). 파일 표시가 폴더 표시와 같은 시각·범위·op 를
-   * 쓰도록 한 묶음으로 넘겨준다.
+   * 쓰도록 한 묶음으로 넘겨준다. markedFolderIds 는 이 호출의 UPDATE 가 실제로 바꾼 폴더 id — 동시 요청이 먼저 휴지통으로 보낸 폴더는 들지
+   * 않는다(WP-2539).
    */
-  public record TrashedSubtree(List<Long> folderIds, OffsetDateTime trashedAt, long opId) {}
+  public record TrashedSubtree(
+      List<Long> folderIds, OffsetDateTime trashedAt, long opId, Set<Long> markedFolderIds) {}
 
   /**
    * 삭제 1단계 — 서브트리 폴더 행만 휴지통으로 표시하고(최상위만 trash_root=true) 표시한 서브트리를 돌려준다(WP-2532). 파일 행은 건드리지도 잠그지도
@@ -183,24 +186,32 @@ public class DriveFolderRepository {
     // 처음 모은 목록에 없으니, 다시 모아 표시한다(READ COMMITTED 라 다음 문장은 커밋된 하위를 본다). 표시한 뒤의 쓰기는 휴지통 폴더라 거절된다.
     // 이 루프는 파일 행을 잠그지 않는다(WP-2532) — 폴더를 쥐고 파일을 기다리는 업로드·이동이 먼저 끝나도록 폴더 표시가 파일 잠금보다 앞선다.
     List<Long> subtree;
+    // 이 호출이 실제로 표시한 폴더 — 동시 삭제가 먼저 표시한 폴더는 UPDATE 가 건너뛰어 들지 않는다.
+    Set<Long> markedIds = new HashSet<>();
     int marked;
     do {
       subtree = findSubtreeFolderIds(rootFolderId); // 자기 포함, trashed 무관 BFS
-      marked =
+      List<Long> markedNow =
           dsl.update(DRIVE_FOLDER)
               .set(DRIVE_FOLDER.TRASHED_AT, now)
               .set(DRIVE_FOLDER.TRASH_OP_ID, opId)
               .set(DRIVE_FOLDER.TRASH_ROOT, false)
               .where(DRIVE_FOLDER.ID.in(subtree))
               .and(DRIVE_FOLDER.TRASHED_AT.isNull())
-              .execute();
+              .returningResult(DRIVE_FOLDER.ID)
+              .fetch(DRIVE_FOLDER.ID);
+      markedIds.addAll(markedNow);
+      marked = markedNow.size();
     } while (marked > 0);
-    // 2) 최상위만 trash_root=true (방금 마킹돼 trashed_at 존재)
-    dsl.update(DRIVE_FOLDER)
-        .set(DRIVE_FOLDER.TRASH_ROOT, true)
-        .where(DRIVE_FOLDER.ID.eq(rootFolderId))
-        .execute();
-    return new TrashedSubtree(subtree, now, opId);
+    // 2) 최상위만 trash_root=true — 이 호출이 표시했을 때만(WP-2539). 동시 요청이 먼저 휴지통으로 보낸 폴더를 최상위로 바꾸면 그쪽 복원 단위가
+    // 깨진다.
+    if (markedIds.contains(rootFolderId)) {
+      dsl.update(DRIVE_FOLDER)
+          .set(DRIVE_FOLDER.TRASH_ROOT, true)
+          .where(DRIVE_FOLDER.ID.eq(rootFolderId))
+          .execute();
+    }
+    return new TrashedSubtree(subtree, now, opId, markedIds);
   }
 
   /**
