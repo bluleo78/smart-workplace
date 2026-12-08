@@ -1,6 +1,6 @@
 // src/wiki-tools.ts — 노트(위키) 도구. 두 앱 공유(#846, #850, #854).
 // 쓰기는 스페이스 멤버십 가드를 서버가 강제하므로 확인 카드 없이 직접 실행한다.
-// update_wiki_page 의 409(기준본 없음 — 만료·기록 없음·현재보다 새 version)는 그대로 throw — 자동 재시도는 하지 않는다. 동시 편집은 서버가 3-way 병합한다(WP-289).
+// update_wiki_page 의 409(기준본 없음 — 그 판이 기준본 기록과 판 기록(wiki_revision) 어디에도 없음·HTML 문서 판·현재보다 새 version)는 그대로 throw — 자동 재시도는 하지 않는다. 동시 편집은 서버가 3-way 병합한다(WP-289).
 import { LINK_RULE_WIKI } from './link-rule.js';
 import { z } from 'zod';
 import { nullAsOmitted } from './tool-definitions.js';
@@ -561,8 +561,8 @@ export function buildWikiTools(client: WikiToolClient): SharedTool[] {
         'Saves a wiki page title and/or body; omitted fields stay. body replaces the whole Markdown document ' +
         '(for a few spots use edit_wiki_page): send it all, copying untouched blocks and HTML byte-for-byte from get_wiki_page (no rewording; ' +
         'see its bodyFormat). Returns {version,changedLines}; if others saved meanwhile: mergedWithOthers (changedLines is omitted); returnBody:true for the page. version: from ' +
-        "get_wiki_page or the last save; others' later edits merge in (this request wins on overlap). 409: version unusable (over 1h " +
-        'old, unknown or newer): re-read and reapply. fileIds: files staged by upload_file; put each result url in body: ' +
+        "get_wiki_page or the last save; others' later edits merge in (this request wins on overlap). 409: version not in page history or newer: " +
+        're-read and reapply. fileIds: files staged by upload_file; put each result url in body: ' +
         'images ![alt](url), others [file name](url) (files[].isImage).' +
         LINK_RULE_WIKI,
       inputSchema: updateWikiPageInput,

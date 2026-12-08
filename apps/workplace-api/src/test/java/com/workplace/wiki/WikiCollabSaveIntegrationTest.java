@@ -359,6 +359,119 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
     verifyNoInteractions(collab);
   }
 
+  /** 기준본이 만료됐어도 그 판이 판 기록(wiki_revision)에 있으면 409 없이 판 기록 본문을 기준으로 병합한다(WP-2507). */
+  @Test
+  void expiredBaseWithRevisionRecordSavesInsteadOfConflict() {
+    long pageId = seedPage("본문");
+    tenant1();
+    pageService.read(userId, pageId, true);
+    ageBase(pageId, 1, Duration.ofHours(2));
+    advancePage(pageId, 3, "새 본문");
+    insertRevision(pageId, 1, "본문", null);
+    when(collab.applyMarkdown(
+            anyLong(),
+            anyLong(),
+            any(),
+            anyString(),
+            anyLong(),
+            anyString(),
+            anyBoolean(),
+            anyBoolean()))
+        .thenReturn(new CollabApplyResult(4, "합친 본문"));
+    tenant1();
+    pageService.save(userId, pageId, new SavePageRequest(null, "AI 본문", 1, false), true);
+    verify(collab)
+        .applyMarkdown(
+            eq(1L),
+            eq(pageId),
+            eq(new MergeBase("본문", null)),
+            eq("AI 본문"),
+            eq(userId),
+            anyString(),
+            eq(true),
+            eq(true));
+  }
+
+  /** 기준본 기록이 아예 없어도 판 기록에 그 판이 있으면 저장된다(WP-2507). */
+  @Test
+  void missingBaseWithRevisionRecordSaves() {
+    long pageId = seedPage("본문");
+    advancePage(pageId, 3, "새 본문");
+    insertRevision(pageId, 2, "2판 본문", null);
+    when(collab.applyMarkdown(
+            anyLong(),
+            anyLong(),
+            any(),
+            anyString(),
+            anyLong(),
+            anyString(),
+            anyBoolean(),
+            anyBoolean()))
+        .thenReturn(new CollabApplyResult(4, "합친 본문"));
+    tenant1();
+    pageService.save(userId, pageId, new SavePageRequest(null, "AI 본문", 2, false), true);
+    verify(collab)
+        .applyMarkdown(
+            eq(1L),
+            eq(pageId),
+            eq(new MergeBase("2판 본문", null)),
+            eq("AI 본문"),
+            eq(userId),
+            anyString(),
+            eq(true),
+            eq(true));
+  }
+
+  /** 판 기록이 HTML 문서 판(원본 HTML 있음)이면 마크다운 기준으로 쓸 수 없어 409 를 유지한다(WP-2507). */
+  @Test
+  void htmlDocumentRevisionStaysConflict() {
+    long pageId = seedPage("본문");
+    advancePage(pageId, 3, "새 본문");
+    insertRevision(pageId, 2, "뽑은 글자", "<p>원본</p>");
+    tenant1();
+    assertThatThrownBy(
+            () ->
+                pageService.save(
+                    userId, pageId, new SavePageRequest(null, "낡은 본문", 2, false), true))
+        .isInstanceOf(com.workplace.wiki.exception.WikiBaseExpiredException.class);
+    verifyNoInteractions(collab);
+  }
+
+  /**
+   * 기준본 행이 만료로 남아 있고 판 기록도 있으면 그 행의 본문·제출 본문 후보를 그대로 기준으로 쓴다 — 판 기록 본문만 쓰면 제출 본문 후보를 잃어, 제출 본문에서 이어
+   * 쓰는 저장이 병합본에 섞인 남의 수정을 지운 것으로 처리된다(WP-2507 리뷰).
+   */
+  @Test
+  void expiredBaseRowKeepsItsSubmittedBodyWhenRevisionExists() {
+    long pageId = seedPage("본문");
+    recordWritten(pageId, 2, "병합본", "제출본");
+    ageBase(pageId, 2, Duration.ofHours(2));
+    advancePage(pageId, 3, "새 본문");
+    insertRevision(pageId, 2, "판 기록 본문", null);
+    when(collab.applyMarkdown(
+            anyLong(),
+            anyLong(),
+            any(),
+            anyString(),
+            anyLong(),
+            anyString(),
+            anyBoolean(),
+            anyBoolean()))
+        .thenReturn(new CollabApplyResult(4, "합친 본문"));
+    tenant1();
+    pageService.save(userId, pageId, new SavePageRequest(null, "AI 본문", 2, false), true);
+    verify(collab)
+        .applyMarkdown(
+            eq(1L),
+            eq(pageId),
+            eq(new MergeBase("병합본", "제출본")),
+            eq("AI 본문"),
+            eq(userId),
+            anyString(),
+            eq(true),
+            eq(true));
+  }
+
   /** 현재 version 이면 기록이 없어도(배포 전에 읽은 구버전 웹) 현재 본문이 곧 그 판의 기준본이다. */
   @Test
   void currentVersionWithoutRecordedBaseUsesCurrentBody() {
@@ -1156,6 +1269,21 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
                     .set(WIKI_PAGE.VERSION, version)
                     .set(WIKI_PAGE.BODY, body)
                     .where(WIKI_PAGE.ID.eq(pageId))
+                    .execute());
+  }
+
+  /** 판 기록(wiki_revision) 한 행을 직접 넣는다(트랜잭션·테넌트 포함). body 는 null 가능. */
+  private void insertRevision(long pageId, int version, String body, String html) {
+    tenant1();
+    new TransactionTemplate(txManager)
+        .executeWithoutResult(
+            s ->
+                dsl.insertInto(WIKI_REVISION)
+                    .set(WIKI_REVISION.PAGE_ID, pageId)
+                    .set(WIKI_REVISION.VERSION, version)
+                    .set(WIKI_REVISION.TITLE, "페이지")
+                    .set(WIKI_REVISION.BODY, body)
+                    .set(WIKI_REVISION.HTML_SOURCE, html)
                     .execute());
   }
 

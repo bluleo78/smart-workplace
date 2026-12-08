@@ -8,6 +8,9 @@ public class WikiBaseExpiredException extends WikiConflictException {
   private static final String RE_READ =
       " get_wiki_page 로 페이지를 다시 읽고 최신 본문에 수정을 반영해 다시 저장하세요: page=";
 
+  /** 노트 판 409 에만 붙이는 안내 — 한두 군데만 고칠 때는 부분 수정 도구를 쓰면 다시 읽지 않아도 된다. */
+  private static final String EDIT_HINT = " 한두 군데만 고칠 때는 edit_wiki_page 를 쓰면 다시 읽지 않아도 됩니다.";
+
   private WikiBaseExpiredException(String message) {
     super(message);
   }
@@ -27,12 +30,17 @@ public class WikiBaseExpiredException extends WikiConflictException {
   /** 요청 version 의 기준본 기록이 없다 — 이 API 로 읽은 적이 없거나 보관 기간이 지나 정리됐다. */
   public static WikiBaseExpiredException notFound(long pageId, int version) {
     return new WikiBaseExpiredException(
-        "읽은 판(version " + version + ")의 기준본을 찾을 수 없습니다." + RE_READ + pageId);
+        "읽은 판(version " + version + ")의 기준본을 찾을 수 없습니다." + EDIT_HINT + RE_READ + pageId);
   }
 
   /** 기준본 기록은 있지만 읽은 지 1시간이 지나 만료됐다. */
   public static WikiBaseExpiredException expired(long pageId, int version) {
     return new WikiBaseExpiredException(
-        "읽은 판(version " + version + ")의 기준본이 만료됐습니다(읽은 지 1시간 초과)." + RE_READ + pageId);
+        "읽은 판(version "
+            + version
+            + ")의 기준본이 만료됐고 판 기록에도 없습니다(읽은 지 1시간 초과)."
+            + EDIT_HINT
+            + RE_READ
+            + pageId);
   }
 }

@@ -241,8 +241,9 @@ public class WikiPageService {
    * <ul>
    *   <li>제목만(body null): 버전 검사 없이 나중 값 우선(WP-290) — 파생 저장으로 version 이 수 초마다 올라 검사하면 409 가 잦다.
    *   <li>본문 포함 + 동기화 서버 켜짐: 실시간 문서가 원본이므로 DB 를 직접 덮지 않고, 요청 version 의 기준본 후보({@link
-   *       #resolveBase})로 동기화 서버에 3-way 병합을 맡긴다(WP-289). 기준본이 만료됐고 현재 version 도 아니면 409. 응답 version
-   *       에는 병합본과 제출 본문을 함께 기준본으로 남긴다. AI 적용 직전 스냅샷은 동기화 서버의 snapshot 저장이 남긴다.
+   *       #resolveBase})로 동기화 서버에 3-way 병합을 맡긴다(WP-289). 기준본이 만료됐고 현재 version 도 아니며 판
+   *       기록(wiki_revision)에도 없으면 409. 응답 version 에는 병합본과 제출 본문을 함께 기준본으로 남긴다. AI 적용 직전 스냅샷은 동기화
+   *       서버의 snapshot 저장이 남긴다.
    *   <li>본문 포함 + 동기화 서버 꺼짐(테스트·비상): 기존 낙관적 저장(version 필수). 리비전은 collab 경로와 같은 시간 규칙.
    * </ul>
    *
@@ -441,6 +442,7 @@ public class WikiPageService {
    *   <li>기록이 있고 1시간 안이면 그 행(실제 본문 + 있으면 제출 본문). 현재 version 의 기록은 오래돼도 쓴다 — 제출 본문 후보를 잃으면 자기 본문에서
    *       이어 쓰는 구버전 웹의 다음 저장이 남의 수정을 지운다.
    *   <li>기록이 없어도 현재 version 이면 현재 본문이 곧 그 판이다(배포 전에 페이지를 연 구버전 웹).
+   *   <li>기준본이 없거나 만료여도 그 판이 판 기록(wiki_revision)에 본문과 함께 있으면 그 본문을 기준으로 쓴다(제출 본문 후보 없음).
    *   <li>그 밖 — 409. 무엇을 기준으로 고쳤는지 모르는 본문으로 실시간 문서를 덮지 않는다. 문구는 사유별로 — 현재보다 새 판(잘못된 version), 기록
    *       없음(이 API 로 읽지 않은 판·정리됨), 만료(읽은 지 1시간 초과).
    * </ol>
@@ -458,6 +460,17 @@ public class WikiPageService {
     }
     if (isCurrent) {
       return new MergeBase(current.body(), null);
+    }
+    // 기준본이 없거나 만료여도 그 판이 판 기록에 남아 있으면 그 본문을 기준으로 쓴다(WP-2507).
+    // 제출 본문 후보는 기준본 행이 있을 때만 알 수 있다. HTML 문서 판(html 있음 — body 는 뽑은 글자뿐)·본문 null 은 기준이 못 되어 409.
+    Optional<String> revisionBody =
+        revisions.find(pageId, version).filter(r -> r.html() == null).map(r -> r.body());
+    if (revisionBody.isPresent()) {
+      // 기준본 행이 만료로 남아 있으면 그 행의 본문·제출 본문 후보를 그대로 쓴다 — 제출 본문에서 이어 쓰는 저장이
+      // 병합본에 섞인 남의 수정을 지운 것으로 처리되지 않게. 행이 없을 때만 판 기록 본문(제출 본문 후보 없음).
+      return row.isPresent()
+          ? new MergeBase(row.get().body(), row.get().submittedBody())
+          : new MergeBase(revisionBody.get(), null);
     }
     throw row.isPresent()
         ? WikiBaseExpiredException.expired(pageId, version)
