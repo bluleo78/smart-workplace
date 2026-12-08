@@ -170,12 +170,12 @@ test.describe('이전 메시지 위로 스크롤 로딩 (WP-1471)', { tag: '@lay
     );
     await page.goto(`/chat/channels/${CHANNEL_ID}`);
     await expect(page.getByTestId(`message-${NEWEST}`)).toBeInViewport();
-    // 진입 때 끝 행부터 나눠 그리므로(WP-2550) 1페이지를 다 그린 뒤에 올린다 — 그리는 중에 맨 위로 올리면 위에 행이 붙어
-    // sentinel 이 화면 밖으로 밀려 앞 페이지 요청이 나가지 않는다.
+    // 진입 때 끝 행부터 나눠 그리므로(WP-2550) 1페이지를 다 그린 뒤에 올린다 — 그리는 중에 맨 위로 올리면 붙는 묶음 위에서도
+    // 보던 행을 지키므로(아래 「나눠 그리는 중」 테스트) sentinel 은 새로 그린 행 위로 올라가고, 그 행들을 지나 다시 올려야 닿는다.
     await expect(page.getByTestId(`message-${PAGE1_OLDEST}`)).toBeAttached();
 
     await scrollToTop(page);
-    const retry =page.getByRole('button', { name: '이전 메시지를 불러오지 못했습니다 — 다시 시도' });
+    const retry = page.getByRole('button', { name: '이전 메시지를 불러오지 못했습니다 — 다시 시도' });
     // 첫 실패 뒤에 재시도 타이머가 걸리므로, 버튼이 보일 때까지 시계를 1초씩 당긴다.
     await expect(async () => {
       await page.clock.fastForward(1_000);
@@ -189,5 +189,57 @@ test.describe('이전 메시지 위로 스크롤 로딩 (WP-1471)', { tag: '@lay
     await retry.click();
     await expect(page.getByTestId('message-1')).toBeAttached();
     await expect(page.getByTestId('message-older-loader')).toHaveCount(0);
+  });
+
+  // WP-2550 리뷰 후속 — 진입 직후 행을 나눠 그리는 동안 위로 올려 읽어도, 위에 붙는 묶음이 보던 행을 밀지 않는다.
+  // iOS Safari 처럼 브라우저 스크롤 앵커링이 없는 경우를 재려고 overflow-anchor 를 끈다(Chromium 은 앵커링이 밀림을 가려 준다).
+  // 묶음은 프레임마다 붙어 Playwright 왕복으로는 사이를 잡을 수 없다 — 페이지 안 rAF 루프(init script)가 그리는 중인 순간에
+  // 휠로 하단 고정을 풀고 300px 올린 뒤, 다 그릴 때까지 매 프레임 보던 행의 화면 위치를 잰다.
+  test('채널 — 나눠 그리는 중 위로 올려 읽어도 묶음이 붙을 때 보던 행이 밀리지 않는다', async ({ authenticatedPage: page }) => {
+    await stubChannel(page);
+    await stubPagedMessages(page, CHANNEL_ID, new Promise<void>(() => {}));
+    await page.addInitScript(
+      ({ total, newest }) => {
+        type Probe = { rowsAtStart: number; maxDrift: number; done: boolean; targetMissing: boolean; framesAfter: number };
+        const w = window as unknown as { __progressiveProbe?: Probe };
+        let target: Element | null = null;
+        let baseTop = 0;
+        const count = () => document.querySelectorAll('[data-message-id]').length;
+        const tick = () => {
+          const el = document.querySelector<HTMLElement>('[data-testid="message-scroll-area"]');
+          const n = count();
+          if (!w.__progressiveProbe) {
+            // 끝 행이 그려졌고 아직 다 그리지 않은 첫 프레임에서 시작한다.
+            if (el && n > 0 && n < total && document.querySelector(`[data-testid="message-${newest}"]`)) {
+              el.style.overflowAnchor = 'none';
+              el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+              el.scrollTop = Math.max(1, el.scrollTop - 300);
+              target = document.querySelector(`[data-testid="message-${newest - 8}"]`);
+              baseTop = target?.getBoundingClientRect().top ?? 0;
+              w.__progressiveProbe = { rowsAtStart: n, maxDrift: 0, done: !target, targetMissing: !target, framesAfter: 0 };
+            }
+          } else if (!w.__progressiveProbe.done && target) {
+            const probe = w.__progressiveProbe;
+            probe.maxDrift = Math.max(probe.maxDrift, Math.abs(target.getBoundingClientRect().top - baseTop));
+            // 다 그린 뒤에도 30프레임 더 잰다 — 완료 알림(contentReady)·하단 고정 재판정 같은 뒤따르는 커밋이 끌어내리는지까지 본다.
+            if (n >= total) probe.framesAfter += 1;
+            if (probe.framesAfter >= 30) probe.done = true;
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      },
+      { total: NEWEST - PAGE1_OLDEST + 1, newest: NEWEST },
+    );
+    await page.goto(`/chat/channels/${CHANNEL_ID}`);
+    await expect(page.getByTestId(`message-${PAGE1_OLDEST}`)).toBeAttached();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __progressiveProbe?: { done: boolean } }).__progressiveProbe?.done)).toBe(true);
+    const probe = await page.evaluate(
+      () => (window as unknown as { __progressiveProbe: { rowsAtStart: number; maxDrift: number; targetMissing: boolean } }).__progressiveProbe,
+    );
+    expect(probe.targetMissing, '기준 행(끝에서 9번째)이 시작 프레임에 그려져 있어야 한다').toBe(false);
+    // 그리는 중에 시작했어야 판정이 의미 있다(다 그린 뒤면 붙는 묶음이 없다).
+    expect(probe.rowsAtStart).toBeLessThan(NEWEST - PAGE1_OLDEST + 1);
+    expect(probe.maxDrift).toBeLessThanOrEqual(2);
   });
 });

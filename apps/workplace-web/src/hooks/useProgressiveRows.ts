@@ -6,12 +6,20 @@
 //       enabled 가 false 면(처음부터든 도중이든) 그 렌더에서 바로 0 으로 파생하고, 다시 true 가 돼도 숨기지 않는다.
 import { useEffect, useState } from 'react';
 
+import { useLatest } from '@/hooks/useLatest';
+
 /** 첫 마운트에 그리는 행 수(끝에서부터). */
 export const PROGRESSIVE_INITIAL_ROWS = 15;
 /** 이후 태스크마다 더 그리는 행 수. */
 export const PROGRESSIVE_CHUNK_ROWS = 10;
 
-export function useProgressiveRows(total: number, enabled: boolean): { hidden: number; complete: boolean } {
+/**
+ * @param beforeChunk 묶음을 더 그리기 직전(그 setState 바로 전)에 부른다 — 부르는 쪽이 붙기 전 스크롤 위치를 재 두게(WP-2550 리뷰 후속).
+ *   정체성이 바뀌어도 예약을 다시 걸지 않는다(최신 함수를 ref 로 부른다).
+ */
+export function useProgressiveRows(total: number, enabled: boolean, beforeChunk?: () => void): { hidden: number; complete: boolean } {
+  // 타이머 안에서만 읽으므로 커밋 뒤 effect 에서 고치는 useLatest 로 충분하다.
+  const beforeChunkRef = useLatest(beforeChunk);
   // null = 아직 정하지 않음(total 이 비어 있거나 비활성)
   const [hiddenState, setHiddenState] = useState<number | null>(null);
   // 한 번 전부 드러냈으면(비활성 경험) 다시 숨기지 않는다.
@@ -33,6 +41,7 @@ export function useProgressiveRows(total: number, enabled: boolean): { hidden: n
     let timer: ReturnType<typeof setTimeout> | undefined;
     const raf = requestAnimationFrame(() => {
       timer = setTimeout(() => {
+        beforeChunkRef.current?.();
         setHiddenState((h) => (h === null ? h : Math.max(0, h - PROGRESSIVE_CHUNK_ROWS)));
       }, 0);
     });
@@ -40,7 +49,7 @@ export function useProgressiveRows(total: number, enabled: boolean): { hidden: n
       cancelAnimationFrame(raf);
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [hidden]);
+  }, [hidden, beforeChunkRef]);
 
   return { hidden, complete: hidden === 0 };
 }

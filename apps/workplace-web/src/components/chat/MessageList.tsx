@@ -11,6 +11,7 @@ import { ChatAttachmentViewerHost } from '@/components/chat/ChatAttachmentViewer
 import { DateDivider } from '@/components/chat/DateDivider'
 import { MessageActionSheet } from '@/components/chat/MessageActionSheet'
 import { MessageRow } from '@/components/chat/MessageRow'
+import { useScrollDistanceKeeper } from '@/components/chat/messageScrollContext'
 import { buildMessageSheetActions, messagePreview,type MessageSheetHandlers } from '@/components/chat/messageSheetActions'
 import { UnreadDivider } from '@/components/chat/UnreadDivider'
 import { messagePlainText } from '@/components/mentions/parseMessageSegments'
@@ -205,7 +206,13 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
   // 페이지는 DESC 로 쌓이므로 화면에는 ASC(오래된 위)로 뒤집어 보여준다.
   const ordered = [...messages].reverse()
   // WP-2550: progressive 면 앞쪽 hidden 행은 아직 마운트하지 않는다. 길게 누르기·시트·읽음 표시 등 다른 경로는 계속 전체 ordered 를 쓴다.
-  const { hidden, complete } = useProgressiveRows(ordered.length, progressive)
+  // 묶음이 위에 붙어도 보던 위치를 지킨다(WP-2550 리뷰 후속, 까닭은 messageScrollContext.ts) — 묶음 setState 직전에 재고(save),
+  // 묶음이 붙은 이 커밋의 레이아웃 이펙트(페인트 전)에서 되돌린다(restore). 재 두지 않은 커밋이면 restore 는 아무것도 하지 않는다.
+  const scrollKeeper = useScrollDistanceKeeper()
+  const { hidden, complete } = useProgressiveRows(ordered.length, progressive, scrollKeeper.save)
+  useLayoutEffect(() => {
+    scrollKeeper.restore()
+  }, [hidden, scrollKeeper])
   // 콜백은 ref 로 들고 complete 에만 반응한다 — 부모가 매 렌더 새 함수를 줘도 알림이 다시 나가지 않게(WP-2550).
   const onRowsCompleteRef = useLatestRef(onRowsComplete)
   // 조회가 끝나기 전엔 완료로 알리지 않는다(WP-2550) — 로딩 중엔 행이 0개라 complete 가 true 인데, 그대로 알리면 메시지가 도착하는
