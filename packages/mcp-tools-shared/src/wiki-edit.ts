@@ -15,9 +15,16 @@ export interface WikiHeading {
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 /** ATX 제목 — 공백 3칸까지 들여쓰기, # 1~6개, 공백, 제목 글자(끝의 닫는 # 은 뺀다). */
 // 제목 글자가 없는 빈 제목(`##` 만 있는 줄)도 경계다. `#태그` 처럼 # 뒤에 바로 글자가 오면 제목이 아니다.
-const ATX_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?)(?:[ \t]+#+)?)?[ \t]*$/;
+const ATX_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/;
+/** 제목 글자 끝의 닫는 # 을 걷어 낸다 — `## 일정 ##` 은 `일정`, 여는 # 바로 뒤의 `## #` 는 닫는 # 만 있는 빈 제목이다. */
+function stripClosing(s: string): string {
+  const t = s.trim();
+  return /^#+$/.test(t) ? '' : t.replace(/[ \t]+#+$/, '').trim();
+}
 /** setext 제목의 밑줄 줄(`===`·`---`) — 바로 위가 일반 문단 줄일 때만 제목 표시다. */
 const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/;
+/** 목록·인용 줄 — 뒤에 빈 줄 없이 이어지는 글은 게으른 이어짐이라 같은 블록이고, 그 뒤 `---` 는 setext 제목이 아니다. */
+const LAZY_CONTAINER = /^\s*(?:[-*+]|\d+[.)])(?:[ \t]|$)|^\s*>/;
 /** 문단이 될 수 없는 줄(목록·인용·표·들여쓴 코드·가로줄) — setext 제목의 글이 못 된다. */
 const NOT_PARAGRAPH = /^(?: {4,}|\t|\s*(?:[-*+]|\d+[.)])(?:[ \t]|$)|\s*>|\s*\||\s*(?:[-*_][ \t]*){3,}$)/;
 
@@ -25,7 +32,9 @@ const NOT_PARAGRAPH = /^(?: {4,}|\t|\s*(?:[-*+]|\d+[.)])(?:[ \t]|$)|\s*>|\s*\||\
 export function parseHeadings(lines: readonly string[]): WikiHeading[] {
   const headings: WikiHeading[] = [];
   let fence: { char: string; len: number } | null = null;
-  let paragraph: string | null = null; // 바로 위 줄이 일반 문단 줄이면 그 글(setext 제목 후보)
+  // 지금 이어지는 일반 문단(setext 제목 후보) — 첫 줄 번호(0부터)와 줄 글들. 여러 줄 문단은 첫 줄부터 제목이다.
+  let paragraph: { start: number; texts: string[] } | null = null;
+  let inContainer = false; // 목록·인용 블록 안(빈 줄 전까지) — 게으른 이어짐 줄은 문단이 아니다
   lines.forEach((rawText, i) => {
     const text = rawText.replace(/\r$/, ''); // CRLF 본문도 같은 규칙으로 본다
     const open = FENCE_OPEN.exec(text);
@@ -38,22 +47,36 @@ export function parseHeadings(lines: readonly string[]): WikiHeading[] {
     if (open) {
       fence = { char: open[1][0], len: open[1].length };
       paragraph = null;
+      inContainer = false;
       return;
     }
     const m = ATX_HEADING.exec(text);
     if (m) {
-      headings.push({ level: m[1].length, title: m[2] ?? '', line: i + 1 });
+      headings.push({ level: m[1].length, title: stripClosing(m[2] ?? ''), line: i + 1 });
       paragraph = null;
+      inContainer = false;
       return;
     }
     const underline = SETEXT_UNDERLINE.exec(text);
     if (underline && paragraph !== null) {
-      // setext 제목 — 제목 글이 있는 줄(바로 위)이 제목 줄이다.
-      headings.push({ level: underline[1][0] === '=' ? 1 : 2, title: paragraph, line: i });
+      // setext 제목 — 문단의 첫 줄부터 밑줄 바로 위까지가 제목이다(여러 줄 문단도 한 제목).
+      headings.push({ level: underline[1][0] === '=' ? 1 : 2, title: paragraph.texts.join(' '), line: paragraph.start + 1 });
       paragraph = null;
       return;
     }
-    paragraph = text.trim() === '' || NOT_PARAGRAPH.test(text) ? null : text.trim();
+    if (text.trim() === '') {
+      paragraph = null;
+      inContainer = false;
+    } else if (LAZY_CONTAINER.test(text)) {
+      paragraph = null;
+      inContainer = true;
+    } else if (NOT_PARAGRAPH.test(text) || inContainer) {
+      paragraph = null;
+    } else if (paragraph) {
+      paragraph.texts.push(text.trim());
+    } else {
+      paragraph = { start: i, texts: [text.trim()] };
+    }
   });
   return headings;
 }
@@ -69,13 +92,13 @@ function findSectionHeadings(headings: readonly WikiHeading[], section: string):
   const wanted = section.trim();
   // 요청 값 끝의 닫는 # 은 걷어 낸다(`## 일정 ##` 도 `## 일정` 제목에 맞는다).
   const m = /^(#{1,6})(?:[ \t]+(.*))?$/.exec(wanted);
-  const strip = (s: string) => s.replace(/[ \t]+#+$/, '').trim();
+  const strip = stripClosing;
   return m
     ? headings.filter((h) => h.level === m[1].length && h.title === strip(m[2] ?? ''))
     : headings.filter((h) => h.title === strip(wanted));
 }
 
-/** needle 이 나오는 첫 위치와 겹치지 않게 센 개수를 한 번 훑어 구한다(없으면 at -1). */
+/** needle 이 나오는 첫 위치와 겹치는 일치까지 센 개수를 구한다(없으면 at -1). */
 function findOccurrences(text: string, needle: string): { at: number; count: number } {
   const at = text.indexOf(needle);
   let count = 0;
@@ -115,11 +138,19 @@ export function applyWikiEdits(body: string, edits: readonly WikiEdit[]): string
     const [start, end] = sectionRange(lines, headings, found[0]);
     // 구간 끝의 빈 줄(다음 제목 앞 간격)은 섹션 내용이 아니라 구분이라 남긴다.
     let contentEnd = end;
-    while (contentEnd > start + 1 && lines[contentEnd - 1].trim() === '') contentEnd--;
-    // 새 내용 끝의 줄바꿈 한 개는 줄 구분이라 뺀다. 본문이 CRLF 면 새 줄도 \r 을 붙여 줄 끝을 맞춘다.
-    // content 가 비면 섹션 내용만 지운다.
-    const eol = lines[start].endsWith('\r') ? '\r' : '';
-    const replacement = edit.content === '' ? [] : edit.content.replace(/\r?\n$/, '').split(/\r?\n/).map((l) => l + eol);
+    // content 가 비면(섹션 지우기) 뒤 빈 줄까지 end 로 함께 지운다 — 앞 섹션과 다음 제목 사이 간격은 앞쪽 빈 줄이 남긴다.
+    if (edit.content !== '') while (contentEnd > start + 1 && lines[contentEnd - 1].trim() === '') contentEnd--;
+    // 새 내용 끝의 줄바꿈 한 개는 줄 구분이라 뺀다. 줄 끝은 본문 전체로 정한다(CRLF 본문이면 새 줄도 \r 을 붙인다).
+    // 다만 본문 맨 끝 줄(뒤에 \n 이 없는 줄)에는 붙이지 않는다 — 끝에 \r 만 남지 않게.
+    const eol = text.includes('\r\n') ? '\r' : '';
+    const atEnd = contentEnd === lines.length;
+    const replacement =
+      edit.content === ''
+        ? []
+        : edit.content
+            .replace(/\r?\n$/, '')
+            .split(/\r?\n/)
+            .map((l, k, all) => (atEnd && k === all.length - 1 ? l : l + eol));
     text = [...lines.slice(0, start), ...replacement, ...lines.slice(contentEnd)].join('\n');
   });
   return text;
