@@ -237,6 +237,26 @@ test('workflowYaml_readOnly_fillsHeightAndKeepsMinHeight', { tag: '@layout' }, a
   await expectNoPageHorizontalScroll(page)
 })
 
+// WP-2523 — 키보드로 노드에 포커스하면 outline 이 그려지고(React Flow 기본 `outline: none` 층을 이긴다), 마우스 클릭엔 그려지지 않는다.
+// jsdom 은 계산된 스타일·CSS 층 순서를 못 재므로 실제 브라우저로 outline-style 을 본다.
+test('workflowGraph_keyboardFocusNode_outlineShown_mouseClickNone', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow')
+  const node = page.locator('.react-flow__node').filter({ hasText: 'review' })
+  await expect(node).toBeVisible()
+  // 그래프 탭에서 Tab 을 눌러 노드까지 간다 — 키보드 포커스라 :focus-visible 이다
+  await page.getByRole('tab', { name: '그래프' }).focus()
+  for (let i = 0; i < 30 && !(await node.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab')
+  await expect(node).toBeFocused()
+  await expect(node).toHaveCSS('outline-style', 'solid')
+  await expect(node).toHaveCSS('outline-width', '2px')
+  // 마우스 클릭으로 포커스하면 :focus-visible 이 아니라 outline 이 없다
+  await page.getByTestId('workflow-graph-canvas').click({ position: { x: 5, y: 5 } })
+  await node.click()
+  await expect(node).toHaveCSS('outline-style', 'none')
+})
+
 test('workflowGraph_drawerBesideCanvasOnWide_bottomSheetOnNarrow', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await mockWorkflow(page)
   await page.setViewportSize({ width: 1440, height: 900 })

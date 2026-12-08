@@ -53,6 +53,15 @@ export const ASK_ON_CLASS = cn(TOGGLE_ON_CLASS, TOGGLE_ON_SOLID_CLASS)
 export const PANEL_SURFACE_CLASS = 'rounded-md border bg-popover p-1 shadow-sm'
 
 /**
+ * 노드 키보드 포커스 표시(WP-2523) — Tab 으로 포커스를 받는 건 노드 안쪽 모양이 아니라 React Flow 가 감싼 .react-flow__node 래퍼다.
+ * 그래서 안쪽 컴포넌트가 아니라 노드 객체의 className 으로 래퍼에 focus-visible 아웃라인을 준다(마우스 클릭엔 안 보이고 키보드 포커스에만 보인다).
+ * React Flow 의 @xyflow/react/dist/style.css 는 @layer xyflow 안에서 `.react-flow__node.selectable:focus-visible { outline: none }` 을 주는데,
+ * 이 층이 index.css 의 utilities 층보다 뒤라 일반 유틸리티는 진다 — 그래서 important(접미 !) 변형으로 층 순서와 무관하게 이긴다.
+ * rounded-md 는 아웃라인이 래퍼 모서리를 따라 둥글게 그려지게 한다(래퍼 자체는 모서리가 각져 있다).
+ */
+export const NODE_FOCUS_CLASS = 'rounded-md focus-visible:outline-2! focus-visible:outline-offset-2! focus-visible:outline-ring!'
+
+/**
  * 캔버스 위에 떠 있는 도구 패널 — 카드 배경·테두리로 얹혀도 읽히게 하고, ReactFlow 키(Space·화살표·Delete/Backspace)만 올리지 않는다
  * (단추의 Space 가 이동 켜짐으로 읽히지 않게). 위치·testid·추가 class 만 받는다.
  */
@@ -152,6 +161,7 @@ export function useFlowElements(graph: WorkflowGraph, { showAsk, selected = null
       id: n.key,
       type: 'workflow',
       position: positions.get(n.key) ?? { x: 0, y: 0 },
+      className: NODE_FOCUS_CLASS,
       width: size.width,
       height: size.height,
       handles: flowHandles(n, { question }),

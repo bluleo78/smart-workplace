@@ -140,6 +140,16 @@ describe('WorkflowCanvas', () => {
     expect(document.querySelector('.react-flow__minimap')).toBeNull()
   })
 
+  // WP-2523 — 키보드 포커스를 받는 건 React Flow 가 감싼 .react-flow__node 래퍼라 래퍼에 focus-visible 아웃라인 class 가 있어야 포커스가 보인다.
+  // React Flow 의 @layer xyflow 가 outline:none 을 주므로 important(!) 변형이어야 이긴다.
+  it('nodes_keyboardFocusRing_classOnEveryNodeWrapper', () => {
+    renderCanvas({ yaml: YAML })
+    const wrappers = document.querySelectorAll<HTMLElement>('.react-flow__node')
+    expect(wrappers.length).toBeGreaterThan(0)
+    // 실제 표시는 jsdom 이 못 재므로 E2E(workflowGraph_keyboardFocusNode_…)가 본다
+    for (const w of wrappers) expect(w).toHaveClass('focus-visible:outline-2!', 'focus-visible:outline-ring!')
+  })
+
   // WP-2282 — 첫 그리기 옵션은 0.8~1.2, 노드를 잰 뒤 시야를 만지기 전이면 한 번 다시 맞추고, 「맞춤」 단추는 전체 범위(0.2~2)로 맞춘다
   it('fit_initialThenButton_usesModeRange', () => {
     const { rerender } = renderWithProviders(<div style={{ width: 1000, height: 600 }}><WorkflowCanvas yaml={YAML} /></div>)
