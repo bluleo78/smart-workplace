@@ -175,6 +175,34 @@ describe('사이클 상세', () => {
     expect(view.location()).toBe('/projects/WP/cycles')
   })
 
+  test('보던 사이클이 지워져 재조회가 404 면 머리에 옛 이름·배지를 남기지 않는다', async () => {
+    // 처음엔 정상 응답, 지워진 뒤 재조회는 404 — 앞에 둔 핸들러가 기본 핸들러보다 먼저 맞는다.
+    let gone = false
+    const api = cycleReviewApi(endedReview())
+    const view = renderScreen(atRoute('/projects/:key/cycles/:cycleId', <CycleDetailPage />), {
+      path: `/projects/${KEY}/cycles/7`,
+      handlers: [
+        http.get('/api/v1/projects/WP/cycles/:id/review', () =>
+          gone ? new HttpResponse(null, { status: 404 }) : HttpResponse.json(endedReview()),
+        ),
+        ...api.handlers,
+        ...shellHandlers,
+      ],
+    })
+    await screen.findByTestId('cycle-review-summary')
+    expect(screen.getByRole('heading', { name: '스프린트 13' })).toBeInTheDocument()
+    // 지워지기 전에는 옛 값이 실제로 보였어야 아래 「없음」 단언이 의미가 있다.
+    expect(screen.getByText('완료됨')).toBeInTheDocument()
+    await waitFor(() => expect(document.title).toContain('스프린트 13'))
+    gone = true
+    await act(() => view.queryClient.refetchQueries({ queryKey: ['cycleReview'] }))
+    expect(await screen.findByText('사이클을 찾을 수 없어요.')).toBeInTheDocument()
+    expect(screen.queryByText('스프린트 13')).not.toBeInTheDocument()
+    expect(screen.queryByText('완료됨')).not.toBeInTheDocument()
+    expect(document.title).not.toContain('스프린트 13')
+    expect(screen.getByRole('heading', { name: '사이클' })).toBeInTheDocument()
+  })
+
   test('숫자가 아닌 id — 서버를 부르지 않고 못 찾음', async () => {
     const api = cycleReviewApi(endedReview())
     open(api, 'abc')
