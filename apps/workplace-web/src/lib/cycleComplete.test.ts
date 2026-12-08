@@ -1,10 +1,13 @@
 // 사이클 완료 계산 함수 테스트 — 다음 이름·기간 추천, 예정 사이클 정렬·기본 이동처, 완료 버튼 막기 판정.
 import { describe, expect, it } from 'vitest';
 
-import type { CycleResponse } from '../types/cycle';
+import type { CompleteCandidate, CycleResponse } from '../types/cycle';
 import {
   type CompleteBlockedInput,
   defaultDestination,
+  defaultIncludedNumbers,
+  formatClosedDay,
+  groupCompleteCandidates,
   isCompleteBlocked,
   isNewCycleNameTooLong,
   nextCycleName,
@@ -127,5 +130,35 @@ describe('isCompleteBlocked', () => {
   });
   it('NEW 가 아니면 새 사이클 입력은 보지 않는다', () => {
     expect(isCompleteBlocked({ ...ok, destination: 'NONE', newName: '', newStart: '' })).toBe(false);
+  });
+});
+
+// 완료 후보 — 사이클 없음 / 다른 사이클 묶음, 기본 선택, 완료일 표기.
+function cand(number: number, otherCycles: CompleteCandidate['otherCycles'] = []): CompleteCandidate {
+  return { number, title: `이슈 ${number}`, closedAt: '2026-12-05T03:00:00Z', otherCycles };
+}
+
+describe('groupCompleteCandidates', () => {
+  it('사이클 없음/다른 사이클 두 묶음으로 나누고 입력 순서를 유지한다', () => {
+    const items = [cand(5, [{ id: 1, name: 'S-1' }]), cand(4), cand(3, [{ id: 2, name: 'S-2' }]), cand(2)];
+    const g = groupCompleteCandidates(items);
+    expect(g.noCycle.map((c) => c.number)).toEqual([4, 2]);
+    expect(g.otherCycle.map((c) => c.number)).toEqual([5, 3]);
+  });
+});
+
+describe('defaultIncludedNumbers', () => {
+  it('사이클 없는 이슈만 기본 선택하고 다른 사이클 이슈는 제외한다', () => {
+    const set = defaultIncludedNumbers([cand(5, [{ id: 1, name: 'S-1' }]), cand(4), cand(2)]);
+    expect([...set].sort()).toEqual([2, 4]);
+  });
+});
+
+describe('formatClosedDay', () => {
+  it('서울 날짜로 「M월 D일 완료」를 만든다', () => {
+    expect(formatClosedDay('2026-12-05T03:00:00Z')).toBe('12월 5일 완료');
+  });
+  it('UTC 로는 전날이어도 서울 날짜로 본다', () => {
+    expect(formatClosedDay('2026-12-04T15:30:00Z')).toBe('12월 5일 완료');
   });
 });
