@@ -30,7 +30,12 @@ public class WikiBaseExpiredException extends WikiConflictException {
   /** 요청 version 의 기준본 기록이 없다 — 이 API 로 읽은 적이 없거나 보관 기간이 지나 정리됐다. */
   public static WikiBaseExpiredException notFound(long pageId, int version) {
     return new WikiBaseExpiredException(
-        "읽은 판(version " + version + ")의 기준본을 찾을 수 없습니다." + EDIT_HINT + RE_READ + pageId);
+        "읽은 판(version "
+            + version
+            + ")의 기준본을 찾을 수 없습니다(판 기록에 없거나 기준으로 쓸 수 없는 HTML 문서 판)."
+            + EDIT_HINT
+            + RE_READ
+            + pageId);
   }
 
   /** 기준본 기록은 있지만 읽은 지 1시간이 지나 만료됐다. */
@@ -38,7 +43,7 @@ public class WikiBaseExpiredException extends WikiConflictException {
     return new WikiBaseExpiredException(
         "읽은 판(version "
             + version
-            + ")의 기준본이 만료됐고 판 기록에도 없습니다(읽은 지 1시간 초과)."
+            + ")의 기준본이 만료됐고(읽은 지 1시간 초과) 판 기록에 없거나 기준으로 쓸 수 없는 HTML 문서 판입니다."
             + EDIT_HINT
             + RE_READ
             + pageId);
