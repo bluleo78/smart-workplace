@@ -8,7 +8,7 @@ import { DISABLED_REASON_WRAPPER_ATTR } from '@/hooks/useDialogFocusRestore'
 import { clearWorkflowDraftSessions } from '@/lib/workflowDraftSessions'
 import { stubChartResize } from '@/test/kits/chartResize'
 import { mkModel } from '@/test/kits/projects/workflowRunFixtures'
-import { draftTime, nextDraftTime, originalYaml, readWorkflowYaml, renderWorkflow, typeWorkflowYaml, workflowDetail, workflowProblem, workflowYamlBox } from '@/test/kits/projects/workflowTestSupport'
+import { draftTime, nextDraftTime, originalYaml, readWorkflowYaml, readWorkflowYamlCursor, renderWorkflow, typeWorkflowYaml, workflowDetail, workflowProblem, workflowYamlBox } from '@/test/kits/projects/workflowTestSupport'
 import { gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
 
@@ -1316,9 +1316,9 @@ it('workflowTab_problemClickBeforeEditor_appliesWhenEditorMounts', async () => {
   act(() => { fireEvent.mouseDown(tab, { button: 0, ctrlKey: false }) })
   expect(screen.getByTestId('workflow-yaml-editor-placeholder')).toBeInTheDocument()
   fireEvent.click(within(screen.getByRole('region', { name: '문제' })).getByRole('button', { name: /3행 3열/ }))
-  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: '워크플로우 YAML' })
+  const yaml = await workflowYamlBox()
   await waitFor(() => expect(yaml).toHaveFocus())
-  expect(yaml.selectionStart).toBe('name: 정리\nnodes:\n  '.length)
+  expect(readWorkflowYamlCursor()).toBe('name: 정리\nnodes:\n  '.length)
 })
 
 // WP-2091 — YAML 보기에서는 배지가 그대로 팝오버로 목록을 보인다

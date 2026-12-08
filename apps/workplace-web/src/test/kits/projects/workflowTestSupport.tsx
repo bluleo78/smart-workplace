@@ -157,6 +157,11 @@ export async function typeWorkflowYaml(text: string): Promise<void> {
   })
 }
 
+/** 마운트된 워크플로우 YAML 편집기의 커서 위치(옛 textarea 의 selectionStart 자리). */
+export function readWorkflowYamlCursor(): number {
+  return workflowYamlView(screen.getByRole('textbox', { name: '워크플로우 YAML' })).state.selection.main.head
+}
+
 /** 마운트된 워크플로우 YAML 편집기의 문서 글자(옛 textarea 의 value 자리). */
 export function readWorkflowYaml(): string {
   return workflowYamlView(screen.getByRole('textbox', { name: '워크플로우 YAML' })).state.doc.toString()
