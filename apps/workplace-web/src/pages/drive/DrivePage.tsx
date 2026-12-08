@@ -26,7 +26,7 @@ import { toast } from 'sonner'
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
 import { emptyStateDescriptionClass, emptyStateIconClass, emptyStateTitleClass } from '@/components/layout/empty-state'
 import { Page, pageGutterClass } from '@/components/layout/Page'
-import { ResourceErrorState } from '@/components/layout/ResourceErrorState'
+import { type ResourceErrorAction, ResourceErrorState } from '@/components/layout/ResourceErrorState'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { MobileActionSheet, type MobileSheetAction } from '@/components/mobile/MobileActionSheet'
 import { TOUCH_ROW_TRIGGER, TouchRowActionsMenu } from '@/components/mobile/TouchRowActionsMenu'
@@ -268,6 +268,14 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 데이터가 있는 재조회 실패(listFailed false)는 목록을 그대로 보이므로 찾을 수 없음으로도 보지 않는다(넣기 단추만 사라지는 어긋남 방지).
   const listGoneKind = useFailureKindWithoutData(itemsQuery, `${validSid ?? ''}:${folderId ?? ''}`, isNotFoundOrForbiddenError)
   const listGone = listFailed && listGoneKind === true
+  // 찾을 수 없음 안내의 길 — 하위 폴더면 공간 처음으로, 공간 처음 목록이면 드라이브로. 채널 서랍(embedded)의 공간 처음은
+  // /drive 로 가면 채널 화면을 떠나므로 단추를 두지 않는다(WP-2569).
+  const goneAction: ResourceErrorAction =
+    folderId != null
+      ? { actionLabel: '공간 처음으로', onAction: () => goRoot() }
+      : embedded
+        ? {}
+        : { actionLabel: '드라이브로', onAction: () => navigate('/drive') }
   const items = listFailed ? EMPTY_ITEMS : (itemsQuery.data ?? EMPTY_ITEMS)
   // 선택 판정·빈 폴더 판정은 placeholder(이전 폴더) 가 아니라 실제 현재 폴더 데이터만 기준으로 한다.
   const actualItems = itemsQuery.isPlaceholderData ? EMPTY_ITEMS : items
@@ -1647,26 +1655,28 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           </div>
         ) : (
           <>
-            {/* #82/#588: 벌크 툴바 + 전체선택 — 전체선택은 거르기로 보이는 항목만 고른다(WP-1356, 숨은 항목이 일괄 작업에 섞이지 않게). */}
+            {/* #82/#588: 벌크 툴바 + 전체선택 — 전체선택은 거르기로 보이는 항목만 고른다(WP-1356, 숨은 항목이 일괄 작업에 섞이지 않게).
+                목록 조회 실패면 항목이 비어(EMPTY_ITEMS) 둘 다 스스로 그리지 않는다. */}
             {renderBulkToolbar()}
             {renderSelectAll(
               viewItems.folders.map((f) => f.id),
               viewItems.files.map((f) => f.id),
             )}
-            {/* #799: 3열(이름/크기/수정일) 헤더 — 비인터랙티브 레이블(정렬 없음). */}
-            {renderColumnHeader()}
+            {/* #799: 3열(이름/크기/수정일) 헤더 — 비인터랙티브 레이블(정렬 없음). 찾을 수 없는 폴더(listGone)면 다시 볼 행이 없으니
+                그리지 않는다(WP-2569). 다시 시도할 수 있는 실패(WP-2567)는 그대로 둔다 — 다시 시도 뒤 초점 이동이
+                오류 안내 앞 형제(이 헤더)를 기준으로 첫 행을 고른다. */}
+            {!listGone && renderColumnHeader()}
             {/* WP-2567: 목록 조회 실패(데이터 없음)는 빈 폴더 대신 오류와 다시 시도로 보인다. 목록(ul) 밖 바로 앞에 두어
                 다시 시도가 성공하면 초점이 불러온 목록의 첫 행으로 간다(li 로 감싸면 함께 떨어져 초점을 잃는다). */}
             {listGone ? (
               /* WP-2569: 404·403 은 다시 시도해도 같다 — 하위 폴더면 공간 처음으로, 공간 처음 목록이면 드라이브로 길을 낸다.
-                 상위 폴더로는 보내지 않는다(그 폴더도 같이 지워졌는지 경로 조회도 404 라 알 수 없다). */
+                 상위 폴더로는 보내지 않는다(그 폴더도 같이 지워졌는지 경로 조회도 404 라 알 수 없다). 길은 goneAction. */
               <div data-testid="drive-folder-not-found">
                 <ResourceErrorState
                   icon={FolderX}
                   title="폴더를 찾을 수 없습니다"
                   description="폴더가 지워졌거나 볼 수 있는 권한이 없습니다."
-                  actionLabel={folderId != null ? '공간 처음으로' : '드라이브로'}
-                  onAction={folderId != null ? goRoot : () => navigate('/drive')}
+                  {...goneAction}
                 />
               </div>
             ) : (

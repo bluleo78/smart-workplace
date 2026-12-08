@@ -691,6 +691,17 @@ describe('채널 파일 드로워 (#76)', () => {
     return { ...view, drawer }
   }
 
+  // WP-2569: 서랍 안의 공간 처음 목록이 404 면 찾을 수 없음 안내만 — 「드라이브로」는 채널 화면을 떠나므로 그리지 않는다.
+  test('서랍의 공간 처음 목록이 404 면 찾을 수 없음 안내에 이동 단추가 없고 채널 주소에 머문다', async () => {
+    const { drawer, location } = await openDrawer([
+      http.get(`${API}/drive/spaces/${SPACE_ID}/items`, () => HttpResponse.json({ message: 'x' }, { status: 404 })),
+    ])
+    const gone = await within(drawer).findByTestId('drive-folder-not-found')
+    expect(within(gone).getByText('폴더를 찾을 수 없습니다')).toBeInTheDocument()
+    expect(within(gone).queryByRole('button')).toBeNull()
+    expect(location()).toMatch(new RegExp(`^/chat/channels/${CHANNEL_ID}(\\?|$)`))
+  })
+
   // 파일 버튼 → 드로워 안에 드라이브 화면, 주소·채널 헤더는 그대로. 「전체에서 열기」는 풀페이지 드라이브로.
   test('파일 버튼은 채널 주소를 유지한 채 드로워를 열고, 「전체에서 열기」는 드라이브 공간으로 간다', async () => {
     const { user, location } = await openDrawer()
