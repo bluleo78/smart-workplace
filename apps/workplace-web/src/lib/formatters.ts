@@ -108,6 +108,20 @@ export function formatDateRangeMonthDay(
 }
 
 /**
+ * 좁은 화면용 짧은 기간(WP-2511) — "MM-DD ~ MM-DD". 한쪽만 있으면 "MM-DD ~"/"~ MM-DD", 둘 다 없으면 「—」.
+ * 연도를 떼 한 줄에 들어가게 한다(날짜 전용 값 YYYY-MM-DD 의 월·일을 그대로 자른다 — 시간대 변환 없음).
+ */
+export function formatDateRangeShort(start: string | null, end: string | null): string {
+  const md = (d: string | null) => (d ? d.slice(5, 10) : '');
+  const s = md(start);
+  const e = md(end);
+  if (s && e) return `${s} ~ ${e}`;
+  if (s) return `${s} ~`;
+  if (e) return `~ ${e}`;
+  return EMPTY_GLYPH;
+}
+
+/**
  * 날짜만 표시 — `YYYY-MM-DD` zero-pad (이슈 #105).
  * `formatDateShort`는 로케일 의존이라 페이지 간 표시가 들쭉날쭉하여 별도 zero-pad 헬퍼 도입.
  */

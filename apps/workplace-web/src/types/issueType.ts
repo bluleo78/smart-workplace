@@ -12,6 +12,8 @@ export const ICON_NAMES = [
   'Target',
   // SUBTASK 시스템 유형 전용 아이콘 (Phase 4a).
   'CornerDownRight',
+  // INITIATIVE 시스템 유형 전용 아이콘 (WP-2511).
+  'Layers',
 ] as const;
 
 export type IconName = (typeof ICON_NAMES)[number];
@@ -27,6 +29,7 @@ export const ICON_LABELS: Record<IconName, string> = {
   Flag: '깃발',
   Target: '과녁',
   CornerDownRight: '하위 화살표',
+  Layers: '레이어',
 };
 
 // 이슈 응답에 embed 되는 유형 요약.

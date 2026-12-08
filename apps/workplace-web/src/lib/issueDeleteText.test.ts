@@ -23,4 +23,12 @@ describe('issueDeleteText (WP-469)', () => {
     );
     expect(issueDeleteChildrenWarning('EPIC', 0)).toBeNull();
   });
+
+  it('이니셔티브도 담긴 에픽을 지우지 않고 연결만 푼다고 알린다 (WP-2510)', () => {
+    expect(issueDeleteEntityName('INITIATIVE')).toBe('이니셔티브');
+    const text = issueDeleteChildrenWarning('INITIATIVE', 2);
+    expect(text).toContain('담긴 에픽이 2개');
+    expect(text).toContain('지워지지 않고');
+    expect(text).not.toContain('함께 삭제');
+  });
 });

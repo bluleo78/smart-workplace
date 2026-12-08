@@ -53,6 +53,8 @@ interface IssuePropertyRailProps {
   issueNumber: number;
   isSubtask: boolean;
   isEpic: boolean;
+  /** 이니셔티브(WP-2511) — 상위를 둘 수 없어 상위 칸을 숨긴다. */
+  isInitiative?: boolean;
   epicColor?: string | null;  // summary.epicColor — 에픽 색(WP-1017, 에픽만)
   epicFallbackColor?: string; // summary.type.colorToken — 에픽 색이 없을 때 대신 보이는 유형 색
   parent: ParentRef | null;   // summary.parent
@@ -86,7 +88,7 @@ interface IssuePropertyRailProps {
   onAiClassify?: () => void;
   isAiClassifying?: boolean;
   aiClassifyReason?: string | null;
-  /** sheet = 모바일 ＋ 속성 시트(WP-196): 칩과 겹치는 상태·우선순위·담당자·마감을 숨기고, 부모 슬롯은 SUBTASK 만 노출. 기본 rail(데스크톱). */
+  /** sheet = 모바일 ＋ 속성 시트(WP-196): 칩과 겹치는 상태·우선순위·담당자·마감을 숨기고, 부모 슬롯은 SUBTASK·EPIC(상위 이니셔티브, 칩에 에픽 칩이 없다) 만 노출. 기본 rail(데스크톱). */
   variant?: 'rail' | 'sheet';
   /** AI 작업 단계 카드(WP-1989) — 이슈 숫자 id·프로젝트 id 가 있고 워크플로우를 쓰는 이슈일 때만 그룹이 나타난다. */
   workflow?: {
@@ -103,6 +105,7 @@ export function IssuePropertyRail({
   issueNumber,
   isSubtask,
   isEpic,
+  isInitiative = false,
   epicColor,
   epicFallbackColor,
   parent,
@@ -173,9 +176,10 @@ export function IssuePropertyRail({
 
   return (
     <div className="space-y-3" data-testid="property-rail">
-      {/* EPIC 은 부모를 가질 수 없으므로 슬롯 자체를 노출하지 않음.
+      {/* INITIATIVE 는 상위가 없어 슬롯을 노출하지 않음. 에픽은 「상위 이니셔티브」(WP-2511).
+          (예전엔 EPIC 도 숨겼다.)
           SUBTASK/일반 이슈는 각각 "부모"/"상위 에픽" 문구로 슬롯 노출(Task 6). */}
-      {/* 에픽 색(WP-1017) — 에픽은 부모 슬롯이 없는 그 자리에 둔다. 데스크톱 레일·모바일 시트 모두. 바꾸기는 유형·부모와 같은 워크플로 권한. */}
+      {/* 에픽 색(WP-1017) — 에픽 색은 상위 이니셔티브 칸 위에 둔다. 데스크톱 레일·모바일 시트 모두. 바꾸기는 유형·부모와 같은 워크플로 권한. */}
       {isEpic && (
         <EpicColorField
           projectKey={projectKey}
@@ -185,12 +189,13 @@ export function IssuePropertyRail({
           disabled={!canEditWorkflow}
         />
       )}
-      {!isEpic && (variant === 'rail' || isSubtask) && (
+      {!isInitiative && (variant === 'rail' || isSubtask || isEpic) && (
         <IssueParentSlot
           projectKey={projectKey}
           issueNumber={issueNumber}
           parent={parent}
           isSubtask={isSubtask}
+          isEpic={isEpic}
           disabled={!canEditWorkflow}
         />
       )}

@@ -21,3 +21,8 @@ test('subtaskChildrenOf: 하위 태스크만 남긴다', () => {
   const task = createIssue({ id: 2, number: 2, type: makeTaskType() })
   expect(subtaskChildrenOf([sub, task])).toEqual([sub])
 })
+
+test('convertTargetTypes: INITIATIVE 도 후보에서 뺀다 (WP-2511)', () => {
+  const types = [...systemTypes(), makeIssueType({ id: 99, name: 'INITIATIVE' })]
+  expect(convertTargetTypes(types).map((t) => t.name)).not.toContain('INITIATIVE')
+})

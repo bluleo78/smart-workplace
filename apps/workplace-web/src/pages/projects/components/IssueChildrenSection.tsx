@@ -103,7 +103,7 @@ function ChildRow({ it, projectKey }: { it: IssueResponse; projectKey: string })
 }
 
 /** 목록 끝 「더 보기」 — 다음 페이지가 있을 때만, 받는 동안은 잠근다. */
-function MoreButton({ onClick, loading }: { onClick: () => void; loading: boolean }) {
+export function MoreButton({ onClick, loading }: { onClick: () => void; loading: boolean }) {
   return (
     <li>
       <button
