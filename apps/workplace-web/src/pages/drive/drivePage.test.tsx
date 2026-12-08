@@ -8,11 +8,13 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { Link } from 'react-router-dom'
+import { toast } from 'sonner'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
 import { DriveUploadPanelHost } from '@/components/drive/upload/DriveUploadPanelHost'
 import { closeSearchPalette, searchPaletteSession } from '@/components/search/searchPaletteStore'
+import { DRAG_MOVE_TOAST_ID } from '@/lib/driveDnd'
 import { DRIVE_ROW_HIGHLIGHT_MS } from '@/pages/drive/useDriveRowHighlight'
 import { API, driveBaseHandlers, fileSideHandlers, manyMeetingNotes, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
@@ -1185,11 +1187,44 @@ describe('머리말·주소', () => {
 })
 
 describe('이동 창', () => {
+  // WP-2519: 끌어 옮긴 직후 뜬 「되돌리기」 토스트가 남은 채 창으로 같은 항목을 다시 옮기면, 그 되돌리기가 최신 이동을
+  // 옛 출발 폴더로 말없이 되돌린다 — 창 이동이 성공하면 끌어 옮기기 토스트를 닫는다(복사는 원본이 그대로라 닫지 않는다).
+  const oneFileState = (): Items => ({ folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] })
+  // 「문서」(10) 안은 비어 있고 루트에는 state 가 있다.
+  const listOf = (state: Items) => (url: URL) => (url.searchParams.get('parentId') === '10' ? { folders: [], files: [] } : state)
+
+  /** 끌어 옮기기가 띄우는 것과 같은 id·되돌리기 단추의 토스트를 띄운다 — duration 무한: 기본 4초면 닫는 코드가 없어도 사라져 거짓으로 통과한다. */
+  async function showDragMoveToast() {
+    act(() => {
+      toast.success('1개 항목을 「문서」로 옮겼습니다', { id: DRAG_MOVE_TOAST_ID, duration: Infinity, action: { label: '되돌리기', onClick: () => {} } })
+    })
+    expect(await screen.findByText('되돌리기')).toBeInTheDocument()
+  }
+
+  /** 열려 있는 폴더 선택 창에서 「문서」로 들어가 확정한다. */
+  async function confirmPickerAtDocs(user: ReturnType<typeof renderScreen>['user']) {
+    const picker = await screen.findByTestId('folder-picker')
+    await user.click(within(picker).getByRole('button', { name: '문서' }))
+    await user.click(within(picker).getByTestId('folder-picker-confirm'))
+  }
+
+  /** 파일 ⋯ → 이동·복사 → 창에서 「문서」로 확정한다. */
+  async function pickFileTarget(user: ReturnType<typeof renderScreen>['user'], item: '이동' | '복사') {
+    await pickRowMenu(user, 'memo.txt', item)
+    await confirmPickerAtDocs(user)
+  }
+
+  /** 요청이 간 뒤 창이 닫히고(실패면 finally 의 재조회까지 끝난 뒤) 끌어 옮기기 토스트가 그대로인지 본다. */
+  async function expectDragToastKept() {
+    await waitFor(() => expect(screen.queryByTestId('folder-picker')).not.toBeInTheDocument())
+    expect(screen.getByText('되돌리기')).toBeInTheDocument()
+  }
+
   // 파일 ⋯ → 이동 → 창에서 폴더로 들어가 「여기로」 → PATCH /files/:id/move { targetFolderId } 뒤 루트 목록에서 빠진다.
   test('파일을 폴더로 옮기면 targetFolderId 로 요청하고 목록에서 빠진다', async () => {
-    const state: Items = { folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] }
+    const state = oneFileState()
     const moves: unknown[] = []
-    const { user } = await openDrive((url) => (url.searchParams.get('parentId') === '10' ? { folders: [], files: [] } : state), {
+    const { user } = await openDrive(listOf(state), {
       handlers: [
         http.patch(`${API}/files/20/move`, async ({ request }) => {
           moves.push(await request.json())
@@ -1198,10 +1233,7 @@ describe('이동 창', () => {
         }),
       ],
     })
-    await pickRowMenu(user, 'memo.txt', '이동')
-    const picker = await screen.findByTestId('folder-picker')
-    await user.click(within(picker).getByRole('button', { name: '문서' }))
-    await user.click(within(picker).getByTestId('folder-picker-confirm'))
+    await pickFileTarget(user, '이동')
     await waitFor(() => expect(screen.queryByText('memo.txt')).not.toBeInTheDocument())
     expect(moves).toEqual([{ targetFolderId: 10 }])
   })
@@ -1301,6 +1333,94 @@ describe('이동 창', () => {
       await new Promise((resolve) => setTimeout(resolve, 50))
     })
     expect(screen.queryByText(/옮겼습니다/)).not.toBeInTheDocument()
+  })
+
+  test('창으로 이동에 성공하면 끌어 옮기기 토스트를 닫는다', async () => {
+    const state = oneFileState()
+    const { user } = await openDrive(listOf(state), {
+      handlers: [
+        http.patch(`${API}/files/20/move`, () => {
+          state.files = []
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await showDragMoveToast()
+    await pickFileTarget(user, '이동')
+    await waitFor(() => expect(screen.queryByText('되돌리기')).not.toBeInTheDocument())
+  })
+
+  test('창으로 이동이 실패하면 끌어 옮기기 토스트를 닫지 않는다', async () => {
+    const state = oneFileState()
+    let requested = 0
+    const { user } = await openDrive(listOf(state), {
+      handlers: [
+        http.patch(`${API}/files/20/move`, () => {
+          requested += 1
+          return HttpResponse.json({ status: 400, message: '이동할 수 없는 위치입니다' }, { status: 400 })
+        }),
+      ],
+    })
+    await showDragMoveToast()
+    await pickFileTarget(user, '이동')
+    await waitFor(() => expect(requested).toBe(1))
+    await expectDragToastKept()
+  })
+
+  test('창으로 복사에 성공해도 끌어 옮기기 토스트는 그대로 둔다', async () => {
+    const state = oneFileState()
+    let copied = 0
+    const { user } = await openDrive(listOf(state), {
+      handlers: [
+        http.post(`${API}/files/20/copy`, () => {
+          copied += 1
+          return HttpResponse.json(createFile({ id: 21, name: 'memo (1).txt' }), { status: 201 })
+        }),
+      ],
+    })
+    await showDragMoveToast()
+    await pickFileTarget(user, '복사')
+    await waitFor(() => expect(copied).toBe(1))
+    await expectDragToastKept()
+  })
+
+  // 일괄 이동 창: moveItems 의 성공 여부로 가른다 — memo.txt 를 선택해 「문서」로 옮긴다.
+  async function bulkMoveToDocs(user: ReturnType<typeof renderScreen>['user']) {
+    await user.click(await screen.findByRole('checkbox', { name: 'memo.txt 선택' }))
+    await user.click(screen.getByTestId('bulk-move'))
+    await confirmPickerAtDocs(user)
+  }
+
+  test('일괄 이동 창이 성공하면 끌어 옮기기 토스트를 닫는다', async () => {
+    const state = oneFileState()
+    const { user } = await openDrive(listOf(state), {
+      handlers: [
+        http.patch(`${API}/spaces/${SPACE_ID}/items/move`, () => {
+          state.files = []
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await showDragMoveToast()
+    await bulkMoveToDocs(user)
+    await waitFor(() => expect(screen.queryByText('되돌리기')).not.toBeInTheDocument())
+  })
+
+  test('일괄 이동 창이 실패하면 끌어 옮기기 토스트를 닫지 않는다', async () => {
+    const state = oneFileState()
+    let requested = 0
+    const { user } = await openDrive(listOf(state), {
+      handlers: [
+        http.patch(`${API}/spaces/${SPACE_ID}/items/move`, () => {
+          requested += 1
+          return HttpResponse.json({ status: 400, message: '이동할 수 없는 위치입니다' }, { status: 400 })
+        }),
+      ],
+    })
+    await showDragMoveToast()
+    await bulkMoveToDocs(user)
+    await waitFor(() => expect(requested).toBe(1))
+    await expectDragToastKept()
   })
 
   // WP-1527: 이동 창에서 「새 폴더」로 만든 폴더 안으로 들어가 「여기로」 → 만든 폴더 id 가 이동 대상이다.

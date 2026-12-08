@@ -64,7 +64,15 @@ import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { buildDriveContext } from '@/lib/aiScreenContext/builders/drive'
 import { extractApiError, handleApiError } from '@/lib/api-error'
 import { appUrl, driveFolderPath } from '@/lib/appUrl'
-import { copyToastMessage, dragItemsFor, type DriveDragItem, driveDragItem, type DriveDropData, moveToastMessage } from '@/lib/driveDnd'
+import {
+  copyToastMessage,
+  DRAG_MOVE_TOAST_ID,
+  dragItemsFor,
+  type DriveDragItem,
+  driveDragItem,
+  type DriveDropData,
+  moveToastMessage,
+} from '@/lib/driveDnd'
 import {
   DRIVE_MISSING_ORIGINAL_MESSAGE,
   driveFileActionDisabled,
@@ -141,8 +149,6 @@ const ROW_INLINE_ACTIONS: Record<RowTarget['kind'], { key: string; label: string
   ],
 }
 
-// WP-364: 끌어 옮기기 완료 토스트 id — 이동마다 같은 자리를 갈아 끼워 되돌리기는 늘 마지막 이동만 가리킨다.
-const DRAG_MOVE_TOAST_ID = 'drive-drag-move'
 // 「드라이브 전체에서 찾기」를 보일 거르기 글자 수(앞뒤 공백 제외) — 상단 검색 드라이브 탭이 이보다 짧으면 찾지 않는다(WP-1356).
 const MIN_SEARCH_ALL_LEN = 2
 
@@ -935,6 +941,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         else await driveApi.copyFolder(id, targetId)
       }
       ok = true
+      // WP-2519: 창으로 옮겼으면 남은 끌어 옮기기 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석). 복사는 원본이 그대로라
+      // 되돌리기가 여전히 맞아 닫지 않고, 실패하면 항목이 그대로라 catch 로 가 여기까지 오지 않는다.
+      if (mode === 'move') toast.dismiss(DRAG_MOVE_TOAST_ID)
       // 재조회를 기다리지 않고 바로 알린다 — 느리거나 실패한 재조회가 성공 안내를 늦추거나 삼키지 않게(끌어 옮기기와 같다).
       // 성공했을 때만 완료를 상태 영역(토스트)에 알린다 — 실패는 아래에서 오류 토스트로 알린다.
       const name = pickedTargetName(path)
@@ -1003,7 +1012,11 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     const count = selCount
     const ok = await moveItems(selectionBody(), targetId)
     // 재조회를 기다리지 않고 바로 알린다(단건·끌어 옮기기와 같다).
-    if (ok) toast.success(moveToastMessage(count, pickedTargetName(path)))
+    // WP-2519: 일괄 이동이 성공하면 남은 끌어 옮기기 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석). 실패하면 그대로 둔다.
+    if (ok) {
+      toast.dismiss(DRAG_MOVE_TOAST_ID)
+      toast.success(moveToastMessage(count, pickedTargetName(path)))
+    }
     setBulkPicker(false)
     await reloadAndClear()
     if (ok) restoreFocusToList()

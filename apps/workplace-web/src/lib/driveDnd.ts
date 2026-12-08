@@ -195,3 +195,8 @@ export function driveDndAnnouncements(current: DriveActiveDrag | null): Announce
 export const DRIVE_DND_SCREEN_READER_INSTRUCTIONS = {
   draggable: 'Space 키로 항목을 집고, 방향키로 옮길 폴더를 고른 뒤 Space 키로 놓으세요. Esc 키를 누르면 취소됩니다.',
 }
+
+// WP-364: 끌어 옮기기 완료 토스트 id — 이동마다 같은 자리를 갈아 끼워 되돌리기는 늘 마지막 이동만 가리킨다.
+// WP-2519: 이동·일괄 이동 창의 성공도 이 id 로 그 토스트를 닫는다 — 옛 되돌리기가 나중 이동을 옛 출발 폴더로 되돌려 말없이 잃는 것을 막는다.
+// 마지막 끌기 항목을 따로 기억하지 않아 다른 항목의 되돌리기까지 닫히지만, 곧 사라지는 토스트라 단순함을 택했다.
+export const DRAG_MOVE_TOAST_ID = 'drive-drag-move'
