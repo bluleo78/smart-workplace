@@ -339,6 +339,18 @@ test('위키 사이드바 — 날짜 묶음 안 페이지: 같은 부모 안 재
   await expect(page.getByTestId('wiki-tree-group-m:10:2026-12')).toBeVisible()
   await expect(page.getByRole('button', { name: '2026-12-08', exact: true })).toBeVisible()
 
+  // 드래그 중에는 연·월 묶음 행이 사라진다(sortable 형제와 겹침·틈 방지) — 마우스를 누르고 움직인 상태에서 확인하고, 취소(Esc)하면 돌아온다.
+  const dateRow = page.getByRole('button', { name: '2026-12-08', exact: true })
+  const dateBox = await dateRow.boundingBox()
+  if (!dateBox) throw new Error('2026-12-08 bounding box 없음')
+  await dateRow.hover()
+  await page.mouse.down()
+  await page.mouse.move(dateBox.x + dateBox.width / 2, dateBox.y + dateBox.height / 2 - 40, { steps: 8 })
+  await expect(page.locator('[data-testid^="wiki-tree-group-"]')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(page.getByTestId('wiki-tree-group-m:10:2026-12')).toBeVisible()
+
   // (2) 같은 부모(일기) 안의 다른 자리로 — 묶음은 화면뿐이라 서버 순서를 바꾸지 않는다. 요청이 없어야 한다.
   await dragRowTo(page, '2026-12-08', '2026-12-04')
   // (1) 다른 페이지 아래로 끌면 그 페이지가 새 부모 — move 가 나간다. 이 요청이 첫(유일한) 요청이면 (2) 에서는 아무것도 나가지 않은 것이다.

@@ -448,16 +448,17 @@ export function WikiSidebar({
     [flatItems, activeId],
   )
 
-  // 그릴 행 — 드래그 중에는 active 의 후손 행(화면 depth 가 더 깊은 연속 구간, 묶음 행 포함)과 「더 보기」 행을 뺀다.
+  // 그릴 행 — 드래그 중에는 active 의 후손 행(화면 depth 가 더 깊은 연속 구간, 묶음 행 포함)과 「더 보기」·연/월 묶음 행을 뺀다.
   // dndItems(후손 제외)와 같은 집합의 페이지 행을 그리므로 SortableContext 항목과 어긋나지 않는다.
   const visibleRows = useMemo(() => {
     if (activeId == null) return flat.rows
     const activeIdx = flat.rows.findIndex((r) => r.kind === 'page' && r.item.id === activeId)
-    if (activeIdx < 0) return flat.rows.filter((r) => r.kind !== 'more')
+    if (activeIdx < 0) return flat.rows.filter((r) => r.kind === 'page')
     const activeDepth = rowDepth(flat.rows[activeIdx])
     let end = activeIdx + 1
     while (end < flat.rows.length && rowDepth(flat.rows[end]) > activeDepth) end++
-    return flat.rows.filter((r, i) => r.kind !== 'more' && !(i > activeIdx && i < end))
+    // 연·월 묶음 행은 sortable 이 아니라 translate 된 형제와 겹치거나 틈이 생기므로 함께 숨긴다(페이지 행은 displayDepth 그대로).
+    return flat.rows.filter((r, i) => r.kind === 'page' && !(i > activeIdx && i < end))
   }, [flat.rows, activeId])
 
   // 드래그 중 active 행에 적용할 투영(depth/parentId). 정지 시 null.
