@@ -453,3 +453,17 @@ describe('줄 링크 (WP-1236)', () => {
     act(() => closeSendToChat())
   })
 })
+
+describe('목록 행 화면 밖 건너뛰기 (WP-2537)', () => {
+  // content-visibility 는 화면 밖 행의 스타일·레이아웃·페인트를 브라우저가 건너뛰게 하는 클래스라 className 으로 검사한다.
+  test('목록 행은 화면 밖에서 그리기를 건너뛰게 content-visibility 를 둔다', async () => {
+    await openDrive({ folders: [createFolder({ id: 10, name: '문서' })], files: [createFile({ id: 20, name: 'memo.txt' })] })
+    for (const testId of ['drive-row-folder-10', 'drive-row-file-20']) {
+      const className = (await screen.findByTestId(testId)).className
+      expect(className).toContain('[content-visibility:auto]')
+      expect(className).toContain('[contain-intrinsic-size:auto_32px]')
+      expect(className).toContain('max-lg:[contain-intrinsic-size:auto_40px]')
+      expect(className).toContain('[overflow-clip-margin:4px]')
+    }
+  })
+})
