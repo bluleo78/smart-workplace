@@ -30,11 +30,14 @@ async function openCreate({
   agentsGate,
   admin = true,
   personal = false,
-}: { putStatus?: number; agents?: typeof AGENTS; agentsGate?: Promise<void>; admin?: boolean; personal?: boolean } = {}) {
+  projectFails = false,
+}: { putStatus?: number; agents?: typeof AGENTS; agentsGate?: Promise<void>; admin?: boolean; personal?: boolean; projectFails?: boolean } = {}) {
   const sent: Sent[] = []
   const view = renderCreateDialog(KEY, [
     // 개인 프로젝트(WP-2563) — 기본 핸들러(TEAM)보다 먼저 잡혀 프로젝트 유형이 PERSONAL 이 된다.
     ...(personal ? [http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(createProject({ key: KEY, type: 'PERSONAL' })))] : []),
+    // 프로젝트 조회 실패(리뷰 후속) — 유형을 모르는 채로 남는다.
+    ...(projectFails ? [http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json({}, { status: 500 }))] : []),
     http.get(`/api/v1/projects/${KEY}/recurrence-agents`, async () => {
       sent.push({ call: 'GET agents', body: null })
       if (agentsGate) await agentsGate
@@ -239,6 +242,20 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
     expect(notice).not.toHaveTextContent('구성원')
     expect(notice).not.toHaveTextContent('관리자')
     expect(notice).not.toHaveTextContent('다른 사람의 개인 AI 비서')
+    expect(within(notice).queryByTestId('create-ai-handoff-no-agent-ask-admin')).toBeNull()
+    // 비서가 있는데 조건에서 빠진 경우도 알린다(리뷰 후속).
+    expect(within(notice).getByTestId('create-ai-handoff-no-agent-check-existing')).toHaveTextContent('이미 만들었다면 실행 방식이 내부')
+  })
+
+  test('프로젝트 유형을 알 수 없으면(조회 실패) 팀 안내(관리자 요청)를 보이지 않고 첫 문장만 보인다 (WP-2563 리뷰 후속)', async () => {
+    const { user, dialog } = await openCreate({ agents: [], admin: false, projectFails: true })
+    await user.click(within(dialog).getByTestId('create-ai-handoff-toggle'))
+    const notice = await within(dialog).findByTestId('create-ai-handoff-no-agent')
+    await waitFor(() => expect(notice).toHaveTextContent('맡길 수 있는 AI 가 없습니다'))
+    // 조회가 끝나 실패로 확정될 시간을 준 뒤에도 팀 안내가 나오지 않는다.
+    await new Promise((r) => setTimeout(r, 300))
+    expect(notice).not.toHaveTextContent('관리자')
+    expect(notice).not.toHaveTextContent('구성원')
     expect(within(notice).queryByTestId('create-ai-handoff-no-agent-ask-admin')).toBeNull()
   })
 

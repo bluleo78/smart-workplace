@@ -88,7 +88,9 @@ export function TaskRecurrenceEditor({
     ...options.map((o) => ({ id: o.id, label: agentOptionLabel(o) })),
   ];
   // 개인 프로젝트 여부(WP-2563) — 후보가 비었을 때 안내가 갈린다.
-  const personal = useProject(projectKey).data?.type === 'PERSONAL';
+  // 유형을 아직 모르면(조회 중·실패) null — 안내가 개인 프로젝트에 팀 문구로 잘못 보이지 않게 미룬다.
+  const projectData = useProject(projectKey).data;
+  const personal = projectData ? projectData.type === 'PERSONAL' : null;
   const noAgent = editable && agents.isSuccess && agentChoices.length === 0;
   // 후보를 불러오는 중에는 저장하지 않는다 — 고른 AI 없이 보내면 서버 기본값이 화면에 보이지 않던 AI 로 정해진다.
   const agentPending = editable && agents.isLoading;
