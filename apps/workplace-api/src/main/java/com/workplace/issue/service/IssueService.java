@@ -15,6 +15,7 @@ import com.workplace.global.dto.UserSummary;
 import com.workplace.global.security.PermissionChecker;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.SingleLineTitles;
+import com.workplace.issue.domain.ChildLevel;
 import com.workplace.issue.domain.IssueKeys;
 import com.workplace.issue.dto.CreateIssueRequest;
 import com.workplace.issue.dto.IssueAiContext;
@@ -34,7 +35,6 @@ import com.workplace.issue.dto.ParentRef;
 import com.workplace.issue.dto.ParentTarget;
 import com.workplace.issue.dto.ProjectStatusRow;
 import com.workplace.issue.dto.UpdateIssueRequest;
-import com.workplace.issue.exception.EpicCannotHaveParentException;
 import com.workplace.issue.exception.EpicHasIncompleteChildrenException;
 import com.workplace.issue.exception.InvalidAssigneeForProjectException;
 import com.workplace.issue.exception.InvalidIssueDateRangeException;
@@ -273,10 +273,23 @@ public class IssueService {
     if (parent != null) {
       // 잠근 뒤의 최신 부모로 「완료 에픽에는 미완료 하위 불가」를 다시 본다(WP-771) — 에픽 완료가 먼저 잠금을 쥐고 있었으면 planCreate 는 완료 전
       // 상태를 보고 통과해, 완료 에픽 아래 미완료 하위가 남았다.
-      requireOpenChildAllowed(
-          parent,
-          "EPIC".equals(typeRepository.findById(parent.typeId()).orElseThrow().name()),
-          plan.status().category());
+      // 최종 리뷰: 완료 규칙뿐 아니라 단계 규칙 전체를 잠근 부모 행·유형으로 다시 본다 — 동시 유형 변경(이니셔티브→에픽)로 에픽 아래 에픽이 남지 않게.
+      var lockedParentType = typeRepository.findById(parent.typeId()).orElseThrow();
+      var childType = typeRepository.findById(plan.typeId()).orElseThrow();
+      var parentProject =
+          parent.projectId().equals(project.id())
+              ? project
+              : projectRepository.findById(parent.projectId()).orElseThrow();
+      ParentViolation violation =
+          checkParentRules(
+              project,
+              ChildLevel.of(childType.name()),
+              plan.status().category(),
+              parent,
+              lockedParentType,
+              parentProject,
+              true);
+      if (violation != null) throw violation.toException();
     }
 
     // WP-933 구성요소 담당자 자동 지정 — 담당자를 고르지 않았을 때만. 일반 담당자와 같은 목록으로 finishCreate 에 넘겨 매핑·워처·이벤트·
@@ -357,7 +370,7 @@ public class IssueService {
     IssueRow parent = null;
     IssueTypeRow parentType = null;
     if (parentIssueId != null) {
-      if (isEpic) throw new EpicCannotHaveParentException();
+      // 에픽·이니셔티브의 상위 규칙(WP-2510)도 아래 checkSystemCreate 가 본다 — 같은 프로젝트 상위만 찾는다.
       parent =
           issueRepository
               .findActiveByIdForShare(parentIssueId)
@@ -647,8 +660,7 @@ public class IssueService {
    * @throws ProjectAccessDeniedException 프로젝트 접근 불가(또는 ProjectNotFoundException)
    * @throws InvalidAssigneeForProjectException 담당자가 프로젝트 멤버가 아님
    * @throws InvalidTypeForProjectException typeId 가 없거나 다른 프로젝트 소속
-   * @throws EpicCannotHaveParentException EPIC 에 parentNumber 지정
-   * @throws InvalidParentException 부모 이슈/유형 없음
+   * @throws InvalidParentException 부모 이슈/유형 없음, 에픽의 상위가 이니셔티브가 아님, 이니셔티브에 상위 지정 등(WP-2510)
    * @throws ParentCannotBeSubtaskException SUBTASK 의 부모가 SUBTASK
    * @throws SubtaskParentCannotBeEpicException SUBTASK 의 부모가 EPIC
    * @throws ParentNotAllowedException 일반 이슈의 부모가 EPIC 이 아님
@@ -783,18 +795,18 @@ public class IssueService {
     //    EPIC 은 부모를 가질 수 없음(최상위 컨테이너). (Phase 4a + EPIC 계층 확장)
     //    WP-1038 parentKey 로 다른 프로젝트 에픽을 부모로 둘 수 있다 — 규칙은 resolveParent 한 곳.
     Long parentIssueId = null;
-    boolean isSubtask = "SUBTASK".equals(typeRow.name());
-    boolean isEpic = "EPIC".equals(typeRow.name());
+    ChildLevel childLevel = ChildLevel.of(typeRow.name());
+    boolean isEpic = childLevel == ChildLevel.EPIC;
     ParentTarget parentTarget = ParentTarget.of(req.parentNumber(), req.parentKey(), project.key());
     if (parentTarget != null) {
-      if (isEpic) throw new EpicCannotHaveParentException();
+      // 에픽은 이니셔티브만, 이니셔티브는 상위 없음(WP-2510) — 단계별 규칙은 resolveParent → checkParentRules 한 곳.
       // 생성은 사전검증과 공유해 잠그지 않는다 — 실행 경로가 lockParentForShare 로 다시 읽는다.
       parentIssueId =
           resolveParent(
-                  callerId, project, null, isSubtask, parentTarget, status.category(), !importing)
+                  callerId, project, null, childLevel, parentTarget, status.category(), !importing)
               .row()
               .id();
-    } else if (isSubtask) {
+    } else if (childLevel == ChildLevel.SUBTASK) {
       throw new SubtaskParentRequiredException();
     }
 
@@ -1501,13 +1513,16 @@ public class IssueService {
     // EPIC → DONE 전이 시 미완료 자식 이슈가 있으면 하드 차단(#710). silent-cascade 로 EPIC 만 완료 처리되고
     // 자식이 미완료로 남는 불일치 상태를 막는다(#678 커스텀 역할 삭제와 동일한 hard-block 정책, 경고 후 강제진행 옵션은 두지 않음).
     // 자식 유형과 무관하게(SUBTASK 뿐 아니라 TASK 등 전체) 하나라도 미완료면 차단 — 보드 카드의 SUBTASK 전용 집계와는 별개 기준.
+    // WP-2510 이니셔티브도 같다 — 미완료 에픽(다른 프로젝트 포함)이 남으면 완료를 막고, 문구만 「미완료 에픽」으로 적는다.
     if (IssueStatuses.DONE.equals(newStatus) && !IssueStatuses.DONE.equals(before.status())) {
-      var beforeType = typeRepository.findById(before.typeId()).orElseThrow();
-      if ("EPIC".equals(beforeType.name())) {
+      var beforeLevel =
+          ChildLevel.of(typeRepository.findById(before.typeId()).orElseThrow().name());
+      if (beforeLevel.isContainer()) {
         var incompleteChildren = issueRepository.findIncompleteChildKeys(before.id());
         if (!incompleteChildren.isEmpty()) {
+          String noun = beforeLevel == ChildLevel.INITIATIVE ? "에픽이" : "하위 이슈가";
           throw new EpicHasIncompleteChildrenException(
-              incompleteChildrenMessage(callerId, project, incompleteChildren));
+              incompleteChildrenMessage(callerId, project, incompleteChildren, noun));
         }
       }
     }
@@ -1606,13 +1621,15 @@ public class IssueService {
       changeNotifier.updated(project, number, before.id(), callerId);
     }
     // WP-689 완료(DONE) 에픽의 하위가 다시 열리면 에픽도 진행 중으로 되돌린다 — 완료 에픽 아래 미완료 하위가 남지 않게.
-    // 같은 수정 본체로 바꿔 상태 이력·이벤트·실시간 무효화를 그대로 남긴다(에픽은 부모가 없어 더 올라가지 않는다).
-    // WP-1038 에픽은 다른 프로젝트일 수 있다 — 그 에픽 프로젝트의 진행 중 상태로, 권한 검사 없이(하위 재오픈의 연쇄) 되돌린다.
+    // 같은 수정 본체로 바꿔 상태 이력·이벤트·실시간 무효화를 그대로 남긴다.
+    // WP-2510 부모가 완료 이니셔티브여도 같다 — 에픽을 다시 열면 이 재귀가 한 번 더 돌아 이니셔티브까지 되돌린다(이니셔티브는 부모가 없어 멈춘다).
+    // WP-1038 부모는 다른 프로젝트일 수 있다 — 그 프로젝트의 진행 중 상태로, 권한 검사 없이(하위 재오픈의 연쇄) 되돌린다.
     if (wasClosed && !nowClosed && before.parentIssueId() != null) {
       var parent = issueRepository.findById(before.parentIssueId()).orElseThrow();
       // 범주 「진행 중」으로 보내면 resolveStatus 가 그 범주 기본 상태로 옮긴다(사용자 정의 완료 상태 「배포됨」 에픽도 같다, WP-807).
       if (IssueStatuses.DONE.equals(parent.status())
-          && "EPIC".equals(typeRepository.findById(parent.typeId()).orElseThrow().name())) {
+          && ChildLevel.of(typeRepository.findById(parent.typeId()).orElseThrow().name())
+              .isContainer()) {
         ProjectRow epicProject =
             parent.projectId().equals(project.id())
                 ? project
@@ -1650,9 +1667,11 @@ public class IssueService {
   /**
    * 에픽 완료 차단 메시지(#710) — 미완료 하위를 각자의 프로젝트 키로 적는다(WP-1038). 호출자가 읽을 수 없는 프로젝트의 하위는 키를 적지 않고 「외
    * N건」으로만 센다(비공개 프로젝트 이슈 키가 새지 않게). 건수는 모든 하위를 센다.
+   *
+   * @param noun 머리말의 대상 — 에픽은 「하위 이슈가」, 이니셔티브는 「에픽이」(WP-2510). 나머지 모양은 같다
    */
   private String incompleteChildrenMessage(
-      Long callerId, ProjectRow epicProject, List<IssueRepository.ChildKey> children) {
+      Long callerId, ProjectRow epicProject, List<IssueRepository.ChildKey> children, String noun) {
     var visibility = parentRefReader.forViewer(callerId);
     List<String> keys =
         children.stream()
@@ -1665,7 +1684,7 @@ public class IssueService {
       listed =
           keys.isEmpty() ? "보이지 않는 이슈 %d건".formatted(hidden) : listed + " 외 %d건".formatted(hidden);
     }
-    return "미완료 하위 이슈가 %d건 있어 완료로 변경할 수 없습니다: %s".formatted(children.size(), listed);
+    return "미완료 %s %d건 있어 완료로 변경할 수 없습니다: %s".formatted(noun, children.size(), listed);
   }
 
   /**
@@ -1685,10 +1704,24 @@ public class IssueService {
             ? requestedStatus.map(ProjectStatusRow::category).orElse(null)
             : req.status();
     if (target == null || IssueStatuses.isClosed(target)) return;
+    var reopening =
+        issueRepository
+            .findByProjectAndNumber(project.id(), number)
+            .filter(
+                row -> row.parentIssueId() != null && IssueStatuses.CLOSED.contains(row.status()));
+    if (reopening.isEmpty()) return;
+    Long parentId = reopening.get().parentIssueId();
+    // WP-2510 연쇄가 두 단계(하위 → 에픽 → 이니셔티브)로 오를 수 있으니, 부모가 에픽이고 그 위에 이니셔티브가 있으면 이니셔티브를 먼저 잠근다 —
+    // 잠금 순서를 「이니셔티브 → 에픽 → 하위」로 위에서 아래로 맞춰 이니셔티브 완료·동시 재열기와 서로 기다리지 않게 한다.
     issueRepository
-        .findByProjectAndNumber(project.id(), number)
-        .filter(row -> row.parentIssueId() != null && IssueStatuses.CLOSED.contains(row.status()))
-        .ifPresent(row -> issueRepository.lockActiveByIdForUpdate(row.parentIssueId()));
+        .findById(parentId)
+        .filter(p -> p.parentIssueId() != null)
+        .filter(
+            p ->
+                ChildLevel.of(typeRepository.findById(p.typeId()).orElseThrow().name())
+                    == ChildLevel.EPIC)
+        .ifPresent(p -> issueRepository.lockActiveByIdForUpdate(p.parentIssueId()));
+    issueRepository.lockActiveByIdForUpdate(parentId);
   }
 
   /**
@@ -1850,69 +1883,89 @@ public class IssueService {
     }
     var oldType = typeRepository.findById(issue.typeId()).orElseThrow();
     boolean newIsSubtask = "SUBTASK".equals(newType.name());
+    ChildLevel oldLevel = ChildLevel.of(oldType.name());
+    ChildLevel newLevel = ChildLevel.of(newType.name());
 
-    // 함께 온 부모는 새 유형 규칙으로 검증한다(EPIC 은 부모를 가질 수 없다). 그러면 기존 부모의 해제·유지 판정은 필요 없다.
+    // WP-2510 ① 담긴 에픽이 있는 이니셔티브는 유형을 바꾸지 않는다 — 에픽은 이니셔티브 아래에만 둘 수 있어, 바꾸면 담긴 에픽이 모두 규칙을 어기게 된다.
+    // ② 하위가 있는 이슈는 이니셔티브가 될 수 없다 — 이니셔티브 아래에는 에픽만 두므로 지금 하위(일반·하위 태스크)가 모두 규칙을 어긴다.
+    // 둘 다 사용자가 하위를 먼저 정리하도록 아래의 자식별 판정보다 앞에서 한 문구로 거절한다.
+    // 활성 자식 id 는 한 번만 읽어 ⑤ 자식 검증에도 쓴다(하위 태스크 변환은 자식의 유형만 바꾸고 소속은 그대로다).
+    var childIds = issueRepository.findActiveChildIds(issue.id());
+    if (oldLevel == ChildLevel.INITIATIVE || newLevel == ChildLevel.INITIATIVE) {
+      boolean hasChildren = !childIds.isEmpty();
+      if (hasChildren && oldLevel == ChildLevel.INITIATIVE) {
+        throw new InvalidParentException("담긴 에픽이 있는 이니셔티브는 유형을 바꿀 수 없습니다. 에픽을 먼저 빼 주세요");
+      }
+      if (hasChildren) {
+        throw new InvalidParentException("하위 이슈가 있는 이슈는 이니셔티브로 바꿀 수 없습니다. 하위를 먼저 옮기거나 떼 주세요");
+      }
+    }
+
+    // 함께 온 부모는 새 유형의 단계 규칙으로 검증한다(에픽은 이니셔티브만, 이니셔티브는 상위 없음 — WP-2510). 그러면 기존 부모의 해제·유지 판정은
+    // 필요 없다.
     ResolvedParent newParent = null;
     if (parentTarget != null) {
-      if ("EPIC".equals(newType.name())) {
-        throw new EpicCannotHaveParentException();
-      }
       newParent =
-          resolveParent(callerId, project, issue, newIsSubtask, parentTarget, issue.status(), true);
+          resolveParent(callerId, project, issue, newLevel, parentTarget, issue.status(), true);
     } else if (newIsSubtask && issue.parentIssueId() == null) {
       // 부모 없는 하위 태스크를 만들지 않는다 — 생성과 같은 규칙(WP-745).
       throw new SubtaskParentRequiredException();
     }
 
-    // Phase 4a — SUBTASK → 비SUBTASK 전환, 또는 (SUBTASK 여부 무관) EPIC 으로 전환 시
-    // 부모 자동 해제 + PARENT_CHANGED 기록 (parent 있을 때만). EPIC 은 부모를 가질 수 없으므로
-    // 예: TASK(부모=EPIC#5) → EPIC 전환 시에도 반드시 해제해야 불변식이 깨지지 않는다.
+    // ③ 단계가 바뀌면(하위 태스크로 가는 경우 제외) 지금 상위를 떼고 PARENT_CHANGED 를 기록한다(WP-2510) — 예: 태스크(부모=에픽)
+    // → 에픽, 에픽(부모=이니셔티브) → 태스크. 새 단계에서 지금 상위는 맞는 상위가 아니므로 떼야 불변식이 깨지지 않는다. 새 부모를 함께 지정했으면
+    // 그 부모가 대신하므로 떼는 판정은 하지 않는다.
     boolean releasesParent =
-        newParent == null
-            && issue.parentIssueId() != null
-            && (("SUBTASK".equals(oldType.name()) && !"SUBTASK".equals(newType.name()))
-                || "EPIC".equals(newType.name()));
+        newParent == null && issue.parentIssueId() != null && releasesParent(oldLevel, newLevel);
 
-    // 최종 리뷰 발견사항 1 — releasesParent 가 발동하지 않는데 부모가 유지되는 경우, 그 부모가 새 유형
-    // 규칙에서도 여전히 유효한지 create()/setParent() 와 동일한 3-way 로직으로 검증한다(Case B).
+    // ④ 떼지 않고 유지되는 상위가 새 유형의 상위로도 맞는지 부모 규칙 한 곳(checkParentRules)으로 본다 — 생성·setParent 와 같은 판정.
+    // 상태는 바뀌지 않으므로 완료 부모 규칙(⑤)은 건너뛴다.
     if (newParent == null && !releasesParent && issue.parentIssueId() != null) {
       var retainedParent = issueRepository.findById(issue.parentIssueId()).orElseThrow();
       var retainedParentType = typeRepository.findById(retainedParent.typeId()).orElseThrow();
-      boolean parentIsSubtask = "SUBTASK".equals(retainedParentType.name());
-      boolean parentIsEpic = "EPIC".equals(retainedParentType.name());
-      if ("SUBTASK".equals(newType.name())) {
-        if (parentIsSubtask) throw new ParentCannotBeSubtaskException();
-        if (parentIsEpic) throw new SubtaskParentCannotBeEpicException();
-      } else if (!"EPIC".equals(newType.name()) && !parentIsEpic) {
-        throw new ParentNotAllowedException();
-      }
+      var retainedParentProject =
+          retainedParent.projectId().equals(project.id())
+              ? project
+              : projectRepository.findById(retainedParent.projectId()).orElseThrow();
+      var violation =
+          checkParentRules(
+              project,
+              newLevel,
+              issue.status(),
+              retainedParent,
+              retainedParentType,
+              retainedParentProject,
+              false);
+      if (violation != null) throw violation.toException();
     }
 
     // WP-2098 에픽으로 바꾸는데 하위 태스크 자식이 있으면, 옵션이 없을 땐 막고 있을 땐 먼저 일반 유형으로 바꾼다.
     // 아래 자식 검증이 변환 뒤 자식을 다시 읽으므로, 변환에서 놓친 하위 태스크가 있어도 그대로 걸러진다.
-    if ("EPIC".equals(newType.name())) {
+    if (newLevel == ChildLevel.EPIC) {
       convertSubtaskChildren(callerId, project, issue, convertSubtasksToTypeId);
     }
 
-    // 최종 리뷰 발견사항 1 — 이 이슈의 활성 자식들이 새 유형 아래에서도 유효한지 검증한다(Case A, C).
-    // 관리 작업이라 N+1 허용(자식 목록은 대개 소수).
-    var childIds = issueRepository.findActiveChildIds(issue.id());
+    // ⑤ 이 이슈의 활성 자식이 새 유형 아래에서도 맞는지 자식마다 부모 규칙(checkParentRules)으로 본다 — 이 이슈를 새 유형의 부모로 보고 판정한다.
+    // 예: 에픽 → 태스크면 일반 자식이 NOT_EPIC, 태스크 → 에픽이면 남은 하위 태스크가 SUBTASK_PARENT_EPIC. 완료 부모 규칙은 건너뛴다.
+    // 관리 작업이라 N+1 허용(자식 목록은 대개 소수). 다른 프로젝트 자식(WP-1038)의 프로젝트는 한 번씩만 읽는다.
+    var childProjects = new HashMap<Long, ProjectRow>();
+    childProjects.put(project.id(), project);
     for (Long childId : childIds) {
       var child = issueRepository.findById(childId).orElseThrow();
       var childType = typeRepository.findById(child.typeId()).orElseThrow();
-      boolean childIsSubtask = "SUBTASK".equals(childType.name());
-      if ("EPIC".equals(newType.name())) {
-        // EPIC 은 SUBTASK 를 자식으로 가질 수 없음(2단계 초과) — Case A.
-        if (childIsSubtask) throw new SubtaskParentCannotBeEpicException();
-      } else if ("SUBTASK".equals(newType.name())) {
-        // SUBTASK 는 어떤 자식도 가질 수 없음.
-        if (childIsSubtask) throw new ParentCannotBeSubtaskException();
-        throw new ParentNotAllowedException();
-      } else {
-        // 일반 유형(비EPIC, 비SUBTASK) — 일반 자식은 더 이상 EPIC 부모를 갖지 못하므로 불허(Case C).
-        // SUBTASK 자식은 일반 이슈 아래 그대로 허용.
-        if (!childIsSubtask) throw new ParentNotAllowedException();
-      }
+      var childProject =
+          childProjects.computeIfAbsent(
+              child.projectId(), pid -> projectRepository.findById(pid).orElseThrow());
+      var violation =
+          checkParentRules(
+              childProject,
+              ChildLevel.of(childType.name()),
+              child.status(),
+              issue,
+              newType,
+              project,
+              false);
+      if (violation != null) throw violation.toException();
     }
 
     // WP-1038 부모가 바뀌면 다른 프로젝트 에픽(옛·새)의 프로젝트도 갱신한다 — 에픽 하위 수·진행률이 바뀐다.
@@ -1981,6 +2034,16 @@ public class IssueService {
   }
 
   /**
+   * 유형 변경으로 지금 상위를 떼야 하는가(WP-2510) — 상위가 있고 새 상위를 함께 지정하지 않을 때만 쓴다. 단계(이니셔티브·에픽·일반·하위 태스크)가 같으면 상위가
+   * 그대로 맞으니 떼지 않고, 하위 태스크로 가면 지금 상위를 하위 태스크의 부모로 쓰니(유지되는 상위 검증이 가른다) 떼지 않는다. 그 밖에 단계가 달라지면 지금 상위는 새
+   * 단계의 상위가 될 수 없으므로 뗀다. 웹 {@code issueTypeParentLink.releasesParentType} 과 한 쌍이다.
+   */
+  static boolean releasesParent(ChildLevel oldLevel, ChildLevel newLevel) {
+    if (oldLevel == newLevel) return false;
+    return newLevel != ChildLevel.SUBTASK;
+  }
+
+  /**
    * 에픽 전환 전 하위 태스크 자식을 정리한다(WP-2098) — 하위 태스크 자식이 없으면 아무것도 하지 않는다. 있으면 convertTypeId 가 없을 때 {@link
    * SubtaskConversionRequiredException}(번호 순 키 전체), 있으면 그 유형(이 프로젝트의 EPIC·SUBTASK 가 아닌 유형)으로 바꾼다.
    * 하위 태스크가 다른 프로젝트에 있으면 그 프로젝트 멤버여야 하고, 같은 이름의 그 프로젝트 유형으로 바꾼다 — 없으면 400 으로 전체를 되돌린다. 상위 이슈는 그대로
@@ -1994,7 +2057,8 @@ public class IssueService {
       target =
           typeRepository.findById(convertTypeId).orElseThrow(InvalidTypeForProjectException::new);
       if (!target.projectId().equals(project.id())
-          || "EPIC".equals(target.name())
+          || ChildLevel.of(target.name()) == ChildLevel.EPIC
+          || ChildLevel.of(target.name()) == ChildLevel.INITIATIVE
           || "SUBTASK".equals(target.name())) {
         throw new InvalidTypeForProjectException();
       }
@@ -2111,7 +2175,8 @@ public class IssueService {
             .orElseThrow(() -> new IssueNotFoundException(projectKey, number));
     var now = Instant.now();
     List<Long> childIds;
-    if ("EPIC".equals(typeRepository.findById(row.typeId()).orElseThrow().name())) {
+    if (ChildLevel.of(typeRepository.findById(row.typeId()).orElseThrow().name()).isContainer()) {
+      // WP-2510 이니셔티브도 같다 — 담긴 에픽(다른 팀 프로젝트 포함)은 지우지 않고 떼고 이니셔티브만 지운다.
       // WP-1038 에픽을 지워도 하위는 지우지 않고 뗀다 — 하위가 다른 프로젝트에 있을 수 있어(남의 프로젝트 이슈를 지우면 안 된다) 같은 프로젝트 하위도
       // 같은 규칙으로 둔다. 에픽이 아직 활성일 때(이력의 from 을 만들 수 있게) 떼고 나서 지운다.
       epicChildDetacher.detachChildrenOfDeletedEpic(callerId, row);
@@ -2197,9 +2262,8 @@ public class IssueService {
   private record DeletableIssue(ProjectRow project, IssueRow row) {}
 
   /**
-   * 이슈의 부모 설정/해제. newParentNumber == null 이면 해제. EPIC 자신은 부모를 가질 수 없다({@link
-   * EpicCannotHaveParentException}). SUBTASK 는 비-EPIC 비-SUBTASK 부모만, 일반 이슈는 EPIC 부모만 허용한다. diff 0
-   * 이면 history 미기록 fast-return.
+   * 이슈의 부모 설정/해제. newParentNumber == null 이면 해제. 에픽은 이니셔티브만, 이니셔티브는 부모 없음(WP-2510). SUBTASK 는
+   * 비-EPIC 비-SUBTASK 부모만, 일반 이슈는 EPIC 부모만 허용한다. diff 0 이면 history 미기록 fast-return.
    */
   public IssueDetailResponse setParent(
       Long callerId, String projectKey, int number, Integer newParentNumber) {
@@ -2222,11 +2286,8 @@ public class IssueService {
             .findByProjectAndNumberForUpdate(project.id(), number)
             .orElseThrow(() -> new IssueNotFoundException(projectKey, number));
     var currentType = typeRepository.findById(row.typeId()).orElseThrow();
-    boolean isSubtask = "SUBTASK".equals(currentType.name());
-    boolean isEpic = "EPIC".equals(currentType.name());
-    if (isEpic) {
-      throw new EpicCannotHaveParentException();
-    }
+    ChildLevel childLevel = ChildLevel.of(currentType.name());
+    boolean isSubtask = childLevel == ChildLevel.SUBTASK;
 
     // 하위 태스크의 부모는 뗄 수 없다 — 다른 부모로 바꾸는 것만 된다(WP-745).
     if (isSubtask && target == null) {
@@ -2236,7 +2297,7 @@ public class IssueService {
     ParentRef newRef = null;
     IssueRow newParentRow = null;
     if (target != null) {
-      var resolved = resolveParent(callerId, project, row, isSubtask, target, row.status(), true);
+      var resolved = resolveParent(callerId, project, row, childLevel, target, row.status(), true);
       newParentRow = resolved.row();
       newParentId = newParentRow.id();
       newRef = toParentRef(newParentRow, resolved.type(), resolved.project().key());
@@ -2321,11 +2382,11 @@ public class IssueService {
     // 그사이 자식이 지워졌다.
     if (row == null) return LinkAttachResult.CHANGED;
     if (row.parentIssueId() != null) return LinkAttachResult.HAS_PARENT;
-    boolean isSubtask =
-        "SUBTASK".equals(typeRepository.findById(row.typeId()).orElseThrow().name());
+    ChildLevel childLevel =
+        ChildLevel.of(typeRepository.findById(row.typeId()).orElseThrow().name());
     // 던지지 않는 판정 — 실패면 만든 예외를 던지지 않고 버린다(트랜잭션을 rollback-only 로 만들지 않게).
     var resolution =
-        tryResolveParent(callerId, childProject, row, isSubtask, target, row.status(), true);
+        tryResolveParent(callerId, childProject, row, childLevel, target, row.status(), true);
     if (resolution.failure() != null) return LinkAttachResult.CHANGED;
     var resolved = resolution.resolved();
     issueRepository.updateParent(row.id(), resolved.row().id());
@@ -2339,26 +2400,15 @@ public class IssueService {
     return LinkAttachResult.ATTACHED;
   }
 
-  /**
-   * WP-689 완료(DONE) 에픽에는 미완료 하위를 넣지 않는다 — 생성·부모 변경 모두. 넣으면 완료 에픽 아래 미완료 하위가 남아 #710 의 「미완료 하위가 있으면
-   * 완료 불가」와 어긋난다. 취소(CANCELED) 에픽과 이미 끝난 하위는 막지 않는다.
-   */
-  private static void requireOpenChildAllowed(
-      IssueRow parent, boolean parentIsEpic, String childStatus) {
-    if (parentIsEpic && isDoneEpicWithOpenChild(parent, childStatus)) {
-      throw ParentViolation.DONE_EPIC_OPEN_CHILD.toException();
-    }
-  }
-
   /** 시스템 생성 규칙 위반의 갈래(WP-2185) — 게시 검사가 갈래마다 다른 오류 코드·위치를 붙인다. */
   public enum SystemCreateRule {
     /** 개인 프로젝트는 TASK 유형만 만든다. */
     TYPE_NOT_ALLOWED,
-    /** 에픽은 상위를 둘 수 없다. */
+    /** 단계 규칙 위반(WP-2510) — 에픽의 상위가 이니셔티브가 아님·이니셔티브에 상위·이니셔티브 아래 비에픽. */
     PARENT_NOT_ALLOWED,
     /** 하위 태스크는 상위가 있어야 한다. */
     PARENT_REQUIRED,
-    /** 상위 유형·상태 규칙({@link #checkParentRules}) 위반 — 하위 태스크·완료 에픽 아래 등. */
+    /** 상위 유형·상태 규칙({@link #checkParentRules}) 위반 — 하위 태스크·완료 에픽·완료 이니셔티브 아래 등. */
     PARENT_INVALID
   }
 
@@ -2399,26 +2449,23 @@ public class IssueService {
           new SystemCreateViolation(
               SystemCreateRule.TYPE_NOT_ALLOWED, new InvalidTypeForProjectException()));
     }
-    boolean isSubtask = "SUBTASK".equals(type.name());
-    boolean isEpic = "EPIC".equals(type.name());
+    ChildLevel childLevel = ChildLevel.of(type.name());
     if (parent == null) {
-      return isSubtask
+      return childLevel == ChildLevel.SUBTASK
           ? Optional.of(
               new SystemCreateViolation(
                   SystemCreateRule.PARENT_REQUIRED, new SubtaskParentRequiredException()))
           : Optional.empty();
     }
-    if (isEpic) {
-      return Optional.of(
-          new SystemCreateViolation(
-              SystemCreateRule.PARENT_NOT_ALLOWED, new EpicCannotHaveParentException()));
-    }
     ParentViolation violation =
-        checkParentRules(project, isSubtask, childStatus, parent, parentType, project, true);
-    return violation == null
-        ? Optional.empty()
-        : Optional.of(
-            new SystemCreateViolation(SystemCreateRule.PARENT_INVALID, violation.toException()));
+        checkParentRules(project, childLevel, childStatus, parent, parentType, project, true);
+    if (violation == null) return Optional.empty();
+    // 이니셔티브 단계 위반 넷(WP-2510)은 예전 「에픽은 상위 불가」와 같은 칸(PARENT_NOT_ALLOWED) — 문구는 예외의 새 문구.
+    SystemCreateRule rule =
+        violation.isLevelViolation()
+            ? SystemCreateRule.PARENT_NOT_ALLOWED
+            : SystemCreateRule.PARENT_INVALID;
+    return Optional.of(new SystemCreateViolation(rule, violation.toException()));
   }
 
   /**
@@ -2437,9 +2484,29 @@ public class IssueService {
     /** 일반 이슈의 부모가 에픽이 아니다(다른 프로젝트 부모 포함). */
     NOT_EPIC,
     /** 완료 에픽 아래에 미완료 하위를 넣게 된다(WP-689). */
-    DONE_EPIC_OPEN_CHILD;
+    DONE_EPIC_OPEN_CHILD,
+    /** 이니셔티브는 최상위라 상위를 둘 수 없다(WP-2510). */
+    INITIATIVE_NO_PARENT,
+    /** 에픽의 상위가 이니셔티브가 아니다(WP-2510, 다른 프로젝트 부모 포함). */
+    EPIC_PARENT_NOT_INITIATIVE,
+    /** 이니셔티브 아래에 에픽이 아닌 이슈(일반·하위 태스크)를 둔다(WP-2510). */
+    INITIATIVE_CHILD_NOT_EPIC,
+    /** 완료 이니셔티브 아래에 미완료 에픽을 넣게 된다(WP-2510, WP-689 와 같은 규칙). */
+    DONE_INITIATIVE_OPEN_EPIC;
 
-    /** 일반 경로가 던지는 예외 — 예전 메시지·예외 유형 그대로. */
+    /**
+     * 이니셔티브 단계 규칙 위반(WP-2510) — 시스템 생성 사전 판정이 PARENT_NOT_ALLOWED 칸으로 묶는다. 완료 이니셔티브 아래 미완료 에픽은 구조가
+     * 아니라 상태 문제라 완료 에픽(DONE_EPIC_OPEN_CHILD)과 같은 PARENT_INVALID 칸에 둔다.
+     */
+    boolean isLevelViolation() {
+      return this == INITIATIVE_NO_PARENT
+          || this == EPIC_PARENT_NOT_INITIATIVE
+          || this == INITIATIVE_CHILD_NOT_EPIC;
+    }
+
+    /**
+     * 일반 경로가 던지는 예외 — 지금 갈래는 예전 메시지·예외 유형 그대로, 이니셔티브 갈래(WP-2510)는 모두 400 InvalidParentException.
+     */
     RuntimeException toException() {
       return switch (this) {
         case PERSONAL -> new InvalidParentException("개인 프로젝트는 다른 프로젝트와 부모 관계를 맺을 수 없습니다");
@@ -2449,51 +2516,85 @@ public class IssueService {
         case NOT_EPIC -> new ParentNotAllowedException();
         case DONE_EPIC_OPEN_CHILD ->
             new InvalidParentException("완료된 에픽에는 미완료 하위 이슈를 넣을 수 없습니다. 에픽을 먼저 다시 열어 주세요");
+        case INITIATIVE_NO_PARENT -> new InvalidParentException("이니셔티브는 상위를 둘 수 없습니다");
+        case EPIC_PARENT_NOT_INITIATIVE -> new InvalidParentException("에픽의 상위는 이니셔티브만 둘 수 있습니다");
+        case INITIATIVE_CHILD_NOT_EPIC -> new InvalidParentException("이니셔티브 아래에는 에픽만 둘 수 있습니다");
+        case DONE_INITIATIVE_OPEN_EPIC ->
+            new InvalidParentException("완료된 이니셔티브에는 미완료 에픽을 넣을 수 없습니다. 이니셔티브를 먼저 다시 열어 주세요");
       };
     }
   }
 
   /**
-   * 찾아 둔 부모를 자식의 부모로 둘 수 있는지 판정한다(예외 없이) — 위반이 없으면 null. 순서: ② 다른 프로젝트인데 어느 한쪽이 개인 프로젝트 ③ 하위 태스크는
-   * 같은 프로젝트 부모만 ④ 다른 프로젝트 부모는 에픽만 — 같은 프로젝트는 하위 태스크면 비-에픽 비-하위 태스크, 일반 이슈면 에픽 ⑤ 완료 에픽 아래 미완료 하위 금지.
-   * 부모를 찾을 수 없음·읽을 수 없음(①)과 자기 자신은 부모를 찾는 쪽이 가른다.
+   * 찾아 둔 부모를 자식의 부모로 둘 수 있는지 판정한다(예외 없이) — 위반이 없으면 null. 계층은 이니셔티브 → 에픽 → 일반 → 하위 태스크(WP-2510). 순서:
+   * ⓪ 이니셔티브는 상위 없음 ② 다른 프로젝트인데 어느 한쪽이 개인 프로젝트 ②' 이니셔티브 아래에는 에픽만(하위 태스크의 같은·다른 프로젝트 판정보다 앞 — 어느 쪽이든
+   * 문구는 「이니셔티브 아래에는 에픽만」) ③ 하위 태스크는 같은 프로젝트의 비-에픽 비-하위 태스크 부모만 ④ 에픽은 이니셔티브 부모만(다른 팀 프로젝트 포함) ④' 일반
+   * 이슈는 에픽 부모만(다른 프로젝트 포함) ⑤ 완료 에픽·이니셔티브 아래 미완료 자식 금지. 부모를 찾을 수 없음·읽을 수 없음(①)과 자기 자신은 부모를 찾는 쪽이
+   * 가른다.
    *
    * @param childProject 자식의 프로젝트
+   * @param childLevel 자식의 단계({@link ChildLevel#of})
    * @param childStatus 자식의 상태 범주
    * @param checkOpenChild false 면 ⑤ 를 건너뛴다(가져오기)
    */
   static ParentViolation checkParentRules(
       ProjectRow childProject,
-      boolean isSubtask,
+      ChildLevel childLevel,
       String childStatus,
       IssueRow parent,
       IssueTypeRow parentType,
       ProjectRow parentProject,
       boolean checkOpenChild) {
+    // ⓪ 이니셔티브는 최상위 — 부모가 무엇이든 거절한다.
+    if (childLevel == ChildLevel.INITIATIVE) return ParentViolation.INITIATIVE_NO_PARENT;
     boolean cross = !parentProject.id().equals(childProject.id());
-    boolean parentIsSubtask = "SUBTASK".equals(parentType.name());
-    boolean parentIsEpic = "EPIC".equals(parentType.name());
-    if (cross) {
-      // ② 개인 프로젝트는 비공개라 다른 프로젝트와 부모 관계를 맺지 않는다(관계 WP-887 과 같은 규칙).
-      if (childProject.isPersonal() || parentProject.isPersonal()) return ParentViolation.PERSONAL;
-      // ③ 하위 태스크는 부모 이슈의 일부라 같은 프로젝트에 둔다.
-      if (isSubtask) return ParentViolation.SUBTASK_CROSS_PROJECT;
-      // ④ 다른 프로젝트 부모는 에픽만.
-      if (!parentIsEpic) return ParentViolation.NOT_EPIC;
-    } else if (isSubtask) {
-      if (parentIsSubtask) return ParentViolation.SUBTASK_PARENT_SUBTASK;
-      if (parentIsEpic) return ParentViolation.SUBTASK_PARENT_EPIC;
-    } else if (!parentIsEpic) {
-      return ParentViolation.NOT_EPIC;
+    ChildLevel parentLevel = ChildLevel.of(parentType.name());
+    // ② 개인 프로젝트는 비공개라 다른 프로젝트와 부모 관계를 맺지 않는다(관계 WP-887 과 같은 규칙).
+    if (cross && (childProject.isPersonal() || parentProject.isPersonal())) {
+      return ParentViolation.PERSONAL;
     }
-    // ⑤ 완료 에픽 아래 미완료 하위 금지 — 다른 프로젝트 하위도 같다.
-    if (checkOpenChild && parentIsEpic && isDoneEpicWithOpenChild(parent, childStatus)) {
-      return ParentViolation.DONE_EPIC_OPEN_CHILD;
+    // ②' 이니셔티브 아래에는 에픽만 — 일반·하위 태스크는 같은 문구로 거절한다.
+    if (parentLevel == ChildLevel.INITIATIVE
+        && (childLevel == ChildLevel.SUBTASK || childLevel == ChildLevel.NORMAL)) {
+      return ParentViolation.INITIATIVE_CHILD_NOT_EPIC;
     }
-    return null;
+    switch (childLevel) {
+      case SUBTASK -> {
+        // ③ 하위 태스크는 부모 이슈의 일부라 같은 프로젝트에 둔다. 부모는 비-에픽 비-하위 태스크.
+        if (cross) return ParentViolation.SUBTASK_CROSS_PROJECT;
+        if (parentLevel == ChildLevel.SUBTASK) return ParentViolation.SUBTASK_PARENT_SUBTASK;
+        if (parentLevel == ChildLevel.EPIC) return ParentViolation.SUBTASK_PARENT_EPIC;
+      }
+      // ④ 에픽의 상위는 이니셔티브만 — 같은·다른 팀 프로젝트 모두.
+      case EPIC -> {
+        if (parentLevel != ChildLevel.INITIATIVE) return ParentViolation.EPIC_PARENT_NOT_INITIATIVE;
+      }
+      // ④' 일반 이슈의 상위는 에픽만 — 다른 프로젝트 부모도 에픽만(WP-1038).
+      case NORMAL -> {
+        if (parentLevel != ChildLevel.EPIC) return ParentViolation.NOT_EPIC;
+      }
+      // INITIATIVE 는 ⓪ 에서 이미 반환했다.
+      default -> {}
+    }
+    // ⑤ 완료 에픽·이니셔티브 아래 미완료 자식 금지 — 다른 프로젝트 자식도 같다.
+    return checkOpenChild ? doneParentViolation(parent, parentType.name(), childStatus) : null;
   }
 
-  /** 완료(DONE) 에픽 아래 미완료 하위가 되는가(WP-689) — 취소 에픽·이미 끝난 하위는 아니다. */
+  /**
+   * 완료 부모 아래 미완료 자식 위반(WP-689·WP-2510) — 부모가 완료 에픽이면 {@link ParentViolation#DONE_EPIC_OPEN_CHILD},
+   * 완료 이니셔티브면 {@link ParentViolation#DONE_INITIATIVE_OPEN_EPIC}, 아니면 null. 취소 부모·이미 끝난 자식은 막지 않는다.
+   */
+  private static ParentViolation doneParentViolation(
+      IssueRow parent, String parentTypeName, String childStatus) {
+    if (!isDoneEpicWithOpenChild(parent, childStatus)) return null;
+    return switch (ChildLevel.of(parentTypeName)) {
+      case EPIC -> ParentViolation.DONE_EPIC_OPEN_CHILD;
+      case INITIATIVE -> ParentViolation.DONE_INITIATIVE_OPEN_EPIC;
+      default -> null;
+    };
+  }
+
+  /** 완료(DONE) 부모(에픽·이니셔티브) 아래 미완료 하위가 되는가(WP-689) — 취소 부모·이미 끝난 하위는 아니다. */
   private static boolean isDoneEpicWithOpenChild(IssueRow epic, String childStatus) {
     return IssueStatuses.DONE.equals(epic.status()) && !IssueStatuses.CLOSED.contains(childStatus);
   }
@@ -2503,14 +2604,16 @@ public class IssueService {
 
   /**
    * target 의 이슈를 부모로 둘 수 있는지 검증한다 — 생성(planCreate)·setParent·setType 공통(WP-1038 에서 하나로 합침). SUBTASK
-   * 는 비-EPIC 비-SUBTASK 부모만, 일반 이슈는 EPIC 부모만. 완료 에픽에는 미완료 하위를 넣지 않는다(WP-689).
+   * 는 비-EPIC 비-SUBTASK 부모만, 일반 이슈는 EPIC 부모만, 에픽은 이니셔티브 부모만, 이니셔티브는 부모 없음(WP-2510). 완료 에픽·이니셔티브에는
+   * 미완료 하위를 넣지 않는다(WP-689).
    *
    * <p>다른 프로젝트 부모(WP-1038)는 다음 순서로 거른다 — ① 부모 프로젝트·이슈가 없거나 호출자가 그 프로젝트를 읽을 수 없으면 「찾을 수 없습니다」(존재를
    * 드러내지 않는다) ② 어느 한쪽이라도 개인 프로젝트면 거절 ③ 하위 태스크는 같은 프로젝트 부모만 ④ 부모가 에픽이 아니면 {@link
-   * ParentNotAllowedException} ⑤ 완료 에픽 규칙. 같은 프로젝트 부모의 동작은 예전과 같다.
+   * ParentNotAllowedException} ⑤ 완료 에픽 규칙. 단계별 전체 순서는 {@link #checkParentRules}.
    *
    * @param row 부모를 바꿀 이슈(행 잠금을 쥔 채). 생성이면 null — 사전검증과 공유해 잠그지 않는다(실행 경로가 lockParentForShare 로 다시
    *     읽는다)
+   * @param childLevel 자식(바뀔 유형이면 새 유형)의 단계
    * @param childStatus 자식의 상태 범주 — 완료 에픽 규칙 판정
    * @param checkOpenChild false 면 완료 에픽 규칙을 건너뛴다(가져오기)
    */
@@ -2518,12 +2621,12 @@ public class IssueService {
       Long callerId,
       ProjectRow project,
       IssueRow row,
-      boolean isSubtask,
+      ChildLevel childLevel,
       ParentTarget target,
       String childStatus,
       boolean checkOpenChild) {
     var resolution =
-        tryResolveParent(callerId, project, row, isSubtask, target, childStatus, checkOpenChild);
+        tryResolveParent(callerId, project, row, childLevel, target, childStatus, checkOpenChild);
     if (resolution.failure() != null) throw resolution.failure();
     return resolution.resolved();
   }
@@ -2547,7 +2650,7 @@ public class IssueService {
       Long callerId,
       ProjectRow project,
       IssueRow row,
-      boolean isSubtask,
+      ChildLevel childLevel,
       ParentTarget target,
       String childStatus,
       boolean checkOpenChild) {
@@ -2595,7 +2698,7 @@ public class IssueService {
     ParentViolation violation =
         checkParentRules(
             project,
-            isSubtask,
+            childLevel,
             childStatus,
             newParent,
             newParentType,

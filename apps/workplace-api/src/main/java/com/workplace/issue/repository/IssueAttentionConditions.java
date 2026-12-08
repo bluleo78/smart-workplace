@@ -36,8 +36,10 @@ public final class IssueAttentionConditions {
   /** 오래 멈춤 기준(일) — 마지막 움직임이 이보다 오래되면 멈춘 것으로 본다(설계 「살펴볼 이슈」 N=7). */
   public static final int STALE_DAYS = 7;
 
-  /** 이슈 탭 기본 범위에서 빠지는 유형 이름 — 에픽(묶음)과 하위 작업(부모 상세에서만 본다). */
-  private static final List<String> NON_WORK_TYPES = List.of("SUBTASK", "EPIC");
+  /**
+   * 이슈 탭 기본 범위에서 빠지는 유형 이름 — 에픽·이니셔티브(묶음)와 하위 작업(부모 상세에서만 본다). 이니셔티브는 에픽 위 묶음이라 일이 아니다(WP-2510).
+   */
+  private static final List<String> NON_WORK_TYPES = List.of("SUBTASK", "EPIC", "INITIATIVE");
 
   private IssueAttentionConditions() {}
 
@@ -47,10 +49,10 @@ public final class IssueAttentionConditions {
   }
 
   /**
-   * 작업 이슈 기본 범위 — 프로젝트의 SUBTASK·EPIC 유형을 뺀다. 이슈 탭 기본 범위(웹 {@code withDefaultIssueScope} 가 보내는
-   * {@code excludeSubtasks=true&excludeEpics=true}, {@link IssueRepository#projectFilterCondition}
-   * 의 유형 제외)와 같은 정의·같은 모양(NOT IN)이다 — 개요 숫자와 이슈 탭 결과가 같은 이슈 집합을 보게(WP-1478 결정). 프로젝트에 그 유형이 없으면
-   * 아무것도 빼지 않는다.
+   * 작업 이슈 기본 범위 — 프로젝트의 SUBTASK·EPIC·INITIATIVE 유형을 뺀다. 이슈 탭 기본 범위(웹 {@code withDefaultIssueScope}
+   * 가 보내는 {@code excludeSubtasks=true&excludeEpics=true}, {@link
+   * IssueRepository#projectFilterCondition} 의 유형 제외)와 같은 정의·같은 모양(NOT IN)이다 — 개요 숫자와 이슈 탭 결과가 같은 이슈
+   * 집합을 보게(WP-1478 결정). 프로젝트에 그 유형이 없으면 아무것도 빼지 않는다.
    */
   public static Condition workScope(long projectId) {
     return excludeTypeNames(projectId, NON_WORK_TYPES);

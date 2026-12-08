@@ -384,6 +384,51 @@ class ParentEpicLinkConversionTest extends IssueImportTestSupport {
     assertThat(rows.get(row).get("parentKey").asString()).isEqualTo(keyOf(b, epicB));
   }
 
+  /** dryRun 으로 한 링크의 판정만 읽는다(WP-2510). */
+  private String judgeOne(long linkId) throws Exception {
+    return rowsByLink(convertAs(admin, true).andExpect(status().isOk()))
+        .get(linkId)
+        .get("outcome")
+        .asString();
+  }
+
+  @Test
+  void epicChildLinkedToInitiativeConverts() throws Exception {
+    // WP-2510 에픽의 상위는 다른 팀 프로젝트 이니셔티브도 된다 — 실제 변환까지 붙는다.
+    IssueResponse initiativeB = inB("INITIATIVE", "B 이니셔티브");
+    IssueResponse epicA = inA("EPIC", "A 에픽");
+    long row = link(epicA, keyOf(b, initiativeB), keyOf(b, initiativeB));
+
+    assertThat(judgeOne(row)).isEqualTo("CONVERT");
+    convertAs(admin, false).andExpect(status().isOk());
+    assertThat(parentOf(epicA)).isEqualTo(initiativeB.id());
+  }
+
+  @Test
+  void epicChildLinkedToEpicIsEpicChild() throws Exception {
+    IssueResponse epicB = inB("EPIC", "B 에픽");
+    long row = link(inA("EPIC", "A 에픽"), keyOf(b, epicB), keyOf(b, epicB));
+
+    assertThat(judgeOne(row)).isEqualTo("EPIC_CHILD");
+  }
+
+  @Test
+  void initiativeChildIsEpicChild() throws Exception {
+    // 이니셔티브는 상위를 둘 수 없다 — 링크가 이니셔티브·에픽 어느 쪽을 가리켜도 EPIC_CHILD 칸.
+    IssueResponse initiativeB = inB("INITIATIVE", "B 이니셔티브");
+    long row = link(inA("INITIATIVE", "A 이니셔티브"), keyOf(b, initiativeB), keyOf(b, initiativeB));
+
+    assertThat(judgeOne(row)).isEqualTo("EPIC_CHILD");
+  }
+
+  @Test
+  void taskLinkedToInitiativeIsNotEpic() throws Exception {
+    IssueResponse initiativeB = inB("INITIATIVE", "B 이니셔티브");
+    long row = link(inA("TASK", "A 태스크"), keyOf(b, initiativeB), keyOf(b, initiativeB));
+
+    assertThat(judgeOne(row)).isEqualTo("NOT_EPIC");
+  }
+
   @Test
   void deletedProjects_neverFail_epicInDeletedProjectIsNotFound() throws Exception {
     // 지운 프로젝트의 에픽을 가리키는 링크 — 원본 키로도 Works 키로도 찾지 않는다.

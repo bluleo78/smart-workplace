@@ -634,7 +634,7 @@ public class IssueRepository {
         .set(ISSUE.DUE_DATE, dueDate)
         .set(ISSUE.START_DATE, startDate)
         .set(ISSUE.MILESTONE_ID, milestoneId)
-        .set(ISSUE.CLOSED_AT, closedAt != null ? closedAt.atOffset(java.time.ZoneOffset.UTC) : null)
+        .set(ISSUE.CLOSED_AT, closedAt != null ? closedAt.atOffset(ZoneOffset.UTC) : null)
         .set(ISSUE.ESTIMATE_MINUTES, estimateMinutes)
         .set(ISSUE.REMAINING_MINUTES, remainingMinutes)
         .set(ISSUE.UPDATED_AT, OffsetDateTime.now())
@@ -815,13 +815,17 @@ public class IssueRepository {
   }
 
   /**
-   * excludeSubtasks·excludeEpics 필터가 켜졌을 때 뺄 이슈 유형 이름 목록(SUBTASK·EPIC) — 단일 프로젝트 경로와 횡단(WP-2316)
-   * 경로가 같은 정의를 쓰게 한 곳에 둔다. 둘 다 꺼져 있으면 빈 목록이다.
+   * excludeSubtasks·excludeEpics 필터가 켜졌을 때 뺄 이슈 유형 이름 목록(SUBTASK·EPIC·INITIATIVE) — 단일 프로젝트 경로와
+   * 횡단(WP-2316) 경로가 같은 정의를 쓰게 한 곳에 둔다. 둘 다 꺼져 있으면 빈 목록이다.
    */
   private static List<String> excludedTypeNames(IssueSearchQuery query) {
     List<String> names = new ArrayList<>(2);
     if (Boolean.TRUE.equals(query.excludeSubtasks())) names.add("SUBTASK");
-    if (Boolean.TRUE.equals(query.excludeEpics())) names.add("EPIC");
+    // 이니셔티브도 에픽처럼 일이 아닌 묶음이라 함께 뺀다(WP-2510).
+    if (Boolean.TRUE.equals(query.excludeEpics())) {
+      names.add("EPIC");
+      names.add("INITIATIVE");
+    }
     return names;
   }
 
@@ -1103,7 +1107,7 @@ public class IssueRepository {
   public List<IssueRow> search(Long projectId, com.workplace.issue.dto.IssueSearchQuery query) {
     org.jooq.Condition where = projectFilterCondition(projectId, query);
     if (query.cursor() != null) {
-      var ts = query.cursor().updatedAt().atOffset(java.time.ZoneOffset.UTC);
+      var ts = query.cursor().updatedAt().atOffset(ZoneOffset.UTC);
       var cursorId = query.cursor().id();
       // (updated_at, id) < (cursorTs, cursorId) — 동일 updated_at 인 경우 id 로 tie-break
       where =
@@ -1532,7 +1536,7 @@ public class IssueRepository {
       Long memberUserId, com.workplace.issue.dto.IssueSearchQuery query) {
     org.jooq.Condition where = memberOfFilterCondition(memberUserId, query);
     if (query.cursor() != null) {
-      var ts = query.cursor().updatedAt().atOffset(java.time.ZoneOffset.UTC);
+      var ts = query.cursor().updatedAt().atOffset(ZoneOffset.UTC);
       var cursorId = query.cursor().id();
       // (updated_at, id) < (cursorTs, cursorId) — 동일 updated_at 인 경우 id 로 tie-break
       where =
@@ -1770,6 +1774,54 @@ public class IssueRepository {
         .fetch(r -> new ChildOrderKey(r.value1(), r.value2(), r.value3(), r.value4().toInstant()));
   }
 
+  /** 부모들 아래 미완료 하위가 있는 프로젝트 id(중복 없음, WP-2510) — 조회자 읽기 판정을 프로젝트별 한 번 하려고 쓴다. */
+  public List<Long> findOpenChildProjectIds(Collection<Long> parentIds) {
+    if (parentIds == null || parentIds.isEmpty()) return List.of();
+    return dsl.selectDistinct(ISSUE.PROJECT_ID)
+        .from(ISSUE)
+        .where(
+            ISSUE
+                .PARENT_ISSUE_ID
+                .in(parentIds)
+                .and(ISSUE.DELETED_AT.isNull())
+                .and(ISSUE.STATUS.notIn(IssueStatuses.CLOSED)))
+        .fetch(ISSUE.PROJECT_ID);
+  }
+
+  /** 이니셔티브의 미완료 이슈 한 건의 가벼운 키(WP-2510) — 페이지 id·커서·소속 에픽만. */
+  public record OpenChildKey(long id, long parentId, Instant createdAt) {}
+
+  /**
+   * 부모들(이니셔티브가 담은 읽을 수 있는 에픽)의 미완료(완료·취소 범주 아님) 활성 하위를 (created_at, id) 순으로 커서 뒤부터 limit
+   * 건(WP-2510). 숨긴 에픽은 호출자가 parentIds 에서 빼므로 페이지가 새거나 건너뛰지 않는다. idx_issue_parent 를 탄다.
+   */
+  public List<OpenChildKey> findOpenChildKeys(
+      Collection<Long> parentIds,
+      Collection<Long> readableProjectIds,
+      Instant afterCreatedAt,
+      Long afterId,
+      int limit) {
+    if (parentIds == null || parentIds.isEmpty()) return List.of();
+    if (readableProjectIds == null || readableProjectIds.isEmpty()) return List.of();
+    var cond =
+        ISSUE
+            .PARENT_ISSUE_ID
+            .in(parentIds)
+            .and(ISSUE.PROJECT_ID.in(readableProjectIds))
+            .and(ISSUE.DELETED_AT.isNull())
+            .and(ISSUE.STATUS.notIn(IssueStatuses.CLOSED));
+    if (afterCreatedAt != null) {
+      var ts = afterCreatedAt.atOffset(ZoneOffset.UTC);
+      cond = cond.and(DSL.row(ISSUE.CREATED_AT, ISSUE.ID).gt(DSL.row(ts, afterId)));
+    }
+    return dsl.select(ISSUE.ID, ISSUE.PARENT_ISSUE_ID, ISSUE.CREATED_AT)
+        .from(ISSUE)
+        .where(cond)
+        .orderBy(ISSUE.CREATED_AT.asc(), ISSUE.ID.asc())
+        .limit(limit)
+        .fetch(r -> new OpenChildKey(r.value1(), r.value2(), r.value3().toInstant()));
+  }
+
   /** 하위 한 건의 시간 값(WP-2307) — 「하위 포함」 합계용. 읽기 판정에 쓸 프로젝트 id 와 예상·저장 남은(둘 다 없을 수 있음)만 싣는다. */
   public record ChildTimeRow(
       long id, long projectId, Integer estimateMinutes, Integer remainingMinutes, String status) {}
@@ -1929,7 +1981,7 @@ public class IssueRepository {
   /**
    * 이 상태의 활성 에픽 중, 이 상태가 아닌 미완료(종료 범주가 아닌) 활성 하위가 있는 에픽 수(WP-809). 이 상태를 완료 범주로 옮기면 그 에픽들이 미완료 하위를
    * 둔 채 완료되므로 삭제를 막는 근거다. 같은 상태의 하위는 함께 옮겨져 같이 완료되므로 세지 않는다. 미완료 판정은 {@link
-   * #findIncompleteChildKeys} 와 같다(하위 유형 무관).
+   * #findIncompleteChildKeys} 와 같다(하위 유형 무관). WP-2510 이니셔티브(미완료 에픽)도 같은 규칙이라 함께 센다.
    */
   public int countEpicsWithIncompleteChildrenOutside(long projectId, long statusId) {
     var child = ISSUE.as("child");
@@ -1944,7 +1996,7 @@ public class IssueRepository {
                     .eq(projectId)
                     .and(ISSUE.STATUS_ID.eq(statusId))
                     .and(ISSUE.DELETED_AT.isNull())
-                    .and(ISSUE_TYPE_DEF.NAME.eq("EPIC"))
+                    .and(ISSUE_TYPE_DEF.NAME.in("EPIC", "INITIATIVE"))
                     .and(
                         exists(
                             selectOne()
@@ -1960,7 +2012,7 @@ public class IssueRepository {
 
   /**
    * 주어진 id 중 완료(DONE) 범주인 활성 에픽의 id → 지금 상태 이름(WP-809). 상태 삭제로 하위가 다시 열렸을 때 되돌릴 완료 에픽을 고르고, 그 이력의
-   * 「이전 이름」을 남기는 데 쓴다. 빈 입력은 빈 맵.
+   * 「이전 이름」을 남기는 데 쓴다. 빈 입력은 빈 맵. WP-2510 완료 이니셔티브도 같은 규칙으로 고른다.
    */
   public Map<Long, String> findDoneEpicStatusNames(Collection<Long> ids) {
     if (ids == null || ids.isEmpty()) return Map.of();
@@ -1977,7 +2029,7 @@ public class IssueRepository {
                 .in(ids)
                 .and(ISSUE.DELETED_AT.isNull())
                 .and(ISSUE.STATUS.eq(IssueStatuses.DONE))
-                .and(ISSUE_TYPE_DEF.NAME.eq("EPIC")))
+                .and(ISSUE_TYPE_DEF.NAME.in("EPIC", "INITIATIVE")))
         .orderBy(ISSUE.ID.asc())
         .forEach(r -> out.put(r.value1(), r.value2()));
     return out;
@@ -2333,7 +2385,7 @@ public class IssueRepository {
       Long watcherUserId, com.workplace.issue.dto.IssueCursor cursor, int size) {
     Condition where = watchedReadableCondition(watcherUserId);
     if (cursor != null) {
-      var ts = cursor.updatedAt().atOffset(java.time.ZoneOffset.UTC);
+      var ts = cursor.updatedAt().atOffset(ZoneOffset.UTC);
       var cursorId = cursor.id();
       where =
           where.and(ISSUE.UPDATED_AT.lt(ts).or(ISSUE.UPDATED_AT.eq(ts).and(ISSUE.ID.lt(cursorId))));

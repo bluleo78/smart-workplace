@@ -25,7 +25,8 @@ public final class IssueTypeNames {
           "STORY", "스토리",
           "CHORE", "기타",
           "SUBTASK", "하위 태스크",
-          "EPIC", "에픽");
+          "EPIC", "에픽",
+          "INITIATIVE", "이니셔티브");
 
   /**
    * 유형 하나가 불리는 이름들 — 저장 이름, 시스템 유형이면 화면 이름(「버그」)까지(WP-2182). 워크플로우 YAML 은 사람이 화면에서 본 이름으로 적으므로 시작

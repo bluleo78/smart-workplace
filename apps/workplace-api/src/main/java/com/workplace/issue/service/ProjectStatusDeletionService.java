@@ -129,6 +129,7 @@ public class ProjectStatusDeletionService {
     }
 
     // 3) 완료 범주로 옮기면 미완료 하위가 남은 에픽이 완료된다(#710 불변식) — 그런 에픽이 있으면 아무것도 쓰지 않고 거절한다.
+    // WP-2510 미완료 에픽이 남은 이니셔티브도 같은 규칙으로 센다(문구는 지금 에픽 문구 그대로 — 영향 미리보기 건수와 같게).
     if (target != null
         && IssueStatuses.DONE.equals(target.category())
         && !IssueStatuses.DONE.equals(status.category())) {
@@ -230,21 +231,45 @@ public class ProjectStatusDeletionService {
    *
    * <p>WP-1038 에픽은 다른 프로젝트에 있을 수 있다 — 상태는 프로젝트마다 다르므로 에픽을 프로젝트별로 묶어 각 프로젝트의 진행 중 기본 상태로 되돌린다. 이
    * 프로젝트의 이전은 조용하지만, 다른 프로젝트 에픽은 그 프로젝트 화면이 이 삭제를 모르므로 이슈 실시간 무효화를 낸다.
+   *
+   * <p>WP-2510 되돌린 에픽의 부모가 완료 이니셔티브면 그것도 되돌린다(하위 → 에픽 → 이니셔티브 두 단계). 옮겨진 에픽 바로 위의 완료 이니셔티브는 첫 단계에서
+   * 함께 고른다. 이니셔티브는 부모가 없어 더 오르지 않는다.
    */
   private void reopenDoneEpics(Long callerId, ProjectRow project, List<MigratedIssue> migrated) {
-    var migratedIds = new HashSet<Long>();
-    migrated.forEach(m -> migratedIds.add(m.id()));
+    var seen = new HashSet<Long>();
+    migrated.forEach(m -> seen.add(m.id()));
     var parentIds = new LinkedHashSet<Long>();
     for (var m : migrated) {
-      if (!m.deleted() && m.parentIssueId() != null && !migratedIds.contains(m.parentIssueId())) {
+      if (!m.deleted() && m.parentIssueId() != null && !seen.contains(m.parentIssueId())) {
         parentIds.add(m.parentIssueId());
       }
     }
+    // 단계마다 되돌린 부모의 부모를 다음 후보로 — 한 번 본 이슈는 다시 보지 않는다.
+    while (!parentIds.isEmpty()) {
+      seen.addAll(parentIds);
+      List<IssueRow> reopened = reopenDoneParents(callerId, project, parentIds);
+      parentIds = new LinkedHashSet<>();
+      for (IssueRow row : reopened) {
+        if (row.parentIssueId() != null && !seen.contains(row.parentIssueId())) {
+          parentIds.add(row.parentIssueId());
+        }
+      }
+    }
+  }
+
+  /**
+   * 후보 중 완료 범주 에픽·이니셔티브를 각자 프로젝트의 진행 중 기본 상태로 조용히 되돌리고 이력·(다른 프로젝트면) 실시간 무효화를 남긴다.
+   *
+   * @return 되돌린 이슈 행(되돌리기 전 값) — 다음 단계 부모를 찾는 데 쓴다
+   */
+  private List<IssueRow> reopenDoneParents(
+      Long callerId, ProjectRow project, LinkedHashSet<Long> parentIds) {
     Map<Long, String> epics = issueRepository.findDoneEpicStatusNames(parentIds);
-    if (epics.isEmpty()) return;
+    if (epics.isEmpty()) return List.of();
+    List<IssueRow> reopened = issueRepository.findByIds(epics.keySet());
     // 에픽을 프로젝트별로 묶는다(입력 순서 유지).
     Map<Long, List<IssueRow>> epicsByProject = new LinkedHashMap<>();
-    for (IssueRow epic : issueRepository.findByIds(epics.keySet())) {
+    for (IssueRow epic : reopened) {
       epicsByProject.computeIfAbsent(epic.projectId(), k -> new ArrayList<>()).add(epic);
     }
     epicsByProject.forEach(
@@ -274,5 +299,6 @@ public class ProjectStatusDeletionService {
                                     p, epic.number(), epic.id(), callerId)));
           }
         });
+    return reopened;
   }
 }

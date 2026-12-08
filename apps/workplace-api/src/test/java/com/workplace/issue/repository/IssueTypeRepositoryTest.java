@@ -54,16 +54,17 @@ class IssueTypeRepositoryTest extends IntegrationTestBase {
 
   @Test
   void find_by_project_returns_seeded_system_types() {
-    // ProjectService.create 가 TEAM/OPEN 공유 프로젝트에 시스템 6종(SUBTASK + EPIC 포함)을 시드 — position 순서 보장.
+    // ProjectService.create 가 TEAM/OPEN 공유 프로젝트에 시스템 7종(SUBTASK·EPIC·INITIATIVE 포함)을 시드 — position
+    // 순서 보장.
     Long owner = createUser("a");
     ProjectResponse p = newProject(owner, "TYA");
 
     List<IssueTypeRow> types = repo.findByProject(p.id());
 
-    assertThat(types).hasSize(6);
+    assertThat(types).hasSize(7);
     assertThat(types)
         .extracting(IssueTypeRow::name)
-        .containsExactly("TASK", "BUG", "STORY", "CHORE", "SUBTASK", "EPIC");
+        .containsExactly("TASK", "BUG", "STORY", "CHORE", "SUBTASK", "EPIC", "INITIATIVE");
     assertThat(types).allMatch(IssueTypeRow::isSystem);
   }
 

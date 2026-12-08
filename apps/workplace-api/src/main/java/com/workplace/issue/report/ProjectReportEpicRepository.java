@@ -533,8 +533,8 @@ public class ProjectReportEpicRepository {
         .on(PROJECT_STATUS.ID.eq(ISSUE.STATUS_ID))
         .where(ISSUE.PROJECT_ID.eq(pid))
         .and(ISSUE.DELETED_AT.isNull())
-        // 에픽 자신은 에픽에 속하지 않는다.
-        .and(ownType.NAME.ne(EPIC_TYPE))
+        // 에픽 자신은 에픽에 속하지 않는다. 이니셔티브도 일이 아닌 묶음이라 「에픽 없는 완료 이슈」에 세지 않는다(WP-2510).
+        .and(ownType.NAME.notIn(EPIC_TYPE, "INITIATIVE"))
         .and(epicExpr.in(fullChildren).or(doneInPeriod))
         .fetch(
             r ->

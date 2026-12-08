@@ -9,7 +9,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.workplace.issue.dto.CreateIssueRequest;
-import com.workplace.issue.exception.EpicCannotHaveParentException;
 import com.workplace.issue.exception.InvalidParentException;
 import com.workplace.issue.exception.ParentCannotBeSubtaskException;
 import com.workplace.issue.exception.ParentNotAllowedException;
@@ -166,7 +165,8 @@ class IssueParentServiceTest extends IntegrationTestBase {
                     p.key(),
                     new CreateIssueRequest(
                         "e", null, null, null, null, epicId, parent.number(), null)))
-        .isInstanceOf(EpicCannotHaveParentException.class);
+        .isInstanceOf(InvalidParentException.class)
+        .hasMessage("에픽의 상위는 이니셔티브만 둘 수 있습니다");
   }
 
   @Test

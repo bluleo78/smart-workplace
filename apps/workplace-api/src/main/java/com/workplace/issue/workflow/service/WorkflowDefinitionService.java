@@ -854,7 +854,8 @@ public class WorkflowDefinitionService {
               parsed,
               at + "parentIssueKey",
               "SCHEDULE_ISSUE_PARENT_NOT_ALLOWED",
-              "만들 이슈의 유형이 에픽이면 부모를 둘 수 없습니다.");
+              // 단계 규칙(에픽은 이니셔티브만·이니셔티브는 상위 없음 등, WP-2510)의 까닭은 갈래마다 달라 예외 문구를 그대로 싣는다.
+              "만들 이슈를 부모 " + parentKey.strip() + " 아래에 둘 수 없습니다: " + v.message());
       case PARENT_INVALID ->
           problem(
               parsed,

@@ -31,7 +31,7 @@ public record ConvertParentEpicLinksResponse(
    *   <li>NOT_EPIC — 찾은 이슈가 에픽이 아니다
    *   <li>PERSONAL — 자식이나 에픽이 개인 프로젝트에 있고 둘이 다른 프로젝트다
    *   <li>SUBTASK — 자식이 하위 태스크다(하위 태스크는 에픽을 부모로 둘 수 없다)
-   *   <li>EPIC_CHILD — 자식이 에픽이다(에픽은 부모를 가질 수 없다)
+   *   <li>EPIC_CHILD — 자식이 에픽인데 찾은 이슈가 이니셔티브가 아니거나, 자식이 이니셔티브다(이니셔티브는 상위를 둘 수 없다, WP-2510)
    *   <li>DONE_EPIC_OPEN_CHILD — 완료된 에픽 아래에 미완료 자식을 넣게 된다
    *   <li>CHANGED — 판정 뒤 쓰기 전에 바뀌었다(자식이 지워졌거나, 에픽이 완료·삭제됐거나, 에픽 프로젝트가 지워짐 등) — 쓰지 않고 링크도 남긴다. 다시
    *       돌리면 바뀐 상태로 다시 판정한다
