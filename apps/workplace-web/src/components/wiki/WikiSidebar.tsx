@@ -63,6 +63,7 @@ import { useWikiCreateSpaceDialog } from './useWikiCreateSpaceDialog'
 import { WikiDeletePageDialog } from './WikiDeletePageDialog'
 import { WikiDeleteSpaceDialog } from './WikiDeleteSpaceDialog'
 import { WIKI_DND_SCREEN_READER_INSTRUCTIONS, wikiDndAnnouncements } from './wikiDndAnnouncements'
+import { dragPreviewDepth } from './wikiDragPreviewDepth'
 import { WikiGroupRow } from './WikiGroupRow'
 import { WikiHtmlFileInput } from './WikiHtmlFileInput'
 import { WikiMoreRow } from './WikiMoreRow'
@@ -940,8 +941,8 @@ export function WikiSidebar({
                     aiAttributed={item.aiLastUsedAt != null}
                     htmlDocument={item.html}
                     shareMark={shareMarks.get(item.id)}
-                    // 드래그 중 active 는 투영 부모가 지금과 같으면 제자리 화면 depth, 다르면 투영 depth(논리 depth) 로 그린다.
-                    depth={activeId === item.id && projected && projected.parentId !== item.parentId ? projected.depth : item.displayDepth}
+                    // 드래그 중 active 는 투영 부모가 같으면 제자리 화면 depth, 다르면 투영 부모의 화면 depth 기준으로 그린다.
+                    depth={activeId === item.id ? dragPreviewDepth(item, projected, flat.items, flat.groupedParents) : item.displayDepth}
                     hasChildren={item.hasChildren}
                     collapsed={collapsed.has(item.id)}
                     selected={item.id === activePageId}
