@@ -19,6 +19,7 @@ import type { IssueSearchResponse } from '@/types/issue'
 
 import { createIssue, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
 import { createLabel, toLabelSummary } from '../../../e2e/factories/label.factory'
+import { MeTaskFilterBar } from './MeTaskFilterBar'
 import { myTasksTabKey, writeLastMyTasksTab } from './myTasksLastTab'
 import MyTasksPage from './MyTasksPage'
 import { clearMyTasksFilters, hasMyTasksFilters } from './myTasksQuery'
@@ -291,6 +292,44 @@ describe('내 작업 묶음 목록(WP-916)', () => {
     await waitFor(() => expect(seen.at(-1)?.get('closedFrom')).toBeNull())
     expect(seen.at(-1)?.get('status')).toBe('DONE')
     expect(screen.queryByRole('button', { name: /^완료일:/ })).not.toBeInTheDocument()
+  })
+
+  // WP-2555: 딥링크 마감 필터(?dueDate=today·dueFrom·dueTo)는 서버 조회에만 걸려 보이지 않았다 — 「마감」 칩으로 보이고 풀 수 있어야 한다.
+  test('dueDate=today 는 「마감」 칩으로 보이고, 칩을 풀면 마감 필터 없이 다시 조회한다', async () => {
+    const { seen, user } = renderMyTasks('/me/tasks/assigned?dueDate=today')
+    await screen.findByRole('button', { name: /^마감: / })
+    expect(seen[0].get('dueFrom')).toBeTruthy()
+    expect(seen[0].get('dueFrom')).toBe(seen[0].get('dueTo'))
+    await user.click(screen.getByRole('button', { name: '마감 필터 제거' }))
+    await waitFor(() => expect(seen.at(-1)?.get('dueFrom')).toBeNull())
+    expect(seen.at(-1)?.get('dueTo')).toBeNull()
+    expect(window.location.search).not.toMatch(/due/)
+    expect(screen.queryByRole('button', { name: /^마감:/ })).not.toBeInTheDocument()
+  })
+
+  test('dueTo 칩을 풀어도 다른 필터(status)는 남는다', async () => {
+    const { seen, user } = renderMyTasks('/me/tasks/assigned?dueTo=2026-12-09&status=TODO')
+    expect(await screen.findByRole('button', { name: /^마감: .*까지$/ })).toBeInTheDocument()
+    expect(seen[0].get('dueTo')).toBe('2026-12-09')
+    await user.click(screen.getByRole('button', { name: '마감 필터 제거' }))
+    await waitFor(() => expect(seen.at(-1)?.get('dueTo')).toBeNull())
+    expect(seen.at(-1)?.get('status')).toBe('TODO')
+  })
+
+  // 마감을 조회에 반영하지 않는 화면(AI 위임 이슈별 보기)은 showDue 를 켜지 않는다 — 칩만 보이고 목록은 그대로인 거짓 표시를 막는다.
+  test('showDue 를 켠 필터 바만 「마감」 칩을 보인다', async () => {
+    const view = renderScreen(<MeTaskFilterBar />, { path: '/me/ai-tasks?dueDate=today' })
+    await screen.findByTestId('me-task-filter-bar')
+    expect(screen.queryByRole('button', { name: /^마감:/ })).not.toBeInTheDocument()
+    view.unmount()
+    renderScreen(<MeTaskFilterBar showDue />, { path: '/me/ai-tasks?dueDate=today' })
+    expect(await screen.findByRole('button', { name: /^마감: / })).toBeInTheDocument()
+  })
+
+  test('마감 키가 없으면 「마감」 칩이 없다', async () => {
+    renderMyTasks('/me/tasks/assigned?status=TODO')
+    await screen.findByRole('button', { name: /^상태 범주: / })
+    expect(screen.queryByRole('button', { name: /^마감:/ })).not.toBeInTheDocument()
   })
 
   // 완료일 기간만 남아도(상태 칩을 지움) 완료 숨김을 풀어야 한다 — 숨기면 「완료일만 + 완료 숨김」으로 늘 빈 목록이었다(프로젝트 목록과 같은 규칙).
