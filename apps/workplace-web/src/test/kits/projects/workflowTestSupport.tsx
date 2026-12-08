@@ -1,4 +1,9 @@
+// CodeMirror 편집기를 띄우는 테스트만 happy-dom 의 selectionchange 보정을 받는다(부수 효과 import)
+import './codemirrorSelectionchange'
+
+import { EditorView } from '@codemirror/view'
 import { type QueryClient, useQueryClient } from '@tanstack/react-query'
+import { act, screen } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { type ReactNode, useEffect } from 'react'
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom'
@@ -125,4 +130,34 @@ export function renderWorkflow({ manager = true, empty = false, enterTab = true,
     refreshSummaries: () => queryClient.invalidateQueries({ queryKey: workflowKeys.list(7), exact: true }),
     refreshProject: () => queryClient.invalidateQueries({ queryKey: projectKeys.detail('WP'), exact: true }),
   }
+}
+
+/** 워크플로우 YAML 편집기의 편집 영역(CodeMirror contentDOM, role textbox) — 나타날 때까지 기다린다. */
+export function workflowYamlBox(): Promise<HTMLElement> {
+  return screen.findByRole('textbox', { name: '워크플로우 YAML' })
+}
+
+/** 편집 영역 요소에서 CodeMirror 뷰를 찾는다 — 없으면 테스트를 실패시킨다. */
+function workflowYamlView(box: HTMLElement): EditorView {
+  const view = EditorView.findFromDOM(box)
+  if (!view) throw new Error('워크플로우 YAML 편집기 뷰를 찾지 못했다')
+  return view
+}
+
+/**
+ * 편집기 문서를 통째로 사용자 입력으로 바꾼다(WP-2548) — jsdom 에는 contenteditable 입력 처리가 없어 키 입력 대신
+ * 사용자 입력 표시(userEvent 'input.type')를 단 트랜잭션을 보낸다. 읽기 전용이면 CM 이 트랜잭션을 거절하지 않으므로
+ * 실제 화면의 입력 차단과 같게 아무것도 하지 않는다.
+ */
+export async function typeWorkflowYaml(text: string): Promise<void> {
+  const view = workflowYamlView(await workflowYamlBox())
+  if (view.state.readOnly) return
+  act(() => {
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, userEvent: 'input.type' })
+  })
+}
+
+/** 마운트된 워크플로우 YAML 편집기의 문서 글자(옛 textarea 의 value 자리). */
+export function readWorkflowYaml(): string {
+  return workflowYamlView(screen.getByRole('textbox', { name: '워크플로우 YAML' })).state.doc.toString()
 }

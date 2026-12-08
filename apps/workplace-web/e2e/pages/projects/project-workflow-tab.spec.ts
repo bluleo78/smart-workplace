@@ -6,6 +6,42 @@ import type { WorkflowDetail, WorkflowSummary, WorkflowVersionDetail, WorkflowVe
 import { createProject } from '../../factories/project.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { expectTheme, withTheme } from '../../fixtures/contrast'
+import { startImeComposition } from '../../fixtures/ime'
+
+/**
+ * 워크플로우 YAML 편집기(CodeMirror 6, WP-2548) 도우미.
+ * 편집 영역은 contenteditable(role textbox) 이라 inputValue/toHaveValue 가 없고, 화면 밖 줄은 DOM 에 없어 innerText 로도 못 읽는다.
+ * CM6 가 .cm-content 에 붙이는 cmView 로 문서 전체 글자·선택 위치를 읽는다.
+ */
+function yamlEditor(page: Page) {
+  return page.getByRole('textbox', { name: '워크플로우 YAML' })
+}
+
+/** .cm-content 에 CM6 가 붙이는 뷰 참조 — CM6 6.4x 는 cmTile, 옛 버전은 cmView 에 붙인다 */
+type CmNode = { cmTile?: { view: unknown }; cmView?: { view: unknown } }
+
+/** 편집기 문서 전체 글자 */
+async function readEditorValue(page: Page): Promise<string> {
+  return page.locator('.cm-content').evaluate((node) => {
+    const holder = node as unknown as CmNode
+    const view = (holder.cmTile ?? holder.cmView)!.view as { state: { doc: { toString(): string } } }
+    return view.state.doc.toString()
+  })
+}
+
+/** 편집기 커서(선택 머리)의 문서 안 글자 위치 */
+async function readEditorCursor(page: Page): Promise<number> {
+  return page.locator('.cm-content').evaluate((node) => {
+    const holder = node as unknown as CmNode
+    const view = (holder.cmTile ?? holder.cmView)!.view as { state: { selection: { main: { head: number } } } }
+    return view.state.selection.main.head
+  })
+}
+
+/** 줄 번호 거터의 실제 번호 칸 — CM6 가 폭 잡이로 넣는 숨은 칸(visibility: hidden)은 뺀다 */
+function gutterNumbers(page: Page) {
+  return page.locator('.cm-lineNumbers .cm-gutterElement:not([style*="visibility: hidden"])')
+}
 
 /** 실제 라우터가 읽는 등록된 초안과 검증 응답을 스텁한다. */
 async function mockWorkflow(page: Page, yaml = 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task') {
@@ -28,7 +64,7 @@ async function mockWorkflow(page: Page, yaml = 'name: 작업 정리\nnodes:\n  r
   }))
 }
 
-/** 실제 라우터와 브라우저에서 편집하면 서버 검증이 행 위치를 textarea 에 연결한다. */
+/** 실제 라우터와 브라우저에서 편집하면 서버 검증이 행 위치를 편집기 커서에 연결한다. */
 test('프로젝트 워크플로우 탭에서 YAML 경고 위치를 찾아간다', { tag: ['@wiring'] }, async ({ authenticatedPage: page }) => {
   await mockWorkflow(page)
   await page.goto('/projects/WP/cycles')
@@ -37,11 +73,12 @@ test('프로젝트 워크플로우 탭에서 YAML 경고 위치를 찾아간다'
 
   // 기본 보기는 그래프 — YAML 보기로 바꿔 편집기를 연다
   await page.getByRole('tab', { name: 'YAML' }).click()
-  const editor = page.getByRole('textbox', { name: '워크플로우 YAML' })
+  const editor = yamlEditor(page)
   await editor.fill('name: 수정\nnodes:\n  review: {}')
+  await expect.poll(() => readEditorValue(page)).toBe('name: 수정\nnodes:\n  review: {}')
   await page.getByRole('button', { name: /3행 3열.*검토 단계를 확인하세요/ }).click()
   await expect(editor).toBeFocused()
-  expect(await editor.evaluate((element: HTMLTextAreaElement) => element.selectionStart)).toBe('name: 수정\nnodes:\n  '.length)
+  expect(await readEditorCursor(page)).toBe('name: 수정\nnodes:\n  '.length)
   const publish = page.getByRole('button', { name: '게시', exact: true })
   await expect(publish).toBeEnabled()
   await expect(page.getByText('사용 안 함')).toBeVisible()
@@ -55,23 +92,38 @@ test('workflowTab_desktopShowsProblemsBesideEditor_mobileStacksProblems', { tag:
   await mockWorkflow(page)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/projects/WP/workflow?view=yaml')
-  const editor = page.getByRole('textbox', { name: '워크플로우 YAML' })
-  const gutter = page.getByTestId('workflow-yaml-gutter')
+  const editor = yamlEditor(page)
+  const frame = page.getByTestId('workflow-yaml-editor')
+  const scroller = page.locator('.cm-scroller')
   const problems = page.getByRole('region', { name: '문제' })
-  // WP-2546: 줄 번호가 한 덩이 텍스트라 getByText('3') 는 13·23 줄에도 맞는다 — 1·2·3 줄이 차례로 있는지 본다
-  await expect(gutter).toHaveText(/^1\s+2\s+3\b/)
-  const editorBox = await editor.boundingBox()
+  // WP-2546: 줄 번호는 줄마다 한 칸 — 1·2·3 줄이 차례로 있는지 본다(숨은 폭 잡이 칸은 뺀다)
+  await expect(gutterNumbers(page).nth(0)).toHaveText('1')
+  await expect(gutterNumbers(page).nth(1)).toHaveText('2')
+  await expect(gutterNumbers(page).nth(2)).toHaveText('3')
+  const frameBox = await frame.boundingBox()
   const problemBox = await problems.boundingBox()
-  expect(problemBox!.x).toBeGreaterThanOrEqual(editorBox!.x + editorBox!.width)
+  expect(problemBox!.x).toBeGreaterThanOrEqual(frameBox!.x + frameBox!.width)
 
-  // WP-2202: 편집기가 남는 높이를 채우므로 스크롤이 생기도록 화면보다 긴 60줄을 넣는다
-  await editor.fill(Array.from({ length: 60 }, (_, index) => 'step' + index + ': {}').join('\n'))
-  await editor.evaluate((node: HTMLTextAreaElement) => { node.scrollTop = 96 })
-  await expect.poll(() => gutter.evaluate((node) => node.scrollTop)).toBe(96)
+  // WP-2202: 편집기가 남는 높이를 채우므로 스크롤이 생기도록 화면보다 긴 60줄을 넣는다.
+  // 마지막 줄을 아주 길게 해 가로 스크롤도 만든다 — 줄 번호 거터는 가로로 밀려도 제자리여야 한다(WP-2548).
+  await editor.fill(Array.from({ length: 60 }, (_, index) => 'step' + index + ': ' + (index === 59 ? 'x'.repeat(600) : '{}')).join('\n'))
+  await expect.poll(() => scroller.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true)
+  await scroller.evaluate((node) => { node.scrollTop = 96 })
+  await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBe(96)
+  // 줄 번호가 글자 줄과 같은 줄 높이로 따라온다 — 96px(4줄) 내려가면 5번 줄 번호가 첫 줄 자리(패딩 8px 아래)에 온다
+  await expect.poll(() => page.evaluate(() => {
+    const top = document.querySelector('.cm-scroller')!.getBoundingClientRect().top
+    const fifth = [...document.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].find((el) => el.textContent === '5')!
+    return Math.round(fifth.getBoundingClientRect().top - top)
+  })).toBe(8)
+  const gutterLeft = await gutterNumbers(page).first().evaluate((node) => node.getBoundingClientRect().left)
+  await scroller.evaluate((node) => { node.scrollLeft = 300 })
+  await expect.poll(() => scroller.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0)
+  expect(await gutterNumbers(page).first().evaluate((node) => node.getBoundingClientRect().left)).toBe(gutterLeft)
 
   await page.setViewportSize({ width: 390, height: 844 })
   await expect.poll(async () => {
-    const currentEditor = await editor.boundingBox()
+    const currentEditor = await frame.boundingBox()
     const currentProblems = await problems.boundingBox()
     return !!currentEditor && !!currentProblems && currentProblems.y >= currentEditor.y + currentEditor.height
   }).toBe(true)
@@ -88,13 +140,13 @@ async function expectBottomNear(target: Locator, bottom: number) {
   }).toBe(true)
 }
 
-/** textarea 가 편집기 틀을 빈틈없이 채운다 — h-full 이 풀려 기본 2줄로 줄면 틀만 크고 아래가 빈다 */
-async function expectTextareaFillsFrame(page: Page) {
-  const [textarea, frame] = await Promise.all([
-    page.getByRole('textbox', { name: '워크플로우 YAML' }).boundingBox(),
+/** CodeMirror 편집기(.cm-editor)가 편집기 틀을 빈틈없이 채운다 — height: 100% 가 풀려 글자 높이로 줄면 틀만 크고 아래가 빈다 */
+async function expectEditorFillsFrame(page: Page) {
+  const [cm, frame] = await Promise.all([
+    page.locator('.cm-editor').boundingBox(),
     page.getByTestId('workflow-yaml-editor').boundingBox(),
   ])
-  expect(textarea!.height).toBeGreaterThanOrEqual(frame!.height - 4)
+  expect(cm!.height).toBeGreaterThanOrEqual(frame!.height - 4)
 }
 
 /** 페이지가 가로로 넘치지 않는다 */
@@ -123,7 +175,7 @@ async function graphCanvasBottom(page: Page) {
 
 /**
  * YAML 편집기 높이 — 같은 긴 YAML 화면에서 뷰포트만 바꿔 단계로 본다.
- * 1) WP-2202: 1440×900 에서 편집기는 그래프 캔버스처럼 머리 아래 남는 높이를 채우고 페이지·본문은 세로로 넘치지 않는다. 긴 YAML 은 textarea 안에서 스크롤하고 줄 번호가 따라온다.
+ * 1) WP-2202: 1440×900 에서 편집기는 그래프 캔버스처럼 머리 아래 남는 높이를 채우고 페이지·본문은 세로로 넘치지 않는다. 긴 YAML 은 편집기(.cm-scroller) 안에서 스크롤하고 줄 번호가 따라온다.
  *    1024 폭은 머리가 두 줄이고 아래에 저장 줄이 있어 창 바닥과 다르다 — 같은 크기의 그래프 캔버스 바닥과 맞는지 본다.
  * 2) 넓지만 아주 낮은 창(1440×400): 편집기는 12rem 밑으로 줄지 않고, 탭 패널이 스크롤해도 아래 여백(p-4)이 남는다(리뷰 후속 ②).
  * 3) 좁은 폭(문제 패널이 아래로 내려감, 390×844·768×1024)은 최소 높이 max(24rem, 60svh) 를 지키고 탭 패널 아래 여백이 스크롤 범위에 남는다.
@@ -140,7 +192,7 @@ test('workflowYaml_heightAcrossViewports_fillsRemainingAndKeepsMinHeight_longPro
   await expectBottomNear(frame, 900 - 16)
   await expectBottomNear(frame, graphBottom)
   expect((await frame.boundingBox())!.height).toBeGreaterThanOrEqual(600)
-  await expectTextareaFillsFrame(page)
+  await expectEditorFillsFrame(page)
   await expectNoPageHorizontalScroll(page)
   const overflow = await page.evaluate(() => {
     const root = document.scrollingElement!
@@ -150,21 +202,26 @@ test('workflowYaml_heightAcrossViewports_fillsRemainingAndKeepsMinHeight_longPro
   expect(overflow.page).toBeLessThanOrEqual(0)
   expect(overflow.body).toBeLessThanOrEqual(0)
 
-  // 긴 YAML 은 textarea 안에서 스크롤하고 줄 번호가 따라온다
-  await page.getByRole('textbox', { name: '워크플로우 YAML' }).evaluate((node: HTMLTextAreaElement) => { node.scrollTop = 480 })
-  await expect.poll(() => page.getByTestId('workflow-yaml-gutter').evaluate((node) => node.scrollTop)).toBe(480)
+  // 긴 YAML 은 편집기 안에서 스크롤하고 줄 번호가 따라온다 — 480px(20줄) 내려가면 21번 줄 번호가 첫 줄 자리(패딩 8px 아래)에 온다
+  await page.locator('.cm-scroller').evaluate((node) => { node.scrollTop = 480 })
+  await expect.poll(() => page.locator('.cm-scroller').evaluate((node) => node.scrollTop)).toBe(480)
+  await expect.poll(() => page.evaluate(() => {
+    const top = document.querySelector('.cm-scroller')!.getBoundingClientRect().top
+    const line = [...document.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].find((el) => el.textContent === '21')
+    return line ? Math.round(line.getBoundingClientRect().top - top) : null
+  })).toBe(8)
 
   // 1024 폭은 머리가 두 줄이고 아래에 저장 줄이 있어 창 바닥과 다르다 — 같은 크기의 그래프 캔버스 바닥과 맞는지 본다
   await page.setViewportSize({ width: 1024, height: 768 })
   await expectBottomNear(frame, await graphCanvasBottom(page))
-  await expectTextareaFillsFrame(page)
+  await expectEditorFillsFrame(page)
   await expectNoPageHorizontalScroll(page)
 
   // 넓지만 아주 낮은 창 — 12rem 밑으로 줄지 않고 아래 여백이 남는다
   await page.setViewportSize({ width: 1440, height: 400 })
   await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(192 - 2)
   expect(await paneBottomGap(frame)).toBeGreaterThanOrEqual(15)
-  await expectTextareaFillsFrame(page)
+  await expectEditorFillsFrame(page)
   await expectNoPageHorizontalScroll(page)
 
   // 좁은 폭(문제 패널이 아래로 내려감)은 최소 높이 max(24rem, 60svh) 를 지키고, 탭 패널 아래 여백(p-4)이 스크롤 범위에 남는다
@@ -172,7 +229,7 @@ test('workflowYaml_heightAcrossViewports_fillsRemainingAndKeepsMinHeight_longPro
   await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(Math.max(384, 844 * 0.6) - 2)
   const [frameBox, problemBox] = await Promise.all([frame.boundingBox(), page.getByRole('region', { name: '문제' }).boundingBox()])
   expect(problemBox!.y).toBeGreaterThanOrEqual(frameBox!.y + frameBox!.height)
-  await expectTextareaFillsFrame(page)
+  await expectEditorFillsFrame(page)
   await expectNoPageHorizontalScroll(page)
   // 내용 끝(문제 패널 바닥) 아래에 탭 패널의 아래 여백 16px 이 스크롤 범위로 남는다
   expect(await paneBottomGap(page.getByRole('region', { name: '문제' }))).toBeGreaterThanOrEqual(15)
@@ -180,7 +237,7 @@ test('workflowYaml_heightAcrossViewports_fillsRemainingAndKeepsMinHeight_longPro
   // 768×1024 — 컨테이너가 @3xl 보다 좁아 쌓이므로 같은 최소 높이가 적용되고 가로로 넘치지 않는다
   await page.setViewportSize({ width: 768, height: 1024 })
   await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(Math.max(384, 1024 * 0.6) - 2)
-  await expectTextareaFillsFrame(page)
+  await expectEditorFillsFrame(page)
   await expectNoPageHorizontalScroll(page)
 
   // 768×1600 — 탭 패널이 내용보다 높아도 내용 묶음(grid)이 남는 높이로 늘지 않아 문제 패널 아래에 빈 띠가 없다
@@ -205,7 +262,7 @@ test('workflowYaml_heightAcrossViewports_fillsRemainingAndKeepsMinHeight_longPro
   }))
   await page.setViewportSize({ width: 1440, height: 900 })
   await expectBottomNear(frame, 900 - 16)
-  await page.getByRole('textbox', { name: '워크플로우 YAML' }).fill(LONG_YAML + '\nextra: {}')
+  await yamlEditor(page).fill(LONG_YAML + '\nextra: {}')
   await expect(problems.getByText('경고 30 를 확인하세요.')).toBeAttached()
   const [wideProblemBox, wideFrameBox] = await Promise.all([problems.boundingBox(), frame.boundingBox()])
   expect(Math.abs(wideProblemBox!.y - wideFrameBox!.y)).toBeLessThanOrEqual(2)
@@ -223,10 +280,10 @@ test('workflowYaml_readOnly_fillsHeightAndKeepsMinHeight', { tag: '@layout' }, a
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/projects/WP/workflow?view=yaml')
   const frame = page.getByTestId('workflow-yaml-editor')
-  await expect(page.getByRole('textbox', { name: '워크플로우 YAML' })).toHaveValue(LONG_YAML)
+  await expect.poll(() => readEditorValue(page)).toBe(LONG_YAML)
   await expect(page.getByRole('region', { name: '문제' })).toHaveCount(0)
   await expectBottomNear(frame, 900 - 16)
-  await expectTextareaFillsFrame(page)
+  await expectEditorFillsFrame(page)
   // 넓고 낮은 창은 관리 화면 편집기와 같은 최소 12rem — 좁은 폭 최소(24rem) 로 커져 아래로 넘치지 않는다(리뷰 후속 ③)
   await page.setViewportSize({ width: 1440, height: 400 })
   await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeLessThan(384 - 2)
@@ -234,7 +291,7 @@ test('workflowYaml_readOnly_fillsHeightAndKeepsMinHeight', { tag: '@layout' }, a
   expect(await paneBottomGap(frame)).toBeGreaterThanOrEqual(15)
   await page.setViewportSize({ width: 390, height: 844 })
   await expect.poll(async () => (await frame.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(Math.max(384, 844 * 0.6) - 2)
-  await expectTextareaFillsFrame(page)
+  await expectEditorFillsFrame(page)
   await expectNoPageHorizontalScroll(page)
 })
 
@@ -743,8 +800,7 @@ test('workflowGraph_keyboardMove_persistsAfterRedraw', { tag: '@input' }, async 
   // YAML 탭에서도 새 좌표가 보인다 — review 의 x 가 0 보다 커졌음을 양성으로 단언한다(직렬화 공백이 바뀌어도 거짓 통과하지 않게)
   await page.getByRole('tab', { name: 'YAML' }).click()
   // YAML 을 파싱해 읽으므로 줄 꼴(인라인·블록)과 상관없고, 편집기 값이 늦게 채워져도 다시 읽는다
-  const yamlBox = page.getByRole('textbox', { name: '워크플로우 YAML' })
-  await expect.poll(async () => Number(parse(await yamlBox.inputValue())?.layout?.review?.x ?? 0)).toBeGreaterThan(0)
+  await expect.poll(async () => Number(parse(await readEditorValue(page))?.layout?.review?.x ?? 0)).toBeGreaterThan(0)
 })
 
 // WP-2089 — 한 노드의 아래 손잡이에서 다른 노드의 위 손잡이로 끌면 앞 노드 → 뒤 노드 선이 생긴다(겹친 손잡이 때문에 거절되거나 뒤집히지 않아야 한다).
@@ -807,9 +863,8 @@ test('workflowGraph_dragBottomToTopHandle_offset0And8_addsEdge', { tag: '@input'
   await waitHandlesSettled()
   await drag(handles[2], handles[3], 8)
   await page.getByRole('tab', { name: 'YAML' }).click()
-  const yamlBox = page.getByRole('textbox', { name: '워크플로우 YAML' })
   const targetsOf = async (key: string) => {
-    const outcomes = parse(await yamlBox.inputValue())?.nodes?.[key]?.outcomes ?? {}
+    const outcomes = parse(await readEditorValue(page))?.nodes?.[key]?.outcomes ?? {}
     return Object.values(outcomes).map((o) => (o as { to: string }).to)
   }
   // 두 간선은 YAML 탭을 열기 전에 이미 그려졌다 — 한 번의 폴링에서 함께 본다.
@@ -1604,4 +1659,64 @@ test('workflowTab_narrow_headerTwoRows_touchTargets', { tag: '@layout' }, async 
   // 게시 단추가 화면 오른쪽 밖으로 밀리지 않는다(WP-2178) — toBeInViewport 는 일부만 보여도 통과하므로 오른쪽 끝을 직접 잰다
   const publishBox = (await bottomBar.getByRole('button', { name: '게시', exact: true }).boundingBox())!
   expect(publishBox.x + publishBox.width).toBeLessThanOrEqual(390)
+})
+
+/** 1154줄 정의 — 화면 밖 줄(1000번째)에만 irreversible 이 든다 */
+const BIG_YAML = Array.from({ length: 1154 }, (_, index) => (index === 999 ? '  note: irreversible' : 'step' + index + ': {}')).join('\n')
+
+/**
+ * 한글 조합 입력(WP-2548) — 조합 중 글자가 깨지거나 두 번 들어가지 않는다.
+ * 조합(imeSetComposition) → 확정(insertText) 은 CDP 로 만든 실제 조합 이벤트다(실제 입력기는 아님).
+ * 확정 뒤 서버 검증(문서 → 부모 상태 → yaml prop 되먹임)이 돈 뒤에도 문서가 그대로여야 한다.
+ */
+test('workflowYamlEditor_koreanIme_doesNotBreakOrDuplicate', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page)
+  await page.goto('/projects/WP/workflow?view=yaml')
+  const editor = yamlEditor(page)
+  await expect(editor).toBeVisible()
+  await editor.click()
+  await page.keyboard.press('Control+A')
+  await page.keyboard.press('Delete')
+  await expect.poll(() => readEditorValue(page)).toBe('')
+
+  const validated = page.waitForRequest('**/api/v1/workflows/validate')
+  const ime = await startImeComposition(page, '하')
+  try {
+    await expect(page.locator('.cm-content')).toContainText('하')
+    await ime.commit('한글')
+  } finally {
+    await ime.detach()
+  }
+  await validated
+  expect(await readEditorValue(page)).toBe('한글')
+  // 뒤이은 글자도 이어서 한 번만 들어간다
+  await page.keyboard.type('x')
+  await expect.poll(() => readEditorValue(page)).toBe('한글x')
+})
+
+/** Ctrl+F 찾기 창(WP-2548) — 화면 밖 줄도 찾아 그 줄이 보이는 영역으로 스크롤하고, Esc 로 닫으면 편집 영역에 초점이 돌아온다. */
+test('workflowYamlEditor_ctrlF_findsOffscreenLine', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page, BIG_YAML)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow?view=yaml')
+  const editor = yamlEditor(page)
+  await expect(editor).toBeVisible()
+  expect((await readEditorValue(page)).split('\n')).toHaveLength(1154)
+  await editor.click()
+  await page.keyboard.press('Control+F')
+  const search = page.locator('.cm-search')
+  await expect(search).toBeVisible()
+  const field = search.locator('input[name="search"]')
+  await expect(field).toBeFocused()
+  // 찾기 창은 질의를 치면 일치를 강조만 하고, Enter(다음 찾기)를 눌러야 그 일치로 선택·스크롤이 옮겨 간다
+  await field.pressSequentially('irreversible')
+  await page.keyboard.press('Enter')
+  // 1000번째 줄은 처음 화면(약 30줄) 밖이다 — 찾으면 보이는 영역으로 스크롤된다
+  await expect(page.locator('.cm-searchMatch-selected')).toBeInViewport()
+  await expect(page.locator('.cm-searchMatch-selected')).toHaveText('irreversible')
+  expect(await page.locator('.cm-scroller').evaluate((node) => node.scrollTop)).toBeGreaterThan(20000)
+
+  await page.keyboard.press('Escape')
+  await expect(search).toHaveCount(0)
+  await expect(page.getByTestId('workflow-yaml-editor').locator('.cm-content')).toBeFocused()
 })

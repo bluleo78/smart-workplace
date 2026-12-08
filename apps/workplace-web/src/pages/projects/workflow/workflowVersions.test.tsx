@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { expect, it, vi } from 'vitest'
 
-import { draftTime, nextDraftTime, olderYaml, renderWorkflow, workflowDetail } from '@/test/kits/projects/workflowTestSupport'
+import { draftTime, nextDraftTime, olderYaml, readWorkflowYaml, renderWorkflow, workflowDetail } from '@/test/kits/projects/workflowTestSupport'
 import { server } from '@/test/msw/server'
 
 vi.mock('../components/IssueCreateDialog', () => ({ IssueCreateDialog: () => null }))
@@ -33,7 +33,7 @@ it('restoreVersion_loadsIntoDraft_notPublished', async () => {
   fireEvent.click(within(oldVersion).getByRole('button', { name: '초안으로 복원' }))
   const dialog = screen.getByRole('dialog')
   fireEvent.click(within(dialog).getByRole('button', { name: '초안으로 복원' }))
-  await waitFor(() => expect(screen.getByRole('textbox', { name: '워크플로우 YAML' })).toHaveValue(olderYaml))
+  await waitFor(() => expect(readWorkflowYaml()).toBe(olderYaml))
   expect(restoredBody).toEqual({ expectedDraftUpdatedAt: draftTime })
   // 복원은 게시본을 바꾸지 않는다 — 선택기에는 버전 글자가 없다(WP-2178 v3)
   expect(screen.queryByText(/^v\d+$/)).not.toBeInTheDocument()
