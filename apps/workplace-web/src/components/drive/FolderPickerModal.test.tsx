@@ -144,7 +144,7 @@ describe('FolderPickerModal 저장 모드', () => {
     const trigger = screen.getByTestId('folder-picker-space-select')
     expect(trigger).toHaveTextContent('내 드라이브')
     // 값은 화면에 두 번 보이지 않게 sr-only 래퍼 안에 있어야 한다 — SelectValue 자체에 sr-only 를 주면
-    // 트리거의 *:data-[slot=select-value]:flex 가 덮어 공간 이름이 ▾ 옆에 한 번 더 보였다(라이브 검증 결함).
+    // 트리거의 값 칸 클래스(block·has-[*]:flex)가 display 를 덮어 공간 이름이 ▾ 옆에 한 번 더 보였다(라이브 검증 결함).
     const value = trigger.querySelector('[data-slot="select-value"]')
     expect(value?.parentElement).toHaveClass('sr-only')
     expect(value?.parentElement).not.toBe(trigger)
