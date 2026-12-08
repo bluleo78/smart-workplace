@@ -67,7 +67,17 @@ public final class RowLockWaits {
   public static Object race(
       PlatformTransactionManager txManager, long tenantId, Runnable first, Callable<Object> second)
       throws Exception {
-    return hold(txManager, tenantId, first, second, true);
+    return hold(txManager, tenantId, first, second, true, false);
+  }
+
+  /**
+   * {@link #race} 와 같은 순서(first 가 커밋 전에 멈춤 → second 가 잠금을 기다림 확인 → first 마무리)이되 first 를 커밋하지 않고
+   * 롤백한다. 경합 상대가 끝내 커밋되지 않는 경우(WP-2552 복원 이름 경합의 롤백 쪽)를 재현한다.
+   */
+  public static Object raceRollingBack(
+      PlatformTransactionManager txManager, long tenantId, Runnable first, Callable<Object> second)
+      throws Exception {
+    return hold(txManager, tenantId, first, second, true, true);
   }
 
   /**
@@ -78,19 +88,21 @@ public final class RowLockWaits {
   public static Object whileHolding(
       PlatformTransactionManager txManager, long tenantId, Runnable first, Callable<Object> second)
       throws Exception {
-    return hold(txManager, tenantId, first, second, false);
+    return hold(txManager, tenantId, first, second, false, false);
   }
 
   /**
-   * race·whileHolding 의 공용 몸체 — first 를 커밋 전에 멈춰 잠금을 쥐게 한 뒤 second 를 보낸다. secondWaits 면 second 가 잠금
-   * 대기에 들어선 것을 확인한 뒤 first 를 커밋시키고 second 결과를, 아니면 first 가 잠금을 쥔 동안 second 결과를 먼저 받고 first 를 커밋시킨다.
+   * race·raceRollingBack·whileHolding 의 공용 몸체 — first 를 커밋 전에 멈춰 잠금을 쥐게 한 뒤 second 를 보낸다.
+   * secondWaits 면 second 가 잠금 대기에 들어선 것을 확인한 뒤 first 를 커밋시키고 second 결과를, 아니면 first 가 잠금을 쥔 동안
+   * second 결과를 먼저 받고 first 를 커밋시킨다.
    */
   private static Object hold(
       PlatformTransactionManager txManager,
       long tenantId,
       Runnable first,
       Callable<Object> second,
-      boolean secondWaits)
+      boolean secondWaits,
+      boolean rollbackFirst)
       throws Exception {
     CountDownLatch firstDone = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
@@ -116,6 +128,8 @@ public final class RowLockWaits {
                               Thread.currentThread().interrupt();
                               throw new AssertionError(e);
                             }
+                            // rollbackFirst 면 커밋하지 않고 되돌린다(raceRollingBack, WP-2552).
+                            if (rollbackFirst) st.setRollbackOnly();
                           });
                 } finally {
                   TenantContext.clear();

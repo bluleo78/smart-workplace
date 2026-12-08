@@ -494,18 +494,6 @@ public class DriveFileService {
     quota.assertWithinQuota(bytes);
   }
 
-  /** 드라이브 활성 이름 유일 인덱스 이름 — 같은 폴더 같은 이름 경합 판정용(V81). */
-  private static final String ACTIVE_NAME_INDEX = "uq_drive_file_active_name";
-
-  /**
-   * 유일 위반이 같은 폴더 같은 이름(활성 이름 인덱스) 때문인지 — 가장 안쪽 원인(PSQLException) 메시지에 인덱스 이름이 있는지 본다. 다른 제약(다른 유일
-   * 인덱스 등)의 위반을 409 「같은 이름」으로 잘못 바꾸지 않으려는 것이다.
-   */
-  private static boolean isActiveNameViolation(DuplicateKeyException e) {
-    String msg = e.getMostSpecificCause().getMessage();
-    return msg != null && msg.contains(ACTIVE_NAME_INDEX);
-  }
-
   /**
    * 이름으로 넣는 업로드 — 권한(EDITOR)·폴더 소속 검증 뒤 공유 핵심. {@code text} 는 내용 모드일 때만(동명 흡수 판정용), {@code
    * createOnly} 는 새 파일로만 만들 때(동명이면 409, {@link #uploadNew}).
@@ -605,7 +593,7 @@ public class DriveFileService {
         // 새 파일 전용 저장(WP-1400)에서 활성 이름 유일 인덱스(uq_drive_file_active_name) 위반만 같은 409 문구로 바꾸고,
         // 다른 제약 위반은 그대로 전파한다. 기존 업로드 경로는 호출부 처리(전송 링크 등)를 그대로 둔다.
         // 이때 file core 가 이미 쓴 blob 은 트랜잭션 롤백으로 지워지지 않아 고아로 남을 수 있다 — 기존 업로드 경로의 같은 경합과 같다.
-        if (createOnly && isActiveNameViolation(e)) {
+        if (createOnly && DriveNameIndexes.violates(e, DriveNameIndexes.FILE_ACTIVE_NAME)) {
           throw new DriveDuplicateNameException(name);
         }
         throw e;
