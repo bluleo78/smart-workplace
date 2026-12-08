@@ -1,0 +1,56 @@
+diff --git a/dist/index.js b/dist/index.js
+index ce328f1bc67710ca5c3bf303d552ba7be0b87a2e..7c3c1fa530f786d9c60bd70836ab185c53a81c83 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -154,10 +154,22 @@ var DialogOverlayImpl = React.forwardRef(
+   (props, forwardedRef) => {
+     const { __scopeDialog, ...overlayProps } = props;
+     const context = useDialogContext(OVERLAY_NAME, __scopeDialog);
++    // WP-2531: 문서가 실제로 스크롤될 때만 스크롤바 보정 <style>(body overflow 잠금)을 넣는다 — 앱 틀처럼 문서가 스크롤되지 않는 화면에서는
++    // 넣을 필요가 없고, 넣으면 문서 전체 스타일 재계산이 일어나 열기가 느려진다. 연 순간 한 번만 재서 열려 있는 동안 바뀌지 않게 한다.
++    // 넘침(세로·가로)이 있어도 html·body 가 overflow hidden/clip 이면 문서는 스크롤되지 않는다 — 넘칠 때만 계산 스타일을 읽는다.
++    const [documentScrolls] = React.useState(() => {
++      if (typeof document === "undefined") return false;
++      const root = document.documentElement;
++      const scrollable = (axis) => [root, document.body].every((el) => {
++        const overflow = getComputedStyle(el)[axis];
++        return overflow !== "hidden" && overflow !== "clip";
++      });
++      return root.scrollHeight > root.clientHeight && scrollable("overflowY") || root.scrollWidth > root.clientWidth && scrollable("overflowX");
++    });
+     return (
+       // Make sure `Content` is scrollable even when it doesn't live inside `RemoveScroll`
+       // ie. when `Overlay` and `Content` are siblings
+-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_react_remove_scroll.RemoveScroll, { as: Slot, allowPinchZoom: true, shards: [context.contentRef], children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
++      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_react_remove_scroll.RemoveScroll, { as: Slot, allowPinchZoom: true, removeScrollBar: documentScrolls, shards: [context.contentRef], children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+         import_react_primitive.Primitive.div,
+         {
+           "data-state": getState(context.open),
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 13581033b5a5635796d4cf492f0828e853d011c4..30902ea0585c44585502afbe7e5a688ed5065050 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -102,10 +102,22 @@ var DialogOverlayImpl = React.forwardRef(
+   (props, forwardedRef) => {
+     const { __scopeDialog, ...overlayProps } = props;
+     const context = useDialogContext(OVERLAY_NAME, __scopeDialog);
++    // WP-2531: 문서가 실제로 스크롤될 때만 스크롤바 보정 <style>(body overflow 잠금)을 넣는다 — 앱 틀처럼 문서가 스크롤되지 않는 화면에서는
++    // 넣을 필요가 없고, 넣으면 문서 전체 스타일 재계산이 일어나 열기가 느려진다. 연 순간 한 번만 재서 열려 있는 동안 바뀌지 않게 한다.
++    // 넘침(세로·가로)이 있어도 html·body 가 overflow hidden/clip 이면 문서는 스크롤되지 않는다 — 넘칠 때만 계산 스타일을 읽는다.
++    const [documentScrolls] = React.useState(() => {
++      if (typeof document === "undefined") return false;
++      const root = document.documentElement;
++      const scrollable = (axis) => [root, document.body].every((el) => {
++        const overflow = getComputedStyle(el)[axis];
++        return overflow !== "hidden" && overflow !== "clip";
++      });
++      return root.scrollHeight > root.clientHeight && scrollable("overflowY") || root.scrollWidth > root.clientWidth && scrollable("overflowX");
++    });
+     return (
+       // Make sure `Content` is scrollable even when it doesn't live inside `RemoveScroll`
+       // ie. when `Overlay` and `Content` are siblings
+-      /* @__PURE__ */ jsx(RemoveScroll, { as: Slot, allowPinchZoom: true, shards: [context.contentRef], children: /* @__PURE__ */ jsx(
++      /* @__PURE__ */ jsx(RemoveScroll, { as: Slot, allowPinchZoom: true, removeScrollBar: documentScrolls, shards: [context.contentRef], children: /* @__PURE__ */ jsx(
+         Primitive.div,
+         {
+           "data-state": getState(context.open),

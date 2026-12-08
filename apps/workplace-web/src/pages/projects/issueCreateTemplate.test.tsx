@@ -74,6 +74,8 @@ async function openDesktop(templatesStatus = 200, extra: RequestHandler[] = [], 
     handlers: [...extra, ...api.handlers],
   })
   await screen.findByRole('dialog')
+  // 제목 아래 칸은 첫 페인트 뒤에 그려진다(WP-2531) — 본문 칸이 나타날 때까지 기다린다.
+  await screen.findByTestId('issue-body')
   const body = () => screen.getByTestId('issue-body')
   return { ...view, api, body, title: document.getElementById('issue-title') as HTMLInputElement }
 }

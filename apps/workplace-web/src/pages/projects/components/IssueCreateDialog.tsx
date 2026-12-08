@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -15,6 +15,7 @@ import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { useAllProjects } from '@/hooks/queries/useProjects';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useMountAfterPaint } from '@/hooks/useMountAfterPaint';
 import { isRichBodyTarget } from '@/lib/richBodyTarget';
 
 import { CreateComponentsField } from '../../../components/components/CreateComponentsField';
@@ -121,6 +122,38 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
   // 본문 칸(본문 모드 RichInput)에 넘길 것 — 훅이 메모해 둔 같은 참조들.
   const { ref: bodyEditorRef, bodyMode, imageUpload, members, onBodyChange, onUploadingChange, key: bodyKey, initialBody, initialMentions } = f.bodyEditor;
   const currentTypeId = watch('typeId');
+  // 제목 아래 칸은 첫 페인트 뒤에 그린다(WP-2531) — 클릭 처리 안의 마운트(본문 편집기·셀렉트 등)가 창이 보이는 것을 늦추지 않게.
+  // 칸이 붙기 전(두 프레임 안, 길어야 200ms)의 제출은 바로 보내지 않고 미뤄 두었다가 칸이 붙으면 보낸다 —
+  // 아래 칸 검증(하위 작업 부모 번호·날짜)에 걸려도 포커스할 칸이 있게, 그리고 빠른 Enter·클릭을 버리지 않게.
+  const fieldsReady = useMountAfterPaint(open);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [pendingSubmit, setPendingSubmit] = useState<'run' | 'only' | null>(null);
+  const submitWhenReady = (e: FormEvent<HTMLFormElement>) => {
+    if (!fieldsReady) {
+      e.preventDefault();
+      setPendingSubmit('run');
+      return;
+    }
+    void f.onSubmit(e);
+  };
+  const submitOnlyWhenReady = () => {
+    if (!fieldsReady) {
+      setPendingSubmit('only');
+      return;
+    }
+    void f.onSubmitOnly();
+  };
+  // 미뤄 둔 제출은 칸이 붙은 뒤 한 번만 보낸다. 그사이 창이 닫히면 버린다.
+  useEffect(() => {
+    if (!open) {
+      setPendingSubmit(null);
+      return;
+    }
+    if (!fieldsReady || pendingSubmit === null) return;
+    setPendingSubmit(null);
+    if (pendingSubmit === 'run') formRef.current?.requestSubmit();
+    else void f.onSubmitOnly();
+  }, [open, fieldsReady, pendingSubmit, f]);
   // 닫기 요청 공통 경로 — 제목·본문이 있으면 확인하고, 빈 폼은 바로 닫는다.
   const requestClose = () => {
     if (f.hasContent) setConfirmDiscard(true);
@@ -136,7 +169,7 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
         <DialogHeader><DialogTitle>새 이슈</DialogTitle><DialogDescription className="sr-only">새 이슈</DialogDescription></DialogHeader>
         {/* noValidate — 날짜 칸 min/max·부모 번호 칸 min/step 을 넘는 값이면 브라우저 기본 검증(영문 말풍선)이 제출을 먼저
             막아 zod 의 한국어 안내가 그려지지 않는다(WP-900·WP-906). 검증은 zod 스키마 한 곳에서 한다. */}
-        <form noValidate onSubmit={f.onSubmit} className="space-y-4">
+        <form ref={formRef} noValidate onSubmit={submitWhenReady} className="space-y-4">
           {/* 프로젝트 고르기(WP-1768) — 프로젝트 없이 연 창만. 맨 위에 둔다(유형·담당 AI 후보가 이 값에 따라 바뀐다). */}
           {renderProjectField?.(f.projectLocked)}
           {/* 보드 컬럼에서 연 경우 그 상태로 만들어진다는 것을 알린다(WP-464). */}
@@ -147,6 +180,7 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
           <FormField label="제목" htmlFor="issue-title" required error={errors.title?.message}>
             <Input id="issue-title" {...register('title')} />
           </FormField>
+          {fieldsReady && (<>
           {/* 이슈 템플릿(WP-2311) — 본문 바로 위. 프로젝트에 템플릿이 하나라도 있으면 그린다(지금 유형에 없어도 다른 유형 것을 고른다). 접수 전용·개인 프로젝트는 그리지 않는다. */}
           <CreateTemplateField
             groups={f.templateGroups}
@@ -218,7 +252,9 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
                 {/* shadcn Select — value 는 항상 string 이어야 controlled 유지(undefined 면 mount→로드 사이 uncontrolled→controlled 전환 경고, #364). 미선택은 '' 로 표현. */}
                 <Select
                   value={currentTypeId !== undefined ? String(currentTypeId) : ''}
-                  onValueChange={(v) => setValue('typeId', Number(v))}
+                  // 빈 값은 무시 — 유형 목록이 캐시된 채 다시 열면 마운트 때 onValueChange('') 가 불려 typeId 가 0 이 되고 「생성」이 막혔다(WP-2531, issueCreateBody 회귀 테스트).
+                  // 원인은 Radix SelectBubbleInput 의 마운트 change 로 추정(미확정).
+                  onValueChange={(v) => { if (v) setValue('typeId', Number(v)); }}
                 >
                   <SelectTrigger
                     id="issue-type"
@@ -243,7 +279,8 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
               {/* shadcn Select — native <select> 대신 사용(다크모드 스타일 일관성 #270) */}
               <Select
                 value={watch('priority') ?? 'MID'}
-                onValueChange={(v) => f.setPriority(v as IssuePriority)}
+                // 유형 칸과 같은 이유로 빈 값(마운트 때 항목 등록 전 change)은 무시한다.
+                onValueChange={(v) => { if (v) f.setPriority(v as IssuePriority); }}
               >
                 <SelectTrigger id="issue-priority" className="w-full">
                   <SelectValue />
@@ -324,6 +361,7 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
             </div>
           )}
           </>)}
+          </>)}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={requestClose}>취소</Button>
             {/* AI 에게 맡겼으면(WP-1315) 주 버튼이 「만들고 지금 실행」, 옆에 「만들기만」(일정만 저장). 아니면 지금처럼 「생성」 하나. */}
@@ -335,7 +373,7 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
               </Button>
             ) : f.aiActions ? (
               <>
-                <Button type="button" variant="outline" disabled={f.isSubmitting || f.ai.loading} onClick={() => void f.onSubmitOnly()} data-testid="create-only">
+                <Button type="button" variant="outline" disabled={f.isSubmitting || f.ai.loading} onClick={submitOnlyWhenReady} data-testid="create-only">
                   만들기만
                 </Button>
                 <Button type="submit" disabled={f.isSubmitting || f.ai.loading} data-testid="create-and-run">
