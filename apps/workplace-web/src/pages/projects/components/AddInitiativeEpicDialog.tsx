@@ -69,6 +69,7 @@ function Body({
   const contained = new Set(containedEpics.map((e) => e.key.toUpperCase()));
   const items = (lookup.data ?? []).filter((e) => !contained.has(formatIssueKey(e.projectKey, e.number).toUpperCase()));
   const searching = trimmed !== '' && (debounced !== trimmed || lookup.isFetching);
+  const hint = hintText({ typed: trimmed !== '', searching, failed: lookup.isError, foundAny: (lookup.data?.length ?? 0) > 0, shownAny: items.length > 0 });
 
   function pick(epic: { projectKey: string; number: number }) {
     set.mutate({ epic: { projectKey: epic.projectKey, number: epic.number }, attach: true }, { onSuccess: onDone });
@@ -105,9 +106,21 @@ function Body({
           );
         })}
       </ul>
-      {trimmed !== '' && items.length === 0 && (
-        <p className="px-1 text-sm text-muted-foreground">{searching ? '에픽을 찾는 중…' : '담을 수 있는 에픽이 없어요'}</p>
-      )}
+      {hint && <p className="px-1 text-sm text-muted-foreground">{hint}</p>}
     </div>
   );
+}
+
+/**
+ * 결과 목록 아래 안내 한 줄(WP-2511 리뷰 후속) — 입력 전에는 무엇을 칠지, 찾는 중에는 진행, 결과가 없을 때는 까닭을 알린다(보일 것이 있으면 null).
+ * 찾기 요청이 실패하면 「없음」으로 오해하지 않게 실패를 알린다. 서버는 상한(20건)까지만 주고 이미 담긴 에픽은 화면에서 거르므로,
+ * 찾은 것이 모두 담긴 에픽이면 「없음」이 아니라 더 좁혀 찾으라고 한다.
+ */
+function hintText(s: { typed: boolean; searching: boolean; failed: boolean; foundAny: boolean; shownAny: boolean }): string | null {
+  if (!s.typed) return '에픽 키나 제목을 입력하세요';
+  if (s.shownAny) return null;
+  if (s.searching) return '에픽을 찾는 중…';
+  if (s.failed) return '에픽을 찾지 못했어요 — 잠시 뒤 다시 입력해 보세요';
+  if (s.foundAny) return '찾은 에픽이 모두 이미 담겨 있어요 — 키나 제목을 더 자세히 입력하세요';
+  return '담을 수 있는 에픽이 없어요';
 }

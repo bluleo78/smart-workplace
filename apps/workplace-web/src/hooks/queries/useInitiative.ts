@@ -7,16 +7,24 @@ import { initiativesApi } from '../../api/initiatives';
 import { updateIssueParent } from '../../api/issueParent';
 import { handleApiError } from '../../lib/api-error';
 import type { InitiativeOpenIssuesResponse } from '../../types/issue';
-import { isInitiativeQueryKey, issueKeys } from './useIssues';
+import { isInitiativeDetailQuery, isInitiativeQueryKey, issueKeys } from './useIssues';
 
 /** 미완료 이슈 한 페이지 크기 — 서버 최대값. */
 const OPEN_ISSUES_PAGE_SIZE = 100;
+
+/**
+ * 이니셔티브 쿼리는 늘 낡은 것으로 보고 창으로 돌아올 때도 다시 읽는다(WP-2511 리뷰 후속) — 담긴 에픽의 하위는 다른 프로젝트에서 바뀌는데
+ * 그 변경 훅들은 자기 프로젝트 캐시만 무효화한다. 상세를 열어 둔 채 다른 사람이 바꾼 것은 다시 열거나 돌아올 때까지 보이지 않는다(실시간
+ * 갱신은 이 판 범위 밖). 펼친 미완료 목록은 다시 읽을 때 받아 둔 쪽을 모두 다시 받는다 — 보통 한두 쪽이다.
+ */
+const ALWAYS_FRESH = { staleTime: 0, refetchOnWindowFocus: true } as const;
 
 /** 이니셔티브 요약 — 이니셔티브 이슈 상세에서만(enabled) 읽는다. */
 export function useInitiativeSummary(projectKey: string, number: number, enabled: boolean) {
   return useQuery({
     queryKey: issueKeys.initiativeSummary(projectKey, number),
     queryFn: () => initiativesApi.summary(projectKey, number),
+    ...ALWAYS_FRESH,
     enabled,
   });
 }
@@ -29,6 +37,7 @@ export function useInitiativeOpenIssues(projectKey: string, number: number, enab
     queryFn: ({ pageParam }) =>
       initiativesApi.openIssues(projectKey, number, { cursor: pageParam, size: OPEN_ISSUES_PAGE_SIZE }),
     getNextPageParam: (last: InitiativeOpenIssuesResponse) => last.nextCursor ?? undefined,
+    ...ALWAYS_FRESH,
     enabled,
   });
 }
@@ -47,9 +56,10 @@ export function useSetEpicInitiative(initiativeProjectKey: string, initiativeNum
         attach ? { projectKey: initiativeProjectKey, number: initiativeNumber } : null,
       ),
     onSuccess: (_data, { epic, attach }) => {
-      // 이 이니셔티브만이 아니라 모든 이니셔티브의 요약·미완료 목록을 다시 읽는다 — 이미 다른 이니셔티브에 담긴 에픽을 옮겨 담으면 옛
-      // 이니셔티브(다른 프로젝트일 수 있다)의 합계도 바뀐다. isInitiativeQueryKey 가 키의 이름 칸으로 가린다.
-      qc.invalidateQueries({ predicate: (q) => isInitiativeQueryKey(q.queryKey) });
+      // 이 이니셔티브만이 아니라 캐시된 모든 이니셔티브의 요약·미완료 목록·상세(담긴 에픽 수 — 삭제 확인 문구가 쓴다)를 다시 읽는다 — 이미
+      // 다른 이니셔티브에 담긴 에픽을 옮겨 담으면 옛 이니셔티브(다른 프로젝트일 수 있다)도 바뀌는데, 그 에픽의 캐시가 없으면 옛 이니셔티브를
+      // 찾을 길이 없어 키 이름 칸과 상세 데이터의 유형으로 가린다(WP-2511 리뷰 후속).
+      qc.invalidateQueries({ predicate: (q) => isInitiativeQueryKey(q.queryKey) || isInitiativeDetailQuery(q.queryKey, q.state.data) });
       qc.invalidateQueries({ queryKey: issueKeys.detail(epic.projectKey, epic.number) });
       qc.invalidateQueries({ queryKey: issueKeys.search(epic.projectKey) });
       toast.success(attach ? '에픽을 담았습니다' : '에픽을 뺐습니다');
