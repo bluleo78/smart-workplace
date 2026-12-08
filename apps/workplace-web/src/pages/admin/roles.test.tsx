@@ -290,3 +290,100 @@ test('목록이 보이는 상태에서 삭제 뒤 다시 불러오기가 실패�
   expect(screen.getByRole('link', { name: 'USER' })).toBeInTheDocument()
   expect(screen.queryByText('역할을 불러오지 못했습니다')).not.toBeInTheDocument()
 })
+
+// 삭제·생성 뒤 다시 불러오는 동안 보이던 목록을 스켈레톤으로 갈아 끼우면 깜박이고, 초점이 있던 삭제 단추가 사라져 body 로 빠진다(WP-2577).
+test('역할을 만든 뒤 다시 불러오는 동안 기존 행이 그대로 보이고 스켈레톤이 나오지 않는다 (WP-2577)', async () => {
+  let gets = 0
+  const second = gate()
+  const { user } = renderScreen(<RoleListPage />, {
+    path: '/settings/roles',
+    handlers: [
+      http.get('/api/v1/roles', async () => {
+        gets += 1
+        if (gets === 2) {
+          await second.promise
+          return HttpResponse.json([...ROLES, createRole({ id: 9, name: 'NEW', isSystem: false })])
+        }
+        return HttpResponse.json(ROLES)
+      }),
+      http.post('/api/v1/roles', () => HttpResponse.json(ROLES[2], { status: 201 })),
+    ],
+  })
+  await screen.findByRole('link', { name: 'EDITOR' })
+  await user.click(screen.getByRole('button', { name: '역할 추가' }))
+  const dialog = await screen.findByRole('dialog', { name: '새 역할 생성' })
+  await user.click(within(dialog).getByLabelText('역할 이름'))
+  await user.paste('NEW')
+  await user.click(within(dialog).getByRole('button', { name: '생성' }))
+  // 두 번째 조회가 붙잡힌 동안 — 생성은 끝났고 목록 재조회가 진행 중이다
+  await waitFor(() => expect(gets).toBe(2))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  const table = screen.getByRole('table', { name: '역할 목록' })
+  expect(within(table).getByRole('link', { name: 'EDITOR' })).toBeInTheDocument()
+  expect(table.querySelector('[data-slot="skeleton"]')).toBeNull()
+  second.release()
+  // 다시 불러온 목록(NEW 포함)으로 바뀐 뒤에도 스켈레톤이 없다
+  expect(await within(table).findByRole('link', { name: 'NEW' })).toBeInTheDocument()
+  expect(table.querySelector('[data-slot="skeleton"]')).toBeNull()
+})
+
+test('역할을 지우면 다시 불러오기가 끝나기 전에도 그 행이 바로 빠진다 (WP-2577)', async () => {
+  let gets = 0
+  const second = gate()
+  const { user } = renderScreen(<RoleListPage />, {
+    path: '/settings/roles',
+    handlers: [
+      http.get('/api/v1/roles', async () => {
+        gets += 1
+        if (gets === 2) await second.promise
+        return HttpResponse.json(gets === 1 ? ROLES : ROLES.slice(0, 2))
+      }),
+      http.delete('/api/v1/roles/3', () => new HttpResponse(null, { status: 204 })),
+    ],
+  })
+  await deleteRoleByClick(user, 'EDITOR')
+  await waitFor(() => expect(gets).toBe(2))
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'EDITOR' })).not.toBeInTheDocument())
+  expect(screen.getByRole('link', { name: 'USER' })).toBeInTheDocument()
+  second.release()
+})
+
+/** 커스텀 역할 둘(EDITOR·VIEWER)을 둔 목록 — 삭제하면 두 번째 조회부터 지운 역할을 뺀다. */
+function renderTwoCustomRoles(deleteId: number) {
+  const all = [
+    ...ROLES.slice(0, 2),
+    createRole({ id: 3, name: 'EDITOR', description: '편집자', isSystem: false }),
+    createRole({ id: 4, name: 'VIEWER', description: '열람자', isSystem: false }),
+  ]
+  let deleted = false
+  return renderScreen(<RoleListPage />, {
+    path: '/settings/roles',
+    handlers: [
+      http.get('/api/v1/roles', () => HttpResponse.json(deleted ? all.filter((r) => r.id !== deleteId) : all)),
+      http.delete('/api/v1/roles/:id', () => {
+        deleted = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ],
+  })
+}
+
+async function deleteRoleByClick(user: ReturnType<typeof renderScreen>['user'], name: string) {
+  const del = await screen.findByRole('button', { name: `${name} 역할 삭제` })
+  await user.click(del)
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '삭제' }))
+}
+
+test('역할을 지우면 초점이 같은 자리의 다음 행 이름 링크로 간다 (WP-2577)', async () => {
+  const { user } = renderTwoCustomRoles(3)
+  await deleteRoleByClick(user, 'EDITOR')
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'EDITOR' })).not.toBeInTheDocument())
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('link', { name: 'VIEWER' })))
+})
+
+test('마지막 행을 지우면 초점이 앞 행 이름 링크로 간다 (WP-2577)', async () => {
+  const { user } = renderTwoCustomRoles(4)
+  await deleteRoleByClick(user, 'VIEWER')
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'VIEWER' })).not.toBeInTheDocument())
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('link', { name: 'EDITOR' })))
+})
