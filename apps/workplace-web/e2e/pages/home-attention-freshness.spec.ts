@@ -91,6 +91,11 @@ async function setup(page: Page) {
 
   // synthesis 위젯도 그리드 항목이라 레이아웃에 명시해야 dashboard-counts/attention 이 렌더된다.
   await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['synthesis', 'my_tasks']))
+  // 「오늘 마감」은 서버(워크스페이스) 오늘로 센다(WP-2564) — 공통 모킹의 고정 today(2026-01-02) 대신 이 테스트의 오늘로 맞춘다.
+  await mockApi(page, 'GET', '/api/v1/me/overview/today', {
+    yesterday: todayKey(), yesterdayCompleted: 0, yesterdayCompletedWithAi: 0, yesterdayCompletedOnTime: 0, yesterdayCreated: 0,
+    today: todayKey(), overdue: 0, oldestOverdueDays: null, dueToday: 1, waiting: 0,
+  })
 }
 
 test('합성 신선도 — 마감일을 지우면 "오늘 마감" KPI 가 즉시 0건이 된다 (my-issue-dues 무효화)', { tag: '@flow' }, async ({
