@@ -8,6 +8,7 @@ import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { expect, test } from 'vitest'
 
+import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 
 import { createPermissions, createRoleDetail } from '../../../e2e/factories/admin.factory'
@@ -170,4 +171,122 @@ test('커스텀 역할 설명이 255자를 넘으면 칸 아래 한국어 안내
 
   expect(await screen.findByText('역할 설명은 255자까지 쓸 수 있습니다', { exact: false })).toBeInTheDocument()
   await waitFor(() => expect(puts).toEqual([]))
+})
+
+// 조회 실패를 빈 목록으로 그리면 「역할이 없습니다」로 읽혀 역할이 사라진 것처럼 보인다 — 표 안 오류 안내로 구분한다(WP-2573).
+test('목록 조회가 실패하면 표에 오류 안내와 다시 시도를 보이고 빈 문구는 숨긴다 — 다시 시도 성공이면 목록 (WP-2573)', async () => {
+  let fail = true
+  const { user } = renderScreen(<RoleListPage />, {
+    path: '/settings/roles',
+    handlers: [http.get('/api/v1/roles', () => (fail ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json(ROLES)))],
+  })
+  const table = await screen.findByRole('table', { name: '역할 목록' })
+  expect(await within(table).findByText('역할을 불러오지 못했습니다')).toBeInTheDocument()
+  expect(within(table).queryByText('역할이 없습니다.')).not.toBeInTheDocument()
+  // 첫 조회 실패에도 토스트가 실패 한 번에 하나 뜬다(고정 id 중복 방지 자체는 StrictMode 가 없어 여기서 증명하지 않는다)
+  expect(await screen.findAllByText('역할 목록을 불러오는데 실패했습니다.')).toHaveLength(1)
+  fail = false
+  await user.click(within(table).getByRole('button', { name: '다시 시도' }))
+  expect(await screen.findByRole('link', { name: 'EDITOR' })).toBeInTheDocument()
+  expect(screen.queryByText('역할을 불러오지 못했습니다')).not.toBeInTheDocument()
+  // 오류 행이 사라져도 초점이 body 로 빠지지 않고 첫 역할 이름 링크로 간다
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('link', { name: 'USER' })))
+  // 성공한 목록과 모순되는 앞 실패 토스트는 닫힌다
+  await waitFor(() => expect(screen.queryByText('역할 목록을 불러오는데 실패했습니다.')).not.toBeInTheDocument())
+})
+
+test('다시 시도가 0건으로 성공하면 초점이 「역할 추가」 단추로 간다 (WP-2573)', async () => {
+  let fail = true
+  const { user } = renderScreen(<RoleListPage />, {
+    path: '/settings/roles',
+    handlers: [http.get('/api/v1/roles', () => (fail ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json([])))],
+  })
+  const table = await screen.findByRole('table', { name: '역할 목록' })
+  await within(table).findByText('역할을 불러오지 못했습니다')
+  fail = false
+  await user.click(within(table).getByRole('button', { name: '다시 시도' }))
+  expect(await screen.findByText('역할이 없습니다.')).toBeInTheDocument()
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '역할 추가' })))
+})
+
+test('먼저 낸 조회의 늦은 응답은 뒤에 낸 조회 결과를 덮지 않는다 (WP-2573)', async () => {
+  let gets = 0
+  const first = gate()
+  const { user } = renderScreen(<RoleListPage />, {
+    path: '/settings/roles',
+    handlers: [
+      http.get('/api/v1/roles', async () => {
+        gets += 1
+        if (gets === 1) {
+          await first.promise
+          return HttpResponse.json([ROLES[0]])
+        }
+        return HttpResponse.json(ROLES)
+      }),
+      http.post('/api/v1/roles', () => HttpResponse.json(ROLES[2], { status: 201 })),
+    ],
+  })
+  // 첫 조회가 끝나기 전에 역할을 만들어 두 번째 조회를 낸다
+  await user.click(await screen.findByRole('button', { name: '역할 추가' }))
+  const dialog = await screen.findByRole('dialog', { name: '새 역할 생성' })
+  await user.click(within(dialog).getByLabelText('역할 이름'))
+  await user.paste('EDITOR')
+  await user.click(within(dialog).getByRole('button', { name: '생성' }))
+  expect(await screen.findByRole('link', { name: 'EDITOR' })).toBeInTheDocument()
+  // 늦게 온 첫 응답(USER 하나)은 버린다
+  first.release()
+  await waitFor(() => expect(gets).toBe(2))
+  await new Promise((r) => setTimeout(r, 50))
+  expect(screen.getByRole('link', { name: 'EDITOR' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'ADMIN' })).toBeInTheDocument()
+})
+
+test('다시 시도도 실패하면 안내가 남고 빈 문구는 나오지 않는다 — 다시 부르는 동안에도 안내·초점이 남는다 (WP-2573)', async () => {
+  let calls = 0
+  const second = gate()
+  const { user } = renderScreen(<RoleListPage />, {
+    path: '/settings/roles',
+    handlers: [
+      http.get('/api/v1/roles', async () => {
+        calls += 1
+        if (calls === 2) await second.promise
+        return HttpResponse.json({ message: 'x' }, { status: 500 })
+      }),
+    ],
+  })
+  const table = await screen.findByRole('table', { name: '역할 목록' })
+  await within(table).findByText('역할을 불러오지 못했습니다')
+  await clickRetryAndExpectErrorKept(user, 'role-list-error', () => calls)
+  second.release()
+  await waitFor(() => expect(within(table).getByRole('button', { name: '다시 시도' })).not.toHaveAttribute('aria-busy'))
+  expect(within(table).getByText('역할을 불러오지 못했습니다')).toBeInTheDocument()
+  expect(within(table).queryByText('역할이 없습니다.')).not.toBeInTheDocument()
+})
+
+test('조회가 성공했는데 0건이면 빈 문구만 보인다 (WP-2573)', async () => {
+  renderScreen(<RoleListPage />, {
+    path: '/settings/roles',
+    handlers: [http.get('/api/v1/roles', () => HttpResponse.json([]))],
+  })
+  expect(await screen.findByText('역할이 없습니다.')).toBeInTheDocument()
+  expect(screen.queryByText('역할을 불러오지 못했습니다')).not.toBeInTheDocument()
+})
+
+test('목록이 보이는 상태에서 삭제 뒤 다시 불러오기가 실패하면 목록을 그대로 둔다 (WP-2573)', async () => {
+  let gets = 0
+  const { user } = renderScreen(<RoleListPage />, {
+    path: '/settings/roles',
+    handlers: [
+      http.get('/api/v1/roles', () => {
+        gets += 1
+        return gets === 1 ? HttpResponse.json(ROLES) : HttpResponse.json({ message: 'x' }, { status: 500 })
+      }),
+      http.delete('/api/v1/roles/3', () => new HttpResponse(null, { status: 204 })),
+    ],
+  })
+  await user.click(await screen.findByRole('button', { name: 'EDITOR 역할 삭제' }))
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '삭제' }))
+  expect(await screen.findByText('역할 목록을 불러오는데 실패했습니다.')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'USER' })).toBeInTheDocument()
+  expect(screen.queryByText('역할을 불러오지 못했습니다')).not.toBeInTheDocument()
 })
