@@ -1,7 +1,7 @@
 // #750: 노트 본문 이미지 노드뷰. /api/v1 경로는 blob objectURL 로 치환해 표시하고,
 // 외부 URL 은 브라우저에 그대로 맡긴다. 마크다운 본문에는 항상 원본 src 가 남는다
 // (objectURL 을 본문에 쓰면 새로고침 시 깨진다).
-// WP-2524: 사진마다 본문 대비 % 폭(attrs.width)을 갖는다. 선택된 사진에는 오른쪽 손잡이가 떠서 끌어 폭을 바꾼다.
+// WP-2524: 사진마다 본문 대비 % 폭(attrs.width)을 갖는다. 선택된 사진에는 손잡이가 떠서 끌어 폭을 바꾼다 — 손잡이는 오른쪽, 오른쪽 정렬 문단이면 고정점 반대편인 왼쪽이며 정렬을 따라간다.
 import { parseTextAlign, sanitizeImageWidth } from '@smart-workplace/wiki-editor-schema'
 import { NodeViewWrapper, type ReactNodeViewProps, useEditorState } from '@tiptap/react'
 import { type PointerEvent, useEffect, useRef, useState } from 'react'
@@ -47,7 +47,14 @@ function containerContentWidth(wrapper: HTMLElement): number {
 /** 사진을 담은 문단의 정규화된 textAlign — 위치를 못 구하거나 attr 가 없으면 null. Yjs 로 들어온 값은 파싱을 지나지 않아 parseTextAlign 으로 정규화한다. */
 function parentAlign(editor: ReactNodeViewProps['editor'], getPos: ReactNodeViewProps['getPos']): ReturnType<typeof parseTextAlign> {
   const pos = getPos()
-  return pos === undefined ? null : parseTextAlign(editor.state.doc.resolve(pos).parent.attrs.textAlign)
+  const doc = editor.state.doc
+  // 동료가 사진을 지우면 getPos 가 낡은 위치를 줄 수 있다 — 범위를 벗어나거나 resolve 가 던지면 null(기본 오른쪽 손잡이)로 둔다.
+  if (typeof pos !== 'number' || pos < 0 || pos > doc.content.size) return null
+  try {
+    return parseTextAlign(doc.resolve(pos).parent.attrs.textAlign)
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -76,6 +83,8 @@ function WikiImageHandles({
   const factor = dragFactor ?? dragFactorForAlign(align)
   // 오른쪽 정렬(factor -1)이면 손잡이는 왼쪽(고정점 반대편), 그 밖(없음·left·center)은 오른쪽.
   const edge = factor === -1 ? 'left' : 'right'
+  // Tailwind 4 는 소스에 통째로 적힌 클래스만 만든다 — `${edge}-1` 처럼 조립하지 않고 리터럴로 쓴다.
+  const edgeClass = edge === 'left' ? 'left-1' : 'right-1'
 
   // 언마운트 때 부모의 끌기 미리보기를 되돌린다.
   useEffect(() => () => onPreview(null), [onPreview])
@@ -141,12 +150,12 @@ function WikiImageHandles({
         onPointerUp={(e) => endDrag(e, true)}
         onPointerCancel={(e) => endDrag(e, false)}
         onLostPointerCapture={(e) => endDrag(e, false)}
-        className={`absolute ${edge}-1 top-1/2 h-10 w-2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-background bg-ring`}
+        className={`absolute ${edgeClass} top-1/2 h-10 w-2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-background bg-ring`}
       />
       {dragWidth !== null && (
         <span
           data-testid="wiki-image-width-label"
-          className={`pointer-events-none absolute bottom-1 ${edge}-1 rounded bg-foreground/80 px-1.5 py-0.5 text-xs text-background`}
+          className={`pointer-events-none absolute bottom-1 ${edgeClass} rounded bg-foreground/80 px-1.5 py-0.5 text-xs text-background`}
         >
           {dragWidth}%
         </span>
