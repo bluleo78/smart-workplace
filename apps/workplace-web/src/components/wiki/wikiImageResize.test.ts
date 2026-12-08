@@ -3,7 +3,7 @@
 import { markdownToDoc } from '@smart-workplace/wiki-editor-schema'
 import { Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { dragFactorForAlign, setImageWidth, widthPercentFromDrag } from './wikiImageResize'
 import { wikiRenderExtensions } from './wikiRenderExtensions'
@@ -49,8 +49,18 @@ describe('widthPercentFromDrag', () => {
 })
 
 describe('setImageWidth', () => {
+  // WP-2570 — 테스트마다 만든 편집기를 닫는다. 닫지 않으면 ProseMirror DOMObserver 타이머가
+  // jsdom 정리 뒤에 돌아 "document is not defined" 로 터진다.
+  const editors: Editor[] = []
+  afterEach(() => {
+    editors.splice(0).forEach((e) => {
+      if (!e.isDestroyed) e.destroy()
+    })
+  })
+
   function make(md: string) {
     const editor = new Editor({ extensions: wikiRenderExtensions(), content: markdownToDoc(md).toJSON() })
+    editors.push(editor)
     let pos = -1
     editor.state.doc.descendants((n, p) => {
       if (n.type.name === 'image') pos = p
