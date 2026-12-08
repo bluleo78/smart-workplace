@@ -48,7 +48,7 @@ export function OverviewDrawer({ yaml, graph, problems, readOnly, workflowName, 
       onClose={onClose}
     >
       <ProblemsSection problems={problems} graph={graph} readOnly={sectionReadOnly} yaml={yaml} savedYaml={savedYaml} workflowId={workflowId} projectKey={projectKey} onChange={onChange} onSelectProblem={onSelectProblem} onAddAskPath={onAddAskPath} />
-      <RolesSection yaml={yaml} graph={graph} savedYaml={savedYaml} workflowId={workflowId} readOnly={readOnly} projectKey={projectKey} onChange={onChange} />
+      <RolesSection yaml={yaml} graph={graph} problems={problems.problems} savedYaml={savedYaml} workflowId={workflowId} readOnly={readOnly} projectKey={projectKey} onChange={onChange} />
     </DrawerShell>
   )
 }

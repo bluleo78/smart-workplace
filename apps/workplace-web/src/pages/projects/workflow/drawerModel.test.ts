@@ -4,7 +4,7 @@ import * as yamlLib from 'yaml'
 import type { WorkflowProblem } from '@/lib/workflows'
 
 import {
-  addedKeys, askFixFor, askTarget, decisionNeedsYaml, fieldTab, formatStay, instructionPreview, nextOutcomeName, nodeProblemLevels, placeNodeProblems, problemField,
+  addedKeys, askFixFor, askTarget, assignmentMissingRoleKeys, decisionNeedsYaml, fieldTab, formatStay, instructionPreview, nextOutcomeName, nodeProblemLevels, placeNodeProblems, problemField,
   problemsForNode, problemTargetNode, sameKeys, toggleIn, worstLevel,
 } from './drawerModel'
 import { parseWorkflowGraph, readNodeDetail } from './graphYaml'
@@ -489,5 +489,31 @@ describe('트리거 문제 칸(WP-2182)', () => {
   })
   it('otherStartCodes_stayOnStartSteps', () => {
     expect(problemField({ code: 'START_ISSUE_TYPE_UNKNOWN', line: 5, nodeKey: null }, Y).field).toBe('startSteps')
+  })
+})
+
+// 역할 절이 오류 색을 칠할 역할 — 서버가 roles.<키> 자리에 낸 ASSIGNMENT_MISSING 만 고른다(WP-2572 리뷰 후속)
+describe('assignmentMissingRoleKeys', () => {
+  const Y = `schema: genia/workflow@1
+name: 흐름
+roles:
+  dev: { name: 개발자 }
+  asker:
+    name: 질문자
+nodes:
+  build: { type: agent_task, name: 개발, role: dev }
+`
+  const p = (code: string, line: number, column = 3): WorkflowProblem => ({ severity: 'ERROR', code, message: '', line, column, nodeKey: 'build' })
+  it('roleKeyPosition_givesRoleKey', () => {
+    expect([...assignmentMissingRoleKeys([p('ASSIGNMENT_MISSING', 4), p('ASSIGNMENT_MISSING', 5)], Y)]).toEqual(['dev', 'asker'])
+  })
+  it('otherCodesAndNonRoleLines_ignored', () => {
+    expect(assignmentMissingRoleKeys([p('ASSIGNMENT_NO_ACTIVE', 4), p('ASSIGNMENT_MISSING', 8), p('ASSIGNMENT_MISSING', 99)], Y).size).toBe(0)
+  })
+  it('flowStyleRoles_pickKeyByColumn', () => {
+    const flow = 'schema: genia/workflow@1\nroles: { dev: { name: 개발 }, asker: { name: 질문 } }\n'
+    // 문제 칸이 asker 키 시작이면 asker, dev 키 자리면 dev
+    expect([...assignmentMissingRoleKeys([p('ASSIGNMENT_MISSING', 2, flow.split('\n')[1].indexOf('asker') + 1)], flow)]).toEqual(['asker'])
+    expect([...assignmentMissingRoleKeys([p('ASSIGNMENT_MISSING', 2, 10)], flow)]).toEqual(['dev'])
   })
 })

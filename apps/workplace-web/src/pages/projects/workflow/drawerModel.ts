@@ -3,7 +3,7 @@
  * React 를 모르는 함수만 두어 vitest 로 바로 지킨다.
  */
 import { toast } from 'sonner'
-import { type Document, isMap, isSeq, LineCounter, parseDocument } from 'yaml'
+import { type Document, isMap, isScalar, isSeq, LineCounter, parseDocument } from 'yaml'
 
 import type { WorkflowProblem } from '@/lib/workflows'
 
@@ -197,6 +197,29 @@ function parsedForLines(yaml: string): { doc: Document; lc: LineCounter; lineCou
     lastParsed = { yaml, doc: parseDocument(yaml, { lineCounter: lc }), lc, lineCount: yaml.split('\n').length }
   }
   return lastParsed
+}
+
+/**
+ * 서버가 「지정된 사람이 없어 게시를 막는다」(ASSIGNMENT_MISSING)고 낸 역할 키들(WP-2572 리뷰 후속) — 서버는 그 문제를 roles.<키> 자리(줄·칸)에 단다.
+ * 역할 절은 이 집합으로 「지정된 사람이 없습니다」를 오류 색으로 칠한다 — 어떤 쓰임이 게시를 막는지 화면이 따로 셈하지 않고 서버 판정을 따른다.
+ * 흐름 표기(`roles: { dev: …, asker: … }`)는 한 줄에 역할이 여럿이라 줄만으로는 못 가른다 — 그 줄의 역할 키 중 문제 칸에서
+ * 가장 가까운 앞쪽 키(칸이 키 시작과 같으면 그 키)를 고른다.
+ */
+export function assignmentMissingRoleKeys(problems: readonly WorkflowProblem[], yaml: string): Set<string> {
+  const keys = new Set<string>()
+  const missing = problems.filter((p) => p.code === 'ASSIGNMENT_MISSING')
+  if (missing.length === 0) return keys
+  const { doc, lc } = parsedForLines(yaml)
+  const roles = doc.get('roles', true)
+  if (!isMap(roles)) return keys
+  // 역할 키마다 키가 시작하는 줄·칸(1부터)
+  const at = roles.items.flatMap(({ key }) => (isScalar(key) && key.range ? [{ key: String(key.value), ...lc.linePos(key.range[0]) }] : []))
+  for (const p of missing) {
+    const onLine = at.filter((r) => r.line === p.line)
+    const hit = onLine.filter((r) => r.col <= p.column).at(-1) ?? onLine[0]
+    if (hit) keys.add(hit.key)
+  }
+  return keys
 }
 
 /**

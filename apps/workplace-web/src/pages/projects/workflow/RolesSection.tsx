@@ -6,11 +6,11 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { cn } from '@/lib/utils'
-import { type AssignmentEntry, type AssignmentKind, type AssignmentUser, useIsAssignmentSaving, useUpdateAssignment, useWorkflowAssignments, type WorkflowAssignments } from '@/lib/workflows'
+import { type AssignmentEntry, type AssignmentKind, type AssignmentUser, useIsAssignmentSaving, useUpdateAssignment, useWorkflowAssignments, type WorkflowAssignments, type WorkflowProblem } from '@/lib/workflows'
 
 import { activeIds, canAssign, entryOf, inactiveNames, isAgentMember, leftNotice, type MemberInfo, mergeIds, notMovedLeftNotice, roleSummary, savedAssignableKeys } from './assignmentModel'
 import { CollapsibleRow } from './CollapsibleRow'
-import { applyOrRefuse } from './drawerModel'
+import { applyOrRefuse, assignmentMissingRoleKeys } from './drawerModel'
 import { DrawerSection } from './DrawerShell'
 import { addRole, readRoles, removeRole, type RoleEntry, type RoleUsage, roleUsages, updateRole, type WorkflowGraph } from './graphYaml'
 import { RoleMemberPicker } from './RoleMemberPicker'
@@ -67,10 +67,12 @@ export function AssigneeChip({ user, isAgent, onRemove, removeDisabled = false }
  * 공백뿐이면 이전 이름으로 되돌리고 YAML 은 건드리지 않는다(역할 이름은 비울 수 없다).
  * 구성원(담당)은 YAML 이 아니라 서버 지정표가 원본이다 — 더하기·빼기는 id 로 바로 저장하고 YAML(onChange)은 부르지 않는다.
  */
-function RoleRow({ role, usage, yaml, readOnly, projectKey, open, onOpenChange, onChange, entry, loadFailed, loading, busy, assignable, memberInfos, save }: {
+function RoleRow({ role, usage, missing, yaml, readOnly, projectKey, open, onOpenChange, onChange, entry, loadFailed, loading, busy, assignable, memberInfos, save }: {
   role: RoleEntry
   /** 이 역할을 쓰는 곳(RolesSection 이 YAML 을 한 번 훑어 모아 준다) */
   usage: RoleUsage
+  /** 서버가 이 역할에 「지정 없음 — 게시를 막는다」(ASSIGNMENT_MISSING)를 냈다 */
+  missing: boolean
   yaml: string
   readOnly: boolean
   projectKey: string
@@ -157,8 +159,9 @@ function RoleRow({ role, usage, yaml, readOnly, projectKey, open, onOpenChange, 
         {loadFailed && <p className="text-xs text-destructive">지정을 불러오지 못했습니다</p>}
         {!loadFailed && !loading && !assignable && <p className="text-xs text-muted-foreground">초안 저장 뒤 지정</p>}
         {left.length > 0 && <p className="text-xs text-warning-text">프로젝트를 나간 사람이 있습니다 — 저장하면 빠집니다</p>}
-        {/* 쓰이는 역할에 아무도 없으면 서버가 게시를 막는 오류(ASSIGNMENT_MISSING)라 오류 색, 안 쓰이면 경고 색(WP-2572) */}
-        {!loadFailed && assignable && users.length === 0 && <p className={cn('text-xs', inUse ? 'text-destructive' : 'text-warning-text')}>지정된 사람이 없습니다</p>}
+        {/* 서버가 게시를 막는 오류(ASSIGNMENT_MISSING)를 낸 역할만 오류 색, 그 밖(안 쓰이거나 ask·조건에만 쓰이는 역할)은 경고 색(WP-2572) —
+            어떤 쓰임이 게시를 막는지는 서버 판정을 따르고 화면이 다시 세지 않는다(리뷰 후속) */}
+        {!loadFailed && assignable && users.length === 0 && <p className={cn('text-xs', missing ? 'text-destructive' : 'text-warning-text')}>지정된 사람이 없습니다</p>}
       </div>
       <div className="space-y-1">
         <span className="text-xs text-muted-foreground">쓰는 노드</span>
@@ -246,10 +249,12 @@ function UnusedNodeRow({ entry, label, readOnly, busy, onClear }: {
  * 없는 새 역할은 서버가 아직 모르므로 「초안 저장 뒤 지정」. 쓰는 노드·시작 단계·assignTo 가 있는 역할은 삭제를 막는다.
  * 펼침 상태는 여기서 든다 — 「+ 역할」로 더한 줄을 펼친 채 보이려고.
  */
-export function RolesSection({ yaml, graph, savedYaml, workflowId, readOnly, projectKey, onChange }: {
+export function RolesSection({ yaml, graph, problems, savedYaml, workflowId, readOnly, projectKey, onChange }: {
   yaml: string
   /** 부모가 파싱해 둔 그래프 — 「쓰이지 않는 지정」 노드 줄의 이름·지금 방식을 여기서 읽는다(YAML 을 다시 파싱하지 않게) */
   graph: WorkflowGraph
+  /** 서버 검사 문제 — 「지정된 사람이 없습니다」를 오류 색으로 칠할 역할(ASSIGNMENT_MISSING)을 여기서 고른다 */
+  problems: readonly WorkflowProblem[]
   /** 서버에 저장된 초안 YAML — 지정 가능한 키 판정 */
   savedYaml: string | undefined
   workflowId: number
@@ -260,6 +265,7 @@ export function RolesSection({ yaml, graph, savedYaml, workflowId, readOnly, pro
   const roles = useMemo(() => readRoles(yaml), [yaml])
   // 사용처 계산은 YAML 전체를 훑으므로 yaml 이 바뀔 때만 한 번 다시 한다(모든 줄이 나눠 쓴다)
   const usages = useMemo(() => roleUsages(yaml), [yaml])
+  const missingKeys = useMemo(() => assignmentMissingRoleKeys(problems, yaml), [problems, yaml])
   const saved = useMemo(() => savedAssignableKeys(savedYaml), [savedYaml])
   const members = useProjectMembers(projectKey)
   const assignments = useWorkflowAssignments(workflowId)
@@ -299,7 +305,7 @@ export function RolesSection({ yaml, graph, savedYaml, workflowId, readOnly, pro
       <div className="space-y-2">
         {roles.map((role) => (
           <RoleRow
-            key={role.key} role={role} usage={usages.get(role.key) ?? NO_USAGE} yaml={yaml} readOnly={readOnly} projectKey={projectKey}
+            key={role.key} role={role} usage={usages.get(role.key) ?? NO_USAGE} missing={missingKeys.has(role.key)} yaml={yaml} readOnly={readOnly} projectKey={projectKey}
             open={openKeys.has(role.key)} onOpenChange={(o) => setOpen(role.key, o)} onChange={onChange}
             entry={entryOf(view, 'ROLE', role.key)} loadFailed={assignments.isError} loading={assignments.isPending} busy={saving}
             assignable={view !== undefined && canAssign('ROLE', role.key, saved, view)}
