@@ -3,6 +3,7 @@ import { fireEvent, screen } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
+import { startRowDrag } from '@/test/kits/mail/mailDrag'
 import { renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
 import { mockViewport } from '@/test/viewport'
 
@@ -20,4 +21,12 @@ test('터치 셸에는 행 체크박스가 없고 Ctrl 클릭으로도 막대가
   expect(screen.queryByTestId('mail-row-select-10')).not.toBeInTheDocument()
   fireEvent.click(row, { ctrlKey: true })
   expect(screen.queryByTestId('mail-selection-count')).not.toBeInTheDocument()
+})
+
+// WP-2542 끌어 옮기기는 데스크톱만 — 터치 셸 행에는 끌기 리스너가 없어 끌어도 칩이 뜨지 않는다.
+test('터치 셸에서는 행을 끌어도 칩이 뜨지 않는다', async () => {
+  renderMail('/mail/1', { handlers: [BELL, COUNTS, OPEN], messages: [summary({ id: 10 }), summary({ id: 11 })] })
+  const row = await screen.findByTestId('mail-row-10')
+  await startRowDrag(row)
+  expect(screen.queryByTestId('mail-drag-overlay')).not.toBeInTheDocument()
 })
