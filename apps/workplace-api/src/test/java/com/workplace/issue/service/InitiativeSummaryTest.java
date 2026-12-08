@@ -323,6 +323,21 @@ class InitiativeSummaryTest extends IntegrationTestBase {
         .andExpect(status().isNotFound());
   }
 
+  /** 리뷰 후속(PR #2354): 잘못된 커서보다 권한·유형 확인이 먼저다 — 커서 400 이 원래 거절을 가리지 않는다. */
+  @Test
+  void badCursorDoesNotMaskAccessOrTypeRejection() throws Exception {
+    String bad = "?cursor=not-a-valid-cursor";
+    mvc.perform(
+            get(path(cla, e1, "initiative-open-issues") + bad)
+                .header("Authorization", bearer(owner)))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("이니셔티브가 아닙니다"));
+    mvc.perform(
+            get(path(cla, e1, "initiative-open-issues") + bad)
+                .header("Authorization", bearer(memberP)))
+        .andExpect(status().isNotFound());
+  }
+
   @Test
   void jsonShape() throws Exception {
     mvc.perform(
