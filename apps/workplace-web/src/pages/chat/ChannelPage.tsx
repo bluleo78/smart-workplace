@@ -104,7 +104,10 @@ export default function ChannelPage() {
   // useMemo — 같은 조회 결과면 같은 배열(WP-2543): 목록 훅이 이 화면이 다시 그려질 때마다 새로 돌지 않게.
   const messages = useMemo(() => data?.pages.flatMap((p) => p.items) ?? [], [data])
   // 메시지 링크(?message) — 그 메시지까지 거슬러 올라가 강조한다(WP-1236). 스레드 답글이 아니면 진입 앵커도 그 메시지다.
-  const messageAnchor = useConversationLinkJump(messagesQuery)
+  // 메시지 행을 다 그렸는지(WP-2550) — 긴 대화를 열 때 행을 나눠 그리는 동안 이전 불러오기·링크 이동을 미룬다.
+  // 화면은 대화마다 key 로 다시 마운트되므로(App.tsx KeyedByParam) 대화를 바꾸면 false 에서 다시 시작한다.
+  const [rowsComplete, setRowsComplete] = useState(false)
+  const messageAnchor = useConversationLinkJump(messagesQuery, rowsComplete)
   const { data: channelMembers } = useChannelMembers(channelId)
   const { data: agentCandidates } = useMentionAgents()
   const aiAvailable = useAiAvailable()
@@ -185,6 +188,9 @@ export default function ChannelPage() {
       <CatchupSummarizeButton onClick={() => setCatchupManual(true)} />
     </div>
   ) : null
+  // 진입 앵커(WP-2550) — 링크 메시지 > 미읽음 구분선 > 캐치업 카드·버튼. 앵커가 있으면 그 행을 바로 찾아가야 하고 최신 행이 먼저 보이면
+  // 안 되므로(최신 행이 보이면 자동 읽음 처리돼 캐치업이 무의미해진다, WP-256) 스크롤 앵커와 나눠 그리기 끄기가 같은 값을 쓴다.
+  const entryAnchor = messageAnchor ?? chatEntryAnchor(unreadDividerBeforeId, catchupSlot != null)
 
   // user 가 없으면 작성 비활성 대비 기본값. 정상 흐름에선 ProtectedRoute 가 user 를 보장한다.
   const me = user
@@ -255,12 +261,16 @@ export default function ChannelPage() {
           )}
           <MessageScrollArea
             depKey={`${messages.length}:${messages[0]?.id ?? 0}`}
-            initialAnchor={messageAnchor ?? chatEntryAnchor(unreadDividerBeforeId, catchupSlot != null)}
+            initialAnchor={entryAnchor}
             // 맨 위로 올리면 앞 페이지를 받아 붙인다(WP-1471) — 링크 점프(useConversationLinkJump)와 같은 무한 조회를 공유한다.
             older={messagesQuery}
+            contentReady={rowsComplete}
           >
             <MessageList
               messages={messages}
+              // 앵커(링크·미읽음 구분선·캐치업 카드)가 있으면 그 행을 바로 찾아가야 하므로 나눠 그리지 않는다(WP-2550).
+              progressive={entryAnchor == null}
+              onRowsComplete={setRowsComplete}
               linkDm={false}
               // 첫 조회 전엔 첨부 뷰어 열림 표식을 지우지 않는다(새로고침 뒤 다시 열기, WP-279).
               ready={messagesLoaded}

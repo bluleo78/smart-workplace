@@ -170,9 +170,12 @@ test.describe('이전 메시지 위로 스크롤 로딩 (WP-1471)', { tag: '@lay
     );
     await page.goto(`/chat/channels/${CHANNEL_ID}`);
     await expect(page.getByTestId(`message-${NEWEST}`)).toBeInViewport();
+    // 진입 때 끝 행부터 나눠 그리므로(WP-2550) 1페이지를 다 그린 뒤에 올린다 — 그리는 중에 맨 위로 올리면 위에 행이 붙어
+    // sentinel 이 화면 밖으로 밀려 앞 페이지 요청이 나가지 않는다.
+    await expect(page.getByTestId(`message-${PAGE1_OLDEST}`)).toBeAttached();
 
     await scrollToTop(page);
-    const retry = page.getByRole('button', { name: '이전 메시지를 불러오지 못했습니다 — 다시 시도' });
+    const retry =page.getByRole('button', { name: '이전 메시지를 불러오지 못했습니다 — 다시 시도' });
     // 첫 실패 뒤에 재시도 타이머가 걸리므로, 버튼이 보일 때까지 시계를 1초씩 당긴다.
     await expect(async () => {
       await page.clock.fastForward(1_000);

@@ -8,6 +8,7 @@ import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import type { LoadMoreQuery } from '@/hooks/useLoadMoreSentinel'
 import { useStickToBottom } from '@/hooks/useStickToBottom'
 import type { EntryAnchor } from '@/lib/chatEntryAnchor'
+import { isSentinelEnabled } from '@/lib/sentinelEnabled'
 
 // 이전 메시지 무한 조회 — useChannelMessages 결과를 그대로 넘길 수 있는 모양.
 type OlderMessagesQuery = LoadMoreQuery &
@@ -22,15 +23,20 @@ interface MessageScrollAreaProps {
   anchorPending?: boolean
   // 이전 메시지(앞 페이지) 무한 조회 — 주면 맨 위로 올렸을 때 앞 페이지를 받아 위에 붙인다(WP-1471). 없으면 로더 없음.
   older?: OlderMessagesQuery
+  // 메시지 행을 다 그렸는지(WP-2550) — false 면 위쪽 sentinel 을 끈다. 행을 나눠 그리는 동안 scrollHeight 가 커져
+  // sentinel 이 화면 안에 들어오면 앞 페이지를 불필요하게 받기 때문이다. 기본 true(나눠 그리지 않는 화면은 그대로).
+  contentReady?: boolean
   children: ReactNode
 }
 
-export function MessageScrollArea({ depKey, initialAnchor, anchorPending, older, children }: MessageScrollAreaProps) {
+export function MessageScrollArea({ depKey, initialAnchor, anchorPending, older, contentReady = true, children }: MessageScrollAreaProps) {
   // 최초 위치 잡기(앵커 스크롤 또는 하단 이동)가 끝났는지 — 이 뒤에만 위쪽 sentinel 을 켠다.
   // 첫 렌더(scrollTop 0)·앵커 대기 중에 켜면 sentinel 이 화면(여유 200px) 안이라 앞 페이지를 줄줄이 받는다.
   const [positioned, setPositioned] = useState(false)
   const markPositioned = useCallback(() => setPositioned(true), [])
-  const stickRef = useStickToBottom(depKey, undefined, initialAnchor, anchorPending, markPositioned)
+  // 행을 다 그렸는지도 하단 고정 트리거에 넣는다(WP-2550) — 나눠 그리기가 끝나면 최초 위치 잡기를 한 번 더 돌려, 첫 묶음이 화면을
+  // 못 채워 확정이 미뤄진 경우도 여기서 확정한다(안 그러면 뒤늦은 메시지·앞 페이지 도착 때 위로 올려 읽던 사람이 바닥으로 끌려간다).
+  const stickRef = useStickToBottom(`${String(depKey)}:${contentReady}`, undefined, initialAnchor, anchorPending, markPositioned)
 
   // 스크롤 컨테이너 요소 — sentinel 의 IntersectionObserver root 로 쓰려고 state 로도 잡는다.
   // root 가 null 이면 뷰포트로 떨어져 rootMargin 이 컨테이너 클리핑에 먹힌다(WP-94) → 요소가 생기기 전엔 sentinel 을 끈다.
@@ -46,7 +52,7 @@ export function MessageScrollArea({ depKey, initialAnchor, anchorPending, older,
 
   const pageCount = older?.data?.pages.length ?? 0
   const hasOlder = !!older?.hasNextPage
-  const sentinelEnabled = !!older && !!container && positioned && pageCount > 0
+  const sentinelEnabled = isSentinelEnabled({ hasOlder: !!older, hasContainer: !!container, positioned, pageCount, contentReady })
 
   // ── 앞 페이지가 붙을 때 보던 위치 보존 ──
   // 바닥에서의 거리(scrollHeight - scrollTop)를 기억해 두었다가, 페이지 수가 늘면 같은 거리로 되돌린다.
