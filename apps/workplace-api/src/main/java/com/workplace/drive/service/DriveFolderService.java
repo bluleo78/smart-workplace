@@ -187,11 +187,17 @@ public class DriveFolderService {
    * 폴더 항목 한 페이지(WP-352). limit 이 null 이면 페이지 없이 전체를 돌려줘 기존 호출(웹 브라우즈)이 그대로 동작한다. limit 이 있으면 폴더
    * 먼저·파일 다음(각각 이름순)인 합본 순서에서 offset 부터 limit 개를 돌려준다 — 폴더 구간과 파일 구간의 경계를 폴더 수로 계산해 한 페이지가 두 구간에 걸칠
    * 수 있다. 더 있는지는 호출자가 limit+1 을 요청해 확인한다.
+   *
+   * <p>parentId 가 있으면 그 폴더가 이 공간에 있고 휴지통이 아닐 때만 조회한다 — 아니면 폴더 없음(404)이다(WP-2576).
    */
   @Transactional(readOnly = true)
   public DriveItemListResponse listItems(
       long callerId, long spaceId, Long parentId, Integer limit, Integer offset) {
     perms.requireRole(spaceId, callerId, "VIEWER");
+    // WP-2576: 없거나 지워졌거나 이 공간에 없는 폴더를 부모로 주면 200 빈 목록 대신 404 — 화면이 빈 폴더로 오인하지 않고 「찾을 수 없음」을 보이게 한다.
+    if (parentId != null && folders.findNameInSpace(spaceId, parentId).isEmpty()) {
+      throw new DriveFolderNotFoundException(parentId);
+    }
     if (limit == null) {
       return withStars(
           callerId,

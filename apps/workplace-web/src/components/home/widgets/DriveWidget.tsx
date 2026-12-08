@@ -5,8 +5,9 @@ import { EmptyState } from '@/components/layout/EmptyState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useDriveItems } from '@/hooks/queries/useDriveItems'
 import { useDriveSpaces } from '@/hooks/queries/useDriveSpaces'
+import { isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { driveSpaceTypeLabel } from '@/lib/driveSpaces'
-import { showsLoadError } from '@/lib/queryFailure'
+import { showsLoadError, useFailureKindWithoutData } from '@/lib/queryFailure'
 import type { DriveSpace } from '@/types/drive'
 
 import { WidgetError } from './WidgetError'
@@ -30,6 +31,10 @@ export default function DriveWidget({
   // 두 훅 항상 호출 — enabled 로 제어(React hooks 규칙 준수).
   const spaces = useDriveSpaces({ enabled: !previewData })
   const items = useDriveItems(spaceId, folderId)
+
+  // 폴더가 지워졌거나 볼 수 없어 404·403 이면 다시 시도로 풀리지 않으므로 안내만 보인다(WP-2576).
+  // 다시 부르는 동안 안내가 바뀌지 않게 훅으로 판정을 잇는다 — 훅이라 early return 앞에 둔다.
+  const folderGone = useFailureKindWithoutData(items, `${spaceId ?? ''}:${folderId ?? ''}`, isNotFoundOrForbiddenError) === true
 
   // spaceId 존재 여부에 따라 사용할 쿼리 결과 선택.
   const isSpaceMode = spaceId === undefined
@@ -87,6 +92,15 @@ export default function DriveWidget({
   }
 
   // 아이템 목록 모드(spaceId 지정).
+  if (folderGone) {
+    return (
+      <WidgetFrame title="드라이브">
+        <p className="py-4 text-center text-sm text-muted-foreground" data-testid="drive-folder-gone">
+          폴더를 찾을 수 없습니다
+        </p>
+      </WidgetFrame>
+    )
+  }
   if (showsLoadError(items)) {
     return (
       <WidgetFrame title="드라이브">
