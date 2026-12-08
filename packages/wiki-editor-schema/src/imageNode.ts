@@ -13,14 +13,41 @@ const imageBlockApplied = new WeakSet<MarkdownIt>()
 
 /** 줄 전체가 `<img …>` 태그 하나뿐인 줄 — 앞뒤 공백만 허용. */
 const LONE_IMG_LINE = /^\s*<img\s[^<>]*>\s*$/i
-/** img 태그 안의 width 속성 값 — 큰따옴표·작은따옴표·따옴표 없음(parseHTML 이 받는 형식과 같게). */
-const IMG_WIDTH_ATTR = /\swidth=(?:"([^"]*)"|'([^']*)'|([^\s"'<>=`]+))/i
+/** `<img` 바로 뒤가 공백인 태그 시작 — 속성 읽기는 이 뒤부터 한다. */
+const IMG_OPEN = /<img(?=\s)/i
+/**
+ * img 태그 안의 조각 하나 — 속성 `이름[=값]`(값은 큰따옴표·작은따옴표·따옴표 없음, parseHTML 이 받는 형식과 같게)이거나,
+ * 속성으로 읽을 수 없는 조각(따옴표 없는 값 속 `'`, 홀로 있는 `/` 등)은 다음 공백까지 건너뛴다(이때 1번 그룹이 비어 있다).
+ * sticky(y) 라 직전 조각이 끝난 자리에서 이어 읽는다 — 따옴표 값 안의 글자는 이름으로 읽히지 않는다.
+ */
+const IMG_TOKEN = /(?:\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>=`]+)))?|\s*\S+)/iy
+
+/**
+ * img 태그에서 width 속성(이름 대소문자 무시)의 값을 돌려준다. 없으면 null.
+ * 왜: 정규식으로 태그 전체에서 `\swidth=` 를 찾으면 alt="set width=big" 같은 값 속 글자를 속성으로 오인해 % 폭 줄 판정이 빗나갔다(WP-2562).
+ * 어떻게: 태그 이름 뒤부터 조각을 앞에서 차례로 읽어 값은 통째로 건너뛴다(DOMParser 없이 — collab 서버는 DOM 이 없다).
+ * 읽을 수 없는 조각도 건너뛰고 이어 읽어 뒤의 정상 width 를 놓치지 않는다.
+ * 폭이 여러 번이면 HTML 처럼 첫 속성이 이긴다. 모듈 상수 정규식의 lastIndex 를 쓰므로 재진입하지 않는다.
+ */
+function imgWidthAttr(tag: string): string | null {
+  const open = IMG_OPEN.exec(tag)
+  if (!open) return null
+  let pos = open.index + open[0].length
+  while (pos < tag.length) {
+    IMG_TOKEN.lastIndex = pos
+    const m = IMG_TOKEN.exec(tag)
+    if (!m) break
+    if (m[1]?.toLowerCase() === 'width') return m[2] ?? m[3] ?? m[4] ?? ''
+    pos = IMG_TOKEN.lastIndex
+  }
+  return null
+}
 
 /** 이 PR 이 쓰는 형식(`<img … width="N%">` 단독 줄, N 은 sanitizeImageWidth 가 받는 값)인지. 폭 없는 옛 `<img>` 줄은 해당하지 않는다. */
 function isLonePercentWidthImg(line: string): boolean {
   if (!LONE_IMG_LINE.test(line)) return false
-  const m = IMG_WIDTH_ATTR.exec(line)
-  return m !== null && sanitizeImageWidth(m[1] ?? m[2] ?? m[3]) !== null
+  const width = imgWidthAttr(line)
+  return width !== null && sanitizeImageWidth(width) !== null
 }
 
 /** HTML 속성값의 줄바꿈(\r\n·\n·\r)을 공백 하나로 — 표 행은 한 줄이라 줄바꿈이 있으면 행이 끊긴다. */

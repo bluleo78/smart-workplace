@@ -73,6 +73,13 @@ function mockLayout() {
   }
 }
 
+/** 손잡이를 from 에서 눌러 to 까지 끈다. release 가 false 면 놓지 않는다. */
+function dragHandle(handle: HTMLElement, from: number, to: number, opts: { release?: boolean } = {}) {
+  fireEvent.pointerDown(handle, { clientX: from, pointerId: 1 })
+  fireEvent.pointerMove(handle, { clientX: to, pointerId: 1 })
+  if (opts.release ?? true) fireEvent.pointerUp(handle, { clientX: to, pointerId: 1 })
+}
+
 describe('WikiImageNodeView 폭 표시', () => {
   it('width 50 이면 감싸개가 50% 폭이고 img 는 감싼 폭을 채운다', async () => {
     await mount(IMG_50)
@@ -116,8 +123,7 @@ describe('WikiImageNodeView 손잡이', () => {
     select(ed)
     mockLayout()
     const handle = screen.getByTestId('wiki-image-handle-right')
-    fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 })
-    fireEvent.pointerMove(handle, { clientX: 196, pointerId: 1 })
+    dragHandle(handle, 100, 196, { release: false })
     expect((screen.getByTestId('wiki-image').parentElement as HTMLElement).style.width).toBe('62%')
     act(() => {
       ed.setEditable(false)
@@ -143,8 +149,7 @@ describe('WikiImageNodeView 끌기', () => {
     mockLayout()
 
     const handle = screen.getByTestId('wiki-image-handle-right')
-    fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 })
-    fireEvent.pointerMove(handle, { clientX: 196, pointerId: 1 })
+    dragHandle(handle, 100, 196, { release: false })
     expect(screen.getByTestId('wiki-image-width-label')).toHaveTextContent('62%')
     expect(imageWidth(ed)).toBe(50)
 
@@ -173,8 +178,7 @@ describe('WikiImageNodeView 끌기', () => {
     select(ed)
     mockLayout()
     const handle = screen.getByTestId('wiki-image-handle-right')
-    fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 })
-    fireEvent.pointerMove(handle, { clientX: 196, pointerId: 1 })
+    dragHandle(handle, 100, 196, { release: false })
     expect(screen.getByTestId('wiki-image-width-label')).toBeInTheDocument()
     fireEvent.pointerCancel(handle, { pointerId: 1 })
     expect(screen.queryByTestId('wiki-image-width-label')).toBeNull()
@@ -190,8 +194,7 @@ describe('WikiImageNodeView 끌기', () => {
     mockLayout()
     const before = ed.state.doc
     const handle = screen.getByTestId('wiki-image-handle-right')
-    fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 })
-    fireEvent.pointerMove(handle, { clientX: 101, pointerId: 1 })
+    dragHandle(handle, 100, 101, { release: false })
     expect(screen.queryByTestId('wiki-image-width-label')).toBeNull()
     fireEvent.pointerUp(handle, { clientX: 101, pointerId: 1 })
     expect(imageWidth(ed)).toBeNull()
@@ -203,8 +206,7 @@ describe('WikiImageNodeView 끌기', () => {
     select(ed)
     mockLayout()
     const handle = screen.getByTestId('wiki-image-handle-right')
-    fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 })
-    fireEvent.pointerMove(handle, { clientX: 196, pointerId: 1 })
+    dragHandle(handle, 100, 196, { release: false })
     expect(screen.getByTestId('wiki-image-width-label')).toHaveTextContent('62%')
     // 동료 편집 등으로 선택이 풀린다 — 손잡이가 언마운트돼 pointerup/cancel 이 오지 않는다.
     act(() => {
@@ -221,8 +223,7 @@ describe('WikiImageNodeView 끌기', () => {
     select(ed)
     mockLayout()
     const handle = screen.getByTestId('wiki-image-handle-right')
-    fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 })
-    fireEvent.pointerMove(handle, { clientX: 196, pointerId: 1 })
+    dragHandle(handle, 100, 196, { release: false })
     fireEvent.lostPointerCapture(handle, { pointerId: 1 })
     expect(screen.queryByTestId('wiki-image-width-label')).toBeNull()
     expect(imageWidth(ed)).toBe(50)
@@ -233,9 +234,7 @@ describe('WikiImageNodeView 끌기', () => {
     select(ed)
     mockLayout()
     const handle = screen.getByTestId('wiki-image-handle-right')
-    fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 })
-    fireEvent.pointerMove(handle, { clientX: 196, pointerId: 1 })
-    fireEvent.pointerUp(handle, { clientX: 196, pointerId: 1 })
+    dragHandle(handle, 100, 196)
     expect(imageWidth(ed)).toBe(62)
     expect(ed.state.selection).toBeInstanceOf(NodeSelection)
     expect(screen.getByTestId('wiki-image-handle-right')).toBeInTheDocument()
@@ -255,12 +254,17 @@ describe('WikiImageNodeView 정렬별 끌기', () => {
     return ed
   }
 
+  /** 선택을 유지한 채 첫 문단 정렬만 바꾼다 — 노드뷰는 다시 그려지지 않는다. */
+  function setAlign(ed: Editor, align: 'right' | null) {
+    act(() => {
+      ed.view.dispatch(ed.state.tr.setNodeAttribute(0, 'textAlign', align))
+    })
+  }
+
   it('왼쪽(기본): 오른쪽 손잡이, +96px 이면 400+96=496 → 62%', async () => {
     const ed = await mountAligned(null)
     const handle = screen.getByTestId('wiki-image-handle-right')
-    fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 })
-    fireEvent.pointerMove(handle, { clientX: 196, pointerId: 1 })
-    fireEvent.pointerUp(handle, { clientX: 196, pointerId: 1 })
+    dragHandle(handle, 100, 196)
     expect(imageWidth(ed)).toBe(62)
   })
 
@@ -268,9 +272,7 @@ describe('WikiImageNodeView 정렬별 끌기', () => {
     const ed = await mountAligned('center')
     expect(screen.queryByTestId('wiki-image-handle-left')).toBeNull()
     const handle = screen.getByTestId('wiki-image-handle-right')
-    fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 })
-    fireEvent.pointerMove(handle, { clientX: 148, pointerId: 1 })
-    fireEvent.pointerUp(handle, { clientX: 148, pointerId: 1 })
+    dragHandle(handle, 100, 148)
     expect(imageWidth(ed)).toBe(62)
   })
 
@@ -278,10 +280,52 @@ describe('WikiImageNodeView 정렬별 끌기', () => {
     const ed = await mountAligned('right')
     expect(screen.queryByTestId('wiki-image-handle-right')).toBeNull()
     const handle = screen.getByTestId('wiki-image-handle-left')
-    fireEvent.pointerDown(handle, { clientX: 100, pointerId: 1 })
-    fireEvent.pointerMove(handle, { clientX: 4, pointerId: 1 })
-    fireEvent.pointerUp(handle, { clientX: 4, pointerId: 1 })
+    dragHandle(handle, 100, 4)
     expect(imageWidth(ed)).toBe(62)
+  })
+
+  it('사진 선택 중 문단 정렬을 right 로 바꾸면 손잡이가 왼쪽으로 옮겨진다', async () => {
+    const ed = await mountAligned(null)
+    expect(screen.getByTestId('wiki-image-handle-right')).toBeTruthy()
+    setAlign(ed, 'right')
+    expect(screen.getByTestId('wiki-image-handle-left')).toBeTruthy()
+    expect(screen.queryByTestId('wiki-image-handle-right')).toBeNull()
+  })
+
+  it('정렬을 바꾼 뒤 왼쪽 손잡이를 왼쪽으로 끌면 커진다', async () => {
+    const ed = await mountAligned(null)
+    setAlign(ed, 'right')
+    mockLayout()
+    const handle = screen.getByTestId('wiki-image-handle-left')
+    dragHandle(handle, 100, 4)
+    expect(imageWidth(ed)).toBe(62)
+  })
+
+  it('끄는 중 문단 정렬이 바뀌어도 놓을 때까지 손잡이·라벨 쪽이 시작 때 그대로다', async () => {
+    const ed = await mountAligned(null)
+    const handle = screen.getByTestId('wiki-image-handle-right')
+    dragHandle(handle, 100, 196, { release: false })
+    setAlign(ed, 'right')
+    expect(screen.getByTestId('wiki-image-handle-right')).toBeTruthy()
+    expect(screen.queryByTestId('wiki-image-handle-left')).toBeNull()
+    expect(screen.getByTestId('wiki-image-width-label').className).toContain('right-1')
+    fireEvent.pointerUp(screen.getByTestId('wiki-image-handle-right'), { clientX: 196, pointerId: 1 })
+    expect(screen.getByTestId('wiki-image-handle-left')).toBeTruthy()
+  })
+
+  it('오른쪽 정렬이면 끄는 중 라벨도 왼쪽에 놓인다', async () => {
+    await mountAligned('right')
+    const handle = screen.getByTestId('wiki-image-handle-left')
+    dragHandle(handle, 100, 4, { release: false })
+    expect(screen.getByTestId('wiki-image-width-label').className).toContain('left-1')
+  })
+
+  it('정렬을 없음으로 되돌리면 다시 오른쪽', async () => {
+    const ed = await mountAligned('right')
+    expect(screen.getByTestId('wiki-image-handle-left')).toBeTruthy()
+    setAlign(ed, null)
+    expect(screen.getByTestId('wiki-image-handle-right')).toBeTruthy()
+    expect(screen.queryByTestId('wiki-image-handle-left')).toBeNull()
   })
 })
 
