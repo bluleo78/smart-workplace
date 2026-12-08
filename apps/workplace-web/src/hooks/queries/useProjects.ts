@@ -6,6 +6,7 @@ import { projectsApi } from '../../api/projects';
 import { fetchAllPages } from '../../lib/offsetPaging';
 import type { PageResponse } from '../../types/common';
 import type { CreateProjectRequest, ProjectResponse, UpdateProjectRequest } from '../../types/project';
+import { wikiKeys } from './wikiKeys';
 
 export const projectKeys = {
   all: ['projects'] as const,
@@ -91,6 +92,10 @@ export function useUpdateProject(key: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: projectKeys.detail(key) });
       qc.invalidateQueries({ queryKey: projectKeys.all });
+      // 서버가 같은 트랜잭션에서 프로젝트 노트 공간 이름을 따라 바꾸므로, 설정의 「노트 공간」 링크와
+      // 공간 목록이 재방문 없이 새 이름을 보이도록 이 프로젝트의 공간 쿼리와 목록만 무효화한다.
+      qc.invalidateQueries({ queryKey: wikiKeys.projectSpace(key) });
+      qc.invalidateQueries({ queryKey: wikiKeys.spaces() });
     },
   });
 }
