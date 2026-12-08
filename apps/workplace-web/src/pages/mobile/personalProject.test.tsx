@@ -128,6 +128,17 @@ test('개인 툴바 — 뷰·에픽 칩 없이 필터·그룹·검색·체크리
   expect(p.seen.savedViews).toBe(0)
 })
 
+// WP-2515: 모바일 툴바에서도 결과 건수 안내 영역이 그려진다(첫 진입은 비어 있다).
+test('모바일 개인 화면에도 결과 안내 live region 이 있다', async () => {
+  const p = stubPersonal()
+  renderMobileRoute('/projects/:key', <ProjectIssuesTab />, { path: `/projects/${KEY}`, handlers: p.handlers })
+  await screen.findByTestId('mobile-issue-toolbar')
+  const region = await screen.findByTestId('issue-result-status')
+  expect(region).toHaveAttribute('role', 'status')
+  expect(region).toHaveAttribute('aria-live', 'polite')
+  expect(region.textContent).toBe('')
+})
+
 test('그룹 시트 선택지는 없음·상태·우선순위 세 가지', async () => {
   const p = stubPersonal()
   const { user } = renderMobileRoute('/projects/:key', <ProjectIssuesTab />, { path: `/projects/${KEY}`, handlers: p.handlers })

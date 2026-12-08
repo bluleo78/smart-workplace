@@ -17,6 +17,7 @@ import { parseFilters, parseGroupBy, parseView, toClientGroupBy, withoutSort } f
 import { IssueBoardView } from '../components/IssueBoardView';
 import { IssueCreateDialog } from '../components/IssueCreateDialog';
 import { IssueFilterBar } from '../components/IssueFilterBar';
+import { IssueResultStatus } from '../components/IssueResultStatus';
 import { MobileIssueToolbar } from '../components/mobile/MobileIssueToolbar';
 import { ProjectStatusesGate } from '../components/ProjectStatusesGate';
 import type { IssueFilterBarOptions } from '../hooks/useIssueFilterControls';
@@ -126,6 +127,8 @@ export function PersonalProjectDetail({ project, workflowVisible = false }: { pr
             ) : (
               <IssueFilterBar projectKey={key} options={PERSONAL_FILTER_OPTIONS} />
             )}
+            {/* WP-2515: 검색·필터 결과 건수를 스크린리더에 알린다(모바일·데스크톱 공통). 개인 목록은 기본 범위 없이 filters 그대로 보여 주되 취소 상태는 숨기므로(PERSONAL_EXCLUDED) 같은 조건으로 센다. */}
+            <IssueResultStatus key={key} projectKey={key} filters={filters} applyDefaultScope={false} excludeStatuses={PERSONAL_EXCLUDED} />
           </div>
           <div ref={setScrollRoot} data-testid="personal-scroll" className="min-h-0 flex-1 overflow-y-auto">
             {/* 개인 화면 본문 — 전체폭. 좌우 여백은 헤더와 같은 페이지 여백(pageGutterClass) 축.
