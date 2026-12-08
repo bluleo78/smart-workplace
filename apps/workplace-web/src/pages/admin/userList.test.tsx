@@ -216,12 +216,12 @@ test('아이디는 이름 아래 보조 줄에 보이고, 이메일은 아이디
       ),
     ],
   })
-  const same = await screen.findByRole('button', { name: '사용자 같은값 상세 보기' })
+  const same = await screen.findByRole('row', { name: '사용자 같은값 상세 보기' })
   // 아이디·이메일 별도 열은 없다.
   expect(screen.queryByRole('columnheader', { name: '아이디' })).not.toBeInTheDocument()
   expect(screen.queryByRole('columnheader', { name: '이메일' })).not.toBeInTheDocument()
   expect(within(same).getByTestId('user-list-username')).toHaveTextContent(/^same@example\.com$/)
-  const diff = screen.getByRole('button', { name: '사용자 다른값 상세 보기' })
+  const diff = screen.getByRole('row', { name: '사용자 다른값 상세 보기' })
   expect(within(diff).getByTestId('user-list-username')).toHaveTextContent('diff · diff@example.com')
 })
 
@@ -240,8 +240,8 @@ test('구성원 행은 키보드 포커스 때 잘리지 않는 안쪽 2px 링�
       ),
     ],
   })
-  const same = await screen.findByRole('button', { name: '사용자 같은값 상세 보기' })
-  const diff = screen.getByRole('button', { name: '사용자 다른값 상세 보기' })
+  const same = await screen.findByRole('row', { name: '사용자 같은값 상세 보기' })
+  const diff = screen.getByRole('row', { name: '사용자 다른값 상세 보기' })
   // 바깥 링은 표 감싸개(overflow-x-auto)에 잘리므로 안쪽 링 + 기본 outline 끔이 함께 있어야 한다
   for (const row of [same, diff]) {
     expect(row).toHaveClass('focus-visible:ring-2', 'focus-visible:ring-inset', 'focus-visible:ring-ring', 'focus-visible:outline-none')
@@ -302,7 +302,7 @@ test('다음 페이지가 실패하면 받은 행은 남고 「다시 시도」�
       }),
     ],
   })
-  await screen.findByRole('button', { name: '사용자 구성원 1 상세 보기' })
+  await screen.findByRole('row', { name: '사용자 구성원 1 상세 보기' })
   expect(screen.getByTestId('user-list-total')).toHaveTextContent('총 52명')
   // 페이지 번호 버튼(1·2…) 대신 무한 스크롤.
   expect(screen.queryByRole('button', { name: '2' })).not.toBeInTheDocument()
@@ -310,7 +310,7 @@ test('다음 페이지가 실패하면 받은 행은 남고 「다시 시도」�
   intersect()
   const retry = await screen.findByRole('button', { name: '불러오지 못했습니다 — 다시 시도' })
   // 다음 페이지 실패가 이미 받은 행을 오류 화면으로 덮지 않는다(첫 페이지 실패만 오류 행).
-  expect(screen.getByRole('button', { name: '사용자 구성원 1 상세 보기' })).toBeInTheDocument()
+  expect(screen.getByRole('row', { name: '사용자 구성원 1 상세 보기' })).toBeInTheDocument()
   expect(screen.queryByText('데이터를 불러오는데 실패했습니다.')).not.toBeInTheDocument()
   // 실패 뒤엔 sentinel 이 다시 보여도 요청을 다시 보내지 않는다(실패 요청 무한 반복 방지).
   expect(secondRequests).toBe(1)
@@ -319,7 +319,7 @@ test('다음 페이지가 실패하면 받은 행은 남고 「다시 시도」�
 
   allowSecond = true
   await user.click(retry)
-  expect(await screen.findByRole('button', { name: '사용자 구성원 1002 상세 보기' })).toBeInTheDocument()
+  expect(await screen.findByRole('row', { name: '사용자 구성원 1002 상세 보기' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '불러오지 못했습니다 — 다시 시도' })).not.toBeInTheDocument()
 })
 
@@ -351,7 +351,7 @@ test('구성원 목록은 사람만(kind=HUMAN) 요청하고, 모두 사람이�
       }),
     ],
   })
-  await screen.findByRole('button', { name: '사용자 사람1 상세 보기' })
+  await screen.findByRole('row', { name: '사용자 사람1 상세 보기' })
   expect(kinds).toEqual(['HUMAN'])
   expect(screen.queryByRole('columnheader', { name: '구분' })).not.toBeInTheDocument()
   expect(screen.getByRole('columnheader', { name: '상태' })).toBeInTheDocument()

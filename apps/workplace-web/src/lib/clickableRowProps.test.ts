@@ -43,3 +43,16 @@ describe('clickableRowProps onKeyDown', () => {
     expect(preventDefault).not.toHaveBeenCalled()
   })
 })
+
+describe('clickableRowProps 속성', () => {
+  it('role 을 붙이지 않는다 — button 은 자손 cell 을 접근성 트리에서 지운다(WP-2525)', () => {
+    expect(clickableRowProps(() => {}, '이름 상세 보기')).not.toHaveProperty('role')
+  })
+
+  it('tabIndex 0 과 aria-label 은 붙인다', () => {
+    const props = clickableRowProps(() => {}, '이름 상세 보기')
+    expect(props.tabIndex).toBe(0)
+    expect(props['aria-label']).toBe('이름 상세 보기')
+    expect(clickableRowProps(() => {})).not.toHaveProperty('aria-label')
+  })
+})

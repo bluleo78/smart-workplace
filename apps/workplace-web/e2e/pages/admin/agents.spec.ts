@@ -306,7 +306,7 @@ test.describe('/admin/agents', () => {
   test('에이전트 행을 키보드(Tab+Enter)로 눌러 상세 페이지로 갈 수 있다 (#810)', { tag: '@input' }, async ({ adminPage: page }) => {
     await setupStatic(page);
     await page.goto('/settings/agents');
-    const row = page.getByRole('button', { name: 'Claude 봇 상세 보기' });
+    const row = page.getByRole('row', { name: 'Claude 봇 상세 보기' });
     await expect(row).toBeVisible();
 
     await expect(page.getByTestId('agent-detail-page')).toHaveCount(0);

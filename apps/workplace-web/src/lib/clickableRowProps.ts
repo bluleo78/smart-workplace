@@ -5,14 +5,15 @@ import type { KeyboardEvent } from 'react'
 export const CLICKABLE_ROW_FOCUS_RING =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring'
 
-// 클릭 가능한 <tr>(또는 임의 요소)에 키보드 접근성(WAI-ARIA role=button 계약)을 부여하는 공용 함수.
+// 클릭 가능한 <tr>(또는 임의 요소)에 키보드 접근성을 부여하는 공용 함수.
 // React 훅이 아니라 순수 함수 — .map() 콜백 안에서 호출해도 Rules of Hooks 위반이 아니다.
-// tabIndex=0 + role="button" + Enter/Space onKeyDown 을 일괄 스프레드로 적용한다 (#810).
+// tabIndex=0 + Enter/Space onKeyDown 을 일괄 스프레드로 적용한다 (#810).
+// role=button 은 붙이지 않는다 — WAI-ARIA 에서 button 은 자손을 표현용으로 만들어 td 가 cell 로 남지 않는다.
+// 행은 기본 row 로 두고 aria-label 로 할 일을 알린다(row 는 저자 이름을 받아도 칸을 숨기지 않는다, WP-2525).
 // 안에 버튼·링크가 없는 행에만 쓴다 — 있으면 button 중첩이 되므로 RoleListPage 처럼 이름 링크를 진입점으로 둔다(WP-1555).
 export function clickableRowProps(onActivate: () => void, ariaLabel?: string) {
   return {
     tabIndex: 0,
-    role: 'button' as const,
     ...(ariaLabel != null ? { 'aria-label': ariaLabel } : {}),
     onClick: onActivate,
     onKeyDown: (e: KeyboardEvent) => {

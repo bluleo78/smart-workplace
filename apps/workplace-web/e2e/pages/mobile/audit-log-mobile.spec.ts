@@ -49,7 +49,7 @@ test('감사 로그는 모바일에서 가로로 넘치지 않고, 숨긴 열은
   await expect(page.getByRole('columnheader', { name: '설명' })).toBeHidden()
 
   // 행을 누르면 숨긴 값이 상세에 보인다
-  await page.getByRole('button', { name: /상세 보기/ }).first().click()
+  await page.getByRole('row', { name: /상세 보기/ }).first().click()
   const dialog = page.getByRole('dialog', { name: '감사 로그 상세' })
   await expect(dialog).toBeVisible()
   await expect(dialog).toContainText('모바일 설명 텍스트')
@@ -80,7 +80,7 @@ test('긴 아이디·긴 액션 행도 시간은 두 줄, 결과 배지는 표 �
 
   await page.goto('/settings/audit-logs')
   const table = page.getByRole('table', { name: '감사 로그' })
-  await expect(table.getByRole('button', { name: /상세 보기/ })).toHaveCount(2)
+  await expect(table.getByRole('row', { name: /상세 보기/ })).toHaveCount(2)
 
   // 표 스크롤 칸이 넘치지 않는다
   const overflow = await table.evaluate((t) => {
@@ -90,7 +90,7 @@ test('긴 아이디·긴 액션 행도 시간은 두 줄, 결과 배지는 표 �
   expect(overflow).toBeLessThanOrEqual(0)
 
   // 시간 칸은 날짜/시각 두 줄 — 「2026-」 에서 꺾여 세 줄이 되지 않는다
-  const firstRow = table.getByRole('button', { name: /상세 보기/ }).first()
+  const firstRow = table.getByRole('row', { name: /상세 보기/ }).first()
   const lines = await firstRow.locator('td').first().evaluate((td) => {
     const lh = parseFloat(getComputedStyle(td).lineHeight)
     const cs = getComputedStyle(td)
