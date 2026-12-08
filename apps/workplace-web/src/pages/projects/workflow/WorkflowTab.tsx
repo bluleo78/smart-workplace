@@ -19,6 +19,7 @@ import { useWorkflowRunCounts } from '@/hooks/queries/useWorkflowRuns'
 import { useAuth } from '@/hooks/useAuth'
 import { DISABLED_REASON_WRAPPER_ATTR } from '@/hooks/useDialogFocusRestore'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
+import { useMountAfterPaint } from '@/hooks/useMountAfterPaint'
 import { useRestoreFocusAfterAction } from '@/hooks/useRestoreFocusAfterAction'
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
@@ -361,6 +362,8 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
       return workflowTabSearch(prev, { view: next })
     }, { replace: true })
   }, [setSearchParams])
+  // WP-2565: YAML 편집기(CodeMirror) 생성은 첫 회 CPU 4배 기준 175ms 가 든다 — 탭 전환 렌더와 한 작업에 묶이지 않게 첫 페인트 뒤에 붙여 가장 긴 작업을 200ms 아래로 나눈다.
+  const yamlEditorReady = useMountAfterPaint(view === 'yaml')
   const [publishConfirmation, setPublishConfirmation] = useState<PublishConfirmation | null>(null)
   // 그래프 편집기의 서랍(노드 설정·워크플로우 개요, WP-2091) — 탭 머리 검사 배지도 열므로 여기서 든다.
   // 그래프 보기를 떠나도 지우지 않는다 — 돌아오면 보던 서랍이 그대로 있다(정의를 바꾸면 이 컴포넌트가 key 로 새로 그려져 비워진다).
@@ -371,14 +374,20 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const [publishedHere, setPublishedHere] = useState<{ versionNo: number; yaml: string } | null>(null)
   const editor = useRef<WorkflowYamlEditorHandle | null>(null)
   // 검사 배지의 「YAML 오류 확인」으로 YAML 보기를 열면, 편집기가 그려지는 순간(콜백 ref) 초점을 옮긴다 — 보기 전환은 주소 갱신이라 바로 그려지지 않는다.
-  const focusYamlOnOpen = useRef(false)
+  // WP-2565: 편집기는 첫 페인트 뒤에 붙으므로(문제 패널은 바로 그려진다) 그사이 요청된 초점 이동(「YAML 오류 확인」·문제 줄 누름)도 여기 맡겨 두었다가 붙는 순간 한 번 한다.
+  const onEditorMount = useRef<((handle: WorkflowYamlEditorHandle) => void) | null>(null)
   const editorRef = useCallback((handle: WorkflowYamlEditorHandle | null) => {
     editor.current = handle
-    if (handle && focusYamlOnOpen.current) {
-      focusYamlOnOpen.current = false
-      handle.focus()
-    }
+    const action = onEditorMount.current
+    if (!handle || !action) return
+    onEditorMount.current = null
+    action(handle)
   }, [])
+  // 편집기가 있으면 바로, 아직 없으면(보기 전환 중·늦은 마운트) 붙는 순간 한다 — 나중 요청이 앞 요청을 덮는다.
+  const withEditor = (action: (handle: WorkflowYamlEditorHandle) => void) => {
+    if (editor.current) action(editor.current)
+    else onEditorMount.current = action
+  }
   const queryClient = useQueryClient()
   const { project } = useProjectTabs()
   const { user } = useAuth()
@@ -657,9 +666,9 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
 
   // 검사 배지의 「YAML 오류 확인」 — 배지가 사라지면 새로 열린 YAML 편집기로 포커스를 옮긴다.
   function openYamlDiagnostics() {
-    if (view === 'yaml') { editor.current?.focus(); return }
-    focusYamlOnOpen.current = true
-    setView('yaml')
+    // 그래프 보기에서는 편집기가 아직 없으니 YAML 보기로 바꾸고 붙는 순간 초점을 옮긴다.
+    withEditor((handle) => handle.focus())
+    if (view !== 'yaml') setView('yaml')
   }
 
   // 게시 단추. 변경이 없는 사유는 공용 DisabledReasonTooltip 으로 알린다(WP-2133) — 막힌 단추의 사유 툴팁·접근 이름·초점 이동을
@@ -857,8 +866,12 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
           {workError && <p role="alert" className="text-sm text-destructive">{workError}</p>}
         </div>
       )}
+      {/* WP-2565: 네 보기 패널을 늘 마운트(forceMount)하고 고른 보기의 내용만 그린다. Radix Presence 는 보임이 바뀔 때마다
+          getComputedStyle(...).animationName 을 읽어 문서 전체 스타일을 강제 계산(CPU 4배에서 30~40ms)하는데, 늘 마운트하면 그 호출이 없다.
+          Radix 는 우리 props 를 자기 hidden 뒤에 펼치므로 hidden 을 직접 줘도 숨은 패널은 접근성 트리에서 빠진다. */}
       {/* 탭 패널 제목 — 페이지 h1 다음 h3(문제 패널 등)로 건너뛰지 않게 패널마다 스크린리더용 h2 를 둔다(WP-2054, WCAG 1.3.1) */}
-      <TabsContent value="graph" className={PANE}>
+      <TabsContent value="graph" forceMount hidden={view !== 'graph'} className={PANE}>
+        {view === 'graph' && (<>
         <h2 className="sr-only">그래프</h2>
         {canManage ? (
           <WorkflowGraphEditor
@@ -880,17 +893,19 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
         ) : (
           <PublishedWorkflow mode="graph" published={published} hasVersion={activeVersionNo !== null} editor={editorRef} />
         )}
+        </>)}
       </TabsContent>
       {/* WP-2202: 그래프처럼 남는 높이를 채우도록 PANE 을 flex 열로 둔다(space-y-3 대신 gap-3).
           PANE 자체를 폭 컨테이너로 두어 안쪽 grid 가 폭에 따라 남는 높이로 줄어들지(넓은 폭) 내용만큼 크는지(좁은 폭) 고를 수 있게 한다. */}
-      <TabsContent value="yaml" className={`${PANE} @container flex flex-col gap-3`}>
+      <TabsContent value="yaml" forceMount hidden={view !== 'yaml'} className={`${PANE} @container flex flex-col gap-3`}>
+        {view === 'yaml' && (<>
         <h2 className="sr-only">YAML</h2>
         {canManage ? (
           // 넓은 폭: 한 행이 남는 높이를 채워 편집기는 늘어나고(stretch), 문제 패널은 위에 붙어 길면 자기 안에서 스크롤한다.
           // 좁은 폭: 위아래로 쌓여 내용만큼만 크고(flex-1 없음 — 남는 높이로 늘면 문제 패널 아래에 빈 띠가 생긴다) 편집기는 기본 최소 높이를 지켜 PANE 이 스크롤한다.
           // 넓은 폭: 남는 높이로 늘고 줄되 12rem(편집기 최소) 밑으로는 줄지 않는다 — 더 줄면 grid 가 넘쳐 PANE 아래 여백(p-4)이 스크롤 범위에서 빠진다.
           <div className="grid min-w-0 gap-3 @3xl:min-h-48 @3xl:flex-1 @3xl:grid-cols-[minmax(0,1fr)_minmax(14rem,30%)] @3xl:grid-rows-[minmax(0,1fr)]">
-            <WorkflowYamlEditor
+            {yamlEditorReady ? (<WorkflowYamlEditor
               // 넓은 폭은 남는 높이를 쓰되, 낮은 창·알림 줄로 남는 높이가 적어도 12rem 밑으로는 줄지 않게(그때는 PANE 이 스크롤)
               className="@3xl:min-h-48"
               yaml={yaml}
@@ -898,12 +913,12 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
               problems={problems}
               onChange={editDraft}
               readOnly={busy || isLoggingOut}
-            />
+            />) : <YamlEditorPlaceholder />}
             <WorkflowProblemsPanel
               problems={problems}
               checking={validation.pending}
               failed={validation.failed}
-              onSelect={(problem) => editor.current?.goToProblem(problem)}
+              onSelect={(problem) => withEditor((handle) => handle.goToProblem(problem))}
               onRetry={validation.retry}
               onAskFix={() => askWithPrompt([
                 '다음 워크플로우 YAML의 검증 문제를 검토하고 고친 YAML을 제안해 주세요.',
@@ -917,17 +932,21 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
         ) : (
           <PublishedWorkflow mode="yaml" published={published} hasVersion={activeVersionNo !== null} editor={editorRef} />
         )}
+        </>)}
       </TabsContent>
       {/* 실행 보기는 세 칸이 칸마다 스크롤하므로(WP-2237) 패널 자체는 세로로 스크롤하지 않는다 — 감싸개가 남은 높이를 그대로 넘긴다. */}
-      <TabsContent value="runs" className="min-h-0 flex-1 overflow-hidden p-4">
+      <TabsContent value="runs" forceMount hidden={view !== 'runs'} className="min-h-0 flex-1 overflow-hidden p-4">
+        {view === 'runs' && (<>
         <h2 className="sr-only">실행</h2>
         {/* 진행 중 수는 목록 글자 탭(WorkflowRuns, byStatus)이 보인다. runningCount·runningFailed 는 versions 기반 폴백·실패 알림용. */}
         <div className="@container/runs h-full min-h-0">
           <WorkflowRuns workflowId={id} projectKey={project.key} activeVersionNo={activeVersionNo} canManage={canManage} canRecover={project.viewerIsMember} meId={user?.id ?? 0}
             runningCount={running} runningFailed={running === null && versions.isError} onRetryRunning={() => void versions.refetch()} />
         </div>
+        </>)}
       </TabsContent>
-      <TabsContent value="versions" className={`${PANE} space-y-3`}>
+      <TabsContent value="versions" forceMount hidden={view !== 'versions'} className={`${PANE} space-y-3`}>
+        {view === 'versions' && (<>
         <h2 className="sr-only">게시 이력</h2>
         <WorkflowVersions
           id={id}
@@ -939,6 +958,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
           onMigrate={(fromVersionNo) => setMigrateFrom(fromVersionNo)}
           onRestore={(versionNo, expectedDraftUpdatedAt) => write.mutate({ type: 'restore', versionNo, expectedDraftUpdatedAt })}
         />
+        </>)}
       </TabsContent>
       {/* 열 때마다 새로 마운트해 지난 검사 결과가 남지 않게 한다. */}
       {canManage && migrateFrom !== undefined && (
@@ -1000,6 +1020,9 @@ function PublishedWorkflow({ published, hasVersion, mode, editor }: {
   mode: 'yaml' | 'graph'
   editor: React.Ref<WorkflowYamlEditorHandle>
 }) {
+  // WP-2565: 읽기 전용 YAML 편집기도 첫 페인트 뒤에 붙인다(이 컴포넌트는 해당 보기일 때만 마운트된다).
+  // 그래프 보기에서는 편집기가 없으니 켜지 않는다 — 쓸모없는 프레임 대기와 다시 그리기를 막는다.
+  const editorReady = useMountAfterPaint(mode === 'yaml')
   if (!hasVersion) return <p className="text-sm text-muted-foreground">게시한 버전이 없습니다.</p>
   if (published.isPending) return <p className="text-sm text-muted-foreground">게시 버전을 불러오는 중…</p>
   if (!published.data) return (
@@ -1010,7 +1033,13 @@ function PublishedWorkflow({ published, hasVersion, mode, editor }: {
   // 그래프는 편집기와 같은 읽기 전용 캔버스(WP-2237) — 캔버스는 부모 높이를 채우므로 최소 높이를 준다.
   if (mode === 'graph') return <div className="h-full min-h-[24rem] rounded-md border"><WorkflowCanvas yaml={published.data.sourceYaml} ariaLabel="게시된 워크플로우 그래프" /></div>
   // 넓은 폭은 관리 화면 편집기와 같이 12rem 까지 줄 수 있게 한다(좁은 폭은 편집기 기본 최소 높이) — 두 보기의 최소 높이를 맞춘다.
+  if (!editorReady) return <YamlEditorPlaceholder />
   return <WorkflowYamlEditor className="@3xl:min-h-48" yaml={published.data.sourceYaml} editorRef={editor} problems={NO_PROBLEMS} readOnly onChange={() => {}} />
+}
+
+/** YAML 편집기가 붙기 전 자리 — 편집기 틀과 같은 크기라 붙을 때 레이아웃이 움직이지 않는다(WP-2565). WorkflowYamlEditor.tsx 바깥 틀 클래스를 바꾸면 함께 바꾼다. */
+function YamlEditorPlaceholder() {
+  return <div data-testid="workflow-yaml-editor-placeholder" aria-hidden className="h-full min-h-[max(24rem,60svh)] min-w-0 rounded-md border border-input bg-background @3xl:min-h-48" />
 }
 
 /** 검증 결과 상태 — result 는 현재 편집의 결과, last 는 직전 성공 검증의 문제 */
