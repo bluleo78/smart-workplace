@@ -92,6 +92,7 @@ const SYSTEM_TYPE_CODES_BY_LABEL = new Map([
   ['기타', 'CHORE'],
   ['하위 태스크', 'SUBTASK'],
   ['에픽', 'EPIC'],
+  ['이니셔티브', 'INITIATIVE'], // WP-2512
 ]);
 const SYSTEM_TYPE_CODES = new Set(SYSTEM_TYPE_CODES_BY_LABEL.values());
 

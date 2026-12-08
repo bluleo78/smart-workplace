@@ -306,6 +306,7 @@ describe('이슈', () => {
     getIssueWatchers: vi.fn().mockResolvedValue(watchers),
     getIssueDriveLinks: vi.fn().mockResolvedValue(driveLinks),
     getIssueDevelopment: vi.fn().mockResolvedValue(null),
+    getInitiativeSummary: vi.fn().mockRejectedValue(new Error('not initiative')),
     createIssue: vi.fn().mockResolvedValue(summary),
     addIssueDependency: vi.fn().mockResolvedValue(detail),
     listIssueRelationTypes: vi.fn().mockResolvedValue([{ id: 2, code: 'RELATES', name: '관련', directed: false, outwardLabel: '관련', inwardLabel: null, externalOnly: false, hidden: false, sortOrder: 20 }]),

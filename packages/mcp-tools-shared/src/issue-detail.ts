@@ -5,6 +5,7 @@
 import { toAgentWorkView, type AgentWorkOut } from './agent-work-view.js';
 import { dropEmpty, reactionSummary } from './compact.js';
 import { formatIssueKey } from './parse.js';
+import type { InitiativeSummaryApi } from './tool-client.js';
 import {
   componentNames,
   versionNames,
@@ -393,5 +394,30 @@ export function toDevelopmentView(dev: Raw | null | undefined): { development?: 
       totals: { mergeRequests: mrs.length, branches: branches.length, commits: commits.length },
       ...(lastError && { lastError }),
     },
+  };
+}
+
+/**
+ * GET .../initiative-summary 응답 → get_issue_detail 의 `initiative` 뷰(WP-2512).
+ * 진행은 {total, done}(done 은 완료·취소 — 서버 childDone 과 같다), status 는 사람이 읽는 statusName(없으면 상태 코드). null 날짜·0 인 hiddenEpicCount 는 키를 뺀다.
+ * 볼 수 없는 에픽은 epics 에 없고 hiddenEpicCount 로만 알린다.
+ */
+export function toInitiativeView(s: InitiativeSummaryApi): Raw {
+  return {
+    epicCount: s.epicCount,
+    ...(s.hiddenEpicCount > 0 && { hiddenEpicCount: s.hiddenEpicCount }),
+    progress: { total: s.childTotal, done: s.childDone },
+    openCount: s.openCount,
+    ...(s.startDate && { startDate: s.startDate }),
+    ...(s.dueDate && { dueDate: s.dueDate }),
+    epics: s.epics.map((e) => ({
+      key: e.key,
+      title: e.title,
+      status: e.statusName ?? e.status,
+      ...(e.startDate && { startDate: e.startDate }),
+      ...(e.dueDate && { dueDate: e.dueDate }),
+      progress: { total: e.childTotal, done: e.childDone },
+      openCount: e.openCount,
+    })),
   };
 }
