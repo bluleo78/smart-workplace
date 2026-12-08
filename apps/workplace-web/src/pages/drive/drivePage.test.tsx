@@ -17,6 +17,7 @@ import { closeSearchPalette, searchPaletteSession } from '@/components/search/se
 import { DRAG_MOVE_TOAST_ID, forgetDragMove, rememberDragMove } from '@/lib/driveDnd'
 import { DRIVE_ROW_HIGHLIGHT_MS } from '@/pages/drive/useDriveRowHighlight'
 import { API, driveBaseHandlers, fileSideHandlers, manyMeetingNotes, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
+import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import type { renderScreen } from '@/test/renderScreen'
 import type { BulkSelection, DriveFile, DriveFolder } from '@/types/drive'
@@ -1774,5 +1775,87 @@ describe('드라이브에서 열기 도착 강조', () => {
     })
     const body = await screen.findByTestId('preview-body')
     await waitFor(() => expect(body).toHaveTextContent('MEMO'))
+  })
+})
+
+describe('목록 조회 실패 (WP-2567)', () => {
+  const itemsUrl = `${API}/spaces/${SPACE_ID}/items`
+  // 초점 테스트의 getClientRects 흉내를 테스트가 실패해도 되돌린다
+  afterEach(() => vi.restoreAllMocks())
+
+  test('목록 조회가 실패하면 빈 폴더 안내 대신 오류와 다시 시도가 보인다', async () => {
+    await openDrive({ folders: [], files: [] }, {
+      handlers: [http.get(itemsUrl, () => HttpResponse.json({ message: 'x' }, { status: 500 }))],
+    })
+    expect(await screen.findByText('폴더 목록을 불러오지 못했습니다', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
+    expect(within(screen.getByTestId('drive-items-error')).getByRole('button', { name: '다시 시도' })).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-empty-folder')).toBeNull()
+  })
+
+  test('다시 시도하는 동안 오류가 남고, 성공하면 목록이 보이며 초점이 첫 행으로 간다', async () => {
+    let calls = 0
+    const held = gate()
+    const { user } = await openDrive({ folders: [], files: [] }, {
+      handlers: [
+        http.get(itemsUrl, async () => {
+          calls += 1
+          if (calls === 1) return HttpResponse.json({ message: 'x' }, { status: 500 })
+          await held.promise
+          return HttpResponse.json({ folders: [createFolder({ id: 10, name: '복구된폴더' })], files: [] })
+        }),
+      ],
+    })
+    await screen.findByTestId('drive-items-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    // jsdom 은 레이아웃이 없어 getClientRects 가 비어 모두 「보이지 않음」이다 — LoadErrorState 는 보이는 요소에만 초점을 옮기므로
+    // 목록 행 안의 요소만 보이는 것으로 둔다(calendarEventNote.test.tsx 와 같은 방법).
+    const original = Element.prototype.getClientRects
+    vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
+      if (this.closest('[data-testid^="drive-row-"]')) return [new DOMRect(0, 0, 1, 1)] as unknown as DOMRectList
+      return original.call(this)
+    })
+    await clickRetryAndExpectErrorKept(user, 'drive-items-error', () => calls)
+    held.release()
+    expect(await screen.findByText('복구된폴더')).toBeInTheDocument()
+    // 다시 시도 단추가 사라져도 초점이 body 로 떨어지지 않고 불러온 목록의 첫 행으로 간다(LoadErrorState 초점 이어 주기)
+    await waitFor(() => expect(screen.getByTestId('drive-row-folder-10').contains(document.activeElement)).toBe(true))
+    expect(screen.queryByTestId('drive-items-error')).toBeNull()
+  })
+
+  test('하위 폴더로 옮긴 뒤 조회가 실패하면 앞 폴더 목록 대신 오류가 보인다', async () => {
+    const { user } = await openDrive({ folders: [], files: [] }, {
+      handlers: [
+        http.get(itemsUrl, ({ request }) =>
+          new URL(request.url).searchParams.get('parentId')
+            ? HttpResponse.json({ message: 'x' }, { status: 500 })
+            : HttpResponse.json({ folders: [createFolder({ id: 10, name: '문서' })], files: [] }),
+        ),
+        http.get(`${API}/folders/10/path`, () => HttpResponse.json([{ id: 10, name: '문서' }])),
+      ],
+    })
+    await screen.findByText('문서', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await user.click(screen.getByRole('button', { name: '문서' }))
+    expect(await screen.findByText('폴더 목록을 불러오지 못했습니다', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-empty-folder')).toBeNull()
+    expect(screen.queryByTestId('drive-row-folder-10')).toBeNull()
+  })
+
+  test('받아 둔 목록이 있으면 다시 부르기가 실패해도 목록을 그대로 두고 오류를 보이지 않는다', async () => {
+    let fail = false
+    let failedCalls = 0
+    const { queryClient } = await openDrive({ folders: [], files: [] }, {
+      handlers: [
+        http.get(itemsUrl, () => {
+          if (!fail) return HttpResponse.json({ folders: [createFolder({ id: 10, name: '남는폴더' })], files: [] })
+          failedCalls += 1
+          return HttpResponse.json({ message: 'x' }, { status: 500 })
+        }),
+      ],
+    })
+    await screen.findByText('남는폴더', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    fail = true
+    await queryClient.invalidateQueries({ queryKey: ['drive', 'items'] })
+    await waitFor(() => expect(failedCalls).toBeGreaterThan(0))
+    expect(screen.getByText('남는폴더')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-items-error')).toBeNull()
   })
 })

@@ -27,6 +27,7 @@ import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAi
 import { emptyStateDescriptionClass, emptyStateIconClass, emptyStateTitleClass } from '@/components/layout/empty-state'
 import { Page, pageGutterClass } from '@/components/layout/Page'
 import { ResourceErrorState } from '@/components/layout/ResourceErrorState'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import { MobileActionSheet, type MobileSheetAction } from '@/components/mobile/MobileActionSheet'
 import { TOUCH_ROW_TRIGGER, TouchRowActionsMenu } from '@/components/mobile/TouchRowActionsMenu'
 import { SelectAllCheckbox } from '@/components/SelectAllCheckbox'
@@ -77,6 +78,7 @@ import { isDriveSpaceReadOnly,spaceDisplayName } from '@/lib/driveSpaces'
 import { fileStemLength } from '@/lib/fileName'
 import { formatDateOnly, formatDateShort, formatFileSize } from '@/lib/formatters'
 import { parseId } from '@/lib/historyParam'
+import { failedWithoutData } from '@/lib/queryFailure'
 import { MULTI_SELECTED_ROW_CLASS } from '@/lib/selectionStyles'
 import type { ShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
@@ -257,7 +259,10 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // resource.changed 무효화나 사용자 액션 후 reload() 가 이 키를 재조회한다.
   const itemsQuery = useDriveItems(validSid, folderId ?? undefined, { keepPrevious: true })
   // 폴더 전환 중엔 새 목록이 올 때까지 이전 폴더 목록을 그대로 보여준다(placeholder). 화면 표시용.
-  const items = itemsQuery.data ?? EMPTY_ITEMS
+  // WP-2567: 이 폴더 목록 조회가 실패해 데이터가 없다(placeholder 로 앞 폴더 목록만 남은 경우 포함) — 빈 폴더로 오인하지 않게 오류를 보이고,
+  // 앞 폴더 행이 이 폴더 것처럼 남지 않게 목록은 비운다. 실제 데이터가 있는 재조회 실패는 false 라 목록을 유지한다.
+  const listFailed = failedWithoutData(itemsQuery)
+  const items = listFailed ? EMPTY_ITEMS : (itemsQuery.data ?? EMPTY_ITEMS)
   // 선택 판정·빈 폴더 판정은 placeholder(이전 폴더) 가 아니라 실제 현재 폴더 데이터만 기준으로 한다.
   const actualItems = itemsQuery.isPlaceholderData ? EMPTY_ITEMS : items
   const fileInput = useRef<HTMLInputElement>(null)
@@ -1504,7 +1509,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
             />
           }
           end={
-            filterTerm ? (
+            // WP-2567: 목록 조회가 실패하면 「0개 중 0개」로 빈 폴더처럼 보이지 않게 건수를 숨긴다.
+            filterTerm && !listFailed ? (
               <span role="status" className="text-sm text-muted-foreground" data-testid="drive-filter-count">
                 {items.folders.length + items.files.length}개 중 {shownItems.folders.length + shownItems.files.length}개
               </span>
@@ -1635,10 +1641,13 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
             )}
             {/* #799: 3열(이름/크기/수정일) 헤더 — 비인터랙티브 레이블(정렬 없음). */}
             {renderColumnHeader()}
+            {/* WP-2567: 목록 조회 실패(데이터 없음)는 빈 폴더 대신 오류와 다시 시도로 보인다. 목록(ul) 밖 바로 앞에 두어
+                다시 시도가 성공하면 초점이 불러온 목록의 첫 행으로 간다(li 로 감싸면 함께 떨어져 초점을 잃는다). */}
+            {listFailed && (
+              <LoadErrorState title="폴더 목록을 불러오지 못했습니다" queries={[itemsQuery]} testId="drive-items-error" />
+            )}
           <ul className="divide-y divide-border">
             {rowsJsx}
-            {/* WP-63: 첫 조회 중(isLoading)엔 빈 폴더 문구를 숨긴다 — 폴더 이동 직후 거짓 "빈 폴더" 깜빡임 방지.
-                실패 시엔 isLoading=false 라 기존처럼 빈 상태로 폴백(별도 오류 UI 는 기존에도 없음). */}
             {/* WP-1356: 거르기에 맞는 항목이 없음 — 폴더는 비어 있지 않다. 거르기를 풀거나, 하위 폴더·다른 공간까지 상단 검색(드라이브 탭)으로 찾는다.
                 「드라이브 전체에서 찾기」는 상단 검색이 찾을 수 있는 길이(MIN_SEARCH_ALL_LEN)일 때만 — 짧으면 팔레트가 아무것도 찾지 않는다. */}
             {filterTerm !== '' && !itemsQuery.isPlaceholderData && items.folders.length + items.files.length > 0 && shownItems.folders.length + shownItems.files.length === 0 && (
@@ -1662,7 +1671,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
                 </div>
               </li>
             )}
-            {!uploadingHere && !itemsQuery.isLoading && !itemsQuery.isPlaceholderData && items.folders.length === 0 && items.files.length === 0 && (
+            {/* WP-63: 첫 조회 중(isLoading)엔 빈 폴더 문구를 숨긴다 — 폴더 이동 직후 거짓 "빈 폴더" 깜빡임 방지.
+                WP-2567: 조회가 실패했으면(listFailed) 빈 폴더가 아니라 목록 앞 오류 안내를 보인다. */}
+            {!uploadingHere && !listFailed && !itemsQuery.isLoading && !itemsQuery.isPlaceholderData && items.folders.length === 0 && items.files.length === 0 && (
               // 빈 폴더 empty state — DS §2.5: 아이콘+제목+설명+CTA 4요소. 이 폴더에 올리는 동안엔 곧 파일이 생길 폴더라 그리지 않는다(WP-1531).
               <li
                 className="flex flex-col items-center gap-2 px-4 py-12 text-center"
