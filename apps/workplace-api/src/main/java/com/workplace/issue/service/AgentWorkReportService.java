@@ -128,7 +128,7 @@ public class AgentWorkReportService {
     String state = storedState(req, agentWorker && !workflowNode, hasMessage);
     boolean scheduled = AgentWorkState.SCHEDULED.equals(state);
     if (IssueStatuses.TODO.equals(issue.status()) && !scheduled) {
-      issueService.updateStatus(callerId, projectKey, number, IssueStatuses.IN_PROGRESS);
+      startIssueIfStillTodo(callerId, project.id(), projectKey, number);
     }
 
     boolean clearNote = "".equals(req.note());
@@ -178,6 +178,24 @@ public class AgentWorkReportService {
     }
     return new AgentWorkReportResponse(
         view, false, Objects.equals(state, req.state()) ? null : req.state());
+  }
+
+  /**
+   * TODO 이슈를 진행 중으로 올리기 직전에 이슈 행을 잠가 다시 읽고 전이한다(WP-2553). 맨 위에서 읽은 스냅샷은 낡았을 수 있다 — 그 사이 사람이 이슈를
+   * 완료(DONE) 해 커밋하면 스냅샷은 여전히 TODO 라 그대로 IN_PROGRESS 를 쓰면 완료가 되돌아가고 closed_at 이 지워졌다. 잠금은
+   * updateStatus 가 어차피 같은 이슈 행에 거는 것이라 새 잠금 순서가 생기지 않고, 잠금을 기다리다 풀린 뒤에 다시 읽으므로 먼저 커밋된 완료가 보인다. 종료
+   * 상태면 맨 위 종료 판정과 같이 409 로 거절하고, 이미 TODO 가 아니면(다른 보고가 먼저 올림 등) 전이를 건너뛴다. 이 트랜잭션이 끝까지 행을 쥐므로 이후 완료
+   * 처리는 이 뒤에 쓰인다.
+   */
+  private void startIssueIfStillTodo(long callerId, Long projectId, String projectKey, int number) {
+    var locked =
+        issueRepository
+            .findByProjectAndNumberForUpdate(projectId, number)
+            .orElseThrow(() -> new IssueNotFoundException(projectKey, number));
+    if (IssueStatuses.CLOSED.contains(locked.status())) throw new AgentWorkIssueClosedException();
+    if (IssueStatuses.TODO.equals(locked.status())) {
+      issueService.updateStatus(callerId, projectKey, number, IssueStatuses.IN_PROGRESS);
+    }
   }
 
   /**
