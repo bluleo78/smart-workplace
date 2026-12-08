@@ -432,9 +432,9 @@ public class DriveFolderRepository {
   /** 휴지통 폴더 행. parentId = 원래 부모(null=루트). */
   public record TrashRow(long id, String name, Long parentId, java.time.OffsetDateTime trashedAt) {}
 
-  /** op 단위 폴더 복원(trashed 해제). */
-  public void restoreByOp(long opId) {
-    dsl.update(DRIVE_FOLDER)
+  /** op 단위 폴더 복원(trashed 해제). 바꾼 행 수를 돌려준다 — 0 이면 그 사이 영구삭제된 것이다(WP-2551). */
+  public int restoreByOp(long opId) {
+    return dsl.update(DRIVE_FOLDER)
         .setNull(DRIVE_FOLDER.TRASHED_AT)
         .setNull(DRIVE_FOLDER.TRASH_OP_ID)
         .set(DRIVE_FOLDER.TRASH_ROOT, false)
@@ -495,13 +495,24 @@ public class DriveFolderRepository {
         .execute();
   }
 
-  /** cutoff 이전에 버려진 trash_root 폴더 id. */
-  public List<Long> expiredTrashRootFolderIds(java.time.OffsetDateTime cutoff) {
-    return dsl.select(DRIVE_FOLDER.ID)
+  /** cutoff 이전에 버려진 trash_root 폴더(공간·id 오름차순 — 공간 잠금을 늘 같은 순서로 잡는다). */
+  public List<ExpiredTrashRoot> expiredTrashRoots(java.time.OffsetDateTime cutoff) {
+    return dsl.select(DRIVE_FOLDER.ID, DRIVE_FOLDER.SPACE_ID)
         .from(DRIVE_FOLDER)
         .where(DRIVE_FOLDER.TRASH_ROOT.isTrue())
         .and(DRIVE_FOLDER.TRASHED_AT.lt(cutoff))
-        .fetch(DRIVE_FOLDER.ID);
+        .orderBy(DRIVE_FOLDER.SPACE_ID, DRIVE_FOLDER.ID)
+        .fetch(r -> new ExpiredTrashRoot(r.value1(), r.value2()));
+  }
+
+  /** 공간 잠금을 잡은 뒤 다시 확인 — 여전히 cutoff 이전의 trash_root 인가(그 사이 복원·삭제됐으면 거짓). */
+  public boolean isExpiredTrashRoot(long id, java.time.OffsetDateTime cutoff) {
+    return dsl.fetchExists(
+        dsl.selectOne()
+            .from(DRIVE_FOLDER)
+            .where(DRIVE_FOLDER.ID.eq(id))
+            .and(DRIVE_FOLDER.TRASH_ROOT.isTrue())
+            .and(DRIVE_FOLDER.TRASHED_AT.lt(cutoff)));
   }
 
   /** 복원 메타. */

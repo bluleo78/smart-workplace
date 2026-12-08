@@ -387,9 +387,9 @@ public class DriveFileRepository {
         .execute();
   }
 
-  /** op 단위 파일 복원. */
-  public void restoreByOp(long opId) {
-    dsl.update(DRIVE_FILE)
+  /** op 단위 파일 복원. 바꾼 행 수를 돌려준다 — 0 이면 그 사이 영구삭제된 것이다(WP-2551). */
+  public int restoreByOp(long opId) {
+    return dsl.update(DRIVE_FILE)
         .setNull(DRIVE_FILE.TRASHED_AT)
         .setNull(DRIVE_FILE.TRASH_OP_ID)
         .set(DRIVE_FILE.TRASH_ROOT, false)
@@ -450,13 +450,24 @@ public class DriveFileRepository {
         .execute();
   }
 
-  /** cutoff 이전에 버려진 trash_root 파일 id. */
-  public List<Long> expiredTrashRootFileIds(java.time.OffsetDateTime cutoff) {
-    return dsl.select(DRIVE_FILE.ID)
+  /** cutoff 이전에 버려진 trash_root 파일(공간·id 오름차순). */
+  public List<ExpiredTrashRoot> expiredTrashRoots(java.time.OffsetDateTime cutoff) {
+    return dsl.select(DRIVE_FILE.ID, DRIVE_FILE.SPACE_ID)
         .from(DRIVE_FILE)
         .where(DRIVE_FILE.TRASH_ROOT.isTrue())
         .and(DRIVE_FILE.TRASHED_AT.lt(cutoff))
-        .fetch(DRIVE_FILE.ID);
+        .orderBy(DRIVE_FILE.SPACE_ID, DRIVE_FILE.ID)
+        .fetch(r -> new ExpiredTrashRoot(r.value1(), r.value2()));
+  }
+
+  /** 공간 잠금을 잡은 뒤 다시 확인 — 여전히 cutoff 이전의 trash_root 인가. */
+  public boolean isExpiredTrashRoot(long id, java.time.OffsetDateTime cutoff) {
+    return dsl.fetchExists(
+        dsl.selectOne()
+            .from(DRIVE_FILE)
+            .where(DRIVE_FILE.ID.eq(id))
+            .and(DRIVE_FILE.TRASH_ROOT.isTrue())
+            .and(DRIVE_FILE.TRASHED_AT.lt(cutoff)));
   }
 
   /** 복원 메타. */
