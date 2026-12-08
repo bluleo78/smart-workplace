@@ -204,7 +204,8 @@ class IssueSetTypeConvertSubtasksTest extends IntegrationTestBase {
     var t = issue(owner, p, "t", taskId, null);
     var s = issue(owner, p, "s", subId, t.number());
 
-    for (Long bad : List.of(epicId, subId, typeId(other, "TASK"))) {
+    // 이니셔티브 유형도 하위 태스크 변환 대상이 될 수 없다(최종 리뷰).
+    for (Long bad : List.of(epicId, subId, typeId(p, "INITIATIVE"), typeId(other, "TASK"))) {
       assertThatThrownBy(
               () ->
                   issueService.setType(owner, p.key(), t.number(), epicId, null, null, false, bad))

@@ -3,7 +3,7 @@ package com.workplace.issue.dto;
 import com.workplace.issue.exception.InvalidTypeIconException;
 import java.util.Set;
 
-/** lucide 아이콘 화이트리스트 9종. 이 외 이름은 검증 단계에서 차단된다. */
+/** lucide 아이콘 화이트리스트 10종. 이 외 이름은 검증 단계에서 차단된다. */
 public final class IssueTypeIcon {
   private IssueTypeIcon() {}
 
@@ -18,7 +18,8 @@ public final class IssueTypeIcon {
           "Zap",
           "Flag",
           "Target",
-          "CornerDownRight");
+          "CornerDownRight",
+          "Layers");
 
   /** 화이트리스트에 포함되면 그대로 반환, 아니면 {@link InvalidTypeIconException}. */
   public static String validate(String icon) {

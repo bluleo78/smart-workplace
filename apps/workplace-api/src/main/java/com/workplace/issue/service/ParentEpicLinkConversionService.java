@@ -1,6 +1,7 @@
 package com.workplace.issue.service;
 
 import com.workplace.audit.service.AuditLogService;
+import com.workplace.issue.domain.ChildLevel;
 import com.workplace.issue.domain.IssueKeys;
 import com.workplace.issue.domain.IssueRelationBuiltIns;
 import com.workplace.issue.dto.ConvertParentEpicLinksRequest;
@@ -207,39 +208,42 @@ public class ParentEpicLinkConversionService {
       return Verdict.of(Outcome.NOT_FOUND);
     }
 
-    String childType = typeRepository.findById(child.typeId()).orElseThrow().name();
+    // 자식 단계(WP-2510) — 에픽 자식도 일반 경로처럼 규칙 한 곳에 맡긴다(이니셔티브 부모면 변환된다).
+    ChildLevel childLevel =
+        ChildLevel.of(typeRepository.findById(child.typeId()).orElseThrow().name());
+    IssueService.ParentViolation violation =
+        IssueService.checkParentRules(
+            childProject,
+            childLevel,
+            child.status(),
+            epic,
+            typeRepository.findById(epic.typeId()).orElseThrow(),
+            epicProject,
+            true);
     Outcome outcome;
-    if ("EPIC".equals(childType)) {
-      // 에픽은 부모를 가질 수 없다 — 일반 경로도 resolveParent 전에 같은 규칙으로 거른다.
-      outcome = Outcome.EPIC_CHILD;
+    if (violation != null) {
+      outcome = toOutcome(violation);
+    } else if (child.parentIssueId() != null || parented.contains(child.id())) {
+      outcome = Outcome.SKIP_HAS_PARENT;
     } else {
-      IssueService.ParentViolation violation =
-          IssueService.checkParentRules(
-              childProject,
-              "SUBTASK".equals(childType),
-              child.status(),
-              epic,
-              typeRepository.findById(epic.typeId()).orElseThrow(),
-              epicProject,
-              true);
-      if (violation != null) {
-        outcome = toOutcome(violation);
-      } else if (child.parentIssueId() != null || parented.contains(child.id())) {
-        outcome = Outcome.SKIP_HAS_PARENT;
-      } else {
-        outcome = Outcome.CONVERT;
-      }
+      outcome = Outcome.CONVERT;
     }
     return new Verdict(outcome, epic, epicProject);
   }
 
-  /** 부모 규칙 위반 → 판정. 하위 태스크 관련 위반은 모두 SUBTASK 로 묶는다(하위 태스크는 에픽을 부모로 둘 수 없다). */
+  /**
+   * 부모 규칙 위반 → 판정. 하위 태스크 관련 위반은 모두 SUBTASK 로 묶는다(하위 태스크는 에픽을 부모로 둘 수 없다). 이니셔티브 갈래(WP-2510)는 응답 판정
+   * 종류를 늘리지 않고 가까운 칸에 둔다 — 자식이 에픽·이니셔티브라 붙일 수 없으면 EPIC_CHILD, 이니셔티브 아래 비에픽은 NOT_EPIC, 완료 이니셔티브 아래
+   * 미완료 에픽은 DONE_EPIC_OPEN_CHILD.
+   */
   private static Outcome toOutcome(IssueService.ParentViolation violation) {
     return switch (violation) {
       case PERSONAL -> Outcome.PERSONAL;
       case SUBTASK_CROSS_PROJECT, SUBTASK_PARENT_SUBTASK, SUBTASK_PARENT_EPIC -> Outcome.SUBTASK;
       case NOT_EPIC -> Outcome.NOT_EPIC;
-      case DONE_EPIC_OPEN_CHILD -> Outcome.DONE_EPIC_OPEN_CHILD;
+      case DONE_EPIC_OPEN_CHILD, DONE_INITIATIVE_OPEN_EPIC -> Outcome.DONE_EPIC_OPEN_CHILD;
+      case EPIC_PARENT_NOT_INITIATIVE, INITIATIVE_NO_PARENT -> Outcome.EPIC_CHILD;
+      case INITIATIVE_CHILD_NOT_EPIC -> Outcome.NOT_EPIC;
     };
   }
 

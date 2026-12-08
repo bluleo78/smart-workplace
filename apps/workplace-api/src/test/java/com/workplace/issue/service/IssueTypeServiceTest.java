@@ -241,6 +241,19 @@ class IssueTypeServiceTest extends IntegrationTestBase {
         .isEqualTo("DESIGN");
   }
 
+  /** 시스템 유형 이니셔티브의 화면 이름·코드(대소문자 무관)로는 사용자 유형을 만들 수 없다(WP-2510). */
+  @Test
+  void userTypeNamedInitiativeRejected() {
+    Long owner = createUser("ini");
+    ProjectResponse p = newProject(owner, "TIN");
+    for (String n : new String[] {"이니셔티브", "initiative", "Initiative"}) {
+      assertThatThrownBy(
+              () -> service.create(owner, p.key(), new CreateIssueTypeRequest(n, "RED", "Bug")))
+          .as(n)
+          .isInstanceOf(TypeNameDuplicatedException.class);
+    }
+  }
+
   @Test
   void invalid_icon_throws_400() {
     Long owner = createUser("g");

@@ -5,6 +5,8 @@ import com.workplace.global.security.RequirePermission;
 import com.workplace.global.util.AppWebLinks;
 import com.workplace.issue.dto.CreateIssueRequest;
 import com.workplace.issue.dto.EpicChildrenResponse;
+import com.workplace.issue.dto.InitiativeOpenIssuesResponse;
+import com.workplace.issue.dto.InitiativeSummaryResponse;
 import com.workplace.issue.dto.IssueAiClassifyResponse;
 import com.workplace.issue.dto.IssueAiContext;
 import com.workplace.issue.dto.IssueDetailResponse;
@@ -15,6 +17,7 @@ import com.workplace.issue.dto.IssueSearchResponse;
 import com.workplace.issue.dto.UpdateIssueRequest;
 import com.workplace.issue.dto.UpdateStatusRequest;
 import com.workplace.issue.outbound.IssueAiSummaryService;
+import com.workplace.issue.service.InitiativeSummaryService;
 import com.workplace.issue.service.IssueAiClassifyService;
 import com.workplace.issue.service.IssueSearchService;
 import com.workplace.issue.service.IssueService;
@@ -43,6 +46,7 @@ public class IssueController {
 
   private final IssueService issueService;
   private final IssueSearchService issueSearchService;
+  private final InitiativeSummaryService initiativeSummaryService;
   private final IssueAiSummaryService aiSummaryService;
   private final IssueAiClassifyService issueAiClassifyService;
 
@@ -148,6 +152,31 @@ public class IssueController {
       @RequestParam(required = false) Integer size) {
     return ResponseEntity.ok(
         issueSearchService.children((Long) auth.getPrincipal(), key, number, state, cursor, size));
+  }
+
+  /**
+   * 이니셔티브가 담은 에픽 요약(WP-2510) — 에픽 수·하위 진척·기간과 읽을 수 있는 에픽 행. 못 읽는 프로젝트의 에픽은 hiddenEpicCount 로만 센다.
+   * 이니셔티브가 아니면 400.
+   */
+  @GetMapping("/{number}/initiative-summary")
+  @RequirePermission("project:read")
+  public ResponseEntity<InitiativeSummaryResponse> initiativeSummary(
+      Authentication auth, @PathVariable String key, @PathVariable int number) {
+    return ResponseEntity.ok(
+        initiativeSummaryService.summary((Long) auth.getPrincipal(), key, number));
+  }
+
+  /** 이니셔티브가 담은 에픽 아래 미완료 이슈 목록(WP-2510) — cursor·size(기본 100) 페이징. */
+  @GetMapping("/{number}/initiative-open-issues")
+  @RequirePermission("project:read")
+  public ResponseEntity<InitiativeOpenIssuesResponse> initiativeOpenIssues(
+      Authentication auth,
+      @PathVariable String key,
+      @PathVariable int number,
+      @RequestParam(required = false) String cursor,
+      @RequestParam(required = false) Integer size) {
+    return ResponseEntity.ok(
+        initiativeSummaryService.openIssues((Long) auth.getPrincipal(), key, number, cursor, size));
   }
 
   /** 이슈 부분 수정. */

@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
-/** ProjectService.create(공유 프로젝트)가 시스템 유형 6종(EPIC 포함)을 시드하는지 검증. */
+/** ProjectService.create(공유 프로젝트)가 시스템 유형 7종(EPIC·INITIATIVE 포함)을 시드하는지 검증. */
 @Transactional
 class IssueTypeSystemSeedTest extends IntegrationTestBase {
 
@@ -48,17 +48,18 @@ class IssueTypeSystemSeedTest extends IntegrationTestBase {
   }
 
   @Test
-  void create_project_seeds_6_system_types() {
+  void create_project_seeds_7_system_types() {
     Long ownerId = createUser("seed");
     var project =
         projectService.create(ownerId, new CreateProjectRequest(uniqueKey("SD"), "Seed", "x"));
 
     var types = typeRepository.findByProject(project.id());
 
-    assertThat(types).hasSize(6);
+    assertThat(types).hasSize(7);
     assertThat(types)
         .extracting(IssueTypeRow::name)
-        .containsExactlyInAnyOrder("TASK", "BUG", "STORY", "CHORE", "SUBTASK", "EPIC");
+        .containsExactlyInAnyOrder(
+            "TASK", "BUG", "STORY", "CHORE", "SUBTASK", "EPIC", "INITIATIVE");
     assertThat(types).allMatch(IssueTypeRow::isSystem);
   }
 
@@ -73,5 +74,30 @@ class IssueTypeSystemSeedTest extends IntegrationTestBase {
     var types = typeRepository.findByProject(project.id());
     assertThat(types).extracting(IssueTypeRow::name).doesNotContain("EPIC");
     assertThat(types).extracting(IssueTypeRow::name).contains("SUBTASK");
+  }
+
+  /** 새 팀 프로젝트에 시스템 INITIATIVE(INDIGO·Layers)가 시드된다(WP-2510). */
+  @Test
+  void teamProjectHasInitiative() {
+    Long ownerId = createUser("seed3");
+    var project =
+        projectService.create(ownerId, new CreateProjectRequest(uniqueKey("SI"), "Seed", "x"));
+
+    var initiative = typeRepository.findByProjectAndName(project.id(), "INITIATIVE");
+
+    assertThat(initiative).isPresent();
+    assertThat(initiative.get().isSystem()).isTrue();
+    assertThat(initiative.get().colorToken()).isEqualTo("INDIGO");
+    assertThat(initiative.get().icon()).isEqualTo("Layers");
+    assertThat(initiative.get().position()).isEqualTo(6);
+  }
+
+  /** 개인 프로젝트에는 이니셔티브가 없다(WP-2510). */
+  @Test
+  void personalProjectHasNoInitiative() {
+    Long ownerId = createUser("seed4");
+    var project = personalProjectProvisioner.createPersonal(ownerId, "개인 작업", null, true);
+
+    assertThat(typeRepository.findByProjectAndName(project.id(), "INITIATIVE")).isEmpty();
   }
 }

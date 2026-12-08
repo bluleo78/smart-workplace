@@ -73,6 +73,7 @@ import com.workplace.issue.controller.IssueCommentReactionController;
 import com.workplace.issue.controller.IssueController;
 import com.workplace.issue.controller.IssueFieldValueController;
 import com.workplace.issue.outbound.IssueAiSummaryService;
+import com.workplace.issue.service.InitiativeSummaryService;
 import com.workplace.issue.service.IssueAiClassifyService;
 import com.workplace.issue.service.IssueBodyImageService;
 import com.workplace.issue.service.IssueCommentReactionService;
@@ -244,6 +245,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
       HomeChatService.class,
       HomeConversationSearchService.class,
       HomeSessionService.class,
+      InitiativeSummaryService.class,
       IssueAiClassifyService.class,
       IssueAiSummaryService.class,
       IssueBodyImageService.class,

@@ -35,7 +35,6 @@ import com.workplace.home.outbound.AiAgentComposeException;
 import com.workplace.issue.exception.AttachmentLimitExceededException;
 import com.workplace.issue.exception.AttachmentNotFoundException;
 import com.workplace.issue.exception.AttachmentTooLargeException;
-import com.workplace.issue.exception.EpicCannotHaveParentException;
 import com.workplace.issue.exception.EpicHasIncompleteChildrenException;
 import com.workplace.issue.exception.InvalidAssigneeForProjectException;
 import com.workplace.issue.exception.InvalidCursorException;
@@ -2096,14 +2095,6 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(com.workplace.issue.exception.ParentCannotBeSubtaskException.class)
   public ResponseEntity<ErrorResponse> handleParentCannotBeSubtask(
       com.workplace.issue.exception.ParentCannotBeSubtaskException ex, HttpServletRequest request) {
-    return ResponseEntity.badRequest()
-        .body(buildError(HttpStatus.BAD_REQUEST, ex.getMessage(), null, request));
-  }
-
-  /** EPIC 은 부모를 가질 수 없음 — 400. */
-  @ExceptionHandler(EpicCannotHaveParentException.class)
-  public ResponseEntity<ErrorResponse> handleEpicCannotHaveParent(
-      EpicCannotHaveParentException ex, HttpServletRequest request) {
     return ResponseEntity.badRequest()
         .body(buildError(HttpStatus.BAD_REQUEST, ex.getMessage(), null, request));
   }

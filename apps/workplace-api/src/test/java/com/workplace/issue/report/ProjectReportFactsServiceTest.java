@@ -763,6 +763,19 @@ class ProjectReportFactsServiceTest extends ExternalClientMockedTestBase {
     assertThat(ip.remaining()).allSatisfy(r -> assertThat(r.lastComment()).isNull());
   }
 
+  /** 이니셔티브(일이 아닌 묶음)는 완료여도 「에픽 없는 완료 이슈」에 세지 않는다(WP-2510). */
+  @Test
+  void epics_completedInitiative_notCountedAsNoEpicDone() {
+    long ini = issue("완료 이니셔티브", "DONE", OLD, kst("2026-11-12T10:00:00"));
+    typeAs(ini, "INITIATIVE");
+    issue("그냥 일", "DONE", OLD, kst("2026-11-12T10:00:00"));
+
+    ProjectReportEpics e = compute(Optional.empty()).epics();
+
+    assertThat(e.noEpicDone()).isEqualTo(1);
+    assertThat(e.noEpicDoneTitles()).containsExactly("그냥 일");
+  }
+
   /** 에픽·이슈가 하나도 없는 프로젝트 — 빈 묶음, NO_NEXT_EPIC 하나, 예외 없음. */
   @Test
   void epics_emptyProject() {
