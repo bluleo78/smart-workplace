@@ -25,10 +25,14 @@ export function useMeOverview(period: MeOverviewPeriod, granularity: MetricsGran
   })
 }
 
+/** 서버 오늘 재조회 주기(ms) — 서버 날짜 경계를 넘긴 뒤 옛 날짜로 세는 시간을 이 안으로 제한한다. */
+const TODAY_REFETCH_MS = 5 * 60_000
 /**
  * 어제/오늘 요약 — 홈 「내 작업」 위젯 한 줄·요약의 서버(워크스페이스) 「오늘」. 미리보기(카탈로그)에서는 부르지 않는다.
  * 쿼리 키에 로컬 날짜를 넣어(WP-2564) 자정을 넘겨 열어 둔 홈이 어제 날짜 캐시를 들고 있지 않고 다시 받는다 —
  * 공용 훅 한 곳이라 요약·내 작업 위젯의 키가 어긋나지 않는다. 키가 바뀌는 동안은 앞 값을 그대로 둬 스켈레톤·값 점프가 없다.
+ * 서버 날짜 경계(타임존 차)는 주기·포커스 재조회로 따라간다. 조회는 끝까지 기다려 요약 줄(어제 완료·마감 지남…)의 데이터를 채운다 —
+ * 기준일을 로컬로 확정하는 대기 상한·고정은 useSynthesisToday 몫이다(조회와 기준일 확정을 떼어 둔다).
  */
 export function useMeToday(options?: { enabled?: boolean }) {
   const localDate = useLocalDateKey()
@@ -38,6 +42,9 @@ export function useMeToday(options?: { enabled?: boolean }) {
     placeholderData: keepPreviousData,
     retry: false,
     enabled: options?.enabled ?? true,
+    // 서버 날짜는 로컬 자정과 다른 시각(서버·브라우저 타임존 차)에도 넘어가므로, 보이는 동안 주기적으로·창이 다시 보일 때 다시 받는다.
+    refetchInterval: TODAY_REFETCH_MS,
+    refetchOnWindowFocus: 'always',
   })
 }
 

@@ -1,19 +1,53 @@
 // 요약 위젯의 「오늘」 기준일(WP-2564) — 서버(워크스페이스) 오늘(GET /me/overview/today 의 today)을 쓴다.
 // 내 작업 위젯의 「마감 지남」이 이 값을 기준으로 세므로, 요약의 「오늘 마감」·내 작업 행도 같은 날짜로 세야 브라우저 타임존이
-// 서버와 달라도 같은 이슈가 두 분류에 잡히지 않는다. 서버 조회가 실패하면 로컬 날짜로 확정한다.
-// useMeToday 와 같은 쿼리 키라 SynthesisLayer·useSynthesisCounts·MyTasksBody 가 함께 써도 요청은 하나로 합쳐진다.
-import { useMeToday } from '@/hooks/queries/useMeOverview'
+// 서버와 달라도 같은 이슈가 두 분류에 잡히지 않는다.
+// 서버 오늘 조회는 useMeToday 와 같은 쿼리 키(anchor 쿼리의 fetchQuery 도 진행 중인 그 요청에 합쳐진다)라 SynthesisLayer·useSynthesisCounts·MyTasksBody 가 함께 써도 요청은 하나다.
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+
+import { fetchMeToday } from '@/api/meOverview'
+import { meOverviewKeys, useMeToday } from '@/hooks/queries/useMeOverview'
+import { useLocalDateKey } from '@/hooks/useLocalDateKey'
 
 import { localDateKey } from './synthesisDates'
 
+/** 서버 오늘을 기다리는 상한(ms) — 넘기거나 실패하면 그 로컬 날짜 동안 기준일을 로컬로 고정한다(조회 자체는 끝까지 계속된다). */
+export const TODAY_WAIT_MS = 2000
+
+/** 기준일 출처 — server: 서버 오늘을 쓴다 / local: 응답이 늦거나 실패해 로컬 날짜로 고정했다. */
+type TodayAnchor = 'server' | 'local'
+
 /**
  * 홈 위젯 기준일 yyyy-MM-dd. enabled=false(카탈로그 미리보기)면 요청하지 않고 로컬 날짜를 쓴다.
- * ready — 기준일이 확정됐는지(서버 응답 성공·실패 모두, 또는 조회 안 함). false 인 동안 마감 의존 수·행은 로딩으로 둬야
+ * ready — 기준일이 확정됐는지(서버 응답·실패·대기 상한 중 먼저 온 것, 또는 조회 안 함). false 인 동안 마감 의존 수·행은 로딩으로 둬야
  * 로컬 날짜로 센 값이 서버 날짜가 도착하며 바뀌는 깜빡임·값 점프가 없다.
+ *
+ * 기준 출처(server/local)는 로컬 날짜마다 한 번만 정해 쿼리 캐시에 둔다 — 같은 키를 쓰는 요약·내 작업 위젯이 같은 결론을 내고,
+ * 실패·지연으로 local 이 된 날은 늦게 온 서버 응답으로 수·분류가 그 자리에서 바뀌지 않는다. 서버 오늘 조회(useMeToday)는 이와 별개로
+ * 계속 돌아 요약 줄 데이터를 채우고(포커스·주기 재조회 포함), 기준이 server 인 날은 그 값의 날짜 변경을 그대로 따른다.
  */
 export function useSynthesisToday(enabled = true): { todayKey: string; localNow: Date; ready: boolean } {
+  const localDate = useLocalDateKey()
+  const queryClient = useQueryClient()
   const server = useMeToday({ enabled })
+  const anchor = useQuery<TodayAnchor>({
+    queryKey: ['home-today-anchor', localDate],
+    queryFn: async () => {
+      // useMeToday 와 같은 키로 받는다 — 진행 중인 요청에 합쳐지고, 결과는 그 쿼리 캐시에도 들어간다.
+      const answered = queryClient
+        .fetchQuery({ queryKey: meOverviewKeys.today(localDate), queryFn: fetchMeToday })
+        .then((): TodayAnchor => 'server', (): TodayAnchor => 'local')
+      const timedOut = new Promise<TodayAnchor>((resolve) => setTimeout(() => resolve('local'), TODAY_WAIT_MS))
+      return Promise.race([answered, timedOut])
+    },
+    enabled,
+    staleTime: Infinity,
+    retry: false,
+    // 자정을 넘겨 키가 바뀌는 동안 앞 날짜의 확정을 그대로 두어 스켈레톤으로 돌아가지 않는다.
+    placeholderData: keepPreviousData,
+  })
   const localNow = new Date()
-  const ready = !enabled || server.isSuccess || server.isError
-  return { todayKey: server.data?.today ?? localDateKey(localNow), localNow, ready }
+  const ready = !enabled || anchor.isSuccess
+  const serverToday = server.data?.today
+  const todayKey = enabled && anchor.data === 'server' && serverToday ? serverToday : localDateKey(localNow)
+  return { todayKey, localNow, ready }
 }

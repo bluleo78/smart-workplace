@@ -181,7 +181,8 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
     priorityItems,
     todayKey,
   })
-  const top = rows.slice(0, ATTENTION_MAX_ROWS)
+  // 기준일 확정 전에는 메일·멘션 행이 먼저 보이고 마감 행이 뒤에 끼어들어 순서가 바뀌므로 목록 전체를 로딩으로 둔다(WP-2564 리뷰 후속).
+  const top = !previewData && !todayReady ? [] : rows.slice(0, ATTENTION_MAX_ROWS)
   // 행 Link 의 aria-label 이 보이는 meta(멘션 N · 시간 등)를 덮으므로 meta 를 aria-describedby 로 잇는다(WP-1891).
   // id 는 useId 접두 + 포커스 meta `-focus` · 포커스 출처 칩 `-focus-chip` / 리스트 meta `-${i}` · 리스트 출처 칩 `-chip-${i}`
   // (i 는 map 순번 — r.key 는 경로 문자열이라 IDREF 로 쓰지 않는다).
@@ -203,7 +204,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   // WP-2076 — 행을 만드는 소스 중 아직 응답이 없는 게 하나라도 있고, 실패 소스가 없으며(실패 안내를 스켈레톤이 가리지 않게),
   // 아직 행을 못 만들었으면 = 아무것도 확인 못 한 상태 → 실제와 같은 자리 수의 스켈레톤으로 자리를 채운다.
   const showAttentionSkeleton =
-    !previewData && top.length === 0 && failedSources.length === 0 && (dueLoading || attentionSources.some((q) => q.isLoading))
+    !previewData && top.length === 0 && (!todayReady || (failedSources.length === 0 && (dueLoading || attentionSources.some((q) => q.isLoading))))
 
   // WP-2076 리뷰 후속 ③ — 240px 하한은 로딩 스켈레톤과 데이터(부분 오류 배너 226/234 포함) 분기에만 넣는다.
   // 미리 보기(previewData)에는 넣지 않고, 로딩이 끝난 빈 상태(46px)·오류(94px) 분기는 자연 높이를 그대로 둬

@@ -170,3 +170,108 @@ test('자정을 넘겨 열어 둔 홈은 탭이 다시 보일 때 서버 오늘�
   await new Promise((r) => setTimeout(r, 100))
   expect(screen.getByTestId('due').textContent).toBe('1')
 })
+
+test('서버 오늘 응답이 2초를 넘게 느리면 기준은 로컬로 고정하되, 조회는 끝까지 기다려 내 작업 요약 줄을 채운다', async () => {
+  renderScreen(
+    <>
+      <Probe />
+      <MyTasksBody count={5} />
+    </>,
+    { path: '/', handlers: makeHandlers(TODAY, [], 2600) },
+  )
+  expect(screen.getByTestId('due').textContent).toBe('loading')
+  // 대기 상한 뒤 로컬(12-08) 기준 — 12-08 이슈 2건이 오늘 마감.
+  await waitFor(() => expect(screen.getByTestId('due').textContent).toBe('2'), { timeout: 4000 })
+  // 응답이 늦게 도착하면(2.6초) 요약 줄은 채워지지만 기준은 그 자리에서 서버(1건)로 바뀌지 않는다.
+  expect(await screen.findByTestId('dash-mytasks-today', {}, { timeout: 4000 })).toHaveTextContent('마감 지남 2')
+  expect(screen.getByTestId('due').textContent).toBe('2')
+})
+
+test('첫 조회가 실패해 로컬로 고정된 뒤에도 포커스 재조회는 계속 돌아 요약 줄이 돌아오고 기준은 로컬로 유지된다', async () => {
+  let calls = 0
+  renderScreen(
+    <>
+      <Probe />
+      <MyTasksBody count={5} />
+    </>,
+    {
+      path: '/',
+      handlers: [
+        http.get('/api/v1/me/overview/today', () => {
+          calls += 1
+          return calls === 1 ? HttpResponse.json({}, { status: 500 }) : HttpResponse.json(TODAY)
+        }),
+        ...makeHandlers(TODAY, []),
+      ],
+    },
+  )
+  await waitFor(() => expect(screen.getByTestId('due').textContent).toBe('2'))
+  window.dispatchEvent(new Event('visibilitychange'))
+  await waitFor(() => expect(calls).toBe(2))
+  // 재조회가 성공해 요약 줄이 돌아오지만 기준일은 그 로컬 날짜 동안 로컬로 고정이다.
+  expect(await screen.findByTestId('dash-mytasks-today')).toHaveTextContent('마감 지남 2')
+  expect(screen.getByTestId('due').textContent).toBe('2')
+})
+
+test('서버 날짜가 로컬 자정과 다른 시각에 넘어가도 탭이 다시 보일 때 서버 오늘을 다시 받아 센다', async () => {
+  let calls = 0
+  renderScreen(<Probe />, {
+    path: '/',
+    handlers: [
+      http.get('/api/v1/me/overview/today', () => {
+        calls += 1
+        // 첫 응답은 12-09, 서버 날짜가 넘어간 뒤 응답은 12-10 — 로컬 날짜는 그대로 12-08.
+        return HttpResponse.json(calls === 1 ? TODAY : { ...TODAY, yesterday: '2026-12-09', today: '2026-12-10' })
+      }),
+      ...makeHandlers(TODAY, []),
+    ],
+  })
+  await waitFor(() => expect(screen.getByTestId('due').textContent).toBe('1'))
+  // react-query 의 포커스 관리자는 window 의 visibilitychange 를 듣는다.
+  window.dispatchEvent(new Event('visibilitychange'))
+  // 서버 오늘 12-10 기준 오늘 마감(12-10)은 0건 — 12-09 이슈는 마감 지남.
+  await waitFor(() => expect(screen.getByTestId('due').textContent).toBe('0'))
+  expect(calls).toBe(2)
+})
+
+test('기준일 확정 전에는 메일·멘션 행도 먼저 보이지 않고 목록 전체가 로딩이다(마감 행이 뒤에 끼어들지 않는다)', async () => {
+  renderScreen(
+    <InboxProvider>
+      <SynthesisLayer />
+    </InboxProvider>,
+    {
+      path: '/',
+      handlers: [
+        http.get('/api/v1/me/messaging-summary', () =>
+          HttpResponse.json({
+            replyWaitingCount: 1,
+            attentionCount: 1,
+            recent: [
+              {
+                kind: 'CHANNEL',
+                conversationId: 12,
+                label: '#dev',
+                lastAuthorName: '박서연',
+                lastMessagePreview: '배포 여부 확인',
+                lastMessageAt: '2026-12-08T00:05:00Z',
+                unreadCount: 1,
+                mentioned: true,
+                needsReply: false,
+                newThreadReplyCount: 0,
+                aiReason: null,
+              },
+            ],
+          }),
+        ),
+        ...makeHandlers(TODAY, [], 400),
+      ],
+    },
+  )
+  // 메시징은 바로 응답하지만 서버 오늘(400ms 지연) 전에는 스켈레톤만 — 멘션 행이 먼저 그려지지 않는다.
+  expect(await screen.findByTestId('dashboard-attention-skeleton')).toBeInTheDocument()
+  await new Promise((r) => setTimeout(r, 150))
+  expect(screen.queryByText('#dev')).toBeNull()
+  expect(screen.getByTestId('dashboard-attention-skeleton')).toBeInTheDocument()
+  // 확정 뒤에는 마감 지남 행과 함께 한 번에 보인다.
+  await waitFor(() => expect(within(screen.getByTestId('dashboard-attention')).getAllByText('마감 지남')).toHaveLength(2))
+})
