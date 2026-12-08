@@ -68,9 +68,12 @@ public class AgentWorkReportService {
   private AgentWorkReportResponse doReport(
       long callerId, String projectKey, int number, ReportAgentWorkRequest req, String tool) {
     var project = accessGuard.assertReadable(projectKey, callerId);
+    // 이슈 행을 잠가 읽는다(WP-2554): 잠그지 않은 스냅샷은 사람의 완료가 커밋되기 전 값(IN_PROGRESS)이라 아래 닫힘 판정을 통과해 막 닫힌 이슈에
+    // 작업 행·글이 남았다. 잠금 순서는 applyUpdate·워크플로우 다리와 같은 이슈 행 먼저 — 보고가 먼저 잠그면 닫기가 기다렸다가 새 행까지 함께 닫는다.
+    // 담당자 확인보다 먼저 잠그는 것은 일부러다 — 담당 판정도 담당 변경과 같은 잠금 뒤에 줄 세우고, 거절되는 보고는 곧 되돌려 잠금이 짧다.
     var issue =
         issueRepository
-            .findByProjectAndNumber(project.id(), number)
+            .findByProjectAndNumberForUpdate(project.id(), number)
             .orElseThrow(() -> new IssueNotFoundException(projectKey, number));
     // 담당자 확인과 작업자 종류(AI 작업 알림은 AI 일 때만, WP-913)를 한 번의 조회로 함께 얻는다 — 종료 경로에는 작업자 정보가 담긴 뷰가 없다.
     var caller =
