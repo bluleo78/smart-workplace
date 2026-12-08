@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyWikiEdits, buildMergeDiff, countChangedLines, diffLines, parseHeadings, sectionRange } from './wiki-edit.js';
+import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, diffLines, parseHeadings, readLineRange, readSection, sectionRange } from './wiki-edit.js';
 
 const lines = (s: string) => s.split('\n');
 
@@ -186,5 +186,53 @@ describe('리뷰 후속 (WP-2505 -2)', () => {
       { level: 2, title: '', line: 1 },
       { level: 2, title: '일정', line: 3 },
     ]);
+  });
+});
+
+describe('buildOutline (WP-2506)', () => {
+  it('코드 펜스 안 # 은 빼고 제목마다 줄 번호와 섹션 줄 수(하위 포함)를 돌려준다', () => {
+    const body = ['# A', '```', '# 펜스', '```', '## B', 'x', '# C'].join('\n');
+    expect(buildOutline(body)).toEqual({
+      totalLines: 7,
+      headings: [
+        { level: 1, title: 'A', line: 1, lines: 6 },
+        { level: 2, title: 'B', line: 5, lines: 2 },
+        { level: 1, title: 'C', line: 7, lines: 1 },
+      ],
+    });
+  });
+  it('빈 본문은 totalLines 0, 제목 없음', () => {
+    expect(buildOutline('')).toEqual({ totalLines: 0, headings: [] });
+  });
+});
+
+describe('readSection (WP-2506)', () => {
+  const body = ['# A', '## B', 'x', '### C', 'y', '## D', 'z'].join('\n');
+  it('제목 줄부터 구간 끝까지(하위 제목 포함)와 줄 범위를 돌려준다', () => {
+    expect(readSection(body, '## B')).toEqual({ startLine: 2, endLine: 5, text: '## B\nx\n### C\ny' });
+    expect(readSection(body, 'D')).toEqual({ startLine: 6, endLine: 7, text: '## D\nz' });
+  });
+  it('제목이 없으면 던진다', () => {
+    expect(() => readSection(body, '없음')).toThrow(/찾지 못했습니다/);
+  });
+  it('제목이 둘 이상이면 줄 번호를 알리며 던진다', () => {
+    expect(() => readSection('## A\n## A\n### A', 'A')).toThrow(/줄 1, 2, 3/);
+    expect(() => readSection('## A\n## A\n### A', 'A')).toThrow(/^(?!.*저장하지 않았습니다)/);
+  });
+});
+
+describe('readLineRange (WP-2506)', () => {
+  it('offset(1부터)에서 limit 줄을 돌려준다', () => {
+    expect(readLineRange('a\nb\nc', 2, 1)).toEqual({ totalLines: 3, startLine: 2, endLine: 2, text: 'b' });
+  });
+  it('끝을 넘기면 끝까지만', () => {
+    expect(readLineRange('a\nb\nc', 2, 10)).toEqual({ totalLines: 3, startLine: 2, endLine: 3, text: 'b\nc' });
+  });
+  it('범위 밖이면 text 가 빈 문자열', () => {
+    expect(readLineRange('a\nb\nc', 5, 2).text).toBe('');
+    expect(readLineRange('a\nb\nc', 5, 2).totalLines).toBe(3);
+  });
+  it('빈 본문은 totalLines 0', () => {
+    expect(readLineRange('', 1, 5)).toMatchObject({ totalLines: 0, text: '' });
   });
 });

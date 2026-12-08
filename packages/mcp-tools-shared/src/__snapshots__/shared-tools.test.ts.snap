@@ -1831,6 +1831,11 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "ifVersion": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+        },
         "includeRevisions": {
           "type": "boolean",
         },
@@ -1840,10 +1845,27 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
         "includeSummary": {
           "type": "boolean",
         },
+        "limit": {
+          "maximum": 2000,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "offset": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "outline": {
+          "type": "boolean",
+        },
         "pageId": {
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991,
           "type": "integer",
+        },
+        "section": {
+          "minLength": 1,
+          "type": "string",
         },
       },
       "required": [
