@@ -2,7 +2,7 @@
 // 그룹 헤더 → 필터 조회 주소, 담당 0건일 때의 긍정적 빈 상태·구독 변동 라인·헤더 부제, 한쪽 조회 5xx → 오류+재시도,
 // 로딩 스켈레톤 자리 맞춤용 inline minHeight(WP-2076 · CLS — 로딩 분기 전용, 데이터·오류·미리 보기는 자연 높이)는 브라우저 없이 판정되므로 e2e/pages/home-widget-mytasks.spec.ts 에서 옮겼다. 홈 → 위젯 → 이슈 상세 배선은 그 E2E 의 @wiring 1건이 지킨다.
 // 버킷 순서·중복 제거 규칙은 lib/myTasks.test.ts(buildMyTaskRows) 몫이다.
-import { cleanup, screen, within } from '@testing-library/react'
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { afterEach, expect, test, vi } from 'vitest'
 
@@ -108,11 +108,65 @@ test('맨 위 한 줄에 어제 완료·마감 지남·답변 필요, 누르면 
   expect(location()).toBe('/me/tasks/overview')
 })
 
-test('어제/오늘 요약만 실패하면 그 한 줄만 숨기고 목록은 그대로 보인다', async () => {
+test('어제/오늘 요약만 실패하면 그 줄 자리에 실패 안내와 다시 시도를 보이고 목록은 그대로 둔다(WP-2566)', async () => {
   renderTasks([createIssue({ id: 1, number: 1, title: '진행 작업', status: 'IN_PROGRESS' })], [], 'fail')
   expect(await screen.findByRole('link', { name: '진행 중 →' })).toBeInTheDocument()
+  const notice = await screen.findByTestId('dash-mytasks-today-error')
+  expect(notice).toHaveTextContent('오늘 요약을 불러오지 못했습니다')
+  expect(notice).toHaveTextContent('다시 시도')
   expect(screen.queryByTestId('dash-mytasks-today')).not.toBeInTheDocument()
+  // 위젯 전체 오류(담당·구독 실패)와는 다르다 — 목록 본문은 남는다.
   expect(screen.queryByTestId('dash-mytasks-error')).not.toBeInTheDocument()
+})
+
+// 요약 재시도 테스트 공용 — 담당 1건·구독 0건 목록 응답(요약 핸들러만 테스트가 따로 준다).
+const listHandlers = [
+  http.get('/api/v1/me/issues', () => HttpResponse.json(createIssueSearchResponse([createIssue({ id: 1, number: 1, title: '진행 작업', status: 'IN_PROGRESS' })]) as IssueSearchResponse)),
+  http.get('/api/v1/me/watched-issues', () => HttpResponse.json(createIssueSearchResponse([]))),
+]
+
+test('다시 시도하는 동안에도 실패 안내가 유지된다 — 안내가 번쩍 사라지지 않는다(WP-2566·WP-881)', async () => {
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let calls = 0
+  const { user } = renderScreen(<MyTasksBody count={5} />, {
+    path: '/',
+    handlers: [
+      http.get('/api/v1/me/overview/today', async () => {
+        calls += 1
+        if (calls > 1) await gate
+        return HttpResponse.json({}, { status: 500 })
+      }),
+      ...listHandlers,
+    ],
+  })
+  await screen.findByTestId('dash-mytasks-today-error')
+  await user.click(screen.getByRole('button', { name: /다시 시도/ }))
+  // 다시 부르는 중(응답 대기) — 안내가 그대로 있고 버튼은 잠긴다.
+  await waitFor(() => expect(calls).toBe(2))
+  expect(screen.getByTestId('dash-mytasks-today-error')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /다시 시도/ })).toHaveAttribute('aria-busy', 'true')
+  release()
+  // 두 번째 500 응답까지 끝난 뒤 테스트를 마친다 — 진행 중 요청이 다음 테스트로 새지 않게.
+  await waitFor(() => expect(screen.getByRole('button', { name: /다시 시도/ })).not.toHaveAttribute('aria-busy', 'true'))
+})
+
+test('요약 실패 뒤 다시 시도가 성공하면 안내가 사라지고 요약 줄이 나타난다(WP-2566)', async () => {
+  let fail = true
+  const { user } = renderScreen(<MyTasksBody count={5} />, {
+    path: '/',
+    handlers: [
+      http.get('/api/v1/me/overview/today', () => (fail ? HttpResponse.json({}, { status: 500 }) : HttpResponse.json(TODAY))),
+      ...listHandlers,
+    ],
+  })
+  await screen.findByTestId('dash-mytasks-today-error')
+  fail = false
+  await user.click(screen.getByRole('button', { name: /다시 시도/ }))
+  expect(await screen.findByTestId('dash-mytasks-today')).toHaveTextContent('마감 지남 3')
+  expect(screen.queryByTestId('dash-mytasks-today-error')).not.toBeInTheDocument()
 })
 
 test('행 링크는 이름은 제목만, 설명에 이슈 키와 마감을 담는다(WP-1899)', async () => {
