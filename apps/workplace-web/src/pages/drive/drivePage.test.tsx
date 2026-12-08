@@ -1227,6 +1227,9 @@ describe('이동 창', () => {
     expect(message).toHaveTextContent('1개 항목을 「문서」로 옮겼습니다')
     await waitFor(() => expect(screen.queryByText('memo.txt')).not.toBeInTheDocument())
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('drive-dropzone')))
+    // 돌려받은 포커스가 키보드 사용자에게 보이게 — outline-none 만 두지 않고 focus-visible 링을 함께 둔다(WCAG 2.4.7).
+    // jsdom 은 스타일을 계산하지 않아 클래스로 지킨다(실제로 그려지는지는 라이브 검증).
+    expect(screen.getByTestId('drive-dropzone')).toHaveClass('focus-visible:ring-2', 'focus-visible:ring-ring/40')
   })
 
   test('파일 이동이 400 이면 완료 문구를 내지 않는다', async () => {

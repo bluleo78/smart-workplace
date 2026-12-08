@@ -1420,7 +1420,11 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       <div
         ref={listRegionRef}
         // 이동·복사 뒤 포커스를 돌려받는 자리(restoreFocusToList 가 그때만 tabindex 를 단다, WP-2517).
-        className={cn('min-h-0 flex-1 overflow-y-auto py-4 outline-none', pageGutterClass)}
+        // 돌려받은 포커스가 키보드 사용자에게 보이도록 기본 outline 대신 focus-visible 링을 둔다(WCAG 2.4.7) — 스크롤 영역 안쪽에 그리려 inset.
+        className={cn(
+          'min-h-0 flex-1 overflow-y-auto py-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40',
+          pageGutterClass,
+        )}
         // 업로드 패널이 떠 있는 동안 맨 아래 공간 = 패널 높이 + 패널이 스크롤 영역 아래 끝에서 뜬 거리(데스크톱 bottom-4 16px,
         // 모바일 8px — 모바일 스크롤 영역은 이미 탭바·선택 막대 위에서 끝나 패널과의 거리는 늘 8px) + 숨 쉴 틈 8px.
         style={{
