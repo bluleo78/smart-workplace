@@ -2,10 +2,12 @@
 // 데스크톱은 대화상자(고른 뒤 「옮기기」), 휴대폰은 공용 선택 시트(누르면 바로 옮김)로 같은 목록을 보인다.
 
 import { FileText, Home, TriangleAlert } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import type { KeyboardEvent } from 'react'
+import { useId, useMemo, useState } from 'react'
 
 import { MobilePickerSheet, type PickerOption } from '@/components/mobile/MobilePickerSheet'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/overlay/select'
+import { ResultStatus } from '@/components/ResultStatus'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -17,7 +19,9 @@ import {
 } from '@/components/ui/dialog'
 import { SearchInput } from '@/components/ui/search-input'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { isEditRole } from '@/lib/collab/collabStatus'
+import { isImeComposing } from '@/lib/imeKey'
 import { SELECTED_ROW_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
 
@@ -180,6 +184,39 @@ function MoveDialogBody({
     ...shown.map((r) => ({ value: String(r.page.id), label: r.page.title || '제목 없음', depth: r.depth, root: false })),
   ]
 
+  // WP-2516: 검색 입력을 combobox 로 잇는다 — 포커스는 입력에 두고 aria-activedescendant 로 활성 옵션을 가리킨다.
+  const listboxId = useId()
+  const optionId = (value: string) => `${listboxId}-opt-${value}`
+  // 고를 수 있는 옵션 — 지금 위치는 고를 수 없으므로 화살표가 건너뛴다.
+  const pickable = options.filter((o) => o.value !== current)
+  // 지금 목록에 보이는 고른 값 — 검색으로 숨은 선택은 없는 것으로 본다(Enter·옮기기·aria-activedescendant 가 같은 값을 읽는다).
+  const activeValue = selected != null && options.some((o) => o.value === selected) ? selected : null
+  // 한글 조합 Enter·macOS Chrome 꼬리 Enter 는 옮기기로 보지 않는다 — 한 줄 입력란 공용 규칙(WP-331)을 그대로 쓴다.
+  const enter = useSingleLineEnter()
+
+  /** ↓↑ 로 활성 옵션을 옮기고(끝에서 멈춘다) Enter 로 옮긴다. */
+  const onSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      // 미리보기를 보기 전(previewPending)에는 옮기지 않는다 — 「옮기기」 단추와 같은 조건.
+      enter.handleEnter(e, () => {
+        if (activeValue != null && !previewPending) pick(activeValue)
+      })
+      return
+    }
+    if (isImeComposing(e.nativeEvent)) return
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    e.preventDefault()
+    if (pickable.length === 0) return
+    const step = e.key === 'ArrowDown' ? 1 : -1
+    const idx = pickable.findIndex((o) => o.value === activeValue)
+    // 아무것도 안 골랐으면 ↓ 는 첫 옵션, ↑ 는 마지막 옵션부터 — 처음·끝을 넘지 않게 자른다.
+    const from = idx < 0 ? (step > 0 ? -1 : pickable.length) : idx
+    const next = pickable[Math.min(Math.max(from + step, 0), pickable.length - 1)]
+    setSelected(next.value)
+    // 목록이 스크롤될 때 활성 옵션이 보이게 한다.
+    document.getElementById(optionId(next.value))?.scrollIntoView?.({ block: 'nearest' })
+  }
+
   return (
     <DialogContent data-testid="wiki-move-dialog" className="sm:max-w-md">
       <DialogHeader>
@@ -213,8 +250,26 @@ function MoveDialogBody({
         placeholder="페이지 검색"
         className="max-w-none"
         inputTestId="wiki-move-search"
+        role="combobox"
+        aria-controls={listboxId}
+        // 목록에 옵션이 있을 때만 펼침으로 알린다 — 불러오는 중·결과 0건에 「펼침」으로 읽히지 않게.
+        aria-expanded={!treeLoading && options.length > 0}
+        aria-autocomplete="list"
+        aria-activedescendant={activeValue != null ? optionId(activeValue) : undefined}
+        onKeyDown={onSearchKeyDown}
+        onCompositionEnd={enter.onCompositionEnd}
+      />
+      {/* WP-2516: 검색 결과 건수·빈 상태를 스크린리더에 알린다. */}
+      <ResultStatus
+        conditionKey={`${targetSpaceId}:${keyword}`}
+        // 트리를 못 받았으면 「없음」으로 잘못 알리지 않게 낭독하지 않는다.
+        ready={!treeLoading && !targetTree.isError}
+        // 건수는 고를 수 있는 위치만 센다(「지금 위치」는 뺀다).
+        text={pickable.length === 0 ? '맞는 페이지가 없습니다' : `옮길 위치 ${pickable.length}개`}
+        testId="wiki-move-result-status"
       />
       <div
+        id={listboxId}
         role="listbox"
         aria-label="옮길 위치"
         className="-mx-1 max-h-72 min-h-24 overflow-y-auto rounded-md border p-1"
@@ -225,11 +280,15 @@ function MoveDialogBody({
           return (
             <button
               key={o.value}
+              id={optionId(o.value)}
+              tabIndex={-1}
               type="button"
               role="option"
               aria-selected={selected === o.value}
               aria-disabled={isCurrent || undefined}
               data-testid={`wiki-move-option-${o.value}`}
+              // 누를 때 포커스를 검색 칸에 남긴다 — 옵션은 tabIndex -1 이라 포커스가 옮겨 가면 방향키·Enter 를 받을 곳이 없다(WP-2516).
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => !isCurrent && setSelected(o.value)}
               // 목록에서 Enter 두 번(고르기·옮기기) 대신 두 번 누르기로 바로 옮긴다.
               onDoubleClick={() => !isCurrent && !previewPending && pick(o.value)}
@@ -269,7 +328,8 @@ function MoveDialogBody({
           취소
         </Button>
         <Button
-          disabled={selected == null || previewPending}
+          // 검색으로 숨은 선택은 옮기지 않는다 — Enter 와 같은 조건(WP-2516).
+          disabled={activeValue == null || previewPending}
           onClick={() => selected != null && pick(selected)}
           data-testid="wiki-move-confirm"
         >

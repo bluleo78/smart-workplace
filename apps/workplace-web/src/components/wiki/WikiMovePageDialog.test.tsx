@@ -1,6 +1,6 @@
 // 노트 「이동…」 대화상자의 다른 스페이스 이동(WP-988) — 스페이스 고르기·그 스페이스 트리·영향 경고·보낼 값.
 // 사이드바 배선(요청 PATCH·이동 뒤 주소)은 서버 통합 테스트와 라이브 확인이 본다.
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -197,5 +197,131 @@ describe('WikiMovePageDialog 다른 스페이스', () => {
     await userEvent.click(screen.getByTestId('wiki-move-option-11'))
     await userEvent.click(screen.getByTestId('wiki-move-confirm'))
     expect(onPick).toHaveBeenCalledWith(11, 1)
+  })
+})
+
+describe('WikiMovePageDialog 검색 combobox·낭독(WP-2516)', () => {
+  // 10 = 옮길 문서(최상위), 11·12 = 고를 수 있는 문서. current 는 ROOT 라 「최상위」가 지금 위치다.
+  const three = [page(10, '옮길 문서'), page(11, '다른 문서'), page(12, '세번째 문서')]
+  const optId = (v: string) => screen.getByTestId(`wiki-move-option-${v}`).id
+
+  it('검색 입력이 combobox 로 옵션 목록과 이어진다', () => {
+    renderDialog(vi.fn(), three)
+    const input = screen.getByRole('combobox', { name: '페이지 검색' })
+    expect(input).toHaveAttribute('aria-controls', screen.getByRole('listbox', { name: '옮길 위치' }).id)
+    expect(input).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('↓↑ 로 활성 옵션을 옮기고 지금 위치는 건너뛴다', async () => {
+    renderDialog(vi.fn(), three)
+    const input = screen.getByRole('combobox', { name: '페이지 검색' })
+    await userEvent.click(input)
+    await userEvent.keyboard('{ArrowDown}')
+    expect(input).toHaveAttribute('aria-activedescendant', optId('11'))
+    expect(screen.getByTestId('wiki-move-option-11')).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(input).toHaveAttribute('aria-activedescendant', optId('12'))
+    await userEvent.keyboard('{ArrowDown}')
+    expect(input).toHaveAttribute('aria-activedescendant', optId('12'))
+    await userEvent.keyboard('{ArrowUp}')
+    expect(input).toHaveAttribute('aria-activedescendant', optId('11'))
+    await userEvent.keyboard('{ArrowUp}')
+    expect(input).toHaveAttribute('aria-activedescendant', optId('11'))
+  })
+
+  it('Enter 로 고른 위치로 옮긴다', async () => {
+    const onPick = renderDialog(vi.fn(), three)
+    await userEvent.click(screen.getByRole('combobox', { name: '페이지 검색' }))
+    await userEvent.keyboard('{ArrowDown}{Enter}')
+    expect(onPick).toHaveBeenCalledWith(11, 1)
+  })
+
+  it('검색으로 고른 옵션이 빠지면 aria-activedescendant 를 비우고 Enter 도 옮기지 않는다', async () => {
+    const onPick = renderDialog(vi.fn(), three)
+    const input = screen.getByRole('combobox', { name: '페이지 검색' })
+    await userEvent.click(input)
+    await userEvent.keyboard('{ArrowDown}')
+    expect(input).toHaveAttribute('aria-activedescendant')
+    await userEvent.type(input, '세번째')
+    expect(input).not.toHaveAttribute('aria-activedescendant')
+    // WP-2516: 검색으로 목록에서 숨은 선택은 Enter 로 옮기지 않는다(보이지 않는 곳으로 옮기는 사고 방지).
+    await userEvent.keyboard('{Enter}')
+    expect(onPick).not.toHaveBeenCalled()
+  })
+
+  it('검색 결과 건수와 빈 상태를 낭독한다', async () => {
+    renderDialog(vi.fn(), three)
+    const status = screen.getByTestId('wiki-move-result-status')
+    expect(status).toHaveTextContent('')
+    const input = screen.getByRole('combobox', { name: '페이지 검색' })
+    await userEvent.type(input, '문서')
+    await waitFor(() => expect(status).toHaveTextContent('옮길 위치 2개'), { timeout: 3000 })
+    await userEvent.clear(input)
+    await userEvent.type(input, '없는')
+    await waitFor(() => expect(status).toHaveTextContent('맞는 페이지가 없습니다'), { timeout: 3000 })
+  })
+
+  it('건수는 고를 수 없는 「지금 위치」를 빼고 센다', async () => {
+    renderDialog(vi.fn(), three)
+    const status = screen.getByTestId('wiki-move-result-status')
+    const input = screen.getByRole('combobox', { name: '페이지 검색' })
+    await userEvent.type(input, 'x')
+    await userEvent.clear(input)
+    // 최상위(지금 위치)·다른 문서·세번째 문서 3줄 중 고를 수 있는 것은 2개.
+    await waitFor(() => expect(status).toHaveTextContent('옮길 위치 2개'), { timeout: 3000 })
+  })
+
+  it('옵션을 눌러도 포커스는 검색 칸에 남아 방향키로 이어 고른다', async () => {
+    renderDialog(vi.fn(), three)
+    const input = screen.getByRole('combobox', { name: '페이지 검색' })
+    await userEvent.click(input)
+    await userEvent.click(screen.getByTestId('wiki-move-option-11'))
+    expect(input).toHaveFocus()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByTestId('wiki-move-option-12')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('조합 확정 직후 따라온 Enter 는 옮기지 않는다', async () => {
+    const onPick = renderDialog(vi.fn(), three)
+    const input = screen.getByRole('combobox', { name: '페이지 검색' })
+    await userEvent.click(input)
+    await userEvent.keyboard('{ArrowDown}')
+    // macOS Chrome: 조합 Enter → compositionend → 조합 아닌 꼬리 Enter.
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    fireEvent.compositionEnd(input)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onPick).not.toHaveBeenCalled()
+  })
+
+  it('검색으로 숨은 선택이면 「옮기기」 단추도 막는다', async () => {
+    renderDialog(vi.fn(), three)
+    const input = screen.getByRole('combobox', { name: '페이지 검색' })
+    await userEvent.click(input)
+    await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByTestId('wiki-move-confirm')).toBeEnabled()
+    await userEvent.type(input, '세번째')
+    expect(screen.getByTestId('wiki-move-confirm')).toBeDisabled()
+  })
+
+  it('조합 중 Enter 는 옮기지 않는다', async () => {
+    const onPick = renderDialog(vi.fn(), three)
+    const input = screen.getByRole('combobox', { name: '페이지 검색' })
+    await userEvent.click(input)
+    await userEvent.keyboard('{ArrowDown}')
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(onPick).not.toHaveBeenCalled()
+  })
+
+  it('다른 스페이스 미리보기 전 Enter 는 옮기지 않는다', async () => {
+    preview.value = undefined
+    const onPick = renderDialog(vi.fn(), three)
+    await userEvent.click(screen.getByTestId('wiki-move-space'))
+    await userEvent.click(await screen.findByRole('option', { name: '디자인팀' }))
+    const input = screen.getByRole('combobox', { name: '페이지 검색' })
+    await userEvent.click(input)
+    await userEvent.keyboard('{ArrowDown}')
+    expect(input).toHaveAttribute('aria-activedescendant')
+    await userEvent.keyboard('{Enter}')
+    expect(onPick).not.toHaveBeenCalled()
   })
 })

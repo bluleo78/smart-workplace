@@ -37,7 +37,9 @@ export function ResultStatus({
     if (!canFill) return
     const timer = setTimeout(() => setFilled(text), 0)
     return () => clearTimeout(timer)
-  }, [canFill, text])
+    // conditionKey 도 본다 — 채우는 타이머가 돈 바로 그 렌더에서 키가 바뀌면(빠른 연속 입력) canFill·text 가 그대로라
+    // 효과가 다시 돌지 않아 비운 채로 남았다(WP-2516).
+  }, [canFill, text, conditionKey])
 
   return (
     // fixed top-0 left-0 — 스크롤·레이아웃에 영향 주지 않는 WP-1862 관례(load-more-footer 안내와 같다).

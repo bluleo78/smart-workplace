@@ -6,7 +6,16 @@ import { cn } from '@/lib/utils';
 import { Input } from './input';
 
 /** 검색 칸(SearchInput)·필터 칸(FilterInput)이 함께 받는 controlled 입력 Props. */
-export interface QueryInputProps {
+/**
+ * 결과 목록을 고르는 검색 칸을 combobox 로 노출할 때 입력에 그대로 넘기는 속성(WP-2516) —
+ * role·aria-expanded·aria-autocomplete·aria-activedescendant 와 방향키·Enter·한글 조합 처리.
+ */
+type ComboboxInputProps = Pick<
+  React.InputHTMLAttributes<HTMLInputElement>,
+  'role' | 'aria-expanded' | 'aria-autocomplete' | 'aria-activedescendant' | 'onKeyDown' | 'onCompositionEnd'
+>;
+
+export interface QueryInputProps extends ComboboxInputProps {
   placeholder?: string;
   /** 스크린리더용 접근 가능 이름. 미지정 시 placeholder를 대신 사용 */
   'aria-label'?: string;
@@ -31,7 +40,7 @@ interface QueryInputBaseProps extends QueryInputProps {
  * SearchInput·FilterInput 은 아이콘·지우기 라벨·기본 자리표시만 다르고 동작은 같아서 여기 하나로 모은다.
  * 화면 코드는 이 컴포넌트를 직접 쓰지 않고 SearchInput(상단 검색) 또는 FilterInput(목록 필터)을 쓴다.
  */
-export function QueryInputBase({ icon: Icon, clearLabel, placeholder, 'aria-label': ariaLabel, 'aria-controls': ariaControls, value, onChange, className, inputTestId }: QueryInputBaseProps) {
+export function QueryInputBase({ icon: Icon, clearLabel, placeholder, 'aria-label': ariaLabel, 'aria-controls': ariaControls, value, onChange, className, inputTestId, ...comboboxProps }: QueryInputBaseProps) {
   // 값이 있을 때만 노출되는 X(clear) 버튼 — 한 번에 입력을 비울 수 있게 한다.
   // 결과 0건 화면(EmptyState)에서도 동일한 onChange('')로 초기화된다.
   const hasValue = value.length > 0;
@@ -45,6 +54,8 @@ export function QueryInputBase({ icon: Icon, clearLabel, placeholder, 'aria-labe
         // placeholder는 VoiceOver/NVDA에서 accessible name으로 처리되지 않으므로 명시 필요.
         aria-label={ariaLabel ?? placeholder}
         aria-controls={ariaControls}
+        // combobox 속성·키 처리는 그대로 입력에 넘긴다(WP-2516)
+        {...comboboxProps}
         data-testid={inputTestId}
         value={value}
         // 입력 길이 상한 — 검색어·필터 값 모두 서버로 가므로 요청 줄 한도를 넘겨 목록이 실패하지 않게(WP-732)

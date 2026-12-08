@@ -21,13 +21,15 @@ test('키보드로 ⋯ → 「이동…」 → 위치를 골라 옮기면 고른
   await expect(dialog.getByTestId('wiki-move-option-7')).toHaveCount(0)
   await expect(dialog.getByTestId('wiki-move-confirm')).toBeDisabled()
 
-  // 검색으로 좁힌 뒤 Tab 으로 목록의 「설계 문서」에 가서 Enter(고르기) → Tab 들로 「옮기기」 Enter.
-  await page.getByTestId('wiki-move-search').fill('설계')
+  // WP-2516: 검색 칸이 combobox 라 옵션은 Tab 길에 없다(tabIndex=-1). 검색 칸에 포커스를 둔 채
+  // ↓ 로 「설계 문서」를 고르고(포커스는 검색 칸에 남는다) Enter 로 옮긴다.
+  const search = page.getByTestId('wiki-move-search')
+  await search.fill('설계')
   await expect(dialog.getByRole('option')).toHaveText(['설계 문서', '노트 동시 편집 설계'])
-  await dialog.getByTestId('wiki-move-option-5').focus()
-  await page.keyboard.press('Enter')
+  await search.focus()
+  await page.keyboard.press('ArrowDown')
   await expect(dialog.getByTestId('wiki-move-option-5')).toHaveAttribute('aria-selected', 'true')
-  await dialog.getByTestId('wiki-move-confirm').focus()
+  await expect(search).toBeFocused()
   await page.keyboard.press('Enter')
 
   await expect.poll(() => moves.lastBody()).toEqual({ parentId: 5, position: 1 })

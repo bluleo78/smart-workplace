@@ -1,6 +1,6 @@
 // ResultStatus 컴포넌트 테스트(WP-1943) — 키가 바뀐 뒤에만, 준비되면 한 번 채우는 live region.
-import { render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 
 import { nextFrames } from '@/test/nextFrames'
 
@@ -43,6 +43,25 @@ describe('ResultStatus', () => {
     update({ conditionKey: 'c', ready: true, text: '연락처 1명' })
     expect(el().textContent).toBe('')
     await waitFor(() => expect(el().textContent).toBe('연락처 1명'))
+  })
+
+  it('채우는 타이머와 같은 렌더에서 키가 바뀌어도(같은 문구) 다시 채운다(WP-2516)', async () => {
+    vi.useFakeTimers()
+    try {
+      const { update } = setup({ conditionKey: 'a', ready: true, text: '옮길 위치 2개' })
+      update({ conditionKey: 'b', ready: true, text: '옮길 위치 2개' })
+      // 타이머 콜백(채우기)과 다음 키 입력이 한 번에 처리되는 경우 — 빠르게 이어 친 검색어.
+      act(() => {
+        vi.runOnlyPendingTimers()
+        update({ conditionKey: 'c', ready: true, text: '옮길 위치 2개' })
+      })
+      act(() => {
+        vi.runOnlyPendingTimers()
+      })
+      expect(el().textContent).toBe('옮길 위치 2개')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('ready 가 거짓이면 채우지 않는다', async () => {
