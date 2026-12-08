@@ -11,7 +11,7 @@ import { TableSkeletonRows } from '@/components/ui/table-skeleton';
 import { AddMemberDialog } from '@/components/users/AddMemberDialog';
 import { UserAvatar } from '@/components/users/UserAvatar';
 import { useDebounceValue } from '@/hooks/useDebounceValue';
-import { clickableRowProps } from '@/lib/clickableRowProps';
+import { CLICKABLE_ROW_FOCUS_RING, clickableRowProps } from '@/lib/clickableRowProps';
 import { formatNumber } from '@/lib/formatters';
 import { flattenUniquePages } from '@/lib/offsetPaging';
 
@@ -94,10 +94,9 @@ export default function UserListPage() {
               users.map((u) => (
                 <TableRow
                   key={u.userId}
-                  // 포커스 링: 키보드 포커스 때만 2px 링(§2.8 ≥2px, WP-2475). 바깥 링은 표 감싸개의 overflow-x-auto 에
-                  // 잘려 윗변만 보이므로 안쪽(ring-inset)으로 그리고, 기본 outline 과 겹치지 않게 outline 을 끈다
-                  className="cursor-pointer hover:bg-muted/50 transition-colors row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  // 키보드 접근성: 공용 clickableRowProps 로 Tab 포커스·role=button·Enter/Space 이동(Space 의 페이지 스크롤 막음)
+                  // 포커스 링: 공용 CLICKABLE_ROW_FOCUS_RING(키보드 포커스 때만 안쪽 2px 링, WP-2475·WP-2477)
+                  className={`cursor-pointer hover:bg-muted/50 transition-colors row-hover ${CLICKABLE_ROW_FOCUS_RING}`}
+                  // 키보드 접근성: 공용 clickableRowProps 로 Tab 포커스·Enter/Space 이동(Space 의 페이지 스크롤 막음)
                   {...clickableRowProps(() => navigate(`/settings/users/${u.userId}`), `사용자 ${u.name} 상세 보기`)}
                 >
                   {/* max-w-0 + 헤더 w-full: 남는 폭을 모두 받되 좁은 화면에선 아이디·이메일이 잘려(truncate) 표가 넘치지 않는다 */}

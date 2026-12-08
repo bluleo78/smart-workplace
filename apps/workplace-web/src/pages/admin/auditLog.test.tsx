@@ -195,9 +195,19 @@ test('결과 필터를 열어도 body 를 잠그지 않는다(비모달, WP-2081
 
 test('감사 로그 행은 키보드 포커스 때 표 감싸개에 잘리지 않는 안쪽 2px 링을 보인다 (WP-2477)', async () => {
   await renderAudit()
-  const rows = screen.getAllByRole('button', { name: /상세 보기$/ })
+  const rows = screen.getAllByRole('row', { name: /상세 보기$/ })
   expect(rows).toHaveLength(3)
   for (const row of rows) {
     expect(row).toHaveClass('focus-visible:outline-none', 'focus-visible:ring-2', 'focus-visible:ring-inset', 'focus-visible:ring-ring')
   }
+})
+
+test('감사 로그 본문 행은 표의 row 이고 칸이 cell 로 드러난다 (WP-2525)', async () => {
+  await renderAudit()
+  const rows = screen.getAllByRole('row', { name: /상세 보기$/ })
+  expect(rows).toHaveLength(3)
+  for (const row of rows) {
+    expect(within(row).getAllByRole('cell')).toHaveLength(7)
+  }
+  expect(screen.queryAllByRole('button', { name: /상세 보기$/ })).toHaveLength(0)
 })

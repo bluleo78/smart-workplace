@@ -77,7 +77,7 @@ test.describe('/settings/audit-logs — 검색칸 입력·빈 결과 폭·키보
     await setupCapturedAuditLogMocks(page);
 
     await page.goto('/settings/audit-logs');
-    const row = page.getByRole('button', { name: 'testuser — 생성 상세 보기' }).first();
+    const row = page.getByRole('row', { name: 'testuser — 생성 상세 보기' }).first();
     await expect(row).toBeVisible();
 
     await expect(page.getByRole('heading', { name: '감사 로그 상세' })).toHaveCount(0);
