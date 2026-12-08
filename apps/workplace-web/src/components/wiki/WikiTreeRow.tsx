@@ -161,6 +161,7 @@ export function WikiTreeRow({
           onClick={() => onOpen(id)}
           // 「더 보기」 뒤 포커스를 새로 보인 첫 자식으로 옮길 때 찾는 표식(WP-2526 리뷰 후속).
           data-testid={`wiki-tree-open-${id}`}
+          data-open-page={id}
           aria-current={selected ? 'page' : undefined}
           className={cn(
             'flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-left text-sm hover:bg-accent',

@@ -3,7 +3,7 @@
 // 새로 보인 첫 자식의 열기 단추(또는 남은 「더 보기」)로 가는지 본다. matchMedia 결과가 파일 안에서 캐시되므로 뷰포트가 다른 이 판정만 이 파일에 둔다.
 import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { renderScreen } from '@/test/renderScreen'
 import { mockViewport } from '@/test/viewport'
@@ -45,4 +45,19 @@ test('터치에서 「더 보기」가 남아 있으면 포커스가 그 단추�
   await user.click(await screen.findByTestId('wiki-tree-show-more-1'))
   await waitFor(() => expect(screen.getByTestId('wiki-tree-show-more-1')).toHaveFocus())
   expect(screen.getByTestId('wiki-tree-more-1')).not.toHaveFocus()
+})
+
+test('포커스 이동은 preventScroll 로 불린다 — Safari 에서 펼친 행을 건너뛰어 스크롤되지 않게', async () => {
+  const spy = vi.spyOn(HTMLElement.prototype, 'focus')
+  try {
+    const { user } = open(withKids(28))
+    await user.click(await screen.findByTestId('wiki-tree-show-more-1'))
+    await waitFor(() => expect(screen.getByTestId('wiki-tree-open-110')).toHaveFocus())
+    // 새 첫 자식 열기 단추에 간 focus() 호출은 모두 preventScroll 옵션을 가진다
+    const idx = spy.mock.contexts.findIndex((c) => (c as HTMLElement).dataset.openPage === '110')
+    expect(idx).toBeGreaterThanOrEqual(0)
+    expect(spy.mock.calls[idx][0]).toEqual({ preventScroll: true })
+  } finally {
+    spy.mockRestore()
+  }
 })

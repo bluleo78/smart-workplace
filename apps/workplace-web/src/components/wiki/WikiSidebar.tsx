@@ -367,9 +367,11 @@ export function WikiSidebar({
     const target =
       nav?.querySelector<HTMLElement>(`[data-more-parent="${pending.parentId}"]`) ??
       (pending.firstNewId != null
-        ? nav?.querySelector<HTMLElement>(`[data-testid="wiki-tree-open-${pending.firstNewId}"]`)
+        ? nav?.querySelector<HTMLElement>(`[data-open-page="${pending.firstNewId}"]`)
         : null)
-    target?.focus()
+    // preventScroll — 포커스만 옮기고 스크롤은 건드리지 않는다. 버튼을 눌러도 포커스가 안 가는 Safari·iOS 에서 남은 「더 보기」로 focus() 하면
+    // 트리가 그 단추까지 내려가 방금 펼친 행을 건너뛰기 때문이다(WP-2526 리뷰 후속).
+    target?.focus({ preventScroll: true })
   }, [shownLimit])
   // 링크 공유 표시(WP-579) — 자기 공유·상위 공유 포함.
   const shareMarks = useMemo(() => treeShareMarks(pages ?? []), [pages])
