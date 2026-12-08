@@ -787,3 +787,72 @@ describe('리뷰 반영 — update_wiki_page 기준 판·읽기 (WP-2505)', () =
     expect(out).toStrictEqual({ pageId: 7, version: 5, url: 'https://x/7', changedLines: 0, baseChanged: true });
   });
 });
+
+describe('WP-2506: get_wiki_page 부분 읽기', () => {
+  const body = ['# 제목', '소개', '## 일정', '월 회의', '## 비용', '100원'].join('\n');
+  const long = Array.from({ length: 300 }, (_, i) => `줄${i + 1}`).join('\n');
+  const setup = (b: string, extra: Record<string, unknown> = {}) => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 7, title: 'T', body: b, version: 5, kind: 'NOTE', url: 'https://x/7', ...extra });
+    return c;
+  };
+  const read = async (c: WikiToolClient, args: Record<string, unknown>) => JSON.parse(resultText(await tool(c, 'get_wiki_page').handler({ pageId: 7, ...args })));
+
+  it('outline → 목차만(본문 없음)', async () => {
+    const out = await read(setup(body), { outline: true });
+    expect(out).toStrictEqual({
+      pageId: 7, title: 'T', version: 5, url: 'https://x/7', totalLines: 6,
+      headings: [
+        { level: 1, title: '제목', line: 1, lines: 6 },
+        { level: 2, title: '일정', line: 3, lines: 2 },
+        { level: 2, title: '비용', line: 5, lines: 2 },
+      ],
+    });
+  });
+
+  it('section → 섹션 본문과 줄 범위, bodyFormat 없음', async () => {
+    const out = await read(setup(body), { section: '일정' });
+    expect(out).toMatchObject({ id: 7, body: '## 일정\n월 회의', section: { startLine: 3, endLine: 4 }, totalLines: 6 });
+    expect(out).not.toHaveProperty('bodyFormat');
+  });
+
+  it('offset·limit → 줄 범위, 하나만 주면 기본값(limit 200·offset 1)', async () => {
+    const out = await read(setup(long), { offset: 100, limit: 50 });
+    expect(out.range).toStrictEqual({ startLine: 100, endLine: 149 });
+    expect(out.totalLines).toBe(300);
+    expect(out.body.split('\n')).toHaveLength(50);
+    expect((await read(setup(long), { offset: 101 })).range).toStrictEqual({ startLine: 101, endLine: 300 });
+    expect((await read(setup(long), { limit: 5 })).range).toStrictEqual({ startLine: 1, endLine: 5 });
+  });
+
+  it('ifVersion 이 같으면 unchanged 만, 다르면 본문 정상', async () => {
+    expect(await read(setup(body), { ifVersion: 5 })).toStrictEqual({ unchanged: true, version: 5 });
+    expect(await read(setup(body), { ifVersion: 5, outline: true })).toStrictEqual({ unchanged: true, version: 5 });
+    expect(await read(setup(body), { ifVersion: 4 })).toMatchObject({ body, version: 5 });
+  });
+
+  it('offset 이 본문 끝을 넘으면 beyondEnd 로 알린다', async () => {
+    const out = await read(setup(long), { offset: 1000, limit: 5 });
+    expect(out).toMatchObject({ body: '', totalLines: 300, beyondEnd: true });
+  });
+
+  it('ifVersion 이 같으면 요약·판 기록을 읽지 않는다(버려질 요청과 그 실패 없음)', async () => {
+    const c = setup(body);
+    await read(c, { ifVersion: 5, includeSummary: true, includeRevisions: true });
+    expect(c.getWikiPageSummary).not.toHaveBeenCalled();
+    expect(c.listWikiRevisions).not.toHaveBeenCalled();
+  });
+
+  it('HTML 노트는 부분 읽기를 거절한다', async () => {
+    const c = setup(body, { kind: 'HTML' });
+    await expect(read(c, { outline: true })).rejects.toThrow('HTML 노트');
+    await expect(read(c, { section: '일정' })).rejects.toThrow('HTML 노트');
+  });
+
+  it('스키마: 부분 읽기 옵션 조합·범위 거절', async () => {
+    const c = setup(body);
+    for (const bad of [{ outline: true, section: 'a' }, { outline: true, offset: 1 }, { section: 'a', limit: 3 }, { offset: 0 }, { limit: 2001 }, { section: '' }, { ifVersion: 0 }]) {
+      await expect(read(c, bad)).rejects.toThrow();
+    }
+  });
+});

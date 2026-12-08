@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { nullAsOmitted } from './tool-definitions.js';
 import { cursorPageView, dropEmpty, omitKeys, truncatedView } from './compact.js';
 import { htmlToText } from './html-text.js';
-import { applyWikiEdits, buildMergeDiff, countChangedLines } from './wiki-edit.js';
+import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, readLineRange, readSection } from './wiki-edit.js';
 import { toSeoulIso } from './issue-view.js';
 import type { SharedTool } from './mcp-tool.js';
 import type { WikiClaimedAttachment, WikiPageRow, WikiPageRowBase, WikiToolClient } from './tool-client.js';
@@ -23,6 +23,17 @@ export const getWikiPageDetailInput = getWikiPageInput.extend({
   includeRevisions: z.boolean().optional(),
   // WP-1307: HTML 문서(kind HTML)의 원본 HTML 도 싣는다 — 기본은 본문 글자(body)만.
   includeSource: z.boolean().optional(),
+  // WP-2506: 부분 읽기 — 긴 노트를 통째로 싣지 않고 목차(outline)·섹션·줄 범위만 읽는다. 셋 중 하나만 쓴다.
+  outline: z.boolean().optional(),
+  section: z.string().min(1).optional(),
+  // readLineRange 가 offset<1 을 막지 않으므로 여기서 정수 ≥1 로 막는다.
+  offset: z.number().int().min(1).optional(),
+  limit: z.number().int().min(1).max(2000).optional(),
+  // 이미 가진 판이면 본문 없이 {unchanged:true, version} 만 돌려 토큰을 아낀다.
+  ifVersion: z.number().int().min(1).optional(),
+}).superRefine((v, ctx) => {
+  const modes = [v.outline ? 'outline' : undefined, v.section !== undefined ? 'section' : undefined, v.offset !== undefined || v.limit !== undefined ? 'offset/limit' : undefined].filter(Boolean);
+  if (modes.length > 1) ctx.addIssue({ code: 'custom', message: `outline·section·offset/limit 은 하나만 줍니다(받은 것: ${modes.join(', ')}).` });
 });
 // 판 번호는 get_wiki_page 의 revisions[].version 이다(update_wiki_page 의 version 은 저장 기준 판이라 다른 값).
 export const restoreWikiRevisionInput = z.object({
@@ -421,17 +432,38 @@ export function buildWikiTools(client: WikiToolClient): SharedTool[] {
       description:
         'Returns a wiki page (노트) by pageId: Markdown body, version (for update_wiki_page), ' +
         'bodyFormat if it has HTML. includeSummary: stored AI summary (summaryStatus STALE = changed since, ' +
-        'MISSING/TOO_SHORT/UNAVAILABLE = none). includeRevisions: latest 30 revisions (version is for restore_wiki_revision).',
+        'MISSING/TOO_SHORT/UNAVAILABLE = none). includeRevisions: latest 30 revisions (version is for restore_wiki_revision). ' +
+        'Long page: outline:true (headings+line counts), section:"## Title", offset/limit (1-based lines), ifVersion (unchanged:true if same).',
       inputSchema: getWikiPageDetailInput,
       async handler(args) {
-        const { pageId, includeSummary, includeRevisions, includeSource } = getWikiPageDetailInput.parse(args);
+        const { pageId, includeSummary, includeRevisions, includeSource, outline, section, offset, limit, ifVersion } = getWikiPageDetailInput.parse(args);
         // 옵션이 꺼져 있으면 추가 요청이 없다. 요약은 저장된 값을 읽기만 한다(GET — 생성은 POST 라 AI 호출이 없다).
-        const [page, summary, revisions] = await Promise.all([
-          client.getWikiPage(pageId),
+        const fetchExtras = () => Promise.all([
           includeSummary ? client.getWikiPageSummary(pageId) : undefined,
           includeRevisions ? client.listWikiRevisions(pageId) : undefined,
         ]);
-        const view = toWikiPageView(page as Record<string, unknown>, { includeSource });
+        // WP-2506: ifVersion 을 준 읽기만 페이지를 먼저 읽어, 이미 가진 판이면 요약·판 기록 요청 없이 알리기만 한다. 안 준 읽기는 예전처럼 한꺼번에 읽어 왕복을 늘리지 않는다.
+        const [page, early] = ifVersion !== undefined ? [await client.getWikiPage(pageId), undefined] : await Promise.all([client.getWikiPage(pageId), fetchExtras()]);
+        const raw = page as Record<string, unknown>;
+        if (ifVersion !== undefined && raw.version === ifVersion) return JSON.stringify({ unchanged: true, version: ifVersion });
+        const partial = outline || section !== undefined || offset !== undefined || limit !== undefined;
+        if (partial && raw.kind === 'HTML') throw new Error(HTML_PAGE_EDIT_ERROR);
+        const view = toWikiPageView(raw, { includeSource });
+        const text = typeof view.body === 'string' ? view.body : '';
+        if (outline) {
+          return JSON.stringify({ pageId, title: view.title, version: view.version, url: view.url, ...buildOutline(text) });
+        }
+        const [summary, revisions] = early ?? (await fetchExtras());
+        // 부분 읽기 응답은 bodyFormat(형식·편집 규칙)을 싣지 않는다 — 일부만 본 글을 통째로 고치는 길로 이끌지 않는다.
+        if (section !== undefined) {
+          const { startLine, endLine, text: part } = readSection(text, section);
+          return JSON.stringify({ ...view, body: part, section: { startLine, endLine }, totalLines: buildOutline(text).totalLines, ...(includeSummary && toSummaryView(summary)), ...(includeRevisions && toRevisionsView(revisions)) });
+        }
+        if (offset !== undefined || limit !== undefined) {
+          const { totalLines, startLine, endLine, text: part } = readLineRange(text, offset ?? 1, limit ?? 200);
+          // offset 이 본문 끝을 넘으면 빈 본문이 「빈 노트」로 읽히지 않게 beyondEnd 로 알린다.
+          return JSON.stringify({ ...view, body: part, range: { startLine, endLine }, totalLines, ...(startLine > totalLines && { beyondEnd: true }), ...(includeSummary && toSummaryView(summary)), ...(includeRevisions && toRevisionsView(revisions)) });
+        }
         return JSON.stringify({
           ...view,
           // WP-1243: HTML 이 든 본문에만 형식·편집 규칙을 함께 준다 — 고치기 전에 반드시 읽는 응답이라 여기서 알린다.

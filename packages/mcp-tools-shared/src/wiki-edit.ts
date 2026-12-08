@@ -88,7 +88,7 @@ export function sectionRange(lines: readonly string[], headings: readonly WikiHe
 }
 
 /** edits 로 받은 section 값(`## 일정` 또는 `일정`)에 맞는 제목을 모두 찾는다 — 단계(#)를 적었으면 단계까지, 안 적었으면 제목 글자만 본다. */
-function findSectionHeadings(headings: readonly WikiHeading[], section: string): WikiHeading[] {
+export function findSectionHeadings(headings: readonly WikiHeading[], section: string): WikiHeading[] {
   const wanted = section.trim();
   // 요청 값 끝의 닫는 # 은 걷어 낸다(`## 일정 ##` 도 `## 일정` 제목에 맞는다).
   const m = /^(#{1,6})(?:[ \t]+(.*))?$/.exec(wanted);
@@ -96,6 +96,58 @@ function findSectionHeadings(headings: readonly WikiHeading[], section: string):
   return m
     ? headings.filter((h) => h.level === m[1].length && h.title === strip(m[2] ?? ''))
     : headings.filter((h) => h.title === strip(wanted));
+}
+
+/** 목차 한 항목 — line 은 1부터 센 제목 줄, lines 는 그 섹션(하위 제목 포함)이 차지하는 줄 수다. */
+export interface OutlineEntry {
+  level: number;
+  title: string;
+  line: number;
+  lines: number;
+}
+
+/** 본문 줄 수 — 빈 본문은 0(''.split 은 1을 주므로 따로 본다). */
+function countLines(body: string): number {
+  return body === '' ? 0 : body.split('\n').length;
+}
+
+/** 본문의 목차 — 코드 펜스 밖 제목마다 줄 번호와 섹션 크기(sectionRange 와 같은 기준)를 담는다. 긴 노트를 통째로 읽기 전에 훑는 용도다. */
+export function buildOutline(body: string): { totalLines: number; headings: OutlineEntry[] } {
+  const lines = body.split('\n');
+  const headings = parseHeadings(lines);
+  return {
+    totalLines: countLines(body),
+    headings: headings.map((h) => {
+      const [start, end] = sectionRange(lines, headings, h);
+      return { level: h.level, title: h.title, line: h.line, lines: end - start };
+    }),
+  };
+}
+
+/**
+ * 제목 하나가 차지하는 섹션을 읽는다 — 제목 줄부터 같은 단계 이하 다음 제목 전까지(하위 제목 포함). startLine·endLine 은 1부터, 끝 포함이다.
+ * 제목이 없거나 둘 이상에 맞으면 던진다(applyWikiEdits 의 section 과 같은 해석, 저장 문구만 뺀다).
+ */
+export function readSection(body: string, section: string): { startLine: number; endLine: number; text: string } {
+  const lines = body.split('\n');
+  const headings = parseHeadings(lines);
+  const found = findSectionHeadings(headings, section);
+  if (found.length === 0) {
+    throw new Error(`제목 '${section}' 을 찾지 못했습니다 — 목차(outline)로 제목 줄을 확인해 그대로 옮기세요.`);
+  }
+  if (found.length > 1) {
+    throw new Error(`제목 '${section}' 이 ${found.length}곳에 있습니다(줄 ${found.map((h) => h.line).join(', ')}) — '## 제목' 처럼 단계를 붙이거나 줄 범위로 읽으세요.`);
+  }
+  const [start, end] = sectionRange(lines, headings, found[0]);
+  return { startLine: start + 1, endLine: end, text: lines.slice(start, end).join('\n') };
+}
+
+/** 줄 범위를 읽는다 — offset(1부터)에서 limit 줄. 끝을 넘으면 끝까지, 시작이 본문 밖이면 text 는 빈 문자열이다(endLine 은 startLine-1). */
+export function readLineRange(body: string, offset: number, limit: number): { totalLines: number; startLine: number; endLine: number; text: string } {
+  const totalLines = countLines(body);
+  if (totalLines === 0 || offset > totalLines || limit < 1) return { totalLines, startLine: offset, endLine: offset - 1, text: '' };
+  const endLine = Math.min(totalLines, offset + limit - 1);
+  return { totalLines, startLine: offset, endLine, text: body.split('\n').slice(offset - 1, endLine).join('\n') };
 }
 
 /** needle 이 나오는 첫 위치와 겹치는 일치까지 센 개수를 구한다(없으면 at -1). */
