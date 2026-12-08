@@ -29,10 +29,16 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useFieldHint } from '@/hooks/useFieldHint';
 
-import { useCompleteCycle, useCycleProgress, useCycles } from '../../hooks/queries/useCycles';
+import {
+  useCompleteCycle,
+  useCycleCompleteCandidates,
+  useCycleProgress,
+  useCycles,
+} from '../../hooks/queries/useCycles';
 import { extractApiError, isConflictError } from '../../lib/api-error';
 import {
   defaultDestination,
+  defaultIncludedNumbers,
   isCompleteBlocked,
   isNewCycleNameTooLong,
   nextCycleName,
@@ -40,7 +46,8 @@ import {
   scheduledCyclesByStart,
 } from '../../lib/cycleComplete';
 import { CYCLE_NAME_MAX, isCycleDateRangeInvalid } from '../../lib/cycleMeta';
-import type { CycleCompleteRequest, CycleProgress, CycleResponse } from '../../types/cycle';
+import type { CycleCompleteRequest, CycleCompleteResponse, CycleProgress, CycleResponse } from '../../types/cycle';
+import { CycleCompleteIncludeSection } from './CycleCompleteIncludeSection';
 
 /** 미완료 이슈를 보낼 곳 — 서버 destination 과 같은 세 갈래. 예정 사이클이면 고른 사이클 id 를 함께 든다. */
 type Destination = { kind: 'NEW' } | { kind: 'SCHEDULED'; cycleId: number } | { kind: 'NONE' };
@@ -147,7 +154,7 @@ function CompleteBody({
   projectKey: string;
   cycle: CycleResponse;
   saving: boolean;
-  onSubmit: (body: CycleCompleteRequest) => Promise<unknown>;
+  onSubmit: (body: CycleCompleteRequest) => Promise<CycleCompleteResponse>;
   onDone: () => void;
 }) {
   const cycles = useCycles(projectKey);
@@ -169,6 +176,29 @@ function CompleteBody({
   const total = own?.total ?? 0;
   const done = own?.done ?? 0;
   const incomplete = Math.max(0, total - done);
+
+  // 기간 안에 완료한 다른 이슈 후보(WP-2497) — 진행 집계와 별개로 오는 대로 칸을 보인다(미완료 0이어도).
+  const candidates = useCycleCompleteCandidates(projectKey, cycle.id);
+  // 조회가 실패하면(재조회 실패 포함) 캐시에 남은 이전 목록은 낡은 것이라 쓰지 않는다 — 창을 다시 열 때 받은 목록이 닫힌 사이 바뀌었을 수 있다.
+  const candidatesFailed = candidates.isError;
+  const candidateItems = useMemo(
+    () => (candidatesFailed ? [] : (candidates.data?.items ?? [])),
+    [candidatesFailed, candidates.data],
+  );
+  // 사용자가 체크를 바꾸기 전(null)에는 후보로 기본값(사이클 없음만)을 계산해, 후보가 늦게 와도 기본 체크가 맞게 한다.
+  const [pickedIncluded, setPickedIncluded] = useState<Set<number> | null>(null);
+  // 현재 후보 번호와 겹치는 것만 센다 — 목록에서 빠진 번호(새로 받으며 사라진 이슈)는 세지도 보내지도 않는다.
+  const included = useMemo(() => {
+    const raw = pickedIncluded ?? defaultIncludedNumbers(candidateItems);
+    const present = new Set(candidateItems.map((c) => c.number));
+    return new Set([...raw].filter((n) => present.has(n)));
+  }, [pickedIncluded, candidateItems]);
+
+  function toggleIncluded(n: number) {
+    const next = new Set(included);
+    if (!next.delete(n)) next.add(n);
+    setPickedIncluded(next);
+  }
 
   // 예정 사이클은 시작일 순 — 드롭다운 「예정 사이클」 묶음과 기본 보낼 곳(가장 이른 것)이 같은 순서를 쓴다.
   const scheduled = useMemo(() => scheduledCyclesByStart(cycles.data ?? []), [cycles.data]);
@@ -215,10 +245,22 @@ function CompleteBody({
     newStart,
     newEnd,
     pending: saving,
+    // 후보를 받기 전에 완료하면 기본 체크된 이슈가 조용히 빠진다 — 첫 응답까지, 창을 다시 열어 캐시가 있어도 새로 받는 동안(isFetching) 막는다.
+    candidatesPending: candidates.isPending || candidates.isFetching,
   });
 
   /** 고른 보낼 곳으로 요청 본문을 만든다 — 쓰지 않는 필드는 싣지 않는다. */
   function buildBody(): CycleCompleteRequest {
+    return { ...buildDestinationBody(), ...includeBody() };
+  }
+
+  /** 체크한 후보가 있을 때만 번호를 싣는다(오름차순) — 없으면 키 자체를 뺀다(조회 실패 땐 후보가 비어 included 도 빈다). */
+  function includeBody(): Pick<CycleCompleteRequest, 'includeIssueNumbers'> {
+    if (included.size === 0) return {};
+    return { includeIssueNumbers: [...included].sort((a, b) => a - b) };
+  }
+
+  function buildDestinationBody(): CycleCompleteRequest {
     if (effectiveDest.kind === 'NEW') {
       return {
         destination: 'NEW',
@@ -237,8 +279,10 @@ function CompleteBody({
     setFormError(null);
     setNameError(null);
     try {
-      await onSubmit(buildBody());
-      toast.success(`${cycle.name} 완료`);
+      const res = await onSubmit(buildBody());
+      toast.success(
+        res.includedCount > 0 ? `${cycle.name} 완료 · 완료 이슈 ${res.includedCount}개 넣음` : `${cycle.name} 완료`,
+      );
       onDone();
     } catch (e) {
       // 훅은 토스트를 띄우지 않는다 — 창을 남기고 서버 메시지를 창 안에 보인다.
@@ -293,6 +337,17 @@ function CompleteBody({
             </div>
           </div>
         )}
+
+        {/* 기간 안에 완료한 다른 이슈 — 집계(dataReady)와 별개로 후보가 오면 보인다 */}
+        <CycleCompleteIncludeSection
+          projectKey={projectKey}
+          items={candidateItems}
+          total={candidatesFailed ? 0 : (candidates.data?.total ?? 0)}
+          isError={candidatesFailed}
+          selected={included}
+          disabled={saving}
+          onToggle={toggleIncluded}
+        />
 
         {dataReady && incomplete > 0 && (
           <div className="space-y-2">

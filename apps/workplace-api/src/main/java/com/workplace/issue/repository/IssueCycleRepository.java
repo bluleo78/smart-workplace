@@ -5,16 +5,22 @@ import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_CYCLE;
 import static com.workplace.jooq.Tables.ISSUE_WORKLOG;
 
+import com.workplace.cycle.dto.CycleCompleteCandidatesResponse.CycleRef;
+import com.workplace.cycle.dto.CycleStatus;
 import com.workplace.cycle.dto.CycleSummary;
 import com.workplace.issue.dto.CycleProgress;
+import com.workplace.issue.dto.IssueDueWindow;
 import com.workplace.issue.dto.IssueStatuses;
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.impl.DSL;
@@ -240,6 +246,141 @@ public class IssueCycleRepository {
         .orderBy(ISSUE.NUMBER)
         .fetch(r -> new IssueRef(r.get(ISSUE.ID), r.get(ISSUE.NUMBER)));
   }
+
+  /**
+   * 사이클 완료 후보(WP-2497) 판정 조건 — 조회·건수·(넣기)가 함께 써 조건이 어긋나지 않게 한 곳에 둔다.
+   *
+   * <p>이 프로젝트의 지워지지 않은 DONE 이슈 중 완료 시각(closed_at)의 서울 날짜가 start~end(둘 다 포함)이고, 이 사이클에 붙어 있지 않으며,
+   * 완료된 사이클에 하나도 붙어 있지 않은 것. 날짜는 인덱스(idx_issue_project_closed)를 타도록 「start 00:00 이상, end+1 00:00
+   * 미만」 범위 비교로 쓴다.
+   */
+  private static Condition candidateCondition(
+      long projectId, long cycleId, LocalDate start, LocalDate end) {
+    return ISSUE
+        .PROJECT_ID
+        .eq(projectId)
+        .and(ISSUE.DELETED_AT.isNull())
+        .and(ISSUE.STATUS.eq(IssueStatuses.DONE))
+        .and(ISSUE.CLOSED_AT.ge(IssueDueWindow.startOfDay(start)))
+        .and(ISSUE.CLOSED_AT.lt(IssueDueWindow.endOfDayExclusive(end)))
+        .and(
+            DSL.notExists(
+                DSL.selectOne()
+                    .from(ISSUE_CYCLE)
+                    .where(ISSUE_CYCLE.ISSUE_ID.eq(ISSUE.ID))
+                    .and(ISSUE_CYCLE.CYCLE_ID.eq(cycleId))))
+        .and(
+            DSL.notExists(
+                DSL.selectOne()
+                    .from(ISSUE_CYCLE)
+                    .join(CYCLE)
+                    .on(CYCLE.ID.eq(ISSUE_CYCLE.CYCLE_ID))
+                    .where(ISSUE_CYCLE.ISSUE_ID.eq(ISSUE.ID))
+                    .and(CYCLE.STATUS.eq(CycleStatus.COMPLETED))));
+  }
+
+  /**
+   * 완료 후보 조회 — 완료 시각 최신순(같으면 번호 큰 순), limit 건까지. onlyNumbers 가 null 이 아니면 그 번호 중 후보 조건에 맞는 것만(null
+   * = 전체).
+   */
+  public List<CompleteCandidateRow> findCompleteCandidates(
+      long projectId,
+      long cycleId,
+      LocalDate start,
+      LocalDate end,
+      Collection<Integer> onlyNumbers,
+      int limit) {
+    Condition cond = candidateCondition(projectId, cycleId, start, end);
+    if (onlyNumbers != null) {
+      if (onlyNumbers.isEmpty()) return List.of();
+      cond = cond.and(ISSUE.NUMBER.in(onlyNumbers));
+    }
+    return dsl.select(ISSUE.ID, ISSUE.NUMBER, ISSUE.TITLE, ISSUE.CLOSED_AT)
+        .from(ISSUE)
+        .where(cond)
+        .orderBy(ISSUE.CLOSED_AT.desc(), ISSUE.NUMBER.desc())
+        .limit(limit)
+        .fetch(
+            r ->
+                new CompleteCandidateRow(
+                    r.get(ISSUE.ID),
+                    r.get(ISSUE.NUMBER),
+                    r.get(ISSUE.TITLE),
+                    r.get(ISSUE.CLOSED_AT).toInstant()));
+  }
+
+  /** 완료 후보의 전체 수(상한과 무관). */
+  public int countCompleteCandidates(long projectId, long cycleId, LocalDate start, LocalDate end) {
+    return dsl.fetchCount(ISSUE, candidateCondition(projectId, cycleId, start, end));
+  }
+
+  /**
+   * 이슈들이 붙은 진행 중·예정 사이클(excludeCycleId 제외)을 이슈별로 이름순 조회. 없는 이슈는 맵에 키가 없다. 완료된 사이클은 후보 조건에서 이미 걸러져
+   * 여기선 보지 않는다.
+   */
+  public Map<Long, List<CycleRef>> findOpenOtherCycles(
+      Collection<Long> issueIds, long excludeCycleId) {
+    if (issueIds == null || issueIds.isEmpty()) return Map.of();
+    Map<Long, List<CycleRef>> byIssue = new LinkedHashMap<>();
+    dsl.select(ISSUE_CYCLE.ISSUE_ID, CYCLE.ID, CYCLE.NAME)
+        .from(ISSUE_CYCLE)
+        .join(CYCLE)
+        .on(CYCLE.ID.eq(ISSUE_CYCLE.CYCLE_ID))
+        .where(ISSUE_CYCLE.ISSUE_ID.in(issueIds))
+        .and(CYCLE.ID.ne(excludeCycleId))
+        .and(CYCLE.STATUS.in(CycleStatus.ACTIVE, CycleStatus.PLANNED))
+        .orderBy(CYCLE.NAME.asc(), CYCLE.ID.asc())
+        .forEach(
+            r ->
+                byIssue
+                    .computeIfAbsent(r.get(ISSUE_CYCLE.ISSUE_ID), k -> new ArrayList<>())
+                    .add(new CycleRef(r.get(CYCLE.ID), r.get(CYCLE.NAME))));
+    return byIssue;
+  }
+
+  /**
+   * 이슈들이 붙은 진행 중·예정 사이클 id(excludeCycleId 제외)를 id 오름차순으로 — 「완료 넣기」가 다른 사이클을 FOR SHARE 로 잠그기 전에 대상을
+   * 모으는 데 쓴다. 완료된 사이클은 연결을 끊지 않으므로 잠글 필요가 없어 여기서 뺀다. 잠그기 전에 읽는 값이라 잠근 뒤 상태는 다시 판정한다.
+   */
+  public List<Long> findLinkedOtherCycleIds(Collection<Long> issueIds, long excludeCycleId) {
+    if (issueIds == null || issueIds.isEmpty()) return List.of();
+    return dsl.selectDistinct(ISSUE_CYCLE.CYCLE_ID)
+        .from(ISSUE_CYCLE)
+        .join(CYCLE)
+        .on(CYCLE.ID.eq(ISSUE_CYCLE.CYCLE_ID))
+        .where(ISSUE_CYCLE.ISSUE_ID.in(issueIds))
+        .and(ISSUE_CYCLE.CYCLE_ID.ne(excludeCycleId))
+        .and(CYCLE.STATUS.in(CycleStatus.ACTIVE, CycleStatus.PLANNED))
+        .orderBy(ISSUE_CYCLE.CYCLE_ID.asc())
+        .fetch(ISSUE_CYCLE.CYCLE_ID);
+  }
+
+  /**
+   * 이슈들의 연결 중 keepCycleId 가 아니고 진행 중·예정인 사이클에 속한 것을 끊는다(WP-2497) — 완료 후보를 이 사이클로 「옮길」 때 쓴다. 완료된 사이클
+   * 연결은 건드리지 않는다. 상태 조건으로 끊으므로 잠금 사이에 새로 붙은 연결도 남지 않는다(호출자가 그 사이클을 먼저 FOR SHARE 로 잠가 둔다). 반환값은 연결이
+   * 끊긴 사이클 id(중복 없음, 오름차순) — 호출자가 사이클마다 변경 알림을 낸다.
+   */
+  public List<Long> removeOpenOtherCycles(Collection<Long> issueIds, long keepCycleId) {
+    if (issueIds == null || issueIds.isEmpty()) return List.of();
+    return dsl
+        .deleteFrom(ISSUE_CYCLE)
+        .where(ISSUE_CYCLE.ISSUE_ID.in(issueIds))
+        .and(ISSUE_CYCLE.CYCLE_ID.ne(keepCycleId))
+        .and(
+            ISSUE_CYCLE.CYCLE_ID.in(
+                dsl.select(CYCLE.ID)
+                    .from(CYCLE)
+                    .where(CYCLE.STATUS.in(CycleStatus.ACTIVE, CycleStatus.PLANNED))))
+        .returning(ISSUE_CYCLE.CYCLE_ID)
+        .fetch(ISSUE_CYCLE.CYCLE_ID)
+        .stream()
+        .distinct()
+        .sorted()
+        .toList();
+  }
+
+  /** 완료 후보 한 행(조회 전용). */
+  public record CompleteCandidateRow(long issueId, int number, String title, Instant closedAt) {}
 
   /** 이슈 id 와 프로젝트 안 번호 한 쌍. */
   public record IssueRef(long id, int number) {}

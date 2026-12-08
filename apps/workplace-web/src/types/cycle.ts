@@ -77,10 +77,34 @@ export interface CycleCompleteRequest {
   newCycleName?: string;
   newCycleStartDate?: string;
   newCycleEndDate?: string;
+  /** 기간 안에 완료했지만 이 사이클에 없던 이슈 중 같이 넣을 번호(WP-2497). */
+  includeIssueNumbers?: number[];
 }
 
 // 사이클 완료 응답 — 완료된 사이클과 이동처 사이클(NONE 이면 null).
 export interface CycleCompleteResponse {
   completedCycle: CycleResponse;
   targetCycle: CycleResponse | null;
+  /** 완료 요청으로 새로 넣은 이슈 수. */
+  includedCount: number;
+}
+
+// 완료 후보가 이미 속한 다른 사이클 — 넣으면 그 사이클에서 빠진다.
+export interface CompleteCandidateCycle {
+  id: number;
+  name: string;
+}
+
+// 사이클 기간 안에 완료했지만 이 사이클에 없는 이슈 한 건. closedAt 은 ISO 시각 문자열.
+export interface CompleteCandidate {
+  number: number;
+  title: string;
+  closedAt: string;
+  otherCycles: CompleteCandidateCycle[];
+}
+
+// 완료 후보 조회 응답 — items 는 서버 상한(200건)까지, total 은 전체 수.
+export interface CycleCompleteCandidates {
+  total: number;
+  items: CompleteCandidate[];
 }

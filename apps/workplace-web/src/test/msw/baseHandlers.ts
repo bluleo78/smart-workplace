@@ -151,6 +151,8 @@ export const shellHandlers = [
   ...['cycles', 'cycles/progress', 'types', 'milestones', 'labels', 'members', 'saved-views', 'components', 'versions', 'issue-templates'].map((sub) =>
     http.get(`${API}/projects/:key/${sub}`, () => HttpResponse.json([])),
   ),
+  // 사이클 완료 창의 완료 후보(WP-2497) — 창을 여는 다른 테스트가 모킹 누락으로 깨지지 않게 후보 없음을 깐다.
+  http.get(`${API}/projects/:key/cycles/:id/complete-candidates`, () => HttpResponse.json({ total: 0, items: [] })),
   // 워크플로우 탭 가시성은 프로젝트 화면에서 확인한다 — 기본은 등록된 정의 없음.
   http.get(`${API}/projects/:id/workflows`, () => HttpResponse.json([])),
   // 이슈의 워크플로우 실행(WP-1989) — 이슈 상세 레일이 늘 부른다. 기본은 실행 없음(켜지지 않은 프로젝트 = 카드 없음).

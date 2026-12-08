@@ -6,6 +6,7 @@
 // 한 화면에서 이어져 프로젝트 상세 화면만 renderScreen 으로 띄운다(App·앱 셸 없이).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { useState } from 'react'
 import { describe, expect, test } from 'vitest'
 
 import { CycleCompleteDialog } from '@/components/cycle/CycleCompleteDialog'
@@ -737,6 +738,7 @@ describe('사이클 완료 (WP-1578)', () => {
           return HttpResponse.json([GW7, GW9])
         }),
         http.get(`${CYCLES}/progress`, () => HttpResponse.json([P7, P9])),
+        http.get(`${CYCLES}/:id/complete-candidates`, () => HttpResponse.json({ total: 0, items: [] })),
       ],
     })
     const dialog = await screen.findByTestId('cycle-complete-dialog')
@@ -757,6 +759,7 @@ describe('사이클 완료 (WP-1578)', () => {
       handlers: [
         http.get(CYCLES, () => HttpResponse.json({ status: 500, message: '서버 오류' }, { status: 500 })),
         http.get(`${CYCLES}/progress`, () => HttpResponse.json([P7])),
+        http.get(`${CYCLES}/:id/complete-candidates`, () => HttpResponse.json({ total: 0, items: [] })),
       ],
     })
     const dialog = await screen.findByTestId('cycle-complete-dialog')
@@ -887,5 +890,225 @@ describe('사이클 필터 — 이슈 목록', () => {
     await waitFor(() => expect(screen.getByTestId('quick-filter-cycle')).toHaveAttribute('data-active', 'true'))
     await waitFor(() => expect(searches.some((u) => u.searchParams.get('cycle') === '1')).toBe(true))
     expect(new URLSearchParams(location().split('?')[1]).get('cycle')).toBe('1')
+  })
+})
+
+// 완료 창 「기간 안에 완료한 다른 이슈」 칸(WP-2497) — 후보 두 묶음·기본 체크, 완료 요청의 includeIssueNumbers, 조회 실패·후보 없음.
+describe('완료 창 — 기간 안에 완료한 다른 이슈 (WP-2497)', () => {
+  const GW7 = createCycle({ id: 7, name: 'GW-7', startDate: '2026-11-03', endDate: '2026-11-16', status: 'ACTIVE' })
+  const P7: CycleProgress = { cycleId: 7, total: 24, done: 18, byStatus: { DONE: 18, TODO: 6 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }
+  const PALL: CycleProgress = { cycleId: 7, total: 5, done: 5, byStatus: { DONE: 5 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }
+  /** 사이클 없음 31번 + 다른 사이클(GW-8) 소속 32번. 2026-12-05T01:00Z = 서울 12월 5일 10시. */
+  const TWO = {
+    total: 2,
+    items: [
+      { number: 31, title: '로그인 오류 수정', closedAt: '2026-12-05T01:00:00Z', otherCycles: [] },
+      { number: 32, title: '결제 화면 개선', closedAt: '2026-12-04T01:00:00Z', otherCycles: [{ id: 8, name: 'GW-8' }] },
+    ],
+  }
+
+  /** 창만 띄운다 — 후보 응답(또는 실패)과 완료 요청 본문 수집을 함께 건다. */
+  function openDialog(candidates: () => Response, progress: CycleProgress = P7, reply?: () => Response) {
+    const bodies: Record<string, unknown>[] = []
+    const view = renderScreen(<CycleCompleteDialog projectKey={KEY} cycle={GW7} open onOpenChange={() => {}} />, {
+      handlers: [
+        http.get(CYCLES, () => HttpResponse.json([GW7])),
+        http.get(`${CYCLES}/progress`, () => HttpResponse.json([progress])),
+        http.get(`${CYCLES}/:id/complete-candidates`, () => candidates()),
+        http.post(`${CYCLES}/:id/complete`, async ({ request }) => {
+          bodies.push((await request.json()) as Record<string, unknown>)
+          return reply ? reply() : HttpResponse.json({ completedCycle: { ...GW7, status: 'COMPLETED' }, targetCycle: null, includedCount: 0 })
+        }),
+      ],
+    })
+    return { bodies, ...view }
+  }
+
+  test('후보 두 묶음과 기본 체크 — 사이클 없음은 체크, 다른 사이클은 꺼짐', async () => {
+    openDialog(() => HttpResponse.json(TWO))
+    const box = await screen.findByTestId('cycle-complete-include')
+    expect(within(box).getByTestId('cycle-complete-include-count')).toHaveTextContent('기간 안에 완료한 다른 이슈 2개')
+    expect(within(box).getByTestId('cycle-complete-include-selected')).toHaveTextContent('1개 넣음')
+    expect(within(box).getByTestId('cycle-complete-include-group-none')).toHaveTextContent('사이클 없음')
+    expect(within(box).getByTestId('cycle-complete-include-group-other')).toHaveTextContent('다른 사이클')
+    expect(within(box).getByTestId('cycle-complete-include-31')).toBeChecked()
+    expect(within(box).getByTestId('cycle-complete-include-32')).not.toBeChecked()
+    expect(box).toHaveTextContent('WP-31')
+    expect(box).toHaveTextContent('로그인 오류 수정')
+    expect(box).toHaveTextContent('12월 5일 완료')
+    expect(box).toHaveTextContent('WP-32')
+    expect(box).toHaveTextContent('GW-8')
+    expect(within(box).getByTestId('cycle-complete-include-note')).toHaveTextContent('다른 사이클 이슈를 넣으면 그 사이클에서 빠집니다.')
+  })
+
+  test('다른 사이클 묶음이 없으면 「그 사이클에서 빠집니다」 안내를 보이지 않는다', async () => {
+    openDialog(() => HttpResponse.json({ total: 1, items: [TWO.items[0]] }))
+    const box = await screen.findByTestId('cycle-complete-include')
+    expect(within(box).queryByTestId('cycle-complete-include-group-other')).not.toBeInTheDocument()
+    expect(within(box).queryByTestId('cycle-complete-include-note')).not.toBeInTheDocument()
+  })
+
+  test('그대로 완료하면 체크한 번호를 보내고 토스트에 개수가 붙는다', async () => {
+    const { user, bodies } = openDialog(
+      () => HttpResponse.json(TWO),
+      P7,
+      () => HttpResponse.json({ completedCycle: { ...GW7, status: 'COMPLETED' }, targetCycle: null, includedCount: 1 }),
+    )
+    await screen.findByTestId('cycle-complete-include')
+    await user.click(screen.getByTestId('cycle-complete-submit'))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0].includeIssueNumbers).toEqual([31])
+    expect(await screen.findByText('GW-7 완료 · 완료 이슈 1개 넣음')).toBeInTheDocument()
+  })
+
+  test('다른 사이클 이슈를 체크하면 함께 보낸다 — 오름차순', async () => {
+    const { user, bodies } = openDialog(() => HttpResponse.json(TWO))
+    await user.click(await screen.findByTestId('cycle-complete-include-32'))
+    expect(screen.getByTestId('cycle-complete-include-selected')).toHaveTextContent('2개 넣음')
+    await user.click(screen.getByTestId('cycle-complete-submit'))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0].includeIssueNumbers).toEqual([31, 32])
+  })
+
+  test('후보 없음이면 칸이 없고 payload 에 키가 없다', async () => {
+    const { user, bodies } = openDialog(() => HttpResponse.json({ total: 0, items: [] }))
+    await screen.findByTestId('cycle-complete-incomplete')
+    await user.click(screen.getByTestId('cycle-complete-submit'))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(screen.queryByTestId('cycle-complete-include')).not.toBeInTheDocument()
+    expect('includeIssueNumbers' in bodies[0]).toBe(false)
+    expect(await screen.findByText('GW-7 완료')).toBeInTheDocument()
+  })
+
+  test('후보 조회 실패해도 완료할 수 있다 — 키 없이 한 번 보낸다', async () => {
+    const { user, bodies } = openDialog(() => HttpResponse.json({ status: 500, message: '서버 오류' }, { status: 500 }))
+    expect(await screen.findByTestId('cycle-complete-include-error')).toHaveTextContent('완료 이슈 후보를 불러오지 못했습니다')
+    await user.click(screen.getByTestId('cycle-complete-submit'))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect('includeIssueNumbers' in bodies[0]).toBe(false)
+  })
+
+  test('후보를 받기 전에는 완료를 막고, 받은 뒤 기본 체크 번호를 함께 보낸다', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { user, bodies } = openDialog(
+      // 응답을 붙잡아 두었다가 풀어 준다 — 후보가 늦게 오는 상황
+      () => gate.then(() => HttpResponse.json(TWO)) as unknown as Response,
+    )
+    await screen.findByTestId('cycle-complete-incomplete')
+    expect(screen.getByTestId('cycle-complete-submit')).toBeDisabled()
+    release()
+    await screen.findByTestId('cycle-complete-include')
+    await waitFor(() => expect(screen.getByTestId('cycle-complete-submit')).toBeEnabled())
+    await user.click(screen.getByTestId('cycle-complete-submit'))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0].includeIssueNumbers).toEqual([31])
+  })
+
+  test('창을 닫았다 다시 열면 캐시된 후보가 있어도 새로 받을 때까지 완료를 막고, 새 후보를 보낸다', async () => {
+    let calls = 0
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const FRESH = { total: 1, items: [{ number: 33, title: '닫힌 사이에 완료한 이슈', closedAt: '2026-12-06T01:00:00Z', otherCycles: [] }] }
+    const bodies: Record<string, unknown>[] = []
+    function Harness() {
+      const [open, setOpen] = useState(true)
+      return (
+        <>
+          <button data-testid="toggle" onClick={() => setOpen((o) => !o)} />
+          <CycleCompleteDialog projectKey={KEY} cycle={GW7} open={open} onOpenChange={setOpen} />
+        </>
+      )
+    }
+    const { user } = renderScreen(<Harness />, {
+      handlers: [
+        http.get(CYCLES, () => HttpResponse.json([GW7])),
+        http.get(`${CYCLES}/progress`, () => HttpResponse.json([P7])),
+        http.get(`${CYCLES}/:id/complete-candidates`, () => {
+          calls += 1
+          // 첫 조회는 바로, 다시 열었을 때(두 번째)는 붙잡아 두었다가 풀어 준다
+          return calls === 1 ? HttpResponse.json(TWO) : (gate.then(() => HttpResponse.json(FRESH)) as unknown as Response)
+        }),
+        http.post(`${CYCLES}/:id/complete`, async ({ request }) => {
+          bodies.push((await request.json()) as Record<string, unknown>)
+          return HttpResponse.json({ completedCycle: { ...GW7, status: 'COMPLETED' }, targetCycle: null, includedCount: 1 })
+        }),
+      ],
+    })
+    await screen.findByTestId('cycle-complete-include')
+    await waitFor(() => expect(screen.getByTestId('cycle-complete-submit')).toBeEnabled())
+    // 닫았다 다시 연다 — 캐시에는 이전 후보(31·32)가 남아 있다
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('cycle-complete-submit')).not.toBeInTheDocument())
+    await user.click(screen.getByTestId('toggle'))
+    expect(await screen.findByTestId('cycle-complete-include')).toBeInTheDocument()
+    await waitFor(() => expect(calls).toBe(2))
+    expect(screen.getByTestId('cycle-complete-submit')).toBeDisabled()
+    release()
+    await waitFor(() => expect(screen.getByTestId('cycle-complete-include-33')).toBeChecked())
+    await waitFor(() => expect(screen.getByTestId('cycle-complete-submit')).toBeEnabled())
+    await user.click(screen.getByTestId('cycle-complete-submit'))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0].includeIssueNumbers).toEqual([33])
+  })
+
+  test('창을 닫았다 다시 열었을 때 재조회가 실패하면 낡은 후보를 쓰지 않고 키 없이 완료한다', async () => {
+    let calls = 0
+    const bodies: Record<string, unknown>[] = []
+    function Harness() {
+      const [open, setOpen] = useState(true)
+      return (
+        <>
+          <button data-testid="toggle" onClick={() => setOpen((o) => !o)} />
+          <CycleCompleteDialog projectKey={KEY} cycle={GW7} open={open} onOpenChange={setOpen} />
+        </>
+      )
+    }
+    const { user } = renderScreen(<Harness />, {
+      handlers: [
+        http.get(CYCLES, () => HttpResponse.json([GW7])),
+        http.get(`${CYCLES}/progress`, () => HttpResponse.json([P7])),
+        http.get(`${CYCLES}/:id/complete-candidates`, () => {
+          calls += 1
+          // 첫 조회는 성공, 다시 열었을 때(두 번째)는 500
+          return calls === 1 ? HttpResponse.json(TWO) : HttpResponse.json({ status: 500, message: '서버 오류' }, { status: 500 })
+        }),
+        http.post(`${CYCLES}/:id/complete`, async ({ request }) => {
+          bodies.push((await request.json()) as Record<string, unknown>)
+          return HttpResponse.json({ completedCycle: { ...GW7, status: 'COMPLETED' }, targetCycle: null, includedCount: 0 })
+        }),
+      ],
+    })
+    await screen.findByTestId('cycle-complete-include')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('cycle-complete-submit')).not.toBeInTheDocument())
+    await user.click(screen.getByTestId('toggle'))
+    expect(await screen.findByTestId('cycle-complete-include-error')).toHaveTextContent('완료 이슈 후보를 불러오지 못했습니다')
+    await waitFor(() => expect(screen.getByTestId('cycle-complete-submit')).toBeEnabled())
+    await user.click(screen.getByTestId('cycle-complete-submit'))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect('includeIssueNumbers' in bodies[0]).toBe(false)
+  })
+
+  test('total 이 목록보다 크면 일부만 보인다는 안내를 보인다', async () => {
+    openDialog(() => HttpResponse.json({ total: 250, items: TWO.items }))
+    const box = await screen.findByTestId('cycle-complete-include')
+    expect(within(box).getByTestId('cycle-complete-include-partial')).toHaveTextContent('최근 완료한 2개만 보입니다')
+  })
+
+  test('total 과 목록이 같으면 일부 안내가 없다', async () => {
+    openDialog(() => HttpResponse.json(TWO))
+    const box = await screen.findByTestId('cycle-complete-include')
+    expect(within(box).queryByTestId('cycle-complete-include-partial')).not.toBeInTheDocument()
+  })
+
+  test('미완료 0이어도 칸은 보인다 — 보낼 곳은 없다', async () => {
+    openDialog(() => HttpResponse.json(TWO), PALL)
+    expect(await screen.findByTestId('cycle-complete-include')).toBeInTheDocument()
+    expect(screen.queryByTestId('cycle-complete-destination')).not.toBeInTheDocument()
   })
 })

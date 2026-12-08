@@ -7,6 +7,7 @@ import {
   completeCycle,
   createCycle,
   deleteCycle,
+  fetchCompleteCandidates,
   listCycleProgress,
   listCycles,
   listIssueCycles,
@@ -23,6 +24,18 @@ export function useCycles(projectKey: string, options?: { enabled?: boolean }) {
     queryKey: ['cycles', projectKey],
     queryFn: () => listCycles(projectKey),
     enabled: !!projectKey && options?.enabled !== false,
+  });
+}
+
+// 사이클 완료 후보(기간 안에 완료한 다른 이슈). 창을 열 때마다 최신이어야 해 staleTime 0.
+// 창이 마운트될 때마다 다시 받으므로 다른 쿼리 무효화에 끼우지 않는다.
+export function useCycleCompleteCandidates(projectKey: string, cycleId: number) {
+  return useQuery({
+    queryKey: ['cycleCompleteCandidates', projectKey, cycleId],
+    queryFn: () => fetchCompleteCandidates(projectKey, cycleId),
+    enabled: !!projectKey,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
   });
 }
 

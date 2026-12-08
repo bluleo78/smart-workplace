@@ -1,6 +1,7 @@
 package com.workplace.cycle.controller;
 
 import com.workplace.cycle.dto.CreateCycleRequest;
+import com.workplace.cycle.dto.CycleCompleteCandidatesResponse;
 import com.workplace.cycle.dto.CycleCompleteRequest;
 import com.workplace.cycle.dto.CycleCompleteResponse;
 import com.workplace.cycle.dto.CycleResponse;
@@ -64,6 +65,15 @@ public class CycleController {
       Authentication auth, @PathVariable String key, @PathVariable Long cycleId) {
     cycleService.delete((Long) auth.getPrincipal(), key, cycleId);
     return ResponseEntity.noContent().build();
+  }
+
+  /** 사이클 완료 후보 — 기간 안에 완료했지만 이 사이클에 없는 이슈(WP-2497). OWNER 권한, 진행 중 사이클만. */
+  @GetMapping("/{cycleId}/complete-candidates")
+  @RequirePermission("project:manage")
+  public ResponseEntity<CycleCompleteCandidatesResponse> completeCandidates(
+      Authentication auth, @PathVariable String key, @PathVariable Long cycleId) {
+    return ResponseEntity.ok(
+        cycleService.completeCandidates((Long) auth.getPrincipal(), key, cycleId));
   }
 
   /**

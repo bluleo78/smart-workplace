@@ -119,3 +119,44 @@ test('사이클 완료 창 — 새 사이클 칸(기간 날짜 2개)이 390px �
   expect(eb.y).toBeGreaterThanOrEqual(sb.y + sb.height);
   expect(eb.width).toBeGreaterThan(200);
 });
+
+// 사이클 완료 창의 「기간 안에 완료한 다른 이슈」 칸(WP-2497) — 긴 제목은 한 줄 말줄임, 후보가 많으면 칸 안에서 스크롤,
+// 창은 뷰포트 너비를 넘지 않는다. 말줄임·스크롤 높이·창 폭은 기하라 jsdom 으로는 잴 수 없다.
+test('완료 창 후보 목록은 390px 에서 한 줄 말줄임·창 안 스크롤 @layout', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  const longTitle = '결제 승인 실패 시 재시도 큐에 쌓인 건을 정산 배치가 중복 집계하는 문제를 수정하고 관련 모니터링 지표와 알림 규칙을 함께 정비한다';
+  // 긴 제목 후보 12건 — 3건은 다른 사이클 묶음, 나머지는 사이클 없음 묶음.
+  const items = Array.from({ length: 12 }, (_, i) => ({
+    number: 100 + i,
+    title: `${longTitle} ${i}`,
+    closedAt: '2026-10-05T03:00:00Z',
+    otherCycles: i < 3 ? [{ id: 2, name: '시작만 한참 길게 이어지는 아주 긴 사이클 이름과 또 다른 긴 사이클 이름 모음' }] : [],
+  }));
+  await page.route((u) => u.pathname === `/api/v1/projects/${KEY}/cycles/1/complete-candidates`, (r) => r.fulfill(json({ total: 12, items })));
+  await setup(page);
+  await page.getByTestId('cycle-more-1').tap();
+  await page.getByTestId('cycle-sheet').getByTestId('mobile-action-complete').tap();
+  const dialog = page.getByTestId('cycle-complete-dialog');
+  const section = dialog.getByTestId('cycle-complete-include');
+  await expect(section).toBeVisible();
+  await expect(dialog.getByTestId('cycle-complete-include-count')).toHaveText('기간 안에 완료한 다른 이슈 12개');
+  // 열림 애니메이션이 끝나 자리 잡은 뒤에 잰다.
+  await expect.poll(() => dialog.evaluate((el) => el.getAnimations().length)).toBe(0);
+
+  // 첫 행 제목: 잘려(scrollWidth > clientWidth) 한 줄(높이 < 24)이다.
+  const title = dialog.getByTestId('cycle-complete-include-group-none').getByText(longTitle).first();
+  expect(await title.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect((await title.boundingBox())!.height).toBeLessThan(24);
+
+  // 후보 12건은 칸(max-h-56) 안에서 스크롤된다.
+  const list = section.getByTestId('cycle-complete-include-list');
+  expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  // 다른 사이클 묶음이 그려지고, 긴 사이클 이름이 있어도 목록이 가로로 스크롤되지 않는다.
+  await expect(section.getByTestId('cycle-complete-include-group-other')).toBeVisible();
+  expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+  // 창이 뷰포트 너비를 넘지 않는다.
+  const box = (await dialog.boundingBox())!;
+  const vw = page.viewportSize()!.width;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(vw);
+});

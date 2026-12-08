@@ -1,6 +1,7 @@
 // 사이클 API 클라이언트 — 프로젝트 CRUD + 진행 집계 + 이슈 사이클 집합 교체.
 
 import type {
+  CycleCompleteCandidates,
   CycleCompleteRequest,
   CycleCompleteResponse,
   CycleProgress,
@@ -94,6 +95,17 @@ export async function completeCycle(
   const { data } = await client.post<CycleCompleteResponse>(
     `/projects/${projectKey}/cycles/${cycleId}/complete`,
     body,
+  );
+  return data;
+}
+
+// 사이클 완료 후보 — 기간 안에 완료했지만 이 사이클에 없는 이슈(project:manage + 프로젝트 OWNER 권한). 완료 창이 열릴 때마다 새로 읽는다.
+export async function fetchCompleteCandidates(
+  projectKey: string,
+  cycleId: number,
+): Promise<CycleCompleteCandidates> {
+  const { data } = await client.get<CycleCompleteCandidates>(
+    `/projects/${projectKey}/cycles/${cycleId}/complete-candidates`,
   );
   return data;
 }

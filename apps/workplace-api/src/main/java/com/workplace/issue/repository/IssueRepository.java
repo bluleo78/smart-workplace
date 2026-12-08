@@ -279,6 +279,26 @@ public class IssueRepository {
         .fetchOptional(ISSUE.ID);
   }
 
+  /**
+   * 프로젝트의 활성 이슈 중 번호가 numbers 인 행을 id 오름차순으로 쓰기 잠금(FOR NO KEY UPDATE)한다(WP-2497) — 사이클 완료의 「완료 이슈
+   * 넣기」가 후보를 읽기 전에 잡는다. 여러 행을 한 문장에 잠그되 항상 id 오름차순이라 같은 이슈 집합을 잠그는 다른 요청과 교착하지 않고, 이슈 수정·사이클 이동(한 건
+   * 잠금)과는 같은 잠금 종류라 차례가 선다. 빈 목록이면 아무것도 하지 않는다.
+   */
+  public void lockActiveByNumbers(Long projectId, Collection<Integer> numbers) {
+    if (numbers.isEmpty()) return;
+    dsl.select(ISSUE.ID)
+        .from(ISSUE)
+        .where(
+            ISSUE
+                .PROJECT_ID
+                .eq(projectId)
+                .and(ISSUE.NUMBER.in(numbers))
+                .and(ISSUE.DELETED_AT.isNull()))
+        .orderBy(ISSUE.ID.asc())
+        .forNoKeyUpdate()
+        .fetch(ISSUE.ID);
+  }
+
   /** id 로 활성 이슈 조회. */
   public Optional<IssueRow> findById(Long id) {
     return dsl.select(ROW_FIELDS)

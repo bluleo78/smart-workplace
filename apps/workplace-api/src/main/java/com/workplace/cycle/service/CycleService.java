@@ -5,6 +5,7 @@ import static com.workplace.global.realtime.ResourceChangedEvent.OP_DELETED;
 import static com.workplace.global.realtime.ResourceChangedEvent.OP_UPDATED;
 
 import com.workplace.cycle.dto.CreateCycleRequest;
+import com.workplace.cycle.dto.CycleCompleteCandidatesResponse;
 import com.workplace.cycle.dto.CycleCompleteRequest;
 import com.workplace.cycle.dto.CycleCompleteRequest.Destination;
 import com.workplace.cycle.dto.CycleCompleteResponse;
@@ -105,6 +106,22 @@ public class CycleService {
   }
 
   /**
+   * 사이클 완료 후보(WP-2497) — OWNER. 진행 중 사이클의 기간 안에 완료했지만 이 사이클에 없는 이슈 목록.
+   *
+   * @throws InvalidCycleStatusException 사이클이 진행 중이 아닐 때(완료와 같은 400)
+   */
+  @Transactional(readOnly = true)
+  public CycleCompleteCandidatesResponse completeCandidates(
+      Long callerId, String projectKey, Long cycleId) {
+    var project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
+    var row = loadInProject(cycleId, project.id());
+    if (!CycleStatus.ACTIVE.equals(row.status())) {
+      throw InvalidCycleStatusException.notActiveToComplete();
+    }
+    return issueCycleService.completeCandidates(project, row);
+  }
+
+  /**
    * 사이클 완료 — OWNER 권한(WP-1578). 진행 중 사이클을 완료하고 미완료 이슈를 고른 곳으로 보낸다.
    *
    * <ul>
@@ -145,18 +162,23 @@ public class CycleService {
     Supplier<Long> prepareTarget =
         resolveDestination(project, callerId, row, req, completingLow ? highRow : lowRow);
 
-    // 2) 완료 처리 — 이름·목표·기간은 그대로 두고 상태만 바꾼다
+    // 2) 기간 안에 완료한 다른 이슈 넣기 — 사이클이 아직 진행 중일 때(완료되면 이슈를 붙일 수 없다) 같은 트랜잭션에서 한다
+    int includedCount =
+        issueCycleService.includeCompleted(project, row, req.includeIssueNumbers(), callerId);
+
+    // 3) 완료 처리 — 이름·목표·기간은 그대로 두고 상태만 바꾼다
     setStatus(project, callerId, row, CycleStatus.COMPLETED);
 
-    // 3) 보낼 사이클 준비 — 새로 만들거나, 예정 사이클을 (원하면) 시작한다. NONE 이면 null
+    // 4) 보낼 사이클 준비 — 새로 만들거나, 예정 사이클을 (원하면) 시작한다. NONE 이면 null
     Long targetId = prepareTarget.get();
 
-    // 4) 미완료 이슈를 보낼 사이클에 붙인다(issue 모듈이 이슈별 변경 알림까지 낸다)
+    // 5) 미완료 이슈를 보낼 사이클에 붙인다(issue 모듈이 이슈별 변경 알림까지 낸다)
     if (targetId != null) {
       issueCycleService.attachIncomplete(project, cycleId, targetId, callerId);
     }
 
-    return new CycleCompleteResponse(reload(cycleId), targetId == null ? null : reload(targetId));
+    return new CycleCompleteResponse(
+        reload(cycleId), targetId == null ? null : reload(targetId), includedCount);
   }
 
   /**
