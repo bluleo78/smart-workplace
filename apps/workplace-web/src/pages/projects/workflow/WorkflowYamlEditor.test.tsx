@@ -166,8 +166,11 @@ it('readOnly_isFocusable_andEditableIsNot_tabindexed', async () => {
   // 읽기 전용(contenteditable=false)도 클릭·Tab 으로 초점을 받아야 Ctrl+F 찾기가 열린다 — tabindex 가 있어야 한다
   const { rerender } = renderEditor({ yaml: 'a: 1', readOnly: true })
   expect(await workflowYamlBox()).toHaveAttribute('tabindex', '0')
+  // 스크린 리더가 고칠 수 있는 칸으로 읽지 않게 읽기 전용임을 알린다
+  expect(await workflowYamlBox()).toHaveAttribute('aria-readonly', 'true')
   rerender({ readOnly: false })
   expect(await workflowYamlBox()).not.toHaveAttribute('tabindex')
+  expect(await workflowYamlBox()).not.toHaveAttribute('aria-readonly')
 })
 
 it('enter_insertsPlainNewline_withoutAutoIndent', async () => {
@@ -282,8 +285,19 @@ it('defaultKeymap_dropsBindingsThatHijackBrowserKeys', () => {
   expect(fireEvent.keyDown(content, { key: '/', ctrlKey: true })).toBe(true)
   expect(fireEvent.keyDown(content, { key: '[', ctrlKey: true })).toBe(true)
   expect(fireEvent.keyDown(content, { key: ']', ctrlKey: true })).toBe(true)
+  // Ctrl/Cmd+Enter(빈 줄 삽입)는 윗줄 들여쓰기를 복사해 「자동 들여쓰기 없음」과 어긋난다
+  expect(fireEvent.keyDown(content, { key: 'Enter', ctrlKey: true })).toBe(true)
   // 일반 편집 키는 그대로 처리한다 — 전체 선택
   expect(fireEvent.keyDown(content, { key: 'a', ctrlKey: true })).toBe(false)
+})
+
+it('goToProblem_scrollsMinimally_notToCenter', () => {
+  const scroll = vi.spyOn(EditorView, 'scrollIntoView')
+  const { ref } = renderEditor({ yaml: 'a: 1\nb: 2' })
+  act(() => ref.current!.goToProblem({ line: 2, column: 1 }))
+  // 이미 화면에 있는 줄은 움직이지 않는다 — 가운데로 끌어오면 보던 자리를 잃는다
+  expect(scroll).toHaveBeenCalledWith(expect.any(Number), { y: 'nearest' })
+  scroll.mockRestore()
 })
 
 it('readOnly_focusedEditor_isTreatedAsTextField_soGlobalShortcutsStayOut', () => {

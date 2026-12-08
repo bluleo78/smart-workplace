@@ -66,8 +66,9 @@ const problemField = StateField.define<{ problems: WorkflowProblem[]; decoration
 /**
  * 기본 키맵에서 뺄 키 — 언어(구문 트리)가 없는 편집기에서 뜻이 없는 것들이 브라우저·앱 키를 가로챈다:
  * Windows/Linux Alt+←/→(구문 이동)는 브라우저 뒤로·앞으로를, Mac Cmd+[ / ] 는 들여쓰기로 바뀌어 막힌다. 주석 토글·괄호 이동·부모 구문 선택도 구문 없이 의미가 없다.
+ * Ctrl/Cmd+Enter(빈 줄 삽입)는 윗줄 들여쓰기를 복사해 「자동 들여쓰기 없음」(plainNewline)과 어긋난다.
  */
-const DROPPED_DEFAULT_KEYS = new Set(['Alt-ArrowLeft', 'Alt-ArrowRight', 'Mod-i', 'Mod-[', 'Mod-]', 'Mod-/', 'Alt-A', 'Mod-Alt-\\', 'Shift-Mod-\\'])
+const DROPPED_DEFAULT_KEYS = new Set(['Alt-ArrowLeft', 'Alt-ArrowRight', 'Mod-i', 'Mod-[', 'Mod-]', 'Mod-/', 'Alt-A', 'Mod-Alt-\\', 'Shift-Mod-\\', 'Mod-Enter'])
 const editorDefaultKeymap = defaultKeymap.filter((binding) => !(binding.key && DROPPED_DEFAULT_KEYS.has(binding.key)))
 
 /** 자동 들여쓰기 없이 줄만 바꾸는 명령 — 읽기 전용이면 아무것도 하지 않고 키를 소비한다 */
@@ -76,7 +77,7 @@ const plainNewline = (view: EditorView): boolean => (view.state.readOnly ? true 
 /** 읽기 전용 전환 — 상태(명령·찾기 창 바꾸기)와 화면(contenteditable)을 함께 바꾼다. */
 function readOnlyExtension(readOnly: boolean): Extension {
   // contenteditable=false 인 요소는 tabindex 가 없으면 초점을 못 받는다 — 읽기 전용에서도 클릭·Tab 으로 초점이 가야 Ctrl+F 찾기가 열린다
-  return [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly), EditorView.contentAttributes.of(readOnly ? { tabindex: '0' } : {})]
+  return [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly), EditorView.contentAttributes.of(readOnly ? { tabindex: '0', 'aria-readonly': 'true' } : {})]
 }
 
 /**
@@ -113,7 +114,8 @@ const editorTheme = EditorView.theme({
   '.workflow-yaml-underline-warning': { textDecoration: 'underline wavy var(--warning-text)', textUnderlineOffset: '2px' },
   // 빈 줄은 밑줄 칠 글자가 없어 빈칸 두 개짜리 글자를 겹쳐 그 밑에 긋는다 — absolute 라 줄 배치·커서 위치는 그대로다
   '.workflow-yaml-underline-empty::before': { content: '"\\00a0\\00a0"', position: 'absolute', pointerEvents: 'none', textDecoration: 'inherit' },
-  '@media (pointer: coarse)': { '.cm-content, .cm-gutters': { fontSize: '16px' } },
+  // 터치 기기 — 입력칸이 16px 미만이면 iOS 가 초점 때 화면을 확대한다. 찾기 창 입력칸은 CodeMirror 기본(70%)이 전역 규칙보다 앞서 따로 맞춘다
+  '@media (pointer: coarse)': { '.cm-content, .cm-gutters, .cm-panel.cm-search .cm-textfield': { fontSize: '16px' } },
 })
 
 /**
@@ -234,7 +236,7 @@ export function WorkflowYamlEditor({
       const doc = view.state.doc
       const target = doc.line(Math.min(Math.max(line, 1), doc.lines))
       const pos = target.from + Math.min(Math.max(column, 1), target.length + 1) - 1
-      view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) })
+      view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'nearest' }) })
       view.focus()
     },
   }), [])

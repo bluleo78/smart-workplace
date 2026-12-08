@@ -1720,3 +1720,24 @@ test('workflowYamlEditor_ctrlF_findsOffscreenLine', { tag: '@input' }, async ({ 
   await expect(search).toHaveCount(0)
   await expect(page.getByTestId('workflow-yaml-editor').locator('.cm-content')).toBeFocused()
 })
+
+// WP-2548 리뷰 후속 — 터치 화면(거친 포인터)에서 Ctrl+F 찾기·바꾸기 입력칸이 16px 이상이어야 iOS 가 초점 때 화면을 확대하지 않는다.
+// 터치 흉내(hasTouch·isMobile) 없이 재면 pointer: fine 이라 의미가 없으므로 터치 컨텍스트에서 잰다.
+test.describe('YAML 편집기 찾기 창 터치 글자 크기(거친 포인터)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+
+  test('workflowYamlEditor_searchPanel_coarsePointer_fieldsAtLeast16px', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await mockWorkflow(page, 'name: 작업 정리\nnodes:\n  review: {}')
+    await page.goto('/projects/WP/workflow?view=yaml')
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
+    const editor = yamlEditor(page)
+    await expect(editor).toBeVisible()
+    await editor.click()
+    await page.keyboard.press('Control+F')
+    const fields = page.locator('.cm-search .cm-textfield')
+    await expect(fields.first()).toBeVisible()
+    const sizes = await fields.evaluateAll((nodes) => nodes.map((node) => parseFloat(getComputedStyle(node).fontSize)))
+    expect(sizes.length).toBeGreaterThan(0)
+    for (const size of sizes) expect(size).toBeGreaterThanOrEqual(16)
+  })
+})

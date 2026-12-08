@@ -40,13 +40,19 @@ describe('isTextEntryTarget', () => {
 })
 
 describe('isEditableTarget', () => {
-  it('input·textarea·select 와 role=textbox 요소(읽기 전용 편집기)는 글 칸이다', () => {
+  it('input·textarea·select 와 CodeMirror 편집 영역(읽기 전용 포함)은 글 칸이다', () => {
     expect(isEditableTarget(input('text'))).toBe(true)
     expect(isEditableTarget(document.createElement('textarea'))).toBe(true)
     expect(isEditableTarget(document.createElement('select'))).toBe(true)
-    const box = document.createElement('div')
-    box.setAttribute('role', 'textbox')
-    expect(isEditableTarget(box)).toBe(true)
+    const content = document.createElement('div')
+    content.className = 'cm-content'
+    expect(isEditableTarget(content)).toBe(true)
+  })
+
+  it('role=textbox 만 단 읽기 전용 칸(메일 서명 붙여넣기 미리보기)은 글 칸이 아니다 — 「/」·「?」 단축키가 계속 동작한다', () => {
+    const preview = document.createElement('div')
+    preview.setAttribute('role', 'textbox')
+    expect(isEditableTarget(preview)).toBe(false)
   })
 
   it('버튼·일반 요소·문서·null 은 글 칸이 아니다', () => {
