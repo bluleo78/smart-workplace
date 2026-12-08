@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { beforeEach, expect, it, vi } from 'vitest'
 
-import type { AssignmentEntry, WorkflowAssignments } from '@/lib/workflows'
+import type { AssignmentEntry, WorkflowAssignments, WorkflowProblem } from '@/lib/workflows'
 import { renderScreen } from '@/test/renderScreen'
 
 import { parseWorkflowGraph, readRoles } from './graphYaml'
@@ -72,10 +72,10 @@ function graphOf(yaml: string) {
   return parsed.graph
 }
 
-function setup({ readOnly = false, yaml = YAML, savedYaml = YAML as string | undefined, opts = {} as Parameters<typeof handlers>[0] } = {}) {
+function setup({ readOnly = false, yaml = YAML, savedYaml = YAML as string | undefined, problems = [] as WorkflowProblem[], opts = {} as Parameters<typeof handlers>[0] } = {}) {
   const onChange = vi.fn()
   const screenResult = renderScreen(
-    <RolesSection yaml={yaml} graph={graphOf(yaml)} savedYaml={savedYaml} workflowId={42} readOnly={readOnly} projectKey="WP" onChange={onChange} />,
+    <RolesSection yaml={yaml} graph={graphOf(yaml)} problems={problems} savedYaml={savedYaml} workflowId={42} readOnly={readOnly} projectKey="WP" onChange={onChange} />,
     { handlers: handlers(opts) },
   )
   return { onChange, ...screenResult }
@@ -111,13 +111,37 @@ it('펼치면 지정표의 사람이 칩으로 보이고 0명이면 경고 글, 
   expect(screen.getByText('바로 반영 · 게시 불필요')).toBeInTheDocument()
 })
 
-it('노드가 쓰는 역할이 0명이면 「지정된 사람이 없습니다」가 오류 색 — 서버가 게시를 막는 오류다(WP-2572)', async () => {
+/** 서버가 낸 「지정 없음」 문제 — 서버는 roles.<키> 줄(YAML 의 줄 번호)에 단다 */
+const missingAt = (line: number): WorkflowProblem => ({ severity: 'ERROR', code: 'ASSIGNMENT_MISSING', message: '지정 없음', line, column: 3, nodeKey: 'build' })
+
+it('서버가 지정 없음(ASSIGNMENT_MISSING)을 낸 역할의 「지정된 사람이 없습니다」는 오류 색 — 게시를 막는 오류다(WP-2572)', async () => {
   view = { ...baseView(), roles: [entry('dev', []), entry('solo', [u(3, '이기획')]), entry('idle', [])] }
-  const { user } = setup()
+  // roles.dev 는 YAML 4번째 줄
+  const { user } = setup({ problems: [missingAt(4)] })
   await user.click(await findHead(/개발자/))
   const hint = screen.getByText('지정된 사람이 없습니다')
   expect(hint).toHaveClass('text-destructive')
   expect(hint).not.toHaveClass('text-warning-text')
+})
+
+it('분기 조건에만 쓰는 빈 역할은 서버가 게시를 막지 않아(문제 없음) 경고 색이다(WP-2572 리뷰 후속)', async () => {
+  // 서버는 노드 역할(ask 가 만드는 질문 노드 포함)·시작 조건·담당 바꾸기의 빈 역할만 막는다 — 분기 조건(conditions.when.assigneeRole)은 막지 않는다
+  const yaml = YAML.replace('  mixed: { name: 겸용 }\n', '  mixed: { name: 겸용 }\n  checker: { name: 점검자 }\n')
+    .replace('start:\n  - {', '  route:\n    type: decision\n    conditions:\n      - { when: { assigneeRole: checker }, to: build }\nstart:\n  - {')
+  view = { ...baseView(), roles: [...baseView().roles, entry('checker', [])] }
+  // 다른 역할(dev)에 낸 문제가 checker 색을 바꾸지 않는다
+  const { user } = setup({ yaml, savedYaml: yaml, problems: [missingAt(4)] })
+  await user.click(await findHead(/점검자/))
+  const hint = screen.getByText('지정된 사람이 없습니다')
+  expect(hint).toHaveClass('text-warning-text')
+  expect(hint).not.toHaveClass('text-destructive')
+})
+
+it('노드가 쓰는 빈 역할도 서버 문제가 없으면(아직 검사 전) 경고 색 — 색은 화면이 세지 않고 서버 판정을 따른다(WP-2572 리뷰 후속)', async () => {
+  view = { ...baseView(), roles: [entry('dev', []), entry('solo', [u(3, '이기획')]), entry('idle', [])] }
+  const { user } = setup()
+  await user.click(await findHead(/개발자/))
+  expect(screen.getByText('지정된 사람이 없습니다')).toHaveClass('text-warning-text')
 })
 
 it('「+ 역할」은 새 역할을 더한다', async () => {
