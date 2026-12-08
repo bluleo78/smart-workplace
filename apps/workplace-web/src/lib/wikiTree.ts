@@ -43,3 +43,77 @@ export function visibleChildLimit(
   const hiddenCount = total - limit
   return { limit, hiddenCount, moreCount: Math.min(SHOW_MORE_STEP, hiddenCount) }
 }
+
+/** 날짜 묶음을 켜는 최소 자식 수 — 이보다 적으면 묶지 않는다. */
+export const DATE_GROUP_MIN_CHILDREN = 8
+/** 날짜 묶음을 켜는 날짜형 자식 비율(이상일 때 묶는다). */
+export const DATE_GROUP_MIN_RATIO = 0.8
+
+/**
+ * 제목이 YYYY-MM-DD 로 시작하면 연·월·일을 돌려준다(월 1~12, 일 1~31). 아니면 null.
+ * 일기·회의록처럼 날짜를 제목으로 쓰는 페이지를 가려내는 데 쓴다.
+ */
+export function parseDateTitle(title: string): { year: number; month: number; day: number } | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(title)
+  if (!m) return null
+  const year = Number(m[1])
+  const month = Number(m[2])
+  const day = Number(m[3])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  return { year, month, day }
+}
+
+/** 한 달 묶음 — pages 는 최신 날짜(일) 먼저, 같은 날은 position 큰 순. */
+export interface DateMonthGroup {
+  key: string // 'm:<parentId>:<YYYY-MM>'
+  year: number
+  month: number
+  pages: WikiPageSummary[]
+}
+
+/** 한 해 묶음 — months 는 최신 달 먼저, count 는 이 해의 전체 페이지 수. */
+export interface DateYearGroup {
+  key: string // 'y:<parentId>:<YYYY>'
+  year: number
+  count: number
+  months: DateMonthGroup[]
+}
+
+/**
+ * 날짜 제목 자식이 대부분인 부모의 자식을 연 → 월로 묶는다.
+ * 자식이 DATE_GROUP_MIN_CHILDREN 미만이거나 날짜형 비율이 DATE_GROUP_MIN_RATIO 미만이면 null(묶지 않음).
+ * rest 는 날짜가 아닌 자식(입력 순서 유지) — 묶음 위에 그대로 보인다.
+ */
+export function groupDateChildren(
+  parentId: number,
+  children: WikiPageSummary[],
+): { rest: WikiPageSummary[]; years: DateYearGroup[] } | null {
+  if (children.length < DATE_GROUP_MIN_CHILDREN) return null
+  const rest: WikiPageSummary[] = []
+  const dated: { page: WikiPageSummary; year: number; month: number; day: number }[] = []
+  for (const page of children) {
+    const d = parseDateTitle(page.title)
+    if (d) dated.push({ page, ...d })
+    else rest.push(page)
+  }
+  if (dated.length / children.length < DATE_GROUP_MIN_RATIO) return null
+
+  // 최신 날짜 먼저, 같은 날은 position 큰 순으로 정렬한 뒤 연 → 월로 차례로 모은다(삽입 순서가 곧 최신 먼저).
+  dated.sort((a, b) => b.year - a.year || b.month - a.month || b.day - a.day || b.page.position - a.page.position)
+  const years: DateYearGroup[] = []
+  for (const { page, year, month } of dated) {
+    let y = years[years.length - 1]
+    if (!y || y.year !== year) {
+      y = { key: `y:${parentId}:${year}`, year, count: 0, months: [] }
+      years.push(y)
+    }
+    let mo = y.months[y.months.length - 1]
+    if (!mo || mo.month !== month) {
+      mo = { key: `m:${parentId}:${year}-${String(month).padStart(2, '0')}`, year, month, pages: [] }
+      y.months.push(mo)
+    }
+    mo.pages.push(page)
+    y.count += 1
+  }
+  return { rest, years }
+}
