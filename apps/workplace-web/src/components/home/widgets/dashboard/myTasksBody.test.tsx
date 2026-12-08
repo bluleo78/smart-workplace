@@ -114,6 +114,8 @@ test('어제/오늘 요약만 실패하면 그 줄 자리에 실패 안내와 �
   const notice = await screen.findByTestId('dash-mytasks-today-error')
   expect(notice).toHaveTextContent('오늘 요약을 불러오지 못했습니다')
   expect(notice).toHaveTextContent('다시 시도')
+  // 안내 줄의 다시 시도 단추는 작게 — 기본 크기면 줄이 커져 위젯 높이를 민다.
+  expect(within(notice).getByRole('button', { name: /다시 시도/ })).toHaveClass('h-6')
   expect(screen.queryByTestId('dash-mytasks-today')).not.toBeInTheDocument()
   // 위젯 전체 오류(담당·구독 실패)와는 다르다 — 목록 본문은 남는다.
   expect(screen.queryByTestId('dash-mytasks-error')).not.toBeInTheDocument()
@@ -151,6 +153,25 @@ test('다시 시도하는 동안에도 실패 안내가 유지된다 — 안내�
   release()
   // 두 번째 500 응답까지 끝난 뒤 테스트를 마친다 — 진행 중 요청이 다음 테스트로 새지 않게.
   await waitFor(() => expect(screen.getByRole('button', { name: /다시 시도/ })).not.toHaveAttribute('aria-busy', 'true'))
+})
+
+test('목록과 요약이 함께 실패하면 위젯의 다시 시도가 요약도 다시 받는다(WP-2566 리뷰 후속)', async () => {
+  let todayCalls = 0
+  const { user } = renderScreen(<MyTasksBody count={5} />, {
+    path: '/',
+    handlers: [
+      http.get('/api/v1/me/overview/today', () => {
+        todayCalls += 1
+        return HttpResponse.json({}, { status: 500 })
+      }),
+      http.get('/api/v1/me/issues', () => HttpResponse.json({}, { status: 500 })),
+      http.get('/api/v1/me/watched-issues', () => HttpResponse.json(createIssueSearchResponse([]))),
+    ],
+  })
+  await screen.findByTestId('dash-mytasks-error')
+  const before = todayCalls
+  await user.click(screen.getByRole('button', { name: /다시 시도/ }))
+  await waitFor(() => expect(todayCalls).toBeGreaterThan(before))
 })
 
 test('요약 실패 뒤 다시 시도가 성공하면 안내가 사라지고 요약 줄이 나타난다(WP-2566)', async () => {
