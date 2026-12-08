@@ -1,8 +1,14 @@
+// @vitest-environment jsdom
 // fetchAllProjects(WP-863) — 첫 페이지만 받던 프로젝트 목록을 마지막 페이지까지 이어 받는다.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook, waitFor } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { projectsApi } from '../../api/projects';
 import type { ProjectResponse } from '../../types/project';
-import { fetchAllProjects, PROJECT_PAGE_MAX } from './useProjects';
+import { fetchAllProjects, PROJECT_PAGE_MAX, useUpdateProject } from './useProjects';
+import { wikiKeys } from './wikiKeys';
 
 const project = (n: number) => ({ id: n, key: `P${n}`, name: `프로젝트 ${n}` }) as unknown as ProjectResponse;
 const all = Array.from({ length: 230 }, (_, i) => project(i + 1));
@@ -49,5 +55,40 @@ describe('fetchAllProjects', () => {
     const fetchPage = vi.fn(async () => ({ content: [project(1)], page: 0, size: 100, totalElements: 1, totalPages: 1 }));
     expect((await fetchAllProjects(fetchPage)).content).toHaveLength(1);
     expect(fetchPage).toHaveBeenCalledTimes(1);
+  });
+});
+
+// useUpdateProject(WP-2556) — 이름 저장 뒤 노트 공간 링크(프로젝트 공간 쿼리)가 새 이름을 보이도록 무효화한다.
+vi.mock('../../api/projects', () => ({ projectsApi: { update: vi.fn() } }));
+
+describe('useUpdateProject 노트 공간 무효화', () => {
+  // 노트 공간 캐시 3종을 채운 QueryClient 와 훅 렌더 도우미.
+  const setup = () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    qc.setQueryData(wikiKeys.projectSpace('T1'), { name: '옛 이름' });
+    qc.setQueryData(wikiKeys.projectSpace('T2'), { name: '다른 프로젝트' });
+    qc.setQueryData(wikiKeys.spaces(), []);
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    const { result } = renderHook(() => useUpdateProject('T1'), { wrapper });
+    return { qc, result };
+  };
+
+  it('useUpdateProject 는 저장하면 노트 공간 쿼리도 무효화한다', async () => {
+    vi.mocked(projectsApi.update).mockResolvedValue({ data: {} } as never);
+    const { qc, result } = setup();
+    result.current.mutate({ name: '새 이름' } as never);
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(qc.getQueryState(wikiKeys.projectSpace('T1'))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(wikiKeys.spaces())?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(wikiKeys.projectSpace('T2'))?.isInvalidated).toBe(false);
+  });
+
+  it('update 실패면 무효화하지 않는다', async () => {
+    vi.mocked(projectsApi.update).mockRejectedValue(new Error('fail'));
+    const { qc, result } = setup();
+    result.current.mutate({ name: '새 이름' } as never);
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(qc.getQueryState(wikiKeys.projectSpace('T1'))?.isInvalidated).toBe(false);
+    expect(qc.getQueryState(wikiKeys.spaces())?.isInvalidated).toBe(false);
   });
 });
