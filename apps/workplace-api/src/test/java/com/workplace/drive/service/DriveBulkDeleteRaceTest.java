@@ -268,6 +268,7 @@ class DriveBulkDeleteRaceTest extends IntegrationTestBase {
     assertThat(notifiedIds()).contains(x, f);
   }
 
+  /** 폴더 행의 trash_root 값을 직접 읽는다 — 동시 삭제 경합 뒤 최상위 표시가 이 요청 몫으로만 남았는지 검증하기 위해. */
   private boolean folderTrashRoot(long id) {
     return Boolean.TRUE.equals(
         baseDsl
