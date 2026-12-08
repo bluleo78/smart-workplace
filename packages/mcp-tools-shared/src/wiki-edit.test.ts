@@ -155,8 +155,36 @@ describe('리뷰 반영 (WP-2505)', () => {
   it('setext 제목(===·---)을 제목으로 읽고 구간 경계로 본다 — 목록·가로줄은 아니다', () => {
     expect(parseHeadings(['일정', '===', 'x', '비용', '---', '- 목록', '---', '', '글', '']).map((h) => [h.level, h.title, h.line])).toEqual([
       [1, '일정', 1],
-      [2, '비용', 4],
+      [2, 'x 비용', 3], // 여러 줄 문단은 첫 줄부터 제목이다(WP-2505 -2)
     ]);
-    expect(applyWikiEdits('## 일정\nx\n비용\n---\ny', [{ section: '## 일정', content: '## 일정\nz' }])).toBe('## 일정\nz\n비용\n---\ny');
+    expect(applyWikiEdits('## 일정\nx\n비용\n---\ny', [{ section: '## 일정', content: '## 일정\nz' }])).toBe('## 일정\nz\nx\n비용\n---\ny'); // 두 줄 문단 'x 비용' 이 제목이라 그 첫 줄부터 다음 섹션
+  });
+});
+
+describe('리뷰 후속 (WP-2505 -2)', () => {
+  it('CRLF 본문의 마지막 섹션 교체는 줄 끝을 본문 전체로 맞추고 끝에 \\r 만 남기지 않는다', () => {
+    expect(applyWikiEdits('# A\r\nold\r\n# B\r\nlast', [{ section: '# B', content: '# B\nnew\n' }])).toBe('# A\r\nold\r\n# B\r\nnew');
+    // 첫 줄이 \r 이 없어도 본문에 CRLF 가 있으면 새 줄은 \r 을 붙인다(끝 줄 제외).
+    expect(applyWikiEdits('x\r\n# B\r\nlast\r\n', [{ section: '# B', content: '# B\nn1\nn2' }])).toBe('x\r\n# B\r\nn1\r\nn2\r\n');
+  });
+  it('여러 줄 문단 setext 제목은 문단 첫 줄부터 제목이다', () => {
+    const hs = parseHeadings(lines('앞\n\n첫째 줄\n둘째 줄\n=====\n본문'));
+    expect(hs).toEqual([{ level: 1, title: '첫째 줄 둘째 줄', line: 3 }]);
+    expect(applyWikiEdits('앞\n\n첫째 줄\n둘째 줄\n=====\n본문', [{ section: '첫째 줄 둘째 줄', content: 'X\n=\n새' }])).toBe('앞\n\nX\n=\n새');
+  });
+  it('목록·인용의 게으른 이어짐 줄 뒤 --- 는 setext 제목이 아니다', () => {
+    expect(parseHeadings(lines('- 항목\n이어짐\n---\n'))).toEqual([]);
+    expect(parseHeadings(lines('> 인용\n이어짐\n---\n'))).toEqual([]);
+    // 빈 줄 뒤의 새 문단은 다시 제목 후보다.
+    expect(parseHeadings(lines('- 항목\n\n문단\n---'))).toEqual([{ level: 2, title: '문단', line: 3 }]);
+  });
+  it('섹션 지우기(content 빈 문자열)는 뒤 빈 줄까지 지운다', () => {
+    expect(applyWikiEdits('# A\n내용\n\n## B\n지움\n\n## C\n끝', [{ section: '## B', content: '' }])).toBe('# A\n내용\n\n## C\n끝');
+  });
+  it("'## #' 는 닫는 # 만 있는 빈 제목이다", () => {
+    expect(parseHeadings(lines('## #\n본문\n## 일정 ##'))).toEqual([
+      { level: 2, title: '', line: 1 },
+      { level: 2, title: '일정', line: 3 },
+    ]);
   });
 });

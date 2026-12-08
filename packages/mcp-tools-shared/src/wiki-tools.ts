@@ -526,7 +526,7 @@ export function buildWikiTools(client: WikiToolClient): SharedTool[] {
       description:
         'Saves a wiki page title and/or body; omitted fields stay. body replaces the whole Markdown document ' +
         '(for a few spots use edit_wiki_page): send it all, copying untouched blocks and HTML byte-for-byte from get_wiki_page (no rewording; ' +
-        'see its bodyFormat). Returns {version,changedLines} (+mergedWithOthers/mergeDiff if others saved meanwhile); returnBody:true for the page. version: from ' +
+        'see its bodyFormat). Returns {version,changedLines}; if others saved meanwhile: mergedWithOthers (changedLines is omitted); returnBody:true for the page. version: from ' +
         "get_wiki_page or the last save; others' later edits merge in (this request wins on overlap). 409: version unusable (over 1h " +
         'old, unknown or newer): re-read and reapply. fileIds: files staged by upload_file; put each result url in body: ' +
         'images ![alt](url), others [file name](url) (files[].isImage).' +
