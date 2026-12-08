@@ -89,13 +89,16 @@ export function useUpdateProject(key: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: UpdateProjectRequest) => projectsApi.update(key, data).then(r => r.data),
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: projectKeys.detail(key) });
       qc.invalidateQueries({ queryKey: projectKeys.all });
       // 서버가 같은 트랜잭션에서 프로젝트 노트 공간 이름을 따라 바꾸므로, 설정의 「노트 공간」 링크와
       // 공간 목록이 재방문 없이 새 이름을 보이도록 이 프로젝트의 공간 쿼리와 목록만 무효화한다.
-      qc.invalidateQueries({ queryKey: wikiKeys.projectSpace(key) });
-      qc.invalidateQueries({ queryKey: wikiKeys.spaces() });
+      // 서버는 이름이 바뀔 때만 공간 이름을 바꾸므로(댓글 권한·저장소 등 다른 설정 저장은 해당 없음) 이름을 보낸 저장에만 한다.
+      if (variables.name !== undefined) {
+        qc.invalidateQueries({ queryKey: wikiKeys.projectSpace(key) });
+        qc.invalidateQueries({ queryKey: wikiKeys.spaces() });
+      }
     },
   });
 }

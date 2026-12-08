@@ -3,7 +3,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { projectsApi } from '../../api/projects';
 import type { ProjectResponse } from '../../types/project';
@@ -59,9 +59,12 @@ describe('fetchAllProjects', () => {
 });
 
 // useUpdateProject(WP-2556) — 이름 저장 뒤 노트 공간 링크(프로젝트 공간 쿼리)가 새 이름을 보이도록 무효화한다.
-vi.mock('../../api/projects', () => ({ projectsApi: { update: vi.fn() } }));
-
+// projectsApi.update 는 이 describe 안에서만 vi.spyOn 으로 가로챈다(파일 전체 vi.mock 은 fetchAllProjects 테스트에도 걸려서 쓰지 않는다).
 describe('useUpdateProject 노트 공간 무효화', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   // 노트 공간 캐시 3종을 채운 QueryClient 와 훅 렌더 도우미.
   const setup = () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -74,7 +77,7 @@ describe('useUpdateProject 노트 공간 무효화', () => {
   };
 
   it('useUpdateProject 는 저장하면 노트 공간 쿼리도 무효화한다', async () => {
-    vi.mocked(projectsApi.update).mockResolvedValue({ data: {} } as never);
+    vi.spyOn(projectsApi, 'update').mockResolvedValue({ data: {} } as never);
     const { qc, result } = setup();
     result.current.mutate({ name: '새 이름' } as never);
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -83,8 +86,17 @@ describe('useUpdateProject 노트 공간 무효화', () => {
     expect(qc.getQueryState(wikiKeys.projectSpace('T2'))?.isInvalidated).toBe(false);
   });
 
+  it('이름을 보내지 않은 저장(다른 설정)은 노트 공간 쿼리를 무효화하지 않는다', async () => {
+    vi.spyOn(projectsApi, 'update').mockResolvedValue({ data: {} } as never);
+    const { qc, result } = setup();
+    result.current.mutate({ nonMemberComment: true } as never);
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(qc.getQueryState(wikiKeys.projectSpace('T1'))?.isInvalidated).toBe(false);
+    expect(qc.getQueryState(wikiKeys.spaces())?.isInvalidated).toBe(false);
+  });
+
   it('update 실패면 무효화하지 않는다', async () => {
-    vi.mocked(projectsApi.update).mockRejectedValue(new Error('fail'));
+    vi.spyOn(projectsApi, 'update').mockRejectedValue(new Error('fail'));
     const { qc, result } = setup();
     result.current.mutate({ name: '새 이름' } as never);
     await waitFor(() => expect(result.current.isError).toBe(true));
