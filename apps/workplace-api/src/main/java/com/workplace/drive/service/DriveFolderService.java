@@ -157,12 +157,15 @@ public class DriveFolderService {
    *
    * @param subtrees 폴더 표시를 마친 서브트리들(각자 op id 를 가짐)
    * @param extraFileIds 서브트리 밖에서 함께 지울 파일 id(없으면 빈 목록)
+   * @return 잠근 살아 있는 파일 id — 일괄 삭제가 고른 파일 중 잠근 것만 판정하는 데 쓴다(WP-2535)
    */
-  void trashSubtreeFiles(
+  List<Long> trashSubtreeFiles(
       List<DriveFolderRepository.TrashedSubtree> subtrees, Collection<Long> extraFileIds) {
-    files.lockLiveRowsByIdsOrFolders(
-        extraFileIds, subtrees.stream().flatMap(s -> s.folderIds().stream()).toList());
+    List<Long> locked =
+        files.lockLiveRowsByIdsOrFolders(
+            extraFileIds, subtrees.stream().flatMap(s -> s.folderIds().stream()).toList());
     subtrees.forEach(folders::markSubtreeFilesTrashed);
+    return locked;
   }
 
   @Transactional(readOnly = true)

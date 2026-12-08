@@ -87,14 +87,12 @@ public class DriveBulkService {
     // 2) 부모 폴더와 그 안의 폴더·파일을 함께 고르면 안쪽 항목은 부모와 함께 지워지므로 따로 표시하지 않는다(WP-782). 예전엔 부모를 먼저 표시한 뒤
     // 안쪽 항목을 「찾을 수 없음」 404 로 보고 전체를 실패시켰다. 안쪽 폴더를 따로 표시하면 휴지통 최상위(trash_root)로도 잘못 남는다.
     // 고른 폴더마다 하위(자기 제외)를 한 번씩만 모은다 — 어느 고른 폴더의 하위인 고른 폴더는 최상위로 표시하지 않는다.
-    Set<Long> covered = new HashSet<>(); // 고른 폴더들의 서브트리(자기 포함) — 그 안의 고른 파일은 함께 지워진다
     Set<Long> nested = new HashSet<>(); // 다른 고른 폴더의 하위
     // 최상위 폴더마다 표시한 서브트리(op id 포함) — 파일 잠금·표시가 이를 다시 조회하지 않고 그대로 쓴다(WP-2532).
     List<DriveFolderRepository.TrashedSubtree> trashedSubtrees = new ArrayList<>();
     if (folderIds != null) {
       for (Long folderId : folderIds) {
         for (Long sub : folders.findSubtreeFolderIds(folderId)) {
-          covered.add(sub);
           if (!sub.equals(folderId)) nested.add(sub);
         }
       }
@@ -109,13 +107,32 @@ public class DriveBulkService {
       }
     }
     // 2-2) 표시한 서브트리의 파일과 고른 파일을 잠그고 표시한다(WP-2532) — 서브트리 파일은 각 폴더의 op 로 묶인다.
-    folderService.trashSubtreeFiles(trashedSubtrees, fileIds == null ? List.of() : fileIds);
+    Set<Long> lockedIds =
+        new HashSet<>(
+            folderService.trashSubtreeFiles(
+                trashedSubtrees, fileIds == null ? List.of() : fileIds));
+    // 2-3) 잠근 뒤의 실제 상태로 고른 파일을 가른다(WP-2535). 잠그기 전에 읽은 행(폴더·삭제 여부)은 그사이 동시 이동·삭제로 어긋날 수 있어,
+    // 이 파일이 폴더와 함께 지워졌는지·이미 다른 곳에서 지워졌는지를 지금의 trash_op_id 로 판단한다.
+    // 판정은 잠근 행만 한다 — 잠근 행은 이 트랜잭션이 끝날 때까지 안 바뀐다. 잠금 때 이미 휴지통이라 빠진 고른 파일은 이 요청이 지운 것이 아니므로
+    // 건너뛴다. 그사이 복원돼 살아 있더라도 여기서 지우면 WP-2532 잠금 순서(id 오름차순 일괄 잠금) 밖에서 행을 잠가 벌크 이동과 교착할 수 있다.
+    // 잠근 행은 살아 있었고 이 트랜잭션만 바꾸므로, 지금 op 가 있으면 이 요청의 서브트리 표시로 고른 폴더와 함께 지워진 것이다.
+    // 조회는 고른 파일 중 잠근 것만 넘긴다 — lockedIds 에는 고른 폴더 서브트리의 모든 파일이 들어 있어 그대로 넘기면 폴더 크기만큼의
+    // IN 조회가 돌고, 아주 큰 폴더면 바인드 값 상한(32767)에 닿아 일괄 삭제 전체가 실패한다.
+    Set<Long> pickedLocked = new HashSet<>(fileRows.keySet());
+    pickedLocked.retainAll(lockedIds);
+    Map<Long, Long> trashOps = files.findTrashOpIds(pickedLocked);
+    List<Long> notifiedFileIds = new ArrayList<>();
     for (DriveFileRepository.DriveFileRow row : fileRows.values()) {
       long fileId = row.id();
-      if (row.folderId() != null && covered.contains(row.folderId())) continue; // 고른 폴더와 함께 지워짐
-      // 최상위 파일도 자기 op-id — 다른 항목과 따로 복원된다(WP-1467).
+      if (!pickedLocked.contains(fileId)) continue; // 잠금 때 이미 휴지통·없음 — 이 요청이 지운 것이 아니다
+      if (trashOps.get(fileId) != null) {
+        notifiedFileIds.add(fileId); // 고른 폴더와 함께 지워짐 — 알림만(감사는 폴더 몫)
+        continue;
+      }
+      // 아직 살아 있는 최상위 파일 — 자기 op-id 로 표시한다(WP-1467). 바꾼 행이 없으면 건너뛴다(방어).
       long fileOpId = dsl.nextval(com.workplace.jooq.Sequences.DRIVE_TRASH_OP_SEQ);
-      files.markTrashed(fileId, fileOpId);
+      if (files.markTrashed(fileId, fileOpId) == 0) continue;
+      notifiedFileIds.add(fileId);
       // 단건 삭제와 동일하게 FILE_DELETE 감사 로그를 남긴다(#81).
       auditLogService.log(
           callerId,
@@ -139,7 +156,12 @@ public class DriveBulkService {
               "trashOpId",
               fileOpId));
     }
-    notifier.itemsChanged(OP_DELETED, spaceId, union(fileIds, folderIds), callerId);
+    // 파일 알림은 실제로 지워진 파일만 — 고른 파일이 모두 동시에 지워졌고 고른 폴더도 없으면 내지 않는다.
+    // 고른 폴더는 이 요청이 표시했는지와 상관없이 알린다(범위 밖 — 기존 동작 그대로).
+    List<Long> notified = union(notifiedFileIds, folderIds);
+    if (!notified.isEmpty()) {
+      notifier.itemsChanged(OP_DELETED, spaceId, notified, callerId);
+    }
   }
 
   /**
