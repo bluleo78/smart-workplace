@@ -64,7 +64,7 @@ import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { buildDriveContext } from '@/lib/aiScreenContext/builders/drive'
 import { extractApiError, handleApiError } from '@/lib/api-error'
 import { appUrl, driveFolderPath } from '@/lib/appUrl'
-import { dragItemsFor, type DriveDragItem, driveDragItem, type DriveDropData, moveToastMessage } from '@/lib/driveDnd'
+import { copyToastMessage, dragItemsFor, type DriveDragItem, driveDragItem, type DriveDropData, moveToastMessage } from '@/lib/driveDnd'
 import {
   DRIVE_MISSING_ORIGINAL_MESSAGE,
   driveFileActionDisabled,
@@ -900,9 +900,32 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     })
   }
 
-  async function onPickTarget(targetId: number | null) {
+  // WP-2517: 이동·복사에 성공해 창을 닫고 목록을 다시 불러온 뒤 포커스를 잃었으면(행 ⋯ 메뉴의 행이 사라져 body 로 떨어짐) 목록 영역으로 돌린다.
+  // 이미 다른 곳(대화상자·입력창 등)에 포커스가 있으면 건드리지 않는다.
+  // 창이 닫히며 Radix 가 포커스를 트리거로 되돌리는 일(타이머)이 끝난 뒤 판정해야 하므로 한 틱 미룬다.
+  // 목록 영역은 평소 포커스를 받지 않는다 — 돌려받는 순간에만 tabindex=-1 을 달고 포커스를 잃으면 뗀다
+  // (늘 달아 두면 빈 곳 클릭이 body 대신 이 영역을 활성 요소로 만들어 body 를 「포커스 없음」으로 보는 다른 복구 로직을 어긋나게 한다).
+  const listRegionRef = useRef<HTMLDivElement>(null)
+  function restoreFocusToList() {
+    setTimeout(() => {
+      const region = listRegionRef.current
+      const active = document.activeElement
+      if (region == null || (active != null && active !== document.body)) return
+      region.setAttribute('tabindex', '-1')
+      region.addEventListener('blur', () => region.removeAttribute('tabindex'), { once: true })
+      region.focus()
+    }, 0)
+  }
+
+  // 창에서 고른 대상 폴더 이름 — 경로 끝 폴더, 루트면 공간 이름.
+  function pickedTargetName(path: string[]) {
+    return path[path.length - 1] ?? pickerRootLabel ?? '드라이브'
+  }
+
+  async function onPickTarget(targetId: number | null, _spaceId: number, path: string[]) {
     if (!picker) return
     const { mode, kind, id } = picker
+    let ok = false
     try {
       if (kind === 'file') {
         if (mode === 'move') await driveApi.moveFile(id, targetId)
@@ -911,12 +934,18 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         if (mode === 'move') await driveApi.moveFolder(id, targetId)
         else await driveApi.copyFolder(id, targetId)
       }
+      ok = true
+      // 재조회를 기다리지 않고 바로 알린다 — 느리거나 실패한 재조회가 성공 안내를 늦추거나 삼키지 않게(끌어 옮기기와 같다).
+      // 성공했을 때만 완료를 상태 영역(토스트)에 알린다 — 실패는 아래에서 오류 토스트로 알린다.
+      const name = pickedTargetName(path)
+      toast.success(mode === 'move' ? moveToastMessage(1, name) : copyToastMessage(1, name))
     } catch (e) {
       // 표준 토스트로 통일(기존 window.alert 대체) — 다른 mutation 과 피드백 일관성 확보.
       handleApiError(e, '이동/복사할 수 없는 위치입니다.')
     } finally {
       setPicker(null)
       await reloadAndClear()
+      if (ok) restoreFocusToList()
     }
   }
 
@@ -969,10 +998,15 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     }
   }
 
-  async function onBulkMoveTarget(targetId: number | null) {
-    await moveItems(selectionBody(), targetId)
+  async function onBulkMoveTarget(targetId: number | null, _spaceId: number, path: string[]) {
+    // 개수는 호출 시점 선택 수 — 재조회 뒤엔 옮겨진 항목이 선택에서 빠져 0 이 된다.
+    const count = selCount
+    const ok = await moveItems(selectionBody(), targetId)
+    // 재조회를 기다리지 않고 바로 알린다(단건·끌어 옮기기와 같다).
+    if (ok) toast.success(moveToastMessage(count, pickedTargetName(path)))
     setBulkPicker(false)
     await reloadAndClear()
+    if (ok) restoreFocusToList()
   }
 
   // WP-364: 끌어 옮기기 묶음 — 잡은 행이 선택돼 있으면 보이는 선택 전체(폴더 먼저), 아니면 그 항목 하나.
@@ -1384,7 +1418,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         />
       )}
       <div
-        className={cn('min-h-0 flex-1 overflow-y-auto py-4', pageGutterClass)}
+        ref={listRegionRef}
+        // 이동·복사 뒤 포커스를 돌려받는 자리(restoreFocusToList 가 그때만 tabindex 를 단다, WP-2517).
+        className={cn('min-h-0 flex-1 overflow-y-auto py-4 outline-none', pageGutterClass)}
         // 업로드 패널이 떠 있는 동안 맨 아래 공간 = 패널 높이 + 패널이 스크롤 영역 아래 끝에서 뜬 거리(데스크톱 bottom-4 16px,
         // 모바일 8px — 모바일 스크롤 영역은 이미 탭바·선택 막대 위에서 끝나 패널과의 거리는 늘 8px) + 숨 쉴 틈 8px.
         style={{

@@ -79,6 +79,11 @@ export function moveToastMessage(count: number, targetName: string): string {
   return `${count}개 항목을 「${targetName}」${euroRo(targetName)} 옮겼습니다`
 }
 
+// 복사 완료 토스트 — moveToastMessage 와 같은 결. 창으로 복사한 뒤 상태 영역에 알려 스크린리더·시각 모두 결과를 안다. 예: 1개 항목을 「회의록」으로 복사했습니다.
+export function copyToastMessage(count: number, targetName: string): string {
+  return `${count}개 항목을 「${targetName}」${euroRo(targetName)} 복사했습니다`
+}
+
 // over.data 가 드라이브 드롭 대상인지.
 export function isDriveDropData(d: unknown): d is DriveDropData {
   return typeof d === 'object' && d != null && 'folderId' in d && 'name' in d

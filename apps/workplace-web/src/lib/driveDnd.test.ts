@@ -5,6 +5,7 @@ import type { ClientRect, DroppableContainer, UniqueIdentifier } from '@dnd-kit/
 import { describe, expect, it } from 'vitest'
 
 import {
+  copyToastMessage,
   dragItemsFor,
   dragLabel,
   type DriveActiveDrag,
@@ -74,6 +75,10 @@ describe('라벨·토스트 문구', () => {
     expect(moveToastMessage(1, '회의록')).toBe('1개 항목을 「회의록」으로 옮겼습니다')
     // ㄹ 받침은 「로」.
     expect(moveToastMessage(2, '자료실')).toBe('2개 항목을 「자료실」로 옮겼습니다')
+  })
+  it('복사 토스트도 받침에 맞춰 (으)로', () => {
+    expect(copyToastMessage(1, '회의록')).toBe('1개 항목을 「회의록」으로 복사했습니다')
+    expect(copyToastMessage(2, '자료실')).toBe('2개 항목을 「자료실」로 복사했습니다')
   })
   it('isDriveDropData 는 folderId·name 이 있는 대상만', () => {
     expect(isDriveDropData({ folderId: null, name: '드라이브' })).toBe(true)
