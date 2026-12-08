@@ -52,7 +52,9 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
   return (
     // 모바일: 채널 컬럼을 숨기고 전체폭(메일·연락처 상세와 같은 "목록 숨김 + 전체폭 상세" 규칙, WP-207).
     // 데스크톱(≥1024px)은 채널 헤더 아래 본문 안 w-96 보조 칸(헤더 옆 화면 맨 위로 올라가지 않음).
-    <div
+    // WP-2518: 화면 낭독기가 영역 이동으로 찾도록 이름 있는 aside(complementary). 모바일·데스크톱 분기 밖 루트에 둔다.
+    <aside
+      aria-label="스레드"
       className={cn('flex h-full min-h-0 flex-col', isMobile ? 'w-full' : 'w-96 border-l')}
       data-testid="thread-panel"
     >
@@ -72,7 +74,8 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
       ) : (
         // 데스크톱: 보조 칸 소제목 줄(34px) — 페이지 헤더가 아니라 채널 헤더 아래 본문 안 칸임을 드러낸다.
         <div data-testid="thread-panel-header" className={subPaneHeaderClass}>
-          <span>스레드</span>
+          {/* WP-2518: 제목 탐색용 h2 — 글자 스타일은 부모 subPaneHeaderClass 가 준다 */}
+          <h2>스레드</h2>
           <Button
             size="icon"
             variant="ghost"
@@ -128,6 +131,8 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
         channelId={channelId}
         members={members}
         archived={archived}
+        // WP-2518: 본문 작성기와 입력칸 이름을 구분한다
+        ariaLabel="스레드 답글 작성"
         blockedNotice={blockedNotice}
         onSend={(body, fileIds, driveFileIds) =>
           reply.mutateAsync({
@@ -137,6 +142,6 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
           })
         }
       />
-    </div>
+    </aside>
   )
 }

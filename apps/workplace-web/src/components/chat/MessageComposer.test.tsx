@@ -81,4 +81,14 @@ describe('MessageComposer 첨부 초안 정리', () => {
     await act(async () => { resolveSend() })
     expect(screen.getByLabelText('a.txt 첨부 제거')).toBeTruthy()
   })
+
+  it('ariaLabel 을 넘기면 입력칸 이름이 그 값이다(WP-2518)', () => {
+    renderWithProviders(<MessageComposer channelId={1} members={[]} onSend={vi.fn()} uploadFn={makeUpload()} ariaLabel="스레드 답글 작성" />)
+    expect(screen.getByTestId('message-composer-input')).toHaveAccessibleName('스레드 답글 작성')
+  })
+
+  it('ariaLabel 을 생략하면 기본 이름 「채팅 메시지 작성」이다', () => {
+    renderWithProviders(<MessageComposer channelId={1} members={[]} onSend={vi.fn()} uploadFn={makeUpload()} />)
+    expect(screen.getByTestId('message-composer-input')).toHaveAccessibleName('채팅 메시지 작성')
+  })
 })
