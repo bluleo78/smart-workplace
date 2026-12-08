@@ -1,7 +1,6 @@
 // 사이클 조회/CRUD + 진행 집계 + 이슈 사이클 교체.
 
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 
 import {
@@ -16,7 +15,7 @@ import {
   replaceIssueCycles,
   updateCycle,
 } from '../../api/cycles';
-import { handleApiError } from '../../lib/api-error';
+import { handleApiError, isNotFoundError } from '../../lib/api-error';
 import type { CycleCompleteRequest, CycleRequest } from '../../types/cycle';
 
 // 프로젝트 사이클 전체 목록.
@@ -156,6 +155,6 @@ export function useCycleReview(projectKey: string, cycleId: number) {
     queryFn: () => fetchCycleReview(projectKey, cycleId),
     enabled: !!projectKey && Number.isInteger(cycleId) && cycleId > 0,
     retry: (failureCount, error) =>
-      isAxiosError(error) && error.response?.status === 404 ? false : failureCount < 1,
+      isNotFoundError(error) ? false : failureCount < 1,
   });
 }

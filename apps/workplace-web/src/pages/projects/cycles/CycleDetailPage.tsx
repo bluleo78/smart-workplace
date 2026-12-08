@@ -1,6 +1,5 @@
 // 사이클 상세(WP-2504) — 사이클 하나의 결과: 머리(이름·상태·기간·목표), 진행 막대, 요약 한 줄,
 // 두 탭(완료 / 이월·남은)과 에픽별·유형별 묶기. 끝난 사이클은 「기간 안 완료 vs 이월」, 진행 중이면 「완료 vs 남은」을 보인다.
-import { isAxiosError } from 'axios';
 import { ArrowLeft } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -14,6 +13,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { isNotFoundError } from '@/lib/api-error';
 import { cn } from '@/lib/utils';
 
 import { IssueTypeBadge } from '../../../components/issueTypes/IssueTypeBadge';
@@ -86,13 +86,15 @@ function CycleDetail({ projectKey: key, cycleId }: { projectKey: string; cycleId
     }));
   }, [items, groupBy, key, types.data]);
 
-  useDocumentTitle([data?.cycle.name ?? '사이클', project.data?.name]);
+  // 404(보던 사이클이 지워짐)면 react-query 가 들고 있는 옛 data 를 쓰지 않는다 — 머리·배지·문서 제목에 옛 이름이 남지 않게 한다.
+  const notFound = !validId || isNotFoundError(review.error);
+  const cycle = notFound ? undefined : data?.cycle;
+
+  useDocumentTitle([cycle?.name ?? '사이클', project.data?.name]);
 
   if (project.error) return <ProjectUnavailableState />;
 
   const back = () => navigate(`/projects/${key}/cycles`);
-  const notFound = !validId || (isAxiosError(review.error) && review.error.response?.status === 404);
-  const cycle = data?.cycle;
   // 같은 문구를 조건과 본문에 두 번 쓰지 않도록 한 번만 만든다.
   const completedOn = cycle?.status === 'COMPLETED' ? completedOnText(cycle.completedAt) : '';
   // 유형별 묶음은 유형 목록이 와야 만들 수 있다 — 오기 전엔 전부 「유형 없음」으로 깜빡이므로 로딩을 보인다.
