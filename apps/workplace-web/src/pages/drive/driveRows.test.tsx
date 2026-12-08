@@ -8,7 +8,7 @@
 // 호버로만 보이는 ⋯·포커스 복원·IME·끌어 옮기기·선택 범위는 각 E2E(@input)가 지킨다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { API, driveBaseHandlers, fileSideHandlers, renderDrivePage } from '@/test/kits/drive/testkit-b6'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
@@ -16,6 +16,23 @@ import type { renderScreen } from '@/test/renderScreen'
 import type { DriveFile, DriveFolder, DriveSpace } from '@/types/drive'
 
 import { createFile, createFolder, createSpace, createVersion, personalSpace } from '../../../e2e/factories/drive.factory'
+
+// 행 렌더 횟수 — DrivePressRow 를 얇게 감싸 호출될 때마다 센다(행이 다시 그려지면 이 함수가 다시 불린다, WP-2537). 다른 테스트에는 그대로 통과시킨다.
+const rowRenders = vi.hoisted(() => ({ count: 0 }))
+vi.mock('@/components/drive/DrivePressRow', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/drive/DrivePressRow')>()
+  return {
+    ...actual,
+    DrivePressRow: (props: Parameters<typeof actual.DrivePressRow>[0]) => {
+      rowRenders.count++
+      return actual.DrivePressRow(props)
+    },
+  }
+})
+
+afterEach(() => {
+  rowRenders.count = 0
+})
 
 const SPACE_ID = 1
 
@@ -465,5 +482,75 @@ describe('목록 행 화면 밖 건너뛰기 (WP-2537)', () => {
       expect(className).toContain('max-lg:[contain-intrinsic-size:auto_40px]')
       expect(className).toContain('[overflow-clip-margin:4px]')
     }
+  })
+})
+
+describe('폴더 이름 다이얼로그 — 목록 재렌더 없음 (WP-2537)', () => {
+  // 조회(공간 상세·목록 등)가 모두 끝나 행 렌더 수가 더는 늘지 않을 때까지 기다린다 — 늦게 끝난 조회의 렌더가 기준에 섞이지 않게.
+  async function settledRowRenders() {
+    let last = -1
+    await vi.waitFor(async () => {
+      const now = rowRenders.count
+      const stable = now === last
+      last = now
+      await new Promise((r) => setTimeout(r, 100))
+      expect(stable).toBe(true)
+    })
+    return rowRenders.count
+  }
+
+  test('새 폴더를 열고 글자를 넣어도 행이 다시 그려지지 않고, 만들기는 POST 뒤 목록을 다시 불러온다', async () => {
+    const state: Items = { folders: [createFolder({ id: 50, name: '기획' })], files: Array.from({ length: 30 }, (_, i) => createFile({ id: 100 + i, name: `파일 ${i + 1}.md` })) }
+    const posts: unknown[] = []
+    let itemsCalls = 0
+    const { user } = await openDrive(() => state, {
+      handlers: [
+        http.get(`${API}/spaces/:id/items`, () => {
+          itemsCalls++
+          return HttpResponse.json(state)
+        }),
+        http.post(`${API}/spaces/${SPACE_ID}/folders`, async ({ request }) => {
+          posts.push(await request.json())
+          return HttpResponse.json(createFolder({ id: 51, name: '문서' }), { status: 201 })
+        }),
+      ],
+    })
+    await screen.findByText('파일 30.md')
+    const base = await settledRowRenders()
+    await user.click(screen.getByRole('button', { name: '새 폴더' }))
+    expect(await screen.findByTestId('folder-name-input')).toBeInTheDocument()
+    expect(rowRenders.count - base).toBe(0)
+
+    await user.click(screen.getByTestId('folder-name-input'))
+    await user.paste('문서')
+    expect(screen.getByTestId('folder-name-input')).toHaveValue('문서')
+    expect(rowRenders.count - base).toBe(0)
+
+    const before = itemsCalls
+    await user.click(screen.getByTestId('folder-name-confirm'))
+    await waitFor(() => expect(posts).toEqual([{ parentId: null, name: '문서' }]))
+    await waitFor(() => expect(itemsCalls).toBeGreaterThan(before))
+    await waitFor(() => expect(screen.queryByTestId('folder-name-input')).not.toBeInTheDocument())
+  })
+
+  test('이름 변경 — 입력칸 초기값이 현재 폴더 이름이고 PATCH 로 새 이름이 간다', async () => {
+    const bodies: unknown[] = []
+    const { user } = await openDrive({ folders: [createFolder({ id: 50, name: '기획' })], files: [] }, {
+      handlers: [
+        http.patch(`${API}/folders/50`, async ({ request }) => {
+          bodies.push(await request.json())
+          return HttpResponse.json(createFolder({ id: 50, name: '기획2' }))
+        }),
+      ],
+    })
+    const menu = await openRowMenu(user, '기획')
+    await user.click(within(menu).getByRole('menuitem', { name: '이름 변경' }))
+    const input = await screen.findByTestId('folder-name-input')
+    expect(input).toHaveValue('기획')
+    await user.clear(input)
+    await user.paste('기획2')
+    await user.click(screen.getByTestId('folder-name-confirm'))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(JSON.stringify(bodies[0])).toContain('기획2')
   })
 })
