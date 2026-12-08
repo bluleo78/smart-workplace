@@ -315,7 +315,7 @@
       "required": ["title", "type"],
       "additionalProperties": false,
       "properties": {
-        "title": { "type": "string", "minLength": 1, "maxLength": 200, "description": "이슈 제목 양식. #번호(같은 상위 이슈와 제목 틀 안에서 증가)와 (날짜)(KST YYYY-MM-DD)를 지원한다." },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200, "description": "이슈 제목 양식. #번호(같은 상위 이슈와 제목 틀 안에서 이어서 증가 — 이미 있는 같은 틀 제목의 가장 큰 번호 다음부터)와 (날짜)(KST YYYY-MM-DD)를 지원한다." },
         "type": { "type": "string", "minLength": 1, "description": "같은 프로젝트의 이슈 유형 이름" },
         "parentIssueKey": { "type": "string", "minLength": 1, "maxLength": 64, "description": "같은 프로젝트의 부모 이슈 키(예: WP-10, 선택)" },
         "assigneeUsername": { "type": "string", "minLength": 1, "description": "프로젝트 담당자 username(선택)" }
