@@ -276,10 +276,14 @@ public class IssueService {
       // 최종 리뷰: 완료 규칙뿐 아니라 단계 규칙 전체를 잠근 부모 행·유형으로 다시 본다 — 동시 유형 변경(이니셔티브→에픽)로 에픽 아래 에픽이 남지 않게.
       var lockedParentType = typeRepository.findById(parent.typeId()).orElseThrow();
       var childType = typeRepository.findById(plan.typeId()).orElseThrow();
+      // 리뷰 후속(PR #2354): 잠그는 사이 부모의 다른 팀 프로젝트가 지워졌으면 500 이 아니라 부모를 못 찾은 400 으로 답한다(tryResolveParent
+      // 와 같은 문구).
       var parentProject =
           parent.projectId().equals(project.id())
               ? project
-              : projectRepository.findById(parent.projectId()).orElseThrow();
+              : projectRepository
+                  .findById(parent.projectId())
+                  .orElseThrow(() -> new InvalidParentException("부모로 지정한 이슈를 찾을 수 없습니다"));
       ParentViolation violation =
           checkParentRules(
               project,
@@ -1930,7 +1934,9 @@ public class IssueService {
       var retainedParentProject =
           retainedParent.projectId().equals(project.id())
               ? project
-              : projectRepository.findById(retainedParent.projectId()).orElseThrow();
+              : projectRepository
+                  .findById(retainedParent.projectId())
+                  .orElseThrow(() -> new InvalidParentException("부모로 지정한 이슈를 찾을 수 없습니다"));
       var violation =
           checkParentRules(
               project,

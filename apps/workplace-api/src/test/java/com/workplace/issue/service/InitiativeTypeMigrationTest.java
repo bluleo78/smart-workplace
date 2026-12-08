@@ -30,6 +30,8 @@ class InitiativeTypeMigrationTest extends IntegrationTestBase {
   @Autowired DSLContext dsl;
   @Autowired ProjectService projectService;
   @Autowired PersonalProjectProvisioner personalProjectProvisioner;
+  @Autowired IssueFilterResolver filterResolver;
+  @Autowired com.workplace.issue.workflow.service.WorkflowVocabularyLookup vocabularyLookup;
 
   private Long createUser(String prefix) {
     String suffix = UUID.randomUUID().toString().substring(0, 8);
@@ -152,5 +154,26 @@ class InitiativeTypeMigrationTest extends IntegrationTestBase {
     assertThat(systemInitiativeCount(p1.id())).isEqualTo(1);
     assertThat(systemInitiativeCount(p2.id())).isEqualTo(1);
     assertThat(userTypeNames(p1.id())).contains("이니셔티브 (사용자)");
+  }
+
+  /**
+   * 리뷰 후속(PR #2354) 1번 확인: 개인 프로젝트(시스템 INITIATIVE 없음)의 사용자 유형 「이니셔티브」「initiative」는 이름 바꾸기 없이도 이름으로
+   * 찾힌다 — 유형 필터는 토큰과 유형 이름 양쪽을 같은 별칭 규칙(systemTypeKey)으로 바꿔 비교하고, 워크플로우 어휘·일정 템플릿은 저장 이름으로 비교한다.
+   * 그래서 개인 프로젝트 유형의 이름은 바꾸지 않는다(바꾸면 그 이름을 쓰는 저장 필터·일정 템플릿이 깨진다).
+   */
+  @Test
+  void personalProjectUserTypeStillResolvableByName() {
+    Long owner = createUser("mig-personal");
+    var personal = personalProjectProvisioner.createPersonal(owner, "개인 작업", null, true);
+    Long koType = userType(personal.id(), "이니셔티브");
+    assertThat(systemInitiativeCount(personal.id())).isZero();
+
+    assertThat(filterResolver.resolveTypeIds(List.of("이니셔티브"), personal.id(), owner))
+        .containsExactly(koType);
+    assertThat(filterResolver.resolveTypeIds(List.of("INITIATIVE"), personal.id(), owner))
+        .containsExactly(koType);
+
+    var vocab = vocabularyLookup.of(personal.id());
+    assertThat(vocab.hasType("이니셔티브")).isTrue();
   }
 }

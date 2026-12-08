@@ -99,12 +99,14 @@ public class InitiativeSummaryService {
   @Transactional(readOnly = true)
   public InitiativeOpenIssuesResponse openIssues(
       Long callerId, String projectKey, int number, String cursor, Integer size) {
+    int pageSize = size == null ? DEFAULT_SIZE : Math.max(1, Math.min(100, size));
+
+    // 권한·유형 확인(load)을 커서 풀기보다 먼저 한다(리뷰 후속, PR #2354) — 읽을 수 없는 프로젝트·이니셔티브 아닌 이슈에 잘못된 커서를 보내도
+    // 커서 400 이 아니라 그 이슈의 원래 거절이 나가게.
+    var ctx = load(callerId, projectKey, number);
     String trimmed = cursor == null || cursor.isBlank() ? null : cursor.trim();
     // IssueCursor.updatedAt 자리에는 여기서 created_at 이 실린다(검색 커서와 같은 형식 재사용).
     IssueCursor after = trimmed == null ? null : IssueCursor.decode(trimmed);
-    int pageSize = size == null ? DEFAULT_SIZE : Math.max(1, Math.min(100, size));
-
-    var ctx = load(callerId, projectKey, number);
     // 에픽 하위는 다른 프로젝트에 있을 수 있다 — 못 읽는 프로젝트의 하위는 SQL 에서 빼 키·제목이 새지 않고 커서 페이징도 정확하다.
     var visibility = ctx.visibility;
     List<Long> readableProjects =
