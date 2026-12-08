@@ -74,7 +74,8 @@ function renderCreateDialog(classifyStatus?: number, classifyErrorBody?: object)
 test('생성 대화상자 — 제목이 있어야 AI 제안이 켜지고, 제안이 유형·우선순위를 채워 생성 payload 로 실린다', async () => {
   const { user, classifies, creates, onOpenChange } = renderCreateDialog()
   const dialog = await screen.findByRole('dialog', {}, { timeout: SCREEN_LOAD_TIMEOUT })
-  const aiBtn = within(dialog).getByTestId('ai-classify-btn')
+  // 제목 아래 칸은 첫 페인트 뒤에 그려진다(WP-2531) — AI 제안 버튼이 나타날 때까지 기다린다.
+  const aiBtn = await within(dialog).findByTestId('ai-classify-btn')
   expect(aiBtn).toBeDisabled()
 
   await user.click(within(dialog).getByLabelText(/^제목/))

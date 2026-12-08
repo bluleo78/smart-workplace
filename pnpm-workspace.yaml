@@ -6,6 +6,11 @@ patchedDependencies:
   # 화면이 ~300ms 뒤 뜨면 원본은 다음 확인까지 최대 500ms 를 헛대기해 E2E 전체가 10.0분 → 7.5분으로 줄었다.
   # Playwright 버전을 올리면 이 patch 가 적용되지 않으므로 새 버전 기준으로 `pnpm patch` 로 다시 만든다.
   playwright-core@1.60.0: patches/playwright-core@1.60.0.patch
+  # WP-2531: Radix Dialog 오버레이의 RemoveScroll 은 연 순간 문서가 실제로 스크롤될 때만 removeScrollBar(body overflow 잠금·스크롤바 보정 <style>)를 켠다.
+  # 그 <style> 은 문서 전체 스타일을 재계산시키는데, 앱 틀처럼 문서가 스크롤되지 않는 화면에는 필요 없다. 문서가 스크롤되는 화면(공유 링크·로그인·admin 등)은 원래대로 잠근다.
+  # 휠·터치 막기와 모달 pointer-events 는 어느 쪽이든 그대로다.
+  # @radix-ui/react-dialog 버전을 올리면 이 patch 가 적용되지 않으므로 새 버전 기준으로 `pnpm patch` 로 다시 만든다.
+  '@radix-ui/react-dialog@1.1.15': patches/@radix-ui__react-dialog@1.1.15.patch
 # 이미지 빌드의 `pnpm deploy --prod` 에는 playwright(devDependency)가 없어 위 patch 가 미사용 → ERR_PNPM_UNUSED_PATCH 로 빌드 실패.
 # 미사용 patch 를 에러가 아닌 허용으로 둔다.
 allowUnusedPatches: true

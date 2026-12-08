@@ -34,6 +34,37 @@ vi.mock('@/api/issueImages', async (importOriginal) => ({
   uploadIssueImage: () => upload.next(),
 }))
 
+// 새 이슈 창의 늦은 마운트(WP-2531) — 기본은 실제 훅, 「준비 전」을 보는 테스트만 paint.hold 로 false 에 고정한다.
+// 다른 rAF 사용처(Radix·RichInput)를 멈추지 않으려고 window.requestAnimationFrame 대신 이 훅만 바꾼다.
+// hold 를 풀면 구독한 컴포넌트가 다시 그려지게 작은 외부 스토어로 둔다.
+const paint = vi.hoisted(() => {
+  const listeners = new Set<() => void>()
+  const state = {
+    hold: false,
+    setHold(v: boolean) {
+      state.hold = v
+      listeners.forEach((l) => l())
+    },
+    subscribe(l: () => void) {
+      listeners.add(l)
+      return () => listeners.delete(l)
+    },
+  }
+  return state
+})
+vi.mock('@/hooks/useMountAfterPaint', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/useMountAfterPaint')>()
+  const { useSyncExternalStore } = await import('react')
+  return {
+    ...actual,
+    useMountAfterPaint: (active: boolean) => {
+      const ready = actual.useMountAfterPaint(active)
+      const hold = useSyncExternalStore(paint.subscribe, () => paint.hold)
+      return hold ? false : ready
+    },
+  }
+})
+
 const KEY = 'WP'
 const IMG_URL = `/api/v1/projects/${KEY}/issue-images/7`
 const MEMBERS = [{ userId: 7, username: 'kim', name: '김개발', kind: 'HUMAN' }]
@@ -130,11 +161,13 @@ function DesktopHarness() {
 }
 
 /** 데스크톱 만들기 창을 띄운다(jsdom 은 matchMedia 가 없어 데스크톱 폭). */
-async function openDesktop() {
+async function openDesktop({ waitFields = true } = {}) {
   const api = createApi()
   const view = renderScreen(<DesktopHarness />, { path: `/projects/${KEY}`, handlers: api.handlers })
   const dialog = await screen.findByRole('dialog')
   const title = document.getElementById('issue-title') as HTMLInputElement
+  // 제목 아래 칸은 첫 페인트 뒤에 그려진다(WP-2531) — 기본은 본문 칸이 나타날 때까지 기다린다. 준비 전 동작을 볼 때만 waitFields:false.
+  if (waitFields) await screen.findByTestId('issue-body')
   const body = () => screen.getByTestId('issue-body')
   return { ...view, api, dialog, title, body }
 }
@@ -147,6 +180,57 @@ describe('데스크톱 만들기 창 본문 칸', () => {
     await user.click(screen.getByRole('button', { name: '생성' }))
     await waitFor(() => expect(api.posts).toHaveLength(1))
     expect(api.posts[0].body).toBe('  첫 줄\n\n둘째 줄  ')
+  })
+
+  // WP-2531 — 제목 아래 칸은 첫 페인트 뒤에 그린다. 제목은 바로 있고 본문·유형·우선순위는 곧 나타난다.
+  it('열면 제목 칸이 바로 있고 본문·유형·우선순위 칸이 곧 나타난다', async () => {
+    const api = createApi()
+    renderScreen(<DesktopHarness />, { path: `/projects/${KEY}`, handlers: api.handlers })
+    await screen.findByRole('dialog')
+    expect(document.getElementById('issue-title')).not.toBeNull()
+    expect(await screen.findByTestId('issue-body')).toBeInTheDocument()
+    expect(await screen.findByTestId('create-type-select')).toBeInTheDocument()
+    expect(await screen.findByLabelText('우선순위')).toBeInTheDocument()
+  })
+
+  // 유형 목록을 이미 받은 뒤 창을 열면 유형·우선순위 셀렉트가 값이 정해진 채 늦게 마운트된다 — Radix 가 마운트 때 빈 값 change 를 알려
+  // typeId 가 0 이 돼 「생성」이 막히던 회귀(WP-2531). 셀렉트 onValueChange 의 빈 값 무시 가드를 되돌리면 실패한다.
+  it('유형 목록을 받아 둔 채 창을 다시 열어 제목만 넣고 만들면 typeId 가 기본 유형 id(0 아님)로 간다', async () => {
+    // 다시 열면 제목 아래 칸이 값이 정해진 채(유형 목록은 캐시) 새로 마운트된다 — Radix 숨은 select 가 마운트 때 항목 등록 전에 빈 값 change 를 알려
+    // typeId 가 0 이 돼 「생성」이 막히던 회귀(WP-2531). 셀렉트 onValueChange 의 빈 값 무시 가드를 되돌리면 실패한다.
+    const { user, api, title } = await openDesktop()
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
+    fireEvent.change(title, { target: { value: '첫 이슈' } })
+    await user.click(screen.getByRole('button', { name: '생성' }))
+    await waitFor(() => expect(api.posts).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: '다시 열기' }))
+    await screen.findByTestId('create-type-select')
+    await waitFor(() => expect(screen.getByTestId('create-type-select')).toHaveTextContent('태스크'))
+    fireEvent.change(document.getElementById('issue-title') as HTMLInputElement, { target: { value: '둘째 이슈' } })
+    await user.click(screen.getByRole('button', { name: '생성' }))
+    await waitFor(() => expect(api.posts).toHaveLength(2))
+    const taskId = systemTypes().find((t) => t.name === 'TASK')!.id
+    expect(api.posts[1].typeId).toBe(taskId)
+    expect(api.posts[1].priority).toBe('MID')
+  })
+
+  it('필드가 준비되기 전의 제출은 미뤄 두었다가 칸이 붙으면 한 번 보낸다', async () => {
+    // 「준비 전」을 고정한다 — 실제 프레임에 맡기면 창을 찾는 사이 칸이 붙어 준비 전 제출을 보지 못한다.
+    paint.setHold(true)
+    onTestFinished(() => paint.setHold(false))
+    const { user, api, title } = await openDesktop({ waitFields: false })
+    expect(screen.queryByTestId('issue-body')).toBeNull()
+    fireEvent.change(title, { target: { value: '빠른 제출' } })
+    await user.click(screen.getByRole('button', { name: '생성' }))
+    // 칸이 없는 동안은 보내지 않는다(아래 칸 검증에 걸리면 포커스할 칸이 없다).
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(api.posts).toHaveLength(0)
+    // 칸이 붙으면 미뤄 둔 제출이 한 번 나간다 — 버튼을 다시 누르지 않아도.
+    act(() => paint.setHold(false))
+    await waitFor(() => expect(api.posts).toHaveLength(1))
+    expect(api.posts[0]).toMatchObject({ title: '빠른 제출', priority: 'MID' })
+    expect(api.posts[0].typeId).toBe(systemTypes().find((t) => t.name === 'TASK')!.id)
   })
 
   it('「이미지」 버튼으로 넣은 이미지가 끝나면 본문에 ![이름](url) 로 간다', async () => {
@@ -218,7 +302,9 @@ describe('데스크톱 만들기 창 본문 칸', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: '다시 열기' }))
     await screen.findByRole('dialog')
+    await screen.findByTestId('issue-body')
     expect(editorOf(body()).state.doc.textContent).toBe('')
+    expect(await screen.findByLabelText('우선순위')).toHaveTextContent('보통')
   })
 
   // 리뷰에서 찾은 회귀 — 지난 본문 값이 폼에 남아 다시 연 창에서 제목만 넣고 만들어도 지난 본문이 함께 나갔다.
@@ -232,6 +318,7 @@ describe('데스크톱 만들기 창 본문 칸', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: '다시 열기' }))
     await screen.findByRole('dialog')
+    await screen.findByTestId('issue-body')
     const reopenedTitle = document.getElementById('issue-title') as HTMLInputElement
     fireEvent.change(reopenedTitle, { target: { value: '둘째 이슈' } })
     await user.click(screen.getByRole('button', { name: '생성' }))
@@ -248,6 +335,7 @@ describe('데스크톱 만들기 창 본문 칸', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: '다시 열기' }))
     await screen.findByRole('dialog')
+    await screen.findByTestId('issue-body')
     await user.click(screen.getByRole('button', { name: '취소' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(screen.queryByTestId('issue-create-discard-dialog')).not.toBeInTheDocument()

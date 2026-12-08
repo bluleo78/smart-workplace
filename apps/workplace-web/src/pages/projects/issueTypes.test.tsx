@@ -44,6 +44,8 @@ async function openCreateDialog(extra: RequestHandler[] = []) {
     ...dialogLookups,
   ])
   const dialog = await screen.findByRole('dialog')
+  // 제목 아래 칸은 첫 페인트 뒤에 그려진다(WP-2531) — 유형 칸이 나타날 때까지 기다린다.
+  await screen.findByTestId('create-type-select')
   return { ...view, dialog, requests }
 }
 
