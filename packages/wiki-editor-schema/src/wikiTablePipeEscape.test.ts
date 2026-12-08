@@ -12,6 +12,7 @@ import { Markdown } from 'tiptap-markdown'
 import { describe, expect, it } from 'vitest'
 
 import { WikiImageSchema } from './imageNode'
+import { docToMarkdown, markdownToDoc } from './markdown'
 import { WikiMarkdownText } from './markdownText'
 
 /** WikiEditor 와 동일한 확장 구성으로 에디터를 만든다. */
@@ -76,5 +77,61 @@ describe('표 셀 파이프 이스케이프 (#755)', () => {
     const out = editor.storage.markdown.getMarkdown()
     editor.destroy()
     expect(out).toBe('a&lt;b')
+  })
+})
+
+// WP-2524 — 폭이 있는 이미지는 <img> HTML 로 저장되므로 표 칸 안에서도 | 가 칸을 쪼개지 않아야 한다.
+describe('표 칸 안 <img width> 의 파이프 (WP-2524)', () => {
+  it('src·alt 의 | 가 있어도 표 구조를 지키고 attrs 가 복원된다', () => {
+    const md = ['| a | b |', '| --- | --- |', '| <img src="/a&#124;b.png" alt="x&#124;y" width="50%"> | 2 |'].join('\n')
+    const doc = markdownToDoc(md)
+    let img: Record<string, unknown> | null = null
+    let rows = 0
+    let cols = 0
+    doc.descendants((n) => {
+      if (n.type.name === 'tableRow') {
+        rows++
+        if (rows === 1) cols = n.childCount
+      }
+      if (n.type.name === 'image') img = n.attrs
+    })
+    expect(rows).toBe(2)
+    expect(cols).toBe(2)
+    expect(img).toMatchObject({ src: '/a|b.png', alt: 'x|y', width: 50 })
+    const once = docToMarkdown(doc)
+    expect(tableLines(once)).toHaveLength(3)
+    expect(docToMarkdown(markdownToDoc(once))).toBe(once)
+  })
+})
+
+// WP-2524 — 폭 있는 사진의 alt·title 줄바꿈이 표 행을 끊지 않는다(공백 하나로 바뀐다).
+/** 둘째 행 첫 칸에 주어진 속성의 사진이 든 표를 직렬화한다 — 문서 모델로 직접 만들어 줄바꿈이 든 attrs 를 넣는다. */
+function tableWithImage(attrs: Record<string, unknown>): string {
+  const doc = markdownToDoc('| a | b |\n| --- | --- |\n| x | 2 |')
+  const schema = doc.type.schema
+  const img = schema.nodes.image.create(attrs)
+  const cell = schema.nodes.tableCell.create(null, schema.nodes.paragraph.create(null, img))
+  const row = doc.firstChild!.firstChild!
+  const bad = schema.nodes.doc.create(
+    null,
+    schema.nodes.table.create(null, [row, schema.nodes.tableRow.create(null, [cell, schema.nodes.tableCell.create(null, schema.nodes.paragraph.create(null, schema.text('2')))])]),
+  )
+  return docToMarkdown(bad)
+}
+
+describe('표 칸 안 <img width> 의 줄바꿈 (WP-2524)', () => {
+  it('alt·title 에 줄바꿈이 있어도 표가 3줄 그대로이고 왕복이 안정적이다', () => {
+    const once = tableWithImage({ src: '/a.png', alt: '첫째\n둘째\r\n셋째\r넷째', title: '제\n목', width: 50 })
+    expect(tableLines(once)).toHaveLength(3)
+    expect(once).toContain('alt="첫째 둘째 셋째 넷째"')
+    expect(once).toContain('title="제 목"')
+    expect(docToMarkdown(markdownToDoc(once))).toBe(once)
+  })
+
+  it('폭 없는 사진(마크다운 문법)의 alt·title 줄바꿈도 표 행을 끊지 않는다', () => {
+    const once = tableWithImage({ src: '/a.png', alt: '첫째\n둘째\r\n셋째', title: '제\r목' })
+    expect(tableLines(once)).toHaveLength(3)
+    expect(once).toContain('![첫째 둘째 셋째](/a.png "제 목")')
+    expect(docToMarkdown(markdownToDoc(once))).toBe(once)
   })
 })

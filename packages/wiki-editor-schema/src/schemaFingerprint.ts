@@ -22,6 +22,8 @@ export const WIKI_SCHEMA_FINGERPRINTS: Readonly<Record<number, string>> = {
   5: '13a6c9ef82beed',
   // WP-1546 — 체크리스트 taskList(tight 속성)·taskItem(checked, nested) 노드 추가(GFM 작업 목록).
   6: '019a5b1ee1a458',
+  // WP-2524 — image 노드에 width 속성 추가
+  7: '17419193db850f',
 }
 
 /** attrs 한 벌 — 이름과 기본값 유무·기본값(JSON)까지. 기본값이 바뀌면 옛 탭이 만든 노드의 attrs 해석이 달라진다. */
