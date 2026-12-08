@@ -514,6 +514,47 @@ public record WorkflowModel(
     /** 번호 자리 표시 하나가 늘리는 글자 수의 상한 — 「#번호」 3자 → 「#」 + 자릿수 여유. */
     static final int SEQ_GROWTH = 1 + SEQ_DIGITS_MARGIN - SEQ_PLACEHOLDER.length();
 
+    /**
+     * 제목 틀을 정규식으로 바꾼다(WP-2514) — 같은 틀로 만든 기존 제목에서 #번호 의 최댓값을 찾아 이어 세기 위한 것이다. 앞뒤 공백을 뺀 틀에서 첫 「#번호」는
+     * 캡처 그룹 1(`#([0-9]{1,9})` — int 에 담기는 9자리까지만), 나머지는 `#[0-9]+`, 「(날짜)」는
+     * `\([0-9]{4}-[0-9]{2}-[0-9]{2}\)` 로 바꾸고 그 밖의 글자는 정규식 메타문자 앞에만 \ 를 붙여 글자 그대로 맞게 한다(영숫자·한글에는 붙이지
+     * 않는다 — PostgreSQL ARE 에서 뜻이 달라질 수 있어서). 숫자는 `\d` 대신 `[0-9]` 로 쓴다 — PostgreSQL 의 `\d` 는 로캘에 따라
+     * ASCII 가 아닌 숫자도 맞춰 SQL 의 int 변환이 실패할 수 있다. 전체 일치(^…$). 「#번호」가 없거나 틀이 null/공백이면 이어 셀 번호가 없으므로
+     * empty.
+     */
+    public static java.util.Optional<String> titlePattern(String template) {
+      if (template == null) {
+        return java.util.Optional.empty();
+      }
+      // 저장되는 이슈 제목과 같은 정규화(NFC·방향 제어 문자·줄바꿈·보이지 않는 가장자리 문자)를 거쳐야 제목과 맞는다
+      String t = com.workplace.global.util.SingleLineTitles.normalize(template);
+      if (!t.contains(SEQ_PLACEHOLDER)) {
+        return java.util.Optional.empty();
+      }
+      StringBuilder sb = new StringBuilder("^");
+      boolean seqCaptured = false;
+      int i = 0;
+      while (i < t.length()) {
+        if (t.startsWith(SEQ_PLACEHOLDER, i)) {
+          // 첫 번호 자리만 캡처한다 — 나머지는 숫자 모양만 맞춘다
+          sb.append(seqCaptured ? "#[0-9]+" : "#([0-9]{1,9})");
+          seqCaptured = true;
+          i += SEQ_PLACEHOLDER.length();
+        } else if (t.startsWith(DATE_PLACEHOLDER, i)) {
+          sb.append("\\([0-9]{4}-[0-9]{2}-[0-9]{2}\\)");
+          i += DATE_PLACEHOLDER.length();
+        } else {
+          char c = t.charAt(i);
+          if (".[]{}()*+?^$|\\".indexOf(c) >= 0) {
+            sb.append('\\');
+          }
+          sb.append(c);
+          i++;
+        }
+      }
+      return java.util.Optional.of(sb.append('$').toString());
+    }
+
     /** 제목 틀을 회차에 맞게 펼친다 — 「#번호」는 #seq, 「(날짜)」는 (KST yyyy-MM-dd). */
     public static String expandTitle(String template, int seq, java.time.LocalDate date) {
       return template

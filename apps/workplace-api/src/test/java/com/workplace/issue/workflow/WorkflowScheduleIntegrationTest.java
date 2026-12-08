@@ -21,6 +21,7 @@ import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.service.IssueClock;
 import com.workplace.issue.service.IssueTypeService;
 import com.workplace.issue.service.OpenScenario;
+import com.workplace.issue.support.IssueSeeds;
 import com.workplace.issue.workflow.dto.CreateWorkflowRequest;
 import com.workplace.issue.workflow.dto.SaveWorkflowDraftRequest;
 import com.workplace.issue.workflow.dto.UpdateWorkflowRequest;
@@ -286,6 +287,173 @@ class WorkflowScheduleIntegrationTest extends IntegrationTestBase {
 
     assertThat(titles())
         .containsExactlyInAnyOrder("점검 #1 (2032-01-06)", "회고 #1", "점검 #2 (2032-01-13)", "회고 #2");
+  }
+
+  @Test
+  @DisplayName("번호는 같은 상위 밑 손으로 만든 같은 틀 제목의 가장 큰 번호 다음부터 이어진다")
+  void numberingContinuesAfterExistingTitlesUnderSameParent() {
+    retypeSeed("EPIC");
+    manualIssue("점검 #5 (2026-12-01)", s.issueId(), false, false);
+    manualIssue("점검 #3 (2026-11-01)", s.issueId(), false, false);
+    workflow(yaml("00:05", "태스크", "태스크", "점검 #번호 (날짜)", seedParent()), true, true);
+
+    poll(DUE);
+
+    assertThat(titles()).contains("점검 #6 (2032-01-06)").doesNotContain("점검 #1 (2032-01-06)");
+  }
+
+  @Test
+  @DisplayName("다른 상위·다른 틀·틀 뒤에 글자가 붙은 제목은 번호에 세지 않는다")
+  void numberingIgnoresOtherParentsOtherTemplatesAndSuffixedTitles() {
+    retypeSeed("EPIC");
+    long otherParent = manualIssue("다른 상위", null, false, false);
+    manualIssue("점검 #9", otherParent, false, false);
+    manualIssue("회고 #8 (2026-12-01)", s.issueId(), false, false);
+    manualIssue("점검 #7 (2026-12-01) 재시도", s.issueId(), false, false);
+    workflow(yaml("00:05", "태스크", "태스크", "점검 #번호 (날짜)", seedParent()), true, true);
+
+    poll(DUE);
+
+    assertThat(titles()).contains("점검 #1 (2032-01-06)");
+  }
+
+  @Test
+  @DisplayName("완료된 이슈의 번호도 센다")
+  void numberingCountsDoneIssues() {
+    retypeSeed("EPIC");
+    manualIssue("점검 #4 (2026-12-01)", s.issueId(), true, false);
+    workflow(yaml("00:05", "태스크", "태스크", "점검 #번호 (날짜)", seedParent()), true, true);
+
+    poll(DUE);
+
+    // 완료를 빼면 1 이 되므로 5 는 완료 이슈를 센 결과다
+    assertThat(titles()).contains("점검 #5 (2032-01-06)");
+  }
+
+  @Test
+  @DisplayName("취소된 이슈의 번호도 센다")
+  void numberingCountsCanceledIssues() {
+    retypeSeed("EPIC");
+    long canceled = manualIssue("점검 #8 (2026-12-02)", s.issueId(), false, false);
+    callInTenant(1, () -> setStatusCategory(canceled, "CANCELED"));
+    workflow(yaml("00:05", "태스크", "태스크", "점검 #번호 (날짜)", seedParent()), true, true);
+
+    poll(DUE);
+
+    // 취소를 빼면 1 이 되므로 9 는 취소 이슈를 센 결과다
+    assertThat(titles()).contains("점검 #9 (2032-01-06)");
+  }
+
+  @Test
+  @DisplayName("휴지통 이슈의 번호도 센다")
+  void numberingCountsDeletedIssues() {
+    retypeSeed("EPIC");
+    manualIssue("점검 #11 (2026-12-02)", s.issueId(), false, true);
+    workflow(yaml("00:05", "태스크", "태스크", "점검 #번호 (날짜)", seedParent()), true, true);
+
+    poll(DUE);
+
+    assertThat(titles()).contains("점검 #12 (2032-01-06)");
+  }
+
+  @Test
+  @DisplayName("정규식 특수문자가 든 틀도 DB 정규식이 받아 번호를 이어 센다")
+  void numberingWithRegexMetacharactersInTemplate() {
+    retypeSeed("EPIC");
+    manualIssue("점검 [#5]+ (2026-12-01)", s.issueId(), false, false);
+    workflow(yaml("00:05", "태스크", "태스크", "점검 [#번호]+ (날짜)", seedParent()), true, true);
+
+    poll(DUE);
+
+    assertThat(titles()).contains("점검 [#6]+ (2032-01-06)");
+  }
+
+  @Test
+  @DisplayName("상위가 없는 틀은 상위 없는 이슈의 번호만 센다")
+  void numberingWithoutParentOnlyCountsParentlessIssues() {
+    long parent = manualIssue("상위", null, false, false);
+    manualIssue("점검 #2 (2026-12-01)", null, false, false);
+    manualIssue("점검 #20 (2026-12-01)", parent, false, false);
+    workflow(yaml("00:05", "태스크", "태스크", "점검 #번호 (날짜)", ""), true, true);
+
+    poll(DUE);
+
+    assertThat(titles()).contains("점검 #3 (2032-01-06)");
+  }
+
+  @Test
+  @DisplayName("회차 기록 번호가 제목 번호보다 크면 회차 기록의 번호 다음이 쓰인다")
+  void numberingPrefersLargerOccurrenceSeq() {
+    workflow(yaml("00:05", "태스크", "태스크", "점검 #번호 (날짜)", ""), true, true);
+    poll(DUE);
+    poll(DUE.plus(7, ChronoUnit.DAYS));
+    // 두 번째 이슈의 제목을 틀과 무관하게 바꿔 제목 최대는 1, 회차 기록 최대는 2 가 되게 한다.
+    callInTenant(
+        1,
+        () ->
+            baseDsl
+                .update(ISSUE)
+                .set(ISSUE.TITLE, "손으로 바꾼 제목")
+                .where(ISSUE.TITLE.eq("점검 #2 (2032-01-13)"))
+                .execute());
+
+    poll(DUE.plus(14, ChronoUnit.DAYS));
+
+    assertThat(titles()).contains("점검 #3 (2032-01-20)");
+  }
+
+  @Test
+  @DisplayName("아주 큰 번호의 제목은 오류 없이 무시한다")
+  void hugeTitleNumberIsIgnored() {
+    retypeSeed("EPIC");
+    manualIssue("점검 #99999999999 (2026-12-01)", s.issueId(), false, false);
+    workflow(yaml("00:05", "태스크", "태스크", "점검 #번호 (날짜)", seedParent()), true, true);
+
+    poll(DUE);
+
+    assertThat(titles()).contains("점검 #1 (2032-01-06)");
+  }
+
+  /** 시드 이슈를 상위로 지정하는 틀 조각. */
+  private String seedParent() {
+    return ", parentIssueKey: '" + s.projectKey() + "-" + s.issueNumber() + "'";
+  }
+
+  /** 손으로 만든 것처럼 이슈 한 건을 넣는다 — 상위·완료·휴지통을 지정한다. 만든 이슈 id. */
+  private long manualIssue(String title, Long parentId, boolean done, boolean deleted) {
+    return callInTenant(
+        1,
+        () -> {
+          int number = numbers.allocateNext(s.project().id());
+          long id =
+              IssueSeeds.insert(
+                      issues,
+                      baseDsl,
+                      s.project().id(),
+                      number,
+                      title,
+                      "본문",
+                      "MID",
+                      null,
+                      s.ownerId())
+                  .id();
+          baseDsl
+              .update(ISSUE)
+              .set(ISSUE.PARENT_ISSUE_ID, parentId)
+              .where(ISSUE.ID.eq(id))
+              .execute();
+          if (done) {
+            setStatusCategory(id, "DONE");
+          }
+          if (deleted) {
+            baseDsl
+                .update(ISSUE)
+                .set(ISSUE.DELETED_AT, OffsetDateTime.now())
+                .where(ISSUE.ID.eq(id))
+                .execute();
+          }
+          return id;
+        });
   }
 
   @Test
@@ -697,23 +865,25 @@ class WorkflowScheduleIntegrationTest extends IntegrationTestBase {
 
   /** 시드 이슈를 완료(DONE) 범주 상태로 바꾼다. */
   private void markSeedDone() {
-    callInTenant(
-        1,
-        () ->
+    callInTenant(1, () -> setStatusCategory(s.issueId(), "DONE"));
+  }
+
+  /** 이슈를 주어진 범주(DONE·CANCELED)의 첫 상태로 바꾼다 — 테넌트 안에서 부른다. 바뀐 행 수. */
+  private int setStatusCategory(long issueId, String category) {
+    return baseDsl
+        .update(ISSUE)
+        .set(ISSUE.STATUS, category)
+        .set(
+            ISSUE.STATUS_ID,
             baseDsl
-                .update(ISSUE)
-                .set(ISSUE.STATUS, "DONE")
-                .set(
-                    ISSUE.STATUS_ID,
-                    baseDsl
-                        .select(PROJECT_STATUS.ID)
-                        .from(PROJECT_STATUS)
-                        .where(PROJECT_STATUS.PROJECT_ID.eq(s.project().id()))
-                        .and(PROJECT_STATUS.CATEGORY.eq("DONE"))
-                        .orderBy(PROJECT_STATUS.POSITION)
-                        .limit(1))
-                .where(ISSUE.ID.eq(s.issueId()))
-                .execute());
+                .select(PROJECT_STATUS.ID)
+                .from(PROJECT_STATUS)
+                .where(PROJECT_STATUS.PROJECT_ID.eq(s.project().id()))
+                .and(PROJECT_STATUS.CATEGORY.eq(category))
+                .orderBy(PROJECT_STATUS.POSITION)
+                .limit(1))
+        .where(ISSUE.ID.eq(issueId))
+        .execute();
   }
 
   /** 이슈·실행·회차 행이 하나도 없다. */

@@ -1,7 +1,9 @@
 package com.workplace.issue.workflow.repository;
 
+import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.WORKFLOW_SCHEDULE_OCCURRENCE;
 
+import com.workplace.issue.workflow.domain.WorkflowModel.ScheduledIssueTemplate;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.Optional;
@@ -89,8 +91,10 @@ public class WorkflowScheduleRepository {
   }
 
   /**
-   * 다음 #번호 — 같은 프로젝트·상위 이슈(없음 포함)·치환 전 제목 틀에서 이슈를 만든 회차의 가장 큰 번호 + 1(처음이면 1). {@link
-   * #acquireNumberingLock} 뒤에 부른다(READ COMMITTED 라 잠금을 얻은 뒤의 문장은 앞선 커밋을 본다).
+   * 다음 #번호 — max(회차 기록의 가장 큰 번호, 같은 프로젝트·같은 상위(없음은 상위 없는 이슈만)에서 이 틀에 맞는 기존 이슈 제목의 가장 큰 번호) + 1(처음이면
+   * 1). 손으로 만들었거나 회차 기록이 사라진 이슈도 이어 세려는 것이라 완료·취소·휴지통 이슈도 센다. 틀에 #번호가 없으면 이슈는 조회하지 않는다. 9자리를 넘는 번호는
+   * int 로 못 담으므로 무시한다(틀 정규식이 9자리까지만 맞춘다). {@link #acquireNumberingLock} 뒤에 부른다(READ COMMITTED 라 잠금을
+   * 얻은 뒤의 문장은 앞선 커밋을 본다).
    */
   public int nextSeq(long projectId, String titleTemplate, Long parentIssueId) {
     Integer max =
@@ -100,7 +104,26 @@ public class WorkflowScheduleRepository {
             .and(WORKFLOW_SCHEDULE_OCCURRENCE.TITLE_TEMPLATE.eq(titleTemplate))
             .and(WORKFLOW_SCHEDULE_OCCURRENCE.PARENT_ISSUE_ID.isNotDistinctFrom(parentIssueId))
             .fetchOne(0, Integer.class);
-    return (max == null ? 0 : max) + 1;
+    int best = max == null ? 0 : max;
+    Optional<String> regex = ScheduledIssueTemplate.titlePattern(titleTemplate);
+    if (regex.isPresent()) {
+      // 틀에 맞는 제목의 번호(캡처 그룹 1)의 최댓값을 DB 한 번으로 구한다 — 제목을 모두 읽어 오지 않는다. 번호는 최대 9자리([0-9]{1,9})라 int
+      // 변환이 넘치지 않는다.
+      Integer titleMax =
+          dsl.select(
+                  DSL.field(
+                      "max(cast(substring({0} from {1}) as integer))",
+                      Integer.class, ISSUE.TITLE, DSL.val(regex.get())))
+              .from(ISSUE)
+              .where(ISSUE.PROJECT_ID.eq(projectId))
+              .and(ISSUE.PARENT_ISSUE_ID.isNotDistinctFrom(parentIssueId))
+              .and(DSL.condition("{0} ~ {1}", ISSUE.TITLE, DSL.val(regex.get())))
+              .fetchOne(0, Integer.class);
+      if (titleMax != null) {
+        best = Math.max(best, titleMax);
+      }
+    }
+    return best + 1;
   }
 
   /** 선점한 회차를 「이슈를 만들었다」로 바꾸고 만든 이슈·상위·번호를 남긴다. */
