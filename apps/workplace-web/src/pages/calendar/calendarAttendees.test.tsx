@@ -71,7 +71,8 @@ function organizerEvent(attendees: Attendee[]): { list: CalendarEvent; detail: C
 
 /** 「＋ 참석자」로 고르기 창을 열고 「홍」을 검색해 홍길동 행을 누른다. */
 async function pickHong(user: ReturnType<typeof renderEventDialog>['user']) {
-  await user.click(screen.getByTestId('attendee-add-btn'))
+  // 새 일정 창의 제목 아래 칸은 첫 페인트 뒤 붙는다(WP-2544) — 칸이 붙기를 기다린다
+  await user.click(await screen.findByTestId('attendee-add-btn'))
   const popover = await screen.findByTestId('attendee-picker-search')
   // 검색 입력(aria-label 「사람·팀 검색」) — jsdom 에선 모달 다이얼로그 밖 포털이라 역할 조회 대신 이름표로 찾는다
   fireEvent.change(within(popover).getByLabelText('사람·팀 검색'), { target: { value: '홍' } })
@@ -133,7 +134,7 @@ function bigTeam(n: number) {
 
 test('새 일정: 한도를 넘는 조직은 추가가 막히고 「취소」가 포커스를 받아 키보드로 닫는다(WP-1112)', async () => {
   const { user } = renderEventDialog(null, [memberSearch, bigTeam(501), ...groupHandlers, ...calendarHandlers({ calendars: CALENDARS })])
-  await user.click(screen.getByTestId('attendee-add-btn'))
+  await user.click(await screen.findByTestId('attendee-add-btn'))
   await user.click(await screen.findByTestId('attendee-picker-department-10'))
 
   expect(await screen.findByTestId('attendee-group-add')).toBeDisabled()
@@ -147,7 +148,7 @@ test('새 일정: 한도를 넘는 조직은 추가가 막히고 「취소」가
 
 test('새 일정: 한도(500명)까지 고르면 사람을 더 넣지 않고 그 까닭을 보이며, 조직 확인도 음수 없이 막는다(WP-1112)', async () => {
   const { user } = renderEventDialog(null, [memberSearch, bigTeam(500), ...groupHandlers, ...calendarHandlers({ calendars: CALENDARS })])
-  await user.click(screen.getByTestId('attendee-add-btn'))
+  await user.click(await screen.findByTestId('attendee-add-btn'))
   await user.click(await screen.findByTestId('attendee-picker-department-10'))
   await user.click(await screen.findByTestId('attendee-group-add'))
 
@@ -166,7 +167,7 @@ test('새 일정: 한도(500명)까지 고르면 사람을 더 넣지 않고 그
 
 test('새 일정: 조직 확인을 취소하면 아무도 넣지 않는다(WP-1059)', async () => {
   const { user } = renderEventDialog(null, [memberSearch, ...groupHandlers, ...calendarHandlers({ calendars: CALENDARS })])
-  await user.click(screen.getByTestId('attendee-add-btn'))
+  await user.click(await screen.findByTestId('attendee-add-btn'))
   await user.click(await screen.findByTestId('attendee-picker-department-10'))
   await screen.findByTestId('attendee-group-add')
   await user.click(screen.getByTestId('attendee-group-cancel'))
@@ -184,7 +185,7 @@ test('편집 모드(주최자): 내 그룹을 고르고 확인하면 이미 참�
     ...calendarHandlers({ calendars: CALENDARS, events: [detail] }),
   ])
   await screen.findByTestId('attendee-chips')
-  await user.click(screen.getByTestId('attendee-add-btn'))
+  await user.click(await screen.findByTestId('attendee-add-btn'))
   await user.click(await screen.findByTestId('attendee-picker-personal-group-20'))
   expect(await screen.findByTestId('attendee-group-confirm-title')).toHaveTextContent('주간회의 구성원 1명을 참석자로 추가합니다')
   expect(invite.bodies).toEqual([])
@@ -229,7 +230,7 @@ test('외부 참석자는 이메일 칩으로 보이고 제거 버튼이 없다 
 
 /** 고르기 창에서 개발팀(10)을 골라 「N명 추가」로 넣고 창을 닫는다 — 칩 줄은 창이 닫혀야 누를 수 있다(창이 열리면 뒤가 막힌다). */
 async function addDevTeamAndClose(user: ReturnType<typeof renderEventDialog>['user']) {
-  await user.click(screen.getByTestId('attendee-add-btn'))
+  await user.click(await screen.findByTestId('attendee-add-btn'))
   await user.click(await screen.findByTestId('attendee-picker-department-10'))
   await user.click(await screen.findByTestId('attendee-group-add'))
   await user.keyboard('{Escape}')
@@ -272,7 +273,7 @@ test('새 일정: 칩을 펼친 채 사람이나 조직을 더 넣으면 다시 
   // 펼친 채 내 그룹(홍길동·김민수 → 김민수만 새로)을 넣어도 접힌다
   await user.keyboard('{Escape}')
   await user.click(toggle)
-  await user.click(screen.getByTestId('attendee-add-btn'))
+  await user.click(await screen.findByTestId('attendee-add-btn'))
   await user.click(await screen.findByTestId('attendee-picker-personal-group-20'))
   await user.click(await screen.findByTestId('attendee-group-add'))
   expect(toggle).toHaveTextContent(`외 ${32 - ATTENDEE_CHIP_PREVIEW}명 더 보기`)

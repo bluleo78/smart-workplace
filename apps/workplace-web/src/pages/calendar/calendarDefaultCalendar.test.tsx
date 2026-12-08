@@ -266,6 +266,7 @@ describe('새 일정 — Outlook 반복·참석자 안내(WP-2170)', () => {
       },
     )
     await user.click(screen.getByTestId('calendar-new-event'))
+    await screen.findByTestId('calendar-form-recurrence-freq') // 반복 칸은 새 일정 창의 첫 페인트 뒤에 붙는다(WP-2544)
     await pickFreq(user, '매주')
     await waitFor(() => expect(badgeIn(3)).toHaveTextContent('기본'), { timeout: 3000 })
     expect(screen.getByTestId('calendar-form-calendar')).toHaveTextContent('Works 캘린더')

@@ -102,7 +102,8 @@ describe('새 일정 — 캘린더 선택·색', () => {
     ])
     await user.click(await screen.findByTestId('calendar-new-event'))
     await user.type(screen.getByTestId('calendar-form-title'), '회귀 테스트 일정')
-    await user.type(screen.getByTestId('calendar-form-location'), '회의실 A')
+    // 장소 칸은 새 일정 창의 첫 페인트 뒤에 붙는다(WP-2544) — 기다린 뒤 입력한다
+    await user.type(await screen.findByTestId('calendar-form-location'), '회의실 A')
     await waitFor(() => expect(screen.getByTestId('calendar-form-calendar')).toHaveTextContent('Works 캘린더'), { timeout: 3000 })
     // full reset 이 일어나면 여기서 실패한다
     expect(screen.getByTestId('calendar-form-title')).toHaveValue('회귀 테스트 일정')

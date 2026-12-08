@@ -49,6 +49,7 @@ import { useCalendars, useDefaultCalendarId } from '@/hooks/queries/useCalendars
 import { useCreateMeetingNote } from '@/hooks/queries/useCreateMeetingNote'
 import { useEventNote, useLinkEventNote, useUnlinkEventNote } from '@/hooks/queries/useEventNote'
 import { useAuth } from '@/hooks/useAuth'
+import { useMountAfterPaint } from '@/hooks/useMountAfterPaint'
 import { editOutlookGuard, hasWritableOutlook, INVITED_CALENDAR_LABEL, isOutlookCalendar, recurrenceCalendarSwitch, worksCalendarId } from '@/lib/calendar'
 // 폼 스키마·요청 조립·편집 가능 판정은 @/lib/calendarEventForm 의 순수 함수(WP-412)
 import {
@@ -141,6 +142,11 @@ export function EventDialog({
   isPending = false,
 }: EventDialogProps) {
   const isEdit = !!event
+  // 새 일정 창은 제목·저장 단추까지 먼저 그리고 그 아래 칸은 첫 페인트 뒤에 마운트한다(WP-2544) —
+  // 클릭 처리 안에서 폼 전체(셀렉트·날짜·참석자·태그 등)를 마운트하면 창이 보이는 것이 늦어졌다(측정값).
+  // 칸이 붙기 전 제출해도 폼 값(열 때 reset 한 기본값)으로 그대로 검증·저장된다. 수정 창은 늦추지 않는다.
+  const fieldsReady = useMountAfterPaint(open && !isEdit)
+  const showFields = isEdit || fieldsReady
   const { user } = useAuth()
 
   // 개인 캘린더 목록 — 드롭다운에 표시. 로드 전은 빈 배열.
@@ -611,6 +617,9 @@ export function EventDialog({
                 <FormError>{form.formState.errors.title?.message}</FormError>
               </div>
 
+              {/* 제목 아래 칸 — 새 일정은 첫 페인트 뒤에 붙는다(WP-2544, 위 showFields 주석) */}
+              {showFields && (<>
+
               {/* 회의 참가 — 주최자는 보기 화면 없이 편집 폼을 열므로 여기에도 둔다. 기존 일정(상세 로드 뒤)에만 — 새 일정엔 회의 정보가 없다(WP-710) */}
               {isEdit && eventWithDetail?.onlineMeeting && (
                 <JoinMeetingButton onlineMeeting={eventWithDetail.onlineMeeting} testId="calendar-form-join" />
@@ -1040,6 +1049,8 @@ export function EventDialog({
                   }}
                 />
               )}
+
+              </>)}
 
               {/* 휴대폰에서도 한 줄 — 삭제는 왼쪽, 취소·저장은 오른쪽(공용 DialogFooter 의 세로 쌓기·전체 폭 삭제 대신, 이 폼에만) */}
               <DialogFooter className="flex-row items-center pt-2">
