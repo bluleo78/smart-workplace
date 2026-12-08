@@ -21,11 +21,13 @@ const FIRST_OCCURRENCE_WINDOW_MS = 366 * 24 * 60 * 60 * 1000
 
 /** 페이지가 새 일정 창을 다루는 핸들. */
 export interface CalendarCreateEventDialogHandle {
-  /** 새 일정 창을 연다 — start·end 없으면 EventDialog 기본(지금 시각·+1시간). 열 때마다 참석자 차례표를 올리고 참석자를 비운다. 돌려준 차례 번호는 addAttendee 에 넘긴다. */
+  /** 새 일정 창을 연다 — start·end 없으면 EventDialog 기본(지금 시각·+1시간). 열 때마다 창 차례 번호를 올리고 참석자를 비운다.
+   *  창 차례 번호는 참석자 찾기(addAttendee)와 저장 성공 닫기(WP-2558)가 함께 본다 — 참석자 전용이 아니므로 번호 올리기를 빼지 않는다.
+   *  돌려준 차례 번호는 addAttendee 에 넘긴다. */
   open(start?: Date, end?: Date): number
-  /** token 이 지금 차례와 같을 때만(그사이 닫거나 다시 열지 않았을 때) 기본 참석자로 넣는다. */
+  /** token 이 지금 창 차례 번호와 같을 때만(그사이 닫거나 다시 열지 않았을 때) 기본 참석자로 넣는다. */
   addAttendee(token: number, member: SelectedMember): void
-  /** 열려 있으면 닫는다(차례표도 올린다). */
+  /** 열려 있으면 닫는다(창 차례 번호도 올린다). */
   close(): void
 }
 
@@ -59,7 +61,7 @@ export function CalendarCreateEventDialog({
     onOpenChangeRef.current?.(open)
   }, [open, onOpenChangeRef])
 
-  // 닫기 — 진행 중인 참석자 찾기 결과를 버린다(차례표를 올린다). 핸들·EventDialog·저장 성공(그 저장을 낸 창일 때만)이 함께 쓴다.
+  // 닫기 — 창 차례 번호를 올려 진행 중인 참석자 찾기 결과와 앞 저장의 성공 닫기를 버린다. 핸들·EventDialog·저장 성공(그 저장을 낸 창일 때만)이 함께 쓴다.
   function close() {
     sessionRef.current += 1
     setOpen(false)
