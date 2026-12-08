@@ -143,6 +143,38 @@ describe('메시지 본문', () => {
   })
 })
 
+// WP-2550 — 긴 대화는 끝 행부터 나눠 그리되, 미읽음 경계가 있으면 그 행을 바로 찾아가야 하므로 한꺼번에 그린다.
+describe('긴 대화 나눠 그리기 (WP-2550)', () => {
+  /** 최신이 앞(DESC)인 n건 — 남이 보낸 메시지, id n..1. */
+  const many = (channelId: number, n: number) =>
+    Array.from({ length: n }, (_, i) => createMessage({ id: n - i, channelId, authorId: 2, createdAt: `2026-06-01T03:${String((n - i) % 60).padStart(2, '0')}:00Z` }))
+
+  test('미읽음 경계가 있는 진입은 타이머 진행 없이 50행과 경계를 바로 그린다', async () => {
+    openChannel(createChannel({ id: 78, lastReadMessageId: 10 }), many(78, 50))
+    await screen.findByTestId('unread-divider')
+    expect(screen.getAllByTestId(/^message-\d+$/)).toHaveLength(50)
+  })
+
+  test('경계가 없으면 처음 15행 뒤 모든 행을 그린다', async () => {
+    openChannel(createChannel({ id: 79, lastReadMessageId: 50 }), many(79, 50))
+    // 처음 그려진 행 수를 잡는다 — 첫 마운트는 끝 15행이고, 나머지는 타이머 뒤에 그려진다(진행 중 관측은 첫 DOM 변화에서 일어난다).
+    let firstCount = 0
+    await waitFor(() => {
+      const n = screen.queryAllByTestId(/^message-\d+$/).length
+      if (firstCount === 0 && n > 0) firstCount = n
+      expect(n).toBe(50)
+    })
+    expect(firstCount).toBe(15)
+  })
+
+  // 캐치업 카드·버튼만 있고 구분선이 없는 진입(기준점 null)도 앵커 진입이다 — 최신 행이 먼저 보이면 자동 읽음 처리돼 카드가 무의미해진다(WP-256).
+  test('캐치업 카드 진입(구분선 없음)은 타이머 진행 없이 50행을 바로 그린다', async () => {
+    openChannel(createChannel({ id: 80, lastReadMessageId: null }), many(80, 50))
+    await screen.findByTestId('catchup-card')
+    expect(screen.getAllByTestId(/^message-\d+$/)).toHaveLength(50)
+  })
+})
+
 describe('반응', () => {
   const CHANNEL_ID = 501
   const MSG_ID = 9200

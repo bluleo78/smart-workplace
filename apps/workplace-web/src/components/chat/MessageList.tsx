@@ -28,6 +28,7 @@ import { useIsTouchShell } from '@/hooks/useIsTouchShell'
 import { useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { useMessageListLongPress } from '@/hooks/useMessageListLongPress'
 import { useMessageSheet } from '@/hooks/useMessageSheet'
+import { useProgressiveRows } from '@/hooks/useProgressiveRows'
 import { type ToolbarRowProps, useToolbarReveal } from '@/hooks/useToolbarReveal'
 import { CATCHUP_TOP_ANCHOR_ID } from '@/lib/chatEntryAnchor'
 import { deleteMessageWithUndo } from '@/lib/deleteWithUndo'
@@ -193,11 +194,26 @@ interface MessageListProps {
   markReadWhenVisible?: boolean
   // 메시지 링크를 딸 대화의 종류(WP-1236) — 주면 메시지마다 「링크 복사·채팅·이슈로 보내기」(⋯·우클릭·길게 누르기)가 생긴다. true 면 /chat/dms 주소.
   linkDm?: boolean
+  // 끝(최신) 행부터 나눠 그린다(WP-2550) — 긴 대화를 열 때 행을 한꺼번에 마운트해 메인 스레드가 1초 넘게 멈추던 것을 막는다.
+  // 채널·DM 화면만 켠다. 기본 false(스레드 칸 등은 그대로 전부 그린다).
+  progressive?: boolean
+  // 나눠 그리기가 끝났는지 알린다(WP-2550) — complete 가 바뀔 때마다, 처음 값도 한 번. 부모가 스크롤 보정 시점을 잡는 데 쓴다.
+  onRowsComplete?: (complete: boolean) => void
 }
 
-export function MessageList({ messages, channelId, currentUserId, members, onOpenThread, disableMarkRead, emptyState, unreadDividerBeforeId, catchupSlot, ready = true, readOnly = false, readStates, markReadWhenVisible = false, linkDm }: MessageListProps) {
+export function MessageList({ messages, channelId, currentUserId, members, onOpenThread, disableMarkRead, emptyState, unreadDividerBeforeId, catchupSlot, ready = true, readOnly = false, readStates, markReadWhenVisible = false, linkDm, progressive = false, onRowsComplete }: MessageListProps) {
   // 페이지는 DESC 로 쌓이므로 화면에는 ASC(오래된 위)로 뒤집어 보여준다.
   const ordered = [...messages].reverse()
+  // WP-2550: progressive 면 앞쪽 hidden 행은 아직 마운트하지 않는다. 길게 누르기·시트·읽음 표시 등 다른 경로는 계속 전체 ordered 를 쓴다.
+  const { hidden, complete } = useProgressiveRows(ordered.length, progressive)
+  // 콜백은 ref 로 들고 complete 에만 반응한다 — 부모가 매 렌더 새 함수를 줘도 알림이 다시 나가지 않게(WP-2550).
+  const onRowsCompleteRef = useLatestRef(onRowsComplete)
+  // 조회가 끝나기 전엔 완료로 알리지 않는다(WP-2550) — 로딩 중엔 행이 0개라 complete 가 true 인데, 그대로 알리면 메시지가 도착하는
+  // 렌더에 부모의 sentinel·링크 이동이 15행만 그려진 채 켜진다. 조회가 끝난 빈 대화는 곧바로 true(스레드 링크가 「없음」을 알리게).
+  const rowsDone = ready && complete
+  useEffect(() => {
+    onRowsCompleteRef.current?.(rowsDone)
+  }, [rowsDone])
   // WP-279: 열린 첨부 키(msg:{메시지}:…) → 이 목록에 그린 그 메시지의 묶음. 앞으로가기·드라이브에서 돌아오기 뒤에도 키만으로 다시 연다.
   const resolveAttachment = useCallback(
     (key: string) => findChatBundle(key, 'msg', messages, (m) => teamChatBundle(channelId, m)),
@@ -341,7 +357,9 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
         {catchupSlot != null && unreadDividerBeforeId == null && (
           <div id={CATCHUP_TOP_ANCHOR_ID}>{catchupSlot}</div>
         )}
-        {ordered.map((m, idx) => {
+        {ordered.slice(hidden).map((m, i) => {
+          // 전체 ordered 기준 인덱스 — isLast·startsGroup·날짜 구분선이 숨긴 행 때문에 달라지지 않게(처음 보이는 행도 연속 행 레이아웃 유지).
+          const idx = i + hidden
           const isLast = idx === ordered.length - 1
           const prev = idx > 0 ? ordered[idx - 1] : null
           const startsGroup = shouldStartNewGroup(prev, m)

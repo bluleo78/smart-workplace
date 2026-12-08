@@ -42,8 +42,9 @@ interface ConversationMessages {
 /**
  * 채널·DM 화면의 메시지 링크(?message) — 그 메시지까지 거슬러 올라가 가운데로 보이고 강조한다. 스레드 답글이 아니면 처음 들어올 때의
  * 진입 앵커도 그 메시지라 돌려준다(없으면 undefined — 화면이 평소 진입 앵커를 쓴다).
+ * rowsReady=false(행을 나눠 그리는 중, WP-2550)면 행 찾기를 다 그릴 때까지 미룬다.
  */
-export function useConversationLinkJump(query: ConversationMessages): EntryAnchor | undefined {
+export function useConversationLinkJump(query: ConversationMessages, rowsReady = true): EntryAnchor | undefined {
   const pages = query.data?.pages
   useMessageLinkJump(
     {
@@ -51,7 +52,8 @@ export function useConversationLinkJump(query: ConversationMessages): EntryAncho
       isFetchingNextPage: query.isFetchingNextPage,
       fetchNextPage: query.fetchNextPage,
       pages: pages?.length ?? 0,
-      loaded: pages !== undefined,
+      // WP-2550: 행을 나눠 그리는 동안은 아직 안 그린 행을 못 찾고 앞 페이지로 잘못 거슬러 가므로 로드 전으로 본다.
+      loaded: pages !== undefined && rowsReady,
     },
     pages?.reduce((n, p) => n + p.items.length, 0) ?? 0,
   )
