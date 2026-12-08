@@ -1278,6 +1278,34 @@ describe('툴바 — 검색·필터·그룹 → URL·요청 파라미터', () =>
     await waitFor(() => expect(screen.queryByText('완료작업')).not.toBeInTheDocument())
   })
 
+  // WP-2515: 개인 화면도 검색·필터 결과 건수를 스크린리더용 live region 에 알린다 — 첫 진입은 조용하고, 조건을 바꾸면 총계로 채운다.
+  // 개인 목록은 기본 범위(끝난 이슈 숨김·에픽 제외)를 쓰지 않으므로 총계 요청에도 붙지 않는다.
+  test('결과 안내 — 첫 진입은 비어 있고 총계 요청도 없다, 검색어를 바꾸면 「이슈 N건」', async () => {
+    const api = personalApi([createIssue({ projectKey: KEY, number: 1, title: '블로그 초안' })])
+    const counts: URL[] = []
+    // 앞에 끼운다 — 뒤에 두면 단건 조회 `issues/:num` 핸들러가 group-counts 를 먼저 가로챈다.
+    api.handlers.unshift(
+      http.get(`${BASE}/issues/group-counts`, ({ request }) => {
+        counts.push(new URL(request.url))
+        return HttpResponse.json({ groupBy: 'priority', groups: [{ key: 'HIGH', count: 4 }] })
+      }),
+    )
+    const { user } = await open(`/projects/${KEY}`, api, 'personal-checklist')
+    const region = screen.getByTestId('issue-result-status')
+    // toHaveTextContent('') 는 빈 문자열이 부분 일치라 늘 통과한다 — textContent 로 정확히 비어 있음을 본다.
+    expect(region.textContent).toBe('')
+    expect(counts).toHaveLength(0)
+    await user.click(screen.getByRole('textbox', { name: '이슈 필터: 제목·키' }))
+    await user.paste('블로그')
+    await waitFor(() => expect(region).toHaveTextContent('이슈 4건'))
+    const p = counts.at(-1)!.searchParams
+    expect(p.get('q')).toBe('블로그')
+    expect(p.get('hideInactiveClosed')).toBeNull()
+    // 목록이 보내는 topLevel 과 같은 조건으로 센다.
+    expect(p.get('topLevel')).toBe('true')
+    expect(p.get('excludeEpics')).toBeNull()
+  })
+
   // 기본 요청은 서버 체크리스트 정렬(order·mode=due·오늘·주 끝)이고, 그룹=상태로 바꾸면 mode 만 바꿔 1페이지부터 받으며
   // 체크리스트는 마감 섹션 대신 상태 섹션으로 다시 짜인다(섹션 규칙은 personalGrouping 단위 테스트).
   test('기본 요청 order=checklist·mode=due·today·weekEnd, 그룹=상태 → mode=status 1페이지 + 상태 섹션', async () => {

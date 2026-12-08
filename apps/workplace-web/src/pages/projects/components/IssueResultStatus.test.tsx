@@ -9,8 +9,8 @@ import { renderScreen } from '@/test/renderScreen'
 
 import { IssueResultStatus } from './IssueResultStatus'
 
-/** 검색어·정렬·프로젝트를 상태로 바꾸는 작은 감싸개 — 실제 페이지가 URL 파라미터로 filters 를 바꾸고 key={projectKey} 로 다시 마운트하는 것을 흉내낸다. */
-function Harness() {
+/** 검색어·정렬·프로젝트를 상태로 바꾸는 작은 감싸개(applyDefaultScope 는 WP-2515 가 그대로 넘긴다) — 실제 페이지가 URL 파라미터로 filters 를 바꾸고 key={projectKey} 로 다시 마운트하는 것을 흉내낸다. */
+function Harness({ applyDefaultScope, excludeStatuses }: { applyDefaultScope?: boolean; excludeStatuses?: ('TODO' | 'IN_PROGRESS' | 'DONE' | 'CANCELED')[] } = {}) {
   const [params, setParams] = useState('')
   const [project, setProject] = useState('WP')
   return (
@@ -20,7 +20,9 @@ function Harness() {
       <button onClick={() => setParams('q=b')}>검색 b</button>
       <button onClick={() => setParams('sort=priority&direction=desc')}>정렬</button>
       <button onClick={() => setParams('closedLast=off')}>끝난 이슈 아래로 끔</button>
-      <IssueResultStatus key={project} projectKey={project} filters={parseFilters(new URLSearchParams(params))} />
+      <button onClick={() => setParams('status=CANCELED')}>취소만</button>
+      <button onClick={() => setParams('q=a&status=TODO,CANCELED')}>할일·취소</button>
+      <IssueResultStatus key={project} projectKey={project} filters={parseFilters(new URLSearchParams(params))} applyDefaultScope={applyDefaultScope} excludeStatuses={excludeStatuses} />
     </>
   )
 }
@@ -44,6 +46,52 @@ const settle = () => new Promise((r) => setTimeout(r, 50))
 const region = () => screen.getByTestId('issue-result-status')
 
 describe('IssueResultStatus', () => {
+  // WP-2515: 개인 화면은 기본 범위(끝난 이슈 숨김·에픽 제외)를 쓰지 않으므로 필터를 그대로 보낸다.
+  it('applyDefaultScope=false 면 총계 요청에 기본 범위 조건을 붙이지 않는다', async () => {
+    const { calls, handler } = setup({ a: 3 })
+    const { user } = renderScreen(<Harness applyDefaultScope={false} />, { path: '/projects/WP', handlers: [handler] })
+    await user.click(screen.getByText('검색 a'))
+    await waitFor(() => expect(region().textContent).toBe('이슈 3건'))
+    const p = calls.at(-1)!.searchParams
+    expect(p.get('hideInactiveClosed')).toBeNull()
+    expect(p.get('excludeEpics')).toBeNull()
+  })
+
+  // WP-2515 리뷰: 개인 화면은 취소를 보이지 않으므로 총계에서도 뺀다.
+  it('excludeStatuses 가 있으면 필터가 비어도 제외 범주를 뺀 상태 목록으로 센다', async () => {
+    const { calls, handler } = setup({ a: 3 })
+    const { user } = renderScreen(<Harness applyDefaultScope={false} excludeStatuses={['CANCELED']} />, { path: '/projects/WP', handlers: [handler] })
+    await user.click(screen.getByText('검색 a'))
+    await waitFor(() => expect(region().textContent).toBe('이슈 3건'))
+    expect(calls.at(-1)!.searchParams.get('status')).toBe('TODO,IN_PROGRESS,DONE')
+  })
+
+  it('고른 범주에서 제외 범주를 뺀다(할일·취소 → 할일)', async () => {
+    const { calls, handler } = setup({ a: 2 })
+    const { user } = renderScreen(<Harness applyDefaultScope={false} excludeStatuses={['CANCELED']} />, { path: '/projects/WP', handlers: [handler] })
+    await user.click(screen.getByText('할일·취소'))
+    await waitFor(() => expect(region().textContent).toBe('이슈 2건'))
+    expect(calls.at(-1)!.searchParams.get('status')).toBe('TODO')
+  })
+
+  it('고른 범주가 전부 제외 범주면 요청 없이 없음 문구', async () => {
+    const { calls, handler } = setup({ '': 9 })
+    const { user } = renderScreen(<Harness applyDefaultScope={false} excludeStatuses={['CANCELED']} />, { path: '/projects/WP', handlers: [handler] })
+    await user.click(screen.getByText('취소만'))
+    await waitFor(() => expect(region().textContent).toBe('조건에 맞는 이슈가 없습니다'))
+    expect(calls).toHaveLength(0)
+  })
+
+  it('기본값(applyDefaultScope 생략)이면 hideInactiveClosed 를 붙인다', async () => {
+    const { calls, handler } = setup({ a: 3 })
+    const { user } = renderScreen(<Harness />, { path: '/projects/WP', handlers: [handler] })
+    await user.click(screen.getByText('검색 a'))
+    await waitFor(() => expect(region().textContent).toBe('이슈 3건'))
+    expect(calls.at(-1)!.searchParams.get('hideInactiveClosed')).toBe('true')
+    // 기본 범위는 에픽도 뺀다 — 개인 화면(false)은 이 둘 다 보내지 않는다.
+    expect(calls.at(-1)!.searchParams.get('excludeEpics')).toBe('true')
+  })
+
   it('첫 진입은 안내하지 않고 총계를 요청하지 않는다', async () => {
     const { calls, handler } = setup({})
     renderScreen(<Harness />, { path: '/projects/WP', handlers: [handler] })
