@@ -6,6 +6,7 @@ import {
   formatAssigneesChanged,
   formatAttachmentsChanged,
   formatComponentsChanged,
+  formatDependencyChanged,
   formatExternalLinkChanged,
   formatLabelsChanged,
   formatMrChanged,
@@ -231,5 +232,35 @@ describe('formatMrChanged', () => {
     expect(formatMrChanged('MR_OPENED', null)).toBe('MR 열림');
     expect(formatMrChanged('MR_MERGED', '{oops')).toBe('MR 머지됨');
     expect(formatMrChanged('MR_CLOSED', JSON.stringify({ title: 'x' }))).toBe('MR 닫힘');
+  });
+});
+
+// WP-2509 — 차단(의존성) 이력. 다른 프로젝트 상대는 키로, 읽을 수 없거나 번호가 없으면 가려서, 번호가 있는 옛 payload 는 지금 출력 그대로.
+describe('formatDependencyChanged', () => {
+  const payload = (other: unknown, direction = 'blocks') => JSON.stringify({ other, direction });
+
+  it('가려진 상대는 「볼 수 없는 이슈」 — 키·제목을 드러내지 않는다', () => {
+    expect(formatDependencyChanged(payload({ hidden: true }), 'DEPENDENCY_ADDED', 'WP')).toContain('볼 수 없는 이슈');
+  });
+
+  it('projectKey 가 있으면 「제목」(키) — 다른 프로젝트는 KEY-N', () => {
+    expect(formatDependencyChanged(payload({ number: 7, title: 't', projectKey: 'OTH' }), 'DEPENDENCY_ADDED', 'WP')).toContain(
+      '「t」(OTH-7)',
+    );
+    expect(formatDependencyChanged(payload({ number: 7, title: 't', projectKey: 'WP' }), 'DEPENDENCY_REMOVED', 'WP')).toContain(
+      '「t」(#7)',
+    );
+  });
+
+  it('번호가 없으면(projectKey 만 있음·번호·키 모두 없음) 「볼 수 없는 이슈」 — 빈 키 「#」를 내지 않는다', () => {
+    expect(formatDependencyChanged(payload({ projectKey: 'OTH', title: 't' }), 'DEPENDENCY_ADDED', 'WP')).toBe(
+      '볼 수 없는 이슈 (차단 중) 추가',
+    );
+    expect(formatDependencyChanged(payload({ title: 't' }), 'DEPENDENCY_ADDED', 'WP')).toBe('볼 수 없는 이슈 (차단 중) 추가');
+  });
+
+  it('번호가 있는 옛 형식(projectKey 없음)은 지금처럼 제목/번호로 보인다', () => {
+    expect(formatDependencyChanged(payload({ number: 3, title: 't' }), 'DEPENDENCY_ADDED', 'WP')).toBe('t (차단 중) 추가');
+    expect(formatDependencyChanged(payload({ number: 3 }, 'blockedBy'), 'DEPENDENCY_REMOVED', 'WP')).toBe('#3 (차단됨) 제거');
   });
 });

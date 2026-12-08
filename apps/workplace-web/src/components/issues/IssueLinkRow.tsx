@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button';
 import { useIsCoarsePointer } from '@/hooks/useIsCoarsePointer';
 import { CLOSED_TITLE_HOVER_DECORATION, issueClosedTitleClass } from '@/lib/issueClosedTitle';
 import { statusLabel } from '@/lib/issueGrouping';
-import { relatedIssueKey } from '@/lib/issueRelations';
+import { HIDDEN_ISSUE_LABEL, relatedIssueKey } from '@/lib/issueRelations';
 import { cn } from '@/lib/utils';
 
 import type { IssueStatus } from '../../types/issue';
@@ -29,7 +29,10 @@ import { IssueStatusIcon } from './IssueStatusIcon';
 /** 줄에 그릴 상대 이슈 — 의존성 요약(IssueLinkSummary)과 관계 상대(RelatedIssueSummary)가 모두 맞는 모양. */
 interface LinkRowIssue {
   number: number;
-  title: string;
+  /** 읽을 수 없는 이슈(hidden)면 서버가 null 을 준다 — 그때는 아래 hidden 줄로만 그린다. */
+  title: string | null;
+  /** 조회자가 볼 수 없는 프로젝트의 이슈(WP-2509) — 키·제목·링크·제거 없이 문구와 상태만 그린다. */
+  hidden?: boolean;
   status: string;
   /** 프로젝트 상태 이름·색(WP-869) — 의존성 요약에만 있고, 없으면 범주 라벨·범주 색으로 그린다. */
   statusName?: string;
@@ -63,9 +66,31 @@ export function IssueLinkRow({
   const isCoarse = useIsCoarsePointer();
   const displayKey = relatedIssueKey(projectKey, currentProjectKey, link.number);
   // 상대 이슈 이름(화면 줄과 같은 표시 키 + 제목) — 터치 시트 제목과 × 단추 접근 이름이 같은 꼴을 쓴다.
-  const rowName = `${displayKey} ${link.title}`;
+  const title = link.title ?? '';
+  const rowName = `${displayKey} ${title}`;
 
   const statusText = statusLabel(link.status, link.statusName);
+
+  // 볼 수 없는 이슈 — 상태는 서버가 그대로 주므로 보이고, 키·제목·링크가 없어 제거할 대상도 특정할 수 없으니 제거 조작도 그리지 않는다.
+  // 부모 배지(ParentBadge)의 hidden 표시와 같게 흐린 글자만 둔다.
+  if (link.hidden) {
+    return (
+      <li
+        className="flex min-w-0 items-center gap-2 rounded px-1 -mx-1 text-sm py-1"
+        data-testid={`${testIdPrefix}-hidden`}
+      >
+        <IconHint label={statusText} data-testid={`${testIdPrefix}-status-hidden`}>
+          <IssueStatusIcon
+            status={link.status as IssueStatus}
+            name={link.statusName}
+            color={link.statusColor}
+            className="size-3.5"
+          />
+        </IconHint>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">{HIDDEN_ISSUE_LABEL}</span>
+      </li>
+    );
+  }
 
   return (
     // group: hover-reveal 패턴 — hover 시 배경 + 삭제 버튼 표시 (IssueAttachmentItem 동일 패턴)
@@ -90,9 +115,9 @@ export function IssueLinkRow({
         // hover:underline 이 삭선을 덮지 않게 취소 제목은 호버 때 밑줄·삭선을 함께 둔다(목록 행 IssueListRow 와 같은 규칙).
         className={cn('min-w-0 flex-1 truncate hover:underline', CLOSED_TITLE_HOVER_DECORATION, issueClosedTitleClass(link.status))}
         // 레일이 좁아 제목이 자주 잘린다 — 마우스를 올리면 전체 제목.
-        title={link.title}
+        title={title}
       >
-        {link.title}
+        {title}
       </Link>
       {onRemove && (isCoarse ? (
         // WP-237: 터치용 ⋯ — 44px 터치 영역이 행 높이를 키우지 않도록 음수 세로 마진으로 시각 크기만 유지.

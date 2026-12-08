@@ -79,3 +79,22 @@ describe('IssueStatusSelect — 프로젝트 상태', () => {
     expect(screen.getByTestId('issue-status-select')).toHaveTextContent('검토 중')
   })
 })
+
+// WP-2509 — 완료 확인 창: 보이는 선행은 자기 프로젝트 키로, 읽을 수 없는 선행은 한 줄로 묶는다(건수에는 포함).
+describe('StatusDoneBlockedDialog — 다른 프로젝트·볼 수 없는 선행', () => {
+  it('OTH-5 는 키로, hidden 2건은 「볼 수 없는 이슈 2건」 한 줄로 보인다', async () => {
+    const blockers = [
+      { number: 5, projectKey: 'OTH', title: '다른 프로젝트 선행', status: 'TODO' },
+      { number: 0, projectKey: null, hidden: true, title: null, status: 'TODO' },
+      { number: 0, projectKey: null, hidden: true, title: null, status: 'IN_PROGRESS' },
+    ] as unknown as IssueLinkSummary[]
+    renderWithProviders(<IssueStatusSelect value={2} statuses={statuses} onChange={vi.fn()} blockedBy={blockers} projectKey="WP" />)
+    await userEvent.click(screen.getByTestId('issue-status-select'))
+    await userEvent.click(screen.getByRole('option', { name: '배포됨' }))
+    const list = await screen.findByTestId('status-done-blocked-list')
+    expect(list).toHaveTextContent('OTH-5')
+    expect(list).toHaveTextContent('다른 프로젝트 선행')
+    expect(list).toHaveTextContent('볼 수 없는 이슈 2건')
+    expect(screen.getByTestId('status-done-blocked-dialog')).toHaveTextContent('선행 이슈 3건')
+  })
+})

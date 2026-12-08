@@ -94,6 +94,30 @@ describe('의존성', () => {
     expect(screen.queryByTestId('issue-link-row-7')).not.toBeInTheDocument()
   })
 
+  // WP-2509 — 다른 프로젝트 이슈를 차단으로 걸면 otherProjectKey 를 보내고, 같은 프로젝트면 보내지 않는다.
+  test.each([
+    ['OTH', { otherNumber: 5, direction: 'blockedBy', otherProjectKey: 'OTH' }],
+    [KEY, { otherNumber: 5, direction: 'blockedBy' }],
+  ])('차단 추가 — 상대가 %s 프로젝트면 POST body 가 정확하다', async (otherKey, expected) => {
+    const bodies: unknown[] = []
+    const { user } = await openIssue(() => base(), [
+      http.post(`${ISSUE}/dependencies`, async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json({}, { status: 201 })
+      }),
+      http.get('/api/v1/issues/lookup', () => HttpResponse.json([{ projectKey: otherKey, number: 5, title: '이슈 5', status: 'TODO', type: taskType }])),
+    ])
+    await openRelations(user)
+    await user.click(await screen.findByTestId('issue-relation-add'))
+    await screen.findByTestId('issue-relation-dialog')
+    await pickOption(user, screen.getByTestId('issue-relation-type-select'), '차단됨 (선행 필요)')
+    await user.click(screen.getByTestId('issue-relation-search'))
+    await user.paste('5')
+    await user.click(await screen.findByTestId(`issue-relation-result-${otherKey}-5`))
+    await user.click(screen.getByTestId('issue-relation-submit'))
+    await waitFor(() => expect(bodies).toEqual([expected]))
+  })
+
   // WP-869 — 링크 행이 범주 라벨(「진행 중」)만 보여 사용자 정의 상태(「검토 중」)를 알 수 없었다.
   test('링크 행은 상태 이름을 글자 대신 상태 색 아이콘의 이름으로 알리고, 이름이 없는 옛 응답은 범주 라벨 (WP-869·WP-991)', async () => {
     const blockedBy: IssueLinkSummary[] = [

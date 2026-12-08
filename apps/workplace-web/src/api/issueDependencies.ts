@@ -13,10 +13,12 @@ export async function addIssueDependency(
   number: number,
   otherNumber: number,
   direction: DependencyDirection,
+  // 상대 이슈가 다른 프로젝트일 때만 지정 — 생략하면 서버가 같은 프로젝트로 본다(WP-2508).
+  otherProjectKey?: string,
 ): Promise<IssueDetailResponse> {
   const { data } = await client.post<IssueDetailResponse>(
     `/projects/${projectKey}/issues/${number}/dependencies`,
-    { otherNumber, direction },
+    { otherNumber, direction, ...(otherProjectKey ? { otherProjectKey } : {}) },
   );
   return data;
 }
@@ -26,9 +28,11 @@ export async function removeIssueDependency(
   number: number,
   otherNumber: number,
   direction: DependencyDirection,
+  // 상대 이슈가 다른 프로젝트일 때만 지정(같은 프로젝트면 보내지 않는다).
+  otherProjectKey?: string,
 ): Promise<void> {
   await client.delete<void>(
     `/projects/${projectKey}/issues/${number}/dependencies`,
-    { params: { otherNumber, direction } },
+    { params: { otherNumber, direction, ...(otherProjectKey ? { otherProjectKey } : {}) } },
   );
 }

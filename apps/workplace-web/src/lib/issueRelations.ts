@@ -147,9 +147,28 @@ export function groupRelations(
   return groups
 }
 
+/** 조회자가 읽을 수 없는 프로젝트의 이슈를 가리키는 문구 — 관계·차단 줄·이력이 같은 말을 쓴다(WP-2509). */
+export const HIDDEN_ISSUE_LABEL = '볼 수 없는 이슈'
+
+/**
+ * 두 프로젝트 키가 같은 프로젝트인지 — 대소문자를 무시한다(서버 normalizeKey 와 같게, WP-2509 리뷰).
+ * 주소가 /projects/wp/… 처럼 소문자여도 같은 프로젝트 줄이 WP-5 로 보이거나 otherProjectKey 가 실리지 않게.
+ */
+export function sameProjectKey(a: string, b: string): boolean {
+  return a.toUpperCase() === b.toUpperCase()
+}
+
 /** 관계 상대의 표시 키 — 같은 프로젝트면 `#12`, 다른 프로젝트면 `WPV-28`. */
 export function relatedIssueKey(rowProjectKey: string, currentProjectKey: string, number: number): string {
-  return rowProjectKey === currentProjectKey ? `#${number}` : `${rowProjectKey}-${number}`
+  return sameProjectKey(rowProjectKey, currentProjectKey) ? `#${number}` : `${rowProjectKey}-${number}`
+}
+
+/**
+ * 상대 이슈가 다른 프로젝트일 때만 그 프로젝트 키, 같은 프로젝트·키 없음(hidden)이면 undefined(WP-2509).
+ * 차단 추가·제거 요청의 otherProjectKey 와 줄 testid 가 같은 규칙을 쓰도록 한곳에 둔다.
+ */
+export function otherProjectKeyOf(rowProjectKey: string | null | undefined, currentProjectKey: string): string | undefined {
+  return rowProjectKey && !sameProjectKey(rowProjectKey, currentProjectKey) ? rowProjectKey : undefined
 }
 
 /**

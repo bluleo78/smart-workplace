@@ -2,7 +2,7 @@
 // 표시명·원문 폴백은 issueGrouping 의 statusLabel/priorityLabel 을 그대로 써서 목록·보드와 같은 단어가 나오게 하고(드리프트 방지),
 // 이력 행 고유 규칙(값 없음 → '없음')만 여기서 더한다.
 import { priorityLabel, statusLabel } from '@/lib/issueGrouping';
-import { relatedIssueKey } from '@/lib/issueRelations';
+import { HIDDEN_ISSUE_LABEL, relatedIssueKey } from '@/lib/issueRelations';
 import { HIDDEN_PARENT_LABEL } from '@/lib/parentRef';
 import { formatMinutes } from '@/lib/timeTracking';
 import { directionParticle } from '@/lib/utils';
@@ -178,11 +178,46 @@ export function formatRelationChanged(toValue: string | null, projectKey: string
     const p = JSON.parse(toValue) as { label?: string; other?: RelationOther };
     const label = p.label ?? '관계';
     const other = p.other;
-    if (!other || other.hidden || !other.projectKey || other.number == null) return `${label} 볼 수 없는 이슈`;
+    if (!other || other.hidden || !other.projectKey || other.number == null) return `${label} ${HIDDEN_ISSUE_LABEL}`;
     const key = relatedIssueKey(other.projectKey, projectKey, other.number);
     return other.title ? `${label} 「${other.title}」(${key})` : `${label} ${key}`;
   } catch {
     return fallback;
+  }
+}
+
+/**
+ * DEPENDENCY_ADDED/REMOVED 이력 문구 — toValue 는 {other:{number,title,projectKey?,hidden?}, direction} JSON(WP-2509).
+ * 번호가 없는 상대(hidden, 번호·프로젝트 정보가 없는 옛 기록, projectKey 만 있는 기록)는 「볼 수 없는 이슈」 — 키·제목을 드러내지 않는다.
+ * projectKey 가 있으면 「제목」(키)(같은 프로젝트 #N, 다르면 KEY-N). projectKey 없이 번호가 있는 옛 payload 는 종전 출력(제목 또는 #번호)을 유지한다.
+ */
+export function formatDependencyChanged(
+  toValue: string | null,
+  eventType: 'DEPENDENCY_ADDED' | 'DEPENDENCY_REMOVED',
+  projectKey: string,
+): string {
+  const verb = eventType === 'DEPENDENCY_ADDED' ? '추가' : '제거';
+  if (!toValue) return verb;
+  try {
+    const p = JSON.parse(toValue) as {
+      other?: { number?: number; title?: string | null; projectKey?: string | null; hidden?: boolean };
+      direction?: string;
+    };
+    const dirLabel = p.direction === 'blockedBy' ? '차단됨' : '차단 중';
+    const other = p.other;
+    let otherText: string;
+    // 번호가 없으면 키를 만들 수 없어 「# (차단 중)」 같은 빈 키가 나온다 — 가린 것과 같이 보인다(WP-2509 리뷰).
+    if (!other || other.hidden || other.number == null) {
+      otherText = HIDDEN_ISSUE_LABEL;
+    } else if (other.projectKey) {
+      const key = relatedIssueKey(other.projectKey, projectKey, other.number);
+      otherText = other.title ? `「${other.title}」(${key})` : key;
+    } else {
+      otherText = other.title ?? `#${other.number}`;
+    }
+    return `${otherText} (${dirLabel}) ${verb}`;
+  } catch {
+    return toValue;
   }
 }
 

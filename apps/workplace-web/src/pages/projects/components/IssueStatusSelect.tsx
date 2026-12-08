@@ -19,6 +19,7 @@ import {
 import { useRestoreFocusAfterPick } from '@/hooks/useRestoreFocusOnExit';
 
 import { IssueStatusIcon } from '../../../components/issues/IssueStatusIcon';
+import { HIDDEN_ISSUE_LABEL } from '../../../lib/issueRelations';
 import { findStatus, needsDoneConfirm } from '../../../lib/projectStatuses';
 import type { IssueLinkSummary } from '../../../types/issue';
 import type { ProjectStatus } from '../../../types/projectStatus';
@@ -40,7 +41,13 @@ export function StatusDoneBlockedDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const issueKey = (n: number) => (projectKey ? `${projectKey}-${n}` : `#${n}`);
+  // 보이는 선행은 자기 프로젝트 키로(다른 프로젝트 이슈일 수 있다), 키를 모르면 #번호. hidden 은 건수로만 묶어 한 줄에 보인다(WP-2509).
+  const issueKey = (l: IssueLinkSummary) => {
+    const key = l.projectKey ?? projectKey;
+    return key ? `${key}-${l.number}` : `#${l.number}`;
+  };
+  const visible = blockers.filter((l) => !l.hidden);
+  const hiddenCount = blockers.length - visible.length;
   return (
     <AlertDialog open={open} onOpenChange={(o) => { if (!o) onCancel(); }}>
       <AlertDialogContent data-testid="status-done-blocked-dialog">
@@ -54,12 +61,17 @@ export function StatusDoneBlockedDialog({
           className="max-h-40 space-y-1 overflow-y-auto text-sm"
           data-testid="status-done-blocked-list"
         >
-          {blockers.map((l) => (
-            <li key={l.number} className="flex min-w-0 items-baseline gap-2">
-              <span className="shrink-0 font-mono text-xs text-muted-foreground">{issueKey(l.number)}</span>
+          {visible.map((l) => (
+            <li key={`${l.projectKey ?? projectKey}-${l.number}`} className="flex min-w-0 items-baseline gap-2">
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">{issueKey(l)}</span>
               <span className="truncate">{l.title}</span>
             </li>
           ))}
+          {hiddenCount > 0 && (
+            <li className="text-muted-foreground" data-testid="status-done-blocked-hidden">
+              {HIDDEN_ISSUE_LABEL} {hiddenCount}건
+            </li>
+          )}
         </ul>
         <AlertDialogFooter>
           <AlertDialogCancel data-testid="status-done-blocked-cancel">취소</AlertDialogCancel>

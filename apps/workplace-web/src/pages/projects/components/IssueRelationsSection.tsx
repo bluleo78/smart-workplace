@@ -8,7 +8,7 @@ import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { HIT_AREA_Y_COARSE } from '@/lib/hitArea';
-import { groupRelations, type RelationRow } from '@/lib/issueRelations';
+import { groupRelations, otherProjectKeyOf, type RelationRow } from '@/lib/issueRelations';
 
 import { IssueExternalLinkRow } from '../../../components/issues/IssueExternalLinkRow';
 import { IssueLinkRow } from '../../../components/issues/IssueLinkRow';
@@ -53,7 +53,13 @@ export function IssueRelationsSection({
     : {
         remove: (row: RelationRow) =>
           row.kind === 'blocking'
-            ? () => removeDependency.mutate({ otherNumber: row.link.number, direction: row.direction })
+            ? // 다른 프로젝트 이슈면 그 프로젝트 키를 함께 보낸다(번호만으로는 어느 프로젝트인지 몰라 엉뚱한 줄이 지워진다). 같은 프로젝트·hidden 은 보내지 않는다.
+              () =>
+                removeDependency.mutate({
+                  otherNumber: row.link.number,
+                  direction: row.direction,
+                  otherProjectKey: otherProjectKeyOf(row.link.projectKey, projectKey),
+                })
             : () => removeRelation.mutate({ relationId: row.relation.id, other: row.relation.issue }),
         editExternal: (l: IssueExternalLinkView) => () => {
           setEditing(l);
@@ -78,13 +84,22 @@ export function IssueRelationsSection({
             {g.label}
           </h3>
           <ul data-testid={g.testId}>
-            {g.rows.map((row) =>
+            {g.rows.map((row, idx) =>
               row.kind === 'blocking' ? (
                 <IssueLinkRow
-                  key={`${row.direction}-${row.link.number}`}
-                  projectKey={projectKey}
+                  // 같은 번호가 두 프로젝트에 있을 수 있어 key 에 프로젝트를 넣고, hidden 은 번호가 모두 0 이라 인덱스를 붙인다.
+                  key={row.link.hidden ? `${row.direction}-hidden-${idx}` : `${row.direction}-${row.link.projectKey ?? projectKey}-${row.link.number}`}
+                  projectKey={row.link.projectKey ?? projectKey}
+                  currentProjectKey={projectKey}
                   link={row.link}
-                  onRemove={handlers?.remove(row)}
+                  // testid 는 같은 프로젝트면 기존 번호 그대로(E2E 계약), 다른 프로젝트는 키를 붙여 겹치지 않게 한다.
+                  testIdKey={
+                    otherProjectKeyOf(row.link.projectKey, projectKey)
+                      ? `${row.link.projectKey}-${row.link.number}`
+                      : row.link.number
+                  }
+                  // hidden 줄은 서버가 키를 주지 않아 지울 수 없다.
+                  onRemove={row.link.hidden ? undefined : handlers?.remove(row)}
                 />
               ) : (
                 <IssueLinkRow

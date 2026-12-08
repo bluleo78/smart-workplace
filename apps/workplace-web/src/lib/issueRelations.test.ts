@@ -6,6 +6,7 @@ import {
   displayRelationLabel,
   extractKeyFromUrl,
   groupRelations,
+  otherProjectKeyOf,
   relatedIssueKey,
   relationOptions,
   relationTypeMoveTargets,
@@ -168,6 +169,14 @@ describe('displayRelationLabel / relatedIssueKey / relationTypeUsage', () => {
   it('같은 프로젝트는 #번호, 다른 프로젝트는 키', () => {
     expect(relatedIssueKey('WP', 'WP', 12)).toBe('#12')
     expect(relatedIssueKey('WPV', 'WP', 28)).toBe('WPV-28')
+    // 주소가 소문자(/projects/wp/…)여도 같은 프로젝트로 본다(WP-2509 리뷰 — 서버 normalizeKey 와 같게).
+    expect(relatedIssueKey('WP', 'wp', 5)).toBe('#5')
+  })
+
+  it('otherProjectKeyOf — 다른 프로젝트만 키, 같은 프로젝트(대소문자 무시)·키 없음은 undefined', () => {
+    expect(otherProjectKeyOf('OTH', 'WP')).toBe('OTH')
+    expect(otherProjectKeyOf('WP', 'wp')).toBeUndefined()
+    expect(otherProjectKeyOf(null, 'WP')).toBeUndefined()
   })
 
   it('쓰이는 곳 수는 이슈 사이 관계 + 외부 링크', () => {
