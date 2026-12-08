@@ -17,7 +17,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { BookOpen, ChevronDown, ClipboardPaste, Clock, FileCode, FilePlus, FileText, FileUp, MoreHorizontal, Star } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { Fragment, useMemo, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -50,7 +50,7 @@ import { cn } from '@/lib/utils'
 import { readWikiLastVisited } from '@/lib/wikiLastVisited'
 import { groupWikiSpaces, isProjectWikiSpace } from '@/lib/wikiSpaceGroups'
 import { canDeleteWikiSpace, canRenameWikiSpace } from '@/lib/wikiSpaces'
-import { childrenByParent } from '@/lib/wikiTree'
+import { childrenByParent, INITIAL_VISIBLE_CHILDREN, SHOW_MORE_STEP, visibleChildLimit } from '@/lib/wikiTree'
 
 import { useDeletePage, useDeleteSpace, useMovePage } from '../../hooks/queries/useWikiMutations'
 import { useWikiSpaces } from '../../hooks/queries/useWikiSpaces'
@@ -64,6 +64,7 @@ import { WikiDeletePageDialog } from './WikiDeletePageDialog'
 import { WikiDeleteSpaceDialog } from './WikiDeleteSpaceDialog'
 import { WIKI_DND_SCREEN_READER_INSTRUCTIONS, wikiDndAnnouncements } from './wikiDndAnnouncements'
 import { WikiHtmlFileInput } from './WikiHtmlFileInput'
+import { WikiMoreRow } from './WikiMoreRow'
 import { WikiMovePageDialog } from './WikiMovePageDialog'
 import { WikiMoveShareDialog } from './WikiMoveShareDialog'
 import { lastChildPosition } from './wikiMoveTargets'
@@ -110,15 +111,57 @@ interface FlatItem {
   html: boolean
 }
 
+// 「더 보기」 행 정보(WP-2526) — 잘린 형제의 부모·깊이·이번에 펼칠 개수·현재 보이는 한도.
+interface MoreRowInfo {
+  parentId: number
+  depth: number
+  count: number
+  limit: number
+}
+
 // 평면 목록 → depth-first 평면 배열. 형제는 position 순서 유지.
 // collapsed 집합에 포함된 노드의 자손은 렌더에서 제외(DnD 도 보이는 항목만 대상).
 // parentId 가 목록에 없는(고아) 페이지는 루트로 취급한다.
-function flattenTree(pages: WikiPageSummary[], collapsed: Set<number>): FlatItem[] {
+// WP-2526: 최상위가 아닌 부모의 자식은 shownLimit(없으면 처음 10개)까지만 내고, 숨긴 뒤쪽 접미 개수는
+// moreAfter 로 돌려준다(키 = 마지막 보이는 자식의 하위 트리 끝 항목 id). 열린 페이지와 그 조상 사슬은 늘 보이게 한다.
+function flattenTree(
+  pages: WikiPageSummary[],
+  collapsed: Set<number>,
+  shownLimit: Map<number, number>,
+  activePageId: number | null,
+): { items: FlatItem[]; moreAfter: Map<number, MoreRowInfo[]> } {
   const byParent = childrenByParent(pages)
 
+  // 열린 페이지부터 위로 올라가는 사슬이 각 부모 아래에서 필요로 하는 자식 수(최대 index+1).
+  const required = new Map<number | null, number>()
+  const byId = new Map(pages.map((p) => [p.id, p]))
+  const seen = new Set<number>()
+  for (let cur = activePageId != null ? byId.get(activePageId) : undefined; cur && !seen.has(cur.id); ) {
+    seen.add(cur.id)
+    const key = cur.parentId != null && byId.has(cur.parentId) ? cur.parentId : null
+    const idx = (byParent.get(key) ?? []).findIndex((c) => c.id === cur!.id)
+    required.set(key, Math.max(required.get(key) ?? 0, idx + 1))
+    cur = key != null ? byId.get(key) : undefined
+  }
+
   const result: FlatItem[] = []
+  const moreAfter = new Map<number, MoreRowInfo[]>()
   const walk = (parentId: number | null, depth: number) => {
-    for (const c of byParent.get(parentId) ?? []) {
+    const siblings = byParent.get(parentId) ?? []
+    let visible = siblings
+    let hidden: { count: number; limit: number } | null = null
+    if (parentId != null) {
+      const { limit, hiddenCount, moreCount } = visibleChildLimit(
+        siblings.length,
+        shownLimit.get(parentId),
+        required.get(parentId) ?? 0,
+      )
+      if (hiddenCount > 0) {
+        visible = siblings.slice(0, limit)
+        hidden = { count: moreCount, limit }
+      }
+    }
+    for (const c of visible) {
       const hasChildren = (byParent.get(c.id) ?? []).length > 0
       result.push({
         id: c.id,
@@ -132,9 +175,16 @@ function flattenTree(pages: WikiPageSummary[], collapsed: Set<number>): FlatItem
       // 접힌 노드의 자손은 평면화에서 제외(렌더·DnD 모두 보이는 항목만 대상).
       if (!collapsed.has(c.id)) walk(c.id, depth + 1)
     }
+    // 더 보기 행은 마지막 보이는 자식의 하위 트리가 끝난 자리(= 지금까지 낸 마지막 항목) 뒤에 놓는다.
+    if (hidden && parentId != null && result.length > 0) {
+      const key = result[result.length - 1].id
+      const list = moreAfter.get(key) ?? []
+      list.push({ parentId, depth, count: hidden.count, limit: hidden.limit })
+      moreAfter.set(key, list)
+    }
   }
   walk(null, 0)
-  return result
+  return { items: result, moreAfter }
 }
 
 // #760 드래그 중인 노드의 후손을 평면 배열에서 제거한다(dnd-kit SortableTree 예제의 removeChildrenOf).
@@ -287,8 +337,20 @@ export function WikiSidebar({
   // 「이동…」 위치 고르기 대상 pageId(없으면 닫힘, WP-839).
   const [moveTarget, setMoveTarget] = useState<number | null>(null)
 
-  // 평면화된 트리 — DnD SortableContext 의 항목 순서.
-  const flatItems = useMemo(() => flattenTree(pages ?? [], collapsed), [pages, collapsed])
+  // 「더 보기」로 늘린 부모별 보일 자식 수 — 영속화하지 않는다(WP-2526). 없으면 처음 10개.
+  const [shownLimit, setShownLimit] = useState<Map<number, number>>(new Map())
+  // 평면화된 트리 — DnD SortableContext 의 항목 순서. 숨겨진 형제는 늘 뒤쪽 접미라 position 계산은 그대로다.
+  const flat = useMemo(
+    () => flattenTree(pages ?? [], collapsed, shownLimit, activePageId),
+    [pages, collapsed, shownLimit, activePageId],
+  )
+  const flatItems = flat.items
+  // 그 부모의 한도를 한 번에 SHOW_MORE_STEP 만큼 올린다(현재 보이는 limit 기준).
+  const showMore = (parentId: number) => {
+    const info = [...flat.moreAfter.values()].flat().find((m) => m.parentId === parentId)
+    const base = info?.limit ?? INITIAL_VISIBLE_CHILDREN
+    setShownLimit((prev) => new Map(prev).set(parentId, base + SHOW_MORE_STEP))
+  }
   // 링크 공유 표시(WP-579) — 자기 공유·상위 공유 포함.
   const shareMarks = useMemo(() => treeShareMarks(pages ?? []), [pages])
   // 하위 포함 공유 안팎으로 옮기기 전 확인(WP-579) — 확정하면 move 를 보낸다.
@@ -754,8 +816,8 @@ export function WikiSidebar({
               strategy={verticalListSortingStrategy}
             >
               {dndItems.map((item) => (
+                <Fragment key={item.id}>
                 <WikiTreeRow
-                  key={item.id}
                   id={item.id}
                   title={item.title}
                   aiAttributed={item.aiLastUsedAt != null}
@@ -773,6 +835,12 @@ export function WikiSidebar({
                   onImportHtmlChild={pickHtmlFile}
                   canEdit={canEdit}
                 />
+                {/* 잘린 형제 뒤 「N개 더 보기」(WP-2526) — 드래그 중에는 그리지 않는다. */}
+                {activeId == null &&
+                  flat.moreAfter.get(item.id)?.map((m) => (
+                    <WikiMoreRow key={`more-${m.parentId}`} parentId={m.parentId} depth={m.depth} count={m.count} onClick={showMore} />
+                  ))}
+                </Fragment>
               ))}
             </SortableContext>
           </DndContext>

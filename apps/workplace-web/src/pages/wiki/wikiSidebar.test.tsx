@@ -5,7 +5,7 @@
 // 끌어 옮기기(@input)·버튼 크기·터치 ⋯ 배치(@layout)는 E2E 에 남는다. 사이드바만 renderScreen 으로 띄운다(에디터 모듈을 불러오지 않는다).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
-import { expect, onTestFinished, test } from 'vitest'
+import { describe, expect, onTestFinished, test } from 'vitest'
 
 import { WikiSidebar } from '@/components/wiki/WikiSidebar'
 import { wikiKeys } from '@/hooks/queries/wikiKeys'
@@ -1239,4 +1239,66 @@ test('트리 행이 없으면 「페이지 목록」 을 랜드마크로 내지 
   await waitFor(() => expect(queryClient.getQueryState(wikiKeys.tree(1))?.status).toBe('success'))
   expect(scroller).toHaveAttribute('role', 'none')
   expect(screen.queryByRole('navigation', { name: '페이지 목록' })).toBeNull()
+})
+
+
+// WP-2526: 한 부모 아래 자식이 10개를 넘으면 처음 10개만 보이고 「N개 더 보기」 로 20개씩 늘린다.
+describe('노트 트리 「더 보기」(WP-2526)', () => {
+  /** 부모 1 아래 id 100.. 의 자식 n개(position 0..n-1) 를 가진 트리 — 최상위는 부모 하나. */
+  const withKids = (n: number) => () => [
+    wikiPageSummary({ id: 1, title: '부모', position: 0 }),
+    ...Array.from({ length: n }, (_, i) => wikiPageSummary({ id: 100 + i, parentId: 1, title: `자식 ${i + 1}`, position: i })),
+  ]
+  const kidRows = () => screen.queryAllByTestId(/^wiki-tree-row-1\d\d$/)
+
+  test('자식 28개는 10개와 「18개 더 보기」, 누르면 모두 보이고 행이 사라진다', async () => {
+    const { user } = open({ tree: withKids(28) })
+    const more = await screen.findByTestId('wiki-tree-more-1')
+    expect(more).toHaveTextContent('18개 더 보기')
+    expect(kidRows()).toHaveLength(10)
+    await user.click(more)
+    await waitFor(() => expect(kidRows()).toHaveLength(28))
+    expect(screen.queryByTestId('wiki-tree-more-1')).toBeNull()
+  })
+
+  test('자식 50개는 누를 때마다 20개씩 늘고 남은 수를 다시 알린다', async () => {
+    const { user } = open({ tree: withKids(50) })
+    expect(await screen.findByTestId('wiki-tree-more-1')).toHaveTextContent('20개 더 보기')
+    await user.click(screen.getByTestId('wiki-tree-more-1'))
+    await waitFor(() => expect(kidRows()).toHaveLength(30))
+    expect(screen.getByTestId('wiki-tree-more-1')).toHaveTextContent('20개 더 보기')
+    await user.click(screen.getByTestId('wiki-tree-more-1'))
+    await waitFor(() => expect(kidRows()).toHaveLength(50))
+    expect(screen.queryByTestId('wiki-tree-more-1')).toBeNull()
+  })
+
+  test('열린 페이지가 25번째 자식이면 거기까지 보이고 선택 표시되며 나머지만 센다', async () => {
+    open({ path: '/wiki/spaces/1/pages/124', tree: withKids(28) })
+    expect(await screen.findByTestId('wiki-tree-more-1')).toHaveTextContent('3개 더 보기')
+    expect(kidRows()).toHaveLength(25)
+    expect(screen.getByTestId('wiki-tree-row-124')).toBeInTheDocument()
+  })
+
+  test('최상위 페이지는 30개여도 자르지 않는다', async () => {
+    open({ tree: () => Array.from({ length: 30 }, (_, i) => wikiPageSummary({ id: 200 + i, title: `최상위 ${i}`, position: i })) })
+    await screen.findByTestId('wiki-tree-row-229')
+    expect(screen.queryByTestId(/^wiki-tree-more-/)).toBeNull()
+  })
+
+  test('자식이 10개면 「더 보기」 가 없다', async () => {
+    open({ tree: withKids(10) })
+    await screen.findByTestId('wiki-tree-row-109')
+    expect(screen.queryByTestId(/^wiki-tree-more-/)).toBeNull()
+  })
+
+  test('손자가 열려 있으면 그 부모가 조상의 11번째 자식이어도 조상 사슬이 보인다', async () => {
+    const tree = () => [
+      ...withKids(12)(),
+      wikiPageSummary({ id: 500, parentId: 110, title: '손자', position: 0 }),
+    ]
+    open({ path: '/wiki/spaces/1/pages/500', tree })
+    expect(await screen.findByTestId('wiki-tree-row-500')).toBeInTheDocument()
+    expect(screen.getByTestId('wiki-tree-row-110')).toBeInTheDocument()
+    expect(screen.getByTestId('wiki-tree-more-1')).toHaveTextContent('1개 더 보기')
+  })
 })
