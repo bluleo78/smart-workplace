@@ -171,11 +171,12 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
                       </span>
                       <div className="min-w-0">
                         {/* 행 onClick 과 겹쳐 두 번 이동하지 않게 전파를 막는다. 링크 글자 = 이름 그대로(낭독기 「이름, 링크」).
-                            overflow 를 자르는 부모가 없어 포커스 링이 잘리지 않는다(WP-2529) */}
+                            overflow 를 자르는 부모가 없어 포커스 링이 잘리지 않는다(WP-2529).
+                            inline-block — 긴 이름이 두 줄로 꺾여도 포커스 링이 줄마다 조각나지 않고 한 상자로 둘러진다(WP-2529 리뷰 후속) */}
                         <Link
                           to={`/settings/agents/${a.id}`}
                           onClick={(e) => e.stopPropagation()}
-                          className={`font-medium break-words whitespace-normal md:whitespace-nowrap ${ROW_ENTRY_LINK_CLASS}`}
+                          className={`inline-block max-w-full align-top font-medium break-words whitespace-normal md:whitespace-nowrap ${ROW_ENTRY_LINK_CLASS}`}
                         >
                           {a.name}
                         </Link>

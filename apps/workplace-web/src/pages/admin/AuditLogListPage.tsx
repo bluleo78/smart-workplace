@@ -368,13 +368,18 @@ export default function AuditLogListPage() {
                   <TableCell className="hidden font-medium md:table-cell">{log.username}</TableCell>
                   <TableCell>
                     {/* 상세 다이얼로그를 여는 버튼 — 키보드 Tab·Enter·Space 진입점(WP-2529).
-                        자체 onClick 은 두지 않는다 — 클릭(Enter·Space 도 클릭으로 바뀜)이 행 onClick 으로 올라가 한 번 연다.
+                        행 onClick 버블링에 기대지 않고 자기 onClick 으로 연다(이름 링크와 같은 방식) — 전파를 막아 행 onClick 과
+                        겹쳐 두 번 열리지 않게 한다. Enter·Space 도 클릭으로 바뀌어 이 핸들러가 받는다(WP-2529 리뷰 후속).
                         다이얼로그를 닫으면 Radix 가 직전 포커스(이 버튼)로 복원한다.
                         낭독기 이름은 보이는 액션 글자로 시작하고 누구의 기록인지·상세를 연다는 것을 덧붙인다 —
                         글자만이면 여러 행이 「생성, 버튼」으로 똑같이 읽혀 구별되지 않는다(WCAG 2.5.3 이름 안 라벨 유지) */}
                     <button
                       type="button"
                       aria-label={`${formatAuditAction(log.actionType)} — ${log.username} 상세 보기`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        handleRowClick(log)
+                      }}
                       className={`text-left ${ROW_ENTRY_LINK_CLASS}`}
                     >
                       {formatAuditAction(log.actionType)}
