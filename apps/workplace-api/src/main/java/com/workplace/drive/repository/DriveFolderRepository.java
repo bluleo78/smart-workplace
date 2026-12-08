@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.FILE;
 
 import com.workplace.drive.dto.DriveFolderResponse;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -165,13 +166,23 @@ public class DriveFolderRepository {
         .execute();
   }
 
-  /** 폴더 서브트리(자기 포함)를 휴지통으로 마킹. 살아있는 행만, 최상위만 trash_root=true. */
-  public void markSubtreeTrashed(long rootFolderId, long opId) {
-    java.time.OffsetDateTime now = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC);
+  /**
+   * 휴지통 표시한 서브트리 — 표시한 폴더 id(자기 포함, 최종 재수집 결과)·표시 시각·삭제 op id(WP-2532). 파일 표시가 폴더 표시와 같은 시각·범위·op 를
+   * 쓰도록 한 묶음으로 넘겨준다.
+   */
+  public record TrashedSubtree(List<Long> folderIds, OffsetDateTime trashedAt, long opId) {}
+
+  /**
+   * 삭제 1단계 — 서브트리 폴더 행만 휴지통으로 표시하고(최상위만 trash_root=true) 표시한 서브트리를 돌려준다(WP-2532). 파일 행은 건드리지도 잠그지도
+   * 않는다 — 이어지는 파일 잠금·표시와 잠금 순서는 {@code DriveFolderService#trashSubtreeFiles} 가 맡는다.
+   */
+  public TrashedSubtree markSubtreeFoldersTrashed(long rootFolderId, long opId) {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
     // 1) 서브트리 폴더 중 살아있는 것 마킹(trash_root=false) — 더 표시할 것이 없을 때까지 하위를 다시 모은다(WP-764).
     // 폴더 안으로 넣는 쓰기는 대상 폴더를 공유 잠금(lockLiveSpaceId)하므로, 이 표시는 그 쓰기가 커밋될 때까지 기다린다. 기다리는 동안 들어온 하위는
     // 처음 모은 목록에 없으니, 다시 모아 표시한다(READ COMMITTED 라 다음 문장은 커밋된 하위를 본다). 표시한 뒤의 쓰기는 휴지통 폴더라 거절된다.
-    java.util.List<Long> subtree;
+    // 이 루프는 파일 행을 잠그지 않는다(WP-2532) — 폴더를 쥐고 파일을 기다리는 업로드·이동이 먼저 끝나도록 폴더 표시가 파일 잠금보다 앞선다.
+    List<Long> subtree;
     int marked;
     do {
       subtree = findSubtreeFolderIds(rootFolderId); // 자기 포함, trashed 무관 BFS
@@ -189,12 +200,19 @@ public class DriveFolderRepository {
         .set(DRIVE_FOLDER.TRASH_ROOT, true)
         .where(DRIVE_FOLDER.ID.eq(rootFolderId))
         .execute();
-    // 3) 서브트리 파일 중 살아있는 것 마킹(trash_root=false)
+    return new TrashedSubtree(subtree, now, opId);
+  }
+
+  /**
+   * 삭제 3단계 — 표시한 서브트리 폴더들 바로 아래의 살아 있는 파일을 같은 op 로 휴지통 표시한다(trash_root=false, WP-2532). 파일 행을 미리 잠가
+   * 두었다는 전제라 이미 쥔 행만 건드린다.
+   */
+  public void markSubtreeFilesTrashed(TrashedSubtree subtree) {
     dsl.update(DRIVE_FILE)
-        .set(DRIVE_FILE.TRASHED_AT, now)
-        .set(DRIVE_FILE.TRASH_OP_ID, opId)
+        .set(DRIVE_FILE.TRASHED_AT, subtree.trashedAt())
+        .set(DRIVE_FILE.TRASH_OP_ID, subtree.opId())
         .set(DRIVE_FILE.TRASH_ROOT, false)
-        .where(DRIVE_FILE.FOLDER_ID.in(subtree))
+        .where(DRIVE_FILE.FOLDER_ID.in(subtree.folderIds()))
         .and(DRIVE_FILE.TRASHED_AT.isNull())
         .execute();
   }

@@ -89,6 +89,8 @@ public class DriveBulkService {
     // 고른 폴더마다 하위(자기 제외)를 한 번씩만 모은다 — 어느 고른 폴더의 하위인 고른 폴더는 최상위로 표시하지 않는다.
     Set<Long> covered = new HashSet<>(); // 고른 폴더들의 서브트리(자기 포함) — 그 안의 고른 파일은 함께 지워진다
     Set<Long> nested = new HashSet<>(); // 다른 고른 폴더의 하위
+    // 최상위 폴더마다 표시한 서브트리(op id 포함) — 파일 잠금·표시가 이를 다시 조회하지 않고 그대로 쓴다(WP-2532).
+    List<DriveFolderRepository.TrashedSubtree> trashedSubtrees = new ArrayList<>();
     if (folderIds != null) {
       for (Long folderId : folderIds) {
         for (Long sub : folders.findSubtreeFolderIds(folderId)) {
@@ -96,14 +98,18 @@ public class DriveBulkService {
           if (!sub.equals(folderId)) nested.add(sub);
         }
       }
+      // 2-1) 폴더 행 먼저(WP-2532) — 최상위 폴더마다 폴더 행만 휴지통 표시한다. 파일 잠금 순서 규칙은
+      // DriveFolderService#trashSubtreeFiles.
       for (Long folderId : folderIds) {
         // 최상위 폴더마다 새 op-id — 그 서브트리(안쪽 폴더·파일, 함께 고른 안쪽 항목 포함)는 이 op 로 묶여 부모와 함께 복원된다.
         if (!nested.contains(folderId)) {
-          folders.markSubtreeTrashed(
-              folderId, dsl.nextval(com.workplace.jooq.Sequences.DRIVE_TRASH_OP_SEQ));
+          long opId = dsl.nextval(com.workplace.jooq.Sequences.DRIVE_TRASH_OP_SEQ);
+          trashedSubtrees.add(folders.markSubtreeFoldersTrashed(folderId, opId));
         }
       }
     }
+    // 2-2) 표시한 서브트리의 파일과 고른 파일을 잠그고 표시한다(WP-2532) — 서브트리 파일은 각 폴더의 op 로 묶인다.
+    folderService.trashSubtreeFiles(trashedSubtrees, fileIds == null ? List.of() : fileIds);
     for (DriveFileRepository.DriveFileRow row : fileRows.values()) {
       long fileId = row.id();
       if (row.folderId() != null && covered.contains(row.folderId())) continue; // 고른 폴더와 함께 지워짐
