@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { ChatSessionContext } from '@/hooks/chat-session-context'
 import { hasLiveStateMark } from '@/lib/historyParam'
 import { settleHistory } from '@/test/history'
+import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 import { testAuthValue } from '@/test/renderWithProviders'
 
@@ -570,6 +571,73 @@ test('열린 채 트리거를 다시 눌러도 팔레트가 닫혔다 다시 열
   fireEvent.change(input, { target: { value: '배포' } })
   await user.click(screen.getByTestId('global-search-toggle'))
   expect(screen.getByTestId('global-search-input')).toHaveValue('배포')
+  // non-modal 은 포커스 트랩이 없다 — 트리거를 눌러도 포커스가 버튼으로 옮겨 가지 않고 입력에 남아야 한다(WP-2534, 이어 치는 글자 보존).
+  expect(screen.getByTestId('global-search-input')).toHaveFocus()
+})
+
+test('열린 팔레트는 body 를 잠그지 않는다(non-modal — 열기 비용 회귀 방지, WP-2534)', async () => {
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptyApis() })
+  await openPalette(user)
+  // modal 이면 Radix 가 body 에 pointer-events:none·스크롤 잠금 속성을 달아 문서 전체 스타일을 무효화한다 — 열기 INP 회귀.
+  expect(document.body.style.pointerEvents).not.toBe('none')
+  expect(document.body.hasAttribute('data-scroll-locked')).toBe(false)
+})
+
+test('포커스가 팔레트 밖으로 옮겨 가도 팔레트는 닫히지 않는다(non-modal — onFocusOutside 차단, WP-2534)', async () => {
+  const { user } = renderScreen(
+    <div style={{ pointerEvents: 'auto' }}>
+      <SearchTrigger />
+    </div>,
+    { path: '/', handlers: emptyApis() },
+  )
+  await openPalette(user)
+  // Tab 은 FocusScope loop 로 팔레트 안에서 돌고, 페이지 영역은 inert 라 못 간다. 그래도 body 직속 상단 틀(트리거)로는 프로그램 포커스가 갈 수 있다 — 그때 Radix 의 「포커스 바깥」 닫기가 걸리면 안 된다.
+  act(() => screen.getByTestId('global-search-toggle').focus())
+  // 닫힘은 비동기로 반영될 수 있어 실제 시간을 흘려보낸 뒤 확인한다(부재 확인이라 조건 대기가 없다).
+  await settleAbsence()
+  expect(screen.getByTestId('global-search')).toBeInTheDocument()
+})
+
+test('열린 동안 페이지 영역은 inert 이고 닫으면 풀린다(포커스·화면 낭독기가 딤 뒤로 새지 않게, WP-2534)', async () => {
+  // 앱 셸의 페이지 영역 표식 — 실제 앱은 AppLayout 이 그린다. 트리거는 셸 밖(body 직속 상단 틀)에 둔다.
+  const { user } = renderScreen(
+    <>
+      <div data-ai-page-root>
+        <main data-testid="page-main">
+          <button>페이지 단추</button>
+        </main>
+      </div>
+      <SearchTrigger />
+    </>,
+    { path: '/', handlers: emptyApis() },
+  )
+  const main = screen.getByTestId('page-main') as HTMLElement
+  expect(main.inert).not.toBe(true)
+  const input = await openPalette(user)
+  // 첫 그리기 뒤에 걸린다 — 팔레트·딤 배경은 body 직속 포털이라 대상이 아니라 입력은 그대로 포커스를 받는다.
+  await waitFor(() => expect(main.inert).toBe(true))
+  expect(input).toHaveFocus()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByTestId('global-search')).not.toBeInTheDocument())
+  expect(main.inert).toBe(false)
+})
+
+test('팔레트는 aria-modal 이고 딤 배경을 그린다', async () => {
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptyApis() })
+  await openPalette(user)
+  // non-modal 이어도 보조기술에는 모달로 알리고(aria-modal), 배경은 직접 그린 딤 레이어(PaletteBackdrop)가 맡는다.
+  expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true')
+  expect(document.querySelector('[data-slot="dialog-overlay"]')).not.toBeNull()
+})
+
+test('딤 배경을 누르면 팔레트가 닫히고 배경이 사라진다', async () => {
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptyApis() })
+  await openPalette(user)
+  const overlay = document.querySelector('[data-slot="dialog-overlay"]') as HTMLElement
+  // 딤 배경은 팔레트 바깥이라 pointerdown 이 「바깥 누름」으로 잡혀 닫힌다.
+  await user.click(overlay)
+  await waitFor(() => expect(screen.queryByTestId('global-search')).not.toBeInTheDocument())
+  await waitFor(() => expect(document.querySelector('[data-slot="dialog-overlay"]')).toBeNull())
 })
 
 test('다음 쪽이 500 이면 자동으로 다시 부르지 않고 「다시 시도」만 보인다(WP-1353)', async () => {
